@@ -1,0 +1,1831 @@
+{
+ "meta": {
+  "etag": "\"6b252f5f-1388\"",
+  "last_modified": "Fri, 18 Dec 2026 13:04:31 GMT"
+ },
+ "results": [
+  {
+   "case": "two_ranges",
+   "code": 206,
+   "status_line": "HTTP/1.1 206 Partial Content",
+   "hdr_order": [
+    "server",
+    "date",
+    "content-type",
+    "content-length",
+    "last-modified",
+    "connection",
+    "etag"
+   ],
+   "content_type": "multipart/byteranges; boundary=00000000000000000001",
+   "content_length": "220",
+   "content_range": null,
+   "etag": "\"6b252f5f-1388\"",
+   "accept_ranges": null,
+   "connection": "keep-alive",
+   "body_len": 220,
+   "boundary_len": 20,
+   "boundary_shape": "xxxxxxxxxxxxxxxxxxxx",
+   "parts": [
+    {
+     "hdrs": {
+      "content-type": "text/plain",
+      "content-range": "bytes 0-9/5000"
+     },
+     "order": [
+      "content-type",
+      "content-range"
+     ],
+     "body_len": 10,
+     "body_head": "line00000\n",
+     "body_tail": "line00000\n"
+    },
+    {
+     "hdrs": {
+      "content-type": "text/plain",
+      "content-range": "bytes 20-29/5000"
+     },
+     "order": [
+      "content-type",
+      "content-range"
+     ],
+     "body_len": 10,
+     "body_head": "line00002\n",
+     "body_tail": "line00002\n"
+    },
+    {
+     "end": true,
+     "tail": "--\r\n"
+    }
+   ],
+   "body_head": null,
+   "closed": false,
+   "timeout": false,
+   "resp_bytes": 501
+  },
+  {
+   "case": "overlap",
+   "code": 206,
+   "status_line": "HTTP/1.1 206 Partial Content",
+   "hdr_order": [
+    "server",
+    "date",
+    "content-type",
+    "content-length",
+    "last-modified",
+    "connection",
+    "etag"
+   ],
+   "content_type": "multipart/byteranges; boundary=00000000000000000002",
+   "content_length": "402",
+   "content_range": null,
+   "etag": "\"6b252f5f-1388\"",
+   "accept_ranges": null,
+   "connection": "keep-alive",
+   "body_len": 402,
+   "boundary_len": 20,
+   "boundary_shape": "xxxxxxxxxxxxxxxxxxxx",
+   "parts": [
+    {
+     "hdrs": {
+      "content-type": "text/plain",
+      "content-range": "bytes 0-99/5000"
+     },
+     "order": [
+      "content-type",
+      "content-range"
+     ],
+     "body_len": 100,
+     "body_head": "line00000\nline00001\nline00002\nline00003\n",
+     "body_tail": "line00008\nline00009\n"
+    },
+    {
+     "hdrs": {
+      "content-type": "text/plain",
+      "content-range": "bytes 50-149/5000"
+     },
+     "order": [
+      "content-type",
+      "content-range"
+     ],
+     "body_len": 100,
+     "body_head": "line00005\nline00006\nline00007\nline00008\n",
+     "body_tail": "line00013\nline00014\n"
+    },
+    {
+     "end": true,
+     "tail": "--\r\n"
+    }
+   ],
+   "body_head": null,
+   "closed": false,
+   "timeout": false,
+   "resp_bytes": 683
+  },
+  {
+   "case": "unordered",
+   "code": 206,
+   "status_line": "HTTP/1.1 206 Partial Content",
+   "hdr_order": [
+    "server",
+    "date",
+    "content-type",
+    "content-length",
+    "last-modified",
+    "connection",
+    "etag"
+   ],
+   "content_type": "multipart/byteranges; boundary=00000000000000000003",
+   "content_length": "353",
+   "content_range": null,
+   "etag": "\"6b252f5f-1388\"",
+   "accept_ranges": null,
+   "connection": "keep-alive",
+   "body_len": 353,
+   "boundary_len": 20,
+   "boundary_shape": "xxxxxxxxxxxxxxxxxxxx",
+   "parts": [
+    {
+     "hdrs": {
+      "content-type": "text/plain",
+      "content-range": "bytes 100-199/5000"
+     },
+     "order": [
+      "content-type",
+      "content-range"
+     ],
+     "body_len": 100,
+     "body_head": "line00010\nline00011\nline00012\nline00013\n",
+     "body_tail": "line00018\nline00019\n"
+    },
+    {
+     "hdrs": {
+      "content-type": "text/plain",
+      "content-range": "bytes 0-49/5000"
+     },
+     "order": [
+      "content-type",
+      "content-range"
+     ],
+     "body_len": 50,
+     "body_head": "line00000\nline00001\nline00002\nline00003\n",
+     "body_tail": "line00003\nline00004\n"
+    },
+    {
+     "end": true,
+     "tail": "--\r\n"
+    }
+   ],
+   "body_head": null,
+   "closed": false,
+   "timeout": false,
+   "resp_bytes": 634
+  },
+  {
+   "case": "suffix_prefix",
+   "code": 206,
+   "status_line": "HTTP/1.1 206 Partial Content",
+   "hdr_order": [
+    "server",
+    "date",
+    "content-type",
+    "content-length",
+    "last-modified",
+    "connection",
+    "etag"
+   ],
+   "content_type": "multipart/byteranges; boundary=00000000000000000004",
+   "content_length": "355",
+   "content_range": null,
+   "etag": "\"6b252f5f-1388\"",
+   "accept_ranges": null,
+   "connection": "keep-alive",
+   "body_len": 355,
+   "boundary_len": 20,
+   "boundary_shape": "xxxxxxxxxxxxxxxxxxxx",
+   "parts": [
+    {
+     "hdrs": {
+      "content-type": "text/plain",
+      "content-range": "bytes 4900-4999/5000"
+     },
+     "order": [
+      "content-type",
+      "content-range"
+     ],
+     "body_len": 100,
+     "body_head": "line00490\nline00491\nline00492\nline00493\n",
+     "body_tail": "line00498\nline00499\n"
+    },
+    {
+     "hdrs": {
+      "content-type": "text/plain",
+      "content-range": "bytes 0-49/5000"
+     },
+     "order": [
+      "content-type",
+      "content-range"
+     ],
+     "body_len": 50,
+     "body_head": "line00000\nline00001\nline00002\nline00003\n",
+     "body_tail": "line00003\nline00004\n"
+    },
+    {
+     "end": true,
+     "tail": "--\r\n"
+    }
+   ],
+   "body_head": null,
+   "closed": false,
+   "timeout": false,
+   "resp_bytes": 636
+  },
+  {
+   "case": "mixed_unsat",
+   "code": 206,
+   "status_line": "HTTP/1.1 206 Partial Content",
+   "hdr_order": [
+    "server",
+    "date",
+    "content-type",
+    "content-length",
+    "last-modified",
+    "connection",
+    "etag",
+    "content-range"
+   ],
+   "content_type": "text/plain",
+   "content_length": "10",
+   "content_range": "bytes 0-9/5000",
+   "etag": "\"6b252f5f-1388\"",
+   "accept_ranges": null,
+   "connection": "keep-alive",
+   "body_len": 10,
+   "boundary_len": null,
+   "boundary_shape": null,
+   "parts": null,
+   "body_head": "line00000\n",
+   "closed": false,
+   "timeout": false,
+   "resp_bytes": 280
+  },
+  {
+   "case": "all_unsat",
+   "code": 416,
+   "status_line": "HTTP/1.1 416 Requested Range Not Satisfiable",
+   "hdr_order": [
+    "server",
+    "date",
+    "content-type",
+    "content-length",
+    "connection",
+    "content-range"
+   ],
+   "content_type": "text/html",
+   "content_length": "206",
+   "content_range": "bytes */5000",
+   "etag": null,
+   "accept_ranges": null,
+   "connection": "keep-alive",
+   "body_len": 206,
+   "boundary_len": null,
+   "boundary_shape": null,
+   "parts": null,
+   "body_head": "<html>\r\n<head><title>416 Requested Range Not Satisfiable</ti",
+   "closed": false,
+   "timeout": false,
+   "resp_bytes": 421
+  },
+  {
+   "case": "adjacent",
+   "code": 206,
+   "status_line": "HTTP/1.1 206 Partial Content",
+   "hdr_order": [
+    "server",
+    "date",
+    "content-type",
+    "content-length",
+    "last-modified",
+    "connection",
+    "etag"
+   ],
+   "content_type": "multipart/byteranges; boundary=00000000000000000005",
+   "content_length": "220",
+   "content_range": null,
+   "etag": "\"6b252f5f-1388\"",
+   "accept_ranges": null,
+   "connection": "keep-alive",
+   "body_len": 220,
+   "boundary_len": 20,
+   "boundary_shape": "xxxxxxxxxxxxxxxxxxxx",
+   "parts": [
+    {
+     "hdrs": {
+      "content-type": "text/plain",
+      "content-range": "bytes 0-9/5000"
+     },
+     "order": [
+      "content-type",
+      "content-range"
+     ],
+     "body_len": 10,
+     "body_head": "line00000\n",
+     "body_tail": "line00000\n"
+    },
+    {
+     "hdrs": {
+      "content-type": "text/plain",
+      "content-range": "bytes 10-19/5000"
+     },
+     "order": [
+      "content-type",
+      "content-range"
+     ],
+     "body_len": 10,
+     "body_head": "line00001\n",
+     "body_tail": "line00001\n"
+    },
+    {
+     "end": true,
+     "tail": "--\r\n"
+    }
+   ],
+   "body_head": null,
+   "closed": false,
+   "timeout": false,
+   "resp_bytes": 501
+  },
+  {
+   "case": "duplicate",
+   "code": 206,
+   "status_line": "HTTP/1.1 206 Partial Content",
+   "hdr_order": [
+    "server",
+    "date",
+    "content-type",
+    "content-length",
+    "last-modified",
+    "connection",
+    "etag"
+   ],
+   "content_type": "multipart/byteranges; boundary=00000000000000000006",
+   "content_length": "218",
+   "content_range": null,
+   "etag": "\"6b252f5f-1388\"",
+   "accept_ranges": null,
+   "connection": "keep-alive",
+   "body_len": 218,
+   "boundary_len": 20,
+   "boundary_shape": "xxxxxxxxxxxxxxxxxxxx",
+   "parts": [
+    {
+     "hdrs": {
+      "content-type": "text/plain",
+      "content-range": "bytes 0-9/5000"
+     },
+     "order": [
+      "content-type",
+      "content-range"
+     ],
+     "body_len": 10,
+     "body_head": "line00000\n",
+     "body_tail": "line00000\n"
+    },
+    {
+     "hdrs": {
+      "content-type": "text/plain",
+      "content-range": "bytes 0-9/5000"
+     },
+     "order": [
+      "content-type",
+      "content-range"
+     ],
+     "body_len": 10,
+     "body_head": "line00000\n",
+     "body_tail": "line00000\n"
+    },
+    {
+     "end": true,
+     "tail": "--\r\n"
+    }
+   ],
+   "body_head": null,
+   "closed": false,
+   "timeout": false,
+   "resp_bytes": 499
+  },
+  {
+   "case": "open_closed",
+   "code": 206,
+   "status_line": "HTTP/1.1 206 Partial Content",
+   "hdr_order": [
+    "server",
+    "date",
+    "content-type",
+    "content-length",
+    "last-modified",
+    "connection",
+    "etag"
+   ],
+   "content_type": "multipart/byteranges; boundary=00000000000000000007",
+   "content_length": "224",
+   "content_range": null,
+   "etag": "\"6b252f5f-1388\"",
+   "accept_ranges": null,
+   "connection": "keep-alive",
+   "body_len": 224,
+   "boundary_len": 20,
+   "boundary_shape": "xxxxxxxxxxxxxxxxxxxx",
+   "parts": [
+    {
+     "hdrs": {
+      "content-type": "text/plain",
+      "content-range": "bytes 4990-4999/5000"
+     },
+     "order": [
+      "content-type",
+      "content-range"
+     ],
+     "body_len": 10,
+     "body_head": "line00499\n",
+     "body_tail": "line00499\n"
+    },
+    {
+     "hdrs": {
+      "content-type": "text/plain",
+      "content-range": "bytes 0-9/5000"
+     },
+     "order": [
+      "content-type",
+      "content-range"
+     ],
+     "body_len": 10,
+     "body_head": "line00000\n",
+     "body_tail": "line00000\n"
+    },
+    {
+     "end": true,
+     "tail": "--\r\n"
+    }
+   ],
+   "body_head": null,
+   "closed": false,
+   "timeout": false,
+   "resp_bytes": 505
+  },
+  {
+   "case": "head_multi",
+   "code": 206,
+   "status_line": "HTTP/1.1 206 Partial Content",
+   "hdr_order": [
+    "server",
+    "date",
+    "content-type",
+    "content-length",
+    "last-modified",
+    "connection",
+    "etag"
+   ],
+   "content_type": "multipart/byteranges; boundary=00000000000000000008",
+   "content_length": "220",
+   "content_range": null,
+   "etag": "\"6b252f5f-1388\"",
+   "accept_ranges": null,
+   "connection": "keep-alive",
+   "body_len": 0,
+   "boundary_len": 20,
+   "boundary_shape": "xxxxxxxxxxxxxxxxxxxx",
+   "parts": [],
+   "body_head": "",
+   "closed": false,
+   "timeout": true,
+   "resp_bytes": 281
+  },
+  {
+   "case": "space_after_comma",
+   "code": 206,
+   "status_line": "HTTP/1.1 206 Partial Content",
+   "hdr_order": [
+    "server",
+    "date",
+    "content-type",
+    "content-length",
+    "last-modified",
+    "connection",
+    "etag"
+   ],
+   "content_type": "multipart/byteranges; boundary=00000000000000000009",
+   "content_length": "220",
+   "content_range": null,
+   "etag": "\"6b252f5f-1388\"",
+   "accept_ranges": null,
+   "connection": "keep-alive",
+   "body_len": 220,
+   "boundary_len": 20,
+   "boundary_shape": "xxxxxxxxxxxxxxxxxxxx",
+   "parts": [
+    {
+     "hdrs": {
+      "content-type": "text/plain",
+      "content-range": "bytes 0-9/5000"
+     },
+     "order": [
+      "content-type",
+      "content-range"
+     ],
+     "body_len": 10,
+     "body_head": "line00000\n",
+     "body_tail": "line00000\n"
+    },
+    {
+     "hdrs": {
+      "content-type": "text/plain",
+      "content-range": "bytes 20-29/5000"
+     },
+     "order": [
+      "content-type",
+      "content-range"
+     ],
+     "body_len": 10,
+     "body_head": "line00002\n",
+     "body_tail": "line00002\n"
+    },
+    {
+     "end": true,
+     "tail": "--\r\n"
+    }
+   ],
+   "body_head": null,
+   "closed": false,
+   "timeout": false,
+   "resp_bytes": 501
+  },
+  {
+   "case": "invalid_elem",
+   "code": 416,
+   "status_line": "HTTP/1.1 416 Requested Range Not Satisfiable",
+   "hdr_order": [
+    "server",
+    "date",
+    "content-type",
+    "content-length",
+    "connection",
+    "content-range"
+   ],
+   "content_type": "text/html",
+   "content_length": "206",
+   "content_range": "bytes */5000",
+   "etag": null,
+   "accept_ranges": null,
+   "connection": "keep-alive",
+   "body_len": 206,
+   "boundary_len": null,
+   "boundary_shape": null,
+   "parts": null,
+   "body_head": "<html>\r\n<head><title>416 Requested Range Not Satisfiable</ti",
+   "closed": false,
+   "timeout": false,
+   "resp_bytes": 421
+  },
+  {
+   "case": "empty_elem",
+   "code": 416,
+   "status_line": "HTTP/1.1 416 Requested Range Not Satisfiable",
+   "hdr_order": [
+    "server",
+    "date",
+    "content-type",
+    "content-length",
+    "connection",
+    "content-range"
+   ],
+   "content_type": "text/html",
+   "content_length": "206",
+   "content_range": "bytes */5000",
+   "etag": null,
+   "accept_ranges": null,
+   "connection": "keep-alive",
+   "body_len": 206,
+   "boundary_len": null,
+   "boundary_shape": null,
+   "parts": null,
+   "body_head": "<html>\r\n<head><title>416 Requested Range Not Satisfiable</ti",
+   "closed": false,
+   "timeout": false,
+   "resp_bytes": 421
+  },
+  {
+   "case": "trailing_comma",
+   "code": 416,
+   "status_line": "HTTP/1.1 416 Requested Range Not Satisfiable",
+   "hdr_order": [
+    "server",
+    "date",
+    "content-type",
+    "content-length",
+    "connection",
+    "content-range"
+   ],
+   "content_type": "text/html",
+   "content_length": "206",
+   "content_range": "bytes */5000",
+   "etag": null,
+   "accept_ranges": null,
+   "connection": "keep-alive",
+   "body_len": 206,
+   "boundary_len": null,
+   "boundary_shape": null,
+   "parts": null,
+   "body_head": "<html>\r\n<head><title>416 Requested Range Not Satisfiable</ti",
+   "closed": false,
+   "timeout": false,
+   "resp_bytes": 421
+  },
+  {
+   "case": "tiny_multi",
+   "code": 206,
+   "status_line": "HTTP/1.1 206 Partial Content",
+   "hdr_order": [
+    "server",
+    "date",
+    "content-type",
+    "content-length",
+    "last-modified",
+    "connection",
+    "etag"
+   ],
+   "content_type": "multipart/byteranges; boundary=00000000000000000010",
+   "content_length": "196",
+   "content_range": null,
+   "etag": "\"6b252f5f-6\"",
+   "accept_ranges": null,
+   "connection": "keep-alive",
+   "body_len": 196,
+   "boundary_len": 20,
+   "boundary_shape": "xxxxxxxxxxxxxxxxxxxx",
+   "parts": [
+    {
+     "hdrs": {
+      "content-type": "text/plain",
+      "content-range": "bytes 0-1/6"
+     },
+     "order": [
+      "content-type",
+      "content-range"
+     ],
+     "body_len": 2,
+     "body_head": "he",
+     "body_tail": "he"
+    },
+    {
+     "hdrs": {
+      "content-type": "text/plain",
+      "content-range": "bytes 3-4/6"
+     },
+     "order": [
+      "content-type",
+      "content-range"
+     ],
+     "body_len": 2,
+     "body_head": "lo",
+     "body_tail": "lo"
+    },
+    {
+     "end": true,
+     "tail": "--\r\n"
+    }
+   ],
+   "body_head": null,
+   "closed": false,
+   "timeout": false,
+   "resp_bytes": 474
+  },
+  {
+   "case": "blob_multi",
+   "code": 206,
+   "status_line": "HTTP/1.1 206 Partial Content",
+   "hdr_order": [
+    "server",
+    "date",
+    "content-type",
+    "content-length",
+    "last-modified",
+    "connection",
+    "etag"
+   ],
+   "content_type": "multipart/byteranges; boundary=00000000000000000011",
+   "content_length": "210",
+   "content_range": null,
+   "etag": "\"6b252f5f-400\"",
+   "accept_ranges": null,
+   "connection": "keep-alive",
+   "body_len": 210,
+   "boundary_len": 20,
+   "boundary_shape": "xxxxxxxxxxxxxxxxxxxx",
+   "parts": [
+    {
+     "hdrs": {
+      "content-type": "text/plain",
+      "content-range": "bytes 0-3/1024"
+     },
+     "order": [
+      "content-type",
+      "content-range"
+     ],
+     "body_len": 4,
+     "body_head": "\u0000\u0001\u0002\u0003",
+     "body_tail": "\u0000\u0001\u0002\u0003"
+    },
+    {
+     "hdrs": {
+      "content-type": "text/plain",
+      "content-range": "bytes 100-103/1024"
+     },
+     "order": [
+      "content-type",
+      "content-range"
+     ],
+     "body_len": 4,
+     "body_head": "defg",
+     "body_tail": "defg"
+    },
+    {
+     "end": true,
+     "tail": "--\r\n"
+    }
+   ],
+   "body_head": null,
+   "closed": false,
+   "timeout": false,
+   "resp_bytes": 490
+  },
+  {
+   "case": "clamp_multi",
+   "code": 206,
+   "status_line": "HTTP/1.1 206 Partial Content",
+   "hdr_order": [
+    "server",
+    "date",
+    "content-type",
+    "content-length",
+    "last-modified",
+    "connection",
+    "etag"
+   ],
+   "content_type": "multipart/byteranges; boundary=00000000000000000012",
+   "content_length": "224",
+   "content_range": null,
+   "etag": "\"6b252f5f-1388\"",
+   "accept_ranges": null,
+   "connection": "keep-alive",
+   "body_len": 224,
+   "boundary_len": 20,
+   "boundary_shape": "xxxxxxxxxxxxxxxxxxxx",
+   "parts": [
+    {
+     "hdrs": {
+      "content-type": "text/plain",
+      "content-range": "bytes 4990-4999/5000"
+     },
+     "order": [
+      "content-type",
+      "content-range"
+     ],
+     "body_len": 10,
+     "body_head": "line00499\n",
+     "body_tail": "line00499\n"
+    },
+    {
+     "hdrs": {
+      "content-type": "text/plain",
+      "content-range": "bytes 0-9/5000"
+     },
+     "order": [
+      "content-type",
+      "content-range"
+     ],
+     "body_len": 10,
+     "body_head": "line00000\n",
+     "body_tail": "line00000\n"
+    },
+    {
+     "end": true,
+     "tail": "--\r\n"
+    }
+   ],
+   "body_head": null,
+   "closed": false,
+   "timeout": false,
+   "resp_bytes": 505
+  },
+  {
+   "case": "whole_plus",
+   "code": 200,
+   "status_line": "HTTP/1.1 200 OK",
+   "hdr_order": [
+    "server",
+    "date",
+    "content-type",
+    "content-length",
+    "last-modified",
+    "connection",
+    "etag",
+    "accept-ranges"
+   ],
+   "content_type": "text/plain",
+   "content_length": "5000",
+   "content_range": null,
+   "etag": "\"6b252f5f-1388\"",
+   "accept_ranges": "bytes",
+   "connection": "keep-alive",
+   "body_len": 5000,
+   "boundary_len": null,
+   "boundary_shape": null,
+   "parts": null,
+   "body_head": "line00000\nline00001\nline00002\nline00003\nline00004\nline00005\n",
+   "closed": false,
+   "timeout": false,
+   "resp_bytes": 5250
+  },
+  {
+   "case": "suffix_zero_multi",
+   "code": 206,
+   "status_line": "HTTP/1.1 206 Partial Content",
+   "hdr_order": [
+    "server",
+    "date",
+    "content-type",
+    "content-length",
+    "last-modified",
+    "connection",
+    "etag",
+    "content-range"
+   ],
+   "content_type": "text/plain",
+   "content_length": "10",
+   "content_range": "bytes 0-9/5000",
+   "etag": "\"6b252f5f-1388\"",
+   "accept_ranges": null,
+   "connection": "keep-alive",
+   "body_len": 10,
+   "boundary_len": null,
+   "boundary_shape": null,
+   "parts": null,
+   "body_head": "line00000\n",
+   "closed": false,
+   "timeout": false,
+   "resp_bytes": 280
+  },
+  {
+   "case": "rev_elem_multi",
+   "code": 206,
+   "status_line": "HTTP/1.1 206 Partial Content",
+   "hdr_order": [
+    "server",
+    "date",
+    "content-type",
+    "content-length",
+    "last-modified",
+    "connection",
+    "etag",
+    "content-range"
+   ],
+   "content_type": "text/plain",
+   "content_length": "10",
+   "content_range": "bytes 0-9/5000",
+   "etag": "\"6b252f5f-1388\"",
+   "accept_ranges": null,
+   "connection": "keep-alive",
+   "body_len": 10,
+   "boundary_len": null,
+   "boundary_shape": null,
+   "parts": null,
+   "body_head": "line00000\n",
+   "closed": false,
+   "timeout": false,
+   "resp_bytes": 280
+  },
+  {
+   "case": "many_ranges",
+   "code": 206,
+   "status_line": "HTTP/1.1 206 Partial Content",
+   "hdr_order": [
+    "server",
+    "date",
+    "content-type",
+    "content-length",
+    "last-modified",
+    "connection",
+    "etag"
+   ],
+   "content_type": "multipart/byteranges; boundary=00000000000000000013",
+   "content_length": "3034",
+   "content_range": null,
+   "etag": "\"6b252f5f-1388\"",
+   "accept_ranges": null,
+   "connection": "keep-alive",
+   "body_len": 3034,
+   "boundary_len": 20,
+   "boundary_shape": "xxxxxxxxxxxxxxxxxxxx",
+   "parts": [
+    {
+     "hdrs": {
+      "content-type": "text/plain",
+      "content-range": "bytes 0-9/5000"
+     },
+     "order": [
+      "content-type",
+      "content-range"
+     ],
+     "body_len": 10,
+     "body_head": "line00000\n",
+     "body_tail": "line00000\n"
+    },
+    {
+     "hdrs": {
+      "content-type": "text/plain",
+      "content-range": "bytes 100-109/5000"
+     },
+     "order": [
+      "content-type",
+      "content-range"
+     ],
+     "body_len": 10,
+     "body_head": "line00010\n",
+     "body_tail": "line00010\n"
+    },
+    {
+     "hdrs": {
+      "content-type": "text/plain",
+      "content-range": "bytes 200-209/5000"
+     },
+     "order": [
+      "content-type",
+      "content-range"
+     ],
+     "body_len": 10,
+     "body_head": "line00020\n",
+     "body_tail": "line00020\n"
+    },
+    {
+     "hdrs": {
+      "content-type": "text/plain",
+      "content-range": "bytes 300-309/5000"
+     },
+     "order": [
+      "content-type",
+      "content-range"
+     ],
+     "body_len": 10,
+     "body_head": "line00030\n",
+     "body_tail": "line00030\n"
+    },
+    {
+     "hdrs": {
+      "content-type": "text/plain",
+      "content-range": "bytes 400-409/5000"
+     },
+     "order": [
+      "content-type",
+      "content-range"
+     ],
+     "body_len": 10,
+     "body_head": "line00040\n",
+     "body_tail": "line00040\n"
+    },
+    {
+     "hdrs": {
+      "content-type": "text/plain",
+      "content-range": "bytes 500-509/5000"
+     },
+     "order": [
+      "content-type",
+      "content-range"
+     ],
+     "body_len": 10,
+     "body_head": "line00050\n",
+     "body_tail": "line00050\n"
+    },
+    {
+     "hdrs": {
+      "content-type": "text/plain",
+      "content-range": "bytes 600-609/5000"
+     },
+     "order": [
+      "content-type",
+      "content-range"
+     ],
+     "body_len": 10,
+     "body_head": "line00060\n",
+     "body_tail": "line00060\n"
+    },
+    {
+     "hdrs": {
+      "content-type": "text/plain",
+      "content-range": "bytes 700-709/5000"
+     },
+     "order": [
+      "content-type",
+      "content-range"
+     ],
+     "body_len": 10,
+     "body_head": "line00070\n",
+     "body_tail": "line00070\n"
+    },
+    {
+     "hdrs": {
+      "content-type": "text/plain",
+      "content-range": "bytes 800-809/5000"
+     },
+     "order": [
+      "content-type",
+      "content-range"
+     ],
+     "body_len": 10,
+     "body_head": "line00080\n",
+     "body_tail": "line00080\n"
+    },
+    {
+     "hdrs": {
+      "content-type": "text/plain",
+      "content-range": "bytes 900-909/5000"
+     },
+     "order": [
+      "content-type",
+      "content-range"
+     ],
+     "body_len": 10,
+     "body_head": "line00090\n",
+     "body_tail": "line00090\n"
+    },
+    {
+     "hdrs": {
+      "content-type": "text/plain",
+      "content-range": "bytes 1000-1009/5000"
+     },
+     "order": [
+      "content-type",
+      "content-range"
+     ],
+     "body_len": 10,
+     "body_head": "line00100\n",
+     "body_tail": "line00100\n"
+    },
+    {
+     "hdrs": {
+      "content-type": "text/plain",
+      "content-range": "bytes 1100-1109/5000"
+     },
+     "order": [
+      "content-type",
+      "content-range"
+     ],
+     "body_len": 10,
+     "body_head": "line00110\n",
+     "body_tail": "line00110\n"
+    },
+    {
+     "hdrs": {
+      "content-type": "text/plain",
+      "content-range": "bytes 1200-1209/5000"
+     },
+     "order": [
+      "content-type",
+      "content-range"
+     ],
+     "body_len": 10,
+     "body_head": "line00120\n",
+     "body_tail": "line00120\n"
+    },
+    {
+     "hdrs": {
+      "content-type": "text/plain",
+      "content-range": "bytes 1300-1309/5000"
+     },
+     "order": [
+      "content-type",
+      "content-range"
+     ],
+     "body_len": 10,
+     "body_head": "line00130\n",
+     "body_tail": "line00130\n"
+    },
+    {
+     "hdrs": {
+      "content-type": "text/plain",
+      "content-range": "bytes 1400-1409/5000"
+     },
+     "order": [
+      "content-type",
+      "content-range"
+     ],
+     "body_len": 10,
+     "body_head": "line00140\n",
+     "body_tail": "line00140\n"
+    },
+    {
+     "hdrs": {
+      "content-type": "text/plain",
+      "content-range": "bytes 1500-1509/5000"
+     },
+     "order": [
+      "content-type",
+      "content-range"
+     ],
+     "body_len": 10,
+     "body_head": "line00150\n",
+     "body_tail": "line00150\n"
+    },
+    {
+     "hdrs": {
+      "content-type": "text/plain",
+      "content-range": "bytes 1600-1609/5000"
+     },
+     "order": [
+      "content-type",
+      "content-range"
+     ],
+     "body_len": 10,
+     "body_head": "line00160\n",
+     "body_tail": "line00160\n"
+    },
+    {
+     "hdrs": {
+      "content-type": "text/plain",
+      "content-range": "bytes 1700-1709/5000"
+     },
+     "order": [
+      "content-type",
+      "content-range"
+     ],
+     "body_len": 10,
+     "body_head": "line00170\n",
+     "body_tail": "line00170\n"
+    },
+    {
+     "hdrs": {
+      "content-type": "text/plain",
+      "content-range": "bytes 1800-1809/5000"
+     },
+     "order": [
+      "content-type",
+      "content-range"
+     ],
+     "body_len": 10,
+     "body_head": "line00180\n",
+     "body_tail": "line00180\n"
+    },
+    {
+     "hdrs": {
+      "content-type": "text/plain",
+      "content-range": "bytes 1900-1909/5000"
+     },
+     "order": [
+      "content-type",
+      "content-range"
+     ],
+     "body_len": 10,
+     "body_head": "line00190\n",
+     "body_tail": "line00190\n"
+    },
+    {
+     "hdrs": {
+      "content-type": "text/plain",
+      "content-range": "bytes 2000-2009/5000"
+     },
+     "order": [
+      "content-type",
+      "content-range"
+     ],
+     "body_len": 10,
+     "body_head": "line00200\n",
+     "body_tail": "line00200\n"
+    },
+    {
+     "hdrs": {
+      "content-type": "text/plain",
+      "content-range": "bytes 2100-2109/5000"
+     },
+     "order": [
+      "content-type",
+      "content-range"
+     ],
+     "body_len": 10,
+     "body_head": "line00210\n",
+     "body_tail": "line00210\n"
+    },
+    {
+     "hdrs": {
+      "content-type": "text/plain",
+      "content-range": "bytes 2200-2209/5000"
+     },
+     "order": [
+      "content-type",
+      "content-range"
+     ],
+     "body_len": 10,
+     "body_head": "line00220\n",
+     "body_tail": "line00220\n"
+    },
+    {
+     "hdrs": {
+      "content-type": "text/plain",
+      "content-range": "bytes 2300-2309/5000"
+     },
+     "order": [
+      "content-type",
+      "content-range"
+     ],
+     "body_len": 10,
+     "body_head": "line00230\n",
+     "body_tail": "line00230\n"
+    },
+    {
+     "hdrs": {
+      "content-type": "text/plain",
+      "content-range": "bytes 2400-2409/5000"
+     },
+     "order": [
+      "content-type",
+      "content-range"
+     ],
+     "body_len": 10,
+     "body_head": "line00240\n",
+     "body_tail": "line00240\n"
+    },
+    {
+     "hdrs": {
+      "content-type": "text/plain",
+      "content-range": "bytes 2500-2509/5000"
+     },
+     "order": [
+      "content-type",
+      "content-range"
+     ],
+     "body_len": 10,
+     "body_head": "line00250\n",
+     "body_tail": "line00250\n"
+    },
+    {
+     "hdrs": {
+      "content-type": "text/plain",
+      "content-range": "bytes 2600-2609/5000"
+     },
+     "order": [
+      "content-type",
+      "content-range"
+     ],
+     "body_len": 10,
+     "body_head": "line00260\n",
+     "body_tail": "line00260\n"
+    },
+    {
+     "hdrs": {
+      "content-type": "text/plain",
+      "content-range": "bytes 2700-2709/5000"
+     },
+     "order": [
+      "content-type",
+      "content-range"
+     ],
+     "body_len": 10,
+     "body_head": "line00270\n",
+     "body_tail": "line00270\n"
+    },
+    {
+     "hdrs": {
+      "content-type": "text/plain",
+      "content-range": "bytes 2800-2809/5000"
+     },
+     "order": [
+      "content-type",
+      "content-range"
+     ],
+     "body_len": 10,
+     "body_head": "line00280\n",
+     "body_tail": "line00280\n"
+    },
+    {
+     "hdrs": {
+      "content-type": "text/plain",
+      "content-range": "bytes 2900-2909/5000"
+     },
+     "order": [
+      "content-type",
+      "content-range"
+     ],
+     "body_len": 10,
+     "body_head": "line00290\n",
+     "body_tail": "line00290\n"
+    },
+    {
+     "end": true,
+     "tail": "--\r\n"
+    }
+   ],
+   "body_head": null,
+   "closed": false,
+   "timeout": false,
+   "resp_bytes": 3316
+  },
+  {
+   "case": "range_dir",
+   "code": 301,
+   "status_line": "HTTP/1.1 301 Moved Permanently",
+   "hdr_order": [
+    "server",
+    "date",
+    "content-type",
+    "content-length",
+    "location",
+    "connection"
+   ],
+   "content_type": "text/html",
+   "content_length": "178",
+   "content_range": null,
+   "etag": null,
+   "accept_ranges": null,
+   "connection": "keep-alive",
+   "body_len": 178,
+   "boundary_len": null,
+   "boundary_shape": null,
+   "parts": null,
+   "body_head": "<html>\r\n<head><title>301 Moved Permanently</title></head>\r\n<",
+   "closed": false,
+   "timeout": false,
+   "resp_bytes": 381
+  },
+  {
+   "case": "range_404",
+   "code": 404,
+   "status_line": "HTTP/1.1 404 Not Found",
+   "hdr_order": [
+    "server",
+    "date",
+    "content-type",
+    "content-length",
+    "connection"
+   ],
+   "content_type": "text/html",
+   "content_length": "162",
+   "content_range": null,
+   "etag": null,
+   "accept_ranges": null,
+   "connection": "keep-alive",
+   "body_len": 162,
+   "boundary_len": null,
+   "boundary_shape": null,
+   "parts": null,
+   "body_head": "<html>\r\n<head><title>404 Not Found</title></head>\r\n<body>\r\n<",
+   "closed": false,
+   "timeout": false,
+   "resp_bytes": 326
+  },
+  {
+   "case": "single_still",
+   "code": 206,
+   "status_line": "HTTP/1.1 206 Partial Content",
+   "hdr_order": [
+    "server",
+    "date",
+    "content-type",
+    "content-length",
+    "last-modified",
+    "connection",
+    "etag",
+    "content-range"
+   ],
+   "content_type": "text/plain",
+   "content_length": "10",
+   "content_range": "bytes 0-9/5000",
+   "etag": "\"6b252f5f-1388\"",
+   "accept_ranges": null,
+   "connection": "keep-alive",
+   "body_len": 10,
+   "boundary_len": null,
+   "boundary_shape": null,
+   "parts": null,
+   "body_head": "line00000\n",
+   "closed": false,
+   "timeout": false,
+   "resp_bytes": 280
+  },
+  {
+   "case": "post_multi",
+   "code": 405,
+   "status_line": "HTTP/1.1 405 Not Allowed",
+   "hdr_order": [
+    "server",
+    "date",
+    "content-type",
+    "content-length",
+    "connection"
+   ],
+   "content_type": "text/html",
+   "content_length": "166",
+   "content_range": null,
+   "etag": null,
+   "accept_ranges": null,
+   "connection": "keep-alive",
+   "body_len": 166,
+   "boundary_len": null,
+   "boundary_shape": null,
+   "parts": null,
+   "body_head": "<html>\r\n<head><title>405 Not Allowed</title></head>\r\n<body>\r",
+   "closed": false,
+   "timeout": false,
+   "resp_bytes": 332
+  },
+  {
+   "case": "ifnone_star_multi",
+   "code": 304,
+   "status_line": "HTTP/1.1 304 Not Modified",
+   "hdr_order": [
+    "server",
+    "date",
+    "last-modified",
+    "connection",
+    "etag"
+   ],
+   "content_type": "",
+   "content_length": null,
+   "content_range": null,
+   "etag": "\"6b252f5f-1388\"",
+   "accept_ranges": null,
+   "connection": "keep-alive",
+   "body_len": 0,
+   "boundary_len": null,
+   "boundary_shape": null,
+   "parts": null,
+   "body_head": "",
+   "closed": false,
+   "timeout": true,
+   "resp_bytes": 190
+  },
+  {
+   "case": "unit_case_multi",
+   "code": 206,
+   "status_line": "HTTP/1.1 206 Partial Content",
+   "hdr_order": [
+    "server",
+    "date",
+    "content-type",
+    "content-length",
+    "last-modified",
+    "connection",
+    "etag"
+   ],
+   "content_type": "multipart/byteranges; boundary=00000000000000000014",
+   "content_length": "220",
+   "content_range": null,
+   "etag": "\"6b252f5f-1388\"",
+   "accept_ranges": null,
+   "connection": "keep-alive",
+   "body_len": 220,
+   "boundary_len": 20,
+   "boundary_shape": "xxxxxxxxxxxxxxxxxxxx",
+   "parts": [
+    {
+     "hdrs": {
+      "content-type": "text/plain",
+      "content-range": "bytes 0-9/5000"
+     },
+     "order": [
+      "content-type",
+      "content-range"
+     ],
+     "body_len": 10,
+     "body_head": "line00000\n",
+     "body_tail": "line00000\n"
+    },
+    {
+     "hdrs": {
+      "content-type": "text/plain",
+      "content-range": "bytes 20-29/5000"
+     },
+     "order": [
+      "content-type",
+      "content-range"
+     ],
+     "body_len": 10,
+     "body_head": "line00002\n",
+     "body_tail": "line00002\n"
+    },
+    {
+     "end": true,
+     "tail": "--\r\n"
+    }
+   ],
+   "body_head": null,
+   "closed": false,
+   "timeout": false,
+   "resp_bytes": 501
+  },
+  {
+   "case": "unit_other_multi",
+   "code": 200,
+   "status_line": "HTTP/1.1 200 OK",
+   "hdr_order": [
+    "server",
+    "date",
+    "content-type",
+    "content-length",
+    "last-modified",
+    "connection",
+    "etag",
+    "accept-ranges"
+   ],
+   "content_type": "text/plain",
+   "content_length": "5000",
+   "content_range": null,
+   "etag": "\"6b252f5f-1388\"",
+   "accept_ranges": "bytes",
+   "connection": "keep-alive",
+   "body_len": 5000,
+   "boundary_len": null,
+   "boundary_shape": null,
+   "parts": null,
+   "body_head": "line00000\nline00001\nline00002\nline00003\nline00004\nline00005\n",
+   "closed": false,
+   "timeout": false,
+   "resp_bytes": 5250
+  },
+  {
+   "case": "ows_eq_multi",
+   "code": 200,
+   "status_line": "HTTP/1.1 200 OK",
+   "hdr_order": [
+    "server",
+    "date",
+    "content-type",
+    "content-length",
+    "last-modified",
+    "connection",
+    "etag",
+    "accept-ranges"
+   ],
+   "content_type": "text/plain",
+   "content_length": "5000",
+   "content_range": null,
+   "etag": "\"6b252f5f-1388\"",
+   "accept_ranges": "bytes",
+   "connection": "keep-alive",
+   "body_len": 5000,
+   "boundary_len": null,
+   "boundary_shape": null,
+   "parts": null,
+   "body_head": "line00000\nline00001\nline00002\nline00003\nline00004\nline00005\n",
+   "closed": false,
+   "timeout": false,
+   "resp_bytes": 5250
+  },
+  {
+   "case": "big_suffix_multi",
+   "code": 200,
+   "status_line": "HTTP/1.1 200 OK",
+   "hdr_order": [
+    "server",
+    "date",
+    "content-type",
+    "content-length",
+    "last-modified",
+    "connection",
+    "etag",
+    "accept-ranges"
+   ],
+   "content_type": "text/plain",
+   "content_length": "5000",
+   "content_range": null,
+   "etag": "\"6b252f5f-1388\"",
+   "accept_ranges": "bytes",
+   "connection": "keep-alive",
+   "body_len": 5000,
+   "boundary_len": null,
+   "boundary_shape": null,
+   "parts": null,
+   "body_head": "line00000\nline00001\nline00002\nline00003\nline00004\nline00005\n",
+   "closed": false,
+   "timeout": false,
+   "resp_bytes": 5250
+  },
+  {
+   "case": "three_ranges",
+   "code": 206,
+   "status_line": "HTTP/1.1 206 Partial Content",
+   "hdr_order": [
+    "server",
+    "date",
+    "content-type",
+    "content-length",
+    "last-modified",
+    "connection",
+    "etag"
+   ],
+   "content_type": "multipart/byteranges; boundary=00000000000000000015",
+   "content_length": "321",
+   "content_range": null,
+   "etag": "\"6b252f5f-1388\"",
+   "accept_ranges": null,
+   "connection": "keep-alive",
+   "body_len": 321,
+   "boundary_len": 20,
+   "boundary_shape": "xxxxxxxxxxxxxxxxxxxx",
+   "parts": [
+    {
+     "hdrs": {
+      "content-type": "text/plain",
+      "content-range": "bytes 0-9/5000"
+     },
+     "order": [
+      "content-type",
+      "content-range"
+     ],
+     "body_len": 10,
+     "body_head": "line00000\n",
+     "body_tail": "line00000\n"
+    },
+    {
+     "hdrs": {
+      "content-type": "text/plain",
+      "content-range": "bytes 100-109/5000"
+     },
+     "order": [
+      "content-type",
+      "content-range"
+     ],
+     "body_len": 10,
+     "body_head": "line00010\n",
+     "body_tail": "line00010\n"
+    },
+    {
+     "hdrs": {
+      "content-type": "text/plain",
+      "content-range": "bytes 200-209/5000"
+     },
+     "order": [
+      "content-type",
+      "content-range"
+     ],
+     "body_len": 10,
+     "body_head": "line00020\n",
+     "body_tail": "line00020\n"
+    },
+    {
+     "end": true,
+     "tail": "--\r\n"
+    }
+   ],
+   "body_head": null,
+   "closed": false,
+   "timeout": false,
+   "resp_bytes": 602
+  },
+  {
+   "case": "ifrange_etag_match",
+   "code": 206,
+   "status_line": "HTTP/1.1 206 Partial Content",
+   "hdr_order": [
+    "server",
+    "date",
+    "content-type",
+    "content-length",
+    "last-modified",
+    "connection",
+    "etag"
+   ],
+   "content_type": "multipart/byteranges; boundary=00000000000000000016",
+   "content_length": "220",
+   "content_range": null,
+   "etag": "\"6b252f5f-1388\"",
+   "accept_ranges": null,
+   "connection": "keep-alive",
+   "body_len": 220,
+   "boundary_len": 20,
+   "boundary_shape": "xxxxxxxxxxxxxxxxxxxx",
+   "parts": [
+    {
+     "hdrs": {
+      "content-type": "text/plain",
+      "content-range": "bytes 0-9/5000"
+     },
+     "order": [
+      "content-type",
+      "content-range"
+     ],
+     "body_len": 10,
+     "body_head": "line00000\n",
+     "body_tail": "line00000\n"
+    },
+    {
+     "hdrs": {
+      "content-type": "text/plain",
+      "content-range": "bytes 20-29/5000"
+     },
+     "order": [
+      "content-type",
+      "content-range"
+     ],
+     "body_len": 10,
+     "body_head": "line00002\n",
+     "body_tail": "line00002\n"
+    },
+    {
+     "end": true,
+     "tail": "--\r\n"
+    }
+   ],
+   "body_head": null,
+   "closed": false,
+   "timeout": false,
+   "resp_bytes": 501
+  },
+  {
+   "case": "ifrange_etag_mismatch",
+   "code": 200,
+   "status_line": "HTTP/1.1 200 OK",
+   "hdr_order": [
+    "server",
+    "date",
+    "content-type",
+    "content-length",
+    "last-modified",
+    "connection",
+    "etag",
+    "accept-ranges"
+   ],
+   "content_type": "text/plain",
+   "content_length": "5000",
+   "content_range": null,
+   "etag": "\"6b252f5f-1388\"",
+   "accept_ranges": "bytes",
+   "connection": "keep-alive",
+   "body_len": 5000,
+   "boundary_len": null,
+   "boundary_shape": null,
+   "parts": null,
+   "body_head": "line00000\nline00001\nline00002\nline00003\nline00004\nline00005\n",
+   "closed": false,
+   "timeout": false,
+   "resp_bytes": 5250
+  },
+  {
+   "case": "ifrange_date_match2",
+   "code": 206,
+   "status_line": "HTTP/1.1 206 Partial Content",
+   "hdr_order": [
+    "server",
+    "date",
+    "content-type",
+    "content-length",
+    "last-modified",
+    "connection",
+    "etag"
+   ],
+   "content_type": "multipart/byteranges; boundary=00000000000000000017",
+   "content_length": "220",
+   "content_range": null,
+   "etag": "\"6b252f5f-1388\"",
+   "accept_ranges": null,
+   "connection": "keep-alive",
+   "body_len": 220,
+   "boundary_len": 20,
+   "boundary_shape": "xxxxxxxxxxxxxxxxxxxx",
+   "parts": [
+    {
+     "hdrs": {
+      "content-type": "text/plain",
+      "content-range": "bytes 0-9/5000"
+     },
+     "order": [
+      "content-type",
+      "content-range"
+     ],
+     "body_len": 10,
+     "body_head": "line00000\n",
+     "body_tail": "line00000\n"
+    },
+    {
+     "hdrs": {
+      "content-type": "text/plain",
+      "content-range": "bytes 20-29/5000"
+     },
+     "order": [
+      "content-type",
+      "content-range"
+     ],
+     "body_len": 10,
+     "body_head": "line00002\n",
+     "body_tail": "line00002\n"
+    },
+    {
+     "end": true,
+     "tail": "--\r\n"
+    }
+   ],
+   "body_head": null,
+   "closed": false,
+   "timeout": false,
+   "resp_bytes": 501
+  }
+ ]
+}
