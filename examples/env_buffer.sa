@@ -1,0 +1,137 @@
+// env_buffer family (unit 63a): data/len/free over the interp
+// fmt_buffers table (same table as fmt_buffer_*/env_xdg
+// handles). Absent handle: data 0, len 0, free 0 (free always
+// 0, incl. 0/negative/double free). Empty-string handle data
+// is non-null. Cross-family read/free share the table.
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_env_set_var(&key: ptr, klen: u64, &val: ptr, vlen: u64) -> i32
+@extern sa_env_xdg_data_home_dir() -> u64
+@extern sa_env_buffer_data(h: u64) -> ptr
+@extern sa_env_buffer_len(h: u64) -> u64
+@extern sa_env_buffer_free(h: u64) -> i32
+@extern sa_fmt_buffer_len(h: u64) -> u64
+@extern sa_fmt_buffer_free(h: u64) -> i32
+@extern sa_fmt_bytes(&data: ptr, len: u64) -> u64
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@const K_XDG = utf8:"XDG_DATA_HOME"
+@const V_XDATA = utf8:"/x/data"
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_ENTRY:
+    cnt = 0
+    neg1 = sub 0, 1
+
+    r = call @sa_env_set_var(&K_XDG, 13, &V_XDATA, 7)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    h = call @sa_env_xdg_data_home_dir()
+    c = sgt h, 0
+    cnt = add cnt, c
+    r = call @sa_env_buffer_len(h)
+    c = call @chk(r, 7)
+    cnt = add cnt, c
+    bp = call @sa_env_buffer_data(h)
+    c = sgt bp, 0
+    cnt = add cnt, c
+    r = load bp+0 as u8
+    c = call @chk(r, 47)
+    cnt = add cnt, c
+    r = load bp+1 as u8
+    c = call @chk(r, 120)
+    cnt = add cnt, c
+    r = load bp+2 as u8
+    c = call @chk(r, 47)
+    cnt = add cnt, c
+    r = load bp+3 as u8
+    c = call @chk(r, 100)
+    cnt = add cnt, c
+    r = load bp+4 as u8
+    c = call @chk(r, 97)
+    cnt = add cnt, c
+    r = load bp+5 as u8
+    c = call @chk(r, 116)
+    cnt = add cnt, c
+    r = load bp+6 as u8
+    c = call @chk(r, 97)
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_len(h)
+    c = call @chk(r, 7)
+    cnt = add cnt, c
+    r = call @sa_env_buffer_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_env_buffer_len(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_env_buffer_data(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_len(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_env_buffer_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    h2 = call @sa_fmt_bytes(&V_XDATA, 0)
+    c = sgt h2, 0
+    cnt = add cnt, c
+    r = call @sa_env_buffer_len(h2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    bp = call @sa_env_buffer_data(h2)
+    c = sgt bp, 0
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_free(h2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_env_buffer_len(h2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_env_buffer_data(h2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_env_buffer_len(999999)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_env_buffer_data(999999)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_env_buffer_free(999999)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_env_buffer_len(0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_env_buffer_data(0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_env_buffer_free(0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_env_buffer_len(neg1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_env_buffer_data(neg1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_env_buffer_free(neg1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    done = eq cnt, 32
+    br done -> L_OK, L_ERR
+L_OK:
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1

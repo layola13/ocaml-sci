@@ -175,6 +175,23 @@ const envTarget = {
     sa_env_xdg_data_dirs: () =>
       envXdgDirs("XDG_DATA_DIRS", "/usr/local/share/:/usr/share/"),
     sa_env_xdg_config_dirs: () => envXdgDirs("XDG_CONFIG_DIRS", "/etc/xdg"),
+    // env_buffer trio (unit 63a; interp fmt_buffers table, same
+    // Map as fmt_buffer_*/env_xdg handles): data intern ptr or
+    // 0 when absent, len 0 when absent, free always 0 (absent,
+    // 0 and negative handles included; interp Hashtbl.remove).
+    // Returned ptr is a fresh hostAlloc (interp intern cache;
+    // contents/length equal).
+    sa_env_buffer_data(h) {
+      const v = handles.get(Number(h));
+      return v === undefined ? 0n
+        : hostAlloc(Buffer.isBuffer(v) ? v : Buffer.from(v, "utf8"));
+    },
+    sa_env_buffer_len(h) {
+      const v = handles.get(Number(h));
+      return BigInt(v === undefined ? 0
+        : Buffer.isBuffer(v) ? v.length : Buffer.byteLength(v));
+    },
+    sa_env_buffer_free(h) { handles.delete(Number(h)); return 0n; },
     sa_modstate_get_u64: (k) => modstate.get(k) ?? 0n,
     sa_modstate_set_u64(k, v) { modstate.set(k, v); return 0n; },
     sa_math_floor: Math.floor, sa_math_ceil: Math.ceil,
