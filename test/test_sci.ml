@@ -94615,6 +94615,115 @@ L_N:
     call @sa_print_bytes(&ERR_MSG, 4)
     return 1
 |}) 0 "ok\n";
+  (* Allocation registry cut 4a: instruction-level load /
+     atomic_load checked-zero + memcpy source staging,
+     exact-base only.  13 checks, differential vs
+     interpreter: overshoot i64/u8/f64 loads read 0,
+     straddling loads zero-fill the past-end part (signed
+     straddle stays positive), atomic overshoot/straddle,
+     memcpy src overshoot zero-pads into dst, in-bounds
+     sign extension unchanged.  Interior/unknown bases
+     fall back (registered, cut 4c). *)
+  run_case "core_alloc_registry_cut4a" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@chk(v: i64, want: i64) -> i64:
+L_E:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    p = alloc 8
+    store p+0, 72623859790382856 as i64
+    v = load p+0 as i64
+    c = call @chk(v, 72623859790382856)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load p+4096 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load p+4096 as u8
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load p+4 as i64
+    c = call @chk(v, 16909060)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load p+7 as i16
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load p+4096 as f64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = atomic_load p+4096 as i64 seq_cst
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = atomic_load p+6 as i32 seq_cst
+    c = call @chk(v, 258)
+    cnt = add cnt, c
+    !c
+    !v
+    dst = alloc 8192
+    memcpy dst, p, 4096
+    v = load dst+0 as i64
+    c = call @chk(v, 72623859790382856)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load dst+8 as u8
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load dst+4095 as u8
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    !dst
+    q = alloc 8
+    store q+0, -1 as i64
+    v = load q+7 as i16
+    c = call @chk(v, 255)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load q+0 as i8
+    c = call @chk(v, -1)
+    cnt = add cnt, c
+    !c
+    !v
+    !q
+    !p
+    ok = eq cnt, 13
+    !cnt
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
   check "emit_c merge zext diff bits fails loudly"
     (emit_fails
        "@f(c: i64) -> i64:\nL_E:\n    p = alloc 8\n\
