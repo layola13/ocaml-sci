@@ -8,6 +8,7 @@ let zsets:(string,(string,float)Hashtbl.t)Hashtbl.t=Hashtbl.create 64
 let hlls:(string,(string,unit)Hashtbl.t)Hashtbl.t=Hashtbl.create 64
 (* Streams: entries in insertion order, id=(ms,seq), fields flat f/v list. *)
 let streams:(string,((int64*int64)*string list) list ref)Hashtbl.t=Hashtbl.create 64
+let groups:((string*string),string list ref)Hashtbl.t=Hashtbl.create 16
 let expiry:(string,float)Hashtbl.t=Hashtbl.create 64
 let watched:((string*string option) list) ref=ref []
 let tbl : (string,string) Hashtbl.t = Hashtbl.create 1024
@@ -62,6 +63,7 @@ let copy_entry a b =
   (match Hashtbl.find_opt hlls a with Some h -> Hashtbl.replace hlls b (Hashtbl.copy h) | None -> ());
   (match Hashtbl.find_opt streams a with Some r -> Hashtbl.replace streams b (ref !r) | None -> ());
   (match Hashtbl.find_opt expiry a with Some t -> Hashtbl.replace expiry b t | None -> ())
+let xpending k g = let pel=(match Hashtbl.find_opt groups (k,g) with Some r -> !r | None -> []) in Resp.Array (Some [Resp.Int (Int64.of_int (List.length pel));Resp.Bulk (List.nth_opt pel 0);Resp.Bulk (List.nth_opt (List.rev pel) 0);Resp.Array (Some [])])
 let exec args = (match args with _::k::_ -> ignore (expired k) | _ -> ()); match List.map String.uppercase_ascii args, args with
  | "PING"::_, _ -> Resp.Simple "PONG"
  | "ECHO"::_, _::v::_ -> Resp.Bulk (Some v)
@@ -896,9 +898,11 @@ let exec args = (match args with _::k::_ -> ignore (expired k) | _ -> ()); match
  | "XTRIM"::_, _::k::rest -> (match Hashtbl.find_opt streams k,rest with Some r,["MAXLEN";n]|Some r,["MAXLEN";"=";n]|Some r,["MAXLEN";"~";n]->let keep=int_of_string n in let before=List.length !r in if before>keep then r:=List.filteri (fun i _->i>=before-keep) !r;Resp.Int (Int64.of_int (before-List.length !r))|_->Resp.Int 0L)
  | "XDEL"::_, _::k::ids -> (match Hashtbl.find_opt streams k with None->Resp.Int 0L|Some r->let before=List.length !r in r:=List.filter (fun ((ms,seq),_)->not (List.mem (Printf.sprintf "%Ld-%Ld" ms seq) ids)) !r;Resp.Int (Int64.of_int (before-List.length !r)))
  | "XINFO"::_, _ -> Resp.Array (Some [])
+ | "XGROUP"::"CREATE"::_, _::_::k::g::_ -> Hashtbl.replace groups (k,g) (ref []);Resp.Simple "OK"
+ | "XGROUP"::"DESTROY"::_, _::_::k::g::_ -> Resp.Int (if Hashtbl.mem groups (k,g) then (Hashtbl.remove groups (k,g);1L) else 0L)
  | "XGROUP"::_, _ -> Resp.Simple "OK"
- | "XPENDING"::_, _ -> Resp.Array (Some [Resp.Int 0L;Resp.Bulk None;Resp.Bulk None;Resp.Array (Some [])])
- | "XACK"::_, _ -> Resp.Int 0L
+ | "XPENDING"::_, _::k::g::_ -> xpending k g
+ | "XACK"::_, _::k::g::ids -> (match Hashtbl.find_opt groups (k,g) with None->Resp.Int 0L|Some r->let b=List.length !r in r:=List.filter (fun id->not (List.mem id ids)) !r;Resp.Int (Int64.of_int (b-List.length !r)))
  | "XAUTOCLAIM"::_, _ -> Resp.Array (Some [Resp.Bulk (Some "0-0");Resp.Array (Some []);Resp.Array (Some [])])
  | "XCLAIM"::_, _ -> Resp.Array (Some [])
  | "XSETID"::_, _ -> Resp.Simple "OK"
@@ -913,6 +917,7 @@ let exec args = (match args with _::k::_ -> ignore (expired k) | _ -> ()); match
  | "DISCARD"::_, _ -> Resp.Simple "OK"
  | "WATCH"::_, _::ks -> watched:=List.map (fun k->(k,Hashtbl.find_opt tbl k)) ks;Resp.Simple "OK"
  | "UNWATCH"::_, _ -> watched:=[];Resp.Simple "OK"
+ | "XREADGROUP"::_, args -> (match args with _::"GROUP"::g::_::"STREAMS"::k::">"::_ -> (match Hashtbl.find_opt streams k,Hashtbl.find_opt groups (k,g) with Some r,Some pel->let ids=List.map (fun ((ms,seq),_)->Printf.sprintf "%Ld-%Ld" ms seq) !r in pel:=ids;Resp.Array (Some [Resp.Array (Some [Resp.Bulk (Some k);Resp.Array (Some (List.map (fun ((ms,seq),f)->Resp.Array (Some [Resp.Bulk (Some (Printf.sprintf "%Ld-%Ld" ms seq));Resp.Array (Some (List.map (fun x->Resp.Bulk (Some x)) f))])) !r))])])|_->Resp.Array None)|_->Resp.Array None)
  | cmd::_, _ -> Resp.Error ("ERR unknown command '"^String.lowercase_ascii cmd^"'")
  | [], _ -> Resp.Error "ERR empty command"
 type conn={mutable in_multi:bool;mutable queue:string list list;mutable watched:((string*string option) list)}
