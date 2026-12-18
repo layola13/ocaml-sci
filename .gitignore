@@ -24,3 +24,5 @@ bear_sysfile_test.txt
 !examples/ssh_keys.mjs
 !examples/ssh_echo_client.mjs
 !examples/ws_echo_server.mjs
+!tools/wasm_dtls_bridge.cjs
+!examples/dtls_client.mjs

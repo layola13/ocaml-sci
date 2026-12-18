@@ -4519,6 +4519,66 @@ export function makeNetEnv(H) {
       if (h === 0n) return 0n;
       return dtlsCtxs.delete(Number(h)) ? 0n : -22n;
     },
+    sa_std_dtls_server_accept(h, fd, out) {
+      if (out === 0n) return -22n;
+      storeU64(out, 0n);
+      const ctx = dtlsCtxs.get(Number(h));
+      if (!ctx) return -22n;
+      const fdInt = Number(fd);
+      if (fdInt < 0) return -22n;
+      // interp resolves net_udps handle, else net_streams, else
+      // raw fd; only a udp handle can handshake here (a stream or
+      // unknown raw fd fails recvfrom in interp -> -5)
+      const u = udps.get(fdInt);
+      if (!u) return -5n;
+      const r = rpc({ op: "dtls_accept", udpId: u.id,
+                      cert: ctx.cert, key: ctx.key }, 125000);
+      if (r.error) return -5n;
+      const sh = allocHandle();
+      dtlsSessions.set(sh, { id: r.id });
+      storeU64(out, BigInt(sh));
+      return 0n;
+    },
+    sa_std_dtls_server_read(h, buf, n, out) {
+      if (out === 0n) return -22n;
+      storeU64(out, 0n);
+      const s = dtlsSessions.get(Number(h));
+      if (!s) return -22n;
+      if (buf === 0n) return -22n;
+      const len = Number(n);
+      if (len < 0) return -22n;
+      if (len === 0) return -5n;
+      const r = rpc({ op: "dtls_read", id: s.id, cap: len });
+      if (r.error) return -5n;
+      const data = Buffer.from(r.data, "base64");
+      H.writeMem(buf, data);
+      storeU64(out, BigInt(data.length));
+      return 0n;
+    },
+    sa_std_dtls_server_write(h, buf, n, out) {
+      if (out === 0n) return -22n;
+      storeU64(out, 0n);
+      const s = dtlsSessions.get(Number(h));
+      if (!s) return -22n;
+      if (buf === 0n) return -22n;
+      const len = Number(n);
+      if (len < 0) return -22n;
+      if (len === 0) return -5n;
+      const data = memBytes(buf, n);
+      const r = rpc({ op: "dtls_write", id: s.id,
+                      data: data.toString("base64") }, 15000);
+      if (r.error) return -5n;
+      storeU64(out, BigInt(r.n));
+      return 0n;
+    },
+    sa_std_dtls_server_close(h) {
+      if (h === 0n) return 0n;
+      const s = dtlsSessions.get(Number(h));
+      if (!s) return -22n;
+      dtlsSessions.delete(Number(h));
+      rpc({ op: "dtls_close", id: s.id }, 5000);
+      return 0n;
+    },
   });
 
   // shaped profile: descriptor resolve mirrors shaped_profile.ml

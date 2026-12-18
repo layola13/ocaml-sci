@@ -197,7 +197,15 @@ function udgramCall(req) {
   return udgramChain;
 }
 let sshEngine = null;
+let dtlsEngine = null;
 async function handle(req) {
+  if (req.op.startsWith("dtls_")) {
+    // unit 50: DTLS 1.2 server engine (tools/wasm_dtls_bridge.cjs),
+    // required lazily so non-dtls programs never parse it
+    if (!dtlsEngine) dtlsEngine = require(workerData.dtlsPath);
+    return dtlsEngine.handle(req,
+      { udps, waitFor, allocId: () => nextId++ });
+  }
   if (req.op.startsWith("ssh_")) {
     // unit 43: real SSH engine (tools/wasm_ssh_bridge.cjs),
     // required lazily so non-ssh programs never parse it
@@ -751,8 +759,9 @@ let bridge = null;
 export function startBridge() {
   const sab = new SharedArrayBuffer(16 * 1024 * 1024);
   const sshPath = new URL("./wasm_ssh_bridge.cjs", import.meta.url).pathname;
+  const dtlsPath = new URL("./wasm_dtls_bridge.cjs", import.meta.url).pathname;
   const worker = new Worker(WORKER_SRC,
-    { eval: true, workerData: { sab, sshPath } });
+    { eval: true, workerData: { sab, sshPath, dtlsPath } });
   worker.unref();
   bridge = { sab, worker, i32: new Int32Array(sab), u8: new Uint8Array(sab), dead: false };
   return bridge;
