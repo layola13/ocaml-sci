@@ -381,10 +381,22 @@ aes-gcm、bcrypt_pbkdf 自研解加密 keyfile），
 状态码/校验顺序镜像 interp。client/sftp/server
 三例双路 ok（38/16/45 检查），系统 OpenSSH
 client/sftp 对 peer 互通。interp sftp_stat 发
-opcode 16 期望 104 之缺陷披露后 Muse 裁修
-（DM 63085）：interp 改 17/105，wasm 同步收紧。
+opcode 16 期望 104，43d 曾按 DM 63085 改 17/105，
+DM 63125 纠正计数（17 是 RENAME）后回滚 16/104。
 缺口 630→604。普查仍 1942/1942，test_wasm 76/76。
 详见 RESULT-WASM-UNIT43.md。
+
+单元 44 完整度续：sa_json_writer 族 21 名全清
+（+相邻 json_buffer 三件、json_parse/free），
+ext 宿主字节级镜像 interp jwriter：sep/pending/
+count 状态机、ws 0..6 缩进、esc_unicode UTF-8
+校验、str_arr、nonportable nan/inf、f64 最短
+往返纯十进制；parse 镜像 json_parse_document
+（深度帽 128、dup 键原位替换、i64 溢出落 f64），
+write_node/field_node pretty 真写。example 95
+检查双路字节等。缺口 604→578。普查仍
+1942/1942，test_wasm 76/76。详见
+RESULT-WASM-UNIT44.md。
 
 ```bash
 dune build -j 2
