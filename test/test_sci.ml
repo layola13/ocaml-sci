@@ -96242,6 +96242,152 @@ L_E:
     !p
     return 0
 |}) 229 "";
+  run_case "core_alloc_registry_funnel_out" (prelude ^ {|@const ABC = utf8:"abc"
+@const IP = utf8:"1.2.3.4"
+@const ISO = utf8:"2025-01-01T00:00:00Z"
+@const LT = utf8:"<a>"
+@const KEY256 = hex:\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00
+@const NONCE = hex:\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00
+@const PT = hex:\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00
+@const ERR_MSG = utf8:"err\n"
+@extern sa_sha256(&data: ptr, data_len: u64, &out: ptr) -> i32
+@extern sa_net_ipv4_parse_ascii(&text: ptr, text_len: u64, &out: ptr) -> i32
+@extern sa_time_parse_iso(&iso: ptr, len: u64, &out_ms: ptr) -> i32
+@extern sa_fmt_i64_into(v: i64, base: i64, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_esc_html(&in: ptr, len: u64, &out: ptr) -> u64
+@extern sa_aes_gcm_encrypt(&key: ptr, key_len: u64, &nonce: ptr, &aad: ptr, aad_len: u64, &pt: ptr, pt_len: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_base64url_encode(&data: ptr, data_len: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@chk(v: i64, want: i64) -> i64:
+L_E:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    small = alloc 8
+    r = call @sa_sha256(&ABC, 3, &small)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    bv = load small+0 as u8
+    c = call @chk(bv, 186)
+    cnt = add cnt, c
+    !c
+    !bv
+    bv = load small+31 as u8
+    c = call @chk(bv, 173)
+    cnt = add cnt, c
+    !c
+    !bv
+    !small
+    tiny = alloc 2
+    r = call @sa_net_ipv4_parse_ascii(&IP, 7, &tiny)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    bv = load tiny+3 as u8
+    c = call @chk(bv, 4)
+    cnt = add cnt, c
+    !c
+    !bv
+    !tiny
+    slot4 = alloc 4
+    r = call @sa_time_parse_iso(&ISO, 20, &slot4)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot4+0 as i64
+    c = call @chk(v, 1735689600000)
+    cnt = add cnt, c
+    !c
+    !v
+    !slot4
+    buf = alloc 4
+    olen4 = alloc 4
+    r = call @sa_fmt_i64_into(12345, 10, &buf, 64, &olen4)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    bv = load buf+4 as u8
+    c = call @chk(bv, 53)
+    cnt = add cnt, c
+    !c
+    !bv
+    v = load olen4+0 as i64
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    !c
+    !v
+    !buf
+    !olen4
+    ebuf = alloc 4
+    r = call @sa_esc_html(&LT, 3, &ebuf)
+    c = call @chk(r, 9)
+    cnt = add cnt, c
+    !c
+    !r
+    bv = load ebuf+0 as u8
+    c = call @chk(bv, 38)
+    cnt = add cnt, c
+    !c
+    !bv
+    bv = load ebuf+8 as u8
+    c = call @chk(bv, 59)
+    cnt = add cnt, c
+    !c
+    !bv
+    !ebuf
+    abuf = alloc 8
+    aolen = alloc 4
+    r = call @sa_aes_gcm_encrypt(&KEY256, 32, &NONCE, &ABC, 0, &PT, 16, &abuf, 64, &aolen)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load aolen+0 as i64
+    c = call @chk(v, 32)
+    cnt = add cnt, c
+    !c
+    !v
+    !abuf
+    !aolen
+    bbuf = alloc 2
+    bolen = alloc 8
+    r = call @sa_base64url_encode(&ABC, 3, &bbuf, 64, &bolen)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    bv = load bbuf+3 as u8
+    c = call @chk(bv, 106)
+    cnt = add cnt, c
+    !c
+    !bv
+    !bbuf
+    !bolen
+    c = call @chk(cnt, 17)
+    br c -> L_OK, L_BAD
+L_OK:
+    !c
+    !cnt
+    return 0
+L_BAD:
+    !c
+    !cnt
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "";
   let shadow_c =
     emit_src
       (prelude
