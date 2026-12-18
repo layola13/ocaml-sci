@@ -1524,7 +1524,10 @@ let verify_func module_ const_index fsig =
      max_back;
    for i = lo to hi - 1 do
      match module_.insts.(i).body with
-     | Alloc { dst; _ } ->
+     | Alloc { dst; _ } | Assign { dst; _ } ->
+         (* assign aliases of loop allocs (sla fold string acc:
+            sla_t65 = sla_t60 stack_alloc each iteration) rebind
+            per iteration like the alloc itself *)
          if List.exists (fun (a, b) -> i >= a && i <= b) !regions then
            (match Hashtbl.find_opt reg_id dst with
             | Some id -> loop_locals.(id) <- true
