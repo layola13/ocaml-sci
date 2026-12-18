@@ -983,6 +983,69 @@ export function makeExtEnv(H) {
           } catch (e) { return errCode(e); }
         },
         sa_std_fs_metadata_free(h) { metas.delete(Number(h)); return 0n; },
+        // unit 40: sa_fs_metadata family (fallible [status,payload];
+        // accessors on the same metas table, bad handle -> 0;
+        // mode = perm bits, rdev = 0, mirroring interp fs_meta).
+        sa_fs_metadata(ptr, len) {
+          try {
+            const h = allocHandle();
+            metas.set(h, FS().lstatSync(pathOf(ptr, len)));
+            return [0n, BigInt(h)];
+          } catch (e) { return [errCode(e), 0n]; }
+        },
+        sa_fs_metadata_json(ptr, len) {
+          try { return [0n, fmtHandle(metaJson(pathOf(ptr, len)))]; }
+          catch (e) { return [errCode(e), 0n]; }
+        },
+        sa_fs_metadata_free(h) { metas.delete(Number(h)); return 0n; },
+        ...(() => {
+          const acc = (f) => (h) => {
+            const st = metas.get(Number(h));
+            return st ? BigInt(f(st)) : 0n;
+          };
+          const ms = (t) => Math.trunc(t);
+          const sec = (t) => Math.floor(t / 1000);
+          const nsec = (t) => Math.trunc((t / 1000 - sec(t)) * 1e9);
+          return {
+            sa_fs_metadata_is_file: acc((s) => s.isFile() ? 1 : 0),
+            sa_fs_metadata_is_directory: acc((s) => s.isDirectory() ? 1 : 0),
+            sa_fs_metadata_is_symlink: acc((s) => s.isSymbolicLink() ? 1 : 0),
+            sa_fs_metadata_is_block_device: acc((s) => s.isBlockDevice() ? 1 : 0),
+            sa_fs_metadata_is_char_device: acc((s) => s.isCharacterDevice() ? 1 : 0),
+            sa_fs_metadata_is_fifo: acc((s) => s.isFIFO() ? 1 : 0),
+            sa_fs_metadata_is_socket: acc((s) => s.isSocket() ? 1 : 0),
+            sa_fs_metadata_len: acc((s) => s.size),
+            sa_fs_metadata_st_size: acc((s) => s.size),
+            sa_fs_metadata_mode: acc((s) => s.mode & 0o7777),
+            sa_fs_metadata_st_mode: acc((s) => s.mode & 0o7777),
+            sa_fs_metadata_uid: acc((s) => s.uid),
+            sa_fs_metadata_st_uid: acc((s) => s.uid),
+            sa_fs_metadata_gid: acc((s) => s.gid),
+            sa_fs_metadata_st_gid: acc((s) => s.gid),
+            sa_fs_metadata_ino: acc((s) => s.ino),
+            sa_fs_metadata_st_ino: acc((s) => s.ino),
+            sa_fs_metadata_dev: acc((s) => s.dev),
+            sa_fs_metadata_st_dev: acc((s) => s.dev),
+            sa_fs_metadata_nlink: acc((s) => s.nlink),
+            sa_fs_metadata_st_nlink: acc((s) => s.nlink),
+            sa_fs_metadata_rdev: acc(() => 0),
+            sa_fs_metadata_st_rdev: acc(() => 0),
+            sa_fs_metadata_blksize: acc((s) => s.blksize ?? 4096),
+            sa_fs_metadata_st_blksize: acc((s) => s.blksize ?? 4096),
+            sa_fs_metadata_blocks: acc((s) => s.blocks ?? 0),
+            sa_fs_metadata_st_blocks: acc((s) => s.blocks ?? 0),
+            sa_fs_metadata_modified_ms: acc((s) => ms(s.mtimeMs)),
+            sa_fs_metadata_created_ms: acc((s) => ms(s.ctimeMs)),
+            sa_fs_metadata_accessed_ms: acc((s) => ms(s.atimeMs)),
+            sa_fs_metadata_changed_ms: acc((s) => ms(s.ctimeMs)),
+            sa_fs_metadata_st_atime: acc((s) => sec(s.atimeMs)),
+            sa_fs_metadata_st_atime_nsec: acc((s) => nsec(s.atimeMs)),
+            sa_fs_metadata_st_mtime: acc((s) => sec(s.mtimeMs)),
+            sa_fs_metadata_st_mtime_nsec: acc((s) => nsec(s.mtimeMs)),
+            sa_fs_metadata_st_ctime: acc((s) => sec(s.ctimeMs)),
+            sa_fs_metadata_st_ctime_nsec: acc((s) => nsec(s.ctimeMs)),
+          };
+        })(),
         sa_std_fs_canonicalize(ptr, len, out) {
           storeU64(out, 0n);
           const path = pathOf(ptr, len);
