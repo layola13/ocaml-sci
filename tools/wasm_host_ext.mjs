@@ -1621,6 +1621,31 @@ export function makeExtEnv(H) {
                               pathArg(tptr, tlen))),
           };
         })(),
+        // unit 75b: sa_fs_symlink + sa_fs_hard_link; interp
+        // Unix.symlink target linkp / Unix.link from to,
+        // fs_err_code. Empty target/link path -> ENOENT 3,
+        // existing link path -> EEXIST 6, null+len>0 -> 6.
+        ...(() => {
+          const pathArg = (ptr, len) => {
+            const n = Number(BigInt.asIntN(63, BigInt(len)));
+            if (ptr === 0n && n > 0) throw { code: "EFAULT_HOST" };
+            return n <= 0 ? "" : pathOf(ptr, len);
+          };
+          const wrap = (f) => (...args) => {
+            try { f(...args); return 0n; }
+            catch (e) {
+              return e?.code === "EFAULT_HOST" ? 6n : errCode(e);
+            }
+          };
+          return {
+            sa_fs_symlink: wrap((tptr, tlen, lptr, llen) =>
+              FS().symlinkSync(pathArg(tptr, tlen),
+                               pathArg(lptr, llen))),
+            sa_fs_hard_link: wrap((fptr, flen, tptr, tlen) =>
+              FS().linkSync(pathArg(fptr, flen),
+                            pathArg(tptr, tlen))),
+          };
+        })(),
         // unit 69c: sa_idmap_set family (+ new/free: the
         // whole idmap family was unregistered and set/get
         // are unusable without new). Interp: handle 0 -> 1,
