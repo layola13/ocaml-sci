@@ -6155,5 +6155,77 @@ export function makePureEnv(H) {
     sa_aes_gcm_encrypt: aesGcm(true),
     sa_aes_gcm_decrypt: aesGcm(false),
   });
+  
+  // ---- ecdsa_signature family (unit 65c; interp
+  // sa_ecdsa_signature_*) ----
+  // DER <-> raw r||s (32+32). der_to_raw mirrors interp
+  // der_top/der_children/ecdsa_der_int: exact SEQ of exactly
+  // two INTEGERs, negative (high bit) rejected, non-minimal
+  // leading zero rejected, magnitude >32 rejected, zero
+  // INTEGER (single 0x00) -> 32 zero bytes. raw_to_der:
+  // zero component -> 1, minimal INTEGERs with 0x00 sign pad;
+  // out via x509_write_out order (out_len store, cap -> 9,
+  // out null -> 1), all inside the try (bad ptr -> 1).
+  const ecdsaDerInt = (e) => {
+    if (e.tag !== 0x02 || e.content.length === 0) return null;
+    const b = e.content;
+    if (b[0] & 0x80) return null;
+    let start = 0;
+    while (start < b.length - 1 && b[start] === 0 &&
+           (b[start + 1] & 0x80) === 0) start++;
+    if (start > 0 ||
+        (b.length > 1 && b[0] === 0 && (b[1] & 0x80) === 0))
+      return null;
+    const mag = b[0] === 0 ? b.subarray(1) : b;
+    if (mag.length > 32) return null;
+    return Buffer.concat([Buffer.alloc(32 - mag.length), mag]);
+  };
+  Object.assign(env, {
+    sa_ecdsa_signature_der_to_raw(derPtr, dlen, out) {
+      if (BigInt(out) === 0n) return 1n;
+      const n = suI63(dlen);
+      if (n < 0 || (n > 0 && BigInt(derPtr) === 0n)) return 1n;
+      try {
+        const der = n === 0 ? Buffer.alloc(0)
+                            : memBytes(derPtr, BigInt(n));
+        const outer = derRead(der, 0);
+        if (outer === null || outer.tag !== 0x30 ||
+            outer.next !== der.length) return 1n;
+        const kids = derChildren(outer);
+        if (kids === null || kids.length !== 2) return 1n;
+        const rb = ecdsaDerInt(kids[0]), sb = ecdsaDerInt(kids[1]);
+        if (rb === null || sb === null) return 1n;
+        writeMem(out, Buffer.concat([rb, sb]));
+        return 0n;
+      } catch { return 1n; }
+    },
+    sa_ecdsa_signature_raw_to_der(rawPtr, out, cap, outLen) {
+      if (BigInt(rawPtr) === 0n) return 1n;
+      try {
+        const raw = memBytes(rawPtr, 64n);
+        const comp = (off) => {
+          let start = 0;
+          while (start < 31 && raw[off + start] === 0) start++;
+          const mag = raw.subarray(off + start, off + 32);
+          if (mag.length === 1 && mag[0] === 0) return null;
+          const body = (mag[0] & 0x80)
+            ? Buffer.concat([Buffer.from([0]), mag]) : mag;
+          return Buffer.concat(
+            [Buffer.from([0x02, body.length]), body]);
+        };
+        const r = comp(0), s2 = comp(32);
+        if (r === null || s2 === null) return 1n;
+        const body = Buffer.concat([r, s2]);
+        const der = Buffer.concat(
+          [Buffer.from([0x30, body.length]), body]);
+        if (BigInt(outLen) === 0n) return 1n;
+        storeU64(outLen, BigInt(der.length));
+        if (der.length > suI63(cap)) return 9n;
+        if (BigInt(out) === 0n) return 1n;
+        writeMem(out, der);
+        return 0n;
+      } catch { return 1n; }
+    },
+  });
   return env;
 }
