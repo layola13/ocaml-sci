@@ -14177,25 +14177,45 @@ static SA_UNUSED int32_t sa_cx_json_object_key_at(uint64_t h,
 }
 /* shared object-child lookup for get_string/get_bool/get_i64/
    get_f64: returns child or 0 with *code set.  The interpreter
-   get_bool/i64/f64 arms crash (uncaught Not_found) on an empty
-   key or unreadable key bytes; C returns 3 (missing) instead,
-   registered divergence.  get_string returns 1 there. */
+   get_bool/i64/f64 arms check handle/kind before the key (bad
+   handle or non-object root returns 2 even with an empty key),
+   then crash (uncaught Not_found) on an empty key or unreadable
+   key bytes; C keeps that order and returns 3 (missing) where
+   the interpreter crashes, registered divergence.  get_string
+   checks the key first and returns 1 there, same order as the
+   interpreter. */
 static SA_UNUSED sa_cx_jval *sa_cx_json_obj_child(uint64_t h, void *key,
                                                   int64_t klen,
                                                   int empty_code,
                                                   int32_t *code) {
   uint64_t kn;
-  char *k = sa_cx_json_bytes(key, klen, &kn);
-  if (!k || klen == 0) {
-    free(k);
-    *code = empty_code;
-    return 0;
-  }
-  sa_cx_jval *v = sa_cx_json_find_node(h);
-  if (!v || v->jk != 7) {
-    free(k);
-    *code = 2;
-    return 0;
+  char *k;
+  sa_cx_jval *v;
+  if (empty_code == 3) {
+    v = sa_cx_json_find_node(h);
+    if (!v || v->jk != 7) {
+      *code = 2;
+      return 0;
+    }
+    k = sa_cx_json_bytes(key, klen, &kn);
+    if (!k || klen == 0) {
+      free(k);
+      *code = 3;
+      return 0;
+    }
+  } else {
+    k = sa_cx_json_bytes(key, klen, &kn);
+    if (!k || klen == 0) {
+      free(k);
+      *code = empty_code;
+      return 0;
+    }
+    v = sa_cx_json_find_node(h);
+    if (!v || v->jk != 7) {
+      free(k);
+      *code = 2;
+      return 0;
+    }
   }
   int64_t at = sa_cx_json_assoc_at(v, k, kn);
   free(k);
