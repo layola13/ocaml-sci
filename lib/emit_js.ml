@@ -293,7 +293,11 @@
      JS, so available is 0 and the rest return ERR_UNSUPPORTED 8
      after the interpreter's argument validation in sci's order,
      matching the interpreter on a host without libsecret and the
-     ASM probe surface), and the growvec surface
+     ASM probe surface; the C-stub spellings
+     [sa_keyring_available_c]/[sa_keyring_set_c]/
+     [sa_keyring_get_c]/[sa_keyring_remove_c] run the stub's
+     real libsecret dlopen via python3 ctypes, 8 without it),
+     and the growvec surface
      ([sa_growvec_new]/[sa_growvec_len]/[sa_growvec_reserved]/
      [sa_growvec_capacity]/[sa_growvec_is_empty]/
      [sa_growvec_data_ptr]/[sa_growvec_push]/
@@ -602,7 +606,11 @@
      ([sa_pty_spawn]/[sa_pty_read]/[sa_pty_write]/
      [sa_pty_poll]/[sa_pty_resize]/[sa_pty_winsize]/
      [sa_pty_pid]/[sa_pty_kill]/[sa_pty_try_wait]/
-     [sa_pty_close]: each session is a python3 supervisor
+     [sa_pty_close], plus the C-stub ioctl spellings
+     [sa_pty_ioctl_int]/[sa_pty_ioctl_ptr_int]/
+     [sa_pty_pts_number]/[sa_pty_winsize_get]/
+     [sa_pty_winsize_set] on a real fd via python3 ctypes,
+     -errno on failure: each session is a python3 supervisor
      holding the ptmx master and the child pid -- node has
      no pty/ioctl and no synchronous waitpid -- serving
      commands over a socketpair made blocking by a
@@ -11042,6 +11050,259 @@ function __keyring_get(key, keyLen, out, cap, outLen) {
 function __keyring_remove(key, keyLen) {
   if (Math.trunc(key) === 0 || Math.trunc(keyLen) === 0) return 1;
   return 8;
+}
+/* The last C-stub names (sa_keyring_available_c/set_c/get_c/
+   remove_c from lib/keyring_stubs.c and sa_pty_ioctl_int/
+   ioctl_ptr_int/pts_number/winsize_get/winsize_set from
+   lib/pty_stubs.c): like sa_if_nametoindex and friends they
+   are not interpreter externs at all -- an SA declaration
+   crashes it as unknown -- so their signatures here follow
+   the C stubs.  The keyring _c forms take the same
+   (ptr, len) arguments and validation order as the
+   sa_keyring_* family, but unlike the probe surface above
+   they run the stub's real libsecret dlopen through a
+   python3 ctypes helper (SA_KEYRING_LIB override, schema
+   org.sa.std.Keyring, status 0/3/6/8 exactly as the stub,
+   strings truncating at the first NUL as String_val does);
+   without python3 or libsecret available_c is 0 and the
+   rest report 8, matching the stub on such a host.  The
+   pty ioctl forms take a real process fd (the stub's
+   Unix.file_descr is an int; stdio fds are inherited by
+   the python3 ctypes helper, which is also how a ptmx
+   master opened by the SA program through a raw fd would
+   be reached) and report 0 or a non-negative value on
+   success, -errno on failure, winsize_get packing
+   cols | (rows << 16) and winsize_set masking cols/rows
+   to u16 with zero pixel dimensions, all as the stub.
+   Without python3 they report -38 (ENOSYS).  None of the
+   nine touches sa_std_last_error. */
+const __KEYRING_C_HELPER = [
+  "import base64,ctypes,json,os,sys",
+  "class GError(ctypes.Structure):",
+  "    _fields_=[('domain',ctypes.c_uint),('code',ctypes.c_int),('message',ctypes.c_char_p)]",
+  "class Attr(ctypes.Structure):",
+  "    _fields_=[('name',ctypes.c_char_p),('type',ctypes.c_int)]",
+  "class Schema(ctypes.Structure):",
+  "    _fields_=[('name',ctypes.c_char_p),('flags',ctypes.c_int),('attributes',Attr*32),('reserved',ctypes.c_int),('r1',ctypes.c_void_p),('r2',ctypes.c_void_p),('r3',ctypes.c_void_p),('r4',ctypes.c_void_p),('r5',ctypes.c_void_p),('r6',ctypes.c_void_p),('r7',ctypes.c_void_p)]",
+  "loaded=[None,None]",
+  "def ensure():",
+  "    path=os.environ.get('SA_KEYRING_LIB') or 'libsecret-1.so.0'",
+  "    if loaded[0]==path:",
+  "        return loaded[1]",
+  "    loaded[0]=path; loaded[1]=None",
+  "    try:",
+  "        lib=ctypes.CDLL(path)",
+  "        store=lib.secret_password_store_sync",
+  "        lookup=lib.secret_password_lookup_sync",
+  "        clear=lib.secret_password_clear_sync",
+  "    except Exception:",
+  "        return None",
+  "    try:",
+  "        efree=lib.g_error_free; gfree=lib.g_free",
+  "    except Exception:",
+  "        try:",
+  "            glib=ctypes.CDLL('libglib-2.0.so.0')",
+  "            efree=glib.g_error_free; gfree=glib.g_free",
+  "        except Exception:",
+  "            return None",
+  "    lookup.restype=ctypes.c_void_p",
+  "    loaded[1]=(lib,store,lookup,clear,efree,gfree)",
+  "    return loaded[1]",
+  "def handle(req):",
+  "    fns=ensure()",
+  "    op=req['op']",
+  "    if fns is None:",
+  "        return {'status':8 if op!='available' else 0}",
+  "    lib,store,lookup,clear,efree,gfree=fns",
+  "    if op=='available':",
+  "        return {'status':1}",
+  "    schema=Schema()",
+  "    schema.name=b'org.sa.std.Keyring'",
+  "    schema.flags=2",
+  "    schema.attributes[0].name=b'key'",
+  "    schema.attributes[0].type=0",
+  "    key=base64.b64decode(req['key'])",
+  "    err=ctypes.POINTER(GError)()",
+  "    if op=='set':",
+  "        col=base64.b64decode(req['collection'])",
+  "        secret=base64.b64decode(req['secret'])",
+  "        ok=store(ctypes.byref(schema),col,key,secret,None,ctypes.byref(err),b'key',key,None)",
+  "        if err:",
+  "            efree(err); return {'status':6}",
+  "        return {'status':0 if ok else 6}",
+  "    if op=='get':",
+  "        found=lookup(ctypes.byref(schema),None,ctypes.byref(err),b'key',key,None)",
+  "        if err:",
+  "            efree(err); return {'status':6}",
+  "        if not found:",
+  "            return {'status':3}",
+  "        text=ctypes.cast(found,ctypes.c_char_p).value or b''",
+  "        gfree(found)",
+  "        return {'status':0,'secret':base64.b64encode(text).decode()}",
+  "    ok=clear(ctypes.byref(schema),None,ctypes.byref(err),b'key',key,None)",
+  "    if err:",
+  "        efree(err); return {'status':6}",
+  "    return {'status':0 if ok else 3}",
+  "buf=b''",
+  "while True:",
+  "    while b'\\n' not in buf:",
+  "        chunk=os.read(3,65536)",
+  "        if not chunk:",
+  "            sys.exit(0)",
+  "        buf+=chunk",
+  "    line,buf=buf.split(b'\\n',1)",
+  "    if not line:",
+  "        continue",
+  "    try:",
+  "        resp=handle(json.loads(line))",
+  "    except Exception:",
+  "        resp={'status':6}",
+  "    data=(json.dumps(resp)+'\\n').encode()",
+  "    while data:",
+  "        data=data[os.write(3,data):]",
+].join("\n");
+let __keyring_c_sess = null;
+function __keyring_c_call(req) {
+  try {
+    const cp = __node_cp();
+    const fs = __node_fs();
+    if (!cp || !cp.spawn || !fs) return null;
+    if (!__keyring_c_sess) {
+      const child = cp.spawn("python3", ["-c", __KEYRING_C_HELPER],
+        { stdio: ["ignore", "ignore", "inherit", "pipe"] });
+      child.on("error", function () {});
+      const sock = child.stdio && child.stdio[3];
+      const fd = sock && sock._handle && sock._handle.fd;
+      if (typeof fd !== "number" || !__make_blocking(fd)) {
+        try { child.kill(); } catch (e) {}
+        return null;
+      }
+      if (child.unref) child.unref();
+      if (sock.unref) sock.unref();
+      __keyring_c_sess = { fd: fd, buf: "" };
+    }
+    const sess = __keyring_c_sess;
+    fs.writeSync(sess.fd, JSON.stringify(req) + "\n");
+    for (;;) {
+      const idx = sess.buf.indexOf("\n");
+      if (idx >= 0) {
+        const line = sess.buf.slice(0, idx);
+        sess.buf = sess.buf.slice(idx + 1);
+        return JSON.parse(line);
+      }
+      const chunk = Buffer.alloc(65536);
+      let n;
+      try { n = fs.readSync(sess.fd, chunk, 0, 65536, null); }
+      catch (e) {
+        if (e && e.code === "EAGAIN") {
+          Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1);
+          continue;
+        }
+        __keyring_c_sess = null;
+        return null;
+      }
+      if (n === 0) { __keyring_c_sess = null; return null; }
+      sess.buf += chunk.toString("utf8", 0, n);
+    }
+  } catch (e) { __keyring_c_sess = null; return null; }
+}
+function __keyring_c_b64(ptr, len) {
+  const raw = __bytes(ptr, len);
+  let end = raw.indexOf(0);
+  if (end < 0) end = raw.length;
+  return Buffer.from(raw.subarray(0, end)).toString("base64");
+}
+function __keyring_available_c() {
+  const r = __keyring_c_call({ op: "available" });
+  return r && r.status === 1 ? 1 : 0;
+}
+function __keyring_set_c(col, colLen, key, keyLen, secret, secretLen) {
+  if (Math.trunc(key) === 0 || Math.trunc(secret) === 0
+      || Math.trunc(keyLen) === 0) return 1;
+  if (__keyring_available_c() === 0) return 8;
+  if (Math.trunc(colLen) !== 0 && Math.trunc(col) === 0) return 5;
+  try {
+    const r = __keyring_c_call({ op: "set",
+      collection: Math.trunc(colLen) === 0
+        ? Buffer.from("default").toString("base64")
+        : __keyring_c_b64(col, colLen),
+      key: __keyring_c_b64(key, keyLen),
+      secret: __keyring_c_b64(secret, secretLen) });
+    return r ? r.status : 8;
+  } catch (e) { return 6; }
+}
+function __keyring_get_c(key, keyLen, out, cap, outLen) {
+  if (Math.trunc(outLen) === 0) return 1;
+  __store(Math.trunc(outLen), "u64", 0);
+  if (Math.trunc(key) === 0 || Math.trunc(keyLen) === 0) return 1;
+  let r;
+  try {
+    r = __keyring_c_call({ op: "get",
+                           key: __keyring_c_b64(key, keyLen) });
+  } catch (e) { return 6; }
+  if (!r) return 8;
+  if (r.status !== 0) return r.status;
+  const secret = Buffer.from(r.secret || "", "base64");
+  __store(Math.trunc(outLen), "u64", secret.length);
+  if (secret.length > Math.trunc(cap)) return 9;
+  if (Math.trunc(out) === 0) return 1;
+  if (secret.length > 0) __mem.set(secret, Math.trunc(out));
+  return 0;
+}
+function __keyring_remove_c(key, keyLen) {
+  if (Math.trunc(key) === 0 || Math.trunc(keyLen) === 0) return 1;
+  try {
+    const r = __keyring_c_call({ op: "remove",
+                                 key: __keyring_c_b64(key, keyLen) });
+    return r ? r.status : 8;
+  } catch (e) { return 6; }
+}
+const __PTY_IOCTL_HELPER = [
+  "import ctypes,ctypes.util,os,struct,sys",
+  "libc=ctypes.CDLL(ctypes.util.find_library('c') or 'libc.so.6',use_errno=True)",
+  "mode=sys.argv[1]; fd=int(sys.argv[2])",
+  "req=int(sys.argv[3]) & 0xffffffffffffffff",
+  "arg=int(sys.argv[4])",
+  "def emit(v):",
+  "    os.write(3,(str(v)+'\\n').encode())",
+  "if mode=='int':",
+  "    rc=libc.ioctl(fd,ctypes.c_ulong(req),ctypes.c_int(arg))",
+  "    emit(0 if rc>=0 else -ctypes.get_errno())",
+  "elif mode=='ptr':",
+  "    v=ctypes.c_int(arg)",
+  "    rc=libc.ioctl(fd,ctypes.c_ulong(req),ctypes.byref(v))",
+  "    emit(0 if rc>=0 else -ctypes.get_errno())",
+  "elif mode=='pts':",
+  "    n=ctypes.c_uint(0)",
+  "    rc=libc.ioctl(fd,ctypes.c_ulong(0x80045430),ctypes.byref(n))",
+  "    emit(n.value if rc>=0 else -ctypes.get_errno())",
+  "elif mode=='wget':",
+  "    buf=ctypes.create_string_buffer(8)",
+  "    rc=libc.ioctl(fd,ctypes.c_ulong(0x5413),buf)",
+  "    if rc<0:",
+  "        emit(-ctypes.get_errno())",
+  "    else:",
+  "        rows,cols=struct.unpack('HH',buf.raw[:4])",
+  "        emit(cols|(rows<<16))",
+  "elif mode=='wset':",
+  "    buf=struct.pack('HHHH',arg&0xffff,req&0xffff,0,0)",
+  "    rc=libc.ioctl(fd,ctypes.c_ulong(0x5414),buf)",
+  "    emit(0 if rc>=0 else -ctypes.get_errno())",
+].join("\n");
+function __pty_ioctl(mode, fd, req, arg) {
+  try {
+    const cp = __node_cp();
+    if (!cp || !cp.spawnSync) return -38;
+    const res = cp.spawnSync("python3",
+      ["-c", __PTY_IOCTL_HELPER, mode, String(Math.trunc(fd)),
+       String(Math.trunc(req)), String(Math.trunc(arg))],
+      { stdio: ["inherit", "inherit", "inherit", "pipe"],
+        encoding: "utf8", timeout: 60000 });
+    if (res.error || res.status !== 0 || !res.output
+        || !res.output[3]) return -38;
+    const v = parseInt(res.output[3], 10);
+    return Number.isFinite(v) ? v : -38;
+  } catch (e) { return -38; }
 }
 /* Growvec surface (sa_growvec_*), mirroring the interpreter:
    32-byte header [data_ptr, len, capacity, reserved_bytes];
@@ -29945,6 +30206,22 @@ let call_js ctx dst func args =
            assign
              (Printf.sprintf "__keyring_remove(%s, %s)"
                 (arg 0) (arg 1))
+       | "sa_keyring_available_c" ->
+           assign "__keyring_available_c()"
+       | "sa_keyring_set_c" ->
+           assign
+             (Printf.sprintf
+                "__keyring_set_c(%s, %s, %s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4) (arg 5))
+       | "sa_keyring_get_c" ->
+           assign
+             (Printf.sprintf
+                "__keyring_get_c(%s, %s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4))
+       | "sa_keyring_remove_c" ->
+           assign
+             (Printf.sprintf "__keyring_remove_c(%s, %s)"
+                (arg 0) (arg 1))
        | "sa_growvec_new" ->
            assign
              (Printf.sprintf "__growvec_new(%s, %s)" (arg 0) (arg 1))
@@ -30474,6 +30751,24 @@ let call_js ctx dst func args =
                 (arg 0) (arg 1) (arg 2))
        | "sa_pty_close" ->
            assign (Printf.sprintf "__pty_close(%s)" (arg 0))
+       | "sa_pty_ioctl_int" ->
+           assign
+             (Printf.sprintf "__pty_ioctl(\"int\", %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2))
+       | "sa_pty_ioctl_ptr_int" ->
+           assign
+             (Printf.sprintf "__pty_ioctl(\"ptr\", %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2))
+       | "sa_pty_pts_number" ->
+           assign
+             (Printf.sprintf "__pty_ioctl(\"pts\", %s, 0, 0)" (arg 0))
+       | "sa_pty_winsize_get" ->
+           assign
+             (Printf.sprintf "__pty_ioctl(\"wget\", %s, 0, 0)" (arg 0))
+       | "sa_pty_winsize_set" ->
+           assign
+             (Printf.sprintf "__pty_ioctl(\"wset\", %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2))
        | "sa_net_ipv4_parse_ascii" ->
            assign
              (Printf.sprintf "__net_ascii_parse(0, %s, %s, %s)"
