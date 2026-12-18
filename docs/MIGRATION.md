@@ -1636,6 +1636,61 @@ CASE WHEN、HAVING、ORDER BY 与比较式中的 EXISTS
 cond_apply 判 result_n>0，通用/JOIN WHERE 求值
 映射同 op 18/19，外层空名跳过列解析，既有布局
 不动，
+sqlite 聚合表达式参数（单元 82，interp 与 ASM
+同语义，丑小鸭自定方向）：COUNT/SUM/AVG/MIN/
+MAX(expr) 与 DISTINCT expr、ALL expr 全支持，
+expr 复用单元 75–79 表达式机制（列、字面量、?、
+算术、一元、括号、标量/字符串函数、CASE、拼接
+||、CAST），每表达式至多 32 节点、嵌套深度至多
+16、每语句节点池至多 512（SQL 至多 511B 内池
+恰界不可达、界本身沿既有口径），恰界/超界入
+测试；参数列只收非限定列（限定列 sum(t.a)/
+sum(t.a+1) 维持界外报错 1、SQLite 合法、明记
+既有偏离延续）。NULL/NaN 语义同既有聚合：
+count(expr) 计非 NULL/NaN 行、count(*) 不变，
+sum/avg/min/max 跳过 NULL/NaN，空集/全 NULL
+时 count 为 0、其余 NULL；DISTINCT expr 去重
+口径同单元 80（组内非 NULL/NaN、int/real 数值
+等值、text/blob 异类不等、-0.0=0、代表值首次
+出现、avg 分母去重后个数）。类型口径同既有
+聚合：sum 全 int 出 int、含 real/text/blob 出
+real 且 text/blob 按 0.0 计（数字 text 亦然、
+既有偏离延续，如 sum(a||b) 恒 text 故出 real
+且每格计 0.0、sum('3') 亦然），int sum
+溢出报错 1，min/max 类型序数值<text<blob；
+表达式求值类型（拼接恒 text、CAST 亲和、
+coalesce 原样、CASE 分支原样等）先定格再入
+聚合口径。组合面同既有聚合：GROUP BY 组内
+逐行求值、HAVING 聚合表达式条件至多 32 且恒
+求值（溢出报错同既有）、WHERE/ORDER BY 别名
+或分组列/LIMIT/OFFSET、多聚合与普通分组列/
+DISTINCT 聚合同查、同表达式重复、prepare+
+bind+step_json/reset/clear_bindings、sqlite3_
+prepare/step、exec/query_json 全路径；? 按
+书写序绑定（SELECT 项聚合参数、WHERE、HAVING
+聚合参数与其比较值、LIMIT/OFFSET 依次），未
+绑定为 NULL。无别名结果列名为规范形：函数名
+与 distinct 小写、ALL 省略、参数为修剪两端
+空白的原文子串（如 sum(a+1)、count(distinct
+a+1)、sum(A + 1) 保留参数内大小写与空格，
+与 SQLite 全原文保留的差异明记、延续单元 80
+规范形口径）；参数原文长至多 255B、超界无
+别名报错 1（有别名不受此界，同单元 75）。
+坏形报错 1 且 out 槽清零、不造行：聚合嵌套
+sum(sum(a))、标量函数包聚合 abs(sum(a)) 及
+聚合内经 CASE/函数/CAST/拼接再聚合、
+count(distinct *)/count(all *)、DISTINCT/ALL
+多表达式或无参数、未知列（含未走 CASE 分支）、
+限定列、聚合参数内子查询/EXISTS、裸别名；
+SELECT DISTINCT 与聚合混用、ORDER BY 聚合
+形、JOIN/UNION 分支/INSERT..SELECT 内聚合
+（表达式参数亦然）维持既有界报错 1（SQLite
+合法、明记既有偏离延续）。ASM 聚合参数根与
+原文存新区 scratch+2030000（item 根[8]/原文
+长[8]/原文[8][256]、having 根[32]、当前根与
+求值格），agg_build 逐行以表达式求值代单列
+取格、DISTINCT 先行行同法重求值，既有布局
+不动，
 sys 文件内在函数与 sa_std_read.
 sa_std 声明 extern 已全覆盖；剩余工作为语料回归、边界加固与性能。
 
