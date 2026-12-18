@@ -182,6 +182,33 @@ let test_parser () =
   expect_trap "forbidden property chain"
     ("@main() -> i32:\nL_ENTRY:\n    x = a.b.c\n    return 0\n")
     Trap.Forbidden_syntax;
+  (* flattener narrow-strict (muse 64836 option C): a multi-word
+     atom is never a legal value (cast/borrow strip earlier), so
+     typo'd instructions / infix forms trap instead of silently
+     becoming a Text_lit pointer to the source text; single-token
+     dotted text and quoted strings stay legal *)
+  expect_trap "forbidden multiword typo op"
+    ("@main() -> i32:\nL_ENTRY:\n    a = 1\n    x = addd a, a\n    !a\n    !x\n    return 0\n")
+    Trap.Forbidden_syntax;
+  expect_trap "forbidden multiword infix"
+    ("@main() -> i32:\nL_ENTRY:\n    x = 1 + 2\n    !x\n    return 0\n")
+    Trap.Forbidden_syntax;
+  expect_trap "forbidden multiword op operand"
+    ("@main() -> i32:\nL_ENTRY:\n    a = 40\n    y = add a, hello world\n    !a\n    !y\n    return 0\n")
+    Trap.Forbidden_syntax;
+  expect_trap "forbidden multiword store value"
+    ("@main() -> i32:\nL_ENTRY:\n    p = alloc 8\n    store p+0, hello world as i64\n    !p\n    return 0\n")
+    Trap.Forbidden_syntax;
+  expect_trap "forbidden multiword return"
+    ("@main() -> i32:\nL_ENTRY:\n    return hello world\n")
+    Trap.Forbidden_syntax;
+  expect_trap "forbidden multiword alloc size"
+    ("@main() -> i32:\nL_ENTRY:\n    x = alloc hello world\n    !x\n    return 0\n")
+    Trap.Forbidden_syntax;
+  expect_ok "single-token dotted text"
+    ("@main() -> i32:\nL_ENTRY:\n    x = foo.bar\n    !x\n    return 0\n");
+  expect_ok "quoted multiword text"
+    ("@main() -> i32:\nL_ENTRY:\n    x = \"hi there\"\n    !x\n    return 0\n");
   (* macro with %param-constructed export name (DYN_CALL shape) *)
   expect_ok "macro param-constructed export"
     ("[MACRO] GETV %out, %obj\n\
@@ -6217,6 +6244,33 @@ let gate_src =
   prog "@extern sa_net_udp_join_multicast_v4(handle: u64) -> i32\n@main() -> i32:\nL_E:\n    r = call @sa_net_udp_join_multicast_v4(0)\n    !r\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n"
 
 let test_interp () =
+  (* bytes_into five-arg layout (muse 64836 option A): the bytes
+     value occupies two slots (ptr, len), so out/cap/out_len are
+     args 2/3/4 like i64_into; the old four-arg grouping made the
+     canonical form die with store-to-non-pointer *)
+  expect_run "sa_fmt_bytes_into five-arg"
+    ("@extern sa_print_bytes(&msg: ptr, len: u64) -> void\n\
+      @extern sa_fmt_bytes_into(&msg: ptr, len: i64, out: ptr, cap: i64, out_len: ptr) -> i32\n\
+      @const HELLO_MSG = utf8:\"hello\"\n\
+      @const BAR_MSG = utf8:\"|\"\n\
+      @const NL_MSG = utf8:\"\\n\"\n\
+      @main() -> i32:\nL_E:\n\
+      \    buf = alloc 64\n\
+      \    memset buf, 88, 64\n\
+      \    lp = alloc 8\n\
+      \    store lp+0, 777 as i64\n\
+      \    rc = call @sa_fmt_bytes_into(&HELLO_MSG, 5, &buf, 2, &lp)\n\
+      \    call @sa_print_bytes(&buf, 5)\n\
+      \    call @sa_print_bytes(&BAR_MSG, 1)\n\
+      \    n = load lp+0 as u64\n\
+      \    d = add n, 48\n\
+      \    slot = alloc 8\n\
+      \    store slot+0, d as u8\n\
+      \    call @sa_print_bytes(&slot, 1)\n\
+      \    call @sa_print_bytes(&NL_MSG, 1)\n\
+      \    !rc\n    !n\n    !d\n    !slot\n    !buf\n    !lp\n\
+      \    return 0\n")
+    0 "heXXX|5\n";
   expect_run "hello print"
     (prog "@main() -> i32:\nL_E:\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n")
     0 "ok\n";
