@@ -4090,6 +4090,17 @@ export function makeExtEnv(H) {
       }
       return g;
     },
+    // unit 77d growvec is_empty+free: is_empty is
+    // header len==0. free is a no-op (header/data are
+    // leaked hostAlloc, as interp blocks elsewhere);
+    // null free is a no-op in interp too. Disclosed:
+    // use-after-free / double-free crash interp
+    // (block removed) but read stale here.
+    sa_growvec_is_empty(gv) {
+      if (BigInt(gv) === 0n) throw new Error("null growvec");
+      return loadU64(BigInt(gv) + 8n) === 0n ? 1n : 0n;
+    },
+    sa_growvec_free(gv) { return undefined; },
 
   };
 }

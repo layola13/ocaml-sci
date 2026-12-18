@@ -1,0 +1,56 @@
+// growvec is_empty+free (unit 77d): is_empty is
+// header len==0; free void, null free no-op.
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_growvec_new(elem_size: u64, max_elems: u64) -> ptr
+@extern sa_growvec_is_empty(&gv: ptr) -> i32
+@extern sa_growvec_push(^gv: ptr, value: u64, elem_size: u64) -> ptr
+@extern sa_growvec_free(^gv: ptr) -> void
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_ENTRY:
+    cnt = 0
+    gv = call @sa_growvec_new(8, 4)
+    v = call @sa_growvec_is_empty(&gv)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    r = call @sa_growvec_push(^gv, 10, 8)
+    v = call @sa_growvec_is_empty(&gv)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    store gv+8, 0 as i64
+    v = call @sa_growvec_is_empty(&gv)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    neg1 = sub 0, 1
+    store gv+8, neg1 as i64
+    v = call @sa_growvec_is_empty(&gv)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    store gv+8, 1 as i64
+    call @sa_growvec_free(^gv)
+    nullp = 0 as ptr
+    call @sa_growvec_free(^nullp)
+    gv2 = call @sa_growvec_new(8, 2)
+    v = call @sa_growvec_is_empty(&gv2)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    call @sa_growvec_free(^gv2)
+    done = eq cnt, 5
+    br done -> L_OK, L_ERR
+L_OK:
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
