@@ -646,3 +646,26 @@ string_index 3095 检查双路 ok。
 缺口 228→217，普查 1942/1942，
 test_wasm 76/76。
 详见 RESULT-WASM-UNIT61.md。
+
+单元 62 完整度续：ecdsa_p256 4 名 +
+fs_remove 4 名 + term_epoll 4 名清。
+ecdsa 入 pure 宿主：RFC6979 确定性
+签名 BigInt EC 复刻（无 low-s），
+off-curve pk verify 回 1、r/s 零或
+>=n valid 0，SPKI DER 镜像 interp
+der reader 与压缩点解压。fs_remove
+入 ext 宿主：手工 rm_tree 镜像
+lstat 递归（链接只删链接、dir_all
+对文件 unlink），len<=0 空路径回 3。
+term_epoll 入 net 宿主（不进
+NET_NAME 免 eager spawn）：select
+语义 bit1 读 bit4 写、add 重复 11、
+mod/del 缺席 3、坏 ep/target 2、
+注册 fd 关闭 wait 回 0 就绪，负
+timeout 封顶 BLOCK_CAP_MS，句柄
+撞号 resolve 先查表后 std。
+ecdsa_p256 234 + fs_remove 24 +
+term_epoll 57 检查双路 ok。
+缺口 217→205，普查 1942/1942，
+test_wasm 76/76。
+详见 RESULT-WASM-UNIT62.md。
