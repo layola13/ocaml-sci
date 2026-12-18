@@ -52114,6 +52114,283 @@ L_N:
     call @sa_print_bytes(&ERR_MSG, 4)
     return 1
 |}) 0 "ok\n";
+  (* recv-shaped cap over-write cut: huge cap (2^40) on
+     fs/stream/udp/unix-datagram read arms caps at the
+     interpreter 1 GiB bound with sentinel 6 (plain -6),
+     verified against the interpreter (main.exe run).
+     io_read/read_exact huge cap verified manually only
+     (suite stdin has no EOF; interpreter dies
+     Out_of_memory there, C sentinel 6, registered).  Each
+     consuming arm is fed a fresh ping first so the
+     fail-before C read cannot block; legit 64-byte reads
+     echo 4 after.  pty_read/epoll_wait huge values stay
+     legit (interpreter chunk/entry caps), unchanged. *)
+  run_case "core_recv_huge_cap" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@const PNULL = utf8:"/dev/null"
+@const HOST = utf8:"127.0.0.1"
+@const PING = utf8:"ping"
+@extern sa_io_read(h: u64, buf: ptr, cap: u64, out: ptr) -> i32
+@extern sa_io_read_exact(h: u64, buf: ptr, len: u64) -> i32
+@extern sa_std_fs_open_read(p: ptr, plen: u64, out: ptr) -> i32
+@extern sa_fs_file_read(h: u64, buf: ptr, cap: u64) -> i32
+@extern sa_fs_file_read_exact(h: u64, buf: ptr, len: u64) -> i32
+@extern sa_std_read(h: u64, buf: ptr, cap: u64, out: ptr) -> i32
+@extern sa_std_fs_file_read(h: u64, buf: ptr, cap: u64, out: ptr) -> i32
+@extern sa_std_fs_file_read_at(h: u64, buf: ptr, cap: u64, off: i64, out: ptr) -> i32
+@extern sa_std_fs_file_read_exact_at(h: u64, buf: ptr, len: u64, off: i64) -> i32
+@extern sa_std_net_unix_pair(out1: ptr, out2: ptr) -> i32
+@extern sa_std_net_unix_datagram_pair(out1: ptr, out2: ptr) -> i32
+@extern sa_std_net_tcp_stream_write(h: u64, buf: ptr, len: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_read(h: u64, buf: ptr, cap: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_peek(h: u64, buf: ptr, cap: u64, out: ptr) -> i32
+@extern sa_net_tcp_stream_peek(h: u64, buf: ptr, cap: u64) -> i64
+@extern sa_std_net_udp_bind(h: ptr, hlen: u64, port: u64, out: ptr) -> i32
+@extern sa_std_net_udp_connect(h: u64, hp: ptr, hlen: u64, port: u64) -> i32
+@extern sa_std_net_udp_send(h: u64, buf: ptr, len: u64, out: ptr) -> i32
+@extern sa_std_net_udp_recv(h: u64, buf: ptr, cap: u64, out: ptr) -> i32
+@extern sa_std_net_udp_peek(h: u64, buf: ptr, cap: u64, out: ptr) -> i32
+@extern sa_std_net_udp_recv_from(h: u64, buf: ptr, cap: u64, out: ptr, outa: ptr) -> i32
+@extern sa_std_net_udp_recv_msg(h: u64, buf: ptr, cap: u64, out: ptr, outa: ptr, outl: ptr, o6: ptr, o7: ptr, o8: ptr) -> i32
+@extern sa_net_udp_recv(h: u64, buf: ptr, cap: u64) -> i64
+@extern sa_std_net_unix_datagram_recv_from(h: u64, buf: ptr, cap: u64, out: ptr, outa: ptr) -> i32
+@extern sa_std_net_unix_datagram_peek_from(h: u64, buf: ptr, cap: u64, out: ptr, outa: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    buf = alloc 64
+    slot = alloc 8
+    slot2 = alloc 8
+    huge = 1099511627776
+    neg6 = sub 0, 6
+    r = call @sa_std_fs_open_read(&PNULL, 9, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    fh = load slot+0 as u64
+    r = call @sa_fs_file_read(fh, buf, huge)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_read(fh, buf, huge, slot)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_file_read(fh, buf, huge, slot)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_file_read_at(fh, buf, huge, 0, slot)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_fs_file_read_exact(fh, buf, huge)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_file_read_exact_at(fh, buf, huge, 0)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_fs_file_read(fh, buf, 64)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !fh
+    r = call @sa_std_net_unix_pair(slot, slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    s1 = load slot+0 as u64
+    s2 = load slot2+0 as u64
+    r = call @sa_std_net_tcp_stream_write(s2, &PING, 4, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_tcp_stream_peek(s1, buf, huge, slot)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_net_tcp_stream_peek(s1, buf, huge)
+    c = call @chk(r, neg6)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_tcp_stream_read(s1, buf, huge, slot)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_tcp_stream_write(s2, &PING, 4, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_tcp_stream_read(s1, buf, 64, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    !c
+    !v
+    !s1
+    !s2
+    r = call @sa_std_net_udp_bind(&HOST, 9, 49399, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    uh = load slot+0 as u64
+    r = call @sa_std_net_udp_connect(uh, &HOST, 9, 49399)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_udp_send(uh, &PING, 4, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_udp_peek(uh, buf, huge, slot)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_udp_send(uh, &PING, 4, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_udp_recv_from(uh, buf, huge, slot, slot2)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_udp_send(uh, &PING, 4, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_udp_recv_msg(uh, buf, huge, slot, slot2, slot2, slot2, slot2, slot2)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_udp_send(uh, &PING, 4, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_net_udp_recv(uh, buf, huge)
+    c = call @chk(r, neg6)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_udp_send(uh, &PING, 4, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_udp_recv(uh, buf, huge, slot)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_udp_send(uh, &PING, 4, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_udp_recv(uh, buf, 64, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    !c
+    !v
+    !uh
+    r = call @sa_std_net_unix_datagram_pair(slot, slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    d1 = load slot+0 as u64
+    d2 = load slot2+0 as u64
+    r = call @sa_std_net_udp_send(d2, &PING, 4, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_unix_datagram_peek_from(d1, buf, huge, slot, slot2)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_unix_datagram_recv_from(d1, buf, huge, slot, slot2)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_udp_send(d2, &PING, 4, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_unix_datagram_recv_from(d1, buf, 64, slot, slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    !c
+    !v
+    !d1
+    !d2
+    !neg6
+    !huge
+    !slot2
+    !slot
+    !buf
+    ok = eq cnt, 37
+    !cnt
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
   run_case "core_data_huge_panic2" (prelude ^ {|@const S = utf8:"abc"
 @extern sa_bcrypt_hash(pw: ptr, pw_len: u64, cost: u32, out: ptr, cap: u64, out_len: ptr) -> i32
 @main() -> i32:
