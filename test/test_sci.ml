@@ -94233,6 +94233,120 @@ L_N:
     return 1
 |}) 0 "ok\n";
 
+  (* allocation registry cut 1 (2026-12-18): sub-cap overshoot
+     read funnels zero-fill staging.  13 checks, differential
+     vs interpreter: sha256 @const len 1048576 digest over
+     abc+zeros, sha256 alloc-8 len 100, esc_html alloc-8
+     len 100 writes 100 zero-padded, toml_parse overshoot
+     handle 0, alloc/release/realloc sha256 overshoot. *)
+  run_case "core_alloc_registry" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@extern sa_sha256(&data: ptr, data_len: u64, &out: ptr) -> i32
+@extern sa_esc_html(&in: ptr, len: u64, &out: ptr) -> u64
+@extern sa_toml_parse(&bytes: ptr, len: u64) -> u64
+@const ABC = utf8:"abc"
+@const TOML = utf8:"a = 1\n"
+@chk(v: i64, want: i64) -> i64:
+L_E:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_E:
+    q = ptr_add p, idx
+    v = load q+0 as u8
+    !q
+    !idx
+    !p
+    c = call @chk(v, want)
+    !v
+    !want
+    return c
+@main() -> i32:
+L_E:
+    cnt = 0
+    buf = alloc 128
+    r = call @sa_sha256(&ABC, 1048576, &buf)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    c = call @chkb(&buf, 0, 185)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 1, 72)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 31, 101)
+    cnt = add cnt, c
+    !c
+    p = alloc 8
+    store p+0, 97 as u8
+    q = ptr_add p, 1
+    store q+0, 98 as u8
+    !q
+    q = ptr_add p, 2
+    store q+0, 99 as u8
+    !q
+    r = call @sa_sha256(&p, 100, &buf)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    c = call @chkb(&buf, 0, 223)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 31, 53)
+    cnt = add cnt, c
+    !c
+    out = alloc 256
+    r = call @sa_esc_html(&p, 100, &out)
+    c = call @chk(r, 100)
+    cnt = add cnt, c
+    !c
+    !r
+    c = call @chkb(&out, 0, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 50, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 99, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_toml_parse(&TOML, 1000)
+    c = call @chk(h, 0)
+    cnt = add cnt, c
+    !c
+    !h
+    !p
+    p2 = alloc 8
+    store p2+0, 97 as u8
+    r = call @sa_sha256(&p2, 100, &buf)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !p2
+    !out
+    !buf
+    ok = eq cnt, 13
+    !cnt
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+
   check "emit_c merge zext diff bits fails loudly"
     (emit_fails
        "@f(c: i64) -> i64:\nL_E:\n    p = alloc 8\n\
