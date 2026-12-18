@@ -744,3 +744,29 @@ rsa_pkcs1 328 + x509_subject 185
 检查双路 ok。缺口 182→174，
 普查 1942/1942，test_wasm 76/76。
 详见 RESULT-WASM-UNIT66.md。
+
+单元 67 完整度续：keyring 四合
+available 2 + set 2 + get 2 +
+remove 2 清（每族含 interp C
+stub *_c 名，宿主 SA 形投影，
+同 unit64a 先例）。后端骑
+bridge worker 常驻 python3
+ctypes helper dlopen libsecret-1
+（SA_KEYRING_LIB 覆盖、schema
+org.sa.std.Keyring 同 interp；
+python3 缺失时缺库语义
+available=0/8）。检查序镜像
+interp：set key/secret null 或
+key_len 0→1 探库前、缺库→8、
+null collection 非零长→5、
+col_len 0 为 default、负长读
+空；get out_len 先清零、状态
+透传 3/6/8、out_len 存后
+cap→9（无符号）、out null→1；
+remove key null/len 0→1、状态
+透传 0/3/6/8。available 2 +
+set 14 + get 34 + remove 11
+检查假 libsecret/缺库双环境
+双路 ok。缺口 174→166，普查
+1942/1942，test_wasm 76/76。
+详见 RESULT-WASM-UNIT67.md。
