@@ -1,0 +1,27 @@
+SAME v09bad
+SAME v09post
+SAME e501te
+SAME expect100
+SAME expect100get
+SAME http10_404
+SAME http10_301
+SAME http10_304pre
+SAME absform
+SAME r_empty416
+SAME r_full206
+SAME r_neg0
+SAME r_multi_head
+SAME r_multi_ims304
+SAME inm_star404
+SAME iums412
+SAME ifrange_miss200
+SAME conn_multi
+SAME big200
+SAME huge_range
+SAME dir_slash_idx
+SAME encoded301
+SAME trace405
+SAME opt_star
+SAME get_qs200
+SAME head_big
+total 26 diffs 0

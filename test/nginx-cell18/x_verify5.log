@@ -1,0 +1,195 @@
+X verify start 22:59:27 memavail_kb=4425896
+7867ba3a2700aee97f8092b8167acbdf  /home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell18/slanginx-X5
+server pid 9631
+x: total 37 diffs 2
+x2: total 26 diffs 0
+x3: total 11 diffs 0
+x4: total 10 diffs 0
+x5: total 11 diffs 0
+probe_w rc=0
+total 42 diffs 0
+probe_w2 rc=0
+total 16 diffs 2
+probe_v rc=0
+probe_v2 rc=0
+probe_v3 rc=0
+probe_v4 rc=0
+probe_v5 rc=0
+probe_v6 rc=0
+diff_v rc=0
+compared=145 diffs=0 missing_in_ours=0
+probe_cond rc=0
+probe_cond2 rc=0
+probe_s_fix rc=0
+cond DIFF inm_star 200 304 6 0
+cond missing head_inm_star
+cond missing head_im_nomatch
+cond missing head_iums_past
+cond DIFF iums_past 200 412 6 182
+cond missing iums_future
+cond DIFF im_nomatch 200 412 6 182
+cond DIFF inm_missing_file 404 404 10 162
+cond DIFF ims_missing_file 404 404 10 162
+cond missing im_missing_file
+cond missing inm_precedence
+cond missing range_plain
+cond missing ifrange_etag_nomatch
+cond missing ifrange_date_past
+cond missing post_inm_star
+cond compared 21 bad 15
+churn1 rc=0
+SAMPLES [{'i': 199, 'fds': 3, 'rss_kb': 2068}, {'i': 399, 'fds': 3, 'rss_kb': 2068}, {'i': 599, 'fds': 3, 'rss_kb': 2068}, {'i': 799, 'fds': 3, 'rss_kb': 2068}, {'i': 999, 'fds': 3, 'rss_kb': 2068}, {'i': 1199, 'fds': 3, 'rss_kb': 2068}, {'i': 1399, 'fds': 3, 'rss_kb': 2068}, {'i': 1599, 'fds': 3, 'rss_kb': 2068}, {'i': 1799, 'fds': 3, 'rss_kb': 2068}, {'i': 1999, 'fds': 3, 'rss_kb': 2068}, {'i': 2199, 'fds': 3, 'rss_kb': 2068}, {'i': 2399, 'fds': 3, 'rss_kb': 2068}, {'i': 2599, 'fds': 3, 'rss_kb': 2068}, {'i': 2799, 'fds': 3, 'rss_kb': 2068}, {'i': 2999, 'fds': 3, 'rss_kb': 2068}, {'i': 3199, 'fds': 3, 'rss_kb': 2068}, {'i': 3399, 'fds': 3, 'rss_kb': 2068}, {'i': 3599, 'fds': 3, 'rss_kb': 2068}, {'i': 3799, 'fds': 3, 'rss_kb': 2068}, {'i': 3999, 'fds': 3, 'rss_kb': 2068}]
+churn2 rc=0
+SAMPLES [{'i': 199, 'fds': 3, 'rss_kb': 2068}, {'i': 399, 'fds': 3, 'rss_kb': 2068}, {'i': 599, 'fds': 3, 'rss_kb': 2068}, {'i': 799, 'fds': 3, 'rss_kb': 2068}, {'i': 999, 'fds': 3, 'rss_kb': 2068}, {'i': 1199, 'fds': 3, 'rss_kb': 2068}, {'i': 1399, 'fds': 3, 'rss_kb': 2068}, {'i': 1599, 'fds': 3, 'rss_kb': 2068}, {'i': 1799, 'fds': 3, 'rss_kb': 2068}, {'i': 1999, 'fds': 3, 'rss_kb': 2068}, {'i': 2199, 'fds': 3, 'rss_kb': 2068}, {'i': 2399, 'fds': 3, 'rss_kb': 2068}, {'i': 2599, 'fds': 3, 'rss_kb': 2068}, {'i': 2799, 'fds': 3, 'rss_kb': 2068}, {'i': 2999, 'fds': 3, 'rss_kb': 2068}, {'i': 3199, 'fds': 3, 'rss_kb': 2068}, {'i': 3399, 'fds': 3, 'rss_kb': 2068}, {'i': 3599, 'fds': 3, 'rss_kb': 2068}, {'i': 3799, 'fds': 3, 'rss_kb': 2068}, {'i': 3999, 'fds': 3, 'rss_kb': 2068}]
+slowhead rc=0
+{
+ "slow": [
+  {
+   "idx": 5,
+   "outcome": "eof",
+   "secs": 0.95
+  },
+  {
+   "idx": 1,
+   "outcome": "eof",
+   "secs": 0.96
+  },
+  {
+   "idx": 3,
+   "outcome": "eof",
+   "secs": 0.96
+  },
+  {
+   "idx": 2,
+   "outcome": "eof",
+   "secs": 0.96
+  },
+  {
+   "idx": 0,
+   "outcome": "eof",
+   "secs": 1.01
+  },
+  {
+   "idx": 4,
+   "outcome": "eof",
+   "secs": 1.06
+  }
+ ],
+ "normal": [
+  {
+   "ms": 5,
+   "ok": true
+  },
+  {
+   "ms": 51,
+   "ok": true
+  },
+  {
+   "ms": 1,
+   "ok": true
+  },
+  {
+   "ms": 1,
+   "ok": true
+  },
+  {
+   "ms": 1,
+   "ok": true
+  },
+  {
+   "ms": 1,
+   "ok": true
+  },
+  {
+   "ms": 1,
+   "ok": true
+  },
+  {
+   "ms": 1,
+   "ok": true
+  },
+  {
+   "ms": 1,
+   "ok": true
+  },
+  {
+   "ms": 1,
+   "ok": true
+  },
+  {
+   "ms": 1,
+   "ok": true
+  },
+  {
+   "ms": 1,
+   "ok": true
+  },
+  {
+   "ms": 1,
+   "ok": true
+  },
+  {
+   "ms": 1,
+   "ok": true
+  },
+  {
+   "ms": 1,
+   "ok": true
+  },
+  {
+   "ms": 1,
+   "ok": true
+  },
+  {
+   "ms": 1,
+   "ok": true
+  },
+  {
+   "ms": 1,
+   "ok": true
+  },
+  {
+   "ms": 1,
+   "ok": true
+  },
+  {
+   "ms": 1,
+   "ok": true
+  }
+ ],
+ "summary": {
+  "normal_n": 20,
+  "normal_ok": 20,
+  "max_ms": 51,
+  "slow_outcomes": [
+   "eof",
+   "eof",
+   "eof",
+   "eof",
+   "eof",
+   "eof"
+  ]
+ }
+}acceptance rc=98
+30
+test_sci start 23:00:49
+test_sci rc=1
+
+455 passed; 1 failed; 0 skipped
+gtdiff rc=0
+10
+silent rc=0
+SILENT arm=ours normal st=200 ok=True wait=0.0s
+SILENT arm=ours silent_closed=20/20 alive=True
+SILENT arm=gt normal st=200 ok=True wait=0.0s
+SILENT arm=gt silent_closed=20/20 alive=True
+SILENT DONE
+stallrepro rc=0
+server pid=11836 bin=/home/hatch/workspace/ocaml-nginx/cell8-run/slanginx-ours-cell8
+END counts=[18536, 18370, 18575, 18562, 18662, 18649, 18217, 18523] errs=[0, 0, 0, 0, 0, 0, 0, 0] stalled=False
+counter ours rc=0
+COUNTER arm=ours oversized_head class=other-status:400 wall=0.0s alive=True
+COUNTER arm=ours drip_feed class=closed-reset wall=1.0s alive=True
+COUNTER arm=ours conn65 class=served wall=0.1s alive=True
+COUNTER arm=ours pipeline_burst class=served-50 wall=0.1s alive=True
+X verify DONE 23:06:42

@@ -1,0 +1,8 @@
+rerun start 23:14:49 memavail_kb=804172
+acceptance rc=98
+30
+test_sci start 23:15:01
+test_sci rc=0
+
+456 passed; 0 failed; 0 skipped
+rerun DONE 23:20:22
