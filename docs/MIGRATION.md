@@ -1001,6 +1001,32 @@ scratch 73728 扩至 131072。旧测试把旧界+1 当坏形的
 126 个常量同步改到新界+1（WHERE 33 条件/HAVING 33
 条件/ORDER BY 33 键/GROUP BY 33 列，HAVING 坏形因
 511B 界改紧凑形），
+sqlite 两表内连接 JOIN 最小形（单元 68，interp 与 ASM
+同语义，丑小鸭自定方向）：SELECT [DISTINCT] *|项（至多
+8 项）FROM t [INNER] JOIN u ON q = q [WHERE 至多 32
+条件] [ORDER BY 至多 32 键] [LIMIT n [OFFSET m]]，q 为
+限定列 t.col/u.col、两边各属一表（顺序任意），按
+SQLite 等值连接（int/real 数值等值、text/blob 同类
+字节等值、NULL/NaN 永不命中）；行序 t 主序（t 插入序、
+每行内 u 插入序），WHERE 在连接后过滤，其后 DISTINCT
+整行去重/ORDER BY 稳定排序/LIMIT 窗口同单表；ON+WHERE
+命中行至多 128，超界执行时报错 1（prepare 只校验引用、
+LIMIT 不救界）。SELECT 项/WHERE/ORDER BY 列可限定
+（单表 SELECT 限定须指该表）或非限定（JOIN 中两表同名
+列非限定为歧义报错 1、仅一表有则解析到该表），限定
+表不存在/未知列报错 1；SELECT * 先展开 t 列再 u 列
+（至多 16 列，JSON 键为裸列名、同名键保留重复），显式
+项键同单表（别名或裸列名）；? 参数仍只在 WHERE/LIMIT
+按书写序绑定，ON 无参数。界外形一律报错 1 且 out 槽
+清零、不造行：聚合项/GROUP BY/HAVING 配 JOIN、自连接
+（全域无表别名）、三表、LEFT/RIGHT/FULL/CROSS/逗号
+连接、ON 非等值/多条件/非限定/同表两侧/字面量或 ?
+侧、限定聚合/GROUP BY/HAVING 参数、聚合查询限定
+ORDER BY、UPDATE/DELETE/INSERT..SELECT 限定 WHERE 列。
+ASM 连接行物化于 parser scratch 131072 起（stride 768、
+至多 128 行，scratch 扩至 262144），限定名数组于
+scratch 120000 起，JSON 缓冲扩至 524288 并移至 scratch
+之后（其余符号偏移不变），
 sys 文件内在函数与 sa_std_read.
 sa_std 声明 extern 已全覆盖；剩余工作为语料回归、边界加固与性能。
 

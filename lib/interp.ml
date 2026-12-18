@@ -382,7 +382,7 @@ type my_result = {
 }
 
 
-(* Bounded in-memory sqlite engine (db segment units 5-66),
+(* Bounded in-memory sqlite engine (db segment units 5-68),
    mirrored exactly by the ASM runtime in emit_asm.ml: up to
    four tables per db, each <= 8 columns, <= 32 rows, table/
    column names <= 15 bytes, text/blob cells <= 31 bytes,
@@ -565,12 +565,39 @@ type my_result = {
    before ORDER BY/LIMIT; DISTINCT with an aggregate item,
    GROUP BY, or HAVING, COUNT(DISTINCT col), and ORDER BY
    a column outside the result are SQLITE_ERROR.
-   A fifth table, a
-   fifteenth WHERE condition, and anything else (JOIN, ...)
-   is SQLITE_ERROR (1);
-   a full table is SQLITE_FULL (13); lifecycle misuse stays
-   SQLITE_MISUSE (21).  No joins, indexes, transactions,
-   persistence in this slice. *)
+   A fifth table and anything else outside the slice is
+   SQLITE_ERROR (1); a full table is SQLITE_FULL (13);
+   lifecycle misuse stays SQLITE_MISUSE (21).
+   Unit 68 adds a two-table inner JOIN as an alternative
+   SELECT FROM shape: SELECT [DISTINCT] *|item, ... FROM t
+   [INNER] JOIN u ON q = q [WHERE ...] [ORDER BY ...]
+   [LIMIT n [OFFSET m]], where each q is a qualified
+   t.col / u.col reference, one from each table (either
+   order), joined on SQLite equality (int/real numerically,
+   text/blob within class, NULL/NaN never matches).  Rows
+   come out t-major (t insertion order, u insertion order
+   within each t row), WHERE applies after the join, then
+   DISTINCT / ORDER BY (stable) / LIMIT as usual; at most
+   128 ON+WHERE matching rows, more is SQLITE_ERROR (1) at
+   execution (prepare only validates references, LIMIT does
+   not rescue the bound).  Column references in SELECT
+   items, WHERE and ORDER BY may be qualified (t.col /
+   u.col; in a plain SELECT the qualifier must name its
+   table) or unqualified (in a JOIN, a column present in
+   both tables is ambiguous and SQLITE_ERROR; present in
+   one table it resolves there); a qualifier naming no
+   FROM table, an unknown column, and SELECT * expanding
+   to t columns then u columns (bare JSON keys, duplicates
+   kept) follow SQLite.  Explicit items stay <= 8, * may
+   expand to <= 16.  No aggregate item, GROUP BY or HAVING
+   with JOIN, no self-join (no table aliases anywhere), no
+   third table, LEFT/RIGHT/FULL/CROSS/comma join, ON with
+   a non-equality, a second condition, an unqualified,
+   same-table, literal or ? side, qualified aggregate /
+   GROUP BY / HAVING arguments, qualified ORDER BY on an
+   aggregate query, or qualified WHERE columns in UPDATE /
+   DELETE / INSERT .. SELECT: all SQLITE_ERROR (1).  No
+   indexes, transactions, persistence in this slice. *)
 type sqlite_cell =
   | Sq_null
   | Sq_int of int64
@@ -597,14 +624,18 @@ type sqlite_op = Sq_eq | Sq_ne | Sq_lt | Sq_le | Sq_gt | Sq_ge
    [NOT] LIKE pattern [ESCAPE 'c'], or [NOT] GLOB
    pattern; for the last four
    the bool is true for the NOT form. *)
+(* Column reference (unit 68): optional table qualifier
+   and column name, both as written. *)
+type sqlite_colref = string option * string
+
 type sqlite_cond =
-  | Sq_cond_cmp of string * sqlite_op * sqlite_value
-  | Sq_cond_null of string * bool
-  | Sq_cond_is of string * bool * sqlite_value
-  | Sq_cond_between of string * bool * sqlite_value * sqlite_value
-  | Sq_cond_in of string * bool * sqlite_value list
-  | Sq_cond_like of string * bool * sqlite_value * char option
-  | Sq_cond_glob of string * bool * sqlite_value
+  | Sq_cond_cmp of sqlite_colref * sqlite_op * sqlite_value
+  | Sq_cond_null of sqlite_colref * bool
+  | Sq_cond_is of sqlite_colref * bool * sqlite_value
+  | Sq_cond_between of sqlite_colref * bool * sqlite_value * sqlite_value
+  | Sq_cond_in of sqlite_colref * bool * sqlite_value list
+  | Sq_cond_like of sqlite_colref * bool * sqlite_value * char option
+  | Sq_cond_glob of sqlite_colref * bool * sqlite_value
 
 (* 0 to 32 conditions in written order, the connectors
    between them (true = OR, false = AND), and the
@@ -620,7 +651,7 @@ type sqlite_where = sqlite_cond list * bool list * int
 (* ORDER BY: up to thirty-two (column, descending) keys in written
    order; [] is no ORDER BY.  LIMIT/OFFSET values are
    non-negative integer literals or ? parameters. *)
-type sqlite_order = (string * bool) list
+type sqlite_order = (sqlite_colref * bool) list
 type sqlite_limit = sqlite_value option
 
 (* SELECT item: plain column or aggregate, optional AS alias.
@@ -634,7 +665,7 @@ type sqlite_agg =
   | Sq_avg of string
 
 type sqlite_item =
-  | Sq_item_col of string * string option
+  | Sq_item_col of sqlite_colref * string option
   | Sq_item_agg of sqlite_agg * string option
 
 (* HAVING: 1 to 32 aggregate comparisons in written order
@@ -651,7 +682,10 @@ type sqlite_parsed =
   | Sq_insert of string * string list option * sqlite_value list list
   | Sq_insert_select of string * string list option * string
                         * string list option * sqlite_where
-  | Sq_select of bool * string * sqlite_item list option
+  (* join: (second table, ON left ref, ON right ref) *)
+  | Sq_select of bool * string
+                 * (string * sqlite_colref * sqlite_colref) option
+                 * sqlite_item list option
                  * sqlite_where
                  * string list * sqlite_having * sqlite_order
                  * sqlite_limit * sqlite_limit
@@ -736,6 +770,11 @@ let sq_parse (sql : string) : sqlite_parsed =
     if String.length w > 15 then err ();
     w
   in
+  let colref () =
+    let first = name () in
+    if accept_char '.' then (Some first, name ())
+    else (None, first)
+  in
   let value () =
     skip ();
     if !pos >= n then err ();
@@ -811,7 +850,7 @@ let sq_parse (sql : string) : sqlite_parsed =
   in
   let opt_where () =
     let cond () =
-      let col = name () in
+      let col = colref () in
       if accept_kw "IS" then begin
         let neg = accept_kw "NOT" in
         if accept_kw "NULL" then Sq_cond_null (col, not neg)
@@ -961,7 +1000,7 @@ let sq_parse (sql : string) : sqlite_parsed =
       if accept_kw "ORDER" then begin
         expect_kw "BY";
         let key () =
-          let col = name () in
+          let col = colref () in
           let desc =
             if accept_kw "DESC" then true
             else begin ignore (accept_kw "ASC"); false end
@@ -1106,8 +1145,11 @@ let sq_parse (sql : string) : sqlite_parsed =
       let item () =
         let w = name () in
         let base =
-          if accept_char '(' then Sq_item_agg (agg_call w, None)
-          else Sq_item_col (w, None)
+          if accept_char '.' then
+            Sq_item_col ((Some w, name ()), None)
+          else if accept_char '(' then
+            Sq_item_agg (agg_call w, None)
+          else Sq_item_col ((None, w), None)
         in
         if accept_kw "AS" then begin
           let alias = name () in
@@ -1130,6 +1172,18 @@ let sq_parse (sql : string) : sqlite_parsed =
       in
       expect_kw "FROM";
       let tname = name () in
+      let join =
+        let inner = accept_kw "INNER" in
+        if inner || accept_kw "JOIN" then begin
+          if inner then expect_kw "JOIN";
+          let uname = name () in
+          expect_kw "ON";
+          let left = colref () in
+          expect_char '=';
+          let right = colref () in
+          Some (uname, left, right)
+        end else None
+      in
       let where = opt_where () in
       let group =
         if accept_kw "GROUP" then begin
@@ -1167,8 +1221,8 @@ let sq_parse (sql : string) : sqlite_parsed =
         end else None
       in
       let (order, limit, offset) = opt_order_limit () in
-      Sq_select (distinct, tname, cols, where, group, having,
-                 order, limit, offset)
+      Sq_select (distinct, tname, join, cols, where, group,
+                 having, order, limit, offset)
     end else if kw = "UPDATE" then begin
       let tname = name () in
       expect_kw "SET";
@@ -1370,19 +1424,16 @@ let sq_glob_matches text pat =
   in
   go 0 0 (-1) 0
 
-let sq_where_matches t binds (conds, conns, paren) row =
+let sq_where_matches cell_of binds (conds, conns, paren) =
   let one = function
     | Sq_cond_cmp (col, op, v) ->
-        let i = Option.get (sq_col_index t col) in
-        (match sq_cell_cmp (List.nth row i) (sq_resolve binds v) with
+        (match sq_cell_cmp (cell_of col) (sq_resolve binds v) with
          | None -> false
          | Some cmp -> sq_op_matches op cmp)
     | Sq_cond_null (col, is_null) ->
-        let i = Option.get (sq_col_index t col) in
-        sq_cell_is_null (List.nth row i) = is_null
+        sq_cell_is_null (cell_of col) = is_null
     | Sq_cond_is (col, neg, v) ->
-        let i = Option.get (sq_col_index t col) in
-        let cell = List.nth row i in
+        let cell = cell_of col in
         let other = sq_resolve binds v in
         (* IS equality: NULL/NaN is a value here, equal
            only to NULL/NaN; otherwise ordinary equality
@@ -1396,8 +1447,7 @@ let sq_where_matches t binds (conds, conns, paren) row =
         in
         equal <> neg
     | Sq_cond_between (col, neg, lo, hi) ->
-        let i = Option.get (sq_col_index t col) in
-        let cell = List.nth row i in
+        let cell = cell_of col in
         (* Three-valued, as col >= lo AND col <= hi: a
            definitively false side makes BETWEEN false and
            NOT BETWEEN true even when the other bound is
@@ -1415,8 +1465,7 @@ let sq_where_matches t binds (conds, conns, paren) row =
          | Some true, Some true -> not neg
          | _ -> false)
     | Sq_cond_in (col, neg, vals) ->
-        let i = Option.get (sq_col_index t col) in
-        let cell = List.nth row i in
+        let cell = cell_of col in
         (* Three-valued, as an OR of equalities: an equal
            value decides (IN hits, NOT IN misses); with no
            equal value, any NULL/NaN comparison makes both
@@ -1432,18 +1481,16 @@ let sq_where_matches t binds (conds, conns, paren) row =
         in
         go false vals
     | Sq_cond_like (col, neg, pat, esc) ->
-        let i = Option.get (sq_col_index t col) in
         (* Only text/blob bytes take part; an int/real/
            NULL/NaN cell or pattern never matches, either
            form. *)
-        (match List.nth row i, sq_resolve binds pat with
+        (match cell_of col, sq_resolve binds pat with
          | (Sq_text s | Sq_blob s), (Sq_text p | Sq_blob p) ->
              sq_like_matches s p esc <> neg
          | _ -> false)
     | Sq_cond_glob (col, neg, pat) ->
-        let i = Option.get (sq_col_index t col) in
         (* Same participation rule as LIKE. *)
-        (match List.nth row i, sq_resolve binds pat with
+        (match cell_of col, sq_resolve binds pat with
          | (Sq_text s | Sq_blob s), (Sq_text p | Sq_blob p) ->
              sq_glob_matches s p <> neg
          | _ -> false)
@@ -1489,21 +1536,103 @@ let sq_where_matches t binds (conds, conns, paren) row =
   | [], _ -> true
   | a :: rest, ks -> groups false a (rest, ks)
 
+let sq_cond_col = function
+  | Sq_cond_cmp (c, _, _) -> c
+  | Sq_cond_null (c, _) -> c
+  | Sq_cond_is (c, _, _) -> c
+  | Sq_cond_between (c, _, _, _) -> c
+  | Sq_cond_in (c, _, _) -> c
+  | Sq_cond_like (c, _, _, _) -> c
+  | Sq_cond_glob (c, _, _) -> c
+
+(* WHERE validation outside SELECT (UPDATE / DELETE /
+   INSERT .. SELECT): qualified references are outside the
+   slice there. *)
 let sq_validate_where t (conds, _, _) =
   List.iter
     (fun cond ->
-       let c =
-         match cond with
-         | Sq_cond_cmp (c, _, _) -> c
-         | Sq_cond_null (c, _) -> c
-         | Sq_cond_is (c, _, _) -> c
-         | Sq_cond_between (c, _, _, _) -> c
-         | Sq_cond_in (c, _, _) -> c
-         | Sq_cond_like (c, _, _, _) -> c
-         | Sq_cond_glob (c, _, _) -> c
-       in
-       if sq_col_index t c = None then raise (Sq_error 1))
+       match sq_cond_col cond with
+       | (Some _, _) -> raise (Sq_error 1)
+       | (None, c) ->
+           if sq_col_index t c = None then raise (Sq_error 1))
     conds
+
+(* SELECT FROM tables as (written name, table, joined-row
+   offset); validates the JOIN shape references that do not
+   depend on items/WHERE/ORDER: second table exists, no
+   self-join, ON refs qualified one per table with existing
+   columns.  Returns (t, u option, tables, on pair option)
+   with ON as (t column index, u column index). *)
+let sq_select_tables db tname join =
+  match sq_table_of db tname with
+  | None -> raise (Sq_error 1)
+  | Some t ->
+      (match join with
+       | None -> (t, None, [ (tname, t, 0) ], None)
+       | Some (uname, left, right) ->
+           if sq_upper uname = sq_upper tname then
+             raise (Sq_error 1);
+           (match sq_table_of db uname with
+            | None -> raise (Sq_error 1)
+            | Some u ->
+                let side = function
+                  | (Some q, c) ->
+                      if sq_upper q = sq_upper tname then
+                        (0, sq_col_index t c)
+                      else if sq_upper q = sq_upper uname then
+                        (1, sq_col_index u c)
+                      else raise (Sq_error 1)
+                  | (None, _) -> raise (Sq_error 1)
+                in
+                let on =
+                  match side left, side right with
+                  | (0, Some a), (1, Some b) -> (a, b)
+                  | (1, Some b), (0, Some a) -> (a, b)
+                  | _ -> raise (Sq_error 1)
+                in
+                (t, Some u,
+                 [ (tname, t, 0);
+                   (uname, u, List.length t.sq_cols) ],
+                 Some on)))
+
+(* Resolve a column reference over the FROM tables to a
+   joined-row index; unknown qualifier/column and an
+   unqualified column present in both tables error. *)
+let sq_resolve_ref tables (qual, col) =
+  match qual with
+  | Some q ->
+      (match
+         List.find_opt
+           (fun (n, _, _) -> sq_upper n = sq_upper q) tables
+       with
+       | Some (_, t, off) ->
+           (match sq_col_index t col with
+            | Some i -> off + i
+            | None -> raise (Sq_error 1))
+       | None -> raise (Sq_error 1))
+  | None ->
+      let hits =
+        List.filter_map
+          (fun (_, t, off) ->
+             Option.map (fun i -> off + i) (sq_col_index t col))
+          tables
+      in
+      (match hits with
+       | [ i ] -> i
+       | _ -> raise (Sq_error 1))
+
+(* Bare JSON key for a resolved reference: the column name
+   as spelled in its table. *)
+let sq_ref_name tables ref =
+  let idx = sq_resolve_ref tables ref in
+  let rec go = function
+    | [] -> raise (Sq_error 1)
+    | (_, t, off) :: rest ->
+        if idx >= off && idx < off + List.length t.sq_cols
+        then List.nth t.sq_cols (idx - off)
+        else go rest
+  in
+  go tables
 
 (* Reference validation shared by prepare/exec/query/step:
    INSERT/SELECT/UPDATE/DELETE need the table (and columns/arity)
@@ -1558,11 +1687,12 @@ let sq_validate db = function
            if arity <> src_arity then raise (Sq_error 1);
            sq_validate_where st where
        | _ -> raise (Sq_error 1))
-  | Sq_select (distinct, tname, cols, where, group, having,
-               order, _, _) ->
-      (match sq_table_of db tname with
-       | None -> raise (Sq_error 1)
-       | Some t ->
+  | Sq_select (distinct, tname, join, cols, where, group,
+               having, order, _, _) ->
+      let (t, _u, tables, _on) =
+        sq_select_tables db tname join
+      in
+      begin
            let items = Option.value cols ~default:[] in
            let is_agg = function
              | Sq_item_agg _ -> true | Sq_item_col _ -> false
@@ -1573,6 +1703,11 @@ let sq_validate db = function
            if cols = None && group <> [] then
              raise (Sq_error 1);
            if distinct && agg_query then raise (Sq_error 1);
+           (* JOIN is plain-query only (unit 68) *)
+           if join <> None && agg_query then
+             raise (Sq_error 1);
+           if join <> None && having <> None then
+             raise (Sq_error 1);
            (match having with
             | None -> ()
             | Some (conds, _) ->
@@ -1598,8 +1733,9 @@ let sq_validate db = function
                     raise (Sq_error 1)
                 in
                 match it with
-                | Sq_item_col (c, _) ->
-                    check c;
+                | Sq_item_col ((qual, c) as ref, _) ->
+                    ignore (sq_resolve_ref tables ref);
+                    ignore qual;
                     if agg_query
                        && not
                             (List.exists
@@ -1611,10 +1747,15 @@ let sq_validate db = function
                     ((Sq_count c | Sq_sum c | Sq_min c
                      | Sq_max c | Sq_avg c), _) -> check c)
              items;
-           sq_validate_where t where;
            List.iter
-             (fun (c, _) ->
+             (fun cond ->
+                ignore
+                  (sq_resolve_ref tables (sq_cond_col cond)))
+             (let (conds, _, _) = where in conds);
+           List.iter
+             (fun ((qual, c) as ref, _) ->
                 if agg_query then begin
+                  if qual <> None then raise (Sq_error 1);
                   let alias_hit =
                     List.exists
                       (fun it ->
@@ -1635,26 +1776,25 @@ let sq_validate db = function
                   if not (alias_hit || group_hit) then
                     raise (Sq_error 1)
                 end else begin
-                  match sq_col_index t c with
-                  | None -> raise (Sq_error 1)
-                  | Some oi ->
-                      (* DISTINCT ORDER BY must name a result
-                         column (SQLite rule); * has them all *)
-                      if distinct then
-                        match cols with
-                        | None -> ()
-                        | Some _ ->
-                            let hit =
-                              List.exists
-                                (function
-                                  | Sq_item_col (cc, _) ->
-                                      sq_col_index t cc = Some oi
-                                  | Sq_item_agg _ -> false)
-                                items
-                            in
-                            if not hit then raise (Sq_error 1)
+                  let oi = sq_resolve_ref tables ref in
+                  (* DISTINCT ORDER BY must name a result
+                     column (SQLite rule); * has them all *)
+                  if distinct then
+                    match cols with
+                    | None -> ()
+                    | Some _ ->
+                        let hit =
+                          List.exists
+                            (function
+                              | Sq_item_col (cc, _) ->
+                                  sq_resolve_ref tables cc = oi
+                              | Sq_item_agg _ -> false)
+                            items
+                        in
+                        if not hit then raise (Sq_error 1)
                 end)
-             order)
+             order
+      end
   | Sq_update (tname, sets, where) ->
       (match sq_table_of db tname with
        | None -> raise (Sq_error 1)
@@ -1733,7 +1873,11 @@ let sq_execute db binds = function
       let copied =
         List.filter_map
           (fun row ->
-             if sq_where_matches st binds where row then
+             if sq_where_matches
+                  (fun (_, c) ->
+                     List.nth row
+                       (Option.get (sq_col_index st c)))
+                  binds where then
                Some (List.map (fun i -> List.nth row i) src_idxs)
              else None)
           st.sq_rows
@@ -1757,7 +1901,11 @@ let sq_execute db binds = function
       t.sq_rows <-
         List.map
           (fun row ->
-             if sq_where_matches t binds where row then
+             if sq_where_matches
+                  (fun (_, c) ->
+                     List.nth row
+                       (Option.get (sq_col_index t c)))
+                  binds where then
                List.fold_left
                  (fun row (col, v) ->
                     let i = Option.get (sq_col_index t col) in
@@ -1772,7 +1920,13 @@ let sq_execute db binds = function
       let t = Option.get (sq_table_of db tname) in
       t.sq_rows <-
         List.filter
-          (fun row -> not (sq_where_matches t binds where row))
+          (fun row ->
+             not
+               (sq_where_matches
+                  (fun (_, c) ->
+                     List.nth row
+                       (Option.get (sq_col_index t c)))
+                  binds where))
           t.sq_rows
   | Sq_select _ -> raise (Sq_error 1)
 
@@ -1807,23 +1961,61 @@ let sq_limit_of binds = function
    ORDER BY sorted (stable: equal keys keep insertion order),
    then OFFSET/LIMIT applied. *)
 let sq_select db binds = function
-  | Sq_select (distinct, tname, cols, where, group, having,
-               order, limit, offset)
+  | Sq_select (distinct, tname, join, cols, where, group,
+               having, order, limit, offset)
     as stmt ->
       sq_validate db stmt;
-      let t = Option.get (sq_table_of db tname) in
+      let (t, u_opt, tables, on_opt) =
+        sq_select_tables db tname join
+      in
       let items = Option.value cols ~default:[] in
       let is_agg = function
         | Sq_item_agg _ -> true | Sq_item_col _ -> false
       in
       let agg_query = group <> [] || List.exists is_agg items in
+      (* Plain rows, or joined rows (t cells then u cells)
+         in t-major order for a JOIN: ON equality first
+         (NULL/NaN never matches), WHERE after, at most
+         128 matching rows (unit 68 bound). *)
       let filtered =
-        List.filter (sq_where_matches t binds where) t.sq_rows
+        match u_opt, on_opt with
+        | Some u, Some (on_t, on_u) ->
+            let acc = ref [] in
+            List.iter
+              (fun trow ->
+                 List.iter
+                   (fun urow ->
+                      if sq_cell_cmp (List.nth trow on_t)
+                           (List.nth urow on_u) = Some 0
+                      then begin
+                        let row = trow @ urow in
+                        if sq_where_matches
+                             (fun ref ->
+                                List.nth row
+                                  (sq_resolve_ref tables ref))
+                             binds where
+                        then begin
+                          if List.length !acc >= 128 then
+                            raise (Sq_error 1);
+                          acc := row :: !acc
+                        end
+                      end)
+                   u.sq_rows)
+              t.sq_rows;
+            List.rev !acc
+        | _ ->
+            List.filter
+              (fun row ->
+                 sq_where_matches
+                   (fun ref ->
+                      List.nth row (sq_resolve_ref tables ref))
+                   binds where)
+              t.sq_rows
       in
       let col_idx c = Option.get (sq_col_index t c) in
       let item_name = function
         | Sq_item_col (_, Some a) -> a
-        | Sq_item_col (c, None) -> List.nth t.sq_cols (col_idx c)
+        | Sq_item_col (ref, None) -> sq_ref_name tables ref
         | Sq_item_agg (_, Some a) -> a
         | Sq_item_agg (Sq_count_star, None) -> "count(*)"
         | Sq_item_agg (Sq_count c, None) -> "count(" ^ c ^ ")"
@@ -1833,9 +2025,10 @@ let sq_select db binds = function
         | Sq_item_agg (Sq_avg c, None) -> "avg(" ^ c ^ ")"
       in
       let names =
-        match cols with
-        | None -> t.sq_cols
-        | Some _ -> List.map item_name items
+        match cols, u_opt with
+        | None, Some u -> t.sq_cols @ u.sq_cols
+        | None, None -> t.sq_cols
+        | Some _, _ -> List.map item_name items
       in
       let is_nullish = function
         | Sq_null -> true
@@ -1910,16 +2103,20 @@ let sq_select db binds = function
         if not agg_query then begin
           let idxs =
             match cols with
-            | None -> List.mapi (fun i _ -> i) t.sq_cols
+            | None ->
+                List.mapi (fun i _ -> i) names
             | Some _ ->
                 List.map
                   (function
-                    | Sq_item_col (c, _) -> col_idx c
+                    | Sq_item_col (ref, _) ->
+                        sq_resolve_ref tables ref
                     | Sq_item_agg _ -> assert false)
                   items
           in
           let order_idxs =
-            List.map (fun (c, _) -> col_idx c) order
+            List.map
+              (fun (ref, _) -> sq_resolve_ref tables ref)
+              order
           in
           List.map
             (fun row ->
@@ -1995,7 +2192,7 @@ let sq_select db binds = function
              (-1 - pos) *)
           let order_items =
             List.map
-              (fun (c, _) ->
+              (fun ((_, c), _) ->
                  let rec find i = function
                    | [] -> None
                    | it :: rest ->
@@ -2026,7 +2223,7 @@ let sq_select db binds = function
                let out =
                  List.map
                    (function
-                     | Sq_item_col (c, _) ->
+                     | Sq_item_col ((_, c), _) ->
                          let rec gfind i = function
                            | [] -> Sq_null
                            | g :: rest ->
