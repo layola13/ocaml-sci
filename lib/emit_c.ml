@@ -2935,8 +2935,8 @@ let emit_c (m : module_) : string =
      semantics bit for bit.  Interior pointers resolve
      through the cut 4c interval index (remaining bytes);
      unknown pointers fall back to current behaviour
-     (registered hole); stack_alloc blocks are not
-     registered.  The 4-slot ring covers multi-input
+     (registered hole); stack_alloc blocks register on the
+     frame stack and unregister on every return path.  The 4-slot ring covers multi-input
      funnels; staged pointers
      must not be held across more than 3 nested staging
      calls.  Cut 2: sa_cx_out_ok guards write/recv/out
@@ -3233,6 +3233,45 @@ static SA_UNUSED void *sa_reg_alloc(uint64_t size) {
 static SA_UNUSED void sa_reg_free(void *p) {
   sa_reg_remove(p);
   free(p);
+}
+/* stack_alloc registration: alloca blocks register on the
+   frame stack; every return path pops to the frame mark and
+   unregisters.  The interpreter zero-initialises stack blocks
+   like heap blocks and panics 107 outside [0, 1 GiB]; the
+   memset and the size guard in sa_reg_stack_check mirror
+   both.  Escaped stack pointers unregister at return and
+   fall back bare afterwards (dangling alloca, as before). */
+static void **sa_reg_frame_tab SA_UNUSED;
+static uint64_t sa_reg_frame_n SA_UNUSED;
+static uint64_t sa_reg_frame_cap SA_UNUSED;
+static SA_UNUSED uint64_t sa_reg_frame_mark(void) {
+  return sa_reg_frame_n;
+}
+static SA_UNUSED void sa_reg_frame_pop(uint64_t mark) {
+  while (sa_reg_frame_n > mark) {
+    sa_reg_frame_n--;
+    sa_reg_remove(sa_reg_frame_tab[sa_reg_frame_n]);
+  }
+}
+static SA_UNUSED void sa_reg_stack_check(uint64_t size) {
+  if ((int64_t)size < 0 || (int64_t)size > SA_CX_DATA_MAX)
+    sa_panic(107);
+}
+static SA_UNUSED void *sa_reg_stack(void *p, uint64_t size) {
+  if (size) memset(p, 0, (size_t)size);
+  sa_reg_add(p, size);
+  if (sa_reg_frame_n == sa_reg_frame_cap) {
+    uint64_t ncap = sa_reg_frame_cap ? sa_reg_frame_cap * 2 : 64;
+    void **nt = (void **)malloc((size_t)ncap * sizeof(void *));
+    if (!nt) return p;
+    if (sa_reg_frame_tab)
+      memcpy(nt, sa_reg_frame_tab,
+             (size_t)sa_reg_frame_n * sizeof(void *));
+    sa_reg_frame_tab = nt;
+    sa_reg_frame_cap = ncap;
+  }
+  sa_reg_frame_tab[sa_reg_frame_n++] = p;
+  return p;
 }
 static char *sa_stage_buf[4] SA_UNUSED;
 static uint64_t sa_stage_cap[4] SA_UNUSED;
@@ -42145,6 +42184,10 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
       "sa_reg_n"; "sa_reg_ready"; "sa_reg_init"; "sa_reg_hash";
       "sa_reg_grow"; "sa_reg_add"; "sa_reg_remove";
       "sa_reg_lookup"; "sa_reg_alloc"; "sa_reg_free";
+      "sa_reg_frame_tab"; "sa_reg_frame_n";
+      "sa_reg_frame_cap"; "sa_reg_frame_mark";
+      "sa_reg_frame_pop"; "sa_reg_stack_check";
+      "sa_reg_stack"; "sa_frame_mark";
       "sa_reg_exact"; "sa_reg_interior"; "sa_reg_page_ent";
       "sa_reg_ptab"; "sa_reg_pcap"; "sa_reg_pn";
       "sa_reg_large"; "sa_reg_large_n"; "sa_reg_large_cap";
@@ -43978,9 +44021,23 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
     end;
     let value_tys_at i v = value_tys env_in.(i - lo) v in
 
+    let has_stack =
+      let found = ref false in
+      for i = lo to hi - 1 do
+        match m.insts.(i).body with
+        | Alloc { stack = true; _ } -> found := true
+        | _ -> ()
+      done;
+      !found
+    in
+    let frame_pop =
+      if has_stack then "sa_reg_frame_pop(sa_frame_mark); " else ""
+    in
     emit
       (Printf.sprintf "static %s %s(%s) {" (ret_c_type s) (fn_name s)
          (params_decl s));
+    if has_stack then
+      emit "  uint64_t sa_frame_mark = sa_reg_frame_mark();";
     let params = List.map (fun p -> p.pname) s.params in
     List.iter
       (fun r ->
@@ -44162,6 +44219,8 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
         heap_root
     end;
     let ret_stmt v_opt =
+      frame_pop
+      ^
       if s.return_fallible then
         match v_opt with
         | None -> "return (struct sa_fallible){ 0, 0 };"
@@ -44183,8 +44242,9 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
         | Alloc { dst; size; stack } ->
             if stack then
               Printf.sprintf
-                "%s = (uint64_t)(uintptr_t)SA_ALLOCA((size_t)(%s ? %s : 1));"
-                (reg_name dst) (value_expr size) (value_expr size)
+                "sa_reg_stack_check(%s); %s = (uint64_t)(uintptr_t)sa_reg_stack(SA_ALLOCA((size_t)(%s ? %s : 1)), %s);"
+                (value_expr size) (reg_name dst) (value_expr size)
+                (value_expr size) (value_expr size)
             else
               Printf.sprintf
                 "%s = (uint64_t)(uintptr_t)sa_reg_alloc(%s);"
@@ -44427,9 +44487,9 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
         | Try_op { dst; src } ->
             if s.return_fallible then
               Printf.sprintf
-                "if (%s != 0) return (struct sa_fallible){ %s, %s }; %s = %s;"
-                (status_name src) (status_name src) (reg_name src)
-                (reg_name dst) (reg_name src)
+                "if (%s != 0) { %sreturn (struct sa_fallible){ %s, %s }; } %s = %s;"
+                (status_name src) frame_pop (status_name src)
+                (reg_name src) (reg_name dst) (reg_name src)
             else
               Printf.sprintf "if (%s != 0) sa_panic(%s); %s = %s;"
                 (status_name src) (status_name src) (reg_name dst)
@@ -44437,12 +44497,15 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
         | Try_bare src ->
             if s.return_fallible then
               Printf.sprintf
-                "if (%s != 0) return (struct sa_fallible){ %s, %s };"
-                (status_name src) (status_name src) (reg_name src)
+                "if (%s != 0) { %sreturn (struct sa_fallible){ %s, %s }; }"
+                (status_name src) frame_pop (status_name src)
+                (reg_name src)
             else
               Printf.sprintf "if (%s != 0) sa_panic(%s);"
                 (status_name src) (status_name src)
         | Early_return ->
+            frame_pop
+            ^
             if s.return_fallible then
               "return (struct sa_fallible){ 1, 0 };"
             else "return 0;"
