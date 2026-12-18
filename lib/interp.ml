@@ -617,8 +617,37 @@ type my_result = {
    applies after the join (so u-column comparisons drop
    padded rows, IS NULL keeps them), and padded rows
    count toward the 128 ON+WHERE row bound; RIGHT/FULL/
-   CROSS join and a bare LEFT stay SQLITE_ERROR (1).  No
-   indexes, transactions, persistence in this slice. *)
+   CROSS join and a bare LEFT stay SQLITE_ERROR (1).
+   Unit 71 adds UNION / UNION ALL of two plain SELECT
+   branches: SELECT [DISTINCT] *|plain items FROM t
+   [WHERE ...] UNION [ALL] SELECT [DISTINCT] *|plain
+   items FROM u [WHERE ...] [ORDER BY ...]
+   [LIMIT n [OFFSET m]].  Branch items are plain columns
+   only (qualified must name the branch table), at most
+   8 or *; no JOIN, aggregate, GROUP BY or HAVING in a
+   branch, and no branch ORDER BY/LIMIT (the ORDER BY /
+   LIMIT after the second branch is the compound's).
+   Result column count must match (else SQLITE_ERROR),
+   names come from the left branch, types are not
+   coerced.  UNION ALL keeps left rows then right rows;
+   UNION dedups whole rows with DISTINCT group equality
+   (NULL/NaN one value, int/real numerically equal,
+   text/blob never equal across classes), keeping the
+   last occurrence as representative (so 2 UNION 2.0
+   yields the real), then sorts ascending by all result
+   columns in SQLite type order (NULL/NaN first), as
+   python sqlite3 does.  Compound ORDER BY keys (at
+   most 32) name left result columns (alias or bare
+   name, unqualified, first match on duplicates; no
+   ordinals), then LIMIT/OFFSET as usual; ? parameters
+   bind in written order across both branches and the
+   compound LIMIT.  Compound result at most 64 rows
+   after dedup, before ORDER BY/LIMIT (each branch at
+   most 32 by the table bound, so the bound is
+   structural); more is SQLITE_ERROR (1), LIMIT does
+   not rescue it.  A third compound, INTERSECT, EXCEPT,
+   and INSERT .. SELECT .. UNION are SQLITE_ERROR (1).
+   No indexes, transactions, persistence in this slice. *)
 type sqlite_cell =
   | Sq_null
   | Sq_int of int64
@@ -724,6 +753,11 @@ type sqlite_parsed =
                  * sqlite_where
                  * string list * sqlite_having * sqlite_order
                  * sqlite_limit * sqlite_limit
+  (* unit 71: UNION [ALL] of two plain Sq_select branches
+     (no join/aggregate/group/having/order/limit inside),
+     compound ORDER BY / LIMIT / OFFSET *)
+  | Sq_union of bool * sqlite_parsed * sqlite_parsed
+                * sqlite_order * sqlite_limit * sqlite_limit
   | Sq_update of string * (string * sqlite_value) list * sqlite_where
   | Sq_delete of string * sqlite_where
   | Sq_drop of bool * string
@@ -1196,7 +1230,6 @@ let sq_parse (sql : string) : sqlite_parsed =
       Sq_insert (tname, cols, rows [])
       end
     end else if kw = "SELECT" then begin
-      let distinct = accept_kw "DISTINCT" in
       (* aggregate call after its function name w; '(' consumed *)
       let agg_call w =
         let agg =
@@ -1213,94 +1246,128 @@ let sq_parse (sql : string) : sqlite_parsed =
         expect_char ')';
         agg
       in
-      let item () =
-        let w = name () in
-        let base =
-          if accept_char '.' then
-            Sq_item_col ((Some w, name ()), None)
-          else if accept_char '(' then
-            Sq_item_agg (agg_call w, None)
-          else Sq_item_col ((None, w), None)
+      (* SELECT core up to WHERE; GROUP BY / HAVING /
+         ORDER BY / LIMIT (or UNION, unit 71) follow *)
+      let select_core () =
+        let distinct = accept_kw "DISTINCT" in
+        let item () =
+          let w = name () in
+          let base =
+            if accept_char '.' then
+              Sq_item_col ((Some w, name ()), None)
+            else if accept_char '(' then
+              Sq_item_agg (agg_call w, None)
+            else Sq_item_col ((None, w), None)
+          in
+          if accept_kw "AS" then begin
+            let alias = name () in
+            match base with
+            | Sq_item_col (c, _) -> Sq_item_col (c, Some alias)
+            | Sq_item_agg (a, _) -> Sq_item_agg (a, Some alias)
+          end else base
         in
-        if accept_kw "AS" then begin
-          let alias = name () in
-          match base with
-          | Sq_item_col (c, _) -> Sq_item_col (c, Some alias)
-          | Sq_item_agg (a, _) -> Sq_item_agg (a, Some alias)
-        end else base
-      in
-      let cols =
-        if accept_char '*' then None
-        else begin
-          let rec go acc =
-            let it = item () in
-            let acc = it :: acc in
-            if List.length acc > 8 then err ();
-            if accept_char ',' then go acc else List.rev acc
-          in
-          Some (go [])
-        end
-      in
-      expect_kw "FROM";
-      let tname = name () in
-      let join =
-        let inner = accept_kw "INNER" in
-        let left =
-          if inner then false
-          else if accept_kw "LEFT" then begin
-            ignore (accept_kw "OUTER");
-            true
-          end else false
+        let cols =
+          if accept_char '*' then None
+          else begin
+            let rec go acc =
+              let it = item () in
+              let acc = it :: acc in
+              if List.length acc > 8 then err ();
+              if accept_char ',' then go acc else List.rev acc
+            in
+            Some (go [])
+          end
         in
-        if inner || left || accept_kw "JOIN" then begin
-          if inner || left then expect_kw "JOIN";
-          let uname = name () in
-          expect_kw "ON";
-          let lref = colref () in
-          expect_char '=';
-          let rref = colref () in
-          Some (uname, left, lref, rref)
-        end else None
-      in
-      let where = opt_where () in
-      let group =
-        if accept_kw "GROUP" then begin
-          expect_kw "BY";
-          let rec gs acc =
-            let acc = name () :: acc in
-            if List.length acc >= 32 then List.rev acc
-            else if accept_char ',' then gs acc
-            else List.rev acc
+        expect_kw "FROM";
+        let tname = name () in
+        let join =
+          let inner = accept_kw "INNER" in
+          let left =
+            if inner then false
+            else if accept_kw "LEFT" then begin
+              ignore (accept_kw "OUTER");
+              true
+            end else false
           in
-          gs []
-        end else []
+          if inner || left || accept_kw "JOIN" then begin
+            if inner || left then expect_kw "JOIN";
+            let uname = name () in
+            expect_kw "ON";
+            let lref = colref () in
+            expect_char '=';
+            let rref = colref () in
+            Some (uname, left, lref, rref)
+          end else None
+        in
+        let where = opt_where () in
+        (distinct, tname, join, cols, where)
       in
-      let having =
-        if accept_kw "HAVING" then begin
-          let cond () =
-            let w = name () in
-            expect_char '(';
-            let agg = agg_call w in
-            let op = where_op () in
-            let v = value () in
-            (agg, op, v)
-          in
-          let first = cond () in
-          let rec rest conds conns =
-            if List.length conds >= 32 then
-              (List.rev conds, List.rev conns)
-            else if accept_kw "AND" then
-              rest (cond () :: conds) (false :: conns)
-            else if accept_kw "OR" then
-              rest (cond () :: conds) (true :: conns)
-            else (List.rev conds, List.rev conns)
-          in
-          Some (rest [ first ] [])
-        end else None
+      (* unit 71 UNION branch: plain items only, no JOIN;
+         DISTINCT is allowed, aggregate/GROUP BY/HAVING/
+         branch ORDER BY/LIMIT are not (GROUP BY etc. after
+         a branch fail the compound/trailing checks) *)
+      let plain_branch (distinct, tname, join, cols, where) =
+        if join <> None then err ();
+        (match cols with
+         | Some items ->
+             List.iter
+               (function
+                 | Sq_item_agg _ -> err ()
+                 | Sq_item_col _ -> ())
+               items
+         | None -> ());
+        Sq_select (distinct, tname, None, cols, where, [],
+                   None, [], None, None)
       in
-      let (order, limit, offset) = opt_order_limit () in
-      Sq_select (distinct, tname, join, cols, where, group,
-                 having, order, limit, offset)
+      let left = select_core () in
+      if accept_kw "UNION" then begin
+        let all = accept_kw "ALL" in
+        let lb = plain_branch left in
+        expect_kw "SELECT";
+        let rb = plain_branch (select_core ()) in
+        let (order, limit, offset) = opt_order_limit () in
+        Sq_union (all, lb, rb, order, limit, offset)
+      end else begin
+        let (distinct, tname, join, cols, where) = left in
+        let group =
+          if accept_kw "GROUP" then begin
+            expect_kw "BY";
+            let rec gs acc =
+              let acc = name () :: acc in
+              if List.length acc >= 32 then List.rev acc
+              else if accept_char ',' then gs acc
+              else List.rev acc
+            in
+            gs []
+          end else []
+        in
+        let having =
+          if accept_kw "HAVING" then begin
+            let cond () =
+              let w = name () in
+              expect_char '(';
+              let agg = agg_call w in
+              let op = where_op () in
+              let v = value () in
+              (agg, op, v)
+            in
+            let first = cond () in
+            let rec rest conds conns =
+              if List.length conds >= 32 then
+                (List.rev conds, List.rev conns)
+              else if accept_kw "AND" then
+                rest (cond () :: conds) (false :: conns)
+              else if accept_kw "OR" then
+                rest (cond () :: conds) (true :: conns)
+              else (List.rev conds, List.rev conns)
+            in
+            Some (rest [ first ] [])
+          end else None
+        in
+        let (order, limit, offset) = opt_order_limit () in
+        Sq_select (distinct, tname, join, cols, where, group,
+                   having, order, limit, offset)
+      end
     end else if kw = "UPDATE" then begin
       let tname = name () in
       expect_kw "SET";
@@ -1776,7 +1843,7 @@ let sq_ref_name tables ref =
 (* Reference validation shared by prepare/exec/query/step:
    INSERT/SELECT/UPDATE/DELETE need the table (and columns/arity)
    to exist, including WHERE and SET columns. *)
-let sq_validate db = function
+let rec sq_validate db = function
   | Sq_create _ | Sq_drop _ -> ()
   | Sq_insert (tname, cols, rows) ->
       (match sq_table_of db tname with
@@ -1951,6 +2018,42 @@ let sq_validate db = function
       (match sq_table_of db tname with
        | None -> raise (Sq_error 1)
        | Some t -> sq_validate_where db t where)
+  | Sq_union (_, lb, rb, order, _, _) ->
+      (* unit 71: both branches validate as plain SELECTs,
+         result arities must match, compound ORDER BY keys
+         name left result columns (unqualified) *)
+      sq_validate db lb;
+      sq_validate db rb;
+      let branch_names = function
+        | Sq_select (_, tname, _, cols, _, _, _, _, _, _) ->
+            let t =
+              match sq_table_of db tname with
+              | Some t -> t
+              | None -> raise (Sq_error 1)
+            in
+            (match cols with
+             | None -> t.sq_cols
+             | Some items ->
+                 List.map
+                   (function
+                     | Sq_item_col (_, Some a) -> a
+                     | Sq_item_col (ref, None) ->
+                         sq_ref_name [ (tname, t, 0) ] ref
+                     | Sq_item_agg _ -> raise (Sq_error 1))
+                   items)
+        | _ -> raise (Sq_error 1)
+      in
+      let names = branch_names lb in
+      if List.length names <> List.length (branch_names rb)
+      then raise (Sq_error 1);
+      List.iter
+        (fun ((qual, c), _) ->
+           if qual <> None then raise (Sq_error 1);
+           if not
+                (List.exists
+                   (fun nm -> sq_upper nm = sq_upper c) names)
+           then raise (Sq_error 1))
+        order
 
 (* Execute a non-SELECT statement; returns unit or raises Sq_error. *)
 let sq_execute db binds = function
@@ -2071,7 +2174,7 @@ let sq_execute db binds = function
                        (Option.get (sq_col_index t c)))
                   binds where))
           t.sq_rows
-  | Sq_select _ -> raise (Sq_error 1)
+  | Sq_select _ | Sq_union _ -> raise (Sq_error 1)
 
 (* Sort comparison: NULL (and NaN, stored like NULL) is the
    smallest value, so ASC puts NULLs first and DESC puts them
@@ -2103,7 +2206,7 @@ let sq_limit_of binds = function
 (* SELECT result: (column names, rows of cells), WHERE-filtered,
    ORDER BY sorted (stable: equal keys keep insertion order),
    then OFFSET/LIMIT applied. *)
-let sq_select db binds = function
+let rec sq_select db binds = function
   | Sq_select (distinct, tname, join, cols, where, group,
                having, order, limit, offset)
     as stmt ->
@@ -2459,6 +2562,102 @@ let sq_select db binds = function
             take m dropped
       in
       (names, List.map snd taken)
+  | Sq_union (all, lb, rb, order, limit, offset) as stmt ->
+      (* unit 71: branch rows left then right; UNION dedups
+         whole rows (group equality, last occurrence kept
+         as representative) and sorts ascending by all
+         result columns, as python sqlite3; UNION ALL
+         keeps order and duplicates.  Then compound
+         ORDER BY (left result names, first match) stable,
+         OFFSET/LIMIT window.  At most 64 compound rows
+         after dedup, before the window. *)
+      sq_validate db stmt;
+      let (names, lrows) = sq_select db binds lb in
+      let (_rnames, rrows) = sq_select db binds rb in
+      let combined = lrows @ rrows in
+      let rows =
+        if all then combined
+        else begin
+          let deduped =
+            List.fold_left
+              (fun acc row ->
+                 List.filter
+                   (fun kept ->
+                      not
+                        (List.for_all2
+                           (fun a b -> sq_sort_cmp a b = 0)
+                           kept row))
+                   acc
+                 @ [ row ])
+              [] combined
+          in
+          List.stable_sort
+            (fun a b ->
+               let rec cmp = function
+                 | [], [] -> 0
+                 | x :: ra, y :: rb ->
+                     let c = sq_sort_cmp x y in
+                     if c <> 0 then c else cmp (ra, rb)
+                 | _ -> 0
+               in
+               cmp (a, b))
+            deduped
+        end
+      in
+      if List.length rows > 64 then raise (Sq_error 1);
+      let key_idxs =
+        List.map
+          (fun ((_, c), desc) ->
+             let rec find i = function
+               | [] -> raise (Sq_error 1)
+               | nm :: rest ->
+                   if sq_upper nm = sq_upper c then i
+                   else find (i + 1) rest
+             in
+             (find 0 names, desc))
+          order
+      in
+      let sorted =
+        match key_idxs with
+        | [] -> rows
+        | _ ->
+            List.stable_sort
+              (fun a b ->
+                 let rec cmp = function
+                   | [] -> 0
+                   | (i, desc) :: rest ->
+                       let c =
+                         sq_sort_cmp (List.nth a i) (List.nth b i)
+                       in
+                       if c <> 0 then if desc then -c else c
+                       else cmp rest
+                 in
+                 cmp key_idxs)
+              rows
+      in
+      let dropped =
+        match sq_limit_of binds offset with
+        | None -> sorted
+        | Some m ->
+            let rec drop n = function
+              | [] -> []
+              | _ :: rest when n > 0 -> drop (n - 1) rest
+              | rows -> rows
+            in
+            drop m sorted
+      in
+      let taken =
+        match sq_limit_of binds limit with
+        | None -> dropped
+        | Some m ->
+            let rec take n = function
+              | [] -> []
+              | _ when n <= 0 -> []
+              | row :: rest -> row :: take (n - 1) rest
+            in
+            take m dropped
+      in
+      (names, taken)
   | _ -> raise (Sq_error 1)
 
 let sq_real_json f =
@@ -21101,7 +21300,7 @@ and call_builtin it name args =
             | Some db ->
                 (try
                    match stmt.sq_parsed with
-                   | Sq_select _ ->
+                   | Sq_select _ | Sq_union _ ->
                        let (_, rows) =
                          sq_select db stmt.sq_binds stmt.sq_parsed in
                        if stmt.sq_cursor < List.length rows then begin
@@ -21187,7 +21386,7 @@ and call_builtin it name args =
                try
                  let parsed = sq_parse sql in
                  (match parsed with
-                  | Sq_select _ ->
+                  | Sq_select _ | Sq_union _ ->
                       ignore (sq_select db (Hashtbl.create 1) parsed)
                   | _ ->
                       sq_execute db (Hashtbl.create 1) parsed);
@@ -21297,7 +21496,7 @@ and call_builtin it name args =
              | Some db ->
                  (try
                     match stmt.sq_parsed with
-                    | Sq_select _ ->
+                    | Sq_select _ | Sq_union _ ->
                         let (names, rows) =
                           sq_select db stmt.sq_binds stmt.sq_parsed
                         in

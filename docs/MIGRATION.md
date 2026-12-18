@@ -1075,6 +1075,43 @@ exec 报错 1 且 out 槽清零。ASM 描述符于 scratch
 parser scratch 262144 扩至 1048576，既有布局不动；
 op 18/19 在通用/JOIN WHERE 求值映射为 IN 列表
 op 10/11 over 物化结果格，
+sqlite UNION / UNION ALL 最小形（单元 71，interp 与 ASM
+同语义，丑小鸭自定方向）：SELECT [DISTINCT] *|普通项
+（至多 8 项，限定须指分支表）FROM t [WHERE 至多 32
+条件] UNION [ALL] SELECT [DISTINCT] *|普通项 FROM u
+[WHERE] [ORDER BY 至多 32 键] [LIMIT n [OFFSET m]]，
+两分支均为 plain SELECT（DISTINCT 分支支持，分支内先
+去重；JOIN/聚合/GROUP BY/HAVING 分支、分支
+ORDER BY/LIMIT 界外报错 1；WHERE 内 IN 子查询照旧）。
+列数须一致（不一致报错 1，prepare 亦然）、列名取左
+分支（别名或裸列名，* 取左表列名）、类型不强制转换。
+UNION ALL 左行后右行保留重复；UNION 整行去重（口径同
+DISTINCT：NULL/NaN 一值、int/real 数值等值、text/blob
+异类不等），代表行取末次出现（2 UNION 2.0 出 real
+2.0），去重后按全部结果列 SQLite 类型序升序
+（NULL/NaN 首）——与 python sqlite3 实测一致（其
+UNION 经排序器出序、代表行亦末次）。复合 ORDER BY
+键指左结果列名（别名/裸名、非限定、同名取首个匹配，
+序数/限定/未知列报错 1），其后 LIMIT/OFFSET 同既有
+（? 须绑非负整数）；? 参数按书写序跨两分支与复合
+LIMIT 绑定，未绑定为 NULL。复合结果界 64 行（去重
+后、ORDER BY/LIMIT 前，LIMIT 不救界；两分支各受表界
+32 约束故恰界 32+32 可达、超界结构上不可达，界在
+代码中实查）。三条复合、INTERSECT、EXCEPT、UNION
+DISTINCT、INSERT..SELECT 带 UNION 均报错 1 且 out 槽
+清零、不造行（INSERT 目标表不动）；query_json/exec/
+prepare+bind+step_json/sqlite3_prepare/step 全路径同
+既有（prepare 只校验引用/列数/复合键名，不查行界）。
+ASM 左分支先物化入 scratch+1048576 union 区（行
+stride 384 至多 64、左列名、复合键 idx/desc），再
+重置 parser 状态（保 cur/end/params/mode/binds/
+cursor，init 状态抽为 .Lsq_init_state 子程序）解析右
+分支，parser scratch 1048576 扩至 2097152，既有布局
+不动。偏离 python sqlite3 处（均为明记界外）：聚合/
+JOIN/GROUP BY 分支、复合 ORDER BY 序数、INTERSECT/
+EXCEPT/三复合、INSERT..SELECT..UNION 在 SQLite 合法
+而本引擎报错 1；无列亲和为既有偏离（测试用无类型
+列对照，NaN/blob 期望手工注明），
 sys 文件内在函数与 sa_std_read.
 sa_std 声明 extern 已全覆盖；剩余工作为语料回归、边界加固与性能。
 
