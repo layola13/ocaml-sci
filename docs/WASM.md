@@ -574,3 +574,17 @@ cpu_ns（进程 CPU）。finish_std 状态改
 core 共享。time 227 + time_format 61 检查
 双路 ok。缺口 279→262，普查 1942/1942，
 test_wasm 76/76。详见 RESULT-WASM-UNIT57.md。
+
+单元 58 完整度续：sa_std_tls 余部 9 名清。
+client/server/shaped × buffer_data/len/
+free（probe buffer 三面）单元 42 已实现
+但动态拼名注册，缺口审计字面差不可见；
+本单元改字面名注册，行为不变。语义镜像
+interp probe_buffers：族须匹配，缺席/负
+句柄 data 0/len 0/free -22，free(0) 回
+0，跨族不消费。tls_buffer 54 检查双路
+ok（status_json 活缓冲/跨族/双 free/
+零负未知句柄），tls_shaped 对 echo
+server 双路 ok。缺口 262→253，普查
+1942/1942，test_wasm 76/76。详见
+RESULT-WASM-UNIT58.md。
