@@ -1062,42 +1062,31 @@ rc 逐字等。缺口 90→82，
 普查 1942/1942，
 test_wasm 76/76。详见
 RESULT-WASM-UNIT77.md。
-剩余 82 名全 1 名族：
-b64dec/simd、base64url
-decode/encode、bcrypt
-hash/verify、crypto
-random_bytes/timing_safe_
-equal、deno atob/btoa/
-random_uuid、ed25519
-seed_from_pkcs8/sign/
-verify、env_split_paths_
-json、esc_html、fd
-close/read/write、fs
-chroot/fchown/lchown、
-growvec reserved、
-hexdec/simd、host_is_bun、
-idset 七名、if_nametoindex/
-ifaddrs_json、io close/
-flush/stderr/stdin/stdout、
-last_errno、mfind u32/u8、
-monotonic_ns、num
-add/mul/sub_checked、
-pem_decode、pty kill/pid/
-poll/pts_number/read/
-resize/spawn/try_wait/
-write、rsa generate_
-keypair/jwk_to_spki/
-oaep_sha256_decrypt/
-spki_to_jwk、std_read/
-url_parse、string
-code_point_at/concat/
-ends_with/repeat/replace/
-starts_with、task
-monitor/net_wait、test
-debug_i64/fallible_i32_
-value、thread as/into_
-pthread_t/current_id/
-raw_pthread_join/yield_
-now、unicode_normalize、
-x509 public_key/spki/
-validity。
+剩余 74 名全 1 名族（见
+RESULT-WASM-UNIT78.md）。
+
+单元 78 fd+io 八合
+（fd_read/write/close +
+io stdin/stdout/stderr/
+close/flush）清。全入
+core。io 三句柄常量
+1/2/3；io_close 1..3 回
+0 余回 2 不真关；flush
+恒 0。fd 族原始 OS fd
+单次读写回字节数/-1
+记 last errno（仅 fd 族
+已接，fs 族待读名单元
+补）；cap/len<0 回 -1
+errno22；len0 写坏 fd
+回 0、null 读 buf 静默
+丢弃回 n、null 写 buf
+回 -1，皆探针实证镜像。
+披露 into_raw 句柄号非
+OS fd。io_stdin_stdout 4
++ io_stderr_close 8 +
+io_flush_fd_close 7 +
+fd_read_write 18 检查
+双路 ok。缺口 82→74，
+普查 1942/1942，
+test_wasm 76/76。详见
+RESULT-WASM-UNIT78.md。
