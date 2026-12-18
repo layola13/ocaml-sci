@@ -301,7 +301,9 @@ let is_import_line text =
   && text.[!i + 3] = 'p' && text.[!i + 4] = 'o' && text.[!i + 5] = 'r'
   && text.[!i + 6] = 't'
   && (n - !i = 7
-      || (match text.[!i + 7] with ' ' | '\t' | '"' -> true | _ -> false))
+      || (match text.[!i + 7] with
+          | ' ' | '\t' | '"' | '\r' | '\n' -> true
+          | _ -> false))
 
 let parse_import_path text ~file ~lineno =
   let t = Util.strip_comment_trim text in
