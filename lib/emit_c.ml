@@ -3175,13 +3175,15 @@ static SA_UNUSED int sa_fmt_valid(uint64_t h) {
   return h >= 1 && h <= sa_fmt_n && sa_fmt_bufs[h - 1] != 0;
 }
 static SA_UNUSED void *sa_fmt_data(uint64_t h) {
-  return sa_fmt_valid(h) ? (void *)sa_fmt_bufs[h - 1] : (void *)0;
+  if (!sa_fmt_valid(h)) return (void *)0;
+  sa_reg_add(sa_fmt_bufs[h - 1], sa_fmt_lens[h - 1]);
+  return (void *)sa_fmt_bufs[h - 1];
 }
 static SA_UNUSED uint64_t sa_fmt_len(uint64_t h) {
   return sa_fmt_valid(h) ? sa_fmt_lens[h - 1] : 0;
 }
 static SA_UNUSED int32_t sa_fmt_free(uint64_t h) {
-  if (sa_fmt_valid(h)) { free(sa_fmt_bufs[h - 1]); sa_fmt_bufs[h - 1] = 0; sa_fmt_lens[h - 1] = 0; }
+  if (sa_fmt_valid(h)) { sa_reg_remove(sa_fmt_bufs[h - 1]); free(sa_fmt_bufs[h - 1]); sa_fmt_bufs[h - 1] = 0; sa_fmt_lens[h - 1] = 0; }
   return 0;
 }
 static SA_UNUSED int32_t sa_fmt_into(const char *data, uint64_t len, void *out, int64_t cap, void *out_len) {
@@ -9443,6 +9445,7 @@ static SA_UNUSED int32_t sa_cx_probe_version(void *out) {
 static SA_UNUSED void *sa_cx_probe_data(int fam, uint64_t h) {
   if ((int64_t)h < 0) return (void *)0;
   sa_probe_ent *e = sa_cx_probe_find(fam, h);
+  if (e && e->data) sa_reg_add(e->data, e->len);
   return e ? (void *)e->data : (void *)0;
 }
 static SA_UNUSED uint64_t sa_cx_probe_len(int fam, uint64_t h) {
@@ -9457,6 +9460,7 @@ static SA_UNUSED int32_t sa_cx_probe_free(int fam, uint64_t h) {
   if ((int64_t)h < 0) return fam == 7 ? 2 : -22;
   sa_probe_ent *e = sa_cx_probe_find(fam, h);
   if (!e) return fam == 7 ? 2 : -22;
+  sa_reg_remove(e->data);
   free(e->data);
   e->data = 0;
   e->len = 0;
@@ -10364,6 +10368,7 @@ static SA_UNUSED int32_t sa_cx_mp_builder_finish(uint64_t h, void *out) {
 }
 static SA_UNUSED void *sa_cx_mp_buffer_data(uint64_t h) {
   sa_cx_mp_buf *b = sa_cx_mp_find_buf(h);
+  if (b && b->data) sa_reg_add(b->data, b->len);
   return b ? (void *)b->data : (void *)0;
 }
 static SA_UNUSED uint64_t sa_cx_mp_buffer_len(uint64_t h) {
@@ -11607,6 +11612,7 @@ static SA_UNUSED uint64_t sa_cx_rx_replace(uint64_t re, void *text,
 }
 static SA_UNUSED void *sa_cx_rx_buffer_data(uint64_t b) {
   sa_cx_rx_buf *e = sa_cx_rx_find_buf(b);
+  if (e && e->data) sa_reg_add(e->data, e->len);
   return e ? (void *)e->data : (void *)0;
 }
 static SA_UNUSED uint64_t sa_cx_rx_buffer_len(uint64_t b) {
@@ -13651,6 +13657,7 @@ static SA_UNUSED int32_t sa_cx_json_stringify_node(uint64_t h,
 }
 static SA_UNUSED void *sa_cx_json_buffer_data(uint64_t h) {
   sa_cx_json_buf_ent *e = sa_cx_json_find_buf(h);
+  if (e && e->data) sa_reg_add(e->data, e->len);
   return e ? (void *)e->data : (void *)0;
 }
 static SA_UNUSED uint64_t sa_cx_json_buffer_len(uint64_t h) {
@@ -19272,6 +19279,7 @@ static SA_UNUSED int32_t sa_cx_comp_decode(int64_t fmt, void *data,
 }
 static SA_UNUSED void *sa_cx_comp_buffer_data(uint64_t h) {
   sa_cx_comp_buf *b = sa_cx_comp_find(h);
+  if (b && b->data) sa_reg_add(b->data, b->len);
   return b ? (void *)b->data : (void *)0;
 }
 static SA_UNUSED uint64_t sa_cx_comp_buffer_len(uint64_t h) {
@@ -22718,6 +22726,7 @@ static SA_UNUSED int32_t sa_cx_st_bbuf_append_byte(uint64_t h, uint64_t b) {
 }
 static SA_UNUSED void *sa_cx_st_bbuf_data(uint64_t h) {
   sa_cx_st_bbuf *e = sa_cx_st_bbuf_find((uint64_t)sa_cx_st_i63((int64_t)h));
+  if (e && e->len > 0) sa_reg_add(e->data, (uint64_t)e->len);
   return e && e->len > 0 ? (void *)e->data : (void *)0;
 }
 static SA_UNUSED uint64_t sa_cx_st_bbuf_len(uint64_t h) {
@@ -22794,7 +22803,9 @@ static SA_UNUSED int32_t sa_cx_st_gv_is_empty(void *gv) {
   return ((sa_cx_st_gv *)gv)->len == 0;
 }
 static SA_UNUSED void *sa_cx_st_gv_data_ptr(void *gv) {
-  return ((sa_cx_st_gv *)gv)->data;
+  sa_cx_st_gv *g = (sa_cx_st_gv *)gv;
+  if (g && g->data) sa_reg_add(g->data, g->rsv);
+  return g ? g->data : (void *)0;
 }
 static SA_UNUSED void *sa_cx_st_gv_push(void *gvp, uint64_t value,
                                         int64_t elem_size) {
@@ -22843,6 +22854,7 @@ static SA_UNUSED void *sa_cx_st_gv_extend(void *gvp, void *slice,
 static SA_UNUSED int32_t sa_cx_st_gv_free(void *gvp) {
   sa_cx_st_gv *gv = (sa_cx_st_gv *)gvp;
   if (gv) {
+    sa_reg_remove(gv->data);
     free(gv->data);
     free(gv);
   }
@@ -27707,8 +27719,10 @@ static SA_UNUSED void *sa_cx_fs_intern(const char *s, uint64_t len) {
   for (i = 0; i < sa_cx_fs_interns_n; i++)
     if (sa_cx_fs_interns[i].len == len
         && (len == 0
-            || memcmp(sa_cx_fs_interns[i].s, s, (size_t)len) == 0))
+            || memcmp(sa_cx_fs_interns[i].s, s, (size_t)len) == 0)) {
+      sa_reg_add(sa_cx_fs_interns[i].s, len);
       return sa_cx_fs_interns[i].s;
+    }
   copy = malloc(len ? (size_t)len : 1);
   if (len) memcpy(copy, s, (size_t)len);
   sa_cx_fs_interns = realloc(
@@ -27716,6 +27730,7 @@ static SA_UNUSED void *sa_cx_fs_intern(const char *s, uint64_t len) {
       (sa_cx_fs_interns_n + 1) * sizeof(sa_cx_fs_intern_ent));
   sa_cx_fs_interns[sa_cx_fs_interns_n].s = copy;
   sa_cx_fs_interns[sa_cx_fs_interns_n].len = len;
+  sa_reg_add(copy, len);
   sa_cx_fs_interns_n++;
   return copy;
 }

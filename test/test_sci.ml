@@ -94589,7 +94589,7 @@ L_E:
     !r
     !p
     !bh
-    gv = call @sa_growvec_new(1, 8)
+    gv = call @sa_growvec_new(8, 4)
     p = call @sa_growvec_data_ptr(gv)
     r = call @sa_esc_html(&ABC, 8192, &p)
     c = call @chk(r, 0)
@@ -94603,7 +94603,7 @@ L_E:
     !r
     !p
     !gv
-    ok = eq cnt, 12
+    ok = eq cnt, 11
     !cnt
     br ok -> L_Y, L_N
 L_Y:
