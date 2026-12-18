@@ -1173,5 +1173,51 @@ L_ENTRY:
     r = call @f()
     return 0
 |});
+  (* unit 38: 64-bit store then load of the same (base, offset)
+     in one segment forwards the stored value -- byte-equal to
+     the assign form; a narrow store must not forward (the load
+     sign-extends the truncated byte) *)
+  check "wasm store-load forwarded byte-equal"
+    (emit {|
+@f() -> i64:
+L_ENTRY:
+    buf = alloc 64
+    store buf+0, 41 as i64
+    v = load buf+0 as i64
+    !buf
+    return v
+@main() -> i32:
+L_ENTRY:
+    r = call @f()
+    return 0
+|} = emit {|
+@f() -> i64:
+L_ENTRY:
+    buf = alloc 64
+    store buf+0, 41 as i64
+    v = 41
+    !buf
+    return v
+@main() -> i32:
+L_ENTRY:
+    r = call @f()
+    return 0
+|});
+  check "wasm narrow store-load not forwarded"
+    (contains
+       (emit {|
+@f() -> i64:
+L_ENTRY:
+    buf = alloc 64
+    store buf+0, 511 as i8
+    v = load buf+0 as i8
+    !buf
+    return v
+@main() -> i32:
+L_ENTRY:
+    r = call @f()
+    return 0
+|})
+       "\x30");
   Printf.printf "wasm tests: %d passed, %d failed\n%!" !passed !failed;
   if !failed > 0 then exit 1

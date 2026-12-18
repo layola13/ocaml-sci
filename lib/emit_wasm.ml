@@ -2643,6 +2643,77 @@ let rewrite_copies lay returns_owning (sig_ : func_sig) insts =
   in
   pass insts
 
+(* unit 38 store-load forwarding, as an IR rewrite after
+   rewrite_copies and before segmentation/analyses: a 64-bit
+   load whose (base, offset) matches the last store in the
+   same segment, with no intervening barrier (call / alloc /
+   release / memop / atomic / transfer / another store) and
+   no redefinition of base or the stored register, becomes an
+   assign of the stored value.  64-bit only: a narrower store
+   truncates and the load sign/zero-extends, so the stored
+   register is not the loaded value.  Fallible bases are
+   excluded (load offset 0/8 reads the status/payload locals,
+   not memory) and so are fallible stored registers (the
+   assign would mark dst fallible); is_take loads keep their
+   ownership-transfer semantics.  The stored register is
+   escaped by the store itself, so the assign alias is escaped
+   too and dst's release stays a no-op, exactly as for the
+   load it replaces. *)
+let rewrite_store_load fallible_regs insts =
+  let last_store = ref None in
+  let clear () = last_store := None in
+  List.map
+    (fun inst ->
+       let out =
+         match inst.body with
+         | Load { dst; base; offset; ty; is_take = false }
+           when (ty = I64 || ty = U64)
+                && not (Hashtbl.mem fallible_regs base) ->
+             (match !last_store with
+              | Some (b, o, value)
+                when b = base && o = offset
+                     && (match value with
+                         | Reg r -> not (Hashtbl.mem fallible_regs r)
+                         | Imm _ | Imm_u _ -> true
+                         | _ -> false) ->
+                  if dst = base
+                     || (match value with Reg r -> dst = r | _ -> false)
+                  then clear ();
+                  { inst with body = Assign { dst; src = value } }
+              | _ -> inst)
+         | _ -> inst
+       in
+       (match inst.body with
+        | Store { base; offset; value; ty }
+          when (match ty with
+                | None | Some I64 | Some U64 -> true
+                | Some _ -> false) ->
+            last_store := Some (base, offset, value)
+        | Store _ | Atomic_store _ | Atomic_rmw _ | Cmpxchg _
+        | Atomic_load _ | Call _ | Call_indirect _ | Alloc _
+        | Release _ | Memcpy _ | Memmove _ | Memset _ | Transfer _
+        | Label _ | Jmp _ | Br _ | Br_null _ | Return _
+        | Early_return | Panic _ | Panic_msg _ | Fence _ -> clear ()
+        | Move_inst r ->
+            (match !last_store with
+             | Some (b, _, Reg s) when r = b || r = s -> clear ()
+             | Some (b, _, _) when r = b -> clear ()
+             | _ -> ())
+        | _ ->
+            (* redefinition of base or the stored register
+               invalidates the forwarded value *)
+            (match !last_store with
+             | Some (b, _, value) ->
+                 let defs = def_dsts inst.body in
+                 if List.mem b defs
+                    || (match value with
+                        | Reg s -> List.mem s defs
+                        | _ -> false)
+                 then clear ()
+             | None -> ()));
+       out)
+    insts
+
 (* unit 27 single-use stack forwarding: a producer whose dst has
    exactly one operand use, in the next instruction (modulo
    release/move of unrelated registers when the producer cannot
@@ -3699,6 +3770,34 @@ let emit_function m lay type_index_of returns_owning alloc_helper
     rewrite_copies lay returns_owning sig_
       (List.init (stop - start) (fun i -> m.insts.(start + i)))
   in
+  (* fallible result registers: dst of fallible call, propagated
+     through assign/borrow/raw_cast/assume (computed before the
+     store-load rewrite, which must not forward fallible values;
+     the rewrite only turns loads into assigns of non-fallible
+     values, so the set stays valid for the rewritten form) *)
+  let fallible_regs = Hashtbl.create 8 in
+  let mark r = Hashtbl.replace fallible_regs r true in
+  for _pass = 1 to 4 do
+    List.iter
+      (fun inst ->
+         match inst.body with
+         | Call { dst = Some r; func; _ } ->
+             (match Hashtbl.find_opt lay.sig_of func with
+              | Some cs when cs.return_fallible -> mark r
+              | _ -> ())
+         | Call_indirect { dst = Some r; carried_sig = Some nm; _ } ->
+             (match Hashtbl.find_opt lay.sig_of nm with
+              | Some cs when cs.return_fallible -> mark r
+              | _ -> ())
+         | Assign { dst; src = Reg r } ->
+             if Hashtbl.mem fallible_regs r then mark dst
+         | Borrow { dst; src; _ } | Raw_cast { dst; src }
+         | Assume_safe { dst; src } | Assume_borrow { dst; src; _ } ->
+             if Hashtbl.mem fallible_regs src then mark dst
+         | _ -> ())
+      insts
+  done;
+  let insts = rewrite_store_load fallible_regs insts in
   (* split into label segments *)
   let segments = ref [] in
   let current = ref [] in
@@ -3732,30 +3831,6 @@ let emit_function m lay type_index_of returns_owning alloc_helper
   let regs = collect_regs sig_ insts in
   let local_index = Hashtbl.create 64 in
   List.iteri (fun i r -> Hashtbl.add local_index r i) regs;
-  (* fallible result registers: dst of fallible call, propagated
-     through assign/borrow/raw_cast/assume *)
-  let fallible_regs = Hashtbl.create 8 in
-  let mark r = Hashtbl.replace fallible_regs r true in
-  for _pass = 1 to 4 do
-    List.iter
-      (fun inst ->
-         match inst.body with
-         | Call { dst = Some r; func; _ } ->
-             (match Hashtbl.find_opt lay.sig_of func with
-              | Some cs when cs.return_fallible -> mark r
-              | _ -> ())
-         | Call_indirect { dst = Some r; carried_sig = Some nm; _ } ->
-             (match Hashtbl.find_opt lay.sig_of nm with
-              | Some cs when cs.return_fallible -> mark r
-              | _ -> ())
-         | Assign { dst; src = Reg r } ->
-             if Hashtbl.mem fallible_regs r then mark dst
-         | Borrow { dst; src; _ } | Raw_cast { dst; src }
-         | Assume_safe { dst; src } | Assume_borrow { dst; src; _ } ->
-             if Hashtbl.mem fallible_regs src then mark dst
-         | _ -> ())
-      insts
-  done;
   let owning_regs = owning_regs_of lay returns_owning sig_ insts in
   let escaped_regs = escaped_regs_of insts in
   Hashtbl.iter (fun r _ -> Hashtbl.remove owning_regs r) escaped_regs;
