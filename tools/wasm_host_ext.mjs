@@ -1327,9 +1327,35 @@ export function makeExtEnv(H) {
             const r = krCall({ op: "available" });
             return r && r.available ? 1n : 0n;
           };
+          const krSet = (collection, key, secret) => {
+            const r = krCall({ op: "set",
+              collection: collection.toString("base64"),
+              key: key.toString("base64"),
+              secret: secret.toString("base64") });
+            return BigInt(r && r.status !== undefined ? r.status : 6);
+          };
           return {
             sa_keyring_available: krAvailable,
             sa_keyring_available_c: krAvailable,
+            // interp order: key/secret null or key_len 0 -> 1
+            // before the libsecret probe; absent -> 8; null
+            // collection with nonzero len -> 5; col_len 0 is
+            // "default", negative lens read empty.
+            sa_keyring_set(col, colLen, key, keyLen, secret, secretLen) {
+              if (key === 0n || secret === 0n || keyLen === 0n)
+                return 1n;
+              if (krAvailable() === 0n) return 8n;
+              if (colLen !== 0n && col === 0n) return 5n;
+              const collection = colLen === 0n
+                ? Buffer.from("default", "utf8")
+                : krBytes(col, colLen);
+              return krSet(collection, krBytes(key, keyLen),
+                           krBytes(secret, secretLen));
+            },
+            sa_keyring_set_c(col, colLen, key, keyLen, secret, secretLen) {
+              return krSet(krBytes(col, colLen), krBytes(key, keyLen),
+                           krBytes(secret, secretLen));
+            },
           };
         })(),
         sa_std_fs_exists(ptr, len) {
