@@ -559,3 +559,18 @@ split 保留捕获组/limit 截断丢尾。regex 740
 + regex_replace 356 检查双路 ok。缺口
 301→279，普查 1942/1942，test_wasm 76/76。
 详见 RESULT-WASM-UNIT56.md。
+
+单元 57 完整度续：sa_time 族 17 名全清。
+全 UTC civil 算术入 ext 宿主（句柄与 fmt
+共表，如 interp fmt_buffers；BigInt+i64
+回绕，未用 JS Date 本地化）：get_* 8 名
+（month 0 基）、set_field 归一（未知 field
+不变）、iso（负年 -001）、parse_iso（区
+直跟/空格分隔/分数 1-3 位/out 先清零）、
+format_utc fmt0-3（p4 pad-before-sign
+quirk：年 -1 → "00-1"）、utc_now（填充
+字节不动）、buffer×3（缺席 free 回 2）、
+cpu_ns（进程 CPU）。finish_std 状态改
+core 共享。time 227 + time_format 61 检查
+双路 ok。缺口 279→262，普查 1942/1942，
+test_wasm 76/76。详见 RESULT-WASM-UNIT57.md。
