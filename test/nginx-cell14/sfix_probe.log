@@ -1,0 +1,38 @@
+plain_get HTTP/1.1 200 OK {'etag': '"6b252f5f-6"', 'last-modified': 'Fri, 18 Dec 2026 13:04:31 GMT', 'content-length': '6'} body 6
+ims_future HTTP/1.1 304 OK {'etag': '"6b252f5f-6"', 'last-modified': 'Fri, 18 Dec 2026 13:04:31 GMT', 'content-length': '0'} body 0
+ims_past HTTP/1.1 200 OK {'etag': '"6b252f5f-6"', 'last-modified': 'Fri, 18 Dec 2026 13:04:31 GMT', 'content-length': '6'} body 6
+ims_exact HTTP/1.1 304 OK {'etag': '"6b252f5f-6"', 'last-modified': 'Fri, 18 Dec 2026 13:04:31 GMT', 'content-length': '0'} body 0
+ims_invalid HTTP/1.1 200 OK {'etag': '"6b252f5f-6"', 'last-modified': 'Fri, 18 Dec 2026 13:04:31 GMT', 'content-length': '6'} body 6
+inm_star HTTP/1.1 304 OK {'etag': '"6b252f5f-6"', 'last-modified': 'Fri, 18 Dec 2026 13:04:31 GMT', 'content-length': '0'} body 0
+inm_match HTTP/1.1 304 OK {'etag': '"6b252f5f-6"', 'last-modified': 'Fri, 18 Dec 2026 13:04:31 GMT', 'content-length': '0'} body 0
+inm_weak HTTP/1.1 304 OK {'etag': '"6b252f5f-6"', 'last-modified': 'Fri, 18 Dec 2026 13:04:31 GMT', 'content-length': '0'} body 0
+inm_list HTTP/1.1 304 OK {'etag': '"6b252f5f-6"', 'last-modified': 'Fri, 18 Dec 2026 13:04:31 GMT', 'content-length': '0'} body 0
+im_match HTTP/1.1 200 OK {'etag': '"6b252f5f-6"', 'last-modified': 'Fri, 18 Dec 2026 13:04:31 GMT', 'content-length': '6'} body 6
+im_star HTTP/1.1 200 OK {'etag': '"6b252f5f-6"', 'last-modified': 'Fri, 18 Dec 2026 13:04:31 GMT', 'content-length': '6'} body 6
+inm_nomatch HTTP/1.1 200 OK {'etag': '"6b252f5f-6"', 'last-modified': 'Fri, 18 Dec 2026 13:04:31 GMT', 'content-length': '6'} body 6
+head_ims_future HTTP/1.1 304 OK {'etag': '"6b252f5f-6"', 'last-modified': 'Fri, 18 Dec 2026 13:04:31 GMT', 'content-length': '0'} body 0
+head_inm_star HTTP/1.1 304 OK {'etag': '"6b252f5f-6"', 'last-modified': 'Fri, 18 Dec 2026 13:04:31 GMT', 'content-length': '0'} body 0
+head_im_nomatch HTTP/1.1 412 OK {'content-length': '20'} body 0
+head_iums_past HTTP/1.1 412 OK {'content-length': '20'} body 0
+iums_past HTTP/1.1 412 OK {'content-length': '20'} body 20
+iums_future HTTP/1.1 200 OK {'etag': '"6b252f5f-6"', 'last-modified': 'Fri, 18 Dec 2026 13:04:31 GMT', 'content-length': '6'} body 6
+im_nomatch HTTP/1.1 412 OK {'content-length': '20'} body 20
+inm_missing_file HTTP/1.1 404 Not Found {'content-length': '10'} body 10
+ims_missing_file HTTP/1.1 404 Not Found {'content-length': '10'} body 10
+im_missing_file HTTP/1.1 404 Not Found {'content-length': '10'} body 10
+inm_precedence HTTP/1.1 200 OK {'etag': '"6b252f5f-6"', 'last-modified': 'Fri, 18 Dec 2026 13:04:31 GMT', 'content-length': '6'} body 6
+range_plain HTTP/1.1 206 OK {'etag': '"6b252f5f-6"', 'last-modified': 'Fri, 18 Dec 2026 13:04:31 GMT', 'content-length': '3', 'content-range': 'bytes 0-2/6'} body 3
+ifrange_etag_match HTTP/1.1 206 OK {'etag': '"6b252f5f-6"', 'last-modified': 'Fri, 18 Dec 2026 13:04:31 GMT', 'content-length': '3', 'content-range': 'bytes 0-2/6'} body 3
+ifrange_etag_weak HTTP/1.1 200 OK {'etag': '"6b252f5f-6"', 'last-modified': 'Fri, 18 Dec 2026 13:04:31 GMT', 'content-length': '6'} body 6
+ifrange_etag_nomatch HTTP/1.1 200 OK {'etag': '"6b252f5f-6"', 'last-modified': 'Fri, 18 Dec 2026 13:04:31 GMT', 'content-length': '6'} body 6
+ifrange_date_match HTTP/1.1 206 OK {'etag': '"6b252f5f-6"', 'last-modified': 'Fri, 18 Dec 2026 13:04:31 GMT', 'content-length': '3', 'content-range': 'bytes 0-2/6'} body 3
+ifrange_date_past HTTP/1.1 200 OK {'etag': '"6b252f5f-6"', 'last-modified': 'Fri, 18 Dec 2026 13:04:31 GMT', 'content-length': '6'} body 6
+ifrange_date_future HTTP/1.1 206 OK {'etag': '"6b252f5f-6"', 'last-modified': 'Fri, 18 Dec 2026 13:04:31 GMT', 'content-length': '3', 'content-range': 'bytes 0-2/6'} body 3
+ifrange_unsat_nomatch HTTP/1.1 200 OK {'etag': '"6b252f5f-6"', 'last-modified': 'Fri, 18 Dec 2026 13:04:31 GMT', 'content-length': '6'} body 6
+ifrange_unsat_match HTTP/1.1 416 OK {'content-length': '22', 'content-range': 'bytes */6'} body 22
+ifrange_star HTTP/1.1 200 OK {'etag': '"6b252f5f-6"', 'last-modified': 'Fri, 18 Dec 2026 13:04:31 GMT', 'content-length': '6'} body 6
+ifrange_garbage HTTP/1.1 200 OK {'etag': '"6b252f5f-6"', 'last-modified': 'Fri, 18 Dec 2026 13:04:31 GMT', 'content-length': '6'} body 6
+head_ifrange_nomatch HTTP/1.1 200 OK {'etag': '"6b252f5f-6"', 'last-modified': 'Fri, 18 Dec 2026 13:04:31 GMT', 'content-length': '6'} body 0
+head_missing_file HTTP/1.1 404 Not Found {'content-length': '10'} body 0
+head_plain HTTP/1.1 200 OK {'etag': '"6b252f5f-6"', 'last-modified': 'Fri, 18 Dec 2026 13:04:31 GMT', 'content-length': '6'} body 0
+post_inm_star HTTP/1.1 405 OK {'content-length': '19'} body 19

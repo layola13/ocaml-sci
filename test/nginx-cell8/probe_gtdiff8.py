@@ -166,6 +166,7 @@ except Exception as e:
     cell('pipeline_post', False, repr(e))
 
 # pipeline_chunked: chunked POST with trailer + pipelined GET
+# (405 reason phrase per muse 65027 ruling, segment T)
 try:
     s = socket.create_connection(HOST, timeout=10)
     s.sendall(b"POST /hello.txt HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n"
@@ -182,7 +183,7 @@ try:
         r2, _ = read_resp(s)
     # GT parity: chunked request bodies are left unread, the
     # connection closes after the response (h02 parseHead)
-    cell('pipeline_chunked', r1[0] == b'HTTP/1.1 405 OK' and b'connection: close' in r1[1].lower() and r2[0] == b'EOF', f"r1={r1[0]} r2={r2[0]}")
+    cell('pipeline_chunked', r1[0] == b'HTTP/1.1 405 Not Allowed' and b'connection: close' in r1[1].lower() and r2[0] == b'EOF', f"r1={r1[0]} r2={r2[0]}")
     s.close()
 except Exception as e:
     cell('pipeline_chunked', False, repr(e))

@@ -1,0 +1,30 @@
+SBASE start 15:15:44
+fbcfbb8c9f2eb691322d5c3fb450cb2e  /home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell13/slanginx-R
+18d02f7f99722c062d11ea4d02cdcfac  /home/hatch/workspace/ocaml-nginx/cell8-run/slanginx-gt-baseline9
+plain_get HTTP/1.1 200 OK {'content-length': '6'} body 6
+ims_future HTTP/1.1 200 OK {'content-length': '6'} body 6
+ims_past HTTP/1.1 200 OK {'content-length': '6'} body 6
+ims_invalid HTTP/1.1 200 OK {'content-length': '6'} body 6
+inm_star HTTP/1.1 200 OK {'content-length': '6'} body 6
+inm_nomatch HTTP/1.1 200 OK {'content-length': '6'} body 6
+head_ims_future HTTP/1.1 200 OK {'content-length': '6'} body 0
+iums_past HTTP/1.1 200 OK {'content-length': '6'} body 6
+im_nomatch HTTP/1.1 200 OK {'content-length': '6'} body 6
+inm_missing_file HTTP/1.1 404 Not Found {'content-length': '10'} body 10
+ims_missing_file HTTP/1.1 404 Not Found {'content-length': '10'} body 10
+ours rc=0
+plain_get HTTP/1.1 200 OK {'content-length': '6'} body 6
+ims_future HTTP/1.1 200 OK {'content-length': '6'} body 6
+ims_past HTTP/1.1 200 OK {'content-length': '6'} body 6
+ims_invalid HTTP/1.1 200 OK {'content-length': '6'} body 6
+inm_star HTTP/1.1 200 OK {'content-length': '6'} body 6
+inm_nomatch HTTP/1.1 200 OK {'content-length': '6'} body 6
+head_ims_future HTTP/1.1 200 OK {'content-length': '6'} body 0
+iums_past HTTP/1.1 200 OK {'content-length': '6'} body 6
+im_nomatch HTTP/1.1 200 OK {'content-length': '6'} body 6
+inm_missing_file HTTP/1.1 404 Not Found {'content-length': '10'} body 10
+ims_missing_file HTTP/1.1 404 Not Found {'content-length': '10'} body 10
+gt rc=0
+5d8c6e8cac9c05b01dcd27d962f051e5  /home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell14/s_base_gt.json
+5d8c6e8cac9c05b01dcd27d962f051e5  /home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell14/s_base_ours.json
+SBASE DONE 15:15:53

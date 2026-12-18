@@ -1,0 +1,272 @@
+[
+ {
+  "case": "ver_09explicit",
+  "code": null,
+  "status_line": "",
+  "body_len": 0,
+  "body_head": "",
+  "closed": true,
+  "timeout": false,
+  "resp_bytes": 0
+ },
+ {
+  "case": "ver_009",
+  "code": null,
+  "status_line": "",
+  "body_len": 0,
+  "body_head": "",
+  "closed": true,
+  "timeout": false,
+  "resp_bytes": 0
+ },
+ {
+  "case": "ver_1_00",
+  "code": null,
+  "status_line": "",
+  "body_len": 0,
+  "body_head": "",
+  "closed": true,
+  "timeout": false,
+  "resp_bytes": 0
+ },
+ {
+  "case": "ver_19",
+  "code": null,
+  "status_line": "",
+  "body_len": 0,
+  "body_head": "",
+  "closed": true,
+  "timeout": false,
+  "resp_bytes": 0
+ },
+ {
+  "case": "ver_19_nohost",
+  "code": null,
+  "status_line": "",
+  "body_len": 0,
+  "body_head": "",
+  "closed": true,
+  "timeout": false,
+  "resp_bytes": 0
+ },
+ {
+  "case": "ver_0_10",
+  "code": null,
+  "status_line": "",
+  "body_len": 0,
+  "body_head": "",
+  "closed": true,
+  "timeout": false,
+  "resp_bytes": 0
+ },
+ {
+  "case": "abs_badport",
+  "code": 404,
+  "status_line": "HTTP/1.1 404 Not Found",
+  "body_len": 10,
+  "body_head": "not found\n",
+  "closed": false,
+  "timeout": false,
+  "resp_bytes": 106
+ },
+ {
+  "case": "abs_bigport",
+  "code": 404,
+  "status_line": "HTTP/1.1 404 Not Found",
+  "body_len": 10,
+  "body_head": "not found\n",
+  "closed": false,
+  "timeout": false,
+  "resp_bytes": 106
+ },
+ {
+  "case": "abs_empty_auth",
+  "code": 404,
+  "status_line": "HTTP/1.1 404 Not Found",
+  "body_len": 10,
+  "body_head": "not found\n",
+  "closed": false,
+  "timeout": false,
+  "resp_bytes": 106
+ },
+ {
+  "case": "abs_scheme_digit",
+  "code": 404,
+  "status_line": "HTTP/1.1 404 Not Found",
+  "body_len": 10,
+  "body_head": "not found\n",
+  "closed": false,
+  "timeout": false,
+  "resp_bytes": 106
+ },
+ {
+  "case": "abs_ipv6",
+  "code": 404,
+  "status_line": "HTTP/1.1 404 Not Found",
+  "body_len": 10,
+  "body_head": "not found\n",
+  "closed": false,
+  "timeout": false,
+  "resp_bytes": 106
+ },
+ {
+  "case": "total_33780",
+  "code": null,
+  "status_line": "",
+  "body_len": 0,
+  "body_head": "",
+  "closed": true,
+  "timeout": false,
+  "resp_bytes": 0
+ },
+ {
+  "case": "total_33792",
+  "code": null,
+  "status_line": "",
+  "body_len": 0,
+  "body_head": "",
+  "closed": true,
+  "timeout": false,
+  "resp_bytes": 0
+ },
+ {
+  "case": "total_33794",
+  "code": null,
+  "status_line": "",
+  "body_len": 0,
+  "body_head": "",
+  "closed": true,
+  "timeout": false,
+  "resp_bytes": 0
+ },
+ {
+  "case": "total_33800",
+  "code": null,
+  "status_line": "",
+  "body_len": 0,
+  "body_head": "",
+  "closed": true,
+  "timeout": false,
+  "resp_bytes": 0
+ },
+ {
+  "case": "total_34000",
+  "code": null,
+  "status_line": "",
+  "body_len": 0,
+  "body_head": "",
+  "closed": true,
+  "timeout": false,
+  "resp_bytes": 0
+ },
+ {
+  "case": "total_35000",
+  "code": null,
+  "status_line": "",
+  "body_len": 0,
+  "body_head": "",
+  "closed": true,
+  "timeout": false,
+  "resp_bytes": 0
+ },
+ {
+  "case": "te_gzip",
+  "code": 405,
+  "status_line": "HTTP/1.1 405 OK",
+  "body_len": 19,
+  "body_head": "method not allowed\n",
+  "closed": false,
+  "timeout": false,
+  "resp_bytes": 126
+ },
+ {
+  "case": "host_value_ctrl",
+  "code": 200,
+  "status_line": "HTTP/1.1 200 OK",
+  "body_len": 6,
+  "body_head": "hello\n",
+  "closed": false,
+  "timeout": false,
+  "resp_bytes": 182
+ },
+ {
+  "case": "host_value_space",
+  "code": 200,
+  "status_line": "HTTP/1.1 200 OK",
+  "body_len": 6,
+  "body_head": "hello\n",
+  "closed": false,
+  "timeout": false,
+  "resp_bytes": 182
+ },
+ {
+  "case": "line_8193",
+  "code": null,
+  "status_line": "",
+  "body_len": 0,
+  "body_head": "",
+  "closed": true,
+  "timeout": false,
+  "resp_bytes": 0
+ },
+ {
+  "case": "hline_8193",
+  "code": null,
+  "status_line": "",
+  "body_len": 0,
+  "body_head": "",
+  "closed": true,
+  "timeout": false,
+  "resp_bytes": 0
+ },
+ {
+  "case": "cl_19digits",
+  "code": null,
+  "status_line": "",
+  "body_len": 0,
+  "body_head": "",
+  "closed": true,
+  "timeout": false,
+  "resp_bytes": 0
+ },
+ {
+  "case": "get09_abs",
+  "code": null,
+  "status_line": "",
+  "body_len": 0,
+  "body_head": "",
+  "closed": true,
+  "timeout": false,
+  "resp_bytes": 0
+ },
+ {
+  "case": "head09_file",
+  "code": null,
+  "status_line": "",
+  "body_len": 0,
+  "body_head": "",
+  "closed": true,
+  "timeout": false,
+  "resp_bytes": 0
+ },
+ {
+  "case": "options09",
+  "code": null,
+  "status_line": "",
+  "body_len": 0,
+  "body_head": "",
+  "closed": true,
+  "timeout": false,
+  "resp_bytes": 0
+ },
+ {
+  "case": "get09_query",
+  "code": null,
+  "status_line": "",
+  "body_len": 0,
+  "body_head": "",
+  "closed": true,
+  "timeout": false,
+  "resp_bytes": 0
+ }
+]

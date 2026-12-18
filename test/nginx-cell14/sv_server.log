@@ -1,0 +1,2 @@
+slanginx: listening (address and root from config)
+slanginx: serve model merged (workers accept directly)

@@ -1,0 +1,103 @@
+server pid=4724 bin=/home/hatch/workspace/ocaml-nginx/cell8-run/slanginx-ours-cell8
+STALL conn0 no progress 2.8s counts=[7578, 7740, 7653, 7592, 6716, 7647, 7720, 6923]
+=== DUMP stall 15:58:49 pid=4724 ===
+sa_hs_recycled read fail [Errno 13] Permission denied: '/proc/4724/mem'
+sa_hs_carry_len read fail [Errno 13] Permission denied: '/proc/4724/mem'
+sa_hs_carry_fd read fail [Errno 13] Permission denied: '/proc/4724/mem'
+State Recv-Q Send-Q Local Address:Port  Peer Address:Port Process
+ESTAB 44     0          127.0.0.1:18094    127.0.0.1:51546       
+ESTAB 44     0          127.0.0.1:18094    127.0.0.1:51526       
+ESTAB 44     0          127.0.0.1:18094    127.0.0.1:51512       
+ESTAB 44     0          127.0.0.1:18094    127.0.0.1:51482       
+ESTAB 44     0          127.0.0.1:18094    127.0.0.1:51530       
+ESTAB 44     0          127.0.0.1:18094    127.0.0.1:51516       
+ESTAB 44     0          127.0.0.1:18094    127.0.0.1:51498       
+ESTAB 44     0          127.0.0.1:18094    127.0.0.1:51524       
+
+tid=4725 state=S utime=12 stime=56 syscall=35 0x1f9ff08 0x0 0xf4240 0xf966b8 0x1d 0x2183b810 0x1f9ff08 0x4031b5 wchan=hrtimer_nanosleep
+tid=4726 state=S utime=0 stime=0 syscall=202 0x217a0850 0x0 0x1 0x0 0x0 0x0 0x27a0178 0x403126 wchan=futex_do_wait
+tid=4727 state=S utime=5 stime=22 syscall=35 0x2f9ff08 0x0 0xf4240 0x10e52f8 0x1d 0x2183b810 0x2f9ff08 0x4031b5 wchan=hrtimer_nanosleep
+tid=4728 state=S utime=0 stime=0 syscall=202 0x217a0860 0x0 0x1 0x0 0x0 0x0 0x37a0178 0x403126 wchan=futex_do_wait
+tid=4729 state=S utime=12 stime=55 syscall=35 0x3f9ff08 0x0 0xf4240 0xf50af8 0x1d 0x2183b810 0x3f9ff08 0x4031b5 wchan=hrtimer_nanosleep
+tid=4730 state=S utime=0 stime=0 syscall=202 0x217a0870 0x0 0x1 0x0 0x0 0x0 0x47a0178 0x403126 wchan=futex_do_wait
+tid=4731 state=S utime=5 stime=21 syscall=35 0x4f9ff08 0x0 0xf4240 0x10e52f8 0x1d 0x2183b810 0x4f9ff08 0x4031b5 wchan=hrtimer_nanosleep
+tid=4732 state=S utime=0 stime=0 syscall=202 0x217a0880 0x0 0x1 0x0 0x0 0x0 0x57a0178 0x403126 wchan=futex_do_wait
+tid=4733 state=S utime=12 stime=55 syscall=35 0x5f9ff08 0x0 0xf4240 0xfe87c8 0x1d 0x2183b810 0x5f9ff08 0x4031b5 wchan=hrtimer_nanosleep
+tid=4734 state=S utime=0 stime=0 syscall=202 0x217a0890 0x0 0x1 0x0 0x0 0x0 0x67a0178 0x403126 wchan=futex_do_wait
+tid=4735 state=S utime=5 stime=22 syscall=35 0x6f9ff08 0x0 0xf4240 0x10e52f8 0x1d 0x2183b810 0x6f9ff08 0x4031b5 wchan=hrtimer_nanosleep
+tid=4736 state=S utime=0 stime=0 syscall=202 0x217a08a0 0x0 0x1 0x0 0x0 0x0 0x77a0178 0x403126 wchan=futex_do_wait
+tid=4737 state=S utime=13 stime=56 syscall=35 0x7f9ff08 0x0 0xf4240 0xfe87c8 0x1d 0x2183b810 0x7f9ff08 0x4031b5 wchan=hrtimer_nanosleep
+tid=4738 state=S utime=0 stime=0 syscall=202 0x217a08b0 0x0 0x1 0x0 0x0 0x0 0x87a0178 0x403126 wchan=futex_do_wait
+tid=4739 state=S utime=4 stime=23 syscall=35 0x8f9ff08 0x0 0xf4240 0x10e52f8 0x1d 0x2183b810 0x8f9ff08 0x4031b5 wchan=hrtimer_nanosleep
+tid=4740 state=S utime=0 stime=0 syscall=202 0x217a08c0 0x0 0x1 0x0 0x0 0x0 0x97a0178 0x403126 wchan=futex_do_wait
+tid=4741 state=S utime=12 stime=58 syscall=35 0x9f9ff08 0x0 0xf4240 0xf109c8 0x1d 0x2183b810 0x9f9ff08 0x4031b5 wchan=hrtimer_nanosleep
+tid=4742 state=S utime=0 stime=0 syscall=202 0x217a08d0 0x0 0x1 0x0 0x0 0x0 0xa7a0178 0x403126 wchan=futex_do_wait
+tid=4743 state=S utime=7 stime=20 syscall=35 0xaf9ff08 0x0 0xf4240 0x10e52f8 0x1d 0x2183b810 0xaf9ff08 0x4031b5 wchan=0
+tid=4744 state=S utime=0 stime=0 syscall=202 0x217a08e0 0x0 0x1 0x0 0x0 0x0 0xb7a0178 0x403126 wchan=futex_do_wait
+tid=4745 state=S utime=13 stime=51 syscall=35 0xbf9ff08 0x0 0xf4240 0xf109c8 0x1d 0x2183b810 0xbf9ff08 0x4031b5 wchan=hrtimer_nanosleep
+tid=4746 state=S utime=0 stime=0 syscall=202 0x217a08f0 0x0 0x1 0x0 0x0 0x0 0xc7a0178 0x403126 wchan=futex_do_wait
+tid=4747 state=S utime=5 stime=21 syscall=35 0xcf9ff08 0x0 0xf4240 0x10e52f8 0x1d 0x2183b810 0xcf9ff08 0x4031b5 wchan=hrtimer_nanosleep
+tid=4748 state=S utime=0 stime=0 syscall=202 0x217a0900 0x0 0x1 0x0 0x0 0x0 0xd7a0178 0x403126 wchan=futex_do_wait
+tid=4749 state=S utime=12 stime=53 syscall=35 0xdf9ff08 0x0 0xf4240 0xf966b8 0x1d 0x2183b810 0xdf9ff08 0x4031b5 wchan=hrtimer_nanosleep
+tid=4750 state=S utime=0 stime=0 syscall=202 0x217a0910 0x0 0x1 0x0 0x0 0x0 0xe7a0178 0x403126 wchan=futex_do_wait
+tid=4751 state=S utime=5 stime=22 syscall=35 0xef9ff08 0x0 0xf4240 0xf109c8 0x1d 0x2183b810 0xef9ff08 0x4031b5 wchan=hrtimer_nanosleep
+tid=4752 state=S utime=0 stime=0 syscall=202 0x217a0920 0x0 0x1 0x0 0x0 0x0 0xf7a0178 0x403126 wchan=futex_do_wait
+tid=4753 state=S utime=11 stime=53 syscall=35 0xff9ff08 0x0 0xf4240 0xf109c8 0x1d 0x2183b810 0xff9ff08 0x4031b5 wchan=hrtimer_nanosleep
+tid=4754 state=S utime=0 stime=0 syscall=202 0x217a0930 0x0 0x1 0x0 0x0 0x0 0x107a0178 0x403126 wchan=futex_do_wait
+tid=4755 state=S utime=5 stime=23 syscall=35 0x10f9ff08 0x0 0xf4240 0xf109c8 0x1d 0x2183b810 0x10f9ff08 0x4031b5 wchan=hrtimer_nanosleep
+tid=4756 state=S utime=0 stime=0 syscall=202 0x217a0940 0x0 0x1 0x0 0x0 0x0 0x117a0178 0x403126 wchan=futex_do_wait
+=== DUMP stall+3s 15:58:53 pid=4724 ===
+sa_hs_recycled read fail [Errno 13] Permission denied: '/proc/4724/mem'
+sa_hs_carry_len read fail [Errno 13] Permission denied: '/proc/4724/mem'
+sa_hs_carry_fd read fail [Errno 13] Permission denied: '/proc/4724/mem'
+State Recv-Q Send-Q Local Address:Port  Peer Address:Port Process
+ESTAB 44     0          127.0.0.1:18094    127.0.0.1:51546       
+ESTAB 44     0          127.0.0.1:18094    127.0.0.1:51526       
+ESTAB 44     0          127.0.0.1:18094    127.0.0.1:51512       
+ESTAB 44     0          127.0.0.1:18094    127.0.0.1:51482       
+ESTAB 44     0          127.0.0.1:18094    127.0.0.1:51530       
+ESTAB 44     0          127.0.0.1:18094    127.0.0.1:51516       
+ESTAB 44     0          127.0.0.1:18094    127.0.0.1:51498       
+ESTAB 44     0          127.0.0.1:18094    127.0.0.1:51524       
+
+tid=4725 state=S utime=12 stime=60 syscall=35 0x1f9ff08 0x0 0xf4240 0xf966b8 0x1d 0x2183b810 0x1f9ff08 0x4031b5 wchan=hrtimer_nanosleep
+tid=4726 state=S utime=0 stime=0 syscall=202 0x217a0850 0x0 0x1 0x0 0x0 0x0 0x27a0178 0x403126 wchan=futex_do_wait
+tid=4727 state=S utime=5 stime=25 syscall=35 0x2f9ff08 0x0 0xf4240 0x10e52f8 0x1d 0x2183b810 0x2f9ff08 0x4031b5 wchan=hrtimer_nanosleep
+tid=4728 state=S utime=0 stime=0 syscall=202 0x217a0860 0x0 0x1 0x0 0x0 0x0 0x37a0178 0x403126 wchan=futex_do_wait
+tid=4729 state=S utime=13 stime=57 syscall=35 0x3f9ff08 0x0 0xf4240 0xf50af8 0x1d 0x2183b810 0x3f9ff08 0x4031b5 wchan=hrtimer_nanosleep
+tid=4730 state=S utime=0 stime=0 syscall=202 0x217a0870 0x0 0x1 0x0 0x0 0x0 0x47a0178 0x403126 wchan=futex_do_wait
+tid=4731 state=S utime=5 stime=24 syscall=35 0x4f9ff08 0x0 0xf4240 0x10e52f8 0x1d 0x2183b810 0x4f9ff08 0x4031b5 wchan=hrtimer_nanosleep
+tid=4732 state=S utime=0 stime=0 syscall=202 0x217a0880 0x0 0x1 0x0 0x0 0x0 0x57a0178 0x403126 wchan=futex_do_wait
+tid=4733 state=R utime=13 stime=58 syscall=35 0x5f9ff08 0x0 0xf4240 0xfe87c8 0x1d 0x2183b810 0x5f9ff08 0x4031b5 wchan=hrtimer_nanosleep
+tid=4734 state=S utime=0 stime=0 syscall=202 0x217a0890 0x0 0x1 0x0 0x0 0x0 0x67a0178 0x403126 wchan=futex_do_wait
+tid=4735 state=S utime=5 stime=25 syscall=35 0x6f9ff08 0x0 0xf4240 0x10e52f8 0x1d 0x2183b810 0x6f9ff08 0x4031b5 wchan=hrtimer_nanosleep
+tid=4736 state=S utime=0 stime=0 syscall=202 0x217a08a0 0x0 0x1 0x0 0x0 0x0 0x77a0178 0x403126 wchan=futex_do_wait
+tid=4737 state=S utime=13 stime=58 syscall=35 0x7f9ff08 0x0 0xf4240 0xfe87c8 0x1d 0x2183b810 0x7f9ff08 0x4031b5 wchan=hrtimer_nanosleep
+tid=4738 state=S utime=0 stime=0 syscall=202 0x217a08b0 0x0 0x1 0x0 0x0 0x0 0x87a0178 0x403126 wchan=futex_do_wait
+tid=4739 state=S utime=5 stime=26 syscall=35 0x8f9ff08 0x0 0xf4240 0x10e52f8 0x1d 0x2183b810 0x8f9ff08 0x4031b5 wchan=hrtimer_nanosleep
+tid=4740 state=S utime=0 stime=0 syscall=202 0x217a08c0 0x0 0x1 0x0 0x0 0x0 0x97a0178 0x403126 wchan=futex_do_wait
+tid=4741 state=S utime=12 stime=61 syscall=35 0x9f9ff08 0x0 0xf4240 0xf109c8 0x1d 0x2183b810 0x9f9ff08 0x4031b5 wchan=hrtimer_nanosleep
+tid=4742 state=S utime=0 stime=0 syscall=202 0x217a08d0 0x0 0x1 0x0 0x0 0x0 0xa7a0178 0x403126 wchan=futex_do_wait
+tid=4743 state=S utime=7 stime=23 syscall=35 0xaf9ff08 0x0 0xf4240 0x10e52f8 0x1d 0x2183b810 0xaf9ff08 0x4031b5 wchan=hrtimer_nanosleep
+tid=4744 state=S utime=0 stime=0 syscall=202 0x217a08e0 0x0 0x1 0x0 0x0 0x0 0xb7a0178 0x403126 wchan=futex_do_wait
+tid=4745 state=S utime=13 stime=54 syscall=35 0xbf9ff08 0x0 0xf4240 0xf109c8 0x1d 0x2183b810 0xbf9ff08 0x4031b5 wchan=hrtimer_nanosleep
+tid=4746 state=S utime=0 stime=0 syscall=202 0x217a08f0 0x0 0x1 0x0 0x0 0x0 0xc7a0178 0x403126 wchan=futex_do_wait
+tid=4747 state=S utime=6 stime=24 syscall=35 0xcf9ff08 0x0 0xf4240 0x10e52f8 0x1d 0x2183b810 0xcf9ff08 0x4031b5 wchan=hrtimer_nanosleep
+tid=4748 state=S utime=0 stime=0 syscall=202 0x217a0900 0x0 0x1 0x0 0x0 0x0 0xd7a0178 0x403126 wchan=futex_do_wait
+tid=4749 state=S utime=13 stime=55 syscall=35 0xdf9ff08 0x0 0xf4240 0xf966b8 0x1d 0x2183b810 0xdf9ff08 0x4031b5 wchan=hrtimer_nanosleep
+tid=4750 state=S utime=0 stime=0 syscall=202 0x217a0910 0x0 0x1 0x0 0x0 0x0 0xe7a0178 0x403126 wchan=futex_do_wait
+tid=4751 state=S utime=6 stime=25 syscall=35 0xef9ff08 0x0 0xf4240 0xf109c8 0x1d 0x2183b810 0xef9ff08 0x4031b5 wchan=hrtimer_nanosleep
+tid=4752 state=S utime=0 stime=0 syscall=202 0x217a0920 0x0 0x1 0x0 0x0 0x0 0xf7a0178 0x403126 wchan=futex_do_wait
+tid=4753 state=S utime=11 stime=56 syscall=35 0xff9ff08 0x0 0xf4240 0xf109c8 0x1d 0x2183b810 0xff9ff08 0x4031b5 wchan=hrtimer_nanosleep
+tid=4754 state=S utime=0 stime=0 syscall=202 0x217a0930 0x0 0x1 0x0 0x0 0x0 0x107a0178 0x403126 wchan=futex_do_wait
+tid=4755 state=S utime=5 stime=26 syscall=35 0x10f9ff08 0x0 0xf4240 0xf109c8 0x1d 0x2183b810 0x10f9ff08 0x4031b5 wchan=hrtimer_nanosleep
+tid=4756 state=S utime=0 stime=0 syscall=202 0x217a0940 0x0 0x1 0x0 0x0 0x0 0x117a0178 0x403126 wchan=futex_do_wait
+conn6 err TimeoutError: timed out after 7720 ok
+conn2 err TimeoutError: timed out after 7653 ok
+conn5 err TimeoutError: timed out after 7647 ok
+conn0 err TimeoutError: timed out after 7578 ok
+conn3 err TimeoutError: timed out after 7592 ok
+conn1 err TimeoutError: timed out after 7740 ok
+conn4 err TimeoutError: timed out after 6716 ok
+conn7 err TimeoutError: timed out after 6923 ok
+END counts=[7578, 7740, 7653, 7592, 6716, 7647, 7720, 6923] errs=[1, 1, 1, 1, 1, 1, 1, 1] stalled=True
