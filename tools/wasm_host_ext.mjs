@@ -4053,6 +4053,43 @@ export function makeExtEnv(H) {
       storeU64(g + 8n, len + 1n);
       return g;
     },
+    // unit 77c growvec extend_from_slice+capacity:
+    // slice is {ptr,len}; add_len 0 is a no-op (src
+    // never loaded). Interp overflow check compares
+    // len against Int64.to_int(Int64.max_int)-add_len
+    // = -1-add_len (63-bit truncation, same bug family
+    // as new), so every add_len>0 with len>=0 panics
+    // 1216 and the copy path is unreachable in interp
+    // (disclosed, please bear fix; mirrored here --
+    // when interp is fixed this condition must change
+    // with it). Copy code below is the intended path.
+    sa_growvec_capacity(gv) {
+      if (BigInt(gv) === 0n) throw new Error("null growvec");
+      return loadU64(BigInt(gv) + 16n);
+    },
+    sa_growvec_extend_from_slice(gv, slice, elem_size) {
+      const g = BigInt(gv);
+      if (g === 0n) throw new Error("null growvec");
+      const add = gvI63(loadU64(BigInt(slice) + 8n));
+      if (add !== 0n) {
+        const es = gvI63(elem_size);
+        const len = gvI63(loadU64(g + 8n));
+        const cap = gvI63(loadU64(g + 16n));
+        if (add < 0n || len > gvI63(-1n - add))
+          gvPanic(1216, "growvec extend overflow");
+        const needed = len + add;
+        if (needed > cap)
+          gvPanic(1215, "growvec extend exceeds reservation");
+        const count = gvI63(add * es);
+        if (count > 0n) {
+          const data = memBytes(loadU64(BigInt(slice)), count);
+          const dst = loadU64(g) + BigInt.asUintN(64, gvI63(len * es));
+          new Uint8Array(memory.buffer).set(data, Number(dst));
+        }
+        storeU64(g + 8n, needed);
+      }
+      return g;
+    },
 
   };
 }

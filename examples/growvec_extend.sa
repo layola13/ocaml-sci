@@ -1,0 +1,75 @@
+// growvec extend_from_slice+capacity (unit 77c):
+// capacity reads header cap. extend add_len 0 is a
+// no-op returning gv (src never loaded, null ok).
+// add_len>0 always panics 1216 in interp (63-bit
+// threshold truncation; see growvec_extend_panic.sa),
+// so the copy path is unreachable on both paths.
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_growvec_new(elem_size: u64, max_elems: u64) -> ptr
+@extern sa_growvec_len(&gv: ptr) -> u64
+@extern sa_growvec_capacity(&gv: ptr) -> u64
+@extern sa_growvec_push(^gv: ptr, value: u64, elem_size: u64) -> ptr
+@extern sa_growvec_extend_from_slice(^gv: ptr, &slice: ptr, elem_size: u64) -> ptr
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_ENTRY:
+    cnt = 0
+    gv = call @sa_growvec_new(8, 6)
+    gvi = gv as i64
+    v = call @sa_growvec_capacity(&gv)
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    gv2 = call @sa_growvec_new(2, 4)
+    v = call @sa_growvec_capacity(&gv2)
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    gv3 = call @sa_growvec_new(8, 0)
+    v = call @sa_growvec_capacity(&gv3)
+    c = call @chk(v, 1048576)
+    cnt = add cnt, c
+    neg100 = sub 0, 100
+    gv4 = call @sa_growvec_new(8, neg100)
+    v = call @sa_growvec_capacity(&gv4)
+    c = call @chk(v, neg100)
+    cnt = add cnt, c
+    r = call @sa_growvec_push(^gv, 10, 8)
+    r = call @sa_growvec_push(^gv, 20, 8)
+    sl0 = alloc 16
+    nullp = 0 as ptr
+    store sl0+0, nullp as ptr
+    store sl0+8, 0 as i64
+    r = call @sa_growvec_extend_from_slice(^gv, &sl0, 8)
+    ri = r as i64
+    c = call @chk(ri, gvi)
+    cnt = add cnt, c
+    v = call @sa_growvec_len(&gv)
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    buf = alloc 32
+    store sl0+0, buf as ptr
+    r = call @sa_growvec_extend_from_slice(^gv, &sl0, 2)
+    v = call @sa_growvec_len(&gv)
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    v = call @sa_growvec_capacity(&gv)
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    done = eq cnt, 8
+    br done -> L_OK, L_ERR
+L_OK:
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
