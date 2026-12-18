@@ -840,7 +840,7 @@ g k h k i k j k (l k m)），分组覆盖优先、余下条件与组
 作一个原子按同一优先级组合；? 参数按书写顺序绑定；
 SELECT（ORDER BY 十键/LIMIT/GROUP BY 八列/HAVING 十
 条件/DISTINCT 组合）、UPDATE、DELETE 全支持。第十三
-条件、第二对括号、嵌套括号、括号内单条件/三条件、
+条件（当时，单元 63 起十三条件）、第二对括号、嵌套括号、括号内单条件/三条件、
 括号无外侧条件、未闭合括号、未知列（任一条件）均
 prepare/query/exec 报错 1 且 out 槽清零；ASM 第十二
 条件区落 scratch 66504 起（flag/col/name/val/op/val2/
@@ -878,6 +878,36 @@ prepare/query/exec 报错 1 且 out 槽清零，
 query_json/step_json 按十一键字典序产行；
 ASM 第十一键区落 scratch 68752（col/name/desc/item，
 69632 内、无需扩 scratch），既有布局不动）、
+sqlite 十三条件 WHERE（单元 63，interp 与 ASM 同语义：
+WHERE 至多十三条件，条件形全套（比较、IS [NOT] 值/NULL、
+[NOT] BETWEEN/IN/LIKE/GLOB，第十三条件同形），同连接符
+十三 AND/十三 OR 与混合 AND/OR 均支持，混合按 SQLite
+优先级 AND 高于 OR（OR 的 AND 组，第十三条件为枢纽的
+判别形测试钉死、与左到右求值不同）；单层括号可组
+三至十三条件中任意相邻两条件（十三条件十二种位置
+(a k b) k c k d k e k f k g k h k i k j k l k m k n、
+a k (b k c) k d k e k f k g k h k i k j k l k m k n、
+a k b k (c k d) k e k f k g k h k i k j k l k m k n、
+a k b k c k (d k e) k f k g k h k i k j k l k m k n、
+a k b k c k d k (e k f) k g k h k i k j k l k m k n、
+a k b k c k d k e k (f k g) k h k i k j k l k m k n、
+a k b k c k d k e k f k (g k h) k i k j k l k m k n、
+a k b k c k d k e k f k g k (h k i) k j k l k m k n、
+a k b k c k d k e k f k g k h k (i k j) k l k m k n、
+a k b k c k d k e k f k g k h k i k (j k l) k m k n、
+a k b k c k d k e k f k g k h k i k j k (l k m) k n、
+a k b k c k d k e k f k g k h k i k j k l k (m k n)），
+分组覆盖优先、余下条件与组作一个原子按同一优先级
+组合；? 参数按书写顺序绑定（含括号内，未绑定/NaN
+第十三条件三值逻辑同前）；SELECT（ORDER BY 十一键/
+LIMIT/OFFSET/GROUP BY 八列/HAVING 十一条件/DISTINCT
+组合）、UPDATE、DELETE 全支持。第十四条件、第二对
+括号、嵌套括号、括号内单条件/三条件、括号无外侧
+条件、未闭合括号、未知列（任一条件）均
+prepare/query/exec 报错 1 且 out 槽清零；ASM 第十三
+条件区落 scratch 68792 起（flag/col/name/val/op/val2/
+in_vals/in_n/like tokens），conn12 在 69392，至 69400、
+69632 内余 232、无需扩 scratch，既有布局不动）、
 sys 文件内在函数与 sa_std_read.
 sa_std 声明 extern 已全覆盖；剩余工作为语料回归、边界加固与性能。
 
