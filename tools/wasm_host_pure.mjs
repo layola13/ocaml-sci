@@ -1886,5 +1886,49 @@ export function makePureEnv(H) {
     sa_ts_node_start_point(h, a, b) { return tsOutPair(a, b); },
     sa_ts_node_end_point(h, a, b) { return tsOutPair(a, b); },
   });
+  // ---- tree-sitter query + incremental (unit 48b) ----
+  // Same missing-library surface: query/cursor creation returns
+  // 8 after validation, every handle op returns 2.
+  Object.assign(env, {
+    sa_ts_query_new(lang, llen, src, slen, out, errOff, errKind) {
+      if (out === 0n) return 1n;
+      storeU64(out, 0n);
+      if (errOff !== 0n) storeU32(errOff, 0);
+      if (errKind !== 0n) storeU32(errKind, 0);
+      if (!tsValidName(lang, llen)) return 1n;
+      if (src === 0n || slen > 0xffffffffn) return 1n;
+      return 8n;
+    },
+    sa_ts_query_free() { return 2n; },
+    sa_ts_query_pattern_count(h, out) { return tsOutU32(out); },
+    sa_ts_query_capture_count(h, out) { return tsOutU32(out); },
+    // handle checked first, out_len untouched
+    sa_ts_query_capture_name() { return 2n; },
+    sa_ts_query_cursor_new(out) { return tsOutHandle(out, 8n); },
+    sa_ts_query_cursor_free() { return 2n; },
+    sa_ts_query_exec() { return 2n; },
+    sa_ts_query_next_match(h, has, pattern, captures) {
+      if (has === 0n || pattern === 0n || captures === 0n) return 1n;
+      storeU32(has, 0);
+      storeU32(pattern, 0);
+      storeU32(captures, 0);
+      return 2n;
+    },
+    sa_ts_query_match_capture(h, index, out, capture) {
+      if (out === 0n || capture === 0n) return 1n;
+      storeU64(out, 0n);
+      storeU32(capture, 0);
+      return 2n;
+    },
+    sa_ts_tree_edit() { return 2n; },
+    sa_ts_parse_incremental(parser, old, src, len, out) {
+      // old_tree = 0 rejected before the out slot is cleared
+      if (old === 0n) return 1n;
+      if (out === 0n) return 1n;
+      storeU64(out, 0n);
+      if (src === 0n || len > 0xffffffffn) return 1n;
+      return 8n;
+    },
+  });
   return env;
 }
