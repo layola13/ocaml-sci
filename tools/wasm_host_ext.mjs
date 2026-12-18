@@ -1202,6 +1202,35 @@ export function makeExtEnv(H) {
           try { FS().unlinkSync(pathOf(ptr, len)); return 0n; }
           catch (e) { return errCode(e); }
         },
+        // unit 62b: sa_fs_remove family; interp unlink/rmdir and
+        // rm_tree (lstat recursion: symlink-to-dir unlinks the
+        // link, remove_dir_all on a file unlinks it, partial
+        // failure propagates fs_err_code). len <= 0 reads the
+        // empty path (interp bytes_of_ptr) -> ENOENT 3; null ptr
+        // with len > 0 -> 6.
+        ...(() => {
+          const rmPath = (ptr, len) =>
+            Number(BigInt.asIntN(63, BigInt(len))) <= 0
+              ? "" : pathOf(ptr, len);
+          const rmTree = (p) => {
+            const fs = FS();
+            if (fs.lstatSync(p).isDirectory()) {
+              for (const n of fs.readdirSync(p))
+                rmTree(p.endsWith("/") ? p + n : p + "/" + n);
+              fs.rmdirSync(p);
+            } else fs.unlinkSync(p);
+          };
+          const wrap = (f) => (ptr, len) => {
+            try { f(rmPath(ptr, len)); return 0n; }
+            catch (e) { return errCode(e); }
+          };
+          return {
+            sa_fs_remove_file: wrap((p) => FS().unlinkSync(p)),
+            sa_fs_remove_dir: wrap((p) => FS().rmdirSync(p)),
+            sa_fs_remove_dir_all: wrap(rmTree),
+            sa_fs_remove_path: wrap(rmTree),
+          };
+        })(),
         sa_std_fs_exists(ptr, len) {
           try { FS().accessSync(pathOf(ptr, len)); return 0n; }
           catch { return 3n; }
