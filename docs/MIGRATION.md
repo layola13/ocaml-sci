@@ -172,7 +172,8 @@ SELECT DISTINCT col[, ...] 与 SELECT DISTINCT * 整行去重，
 text/blob 字节等值且跨类不等；WHERE 后过滤再去重，
 去重在 ORDER BY/LIMIT/OFFSET 之前。DISTINCT 只限 plain
 查询：与聚合项/GROUP BY/HAVING 混用、COUNT(DISTINCT col)
-等聚合 DISTINCT、DISTINCT 位置坏形（重复/不在 SELECT 后/
+等聚合 DISTINCT（当时报错，单元 80 起支持）、DISTINCT
+位置坏形（重复/不在 SELECT 后/
 无项）、未知列均 prepare/query 报错 1；DISTINCT 的
 ORDER BY 须指结果列（* 含全列），否则报错 1。
 query_json/step_json 产去重真行，exec 校验后丢弃行）、
@@ -1556,6 +1557,50 @@ CAST 缺 AS/缺右括号/多参、类型名超 4 词或词超
 CAST 为节点 kind 9（+8 亲和 id、+16 子节点、
 +24/+32 为 -1 复用既有 resolve 遍历），求值于
 .Lsq_concat/.Lsq_cast，既有布局不动，
+sqlite DISTINCT 聚合（单元 80，interp 与 ASM 同语义，
+丑小鸭自定方向）：COUNT/SUM/AVG/MIN/MAX(DISTINCT col)
+五者全支持（min/max 的 DISTINCT 无义但 SQLite 合法），
+DISTINCT 大小写不敏感、与 '(' 及列名间可空白；ALL
+同支持且语义即普通聚合（count(all col) 合法）。
+去重在组内对非 NULL/NaN 参数格进行（NULL/NaN 不计入，
+同普通聚合跳过），等值同既有 DISTINCT/分组口径：
+int/real 数值等值（大整数转 real 比较的既有近似延续，
+如 int64 max 与 9223372036854775808.0 同值、SQLite 异值，
+明记既有偏离延续）、text/blob 同类字节等值且异类不等，
+-0.0 与 0 同值；代表值取组内首次出现（python sqlite3
+实测：2,2.0 的 sum distinct 为整数 2、2.0,2 为 real
+2.0，-0.0,0 为 real、0,-0.0 为整数），故聚合既有类型
+口径不变：sum 全 int 出 int、含 real 出 real、text/blob
+参与按 0.0 计并使 sum/avg 出 real（数字 text 如 '3'
+亦 0.0、SQLite 转换计 3，既有聚合偏离延续），avg 恒
+real 且分母为去重后个数，min/max 按类型序取代表格，
+int sum 溢出报错 1（去重可避免溢出，如 max,max 的
+sum distinct 为 max、普通 sum 溢出）。空集/全 NULL：
+count distinct 为 0，sum/avg/min/max distinct 为 NULL；
+Inf 去重为一值、NaN 跳过（sum/max/avg distinct 出
+Inf、JSON 渲染 null 同既有，-0.0 渲染 0.0 同既有）。
+组合面同既有聚合：GROUP BY 每组内去重、HAVING 聚合
+可 DISTINCT（至多 32 条件、恒求值、溢出报错同既有）、
+WHERE/ORDER BY 别名或分组列/LIMIT/OFFSET/别名、多个
+DISTINCT 聚合同查、DISTINCT 与普通聚合同查、同列
+重复、prepare+bind+step_json/reset/clear_bindings、
+sqlite3_prepare/step、exec/query_json 全路径；无别名
+结果列名为规范形 count(distinct col)（函数与 distinct
+小写、列按书写形），ALL 无别名列名为 count(col)
+（不带 all，规范化口径、与 SQLite 原文保留偏离明记）。
+聚合参数仍只收单列：sum(a+1)/sum(distinct a+1) 等
+表达式参数维持界外报错 1（下一单元候选），限定列
+sum(distinct t.a)、? 参数亦然。坏形报错 1 且 out 槽
+清零、不造行：count(distinct *)/count(all *)（同
+SQLite 语法错）、DISTINCT 后多列/无参数、DISTINCT
+与 ALL 并列或位置错、聚合嵌套、未知列、裸别名；
+SELECT DISTINCT 与聚合/GROUP BY/HAVING 混用、ORDER
+BY 聚合形、JOIN/UNION 分支/INSERT..SELECT 内聚合
+（DISTINCT 亦然）维持既有界报错 1（SQLite 合法、明记
+既有偏离延续）。? 仍只在 WHERE/HAVING/LIMIT/OFFSET
+按书写序绑定。ASM item/having kind +10 编码 DISTINCT
+（12–16），agg_build 归一后以 agg_cur_distinct
+（scratch+2608）与组内先行行扫描去重，既有布局不动，
 sys 文件内在函数与 sa_std_read.
 sa_std 声明 extern 已全覆盖；剩余工作为语料回归、边界加固与性能。
 

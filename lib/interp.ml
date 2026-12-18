@@ -532,7 +532,13 @@ type my_result = {
    and LIMIT n [OFFSET m] (non-negative integer literal or ?
    parameter; a parameter must bind a non-negative integer).
    SELECT items (<= 8) are plain columns or aggregates
-   COUNT-star/COUNT(col)/SUM(col)/MIN(col)/MAX(col)/AVG(col),
+   COUNT-star/COUNT(col)/SUM(col)/MIN(col)/MAX(col)/AVG(col)
+   (unit 80: each column aggregate also takes DISTINCT or
+   ALL before its single column argument -- DISTINCT dedups
+   the non-null argument cells within the group, first
+   occurrence kept as representative, group equality as for
+   SELECT DISTINCT; ALL is the plain form; COUNT-star takes
+   neither, and an expression argument stays SQLITE_ERROR),
    each with an optional AS alias (the JSON key; without an
    alias a plain column keys by its table name and an
    aggregate by canonical text like count-star / sum(col) with
@@ -575,9 +581,10 @@ type my_result = {
    DISTINCT-star) dedups whole result rows, first occurrence
    kept (NULL/NaN one value, int/real numerically equal,
    text/blob bytewise and never equal across classes),
-   before ORDER BY/LIMIT; DISTINCT with an aggregate item,
-   GROUP BY, or HAVING, COUNT(DISTINCT col), and ORDER BY
-   a column outside the result are SQLITE_ERROR.
+   before ORDER BY/LIMIT; SELECT DISTINCT with an aggregate
+   item, GROUP BY, or HAVING, and ORDER BY a column outside
+   the result are SQLITE_ERROR (aggregate DISTINCT, unit 80,
+   is separate and combines with GROUP BY/HAVING).
    A fifth table and anything else outside the slice is
    SQLITE_ERROR (1); a full table is SQLITE_FULL (13);
    lifecycle misuse stays SQLITE_MISUSE (21).
@@ -1009,13 +1016,15 @@ type sqlite_limit = sqlite_value option
 
 (* SELECT item: plain column or aggregate, optional AS alias.
    The aggregate argument is kept as written for the JSON key. *)
+(* unit 80: the bool is the DISTINCT flag (ALL parses to
+   the plain form, false) *)
 type sqlite_agg =
   | Sq_count_star
-  | Sq_count of string
-  | Sq_sum of string
-  | Sq_min of string
-  | Sq_max of string
-  | Sq_avg of string
+  | Sq_count of string * bool
+  | Sq_sum of string * bool
+  | Sq_min of string * bool
+  | Sq_max of string * bool
+  | Sq_avg of string * bool
 
 type sqlite_item =
   | Sq_item_col of sqlite_colref * string option
@@ -2081,15 +2090,25 @@ let sq_parse (sql : string) : sqlite_parsed =
     end else if kw = "SELECT" then begin
       (* aggregate call after its function name w; '(' consumed *)
       let agg_call w =
+        (* unit 80: optional DISTINCT / ALL before the
+           single column argument; COUNT-star takes
+           neither (DISTINCT-star / ALL-star error at the
+           name check), an expression argument errors at
+           the close-paren check *)
+        let distinct = accept_kw "DISTINCT" in
+        let all =
+          if distinct then false else accept_kw "ALL"
+        in
         let agg =
           match sq_upper w with
           | "COUNT" ->
-              if accept_char '*' then Sq_count_star
-              else Sq_count (name ())
-          | "SUM" -> Sq_sum (name ())
-          | "MIN" -> Sq_min (name ())
-          | "MAX" -> Sq_max (name ())
-          | "AVG" -> Sq_avg (name ())
+              if not distinct && not all && accept_char '*'
+              then Sq_count_star
+              else Sq_count (name (), distinct)
+          | "SUM" -> Sq_sum (name (), distinct)
+          | "MIN" -> Sq_min (name (), distinct)
+          | "MAX" -> Sq_max (name (), distinct)
+          | "AVG" -> Sq_avg (name (), distinct)
           | _ -> err ()
         in
         expect_char ')';
@@ -3763,8 +3782,9 @@ let rec sq_validate db = function
                   (fun (agg, _, _) ->
                      match agg with
                      | Sq_count_star -> ()
-                     | Sq_count c | Sq_sum c | Sq_min c
-                     | Sq_max c | Sq_avg c ->
+                     | Sq_count (c, _) | Sq_sum (c, _)
+                     | Sq_min (c, _) | Sq_max (c, _)
+                     | Sq_avg (c, _) ->
                          if sq_col_index t c = None then
                            raise (Sq_error 1))
                   conds);
@@ -3791,8 +3811,9 @@ let rec sq_validate db = function
                     then raise (Sq_error 1)
                 | Sq_item_agg (Sq_count_star, _) -> ()
                 | Sq_item_agg
-                    ((Sq_count c | Sq_sum c | Sq_min c
-                     | Sq_max c | Sq_avg c), _) -> check c
+                    ((Sq_count (c, _) | Sq_sum (c, _)
+                     | Sq_min (c, _) | Sq_max (c, _)
+                     | Sq_avg (c, _)), _) -> check c
                 | Sq_item_expr (e, _, _) ->
                     List.iter
                       (fun r -> ignore (sq_resolve_ref tables r))
@@ -4305,11 +4326,16 @@ let rec sq_select db binds = function
         | Sq_item_col (ref, None) -> sq_ref_name tables ref
         | Sq_item_agg (_, Some a) -> a
         | Sq_item_agg (Sq_count_star, None) -> "count(*)"
-        | Sq_item_agg (Sq_count c, None) -> "count(" ^ c ^ ")"
-        | Sq_item_agg (Sq_sum c, None) -> "sum(" ^ c ^ ")"
-        | Sq_item_agg (Sq_min c, None) -> "min(" ^ c ^ ")"
-        | Sq_item_agg (Sq_max c, None) -> "max(" ^ c ^ ")"
-        | Sq_item_agg (Sq_avg c, None) -> "avg(" ^ c ^ ")"
+        | Sq_item_agg (Sq_count (c, d), None) ->
+            "count(" ^ (if d then "distinct " else "") ^ c ^ ")"
+        | Sq_item_agg (Sq_sum (c, d), None) ->
+            "sum(" ^ (if d then "distinct " else "") ^ c ^ ")"
+        | Sq_item_agg (Sq_min (c, d), None) ->
+            "min(" ^ (if d then "distinct " else "") ^ c ^ ")"
+        | Sq_item_agg (Sq_max (c, d), None) ->
+            "max(" ^ (if d then "distinct " else "") ^ c ^ ")"
+        | Sq_item_agg (Sq_avg (c, d), None) ->
+            "avg(" ^ (if d then "distinct " else "") ^ c ^ ")"
         | Sq_item_expr (_, _, Some a) -> a
         | Sq_item_expr (_, raw, None) -> raw
       in
@@ -4326,20 +4352,36 @@ let rec sq_select db binds = function
       in
       (* one aggregate over the group's rows *)
       let agg_cell agg rows =
-        let arg_cells c =
+        (* unit 80 DISTINCT: dedup the non-null cells,
+           first occurrence kept (so sum(distinct) over
+           2, 2.0 stays integer and over 2.0, 2 is real,
+           as SQLite), group equality as SELECT DISTINCT *)
+        let arg_cells c distinct =
           let i = col_idx c in
-          List.filter_map
-            (fun row ->
-               let cell = List.nth row i in
-               if is_nullish cell then None else Some cell)
-            rows
+          let cells =
+            List.filter_map
+              (fun row ->
+                 let cell = List.nth row i in
+                 if is_nullish cell then None else Some cell)
+              rows
+          in
+          if not distinct then cells
+          else
+            List.fold_left
+              (fun acc cell ->
+                 if List.exists
+                      (fun kept -> sq_sort_cmp kept cell = 0)
+                      acc
+                 then acc
+                 else acc @ [ cell ])
+              [] cells
         in
         match agg with
         | Sq_count_star -> Sq_int (Int64.of_int (List.length rows))
-        | Sq_count c ->
-            Sq_int (Int64.of_int (List.length (arg_cells c)))
-        | Sq_sum c | Sq_avg c ->
-            let cells = arg_cells c in
+        | Sq_count (c, d) ->
+            Sq_int (Int64.of_int (List.length (arg_cells c d)))
+        | Sq_sum (c, d) | Sq_avg (c, d) ->
+            let cells = arg_cells c d in
             if cells = [] then Sq_null
             else begin
               let isum = ref 0L in
@@ -4372,8 +4414,8 @@ let rec sq_select db binds = function
                   if !has_real then Sq_real !fsum
                   else Sq_int !isum
             end
-        | Sq_min c | Sq_max c ->
-            (match arg_cells c with
+        | Sq_min (c, d) | Sq_max (c, d) ->
+            (match arg_cells c d with
              | [] -> Sq_null
              | first :: rest ->
                  List.fold_left

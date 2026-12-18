@@ -11603,7 +11603,9 @@ let emit_builtins m buf =
      SQLITE_FULL (13),
      lifecycle misuse SQLITE_MISUSE (21), slot exhaustion
      SQLITE_NOMEM (7).  SELECT items (<= 8) may be aggregates
-     COUNT-star/COUNT/SUM/MIN/MAX/AVG(col) with optional AS
+     COUNT-star/COUNT/SUM/MIN/MAX/AVG([DISTINCT|ALL] col)
+     (unit 80 DISTINCT aggregate, semantics in interp.ml)
+     with optional AS
      alias, plus GROUP BY col[, col2[, col3[, col4[, col5[, col6[, col7[, col8]]]]]]]] after WHERE
      (units 13/29/33/37/41/45/49/53, bound 32 since unit 67;
      same column repeated legal, distinct columns <= table bound 8)
@@ -11763,7 +11765,8 @@ let emit_builtins m buf =
     "# 57232 group6_col, 57240 group6_name[16],";
     "# 59560 group7_col, 59568 group7_name[16],";
     "# 61888 group8_col, 61896 group8_name[16],";
-    "# 2600 agg_flag, 2736 grp_n, 2744 order_item";
+    "# 2600 agg_flag, 2608 agg_cur_distinct, 2616 agg_scan_pos,";
+    "# 2736 grp_n, 2744 order_item";
     "# (agg: item idx, -2 group key, -3 group2, -4 group3, -5 group4, -6 group5, -7 group6, -8 group7, -9 group8),";
     "# 2752 acc_count, 2760 acc_n, 2768 acc_isum, 2776 acc_fsum,";
     "# 2784 acc_has_real, 2792 acc_best cell, 2840 agg_g,";
@@ -11800,6 +11803,7 @@ let emit_builtins m buf =
     "# 10232 ins_src_star, 10336 ins_src_table, 10344 ins_dst_table,";
     "# 13424 ins_stage_n, 13432 db_base,";
     "# expanded arrays (unit 30) above the old 16384 scratch:";
+    "# item/having kind +10 = DISTINCT aggregate (unit 80: 12-16);";
     "# 16384 sel_cols[8], 16448 tmp_cols[8][16], 16576 tmp_vals[8] cells,";
     "# 16960 set_cols[8], 17024 ins_col_idx[8], 17088 sort_idx[32],";
     "# 17344 ins_vals[8][8] cells, 20416 item_kind[8] (0 col,1 count-star,";
@@ -27568,6 +27572,7 @@ let emit_builtins m buf =
     "    push r12";
     "    push r13";
     "    push r14";
+    "    push r15";
     "    mov rbx, rdi";
     "    lea rax, [rip + sa_sqlite_scratch]";
     "    mov r12, [rax+16]";
@@ -27605,6 +27610,13 @@ let emit_builtins m buf =
     "    call .Lsq_jput_name16";
     "    jmp .Lsq_jpar_colon";
     ".Lsq_jpar_aggkey:";
+    "# unit 80: kind 12-16 = DISTINCT aggregate";
+    "    xor r15d, r15d";
+    "    cmp r14, 10";
+    "    jb .Lsq_jpar_kind";
+    "    sub r14, 10";
+    "    mov r15, 1";
+    ".Lsq_jpar_kind:";
     "    mov edi, 34";
     "    call .Lsq_jputc";
     "    cmp r14, 3";
@@ -27632,6 +27644,11 @@ let emit_builtins m buf =
     "    call .Lsq_jput_cstr";
     "    mov edi, 40";
     "    call .Lsq_jputc";
+    "    test r15, r15";
+    "    jz .Lsq_jpar_arg";
+    "    lea rdi, [rip + .Lsq_fn_distinct]";
+    "    call .Lsq_jput_cstr";
+    ".Lsq_jpar_arg:";
     "    cmp r14, 1";
     "    je .Lsq_jpar_star";
     "    lea rax, [rip + sa_sqlite_scratch]";
@@ -27664,6 +27681,7 @@ let emit_builtins m buf =
     ".Lsq_jpar_end:";
     "    mov edi, 125";
     "    call .Lsq_jputc";
+    "    pop r15";
     "    pop r14";
     "    pop r13";
     "    pop r12";
@@ -28078,6 +28096,14 @@ let emit_builtins m buf =
     "    mov rdx, [rcx+rax+86448]";
     "    mov [rcx+2976], rdx";
     ".Lsq_ab_item_dest:";
+    "# unit 80: normalize DISTINCT kind 12-16 to 2-6 + flag";
+    "    lea rcx, [rip + sa_sqlite_scratch]";
+    "    mov qword ptr [rcx+2608], 0";
+    "    cmp qword ptr [rcx+2968], 10";
+    "    jb .Lsq_ab_dest_go";
+    "    sub qword ptr [rcx+2968], 10";
+    "    mov qword ptr [rcx+2608], 1";
+    ".Lsq_ab_dest_go:";
     "    call .Lsq_agg_dest";
     "    mov rdi, rax";
     "    mov esi, 48";
@@ -28129,6 +28155,36 @@ let emit_builtins m buf =
     "    call .Lsq_cell_nullish";
     "    test eax, eax";
     "    jnz .Lsq_ab_row_next";
+    "# unit 80 DISTINCT: skip when an earlier filtered row";
+    "# in this group holds a group-equal cell (first kept)";
+    "    lea rcx, [rip + sa_sqlite_scratch]";
+    "    cmp qword ptr [rcx+2608], 0";
+    "    je .Lsq_ab_count_cell";
+    "    mov qword ptr [rcx+2616], 0";
+    ".Lsq_ab_distinct_scan:";
+    "    lea rcx, [rip + sa_sqlite_scratch]";
+    "    mov rax, [rcx+2616]";
+    "    cmp rax, [rcx+2856]";
+    "    jae .Lsq_ab_count_cell";
+    "    mov rdi, [rcx+17088+rax*8]";
+    "    call .Lsq_in_group";
+    "    test eax, eax";
+    "    jz .Lsq_ab_distinct_next";
+    "    lea rcx, [rip + sa_sqlite_scratch]";
+    "    mov rax, [rcx+2616]";
+    "    mov rdi, [rcx+17088+rax*8]";
+    "    mov rsi, [rcx+2976]";
+    "    call .Lsq_row_cell";
+    "    mov rsi, rax";
+    "    mov rdi, r13";
+    "    call .Lsq_cell_group_eq";
+    "    test eax, eax";
+    "    jnz .Lsq_ab_row_next";
+    ".Lsq_ab_distinct_next:";
+    "    lea rcx, [rip + sa_sqlite_scratch]";
+    "    inc qword ptr [rcx+2616]";
+    "    jmp .Lsq_ab_distinct_scan";
+    ".Lsq_ab_count_cell:";
     "    lea rcx, [rip + sa_sqlite_scratch]";
     "    inc qword ptr [rcx+2760]";
     "    mov rax, [rcx+2968]";
@@ -29396,6 +29452,19 @@ let emit_builtins m buf =
     ".Lsq_run_agg_max:";
     "    mov r13, 5";
     ".Lsq_run_agg_arg:";
+    "# unit 80: optional DISTINCT (kind+10) / ALL before col;";
+    "# either makes a following * fail the column name check";
+    "    lea rdi, [rip + .Lsq_kw_distinct]";
+    "    call .Lsq_accept_kw";
+    "    test eax, eax";
+    "    jz .Lsq_run_agg_try_all";
+    "    add r13, 10";
+    "    jmp .Lsq_run_agg_col";
+    ".Lsq_run_agg_try_all:";
+    "    lea rdi, [rip + .Lsq_kw_all]";
+    "    call .Lsq_accept_kw";
+    "    test eax, eax";
+    "    jnz .Lsq_run_agg_col";
     "    mov edi, 42";
     "    call .Lsq_accept_char";
     "    test eax, eax";
@@ -29949,6 +30018,18 @@ let emit_builtins m buf =
     ".Lsq_run_having_max:";
     "    mov r13, 5";
     ".Lsq_run_having_arg:";
+    "# unit 80: optional DISTINCT (kind+10) / ALL, as items";
+    "    lea rdi, [rip + .Lsq_kw_distinct]";
+    "    call .Lsq_accept_kw";
+    "    test eax, eax";
+    "    jz .Lsq_run_having_try_all";
+    "    add r13, 10";
+    "    jmp .Lsq_run_having_col";
+    ".Lsq_run_having_try_all:";
+    "    lea rdi, [rip + .Lsq_kw_all]";
+    "    call .Lsq_accept_kw";
+    "    test eax, eax";
+    "    jnz .Lsq_run_having_col";
     "    mov edi, 42";
     "    call .Lsq_accept_char";
     "    test eax, eax";
@@ -35797,6 +35878,7 @@ let emit_builtins m buf =
     ".Lsq_fn_min: .asciz \"min\"";
     ".Lsq_fn_max: .asciz \"max\"";
     ".Lsq_fn_avg: .asciz \"avg\"";
+    ".Lsq_fn_distinct: .asciz \"distinct \"";
     ".Lsq_kw_null: .asciz \"NULL\"";
     ".Lsq_kw_true: .asciz \"TRUE\"";
     ".Lsq_kw_false: .asciz \"FALSE\"";
