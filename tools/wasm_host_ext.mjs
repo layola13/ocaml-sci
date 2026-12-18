@@ -502,6 +502,23 @@ export function makeExtEnv(H) {
         return BigInt(h);
       } catch { return 0n; }
     },
+    // repeat: count <= 0 or len == 0 -> empty handle (s is
+    // still read first, so null ptr len > 0 -> 0 even when
+    // count <= 0); count/len i63.
+    sa_string_repeat(ptr, len, count) {
+      const m = Number(BigInt.asIntN(63, BigInt(len)));
+      const n = Number(BigInt.asIntN(63, BigInt(count)));
+      try {
+        if (m > 0 && BigInt(ptr) === 0n) throw new Error("null ptr");
+        const s = m <= 0 ? Buffer.alloc(0)
+          : Buffer.from(memBytes(ptr, BigInt(m)));
+        const out = n <= 0 || m === 0 ? Buffer.alloc(0)
+          : Buffer.concat(Array.from({ length: n }, () => s));
+        const h = allocHandle();
+        handles.set(h, out);
+        return BigInt(h);
+      } catch { return 0n; }
+    },
     // string_pad family (unit 70c; interp fmt_new handles, so
     // ext like string_from). target <= len(s) or plen == 0
     // returns a copy of s; plen < 0 reads an empty pad and

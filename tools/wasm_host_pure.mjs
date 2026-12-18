@@ -6064,6 +6064,17 @@ export function makePureEnv(H) {
         return 1n;
       } catch { return 0n; }
     },
+    sa_string_ends_with(hptr, hlen, nptr, nlen) {
+      try {
+        const hay = suBytes(hptr, hlen);
+        const ndl = suBytes(nptr, nlen);
+        if (ndl.length > hay.length) return 0n;
+        const off = hay.length - ndl.length;
+        for (let i = 0; i < ndl.length; i++)
+          if (hay[off + i] !== ndl[i]) return 0n;
+        return 1n;
+      } catch { return 0n; }
+    },
   });
   // ---- ecdsa_p256 family (unit 62a; interp sa_ecdsa_p256_*) ----
   // Deterministic RFC 6979 HMAC-SHA256 signing exactly as interp
