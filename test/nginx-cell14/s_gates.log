@@ -1,0 +1,7 @@
+SG start 15:48:11 memavail_kb=203804
+5acd04006572bab07e4f591f55185f67  /home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell14/slanginx-S
+SG acceptance start 15:48:11
+SG acceptance rc=0 pass=49 fail=0
+SG gtdiff start 15:48:13
+SG gtdiff rc=0 pass=10 fail=0
+SG silent start 15:48:17
