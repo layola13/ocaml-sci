@@ -854,7 +854,7 @@ let emit_function ~link ~mode ~inline_plan m fsig texts =
   let stack_regions : (string, int) Hashtbl.t = Hashtbl.create 16 in
   let stack_region_sizes : (string, int) Hashtbl.t = Hashtbl.create 16 in
   for i = lo to hi - 1 do
-    match m.insts.(i).body with
+    match insts.(i).body with
     | Alloc { dst; size = (Imm n | Imm_u n); stack = true; _ } ->
         let sz = max 16 (((Int64.to_int n + 15) / 16) * 16) in
         let prev =
