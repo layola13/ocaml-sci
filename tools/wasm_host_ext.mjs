@@ -311,6 +311,33 @@ export function makeExtEnv(H) {
         Buffer.from(text, "utf8").subarray(0, toCopy), Number(out));
     return 0n;
   };
+  // unit 70c string_pad helper (see sa_string_pad_* below).
+  const stringPad = (ptr, len, target, pptr, plen, atStart) => {
+    const i63 = (v) => Number(BigInt.asIntN(63, BigInt(v)));
+    const read = (p, n) => {
+      if (n <= 0) return Buffer.alloc(0);
+      if (BigInt(p) === 0n) throw new Error("null ptr");
+      return Buffer.from(memBytes(p, BigInt(n)));
+    };
+    try {
+      const s = read(ptr, i63(len));
+      const pl = i63(plen);
+      const pad = read(pptr, pl);
+      const tgt = i63(target);
+      let out;
+      if (tgt <= s.length || pl === 0 || pad.length === 0) out = s;
+      else {
+        const fillLen = tgt - s.length;
+        const fill = Buffer.alloc(fillLen);
+        for (let i = 0; i < fillLen; i++) fill[i] = pad[i % pad.length];
+        out = atStart ? Buffer.concat([fill, s])
+                      : Buffer.concat([s, fill]);
+      }
+      const h = allocHandle();
+      handles.set(h, out);
+      return BigInt(h);
+    } catch { return 0n; }
+  };
   return {
     // fmt family (interp fmt_new handles)
     sa_fmt_i64(v, base) {
@@ -376,6 +403,19 @@ export function makeExtEnv(H) {
           : Buffer.from(memBytes(ptr, len)));
         return BigInt(h);
       } catch { return 0n; }
+    },
+    // string_pad family (unit 70c; interp fmt_new handles, so
+    // ext like string_from). target <= len(s) or plen == 0
+    // returns a copy of s; plen < 0 reads an empty pad and
+    // tile_pad yields no fill, also s; fill tiles the pad
+    // bytes truncated to the exact fill length. len/plen <= 0
+    // read empty even for null ptr; null/bad ptr with len > 0
+    // (s read first, then pad) -> 0. target is i63.
+    sa_string_pad_start(ptr, len, target, pptr, plen) {
+      return stringPad(ptr, len, target, pptr, plen, true);
+    },
+    sa_string_pad_end(ptr, len, target, pptr, plen) {
+      return stringPad(ptr, len, target, pptr, plen, false);
     },
     // time family (unit 57a; handles share the fmt table as in
     // interp fmt_buffers, so fmt_buffer_* reads time handles too)
