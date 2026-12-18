@@ -1,0 +1,7311 @@
+// str_utf8 family (unit 61a): char_count/validate/char_at/
+// char_at_byte/lossy_next/char_range_at; strict scalar decoder
+// mirrors interp utf8_scalar_at (overlong/surrogate/>U+10FFFF
+// rejected), lossy width mirrors utf8_lossy_width; len<=0 reads
+// empty even null ptr; invalid count 0, validate 1, char_at/
+// range 3, at_byte invalid 1 / past-end 3, lossy past-end 1.
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_str_utf8_char_count(s: ptr, len: u64) -> u64
+@extern sa_str_utf8_validate(s: ptr, len: u64) -> i32
+@extern sa_str_utf8_char_at(s: ptr, len: u64, cidx: u64, out: ptr) -> i32
+@extern sa_str_utf8_char_at_byte(s: ptr, len: u64, bidx: u64, out_cp: ptr, out_w: ptr) -> i32
+@extern sa_str_utf8_lossy_next(s: ptr, len: u64, bidx: u64, out_cp: ptr, out_w: ptr) -> i32
+@extern sa_str_utf8_char_range_at(s: ptr, len: u64, cidx: u64, out_start: ptr, out_w: ptr) -> i32
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@case0(buf: ptr, out: ptr, out2: ptr, nullp: ptr, neg1: i64, neg5: i64) -> i64:
+L_ENTRY:
+    cnt = 0 as i64
+    store buf+0, 97 as u8
+    store buf+1, 195 as u8
+    store buf+2, 169 as u8
+    store buf+3, 226 as u8
+    store buf+4, 130 as u8
+    store buf+5, 172 as u8
+    store buf+6, 240 as u8
+    store buf+7, 159 as u8
+    store buf+8, 152 as u8
+    store buf+9, 128 as u8
+    store buf+10, 98 as u8
+    v1 = call @sa_str_utf8_char_count(buf, 11)
+    c1 = call @chk(v1, 5)
+    cnt = add cnt, c1
+    !c1
+    !v1
+    v2 = call @sa_str_utf8_validate(buf, 11)
+    c2 = call @chk(v2, 0)
+    cnt = add cnt, c2
+    !c2
+    !v2
+    store out+0, 777 as u64
+    v3 = call @sa_str_utf8_char_at(buf, 11, 0, out)
+    c3 = call @chk(v3, 0)
+    cnt = add cnt, c3
+    !c3
+    !v3
+    v4 = load out+0 as i64
+    c4 = call @chk(v4, 97)
+    cnt = add cnt, c4
+    !c4
+    !v4
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v5 = call @sa_str_utf8_char_range_at(buf, 11, 0, out, out2)
+    c5 = call @chk(v5, 0)
+    cnt = add cnt, c5
+    !c5
+    !v5
+    v6 = load out+0 as i64
+    c6 = call @chk(v6, 0)
+    cnt = add cnt, c6
+    !c6
+    !v6
+    v7 = load out2+0 as i64
+    c7 = call @chk(v7, 1)
+    cnt = add cnt, c7
+    !c7
+    !v7
+    store out+0, 777 as u64
+    v8 = call @sa_str_utf8_char_at(buf, 11, 1, out)
+    c8 = call @chk(v8, 0)
+    cnt = add cnt, c8
+    !c8
+    !v8
+    v9 = load out+0 as i64
+    c9 = call @chk(v9, 233)
+    cnt = add cnt, c9
+    !c9
+    !v9
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v10 = call @sa_str_utf8_char_range_at(buf, 11, 1, out, out2)
+    c10 = call @chk(v10, 0)
+    cnt = add cnt, c10
+    !c10
+    !v10
+    v11 = load out+0 as i64
+    c11 = call @chk(v11, 1)
+    cnt = add cnt, c11
+    !c11
+    !v11
+    v12 = load out2+0 as i64
+    c12 = call @chk(v12, 2)
+    cnt = add cnt, c12
+    !c12
+    !v12
+    store out+0, 777 as u64
+    v13 = call @sa_str_utf8_char_at(buf, 11, 2, out)
+    c13 = call @chk(v13, 0)
+    cnt = add cnt, c13
+    !c13
+    !v13
+    v14 = load out+0 as i64
+    c14 = call @chk(v14, 8364)
+    cnt = add cnt, c14
+    !c14
+    !v14
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v15 = call @sa_str_utf8_char_range_at(buf, 11, 2, out, out2)
+    c15 = call @chk(v15, 0)
+    cnt = add cnt, c15
+    !c15
+    !v15
+    v16 = load out+0 as i64
+    c16 = call @chk(v16, 3)
+    cnt = add cnt, c16
+    !c16
+    !v16
+    v17 = load out2+0 as i64
+    c17 = call @chk(v17, 3)
+    cnt = add cnt, c17
+    !c17
+    !v17
+    store out+0, 777 as u64
+    v18 = call @sa_str_utf8_char_at(buf, 11, 3, out)
+    c18 = call @chk(v18, 0)
+    cnt = add cnt, c18
+    !c18
+    !v18
+    v19 = load out+0 as i64
+    c19 = call @chk(v19, 128512)
+    cnt = add cnt, c19
+    !c19
+    !v19
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v20 = call @sa_str_utf8_char_range_at(buf, 11, 3, out, out2)
+    c20 = call @chk(v20, 0)
+    cnt = add cnt, c20
+    !c20
+    !v20
+    v21 = load out+0 as i64
+    c21 = call @chk(v21, 6)
+    cnt = add cnt, c21
+    !c21
+    !v21
+    v22 = load out2+0 as i64
+    c22 = call @chk(v22, 4)
+    cnt = add cnt, c22
+    !c22
+    !v22
+    store out+0, 777 as u64
+    v23 = call @sa_str_utf8_char_at(buf, 11, 4, out)
+    c23 = call @chk(v23, 0)
+    cnt = add cnt, c23
+    !c23
+    !v23
+    v24 = load out+0 as i64
+    c24 = call @chk(v24, 98)
+    cnt = add cnt, c24
+    !c24
+    !v24
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v25 = call @sa_str_utf8_char_range_at(buf, 11, 4, out, out2)
+    c25 = call @chk(v25, 0)
+    cnt = add cnt, c25
+    !c25
+    !v25
+    v26 = load out+0 as i64
+    c26 = call @chk(v26, 10)
+    cnt = add cnt, c26
+    !c26
+    !v26
+    v27 = load out2+0 as i64
+    c27 = call @chk(v27, 1)
+    cnt = add cnt, c27
+    !c27
+    !v27
+    store out+0, 777 as u64
+    v28 = call @sa_str_utf8_char_at(buf, 11, 5, out)
+    c28 = call @chk(v28, 3)
+    cnt = add cnt, c28
+    !c28
+    !v28
+    v29 = load out+0 as i64
+    c29 = call @chk(v29, 0)
+    cnt = add cnt, c29
+    !c29
+    !v29
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v30 = call @sa_str_utf8_char_range_at(buf, 11, 5, out, out2)
+    c30 = call @chk(v30, 3)
+    cnt = add cnt, c30
+    !c30
+    !v30
+    v31 = load out+0 as i64
+    c31 = call @chk(v31, 0)
+    cnt = add cnt, c31
+    !c31
+    !v31
+    v32 = load out2+0 as i64
+    c32 = call @chk(v32, 0)
+    cnt = add cnt, c32
+    !c32
+    !v32
+    store out+0, 777 as u64
+    v33 = call @sa_str_utf8_char_at(buf, 11, 6, out)
+    c33 = call @chk(v33, 3)
+    cnt = add cnt, c33
+    !c33
+    !v33
+    v34 = load out+0 as i64
+    c34 = call @chk(v34, 0)
+    cnt = add cnt, c34
+    !c34
+    !v34
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v35 = call @sa_str_utf8_char_range_at(buf, 11, 6, out, out2)
+    c35 = call @chk(v35, 3)
+    cnt = add cnt, c35
+    !c35
+    !v35
+    v36 = load out+0 as i64
+    c36 = call @chk(v36, 0)
+    cnt = add cnt, c36
+    !c36
+    !v36
+    v37 = load out2+0 as i64
+    c37 = call @chk(v37, 0)
+    cnt = add cnt, c37
+    !c37
+    !v37
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v38 = call @sa_str_utf8_char_at_byte(buf, 11, 0, out, out2)
+    c38 = call @chk(v38, 0)
+    cnt = add cnt, c38
+    !c38
+    !v38
+    v39 = load out+0 as i64
+    c39 = call @chk(v39, 97)
+    cnt = add cnt, c39
+    !c39
+    !v39
+    v40 = load out2+0 as i64
+    c40 = call @chk(v40, 1)
+    cnt = add cnt, c40
+    !c40
+    !v40
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v41 = call @sa_str_utf8_lossy_next(buf, 11, 0, out, out2)
+    c41 = call @chk(v41, 0)
+    cnt = add cnt, c41
+    !c41
+    !v41
+    v42 = load out+0 as i64
+    c42 = call @chk(v42, 97)
+    cnt = add cnt, c42
+    !c42
+    !v42
+    v43 = load out2+0 as i64
+    c43 = call @chk(v43, 1)
+    cnt = add cnt, c43
+    !c43
+    !v43
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v44 = call @sa_str_utf8_char_at_byte(buf, 11, 1, out, out2)
+    c44 = call @chk(v44, 0)
+    cnt = add cnt, c44
+    !c44
+    !v44
+    v45 = load out+0 as i64
+    c45 = call @chk(v45, 233)
+    cnt = add cnt, c45
+    !c45
+    !v45
+    v46 = load out2+0 as i64
+    c46 = call @chk(v46, 2)
+    cnt = add cnt, c46
+    !c46
+    !v46
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v47 = call @sa_str_utf8_lossy_next(buf, 11, 1, out, out2)
+    c47 = call @chk(v47, 0)
+    cnt = add cnt, c47
+    !c47
+    !v47
+    v48 = load out+0 as i64
+    c48 = call @chk(v48, 233)
+    cnt = add cnt, c48
+    !c48
+    !v48
+    v49 = load out2+0 as i64
+    c49 = call @chk(v49, 2)
+    cnt = add cnt, c49
+    !c49
+    !v49
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v50 = call @sa_str_utf8_char_at_byte(buf, 11, 2, out, out2)
+    c50 = call @chk(v50, 1)
+    cnt = add cnt, c50
+    !c50
+    !v50
+    v51 = load out+0 as i64
+    c51 = call @chk(v51, 0)
+    cnt = add cnt, c51
+    !c51
+    !v51
+    v52 = load out2+0 as i64
+    c52 = call @chk(v52, 0)
+    cnt = add cnt, c52
+    !c52
+    !v52
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v53 = call @sa_str_utf8_lossy_next(buf, 11, 2, out, out2)
+    c53 = call @chk(v53, 0)
+    cnt = add cnt, c53
+    !c53
+    !v53
+    v54 = load out+0 as i64
+    c54 = call @chk(v54, 65533)
+    cnt = add cnt, c54
+    !c54
+    !v54
+    v55 = load out2+0 as i64
+    c55 = call @chk(v55, 1)
+    cnt = add cnt, c55
+    !c55
+    !v55
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v56 = call @sa_str_utf8_char_at_byte(buf, 11, 3, out, out2)
+    c56 = call @chk(v56, 0)
+    cnt = add cnt, c56
+    !c56
+    !v56
+    v57 = load out+0 as i64
+    c57 = call @chk(v57, 8364)
+    cnt = add cnt, c57
+    !c57
+    !v57
+    v58 = load out2+0 as i64
+    c58 = call @chk(v58, 3)
+    cnt = add cnt, c58
+    !c58
+    !v58
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v59 = call @sa_str_utf8_lossy_next(buf, 11, 3, out, out2)
+    c59 = call @chk(v59, 0)
+    cnt = add cnt, c59
+    !c59
+    !v59
+    v60 = load out+0 as i64
+    c60 = call @chk(v60, 8364)
+    cnt = add cnt, c60
+    !c60
+    !v60
+    v61 = load out2+0 as i64
+    c61 = call @chk(v61, 3)
+    cnt = add cnt, c61
+    !c61
+    !v61
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v62 = call @sa_str_utf8_char_at_byte(buf, 11, 4, out, out2)
+    c62 = call @chk(v62, 1)
+    cnt = add cnt, c62
+    !c62
+    !v62
+    v63 = load out+0 as i64
+    c63 = call @chk(v63, 0)
+    cnt = add cnt, c63
+    !c63
+    !v63
+    v64 = load out2+0 as i64
+    c64 = call @chk(v64, 0)
+    cnt = add cnt, c64
+    !c64
+    !v64
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v65 = call @sa_str_utf8_lossy_next(buf, 11, 4, out, out2)
+    c65 = call @chk(v65, 0)
+    cnt = add cnt, c65
+    !c65
+    !v65
+    v66 = load out+0 as i64
+    c66 = call @chk(v66, 65533)
+    cnt = add cnt, c66
+    !c66
+    !v66
+    v67 = load out2+0 as i64
+    c67 = call @chk(v67, 1)
+    cnt = add cnt, c67
+    !c67
+    !v67
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v68 = call @sa_str_utf8_char_at_byte(buf, 11, 5, out, out2)
+    c68 = call @chk(v68, 1)
+    cnt = add cnt, c68
+    !c68
+    !v68
+    v69 = load out+0 as i64
+    c69 = call @chk(v69, 0)
+    cnt = add cnt, c69
+    !c69
+    !v69
+    v70 = load out2+0 as i64
+    c70 = call @chk(v70, 0)
+    cnt = add cnt, c70
+    !c70
+    !v70
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v71 = call @sa_str_utf8_lossy_next(buf, 11, 5, out, out2)
+    c71 = call @chk(v71, 0)
+    cnt = add cnt, c71
+    !c71
+    !v71
+    v72 = load out+0 as i64
+    c72 = call @chk(v72, 65533)
+    cnt = add cnt, c72
+    !c72
+    !v72
+    v73 = load out2+0 as i64
+    c73 = call @chk(v73, 1)
+    cnt = add cnt, c73
+    !c73
+    !v73
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v74 = call @sa_str_utf8_char_at_byte(buf, 11, 6, out, out2)
+    c74 = call @chk(v74, 0)
+    cnt = add cnt, c74
+    !c74
+    !v74
+    v75 = load out+0 as i64
+    c75 = call @chk(v75, 128512)
+    cnt = add cnt, c75
+    !c75
+    !v75
+    v76 = load out2+0 as i64
+    c76 = call @chk(v76, 4)
+    cnt = add cnt, c76
+    !c76
+    !v76
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v77 = call @sa_str_utf8_lossy_next(buf, 11, 6, out, out2)
+    c77 = call @chk(v77, 0)
+    cnt = add cnt, c77
+    !c77
+    !v77
+    v78 = load out+0 as i64
+    c78 = call @chk(v78, 128512)
+    cnt = add cnt, c78
+    !c78
+    !v78
+    v79 = load out2+0 as i64
+    c79 = call @chk(v79, 4)
+    cnt = add cnt, c79
+    !c79
+    !v79
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v80 = call @sa_str_utf8_char_at_byte(buf, 11, 7, out, out2)
+    c80 = call @chk(v80, 1)
+    cnt = add cnt, c80
+    !c80
+    !v80
+    v81 = load out+0 as i64
+    c81 = call @chk(v81, 0)
+    cnt = add cnt, c81
+    !c81
+    !v81
+    v82 = load out2+0 as i64
+    c82 = call @chk(v82, 0)
+    cnt = add cnt, c82
+    !c82
+    !v82
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v83 = call @sa_str_utf8_lossy_next(buf, 11, 7, out, out2)
+    c83 = call @chk(v83, 0)
+    cnt = add cnt, c83
+    !c83
+    !v83
+    v84 = load out+0 as i64
+    c84 = call @chk(v84, 65533)
+    cnt = add cnt, c84
+    !c84
+    !v84
+    v85 = load out2+0 as i64
+    c85 = call @chk(v85, 1)
+    cnt = add cnt, c85
+    !c85
+    !v85
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v86 = call @sa_str_utf8_char_at_byte(buf, 11, 8, out, out2)
+    c86 = call @chk(v86, 1)
+    cnt = add cnt, c86
+    !c86
+    !v86
+    v87 = load out+0 as i64
+    c87 = call @chk(v87, 0)
+    cnt = add cnt, c87
+    !c87
+    !v87
+    v88 = load out2+0 as i64
+    c88 = call @chk(v88, 0)
+    cnt = add cnt, c88
+    !c88
+    !v88
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v89 = call @sa_str_utf8_lossy_next(buf, 11, 8, out, out2)
+    c89 = call @chk(v89, 0)
+    cnt = add cnt, c89
+    !c89
+    !v89
+    v90 = load out+0 as i64
+    c90 = call @chk(v90, 65533)
+    cnt = add cnt, c90
+    !c90
+    !v90
+    v91 = load out2+0 as i64
+    c91 = call @chk(v91, 1)
+    cnt = add cnt, c91
+    !c91
+    !v91
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v92 = call @sa_str_utf8_char_at_byte(buf, 11, 9, out, out2)
+    c92 = call @chk(v92, 1)
+    cnt = add cnt, c92
+    !c92
+    !v92
+    v93 = load out+0 as i64
+    c93 = call @chk(v93, 0)
+    cnt = add cnt, c93
+    !c93
+    !v93
+    v94 = load out2+0 as i64
+    c94 = call @chk(v94, 0)
+    cnt = add cnt, c94
+    !c94
+    !v94
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v95 = call @sa_str_utf8_lossy_next(buf, 11, 9, out, out2)
+    c95 = call @chk(v95, 0)
+    cnt = add cnt, c95
+    !c95
+    !v95
+    v96 = load out+0 as i64
+    c96 = call @chk(v96, 65533)
+    cnt = add cnt, c96
+    !c96
+    !v96
+    v97 = load out2+0 as i64
+    c97 = call @chk(v97, 1)
+    cnt = add cnt, c97
+    !c97
+    !v97
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v98 = call @sa_str_utf8_char_at_byte(buf, 11, 10, out, out2)
+    c98 = call @chk(v98, 0)
+    cnt = add cnt, c98
+    !c98
+    !v98
+    v99 = load out+0 as i64
+    c99 = call @chk(v99, 98)
+    cnt = add cnt, c99
+    !c99
+    !v99
+    v100 = load out2+0 as i64
+    c100 = call @chk(v100, 1)
+    cnt = add cnt, c100
+    !c100
+    !v100
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v101 = call @sa_str_utf8_lossy_next(buf, 11, 10, out, out2)
+    c101 = call @chk(v101, 0)
+    cnt = add cnt, c101
+    !c101
+    !v101
+    v102 = load out+0 as i64
+    c102 = call @chk(v102, 98)
+    cnt = add cnt, c102
+    !c102
+    !v102
+    v103 = load out2+0 as i64
+    c103 = call @chk(v103, 1)
+    cnt = add cnt, c103
+    !c103
+    !v103
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v104 = call @sa_str_utf8_char_at_byte(buf, 11, 11, out, out2)
+    c104 = call @chk(v104, 3)
+    cnt = add cnt, c104
+    !c104
+    !v104
+    v105 = load out+0 as i64
+    c105 = call @chk(v105, 0)
+    cnt = add cnt, c105
+    !c105
+    !v105
+    v106 = load out2+0 as i64
+    c106 = call @chk(v106, 0)
+    cnt = add cnt, c106
+    !c106
+    !v106
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v107 = call @sa_str_utf8_lossy_next(buf, 11, 11, out, out2)
+    c107 = call @chk(v107, 1)
+    cnt = add cnt, c107
+    !c107
+    !v107
+    v108 = load out+0 as i64
+    c108 = call @chk(v108, 0)
+    cnt = add cnt, c108
+    !c108
+    !v108
+    v109 = load out2+0 as i64
+    c109 = call @chk(v109, 0)
+    cnt = add cnt, c109
+    !c109
+    !v109
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v110 = call @sa_str_utf8_char_at_byte(buf, 11, 12, out, out2)
+    c110 = call @chk(v110, 3)
+    cnt = add cnt, c110
+    !c110
+    !v110
+    v111 = load out+0 as i64
+    c111 = call @chk(v111, 0)
+    cnt = add cnt, c111
+    !c111
+    !v111
+    v112 = load out2+0 as i64
+    c112 = call @chk(v112, 0)
+    cnt = add cnt, c112
+    !c112
+    !v112
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v113 = call @sa_str_utf8_lossy_next(buf, 11, 12, out, out2)
+    c113 = call @chk(v113, 1)
+    cnt = add cnt, c113
+    !c113
+    !v113
+    v114 = load out+0 as i64
+    c114 = call @chk(v114, 0)
+    cnt = add cnt, c114
+    !c114
+    !v114
+    v115 = load out2+0 as i64
+    c115 = call @chk(v115, 0)
+    cnt = add cnt, c115
+    !c115
+    !v115
+    return cnt
+
+@case1(buf: ptr, out: ptr, out2: ptr, nullp: ptr, neg1: i64, neg5: i64) -> i64:
+L_ENTRY:
+    cnt = 0 as i64
+    store buf+0, 192 as u8
+    store buf+1, 128 as u8
+    v116 = call @sa_str_utf8_char_count(buf, 2)
+    c116 = call @chk(v116, 0)
+    cnt = add cnt, c116
+    !c116
+    !v116
+    v117 = call @sa_str_utf8_validate(buf, 2)
+    c117 = call @chk(v117, 1)
+    cnt = add cnt, c117
+    !c117
+    !v117
+    store out+0, 777 as u64
+    v118 = call @sa_str_utf8_char_at(buf, 2, 0, out)
+    c118 = call @chk(v118, 3)
+    cnt = add cnt, c118
+    !c118
+    !v118
+    v119 = load out+0 as i64
+    c119 = call @chk(v119, 0)
+    cnt = add cnt, c119
+    !c119
+    !v119
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v120 = call @sa_str_utf8_char_range_at(buf, 2, 0, out, out2)
+    c120 = call @chk(v120, 3)
+    cnt = add cnt, c120
+    !c120
+    !v120
+    v121 = load out+0 as i64
+    c121 = call @chk(v121, 0)
+    cnt = add cnt, c121
+    !c121
+    !v121
+    v122 = load out2+0 as i64
+    c122 = call @chk(v122, 0)
+    cnt = add cnt, c122
+    !c122
+    !v122
+    store out+0, 777 as u64
+    v123 = call @sa_str_utf8_char_at(buf, 2, 1, out)
+    c123 = call @chk(v123, 3)
+    cnt = add cnt, c123
+    !c123
+    !v123
+    v124 = load out+0 as i64
+    c124 = call @chk(v124, 0)
+    cnt = add cnt, c124
+    !c124
+    !v124
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v125 = call @sa_str_utf8_char_range_at(buf, 2, 1, out, out2)
+    c125 = call @chk(v125, 3)
+    cnt = add cnt, c125
+    !c125
+    !v125
+    v126 = load out+0 as i64
+    c126 = call @chk(v126, 0)
+    cnt = add cnt, c126
+    !c126
+    !v126
+    v127 = load out2+0 as i64
+    c127 = call @chk(v127, 0)
+    cnt = add cnt, c127
+    !c127
+    !v127
+    store out+0, 777 as u64
+    v128 = call @sa_str_utf8_char_at(buf, 2, 2, out)
+    c128 = call @chk(v128, 3)
+    cnt = add cnt, c128
+    !c128
+    !v128
+    v129 = load out+0 as i64
+    c129 = call @chk(v129, 0)
+    cnt = add cnt, c129
+    !c129
+    !v129
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v130 = call @sa_str_utf8_char_range_at(buf, 2, 2, out, out2)
+    c130 = call @chk(v130, 3)
+    cnt = add cnt, c130
+    !c130
+    !v130
+    v131 = load out+0 as i64
+    c131 = call @chk(v131, 0)
+    cnt = add cnt, c131
+    !c131
+    !v131
+    v132 = load out2+0 as i64
+    c132 = call @chk(v132, 0)
+    cnt = add cnt, c132
+    !c132
+    !v132
+    store out+0, 777 as u64
+    v133 = call @sa_str_utf8_char_at(buf, 2, 3, out)
+    c133 = call @chk(v133, 3)
+    cnt = add cnt, c133
+    !c133
+    !v133
+    v134 = load out+0 as i64
+    c134 = call @chk(v134, 0)
+    cnt = add cnt, c134
+    !c134
+    !v134
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v135 = call @sa_str_utf8_char_range_at(buf, 2, 3, out, out2)
+    c135 = call @chk(v135, 3)
+    cnt = add cnt, c135
+    !c135
+    !v135
+    v136 = load out+0 as i64
+    c136 = call @chk(v136, 0)
+    cnt = add cnt, c136
+    !c136
+    !v136
+    v137 = load out2+0 as i64
+    c137 = call @chk(v137, 0)
+    cnt = add cnt, c137
+    !c137
+    !v137
+    store out+0, 777 as u64
+    v138 = call @sa_str_utf8_char_at(buf, 2, 4, out)
+    c138 = call @chk(v138, 3)
+    cnt = add cnt, c138
+    !c138
+    !v138
+    v139 = load out+0 as i64
+    c139 = call @chk(v139, 0)
+    cnt = add cnt, c139
+    !c139
+    !v139
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v140 = call @sa_str_utf8_char_range_at(buf, 2, 4, out, out2)
+    c140 = call @chk(v140, 3)
+    cnt = add cnt, c140
+    !c140
+    !v140
+    v141 = load out+0 as i64
+    c141 = call @chk(v141, 0)
+    cnt = add cnt, c141
+    !c141
+    !v141
+    v142 = load out2+0 as i64
+    c142 = call @chk(v142, 0)
+    cnt = add cnt, c142
+    !c142
+    !v142
+    store out+0, 777 as u64
+    v143 = call @sa_str_utf8_char_at(buf, 2, 5, out)
+    c143 = call @chk(v143, 3)
+    cnt = add cnt, c143
+    !c143
+    !v143
+    v144 = load out+0 as i64
+    c144 = call @chk(v144, 0)
+    cnt = add cnt, c144
+    !c144
+    !v144
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v145 = call @sa_str_utf8_char_range_at(buf, 2, 5, out, out2)
+    c145 = call @chk(v145, 3)
+    cnt = add cnt, c145
+    !c145
+    !v145
+    v146 = load out+0 as i64
+    c146 = call @chk(v146, 0)
+    cnt = add cnt, c146
+    !c146
+    !v146
+    v147 = load out2+0 as i64
+    c147 = call @chk(v147, 0)
+    cnt = add cnt, c147
+    !c147
+    !v147
+    store out+0, 777 as u64
+    v148 = call @sa_str_utf8_char_at(buf, 2, 6, out)
+    c148 = call @chk(v148, 3)
+    cnt = add cnt, c148
+    !c148
+    !v148
+    v149 = load out+0 as i64
+    c149 = call @chk(v149, 0)
+    cnt = add cnt, c149
+    !c149
+    !v149
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v150 = call @sa_str_utf8_char_range_at(buf, 2, 6, out, out2)
+    c150 = call @chk(v150, 3)
+    cnt = add cnt, c150
+    !c150
+    !v150
+    v151 = load out+0 as i64
+    c151 = call @chk(v151, 0)
+    cnt = add cnt, c151
+    !c151
+    !v151
+    v152 = load out2+0 as i64
+    c152 = call @chk(v152, 0)
+    cnt = add cnt, c152
+    !c152
+    !v152
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v153 = call @sa_str_utf8_char_at_byte(buf, 2, 0, out, out2)
+    c153 = call @chk(v153, 1)
+    cnt = add cnt, c153
+    !c153
+    !v153
+    v154 = load out+0 as i64
+    c154 = call @chk(v154, 0)
+    cnt = add cnt, c154
+    !c154
+    !v154
+    v155 = load out2+0 as i64
+    c155 = call @chk(v155, 0)
+    cnt = add cnt, c155
+    !c155
+    !v155
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v156 = call @sa_str_utf8_lossy_next(buf, 2, 0, out, out2)
+    c156 = call @chk(v156, 0)
+    cnt = add cnt, c156
+    !c156
+    !v156
+    v157 = load out+0 as i64
+    c157 = call @chk(v157, 65533)
+    cnt = add cnt, c157
+    !c157
+    !v157
+    v158 = load out2+0 as i64
+    c158 = call @chk(v158, 1)
+    cnt = add cnt, c158
+    !c158
+    !v158
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v159 = call @sa_str_utf8_char_at_byte(buf, 2, 1, out, out2)
+    c159 = call @chk(v159, 1)
+    cnt = add cnt, c159
+    !c159
+    !v159
+    v160 = load out+0 as i64
+    c160 = call @chk(v160, 0)
+    cnt = add cnt, c160
+    !c160
+    !v160
+    v161 = load out2+0 as i64
+    c161 = call @chk(v161, 0)
+    cnt = add cnt, c161
+    !c161
+    !v161
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v162 = call @sa_str_utf8_lossy_next(buf, 2, 1, out, out2)
+    c162 = call @chk(v162, 0)
+    cnt = add cnt, c162
+    !c162
+    !v162
+    v163 = load out+0 as i64
+    c163 = call @chk(v163, 65533)
+    cnt = add cnt, c163
+    !c163
+    !v163
+    v164 = load out2+0 as i64
+    c164 = call @chk(v164, 1)
+    cnt = add cnt, c164
+    !c164
+    !v164
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v165 = call @sa_str_utf8_char_at_byte(buf, 2, 2, out, out2)
+    c165 = call @chk(v165, 3)
+    cnt = add cnt, c165
+    !c165
+    !v165
+    v166 = load out+0 as i64
+    c166 = call @chk(v166, 0)
+    cnt = add cnt, c166
+    !c166
+    !v166
+    v167 = load out2+0 as i64
+    c167 = call @chk(v167, 0)
+    cnt = add cnt, c167
+    !c167
+    !v167
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v168 = call @sa_str_utf8_lossy_next(buf, 2, 2, out, out2)
+    c168 = call @chk(v168, 1)
+    cnt = add cnt, c168
+    !c168
+    !v168
+    v169 = load out+0 as i64
+    c169 = call @chk(v169, 0)
+    cnt = add cnt, c169
+    !c169
+    !v169
+    v170 = load out2+0 as i64
+    c170 = call @chk(v170, 0)
+    cnt = add cnt, c170
+    !c170
+    !v170
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v171 = call @sa_str_utf8_char_at_byte(buf, 2, 3, out, out2)
+    c171 = call @chk(v171, 3)
+    cnt = add cnt, c171
+    !c171
+    !v171
+    v172 = load out+0 as i64
+    c172 = call @chk(v172, 0)
+    cnt = add cnt, c172
+    !c172
+    !v172
+    v173 = load out2+0 as i64
+    c173 = call @chk(v173, 0)
+    cnt = add cnt, c173
+    !c173
+    !v173
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v174 = call @sa_str_utf8_lossy_next(buf, 2, 3, out, out2)
+    c174 = call @chk(v174, 1)
+    cnt = add cnt, c174
+    !c174
+    !v174
+    v175 = load out+0 as i64
+    c175 = call @chk(v175, 0)
+    cnt = add cnt, c175
+    !c175
+    !v175
+    v176 = load out2+0 as i64
+    c176 = call @chk(v176, 0)
+    cnt = add cnt, c176
+    !c176
+    !v176
+    return cnt
+
+@case2(buf: ptr, out: ptr, out2: ptr, nullp: ptr, neg1: i64, neg5: i64) -> i64:
+L_ENTRY:
+    cnt = 0 as i64
+    store buf+0, 237 as u8
+    store buf+1, 160 as u8
+    store buf+2, 128 as u8
+    v177 = call @sa_str_utf8_char_count(buf, 3)
+    c177 = call @chk(v177, 0)
+    cnt = add cnt, c177
+    !c177
+    !v177
+    v178 = call @sa_str_utf8_validate(buf, 3)
+    c178 = call @chk(v178, 1)
+    cnt = add cnt, c178
+    !c178
+    !v178
+    store out+0, 777 as u64
+    v179 = call @sa_str_utf8_char_at(buf, 3, 0, out)
+    c179 = call @chk(v179, 3)
+    cnt = add cnt, c179
+    !c179
+    !v179
+    v180 = load out+0 as i64
+    c180 = call @chk(v180, 0)
+    cnt = add cnt, c180
+    !c180
+    !v180
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v181 = call @sa_str_utf8_char_range_at(buf, 3, 0, out, out2)
+    c181 = call @chk(v181, 3)
+    cnt = add cnt, c181
+    !c181
+    !v181
+    v182 = load out+0 as i64
+    c182 = call @chk(v182, 0)
+    cnt = add cnt, c182
+    !c182
+    !v182
+    v183 = load out2+0 as i64
+    c183 = call @chk(v183, 0)
+    cnt = add cnt, c183
+    !c183
+    !v183
+    store out+0, 777 as u64
+    v184 = call @sa_str_utf8_char_at(buf, 3, 1, out)
+    c184 = call @chk(v184, 3)
+    cnt = add cnt, c184
+    !c184
+    !v184
+    v185 = load out+0 as i64
+    c185 = call @chk(v185, 0)
+    cnt = add cnt, c185
+    !c185
+    !v185
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v186 = call @sa_str_utf8_char_range_at(buf, 3, 1, out, out2)
+    c186 = call @chk(v186, 3)
+    cnt = add cnt, c186
+    !c186
+    !v186
+    v187 = load out+0 as i64
+    c187 = call @chk(v187, 0)
+    cnt = add cnt, c187
+    !c187
+    !v187
+    v188 = load out2+0 as i64
+    c188 = call @chk(v188, 0)
+    cnt = add cnt, c188
+    !c188
+    !v188
+    store out+0, 777 as u64
+    v189 = call @sa_str_utf8_char_at(buf, 3, 2, out)
+    c189 = call @chk(v189, 3)
+    cnt = add cnt, c189
+    !c189
+    !v189
+    v190 = load out+0 as i64
+    c190 = call @chk(v190, 0)
+    cnt = add cnt, c190
+    !c190
+    !v190
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v191 = call @sa_str_utf8_char_range_at(buf, 3, 2, out, out2)
+    c191 = call @chk(v191, 3)
+    cnt = add cnt, c191
+    !c191
+    !v191
+    v192 = load out+0 as i64
+    c192 = call @chk(v192, 0)
+    cnt = add cnt, c192
+    !c192
+    !v192
+    v193 = load out2+0 as i64
+    c193 = call @chk(v193, 0)
+    cnt = add cnt, c193
+    !c193
+    !v193
+    store out+0, 777 as u64
+    v194 = call @sa_str_utf8_char_at(buf, 3, 3, out)
+    c194 = call @chk(v194, 3)
+    cnt = add cnt, c194
+    !c194
+    !v194
+    v195 = load out+0 as i64
+    c195 = call @chk(v195, 0)
+    cnt = add cnt, c195
+    !c195
+    !v195
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v196 = call @sa_str_utf8_char_range_at(buf, 3, 3, out, out2)
+    c196 = call @chk(v196, 3)
+    cnt = add cnt, c196
+    !c196
+    !v196
+    v197 = load out+0 as i64
+    c197 = call @chk(v197, 0)
+    cnt = add cnt, c197
+    !c197
+    !v197
+    v198 = load out2+0 as i64
+    c198 = call @chk(v198, 0)
+    cnt = add cnt, c198
+    !c198
+    !v198
+    store out+0, 777 as u64
+    v199 = call @sa_str_utf8_char_at(buf, 3, 4, out)
+    c199 = call @chk(v199, 3)
+    cnt = add cnt, c199
+    !c199
+    !v199
+    v200 = load out+0 as i64
+    c200 = call @chk(v200, 0)
+    cnt = add cnt, c200
+    !c200
+    !v200
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v201 = call @sa_str_utf8_char_range_at(buf, 3, 4, out, out2)
+    c201 = call @chk(v201, 3)
+    cnt = add cnt, c201
+    !c201
+    !v201
+    v202 = load out+0 as i64
+    c202 = call @chk(v202, 0)
+    cnt = add cnt, c202
+    !c202
+    !v202
+    v203 = load out2+0 as i64
+    c203 = call @chk(v203, 0)
+    cnt = add cnt, c203
+    !c203
+    !v203
+    store out+0, 777 as u64
+    v204 = call @sa_str_utf8_char_at(buf, 3, 5, out)
+    c204 = call @chk(v204, 3)
+    cnt = add cnt, c204
+    !c204
+    !v204
+    v205 = load out+0 as i64
+    c205 = call @chk(v205, 0)
+    cnt = add cnt, c205
+    !c205
+    !v205
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v206 = call @sa_str_utf8_char_range_at(buf, 3, 5, out, out2)
+    c206 = call @chk(v206, 3)
+    cnt = add cnt, c206
+    !c206
+    !v206
+    v207 = load out+0 as i64
+    c207 = call @chk(v207, 0)
+    cnt = add cnt, c207
+    !c207
+    !v207
+    v208 = load out2+0 as i64
+    c208 = call @chk(v208, 0)
+    cnt = add cnt, c208
+    !c208
+    !v208
+    store out+0, 777 as u64
+    v209 = call @sa_str_utf8_char_at(buf, 3, 6, out)
+    c209 = call @chk(v209, 3)
+    cnt = add cnt, c209
+    !c209
+    !v209
+    v210 = load out+0 as i64
+    c210 = call @chk(v210, 0)
+    cnt = add cnt, c210
+    !c210
+    !v210
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v211 = call @sa_str_utf8_char_range_at(buf, 3, 6, out, out2)
+    c211 = call @chk(v211, 3)
+    cnt = add cnt, c211
+    !c211
+    !v211
+    v212 = load out+0 as i64
+    c212 = call @chk(v212, 0)
+    cnt = add cnt, c212
+    !c212
+    !v212
+    v213 = load out2+0 as i64
+    c213 = call @chk(v213, 0)
+    cnt = add cnt, c213
+    !c213
+    !v213
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v214 = call @sa_str_utf8_char_at_byte(buf, 3, 0, out, out2)
+    c214 = call @chk(v214, 1)
+    cnt = add cnt, c214
+    !c214
+    !v214
+    v215 = load out+0 as i64
+    c215 = call @chk(v215, 0)
+    cnt = add cnt, c215
+    !c215
+    !v215
+    v216 = load out2+0 as i64
+    c216 = call @chk(v216, 0)
+    cnt = add cnt, c216
+    !c216
+    !v216
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v217 = call @sa_str_utf8_lossy_next(buf, 3, 0, out, out2)
+    c217 = call @chk(v217, 0)
+    cnt = add cnt, c217
+    !c217
+    !v217
+    v218 = load out+0 as i64
+    c218 = call @chk(v218, 65533)
+    cnt = add cnt, c218
+    !c218
+    !v218
+    v219 = load out2+0 as i64
+    c219 = call @chk(v219, 3)
+    cnt = add cnt, c219
+    !c219
+    !v219
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v220 = call @sa_str_utf8_char_at_byte(buf, 3, 1, out, out2)
+    c220 = call @chk(v220, 1)
+    cnt = add cnt, c220
+    !c220
+    !v220
+    v221 = load out+0 as i64
+    c221 = call @chk(v221, 0)
+    cnt = add cnt, c221
+    !c221
+    !v221
+    v222 = load out2+0 as i64
+    c222 = call @chk(v222, 0)
+    cnt = add cnt, c222
+    !c222
+    !v222
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v223 = call @sa_str_utf8_lossy_next(buf, 3, 1, out, out2)
+    c223 = call @chk(v223, 0)
+    cnt = add cnt, c223
+    !c223
+    !v223
+    v224 = load out+0 as i64
+    c224 = call @chk(v224, 65533)
+    cnt = add cnt, c224
+    !c224
+    !v224
+    v225 = load out2+0 as i64
+    c225 = call @chk(v225, 1)
+    cnt = add cnt, c225
+    !c225
+    !v225
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v226 = call @sa_str_utf8_char_at_byte(buf, 3, 2, out, out2)
+    c226 = call @chk(v226, 1)
+    cnt = add cnt, c226
+    !c226
+    !v226
+    v227 = load out+0 as i64
+    c227 = call @chk(v227, 0)
+    cnt = add cnt, c227
+    !c227
+    !v227
+    v228 = load out2+0 as i64
+    c228 = call @chk(v228, 0)
+    cnt = add cnt, c228
+    !c228
+    !v228
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v229 = call @sa_str_utf8_lossy_next(buf, 3, 2, out, out2)
+    c229 = call @chk(v229, 0)
+    cnt = add cnt, c229
+    !c229
+    !v229
+    v230 = load out+0 as i64
+    c230 = call @chk(v230, 65533)
+    cnt = add cnt, c230
+    !c230
+    !v230
+    v231 = load out2+0 as i64
+    c231 = call @chk(v231, 1)
+    cnt = add cnt, c231
+    !c231
+    !v231
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v232 = call @sa_str_utf8_char_at_byte(buf, 3, 3, out, out2)
+    c232 = call @chk(v232, 3)
+    cnt = add cnt, c232
+    !c232
+    !v232
+    v233 = load out+0 as i64
+    c233 = call @chk(v233, 0)
+    cnt = add cnt, c233
+    !c233
+    !v233
+    v234 = load out2+0 as i64
+    c234 = call @chk(v234, 0)
+    cnt = add cnt, c234
+    !c234
+    !v234
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v235 = call @sa_str_utf8_lossy_next(buf, 3, 3, out, out2)
+    c235 = call @chk(v235, 1)
+    cnt = add cnt, c235
+    !c235
+    !v235
+    v236 = load out+0 as i64
+    c236 = call @chk(v236, 0)
+    cnt = add cnt, c236
+    !c236
+    !v236
+    v237 = load out2+0 as i64
+    c237 = call @chk(v237, 0)
+    cnt = add cnt, c237
+    !c237
+    !v237
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v238 = call @sa_str_utf8_char_at_byte(buf, 3, 4, out, out2)
+    c238 = call @chk(v238, 3)
+    cnt = add cnt, c238
+    !c238
+    !v238
+    v239 = load out+0 as i64
+    c239 = call @chk(v239, 0)
+    cnt = add cnt, c239
+    !c239
+    !v239
+    v240 = load out2+0 as i64
+    c240 = call @chk(v240, 0)
+    cnt = add cnt, c240
+    !c240
+    !v240
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v241 = call @sa_str_utf8_lossy_next(buf, 3, 4, out, out2)
+    c241 = call @chk(v241, 1)
+    cnt = add cnt, c241
+    !c241
+    !v241
+    v242 = load out+0 as i64
+    c242 = call @chk(v242, 0)
+    cnt = add cnt, c242
+    !c242
+    !v242
+    v243 = load out2+0 as i64
+    c243 = call @chk(v243, 0)
+    cnt = add cnt, c243
+    !c243
+    !v243
+    return cnt
+
+@case3(buf: ptr, out: ptr, out2: ptr, nullp: ptr, neg1: i64, neg5: i64) -> i64:
+L_ENTRY:
+    cnt = 0 as i64
+    store buf+0, 224 as u8
+    store buf+1, 128 as u8
+    store buf+2, 128 as u8
+    v244 = call @sa_str_utf8_char_count(buf, 3)
+    c244 = call @chk(v244, 0)
+    cnt = add cnt, c244
+    !c244
+    !v244
+    v245 = call @sa_str_utf8_validate(buf, 3)
+    c245 = call @chk(v245, 1)
+    cnt = add cnt, c245
+    !c245
+    !v245
+    store out+0, 777 as u64
+    v246 = call @sa_str_utf8_char_at(buf, 3, 0, out)
+    c246 = call @chk(v246, 3)
+    cnt = add cnt, c246
+    !c246
+    !v246
+    v247 = load out+0 as i64
+    c247 = call @chk(v247, 0)
+    cnt = add cnt, c247
+    !c247
+    !v247
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v248 = call @sa_str_utf8_char_range_at(buf, 3, 0, out, out2)
+    c248 = call @chk(v248, 3)
+    cnt = add cnt, c248
+    !c248
+    !v248
+    v249 = load out+0 as i64
+    c249 = call @chk(v249, 0)
+    cnt = add cnt, c249
+    !c249
+    !v249
+    v250 = load out2+0 as i64
+    c250 = call @chk(v250, 0)
+    cnt = add cnt, c250
+    !c250
+    !v250
+    store out+0, 777 as u64
+    v251 = call @sa_str_utf8_char_at(buf, 3, 1, out)
+    c251 = call @chk(v251, 3)
+    cnt = add cnt, c251
+    !c251
+    !v251
+    v252 = load out+0 as i64
+    c252 = call @chk(v252, 0)
+    cnt = add cnt, c252
+    !c252
+    !v252
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v253 = call @sa_str_utf8_char_range_at(buf, 3, 1, out, out2)
+    c253 = call @chk(v253, 3)
+    cnt = add cnt, c253
+    !c253
+    !v253
+    v254 = load out+0 as i64
+    c254 = call @chk(v254, 0)
+    cnt = add cnt, c254
+    !c254
+    !v254
+    v255 = load out2+0 as i64
+    c255 = call @chk(v255, 0)
+    cnt = add cnt, c255
+    !c255
+    !v255
+    store out+0, 777 as u64
+    v256 = call @sa_str_utf8_char_at(buf, 3, 2, out)
+    c256 = call @chk(v256, 3)
+    cnt = add cnt, c256
+    !c256
+    !v256
+    v257 = load out+0 as i64
+    c257 = call @chk(v257, 0)
+    cnt = add cnt, c257
+    !c257
+    !v257
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v258 = call @sa_str_utf8_char_range_at(buf, 3, 2, out, out2)
+    c258 = call @chk(v258, 3)
+    cnt = add cnt, c258
+    !c258
+    !v258
+    v259 = load out+0 as i64
+    c259 = call @chk(v259, 0)
+    cnt = add cnt, c259
+    !c259
+    !v259
+    v260 = load out2+0 as i64
+    c260 = call @chk(v260, 0)
+    cnt = add cnt, c260
+    !c260
+    !v260
+    store out+0, 777 as u64
+    v261 = call @sa_str_utf8_char_at(buf, 3, 3, out)
+    c261 = call @chk(v261, 3)
+    cnt = add cnt, c261
+    !c261
+    !v261
+    v262 = load out+0 as i64
+    c262 = call @chk(v262, 0)
+    cnt = add cnt, c262
+    !c262
+    !v262
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v263 = call @sa_str_utf8_char_range_at(buf, 3, 3, out, out2)
+    c263 = call @chk(v263, 3)
+    cnt = add cnt, c263
+    !c263
+    !v263
+    v264 = load out+0 as i64
+    c264 = call @chk(v264, 0)
+    cnt = add cnt, c264
+    !c264
+    !v264
+    v265 = load out2+0 as i64
+    c265 = call @chk(v265, 0)
+    cnt = add cnt, c265
+    !c265
+    !v265
+    store out+0, 777 as u64
+    v266 = call @sa_str_utf8_char_at(buf, 3, 4, out)
+    c266 = call @chk(v266, 3)
+    cnt = add cnt, c266
+    !c266
+    !v266
+    v267 = load out+0 as i64
+    c267 = call @chk(v267, 0)
+    cnt = add cnt, c267
+    !c267
+    !v267
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v268 = call @sa_str_utf8_char_range_at(buf, 3, 4, out, out2)
+    c268 = call @chk(v268, 3)
+    cnt = add cnt, c268
+    !c268
+    !v268
+    v269 = load out+0 as i64
+    c269 = call @chk(v269, 0)
+    cnt = add cnt, c269
+    !c269
+    !v269
+    v270 = load out2+0 as i64
+    c270 = call @chk(v270, 0)
+    cnt = add cnt, c270
+    !c270
+    !v270
+    store out+0, 777 as u64
+    v271 = call @sa_str_utf8_char_at(buf, 3, 5, out)
+    c271 = call @chk(v271, 3)
+    cnt = add cnt, c271
+    !c271
+    !v271
+    v272 = load out+0 as i64
+    c272 = call @chk(v272, 0)
+    cnt = add cnt, c272
+    !c272
+    !v272
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v273 = call @sa_str_utf8_char_range_at(buf, 3, 5, out, out2)
+    c273 = call @chk(v273, 3)
+    cnt = add cnt, c273
+    !c273
+    !v273
+    v274 = load out+0 as i64
+    c274 = call @chk(v274, 0)
+    cnt = add cnt, c274
+    !c274
+    !v274
+    v275 = load out2+0 as i64
+    c275 = call @chk(v275, 0)
+    cnt = add cnt, c275
+    !c275
+    !v275
+    store out+0, 777 as u64
+    v276 = call @sa_str_utf8_char_at(buf, 3, 6, out)
+    c276 = call @chk(v276, 3)
+    cnt = add cnt, c276
+    !c276
+    !v276
+    v277 = load out+0 as i64
+    c277 = call @chk(v277, 0)
+    cnt = add cnt, c277
+    !c277
+    !v277
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v278 = call @sa_str_utf8_char_range_at(buf, 3, 6, out, out2)
+    c278 = call @chk(v278, 3)
+    cnt = add cnt, c278
+    !c278
+    !v278
+    v279 = load out+0 as i64
+    c279 = call @chk(v279, 0)
+    cnt = add cnt, c279
+    !c279
+    !v279
+    v280 = load out2+0 as i64
+    c280 = call @chk(v280, 0)
+    cnt = add cnt, c280
+    !c280
+    !v280
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v281 = call @sa_str_utf8_char_at_byte(buf, 3, 0, out, out2)
+    c281 = call @chk(v281, 1)
+    cnt = add cnt, c281
+    !c281
+    !v281
+    v282 = load out+0 as i64
+    c282 = call @chk(v282, 0)
+    cnt = add cnt, c282
+    !c282
+    !v282
+    v283 = load out2+0 as i64
+    c283 = call @chk(v283, 0)
+    cnt = add cnt, c283
+    !c283
+    !v283
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v284 = call @sa_str_utf8_lossy_next(buf, 3, 0, out, out2)
+    c284 = call @chk(v284, 0)
+    cnt = add cnt, c284
+    !c284
+    !v284
+    v285 = load out+0 as i64
+    c285 = call @chk(v285, 65533)
+    cnt = add cnt, c285
+    !c285
+    !v285
+    v286 = load out2+0 as i64
+    c286 = call @chk(v286, 3)
+    cnt = add cnt, c286
+    !c286
+    !v286
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v287 = call @sa_str_utf8_char_at_byte(buf, 3, 1, out, out2)
+    c287 = call @chk(v287, 1)
+    cnt = add cnt, c287
+    !c287
+    !v287
+    v288 = load out+0 as i64
+    c288 = call @chk(v288, 0)
+    cnt = add cnt, c288
+    !c288
+    !v288
+    v289 = load out2+0 as i64
+    c289 = call @chk(v289, 0)
+    cnt = add cnt, c289
+    !c289
+    !v289
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v290 = call @sa_str_utf8_lossy_next(buf, 3, 1, out, out2)
+    c290 = call @chk(v290, 0)
+    cnt = add cnt, c290
+    !c290
+    !v290
+    v291 = load out+0 as i64
+    c291 = call @chk(v291, 65533)
+    cnt = add cnt, c291
+    !c291
+    !v291
+    v292 = load out2+0 as i64
+    c292 = call @chk(v292, 1)
+    cnt = add cnt, c292
+    !c292
+    !v292
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v293 = call @sa_str_utf8_char_at_byte(buf, 3, 2, out, out2)
+    c293 = call @chk(v293, 1)
+    cnt = add cnt, c293
+    !c293
+    !v293
+    v294 = load out+0 as i64
+    c294 = call @chk(v294, 0)
+    cnt = add cnt, c294
+    !c294
+    !v294
+    v295 = load out2+0 as i64
+    c295 = call @chk(v295, 0)
+    cnt = add cnt, c295
+    !c295
+    !v295
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v296 = call @sa_str_utf8_lossy_next(buf, 3, 2, out, out2)
+    c296 = call @chk(v296, 0)
+    cnt = add cnt, c296
+    !c296
+    !v296
+    v297 = load out+0 as i64
+    c297 = call @chk(v297, 65533)
+    cnt = add cnt, c297
+    !c297
+    !v297
+    v298 = load out2+0 as i64
+    c298 = call @chk(v298, 1)
+    cnt = add cnt, c298
+    !c298
+    !v298
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v299 = call @sa_str_utf8_char_at_byte(buf, 3, 3, out, out2)
+    c299 = call @chk(v299, 3)
+    cnt = add cnt, c299
+    !c299
+    !v299
+    v300 = load out+0 as i64
+    c300 = call @chk(v300, 0)
+    cnt = add cnt, c300
+    !c300
+    !v300
+    v301 = load out2+0 as i64
+    c301 = call @chk(v301, 0)
+    cnt = add cnt, c301
+    !c301
+    !v301
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v302 = call @sa_str_utf8_lossy_next(buf, 3, 3, out, out2)
+    c302 = call @chk(v302, 1)
+    cnt = add cnt, c302
+    !c302
+    !v302
+    v303 = load out+0 as i64
+    c303 = call @chk(v303, 0)
+    cnt = add cnt, c303
+    !c303
+    !v303
+    v304 = load out2+0 as i64
+    c304 = call @chk(v304, 0)
+    cnt = add cnt, c304
+    !c304
+    !v304
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v305 = call @sa_str_utf8_char_at_byte(buf, 3, 4, out, out2)
+    c305 = call @chk(v305, 3)
+    cnt = add cnt, c305
+    !c305
+    !v305
+    v306 = load out+0 as i64
+    c306 = call @chk(v306, 0)
+    cnt = add cnt, c306
+    !c306
+    !v306
+    v307 = load out2+0 as i64
+    c307 = call @chk(v307, 0)
+    cnt = add cnt, c307
+    !c307
+    !v307
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v308 = call @sa_str_utf8_lossy_next(buf, 3, 4, out, out2)
+    c308 = call @chk(v308, 1)
+    cnt = add cnt, c308
+    !c308
+    !v308
+    v309 = load out+0 as i64
+    c309 = call @chk(v309, 0)
+    cnt = add cnt, c309
+    !c309
+    !v309
+    v310 = load out2+0 as i64
+    c310 = call @chk(v310, 0)
+    cnt = add cnt, c310
+    !c310
+    !v310
+    return cnt
+
+@case4(buf: ptr, out: ptr, out2: ptr, nullp: ptr, neg1: i64, neg5: i64) -> i64:
+L_ENTRY:
+    cnt = 0 as i64
+    store buf+0, 244 as u8
+    store buf+1, 144 as u8
+    store buf+2, 128 as u8
+    store buf+3, 128 as u8
+    v311 = call @sa_str_utf8_char_count(buf, 4)
+    c311 = call @chk(v311, 0)
+    cnt = add cnt, c311
+    !c311
+    !v311
+    v312 = call @sa_str_utf8_validate(buf, 4)
+    c312 = call @chk(v312, 1)
+    cnt = add cnt, c312
+    !c312
+    !v312
+    store out+0, 777 as u64
+    v313 = call @sa_str_utf8_char_at(buf, 4, 0, out)
+    c313 = call @chk(v313, 3)
+    cnt = add cnt, c313
+    !c313
+    !v313
+    v314 = load out+0 as i64
+    c314 = call @chk(v314, 0)
+    cnt = add cnt, c314
+    !c314
+    !v314
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v315 = call @sa_str_utf8_char_range_at(buf, 4, 0, out, out2)
+    c315 = call @chk(v315, 3)
+    cnt = add cnt, c315
+    !c315
+    !v315
+    v316 = load out+0 as i64
+    c316 = call @chk(v316, 0)
+    cnt = add cnt, c316
+    !c316
+    !v316
+    v317 = load out2+0 as i64
+    c317 = call @chk(v317, 0)
+    cnt = add cnt, c317
+    !c317
+    !v317
+    store out+0, 777 as u64
+    v318 = call @sa_str_utf8_char_at(buf, 4, 1, out)
+    c318 = call @chk(v318, 3)
+    cnt = add cnt, c318
+    !c318
+    !v318
+    v319 = load out+0 as i64
+    c319 = call @chk(v319, 0)
+    cnt = add cnt, c319
+    !c319
+    !v319
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v320 = call @sa_str_utf8_char_range_at(buf, 4, 1, out, out2)
+    c320 = call @chk(v320, 3)
+    cnt = add cnt, c320
+    !c320
+    !v320
+    v321 = load out+0 as i64
+    c321 = call @chk(v321, 0)
+    cnt = add cnt, c321
+    !c321
+    !v321
+    v322 = load out2+0 as i64
+    c322 = call @chk(v322, 0)
+    cnt = add cnt, c322
+    !c322
+    !v322
+    store out+0, 777 as u64
+    v323 = call @sa_str_utf8_char_at(buf, 4, 2, out)
+    c323 = call @chk(v323, 3)
+    cnt = add cnt, c323
+    !c323
+    !v323
+    v324 = load out+0 as i64
+    c324 = call @chk(v324, 0)
+    cnt = add cnt, c324
+    !c324
+    !v324
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v325 = call @sa_str_utf8_char_range_at(buf, 4, 2, out, out2)
+    c325 = call @chk(v325, 3)
+    cnt = add cnt, c325
+    !c325
+    !v325
+    v326 = load out+0 as i64
+    c326 = call @chk(v326, 0)
+    cnt = add cnt, c326
+    !c326
+    !v326
+    v327 = load out2+0 as i64
+    c327 = call @chk(v327, 0)
+    cnt = add cnt, c327
+    !c327
+    !v327
+    store out+0, 777 as u64
+    v328 = call @sa_str_utf8_char_at(buf, 4, 3, out)
+    c328 = call @chk(v328, 3)
+    cnt = add cnt, c328
+    !c328
+    !v328
+    v329 = load out+0 as i64
+    c329 = call @chk(v329, 0)
+    cnt = add cnt, c329
+    !c329
+    !v329
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v330 = call @sa_str_utf8_char_range_at(buf, 4, 3, out, out2)
+    c330 = call @chk(v330, 3)
+    cnt = add cnt, c330
+    !c330
+    !v330
+    v331 = load out+0 as i64
+    c331 = call @chk(v331, 0)
+    cnt = add cnt, c331
+    !c331
+    !v331
+    v332 = load out2+0 as i64
+    c332 = call @chk(v332, 0)
+    cnt = add cnt, c332
+    !c332
+    !v332
+    store out+0, 777 as u64
+    v333 = call @sa_str_utf8_char_at(buf, 4, 4, out)
+    c333 = call @chk(v333, 3)
+    cnt = add cnt, c333
+    !c333
+    !v333
+    v334 = load out+0 as i64
+    c334 = call @chk(v334, 0)
+    cnt = add cnt, c334
+    !c334
+    !v334
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v335 = call @sa_str_utf8_char_range_at(buf, 4, 4, out, out2)
+    c335 = call @chk(v335, 3)
+    cnt = add cnt, c335
+    !c335
+    !v335
+    v336 = load out+0 as i64
+    c336 = call @chk(v336, 0)
+    cnt = add cnt, c336
+    !c336
+    !v336
+    v337 = load out2+0 as i64
+    c337 = call @chk(v337, 0)
+    cnt = add cnt, c337
+    !c337
+    !v337
+    store out+0, 777 as u64
+    v338 = call @sa_str_utf8_char_at(buf, 4, 5, out)
+    c338 = call @chk(v338, 3)
+    cnt = add cnt, c338
+    !c338
+    !v338
+    v339 = load out+0 as i64
+    c339 = call @chk(v339, 0)
+    cnt = add cnt, c339
+    !c339
+    !v339
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v340 = call @sa_str_utf8_char_range_at(buf, 4, 5, out, out2)
+    c340 = call @chk(v340, 3)
+    cnt = add cnt, c340
+    !c340
+    !v340
+    v341 = load out+0 as i64
+    c341 = call @chk(v341, 0)
+    cnt = add cnt, c341
+    !c341
+    !v341
+    v342 = load out2+0 as i64
+    c342 = call @chk(v342, 0)
+    cnt = add cnt, c342
+    !c342
+    !v342
+    store out+0, 777 as u64
+    v343 = call @sa_str_utf8_char_at(buf, 4, 6, out)
+    c343 = call @chk(v343, 3)
+    cnt = add cnt, c343
+    !c343
+    !v343
+    v344 = load out+0 as i64
+    c344 = call @chk(v344, 0)
+    cnt = add cnt, c344
+    !c344
+    !v344
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v345 = call @sa_str_utf8_char_range_at(buf, 4, 6, out, out2)
+    c345 = call @chk(v345, 3)
+    cnt = add cnt, c345
+    !c345
+    !v345
+    v346 = load out+0 as i64
+    c346 = call @chk(v346, 0)
+    cnt = add cnt, c346
+    !c346
+    !v346
+    v347 = load out2+0 as i64
+    c347 = call @chk(v347, 0)
+    cnt = add cnt, c347
+    !c347
+    !v347
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v348 = call @sa_str_utf8_char_at_byte(buf, 4, 0, out, out2)
+    c348 = call @chk(v348, 1)
+    cnt = add cnt, c348
+    !c348
+    !v348
+    v349 = load out+0 as i64
+    c349 = call @chk(v349, 0)
+    cnt = add cnt, c349
+    !c349
+    !v349
+    v350 = load out2+0 as i64
+    c350 = call @chk(v350, 0)
+    cnt = add cnt, c350
+    !c350
+    !v350
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v351 = call @sa_str_utf8_lossy_next(buf, 4, 0, out, out2)
+    c351 = call @chk(v351, 0)
+    cnt = add cnt, c351
+    !c351
+    !v351
+    v352 = load out+0 as i64
+    c352 = call @chk(v352, 65533)
+    cnt = add cnt, c352
+    !c352
+    !v352
+    v353 = load out2+0 as i64
+    c353 = call @chk(v353, 4)
+    cnt = add cnt, c353
+    !c353
+    !v353
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v354 = call @sa_str_utf8_char_at_byte(buf, 4, 1, out, out2)
+    c354 = call @chk(v354, 1)
+    cnt = add cnt, c354
+    !c354
+    !v354
+    v355 = load out+0 as i64
+    c355 = call @chk(v355, 0)
+    cnt = add cnt, c355
+    !c355
+    !v355
+    v356 = load out2+0 as i64
+    c356 = call @chk(v356, 0)
+    cnt = add cnt, c356
+    !c356
+    !v356
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v357 = call @sa_str_utf8_lossy_next(buf, 4, 1, out, out2)
+    c357 = call @chk(v357, 0)
+    cnt = add cnt, c357
+    !c357
+    !v357
+    v358 = load out+0 as i64
+    c358 = call @chk(v358, 65533)
+    cnt = add cnt, c358
+    !c358
+    !v358
+    v359 = load out2+0 as i64
+    c359 = call @chk(v359, 1)
+    cnt = add cnt, c359
+    !c359
+    !v359
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v360 = call @sa_str_utf8_char_at_byte(buf, 4, 2, out, out2)
+    c360 = call @chk(v360, 1)
+    cnt = add cnt, c360
+    !c360
+    !v360
+    v361 = load out+0 as i64
+    c361 = call @chk(v361, 0)
+    cnt = add cnt, c361
+    !c361
+    !v361
+    v362 = load out2+0 as i64
+    c362 = call @chk(v362, 0)
+    cnt = add cnt, c362
+    !c362
+    !v362
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v363 = call @sa_str_utf8_lossy_next(buf, 4, 2, out, out2)
+    c363 = call @chk(v363, 0)
+    cnt = add cnt, c363
+    !c363
+    !v363
+    v364 = load out+0 as i64
+    c364 = call @chk(v364, 65533)
+    cnt = add cnt, c364
+    !c364
+    !v364
+    v365 = load out2+0 as i64
+    c365 = call @chk(v365, 1)
+    cnt = add cnt, c365
+    !c365
+    !v365
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v366 = call @sa_str_utf8_char_at_byte(buf, 4, 3, out, out2)
+    c366 = call @chk(v366, 1)
+    cnt = add cnt, c366
+    !c366
+    !v366
+    v367 = load out+0 as i64
+    c367 = call @chk(v367, 0)
+    cnt = add cnt, c367
+    !c367
+    !v367
+    v368 = load out2+0 as i64
+    c368 = call @chk(v368, 0)
+    cnt = add cnt, c368
+    !c368
+    !v368
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v369 = call @sa_str_utf8_lossy_next(buf, 4, 3, out, out2)
+    c369 = call @chk(v369, 0)
+    cnt = add cnt, c369
+    !c369
+    !v369
+    v370 = load out+0 as i64
+    c370 = call @chk(v370, 65533)
+    cnt = add cnt, c370
+    !c370
+    !v370
+    v371 = load out2+0 as i64
+    c371 = call @chk(v371, 1)
+    cnt = add cnt, c371
+    !c371
+    !v371
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v372 = call @sa_str_utf8_char_at_byte(buf, 4, 4, out, out2)
+    c372 = call @chk(v372, 3)
+    cnt = add cnt, c372
+    !c372
+    !v372
+    v373 = load out+0 as i64
+    c373 = call @chk(v373, 0)
+    cnt = add cnt, c373
+    !c373
+    !v373
+    v374 = load out2+0 as i64
+    c374 = call @chk(v374, 0)
+    cnt = add cnt, c374
+    !c374
+    !v374
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v375 = call @sa_str_utf8_lossy_next(buf, 4, 4, out, out2)
+    c375 = call @chk(v375, 1)
+    cnt = add cnt, c375
+    !c375
+    !v375
+    v376 = load out+0 as i64
+    c376 = call @chk(v376, 0)
+    cnt = add cnt, c376
+    !c376
+    !v376
+    v377 = load out2+0 as i64
+    c377 = call @chk(v377, 0)
+    cnt = add cnt, c377
+    !c377
+    !v377
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v378 = call @sa_str_utf8_char_at_byte(buf, 4, 5, out, out2)
+    c378 = call @chk(v378, 3)
+    cnt = add cnt, c378
+    !c378
+    !v378
+    v379 = load out+0 as i64
+    c379 = call @chk(v379, 0)
+    cnt = add cnt, c379
+    !c379
+    !v379
+    v380 = load out2+0 as i64
+    c380 = call @chk(v380, 0)
+    cnt = add cnt, c380
+    !c380
+    !v380
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v381 = call @sa_str_utf8_lossy_next(buf, 4, 5, out, out2)
+    c381 = call @chk(v381, 1)
+    cnt = add cnt, c381
+    !c381
+    !v381
+    v382 = load out+0 as i64
+    c382 = call @chk(v382, 0)
+    cnt = add cnt, c382
+    !c382
+    !v382
+    v383 = load out2+0 as i64
+    c383 = call @chk(v383, 0)
+    cnt = add cnt, c383
+    !c383
+    !v383
+    return cnt
+
+@case5(buf: ptr, out: ptr, out2: ptr, nullp: ptr, neg1: i64, neg5: i64) -> i64:
+L_ENTRY:
+    cnt = 0 as i64
+    store buf+0, 245 as u8
+    store buf+1, 128 as u8
+    v384 = call @sa_str_utf8_char_count(buf, 2)
+    c384 = call @chk(v384, 0)
+    cnt = add cnt, c384
+    !c384
+    !v384
+    v385 = call @sa_str_utf8_validate(buf, 2)
+    c385 = call @chk(v385, 1)
+    cnt = add cnt, c385
+    !c385
+    !v385
+    store out+0, 777 as u64
+    v386 = call @sa_str_utf8_char_at(buf, 2, 0, out)
+    c386 = call @chk(v386, 3)
+    cnt = add cnt, c386
+    !c386
+    !v386
+    v387 = load out+0 as i64
+    c387 = call @chk(v387, 0)
+    cnt = add cnt, c387
+    !c387
+    !v387
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v388 = call @sa_str_utf8_char_range_at(buf, 2, 0, out, out2)
+    c388 = call @chk(v388, 3)
+    cnt = add cnt, c388
+    !c388
+    !v388
+    v389 = load out+0 as i64
+    c389 = call @chk(v389, 0)
+    cnt = add cnt, c389
+    !c389
+    !v389
+    v390 = load out2+0 as i64
+    c390 = call @chk(v390, 0)
+    cnt = add cnt, c390
+    !c390
+    !v390
+    store out+0, 777 as u64
+    v391 = call @sa_str_utf8_char_at(buf, 2, 1, out)
+    c391 = call @chk(v391, 3)
+    cnt = add cnt, c391
+    !c391
+    !v391
+    v392 = load out+0 as i64
+    c392 = call @chk(v392, 0)
+    cnt = add cnt, c392
+    !c392
+    !v392
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v393 = call @sa_str_utf8_char_range_at(buf, 2, 1, out, out2)
+    c393 = call @chk(v393, 3)
+    cnt = add cnt, c393
+    !c393
+    !v393
+    v394 = load out+0 as i64
+    c394 = call @chk(v394, 0)
+    cnt = add cnt, c394
+    !c394
+    !v394
+    v395 = load out2+0 as i64
+    c395 = call @chk(v395, 0)
+    cnt = add cnt, c395
+    !c395
+    !v395
+    store out+0, 777 as u64
+    v396 = call @sa_str_utf8_char_at(buf, 2, 2, out)
+    c396 = call @chk(v396, 3)
+    cnt = add cnt, c396
+    !c396
+    !v396
+    v397 = load out+0 as i64
+    c397 = call @chk(v397, 0)
+    cnt = add cnt, c397
+    !c397
+    !v397
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v398 = call @sa_str_utf8_char_range_at(buf, 2, 2, out, out2)
+    c398 = call @chk(v398, 3)
+    cnt = add cnt, c398
+    !c398
+    !v398
+    v399 = load out+0 as i64
+    c399 = call @chk(v399, 0)
+    cnt = add cnt, c399
+    !c399
+    !v399
+    v400 = load out2+0 as i64
+    c400 = call @chk(v400, 0)
+    cnt = add cnt, c400
+    !c400
+    !v400
+    store out+0, 777 as u64
+    v401 = call @sa_str_utf8_char_at(buf, 2, 3, out)
+    c401 = call @chk(v401, 3)
+    cnt = add cnt, c401
+    !c401
+    !v401
+    v402 = load out+0 as i64
+    c402 = call @chk(v402, 0)
+    cnt = add cnt, c402
+    !c402
+    !v402
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v403 = call @sa_str_utf8_char_range_at(buf, 2, 3, out, out2)
+    c403 = call @chk(v403, 3)
+    cnt = add cnt, c403
+    !c403
+    !v403
+    v404 = load out+0 as i64
+    c404 = call @chk(v404, 0)
+    cnt = add cnt, c404
+    !c404
+    !v404
+    v405 = load out2+0 as i64
+    c405 = call @chk(v405, 0)
+    cnt = add cnt, c405
+    !c405
+    !v405
+    store out+0, 777 as u64
+    v406 = call @sa_str_utf8_char_at(buf, 2, 4, out)
+    c406 = call @chk(v406, 3)
+    cnt = add cnt, c406
+    !c406
+    !v406
+    v407 = load out+0 as i64
+    c407 = call @chk(v407, 0)
+    cnt = add cnt, c407
+    !c407
+    !v407
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v408 = call @sa_str_utf8_char_range_at(buf, 2, 4, out, out2)
+    c408 = call @chk(v408, 3)
+    cnt = add cnt, c408
+    !c408
+    !v408
+    v409 = load out+0 as i64
+    c409 = call @chk(v409, 0)
+    cnt = add cnt, c409
+    !c409
+    !v409
+    v410 = load out2+0 as i64
+    c410 = call @chk(v410, 0)
+    cnt = add cnt, c410
+    !c410
+    !v410
+    store out+0, 777 as u64
+    v411 = call @sa_str_utf8_char_at(buf, 2, 5, out)
+    c411 = call @chk(v411, 3)
+    cnt = add cnt, c411
+    !c411
+    !v411
+    v412 = load out+0 as i64
+    c412 = call @chk(v412, 0)
+    cnt = add cnt, c412
+    !c412
+    !v412
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v413 = call @sa_str_utf8_char_range_at(buf, 2, 5, out, out2)
+    c413 = call @chk(v413, 3)
+    cnt = add cnt, c413
+    !c413
+    !v413
+    v414 = load out+0 as i64
+    c414 = call @chk(v414, 0)
+    cnt = add cnt, c414
+    !c414
+    !v414
+    v415 = load out2+0 as i64
+    c415 = call @chk(v415, 0)
+    cnt = add cnt, c415
+    !c415
+    !v415
+    store out+0, 777 as u64
+    v416 = call @sa_str_utf8_char_at(buf, 2, 6, out)
+    c416 = call @chk(v416, 3)
+    cnt = add cnt, c416
+    !c416
+    !v416
+    v417 = load out+0 as i64
+    c417 = call @chk(v417, 0)
+    cnt = add cnt, c417
+    !c417
+    !v417
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v418 = call @sa_str_utf8_char_range_at(buf, 2, 6, out, out2)
+    c418 = call @chk(v418, 3)
+    cnt = add cnt, c418
+    !c418
+    !v418
+    v419 = load out+0 as i64
+    c419 = call @chk(v419, 0)
+    cnt = add cnt, c419
+    !c419
+    !v419
+    v420 = load out2+0 as i64
+    c420 = call @chk(v420, 0)
+    cnt = add cnt, c420
+    !c420
+    !v420
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v421 = call @sa_str_utf8_char_at_byte(buf, 2, 0, out, out2)
+    c421 = call @chk(v421, 1)
+    cnt = add cnt, c421
+    !c421
+    !v421
+    v422 = load out+0 as i64
+    c422 = call @chk(v422, 0)
+    cnt = add cnt, c422
+    !c422
+    !v422
+    v423 = load out2+0 as i64
+    c423 = call @chk(v423, 0)
+    cnt = add cnt, c423
+    !c423
+    !v423
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v424 = call @sa_str_utf8_lossy_next(buf, 2, 0, out, out2)
+    c424 = call @chk(v424, 0)
+    cnt = add cnt, c424
+    !c424
+    !v424
+    v425 = load out+0 as i64
+    c425 = call @chk(v425, 65533)
+    cnt = add cnt, c425
+    !c425
+    !v425
+    v426 = load out2+0 as i64
+    c426 = call @chk(v426, 1)
+    cnt = add cnt, c426
+    !c426
+    !v426
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v427 = call @sa_str_utf8_char_at_byte(buf, 2, 1, out, out2)
+    c427 = call @chk(v427, 1)
+    cnt = add cnt, c427
+    !c427
+    !v427
+    v428 = load out+0 as i64
+    c428 = call @chk(v428, 0)
+    cnt = add cnt, c428
+    !c428
+    !v428
+    v429 = load out2+0 as i64
+    c429 = call @chk(v429, 0)
+    cnt = add cnt, c429
+    !c429
+    !v429
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v430 = call @sa_str_utf8_lossy_next(buf, 2, 1, out, out2)
+    c430 = call @chk(v430, 0)
+    cnt = add cnt, c430
+    !c430
+    !v430
+    v431 = load out+0 as i64
+    c431 = call @chk(v431, 65533)
+    cnt = add cnt, c431
+    !c431
+    !v431
+    v432 = load out2+0 as i64
+    c432 = call @chk(v432, 1)
+    cnt = add cnt, c432
+    !c432
+    !v432
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v433 = call @sa_str_utf8_char_at_byte(buf, 2, 2, out, out2)
+    c433 = call @chk(v433, 3)
+    cnt = add cnt, c433
+    !c433
+    !v433
+    v434 = load out+0 as i64
+    c434 = call @chk(v434, 0)
+    cnt = add cnt, c434
+    !c434
+    !v434
+    v435 = load out2+0 as i64
+    c435 = call @chk(v435, 0)
+    cnt = add cnt, c435
+    !c435
+    !v435
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v436 = call @sa_str_utf8_lossy_next(buf, 2, 2, out, out2)
+    c436 = call @chk(v436, 1)
+    cnt = add cnt, c436
+    !c436
+    !v436
+    v437 = load out+0 as i64
+    c437 = call @chk(v437, 0)
+    cnt = add cnt, c437
+    !c437
+    !v437
+    v438 = load out2+0 as i64
+    c438 = call @chk(v438, 0)
+    cnt = add cnt, c438
+    !c438
+    !v438
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v439 = call @sa_str_utf8_char_at_byte(buf, 2, 3, out, out2)
+    c439 = call @chk(v439, 3)
+    cnt = add cnt, c439
+    !c439
+    !v439
+    v440 = load out+0 as i64
+    c440 = call @chk(v440, 0)
+    cnt = add cnt, c440
+    !c440
+    !v440
+    v441 = load out2+0 as i64
+    c441 = call @chk(v441, 0)
+    cnt = add cnt, c441
+    !c441
+    !v441
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v442 = call @sa_str_utf8_lossy_next(buf, 2, 3, out, out2)
+    c442 = call @chk(v442, 1)
+    cnt = add cnt, c442
+    !c442
+    !v442
+    v443 = load out+0 as i64
+    c443 = call @chk(v443, 0)
+    cnt = add cnt, c443
+    !c443
+    !v443
+    v444 = load out2+0 as i64
+    c444 = call @chk(v444, 0)
+    cnt = add cnt, c444
+    !c444
+    !v444
+    return cnt
+
+@case6(buf: ptr, out: ptr, out2: ptr, nullp: ptr, neg1: i64, neg5: i64) -> i64:
+L_ENTRY:
+    cnt = 0 as i64
+    store buf+0, 226 as u8
+    store buf+1, 130 as u8
+    v445 = call @sa_str_utf8_char_count(buf, 2)
+    c445 = call @chk(v445, 0)
+    cnt = add cnt, c445
+    !c445
+    !v445
+    v446 = call @sa_str_utf8_validate(buf, 2)
+    c446 = call @chk(v446, 1)
+    cnt = add cnt, c446
+    !c446
+    !v446
+    store out+0, 777 as u64
+    v447 = call @sa_str_utf8_char_at(buf, 2, 0, out)
+    c447 = call @chk(v447, 3)
+    cnt = add cnt, c447
+    !c447
+    !v447
+    v448 = load out+0 as i64
+    c448 = call @chk(v448, 0)
+    cnt = add cnt, c448
+    !c448
+    !v448
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v449 = call @sa_str_utf8_char_range_at(buf, 2, 0, out, out2)
+    c449 = call @chk(v449, 3)
+    cnt = add cnt, c449
+    !c449
+    !v449
+    v450 = load out+0 as i64
+    c450 = call @chk(v450, 0)
+    cnt = add cnt, c450
+    !c450
+    !v450
+    v451 = load out2+0 as i64
+    c451 = call @chk(v451, 0)
+    cnt = add cnt, c451
+    !c451
+    !v451
+    store out+0, 777 as u64
+    v452 = call @sa_str_utf8_char_at(buf, 2, 1, out)
+    c452 = call @chk(v452, 3)
+    cnt = add cnt, c452
+    !c452
+    !v452
+    v453 = load out+0 as i64
+    c453 = call @chk(v453, 0)
+    cnt = add cnt, c453
+    !c453
+    !v453
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v454 = call @sa_str_utf8_char_range_at(buf, 2, 1, out, out2)
+    c454 = call @chk(v454, 3)
+    cnt = add cnt, c454
+    !c454
+    !v454
+    v455 = load out+0 as i64
+    c455 = call @chk(v455, 0)
+    cnt = add cnt, c455
+    !c455
+    !v455
+    v456 = load out2+0 as i64
+    c456 = call @chk(v456, 0)
+    cnt = add cnt, c456
+    !c456
+    !v456
+    store out+0, 777 as u64
+    v457 = call @sa_str_utf8_char_at(buf, 2, 2, out)
+    c457 = call @chk(v457, 3)
+    cnt = add cnt, c457
+    !c457
+    !v457
+    v458 = load out+0 as i64
+    c458 = call @chk(v458, 0)
+    cnt = add cnt, c458
+    !c458
+    !v458
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v459 = call @sa_str_utf8_char_range_at(buf, 2, 2, out, out2)
+    c459 = call @chk(v459, 3)
+    cnt = add cnt, c459
+    !c459
+    !v459
+    v460 = load out+0 as i64
+    c460 = call @chk(v460, 0)
+    cnt = add cnt, c460
+    !c460
+    !v460
+    v461 = load out2+0 as i64
+    c461 = call @chk(v461, 0)
+    cnt = add cnt, c461
+    !c461
+    !v461
+    store out+0, 777 as u64
+    v462 = call @sa_str_utf8_char_at(buf, 2, 3, out)
+    c462 = call @chk(v462, 3)
+    cnt = add cnt, c462
+    !c462
+    !v462
+    v463 = load out+0 as i64
+    c463 = call @chk(v463, 0)
+    cnt = add cnt, c463
+    !c463
+    !v463
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v464 = call @sa_str_utf8_char_range_at(buf, 2, 3, out, out2)
+    c464 = call @chk(v464, 3)
+    cnt = add cnt, c464
+    !c464
+    !v464
+    v465 = load out+0 as i64
+    c465 = call @chk(v465, 0)
+    cnt = add cnt, c465
+    !c465
+    !v465
+    v466 = load out2+0 as i64
+    c466 = call @chk(v466, 0)
+    cnt = add cnt, c466
+    !c466
+    !v466
+    store out+0, 777 as u64
+    v467 = call @sa_str_utf8_char_at(buf, 2, 4, out)
+    c467 = call @chk(v467, 3)
+    cnt = add cnt, c467
+    !c467
+    !v467
+    v468 = load out+0 as i64
+    c468 = call @chk(v468, 0)
+    cnt = add cnt, c468
+    !c468
+    !v468
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v469 = call @sa_str_utf8_char_range_at(buf, 2, 4, out, out2)
+    c469 = call @chk(v469, 3)
+    cnt = add cnt, c469
+    !c469
+    !v469
+    v470 = load out+0 as i64
+    c470 = call @chk(v470, 0)
+    cnt = add cnt, c470
+    !c470
+    !v470
+    v471 = load out2+0 as i64
+    c471 = call @chk(v471, 0)
+    cnt = add cnt, c471
+    !c471
+    !v471
+    store out+0, 777 as u64
+    v472 = call @sa_str_utf8_char_at(buf, 2, 5, out)
+    c472 = call @chk(v472, 3)
+    cnt = add cnt, c472
+    !c472
+    !v472
+    v473 = load out+0 as i64
+    c473 = call @chk(v473, 0)
+    cnt = add cnt, c473
+    !c473
+    !v473
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v474 = call @sa_str_utf8_char_range_at(buf, 2, 5, out, out2)
+    c474 = call @chk(v474, 3)
+    cnt = add cnt, c474
+    !c474
+    !v474
+    v475 = load out+0 as i64
+    c475 = call @chk(v475, 0)
+    cnt = add cnt, c475
+    !c475
+    !v475
+    v476 = load out2+0 as i64
+    c476 = call @chk(v476, 0)
+    cnt = add cnt, c476
+    !c476
+    !v476
+    store out+0, 777 as u64
+    v477 = call @sa_str_utf8_char_at(buf, 2, 6, out)
+    c477 = call @chk(v477, 3)
+    cnt = add cnt, c477
+    !c477
+    !v477
+    v478 = load out+0 as i64
+    c478 = call @chk(v478, 0)
+    cnt = add cnt, c478
+    !c478
+    !v478
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v479 = call @sa_str_utf8_char_range_at(buf, 2, 6, out, out2)
+    c479 = call @chk(v479, 3)
+    cnt = add cnt, c479
+    !c479
+    !v479
+    v480 = load out+0 as i64
+    c480 = call @chk(v480, 0)
+    cnt = add cnt, c480
+    !c480
+    !v480
+    v481 = load out2+0 as i64
+    c481 = call @chk(v481, 0)
+    cnt = add cnt, c481
+    !c481
+    !v481
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v482 = call @sa_str_utf8_char_at_byte(buf, 2, 0, out, out2)
+    c482 = call @chk(v482, 1)
+    cnt = add cnt, c482
+    !c482
+    !v482
+    v483 = load out+0 as i64
+    c483 = call @chk(v483, 0)
+    cnt = add cnt, c483
+    !c483
+    !v483
+    v484 = load out2+0 as i64
+    c484 = call @chk(v484, 0)
+    cnt = add cnt, c484
+    !c484
+    !v484
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v485 = call @sa_str_utf8_lossy_next(buf, 2, 0, out, out2)
+    c485 = call @chk(v485, 0)
+    cnt = add cnt, c485
+    !c485
+    !v485
+    v486 = load out+0 as i64
+    c486 = call @chk(v486, 65533)
+    cnt = add cnt, c486
+    !c486
+    !v486
+    v487 = load out2+0 as i64
+    c487 = call @chk(v487, 2)
+    cnt = add cnt, c487
+    !c487
+    !v487
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v488 = call @sa_str_utf8_char_at_byte(buf, 2, 1, out, out2)
+    c488 = call @chk(v488, 1)
+    cnt = add cnt, c488
+    !c488
+    !v488
+    v489 = load out+0 as i64
+    c489 = call @chk(v489, 0)
+    cnt = add cnt, c489
+    !c489
+    !v489
+    v490 = load out2+0 as i64
+    c490 = call @chk(v490, 0)
+    cnt = add cnt, c490
+    !c490
+    !v490
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v491 = call @sa_str_utf8_lossy_next(buf, 2, 1, out, out2)
+    c491 = call @chk(v491, 0)
+    cnt = add cnt, c491
+    !c491
+    !v491
+    v492 = load out+0 as i64
+    c492 = call @chk(v492, 65533)
+    cnt = add cnt, c492
+    !c492
+    !v492
+    v493 = load out2+0 as i64
+    c493 = call @chk(v493, 1)
+    cnt = add cnt, c493
+    !c493
+    !v493
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v494 = call @sa_str_utf8_char_at_byte(buf, 2, 2, out, out2)
+    c494 = call @chk(v494, 3)
+    cnt = add cnt, c494
+    !c494
+    !v494
+    v495 = load out+0 as i64
+    c495 = call @chk(v495, 0)
+    cnt = add cnt, c495
+    !c495
+    !v495
+    v496 = load out2+0 as i64
+    c496 = call @chk(v496, 0)
+    cnt = add cnt, c496
+    !c496
+    !v496
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v497 = call @sa_str_utf8_lossy_next(buf, 2, 2, out, out2)
+    c497 = call @chk(v497, 1)
+    cnt = add cnt, c497
+    !c497
+    !v497
+    v498 = load out+0 as i64
+    c498 = call @chk(v498, 0)
+    cnt = add cnt, c498
+    !c498
+    !v498
+    v499 = load out2+0 as i64
+    c499 = call @chk(v499, 0)
+    cnt = add cnt, c499
+    !c499
+    !v499
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v500 = call @sa_str_utf8_char_at_byte(buf, 2, 3, out, out2)
+    c500 = call @chk(v500, 3)
+    cnt = add cnt, c500
+    !c500
+    !v500
+    v501 = load out+0 as i64
+    c501 = call @chk(v501, 0)
+    cnt = add cnt, c501
+    !c501
+    !v501
+    v502 = load out2+0 as i64
+    c502 = call @chk(v502, 0)
+    cnt = add cnt, c502
+    !c502
+    !v502
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v503 = call @sa_str_utf8_lossy_next(buf, 2, 3, out, out2)
+    c503 = call @chk(v503, 1)
+    cnt = add cnt, c503
+    !c503
+    !v503
+    v504 = load out+0 as i64
+    c504 = call @chk(v504, 0)
+    cnt = add cnt, c504
+    !c504
+    !v504
+    v505 = load out2+0 as i64
+    c505 = call @chk(v505, 0)
+    cnt = add cnt, c505
+    !c505
+    !v505
+    return cnt
+
+@case7(buf: ptr, out: ptr, out2: ptr, nullp: ptr, neg1: i64, neg5: i64) -> i64:
+L_ENTRY:
+    cnt = 0 as i64
+    store buf+0, 97 as u8
+    store buf+1, 255 as u8
+    store buf+2, 98 as u8
+    v506 = call @sa_str_utf8_char_count(buf, 3)
+    c506 = call @chk(v506, 0)
+    cnt = add cnt, c506
+    !c506
+    !v506
+    v507 = call @sa_str_utf8_validate(buf, 3)
+    c507 = call @chk(v507, 1)
+    cnt = add cnt, c507
+    !c507
+    !v507
+    store out+0, 777 as u64
+    v508 = call @sa_str_utf8_char_at(buf, 3, 0, out)
+    c508 = call @chk(v508, 0)
+    cnt = add cnt, c508
+    !c508
+    !v508
+    v509 = load out+0 as i64
+    c509 = call @chk(v509, 97)
+    cnt = add cnt, c509
+    !c509
+    !v509
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v510 = call @sa_str_utf8_char_range_at(buf, 3, 0, out, out2)
+    c510 = call @chk(v510, 0)
+    cnt = add cnt, c510
+    !c510
+    !v510
+    v511 = load out+0 as i64
+    c511 = call @chk(v511, 0)
+    cnt = add cnt, c511
+    !c511
+    !v511
+    v512 = load out2+0 as i64
+    c512 = call @chk(v512, 1)
+    cnt = add cnt, c512
+    !c512
+    !v512
+    store out+0, 777 as u64
+    v513 = call @sa_str_utf8_char_at(buf, 3, 1, out)
+    c513 = call @chk(v513, 3)
+    cnt = add cnt, c513
+    !c513
+    !v513
+    v514 = load out+0 as i64
+    c514 = call @chk(v514, 0)
+    cnt = add cnt, c514
+    !c514
+    !v514
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v515 = call @sa_str_utf8_char_range_at(buf, 3, 1, out, out2)
+    c515 = call @chk(v515, 3)
+    cnt = add cnt, c515
+    !c515
+    !v515
+    v516 = load out+0 as i64
+    c516 = call @chk(v516, 0)
+    cnt = add cnt, c516
+    !c516
+    !v516
+    v517 = load out2+0 as i64
+    c517 = call @chk(v517, 0)
+    cnt = add cnt, c517
+    !c517
+    !v517
+    store out+0, 777 as u64
+    v518 = call @sa_str_utf8_char_at(buf, 3, 2, out)
+    c518 = call @chk(v518, 3)
+    cnt = add cnt, c518
+    !c518
+    !v518
+    v519 = load out+0 as i64
+    c519 = call @chk(v519, 0)
+    cnt = add cnt, c519
+    !c519
+    !v519
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v520 = call @sa_str_utf8_char_range_at(buf, 3, 2, out, out2)
+    c520 = call @chk(v520, 3)
+    cnt = add cnt, c520
+    !c520
+    !v520
+    v521 = load out+0 as i64
+    c521 = call @chk(v521, 0)
+    cnt = add cnt, c521
+    !c521
+    !v521
+    v522 = load out2+0 as i64
+    c522 = call @chk(v522, 0)
+    cnt = add cnt, c522
+    !c522
+    !v522
+    store out+0, 777 as u64
+    v523 = call @sa_str_utf8_char_at(buf, 3, 3, out)
+    c523 = call @chk(v523, 3)
+    cnt = add cnt, c523
+    !c523
+    !v523
+    v524 = load out+0 as i64
+    c524 = call @chk(v524, 0)
+    cnt = add cnt, c524
+    !c524
+    !v524
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v525 = call @sa_str_utf8_char_range_at(buf, 3, 3, out, out2)
+    c525 = call @chk(v525, 3)
+    cnt = add cnt, c525
+    !c525
+    !v525
+    v526 = load out+0 as i64
+    c526 = call @chk(v526, 0)
+    cnt = add cnt, c526
+    !c526
+    !v526
+    v527 = load out2+0 as i64
+    c527 = call @chk(v527, 0)
+    cnt = add cnt, c527
+    !c527
+    !v527
+    store out+0, 777 as u64
+    v528 = call @sa_str_utf8_char_at(buf, 3, 4, out)
+    c528 = call @chk(v528, 3)
+    cnt = add cnt, c528
+    !c528
+    !v528
+    v529 = load out+0 as i64
+    c529 = call @chk(v529, 0)
+    cnt = add cnt, c529
+    !c529
+    !v529
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v530 = call @sa_str_utf8_char_range_at(buf, 3, 4, out, out2)
+    c530 = call @chk(v530, 3)
+    cnt = add cnt, c530
+    !c530
+    !v530
+    v531 = load out+0 as i64
+    c531 = call @chk(v531, 0)
+    cnt = add cnt, c531
+    !c531
+    !v531
+    v532 = load out2+0 as i64
+    c532 = call @chk(v532, 0)
+    cnt = add cnt, c532
+    !c532
+    !v532
+    store out+0, 777 as u64
+    v533 = call @sa_str_utf8_char_at(buf, 3, 5, out)
+    c533 = call @chk(v533, 3)
+    cnt = add cnt, c533
+    !c533
+    !v533
+    v534 = load out+0 as i64
+    c534 = call @chk(v534, 0)
+    cnt = add cnt, c534
+    !c534
+    !v534
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v535 = call @sa_str_utf8_char_range_at(buf, 3, 5, out, out2)
+    c535 = call @chk(v535, 3)
+    cnt = add cnt, c535
+    !c535
+    !v535
+    v536 = load out+0 as i64
+    c536 = call @chk(v536, 0)
+    cnt = add cnt, c536
+    !c536
+    !v536
+    v537 = load out2+0 as i64
+    c537 = call @chk(v537, 0)
+    cnt = add cnt, c537
+    !c537
+    !v537
+    store out+0, 777 as u64
+    v538 = call @sa_str_utf8_char_at(buf, 3, 6, out)
+    c538 = call @chk(v538, 3)
+    cnt = add cnt, c538
+    !c538
+    !v538
+    v539 = load out+0 as i64
+    c539 = call @chk(v539, 0)
+    cnt = add cnt, c539
+    !c539
+    !v539
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v540 = call @sa_str_utf8_char_range_at(buf, 3, 6, out, out2)
+    c540 = call @chk(v540, 3)
+    cnt = add cnt, c540
+    !c540
+    !v540
+    v541 = load out+0 as i64
+    c541 = call @chk(v541, 0)
+    cnt = add cnt, c541
+    !c541
+    !v541
+    v542 = load out2+0 as i64
+    c542 = call @chk(v542, 0)
+    cnt = add cnt, c542
+    !c542
+    !v542
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v543 = call @sa_str_utf8_char_at_byte(buf, 3, 0, out, out2)
+    c543 = call @chk(v543, 0)
+    cnt = add cnt, c543
+    !c543
+    !v543
+    v544 = load out+0 as i64
+    c544 = call @chk(v544, 97)
+    cnt = add cnt, c544
+    !c544
+    !v544
+    v545 = load out2+0 as i64
+    c545 = call @chk(v545, 1)
+    cnt = add cnt, c545
+    !c545
+    !v545
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v546 = call @sa_str_utf8_lossy_next(buf, 3, 0, out, out2)
+    c546 = call @chk(v546, 0)
+    cnt = add cnt, c546
+    !c546
+    !v546
+    v547 = load out+0 as i64
+    c547 = call @chk(v547, 97)
+    cnt = add cnt, c547
+    !c547
+    !v547
+    v548 = load out2+0 as i64
+    c548 = call @chk(v548, 1)
+    cnt = add cnt, c548
+    !c548
+    !v548
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v549 = call @sa_str_utf8_char_at_byte(buf, 3, 1, out, out2)
+    c549 = call @chk(v549, 1)
+    cnt = add cnt, c549
+    !c549
+    !v549
+    v550 = load out+0 as i64
+    c550 = call @chk(v550, 0)
+    cnt = add cnt, c550
+    !c550
+    !v550
+    v551 = load out2+0 as i64
+    c551 = call @chk(v551, 0)
+    cnt = add cnt, c551
+    !c551
+    !v551
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v552 = call @sa_str_utf8_lossy_next(buf, 3, 1, out, out2)
+    c552 = call @chk(v552, 0)
+    cnt = add cnt, c552
+    !c552
+    !v552
+    v553 = load out+0 as i64
+    c553 = call @chk(v553, 65533)
+    cnt = add cnt, c553
+    !c553
+    !v553
+    v554 = load out2+0 as i64
+    c554 = call @chk(v554, 1)
+    cnt = add cnt, c554
+    !c554
+    !v554
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v555 = call @sa_str_utf8_char_at_byte(buf, 3, 2, out, out2)
+    c555 = call @chk(v555, 0)
+    cnt = add cnt, c555
+    !c555
+    !v555
+    v556 = load out+0 as i64
+    c556 = call @chk(v556, 98)
+    cnt = add cnt, c556
+    !c556
+    !v556
+    v557 = load out2+0 as i64
+    c557 = call @chk(v557, 1)
+    cnt = add cnt, c557
+    !c557
+    !v557
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v558 = call @sa_str_utf8_lossy_next(buf, 3, 2, out, out2)
+    c558 = call @chk(v558, 0)
+    cnt = add cnt, c558
+    !c558
+    !v558
+    v559 = load out+0 as i64
+    c559 = call @chk(v559, 98)
+    cnt = add cnt, c559
+    !c559
+    !v559
+    v560 = load out2+0 as i64
+    c560 = call @chk(v560, 1)
+    cnt = add cnt, c560
+    !c560
+    !v560
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v561 = call @sa_str_utf8_char_at_byte(buf, 3, 3, out, out2)
+    c561 = call @chk(v561, 3)
+    cnt = add cnt, c561
+    !c561
+    !v561
+    v562 = load out+0 as i64
+    c562 = call @chk(v562, 0)
+    cnt = add cnt, c562
+    !c562
+    !v562
+    v563 = load out2+0 as i64
+    c563 = call @chk(v563, 0)
+    cnt = add cnt, c563
+    !c563
+    !v563
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v564 = call @sa_str_utf8_lossy_next(buf, 3, 3, out, out2)
+    c564 = call @chk(v564, 1)
+    cnt = add cnt, c564
+    !c564
+    !v564
+    v565 = load out+0 as i64
+    c565 = call @chk(v565, 0)
+    cnt = add cnt, c565
+    !c565
+    !v565
+    v566 = load out2+0 as i64
+    c566 = call @chk(v566, 0)
+    cnt = add cnt, c566
+    !c566
+    !v566
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v567 = call @sa_str_utf8_char_at_byte(buf, 3, 4, out, out2)
+    c567 = call @chk(v567, 3)
+    cnt = add cnt, c567
+    !c567
+    !v567
+    v568 = load out+0 as i64
+    c568 = call @chk(v568, 0)
+    cnt = add cnt, c568
+    !c568
+    !v568
+    v569 = load out2+0 as i64
+    c569 = call @chk(v569, 0)
+    cnt = add cnt, c569
+    !c569
+    !v569
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v570 = call @sa_str_utf8_lossy_next(buf, 3, 4, out, out2)
+    c570 = call @chk(v570, 1)
+    cnt = add cnt, c570
+    !c570
+    !v570
+    v571 = load out+0 as i64
+    c571 = call @chk(v571, 0)
+    cnt = add cnt, c571
+    !c571
+    !v571
+    v572 = load out2+0 as i64
+    c572 = call @chk(v572, 0)
+    cnt = add cnt, c572
+    !c572
+    !v572
+    return cnt
+
+@case8(buf: ptr, out: ptr, out2: ptr, nullp: ptr, neg1: i64, neg5: i64) -> i64:
+L_ENTRY:
+    cnt = 0 as i64
+    store buf+0, 195 as u8
+    store buf+1, 40 as u8
+    v573 = call @sa_str_utf8_char_count(buf, 2)
+    c573 = call @chk(v573, 0)
+    cnt = add cnt, c573
+    !c573
+    !v573
+    v574 = call @sa_str_utf8_validate(buf, 2)
+    c574 = call @chk(v574, 1)
+    cnt = add cnt, c574
+    !c574
+    !v574
+    store out+0, 777 as u64
+    v575 = call @sa_str_utf8_char_at(buf, 2, 0, out)
+    c575 = call @chk(v575, 3)
+    cnt = add cnt, c575
+    !c575
+    !v575
+    v576 = load out+0 as i64
+    c576 = call @chk(v576, 0)
+    cnt = add cnt, c576
+    !c576
+    !v576
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v577 = call @sa_str_utf8_char_range_at(buf, 2, 0, out, out2)
+    c577 = call @chk(v577, 3)
+    cnt = add cnt, c577
+    !c577
+    !v577
+    v578 = load out+0 as i64
+    c578 = call @chk(v578, 0)
+    cnt = add cnt, c578
+    !c578
+    !v578
+    v579 = load out2+0 as i64
+    c579 = call @chk(v579, 0)
+    cnt = add cnt, c579
+    !c579
+    !v579
+    store out+0, 777 as u64
+    v580 = call @sa_str_utf8_char_at(buf, 2, 1, out)
+    c580 = call @chk(v580, 3)
+    cnt = add cnt, c580
+    !c580
+    !v580
+    v581 = load out+0 as i64
+    c581 = call @chk(v581, 0)
+    cnt = add cnt, c581
+    !c581
+    !v581
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v582 = call @sa_str_utf8_char_range_at(buf, 2, 1, out, out2)
+    c582 = call @chk(v582, 3)
+    cnt = add cnt, c582
+    !c582
+    !v582
+    v583 = load out+0 as i64
+    c583 = call @chk(v583, 0)
+    cnt = add cnt, c583
+    !c583
+    !v583
+    v584 = load out2+0 as i64
+    c584 = call @chk(v584, 0)
+    cnt = add cnt, c584
+    !c584
+    !v584
+    store out+0, 777 as u64
+    v585 = call @sa_str_utf8_char_at(buf, 2, 2, out)
+    c585 = call @chk(v585, 3)
+    cnt = add cnt, c585
+    !c585
+    !v585
+    v586 = load out+0 as i64
+    c586 = call @chk(v586, 0)
+    cnt = add cnt, c586
+    !c586
+    !v586
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v587 = call @sa_str_utf8_char_range_at(buf, 2, 2, out, out2)
+    c587 = call @chk(v587, 3)
+    cnt = add cnt, c587
+    !c587
+    !v587
+    v588 = load out+0 as i64
+    c588 = call @chk(v588, 0)
+    cnt = add cnt, c588
+    !c588
+    !v588
+    v589 = load out2+0 as i64
+    c589 = call @chk(v589, 0)
+    cnt = add cnt, c589
+    !c589
+    !v589
+    store out+0, 777 as u64
+    v590 = call @sa_str_utf8_char_at(buf, 2, 3, out)
+    c590 = call @chk(v590, 3)
+    cnt = add cnt, c590
+    !c590
+    !v590
+    v591 = load out+0 as i64
+    c591 = call @chk(v591, 0)
+    cnt = add cnt, c591
+    !c591
+    !v591
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v592 = call @sa_str_utf8_char_range_at(buf, 2, 3, out, out2)
+    c592 = call @chk(v592, 3)
+    cnt = add cnt, c592
+    !c592
+    !v592
+    v593 = load out+0 as i64
+    c593 = call @chk(v593, 0)
+    cnt = add cnt, c593
+    !c593
+    !v593
+    v594 = load out2+0 as i64
+    c594 = call @chk(v594, 0)
+    cnt = add cnt, c594
+    !c594
+    !v594
+    store out+0, 777 as u64
+    v595 = call @sa_str_utf8_char_at(buf, 2, 4, out)
+    c595 = call @chk(v595, 3)
+    cnt = add cnt, c595
+    !c595
+    !v595
+    v596 = load out+0 as i64
+    c596 = call @chk(v596, 0)
+    cnt = add cnt, c596
+    !c596
+    !v596
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v597 = call @sa_str_utf8_char_range_at(buf, 2, 4, out, out2)
+    c597 = call @chk(v597, 3)
+    cnt = add cnt, c597
+    !c597
+    !v597
+    v598 = load out+0 as i64
+    c598 = call @chk(v598, 0)
+    cnt = add cnt, c598
+    !c598
+    !v598
+    v599 = load out2+0 as i64
+    c599 = call @chk(v599, 0)
+    cnt = add cnt, c599
+    !c599
+    !v599
+    store out+0, 777 as u64
+    v600 = call @sa_str_utf8_char_at(buf, 2, 5, out)
+    c600 = call @chk(v600, 3)
+    cnt = add cnt, c600
+    !c600
+    !v600
+    v601 = load out+0 as i64
+    c601 = call @chk(v601, 0)
+    cnt = add cnt, c601
+    !c601
+    !v601
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v602 = call @sa_str_utf8_char_range_at(buf, 2, 5, out, out2)
+    c602 = call @chk(v602, 3)
+    cnt = add cnt, c602
+    !c602
+    !v602
+    v603 = load out+0 as i64
+    c603 = call @chk(v603, 0)
+    cnt = add cnt, c603
+    !c603
+    !v603
+    v604 = load out2+0 as i64
+    c604 = call @chk(v604, 0)
+    cnt = add cnt, c604
+    !c604
+    !v604
+    store out+0, 777 as u64
+    v605 = call @sa_str_utf8_char_at(buf, 2, 6, out)
+    c605 = call @chk(v605, 3)
+    cnt = add cnt, c605
+    !c605
+    !v605
+    v606 = load out+0 as i64
+    c606 = call @chk(v606, 0)
+    cnt = add cnt, c606
+    !c606
+    !v606
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v607 = call @sa_str_utf8_char_range_at(buf, 2, 6, out, out2)
+    c607 = call @chk(v607, 3)
+    cnt = add cnt, c607
+    !c607
+    !v607
+    v608 = load out+0 as i64
+    c608 = call @chk(v608, 0)
+    cnt = add cnt, c608
+    !c608
+    !v608
+    v609 = load out2+0 as i64
+    c609 = call @chk(v609, 0)
+    cnt = add cnt, c609
+    !c609
+    !v609
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v610 = call @sa_str_utf8_char_at_byte(buf, 2, 0, out, out2)
+    c610 = call @chk(v610, 1)
+    cnt = add cnt, c610
+    !c610
+    !v610
+    v611 = load out+0 as i64
+    c611 = call @chk(v611, 0)
+    cnt = add cnt, c611
+    !c611
+    !v611
+    v612 = load out2+0 as i64
+    c612 = call @chk(v612, 0)
+    cnt = add cnt, c612
+    !c612
+    !v612
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v613 = call @sa_str_utf8_lossy_next(buf, 2, 0, out, out2)
+    c613 = call @chk(v613, 0)
+    cnt = add cnt, c613
+    !c613
+    !v613
+    v614 = load out+0 as i64
+    c614 = call @chk(v614, 65533)
+    cnt = add cnt, c614
+    !c614
+    !v614
+    v615 = load out2+0 as i64
+    c615 = call @chk(v615, 1)
+    cnt = add cnt, c615
+    !c615
+    !v615
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v616 = call @sa_str_utf8_char_at_byte(buf, 2, 1, out, out2)
+    c616 = call @chk(v616, 0)
+    cnt = add cnt, c616
+    !c616
+    !v616
+    v617 = load out+0 as i64
+    c617 = call @chk(v617, 40)
+    cnt = add cnt, c617
+    !c617
+    !v617
+    v618 = load out2+0 as i64
+    c618 = call @chk(v618, 1)
+    cnt = add cnt, c618
+    !c618
+    !v618
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v619 = call @sa_str_utf8_lossy_next(buf, 2, 1, out, out2)
+    c619 = call @chk(v619, 0)
+    cnt = add cnt, c619
+    !c619
+    !v619
+    v620 = load out+0 as i64
+    c620 = call @chk(v620, 40)
+    cnt = add cnt, c620
+    !c620
+    !v620
+    v621 = load out2+0 as i64
+    c621 = call @chk(v621, 1)
+    cnt = add cnt, c621
+    !c621
+    !v621
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v622 = call @sa_str_utf8_char_at_byte(buf, 2, 2, out, out2)
+    c622 = call @chk(v622, 3)
+    cnt = add cnt, c622
+    !c622
+    !v622
+    v623 = load out+0 as i64
+    c623 = call @chk(v623, 0)
+    cnt = add cnt, c623
+    !c623
+    !v623
+    v624 = load out2+0 as i64
+    c624 = call @chk(v624, 0)
+    cnt = add cnt, c624
+    !c624
+    !v624
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v625 = call @sa_str_utf8_lossy_next(buf, 2, 2, out, out2)
+    c625 = call @chk(v625, 1)
+    cnt = add cnt, c625
+    !c625
+    !v625
+    v626 = load out+0 as i64
+    c626 = call @chk(v626, 0)
+    cnt = add cnt, c626
+    !c626
+    !v626
+    v627 = load out2+0 as i64
+    c627 = call @chk(v627, 0)
+    cnt = add cnt, c627
+    !c627
+    !v627
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v628 = call @sa_str_utf8_char_at_byte(buf, 2, 3, out, out2)
+    c628 = call @chk(v628, 3)
+    cnt = add cnt, c628
+    !c628
+    !v628
+    v629 = load out+0 as i64
+    c629 = call @chk(v629, 0)
+    cnt = add cnt, c629
+    !c629
+    !v629
+    v630 = load out2+0 as i64
+    c630 = call @chk(v630, 0)
+    cnt = add cnt, c630
+    !c630
+    !v630
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v631 = call @sa_str_utf8_lossy_next(buf, 2, 3, out, out2)
+    c631 = call @chk(v631, 1)
+    cnt = add cnt, c631
+    !c631
+    !v631
+    v632 = load out+0 as i64
+    c632 = call @chk(v632, 0)
+    cnt = add cnt, c632
+    !c632
+    !v632
+    v633 = load out2+0 as i64
+    c633 = call @chk(v633, 0)
+    cnt = add cnt, c633
+    !c633
+    !v633
+    return cnt
+
+@case9(buf: ptr, out: ptr, out2: ptr, nullp: ptr, neg1: i64, neg5: i64) -> i64:
+L_ENTRY:
+    cnt = 0 as i64
+    store buf+0, 240 as u8
+    store buf+1, 159 as u8
+    store buf+2, 152 as u8
+    v634 = call @sa_str_utf8_char_count(buf, 3)
+    c634 = call @chk(v634, 0)
+    cnt = add cnt, c634
+    !c634
+    !v634
+    v635 = call @sa_str_utf8_validate(buf, 3)
+    c635 = call @chk(v635, 1)
+    cnt = add cnt, c635
+    !c635
+    !v635
+    store out+0, 777 as u64
+    v636 = call @sa_str_utf8_char_at(buf, 3, 0, out)
+    c636 = call @chk(v636, 3)
+    cnt = add cnt, c636
+    !c636
+    !v636
+    v637 = load out+0 as i64
+    c637 = call @chk(v637, 0)
+    cnt = add cnt, c637
+    !c637
+    !v637
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v638 = call @sa_str_utf8_char_range_at(buf, 3, 0, out, out2)
+    c638 = call @chk(v638, 3)
+    cnt = add cnt, c638
+    !c638
+    !v638
+    v639 = load out+0 as i64
+    c639 = call @chk(v639, 0)
+    cnt = add cnt, c639
+    !c639
+    !v639
+    v640 = load out2+0 as i64
+    c640 = call @chk(v640, 0)
+    cnt = add cnt, c640
+    !c640
+    !v640
+    store out+0, 777 as u64
+    v641 = call @sa_str_utf8_char_at(buf, 3, 1, out)
+    c641 = call @chk(v641, 3)
+    cnt = add cnt, c641
+    !c641
+    !v641
+    v642 = load out+0 as i64
+    c642 = call @chk(v642, 0)
+    cnt = add cnt, c642
+    !c642
+    !v642
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v643 = call @sa_str_utf8_char_range_at(buf, 3, 1, out, out2)
+    c643 = call @chk(v643, 3)
+    cnt = add cnt, c643
+    !c643
+    !v643
+    v644 = load out+0 as i64
+    c644 = call @chk(v644, 0)
+    cnt = add cnt, c644
+    !c644
+    !v644
+    v645 = load out2+0 as i64
+    c645 = call @chk(v645, 0)
+    cnt = add cnt, c645
+    !c645
+    !v645
+    store out+0, 777 as u64
+    v646 = call @sa_str_utf8_char_at(buf, 3, 2, out)
+    c646 = call @chk(v646, 3)
+    cnt = add cnt, c646
+    !c646
+    !v646
+    v647 = load out+0 as i64
+    c647 = call @chk(v647, 0)
+    cnt = add cnt, c647
+    !c647
+    !v647
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v648 = call @sa_str_utf8_char_range_at(buf, 3, 2, out, out2)
+    c648 = call @chk(v648, 3)
+    cnt = add cnt, c648
+    !c648
+    !v648
+    v649 = load out+0 as i64
+    c649 = call @chk(v649, 0)
+    cnt = add cnt, c649
+    !c649
+    !v649
+    v650 = load out2+0 as i64
+    c650 = call @chk(v650, 0)
+    cnt = add cnt, c650
+    !c650
+    !v650
+    store out+0, 777 as u64
+    v651 = call @sa_str_utf8_char_at(buf, 3, 3, out)
+    c651 = call @chk(v651, 3)
+    cnt = add cnt, c651
+    !c651
+    !v651
+    v652 = load out+0 as i64
+    c652 = call @chk(v652, 0)
+    cnt = add cnt, c652
+    !c652
+    !v652
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v653 = call @sa_str_utf8_char_range_at(buf, 3, 3, out, out2)
+    c653 = call @chk(v653, 3)
+    cnt = add cnt, c653
+    !c653
+    !v653
+    v654 = load out+0 as i64
+    c654 = call @chk(v654, 0)
+    cnt = add cnt, c654
+    !c654
+    !v654
+    v655 = load out2+0 as i64
+    c655 = call @chk(v655, 0)
+    cnt = add cnt, c655
+    !c655
+    !v655
+    store out+0, 777 as u64
+    v656 = call @sa_str_utf8_char_at(buf, 3, 4, out)
+    c656 = call @chk(v656, 3)
+    cnt = add cnt, c656
+    !c656
+    !v656
+    v657 = load out+0 as i64
+    c657 = call @chk(v657, 0)
+    cnt = add cnt, c657
+    !c657
+    !v657
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v658 = call @sa_str_utf8_char_range_at(buf, 3, 4, out, out2)
+    c658 = call @chk(v658, 3)
+    cnt = add cnt, c658
+    !c658
+    !v658
+    v659 = load out+0 as i64
+    c659 = call @chk(v659, 0)
+    cnt = add cnt, c659
+    !c659
+    !v659
+    v660 = load out2+0 as i64
+    c660 = call @chk(v660, 0)
+    cnt = add cnt, c660
+    !c660
+    !v660
+    store out+0, 777 as u64
+    v661 = call @sa_str_utf8_char_at(buf, 3, 5, out)
+    c661 = call @chk(v661, 3)
+    cnt = add cnt, c661
+    !c661
+    !v661
+    v662 = load out+0 as i64
+    c662 = call @chk(v662, 0)
+    cnt = add cnt, c662
+    !c662
+    !v662
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v663 = call @sa_str_utf8_char_range_at(buf, 3, 5, out, out2)
+    c663 = call @chk(v663, 3)
+    cnt = add cnt, c663
+    !c663
+    !v663
+    v664 = load out+0 as i64
+    c664 = call @chk(v664, 0)
+    cnt = add cnt, c664
+    !c664
+    !v664
+    v665 = load out2+0 as i64
+    c665 = call @chk(v665, 0)
+    cnt = add cnt, c665
+    !c665
+    !v665
+    store out+0, 777 as u64
+    v666 = call @sa_str_utf8_char_at(buf, 3, 6, out)
+    c666 = call @chk(v666, 3)
+    cnt = add cnt, c666
+    !c666
+    !v666
+    v667 = load out+0 as i64
+    c667 = call @chk(v667, 0)
+    cnt = add cnt, c667
+    !c667
+    !v667
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v668 = call @sa_str_utf8_char_range_at(buf, 3, 6, out, out2)
+    c668 = call @chk(v668, 3)
+    cnt = add cnt, c668
+    !c668
+    !v668
+    v669 = load out+0 as i64
+    c669 = call @chk(v669, 0)
+    cnt = add cnt, c669
+    !c669
+    !v669
+    v670 = load out2+0 as i64
+    c670 = call @chk(v670, 0)
+    cnt = add cnt, c670
+    !c670
+    !v670
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v671 = call @sa_str_utf8_char_at_byte(buf, 3, 0, out, out2)
+    c671 = call @chk(v671, 1)
+    cnt = add cnt, c671
+    !c671
+    !v671
+    v672 = load out+0 as i64
+    c672 = call @chk(v672, 0)
+    cnt = add cnt, c672
+    !c672
+    !v672
+    v673 = load out2+0 as i64
+    c673 = call @chk(v673, 0)
+    cnt = add cnt, c673
+    !c673
+    !v673
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v674 = call @sa_str_utf8_lossy_next(buf, 3, 0, out, out2)
+    c674 = call @chk(v674, 0)
+    cnt = add cnt, c674
+    !c674
+    !v674
+    v675 = load out+0 as i64
+    c675 = call @chk(v675, 65533)
+    cnt = add cnt, c675
+    !c675
+    !v675
+    v676 = load out2+0 as i64
+    c676 = call @chk(v676, 3)
+    cnt = add cnt, c676
+    !c676
+    !v676
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v677 = call @sa_str_utf8_char_at_byte(buf, 3, 1, out, out2)
+    c677 = call @chk(v677, 1)
+    cnt = add cnt, c677
+    !c677
+    !v677
+    v678 = load out+0 as i64
+    c678 = call @chk(v678, 0)
+    cnt = add cnt, c678
+    !c678
+    !v678
+    v679 = load out2+0 as i64
+    c679 = call @chk(v679, 0)
+    cnt = add cnt, c679
+    !c679
+    !v679
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v680 = call @sa_str_utf8_lossy_next(buf, 3, 1, out, out2)
+    c680 = call @chk(v680, 0)
+    cnt = add cnt, c680
+    !c680
+    !v680
+    v681 = load out+0 as i64
+    c681 = call @chk(v681, 65533)
+    cnt = add cnt, c681
+    !c681
+    !v681
+    v682 = load out2+0 as i64
+    c682 = call @chk(v682, 1)
+    cnt = add cnt, c682
+    !c682
+    !v682
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v683 = call @sa_str_utf8_char_at_byte(buf, 3, 2, out, out2)
+    c683 = call @chk(v683, 1)
+    cnt = add cnt, c683
+    !c683
+    !v683
+    v684 = load out+0 as i64
+    c684 = call @chk(v684, 0)
+    cnt = add cnt, c684
+    !c684
+    !v684
+    v685 = load out2+0 as i64
+    c685 = call @chk(v685, 0)
+    cnt = add cnt, c685
+    !c685
+    !v685
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v686 = call @sa_str_utf8_lossy_next(buf, 3, 2, out, out2)
+    c686 = call @chk(v686, 0)
+    cnt = add cnt, c686
+    !c686
+    !v686
+    v687 = load out+0 as i64
+    c687 = call @chk(v687, 65533)
+    cnt = add cnt, c687
+    !c687
+    !v687
+    v688 = load out2+0 as i64
+    c688 = call @chk(v688, 1)
+    cnt = add cnt, c688
+    !c688
+    !v688
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v689 = call @sa_str_utf8_char_at_byte(buf, 3, 3, out, out2)
+    c689 = call @chk(v689, 3)
+    cnt = add cnt, c689
+    !c689
+    !v689
+    v690 = load out+0 as i64
+    c690 = call @chk(v690, 0)
+    cnt = add cnt, c690
+    !c690
+    !v690
+    v691 = load out2+0 as i64
+    c691 = call @chk(v691, 0)
+    cnt = add cnt, c691
+    !c691
+    !v691
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v692 = call @sa_str_utf8_lossy_next(buf, 3, 3, out, out2)
+    c692 = call @chk(v692, 1)
+    cnt = add cnt, c692
+    !c692
+    !v692
+    v693 = load out+0 as i64
+    c693 = call @chk(v693, 0)
+    cnt = add cnt, c693
+    !c693
+    !v693
+    v694 = load out2+0 as i64
+    c694 = call @chk(v694, 0)
+    cnt = add cnt, c694
+    !c694
+    !v694
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v695 = call @sa_str_utf8_char_at_byte(buf, 3, 4, out, out2)
+    c695 = call @chk(v695, 3)
+    cnt = add cnt, c695
+    !c695
+    !v695
+    v696 = load out+0 as i64
+    c696 = call @chk(v696, 0)
+    cnt = add cnt, c696
+    !c696
+    !v696
+    v697 = load out2+0 as i64
+    c697 = call @chk(v697, 0)
+    cnt = add cnt, c697
+    !c697
+    !v697
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v698 = call @sa_str_utf8_lossy_next(buf, 3, 4, out, out2)
+    c698 = call @chk(v698, 1)
+    cnt = add cnt, c698
+    !c698
+    !v698
+    v699 = load out+0 as i64
+    c699 = call @chk(v699, 0)
+    cnt = add cnt, c699
+    !c699
+    !v699
+    v700 = load out2+0 as i64
+    c700 = call @chk(v700, 0)
+    cnt = add cnt, c700
+    !c700
+    !v700
+    return cnt
+
+@case10(buf: ptr, out: ptr, out2: ptr, nullp: ptr, neg1: i64, neg5: i64) -> i64:
+L_ENTRY:
+    cnt = 0 as i64
+    store buf+0, 224 as u8
+    store buf+1, 160 as u8
+    store buf+2, 128 as u8
+    v701 = call @sa_str_utf8_char_count(buf, 3)
+    c701 = call @chk(v701, 1)
+    cnt = add cnt, c701
+    !c701
+    !v701
+    v702 = call @sa_str_utf8_validate(buf, 3)
+    c702 = call @chk(v702, 0)
+    cnt = add cnt, c702
+    !c702
+    !v702
+    store out+0, 777 as u64
+    v703 = call @sa_str_utf8_char_at(buf, 3, 0, out)
+    c703 = call @chk(v703, 0)
+    cnt = add cnt, c703
+    !c703
+    !v703
+    v704 = load out+0 as i64
+    c704 = call @chk(v704, 2048)
+    cnt = add cnt, c704
+    !c704
+    !v704
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v705 = call @sa_str_utf8_char_range_at(buf, 3, 0, out, out2)
+    c705 = call @chk(v705, 0)
+    cnt = add cnt, c705
+    !c705
+    !v705
+    v706 = load out+0 as i64
+    c706 = call @chk(v706, 0)
+    cnt = add cnt, c706
+    !c706
+    !v706
+    v707 = load out2+0 as i64
+    c707 = call @chk(v707, 3)
+    cnt = add cnt, c707
+    !c707
+    !v707
+    store out+0, 777 as u64
+    v708 = call @sa_str_utf8_char_at(buf, 3, 1, out)
+    c708 = call @chk(v708, 3)
+    cnt = add cnt, c708
+    !c708
+    !v708
+    v709 = load out+0 as i64
+    c709 = call @chk(v709, 0)
+    cnt = add cnt, c709
+    !c709
+    !v709
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v710 = call @sa_str_utf8_char_range_at(buf, 3, 1, out, out2)
+    c710 = call @chk(v710, 3)
+    cnt = add cnt, c710
+    !c710
+    !v710
+    v711 = load out+0 as i64
+    c711 = call @chk(v711, 0)
+    cnt = add cnt, c711
+    !c711
+    !v711
+    v712 = load out2+0 as i64
+    c712 = call @chk(v712, 0)
+    cnt = add cnt, c712
+    !c712
+    !v712
+    store out+0, 777 as u64
+    v713 = call @sa_str_utf8_char_at(buf, 3, 2, out)
+    c713 = call @chk(v713, 3)
+    cnt = add cnt, c713
+    !c713
+    !v713
+    v714 = load out+0 as i64
+    c714 = call @chk(v714, 0)
+    cnt = add cnt, c714
+    !c714
+    !v714
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v715 = call @sa_str_utf8_char_range_at(buf, 3, 2, out, out2)
+    c715 = call @chk(v715, 3)
+    cnt = add cnt, c715
+    !c715
+    !v715
+    v716 = load out+0 as i64
+    c716 = call @chk(v716, 0)
+    cnt = add cnt, c716
+    !c716
+    !v716
+    v717 = load out2+0 as i64
+    c717 = call @chk(v717, 0)
+    cnt = add cnt, c717
+    !c717
+    !v717
+    store out+0, 777 as u64
+    v718 = call @sa_str_utf8_char_at(buf, 3, 3, out)
+    c718 = call @chk(v718, 3)
+    cnt = add cnt, c718
+    !c718
+    !v718
+    v719 = load out+0 as i64
+    c719 = call @chk(v719, 0)
+    cnt = add cnt, c719
+    !c719
+    !v719
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v720 = call @sa_str_utf8_char_range_at(buf, 3, 3, out, out2)
+    c720 = call @chk(v720, 3)
+    cnt = add cnt, c720
+    !c720
+    !v720
+    v721 = load out+0 as i64
+    c721 = call @chk(v721, 0)
+    cnt = add cnt, c721
+    !c721
+    !v721
+    v722 = load out2+0 as i64
+    c722 = call @chk(v722, 0)
+    cnt = add cnt, c722
+    !c722
+    !v722
+    store out+0, 777 as u64
+    v723 = call @sa_str_utf8_char_at(buf, 3, 4, out)
+    c723 = call @chk(v723, 3)
+    cnt = add cnt, c723
+    !c723
+    !v723
+    v724 = load out+0 as i64
+    c724 = call @chk(v724, 0)
+    cnt = add cnt, c724
+    !c724
+    !v724
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v725 = call @sa_str_utf8_char_range_at(buf, 3, 4, out, out2)
+    c725 = call @chk(v725, 3)
+    cnt = add cnt, c725
+    !c725
+    !v725
+    v726 = load out+0 as i64
+    c726 = call @chk(v726, 0)
+    cnt = add cnt, c726
+    !c726
+    !v726
+    v727 = load out2+0 as i64
+    c727 = call @chk(v727, 0)
+    cnt = add cnt, c727
+    !c727
+    !v727
+    store out+0, 777 as u64
+    v728 = call @sa_str_utf8_char_at(buf, 3, 5, out)
+    c728 = call @chk(v728, 3)
+    cnt = add cnt, c728
+    !c728
+    !v728
+    v729 = load out+0 as i64
+    c729 = call @chk(v729, 0)
+    cnt = add cnt, c729
+    !c729
+    !v729
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v730 = call @sa_str_utf8_char_range_at(buf, 3, 5, out, out2)
+    c730 = call @chk(v730, 3)
+    cnt = add cnt, c730
+    !c730
+    !v730
+    v731 = load out+0 as i64
+    c731 = call @chk(v731, 0)
+    cnt = add cnt, c731
+    !c731
+    !v731
+    v732 = load out2+0 as i64
+    c732 = call @chk(v732, 0)
+    cnt = add cnt, c732
+    !c732
+    !v732
+    store out+0, 777 as u64
+    v733 = call @sa_str_utf8_char_at(buf, 3, 6, out)
+    c733 = call @chk(v733, 3)
+    cnt = add cnt, c733
+    !c733
+    !v733
+    v734 = load out+0 as i64
+    c734 = call @chk(v734, 0)
+    cnt = add cnt, c734
+    !c734
+    !v734
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v735 = call @sa_str_utf8_char_range_at(buf, 3, 6, out, out2)
+    c735 = call @chk(v735, 3)
+    cnt = add cnt, c735
+    !c735
+    !v735
+    v736 = load out+0 as i64
+    c736 = call @chk(v736, 0)
+    cnt = add cnt, c736
+    !c736
+    !v736
+    v737 = load out2+0 as i64
+    c737 = call @chk(v737, 0)
+    cnt = add cnt, c737
+    !c737
+    !v737
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v738 = call @sa_str_utf8_char_at_byte(buf, 3, 0, out, out2)
+    c738 = call @chk(v738, 0)
+    cnt = add cnt, c738
+    !c738
+    !v738
+    v739 = load out+0 as i64
+    c739 = call @chk(v739, 2048)
+    cnt = add cnt, c739
+    !c739
+    !v739
+    v740 = load out2+0 as i64
+    c740 = call @chk(v740, 3)
+    cnt = add cnt, c740
+    !c740
+    !v740
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v741 = call @sa_str_utf8_lossy_next(buf, 3, 0, out, out2)
+    c741 = call @chk(v741, 0)
+    cnt = add cnt, c741
+    !c741
+    !v741
+    v742 = load out+0 as i64
+    c742 = call @chk(v742, 2048)
+    cnt = add cnt, c742
+    !c742
+    !v742
+    v743 = load out2+0 as i64
+    c743 = call @chk(v743, 3)
+    cnt = add cnt, c743
+    !c743
+    !v743
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v744 = call @sa_str_utf8_char_at_byte(buf, 3, 1, out, out2)
+    c744 = call @chk(v744, 1)
+    cnt = add cnt, c744
+    !c744
+    !v744
+    v745 = load out+0 as i64
+    c745 = call @chk(v745, 0)
+    cnt = add cnt, c745
+    !c745
+    !v745
+    v746 = load out2+0 as i64
+    c746 = call @chk(v746, 0)
+    cnt = add cnt, c746
+    !c746
+    !v746
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v747 = call @sa_str_utf8_lossy_next(buf, 3, 1, out, out2)
+    c747 = call @chk(v747, 0)
+    cnt = add cnt, c747
+    !c747
+    !v747
+    v748 = load out+0 as i64
+    c748 = call @chk(v748, 65533)
+    cnt = add cnt, c748
+    !c748
+    !v748
+    v749 = load out2+0 as i64
+    c749 = call @chk(v749, 1)
+    cnt = add cnt, c749
+    !c749
+    !v749
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v750 = call @sa_str_utf8_char_at_byte(buf, 3, 2, out, out2)
+    c750 = call @chk(v750, 1)
+    cnt = add cnt, c750
+    !c750
+    !v750
+    v751 = load out+0 as i64
+    c751 = call @chk(v751, 0)
+    cnt = add cnt, c751
+    !c751
+    !v751
+    v752 = load out2+0 as i64
+    c752 = call @chk(v752, 0)
+    cnt = add cnt, c752
+    !c752
+    !v752
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v753 = call @sa_str_utf8_lossy_next(buf, 3, 2, out, out2)
+    c753 = call @chk(v753, 0)
+    cnt = add cnt, c753
+    !c753
+    !v753
+    v754 = load out+0 as i64
+    c754 = call @chk(v754, 65533)
+    cnt = add cnt, c754
+    !c754
+    !v754
+    v755 = load out2+0 as i64
+    c755 = call @chk(v755, 1)
+    cnt = add cnt, c755
+    !c755
+    !v755
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v756 = call @sa_str_utf8_char_at_byte(buf, 3, 3, out, out2)
+    c756 = call @chk(v756, 3)
+    cnt = add cnt, c756
+    !c756
+    !v756
+    v757 = load out+0 as i64
+    c757 = call @chk(v757, 0)
+    cnt = add cnt, c757
+    !c757
+    !v757
+    v758 = load out2+0 as i64
+    c758 = call @chk(v758, 0)
+    cnt = add cnt, c758
+    !c758
+    !v758
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v759 = call @sa_str_utf8_lossy_next(buf, 3, 3, out, out2)
+    c759 = call @chk(v759, 1)
+    cnt = add cnt, c759
+    !c759
+    !v759
+    v760 = load out+0 as i64
+    c760 = call @chk(v760, 0)
+    cnt = add cnt, c760
+    !c760
+    !v760
+    v761 = load out2+0 as i64
+    c761 = call @chk(v761, 0)
+    cnt = add cnt, c761
+    !c761
+    !v761
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v762 = call @sa_str_utf8_char_at_byte(buf, 3, 4, out, out2)
+    c762 = call @chk(v762, 3)
+    cnt = add cnt, c762
+    !c762
+    !v762
+    v763 = load out+0 as i64
+    c763 = call @chk(v763, 0)
+    cnt = add cnt, c763
+    !c763
+    !v763
+    v764 = load out2+0 as i64
+    c764 = call @chk(v764, 0)
+    cnt = add cnt, c764
+    !c764
+    !v764
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v765 = call @sa_str_utf8_lossy_next(buf, 3, 4, out, out2)
+    c765 = call @chk(v765, 1)
+    cnt = add cnt, c765
+    !c765
+    !v765
+    v766 = load out+0 as i64
+    c766 = call @chk(v766, 0)
+    cnt = add cnt, c766
+    !c766
+    !v766
+    v767 = load out2+0 as i64
+    c767 = call @chk(v767, 0)
+    cnt = add cnt, c767
+    !c767
+    !v767
+    return cnt
+
+@case11(buf: ptr, out: ptr, out2: ptr, nullp: ptr, neg1: i64, neg5: i64) -> i64:
+L_ENTRY:
+    cnt = 0 as i64
+    store buf+0, 237 as u8
+    store buf+1, 159 as u8
+    store buf+2, 191 as u8
+    v768 = call @sa_str_utf8_char_count(buf, 3)
+    c768 = call @chk(v768, 1)
+    cnt = add cnt, c768
+    !c768
+    !v768
+    v769 = call @sa_str_utf8_validate(buf, 3)
+    c769 = call @chk(v769, 0)
+    cnt = add cnt, c769
+    !c769
+    !v769
+    store out+0, 777 as u64
+    v770 = call @sa_str_utf8_char_at(buf, 3, 0, out)
+    c770 = call @chk(v770, 0)
+    cnt = add cnt, c770
+    !c770
+    !v770
+    v771 = load out+0 as i64
+    c771 = call @chk(v771, 55295)
+    cnt = add cnt, c771
+    !c771
+    !v771
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v772 = call @sa_str_utf8_char_range_at(buf, 3, 0, out, out2)
+    c772 = call @chk(v772, 0)
+    cnt = add cnt, c772
+    !c772
+    !v772
+    v773 = load out+0 as i64
+    c773 = call @chk(v773, 0)
+    cnt = add cnt, c773
+    !c773
+    !v773
+    v774 = load out2+0 as i64
+    c774 = call @chk(v774, 3)
+    cnt = add cnt, c774
+    !c774
+    !v774
+    store out+0, 777 as u64
+    v775 = call @sa_str_utf8_char_at(buf, 3, 1, out)
+    c775 = call @chk(v775, 3)
+    cnt = add cnt, c775
+    !c775
+    !v775
+    v776 = load out+0 as i64
+    c776 = call @chk(v776, 0)
+    cnt = add cnt, c776
+    !c776
+    !v776
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v777 = call @sa_str_utf8_char_range_at(buf, 3, 1, out, out2)
+    c777 = call @chk(v777, 3)
+    cnt = add cnt, c777
+    !c777
+    !v777
+    v778 = load out+0 as i64
+    c778 = call @chk(v778, 0)
+    cnt = add cnt, c778
+    !c778
+    !v778
+    v779 = load out2+0 as i64
+    c779 = call @chk(v779, 0)
+    cnt = add cnt, c779
+    !c779
+    !v779
+    store out+0, 777 as u64
+    v780 = call @sa_str_utf8_char_at(buf, 3, 2, out)
+    c780 = call @chk(v780, 3)
+    cnt = add cnt, c780
+    !c780
+    !v780
+    v781 = load out+0 as i64
+    c781 = call @chk(v781, 0)
+    cnt = add cnt, c781
+    !c781
+    !v781
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v782 = call @sa_str_utf8_char_range_at(buf, 3, 2, out, out2)
+    c782 = call @chk(v782, 3)
+    cnt = add cnt, c782
+    !c782
+    !v782
+    v783 = load out+0 as i64
+    c783 = call @chk(v783, 0)
+    cnt = add cnt, c783
+    !c783
+    !v783
+    v784 = load out2+0 as i64
+    c784 = call @chk(v784, 0)
+    cnt = add cnt, c784
+    !c784
+    !v784
+    store out+0, 777 as u64
+    v785 = call @sa_str_utf8_char_at(buf, 3, 3, out)
+    c785 = call @chk(v785, 3)
+    cnt = add cnt, c785
+    !c785
+    !v785
+    v786 = load out+0 as i64
+    c786 = call @chk(v786, 0)
+    cnt = add cnt, c786
+    !c786
+    !v786
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v787 = call @sa_str_utf8_char_range_at(buf, 3, 3, out, out2)
+    c787 = call @chk(v787, 3)
+    cnt = add cnt, c787
+    !c787
+    !v787
+    v788 = load out+0 as i64
+    c788 = call @chk(v788, 0)
+    cnt = add cnt, c788
+    !c788
+    !v788
+    v789 = load out2+0 as i64
+    c789 = call @chk(v789, 0)
+    cnt = add cnt, c789
+    !c789
+    !v789
+    store out+0, 777 as u64
+    v790 = call @sa_str_utf8_char_at(buf, 3, 4, out)
+    c790 = call @chk(v790, 3)
+    cnt = add cnt, c790
+    !c790
+    !v790
+    v791 = load out+0 as i64
+    c791 = call @chk(v791, 0)
+    cnt = add cnt, c791
+    !c791
+    !v791
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v792 = call @sa_str_utf8_char_range_at(buf, 3, 4, out, out2)
+    c792 = call @chk(v792, 3)
+    cnt = add cnt, c792
+    !c792
+    !v792
+    v793 = load out+0 as i64
+    c793 = call @chk(v793, 0)
+    cnt = add cnt, c793
+    !c793
+    !v793
+    v794 = load out2+0 as i64
+    c794 = call @chk(v794, 0)
+    cnt = add cnt, c794
+    !c794
+    !v794
+    store out+0, 777 as u64
+    v795 = call @sa_str_utf8_char_at(buf, 3, 5, out)
+    c795 = call @chk(v795, 3)
+    cnt = add cnt, c795
+    !c795
+    !v795
+    v796 = load out+0 as i64
+    c796 = call @chk(v796, 0)
+    cnt = add cnt, c796
+    !c796
+    !v796
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v797 = call @sa_str_utf8_char_range_at(buf, 3, 5, out, out2)
+    c797 = call @chk(v797, 3)
+    cnt = add cnt, c797
+    !c797
+    !v797
+    v798 = load out+0 as i64
+    c798 = call @chk(v798, 0)
+    cnt = add cnt, c798
+    !c798
+    !v798
+    v799 = load out2+0 as i64
+    c799 = call @chk(v799, 0)
+    cnt = add cnt, c799
+    !c799
+    !v799
+    store out+0, 777 as u64
+    v800 = call @sa_str_utf8_char_at(buf, 3, 6, out)
+    c800 = call @chk(v800, 3)
+    cnt = add cnt, c800
+    !c800
+    !v800
+    v801 = load out+0 as i64
+    c801 = call @chk(v801, 0)
+    cnt = add cnt, c801
+    !c801
+    !v801
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v802 = call @sa_str_utf8_char_range_at(buf, 3, 6, out, out2)
+    c802 = call @chk(v802, 3)
+    cnt = add cnt, c802
+    !c802
+    !v802
+    v803 = load out+0 as i64
+    c803 = call @chk(v803, 0)
+    cnt = add cnt, c803
+    !c803
+    !v803
+    v804 = load out2+0 as i64
+    c804 = call @chk(v804, 0)
+    cnt = add cnt, c804
+    !c804
+    !v804
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v805 = call @sa_str_utf8_char_at_byte(buf, 3, 0, out, out2)
+    c805 = call @chk(v805, 0)
+    cnt = add cnt, c805
+    !c805
+    !v805
+    v806 = load out+0 as i64
+    c806 = call @chk(v806, 55295)
+    cnt = add cnt, c806
+    !c806
+    !v806
+    v807 = load out2+0 as i64
+    c807 = call @chk(v807, 3)
+    cnt = add cnt, c807
+    !c807
+    !v807
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v808 = call @sa_str_utf8_lossy_next(buf, 3, 0, out, out2)
+    c808 = call @chk(v808, 0)
+    cnt = add cnt, c808
+    !c808
+    !v808
+    v809 = load out+0 as i64
+    c809 = call @chk(v809, 55295)
+    cnt = add cnt, c809
+    !c809
+    !v809
+    v810 = load out2+0 as i64
+    c810 = call @chk(v810, 3)
+    cnt = add cnt, c810
+    !c810
+    !v810
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v811 = call @sa_str_utf8_char_at_byte(buf, 3, 1, out, out2)
+    c811 = call @chk(v811, 1)
+    cnt = add cnt, c811
+    !c811
+    !v811
+    v812 = load out+0 as i64
+    c812 = call @chk(v812, 0)
+    cnt = add cnt, c812
+    !c812
+    !v812
+    v813 = load out2+0 as i64
+    c813 = call @chk(v813, 0)
+    cnt = add cnt, c813
+    !c813
+    !v813
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v814 = call @sa_str_utf8_lossy_next(buf, 3, 1, out, out2)
+    c814 = call @chk(v814, 0)
+    cnt = add cnt, c814
+    !c814
+    !v814
+    v815 = load out+0 as i64
+    c815 = call @chk(v815, 65533)
+    cnt = add cnt, c815
+    !c815
+    !v815
+    v816 = load out2+0 as i64
+    c816 = call @chk(v816, 1)
+    cnt = add cnt, c816
+    !c816
+    !v816
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v817 = call @sa_str_utf8_char_at_byte(buf, 3, 2, out, out2)
+    c817 = call @chk(v817, 1)
+    cnt = add cnt, c817
+    !c817
+    !v817
+    v818 = load out+0 as i64
+    c818 = call @chk(v818, 0)
+    cnt = add cnt, c818
+    !c818
+    !v818
+    v819 = load out2+0 as i64
+    c819 = call @chk(v819, 0)
+    cnt = add cnt, c819
+    !c819
+    !v819
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v820 = call @sa_str_utf8_lossy_next(buf, 3, 2, out, out2)
+    c820 = call @chk(v820, 0)
+    cnt = add cnt, c820
+    !c820
+    !v820
+    v821 = load out+0 as i64
+    c821 = call @chk(v821, 65533)
+    cnt = add cnt, c821
+    !c821
+    !v821
+    v822 = load out2+0 as i64
+    c822 = call @chk(v822, 1)
+    cnt = add cnt, c822
+    !c822
+    !v822
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v823 = call @sa_str_utf8_char_at_byte(buf, 3, 3, out, out2)
+    c823 = call @chk(v823, 3)
+    cnt = add cnt, c823
+    !c823
+    !v823
+    v824 = load out+0 as i64
+    c824 = call @chk(v824, 0)
+    cnt = add cnt, c824
+    !c824
+    !v824
+    v825 = load out2+0 as i64
+    c825 = call @chk(v825, 0)
+    cnt = add cnt, c825
+    !c825
+    !v825
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v826 = call @sa_str_utf8_lossy_next(buf, 3, 3, out, out2)
+    c826 = call @chk(v826, 1)
+    cnt = add cnt, c826
+    !c826
+    !v826
+    v827 = load out+0 as i64
+    c827 = call @chk(v827, 0)
+    cnt = add cnt, c827
+    !c827
+    !v827
+    v828 = load out2+0 as i64
+    c828 = call @chk(v828, 0)
+    cnt = add cnt, c828
+    !c828
+    !v828
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v829 = call @sa_str_utf8_char_at_byte(buf, 3, 4, out, out2)
+    c829 = call @chk(v829, 3)
+    cnt = add cnt, c829
+    !c829
+    !v829
+    v830 = load out+0 as i64
+    c830 = call @chk(v830, 0)
+    cnt = add cnt, c830
+    !c830
+    !v830
+    v831 = load out2+0 as i64
+    c831 = call @chk(v831, 0)
+    cnt = add cnt, c831
+    !c831
+    !v831
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v832 = call @sa_str_utf8_lossy_next(buf, 3, 4, out, out2)
+    c832 = call @chk(v832, 1)
+    cnt = add cnt, c832
+    !c832
+    !v832
+    v833 = load out+0 as i64
+    c833 = call @chk(v833, 0)
+    cnt = add cnt, c833
+    !c833
+    !v833
+    v834 = load out2+0 as i64
+    c834 = call @chk(v834, 0)
+    cnt = add cnt, c834
+    !c834
+    !v834
+    return cnt
+
+@case12(buf: ptr, out: ptr, out2: ptr, nullp: ptr, neg1: i64, neg5: i64) -> i64:
+L_ENTRY:
+    cnt = 0 as i64
+    store buf+0, 244 as u8
+    store buf+1, 143 as u8
+    store buf+2, 191 as u8
+    store buf+3, 191 as u8
+    v835 = call @sa_str_utf8_char_count(buf, 4)
+    c835 = call @chk(v835, 1)
+    cnt = add cnt, c835
+    !c835
+    !v835
+    v836 = call @sa_str_utf8_validate(buf, 4)
+    c836 = call @chk(v836, 0)
+    cnt = add cnt, c836
+    !c836
+    !v836
+    store out+0, 777 as u64
+    v837 = call @sa_str_utf8_char_at(buf, 4, 0, out)
+    c837 = call @chk(v837, 0)
+    cnt = add cnt, c837
+    !c837
+    !v837
+    v838 = load out+0 as i64
+    c838 = call @chk(v838, 1114111)
+    cnt = add cnt, c838
+    !c838
+    !v838
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v839 = call @sa_str_utf8_char_range_at(buf, 4, 0, out, out2)
+    c839 = call @chk(v839, 0)
+    cnt = add cnt, c839
+    !c839
+    !v839
+    v840 = load out+0 as i64
+    c840 = call @chk(v840, 0)
+    cnt = add cnt, c840
+    !c840
+    !v840
+    v841 = load out2+0 as i64
+    c841 = call @chk(v841, 4)
+    cnt = add cnt, c841
+    !c841
+    !v841
+    store out+0, 777 as u64
+    v842 = call @sa_str_utf8_char_at(buf, 4, 1, out)
+    c842 = call @chk(v842, 3)
+    cnt = add cnt, c842
+    !c842
+    !v842
+    v843 = load out+0 as i64
+    c843 = call @chk(v843, 0)
+    cnt = add cnt, c843
+    !c843
+    !v843
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v844 = call @sa_str_utf8_char_range_at(buf, 4, 1, out, out2)
+    c844 = call @chk(v844, 3)
+    cnt = add cnt, c844
+    !c844
+    !v844
+    v845 = load out+0 as i64
+    c845 = call @chk(v845, 0)
+    cnt = add cnt, c845
+    !c845
+    !v845
+    v846 = load out2+0 as i64
+    c846 = call @chk(v846, 0)
+    cnt = add cnt, c846
+    !c846
+    !v846
+    store out+0, 777 as u64
+    v847 = call @sa_str_utf8_char_at(buf, 4, 2, out)
+    c847 = call @chk(v847, 3)
+    cnt = add cnt, c847
+    !c847
+    !v847
+    v848 = load out+0 as i64
+    c848 = call @chk(v848, 0)
+    cnt = add cnt, c848
+    !c848
+    !v848
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v849 = call @sa_str_utf8_char_range_at(buf, 4, 2, out, out2)
+    c849 = call @chk(v849, 3)
+    cnt = add cnt, c849
+    !c849
+    !v849
+    v850 = load out+0 as i64
+    c850 = call @chk(v850, 0)
+    cnt = add cnt, c850
+    !c850
+    !v850
+    v851 = load out2+0 as i64
+    c851 = call @chk(v851, 0)
+    cnt = add cnt, c851
+    !c851
+    !v851
+    store out+0, 777 as u64
+    v852 = call @sa_str_utf8_char_at(buf, 4, 3, out)
+    c852 = call @chk(v852, 3)
+    cnt = add cnt, c852
+    !c852
+    !v852
+    v853 = load out+0 as i64
+    c853 = call @chk(v853, 0)
+    cnt = add cnt, c853
+    !c853
+    !v853
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v854 = call @sa_str_utf8_char_range_at(buf, 4, 3, out, out2)
+    c854 = call @chk(v854, 3)
+    cnt = add cnt, c854
+    !c854
+    !v854
+    v855 = load out+0 as i64
+    c855 = call @chk(v855, 0)
+    cnt = add cnt, c855
+    !c855
+    !v855
+    v856 = load out2+0 as i64
+    c856 = call @chk(v856, 0)
+    cnt = add cnt, c856
+    !c856
+    !v856
+    store out+0, 777 as u64
+    v857 = call @sa_str_utf8_char_at(buf, 4, 4, out)
+    c857 = call @chk(v857, 3)
+    cnt = add cnt, c857
+    !c857
+    !v857
+    v858 = load out+0 as i64
+    c858 = call @chk(v858, 0)
+    cnt = add cnt, c858
+    !c858
+    !v858
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v859 = call @sa_str_utf8_char_range_at(buf, 4, 4, out, out2)
+    c859 = call @chk(v859, 3)
+    cnt = add cnt, c859
+    !c859
+    !v859
+    v860 = load out+0 as i64
+    c860 = call @chk(v860, 0)
+    cnt = add cnt, c860
+    !c860
+    !v860
+    v861 = load out2+0 as i64
+    c861 = call @chk(v861, 0)
+    cnt = add cnt, c861
+    !c861
+    !v861
+    store out+0, 777 as u64
+    v862 = call @sa_str_utf8_char_at(buf, 4, 5, out)
+    c862 = call @chk(v862, 3)
+    cnt = add cnt, c862
+    !c862
+    !v862
+    v863 = load out+0 as i64
+    c863 = call @chk(v863, 0)
+    cnt = add cnt, c863
+    !c863
+    !v863
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v864 = call @sa_str_utf8_char_range_at(buf, 4, 5, out, out2)
+    c864 = call @chk(v864, 3)
+    cnt = add cnt, c864
+    !c864
+    !v864
+    v865 = load out+0 as i64
+    c865 = call @chk(v865, 0)
+    cnt = add cnt, c865
+    !c865
+    !v865
+    v866 = load out2+0 as i64
+    c866 = call @chk(v866, 0)
+    cnt = add cnt, c866
+    !c866
+    !v866
+    store out+0, 777 as u64
+    v867 = call @sa_str_utf8_char_at(buf, 4, 6, out)
+    c867 = call @chk(v867, 3)
+    cnt = add cnt, c867
+    !c867
+    !v867
+    v868 = load out+0 as i64
+    c868 = call @chk(v868, 0)
+    cnt = add cnt, c868
+    !c868
+    !v868
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v869 = call @sa_str_utf8_char_range_at(buf, 4, 6, out, out2)
+    c869 = call @chk(v869, 3)
+    cnt = add cnt, c869
+    !c869
+    !v869
+    v870 = load out+0 as i64
+    c870 = call @chk(v870, 0)
+    cnt = add cnt, c870
+    !c870
+    !v870
+    v871 = load out2+0 as i64
+    c871 = call @chk(v871, 0)
+    cnt = add cnt, c871
+    !c871
+    !v871
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v872 = call @sa_str_utf8_char_at_byte(buf, 4, 0, out, out2)
+    c872 = call @chk(v872, 0)
+    cnt = add cnt, c872
+    !c872
+    !v872
+    v873 = load out+0 as i64
+    c873 = call @chk(v873, 1114111)
+    cnt = add cnt, c873
+    !c873
+    !v873
+    v874 = load out2+0 as i64
+    c874 = call @chk(v874, 4)
+    cnt = add cnt, c874
+    !c874
+    !v874
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v875 = call @sa_str_utf8_lossy_next(buf, 4, 0, out, out2)
+    c875 = call @chk(v875, 0)
+    cnt = add cnt, c875
+    !c875
+    !v875
+    v876 = load out+0 as i64
+    c876 = call @chk(v876, 1114111)
+    cnt = add cnt, c876
+    !c876
+    !v876
+    v877 = load out2+0 as i64
+    c877 = call @chk(v877, 4)
+    cnt = add cnt, c877
+    !c877
+    !v877
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v878 = call @sa_str_utf8_char_at_byte(buf, 4, 1, out, out2)
+    c878 = call @chk(v878, 1)
+    cnt = add cnt, c878
+    !c878
+    !v878
+    v879 = load out+0 as i64
+    c879 = call @chk(v879, 0)
+    cnt = add cnt, c879
+    !c879
+    !v879
+    v880 = load out2+0 as i64
+    c880 = call @chk(v880, 0)
+    cnt = add cnt, c880
+    !c880
+    !v880
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v881 = call @sa_str_utf8_lossy_next(buf, 4, 1, out, out2)
+    c881 = call @chk(v881, 0)
+    cnt = add cnt, c881
+    !c881
+    !v881
+    v882 = load out+0 as i64
+    c882 = call @chk(v882, 65533)
+    cnt = add cnt, c882
+    !c882
+    !v882
+    v883 = load out2+0 as i64
+    c883 = call @chk(v883, 1)
+    cnt = add cnt, c883
+    !c883
+    !v883
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v884 = call @sa_str_utf8_char_at_byte(buf, 4, 2, out, out2)
+    c884 = call @chk(v884, 1)
+    cnt = add cnt, c884
+    !c884
+    !v884
+    v885 = load out+0 as i64
+    c885 = call @chk(v885, 0)
+    cnt = add cnt, c885
+    !c885
+    !v885
+    v886 = load out2+0 as i64
+    c886 = call @chk(v886, 0)
+    cnt = add cnt, c886
+    !c886
+    !v886
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v887 = call @sa_str_utf8_lossy_next(buf, 4, 2, out, out2)
+    c887 = call @chk(v887, 0)
+    cnt = add cnt, c887
+    !c887
+    !v887
+    v888 = load out+0 as i64
+    c888 = call @chk(v888, 65533)
+    cnt = add cnt, c888
+    !c888
+    !v888
+    v889 = load out2+0 as i64
+    c889 = call @chk(v889, 1)
+    cnt = add cnt, c889
+    !c889
+    !v889
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v890 = call @sa_str_utf8_char_at_byte(buf, 4, 3, out, out2)
+    c890 = call @chk(v890, 1)
+    cnt = add cnt, c890
+    !c890
+    !v890
+    v891 = load out+0 as i64
+    c891 = call @chk(v891, 0)
+    cnt = add cnt, c891
+    !c891
+    !v891
+    v892 = load out2+0 as i64
+    c892 = call @chk(v892, 0)
+    cnt = add cnt, c892
+    !c892
+    !v892
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v893 = call @sa_str_utf8_lossy_next(buf, 4, 3, out, out2)
+    c893 = call @chk(v893, 0)
+    cnt = add cnt, c893
+    !c893
+    !v893
+    v894 = load out+0 as i64
+    c894 = call @chk(v894, 65533)
+    cnt = add cnt, c894
+    !c894
+    !v894
+    v895 = load out2+0 as i64
+    c895 = call @chk(v895, 1)
+    cnt = add cnt, c895
+    !c895
+    !v895
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v896 = call @sa_str_utf8_char_at_byte(buf, 4, 4, out, out2)
+    c896 = call @chk(v896, 3)
+    cnt = add cnt, c896
+    !c896
+    !v896
+    v897 = load out+0 as i64
+    c897 = call @chk(v897, 0)
+    cnt = add cnt, c897
+    !c897
+    !v897
+    v898 = load out2+0 as i64
+    c898 = call @chk(v898, 0)
+    cnt = add cnt, c898
+    !c898
+    !v898
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v899 = call @sa_str_utf8_lossy_next(buf, 4, 4, out, out2)
+    c899 = call @chk(v899, 1)
+    cnt = add cnt, c899
+    !c899
+    !v899
+    v900 = load out+0 as i64
+    c900 = call @chk(v900, 0)
+    cnt = add cnt, c900
+    !c900
+    !v900
+    v901 = load out2+0 as i64
+    c901 = call @chk(v901, 0)
+    cnt = add cnt, c901
+    !c901
+    !v901
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v902 = call @sa_str_utf8_char_at_byte(buf, 4, 5, out, out2)
+    c902 = call @chk(v902, 3)
+    cnt = add cnt, c902
+    !c902
+    !v902
+    v903 = load out+0 as i64
+    c903 = call @chk(v903, 0)
+    cnt = add cnt, c903
+    !c903
+    !v903
+    v904 = load out2+0 as i64
+    c904 = call @chk(v904, 0)
+    cnt = add cnt, c904
+    !c904
+    !v904
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v905 = call @sa_str_utf8_lossy_next(buf, 4, 5, out, out2)
+    c905 = call @chk(v905, 1)
+    cnt = add cnt, c905
+    !c905
+    !v905
+    v906 = load out+0 as i64
+    c906 = call @chk(v906, 0)
+    cnt = add cnt, c906
+    !c906
+    !v906
+    v907 = load out2+0 as i64
+    c907 = call @chk(v907, 0)
+    cnt = add cnt, c907
+    !c907
+    !v907
+    return cnt
+
+@case13(buf: ptr, out: ptr, out2: ptr, nullp: ptr, neg1: i64, neg5: i64) -> i64:
+L_ENTRY:
+    cnt = 0 as i64
+    store buf+0, 194 as u8
+    store buf+1, 128 as u8
+    v908 = call @sa_str_utf8_char_count(buf, 2)
+    c908 = call @chk(v908, 1)
+    cnt = add cnt, c908
+    !c908
+    !v908
+    v909 = call @sa_str_utf8_validate(buf, 2)
+    c909 = call @chk(v909, 0)
+    cnt = add cnt, c909
+    !c909
+    !v909
+    store out+0, 777 as u64
+    v910 = call @sa_str_utf8_char_at(buf, 2, 0, out)
+    c910 = call @chk(v910, 0)
+    cnt = add cnt, c910
+    !c910
+    !v910
+    v911 = load out+0 as i64
+    c911 = call @chk(v911, 128)
+    cnt = add cnt, c911
+    !c911
+    !v911
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v912 = call @sa_str_utf8_char_range_at(buf, 2, 0, out, out2)
+    c912 = call @chk(v912, 0)
+    cnt = add cnt, c912
+    !c912
+    !v912
+    v913 = load out+0 as i64
+    c913 = call @chk(v913, 0)
+    cnt = add cnt, c913
+    !c913
+    !v913
+    v914 = load out2+0 as i64
+    c914 = call @chk(v914, 2)
+    cnt = add cnt, c914
+    !c914
+    !v914
+    store out+0, 777 as u64
+    v915 = call @sa_str_utf8_char_at(buf, 2, 1, out)
+    c915 = call @chk(v915, 3)
+    cnt = add cnt, c915
+    !c915
+    !v915
+    v916 = load out+0 as i64
+    c916 = call @chk(v916, 0)
+    cnt = add cnt, c916
+    !c916
+    !v916
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v917 = call @sa_str_utf8_char_range_at(buf, 2, 1, out, out2)
+    c917 = call @chk(v917, 3)
+    cnt = add cnt, c917
+    !c917
+    !v917
+    v918 = load out+0 as i64
+    c918 = call @chk(v918, 0)
+    cnt = add cnt, c918
+    !c918
+    !v918
+    v919 = load out2+0 as i64
+    c919 = call @chk(v919, 0)
+    cnt = add cnt, c919
+    !c919
+    !v919
+    store out+0, 777 as u64
+    v920 = call @sa_str_utf8_char_at(buf, 2, 2, out)
+    c920 = call @chk(v920, 3)
+    cnt = add cnt, c920
+    !c920
+    !v920
+    v921 = load out+0 as i64
+    c921 = call @chk(v921, 0)
+    cnt = add cnt, c921
+    !c921
+    !v921
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v922 = call @sa_str_utf8_char_range_at(buf, 2, 2, out, out2)
+    c922 = call @chk(v922, 3)
+    cnt = add cnt, c922
+    !c922
+    !v922
+    v923 = load out+0 as i64
+    c923 = call @chk(v923, 0)
+    cnt = add cnt, c923
+    !c923
+    !v923
+    v924 = load out2+0 as i64
+    c924 = call @chk(v924, 0)
+    cnt = add cnt, c924
+    !c924
+    !v924
+    store out+0, 777 as u64
+    v925 = call @sa_str_utf8_char_at(buf, 2, 3, out)
+    c925 = call @chk(v925, 3)
+    cnt = add cnt, c925
+    !c925
+    !v925
+    v926 = load out+0 as i64
+    c926 = call @chk(v926, 0)
+    cnt = add cnt, c926
+    !c926
+    !v926
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v927 = call @sa_str_utf8_char_range_at(buf, 2, 3, out, out2)
+    c927 = call @chk(v927, 3)
+    cnt = add cnt, c927
+    !c927
+    !v927
+    v928 = load out+0 as i64
+    c928 = call @chk(v928, 0)
+    cnt = add cnt, c928
+    !c928
+    !v928
+    v929 = load out2+0 as i64
+    c929 = call @chk(v929, 0)
+    cnt = add cnt, c929
+    !c929
+    !v929
+    store out+0, 777 as u64
+    v930 = call @sa_str_utf8_char_at(buf, 2, 4, out)
+    c930 = call @chk(v930, 3)
+    cnt = add cnt, c930
+    !c930
+    !v930
+    v931 = load out+0 as i64
+    c931 = call @chk(v931, 0)
+    cnt = add cnt, c931
+    !c931
+    !v931
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v932 = call @sa_str_utf8_char_range_at(buf, 2, 4, out, out2)
+    c932 = call @chk(v932, 3)
+    cnt = add cnt, c932
+    !c932
+    !v932
+    v933 = load out+0 as i64
+    c933 = call @chk(v933, 0)
+    cnt = add cnt, c933
+    !c933
+    !v933
+    v934 = load out2+0 as i64
+    c934 = call @chk(v934, 0)
+    cnt = add cnt, c934
+    !c934
+    !v934
+    store out+0, 777 as u64
+    v935 = call @sa_str_utf8_char_at(buf, 2, 5, out)
+    c935 = call @chk(v935, 3)
+    cnt = add cnt, c935
+    !c935
+    !v935
+    v936 = load out+0 as i64
+    c936 = call @chk(v936, 0)
+    cnt = add cnt, c936
+    !c936
+    !v936
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v937 = call @sa_str_utf8_char_range_at(buf, 2, 5, out, out2)
+    c937 = call @chk(v937, 3)
+    cnt = add cnt, c937
+    !c937
+    !v937
+    v938 = load out+0 as i64
+    c938 = call @chk(v938, 0)
+    cnt = add cnt, c938
+    !c938
+    !v938
+    v939 = load out2+0 as i64
+    c939 = call @chk(v939, 0)
+    cnt = add cnt, c939
+    !c939
+    !v939
+    store out+0, 777 as u64
+    v940 = call @sa_str_utf8_char_at(buf, 2, 6, out)
+    c940 = call @chk(v940, 3)
+    cnt = add cnt, c940
+    !c940
+    !v940
+    v941 = load out+0 as i64
+    c941 = call @chk(v941, 0)
+    cnt = add cnt, c941
+    !c941
+    !v941
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v942 = call @sa_str_utf8_char_range_at(buf, 2, 6, out, out2)
+    c942 = call @chk(v942, 3)
+    cnt = add cnt, c942
+    !c942
+    !v942
+    v943 = load out+0 as i64
+    c943 = call @chk(v943, 0)
+    cnt = add cnt, c943
+    !c943
+    !v943
+    v944 = load out2+0 as i64
+    c944 = call @chk(v944, 0)
+    cnt = add cnt, c944
+    !c944
+    !v944
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v945 = call @sa_str_utf8_char_at_byte(buf, 2, 0, out, out2)
+    c945 = call @chk(v945, 0)
+    cnt = add cnt, c945
+    !c945
+    !v945
+    v946 = load out+0 as i64
+    c946 = call @chk(v946, 128)
+    cnt = add cnt, c946
+    !c946
+    !v946
+    v947 = load out2+0 as i64
+    c947 = call @chk(v947, 2)
+    cnt = add cnt, c947
+    !c947
+    !v947
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v948 = call @sa_str_utf8_lossy_next(buf, 2, 0, out, out2)
+    c948 = call @chk(v948, 0)
+    cnt = add cnt, c948
+    !c948
+    !v948
+    v949 = load out+0 as i64
+    c949 = call @chk(v949, 128)
+    cnt = add cnt, c949
+    !c949
+    !v949
+    v950 = load out2+0 as i64
+    c950 = call @chk(v950, 2)
+    cnt = add cnt, c950
+    !c950
+    !v950
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v951 = call @sa_str_utf8_char_at_byte(buf, 2, 1, out, out2)
+    c951 = call @chk(v951, 1)
+    cnt = add cnt, c951
+    !c951
+    !v951
+    v952 = load out+0 as i64
+    c952 = call @chk(v952, 0)
+    cnt = add cnt, c952
+    !c952
+    !v952
+    v953 = load out2+0 as i64
+    c953 = call @chk(v953, 0)
+    cnt = add cnt, c953
+    !c953
+    !v953
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v954 = call @sa_str_utf8_lossy_next(buf, 2, 1, out, out2)
+    c954 = call @chk(v954, 0)
+    cnt = add cnt, c954
+    !c954
+    !v954
+    v955 = load out+0 as i64
+    c955 = call @chk(v955, 65533)
+    cnt = add cnt, c955
+    !c955
+    !v955
+    v956 = load out2+0 as i64
+    c956 = call @chk(v956, 1)
+    cnt = add cnt, c956
+    !c956
+    !v956
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v957 = call @sa_str_utf8_char_at_byte(buf, 2, 2, out, out2)
+    c957 = call @chk(v957, 3)
+    cnt = add cnt, c957
+    !c957
+    !v957
+    v958 = load out+0 as i64
+    c958 = call @chk(v958, 0)
+    cnt = add cnt, c958
+    !c958
+    !v958
+    v959 = load out2+0 as i64
+    c959 = call @chk(v959, 0)
+    cnt = add cnt, c959
+    !c959
+    !v959
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v960 = call @sa_str_utf8_lossy_next(buf, 2, 2, out, out2)
+    c960 = call @chk(v960, 1)
+    cnt = add cnt, c960
+    !c960
+    !v960
+    v961 = load out+0 as i64
+    c961 = call @chk(v961, 0)
+    cnt = add cnt, c961
+    !c961
+    !v961
+    v962 = load out2+0 as i64
+    c962 = call @chk(v962, 0)
+    cnt = add cnt, c962
+    !c962
+    !v962
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v963 = call @sa_str_utf8_char_at_byte(buf, 2, 3, out, out2)
+    c963 = call @chk(v963, 3)
+    cnt = add cnt, c963
+    !c963
+    !v963
+    v964 = load out+0 as i64
+    c964 = call @chk(v964, 0)
+    cnt = add cnt, c964
+    !c964
+    !v964
+    v965 = load out2+0 as i64
+    c965 = call @chk(v965, 0)
+    cnt = add cnt, c965
+    !c965
+    !v965
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v966 = call @sa_str_utf8_lossy_next(buf, 2, 3, out, out2)
+    c966 = call @chk(v966, 1)
+    cnt = add cnt, c966
+    !c966
+    !v966
+    v967 = load out+0 as i64
+    c967 = call @chk(v967, 0)
+    cnt = add cnt, c967
+    !c967
+    !v967
+    v968 = load out2+0 as i64
+    c968 = call @chk(v968, 0)
+    cnt = add cnt, c968
+    !c968
+    !v968
+    return cnt
+
+@case14(buf: ptr, out: ptr, out2: ptr, nullp: ptr, neg1: i64, neg5: i64) -> i64:
+L_ENTRY:
+    cnt = 0 as i64
+    store buf+0, 223 as u8
+    store buf+1, 191 as u8
+    v969 = call @sa_str_utf8_char_count(buf, 2)
+    c969 = call @chk(v969, 1)
+    cnt = add cnt, c969
+    !c969
+    !v969
+    v970 = call @sa_str_utf8_validate(buf, 2)
+    c970 = call @chk(v970, 0)
+    cnt = add cnt, c970
+    !c970
+    !v970
+    store out+0, 777 as u64
+    v971 = call @sa_str_utf8_char_at(buf, 2, 0, out)
+    c971 = call @chk(v971, 0)
+    cnt = add cnt, c971
+    !c971
+    !v971
+    v972 = load out+0 as i64
+    c972 = call @chk(v972, 2047)
+    cnt = add cnt, c972
+    !c972
+    !v972
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v973 = call @sa_str_utf8_char_range_at(buf, 2, 0, out, out2)
+    c973 = call @chk(v973, 0)
+    cnt = add cnt, c973
+    !c973
+    !v973
+    v974 = load out+0 as i64
+    c974 = call @chk(v974, 0)
+    cnt = add cnt, c974
+    !c974
+    !v974
+    v975 = load out2+0 as i64
+    c975 = call @chk(v975, 2)
+    cnt = add cnt, c975
+    !c975
+    !v975
+    store out+0, 777 as u64
+    v976 = call @sa_str_utf8_char_at(buf, 2, 1, out)
+    c976 = call @chk(v976, 3)
+    cnt = add cnt, c976
+    !c976
+    !v976
+    v977 = load out+0 as i64
+    c977 = call @chk(v977, 0)
+    cnt = add cnt, c977
+    !c977
+    !v977
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v978 = call @sa_str_utf8_char_range_at(buf, 2, 1, out, out2)
+    c978 = call @chk(v978, 3)
+    cnt = add cnt, c978
+    !c978
+    !v978
+    v979 = load out+0 as i64
+    c979 = call @chk(v979, 0)
+    cnt = add cnt, c979
+    !c979
+    !v979
+    v980 = load out2+0 as i64
+    c980 = call @chk(v980, 0)
+    cnt = add cnt, c980
+    !c980
+    !v980
+    store out+0, 777 as u64
+    v981 = call @sa_str_utf8_char_at(buf, 2, 2, out)
+    c981 = call @chk(v981, 3)
+    cnt = add cnt, c981
+    !c981
+    !v981
+    v982 = load out+0 as i64
+    c982 = call @chk(v982, 0)
+    cnt = add cnt, c982
+    !c982
+    !v982
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v983 = call @sa_str_utf8_char_range_at(buf, 2, 2, out, out2)
+    c983 = call @chk(v983, 3)
+    cnt = add cnt, c983
+    !c983
+    !v983
+    v984 = load out+0 as i64
+    c984 = call @chk(v984, 0)
+    cnt = add cnt, c984
+    !c984
+    !v984
+    v985 = load out2+0 as i64
+    c985 = call @chk(v985, 0)
+    cnt = add cnt, c985
+    !c985
+    !v985
+    store out+0, 777 as u64
+    v986 = call @sa_str_utf8_char_at(buf, 2, 3, out)
+    c986 = call @chk(v986, 3)
+    cnt = add cnt, c986
+    !c986
+    !v986
+    v987 = load out+0 as i64
+    c987 = call @chk(v987, 0)
+    cnt = add cnt, c987
+    !c987
+    !v987
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v988 = call @sa_str_utf8_char_range_at(buf, 2, 3, out, out2)
+    c988 = call @chk(v988, 3)
+    cnt = add cnt, c988
+    !c988
+    !v988
+    v989 = load out+0 as i64
+    c989 = call @chk(v989, 0)
+    cnt = add cnt, c989
+    !c989
+    !v989
+    v990 = load out2+0 as i64
+    c990 = call @chk(v990, 0)
+    cnt = add cnt, c990
+    !c990
+    !v990
+    store out+0, 777 as u64
+    v991 = call @sa_str_utf8_char_at(buf, 2, 4, out)
+    c991 = call @chk(v991, 3)
+    cnt = add cnt, c991
+    !c991
+    !v991
+    v992 = load out+0 as i64
+    c992 = call @chk(v992, 0)
+    cnt = add cnt, c992
+    !c992
+    !v992
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v993 = call @sa_str_utf8_char_range_at(buf, 2, 4, out, out2)
+    c993 = call @chk(v993, 3)
+    cnt = add cnt, c993
+    !c993
+    !v993
+    v994 = load out+0 as i64
+    c994 = call @chk(v994, 0)
+    cnt = add cnt, c994
+    !c994
+    !v994
+    v995 = load out2+0 as i64
+    c995 = call @chk(v995, 0)
+    cnt = add cnt, c995
+    !c995
+    !v995
+    store out+0, 777 as u64
+    v996 = call @sa_str_utf8_char_at(buf, 2, 5, out)
+    c996 = call @chk(v996, 3)
+    cnt = add cnt, c996
+    !c996
+    !v996
+    v997 = load out+0 as i64
+    c997 = call @chk(v997, 0)
+    cnt = add cnt, c997
+    !c997
+    !v997
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v998 = call @sa_str_utf8_char_range_at(buf, 2, 5, out, out2)
+    c998 = call @chk(v998, 3)
+    cnt = add cnt, c998
+    !c998
+    !v998
+    v999 = load out+0 as i64
+    c999 = call @chk(v999, 0)
+    cnt = add cnt, c999
+    !c999
+    !v999
+    v1000 = load out2+0 as i64
+    c1000 = call @chk(v1000, 0)
+    cnt = add cnt, c1000
+    !c1000
+    !v1000
+    store out+0, 777 as u64
+    v1001 = call @sa_str_utf8_char_at(buf, 2, 6, out)
+    c1001 = call @chk(v1001, 3)
+    cnt = add cnt, c1001
+    !c1001
+    !v1001
+    v1002 = load out+0 as i64
+    c1002 = call @chk(v1002, 0)
+    cnt = add cnt, c1002
+    !c1002
+    !v1002
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v1003 = call @sa_str_utf8_char_range_at(buf, 2, 6, out, out2)
+    c1003 = call @chk(v1003, 3)
+    cnt = add cnt, c1003
+    !c1003
+    !v1003
+    v1004 = load out+0 as i64
+    c1004 = call @chk(v1004, 0)
+    cnt = add cnt, c1004
+    !c1004
+    !v1004
+    v1005 = load out2+0 as i64
+    c1005 = call @chk(v1005, 0)
+    cnt = add cnt, c1005
+    !c1005
+    !v1005
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v1006 = call @sa_str_utf8_char_at_byte(buf, 2, 0, out, out2)
+    c1006 = call @chk(v1006, 0)
+    cnt = add cnt, c1006
+    !c1006
+    !v1006
+    v1007 = load out+0 as i64
+    c1007 = call @chk(v1007, 2047)
+    cnt = add cnt, c1007
+    !c1007
+    !v1007
+    v1008 = load out2+0 as i64
+    c1008 = call @chk(v1008, 2)
+    cnt = add cnt, c1008
+    !c1008
+    !v1008
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v1009 = call @sa_str_utf8_lossy_next(buf, 2, 0, out, out2)
+    c1009 = call @chk(v1009, 0)
+    cnt = add cnt, c1009
+    !c1009
+    !v1009
+    v1010 = load out+0 as i64
+    c1010 = call @chk(v1010, 2047)
+    cnt = add cnt, c1010
+    !c1010
+    !v1010
+    v1011 = load out2+0 as i64
+    c1011 = call @chk(v1011, 2)
+    cnt = add cnt, c1011
+    !c1011
+    !v1011
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v1012 = call @sa_str_utf8_char_at_byte(buf, 2, 1, out, out2)
+    c1012 = call @chk(v1012, 1)
+    cnt = add cnt, c1012
+    !c1012
+    !v1012
+    v1013 = load out+0 as i64
+    c1013 = call @chk(v1013, 0)
+    cnt = add cnt, c1013
+    !c1013
+    !v1013
+    v1014 = load out2+0 as i64
+    c1014 = call @chk(v1014, 0)
+    cnt = add cnt, c1014
+    !c1014
+    !v1014
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v1015 = call @sa_str_utf8_lossy_next(buf, 2, 1, out, out2)
+    c1015 = call @chk(v1015, 0)
+    cnt = add cnt, c1015
+    !c1015
+    !v1015
+    v1016 = load out+0 as i64
+    c1016 = call @chk(v1016, 65533)
+    cnt = add cnt, c1016
+    !c1016
+    !v1016
+    v1017 = load out2+0 as i64
+    c1017 = call @chk(v1017, 1)
+    cnt = add cnt, c1017
+    !c1017
+    !v1017
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v1018 = call @sa_str_utf8_char_at_byte(buf, 2, 2, out, out2)
+    c1018 = call @chk(v1018, 3)
+    cnt = add cnt, c1018
+    !c1018
+    !v1018
+    v1019 = load out+0 as i64
+    c1019 = call @chk(v1019, 0)
+    cnt = add cnt, c1019
+    !c1019
+    !v1019
+    v1020 = load out2+0 as i64
+    c1020 = call @chk(v1020, 0)
+    cnt = add cnt, c1020
+    !c1020
+    !v1020
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v1021 = call @sa_str_utf8_lossy_next(buf, 2, 2, out, out2)
+    c1021 = call @chk(v1021, 1)
+    cnt = add cnt, c1021
+    !c1021
+    !v1021
+    v1022 = load out+0 as i64
+    c1022 = call @chk(v1022, 0)
+    cnt = add cnt, c1022
+    !c1022
+    !v1022
+    v1023 = load out2+0 as i64
+    c1023 = call @chk(v1023, 0)
+    cnt = add cnt, c1023
+    !c1023
+    !v1023
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v1024 = call @sa_str_utf8_char_at_byte(buf, 2, 3, out, out2)
+    c1024 = call @chk(v1024, 3)
+    cnt = add cnt, c1024
+    !c1024
+    !v1024
+    v1025 = load out+0 as i64
+    c1025 = call @chk(v1025, 0)
+    cnt = add cnt, c1025
+    !c1025
+    !v1025
+    v1026 = load out2+0 as i64
+    c1026 = call @chk(v1026, 0)
+    cnt = add cnt, c1026
+    !c1026
+    !v1026
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v1027 = call @sa_str_utf8_lossy_next(buf, 2, 3, out, out2)
+    c1027 = call @chk(v1027, 1)
+    cnt = add cnt, c1027
+    !c1027
+    !v1027
+    v1028 = load out+0 as i64
+    c1028 = call @chk(v1028, 0)
+    cnt = add cnt, c1028
+    !c1028
+    !v1028
+    v1029 = load out2+0 as i64
+    c1029 = call @chk(v1029, 0)
+    cnt = add cnt, c1029
+    !c1029
+    !v1029
+    return cnt
+
+@case15(buf: ptr, out: ptr, out2: ptr, nullp: ptr, neg1: i64, neg5: i64) -> i64:
+L_ENTRY:
+    cnt = 0 as i64
+    store buf+0, 128 as u8
+    v1030 = call @sa_str_utf8_char_count(buf, 1)
+    c1030 = call @chk(v1030, 0)
+    cnt = add cnt, c1030
+    !c1030
+    !v1030
+    v1031 = call @sa_str_utf8_validate(buf, 1)
+    c1031 = call @chk(v1031, 1)
+    cnt = add cnt, c1031
+    !c1031
+    !v1031
+    store out+0, 777 as u64
+    v1032 = call @sa_str_utf8_char_at(buf, 1, 0, out)
+    c1032 = call @chk(v1032, 3)
+    cnt = add cnt, c1032
+    !c1032
+    !v1032
+    v1033 = load out+0 as i64
+    c1033 = call @chk(v1033, 0)
+    cnt = add cnt, c1033
+    !c1033
+    !v1033
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v1034 = call @sa_str_utf8_char_range_at(buf, 1, 0, out, out2)
+    c1034 = call @chk(v1034, 3)
+    cnt = add cnt, c1034
+    !c1034
+    !v1034
+    v1035 = load out+0 as i64
+    c1035 = call @chk(v1035, 0)
+    cnt = add cnt, c1035
+    !c1035
+    !v1035
+    v1036 = load out2+0 as i64
+    c1036 = call @chk(v1036, 0)
+    cnt = add cnt, c1036
+    !c1036
+    !v1036
+    store out+0, 777 as u64
+    v1037 = call @sa_str_utf8_char_at(buf, 1, 1, out)
+    c1037 = call @chk(v1037, 3)
+    cnt = add cnt, c1037
+    !c1037
+    !v1037
+    v1038 = load out+0 as i64
+    c1038 = call @chk(v1038, 0)
+    cnt = add cnt, c1038
+    !c1038
+    !v1038
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v1039 = call @sa_str_utf8_char_range_at(buf, 1, 1, out, out2)
+    c1039 = call @chk(v1039, 3)
+    cnt = add cnt, c1039
+    !c1039
+    !v1039
+    v1040 = load out+0 as i64
+    c1040 = call @chk(v1040, 0)
+    cnt = add cnt, c1040
+    !c1040
+    !v1040
+    v1041 = load out2+0 as i64
+    c1041 = call @chk(v1041, 0)
+    cnt = add cnt, c1041
+    !c1041
+    !v1041
+    store out+0, 777 as u64
+    v1042 = call @sa_str_utf8_char_at(buf, 1, 2, out)
+    c1042 = call @chk(v1042, 3)
+    cnt = add cnt, c1042
+    !c1042
+    !v1042
+    v1043 = load out+0 as i64
+    c1043 = call @chk(v1043, 0)
+    cnt = add cnt, c1043
+    !c1043
+    !v1043
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v1044 = call @sa_str_utf8_char_range_at(buf, 1, 2, out, out2)
+    c1044 = call @chk(v1044, 3)
+    cnt = add cnt, c1044
+    !c1044
+    !v1044
+    v1045 = load out+0 as i64
+    c1045 = call @chk(v1045, 0)
+    cnt = add cnt, c1045
+    !c1045
+    !v1045
+    v1046 = load out2+0 as i64
+    c1046 = call @chk(v1046, 0)
+    cnt = add cnt, c1046
+    !c1046
+    !v1046
+    store out+0, 777 as u64
+    v1047 = call @sa_str_utf8_char_at(buf, 1, 3, out)
+    c1047 = call @chk(v1047, 3)
+    cnt = add cnt, c1047
+    !c1047
+    !v1047
+    v1048 = load out+0 as i64
+    c1048 = call @chk(v1048, 0)
+    cnt = add cnt, c1048
+    !c1048
+    !v1048
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v1049 = call @sa_str_utf8_char_range_at(buf, 1, 3, out, out2)
+    c1049 = call @chk(v1049, 3)
+    cnt = add cnt, c1049
+    !c1049
+    !v1049
+    v1050 = load out+0 as i64
+    c1050 = call @chk(v1050, 0)
+    cnt = add cnt, c1050
+    !c1050
+    !v1050
+    v1051 = load out2+0 as i64
+    c1051 = call @chk(v1051, 0)
+    cnt = add cnt, c1051
+    !c1051
+    !v1051
+    store out+0, 777 as u64
+    v1052 = call @sa_str_utf8_char_at(buf, 1, 4, out)
+    c1052 = call @chk(v1052, 3)
+    cnt = add cnt, c1052
+    !c1052
+    !v1052
+    v1053 = load out+0 as i64
+    c1053 = call @chk(v1053, 0)
+    cnt = add cnt, c1053
+    !c1053
+    !v1053
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v1054 = call @sa_str_utf8_char_range_at(buf, 1, 4, out, out2)
+    c1054 = call @chk(v1054, 3)
+    cnt = add cnt, c1054
+    !c1054
+    !v1054
+    v1055 = load out+0 as i64
+    c1055 = call @chk(v1055, 0)
+    cnt = add cnt, c1055
+    !c1055
+    !v1055
+    v1056 = load out2+0 as i64
+    c1056 = call @chk(v1056, 0)
+    cnt = add cnt, c1056
+    !c1056
+    !v1056
+    store out+0, 777 as u64
+    v1057 = call @sa_str_utf8_char_at(buf, 1, 5, out)
+    c1057 = call @chk(v1057, 3)
+    cnt = add cnt, c1057
+    !c1057
+    !v1057
+    v1058 = load out+0 as i64
+    c1058 = call @chk(v1058, 0)
+    cnt = add cnt, c1058
+    !c1058
+    !v1058
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v1059 = call @sa_str_utf8_char_range_at(buf, 1, 5, out, out2)
+    c1059 = call @chk(v1059, 3)
+    cnt = add cnt, c1059
+    !c1059
+    !v1059
+    v1060 = load out+0 as i64
+    c1060 = call @chk(v1060, 0)
+    cnt = add cnt, c1060
+    !c1060
+    !v1060
+    v1061 = load out2+0 as i64
+    c1061 = call @chk(v1061, 0)
+    cnt = add cnt, c1061
+    !c1061
+    !v1061
+    store out+0, 777 as u64
+    v1062 = call @sa_str_utf8_char_at(buf, 1, 6, out)
+    c1062 = call @chk(v1062, 3)
+    cnt = add cnt, c1062
+    !c1062
+    !v1062
+    v1063 = load out+0 as i64
+    c1063 = call @chk(v1063, 0)
+    cnt = add cnt, c1063
+    !c1063
+    !v1063
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v1064 = call @sa_str_utf8_char_range_at(buf, 1, 6, out, out2)
+    c1064 = call @chk(v1064, 3)
+    cnt = add cnt, c1064
+    !c1064
+    !v1064
+    v1065 = load out+0 as i64
+    c1065 = call @chk(v1065, 0)
+    cnt = add cnt, c1065
+    !c1065
+    !v1065
+    v1066 = load out2+0 as i64
+    c1066 = call @chk(v1066, 0)
+    cnt = add cnt, c1066
+    !c1066
+    !v1066
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v1067 = call @sa_str_utf8_char_at_byte(buf, 1, 0, out, out2)
+    c1067 = call @chk(v1067, 1)
+    cnt = add cnt, c1067
+    !c1067
+    !v1067
+    v1068 = load out+0 as i64
+    c1068 = call @chk(v1068, 0)
+    cnt = add cnt, c1068
+    !c1068
+    !v1068
+    v1069 = load out2+0 as i64
+    c1069 = call @chk(v1069, 0)
+    cnt = add cnt, c1069
+    !c1069
+    !v1069
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v1070 = call @sa_str_utf8_lossy_next(buf, 1, 0, out, out2)
+    c1070 = call @chk(v1070, 0)
+    cnt = add cnt, c1070
+    !c1070
+    !v1070
+    v1071 = load out+0 as i64
+    c1071 = call @chk(v1071, 65533)
+    cnt = add cnt, c1071
+    !c1071
+    !v1071
+    v1072 = load out2+0 as i64
+    c1072 = call @chk(v1072, 1)
+    cnt = add cnt, c1072
+    !c1072
+    !v1072
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v1073 = call @sa_str_utf8_char_at_byte(buf, 1, 1, out, out2)
+    c1073 = call @chk(v1073, 3)
+    cnt = add cnt, c1073
+    !c1073
+    !v1073
+    v1074 = load out+0 as i64
+    c1074 = call @chk(v1074, 0)
+    cnt = add cnt, c1074
+    !c1074
+    !v1074
+    v1075 = load out2+0 as i64
+    c1075 = call @chk(v1075, 0)
+    cnt = add cnt, c1075
+    !c1075
+    !v1075
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v1076 = call @sa_str_utf8_lossy_next(buf, 1, 1, out, out2)
+    c1076 = call @chk(v1076, 1)
+    cnt = add cnt, c1076
+    !c1076
+    !v1076
+    v1077 = load out+0 as i64
+    c1077 = call @chk(v1077, 0)
+    cnt = add cnt, c1077
+    !c1077
+    !v1077
+    v1078 = load out2+0 as i64
+    c1078 = call @chk(v1078, 0)
+    cnt = add cnt, c1078
+    !c1078
+    !v1078
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v1079 = call @sa_str_utf8_char_at_byte(buf, 1, 2, out, out2)
+    c1079 = call @chk(v1079, 3)
+    cnt = add cnt, c1079
+    !c1079
+    !v1079
+    v1080 = load out+0 as i64
+    c1080 = call @chk(v1080, 0)
+    cnt = add cnt, c1080
+    !c1080
+    !v1080
+    v1081 = load out2+0 as i64
+    c1081 = call @chk(v1081, 0)
+    cnt = add cnt, c1081
+    !c1081
+    !v1081
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v1082 = call @sa_str_utf8_lossy_next(buf, 1, 2, out, out2)
+    c1082 = call @chk(v1082, 1)
+    cnt = add cnt, c1082
+    !c1082
+    !v1082
+    v1083 = load out+0 as i64
+    c1083 = call @chk(v1083, 0)
+    cnt = add cnt, c1083
+    !c1083
+    !v1083
+    v1084 = load out2+0 as i64
+    c1084 = call @chk(v1084, 0)
+    cnt = add cnt, c1084
+    !c1084
+    !v1084
+    return cnt
+
+@case16(buf: ptr, out: ptr, out2: ptr, nullp: ptr, neg1: i64, neg5: i64) -> i64:
+L_ENTRY:
+    cnt = 0 as i64
+    store buf+0, 224 as u8
+    store buf+1, 159 as u8
+    store buf+2, 191 as u8
+    v1085 = call @sa_str_utf8_char_count(buf, 3)
+    c1085 = call @chk(v1085, 0)
+    cnt = add cnt, c1085
+    !c1085
+    !v1085
+    v1086 = call @sa_str_utf8_validate(buf, 3)
+    c1086 = call @chk(v1086, 1)
+    cnt = add cnt, c1086
+    !c1086
+    !v1086
+    store out+0, 777 as u64
+    v1087 = call @sa_str_utf8_char_at(buf, 3, 0, out)
+    c1087 = call @chk(v1087, 3)
+    cnt = add cnt, c1087
+    !c1087
+    !v1087
+    v1088 = load out+0 as i64
+    c1088 = call @chk(v1088, 0)
+    cnt = add cnt, c1088
+    !c1088
+    !v1088
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v1089 = call @sa_str_utf8_char_range_at(buf, 3, 0, out, out2)
+    c1089 = call @chk(v1089, 3)
+    cnt = add cnt, c1089
+    !c1089
+    !v1089
+    v1090 = load out+0 as i64
+    c1090 = call @chk(v1090, 0)
+    cnt = add cnt, c1090
+    !c1090
+    !v1090
+    v1091 = load out2+0 as i64
+    c1091 = call @chk(v1091, 0)
+    cnt = add cnt, c1091
+    !c1091
+    !v1091
+    store out+0, 777 as u64
+    v1092 = call @sa_str_utf8_char_at(buf, 3, 1, out)
+    c1092 = call @chk(v1092, 3)
+    cnt = add cnt, c1092
+    !c1092
+    !v1092
+    v1093 = load out+0 as i64
+    c1093 = call @chk(v1093, 0)
+    cnt = add cnt, c1093
+    !c1093
+    !v1093
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v1094 = call @sa_str_utf8_char_range_at(buf, 3, 1, out, out2)
+    c1094 = call @chk(v1094, 3)
+    cnt = add cnt, c1094
+    !c1094
+    !v1094
+    v1095 = load out+0 as i64
+    c1095 = call @chk(v1095, 0)
+    cnt = add cnt, c1095
+    !c1095
+    !v1095
+    v1096 = load out2+0 as i64
+    c1096 = call @chk(v1096, 0)
+    cnt = add cnt, c1096
+    !c1096
+    !v1096
+    store out+0, 777 as u64
+    v1097 = call @sa_str_utf8_char_at(buf, 3, 2, out)
+    c1097 = call @chk(v1097, 3)
+    cnt = add cnt, c1097
+    !c1097
+    !v1097
+    v1098 = load out+0 as i64
+    c1098 = call @chk(v1098, 0)
+    cnt = add cnt, c1098
+    !c1098
+    !v1098
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v1099 = call @sa_str_utf8_char_range_at(buf, 3, 2, out, out2)
+    c1099 = call @chk(v1099, 3)
+    cnt = add cnt, c1099
+    !c1099
+    !v1099
+    v1100 = load out+0 as i64
+    c1100 = call @chk(v1100, 0)
+    cnt = add cnt, c1100
+    !c1100
+    !v1100
+    v1101 = load out2+0 as i64
+    c1101 = call @chk(v1101, 0)
+    cnt = add cnt, c1101
+    !c1101
+    !v1101
+    store out+0, 777 as u64
+    v1102 = call @sa_str_utf8_char_at(buf, 3, 3, out)
+    c1102 = call @chk(v1102, 3)
+    cnt = add cnt, c1102
+    !c1102
+    !v1102
+    v1103 = load out+0 as i64
+    c1103 = call @chk(v1103, 0)
+    cnt = add cnt, c1103
+    !c1103
+    !v1103
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v1104 = call @sa_str_utf8_char_range_at(buf, 3, 3, out, out2)
+    c1104 = call @chk(v1104, 3)
+    cnt = add cnt, c1104
+    !c1104
+    !v1104
+    v1105 = load out+0 as i64
+    c1105 = call @chk(v1105, 0)
+    cnt = add cnt, c1105
+    !c1105
+    !v1105
+    v1106 = load out2+0 as i64
+    c1106 = call @chk(v1106, 0)
+    cnt = add cnt, c1106
+    !c1106
+    !v1106
+    store out+0, 777 as u64
+    v1107 = call @sa_str_utf8_char_at(buf, 3, 4, out)
+    c1107 = call @chk(v1107, 3)
+    cnt = add cnt, c1107
+    !c1107
+    !v1107
+    v1108 = load out+0 as i64
+    c1108 = call @chk(v1108, 0)
+    cnt = add cnt, c1108
+    !c1108
+    !v1108
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v1109 = call @sa_str_utf8_char_range_at(buf, 3, 4, out, out2)
+    c1109 = call @chk(v1109, 3)
+    cnt = add cnt, c1109
+    !c1109
+    !v1109
+    v1110 = load out+0 as i64
+    c1110 = call @chk(v1110, 0)
+    cnt = add cnt, c1110
+    !c1110
+    !v1110
+    v1111 = load out2+0 as i64
+    c1111 = call @chk(v1111, 0)
+    cnt = add cnt, c1111
+    !c1111
+    !v1111
+    store out+0, 777 as u64
+    v1112 = call @sa_str_utf8_char_at(buf, 3, 5, out)
+    c1112 = call @chk(v1112, 3)
+    cnt = add cnt, c1112
+    !c1112
+    !v1112
+    v1113 = load out+0 as i64
+    c1113 = call @chk(v1113, 0)
+    cnt = add cnt, c1113
+    !c1113
+    !v1113
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v1114 = call @sa_str_utf8_char_range_at(buf, 3, 5, out, out2)
+    c1114 = call @chk(v1114, 3)
+    cnt = add cnt, c1114
+    !c1114
+    !v1114
+    v1115 = load out+0 as i64
+    c1115 = call @chk(v1115, 0)
+    cnt = add cnt, c1115
+    !c1115
+    !v1115
+    v1116 = load out2+0 as i64
+    c1116 = call @chk(v1116, 0)
+    cnt = add cnt, c1116
+    !c1116
+    !v1116
+    store out+0, 777 as u64
+    v1117 = call @sa_str_utf8_char_at(buf, 3, 6, out)
+    c1117 = call @chk(v1117, 3)
+    cnt = add cnt, c1117
+    !c1117
+    !v1117
+    v1118 = load out+0 as i64
+    c1118 = call @chk(v1118, 0)
+    cnt = add cnt, c1118
+    !c1118
+    !v1118
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v1119 = call @sa_str_utf8_char_range_at(buf, 3, 6, out, out2)
+    c1119 = call @chk(v1119, 3)
+    cnt = add cnt, c1119
+    !c1119
+    !v1119
+    v1120 = load out+0 as i64
+    c1120 = call @chk(v1120, 0)
+    cnt = add cnt, c1120
+    !c1120
+    !v1120
+    v1121 = load out2+0 as i64
+    c1121 = call @chk(v1121, 0)
+    cnt = add cnt, c1121
+    !c1121
+    !v1121
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v1122 = call @sa_str_utf8_char_at_byte(buf, 3, 0, out, out2)
+    c1122 = call @chk(v1122, 1)
+    cnt = add cnt, c1122
+    !c1122
+    !v1122
+    v1123 = load out+0 as i64
+    c1123 = call @chk(v1123, 0)
+    cnt = add cnt, c1123
+    !c1123
+    !v1123
+    v1124 = load out2+0 as i64
+    c1124 = call @chk(v1124, 0)
+    cnt = add cnt, c1124
+    !c1124
+    !v1124
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v1125 = call @sa_str_utf8_lossy_next(buf, 3, 0, out, out2)
+    c1125 = call @chk(v1125, 0)
+    cnt = add cnt, c1125
+    !c1125
+    !v1125
+    v1126 = load out+0 as i64
+    c1126 = call @chk(v1126, 65533)
+    cnt = add cnt, c1126
+    !c1126
+    !v1126
+    v1127 = load out2+0 as i64
+    c1127 = call @chk(v1127, 3)
+    cnt = add cnt, c1127
+    !c1127
+    !v1127
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v1128 = call @sa_str_utf8_char_at_byte(buf, 3, 1, out, out2)
+    c1128 = call @chk(v1128, 1)
+    cnt = add cnt, c1128
+    !c1128
+    !v1128
+    v1129 = load out+0 as i64
+    c1129 = call @chk(v1129, 0)
+    cnt = add cnt, c1129
+    !c1129
+    !v1129
+    v1130 = load out2+0 as i64
+    c1130 = call @chk(v1130, 0)
+    cnt = add cnt, c1130
+    !c1130
+    !v1130
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v1131 = call @sa_str_utf8_lossy_next(buf, 3, 1, out, out2)
+    c1131 = call @chk(v1131, 0)
+    cnt = add cnt, c1131
+    !c1131
+    !v1131
+    v1132 = load out+0 as i64
+    c1132 = call @chk(v1132, 65533)
+    cnt = add cnt, c1132
+    !c1132
+    !v1132
+    v1133 = load out2+0 as i64
+    c1133 = call @chk(v1133, 1)
+    cnt = add cnt, c1133
+    !c1133
+    !v1133
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v1134 = call @sa_str_utf8_char_at_byte(buf, 3, 2, out, out2)
+    c1134 = call @chk(v1134, 1)
+    cnt = add cnt, c1134
+    !c1134
+    !v1134
+    v1135 = load out+0 as i64
+    c1135 = call @chk(v1135, 0)
+    cnt = add cnt, c1135
+    !c1135
+    !v1135
+    v1136 = load out2+0 as i64
+    c1136 = call @chk(v1136, 0)
+    cnt = add cnt, c1136
+    !c1136
+    !v1136
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v1137 = call @sa_str_utf8_lossy_next(buf, 3, 2, out, out2)
+    c1137 = call @chk(v1137, 0)
+    cnt = add cnt, c1137
+    !c1137
+    !v1137
+    v1138 = load out+0 as i64
+    c1138 = call @chk(v1138, 65533)
+    cnt = add cnt, c1138
+    !c1138
+    !v1138
+    v1139 = load out2+0 as i64
+    c1139 = call @chk(v1139, 1)
+    cnt = add cnt, c1139
+    !c1139
+    !v1139
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v1140 = call @sa_str_utf8_char_at_byte(buf, 3, 3, out, out2)
+    c1140 = call @chk(v1140, 3)
+    cnt = add cnt, c1140
+    !c1140
+    !v1140
+    v1141 = load out+0 as i64
+    c1141 = call @chk(v1141, 0)
+    cnt = add cnt, c1141
+    !c1141
+    !v1141
+    v1142 = load out2+0 as i64
+    c1142 = call @chk(v1142, 0)
+    cnt = add cnt, c1142
+    !c1142
+    !v1142
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v1143 = call @sa_str_utf8_lossy_next(buf, 3, 3, out, out2)
+    c1143 = call @chk(v1143, 1)
+    cnt = add cnt, c1143
+    !c1143
+    !v1143
+    v1144 = load out+0 as i64
+    c1144 = call @chk(v1144, 0)
+    cnt = add cnt, c1144
+    !c1144
+    !v1144
+    v1145 = load out2+0 as i64
+    c1145 = call @chk(v1145, 0)
+    cnt = add cnt, c1145
+    !c1145
+    !v1145
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v1146 = call @sa_str_utf8_char_at_byte(buf, 3, 4, out, out2)
+    c1146 = call @chk(v1146, 3)
+    cnt = add cnt, c1146
+    !c1146
+    !v1146
+    v1147 = load out+0 as i64
+    c1147 = call @chk(v1147, 0)
+    cnt = add cnt, c1147
+    !c1147
+    !v1147
+    v1148 = load out2+0 as i64
+    c1148 = call @chk(v1148, 0)
+    cnt = add cnt, c1148
+    !c1148
+    !v1148
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v1149 = call @sa_str_utf8_lossy_next(buf, 3, 4, out, out2)
+    c1149 = call @chk(v1149, 1)
+    cnt = add cnt, c1149
+    !c1149
+    !v1149
+    v1150 = load out+0 as i64
+    c1150 = call @chk(v1150, 0)
+    cnt = add cnt, c1150
+    !c1150
+    !v1150
+    v1151 = load out2+0 as i64
+    c1151 = call @chk(v1151, 0)
+    cnt = add cnt, c1151
+    !c1151
+    !v1151
+    return cnt
+
+@case17(buf: ptr, out: ptr, out2: ptr, nullp: ptr, neg1: i64, neg5: i64) -> i64:
+L_ENTRY:
+    cnt = 0 as i64
+    store buf+0, 240 as u8
+    store buf+1, 143 as u8
+    store buf+2, 191 as u8
+    store buf+3, 191 as u8
+    v1152 = call @sa_str_utf8_char_count(buf, 4)
+    c1152 = call @chk(v1152, 0)
+    cnt = add cnt, c1152
+    !c1152
+    !v1152
+    v1153 = call @sa_str_utf8_validate(buf, 4)
+    c1153 = call @chk(v1153, 1)
+    cnt = add cnt, c1153
+    !c1153
+    !v1153
+    store out+0, 777 as u64
+    v1154 = call @sa_str_utf8_char_at(buf, 4, 0, out)
+    c1154 = call @chk(v1154, 3)
+    cnt = add cnt, c1154
+    !c1154
+    !v1154
+    v1155 = load out+0 as i64
+    c1155 = call @chk(v1155, 0)
+    cnt = add cnt, c1155
+    !c1155
+    !v1155
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v1156 = call @sa_str_utf8_char_range_at(buf, 4, 0, out, out2)
+    c1156 = call @chk(v1156, 3)
+    cnt = add cnt, c1156
+    !c1156
+    !v1156
+    v1157 = load out+0 as i64
+    c1157 = call @chk(v1157, 0)
+    cnt = add cnt, c1157
+    !c1157
+    !v1157
+    v1158 = load out2+0 as i64
+    c1158 = call @chk(v1158, 0)
+    cnt = add cnt, c1158
+    !c1158
+    !v1158
+    store out+0, 777 as u64
+    v1159 = call @sa_str_utf8_char_at(buf, 4, 1, out)
+    c1159 = call @chk(v1159, 3)
+    cnt = add cnt, c1159
+    !c1159
+    !v1159
+    v1160 = load out+0 as i64
+    c1160 = call @chk(v1160, 0)
+    cnt = add cnt, c1160
+    !c1160
+    !v1160
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v1161 = call @sa_str_utf8_char_range_at(buf, 4, 1, out, out2)
+    c1161 = call @chk(v1161, 3)
+    cnt = add cnt, c1161
+    !c1161
+    !v1161
+    v1162 = load out+0 as i64
+    c1162 = call @chk(v1162, 0)
+    cnt = add cnt, c1162
+    !c1162
+    !v1162
+    v1163 = load out2+0 as i64
+    c1163 = call @chk(v1163, 0)
+    cnt = add cnt, c1163
+    !c1163
+    !v1163
+    store out+0, 777 as u64
+    v1164 = call @sa_str_utf8_char_at(buf, 4, 2, out)
+    c1164 = call @chk(v1164, 3)
+    cnt = add cnt, c1164
+    !c1164
+    !v1164
+    v1165 = load out+0 as i64
+    c1165 = call @chk(v1165, 0)
+    cnt = add cnt, c1165
+    !c1165
+    !v1165
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v1166 = call @sa_str_utf8_char_range_at(buf, 4, 2, out, out2)
+    c1166 = call @chk(v1166, 3)
+    cnt = add cnt, c1166
+    !c1166
+    !v1166
+    v1167 = load out+0 as i64
+    c1167 = call @chk(v1167, 0)
+    cnt = add cnt, c1167
+    !c1167
+    !v1167
+    v1168 = load out2+0 as i64
+    c1168 = call @chk(v1168, 0)
+    cnt = add cnt, c1168
+    !c1168
+    !v1168
+    store out+0, 777 as u64
+    v1169 = call @sa_str_utf8_char_at(buf, 4, 3, out)
+    c1169 = call @chk(v1169, 3)
+    cnt = add cnt, c1169
+    !c1169
+    !v1169
+    v1170 = load out+0 as i64
+    c1170 = call @chk(v1170, 0)
+    cnt = add cnt, c1170
+    !c1170
+    !v1170
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v1171 = call @sa_str_utf8_char_range_at(buf, 4, 3, out, out2)
+    c1171 = call @chk(v1171, 3)
+    cnt = add cnt, c1171
+    !c1171
+    !v1171
+    v1172 = load out+0 as i64
+    c1172 = call @chk(v1172, 0)
+    cnt = add cnt, c1172
+    !c1172
+    !v1172
+    v1173 = load out2+0 as i64
+    c1173 = call @chk(v1173, 0)
+    cnt = add cnt, c1173
+    !c1173
+    !v1173
+    store out+0, 777 as u64
+    v1174 = call @sa_str_utf8_char_at(buf, 4, 4, out)
+    c1174 = call @chk(v1174, 3)
+    cnt = add cnt, c1174
+    !c1174
+    !v1174
+    v1175 = load out+0 as i64
+    c1175 = call @chk(v1175, 0)
+    cnt = add cnt, c1175
+    !c1175
+    !v1175
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v1176 = call @sa_str_utf8_char_range_at(buf, 4, 4, out, out2)
+    c1176 = call @chk(v1176, 3)
+    cnt = add cnt, c1176
+    !c1176
+    !v1176
+    v1177 = load out+0 as i64
+    c1177 = call @chk(v1177, 0)
+    cnt = add cnt, c1177
+    !c1177
+    !v1177
+    v1178 = load out2+0 as i64
+    c1178 = call @chk(v1178, 0)
+    cnt = add cnt, c1178
+    !c1178
+    !v1178
+    store out+0, 777 as u64
+    v1179 = call @sa_str_utf8_char_at(buf, 4, 5, out)
+    c1179 = call @chk(v1179, 3)
+    cnt = add cnt, c1179
+    !c1179
+    !v1179
+    v1180 = load out+0 as i64
+    c1180 = call @chk(v1180, 0)
+    cnt = add cnt, c1180
+    !c1180
+    !v1180
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v1181 = call @sa_str_utf8_char_range_at(buf, 4, 5, out, out2)
+    c1181 = call @chk(v1181, 3)
+    cnt = add cnt, c1181
+    !c1181
+    !v1181
+    v1182 = load out+0 as i64
+    c1182 = call @chk(v1182, 0)
+    cnt = add cnt, c1182
+    !c1182
+    !v1182
+    v1183 = load out2+0 as i64
+    c1183 = call @chk(v1183, 0)
+    cnt = add cnt, c1183
+    !c1183
+    !v1183
+    store out+0, 777 as u64
+    v1184 = call @sa_str_utf8_char_at(buf, 4, 6, out)
+    c1184 = call @chk(v1184, 3)
+    cnt = add cnt, c1184
+    !c1184
+    !v1184
+    v1185 = load out+0 as i64
+    c1185 = call @chk(v1185, 0)
+    cnt = add cnt, c1185
+    !c1185
+    !v1185
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v1186 = call @sa_str_utf8_char_range_at(buf, 4, 6, out, out2)
+    c1186 = call @chk(v1186, 3)
+    cnt = add cnt, c1186
+    !c1186
+    !v1186
+    v1187 = load out+0 as i64
+    c1187 = call @chk(v1187, 0)
+    cnt = add cnt, c1187
+    !c1187
+    !v1187
+    v1188 = load out2+0 as i64
+    c1188 = call @chk(v1188, 0)
+    cnt = add cnt, c1188
+    !c1188
+    !v1188
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v1189 = call @sa_str_utf8_char_at_byte(buf, 4, 0, out, out2)
+    c1189 = call @chk(v1189, 1)
+    cnt = add cnt, c1189
+    !c1189
+    !v1189
+    v1190 = load out+0 as i64
+    c1190 = call @chk(v1190, 0)
+    cnt = add cnt, c1190
+    !c1190
+    !v1190
+    v1191 = load out2+0 as i64
+    c1191 = call @chk(v1191, 0)
+    cnt = add cnt, c1191
+    !c1191
+    !v1191
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v1192 = call @sa_str_utf8_lossy_next(buf, 4, 0, out, out2)
+    c1192 = call @chk(v1192, 0)
+    cnt = add cnt, c1192
+    !c1192
+    !v1192
+    v1193 = load out+0 as i64
+    c1193 = call @chk(v1193, 65533)
+    cnt = add cnt, c1193
+    !c1193
+    !v1193
+    v1194 = load out2+0 as i64
+    c1194 = call @chk(v1194, 4)
+    cnt = add cnt, c1194
+    !c1194
+    !v1194
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v1195 = call @sa_str_utf8_char_at_byte(buf, 4, 1, out, out2)
+    c1195 = call @chk(v1195, 1)
+    cnt = add cnt, c1195
+    !c1195
+    !v1195
+    v1196 = load out+0 as i64
+    c1196 = call @chk(v1196, 0)
+    cnt = add cnt, c1196
+    !c1196
+    !v1196
+    v1197 = load out2+0 as i64
+    c1197 = call @chk(v1197, 0)
+    cnt = add cnt, c1197
+    !c1197
+    !v1197
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v1198 = call @sa_str_utf8_lossy_next(buf, 4, 1, out, out2)
+    c1198 = call @chk(v1198, 0)
+    cnt = add cnt, c1198
+    !c1198
+    !v1198
+    v1199 = load out+0 as i64
+    c1199 = call @chk(v1199, 65533)
+    cnt = add cnt, c1199
+    !c1199
+    !v1199
+    v1200 = load out2+0 as i64
+    c1200 = call @chk(v1200, 1)
+    cnt = add cnt, c1200
+    !c1200
+    !v1200
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v1201 = call @sa_str_utf8_char_at_byte(buf, 4, 2, out, out2)
+    c1201 = call @chk(v1201, 1)
+    cnt = add cnt, c1201
+    !c1201
+    !v1201
+    v1202 = load out+0 as i64
+    c1202 = call @chk(v1202, 0)
+    cnt = add cnt, c1202
+    !c1202
+    !v1202
+    v1203 = load out2+0 as i64
+    c1203 = call @chk(v1203, 0)
+    cnt = add cnt, c1203
+    !c1203
+    !v1203
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v1204 = call @sa_str_utf8_lossy_next(buf, 4, 2, out, out2)
+    c1204 = call @chk(v1204, 0)
+    cnt = add cnt, c1204
+    !c1204
+    !v1204
+    v1205 = load out+0 as i64
+    c1205 = call @chk(v1205, 65533)
+    cnt = add cnt, c1205
+    !c1205
+    !v1205
+    v1206 = load out2+0 as i64
+    c1206 = call @chk(v1206, 1)
+    cnt = add cnt, c1206
+    !c1206
+    !v1206
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v1207 = call @sa_str_utf8_char_at_byte(buf, 4, 3, out, out2)
+    c1207 = call @chk(v1207, 1)
+    cnt = add cnt, c1207
+    !c1207
+    !v1207
+    v1208 = load out+0 as i64
+    c1208 = call @chk(v1208, 0)
+    cnt = add cnt, c1208
+    !c1208
+    !v1208
+    v1209 = load out2+0 as i64
+    c1209 = call @chk(v1209, 0)
+    cnt = add cnt, c1209
+    !c1209
+    !v1209
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v1210 = call @sa_str_utf8_lossy_next(buf, 4, 3, out, out2)
+    c1210 = call @chk(v1210, 0)
+    cnt = add cnt, c1210
+    !c1210
+    !v1210
+    v1211 = load out+0 as i64
+    c1211 = call @chk(v1211, 65533)
+    cnt = add cnt, c1211
+    !c1211
+    !v1211
+    v1212 = load out2+0 as i64
+    c1212 = call @chk(v1212, 1)
+    cnt = add cnt, c1212
+    !c1212
+    !v1212
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v1213 = call @sa_str_utf8_char_at_byte(buf, 4, 4, out, out2)
+    c1213 = call @chk(v1213, 3)
+    cnt = add cnt, c1213
+    !c1213
+    !v1213
+    v1214 = load out+0 as i64
+    c1214 = call @chk(v1214, 0)
+    cnt = add cnt, c1214
+    !c1214
+    !v1214
+    v1215 = load out2+0 as i64
+    c1215 = call @chk(v1215, 0)
+    cnt = add cnt, c1215
+    !c1215
+    !v1215
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v1216 = call @sa_str_utf8_lossy_next(buf, 4, 4, out, out2)
+    c1216 = call @chk(v1216, 1)
+    cnt = add cnt, c1216
+    !c1216
+    !v1216
+    v1217 = load out+0 as i64
+    c1217 = call @chk(v1217, 0)
+    cnt = add cnt, c1217
+    !c1217
+    !v1217
+    v1218 = load out2+0 as i64
+    c1218 = call @chk(v1218, 0)
+    cnt = add cnt, c1218
+    !c1218
+    !v1218
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v1219 = call @sa_str_utf8_char_at_byte(buf, 4, 5, out, out2)
+    c1219 = call @chk(v1219, 3)
+    cnt = add cnt, c1219
+    !c1219
+    !v1219
+    v1220 = load out+0 as i64
+    c1220 = call @chk(v1220, 0)
+    cnt = add cnt, c1220
+    !c1220
+    !v1220
+    v1221 = load out2+0 as i64
+    c1221 = call @chk(v1221, 0)
+    cnt = add cnt, c1221
+    !c1221
+    !v1221
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v1222 = call @sa_str_utf8_lossy_next(buf, 4, 5, out, out2)
+    c1222 = call @chk(v1222, 1)
+    cnt = add cnt, c1222
+    !c1222
+    !v1222
+    v1223 = load out+0 as i64
+    c1223 = call @chk(v1223, 0)
+    cnt = add cnt, c1223
+    !c1223
+    !v1223
+    v1224 = load out2+0 as i64
+    c1224 = call @chk(v1224, 0)
+    cnt = add cnt, c1224
+    !c1224
+    !v1224
+    return cnt
+
+@case18(buf: ptr, out: ptr, out2: ptr, nullp: ptr, neg1: i64, neg5: i64) -> i64:
+L_ENTRY:
+    cnt = 0 as i64
+    store buf+0, 97 as u8
+    store buf+1, 195 as u8
+    store buf+2, 169 as u8
+    store buf+3, 226 as u8
+    store buf+4, 130 as u8
+    store buf+5, 172 as u8
+    store buf+6, 240 as u8
+    store buf+7, 159 as u8
+    store buf+8, 152 as u8
+    store buf+9, 128 as u8
+    store buf+10, 98 as u8
+    v1225 = call @sa_str_utf8_char_count(buf, 0)
+    c1225 = call @chk(v1225, 0)
+    cnt = add cnt, c1225
+    !c1225
+    !v1225
+    v1226 = call @sa_str_utf8_validate(buf, 0)
+    c1226 = call @chk(v1226, 0)
+    cnt = add cnt, c1226
+    !c1226
+    !v1226
+    v1227 = call @sa_str_utf8_char_count(nullp, 0)
+    c1227 = call @chk(v1227, 0)
+    cnt = add cnt, c1227
+    !c1227
+    !v1227
+    v1228 = call @sa_str_utf8_validate(nullp, 0)
+    c1228 = call @chk(v1228, 0)
+    cnt = add cnt, c1228
+    !c1228
+    !v1228
+    v1229 = call @sa_str_utf8_char_count(nullp, 3)
+    c1229 = call @chk(v1229, 0)
+    cnt = add cnt, c1229
+    !c1229
+    !v1229
+    v1230 = call @sa_str_utf8_validate(nullp, 3)
+    c1230 = call @chk(v1230, 1)
+    cnt = add cnt, c1230
+    !c1230
+    !v1230
+    v1231 = call @sa_str_utf8_char_count(buf, neg5)
+    c1231 = call @chk(v1231, 0)
+    cnt = add cnt, c1231
+    !c1231
+    !v1231
+    v1232 = call @sa_str_utf8_validate(buf, neg5)
+    c1232 = call @chk(v1232, 0)
+    cnt = add cnt, c1232
+    !c1232
+    !v1232
+    v1233 = call @sa_str_utf8_char_count(buf, 5)
+    c1233 = call @chk(v1233, 0)
+    cnt = add cnt, c1233
+    !c1233
+    !v1233
+    v1234 = call @sa_str_utf8_validate(buf, 5)
+    c1234 = call @chk(v1234, 1)
+    cnt = add cnt, c1234
+    !c1234
+    !v1234
+    store out+0, 777 as u64
+    v1235 = call @sa_str_utf8_char_at(buf, 11, neg1, out)
+    c1235 = call @chk(v1235, 3)
+    cnt = add cnt, c1235
+    !c1235
+    !v1235
+    v1236 = load out+0 as i64
+    c1236 = call @chk(v1236, 0)
+    cnt = add cnt, c1236
+    !c1236
+    !v1236
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v1237 = call @sa_str_utf8_char_range_at(buf, 11, neg1, out, out2)
+    c1237 = call @chk(v1237, 3)
+    cnt = add cnt, c1237
+    !c1237
+    !v1237
+    v1238 = load out2+0 as i64
+    c1238 = call @chk(v1238, 0)
+    cnt = add cnt, c1238
+    !c1238
+    !v1238
+    v1239 = load out+0 as i64
+    c1239 = call @chk(v1239, 0)
+    cnt = add cnt, c1239
+    !c1239
+    !v1239
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v1240 = call @sa_str_utf8_char_at_byte(buf, 11, neg1, out, out2)
+    c1240 = call @chk(v1240, 3)
+    cnt = add cnt, c1240
+    !c1240
+    !v1240
+    v1241 = load out+0 as i64
+    c1241 = call @chk(v1241, 0)
+    cnt = add cnt, c1241
+    !c1241
+    !v1241
+    v1242 = load out2+0 as i64
+    c1242 = call @chk(v1242, 0)
+    cnt = add cnt, c1242
+    !c1242
+    !v1242
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v1243 = call @sa_str_utf8_char_at_byte(nullp, 3, 0, out, out2)
+    c1243 = call @chk(v1243, 3)
+    cnt = add cnt, c1243
+    !c1243
+    !v1243
+    v1244 = load out+0 as i64
+    c1244 = call @chk(v1244, 0)
+    cnt = add cnt, c1244
+    !c1244
+    !v1244
+    v1245 = load out2+0 as i64
+    c1245 = call @chk(v1245, 0)
+    cnt = add cnt, c1245
+    !c1245
+    !v1245
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v1246 = call @sa_str_utf8_char_at_byte(nullp, 0, 0, out, out2)
+    c1246 = call @chk(v1246, 3)
+    cnt = add cnt, c1246
+    !c1246
+    !v1246
+    v1247 = load out+0 as i64
+    c1247 = call @chk(v1247, 0)
+    cnt = add cnt, c1247
+    !c1247
+    !v1247
+    v1248 = load out2+0 as i64
+    c1248 = call @chk(v1248, 0)
+    cnt = add cnt, c1248
+    !c1248
+    !v1248
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v1249 = call @sa_str_utf8_lossy_next(buf, 11, neg1, out, out2)
+    c1249 = call @chk(v1249, 1)
+    cnt = add cnt, c1249
+    !c1249
+    !v1249
+    v1250 = load out+0 as i64
+    c1250 = call @chk(v1250, 0)
+    cnt = add cnt, c1250
+    !c1250
+    !v1250
+    v1251 = load out2+0 as i64
+    c1251 = call @chk(v1251, 0)
+    cnt = add cnt, c1251
+    !c1251
+    !v1251
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v1252 = call @sa_str_utf8_lossy_next(nullp, 3, 0, out, out2)
+    c1252 = call @chk(v1252, 1)
+    cnt = add cnt, c1252
+    !c1252
+    !v1252
+    v1253 = load out+0 as i64
+    c1253 = call @chk(v1253, 0)
+    cnt = add cnt, c1253
+    !c1253
+    !v1253
+    v1254 = load out2+0 as i64
+    c1254 = call @chk(v1254, 0)
+    cnt = add cnt, c1254
+    !c1254
+    !v1254
+    store out+0, 777 as u64
+    store out2+0, 888 as u64
+    v1255 = call @sa_str_utf8_lossy_next(nullp, 0, 0, out, out2)
+    c1255 = call @chk(v1255, 1)
+    cnt = add cnt, c1255
+    !c1255
+    !v1255
+    v1256 = load out+0 as i64
+    c1256 = call @chk(v1256, 0)
+    cnt = add cnt, c1256
+    !c1256
+    !v1256
+    v1257 = load out2+0 as i64
+    c1257 = call @chk(v1257, 0)
+    cnt = add cnt, c1257
+    !c1257
+    !v1257
+    return cnt
+@main() -> i32:
+L_ENTRY:
+    cnt = 0 as i64
+    buf = alloc 64
+    out = alloc 8
+    out2 = alloc 8
+    nullp = 0 as ptr
+    neg1 = sub 0, 1
+    neg5 = sub 0, 5
+    r0 = call @case0(buf, out, out2, nullp, neg1, neg5)
+    cnt = add cnt, r0
+    !r0
+    r1 = call @case1(buf, out, out2, nullp, neg1, neg5)
+    cnt = add cnt, r1
+    !r1
+    r2 = call @case2(buf, out, out2, nullp, neg1, neg5)
+    cnt = add cnt, r2
+    !r2
+    r3 = call @case3(buf, out, out2, nullp, neg1, neg5)
+    cnt = add cnt, r3
+    !r3
+    r4 = call @case4(buf, out, out2, nullp, neg1, neg5)
+    cnt = add cnt, r4
+    !r4
+    r5 = call @case5(buf, out, out2, nullp, neg1, neg5)
+    cnt = add cnt, r5
+    !r5
+    r6 = call @case6(buf, out, out2, nullp, neg1, neg5)
+    cnt = add cnt, r6
+    !r6
+    r7 = call @case7(buf, out, out2, nullp, neg1, neg5)
+    cnt = add cnt, r7
+    !r7
+    r8 = call @case8(buf, out, out2, nullp, neg1, neg5)
+    cnt = add cnt, r8
+    !r8
+    r9 = call @case9(buf, out, out2, nullp, neg1, neg5)
+    cnt = add cnt, r9
+    !r9
+    r10 = call @case10(buf, out, out2, nullp, neg1, neg5)
+    cnt = add cnt, r10
+    !r10
+    r11 = call @case11(buf, out, out2, nullp, neg1, neg5)
+    cnt = add cnt, r11
+    !r11
+    r12 = call @case12(buf, out, out2, nullp, neg1, neg5)
+    cnt = add cnt, r12
+    !r12
+    r13 = call @case13(buf, out, out2, nullp, neg1, neg5)
+    cnt = add cnt, r13
+    !r13
+    r14 = call @case14(buf, out, out2, nullp, neg1, neg5)
+    cnt = add cnt, r14
+    !r14
+    r15 = call @case15(buf, out, out2, nullp, neg1, neg5)
+    cnt = add cnt, r15
+    !r15
+    r16 = call @case16(buf, out, out2, nullp, neg1, neg5)
+    cnt = add cnt, r16
+    !r16
+    r17 = call @case17(buf, out, out2, nullp, neg1, neg5)
+    cnt = add cnt, r17
+    !r17
+    r18 = call @case18(buf, out, out2, nullp, neg1, neg5)
+    cnt = add cnt, r18
+    !r18
+    done = eq cnt, 1257
+    br done -> L_OK, L_ERR
+L_OK:
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1

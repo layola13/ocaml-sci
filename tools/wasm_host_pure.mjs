@@ -5644,5 +5644,157 @@ export function makePureEnv(H) {
       return bbBufs.delete(bbKey(h)) ? 0n : 2n;
     },
   });
+  // ---- str_utf8 family (unit 61a; interp sa_str_utf8_*) ----
+  // Strict scalar decoder mirroring interp utf8_scalar_at (no
+  // TextDecoder): leads C2-DF/E0-EF/F0-F4 only, second-byte range
+  // checks reject overlongs (E0/F0), surrogates (ED) and
+  // >U+10FFFF (F4). len <= 0 reads as empty even for a null ptr
+  // (interp bytes_of_ptr); len > 0 with null/bad ptr fails per
+  // entry. char_count invalid -> 0 (same as empty); validate
+  // 0 ok / 1 bad; char_at/char_range_at out-of-range, negative
+  // index or invalid-before-target -> 3 with outs zeroed first;
+  // char_at_byte invalid-in-range -> 1, at/past end or negative
+  // -> 3; lossy_next at/past end or negative -> 1, invalid ->
+  // U+FFFD with interp utf8_lossy_width (expected width capped
+  // by continuation bytes present; second-byte range violations
+  // still consume the full expected width).
+  const suI63 = (v) => Number(BigInt.asIntN(63, BigInt(v)));
+  const suBytes = (ptr, len) => {
+    const n = suI63(len);
+    if (n <= 0) return Buffer.alloc(0);
+    if (BigInt(ptr) === 0n) throw new Error("null ptr");
+    return memBytes(ptr, BigInt(n));
+  };
+  const suScalar = (s, i) => {
+    const n = s.length;
+    if (i < 0) throw new Error("negative index");
+    if (i >= n) return null;
+    const b0 = s[i];
+    if (b0 < 0x80) return [b0, 1];
+    const width = b0 >= 0xc2 && b0 <= 0xdf ? 2
+      : b0 >= 0xe0 && b0 <= 0xef ? 3
+      : b0 >= 0xf0 && b0 <= 0xf4 ? 4 : 0;
+    if (width === 0 || i + width > n) return null;
+    const b1 = s[i + 1];
+    if (b1 < 0x80 || b1 > 0xbf) return null;
+    if (width === 2) return [((b0 & 0x1f) << 6) | (b1 & 0x3f), 2];
+    const b2 = s[i + 2];
+    if (b2 < 0x80 || b2 > 0xbf) return null;
+    if (width === 3) {
+      if ((b0 === 0xe0 && b1 < 0xa0) || (b0 === 0xed && b1 >= 0xa0))
+        return null;
+      return [((b0 & 0x0f) << 12) | ((b1 & 0x3f) << 6) | (b2 & 0x3f), 3];
+    }
+    const b3 = s[i + 3];
+    if (b3 < 0x80 || b3 > 0xbf) return null;
+    if ((b0 === 0xf0 && b1 < 0x90) || (b0 === 0xf4 && b1 >= 0x90))
+      return null;
+    return [((b0 & 0x07) << 18) | ((b1 & 0x3f) << 12) |
+            ((b2 & 0x3f) << 6) | (b3 & 0x3f), 4];
+  };
+  const suLossyWidth = (s, i) => {
+    const b0 = s[i];
+    const expected = b0 >= 0xc2 && b0 <= 0xdf ? 2
+      : b0 >= 0xe0 && b0 <= 0xef ? 3
+      : b0 >= 0xf0 && b0 <= 0xf4 ? 4 : 1;
+    let w = 1;
+    while (w < expected && i + w < s.length &&
+           s[i + w] >= 0x80 && s[i + w] <= 0xbf) w++;
+    return w;
+  };
+  Object.assign(env, {
+    sa_str_utf8_char_count(ptr, len) {
+      try {
+        const s = suBytes(ptr, len);
+        let i = 0, acc = 0;
+        while (i < s.length) {
+          const r = suScalar(s, i);
+          if (r === null) return 0n;
+          i += r[1]; acc++;
+        }
+        return BigInt(acc);
+      } catch { return 0n; }
+    },
+    sa_str_utf8_validate(ptr, len) {
+      try {
+        const s = suBytes(ptr, len);
+        let i = 0;
+        while (i < s.length) {
+          const r = suScalar(s, i);
+          if (r === null) return 1n;
+          i += r[1];
+        }
+        return 0n;
+      } catch { return 1n; }
+    },
+    sa_str_utf8_char_at(ptr, len, cidx, out) {
+      storeU64(out, 0n);
+      try {
+        const s = suBytes(ptr, len);
+        const want = suI63(cidx);
+        let i = 0, cur = 0;
+        while (i < s.length) {
+          const r = suScalar(s, i);
+          if (r === null) return 3n;
+          if (cur === want) { storeU64(out, BigInt(r[0])); return 0n; }
+          i += r[1]; cur++;
+        }
+        return 3n;
+      } catch { return 3n; }
+    },
+    sa_str_utf8_char_at_byte(ptr, len, bidx, outCp, outW) {
+      storeU64(outCp, 0n);
+      storeU64(outW, 0n);
+      try {
+        const s = suBytes(ptr, len);
+        const at = suI63(bidx);
+        const r = suScalar(s, at);
+        if (r !== null) {
+          storeU64(outCp, BigInt(r[0]));
+          storeU64(outW, BigInt(r[1]));
+          return 0n;
+        }
+        return at >= s.length ? 3n : 1n;
+      } catch { return 3n; }
+    },
+    sa_str_utf8_lossy_next(ptr, len, bidx, outCp, outW) {
+      storeU64(outCp, 0n);
+      storeU64(outW, 0n);
+      try {
+        const s = suBytes(ptr, len);
+        const at = suI63(bidx);
+        if (at >= s.length) return 1n;
+        const r = suScalar(s, at);
+        if (r !== null) {
+          storeU64(outCp, BigInt(r[0]));
+          storeU64(outW, BigInt(r[1]));
+        } else {
+          storeU64(outCp, 65533n);
+          storeU64(outW, BigInt(suLossyWidth(s, at)));
+        }
+        return 0n;
+      } catch { return 1n; }
+    },
+    sa_str_utf8_char_range_at(ptr, len, cidx, outStart, outW) {
+      storeU64(outStart, 0n);
+      storeU64(outW, 0n);
+      try {
+        const s = suBytes(ptr, len);
+        const want = suI63(cidx);
+        let i = 0, cur = 0;
+        while (i < s.length) {
+          const r = suScalar(s, i);
+          if (r === null) return 3n;
+          if (cur === want) {
+            storeU64(outStart, BigInt(i));
+            storeU64(outW, BigInt(r[1]));
+            return 0n;
+          }
+          i += r[1]; cur++;
+        }
+        return 3n;
+      } catch { return 3n; }
+    },
+  });
   return env;
 }
