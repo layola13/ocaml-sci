@@ -1323,9 +1323,10 @@ HAVING 仍只收单列/聚合形），JOIN ON 表达式、
 INSERT VALUES 表达式、ORDER BY 单独整数序数
 均报错 1。? 参数按书写序跨 SELECT 项、WHERE
 （含子查询）、ORDER BY、LIMIT/OFFSET 绑定，未
-绑定为 NULL 同既有。CASE、CAST、字符串拼接
+绑定为 NULL 同既有。CAST、字符串拼接
 ||、.5/5./指数/十六进制/blob literal 均界外
-报错 1（标量函数调用见单元 76）。路径面：exec/
+报错 1（标量函数调用见单元 76、CASE 见单元
+77）。路径面：exec/
 query_json/prepare+bind+step_json/sqlite3_prepare
 +step 同既有口径，坏形/未知列/歧义报错 1 且 out
 槽清零，prepare 只校验引用不求值。real 绝对值
@@ -1398,6 +1399,56 @@ ulp 仍可与 SQLite 更宽缩放差，明记偏离。
 ASM 函数节点 kind 4（arg roots[8] 于节点
 +16、nargs 于 +80、函数 id 于 +8），既有
 布局不动，
+sqlite CASE 表达式（单元 77，interp 与 ASM
+同语义，丑小鸭自定方向）：CASE [base] WHEN
+... THEN 值 [WHEN ...] [ELSE 值] END 为表达式
+节点，组合面同单元 75/76（SELECT 项无别名列名
+为原文子串、WHERE 比较两侧含子查询内层、
+ORDER BY 键、DISTINCT、JOIN 项/WHERE 限定与
+歧义同单元 68、UNION 两分支、INSERT..SELECT
+项列不带限定、UPDATE SET 按更新前行求值）；
+聚合/GROUP BY/HAVING 混用、聚合参数、IS/
+BETWEEN/IN/LIKE/GLOB 左侧、JOIN ON、INSERT
+VALUES、LIMIT 内 CASE 均报错 1 且 out 槽清零、
+不造行。简单形 base 只求值一次、与各 WHEN 值
+按既有等值比较（NULL/NaN 永不命中、int/real
+数值等值、text/blob 同类字节、异类不等）；
+搜索形每 WHEN 恰一个条件：表达式真值（数值
+前缀转换、非零为真、NULL/NaN 为假，同
+SQLite，如 '1x' 真、'x' 假）、比较 expr op
+expr（六算子）、IS [NOT] NULL、IS [NOT] 表达式、
+[NOT] BETWEEN 表达式 AND 表达式、[NOT] IN
+（至多 8 个 value、空表可、无子查询）、[NOT]
+LIKE/GLOB value（LIKE 可 ESCAPE 'c'）——即
+WHERE 条件同套而左右推广为表达式（LIKE/GLOB
+参与口径同 WHERE：仅 text/blob，数值左侧不
+命中，SQLite 会转换、明记既有偏离延续）。
+WHEN 内 AND/OR/NOT 复合条件与括号条件界外
+报错 1（SQLite 合法、明记偏离，改用多 WHEN
+或嵌套 CASE）。短路求值：WHEN 依序判定、只
+求值命中 THEN 或 ELSE，未走分支不求值（除零
+出 NULL 亦然）；无 ELSE 出 NULL，各分支异类
+原样返回不强制类型。? 按书写序绑定、未走
+分支参数仍占位计数、未绑定为 NULL。节点计
+数：CASE 节点、每 WHEN、每搜索条件、IN 每
+value、LIKE/GLOB pattern value 各计 1 加子树，
+仍受每表达式 32 节点、每语句节点池 512 约束
+（WHEN 无单独界，极小形简单形至多 10 个、
+搜索形至多 7 个，恰界可达）；CASE 嵌套计一
+层深度（同函数调用），与括号/一元/函数共用
+深度 16。字面 LIKE pattern 悬空 escape、字面
+GLOB pattern 坏字符类解析时报错 1；? pattern
+悬空/坏类使该条件为假（双侧一致、明记偏离
+WHERE/SQLite 的报错口径，因短路求值无错误
+通道）。CASE/WHEN/THEN/ELSE/END 在表达式
+位置为保留字（同名列不可用，明记偏离）。
+坏形（缺 END/THEN、WHEN 无条件、ELSE 后再
+WHEN、超界、未知列含未走分支、限定错误等）
+报错 1 槽清零；prepare 只校验形与引用，step
+同既有。ASM CASE/WHEN/pred/IN item 为节点
+kind 5/6/7/8 链式存于既有节点池（pred op
+复用 cond_apply 编码、20 为真值），既有布局
+不动，
 sys 文件内在函数与 sa_std_read.
 sa_std 声明 extern 已全覆盖；剩余工作为语料回归、边界加固与性能。
 
