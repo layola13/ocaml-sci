@@ -3205,6 +3205,80 @@ let peephole_once (n_params : int) (s : string) : string =
       end
       else raise Exit (* tee of a dropped local: cannot happen *)
     in
+    (* unit 34: innermost enclosing construct per instruction
+       (0 = function body), for br-0-to-end deletion: br to a
+       block/if whose end follows immediately is fallthrough,
+       br to a loop is the back edge and must stay *)
+    let innermost = Array.make (Array.length insts) 0 in
+    let cstack = ref [] in
+    Array.iteri
+      (fun idx (op, _, _, _) ->
+         innermost.(idx) <-
+           (match !cstack with [] -> 0 | c :: _ -> c);
+         match op with
+         | 0x02 | 0x03 | 0x04 -> cstack := op :: !cstack
+         | 0x0b ->
+             (match !cstack with _ :: t -> cstack := t | [] -> ())
+         | _ -> ())
+      insts;
+    (* unit 34: const;const;binop/cmp folding (no div/rem: trap
+       semantics; shifts mask like the hardware) *)
+    let const_fold k =
+      if k + 2 >= Array.length insts then None
+      else
+        let (o1, a, _, _) = insts.(k) in
+        let (o2, b, _, _) = insts.(k + 1) in
+        let (o3, _, _, _) = insts.(k + 2) in
+        if o1 <> o2 || (o1 <> 0x41 && o1 <> 0x42) then None
+        else
+          let bits = if o1 = 0x41 then 32 else 64 in
+          (* i32 operands arrive sign-extended; mask for the
+             unsigned/rotate/shift-logical ops, keep a/b signed
+             for signed compares and shr_s *)
+          let mask = if bits = 32 then 0xffffffffL else -1L in
+          let ua = Int64.logand a mask and ub = Int64.logand b mask in
+          let sh = Int64.to_int b land (bits - 1) in
+          let cmp f = Some (true, if f then 1L else 0L) in
+          let r =
+            match (bits, o3) with
+            | _, (0x6a | 0x7c) -> Some (false, Int64.add a b)
+            | _, (0x6b | 0x7d) -> Some (false, Int64.sub a b)
+            | _, (0x6c | 0x7e) -> Some (false, Int64.mul a b)
+            | _, (0x71 | 0x83) -> Some (false, Int64.logand a b)
+            | _, (0x72 | 0x84) -> Some (false, Int64.logor a b)
+            | _, (0x73 | 0x85) -> Some (false, Int64.logxor a b)
+            | _, (0x74 | 0x86) -> Some (false, Int64.shift_left a sh)
+            | _, (0x75 | 0x87) -> Some (false, Int64.shift_right a sh)
+            | _, (0x76 | 0x88) ->
+                Some (false, Int64.shift_right_logical ua sh)
+            | _, (0x77 | 0x89) ->
+                Some (false, Int64.logor (Int64.shift_left ua sh)
+                        (Int64.shift_right_logical ua (bits - sh)))
+            | _, (0x78 | 0x8a) ->
+                Some (false, Int64.logor (Int64.shift_right_logical ua sh)
+                        (Int64.shift_left ua (bits - sh)))
+            | _, (0x46 | 0x51) -> cmp (a = b)
+            | _, (0x47 | 0x52) -> cmp (a <> b)
+            | _, (0x48 | 0x53) -> cmp (Int64.compare a b < 0)
+            | _, (0x49 | 0x54) -> cmp (Int64.unsigned_compare ua ub < 0)
+            | _, (0x4a | 0x55) -> cmp (Int64.compare a b > 0)
+            | _, (0x4b | 0x56) -> cmp (Int64.unsigned_compare ua ub > 0)
+            | _, (0x4c | 0x57) -> cmp (Int64.compare a b <= 0)
+            | _, (0x4d | 0x58) -> cmp (Int64.unsigned_compare ua ub <= 0)
+            | _, (0x4e | 0x59) -> cmp (Int64.compare a b >= 0)
+            | _, (0x4f | 0x5a) -> cmp (Int64.unsigned_compare ua ub >= 0)
+            | _ -> None
+          in
+          match r with
+          | Some (is_i32, v) ->
+              let v =
+                if bits = 32 && not is_i32
+                then Int64.shift_right (Int64.shift_left v 32) 32
+                else v
+              in
+              Some (is_i32 || bits = 32, v)
+          | None -> None
+    in
     let k = ref 0 in
     while !k < Array.length insts do
       let (op, operand, start, stop) = insts.(!k) in
@@ -3212,6 +3286,20 @@ let peephole_once (n_params : int) (s : string) : string =
         if !k + 1 < Array.length insts then Some insts.(!k + 1) else None
       in
       match (op, next) with
+      | 0x0f, Some (0x0b, _, _, _)
+        when !k = Array.length insts - 2 ->
+          (* unit 34: return before the function end is fallthrough *)
+          incr k
+      | 0x0c, Some (0x0b, _, _, _)
+        when operand = 0L
+             && (innermost.(!k) = 0x02 || innermost.(!k) = 0x04) ->
+          (* unit 34: br 0 to the immediately following end *)
+          incr k
+      | (0x41 | 0x42), _ when const_fold !k <> None ->
+          let (is_i32, v) = Option.get (const_fold !k) in
+          byte out (if is_i32 then 0x41 else 0x42);
+          sleb out v;
+          k := !k + 3
       | 0x21, Some (0x20, operand2, _, _)
         when operand = operand2 ->
           (* tee target is kept by classification (get+set) *)
