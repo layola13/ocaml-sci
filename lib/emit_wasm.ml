@@ -308,16 +308,33 @@ let build_layout (m : module_) : layout =
   let defined =
     List.filter (fun s -> Hashtbl.mem reachable s.fname) defined_all
   in
+  (* unit 39: rdtsc lowers to the host clock (interp: wall-clock
+     microseconds); synthesize the sa_time_unix_ns import when a
+     reachable function uses rdtsc and the module did not declare it *)
+  let externs =
+    let uses_rdtsc =
+      List.exists
+        (fun s ->
+           let (start, stop) = func_range m s in
+           let found = ref false in
+           for i = start to stop - 1 do
+             match m.insts.(i).body with Rdtsc _ -> found := true | _ -> ()
+           done;
+           !found)
+        defined
+    in
+    if uses_rdtsc
+       && not (List.exists (fun s -> s.fname = "sa_time_unix_ns") externs)
+    then
+      externs
+      @ [ { fid = -1; fname = "sa_time_unix_ns"; params = [];
+            fkind = External; return_cap = None; return_ty = U64;
+            return_nominal = None; return_fallible = false; entry = -1;
+            is_variadic = false; ignored = false; should_panic = false } ]
+    else externs
+  in
   let func_index = Hashtbl.create 64 in
   List.iteri (fun i s -> Hashtbl.replace func_index s.fname i) (externs @ defined);
-  (* @sys_exit has no wasm lowering (sci build_wasm rejects it by name) *)
-  Array.iter
-    (fun inst ->
-       match inst.body with
-       | Call { func = "sys_exit"; _ } ->
-           error "UnsupportedSysExit: call @sys_exit has no wasm lowering"
-       | _ -> ())
-    m.insts;
   (* unit 26: the funcref table (table+element sections and the
      "table" export, ~22B/module) is only materialized when a
      reachable function call_indirects, a vtable const materializes
@@ -1740,7 +1757,16 @@ let emit_inst ctx b seg_idx is_last (inst : instruction) =
       byte b 0x00
   | Va_op { what; _ } ->
       error "wasm: %s not supported yet in @%s" what ctx.sig_.fname
-  | Rdtsc _ -> error "wasm: rdtsc not supported yet in @%s" ctx.sig_.fname
+  | Rdtsc dst ->
+      (match Hashtbl.find_opt ctx.lay.func_index "sa_time_unix_ns" with
+       | Some idx ->
+           byte b 0x10 (* call *);
+           uleb_int b idx;
+           byte b 0x42 (* i64.const *);
+           sleb b 1000L;
+           byte b 0x80 (* i64.div_u: ns -> us, interp rdtsc unit *);
+           set_reg ctx b dst
+       | None -> error "wasm: rdtsc without clock import in @%s" ctx.sig_.fname)
   | Label _ -> ()
   | Native text ->
       (* LLVM-style inline asm escape: an empty template is a no-op,

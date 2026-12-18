@@ -106,6 +106,10 @@ const hostMalloc = (n) => {
 const modstate = new Map();
 const envTarget = {
     sa_print_bytes(ptr, len) { process.stdout.write(memBytes(ptr, len)); },
+    // unit 39: sys_exit mirrors interp Exit_exn(code); unwind via a
+    // sentinel so stdout flushes before the process exit code is set
+    sys_exit(code) { throw { __wasm_exit: Number(code) }; },
+    sa_sys_exit(code) { throw { __wasm_exit: Number(code) }; },
     sys_print(ptr, len) { process.stdout.write(memBytes(ptr, len)); },
     sa_std_println(ptr, len) {
       process.stdout.write(memBytes(ptr, len));
@@ -318,6 +322,16 @@ if (typeof fn !== "function") {
   console.error(`no exported function ${entry}`);
   process.exit(2);
 }
-let rc = fn();
-if (Array.isArray(rc)) rc = rc[0] !== 0n && rc[0] !== 0 ? rc[0] : rc[1];
-process.exit(typeof rc === "bigint" ? Number(rc) : (rc ?? 0));
+let rc;
+try {
+  rc = fn();
+} catch (e) {
+  if (e && typeof e === "object" && "__wasm_exit" in e) {
+    process.exitCode = e.__wasm_exit;
+    rc = undefined;
+  } else throw e;
+}
+if (rc !== undefined) {
+  if (Array.isArray(rc)) rc = rc[0] !== 0n && rc[0] !== 0 ? rc[0] : rc[1];
+  process.exitCode = typeof rc === "bigint" ? Number(rc) : (rc ?? 0);
+}

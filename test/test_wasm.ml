@@ -632,11 +632,8 @@ let () =
   check "wasm fib larger than hello" (String.length f > String.length h);
   let mm = emit mem_ops in
   check "wasm alloc/load/store magic" (has_magic mm);
-  (try
-     ignore (emit sys_exit_src);
-     check "wasm sys_exit rejected loudly" false
-   with Emit_wasm.Emit_error msg ->
-     check "wasm sys_exit rejected loudly" (contains msg "UnsupportedSysExit"));
+  check "wasm sys_exit imports host exit"
+    (contains (emit sys_exit_src) "sys_exit");
   let th = emit text_host in
   check "wasm text literal interned" (contains th "text-lit");
   check "wasm host externs imported"
@@ -1260,5 +1257,19 @@ L_ERR:
     return 1
 |})
        "\x50\x1b");
+  check "wasm rdtsc imports clock"
+    (contains
+       (emit {|
+@main() -> i32:
+L_ENTRY:
+    t = rdtsc
+    ok = ugt t, 0
+    br ok -> L_OK, L_ERR
+L_OK:
+    return 0
+L_ERR:
+    return 1
+|})
+       "sa_time_unix_ns");
   Printf.printf "wasm tests: %d passed, %d failed\n%!" !passed !failed;
   if !failed > 0 then exit 1
