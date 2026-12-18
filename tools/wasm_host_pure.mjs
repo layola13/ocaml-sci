@@ -1812,5 +1812,79 @@ export function makePureEnv(H) {
       return BigInt(rc);
     },
   });
+  // ---- tree-sitter core parse/node (unit 48a; interp sa_ts_*) ----
+  // interp dlopens libtree-sitter + grammar .so files (lib/ts.ml);
+  // the node host has no dlopen/FFI path, so this is the
+  // missing-library surface exactly as interp behaves with no
+  // core present: available=0, parser/parse paths return
+  // ERR_UNSUPPORTED (8) after sci-order argument validation and
+  // out-slot clearing, and every handle op returns ERR_HANDLE
+  // (2) because the registries stay empty (no handle can ever be
+  // minted). Codes: 0 ok, 1 invalid, 2 handle, 8 unsupported.
+  const tsValidName = (ptr, len) => {
+    if (ptr === 0n || len === 0n || len > 64n) return false;
+    const b = memBytes(ptr, len);
+    for (const n of b)
+      if (!((n >= 97 && n <= 122) || (n >= 48 && n <= 57) || n === 95))
+        return false;
+    return true;
+  };
+  const tsOutHandle = (out, status) => {
+    if (out === 0n) return 1n;
+    storeU64(out, 0n);
+    return status;
+  };
+  const tsOutU32 = (out) => {
+    if (out === 0n) return 1n;
+    storeU32(out, 0);
+    return 2n;
+  };
+  const tsOutPair = (a, b) => {
+    if (a === 0n || b === 0n) return 1n;
+    storeU32(a, 0);
+    storeU32(b, 0);
+    return 2n;
+  };
+  Object.assign(env, {
+    sa_ts_available() { return 0n; },
+    sa_ts_parser_new(out) { return tsOutHandle(out, 8n); },
+    sa_ts_parser_free() { return 2n; },
+    sa_ts_parser_set_language(h, name, len) {
+      // name validated before the core probe (interp order)
+      if (!tsValidName(name, len)) return 1n;
+      return 8n;
+    },
+    sa_ts_parse(h, src, len, out) {
+      if (out === 0n) return 1n;
+      storeU64(out, 0n);
+      if (src === 0n || len > 0xffffffffn) return 1n;
+      return 8n;
+    },
+    sa_ts_tree_free() { return 2n; },
+    sa_ts_tree_root(h, out) { return tsOutHandle(out, 2n); },
+    // buffer surface: handle checked first, out_len untouched
+    sa_ts_tree_sexp() { return 2n; },
+    sa_ts_node_free() { return 2n; },
+    sa_ts_node_type() { return 2n; },
+    sa_ts_node_text() { return 2n; },
+    sa_ts_node_byte_range(h, a, b) { return tsOutPair(a, b); },
+    sa_ts_node_child_count(h, out) { return tsOutU32(out); },
+    sa_ts_node_named_child_count(h, out) { return tsOutU32(out); },
+    sa_ts_node_child(h, index, named, out) {
+      return tsOutHandle(out, 2n);
+    },
+    sa_ts_node_child_by_field(h, field, len, out) {
+      if (out === 0n) return 1n;
+      storeU64(out, 0n);
+      if (field === 0n || len === 0n || len > 64n) return 1n;
+      return 2n;
+    },
+    sa_ts_node_parent(h, out) { return tsOutHandle(out, 2n); },
+    sa_ts_node_is_named(h, out) { return tsOutU32(out); },
+    sa_ts_node_is_missing(h, out) { return tsOutU32(out); },
+    sa_ts_node_has_error(h, out) { return tsOutU32(out); },
+    sa_ts_node_start_point(h, a, b) { return tsOutPair(a, b); },
+    sa_ts_node_end_point(h, a, b) { return tsOutPair(a, b); },
+  });
   return env;
 }
