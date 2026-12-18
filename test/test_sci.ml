@@ -97421,6 +97421,359 @@ L_BAD:
     call @sa_print_bytes(&ERR_MSG, 4)
     return 1
 |}) 0 "ok\n";
+  (* out_copy alias audit: pbkdf2 out==pw/salt and hkdf
+     out==info chunk re-reads, url component/len destinations
+     aliasing the url input, der direct-content partial
+     overlap, plus already-matched temp-source (sha/esc) and
+     slot-first-mirrored (timing/fmt/hmac_hex/aes) shapes;
+     45 checks, expectations verified against the
+     interpreter first (ok exit 0), C err fail-before. *)
+  run_case "core_out_copy_alias" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@const PW = utf8:"password"
+@const SALT = utf8:"salt"
+@const IKM = utf8:"ikm"
+@const INFO = utf8:"info"
+@const URL = utf8:"https://example.com/path"
+@const ABC = utf8:"abc"
+@const LT = utf8:"<a>"
+@const ABCD = utf8:"abcd"
+@const KEY3 = utf8:"key"
+@const MSG = utf8:"msg"
+@const SPKI = hex:\x30\x2a\x30\x05\x06\x03\x2b\x65\x70\x03\x21\x00\x20\x21\x22\x23\x24\x25\x26\x27\x28\x29\x2a\x2b\x2c\x2d\x2e\x2f\x30\x31\x32\x33\x34\x35\x36\x37\x38\x39\x3a\x3b\x3c\x3d\x3e\x3f
+@const NONCE = hex:\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00
+@const PT = hex:\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00
+@extern sa_pbkdf2_hmac_sha256(&pw: ptr, pw_len: u64, &salt: ptr, salt_len: u64, iterations: u32, &out: ptr, out_len: u64) -> i32
+@extern sa_hkdf_sha256(&salt: ptr, salt_len: u64, &ikm: ptr, ikm_len: u64, &info: ptr, info_len: u64, &out: ptr, out_len: u64) -> i32
+@extern sa_std_url_parse(&url: ptr, url_len: u64, &scheme_out: ptr, scheme_cap: u64, &scheme_len: ptr, &host_out: ptr, host_cap: u64, &host_len: ptr, &path_out: ptr, path_cap: u64, &path_len: ptr, &out_port: ptr) -> i32
+@extern sa_sha256(&data: ptr, data_len: u64, &out: ptr) -> i32
+@extern sa_esc_html(&in: ptr, len: u64, &out: ptr) -> u64
+@extern sa_crypto_timing_safe_equal(&a: ptr, a_len: u64, &b: ptr, b_len: u64, &out: ptr) -> i32
+@extern sa_fmt_i64_into(v: i64, base: i64, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_hmac_sha256_hex(&key: ptr, key_len: u64, &msg: ptr, msg_len: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_ed25519_public_key_from_spki(&der: ptr, der_len: u64, &out_pk: ptr) -> i32
+@extern sa_aes_gcm_encrypt(&key: ptr, key_len: u64, &nonce: ptr, &aad: ptr, aad_len: u64, &pt: ptr, pt_len: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_E:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    buf = alloc 64
+    memcpy buf, &PW, 8
+    r = call @sa_pbkdf2_hmac_sha256(&buf, 8, &SALT, 4, 1, &buf, 64)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    bv = load buf+0 as u8
+    c = call @chk(bv, 18)
+    cnt = add cnt, c
+    !c
+    !bv
+    bv = load buf+31 as u8
+    c = call @chk(bv, 123)
+    cnt = add cnt, c
+    !c
+    !bv
+    bv = load buf+32 as u8
+    c = call @chk(bv, 77)
+    cnt = add cnt, c
+    !c
+    !bv
+    bv = load buf+63 as u8
+    c = call @chk(bv, 140)
+    cnt = add cnt, c
+    !c
+    !bv
+    !buf
+    buf = alloc 64
+    memcpy buf, &SALT, 4
+    r = call @sa_pbkdf2_hmac_sha256(&PW, 8, &buf, 4, 1, &buf, 64)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    bv = load buf+32 as u8
+    c = call @chk(bv, 77)
+    cnt = add cnt, c
+    !c
+    !bv
+    bv = load buf+63 as u8
+    c = call @chk(bv, 140)
+    cnt = add cnt, c
+    !c
+    !bv
+    !buf
+    buf = alloc 64
+    memcpy buf, &INFO, 4
+    r = call @sa_hkdf_sha256(&SALT, 4, &IKM, 3, &buf, 4, &buf, 64)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    bv = load buf+0 as u8
+    c = call @chk(bv, 254)
+    cnt = add cnt, c
+    !c
+    !bv
+    bv = load buf+31 as u8
+    c = call @chk(bv, 253)
+    cnt = add cnt, c
+    !c
+    !bv
+    bv = load buf+32 as u8
+    c = call @chk(bv, 104)
+    cnt = add cnt, c
+    !c
+    !bv
+    bv = load buf+63 as u8
+    c = call @chk(bv, 146)
+    cnt = add cnt, c
+    !c
+    !bv
+    !buf
+    buf = alloc 64
+    memcpy buf, &SALT, 4
+    r = call @sa_hkdf_sha256(&buf, 4, &IKM, 3, &INFO, 4, &buf, 64)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    bv = load buf+32 as u8
+    c = call @chk(bv, 104)
+    cnt = add cnt, c
+    !c
+    !bv
+    !buf
+    url = alloc 64
+    memcpy url, &URL, 24
+    hb = alloc 64
+    pb = alloc 64
+    sl = alloc 8
+    hl = alloc 8
+    pl = alloc 8
+    po = alloc 8
+    q = ptr_add url, 8
+    r = call @sa_std_url_parse(&url, 24, &q, 64, &sl, &hb, 64, &hl, &pb, 64, &pl, &po)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    bv = load hb+0 as u8
+    c = call @chk(bv, 101)
+    cnt = add cnt, c
+    !c
+    !bv
+    bv = load hb+10 as u8
+    c = call @chk(bv, 109)
+    cnt = add cnt, c
+    !c
+    !bv
+    bv = load pb+0 as u8
+    c = call @chk(bv, 47)
+    cnt = add cnt, c
+    !c
+    !bv
+    v = load sl+0 as i64
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load hl+0 as i64
+    c = call @chk(v, 11)
+    cnt = add cnt, c
+    !c
+    !v
+    !q
+    !url
+    !hb
+    !pb
+    !sl
+    !hl
+    !pl
+    !po
+    url = alloc 64
+    memcpy url, &URL, 24
+    sb = alloc 64
+    hb = alloc 64
+    pb = alloc 64
+    hl = alloc 8
+    pl = alloc 8
+    po = alloc 8
+    q = ptr_add url, 8
+    r = call @sa_std_url_parse(&url, 24, &sb, 64, &q, &hb, 64, &hl, &pb, 64, &pl, &po)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    bv = load hb+0 as u8
+    c = call @chk(bv, 101)
+    cnt = add cnt, c
+    !c
+    !bv
+    v = load hl+0 as i64
+    c = call @chk(v, 11)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load q+0 as i64
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    !c
+    !v
+    !q
+    !url
+    !sb
+    !hb
+    !pb
+    !hl
+    !pl
+    !po
+    buf = alloc 64
+    memcpy buf, &ABC, 3
+    r = call @sa_sha256(&buf, 3, &buf)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    bv = load buf+0 as u8
+    c = call @chk(bv, 186)
+    cnt = add cnt, c
+    !c
+    !bv
+    bv = load buf+31 as u8
+    c = call @chk(bv, 173)
+    cnt = add cnt, c
+    !c
+    !bv
+    !buf
+    buf = alloc 64
+    memcpy buf, &LT, 3
+    r = call @sa_esc_html(&buf, 3, &buf)
+    c = call @chk(r, 9)
+    cnt = add cnt, c
+    !c
+    !r
+    bv = load buf+0 as u8
+    c = call @chk(bv, 38)
+    cnt = add cnt, c
+    !c
+    !bv
+    bv = load buf+8 as u8
+    c = call @chk(bv, 59)
+    cnt = add cnt, c
+    !c
+    !bv
+    !buf
+    buf = alloc 64
+    memcpy buf, &ABCD, 4
+    r = call @sa_crypto_timing_safe_equal(&buf, 4, &ABCD, 4, &buf)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load buf+0 as i32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    !buf
+    buf = alloc 64
+    r = call @sa_fmt_i64_into(12345, 10, &buf, 64, &buf)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    bv = load buf+0 as u8
+    c = call @chk(bv, 49)
+    cnt = add cnt, c
+    !c
+    !bv
+    bv = load buf+4 as u8
+    c = call @chk(bv, 53)
+    cnt = add cnt, c
+    !c
+    !bv
+    !buf
+    buf = alloc 64
+    memcpy buf, &KEY3, 3
+    out = alloc 64
+    r = call @sa_hmac_sha256_hex(&buf, 3, &MSG, 3, &out, 64, &buf)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load buf+0 as i64
+    c = call @chk(v, 64)
+    cnt = add cnt, c
+    !c
+    !v
+    bv = load out+0 as u8
+    c = call @chk(bv, 100)
+    cnt = add cnt, c
+    !c
+    !bv
+    bv = load out+1 as u8
+    c = call @chk(bv, 98)
+    cnt = add cnt, c
+    !c
+    !bv
+    !buf
+    !out
+    buf = alloc 64
+    out = alloc 64
+    r = call @sa_aes_gcm_encrypt(&buf, 32, &NONCE, &MSG, 0, &PT, 16, &out, 64, &buf)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load buf+0 as i64
+    c = call @chk(v, 32)
+    cnt = add cnt, c
+    !c
+    !v
+    !buf
+    !out
+    buf = alloc 64
+    memcpy buf, &SPKI, 44
+    q = ptr_add buf, 20
+    r = call @sa_ed25519_public_key_from_spki(&buf, 44, &q)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    bv = load q+0 as u8
+    c = call @chk(bv, 32)
+    cnt = add cnt, c
+    !c
+    !bv
+    bv = load q+31 as u8
+    c = call @chk(bv, 63)
+    cnt = add cnt, c
+    !c
+    !bv
+    !q
+    !buf
+    c = call @chk(cnt, 45)
+    br c -> L_OK, L_BAD
+L_OK:
+    !c
+    !cnt
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !c
+    !cnt
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
   (* resweep11 combo: out_begin alias three arms read back
      (encode in==out byte0 = 97, byte15 = 104, olen = 16;
      encode out_len==data out byte0 = 97, data i64 = 16;
