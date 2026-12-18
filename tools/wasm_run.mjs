@@ -828,6 +828,7 @@ const envTarget = {
 // routing only avoids parsing the wrong file first; the other is
 // always tried before giving up, so semantics are unchanged.
 let extLoaded = false;
+let extEnv = null; // unit 88c: lazy-chunk proxy, not assigned
 const loadExt = () => {
   if (extLoaded) return;
   extLoaded = true;
@@ -842,7 +843,10 @@ const loadExt = () => {
     // children); lazy require keeps bridge parse off ext load
     procRpc: (req) => require("./wasm_net_bridge.mjs").rpc(req),
   };
-  Object.assign(envTarget, makeExtEnv(H));
+  // unit 88c: keep the lazy proxy separate; Object.assign would
+  // enumerate and build every chunk. env fallback below consults
+  // extEnv after envTarget.
+  extEnv = makeExtEnv(H);
   noteAllocSize = H.noteAllocSize;
 };
 // Probe buffers (http2/quic family-tagged byte strings behind u64
@@ -909,8 +913,15 @@ const env = new Proxy(envTarget, {
       if (PURE_NAME.test(name)) loadPure();
       else if (NET_NAME.test(name)) loadNet();
       else loadExt();
-      if (!(name in envTarget)) { loadPure(); loadExt(); loadNet(); }
-      const fn = envTarget[name];
+      // unit 88c: ext names live in the lazy extEnv proxy; only
+      // consult it when ext was the routed file or after all load
+      let fn = envTarget[name] ??
+        (extEnv && !PURE_NAME.test(name) && !NET_NAME.test(name)
+          ? extEnv[name] : undefined);
+      if (typeof fn !== "function") {
+        loadPure(); loadExt(); loadNet();
+        fn = envTarget[name] ?? extEnv?.[name];
+      }
       if (typeof fn === "function") return fn(...args);
       throw new Error(`env.${String(name)} not provided by wasm_run host`);
     };
