@@ -382,7 +382,7 @@ type my_result = {
 }
 
 
-(* Bounded in-memory sqlite engine (db segment units 5-70),
+(* Bounded in-memory sqlite engine (db segment units 5-72),
    mirrored exactly by the ASM runtime in emit_asm.ml: up to
    four tables per db, each <= 8 columns, <= 32 rows, table/
    column names <= 15 bytes, text/blob cells <= 31 bytes,
@@ -647,7 +647,25 @@ type my_result = {
    structural); more is SQLITE_ERROR (1), LIMIT does
    not rescue it.  A third compound, INTERSECT, EXCEPT,
    and INSERT .. SELECT .. UNION are SQLITE_ERROR (1).
-   No indexes, transactions, persistence in this slice. *)
+   Unit 72 adds transactions: BEGIN [TRANSACTION],
+   COMMIT [TRANSACTION], END [TRANSACTION],
+   ROLLBACK [TRANSACTION].  BEGIN snapshots the db's
+   four tables (deep copy); ROLLBACK restores the
+   snapshot, COMMIT/END discards it; INSERT/UPDATE/
+   DELETE/CREATE/DROP inside all roll back.  Nested
+   BEGIN and unpaired COMMIT/END/ROLLBACK are
+   SQLITE_ERROR (1) with the transaction state
+   unchanged; a failed statement inside does not
+   roll back or end the transaction (SQLite default).
+   close with an open transaction rolls back then
+   closes (handle invalid, reopen is a fresh empty
+   db).  exec returns 0; query_json on a transaction
+   statement is SQLITE_ERROR (non-SELECT, as usual);
+   prepare only validates the shape, step executes
+   (DONE / ready=0, state errors at step).  ? params,
+   trailing junk, BEGIN DEFERRED/IMMEDIATE/EXCLUSIVE,
+   SAVEPOINT/RELEASE/ROLLBACK TO are SQLITE_ERROR.
+   No indexes or persistence in this slice. *)
 type sqlite_cell =
   | Sq_null
   | Sq_int of int64
@@ -661,7 +679,12 @@ type sqlite_table = {
   mutable sq_rows : sqlite_cell list list;
 }
 
-type sqlite_db = { mutable sq_tables : sqlite_table list }
+type sqlite_db = {
+  mutable sq_tables : sqlite_table list;
+  (* unit 72: BEGIN snapshot of sq_tables, None = no
+     transaction open on this db *)
+  mutable sq_txn : sqlite_table list option;
+}
 
 type sqlite_value = Sq_lit of sqlite_cell | Sq_param of int
 
@@ -761,6 +784,8 @@ type sqlite_parsed =
   | Sq_update of string * (string * sqlite_value) list * sqlite_where
   | Sq_delete of string * sqlite_where
   | Sq_drop of bool * string
+  (* unit 72: 0 BEGIN, 1 COMMIT/END, 2 ROLLBACK *)
+  | Sq_txn of int
 
 type sqlite_stmt = {
   sq_stmt_db : int;
@@ -1394,6 +1419,11 @@ let sq_parse (sql : string) : sqlite_parsed =
         else false
       in
       Sq_drop (if_exists, name ())
+    end else if kw = "BEGIN" || kw = "COMMIT" || kw = "END"
+                || kw = "ROLLBACK" then begin
+      ignore (accept_kw "TRANSACTION");
+      Sq_txn (if kw = "BEGIN" then 0
+              else if kw = "ROLLBACK" then 2 else 1)
     end else err ()
   in
   ignore (accept_char ';');
@@ -1844,7 +1874,7 @@ let sq_ref_name tables ref =
    INSERT/SELECT/UPDATE/DELETE need the table (and columns/arity)
    to exist, including WHERE and SET columns. *)
 let rec sq_validate db = function
-  | Sq_create _ | Sq_drop _ -> ()
+  | Sq_create _ | Sq_drop _ | Sq_txn _ -> ()
   | Sq_insert (tname, cols, rows) ->
       (match sq_table_of db tname with
        | None -> raise (Sq_error 1)
@@ -2174,6 +2204,24 @@ let sq_execute db binds = function
                        (Option.get (sq_col_index t c)))
                   binds where))
           t.sq_rows
+  | Sq_txn op ->
+      (match op, db.sq_txn with
+       | 0, None ->
+           db.sq_txn <-
+             Some
+               (List.map
+                  (fun t ->
+                     { t with
+                       sq_rows =
+                         List.map (List.map (fun c -> c))
+                           t.sq_rows })
+                  db.sq_tables)
+       | 0, Some _ -> raise (Sq_error 1)
+       | 1, Some _ -> db.sq_txn <- None
+       | 2, Some snap ->
+           db.sq_tables <- snap;
+           db.sq_txn <- None
+       | _ -> raise (Sq_error 1))
   | Sq_select _ | Sq_union _ -> raise (Sq_error 1)
 
 (* Sort comparison: NULL (and NaN, stored like NULL) is the
@@ -21343,13 +21391,16 @@ and call_builtin it name args =
       else begin
         let h = !(it.next_handle) in
         incr it.next_handle;
-        Hashtbl.replace it.sqlite_dbs h { sq_tables = [] };
+        Hashtbl.replace it.sqlite_dbs h
+          { sq_tables = []; sq_txn = None };
         mem_store it (need 2) U64 (VInt (Int64.of_int h));
         VInt 0L
       end
   | "sa_node_plugin_sqlite_close" ->
       (* close(NULL) is SQLITE_OK; closing a live handle frees it
-         and discards its table; double-close / unknown is misuse. *)
+         and discards its tables (unit 72: an open transaction
+         rolls back first, then the handle is invalid as usual);
+         double-close / unknown is misuse. *)
       if is_null (need 0) then VInt 0L
       else begin
         let h = Int64.to_int (to_int64 (need 0)) in

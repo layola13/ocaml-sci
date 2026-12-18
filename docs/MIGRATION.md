@@ -1112,6 +1112,36 @@ JOIN/GROUP BY 分支、复合 ORDER BY 序数、INTERSECT/
 EXCEPT/三复合、INSERT..SELECT..UNION 在 SQLite 合法
 而本引擎报错 1；无列亲和为既有偏离（测试用无类型
 列对照，NaN/blob 期望手工注明），
+sqlite 事务 BEGIN/COMMIT/ROLLBACK 最小形（单元 72，
+interp 与 ASM 同语义）：BEGIN [TRANSACTION]、
+COMMIT [TRANSACTION]、END [TRANSACTION]、
+ROLLBACK [TRANSACTION]（大小写不敏感、尾分号/空白
+同既有语句口径）。单 db 事务：BEGIN 时对该 db
+四表全量快照（表名/列/行/格值深拷贝），ROLLBACK
+恢复快照并结束事务，COMMIT/END 丢弃快照并结束；
+事务内 INSERT/UPDATE/DELETE/CREATE/DROP 均可回滚
+（新建表回滚后消失、被 DROP 表恢复含行）。嵌套
+BEGIN 报错 1 且事务状态不变，未配对 COMMIT/END/
+ROLLBACK 报错 1，报错后 out 槽清零（既有路径口径）；
+事务内语句失败不自动回滚、不结束事务，后续语句
+照常、仍可 COMMIT/ROLLBACK（SQLite 默认口径，
+python sqlite3 isolation_level=None 手工对照一致）。
+close 时未提交事务：回滚快照后关闭（同 SQLite
+close 回滚；句柄失效、重开为空 db，口径同既有）。
+路径面：exec 成功 0；query_json 对事务语句报错 1
+且 out 槽清零（非 SELECT 同既有）；prepare
+（门面与 sqlite3_prepare）只校验形、不查事务状态、
+不立即生效，step/step_json 执行时生效（成功
+DONE/ready=0，状态错误报错 1 且槽清零），reset 后
+再 step 按当时事务状态重执行。多 db 独立：各自
+快照与状态互不影响。界外形报错 1 且槽清零：事务
+语句带 ? 参数或尾随垃圾、BEGIN DEFERRED/
+IMMEDIATE/EXCLUSIVE、SAVEPOINT/RELEASE/
+ROLLBACK TO（SQLite 合法而本引擎界外，明记偏离）。
+ASM 快照新区 sa_sqlite_txn_snap 16 槽 x 65536
+（每 db 整槽拷贝）+ sa_sqlite_txn_active 16 qword，
+追加于 .bss 末尾（json buf 之后），既有符号偏移
+不动；open/close 清对应活动标志，
 sys 文件内在函数与 sa_std_read.
 sa_std 声明 extern 已全覆盖；剩余工作为语料回归、边界加固与性能。
 

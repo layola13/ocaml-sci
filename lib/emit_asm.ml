@@ -11559,7 +11559,7 @@ let emit_builtins m buf =
   if declared "fd_read" && not (defined "fd_read") then begin e "fd_read:"; e "    mov eax, 3"; e "    ret" end;
   if declared "fd_close" && not (defined "fd_close") then begin e "fd_close:"; e "    xor eax, eax"; e "    ret" end;
   if declared "signal" && not (defined "signal") then begin e "signal:"; e "    mov rax, rdi"; e "    ret" end;
-  (* Bounded in-memory sqlite engine (db segment units 5-71),
+  (* Bounded in-memory sqlite engine (db segment units 5-72),
      mirroring the interp engine exactly: up to four tables
      per db, each <= 8 columns, <= 32 rows, names <= 15
      bytes, text/blob cells <= 31 bytes, SQL <= 511 bytes (unit 67; stmt sql at +32, binds at +544).
@@ -11653,11 +11653,24 @@ let emit_builtins m buf =
      (semantics in interp.ml).  The left branch is
      materialized into the union area at scratch+1048576
      before parser state resets for the right branch.
+     Unit 72 adds transactions BEGIN/COMMIT/END/
+     ROLLBACK [TRANSACTION]: BEGIN snapshots the db
+     slot, ROLLBACK restores it, COMMIT/END discards;
+     nested BEGIN / unpaired COMMIT/END/ROLLBACK error
+     with state unchanged, a failed statement inside
+     neither rolls back nor ends it, close rolls back
+     then closes; prepare (mode 0) only validates the
+     shape, step/exec execute, query_json errors;
+     BEGIN DEFERRED etc. and SAVEPOINT error
+     (semantics in interp.ml).  Snapshot storage
+     sa_sqlite_txn_snap 16 x 65536 plus
+     sa_sqlite_txn_active 16 qwords, appended after
+     the JSON buffer so other offsets keep baseline.
      query_json yields a JSON array of row
      objects; step_json one row object per step (ready=1)
      until exhausted (ready=0); sqlite3_step is ROW (100)
-     per SELECT row then DONE (101).  No indexes,
-     transactions, or persistence in this slice.
+     per SELECT row then DONE (101).  No indexes
+     or persistence in this slice.
      Storage: sa_sqlite_dbs 16 x 65536 (four 16384 table
      slots), stmt arrays 16 x 4096 (state, db index, cursor,
      sql, 64 typed binds), JSON buffer 524288 (unit 68,
@@ -11700,7 +11713,7 @@ let emit_builtins m buf =
               l subs))
       lines in
   let sq_engine_lines = [
-    "# Bounded in-memory sqlite engine (db units 5-71), mirroring interp:";
+    "# Bounded in-memory sqlite engine (db units 5-72), mirroring interp:";
     "# four tables per db (db stride 65536, table slot 16384: live(slot0),";
     "# has_table,ncols,nrows,";
     "# name[16]@32, colnames[8][16]@48, rows@192, cell 48B type/ival/";
@@ -11877,6 +11890,9 @@ let emit_builtins m buf =
     "# tname+16 cname+32 inner_n+48 inner_paren+56 conn[31]+64";
     "# table+312 col+320 inner slots+328 stride 608 x32";
     "# result cells+19784 x32).  Op 18/19 = [NOT] IN subquery.";
+    "# unit 72: kind 7 transaction, op at scratch+72 (0 begin,";
+    "# 1 commit/end, 2 rollback); snapshot sa_sqlite_txn_snap";
+    "# 16x65536 + sa_sqlite_txn_active 16 qwords after json buf.";
     "# unit 71: union area at 1048576 (second/all/ncols/row_n,";
     "# names+32, order_idx+160, order_desc+416, temps+672,";
     "# rows[64] stride 384 at +1024, sort_idx+25600).";
@@ -23877,8 +23893,46 @@ let emit_builtins m buf =
     "    call .Lsq_kw_eq";
     "    test eax, eax";
     "    jnz .Lsq_run_delete";
+    "    mov rdi, [rsp+8]";
+    "    mov rsi, [rsp]";
+    "    lea rdx, [rip + .Lsq_kw_begin]";
+    "    call .Lsq_kw_eq";
+    "    test eax, eax";
+    "    jnz .Lsq_run_txn";
+    "    mov rdi, [rsp+8]";
+    "    mov rsi, [rsp]";
+    "    lea rdx, [rip + .Lsq_kw_commit]";
+    "    call .Lsq_kw_eq";
+    "    test eax, eax";
+    "    jnz .Lsq_run_txn_commit";
+    "    mov rdi, [rsp+8]";
+    "    mov rsi, [rsp]";
+    "    lea rdx, [rip + .Lsq_kw_endtxn]";
+    "    call .Lsq_kw_eq";
+    "    test eax, eax";
+    "    jnz .Lsq_run_txn_commit";
+    "    mov rdi, [rsp+8]";
+    "    mov rsi, [rsp]";
+    "    lea rdx, [rip + .Lsq_kw_rollback]";
+    "    call .Lsq_kw_eq";
+    "    test eax, eax";
+    "    jnz .Lsq_run_txn_rollback";
     "    add rsp, 16";
     "    jmp .Lsq_run_err";
+    ".Lsq_run_txn_commit:";
+    "    lea rax, [rip + sa_sqlite_scratch]";
+    "    mov qword ptr [rax+72], 1";
+    "    jmp .Lsq_run_txn";
+    ".Lsq_run_txn_rollback:";
+    "    lea rax, [rip + sa_sqlite_scratch]";
+    "    mov qword ptr [rax+72], 2";
+    ".Lsq_run_txn:";
+    "    add rsp, 16";
+    "    lea rax, [rip + sa_sqlite_scratch]";
+    "    mov qword ptr [rax+64], 7";
+    "    lea rdi, [rip + .Lsq_kw_transaction]";
+    "    call .Lsq_accept_kw";
+    "    jmp .Lsq_run_trailing";
     ".Lsq_run_create:";
     "    add rsp, 16";
     "    lea rax, [rip + sa_sqlite_scratch]";
@@ -24947,6 +25001,8 @@ let emit_builtins m buf =
     "    je .Lsq_act_update";
     "    cmp rax, 6";
     "    je .Lsq_act_delete";
+    "    cmp rax, 7";
+    "    je .Lsq_act_txn";
     "    jmp .Lsq_run_err";
     "# select table slot by scratch+128 name over the four slots:";
     "# eax 1 found (rbx and scratch+16 = slot), eax 0 not found";
@@ -24977,6 +25033,52 @@ let emit_builtins m buf =
     "    pop r12";
     "    mov eax, 1";
     "    ret";
+    "# unit 72 transaction act: mode 0 validate only, mode 2";
+    "# query_json errors, modes 1/3 execute against the";
+    "# per-db snapshot slot (db index from scratch+13432)";
+    ".Lsq_act_txn:";
+    "    lea rcx, [rip + sa_sqlite_scratch]";
+    "    cmp qword ptr [rcx+24], 2";
+    "    je .Lsq_run_err";
+    "    cmp qword ptr [rcx+24], 0";
+    "    je .Lsq_run_ok";
+    "    mov r12, [rcx+13432]";
+    "    mov rax, r12";
+    "    lea rcx, [rip + sa_sqlite_dbs]";
+    "    sub rax, rcx";
+    "    shr rax, 16";
+    "    lea r13, [rip + sa_sqlite_txn_active]";
+    "    lea r13, [r13+rax*8]";
+    "    shl rax, 16";
+    "    lea r14, [rip + sa_sqlite_txn_snap]";
+    "    add r14, rax";
+    "    lea rcx, [rip + sa_sqlite_scratch]";
+    "    cmp qword ptr [rcx+72], 0";
+    "    je .Lsq_act_txn_begin";
+    "    cmp qword ptr [rcx+72], 1";
+    "    je .Lsq_act_txn_commit";
+    "    cmp qword ptr [r13], 0";
+    "    je .Lsq_run_err";
+    "    mov rdi, r12";
+    "    mov rsi, r14";
+    "    mov edx, 65536";
+    "    call .Lsq_copy";
+    "    mov qword ptr [r13], 0";
+    "    jmp .Lsq_run_ok";
+    ".Lsq_act_txn_begin:";
+    "    cmp qword ptr [r13], 0";
+    "    jne .Lsq_run_err";
+    "    mov rdi, r14";
+    "    mov rsi, r12";
+    "    mov edx, 65536";
+    "    call .Lsq_copy";
+    "    mov qword ptr [r13], 1";
+    "    jmp .Lsq_run_ok";
+    ".Lsq_act_txn_commit:";
+    "    cmp qword ptr [r13], 0";
+    "    je .Lsq_run_err";
+    "    mov qword ptr [r13], 0";
+    "    jmp .Lsq_run_ok";
     ".Lsq_act_create:";
     "    lea rcx, [rip + sa_sqlite_scratch]";
     "    cmp qword ptr [rcx+24], 2";
@@ -31183,6 +31285,11 @@ let emit_builtins m buf =
     ".Lsq_kw_from: .asciz \"FROM\"";
     ".Lsq_kw_update: .asciz \"UPDATE\"";
     ".Lsq_kw_delete: .asciz \"DELETE\"";
+    ".Lsq_kw_begin: .asciz \"BEGIN\"";
+    ".Lsq_kw_commit: .asciz \"COMMIT\"";
+    ".Lsq_kw_endtxn: .asciz \"END\"";
+    ".Lsq_kw_rollback: .asciz \"ROLLBACK\"";
+    ".Lsq_kw_transaction: .asciz \"TRANSACTION\"";
     "# unit 67: WHERE slot descriptors (col,val,op,val2,in,in_n,like)";
     ".Lsq_where_desc:";
     "    .quad 416, 448, 608, 3008, 3104, 3872, 3888";
@@ -31359,6 +31466,8 @@ let emit_builtins m buf =
     "    mov rcx, r12";
     "    shl rcx, 16";
     "    mov qword ptr [rax+rcx], 1";
+    "    lea rax, [rip + sa_sqlite_txn_active]";
+    "    mov qword ptr [rax+r12*8], 0";
     "    lea rax, [r12+800101]";
     "    mov [rbx], rax";
     "    xor eax, eax";
@@ -31390,6 +31499,12 @@ let emit_builtins m buf =
     "    je .Lsq_close_misuse";
     "    mov esi, 65536";
     "    call .Lsq_zero";
+    "    mov rax, rdi";
+    "    lea rcx, [rip + sa_sqlite_dbs]";
+    "    sub rax, rcx";
+    "    shr rax, 16";
+    "    lea rcx, [rip + sa_sqlite_txn_active]";
+    "    mov qword ptr [rcx+rax*8], 0";
     ".Lsq_close_ok:";
     "    xor eax, eax";
     "    ret";
@@ -149112,4 +149227,8 @@ let emit_asm m =
   e "sa_yaml_prev_len: .skip 8";
   e "sa_sqlite_scratch: .skip 2097152";
   e "sa_sqlite_json_buf: .skip 524288";
+  (* unit 72: transaction snapshots, appended at the end
+     of .bss so every existing symbol keeps its offset *)
+  e "sa_sqlite_txn_snap: .skip 1048576";
+  e "sa_sqlite_txn_active: .skip 128";
   Buffer.contents buf
