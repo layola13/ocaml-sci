@@ -243,7 +243,7 @@ let core_externs =
     "sa_net_ipv6_format_ascii"; "sa_net_socket_addr_v4_format_ascii";
     "sa_net_socket_addr_v6_format_ascii"; "sa_base64url_encode";
     "sa_base64url_decode"; "sa_b64dec"; "sa_b64dec_simd"; "sa_hexdec";
-    "sa_hexdec_simd"; "sa_mfind_u8"; "sa_mfind_u32";
+    "sa_hexdec_simd"; "sa_mfind_u8"; "sa_mfind_u32"; "sa_esc_html";
     "sa_std_ws_frame_parse"; "sa_std_ws_unmask"; "sa_std_url_parse";
     "sa_time_get_full_year"; "sa_time_get_month"; "sa_time_get_date";
     "sa_time_get_hours"; "sa_time_get_minutes"; "sa_time_get_seconds";
@@ -2582,7 +2582,7 @@ let core2_externs =
     "sa_net_ipv6_format_ascii"; "sa_net_socket_addr_v4_format_ascii";
     "sa_net_socket_addr_v6_format_ascii"; "sa_base64url_encode";
     "sa_base64url_decode"; "sa_b64dec"; "sa_b64dec_simd"; "sa_hexdec";
-    "sa_hexdec_simd"; "sa_mfind_u8"; "sa_mfind_u32";
+    "sa_hexdec_simd"; "sa_mfind_u8"; "sa_mfind_u32"; "sa_esc_html";
     "sa_std_ws_frame_parse"; "sa_std_ws_unmask"; "sa_std_url_parse";
     "sa_time_get_full_year"; "sa_time_get_month"; "sa_time_get_date";
     "sa_time_get_hours"; "sa_time_get_minutes"; "sa_time_get_seconds";
@@ -3653,6 +3653,38 @@ static SA_UNUSED uint64_t sa_cx_mfind_u32(void *hay, int64_t cnt,
     if (w == needle) return (uint64_t)i;
   }
   return (uint64_t)cnt;
+}
+static SA_UNUSED uint64_t sa_cx_esc_html(void *in, int64_t len,
+                                         void *out) {
+  /* Mirror lib/interp.ml sa_esc_html: len <= 0 or a null in/out
+     with len > 0 returns 0 writing nothing; otherwise the five
+     HTML escapes, no terminator, return the written length.
+     The interpreter reads the whole input before copying out,
+     so stage through a temp buffer to keep in == out aliasing
+     equivalent. */
+  if (len <= 0 || !in || !out) return 0;
+  if ((uint64_t)len > (uint64_t)-1 / 6) return 0;
+  const unsigned char *s = (const unsigned char *)in;
+  char *tmp = malloc((size_t)len * 6);
+  if (!tmp) return 0;
+  uint64_t m = 0;
+  for (int64_t i = 0; i < len; i++) {
+    const char *esc = 0;
+    uint64_t elen = 0;
+    switch (s[i]) {
+      case '<': esc = "&lt;"; elen = 4; break;
+      case '>': esc = "&gt;"; elen = 4; break;
+      case '&': esc = "&amp;"; elen = 5; break;
+      case '"': esc = "&quot;"; elen = 6; break;
+      case '\'': esc = "&#39;"; elen = 5; break;
+      default: break;
+    }
+    if (esc) { memcpy(tmp + m, esc, (size_t)elen); m += elen; }
+    else tmp[m++] = (char)s[i];
+  }
+  memcpy(out, tmp, (size_t)m);
+  free(tmp);
+  return m;
 }
 static SA_UNUSED int32_t sa_cx_ws_frame_parse(void *data, int64_t dlen,
                                               void *fin, void *opcode,
@@ -37072,6 +37104,11 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
             ( [],
               Printf.sprintf "sa_cx_mfind_u32(%s, %s, (uint32_t)%s)"
                 (ptr_p 0) (int_p 1) (u64_p 2) )
+      | "sa_esc_html" when n >= 3 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_esc_html(%s, %s, %s)"
+                (ptr_p 0) (int_p 1) (ptr_p 2) )
       | "sa_std_ws_frame_parse" when n >= 9 ->
           Some
             ( [],
@@ -41349,6 +41386,7 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
            "sa_cx_net_sock_v6_format"; "sa_cx_base64url_encode";
            "sa_cx_b64url_val"; "sa_cx_base64url_decode"; "sa_cx_b64dec";
            "sa_cx_hexdec"; "sa_cx_mfind_u8"; "sa_cx_mfind_u32";
+           "sa_cx_esc_html";
            "sa_cx_ws_frame_parse"; "sa_cx_ws_unmask";
            "sa_cx_url_copy_out"; "sa_cx_url_parse_port";
            "sa_cx_url_parse"; "sa_cx_div_floor"; "sa_cx_mod_floor";

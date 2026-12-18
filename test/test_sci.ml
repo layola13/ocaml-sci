@@ -51217,7 +51217,8 @@ L_BAD:
      the C helper returned the code without writing it, found
      by the post-expansion examples resweep (bogus_src).
      Expected values verified against the interpreter. *)
-  run_case "core_time_parse_iso_last_error" (prelude ^ {|@extern sa_time_parse_iso(&iso: ptr, len: u64, &out_ms: ptr) -> i32
+  run_case "core_time_parse_iso_last_error" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@extern sa_time_parse_iso(&iso: ptr, len: u64, &out_ms: ptr) -> i32
 @extern sa_std_last_error() -> i32
 @const ISO1 = utf8:"2020-01-01"
 @const ISO2 = utf8:"junk"
@@ -51300,7 +51301,8 @@ L_N:
   (* resweep3: v1 websocket_write is 4-arg (v2 adds out_written);
      the core arm required n >= 5 so the v1 form fell back to the
      weak stub.  Bad handle returns 2, interpreter-verified. *)
-  run_case "core_http_server_ws_write_v1" (prelude ^ {|@extern sa_http_server_websocket_write(ws: u64, opcode: u8, &data: ptr, data_len: u64) -> u32
+  run_case "core_http_server_ws_write_v1" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@extern sa_http_server_websocket_write(ws: u64, opcode: u8, &data: ptr, data_len: u64) -> u32
 @const BODY = utf8:"hello"
 @main() -> i32:
 L_E:
