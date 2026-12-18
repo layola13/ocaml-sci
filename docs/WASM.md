@@ -1138,3 +1138,34 @@ ok。缺口 66→58，普查
 1942/1942，test_wasm
 76/76。详见
 RESULT-WASM-UNIT80.md。
+
+单元 81 string+env 八合
+（string concat/
+starts_with/ends_with/
+repeat/replace/
+code_point_at +
+env_split_paths_json +
+last_errno）清。
+concat/repeat/replace 入
+ext fmt 句柄，starts/
+ends/code_point_at 入
+pure，env_split/
+last_errno 入 core。
+len<=0 读空、null/bad
+len>0 回 0（split 抛错
+镜像）；replace 空
+needle 前插/逐字节
+环绕 quirk 照镜像；
+code_point_at 原始字节
+非解码码点；split 保
+空段；fs 失败记 errno
+接线 core/ext/net 三处
+照 interp fs_err_code。
+string_concat_starts 47
++ string_ends_repeat 33
++ string_replace_code 58
++ env_split_errno 112
+检查双路 ok。缺口
+58→50，普查 1942/1942，
+test_wasm 76/76。详见
+RESULT-WASM-UNIT81.md。
