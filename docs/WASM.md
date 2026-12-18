@@ -436,6 +436,16 @@ save 文件字节等。缺口 546→503。普查仍
 1942/1942，test_wasm 76/76。详见
 RESULT-WASM-UNIT47.md。
 
+单元 48 完整度续：sa_ts_node 族 14 名 + 相邻 ts
+全族共 34 名全清。本机无 libtree-sitter、node 无
+dlopen/FFI，宿主实现 interp 缺库语义（available=0，
+创建/parse 路径 sci 序校验+清槽后回 8，句柄面全
+回 2，out_len/err 槽不动序镜像），入 pure 宿主
+（PURE_NAME 路由扩 sa_ts_）。ts_node 74 检查、
+ts_query 47 检查双路 ok。缺口 503→469。普查仍
+1942/1942，test_wasm 76/76。真库在场时两路分叉，
+已披露。详见 RESULT-WASM-UNIT48.md。
+
 ```bash
 dune build -j 2
 ./_build/default/test/test_wasm.exe          # 结构测试 76 项
