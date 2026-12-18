@@ -1,0 +1,187 @@
+{
+ "n": 4000,
+ "fails": [
+  {
+   "i": 114,
+   "phase": "before-head",
+   "err": "ConnectionResetError(104, 'Connection reset by peer')",
+   "t_s": 0.381
+  },
+  {
+   "i": 298,
+   "phase": "before-head",
+   "err": "ConnectionResetError(104, 'Connection reset by peer')",
+   "t_s": 0.982
+  },
+  {
+   "i": 397,
+   "phase": "before-head",
+   "err": "ConnectionResetError(104, 'Connection reset by peer')",
+   "t_s": 1.281
+  },
+  {
+   "i": 1579,
+   "phase": "before-head",
+   "err": "ConnectionResetError(104, 'Connection reset by peer')",
+   "t_s": 5.081
+  },
+  {
+   "i": 1695,
+   "phase": "before-head",
+   "err": "ConnectionResetError(104, 'Connection reset by peer')",
+   "t_s": 5.281
+  },
+  {
+   "i": 2240,
+   "phase": "before-head",
+   "err": "ConnectionResetError(104, 'Connection reset by peer')",
+   "t_s": 7.281
+  },
+  {
+   "i": 2294,
+   "phase": "before-head",
+   "err": "ConnectionResetError(104, 'Connection reset by peer')",
+   "t_s": 7.383
+  },
+  {
+   "i": 2432,
+   "phase": "before-head",
+   "err": "ConnectionResetError(104, 'Connection reset by peer')",
+   "t_s": 7.681
+  },
+  {
+   "i": 2524,
+   "phase": "before-head",
+   "err": "ConnectionResetError(104, 'Connection reset by peer')",
+   "t_s": 7.881
+  },
+  {
+   "i": 2570,
+   "phase": "before-head",
+   "err": "ConnectionResetError(104, 'Connection reset by peer')",
+   "t_s": 8.083
+  },
+  {
+   "i": 2681,
+   "phase": "before-head",
+   "err": "ConnectionResetError(104, 'Connection reset by peer')",
+   "t_s": 8.383
+  },
+  {
+   "i": 3105,
+   "phase": "before-head",
+   "err": "ConnectionResetError(104, 'Connection reset by peer')",
+   "t_s": 9.583
+  },
+  {
+   "i": 3970,
+   "phase": "before-head",
+   "err": "ConnectionResetError(104, 'Connection reset by peer')",
+   "t_s": 11.681
+  }
+ ],
+ "samples": [
+  {
+   "i": 199,
+   "fds": 6,
+   "rss_kb": 11136
+  },
+  {
+   "i": 399,
+   "fds": 6,
+   "rss_kb": 11136
+  },
+  {
+   "i": 599,
+   "fds": 6,
+   "rss_kb": 11136
+  },
+  {
+   "i": 799,
+   "fds": 6,
+   "rss_kb": 11136
+  },
+  {
+   "i": 999,
+   "fds": 6,
+   "rss_kb": 11136
+  },
+  {
+   "i": 1199,
+   "fds": 6,
+   "rss_kb": 11136
+  },
+  {
+   "i": 1399,
+   "fds": 6,
+   "rss_kb": 11136
+  },
+  {
+   "i": 1599,
+   "fds": 6,
+   "rss_kb": 11136
+  },
+  {
+   "i": 1799,
+   "fds": 6,
+   "rss_kb": 11136
+  },
+  {
+   "i": 1999,
+   "fds": 6,
+   "rss_kb": 11136
+  },
+  {
+   "i": 2199,
+   "fds": 6,
+   "rss_kb": 11136
+  },
+  {
+   "i": 2399,
+   "fds": 6,
+   "rss_kb": 11136
+  },
+  {
+   "i": 2599,
+   "fds": 6,
+   "rss_kb": 11136
+  },
+  {
+   "i": 2799,
+   "fds": 6,
+   "rss_kb": 11136
+  },
+  {
+   "i": 2999,
+   "fds": 6,
+   "rss_kb": 11136
+  },
+  {
+   "i": 3199,
+   "fds": 6,
+   "rss_kb": 11136
+  },
+  {
+   "i": 3399,
+   "fds": 6,
+   "rss_kb": 11136
+  },
+  {
+   "i": 3599,
+   "fds": 6,
+   "rss_kb": 11136
+  },
+  {
+   "i": 3799,
+   "fds": 6,
+   "rss_kb": 11136
+  },
+  {
+   "i": 3999,
+   "fds": 6,
+   "rss_kb": 11136
+  }
+ ],
+ "elapsed_s": 11.7,
+ "pid": 18474
+}

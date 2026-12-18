@@ -1,0 +1,58 @@
+{
+ "slow": [
+  {
+   "idx": 1,
+   "outcome": "survived_drip",
+   "secs": 8.08
+  },
+  {
+   "idx": 2,
+   "outcome": "survived_drip",
+   "secs": 8.01
+  },
+  {
+   "idx": 3,
+   "outcome": "survived_drip",
+   "secs": 8.01
+  },
+  {
+   "idx": 4,
+   "outcome": "survived_drip",
+   "secs": 8.01
+  },
+  {
+   "idx": 0,
+   "outcome": "survived_drip",
+   "secs": 8.09
+  },
+  {
+   "idx": 5,
+   "outcome": "survived_drip",
+   "secs": 8.01
+  }
+ ],
+ "normal": [
+  {
+   "ms": 6006,
+   "ok": false,
+   "err": null
+  },
+  {
+   "ms": 1305,
+   "ok": true
+  }
+ ],
+ "summary": {
+  "normal_n": 2,
+  "normal_ok": 1,
+  "max_ms": 6006,
+  "slow_outcomes": [
+   "survived_drip",
+   "survived_drip",
+   "survived_drip",
+   "survived_drip",
+   "survived_drip",
+   "survived_drip"
+  ]
+ }
+}
