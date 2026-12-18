@@ -6409,6 +6409,11 @@ export function makePureEnv(H) {
     sa_sha1: digestRaw("sha1"),
     sa_sha256: digestRaw("sha256"),
   });
+  // ---- sha384+sha512 (unit 73b; same digestRaw shape) ----
+  Object.assign(env, {
+    sa_sha384: digestRaw("sha384"),
+    sa_sha512: digestRaw("sha512"),
+  });
   // ---- rsa_pkcs1 family (unit 66c; interp sa_rsa_pkcs1_*) ----
   // verify (key,klen,hash_alg,digest,dlen,sig,slen,out_valid),
   // sign (key,klen,hash_alg,digest,dlen,out,cap,out_len).
