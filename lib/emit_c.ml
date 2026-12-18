@@ -23834,8 +23834,12 @@ static SA_UNUSED int32_t sa_cx_io_read(int64_t h, void *buf,
   int64_t c = sa_cx_io_i63(cap);
   long n = 0;
   if (h != 1) return 2;
+  if (c > SA_CX_DATA_MAX) {
+    if (out_len) *(uint64_t *)out_len = 0;
+    return 6;
+  }
   if (c > 0 && buf) {
-    n = (long)SA_CX_IO_READ(0, buf, c > 1073741824LL ? 1073741824LL : c);
+    n = (long)SA_CX_IO_READ(0, buf, c);
     if (n < 0) n = 0;
   }
   if (out_len) *(uint64_t *)out_len = (uint64_t)n;
@@ -23847,6 +23851,7 @@ static SA_UNUSED int32_t sa_cx_io_read_exact(int64_t h, void *buf,
   int64_t got = 0;
   if (h != 1) return 2;
   if (want <= 0) return 0;
+  if (want > SA_CX_DATA_MAX) return 6;
   if (!buf) return 6;
   while (got < want) {
     int64_t chunk = want - got;
@@ -25326,9 +25331,9 @@ static SA_UNUSED int32_t sa_cx_fs_read_into(int fd, void *buf,
   int64_t c = sa_cx_fs_i63(cap);
   long n;
   if (c <= 0) { *out_n = 0; return 0; }
+  if (c > SA_CX_DATA_MAX) return -1;
   if (!buf) return -1;
-  n = (long)SA_CX_FS_READ(fd, buf,
-                          c > 1073741824LL ? 1073741824LL : c);
+  n = (long)SA_CX_FS_READ(fd, buf, c);
   if (n < 0) return sa_cx_fs_err();
   *out_n = n;
   return 0;
@@ -25358,7 +25363,7 @@ static SA_UNUSED int32_t sa_cx_fs_read_exact_fd(int fd, void *buf,
   int64_t want = sa_cx_fs_i63(len);
   int64_t got = 0;
   char *tmp;
-  if (want < 0) return 6;
+  if (want < 0 || want > SA_CX_DATA_MAX) return 6;
   if (want == 0) return 0;
   tmp = malloc((size_t)want);
   if (!tmp) return 6;
@@ -26054,11 +26059,9 @@ static SA_UNUSED int64_t sa_cx_net_stream_peek(int64_t h, void *buf,
 #if defined(_WIN32)
   return out ? 6 : -6;
 #else
-  if (c < 0) return out ? 6 : -6;
+  if (c < 0 || c > SA_CX_DATA_MAX) return out ? 6 : -6;
   if (c > 0 && !buf) return out ? 6 : -6;
-  n = (long)recv(e->fd, buf, (size_t)(c > 1073741824LL
-                                          ? 1073741824LL : c),
-                 MSG_PEEK);
+  n = (long)recv(e->fd, buf, (size_t)c, MSG_PEEK);
   if (n < 0) return out ? 6 : -6;
   if (out) {
     *(uint64_t *)out = (uint64_t)n;
@@ -26519,7 +26522,8 @@ static SA_UNUSED int64_t sa_cx_net_udp_recv(int64_t h, void *buf,
     *(uint64_t *)out = 0;
     return 0;
   }
-  if (c < 0 || (c > 0 && !buf)) return out ? 6 : -6;
+  if (c < 0 || c > SA_CX_DATA_MAX || (c > 0 && !buf))
+    return out ? 6 : -6;
 #if defined(_WIN32)
   return out ? 6 : -6;
 #else
@@ -26545,7 +26549,8 @@ static SA_UNUSED int64_t sa_cx_net_udp_recv_from(int64_t h, void *buf,
   int64_t c = sa_cx_fs_i63(cap);
   long n;
   if (!e) return out ? 2 : -2;
-  if (c < 0 || (c > 0 && !buf)) return out ? 6 : -6;
+  if (c < 0 || c > SA_CX_DATA_MAX || (c > 0 && !buf))
+    return out ? 6 : -6;
 #if defined(_WIN32)
   return out ? 6 : -6;
 #else
@@ -26697,7 +26702,7 @@ static SA_UNUSED int32_t sa_cx_net_udp_recv_msg(
     free(big);
     if (pn < 0) return 6;
     flags = pn > c ? 8 : 0;
-    if (c < 0) return 6;
+    if (c < 0 || c > SA_CX_DATA_MAX) return 6;
     if (c > 0) {
       struct sockaddr_storage ss2;
       socklen_t slen2 = sizeof ss2;
@@ -26740,6 +26745,7 @@ static SA_UNUSED int32_t sa_cx_net_udp_recv_multi(
   if (bc < 0 || sl > bc / mm) return 1;
   e = sa_cx_net_fd_find(h, 3);
   if (!e) return 2;
+  if (sl > SA_CX_DATA_MAX) return 6;
 #if defined(_WIN32)
   return 6;
 #else
@@ -27302,7 +27308,7 @@ static SA_UNUSED int32_t sa_cx_net_unix_datagram_recv_from(
   sa_cx_net_fd_ent *e = sa_cx_net_fd_find(h, 3);
   int64_t c = sa_cx_fs_i63(cap);
   if (!e) return 2;
-  if (c < 0) return 6;
+  if (c < 0 || c > SA_CX_DATA_MAX) return 6;
 #if defined(_WIN32)
   (void)buf; (void)out; (void)outa; (void)peek;
   return 6;
@@ -27820,7 +27826,7 @@ static SA_UNUSED int32_t sa_cx_fs_std_file_read_exact_at(int64_t h,
     int64_t want = sa_cx_fs_i63(len);
     int64_t got = 0;
     char *tmp = 0;
-    if (want < 0) return 6;
+    if (want < 0 || want > SA_CX_DATA_MAX) return 6;
     if (want > 0) {
       tmp = malloc((size_t)want);
       if (!tmp) return 6;
