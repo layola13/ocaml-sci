@@ -5,7 +5,8 @@
 // net host. Loaded lazily on first call (unit 18 mechanism);
 // probe-buffer state is core-owned (H.probe*) so handles from
 // the net http2 client_request read back through buffer_* here.
-import { createHash } from "node:crypto";
+import { createHash, createCipheriv, createDecipheriv,
+         createPrivateKey, createPublicKey } from "node:crypto";
 import { readSync, writeSync, readFileSync, writeFileSync } from "node:fs";
 // interp settings-JSON -> packed SETTINGS payload (sci dialect);
 // null on any invalid entry. Order: customSettings, numeric keys,
@@ -6097,6 +6098,62 @@ export function makePureEnv(H) {
         return 0n;
       } catch { return 1n; }
     },
+  });
+  
+  // ---- aes_gcm family (unit 65a; interp sa_aes_gcm_*) ----
+  // (key,klen,nonce,aad,alen,data,dlen,out,cap,out_len); nonce
+  // always 12 bytes, tag 16 appended (encrypt) / trailing
+  // (decrypt). Check order mirrors interp: null/negative args
+  // -> 1 (klen<0 not pre-checked; falls to the klen 16/32 test
+  // after out_len store), decrypt dlen<16 -> 1 before out_len
+  // store, out_len stored then cap -> 9, out null -> 1, klen
+  // not 16/32 -> 1, tag mismatch -> 4 with out untouched.
+  // Standard AES-GCM via node crypto (byte-equal to interp).
+  const aesGcm = (encrypt) =>
+    (key, klen, nonce, aad, alen, data, dlen, out, cap, outLen) => {
+      const kl = suI63(klen), al = suI63(alen), dl = suI63(dlen);
+      if ((kl > 0 && BigInt(key) === 0n) || BigInt(nonce) === 0n ||
+          al < 0 || (al > 0 && BigInt(aad) === 0n) ||
+          dl < 0 || (dl > 0 && BigInt(data) === 0n) ||
+          BigInt(outLen) === 0n) return 1n;
+      if (!encrypt && dl < 16) return 1n;
+      const outN = encrypt ? dl + 16 : dl - 16;
+      storeU64(outLen, BigInt(outN)); // bad ptr throws (crash mirror)
+      if (outN > suI63(cap)) return 9n;
+      if (BigInt(out) === 0n) return 1n;
+      if (kl !== 16 && kl !== 32) return 1n;
+      let keyB, nonceB, aadB, dataB;
+      try {
+        keyB = memBytes(key, BigInt(kl));
+        nonceB = memBytes(nonce, 12n);
+        aadB = al === 0 ? Buffer.alloc(0) : memBytes(aad, BigInt(al));
+        dataB = dl === 0 ? Buffer.alloc(0) : memBytes(data, BigInt(dl));
+      } catch { return 1n; }
+      try {
+        if (encrypt) {
+          const c = createCipheriv(`aes-${kl * 8}-gcm`, keyB, nonceB,
+                                   { authTagLength: 16 });
+          c.setAAD(aadB);
+          const ct = Buffer.concat([c.update(dataB), c.final()]);
+          writeMem(out, Buffer.concat([ct, c.getAuthTag()]));
+        } else {
+          const d = createDecipheriv(`aes-${kl * 8}-gcm`, keyB, nonceB,
+                                     { authTagLength: 16 });
+          d.setAAD(aadB);
+          d.setAuthTag(dataB.subarray(dl - 16));
+          let pt;
+          try {
+            pt = Buffer.concat([d.update(dataB.subarray(0, dl - 16)),
+                                d.final()]);
+          } catch { return 4n; }
+          writeMem(out, pt);
+        }
+        return 0n;
+      } catch { return 1n; }
+    };
+  Object.assign(env, {
+    sa_aes_gcm_encrypt: aesGcm(true),
+    sa_aes_gcm_decrypt: aesGcm(false),
   });
   return env;
 }
