@@ -1,0 +1,7 @@
+Traceback (most recent call last):
+  File "/home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell8/repro_counter.py", line 15, in <module>
+    p = B.start_server(arm)
+        ^^^^^^^^^^^^^^^^^^^
+  File "/home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell8/bench_cell8.py", line 88, in start_server
+    raise RuntimeError(f"{arm} server exited rc={p.poll()}")
+RuntimeError: ours server exited rc=-15

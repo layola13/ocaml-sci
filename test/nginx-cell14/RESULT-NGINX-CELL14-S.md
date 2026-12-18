@@ -62,3 +62,31 @@ serves validators and answers 304/412.
   sci-gtbuild/artifacts/sa_std/libsa_std.a (prefix2 std lacks
   sa_http_server_try_ready_v2). GT server needs SA_POLICY_ALLOW_ALL=1
   or fs reads are policy-denied ("no config file found").
+
+## Fix round (watch counterexamples, muse report 64784)
+Two counterexamples held the first landing:
+1. HEAD 412 carried the 20-byte body (HEAD must not return a body;
+   on keep-alive it would corrupt the next response). Fix:
+   send_simple_h for HEAD-capable error sites (403/400/404/412 and
+   post-method 404/500 sites): HEAD answers send_head with the
+   would-be content-length and zero body bytes; GET unchanged.
+2. If-Range was ignored (206 on validator mismatch). Fix: If-Range
+   gate after Range parsing — etag form (quoted or W/) uses strong
+   comparison (weak never matches), date form matches when mtime
+   is not after the IMF-fixdate; any mismatch (including garbage
+   or missing mtime) ignores Range entirely, including would-be
+   416, answering plain 200.
+
+Fix verification (ours slanginx-Sfix 376f224f, .sa e1b444b3;
+GT rebuilt on 25027 from the same source, acceptance 49):
+- probe_s_fix.py 15 cases identical on both arms: HEAD 412/404
+  cl preserved with 0 body bytes; GET 412 body 20; If-Range etag
+  match 206 / mismatch 200 / weak 200; date match 206 / old 200;
+  unsat+mismatch 200 / unsat+match 416; garbage 200; no-Range
+  200; HEAD range+mismatch 200 cl 6 body 0; keepalive HEAD 412
+  then GET 200 intact.
+- probe_cond 14 + probe_cond2 17 regression: identical statuses.
+- Gates: acceptance ours 49/0 (rerun after clearing stale 18093
+  listeners), churn 0/4000 x2, slowhead 6/6 eof, gtdiff 10 PASS,
+  silent 20/20 both arms, counter GT-equal classes, test_sci
+  456/0 (rerun3; earlier runs hit ssh/dtls/pty e2e load flakes).
