@@ -588,3 +588,21 @@ ok（status_json 活缓冲/跨族/双 free/
 server 双路 ok。缺口 262→253，普查
 1942/1942，test_wasm 76/76。详见
 RESULT-WASM-UNIT58.md。
+
+单元 59 完整度续：bytes_buffer 7 名 +
+env_xdg 6 名清（两族此前无注册，非
+动态拼名误计）。bytes_buffer 入 pure
+宿主：缺席句柄 mutator/free 回 2、
+len/data 回 0，空缓冲 data 回 0，
+append len<=0 空操作（null ptr 亦
+0）、null ptr+len>0 回 1，append_byte
+取低 8 位。env_xdg 入 core env 区
+（与 set/remove 同 process.env），
+结果为 fmt 句柄：非空 XDG 原样，
+空/未设回退 $HOME+子目录（HOME
+未设回 0、HOME="" 拼 "/"+子目录、
+尾斜杠不双拼），dirs 回退 interp
+默认。bytes_buffer 68 + env_xdg 153
+检查双路 ok。缺口 253→240，普查
+1942/1942，test_wasm 76/76。
+详见 RESULT-WASM-UNIT59.md。
