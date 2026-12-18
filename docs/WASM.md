@@ -770,3 +770,24 @@ set 14 + get 34 + remove 11
 双路 ok。缺口 174→166，普查
 1942/1942，test_wasm 76/76。
 详见 RESULT-WASM-UNIT67.md。
+
+单元 68 完整度续：env_current
+四合 current_dir/current_exe 2
++ fmt_f64_into/shortest_into 2
++ create_dir/create_dir_mode 2
++ make_dir/make_dir_mode 2 清。
+current_dir/exe 失败回空句柄
+（exe 指宿主映像，形同值异）；
+fmt 精确 half-even 镜像 Printf
+"%.*f"（abs prec、-nan）与
+f64_shortest_text，句柄形同切
+（原 toFixed/String 分叉已修）；
+create 单级 mkdir 已存→6、
+缺父→3；make mkdir_p 逐级
+EEXIST 吞、文件前缀下一级
+ENOTDIR→6、空路径回 0。
+env_current 10 + fmt_f64 133 +
+fs_create 21 + fs_make 23 检查
+双路 ok。缺口 166→158，普查
+1942/1942，test_wasm 76/76。
+详见 RESULT-WASM-UNIT68.md。
