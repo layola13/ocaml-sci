@@ -96388,6 +96388,79 @@ L_BAD:
     call @sa_print_bytes(&ERR_MSG, 4)
     return 1
 |}) 0 "";
+  (* resweep7 combo: funnel-out shadow arms read back
+     (sha256 into alloc 8 byte 31, ipv4 parse into alloc 2
+     byte 3, iso slot into alloc 4); verified both ends
+     manually before insert. *)
+  run_case "sweep_funnel_combo_resweep7" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@const ABC = utf8:"abc"
+@const IP = utf8:"1.2.3.4"
+@const ISO = utf8:"2025-01-01T00:00:00Z"
+@extern sa_sha256(&data: ptr, data_len: u64, &out: ptr) -> i32
+@extern sa_net_ipv4_parse_ascii(&text: ptr, text_len: u64, &out: ptr) -> i32
+@extern sa_time_parse_iso(&iso: ptr, len: u64, &out_ms: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_E:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    small = alloc 8
+    r = call @sa_sha256(&ABC, 3, &small)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    bv = load small+31 as u8
+    c = call @chk(bv, 173)
+    cnt = add cnt, c
+    !c
+    !bv
+    !small
+    tiny = alloc 2
+    r = call @sa_net_ipv4_parse_ascii(&IP, 7, &tiny)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    bv = load tiny+3 as u8
+    c = call @chk(bv, 4)
+    cnt = add cnt, c
+    !c
+    !bv
+    !tiny
+    slot4 = alloc 4
+    r = call @sa_time_parse_iso(&ISO, 20, &slot4)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot4+0 as i64
+    c = call @chk(v, 1735689600000)
+    cnt = add cnt, c
+    !c
+    !v
+    !slot4
+    c = call @chk(cnt, 6)
+    br c -> L_OK, L_ERR
+L_OK:
+    call @sa_print_bytes(&OK_MSG, 3)
+    !c
+    !cnt
+    return 0
+L_ERR:
+    call @sa_print_bytes(&ERR_MSG, 4)
+    !c
+    !cnt
+    return 1
+|}) 0 "ok\n";
   let shadow_c =
     emit_src
       (prelude
