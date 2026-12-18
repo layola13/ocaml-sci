@@ -374,6 +374,17 @@ server 代理管道；bridge 连接默认 pause 保原始流）；
 shaped profile 解析+preset、JA3/JA4 按 interp hello
 形状合成。缺口 675→630。普查仍 1942/1942，
 test_wasm 76/76。详见 RESULT-WASM-UNIT42.md。
+单元 43 完整度续：sa_std_ssh 族 26 名全清，真 SSH
+引擎自研 tools/wasm_ssh_bridge.cjs（bridge worker，
+curve25519-sha256、ssh-ed25519 host key、
+aes-gcm、bcrypt_pbkdf 自研解加密 keyfile），
+状态码/校验顺序镜像 interp。client/sftp/server
+三例双路 ok（38/16/45 检查），系统 OpenSSH
+client/sftp 对 peer 互通。interp sftp_stat 发
+opcode 16 期望 104 之缺陷披露后 Muse 裁修
+（DM 63085）：interp 改 17/105，wasm 同步收紧。
+缺口 630→604。普查仍 1942/1942，test_wasm 76/76。
+详见 RESULT-WASM-UNIT43.md。
 
 ```bash
 dune build -j 2
