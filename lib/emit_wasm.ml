@@ -81,7 +81,10 @@ let copy_audit = ref (0, 0, 0, 0, 0, 0, 0, 0, 0)
    producers consumed by the next instruction (stack-forwarding
    candidates), branches whose cond is a single-use compare in
    the same segment (cmp-br fusion candidates) *)
-let perf_audit = ref (0, 0, 0, 0, 0, 0, 0, 0, 0)
+(* indices: 0 alloc_const 1 alloc_reg 2 release 3 release_owning
+   4 dead_dst 5 single_adj 6 br 7 br_cmp_single 8 if_br
+   9 call 10 load 11 store 12 ptr_add 13 memop (unit 33) *)
+let perf_audit = Array.make 14 0
 
 (* unit 22: raised when a candidate structured region turns out
    not to be structurable; the segments stay dispatch units *)
@@ -1121,8 +1124,7 @@ let emit_br2 ctx b seg_idx is_last t e push_cond =
     (* unit 30: claimed target folds if{br} into br_if *)
     match claim_depth ctx t with
     | Some d ->
-        let (pa, pb, pc, pd, pe, pf, pg, ph, pi) = !perf_audit in
-        perf_audit := (pa, pb, pc, pd, pe, pf, pg, ph, pi + 1);
+        perf_audit.(8) <- perf_audit.(8) + 1;
         push_cond ();
         byte b 0x0d (* br_if *); uleb_int b d
     | None ->
@@ -1136,8 +1138,7 @@ let emit_br2 ctx b seg_idx is_last t e push_cond =
   else if fall_t then begin
     match claim_depth ctx e with
     | Some d ->
-        let (pa, pb, pc, pd, pe, pf, pg, ph, pi) = !perf_audit in
-        perf_audit := (pa, pb, pc, pd, pe, pf, pg, ph, pi + 1);
+        perf_audit.(8) <- perf_audit.(8) + 1;
         push_cond ();
         byte b 0x45 (* i32.eqz *);
         byte b 0x0d (* br_if *); uleb_int b d
@@ -2188,6 +2189,8 @@ let audit_perf segments uses owning_regs =
   in
   let ac = ref 0 and ar = ref 0 and rt = ref 0 and ro = ref 0 in
   let dead = ref 0 and adj = ref 0 and br = ref 0 and brc = ref 0 in
+  let call = ref 0 and load = ref 0 and store = ref 0 in
+  let padd = ref 0 and memop = ref 0 in
   Array.iter
     (fun seg ->
        let rec go prev = function
@@ -2200,6 +2203,12 @@ let audit_perf segments uses owning_regs =
               | Release r ->
                   incr rt;
                   if Hashtbl.mem owning_regs r then incr ro
+              | Call _ | Call_indirect _ -> incr call
+              | Load _ | Atomic_load _ -> incr load
+              | Store _ | Atomic_store _ | Atomic_rmw _ | Cmpxchg _ ->
+                  incr store
+              | Ptr_add _ -> incr padd
+              | Memcpy _ | Memmove _ | Memset _ -> incr memop
               | Br { cond; _ } ->
                   incr br;
                   if uses_of cond = 1 then
@@ -2225,10 +2234,10 @@ let audit_perf segments uses owning_regs =
        in
        go None seg)
     segments;
-  let (a, b, c, d, e, f, g, h, i) = !perf_audit in
-  perf_audit :=
-    (a + !ac, b + !ar, c + !rt, d + !ro, e + !dead, f + !adj,
-     g + !br, h + !brc, i)
+  let add idx v = perf_audit.(idx) <- perf_audit.(idx) + v in
+  add 0 !ac; add 1 !ar; add 2 !rt; add 3 !ro; add 4 !dead;
+  add 5 !adj; add 6 !br; add 7 !brc; add 9 !call; add 10 !load;
+  add 11 !store; add 12 !padd; add 13 !memop
 
 (* unit 23 assign-copy elimination, as an IR rewrite before
    segmentation and every per-function analysis, so provenance /
@@ -2647,9 +2656,9 @@ let emit_consumer_slot ctx b seg_idx is_last consumer dst slot keep_stack =
       end
       else false
   | Memcpy { dst = d; src; n } | Memmove { dst = d; src; n } ->
-      let opcode =
-        match consumer.body with Memcpy _ -> 10 | _ -> 12
-      in
+      (* memcpy and memmove both lower to memory.copy (10);
+         12 is table.init (unit 33 regression find) *)
+      let opcode = 10 in
       if d <> Reg dst && src <> Reg dst && n <> Reg dst then false
       else begin
         (if d = Reg dst then slot b WI32
@@ -3055,10 +3064,15 @@ let peephole_once (n_params : int) (s : string) : string =
            let (sub, j) = read_uleb !i in
            i := j;
            (match sub with
-            | 8 | 10 | 11 | 12 | 14 | 15 | 16 | 17 ->
+            (* two index operands: memory.init/copy, table.init/copy.
+               One: data.drop, memory.fill, elem.drop, table.grow/
+               size/fill.  Getting memory.fill wrong desyncs the
+               decode and the dead-code filter then deletes the
+               rest of the body (unit 33 regression find) *)
+            | 8 | 10 | 12 | 14 ->
                 let (_, j) = read_uleb !i in
                 let (_, j) = read_uleb j in i := j
-            | 9 | 13 ->
+            | 9 | 11 | 13 | 15 | 16 | 17 ->
                 let (_, j) = read_uleb !i in i := j
             | _ -> ())
        | 0x00 | 0x01 | 0x05 | 0x0b | 0x0f | 0x1a | 0x1b -> ()
@@ -3942,10 +3956,13 @@ let emit_wasm (m : module_) : string =
          "WASM_COPY_AUDIT assigns=%d reg_src=%d self=%d dead_dst=%d \
           prod_adj=%d elig=%d other=%d other_elig=%d status=%d\n%!"
          a r sf d p e o oe st;
-       let (a, b, c, d, e, f, g, h, i) = !perf_audit in
        Printf.eprintf
          "WASM_PERF_AUDIT alloc_const=%d alloc_reg=%d release=%d \
           release_owning=%d dead_dst=%d single_adj=%d br=%d \
-          br_cmp_single=%d if_br=%d\n%!"
-         a b c d e f g h i);
+          br_cmp_single=%d if_br=%d call=%d load=%d store=%d \
+          ptr_add=%d memop=%d\n%!"
+         perf_audit.(0) perf_audit.(1) perf_audit.(2) perf_audit.(3)
+         perf_audit.(4) perf_audit.(5) perf_audit.(6) perf_audit.(7)
+         perf_audit.(8) perf_audit.(9) perf_audit.(10) perf_audit.(11)
+         perf_audit.(12) perf_audit.(13));
   Buffer.contents out

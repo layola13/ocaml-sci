@@ -1026,5 +1026,49 @@ L_ENTRY:
     r = call @f(7)
     return 0
 |});
+  (* unit 33 regression: peephole decoder read two operands for
+     memory.fill (fc 11, one memidx), desyncing and letting the
+     dead-code filter delete the rest of the body -- memset
+     followed by more code must keep that code, and a forwarded
+     memmove must emit memory.copy (fc 10), not table.init *)
+  let memset_tail ret =
+    Printf.sprintf
+      {|
+@main() -> i32:
+L_ENTRY:
+    buf = alloc 64
+    memset buf, 7, 64
+    v = load buf+0 as u8
+    !buf
+    ok = eq v, 7
+    !v
+    br ok -> L_OK, L_ERR
+L_OK:
+    !ok
+    return %d
+L_ERR:
+    !ok
+    return 1
+|}
+      ret
+  in
+  check "wasm memset keeps following code"
+    (contains (emit (memset_tail 0)) "\xfc\x0b\x00"
+     && emit (memset_tail 0) <> emit (memset_tail 2));
+  check "wasm forwarded memmove emits memory.copy"
+    (let m =
+       emit
+         {|
+@main() -> i32:
+L_ENTRY:
+    src = alloc 64
+    dst = alloc 64
+    memmove dst, src, 64
+    !src
+    !dst
+    return 0
+|}
+     in
+     contains m "\xfc\x0a\x00\x00" && not (contains m "\xfc\x0c"));
   Printf.printf "wasm tests: %d passed, %d failed\n%!" !passed !failed;
   if !failed > 0 then exit 1
