@@ -498,7 +498,7 @@ type my_result = {
    [, col3 [ASC|DESC][, col4 [ASC|DESC]
    [, col5 [ASC|DESC][, col6 [ASC|DESC]
    [, col7 [ASC|DESC][, col8 [ASC|DESC]
-   [, col9 [ASC|DESC]]]]]]]]] (at most nine
+   [, col9 [ASC|DESC][, col10 [ASC|DESC]]]]]]]]]] (at most ten
    keys, each with its own direction; NULL/NaN smallest,
    so ASC puts NULLs first, DESC last; stable for equal keys)
    and LIMIT n [OFFSET m] (non-negative integer literal or ?
@@ -606,7 +606,7 @@ type sqlite_cond =
    is ([], [], 0). *)
 type sqlite_where = sqlite_cond list * bool list * int
 
-(* ORDER BY: up to nine (column, descending) keys in written
+(* ORDER BY: up to ten (column, descending) keys in written
    order; [] is no ORDER BY.  LIMIT/OFFSET values are
    non-negative integer literals or ? parameters. *)
 type sqlite_order = (string * bool) list
@@ -972,10 +972,15 @@ let sq_parse (sql : string) : sqlite_parsed =
                     let seventh = key () in
                     if accept_char ',' then begin
                       let eighth = key () in
-                      if accept_char ',' then
-                        [ first; second; third; fourth; fifth; sixth;
-                          seventh; eighth; key () ]
-                      else
+                      if accept_char ',' then begin
+                        let ninth = key () in
+                        if accept_char ',' then
+                          [ first; second; third; fourth; fifth; sixth;
+                            seventh; eighth; ninth; key () ]
+                        else
+                          [ first; second; third; fourth; fifth; sixth;
+                            seventh; eighth; ninth ]
+                      end else
                         [ first; second; third; fourth; fifth; sixth;
                           seventh; eighth ]
                     end else
