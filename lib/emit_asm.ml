@@ -12137,15 +12137,15 @@ let emit_builtins m buf =
     e "    lea rdi, [rdx+rax+56]";
     e "    cmp qword ptr [rdi], 0";
     e "    jne .Lsa_claim_settled";
-    e "    sub rsp, 16";
-    e "    mov qword ptr [rsp], 0";
-    e "    mov qword ptr [rsp+8], 100000000";
+    (* segment L (muse 63159): no timeout. The settle flag
+       setter WAKEs this word, and FUTEX_WAIT's expected-value
+       check (0) turns a set-before-wait race into EAGAIN, so
+       the old 100ms bound only churned futex/ctxt. *)
     e "    xor esi, esi";
     e "    xor edx, edx";
-    e "    lea r10, [rsp]";
+    e "    xor r10d, r10d";
     e "    mov eax, 202";
     e "    syscall";
-    e "    add rsp, 16";
     e "    jmp .Lsa_claim_settle";
     e ".Lsa_claim_settled:";
     e "    xor eax, eax";
@@ -12245,12 +12245,16 @@ let emit_builtins m buf =
     e "    jz .Lsa_join_bad";
     if (declared "sa_task_spawn" || declared "sa_task_spawn_supervised") && not (defined "sa_task_spawn") then
       e "    call .Lsa_task_settle";
-    e "    mov qword ptr [rsp], 0";
-    e "    mov qword ptr [rsp+8], 100000000";
+    (* segment L (muse 63159): no timeout. Task completion
+       stores state=3 then WAKEs this word; a completion
+       between the state read and the WAIT makes the
+       expected-value check fail with EAGAIN and the loop
+       re-reads state, so the 100ms bound was pure churn
+       (0.089 futex/req of ETIMEDOUT in the K1 census). *)
     e "    mov rdi, r12";
     e "    xor esi, esi";
     e "    mov edx, eax";
-    e "    lea r10, [rsp]";
+    e "    xor r10d, r10d";
     e "    mov eax, 202";
     e "    syscall";
     e "    jmp .Lsa_join_loop";

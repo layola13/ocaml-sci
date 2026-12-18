@@ -1,0 +1,43 @@
+L1V dune start 07:31:47 memavail_kb=230644
+L1V dune rc=0 07:32:44
+L1V build-asm rc=0 07:32:46
+L1V link rc=0 07:32:46
+d22febb2bd7d43b8dd0650030810756f  /home/hatch/workspace/ocaml-nginx/cell8-run/slanginx-ours-w1L1
+L1V pipefin start 07:32:46
+L1V pipefin rc=0
+OURS {'pipe2_fin': 2, 'pipe3_fin': 3, 'pipe2_rst': 'rst-closed', 'drip80ms': 'err:OSError', 'silent200ms': True}
+GT9 {'pipe2_fin': 1, 'pipe3_fin': 1, 'pipe2_rst': 'rst-closed', 'drip80ms': 'err:OSError', 'silent200ms': True}
+PIPEFIN DONE
+L1V test_sci start 07:32:47 load=10.07 3.79 2.16
+L1V test_sci rc=0 ok   tls shaped bun asm  456 passed; 0 failed; 0 skipped 
+L1V acceptance start 07:38:07
+L1V acceptance rc=0 pass=49 fail=0
+L1V gtdiff start 07:38:10
+L1V gtdiff rc=0 pass=10 fail=0
+L1V silent start 07:38:13
+L1V silent rc=0 07:38:14
+SILENT arm=ours normal st=200 ok=True wait=0.0s
+SILENT arm=ours silent_closed=20/20 alive=True
+SILENT arm=gt normal st=200 ok=True wait=0.0s
+SILENT arm=gt silent_closed=20/20 alive=True
+SILENT DONE
+L1V stallrepro start 07:38:14
+L1V stallrepro rc=0 07:38:23
+  ss: ESTAB 0      110        127.0.0.1:18094    127.0.0.1:39160 users:(("slanginx-ours-c",pid=25298,fd=13))
+  ss: ESTAB 0      110        127.0.0.1:18094    127.0.0.1:39120 users:(("slanginx-ours-c",pid=25298,fd=8)) 
+  ss: ESTAB 0      110        127.0.0.1:18094    127.0.0.1:39104 users:(("slanginx-ours-c",pid=25298,fd=7)) 
+  ss: ESTAB 0      110        127.0.0.1:18094    127.0.0.1:39150 users:(("slanginx-ours-c",pid=25298,fd=12))
+  ss: ESTAB 0      110        127.0.0.1:18094    127.0.0.1:39138 users:(("slanginx-ours-c",pid=25298,fd=10))
+fresh conn during stall: True
+L1V counter start 07:38:23
+L1V counter ours rc=0
+COUNTER arm=ours oversized_head class=closed-reset wall=0.0s alive=True
+COUNTER arm=ours drip_feed class=closed-reset wall=0.1s alive=True
+COUNTER arm=ours conn65 class=served wall=0.1s alive=True
+COUNTER arm=ours pipeline_burst class=served-50 wall=0.1s alive=True
+L1V counter gt rc=0
+COUNTER arm=gt oversized_head class=closed-reset wall=0.0s alive=True
+COUNTER arm=gt drip_feed class=closed-reset wall=0.6s alive=True
+COUNTER arm=gt conn65 class=served wall=0.0s alive=True
+COUNTER arm=gt pipeline_burst class=served-50 wall=0.0s alive=True
+L1V DONE 07:38:24
