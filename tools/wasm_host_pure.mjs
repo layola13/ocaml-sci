@@ -553,6 +553,497 @@ export function makePureEnv(H) {
       return 0n;
     } catch { return 1n; }
   };
+  // ---- cookie value layer (unit 47a; interp sa_cookie_*, RFC 6265) ----
+  // Byte strings ride as latin1 so non-ASCII path bytes survive 1:1.
+  // Codes: 0 ok, 1 bad arg, 2 bad handle, 3 absent (out zeroed),
+  // 6 io (jar save/load). Handles share one counter for cookies
+  // and jars (interp next_handle is global; other families keep
+  // their own counters, as with tui).
+  const ckCookies = new Map();
+  const ckJars = new Map();
+  let ckNextHandle = 1;
+  let ckErr = "";
+  const ckKey = (h) => Number(BigInt.asIntN(63, h));
+  const ckRead = (ptr, len) => {
+    if (len < 0n) throw new Error("neg len");
+    return memBytes(ptr, len).toString("latin1");
+  };
+  const ckOutString = (outPtr, outLen, v) => {
+    if (outPtr === 0n || outLen === 0n) return 1n;
+    storeU64(outPtr, 0n);
+    storeU64(outLen, 0n);
+    if (v === null) return 3n;
+    if (v.length > 0)
+      storeU64(outPtr, hostAlloc(Buffer.from(v, "latin1")));
+    storeU64(outLen, BigInt(v.length));
+    return 0n;
+  };
+  const ckIsTokenChar = (n) =>
+    (n >= 48 && n <= 57) || (n >= 65 && n <= 90)
+    || (n >= 97 && n <= 122)
+    || "!#$%&'*+-.^_`|~".includes(String.fromCharCode(n));
+  const ckValidName = (s) =>
+    s.length > 0 && [...s].every((c) => ckIsTokenChar(c.charCodeAt(0)));
+  const ckValidValue = (s) => [...s].every((c) => {
+    const n = c.charCodeAt(0);
+    return n === 0x21 || (n >= 0x23 && n <= 0x2b)
+      || (n >= 0x2d && n <= 0x3a) || (n >= 0x3c && n <= 0x5b)
+      || (n >= 0x5d && n <= 0x7e);
+  });
+  const ckTrimOws = (s) => s.replace(/^[ \t]+/, "").replace(/[ \t]+$/, "");
+  const ckEqFold = (a, b) =>
+    a.length === b.length && a.toLowerCase() === b.toLowerCase();
+  const ckIsCtl = (n) => n < 0x20 || n === 0x7f;
+  const ckValidDomain = (s) => s.length > 0 && [...s].every((c) => {
+    const n = c.charCodeAt(0);
+    return (n >= 48 && n <= 57) || (n >= 65 && n <= 90)
+      || (n >= 97 && n <= 122) || c === "-" || c === "." || c === "_";
+  });
+  const ckNormalizeDomain = (s) => {
+    const d = s.startsWith(".") ? s.slice(1) : s;
+    return ckValidDomain(d) ? d.toLowerCase() : null;
+  };
+  const ckDaysFromCivil = (y0, m, d) => {
+    const y = m <= 2 ? y0 - 1n : y0;
+    const era = y >= 0n ? y / 400n : (y - 399n) / 400n;
+    const yoe = y - era * 400n;
+    const mp = BigInt(m > 2 ? m - 3 : m + 9);
+    const doy = (153n * mp + 2n) / 5n + BigInt(d - 1);
+    const doe = yoe * 365n + yoe / 4n - yoe / 100n + doy;
+    return era * 146097n + doe - 719468n;
+  };
+  const ckCivilFromDays = (z0) => {
+    const z = z0 + 719468n;
+    const era = z >= 0n ? z / 146097n : (z - 146096n) / 146097n;
+    const doe = z - era * 146097n;
+    const yoe = (doe - doe / 1460n + doe / 36524n - doe / 146096n) / 365n;
+    const y = yoe + era * 400n;
+    const doy = doe - (365n * yoe + yoe / 4n - yoe / 100n);
+    const mp = (5n * doy + 2n) / 153n;
+    const d = Number(doy - (153n * mp + 2n) / 5n + 1n);
+    const m = Number(mp < 10n ? mp + 3n : mp - 9n);
+    return [m <= 2 ? y + 1n : y, m, d];
+  };
+  const CK_MONTHS = ["jan", "feb", "mar", "apr", "may", "jun",
+                     "jul", "aug", "sep", "oct", "nov", "dec"];
+  const ckIsDateDelim = (n) =>
+    n === 0x09 || (n >= 0x20 && n <= 0x2f) || (n >= 0x3b && n <= 0x40)
+    || (n >= 0x5b && n <= 0x60) || (n >= 0x7b && n <= 0x7e);
+  const ckLeadingUint = (tok, maxDigits) => {
+    let v = 0, i = 0;
+    while (i < tok.length && i < maxDigits
+           && tok[i] >= "0" && tok[i] <= "9") {
+      v = v * 10 + (tok.charCodeAt(i) - 48);
+      i++;
+    }
+    return i === 0 ? null : [v, i];
+  };
+  const ckTokenTime = (tok) => {
+    const a = ckLeadingUint(tok, 2);
+    if (!a) return null;
+    let rest = tok.slice(a[1]);
+    if (!rest.startsWith(":")) return null;
+    const b = ckLeadingUint(rest.slice(1), 2);
+    if (!b) return null;
+    rest = rest.slice(1 + b[1]);
+    if (!rest.startsWith(":")) return null;
+    const c = ckLeadingUint(rest.slice(1), 2);
+    return c ? [a[0], b[0], c[0]] : null;
+  };
+  // RFC 6265 5.1.1 cookie-date parser; null = not a cookie date.
+  const ckParseDate = (s) => {
+    let time = null, day = null, month = null, year = null;
+    let i = 0;
+    const n = s.length;
+    while (i < n) {
+      while (i < n && ckIsDateDelim(s.charCodeAt(i))) i++;
+      if (i >= n) break;
+      const start = i;
+      while (i < n && !ckIsDateDelim(s.charCodeAt(i))) i++;
+      const tok = s.slice(start, i);
+      let consumed = false;
+      if (time === null) {
+        const t = ckTokenTime(tok);
+        if (t) { time = t; consumed = true; }
+      }
+      if (!consumed && day === null) {
+        const r = ckLeadingUint(tok, 2);
+        if (r && (r[1] === tok.length
+                  || !(tok[r[1]] >= "0" && tok[r[1]] <= "9"))) {
+          day = r[0]; consumed = true;
+        }
+      }
+      if (!consumed && month === null && tok.length >= 3) {
+        const idx = CK_MONTHS.indexOf(tok.slice(0, 3).toLowerCase());
+        if (idx >= 0) { month = idx + 1; consumed = true; }
+      }
+      if (!consumed && year === null) {
+        const r = ckLeadingUint(tok, 4);
+        if (r && r[1] >= 2 && (r[1] === tok.length
+            || !(tok[r[1]] >= "0" && tok[r[1]] <= "9"))) {
+          year = BigInt(r[1] === 2
+            ? (r[0] >= 70 ? r[0] + 1900 : r[0] + 2000) : r[0]);
+        }
+      }
+    }
+    if (!time || day === null || month === null || year === null)
+      return null;
+    const [h, mi, sec] = time;
+    if (day < 1 || day > 31 || year < 1601n || h > 23 || mi > 59
+        || sec > 59) return null;
+    return ckDaysFromCivil(year, month, day) * 86400n
+      + BigInt(h * 3600 + mi * 60 + sec);
+  };
+  const CK_WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+  const CK_MONTHS_FULL = ["Jan", "Feb", "Mar", "Apr", "May", "Jun",
+                          "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  const ckFormatImf = (unix) => {
+    const days = unix >= 0n ? unix / 86400n : (unix - 86399n) / 86400n;
+    const rem = unix - days * 86400n;
+    const [y, mo, d] = ckCivilFromDays(days);
+    let wd = Number((days + 4n) % 7n);
+    if (wd < 0) wd += 7;
+    const hh = Number(rem / 3600n);
+    const mi = Number((rem - BigInt(hh * 3600)) / 60n);
+    const sec = Number(rem - BigInt(hh * 3600 + mi * 60));
+    const p2 = (v) => String(v).padStart(2, "0");
+    const ys = y >= 0n && y <= 9999n
+      ? String(y).padStart(4, "0") : String(y);
+    return `${CK_WEEKDAYS[wd]}, ${p2(d)} ${CK_MONTHS_FULL[mo - 1]} `
+      + `${ys} ${p2(hh)}:${p2(mi)}:${p2(sec)} GMT`;
+  };
+  const ckParseMaxAge = (s) => {
+    if (s.length === 0) return null;
+    const neg = s[0] === "-";
+    const start = neg ? 1 : 0;
+    if (start >= s.length) return null;
+    const cap = 1n << 62n;
+    let v = 0n;
+    for (let i = start; i < s.length; i++) {
+      const c = s[i];
+      if (c < "0" || c > "9") return null;
+      const digit = BigInt(c.charCodeAt(0) - 48);
+      v = v >= (cap - 9n) / 10n ? cap : v * 10n + digit;
+    }
+    return neg ? -v : v;
+  };
+  const ckNewCookie = (name, value) => ({
+    name, value, domain: null, path: null, expires: null,
+    maxAge: null, secure: false, httpOnly: false,
+    partitioned: false, sameSite: 0, hostOnly: true,
+  });
+  const ckParsePair = (segment) => {
+    const eq = segment.indexOf("=");
+    if (eq < 0) return null;
+    const name = ckTrimOws(segment.slice(0, eq));
+    if (!ckValidName(name)) return null;
+    let value = ckTrimOws(segment.slice(eq + 1));
+    if (value.length >= 2 && value[0] === '"'
+        && value[value.length - 1] === '"')
+      value = value.slice(1, -1);
+    return ckValidValue(value) ? ckNewCookie(name, value) : null;
+  };
+  const ckParseSetCookie = (raw) => {
+    const firstSemi = raw.indexOf(";");
+    const pairEnd = firstSemi < 0 ? raw.length : firstSemi;
+    const cookie = ckParsePair(ckTrimOws(raw.slice(0, pairEnd)));
+    if (!cookie) return null;
+    if (firstSemi >= 0) {
+      for (const segment of raw.slice(firstSemi + 1).split(";")) {
+        const attr = ckTrimOws(segment);
+        if (attr === "") continue;
+        const e = attr.indexOf("=");
+        const aname = e < 0 ? attr : ckTrimOws(attr.slice(0, e));
+        const avalue = e < 0 ? "" : ckTrimOws(attr.slice(e + 1));
+        if (ckEqFold(aname, "expires")) {
+          const ts = ckParseDate(avalue);
+          if (ts !== null) cookie.expires = ts;
+        } else if (ckEqFold(aname, "max-age")) {
+          const ma = ckParseMaxAge(avalue);
+          if (ma !== null) cookie.maxAge = ma;
+        } else if (ckEqFold(aname, "domain")) {
+          const d = ckNormalizeDomain(avalue);
+          if (d !== null) { cookie.domain = d; cookie.hostOnly = false; }
+        } else if (ckEqFold(aname, "path")) {
+          if (avalue.startsWith("/")
+              && ![...avalue].some((c) => ckIsCtl(c.charCodeAt(0))))
+            cookie.path = avalue;
+        } else if (ckEqFold(aname, "secure")) cookie.secure = true;
+        else if (ckEqFold(aname, "httponly")) cookie.httpOnly = true;
+        else if (ckEqFold(aname, "partitioned"))
+          cookie.partitioned = true;
+        else if (ckEqFold(aname, "samesite")) {
+          if (ckEqFold(avalue, "lax")) cookie.sameSite = 1;
+          else if (ckEqFold(avalue, "strict")) cookie.sameSite = 2;
+          else if (ckEqFold(avalue, "none")) cookie.sameSite = 3;
+        }
+      }
+    }
+    return cookie;
+  };
+  const ckSerialize = (c, pairOnly) => {
+    let out = c.name + "=" + c.value;
+    if (!pairOnly) {
+      if (c.domain !== null) out += "; Domain=" + c.domain;
+      if (c.path !== null) out += "; Path=" + c.path;
+      if (c.expires !== null)
+        out += "; Expires=" + ckFormatImf(c.expires);
+      if (c.maxAge !== null) out += `; Max-Age=${c.maxAge}`;
+      if (c.secure) out += "; Secure";
+      if (c.httpOnly) out += "; HttpOnly";
+      if (c.sameSite === 1) out += "; SameSite=Lax";
+      else if (c.sameSite === 2) out += "; SameSite=Strict";
+      else if (c.sameSite === 3) out += "; SameSite=None";
+      if (c.partitioned) out += "; Partitioned";
+    }
+    return out;
+  };
+  const ckHostIsIp = (host) => {
+    if (host === "") return false;
+    if (host.includes(":")) return true;
+    const parts = host.split(".");
+    return parts.length === 4 && parts.every((p) =>
+      p.length >= 1 && p.length <= 3 && /^[0-9]+$/.test(p));
+  };
+  const ckDomainMatch = (domain, host) => {
+    if (domain === "" || host === "") return false;
+    if (ckEqFold(domain, host)) return true;
+    if (ckHostIsIp(host)) return false;
+    return host.length > domain.length
+      && host[host.length - domain.length - 1] === "."
+      && ckEqFold(host.slice(host.length - domain.length), domain);
+  };
+  const ckPathMatch = (cookiePath, requestPath) => {
+    if (cookiePath === "") return false;
+    const rp = requestPath === "" ? "/" : requestPath;
+    if (cookiePath === rp) return true;
+    return rp.length > cookiePath.length
+      && rp.startsWith(cookiePath)
+      && (cookiePath.endsWith("/")
+          || rp[cookiePath.length] === "/");
+  };
+  const ckRegister = (c) => {
+    const h = ckNextHandle++;
+    ckCookies.set(h, c);
+    return BigInt(h);
+  };
+  const ckGet = (h) => ckCookies.get(ckKey(h)) ?? null;
+  const ckStrField = (pick) => (h, outPtr, outLen) => {
+    const c = ckGet(h);
+    if (!c) return 2n;
+    return ckOutString(outPtr, outLen, pick(c));
+  };
+  const ckI64Field = (pick) => (h, out) => {
+    if (out === 0n) return 1n;
+    storeU64(out, 0n);
+    const c = ckGet(h);
+    if (!c) return 2n;
+    const v = pick(c);
+    if (v === null) return 3n;
+    storeU64(out, v);
+    return 0n;
+  };
+  const ckI32Field = (pick) => (h, out) => {
+    if (out === 0n) return 1n;
+    storeU32(out, 0);
+    const c = ckGet(h);
+    if (!c) return 2n;
+    storeU32(out, pick(c));
+    return 0n;
+  };
+  const ckSetter = (apply) => (h, v) => {
+    const c = ckGet(h);
+    if (!c) return 2n;
+    apply(c, v);
+    return 0n;
+  };
+  Object.assign(env, {
+    sa_cookie_last_error(outPtr, outLen) {
+      if (outPtr === 0n || outLen === 0n) return 1n;
+      if (ckErr === "") {
+        storeU64(outPtr, 0n);
+        storeU64(outLen, 0n);
+        return 3n;
+      }
+      storeU64(outPtr, hostAlloc(Buffer.from(ckErr, "latin1")));
+      storeU64(outLen, BigInt(ckErr.length));
+      return 0n;
+    },
+    sa_cookie_parse_set_cookie(ptr, len) {
+      ckErr = "";
+      if (len > 0n && ptr === 0n) {
+        ckErr = "cookie: null bytes with nonzero length";
+        return 0n;
+      }
+      try {
+        const c = ckParseSetCookie(ckRead(ptr, len));
+        if (!c) {
+          ckErr = "cookie: invalid Set-Cookie value";
+          return 0n;
+        }
+        return ckRegister(c);
+      } catch {
+        ckErr = "cookie: invalid Set-Cookie value";
+        return 0n;
+      }
+    },
+    sa_cookie_new(nptr, nlen, vptr, vlen) {
+      ckErr = "";
+      if ((nlen > 0n && nptr === 0n) || (vlen > 0n && vptr === 0n))
+        return 0n;
+      try {
+        const name = ckRead(nptr, nlen);
+        const value = ckRead(vptr, vlen);
+        if (!ckValidName(name)) {
+          ckErr = "cookie: invalid cookie name";
+          return 0n;
+        }
+        if (!ckValidValue(value)) {
+          ckErr = "cookie: invalid cookie value";
+          return 0n;
+        }
+        return ckRegister(ckNewCookie(name, value));
+      } catch { return 0n; }
+    },
+    sa_cookie_free(h) {
+      return ckCookies.delete(ckKey(h)) ? 0n : 2n;
+    },
+    sa_cookie_name: ckStrField((c) => c.name),
+    sa_cookie_value: ckStrField((c) => c.value),
+    sa_cookie_domain: ckStrField((c) => c.domain),
+    sa_cookie_path: ckStrField((c) => c.path),
+    sa_cookie_serialize: ckStrField((c) => ckSerialize(c, false)),
+    sa_cookie_serialize_pair: ckStrField((c) => ckSerialize(c, true)),
+    sa_cookie_expires: ckI64Field((c) => c.expires),
+    sa_cookie_max_age: ckI64Field((c) => c.maxAge),
+    sa_cookie_flags(h, outSecure, outHttpOnly, outPartitioned) {
+      if (outSecure === 0n || outHttpOnly === 0n
+          || outPartitioned === 0n) return 1n;
+      const c = ckGet(h);
+      if (!c) return 2n;
+      storeU32(outSecure, c.secure ? 1 : 0);
+      storeU32(outHttpOnly, c.httpOnly ? 1 : 0);
+      storeU32(outPartitioned, c.partitioned ? 1 : 0);
+      return 0n;
+    },
+    sa_cookie_same_site: ckI32Field((c) => c.sameSite),
+    sa_cookie_is_host_only: ckI32Field((c) => (c.hostOnly ? 1 : 0)),
+    sa_cookie_set_domain(h, ptr, len) {
+      const c = ckGet(h);
+      if (!c) return 2n;
+      if (len > 0n && ptr === 0n) return 1n;
+      try {
+        const d = ckNormalizeDomain(ckRead(ptr, len));
+        if (d === null) return 1n;
+        c.domain = d;
+        c.hostOnly = false;
+        return 0n;
+      } catch { return 1n; }
+    },
+    sa_cookie_set_path(h, ptr, len) {
+      const c = ckGet(h);
+      if (!c) return 2n;
+      if (len > 0n && ptr === 0n) return 1n;
+      try {
+        const raw = ckRead(ptr, len);
+        if (raw.length === 0 || raw[0] !== "/"
+            || [...raw].some((ch) => ckIsCtl(ch.charCodeAt(0))))
+          return 1n;
+        c.path = raw;
+        return 0n;
+      } catch { return 1n; }
+    },
+    sa_cookie_set_expires: ckSetter((c, v) => { c.expires = v; }),
+    sa_cookie_set_max_age: ckSetter((c, v) => { c.maxAge = v; }),
+    sa_cookie_clear_expiry(h) {
+      const c = ckGet(h);
+      if (!c) return 2n;
+      c.expires = null;
+      c.maxAge = null;
+      return 0n;
+    },
+    sa_cookie_set_secure:
+      ckSetter((c, v) => { c.secure = v !== 0n; }),
+    sa_cookie_set_http_only:
+      ckSetter((c, v) => { c.httpOnly = v !== 0n; }),
+    sa_cookie_set_partitioned:
+      ckSetter((c, v) => { c.partitioned = v !== 0n; }),
+    sa_cookie_set_same_site(h, mode) {
+      const c = ckGet(h);
+      if (!c) return 2n;
+      const m = BigInt.asUintN(32, mode);
+      if (m > 3n) return 1n;
+      c.sameSite = Number(m);
+      return 0n;
+    },
+    sa_cookie_is_expired(h, now, out) {
+      if (out === 0n) return 1n;
+      storeU32(out, 0);
+      const c = ckGet(h);
+      if (!c) return 2n;
+      if (c.expires !== null && c.expires <= now) storeU32(out, 1);
+      return 0n;
+    },
+    sa_cookie_domain_match(aptr, alen, bptr, blen, out) {
+      if (out === 0n) return 1n;
+      storeU32(out, 0);
+      if ((alen > 0n && aptr === 0n) || (blen > 0n && bptr === 0n))
+        return 1n;
+      try {
+        let a = ckRead(aptr, alen);
+        const b = ckRead(bptr, blen);
+        if (a.startsWith(".")) a = a.slice(1);
+        storeU32(out, ckDomainMatch(a, b) ? 1 : 0);
+        return 0n;
+      } catch { return 1n; }
+    },
+    sa_cookie_path_match(aptr, alen, bptr, blen, out) {
+      if (out === 0n) return 1n;
+      storeU32(out, 0);
+      if ((alen > 0n && aptr === 0n) || (blen > 0n && bptr === 0n))
+        return 1n;
+      try {
+        const flag = ckPathMatch(ckRead(aptr, alen), ckRead(bptr, blen));
+        storeU32(out, flag ? 1 : 0);
+        return 0n;
+      } catch { return 1n; }
+    },
+    sa_cookie_header_pair_count(ptr, len, out) {
+      if (out === 0n) return 1n;
+      storeU64(out, 0n);
+      if (len > 0n && ptr === 0n) return 1n;
+      try {
+        let count = 0;
+        for (const segment of ckRead(ptr, len).split(";")) {
+          const seg = ckTrimOws(segment);
+          if (seg === "") continue;
+          if (!ckParsePair(seg)) return 1n;
+          count++;
+        }
+        storeU64(out, BigInt(count));
+        return 0n;
+      } catch { return 1n; }
+    },
+    sa_cookie_header_pair_at(ptr, len, want) {
+      ckErr = "";
+      if (len > 0n && ptr === 0n) return 0n;
+      try {
+        let idx = 0n;
+        for (const segment of ckRead(ptr, len).split(";")) {
+          const seg = ckTrimOws(segment);
+          if (seg === "") continue;
+          if (idx === want) {
+            const c = ckParsePair(seg);
+            if (c) return ckRegister(c);
+            ckErr = "cookie: invalid Cookie header pair";
+            return 0n;
+          }
+          idx++;
+        }
+        return 0n;
+      } catch { return 0n; }
+    },
+  });
   // ---- tui surface (unit 46; interp sa_std_tui_*, lib/tui.ml) ----
   // Cell-buffer sessions with diff rendering; codes 0 ok, 1 bad
   // arg, 2 bad handle, 3 out of range, 5 capacity, 6 io, 8 not a
