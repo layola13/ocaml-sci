@@ -97875,6 +97875,125 @@ L_BAD:
     call @sa_print_bytes(&ERR_MSG, 4)
     return 1
 |}) 0 "ok\n";
+  (* resweep12 combo: out_copy alias three arms read back
+     (pbkdf2 pw==out byte0 = 18, byte63 = 140;
+     hkdf info==out byte0 = 254, byte63 = 146;
+     url scheme_out=url+8 host byte0 = 101, byte10 = 109,
+     path byte0 = 47, scheme_len = 5, 11 checks);
+     verified both ends manually before insert. *)
+  run_case "sweep_out_copy_combo_resweep12" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@const PW = utf8:"password"
+@const SALT = utf8:"salt"
+@const IKM = utf8:"ikm"
+@const INFO = utf8:"info"
+@const URL = utf8:"https://example.com/path"
+@extern sa_pbkdf2_hmac_sha256(&pw: ptr, pw_len: u64, &salt: ptr, salt_len: u64, iterations: u32, &out: ptr, out_len: u64) -> i32
+@extern sa_hkdf_sha256(&salt: ptr, salt_len: u64, &ikm: ptr, ikm_len: u64, &info: ptr, info_len: u64, &out: ptr, out_len: u64) -> i32
+@extern sa_std_url_parse(&url: ptr, url_len: u64, &scheme_out: ptr, scheme_cap: u64, &scheme_len: ptr, &host_out: ptr, host_cap: u64, &host_len: ptr, &path_out: ptr, path_cap: u64, &path_len: ptr, &out_port: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_E:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    buf = alloc 64
+    memcpy buf, &PW, 8
+    r = call @sa_pbkdf2_hmac_sha256(&buf, 8, &SALT, 4, 1, &buf, 64)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    bv = load buf+0 as u8
+    c = call @chk(bv, 18)
+    cnt = add cnt, c
+    !c
+    !bv
+    bv = load buf+63 as u8
+    c = call @chk(bv, 140)
+    cnt = add cnt, c
+    !c
+    !bv
+    !buf
+    buf = alloc 64
+    memcpy buf, &INFO, 4
+    r = call @sa_hkdf_sha256(&SALT, 4, &IKM, 3, &buf, 4, &buf, 64)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    bv = load buf+0 as u8
+    c = call @chk(bv, 254)
+    cnt = add cnt, c
+    !c
+    !bv
+    bv = load buf+63 as u8
+    c = call @chk(bv, 146)
+    cnt = add cnt, c
+    !c
+    !bv
+    !buf
+    url = alloc 64
+    memcpy url, &URL, 24
+    hb = alloc 64
+    pb = alloc 64
+    sl = alloc 8
+    hl = alloc 8
+    pl = alloc 8
+    po = alloc 8
+    q = ptr_add url, 8
+    r = call @sa_std_url_parse(&url, 24, &q, 64, &sl, &hb, 64, &hl, &pb, 64, &pl, &po)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    bv = load hb+0 as u8
+    c = call @chk(bv, 101)
+    cnt = add cnt, c
+    !c
+    !bv
+    bv = load hb+10 as u8
+    c = call @chk(bv, 109)
+    cnt = add cnt, c
+    !c
+    !bv
+    bv = load pb+0 as u8
+    c = call @chk(bv, 47)
+    cnt = add cnt, c
+    !c
+    !bv
+    v = load sl+0 as i64
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    !c
+    !v
+    !q
+    !url
+    !hb
+    !pb
+    !sl
+    !hl
+    !pl
+    !po
+    ok = eq cnt, 11
+    br ok -> L_OK, L_BAD
+L_OK:
+    !ok
+    !cnt
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !ok
+    !cnt
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
   let shadow_c =
     emit_src
       (prelude
