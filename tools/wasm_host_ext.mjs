@@ -1565,6 +1565,70 @@ export function makeExtEnv(H) {
             },
           };
         })(),
+        // unit 69d: sa_idmap_get family (+ get_u64/has/len/
+        // remove/clear, same unregistered family as 69c).
+        // Interp: handle 0 -> 1 and absent handle -> 3 with
+        // outs untouched; absent key -> 3 (get zeroes
+        // out_len, get_u64/has leave out untouched); get
+        // stores full length, copies min(cap, vlen) (null
+        // buf silently copies nothing), cap < vlen -> 9;
+        // get_u64 on a non-8-byte value -> 1.
+        ...(() => {
+          const hid = (h) => Number(BigInt.asIntN(63, BigInt(h)));
+          const lookup = (h) => {
+            const id = hid(h);
+            if (id === 0) return { rc: 1n };
+            const m = idmaps.get(id);
+            return m ? { m } : { rc: 3n };
+          };
+          return {
+            sa_idmap_get(h, key, buf, cap, outLen) {
+              const { m, rc } = lookup(h);
+              if (!m) return rc;
+              const v = m.get(BigInt(key));
+              if (v === undefined) { storeU64(outLen, 0n); return 3n; }
+              storeU64(outLen, BigInt(v.length));
+              const c = Number(BigInt.asIntN(63, BigInt(cap)));
+              const n = Math.min(c, v.length);
+              if (n > 0 && buf !== 0n)
+                new Uint8Array(memory.buffer).set(v.subarray(0, n),
+                  Number(buf));
+              return c < v.length ? 9n : 0n;
+            },
+            sa_idmap_get_u64(h, key, out) {
+              const { m, rc } = lookup(h);
+              if (!m) return rc;
+              const v = m.get(BigInt(key));
+              if (v === undefined) return 3n;
+              if (v.length !== 8) return 1n;
+              storeU64(out, v.readBigUInt64LE(0));
+              return 0n;
+            },
+            sa_idmap_has(h, key, out) {
+              const { m, rc } = lookup(h);
+              if (!m) return rc;
+              storeU64(out, m.has(BigInt(key)) ? 1n : 0n);
+              return 0n;
+            },
+            sa_idmap_len(h, out) {
+              const { m, rc } = lookup(h);
+              if (!m) return rc;
+              storeU64(out, BigInt(m.size));
+              return 0n;
+            },
+            sa_idmap_remove(h, key) {
+              const { m, rc } = lookup(h);
+              if (!m) return rc;
+              return m.delete(BigInt(key)) ? 0n : 3n;
+            },
+            sa_idmap_clear(h) {
+              const { m, rc } = lookup(h);
+              if (!m) return rc;
+              m.clear();
+              return 0n;
+            },
+          };
+        })(),
         // unit 64a: sa_pty_winsize family. sa_pty_winsize mirrors
         // interp dispatch: both outs validated before the handle
         // (null -> 1), outs not zeroed; the host has no pty table

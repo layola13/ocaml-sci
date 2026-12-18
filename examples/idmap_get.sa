@@ -1,0 +1,478 @@
+// idmap_get family (unit 69d): idmap_get/get_u64/has/len/
+// remove/clear; interp handle 0 -> 1 / absent -> 3 with outs
+// untouched, absent key -> 3 (get zeroes out_len), get
+// stores full length, copies min(cap,vlen), cap<vlen -> 9,
+// null buf copies nothing; get_u64 non-8-byte value -> 1.
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_idmap_new(out: ptr) -> i32
+@extern sa_idmap_free(handle: u64) -> i32
+@extern sa_idmap_set(handle: u64, key: u64, &value: ptr, value_len: u64) -> i32
+@extern sa_idmap_set_u64(handle: u64, key: u64, value: u64) -> i32
+@extern sa_idmap_get(handle: u64, key: u64, buf: ptr, cap: u64, out_len: ptr) -> i32
+@extern sa_idmap_get_u64(handle: u64, key: u64, out: ptr) -> i32
+@extern sa_idmap_has(handle: u64, key: u64, out: ptr) -> i32
+@extern sa_idmap_len(handle: u64, out: ptr) -> i32
+@extern sa_idmap_remove(handle: u64, key: u64) -> i32
+@extern sa_idmap_clear(handle: u64) -> i32
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@const V_ABC = utf8:"abc"
+@const V_X = utf8:"x"
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@str_eq(p: ptr, n: i64, q: ptr, m: i64) -> i64:
+L_E:
+    same = eq n, m
+    br same -> L_INIT, L_NO
+L_NO:
+    !same
+    !p
+    !n
+    !q
+    !m
+    return 0
+L_INIT:
+    !same
+    i = 0
+    jmp L_LOOP
+L_LOOP:
+    done = sge i, n
+    br done -> L_YES, L_BODY
+L_BODY:
+    !done
+    pi = ptr_add p, i
+    qi = ptr_add q, i
+    a = load pi+0 as u8
+    b = load qi+0 as u8
+    !pi
+    !qi
+    eqab = eq a, b
+    !a
+    !b
+    br eqab -> L_NEXT, L_BAD
+L_NEXT:
+    !eqab
+    i2 = add i, 1
+    !i
+    i = i2
+    jmp L_LOOP
+L_BAD:
+    !eqab
+    !i
+    !p
+    !n
+    !q
+    !m
+    return 0
+L_YES:
+    !done
+    !i
+    !p
+    !n
+    !q
+    !m
+    return 1
+@main() -> i32:
+L_ENTRY:
+    cnt = 0
+    neg1 = sub 0, 1
+    nullp = 0 as ptr
+    op = alloc 8
+    rc = call @sa_idmap_new(op)
+    c = call @chk(rc, 0)
+    cnt = add cnt, c
+    h = load op+0 as i64
+    !op
+    rc = call @sa_idmap_set(h, 1, &V_ABC, 3)
+    c = call @chk(rc, 0)
+    cnt = add cnt, c
+    rc = call @sa_idmap_set(h, 2, &V_ABC, 0)
+    c = call @chk(rc, 0)
+    cnt = add cnt, c
+    rc = call @sa_idmap_set_u64(h, 3, 72623859790382856)
+    c = call @chk(rc, 0)
+    cnt = add cnt, c
+    buf = alloc 16
+    store buf+0, 90 as u8
+    store buf+2, 90 as u8
+    ol = alloc 8
+    store ol+0, 777 as i64
+    rc = call @sa_idmap_get(h, 1, buf, 16, ol)
+    vl = load ol+0 as i64
+    !ol
+    c = call @chk(rc, 0)
+    cnt = add cnt, c
+    c = call @chk(vl, 3)
+    cnt = add cnt, c
+    c = call @str_eq(buf, 3, &V_ABC, 3)
+    cnt = add cnt, c
+    !buf
+    buf = alloc 16
+    store buf+0, 90 as u8
+    store buf+2, 90 as u8
+    ol = alloc 8
+    store ol+0, 777 as i64
+    rc = call @sa_idmap_get(h, 1, buf, 3, ol)
+    vl = load ol+0 as i64
+    !ol
+    c = call @chk(rc, 0)
+    cnt = add cnt, c
+    c = call @chk(vl, 3)
+    cnt = add cnt, c
+    !buf
+    buf = alloc 16
+    store buf+0, 90 as u8
+    store buf+2, 90 as u8
+    ol = alloc 8
+    store ol+0, 777 as i64
+    rc = call @sa_idmap_get(h, 1, buf, 2, ol)
+    vl = load ol+0 as i64
+    !ol
+    c = call @chk(rc, 9)
+    cnt = add cnt, c
+    c = call @chk(vl, 3)
+    cnt = add cnt, c
+    b2 = load buf+2 as u8
+    c = call @chk(b2, 90)
+    cnt = add cnt, c
+    c = call @str_eq(buf, 2, &V_ABC, 2)
+    cnt = add cnt, c
+    !buf
+    buf = alloc 16
+    store buf+0, 90 as u8
+    store buf+2, 90 as u8
+    ol = alloc 8
+    store ol+0, 777 as i64
+    rc = call @sa_idmap_get(h, 1, buf, 0, ol)
+    vl = load ol+0 as i64
+    !ol
+    c = call @chk(rc, 9)
+    cnt = add cnt, c
+    c = call @chk(vl, 3)
+    cnt = add cnt, c
+    b0 = load buf+0 as u8
+    c = call @chk(b0, 90)
+    cnt = add cnt, c
+    !buf
+    buf = alloc 16
+    store buf+0, 90 as u8
+    store buf+2, 90 as u8
+    ol = alloc 8
+    store ol+0, 777 as i64
+    rc = call @sa_idmap_get(h, 1, buf, neg1, ol)
+    vl = load ol+0 as i64
+    !ol
+    c = call @chk(rc, 9)
+    cnt = add cnt, c
+    c = call @chk(vl, 3)
+    cnt = add cnt, c
+    !buf
+    buf = alloc 16
+    store buf+0, 90 as u8
+    store buf+2, 90 as u8
+    ol = alloc 8
+    store ol+0, 777 as i64
+    rc = call @sa_idmap_get(h, 2, buf, 0, ol)
+    vl = load ol+0 as i64
+    !ol
+    c = call @chk(rc, 0)
+    cnt = add cnt, c
+    c = call @chk(vl, 0)
+    cnt = add cnt, c
+    !buf
+    buf = alloc 16
+    store buf+0, 90 as u8
+    store buf+2, 90 as u8
+    ol = alloc 8
+    store ol+0, 777 as i64
+    rc = call @sa_idmap_get(h, 99, buf, 16, ol)
+    vl = load ol+0 as i64
+    !ol
+    c = call @chk(rc, 3)
+    cnt = add cnt, c
+    c = call @chk(vl, 0)
+    cnt = add cnt, c
+    !buf
+    buf = alloc 16
+    store buf+0, 90 as u8
+    store buf+2, 90 as u8
+    ol = alloc 8
+    store ol+0, 777 as i64
+    rc = call @sa_idmap_get(0, 1, buf, 16, ol)
+    vl = load ol+0 as i64
+    !ol
+    c = call @chk(rc, 1)
+    cnt = add cnt, c
+    c = call @chk(vl, 777)
+    cnt = add cnt, c
+    !buf
+    buf = alloc 16
+    store buf+0, 90 as u8
+    store buf+2, 90 as u8
+    ol = alloc 8
+    store ol+0, 777 as i64
+    rc = call @sa_idmap_get(4242424242, 1, buf, 16, ol)
+    vl = load ol+0 as i64
+    !ol
+    c = call @chk(rc, 3)
+    cnt = add cnt, c
+    c = call @chk(vl, 777)
+    cnt = add cnt, c
+    !buf
+    buf = alloc 16
+    store buf+0, 90 as u8
+    store buf+2, 90 as u8
+    ol = alloc 8
+    store ol+0, 777 as i64
+    rc = call @sa_idmap_get(h, 1, nullp, 16, ol)
+    vl = load ol+0 as i64
+    !ol
+    c = call @chk(rc, 0)
+    cnt = add cnt, c
+    c = call @chk(vl, 3)
+    cnt = add cnt, c
+    !buf
+    buf = alloc 16
+    store buf+0, 90 as u8
+    store buf+2, 90 as u8
+    ol = alloc 8
+    store ol+0, 777 as i64
+    rc = call @sa_idmap_get(h, 3, buf, 16, ol)
+    vl = load ol+0 as i64
+    !ol
+    c = call @chk(rc, 0)
+    cnt = add cnt, c
+    c = call @chk(vl, 8)
+    cnt = add cnt, c
+    b0 = load buf+0 as u8
+    c = call @chk(b0, 8)
+    cnt = add cnt, c
+    b7 = load buf+7 as u8
+    c = call @chk(b7, 1)
+    cnt = add cnt, c
+    !buf
+    op = alloc 8
+    store op+0, 777 as i64
+    rc = call @sa_idmap_get_u64(h, 3, op)
+    ov = load op+0 as i64
+    !op
+    c = call @chk(rc, 0)
+    cnt = add cnt, c
+    c = call @chk(ov, 72623859790382856)
+    cnt = add cnt, c
+    op = alloc 8
+    store op+0, 777 as i64
+    rc = call @sa_idmap_get_u64(h, 1, op)
+    ov = load op+0 as i64
+    !op
+    c = call @chk(rc, 1)
+    cnt = add cnt, c
+    c = call @chk(ov, 777)
+    cnt = add cnt, c
+    op = alloc 8
+    store op+0, 777 as i64
+    rc = call @sa_idmap_get_u64(h, 2, op)
+    ov = load op+0 as i64
+    !op
+    c = call @chk(rc, 1)
+    cnt = add cnt, c
+    c = call @chk(ov, 777)
+    cnt = add cnt, c
+    op = alloc 8
+    store op+0, 777 as i64
+    rc = call @sa_idmap_get_u64(h, 99, op)
+    ov = load op+0 as i64
+    !op
+    c = call @chk(rc, 3)
+    cnt = add cnt, c
+    c = call @chk(ov, 777)
+    cnt = add cnt, c
+    op = alloc 8
+    store op+0, 777 as i64
+    rc = call @sa_idmap_get_u64(0, 3, op)
+    ov = load op+0 as i64
+    !op
+    c = call @chk(rc, 1)
+    cnt = add cnt, c
+    c = call @chk(ov, 777)
+    cnt = add cnt, c
+    op = alloc 8
+    store op+0, 777 as i64
+    rc = call @sa_idmap_get_u64(4242424242, 3, op)
+    ov = load op+0 as i64
+    !op
+    c = call @chk(rc, 3)
+    cnt = add cnt, c
+    c = call @chk(ov, 777)
+    cnt = add cnt, c
+    op = alloc 8
+    store op+0, 777 as i64
+    rc = call @sa_idmap_has(h, 1, op)
+    ov = load op+0 as i64
+    !op
+    c = call @chk(rc, 0)
+    cnt = add cnt, c
+    c = call @chk(ov, 1)
+    cnt = add cnt, c
+    op = alloc 8
+    store op+0, 777 as i64
+    rc = call @sa_idmap_has(h, 99, op)
+    ov = load op+0 as i64
+    !op
+    c = call @chk(rc, 0)
+    cnt = add cnt, c
+    c = call @chk(ov, 0)
+    cnt = add cnt, c
+    op = alloc 8
+    store op+0, 777 as i64
+    rc = call @sa_idmap_has(0, 1, op)
+    ov = load op+0 as i64
+    !op
+    c = call @chk(rc, 1)
+    cnt = add cnt, c
+    c = call @chk(ov, 777)
+    cnt = add cnt, c
+    op = alloc 8
+    store op+0, 777 as i64
+    rc = call @sa_idmap_has(4242424242, 1, op)
+    ov = load op+0 as i64
+    !op
+    c = call @chk(rc, 3)
+    cnt = add cnt, c
+    c = call @chk(ov, 777)
+    cnt = add cnt, c
+    op = alloc 8
+    store op+0, 777 as i64
+    rc = call @sa_idmap_len(h, op)
+    ov = load op+0 as i64
+    !op
+    c = call @chk(rc, 0)
+    cnt = add cnt, c
+    c = call @chk(ov, 3)
+    cnt = add cnt, c
+    rc = call @sa_idmap_set(h, 4, &V_X, 1)
+    c = call @chk(rc, 0)
+    cnt = add cnt, c
+    op = alloc 8
+    store op+0, 777 as i64
+    rc = call @sa_idmap_len(h, op)
+    ov = load op+0 as i64
+    !op
+    c = call @chk(rc, 0)
+    cnt = add cnt, c
+    c = call @chk(ov, 4)
+    cnt = add cnt, c
+    rc = call @sa_idmap_set(h, 1, &V_X, 1)
+    c = call @chk(rc, 0)
+    cnt = add cnt, c
+    op = alloc 8
+    store op+0, 777 as i64
+    rc = call @sa_idmap_len(h, op)
+    ov = load op+0 as i64
+    !op
+    c = call @chk(rc, 0)
+    cnt = add cnt, c
+    c = call @chk(ov, 4)
+    cnt = add cnt, c
+    rc = call @sa_idmap_remove(h, 4)
+    c = call @chk(rc, 0)
+    cnt = add cnt, c
+    op = alloc 8
+    store op+0, 777 as i64
+    rc = call @sa_idmap_len(h, op)
+    ov = load op+0 as i64
+    !op
+    c = call @chk(rc, 0)
+    cnt = add cnt, c
+    c = call @chk(ov, 3)
+    cnt = add cnt, c
+    rc = call @sa_idmap_remove(h, 4)
+    c = call @chk(rc, 3)
+    cnt = add cnt, c
+    rc = call @sa_idmap_remove(0, 1)
+    c = call @chk(rc, 1)
+    cnt = add cnt, c
+    rc = call @sa_idmap_remove(4242424242, 1)
+    c = call @chk(rc, 3)
+    cnt = add cnt, c
+    op = alloc 8
+    store op+0, 777 as i64
+    rc = call @sa_idmap_has(h, 4, op)
+    ov = load op+0 as i64
+    !op
+    c = call @chk(rc, 0)
+    cnt = add cnt, c
+    c = call @chk(ov, 0)
+    cnt = add cnt, c
+    rc = call @sa_idmap_clear(h)
+    c = call @chk(rc, 0)
+    cnt = add cnt, c
+    op = alloc 8
+    store op+0, 777 as i64
+    rc = call @sa_idmap_len(h, op)
+    ov = load op+0 as i64
+    !op
+    c = call @chk(rc, 0)
+    cnt = add cnt, c
+    c = call @chk(ov, 0)
+    cnt = add cnt, c
+    op = alloc 8
+    store op+0, 777 as i64
+    rc = call @sa_idmap_has(h, 1, op)
+    ov = load op+0 as i64
+    !op
+    c = call @chk(rc, 0)
+    cnt = add cnt, c
+    c = call @chk(ov, 0)
+    cnt = add cnt, c
+    buf = alloc 16
+    store buf+0, 90 as u8
+    store buf+2, 90 as u8
+    ol = alloc 8
+    store ol+0, 777 as i64
+    rc = call @sa_idmap_get(h, 1, buf, 16, ol)
+    vl = load ol+0 as i64
+    !ol
+    c = call @chk(rc, 3)
+    cnt = add cnt, c
+    c = call @chk(vl, 0)
+    cnt = add cnt, c
+    !buf
+    rc = call @sa_idmap_clear(0)
+    c = call @chk(rc, 1)
+    cnt = add cnt, c
+    rc = call @sa_idmap_clear(4242424242)
+    c = call @chk(rc, 3)
+    cnt = add cnt, c
+    rc = call @sa_idmap_free(h)
+    c = call @chk(rc, 0)
+    cnt = add cnt, c
+    buf = alloc 16
+    store buf+0, 90 as u8
+    store buf+2, 90 as u8
+    ol = alloc 8
+    store ol+0, 777 as i64
+    rc = call @sa_idmap_get(h, 1, buf, 16, ol)
+    vl = load ol+0 as i64
+    !ol
+    c = call @chk(rc, 3)
+    cnt = add cnt, c
+    c = call @chk(vl, 777)
+    cnt = add cnt, c
+    !buf
+    done = eq cnt, 80
+    br done -> L_OK, L_ERR
+L_OK:
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
