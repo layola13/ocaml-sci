@@ -770,5 +770,7 @@ let exec args = (match args with _::k::_ -> ignore (expired k) | _ -> ()); match
         Resp.Array (Some results))
  | (("BITFIELD"|"BITFIELD_RO") as cmd)::_, _ ->
    Resp.Error ("ERR wrong number of arguments for '" ^ String.lowercase_ascii cmd ^ "' command")
+ | "PFADD"::_, _::k::ms -> Resp.Int (let h=match Hashtbl.find_opt sets k with Some h->h|None->let h=Hashtbl.create 16 in Hashtbl.add sets k h;h in let before=Hashtbl.length h in List.iter (fun m->Hashtbl.replace h m ()) ms; if Hashtbl.length h>before then 1L else 0L)
+ | "PFCOUNT"::_, _::k::_ -> Resp.Int (Int64.of_int (match Hashtbl.find_opt sets k with Some h->Hashtbl.length h|None->0))
  | cmd::_, _ -> Resp.Error ("ERR unknown command '"^String.lowercase_ascii cmd^"'")
  | [], _ -> Resp.Error "ERR empty command"
