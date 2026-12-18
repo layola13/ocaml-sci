@@ -1,0 +1,1017 @@
+// tui event/enter/flush surface (unit 46b); run with stdin </dev/null
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_std_tui_create(cols: u64, rows: u64, &out: ptr) -> i32
+@extern sa_std_tui_destroy(h: u64) -> i32
+@extern sa_std_tui_enter(h: u64) -> i32
+@extern sa_std_tui_leave(h: u64) -> i32
+@extern sa_std_tui_set_cell(h: u64, x: u64, y: u64, cp: u32, fg: u32, bg: u32, attrs: u32) -> i32
+@extern sa_std_tui_flush(h: u64) -> i32
+@extern sa_std_tui_feed(h: u64, &bytes: ptr, len: u64) -> i32
+@extern sa_std_tui_poll_event(h: u64, timeout_ms: i32, &out_event: ptr) -> i32
+
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@const NL = utf8:"\n"
+
+@chk(v: i64, want: i64) -> i64:
+L_E:
+    ok = eq v, want
+    !v
+    !want
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    return 1
+L_N:
+    !ok
+    return 0
+
+@main() -> i32:
+L_E:
+    cnt = 0 as i64
+    buf = alloc 64
+    ev = alloc 32
+    slot = alloc 8
+    nullp = 0 as ptr
+    st = call @sa_std_tui_create(10, 3, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    h = load slot+0 as u64
+    store buf+0, 97 as u8
+    st = call @sa_std_tui_feed(h, &buf, 1)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_std_tui_poll_event(h, 0, &ev)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    v = load ev+0 as u32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+4 as u32
+    c = call @chk(v, 97)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+8 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+12 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+16 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+20 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+24 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+28 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !v
+    !c
+    store buf+0, 27 as u8
+    store buf+1, 91 as u8
+    store buf+2, 65 as u8
+    st = call @sa_std_tui_feed(h, &buf, 3)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_std_tui_poll_event(h, 0, &ev)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    v = load ev+0 as u32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+4 as u32
+    c = call @chk(v, 1001)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+8 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+12 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+16 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+20 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+24 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+28 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !v
+    !c
+    store buf+0, 27 as u8
+    store buf+1, 91 as u8
+    store buf+2, 49 as u8
+    store buf+3, 59 as u8
+    store buf+4, 53 as u8
+    store buf+5, 66 as u8
+    st = call @sa_std_tui_feed(h, &buf, 6)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_std_tui_poll_event(h, 0, &ev)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    v = load ev+0 as u32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+4 as u32
+    c = call @chk(v, 1002)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+8 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+12 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+16 as u32
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+20 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+24 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+28 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !v
+    !c
+    store buf+0, 27 as u8
+    store buf+1, 91 as u8
+    store buf+2, 90 as u8
+    st = call @sa_std_tui_feed(h, &buf, 3)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_std_tui_poll_event(h, 0, &ev)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    v = load ev+0 as u32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+4 as u32
+    c = call @chk(v, 1023)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+8 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+12 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+16 as u32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+20 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+24 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+28 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !v
+    !c
+    store buf+0, 27 as u8
+    store buf+1, 91 as u8
+    store buf+2, 51 as u8
+    store buf+3, 126 as u8
+    st = call @sa_std_tui_feed(h, &buf, 4)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_std_tui_poll_event(h, 0, &ev)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    v = load ev+0 as u32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+4 as u32
+    c = call @chk(v, 1010)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+8 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+12 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+16 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+20 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+24 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+28 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !v
+    !c
+    store buf+0, 27 as u8
+    store buf+1, 91 as u8
+    store buf+2, 50 as u8
+    store buf+3, 52 as u8
+    store buf+4, 126 as u8
+    st = call @sa_std_tui_feed(h, &buf, 5)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_std_tui_poll_event(h, 0, &ev)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    v = load ev+0 as u32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+4 as u32
+    c = call @chk(v, 1022)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+8 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+12 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+16 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+20 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+24 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+28 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !v
+    !c
+    store buf+0, 27 as u8
+    store buf+1, 79 as u8
+    store buf+2, 80 as u8
+    st = call @sa_std_tui_feed(h, &buf, 3)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_std_tui_poll_event(h, 0, &ev)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    v = load ev+0 as u32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+4 as u32
+    c = call @chk(v, 1011)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+8 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+12 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+16 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+20 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+24 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+28 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !v
+    !c
+    store buf+0, 27 as u8
+    store buf+1, 120 as u8
+    st = call @sa_std_tui_feed(h, &buf, 2)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_std_tui_poll_event(h, 0, &ev)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    v = load ev+0 as u32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+4 as u32
+    c = call @chk(v, 120)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+8 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+12 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+16 as u32
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+20 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+24 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+28 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !v
+    !c
+    store buf+0, 1 as u8
+    st = call @sa_std_tui_feed(h, &buf, 1)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_std_tui_poll_event(h, 0, &ev)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    v = load ev+0 as u32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+4 as u32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+8 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+12 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+16 as u32
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+20 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+24 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+28 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !v
+    !c
+    store buf+0, 9 as u8
+    st = call @sa_std_tui_feed(h, &buf, 1)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_std_tui_poll_event(h, 0, &ev)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    v = load ev+0 as u32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+4 as u32
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+8 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+12 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+16 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+20 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+24 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+28 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !v
+    !c
+    store buf+0, 27 as u8
+    store buf+1, 91 as u8
+    store buf+2, 60 as u8
+    store buf+3, 48 as u8
+    store buf+4, 59 as u8
+    store buf+5, 49 as u8
+    store buf+6, 48 as u8
+    store buf+7, 59 as u8
+    store buf+8, 53 as u8
+    store buf+9, 77 as u8
+    st = call @sa_std_tui_feed(h, &buf, 10)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_std_tui_poll_event(h, 0, &ev)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    v = load ev+0 as u32
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+4 as u32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+8 as u32
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+12 as u32
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+16 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+20 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+24 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+28 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !v
+    !c
+    store buf+0, 27 as u8
+    store buf+1, 91 as u8
+    store buf+2, 60 as u8
+    store buf+3, 48 as u8
+    store buf+4, 59 as u8
+    store buf+5, 49 as u8
+    store buf+6, 48 as u8
+    store buf+7, 59 as u8
+    store buf+8, 53 as u8
+    store buf+9, 109 as u8
+    st = call @sa_std_tui_feed(h, &buf, 10)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_std_tui_poll_event(h, 0, &ev)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    v = load ev+0 as u32
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+4 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+8 as u32
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+12 as u32
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+16 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+20 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+24 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+28 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !v
+    !c
+    store buf+0, 27 as u8
+    store buf+1, 91 as u8
+    store buf+2, 60 as u8
+    store buf+3, 54 as u8
+    store buf+4, 52 as u8
+    store buf+5, 59 as u8
+    store buf+6, 49 as u8
+    store buf+7, 59 as u8
+    store buf+8, 49 as u8
+    store buf+9, 77 as u8
+    st = call @sa_std_tui_feed(h, &buf, 10)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_std_tui_poll_event(h, 0, &ev)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    v = load ev+0 as u32
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+4 as u32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+8 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+12 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+16 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+20 as u32
+    c = call @chk(v, 64)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+24 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+28 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !v
+    !c
+    store buf+0, 195 as u8
+    store buf+1, 169 as u8
+    st = call @sa_std_tui_feed(h, &buf, 2)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_std_tui_poll_event(h, 0, &ev)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    v = load ev+0 as u32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+4 as u32
+    c = call @chk(v, 233)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+8 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+12 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+16 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+20 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+24 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+28 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !v
+    !c
+    store buf+0, 27 as u8
+    store buf+1, 91 as u8
+    st = call @sa_std_tui_feed(h, &buf, 2)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_std_tui_poll_event(h, 0, &ev)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    v = load ev+0 as u32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+4 as u32
+    c = call @chk(v, 27)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+8 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+12 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+16 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+20 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+24 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+28 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !v
+    !c
+    st = call @sa_std_tui_poll_event(h, 0, &ev)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    v = load ev+0 as u32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+4 as u32
+    c = call @chk(v, 91)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+8 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+12 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+16 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+20 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+24 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+28 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !v
+    !c
+    st = call @sa_std_tui_poll_event(999, 0, &ev)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_std_tui_poll_event(h, 0, &nullp)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_std_tui_poll_event(h, 100, &ev)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    v = load ev+0 as u32
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+4 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+8 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+12 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+16 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+20 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+24 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load ev+28 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !v
+    !c
+    st = call @sa_std_tui_enter(999)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_std_tui_enter(h)
+    c = call @chk(st, 8)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_std_tui_leave(h)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_std_tui_leave(999)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_std_tui_set_cell(h, 0, 0, 88, 4294967295, 4294967295, 0)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_std_tui_flush(999)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_std_tui_flush(h)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    call @sa_print_bytes(&NL, 1)
+    st = call @sa_std_tui_flush(h)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    call @sa_print_bytes(&NL, 1)
+    st = call @sa_std_tui_destroy(h)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    !h
+    ok = eq cnt, 180
+    !cnt
+    !buf
+    !ev
+    !slot
+    !nullp
+    br ok -> L_OK, L_ERR
+L_OK:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1

@@ -6,6 +6,7 @@
 // probe-buffer state is core-owned (H.probe*) so handles from
 // the net http2 client_request read back through buffer_* here.
 import { createHash } from "node:crypto";
+import { readSync, writeSync } from "node:fs";
 // interp settings-JSON -> packed SETTINGS payload (sci dialect);
 // null on any invalid entry. Order: customSettings, numeric keys,
 // maxHeader*, booleans (interp append order).
@@ -638,7 +639,176 @@ export function makePureEnv(H) {
     s.prev = saved;
     return out;
   };
-  const tuiLeave = (s) => 0; // 46b: real leave
+  const TUI_ENTER_SEQ = "\x1b[?1049h\x1b[?1000h\x1b[?1006h\x1b[?25l\x1b[2J\x1b[H";
+  const TUI_LEAVE_SEQ = "\x1b[?25h\x1b[?1006l\x1b[?1000l\x1b[?1049l";
+  const tuiWriteStdout = (buf) => {
+    let off = 0;
+    while (off < buf.length) {
+      const n = writeSync(1, buf, off, buf.length - off);
+      if (n <= 0) throw new Error("EIO");
+      off += n;
+    }
+  };
+  const tuiLeave = (s) => {
+    if (!s.entered) return 0;
+    s.entered = false;
+    let rc = 0;
+    try { tuiWriteStdout(Buffer.from(TUI_LEAVE_SEQ, "latin1")); }
+    catch { rc = 6; }
+    if (s.rawSet) {
+      s.rawSet = false;
+      try { process.stdin.setRawMode(false); } catch { rc = 6; }
+    }
+    return rc;
+  };
+  const tuiEnter = (s) => {
+    if (s.entered) return 0;
+    if (!process.stdin.isTTY) return 8;
+    try { process.stdin.setRawMode(true); } catch { return 6; }
+    try { tuiWriteStdout(Buffer.from(TUI_ENTER_SEQ, "latin1")); }
+    catch {
+      try { process.stdin.setRawMode(false); } catch { /* keep 6 */ }
+      return 6;
+    }
+    s.rawSet = true;
+    s.entered = true;
+    tuiInvalidate(s);
+    return 0;
+  };
+  // ---- events (interp parse_queue / poll_event) ----
+  const tuiNoEvent = () =>
+    ({ kind: 0, code: 0, x: 0, y: 0, mods: 0, button: 0 });
+  const tuiKeyEvent = (code, mods) =>
+    ({ kind: 1, code, x: 0, y: 0, mods, button: 0 });
+  const tuiConsume = (s, n) => { s.queue = s.queue.subarray(n); };
+  const tuiParseQueue = (s) => {
+    const q = s.queue, n = q.length;
+    if (n === 0) return null;
+    if (q[0] !== 0x1B) {
+      const [cp, w] = tuiUtf8Decode(q, 0);
+      if (w === 1 && q[0] >= 0xC0 && n < 4) {
+        const need = (q[0] & 0xE0) === 0xC0 ? 2
+          : (q[0] & 0xF0) === 0xE0 ? 3
+          : (q[0] & 0xF8) === 0xF0 ? 4 : 1;
+        if (n < need) return null;
+      }
+      tuiConsume(s, w);
+      const mods = cp >= 1 && cp <= 26 && cp !== 9 && cp !== 13
+        ? 4 : 0;
+      return tuiKeyEvent(cp, mods);
+    }
+    if (n === 1) {
+      tuiConsume(s, 1);
+      return tuiKeyEvent(27, 0);
+    }
+    if (q[1] === 0x5B) { // CSI
+      let i = 2;
+      while (i < n && q[i] >= 0x30 && q[i] <= 0x3F) i++;
+      const pEnd = i;
+      while (i < n && q[i] >= 0x20 && q[i] <= 0x2F) i++;
+      if (i >= n) return null;
+      const final = String.fromCharCode(q[i]);
+      const params = q.subarray(2, pEnd).toString("latin1");
+      tuiConsume(s, i + 1);
+      const nums = params === "" ? []
+        : (params[0] === "<" ? params.slice(1) : params)
+            .split(";")
+            .map((p) => (/^[+-]?\d+$/.test(p) ? parseInt(p, 10) : 0));
+      const nth = (k, d) => (k < nums.length ? nums[k] : d);
+      const modOf = (m) => (m <= 1 ? 0 : (m - 1) & 7);
+      if (params.length > 0 && params[0] === "<"
+          && (final === "M" || final === "m")) {
+        const b = nth(0, 0);
+        const mods = (b & 4 ? 1 : 0) | (b & 8 ? 2 : 0)
+          | (b & 16 ? 4 : 0);
+        const button = b & 64 ? 64 + (b & 1) : b & 3;
+        const code = final === "m" ? 0 : b & 32 ? 2 : 1;
+        return { kind: 2, code, x: Math.max(0, nth(1, 1) - 1),
+                 y: Math.max(0, nth(2, 1) - 1), mods, button };
+      }
+      const mods = modOf(nth(1, 1));
+      let code = 0;
+      if (final === "A") code = 1001;
+      else if (final === "B") code = 1002;
+      else if (final === "C") code = 1003;
+      else if (final === "D") code = 1004;
+      else if (final === "H") code = 1005;
+      else if (final === "F") code = 1006;
+      else if (final === "Z") code = 1023;
+      else if (final === "~") {
+        const map = { 1: 1005, 7: 1005, 2: 1009, 3: 1010, 4: 1006,
+          8: 1006, 5: 1007, 6: 1008, 11: 1011, 12: 1012, 13: 1013,
+          14: 1014, 15: 1015, 17: 1016, 18: 1017, 19: 1018,
+          20: 1019, 21: 1020, 23: 1021, 24: 1022 };
+        code = map[nth(0, 0)] ?? 0;
+      }
+      if (code === 0) return tuiNoEvent();
+      return tuiKeyEvent(code, final === "Z" ? mods | 1 : mods);
+    }
+    if (q[1] === 0x4F) { // SS3
+      if (n < 3) return null;
+      const final = String.fromCharCode(q[2]);
+      tuiConsume(s, 3);
+      const map = { A: 1001, B: 1002, C: 1003, D: 1004, H: 1005,
+                    F: 1006, P: 1011, Q: 1012, R: 1013, S: 1014 };
+      const code = map[final] ?? 0;
+      return code === 0 ? tuiNoEvent() : tuiKeyEvent(code, 0);
+    }
+    const [cp, w] = tuiUtf8Decode(q, 1); // Alt + key
+    tuiConsume(s, 1 + w);
+    return tuiKeyEvent(cp, 2);
+  };
+  const tuiSleepMs = (ms) => {
+    if (ms > 0)
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+  };
+  // One stdin read of up to 1024 bytes; null = would block (only
+  // when a deadline applies).  Throws on io error (interp rc 6).
+  const tuiReadStdin = (blocking) => {
+    const buf = Buffer.alloc(1024);
+    const handle = process.stdin._handle;
+    if (!blocking && handle && typeof handle.setBlocking === "function") {
+      handle.setBlocking(false);
+      try {
+        const got = readSync(0, buf, 0, 1024, null);
+        return buf.subarray(0, got);
+      } catch (e) {
+        if (e && e.code === "EAGAIN") return null;
+        throw e;
+      } finally {
+        try { handle.setBlocking(true); } catch { /* ignore */ }
+        process.stdin.unref?.();
+      }
+    }
+    const got = readSync(0, buf, 0, 1024, null);
+    return buf.subarray(0, got);
+  };
+  const tuiPollEvent = (s, timeoutMs) => {
+    let ev = tuiParseQueue(s);
+    if (ev) return [0, ev];
+    const deadline = timeoutMs < 0 ? null : Date.now() + timeoutMs;
+    for (;;) {
+      if (deadline !== null && Date.now() >= deadline) {
+        if (s.queue.length > 0 && s.queue[0] === 0x1B) {
+          tuiConsume(s, 1);
+          return [0, tuiKeyEvent(27, 0)];
+        }
+        return [0, tuiNoEvent()];
+      }
+      let chunk;
+      try { chunk = tuiReadStdin(deadline === null); }
+      catch { return [6, tuiNoEvent()]; }
+      if (chunk === null) {
+        tuiSleepMs(Math.min(5, deadline - Date.now()));
+        continue;
+      }
+      if (chunk.length === 0)
+        return [0, { ...tuiNoEvent(), kind: 4 }];
+      s.queue = Buffer.concat([s.queue, chunk]);
+      ev = tuiParseQueue(s);
+      if (ev) return [0, ev];
+    }
+  };
   Object.assign(env, {
     sa_std_tui_supported(out) {
       if (out === 0n) return 1n;
@@ -767,6 +937,36 @@ export function makePureEnv(H) {
       if (s.queue.length + bytes.length > TUI_MAX_QUEUE) return 5n;
       s.queue = Buffer.concat([s.queue, bytes]);
       return 0n;
+    },
+    sa_std_tui_enter(h) {
+      const s = tuiGet(h);
+      if (!s) return 2n;
+      return BigInt(tuiEnter(s));
+    },
+    sa_std_tui_leave(h) {
+      const s = tuiGet(h);
+      if (!s) return 2n;
+      return BigInt(tuiLeave(s));
+    },
+    sa_std_tui_flush(h) {
+      const s = tuiGet(h);
+      if (!s) return 2n;
+      const bytes = tuiRender(s); // commits even if write fails
+      try { tuiWriteStdout(bytes); return 0n; }
+      catch { return 6n; }
+    },
+    sa_std_tui_poll_event(h, timeoutMs, outEvent) {
+      const s = tuiGet(h);
+      if (!s) return 2n;
+      if (outEvent === 0n) return 1n;
+      const t = timeoutMs > 2147483647n ? 2147483647
+        : timeoutMs < -2147483648n ? -1 : Number(timeoutMs);
+      const [rc, ev] = tuiPollEvent(s, t);
+      const fields = [ev.kind, ev.code, ev.x, ev.y, ev.mods,
+                      ev.button, 0, 0];
+      fields.forEach((v, i) =>
+        storeU32(outEvent + BigInt(4 * i), v));
+      return BigInt(rc);
     },
   });
   return env;
