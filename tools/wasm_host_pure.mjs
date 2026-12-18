@@ -5863,6 +5863,33 @@ export function makePureEnv(H) {
       } catch { return -1n; }
     },
   });
+  // ---- str_trim family (unit 70a; interp sa_str_trim_*) ----
+  // ASCII whitespace is exactly space \t \n \r \v \f (interp
+  // is_ascii_ws; NBSP and other high bytes are not trimmed).
+  // start_index counts leading ws bytes; end_len is the length
+  // after dropping trailing ws (not a count). len <= 0 reads
+  // empty -> 0 both; bad/null ptr with len > 0 -> 0 both
+  // (interp catch-all), indistinguishable from empty/all-ws
+  // start and empty end.
+  const stWs = (b) => b === 32 || (b >= 9 && b <= 13);
+  Object.assign(env, {
+    sa_str_trim_ascii_start_index(ptr, len) {
+      try {
+        const s = suBytes(ptr, len);
+        let i = 0;
+        while (i < s.length && stWs(s[i])) i++;
+        return BigInt(i);
+      } catch { return 0n; }
+    },
+    sa_str_trim_ascii_end_len(ptr, len) {
+      try {
+        const s = suBytes(ptr, len);
+        let e = s.length;
+        while (e > 0 && stWs(s[e - 1])) e--;
+        return BigInt(e);
+      } catch { return 0n; }
+    },
+  });
   // ---- ecdsa_p256 family (unit 62a; interp sa_ecdsa_p256_*) ----
   // Deterministic RFC 6979 HMAC-SHA256 signing exactly as interp
   // (no low-s normalization), raw r||s signatures, raw x||y public
