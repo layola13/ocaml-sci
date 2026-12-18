@@ -20711,6 +20711,197 @@ function __http_ws_free(h, v2) {
   return 0;
 }
 
+/* Ws_client real surface (sa_std_ws_client_supported/
+   connect/add_ca_file/send_text/send_binary/ping/recv/
+   close), mirroring the interpreter on the same
+   __http_ws table and __next_handle counter as the http
+   websocket client: supported stores 1 (null out -22);
+   connect zeroes the out slot first (null out -22),
+   a null url or nonpositive length -22, a scheme other
+   than ws/wss -22, every connect/handshake failure -5
+   (wss needs the interpreter's TLS stack and fails
+   here where it would succeed, disclosed, as with the
+   http websocket client); add_ca_file requires a
+   non-null pointer and positive length and an existing
+   path (relative paths and junk contents accepted),
+   appending to the shared TLS global CA list, else
+   -22; send_text/send_binary/ping report unknown
+   handles -22 before argument validation, a negative
+   length or a null data pointer with positive length
+   -22, a ping payload over 125 bytes -22, send
+   failures -5, frames always masked; recv reports a
+   null out slot -22 before zeroing either slot, zeroes
+   both, unknown handles -22, reassembles fragmented
+   text/binary, answers ping with pong, skips pong,
+   delivers close as opcode 8 with an empty buffer,
+   payloads into ws_client probe buffers from the
+   shared 1000000 counter, RSV bits, masked server
+   frames, fragmented or oversized control frames,
+   127-length payloads over 16MiB, stray continuations,
+   data frames mid-fragment and unknown opcodes all
+   -5; close reports unknown handles -22, masks the
+   code to 16 bits, sends the close frame only when
+   code+reason fits 125 bytes (a null reason pointer
+   with positive length sends nothing), removes the
+   handle and closes the socket, always returning 0
+   for a known handle; none of the family touches
+   sa_std_last_error.  Sockets live in the net
+   supervisor; without python3 connects fail -5 where
+   the interpreter would succeed. */
+function __ws_client_supported(out) {
+  out = Math.trunc(out);
+  if (out === 0) return -22;
+  __store(out, "u32", 1);
+  return 0;
+}
+function __ws_client_connect(urlPtr, urlLen, out) {
+  out = Math.trunc(out);
+  if (out === 0) return -22;
+  __store(out, "u64", 0);
+  urlLen = Math.trunc(urlLen);
+  if (urlLen <= 0 || Math.trunc(urlPtr) === 0) return -22;
+  let urlBytes;
+  try { urlBytes = __http_bytes(urlPtr, urlLen); }
+  catch (e) { return -5; }
+  const url = __http_latin1(urlBytes);
+  if (!url.startsWith("ws://") && !url.startsWith("wss://"))
+    return -22;
+  const h = __http_ws_connect(urlBytes, [], null);
+  if (h === null) return -5;
+  __store(out, "u64", h);
+  return 0;
+}
+function __ws_client_add_ca_file(ptr, len) {
+  ptr = Math.trunc(ptr);
+  len = Math.trunc(len);
+  if (len <= 0 || ptr === 0) return -22;
+  let path;
+  try { path = __latin1(__bytes(ptr, len)); }
+  catch (e) { return -22; }
+  const fs = __node_fs();
+  if (!fs || !fs.existsSync(path)) return -22;
+  __tls_global_ca.push(path);
+  return 0;
+}
+function __ws_client_send(h, opcode, dataPtr, dataLen) {
+  const entry = __http_ws.get(Math.trunc(h));
+  if (!entry) return -22;
+  dataLen = Math.trunc(dataLen);
+  if (dataLen < 0 || (dataLen > 0 && Math.trunc(dataPtr) === 0))
+    return -22;
+  if (opcode === 9 && dataLen > 125) return -22;
+  try {
+    const payload = dataLen === 0
+      ? new Uint8Array(0) : __http_bytes(dataPtr, dataLen);
+    return __http_ws_send_frame(entry, opcode, payload) ? 0 : -5;
+  } catch (e) { return -5; }
+}
+function __ws_client_recv(h, outOp, outBuf) {
+  outOp = Math.trunc(outOp);
+  outBuf = Math.trunc(outBuf);
+  if (outOp === 0 || outBuf === 0) return -22;
+  __store(outOp, "u32", 0);
+  __store(outBuf, "u64", 0);
+  const entry = __http_ws.get(Math.trunc(h));
+  if (!entry) return -22;
+  const readExact = function (n) {
+    while (entry.buf.length < n) {
+      const chunk = __net_entry_read(entry.id, 8192);
+      if (chunk === null || chunk.length === 0)
+        throw new Error("sa-js: ws eof");
+      const grown = new Uint8Array(entry.buf.length + chunk.length);
+      grown.set(entry.buf, 0);
+      grown.set(chunk, entry.buf.length);
+      entry.buf = grown;
+    }
+    const out = entry.buf.subarray(0, n);
+    entry.buf = entry.buf.subarray(n);
+    return out;
+  };
+  const deliver = function (op, data) {
+    __store(outOp, "u32", op);
+    const bh = __fs_next++;
+    __ws_client_probe.set(bh, new Uint8Array(data));
+    __store(outBuf, "u64", bh);
+    return 0;
+  };
+  try {
+    let fragOpcode = 0;
+    let frag = new Uint8Array(0);
+    for (;;) {
+      const hdr = readExact(2);
+      const b0 = hdr[0];
+      const b1 = hdr[1];
+      if ((b0 & 0x70) !== 0) throw new Error("sa-js: ws rsv");
+      if ((b1 & 0x80) !== 0) throw new Error("sa-js: ws masked");
+      const fin = (b0 & 0x80) !== 0;
+      const opcode = b0 & 0x0F;
+      const plen0 = b1 & 0x7F;
+      let plen;
+      if (plen0 < 126) {
+        plen = plen0;
+      } else if (plen0 === 126) {
+        const e = readExact(2);
+        plen = (e[0] << 8) | e[1];
+      } else {
+        const e = readExact(8);
+        let raw = 0n;
+        for (let i = 0; i < 8; i++) raw = (raw << 8n) | BigInt(e[i]);
+        if (raw >= (1n << 63n) || raw > 16777216n)
+          throw new Error("sa-js: ws len");
+        plen = Number(raw);
+      }
+      if (opcode >= 8 && (!fin || plen > 125))
+        throw new Error("sa-js: ws control");
+      const payload = plen === 0 ? new Uint8Array(0) : readExact(plen);
+      if (opcode === 9) {
+        if (!__http_ws_send_frame(entry, 10, payload))
+          throw new Error("sa-js: ws pong");
+        continue;
+      }
+      if (opcode === 10) continue;
+      if (opcode === 8) return deliver(8, new Uint8Array(0));
+      if (opcode === 1 || opcode === 2) {
+        if (fragOpcode !== 0) throw new Error("sa-js: ws frag");
+        if (fin) return deliver(opcode, payload);
+        fragOpcode = opcode;
+        frag = payload;
+        continue;
+      }
+      if (opcode === 0) {
+        if (fragOpcode === 0) throw new Error("sa-js: ws frag");
+        const data = new Uint8Array(frag.length + payload.length);
+        data.set(frag, 0);
+        data.set(payload, frag.length);
+        if (fin) return deliver(fragOpcode, data);
+        frag = data;
+        continue;
+      }
+      throw new Error("sa-js: ws opcode");
+    }
+  } catch (e) { return -5; }
+}
+function __ws_client_close(h, code, reasonPtr, reasonLen) {
+  h = Math.trunc(h);
+  const entry = __http_ws.get(h);
+  if (!entry) return -22;
+  code = Math.trunc(code) & 0xFFFF;
+  reasonLen = Math.trunc(reasonLen);
+  try {
+    const reason = reasonLen <= 0
+      ? new Uint8Array(0) : __http_bytes(reasonPtr, reasonLen);
+    const payload = new Uint8Array(2 + reason.length);
+    payload[0] = (code >> 8) & 255;
+    payload[1] = code & 255;
+    payload.set(reason, 2);
+    if (payload.length <= 125)
+      __http_ws_send_frame(entry, 8, payload);
+  } catch (e) {}
+  __http_ws.delete(h);
+  __net_cmd("close " + entry.id);
+  return 0;
+}
+
 /* Http server core (sa_http_server_new/start/accept,
    req_get_method/path/header/body, req_free,
    resp_new/resp_stream_new, resp_set_content_type,
@@ -24545,6 +24736,36 @@ let call_js ctx dst func args =
              (Printf.sprintf
                 "__h2ws_buffer_free(__ws_client_probe, %s)"
                 (arg 0))
+       | "sa_std_ws_client_supported" ->
+           assign (Printf.sprintf "__ws_client_supported(%s)" (arg 0))
+       | "sa_std_ws_client_connect" ->
+           assign
+             (Printf.sprintf "__ws_client_connect(%s, %s, %s)"
+                (arg 0) (arg 1) (arg 2))
+       | "sa_std_ws_client_add_ca_file" ->
+           assign
+             (Printf.sprintf "__ws_client_add_ca_file(%s, %s)"
+                (arg 0) (arg 1))
+       | "sa_std_ws_client_send_text" ->
+           assign
+             (Printf.sprintf "__ws_client_send(%s, 1, %s, %s)"
+                (arg 0) (arg 1) (arg 2))
+       | "sa_std_ws_client_send_binary" ->
+           assign
+             (Printf.sprintf "__ws_client_send(%s, 2, %s, %s)"
+                (arg 0) (arg 1) (arg 2))
+       | "sa_std_ws_client_ping" ->
+           assign
+             (Printf.sprintf "__ws_client_send(%s, 9, %s, %s)"
+                (arg 0) (arg 1) (arg 2))
+       | "sa_std_ws_client_recv" ->
+           assign
+             (Printf.sprintf "__ws_client_recv(%s, %s, %s)"
+                (arg 0) (arg 1) (arg 2))
+       | "sa_std_ws_client_close" ->
+           assign
+             (Printf.sprintf "__ws_client_close(%s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3))
        | "sa_std_net_tcp_listen" ->
            assign
              (Printf.sprintf "__net_tcp_open(%s, %s, %s, %s, %s, true)"

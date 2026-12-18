@@ -21795,6 +21795,624 @@ L_BAD:
     return 1
 |}
 
+let wsclient1_src = {|@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@const PYB = utf8:"python3"
+@const DASHC = utf8:"-c"
+@const SCRIPTB = utf8:"import socket,hashlib,base64\nsrv=socket.socket();srv.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)\nsrv.bind(('127.0.0.1',18295));srv.listen(8)\ndef hs(c):\n    data=b''\n    while b'\\r\\n\\r\\n' not in data:\n        x=c.recv(8192)\n        if not x: raise EOFError\n        data+=x\n    head,rest=data.split(b'\\r\\n\\r\\n',1)\n    key=[l.split(b':',1)[1].strip() for l in head.split(b'\\r\\n') if l.lower().startswith(b'sec-websocket-key:')][0]\n    acc=base64.b64encode(hashlib.sha1(key+b'258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest())\n    c.sendall(b'HTTP/1.1 101 Switching Protocols\\r\\nUpgrade: websocket\\r\\nConnection: Upgrade\\r\\nSec-WebSocket-Accept: '+acc+b'\\r\\n\\r\\n')\n    return rest\nclass R:\n    def __init__(s,c,buf): s.c=c;s.buf=buf\n    def exact(s,n):\n        while len(s.buf)<n:\n            x=s.c.recv(65536)\n            if not x: raise EOFError\n            s.buf+=x\n        out,s.buf=s.buf[:n],s.buf[n:];return out\n    def frame(s):\n        h=s.exact(2);fin=h[0]>>7;op=h[0]&15;masked=h[1]>>7;ln=h[1]&127\n        if ln==126: ln=int.from_bytes(s.exact(2),'big')\n        elif ln==127: ln=int.from_bytes(s.exact(8),'big')\n        mask=s.exact(4) if masked else b'\\0\\0\\0\\0'\n        p=bytes(b^mask[i%4] for i,b in enumerate(s.exact(ln))) if ln else b''\n        return fin,op,masked,p\ndef send(c,op,p,fin=1,masked=0):\n    ln=len(p);b0=(fin<<7)|op\n    if ln<126: hdr=bytes([b0,(masked<<7)|ln])\n    elif ln<=65535: hdr=bytes([b0,(masked<<7)|126])+ln.to_bytes(2,'big')\n    else: hdr=bytes([b0,(masked<<7)|127])+ln.to_bytes(8,'big')\n    if masked:\n        m=b'\\x01\\x02\\x03\\x04';c.sendall(hdr+m+bytes(p[i]^m[i%4] for i in range(ln)))\n    else: c.sendall(hdr+p)\n# conn1\nc,_=srv.accept();c.settimeout(10);r=R(c,hs(c))\nassert r.frame()==(1,1,1,b'hi')\nsend(c,1,b'hello')\nassert r.frame()==(1,2,1,b'\\x00\\x01\\x02')\nsend(c,2,b'\\x07\\x08')\nassert r.frame()==(1,9,1,b'p')\nsend(c,10,b'p');send(c,1,b'after-ping')\nsend(c,1,b'fra',fin=0);send(c,0,b'g')\nsend(c,9,b'q')\nassert r.frame()==(1,10,1,b'q')\nsend(c,1,b'done')\nsend(c,8,b'\\x03\\xe8bye')\nassert r.frame()==(1,8,1,b'\\x03\\xe8bye')\nc.close()\n# conn2 masked server frame\nc,_=srv.accept();c.settimeout(10);r=R(c,hs(c))\nsend(c,1,b'bad',masked=1)\ntry:\n    while c.recv(4096): pass\nexcept OSError: pass\nc.close()\n# conn3 big echo, then EOF (oversized close reason sends nothing)\nc,_=srv.accept();c.settimeout(10);r=R(c,hs(c))\nfin,op,masked,p=r.frame();assert (fin,op,masked,len(p))==(1,1,1,200) and p==b'x'*200\nsend(c,1,b'y'*200)\nassert c.recv(4096)==b''\nc.close()\n# conn4 EOF (null reason close sends nothing)\nc,_=srv.accept();c.settimeout(10);r=R(c,hs(c))\nassert c.recv(4096)==b''\nc.close()"
+@const HOSTS = utf8:"/etc/hosts"
+@const MISSING = utf8:"/tmp/sa-js-wsclient-missing-ca.pem"
+@const URL = utf8:"ws://127.0.0.1:18295/chat?x=1"
+@const REFUSED = utf8:"ws://127.0.0.1:18296/"
+@const WSSREF = utf8:"wss://127.0.0.1:18296/"
+@const BADURL = utf8:"http://127.0.0.1:18295/"
+@const HI = utf8:"hi"
+@const HELLO = utf8:"hello"
+@const P1 = utf8:"p"
+@const AFTER = utf8:"after-ping"
+@const FRAG = utf8:"frag"
+@const DONE = utf8:"done"
+@const BYE = utf8:"bye"
+@extern sa_std_ws_client_supported(&out: ptr) -> i32
+@extern sa_std_ws_client_connect(&url: ptr, url_len: u64, &out: ptr) -> i32
+@extern sa_std_ws_client_add_ca_file(&path: ptr, path_len: u64) -> i32
+@extern sa_std_ws_client_send_text(h: u64, &data: ptr, data_len: u64) -> i32
+@extern sa_std_ws_client_send_binary(h: u64, &data: ptr, data_len: u64) -> i32
+@extern sa_std_ws_client_ping(h: u64, &data: ptr, data_len: u64) -> i32
+@extern sa_std_ws_client_recv(h: u64, &out_op: ptr, &out_buf: ptr) -> i32
+@extern sa_std_ws_client_close(h: u64, code: i32, &reason: ptr, reason_len: u64) -> i32
+@extern sa_std_ws_client_buffer_data(h: u64) -> ptr
+@extern sa_std_ws_client_buffer_len(h: u64) -> u64
+@extern sa_std_ws_client_buffer_free(h: u64) -> i32
+@extern sa_std_process_spawn(&argv: ptr, argv_len: u64, &out_handle: ptr) -> i32
+@extern sa_std_process_wait(handle: u64, &out_code: ptr) -> i32
+@extern sa_time_sleep_ms(ms: u64) -> i32
+@extern sa_std_last_error() -> i32
+@extern memcmp(&a: ptr, &b: ptr, n: u64) -> i32
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_ENTRY:
+    cnt = 0
+    slot = alloc 8
+    slot2 = alloc 8
+    buf = alloc 512
+    argv = alloc 48
+    np = 0 as ptr
+    neg = sub 0, 1
+    le0 = call @sa_std_last_error()
+    v1 = call @sa_std_ws_client_supported(&np)
+    c1 = call @chk(v1, -22)
+    cnt = add cnt, c1
+    !c1
+    !v1
+    store slot+0, 77 as i64
+    v2 = call @sa_std_ws_client_supported(&slot)
+    c2 = call @chk(v2, 0)
+    cnt = add cnt, c2
+    !c2
+    !v2
+    v3 = load slot+0 as u32
+    c3 = call @chk(v3, 1)
+    cnt = add cnt, c3
+    !c3
+    !v3
+    v4 = call @sa_std_ws_client_add_ca_file(&np, 3)
+    c4 = call @chk(v4, -22)
+    cnt = add cnt, c4
+    !c4
+    !v4
+    v5 = call @sa_std_ws_client_add_ca_file(&HOSTS, 0)
+    c5 = call @chk(v5, -22)
+    cnt = add cnt, c5
+    !c5
+    !v5
+    v6 = call @sa_std_ws_client_add_ca_file(&HOSTS, neg)
+    c6 = call @chk(v6, -22)
+    cnt = add cnt, c6
+    !c6
+    !v6
+    v7 = call @sa_std_ws_client_add_ca_file(&MISSING, 34)
+    c7 = call @chk(v7, -22)
+    cnt = add cnt, c7
+    !c7
+    !v7
+    v8 = call @sa_std_ws_client_add_ca_file(&HOSTS, 10)
+    c8 = call @chk(v8, 0)
+    cnt = add cnt, c8
+    !c8
+    !v8
+    v9 = call @sa_std_ws_client_connect(&URL, 29, &np)
+    c9 = call @chk(v9, -22)
+    cnt = add cnt, c9
+    !c9
+    !v9
+    store slot+0, 77 as i64
+    v10 = call @sa_std_ws_client_connect(&np, 29, &slot)
+    c10 = call @chk(v10, -22)
+    cnt = add cnt, c10
+    !c10
+    !v10
+    v11 = load slot+0 as i64
+    c11 = call @chk(v11, 0)
+    cnt = add cnt, c11
+    !c11
+    !v11
+    v12 = call @sa_std_ws_client_connect(&URL, 0, &slot)
+    c12 = call @chk(v12, -22)
+    cnt = add cnt, c12
+    !c12
+    !v12
+    v13 = call @sa_std_ws_client_connect(&URL, neg, &slot)
+    c13 = call @chk(v13, -22)
+    cnt = add cnt, c13
+    !c13
+    !v13
+    v14 = call @sa_std_ws_client_connect(&BADURL, 23, &slot)
+    c14 = call @chk(v14, -22)
+    cnt = add cnt, c14
+    !c14
+    !v14
+    v15 = call @sa_std_ws_client_connect(&REFUSED, 21, &slot)
+    c15 = call @chk(v15, -5)
+    cnt = add cnt, c15
+    !c15
+    !v15
+    v16 = load slot+0 as i64
+    c16 = call @chk(v16, 0)
+    cnt = add cnt, c16
+    !c16
+    !v16
+    v17 = call @sa_std_ws_client_connect(&WSSREF, 22, &slot)
+    c17 = call @chk(v17, -5)
+    cnt = add cnt, c17
+    !c17
+    !v17
+    v18 = call @sa_std_ws_client_send_text(424242, &HI, 2)
+    c18 = call @chk(v18, -22)
+    cnt = add cnt, c18
+    !c18
+    !v18
+    v19 = call @sa_std_ws_client_send_binary(424242, &HI, 2)
+    c19 = call @chk(v19, -22)
+    cnt = add cnt, c19
+    !c19
+    !v19
+    v20 = call @sa_std_ws_client_ping(424242, &HI, 2)
+    c20 = call @chk(v20, -22)
+    cnt = add cnt, c20
+    !c20
+    !v20
+    store slot+0, 77 as i64
+    store slot2+0, 88 as i64
+    v21 = call @sa_std_ws_client_recv(424242, &slot, &slot2)
+    c21 = call @chk(v21, -22)
+    cnt = add cnt, c21
+    !c21
+    !v21
+    v22 = load slot+0 as u32
+    c22 = call @chk(v22, 0)
+    cnt = add cnt, c22
+    !c22
+    !v22
+    v23 = load slot2+0 as i64
+    c23 = call @chk(v23, 0)
+    cnt = add cnt, c23
+    !c23
+    !v23
+    store slot+0, 77 as i64
+    v24 = call @sa_std_ws_client_recv(424242, &np, &slot)
+    c24 = call @chk(v24, -22)
+    cnt = add cnt, c24
+    !c24
+    !v24
+    v25 = load slot+0 as i64
+    c25 = call @chk(v25, 77)
+    cnt = add cnt, c25
+    !c25
+    !v25
+    v26 = call @sa_std_ws_client_recv(424242, &slot, &np)
+    c26 = call @chk(v26, -22)
+    cnt = add cnt, c26
+    !c26
+    !v26
+    v27 = load slot+0 as i64
+    c27 = call @chk(v27, 77)
+    cnt = add cnt, c27
+    !c27
+    !v27
+    v28 = call @sa_std_ws_client_close(424242, 1000, &BYE, 3)
+    c28 = call @chk(v28, -22)
+    cnt = add cnt, c28
+    !c28
+    !v28
+    store argv+0, &PYB as ptr
+    store argv+8, 7 as u64
+    store argv+16, &DASHC as ptr
+    store argv+24, 2 as u64
+    store argv+32, &SCRIPTB as ptr
+    store argv+40, 2619 as u64
+    v29 = call @sa_std_process_spawn(&argv, 3, &slot)
+    c29 = call @chk(v29, 0)
+    cnt = add cnt, c29
+    !c29
+    !v29
+    ph = load slot+0 as i64
+    v30 = call @sa_time_sleep_ms(700)
+    c30 = call @chk(v30, 0)
+    cnt = add cnt, c30
+    !c30
+    !v30
+    v31 = call @sa_std_ws_client_connect(&URL, 29, &slot)
+    c31 = call @chk(v31, 0)
+    cnt = add cnt, c31
+    !c31
+    !v31
+    h = load slot+0 as i64
+    p32 = sgt h, 0
+    c32 = call @chk(p32, 1)
+    cnt = add cnt, c32
+    !c32
+    !p32
+    v33 = call @sa_std_ws_client_send_text(h, &HI, 2)
+    c33 = call @chk(v33, 0)
+    cnt = add cnt, c33
+    !c33
+    !v33
+    v34 = call @sa_std_ws_client_recv(h, &slot, &slot2)
+    c34 = call @chk(v34, 0)
+    cnt = add cnt, c34
+    !c34
+    !v34
+    v35 = load slot+0 as u32
+    c35 = call @chk(v35, 1)
+    cnt = add cnt, c35
+    !c35
+    !v35
+    bh = load slot2+0 as i64
+    v36 = load slot2+0 as i64
+    c36 = call @chk(v36, 1000001)
+    cnt = add cnt, c36
+    !c36
+    !v36
+    v37 = call @sa_std_ws_client_buffer_len(bh)
+    c37 = call @chk(v37, 5)
+    cnt = add cnt, c37
+    !c37
+    !v37
+    bp = call @sa_std_ws_client_buffer_data(bh)
+    v38 = call @memcmp(&bp, &HELLO, 5)
+    c38 = call @chk(v38, 0)
+    cnt = add cnt, c38
+    !c38
+    !v38
+    !bp
+    v39 = call @sa_std_ws_client_buffer_free(bh)
+    c39 = call @chk(v39, 0)
+    cnt = add cnt, c39
+    !c39
+    !v39
+    !bh
+    store buf+0, 0 as u8
+    store buf+1, 1 as u8
+    store buf+2, 2 as u8
+    v40 = call @sa_std_ws_client_send_binary(h, &buf, 3)
+    c40 = call @chk(v40, 0)
+    cnt = add cnt, c40
+    !c40
+    !v40
+    v41 = call @sa_std_ws_client_recv(h, &slot, &slot2)
+    c41 = call @chk(v41, 0)
+    cnt = add cnt, c41
+    !c41
+    !v41
+    v42 = load slot+0 as u32
+    c42 = call @chk(v42, 2)
+    cnt = add cnt, c42
+    !c42
+    !v42
+    bh = load slot2+0 as i64
+    v43 = load slot2+0 as i64
+    c43 = call @chk(v43, 1000002)
+    cnt = add cnt, c43
+    !c43
+    !v43
+    v44 = call @sa_std_ws_client_buffer_len(bh)
+    c44 = call @chk(v44, 2)
+    cnt = add cnt, c44
+    !c44
+    !v44
+    bp = call @sa_std_ws_client_buffer_data(bh)
+    v45 = load bp+0 as u8
+    c45 = call @chk(v45, 7)
+    cnt = add cnt, c45
+    !c45
+    !v45
+    v46 = load bp+1 as u8
+    c46 = call @chk(v46, 8)
+    cnt = add cnt, c46
+    !c46
+    !v46
+    !bp
+    v47 = call @sa_std_ws_client_buffer_free(bh)
+    c47 = call @chk(v47, 0)
+    cnt = add cnt, c47
+    !c47
+    !v47
+    !bh
+    v48 = call @sa_std_ws_client_ping(h, &P1, 1)
+    c48 = call @chk(v48, 0)
+    cnt = add cnt, c48
+    !c48
+    !v48
+    v49 = call @sa_std_ws_client_recv(h, &slot, &slot2)
+    c49 = call @chk(v49, 0)
+    cnt = add cnt, c49
+    !c49
+    !v49
+    v50 = load slot+0 as u32
+    c50 = call @chk(v50, 1)
+    cnt = add cnt, c50
+    !c50
+    !v50
+    bh = load slot2+0 as i64
+    v51 = load slot2+0 as i64
+    c51 = call @chk(v51, 1000003)
+    cnt = add cnt, c51
+    !c51
+    !v51
+    v52 = call @sa_std_ws_client_buffer_len(bh)
+    c52 = call @chk(v52, 10)
+    cnt = add cnt, c52
+    !c52
+    !v52
+    bp = call @sa_std_ws_client_buffer_data(bh)
+    v53 = call @memcmp(&bp, &AFTER, 10)
+    c53 = call @chk(v53, 0)
+    cnt = add cnt, c53
+    !c53
+    !v53
+    !bp
+    v54 = call @sa_std_ws_client_buffer_free(bh)
+    c54 = call @chk(v54, 0)
+    cnt = add cnt, c54
+    !c54
+    !v54
+    !bh
+    v55 = call @sa_std_ws_client_recv(h, &slot, &slot2)
+    c55 = call @chk(v55, 0)
+    cnt = add cnt, c55
+    !c55
+    !v55
+    v56 = load slot+0 as u32
+    c56 = call @chk(v56, 1)
+    cnt = add cnt, c56
+    !c56
+    !v56
+    bh = load slot2+0 as i64
+    v57 = load slot2+0 as i64
+    c57 = call @chk(v57, 1000004)
+    cnt = add cnt, c57
+    !c57
+    !v57
+    bp = call @sa_std_ws_client_buffer_data(bh)
+    v58 = call @memcmp(&bp, &FRAG, 4)
+    c58 = call @chk(v58, 0)
+    cnt = add cnt, c58
+    !c58
+    !v58
+    !bp
+    v59 = call @sa_std_ws_client_buffer_free(bh)
+    c59 = call @chk(v59, 0)
+    cnt = add cnt, c59
+    !c59
+    !v59
+    !bh
+    v60 = call @sa_std_ws_client_recv(h, &slot, &slot2)
+    c60 = call @chk(v60, 0)
+    cnt = add cnt, c60
+    !c60
+    !v60
+    v61 = load slot+0 as u32
+    c61 = call @chk(v61, 1)
+    cnt = add cnt, c61
+    !c61
+    !v61
+    bh = load slot2+0 as i64
+    v62 = load slot2+0 as i64
+    c62 = call @chk(v62, 1000005)
+    cnt = add cnt, c62
+    !c62
+    !v62
+    bp = call @sa_std_ws_client_buffer_data(bh)
+    v63 = call @memcmp(&bp, &DONE, 4)
+    c63 = call @chk(v63, 0)
+    cnt = add cnt, c63
+    !c63
+    !v63
+    !bp
+    v64 = call @sa_std_ws_client_buffer_free(bh)
+    c64 = call @chk(v64, 0)
+    cnt = add cnt, c64
+    !c64
+    !v64
+    !bh
+    v65 = call @sa_std_ws_client_recv(h, &slot, &slot2)
+    c65 = call @chk(v65, 0)
+    cnt = add cnt, c65
+    !c65
+    !v65
+    v66 = load slot+0 as u32
+    c66 = call @chk(v66, 8)
+    cnt = add cnt, c66
+    !c66
+    !v66
+    bh = load slot2+0 as i64
+    v67 = load slot2+0 as i64
+    c67 = call @chk(v67, 1000006)
+    cnt = add cnt, c67
+    !c67
+    !v67
+    v68 = call @sa_std_ws_client_buffer_len(bh)
+    c68 = call @chk(v68, 0)
+    cnt = add cnt, c68
+    !c68
+    !v68
+    v69 = call @sa_std_ws_client_buffer_free(bh)
+    c69 = call @chk(v69, 0)
+    cnt = add cnt, c69
+    !c69
+    !v69
+    !bh
+    v70 = call @sa_std_ws_client_ping(h, &buf, 126)
+    c70 = call @chk(v70, -22)
+    cnt = add cnt, c70
+    !c70
+    !v70
+    v71 = call @sa_std_ws_client_send_text(h, &HI, neg)
+    c71 = call @chk(v71, -22)
+    cnt = add cnt, c71
+    !c71
+    !v71
+    v72 = call @sa_std_ws_client_send_text(h, &np, 1)
+    c72 = call @chk(v72, -22)
+    cnt = add cnt, c72
+    !c72
+    !v72
+    v73 = call @sa_std_ws_client_close(h, 1000, &BYE, 3)
+    c73 = call @chk(v73, 0)
+    cnt = add cnt, c73
+    !c73
+    !v73
+    v74 = call @sa_std_ws_client_close(h, 1000, &BYE, 3)
+    c74 = call @chk(v74, -22)
+    cnt = add cnt, c74
+    !c74
+    !v74
+    v75 = call @sa_std_ws_client_send_text(h, &HI, 2)
+    c75 = call @chk(v75, -22)
+    cnt = add cnt, c75
+    !c75
+    !v75
+    !h
+    v76 = call @sa_std_ws_client_connect(&URL, 29, &slot)
+    c76 = call @chk(v76, 0)
+    cnt = add cnt, c76
+    !c76
+    !v76
+    h = load slot+0 as i64
+    store slot+0, 77 as i64
+    store slot2+0, 88 as i64
+    v77 = call @sa_std_ws_client_recv(h, &slot, &slot2)
+    c77 = call @chk(v77, -5)
+    cnt = add cnt, c77
+    !c77
+    !v77
+    v78 = load slot+0 as u32
+    c78 = call @chk(v78, 0)
+    cnt = add cnt, c78
+    !c78
+    !v78
+    v79 = load slot2+0 as i64
+    c79 = call @chk(v79, 0)
+    cnt = add cnt, c79
+    !c79
+    !v79
+    v80 = call @sa_std_ws_client_close(h, 1000, &BYE, 3)
+    c80 = call @chk(v80, 0)
+    cnt = add cnt, c80
+    !c80
+    !v80
+    !h
+    i = 0
+L_FILL:
+    fill_done = eq i, 200
+    br fill_done -> L_FILLED, L_FILL1
+L_FILL1:
+    !fill_done
+    dp = ptr_add buf, i
+    store dp+0, 120 as u8
+    !dp
+    i = add i, 1
+    jmp L_FILL
+L_FILLED:
+    !fill_done
+    !i
+    v81 = call @sa_std_ws_client_connect(&URL, 29, &slot)
+    c81 = call @chk(v81, 0)
+    cnt = add cnt, c81
+    !c81
+    !v81
+    h = load slot+0 as i64
+    v82 = call @sa_std_ws_client_send_text(h, &buf, 200)
+    c82 = call @chk(v82, 0)
+    cnt = add cnt, c82
+    !c82
+    !v82
+    v83 = call @sa_std_ws_client_recv(h, &slot, &slot2)
+    c83 = call @chk(v83, 0)
+    cnt = add cnt, c83
+    !c83
+    !v83
+    v84 = load slot+0 as u32
+    c84 = call @chk(v84, 1)
+    cnt = add cnt, c84
+    !c84
+    !v84
+    bh = load slot2+0 as i64
+    v85 = load slot2+0 as i64
+    c85 = call @chk(v85, 1000007)
+    cnt = add cnt, c85
+    !c85
+    !v85
+    v86 = call @sa_std_ws_client_buffer_len(bh)
+    c86 = call @chk(v86, 200)
+    cnt = add cnt, c86
+    !c86
+    !v86
+    bp = call @sa_std_ws_client_buffer_data(bh)
+    v87 = load bp+0 as u8
+    c87 = call @chk(v87, 121)
+    cnt = add cnt, c87
+    !c87
+    !v87
+    v88 = load bp+199 as u8
+    c88 = call @chk(v88, 121)
+    cnt = add cnt, c88
+    !c88
+    !v88
+    !bp
+    v89 = call @sa_std_ws_client_buffer_free(bh)
+    c89 = call @chk(v89, 0)
+    cnt = add cnt, c89
+    !c89
+    !v89
+    !bh
+    v90 = call @sa_std_ws_client_close(h, 3000, &buf, 124)
+    c90 = call @chk(v90, 0)
+    cnt = add cnt, c90
+    !c90
+    !v90
+    !h
+    v91 = call @sa_std_ws_client_connect(&URL, 29, &slot)
+    c91 = call @chk(v91, 0)
+    cnt = add cnt, c91
+    !c91
+    !v91
+    h = load slot+0 as i64
+    v92 = call @sa_std_ws_client_close(h, 1001, &np, 5)
+    c92 = call @chk(v92, 0)
+    cnt = add cnt, c92
+    !c92
+    !v92
+    !h
+    v93 = call @sa_std_process_wait(ph, &slot)
+    c93 = call @chk(v93, 0)
+    cnt = add cnt, c93
+    !c93
+    !v93
+    v94 = load slot+0 as i64
+    c94 = call @chk(v94, 0)
+    cnt = add cnt, c94
+    !c94
+    !v94
+    !ph
+    v95 = call @sa_std_last_error()
+    d95 = sub v95, le0
+    c95 = call @chk(d95, 0)
+    !d95
+    cnt = add cnt, c95
+    !c95
+    !v95
+    !le0
+    !neg
+    !np
+    !argv
+    !buf
+    !slot2
+    !slot
+    done = eq cnt, 95
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !done
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}
+
 let h2ws1_src = {|@const OK_MSG = utf8:"ok\n"
 @const ERR_MSG = utf8:"err\n"
 @const STATUS = utf8:"{\"module\":\"http2\",\"backend\":\"libnghttp2\",\"supported\":true,\"protocolMachine\":true,\"exports\":[\"client_request\",\"supported\",\"status\",\"version\",\"getDefaultSettings\",\"getPackedSettings\",\"getUnpackedSettings\",\"performServerHandshake\",\"constants\",\"sensitiveHeaders\"]}"
@@ -73395,6 +74013,26 @@ L_N:\n\
            free and data/len after free, last_error
            untouched; exact, 73 checks *)
         ("h2ws1", h2ws1_src);
+        (* ws_client real surface over loopback (python
+           ws server spawned in-program on 18295):
+           supported, add_ca_file existing/missing/null/
+           empty/negative, connect null out/url, empty
+           and negative length, bad scheme -22, refused
+           ws and wss -5 with the slot zeroed, unknown
+           send/recv/close -22 with recv slots zeroed
+           and null-out slots untouched, text/binary
+           echo with consecutive probe buffer handles
+           from 1000001 (spawn takes 1000000), ping with the server pong
+           skipped, fragmented reassembly, server ping
+           auto-pong, close delivered as opcode 8 with
+           an empty buffer, ping over 125 and negative/
+           null send arguments -22, close handshake,
+           double close and send-after-close -22, a
+           masked server frame recv -5, a 200-byte
+           text echo, oversized-reason and null-reason
+           closes sending nothing, last_error
+           untouched; exact, 95 checks *)
+        ("wsclient1", wsclient1_src);
         (* tcp options/timeout/peek/vectored/clone/raw-fd/
            send-file (the remaining sa_std_net_tcp_* names):
            options are bookkeeping remembered per bare
