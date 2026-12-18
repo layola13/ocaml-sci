@@ -11641,7 +11641,15 @@ let emit_builtins m buf =
      snapshot), evaluated as IN over the result cells
      (op 18/19 mapped to 10/11 in the generic and JOIN
      WHERE evaluators; row_matches forces the generic
-     path when a subquery is present).  Unit 71 adds
+     path when a subquery is present).  Unit 81 adds
+     WHERE [NOT] EXISTS (SELECT item FROM u [WHERE ...])
+     on the same descriptors (item *, one unqualified
+     column, or constant 1; empty cname = no column to
+     validate or materialize, result_n counts matching
+     rows; op 20/21 in cond_apply test result_n > 0;
+     empty outer name skips column resolution; nested
+     IN/EXISTS inside errors; SELECT-item EXISTS
+     errors) (semantics in interp.ml).  Unit 71 adds
      UNION / UNION ALL of two plain SELECT branches
      ([DISTINCT] *|plain items FROM t [WHERE ...] each;
      no JOIN/aggregate/GROUP BY/HAVING/branch ORDER
@@ -11911,7 +11919,8 @@ let emit_builtins m buf =
     "# descriptors 262160 stride 21504 x32 (flag+0 result_n+8";
     "# tname+16 cname+32 inner_n+48 inner_paren+56 conn[31]+64";
     "# table+312 col+320 inner slots+328 stride 608 x32";
-    "# result cells+19784 x32).  Op 18/19 = [NOT] IN subquery.";
+    "# result cells+19784 x32).  Op 18/19 = [NOT] IN subquery,";
+    "# op 20/21 = [NOT] EXISTS (unit 81, empty cname = */1).";
     "# unit 74: constraint staging scratch+1600000 (notnull mask+0";
     "# pk_count+8 uniq_n+16 seen_table+24 int_type[8]+32 cur flags";
     "# +96, sets+128 stride 160 x64: ncols/kind/names[8][16]);";
@@ -17582,6 +17591,87 @@ let emit_builtins m buf =
     "    mov r15, rcx";
     "    mov rbx, r8";
     "    mov rbp, r9";
+    "# unit 81: [NOT] EXISTS ( SELECT lookahead, committed";
+    "# only on that shape so exists/not columns still parse;";
+    "# saved cursor on stack during lookahead, r12 = op";
+    "    lea rax, [rip + sa_sqlite_scratch]";
+    "    push qword ptr [rax]";
+    "    lea rdi, [rip + .Lsq_kw_exists]";
+    "    call .Lsq_accept_kw";
+    "    test eax, eax";
+    "    jnz .Lsq_wc_ex_plain";
+    "    lea rdi, [rip + .Lsq_kw_not]";
+    "    call .Lsq_accept_kw";
+    "    test eax, eax";
+    "    jz .Lsq_wc_not_ex";
+    "    lea rdi, [rip + .Lsq_kw_exists]";
+    "    call .Lsq_accept_kw";
+    "    test eax, eax";
+    "    jz .Lsq_wc_not_ex";
+    "    mov r12, 21";
+    "    jmp .Lsq_wc_ex_paren";
+    ".Lsq_wc_ex_plain:";
+    "    mov r12, 20";
+    ".Lsq_wc_ex_paren:";
+    "    mov edi, 40";
+    "    call .Lsq_accept_char";
+    "    test eax, eax";
+    "    jz .Lsq_wc_not_ex";
+    "    lea rdi, [rip + .Lsq_kw_select]";
+    "    call .Lsq_accept_kw";
+    "    test eax, eax";
+    "    jz .Lsq_wc_not_ex";
+    "    pop rax";
+    "# committed EXISTS: nested subquery errors, descriptor";
+    "# by outer condition index ([rsp+24] = saved r12) as";
+    "# unit 70, outer name emptied (no outer column)";
+    "    lea rax, [rip + sa_sqlite_scratch]";
+    "    cmp qword ptr [rax+262144], 0";
+    "    jne .Lsq_wc_err";
+    "    mov rax, [rsp+24]";
+    "    imul rax, rax, 21504";
+    "    lea r14, [rip + sa_sqlite_scratch+262160]";
+    "    add r14, rax";
+    "    mov rdi, r14";
+    "    mov esi, 21504";
+    "    call .Lsq_zero";
+    "    mov qword ptr [r14], 1";
+    "    lea rax, [rip + sa_sqlite_scratch]";
+    "    mov qword ptr [rax+262152], 1";
+    "    mov [rax+r13], r12";
+    "    mov rdi, [rsp+48]";
+    "    mov esi, 16";
+    "    call .Lsq_zero";
+    "# item: * or constant 1 (cname stays empty) or one";
+    "# unqualified column name into desc+32";
+    "    mov edi, 42";
+    "    call .Lsq_accept_char";
+    "    test eax, eax";
+    "    jnz .Lsq_wc_sub_from";
+    "    call .Lsq_skip";
+    "    lea rcx, [rip + sa_sqlite_scratch]";
+    "    mov rax, [rcx]";
+    "    cmp rax, [rcx+8]";
+    "    jae .Lsq_wc_err";
+    "    cmp byte ptr [rax], 49";
+    "    jne .Lsq_wc_ex_col";
+    "    inc rax";
+    "    mov [rcx], rax";
+    "    jmp .Lsq_wc_sub_from";
+    ".Lsq_wc_ex_col:";
+    "    lea rdi, [r14+32]";
+    "    call .Lsq_name";
+    "    test eax, eax";
+    "    jnz .Lsq_wc_done";
+    "    mov edi, 46";
+    "    call .Lsq_accept_char";
+    "    test eax, eax";
+    "    jnz .Lsq_wc_err";
+    "    jmp .Lsq_wc_sub_from";
+    ".Lsq_wc_not_ex:";
+    "    pop rax";
+    "    lea rcx, [rip + sa_sqlite_scratch]";
+    "    mov [rcx], rax";
     "# unit 75: left side is an expression; a single";
     "# column keeps the legacy name/qualifier slots for";
     "# IS/BETWEEN/IN/LIKE/GLOB and join resolution";
@@ -17786,6 +17876,9 @@ let emit_builtins m buf =
     "    call .Lsq_accept_char";
     "    test eax, eax";
     "    jnz .Lsq_wc_err";
+    "# shared subquery tail (unit 70 IN / unit 81 EXISTS):";
+    "# r14 = descriptor, FROM table, inner WHERE, close";
+    ".Lsq_wc_sub_from:";
     "    lea rdi, [rip + .Lsq_kw_from]";
     "    call .Lsq_expect_kw";
     "    test eax, eax";
@@ -18504,12 +18597,19 @@ let emit_builtins m buf =
     "    lea r13, [rax+73736]";
     ".Lsq_rw_find:";
     "    lea rcx, [rip + sa_sqlite_scratch]";
+    "# unit 81: EXISTS has no outer column (empty name)";
+    "    cmp byte ptr [rcx+r13+8], 0";
+    "    je .Lsq_rw_exists";
     "    lea rdi, [rcx+r13+8]";
     "    call .Lsq_find_col";
     "    cmp rax, -1";
     "    je .Lsq_rw_err";
     "    lea rcx, [rip + sa_sqlite_scratch]";
     "    mov [rcx+r13], rax";
+    "    inc r12";
+    "    jmp .Lsq_rw_loop";
+    ".Lsq_rw_exists:";
+    "    mov qword ptr [rcx+r13], 0";
     "    inc r12";
     "    jmp .Lsq_rw_loop";
     ".Lsq_rw_expr:";
@@ -18671,12 +18771,19 @@ let emit_builtins m buf =
     "    test rax, rax";
     "    jz .Lsq_sp_err";
     "    mov [r13+312], rax";
+    "# unit 81: empty cname (EXISTS */1) has no column";
+    "    cmp byte ptr [r13+32], 0";
+    "    je .Lsq_sp_no_col";
     "    mov rdi, rax";
     "    lea rsi, [r13+32]";
     "    call .Lsq_find_col_in";
     "    cmp rax, -1";
     "    je .Lsq_sp_err";
     "    mov [r13+320], rax";
+    "    jmp .Lsq_sp_resolve_init";
+    ".Lsq_sp_no_col:";
+    "    mov qword ptr [r13+320], -1";
+    ".Lsq_sp_resolve_init:";
     "    xor r14d, r14d";
     ".Lsq_sp_resolve:";
     "    cmp r14, [r13+48]";
@@ -18743,6 +18850,9 @@ let emit_builtins m buf =
     "    call .Lsq_sub_row_match";
     "    test eax, eax";
     "    jz .Lsq_sp_row_next";
+    "# unit 81: EXISTS */1 counts rows, no cell to copy";
+    "    cmp qword ptr [r13+320], -1";
+    "    je .Lsq_sp_count_only";
     "    mov rax, [r13+312]";
     "    lea rsi, [rax+192]";
     "    mov rax, r14";
@@ -18756,6 +18866,7 @@ let emit_builtins m buf =
     "    lea rdi, [r13+rax+19784]";
     "    mov edx, 48";
     "    call .Lsq_copy";
+    ".Lsq_sp_count_only:";
     "    inc qword ptr [r13+8]";
     ".Lsq_sp_row_next:";
     "    inc r14";
@@ -19112,6 +19223,9 @@ let emit_builtins m buf =
     "# case-sensitive, * ? [class], iterative greedy scan";
     "# with one *-backtrack point; pattern pre-validated)";
     ".Lsq_cond_apply:";
+    "# unit 81: op 20/21 EXISTS over result count r9";
+    "    cmp rdx, 20";
+    "    jae .Lsq_ca_exists";
     "    cmp rdx, 16";
     "    jae .Lsq_ca_glob";
     "    cmp rdx, 14";
@@ -19128,6 +19242,15 @@ let emit_builtins m buf =
     "    call .Lsq_cell_cmp";
     "    pop rdx";
     "    jmp .Lsq_op_apply";
+    ".Lsq_ca_exists:";
+    "    test r9, r9";
+    "    setne al";
+    "    movzx eax, al";
+    "    cmp rdx, 21";
+    "    jne .Lsq_ca_ex_done";
+    "    xor eax, 1";
+    ".Lsq_ca_ex_done:";
+    "    ret";
     ".Lsq_ca_is:";
     "    push rbx";
     "    mov rbx, rdx";
@@ -26753,10 +26876,13 @@ let emit_builtins m buf =
     "    lea r8, [r13+rax]";
     "    mov rax, [rsp+40]";
     "    mov r9, [r13+rax]";
-    "# unit 70: op 18/19 = [NOT] IN over materialized cells";
+    "# unit 70/81: op 18/19 IN, 20/21 EXISTS over cells/count";
     "    cmp rdx, 18";
     "    jb .Lsq_rmg_not_sub";
+    "    cmp rdx, 20";
+    "    jae .Lsq_rmg_sub_cells";
     "    sub rdx, 8";
+    ".Lsq_rmg_sub_cells:";
     "    mov rax, r12";
     "    imul rax, rax, 21504";
     "    lea r8, [r13+rax+281944]";
@@ -33722,10 +33848,13 @@ let emit_builtins m buf =
     "    lea r8, [rbx+rax]";
     "    mov rax, [rsp+40]";
     "    mov r9, [rbx+rax]";
-    "# unit 70: op 18/19 = [NOT] IN over materialized cells";
+    "# unit 70/81: op 18/19 IN, 20/21 EXISTS over cells/count";
     "    cmp rdx, 18";
     "    jb .Lsq_jwm_not_sub";
+    "    cmp rdx, 20";
+    "    jae .Lsq_jwm_sub_cells";
     "    sub rdx, 8";
+    ".Lsq_jwm_sub_cells:";
     "    mov rax, r14";
     "    imul rax, rax, 21504";
     "    lea r8, [rbx+rax+281944]";
@@ -34261,6 +34390,15 @@ let emit_builtins m buf =
     "    imul rax, rax, 608";
     "    lea rdx, [rcx+rax+73744]";
     ".Lsq_aj_where_resolve:";
+    "# unit 81: EXISTS has no outer column (empty name)";
+    "    cmp byte ptr [rdx], 0";
+    "    jne .Lsq_aj_where_named";
+    "    lea rcx, [rip + sa_sqlite_scratch]";
+    "    mov rax, [rcx+124072]";
+    "    mov qword ptr [rcx+122272+rax*8], 0";
+    "    inc qword ptr [rcx+124072]";
+    "    jmp .Lsq_aj_where_loop";
+    ".Lsq_aj_where_named:";
     "    lea rcx, [rip + sa_sqlite_scratch]";
     "    mov rax, [rcx+124072]";
     "    mov rdi, [rcx+120352+rax*8]";

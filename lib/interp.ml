@@ -491,7 +491,19 @@ type my_result = {
    subquery is evaluated on the pre-statement snapshot,
    so UPDATE/DELETE/INSERT..SELECT against the same
    table do not feed it; at most 32 result values, the
-   inner table row bound).  IN is three-valued as an OR of
+   inner table row bound), or [NOT] EXISTS (SELECT
+   item FROM u [WHERE ...]) (unit 81: item is *, a
+   single unqualified column, or the constant 1, and
+   only whether any inner row matches matters, NULL
+   cells included; multi-column, aggregate, DISTINCT,
+   GROUP BY, HAVING, ORDER BY, LIMIT, JOIN, aliases,
+   a qualified column anywhere inside (correlation),
+   other constants and a nested subquery -- IN or
+   EXISTS -- inside are SQLITE_ERROR; inner WHERE,
+   ? written order, snapshot and one-atom combination
+   as the IN subquery; EXISTS in SELECT-item, CASE,
+   HAVING or comparison position is SQLITE_ERROR).
+   IN is three-valued as an OR of
    equalities: a hit needs an equal value; with no equal
    value, a NULL/NaN cell or list value makes IN and
    NOT IN both not true, otherwise NOT IN hits, or
@@ -979,6 +991,9 @@ type sqlite_cond =
   | Sq_cond_between of sqlite_colref * bool * sqlite_value * sqlite_value
   | Sq_cond_in of sqlite_colref * bool * sqlite_value list
   | Sq_cond_in_sub of sqlite_colref * bool * sqlite_sub
+  (* unit 81: [NOT] EXISTS subquery; sq_sub_col is ""
+     for the * and constant-1 item forms *)
+  | Sq_cond_exists of bool * sqlite_sub
   | Sq_cond_like of sqlite_colref * bool * sqlite_value * char option
   | Sq_cond_glob of sqlite_colref * bool * sqlite_value
 
@@ -1152,6 +1167,7 @@ let sq_cond_cols = function
   | Sq_cond_between (c, _, _, _) -> [ c ]
   | Sq_cond_in (c, _, _) -> [ c ]
   | Sq_cond_in_sub (c, _, _) -> [ c ]
+  | Sq_cond_exists _ -> []
   | Sq_cond_like (c, _, _, _) -> [ c ]
   | Sq_cond_glob (c, _, _) -> [ c ]
 
@@ -1640,7 +1656,53 @@ let sq_parse (sql : string) : sqlite_parsed =
     e
   in
   let rec opt_where_gen allow_sub =
-    let cond () =
+    (* Unit 81 EXISTS lookahead: committed only on
+       [NOT] EXISTS ( SELECT, so a column named exists
+       or not still parses as a column otherwise. *)
+    let exists_cond () =
+      let save = !pos in
+      let neg =
+        if accept_kw "EXISTS" then Some false
+        else if accept_kw "NOT" then
+          if accept_kw "EXISTS" then Some true else None
+        else None
+      in
+      match neg with
+      | Some neg when accept_char '(' && accept_kw "SELECT" ->
+          if not allow_sub then err ();
+          let scol =
+            if accept_char '*' then ""
+            else begin
+              skip ();
+              if !pos < n && sql.[!pos] = '1' then begin
+                incr pos; ""
+              end else begin
+                let c = name () in
+                if accept_char '.' then err ();
+                c
+              end
+            end
+          in
+          expect_kw "FROM";
+          let stable = name () in
+          let swhere = opt_where_gen false in
+          List.iter
+            (fun c ->
+               List.iter
+                 (function
+                   | (Some _, _) -> err ()
+                   | (None, _) -> ())
+                 (sq_cond_cols c))
+            (let (cs, _, _) = swhere in cs);
+          expect_char ')';
+          Some
+            (Sq_cond_exists
+               (neg,
+                { sq_sub_table = stable; sq_sub_col = scol;
+                  sq_sub_where = swhere }))
+      | _ -> pos := save; None
+    in
+    let cond_rest () =
       let lhs = expr () in
       let col =
         match lhs with
@@ -1758,6 +1820,11 @@ let sq_parse (sql : string) : sqlite_parsed =
             let rhs = expr () in
             Sq_cond_expr (lhs, op, rhs)
       end
+    in
+    let cond () =
+      match exists_cond () with
+      | Some c -> c
+      | None -> cond_rest ()
     in
     (* Connector between conditions: Some true = OR,
        Some false = AND, None = no connector. *)
@@ -3344,6 +3411,31 @@ let rec sq_where_matches db cell_of binds (conds, conns, paren) =
             st.sq_rows
         in
         sq_in_matches (cell_of col) neg vals
+    | Sq_cond_exists (neg, sub) ->
+        (* unit 81: any inner row matching on the
+           pre-statement contents, as the IN subquery;
+           the item value itself never matters *)
+        let st =
+          match sq_table_of db sub.sq_sub_table with
+          | Some st -> st
+          | None -> raise (Sq_error 1)
+        in
+        if sub.sq_sub_col <> ""
+           && sq_col_index st sub.sq_sub_col = None
+        then raise (Sq_error 1);
+        let found =
+          List.exists
+            (fun row ->
+               sq_where_matches db
+                 (fun (_, c) ->
+                    List.nth row
+                      (match sq_col_index st c with
+                       | Some i -> i
+                       | None -> raise (Sq_error 1)))
+                 binds sub.sq_sub_where)
+            st.sq_rows
+        in
+        found <> neg
     | Sq_cond_like (col, neg, pat, esc) ->
         (* Only text/blob bytes take part; an int/real/
            NULL/NaN cell or pattern never matches, either
@@ -3408,6 +3500,7 @@ let sq_cond_col = function
   | Sq_cond_between (c, _, _, _) -> c
   | Sq_cond_in (c, _, _) -> c
   | Sq_cond_in_sub (c, _, _) -> c
+  | Sq_cond_exists _ -> (None, "")
   | Sq_cond_like (c, _, _, _) -> c
   | Sq_cond_glob (c, _, _) -> c
 
@@ -3418,7 +3511,8 @@ let sq_validate_sub db sub =
   match sq_table_of db sub.sq_sub_table with
   | None -> raise (Sq_error 1)
   | Some st ->
-      if sq_col_index st sub.sq_sub_col = None then
+      if sub.sq_sub_col <> ""
+         && sq_col_index st sub.sq_sub_col = None then
         raise (Sq_error 1);
       let (conds, _, _) = sub.sq_sub_where in
       List.iter
@@ -3445,7 +3539,8 @@ let sq_validate_where db t (conds, _, _) =
                if sq_col_index t c = None then raise (Sq_error 1))
          (sq_cond_cols cond);
        match cond with
-       | Sq_cond_in_sub (_, _, sub) -> sq_validate_sub db sub
+       | Sq_cond_in_sub (_, _, sub)
+       | Sq_cond_exists (_, sub) -> sq_validate_sub db sub
        | _ -> ())
     conds
 
@@ -3825,7 +3920,8 @@ let rec sq_validate db = function
                   (fun r -> ignore (sq_resolve_ref tables r))
                   (sq_cond_cols cond);
                 match cond with
-                | Sq_cond_in_sub (_, _, sub) ->
+                | Sq_cond_in_sub (_, _, sub)
+                | Sq_cond_exists (_, sub) ->
                     sq_validate_sub db sub
                 | _ -> ())
              (let (conds, _, _) = where in conds);

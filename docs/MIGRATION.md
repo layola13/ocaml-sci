@@ -1601,6 +1601,41 @@ BY 聚合形、JOIN/UNION 分支/INSERT..SELECT 内聚合
 按书写序绑定。ASM item/having kind +10 编码 DISTINCT
 （12–16），agg_build 归一后以 agg_cur_distinct
 （scratch+2608）与组内先行行扫描去重，既有布局不动，
+sqlite EXISTS 子查询（单元 81，interp 与 ASM 同语义，
+丑小鸭自定方向）：WHERE [NOT] EXISTS (SELECT item
+FROM u [WHERE ...])，item 只收 *、单个非限定列、
+常量 1 三形，结果只看内层有无匹配行（NULL/NaN 格
+行照样计数，空表/无匹配 EXISTS 永假、NOT EXISTS
+恒真）；多列、聚合、DISTINCT、GROUP BY、HAVING、
+ORDER BY、LIMIT、JOIN、列/表别名、限定列（含相关
+引用 t.col 与内层 WHERE 限定列）、1 以外常量
+（2/0/1.0/'x'/NULL/?/-1/+1）与表达式项均报错 1
+且 out 槽清零（逐形测试，SQLite 多为合法、明记
+界外偏离）。单表、无相关（内层表可与外层同表，
+内层非限定列只在内表解析）；内层 WHERE 与外层
+同套条件形到统一界 32，内层再嵌子查询（IN 或
+EXISTS）报错 1（与单元 70 口径一致）；外层与内层
+? 按书写序绑定，未绑定为 NULL。EXISTS 条件作一
+个原子参与外层统一界 32、AND 优先、单层括号
+分组（单 EXISTS 入括号对仍同既有单条件入对报错），
+多 EXISTS、与 IN 子查询并列均可。支持面：SELECT
+（聚合/GROUP BY/HAVING/DISTINCT/ORDER BY/LIMIT/
+JOIN/LEFT JOIN/UNION 分支组合）、UPDATE、DELETE、
+INSERT..SELECT 的 WHERE；快照语义同单元 70
+（改同表时结果不随改动漂移，DELETE/UPDATE/
+INSERT..SELECT 判别形钉死）。SELECT 项位置、
+CASE WHEN、HAVING、ORDER BY 与比较式中的 EXISTS
+表达式界外报错 1（SQLite 合法、明记偏离，坏形
+入测试）；列名 exists/not 仍按列解析（仅
+[NOT] EXISTS ( SELECT 形才提交为子查询，SQLite
+拒收此二名、手工期望注明）。未知表/列（外层、
+子查询项、内层 WHERE）prepare/query/exec 报错 1
+且 out 槽清零，坏 DML 不改表。ASM 复用单元 70
+描述符与物化（空 cname 表示 */1、无列校验与格
+拷贝、result_n 计匹配行），op 20/21 于
+cond_apply 判 result_n>0，通用/JOIN WHERE 求值
+映射同 op 18/19，外层空名跳过列解析，既有布局
+不动，
 sys 文件内在函数与 sa_std_read.
 sa_std 声明 extern 已全覆盖；剩余工作为语料回归、边界加固与性能。
 
