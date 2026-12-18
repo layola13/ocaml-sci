@@ -61773,6 +61773,44 @@ let test_asm_e2e () =
       Unix.mkdir base 0o755;
       base
     in
+    (* atomic text pin (muse 65008 order 4): rmw/cmpxchg must be
+       lock-prefixed, seq_cst store an xchg, mfence only for the
+       seq_cst fence (acquire fence is a no-op on x86 TSO) *)
+    let atomic_asm =
+      let m =
+        Compile.load_source ~filename:"<atomic>"
+          ("@main() -> i32:\nL_E:\n    p = alloc 64\n\
+            \    o1 = atomic_rmw_add p+0, 1 as i32\n\
+            \    o2 = atomic_rmw_and p+8, 255 as i32\n\
+            \    o3 = cmpxchg p+16, 0, 1 as i32\n\
+            \    atomic_store p+24, 7 as i64 seq_cst\n\
+            \    fence acquire\n    fence seq_cst\n\
+            \    !p\n    !o1\n    !o2\n    !o3\n    return 0\n")
+      in
+      ignore (Compile.verify m);
+      Emit_asm.emit_asm m
+    in
+    let asm_contains needle =
+      let rec find i =
+        i + String.length needle <= String.length atomic_asm
+        && (String.sub atomic_asm i (String.length needle) = needle
+            || find (i + 1))
+      in
+      find 0
+    in
+    let mfence_count =
+      let needle = "mfence" in
+      let rec count i acc =
+        if i + String.length needle > String.length atomic_asm then acc
+        else if String.sub atomic_asm i (String.length needle) = needle
+        then count (i + 1) (acc + 1)
+        else count (i + 1) acc
+      in
+      count 0 0
+    in
+    check "asm atomic lock/xchg/mfence text"
+      (asm_contains "lock xadd" && asm_contains "lock cmpxchg"
+       && asm_contains "xchg" && mfence_count = 1);
     let cases =
       [ ("hello",
          prelude ^ "@main() -> i32:\nL_E:\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n",
@@ -61936,6 +61974,342 @@ L_E:
         ("zext_direct",
          prelude ^
          "@main() -> i32:\nL_E:\n    p = alloc 8\n    store p+0, 255 as u8\n    b = load p+0 as i8\n    w = zext b as u64\n    ok = eq w, 255\n    !p\n    !b\n    !w\n    br ok -> L_Y, L_N\nL_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\nL_N:\n    !ok\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n",
+         0, "ok\n");
+        ("atomic_narrow_rmw",
+         prelude ^ {|@main() -> i32:
+L_E:
+    p = alloc 64
+    store p+0, -1 as i32
+    o1 = atomic_rmw_add p+0, 1 as i32
+    v1 = load p+0 as i32
+    store p+8, 255 as u8
+    store p+9, 90 as u8
+    o2 = atomic_rmw_add p+8, 1 as u8
+    v2 = load p+8 as u8
+    g = load p+9 as u8
+    store p+16, -1 as i32
+    o3 = atomic_rmw_and p+16, 255 as i32
+    v3 = load p+16 as i32
+    store p+24, 240 as i32
+    o4 = atomic_rmw_or p+24, 15 as i32
+    v4 = load p+24 as i32
+    store p+32, -1 as i16
+    o5 = atomic_rmw_xor p+32, 255 as i16
+    v5 = load p+32 as i16
+    store p+40, 7 as i32
+    o6 = atomic_rmw_xchg p+40, -3 as i32
+    v6 = load p+40 as i32
+    store p+48, 0 as i32
+    o7 = atomic_rmw_sub p+48, 1 as i32
+    v7 = load p+48 as i32
+    k1 = eq o1, -1
+    k2 = eq v1, 0
+    k3 = eq o2, 255
+    k4 = eq v2, 0
+    k5 = eq g, 90
+    k6 = eq o3, -1
+    k7 = eq v3, 255
+    k8 = eq o4, 240
+    k9 = eq v4, 255
+    k10 = eq o5, -1
+    k11 = eq v5, -256
+    k12 = eq o6, 7
+    k13 = eq v6, -3
+    k14 = eq o7, 0
+    k15 = eq v7, -1
+    s2 = add k1, k2
+    s3 = add s2, k3
+    s4 = add s3, k4
+    s5 = add s4, k5
+    s6 = add s5, k6
+    s7 = add s6, k7
+    s8 = add s7, k8
+    s9 = add s8, k9
+    s10 = add s9, k10
+    s11 = add s10, k11
+    s12 = add s11, k12
+    s13 = add s12, k13
+    s14 = add s13, k14
+    s15 = add s14, k15
+    ok = eq s15, 15
+    !p
+    !o1
+    !v1
+    !o2
+    !v2
+    !g
+    !o3
+    !v3
+    !o4
+    !v4
+    !o5
+    !v5
+    !o6
+    !v6
+    !o7
+    !v7
+    !k1
+    !k2
+    !k3
+    !k4
+    !k5
+    !k6
+    !k7
+    !k8
+    !k9
+    !k10
+    !k11
+    !k12
+    !k13
+    !k14
+    !k15
+    !s2
+    !s3
+    !s4
+    !s5
+    !s6
+    !s7
+    !s8
+    !s9
+    !s10
+    !s11
+    !s12
+    !s13
+    !s14
+    !s15
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|},
+         0, "ok\n");
+        ("atomic_narrow_minmax",
+         prelude ^ {|@main() -> i32:
+L_E:
+    p = alloc 64
+    store p+0, -1 as i32
+    o1 = atomic_rmw_max p+0, 5 as i32
+    v1 = load p+0 as i32
+    store p+8, 10 as i32
+    o2 = atomic_rmw_min p+8, 4294967301 as i32
+    v2 = load p+8 as i32
+    store p+16, 10 as u32
+    o3 = atomic_rmw_umin p+16, 4294967301 as u32
+    v3 = load p+16 as u32
+    store p+24, -1 as i8
+    o4 = atomic_rmw_max p+24, 5 as i8
+    v4 = load p+24 as i8
+    store p+32, 200 as u8
+    o5 = atomic_rmw_umax p+32, 5 as u8
+    v5 = load p+32 as u8
+    store p+40, -1 as i64
+    o6 = atomic_rmw_umin p+40, 5 as i64
+    v6 = load p+40 as i64
+    k1 = eq o1, -1
+    k2 = eq v1, 5
+    k3 = eq o2, 10
+    k4 = eq v2, 10
+    k5 = eq o3, 10
+    k6 = eq v3, 10
+    k7 = eq o4, -1
+    k8 = eq v4, 5
+    k9 = eq o5, 200
+    k10 = eq v5, 200
+    k11 = eq o6, -1
+    k12 = eq v6, 5
+    s2 = add k1, k2
+    s3 = add s2, k3
+    s4 = add s3, k4
+    s5 = add s4, k5
+    s6 = add s5, k6
+    s7 = add s6, k7
+    s8 = add s7, k8
+    s9 = add s8, k9
+    s10 = add s9, k10
+    s11 = add s10, k11
+    s12 = add s11, k12
+    ok = eq s12, 12
+    !p
+    !o1
+    !v1
+    !o2
+    !v2
+    !o3
+    !v3
+    !o4
+    !v4
+    !o5
+    !v5
+    !o6
+    !v6
+    !k1
+    !k2
+    !k3
+    !k4
+    !k5
+    !k6
+    !k7
+    !k8
+    !k9
+    !k10
+    !k11
+    !k12
+    !s2
+    !s3
+    !s4
+    !s5
+    !s6
+    !s7
+    !s8
+    !s9
+    !s10
+    !s11
+    !s12
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|},
+         0, "ok\n");
+        ("atomic_cmpxchg_narrow",
+         prelude ^ {|@main() -> i32:
+L_E:
+    p = alloc 64
+    store p+0, -1 as i32
+    old1, ok1 = cmpxchg p+0, -1, 5 as i32
+    v1 = load p+0 as i32
+    old2, ok2 = cmpxchg p+0, -1, 9 as i32
+    v2 = load p+0 as i32
+    store p+8, 255 as u8
+    store p+9, 90 as u8
+    old3, ok3 = cmpxchg p+8, 255, 1 as u8
+    v3 = load p+8 as u8
+    g = load p+9 as u8
+    k1 = eq old1, -1
+    k2 = eq ok1, 1
+    k3 = eq v1, 5
+    k4 = eq old2, 5
+    k5 = eq ok2, 0
+    k6 = eq v2, 5
+    k7 = eq old3, 255
+    k8 = eq ok3, 1
+    k9 = eq v3, 1
+    k10 = eq g, 90
+    s2 = add k1, k2
+    s3 = add s2, k3
+    s4 = add s3, k4
+    s5 = add s4, k5
+    s6 = add s5, k6
+    s7 = add s6, k7
+    s8 = add s7, k8
+    s9 = add s8, k9
+    s10 = add s9, k10
+    ok = eq s10, 10
+    !p
+    !old1
+    !ok1
+    !v1
+    !old2
+    !ok2
+    !v2
+    !old3
+    !ok3
+    !v3
+    !g
+    !k1
+    !k2
+    !k3
+    !k4
+    !k5
+    !k6
+    !k7
+    !k8
+    !k9
+    !k10
+    !s2
+    !s3
+    !s4
+    !s5
+    !s6
+    !s7
+    !s8
+    !s9
+    !s10
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|},
+         0, "ok\n");
+        ("atomic_ordering_asm",
+         prelude ^ {|@main() -> i32:
+L_E:
+    p = alloc 64
+    atomic_store p+0, 41 as i64 seq_cst
+    v1 = atomic_load p+0 as i64 seq_cst
+    o1 = atomic_rmw_add p+0, 1 as i64 acq_rel
+    fence acquire
+    fence relaxed
+    fence seq_cst
+    atomic_store p+8, 7 as i64 acquire
+    v2 = atomic_load p+8 as i64 release
+    old1, ok1 = cmpxchg p+0, 42, 43 as i64 seq_cst seq_cst
+    v3 = atomic_load p+0 as i64 acquire
+    k1 = eq v1, 41
+    k2 = eq o1, 41
+    k3 = eq v2, 7
+    k4 = eq old1, 42
+    k5 = eq ok1, 1
+    k6 = eq v3, 43
+    s2 = add k1, k2
+    s3 = add s2, k3
+    s4 = add s3, k4
+    s5 = add s4, k5
+    s6 = add s5, k6
+    ok = eq s6, 6
+    !p
+    !v1
+    !o1
+    !v2
+    !old1
+    !ok1
+    !v3
+    !k1
+    !k2
+    !k3
+    !k4
+    !k5
+    !k6
+    !s2
+    !s3
+    !s4
+    !s5
+    !s6
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|},
          0, "ok\n");
         ("loop",
          prelude ^
