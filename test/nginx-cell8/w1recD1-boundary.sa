@@ -1,0 +1,64 @@
+@import "sa_std/io/print.sai"
+
+@extern sa_http_server_new(&out_server: ptr) -> u32
+@extern sa_http_server_start(server: ptr, &host: ptr, host_len: u64, port: u16) -> u32
+@extern sa_http_server_accept(server: ptr, &out_req: ptr) -> u32
+@extern sa_http_server_resp_new_v2(req: ptr, status: u16, &out_resp: ptr) -> u32
+@extern sa_http_server_resp_add_header_v2(resp: ptr, &name: ptr, name_len: u64, &value: ptr, value_len: u64) -> u32
+@extern sa_http_server_resp_send_v2(resp: ptr, &body: ptr, body_len: u64, timeout_ms: u32) -> u32
+@extern sa_http_server_resp_free_v2(resp: ptr) -> u32
+@extern sa_http_server_req_free(^req: ptr) -> u32
+@extern sa_http_server_free(^server: ptr) -> u32
+
+@const HOST = utf8:"127.0.0.1"
+@const CTN = utf8:"content-type"
+@const CTV = utf8:"text/plain"
+@const PN = utf8:"X-Pad"
+@const XS = utf8:"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+@const BODY = utf8:"hi"
+
+#def HOST_LEN = 9
+
+@main() -> i32!:
+L_ENTRY:
+    server_slot = stack_alloc 8
+    server_status = call @sa_http_server_new(&server_slot)
+    server = load server_slot+0 as ptr
+    start_status = call @sa_http_server_start(server, &HOST, HOST_LEN, 18096)
+    req_slot = stack_alloc 8
+    resp_slot = stack_alloc 8
+    i = 0
+    jmp L_HEAD
+L_HEAD:
+    c = lt i, 14
+    br c -> L_BODY, L_EXIT
+L_BODY:
+    !c
+    accept_status = call @sa_http_server_accept(server, &req_slot)
+    req = load req_slot+0 as ptr
+    resp_status = call @sa_http_server_resp_new_v2(req, 200, &resp_slot)
+    resp = load resp_slot+0 as ptr
+    ah1 = call @sa_http_server_resp_add_header_v2(resp, &CTN, 12, &CTV, 10)
+    pad = mul i, 10
+    pad = add pad, 130
+    ah2 = call @sa_http_server_resp_add_header_v2(resp, &PN, 5, &XS, pad)
+    !pad
+    s4 = call @sa_http_server_resp_send_v2(resp, &BODY, 2, 5000)
+    call @sa_http_server_resp_free_v2(resp)
+    call @sa_http_server_req_free(^req)
+    !accept_status
+    !resp_status
+    !ah1
+    !ah2
+    !s4
+    !resp
+    i = add i, 1
+    jmp L_HEAD
+L_EXIT:
+    !c
+    call @sa_http_server_free(^server)
+    !server_status
+    !start_status
+    !i
+    !server
+    return 0

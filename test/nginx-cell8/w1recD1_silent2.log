@@ -1,0 +1,11 @@
+SILENT arm=ours normal st=200 ok=True wait=0.0s
+SILENT arm=ours silent_closed=20/20 alive=True
+Traceback (most recent call last):
+  File "/home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell8/probe_silent.py", line 63, in <module>
+    run_arm(a)
+  File "/home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell8/probe_silent.py", line 14, in run_arm
+    p = B.start_server(arm)
+        ^^^^^^^^^^^^^^^^^^^
+  File "/home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell8/bench_cell8.py", line 88, in start_server
+    raise RuntimeError(f"{arm} server exited rc={p.poll()}")
+RuntimeError: gt server exited rc=-4
