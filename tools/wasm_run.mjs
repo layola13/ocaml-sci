@@ -205,6 +205,59 @@ const envTarget = {
         : Buffer.isBuffer(v) ? v.length : Buffer.byteLength(v));
     },
     sa_io_buffer_free(h) { handles.delete(Number(h)); return 0n; },
+    // io_read family (unit 63c; interp Unix.read on stdin,
+    // handle 1 only, other handles return 2 with outs
+    // untouched). read: one read up to cap, error/EOF gives
+    // n=0, n stored to optional out, always 0 for h=1.
+    // read_exact: loops to len, EOF/error before len returns
+    // 6 and copies nothing. read_line: byte-wise to '\n'
+    // inclusive, EOF, or maxb bytes; result is an fmt handle
+    // (raw bytes) stored to out. Negative cap/len throws
+    // (interp Bytes/Buffer.create Invalid_argument, crash
+    // mirror). Blocking stdin reads have no cap, as interp.
+    sa_io_read(h, ptr, cap, out) {
+      if (h !== 1n) return 2n;
+      const buf = Buffer.alloc(Number(cap));
+      let n = 0;
+      try { n = FS().readSync(0, buf, 0, buf.length, null); }
+      catch { n = 0; }
+      if (n > 0) new Uint8Array(memory.buffer).set(buf.subarray(0, n), Number(ptr));
+      if (out !== undefined) storeU64(out, BigInt(n));
+      return 0n;
+    },
+    sa_io_read_exact(h, ptr, len) {
+      if (h !== 1n) return 2n;
+      const total = Number(len);
+      const buf = Buffer.alloc(total);
+      let got = 0;
+      while (got < total) {
+        let n = 0;
+        try { n = FS().readSync(0, buf, got, total - got, null); }
+        catch { n = 0; }
+        if (n <= 0) return 6n;
+        got += n;
+      }
+      if (total > 0)
+        new Uint8Array(memory.buffer).set(buf, Number(ptr));
+      return 0n;
+    },
+    sa_io_read_line(h, maxb, out) {
+      if (h !== 1n) return 2n;
+      const chunks = [];
+      let len = 0;
+      const one = Buffer.alloc(1);
+      while (len < Number(maxb)) {
+        let n = 0;
+        try { n = FS().readSync(0, one, 0, 1, null); }
+        catch { n = 0; }
+        if (n <= 0) break;
+        chunks.push(one[0]);
+        len++;
+        if (one[0] === 10) break;
+      }
+      storeU64(out, fmtHandle(Buffer.from(chunks)));
+      return 0n;
+    },
     sa_modstate_get_u64: (k) => modstate.get(k) ?? 0n,
     sa_modstate_set_u64(k, v) { modstate.set(k, v); return 0n; },
     sa_math_floor: Math.floor, sa_math_ceil: Math.ceil,
