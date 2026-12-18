@@ -393,7 +393,34 @@
      via [process.stdin.setRawMode] with node's termios
      flags, poll timeout 0 never reading stdin and
      longer waits selecting on fd 0 through the epoll
-     python3 helper), the
+     python3 helper), the netx surface
+     ([sa_netx_init]/[sa_netx_listen]/
+     [sa_netx_recv_ticket]/[sa_netx_push_outbound]/
+     [sa_netx_broadcast]/[sa_netx_close_slot]/
+     [sa_netx_shutdown]: the interpreter's reactor
+     ticket queue -- init validation (capacity
+     1..2^32-1, reactor count nonzero, once),
+     single listen (already-listened 1 before host
+     validation, NUL host 1, resolve/bind failure
+     7), recv_ticket blocking in select over the
+     listener and slots (null out 1 before the
+     reactor check, no fds 3, accept tickets op 1
+     with capacity-full connections closed
+     silently, http op 2 / ws-upgrade op 3 /
+     ws-frame op 4 with unmasking and the
+     incomplete-frame and over-16MiB-length
+     quirks / raw op 5 / close op 6
+     classification, payload capped at 4096),
+     push/broadcast send-all with unknown slots
+     reporting 2 after the rest are sent,
+     close_slot and shutdown; sockets live in the
+     net supervisor, without python3 listen
+     reports 7 and recv_ticket 3 where the
+     interpreter would succeed/block, and a dead
+     supervisor mid-wait also reports 3 instead of
+     the interpreter's select-error retry loop;
+     none of the family touches
+     [sa_std_last_error]), the
      process core surface ([sa_std_process_spawn]/
      [sa_std_process_run]/[sa_std_process_spawn_cwd]/
      [sa_std_process_run_cwd]/[sa_std_process_child_id]/
@@ -12798,6 +12825,304 @@ function __tui_poll_event(h, timeoutMs, out) {
               ? Number(BigInt.asUintN(32, vals[i])) : vals[i]);
   return rc;
 }
+/* Netx surface (sa_netx_* 7 names), mirroring the
+   interpreter's reactor: init(capacity, reactors)
+   validates capacity 1..4294967295, a nonzero
+   reactor count (negative counts pass and then
+   reject every reactor id) and single-init, all
+   reporting 1; listen is 2 before init, 1 when
+   already listened (checked before the host),
+   1 for a negative length, a null host with
+   positive length or a NUL in the host, and 7
+   for resolve/bind/listen failure (a failed
+   listen may be retried; length 0 is the v4
+   wildcard, the port wraps modulo 65536);
+   recv_ticket reports 1 for a null out slot
+   before the initialized/reactor check (2),
+   then blocks in select over the listener and
+   live slots (no fds at all is 3): accepts
+   enqueue op 1 proto 1 tickets with slot ids
+   from 1 never reused, connections over
+   capacity are closed silently, each ready
+   slot reads up to 4096 bytes appended to its
+   leftover and classifies -- ws proto frames
+   unmask (opcode ignored, incomplete frames
+   deliver the available payload and drop the
+   rest, a 64-bit length with the MSB set or
+   over 16MiB drops the whole buffer, a header
+   under 2 bytes is delivered as payload),
+   http method prefixes op 2 proto 1 (proto
+   stays 1, so the next chunk reclassifies),
+   an upgrade header op 3 proto 2 flags 2 and
+   switches the slot to ws, anything else
+   op 5 proto 3; EOF or a read error removes
+   the slot and enqueues op 6 with the current
+   proto and flags 4; payloads cap at 4096 and
+   the ticket stores slot u32, op u16, proto
+   u8, flags u8, payload ptr, length u32 and a
+   zero u32.  push_outbound/broadcast check
+   the reactor first (2), broadcast reads the
+   slot ids before validating the message
+   (negative length or a null message with
+   positive length is 1, count <= 0 sends
+   nothing and succeeds), then send-all to
+   each known slot, unknown slots and send
+   failures reporting 2 after the rest are
+   sent.  close_slot is 2 before init or for
+   an unknown slot; shutdown is always 0 and
+   closes the listener and slots, clearing the
+   queue so a later init starts over.  Sockets
+   live in the python3 net supervisor (a
+   netxwait select command); without python3
+   listen reports 7 and recv_ticket 3 where
+   the interpreter would succeed or block, and
+   a supervisor dying mid-wait also reports 3
+   instead of the interpreter's select-error
+   retry loop.  Ready order is listener first
+   then slot insertion order where the
+   interpreter's is hash order.  None of the
+   family touches sa_std_last_error. */
+const __netx = { init: false, cap: 0, reactors: 0,
+                 listener: -1, listened: false,
+                 slots: new Map(), queue: [],
+                 nextSlot: 1 };
+function __netx_init(cap, reactors) {
+  cap = Math.trunc(cap);
+  reactors = Math.trunc(reactors);
+  if (cap === 0 || reactors === 0 || __netx.init
+      || cap > 4294967295 || cap < 0) return 1;
+  __netx.init = true;
+  __netx.cap = cap;
+  __netx.reactors = reactors;
+  __netx.listener = -1;
+  __netx.listened = false;
+  __netx.slots.clear();
+  __netx.queue = [];
+  __netx.nextSlot = 1;
+  return 0;
+}
+function __netx_listen(hostPtr, hostLen, port) {
+  if (!__netx.init) return 2;
+  if (__netx.listened) return 1;
+  hostPtr = Math.trunc(hostPtr);
+  hostLen = Math.trunc(hostLen);
+  if (hostLen < 0 || (hostLen > 0 && hostPtr === 0))
+    return 1;
+  let hostBytes;
+  if (hostLen === 0)
+    hostBytes = __encoder.encode("0.0.0.0");
+  else {
+    hostBytes = __bytes(hostPtr, hostLen);
+    if (hostBytes.includes(0)) return 1;
+  }
+  const resp = __net_cmd("listen 4 "
+    + __pty_b64(hostBytes) + " "
+    + (Math.trunc(port) & 0xFFFF) + " 0 128");
+  if (!resp || !resp.startsWith("ok ")) return 7;
+  __netx.listener = parseInt(resp.split(" ")[1], 10);
+  __netx.listened = true;
+  return 0;
+}
+function __netx_classify(slot, buf) {
+  if (slot.proto === 2) {
+    if (buf.length < 2)
+      return [2, 4, 0, buf, new Uint8Array(0)];
+    const b1 = buf[1];
+    const masked = (b1 & 0x80) !== 0;
+    const len0 = b1 & 0x7F;
+    let plen, hdr;
+    if (len0 < 126) { plen = len0; hdr = 2; }
+    else if (len0 === 126 && buf.length >= 4) {
+      plen = (buf[2] << 8) | buf[3]; hdr = 4;
+    } else if (buf.length >= 10) {
+      let raw = 0n;
+      for (let i = 0; i < 8; i++)
+        raw = (raw << 8n) | BigInt(buf[2 + i]);
+      plen = raw > 16777216n ? -1 : Number(raw);
+      hdr = 10;
+    } else { plen = 0; hdr = buf.length; }
+    if (masked) hdr += 4;
+    if (plen < 0)
+      return [2, 4, masked ? 8 : 0,
+              new Uint8Array(0), new Uint8Array(0)];
+    const avail = Math.max(0,
+      Math.min(plen, buf.length - hdr));
+    const payload = new Uint8Array(avail);
+    for (let i = 0; i < avail; i++)
+      payload[i] = buf[hdr + i]
+        ^ (masked ? buf[hdr - 4 + (i % 4)] : 0);
+    const rest = hdr + plen < buf.length
+      ? buf.slice(hdr + plen) : new Uint8Array(0);
+    return [2, 4, masked ? 8 : 0, payload, rest];
+  }
+  const methods = ["GET ", "POST ", "PUT ",
+    "DELETE ", "HEAD ", "OPTIONS ", "PATCH "];
+  const isHttp = methods.some(function (m) {
+    return buf.length >= m.length
+      && __latin1(buf.subarray(0, m.length)) === m;
+  });
+  if (isHttp) {
+    const lower = __latin1(buf).toLowerCase();
+    if (lower.includes("upgrade: websocket")
+        || lower.includes("upgrade:websocket")) {
+      slot.proto = 2;
+      return [2, 3, 2, buf, new Uint8Array(0)];
+    }
+    return [1, 2, 0, buf, new Uint8Array(0)];
+  }
+  slot.proto = 3;
+  return [3, 5, 0, buf, new Uint8Array(0)];
+}
+function __netx_recv_ticket(reactor, out) {
+  out = Math.trunc(out);
+  if (out === 0) return 1;
+  reactor = Math.trunc(reactor);
+  if (!__netx.init || reactor < 0
+      || reactor >= __netx.reactors) return 2;
+  for (;;) {
+    if (__netx.queue.length > 0) {
+      const t = __netx.queue.shift();
+      __store(out, "u32", t[0]);
+      __store(out + 4, "u16", t[1]);
+      __store(out + 6, "u8", t[2]);
+      __store(out + 7, "u8", t[3]);
+      __store(out + 8, "u64", __intern(t[4]));
+      __store(out + 16, "u32", t[4].length);
+      __store(out + 20, "u32", 0);
+      return 0;
+    }
+    if (!__netx.init) return 3;
+    const ids = [];
+    if (__netx.listener >= 0) ids.push(__netx.listener);
+    for (const s of __netx.slots.values())
+      ids.push(s.id);
+    if (ids.length === 0) return 3;
+    const resp = __net_cmd("netxwait " + ids.join(","));
+    if (!resp || !resp.startsWith("ok ")) return 3;
+    const readyTok = resp.split(" ")[1];
+    if (!readyTok || readyTok === "-") continue;
+    const ready = readyTok.split(",")
+      .map(function (x) { return parseInt(x, 10); });
+    for (const id of ready) {
+      if (id === __netx.listener
+          && __netx.listener >= 0) {
+        const ar = __net_cmd("accept " + id);
+        if (!ar || !ar.startsWith("ok ")) continue;
+        const cid = parseInt(ar.split(" ")[1], 10);
+        if (__netx.slots.size >= __netx.cap) {
+          __net_cmd("close " + cid);
+        } else {
+          const slot = __netx.nextSlot++;
+          __netx.slots.set(slot,
+            { id: cid, proto: 1,
+              buf: new Uint8Array(0) });
+          __netx.queue.push(
+            [slot, 1, 1, 0, new Uint8Array(0)]);
+        }
+      } else {
+        let foundSlot = -1, found = null;
+        for (const entry of __netx.slots) {
+          if (entry[1].id === id) {
+            foundSlot = entry[0];
+            found = entry[1];
+            break;
+          }
+        }
+        if (!found) continue;
+        const rr = __net_cmd("read " + id + " 4096");
+        let chunk = null;
+        if (rr && rr.startsWith("ok ")) {
+          const data = Buffer.from(
+            rr.split(" ")[2] || "", "base64");
+          if (data.length > 0) chunk = data;
+        }
+        if (!chunk) {
+          __netx.slots.delete(foundSlot);
+          __net_cmd("close " + id);
+          __netx.queue.push([foundSlot, 6,
+            found.proto, 4, new Uint8Array(0)]);
+        } else {
+          const data = new Uint8Array(
+            found.buf.length + chunk.length);
+          data.set(found.buf, 0);
+          data.set(chunk, found.buf.length);
+          const c = __netx_classify(found, data);
+          found.buf = c[4];
+          const payload = c[3].length > 4096
+            ? c[3].slice(0, 4096) : c[3];
+          __netx.queue.push(
+            [foundSlot, c[1], c[0], c[2], payload]);
+        }
+      }
+    }
+  }
+}
+function __netx_send_slots(slots, msg, mlen) {
+  msg = Math.trunc(msg);
+  mlen = Math.trunc(mlen);
+  if (mlen < 0 || (mlen > 0 && msg === 0)) return 1;
+  const data = mlen === 0
+    ? new Uint8Array(0) : __bytes(msg, mlen);
+  let bad = false;
+  for (const slot of slots) {
+    const s = __netx.slots.get(slot);
+    if (!s) { bad = true; continue; }
+    let off = 0;
+    while (off < data.length) {
+      const resp = __net_cmd("write " + s.id + " "
+        + __pty_b64(data.subarray(off)));
+      if (!resp || !resp.startsWith("ok ")) {
+        bad = true; break;
+      }
+      const n = parseInt(resp.split(" ")[1], 10);
+      if (!(n > 0)) { bad = true; break; }
+      off += n;
+    }
+  }
+  return bad ? 2 : 0;
+}
+function __netx_push_outbound(reactor, slot, msg, len) {
+  reactor = Math.trunc(reactor);
+  if (!__netx.init || reactor < 0
+      || reactor >= __netx.reactors) return 2;
+  return __netx_send_slots(
+    [Math.trunc(slot)], msg, len);
+}
+function __netx_broadcast(reactor, idsPtr, n, msg, len) {
+  reactor = Math.trunc(reactor);
+  if (!__netx.init || reactor < 0
+      || reactor >= __netx.reactors) return 2;
+  n = Math.trunc(n);
+  const slots = [];
+  if (n > 0) {
+    idsPtr = Math.trunc(idsPtr);
+    for (let i = 0; i < n; i++)
+      slots.push(__load(idsPtr + 4 * i, "u32"));
+  }
+  return __netx_send_slots(slots, msg, len);
+}
+function __netx_close_slot(slot) {
+  if (!__netx.init) return 2;
+  slot = Math.trunc(slot);
+  const s = __netx.slots.get(slot);
+  if (!s) return 2;
+  __netx.slots.delete(slot);
+  __net_cmd("close " + s.id);
+  return 0;
+}
+function __netx_shutdown() {
+  if (!__netx.init) return 0;
+  if (__netx.listener >= 0)
+    __net_cmd("close " + __netx.listener);
+  for (const s of __netx.slots.values())
+    __net_cmd("close " + s.id);
+  __netx.slots.clear();
+  __netx.queue = [];
+  __netx.listener = -1;
+  __netx.listened = false;
+  __netx.init = false;
+  return 0;
+}
 function __pidfd_proc(pf) {
   pf = Math.trunc(pf);
   if (!__pidfds.has(pf)) return null;
@@ -15642,6 +15967,11 @@ const __NET_HELPER = [
   "                except Exception:",
   "                    pass",
   "            send('ok')",
+  "        elif cmd=='netxwait':",
+  "            ids=[int(x) for x in parts[1].split(',')]",
+  "            rlist,_w,_x=select.select([socks[i] for i in ids if i in socks],[],[],None)",
+  "            rset=set(id(s) for s in rlist)",
+  "            send('ok '+(','.join(str(i) for i in ids if i in socks and id(socks[i]) in rset) or '-'))",
   "        elif cmd=='pollwait':",
   "            tms=int(parts[1])",
   "            items=[tuple(int(x) for x in it.split(':')) for it in parts[2].split(',')]",
@@ -30790,6 +31120,20 @@ let call_js ctx dst func args =
            assign (Printf.sprintf "__tui_feed(%s, %s, %s)" (arg 0) (arg 1) (arg 2))
        | "sa_std_tui_poll_event" ->
            assign (Printf.sprintf "__tui_poll_event(%s, %s, %s)" (arg 0) (arg 1) (arg 2))
+       | "sa_netx_init" ->
+           assign (Printf.sprintf "__netx_init(%s, %s)" (arg 0) (arg 1))
+       | "sa_netx_listen" ->
+           assign (Printf.sprintf "__netx_listen(%s, %s, %s)" (arg 0) (arg 1) (arg 2))
+       | "sa_netx_recv_ticket" ->
+           assign (Printf.sprintf "__netx_recv_ticket(%s, %s)" (arg 0) (arg 1))
+       | "sa_netx_push_outbound" ->
+           assign (Printf.sprintf "__netx_push_outbound(%s, %s, %s, %s)" (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_netx_broadcast" ->
+           assign (Printf.sprintf "__netx_broadcast(%s, %s, %s, %s, %s)" (arg 0) (arg 1) (arg 2) (arg 3) (arg 4))
+       | "sa_netx_close_slot" ->
+           assign (Printf.sprintf "__netx_close_slot(%s)" (arg 0))
+       | "sa_netx_shutdown" ->
+           assign "__netx_shutdown()"
        | "sa_std_net_tcp_listen" ->
            assign
              (Printf.sprintf "__net_tcp_open(%s, %s, %s, %s, %s, true)"

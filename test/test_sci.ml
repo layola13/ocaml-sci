@@ -25974,6 +25974,1860 @@ L_BAD:
     return 1
 |}
 
+let netx1_src = {|@const HOST = utf8:"127.0.0.1"
+@const BADHOST = utf8:"256.256.256.256"
+@const NULHOST = utf8:"a\0b"
+@const RESP = utf8:"hello"
+@const PYB = utf8:"python3"
+@const DASHC = utf8:"-c"
+@const SCRIPTB = utf8:"import socket,time,os\nPORT=18421\ndef conn(port=PORT):\n    for _ in range(300):\n        try:\n            c=socket.create_connection(('127.0.0.1',port),timeout=30)\n            c.settimeout(30)\n            return c\n        except OSError:\n            time.sleep(0.1)\n    raise RuntimeError('connect failed')\ndef exact(c,n):\n    data=b''\n    while len(data)<n:\n        x=c.recv(n-len(data))\n        if not x: raise EOFError('eof want %d got %r'%(n,data))\n        data+=x\n    return data\ndef reply(c,want):\n    got=exact(c,len(want))\n    assert got==want,(got,want)\n# conn1 http -> ws upgrade -> frames\nc=conn()\nc.sendall(b'GET / HTTP/1.1\\r\\nHost: x\\r\\n\\r\\n'); reply(c,b'R1')\nc.sendall(b'POST /x HTTP/1.1\\r\\nContent-Length: 0\\r\\n\\r\\n'); reply(c,b'R2')\nc.sendall(b'GET /ws HTTP/1.1\\r\\nUpgrade: websocket\\r\\n\\r\\n'); reply(c,b'R3')\nc.sendall(bytes([0x81,0x82,1,2,3,4,0x68^1,0x69^2])); reply(c,b'R4')\nc.sendall(bytes([0x81,3])+b'abc'); reply(c,b'B1'); reply(c,b'B2')\nc.sendall(bytes([0x81,3])+b'one'+bytes([0x81,3])+b'two'); reply(c,b'R5')\nc.sendall(bytes([0x81,5])+b'three'); reply(c,b'R6')\nc.sendall(bytes([0x81])); reply(c,b'R7')\nc.sendall(bytes([0x82,1,2,3,4])); reply(c,b'R8')\nc.sendall(bytes([0x69,0x6b])); reply(c,b'R9')\nc.sendall(b'X'); reply(c,b'RA')\nc.sendall(bytes([0x81,0xfe,0,3,1,2,3,4,0x61^1,0x62^2,0x63^3])); reply(c,b'RB')\nc.sendall(bytes([0x81,0xff,0,0,0,0,1,0,0,1])); reply(c,b'RC')\nc.sendall(bytes([0x81,2])+b'ok'); reply(c,b'RD')\nc.sendall(bytes([0x81,0x85,1,2,3,4])); reply(c,b'RE')\nc.sendall(bytes([0x81,2])+b'zz'); reply(c,b'RF')\nc.close()\n# conn2 raw -> http reclassify -> raw, closed by server\nc=conn()\nc.sendall(b'hello-raw'); reply(c,b'S1')\nc.sendall(b'GET / HTTP/1.1\\r\\n\\r\\n'); reply(c,b'S2')\nc.sendall(b'zzz')\nassert c.recv(4096)==b''\nc.close()\n# capacity: cap=2, slots 3,4 live, 5th closed silently\nc3=conn(); c4=conn(); c5=conn()\nc3.sendall(b'cap3')\nassert c5.recv(4096)==b''\nc5.close()\nreply(c3,b'T3')\nc4.sendall(b'cap4')\nreply(c3,b'BC'); reply(c4,b'BC')\nassert c3.recv(4096)==b''; assert c4.recv(4096)==b''\nc3.close(); c4.close()\n# final phase after marker file\nfor _ in range(600):\n    if os.path.exists('/tmp/sa-js-netx1-go'): break\n    time.sleep(0.1)\nc=conn(18422)\nc.sendall(b'again'); reply(c,b'END')\nc.close()"
+@const GOPATH = utf8:"/tmp/sa-js-netx1-go"
+@const GODATA = utf8:"go"
+@const REQ1 = utf8:"GET / HTTP/1.1\r\nHost: x\r\n\r\n"
+@const REQ2 = utf8:"POST /x HTTP/1.1\r\nContent-Length: 0\r\n\r\n"
+@const REQ3 = utf8:"GET /ws HTTP/1.1\r\nUpgrade: websocket\r\n\r\n"
+@const REQ4 = utf8:"GET / HTTP/1.1\r\n\r\n"
+@const HI = utf8:"hi"
+@const ABC = utf8:"abc"
+@const ONE = utf8:"one"
+@const TWO = utf8:"two"
+@const THREE = utf8:"three"
+@const P34 = hex:\x03\x04
+@const PX = utf8:"X"
+@const OKP = utf8:"ok"
+@const ZZ = utf8:"zz"
+@const RAW1 = utf8:"hello-raw"
+@const ZZZ = utf8:"zzz"
+@const CAP3 = utf8:"cap3"
+@const CAP4 = utf8:"cap4"
+@const AGAIN = utf8:"again"
+@const R1 = utf8:"R1"
+@const R2 = utf8:"R2"
+@const R3 = utf8:"R3"
+@const R4 = utf8:"R4"
+@const R5 = utf8:"R5"
+@const R6 = utf8:"R6"
+@const R7 = utf8:"R7"
+@const R8 = utf8:"R8"
+@const R9 = utf8:"R9"
+@const RA = utf8:"RA"
+@const RB = utf8:"RB"
+@const RC = utf8:"RC"
+@const RD = utf8:"RD"
+@const RE = utf8:"RE"
+@const RF = utf8:"RF"
+@const S1 = utf8:"S1"
+@const S2 = utf8:"S2"
+@const T3 = utf8:"T3"
+@const BC = utf8:"BC"
+@const B1 = utf8:"B1"
+@const B2 = utf8:"B2"
+@const ENDP = utf8:"END"
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@extern sa_netx_init(slot_capacity: u64, reactor_count: u32) -> i32
+@extern sa_netx_listen(&host: ptr, host_len: u64, port: u16) -> i32
+@extern sa_netx_recv_ticket(reactor_id: u32, &out_ticket: ptr) -> i32
+@extern sa_netx_push_outbound(reactor_id: u32, slot_id: u32, &msg: ptr, len: u32) -> i32
+@extern sa_netx_broadcast(reactor_id: u32, &slot_ids: ptr, n: u32, &msg: ptr, len: u32) -> i32
+@extern sa_netx_close_slot(slot_id: u32) -> i32
+@extern sa_netx_shutdown() -> i32
+@extern sa_std_process_spawn(&argv: ptr, argv_len: u64, &out_handle: ptr) -> i32
+@extern sa_std_process_wait(handle: u64, &out_code: ptr) -> i32
+@extern sa_fs_write_file(&path: ptr, path_len: u64, &data: ptr, data_len: u64) -> i32
+@extern sa_fs_remove_file(&path: ptr, path_len: u64) -> i32
+@extern sa_std_last_error() -> i32
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@chk(v: i64, want: i64) -> i64:
+L_E:
+    c = eq v, want
+    !v
+    !want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@memeq(&a: ptr, &b: ptr, n: i64) -> i64:
+L_E:
+    i = 0
+L_LOOP:
+    done = sge i, n
+    br done -> L_YES, L_CMP
+L_CMP:
+    pa = ptr_add a, i
+    pb = ptr_add b, i
+    ba = load pa+0 as u8
+    bb = load pb+0 as u8
+    !pa
+    !pb
+    eqb = eq ba, bb
+    !ba
+    !bb
+    br eqb -> L_NEXT, L_NO
+L_NEXT:
+    !eqb
+    !done
+    i = add i, 1
+    jmp L_LOOP
+L_YES:
+    !done
+    !i
+    !n
+    !a
+    !b
+    return 1
+L_NO:
+    !eqb
+    !done
+    !i
+    !n
+    !a
+    !b
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0 as i64
+    ticket = alloc 24
+    slot = alloc 8
+    ids = alloc 16
+    np = 0 as ptr
+    store ids+0, 999 as u32
+    store ids+4, 1 as u32
+    le0 = call @sa_std_last_error()
+    r = call @sa_netx_shutdown()
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_listen(&HOST, 9, 18421)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_recv_ticket(0, &ticket)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_recv_ticket(0, &np)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_push_outbound(0, 1, &RESP, 5)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_broadcast(0, &ids, 1, &RESP, 5)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_close_slot(1)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_init(0, 1)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_init(16, 0)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_init(-1, 1)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_init(4294967296, 1)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_init(2, 2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_init(16, 2)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_recv_ticket(2, &ticket)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_recv_ticket(-1, &ticket)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_recv_ticket(1, &ticket)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_push_outbound(2, 1, &RESP, 5)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_push_outbound(0, 999, &RESP, 5)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_push_outbound(0, 999, &np, 0)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_broadcast(0, &ids, 0, &RESP, 5)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_broadcast(0, &ids, -3, &RESP, 5)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_broadcast(0, &ids, 1, &np, 5)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_push_outbound(0, 1, &np, -1)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_close_slot(999)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_close_slot(-1)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_listen(&np, 9, 18421)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_listen(&HOST, -1, 18421)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_listen(&NULHOST, 3, 18421)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_listen(&BADHOST, 15, 18421)
+    c = call @chk(r, 7)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_listen(&HOST, 9, 18421)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_listen(&HOST, 9, 18421)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_fs_remove_file(&GOPATH, 19)
+    !r
+    argv = alloc 48
+    store argv+0, &PYB as ptr
+    store argv+8, 7 as u64
+    store argv+16, &DASHC as ptr
+    store argv+24, 2 as u64
+    store argv+32, &SCRIPTB as ptr
+    store argv+40, 2239 as u64
+    r = call @sa_std_process_spawn(&argv, 3, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    ph = load slot+0 as i64
+    r = call @sa_netx_recv_ticket(0, &ticket)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load ticket+0 as u32
+    c = call @chk(iv, 1)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+4 as u16
+    c = call @chk(iv, 1)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+6 as u8
+    c = call @chk(iv, 1)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+7 as u8
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+16 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+20 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    pp = load ticket+8 as ptr
+    pv = pp as i64
+    nz = sgt pv, 0
+    c = call @chk(nz, 1)
+    cnt = add cnt, c
+    !c
+    !nz
+    !pv
+    !pp
+    r = call @sa_netx_recv_ticket(0, &ticket)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load ticket+0 as u32
+    c = call @chk(iv, 1)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+4 as u16
+    c = call @chk(iv, 2)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+6 as u8
+    c = call @chk(iv, 1)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+7 as u8
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+16 as u32
+    c = call @chk(iv, 27)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+20 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    pp = load ticket+8 as ptr
+    pv = pp as i64
+    nz = sgt pv, 0
+    c = call @chk(nz, 1)
+    cnt = add cnt, c
+    !c
+    !nz
+    !pv
+    c = call @memeq(&pp, &REQ1, 27)
+    cnt = add cnt, c
+    !c
+    !pp
+    r = call @sa_netx_push_outbound(0, 1, &R1, 2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_recv_ticket(0, &ticket)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load ticket+0 as u32
+    c = call @chk(iv, 1)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+4 as u16
+    c = call @chk(iv, 2)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+6 as u8
+    c = call @chk(iv, 1)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+7 as u8
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+16 as u32
+    c = call @chk(iv, 39)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+20 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    pp = load ticket+8 as ptr
+    pv = pp as i64
+    nz = sgt pv, 0
+    c = call @chk(nz, 1)
+    cnt = add cnt, c
+    !c
+    !nz
+    !pv
+    c = call @memeq(&pp, &REQ2, 39)
+    cnt = add cnt, c
+    !c
+    !pp
+    r = call @sa_netx_push_outbound(1, 1, &R2, 2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_recv_ticket(0, &ticket)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load ticket+0 as u32
+    c = call @chk(iv, 1)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+4 as u16
+    c = call @chk(iv, 3)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+6 as u8
+    c = call @chk(iv, 2)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+7 as u8
+    c = call @chk(iv, 2)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+16 as u32
+    c = call @chk(iv, 40)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+20 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    pp = load ticket+8 as ptr
+    pv = pp as i64
+    nz = sgt pv, 0
+    c = call @chk(nz, 1)
+    cnt = add cnt, c
+    !c
+    !nz
+    !pv
+    c = call @memeq(&pp, &REQ3, 40)
+    cnt = add cnt, c
+    !c
+    !pp
+    r = call @sa_netx_push_outbound(0, 1, &R3, 2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_recv_ticket(0, &ticket)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load ticket+0 as u32
+    c = call @chk(iv, 1)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+4 as u16
+    c = call @chk(iv, 4)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+6 as u8
+    c = call @chk(iv, 2)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+7 as u8
+    c = call @chk(iv, 8)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+16 as u32
+    c = call @chk(iv, 2)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+20 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    pp = load ticket+8 as ptr
+    pv = pp as i64
+    nz = sgt pv, 0
+    c = call @chk(nz, 1)
+    cnt = add cnt, c
+    !c
+    !nz
+    !pv
+    c = call @memeq(&pp, &HI, 2)
+    cnt = add cnt, c
+    !c
+    !pp
+    r = call @sa_netx_push_outbound(0, 1, &R4, 2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_recv_ticket(0, &ticket)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load ticket+0 as u32
+    c = call @chk(iv, 1)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+4 as u16
+    c = call @chk(iv, 4)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+6 as u8
+    c = call @chk(iv, 2)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+7 as u8
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+16 as u32
+    c = call @chk(iv, 3)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+20 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    pp = load ticket+8 as ptr
+    pv = pp as i64
+    nz = sgt pv, 0
+    c = call @chk(nz, 1)
+    cnt = add cnt, c
+    !c
+    !nz
+    !pv
+    c = call @memeq(&pp, &ABC, 3)
+    cnt = add cnt, c
+    !c
+    !pp
+    store ids+0, 1 as u32
+    store ids+4, 999 as u32
+    r = call @sa_netx_broadcast(0, &ids, 2, &B1, 2)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    store ids+0, 999 as u32
+    store ids+4, 1 as u32
+    r = call @sa_netx_broadcast(0, &ids, 2, &B2, 2)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_recv_ticket(0, &ticket)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load ticket+0 as u32
+    c = call @chk(iv, 1)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+4 as u16
+    c = call @chk(iv, 4)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+6 as u8
+    c = call @chk(iv, 2)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+7 as u8
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+16 as u32
+    c = call @chk(iv, 3)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+20 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    pp = load ticket+8 as ptr
+    pv = pp as i64
+    nz = sgt pv, 0
+    c = call @chk(nz, 1)
+    cnt = add cnt, c
+    !c
+    !nz
+    !pv
+    c = call @memeq(&pp, &ONE, 3)
+    cnt = add cnt, c
+    !c
+    !pp
+    r = call @sa_netx_push_outbound(0, 1, &R5, 2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_recv_ticket(0, &ticket)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load ticket+0 as u32
+    c = call @chk(iv, 1)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+4 as u16
+    c = call @chk(iv, 4)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+6 as u8
+    c = call @chk(iv, 2)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+7 as u8
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+16 as u32
+    c = call @chk(iv, 3)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+20 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    pp = load ticket+8 as ptr
+    pv = pp as i64
+    nz = sgt pv, 0
+    c = call @chk(nz, 1)
+    cnt = add cnt, c
+    !c
+    !nz
+    !pv
+    c = call @memeq(&pp, &TWO, 3)
+    cnt = add cnt, c
+    !c
+    !pp
+    r = call @sa_netx_push_outbound(0, 1, &R6, 2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_recv_ticket(0, &ticket)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load ticket+0 as u32
+    c = call @chk(iv, 1)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+4 as u16
+    c = call @chk(iv, 4)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+6 as u8
+    c = call @chk(iv, 2)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+7 as u8
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+16 as u32
+    c = call @chk(iv, 5)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+20 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    pp = load ticket+8 as ptr
+    pv = pp as i64
+    nz = sgt pv, 0
+    c = call @chk(nz, 1)
+    cnt = add cnt, c
+    !c
+    !nz
+    !pv
+    c = call @memeq(&pp, &THREE, 5)
+    cnt = add cnt, c
+    !c
+    !pp
+    r = call @sa_netx_push_outbound(0, 1, &R7, 2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_recv_ticket(0, &ticket)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load ticket+0 as u32
+    c = call @chk(iv, 1)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+4 as u16
+    c = call @chk(iv, 4)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+6 as u8
+    c = call @chk(iv, 2)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+7 as u8
+    c = call @chk(iv, 8)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+16 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+20 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    pp = load ticket+8 as ptr
+    pv = pp as i64
+    nz = sgt pv, 0
+    c = call @chk(nz, 1)
+    cnt = add cnt, c
+    !c
+    !nz
+    !pv
+    !pp
+    r = call @sa_netx_push_outbound(0, 1, &R8, 2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_recv_ticket(0, &ticket)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load ticket+0 as u32
+    c = call @chk(iv, 1)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+4 as u16
+    c = call @chk(iv, 4)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+6 as u8
+    c = call @chk(iv, 2)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+7 as u8
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+16 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+20 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    pp = load ticket+8 as ptr
+    pv = pp as i64
+    nz = sgt pv, 0
+    c = call @chk(nz, 1)
+    cnt = add cnt, c
+    !c
+    !nz
+    !pv
+    !pp
+    r = call @sa_netx_push_outbound(0, 1, &R9, 2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_recv_ticket(0, &ticket)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load ticket+0 as u32
+    c = call @chk(iv, 1)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+4 as u16
+    c = call @chk(iv, 4)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+6 as u8
+    c = call @chk(iv, 2)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+7 as u8
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+16 as u32
+    c = call @chk(iv, 1)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+20 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    pp = load ticket+8 as ptr
+    pv = pp as i64
+    nz = sgt pv, 0
+    c = call @chk(nz, 1)
+    cnt = add cnt, c
+    !c
+    !nz
+    !pv
+    c = call @memeq(&pp, &PX, 1)
+    cnt = add cnt, c
+    !c
+    !pp
+    r = call @sa_netx_push_outbound(0, 1, &RA, 2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_recv_ticket(0, &ticket)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load ticket+0 as u32
+    c = call @chk(iv, 1)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+4 as u16
+    c = call @chk(iv, 4)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+6 as u8
+    c = call @chk(iv, 2)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+7 as u8
+    c = call @chk(iv, 8)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+16 as u32
+    c = call @chk(iv, 3)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+20 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    pp = load ticket+8 as ptr
+    pv = pp as i64
+    nz = sgt pv, 0
+    c = call @chk(nz, 1)
+    cnt = add cnt, c
+    !c
+    !nz
+    !pv
+    c = call @memeq(&pp, &ABC, 3)
+    cnt = add cnt, c
+    !c
+    !pp
+    r = call @sa_netx_push_outbound(0, 1, &RB, 2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_recv_ticket(0, &ticket)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load ticket+0 as u32
+    c = call @chk(iv, 1)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+4 as u16
+    c = call @chk(iv, 4)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+6 as u8
+    c = call @chk(iv, 2)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+7 as u8
+    c = call @chk(iv, 8)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+16 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+20 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    pp = load ticket+8 as ptr
+    pv = pp as i64
+    nz = sgt pv, 0
+    c = call @chk(nz, 1)
+    cnt = add cnt, c
+    !c
+    !nz
+    !pv
+    !pp
+    r = call @sa_netx_push_outbound(0, 1, &RC, 2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_recv_ticket(0, &ticket)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load ticket+0 as u32
+    c = call @chk(iv, 1)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+4 as u16
+    c = call @chk(iv, 4)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+6 as u8
+    c = call @chk(iv, 2)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+7 as u8
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+16 as u32
+    c = call @chk(iv, 2)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+20 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    pp = load ticket+8 as ptr
+    pv = pp as i64
+    nz = sgt pv, 0
+    c = call @chk(nz, 1)
+    cnt = add cnt, c
+    !c
+    !nz
+    !pv
+    c = call @memeq(&pp, &OKP, 2)
+    cnt = add cnt, c
+    !c
+    !pp
+    r = call @sa_netx_push_outbound(0, 1, &RD, 2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_recv_ticket(0, &ticket)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load ticket+0 as u32
+    c = call @chk(iv, 1)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+4 as u16
+    c = call @chk(iv, 4)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+6 as u8
+    c = call @chk(iv, 2)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+7 as u8
+    c = call @chk(iv, 8)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+16 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+20 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    pp = load ticket+8 as ptr
+    pv = pp as i64
+    nz = sgt pv, 0
+    c = call @chk(nz, 1)
+    cnt = add cnt, c
+    !c
+    !nz
+    !pv
+    !pp
+    r = call @sa_netx_push_outbound(0, 1, &RE, 2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_recv_ticket(0, &ticket)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load ticket+0 as u32
+    c = call @chk(iv, 1)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+4 as u16
+    c = call @chk(iv, 4)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+6 as u8
+    c = call @chk(iv, 2)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+7 as u8
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+16 as u32
+    c = call @chk(iv, 2)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+20 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    pp = load ticket+8 as ptr
+    pv = pp as i64
+    nz = sgt pv, 0
+    c = call @chk(nz, 1)
+    cnt = add cnt, c
+    !c
+    !nz
+    !pv
+    c = call @memeq(&pp, &ZZ, 2)
+    cnt = add cnt, c
+    !c
+    !pp
+    r = call @sa_netx_push_outbound(0, 1, &RF, 2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_recv_ticket(0, &ticket)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load ticket+0 as u32
+    c = call @chk(iv, 1)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+4 as u16
+    c = call @chk(iv, 6)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+6 as u8
+    c = call @chk(iv, 2)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+7 as u8
+    c = call @chk(iv, 4)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+16 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+20 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    pp = load ticket+8 as ptr
+    pv = pp as i64
+    nz = sgt pv, 0
+    c = call @chk(nz, 1)
+    cnt = add cnt, c
+    !c
+    !nz
+    !pv
+    !pp
+    r = call @sa_netx_close_slot(1)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_push_outbound(0, 1, &RESP, 5)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_recv_ticket(0, &ticket)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load ticket+0 as u32
+    c = call @chk(iv, 2)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+4 as u16
+    c = call @chk(iv, 1)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+6 as u8
+    c = call @chk(iv, 1)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+7 as u8
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+16 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+20 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    pp = load ticket+8 as ptr
+    pv = pp as i64
+    nz = sgt pv, 0
+    c = call @chk(nz, 1)
+    cnt = add cnt, c
+    !c
+    !nz
+    !pv
+    !pp
+    r = call @sa_netx_recv_ticket(0, &ticket)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load ticket+0 as u32
+    c = call @chk(iv, 2)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+4 as u16
+    c = call @chk(iv, 5)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+6 as u8
+    c = call @chk(iv, 3)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+7 as u8
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+16 as u32
+    c = call @chk(iv, 9)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+20 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    pp = load ticket+8 as ptr
+    pv = pp as i64
+    nz = sgt pv, 0
+    c = call @chk(nz, 1)
+    cnt = add cnt, c
+    !c
+    !nz
+    !pv
+    c = call @memeq(&pp, &RAW1, 9)
+    cnt = add cnt, c
+    !c
+    !pp
+    r = call @sa_netx_push_outbound(0, 2, &S1, 2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_recv_ticket(0, &ticket)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load ticket+0 as u32
+    c = call @chk(iv, 2)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+4 as u16
+    c = call @chk(iv, 2)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+6 as u8
+    c = call @chk(iv, 1)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+7 as u8
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+16 as u32
+    c = call @chk(iv, 18)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+20 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    pp = load ticket+8 as ptr
+    pv = pp as i64
+    nz = sgt pv, 0
+    c = call @chk(nz, 1)
+    cnt = add cnt, c
+    !c
+    !nz
+    !pv
+    c = call @memeq(&pp, &REQ4, 18)
+    cnt = add cnt, c
+    !c
+    !pp
+    r = call @sa_netx_push_outbound(0, 2, &S2, 2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_recv_ticket(0, &ticket)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load ticket+0 as u32
+    c = call @chk(iv, 2)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+4 as u16
+    c = call @chk(iv, 5)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+6 as u8
+    c = call @chk(iv, 3)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+7 as u8
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+16 as u32
+    c = call @chk(iv, 3)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+20 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    pp = load ticket+8 as ptr
+    pv = pp as i64
+    nz = sgt pv, 0
+    c = call @chk(nz, 1)
+    cnt = add cnt, c
+    !c
+    !nz
+    !pv
+    c = call @memeq(&pp, &ZZZ, 3)
+    cnt = add cnt, c
+    !c
+    !pp
+    r = call @sa_netx_close_slot(2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_close_slot(2)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_recv_ticket(0, &ticket)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load ticket+0 as u32
+    c = call @chk(iv, 3)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+4 as u16
+    c = call @chk(iv, 1)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+6 as u8
+    c = call @chk(iv, 1)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+7 as u8
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+16 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+20 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    pp = load ticket+8 as ptr
+    pv = pp as i64
+    nz = sgt pv, 0
+    c = call @chk(nz, 1)
+    cnt = add cnt, c
+    !c
+    !nz
+    !pv
+    !pp
+    r = call @sa_netx_recv_ticket(0, &ticket)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load ticket+0 as u32
+    c = call @chk(iv, 4)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+4 as u16
+    c = call @chk(iv, 1)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+6 as u8
+    c = call @chk(iv, 1)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+7 as u8
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+16 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+20 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    pp = load ticket+8 as ptr
+    pv = pp as i64
+    nz = sgt pv, 0
+    c = call @chk(nz, 1)
+    cnt = add cnt, c
+    !c
+    !nz
+    !pv
+    !pp
+    r = call @sa_netx_recv_ticket(0, &ticket)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load ticket+0 as u32
+    c = call @chk(iv, 3)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+4 as u16
+    c = call @chk(iv, 5)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+6 as u8
+    c = call @chk(iv, 3)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+7 as u8
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+16 as u32
+    c = call @chk(iv, 4)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+20 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    pp = load ticket+8 as ptr
+    pv = pp as i64
+    nz = sgt pv, 0
+    c = call @chk(nz, 1)
+    cnt = add cnt, c
+    !c
+    !nz
+    !pv
+    c = call @memeq(&pp, &CAP3, 4)
+    cnt = add cnt, c
+    !c
+    !pp
+    r = call @sa_netx_push_outbound(0, 3, &T3, 2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_recv_ticket(0, &ticket)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load ticket+0 as u32
+    c = call @chk(iv, 4)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+4 as u16
+    c = call @chk(iv, 5)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+6 as u8
+    c = call @chk(iv, 3)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+7 as u8
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+16 as u32
+    c = call @chk(iv, 4)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+20 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    pp = load ticket+8 as ptr
+    pv = pp as i64
+    nz = sgt pv, 0
+    c = call @chk(nz, 1)
+    cnt = add cnt, c
+    !c
+    !nz
+    !pv
+    c = call @memeq(&pp, &CAP4, 4)
+    cnt = add cnt, c
+    !c
+    !pp
+    store ids+0, 3 as u32
+    store ids+4, 4 as u32
+    r = call @sa_netx_broadcast(0, &ids, 2, &BC, 2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_shutdown()
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_shutdown()
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_recv_ticket(0, &ticket)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_listen(&HOST, 9, 18421)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_init(1, -1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_recv_ticket(0, &ticket)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_push_outbound(0, 1, &RESP, 5)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_listen(&HOST, 9, 18423)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_shutdown()
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_init(4, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_listen(&np, 0, 18422)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_fs_write_file(&GOPATH, 19, &GODATA, 2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_recv_ticket(0, &ticket)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load ticket+0 as u32
+    c = call @chk(iv, 1)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+4 as u16
+    c = call @chk(iv, 1)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+6 as u8
+    c = call @chk(iv, 1)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+7 as u8
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+16 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+20 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    pp = load ticket+8 as ptr
+    pv = pp as i64
+    nz = sgt pv, 0
+    c = call @chk(nz, 1)
+    cnt = add cnt, c
+    !c
+    !nz
+    !pv
+    !pp
+    r = call @sa_netx_recv_ticket(0, &ticket)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load ticket+0 as u32
+    c = call @chk(iv, 1)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+4 as u16
+    c = call @chk(iv, 5)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+6 as u8
+    c = call @chk(iv, 3)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+7 as u8
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+16 as u32
+    c = call @chk(iv, 5)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+20 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    pp = load ticket+8 as ptr
+    pv = pp as i64
+    nz = sgt pv, 0
+    c = call @chk(nz, 1)
+    cnt = add cnt, c
+    !c
+    !nz
+    !pv
+    c = call @memeq(&pp, &AGAIN, 5)
+    cnt = add cnt, c
+    !c
+    !pp
+    r = call @sa_netx_push_outbound(0, 1, &ENDP, 3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_recv_ticket(0, &ticket)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load ticket+0 as u32
+    c = call @chk(iv, 1)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+4 as u16
+    c = call @chk(iv, 6)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+6 as u8
+    c = call @chk(iv, 3)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+7 as u8
+    c = call @chk(iv, 4)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+16 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+20 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    pp = load ticket+8 as ptr
+    pv = pp as i64
+    nz = sgt pv, 0
+    c = call @chk(nz, 1)
+    cnt = add cnt, c
+    !c
+    !nz
+    !pv
+    !pp
+    r = call @sa_netx_shutdown()
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_last_error()
+    c = call @chk(r, le0)
+    cnt = add cnt, c
+    !c
+    !r
+    !le0
+    r = call @sa_std_process_wait(ph, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load slot+0 as i64
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    !ph
+    done = eq cnt, 324
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !done
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}
+
 let netmisc1_src = {|@const HOST = utf8:"127.0.0.1"
 @const HOST6 = utf8:"::1"
 @const ABC = utf8:"abc"
@@ -84752,6 +86606,27 @@ L_N:\n\
            last_error untouched; exact, 798 checks *)
         ("tui1", tui1_src);
         ("tui", tui_src);
+        (* sa_netx_* full family (7 names): pre-init/init/
+           reactor/listen validation matrix (bad host 7,
+           already-listened 1 before host validation,
+           negative reactor count passing init then
+           rejecting every id, wildcard len-0 listen),
+           loopback lockstep client: accept/http/http-
+           again/ws-upgrade tickets with exact payloads,
+           masked/unmasked/extended-length/over-cap-64bit
+           ws frames, leftover frame delivered on next
+           chunk, truncated-mask and incomplete-frame
+           empty payloads, broadcast partial failure both
+           orders, raw->http reclassification, close_slot
+           EOF, capacity-2 silent close of the third
+           connection, shutdown matrix, slot ids reset on
+           re-init, last_error untouched; exact, 324
+           checks. Excluded: a masked ws frame whose
+           header overruns the buffered bytes crashes the
+           interpreter (String.sub) where JS delivers an
+           empty-payload ticket. *)
+        ("netx1", netx1_src);
+        ("netx", netx_src);
         ("http2settings", http2settings_src);
         (* tcp options/timeout/peek/vectored/clone/raw-fd/
            send-file (the remaining sa_std_net_tcp_* names):
