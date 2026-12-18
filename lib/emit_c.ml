@@ -2870,8 +2870,8 @@ let emit_c (m : module_) : string =
      Archive runtimes: a weak definition satisfies the\n\
      reference, so link with --whole-archive (or direct\n\
      objects) or archive members stay out and nothing is\n\
-     overridden.  Slot ABI: a core strong symbol must match\n\
-     the declared core runtime signatures below -- integer\n\
+     overridden.  The slot ABI: a core strong symbol must match\n\
+     the signature block below -- integer\n\
      parameters and returns are uint64_t slots even when the SA\n\
      declaration is narrow (i8/i32/...), ptr/float keep their C\n\
      form; a natural narrow C definition leaves the high 32\n\
