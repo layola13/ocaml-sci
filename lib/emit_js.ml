@@ -11774,10 +11774,14 @@ function __chan_close(h) {
   __chan_closed.add(h);
   return 0;
 }
-function __chan_select(cases, ops, slots, count, hasDefault, unused,
+function __chan_select(cases, ops, slots, count, hasDefault, timeoutNs,
                        outIndex, outClosed) {
   cases = __truncn(cases); ops = __truncn(ops);
   slots = __truncn(slots); count = __truncn(count);
+  __store(__truncn(outClosed), "u64", 0);
+  const timeout = __truncn(timeoutNs);
+  const deadline = timeout > 0 ? Date.now() + timeout / 1000000 : 0;
+  for (;;) {
   let chosen = -1;
   for (let i = 0; i < count; i++) {
     const ch = __truncn(__num(__load(cases + i * 8, "u64")));
@@ -11801,14 +11805,27 @@ function __chan_select(cases, ops, slots, count, hasDefault, unused,
   }
   if (chosen >= 0) {
     __store(__truncn(outIndex), "i64", chosen);
-    __store(__truncn(outClosed), "u64", 0);
     return 0;
   }
   if (__truncn(hasDefault) !== 0) {
     __store(__truncn(outIndex), "i64", -1);
     return 0;
   }
-  return 1073741824;
+  if (timeout === 0) {
+    __store(__truncn(outIndex), "i64", -2);
+    return 0;
+  }
+  if (timeout < 0) {
+    __sleep_ms_total(1);
+    return 1073741824;
+  }
+  const remaining = deadline - Date.now();
+  if (remaining <= 0) {
+    __store(__truncn(outIndex), "i64", -2);
+    return 0;
+  }
+  __sleep_ms_total(Math.min(remaining, 1));
+  }
 }
 /* Sync surface (sa_sync_*) and substring search
    (sa_mfind_u8/u32), mirroring the interpreter's

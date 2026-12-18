@@ -26544,10 +26544,13 @@ static SA_UNUSED int64_t sa_cx_tk_chan_select(const void *cases,
                                               const void *ops,
                                               void *slots, int64_t count,
                                               int64_t has_default,
+                                              int64_t timeout_ns,
                                               void *out_index,
                                               void *out_closed) {
   int64_t cnt = sa_cx_tk_i63(count);
   if (cnt > SA_CX_DATA_MAX / 16) return 1073741824LL;
+  if (out_closed) sa_cx_slot64(out_closed, 0);
+  for (;;) {
   int64_t chosen = -1;
   int64_t i;
   for (i = 0; chosen < 0 && i < cnt; i++) {
@@ -26583,14 +26586,34 @@ static SA_UNUSED int64_t sa_cx_tk_chan_select(const void *cases,
   }
   if (chosen >= 0) {
     if (out_index) sa_cx_slot64(out_index, chosen);
-    if (out_closed) sa_cx_slot64(out_closed, 0);
     return 0;
   }
   if (has_default) {
     if (out_index) sa_cx_slot64(out_index, -1);
     return 0;
   }
-  return 1073741824LL;
+  if (timeout_ns == 0) {
+    if (out_index) sa_cx_slot64(out_index, -2);
+    return 0;
+  }
+  if (timeout_ns < 0) {
+    struct sa_cx_timespec ts;
+    ts.tv_sec = 0; ts.tv_nsec = 1000000;
+    nanosleep(&ts, 0);
+    return 1073741824LL;
+  }
+  {
+    struct sa_cx_timespec ts;
+    int64_t step = timeout_ns > 1000000 ? 1000000 : timeout_ns;
+    ts.tv_sec = 0; ts.tv_nsec = step;
+    nanosleep(&ts, 0);
+    timeout_ns -= step;
+    if (timeout_ns <= 0) {
+      if (out_index) sa_cx_slot64(out_index, -2);
+      return 0;
+    }
+  }
+  }
 }
 static SA_UNUSED int32_t sa_cx_tk_sync_new(sa_cx_tk_sync **tab,
                                            void *out) {
@@ -41337,9 +41360,9 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
           Some
             ( [],
               Printf.sprintf
-                "sa_cx_tk_chan_select(%s, %s, %s, %s, %s, %s, %s)"
+                "sa_cx_tk_chan_select(%s, %s, %s, %s, %s, %s, %s, %s)"
                 (ptr_p 0) (ptr_p 1) (ptr_p 2) (int_p 3) (int_p 4)
-                (ptr_p 6) (ptr_p 7) )
+                (int_p 5) (ptr_p 6) (ptr_p 7) )
       | "sa_sync_mutex_new" when n >= 1 ->
           Some
             ( [],

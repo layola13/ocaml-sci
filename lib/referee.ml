@@ -544,6 +544,11 @@ let do_release st fctx inst id =
      drops free through an add-0 alias, then release the owner).
      A direct move or release still traps below. *)
   if is_consumed_mask m && has_flag st id f_alias_moved then ()
+  else if is_consumed_mask m && has_flag st id f_ephemeral then
+    (* scalar temporary double release is a no-op, matching
+       read_check's ephemeral exemption (fd released, reused as a
+       plain integer, released again) *)
+    ()
   else if is_consumed_mask m then
     fail fctx inst Trap.Use_after_move
       (Printf.sprintf "register '%s' was already released/moved (double free)" name)

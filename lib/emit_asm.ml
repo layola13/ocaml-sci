@@ -35100,9 +35100,16 @@ let emit_builtins ~link ~mode m buf =
     e "    ret";
   end;
   if declared "sa_task_yield" && not (defined "sa_task_yield") then begin
+    (* GT yield: real 100us nanosleep, not sched_yield spin *)
     e "sa_task_yield:";
-    e "    mov eax, 24";
+    e "    sub rsp, 16";
+    e "    mov qword ptr [rsp], 0";
+    e "    mov qword ptr [rsp+8], 100000";
+    e "    lea rdi, [rsp]";
+    e "    xor esi, esi";
+    e "    mov eax, 35";
     e "    syscall";
+    e "    add rsp, 16";
     e "    xor eax, eax";
     e "    ret";
   end;
