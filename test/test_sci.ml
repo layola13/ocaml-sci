@@ -51156,6 +51156,52 @@ L_BAD:
           "unimplemented extern sa_fmt_i64 (weak stub; link the sa_std runtime to override)\\n\");\n  exit(1);"
      && contains hybrid_c
           "unimplemented extern sa_std_tls_client_supported (weak stub; link the sa_std runtime to override)\\n\");\n  return (int32_t)-1;");
+  (* repeat C expansion root fix (residual overview item 3):
+     a large repeat const must not expand into the generated C
+     initializer (build-c OOM at 256 MiB, cc1 OOM on range
+     designators/struct doubling); it becomes a BSS array filled
+     once by sa_const_fill.  Small repeats keep the const
+     expanded initializer. *)
+  let repeat_large_c =
+    emit_src
+      (prelude
+       ^ "@const BIG = repeat:1048576 of 'B'\n\
+          @const R3 = repeat:3 of 'A'\n\
+          @main() -> i32:\nL_E:\n    rp = &BIG\n\
+          \    rb = load rp+1048575 as u8\n    !rb\n    !rp\n\
+          \    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n")
+  in
+  check "emit_c repeat large fill"
+    (contains repeat_large_c "static unsigned char sa_const_BIG[1048577];"
+     && contains repeat_large_c "sa_const_fill"
+     && contains repeat_large_c
+          "memset(sa_const_BIG, 66, 1048576ULL)"
+     && contains repeat_large_c
+          "static const unsigned char sa_const_R3[] = { 65, 65, 65, 0 };"
+     && String.length repeat_large_c < 300000);
+  run_case ~ccflags:"-std=c99 -pedantic-errors -O1" "repeat_large"
+    (prelude
+     ^ "@const BIG = repeat:1048576 of 'B'\n\
+        @main() -> i32:\nL_E:\n    rp = &BIG\n\
+        \    b0 = load rp+0 as u8\n\
+        \    bm = load rp+524288 as u8\n\
+        \    bl = load rp+1048575 as u8\n\
+        \    bn = load rp+1048576 as u8\n\
+        \    bw = load rp+4096 as u8\n\
+        \    k1 = eq b0, 66\n    k2 = eq bm, 66\n\
+        \    k3 = eq bl, 66\n    k4 = eq bn, 0\n\
+        \    k5 = eq bw, 66\n\
+        \    s1 = add k1, k2\n    s2 = add s1, k3\n\
+        \    s3 = add s2, k4\n    s = add s3, k5\n\
+        \    ok = eq s, 5\n\
+        \    !b0\n    !bm\n    !bl\n    !bn\n    !bw\n    !rp\n\
+        \    !k1\n    !k2\n    !k3\n    !k4\n    !k5\n\
+        \    !s1\n    !s2\n    !s3\n    !s\n\
+        \    br ok -> L_Y, L_N\n\
+        L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n\
+        \    return 0\n\
+        L_N:\n    !ok\n    return 1\n")
+    0 "ok\n";
   (* examples/corpus differential sweep (184 programs): bare &const
      borrow must address the sa_const_ array, never a zero local slot;
      non-finite float literals must not emit bare inf/nan; undeclared
