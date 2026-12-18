@@ -1255,3 +1255,34 @@ x509_validity_unicode 40
 34→26，普查 1942/1942，
 test_wasm 76/76。详见
 RESULT-WASM-UNIT84.md。
+
+单元 85 pty 八合
+（spawn/read/write/poll/
+resize/pid/kill/try_wait，
+留 pts_number）清。
+全入 ext 宿主，真 pty
+在桥接 worker 的
+python3 helper（openpty
++fork/setsid/TIOCSCTTY/
+execvpe；无 python3
+spawn 回 6 披露）；
+句柄 1 起不复用，
+winsize/close 改接真表。
+spawn out 先清零后验
+file/argv 条目，exec
+失败子进程 127；
+read EIO/EINTR→0/n=0，
+write 部分计数存后
+回 6；poll events
+1 可读/2 hangup；
+try_wait 信号 128+sig、
+已 reap→6。阻塞桥接
+rpc 上限 120s 披露。
+pty_spawn_pid 29 +
+pty_read_write 30+循环 +
+pty_poll_resize 24 +
+pty_kill_try_wait 22
+检查双路 ok。缺口
+26→18，普查 1942/1942，
+test_wasm 76/76。详见
+RESULT-WASM-UNIT85.md。
