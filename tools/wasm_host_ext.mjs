@@ -18,6 +18,7 @@ export function makeExtEnv(H) {
   const chans = new Map();        // id -> {q:[], cap, closed}
   const idmaps = new Map();       // unit 69: h -> Map(key -> Buffer)
   const idsets = new Map();       // unit 80: h -> Set(key)
+  const threadResults = new Map(); // unit 83c: h -> i64 result
   // growvec family (unit 77; interp 32-byte header
   // {data,len,cap,rsv} in memory over a page-rounded
   // zero reservation; header/data are hostAlloc'd and
@@ -897,10 +898,17 @@ export function makeExtEnv(H) {
       return BigInt(v === undefined ? 0
         : Buffer.isBuffer(v) ? v.length : Buffer.byteLength(v));
     },
-    // threads/tasks: synchronous model, entry = table index
+    // threads/tasks: synchronous model, entry = table index.
+    // Unit 83c: spawn records the entry result keyed by
+    // handle (interp thread_results) so raw join can
+    // consume it; non-function entry records 0, as interp.
     pthread_spawn(entry, arg) {
-      callEntry(entry, arg);
-      return BigInt(allocHandle());
+      const res = callEntry(entry, arg);
+      const h = allocHandle();
+      threadResults.set(h,
+        typeof res === "bigint" ? res
+        : typeof res === "number" ? BigInt(Math.trunc(res)) : 0n);
+      return BigInt(h);
     },
     sa_pthread_join: () => 0n,
     pthread_drop() {},
@@ -922,6 +930,23 @@ export function makeExtEnv(H) {
     },
     sa_thread_into_pthread_t(h, out) {
       return env.sa_thread_as_pthread_t(h, out);
+    },
+    // raw join (unit 83c; interp stores u32 0 to out
+    // first, raw 0 or unknown handle returns 2, known
+    // handle stores u32 result, consumes it, returns 0.
+    // Handle key truncates to OCaml int, as interp.
+    // Null out crashes in interp mem_store, mirrored.)
+    sa_thread_raw_pthread_join(raw, out) {
+      if (BigInt(out) === 0n)
+        throw new Error("store to non-pointer");
+      storeU32(out, 0);
+      const r = BigInt(raw);
+      if (r === 0n) return 2n;
+      const k = Number(BigInt.asIntN(63, r));
+      if (!threadResults.has(k)) return 2n;
+      storeU32(out, Number(threadResults.get(k) & 0xffffffffn));
+      threadResults.delete(k);
+      return 0n;
     },
     sa_task_spawn(entry, arg, outp) {
       const h = allocHandle();
