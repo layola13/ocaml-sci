@@ -1,0 +1,104 @@
+{
+ "ok": 24000,
+ "bad": 0,
+ "err": 0,
+ "rps": 4726,
+ "tsc_hz": 1198817680.0,
+ "slot0_qclaim": {
+  "n": 23996,
+  "cyc_per_call": 100,
+  "ns_per_req": 83.7,
+  "calls_per_req": 1.0
+ },
+ "slot1_sv2_build": {
+  "n": 37157,
+  "cyc_per_call": 360,
+  "ns_per_req": 465.5,
+  "calls_per_req": 1.548
+ },
+ "slot2_sv2_poll0sys": {
+  "n": 35384,
+  "cyc_per_call": 8038,
+  "ns_per_req": 9884.9,
+  "calls_per_req": 1.474
+ },
+ "slot3_sv2_preaccept": {
+  "n": 37164,
+  "cyc_per_call": 1571235,
+  "ns_per_req": 2029547.6,
+  "calls_per_req": 1.548
+ },
+ "slot4_get_header": {
+  "n": 23987,
+  "cyc_per_call": 173,
+  "ns_per_req": 144.1,
+  "calls_per_req": 0.999
+ },
+ "slot5_req_free": {
+  "n": 23971,
+  "cyc_per_call": 7707,
+  "ns_per_req": 6420.7,
+  "calls_per_req": 0.999
+ },
+ "slot6_acc_scanbody_build": {
+  "n": 20154,
+  "cyc_per_call": 90,
+  "ns_per_req": 63.3,
+  "calls_per_req": 0.84
+ },
+ "slot7_acc_readyloop": {
+  "n": 20095,
+  "cyc_per_call": 33727032,
+  "ns_per_req": 23556011.6,
+  "calls_per_req": 0.837
+ },
+ "slot8_cnt_scanpool": {
+  "n": 38335,
+  "cyc_per_call": 0,
+  "ns_per_req": 0.0,
+  "calls_per_req": 1.597
+ },
+ "slot9_cnt_acc_build_iter": {
+  "n": 81285,
+  "cyc_per_call": 0,
+  "ns_per_req": 0.0,
+  "calls_per_req": 3.387
+ },
+ "slot10_cnt_acc_ready_iter": {
+  "n": 81104,
+  "cyc_per_call": 0,
+  "ns_per_req": 0.0,
+  "calls_per_req": 3.379
+ },
+ "slot11_cnt_herdwait": {
+  "n": 14288,
+  "cyc_per_call": 0,
+  "ns_per_req": 0.0,
+  "calls_per_req": 0.595
+ },
+ "slot12_cnt_pollwait": {
+  "n": 20121,
+  "cyc_per_call": 0,
+  "ns_per_req": 0.0,
+  "calls_per_req": 0.838
+ },
+ "slot13_cnt_sv2_build_iter": {
+  "n": 2410414,
+  "cyc_per_call": 0,
+  "ns_per_req": 0.0,
+  "calls_per_req": 100.434
+ },
+ "slot14_cnt_sv2_entries": {
+  "n": 37187,
+  "cyc_per_call": 0,
+  "ns_per_req": 0.0,
+  "calls_per_req": 1.549
+ },
+ "slot15_cnt_qclaim_iter": {
+  "n": 51115,
+  "cyc_per_call": 0,
+  "ns_per_req": 0.0,
+  "calls_per_req": 2.13
+ },
+ "sv2_build_residual_ns_per_req": 2019197.2
+}

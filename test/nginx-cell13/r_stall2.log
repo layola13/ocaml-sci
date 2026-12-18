@@ -1,0 +1,68 @@
+popen pid 24718 serving pid 24718
+done 43176 bad []
+--- dump pid=24718 ---
+  tid=24718 state=R wchan=hrtimer_nanosleep utime=13
+  tid=24719 state=R wchan=0 utime=6
+  tid=24720 state=S wchan=futex_do_wait utime=0
+  tid=24721 state=R wchan=0 utime=7
+  tid=24722 state=S wchan=futex_do_wait utime=0
+  tid=24723 state=R wchan=futex_do_wait utime=5
+  tid=24724 state=S wchan=futex_do_wait utime=0
+  tid=24725 state=S wchan=poll_schedule_timeout.constprop.0 utime=8
+  tid=24726 state=S wchan=futex_do_wait utime=0
+  tid=24727 state=S wchan=poll_schedule_timeout.constprop.0 utime=5
+  tid=24728 state=S wchan=futex_do_wait utime=0
+  tid=24729 state=S wchan=poll_schedule_timeout.constprop.0 utime=7
+  tid=24730 state=S wchan=futex_do_wait utime=0
+  tid=24731 state=S wchan=poll_schedule_timeout.constprop.0 utime=5
+  tid=24732 state=S wchan=futex_do_wait utime=0
+  tid=24733 state=S wchan=poll_schedule_timeout.constprop.0 utime=8
+  tid=24734 state=S wchan=futex_do_wait utime=0
+  tid=24735 state=S wchan=poll_schedule_timeout.constprop.0 utime=5
+  tid=24736 state=S wchan=futex_do_wait utime=0
+  tid=24737 state=R wchan=0 utime=9
+  tid=24738 state=S wchan=futex_do_wait utime=0
+  tid=24739 state=S wchan=poll_schedule_timeout.constprop.0 utime=6
+  tid=24740 state=S wchan=futex_do_wait utime=0
+  tid=24741 state=R wchan=0 utime=8
+  tid=24742 state=S wchan=futex_do_wait utime=0
+  tid=24743 state=S wchan=poll_schedule_timeout.constprop.0 utime=5
+  tid=24744 state=S wchan=futex_do_wait utime=0
+  tid=24745 state=S wchan=poll_schedule_timeout.constprop.0 utime=8
+  tid=24746 state=S wchan=futex_do_wait utime=0
+  tid=24747 state=S wchan=poll_schedule_timeout.constprop.0 utime=4
+  tid=24748 state=S wchan=futex_do_wait utime=0
+  tid=24749 state=R wchan=0 utime=8
+  tid=24750 state=S wchan=futex_do_wait utime=0
+  nfds=14
+    0 /dev/null
+    1 /home/hatch/workspace/ocaml-nginx/cell8-run/logs/bench-ours-server.log
+    10 socket:[1028959]
+    11 socket:[1026912]
+    12 socket:[1030243]
+    13 socket:[1028964]
+    2 /home/hatch/workspace/ocaml-nginx/cell8-run/logs/bench-ours-server.log
+    3 /home/hatch/workspace/ocaml-nginx/cell8-run/logs/ours-access.log
+    4 socket:[1029401]
+    5 socket:[1029402]
+    6 socket:[1026909]
+    7 socket:[1028957]
+    8 socket:[1030241]
+    9 socket:[1028962]
+  ss: ESTAB 44     0          127.0.0.1:18094    127.0.0.1:57290 users:(("slanginx-ours-c",pid=24718,fd=9)) 
+  ss: ESTAB 0      132        127.0.0.1:18094    127.0.0.1:57298 users:(("slanginx-ours-c",pid=24718,fd=13))
+  ss: ESTAB 0      0          127.0.0.1:18094    127.0.0.1:57260 users:(("slanginx-ours-c",pid=24718,fd=7)) 
+  ss: ESTAB 0      132        127.0.0.1:18094    127.0.0.1:57282 users:(("slanginx-ours-c",pid=24718,fd=11))
+  ss: ESTAB 0      0          127.0.0.1:18094    127.0.0.1:57274 users:(("slanginx-ours-c",pid=24718,fd=10))
+  ss: ESTAB 132    0          127.0.0.1:57252    127.0.0.1:18094 users:(("python3",pid=24717,fd=3))         
+  ss: ESTAB 132    0          127.0.0.1:57260    127.0.0.1:18094 users:(("python3",pid=24717,fd=4))         
+  ss: ESTAB 0      44         127.0.0.1:57262    127.0.0.1:18094 users:(("python3",pid=24717,fd=5))         
+  ss: ESTAB 0      44         127.0.0.1:57274    127.0.0.1:18094 users:(("python3",pid=24717,fd=6))         
+  ss: ESTAB 132    0          127.0.0.1:57282    127.0.0.1:18094 users:(("python3",pid=24717,fd=7))         
+  ss: ESTAB 0      44         127.0.0.1:57290    127.0.0.1:18094 users:(("python3",pid=24717,fd=9))         
+  ss: ESTAB 0      44         127.0.0.1:57292    127.0.0.1:18094 users:(("python3",pid=24717,fd=8))         
+  ss: ESTAB 132    0          127.0.0.1:57298    127.0.0.1:18094 users:(("python3",pid=24717,fd=10))        
+  ss: ESTAB 44     0          127.0.0.1:18094    127.0.0.1:57292 users:(("slanginx-ours-c",pid=24718,fd=12))
+  ss: ESTAB 44     0          127.0.0.1:18094    127.0.0.1:57252 users:(("slanginx-ours-c",pid=24718,fd=6)) 
+  ss: ESTAB 0      0          127.0.0.1:18094    127.0.0.1:57262 users:(("slanginx-ours-c",pid=24718,fd=8)) 
+fresh conn during stall: True

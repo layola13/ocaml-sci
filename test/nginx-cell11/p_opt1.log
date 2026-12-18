@@ -1,0 +1,18 @@
+OPT1 start 10:58:31 memavail_kb=284008
+PATCH5000 ok
+build rc=0
+link rc=0
+aba969fd45e1c7d80402128be4aec720  /home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell11/slanginx-P5000
+base50s ready=1 pid=17952
+base50s churn CHURN n=4000 fails=5 elapsed=11.09s
+{"normal_n": 20, "normal_ok": 20, "max_ms": 96, "slow_outcomes": ["eof", "eof"]}
+base50s slowhead done
+opt5000 ready=1 pid=17996
+opt5000 churn CHURN n=4000 fails=0 elapsed=11.28s
+{"normal_n": 19, "normal_ok": 19, "max_ms": 101, "slow_outcomes": ["survived_drip", "survived_drip"]}
+opt5000 slowhead done
+6c62b108de42fad6c1023cdb46c674cd  /home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell11/p_base50s_churn.json
+d15e78c06e6069361eb739e179b24640  /home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell11/p_base50s_slowhead.json
+c6604cba8545b659e5e6edf5c28d8366  /home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell11/p_opt5000_churn.json
+0101cf2a604927d53219b77264b85243  /home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell11/p_opt5000_slowhead.json
+OPT1 DONE 10:59:18

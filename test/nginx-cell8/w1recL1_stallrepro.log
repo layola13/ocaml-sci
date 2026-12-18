@@ -1,0 +1,68 @@
+popen pid 25298 serving pid 25298
+done 40460 bad []
+--- dump pid=25298 ---
+  tid=25298 state=S wchan=hrtimer_nanosleep utime=14
+  tid=25299 state=S wchan=poll_schedule_timeout.constprop.0 utime=8
+  tid=25300 state=S wchan=futex_do_wait utime=0
+  tid=25301 state=S wchan=poll_schedule_timeout.constprop.0 utime=8
+  tid=25302 state=S wchan=futex_do_wait utime=0
+  tid=25303 state=S wchan=poll_schedule_timeout.constprop.0 utime=7
+  tid=25304 state=S wchan=futex_do_wait utime=0
+  tid=25305 state=S wchan=poll_schedule_timeout.constprop.0 utime=7
+  tid=25306 state=S wchan=futex_do_wait utime=0
+  tid=25307 state=S wchan=futex_do_wait utime=8
+  tid=25308 state=S wchan=futex_do_wait utime=0
+  tid=25309 state=R wchan=0 utime=8
+  tid=25310 state=S wchan=futex_do_wait utime=0
+  tid=25311 state=S wchan=futex_do_wait utime=7
+  tid=25312 state=S wchan=futex_do_wait utime=0
+  tid=25313 state=S wchan=futex_do_wait utime=6
+  tid=25314 state=S wchan=futex_do_wait utime=0
+  tid=25315 state=S wchan=futex_do_wait utime=8
+  tid=25316 state=S wchan=futex_do_wait utime=0
+  tid=25317 state=R wchan=futex_do_wait utime=8
+  tid=25318 state=S wchan=futex_do_wait utime=0
+  tid=25319 state=S wchan=futex_do_wait utime=9
+  tid=25320 state=S wchan=futex_do_wait utime=0
+  tid=25321 state=S wchan=futex_do_wait utime=9
+  tid=25322 state=S wchan=futex_do_wait utime=0
+  tid=25323 state=S wchan=poll_schedule_timeout.constprop.0 utime=8
+  tid=25324 state=S wchan=futex_do_wait utime=0
+  tid=25325 state=S wchan=poll_schedule_timeout.constprop.0 utime=7
+  tid=25326 state=S wchan=futex_do_wait utime=0
+  tid=25327 state=R wchan=futex_do_wait utime=9
+  tid=25328 state=S wchan=futex_do_wait utime=0
+  tid=25329 state=S wchan=0 utime=9
+  tid=25330 state=S wchan=futex_do_wait utime=0
+  nfds=14
+    0 /dev/null
+    1 /home/hatch/workspace/ocaml-nginx/cell8-run/logs/bench-ours-server.log
+    10 socket:[885189]
+    11 socket:[883493]
+    12 socket:[884515]
+    13 socket:[883490]
+    2 /home/hatch/workspace/ocaml-nginx/cell8-run/logs/bench-ours-server.log
+    3 /home/hatch/workspace/ocaml-nginx/cell8-run/logs/ours-access.log
+    4 socket:[885182]
+    5 socket:[885183]
+    6 socket:[882600]
+    7 socket:[885184]
+    8 socket:[882603]
+    9 socket:[885187]
+  ss: ESTAB 0      110        127.0.0.1:18094    127.0.0.1:39092 users:(("slanginx-ours-c",pid=25298,fd=6)) 
+  ss: ESTAB 0      110        127.0.0.1:18094    127.0.0.1:39168 users:(("slanginx-ours-c",pid=25298,fd=11))
+  ss: ESTAB 110    0          127.0.0.1:39092    127.0.0.1:18094 users:(("python3",pid=25297,fd=3))         
+  ss: ESTAB 0      0          127.0.0.1:39104    127.0.0.1:18094 users:(("python3",pid=25297,fd=5))         
+  ss: ESTAB 0      0          127.0.0.1:39120    127.0.0.1:18094 users:(("python3",pid=25297,fd=4))         
+  ss: ESTAB 110    0          127.0.0.1:39128    127.0.0.1:18094 users:(("python3",pid=25297,fd=6))         
+  ss: ESTAB 110    0          127.0.0.1:39138    127.0.0.1:18094 users:(("python3",pid=25297,fd=7))         
+  ss: ESTAB 0      0          127.0.0.1:39150    127.0.0.1:18094 users:(("python3",pid=25297,fd=8))         
+  ss: ESTAB 0      44         127.0.0.1:39160    127.0.0.1:18094 users:(("python3",pid=25297,fd=9))         
+  ss: ESTAB 0      44         127.0.0.1:39168    127.0.0.1:18094 users:(("python3",pid=25297,fd=10))        
+  ss: ESTAB 0      110        127.0.0.1:18094    127.0.0.1:39128 users:(("slanginx-ours-c",pid=25298,fd=9)) 
+  ss: ESTAB 0      110        127.0.0.1:18094    127.0.0.1:39160 users:(("slanginx-ours-c",pid=25298,fd=13))
+  ss: ESTAB 0      110        127.0.0.1:18094    127.0.0.1:39120 users:(("slanginx-ours-c",pid=25298,fd=8)) 
+  ss: ESTAB 0      110        127.0.0.1:18094    127.0.0.1:39104 users:(("slanginx-ours-c",pid=25298,fd=7)) 
+  ss: ESTAB 0      110        127.0.0.1:18094    127.0.0.1:39150 users:(("slanginx-ours-c",pid=25298,fd=12))
+  ss: ESTAB 0      110        127.0.0.1:18094    127.0.0.1:39138 users:(("slanginx-ours-c",pid=25298,fd=10))
+fresh conn during stall: True

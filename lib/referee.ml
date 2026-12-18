@@ -880,13 +880,25 @@ let process_inst st fctx idx =
          non-stack) register does; releases after a move, of
          borrow views and of interior pointers are no-ops *)
       let m = mask_of st rid_ in
+      (* segment K (muse 63071): a scalar temporary (ephemeral,
+         not an alloc root, not pointer-typed) owns no heap
+         block; emitting the free-check call for its release is
+         a guaranteed no-op that byte loops pay per iteration *)
+      let scalar_temp =
+        has_flag st rid_ f_ephemeral &&
+        not (has_flag st rid_ f_alloc_root) &&
+        (match prim_type_of_tag (fty_of st rid_) with
+         | Some Ptr | Some Blob_handle -> false
+         | _ -> true)
+      in
       let owned =
         m land Cap.mask_active <> 0 &&
         m land Cap.mask_borrow_view = 0 &&
         m land Cap.mask_interior_ptr = 0 &&
         not (has_flag st rid_ f_stack) &&
         not (is_consumed_mask m) &&
-        m <> Cap.mask_untracked
+        m <> Cap.mask_untracked &&
+        not scalar_temp
       in
       fctx.module_.insts.(idx) <-
         { inst with body = Release { reg = rname; owned } };

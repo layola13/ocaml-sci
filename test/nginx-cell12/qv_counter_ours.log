@@ -1,0 +1,4 @@
+COUNTER arm=ours oversized_head class=closed-reset wall=0.0s alive=True
+COUNTER arm=ours drip_feed class=closed-reset wall=1.1s alive=True
+COUNTER arm=ours conn65 class=served wall=0.0s alive=True
+COUNTER arm=ours pipeline_burst class=served-50 wall=0.0s alive=True

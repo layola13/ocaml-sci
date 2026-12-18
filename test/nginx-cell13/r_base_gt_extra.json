@@ -1,0 +1,15 @@
+{
+ "head_complete_0.9s": {
+  "outcome": "send_err32",
+  "secs": 0.6
+ },
+ "head_complete_1.5s": {
+  "outcome": "send_err32",
+  "secs": 0.6
+ },
+ "slow_body_3s": {
+  "outcome": "send_err32",
+  "at_byte": 1,
+  "secs": 0.6
+ }
+}

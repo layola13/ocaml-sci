@@ -1,0 +1,33 @@
+Hland price already done v2 (w1recHland_price2.log)
+Hland stallrepro1 start 04:40:36
+Hland stallrepro1 rc=0 END counts=[53982, 51479, 51444, 53931, 54247, 51289, 53867, 53269] errs=[0, 0, 0, 0, 0, 0, 0, 0] stalled=False
+Hland stallrepro2 start 04:42:07
+Hland stallrepro2 rc=0 END counts=[54657, 55184, 54955, 52069, 54874, 54873, 51922, 52194] errs=[0, 0, 0, 0, 0, 0, 0, 0] stalled=False
+Hland stallrepro3 start 04:43:37
+Hland stallrepro3 rc=0 END counts=[53923, 54009, 53540, 51256, 53865, 54164, 50874, 51634] errs=[0, 0, 0, 0, 0, 0, 0, 0] stalled=False
+Hland test_sci start 04:45:08
+Hland test_sci rc=1 ok   tls shaped bun asm  455 passed; 1 failed; 0 skipped 
+Hland acceptance start 04:50:14
+Hland acceptance rc=0 pass=49 fail=0
+Hland gtdiff start 04:50:16
+Hland gtdiff rc=0 pass=10 fail=0
+Hland silent start 04:50:19
+Hland silent rc=0 04:50:56
+SILENT arm=ours normal st=200 ok=True wait=0.0s
+SILENT arm=ours silent_closed=19/20 alive=True
+SILENT arm=gt normal st=200 ok=True wait=0.0s
+SILENT arm=gt silent_closed=20/20 alive=True
+SILENT DONE
+Hland counter ours start 04:50:56
+Hland counter ours rc=0
+COUNTER arm=ours oversized_head class=closed-reset wall=0.0s alive=True
+COUNTER arm=ours drip_feed class=closed-reset wall=0.1s alive=True
+COUNTER arm=ours conn65 class=served wall=0.1s alive=True
+COUNTER arm=ours pipeline_burst class=served-50 wall=0.0s alive=True
+Hland counter gt start 04:50:56
+Hland counter gt rc=0
+COUNTER arm=gt oversized_head class=closed-reset wall=0.0s alive=True
+COUNTER arm=gt drip_feed class=closed-reset wall=1.6s alive=True
+COUNTER arm=gt conn65 class=served wall=0.0s alive=True
+COUNTER arm=gt pipeline_burst class=served-50 wall=0.0s alive=True
+Hland VERIFY DONE 04:50:58

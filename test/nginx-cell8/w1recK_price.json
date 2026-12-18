@@ -1,0 +1,162 @@
+{
+ "c8": [
+  {
+   "ok": 24000,
+   "bad": 0,
+   "err": 0,
+   "rps": 4796,
+   "cpu_s_per_1k": 0.185,
+   "utime_s_per_1k": 0.0862,
+   "stime_s_per_1k": 0.0988,
+   "ctxt_vol_per_1k": 2432,
+   "ctxt_inv_per_1k": 580,
+   "arm": "J2",
+   "pair": 0
+  },
+  {
+   "ok": 23948,
+   "bad": 0,
+   "err": 1,
+   "rps": 4765,
+   "cpu_s_per_1k": 0.1449,
+   "utime_s_per_1k": 0.028,
+   "stime_s_per_1k": 0.1169,
+   "ctxt_vol_per_1k": 1618,
+   "ctxt_inv_per_1k": 346,
+   "arm": "GT",
+   "pair": 0
+  },
+  {
+   "ok": 23986,
+   "bad": 0,
+   "err": 1,
+   "rps": 4526,
+   "cpu_s_per_1k": 0.1522,
+   "utime_s_per_1k": 0.0292,
+   "stime_s_per_1k": 0.123,
+   "ctxt_vol_per_1k": 1896,
+   "ctxt_inv_per_1k": 401,
+   "arm": "GT",
+   "pair": 1
+  },
+  {
+   "ok": 24000,
+   "bad": 0,
+   "err": 0,
+   "rps": 5026,
+   "cpu_s_per_1k": 0.1817,
+   "utime_s_per_1k": 0.085,
+   "stime_s_per_1k": 0.0967,
+   "ctxt_vol_per_1k": 2375,
+   "ctxt_inv_per_1k": 577,
+   "arm": "J2",
+   "pair": 1
+  }
+ ],
+ "c32": [
+  {
+   "ok": 46500,
+   "bad": 0,
+   "err": 1,
+   "rps": 3351,
+   "cpu_s_per_1k": 0.226,
+   "utime_s_per_1k": 0.0905,
+   "stime_s_per_1k": 0.1355,
+   "ctxt_vol_per_1k": 3451,
+   "ctxt_inv_per_1k": 740,
+   "arm": "J2",
+   "pair": 0
+  },
+  {
+   "ok": 44486,
+   "bad": 0,
+   "err": 23,
+   "rps": 3895,
+   "cpu_s_per_1k": 0.1731,
+   "utime_s_per_1k": 0.033,
+   "stime_s_per_1k": 0.14,
+   "ctxt_vol_per_1k": 1783,
+   "ctxt_inv_per_1k": 457,
+   "arm": "GT",
+   "pair": 0
+  },
+  {
+   "ok": 46240,
+   "bad": 0,
+   "err": 15,
+   "rps": 3701,
+   "cpu_s_per_1k": 0.1784,
+   "utime_s_per_1k": 0.0322,
+   "stime_s_per_1k": 0.1462,
+   "ctxt_vol_per_1k": 1775,
+   "ctxt_inv_per_1k": 438,
+   "arm": "GT",
+   "pair": 1
+  },
+  {
+   "ok": 48000,
+   "bad": 0,
+   "err": 0,
+   "rps": 3296,
+   "cpu_s_per_1k": 0.2315,
+   "utime_s_per_1k": 0.0927,
+   "stime_s_per_1k": 0.1388,
+   "ctxt_vol_per_1k": 3666,
+   "ctxt_inv_per_1k": 763,
+   "arm": "J2",
+   "pair": 1
+  }
+ ],
+ "census": [
+  {
+   "ok": 24000,
+   "per_req": {
+    "poll": 3.485,
+    "close": 1.0,
+    "recvfrom": 1.0,
+    "open": 1.0,
+    "getpeername": 1.0,
+    "newfstatat": 1.0,
+    "flock": 1.0,
+    "sendto": 1.0,
+    "sendfile": 1.0,
+    "futex": 0.71,
+    "nanosleep": 0.703,
+    "write": 0.501,
+    "sched_yield": 0.103,
+    "clock_gettime": 0.032,
+    "accept4": 0.002,
+    "clone": 0.001,
+    "setsockopt": 0.001,
+    "fcntl": 0.0,
+    "socket": 0.0,
+    "bind": 0.0
+   }
+  },
+  {
+   "ok": 24000,
+   "per_req": {
+    "poll": 4.067,
+    "setsockopt": 3.0,
+    "read": 2.625,
+    "write": 2.6,
+    "fcntl": 2.0,
+    "nanosleep": 1.091,
+    "openat": 1.001,
+    "close": 1.001,
+    "statx": 1.0,
+    "getpeername": 1.0,
+    "sendfile": 1.0,
+    "recvfrom": 0.962,
+    "clock_gettime": 0.1,
+    "futex": 0.095,
+    "mprotect": 0.016,
+    "mmap": 0.013,
+    "munmap": 0.009,
+    "brk": 0.003,
+    "rt_sigprocmask": 0.001,
+    "sched_yield": 0.001
+   }
+  }
+ ]
+}

@@ -1,0 +1,27 @@
+{
+ "counters": {
+  "sa_dbg_claimclose": 0,
+  "sa_dbg_eofclean": 0,
+  "sa_dbg_fc": 9,
+  "sa_dbg_fc_alloc": 0,
+  "sa_dbg_fc_eof": 0,
+  "sa_dbg_fc_eofrq": 0,
+  "sa_dbg_fc_mscan": 9,
+  "sa_dbg_fc_over": 0,
+  "sa_dbg_fc_parse": 0,
+  "sa_dbg_fc_pscan": 0,
+  "sa_dbg_fc_qclaim": 0,
+  "sa_dbg_fc_recvdone": 0,
+  "sa_dbg_recv0": 0,
+  "sa_dbg_recverr": 0,
+  "sa_dbg_rq_dl": 0,
+  "sa_dbg_rq_full": 0,
+  "sa_dbg_rq_park": 9
+ },
+ "dump": {
+  "len": 0,
+  "headend": 55,
+  "recycled": 1,
+  "bytes": "\u00c6~\u00eb\u0000\u0000\u0000\u0000\u0000lo.txt HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000"
+ }
+}

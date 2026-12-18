@@ -1,0 +1,94 @@
+{
+ "c8": [
+  {
+   "ok": 24000,
+   "bad": 0,
+   "err": 0,
+   "rps": 4784,
+   "cpu_s_per_1k": 0.1458,
+   "utime_s_per_1k": 0.0354,
+   "stime_s_per_1k": 0.1104,
+   "arm": "L2base",
+   "pair": 0
+  },
+  {
+   "ok": 24000,
+   "bad": 0,
+   "err": 0,
+   "rps": 5938,
+   "cpu_s_per_1k": 0.1146,
+   "utime_s_per_1k": 0.0183,
+   "stime_s_per_1k": 0.0963,
+   "arm": "L2",
+   "pair": 0
+  },
+  {
+   "ok": 24000,
+   "bad": 0,
+   "err": 0,
+   "rps": 5501,
+   "cpu_s_per_1k": 0.1217,
+   "utime_s_per_1k": 0.02,
+   "stime_s_per_1k": 0.1017,
+   "arm": "L2",
+   "pair": 1
+  },
+  {
+   "ok": 24000,
+   "bad": 0,
+   "err": 0,
+   "rps": 5312,
+   "cpu_s_per_1k": 0.1354,
+   "utime_s_per_1k": 0.0354,
+   "stime_s_per_1k": 0.1,
+   "arm": "L2base",
+   "pair": 1
+  }
+ ],
+ "c32": [
+  {
+   "ok": 48000,
+   "bad": 0,
+   "err": 0,
+   "rps": 3701,
+   "cpu_s_per_1k": 0.1765,
+   "utime_s_per_1k": 0.0365,
+   "stime_s_per_1k": 0.14,
+   "arm": "L2base",
+   "pair": 0
+  },
+  {
+   "ok": 48000,
+   "bad": 0,
+   "err": 0,
+   "rps": 3596,
+   "cpu_s_per_1k": 0.1788,
+   "utime_s_per_1k": 0.0292,
+   "stime_s_per_1k": 0.1496,
+   "arm": "L2",
+   "pair": 0
+  },
+  {
+   "ok": 48000,
+   "bad": 0,
+   "err": 0,
+   "rps": 4119,
+   "cpu_s_per_1k": 0.1502,
+   "utime_s_per_1k": 0.0227,
+   "stime_s_per_1k": 0.1275,
+   "arm": "L2",
+   "pair": 1
+  },
+  {
+   "ok": 48000,
+   "bad": 0,
+   "err": 0,
+   "rps": 3661,
+   "cpu_s_per_1k": 0.1812,
+   "utime_s_per_1k": 0.0362,
+   "stime_s_per_1k": 0.145,
+   "arm": "L2base",
+   "pair": 1
+  }
+ ]
+}

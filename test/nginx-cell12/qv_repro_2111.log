@@ -1,0 +1,19 @@
+REPRO start 13:39:27
+e6d2524c209569942bc722907818143e  /home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell12/slanginx-Q
+probe rc=0
+slowhead_r2 rc=0
+slowhead_r3 rc=0
+range differential rebind: diffs=2/22
+qv_slowhead_r2.json {'normal_n': 20, 'normal_ok': 20, 'max_ms': 104, 'slow_outcomes': ['eof', 'eof', 'eof', 'eof', 'eof', 'survived_drip']}
+qv_slowhead_r3.json {'normal_n': 20, 'normal_ok': 20, 'max_ms': 9, 'slow_outcomes': ['eof', 'eof', 'eof', 'eof', 'eof', 'survived_drip']}
+counter_r2 rc=0
+COUNTER arm=ours oversized_head class=closed-reset wall=0.0s alive=True
+COUNTER arm=ours drip_feed class=closed-reset wall=1.9s alive=True
+COUNTER arm=ours conn65 class=served wall=0.0s alive=True
+COUNTER arm=ours pipeline_burst class=served-50 wall=0.1s alive=True
+counter_r3 rc=0
+COUNTER arm=ours oversized_head class=closed-reset wall=0.0s alive=True
+COUNTER arm=ours drip_feed class=closed-reset wall=1.7s alive=True
+COUNTER arm=ours conn65 class=served wall=0.0s alive=True
+COUNTER arm=ours pipeline_burst class=served-50 wall=0.0s alive=True
+REPRO DONE 13:39:52

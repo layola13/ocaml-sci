@@ -1,0 +1,252 @@
+{
+ "plain_get": {
+  "status": "HTTP/1.1 200 OK",
+  "headers": {
+   "etag": "\"6b252f5f-6\"",
+   "last-modified": "Fri, 18 Dec 2026 13:04:31 GMT",
+   "content-length": "6"
+  },
+  "body_len": 6
+ },
+ "ims_future": {
+  "status": "HTTP/1.1 304 OK",
+  "headers": {
+   "etag": "\"6b252f5f-6\"",
+   "last-modified": "Fri, 18 Dec 2026 13:04:31 GMT",
+   "content-length": "0"
+  },
+  "body_len": 0
+ },
+ "ims_past": {
+  "status": "HTTP/1.1 200 OK",
+  "headers": {
+   "etag": "\"6b252f5f-6\"",
+   "last-modified": "Fri, 18 Dec 2026 13:04:31 GMT",
+   "content-length": "6"
+  },
+  "body_len": 6
+ },
+ "ims_exact": {
+  "status": "HTTP/1.1 304 OK",
+  "headers": {
+   "etag": "\"6b252f5f-6\"",
+   "last-modified": "Fri, 18 Dec 2026 13:04:31 GMT",
+   "content-length": "0"
+  },
+  "body_len": 0
+ },
+ "ims_invalid": {
+  "status": "HTTP/1.1 200 OK",
+  "headers": {
+   "etag": "\"6b252f5f-6\"",
+   "last-modified": "Fri, 18 Dec 2026 13:04:31 GMT",
+   "content-length": "6"
+  },
+  "body_len": 6
+ },
+ "inm_star": {
+  "status": "HTTP/1.1 304 OK",
+  "headers": {
+   "etag": "\"6b252f5f-6\"",
+   "last-modified": "Fri, 18 Dec 2026 13:04:31 GMT",
+   "content-length": "0"
+  },
+  "body_len": 0
+ },
+ "inm_match": {
+  "status": "HTTP/1.1 304 OK",
+  "headers": {
+   "etag": "\"6b252f5f-6\"",
+   "last-modified": "Fri, 18 Dec 2026 13:04:31 GMT",
+   "content-length": "0"
+  },
+  "body_len": 0
+ },
+ "inm_weak": {
+  "status": "HTTP/1.1 304 OK",
+  "headers": {
+   "etag": "\"6b252f5f-6\"",
+   "last-modified": "Fri, 18 Dec 2026 13:04:31 GMT",
+   "content-length": "0"
+  },
+  "body_len": 0
+ },
+ "inm_list": {
+  "status": "HTTP/1.1 304 OK",
+  "headers": {
+   "etag": "\"6b252f5f-6\"",
+   "last-modified": "Fri, 18 Dec 2026 13:04:31 GMT",
+   "content-length": "0"
+  },
+  "body_len": 0
+ },
+ "im_match": {
+  "status": "HTTP/1.1 200 OK",
+  "headers": {
+   "etag": "\"6b252f5f-6\"",
+   "last-modified": "Fri, 18 Dec 2026 13:04:31 GMT",
+   "content-length": "6"
+  },
+  "body_len": 6
+ },
+ "im_star": {
+  "status": "HTTP/1.1 200 OK",
+  "headers": {
+   "etag": "\"6b252f5f-6\"",
+   "last-modified": "Fri, 18 Dec 2026 13:04:31 GMT",
+   "content-length": "6"
+  },
+  "body_len": 6
+ },
+ "inm_nomatch": {
+  "status": "HTTP/1.1 200 OK",
+  "headers": {
+   "etag": "\"6b252f5f-6\"",
+   "last-modified": "Fri, 18 Dec 2026 13:04:31 GMT",
+   "content-length": "6"
+  },
+  "body_len": 6
+ },
+ "head_ims_future": {
+  "status": "HTTP/1.1 304 OK",
+  "headers": {
+   "etag": "\"6b252f5f-6\"",
+   "last-modified": "Fri, 18 Dec 2026 13:04:31 GMT",
+   "content-length": "0"
+  },
+  "body_len": 0
+ },
+ "head_inm_star": {
+  "status": "HTTP/1.1 304 OK",
+  "headers": {
+   "etag": "\"6b252f5f-6\"",
+   "last-modified": "Fri, 18 Dec 2026 13:04:31 GMT",
+   "content-length": "0"
+  },
+  "body_len": 0
+ },
+ "head_im_nomatch": {
+  "status": "HTTP/1.1 412 OK",
+  "headers": {
+   "content-length": "20"
+  },
+  "body_len": 20
+ },
+ "head_iums_past": {
+  "status": "HTTP/1.1 412 OK",
+  "headers": {
+   "content-length": "20"
+  },
+  "body_len": 20
+ },
+ "iums_past": {
+  "status": "HTTP/1.1 412 OK",
+  "headers": {
+   "content-length": "20"
+  },
+  "body_len": 20
+ },
+ "iums_future": {
+  "status": "HTTP/1.1 200 OK",
+  "headers": {
+   "etag": "\"6b252f5f-6\"",
+   "last-modified": "Fri, 18 Dec 2026 13:04:31 GMT",
+   "content-length": "6"
+  },
+  "body_len": 6
+ },
+ "im_nomatch": {
+  "status": "HTTP/1.1 412 OK",
+  "headers": {
+   "content-length": "20"
+  },
+  "body_len": 20
+ },
+ "inm_missing_file": {
+  "status": "HTTP/1.1 404 Not Found",
+  "headers": {
+   "content-length": "10"
+  },
+  "body_len": 10
+ },
+ "ims_missing_file": {
+  "status": "HTTP/1.1 404 Not Found",
+  "headers": {
+   "content-length": "10"
+  },
+  "body_len": 10
+ },
+ "im_missing_file": {
+  "status": "HTTP/1.1 404 Not Found",
+  "headers": {
+   "content-length": "10"
+  },
+  "body_len": 10
+ },
+ "inm_precedence": {
+  "status": "HTTP/1.1 200 OK",
+  "headers": {
+   "etag": "\"6b252f5f-6\"",
+   "last-modified": "Fri, 18 Dec 2026 13:04:31 GMT",
+   "content-length": "6"
+  },
+  "body_len": 6
+ },
+ "range_plain": {
+  "status": "HTTP/1.1 206 OK",
+  "headers": {
+   "etag": "\"6b252f5f-6\"",
+   "last-modified": "Fri, 18 Dec 2026 13:04:31 GMT",
+   "content-length": "3",
+   "content-range": "bytes 0-2/6"
+  },
+  "body_len": 3
+ },
+ "ifrange_etag_match": {
+  "status": "HTTP/1.1 206 OK",
+  "headers": {
+   "etag": "\"6b252f5f-6\"",
+   "last-modified": "Fri, 18 Dec 2026 13:04:31 GMT",
+   "content-length": "3",
+   "content-range": "bytes 0-2/6"
+  },
+  "body_len": 3
+ },
+ "ifrange_etag_nomatch": {
+  "status": "HTTP/1.1 206 OK",
+  "headers": {
+   "etag": "\"6b252f5f-6\"",
+   "last-modified": "Fri, 18 Dec 2026 13:04:31 GMT",
+   "content-length": "3",
+   "content-range": "bytes 0-2/6"
+  },
+  "body_len": 3
+ },
+ "ifrange_date_match": {
+  "status": "HTTP/1.1 206 OK",
+  "headers": {
+   "etag": "\"6b252f5f-6\"",
+   "last-modified": "Fri, 18 Dec 2026 13:04:31 GMT",
+   "content-length": "3",
+   "content-range": "bytes 0-2/6"
+  },
+  "body_len": 3
+ },
+ "ifrange_date_past": {
+  "status": "HTTP/1.1 206 OK",
+  "headers": {
+   "etag": "\"6b252f5f-6\"",
+   "last-modified": "Fri, 18 Dec 2026 13:04:31 GMT",
+   "content-length": "3",
+   "content-range": "bytes 0-2/6"
+  },
+  "body_len": 3
+ },
+ "post_inm_star": {
+  "status": "HTTP/1.1 405 OK",
+  "headers": {
+   "content-length": "19"
+  },
+  "body_len": 19
+ }
+}

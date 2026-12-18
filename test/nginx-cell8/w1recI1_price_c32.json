@@ -1,0 +1,60 @@
+{
+ "c32": [
+  {
+   "ok": 46500,
+   "bad": 0,
+   "err": 1,
+   "rps": 3126,
+   "cpu_s_per_1k": 0.2419,
+   "utime_s_per_1k": 0.0938,
+   "stime_s_per_1k": 0.1482,
+   "ctxt_vol_per_1k": 3723,
+   "ctxt_inv_per_1k": 832,
+   "threads": 33,
+   "arm": "CLK",
+   "pair": 0
+  },
+  {
+   "ok": 48000,
+   "bad": 0,
+   "err": 0,
+   "rps": 3241,
+   "cpu_s_per_1k": 0.2346,
+   "utime_s_per_1k": 0.0929,
+   "stime_s_per_1k": 0.1417,
+   "ctxt_vol_per_1k": 3664,
+   "ctxt_inv_per_1k": 772,
+   "threads": 33,
+   "arm": "I1",
+   "pair": 0
+  },
+  {
+   "ok": 45000,
+   "bad": 0,
+   "err": 2,
+   "rps": 3281,
+   "cpu_s_per_1k": 0.2349,
+   "utime_s_per_1k": 0.0931,
+   "stime_s_per_1k": 0.1418,
+   "ctxt_vol_per_1k": 3648,
+   "ctxt_inv_per_1k": 812,
+   "threads": 33,
+   "arm": "I1",
+   "pair": 1
+  },
+  {
+   "ok": 46500,
+   "bad": 0,
+   "err": 1,
+   "rps": 3251,
+   "cpu_s_per_1k": 0.2344,
+   "utime_s_per_1k": 0.0983,
+   "stime_s_per_1k": 0.1361,
+   "ctxt_vol_per_1k": 3269,
+   "ctxt_inv_per_1k": 767,
+   "threads": 33,
+   "arm": "CLK",
+   "pair": 1
+  }
+ ]
+}

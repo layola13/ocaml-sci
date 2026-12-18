@@ -1,0 +1,3 @@
+OURS {'pipe2_fin': 2, 'pipe3_fin': 3, 'pipe2_rst': 'rst-closed', 'drip80ms': 'err:OSError', 'silent200ms': True}
+GT9 {'pipe2_fin': 1, 'pipe3_fin': 3, 'pipe2_rst': 'rst-closed', 'drip80ms': 'err:OSError', 'silent200ms': True}
+PIPEFIN DONE

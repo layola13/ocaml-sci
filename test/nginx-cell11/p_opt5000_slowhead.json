@@ -1,0 +1,101 @@
+{
+ "slow": [
+  {
+   "idx": 0,
+   "outcome": "survived_drip",
+   "secs": 8.01
+  },
+  {
+   "idx": 1,
+   "outcome": "survived_drip",
+   "secs": 8.02
+  }
+ ],
+ "normal": [
+  {
+   "ms": 96,
+   "ok": true
+  },
+  {
+   "ms": 1,
+   "ok": true
+  },
+  {
+   "ms": 99,
+   "ok": true
+  },
+  {
+   "ms": 67,
+   "ok": true
+  },
+  {
+   "ms": 3,
+   "ok": true
+  },
+  {
+   "ms": 1,
+   "ok": true
+  },
+  {
+   "ms": 99,
+   "ok": true
+  },
+  {
+   "ms": 97,
+   "ok": true
+  },
+  {
+   "ms": 2,
+   "ok": true
+  },
+  {
+   "ms": 1,
+   "ok": true
+  },
+  {
+   "ms": 1,
+   "ok": true
+  },
+  {
+   "ms": 1,
+   "ok": true
+  },
+  {
+   "ms": 97,
+   "ok": true
+  },
+  {
+   "ms": 101,
+   "ok": true
+  },
+  {
+   "ms": 1,
+   "ok": true
+  },
+  {
+   "ms": 4,
+   "ok": true
+  },
+  {
+   "ms": 1,
+   "ok": true
+  },
+  {
+   "ms": 94,
+   "ok": true
+  },
+  {
+   "ms": 1,
+   "ok": true
+  }
+ ],
+ "summary": {
+  "normal_n": 19,
+  "normal_ok": 19,
+  "max_ms": 101,
+  "slow_outcomes": [
+   "survived_drip",
+   "survived_drip"
+  ]
+ }
+}

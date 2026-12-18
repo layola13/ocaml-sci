@@ -1,0 +1,42 @@
+PV start 11:52:13 memavail_kb=1208544
+PV dune rc=0
+PV build-asm rc=0
+PV link rc=0
+be7c7c707c17a64e85f4a80669bf81aa  /home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell11/slanginx-P
+a04483c795db88fa1497df89d9e599ed  /home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell10/slanginx-O.sa
+pid 2025
+ready True
+pv_churn1 CHURN n=4000 fails=0 elapsed=11.19s
+pv_churn2 CHURN n=4000 fails=0 elapsed=11.6s
+slowhead6 {"normal_n": 15, "normal_ok": 15, "max_ms": 74, "slow_outcomes": ["eof", "eof", "eof", "eof", "eof", "eof"]}
+PV test_sci start 11:53:20
+PV test_sci rc=0 ok   tls shaped bun asm  456 passed; 0 failed; 0 skipped 
+PV acceptance start 11:58:34
+PV acceptance rc=0 pass=49 fail=0
+PV gtdiff start 11:58:44
+PV gtdiff rc=0 pass=10 fail=0
+PV silent start 11:58:49
+PV silent rc=0
+SILENT arm=gt normal st=200 ok=True wait=0.0s
+SILENT arm=gt silent_closed=20/20 alive=True
+SILENT DONE
+PV stallrepro start 11:58:51
+PV stallrepro rc=0
+  ss: ESTAB 44     0          127.0.0.1:18094    127.0.0.1:35298 users:(("slanginx-ours-c",pid=3934,fd=8)) 
+  ss: ESTAB 0      110        127.0.0.1:18094    127.0.0.1:35294 users:(("slanginx-ours-c",pid=3934,fd=9)) 
+fresh conn during stall: True
+PV counter start 11:58:58
+PV counter ours rc=0
+COUNTER arm=ours oversized_head class=closed-reset wall=0.0s alive=True
+COUNTER arm=ours drip_feed class=closed-reset wall=0.1s alive=True
+COUNTER arm=ours conn65 class=served wall=0.0s alive=True
+COUNTER arm=ours pipeline_burst class=served-50 wall=0.0s alive=True
+PV counter gt rc=0
+COUNTER arm=gt oversized_head class=closed-reset wall=0.0s alive=True
+COUNTER arm=gt drip_feed class=closed-reset wall=0.6s alive=True
+COUNTER arm=gt conn65 class=served wall=0.0s alive=True
+COUNTER arm=gt pipeline_burst class=served-50 wall=0.0s alive=True
+1909ac8abcc820a59e25897f428c176e  /home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell11/pv_churn1.json
+7af58bd37d42efd7abb528ffd4b3fc92  /home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell11/pv_churn2.json
+c494877b317a4c48b04dea2d0348d971  /home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell11/pv_slowhead.json
+PV DONE 11:58:59

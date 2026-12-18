@@ -1,0 +1,8 @@
+SLOW6 start 10:59:43
+base50s6 ready=1
+{"normal_n": 20, "normal_ok": 20, "max_ms": 96, "slow_outcomes": ["eof", "eof", "eof", "eof", "eof", "eof"]}
+opt5000s6 ready=1
+{"normal_n": 2, "normal_ok": 1, "max_ms": 6006, "slow_outcomes": ["survived_drip", "survived_drip", "survived_drip", "survived_drip", "survived_drip", "survived_drip"]}
+b41c0285be6a54d4dedb9ae86926aa77  /home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell11/p_base50s6_slowhead.json
+ecda168f102956a29be9dc302b461b32  /home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell11/p_opt5000s6_slowhead.json
+SLOW6 DONE 11:00:05

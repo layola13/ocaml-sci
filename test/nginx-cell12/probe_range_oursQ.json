@@ -1,0 +1,241 @@
+{
+ "plain200": {
+  "body_len": 6,
+  "body_md5": "b1946ac92492",
+  "hdrs": {
+   "accept-ranges": "bytes",
+   "connection": "close",
+   "content-length": "6",
+   "content-type": "text/plain"
+  },
+  "status": "HTTP/1.1 200 OK"
+ },
+ "r_404": {
+  "body_len": 10,
+  "body_md5": "47f9c22a1718",
+  "hdrs": {
+   "connection": "close",
+   "content-length": "10",
+   "content-type": "text/plain"
+  },
+  "status": "HTTP/1.1 404 Not Found"
+ },
+ "r_a_b": {
+  "body_len": 4,
+  "body_md5": "4229d691b07b",
+  "hdrs": {
+   "accept-ranges": "bytes",
+   "connection": "close",
+   "content-length": "4",
+   "content-range": "bytes 0-3/6",
+   "content-type": "text/plain"
+  },
+  "status": "HTTP/1.1 206 OK"
+ },
+ "r_a_gt_b": {
+  "body_len": 6,
+  "body_md5": "b1946ac92492",
+  "hdrs": {
+   "accept-ranges": "bytes",
+   "connection": "close",
+   "content-length": "6",
+   "content-type": "text/plain"
+  },
+  "status": "HTTP/1.1 200 OK"
+ },
+ "r_a_open": {
+  "body_len": 1,
+  "body_md5": "68b329da9893",
+  "hdrs": {
+   "accept-ranges": "bytes",
+   "connection": "close",
+   "content-length": "1",
+   "content-range": "bytes 5-5/6",
+   "content-type": "text/plain"
+  },
+  "status": "HTTP/1.1 206 OK"
+ },
+ "r_bigfile": {
+  "body_len": 10,
+  "body_md5": "47f9c22a1718",
+  "hdrs": {
+   "connection": "close",
+   "content-length": "10",
+   "content-type": "text/plain"
+  },
+  "status": "HTTP/1.1 404 Not Found"
+ },
+ "r_bin": {
+  "body_len": 10,
+  "body_md5": "47f9c22a1718",
+  "hdrs": {
+   "connection": "close",
+   "content-length": "10",
+   "content-type": "text/plain"
+  },
+  "status": "HTTP/1.1 404 Not Found"
+ },
+ "r_dir301": {
+  "body_len": 10,
+  "body_md5": "878d925078dd",
+  "hdrs": {
+   "connection": "close",
+   "content-length": "10",
+   "content-type": "text/plain"
+  },
+  "status": "HTTP/1.1 403 OK"
+ },
+ "r_empty_both": {
+  "body_len": 6,
+  "body_md5": "b1946ac92492",
+  "hdrs": {
+   "accept-ranges": "bytes",
+   "connection": "close",
+   "content-length": "6",
+   "content-type": "text/plain"
+  },
+  "status": "HTTP/1.1 200 OK"
+ },
+ "r_exact_end": {
+  "body_len": 6,
+  "body_md5": "b1946ac92492",
+  "hdrs": {
+   "accept-ranges": "bytes",
+   "connection": "close",
+   "content-length": "6",
+   "content-range": "bytes 0-5/6",
+   "content-type": "text/plain"
+  },
+  "status": "HTTP/1.1 206 OK"
+ },
+ "r_head": {
+  "body_len": 0,
+  "body_md5": "d41d8cd98f00",
+  "hdrs": {
+   "accept-ranges": "bytes",
+   "connection": "close",
+   "content-length": "4",
+   "content-range": "bytes 0-3/6",
+   "content-type": "text/plain"
+  },
+  "status": "HTTP/1.1 206 OK"
+ },
+ "r_head_unsat": {
+  "body_len": 0,
+  "body_md5": "d41d8cd98f00",
+  "hdrs": {
+   "connection": "close",
+   "content-length": "22",
+   "content-range": "bytes */6",
+   "content-type": "text/plain"
+  },
+  "status": "HTTP/1.1 416 OK"
+ },
+ "r_keepalive": {
+  "first": "HTTP/1.1 206 OK",
+  "second": "HTTP/1.1 200 OK",
+  "second_len": 6
+ },
+ "r_multi": {
+  "body_len": 6,
+  "body_md5": "b1946ac92492",
+  "hdrs": {
+   "accept-ranges": "bytes",
+   "connection": "close",
+   "content-length": "6",
+   "content-type": "text/plain"
+  },
+  "status": "HTTP/1.1 200 OK"
+ },
+ "r_nondigit": {
+  "body_len": 6,
+  "body_md5": "b1946ac92492",
+  "hdrs": {
+   "accept-ranges": "bytes",
+   "connection": "close",
+   "content-length": "6",
+   "content-type": "text/plain"
+  },
+  "status": "HTTP/1.1 200 OK"
+ },
+ "r_start_eq_len": {
+  "body_len": 22,
+  "body_md5": "8b730c3992c7",
+  "hdrs": {
+   "connection": "close",
+   "content-length": "22",
+   "content-range": "bytes */6",
+   "content-type": "text/plain"
+  },
+  "status": "HTTP/1.1 416 OK"
+ },
+ "r_suffix": {
+  "body_len": 4,
+  "body_md5": "3d60df79efca",
+  "hdrs": {
+   "accept-ranges": "bytes",
+   "connection": "close",
+   "content-length": "4",
+   "content-range": "bytes 2-5/6",
+   "content-type": "text/plain"
+  },
+  "status": "HTTP/1.1 206 OK"
+ },
+ "r_suffix0": {
+  "body_len": 22,
+  "body_md5": "8b730c3992c7",
+  "hdrs": {
+   "connection": "close",
+   "content-length": "22",
+   "content-range": "bytes */6",
+   "content-type": "text/plain"
+  },
+  "status": "HTTP/1.1 416 OK"
+ },
+ "r_suffix_big": {
+  "body_len": 6,
+  "body_md5": "b1946ac92492",
+  "hdrs": {
+   "accept-ranges": "bytes",
+   "connection": "close",
+   "content-length": "6",
+   "content-range": "bytes 0-5/6",
+   "content-type": "text/plain"
+  },
+  "status": "HTTP/1.1 206 OK"
+ },
+ "r_unit_case": {
+  "body_len": 4,
+  "body_md5": "4229d691b07b",
+  "hdrs": {
+   "accept-ranges": "bytes",
+   "connection": "close",
+   "content-length": "4",
+   "content-range": "bytes 0-3/6",
+   "content-type": "text/plain"
+  },
+  "status": "HTTP/1.1 206 OK"
+ },
+ "r_unsat": {
+  "body_len": 22,
+  "body_md5": "8b730c3992c7",
+  "hdrs": {
+   "connection": "close",
+   "content-length": "22",
+   "content-range": "bytes */6",
+   "content-type": "text/plain"
+  },
+  "status": "HTTP/1.1 416 OK"
+ },
+ "r_wrongunit": {
+  "body_len": 6,
+  "body_md5": "b1946ac92492",
+  "hdrs": {
+   "accept-ranges": "bytes",
+   "connection": "close",
+   "content-length": "6",
+   "content-type": "text/plain"
+  },
+  "status": "HTTP/1.1 200 OK"
+ }
+}

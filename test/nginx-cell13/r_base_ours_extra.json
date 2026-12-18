@@ -1,0 +1,16 @@
+{
+ "head_complete_0.9s": {
+  "outcome": "resp",
+  "head": "HTTP/1.1 200 OK\r\ncontent-lengt",
+  "secs": 0.91
+ },
+ "head_complete_1.5s": {
+  "outcome": "send_err32",
+  "secs": 1.5
+ },
+ "slow_body_3s": {
+  "outcome": "send_err32",
+  "at_byte": 1,
+  "secs": 0.6
+ }
+}

@@ -22799,15 +22799,15 @@ let emit_builtins ~link ~mode m buf =
     e "    lea rdi, [rdx+rax+56]";
     e "    cmp qword ptr [rdi], 0";
     e "    jne .Lsa_claim_settled";
-    e "    sub rsp, 16";
-    e "    mov qword ptr [rsp], 0";
-    e "    mov qword ptr [rsp+8], 100000000";
+    (* segment L (muse 63159): no timeout. The settle flag
+       setter WAKEs this word, and FUTEX_WAIT's expected-value
+       check (0) turns a set-before-wait race into EAGAIN, so
+       the old 100ms bound only churned futex/ctxt. *)
     e "    xor esi, esi";
     e "    xor edx, edx";
-    e "    lea r10, [rsp]";
+    e "    xor r10d, r10d";
     e "    mov eax, 202";
     e "    syscall";
-    e "    add rsp, 16";
     e "    jmp .Lsa_claim_settle";
     e ".Lsa_claim_settled:";
     e "    xor eax, eax";
@@ -22907,12 +22907,16 @@ let emit_builtins ~link ~mode m buf =
     e "    jz .Lsa_join_bad";
     if (declared "sa_task_spawn" || declared "sa_task_spawn_supervised") && not (defined "sa_task_spawn") then
     e "    call .Lsa_task_settle";
-    e "    mov qword ptr [rsp], 0";
-    e "    mov qword ptr [rsp+8], 100000000";
+    (* segment L (muse 63159): no timeout. Task completion
+       stores state=3 then WAKEs this word; a completion
+       between the state read and the WAIT makes the
+       expected-value check fail with EAGAIN and the loop
+       re-reads state, so the 100ms bound was pure churn
+       (0.089 futex/req of ETIMEDOUT in the K1 census). *)
     e "    mov rdi, r12";
     e "    xor esi, esi";
     e "    mov edx, eax";
-    e "    lea r10, [rsp]";
+    e "    xor r10d, r10d";
     e "    mov eax, 202";
     e "    syscall";
     e "    jmp .Lsa_join_loop";
@@ -26999,7 +27003,28 @@ let emit_builtins ~link ~mode m buf =
     e "    .byte 44,32";
   end;
   if (declared "sa_time_instant_ns" || declared "sa_time_cpu_ns" || declared "sa_time_unix_s" || declared "sa_time_unix_ms" || declared "sa_time_unix_ns" || declared "sa_time_sleep_ns" || declared "sa_time_sleep_ms") && not (defined "sa_time_instant_ns") && not (defined "sa_time_unix_s") && not (defined "sa_time_unix_ms") && not (defined "sa_time_unix_ns") && not (defined "sa_time_sleep_ns") && not (defined "sa_time_sleep_ms") then begin
+      (* clock segment (muse 62873): sa_time_instant_ns via
+         rdtsc calibrated against CLOCK_MONOTONIC, syscall
+         fallback preserved. Monotonic semantics unchanged;
+         unix_* stay on syscall (wall clock may step). *)
     e "sa_time_instant_ns:";
+    e "    lea r10, [rip + sa_ti_hz]";
+    e "    mov rcx, qword ptr [r10]";
+    e "    test rcx, rcx";
+    e "    jz .Lti_cal";
+    e "    rdtsc";
+    e "    shl rdx, 32";
+    e "    or rax, rdx";
+    e "    lea r10, [rip + sa_ti_tsc0]";
+    e "    sub rax, qword ptr [r10]";
+    e "    js .Lti_sys";
+    e "    mov r10, 1000000000";
+    e "    mul r10";
+    e "    div rcx";
+    e "    lea r10, [rip + sa_ti_ns0]";
+    e "    add rax, qword ptr [r10]";
+    e "    ret";
+    e ".Lti_sys:";
     e "    sub rsp, 16";
     e "    mov edi, 1";
     e "    mov rsi, rsp";
@@ -27021,6 +27046,65 @@ let emit_builtins ~link ~mode m buf =
     e "    add rax, [rsp+8]";
     e "    add rsp, 16";
     e "    ret";
+    e ".Lti_cal:";
+    e "    lea r10, [rip + sa_ti_lock]";
+    e "    xor eax, eax";
+    e "    mov ecx, 1";
+    e "    lock cmpxchg qword ptr [r10], rcx";
+    e "    jne .Lti_wait";
+    e "    sub rsp, 32";
+    e "    mov edi, 1";
+    e "    lea rsi, [rsp]";
+    e "    mov eax, 228";
+    e "    syscall";
+    e "    mov r8, qword ptr [rsp]";
+    e "    imul r8, 1000000000";
+    e "    add r8, qword ptr [rsp+8]";
+    e "    rdtsc";
+    e "    shl rdx, 32";
+    e "    or rax, rdx";
+    e "    mov r9, rax";
+    e ".Lti_spin:";
+    e "    mov edi, 1";
+    e "    lea rsi, [rsp]";
+    e "    mov eax, 228";
+    e "    syscall";
+    e "    mov r10, qword ptr [rsp]";
+    e "    imul r10, 1000000000";
+    e "    add r10, qword ptr [rsp+8]";
+    e "    mov rax, r10";
+    e "    sub rax, r8";
+    e "    cmp rax, 16000000";
+    e "    jb .Lti_spin";
+    e "    mov r11, rax";
+    e "    rdtsc";
+    e "    shl rdx, 32";
+    e "    or rax, rdx";
+    e "    mov rcx, rax";
+    e "    sub rcx, r9";
+    e "    lea r10, [rip + sa_ti_tsc0]";
+    e "    mov qword ptr [r10], r9";
+    e "    add qword ptr [r10], rcx";
+    e "    lea r10, [rip + sa_ti_ns0]";
+    e "    mov rax, r8";
+    e "    add rax, r11";
+    e "    mov qword ptr [r10], rax";
+    e "    mov rax, rcx";
+    e "    mov r10, 1000000000";
+    e "    mul r10";
+    e "    div r11";
+    e "    lea r10, [rip + sa_ti_hz]";
+    e "    mov qword ptr [r10], rax";
+    e "    lea r10, [rip + sa_ti_lock]";
+    e "    mov qword ptr [r10], 0";
+    e "    add rsp, 32";
+    e "    jmp sa_time_instant_ns";
+    e ".Lti_wait:";
+    e "    pause";
+    e "    lea r10, [rip + sa_ti_hz]";
+    e "    cmp qword ptr [r10], 0";
+    e "    je .Lti_wait";
+    e "    jmp sa_time_instant_ns";
     e "sa_time_unix_s:";
     e "    sub rsp, 16";
     e "    xor edi, edi";
@@ -30331,6 +30415,13 @@ let emit_builtins ~link ~mode m buf =
     e "    mov r14, r8";
     e "    test r14, r14";
     e "    jz .Lh_find_empty";
+      (* segment P fix (muse 63694): len < needle len must
+         miss; the loop bound len-needle underflows unsigned
+         and scans stale buffer bytes past the valid length
+         (len0 requeue carrytake found a previous request's
+         CRLFCRLF and failclosed at mscan) *)
+    e "    cmp r12, r14";
+    e "    jb .Lh_find_none";
     e "    xor r15, r15";
     e ".Lh_find_loop:";
     e "    mov rax, r12";
@@ -30611,6 +30702,97 @@ let emit_builtins ~link ~mode m buf =
     e "    pop rbx";
     e "    ret";
     e ".Lh_now_ms:";
+    e "    lea r10, [rip + sa_now_hz]";
+    e "    mov rcx, qword ptr [r10]";
+    e "    test rcx, rcx";
+    e "    jz .Lh_now_cal";
+    e "    rdtsc";
+    e "    shl rdx, 32";
+    e "    or rax, rdx";
+    e "    sub rax, qword ptr [r10+8]";
+    e "    test rax, rax";
+    e "    js .Lh_now_sys";
+    e "    mov r10, 1000";
+    e "    mul r10";
+    e "    div rcx";
+    e "    lea r10, [rip + sa_now_ms0]";
+    e "    add rax, qword ptr [r10]";
+    e "    ret";
+    e ".Lh_now_cal:";
+    e "    lea r10, [rip + sa_now_lock]";
+    e "    xor eax, eax";
+    e "    mov ecx, 1";
+    e "    lock cmpxchg qword ptr [r10], rcx";
+    e "    jne .Lh_now_wait";
+    e "    sub rsp, 32";
+    e "    mov edi, 1";
+    e "    lea rsi, [rsp]";
+    e "    mov eax, 228";
+    e "    syscall";
+    e "    mov r8, qword ptr [rsp]";
+    e "    imul r8, 1000";
+    e "    mov rax, qword ptr [rsp+8]";
+    e "    xor edx, edx";
+    e "    mov ecx, 1000000";
+    e "    div rcx";
+    e "    add r8, rax";
+    e "    rdtsc";
+    e "    shl rdx, 32";
+    e "    or rax, rdx";
+    e "    mov r9, rax";
+    e ".Lh_now_spin:";
+    e "    mov edi, 1";
+    e "    lea rsi, [rsp]";
+    e "    mov eax, 228";
+    e "    syscall";
+    e "    mov r10, qword ptr [rsp]";
+    e "    imul r10, 1000";
+    e "    mov rax, qword ptr [rsp+8]";
+    e "    xor edx, edx";
+    e "    mov ecx, 1000000";
+    e "    div rcx";
+    e "    add r10, rax";
+    e "    mov rax, r10";
+    e "    sub rax, r8";
+    e "    cmp rax, 16";
+    e "    jb .Lh_now_spin";
+    e "    rdtsc";
+    e "    shl rdx, 32";
+    e "    or rax, rdx";
+    e "    mov rcx, rax";
+    e "    sub rcx, r9";
+    e "    mov rax, r10";
+    e "    sub rax, r8";
+    e "    mov r11, rax";
+    e "    mov rax, rcx";
+    e "    mov r10, 1000";
+    e "    mul r10";
+    e "    div r11";
+    e "    lea r10, [rip + sa_now_tsc0]";
+    e "    mov qword ptr [r10], rcx";
+    e "    add qword ptr [r10], r9";
+    e "    lea r10, [rip + sa_now_ms0]";
+    e "    mov rax, r8";
+    e "    add rax, r11";
+    e "    mov qword ptr [r10], rax";
+    e "    lea r10, [rip + sa_now_hz]";
+    e "    mov rax, rcx";
+    e "    mov r10, 1000";
+    e "    mul r10";
+    e "    div r11";
+    e "    lea r10, [rip + sa_now_hz]";
+    e "    mov qword ptr [r10], rax";
+    e "    lea r10, [rip + sa_now_lock]";
+    e "    mov qword ptr [r10], 0";
+    e "    add rsp, 32";
+    e "    jmp .Lh_now_ms";
+    e ".Lh_now_wait:";
+    e "    pause";
+    e "    lea r10, [rip + sa_now_hz]";
+    e "    cmp qword ptr [r10], 0";
+    e "    je .Lh_now_wait";
+    e "    jmp .Lh_now_ms";
+    e ".Lh_now_sys:";
     e "    sub rsp, 32";
     e "    mov edi, 1";
     e "    lea rsi, [rsp]";
@@ -40349,7 +40531,22 @@ let emit_builtins ~link ~mode m buf =
     e "    mov [rsp+8], rsi";
     e "    mov qword ptr [rsp+16], -1";
     e "    mov qword ptr [rsp+24], 0";
+      (* segment R (muse 64550): init the claim/deadline
+         frame fields at entry. [rsp+248] (recycled-claim
+         flag), [rsp+336] (total head deadline) and
+         [rsp+1384] (claimed slot) were left stale from
+         the previous accept call on this stack; the
+         rqfresh entry into .Lh_acc_accepted bypasses
+         freshgo's [rsp+248]=0, so allocbuf_body took
+         the recycled branch and freed the stale slot,
+         stranding a parked drip conn (recycled=0 with
+         the bitmap bit set: sweep and claim both skip
+         it, slowhead survived_drip). *)
+    e "    mov qword ptr [rsp+248], 0";
+    e "    mov qword ptr [rsp+336], 0";
+    e "    mov qword ptr [rsp+1384], 0";
     e "    mov qword ptr [rsp+1392], 0";
+    e "    mov qword ptr [rsp+1416], 0";
     e "    mov rax, rdi";
     e "    dec rax";
     e "    and eax, 31";
@@ -40376,6 +40573,63 @@ let emit_builtins ~link ~mode m buf =
     e "    mov r15, rcx";
     e "    shl r15, 6";
     e ".Lh_acc_scanpool:";
+    e "    mov qword ptr [rsp+1416], 0";
+    e "    mov qword ptr [rsp+1464], 0";
+      (* segment H2 (muse 62588): pop a queued ready fd before
+         contending for the scan token. A popper serves at
+         once; it never takes a pollwait tenure. *)
+    e "    mov rcx, [rsp+240]";
+    e "    lea rdx, [rip + sa_hs_rq_count]";
+    e "    cmp qword ptr [rdx+rcx*8], 0";
+    e "    je .Lh_acc_rqempty_nolock";
+    e "    lea rdx, [rip + sa_hs_rq_lock]";
+    e "    lea rdx, [rdx+rcx*8]";
+    e ".Lh_acc_rqlock1:";
+    e "    xor eax, eax";
+    e "    mov r10, 1";
+    e "    lock cmpxchg [rdx], r10";
+    e "    je .Lh_acc_rqlocked1";
+    e "    pause";
+    e "    jmp .Lh_acc_rqlock1";
+    e ".Lh_acc_rqlocked1:";
+    e "    mov rcx, [rsp+240]";
+    e "    lea rdx, [rip + sa_hs_rq_count]";
+    e "    cmp qword ptr [rdx+rcx*8], 0";
+    e "    je .Lh_acc_rqempty";
+    e "    lea rdx, [rip + sa_hs_rq_head]";
+    e "    mov rax, [rdx+rcx*8]";
+    e "    mov r11, rax";
+    e "    and r11, 63";
+    e "    shl r11, 4";
+    e "    mov r10, rcx";
+    e "    shl r10, 10";
+    e "    add r11, r10";
+    e "    lea rdx, [rip + sa_hs_rq_entries]";
+    e "    add rdx, r11";
+    e "    mov rax, [rdx]";
+    e "    mov [rsp+1440], rax";
+    e "    mov rax, [rdx+8]";
+    e "    mov [rsp+1448], rax";
+    e "    lea rdx, [rip + sa_hs_rq_head]";
+    e "    inc qword ptr [rdx+rcx*8]";
+    e "    lea rdx, [rip + sa_hs_rq_count]";
+    e "    dec qword ptr [rdx+rcx*8]";
+    e "    lea rdx, [rip + sa_hs_rq_lock]";
+    e "    mov qword ptr [rdx+rcx*8], 0";
+    e "    cmp qword ptr [rsp+1448], 0";
+    e "    je .Lh_acc_rqfresh";
+    e "    mov rax, [rsp+1440]";
+    e "    mov [rsp+296], rax";
+    e "    mov r14, [rsp+1448]";
+    e "    dec r14";
+    e "    jmp .Lh_acc_claimed";
+    e ".Lh_acc_rqfresh:";
+    e "    mov rax, [rsp+1440]";
+    e "    jmp .Lh_acc_accepted";
+    e ".Lh_acc_rqempty:";
+    e "    lea rdx, [rip + sa_hs_rq_lock]";
+    e "    mov qword ptr [rdx+rcx*8], 0";
+    e ".Lh_acc_rqempty_nolock:";
       (* W1 recovery segment C (muse 61815): anti-herd scan
          token. One worker per server holds the token and
          runs the scan/pollwait tenure below; other workers
@@ -40399,6 +40653,12 @@ let emit_builtins ~link ~mode m buf =
     e ".Lh_acc_tokgo:";
     e "    mov qword ptr [rsp+1392], 1";
     e ".Lh_acc_scanbody:";
+      (* segment Q silent-deadline sweep: sample now once per
+         scan pass for the parked-slot expiry check in the
+         build loop below. Lh_now_ms clobbers rax/rcx/rdx/
+         r10 only; r15/r13/r14 are set after this point. *)
+    e "    call .Lh_now_ms";
+    e "    mov [rsp+1496], rax";
       (* W1 recovery segment B step B2 (muse 61685): one
          poll array scan per pass. The build claims
          carry-pending slots inline (pipelined bytes are
@@ -40447,6 +40707,103 @@ let emit_builtins ~link ~mode m buf =
     e "    jle .Lh_acc_buildnext";
     e "    dec rax";
     e "    mov [rsp+296], rax";
+      (* segment Q: parked-slot head-deadline expiry sweep.
+         A requeued conn (fresh EAGAIN or partial head) parks
+         with carry_deadline = start+1s, but the build loop
+         only claims carry-pending or poll-ready slots, so a
+         silent conn (never readable) never reaches the
+         claim-probe deadline check and parks forever. Sweep
+         here: expired slots are claim-closed (cmpxchg -3
+         sentinel, same ownership protocol as claimb), the
+         fd closed, carry fields cleared and the carry buf
+         returned to the bufcache. Slots with deadline 0
+         (keepalive parks from req_free) are untouched. *)
+    e "    lea rdx, [rip + sa_hs_carry_deadline]";
+    e "    mov rdx, [rdx+rcx*8]";
+    e "    test rdx, rdx";
+    e "    jz .Lh_acc_buildnodeadline";
+    e "    cmp rdx, [rsp+1496]";
+    e "    ja .Lh_acc_buildnodeadline";
+    e "    lea rdx, [rip + sa_hs_recycled]";
+    e "    lea rdx, [rdx+rcx*8]";
+    e "    mov rax, [rsp+296]";
+    e "    inc rax";
+    e "    mov r10, -3";
+    e "    lock cmpxchg [rdx], r10";
+    e "    jne .Lh_acc_buildnext";
+      (* ABA guard: the slot may have been claimed, served
+         and re-parked (same fd+1) between the deadline
+         read and the cmpxchg; re-read the deadline under
+         claim ownership and restore the slot if it is no
+         longer expired *)
+    e "    mov rcx, r15";
+    e "    add rcx, r14";
+    e "    lea rdx, [rip + sa_hs_carry_deadline]";
+    e "    mov rdx, [rdx+rcx*8]";
+    e "    test rdx, rdx";
+    e "    jz .Lh_acc_exp_restore";
+    e "    cmp rdx, [rsp+1496]";
+    e "    ja .Lh_acc_exp_restore";
+    e "    jmp .Lh_acc_exp_go";
+    e ".Lh_acc_exp_restore:";
+    e "    mov rcx, r15";
+    e "    add rcx, r14";
+    e "    lea rdx, [rip + sa_hs_recycled]";
+    e "    lea rdx, [rdx+rcx*8]";
+    e "    mov rax, -3";
+    e "    mov r10, [rsp+296]";
+    e "    inc r10";
+    e "    lock cmpxchg [rdx], r10";
+    e "    jmp .Lh_acc_buildnext";
+    e ".Lh_acc_exp_go:";
+    e "    mov rcx, [rsp+240]";
+    e "    lea rdx, [rip + sa_hs_parked_bitmap]";
+    e "    lea rdx, [rdx+rcx*8]";
+    e "    mov rax, 1";
+    e "    mov rcx, r14";
+    e "    shl rax, cl";
+    e "    not rax";
+    e "    lock and [rdx], rax";
+    e "    mov rdi, [rsp+296]";
+    e "    mov eax, 3";
+    e "    syscall";
+    e "    mov rcx, r15";
+    e "    add rcx, r14";
+    e "    lea rax, [rip + sa_hs_carry_buf]";
+    e "    xor edx, edx";
+    e "    xchg rdx, [rax+rcx*8]";
+    e "    lea rax, [rip + sa_hs_carry_len]";
+    e "    mov qword ptr [rax+rcx*8], 0";
+    e "    lea rax, [rip + sa_hs_carry_fd]";
+    e "    mov qword ptr [rax+rcx*8], 0";
+    e "    lea rax, [rip + sa_hs_carry_deadline]";
+    e "    mov qword ptr [rax+rcx*8], 0";
+    e "    lea rax, [rip + sa_hs_recycled]";
+    e "    mov qword ptr [rax+rcx*8], 0";
+    e "    test rdx, rdx";
+    e "    jz .Lh_acc_buildnext";
+    e "    mov rax, rdx";
+    e "    lea r9, [rip + sa_hs_bufcache_lock]";
+    e ".Lh_acc_explock:";
+    e "    mov r10, rax";
+    e "    mov eax, 1";
+    e "    xchg rax, [r9]";
+    e "    test rax, rax";
+    e "    jz .Lh_acc_explocked";
+    e "    mov eax, 24";
+    e "    syscall";
+    e "    mov rax, r10";
+    e "    jmp .Lh_acc_explock";
+    e ".Lh_acc_explocked:";
+    e "    mov rax, r10";
+    e "    lea rcx, [rip + sa_hs_bufcache]";
+    e "    mov rdx, [rcx]";
+    e "    mov [rax], rdx";
+    e "    mov [rcx], rax";
+    e "    lea rcx, [rip + sa_hs_bufcache_lock]";
+    e "    mov qword ptr [rcx], 0";
+    e "    jmp .Lh_acc_buildnext";
+    e ".Lh_acc_buildnodeadline:";
     e "    lea rdx, [rip + sa_hs_carry_len]";
     e "    cmp qword ptr [rdx+rcx*8], 0";
     e "    jne .Lh_acc_claimb";
@@ -40492,7 +40849,7 @@ let emit_builtins ~link ~mode m buf =
     e "    add rcx, r14";
     e "    lea rax, [rip + sa_hs_carry_len]";
     e "    cmp qword ptr [rax+rcx*8], 0";
-    e "    jne .Lh_acc_claimed";
+    e "    jne .Lh_acc_gotclaim_b";
     e "    mov rax, [rsp+296]";
     e "    mov dword ptr [rsp+304], eax";
     e "    mov word ptr [rsp+308], 1";
@@ -40503,7 +40860,26 @@ let emit_builtins ~link ~mode m buf =
     e "    mov eax, 7";
     e "    syscall";
     e "    test rax, rax";
-    e "    jg .Lh_acc_claimed";
+    e "    jg .Lh_acc_gotclaim_b";
+    e ".Lh_acc_claimb_repark_serve:";
+    e "    mov rcx, r15";
+    e "    add rcx, r14";
+    e "    lea rdx, [rip + sa_hs_recycled]";
+    e "    lea rdx, [rdx+rcx*8]";
+    e "    mov rax, -3";
+    e "    mov r10, [rsp+296]";
+    e "    inc r10";
+    e "    lock cmpxchg [rdx], r10";
+    e "    jne .Lh_acc_claimb_close";
+    e "    mov rcx, [rsp+240]";
+    e "    lea rdx, [rip + sa_hs_parked_bitmap]";
+    e "    lea rdx, [rdx+rcx*8]";
+    e "    mov rax, 1";
+    e "    mov rcx, r14";
+    e "    shl rax, cl";
+    e "    lock or [rdx], rax";
+    e "    jmp .Lh_acc_serveown";
+    e ".Lh_acc_claimb_repark:";
     e "    mov rcx, r15";
     e "    add rcx, r14";
     e "    lea rdx, [rip + sa_hs_recycled]";
@@ -40529,9 +40905,22 @@ let emit_builtins ~link ~mode m buf =
     e ".Lh_acc_poll0:";
       (* segment E3: single bounded poll; ready exits go
          straight to the ready loop on the same snapshot *)
+    e "    cmp qword ptr [rsp+1416], 0";
+    e "    jne .Lh_acc_poll0own";
     e "    cmp r13, 1";
     e "    je .Lh_acc_fresh";
     e "    jmp .Lh_acc_pollwait";
+    e ".Lh_acc_poll0own:";
+    e "    cmp r13, 1";
+    e "    je .Lh_acc_fresh";
+    e "    lea rdi, [rsp+320]";
+    e "    mov rsi, r13";
+    e "    xor edx, edx";
+    e "    mov eax, 7";
+    e "    syscall";
+    e "    test rax, rax";
+    e "    jg .Lh_acc_ready";
+    e "    jmp .Lh_acc_serveown";
     e ".Lh_acc_ready:";
     e "    mov r12, 1";
     e ".Lh_acc_readyloop:";
@@ -40569,7 +40958,7 @@ let emit_builtins ~link ~mode m buf =
     e "    add rcx, r14";
     e "    lea rax, [rip + sa_hs_carry_len]";
     e "    cmp qword ptr [rax+rcx*8], 0";
-    e "    jne .Lh_acc_claimed";
+    e "    jne .Lh_acc_gotclaim_r";
     e "    mov rax, [rsp+296]";
     e "    mov dword ptr [rsp+304], eax";
     e "    mov word ptr [rsp+308], 1";
@@ -40580,7 +40969,26 @@ let emit_builtins ~link ~mode m buf =
     e "    mov eax, 7";
     e "    syscall";
     e "    test rax, rax";
-    e "    jg .Lh_acc_claimed";
+    e "    jg .Lh_acc_gotclaim_r";
+    e ".Lh_acc_ready_repark_serve:";
+    e "    mov rcx, r15";
+    e "    add rcx, r14";
+    e "    lea rdx, [rip + sa_hs_recycled]";
+    e "    lea rdx, [rdx+rcx*8]";
+    e "    mov rax, -3";
+    e "    mov r10, [rsp+296]";
+    e "    inc r10";
+    e "    lock cmpxchg [rdx], r10";
+    e "    jne .Lh_acc_ready_close";
+    e "    mov rcx, [rsp+240]";
+    e "    lea rdx, [rip + sa_hs_parked_bitmap]";
+    e "    lea rdx, [rdx+rcx*8]";
+    e "    mov rax, 1";
+    e "    mov rcx, r14";
+    e "    shl rax, cl";
+    e "    lock or [rdx], rax";
+    e "    jmp .Lh_acc_serveown";
+    e ".Lh_acc_ready_repark:";
     e "    mov rcx, r15";
     e "    add rcx, r14";
     e "    lea rdx, [rip + sa_hs_recycled]";
@@ -40609,7 +41017,229 @@ let emit_builtins ~link ~mode m buf =
     e "    movzx eax, word ptr [rsp+326]";
     e "    test eax, eax";
     e "    jnz .Lh_acc_fresh";
+    e "    cmp qword ptr [rsp+1416], 0";
+    e "    jne .Lh_acc_serveown";
     e "    jmp .Lh_acc_pollwait";
+    e ".Lh_acc_gotclaim_b:";
+    e "    cmp qword ptr [rsp+1416], 0";
+    e "    jne .Lh_acc_qpush_b";
+    e "    mov qword ptr [rsp+1416], 1";
+    e "    mov rax, [rsp+296]";
+    e "    mov [rsp+1424], rax";
+    e "    lea rax, [r14+1]";
+    e "    mov [rsp+1432], rax";
+    e "    jmp .Lh_acc_buildnext";
+    e ".Lh_acc_qpush_b:";
+    e "    cmp qword ptr [rsp+1464], 16";
+    e "    jae .Lh_acc_claimb_repark_serve";
+    e "    mov rcx, [rsp+240]";
+    e "    lea rdx, [rip + sa_hs_rq_count]";
+    e "    cmp qword ptr [rdx+rcx*8], 64";
+    e "    jae .Lh_acc_claimb_repark";
+    e "    mov rax, [rsp+296]";
+    e "    mov [rsp+1440], rax";
+    e "    lea rax, [r14+1]";
+    e "    mov [rsp+1448], rax";
+    e "    mov rcx, [rsp+240]";
+    e "    lea rdx, [rip + sa_hs_rq_lock]";
+    e "    lea rdx, [rdx+rcx*8]";
+    e ".Lh_acc_rqlockB:";
+    e "    xor eax, eax";
+    e "    mov r10, 1";
+    e "    lock cmpxchg [rdx], r10";
+    e "    je .Lh_acc_rqlockedB";
+    e "    pause";
+    e "    jmp .Lh_acc_rqlockB";
+    e ".Lh_acc_rqlockedB:";
+    e "    mov rcx, [rsp+240]";
+    e "    lea rdx, [rip + sa_hs_rq_tail]";
+    e "    mov rax, [rdx+rcx*8]";
+    e "    mov r11, rax";
+    e "    and r11, 63";
+    e "    shl r11, 4";
+    e "    mov r10, rcx";
+    e "    shl r10, 10";
+    e "    add r11, r10";
+    e "    lea rdx, [rip + sa_hs_rq_entries]";
+    e "    add rdx, r11";
+    e "    mov rax, [rsp+1440]";
+    e "    mov [rdx], rax";
+    e "    mov rax, [rsp+1448]";
+    e "    mov [rdx+8], rax";
+    e "    lea rdx, [rip + sa_hs_rq_tail]";
+    e "    inc qword ptr [rdx+rcx*8]";
+    e "    lea rdx, [rip + sa_hs_rq_count]";
+    e "    inc qword ptr [rdx+rcx*8]";
+    e "    lea rdx, [rip + sa_hs_rq_lock]";
+    e "    mov qword ptr [rdx+rcx*8], 0";
+      (* segment J (muse 63026): wake merged into the token
+         release WAKE (pushes+1); no per-push futex here *)
+    e ".Lh_acc_rqpushdoneB:";
+    e "    inc qword ptr [rsp+1464]";
+
+    e "    jmp .Lh_acc_buildnext";
+    e ".Lh_acc_gotclaim_r:";
+    e "    cmp qword ptr [rsp+1416], 0";
+    e "    jne .Lh_acc_qpush_r";
+    e "    mov qword ptr [rsp+1416], 1";
+    e "    mov rax, [rsp+296]";
+    e "    mov [rsp+1424], rax";
+    e "    lea rax, [r14+1]";
+    e "    mov [rsp+1432], rax";
+    e "    jmp .Lh_acc_readynext";
+    e ".Lh_acc_qpush_r:";
+    e "    cmp qword ptr [rsp+1464], 16";
+    e "    jae .Lh_acc_ready_repark_serve";
+    e "    mov rcx, [rsp+240]";
+    e "    lea rdx, [rip + sa_hs_rq_count]";
+    e "    cmp qword ptr [rdx+rcx*8], 64";
+    e "    jae .Lh_acc_ready_repark";
+    e "    mov rax, [rsp+296]";
+    e "    mov [rsp+1440], rax";
+    e "    lea rax, [r14+1]";
+    e "    mov [rsp+1448], rax";
+    e "    mov rcx, [rsp+240]";
+    e "    lea rdx, [rip + sa_hs_rq_lock]";
+    e "    lea rdx, [rdx+rcx*8]";
+    e ".Lh_acc_rqlockR:";
+    e "    xor eax, eax";
+    e "    mov r10, 1";
+    e "    lock cmpxchg [rdx], r10";
+    e "    je .Lh_acc_rqlockedR";
+    e "    pause";
+    e "    jmp .Lh_acc_rqlockR";
+    e ".Lh_acc_rqlockedR:";
+    e "    mov rcx, [rsp+240]";
+    e "    lea rdx, [rip + sa_hs_rq_tail]";
+    e "    mov rax, [rdx+rcx*8]";
+    e "    mov r11, rax";
+    e "    and r11, 63";
+    e "    shl r11, 4";
+    e "    mov r10, rcx";
+    e "    shl r10, 10";
+    e "    add r11, r10";
+    e "    lea rdx, [rip + sa_hs_rq_entries]";
+    e "    add rdx, r11";
+    e "    mov rax, [rsp+1440]";
+    e "    mov [rdx], rax";
+    e "    mov rax, [rsp+1448]";
+    e "    mov [rdx+8], rax";
+    e "    lea rdx, [rip + sa_hs_rq_tail]";
+    e "    inc qword ptr [rdx+rcx*8]";
+    e "    lea rdx, [rip + sa_hs_rq_count]";
+    e "    inc qword ptr [rdx+rcx*8]";
+    e "    lea rdx, [rip + sa_hs_rq_lock]";
+    e "    mov qword ptr [rdx+rcx*8], 0";
+      (* segment J (muse 63026): wake merged into the token
+         release WAKE (pushes+1); no per-push futex here *)
+    e ".Lh_acc_rqpushdoneR:";
+    e "    inc qword ptr [rsp+1464]";
+
+    e "    jmp .Lh_acc_readynext";
+    e ".Lh_acc_freshgot:";
+    e "    cmp qword ptr [rsp+1416], 0";
+    e "    jne .Lh_acc_freshq";
+    e "    mov qword ptr [rsp+1416], 1";
+    e "    mov [rsp+1424], rax";
+    e "    mov qword ptr [rsp+1432], 0";
+    e "    jmp .Lh_acc_fresh";
+    e ".Lh_acc_freshq:";
+    e "    mov [rsp+1440], rax";
+    e "    mov qword ptr [rsp+1448], 0";
+    e "    mov rcx, [rsp+240]";
+    e "    lea rdx, [rip + sa_hs_rq_lock]";
+    e "    lea rdx, [rdx+rcx*8]";
+    e ".Lh_acc_rqlockF:";
+    e "    xor eax, eax";
+    e "    mov r10, 1";
+    e "    lock cmpxchg [rdx], r10";
+    e "    je .Lh_acc_rqlockedF";
+    e "    pause";
+    e "    jmp .Lh_acc_rqlockF";
+    e ".Lh_acc_rqlockedF:";
+    e "    mov rcx, [rsp+240]";
+    e "    lea rdx, [rip + sa_hs_rq_tail]";
+    e "    mov rax, [rdx+rcx*8]";
+    e "    mov r11, rax";
+    e "    and r11, 63";
+    e "    shl r11, 4";
+    e "    mov r10, rcx";
+    e "    shl r10, 10";
+    e "    add r11, r10";
+    e "    lea rdx, [rip + sa_hs_rq_entries]";
+    e "    add rdx, r11";
+    e "    mov rax, [rsp+1440]";
+    e "    mov [rdx], rax";
+    e "    mov rax, [rsp+1448]";
+    e "    mov [rdx+8], rax";
+    e "    lea rdx, [rip + sa_hs_rq_tail]";
+    e "    inc qword ptr [rdx+rcx*8]";
+    e "    lea rdx, [rip + sa_hs_rq_count]";
+    e "    inc qword ptr [rdx+rcx*8]";
+    e "    lea rdx, [rip + sa_hs_rq_lock]";
+    e "    mov qword ptr [rdx+rcx*8], 0";
+      (* segment J (muse 63026): wake merged into the token
+         release WAKE (pushes+1); no per-push futex here *)
+    e ".Lh_acc_rqpushdoneF:";
+    e "    inc qword ptr [rsp+1464]";
+
+    e "    jmp .Lh_acc_fresh";
+    e ".Lh_acc_fresherr:";
+    e "    cmp qword ptr [rsp+1416], 0";
+    e "    jne .Lh_acc_serveown";
+    e "    jmp .Lh_acc_fail2";
+    e ".Lh_acc_serveown:";
+    e "    cmp qword ptr [rsp+1392], 0";
+    e "    je .Lh_acc_serveown_go";
+    e "    mov qword ptr [rsp+1392], 0";
+    e "    mov rcx, [rsp+240]";
+    e "    lea rdx, [rip + sa_hs_scan_token]";
+    e "    mov qword ptr [rdx+rcx*8], 0";
+    e "    lea rdx, [rip + sa_hs_herd_waiters]";
+    e "    cmp qword ptr [rdx+rcx*8], 0";
+    e "    je .Lh_acc_serveown_go";
+    e "    lea rdi, [rip + sa_hs_rq_count]";
+    e "    lea rdi, [rdi+rcx*8]";
+    e "    mov esi, 1";
+    e "    mov rdx, [rsp+1464]";
+    e "    inc rdx";
+    e "    xor r10d, r10d";
+    e "    xor r8d, r8d";
+    e "    xor r9d, r9d";
+    e "    mov eax, 202";
+    e "    syscall";
+    e ".Lh_acc_serveown_go:";
+    e "    cmp qword ptr [rsp+1432], 0";
+    e "    je .Lh_acc_serveown_fresh";
+    e "    mov rax, [rsp+1424]";
+    e "    mov [rsp+296], rax";
+    e "    mov r14, [rsp+1432]";
+    e "    dec r14";
+    e "    jmp .Lh_acc_claimed";
+    e ".Lh_acc_serveown_fresh:";
+    e "    mov rax, [rsp+1424]";
+    e "    jmp .Lh_acc_accepted";
+    e ".Lh_acc_relpop:";
+    e "    cmp qword ptr [rsp+1392], 0";
+    e "    je .Lh_acc_scanpool";
+    e "    mov qword ptr [rsp+1392], 0";
+    e "    mov rcx, [rsp+240]";
+    e "    lea rdx, [rip + sa_hs_scan_token]";
+    e "    mov qword ptr [rdx+rcx*8], 0";
+    e "    lea rdx, [rip + sa_hs_herd_waiters]";
+    e "    cmp qword ptr [rdx+rcx*8], 0";
+    e "    je .Lh_acc_scanpool";
+    e "    lea rdi, [rip + sa_hs_rq_count]";
+    e "    lea rdi, [rdi+rcx*8]";
+    e "    mov esi, 1";
+    e "    mov rdx, [rsp+1464]";
+    e "    inc rdx";
+    e "    xor r10d, r10d";
+    e "    xor r8d, r8d";
+    e "    xor r9d, r9d";
+    e "    mov eax, 202";
+    e "    syscall";
+    e "    jmp .Lh_acc_scanpool";
     e ".Lh_acc_claimed:";
       (* segment C: release scan token, wake herd *)
     e "    cmp qword ptr [rsp+1392], 0";
@@ -40621,10 +41251,11 @@ let emit_builtins ~link ~mode m buf =
     e "    lea rdx, [rip + sa_hs_herd_waiters]";
     e "    cmp qword ptr [rdx+rcx*8], 0";
     e "    je .Lh_acc_reldone1";
-    e "    lea rdi, [rip + sa_hs_scan_token]";
+    e "    lea rdi, [rip + sa_hs_rq_count]";
     e "    lea rdi, [rdi+rcx*8]";
     e "    mov esi, 1";
-    e "    mov edx, 1";
+    e "    mov rdx, [rsp+1464]";
+    e "    inc rdx";
     e "    xor r10d, r10d";
     e "    xor r8d, r8d";
     e "    xor r9d, r9d";
@@ -40646,6 +41277,10 @@ let emit_builtins ~link ~mode m buf =
          claim. *)
     e "    jmp .Lh_acc_carrytake";
     e ".Lh_acc_pollwait:";
+    e "    mov rcx, [rsp+240]";
+    e "    lea rdx, [rip + sa_hs_rq_count]";
+    e "    cmp qword ptr [rdx+rcx*8], 0";
+    e "    jne .Lh_acc_relpop";
     e "    lea rdi, [rsp+320]";
     e "    mov rsi, r13";
       (* bounded wait: the poll set is a snapshot of the
@@ -40688,12 +41323,12 @@ let emit_builtins ~link ~mode m buf =
          token holder pollwaits on listen+parked and
          accepts fresh connections itself. *)
     e "    mov rcx, [rsp+240]";
-    e "    lea rdi, [rip + sa_hs_scan_token]";
+    e "    lea rdi, [rip + sa_hs_rq_count]";
     e "    lea rdi, [rdi+rcx*8]";
     e "    mov qword ptr [rsp+304], 0";
     e "    mov qword ptr [rsp+312], 10000000";
     e "    xor esi, esi";
-    e "    mov edx, 1";
+    e "    xor edx, edx";
     e "    lea r10, [rsp+304]";
     e "    xor r8d, r8d";
     e "    xor r9d, r9d";
@@ -40702,10 +41337,10 @@ let emit_builtins ~link ~mode m buf =
     e "    mov rcx, [rsp+240]";
     e "    lea rdx, [rip + sa_hs_herd_waiters]";
     e "    lock dec qword ptr [rdx+rcx*8]";
-    e "    cmp rax, -110";
-    e "    je .Lh_acc_herdtimeout";
-    e "    jmp .Lh_acc_scanpool";
-    e ".Lh_acc_herdtimeout:";
+    e "    mov rcx, [rsp+240]";
+    e "    lea rdx, [rip + sa_hs_rq_count]";
+    e "    cmp qword ptr [rdx+rcx*8], 0";
+    e "    jne .Lh_acc_scanpool";
     e "    cmp qword ptr [rsp+848], 0";
     e "    jne .Lh_acc_would";
     e "    jmp .Lh_acc_scanpool";
@@ -40735,6 +41370,11 @@ let emit_builtins ~link ~mode m buf =
     e "    mov qword ptr [rax+rcx*8], 0";
     e "    lea rax, [rip + sa_hs_carry_fd]";
     e "    mov qword ptr [rax+rcx*8], 0";
+    e "    lea rax, [rip + sa_hs_carry_deadline]";
+    e "    mov rax, [rax+rcx*8]";
+    e "    mov [rsp+336], rax";
+    e "    lea rax, [rip + sa_hs_carry_deadline]";
+    e "    mov qword ptr [rax+rcx*8], 0";
     e "    test rdx, rdx";
     e "    jz .Lh_acc_allocbuf";
       (* carry consumed: free the claimed slot (rcx still
@@ -40752,7 +41392,7 @@ let emit_builtins ~link ~mode m buf =
     e "    xor r14d, r14d";
     e ".Lh_acc_carryscan:";
     e "    cmp r14, 64";
-    e "    jae .Lh_acc_allocbuf";
+    e "    jae .Lh_acc_allocbuf_fresh";
     e "    mov rcx, r15";
     e "    add rcx, r14";
     e "    lea rax, [rip + sa_hs_carry_fd]";
@@ -40773,6 +41413,11 @@ let emit_builtins ~link ~mode m buf =
     e "    mov qword ptr [rax+rcx*8], 0";
     e "    lea rax, [rip + sa_hs_carry_fd]";
     e "    mov qword ptr [rax+rcx*8], 0";
+    e "    lea rax, [rip + sa_hs_carry_deadline]";
+    e "    mov rax, [rax+rcx*8]";
+    e "    mov [rsp+336], rax";
+    e "    lea rax, [rip + sa_hs_carry_deadline]";
+    e "    mov qword ptr [rax+rcx*8], 0";
     e "    test rdx, rdx";
     e "    jz .Lh_acc_allocbuf";
     e "    mov rcx, r15";
@@ -40787,6 +41432,15 @@ let emit_builtins ~link ~mode m buf =
     e "    mov qword ptr [rsp+64], 0";
     e "    jmp .Lh_acc_skiplf";
     e ".Lh_acc_fresh:";
+    e "    cmp qword ptr [rsp+1464], 16";
+    e "    jae .Lh_acc_serveown";
+    e "    cmp qword ptr [rsp+1416], 0";
+    e "    je .Lh_acc_freshgo";
+    e "    mov rcx, [rsp+240]";
+    e "    lea rdx, [rip + sa_hs_rq_count]";
+    e "    cmp qword ptr [rdx+rcx*8], 64";
+    e "    jae .Lh_acc_serveown";
+    e ".Lh_acc_freshgo:";
     e "    mov qword ptr [rsp+248], 0";
     e "    mov rax, [rsp+240]";
     e "    shl rax, 4";
@@ -40807,9 +41461,11 @@ let emit_builtins ~link ~mode m buf =
     e "    mov eax, 288";
     e "    syscall";
     e "    test rax, rax";
-    e "    jns .Lh_acc_accepted";
+    e "    jns .Lh_acc_freshgot";
     e "    cmp rax, -11";
-    e "    jne .Lh_acc_fail2";
+    e "    jne .Lh_acc_fresherr";
+    e "    cmp qword ptr [rsp+1416], 0";
+    e "    jne .Lh_acc_serveown";
       (* a lost accept race is not would_block: the winning
          worker took one conn, others may already be queued.
          Rescan after a 1ms listener poll (try path) instead
@@ -40865,10 +41521,11 @@ let emit_builtins ~link ~mode m buf =
     e "    lea rdx, [rip + sa_hs_herd_waiters]";
     e "    cmp qword ptr [rdx+rcx*8], 0";
     e "    je .Lh_acc_reldone3";
-    e "    lea rdi, [rip + sa_hs_scan_token]";
+    e "    lea rdi, [rip + sa_hs_rq_count]";
     e "    lea rdi, [rdi+rcx*8]";
     e "    mov esi, 1";
-    e "    mov edx, 1";
+    e "    mov rdx, [rsp+1464]";
+    e "    inc rdx";
     e "    xor r10d, r10d";
     e "    xor r8d, r8d";
     e "    xor r9d, r9d";
@@ -40895,10 +41552,11 @@ let emit_builtins ~link ~mode m buf =
     e "    lea rdx, [rip + sa_hs_herd_waiters]";
     e "    cmp qword ptr [rdx+rcx*8], 0";
     e "    je .Lh_acc_reldone2";
-    e "    lea rdi, [rip + sa_hs_scan_token]";
+    e "    lea rdi, [rip + sa_hs_rq_count]";
     e "    lea rdi, [rdi+rcx*8]";
     e "    mov esi, 1";
-    e "    mov edx, 1";
+    e "    mov rdx, [rsp+1464]";
+    e "    inc rdx";
     e "    xor r10d, r10d";
     e "    xor r8d, r8d";
     e "    xor r9d, r9d";
@@ -40943,15 +41601,47 @@ let emit_builtins ~link ~mode m buf =
     e "    mov eax, 54";
     e "    syscall";
     e ".Lh_acc_allocbuf:";
+    e "    jmp .Lh_acc_allocbuf_body";
+      (* segment Q: fresh accept and carryscan-fallback
+         entries carry no slot deadline; [rsp+336] is
+         stale from the previous accept call on this
+         frame and must be zeroed so allocbuf2 arms a
+         fresh total head deadline *)
+    e ".Lh_acc_allocbuf_fresh:";
+    e "    mov qword ptr [rsp+336], 0";
+    e "    jmp .Lh_acc_allocbuf";
+    e ".Lh_acc_allocbuf_fresh2:";
+    e "    mov qword ptr [rsp+336], 0";
+    e "    jmp .Lh_acc_allocbuf2";
       (* recycled claim: carrytake is done (no carry taken
          on this path), free the claimed slot for reuse *)
+    e ".Lh_acc_allocbuf_body:";
     e "    cmp qword ptr [rsp+248], 1";
-    e "    jne .Lh_acc_allocbuf2";
+    e "    jne .Lh_acc_allocbuf_fresh2";
     e "    mov rcx, r15";
     e "    add rcx, [rsp+1384]";
     e "    lea rax, [rip + sa_hs_recycled]";
     e "    mov qword ptr [rax+rcx*8], 0";
     e ".Lh_acc_allocbuf2:";
+      (* segment Q: arm the total head deadline at head-
+         parse start on the try path (was: armed only at
+         first requeue, so a drip-feed head whose bytes
+         keep recv from ever timing out never armed it
+         and served past the 1s bound; GT closes). A
+         deadline carried in via carrytake is preserved. *)
+      (* segment R (muse 64550): arm on the plain accept
+         path too (was try-path only; plain-path drip
+         heads escaped the 1s total bound and stranded
+         fds). GT close timing on drip heads is a claim-
+         path race (rx probe: 0.4/0.6s completions served,
+         others closed 0.1-0.85s), so parity is by class
+         at the P-priced 1s bound, not per-case timing *)
+    e "    cmp qword ptr [rsp+336], 0";
+    e "    jne .Lh_acc_dl_done";
+    e "    call .Lh_now_ms";
+    e "    add rax, 1000";
+    e "    mov [rsp+336], rax";
+    e ".Lh_acc_dl_done:";
     e "    mov rax, [rsp+24]";
     e "    test rax, rax";
     e "    jnz .Lh_acc_gotbuf";
@@ -40982,7 +41672,8 @@ let emit_builtins ~link ~mode m buf =
     e "    mov r8, 262144";
     e "    call .Lh_alloc_raw";
     e "    test rax, rax";
-    e "    jz .Lh_acc_failclose";
+    e "    jnz .Lh_acc_gotbuf";
+    e "    jmp .Lh_acc_failclose";
     e ".Lh_acc_gotbuf:";
     e "    mov r12, rax";
     e "    mov [rsp+24], rax";
@@ -40991,33 +41682,24 @@ let emit_builtins ~link ~mode m buf =
     e "    mov qword ptr [rsp+56], -1";
     e "    mov qword ptr [rsp+64], 0";
     e ".Lh_acc_recvloop:";
+      (* segment Q: enforce the armed total head deadline
+         on every recvloop pass (try path), so a drip
+         that keeps recv fed still dies at the bound *)
+    e "    cmp qword ptr [rsp+336], 0";
+    e "    je .Lh_acc_dl_skip";
+    e "    call .Lh_now_ms";
+    e "    cmp rax, [rsp+336]";
+    e "    jae .Lh_acc_failclose";
+    e ".Lh_acc_dl_skip:";
     e "    mov rax, [rsp+32]";
     e "    cmp rax, 253952";
     e "    jae .Lh_acc_recvdone";
-      (* poll-probe bound for recycled claims (see claim
-         site): poll 50ms (try) / 30s (plain) before recv;
-         timeout takes the same .Lh_acc_eof path an
-         RCVTIMEO expiry took *)
-    e "    cmp qword ptr [rsp+248], 1";
-    e "    jne .Lh_acc_recvgo";
-    e "    mov rax, [rsp+16]";
-    e "    mov dword ptr [rsp+304], eax";
-    e "    mov word ptr [rsp+308], 1";
-    e "    mov word ptr [rsp+310], 0";
-    e "    lea rdi, [rsp+304]";
-    e "    mov esi, 1";
-    e "    mov edx, 30000";
-    e "    cmp qword ptr [rsp+848], 0";
-    e "    je .Lh_acc_probe";
-    e "    mov edx, 50";
-    e ".Lh_acc_probe:";
-    e "    mov eax, 7";
-    e "    syscall";
-    e "    test rax, rax";
-    e "    jle .Lh_acc_eof";
-    e "    movzx eax, word ptr [rsp+310]";
-    e "    test eax, 25";
-    e "    jz .Lh_acc_recvloop";
+      (* segment I1 (muse 62921): recv-first. A recycled
+         claim recvs with MSG_DONTWAIT at once; the poll
+         probe (50ms try / 30s plain, same bound and same
+         .Lh_acc_eof timeout path as before) runs only on
+         EAGAIN in .Lh_acc_eagain. The ready case (the hot
+         path) drops one poll syscall per recv. *)
     e ".Lh_acc_recvgo:";
     e "    mov rax, [rsp+32]";
     e "    mov rdi, [rsp+16]";
@@ -41040,16 +41722,42 @@ let emit_builtins ~link ~mode m buf =
     e "    cmp rax, -11";
     e "    je .Lh_acc_eagain";
     e "    test rax, rax";
-    e "    jle .Lh_acc_eof";
+    e "    jg .Lh_acc_gotdata2";
+    e "    je .Lh_acc_recv0";
+    e "    jmp .Lh_acc_eof";
+    e ".Lh_acc_recv0:";
+    e "    jmp .Lh_acc_eof";
+    e ".Lh_acc_gotdata2:";
     e "    add [rsp+32], rax";
     e "    jmp .Lh_acc_gotdata";
     e ".Lh_acc_eagain:";
-      (* MSG_DONTWAIT raced the poll probe: re-probe instead
-         of treating it as EOF; the fresh path never sets
-         DONTWAIT, so its EAGAIN still means RCVTIMEO expiry *)
+      (* segment I1: EAGAIN on a recycled claim enters the
+         poll probe; readiness retries the recv, timeout
+         takes .Lh_acc_eof. The fresh path never sets
+         DONTWAIT, so its EAGAIN still means RCVTIMEO
+         expiry. *)
     e "    cmp qword ptr [rsp+248], 1";
-    e "    je .Lh_acc_recvloop";
-    e "    jmp .Lh_acc_eof";
+    e "    jne .Lh_acc_requeue";
+    e ".Lh_acc_probe:";
+    e "    mov rax, [rsp+16]";
+    e "    mov dword ptr [rsp+304], eax";
+    e "    mov word ptr [rsp+308], 1";
+    e "    mov word ptr [rsp+310], 0";
+    e "    lea rdi, [rsp+304]";
+    e "    mov esi, 1";
+    e "    mov edx, 30000";
+    e "    cmp qword ptr [rsp+848], 0";
+    e "    je .Lh_acc_probe_go";
+    e "    mov edx, 50";
+    e ".Lh_acc_probe_go:";
+    e "    mov eax, 7";
+    e "    syscall";
+    e "    test rax, rax";
+    e "    jle .Lh_acc_eof_rq";
+    e "    movzx eax, word ptr [rsp+310]";
+    e "    test eax, 25";
+    e "    jz .Lh_acc_probe";
+    e "    jmp .Lh_acc_recvgo";
     e ".Lh_acc_gotdata:";
       (* RFC 9112: ignore empty lines before the request line
          (a pipelined request may follow the previous head's
@@ -41082,7 +41790,8 @@ let emit_builtins ~link ~mode m buf =
          fills without a head terminator -> close *)
     e "    jne .Lh_acc_headfound";
     e "    cmp qword ptr [rsp+32], 8192";
-    e "    jae .Lh_acc_failclose";
+    e "    jb .Lh_acc_recvloop";
+    e "    jmp .Lh_acc_failclose";
     e "    jmp .Lh_acc_recvloop";
     e ".Lh_acc_headfound:";
     e "    add rax, 4";
@@ -41135,9 +41844,13 @@ let emit_builtins ~link ~mode m buf =
     e "    cmp qword ptr [rsp+40], -1";
     e "    jne .Lh_acc_recvdone";
     e "    cmp qword ptr [rsp+248], 1";
-    e "    jne .Lh_acc_failclose";
+    e "    je .Lh_acc_eof_rec";
+    e "    jmp .Lh_acc_failclose";
+    e ".Lh_acc_eof_rec:";
     e "    cmp qword ptr [rsp+32], 0";
-    e "    jne .Lh_acc_failclose";
+    e "    je .Lh_acc_eof_clean";
+    e "    jmp .Lh_acc_failclose";
+    e ".Lh_acc_eof_clean:";
       (* recycled conn closed cleanly: close it, return the
          buffer to the cache, and re-enter the pool scan
          (poll listen+parked) instead of blocking in a raw
@@ -41171,6 +41884,82 @@ let emit_builtins ~link ~mode m buf =
     e "    lea rcx, [rip + sa_hs_bufcache_lock]";
     e "    mov qword ptr [rcx], 0";
     e "    jmp .Lh_acc_scanpool";
+    e ".Lh_acc_eof_rq:";
+      (* segment P option2: probe timeout on a recycled claim
+         with a partial head requeues (deadline-bounded)
+         instead of destroying the connection *)
+    e "    cmp qword ptr [rsp+40], -1";
+    e "    jne .Lh_acc_recvdone";
+    e "    cmp qword ptr [rsp+248], 1";
+    e "    je .Lh_acc_eofrq_rec";
+    e "    jmp .Lh_acc_failclose";
+    e ".Lh_acc_eofrq_rec:";
+    e "    cmp qword ptr [rsp+32], 0";
+    e "    jne .Lh_acc_requeue";
+    e "    jmp .Lh_acc_eof";
+    e ".Lh_acc_requeue:";
+      (* segment P option2 (muse 63694): fresh head-parse
+         timeout parks fd+partial head in the recycled pool
+         with carry + overall 1s head deadline (muse 63992 ruling b), returns
+         would_block; the conn resumes when readable.
+         Plain accept ([rsp+848]=0) keeps old behavior.
+         Pool full or deadline passed: destroy as before. *)
+    e "    cmp qword ptr [rsp+848], 0";
+    e "    je .Lh_acc_eof";
+    e "    call .Lh_now_ms";
+    e "    mov r10, rax";
+    e "    cmp qword ptr [rsp+336], 0";
+    e "    jne .Lh_acc_rq_dl";
+    e "    lea rax, [r10+1000]";
+    e "    mov [rsp+336], rax";
+    e ".Lh_acc_rq_dl:";
+    e "    cmp r10, [rsp+336]";
+    e "    jb .Lh_acc_rq_ok";
+    e "    jmp .Lh_acc_failclose";
+    e ".Lh_acc_rq_ok:";
+    e "    xor r11d, r11d";
+    e ".Lh_acc_rq_scan:";
+    e "    cmp r11, 64";
+    e "    jb .Lh_acc_rq_slot";
+    e "    jmp .Lh_acc_failclose";
+    e ".Lh_acc_rq_slot:";
+    e "    mov rcx, r15";
+    e "    add rcx, r11";
+    e "    lea rdx, [rip + sa_hs_recycled]";
+    e "    lea rdx, [rdx+rcx*8]";
+    e "    xor eax, eax";
+    e "    mov r10, -2";
+    e "    lock cmpxchg [rdx], r10";
+    e "    jne .Lh_acc_rq_next";
+    e "    lea rax, [rip + sa_hs_carry_buf]";
+    e "    mov r10, [rsp+24]";
+    e "    mov [rax+rcx*8], r10";
+    e "    lea rax, [rip + sa_hs_carry_len]";
+    e "    mov r10, [rsp+32]";
+    e "    mov [rax+rcx*8], r10";
+    e "    lea rax, [rip + sa_hs_carry_fd]";
+    e "    mov r10, [rsp+16]";
+    e "    mov [rax+rcx*8], r10";
+    e "    lea rax, [rip + sa_hs_carry_deadline]";
+    e "    mov r10, [rsp+336]";
+    e "    mov [rax+rcx*8], r10";
+    e "    lea rax, [rip + sa_hs_recycled]";
+    e "    mov r10, [rsp+16]";
+    e "    inc r10";
+    e "    mov [rax+rcx*8], r10";
+    e "    mov rcx, [rsp+240]";
+    e "    lea rdx, [rip + sa_hs_parked_bitmap]";
+    e "    lea rdx, [rdx+rcx*8]";
+    e "    mov rax, 1";
+    e "    mov rcx, r11";
+    e "    shl rax, cl";
+    e "    lock or [rdx], rax";
+    e "    mov qword ptr [rsp+24], 0";
+    e "    mov qword ptr [rsp+16], -1";
+    e "    jmp .Lh_acc_would";
+    e ".Lh_acc_rq_next:";
+    e "    inc r11";
+    e "    jmp .Lh_acc_rq_scan";
     e ".Lh_acc_checkchunked:";
     e "    mov r8, [rsp+40]";
     e ".Lh_acc_cc_loop:";
@@ -41233,7 +42022,9 @@ let emit_builtins ~link ~mode m buf =
     e "    jmp .Lh_acc_cc_loop";
     e ".Lh_acc_recvdone:";
     e "    cmp qword ptr [rsp+40], -1";
-    e "    je .Lh_acc_failclose";
+    e "    jne .Lh_acc_rd_ok";
+    e "    jmp .Lh_acc_failclose";
+    e ".Lh_acc_rd_ok:";
     e "    mov r13, [rsp+40]";
     e "    mov r14, [rsp+32]";
     e "    sub r14, r13";
@@ -41313,7 +42104,8 @@ let emit_builtins ~link ~mode m buf =
     e "    je .Lh_acc_mfound";
     e "    inc r8";
     e "    cmp r8, [rsp+32]";
-    e "    jae .Lh_acc_failclose";
+    e "    jb .Lh_acc_mscan";
+    e "    jmp .Lh_acc_failclose";
     e "    jmp .Lh_acc_mscan";
     e ".Lh_acc_mfound:";
     e "    mov r9, r8";
@@ -41324,7 +42116,8 @@ let emit_builtins ~link ~mode m buf =
     e "    je .Lh_acc_pfound";
     e "    inc r10";
     e "    cmp r10, [rsp+32]";
-    e "    jae .Lh_acc_failclose";
+    e "    jb .Lh_acc_pscan";
+    e "    jmp .Lh_acc_failclose";
     e "    jmp .Lh_acc_pscan";
     e ".Lh_acc_pfound:";
     e "    mov [rsp+144], r9";
@@ -41353,7 +42146,9 @@ let emit_builtins ~link ~mode m buf =
     e "    xor r11d, r11d";
     e ".Lh_acc_qclaim:";
     e "    cmp r11, 64";
-    e "    jae .Lh_acc_failclose";
+    e "    jb .Lh_acc_qc_ok";
+    e "    jmp .Lh_acc_failclose";
+    e ".Lh_acc_qc_ok:";
     e "    mov rcx, r11";
     e "    mov rbx, rcx";
     e "    shl rbx, 5";
@@ -41501,10 +42296,11 @@ let emit_builtins ~link ~mode m buf =
     e "    mov rcx, [rsp+240]";
     e "    lea rdx, [rip + sa_hs_scan_token]";
     e "    mov qword ptr [rdx+rcx*8], 0";
-    e "    lea rdi, [rip + sa_hs_scan_token]";
+    e "    lea rdi, [rip + sa_hs_rq_count]";
     e "    lea rdi, [rdi+rcx*8]";
     e "    mov esi, 1";
-    e "    mov edx, 1";
+    e "    mov rdx, [rsp+1464]";
+    e "    inc rdx";
     e "    xor r10d, r10d";
     e "    xor r8d, r8d";
     e "    xor r9d, r9d";
@@ -41815,6 +42611,8 @@ let emit_builtins ~link ~mode m buf =
     e "    mov [rax+rcx*8], r10";
     e "    lea rax, [rip + sa_hs_carry_fd]";
     e "    mov [rax+rcx*8], r13";
+    e "    lea rax, [rip + sa_hs_carry_deadline]";
+    e "    mov qword ptr [rax+rcx*8], 0";
     e "    mov qword ptr [rsp+8], 2";
     e "    jmp .Lh_rf_publish";
     e ".Lh_rf_parknocarry:";
@@ -41823,6 +42621,8 @@ let emit_builtins ~link ~mode m buf =
     e "    lea rax, [rip + sa_hs_carry_len]";
     e "    mov qword ptr [rax+rcx*8], 0";
     e "    lea rax, [rip + sa_hs_carry_fd]";
+    e "    mov qword ptr [rax+rcx*8], 0";
+    e "    lea rax, [rip + sa_hs_carry_deadline]";
     e "    mov qword ptr [rax+rcx*8], 0";
     e "    mov qword ptr [rsp+8], 1";
     e ".Lh_rf_publish:";
@@ -42584,6 +43384,7 @@ let emit_builtins ~link ~mode m buf =
     e "    push r12";
     e "    push r13";
     e "    push r14";
+    e "    push r15";
     e "    sub rsp, 544";
     e "    mov rbx, rdi";
     e "    mov r12, rsi";
@@ -42607,6 +43408,13 @@ let emit_builtins ~link ~mode m buf =
     e "    mov dword ptr [rsp], eax";
     e "    mov word ptr [rsp+4], 1";
     e "    mov word ptr [rsp+6], 0";
+      (* segment Q silent-deadline sweep: sample now for
+         the parked-slot expiry check in the build loop
+         below (r15; Lh_now_ms clobbers rax/rcx/rdx/r10
+         and r8/r9 only on the calibration path, all set
+         after this point) *)
+    e "    call .Lh_now_ms";
+    e "    mov r15, rax";
     e "    mov rcx, rbx";
     e "    dec rcx";
     e "    and ecx, 31";
@@ -42626,10 +43434,26 @@ let emit_builtins ~link ~mode m buf =
     e "    mov word ptr [rsp+20], 1";
     e "    mov word ptr [rsp+22], 0";
     e "    mov r10, 1";
-    e "    xor r8d, r8d";
+      (* segment I1 (muse 62921): iterate parked bitmap
+         bits instead of all 64 slots, mirroring the
+         accept-body build. A stale bit (slot claimed or
+         mid-park) reads recycled <= 0 and is skipped;
+         the claimer serves that fd. *)
+    e "    mov rcx, r9";
+    e "    shr rcx, 6";
+    e "    lea rdx, [rip + sa_hs_parked_bitmap]";
+    e "    mov rax, [rdx+rcx*8]";
+    e "    mov [rsp+536], rax";
     e ".Lsv2_acc_build:";
-    e "    cmp r8, 64";
-    e "    jae .Lsv2_acc_poll0";
+    e "    mov rax, [rsp+536]";
+    e "    test rax, rax";
+    e "    jz .Lsv2_acc_poll0";
+    e "    bsf rcx, rax";
+    e "    mov r8, rcx";
+    e "    mov rax, 1";
+    e "    shl rax, cl";
+    e "    not rax";
+    e "    and [rsp+536], rax";
     e "    mov rcx, r9";
     e "    add rcx, r8";
     e "    lea rax, [rip + sa_hs_recycled]";
@@ -42637,6 +43461,101 @@ let emit_builtins ~link ~mode m buf =
     e "    test rax, rax";
     e "    jle .Lsv2_acc_buildnext";
     e "    dec rax";
+      (* segment Q: parked-slot head-deadline expiry sweep
+         (wrapper side). The try path returns would_block
+         on pbwait timeout without entering accept_try, so
+         the accept-body sweep alone never runs while only
+         silent conns are parked. Expired slots (requeue
+         deadline start+1s, now past) are claim-closed
+         here: cmpxchg -3 sentinel, bitmap bit cleared,
+         fd closed, carry fields cleared, carry buf
+         returned to the bufcache. Deadline 0 (keepalive
+         parks) is untouched. rcx = global slot index,
+         r8 = slot, rax = fd, r9 = server base. *)
+    e "    lea rdx, [rip + sa_hs_carry_deadline]";
+    e "    mov rdx, [rdx+rcx*8]";
+    e "    test rdx, rdx";
+    e "    jz .Lsv2_acc_nodeadline";
+    e "    cmp rdx, r15";
+    e "    ja .Lsv2_acc_nodeadline";
+    e "    lea rdx, [rip + sa_hs_recycled]";
+    e "    lea rdx, [rdx+rcx*8]";
+    e "    inc rax";
+    e "    mov r11, -3";
+    e "    lock cmpxchg [rdx], r11";
+    e "    jne .Lsv2_acc_buildnext";
+      (* ABA guard (see accept-body sweep): re-read the
+         deadline under claim ownership; restore the slot
+         if it was re-parked with a fresh deadline *)
+    e "    mov rcx, r9";
+    e "    add rcx, r8";
+    e "    lea rdx, [rip + sa_hs_carry_deadline]";
+    e "    mov rdx, [rdx+rcx*8]";
+    e "    test rdx, rdx";
+    e "    jz .Lsv2_acc_exp_restore";
+    e "    cmp rdx, r15";
+    e "    ja .Lsv2_acc_exp_restore";
+    e "    jmp .Lsv2_acc_exp_go";
+    e ".Lsv2_acc_exp_restore:";
+    e "    mov rcx, r9";
+    e "    add rcx, r8";
+    e "    lea rdx, [rip + sa_hs_recycled]";
+    e "    lea rdx, [rdx+rcx*8]";
+    e "    mov r11, rax";
+    e "    mov rax, -3";
+    e "    lock cmpxchg [rdx], r11";
+    e "    jmp .Lsv2_acc_buildnext";
+    e ".Lsv2_acc_exp_go:";
+    e "    dec rax";
+    e "    mov rcx, r9";
+    e "    shr rcx, 6";
+    e "    lea rdx, [rip + sa_hs_parked_bitmap]";
+    e "    lea rdx, [rdx+rcx*8]";
+    e "    mov rcx, r8";
+    e "    mov r11, 1";
+    e "    shl r11, cl";
+    e "    not r11";
+    e "    lock and [rdx], r11";
+    e "    mov rdi, rax";
+    e "    mov eax, 3";
+    e "    syscall";
+    e "    mov rcx, r9";
+    e "    add rcx, r8";
+    e "    lea rax, [rip + sa_hs_carry_buf]";
+    e "    xor edx, edx";
+    e "    xchg rdx, [rax+rcx*8]";
+    e "    lea rax, [rip + sa_hs_carry_len]";
+    e "    mov qword ptr [rax+rcx*8], 0";
+    e "    lea rax, [rip + sa_hs_carry_fd]";
+    e "    mov qword ptr [rax+rcx*8], 0";
+    e "    lea rax, [rip + sa_hs_carry_deadline]";
+    e "    mov qword ptr [rax+rcx*8], 0";
+    e "    lea rax, [rip + sa_hs_recycled]";
+    e "    mov qword ptr [rax+rcx*8], 0";
+    e "    test rdx, rdx";
+    e "    jz .Lsv2_acc_buildnext";
+    e "    mov rax, rdx";
+    e "    lea r8, [rip + sa_hs_bufcache_lock]";
+    e ".Lsv2_acc_explock:";
+    e "    mov rdx, rax";
+    e "    mov eax, 1";
+    e "    xchg rax, [r8]";
+    e "    test rax, rax";
+    e "    jz .Lsv2_acc_explocked";
+    e "    mov eax, 24";
+    e "    syscall";
+    e "    mov rax, rdx";
+    e "    jmp .Lsv2_acc_explock";
+    e ".Lsv2_acc_explocked:";
+    e "    mov rax, rdx";
+    e "    lea rcx, [rip + sa_hs_bufcache]";
+    e "    mov rdx, [rcx]";
+    e "    mov [rax], rdx";
+    e "    mov [rcx], rax";
+    e "    lea rcx, [rip + sa_hs_bufcache_lock]";
+    e "    mov qword ptr [rcx], 0";
+    e "    jmp .Lsv2_acc_buildnext";
+    e ".Lsv2_acc_nodeadline:";
     e "    lea rdx, [rip + sa_hs_carry_len]";
     e "    cmp qword ptr [rdx+rcx*8], 0";
     e "    jne .Lsv2_acc_go";
@@ -42652,6 +43571,26 @@ let emit_builtins ~link ~mode m buf =
     e "    inc r8";
     e "    jmp .Lsv2_acc_build";
     e ".Lsv2_acc_poll0:";
+      (* segment H fix (muse 62753 landing counterexample):
+         a queued ready fd is readiness too. Without this
+         check a conn pushed to the ready queue while no
+         listen/parked fd is ready strands forever: every
+         worker returns would_block here and nobody pops
+         (silent probe 19/20, last conn never closed). *)
+    e "    mov rcx, r9";
+    e "    shr rcx, 6";
+    e "    lea rdx, [rip + sa_hs_rq_count]";
+    e "    cmp qword ptr [rdx+rcx*8], 0";
+    e "    jne .Lsv2_acc_go";
+      (* segment I1: the try path takes one poll with the
+         pbwait bound directly; poll(timeout) returns at
+         once when ready, so the separate zero-timeout
+         poll0 is redundant there. Task settle is marked
+         before the poll exactly as pbwait did (settle is
+         once-only; the worker is executing either way).
+         The plain path keeps poll0 + listenonly. *)
+    e "    cmp r14, 1";
+    e "    je .Lsv2_acc_pbwait";
     e "    lea rdi, [rsp+16]";
     e "    mov rsi, r10";
     e "    xor edx, edx";
@@ -42659,8 +43598,7 @@ let emit_builtins ~link ~mode m buf =
     e "    syscall";
     e "    test rax, rax";
     e "    jg .Lsv2_acc_go";
-    e "    cmp r14, 1";
-    e "    jne .Lsv2_acc_listenonly";
+    e "    jmp .Lsv2_acc_listenonly";
     e ".Lsv2_acc_pbwait:";
       (* poll-blocking is a first block for task settle: mark
          it here, mirroring the accept body entry, so spawn
@@ -42681,6 +43619,11 @@ let emit_builtins ~link ~mode m buf =
     e "    syscall";
     e "    test rax, rax";
     e "    jg .Lsv2_acc_go";
+    e "    mov rcx, r9";
+    e "    shr rcx, 6";
+    e "    lea rdx, [rip + sa_hs_rq_count]";
+    e "    cmp qword ptr [rdx+rcx*8], 0";
+    e "    jne .Lsv2_acc_go";
     e "    jmp .Lsv2_acc_would";
     e ".Lsv2_acc_listenonly:";
     e "    lea rdi, [rsp]";
@@ -42717,6 +43660,7 @@ let emit_builtins ~link ~mode m buf =
     e "    mov eax, 5";
     e ".Lsv2_acc_out:";
     e "    add rsp, 544";
+    e "    pop r15";
     e "    pop r14";
     e "    pop r13";
     e "    pop r12";
@@ -147014,6 +147958,11 @@ let emit_asm ?(link = Static) ?(mode = Whole) m =
     e "sa_dlsym_cookie: .skip 8";
     e "sa_cb_fn: .skip 128";
     e "sa_cb_arg: .skip 128";
+  (* futex words below (chan/mutex/task/rq state) must stay
+     8-aligned: app const data ahead of .bss can shift the
+     section start, and a misaligned futex word returns
+     EINVAL and spins the waiter (segment 64033 root cause) *)
+    e ".balign 8";
     e "sa_chan_head: .skip 512";
     e "sa_chan_tail: .skip 512";
     e "sa_chan_buf: .skip 1048576";
@@ -147032,6 +147981,7 @@ let emit_asm ?(link = Static) ?(mode = Whole) m =
     e "sa_task_stacks: .skip 536870912";
     e "sa_chan_lock: .skip 512";
     e "sa_chan_seq: .skip 512";
+    e ".balign 8";
     e "sa_task_state: .skip 512";
     e "sa_glob_lock: .skip 8";
     e "sa_glob_tab: .skip 2048";
@@ -147118,13 +148068,29 @@ let emit_asm ?(link = Static) ?(mode = Whole) m =
     e "sa_hs_carry_buf: .skip 16384";
     e "sa_hs_carry_len: .skip 16384";
     e "sa_hs_carry_fd: .skip 16384";
+  (* segment P option2 (muse 63694): per-slot overall head deadline ms for requeued fresh conns *)
+    e "sa_hs_carry_deadline: .skip 16384";
     e "sa_hs_carry_off: .skip 512";
     e "sa_hs_carry_tot: .skip 512";
   (* W1 recovery segment C (muse 61815): per-server scan
      token (0 free / 1 held), futex-waited by herd workers *)
+    e ".balign 8";
     e "sa_hs_scan_token: .skip 256";
+    e "sa_now_hz: .skip 8";
+    e "sa_now_tsc0: .skip 8";
+    e "sa_now_ms0: .skip 8";
+    e "sa_now_lock: .skip 8";
+    e "sa_ti_hz: .skip 8";
+    e "sa_ti_tsc0: .skip 8";
+    e "sa_ti_ns0: .skip 8";
+    e "sa_ti_lock: .skip 8";
     e "sa_hs_parked_bitmap: .skip 256";
     e "sa_hs_herd_waiters: .skip 256";
+    e "sa_hs_rq_lock: .skip 256";
+    e "sa_hs_rq_head: .skip 256";
+    e "sa_hs_rq_tail: .skip 256";
+    e "sa_hs_rq_count: .skip 256";
+    e "sa_hs_rq_entries: .skip 32768";
     e "sa_hs_bufcache: .skip 8";
     e "sa_hs_bufcache_lock: .skip 8";
     e "sa_hs_req_server: .skip 512";

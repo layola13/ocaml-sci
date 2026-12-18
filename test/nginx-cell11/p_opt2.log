@@ -1,0 +1,17 @@
+OPT2 start 11:02:56 memavail_kb=1798364
+build rc=0
+link rc=0
+743458be1fb813a8bcb95512a151ab6d  /home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell11/slanginx-P2
+opt2 ready=1 pid=18432
+opt2 churn CHURN n=4000 fails=6 elapsed=11.0s
+{"normal_n": 19, "normal_ok": 19, "max_ms": 298, "slow_outcomes": ["eof", "eof", "eof", "survived_drip", "survived_drip", "survived_drip"]}
+opt2 slowhead6 done
+opt2b ready=1 pid=18474
+opt2b churn CHURN n=4000 fails=13 elapsed=11.7s
+{"normal_n": 19, "normal_ok": 19, "max_ms": 198, "slow_outcomes": ["eof", "eof", "eof", "eof", "eof", "survived_drip"]}
+opt2b slowhead6 done
+147c357246e20621b8edc591a4d714b4  /home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell11/p_opt2_churn.json
+5ffb0614c610bfd8334f8bfb89ce0718  /home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell11/p_opt2_slowhead.json
+5fdce34a3f2395a372e84b4b7bc1024b  /home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell11/p_opt2b_churn.json
+e353184f253bcae0bf1d027fda996420  /home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell11/p_opt2b_slowhead.json
+OPT2 DONE 11:03:45

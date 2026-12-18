@@ -1,0 +1,64 @@
+I1 patch applied
+I1V dune start 05:58:33 memavail_kb=694188
+I1V dune rc=0 05:59:08
+I1V build-asm rc=0 05:59:10
+I1V link rc=0 05:59:11
+2bf484b702fb47f30c9565b4cea759a4  /home/hatch/workspace/ocaml-nginx/cell8-run/slanginx-ours-w1I1
+I1V pipefin start 05:59:11
+I1V pipefin rc=0
+OURS {'pipe2_fin': 2, 'pipe3_fin': 3, 'pipe2_rst': 'rst-closed', 'drip80ms': 'err:OSError', 'silent200ms': True}
+GT9 {'pipe2_fin': 1, 'pipe3_fin': 1, 'pipe2_rst': 'rst-closed', 'drip80ms': 'err:OSError', 'silent200ms': True}
+PIPEFIN DONE
+I1V test_sci start 05:59:12 load=1.75 1.35 0.84
+I1V test_sci rc=1 ok   tls shaped bun asm  455 passed; 1 failed; 0 skipped 
+I1V acceptance start 06:04:21
+I1V acceptance rc=0 pass=49 fail=0
+I1V gtdiff start 06:04:23
+I1V gtdiff rc=0 pass=10 fail=0
+I1V silent start 06:04:26
+I1V silent rc=0 06:04:27
+SILENT arm=ours normal st=200 ok=True wait=0.0s
+SILENT arm=ours silent_closed=20/20 alive=True
+SILENT arm=gt normal st=200 ok=True wait=0.0s
+SILENT arm=gt silent_closed=20/20 alive=True
+SILENT DONE
+I1V stallrepro start 06:04:27
+I1V stallrepro rc=0 06:04:37
+  ss: ESTAB 0      110        127.0.0.1:18094    127.0.0.1:60596 users:(("slanginx-ours-c",pid=4569,fd=14))
+  ss: ESTAB 44     0          127.0.0.1:18094    127.0.0.1:60562 users:(("slanginx-ours-c",pid=4569,fd=9)) 
+  ss: ESTAB 0      0          127.0.0.1:18094    127.0.0.1:60536 users:(("slanginx-ours-c",pid=4569,fd=7)) 
+  ss: ESTAB 0      110        127.0.0.1:18094    127.0.0.1:60588 users:(("slanginx-ours-c",pid=4569,fd=11))
+  ss: ESTAB 0      110        127.0.0.1:18094    127.0.0.1:60582 users:(("slanginx-ours-c",pid=4569,fd=12))
+fresh conn during stall: True
+I1V counter start 06:04:37
+I1V counter ours rc=0
+COUNTER arm=ours oversized_head class=closed-reset wall=0.0s alive=True
+COUNTER arm=ours drip_feed class=closed-reset wall=0.1s alive=True
+COUNTER arm=ours conn65 class=served wall=0.1s alive=True
+COUNTER arm=ours pipeline_burst class=served-50 wall=0.0s alive=True
+I1V counter gt rc=0
+COUNTER arm=gt oversized_head class=closed-reset wall=0.0s alive=True
+COUNTER arm=gt drip_feed class=closed-reset wall=0.2s alive=True
+COUNTER arm=gt conn65 class=served wall=0.0s alive=True
+COUNTER arm=gt pipeline_burst class=served-50 wall=0.0s alive=True
+I1V price start 06:04:38 load=2.06 1.56 1.08
+I1V price rc=0 06:05:59
+c8 pair0 CLK: {"ok": 24000, "bad": 0, "err": 0, "rps": 4332, "cpu_s_per_1k": 0.2017, "utime_s_per_1k": 0.0933, "stime_s_per_1k": 0.1083, "ctxt_vol_per_1k": 2798, "ctxt_inv_per_1k": 673, "threads": 33, "arm": "CLK", "pair": 0}
+c8 pair0 I1: {"ok": 24000, "bad": 0, "err": 0, "rps": 4710, "cpu_s_per_1k": 0.1854, "utime_s_per_1k": 0.085, "stime_s_per_1k": 0.1004, "ctxt_vol_per_1k": 2548, "ctxt_inv_per_1k": 596, "threads": 33, "arm": "I1", "pair": 0}
+c8 pair1 I1: {"ok": 24000, "bad": 0, "err": 0, "rps": 4737, "cpu_s_per_1k": 0.185, "utime_s_per_1k": 0.0887, "stime_s_per_1k": 0.0963, "ctxt_vol_per_1k": 1977, "ctxt_inv_per_1k": 583, "threads": 33, "arm": "I1", "pair": 1}
+c8 pair1 CLK: {"ok": 24000, "bad": 0, "err": 0, "rps": 4688, "cpu_s_per_1k": 0.19, "utime_s_per_1k": 0.0875, "stime_s_per_1k": 0.1025, "ctxt_vol_per_1k": 2477, "ctxt_inv_per_1k": 627, "threads": 33, "arm": "CLK", "pair": 1}
+c32 pair0 CLK: {"ok": 48000, "bad": 0, "err": 0, "rps": 3080, "cpu_s_per_1k": 0.25, "utime_s_per_1k": 0.099, "stime_s_per_1k": 0.151, "ctxt_vol_per_1k": 3744, "ctxt_inv_per_1k": 826, "threads": 33, "arm": "CLK", "pair": 0}
+c32 pair0 I1: {"ok": 48000, "bad": 0, "err": 0, "rps": 3353, "cpu_s_per_1k": 0.2238, "utime_s_per_1k": 0.0929, "stime_s_per_1k": 0.1308, "ctxt_vol_per_1k": 2901, "ctxt_inv_per_1k": 707, "threads": 33, "arm": "I1", "pair": 0}
+c32 pair1 I1: {"ok": 46500, "bad": 0, "err": 1, "rps": 3143, "cpu_s_per_1k": 0.2368, "utime_s_per_1k": 0.0968, "stime_s_per_1k": 0.14, "ctxt_vol_per_1k": 3643, "ctxt_inv_per_1k": 779, "threads": 33, "arm": "I1", "pair": 1}
+c32 pair1 CLK: {"ok": 48000, "bad": 0, "err": 0, "rps": 3480, "cpu_s_per_1k": 0.2158, "utime_s_per_1k": 0.0919, "stime_s_per_1k": 0.124, "ctxt_vol_per_1k": 2501, "ctxt_inv_per_1k": 686, "threads": 33, "arm": "CLK", "pair": 1}
+I1 PRICE DONE
+I1V strace start 06:05:59
+I1V strace rc=0
+CLK serving pid 5229
+CLK workload 24000 0 0
+
+I1 serving pid 5281
+I1 workload 24000 0 0
+
+I1 STRACE DONE
+I1V DONE 06:06:11

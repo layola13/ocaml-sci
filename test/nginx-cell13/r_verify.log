@@ -1,0 +1,51 @@
+RV start 14:48:49 memavail_kb=670884
+RV dune rc=0 14:49:29
+aa2e02a3822b3c059d18b31012f4fcf2  /home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell13/slanginx-R
+ce87f6ba176431d3953846304e14fac7  /home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell12/slanginx-Q
+RV server pid 21331 fds_before=6
+{"normal_n": 20, "normal_ok": 20, "max_ms": 110, "slow_outcomes": ["eof", "eof", "eof", "eof", "eof", "eof"]}
+RV slowhead1 rc=0
+{"normal_n": 20, "normal_ok": 20, "max_ms": 152, "slow_outcomes": ["eof", "eof", "eof", "eof", "eof", "eof"]}
+RV slowhead2 rc=0
+{"normal_n": 20, "normal_ok": 20, "max_ms": 204, "slow_outcomes": ["eof", "eof", "eof", "eof", "eof", "eof"]}
+RV slowhead3 rc=0
+{"head_complete_0.9s": {"outcome": "resp", "head": "HTTP/1.1 200 OK\r\ncontent-lengt", "secs": 0.93}, "head_complete_1.5s": {"outcome": "send_err32", "secs": 1.5}, "slow_body_3s": {"outcome": "send_err32", "at_byte": 1, "secs": 0.6}}
+RV extra rc=0
+RV fds_after=6
+RV range rc=0
+6811b5e631806863036751923186a5a0  /home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell13/probe_range_oursR.json
+6811b5e631806863036751923186a5a0  /home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell12/probe_range_gtQ2.json
+RV churn1 rc=0
+SAMPLES [{'i': 199, 'fds': 6, 'rss_kb': 11208}, {'i': 399, 'fds': 6, 'rss_kb': 11208}, {'i': 599, 'fds': 6, 'rss_kb': 11208}, {'i': 799, 'fds': 6, 'rss_kb': 11208}, {'i': 999, 'fds': 6, 'rss_kb': 11208}, {'i': 1199, 'fds': 6, 'rss_kb': 11208}, {'i': 1399, 'fds': 6, 'rss_kb': 11208}, {'i': 1599, 'fds': 6, 'rss_kb': 11208}, {'i': 1799, 'fds': 6, 'rss_kb': 11208}, {'i': 1999, 'fds': 6, 'rss_kb': 11208}, {'i': 2199, 'fds': 6, 'rss_kb': 11208}, {'i': 2399, 'fds': 6, 'rss_kb': 11208}, {'i': 2599, 'fds': 6, 'rss_kb': 11208}, {'i': 2799, 'fds': 6, 'rss_kb': 11208}, {'i': 2999, 'fds': 6, 'rss_kb': 11208}, {'i': 3199, 'fds': 6, 'rss_kb': 11208}, {'i': 3399, 'fds': 6, 'rss_kb': 11208}, {'i': 3599, 'fds': 6, 'rss_kb': 11208}, {'i': 3799, 'fds': 6, 'rss_kb': 11208}, {'i': 3999, 'fds': 6, 'rss_kb': 11208}]
+RV churn2 rc=0
+SAMPLES [{'i': 199, 'fds': 6, 'rss_kb': 11208}, {'i': 399, 'fds': 6, 'rss_kb': 11208}, {'i': 599, 'fds': 6, 'rss_kb': 11208}, {'i': 799, 'fds': 6, 'rss_kb': 11208}, {'i': 999, 'fds': 6, 'rss_kb': 11208}, {'i': 1199, 'fds': 6, 'rss_kb': 11208}, {'i': 1399, 'fds': 6, 'rss_kb': 11208}, {'i': 1599, 'fds': 6, 'rss_kb': 11208}, {'i': 1799, 'fds': 6, 'rss_kb': 11208}, {'i': 1999, 'fds': 6, 'rss_kb': 11208}, {'i': 2199, 'fds': 6, 'rss_kb': 11208}, {'i': 2399, 'fds': 6, 'rss_kb': 11208}, {'i': 2599, 'fds': 6, 'rss_kb': 11208}, {'i': 2799, 'fds': 6, 'rss_kb': 11208}, {'i': 2999, 'fds': 6, 'rss_kb': 11208}, {'i': 3199, 'fds': 6, 'rss_kb': 11208}, {'i': 3399, 'fds': 6, 'rss_kb': 11208}, {'i': 3599, 'fds': 6, 'rss_kb': 11208}, {'i': 3799, 'fds': 6, 'rss_kb': 11208}, {'i': 3999, 'fds': 6, 'rss_kb': 11208}]
+RV test_sci start 14:50:15
+RV test_sci rc=1 ok   tls shaped bun asm  453 passed; 3 failed; 0 skipped 
+RV acceptance start 14:55:31
+RV acceptance rc=0 pass=49 fail=0
+RV gtdiff start 14:55:33
+RV gtdiff rc=0 pass=10 fail=0
+RV silent start 14:55:37
+RV silent rc=1
+  File "/home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell8/bench_cell8.py", line 88, in start_server
+    raise RuntimeError(f"{arm} server exited rc={p.poll()}")
+RuntimeError: ours server exited rc=-9
+RV stall start 14:56:00
+RV stall rc=1
+  File "/home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell8/bench_cell8.py", line 88, in start_server
+    raise RuntimeError(f"{arm} server exited rc={p.poll()}")
+RuntimeError: ours server exited rc=-9
+RV counter start 14:56:11
+RV counter ours rc=143
+RV counter gt rc=0
+COUNTER arm=gt oversized_head class=closed-reset wall=0.0s alive=True
+COUNTER arm=gt drip_feed class=closed-reset wall=0.3s alive=True
+COUNTER arm=gt conn65 class=served wall=0.0s alive=True
+COUNTER arm=gt pipeline_burst class=served-50 wall=0.0s alive=True
+69af4c82bba763266b18d85e9e33569b  /home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell13/r_slowhead1.json
+b49a42dd1e9ef1bfdbddad32219fad3c  /home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell13/r_slowhead2.json
+63ced2f28b686e50759e08570f6a8fe8  /home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell13/r_slowhead3.json
+a35094ec4ebc198b6c78ffc817f0d7f4  /home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell13/r_extra.json
+2adb8bc7b7e89b386fb1bd00f25cd646  /home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell13/r_churn1.json
+96cab5d9ae34e795e1bb5d4fa752fbe3  /home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell13/r_churn2.json
+RV DONE 15:00:52

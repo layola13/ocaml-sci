@@ -1,0 +1,20 @@
+{
+ "n": 300,
+ "fails": [
+  {
+   "i": 0,
+   "phase": "before-head",
+   "err": "ConnectionResetError(104, 'Connection reset by peer')",
+   "t_s": 0.072
+  }
+ ],
+ "samples": [
+  {
+   "i": 199,
+   "fds": 3,
+   "rss_kb": 2068
+  }
+ ],
+ "elapsed_s": 0.89,
+ "pid": 15658
+}

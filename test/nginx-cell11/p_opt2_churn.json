@@ -1,0 +1,145 @@
+{
+ "n": 4000,
+ "fails": [
+  {
+   "i": 77,
+   "phase": "before-head",
+   "err": "ConnectionResetError(104, 'Connection reset by peer')",
+   "t_s": 0.289
+  },
+  {
+   "i": 315,
+   "phase": "before-head",
+   "err": "ConnectionResetError(104, 'Connection reset by peer')",
+   "t_s": 0.991
+  },
+  {
+   "i": 1212,
+   "phase": "before-head",
+   "err": "ConnectionResetError(104, 'Connection reset by peer')",
+   "t_s": 3.691
+  },
+  {
+   "i": 1508,
+   "phase": "before-head",
+   "err": "ConnectionResetError(104, 'Connection reset by peer')",
+   "t_s": 4.688
+  },
+  {
+   "i": 2577,
+   "phase": "before-head",
+   "err": "ConnectionResetError(104, 'Connection reset by peer')",
+   "t_s": 7.391
+  },
+  {
+   "i": 3326,
+   "phase": "before-head",
+   "err": "ConnectionResetError(104, 'Connection reset by peer')",
+   "t_s": 8.991
+  }
+ ],
+ "samples": [
+  {
+   "i": 199,
+   "fds": 6,
+   "rss_kb": 11120
+  },
+  {
+   "i": 399,
+   "fds": 6,
+   "rss_kb": 11120
+  },
+  {
+   "i": 599,
+   "fds": 6,
+   "rss_kb": 11120
+  },
+  {
+   "i": 799,
+   "fds": 8,
+   "rss_kb": 11120
+  },
+  {
+   "i": 999,
+   "fds": 6,
+   "rss_kb": 11120
+  },
+  {
+   "i": 1199,
+   "fds": 6,
+   "rss_kb": 11120
+  },
+  {
+   "i": 1399,
+   "fds": 6,
+   "rss_kb": 11120
+  },
+  {
+   "i": 1599,
+   "fds": 6,
+   "rss_kb": 11120
+  },
+  {
+   "i": 1799,
+   "fds": 6,
+   "rss_kb": 11120
+  },
+  {
+   "i": 1999,
+   "fds": 6,
+   "rss_kb": 11120
+  },
+  {
+   "i": 2199,
+   "fds": 6,
+   "rss_kb": 11120
+  },
+  {
+   "i": 2399,
+   "fds": 6,
+   "rss_kb": 11120
+  },
+  {
+   "i": 2599,
+   "fds": 6,
+   "rss_kb": 11120
+  },
+  {
+   "i": 2799,
+   "fds": 6,
+   "rss_kb": 11120
+  },
+  {
+   "i": 2999,
+   "fds": 6,
+   "rss_kb": 11120
+  },
+  {
+   "i": 3199,
+   "fds": 6,
+   "rss_kb": 11120
+  },
+  {
+   "i": 3399,
+   "fds": 6,
+   "rss_kb": 11120
+  },
+  {
+   "i": 3599,
+   "fds": 6,
+   "rss_kb": 11120
+  },
+  {
+   "i": 3799,
+   "fds": 6,
+   "rss_kb": 11120
+  },
+  {
+   "i": 3999,
+   "fds": 6,
+   "rss_kb": 11120
+  }
+ ],
+ "elapsed_s": 11.0,
+ "pid": 18432
+}
