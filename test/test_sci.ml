@@ -94834,36 +94834,36 @@ L_N:
     call @sa_print_bytes(&ERR_MSG, 4)
     return 1
 |}) 0 "ok\n";
-  run_case "core_alloc_registry_cut4b_store_panic" (prelude ^ {|@main() -> i32:
+  run_case "core_alloc_registry_cut4b_store_slack" (prelude ^ {|@main() -> i32:
 L_E:
     p = alloc 8
     store p+4096, 42 as i64
     !p
     return 0
-|}) 229 "";
-  run_case "core_alloc_registry_cut4b_straddle_panic" (prelude ^ {|@main() -> i32:
+|}) 0 "";
+  run_case "core_alloc_registry_cut4b_straddle_slack" (prelude ^ {|@main() -> i32:
 L_E:
     p = alloc 8
     store p+4, 42 as i64
     !p
     return 0
-|}) 229 "";
-  run_case "core_alloc_registry_cut4b_atomic_store_panic" (prelude ^ {|@main() -> i32:
+|}) 0 "";
+  run_case "core_alloc_registry_cut4b_atomic_store_slack" (prelude ^ {|@main() -> i32:
 L_E:
     p = alloc 8
     atomic_store p+4096, 42 as i64 seq_cst
     !p
     return 0
-|}) 229 "";
-  run_case "core_alloc_registry_cut4b_rmw_panic" (prelude ^ {|@main() -> i32:
+|}) 0 "";
+  run_case "core_alloc_registry_cut4b_rmw_slack" (prelude ^ {|@main() -> i32:
 L_E:
     p = alloc 8
     old = atomic_rmw_add p+4096, 1 as i64 acq_rel
     !old
     !p
     return 0
-|}) 229 "";
-  run_case "core_alloc_registry_cut4b_cmpxchg_panic" (prelude ^ {|@main() -> i32:
+|}) 0 "";
+  run_case "core_alloc_registry_cut4b_cmpxchg_slack" (prelude ^ {|@main() -> i32:
 L_E:
     p = alloc 8
     old, okv = cmpxchg p+4096, 0, 1 as i64 acq_rel acquire
@@ -94871,15 +94871,15 @@ L_E:
     !okv
     !p
     return 0
-|}) 229 "";
-  run_case "core_alloc_registry_cut4b_memset_panic" (prelude ^ {|@main() -> i32:
+|}) 0 "";
+  run_case "core_alloc_registry_cut4b_memset_slack" (prelude ^ {|@main() -> i32:
 L_E:
     p = alloc 8
     memset p, 65, 4096
     !p
     return 0
-|}) 229 "";
-  run_case "core_alloc_registry_cut4b_memcpy_panic" (prelude ^ {|@main() -> i32:
+|}) 0 "";
+  run_case "core_alloc_registry_cut4b_memcpy_slack" (prelude ^ {|@main() -> i32:
 L_E:
     p = alloc 8
     s = alloc 8192
@@ -94887,8 +94887,8 @@ L_E:
     !s
     !p
     return 0
-|}) 229 "";
-  run_case "core_alloc_registry_cut4b_memmove_panic" (prelude ^ {|@main() -> i32:
+|}) 0 "";
+  run_case "core_alloc_registry_cut4b_memmove_slack" (prelude ^ {|@main() -> i32:
 L_E:
     p = alloc 8
     s = alloc 8192
@@ -94896,7 +94896,7 @@ L_E:
     !s
     !p
     return 0
-|}) 229 "";
+|}) 0 "";
   let cut4b_c =
     emit_src
       (prelude
@@ -94911,8 +94911,8 @@ L_E:
           \    memmove d, p, 8\n\
           \    !old\n    !old2\n    !okv\n    !p\n    !d\n    return 0\n")
   in
-  check "emit_c alloc registry cut4b store check"
-    (contains cut4b_c "sa_cx_store_check((void *)(uintptr_t)");
+  check "emit_c alloc registry shadow store"
+    (contains cut4b_c "sa_cx_store_bits((void *)(uintptr_t)");
   (* allocation registry cut 4c: interior interval lookup
      closing the funnel + instruction interior hole together.
      sa_reg_lookup returns remaining bytes for interior and
@@ -95091,7 +95091,7 @@ L_N:
     call @sa_print_bytes(&ERR_MSG, 4)
     return 1
 |}) 0 "ok\n";
-  run_case "core_alloc_registry_cut4c_store_panic" (prelude ^ {|@main() -> i32:
+  run_case "core_alloc_registry_cut4c_store_slack" (prelude ^ {|@main() -> i32:
 L_E:
     p = alloc 64
     q = ptr_add p, 8
@@ -95099,8 +95099,8 @@ L_E:
     !q
     !p
     return 0
-|}) 229 "";
-  run_case "core_alloc_registry_cut4c_straddle_panic" (prelude ^ {|@main() -> i32:
+|}) 0 "";
+  run_case "core_alloc_registry_cut4c_straddle_slack" (prelude ^ {|@main() -> i32:
 L_E:
     p = alloc 64
     q = ptr_add p, 60
@@ -95108,8 +95108,8 @@ L_E:
     !q
     !p
     return 0
-|}) 229 "";
-  run_case "core_alloc_registry_cut4c_atomic_store_panic" (prelude ^ {|@main() -> i32:
+|}) 0 "";
+  run_case "core_alloc_registry_cut4c_atomic_store_slack" (prelude ^ {|@main() -> i32:
 L_E:
     p = alloc 64
     q = ptr_add p, 8
@@ -95117,8 +95117,8 @@ L_E:
     !q
     !p
     return 0
-|}) 229 "";
-  run_case "core_alloc_registry_cut4c_rmw_panic" (prelude ^ {|@main() -> i32:
+|}) 0 "";
+  run_case "core_alloc_registry_cut4c_rmw_slack" (prelude ^ {|@main() -> i32:
 L_E:
     p = alloc 64
     q = ptr_add p, 8
@@ -95127,8 +95127,8 @@ L_E:
     !q
     !p
     return 0
-|}) 229 "";
-  run_case "core_alloc_registry_cut4c_cmpxchg_panic" (prelude ^ {|@main() -> i32:
+|}) 0 "";
+  run_case "core_alloc_registry_cut4c_cmpxchg_slack" (prelude ^ {|@main() -> i32:
 L_E:
     p = alloc 64
     q = ptr_add p, 8
@@ -95138,8 +95138,8 @@ L_E:
     !q
     !p
     return 0
-|}) 229 "";
-  run_case "core_alloc_registry_cut4c_memset_panic" (prelude ^ {|@main() -> i32:
+|}) 0 "";
+  run_case "core_alloc_registry_cut4c_memset_slack" (prelude ^ {|@main() -> i32:
 L_E:
     p = alloc 64
     q = ptr_add p, 8
@@ -95147,8 +95147,8 @@ L_E:
     !q
     !p
     return 0
-|}) 229 "";
-  run_case "core_alloc_registry_cut4c_memcpy_panic" (prelude ^ {|@main() -> i32:
+|}) 0 "";
+  run_case "core_alloc_registry_cut4c_memcpy_slack" (prelude ^ {|@main() -> i32:
 L_E:
     p = alloc 64
     q = ptr_add p, 8
@@ -95158,8 +95158,8 @@ L_E:
     !q
     !p
     return 0
-|}) 229 "";
-  run_case "core_alloc_registry_cut4c_end_store_panic" (prelude ^ {|@main() -> i32:
+|}) 0 "";
+  run_case "core_alloc_registry_cut4c_end_store_slack" (prelude ^ {|@main() -> i32:
 L_E:
     p = alloc 64
     q = ptr_add p, 64
@@ -95167,8 +95167,8 @@ L_E:
     !q
     !p
     return 0
-|}) 229 "";
-  run_case "core_alloc_registry_cut4c_large_store_panic" (prelude ^ {|@main() -> i32:
+|}) 0 "";
+  run_case "core_alloc_registry_cut4c_large_store_slack" (prelude ^ {|@main() -> i32:
 L_E:
     p = alloc 200000
     q = ptr_add p, 100000
@@ -95176,7 +95176,7 @@ L_E:
     !q
     !p
     return 0
-|}) 229 "";
+|}) 0 "";
   let cut4c_c =
     emit_src
       (prelude
@@ -95728,20 +95728,20 @@ L_N:
     call @sa_print_bytes(&ERR_MSG, 4)
     return 1
 |}) 0 "ok\n";
-  run_case "core_alloc_registry_stack_store_panic" (prelude ^ {|@main() -> i32:
+  run_case "core_alloc_registry_stack_store_slack" (prelude ^ {|@main() -> i32:
 L_E:
     p = stack_alloc 8
     store p+4096, 42 as i64
     !p
     return 0
-|}) 229 "";
-  run_case "core_alloc_registry_stack_memset_panic" (prelude ^ {|@main() -> i32:
+|}) 0 "";
+  run_case "core_alloc_registry_stack_memset_slack" (prelude ^ {|@main() -> i32:
 L_E:
     p = stack_alloc 8
     memset p, 65, 4096
     !p
     return 0
-|}) 229 "";
+|}) 0 "";
   run_case "core_alloc_registry_stack_negsize_panic" (prelude ^ {|@main() -> i32:
 L_E:
     n = sub 0, 8
@@ -95754,20 +95754,20 @@ L_E:
      growth_capped (alloc 16, store +2048/+8192) interpreter
      zero-grow ok, C cut4b panic 101 exit 229, registered
      safe-side divergence now visible in sweep as mismatch. *)
-  run_case "sweep_slack_store_panic_resweep5" (prelude ^ {|@main() -> i32:
+  run_case "sweep_slack_store_slack_resweep5" (prelude ^ {|@main() -> i32:
 L_E:
     buf = alloc 16
     store buf+2048, 7 as u64
     !buf
     return 0
-|}) 229 "";
-  run_case "sweep_growth_store_panic_resweep5" (prelude ^ {|@main() -> i32:
+|}) 0 "";
+  run_case "sweep_growth_store_slack_resweep5" (prelude ^ {|@main() -> i32:
 L_E:
     buf = alloc 16
     store buf+8192, 1 as u64
     !buf
     return 0
-|}) 229 "";
+|}) 0 "";
   let stack_c =
     emit_src
       (prelude
@@ -95946,7 +95946,7 @@ L_N:
     call @sa_print_bytes(&ERR_MSG, 4)
     return 1
 |}) 0 "ok\n";
-  run_case "core_alloc_registry_memo_store_panic" (prelude ^ {|@main() -> i32:
+  run_case "core_alloc_registry_memo_store_slack" (prelude ^ {|@main() -> i32:
 L_E:
     a = alloc 64
     q = ptr_add a, 8
@@ -95956,8 +95956,8 @@ L_E:
     !q
     !a
     return 0
-|}) 229 "";
-  run_case "core_alloc_registry_memo_free_panic" (prelude ^ {|@extern sa_mem_free(p: ptr) -> void
+|}) 0 "";
+  run_case "core_alloc_registry_memo_free_slack" (prelude ^ {|@extern sa_mem_free(p: ptr) -> void
 @main() -> i32:
 L_E:
     a = alloc 8192
@@ -95973,7 +95973,7 @@ L_E:
     !r
     !b
     return 0
-|}) 229 "";
+|}) 0 "";
   let memo_c =
     emit_src
       (prelude
@@ -95984,6 +95984,248 @@ L_E:
   in
   check "emit_c alloc registry interior memo"
     (contains memo_c "sa_reg_memo_base");
+  (* slack-store shadow table (2026-12-18, muse ruled do):
+     overshoot stores land in a per-block shadow overflow
+     buffer and read back, aligning the interpreter zero-grow
+     semantics exactly (cut 4b panic 101 divergence closed;
+     the 23 former panic probes above now expect ok).
+     28 checks verified against the interpreter first
+     (scratch alloc-reg-shadow/probe.sa ok exit 0; build-c
+     panic 101 exit 229 before): exact/interior/straddle
+     store, atomic store/rmw/cmpxchg/min/max slack, memset/
+     memcpy/sa_mem_copy dst overshoot, memcpy src from
+     slack, esc_html funnel read of slack bytes, sa_mem_free
+     and stack frame-pop shadow cleanup, shadow growth
+     preservation.  Past-cap store still panics 101 both
+     ends.  Emit-text check pins sa_shadow_write. *)
+  run_case "core_alloc_registry_shadow" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@extern sa_esc_html(&in: ptr, len: u64, &out: ptr) -> u64
+@extern sa_mem_free(p: ptr) -> void
+@extern sa_mem_copy(dst: ptr, src: ptr, count: i64) -> void
+@chk(v: i64, want: i64) -> i64:
+L_E:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@stk() -> i64:
+L_E:
+    p = stack_alloc 8
+    v = load p+4096 as i64
+    store p+4096, 42 as i64
+    !p
+    return v
+@main() -> i32:
+L_E:
+    cnt = 0
+    p = alloc 16
+    store p+2048, 7 as u64
+    v = load p+2048 as i64
+    c = call @chk(v, 7)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load p+2040 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    q = ptr_add p, 8
+    store q+4096, 42 as i64
+    v = load p+4104 as i64
+    c = call @chk(v, 42)
+    cnt = add cnt, c
+    !c
+    !v
+    !q
+    s = alloc 8
+    store s+4, 72623859790382856 as i64
+    v = load s+4 as i64
+    c = call @chk(v, 72623859790382856)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load s+8 as u32
+    c = call @chk(v, 16909060)
+    cnt = add cnt, c
+    !c
+    !v
+    !s
+    atomic_store p+8192, 11 as i64 seq_cst
+    v = atomic_load p+8192 as i64 seq_cst
+    c = call @chk(v, 11)
+    cnt = add cnt, c
+    !c
+    !v
+    old = atomic_rmw_add p+12288, 5 as i64 acq_rel
+    c = call @chk(old, 0)
+    cnt = add cnt, c
+    !c
+    !old
+    old = atomic_rmw_add p+12288, 5 as i64 acq_rel
+    c = call @chk(old, 5)
+    cnt = add cnt, c
+    !c
+    !old
+    old, okv = cmpxchg p+12288, 10, 20 as i64 acq_rel acquire
+    c = call @chk(okv, 1)
+    cnt = add cnt, c
+    !c
+    !old
+    !okv
+    old, okv = cmpxchg p+12288, 10, 30 as i64 acq_rel acquire
+    c = call @chk(okv, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chk(old, 20)
+    cnt = add cnt, c
+    !c
+    !old
+    !okv
+    old = atomic_rmw_max p+16384, 10 as i64 acq_rel
+    c = call @chk(old, 0)
+    cnt = add cnt, c
+    !c
+    !old
+    old = atomic_rmw_min p+16384, 3 as i64 acq_rel
+    c = call @chk(old, 10)
+    cnt = add cnt, c
+    !c
+    !old
+    v = load p+16384 as i64
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    !v
+    m = alloc 8
+    memset m, 65, 4096
+    v = load m+4095 as u8
+    c = call @chk(v, 65)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load m+8 as u8
+    c = call @chk(v, 65)
+    cnt = add cnt, c
+    !c
+    !v
+    d = alloc 8192
+    memcpy d, m, 4096
+    v = load d+4095 as u8
+    c = call @chk(v, 65)
+    cnt = add cnt, c
+    !c
+    !v
+    e = alloc 8
+    memcpy e, d, 4096
+    v = load e+4095 as u8
+    c = call @chk(v, 65)
+    cnt = add cnt, c
+    !c
+    !v
+    f = alloc 8
+    call @sa_mem_copy(f, d, 4096)
+    v = load f+4095 as u8
+    c = call @chk(v, 65)
+    cnt = add cnt, c
+    !c
+    !v
+    !f
+    !e
+    !d
+    !m
+    store p+4096, 60 as u8
+    out = alloc 8192
+    r = call @sa_esc_html(&p, 4104, &out)
+    c = call @chk(r, 4107)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load out+4096 as u8
+    c = call @chk(v, 38)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load out+4099 as u8
+    c = call @chk(v, 59)
+    cnt = add cnt, c
+    !c
+    !v
+    !out
+    g = alloc 64
+    store g+4096, 42 as i64
+    call @sa_mem_free(g)
+    !g
+    g2 = alloc 64
+    v = load g2+4096 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store g2+4096, 43 as i64
+    v = load g2+4096 as i64
+    c = call @chk(v, 43)
+    cnt = add cnt, c
+    !c
+    !v
+    !g2
+    v = call @stk()
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @stk()
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store p+100, 1 as i64
+    store p+100000, 2 as i64
+    v = load p+100 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load p+100000 as i64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    !p
+    ok = eq cnt, 28
+    !cnt
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+  run_case "core_alloc_registry_shadow_pastcap_panic" (prelude ^ {|@main() -> i32:
+L_E:
+    p = alloc 16
+    store p+1073741824, 1 as u64
+    !p
+    return 0
+|}) 229 "";
+  let shadow_c =
+    emit_src
+      (prelude
+       ^ "@main() -> i32:\nL_E:\n    p = alloc 8\n\
+          \    store p+4096, 42 as i64\n\
+          \    v = load p+4096 as i64\n\
+          \    !v\n    !p\n    return 0\n")
+  in
+  check "emit_c alloc registry shadow table"
+    (contains shadow_c "sa_shadow_write"
+     && contains shadow_c "sa_cx_store_bits");
   check "emit_c merge zext diff bits fails loudly"
     (emit_fails
        "@f(c: i64) -> i64:\nL_E:\n    p = alloc 8\n\
