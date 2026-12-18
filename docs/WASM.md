@@ -1353,3 +1353,39 @@ net_wait interest 校验
 1942/1942，test_wasm
 76/76。详见
 RESULT-WASM-UNIT87.md。
+
+## unit88 性能轮
+
+启动/体积/热路径对
+bear asm 与 sunny-js
+同案测量（tools/
+wasm_cross_bench.py）：
+wasm 体积百字节级
+（asm bin 23KB、js
+442KB），in-process
+热路径与 asm 同档或
+胜，进程级卡 Liftoff
+tier-up 前；启动
+node 地板 85-88ms，
+完整度轮后 pure/ext/
+net 首导入各约
+11ms。优化三节：
+宿主自启用 V8
+compile cache
+（WASM_COMPILE_
+CACHE=0 可关，pure/
+ext 程序省约
+4-5ms）；ext 462
+方法五 chunk 懒代理
+（首呼只建所属
+chunk，env_get
+105.5→99.0ms）；
+发射器内联 ≤8 inst
+单调用点 leaf 函数
+（call20m 进程 net
+81.9→37.7ms，语料
+样本 +0.43%，
+examples 不变）。
+契约项仍等裁决。
+详见
+RESULT-WASM-UNIT88.md。
