@@ -51737,6 +51737,108 @@ L_N:
     call @sa_print_bytes(&ERR_MSG, 4)
     return 1
 |}) 0 "ok\n";
+  (* process argv/str over-read repair: huge slen/clen/flen
+     (2^40) on spawn/spawn_cwd/pty_spawn return interpreter
+     catch-all 6 with out 0 instead of segfaulting in
+     memchr/malloc/memcpy; legit run/wait echo.  Huge argv
+     count is not probed: the interpreter loops on zeroed
+     entries (non-terminating), C caps and returns 6,
+     registered divergence.  Expectations verified against
+     the interpreter (main.exe run ok) before encoding. *)
+  run_case "core_proc_huge_argv" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@const DOT = utf8:"."
+@extern sa_std_process_spawn(argv: ptr, alen: u64, out: ptr) -> i32
+@extern sa_std_process_spawn_cwd(argv: ptr, alen: u64, cwd: ptr, clen: u64, out: ptr) -> i32
+@extern sa_std_process_run(argv: ptr, alen: u64, out: ptr) -> i32
+@extern sa_std_process_wait(h: u64, out: ptr) -> i32
+@extern sa_pty_spawn(file: ptr, flen: u64, argv: ptr, alen: u64, cols: u64, rows: u64, out: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    slot = alloc 8
+    slot2 = alloc 8
+    argv = alloc 64
+    huge = 1099511627776
+    store argv+0, &TRUE as ptr
+    store argv+8, huge as u64
+    store slot+0, 77 as u64
+    r = call @sa_std_process_spawn(argv, 1, slot)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store argv+8, 9 as u64
+    store slot+0, 77 as u64
+    r = call @sa_std_process_spawn_cwd(argv, 1, &DOT, huge, slot)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_pty_spawn(&TRUE, huge, argv, 1, 80, 24, slot)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_std_process_run(argv, 1, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    h = load slot+0 as u64
+    r = call @sa_std_process_wait(h, slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    !h
+    !huge
+    !argv
+    !slot2
+    !slot
+    ok = eq cnt, 9
+    !cnt
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
   (* F-class whole-family inventory pins (2026-12-18): interpreter
      values hand-verified via sa run (cookie parse "a=b" -> handle
      100000 next_handle; sha256 "abc" -> r=0 digest ba7816bf...;
