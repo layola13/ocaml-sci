@@ -99852,6 +99852,92 @@ L_BAD:
     call @sa_print_bytes(&ERR_MSG, 4)
     return 1
 |}) 0 "ok\n";
+  (* resweep18 combo: merge-A same-class arms + repeat
+     readback (merge div unsigned widths both arms, merge
+     zext same bits, repeat:4 byte + trailing NUL;
+     5 checks, expectations verified both ends ok). *)
+  run_case "sweep_combo_resweep18" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@const R4 = repeat:4 of 'B'
+@f(c: i64) -> i64:
+L_E:
+    p = alloc 8
+    store p+0, -7 as i64
+    cond = ne c, 0
+    br cond -> L_A, L_B
+L_A:
+    !cond
+    x = load p+0 as u64
+    jmp L_M
+L_B:
+    !cond
+    x = load p+0 as u32
+    jmp L_M
+L_M:
+    q = div x, 2
+    !x
+    !p
+    return q
+@g(c: i64) -> i64:
+L_E:
+    p = alloc 8
+    store p+0, 255 as u8
+    cond = ne c, 0
+    br cond -> L_A, L_B
+L_A:
+    !cond
+    x = load p+0 as i8
+    jmp L_M
+L_B:
+    !cond
+    x = load p+0 as u8
+    jmp L_M
+L_M:
+    w = zext x as u64
+    !x
+    !p
+    return w
+@main() -> i32:
+L_E:
+    a = call @f(1)
+    b = call @f(0)
+    g = call @g(1)
+    rp = &R4
+    rb = load rp+3 as u8
+    rn = load rp+4 as u8
+    k1 = eq a, 9223372036854775804
+    k2 = eq b, 2147483644
+    k3 = eq g, 255
+    k4 = eq rb, 66
+    k5 = eq rn, 0
+    s1 = add k1, k2
+    s2 = add s1, k3
+    s3 = add s2, k4
+    s = add s3, k5
+    ok = eq s, 5
+    !a
+    !b
+    !g
+    !rb
+    !rn
+    !k1
+    !k2
+    !k3
+    !k4
+    !k5
+    !s1
+    !s2
+    !s3
+    !s
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
   (* fd/parse_float mirror (abort-sentinel eval found 4 names
      outside the ruled stub families): fd_open/fd_read/fd_close
      constant 3/3/0 ignoring args, sa_parse_float trim +
