@@ -2932,17 +2932,19 @@ let emit_c (m : module_) : string =
      sa_reg_init, defined after the const tables).  Read
      funnels stage sub-cap overshoot through a zero-filled
      ring buffer so results match the interpreter zero-grow
-     semantics bit for bit.  Interior pointers and unknown
-     pointers fall back to current behaviour (registered
-     hole); stack_alloc blocks are not registered.  The
-     4-slot ring covers multi-input funnels; staged pointers
+     semantics bit for bit.  Interior pointers resolve
+     through the cut 4c interval index (remaining bytes);
+     unknown pointers fall back to current behaviour
+     (registered hole); stack_alloc blocks are not
+     registered.  The 4-slot ring covers multi-input
+     funnels; staged pointers
      must not be held across more than 3 nested staging
      calls.  Cut 2: sa_cx_out_ok guards write/recv/out
      destinations - a registered block smaller than the cap
      or exact need returns the arm sentinel before any byte
      moves (interpreter zero-grows and succeeds; registered
-     divergence, safe side).  Unknown/interior pointers fall
-     back.  Write-from sources stage like read funnels. *)
+     divergence, safe side).  Unknown pointers fall back.
+     Write-from sources stage like read funnels. *)
   emit
     {|struct sa_reg_ent { void *ptr; uint64_t size; };
 static struct sa_reg_ent *sa_reg_tab SA_UNUSED;
@@ -2974,8 +2976,221 @@ static SA_UNUSED void sa_reg_grow(void) {
   sa_reg_tab = nt;
   sa_reg_cap = ncap;
 }
+static SA_UNUSED int64_t sa_reg_exact(void *p) {
+  if (!p || !sa_reg_cap) return -1;
+  uint64_t j = sa_reg_hash(p) & (sa_reg_cap - 1);
+  while (sa_reg_tab[j].ptr) {
+    if (sa_reg_tab[j].ptr == p) return (int64_t)sa_reg_tab[j].size;
+    j = (j + 1) & (sa_reg_cap - 1);
+  }
+  return -1;
+}
+/* Cut 4c: interior interval lookup.  sa_reg_lookup now
+   answers remaining bytes for any pointer inside (or at
+   the end of) a registered block, not only the exact base,
+   so cut 1 staging, cut 2 out-guard, cut 4a load-zero and
+   cut 4b store panic all apply at interior bases -- the
+   funnel and instruction interior holes close together.
+   Index shape priced in the cut 4 evaluation: page radix
+   cheapest (2.0x vs 5.9x sorted-array binary search, 3.5x
+   exact-base interior miss).  Blocks up to 64 KiB register
+   one entry per spanned 4 KiB page (end page included so
+   end pointers resolve) in an open-addressing page hash;
+   larger blocks go to a base-sorted list searched by
+   binary search, so registration never pays per page on
+   a huge block.  Exact-base hash stays the fast path and
+   wins over an interval end match (adjacent blocks).
+   Live registered intervals are disjoint except identical
+   base (distinct allocations / const arrays; retained
+   helper buffers stay allocated), so the first containing
+   entry is the block.  Unknown pointers (host, libc,
+   stack_alloc) still fall back bare: a past-end pointer
+   formed by arithmetic (base + 4096 on an 8-byte block,
+   then dereferenced at offset 0) is indistinguishable
+   from a host pointer and remains the registered hole.
+   Registry tables are malloc'd and old tables leaked on
+   grow, same alloc/free accounting as the exact table. */
+struct sa_reg_page_ent { uint64_t page; void *base;
+                         uint64_t size; };
+static struct sa_reg_page_ent *sa_reg_ptab SA_UNUSED;
+static uint64_t sa_reg_pcap SA_UNUSED;
+static uint64_t sa_reg_pn SA_UNUSED;
+static struct sa_reg_ent *sa_reg_large SA_UNUSED;
+static uint64_t sa_reg_large_n SA_UNUSED;
+static uint64_t sa_reg_large_cap SA_UNUSED;
+#define SA_REG_PAGE_SHIFT 12
+#define SA_REG_LARGE_MIN 65536ULL
+static SA_UNUSED uint64_t sa_reg_page_hash(uint64_t page) {
+  uint64_t x = page * 2654435761ULL;
+  return x ^ (x >> 29);
+}
+static SA_UNUSED void sa_reg_page_grow(void) {
+  uint64_t ncap = sa_reg_pcap ? sa_reg_pcap * 2 : 256;
+  struct sa_reg_page_ent *nt = (struct sa_reg_page_ent *)
+    malloc((size_t)ncap * sizeof *nt);
+  if (!nt) return;
+  memset(nt, 0, (size_t)ncap * sizeof *nt);
+  sa_reg_pn = 0;
+  for (uint64_t i = 0; i < sa_reg_pcap; i++) {
+    void *b = sa_reg_ptab[i].base;
+    if (b && b != (void *)(uintptr_t)1) {
+      uint64_t j = sa_reg_page_hash(sa_reg_ptab[i].page) &
+                   (ncap - 1);
+      while (nt[j].base) j = (j + 1) & (ncap - 1);
+      nt[j] = sa_reg_ptab[i];
+      sa_reg_pn++;
+    }
+  }
+  sa_reg_ptab = nt;
+  sa_reg_pcap = ncap;
+}
+static SA_UNUSED void sa_reg_page_add(uint64_t page, void *base,
+                                      uint64_t size) {
+  uint64_t j, tomb = UINT64_MAX;
+  if (!sa_reg_pcap || (sa_reg_pn + 1) * 2 > sa_reg_pcap)
+    sa_reg_page_grow();
+  if (!sa_reg_pcap) return;
+  j = sa_reg_page_hash(page) & (sa_reg_pcap - 1);
+  while (sa_reg_ptab[j].base) {
+    if (sa_reg_ptab[j].base == (void *)(uintptr_t)1) {
+      if (tomb == UINT64_MAX) tomb = j;
+    } else if (sa_reg_ptab[j].page == page &&
+               sa_reg_ptab[j].base == base) {
+      sa_reg_ptab[j].size = size;
+      return;
+    }
+    j = (j + 1) & (sa_reg_pcap - 1);
+  }
+  if (tomb != UINT64_MAX) j = tomb;
+  else sa_reg_pn++;
+  sa_reg_ptab[j].page = page;
+  sa_reg_ptab[j].base = base;
+  sa_reg_ptab[j].size = size;
+}
+static SA_UNUSED void sa_reg_page_remove(uint64_t page,
+                                         void *base) {
+  uint64_t j;
+  if (!sa_reg_pcap) return;
+  j = sa_reg_page_hash(page) & (sa_reg_pcap - 1);
+  while (sa_reg_ptab[j].base) {
+    if (sa_reg_ptab[j].base == base &&
+        sa_reg_ptab[j].page == page) {
+      sa_reg_ptab[j].base = (void *)(uintptr_t)1;
+      sa_reg_ptab[j].size = 0;
+      return;
+    }
+    j = (j + 1) & (sa_reg_pcap - 1);
+  }
+}
+static SA_UNUSED void sa_reg_large_add(void *base,
+                                       uint64_t size) {
+  uint64_t lo = 0, hi = sa_reg_large_n;
+  while (lo < hi) {
+    uint64_t mid = lo + (hi - lo) / 2;
+    if ((uintptr_t)sa_reg_large[mid].ptr < (uintptr_t)base)
+      lo = mid + 1;
+    else hi = mid;
+  }
+  if (lo < sa_reg_large_n && sa_reg_large[lo].ptr == base) {
+    sa_reg_large[lo].size = size;
+    return;
+  }
+  if (sa_reg_large_n == sa_reg_large_cap) {
+    uint64_t ncap = sa_reg_large_cap ? sa_reg_large_cap * 2 : 16;
+    struct sa_reg_ent *nt = (struct sa_reg_ent *)
+      malloc((size_t)ncap * sizeof *nt);
+    if (!nt) return;
+    if (sa_reg_large_n)
+      memcpy(nt, sa_reg_large,
+             (size_t)sa_reg_large_n * sizeof *nt);
+    sa_reg_large = nt;
+    sa_reg_large_cap = ncap;
+  }
+  memmove(&sa_reg_large[lo + 1], &sa_reg_large[lo],
+          (size_t)(sa_reg_large_n - lo) * sizeof *sa_reg_large);
+  sa_reg_large[lo].ptr = base;
+  sa_reg_large[lo].size = size;
+  sa_reg_large_n++;
+}
+static SA_UNUSED void sa_reg_large_remove(void *base) {
+  uint64_t lo = 0, hi = sa_reg_large_n;
+  while (lo < hi) {
+    uint64_t mid = lo + (hi - lo) / 2;
+    if ((uintptr_t)sa_reg_large[mid].ptr < (uintptr_t)base)
+      lo = mid + 1;
+    else hi = mid;
+  }
+  if (lo < sa_reg_large_n && sa_reg_large[lo].ptr == base) {
+    memmove(&sa_reg_large[lo], &sa_reg_large[lo + 1],
+            (size_t)(sa_reg_large_n - lo - 1) *
+              sizeof *sa_reg_large);
+    sa_reg_large_n--;
+  }
+}
+static SA_UNUSED void sa_reg_interval_add(void *p,
+                                          uint64_t size) {
+  uintptr_t a = (uintptr_t)p;
+  if (size > SA_REG_LARGE_MIN) {
+    sa_reg_large_add(p, size);
+    return;
+  }
+  uint64_t first = (uint64_t)(a >> SA_REG_PAGE_SHIFT);
+  uint64_t last = (uint64_t)((a + size) >> SA_REG_PAGE_SHIFT);
+  for (uint64_t pg = first; pg <= last; pg++)
+    sa_reg_page_add(pg, p, size);
+}
+static SA_UNUSED void sa_reg_interval_remove(void *p,
+                                             uint64_t size) {
+  uintptr_t a = (uintptr_t)p;
+  if (size > SA_REG_LARGE_MIN) {
+    sa_reg_large_remove(p);
+    return;
+  }
+  uint64_t first = (uint64_t)(a >> SA_REG_PAGE_SHIFT);
+  uint64_t last = (uint64_t)((a + size) >> SA_REG_PAGE_SHIFT);
+  for (uint64_t pg = first; pg <= last; pg++)
+    sa_reg_page_remove(pg, p);
+}
+static SA_UNUSED int64_t sa_reg_interior(void *p) {
+  uintptr_t a = (uintptr_t)p;
+  if (sa_reg_pcap) {
+    uint64_t page = (uint64_t)(a >> SA_REG_PAGE_SHIFT);
+    uint64_t j = sa_reg_page_hash(page) & (sa_reg_pcap - 1);
+    while (sa_reg_ptab[j].base) {
+      void *b = sa_reg_ptab[j].base;
+      if (b != (void *)(uintptr_t)1 &&
+          sa_reg_ptab[j].page == page &&
+          (uintptr_t)b < a &&
+          a - (uintptr_t)b <= sa_reg_ptab[j].size)
+        return (int64_t)(sa_reg_ptab[j].size -
+                         (uint64_t)(a - (uintptr_t)b));
+      j = (j + 1) & (sa_reg_pcap - 1);
+    }
+  }
+  if (sa_reg_large_n) {
+    uint64_t lo = 0, hi = sa_reg_large_n;
+    while (lo < hi) {
+      uint64_t mid = lo + (hi - lo) / 2;
+      if ((uintptr_t)sa_reg_large[mid].ptr < a) lo = mid + 1;
+      else hi = mid;
+    }
+    if (lo > 0) {
+      void *b = sa_reg_large[lo - 1].ptr;
+      if (a - (uintptr_t)b <= sa_reg_large[lo - 1].size)
+        return (int64_t)(sa_reg_large[lo - 1].size -
+                         (uint64_t)(a - (uintptr_t)b));
+    }
+  }
+  return -1;
+}
 static SA_UNUSED void sa_reg_add(void *p, uint64_t size) {
+  int64_t old;
   if (!p) return;
+  old = sa_reg_exact(p);
+  if (old >= 0 && (uint64_t)old != size)
+    sa_reg_interval_remove(p, (uint64_t)old);
+  if (old < 0 || (uint64_t)old != size)
+    sa_reg_interval_add(p, size);
   if (!sa_reg_cap || (sa_reg_n + 1) * 2 > sa_reg_cap) sa_reg_grow();
   if (!sa_reg_cap) return;
   uint64_t j = sa_reg_hash(p) & (sa_reg_cap - 1);
@@ -2987,7 +3202,11 @@ static SA_UNUSED void sa_reg_add(void *p, uint64_t size) {
   sa_reg_tab[j].size = size;
 }
 static SA_UNUSED void sa_reg_remove(void *p) {
-  if (!p || !sa_reg_cap) return;
+  int64_t old;
+  if (!p) return;
+  old = sa_reg_exact(p);
+  if (old >= 0) sa_reg_interval_remove(p, (uint64_t)old);
+  if (!sa_reg_cap) return;
   uint64_t j = sa_reg_hash(p) & (sa_reg_cap - 1);
   while (sa_reg_tab[j].ptr) {
     if (sa_reg_tab[j].ptr == p) {
@@ -2999,15 +3218,12 @@ static SA_UNUSED void sa_reg_remove(void *p) {
   }
 }
 static SA_UNUSED int64_t sa_reg_lookup(void *p) {
+  int64_t exact;
   if (!p) return -1;
   if (!sa_reg_ready) { sa_reg_ready = 1; sa_reg_init(); }
-  if (!sa_reg_cap) return -1;
-  uint64_t j = sa_reg_hash(p) & (sa_reg_cap - 1);
-  while (sa_reg_tab[j].ptr) {
-    if (sa_reg_tab[j].ptr == p) return (int64_t)sa_reg_tab[j].size;
-    j = (j + 1) & (sa_reg_cap - 1);
-  }
-  return -1;
+  exact = sa_reg_exact(p);
+  if (exact >= 0) return exact;
+  return sa_reg_interior(p);
 }
 static SA_UNUSED void *sa_reg_alloc(uint64_t size) {
   void *p = calloc(1, (size_t)(size ? size : 1));
@@ -3046,8 +3262,9 @@ static SA_UNUSED int sa_cx_out_ok(const void *p, int64_t need) {
    Exact-base registered block: in-bounds bytes read raw, the
    past-end part zero-fills (interpreter zero-grow, exact);
    negative / past-cap offsets panic 101 like check_bounds;
-   null base panics 101.  Interior/unknown bases fall back
-   to the bare dereference (registered hole, cut 4c).
+   null base panics 101.  Interior bases resolve through
+   the cut 4c interval index; unknown bases fall back to
+   the bare dereference (registered hole).
    Atomic in-bounds/unknown keep __atomic_load_n; a
    straddling/overshoot atomic load reads the in-bounds part
    non-atomically (slack bytes are zero in the interpreter;
@@ -3106,8 +3323,9 @@ static SA_UNUSED uint64_t sa_cx_atomic_load_bits(void *base,
    interpreter's own past-cap shape, safe side, registered
    divergence same family as cut 2 sentinel.  Null base
    panics 101 like cut 4a load; zero-length dst arms are
-   a no-op.  Interior/unknown bases fall back bare
-   (registered hole, cut 4c). */
+   a no-op.  Interior bases resolve through the cut 4c
+   interval index; unknown bases fall back bare
+   (registered hole). */
 static SA_UNUSED void sa_cx_store_check(void *base, int64_t off,
                                         int64_t need) {
   int64_t avail;
@@ -41887,8 +42105,16 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
       "sa_reg_n"; "sa_reg_ready"; "sa_reg_init"; "sa_reg_hash";
       "sa_reg_grow"; "sa_reg_add"; "sa_reg_remove";
       "sa_reg_lookup"; "sa_reg_alloc"; "sa_reg_free";
+      "sa_reg_exact"; "sa_reg_interior"; "sa_reg_page_ent";
+      "sa_reg_ptab"; "sa_reg_pcap"; "sa_reg_pn";
+      "sa_reg_large"; "sa_reg_large_n"; "sa_reg_large_cap";
+      "sa_reg_page_hash"; "sa_reg_page_grow";
+      "sa_reg_page_add"; "sa_reg_page_remove";
+      "sa_reg_large_add"; "sa_reg_large_remove";
+      "sa_reg_interval_add"; "sa_reg_interval_remove";
       "sa_stage_buf"; "sa_stage_cap"; "sa_stage_next";
-      "sa_cx_stage" ]
+      "sa_cx_stage"; "sa_cx_out_ok"; "sa_cx_load_bits";
+      "sa_cx_atomic_load_bits"; "sa_cx_store_check" ]
     @ (if core2_present then
          [ "sa_cx_slice"; "sa_cx_parse_ipv4"; "sa_cx_parse_port";
            "sa_cx_hex_group"; "sa_cx_split"; "sa_cx_expand_side";
