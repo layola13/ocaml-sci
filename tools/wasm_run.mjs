@@ -231,6 +231,9 @@ const loadExt = () => {
     writeOut, callEntry, sleepMs, fmtHandle, hostMalloc, handles,
     allocHandle: () => nextHandle++, env, Z, OS, FS, fsFiles,
     getMemory: () => memory,
+    // unit 41: process family rides the bridge worker (real
+    // children); lazy require keeps bridge parse off ext load
+    procRpc: (req) => require("./wasm_net_bridge.mjs").rpc(req),
   };
   Object.assign(envTarget, makeExtEnv(H));
   noteAllocSize = H.noteAllocSize;
@@ -285,7 +288,7 @@ const loadNet = () => {
     fsFiles, FS,
   }));
 };
-const NET_NAME = /^(sa_http_|sa_net_|sa_netx_|sa_std_(?!compress_|multipart_))/;
+const NET_NAME = /^(sa_http_|sa_net_|sa_netx_|sa_std_(?!compress_|multipart_|process_))/;
 // Pure names (unit 29): http2 pure + quic/http3 missing-library
 // surface; http2 client_request stays net (real h2c connection).
 const PURE_NAME = /^sa_std_(quic_|http3_|http2_(?!client_request))/;
@@ -313,7 +316,8 @@ const mod = new WebAssembly.Module(bytes);
 // WASM_NET_EAGER=0 restores lazy start (A/B measurement).
 if (process.env.WASM_NET_EAGER !== "0" &&
     WebAssembly.Module.imports(mod).some((i) =>
-      NET_NAME.test(i.name) && !PURE_NAME.test(i.name) &&
+      (NET_NAME.test(i.name) || i.name.startsWith("sa_std_process_")) &&
+      !PURE_NAME.test(i.name) &&
       // unit 35: core names matching the net pattern (today only
       // sa_std_println) never rpc; spawning for them cost a
       // host_text-class program ~15ms of worker boot + exit delay

@@ -8,7 +8,7 @@ export function makeExtEnv(H) {
   const { memBytes, memStr, hostAlloc, storeU64, storeU32, loadU64,
           loadU32, writeOut, callEntry, sleepMs, fmtHandle,
           hostMalloc, handles, allocHandle, env, Z, OS, FS, fsFiles,
-          getMemory } = H;
+          getMemory, procRpc } = H;
   const memory = { get buffer() { return getMemory().buffer; } };
   const allocSizes = new Map();   // ptr(BigInt) -> length
   const chans = new Map();        // id -> {q:[], cap, closed}
@@ -634,6 +634,15 @@ export function makeExtEnv(H) {
       const getFile = (h) => fsFiles.get(Number(h)) ?? null;
       const readInto = (f, bufPtr, cap) => {
         if (cap <= 0) return 0;
+        if (f.proc) { // unit 41: child stdio pipe handle
+          const r = procRpc({ op: "proc_read", id: f.proc.wid,
+            which: f.proc.which === "err" ? 1 : 0, max: cap });
+          if (r.error) { const e = new Error(r.error); e.code = r.error; throw e; }
+          const data = Buffer.from(r.data, "base64");
+          if (data.length)
+            new Uint8Array(memory.buffer).set(data, Number(bufPtr));
+          return data.length;
+        }
         const buf = Buffer.alloc(cap);
         const n = FS().readSync(f.fd, buf, 0, cap, f.pos ?? 0);
         f.pos = (f.pos ?? 0) + n;
@@ -643,6 +652,12 @@ export function makeExtEnv(H) {
         return n;
       };
       const writeAll = (f, data) => {
+        if (f.proc) { // unit 41: child stdin pipe handle
+          const r = procRpc({ op: "proc_write", id: f.proc.wid,
+            data: Buffer.from(data).toString("base64") });
+          if (r.error) { const e = new Error(r.error); e.code = r.error; throw e; }
+          return;
+        }
         let off = 0;
         while (off < data.length) {
           const n = FS().writeSync(f.fd, data, off, data.length - off,
@@ -699,6 +714,11 @@ export function makeExtEnv(H) {
           const f = getFile(h);
           if (!f) return 2n;
           fsFiles.delete(Number(h));
+          if (f.proc) {
+            if (f.proc.which === "in")
+              procRpc({ op: "proc_stdin_close", id: f.proc.wid });
+            return 0n;
+          }
           try { FS().closeSync(f.fd); } catch {}
           return 0n;
         },
@@ -834,6 +854,12 @@ export function makeExtEnv(H) {
         sa_std_fs_file_write(h, ptr, len, outN) {
           const f = getFile(h); if (!f) return 2n;
           try {
+            if (f.proc) {
+              writeAll(f, memBytes(ptr, len));
+              if (outN !== 0n && outN !== undefined)
+                storeU64(outN, BigInt(len));
+              return 0n;
+            }
             const n = FS().writeSync(f.fd, memBytes(ptr, len), 0,
                                      Number(len), f.pos ?? 0);
             f.pos = (f.pos ?? 0) + n;
@@ -1182,6 +1208,232 @@ export function makeExtEnv(H) {
             return 0n;
           } catch (e) { return errCode(e); }
         },
+      };
+    })(),
+    // ---- unit 41: sa_std_process family, interp semantics.
+    // Real children live in the bridge worker (node spawn);
+    // status codes mirror fs_err_code (1 inval / 2 bad handle /
+    // 3 not found / 4 permission / 5 nomem / 6 other), out-params
+    // zeroed first where interp does so. Raw status = waitpid
+    // encoding (exit<<8 | signal); core-dump bit and stopped
+    // status are not observable via node and stay 0/-1.
+    ...(() => {
+      const errCode = (e) => ({ ENOENT: 3n, EACCES: 4n, EPERM: 4n,
+        EINVAL: 1n, EFAULT: 1n, EBADF: 2n, ENOMEM: 5n }[e?.code] ?? 6n);
+      const procs = new Map();   // handle -> {wid,pid,pgid,pidfd,status}
+      const pidfds = new Map();  // pidfd handle -> proc handle
+      const rpc = (req) => {
+        const r = procRpc(req);
+        if (r.error) { const e = new Error(r.message || r.error);
+                       e.code = r.error; throw e; }
+        return r;
+      };
+      const parseArgv = (ptr, len) => {
+        const argv = [];
+        for (let i = 0; i < Number(len); i++) {
+          const sp = loadU64(BigInt(ptr) + BigInt(i * 16));
+          const sl = loadU64(BigInt(ptr) + BigInt(i * 16 + 8));
+          argv.push(memStr(sp, sl));
+        }
+        return argv;
+      };
+      const spawnCommon = (o) => {
+        const r = rpc({ op: "proc_spawn", argv: o.argv, cwd: o.cwd ?? null,
+          arg0: o.arg0 ?? null, pgid: o.pgid ?? null,
+          setsid: !!o.setsid, uid: o.uid ?? null, gid: o.gid ?? null,
+          groups: o.groups ?? null, chroot: o.chroot ?? null,
+          mode: o.mode, env: process.env });
+        const h = allocHandle();
+        const st = { wid: r.id, pid: r.pid, pgid: r.pgid,
+                     pidfd: -1, status: null, mode: o.mode };
+        procs.set(h, st);
+        if (o.createPidfd) {
+          const pf = allocHandle();
+          pidfds.set(pf, h);
+          st.pidfd = pf;
+        }
+        return [h, st];
+      };
+      const waitRaw = (st) => {
+        if (st.status !== null) return st.status;
+        const r = rpc({ op: "proc_wait", id: st.wid });
+        if (r.timeout) { const e = new Error("wait cap");
+                         e.code = "EIO"; throw e; }
+        st.status = r.raw;
+        return r.raw;
+      };
+      const exitCodeOfRaw = (raw) => {
+        const lo = raw & 0x7F;
+        if (lo === 0) return (raw >> 8) & 0xFF;
+        if (lo === 0x7F) return (raw & 0xFF) === 0x7F ? 130 : 127;
+        return 128 + lo;
+      };
+      const getProc = (h) => procs.get(Number(h)) ?? null;
+      const spawnOut = (argvPtr, argvLen, cwd, mode, out) => {
+        storeU64(out, 0n);
+        try {
+          const argv = parseArgv(argvPtr, argvLen);
+          if (!argv.length) return 1n;
+          const [h, st] = spawnCommon({ argv, cwd, mode });
+          storeU64(out, BigInt(h));
+          return [0n, st];
+        } catch (e) { return errCode(e); }
+      };
+      // run variants: mode 1 pipes + blocking wait before return
+      const runOut = (argvPtr, argvLen, cwd, out) => {
+        storeU64(out, 0n);
+        try {
+          const argv = parseArgv(argvPtr, argvLen);
+          if (!argv.length) return 1n;
+          const [h, st] = spawnCommon({ argv, cwd, mode: 1 });
+          waitRaw(st);
+          storeU64(out, BigInt(h));
+          return 0n;
+        } catch (e) { return errCode(e); }
+      };
+      const waitCommon = (h, rawMode, out) => {
+        const st = getProc(h);
+        if (!st) return 2n;
+        try {
+          const raw = waitRaw(st);
+          storeU32(out, rawMode ? raw : exitCodeOfRaw(raw));
+          return 0n;
+        } catch (e) { return errCode(e); }
+      };
+      const tryWaitCommon = (h, rawMode, ready, out) => {
+        const st = getProc(h);
+        if (!st) return 2n;
+        try {
+          let raw = st.status;
+          if (raw === null) {
+            const r = rpc({ op: "proc_try", id: st.wid });
+            if (r.ready) { raw = r.raw; st.status = raw; }
+          }
+          storeU32(ready, raw !== null ? 1 : 0);
+          if (raw !== null)
+            storeU32(out, rawMode ? raw : exitCodeOfRaw(raw));
+          return 0n;
+        } catch (e) { return errCode(e); }
+      };
+      const signalCommon = (h, sig, group) => {
+        const st = getProc(h);
+        if (!st) return 2n;
+        if (group && st.pgid < 0) return 2n;
+        try {
+          rpc({ op: "proc_signal", id: st.wid, sig: Number(sig),
+                group: !!group });
+          return 0n;
+        } catch (e) { return errCode(e); }
+      };
+      const killCommon = (h, group) => {
+        const st = getProc(h);
+        if (!st) return 2n;
+        if (group && st.pgid < 0) return 2n;
+        try {
+          try {
+            rpc({ op: "proc_signal", id: st.wid, sig: 9, group: !!group });
+          } catch (e) { if (e.code !== "ESRCH") throw e; }
+          try { waitRaw(st); } catch {}
+          return 0n;
+        } catch (e) { return errCode(e); }
+      };
+      const readPipe = (h, which, buf, cap, outN) => {
+        const st = getProc(h);
+        if (!st) return 2n;
+        if (st.mode === 0) return 2n;
+        try {
+          const r = rpc({ op: "proc_read", id: st.wid, which,
+                          max: Number(cap) });
+          const data = Buffer.from(r.data, "base64");
+          if (data.length)
+            new Uint8Array(memory.buffer).set(data, Number(buf));
+          storeU64(outN, BigInt(data.length));
+          return 0n;
+        } catch { return 6n; }
+      };
+      return {
+        sa_std_process_run(argv, alen, out) {
+          return runOut(argv, alen, null, out);
+        },
+        sa_std_process_spawn(argv, alen, out) {
+          const r = spawnOut(argv, alen, null, 0, out);
+          return Array.isArray(r) ? r[0] : r;
+        },
+        sa_std_process_run_cwd(argv, alen, cwd, clen, out) {
+          return runOut(argv, alen, memStr(cwd, clen), out);
+        },
+        sa_std_process_spawn_cwd(argv, alen, cwd, clen, out) {
+          const r = spawnOut(argv, alen, memStr(cwd, clen), 0, out);
+          return Array.isArray(r) ? r[0] : r;
+        },
+        sa_std_process_child_id(h, out) {
+          storeU32(out, 0);
+          const st = getProc(h);
+          if (!st) return 2n;
+          storeU32(out, st.pid);
+          return 0n;
+        },
+        sa_std_process_wait(h, out) { return waitCommon(h, false, out); },
+        sa_std_process_wait_raw(h, out) { return waitCommon(h, true, out); },
+        sa_std_process_try_wait(h, ready, out) {
+          return tryWaitCommon(h, false, ready, out);
+        },
+        sa_std_process_try_wait_raw(h, ready, out) {
+          return tryWaitCommon(h, true, ready, out);
+        },
+        sa_std_process_kill(h) { return killCommon(h, false); },
+        sa_std_process_send_signal(h, sig) {
+          return signalCommon(h, sig, false);
+        },
+        sa_std_process_send_process_group_signal(h, sig) {
+          return signalCommon(h, sig, true);
+        },
+        sa_std_process_kill_process_group(h) {
+          return killCommon(h, true);
+        },
+        sa_std_process_exit_status_code(raw) {
+          return BigInt(exitCodeOfRaw(Number(raw)));
+        },
+        sa_std_process_exit_status_signal(raw) {
+          const lo = Number(raw) & 0x7F;
+          return BigInt(lo !== 0 && lo !== 0x7F ? lo : -1);
+        },
+        sa_std_process_exit_status_core_dumped(raw) {
+          const r = Number(raw), lo = r & 0x7F;
+          return BigInt(lo !== 0 && lo !== 0x7F && (r & 0x80) ? 1 : 0);
+        },
+        sa_std_process_exit_status_stopped_signal(raw) {
+          const r = Number(raw);
+          return BigInt((r & 0xFF) === 0x7F ? (r >> 8) & 0xFF : -1);
+        },
+        sa_std_process_exit_status_continued(raw) {
+          return BigInt(Number(raw) === 0xFFFF ? 1 : 0);
+        },
+        sa_std_process_read_stdout(h, buf, cap, outN) {
+          return readPipe(h, 0, buf, cap, outN);
+        },
+        sa_std_process_read_stderr(h, buf, cap, outN) {
+          return readPipe(h, 1, buf, cap, outN);
+        },
+        sa_std_process_close(h) {
+          const hn = Number(h);
+          if (pidfds.has(hn)) { pidfds.delete(hn); return 0n; }
+          const st = getProc(h);
+          if (!st) return 2n;
+          if (st.pidfd >= 0) pidfds.delete(st.pidfd);
+          procs.delete(hn);
+          try { rpc({ op: "proc_close", id: st.wid }); } catch {}
+          return 0n;
+        },
+        sa_std_process_abort() { throw { __wasm_exit: 134 }; },
+        sa_std_process_id: () => BigInt(process.pid),
+        sa_std_process_parent_id: () => BigInt(process.ppid),
+        sa_std_process_user_id: () => BigInt(process.getuid()),
+        sa_std_process_group_id: () => BigInt(process.getgid()),
+        // shared with 41b/41c subsections below via closure
+        __proc: { procs, pidfds, rpc, parseArgv, spawnCommon, waitRaw,
+                  exitCodeOfRaw, getProc, errCode, waitCommon,
+                  tryWaitCommon, signalCommon, killCommon },
       };
     })(),
 

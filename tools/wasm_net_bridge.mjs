@@ -29,6 +29,7 @@ let nextId = 1;
 const conns = new Map();   // id -> {sock, buf, eof, err, waiters:[]}
 const servers = new Map(); // id -> {srv, queue:[], waiters:[], err}
 const udps = new Map();    // id -> {sock, queue:[], waiters:[], peer}
+const procs = new Map();   // id -> child process entry (unit 41)
 const addrOf = (a) => a && a.address !== undefined
   ? { address: a.address, port: a.port, family: a.family } : null;
 function wake(c) { const w = c.waiters.splice(0); for (const f of w) f(); }
@@ -460,6 +461,114 @@ async function handle(req) {
         throw Object.assign(new Error(r.message || r.error),
                             { code: r.error });
       return { left, right };
+    }
+    case "proc_spawn": {
+      // unit 41: real child processes for sa_std_process family.
+      // groups/chroot have no node spawn API: loud EPERM, never faked.
+      if (req.groups || req.chroot)
+        throw Object.assign(new Error("groups/chroot unsupported"),
+                            { code: "EPERM" });
+      const { spawn } = require("node:child_process");
+      const detached = !!req.setsid || req.pgid === 0;
+      const opts = { detached, env: req.env || process.env,
+        stdio: req.mode === 0 ? "inherit"
+          : req.mode === 1 ? ["inherit", "pipe", "pipe"]
+          : ["pipe", "pipe", "pipe"] };
+      if (req.cwd) opts.cwd = req.cwd;
+      if (req.arg0) opts.argv0 = req.arg0;
+      if (req.uid !== undefined && req.uid !== null) opts.uid = req.uid;
+      if (req.gid !== undefined && req.gid !== null) opts.gid = req.gid;
+      const child = spawn(req.argv[0], req.argv.slice(1), opts);
+      const id = nextId++;
+      const p = { child, pid: child.pid ?? -1,
+        pgid: detached ? (child.pid ?? -1)
+          : (req.pgid !== undefined && req.pgid !== null ? req.pgid : -1),
+        out: Buffer.alloc(0), err: Buffer.alloc(0),
+        outEof: req.mode === 0, errEof: req.mode === 0,
+        status: null, waiters: [] };
+      if (child.stdout) {
+        child.stdout.on("data", (d) => {
+          p.out = Buffer.concat([p.out, d]); wake(p); });
+        child.stdout.on("end", () => { p.outEof = true; wake(p); });
+      }
+      if (child.stderr) {
+        child.stderr.on("data", (d) => {
+          p.err = Buffer.concat([p.err, d]); wake(p); });
+        child.stderr.on("end", () => { p.errEof = true; wake(p); });
+      }
+      if (child.stdin) child.stdin.on("error", () => {});
+      child.on("exit", (code, signal) => {
+        p.status = signal
+          ? (require("node:os").constants.signals[signal] || 0)
+          : ((code || 0) << 8);
+        wake(p);
+      });
+      // interp blocks on an exec-error pipe: spawn returns only
+      // once exec succeeded or failed with the errno.
+      await new Promise((resolve, reject) => {
+        child.once("spawn", resolve);
+        child.once("error", reject);
+      }).catch((e) => { throw e; });
+      p.pid = child.pid;
+      if (detached) p.pgid = child.pid;
+      child.on("error", () => {});
+      procs.set(id, p);
+      return { id, pid: p.pid, pgid: p.pgid };
+    }
+    case "proc_wait": {
+      const p = procs.get(req.id);
+      if (!p) throw Object.assign(new Error("bad proc"), { code: "EBADF" });
+      const ok = await waitFor(p, () => p.status !== null, req.timeoutMs);
+      if (!ok || p.status === null) return { timeout: true };
+      return { raw: p.status };
+    }
+    case "proc_try": {
+      const p = procs.get(req.id);
+      if (!p) throw Object.assign(new Error("bad proc"), { code: "EBADF" });
+      return { ready: p.status !== null, raw: p.status ?? 0 };
+    }
+    case "proc_signal": {
+      const p = procs.get(req.id);
+      if (!p) throw Object.assign(new Error("bad proc"), { code: "EBADF" });
+      process.kill(req.group ? -p.pgid : p.pid, req.sig);
+      return {};
+    }
+    case "proc_read": {
+      const p = procs.get(req.id);
+      if (!p) throw Object.assign(new Error("bad proc"), { code: "EBADF" });
+      const key = req.which === 0 ? "out" : "err";
+      const eofKey = req.which === 0 ? "outEof" : "errEof";
+      if (req.max > 0)
+        await waitFor(p, () => p[key].length > 0 || p[eofKey],
+                      req.timeoutMs);
+      const n = Math.min(req.max, p[key].length);
+      const data = p[key].subarray(0, n);
+      p[key] = p[key].subarray(n);
+      return { data: data.toString("base64"), eof: p[eofKey] };
+    }
+    case "proc_write": {
+      const p = procs.get(req.id);
+      if (!p || !p.child.stdin)
+        throw Object.assign(new Error("bad proc stdin"), { code: "EBADF" });
+      const data = Buffer.from(req.data, "base64");
+      await new Promise((resolve, reject) =>
+        p.child.stdin.write(data, (e) => e ? reject(e) : resolve()));
+      return { n: data.length };
+    }
+    case "proc_stdin_close": {
+      const p = procs.get(req.id);
+      if (p && p.child.stdin) p.child.stdin.end();
+      return {};
+    }
+    case "proc_close": {
+      const p = procs.get(req.id);
+      if (p) {
+        procs.delete(req.id);
+        for (const s of [p.child.stdin, p.child.stdout, p.child.stderr])
+          if (s) s.destroy();
+        p.child.unref();
+      }
+      return {};
     }
     default:
       throw Object.assign(new Error("unknown op " + req.op), { code: "EINVAL" });

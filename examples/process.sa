@@ -1,0 +1,148 @@
+// process family core: run/spawn/wait/try/kill/signals/ids (unit 41)
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_std_process_run(&argv: ptr, alen: u64, &out: ptr) -> u64
+@extern sa_std_process_spawn(&argv: ptr, alen: u64, &out: ptr) -> u64
+@extern sa_std_process_child_id(h: u64, &out: ptr) -> u64
+@extern sa_std_process_wait(h: u64, &out: ptr) -> u64
+@extern sa_std_process_wait_raw(h: u64, &out: ptr) -> u64
+@extern sa_std_process_try_wait(h: u64, &ready: ptr, &out: ptr) -> u64
+@extern sa_std_process_kill(h: u64) -> u64
+@extern sa_std_process_read_stdout(h: u64, &buf: ptr, cap: u64, &out: ptr) -> u64
+@extern sa_std_process_close(h: u64) -> u64
+@extern sa_std_process_exit_status_code(raw: i64) -> i64
+@extern sa_std_process_exit_status_signal(raw: i64) -> i64
+@extern sa_std_process_exit_status_core_dumped(raw: i64) -> i64
+@extern sa_std_process_exit_status_stopped_signal(raw: i64) -> i64
+@extern sa_std_process_exit_status_continued(raw: i64) -> i64
+@extern sa_std_process_id() -> i64
+@extern sa_std_process_parent_id() -> i64
+@extern sa_std_process_user_id() -> i64
+@extern sa_std_process_group_id() -> i64
+
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@const ECHO = utf8:"/bin/echo"
+@const HI = utf8:"hi-proc"
+@const SH = utf8:"/bin/sh"
+@const DASHC = utf8:"-c"
+@const EXIT42 = utf8:"exit 42"
+@const SLEEP = utf8:"/bin/sleep"
+@const FIVE = utf8:"5"
+@const MISSING = utf8:"/nonexistent/zzz-proc"
+
+@main() -> i32:
+L_ENTRY:
+    out = alloc 8
+    store out+0, 0 as u64
+    argv = alloc 48
+    store argv+0, &ECHO as u64
+    store argv+8, 9 as u64
+    store argv+16, &HI as u64
+    store argv+24, 7 as u64
+    st = call @sa_std_process_run(&argv, 2, &out)
+    h = load out+0 as u64
+    buf = alloc 64
+    st2 = call @sa_std_process_read_stdout(h, &buf, 64, &out)
+    nr = load out+0 as u64
+    b0 = load buf+0 as u8
+    st3 = call @sa_std_process_wait(h, &out)
+    code = load out+0 as u32
+    store argv+0, &SH as u64
+    store argv+8, 7 as u64
+    store argv+16, &DASHC as u64
+    store argv+24, 2 as u64
+    store argv+32, &EXIT42 as u64
+    store argv+40, 7 as u64
+    st4 = call @sa_std_process_spawn(&argv, 3, &out)
+    h2 = load out+0 as u64
+    st5 = call @sa_std_process_wait_raw(h2, &out)
+    raw = load out+0 as u32
+    ec = call @sa_std_process_exit_status_code(10752)
+    es = call @sa_std_process_exit_status_signal(9)
+    ecd = call @sa_std_process_exit_status_core_dumped(137)
+    ess = call @sa_std_process_exit_status_stopped_signal(4991)
+    econ = call @sa_std_process_exit_status_continued(65535)
+    store argv+0, &SLEEP as u64
+    store argv+8, 10 as u64
+    store argv+16, &FIVE as u64
+    store argv+24, 1 as u64
+    st6 = call @sa_std_process_spawn(&argv, 2, &out)
+    h3 = load out+0 as u64
+    ready = alloc 8
+    store ready+0, 9 as u64
+    st7 = call @sa_std_process_try_wait(h3, &ready, &out)
+    rdy = load ready+0 as u32
+    st8 = call @sa_std_process_child_id(h3, &out)
+    cpid = load out+0 as u32
+    st9 = call @sa_std_process_kill(h3)
+    st10 = call @sa_std_process_wait_raw(h3, &out)
+    raw3 = load out+0 as u32
+    store argv+0, &MISSING as u64
+    store argv+8, 20 as u64
+    st11 = call @sa_std_process_spawn(&argv, 1, &out)
+    missh = load out+0 as u64
+    badw = call @sa_std_process_wait(999999, &out)
+    badr = call @sa_std_process_read_stdout(999999, &buf, 64, &out)
+    badk = call @sa_std_process_kill(999999)
+    pid = call @sa_std_process_id()
+    ppid = call @sa_std_process_parent_id()
+    uid = call @sa_std_process_user_id()
+    gid = call @sa_std_process_group_id()
+    st12 = call @sa_std_process_close(h)
+    afterc = call @sa_std_process_wait(h, &out)
+    c1 = eq st, 0
+    c2 = eq nr, 8
+    c3 = eq b0, 104
+    c4 = eq code, 0
+    c5 = eq raw, 10752
+    c6 = eq ec, 42
+    c7 = eq es, 9
+    c8 = eq ecd, 1
+    c9 = eq ess, 19
+    c10 = eq econ, 1
+    c11 = eq rdy, 0
+    c12 = sgt cpid, 0
+    c13 = eq raw3, 9
+    c14 = eq st11, 3
+    c15 = eq missh, 0
+    c16 = eq badw, 2
+    c17 = eq badr, 2
+    c18 = eq badk, 2
+    c19 = sgt pid, 0
+    c20 = sgt ppid, 0
+    c21 = eq afterc, 2
+    c22 = eq st2, 0
+    c23 = eq st9, 0
+    c24 = eq st12, 0
+    ok1 = and c1, c2
+    ok2 = and c3, c4
+    ok3 = and c5, c6
+    ok4 = and c7, c8
+    ok5 = and c9, c10
+    ok6 = and c11, c12
+    ok7 = and c13, c14
+    ok8 = and c15, c16
+    ok9 = and c17, c18
+    ok10 = and c19, c20
+    ok11 = and c21, c22
+    ok12 = and c23, c24
+    ok13 = and ok1, ok2
+    ok14 = and ok3, ok4
+    ok15 = and ok5, ok6
+    ok16 = and ok7, ok8
+    ok17 = and ok9, ok10
+    ok18 = and ok11, ok12
+    ok19 = and ok13, ok14
+    ok20 = and ok15, ok16
+    ok21 = and ok17, ok18
+    ok = and ok19, ok20
+    okf = and ok, ok21
+    br okf -> L_OK, L_ERR
+
+L_OK:
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+
+L_ERR:
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
