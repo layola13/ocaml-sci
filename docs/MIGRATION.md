@@ -1449,6 +1449,59 @@ WHEN、超界、未知列含未走分支、限定错误等）
 kind 5/6/7/8 链式存于既有节点池（pred op
 复用 cond_apply 编码、20 为真值），既有布局
 不动，
+sqlite 字符串函数最小形（单元 78，interp 与 ASM
+同语义，丑小鸭自定方向）：substr（2–3 参）、
+instr（2 参）、trim/ltrim/rtrim（1–2 参）、
+replace（3 参）为表达式节点（函数名大小写不
+敏感、名与 '(' 间可空白，节点计数与深度同
+单元 76），组合面同单元 75/76：SELECT 项
+（无别名列名为原文子串）、WHERE 比较两侧
+（含子查询内层）、ORDER BY 键、DISTINCT、
+JOIN 项/WHERE（限定与歧义同单元 68）、UNION
+两分支、INSERT..SELECT 项（列不带限定）、
+UPDATE SET 值（按更新前行求值）、CASE 内
+嵌套；聚合/GROUP BY/HAVING 混用、聚合参数、
+IS/BETWEEN/IN/LIKE/GLOB 左侧、JOIN ON、
+INSERT VALUES、LIMIT 内字符串函数均报错 1
+且 out 槽清零、不造行。? 按书写序绑定、未
+绑定为 NULL；prepare 只校验形与引用，step
+同既有。任一参 nullish（NULL/NaN）出 NULL。
+文本视图：text/blob 字节原样，数值按单元
+76 数值 text 转换（real 15 位有效数字渲染，
+Inf 拼 'Inf'，末位可与 SQLite 差一位）。字符
+单位以非 UTF-8 续字节为起点（同单元 76
+length 计数，前导续字节自成一单位），无效
+UTF-8 按此规则切分、与 SQLite 可不同，明记
+偏离。substr：源为 blob 时按字节切、结果
+blob，其余按字符单位切、结果 text；起点与
+长度按数值前缀转换、饱和 int64 后截断 32
+位（同 SQLite sqlite3_value_int，如
+substr('abcdef',4294967297)='abcdef'、
+substr('abcdef',2147483648)=''，Inf 起点截
+为 -1）；起点 1 起、0 或负数同 SQLite，取
+区间 [i,i+len)、负长度取 [i+len,i)（i 为
+起点-1、负起点为 n+起点、起点 0 为 -1），
+缺省长度同 SQLite 取 1000000000（极端负起点
+因此出空串），越界部分丢弃。instr：
+两参皆 blob 时字节序、否则字符序（数值先
+文本视图），首个命中 1 起位置、空 needle
+为 1、无命中为 0，结果整数。trim/ltrim/
+rtrim：剥除两端/左端/右端属于第二参字符
+单位集合的单位（缺省仅空格、制表符不剥，
+空集合不剥，集合按字符单位比较如
+trim('©a©','é') 不变），结果恒 text（blob
+源亦然）。replace：非重叠字节替换全部
+命中、空查找串原样返回、结果恒 text；
+NUL 为普通字节（SQLite 的 replace 文本视图
+在 NUL 处截断，明记偏离）。结果长度界与格
+界衔接：text/blob 格至多 31B，超界结果
+（只有 replace 可增长）截断至 31B、可能
+切开字符（双侧一致、明记偏离，SQLite 无
+此界），嵌套时中间结果同样截断。坏形
+（参数个数错、substring 等未知函数、限定
+函数名）报错 1 槽清零。ASM 函数 id 7–12，
+求值于 .Lsq_strfunc（文本视图/字符单位偏移
+表/31B 截断），既有布局不动，
 sys 文件内在函数与 sa_std_read.
 sa_std 声明 extern 已全覆盖；剩余工作为语料回归、边界加固与性能。
 

@@ -841,6 +841,38 @@ type my_result = {
    (documented deviation from WHERE/SQLite, so the
    short-circuit has no error channel).  CASE/WHEN/
    THEN/ELSE/END are reserved in expression position.
+   Unit 78 adds string functions substr (2-3 arguments),
+   instr (2), trim/ltrim/rtrim (1-2) and replace (3) as
+   expression nodes with the unit-76 composition surface.
+   Any nullish argument gives NULL.  Text views: text/blob
+   bytes as-is, numbers via the unit-76 text conversion.
+   substr keeps blob-ness (a blob source slices by bytes
+   and yields blob; any other source slices by Unicode
+   character units and yields text); instr returns the
+   1-based character index (byte index when both sides are
+   blob; empty needle is 1, absent is 0); trim/ltrim/rtrim
+   strip character units in the second argument's set
+   (default a single space; empty set strips nothing) and
+   always yield text; replace substitutes every
+   non-overlapping byte occurrence (empty pattern leaves
+   the source unchanged) and always yields text.  A
+   character unit starts at each byte that is not a UTF-8
+   continuation byte (the unit-76 length counting), so
+   invalid sequences slice by that rule, which may differ
+   from SQLite on invalid UTF-8.  substr start/length take
+   numeric conversion, saturate to int64 and truncate to
+   32 bits, as SQLite's sqlite3_value_int (so a huge start
+   wraps); start 0 or negative counts as in SQLite (the
+   taken interval is [i, i+len), or [i+len, i) for a
+   negative length, where i is start-1, n+start, or -1 for
+   start 0; a missing length is 1000000000, as
+   SQLite, so an extremely negative start yields
+   empty).  A result over the 31-byte cell bound (only
+   replace can grow) truncates to 31 bytes, possibly
+   splitting a character: documented deviation from
+   SQLite, which has no such bound.  NUL bytes are
+   ordinary bytes here, where SQLite's replace truncates
+   its text views at NUL: documented deviation.
    No persistence in this slice. *)
 type sqlite_cell =
   | Sq_null
@@ -897,7 +929,9 @@ type sqlite_colref = string option * string
    ? parameter, unary minus (unary plus is identity at
    parse), binary + - * / %.  Unit 76: scalar function
    call, id 0 abs, 1 coalesce, 2 length, 3 typeof,
-   4 upper, 5 lower, 6 round, with 1-8 arguments.
+   4 upper, 5 lower, 6 round, 7 substr, 8 instr,
+   9 trim, 10 ltrim, 11 rtrim, 12 replace, with
+   1-8 arguments.
    Unit 77: CASE [base] WHEN ... THEN ... [ELSE ...]
    END; a WHEN is a value (simple form) or one
    condition (searched form), each with its THEN. *)
@@ -1348,6 +1382,12 @@ let sq_parse (sql : string) : sqlite_parsed =
             | "UPPER" -> 4
             | "LOWER" -> 5
             | "ROUND" -> 6
+            | "SUBSTR" -> 7
+            | "INSTR" -> 8
+            | "TRIM" -> 9
+            | "LTRIM" -> 10
+            | "RTRIM" -> 11
+            | "REPLACE" -> 12
             | _ -> err ()
           in
           incr pos;
@@ -1367,6 +1407,10 @@ let sq_parse (sql : string) : sqlite_parsed =
           (match fid, List.length args with
            | (0 | 2 | 3 | 4 | 5), 1 -> ()
            | 6, (1 | 2) -> ()
+           | 7, (2 | 3) -> ()
+           | 8, 2 -> ()
+           | (9 | 10 | 11), (1 | 2) -> ()
+           | 12, 3 -> ()
            | 1, k when k >= 2 -> ()
            | _ -> err ());
           expr_node ();
@@ -2596,6 +2640,42 @@ let sq_pow10 =
      1e18; 1e19; 1e20; 1e21; 1e22; 1e23; 1e24; 1e25;
      1e26; 1e27; 1e28; 1e29; 1e30 |]
 
+(* Unit 78 string functions.  A character unit starts at
+   each byte that is not a UTF-8 continuation byte (the
+   length counting of unit 76); leading continuation
+   bytes form one unit with any following continuations. *)
+let sq_char_units (s : string) : string list =
+  let m = String.length s in
+  let rec go i j acc =
+    if j >= m then
+      List.rev (if i < m then String.sub s i (m - i) :: acc
+                else acc)
+    else if j > i && Char.code s.[j] land 0xC0 <> 0x80 then
+      go j (j + 1) (String.sub s i (j - i) :: acc)
+    else go i (j + 1) acc
+  in
+  go 0 0 []
+
+let sq_trunc31 (s : string) : string =
+  if String.length s > 31 then String.sub s 0 31 else s
+
+(* substr index/length: numeric conversion, saturating
+   to int64 (Inf included), then truncation to 32 bits,
+   as SQLite's sqlite3_value_int.  Caller has checked
+   the cell is not nullish. *)
+let sq_cell_int32 (c : sqlite_cell) : int64 =
+  let n64 =
+    match sq_cell_numeric c with
+    | Sq_num_null -> 0L
+    | Sq_num_int i -> i
+    | Sq_num_real r ->
+        if r >= 9223372036854775808.0 then Int64.max_int
+        else if r <= -9223372036854775808.0 then
+          Int64.min_int
+        else Int64.of_float r
+  in
+  Int64.of_int32 (Int64.to_int32 n64)
+
 let rec sq_expr_eval binds cell_of = function
   | Sq_expr_lit c -> c
   | Sq_expr_param i ->
@@ -2830,6 +2910,126 @@ and sq_func_eval fid args binds cell_of =
             Sq_real (if x < 0.0 then -. y else y)
           end
         end
+      end
+  | (7 | 8 | 9 | 10 | 11 | 12), _ ->
+      (* unit 78: evaluate left to right; any nullish
+         argument gives NULL *)
+      let cells = List.map eval args in
+      if List.exists sq_cell_is_null cells then Sq_null
+      else begin
+        let text_of = sq_cell_text in
+        match fid, cells with
+        | 7, src :: start :: rest ->
+            let is_blob =
+              match src with Sq_blob _ -> true | _ -> false
+            in
+            let units =
+              if is_blob then
+                List.init (String.length (text_of src))
+                  (fun i -> String.make 1 (text_of src).[i])
+              else sq_char_units (text_of src)
+            in
+            let n = Int64.of_int (List.length units) in
+            let st = sq_cell_int32 start in
+            let i =
+              if st > 0L then Int64.sub st 1L
+              else if st < 0L then Int64.add n st
+              else -1L
+            in
+            let lo, hi =
+              match rest with
+              | [] -> (i, Int64.add i 1000000000L)
+              | [ len ] ->
+                  let l = sq_cell_int32 len in
+                  if l >= 0L then (i, Int64.add i l)
+                  else (Int64.add i l, i)
+              | _ -> (0L, 0L)
+            in
+            let lo = max lo 0L and hi = min hi n in
+            let out =
+              if hi <= lo then ""
+              else
+                String.concat ""
+                  (List.filteri
+                     (fun k _ ->
+                        Int64.of_int k >= lo
+                        && Int64.of_int k < hi)
+                     units)
+            in
+            if is_blob then Sq_blob (sq_trunc31 out)
+            else Sq_text (sq_trunc31 out)
+        | 8, [ hay; needle ] ->
+            let both_blob =
+              match hay, needle with
+              | Sq_blob _, Sq_blob _ -> true
+              | _ -> false
+            in
+            let units_of c =
+              if both_blob then
+                List.init (String.length (text_of c))
+                  (fun i -> String.make 1 (text_of c).[i])
+              else sq_char_units (text_of c)
+            in
+            let hu = units_of hay and nu = units_of needle in
+            let hn = List.length hu and nn = List.length nu in
+            let rec starts_at k j =
+              j >= nn
+              || (List.nth hu (k + j) = List.nth nu j
+                  && starts_at k (j + 1))
+            in
+            let rec search k =
+              if nn = 0 then 1
+              else if k + nn > hn then 0
+              else if starts_at k 0 then k + 1
+              else search (k + 1)
+            in
+            Sq_int (Int64.of_int (search 0))
+        | (9 | 10 | 11), src :: rest ->
+            let charset =
+              match rest with
+              | [] -> [ " " ]
+              | [ c ] -> sq_char_units (text_of c)
+              | _ -> []
+            in
+            let units = sq_char_units (text_of src) in
+            let rec strip_l = function
+              | u :: tl when List.mem u charset ->
+                  strip_l tl
+              | l -> l
+            in
+            let units =
+              if fid = 11 then units else strip_l units
+            in
+            let units =
+              if fid = 10 then units
+              else List.rev (strip_l (List.rev units))
+            in
+            Sq_text
+              (sq_trunc31 (String.concat "" units))
+        | 12, [ src; pat; repl ] ->
+            let s = text_of src
+            and p = text_of pat
+            and r = text_of repl in
+            if p = "" then Sq_text (sq_trunc31 s)
+            else begin
+              let m = String.length s
+              and k = String.length p in
+              let buf = Buffer.create 32 in
+              let rec go i =
+                if i >= m then ()
+                else if i + k <= m
+                        && String.sub s i k = p then begin
+                  Buffer.add_string buf r;
+                  go (i + k)
+                end else begin
+                  Buffer.add_char buf s.[i];
+                  go (i + 1)
+                end
+              in
+              go 0;
+              Sq_text (sq_trunc31 (Buffer.contents buf))
+            end
+        | _ -> Sq_null
       end
   | _ -> Sq_null
 
