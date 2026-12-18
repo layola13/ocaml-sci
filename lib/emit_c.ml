@@ -3018,6 +3018,35 @@ static uint64_t sa_reg_pn SA_UNUSED;
 static struct sa_reg_ent *sa_reg_large SA_UNUSED;
 static uint64_t sa_reg_large_n SA_UNUSED;
 static uint64_t sa_reg_large_cap SA_UNUSED;
+/* 1-entry interior memo: the last interior (or exact) hit
+   block, so repeated interior accesses into one block skip
+   the crowded-page scan (measured same-block interior
+   load+store pair ~108 ns with 4096 live 64-byte blocks,
+   exact pair ~13 ns).  Lookup order stays exact hash first
+   (adjacent blocks: end of one is base of the next, exact
+   wins), then memo, then the interval scan; a scan hit
+   refills the memo.  Invalidation protocol: every registry
+   mutation goes through sa_reg_add/sa_reg_remove; an add at
+   the memo base updates the memo size (helper growth
+   re-register), any other add/remove whose interval
+   overlaps the memo interval clears it, unrelated mutations
+   leave it.  Address reuse is therefore safe wherever the
+   tables are: a freed memo block is removed (clearing the
+   memo) before its address can be re-registered.  The
+   sa_mem_free/sa_mem_realloc paths call sa_reg_remove
+   before freeing so an alloc block freed through them
+   cannot leave a stale memo (or stale table entries). */
+static void *sa_reg_memo_base SA_UNUSED;
+static uint64_t sa_reg_memo_size SA_UNUSED;
+static SA_UNUSED void sa_reg_memo_invalidate(void *p,
+                                             uint64_t size) {
+  uintptr_t a = (uintptr_t)p;
+  uintptr_t b = (uintptr_t)sa_reg_memo_base;
+  if (b && a <= b + sa_reg_memo_size && b <= a + size) {
+    sa_reg_memo_base = 0;
+    sa_reg_memo_size = 0;
+  }
+}
 #define SA_REG_PAGE_SHIFT 12
 #define SA_REG_LARGE_MIN 65536ULL
 static SA_UNUSED uint64_t sa_reg_page_hash(uint64_t page) {
@@ -3161,9 +3190,12 @@ static SA_UNUSED int64_t sa_reg_interior(void *p) {
       if (b != (void *)(uintptr_t)1 &&
           sa_reg_ptab[j].page == page &&
           (uintptr_t)b < a &&
-          a - (uintptr_t)b <= sa_reg_ptab[j].size)
+          a - (uintptr_t)b <= sa_reg_ptab[j].size) {
+        sa_reg_memo_base = b;
+        sa_reg_memo_size = sa_reg_ptab[j].size;
         return (int64_t)(sa_reg_ptab[j].size -
                          (uint64_t)(a - (uintptr_t)b));
+      }
       j = (j + 1) & (sa_reg_pcap - 1);
     }
   }
@@ -3176,9 +3208,12 @@ static SA_UNUSED int64_t sa_reg_interior(void *p) {
     }
     if (lo > 0) {
       void *b = sa_reg_large[lo - 1].ptr;
-      if (a - (uintptr_t)b <= sa_reg_large[lo - 1].size)
+      if (a - (uintptr_t)b <= sa_reg_large[lo - 1].size) {
+        sa_reg_memo_base = b;
+        sa_reg_memo_size = sa_reg_large[lo - 1].size;
         return (int64_t)(sa_reg_large[lo - 1].size -
                          (uint64_t)(a - (uintptr_t)b));
+      }
     }
   }
   return -1;
@@ -3187,6 +3222,12 @@ static SA_UNUSED void sa_reg_add(void *p, uint64_t size) {
   int64_t old;
   if (!p) return;
   old = sa_reg_exact(p);
+  if (p == sa_reg_memo_base) sa_reg_memo_size = size;
+  else {
+    if (old >= 0)
+      sa_reg_memo_invalidate(p, (uint64_t)old);
+    sa_reg_memo_invalidate(p, size);
+  }
   if (old >= 0 && (uint64_t)old != size)
     sa_reg_interval_remove(p, (uint64_t)old);
   if (old < 0 || (uint64_t)old != size)
@@ -3205,6 +3246,11 @@ static SA_UNUSED void sa_reg_remove(void *p) {
   int64_t old;
   if (!p) return;
   old = sa_reg_exact(p);
+  if (p == sa_reg_memo_base) {
+    sa_reg_memo_base = 0;
+    sa_reg_memo_size = 0;
+  } else if (old >= 0)
+    sa_reg_memo_invalidate(p, (uint64_t)old);
   if (old >= 0) sa_reg_interval_remove(p, (uint64_t)old);
   if (!sa_reg_cap) return;
   uint64_t j = sa_reg_hash(p) & (sa_reg_cap - 1);
@@ -3219,10 +3265,18 @@ static SA_UNUSED void sa_reg_remove(void *p) {
 }
 static SA_UNUSED int64_t sa_reg_lookup(void *p) {
   int64_t exact;
+  uintptr_t a = (uintptr_t)p;
+  uintptr_t b = (uintptr_t)sa_reg_memo_base;
   if (!p) return -1;
   if (!sa_reg_ready) { sa_reg_ready = 1; sa_reg_init(); }
   exact = sa_reg_exact(p);
-  if (exact >= 0) return exact;
+  if (exact >= 0) {
+    sa_reg_memo_base = p;
+    sa_reg_memo_size = (uint64_t)exact;
+    return exact;
+  }
+  if (b && a > b && a - b <= sa_reg_memo_size)
+    return (int64_t)(sa_reg_memo_size - (uint64_t)(a - b));
   return sa_reg_interior(p);
 }
 static SA_UNUSED void *sa_reg_alloc(uint64_t size) {
@@ -25520,10 +25574,12 @@ static SA_UNUSED void sa_cx_mem_release(void *ptr) {
   if (!e) e = sa_cx_mem_find_interior(ptr);
   if (e) {
     e->alive = 0;
+    sa_reg_remove(e->ptr);
     free(e->ptr);
     return;
   }
   if (sa_cx_mem_is_dead(ptr)) return;
+  sa_reg_remove(ptr);
   free(ptr);
 }
 static SA_UNUSED void *sa_cx_mem_realloc(void *ptr, int64_t size) {
@@ -25546,6 +25602,7 @@ static SA_UNUSED void *sa_cx_mem_realloc(void *ptr, int64_t size) {
     np = calloc(1, (size_t)nsize);
     if (!np) return 0;
     memcpy(np, ptr, (size_t)e->len);
+    sa_reg_remove(ptr);
     free(ptr);
     e->alive = 0;
     sa_cx_mem_track(np, nsize);
@@ -25553,6 +25610,7 @@ static SA_UNUSED void *sa_cx_mem_realloc(void *ptr, int64_t size) {
   }
   if (sa_cx_mem_find_interior(ptr))
     return sa_cx_mem_block(nsize);
+  sa_reg_remove(ptr);
   np = realloc(ptr, nsize ? (size_t)nsize : 1);
   if (np) sa_cx_mem_track(np, nsize);
   return np;
@@ -42195,6 +42253,8 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
       "sa_reg_page_add"; "sa_reg_page_remove";
       "sa_reg_large_add"; "sa_reg_large_remove";
       "sa_reg_interval_add"; "sa_reg_interval_remove";
+      "sa_reg_memo_base"; "sa_reg_memo_size";
+      "sa_reg_memo_invalidate";
       "sa_stage_buf"; "sa_stage_cap"; "sa_stage_next";
       "sa_cx_stage"; "sa_cx_out_ok"; "sa_cx_slot64";
       "sa_cx_slot32"; "sa_cx_slot8"; "sa_cx_slotf64";
