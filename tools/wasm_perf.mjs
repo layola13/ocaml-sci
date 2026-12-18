@@ -14,7 +14,7 @@ import { join } from "node:path";
 
 const reps = parseInt(process.argv[2] ?? "15", 10);
 const dirs = process.argv.slice(3);
-const cases = ["fib28", "loop20m", "alloc500k", "mem20"];
+const cases = ["fib28", "loop20m", "call20m", "alloc500k", "mem20"];
 if (dirs.length < 1 || dirs.length > 2) {
   console.error("usage: wasm_perf.mjs reps dirA [dirB]");
   process.exit(2);

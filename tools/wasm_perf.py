@@ -104,6 +104,40 @@ L_ENTRY:
             "    sq = mul i, i\n    acc2 = add acc, sq\n"
             "    !acc\n    !sq\n    acc = acc2\n",
             20_000_000, acc),
+        # unit 36: leaf-call overhead (small defined helper per iter)
+        "call20m": HEAD + """@helper(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    u = add t, 1
+    !t
+    !x
+    return u
+@main() -> i32:
+L_ENTRY:
+    i = 0
+    acc = 0
+    jmp L_LOOP
+L_LOOP:
+    done = sge i, 20000000
+    br done -> L_CHECK, L_BODY
+L_BODY:
+    !done
+    h = call @helper(i)
+    acc2 = add acc, h
+    !acc
+    !h
+    acc = acc2
+    i2 = add i, 1
+    !i
+    i = i2
+    jmp L_LOOP
+L_CHECK:
+    !done
+    !i
+    ok = eq acc, %d
+    !acc
+    br ok -> L_OK, L_ERR
+""" % (3 * (19_999_999 * 20_000_000 // 2) + 20_000_000) + TAIL,
         "alloc500k": loop_case(
             "    buf = alloc 256\n    store buf+0, i as i64\n"
             "    v = load buf+0 as i64\n    acc2 = add acc, v\n"

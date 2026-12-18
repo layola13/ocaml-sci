@@ -83,8 +83,10 @@ let copy_audit = ref (0, 0, 0, 0, 0, 0, 0, 0, 0)
    the same segment (cmp-br fusion candidates) *)
 (* indices: 0 alloc_const 1 alloc_reg 2 release 3 release_owning
    4 dead_dst 5 single_adj 6 br 7 br_cmp_single 8 if_br
-   9 call 10 load 11 store 12 ptr_add 13 memop (unit 33) *)
-let perf_audit = Array.make 14 0
+   9 call 10 load 11 store 12 ptr_add 13 memop (unit 33)
+   14 rel_fresh 15 call_defined 16 call_leaf_small 17 mul_const
+   18 div_const 19 extern_call 20 tail_call_cand (unit 36) *)
+let perf_audit = Array.make 21 0
 
 (* unit 22: raised when a candidate structured region turns out
    not to be structurable; the segments stay dispatch units *)
@@ -2167,8 +2169,9 @@ let rename_producer body new_dst =
   | Call_indirect r -> Call_indirect { r with dst = Some new_dst }
   | _ -> body
 
-(* unit 27 perf audit: hot-pattern census of one function *)
-let audit_perf segments uses owning_regs =
+(* unit 27 perf audit: hot-pattern census of one function;
+   unit 36 adds fresh-release / call-shape / const-op counters *)
+let audit_perf m lay segments uses owning_regs =
   let uses_of r =
     match Hashtbl.find_opt uses r with Some k -> k | None -> 0
   in
@@ -2212,9 +2215,73 @@ let audit_perf segments uses owning_regs =
   let dead = ref 0 and adj = ref 0 and br = ref 0 and brc = ref 0 in
   let call = ref 0 and load = ref 0 and store = ref 0 in
   let padd = ref 0 and memop = ref 0 in
+  let rel_fresh = ref 0 and call_def = ref 0 and call_leaf = ref 0 in
+  let mul_c = ref 0 and div_c = ref 0 and ext_call = ref 0 in
+  let tail_c = ref 0 in
+  (* unit 36 fresh release: owning, every def an Alloc, exactly
+     one release site, an Alloc of the reg earlier in the same
+     segment, no alias copy / call-arg / return / store-value use *)
+  let defs = Hashtbl.create 64 in
+  let releases = Hashtbl.create 16 in
+  let tainted = Hashtbl.create 16 in
+  let taint r = Hashtbl.replace tainted r true in
+  let taint_value = function Reg r -> taint r | _ -> () in
+  Array.iter
+    (List.iter (fun inst ->
+         List.iter
+           (fun dst ->
+              let prev =
+                match Hashtbl.find_opt defs dst with
+                | Some bs -> bs | None -> []
+              in
+              Hashtbl.replace defs dst (inst.body :: prev))
+           (def_dsts inst.body);
+         match inst.body with
+         | Release r ->
+             Hashtbl.replace releases r
+               ((match Hashtbl.find_opt releases r with
+                 | Some n -> n | None -> 0) + 1)
+         | Assign { dst; src = Reg r } -> taint dst; taint r
+         | Borrow { dst; src; _ } | Raw_cast { dst; src }
+         | Assume_safe { dst; src } | Assume_borrow { dst; src; _ }
+         | Try_op { dst; src } -> taint dst; taint src
+         | Call { args; _ } | Call_indirect { args; _ } ->
+             List.iter (fun arg -> taint_value arg.aval) args
+         | Return (Some v) -> taint_value v
+         | Store { value; _ } | Atomic_store { value; _ }
+         | Atomic_rmw { value; _ } -> taint_value value
+         | Transfer { container; value_reg } ->
+             taint container; taint value_reg
+         | _ -> ()))
+    segments;
+  let is_fresh alloced_before r =
+    alloced_before
+    && Hashtbl.mem owning_regs r
+    && not (Hashtbl.mem tainted r)
+    && (match Hashtbl.find_opt releases r with Some 1 -> true | _ -> false)
+    && (match Hashtbl.find_opt defs r with
+        | Some ((_ :: _) as bs) ->
+            List.for_all
+              (function Alloc { arena; _ } -> not arena | _ -> false) bs
+        | _ -> false)
+  in
+  let leaf_small func =
+    match Hashtbl.find_opt lay.sig_of func with
+    | Some cs when cs.fkind <> External && not cs.return_fallible ->
+        let (start, stop) = func_range m cs in
+        stop - start <= 16
+        && (let rec go i =
+              i >= stop
+              || (match m.insts.(i).body with
+                  | Call _ | Call_indirect _ -> false
+                  | _ -> go (i + 1))
+            in
+            go start)
+    | _ -> false
+  in
   Array.iter
     (fun seg ->
-       let rec go prev = function
+       let rec go prev allocs = function
          | [] -> ()
          | inst :: rest ->
              (match inst.body with
@@ -2223,8 +2290,36 @@ let audit_perf segments uses owning_regs =
               | Alloc _ -> incr ar
               | Release r ->
                   incr rt;
-                  if Hashtbl.mem owning_regs r then incr ro
-              | Call _ | Call_indirect _ -> incr call
+                  if Hashtbl.mem owning_regs r then incr ro;
+                  if is_fresh (List.mem r allocs) r then incr rel_fresh
+              | Call { dst; func; _ } ->
+                  incr call;
+                  (match Hashtbl.find_opt lay.sig_of func with
+                   | Some cs when cs.fkind = External -> incr ext_call
+                   | Some _ ->
+                       incr call_def;
+                       if leaf_small func then incr call_leaf
+                   | None -> ());
+                  (match dst, rest with
+                   | Some d, { body = Return (Some (Reg r)); _ } :: _
+                     when r = d -> incr tail_c
+                   | _ -> ())
+              | Call_indirect _ -> incr call
+              | Op { op; a; b = bop; _ } ->
+                  let imm = function
+                    | Imm _ | Imm_u _ -> true | _ -> false
+                  in
+                  (match op with
+                   | Op_mul ->
+                       if imm a || (match bop with
+                                    | Some v -> imm v | None -> false)
+                       then incr mul_c
+                   | Op_sdiv | Op_udiv | Op_div | Op_srem | Op_urem
+                   | Op_rem ->
+                       (match bop with
+                        | Some v when imm v -> incr div_c
+                        | _ -> ())
+                   | _ -> ())
               | Load _ | Atomic_load _ -> incr load
               | Store _ | Atomic_store _ | Atomic_rmw _ | Cmpxchg _ ->
                   incr store
@@ -2251,14 +2346,20 @@ let audit_perf segments uses owning_regs =
                          if List.mem dst (operand_regs nxt) then incr adj
                      | [] -> ())
               | None -> ());
-             go (Some inst) rest
+             go (Some inst)
+               (match inst.body with
+                | Alloc { dst; _ } -> dst :: allocs
+                | _ -> allocs)
+               rest
        in
-       go None seg)
+       go None [] seg)
     segments;
   let add idx v = perf_audit.(idx) <- perf_audit.(idx) + v in
   add 0 !ac; add 1 !ar; add 2 !rt; add 3 !ro; add 4 !dead;
   add 5 !adj; add 6 !br; add 7 !brc; add 9 !call; add 10 !load;
-  add 11 !store; add 12 !padd; add 13 !memop
+  add 11 !store; add 12 !padd; add 13 !memop; add 14 !rel_fresh;
+  add 15 !call_def; add 16 !call_leaf; add 17 !mul_c; add 18 !div_c;
+  add 19 !ext_call; add 20 !tail_c
 
 (* unit 23 assign-copy elimination, as an IR rewrite before
    segmentation and every per-function analysis, so provenance /
@@ -3537,7 +3638,7 @@ let emit_function m lay type_index_of returns_owning alloc_helper
   let uses = use_counts insts in
   if Sys.getenv_opt "SA_WASM_AUDIT" <> None then begin
     audit_copies segments uses reg_prim fallible_regs defined_regs insts;
-    audit_perf segments uses owning_regs
+    audit_perf m lay segments uses owning_regs
   end;
   (* unit 22: partition segments into dispatch units; a loop
      header whose single-entry extent structures cleanly (dry-run
@@ -4081,9 +4182,13 @@ let emit_wasm (m : module_) : string =
          "WASM_PERF_AUDIT alloc_const=%d alloc_reg=%d release=%d \
           release_owning=%d dead_dst=%d single_adj=%d br=%d \
           br_cmp_single=%d if_br=%d call=%d load=%d store=%d \
-          ptr_add=%d memop=%d\n%!"
+          ptr_add=%d memop=%d rel_fresh=%d call_defined=%d \
+          call_leaf_small=%d mul_const=%d div_const=%d \
+          extern_call=%d tail_call_cand=%d\n%!"
          perf_audit.(0) perf_audit.(1) perf_audit.(2) perf_audit.(3)
          perf_audit.(4) perf_audit.(5) perf_audit.(6) perf_audit.(7)
          perf_audit.(8) perf_audit.(9) perf_audit.(10) perf_audit.(11)
-         perf_audit.(12) perf_audit.(13));
+         perf_audit.(12) perf_audit.(13) perf_audit.(14) perf_audit.(15)
+         perf_audit.(16) perf_audit.(17) perf_audit.(18) perf_audit.(19)
+         perf_audit.(20));
   Buffer.contents out
