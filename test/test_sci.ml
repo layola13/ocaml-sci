@@ -99266,6 +99266,135 @@ L_BAD:
     call @sa_print_bytes(&ERR_MSG, 4)
     return 1
 |}) 0 "ok\n";
+  (* staging/funnel inline fast path (perf baseline suggestion 4):
+     semantic pin -- alternating in/out funnel loop (memo thrash
+     shape), interior stage, slack stage zero-fill, written-const
+     funnel out+stage, small-out shadow, in==out overlap;
+     expectations verified against the interpreter *)
+  run_case "core_stage_fastpath" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@extern sa_esc_html(&in: ptr, len: u64, &out: ptr) -> u64
+@const K4 = utf8:"abcd"
+@chk(v: i64, want: i64) -> i64:
+L_E:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    p = alloc 16
+    memset p, 97, 16
+    o = alloc 64
+    i = 0
+    s = 0
+L_LOOP:
+    done = eq i, 1000
+    br done -> L_DONE, L_BODY
+L_BODY:
+    !done
+    r = call @sa_esc_html(&p, 16, &o)
+    s = add s, r
+    !r
+    i = add i, 1
+    jmp L_LOOP
+L_DONE:
+    !done
+    !i
+    c = call @chk(s, 16000)
+    cnt = add cnt, c
+    !c
+    !s
+    v = load o+0 as u8
+    c = call @chk(v, 97)
+    cnt = add cnt, c
+    !c
+    !v
+    pi = ptr_add p, 4
+    r = call @sa_esc_html(&pi, 12, &o)
+    c = call @chk(r, 12)
+    cnt = add cnt, c
+    !c
+    !r
+    !pi
+    q = alloc 4
+    memset q, 97, 4
+    r = call @sa_esc_html(&q, 16, &o)
+    c = call @chk(r, 16)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load o+3 as u8
+    c = call @chk(v, 97)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load o+4 as u8
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load o+15 as u8
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    !q
+    r = call @sa_esc_html(&p, 16, &K4)
+    c = call @chk(r, 16)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_esc_html(&K4, 4, &o)
+    c = call @chk(r, 4)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load o+0 as u8
+    c = call @chk(v, 97)
+    cnt = add cnt, c
+    !c
+    !v
+    sm = alloc 4
+    r = call @sa_esc_html(&p, 16, &sm)
+    c = call @chk(r, 16)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load sm+15 as u8
+    c = call @chk(v, 97)
+    cnt = add cnt, c
+    !c
+    !v
+    !sm
+    r = call @sa_esc_html(&p, 16, &p)
+    c = call @chk(r, 16)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load p+15 as u8
+    c = call @chk(v, 97)
+    cnt = add cnt, c
+    !c
+    !v
+    !p
+    !o
+    ok = eq cnt, 14
+    !cnt
+    br ok -> L_OK, L_BAD
+L_OK:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
   (* prelude on-demand semantic pin: const + libc printf only, no
      registry/funnel/checked chunk is referenced (interpreter does
      not implement printf; sum 1..100 = 5050 hand-verified) *)
@@ -99371,6 +99500,11 @@ L_END:
        \    r = call @sa_sha256(&p, 64, &o)\n    !r\n    !o\n    !p\n\
        \    return 0\n"
   in
+  check "emit_c stage/funnel inline fast path"
+    (contains core_c "SA_INLINE void *sa_cx_stage"
+     && contains core_c "sa_cx_stage_slow"
+     && contains core_c "SA_INLINE void sa_cx_out_copy"
+     && contains core_c "sa_cx_out_copy_slow");
   check "emit_c prelude on-demand"
     (not (contains pure_c "sa_reg_tab")
      && not (contains pure_c "sa_shadow_tab")
