@@ -6187,21 +6187,21 @@ L_ENTRY:
     cnt = add cnt, c
     !c
     v = load outclosed+0 as i64
-    c = call @chk(v, 888)
+    c = call @chk(v, 0)
     cnt = add cnt, c
     !c
     store outidx+0, 777 as i64
     store outclosed+0, 888 as u64
     st = call @sa_chan_select(&cases, &ops, &slots, 2, 0, 0, &outidx, &outclosed)
-    c = call @chk(st, 1073741824)
+    c = call @chk(st, 0)
     cnt = add cnt, c
     !c
     v = load outidx+0 as i64
-    c = call @chk(v, 777)
+    c = call @chk(v, -2)
     cnt = add cnt, c
     !c
     v = load outclosed+0 as i64
-    c = call @chk(v, 888)
+    c = call @chk(v, 0)
     cnt = add cnt, c
     !c
     st = call @sa_chan_close(ch)

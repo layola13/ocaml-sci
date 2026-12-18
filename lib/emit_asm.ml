@@ -36124,8 +36124,6 @@ let emit_builtins ~link ~mode m buf =
     e "    mov r12, rsi";
     e "    mov r13, rdx";
     e "    mov r14, rcx";
-    e "    mov rax, [rsp]";
-    e "    mov qword ptr [rax], -1";
     e "    mov rax, [rsp+8]";
     e "    test rax, rax";
     e "    jz .Lsa_sel_deadline";
@@ -36293,10 +36291,15 @@ let emit_builtins ~link ~mode m buf =
     e "    xor eax, eax";
     e "    jmp .Lsa_sel_ret";
     e ".Lsa_sel_none:";
+    (* GT timeout semantics (interp): has_default -> -1 at once;
+       timeout=0 -> -2 at once; timeout<0 -> sleep 1ms then
+       BLOCKED 1073741824 (retry-loop throttle); timeout>0 polls
+       to deadline then -2 *)
     e "    cmp qword ptr [rsp+16], 0";
     e "    jne .Lsa_sel_default";
-    e "    cmp qword ptr [rsp+32], 0";
-    e "    jl .Lsa_sel_wait";
+    e "    cmp qword ptr [rsp+24], 0";
+    e "    je .Lsa_sel_timeout";
+    e "    jl .Lsa_sel_blocked";
     e "    mov eax, 228";
     e "    xor edi, edi";
     e "    lea rsi, [rsp+40]";
@@ -36321,7 +36324,18 @@ let emit_builtins ~link ~mode m buf =
     e "    mov eax, 35";
     e "    syscall";
     e "    jmp .Lsa_sel_scan";
+    e ".Lsa_sel_blocked:";
+    e "    mov qword ptr [rsp+40], 0";
+    e "    mov qword ptr [rsp+48], 1000000";
+    e "    lea rdi, [rsp+40]";
+    e "    xor esi, esi";
+    e "    mov eax, 35";
+    e "    syscall";
+    e "    mov eax, 1073741824";
+    e "    jmp .Lsa_sel_ret";
     e ".Lsa_sel_default:";
+    e "    mov rax, [rsp]";
+    e "    mov qword ptr [rax], -1";
     e "    xor eax, eax";
     e ".Lsa_sel_ret:";
     e "    add rsp, 72";
