@@ -545,7 +545,19 @@ type my_result = {
    subquery is evaluated on the pre-statement snapshot,
    so UPDATE/DELETE/INSERT..SELECT against the same
    table do not feed it; at most 32 result values, the
-   inner table row bound).  IN is three-valued as an OR of
+   inner table row bound), or [NOT] EXISTS (SELECT
+   item FROM u [WHERE ...]) (unit 81: item is *, a
+   single unqualified column, or the constant 1, and
+   only whether any inner row matches matters, NULL
+   cells included; multi-column, aggregate, DISTINCT,
+   GROUP BY, HAVING, ORDER BY, LIMIT, JOIN, aliases,
+   a qualified column anywhere inside (correlation),
+   other constants and a nested subquery -- IN or
+   EXISTS -- inside are SQLITE_ERROR; inner WHERE,
+   ? written order, snapshot and one-atom combination
+   as the IN subquery; EXISTS in SELECT-item, CASE,
+   HAVING or comparison position is SQLITE_ERROR).
+   IN is three-valued as an OR of
    equalities: a hit needs an equal value; with no equal
    value, a NULL/NaN cell or list value makes IN and
    NOT IN both not true, otherwise NOT IN hits, or
@@ -586,11 +598,21 @@ type my_result = {
    and LIMIT n [OFFSET m] (non-negative integer literal or ?
    parameter; a parameter must bind a non-negative integer).
    SELECT items (<= 8) are plain columns or aggregates
-   COUNT-star/COUNT(col)/SUM(col)/MIN(col)/MAX(col)/AVG(col),
+   COUNT-star/COUNT(expr)/SUM(expr)/MIN(expr)/MAX(expr)/
+   AVG(expr) (unit 80: each aggregate also takes DISTINCT
+   or ALL before its argument -- DISTINCT dedups the
+   non-null argument cells within the group, first
+   occurrence kept as representative, group equality as for
+   SELECT DISTINCT; ALL is the plain form; COUNT-star takes
+   neither.  Unit 82: the argument is a full unit-75..79
+   expression over unqualified columns, evaluated per row;
+   a qualified column inside stays SQLITE_ERROR),
    each with an optional AS alias (the JSON key; without an
    alias a plain column keys by its table name and an
-   aggregate by canonical text like count-star / sum(col) with
-   the argument as written).  [GROUP BY col[, col2[, ...[, col32]]] (at
+   aggregate by canonical text like count-star / sum(a+1):
+   function and distinct lower-case, ALL dropped, the
+   argument source text trimmed, at most 255 bytes
+   unaliased as for expression items).  [GROUP BY col[, col2[, ...[, col32]]] (at
    most thirty-two columns since unit 67; the same column repeated is legal
    and a repeated key then never splits a group) may follow
    WHERE; an aggregate query (any aggregate item
@@ -629,9 +651,10 @@ type my_result = {
    DISTINCT-star) dedups whole result rows, first occurrence
    kept (NULL/NaN one value, int/real numerically equal,
    text/blob bytewise and never equal across classes),
-   before ORDER BY/LIMIT; DISTINCT with an aggregate item,
-   GROUP BY, or HAVING, COUNT(DISTINCT col), and ORDER BY
-   a column outside the result are SQLITE_ERROR.
+   before ORDER BY/LIMIT; SELECT DISTINCT with an aggregate
+   item, GROUP BY, or HAVING, and ORDER BY a column outside
+   the result are SQLITE_ERROR (aggregate DISTINCT, unit 80,
+   is separate and combines with GROUP BY/HAVING).
    A fifth table and anything else outside the slice is
    SQLITE_ERROR (1); a full table is SQLITE_FULL (13);
    lifecycle misuse stays SQLITE_MISUSE (21).
@@ -830,8 +853,11 @@ type my_result = {
    nesting toward depth 16).  Unknown functions and
    wrong argument counts are SQLITE_ERROR, as are
    the aggregate names count/sum/min/max/avg in
-   expression position and scalar functions in
-   aggregate position (HAVING, aggregate arguments).
+   expression position (so nested aggregates and
+   scalar functions wrapping an aggregate error) and
+   scalar functions in aggregate position (HAVING
+   head); inside an aggregate argument they are
+   ordinary expression nodes since unit 82.
    NULL/NaN is nullish throughout: abs/length/typeof/
    upper/lower/round of nullish is NULL (typeof
    gives 'null'), coalesce returns its first
@@ -1026,6 +1052,9 @@ type sqlite_cond =
   | Sq_cond_between of sqlite_colref * bool * sqlite_value * sqlite_value
   | Sq_cond_in of sqlite_colref * bool * sqlite_value list
   | Sq_cond_in_sub of sqlite_colref * bool * sqlite_sub
+  (* unit 81: [NOT] EXISTS subquery; sq_sub_col is ""
+     for the * and constant-1 item forms *)
+  | Sq_cond_exists of bool * sqlite_sub
   | Sq_cond_like of sqlite_colref * bool * sqlite_value * char option
   | Sq_cond_glob of sqlite_colref * bool * sqlite_value
 
@@ -1063,13 +1092,17 @@ type sqlite_limit = sqlite_value option
 
 (* SELECT item: plain column or aggregate, optional AS alias.
    The aggregate argument is kept as written for the JSON key. *)
+(* unit 80: the bool is the DISTINCT flag (ALL parses to
+   the plain form, false); unit 82: the argument is an
+   expression with its trimmed source text (the JSON key
+   part when unaliased) *)
 type sqlite_agg =
   | Sq_count_star
-  | Sq_count of string
-  | Sq_sum of string
-  | Sq_min of string
-  | Sq_max of string
-  | Sq_avg of string
+  | Sq_count of sqlite_expr * string * bool
+  | Sq_sum of sqlite_expr * string * bool
+  | Sq_min of sqlite_expr * string * bool
+  | Sq_max of sqlite_expr * string * bool
+  | Sq_avg of sqlite_expr * string * bool
 
 type sqlite_item =
   | Sq_item_col of sqlite_colref * string option
@@ -1197,6 +1230,7 @@ let sq_cond_cols = function
   | Sq_cond_between (c, _, _, _) -> [ c ]
   | Sq_cond_in (c, _, _) -> [ c ]
   | Sq_cond_in_sub (c, _, _) -> [ c ]
+  | Sq_cond_exists _ -> []
   | Sq_cond_like (c, _, _, _) -> [ c ]
   | Sq_cond_glob (c, _, _) -> [ c ]
 
@@ -1685,7 +1719,53 @@ let sq_parse (sql : string) : sqlite_parsed =
     e
   in
   let rec opt_where_gen allow_sub =
-    let cond () =
+    (* Unit 81 EXISTS lookahead: committed only on
+       [NOT] EXISTS ( SELECT, so a column named exists
+       or not still parses as a column otherwise. *)
+    let exists_cond () =
+      let save = !pos in
+      let neg =
+        if accept_kw "EXISTS" then Some false
+        else if accept_kw "NOT" then
+          if accept_kw "EXISTS" then Some true else None
+        else None
+      in
+      match neg with
+      | Some neg when accept_char '(' && accept_kw "SELECT" ->
+          if not allow_sub then err ();
+          let scol =
+            if accept_char '*' then ""
+            else begin
+              skip ();
+              if !pos < n && sql.[!pos] = '1' then begin
+                incr pos; ""
+              end else begin
+                let c = name () in
+                if accept_char '.' then err ();
+                c
+              end
+            end
+          in
+          expect_kw "FROM";
+          let stable = name () in
+          let swhere = opt_where_gen false in
+          List.iter
+            (fun c ->
+               List.iter
+                 (function
+                   | (Some _, _) -> err ()
+                   | (None, _) -> ())
+                 (sq_cond_cols c))
+            (let (cs, _, _) = swhere in cs);
+          expect_char ')';
+          Some
+            (Sq_cond_exists
+               (neg,
+                { sq_sub_table = stable; sq_sub_col = scol;
+                  sq_sub_where = swhere }))
+      | _ -> pos := save; None
+    in
+    let cond_rest () =
       let lhs = expr () in
       let col =
         match lhs with
@@ -1803,6 +1883,11 @@ let sq_parse (sql : string) : sqlite_parsed =
             let rhs = expr () in
             Sq_cond_expr (lhs, op, rhs)
       end
+    in
+    let cond () =
+      match exists_cond () with
+      | Some c -> c
+      | None -> cond_rest ()
     in
     (* Connector between conditions: Some true = OR,
        Some false = AND, None = no connector. *)
@@ -2135,19 +2220,43 @@ let sq_parse (sql : string) : sqlite_parsed =
     end else if kw = "SELECT" then begin
       (* aggregate call after its function name w; '(' consumed *)
       let agg_call w =
-        let agg =
-          match sq_upper w with
-          | "COUNT" ->
-              if accept_char '*' then Sq_count_star
-              else Sq_count (name ())
-          | "SUM" -> Sq_sum (name ())
-          | "MIN" -> Sq_min (name ())
-          | "MAX" -> Sq_max (name ())
-          | "AVG" -> Sq_avg (name ())
-          | _ -> err ()
+        (* unit 80: optional DISTINCT / ALL before the
+           argument; COUNT-star takes neither (DISTINCT-
+           star / ALL-star error in the expression parse).
+           Unit 82: the argument is a full expression
+           (nested aggregates error as unknown functions
+           in expression position), kept with its trimmed
+           source text for the unaliased JSON key *)
+        let distinct = accept_kw "DISTINCT" in
+        let all =
+          if distinct then false else accept_kw "ALL"
         in
-        expect_char ')';
-        agg
+        if sq_upper w = "COUNT" && not distinct && not all
+           && accept_char '*'
+        then begin
+          expect_char ')';
+          Sq_count_star
+        end else begin
+          skip ();
+          let start = !pos in
+          let e = expr () in
+          let stop = ref !pos in
+          while !stop > start
+                && (sql.[!stop - 1] = ' '
+                    || sql.[!stop - 1] = '\t'
+                    || sql.[!stop - 1] = '\n'
+                    || sql.[!stop - 1] = '\r')
+          do decr stop done;
+          let raw = String.sub sql start (!stop - start) in
+          expect_char ')';
+          match sq_upper w with
+          | "COUNT" -> Sq_count (e, raw, distinct)
+          | "SUM" -> Sq_sum (e, raw, distinct)
+          | "MIN" -> Sq_min (e, raw, distinct)
+          | "MAX" -> Sq_max (e, raw, distinct)
+          | "AVG" -> Sq_avg (e, raw, distinct)
+          | _ -> err ()
+        end
       in
       (* SELECT core up to WHERE; GROUP BY / HAVING /
          ORDER BY / LIMIT (or UNION, unit 71) follow *)
@@ -2203,6 +2312,11 @@ let sq_parse (sql : string) : sqlite_parsed =
           end else begin
             (match base with
              | Sq_item_expr (_, raw, None)
+               when String.length raw > 255 -> err ()
+             | Sq_item_agg
+                 ((Sq_count (_, raw, _) | Sq_sum (_, raw, _)
+                  | Sq_min (_, raw, _) | Sq_max (_, raw, _)
+                  | Sq_avg (_, raw, _)), None)
                when String.length raw > 255 -> err ()
              | _ -> ());
             base
@@ -3379,6 +3493,31 @@ let rec sq_where_matches db cell_of binds (conds, conns, paren) =
             st.sq_rows
         in
         sq_in_matches (cell_of col) neg vals
+    | Sq_cond_exists (neg, sub) ->
+        (* unit 81: any inner row matching on the
+           pre-statement contents, as the IN subquery;
+           the item value itself never matters *)
+        let st =
+          match sq_table_of db sub.sq_sub_table with
+          | Some st -> st
+          | None -> raise (Sq_error 1)
+        in
+        if sub.sq_sub_col <> ""
+           && sq_col_index st sub.sq_sub_col = None
+        then raise (Sq_error 1);
+        let found =
+          List.exists
+            (fun row ->
+               sq_where_matches db
+                 (fun (_, c) ->
+                    List.nth row
+                      (match sq_col_index st c with
+                       | Some i -> i
+                       | None -> raise (Sq_error 1)))
+                 binds sub.sq_sub_where)
+            st.sq_rows
+        in
+        found <> neg
     | Sq_cond_like (col, neg, pat, esc) ->
         (* Only text/blob bytes take part; an int/real/
            NULL/NaN cell or pattern never matches, either
@@ -3443,6 +3582,7 @@ let sq_cond_col = function
   | Sq_cond_between (c, _, _, _) -> c
   | Sq_cond_in (c, _, _) -> c
   | Sq_cond_in_sub (c, _, _) -> c
+  | Sq_cond_exists _ -> (None, "")
   | Sq_cond_like (c, _, _, _) -> c
   | Sq_cond_glob (c, _, _) -> c
 
@@ -3453,7 +3593,8 @@ let sq_validate_sub db sub =
   match sq_table_of db sub.sq_sub_table with
   | None -> raise (Sq_error 1)
   | Some st ->
-      if sq_col_index st sub.sq_sub_col = None then
+      if sub.sq_sub_col <> ""
+         && sq_col_index st sub.sq_sub_col = None then
         raise (Sq_error 1);
       let (conds, _, _) = sub.sq_sub_where in
       List.iter
@@ -3480,7 +3621,8 @@ let sq_validate_where db t (conds, _, _) =
                if sq_col_index t c = None then raise (Sq_error 1))
          (sq_cond_cols cond);
        match cond with
-       | Sq_cond_in_sub (_, _, sub) -> sq_validate_sub db sub
+       | Sq_cond_in_sub (_, _, sub)
+       | Sq_cond_exists (_, sub) -> sq_validate_sub db sub
        | _ -> ())
     conds
 
@@ -3817,10 +3959,19 @@ let rec sq_validate db = function
                   (fun (agg, _, _) ->
                      match agg with
                      | Sq_count_star -> ()
-                     | Sq_count c | Sq_sum c | Sq_min c
-                     | Sq_max c | Sq_avg c ->
-                         if sq_col_index t c = None then
-                           raise (Sq_error 1))
+                     | Sq_count (e, _, _) | Sq_sum (e, _, _)
+                     | Sq_min (e, _, _) | Sq_max (e, _, _)
+                     | Sq_avg (e, _, _) ->
+                         (* unit 82: unqualified columns
+                            only inside the argument *)
+                         List.iter
+                           (function
+                             | (Some _, _) ->
+                                 raise (Sq_error 1)
+                             | (None, c) ->
+                                 if sq_col_index t c = None
+                                 then raise (Sq_error 1))
+                           (sq_expr_cols e))
                   conds);
            List.iter
              (fun g ->
@@ -3845,8 +3996,14 @@ let rec sq_validate db = function
                     then raise (Sq_error 1)
                 | Sq_item_agg (Sq_count_star, _) -> ()
                 | Sq_item_agg
-                    ((Sq_count c | Sq_sum c | Sq_min c
-                     | Sq_max c | Sq_avg c), _) -> check c
+                    ((Sq_count (e, _, _) | Sq_sum (e, _, _)
+                     | Sq_min (e, _, _) | Sq_max (e, _, _)
+                     | Sq_avg (e, _, _)), _) ->
+                    List.iter
+                      (function
+                        | (Some _, _) -> raise (Sq_error 1)
+                        | (None, c) -> check c)
+                      (sq_expr_cols e)
                 | Sq_item_expr (e, _, _) ->
                     List.iter
                       (fun r -> ignore (sq_resolve_ref tables r))
@@ -3858,7 +4015,8 @@ let rec sq_validate db = function
                   (fun r -> ignore (sq_resolve_ref tables r))
                   (sq_cond_cols cond);
                 match cond with
-                | Sq_cond_in_sub (_, _, sub) ->
+                | Sq_cond_in_sub (_, _, sub)
+                | Sq_cond_exists (_, sub) ->
                     sq_validate_sub db sub
                 | _ -> ())
              (let (conds, _, _) = where in conds);
@@ -4359,11 +4517,16 @@ let rec sq_select db binds = function
         | Sq_item_col (ref, None) -> sq_ref_name tables ref
         | Sq_item_agg (_, Some a) -> a
         | Sq_item_agg (Sq_count_star, None) -> "count(*)"
-        | Sq_item_agg (Sq_count c, None) -> "count(" ^ c ^ ")"
-        | Sq_item_agg (Sq_sum c, None) -> "sum(" ^ c ^ ")"
-        | Sq_item_agg (Sq_min c, None) -> "min(" ^ c ^ ")"
-        | Sq_item_agg (Sq_max c, None) -> "max(" ^ c ^ ")"
-        | Sq_item_agg (Sq_avg c, None) -> "avg(" ^ c ^ ")"
+        | Sq_item_agg (Sq_count (_, c, d), None) ->
+            "count(" ^ (if d then "distinct " else "") ^ c ^ ")"
+        | Sq_item_agg (Sq_sum (_, c, d), None) ->
+            "sum(" ^ (if d then "distinct " else "") ^ c ^ ")"
+        | Sq_item_agg (Sq_min (_, c, d), None) ->
+            "min(" ^ (if d then "distinct " else "") ^ c ^ ")"
+        | Sq_item_agg (Sq_max (_, c, d), None) ->
+            "max(" ^ (if d then "distinct " else "") ^ c ^ ")"
+        | Sq_item_agg (Sq_avg (_, c, d), None) ->
+            "avg(" ^ (if d then "distinct " else "") ^ c ^ ")"
         | Sq_item_expr (_, _, Some a) -> a
         | Sq_item_expr (_, raw, None) -> raw
       in
@@ -4380,20 +4543,43 @@ let rec sq_select db binds = function
       in
       (* one aggregate over the group's rows *)
       let agg_cell agg rows =
-        let arg_cells c =
-          let i = col_idx c in
-          List.filter_map
-            (fun row ->
-               let cell = List.nth row i in
-               if is_nullish cell then None else Some cell)
-            rows
+        (* unit 80 DISTINCT: dedup the non-null cells,
+           first occurrence kept (so sum(distinct) over
+           2, 2.0 stays integer and over 2.0, 2 is real,
+           as SQLite), group equality as SELECT DISTINCT *)
+        let arg_cells e distinct =
+          (* unit 82: evaluate the argument expression
+             per group row (unqualified columns only,
+             validated) *)
+          let cells =
+            List.filter_map
+              (fun row ->
+                 let cell =
+                   sq_expr_eval binds
+                     (fun (_, c) ->
+                        List.nth row (col_idx c))
+                     e
+                 in
+                 if is_nullish cell then None else Some cell)
+              rows
+          in
+          if not distinct then cells
+          else
+            List.fold_left
+              (fun acc cell ->
+                 if List.exists
+                      (fun kept -> sq_sort_cmp kept cell = 0)
+                      acc
+                 then acc
+                 else acc @ [ cell ])
+              [] cells
         in
         match agg with
         | Sq_count_star -> Sq_int (Int64.of_int (List.length rows))
-        | Sq_count c ->
-            Sq_int (Int64.of_int (List.length (arg_cells c)))
-        | Sq_sum c | Sq_avg c ->
-            let cells = arg_cells c in
+        | Sq_count (e, _, d) ->
+            Sq_int (Int64.of_int (List.length (arg_cells e d)))
+        | Sq_sum (e, _, d) | Sq_avg (e, _, d) ->
+            let cells = arg_cells e d in
             if cells = [] then Sq_null
             else begin
               let isum = ref 0L in
@@ -4426,8 +4612,8 @@ let rec sq_select db binds = function
                   if !has_real then Sq_real !fsum
                   else Sq_int !isum
             end
-        | Sq_min c | Sq_max c ->
-            (match arg_cells c with
+        | Sq_min (e, _, d) | Sq_max (e, _, d) ->
+            (match arg_cells e d with
              | [] -> Sq_null
              | first :: rest ->
                  List.fold_left
