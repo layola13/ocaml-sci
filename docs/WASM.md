@@ -82,8 +82,10 @@ memset（memory.copy/fill）。
 ## 响亮报错（未覆盖，不静默误编译）
 
 - 非空模板 native 逃逸（空模板为 no-op，与 interp/asm 一致）、
-  va_*、rdtsc、v128/ctsel op；
-- `@sys_exit` 调用（与 sci build-wasm 一致，报 UnsupportedSysExit）。
+  va_*、v128 op（interp 同样响亮拒，已对齐）。
+- 单元 39 补齐：ctsel/ctsel_mask（select 降级）、rdtsc
+  （合成 sa_time_unix_ns 导入，墙钟微秒对齐 interp）、
+  `@sys_exit`（宿主 env.sys_exit 哨兵展开设退出码）。
 
 ## 验证
 
@@ -336,10 +338,18 @@ helper 内 exact-scan 4。双 alloc 9.48→2.66ms、helper
 1.097x 回归（布局敏感）与语料抽样体积 +2.7% 已披露。
 普查仍 1942/1942，test_wasm 74/74。详见
 RESULT-WASM-UNIT38.md。
+单元 39 完整度：缺口审计工具 tools/wasm_gap_audit.py
+（interp extern 名 1347，宿主提供 521，缺 826 字面名差集
+上界）；补 ctsel/ctsel_mask、rdtsc、sys_exit 与 fs 文件面
+（sa_std_fs_* 27 + sa_fs_file_* 12，core 持有 fsFiles 注册表，
+net send_file 改真发送），缺口 826→787。余大族
+sa_std_tls 53 / sa_std_process 50 / sa_fs_metadata 40 /
+sa_std_ssh 26 等逐单元推进。普查仍 1942/1942，
+test_wasm 76/76。详见 RESULT-WASM-UNIT39.md。
 
 ```bash
 dune build -j 2
-./_build/default/test/test_wasm.exe          # 结构测试 74 项
+./_build/default/test/test_wasm.exe          # 结构测试 76 项
 for e in hello fib vtable loop_mem host_text try_release argv_fs release_provenance; do
   ./_build/default/bin/main.exe build-wasm examples/$e.sa -o /tmp/$e.wasm
   node tools/wasm_run.mjs /tmp/$e.wasm       # 均输出 ok/hello 且 rc=0
