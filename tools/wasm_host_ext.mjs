@@ -1736,6 +1736,21 @@ export function makeExtEnv(H) {
             sa_pty_winsize_set(fd, cols, rows) {
               return fdErr(Number(BigInt.asIntN(63, fd)));
             },
+            // unit 72a: sa_pty_ioctl_int / sa_pty_ioctl_ptr_int
+            // are interp C stub names (pty_stubs.c ioctl(fd,
+            // request, arg / &arg) -> 0 or -errno), not dispatch
+            // arms: direct call is unknown-extern in interp (cf.
+            // winsize get/set above). Host projection: bad fd
+            // -EBADF 9, std tty 0 (no-op success, node has no
+            // ioctl), valid non-tty fd -ENOTTY 25 (tty requests
+            // on pipes/files; generic requests may differ in
+            // interp, disclosed). request/arg ignored.
+            sa_pty_ioctl_int(fd, request, arg) {
+              return fdErr(Number(BigInt.asIntN(63, fd)));
+            },
+            sa_pty_ioctl_ptr_int(fd, request, arg) {
+              return fdErr(Number(BigInt.asIntN(63, fd)));
+            },
           };
         })(),
         // unit 67: keyring family. interp dlopens libsecret-1

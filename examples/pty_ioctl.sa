@@ -1,0 +1,63 @@
+// pty_ioctl family (unit 72a): sa_pty_ioctl_int /
+// sa_pty_ioctl_ptr_int are interp C stub names (pty_stubs.c
+// ioctl -> 0 or -errno), not dispatch arms: a direct call is
+// unknown-extern in interp, so this probe is wasm-side only
+// (cf. unit 64a pty_winsize get/set). Host projection in a
+// non-tty environment (stdin /dev/null, stdout/stderr pipes):
+// valid non-tty fd -> -ENOTTY 25, bad fd -> -EBADF 9.
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_pty_ioctl_int(fd: i64, request: i64, arg: i64) -> i64
+@extern sa_pty_ioctl_ptr_int(fd: i64, request: i64, arg: i64) -> i64
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_ENTRY:
+    cnt = 0
+    neg1 = sub 0, 1
+    neg5 = sub 0, 5
+    neg9 = sub 0, 9
+    neg25 = sub 0, 25
+
+    r = call @sa_pty_ioctl_int(0, 21518, 0)
+    c = call @chk(r, neg25)
+    cnt = add cnt, c
+    r = call @sa_pty_ioctl_int(1, 21518, 0)
+    c = call @chk(r, neg25)
+    cnt = add cnt, c
+    r = call @sa_pty_ioctl_int(2, 21518, 0)
+    c = call @chk(r, neg25)
+    cnt = add cnt, c
+    r = call @sa_pty_ioctl_int(neg1, 21518, 0)
+    c = call @chk(r, neg9)
+    cnt = add cnt, c
+    r = call @sa_pty_ioctl_int(9999, 21518, 0)
+    c = call @chk(r, neg9)
+    cnt = add cnt, c
+    r = call @sa_pty_ioctl_int(2147483648, 21518, 0)
+    c = call @chk(r, neg9)
+    cnt = add cnt, c
+    r = call @sa_pty_ioctl_ptr_int(0, 1074025521, 0)
+    c = call @chk(r, neg25)
+    cnt = add cnt, c
+    r = call @sa_pty_ioctl_ptr_int(neg5, 1074025521, 0)
+    c = call @chk(r, neg9)
+    cnt = add cnt, c
+
+    done = eq cnt, 8
+    br done -> L_OK, L_ERR
+L_OK:
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
