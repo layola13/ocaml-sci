@@ -5590,5 +5590,59 @@ export function makePureEnv(H) {
       return rxSplits.delete(rxKey(h)) ? 0n : 2n;
     },
   });
+    // ---- bytes_buffer family (unit 59a; interp sa_bytes_buffer_*) ----
+  // Growable byte string behind a handle. Missing handle: append/
+  // append_byte/clear/free return 2, len 0, data 0 (null_ptr);
+  // data on an empty buffer is also 0. append with len <= 0 appends
+  // nothing and returns 0 even for a null ptr (interp bytes_of_ptr);
+  // len > 0 with a bad ptr returns 1. append_byte keeps the low
+  // 8 bits. Handles are a pure-local counter (interp shares the
+  // fs_next counter from 1000000; values may collide numerically
+  // across families, as with toml/yaml/regex).
+  const bbBufs = new Map();
+  let bbNextHandle = 1;
+  const bbKey = (h) => Number(BigInt.asIntN(63, BigInt(h)));
+  Object.assign(env, {
+    sa_bytes_buffer_new() {
+      const h = bbNextHandle++;
+      bbBufs.set(h, Buffer.alloc(0));
+      return BigInt(h);
+    },
+    sa_bytes_buffer_append(h, ptr, len) {
+      const cur = bbBufs.get(bbKey(h));
+      if (cur === undefined) return 2n;
+      const n = Number(BigInt.asIntN(63, BigInt(len)));
+      if (n <= 0) return 0n;
+      if (BigInt(ptr) === 0n) return 1n;
+      try {
+        bbBufs.set(bbKey(h), Buffer.concat([cur, memBytes(ptr, len)]));
+        return 0n;
+      } catch { return 1n; }
+    },
+    sa_bytes_buffer_append_byte(h, v) {
+      const cur = bbBufs.get(bbKey(h));
+      if (cur === undefined) return 2n;
+      bbBufs.set(bbKey(h),
+        Buffer.concat([cur, Buffer.from([Number(BigInt.asUintN(8, BigInt(v)))])]));
+      return 0n;
+    },
+    sa_bytes_buffer_data(h) {
+      const cur = bbBufs.get(bbKey(h));
+      if (cur === undefined || cur.length === 0) return 0n;
+      return hostAlloc(Buffer.from(cur));
+    },
+    sa_bytes_buffer_len(h) {
+      const cur = bbBufs.get(bbKey(h));
+      return cur === undefined ? 0n : BigInt(cur.length);
+    },
+    sa_bytes_buffer_clear(h) {
+      if (!bbBufs.has(bbKey(h))) return 2n;
+      bbBufs.set(bbKey(h), Buffer.alloc(0));
+      return 0n;
+    },
+    sa_bytes_buffer_free(h) {
+      return bbBufs.delete(bbKey(h)) ? 0n : 2n;
+    },
+  });
   return env;
 }

@@ -1,0 +1,248 @@
+// bytes_buffer family (unit 59a): new/append/append_byte/data/
+// len/clear/free; codes mirror interp (missing handle 2 for
+// mutators/free, len/data 0; empty data 0; append len<=0 no-op
+// even null ptr, null ptr with len>0 returns 1; append_byte
+// keeps low 8 bits).
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_bytes_buffer_new() -> u64
+@extern sa_bytes_buffer_append(h: u64, &data: ptr, len: u64) -> i32
+@extern sa_bytes_buffer_append_byte(h: u64, v: u64) -> i32
+@extern sa_bytes_buffer_data(h: u64) -> ptr
+@extern sa_bytes_buffer_len(h: u64) -> u64
+@extern sa_bytes_buffer_clear(h: u64) -> i32
+@extern sa_bytes_buffer_free(h: u64) -> i32
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@const HELLO = utf8:"hello"
+@const WORLD = utf8:"world!"
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_ENTRY:
+    cnt = 0
+    neg1 = sub 0, 1
+    neg5 = sub 0, 5
+    nullp = 0 as ptr
+    h = call @sa_bytes_buffer_new()
+    c = sgt h, 0
+    cnt = add cnt, c
+    r = call @sa_bytes_buffer_len(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_bytes_buffer_data(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_bytes_buffer_append(h, &HELLO, 5)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_bytes_buffer_len(h)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    bp = call @sa_bytes_buffer_data(h)
+    c = sgt bp, 0
+    cnt = add cnt, c
+    b0 = load bp+0 as u8
+    c = call @chk(b0, 104)
+    cnt = add cnt, c
+    b0 = load bp+1 as u8
+    c = call @chk(b0, 101)
+    cnt = add cnt, c
+    b0 = load bp+2 as u8
+    c = call @chk(b0, 108)
+    cnt = add cnt, c
+    b0 = load bp+3 as u8
+    c = call @chk(b0, 108)
+    cnt = add cnt, c
+    b0 = load bp+4 as u8
+    c = call @chk(b0, 111)
+    cnt = add cnt, c
+    r = call @sa_bytes_buffer_append_byte(h, 33)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_bytes_buffer_len(h)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    r = call @sa_bytes_buffer_append_byte(h, 321)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_bytes_buffer_append_byte(h, neg1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_bytes_buffer_len(h)
+    c = call @chk(r, 8)
+    cnt = add cnt, c
+    bp = call @sa_bytes_buffer_data(h)
+    b0 = load bp+5 as u8
+    c = call @chk(b0, 33)
+    cnt = add cnt, c
+    b0 = load bp+6 as u8
+    c = call @chk(b0, 65)
+    cnt = add cnt, c
+    b0 = load bp+7 as u8
+    c = call @chk(b0, 255)
+    cnt = add cnt, c
+    r = call @sa_bytes_buffer_append(h, &HELLO, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_bytes_buffer_append(h, &nullp, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_bytes_buffer_append(h, &nullp, neg5)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_bytes_buffer_append(h, &HELLO, neg5)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_bytes_buffer_append(h, &nullp, 3)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    r = call @sa_bytes_buffer_len(h)
+    c = call @chk(r, 8)
+    cnt = add cnt, c
+    h2 = call @sa_bytes_buffer_new()
+    c = sgt h2, 0
+    cnt = add cnt, c
+    r = call @sa_bytes_buffer_append(h2, &WORLD, 6)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_bytes_buffer_len(h2)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    r = call @sa_bytes_buffer_len(h)
+    c = call @chk(r, 8)
+    cnt = add cnt, c
+    bp = call @sa_bytes_buffer_data(h2)
+    b0 = load bp+0 as u8
+    c = call @chk(b0, 119)
+    cnt = add cnt, c
+    b0 = load bp+1 as u8
+    c = call @chk(b0, 111)
+    cnt = add cnt, c
+    b0 = load bp+2 as u8
+    c = call @chk(b0, 114)
+    cnt = add cnt, c
+    b0 = load bp+3 as u8
+    c = call @chk(b0, 108)
+    cnt = add cnt, c
+    b0 = load bp+4 as u8
+    c = call @chk(b0, 100)
+    cnt = add cnt, c
+    b0 = load bp+5 as u8
+    c = call @chk(b0, 33)
+    cnt = add cnt, c
+    r = call @sa_bytes_buffer_clear(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_bytes_buffer_len(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_bytes_buffer_data(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_bytes_buffer_append_byte(h, 120)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_bytes_buffer_len(h)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    bp = call @sa_bytes_buffer_data(h)
+    b0 = load bp+0 as u8
+    c = call @chk(b0, 120)
+    cnt = add cnt, c
+    r = call @sa_bytes_buffer_len(h2)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    r = call @sa_bytes_buffer_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_bytes_buffer_free(h)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    r = call @sa_bytes_buffer_len(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_bytes_buffer_data(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_bytes_buffer_append(h, &HELLO, 5)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    r = call @sa_bytes_buffer_append_byte(h, 65)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    r = call @sa_bytes_buffer_clear(h)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    r = call @sa_bytes_buffer_free(h2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_bytes_buffer_len(999999)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_bytes_buffer_data(999999)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_bytes_buffer_append(999999, &HELLO, 5)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    r = call @sa_bytes_buffer_append_byte(999999, 65)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    r = call @sa_bytes_buffer_clear(999999)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    r = call @sa_bytes_buffer_free(999999)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    r = call @sa_bytes_buffer_len(0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_bytes_buffer_data(0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_bytes_buffer_append(0, &HELLO, 5)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    r = call @sa_bytes_buffer_append_byte(0, 65)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    r = call @sa_bytes_buffer_clear(0)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    r = call @sa_bytes_buffer_free(0)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    r = call @sa_bytes_buffer_len(neg1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_bytes_buffer_data(neg1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_bytes_buffer_append(neg1, &HELLO, 5)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    r = call @sa_bytes_buffer_append_byte(neg1, 65)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    r = call @sa_bytes_buffer_clear(neg1)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    r = call @sa_bytes_buffer_free(neg1)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    done = eq cnt, 68
+    br done -> L_OK, L_ERR
+L_OK:
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
