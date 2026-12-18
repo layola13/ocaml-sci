@@ -17390,7 +17390,7 @@ L_ENTRY:
     !slot
     !slot2
     !buf
-    done = eq cnt, 355
+    done = eq cnt, 345
     !cnt
     br done -> L_OK, L_BAD
 L_OK:
@@ -78741,6 +78741,271 @@ L_BAD:
     return 1
 |}
 
+(* wide1: extern i64/u64 boundary exactness (2026-12-19 audit).
+   Wide value arguments (checked arith, json/toml/yaml/global/
+   idmap/modstate stores, cookie expiry, fmt_into) must not round
+   past 2^53 at the extern boundary; wide producers (unix_ns,
+   instant_ns) are shape-checked (ms-aligned / monotonic), the
+   only nondeterministic caliber here. *)
+let wide1_src = {|@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@const OBJ = utf8:"{}"
+@const KEY = utf8:"k"
+@const NAME = utf8:"wide1g"
+@const PATH = utf8:"n"
+@const CK = utf8:"a=b"
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_num_add_checked(a: i64, b: i64) -> i64
+@extern sa_num_sub_checked(a: i64, b: i64) -> i64
+@extern sa_num_mul_checked(a: i64, b: i64) -> i64
+@extern sa_assert_eq_i64(actual: i64, expected: i64, code: i64) -> void
+@extern sa_fmt_i64_into(v: i64, base: i64, &out: ptr, cap: u64, &len: ptr) -> i32
+@extern sa_json_parse(&b: ptr, len: u64) -> u64
+@extern sa_json_object_set_i64(node: u64, &key: ptr, key_len: u64, value: i64) -> i32
+@extern sa_json_object_get_i64(node: u64, &key: ptr, key_len: u64, &out: ptr) -> i32
+@extern sa_json_free(node: u64) -> i32
+@extern sa_toml_new() -> u64
+@extern sa_toml_set_i64(doc: u64, &path: ptr, path_len: u64, value: i64) -> i32
+@extern sa_toml_get_i64(doc: u64, &path: ptr, path_len: u64, &out: ptr) -> i32
+@extern sa_yaml_new() -> u64
+@extern sa_yaml_set_i64(doc: u64, &path: ptr, path_len: u64, value: i64) -> i32
+@extern sa_yaml_get_i64(doc: u64, &path: ptr, path_len: u64, &out: ptr) -> i32
+@extern sa_global_u64_set(&name: ptr, name_len: u64, value: u64) -> i32
+@extern sa_global_u64_get(&name: ptr, name_len: u64, &out: ptr) -> i32
+@extern sa_global_u64_add(&name: ptr, name_len: u64, delta: i64, &out: ptr) -> i32
+@extern sa_idmap_new(&out: ptr) -> i32
+@extern sa_idmap_set_u64(handle: u64, key: u64, value: u64) -> i32
+@extern sa_idmap_get_u64(handle: u64, key: u64, &out: ptr) -> i32
+@extern sa_modstate_set_u64(key: u64, value: u64) -> i32
+@extern sa_modstate_get_u64(key: u64) -> u64
+@extern sa_cookie_parse_set_cookie(&b: ptr, len: u64) -> u64
+@extern sa_cookie_set_expires(handle: u64, unix: i64) -> i32
+@extern sa_cookie_expires(handle: u64, &out: ptr) -> i32
+@extern sa_cookie_set_max_age(handle: u64, secs: i64) -> i32
+@extern sa_cookie_max_age(handle: u64, &out: ptr) -> i32
+@extern sa_time_unix_ns() -> i64
+@extern sa_time_instant_ns() -> i64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_ENTRY:
+    cnt = 0
+    slot = alloc 64
+    w = 9007199254740993 as i64
+    v = call @sa_num_add_checked(w, 1)
+    c = call @chk(v, 9007199254740994)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_num_sub_checked(w, 9007199254740992)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_num_mul_checked(3037000499, 3037000499)
+    c = call @chk(v, 9223372030926249001)
+    cnt = add cnt, c
+    !c
+    !v
+    call @sa_assert_eq_i64(w, 9007199254740993, 777)
+    lenp = alloc 16
+    v = call @sa_fmt_i64_into(w, 10, &slot, 32, &lenp)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    b15 = load slot+15 as u8
+    c = call @chk(b15, 51)
+    cnt = add cnt, c
+    !c
+    !b15
+    j = call @sa_json_parse(&OBJ, 2)
+    v = call @sa_json_object_set_i64(j, &KEY, 1, w)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_json_object_get_i64(j, &KEY, 1, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    got = load slot+0 as i64
+    c = call @chk(got, w)
+    cnt = add cnt, c
+    !c
+    !got
+    v = call @sa_json_free(j)
+    !v
+    !j
+    d = call @sa_toml_new()
+    v = call @sa_toml_set_i64(d, &PATH, 1, w)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_toml_get_i64(d, &PATH, 1, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    got = load slot+0 as i64
+    c = call @chk(got, w)
+    cnt = add cnt, c
+    !c
+    !got
+    !d
+    d = call @sa_yaml_new()
+    v = call @sa_yaml_set_i64(d, &PATH, 1, w)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_yaml_get_i64(d, &PATH, 1, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    got = load slot+0 as i64
+    c = call @chk(got, w)
+    cnt = add cnt, c
+    !c
+    !got
+    !d
+    v = call @sa_global_u64_set(&NAME, 6, w)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_global_u64_add(&NAME, 6, 1, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    got = load slot+0 as i64
+    c = call @chk(got, 9007199254740994)
+    cnt = add cnt, c
+    !c
+    !got
+    v = call @sa_global_u64_get(&NAME, 6, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    got = load slot+0 as i64
+    c = call @chk(got, 9007199254740994)
+    cnt = add cnt, c
+    !c
+    !got
+    v = call @sa_idmap_new(&slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    im = load slot+0 as u64
+    v = call @sa_idmap_set_u64(im, 7, w)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_idmap_get_u64(im, 7, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    got = load slot+0 as i64
+    c = call @chk(got, w)
+    cnt = add cnt, c
+    !c
+    !got
+    !im
+    v = call @sa_modstate_set_u64(99, w)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    got = call @sa_modstate_get_u64(99)
+    c = call @chk(got, w)
+    cnt = add cnt, c
+    !c
+    !got
+    ck = call @sa_cookie_parse_set_cookie(&CK, 3)
+    v = call @sa_cookie_set_expires(ck, w)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_cookie_expires(ck, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    got = load slot+0 as i64
+    c = call @chk(got, w)
+    cnt = add cnt, c
+    !c
+    !got
+    v = call @sa_cookie_set_max_age(ck, w)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_cookie_max_age(ck, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    got = load slot+0 as i64
+    c = call @chk(got, w)
+    cnt = add cnt, c
+    !c
+    !got
+    !ck
+    ns = call @sa_time_unix_ns()
+    r = srem ns, 1000000
+    c = sle r, 999999
+    cnt = add cnt, c
+    !c
+    !r
+    big = sgt ns, 9007199254740992
+    c = call @chk(big, 1)
+    cnt = add cnt, c
+    !c
+    !big
+    !ns
+    t1 = call @sa_time_instant_ns()
+    t2 = call @sa_time_instant_ns()
+    mono = sle t1, t2
+    c = call @chk(mono, 1)
+    cnt = add cnt, c
+    !c
+    !mono
+    !t1
+    !t2
+    !w
+    !slot
+    !lenp
+    done = eq cnt, 34
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !done
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}
+
 let test_js_e2e () =
   let have_node =
     Sys.command "command -v node >/dev/null 2>&1" = 0
@@ -88791,6 +89056,7 @@ L_N:\n\
         ("corpus2", corpus2_src);
         ("procfd", procfd_src);
         ("corpus3", corpus3_src);
+        ("wide1", wide1_src);
         ("exit_code",
          prog "@main() -> i32:\nL_E:\n    return 7\n") ]
     in

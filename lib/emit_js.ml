@@ -14,9 +14,12 @@
      are JS numbers; 64-bit integer values (i64/u64 op results,
      loads and wide literals) are JS BigInts, signed-held, so
      64-bit arithmetic is exact over the full range.  Boundaries
-     convert: extern arguments go through [__num] (exactness past
-     2^53 is lost only where an extern helper itself works in
-     Number; [sa_fmt_i64]/[sa_fmt_u64] take the BigInt raw),
+     convert: extern arguments go through [__num], except the
+     audited i64/u64 value arguments (fmt, checked arithmetic,
+     json/toml/yaml/global/idmap/modstate stores, db binds,
+     cookie expiry, sleep) which stay BigInt raw, and wide
+     producers (monotonic/unix ns, metadata stat fields) which
+     produce BigInt exact,
      narrow stores/truncations return Number, comparisons accept
      either representation ([__eq] family).
    - Pointers are offsets into a 16 MiB linear memory ([Uint8Array]
@@ -2300,12 +2303,13 @@ function __sleep_ms_total(ms) {
   }
 }
 function __time_sleep_ms(v) {
-  if (v < 0 || v > 18446744073709) return __finish(1);
-  __sleep_ms_total(v);
+  const ms = __u64(v);
+  if (ms > 18446744073709n) return __finish(1);
+  __sleep_ms_total(Number(ms));
   return __finish(0);
 }
 function __time_sleep_ns(v) {
-  __sleep_ms_total(__u(v) / 1000000);
+  __sleep_ms_total(Number(__u64(v) / 1000000n));
   return __finish(0);
 }
 function __time_utc_now(out) {
@@ -2825,11 +2829,11 @@ function __fs_meta_of(path) {
   const st = __fs_need().lstatSync(path, { bigint: true });
   const mode = Number(st.mode);
   return {
-    size: Number(st.size), perm: mode & 0o7777,
-    uid: Number(st.uid), gid: Number(st.gid),
-    ino: Number(st.ino), nlink: Number(st.nlink),
-    dev: Number(st.dev), rdev: 0,
-    blksize: Number(st.blksize), blocks: Number(st.blocks),
+    size: st.size, perm: mode & 0o7777,
+    uid: st.uid, gid: st.gid,
+    ino: st.ino, nlink: st.nlink,
+    dev: st.dev, rdev: 0n,
+    blksize: st.blksize, blocks: st.blocks,
     atimeNs: st.atimeNs, mtimeNs: st.mtimeNs, ctimeNs: st.ctimeNs,
     isFile: st.isFile(), isDir: st.isDirectory(),
     isSymlink: st.isSymbolicLink(), isFifo: st.isFIFO(),
@@ -3030,10 +3034,10 @@ function __fs_entry_stat(path, name) {
     const st = __fs_need().lstatSync(full, { bigint: true });
     const kind = st.isFile() ? 1 : st.isDirectory() ? 2
       : st.isSymbolicLink() ? 3 : 255;
-    return { kind: kind, ino: Number(st.ino),
+    return { kind: kind, ino: st.ino,
              isDir: st.isDirectory(), isFile: st.isFile() };
   } catch (e) {
-    return { kind: 255, ino: 0, isDir: false, isFile: false };
+    return { kind: 255, ino: 0n, isDir: false, isFile: false };
   }
 }
 function __fs_json_escape_bytes(name) {
@@ -3699,7 +3703,8 @@ function __std_fs_try_exists(ptr, len, out) {
 }
 function __std_fs_len(ptr, len, out) {
   try {
-    const st = __fs_need().statSync(__fs_path_buf(ptr, len));
+    const st = __fs_need().statSync(__fs_path_buf(ptr, len),
+                                    { bigint: true });
     __store(out, "u64", st.size);
     return 0;
   } catch (e) { return __fs_err(e); }
@@ -4093,7 +4098,7 @@ function __jmake(which, a, b) {
   const v = __jval(which === 0 ? 5 : which === 1 ? 2 : which === 2 ? 3 :
                      which === 3 ? 1 : which === 4 ? 0 : -1);
   if (which === 0) { if (__truncn(b) < 0) throw new Error("neg len"); v.s = __bytes(a, b); }
-  else if (which === 1) v.i = BigInt(__truncn(a));
+  else if (which === 1) v.i = __i64(a);
   else if (which === 2) v.f = a;
   else if (which === 3) v.b = __truncn(a) !== 0;
   else if (which === 5) {
@@ -4393,7 +4398,7 @@ function __jw_value_text(w, which, a, b) {
     }
     if (which === 1) {
       const out = [];
-      __jw_push_text(out, BigInt(__truncn(a)).toString());
+      __jw_push_text(out, __i64(a).toString());
       return out;
     }
     if (which === 2) return __jw_f64_text(w, a);
@@ -5438,7 +5443,7 @@ function __idmap_set(is_u64, h, key, a, b) {
   let v;
   if (is_u64) {
     v = new Uint8Array(8);
-    new DataView(v.buffer).setBigInt64(0, BigInt(__truncn(a)), true);
+    new DataView(v.buffer).setBigInt64(0, __i64(a), true);
   } else v = __bytes(a, b);
   m.set(__id_key(key), v);
   return 0;
@@ -5527,21 +5532,21 @@ function __global_u64_add(nptr, nlen, delta, out) {
   const key = __bytes_key(__bytes(nptr, nlen));
   const cur = __globals_u64.get(key);
   const nv = BigInt.asIntN(64,
-    (cur === undefined ? 0n : cur) + BigInt(__truncn(delta)));
+    (cur === undefined ? 0n : cur) + __i64(delta));
   __globals_u64.set(key, nv);
   __dv.setBigUint64(__truncn(out), BigInt.asUintN(64, nv), true);
   return 0;
 }
 function __global_u64_set(nptr, nlen, value) {
   const key = __bytes_key(__bytes(nptr, nlen));
-  __globals_u64.set(key, BigInt.asIntN(64, BigInt(__truncn(value))));
+  __globals_u64.set(key, BigInt.asIntN(64, __i64(value)));
   return 0;
 }
 function __global_u64_set_once(nptr, nlen, value, out) {
   const key = __bytes_key(__bytes(nptr, nlen));
   const already = __globals_u64.has(key);
   if (!already)
-    __globals_u64.set(key, BigInt.asIntN(64, BigInt(__truncn(value))));
+    __globals_u64.set(key, BigInt.asIntN(64, __i64(value)));
   __store(out, "u64", already ? 1 : 0);
   return 0;
 }
@@ -6623,7 +6628,7 @@ function __toml_set_num(which, is_set, h, pptr, plen, val) {
     let v;
     if (which === 0) {
       v = __tval(2);
-      v.i = BigInt(__truncn(val));
+      v.i = __i64(val);
     } else if (which === 1) {
       v = __tval(3);
       v.f = val;
@@ -8476,7 +8481,7 @@ function __yaml_set_num(which, is_set, h, pptr, plen, val) {
     let v;
     if (which === 0) {
       v = __yval(3);
-      v.i = BigInt(__truncn(val));
+      v.i = __i64(val);
     } else if (which === 1) {
       v = __yval(4);
       v.f = val;
@@ -8732,7 +8737,7 @@ function __ck_parse_max_age(s) {
     if (v >= (cap - 9n) / 10n) v = cap;
     else v = v * 10n + digit;
   }
-  return Number(neg ? -v : v);
+  return neg ? -v : v;
 }
 function __ck_new_cookie(name, value) {
   return { name: name, value: value, domain: null, path: null,
@@ -8801,7 +8806,7 @@ function __ck_serialize(c, pair_only) {
     if (c.expires !== null)
       out += "; Expires=" + __ck_format_imf(c.expires);
     if (c.max_age !== null)
-      out += "; Max-Age=" + BigInt(__truncn(c.max_age)).toString();
+      out += "; Max-Age=" + __i64(c.max_age).toString();
     if (c.secure) out += "; Secure";
     if (c.http_only) out += "; HttpOnly";
     if (c.same_site === 1) out += "; SameSite=Lax";
@@ -8975,8 +8980,8 @@ function __cookie_set_path(h, ptr, len) {
 function __cookie_set_num(which, h, v) {
   const c = __cookies.get(__truncn(h));
   if (c === undefined) return 2;
-  if (which === 0) c.expires = __truncn(v);
-  else if (which === 1) c.max_age = __truncn(v);
+  if (which === 0) c.expires = __i64(v);
+  else if (which === 1) c.max_age = __i64(v);
   else if (which === 2) { c.expires = null; c.max_age = null; }
   else if (which === 3) c.secure = __truncn(v) !== 0;
   else if (which === 4) c.http_only = __truncn(v) !== 0;
@@ -9178,8 +9183,8 @@ function __ck_jar_store_parsed(jar, url, parsed, now) {
   if (parsed.max_age !== null) {
     if (parsed.max_age <= 0) expires = now;
     else {
-      const sum = now + parsed.max_age;
-      expires = sum < now ? 9223372036854775807 : sum;
+      const sum = __i64(now) + parsed.max_age;
+      expires = sum < __i64(now) ? 9223372036854775807n : sum;
     }
   } else expires = parsed.expires;
   const entry = __ck_copy_cookie(parsed);
@@ -9233,8 +9238,7 @@ function __ck_jar_save_text(jar) {
       __ck_bool_word(!c.host_only) + "\t" +
       (c.path === null ? "" : c.path) + "\t" +
       __ck_bool_word(c.secure) + "\t" +
-      (c.expires === null ? "0"
-                          : BigInt(__truncn(c.expires)).toString()) +
+      (c.expires === null ? "0" : __i64(c.expires).toString()) +
       "\t" + c.name + "\t" + c.value + "\n";
   }
   return out;
@@ -9258,10 +9262,10 @@ function __ck_parse_i64_strict(s) {
   }
   if (neg) {
     if (v > (1n << 63n)) return null;
-    return Number(-v);
+    return -v;
   }
   if (v > 9223372036854775807n) return null;
-  return Number(v);
+  return v;
 }
 function __ck_parse_netscape(data) {
   const pending = [];
@@ -9316,7 +9320,7 @@ function __ck_parse_netscape(data) {
     entry.domain = __ck_fold(domain);
     entry.host_only = !flag_all;
     entry.path = fields[2];
-    entry.expires = expires_raw === 0 ? null : expires_raw;
+    entry.expires = expires_raw === 0n ? null : expires_raw;
     entry.secure = secure;
     entry.http_only = http_only;
     pending.push(entry);
@@ -11572,7 +11576,7 @@ function __growvec_free(gv) { return 0; }
    default case stores index -1, and no ready case without
    a default returns 1073741824. */
 function __assert_eq(actual, expected, code) {
-  if (__truncn(actual) !== __truncn(expected))
+  if (__i64(actual) !== __i64(expected))
     __panic(__truncn(code), "assert_eq");
   return 0;
 }
@@ -12159,7 +12163,7 @@ function __modstate_get(key) {
   return v === undefined ? 0 : v;
 }
 function __modstate_set(key, v) {
-  __modstate.set(__truncn(key), __truncn(v));
+  __modstate.set(__truncn(key), __i64(v));
   return 0;
 }
 function __test_debug_i64(ptr, len, v) {
@@ -12168,7 +12172,7 @@ function __test_debug_i64(ptr, len, v) {
     if (len > 0 && __truncn(ptr) === 0)
       throw new Error("sa-js: expected pointer");
     const name = __decoder.decode(__bytes(ptr, len));
-    __td_scalars.unshift([name, __truncn(v)]);
+    __td_scalars.unshift([name, __i64(v)]);
     if (__td_scalars.length > 16) __td_scalars.length = 16;
   } catch (e) { /* swallowed, as in the interpreter */ }
   return 0;
@@ -13888,12 +13892,18 @@ function __host_is_bun() {
   return typeof process !== "undefined" && process.versions
     && process.versions.bun ? 1 : 0;
 }
+/* Wide time producers return BigInt exact: hrtime.bigint is the
+   monotonic ns source (interp monotonic_ns_c); unix ns/us are
+   built from the exact integer ms clock in BigInt, so no low
+   digits are rounded away past 2^53 (ms resolution disclosed). */
 function __monotonic_ns() {
   if (typeof process !== "undefined" && process.hrtime
       && process.hrtime.bigint)
-    return Number(process.hrtime.bigint());
-  return Date.now() * 1000000;
+    return process.hrtime.bigint();
+  return BigInt(Date.now()) * 1000000n;
 }
+function __unix_ns() { return BigInt(Date.now()) * 1000000n; }
+function __unix_us() { return BigInt(Date.now()) * 1000n; }
 function __if_nametoindex(ptr, len) {
   try {
     const raw = __ws_bytes(ptr, len);
@@ -23991,9 +24001,9 @@ function __my_stmt_bind(h, idx, kind, v, ptr, len) {
   if (idx < 0 || idx >= st.binds.length) return -22;
   let binding;
   if (kind === 0) binding = { k: 0 };
-  else if (kind === 1) binding = { k: 1, v: BigInt(__truncn(v)) };
+  else if (kind === 1) binding = { k: 1, v: __i64(v) };
   else if (kind === 2)
-    binding = { k: 2, v: BigInt.asUintN(64, BigInt(__truncn(v))) };
+    binding = { k: 2, v: BigInt.asUintN(64, __i64(v)) };
   else if (kind === 3) binding = { k: 3, v: v };
   else {
     const s = __my_slice(ptr, len);
@@ -24764,7 +24774,7 @@ function __pg_bind(stmt, index, kind, v, ptr, len) {
     if (s === null) return 1;
     value = s;
   } else if (kind === 2)
-    value = __encoder.encode(String(__truncn(v)));
+    value = __encoder.encode(__i64(v).toString());
   else if (kind === 3) value = __encoder.encode(__my_g17(v));
   else value = __encoder.encode(__truncn(v) !== 0 ? "t" : "f");
   st.binds[index - 1] = value;
@@ -28802,11 +28812,40 @@ let call_js ctx dst func args =
   let argv_num =
     List.map (fun v -> Printf.sprintf "__num(%s)" v) argv
   in
+  (* i64/u64 value arguments stay raw (BigInt) for the externs
+     whose helper consumes them exactly; every other argument
+     converts through [__num].  Audited 2026-12-19: fmt, checked
+     arithmetic, assert_eq, json/toml/yaml set+push+writer,
+     idmap/global/modstate u64 stores, mysql/pg binds, cookie
+     expiry setters, sleep durations, test_debug. *)
+  let raw_args =
+    match func with
+    | "sa_fmt_i64" | "sa_fmt_u64" | "sa_fmt_i64_into"
+    | "sa_fmt_u64_into" | "sa_time_sleep_ns" | "sa_time_sleep_ms" ->
+        [ 0 ]
+    | "sa_num_add_checked" | "sa_num_sub_checked"
+    | "sa_num_mul_checked" | "sa_assert_eq_i64"
+    | "sa_assert_eq_i64_at" ->
+        [ 0; 1 ]
+    | "sa_json_array_push_i64" | "sa_json_writer_write_i64"
+    | "sa_modstate_set_u64" | "sa_cookie_set_expires"
+    | "sa_cookie_set_max_age" ->
+        [ 1 ]
+    | "sa_idmap_set_u64" | "sa_global_u64_set"
+    | "sa_mysql_stmt_bind_i64" | "sa_mysql_stmt_bind_u64"
+    | "sa_pg_bind_i64" | "sa_test_debug_i64" ->
+        [ 2 ]
+    | "sa_json_object_set_i64" | "sa_json_writer_field_i64"
+    | "sa_toml_set_i64" | "sa_toml_array_push_i64"
+    | "sa_yaml_set_i64" | "sa_yaml_array_push_i64"
+    | "sa_global_u64_add" | "sa_global_u64_set_once" ->
+        [ 3 ]
+    | _ -> []
+  in
   let arg i =
     match List.nth_opt argv i with
     | Some v ->
-        if i = 0 && (func = "sa_fmt_i64" || func = "sa_fmt_u64")
-        then v
+        if List.mem i raw_args then v
         else Printf.sprintf "__num(%s)" v
     | None ->
         raise (Emit_error ("build-js: call to " ^ func ^ " missing argument"))
@@ -29129,11 +29168,10 @@ let call_js ctx dst func args =
            assign
              (Printf.sprintf "__fmt_write_to(%s, %s)" (arg 0) (arg 1))
        | "sa_std_last_error" -> assign "__last_error"
-       | "sa_time_instant_ns" ->
-           assign "__truncn(performance.now() * 1000000)"
+       | "sa_time_instant_ns" -> assign "__monotonic_ns()"
        | "sa_time_unix_s" -> assign "Math.floor(Date.now() / 1000)"
        | "sa_time_unix_ms" -> assign "Date.now()"
-       | "sa_time_unix_ns" -> assign "Date.now() * 1000000"
+       | "sa_time_unix_ns" -> assign "__unix_ns()"
        | "sa_time_sleep_ns" ->
            assign (Printf.sprintf "__time_sleep_ns(%s)" (arg 0))
        | "sa_time_sleep_ms" ->
@@ -33344,7 +33382,7 @@ let inst_js ctx jump body =
        false)
   | Fence _ -> ("", false)
   | Rdtsc dst ->
-      (Printf.sprintf "%s = Date.now() * 1000;" (reg_name dst), false)
+      (Printf.sprintf "%s = __unix_us();" (reg_name dst), false)
   | Native text ->
       (* empty template is a no-op (117); non-empty inline asm
          panics 102, exactly as the interpreter *)
