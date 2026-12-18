@@ -23700,11 +23700,43 @@ static SA_UNUSED int32_t sa_cx_ui_username(uint64_t h, void *buf, int64_t cap,
 #  include <time.h>
 # endif
 #endif
+/* Strict C99 hides CLOCK_* and the clock_gettime/nanosleep
+   prototypes (glibc), which used to degrade the sleep and
+   instant arms to no-ops / second resolution.  When the
+   macros are absent on a known POSIX target, self-declare
+   both functions over an ABI-identical timespec (time_t and
+   long are both long on the LP64 POSIX targets) with the
+   platform clock ids.  The block is identical in the io_time
+   and task helper blocks: macro redefinitions are identical
+   and the struct definition is guarded, so emitting both
+   blocks in one TU is fine. */
 #if defined(CLOCK_MONOTONIC) && defined(CLOCK_REALTIME)
 #define SA_CX_HAVE_CLOCK 1
-struct timespec;
-int clock_gettime(int, struct timespec *);
-int nanosleep(const struct timespec *, struct timespec *);
+#define SA_CX_TS struct timespec
+#define SA_CX_CLOCK_MONO CLOCK_MONOTONIC
+#define SA_CX_CLOCK_REAL CLOCK_REALTIME
+#elif defined(__linux__) || defined(__APPLE__) || \
+    defined(__FreeBSD__) || defined(__NetBSD__) || \
+    defined(__OpenBSD__)
+#define SA_CX_HAVE_CLOCK 1
+#ifndef SA_CX_TIMESPEC_DEFINED
+#define SA_CX_TIMESPEC_DEFINED 1
+struct sa_cx_timespec { long tv_sec; long tv_nsec; };
+#endif
+int clock_gettime(int, struct sa_cx_timespec *);
+int nanosleep(const struct sa_cx_timespec *,
+              struct sa_cx_timespec *);
+#define SA_CX_TS struct sa_cx_timespec
+#define SA_CX_CLOCK_REAL 0
+#if defined(__APPLE__)
+#define SA_CX_CLOCK_MONO 6
+#elif defined(__FreeBSD__)
+#define SA_CX_CLOCK_MONO 4
+#elif defined(__NetBSD__) || defined(__OpenBSD__)
+#define SA_CX_CLOCK_MONO 3
+#else
+#define SA_CX_CLOCK_MONO 1
+#endif
 #else
 #define SA_CX_HAVE_CLOCK 0
 #endif
@@ -23838,8 +23870,9 @@ static SA_UNUSED int32_t sa_cx_io_writev_pairs(int64_t h, void *base,
 }
 static SA_UNUSED int64_t sa_cx_time_now_ns(int mono) {
 #if SA_CX_HAVE_CLOCK
-  struct timespec ts;
-  if (clock_gettime(mono ? CLOCK_MONOTONIC : CLOCK_REALTIME, &ts) == 0)
+  SA_CX_TS ts;
+  if (clock_gettime(mono ? SA_CX_CLOCK_MONO : SA_CX_CLOCK_REAL,
+                    &ts) == 0)
     return (int64_t)ts.tv_sec * 1000000000LL + (int64_t)ts.tv_nsec;
 #endif
   (void)mono;
@@ -23847,7 +23880,7 @@ static SA_UNUSED int64_t sa_cx_time_now_ns(int mono) {
 }
 static SA_UNUSED void sa_cx_time_sleep_ns(uint64_t ns) {
 #if SA_CX_HAVE_CLOCK
-  struct timespec req, rem;
+  SA_CX_TS req, rem;
   req.tv_sec = (time_t)(ns / 1000000000ULL);
   req.tv_nsec = (long)(ns % 1000000000ULL);
   while (nanosleep(&req, &rem) != 0) req = rem;
@@ -24245,20 +24278,53 @@ static SA_UNUSED int64_t sa_cx_js_test_debug(const void *name, int64_t nlen,
 #  include <time.h>
 # endif
 #endif
-#if defined(CLOCK_MONOTONIC)
-#define SA_CX_TK_HAVE_CLOCK 1
-struct timespec;
-int nanosleep(const struct timespec *, struct timespec *);
+/* Strict C99 hides CLOCK_* and the clock_gettime/nanosleep
+   prototypes (glibc), which used to degrade the sleep and
+   instant arms to no-ops / second resolution.  When the
+   macros are absent on a known POSIX target, self-declare
+   both functions over an ABI-identical timespec (time_t and
+   long are both long on the LP64 POSIX targets) with the
+   platform clock ids.  The block is identical in the io_time
+   and task helper blocks: macro redefinitions are identical
+   and the struct definition is guarded, so emitting both
+   blocks in one TU is fine. */
+#if defined(CLOCK_MONOTONIC) && defined(CLOCK_REALTIME)
+#define SA_CX_HAVE_CLOCK 1
+#define SA_CX_TS struct timespec
+#define SA_CX_CLOCK_MONO CLOCK_MONOTONIC
+#define SA_CX_CLOCK_REAL CLOCK_REALTIME
+#elif defined(__linux__) || defined(__APPLE__) || \
+    defined(__FreeBSD__) || defined(__NetBSD__) || \
+    defined(__OpenBSD__)
+#define SA_CX_HAVE_CLOCK 1
+#ifndef SA_CX_TIMESPEC_DEFINED
+#define SA_CX_TIMESPEC_DEFINED 1
+struct sa_cx_timespec { long tv_sec; long tv_nsec; };
+#endif
+int clock_gettime(int, struct sa_cx_timespec *);
+int nanosleep(const struct sa_cx_timespec *,
+              struct sa_cx_timespec *);
+#define SA_CX_TS struct sa_cx_timespec
+#define SA_CX_CLOCK_REAL 0
+#if defined(__APPLE__)
+#define SA_CX_CLOCK_MONO 6
+#elif defined(__FreeBSD__)
+#define SA_CX_CLOCK_MONO 4
+#elif defined(__NetBSD__) || defined(__OpenBSD__)
+#define SA_CX_CLOCK_MONO 3
 #else
-#define SA_CX_TK_HAVE_CLOCK 0
+#define SA_CX_CLOCK_MONO 1
+#endif
+#else
+#define SA_CX_HAVE_CLOCK 0
 #endif
 typedef uint64_t (*sa_cx_tk_entry)(uint64_t);
 static SA_UNUSED int64_t sa_cx_tk_i63(int64_t v) {
   return (int64_t)((uint64_t)v << 1) >> 1;
 }
 static SA_UNUSED void sa_cx_tk_sleep_ns(uint64_t ns) {
-#if SA_CX_TK_HAVE_CLOCK
-  struct timespec req, rem;
+#if SA_CX_HAVE_CLOCK
+  SA_CX_TS req, rem;
   req.tv_sec = (time_t)(ns / 1000000000ULL);
   req.tv_nsec = (long)(ns % 1000000000ULL);
   while (nanosleep(&req, &rem) != 0) req = rem;
@@ -25113,7 +25179,16 @@ static SA_UNUSED void sa_cx_proc_remove(sa_cx_proc_ent *e) {
 /* interpreter bytes_of_ptr for a path: len <= 0 is the empty
    path; a null pointer with len > 0 fails 6 (interpreter
    Runtime_error caught by the catch-all arms), an embedded
-   NUL fails 3 (the interpreter Unix stubs raise ENOENT) */
+   NUL fails 3 (the interpreter Unix stubs raise ENOENT).
+   A huge len (the missing-template shape: a pointer value
+   passed as path_len) is bounds-caught by the interpreter
+   and returns its catch-all code; generated C has no bounds
+   table, so cap path lengths at 1 MiB and fail 6 instead of
+   over-reading in memchr/malloc.  Legit paths past the cap
+   fail ENAMETOOLONG in the interpreter, which fs_err_code
+   also maps to 6, so the cap only diverges where an arm
+   echoes the input (canonicalize, same cap there). */
+#define SA_CX_FS_PATH_MAX 1048576LL
 static SA_UNUSED char *sa_cx_fs_path(void *p, int64_t plen,
                                      int32_t *err) {
   int64_t len = sa_cx_fs_i63(plen);
@@ -25121,12 +25196,14 @@ static SA_UNUSED char *sa_cx_fs_path(void *p, int64_t plen,
   *err = 6;
   if (len <= 0) {
     s = malloc(1);
+    if (!s) return 0;
     s[0] = 0;
     return s;
   }
-  if (!p) return 0;
+  if (!p || len > SA_CX_FS_PATH_MAX) return 0;
   if (memchr(p, 0, (size_t)len)) { *err = 3; return 0; }
   s = malloc((size_t)len + 1);
+  if (!s) return 0;
   memcpy(s, p, (size_t)len);
   s[len] = 0;
   return s;
@@ -28812,8 +28889,15 @@ static SA_UNUSED int32_t sa_cx_fs_canonicalize(void *p,
   if (out) *(uint64_t *)out = 0;
   if (len > 0 && !p) return 6;
   if (len < 0) len = 0;
+  /* huge len: interpreter bytes_of_ptr bounds-catch returns
+     6 (missing-template shape); cap like sa_cx_fs_path
+     instead of over-reading.  A legit input past the cap
+     echoes verbatim in the interpreter no-root arm, so that
+     shape diverges to 6 here (registered). */
+  if (len > SA_CX_FS_PATH_MAX) return 6;
   nul = len > 0 && memchr(p, 0, (size_t)len) != 0;
   path = malloc((size_t)len + 1);
+  if (!path) return 6;
   if (len > 0) memcpy(path, p, (size_t)len);
   path[len] = 0;
   roots = getenv("SA_FS_ROOT");
