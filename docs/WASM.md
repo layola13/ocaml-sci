@@ -363,6 +363,18 @@ stdin 本身坏（写恒 6），wasm 按意图语义实现并披露。
 缺口 731→675。普查仍 1942/1942，test_wasm 76/76。
 详见 RESULT-WASM-UNIT41.md。
 
+单元 42 完整度续：sa_std_tls 族 53 名全清（+相邻
+sa_std_fd_into_raw），真 TLS 在 bridge worker（node
+tls/OpenSSL），状态码镜像 interp（-1/-5/-22/-100）。
+client config/connect/start_tls 三验证模式（系统根+
+附加 CA、insecure、verify_self_signed 手工校验）；
+server ctx/accept/mTLS/negotiated/peer-chain JSON
+（TLSSocket 服务端 wrap 不握手，accept 走内部 tls
+server 代理管道；bridge 连接默认 pause 保原始流）；
+shaped profile 解析+preset、JA3/JA4 按 interp hello
+形状合成。缺口 675→630。普查仍 1942/1942，
+test_wasm 76/76。详见 RESULT-WASM-UNIT42.md。
+
 ```bash
 dune build -j 2
 ./_build/default/test/test_wasm.exe          # 结构测试 76 项
