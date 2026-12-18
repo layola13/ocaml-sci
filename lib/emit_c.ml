@@ -2900,10 +2900,12 @@ let emit_c (m : module_) : string =
   emit "#define SA_UNUSED __attribute__((unused))";
   emit "#define SA_WEAK __attribute__((weak))";
   emit "#define SA_CORE_LINK __attribute__((weak))";
+  emit "#define SA_INLINE __attribute__((always_inline)) inline";
   emit "#else";
   emit "#define SA_UNUSED";
   emit "#define SA_WEAK";
   emit "#define SA_CORE_LINK static";
+  emit "#define SA_INLINE inline";
   emit "#endif";
   emit "#if defined(__has_include)";
   emit "# if __has_include(<alloca.h>)";
@@ -3092,6 +3094,9 @@ static uint64_t sa_reg_large_cap SA_UNUSED;
    cannot leave a stale memo (or stale table entries). */
 static void *sa_reg_memo_base SA_UNUSED;
 static uint64_t sa_reg_memo_size SA_UNUSED;
+/* whether the memo block is a byte @const (shadow-routed):
+   the inline fast paths below must not bare-access it */
+static int sa_reg_memo_const SA_UNUSED;
 static SA_UNUSED void sa_reg_memo_invalidate(void *p,
                                              uint64_t size) {
   uintptr_t a = (uintptr_t)p;
@@ -3099,6 +3104,7 @@ static SA_UNUSED void sa_reg_memo_invalidate(void *p,
   if (b && a <= b + sa_reg_memo_size && b <= a + size) {
     sa_reg_memo_base = 0;
     sa_reg_memo_size = 0;
+    sa_reg_memo_const = 0;
   }
 }
 /* Byte @const blocks emit as static const arrays (.rodata),
@@ -3493,6 +3499,7 @@ static SA_UNUSED int64_t sa_reg_interior_ex(void *p, void **out_base,
           a - (uintptr_t)b <= sa_reg_ptab[j].size) {
         sa_reg_memo_base = b;
         sa_reg_memo_size = sa_reg_ptab[j].size;
+        sa_reg_memo_const = sa_const_size(b) >= 0;
         *out_base = b;
         *out_size = sa_reg_ptab[j].size;
         return (int64_t)(sa_reg_ptab[j].size -
@@ -3513,6 +3520,7 @@ static SA_UNUSED int64_t sa_reg_interior_ex(void *p, void **out_base,
       if (a - (uintptr_t)b <= sa_reg_large[lo - 1].size) {
         sa_reg_memo_base = b;
         sa_reg_memo_size = sa_reg_large[lo - 1].size;
+        sa_reg_memo_const = sa_const_size(b) >= 0;
         *out_base = b;
         *out_size = sa_reg_large[lo - 1].size;
         return (int64_t)(sa_reg_large[lo - 1].size -
@@ -3554,6 +3562,7 @@ static SA_UNUSED void sa_reg_remove(void *p) {
   if (p == sa_reg_memo_base) {
     sa_reg_memo_base = 0;
     sa_reg_memo_size = 0;
+    sa_reg_memo_const = 0;
   } else if (old >= 0)
     sa_reg_memo_invalidate(p, (uint64_t)old);
   if (old >= 0) sa_reg_interval_remove(p, (uint64_t)old);
@@ -3574,19 +3583,36 @@ static SA_UNUSED int64_t sa_reg_lookup_ex(void *p, void **out_base,
   uintptr_t a = (uintptr_t)p;
   uintptr_t b = (uintptr_t)sa_reg_memo_base;
   if (!p) return -1;
+  /* memo first (perf fast path): exact base and strict
+     interior hits skip the exact hash probe.  An end pointer
+     (a - b == size, size > 0) still checks exact first, so
+     an adjacent block whose base is this block's end wins
+     exactly as before; live intervals are disjoint except
+     identical base, so no exact base hides strictly inside
+     the memo block.  The invalidation protocol in
+     sa_reg_add/sa_reg_remove keeps the memo sound. */
+  if (b && a >= b) {
+    uintptr_t d = a - b;
+    if (d < sa_reg_memo_size || d == 0) {
+      *out_base = sa_reg_memo_base;
+      *out_size = sa_reg_memo_size;
+      return (int64_t)(sa_reg_memo_size - (uint64_t)d);
+    }
+  }
   if (!sa_reg_ready) { sa_reg_ready = 1; sa_reg_init(); }
   exact = sa_reg_exact(p);
   if (exact >= 0) {
     sa_reg_memo_base = p;
     sa_reg_memo_size = (uint64_t)exact;
+    sa_reg_memo_const = sa_const_size(p) >= 0;
     *out_base = p;
     *out_size = (uint64_t)exact;
     return exact;
   }
-  if (b && a > b && a - b <= sa_reg_memo_size) {
+  if (b && a > b && a - b == sa_reg_memo_size) {
     *out_base = sa_reg_memo_base;
     *out_size = sa_reg_memo_size;
-    return (int64_t)(sa_reg_memo_size - (uint64_t)(a - b));
+    return 0;
   }
   return sa_reg_interior_ex(p, out_base, out_size);
 }
@@ -4071,6 +4097,126 @@ static SA_UNUSED void sa_cx_memset_dst(void *dst, int byte,
     return;
   }
   sa_shadow_memset(blk, blk_size, at, byte, (uint64_t)n);
+}
+/* Inline mem fast path (perf baseline 2026-12-18: per-word
+   load/store paid a registry hash probe plus shadow
+   const-probe and volatile memcpy calls, ~23 ns/iter gcc
+   vs 0.7 bare).  When the 1-entry memo block is non-const
+   and the whole access lies inside it, real memory is
+   authoritative (shadow bytes only live at offsets >= the
+   registered size, const blocks excluded by the memo flag),
+   so the access is a bare load/store -- bit-identical to
+   the slow path.  Everything else (memo miss, straddle,
+   slack, const, negative/past-cap offset, unknown or null
+   base) falls through to the checked helpers above, which
+   refill the memo for the next access.  Semantics unchanged;
+   referee-proven programs need no new ruling because the
+   check is dynamic and exact. */
+static SA_INLINE int sa_cx_inbound_fast(void *base, int64_t off,
+                                        int64_t need) {
+  uintptr_t a = (uintptr_t)base;
+  uintptr_t b = (uintptr_t)sa_reg_memo_base;
+  uintptr_t d;
+  if (!b || sa_reg_memo_const || off < 0 || need < 0) return 0;
+  d = a - b;
+  return d <= sa_reg_memo_size &&
+         (uint64_t)off + (uint64_t)need <= sa_reg_memo_size - d;
+}
+/* packed-struct access: a plain unaligned load/store with
+   no fortify __memcpy_chk wrapper (the compiler can see a
+   const array / small alloc at some call sites and would
+   warn, or abort, on the branch the memo check excludes) */
+#if defined(__GNUC__) || defined(__clang__)
+struct sa_packed64 { uint64_t v; } __attribute__((packed));
+struct sa_packed32 { uint32_t v; } __attribute__((packed));
+struct sa_packed16 { uint16_t v; } __attribute__((packed));
+#endif
+static SA_INLINE uint64_t sa_cx_load_fast(void *base, int64_t off,
+                                          int width) {
+  if (sa_cx_inbound_fast(base, off, width)) {
+    char *q = (char *)base + off;
+#if defined(__GNUC__) || defined(__clang__)
+    /* hide provenance: gcc otherwise warns array-bounds at
+       call sites where it can see a small const/alloc object
+       the memo check has already excluded */
+    __asm__ volatile ("" : "+r"(q));
+    switch (width) {
+    case 1: return *(uint8_t *)q;
+    case 2: return ((struct sa_packed16 *)q)->v;
+    case 4: return ((struct sa_packed32 *)q)->v;
+    default: return ((struct sa_packed64 *)q)->v;
+    }
+#else
+    uint64_t v = 0;
+    memcpy(&v, q, (size_t)width);
+    return v;
+#endif
+  }
+  return sa_cx_load_bits(base, off, width);
+}
+static SA_INLINE void sa_cx_store_fast(void *base, int64_t off,
+                                       int width, uint64_t v) {
+  if (sa_cx_inbound_fast(base, off, width)) {
+    char *q = (char *)base + off;
+#if defined(__GNUC__) || defined(__clang__)
+    __asm__ volatile ("" : "+r"(q));
+    switch (width) {
+    case 1: *(uint8_t *)q = (uint8_t)v; break;
+    case 2: ((struct sa_packed16 *)q)->v = (uint16_t)v; break;
+    case 4: ((struct sa_packed32 *)q)->v = (uint32_t)v; break;
+    default: ((struct sa_packed64 *)q)->v = v; break;
+    }
+#else
+    memcpy(q, &v, (size_t)width);
+#endif
+    return;
+  }
+  sa_cx_store_bits(base, off, width, v);
+}
+static SA_INLINE uint64_t sa_cx_atomic_load_fast(void *base,
+                                                 int64_t off,
+                                                 int width, int ord) {
+  if (sa_cx_inbound_fast(base, off, width)) {
+    char *q = (char *)base + off;
+    __asm__ volatile ("" : "+r"(q));
+    switch (width) {
+    case 1:
+      return __atomic_load_n((uint8_t *)q, ord);
+    case 2:
+      return __atomic_load_n((uint16_t *)q, ord);
+    case 4:
+      return __atomic_load_n((uint32_t *)q, ord);
+    default:
+      return __atomic_load_n((uint64_t *)q, ord);
+    }
+  }
+  return sa_cx_atomic_load_bits(base, off, width, ord);
+}
+static SA_INLINE void sa_cx_atomic_store_fast(void *base,
+                                              int64_t off, int width,
+                                              int ord, uint64_t v) {
+  if (sa_cx_inbound_fast(base, off, width)) {
+    char *q = (char *)base + off;
+    __asm__ volatile ("" : "+r"(q));
+    switch (width) {
+    case 1:
+      __atomic_store_n((uint8_t *)q, (uint8_t)v, ord);
+      break;
+    case 2:
+      __atomic_store_n((uint16_t *)q,
+                       (uint16_t)v, ord);
+      break;
+    case 4:
+      __atomic_store_n((uint32_t *)q,
+                       (uint32_t)v, ord);
+      break;
+    default:
+      __atomic_store_n((uint64_t *)q, v, ord);
+      break;
+    }
+    return;
+  }
+  sa_cx_atomic_store_bits(base, off, width, ord, v);
 }
 |};
   emit "static SA_UNUSED int sa_argc_g; static SA_UNUSED char **sa_argv_g;";
@@ -43214,7 +43360,9 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
       "sa_cx_overlap"; "sa_cx_alias_snapshot";
       "sa_cx_slot64";
       "sa_cx_slot32"; "sa_cx_slot8"; "sa_cx_slotf64";
-      "sa_cx_slotptr"; "sa_cx_load_bits";
+      "sa_cx_slotptr"; "sa_cx_load_bits"; "sa_reg_memo_const";
+      "sa_cx_inbound_fast"; "sa_cx_load_fast"; "sa_cx_store_fast";
+      "sa_cx_atomic_load_fast"; "sa_cx_atomic_store_fast"; "sa_packed64"; "sa_packed32"; "sa_packed16";
       "sa_cx_atomic_load_bits"; "sa_cx_resolve";
       "sa_cx_store_bits"; "sa_cx_atomic_store_bits";
       "sa_cx_rmw_slack"; "sa_cx_cmpxchg_slack";
@@ -44695,7 +44843,7 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
   in
   let load_expr base offset ty =
     let bits =
-      Printf.sprintf "sa_cx_load_bits((void *)(uintptr_t)%s, %Ld, %d)"
+      Printf.sprintf "sa_cx_load_fast((void *)(uintptr_t)%s, %Ld, %d)"
         (reg_name base) offset (prim_type_bytes ty)
     in
     match ty with
@@ -44722,7 +44870,7 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
      | V128 -> emit_error "emit_c: v128 store not in C subset"
      | _ -> ());
     Printf.sprintf
-      "sa_cx_store_bits((void *)(uintptr_t)%s, %Ld, %d, %s);"
+      "sa_cx_store_fast((void *)(uintptr_t)%s, %Ld, %d, %s);"
       (reg_name base) offset (prim_type_bytes ty)
       (store_bits_value value ty)
   in
@@ -44730,7 +44878,7 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
     let ord = atomic_order (load_order ordering) in
     let bits =
       Printf.sprintf
-        "sa_cx_atomic_load_bits((void *)(uintptr_t)%s, %Ld, %d, %s)"
+        "sa_cx_atomic_load_fast((void *)(uintptr_t)%s, %Ld, %d, %s)"
         (reg_name base) offset (prim_type_bytes ty) ord
     in
     match ty with
@@ -44750,7 +44898,7 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
      | V128 -> emit_error "emit_c: v128 atomic_store not in C subset"
      | _ -> ());
     Printf.sprintf
-      "sa_cx_atomic_store_bits((void *)(uintptr_t)%s, %Ld, %d, %s, %s);"
+      "sa_cx_atomic_store_fast((void *)(uintptr_t)%s, %Ld, %d, %s, %s);"
       (reg_name base) offset (prim_type_bytes ty)
       (atomic_order (store_order ordering))
       (store_bits_value value ty)
@@ -45295,7 +45443,8 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
               | None, None -> (Seq_cst, Acquire)
             in
             Printf.sprintf
-              "{ uint64_t sa_old; int sa_ok; if (sa_cx_cmpxchg_slack((void *)(uintptr_t)%s, %Ld, %d, %d, (uint64_t)(%s), (uint64_t)(%s), &sa_old, &sa_ok)) { %s = sa_old; %s } else { %s sa_exp = (%s)(%s); sa_ok = __atomic_compare_exchange_n((%s *)%s, &sa_exp, (%s)(%s), 0, %s, %s); %s = (uint64_t)sa_exp; %s } }"
+              "{ uint64_t sa_old; int sa_ok; if (!sa_cx_inbound_fast((void *)(uintptr_t)%s, %Ld, %d) && sa_cx_cmpxchg_slack((void *)(uintptr_t)%s, %Ld, %d, %d, (uint64_t)(%s), (uint64_t)(%s), &sa_old, &sa_ok)) { %s = sa_old; %s } else { %s sa_exp = (%s)(%s); sa_ok = __atomic_compare_exchange_n((%s *)%s, &sa_exp, (%s)(%s), 0, %s, %s); %s = (uint64_t)sa_exp; %s } }"
+              (reg_name base) offset (prim_type_bytes t)
               (reg_name base) offset (prim_type_bytes t)
               (if is_signed t then 1 else 0)
               (value_expr expected) (value_expr new_value)
@@ -45341,7 +45490,8 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
                        assert false
                  in
                  Printf.sprintf
-                   "{ uint64_t sa_old; if (sa_cx_rmw_slack((void *)(uintptr_t)%s, %Ld, %d, %d, %d, (uint64_t)(%s), &sa_old)) %s = sa_old; else %s = (uint64_t)%s((%s *)%s, (%s)(%s), %s); }"
+                   "{ uint64_t sa_old; if (!sa_cx_inbound_fast((void *)(uintptr_t)%s, %Ld, %d) && sa_cx_rmw_slack((void *)(uintptr_t)%s, %Ld, %d, %d, %d, (uint64_t)(%s), &sa_old)) %s = sa_old; else %s = (uint64_t)%s((%s *)%s, (%s)(%s), %s); }"
+                   (reg_name base) offset (prim_type_bytes t)
                    (reg_name base) offset (prim_type_bytes t)
                    (if is_signed t then 1 else 0) op_code
                    (value_expr value) (reg_name dst) (reg_name dst)
@@ -45372,7 +45522,8 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
                    | _ -> assert false
                  in
                  Printf.sprintf
-                   "{ uint64_t sa_old; if (sa_cx_rmw_slack((void *)(uintptr_t)%s, %Ld, %d, %d, %d, (uint64_t)(%s), &sa_old)) %s = sa_old; else { %s sa_cur = __atomic_load_n((%s *)%s, __ATOMIC_RELAXED); uint64_t sa_op = (uint64_t)(%s); sa_old = (uint64_t)(int64_t)sa_cur; for (;;) { uint64_t sa_ext = (uint64_t)(int64_t)sa_cur; uint64_t sa_win = (%s) ? sa_ext : sa_op; %s sa_des = (%s)sa_win; if (__atomic_compare_exchange_n((%s *)%s, &sa_cur, sa_des, 0, %s, %s)) break; } %s = sa_old; } }"
+                   "{ uint64_t sa_old; if (!sa_cx_inbound_fast((void *)(uintptr_t)%s, %Ld, %d) && sa_cx_rmw_slack((void *)(uintptr_t)%s, %Ld, %d, %d, %d, (uint64_t)(%s), &sa_old)) %s = sa_old; else { %s sa_cur = __atomic_load_n((%s *)%s, __ATOMIC_RELAXED); uint64_t sa_op = (uint64_t)(%s); sa_old = (uint64_t)(int64_t)sa_cur; for (;;) { uint64_t sa_ext = (uint64_t)(int64_t)sa_cur; uint64_t sa_win = (%s) ? sa_ext : sa_op; %s sa_des = (%s)sa_win; if (__atomic_compare_exchange_n((%s *)%s, &sa_cur, sa_des, 0, %s, %s)) break; } %s = sa_old; } }"
+                   (reg_name base) offset (prim_type_bytes t)
                    (reg_name base) offset (prim_type_bytes t)
                    (if is_signed t then 1 else 0) op_code
                    (value_expr value) (reg_name dst)
@@ -45635,21 +45786,27 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
                the shadow table.  Past-cap / negative-as-i64 n
                panics 101 like check_bounds. *)
             Printf.sprintf
-              "{ if ((int64_t)%s < 0 || (int64_t)%s > SA_CX_DATA_MAX) sa_panic(101); sa_cx_memcpy_dst((void *)(uintptr_t)%s, sa_cx_stage((void *)(uintptr_t)%s, (int64_t)%s), (int64_t)%s); }"
-              (value_expr n) (value_expr n) (value_expr dst)
-              (value_expr src) (value_expr n) (value_expr n)
+              "{ if ((int64_t)%s < 0 || (int64_t)%s > SA_CX_DATA_MAX) sa_panic(101); void *sa_src = sa_cx_stage((void *)(uintptr_t)%s, (int64_t)%s); if (sa_cx_inbound_fast((void *)(uintptr_t)%s, 0, (int64_t)%s)) sa_raw_memmove((void *)(uintptr_t)%s, sa_src, (size_t)%s); else sa_cx_memcpy_dst((void *)(uintptr_t)%s, sa_src, (int64_t)%s); }"
+              (value_expr n) (value_expr n) (value_expr src)
+              (value_expr n) (value_expr dst) (value_expr n)
+              (value_expr dst) (value_expr n) (value_expr dst)
+              (value_expr n)
         | Memmove { dst; src; n } ->
             Printf.sprintf
-              "{ if ((int64_t)%s < 0 || (int64_t)%s > SA_CX_DATA_MAX) sa_panic(101); sa_cx_memcpy_dst((void *)(uintptr_t)%s, sa_cx_stage((void *)(uintptr_t)%s, (int64_t)%s), (int64_t)%s); }"
-              (value_expr n) (value_expr n) (value_expr dst)
-              (value_expr src) (value_expr n) (value_expr n)
+              "{ if ((int64_t)%s < 0 || (int64_t)%s > SA_CX_DATA_MAX) sa_panic(101); void *sa_src = sa_cx_stage((void *)(uintptr_t)%s, (int64_t)%s); if (sa_cx_inbound_fast((void *)(uintptr_t)%s, 0, (int64_t)%s)) sa_raw_memmove((void *)(uintptr_t)%s, sa_src, (size_t)%s); else sa_cx_memcpy_dst((void *)(uintptr_t)%s, sa_src, (int64_t)%s); }"
+              (value_expr n) (value_expr n) (value_expr src)
+              (value_expr n) (value_expr dst) (value_expr n)
+              (value_expr dst) (value_expr n) (value_expr dst)
+              (value_expr n)
         | Memset { dst; val_byte; n } ->
             (* past-cap / negative-as-i64 n panics 101;
                destination overshoot lands in the shadow *)
             Printf.sprintf
-              "{ if ((int64_t)%s < 0 || (int64_t)%s > SA_CX_DATA_MAX) sa_panic(101); sa_cx_memset_dst((void *)(uintptr_t)%s, (int)%s, (int64_t)%s); }"
+              "{ if ((int64_t)%s < 0 || (int64_t)%s > SA_CX_DATA_MAX) sa_panic(101); if (sa_cx_inbound_fast((void *)(uintptr_t)%s, 0, (int64_t)%s)) sa_raw_memset((void *)(uintptr_t)%s, (int)%s, (size_t)%s); else sa_cx_memset_dst((void *)(uintptr_t)%s, (int)%s, (int64_t)%s); }"
               (value_expr n) (value_expr n) (value_expr dst)
-              (value_expr val_byte) (value_expr n)
+              (value_expr n) (value_expr dst) (value_expr val_byte)
+              (value_expr n) (value_expr dst) (value_expr val_byte)
+              (value_expr n)
         | Rdtsc dst ->
             Printf.sprintf "%s = (uint64_t)__builtin_ia32_rdtsc();"
               (reg_name dst)
