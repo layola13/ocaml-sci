@@ -429,8 +429,9 @@ DESC 尾）、同值稳定保插入序，同列多键合法（后键
 不生效）；与 WHERE/GROUP BY 三列/HAVING 四条件/
 DISTINCT/LIMIT/OFFSET 可组合，聚合查询四键均须指
 别名或分组列（含未选出的分组列），DISTINCT 四键
-均须指结果列。第五键、任一键未知列/序数/尾逗号
-均 prepare/query/exec 报错 1 且 out 槽清零，
+均须指结果列。当时第五键报错、单元 40 起五键
+（见下）；任一键未知列/序数/尾逗号均
+prepare/query/exec 报错 1 且 out 槽清零，
 query_json/step_json 按四键字典序产行；
 ASM 第四键区落 scratch 52552（col/name/desc/item），
 既有布局不动）、
@@ -478,6 +479,20 @@ GROUP BY 后与纯聚合均支持，与 WHERE/ORDER BY/LIMIT
 prepare/query/exec 报错 1 且 out 槽清零；
 ASM 第五条件区落 scratch 53232、conn4 在 53328、
 having5_cells 落 53336（pseudo-item sel_n+4），
+既有布局不动）、
+sqlite 五键 ORDER BY（单元 40，interp 与 ASM 同语义：
+ORDER BY col [ASC|DESC][, col2 [ASC|DESC]
+[, col3 [ASC|DESC][, col4 [ASC|DESC]
+[, col5 [ASC|DESC]]]]]，至多五键、
+各带方向，字典序比较，NULL/NaN 每键最小（ASC 首、
+DESC 尾）、同值稳定保插入序，同列多键合法（后键
+不生效）；与 WHERE/GROUP BY 四列/HAVING 五条件/
+DISTINCT/LIMIT/OFFSET 可组合，聚合查询五键均须指
+别名或分组列（含未选出的分组列），DISTINCT 五键
+均须指结果列。第六键、任一键未知列/序数/尾逗号
+均 prepare/query/exec 报错 1 且 out 槽清零，
+query_json/step_json 按五键字典序产行；
+ASM 第五键区落 scratch 54872（col/name/desc/item），
 既有布局不动）、
 sys 文件内在函数与 sa_std_read。
 sa_std 声明 extern 已全覆盖；剩余工作为语料回归、边界加固与性能。

@@ -14329,7 +14329,7 @@ let sqlite_order_src = {|
 @const SQL_BAD_LIM_NEG = utf8:"select id from t limit -1"
 @const SQL_BAD_LIM_REAL = utf8:"select id from t limit 1.5"
 @const SQL_BAD_LIM_TEXT = utf8:"select id from t limit 'x'"
-@const SQL_BAD_ORDER_MULTI = utf8:"select id from t order by id, name, score, id, name"
+@const SQL_BAD_ORDER_MULTI = utf8:"select id from t order by id, name, score, id, name, id"
 @const SQL_BAD_ORDER_ORDINAL = utf8:"select id from t order by 1"
 @const SQL_BAD_OFFSET_ALONE = utf8:"select id from t offset 1"
 @const SQL_BAD_UPDATE_ORDER = utf8:"update t set name = 'z' order by id"
@@ -14809,7 +14809,7 @@ L_ENTRY:
     !v
     store slot+0, 77 as i64
     store slot2+0, 77 as i64
-    r = call @sa_node_plugin_sqlite_query_json(db, &SQL_BAD_ORDER_MULTI, 51, &slot, &slot2)
+    r = call @sa_node_plugin_sqlite_query_json(db, &SQL_BAD_ORDER_MULTI, 55, &slot, &slot2)
     c = call @chk(r, 1)
     cnt = add cnt, c
     !c
@@ -35313,7 +35313,7 @@ let sqlite_order2_src = {|
 @const SQL_HAVING = utf8:"select grp, sum(val) as s from t group by grp having count(*) >= 2 and sum(val) >= 20 order by s asc, grp desc"
 @const SQL_EXEC = utf8:"select id from t order by grp asc, val desc limit 2"
 @const SQL_STEP = utf8:"select id from t order by grp asc, val desc limit ?"
-@const SQL_BAD3 = utf8:"select id from t order by grp, val, id, grp, val"
+@const SQL_BAD3 = utf8:"select id from t order by grp, val, id, grp, val, grp"
 @const SQL_BAD_COL2 = utf8:"select id from t order by grp, nope"
 @const SQL_BAD_COL1 = utf8:"select id from t order by nope, val"
 @const SQL_BAD_ORD2 = utf8:"select id from t order by grp, 2"
@@ -35322,7 +35322,7 @@ let sqlite_order2_src = {|
 @const SQL_BAD_AGG2 = utf8:"select grp, sum(val) as s from t group by grp order by s, val"
 @const SQL_BAD_PURE2 = utf8:"select count(*) as n from t order by n, grp"
 @const SQL_BAD_PREP_COL2 = utf8:"select id from t order by grp, nope desc"
-@const SQL_BAD_PREP3 = utf8:"select id from t order by grp, val, id, grp, val"
+@const SQL_BAD_PREP3 = utf8:"select id from t order by grp, val, id, grp, val, grp"
 @const DB_PATH = utf8:":memory:"
 @const OK_MSG = utf8:"ok\n"
 @const ERR_MSG = utf8:"err\n"
@@ -36471,7 +36471,7 @@ L_ENTRY:
     !stmt
     store slot+0, 77 as i64
     store slot2+0, 77 as i64
-    r = call @sa_node_plugin_sqlite_query_json(db, &SQL_BAD3, 48, &slot, &slot2)
+    r = call @sa_node_plugin_sqlite_query_json(db, &SQL_BAD3, 53, &slot, &slot2)
     c = call @chk(r, 1)
     cnt = add cnt, c
     !c
@@ -36608,7 +36608,7 @@ L_ENTRY:
     !c
     !v
     store slot+0, 77 as i64
-    r = call @sa_node_plugin_sqlite_prepare(db, &SQL_BAD_PREP3, 48, &slot)
+    r = call @sa_node_plugin_sqlite_prepare(db, &SQL_BAD_PREP3, 53, &slot)
     c = call @chk(r, 1)
     cnt = add cnt, c
     !c
@@ -36664,7 +36664,7 @@ let sqlite_order3_src = {|
 @const SQL_HAVING = utf8:"select a, b, sum(c) as s from t group by a, b having count(*) >= 1 and sum(c) >= 10 or count(*) >= 3 order by a asc, b asc, s asc"
 @const SQL_EXEC = utf8:"select id from t order by a asc, b asc, c asc limit 2"
 @const SQL_STEP = utf8:"select id from t order by a asc, b asc, c asc limit ?"
-@const SQL_BAD4 = utf8:"select id from t order by a, b, c, id, a"
+@const SQL_BAD4 = utf8:"select id from t order by a, b, c, id, a, b"
 @const SQL_BAD_COL3 = utf8:"select id from t order by a, b, nope"
 @const SQL_BAD_COL1 = utf8:"select id from t order by nope, b, c"
 @const SQL_BAD_ORD3 = utf8:"select id from t order by a, b, 3"
@@ -36673,7 +36673,7 @@ let sqlite_order3_src = {|
 @const SQL_BAD_AGG3 = utf8:"select a, b, sum(c) as s from t group by a, b order by a, b, c"
 @const SQL_BAD_PURE3 = utf8:"select count(*) as n from t order by n, n, a"
 @const SQL_BAD_PREP_COL3 = utf8:"select id from t order by a, b, nope desc"
-@const SQL_BAD_PREP4 = utf8:"select id from t order by a, b, c, id, a"
+@const SQL_BAD_PREP4 = utf8:"select id from t order by a, b, c, id, a, b"
 @const DB_PATH = utf8:":memory:"
 @const OK_MSG = utf8:"ok\n"
 @const ERR_MSG = utf8:"err\n"
@@ -40081,7 +40081,7 @@ L_ENTRY:
     !stmt
     store slot+0, 77 as i64
     store slot2+0, 77 as i64
-    r = call @sa_node_plugin_sqlite_query_json(db, &SQL_BAD4, 40, &slot, &slot2)
+    r = call @sa_node_plugin_sqlite_query_json(db, &SQL_BAD4, 43, &slot, &slot2)
     c = call @chk(r, 1)
     cnt = add cnt, c
     !c
@@ -40218,7 +40218,7 @@ L_ENTRY:
     !c
     !v
     store slot+0, 77 as i64
-    r = call @sa_node_plugin_sqlite_prepare(db, &SQL_BAD_PREP4, 40, &slot)
+    r = call @sa_node_plugin_sqlite_prepare(db, &SQL_BAD_PREP4, 43, &slot)
     c = call @chk(r, 1)
     cnt = add cnt, c
     !c
@@ -40263,7 +40263,7 @@ let sqlite_order4_src = {|
 @const SQL_HAVING = utf8:"select a, b, c, sum(d) as s from t group by a, b, c having count(*) >= 1 and sum(d) >= 3 or count(*) >= 3 order by a asc, b asc, c asc, s asc"
 @const SQL_EXEC = utf8:"select id from t order by a asc, b asc, c asc, d asc limit 2"
 @const SQL_STEP = utf8:"select id from t order by a asc, b asc, c asc, d asc limit ?"
-@const SQL_BAD5 = utf8:"select id from t order by a, b, c, d, id"
+@const SQL_BAD5 = utf8:"select id from t order by a, b, c, d, id, a"
 @const SQL_BAD_COL4 = utf8:"select id from t order by a, b, c, nope"
 @const SQL_BAD_COL1 = utf8:"select id from t order by nope, b, c, d"
 @const SQL_BAD_ORD4 = utf8:"select id from t order by a, b, c, 4"
@@ -40272,7 +40272,7 @@ let sqlite_order4_src = {|
 @const SQL_BAD_AGG4 = utf8:"select a, b, c, sum(d) as s from t group by a, b, c order by a, b, c, d"
 @const SQL_BAD_PURE4 = utf8:"select count(*) as n from t order by n, n, n, a"
 @const SQL_BAD_PREP_COL4 = utf8:"select id from t order by a, b, c, nope desc"
-@const SQL_BAD_PREP5 = utf8:"select id from t order by a, b, c, d, id"
+@const SQL_BAD_PREP5 = utf8:"select id from t order by a, b, c, d, id, a"
 @const DB_PATH = utf8:":memory:"
 @const OK_MSG = utf8:"ok\n"
 @const ERR_MSG = utf8:"err\n"
@@ -45169,7 +45169,7 @@ L_ENTRY:
     !stmt
     store slot+0, 77 as i64
     store slot2+0, 77 as i64
-    r = call @sa_node_plugin_sqlite_query_json(db, &SQL_BAD5, 40, &slot, &slot2)
+    r = call @sa_node_plugin_sqlite_query_json(db, &SQL_BAD5, 43, &slot, &slot2)
     c = call @chk(r, 1)
     cnt = add cnt, c
     !c
@@ -45306,7 +45306,7 @@ L_ENTRY:
     !c
     !v
     store slot+0, 77 as i64
-    r = call @sa_node_plugin_sqlite_prepare(db, &SQL_BAD_PREP5, 40, &slot)
+    r = call @sa_node_plugin_sqlite_prepare(db, &SQL_BAD_PREP5, 43, &slot)
     c = call @chk(r, 1)
     cnt = add cnt, c
     !c
@@ -45321,6 +45321,6428 @@ L_ENTRY:
     !c
     !db
     done = eq cnt, 1608
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !done
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}
+
+let sqlite_order5_src = {|
+@const SQL_DDL = utf8:"create table t (id integer, a text, b integer, c integer, d integer, e integer)"
+@const SQL_INS = utf8:"insert into t values (1, 'x', 10, 30, 2, 5), (2, 'x', 10, 30, 2, 3), (3, 'x', 10, 30, 1, 9), (4, 'x', 10, 10, 9, 9), (5, 'x', 20, 5, 0, 0), (6, 'y', 10, 7, 3, 3)"
+@const SQL_INS2 = utf8:"insert into t values (7, null, 10, 1, 8, 8), (8, 'x', null, 99, 4, 4), (9, 'x', 10, 30, 2, null), (10, 'y', 10, 7, 3, 3), (11, 'x', 10, 30, 2, 5), (12, null, null, null, null, null)"
+@const SQL_AAAAA = utf8:"select id from t order by a asc, b asc, c asc, d asc, e asc"
+@const SQL_AAAAD = utf8:"select id from t order by a asc, b asc, c asc, d asc, e desc"
+@const SQL_AAADA = utf8:"select id from t order by a asc, b asc, c asc, d desc, e asc"
+@const SQL_AADAA = utf8:"select id from t order by a asc, b asc, c desc, d asc, e asc"
+@const SQL_ADAAA = utf8:"select id from t order by a asc, b desc, c asc, d asc, e asc"
+@const SQL_DAAAA = utf8:"select id from t order by a desc, b asc, c asc, d asc, e asc"
+@const SQL_DDDDD = utf8:"select id from t order by a desc, b desc, c desc, d desc, e desc"
+@const SQL_SAME = utf8:"select id from t order by a, a desc, a asc, a desc, a asc"
+@const SQL_WHERE_LIM = utf8:"select id from t where b >= 10 order by a asc, b asc, c asc, d asc, e desc limit 3 offset 1"
+@const SQL_DISTINCT = utf8:"select distinct a, b, c, d, e from t order by a asc, b asc, c asc, d asc, e asc"
+@const SQL_GRP_ALIAS = utf8:"select a, b, c, d, sum(e) as s, count(*) as n from t group by a, b, c, d order by a asc, b asc, c asc, d asc, s desc"
+@const SQL_GRP_KEY = utf8:"select a from t group by a, b, c, d order by a asc, b asc, c asc, d asc, a desc"
+@const SQL_HAVING = utf8:"select a, b, c, d, sum(e) as s from t group by a, b, c, d having count(*) >= 1 and sum(e) >= 3 or count(*) >= 2 order by a asc, b asc, c asc, d asc, s asc"
+@const SQL_EXEC = utf8:"select id from t order by a asc, b asc, c asc, d asc, e asc limit 2"
+@const SQL_STEP = utf8:"select id from t order by a asc, b asc, c asc, d asc, e asc limit ?"
+@const SQL_BAD6 = utf8:"select id from t order by a, b, c, d, e, id"
+@const SQL_BAD_COL5 = utf8:"select id from t order by a, b, c, d, nope"
+@const SQL_BAD_COL1 = utf8:"select id from t order by nope, b, c, d, e"
+@const SQL_BAD_ORD5 = utf8:"select id from t order by a, b, c, d, 5"
+@const SQL_BAD_TRAIL = utf8:"select id from t order by a, b, c, d,"
+@const SQL_BAD_DISTINCT5 = utf8:"select distinct a, b, c, d from t order by a, b, c, d, e"
+@const SQL_BAD_AGG5 = utf8:"select a, b, c, d, sum(e) as s from t group by a, b, c, d order by a, b, c, d, e"
+@const SQL_BAD_PURE5 = utf8:"select count(*) as n from t order by n, n, n, n, a"
+@const SQL_BAD_PREP_COL5 = utf8:"select id from t order by a, b, c, d, nope desc"
+@const SQL_BAD_PREP6 = utf8:"select id from t order by a, b, c, d, e, id"
+@const DB_PATH = utf8:":memory:"
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@extern sa_node_plugin_sqlite_open(&path: ptr, path_len: u64, &out_db: ptr) -> i32
+@extern sa_node_plugin_sqlite_close(db: u64) -> i32
+@extern sa_node_plugin_sqlite_exec(db: u64, &sql: ptr, sql_len: u64) -> i32
+@extern sa_node_plugin_sqlite_query_json(db: u64, &sql: ptr, sql_len: u64, &out_ptr: ptr, &out_len: ptr) -> i32
+@extern sa_node_plugin_sqlite_prepare(db: u64, &sql: ptr, sql_len: u64, &out_stmt: ptr) -> i32
+@extern sa_node_plugin_sqlite_bind_int(stmt: u64, index: u64, value: i64) -> i32
+@extern sa_node_plugin_sqlite_step_json(stmt: u64, &out_ready: ptr, &out_ptr: ptr, &out_len: ptr) -> i32
+@extern sa_node_plugin_sqlite_finalize(stmt: u64) -> i32
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@ffi_wrapper main() -> i32:
+L_ENTRY:
+    cnt = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    slot3 = alloc 64
+    store slot+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_open(&DB_PATH, 8, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    db = load slot+0 as u64
+    c = ne db, 0
+    cnt = add cnt, c
+    !c
+    r = call @sa_node_plugin_sqlite_exec(db, &SQL_DDL, 79)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_node_plugin_sqlite_exec(db, &SQL_INS, 161)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_node_plugin_sqlite_exec(db, &SQL_INS2, 181)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &SQL_AAAAA, 59, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as u64
+    c = call @chk(v, 112)
+    cnt = add cnt, c
+    !c
+    !v
+    op = load slot+0 as ptr
+    c = call @chkb(&op, 0, 91)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 1, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 2, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 3, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 4, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 5, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 6, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 7, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 8, 50)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 9, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 10, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 11, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 12, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 13, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 14, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 15, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 16, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 17, 55)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 18, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 19, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 20, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 21, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 22, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 23, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 24, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 25, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 26, 56)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 27, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 28, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 29, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 30, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 31, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 32, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 33, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 34, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 35, 52)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 36, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 37, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 38, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 39, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 40, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 41, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 42, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 43, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 44, 51)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 45, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 46, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 47, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 48, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 49, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 50, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 51, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 52, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 53, 57)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 54, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 55, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 56, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 57, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 58, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 59, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 60, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 61, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 62, 50)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 63, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 64, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 65, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 66, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 67, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 68, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 69, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 70, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 71, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 72, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 73, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 74, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 75, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 76, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 77, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 78, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 79, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 80, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 81, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 82, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 83, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 84, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 85, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 86, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 87, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 88, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 89, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 90, 53)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 91, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 92, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 93, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 94, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 95, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 96, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 97, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 98, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 99, 54)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 100, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 101, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 102, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 103, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 104, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 105, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 106, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 107, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 108, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 109, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 110, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 111, 93)
+    cnt = add cnt, c
+    !c
+    !op
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &SQL_AAAAD, 60, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as u64
+    c = call @chk(v, 112)
+    cnt = add cnt, c
+    !c
+    !v
+    op = load slot+0 as ptr
+    c = call @chkb(&op, 0, 91)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 1, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 2, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 3, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 4, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 5, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 6, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 7, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 8, 50)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 9, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 10, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 11, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 12, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 13, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 14, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 15, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 16, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 17, 55)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 18, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 19, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 20, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 21, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 22, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 23, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 24, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 25, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 26, 56)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 27, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 28, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 29, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 30, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 31, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 32, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 33, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 34, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 35, 52)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 36, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 37, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 38, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 39, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 40, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 41, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 42, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 43, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 44, 51)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 45, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 46, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 47, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 48, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 49, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 50, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 51, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 52, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 53, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 54, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 55, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 56, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 57, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 58, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 59, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 60, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 61, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 62, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 63, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 64, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 65, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 66, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 67, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 68, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 69, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 70, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 71, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 72, 50)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 73, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 74, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 75, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 76, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 77, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 78, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 79, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 80, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 81, 57)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 82, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 83, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 84, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 85, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 86, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 87, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 88, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 89, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 90, 53)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 91, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 92, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 93, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 94, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 95, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 96, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 97, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 98, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 99, 54)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 100, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 101, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 102, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 103, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 104, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 105, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 106, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 107, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 108, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 109, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 110, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 111, 93)
+    cnt = add cnt, c
+    !c
+    !op
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &SQL_AAADA, 60, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as u64
+    c = call @chk(v, 112)
+    cnt = add cnt, c
+    !c
+    !v
+    op = load slot+0 as ptr
+    c = call @chkb(&op, 0, 91)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 1, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 2, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 3, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 4, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 5, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 6, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 7, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 8, 50)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 9, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 10, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 11, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 12, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 13, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 14, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 15, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 16, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 17, 55)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 18, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 19, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 20, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 21, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 22, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 23, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 24, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 25, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 26, 56)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 27, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 28, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 29, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 30, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 31, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 32, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 33, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 34, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 35, 52)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 36, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 37, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 38, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 39, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 40, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 41, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 42, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 43, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 44, 57)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 45, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 46, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 47, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 48, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 49, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 50, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 51, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 52, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 53, 50)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 54, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 55, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 56, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 57, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 58, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 59, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 60, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 61, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 62, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 63, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 64, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 65, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 66, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 67, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 68, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 69, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 70, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 71, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 72, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 73, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 74, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 75, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 76, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 77, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 78, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 79, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 80, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 81, 51)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 82, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 83, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 84, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 85, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 86, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 87, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 88, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 89, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 90, 53)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 91, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 92, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 93, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 94, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 95, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 96, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 97, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 98, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 99, 54)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 100, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 101, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 102, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 103, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 104, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 105, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 106, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 107, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 108, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 109, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 110, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 111, 93)
+    cnt = add cnt, c
+    !c
+    !op
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &SQL_AADAA, 60, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as u64
+    c = call @chk(v, 112)
+    cnt = add cnt, c
+    !c
+    !v
+    op = load slot+0 as ptr
+    c = call @chkb(&op, 0, 91)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 1, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 2, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 3, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 4, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 5, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 6, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 7, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 8, 50)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 9, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 10, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 11, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 12, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 13, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 14, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 15, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 16, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 17, 55)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 18, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 19, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 20, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 21, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 22, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 23, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 24, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 25, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 26, 56)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 27, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 28, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 29, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 30, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 31, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 32, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 33, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 34, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 35, 51)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 36, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 37, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 38, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 39, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 40, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 41, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 42, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 43, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 44, 57)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 45, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 46, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 47, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 48, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 49, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 50, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 51, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 52, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 53, 50)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 54, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 55, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 56, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 57, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 58, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 59, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 60, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 61, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 62, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 63, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 64, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 65, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 66, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 67, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 68, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 69, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 70, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 71, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 72, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 73, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 74, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 75, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 76, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 77, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 78, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 79, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 80, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 81, 52)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 82, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 83, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 84, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 85, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 86, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 87, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 88, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 89, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 90, 53)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 91, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 92, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 93, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 94, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 95, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 96, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 97, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 98, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 99, 54)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 100, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 101, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 102, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 103, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 104, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 105, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 106, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 107, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 108, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 109, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 110, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 111, 93)
+    cnt = add cnt, c
+    !c
+    !op
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &SQL_ADAAA, 60, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as u64
+    c = call @chk(v, 112)
+    cnt = add cnt, c
+    !c
+    !v
+    op = load slot+0 as ptr
+    c = call @chkb(&op, 0, 91)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 1, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 2, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 3, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 4, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 5, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 6, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 7, 55)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 8, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 9, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 10, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 11, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 12, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 13, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 14, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 15, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 16, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 17, 50)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 18, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 19, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 20, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 21, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 22, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 23, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 24, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 25, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 26, 53)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 27, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 28, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 29, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 30, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 31, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 32, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 33, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 34, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 35, 52)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 36, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 37, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 38, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 39, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 40, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 41, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 42, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 43, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 44, 51)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 45, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 46, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 47, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 48, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 49, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 50, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 51, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 52, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 53, 57)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 54, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 55, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 56, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 57, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 58, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 59, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 60, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 61, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 62, 50)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 63, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 64, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 65, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 66, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 67, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 68, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 69, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 70, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 71, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 72, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 73, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 74, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 75, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 76, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 77, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 78, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 79, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 80, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 81, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 82, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 83, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 84, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 85, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 86, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 87, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 88, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 89, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 90, 56)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 91, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 92, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 93, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 94, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 95, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 96, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 97, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 98, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 99, 54)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 100, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 101, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 102, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 103, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 104, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 105, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 106, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 107, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 108, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 109, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 110, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 111, 93)
+    cnt = add cnt, c
+    !c
+    !op
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &SQL_DAAAA, 60, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as u64
+    c = call @chk(v, 112)
+    cnt = add cnt, c
+    !c
+    !v
+    op = load slot+0 as ptr
+    c = call @chkb(&op, 0, 91)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 1, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 2, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 3, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 4, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 5, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 6, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 7, 54)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 8, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 9, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 10, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 11, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 12, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 13, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 14, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 15, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 16, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 17, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 18, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 19, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 20, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 21, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 22, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 23, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 24, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 25, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 26, 56)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 27, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 28, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 29, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 30, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 31, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 32, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 33, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 34, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 35, 52)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 36, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 37, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 38, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 39, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 40, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 41, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 42, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 43, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 44, 51)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 45, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 46, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 47, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 48, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 49, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 50, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 51, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 52, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 53, 57)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 54, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 55, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 56, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 57, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 58, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 59, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 60, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 61, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 62, 50)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 63, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 64, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 65, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 66, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 67, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 68, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 69, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 70, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 71, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 72, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 73, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 74, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 75, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 76, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 77, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 78, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 79, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 80, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 81, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 82, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 83, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 84, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 85, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 86, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 87, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 88, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 89, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 90, 53)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 91, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 92, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 93, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 94, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 95, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 96, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 97, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 98, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 99, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 100, 50)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 101, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 102, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 103, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 104, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 105, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 106, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 107, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 108, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 109, 55)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 110, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 111, 93)
+    cnt = add cnt, c
+    !c
+    !op
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &SQL_DDDDD, 64, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as u64
+    c = call @chk(v, 112)
+    cnt = add cnt, c
+    !c
+    !v
+    op = load slot+0 as ptr
+    c = call @chkb(&op, 0, 91)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 1, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 2, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 3, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 4, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 5, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 6, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 7, 54)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 8, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 9, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 10, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 11, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 12, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 13, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 14, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 15, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 16, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 17, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 18, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 19, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 20, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 21, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 22, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 23, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 24, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 25, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 26, 53)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 27, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 28, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 29, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 30, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 31, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 32, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 33, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 34, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 35, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 36, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 37, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 38, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 39, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 40, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 41, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 42, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 43, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 44, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 45, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 46, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 47, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 48, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 49, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 50, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 51, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 52, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 53, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 54, 50)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 55, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 56, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 57, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 58, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 59, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 60, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 61, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 62, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 63, 57)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 64, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 65, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 66, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 67, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 68, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 69, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 70, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 71, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 72, 51)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 73, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 74, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 75, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 76, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 77, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 78, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 79, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 80, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 81, 52)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 82, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 83, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 84, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 85, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 86, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 87, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 88, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 89, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 90, 56)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 91, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 92, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 93, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 94, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 95, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 96, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 97, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 98, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 99, 55)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 100, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 101, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 102, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 103, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 104, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 105, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 106, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 107, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 108, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 109, 50)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 110, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 111, 93)
+    cnt = add cnt, c
+    !c
+    !op
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &SQL_SAME, 57, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as u64
+    c = call @chk(v, 112)
+    cnt = add cnt, c
+    !c
+    !v
+    op = load slot+0 as ptr
+    c = call @chkb(&op, 0, 91)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 1, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 2, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 3, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 4, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 5, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 6, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 7, 55)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 8, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 9, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 10, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 11, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 12, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 13, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 14, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 15, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 16, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 17, 50)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 18, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 19, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 20, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 21, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 22, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 23, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 24, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 25, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 26, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 27, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 28, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 29, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 30, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 31, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 32, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 33, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 34, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 35, 50)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 36, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 37, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 38, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 39, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 40, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 41, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 42, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 43, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 44, 51)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 45, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 46, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 47, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 48, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 49, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 50, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 51, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 52, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 53, 52)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 54, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 55, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 56, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 57, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 58, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 59, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 60, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 61, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 62, 53)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 63, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 64, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 65, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 66, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 67, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 68, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 69, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 70, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 71, 56)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 72, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 73, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 74, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 75, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 76, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 77, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 78, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 79, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 80, 57)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 81, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 82, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 83, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 84, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 85, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 86, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 87, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 88, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 89, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 90, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 91, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 92, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 93, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 94, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 95, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 96, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 97, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 98, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 99, 54)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 100, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 101, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 102, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 103, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 104, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 105, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 106, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 107, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 108, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 109, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 110, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 111, 93)
+    cnt = add cnt, c
+    !c
+    !op
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &SQL_WHERE_LIM, 91, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as u64
+    c = call @chk(v, 28)
+    cnt = add cnt, c
+    !c
+    !v
+    op = load slot+0 as ptr
+    c = call @chkb(&op, 0, 91)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 1, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 2, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 3, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 4, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 5, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 6, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 7, 52)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 8, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 9, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 10, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 11, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 12, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 13, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 14, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 15, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 16, 51)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 17, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 18, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 19, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 20, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 21, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 22, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 23, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 24, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 25, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 26, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 27, 93)
+    cnt = add cnt, c
+    !c
+    !op
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &SQL_DISTINCT, 79, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as u64
+    c = call @chk(v, 375)
+    cnt = add cnt, c
+    !c
+    !v
+    op = load slot+0 as ptr
+    c = call @chkb(&op, 0, 91)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 1, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 2, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 3, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 4, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 5, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 6, 110)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 7, 117)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 8, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 9, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 10, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 11, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 12, 98)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 13, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 14, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 15, 110)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 16, 117)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 17, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 18, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 19, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 20, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 21, 99)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 22, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 23, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 24, 110)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 25, 117)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 26, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 27, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 28, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 29, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 30, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 31, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 32, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 33, 110)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 34, 117)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 35, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 36, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 37, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 38, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 39, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 40, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 41, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 42, 110)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 43, 117)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 44, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 45, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 46, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 47, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 48, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 49, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 50, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 51, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 52, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 53, 110)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 54, 117)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 55, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 56, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 57, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 58, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 59, 98)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 60, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 61, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 62, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 63, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 64, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 65, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 66, 99)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 67, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 68, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 69, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 70, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 71, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 72, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 73, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 74, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 75, 56)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 76, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 77, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 78, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 79, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 80, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 81, 56)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 82, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 83, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 84, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 85, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 86, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 87, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 88, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 89, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 90, 120)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 91, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 92, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 93, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 94, 98)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 95, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 96, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 97, 110)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 98, 117)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 99, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 100, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 101, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 102, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 103, 99)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 104, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 105, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 106, 57)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 107, 57)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 108, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 109, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 110, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 111, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 112, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 113, 52)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 114, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 115, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 116, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 117, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 118, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 119, 52)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 120, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 121, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 122, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 123, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 124, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 125, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 126, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 127, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 128, 120)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 129, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 130, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 131, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 132, 98)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 133, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 134, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 135, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 136, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 137, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 138, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 139, 99)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 140, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 141, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 142, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 143, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 144, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 145, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 146, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 147, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 148, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 149, 57)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 150, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 151, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 152, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 153, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 154, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 155, 57)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 156, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 157, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 158, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 159, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 160, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 161, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 162, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 163, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 164, 120)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 165, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 166, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 167, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 168, 98)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 169, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 170, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 171, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 172, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 173, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 174, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 175, 99)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 176, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 177, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 178, 51)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 179, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 180, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 181, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 182, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 183, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 184, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 185, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 186, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 187, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 188, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 189, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 190, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 191, 57)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 192, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 193, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 194, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 195, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 196, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 197, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 198, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 199, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 200, 120)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 201, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 202, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 203, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 204, 98)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 205, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 206, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 207, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 208, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 209, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 210, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 211, 99)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 212, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 213, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 214, 51)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 215, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 216, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 217, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 218, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 219, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 220, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 221, 50)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 222, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 223, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 224, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 225, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 226, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 227, 110)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 228, 117)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 229, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 230, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 231, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 232, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 233, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 234, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 235, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 236, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 237, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 238, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 239, 120)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 240, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 241, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 242, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 243, 98)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 244, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 245, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 246, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 247, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 248, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 249, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 250, 99)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 251, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 252, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 253, 51)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 254, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 255, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 256, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 257, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 258, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 259, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 260, 50)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 261, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 262, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 263, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 264, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 265, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 266, 51)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 267, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 268, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 269, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 270, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 271, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 272, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 273, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 274, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 275, 120)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 276, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 277, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 278, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 279, 98)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 280, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 281, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 282, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 283, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 284, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 285, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 286, 99)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 287, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 288, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 289, 51)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 290, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 291, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 292, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 293, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 294, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 295, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 296, 50)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 297, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 298, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 299, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 300, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 301, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 302, 53)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 303, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 304, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 305, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 306, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 307, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 308, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 309, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 310, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 311, 120)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 312, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 313, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 314, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 315, 98)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 316, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 317, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 318, 50)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 319, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 320, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 321, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 322, 99)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 323, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 324, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 325, 53)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 326, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 327, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 328, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 329, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 330, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 331, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 332, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 333, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 334, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 335, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 336, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 337, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 338, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 339, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 340, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 341, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 342, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 343, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 344, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 345, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 346, 121)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 347, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 348, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 349, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 350, 98)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 351, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 352, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 353, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 354, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 355, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 356, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 357, 99)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 358, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 359, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 360, 55)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 361, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 362, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 363, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 364, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 365, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 366, 51)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 367, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 368, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 369, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 370, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 371, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 372, 51)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 373, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 374, 93)
+    cnt = add cnt, c
+    !c
+    !op
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &SQL_GRP_ALIAS, 116, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as u64
+    c = call @chk(v, 349)
+    cnt = add cnt, c
+    !c
+    !v
+    op = load slot+0 as ptr
+    c = call @chkb(&op, 0, 91)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 1, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 2, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 3, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 4, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 5, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 6, 110)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 7, 117)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 8, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 9, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 10, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 11, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 12, 98)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 13, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 14, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 15, 110)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 16, 117)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 17, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 18, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 19, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 20, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 21, 99)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 22, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 23, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 24, 110)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 25, 117)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 26, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 27, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 28, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 29, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 30, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 31, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 32, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 33, 110)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 34, 117)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 35, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 36, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 37, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 38, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 39, 115)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 40, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 41, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 42, 110)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 43, 117)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 44, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 45, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 46, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 47, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 48, 110)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 49, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 50, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 51, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 52, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 53, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 54, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 55, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 56, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 57, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 58, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 59, 110)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 60, 117)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 61, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 62, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 63, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 64, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 65, 98)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 66, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 67, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 68, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 69, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 70, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 71, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 72, 99)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 73, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 74, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 75, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 76, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 77, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 78, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 79, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 80, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 81, 56)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 82, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 83, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 84, 115)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 85, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 86, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 87, 56)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 88, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 89, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 90, 110)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 91, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 92, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 93, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 94, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 95, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 96, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 97, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 98, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 99, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 100, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 101, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 102, 120)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 103, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 104, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 105, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 106, 98)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 107, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 108, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 109, 110)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 110, 117)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 111, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 112, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 113, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 114, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 115, 99)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 116, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 117, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 118, 57)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 119, 57)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 120, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 121, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 122, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 123, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 124, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 125, 52)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 126, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 127, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 128, 115)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 129, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 130, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 131, 52)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 132, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 133, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 134, 110)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 135, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 136, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 137, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 138, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 139, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 140, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 141, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 142, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 143, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 144, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 145, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 146, 120)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 147, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 148, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 149, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 150, 98)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 151, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 152, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 153, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 154, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 155, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 156, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 157, 99)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 158, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 159, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 160, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 161, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 162, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 163, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 164, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 165, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 166, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 167, 57)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 168, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 169, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 170, 115)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 171, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 172, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 173, 57)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 174, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 175, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 176, 110)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 177, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 178, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 179, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 180, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 181, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 182, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 183, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 184, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 185, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 186, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 187, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 188, 120)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 189, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 190, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 191, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 192, 98)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 193, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 194, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 195, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 196, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 197, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 198, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 199, 99)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 200, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 201, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 202, 51)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 203, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 204, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 205, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 206, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 207, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 208, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 209, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 210, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 211, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 212, 115)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 213, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 214, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 215, 57)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 216, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 217, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 218, 110)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 219, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 220, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 221, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 222, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 223, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 224, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 225, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 226, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 227, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 228, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 229, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 230, 120)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 231, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 232, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 233, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 234, 98)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 235, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 236, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 237, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 238, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 239, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 240, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 241, 99)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 242, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 243, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 244, 51)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 245, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 246, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 247, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 248, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 249, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 250, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 251, 50)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 252, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 253, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 254, 115)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 255, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 256, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 257, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 258, 51)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 259, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 260, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 261, 110)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 262, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 263, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 264, 52)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 265, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 266, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 267, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 268, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 269, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 270, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 271, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 272, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 273, 120)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 274, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 275, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 276, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 277, 98)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 278, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 279, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 280, 50)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 281, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 282, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 283, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 284, 99)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 285, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 286, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 287, 53)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 288, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 289, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 290, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 291, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 292, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 293, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 294, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 295, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 296, 115)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 297, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 298, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 299, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 300, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 301, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 302, 110)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 303, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 304, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 305, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 306, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 307, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 308, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 309, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 310, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 311, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 312, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 313, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 314, 121)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 315, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 316, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 317, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 318, 98)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 319, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 320, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 321, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 322, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 323, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 324, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 325, 99)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 326, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 327, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 328, 55)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 329, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 330, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 331, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 332, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 333, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 334, 51)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 335, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 336, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 337, 115)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 338, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 339, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 340, 54)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 341, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 342, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 343, 110)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 344, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 345, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 346, 50)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 347, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 348, 93)
+    cnt = add cnt, c
+    !c
+    !op
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &SQL_GRP_KEY, 79, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as u64
+    c = call @chk(v, 83)
+    cnt = add cnt, c
+    !c
+    !v
+    op = load slot+0 as ptr
+    c = call @chkb(&op, 0, 91)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 1, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 2, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 3, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 4, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 5, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 6, 110)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 7, 117)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 8, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 9, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 10, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 11, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 12, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 13, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 14, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 15, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 16, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 17, 110)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 18, 117)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 19, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 20, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 21, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 22, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 23, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 24, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 25, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 26, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 27, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 28, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 29, 120)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 30, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 31, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 32, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 33, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 34, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 35, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 36, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 37, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 38, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 39, 120)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 40, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 41, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 42, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 43, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 44, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 45, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 46, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 47, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 48, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 49, 120)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 50, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 51, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 52, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 53, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 54, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 55, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 56, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 57, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 58, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 59, 120)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 60, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 61, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 62, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 63, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 64, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 65, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 66, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 67, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 68, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 69, 120)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 70, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 71, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 72, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 73, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 74, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 75, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 76, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 77, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 78, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 79, 121)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 80, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 81, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 82, 93)
+    cnt = add cnt, c
+    !c
+    !op
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &SQL_HAVING, 154, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as u64
+    c = call @chk(v, 219)
+    cnt = add cnt, c
+    !c
+    !v
+    op = load slot+0 as ptr
+    c = call @chkb(&op, 0, 91)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 1, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 2, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 3, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 4, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 5, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 6, 110)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 7, 117)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 8, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 9, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 10, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 11, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 12, 98)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 13, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 14, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 15, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 16, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 17, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 18, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 19, 99)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 20, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 21, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 22, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 23, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 24, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 25, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 26, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 27, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 28, 56)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 29, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 30, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 31, 115)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 32, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 33, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 34, 56)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 35, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 36, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 37, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 38, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 39, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 40, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 41, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 42, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 43, 120)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 44, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 45, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 46, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 47, 98)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 48, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 49, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 50, 110)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 51, 117)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 52, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 53, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 54, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 55, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 56, 99)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 57, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 58, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 59, 57)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 60, 57)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 61, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 62, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 63, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 64, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 65, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 66, 52)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 67, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 68, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 69, 115)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 70, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 71, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 72, 52)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 73, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 74, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 75, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 76, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 77, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 78, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 79, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 80, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 81, 120)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 82, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 83, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 84, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 85, 98)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 86, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 87, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 88, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 89, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 90, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 91, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 92, 99)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 93, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 94, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 95, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 96, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 97, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 98, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 99, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 100, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 101, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 102, 57)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 103, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 104, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 105, 115)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 106, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 107, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 108, 57)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 109, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 110, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 111, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 112, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 113, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 114, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 115, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 116, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 117, 120)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 118, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 119, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 120, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 121, 98)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 122, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 123, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 124, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 125, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 126, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 127, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 128, 99)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 129, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 130, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 131, 51)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 132, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 133, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 134, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 135, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 136, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 137, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 138, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 139, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 140, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 141, 115)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 142, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 143, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 144, 57)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 145, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 146, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 147, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 148, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 149, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 150, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 151, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 152, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 153, 120)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 154, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 155, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 156, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 157, 98)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 158, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 159, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 160, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 161, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 162, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 163, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 164, 99)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 165, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 166, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 167, 51)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 168, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 169, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 170, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 171, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 172, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 173, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 174, 50)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 175, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 176, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 177, 115)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 178, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 179, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 180, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 181, 51)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 182, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 183, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 184, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 185, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 186, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 187, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 188, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 189, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 190, 121)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 191, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 192, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 193, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 194, 98)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 195, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 196, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 197, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 198, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 199, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 200, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 201, 99)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 202, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 203, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 204, 55)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 205, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 206, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 207, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 208, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 209, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 210, 51)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 211, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 212, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 213, 115)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 214, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 215, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 216, 54)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 217, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 218, 93)
+    cnt = add cnt, c
+    !c
+    !op
+    r = call @sa_node_plugin_sqlite_exec(db, &SQL_EXEC, 67)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_prepare(db, &SQL_STEP, 67, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    stmt = load slot+0 as u64
+    r = call @sa_node_plugin_sqlite_bind_int(stmt, 1, 3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_node_plugin_sqlite_step_json(stmt, &slot, &slot2, &slot3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot3+0 as u64
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    !v
+    op = load slot2+0 as ptr
+    c = call @chkb(&op, 0, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 1, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 2, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 3, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 4, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 5, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 6, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 7, 50)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 8, 125)
+    cnt = add cnt, c
+    !c
+    !op
+    r = call @sa_node_plugin_sqlite_step_json(stmt, &slot, &slot2, &slot3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot3+0 as u64
+    c = call @chk(v, 8)
+    cnt = add cnt, c
+    !c
+    !v
+    op = load slot2+0 as ptr
+    c = call @chkb(&op, 0, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 1, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 2, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 3, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 4, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 5, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 6, 55)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 7, 125)
+    cnt = add cnt, c
+    !c
+    !op
+    r = call @sa_node_plugin_sqlite_step_json(stmt, &slot, &slot2, &slot3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot3+0 as u64
+    c = call @chk(v, 8)
+    cnt = add cnt, c
+    !c
+    !v
+    op = load slot2+0 as ptr
+    c = call @chkb(&op, 0, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 1, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 2, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 3, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 4, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 5, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 6, 56)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 7, 125)
+    cnt = add cnt, c
+    !c
+    !op
+    r = call @sa_node_plugin_sqlite_step_json(stmt, &slot, &slot2, &slot3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_node_plugin_sqlite_finalize(stmt)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !stmt
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &SQL_BAD6, 43, &slot, &slot2)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot2+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &SQL_BAD_COL5, 42, &slot, &slot2)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot2+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &SQL_BAD_COL1, 42, &slot, &slot2)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot2+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &SQL_BAD_ORD5, 39, &slot, &slot2)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot2+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &SQL_BAD_TRAIL, 37, &slot, &slot2)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot2+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &SQL_BAD_DISTINCT5, 56, &slot, &slot2)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot2+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &SQL_BAD_AGG5, 80, &slot, &slot2)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot2+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &SQL_BAD_PURE5, 50, &slot, &slot2)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot2+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_prepare(db, &SQL_BAD_PREP_COL5, 47, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_prepare(db, &SQL_BAD_PREP6, 43, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_node_plugin_sqlite_close(db)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !db
+    done = eq cnt, 2050
     !cnt
     br done -> L_OK, L_BAD
 L_OK:
@@ -66363,6 +72785,7 @@ let test_sqlite () =
       ("sqlite order2", sqlite_order2_src);
       ("sqlite order3", sqlite_order3_src);
       ("sqlite order4", sqlite_order4_src);
+      ("sqlite order5", sqlite_order5_src);
       ("sqlite ins_sel", sqlite_ins_sel_src);
       ("sqlite group2", sqlite_group2_src);
       ("sqlite group3", sqlite_group3_src);
