@@ -94826,8 +94826,8 @@ L_N:
           \    !v\n    !w\n    !p\n    !d\n    return 0\n")
   in
   check "emit_c alloc registry cut4a load staging"
-    (contains cut4a_c "sa_cx_load_bits((void *)(uintptr_t)"
-     && contains cut4a_c "sa_cx_atomic_load_bits((void *)(uintptr_t)"
+    (contains cut4a_c "sa_cx_load_fast((void *)(uintptr_t)"
+     && contains cut4a_c "sa_cx_atomic_load_fast((void *)(uintptr_t)"
      && contains cut4a_c "sa_cx_stage((void *)(uintptr_t)");
   (* allocation registry cut 4b: store-side panic 101 on
      registered overshoot (store/atomic_store/rmw/cmpxchg/
@@ -95005,7 +95005,7 @@ L_E:
           \    !old\n    !old2\n    !okv\n    !p\n    !d\n    return 0\n")
   in
   check "emit_c alloc registry shadow store"
-    (contains cut4b_c "sa_cx_store_bits((void *)(uintptr_t)");
+    (contains cut4b_c "sa_cx_store_fast((void *)(uintptr_t)");
   (* allocation registry cut 4c: interior interval lookup
      closing the funnel + instruction interior hole together.
      sa_reg_lookup returns remaining bytes for interior and
