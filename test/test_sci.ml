@@ -94913,6 +94913,280 @@ L_E:
   in
   check "emit_c alloc registry cut4b store check"
     (contains cut4b_c "sa_cx_store_check((void *)(uintptr_t)");
+  (* allocation registry cut 4c: interior interval lookup
+     closing the funnel + instruction interior hole together.
+     sa_reg_lookup returns remaining bytes for interior and
+     end pointers of registered blocks (page-hash index for
+     blocks <= 64 KiB, sorted large-block list above), so
+     cut 1 staging, cut 2 out-guard, cut 4a load-zero and
+     cut 4b store panic all apply at interior bases.
+     20 checks: 19 exact vs interpreter (verified main.exe
+     run; interior/end/multi-page/large overshoot loads read
+     zero, straddles zero-fill, memcpy src zero-pads, esc_html
+     interior-in stages), 1 cut 2 sentinel divergence
+     (esc_html interior-out too small: interpreter zero-grows
+     returns 8, C returns 0).  Nine interior store-side
+     overshoot panic cases exit 229; interpreter zero-grows
+     every arm ok.  Unknown pointers still fall back. *)
+  run_case "core_alloc_registry_cut4c" (prelude ^ {|@extern sa_esc_html(&in: ptr, len: u64, &out: ptr) -> u64
+@const ERR_MSG = utf8:"err\n"
+@const LT2 = utf8:"<<"
+@chk(v: i64, want: i64) -> i64:
+L_E:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    p = alloc 64
+    store p+8, 72623859790382856 as i64
+    q = ptr_add p, 8
+    v = load q+0 as i64
+    c = call @chk(v, 72623859790382856)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load q+4096 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load q+52 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store p+56, 16909060 as i32
+    v = load q+48 as i64
+    c = call @chk(v, 16909060)
+    cnt = add cnt, c
+    !c
+    !v
+    v = atomic_load q+4096 as i64 seq_cst
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store q+16, 41 as i64
+    old = atomic_rmw_add q+16, 1 as i64 acq_rel
+    c = call @chk(old, 41)
+    cnt = add cnt, c
+    !c
+    !old
+    old, okv = cmpxchg q+16, 42, 43 as i64 acq_rel acquire
+    c = call @chk(okv, 1)
+    cnt = add cnt, c
+    !c
+    !old
+    !okv
+    dst = alloc 8192
+    memcpy dst, q, 4096
+    v = load dst+0 as i64
+    c = call @chk(v, 72623859790382856)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load dst+56 as u8
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load dst+4095 as u8
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    !dst
+    e = ptr_add p, 64
+    v = load e+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    !e
+    !q
+    !p
+    ip = alloc 8
+    store ip+2, 60 as u8
+    iq = ptr_add ip, 2
+    out = alloc 8192
+    r = call @sa_esc_html(&iq, 100, &out)
+    c = call @chk(r, 103)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load out+0 as u8
+    c = call @chk(v, 38)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load out+102 as u8
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    !out
+    !iq
+    !ip
+    ob = alloc 8
+    oq = ptr_add ob, 4
+    r = call @sa_esc_html(&LT2, 2, &oq)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !oq
+    !ob
+    mp = alloc 8192
+    store mp+4000, 65 as u8
+    mq = ptr_add mp, 4000
+    v = load mq+0 as u8
+    c = call @chk(v, 65)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load mq+8192 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    !mq
+    !mp
+    bp = alloc 200000
+    store bp+100000, 77 as u8
+    bq = ptr_add bp, 100000
+    v = load bq+0 as u8
+    c = call @chk(v, 77)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load bq+200000 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store bp+199996, 16909060 as i32
+    v = load bq+99996 as i64
+    c = call @chk(v, 16909060)
+    cnt = add cnt, c
+    !c
+    !v
+    !bq
+    !bp
+    ok = eq cnt, 20
+    !cnt
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+  run_case "core_alloc_registry_cut4c_store_panic" (prelude ^ {|@main() -> i32:
+L_E:
+    p = alloc 64
+    q = ptr_add p, 8
+    store q+4096, 42 as i64
+    !q
+    !p
+    return 0
+|}) 229 "";
+  run_case "core_alloc_registry_cut4c_straddle_panic" (prelude ^ {|@main() -> i32:
+L_E:
+    p = alloc 64
+    q = ptr_add p, 60
+    store q+0, 42 as i64
+    !q
+    !p
+    return 0
+|}) 229 "";
+  run_case "core_alloc_registry_cut4c_atomic_store_panic" (prelude ^ {|@main() -> i32:
+L_E:
+    p = alloc 64
+    q = ptr_add p, 8
+    atomic_store q+4096, 42 as i64 seq_cst
+    !q
+    !p
+    return 0
+|}) 229 "";
+  run_case "core_alloc_registry_cut4c_rmw_panic" (prelude ^ {|@main() -> i32:
+L_E:
+    p = alloc 64
+    q = ptr_add p, 8
+    old = atomic_rmw_add q+4096, 1 as i64 acq_rel
+    !old
+    !q
+    !p
+    return 0
+|}) 229 "";
+  run_case "core_alloc_registry_cut4c_cmpxchg_panic" (prelude ^ {|@main() -> i32:
+L_E:
+    p = alloc 64
+    q = ptr_add p, 8
+    old, okv = cmpxchg q+4096, 0, 1 as i64 acq_rel acquire
+    !old
+    !okv
+    !q
+    !p
+    return 0
+|}) 229 "";
+  run_case "core_alloc_registry_cut4c_memset_panic" (prelude ^ {|@main() -> i32:
+L_E:
+    p = alloc 64
+    q = ptr_add p, 8
+    memset q, 65, 4096
+    !q
+    !p
+    return 0
+|}) 229 "";
+  run_case "core_alloc_registry_cut4c_memcpy_panic" (prelude ^ {|@main() -> i32:
+L_E:
+    p = alloc 64
+    q = ptr_add p, 8
+    s = alloc 8192
+    memcpy q, s, 4096
+    !s
+    !q
+    !p
+    return 0
+|}) 229 "";
+  run_case "core_alloc_registry_cut4c_end_store_panic" (prelude ^ {|@main() -> i32:
+L_E:
+    p = alloc 64
+    q = ptr_add p, 64
+    store q+0, 42 as i64
+    !q
+    !p
+    return 0
+|}) 229 "";
+  run_case "core_alloc_registry_cut4c_large_store_panic" (prelude ^ {|@main() -> i32:
+L_E:
+    p = alloc 200000
+    q = ptr_add p, 100000
+    store q+200000, 42 as i64
+    !q
+    !p
+    return 0
+|}) 229 "";
+  let cut4c_c =
+    emit_src
+      (prelude
+       ^ "@main() -> i32:\nL_E:\n    p = alloc 64\n\
+          \    q = ptr_add p, 8\n\
+          \    v = load q+4096 as i64\n\
+          \    !v\n    !q\n    !p\n    return 0\n")
+  in
+  check "emit_c alloc registry cut4c interior lookup"
+    (contains cut4c_c "sa_reg_interior");
   check "emit_c merge zext diff bits fails loudly"
     (emit_fails
        "@f(c: i64) -> i64:\nL_E:\n    p = alloc 8\n\
