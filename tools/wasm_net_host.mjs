@@ -2600,6 +2600,199 @@ export function makeNetEnv(H) {
       return 0n;
     },
   });
+  // ---- term_epoll family (unit 62c; interp sa_term_epoll_*) ----
+  // Deliberately not in NET_NAME: fs/std-only epoll programs
+  // avoid the eager bridge spawn; first call reaches here via
+  // the env proxy fallback load.
+  // Registry keyed by target handle value; wait is select(2)
+  // over resolved fds (events bit1 read, bit4 write, other bits
+  // stored but never ready). Target resolution mirrors interp
+  // term_fd_of_handle: 1/2/3 std, fs files, net streams /
+  // listeners / udps (raw-fd entries have no real socket in the
+  // host and stay unresolved, as in poll_wait; proc pipe handles
+  // likewise). Ready order is insertion order (interp Hashtbl
+  // fold order is unspecified). Negative timeout blocks in
+  // interp; host caps at BLOCK_CAP_MS. A registered fd closed
+  // before wait makes interp select fail -> 0 ready, status 0;
+  // mirrored. Local fd readiness: regular file/dir/char device
+  // always ready both ways (select semantics); stdout/stderr
+  // write-ready; stdin read-ready only for regular/char device
+  // or buffered pipe data (approximation, disclosed).
+  const epolls = new Map(); // h -> Map(targetBigInt -> {ev,data,kind,id,fd})
+  const epollResolve = (target) => {
+    const h = Number(BigInt.asIntN(63, target));
+    // interp handles start at 100000, so 1/2/3 never collide
+    // with fs/net handles there; host handles start at 1, so
+    // table lookup precedes the std fallback (observable-equal).
+    const f = fsFiles.get(h);
+    if (f && !f.proc && f.fd !== undefined)
+      return { kind: "fs", fd: f.fd, handle: h };
+    const s = streams.get(h);
+    if (s && s.rawFd === undefined && s.kind !== "unix-dgram")
+      return { kind: "conn", id: s.id, handle: h };
+    const l = listeners.get(h);
+    if (l && l.rawFd === undefined)
+      return { kind: "server", id: l.id, handle: h };
+    const u = udps.get(h);
+    if (u && u.rawFd === undefined && u.kind !== "unix-dgram")
+      return { kind: "udp", id: u.id, handle: h };
+    if (u && u.kind === "unix-dgram")
+      return { kind: "udgram", id: u.id, handle: h };
+    if (h === 1 || h === 2 || h === 3)
+      return { kind: "std", fd: h - 1 };
+    return null;
+  };
+  const epollLocalReady = (ent) => {
+    // returns got mask (1/4) or -1 when the fd is gone
+    try {
+      const st = FS().fstatSync(ent.fd);
+      let got = 0;
+      if (ent.kind === "std" && ent.fd !== 0) {
+        if (ent.ev & 4) got |= 4;
+        return got;
+      }
+      if (ent.kind === "std" && ent.fd === 0 && st.isFIFO()) {
+        if ((ent.ev & 1) && (process.stdin.readableLength > 0 ||
+                             process.stdin.readableEnded)) got |= 1;
+        return got;
+      }
+      if (st.isFile() || st.isDirectory() || st.isCharacterDevice()) {
+        if (ent.ev & 1) got |= 1;
+        if (ent.ev & 4) got |= 4;
+        return got;
+      }
+      if (st.isFIFO()) {
+        if (ent.ev & 4) got |= 4;
+        return got;
+      }
+      return got;
+    } catch { return -1; }
+  };
+  Object.assign(env, {
+    sa_term_epoll_create(flags, out) {
+      if (BigInt(out) === 0n) return 1n;
+      storeU64(out, 0n);
+      const fl = Number(BigInt.asIntN(63, BigInt(flags)));
+      if ((fl & ~524288) !== 0) return 1n;
+      const h = allocHandle();
+      epolls.set(h, new Map());
+      storeU64(out, BigInt(h));
+      return 0n;
+    },
+    sa_term_epoll_ctl(ep, op, target, events, data) {
+      const o = Number(BigInt.asIntN(63, BigInt(op)));
+      const ev = Number(BigInt.asIntN(63, BigInt(events)));
+      if (o < 1 || o > 3) return 1n;
+      if (o !== 2 && ev === 0) return 1n;
+      const tbl = epolls.get(Number(BigInt.asIntN(63, BigInt(ep))));
+      if (!tbl) return 2n;
+      const res = epollResolve(BigInt(target));
+      if (!res) return 2n;
+      const key = BigInt(target);
+      if (o === 1) {
+        if (tbl.has(key)) return 11n;
+        tbl.set(key, { ...res, ev, data: BigInt(data) });
+        return 0n;
+      }
+      if (!tbl.has(key)) return 3n;
+      if (o === 3) tbl.set(key, { ...res, ev, data: BigInt(data) });
+      else tbl.delete(key);
+      return 0n;
+    },
+    sa_term_epoll_wait(ep, eventsBuf, maxEvents, timeoutMs, outCount) {
+      if (BigInt(eventsBuf) === 0n || BigInt(outCount) === 0n)
+        return 1n;
+      storeU64(outCount, 0n);
+      const max = Number(BigInt.asIntN(63, BigInt(maxEvents)));
+      if (max <= 0) return 1n;
+      const tbl = epolls.get(Number(BigInt.asIntN(63, BigInt(ep))));
+      if (!tbl) return 2n;
+      const tms = Number(BigInt.asIntN(63, BigInt(timeoutMs)));
+      const wait = tms < 0 ? BLOCK_CAP_MS
+                            : Math.min(tms, BLOCK_CAP_MS);
+      const deadline = Date.now() + wait;
+      const entries = [...tbl.values()];
+      let ready = [];
+      for (;;) {
+        ready = [];
+        let gone = false;
+        const netItems = [];
+        const netIdx = [];
+        entries.forEach((ent, i) => {
+          if (ent.kind === "std" || ent.kind === "fs") {
+            if (ent.kind === "fs" && !fsFiles.has(ent.handle))
+              gone = true;
+            const got = gone ? 0 : epollLocalReady(ent);
+            if (got < 0) gone = true;
+            else if (got !== 0) ready.push([i, got]);
+          } else if (ent.kind === "udgram") {
+            netIdx.push(i);
+            netItems.push({ kind: "udgram", id: ent.id,
+                            interests: (ent.ev & 1 ? 1 : 0) |
+                                       (ent.ev & 4 ? 2 : 0) });
+          } else {
+            netIdx.push(i);
+            netItems.push({ kind: ent.kind, id: ent.id,
+                            interests: (ent.ev & 1 ? 1 : 0) |
+                                       (ent.ev & 4 ? 2 : 0) });
+          }
+        });
+        if (gone) { ready = []; break; }
+        if (netItems.length) {
+          const remain = Math.max(0, deadline - Date.now());
+          const tcp = netItems.filter((it) => it.kind !== "udgram");
+          const dg = netItems.filter((it) => it.kind === "udgram");
+          const evs = netItems.map(() => 0);
+          let bad = false;
+          if (tcp.length) {
+            const r = rpc({ op: "poll_multi", items: tcp },
+                          ready.length ? 0 : remain);
+            if (r.error) bad = true;
+            else {
+              let j = 0;
+              netItems.forEach((it, k) => {
+                if (it.kind !== "udgram") evs[k] = r.events[j++];
+              });
+            }
+          }
+          if (!bad && dg.length) {
+            const r = rpc({ op: "udgram_poll", items: dg },
+                          tcp.length || ready.length ? 0 : remain);
+            if (r.error) bad = true;
+            else {
+              let j = 0;
+              netItems.forEach((it, k) => {
+                if (it.kind === "udgram") evs[k] = r.events[j++];
+              });
+            }
+          }
+          if (bad) { ready = []; break; }
+          evs.forEach((mask, k) => {
+            const got = (mask & 1 ? 1 : 0) | (mask & 2 ? 4 : 0);
+            if (got !== 0) ready.push([netIdx[k], got]);
+          });
+          ready.sort((a, b) => a[0] - b[0]);
+        }
+        if (ready.length || Date.now() >= deadline) break;
+        if (!netItems.length)
+          sleepMs(Math.min(10, Math.max(0, deadline - Date.now())));
+      }
+      const out = ready.slice(0, max);
+      out.forEach(([i, got], k) => {
+        const base = Number(eventsBuf) + 16 * k;
+        H.dataView().setUint32(base, got, true);
+        H.dataView().setUint32(base + 4, 0, true);
+        H.dataView().setBigUint64(base + 8,
+          BigInt.asUintN(64, entries[i].data), true);
+      });
+      storeU64(outCount, BigInt(out.length));
+      return 0n;
+    },
+    sa_term_epoll_close(ep) {
+      return epolls.delete(Number(BigInt.asIntN(63, BigInt(ep))))
+        ? 0n : 2n;
+    },
+  });
   // ---- 9c: tcp opts / clone / raw_fd / send_file ----
   // Opt setters/getters mirror interp: stored per handle, no handle
   // validation, always status 0 (except nonblocking / take_error /

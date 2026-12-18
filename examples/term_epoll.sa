@@ -1,0 +1,222 @@
+// term_epoll family (unit 62c): create/ctl/wait/close;
+// select semantics over std/fs/net handles, events bit1
+// read bit4 write, other bits never ready; add dup 11,
+// mod/del missing 3, bad ep/target 2, bad op/events 1;
+// closed registered fd -> wait 0 ready status 0.
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_term_epoll_create(flags: u64, out: ptr) -> i32
+@extern sa_term_epoll_ctl(ep: u64, op: u64, target: u64, events: u64, data: u64) -> i32
+@extern sa_term_epoll_wait(ep: u64, buf: ptr, max_events: u64, timeout_ms: i64, out_count: ptr) -> i32
+@extern sa_term_epoll_close(ep: u64) -> i32
+@extern sa_std_fs_open_write(path: ptr, len: u64, trunc: u64, out: ptr) -> i32
+@extern sa_fs_file_close(h: u64) -> i32
+@extern sa_fs_remove_file(path: ptr, len: u64) -> i32
+@const PATH = utf8:"/tmp/wasm_epoll_probe.txt"
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_ENTRY:
+    cnt = 0
+    neg1 = sub 0, 1
+    nullp = 0 as ptr
+    slot = alloc 8
+    buf = alloc 128
+    r = call @sa_std_fs_open_write(&PATH, 25, 1, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    fh = load slot+0 as u64
+    store slot+0, 77 as u64
+    r = call @sa_term_epoll_create(0, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    ep = load slot+0 as u64
+    c = ne ep, 0
+    cnt = add cnt, c
+    r = call @sa_term_epoll_create(524288, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    ep2 = load slot+0 as u64
+    r = call @sa_term_epoll_close(ep2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    store slot+0, 77 as u64
+    r = call @sa_term_epoll_create(1, slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    r = call @sa_term_epoll_create(0, nullp)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    r = call @sa_term_epoll_ctl(ep, 1, fh, 1, 111)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_term_epoll_ctl(ep, 1, fh, 1, 111)
+    c = call @chk(r, 11)
+    cnt = add cnt, c
+    r = call @sa_term_epoll_ctl(ep, 0, fh, 1, 111)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    r = call @sa_term_epoll_ctl(ep, 4, fh, 1, 111)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    r = call @sa_term_epoll_ctl(ep, 1, 2, 0, 333)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    r = call @sa_term_epoll_ctl(ep, 3, 2, 4, 333)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    r = call @sa_term_epoll_ctl(ep, 2, 2, 0, 0)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    r = call @sa_term_epoll_ctl(999999, 1, fh, 1, 111)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    r = call @sa_term_epoll_ctl(ep, 1, 999999, 1, 111)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    store slot+0, 77 as u64
+    r = call @sa_term_epoll_wait(ep, buf, 8, 0, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    v = load slot+0 as u64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    v = load buf+0 as u32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    v = load buf+4 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    v = load buf+8 as u64
+    c = call @chk(v, 111)
+    cnt = add cnt, c
+    r = call @sa_term_epoll_ctl(ep, 3, fh, 4, 222)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_term_epoll_wait(ep, buf, 8, 0, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    v = load slot+0 as u64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    v = load buf+0 as u32
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    v = load buf+8 as u64
+    c = call @chk(v, 222)
+    cnt = add cnt, c
+    r = call @sa_term_epoll_ctl(ep, 3, fh, 5, 111)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_term_epoll_wait(ep, buf, 8, 0, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    v = load buf+0 as u32
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    r = call @sa_term_epoll_ctl(ep, 3, fh, 8, 111)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_term_epoll_wait(ep, buf, 8, 30, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    r = call @sa_term_epoll_ctl(ep, 3, fh, 1, 111)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_term_epoll_ctl(ep, 1, 2, 4, 333)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_term_epoll_wait(ep, buf, 1, 0, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    v = load slot+0 as u64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    r = call @sa_term_epoll_wait(ep, buf, 8, 0, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    v = load slot+0 as u64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    d0 = load buf+8 as u64
+    d1 = load buf+24 as u64
+    dsum = add d0, d1
+    c = call @chk(dsum, 444)
+    cnt = add cnt, c
+    g0 = load buf+0 as u32
+    g1 = load buf+16 as u32
+    gsum = add g0, g1
+    c = call @chk(gsum, 5)
+    cnt = add cnt, c
+    r = call @sa_term_epoll_ctl(ep, 2, 2, 0, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_term_epoll_ctl(ep, 2, 2, 0, 0)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    store slot+0, 77 as u64
+    r = call @sa_term_epoll_wait(999999, buf, 8, 0, slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    r = call @sa_term_epoll_wait(ep, buf, 0, 0, slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    r = call @sa_term_epoll_wait(ep, nullp, 8, 0, slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    r = call @sa_term_epoll_wait(ep, buf, 8, 0, nullp)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    r = call @sa_term_epoll_wait(ep, buf, 8, neg1, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    v = load slot+0 as u64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    r = call @sa_fs_file_close(fh)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_term_epoll_wait(ep, buf, 8, 0, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    r = call @sa_term_epoll_close(ep)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_term_epoll_close(ep)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    r = call @sa_term_epoll_ctl(ep, 1, 2, 4, 333)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    r = call @sa_fs_remove_file(&PATH, 25)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    done = eq cnt, 57
+    br done -> L_OK, L_ERR
+L_OK:
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
