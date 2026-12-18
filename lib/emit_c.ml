@@ -1958,6 +1958,18 @@ let mem_externs =
     "sa_mem_copy";
     "sa_mem_copy_nonoverlapping" ]
 
+(* Unknown-pointer F (muse 64169, A keep registered + F
+   first, B deferred): libc malloc/realloc/free call sites
+   redirect to registry helpers in the sa_cx_mem_* block so
+   malloc blocks enter the allocation registry.  The names
+   stay in libc_externs -- no weak definition under a libc
+   name is emitted, which would hijack the host program
+   and recurse through the generated C's own malloc calls;
+   vtable slots and host code still resolve against libc,
+   and a pointer obtained that way is unknown to the
+   helpers and frees/reallocs bare, as before. *)
+let libc_malloc_externs = [ "malloc"; "realloc"; "free" ]
+
 (* fs segment-one+two names whose core definition needs the
    sa_cx_fs_* helper block ((fd, path) table, metadata and
    dir-entries tables over the shared sa_fs_alloc counter,
@@ -10931,7 +10943,11 @@ static SA_UNUSED int32_t sa_cx_probe_unpacked(void *buf, uint64_t blen,
     List.exists (fun s -> List.mem s.fname task_externs) externs
   in
   let mem_present =
-    List.exists (fun s -> List.mem s.fname mem_externs) externs
+    List.exists
+      (fun s ->
+         List.mem s.fname mem_externs
+         || List.mem s.fname libc_malloc_externs)
+      externs
   in
   if multipart_present || toml_present || yaml_present
      || compress_present || cookie_present || crypto_present
@@ -26294,8 +26310,13 @@ static SA_UNUSED int32_t sa_cx_tk_raw_join(int64_t raw, void *out) {
    tracked in an append-only table so sa_mem_free/
    sa_mem_realloc can tell a live base from an interior
    or already-freed pointer, as the interpreter block
-   table does; untracked non-null pointers (e.g. from
-   libc malloc) are freed/realloc'd directly.
+   table does; untracked non-null pointers (e.g. host
+   pointers from a runtime strong symbol) are freed /
+   realloc'd directly.  The libc malloc family helpers at
+   the end of this block (unknown-pointer F, muse 64169)
+   register malloc blocks in both tables; SA call sites
+   redirect to them, no definition under the libc names
+   themselves is emitted.
    sa_mem_realloc keeps pointer identity on shrink/zero
    like the interpreter block id, copies min(old,new)
    and zero-fills the tail on grow; negative size
@@ -26414,6 +26435,121 @@ static SA_UNUSED void sa_cx_mem_copy(void *dst, void *src,
      (shadow table) */
   if (n > SA_CX_DATA_MAX) sa_panic(101);
   sa_cx_memcpy_dst(dst, sa_cx_stage(src, n), n);
+}
+static SA_UNUSED int sa_cx_libc_is_stack(void *base) {
+  uint64_t i;
+  for (i = 0; i < sa_reg_frame_n; i++)
+    if (sa_reg_frame_tab[i] == base) return 1;
+  return 0;
+}
+static SA_UNUSED void *sa_cx_libc_malloc(uint64_t size) {
+  int64_t n = sa_cx_mem_i63((int64_t)size);
+  void *ptr;
+  if (n < 0) {
+    sa_panic(107);
+    return 0;
+  }
+  ptr = sa_cx_mem_block((uint64_t)n);
+  if (ptr) sa_reg_add(ptr, (uint64_t)n);
+  return ptr;
+}
+static SA_UNUSED int sa_cx_libc_free(void *ptr) {
+  void *blk;
+  uint64_t blk_size;
+  sa_cx_mem_ent *e;
+  if (!ptr) return 0;
+  if (sa_reg_lookup_ex(ptr, &blk, &blk_size) >= 0) {
+    /* const/stack blocks are never freed: the interpreter
+       removes the block, leaving it registered and live is
+       the safe-side divergence (registered) */
+    if (sa_const_size(blk) >= 0 || sa_cx_libc_is_stack(blk))
+      return 0;
+    if (blk != ptr) {
+      /* interior/end free removes the whole block, as the
+         interpreter block table does */
+      e = sa_cx_mem_find(blk);
+      if (e) e->alive = 0;
+      sa_reg_remove(blk);
+      free(blk);
+      return 0;
+    }
+  }
+  sa_cx_mem_release(ptr);
+  return 0;
+}
+static SA_UNUSED void *sa_cx_libc_realloc(void *ptr,
+                                          uint64_t size) {
+  int64_t n = sa_cx_mem_i63((int64_t)size);
+  uint64_t nsize, blk_size = 0;
+  void *blk = 0, *np;
+  sa_cx_mem_ent *e;
+  struct sa_shadow_ent *sh;
+  if (n < 0) {
+    sa_panic(1704);
+    return 0;
+  }
+  nsize = (uint64_t)n;
+  if (!ptr) return sa_cx_libc_malloc(size);
+  e = sa_cx_mem_find(ptr);
+  if (!e && (sa_cx_mem_find_interior(ptr)
+             || sa_cx_mem_is_dead(ptr)))
+    /* interior/dead realloc is a fresh zero block in the
+       interpreter, the old block untouched */
+    return sa_cx_libc_malloc(size);
+  if (sa_reg_lookup_ex(ptr, &blk, &blk_size) >= 0) {
+    if (blk != ptr) return sa_cx_libc_malloc(size);
+  } else if (e) {
+    /* tracked sa_mem_realloc block, never registered */
+    blk = ptr;
+    blk_size = e->len;
+  }
+  if (blk) {
+    int pinned = sa_const_size(blk) >= 0
+                 || sa_cx_libc_is_stack(blk);
+    if (!pinned && nsize <= blk_size) {
+      /* shrink/zero keeps identity like the interpreter
+         block id; slack above the new size drops with the
+         replaced block bytes */
+      sa_shadow_drop(blk);
+      sa_reg_add(blk, nsize);
+      if (e) e->len = nsize;
+      else sa_cx_mem_track(blk, nsize);
+      return blk;
+    }
+    /* grow, or copy out of a pinned const/stack block:
+       shadow bytes migrate into the new real prefix */
+    np = calloc(1, nsize ? (size_t)nsize : 1);
+    if (!np) return 0;
+    sh = sa_shadow_find(blk);
+    if (sa_const_size(blk) >= 0 && sh && sh->buf) {
+      uint64_t k = sh->cap < nsize ? sh->cap : nsize;
+      memcpy(np, sh->buf, (size_t)k);
+    } else {
+      uint64_t k = blk_size < nsize ? blk_size : nsize;
+      memcpy(np, blk, (size_t)k);
+      if (sh && sh->buf && sh->cap > blk_size
+          && nsize > blk_size) {
+        uint64_t top = sh->cap < nsize ? sh->cap : nsize;
+        memcpy((char *)np + blk_size, sh->buf + blk_size,
+               (size_t)(top - blk_size));
+      }
+    }
+    if (!pinned) {
+      sa_reg_remove(blk);
+      free(blk);
+      if (e) e->alive = 0;
+    }
+    sa_cx_mem_track(np, nsize);
+    sa_reg_add(np, nsize);
+    return np;
+  }
+  /* unknown host pointer: bare realloc, then register */
+  np = realloc(ptr, nsize ? (size_t)nsize : 1);
+  if (np) {
+    sa_cx_mem_track(np, nsize);
+    sa_reg_add(np, nsize);
+  }
+  return np;
 }
 |};
   if (fs_present || proc_present || net_present
@@ -43350,7 +43486,9 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
            "sa_cx_mem_find"; "sa_cx_mem_find_interior";
            "sa_cx_mem_is_dead"; "sa_cx_mem_block";
            "sa_cx_mem_release"; "sa_cx_mem_realloc";
-           "sa_cx_mem_copy" ]
+           "sa_cx_mem_copy"; "sa_cx_libc_is_stack";
+           "sa_cx_libc_malloc"; "sa_cx_libc_free";
+           "sa_cx_libc_realloc" ]
        else [])
     @ (if fs_present || proc_present || net_present then
          [ "SA_CX_FS_OPEN"; "SA_CX_FS_CLOSE"; "SA_CX_FS_READ";
@@ -45298,11 +45436,28 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
                     uint64_t (see slot_type): cast to the full slot,
                     not the declared narrow type.  Other externs
                     (weak stub / libc / runtime strong symbol) keep
-                    the declared ABI form. *)
+                    the declared ABI form.  The libc malloc family
+                    redirects to registry helpers (unknown-pointer
+                    F, muse 64169) when the declared arity covers
+                    the interpreter arguments; extra declared or
+                    variadic arguments are dropped (the interpreter
+                    reads only its own), a short declaration keeps
+                    the bare libc call. *)
+                 let libc_malloc_helper =
+                   match cs.fname with
+                   | "malloc" when List.length cs.params >= 1 ->
+                       Some "sa_cx_libc_malloc"
+                   | "realloc" when List.length cs.params >= 2 ->
+                       Some "sa_cx_libc_realloc"
+                   | "free" when List.length cs.params >= 1 ->
+                       Some "sa_cx_libc_free"
+                   | _ -> None
+                 in
                  let full_slot =
                    List.mem cs.fname core_externs
                    || List.mem cs.fname builtin_externs
                    || List.mem_assoc cs.fname math_direct_externs
+                   || libc_malloc_helper <> None
                  in
                  let cast_args =
                    List.map2
@@ -45364,8 +45519,36 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
                    else []
                  in
                  let call =
-                   Printf.sprintf "%s(%s)" (sanitize cs.fname)
-                     (String.concat ", " (cast_args @ extra))
+                   match libc_malloc_helper with
+                   | Some helper ->
+                       let padded =
+                         List.init (List.length cs.params)
+                           (fun i ->
+                              match List.nth_opt arg_strs i with
+                              | Some e -> e
+                              | None -> "0")
+                       in
+                       let family_args =
+                         match cs.fname with
+                         | "malloc" ->
+                             [ Printf.sprintf "(uint64_t)(%s)"
+                                 (List.nth padded 0) ]
+                         | "realloc" ->
+                             [ Printf.sprintf
+                                 "(void *)(uintptr_t)(%s)"
+                                 (List.nth padded 0);
+                               Printf.sprintf "(uint64_t)(%s)"
+                                 (List.nth padded 1) ]
+                         | _ ->
+                             [ Printf.sprintf
+                                 "(void *)(uintptr_t)(%s)"
+                                 (List.nth padded 0) ]
+                       in
+                       Printf.sprintf "%s(%s)" helper
+                         (String.concat ", " family_args)
+                   | None ->
+                       Printf.sprintf "%s(%s)" (sanitize cs.fname)
+                         (String.concat ", " (cast_args @ extra))
                  in
                  (match dst with
                   | None -> Printf.sprintf "(void)%s;" call

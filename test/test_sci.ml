@@ -98845,6 +98845,22 @@ L_E:
   check "emit_c out_begin alias snapshot"
     (contains shadow_c "sa_cx_overlap"
      && contains shadow_c "sa_cx_alias_snapshot");
+  let libc_malloc_c =
+    emit_src
+      (prelude
+       ^ "@extern malloc(size: u64) -> ptr\n\
+          @extern realloc(p: ptr, size: u64) -> ptr\n\
+          @extern free(p: ptr) -> void\n\
+          @main() -> i32:\nL_E:\n    p = call @malloc(16)\n\
+          \    q = call @realloc(p, 32)\n\
+          \    call @free(q)\n    !q\n    !p\n    return 0\n")
+  in
+  check "emit_c libc malloc registry redirect"
+    (contains libc_malloc_c "sa_cx_libc_malloc"
+     && contains libc_malloc_c "sa_cx_libc_realloc"
+     && contains libc_malloc_c "sa_cx_libc_free"
+     && not (contains libc_malloc_c "SA_CORE_LINK void *malloc")
+     && not (contains libc_malloc_c "SA_WEAK void *malloc"));
   check "emit_c merge zext diff bits fails loudly"
     (emit_fails
        "@f(c: i64) -> i64:\nL_E:\n    p = alloc 8\n\
