@@ -27,9 +27,9 @@ const fsErrCode = (code) =>
 export function makeNetEnv(H) {
   // H: { memBytes, memStr, hostAlloc, storeU64, storeU32, loadU64,
   //      allocHandle, callEntry, sleepMs }
-  const { memBytes, memStr, hostAlloc, storeU64, storeU32, allocHandle,
-          callEntry, sleepMs, probeAlloc, probeEntry, probeDelete,
-          packSettings, fsFiles, FS } = H;
+  const { memBytes, memStr, hostAlloc, storeU64, storeU32, loadU64,
+          allocHandle, callEntry, sleepMs, probeAlloc, probeEntry,
+          probeDelete, packSettings, fsFiles, FS } = H;
   const intern = (buf) => hostAlloc(Buffer.isBuffer(buf) ? buf : Buffer.from(buf, "utf8"));
   const storePtrLen = (ptrOut, lenOut, buf) => {
     storeU64(ptrOut, intern(buf));
@@ -4348,6 +4348,361 @@ export function makeNetEnv(H) {
       storeU32(out, s.verifyResult);
       return 0n;
     },
+  });
+
+  // shaped profile: descriptor resolve mirrors shaped_profile.ml
+  // + interp tls_shaped_cfg validation order and error codes
+  const TLS13_SUITES =
+    "TLS_AES_128_GCM_SHA256:TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256";
+  const BROWSER_SIGALGS =
+    "ecdsa_secp256r1_sha256:rsa_pss_rsae_sha256:rsa_pkcs1_sha256:" +
+    "ecdsa_secp384r1_sha384:rsa_pss_rsae_sha384:rsa_pkcs1_sha384:" +
+    "rsa_pss_rsae_sha512:rsa_pkcs1_sha512";
+  const shapedPreset = (name) => {
+    const base = { alpn: [], ciphersuites: null, ciphers: null,
+      groups: null, sigalgs: null, minVersion: null, maxVersion: null,
+      caFile: null, caPem: null, sni: null, verifyHost: null,
+      certFile: null, keyFile: null, insecure: false, session: null,
+      bun: false };
+    switch (name) {
+      case "chrome": return { ...base, alpn: ["h2", "http/1.1"],
+        ciphersuites: TLS13_SUITES,
+        ciphers: "ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:" +
+          "ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:" +
+          "ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305:" +
+          "ECDHE-RSA-AES128-SHA:ECDHE-RSA-AES256-SHA:" +
+          "AES128-GCM-SHA256:AES256-GCM-SHA384:AES128-SHA:AES256-SHA",
+        groups: "X25519:P-256:P-384", sigalgs: BROWSER_SIGALGS };
+      case "firefox": return { ...base, alpn: ["h2", "http/1.1"],
+        ciphersuites: TLS13_SUITES,
+        ciphers: "ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:" +
+          "ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305:" +
+          "ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:" +
+          "ECDHE-ECDSA-AES256-SHA:ECDHE-RSA-AES256-SHA:" +
+          "ECDHE-ECDSA-AES128-SHA:ECDHE-RSA-AES128-SHA",
+        groups: "X25519:P-256:P-384:P-521:ffdhe2048:ffdhe3072",
+        sigalgs: BROWSER_SIGALGS };
+      case "safari": return { ...base, alpn: ["h2", "http/1.1"],
+        ciphersuites: TLS13_SUITES,
+        ciphers: "ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-ECDSA-AES128-GCM-SHA256:" +
+          "ECDHE-RSA-AES256-GCM-SHA384:ECDHE-RSA-AES128-GCM-SHA256:" +
+          "ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305:" +
+          "ECDHE-RSA-AES256-SHA:ECDHE-RSA-AES128-SHA:" +
+          "ECDHE-ECDSA-AES256-SHA:ECDHE-ECDSA-AES128-SHA:" +
+          "AES256-GCM-SHA384:AES128-GCM-SHA256:AES256-SHA:AES128-SHA",
+        groups: "X25519:P-256:P-384:P-521", sigalgs: BROWSER_SIGALGS };
+      case "go": return { ...base, ciphersuites: TLS13_SUITES,
+        ciphers: "ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:" +
+          "ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:" +
+          "ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305:" +
+          "ECDHE-RSA-AES128-SHA256:ECDHE-ECDSA-AES128-SHA256:" +
+          "ECDHE-RSA-AES128-SHA:ECDHE-ECDSA-AES128-SHA:" +
+          "ECDHE-RSA-AES256-SHA:ECDHE-ECDSA-AES256-SHA",
+        groups: "X25519:P-256:P-384:P-521",
+        sigalgs: "ecdsa_secp256r1_sha256:ecdsa_secp384r1_sha384:" +
+          "ecdsa_secp521r1_sha512:rsa_pss_rsae_sha256:rsa_pss_rsae_sha384:" +
+          "rsa_pss_rsae_sha512:rsa_pkcs1_sha256:rsa_pkcs1_sha384:" +
+          "rsa_pkcs1_sha512" };
+      case "bun": return { ...base, alpn: ["http/1.1"],
+        ciphersuites: TLS13_SUITES,
+        ciphers: "ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:" +
+          "ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:" +
+          "ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305:" +
+          "ECDHE-RSA-AES128-SHA:ECDHE-RSA-AES256-SHA:" +
+          "ECDHE-ECDSA-AES128-SHA:ECDHE-ECDSA-AES256-SHA:" +
+          "AES128-GCM-SHA256:AES256-GCM-SHA384:AES128-SHA:AES256-SHA",
+        groups: "X25519MLKEM768:X25519:P-256:P-384",
+        sigalgs: "ecdsa_secp256r1_sha256:rsa_pss_rsae_sha256:" +
+          "rsa_pkcs1_sha256:ecdsa_secp384r1_sha384:rsa_pss_rsae_sha384:" +
+          "rsa_pkcs1_sha384:rsa_pss_rsae_sha512:rsa_pkcs1_sha512:ed25519:" +
+          "ecdsa_secp521r1_sha512:rsa_pkcs1_sha1",
+        bun: true };
+      case "default": return base;
+      default: return null;
+    }
+  };
+  const SHAPED_KEYS = ["preset", "alpn", "ciphersuites", "ciphers",
+    "groups", "sigalgs", "min_version", "max_version", "ca_file",
+    "ca_pem", "sni", "verify_host", "cert_file", "key_file",
+    "insecure_skip_verify", "session", "grease"];
+  // returns {eff} or {code}
+  const shapedResolve = (doc) => {
+    if (doc === "") return { eff: shapedPreset("default") };
+    let p;
+    try { p = JSON.parse(doc); } catch { return { code: -22n }; }
+    if (typeof p !== "object" || p === null || Array.isArray(p))
+      return { code: -22n };
+    for (const k of Object.keys(p))
+      if (!SHAPED_KEYS.includes(k)) return { code: -22n };
+    const strOpt = (k) => {
+      const v = p[k];
+      if (v === undefined || v === null) return null;
+      return typeof v === "string" ? v : undefined;
+    };
+    const prof = {};
+    for (const k of ["preset", "ciphersuites", "ciphers", "groups",
+                     "sigalgs", "min_version", "max_version", "ca_file",
+                     "ca_pem", "sni", "verify_host", "cert_file",
+                     "key_file", "session"]) {
+      prof[k] = strOpt(k);
+      if (prof[k] === undefined) return { code: -22n };
+    }
+    if (p.alpn !== undefined && p.alpn !== null &&
+        (!Array.isArray(p.alpn) ||
+         p.alpn.some((x) => typeof x !== "string")))
+      return { code: -22n };
+    for (const k of ["insecure_skip_verify", "grease"])
+      if (p[k] !== undefined && typeof p[k] !== "boolean")
+        return { code: -22n };
+    if (p.grease) return { code: -1n };
+    const eff = prof.preset === null ? shapedPreset("default")
+                                     : shapedPreset(prof.preset);
+    if (!eff) return { code: -22n };
+    if (p.alpn != null) eff.alpn = p.alpn;
+    if (prof.ciphersuites !== null) eff.ciphersuites = prof.ciphersuites;
+    if (prof.ciphers !== null) eff.ciphers = prof.ciphers;
+    if (prof.groups !== null) eff.groups = prof.groups;
+    if (prof.sigalgs !== null) eff.sigalgs = prof.sigalgs;
+    const versionOk = (v) => v === null ||
+      ["1.0", "1.1", "1.2", "1.3"].includes(v);
+    if (!versionOk(prof.min_version) || !versionOk(prof.max_version))
+      return { code: -22n };
+    if (prof.min_version !== null) eff.minVersion = prof.min_version;
+    if (prof.max_version !== null) eff.maxVersion = prof.max_version;
+    if (prof.ca_file !== null) eff.caFile = prof.ca_file;
+    if (prof.ca_pem !== null) eff.caPem = prof.ca_pem;
+    if (eff.caFile !== null && eff.caPem !== null) return { code: -22n };
+    if (prof.sni === "" || prof.verify_host === "") return { code: -22n };
+    if (prof.sni !== null) eff.sni = prof.sni;
+    if (prof.verify_host !== null) eff.verifyHost = prof.verify_host;
+    if (prof.cert_file !== null) eff.certFile = prof.cert_file;
+    if (prof.key_file !== null) eff.keyFile = prof.key_file;
+    if ((eff.certFile === null) !== (eff.keyFile === null))
+      return { code: -22n };
+    eff.insecure = p.insecure_skip_verify ?? false;
+    if (prof.session !== null) {
+      const kept = prof.session.replace(/[ \t\r\n]/g, "");
+      if (!/^[A-Za-z0-9+/]+={0,2}$/.test(kept) || kept.length % 4 !== 0 ||
+          Buffer.from(kept, "base64").length === 0)
+        return { code: -22n };
+      eff.session = kept;
+    }
+    return { eff };
+  };
+  const GROUP_IDS = { X25519MLKEM768: 0x11ec, x25519: 0x1d, X25519: 0x1d,
+    secp256r1: 0x17, "P-256": 0x17, prime256v1: 0x17, secp384r1: 0x18,
+    "P-384": 0x18, secp521r1: 0x19, "P-521": 0x19, x448: 0x1e,
+    ffdhe2048: 0x100, ffdhe3072: 0x101, ffdhe4096: 0x102,
+    ffdhe6144: 0x103, ffdhe8192: 0x104 };
+  const SIGALG_IDS = { ecdsa_secp256r1_sha256: 0x403,
+    ecdsa_secp384r1_sha384: 0x503, ecdsa_secp521r1_sha512: 0x603,
+    rsa_pss_rsae_sha256: 0x804, rsa_pss_rsae_sha384: 0x805,
+    rsa_pss_rsae_sha512: 0x806, ed25519: 0x807, ed448: 0x808,
+    rsa_pss_pss_sha256: 0x809, rsa_pss_pss_sha384: 0x80a,
+    rsa_pss_pss_sha512: 0x80b, rsa_pkcs1_sha256: 0x401,
+    rsa_pkcs1_sha384: 0x501, rsa_pkcs1_sha512: 0x601,
+    ecdsa_sha1: 0x203, rsa_pkcs1_sha1: 0x201 };
+  const SUITE_IDS = { TLS_AES_128_GCM_SHA256: 0x1301,
+    TLS_AES_256_GCM_SHA384: 0x1302, TLS_CHACHA20_POLY1305_SHA256: 0x1303 };
+  // interp tls_shaped_cfg: returns {req, hello} or {code}
+  const shapedReq = (host, eff) => {
+    let cert, key;
+    if (eff.certFile !== null) {
+      cert = tlsReadFile(eff.certFile);
+      key = tlsReadFile(eff.keyFile);
+      if (cert === null || key === null) return { code: -5n };
+      try { createSecureContext({ cert, key }); }
+      catch { return { code: -5n }; }
+    }
+    if (eff.session) return { code: -1n };
+    const vconst = (v) => v === null ? null
+      : { "1.0": 0x301, "1.1": 0x302, "1.2": 0x303, "1.3": 0x304 }[v];
+    const minV = vconst(eff.minVersion), maxV = vconst(eff.maxVersion);
+    if (minV !== null && maxV !== null && minV > maxV)
+      return { code: -22n };
+    if (maxV !== null && maxV < 0x304) return { code: -1n };
+    const alpnTotal = eff.alpn.reduce((a, p) => a + 1 + Buffer.byteLength(p), 0);
+    if (eff.alpn.some((p) => p === "" || Buffer.byteLength(p) > 255) ||
+        alpnTotal > 512)
+      return { code: -22n };
+    const colon = (v) => v === null ? null
+      : v.split(":").filter((x) => x !== "");
+    const mapNames = (names, table) => {
+      if (names === null) return null;
+      if (names.length === 0) return undefined;
+      const out = names.map((n) => table[n]);
+      return out.some((x) => x === undefined) ? undefined : out;
+    };
+    const suites = mapNames(colon(eff.ciphersuites), SUITE_IDS);
+    if (suites === undefined) return { code: -22n };
+    if (colon(eff.ciphers)?.length === 0) return { code: -22n };
+    const groups = mapNames(colon(eff.groups), GROUP_IDS);
+    if (groups === undefined) return { code: -22n };
+    const sigalgs = mapNames(colon(eff.sigalgs), SIGALG_IDS);
+    if (sigalgs === undefined) return { code: -22n };
+    let caPems = [], useSystemRoots = true;
+    if (eff.caFile !== null) {
+      const pem = tlsReadFile(eff.caFile);
+      if (pem === null || pemCertCount(pem) === 0) return { code: -5n };
+      caPems = [pem];
+      useSystemRoots = false;
+    } else if (eff.caPem !== null) {
+      if (pemCertCount(eff.caPem) === 0) return { code: -22n };
+      caPems = [eff.caPem];
+      useSystemRoots = false;
+    } else {
+      for (const path of tlsGlobalCaFiles) {
+        const pem = tlsReadFile(path);
+        if (pem === null) return { code: -5n };
+        caPems.push(pem);
+      }
+    }
+    const sni = eff.sni ?? host;
+    const verifyHost = eff.verifyHost ?? sni;
+    const helloCiphers = eff.bun && eff.ciphersuites === TLS13_SUITES
+      ? [0x1301, 0x1302, 0x1303, 0xc02b, 0xc02f, 0xc02c, 0xc030, 0xcca9,
+         0xcca8, 0xc009, 0xc013, 0xc00a, 0xc014, 0x9c, 0x9d, 0x2f, 0x35]
+      : (suites ?? [0x1301, 0x1302, 0x1303]);
+    const helloGroups = groups ?? [0x1d];
+    const curves = helloGroups.includes(0x1d) ? helloGroups
+                                               : [...helloGroups, 0x1d];
+    const isIp = /^[0-9.]+$/.test(sni) || sni.includes(":");
+    const hasSni = sni !== "" && !isIp;
+    const extensions = eff.bun
+      ? [...(hasSni ? [0] : []), 23, 65281, 10, 11, 35,
+         ...(eff.alpn.length ? [16] : []), 5, 13, 18, 51, 45, 43]
+      : [...(hasSni ? [0] : []), ...(eff.alpn.length ? [16] : []),
+         43, 10, 13, 51, 45];
+    const hello = { ciphers: helloCiphers, extensions, curves,
+      pointFormats: eff.bun ? [0] : [],
+      supportedVersions: eff.bun ? [0x304, 0x303] : [0x304],
+      sigalgs: sigalgs ?? [0x403, 0x503, 0x804, 0x401, 0x807, 0x808],
+      hasSni,
+      alpnFirst: eff.alpn[0]?.[0] ?? "\0",
+      alpnLast: eff.alpn.length
+        ? eff.alpn[eff.alpn.length - 1].slice(-1) : "\0" };
+    const nodeGroups = (colon(eff.groups) ?? [])
+      .filter((g) => ["X25519", "x25519", "P-256", "P-384", "P-521",
+                      "secp256r1", "secp384r1", "secp521r1",
+                      "prime256v1", "x448"].includes(g));
+    const req = { servername: sni, verifyHost, caPems, useSystemRoots,
+      insecure: eff.insecure, alpn: eff.alpn, cert, key,
+      minVersion: eff.minVersion ? "TLSv" + eff.minVersion : undefined,
+      maxVersion: eff.maxVersion ? "TLSv" + eff.maxVersion : undefined,
+      ciphers: eff.ciphers ?? undefined,
+      ciphersuites: eff.ciphersuites ?? undefined,
+      sigalgs: eff.sigalgs ?? undefined,
+      groups: nodeGroups.length ? nodeGroups.join(":") : undefined };
+    return { req, hello };
+  };
+  const ja3String = (info) => [771, info.ciphers.join("-"),
+    info.extensions.join("-"), info.curves.join("-"),
+    info.pointFormats.join("-")].join(",");
+  const ja4 = (info) => {
+    const ver = Math.max(0x303, ...info.supportedVersions);
+    const verCode = { 0x304: "13", 0x303: "12", 0x302: "11",
+                      0x301: "10" }[ver] ?? "00";
+    const hash12 = (s) => createHash("sha256").update(s)
+      .digest("hex").slice(0, 12);
+    const hex4 = (v) => v.toString(16).padStart(4, "0");
+    const cipherPart = info.ciphers.length === 0 ? "000000000000"
+      : hash12([...info.ciphers].sort((a, b) => a - b).map(hex4).join(","));
+    const exts = info.extensions.filter((e) => e !== 0 && e !== 16);
+    let extPart = "000000000000";
+    if (exts.length || info.sigalgs.length) {
+      let input = [...exts].sort((a, b) => a - b).map(hex4).join(",");
+      if (info.sigalgs.length)
+        input += "_" + info.sigalgs.map(hex4).join(",");
+      extPart = hash12(input);
+    }
+    const cc = Math.min(info.ciphers.length, 99);
+    const ec = Math.min(info.extensions.length, 99);
+    const a = info.alpnFirst !== "\0" ? info.alpnFirst : "0";
+    const l = info.alpnLast !== "\0" ? info.alpnLast : "0";
+    return `t${verCode}${info.hasSni ? "d" : "i"}` +
+      `${String(cc).padStart(2, "0")}${String(ec).padStart(2, "0")}` +
+      `${a}${l}_${cipherPart}_${extPart}`;
+  };
+  const tlsShapedConnect = (kind) => (...a) => {
+    // connect: host,len,port,profile,plen,out
+    // start_tls: fd,host,len,profile,plen,out
+    const out = a[5];
+    if (out === 0n) return -22n;
+    storeU64(out, 0n);
+    const hostIdx = kind === "start" ? 1 : 0;
+    const hostLen = Number(a[hostIdx + 1]);
+    const profileLen = Number(a[4]);
+    if (a[hostIdx] === 0n || hostLen <= 0 || profileLen < 0 ||
+        (a[3] === 0n && profileLen > 0))
+      return -22n;
+    const host = memStr(a[hostIdx], a[hostIdx + 1]);
+    const profile = profileLen === 0 ? "" : memStr(a[3], a[4]);
+    const resolved = shapedResolve(profile);
+    if (resolved.code !== undefined) return resolved.code;
+    const shaped = shapedReq(host, resolved.eff);
+    if (shaped.code !== undefined) return shaped.code;
+    let code;
+    if (kind === "start") {
+      const raw = Number(a[0]);
+      if (raw < 0) return -22n;
+      const s = rawFds.get(raw) ?? streams.get(raw);
+      if (!s || s.id === undefined) return -22n;
+      rawFds.delete(raw);
+      streams.delete(raw);
+      code = tlsDial("tls_upgrade", host, 0, s.id, shaped.req, out);
+    } else {
+      const port = Number(a[2]);
+      if (port <= 0 || port > 65535) return -22n;
+      code = tlsDial("tls_connect", host, port, undefined, shaped.req, out);
+    }
+    if (code === 0n) {
+      const h = Number(loadU64(out));
+      const conn = tlsConns.get(h);
+      if (conn) conn.hello = shaped.hello;
+    }
+    return code;
+  };
+  const tlsShapedJson = (kind) => (h, out) => {
+    if (out === 0n) return -22n;
+    storeU64(out, 0n);
+    const s = tlsConns.get(Number(h));
+    if (!s) return -22n;
+    if (kind === "session") return -1n;
+    const text = kind === "negotiated" ? negotiatedJson(s, true)
+                                       : peerChainJson(s.certs);
+    storeU64(out, BigInt(probeAlloc("tls_shaped", text)));
+    return 0n;
+  };
+  const tlsShapedHello = (kind) => (h, buf, cap, outLen) => {
+    if (outLen === 0n) return -22n;
+    const s = tlsConns.get(Number(h));
+    if (!s || !s.hello) return -22n;
+    const text = kind === "ja3"
+      ? createHash("md5").update(ja3String(s.hello)).digest("hex")
+      : kind === "ja3_string" ? ja3String(s.hello) : ja4(s.hello);
+    const capN = Number(cap);
+    if (capN < 0) return -22n;
+    if (capN > 0 && buf === 0n) return -22n;
+    storeU64(outLen, BigInt(Buffer.byteLength(text)));
+    if (capN === 0) return 0n;
+    const bytes = Buffer.from(text, "utf8");
+    H.writeMem(buf, bytes.subarray(0, capN));
+    return capN < bytes.length ? 9n : 0n;
+  };
+  Object.assign(env, {
+    sa_std_tls_shaped_supported: tlsSupported,
+    ...tlsBufferTrio("shaped"),
+    sa_std_tls_shaped_connect: tlsShapedConnect("connect"),
+    sa_std_tls_shaped_start_tls: tlsShapedConnect("start"),
+    sa_std_tls_shaped_read: tlsReadWrite("client", true),
+    sa_std_tls_shaped_write: tlsReadWrite("client", false),
+    sa_std_tls_shaped_close: tlsCloseConn(tlsConns),
+    sa_std_tls_shaped_negotiated_json: tlsShapedJson("negotiated"),
+    sa_std_tls_shaped_peer_cert_chain_json: tlsShapedJson("peer"),
+    sa_std_tls_shaped_session_blob: tlsShapedJson("session"),
+    sa_std_tls_shaped_hello_ja3: tlsShapedHello("ja3"),
+    sa_std_tls_shaped_hello_ja3_string: tlsShapedHello("ja3_string"),
+    sa_std_tls_shaped_hello_ja4: tlsShapedHello("ja4"),
   });
   return env;
 }

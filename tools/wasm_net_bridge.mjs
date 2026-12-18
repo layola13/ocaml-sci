@@ -487,6 +487,7 @@ async function handle(req) {
       if (req.minVersion) opts.minVersion = req.minVersion;
       if (req.maxVersion) opts.maxVersion = req.maxVersion;
       if (req.ciphers) opts.ciphers = req.ciphers;
+      if (req.ciphersuites) opts.ciphersuites = req.ciphersuites;
       if (req.sigalgs) opts.sigalgs = req.sigalgs;
       if (req.groups) opts.ecdhCurve = req.groups;
       let sock;
