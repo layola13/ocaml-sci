@@ -36,15 +36,18 @@
      runtime strong symbol overrides them while the standalone
      link keeps the inline semantics.  Libc
      externs (malloc/free/strlen/printf/...) resolve against libc.
-     Every other extern gets a weak stub definition returning an
-     error sentinel with a stderr diagnostic, so generated C links
-     standalone and a real sa_std runtime strong symbol overrides
-     the stub at link time.  That covers 1271 extern names the
-     interpreter implements (of 1300 in its dispatch) plus any
-     unknown name, where the interpreter traps (exit 1) and
-     emit_asm stubs exit 99: a program ignoring the sentinel
-     computes on wrongly after the diagnostic.  Abort-vs-sentinel
-     is a registered semantic ruling, not decided here.  Libc
+     Every other extern gets a weak stub definition with a
+     stderr diagnostic, so generated C links standalone and a
+     real sa_std runtime strong symbol overrides the stub at
+     link time.  Abort C hybrid (muse 63932): ruled
+     strong-symbol / not-mirrored family names (209 of the
+     interpreter's 1375 dispatch names: tls/ssh/quic/http3/
+     dtls/http2/ws/db/ts/keyring) return an error sentinel so
+     capability probes and partial runtimes keep working;
+     unknown names and core/math arity fallbacks exit(1) after
+     the diagnostic, aligning the interpreter trap (unknown
+     extern / missing argument, exit 1; emit_asm stubs exit
+     99).  Libc
      names the generated C itself calls resolve against libc,
      never stub (a stub exit/calloc/fprintf would hijack the
      whole program), and extern/defined/const names colliding
@@ -2689,6 +2692,29 @@ let libc_externs =
     "atan"; "atan2"; "hypot"; "sinh"; "cosh"; "tanh"; "exp"; "log";
     "log10"; "log2"; "expm1"; "log1p"; "frexp"; "pow" ]
 
+(* Abort C hybrid (muse 63932): ruled strong-symbol /
+   not-mirrored family prefixes.  A weak stub under one of
+   these prefixes keeps the error sentinel (capability
+   probes, partial runtime override and fallible propagation
+   stay recoverable); every other weak stub -- unknown
+   extern names and core/math arity fallbacks -- prints the
+   diagnostic then exit(1), aligning the interpreter trap.
+   Prefix classification means an unknown spelling inside a
+   ruled prefix (sa_std_tls_foo) also keeps the sentinel:
+   prefix drift, registered in the segment RESULT.  The
+   209 remaining stub names all carry one of these prefixes
+   (fd/parse_float mirrored into core beforehand). *)
+let ruled_stub_prefixes =
+  [ "sa_std_tls_"; "sa_std_ssh_"; "sa_std_quic_";
+    "sa_std_http3_"; "sa_std_dtls_"; "sa_std_http2_";
+    "sa_std_ws_"; "sa_mysql_"; "sa_pg_"; "sqlite3_";
+    "sa_ts_"; "sa_keyring_" ]
+
+let ruled_stub_name name =
+  List.exists
+    (fun prefix -> String.starts_with ~prefix name)
+    ruled_stub_prefixes
+
 let emit_c (m : module_) : string =
   (* synthesize declarations for called-but-undeclared sys intrinsics *)
   let m =
@@ -4100,9 +4126,11 @@ static SA_UNUSED void sa_cx_memset_dst(void *dst, int byte,
      every other extern gets a weak stub definition.  Generated C
      therefore links standalone; linking the real sa_std runtime
      overrides each weak stub with its strong symbol.  A stub call
-     prints the extern name to stderr and returns an error sentinel
-     (-1 signed, 0 unsigned/ptr/float, fallible status 1), never a
-     silent success. *)
+     prints the extern name to stderr, never a silent success:
+     ruled-family stubs then return an error sentinel (-1
+     signed, 0 unsigned/ptr/float, fallible status 1), while
+     unknown-name and arity-fallback stubs exit(1) (abort C
+     hybrid, muse 63932). *)
   let extern_ret_type (s : func_sig) =
     if s.return_fallible then "struct sa_fallible" else c_type s.return_ty
   in
@@ -4151,7 +4179,7 @@ static SA_UNUSED void sa_cx_memset_dst(void *dst, int byte,
              ps)
         ^ (if s.is_variadic then ", ..." else "")
   in
-  let emit_weak_stub (s : func_sig) =
+  let emit_weak_stub ~fatal (s : func_sig) =
     (* parameters are named (and voided) because omitting parameter
        names in a definition is a pre-C23 extension that
        -pedantic-errors rejects *)
@@ -4165,7 +4193,8 @@ static SA_UNUSED void sa_cx_memset_dst(void *dst, int byte,
       (Printf.sprintf
          "  fprintf(stderr, \"sa: unimplemented extern %s (weak stub; link the sa_std runtime to override)\\n\");"
          s.fname);
-    if s.return_fallible then
+    if fatal then emit "  exit(1);"
+    else if s.return_fallible then
       emit "  return (struct sa_fallible){ 1, 0 };"
     else
       (match s.return_ty with
@@ -44390,7 +44419,17 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
           || List.mem_assoc s.fname math_direct_externs)
          && emit_core s
        then ()
-       else emit_weak_stub s)
+       else
+         (* hybrid: core/math names reaching here are arity
+            fallbacks (emit_core declined) and exit like the
+            interpreter missing-argument trap, even inside a
+            ruled prefix; other names exit unless ruled-family *)
+         emit_weak_stub
+           ~fatal:
+             (List.mem s.fname core_externs
+              || List.mem_assoc s.fname math_direct_externs
+              || not (ruled_stub_name s.fname))
+           s)
     externs;
   List.iter
     (fun s ->
