@@ -94724,6 +94724,20 @@ L_N:
     call @sa_print_bytes(&ERR_MSG, 4)
     return 1
 |}) 0 "ok\n";
+  let cut4a_c =
+    emit_src
+      (prelude
+       ^ "@main() -> i32:\nL_E:\n    p = alloc 8\n\
+          \    v = load p+4096 as i64\n\
+          \    w = atomic_load p+4096 as i64 seq_cst\n\
+          \    d = alloc 8192\n\
+          \    memcpy d, p, 4096\n\
+          \    !v\n    !w\n    !p\n    !d\n    return 0\n")
+  in
+  check "emit_c alloc registry cut4a load staging"
+    (contains cut4a_c "sa_cx_load_bits((void *)(uintptr_t)"
+     && contains cut4a_c "sa_cx_atomic_load_bits((void *)(uintptr_t)"
+     && contains cut4a_c "sa_cx_stage((void *)(uintptr_t)");
   check "emit_c merge zext diff bits fails loudly"
     (emit_fails
        "@f(c: i64) -> i64:\nL_E:\n    p = alloc 8\n\

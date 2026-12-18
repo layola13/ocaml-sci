@@ -2903,6 +2903,7 @@ let emit_c (m : module_) : string =
   emit "struct sa_fallible { uint64_t status; uint64_t value; };";
   emit "static SA_UNUSED double sa_f64(uint64_t x) { double d; memcpy(&d, &x, 8); return d; }";
   emit "static SA_UNUSED uint64_t sa_bits(double d) { uint64_t x; memcpy(&x, &d, 8); return x; }";
+  emit "static SA_UNUSED float sa_f32(uint64_t x) { uint32_t u = (uint32_t)x; float f; memcpy(&f, &u, 4); return f; }";
   emit "static SA_UNUSED uint64_t sa_sext(uint64_t x, int bits) {";
   emit "  if (bits >= 64) return x;";
   emit "  uint64_t m = 1ULL << (bits - 1);";
@@ -3040,6 +3041,60 @@ static SA_UNUSED int sa_cx_out_ok(const void *p, int64_t need) {
   if (!p || need <= 0) return 1;
   avail = sa_reg_lookup((void *)p);
   return avail < 0 || need <= avail;
+}
+/* Cut 4a: instruction-level load / atomic_load checked-zero.
+   Exact-base registered block: in-bounds bytes read raw, the
+   past-end part zero-fills (interpreter zero-grow, exact);
+   negative / past-cap offsets panic 101 like check_bounds;
+   null base panics 101.  Interior/unknown bases fall back
+   to the bare dereference (registered hole, cut 4c).
+   Atomic in-bounds/unknown keep __atomic_load_n; a
+   straddling/overshoot atomic load reads the in-bounds part
+   non-atomically (slack bytes are zero in the interpreter;
+   a racing store into the slack is the cut 4b store side). */
+static SA_UNUSED uint64_t sa_cx_load_bits(void *base, int64_t off,
+                                          int width) {
+  uint64_t v = 0;
+  int64_t avail;
+  if (!base) sa_panic(101);
+  avail = sa_reg_lookup(base);
+  if (avail < 0) {
+    memcpy(&v, (char *)base + off, (size_t)width);
+    return v;
+  }
+  if (off < 0 || off > SA_CX_DATA_MAX ||
+      off + width > SA_CX_DATA_MAX)
+    sa_panic(101);
+  if (off < avail) {
+    int64_t n = avail - off;
+    if (n > width) n = width;
+    memcpy(&v, (char *)base + off, (size_t)n);
+  }
+  return v;
+}
+static SA_UNUSED uint64_t sa_cx_atomic_load_bits(void *base,
+                                                 int64_t off,
+                                                 int width, int ord) {
+  int64_t avail;
+  if (!base) sa_panic(101);
+  avail = sa_reg_lookup(base);
+  if (avail >= 0) {
+    if (off < 0 || off > SA_CX_DATA_MAX ||
+        off + width > SA_CX_DATA_MAX)
+      sa_panic(101);
+    if (off + width > avail)
+      return sa_cx_load_bits(base, off, width);
+  }
+  switch (width) {
+  case 1:
+    return __atomic_load_n((uint8_t *)((char *)base + off), ord);
+  case 2:
+    return __atomic_load_n((uint16_t *)((char *)base + off), ord);
+  case 4:
+    return __atomic_load_n((uint32_t *)((char *)base + off), ord);
+  default:
+    return __atomic_load_n((uint64_t *)((char *)base + off), ord);
+  }
 }
 |};
   emit "static SA_UNUSED int sa_argc_g; static SA_UNUSED char **sa_argv_g;";
@@ -43190,8 +43245,14 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
                (fun ch ->
                   parts := Printf.sprintf "%d" (Char.code ch) :: !parts)
                bytes;
+             (* trailing NUL terminator, not counted in the
+                registered size: C-string consumers (printf
+                format, libc strlen externs) must not read
+                into the adjacent const array; SA-visible
+                length stays exact and checked loads zero-fill
+                past it either way *)
              emit
-               (Printf.sprintf "static const unsigned char %s[] = { %s };"
+               (Printf.sprintf "static const unsigned char %s[] = { %s, 0 };"
                   (const_name c)
                   (String.concat ", " (List.rev !parts)))
            end)
@@ -43259,20 +43320,19 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
     List.rev !regs
   in
   let load_expr base offset ty =
-    let addr =
-      Printf.sprintf "((char *)(uintptr_t)%s + (%Ld))" (reg_name base) offset
+    let bits =
+      Printf.sprintf "sa_cx_load_bits((void *)(uintptr_t)%s, %Ld, %d)"
+        (reg_name base) offset (prim_type_bytes ty)
     in
     match ty with
     | Void -> emit_error "emit_c: load of void"
     | V128 -> emit_error "emit_c: v128 load not in C subset"
-    | F32 -> Printf.sprintf "sa_bits((double)(*(float *)%s))" addr
-    | F64 -> Printf.sprintf "sa_bits(*(double *)%s)" addr
-    | Ptr | Blob_handle ->
-        Printf.sprintf "((uint64_t)(uintptr_t)(*(void **)%s))" addr
+    | F32 -> Printf.sprintf "sa_bits((double)sa_f32(%s))" bits
+    | F64 | Ptr | Blob_handle -> bits
     | I1 | I8 | I16 | I32 | I64 | U8 | U16 | U32 | U64 ->
         if is_signed ty then
-          Printf.sprintf "((uint64_t)(int64_t)(*(%s *)%s))" (c_type ty) addr
-        else Printf.sprintf "((uint64_t)(*(%s *)%s))" (c_type ty) addr
+          Printf.sprintf "sa_sext(%s, %d)" bits (prim_type_bits ty)
+        else bits
   in
   let store_stmt base offset value ty_opt =
     let ty = match ty_opt with Some t -> t | None -> I64 in
@@ -43291,29 +43351,21 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
         Printf.sprintf "*(%s *)%s = (%s)(%s);" (c_type ty) addr (c_type ty) v
   in
   let atomic_load_expr base offset ty ordering =
-    let addr =
-      Printf.sprintf "((char *)(uintptr_t)%s + (%Ld))" (reg_name base) offset
-    in
     let ord = atomic_order (load_order ordering) in
+    let bits =
+      Printf.sprintf
+        "sa_cx_atomic_load_bits((void *)(uintptr_t)%s, %Ld, %d, %s)"
+        (reg_name base) offset (prim_type_bytes ty) ord
+    in
     match ty with
     | Void -> emit_error "emit_c: atomic_load of void"
     | V128 -> emit_error "emit_c: v128 atomic_load not in C subset"
-    | F32 ->
-        Printf.sprintf "sa_bits((double)__atomic_load_n((float *)%s, %s))"
-          addr ord
-    | F64 ->
-        Printf.sprintf "sa_bits(__atomic_load_n((double *)%s, %s))" addr ord
-    | Ptr | Blob_handle ->
-        Printf.sprintf
-          "((uint64_t)(uintptr_t)__atomic_load_n((void **)%s, %s))" addr ord
+    | F32 -> Printf.sprintf "sa_bits((double)sa_f32(%s))" bits
+    | F64 | Ptr | Blob_handle -> bits
     | I1 | I8 | I16 | I32 | I64 | U8 | U16 | U32 | U64 ->
         if is_signed ty then
-          Printf.sprintf
-            "((uint64_t)(int64_t)__atomic_load_n((%s *)%s, %s))"
-            (c_type ty) addr ord
-        else
-          Printf.sprintf "((uint64_t)__atomic_load_n((%s *)%s, %s))"
-            (c_type ty) addr ord
+          Printf.sprintf "sa_sext(%s, %d)" bits (prim_type_bits ty)
+        else bits
   in
   let atomic_store_stmt base offset value ty_opt ordering =
     let ty = match ty_opt with Some t -> t | None -> I64 in
@@ -44102,13 +44154,19 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
         | Assume_borrow { dst; src; _ } ->
             Printf.sprintf "%s = %s;" (reg_name dst) (reg_name src)
         | Memcpy { dst; src; n } ->
+            (* cut 4a: source overshoot zero-fills via staging
+               (exact); destination overshoot is cut 4b.
+               Past-cap / negative-as-i64 n panics 101 like
+               check_bounds. *)
             Printf.sprintf
-              "memcpy((void *)(uintptr_t)%s, (void *)(uintptr_t)%s, (size_t)%s);"
-              (value_expr dst) (value_expr src) (value_expr n)
+              "{ if ((int64_t)%s < 0 || (int64_t)%s > SA_CX_DATA_MAX) sa_panic(101); memcpy((void *)(uintptr_t)%s, sa_cx_stage((void *)(uintptr_t)%s, (int64_t)%s), (size_t)%s); }"
+              (value_expr n) (value_expr n) (value_expr dst)
+              (value_expr src) (value_expr n) (value_expr n)
         | Memmove { dst; src; n } ->
             Printf.sprintf
-              "memmove((void *)(uintptr_t)%s, (void *)(uintptr_t)%s, (size_t)%s);"
-              (value_expr dst) (value_expr src) (value_expr n)
+              "{ if ((int64_t)%s < 0 || (int64_t)%s > SA_CX_DATA_MAX) sa_panic(101); memmove((void *)(uintptr_t)%s, sa_cx_stage((void *)(uintptr_t)%s, (int64_t)%s), (size_t)%s); }"
+              (value_expr n) (value_expr n) (value_expr dst)
+              (value_expr src) (value_expr n) (value_expr n)
         | Memset { dst; val_byte; n } ->
             Printf.sprintf
               "memset((void *)(uintptr_t)%s, (int)%s, (size_t)%s);"
