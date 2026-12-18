@@ -1351,6 +1351,81 @@ export function makeExtEnv(H) {
           return 0n;
         } catch { return 6n; }
       };
+      const parseGroups = (ptr, count) => {
+        const gs = [];
+        for (let i = 0; i < Number(count); i++)
+          gs.push(loadU32(BigInt(ptr) + BigInt(i * 4)));
+        return gs;
+      };
+      const fileHandle = (st, which) => {
+        const fh = allocHandle();
+        fsFiles.set(fh, { proc: { wid: st.wid, which }, path: "" });
+        return fh;
+      };
+      const streamOut = (argvPtr, argvLen, cwd, mode, outs) => {
+        for (const o of outs) storeU64(o, 0n);
+        try {
+          const argv = parseArgv(argvPtr, argvLen);
+          if (!argv.length) return 1n;
+          const [h, st] = spawnCommon({ argv, cwd, mode });
+          storeU64(outs[0], BigInt(h));
+          if (mode === 2) {
+            storeU64(outs[1], BigInt(fileHandle(st, "in")));
+            storeU64(outs[2], BigInt(fileHandle(st, "out")));
+            storeU64(outs[3], BigInt(fileHandle(st, "err")));
+          } else {
+            storeU64(outs[1], BigInt(fileHandle(st, "out")));
+            storeU64(outs[2], BigInt(fileHandle(st, "err")));
+          }
+          return 0n;
+        } catch (e) { return errCode(e); }
+      };
+      const readAllPipe = (st, which) => {
+        const chunks = [];
+        for (;;) {
+          const r = rpc({ op: "proc_read", id: st.wid, which,
+                          max: 65536 });
+          const data = Buffer.from(r.data, "base64");
+          if (data.length) chunks.push(data);
+          if (!data.length) break;
+        }
+        return Buffer.concat(chunks);
+      };
+      const execCapture = (argvPtr, argvLen, cwd, codeOut, outO, outE) => {
+        storeU32(codeOut, 0);
+        storeU64(outO, 0n);
+        storeU64(outE, 0n);
+        try {
+          const argv = parseArgv(argvPtr, argvLen);
+          if (!argv.length) return 1n;
+          const [h, st] = spawnCommon({ argv, cwd, mode: 1 });
+          const outS = readAllPipe(st, 0);
+          const errS = readAllPipe(st, 1);
+          const raw = waitRaw(st);
+          storeU32(codeOut, raw);
+          const oh = allocHandle(); handles.set(oh, outS);
+          const eh = allocHandle(); handles.set(eh, errS);
+          storeU64(outO, BigInt(oh));
+          storeU64(outE, BigInt(eh));
+          procs.delete(h);
+          try { rpc({ op: "proc_close", id: st.wid }); } catch {}
+          return 0n;
+        } catch (e) { return errCode(e); }
+      };
+      const pidfdOut = (h, out, into) => {
+        storeU64(out, 0n);
+        const st = getProc(h);
+        if (!st) return 2n;
+        let pf = st.pidfd;
+        if (pf < 0) {
+          pf = allocHandle();
+          pidfds.set(pf, Number(h));
+          st.pidfd = pf;
+        }
+        if (into) st.pidfd = -1;
+        storeU64(out, BigInt(pf));
+        return 0n;
+      };
       return {
         sa_std_process_run(argv, alen, out) {
           return runOut(argv, alen, null, out);
@@ -1430,10 +1505,86 @@ export function makeExtEnv(H) {
         sa_std_process_parent_id: () => BigInt(process.ppid),
         sa_std_process_user_id: () => BigInt(process.getuid()),
         sa_std_process_group_id: () => BigInt(process.getgid()),
-        // shared with 41b/41c subsections below via closure
-        __proc: { procs, pidfds, rpc, parseArgv, spawnCommon, waitRaw,
-                  exitCodeOfRaw, getProc, errCode, waitCommon,
-                  tryWaitCommon, signalCommon, killCommon },
+        sa_std_process_spawn_stream(argv, alen, outP, outO, outE) {
+          return streamOut(argv, alen, null, 1, [outP, outO, outE]);
+        },
+        sa_std_process_spawn_stream_cwd(argv, alen, cwd, clen,
+                                        outP, outO, outE) {
+          return streamOut(argv, alen, memStr(cwd, clen), 1,
+                           [outP, outO, outE]);
+        },
+        sa_std_process_spawn_bidi(argv, alen, outP, outI, outO, outE) {
+          return streamOut(argv, alen, null, 2, [outP, outI, outO, outE]);
+        },
+        sa_std_process_spawn_bidi_cwd(argv, alen, cwd, clen,
+                                      outP, outI, outO, outE) {
+          return streamOut(argv, alen, memStr(cwd, clen), 2,
+                           [outP, outI, outO, outE]);
+        },
+        sa_std_process_exec_capture(argv, alen, codeOut, outO, outE) {
+          return execCapture(argv, alen, null, codeOut, outO, outE);
+        },
+        sa_std_process_exec_capture_cwd(argv, alen, cwd, clen,
+                                        codeOut, outO, outE) {
+          return execCapture(argv, alen, memStr(cwd, clen),
+                             codeOut, outO, outE);
+        },
+        sa_std_process_exec_command_ext(argv, alen, cwdP, cwdL, cwdHas,
+            arg0P, arg0L, arg0Has, pgid, pgidHas, setsid, uid, uidHas,
+            gid, gidHas, groupsP, groupsN, groupsHas, chrootP,
+            chrootL, chrootHas) {
+          try {
+            const av = parseArgv(argv, alen);
+            if (!av.length) return 1n;
+            const [h, st] = spawnCommon({
+              argv: av, mode: 0,
+              cwd: cwdHas !== 0n ? memStr(cwdP, cwdL) : null,
+              arg0: arg0Has !== 0n ? memStr(arg0P, arg0L) : null,
+              pgid: pgidHas !== 0n ? Number(pgid) : null,
+              setsid: setsid !== 0n,
+              uid: uidHas !== 0n ? Number(uid) : null,
+              gid: gidHas !== 0n ? Number(gid) : null,
+              groups: groupsHas !== 0n ? parseGroups(groupsP, groupsN)
+                                       : null,
+              chroot: chrootHas !== 0n ? memStr(chrootP, chrootL) : null,
+            });
+            const raw = waitRaw(st);
+            procs.delete(h);
+            try { rpc({ op: "proc_close", id: st.wid }); } catch {}
+            return BigInt(exitCodeOfRaw(raw));
+          } catch (e) { return errCode(e); }
+        },
+        sa_std_process_pidfd(h, out) { return pidfdOut(h, out, false); },
+        sa_std_process_into_pidfd(h, out) {
+          return pidfdOut(h, out, true);
+        },
+        sa_std_pidfd_kill(pf) {
+          const h = pidfds.get(Number(pf));
+          return h === undefined ? 2n : killCommon(BigInt(h), false);
+        },
+        sa_std_pidfd_send_signal(pf, sig) {
+          const h = pidfds.get(Number(pf));
+          return h === undefined ? 2n
+            : signalCommon(BigInt(h), sig, false);
+        },
+        sa_std_pidfd_wait(pf, out) {
+          const h = pidfds.get(Number(pf));
+          return h === undefined ? 2n : waitCommon(BigInt(h), false, out);
+        },
+        sa_std_pidfd_wait_raw(pf, out) {
+          const h = pidfds.get(Number(pf));
+          return h === undefined ? 2n : waitCommon(BigInt(h), true, out);
+        },
+        sa_std_pidfd_try_wait(pf, ready, out) {
+          const h = pidfds.get(Number(pf));
+          return h === undefined ? 2n
+            : tryWaitCommon(BigInt(h), false, ready, out);
+        },
+        sa_std_pidfd_try_wait_raw(pf, ready, out) {
+          const h = pidfds.get(Number(pf));
+          return h === undefined ? 2n
+            : tryWaitCommon(BigInt(h), true, ready, out);
+        },
       };
     })(),
 
