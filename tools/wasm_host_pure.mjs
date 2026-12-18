@@ -5890,6 +5890,45 @@ export function makePureEnv(H) {
       } catch { return 0n; }
     },
   });
+  // ---- string_last family (unit 70b; interp sa_string_last_*) ----
+  // last_index_of mirrors str_last_index_of_impl: start =
+  // min(from, hay_len); empty needle returns start (negative
+  // from returns itself); needle longer than hay -> -1; scan
+  // down from min(start, hay_len - needle_len), so negative
+  // from with a non-empty needle -> -1. last_byte's from is an
+  // end-exclusive bound (min(from, hay_len)), scanning down
+  // from bound-1; byte masked to low 8 bits. Bad/null ptr with
+  // len > 0 -> -1; len <= 0 reads empty. Byte compare only,
+  // no JS lastIndexOf.
+  Object.assign(env, {
+    sa_string_last_index_of(hptr, hlen, nptr, nlen, from) {
+      try {
+        const hay = suBytes(hptr, hlen);
+        const ndl = suBytes(nptr, nlen);
+        const hl = hay.length, nl = ndl.length;
+        const start = Math.min(suI63(from), hl);
+        if (nl === 0) return BigInt(start);
+        if (nl > hl) return -1n;
+        for (let i = Math.min(start, hl - nl); i >= 0; i--) {
+          let ok = true;
+          for (let j = 0; j < nl; j++)
+            if (hay[i + j] !== ndl[j]) { ok = false; break; }
+          if (ok) return BigInt(i);
+        }
+        return -1n;
+      } catch { return -1n; }
+    },
+    sa_string_last_byte(hptr, hlen, from, byte) {
+      try {
+        const hay = suBytes(hptr, hlen);
+        const b = Number(BigInt.asUintN(8, BigInt(byte)));
+        const endpos = Math.min(suI63(from), hay.length);
+        for (let i = endpos - 1; i >= 0; i--)
+          if (hay[i] === b) return BigInt(i);
+        return -1n;
+      } catch { return -1n; }
+    },
+  });
   // ---- ecdsa_p256 family (unit 62a; interp sa_ecdsa_p256_*) ----
   // Deterministic RFC 6979 HMAC-SHA256 signing exactly as interp
   // (no low-s normalization), raw r||s signatures, raw x||y public

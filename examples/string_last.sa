@@ -1,0 +1,2681 @@
+// string_last family (unit 70b): last_index_of/last_byte;
+// from clamped to hay len; empty needle -> min(from,len)
+// (negative from returns itself); last_byte from is an
+// end-exclusive bound, byte masked to low 8 bits;
+// null ptr len>0 -> -1, len<=0 reads empty.
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_string_last_index_of(h: ptr, hlen: u64, n: ptr, nlen: u64, from: u64) -> i64
+@extern sa_string_last_byte(h: ptr, hlen: u64, from: u64, byte: u64) -> i64
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@case0(buf: ptr, nbuf: ptr, nullp: ptr, neg1: i64, neg5: i64) -> i64:
+L_ENTRY:
+    cnt = 0 as i64
+    store buf+0, 104 as u8
+    store buf+1, 101 as u8
+    store buf+2, 108 as u8
+    store buf+3, 108 as u8
+    store buf+4, 111 as u8
+    store buf+5, 32 as u8
+    store buf+6, 119 as u8
+    store buf+7, 111 as u8
+    store buf+8, 114 as u8
+    store buf+9, 108 as u8
+    store buf+10, 100 as u8
+    store buf+11, 32 as u8
+    store buf+12, 104 as u8
+    store buf+13, 101 as u8
+    store buf+14, 108 as u8
+    store buf+15, 108 as u8
+    store buf+16, 111 as u8
+    store nbuf+0, 104 as u8
+    store nbuf+1, 101 as u8
+    store nbuf+2, 108 as u8
+    store nbuf+3, 108 as u8
+    store nbuf+4, 111 as u8
+    v1 = call @sa_string_last_index_of(buf, 17, nbuf, 5, 0)
+    c1 = call @chk(v1, 0)
+    cnt = add cnt, c1
+    !c1
+    !v1
+    v2 = call @sa_string_last_index_of(buf, 17, nbuf, 5, 1)
+    c2 = call @chk(v2, 0)
+    cnt = add cnt, c2
+    !c2
+    !v2
+    v3 = call @sa_string_last_index_of(buf, 17, nbuf, 5, 2)
+    c3 = call @chk(v3, 0)
+    cnt = add cnt, c3
+    !c3
+    !v3
+    v4 = call @sa_string_last_index_of(buf, 17, nbuf, 5, 3)
+    c4 = call @chk(v4, 0)
+    cnt = add cnt, c4
+    !c4
+    !v4
+    v5 = call @sa_string_last_index_of(buf, 17, nbuf, 5, 5)
+    c5 = call @chk(v5, 0)
+    cnt = add cnt, c5
+    !c5
+    !v5
+    v6 = call @sa_string_last_index_of(buf, 17, nbuf, 5, 8)
+    c6 = call @chk(v6, 0)
+    cnt = add cnt, c6
+    !c6
+    !v6
+    v7 = call @sa_string_last_index_of(buf, 17, nbuf, 5, 100)
+    c7 = call @chk(v7, 12)
+    cnt = add cnt, c7
+    !c7
+    !v7
+    v8 = call @sa_string_last_index_of(buf, 17, nbuf, 5, neg1)
+    c8 = call @chk(v8, -1)
+    cnt = add cnt, c8
+    !c8
+    !v8
+    v9 = call @sa_string_last_index_of(buf, 17, nbuf, 5, neg5)
+    c9 = call @chk(v9, -1)
+    cnt = add cnt, c9
+    !c9
+    !v9
+    v10 = call @sa_string_last_index_of(buf, 15, nbuf, 5, 100)
+    c10 = call @chk(v10, 0)
+    cnt = add cnt, c10
+    !c10
+    !v10
+    v11 = call @sa_string_last_index_of(buf, 17, nbuf, 4, 100)
+    c11 = call @chk(v11, 12)
+    cnt = add cnt, c11
+    !c11
+    !v11
+    v12 = call @sa_string_last_index_of(buf, neg1, nbuf, 5, 100)
+    c12 = call @chk(v12, -1)
+    cnt = add cnt, c12
+    !c12
+    !v12
+    v13 = call @sa_string_last_index_of(buf, 17, nbuf, neg1, 100)
+    c13 = call @chk(v13, 17)
+    cnt = add cnt, c13
+    !c13
+    !v13
+    store buf+0, 97 as u8
+    store buf+1, 97 as u8
+    store buf+2, 97 as u8
+    store buf+3, 97 as u8
+    store nbuf+0, 97 as u8
+    store nbuf+1, 97 as u8
+    v14 = call @sa_string_last_index_of(buf, 4, nbuf, 2, 0)
+    c14 = call @chk(v14, 0)
+    cnt = add cnt, c14
+    !c14
+    !v14
+    v15 = call @sa_string_last_index_of(buf, 4, nbuf, 2, 1)
+    c15 = call @chk(v15, 1)
+    cnt = add cnt, c15
+    !c15
+    !v15
+    v16 = call @sa_string_last_index_of(buf, 4, nbuf, 2, 2)
+    c16 = call @chk(v16, 2)
+    cnt = add cnt, c16
+    !c16
+    !v16
+    v17 = call @sa_string_last_index_of(buf, 4, nbuf, 2, 3)
+    c17 = call @chk(v17, 2)
+    cnt = add cnt, c17
+    !c17
+    !v17
+    v18 = call @sa_string_last_index_of(buf, 4, nbuf, 2, 5)
+    c18 = call @chk(v18, 2)
+    cnt = add cnt, c18
+    !c18
+    !v18
+    v19 = call @sa_string_last_index_of(buf, 4, nbuf, 2, 8)
+    c19 = call @chk(v19, 2)
+    cnt = add cnt, c19
+    !c19
+    !v19
+    v20 = call @sa_string_last_index_of(buf, 4, nbuf, 2, 100)
+    c20 = call @chk(v20, 2)
+    cnt = add cnt, c20
+    !c20
+    !v20
+    v21 = call @sa_string_last_index_of(buf, 4, nbuf, 2, neg1)
+    c21 = call @chk(v21, -1)
+    cnt = add cnt, c21
+    !c21
+    !v21
+    v22 = call @sa_string_last_index_of(buf, 4, nbuf, 2, neg5)
+    c22 = call @chk(v22, -1)
+    cnt = add cnt, c22
+    !c22
+    !v22
+    v23 = call @sa_string_last_index_of(buf, 2, nbuf, 2, 100)
+    c23 = call @chk(v23, 0)
+    cnt = add cnt, c23
+    !c23
+    !v23
+    v24 = call @sa_string_last_index_of(buf, 4, nbuf, 1, 100)
+    c24 = call @chk(v24, 3)
+    cnt = add cnt, c24
+    !c24
+    !v24
+    v25 = call @sa_string_last_index_of(buf, neg1, nbuf, 2, 100)
+    c25 = call @chk(v25, -1)
+    cnt = add cnt, c25
+    !c25
+    !v25
+    v26 = call @sa_string_last_index_of(buf, 4, nbuf, neg1, 100)
+    c26 = call @chk(v26, 4)
+    cnt = add cnt, c26
+    !c26
+    !v26
+    store buf+0, 97 as u8
+    store buf+1, 98 as u8
+    store buf+2, 99 as u8
+    store buf+3, 97 as u8
+    store buf+4, 98 as u8
+    store buf+5, 99 as u8
+    store buf+6, 97 as u8
+    store buf+7, 98 as u8
+    store buf+8, 99 as u8
+    store nbuf+0, 97 as u8
+    store nbuf+1, 98 as u8
+    store nbuf+2, 99 as u8
+    v27 = call @sa_string_last_index_of(buf, 9, nbuf, 3, 0)
+    c27 = call @chk(v27, 0)
+    cnt = add cnt, c27
+    !c27
+    !v27
+    v28 = call @sa_string_last_index_of(buf, 9, nbuf, 3, 1)
+    c28 = call @chk(v28, 0)
+    cnt = add cnt, c28
+    !c28
+    !v28
+    v29 = call @sa_string_last_index_of(buf, 9, nbuf, 3, 2)
+    c29 = call @chk(v29, 0)
+    cnt = add cnt, c29
+    !c29
+    !v29
+    v30 = call @sa_string_last_index_of(buf, 9, nbuf, 3, 3)
+    c30 = call @chk(v30, 3)
+    cnt = add cnt, c30
+    !c30
+    !v30
+    v31 = call @sa_string_last_index_of(buf, 9, nbuf, 3, 5)
+    c31 = call @chk(v31, 3)
+    cnt = add cnt, c31
+    !c31
+    !v31
+    v32 = call @sa_string_last_index_of(buf, 9, nbuf, 3, 8)
+    c32 = call @chk(v32, 6)
+    cnt = add cnt, c32
+    !c32
+    !v32
+    v33 = call @sa_string_last_index_of(buf, 9, nbuf, 3, 100)
+    c33 = call @chk(v33, 6)
+    cnt = add cnt, c33
+    !c33
+    !v33
+    v34 = call @sa_string_last_index_of(buf, 9, nbuf, 3, neg1)
+    c34 = call @chk(v34, -1)
+    cnt = add cnt, c34
+    !c34
+    !v34
+    v35 = call @sa_string_last_index_of(buf, 9, nbuf, 3, neg5)
+    c35 = call @chk(v35, -1)
+    cnt = add cnt, c35
+    !c35
+    !v35
+    v36 = call @sa_string_last_index_of(buf, 7, nbuf, 3, 100)
+    c36 = call @chk(v36, 3)
+    cnt = add cnt, c36
+    !c36
+    !v36
+    v37 = call @sa_string_last_index_of(buf, 9, nbuf, 2, 100)
+    c37 = call @chk(v37, 6)
+    cnt = add cnt, c37
+    !c37
+    !v37
+    v38 = call @sa_string_last_index_of(buf, neg1, nbuf, 3, 100)
+    c38 = call @chk(v38, -1)
+    cnt = add cnt, c38
+    !c38
+    !v38
+    v39 = call @sa_string_last_index_of(buf, 9, nbuf, neg1, 100)
+    c39 = call @chk(v39, 9)
+    cnt = add cnt, c39
+    !c39
+    !v39
+    store buf+0, 120 as u8
+    store buf+1, 121 as u8
+    store buf+2, 122 as u8
+    store nbuf+0, 0 as u8
+    v40 = call @sa_string_last_index_of(buf, 3, nbuf, 0, 0)
+    c40 = call @chk(v40, 0)
+    cnt = add cnt, c40
+    !c40
+    !v40
+    v41 = call @sa_string_last_index_of(buf, 3, nbuf, 0, 1)
+    c41 = call @chk(v41, 1)
+    cnt = add cnt, c41
+    !c41
+    !v41
+    v42 = call @sa_string_last_index_of(buf, 3, nbuf, 0, 2)
+    c42 = call @chk(v42, 2)
+    cnt = add cnt, c42
+    !c42
+    !v42
+    v43 = call @sa_string_last_index_of(buf, 3, nbuf, 0, 3)
+    c43 = call @chk(v43, 3)
+    cnt = add cnt, c43
+    !c43
+    !v43
+    v44 = call @sa_string_last_index_of(buf, 3, nbuf, 0, 5)
+    c44 = call @chk(v44, 3)
+    cnt = add cnt, c44
+    !c44
+    !v44
+    v45 = call @sa_string_last_index_of(buf, 3, nbuf, 0, 8)
+    c45 = call @chk(v45, 3)
+    cnt = add cnt, c45
+    !c45
+    !v45
+    v46 = call @sa_string_last_index_of(buf, 3, nbuf, 0, 100)
+    c46 = call @chk(v46, 3)
+    cnt = add cnt, c46
+    !c46
+    !v46
+    v47 = call @sa_string_last_index_of(buf, 3, nbuf, 0, neg1)
+    c47 = call @chk(v47, -1)
+    cnt = add cnt, c47
+    !c47
+    !v47
+    v48 = call @sa_string_last_index_of(buf, 3, nbuf, 0, neg5)
+    c48 = call @chk(v48, -5)
+    cnt = add cnt, c48
+    !c48
+    !v48
+    v49 = call @sa_string_last_index_of(buf, 1, nbuf, 0, 100)
+    c49 = call @chk(v49, 1)
+    cnt = add cnt, c49
+    !c49
+    !v49
+    v50 = call @sa_string_last_index_of(buf, neg1, nbuf, 0, 100)
+    c50 = call @chk(v50, 0)
+    cnt = add cnt, c50
+    !c50
+    !v50
+    v51 = call @sa_string_last_index_of(buf, 3, nbuf, neg1, 100)
+    c51 = call @chk(v51, 3)
+    cnt = add cnt, c51
+    !c51
+    !v51
+    store buf+0, 0 as u8
+    store nbuf+0, 120 as u8
+    v52 = call @sa_string_last_index_of(buf, 0, nbuf, 1, 0)
+    c52 = call @chk(v52, -1)
+    cnt = add cnt, c52
+    !c52
+    !v52
+    v53 = call @sa_string_last_index_of(buf, 0, nbuf, 1, 1)
+    c53 = call @chk(v53, -1)
+    cnt = add cnt, c53
+    !c53
+    !v53
+    v54 = call @sa_string_last_index_of(buf, 0, nbuf, 1, 2)
+    c54 = call @chk(v54, -1)
+    cnt = add cnt, c54
+    !c54
+    !v54
+    v55 = call @sa_string_last_index_of(buf, 0, nbuf, 1, 3)
+    c55 = call @chk(v55, -1)
+    cnt = add cnt, c55
+    !c55
+    !v55
+    v56 = call @sa_string_last_index_of(buf, 0, nbuf, 1, 5)
+    c56 = call @chk(v56, -1)
+    cnt = add cnt, c56
+    !c56
+    !v56
+    v57 = call @sa_string_last_index_of(buf, 0, nbuf, 1, 8)
+    c57 = call @chk(v57, -1)
+    cnt = add cnt, c57
+    !c57
+    !v57
+    v58 = call @sa_string_last_index_of(buf, 0, nbuf, 1, 100)
+    c58 = call @chk(v58, -1)
+    cnt = add cnt, c58
+    !c58
+    !v58
+    v59 = call @sa_string_last_index_of(buf, 0, nbuf, 1, neg1)
+    c59 = call @chk(v59, -1)
+    cnt = add cnt, c59
+    !c59
+    !v59
+    v60 = call @sa_string_last_index_of(buf, 0, nbuf, 1, neg5)
+    c60 = call @chk(v60, -1)
+    cnt = add cnt, c60
+    !c60
+    !v60
+    v61 = call @sa_string_last_index_of(buf, neg1, nbuf, 1, 100)
+    c61 = call @chk(v61, -1)
+    cnt = add cnt, c61
+    !c61
+    !v61
+    v62 = call @sa_string_last_index_of(buf, 0, nbuf, neg1, 100)
+    c62 = call @chk(v62, 0)
+    cnt = add cnt, c62
+    !c62
+    !v62
+    store buf+0, 0 as u8
+    store nbuf+0, 0 as u8
+    v63 = call @sa_string_last_index_of(buf, 0, nbuf, 0, 0)
+    c63 = call @chk(v63, 0)
+    cnt = add cnt, c63
+    !c63
+    !v63
+    v64 = call @sa_string_last_index_of(buf, 0, nbuf, 0, 1)
+    c64 = call @chk(v64, 0)
+    cnt = add cnt, c64
+    !c64
+    !v64
+    v65 = call @sa_string_last_index_of(buf, 0, nbuf, 0, 2)
+    c65 = call @chk(v65, 0)
+    cnt = add cnt, c65
+    !c65
+    !v65
+    v66 = call @sa_string_last_index_of(buf, 0, nbuf, 0, 3)
+    c66 = call @chk(v66, 0)
+    cnt = add cnt, c66
+    !c66
+    !v66
+    v67 = call @sa_string_last_index_of(buf, 0, nbuf, 0, 5)
+    c67 = call @chk(v67, 0)
+    cnt = add cnt, c67
+    !c67
+    !v67
+    v68 = call @sa_string_last_index_of(buf, 0, nbuf, 0, 8)
+    c68 = call @chk(v68, 0)
+    cnt = add cnt, c68
+    !c68
+    !v68
+    v69 = call @sa_string_last_index_of(buf, 0, nbuf, 0, 100)
+    c69 = call @chk(v69, 0)
+    cnt = add cnt, c69
+    !c69
+    !v69
+    v70 = call @sa_string_last_index_of(buf, 0, nbuf, 0, neg1)
+    c70 = call @chk(v70, -1)
+    cnt = add cnt, c70
+    !c70
+    !v70
+    v71 = call @sa_string_last_index_of(buf, 0, nbuf, 0, neg5)
+    c71 = call @chk(v71, -5)
+    cnt = add cnt, c71
+    !c71
+    !v71
+    v72 = call @sa_string_last_index_of(buf, neg1, nbuf, 0, 100)
+    c72 = call @chk(v72, 0)
+    cnt = add cnt, c72
+    !c72
+    !v72
+    v73 = call @sa_string_last_index_of(buf, 0, nbuf, neg1, 100)
+    c73 = call @chk(v73, 0)
+    cnt = add cnt, c73
+    !c73
+    !v73
+    store buf+0, 97 as u8
+    store nbuf+0, 97 as u8
+    v74 = call @sa_string_last_index_of(buf, 1, nbuf, 1, 0)
+    c74 = call @chk(v74, 0)
+    cnt = add cnt, c74
+    !c74
+    !v74
+    v75 = call @sa_string_last_index_of(buf, 1, nbuf, 1, 1)
+    c75 = call @chk(v75, 0)
+    cnt = add cnt, c75
+    !c75
+    !v75
+    v76 = call @sa_string_last_index_of(buf, 1, nbuf, 1, 2)
+    c76 = call @chk(v76, 0)
+    cnt = add cnt, c76
+    !c76
+    !v76
+    v77 = call @sa_string_last_index_of(buf, 1, nbuf, 1, 3)
+    c77 = call @chk(v77, 0)
+    cnt = add cnt, c77
+    !c77
+    !v77
+    v78 = call @sa_string_last_index_of(buf, 1, nbuf, 1, 5)
+    c78 = call @chk(v78, 0)
+    cnt = add cnt, c78
+    !c78
+    !v78
+    v79 = call @sa_string_last_index_of(buf, 1, nbuf, 1, 8)
+    c79 = call @chk(v79, 0)
+    cnt = add cnt, c79
+    !c79
+    !v79
+    v80 = call @sa_string_last_index_of(buf, 1, nbuf, 1, 100)
+    c80 = call @chk(v80, 0)
+    cnt = add cnt, c80
+    !c80
+    !v80
+    v81 = call @sa_string_last_index_of(buf, 1, nbuf, 1, neg1)
+    c81 = call @chk(v81, -1)
+    cnt = add cnt, c81
+    !c81
+    !v81
+    v82 = call @sa_string_last_index_of(buf, 1, nbuf, 1, neg5)
+    c82 = call @chk(v82, -1)
+    cnt = add cnt, c82
+    !c82
+    !v82
+    v83 = call @sa_string_last_index_of(buf, neg1, nbuf, 1, 100)
+    c83 = call @chk(v83, -1)
+    cnt = add cnt, c83
+    !c83
+    !v83
+    v84 = call @sa_string_last_index_of(buf, 1, nbuf, neg1, 100)
+    c84 = call @chk(v84, 1)
+    cnt = add cnt, c84
+    !c84
+    !v84
+    store buf+0, 97 as u8
+    store buf+1, 98 as u8
+    store nbuf+0, 98 as u8
+    store nbuf+1, 97 as u8
+    v85 = call @sa_string_last_index_of(buf, 2, nbuf, 2, 0)
+    c85 = call @chk(v85, -1)
+    cnt = add cnt, c85
+    !c85
+    !v85
+    v86 = call @sa_string_last_index_of(buf, 2, nbuf, 2, 1)
+    c86 = call @chk(v86, -1)
+    cnt = add cnt, c86
+    !c86
+    !v86
+    v87 = call @sa_string_last_index_of(buf, 2, nbuf, 2, 2)
+    c87 = call @chk(v87, -1)
+    cnt = add cnt, c87
+    !c87
+    !v87
+    v88 = call @sa_string_last_index_of(buf, 2, nbuf, 2, 3)
+    c88 = call @chk(v88, -1)
+    cnt = add cnt, c88
+    !c88
+    !v88
+    v89 = call @sa_string_last_index_of(buf, 2, nbuf, 2, 5)
+    c89 = call @chk(v89, -1)
+    cnt = add cnt, c89
+    !c89
+    !v89
+    v90 = call @sa_string_last_index_of(buf, 2, nbuf, 2, 8)
+    c90 = call @chk(v90, -1)
+    cnt = add cnt, c90
+    !c90
+    !v90
+    v91 = call @sa_string_last_index_of(buf, 2, nbuf, 2, 100)
+    c91 = call @chk(v91, -1)
+    cnt = add cnt, c91
+    !c91
+    !v91
+    v92 = call @sa_string_last_index_of(buf, 2, nbuf, 2, neg1)
+    c92 = call @chk(v92, -1)
+    cnt = add cnt, c92
+    !c92
+    !v92
+    v93 = call @sa_string_last_index_of(buf, 2, nbuf, 2, neg5)
+    c93 = call @chk(v93, -1)
+    cnt = add cnt, c93
+    !c93
+    !v93
+    v94 = call @sa_string_last_index_of(buf, 2, nbuf, 1, 100)
+    c94 = call @chk(v94, 1)
+    cnt = add cnt, c94
+    !c94
+    !v94
+    v95 = call @sa_string_last_index_of(buf, neg1, nbuf, 2, 100)
+    c95 = call @chk(v95, -1)
+    cnt = add cnt, c95
+    !c95
+    !v95
+    v96 = call @sa_string_last_index_of(buf, 2, nbuf, neg1, 100)
+    c96 = call @chk(v96, 2)
+    cnt = add cnt, c96
+    !c96
+    !v96
+    store buf+0, 109 as u8
+    store buf+1, 105 as u8
+    store buf+2, 115 as u8
+    store buf+3, 115 as u8
+    store buf+4, 105 as u8
+    store buf+5, 115 as u8
+    store buf+6, 115 as u8
+    store buf+7, 105 as u8
+    store buf+8, 112 as u8
+    store buf+9, 112 as u8
+    store buf+10, 105 as u8
+    store nbuf+0, 115 as u8
+    store nbuf+1, 115 as u8
+    v97 = call @sa_string_last_index_of(buf, 11, nbuf, 2, 0)
+    c97 = call @chk(v97, -1)
+    cnt = add cnt, c97
+    !c97
+    !v97
+    v98 = call @sa_string_last_index_of(buf, 11, nbuf, 2, 1)
+    c98 = call @chk(v98, -1)
+    cnt = add cnt, c98
+    !c98
+    !v98
+    v99 = call @sa_string_last_index_of(buf, 11, nbuf, 2, 2)
+    c99 = call @chk(v99, 2)
+    cnt = add cnt, c99
+    !c99
+    !v99
+    v100 = call @sa_string_last_index_of(buf, 11, nbuf, 2, 3)
+    c100 = call @chk(v100, 2)
+    cnt = add cnt, c100
+    !c100
+    !v100
+    v101 = call @sa_string_last_index_of(buf, 11, nbuf, 2, 5)
+    c101 = call @chk(v101, 5)
+    cnt = add cnt, c101
+    !c101
+    !v101
+    v102 = call @sa_string_last_index_of(buf, 11, nbuf, 2, 8)
+    c102 = call @chk(v102, 5)
+    cnt = add cnt, c102
+    !c102
+    !v102
+    v103 = call @sa_string_last_index_of(buf, 11, nbuf, 2, 100)
+    c103 = call @chk(v103, 5)
+    cnt = add cnt, c103
+    !c103
+    !v103
+    v104 = call @sa_string_last_index_of(buf, 11, nbuf, 2, neg1)
+    c104 = call @chk(v104, -1)
+    cnt = add cnt, c104
+    !c104
+    !v104
+    v105 = call @sa_string_last_index_of(buf, 11, nbuf, 2, neg5)
+    c105 = call @chk(v105, -1)
+    cnt = add cnt, c105
+    !c105
+    !v105
+    v106 = call @sa_string_last_index_of(buf, 9, nbuf, 2, 100)
+    c106 = call @chk(v106, 5)
+    cnt = add cnt, c106
+    !c106
+    !v106
+    v107 = call @sa_string_last_index_of(buf, 11, nbuf, 1, 100)
+    c107 = call @chk(v107, 6)
+    cnt = add cnt, c107
+    !c107
+    !v107
+    v108 = call @sa_string_last_index_of(buf, neg1, nbuf, 2, 100)
+    c108 = call @chk(v108, -1)
+    cnt = add cnt, c108
+    !c108
+    !v108
+    v109 = call @sa_string_last_index_of(buf, 11, nbuf, neg1, 100)
+    c109 = call @chk(v109, 11)
+    cnt = add cnt, c109
+    !c109
+    !v109
+    store buf+0, 104 as u8
+    store buf+1, 101 as u8
+    store buf+2, 108 as u8
+    store buf+3, 108 as u8
+    store buf+4, 111 as u8
+    store nbuf+0, 104 as u8
+    store nbuf+1, 101 as u8
+    store nbuf+2, 108 as u8
+    store nbuf+3, 108 as u8
+    store nbuf+4, 111 as u8
+    store nbuf+5, 111 as u8
+    v110 = call @sa_string_last_index_of(buf, 5, nbuf, 6, 0)
+    c110 = call @chk(v110, -1)
+    cnt = add cnt, c110
+    !c110
+    !v110
+    v111 = call @sa_string_last_index_of(buf, 5, nbuf, 6, 1)
+    c111 = call @chk(v111, -1)
+    cnt = add cnt, c111
+    !c111
+    !v111
+    v112 = call @sa_string_last_index_of(buf, 5, nbuf, 6, 2)
+    c112 = call @chk(v112, -1)
+    cnt = add cnt, c112
+    !c112
+    !v112
+    v113 = call @sa_string_last_index_of(buf, 5, nbuf, 6, 3)
+    c113 = call @chk(v113, -1)
+    cnt = add cnt, c113
+    !c113
+    !v113
+    v114 = call @sa_string_last_index_of(buf, 5, nbuf, 6, 5)
+    c114 = call @chk(v114, -1)
+    cnt = add cnt, c114
+    !c114
+    !v114
+    v115 = call @sa_string_last_index_of(buf, 5, nbuf, 6, 8)
+    c115 = call @chk(v115, -1)
+    cnt = add cnt, c115
+    !c115
+    !v115
+    v116 = call @sa_string_last_index_of(buf, 5, nbuf, 6, 100)
+    c116 = call @chk(v116, -1)
+    cnt = add cnt, c116
+    !c116
+    !v116
+    v117 = call @sa_string_last_index_of(buf, 5, nbuf, 6, neg1)
+    c117 = call @chk(v117, -1)
+    cnt = add cnt, c117
+    !c117
+    !v117
+    v118 = call @sa_string_last_index_of(buf, 5, nbuf, 6, neg5)
+    c118 = call @chk(v118, -1)
+    cnt = add cnt, c118
+    !c118
+    !v118
+    v119 = call @sa_string_last_index_of(buf, 3, nbuf, 6, 100)
+    c119 = call @chk(v119, -1)
+    cnt = add cnt, c119
+    !c119
+    !v119
+    v120 = call @sa_string_last_index_of(buf, 5, nbuf, 5, 100)
+    c120 = call @chk(v120, 0)
+    cnt = add cnt, c120
+    !c120
+    !v120
+    v121 = call @sa_string_last_index_of(buf, neg1, nbuf, 6, 100)
+    c121 = call @chk(v121, -1)
+    cnt = add cnt, c121
+    !c121
+    !v121
+    v122 = call @sa_string_last_index_of(buf, 5, nbuf, neg1, 100)
+    c122 = call @chk(v122, 5)
+    cnt = add cnt, c122
+    !c122
+    !v122
+    store buf+0, 0 as u8
+    store buf+1, 1 as u8
+    store buf+2, 0 as u8
+    store buf+3, 1 as u8
+    store buf+4, 0 as u8
+    store nbuf+0, 0 as u8
+    store nbuf+1, 1 as u8
+    v123 = call @sa_string_last_index_of(buf, 5, nbuf, 2, 0)
+    c123 = call @chk(v123, 0)
+    cnt = add cnt, c123
+    !c123
+    !v123
+    v124 = call @sa_string_last_index_of(buf, 5, nbuf, 2, 1)
+    c124 = call @chk(v124, 0)
+    cnt = add cnt, c124
+    !c124
+    !v124
+    v125 = call @sa_string_last_index_of(buf, 5, nbuf, 2, 2)
+    c125 = call @chk(v125, 2)
+    cnt = add cnt, c125
+    !c125
+    !v125
+    v126 = call @sa_string_last_index_of(buf, 5, nbuf, 2, 3)
+    c126 = call @chk(v126, 2)
+    cnt = add cnt, c126
+    !c126
+    !v126
+    v127 = call @sa_string_last_index_of(buf, 5, nbuf, 2, 5)
+    c127 = call @chk(v127, 2)
+    cnt = add cnt, c127
+    !c127
+    !v127
+    v128 = call @sa_string_last_index_of(buf, 5, nbuf, 2, 8)
+    c128 = call @chk(v128, 2)
+    cnt = add cnt, c128
+    !c128
+    !v128
+    v129 = call @sa_string_last_index_of(buf, 5, nbuf, 2, 100)
+    c129 = call @chk(v129, 2)
+    cnt = add cnt, c129
+    !c129
+    !v129
+    v130 = call @sa_string_last_index_of(buf, 5, nbuf, 2, neg1)
+    c130 = call @chk(v130, -1)
+    cnt = add cnt, c130
+    !c130
+    !v130
+    v131 = call @sa_string_last_index_of(buf, 5, nbuf, 2, neg5)
+    c131 = call @chk(v131, -1)
+    cnt = add cnt, c131
+    !c131
+    !v131
+    v132 = call @sa_string_last_index_of(buf, 3, nbuf, 2, 100)
+    c132 = call @chk(v132, 0)
+    cnt = add cnt, c132
+    !c132
+    !v132
+    v133 = call @sa_string_last_index_of(buf, 5, nbuf, 1, 100)
+    c133 = call @chk(v133, 4)
+    cnt = add cnt, c133
+    !c133
+    !v133
+    v134 = call @sa_string_last_index_of(buf, neg1, nbuf, 2, 100)
+    c134 = call @chk(v134, -1)
+    cnt = add cnt, c134
+    !c134
+    !v134
+    v135 = call @sa_string_last_index_of(buf, 5, nbuf, neg1, 100)
+    c135 = call @chk(v135, 5)
+    cnt = add cnt, c135
+    !c135
+    !v135
+    store buf+0, 102 as u8
+    store buf+1, 111 as u8
+    store buf+2, 111 as u8
+    store buf+3, 98 as u8
+    store buf+4, 97 as u8
+    store buf+5, 114 as u8
+    store buf+6, 102 as u8
+    store buf+7, 111 as u8
+    store buf+8, 111 as u8
+    store buf+9, 98 as u8
+    store buf+10, 97 as u8
+    store buf+11, 114 as u8
+    store nbuf+0, 98 as u8
+    store nbuf+1, 97 as u8
+    store nbuf+2, 114 as u8
+    v136 = call @sa_string_last_index_of(buf, 12, nbuf, 3, 0)
+    c136 = call @chk(v136, -1)
+    cnt = add cnt, c136
+    !c136
+    !v136
+    v137 = call @sa_string_last_index_of(buf, 12, nbuf, 3, 1)
+    c137 = call @chk(v137, -1)
+    cnt = add cnt, c137
+    !c137
+    !v137
+    v138 = call @sa_string_last_index_of(buf, 12, nbuf, 3, 2)
+    c138 = call @chk(v138, -1)
+    cnt = add cnt, c138
+    !c138
+    !v138
+    v139 = call @sa_string_last_index_of(buf, 12, nbuf, 3, 3)
+    c139 = call @chk(v139, 3)
+    cnt = add cnt, c139
+    !c139
+    !v139
+    v140 = call @sa_string_last_index_of(buf, 12, nbuf, 3, 5)
+    c140 = call @chk(v140, 3)
+    cnt = add cnt, c140
+    !c140
+    !v140
+    v141 = call @sa_string_last_index_of(buf, 12, nbuf, 3, 8)
+    c141 = call @chk(v141, 3)
+    cnt = add cnt, c141
+    !c141
+    !v141
+    v142 = call @sa_string_last_index_of(buf, 12, nbuf, 3, 100)
+    c142 = call @chk(v142, 9)
+    cnt = add cnt, c142
+    !c142
+    !v142
+    v143 = call @sa_string_last_index_of(buf, 12, nbuf, 3, neg1)
+    c143 = call @chk(v143, -1)
+    cnt = add cnt, c143
+    !c143
+    !v143
+    v144 = call @sa_string_last_index_of(buf, 12, nbuf, 3, neg5)
+    c144 = call @chk(v144, -1)
+    cnt = add cnt, c144
+    !c144
+    !v144
+    v145 = call @sa_string_last_index_of(buf, 10, nbuf, 3, 100)
+    c145 = call @chk(v145, 3)
+    cnt = add cnt, c145
+    !c145
+    !v145
+    v146 = call @sa_string_last_index_of(buf, 12, nbuf, 2, 100)
+    c146 = call @chk(v146, 9)
+    cnt = add cnt, c146
+    !c146
+    !v146
+    v147 = call @sa_string_last_index_of(buf, neg1, nbuf, 3, 100)
+    c147 = call @chk(v147, -1)
+    cnt = add cnt, c147
+    !c147
+    !v147
+    v148 = call @sa_string_last_index_of(buf, 12, nbuf, neg1, 100)
+    c148 = call @chk(v148, 12)
+    cnt = add cnt, c148
+    !c148
+    !v148
+    store buf+0, 32 as u8
+    store buf+1, 32 as u8
+    store buf+2, 32 as u8
+    store buf+3, 32 as u8
+    store nbuf+0, 32 as u8
+    store nbuf+1, 32 as u8
+    v149 = call @sa_string_last_index_of(buf, 4, nbuf, 2, 0)
+    c149 = call @chk(v149, 0)
+    cnt = add cnt, c149
+    !c149
+    !v149
+    v150 = call @sa_string_last_index_of(buf, 4, nbuf, 2, 1)
+    c150 = call @chk(v150, 1)
+    cnt = add cnt, c150
+    !c150
+    !v150
+    v151 = call @sa_string_last_index_of(buf, 4, nbuf, 2, 2)
+    c151 = call @chk(v151, 2)
+    cnt = add cnt, c151
+    !c151
+    !v151
+    v152 = call @sa_string_last_index_of(buf, 4, nbuf, 2, 3)
+    c152 = call @chk(v152, 2)
+    cnt = add cnt, c152
+    !c152
+    !v152
+    v153 = call @sa_string_last_index_of(buf, 4, nbuf, 2, 5)
+    c153 = call @chk(v153, 2)
+    cnt = add cnt, c153
+    !c153
+    !v153
+    v154 = call @sa_string_last_index_of(buf, 4, nbuf, 2, 8)
+    c154 = call @chk(v154, 2)
+    cnt = add cnt, c154
+    !c154
+    !v154
+    v155 = call @sa_string_last_index_of(buf, 4, nbuf, 2, 100)
+    c155 = call @chk(v155, 2)
+    cnt = add cnt, c155
+    !c155
+    !v155
+    v156 = call @sa_string_last_index_of(buf, 4, nbuf, 2, neg1)
+    c156 = call @chk(v156, -1)
+    cnt = add cnt, c156
+    !c156
+    !v156
+    v157 = call @sa_string_last_index_of(buf, 4, nbuf, 2, neg5)
+    c157 = call @chk(v157, -1)
+    cnt = add cnt, c157
+    !c157
+    !v157
+    v158 = call @sa_string_last_index_of(buf, 2, nbuf, 2, 100)
+    c158 = call @chk(v158, 0)
+    cnt = add cnt, c158
+    !c158
+    !v158
+    v159 = call @sa_string_last_index_of(buf, 4, nbuf, 1, 100)
+    c159 = call @chk(v159, 3)
+    cnt = add cnt, c159
+    !c159
+    !v159
+    v160 = call @sa_string_last_index_of(buf, neg1, nbuf, 2, 100)
+    c160 = call @chk(v160, -1)
+    cnt = add cnt, c160
+    !c160
+    !v160
+    v161 = call @sa_string_last_index_of(buf, 4, nbuf, neg1, 100)
+    c161 = call @chk(v161, 4)
+    cnt = add cnt, c161
+    !c161
+    !v161
+    store buf+0, 104 as u8
+    store buf+1, 101 as u8
+    store buf+2, 108 as u8
+    store buf+3, 108 as u8
+    store buf+4, 111 as u8
+    store nbuf+0, 108 as u8
+    v162 = call @sa_string_last_index_of(nullp, 5, nbuf, 1, 100)
+    c162 = call @chk(v162, -1)
+    cnt = add cnt, c162
+    !c162
+    !v162
+    v163 = call @sa_string_last_index_of(buf, 5, nullp, 1, 100)
+    c163 = call @chk(v163, -1)
+    cnt = add cnt, c163
+    !c163
+    !v163
+    v164 = call @sa_string_last_index_of(nullp, 0, nbuf, 1, 100)
+    c164 = call @chk(v164, -1)
+    cnt = add cnt, c164
+    !c164
+    !v164
+    v165 = call @sa_string_last_index_of(nullp, 0, nullp, 0, 3)
+    c165 = call @chk(v165, 0)
+    cnt = add cnt, c165
+    !c165
+    !v165
+    v166 = call @sa_string_last_index_of(nullp, neg1, nullp, neg1, neg5)
+    c166 = call @chk(v166, -5)
+    cnt = add cnt, c166
+    !c166
+    !v166
+    store buf+0, 104 as u8
+    store buf+1, 101 as u8
+    store buf+2, 108 as u8
+    store buf+3, 108 as u8
+    store buf+4, 111 as u8
+    store buf+5, 32 as u8
+    store buf+6, 119 as u8
+    store buf+7, 111 as u8
+    store buf+8, 114 as u8
+    store buf+9, 108 as u8
+    store buf+10, 100 as u8
+    v167 = call @sa_string_last_byte(buf, 11, 0, 104)
+    c167 = call @chk(v167, -1)
+    cnt = add cnt, c167
+    !c167
+    !v167
+    v168 = call @sa_string_last_byte(buf, 11, 1, 104)
+    c168 = call @chk(v168, 0)
+    cnt = add cnt, c168
+    !c168
+    !v168
+    v169 = call @sa_string_last_byte(buf, 11, 3, 104)
+    c169 = call @chk(v169, 0)
+    cnt = add cnt, c169
+    !c169
+    !v169
+    v170 = call @sa_string_last_byte(buf, 11, 5, 104)
+    c170 = call @chk(v170, 0)
+    cnt = add cnt, c170
+    !c170
+    !v170
+    v171 = call @sa_string_last_byte(buf, 11, 100, 104)
+    c171 = call @chk(v171, 0)
+    cnt = add cnt, c171
+    !c171
+    !v171
+    v172 = call @sa_string_last_byte(buf, 11, neg1, 104)
+    c172 = call @chk(v172, -1)
+    cnt = add cnt, c172
+    !c172
+    !v172
+    v173 = call @sa_string_last_byte(buf, 11, 0, 108)
+    c173 = call @chk(v173, -1)
+    cnt = add cnt, c173
+    !c173
+    !v173
+    v174 = call @sa_string_last_byte(buf, 11, 1, 108)
+    c174 = call @chk(v174, -1)
+    cnt = add cnt, c174
+    !c174
+    !v174
+    v175 = call @sa_string_last_byte(buf, 11, 3, 108)
+    c175 = call @chk(v175, 2)
+    cnt = add cnt, c175
+    !c175
+    !v175
+    v176 = call @sa_string_last_byte(buf, 11, 5, 108)
+    c176 = call @chk(v176, 3)
+    cnt = add cnt, c176
+    !c176
+    !v176
+    v177 = call @sa_string_last_byte(buf, 11, 100, 108)
+    c177 = call @chk(v177, 9)
+    cnt = add cnt, c177
+    !c177
+    !v177
+    v178 = call @sa_string_last_byte(buf, 11, neg1, 108)
+    c178 = call @chk(v178, -1)
+    cnt = add cnt, c178
+    !c178
+    !v178
+    v179 = call @sa_string_last_byte(buf, 11, 0, 97)
+    c179 = call @chk(v179, -1)
+    cnt = add cnt, c179
+    !c179
+    !v179
+    v180 = call @sa_string_last_byte(buf, 11, 1, 97)
+    c180 = call @chk(v180, -1)
+    cnt = add cnt, c180
+    !c180
+    !v180
+    v181 = call @sa_string_last_byte(buf, 11, 3, 97)
+    c181 = call @chk(v181, -1)
+    cnt = add cnt, c181
+    !c181
+    !v181
+    v182 = call @sa_string_last_byte(buf, 11, 5, 97)
+    c182 = call @chk(v182, -1)
+    cnt = add cnt, c182
+    !c182
+    !v182
+    v183 = call @sa_string_last_byte(buf, 11, 100, 97)
+    c183 = call @chk(v183, -1)
+    cnt = add cnt, c183
+    !c183
+    !v183
+    v184 = call @sa_string_last_byte(buf, 11, neg1, 97)
+    c184 = call @chk(v184, -1)
+    cnt = add cnt, c184
+    !c184
+    !v184
+    v185 = call @sa_string_last_byte(buf, 11, 0, 0)
+    c185 = call @chk(v185, -1)
+    cnt = add cnt, c185
+    !c185
+    !v185
+    v186 = call @sa_string_last_byte(buf, 11, 1, 0)
+    c186 = call @chk(v186, -1)
+    cnt = add cnt, c186
+    !c186
+    !v186
+    v187 = call @sa_string_last_byte(buf, 11, 3, 0)
+    c187 = call @chk(v187, -1)
+    cnt = add cnt, c187
+    !c187
+    !v187
+    v188 = call @sa_string_last_byte(buf, 11, 5, 0)
+    c188 = call @chk(v188, -1)
+    cnt = add cnt, c188
+    !c188
+    !v188
+    v189 = call @sa_string_last_byte(buf, 11, 100, 0)
+    c189 = call @chk(v189, -1)
+    cnt = add cnt, c189
+    !c189
+    !v189
+    v190 = call @sa_string_last_byte(buf, 11, neg1, 0)
+    c190 = call @chk(v190, -1)
+    cnt = add cnt, c190
+    !c190
+    !v190
+    v191 = call @sa_string_last_byte(buf, 11, 0, 255)
+    c191 = call @chk(v191, -1)
+    cnt = add cnt, c191
+    !c191
+    !v191
+    v192 = call @sa_string_last_byte(buf, 11, 1, 255)
+    c192 = call @chk(v192, -1)
+    cnt = add cnt, c192
+    !c192
+    !v192
+    v193 = call @sa_string_last_byte(buf, 11, 3, 255)
+    c193 = call @chk(v193, -1)
+    cnt = add cnt, c193
+    !c193
+    !v193
+    v194 = call @sa_string_last_byte(buf, 11, 5, 255)
+    c194 = call @chk(v194, -1)
+    cnt = add cnt, c194
+    !c194
+    !v194
+    v195 = call @sa_string_last_byte(buf, 11, 100, 255)
+    c195 = call @chk(v195, -1)
+    cnt = add cnt, c195
+    !c195
+    !v195
+    v196 = call @sa_string_last_byte(buf, 11, neg1, 255)
+    c196 = call @chk(v196, -1)
+    cnt = add cnt, c196
+    !c196
+    !v196
+    v197 = call @sa_string_last_byte(buf, 11, 0, 120)
+    c197 = call @chk(v197, -1)
+    cnt = add cnt, c197
+    !c197
+    !v197
+    v198 = call @sa_string_last_byte(buf, 11, 1, 120)
+    c198 = call @chk(v198, -1)
+    cnt = add cnt, c198
+    !c198
+    !v198
+    v199 = call @sa_string_last_byte(buf, 11, 3, 120)
+    c199 = call @chk(v199, -1)
+    cnt = add cnt, c199
+    !c199
+    !v199
+    v200 = call @sa_string_last_byte(buf, 11, 5, 120)
+    c200 = call @chk(v200, -1)
+    cnt = add cnt, c200
+    !c200
+    !v200
+    v201 = call @sa_string_last_byte(buf, 11, 100, 120)
+    c201 = call @chk(v201, -1)
+    cnt = add cnt, c201
+    !c201
+    !v201
+    v202 = call @sa_string_last_byte(buf, 11, neg1, 120)
+    c202 = call @chk(v202, -1)
+    cnt = add cnt, c202
+    !c202
+    !v202
+    v203 = call @sa_string_last_byte(buf, 11, 0, 364)
+    c203 = call @chk(v203, -1)
+    cnt = add cnt, c203
+    !c203
+    !v203
+    v204 = call @sa_string_last_byte(buf, 11, 1, 364)
+    c204 = call @chk(v204, -1)
+    cnt = add cnt, c204
+    !c204
+    !v204
+    v205 = call @sa_string_last_byte(buf, 11, 3, 364)
+    c205 = call @chk(v205, 2)
+    cnt = add cnt, c205
+    !c205
+    !v205
+    v206 = call @sa_string_last_byte(buf, 11, 5, 364)
+    c206 = call @chk(v206, 3)
+    cnt = add cnt, c206
+    !c206
+    !v206
+    v207 = call @sa_string_last_byte(buf, 11, 100, 364)
+    c207 = call @chk(v207, 9)
+    cnt = add cnt, c207
+    !c207
+    !v207
+    v208 = call @sa_string_last_byte(buf, 11, neg1, 364)
+    c208 = call @chk(v208, -1)
+    cnt = add cnt, c208
+    !c208
+    !v208
+    v209 = call @sa_string_last_byte(buf, 11, 0, 512)
+    c209 = call @chk(v209, -1)
+    cnt = add cnt, c209
+    !c209
+    !v209
+    v210 = call @sa_string_last_byte(buf, 11, 1, 512)
+    c210 = call @chk(v210, -1)
+    cnt = add cnt, c210
+    !c210
+    !v210
+    v211 = call @sa_string_last_byte(buf, 11, 3, 512)
+    c211 = call @chk(v211, -1)
+    cnt = add cnt, c211
+    !c211
+    !v211
+    v212 = call @sa_string_last_byte(buf, 11, 5, 512)
+    c212 = call @chk(v212, -1)
+    cnt = add cnt, c212
+    !c212
+    !v212
+    v213 = call @sa_string_last_byte(buf, 11, 100, 512)
+    c213 = call @chk(v213, -1)
+    cnt = add cnt, c213
+    !c213
+    !v213
+    v214 = call @sa_string_last_byte(buf, 11, neg1, 512)
+    c214 = call @chk(v214, -1)
+    cnt = add cnt, c214
+    !c214
+    !v214
+    v215 = call @sa_string_last_byte(buf, 11, 0, neg1)
+    c215 = call @chk(v215, -1)
+    cnt = add cnt, c215
+    !c215
+    !v215
+    v216 = call @sa_string_last_byte(buf, 11, 1, neg1)
+    c216 = call @chk(v216, -1)
+    cnt = add cnt, c216
+    !c216
+    !v216
+    v217 = call @sa_string_last_byte(buf, 11, 3, neg1)
+    c217 = call @chk(v217, -1)
+    cnt = add cnt, c217
+    !c217
+    !v217
+    v218 = call @sa_string_last_byte(buf, 11, 5, neg1)
+    c218 = call @chk(v218, -1)
+    cnt = add cnt, c218
+    !c218
+    !v218
+    v219 = call @sa_string_last_byte(buf, 11, 100, neg1)
+    c219 = call @chk(v219, -1)
+    cnt = add cnt, c219
+    !c219
+    !v219
+    v220 = call @sa_string_last_byte(buf, 11, neg1, neg1)
+    c220 = call @chk(v220, -1)
+    cnt = add cnt, c220
+    !c220
+    !v220
+    v221 = call @sa_string_last_byte(buf, neg1, 100, 108)
+    c221 = call @chk(v221, -1)
+    cnt = add cnt, c221
+    !c221
+    !v221
+    store buf+0, 97 as u8
+    store buf+1, 97 as u8
+    store buf+2, 97 as u8
+    store buf+3, 97 as u8
+    v222 = call @sa_string_last_byte(buf, 4, 0, 104)
+    c222 = call @chk(v222, -1)
+    cnt = add cnt, c222
+    !c222
+    !v222
+    v223 = call @sa_string_last_byte(buf, 4, 1, 104)
+    c223 = call @chk(v223, -1)
+    cnt = add cnt, c223
+    !c223
+    !v223
+    v224 = call @sa_string_last_byte(buf, 4, 3, 104)
+    c224 = call @chk(v224, -1)
+    cnt = add cnt, c224
+    !c224
+    !v224
+    v225 = call @sa_string_last_byte(buf, 4, 5, 104)
+    c225 = call @chk(v225, -1)
+    cnt = add cnt, c225
+    !c225
+    !v225
+    v226 = call @sa_string_last_byte(buf, 4, 100, 104)
+    c226 = call @chk(v226, -1)
+    cnt = add cnt, c226
+    !c226
+    !v226
+    v227 = call @sa_string_last_byte(buf, 4, neg1, 104)
+    c227 = call @chk(v227, -1)
+    cnt = add cnt, c227
+    !c227
+    !v227
+    v228 = call @sa_string_last_byte(buf, 4, 0, 108)
+    c228 = call @chk(v228, -1)
+    cnt = add cnt, c228
+    !c228
+    !v228
+    v229 = call @sa_string_last_byte(buf, 4, 1, 108)
+    c229 = call @chk(v229, -1)
+    cnt = add cnt, c229
+    !c229
+    !v229
+    v230 = call @sa_string_last_byte(buf, 4, 3, 108)
+    c230 = call @chk(v230, -1)
+    cnt = add cnt, c230
+    !c230
+    !v230
+    v231 = call @sa_string_last_byte(buf, 4, 5, 108)
+    c231 = call @chk(v231, -1)
+    cnt = add cnt, c231
+    !c231
+    !v231
+    v232 = call @sa_string_last_byte(buf, 4, 100, 108)
+    c232 = call @chk(v232, -1)
+    cnt = add cnt, c232
+    !c232
+    !v232
+    v233 = call @sa_string_last_byte(buf, 4, neg1, 108)
+    c233 = call @chk(v233, -1)
+    cnt = add cnt, c233
+    !c233
+    !v233
+    v234 = call @sa_string_last_byte(buf, 4, 0, 97)
+    c234 = call @chk(v234, -1)
+    cnt = add cnt, c234
+    !c234
+    !v234
+    v235 = call @sa_string_last_byte(buf, 4, 1, 97)
+    c235 = call @chk(v235, 0)
+    cnt = add cnt, c235
+    !c235
+    !v235
+    v236 = call @sa_string_last_byte(buf, 4, 3, 97)
+    c236 = call @chk(v236, 2)
+    cnt = add cnt, c236
+    !c236
+    !v236
+    v237 = call @sa_string_last_byte(buf, 4, 5, 97)
+    c237 = call @chk(v237, 3)
+    cnt = add cnt, c237
+    !c237
+    !v237
+    v238 = call @sa_string_last_byte(buf, 4, 100, 97)
+    c238 = call @chk(v238, 3)
+    cnt = add cnt, c238
+    !c238
+    !v238
+    v239 = call @sa_string_last_byte(buf, 4, neg1, 97)
+    c239 = call @chk(v239, -1)
+    cnt = add cnt, c239
+    !c239
+    !v239
+    v240 = call @sa_string_last_byte(buf, 4, 0, 0)
+    c240 = call @chk(v240, -1)
+    cnt = add cnt, c240
+    !c240
+    !v240
+    v241 = call @sa_string_last_byte(buf, 4, 1, 0)
+    c241 = call @chk(v241, -1)
+    cnt = add cnt, c241
+    !c241
+    !v241
+    v242 = call @sa_string_last_byte(buf, 4, 3, 0)
+    c242 = call @chk(v242, -1)
+    cnt = add cnt, c242
+    !c242
+    !v242
+    v243 = call @sa_string_last_byte(buf, 4, 5, 0)
+    c243 = call @chk(v243, -1)
+    cnt = add cnt, c243
+    !c243
+    !v243
+    v244 = call @sa_string_last_byte(buf, 4, 100, 0)
+    c244 = call @chk(v244, -1)
+    cnt = add cnt, c244
+    !c244
+    !v244
+    v245 = call @sa_string_last_byte(buf, 4, neg1, 0)
+    c245 = call @chk(v245, -1)
+    cnt = add cnt, c245
+    !c245
+    !v245
+    v246 = call @sa_string_last_byte(buf, 4, 0, 255)
+    c246 = call @chk(v246, -1)
+    cnt = add cnt, c246
+    !c246
+    !v246
+    v247 = call @sa_string_last_byte(buf, 4, 1, 255)
+    c247 = call @chk(v247, -1)
+    cnt = add cnt, c247
+    !c247
+    !v247
+    v248 = call @sa_string_last_byte(buf, 4, 3, 255)
+    c248 = call @chk(v248, -1)
+    cnt = add cnt, c248
+    !c248
+    !v248
+    v249 = call @sa_string_last_byte(buf, 4, 5, 255)
+    c249 = call @chk(v249, -1)
+    cnt = add cnt, c249
+    !c249
+    !v249
+    v250 = call @sa_string_last_byte(buf, 4, 100, 255)
+    c250 = call @chk(v250, -1)
+    cnt = add cnt, c250
+    !c250
+    !v250
+    v251 = call @sa_string_last_byte(buf, 4, neg1, 255)
+    c251 = call @chk(v251, -1)
+    cnt = add cnt, c251
+    !c251
+    !v251
+    v252 = call @sa_string_last_byte(buf, 4, 0, 120)
+    c252 = call @chk(v252, -1)
+    cnt = add cnt, c252
+    !c252
+    !v252
+    v253 = call @sa_string_last_byte(buf, 4, 1, 120)
+    c253 = call @chk(v253, -1)
+    cnt = add cnt, c253
+    !c253
+    !v253
+    v254 = call @sa_string_last_byte(buf, 4, 3, 120)
+    c254 = call @chk(v254, -1)
+    cnt = add cnt, c254
+    !c254
+    !v254
+    v255 = call @sa_string_last_byte(buf, 4, 5, 120)
+    c255 = call @chk(v255, -1)
+    cnt = add cnt, c255
+    !c255
+    !v255
+    v256 = call @sa_string_last_byte(buf, 4, 100, 120)
+    c256 = call @chk(v256, -1)
+    cnt = add cnt, c256
+    !c256
+    !v256
+    v257 = call @sa_string_last_byte(buf, 4, neg1, 120)
+    c257 = call @chk(v257, -1)
+    cnt = add cnt, c257
+    !c257
+    !v257
+    v258 = call @sa_string_last_byte(buf, 4, 0, 364)
+    c258 = call @chk(v258, -1)
+    cnt = add cnt, c258
+    !c258
+    !v258
+    v259 = call @sa_string_last_byte(buf, 4, 1, 364)
+    c259 = call @chk(v259, -1)
+    cnt = add cnt, c259
+    !c259
+    !v259
+    v260 = call @sa_string_last_byte(buf, 4, 3, 364)
+    c260 = call @chk(v260, -1)
+    cnt = add cnt, c260
+    !c260
+    !v260
+    v261 = call @sa_string_last_byte(buf, 4, 5, 364)
+    c261 = call @chk(v261, -1)
+    cnt = add cnt, c261
+    !c261
+    !v261
+    v262 = call @sa_string_last_byte(buf, 4, 100, 364)
+    c262 = call @chk(v262, -1)
+    cnt = add cnt, c262
+    !c262
+    !v262
+    v263 = call @sa_string_last_byte(buf, 4, neg1, 364)
+    c263 = call @chk(v263, -1)
+    cnt = add cnt, c263
+    !c263
+    !v263
+    v264 = call @sa_string_last_byte(buf, 4, 0, 512)
+    c264 = call @chk(v264, -1)
+    cnt = add cnt, c264
+    !c264
+    !v264
+    v265 = call @sa_string_last_byte(buf, 4, 1, 512)
+    c265 = call @chk(v265, -1)
+    cnt = add cnt, c265
+    !c265
+    !v265
+    v266 = call @sa_string_last_byte(buf, 4, 3, 512)
+    c266 = call @chk(v266, -1)
+    cnt = add cnt, c266
+    !c266
+    !v266
+    v267 = call @sa_string_last_byte(buf, 4, 5, 512)
+    c267 = call @chk(v267, -1)
+    cnt = add cnt, c267
+    !c267
+    !v267
+    v268 = call @sa_string_last_byte(buf, 4, 100, 512)
+    c268 = call @chk(v268, -1)
+    cnt = add cnt, c268
+    !c268
+    !v268
+    v269 = call @sa_string_last_byte(buf, 4, neg1, 512)
+    c269 = call @chk(v269, -1)
+    cnt = add cnt, c269
+    !c269
+    !v269
+    v270 = call @sa_string_last_byte(buf, 4, 0, neg1)
+    c270 = call @chk(v270, -1)
+    cnt = add cnt, c270
+    !c270
+    !v270
+    v271 = call @sa_string_last_byte(buf, 4, 1, neg1)
+    c271 = call @chk(v271, -1)
+    cnt = add cnt, c271
+    !c271
+    !v271
+    v272 = call @sa_string_last_byte(buf, 4, 3, neg1)
+    c272 = call @chk(v272, -1)
+    cnt = add cnt, c272
+    !c272
+    !v272
+    v273 = call @sa_string_last_byte(buf, 4, 5, neg1)
+    c273 = call @chk(v273, -1)
+    cnt = add cnt, c273
+    !c273
+    !v273
+    v274 = call @sa_string_last_byte(buf, 4, 100, neg1)
+    c274 = call @chk(v274, -1)
+    cnt = add cnt, c274
+    !c274
+    !v274
+    v275 = call @sa_string_last_byte(buf, 4, neg1, neg1)
+    c275 = call @chk(v275, -1)
+    cnt = add cnt, c275
+    !c275
+    !v275
+    v276 = call @sa_string_last_byte(buf, neg1, 100, 108)
+    c276 = call @chk(v276, -1)
+    cnt = add cnt, c276
+    !c276
+    !v276
+    store buf+0, 0 as u8
+    v277 = call @sa_string_last_byte(buf, 0, 0, 104)
+    c277 = call @chk(v277, -1)
+    cnt = add cnt, c277
+    !c277
+    !v277
+    v278 = call @sa_string_last_byte(buf, 0, 1, 104)
+    c278 = call @chk(v278, -1)
+    cnt = add cnt, c278
+    !c278
+    !v278
+    v279 = call @sa_string_last_byte(buf, 0, 3, 104)
+    c279 = call @chk(v279, -1)
+    cnt = add cnt, c279
+    !c279
+    !v279
+    v280 = call @sa_string_last_byte(buf, 0, 5, 104)
+    c280 = call @chk(v280, -1)
+    cnt = add cnt, c280
+    !c280
+    !v280
+    v281 = call @sa_string_last_byte(buf, 0, 100, 104)
+    c281 = call @chk(v281, -1)
+    cnt = add cnt, c281
+    !c281
+    !v281
+    v282 = call @sa_string_last_byte(buf, 0, neg1, 104)
+    c282 = call @chk(v282, -1)
+    cnt = add cnt, c282
+    !c282
+    !v282
+    v283 = call @sa_string_last_byte(buf, 0, 0, 108)
+    c283 = call @chk(v283, -1)
+    cnt = add cnt, c283
+    !c283
+    !v283
+    v284 = call @sa_string_last_byte(buf, 0, 1, 108)
+    c284 = call @chk(v284, -1)
+    cnt = add cnt, c284
+    !c284
+    !v284
+    v285 = call @sa_string_last_byte(buf, 0, 3, 108)
+    c285 = call @chk(v285, -1)
+    cnt = add cnt, c285
+    !c285
+    !v285
+    v286 = call @sa_string_last_byte(buf, 0, 5, 108)
+    c286 = call @chk(v286, -1)
+    cnt = add cnt, c286
+    !c286
+    !v286
+    v287 = call @sa_string_last_byte(buf, 0, 100, 108)
+    c287 = call @chk(v287, -1)
+    cnt = add cnt, c287
+    !c287
+    !v287
+    v288 = call @sa_string_last_byte(buf, 0, neg1, 108)
+    c288 = call @chk(v288, -1)
+    cnt = add cnt, c288
+    !c288
+    !v288
+    v289 = call @sa_string_last_byte(buf, 0, 0, 97)
+    c289 = call @chk(v289, -1)
+    cnt = add cnt, c289
+    !c289
+    !v289
+    v290 = call @sa_string_last_byte(buf, 0, 1, 97)
+    c290 = call @chk(v290, -1)
+    cnt = add cnt, c290
+    !c290
+    !v290
+    v291 = call @sa_string_last_byte(buf, 0, 3, 97)
+    c291 = call @chk(v291, -1)
+    cnt = add cnt, c291
+    !c291
+    !v291
+    v292 = call @sa_string_last_byte(buf, 0, 5, 97)
+    c292 = call @chk(v292, -1)
+    cnt = add cnt, c292
+    !c292
+    !v292
+    v293 = call @sa_string_last_byte(buf, 0, 100, 97)
+    c293 = call @chk(v293, -1)
+    cnt = add cnt, c293
+    !c293
+    !v293
+    v294 = call @sa_string_last_byte(buf, 0, neg1, 97)
+    c294 = call @chk(v294, -1)
+    cnt = add cnt, c294
+    !c294
+    !v294
+    v295 = call @sa_string_last_byte(buf, 0, 0, 0)
+    c295 = call @chk(v295, -1)
+    cnt = add cnt, c295
+    !c295
+    !v295
+    v296 = call @sa_string_last_byte(buf, 0, 1, 0)
+    c296 = call @chk(v296, -1)
+    cnt = add cnt, c296
+    !c296
+    !v296
+    v297 = call @sa_string_last_byte(buf, 0, 3, 0)
+    c297 = call @chk(v297, -1)
+    cnt = add cnt, c297
+    !c297
+    !v297
+    v298 = call @sa_string_last_byte(buf, 0, 5, 0)
+    c298 = call @chk(v298, -1)
+    cnt = add cnt, c298
+    !c298
+    !v298
+    v299 = call @sa_string_last_byte(buf, 0, 100, 0)
+    c299 = call @chk(v299, -1)
+    cnt = add cnt, c299
+    !c299
+    !v299
+    v300 = call @sa_string_last_byte(buf, 0, neg1, 0)
+    c300 = call @chk(v300, -1)
+    cnt = add cnt, c300
+    !c300
+    !v300
+    v301 = call @sa_string_last_byte(buf, 0, 0, 255)
+    c301 = call @chk(v301, -1)
+    cnt = add cnt, c301
+    !c301
+    !v301
+    v302 = call @sa_string_last_byte(buf, 0, 1, 255)
+    c302 = call @chk(v302, -1)
+    cnt = add cnt, c302
+    !c302
+    !v302
+    v303 = call @sa_string_last_byte(buf, 0, 3, 255)
+    c303 = call @chk(v303, -1)
+    cnt = add cnt, c303
+    !c303
+    !v303
+    v304 = call @sa_string_last_byte(buf, 0, 5, 255)
+    c304 = call @chk(v304, -1)
+    cnt = add cnt, c304
+    !c304
+    !v304
+    v305 = call @sa_string_last_byte(buf, 0, 100, 255)
+    c305 = call @chk(v305, -1)
+    cnt = add cnt, c305
+    !c305
+    !v305
+    v306 = call @sa_string_last_byte(buf, 0, neg1, 255)
+    c306 = call @chk(v306, -1)
+    cnt = add cnt, c306
+    !c306
+    !v306
+    v307 = call @sa_string_last_byte(buf, 0, 0, 120)
+    c307 = call @chk(v307, -1)
+    cnt = add cnt, c307
+    !c307
+    !v307
+    v308 = call @sa_string_last_byte(buf, 0, 1, 120)
+    c308 = call @chk(v308, -1)
+    cnt = add cnt, c308
+    !c308
+    !v308
+    v309 = call @sa_string_last_byte(buf, 0, 3, 120)
+    c309 = call @chk(v309, -1)
+    cnt = add cnt, c309
+    !c309
+    !v309
+    v310 = call @sa_string_last_byte(buf, 0, 5, 120)
+    c310 = call @chk(v310, -1)
+    cnt = add cnt, c310
+    !c310
+    !v310
+    v311 = call @sa_string_last_byte(buf, 0, 100, 120)
+    c311 = call @chk(v311, -1)
+    cnt = add cnt, c311
+    !c311
+    !v311
+    v312 = call @sa_string_last_byte(buf, 0, neg1, 120)
+    c312 = call @chk(v312, -1)
+    cnt = add cnt, c312
+    !c312
+    !v312
+    v313 = call @sa_string_last_byte(buf, 0, 0, 364)
+    c313 = call @chk(v313, -1)
+    cnt = add cnt, c313
+    !c313
+    !v313
+    v314 = call @sa_string_last_byte(buf, 0, 1, 364)
+    c314 = call @chk(v314, -1)
+    cnt = add cnt, c314
+    !c314
+    !v314
+    v315 = call @sa_string_last_byte(buf, 0, 3, 364)
+    c315 = call @chk(v315, -1)
+    cnt = add cnt, c315
+    !c315
+    !v315
+    v316 = call @sa_string_last_byte(buf, 0, 5, 364)
+    c316 = call @chk(v316, -1)
+    cnt = add cnt, c316
+    !c316
+    !v316
+    v317 = call @sa_string_last_byte(buf, 0, 100, 364)
+    c317 = call @chk(v317, -1)
+    cnt = add cnt, c317
+    !c317
+    !v317
+    v318 = call @sa_string_last_byte(buf, 0, neg1, 364)
+    c318 = call @chk(v318, -1)
+    cnt = add cnt, c318
+    !c318
+    !v318
+    v319 = call @sa_string_last_byte(buf, 0, 0, 512)
+    c319 = call @chk(v319, -1)
+    cnt = add cnt, c319
+    !c319
+    !v319
+    v320 = call @sa_string_last_byte(buf, 0, 1, 512)
+    c320 = call @chk(v320, -1)
+    cnt = add cnt, c320
+    !c320
+    !v320
+    v321 = call @sa_string_last_byte(buf, 0, 3, 512)
+    c321 = call @chk(v321, -1)
+    cnt = add cnt, c321
+    !c321
+    !v321
+    v322 = call @sa_string_last_byte(buf, 0, 5, 512)
+    c322 = call @chk(v322, -1)
+    cnt = add cnt, c322
+    !c322
+    !v322
+    v323 = call @sa_string_last_byte(buf, 0, 100, 512)
+    c323 = call @chk(v323, -1)
+    cnt = add cnt, c323
+    !c323
+    !v323
+    v324 = call @sa_string_last_byte(buf, 0, neg1, 512)
+    c324 = call @chk(v324, -1)
+    cnt = add cnt, c324
+    !c324
+    !v324
+    v325 = call @sa_string_last_byte(buf, 0, 0, neg1)
+    c325 = call @chk(v325, -1)
+    cnt = add cnt, c325
+    !c325
+    !v325
+    v326 = call @sa_string_last_byte(buf, 0, 1, neg1)
+    c326 = call @chk(v326, -1)
+    cnt = add cnt, c326
+    !c326
+    !v326
+    v327 = call @sa_string_last_byte(buf, 0, 3, neg1)
+    c327 = call @chk(v327, -1)
+    cnt = add cnt, c327
+    !c327
+    !v327
+    v328 = call @sa_string_last_byte(buf, 0, 5, neg1)
+    c328 = call @chk(v328, -1)
+    cnt = add cnt, c328
+    !c328
+    !v328
+    v329 = call @sa_string_last_byte(buf, 0, 100, neg1)
+    c329 = call @chk(v329, -1)
+    cnt = add cnt, c329
+    !c329
+    !v329
+    v330 = call @sa_string_last_byte(buf, 0, neg1, neg1)
+    c330 = call @chk(v330, -1)
+    cnt = add cnt, c330
+    !c330
+    !v330
+    v331 = call @sa_string_last_byte(buf, neg1, 100, 108)
+    c331 = call @chk(v331, -1)
+    cnt = add cnt, c331
+    !c331
+    !v331
+    store buf+0, 97 as u8
+    store buf+1, 98 as u8
+    store buf+2, 99 as u8
+    v332 = call @sa_string_last_byte(buf, 3, 0, 104)
+    c332 = call @chk(v332, -1)
+    cnt = add cnt, c332
+    !c332
+    !v332
+    v333 = call @sa_string_last_byte(buf, 3, 1, 104)
+    c333 = call @chk(v333, -1)
+    cnt = add cnt, c333
+    !c333
+    !v333
+    v334 = call @sa_string_last_byte(buf, 3, 3, 104)
+    c334 = call @chk(v334, -1)
+    cnt = add cnt, c334
+    !c334
+    !v334
+    v335 = call @sa_string_last_byte(buf, 3, 5, 104)
+    c335 = call @chk(v335, -1)
+    cnt = add cnt, c335
+    !c335
+    !v335
+    v336 = call @sa_string_last_byte(buf, 3, 100, 104)
+    c336 = call @chk(v336, -1)
+    cnt = add cnt, c336
+    !c336
+    !v336
+    v337 = call @sa_string_last_byte(buf, 3, neg1, 104)
+    c337 = call @chk(v337, -1)
+    cnt = add cnt, c337
+    !c337
+    !v337
+    v338 = call @sa_string_last_byte(buf, 3, 0, 108)
+    c338 = call @chk(v338, -1)
+    cnt = add cnt, c338
+    !c338
+    !v338
+    v339 = call @sa_string_last_byte(buf, 3, 1, 108)
+    c339 = call @chk(v339, -1)
+    cnt = add cnt, c339
+    !c339
+    !v339
+    v340 = call @sa_string_last_byte(buf, 3, 3, 108)
+    c340 = call @chk(v340, -1)
+    cnt = add cnt, c340
+    !c340
+    !v340
+    v341 = call @sa_string_last_byte(buf, 3, 5, 108)
+    c341 = call @chk(v341, -1)
+    cnt = add cnt, c341
+    !c341
+    !v341
+    v342 = call @sa_string_last_byte(buf, 3, 100, 108)
+    c342 = call @chk(v342, -1)
+    cnt = add cnt, c342
+    !c342
+    !v342
+    v343 = call @sa_string_last_byte(buf, 3, neg1, 108)
+    c343 = call @chk(v343, -1)
+    cnt = add cnt, c343
+    !c343
+    !v343
+    v344 = call @sa_string_last_byte(buf, 3, 0, 97)
+    c344 = call @chk(v344, -1)
+    cnt = add cnt, c344
+    !c344
+    !v344
+    v345 = call @sa_string_last_byte(buf, 3, 1, 97)
+    c345 = call @chk(v345, 0)
+    cnt = add cnt, c345
+    !c345
+    !v345
+    v346 = call @sa_string_last_byte(buf, 3, 3, 97)
+    c346 = call @chk(v346, 0)
+    cnt = add cnt, c346
+    !c346
+    !v346
+    v347 = call @sa_string_last_byte(buf, 3, 5, 97)
+    c347 = call @chk(v347, 0)
+    cnt = add cnt, c347
+    !c347
+    !v347
+    v348 = call @sa_string_last_byte(buf, 3, 100, 97)
+    c348 = call @chk(v348, 0)
+    cnt = add cnt, c348
+    !c348
+    !v348
+    v349 = call @sa_string_last_byte(buf, 3, neg1, 97)
+    c349 = call @chk(v349, -1)
+    cnt = add cnt, c349
+    !c349
+    !v349
+    v350 = call @sa_string_last_byte(buf, 3, 0, 0)
+    c350 = call @chk(v350, -1)
+    cnt = add cnt, c350
+    !c350
+    !v350
+    v351 = call @sa_string_last_byte(buf, 3, 1, 0)
+    c351 = call @chk(v351, -1)
+    cnt = add cnt, c351
+    !c351
+    !v351
+    v352 = call @sa_string_last_byte(buf, 3, 3, 0)
+    c352 = call @chk(v352, -1)
+    cnt = add cnt, c352
+    !c352
+    !v352
+    v353 = call @sa_string_last_byte(buf, 3, 5, 0)
+    c353 = call @chk(v353, -1)
+    cnt = add cnt, c353
+    !c353
+    !v353
+    v354 = call @sa_string_last_byte(buf, 3, 100, 0)
+    c354 = call @chk(v354, -1)
+    cnt = add cnt, c354
+    !c354
+    !v354
+    v355 = call @sa_string_last_byte(buf, 3, neg1, 0)
+    c355 = call @chk(v355, -1)
+    cnt = add cnt, c355
+    !c355
+    !v355
+    v356 = call @sa_string_last_byte(buf, 3, 0, 255)
+    c356 = call @chk(v356, -1)
+    cnt = add cnt, c356
+    !c356
+    !v356
+    v357 = call @sa_string_last_byte(buf, 3, 1, 255)
+    c357 = call @chk(v357, -1)
+    cnt = add cnt, c357
+    !c357
+    !v357
+    v358 = call @sa_string_last_byte(buf, 3, 3, 255)
+    c358 = call @chk(v358, -1)
+    cnt = add cnt, c358
+    !c358
+    !v358
+    v359 = call @sa_string_last_byte(buf, 3, 5, 255)
+    c359 = call @chk(v359, -1)
+    cnt = add cnt, c359
+    !c359
+    !v359
+    v360 = call @sa_string_last_byte(buf, 3, 100, 255)
+    c360 = call @chk(v360, -1)
+    cnt = add cnt, c360
+    !c360
+    !v360
+    v361 = call @sa_string_last_byte(buf, 3, neg1, 255)
+    c361 = call @chk(v361, -1)
+    cnt = add cnt, c361
+    !c361
+    !v361
+    v362 = call @sa_string_last_byte(buf, 3, 0, 120)
+    c362 = call @chk(v362, -1)
+    cnt = add cnt, c362
+    !c362
+    !v362
+    v363 = call @sa_string_last_byte(buf, 3, 1, 120)
+    c363 = call @chk(v363, -1)
+    cnt = add cnt, c363
+    !c363
+    !v363
+    v364 = call @sa_string_last_byte(buf, 3, 3, 120)
+    c364 = call @chk(v364, -1)
+    cnt = add cnt, c364
+    !c364
+    !v364
+    v365 = call @sa_string_last_byte(buf, 3, 5, 120)
+    c365 = call @chk(v365, -1)
+    cnt = add cnt, c365
+    !c365
+    !v365
+    v366 = call @sa_string_last_byte(buf, 3, 100, 120)
+    c366 = call @chk(v366, -1)
+    cnt = add cnt, c366
+    !c366
+    !v366
+    v367 = call @sa_string_last_byte(buf, 3, neg1, 120)
+    c367 = call @chk(v367, -1)
+    cnt = add cnt, c367
+    !c367
+    !v367
+    v368 = call @sa_string_last_byte(buf, 3, 0, 364)
+    c368 = call @chk(v368, -1)
+    cnt = add cnt, c368
+    !c368
+    !v368
+    v369 = call @sa_string_last_byte(buf, 3, 1, 364)
+    c369 = call @chk(v369, -1)
+    cnt = add cnt, c369
+    !c369
+    !v369
+    v370 = call @sa_string_last_byte(buf, 3, 3, 364)
+    c370 = call @chk(v370, -1)
+    cnt = add cnt, c370
+    !c370
+    !v370
+    v371 = call @sa_string_last_byte(buf, 3, 5, 364)
+    c371 = call @chk(v371, -1)
+    cnt = add cnt, c371
+    !c371
+    !v371
+    v372 = call @sa_string_last_byte(buf, 3, 100, 364)
+    c372 = call @chk(v372, -1)
+    cnt = add cnt, c372
+    !c372
+    !v372
+    v373 = call @sa_string_last_byte(buf, 3, neg1, 364)
+    c373 = call @chk(v373, -1)
+    cnt = add cnt, c373
+    !c373
+    !v373
+    v374 = call @sa_string_last_byte(buf, 3, 0, 512)
+    c374 = call @chk(v374, -1)
+    cnt = add cnt, c374
+    !c374
+    !v374
+    v375 = call @sa_string_last_byte(buf, 3, 1, 512)
+    c375 = call @chk(v375, -1)
+    cnt = add cnt, c375
+    !c375
+    !v375
+    v376 = call @sa_string_last_byte(buf, 3, 3, 512)
+    c376 = call @chk(v376, -1)
+    cnt = add cnt, c376
+    !c376
+    !v376
+    v377 = call @sa_string_last_byte(buf, 3, 5, 512)
+    c377 = call @chk(v377, -1)
+    cnt = add cnt, c377
+    !c377
+    !v377
+    v378 = call @sa_string_last_byte(buf, 3, 100, 512)
+    c378 = call @chk(v378, -1)
+    cnt = add cnt, c378
+    !c378
+    !v378
+    v379 = call @sa_string_last_byte(buf, 3, neg1, 512)
+    c379 = call @chk(v379, -1)
+    cnt = add cnt, c379
+    !c379
+    !v379
+    v380 = call @sa_string_last_byte(buf, 3, 0, neg1)
+    c380 = call @chk(v380, -1)
+    cnt = add cnt, c380
+    !c380
+    !v380
+    v381 = call @sa_string_last_byte(buf, 3, 1, neg1)
+    c381 = call @chk(v381, -1)
+    cnt = add cnt, c381
+    !c381
+    !v381
+    v382 = call @sa_string_last_byte(buf, 3, 3, neg1)
+    c382 = call @chk(v382, -1)
+    cnt = add cnt, c382
+    !c382
+    !v382
+    v383 = call @sa_string_last_byte(buf, 3, 5, neg1)
+    c383 = call @chk(v383, -1)
+    cnt = add cnt, c383
+    !c383
+    !v383
+    v384 = call @sa_string_last_byte(buf, 3, 100, neg1)
+    c384 = call @chk(v384, -1)
+    cnt = add cnt, c384
+    !c384
+    !v384
+    v385 = call @sa_string_last_byte(buf, 3, neg1, neg1)
+    c385 = call @chk(v385, -1)
+    cnt = add cnt, c385
+    !c385
+    !v385
+    v386 = call @sa_string_last_byte(buf, neg1, 100, 108)
+    c386 = call @chk(v386, -1)
+    cnt = add cnt, c386
+    !c386
+    !v386
+    store buf+0, 0 as u8
+    store buf+1, 255 as u8
+    store buf+2, 0 as u8
+    store buf+3, 255 as u8
+    v387 = call @sa_string_last_byte(buf, 4, 0, 104)
+    c387 = call @chk(v387, -1)
+    cnt = add cnt, c387
+    !c387
+    !v387
+    v388 = call @sa_string_last_byte(buf, 4, 1, 104)
+    c388 = call @chk(v388, -1)
+    cnt = add cnt, c388
+    !c388
+    !v388
+    v389 = call @sa_string_last_byte(buf, 4, 3, 104)
+    c389 = call @chk(v389, -1)
+    cnt = add cnt, c389
+    !c389
+    !v389
+    v390 = call @sa_string_last_byte(buf, 4, 5, 104)
+    c390 = call @chk(v390, -1)
+    cnt = add cnt, c390
+    !c390
+    !v390
+    v391 = call @sa_string_last_byte(buf, 4, 100, 104)
+    c391 = call @chk(v391, -1)
+    cnt = add cnt, c391
+    !c391
+    !v391
+    v392 = call @sa_string_last_byte(buf, 4, neg1, 104)
+    c392 = call @chk(v392, -1)
+    cnt = add cnt, c392
+    !c392
+    !v392
+    v393 = call @sa_string_last_byte(buf, 4, 0, 108)
+    c393 = call @chk(v393, -1)
+    cnt = add cnt, c393
+    !c393
+    !v393
+    v394 = call @sa_string_last_byte(buf, 4, 1, 108)
+    c394 = call @chk(v394, -1)
+    cnt = add cnt, c394
+    !c394
+    !v394
+    v395 = call @sa_string_last_byte(buf, 4, 3, 108)
+    c395 = call @chk(v395, -1)
+    cnt = add cnt, c395
+    !c395
+    !v395
+    v396 = call @sa_string_last_byte(buf, 4, 5, 108)
+    c396 = call @chk(v396, -1)
+    cnt = add cnt, c396
+    !c396
+    !v396
+    v397 = call @sa_string_last_byte(buf, 4, 100, 108)
+    c397 = call @chk(v397, -1)
+    cnt = add cnt, c397
+    !c397
+    !v397
+    v398 = call @sa_string_last_byte(buf, 4, neg1, 108)
+    c398 = call @chk(v398, -1)
+    cnt = add cnt, c398
+    !c398
+    !v398
+    v399 = call @sa_string_last_byte(buf, 4, 0, 97)
+    c399 = call @chk(v399, -1)
+    cnt = add cnt, c399
+    !c399
+    !v399
+    v400 = call @sa_string_last_byte(buf, 4, 1, 97)
+    c400 = call @chk(v400, -1)
+    cnt = add cnt, c400
+    !c400
+    !v400
+    v401 = call @sa_string_last_byte(buf, 4, 3, 97)
+    c401 = call @chk(v401, -1)
+    cnt = add cnt, c401
+    !c401
+    !v401
+    v402 = call @sa_string_last_byte(buf, 4, 5, 97)
+    c402 = call @chk(v402, -1)
+    cnt = add cnt, c402
+    !c402
+    !v402
+    v403 = call @sa_string_last_byte(buf, 4, 100, 97)
+    c403 = call @chk(v403, -1)
+    cnt = add cnt, c403
+    !c403
+    !v403
+    v404 = call @sa_string_last_byte(buf, 4, neg1, 97)
+    c404 = call @chk(v404, -1)
+    cnt = add cnt, c404
+    !c404
+    !v404
+    v405 = call @sa_string_last_byte(buf, 4, 0, 0)
+    c405 = call @chk(v405, -1)
+    cnt = add cnt, c405
+    !c405
+    !v405
+    v406 = call @sa_string_last_byte(buf, 4, 1, 0)
+    c406 = call @chk(v406, 0)
+    cnt = add cnt, c406
+    !c406
+    !v406
+    v407 = call @sa_string_last_byte(buf, 4, 3, 0)
+    c407 = call @chk(v407, 2)
+    cnt = add cnt, c407
+    !c407
+    !v407
+    v408 = call @sa_string_last_byte(buf, 4, 5, 0)
+    c408 = call @chk(v408, 2)
+    cnt = add cnt, c408
+    !c408
+    !v408
+    v409 = call @sa_string_last_byte(buf, 4, 100, 0)
+    c409 = call @chk(v409, 2)
+    cnt = add cnt, c409
+    !c409
+    !v409
+    v410 = call @sa_string_last_byte(buf, 4, neg1, 0)
+    c410 = call @chk(v410, -1)
+    cnt = add cnt, c410
+    !c410
+    !v410
+    v411 = call @sa_string_last_byte(buf, 4, 0, 255)
+    c411 = call @chk(v411, -1)
+    cnt = add cnt, c411
+    !c411
+    !v411
+    v412 = call @sa_string_last_byte(buf, 4, 1, 255)
+    c412 = call @chk(v412, -1)
+    cnt = add cnt, c412
+    !c412
+    !v412
+    v413 = call @sa_string_last_byte(buf, 4, 3, 255)
+    c413 = call @chk(v413, 1)
+    cnt = add cnt, c413
+    !c413
+    !v413
+    v414 = call @sa_string_last_byte(buf, 4, 5, 255)
+    c414 = call @chk(v414, 3)
+    cnt = add cnt, c414
+    !c414
+    !v414
+    v415 = call @sa_string_last_byte(buf, 4, 100, 255)
+    c415 = call @chk(v415, 3)
+    cnt = add cnt, c415
+    !c415
+    !v415
+    v416 = call @sa_string_last_byte(buf, 4, neg1, 255)
+    c416 = call @chk(v416, -1)
+    cnt = add cnt, c416
+    !c416
+    !v416
+    v417 = call @sa_string_last_byte(buf, 4, 0, 120)
+    c417 = call @chk(v417, -1)
+    cnt = add cnt, c417
+    !c417
+    !v417
+    v418 = call @sa_string_last_byte(buf, 4, 1, 120)
+    c418 = call @chk(v418, -1)
+    cnt = add cnt, c418
+    !c418
+    !v418
+    v419 = call @sa_string_last_byte(buf, 4, 3, 120)
+    c419 = call @chk(v419, -1)
+    cnt = add cnt, c419
+    !c419
+    !v419
+    v420 = call @sa_string_last_byte(buf, 4, 5, 120)
+    c420 = call @chk(v420, -1)
+    cnt = add cnt, c420
+    !c420
+    !v420
+    v421 = call @sa_string_last_byte(buf, 4, 100, 120)
+    c421 = call @chk(v421, -1)
+    cnt = add cnt, c421
+    !c421
+    !v421
+    v422 = call @sa_string_last_byte(buf, 4, neg1, 120)
+    c422 = call @chk(v422, -1)
+    cnt = add cnt, c422
+    !c422
+    !v422
+    v423 = call @sa_string_last_byte(buf, 4, 0, 364)
+    c423 = call @chk(v423, -1)
+    cnt = add cnt, c423
+    !c423
+    !v423
+    v424 = call @sa_string_last_byte(buf, 4, 1, 364)
+    c424 = call @chk(v424, -1)
+    cnt = add cnt, c424
+    !c424
+    !v424
+    v425 = call @sa_string_last_byte(buf, 4, 3, 364)
+    c425 = call @chk(v425, -1)
+    cnt = add cnt, c425
+    !c425
+    !v425
+    v426 = call @sa_string_last_byte(buf, 4, 5, 364)
+    c426 = call @chk(v426, -1)
+    cnt = add cnt, c426
+    !c426
+    !v426
+    v427 = call @sa_string_last_byte(buf, 4, 100, 364)
+    c427 = call @chk(v427, -1)
+    cnt = add cnt, c427
+    !c427
+    !v427
+    v428 = call @sa_string_last_byte(buf, 4, neg1, 364)
+    c428 = call @chk(v428, -1)
+    cnt = add cnt, c428
+    !c428
+    !v428
+    v429 = call @sa_string_last_byte(buf, 4, 0, 512)
+    c429 = call @chk(v429, -1)
+    cnt = add cnt, c429
+    !c429
+    !v429
+    v430 = call @sa_string_last_byte(buf, 4, 1, 512)
+    c430 = call @chk(v430, 0)
+    cnt = add cnt, c430
+    !c430
+    !v430
+    v431 = call @sa_string_last_byte(buf, 4, 3, 512)
+    c431 = call @chk(v431, 2)
+    cnt = add cnt, c431
+    !c431
+    !v431
+    v432 = call @sa_string_last_byte(buf, 4, 5, 512)
+    c432 = call @chk(v432, 2)
+    cnt = add cnt, c432
+    !c432
+    !v432
+    v433 = call @sa_string_last_byte(buf, 4, 100, 512)
+    c433 = call @chk(v433, 2)
+    cnt = add cnt, c433
+    !c433
+    !v433
+    v434 = call @sa_string_last_byte(buf, 4, neg1, 512)
+    c434 = call @chk(v434, -1)
+    cnt = add cnt, c434
+    !c434
+    !v434
+    v435 = call @sa_string_last_byte(buf, 4, 0, neg1)
+    c435 = call @chk(v435, -1)
+    cnt = add cnt, c435
+    !c435
+    !v435
+    v436 = call @sa_string_last_byte(buf, 4, 1, neg1)
+    c436 = call @chk(v436, -1)
+    cnt = add cnt, c436
+    !c436
+    !v436
+    v437 = call @sa_string_last_byte(buf, 4, 3, neg1)
+    c437 = call @chk(v437, 1)
+    cnt = add cnt, c437
+    !c437
+    !v437
+    v438 = call @sa_string_last_byte(buf, 4, 5, neg1)
+    c438 = call @chk(v438, 3)
+    cnt = add cnt, c438
+    !c438
+    !v438
+    v439 = call @sa_string_last_byte(buf, 4, 100, neg1)
+    c439 = call @chk(v439, 3)
+    cnt = add cnt, c439
+    !c439
+    !v439
+    v440 = call @sa_string_last_byte(buf, 4, neg1, neg1)
+    c440 = call @chk(v440, -1)
+    cnt = add cnt, c440
+    !c440
+    !v440
+    v441 = call @sa_string_last_byte(buf, neg1, 100, 108)
+    c441 = call @chk(v441, -1)
+    cnt = add cnt, c441
+    !c441
+    !v441
+    store buf+0, 120 as u8
+    store buf+1, 121 as u8
+    store buf+2, 122 as u8
+    store buf+3, 120 as u8
+    store buf+4, 121 as u8
+    store buf+5, 122 as u8
+    v442 = call @sa_string_last_byte(buf, 6, 0, 104)
+    c442 = call @chk(v442, -1)
+    cnt = add cnt, c442
+    !c442
+    !v442
+    v443 = call @sa_string_last_byte(buf, 6, 1, 104)
+    c443 = call @chk(v443, -1)
+    cnt = add cnt, c443
+    !c443
+    !v443
+    v444 = call @sa_string_last_byte(buf, 6, 3, 104)
+    c444 = call @chk(v444, -1)
+    cnt = add cnt, c444
+    !c444
+    !v444
+    v445 = call @sa_string_last_byte(buf, 6, 5, 104)
+    c445 = call @chk(v445, -1)
+    cnt = add cnt, c445
+    !c445
+    !v445
+    v446 = call @sa_string_last_byte(buf, 6, 100, 104)
+    c446 = call @chk(v446, -1)
+    cnt = add cnt, c446
+    !c446
+    !v446
+    v447 = call @sa_string_last_byte(buf, 6, neg1, 104)
+    c447 = call @chk(v447, -1)
+    cnt = add cnt, c447
+    !c447
+    !v447
+    v448 = call @sa_string_last_byte(buf, 6, 0, 108)
+    c448 = call @chk(v448, -1)
+    cnt = add cnt, c448
+    !c448
+    !v448
+    v449 = call @sa_string_last_byte(buf, 6, 1, 108)
+    c449 = call @chk(v449, -1)
+    cnt = add cnt, c449
+    !c449
+    !v449
+    v450 = call @sa_string_last_byte(buf, 6, 3, 108)
+    c450 = call @chk(v450, -1)
+    cnt = add cnt, c450
+    !c450
+    !v450
+    v451 = call @sa_string_last_byte(buf, 6, 5, 108)
+    c451 = call @chk(v451, -1)
+    cnt = add cnt, c451
+    !c451
+    !v451
+    v452 = call @sa_string_last_byte(buf, 6, 100, 108)
+    c452 = call @chk(v452, -1)
+    cnt = add cnt, c452
+    !c452
+    !v452
+    return cnt
+@case1(buf: ptr, nbuf: ptr, nullp: ptr, neg1: i64, neg5: i64) -> i64:
+L_ENTRY:
+    cnt = 0 as i64
+    v453 = call @sa_string_last_byte(buf, 6, neg1, 108)
+    c453 = call @chk(v453, -1)
+    cnt = add cnt, c453
+    !c453
+    !v453
+    v454 = call @sa_string_last_byte(buf, 6, 0, 97)
+    c454 = call @chk(v454, -1)
+    cnt = add cnt, c454
+    !c454
+    !v454
+    v455 = call @sa_string_last_byte(buf, 6, 1, 97)
+    c455 = call @chk(v455, -1)
+    cnt = add cnt, c455
+    !c455
+    !v455
+    v456 = call @sa_string_last_byte(buf, 6, 3, 97)
+    c456 = call @chk(v456, -1)
+    cnt = add cnt, c456
+    !c456
+    !v456
+    v457 = call @sa_string_last_byte(buf, 6, 5, 97)
+    c457 = call @chk(v457, -1)
+    cnt = add cnt, c457
+    !c457
+    !v457
+    v458 = call @sa_string_last_byte(buf, 6, 100, 97)
+    c458 = call @chk(v458, -1)
+    cnt = add cnt, c458
+    !c458
+    !v458
+    v459 = call @sa_string_last_byte(buf, 6, neg1, 97)
+    c459 = call @chk(v459, -1)
+    cnt = add cnt, c459
+    !c459
+    !v459
+    v460 = call @sa_string_last_byte(buf, 6, 0, 0)
+    c460 = call @chk(v460, -1)
+    cnt = add cnt, c460
+    !c460
+    !v460
+    v461 = call @sa_string_last_byte(buf, 6, 1, 0)
+    c461 = call @chk(v461, -1)
+    cnt = add cnt, c461
+    !c461
+    !v461
+    v462 = call @sa_string_last_byte(buf, 6, 3, 0)
+    c462 = call @chk(v462, -1)
+    cnt = add cnt, c462
+    !c462
+    !v462
+    v463 = call @sa_string_last_byte(buf, 6, 5, 0)
+    c463 = call @chk(v463, -1)
+    cnt = add cnt, c463
+    !c463
+    !v463
+    v464 = call @sa_string_last_byte(buf, 6, 100, 0)
+    c464 = call @chk(v464, -1)
+    cnt = add cnt, c464
+    !c464
+    !v464
+    v465 = call @sa_string_last_byte(buf, 6, neg1, 0)
+    c465 = call @chk(v465, -1)
+    cnt = add cnt, c465
+    !c465
+    !v465
+    v466 = call @sa_string_last_byte(buf, 6, 0, 255)
+    c466 = call @chk(v466, -1)
+    cnt = add cnt, c466
+    !c466
+    !v466
+    v467 = call @sa_string_last_byte(buf, 6, 1, 255)
+    c467 = call @chk(v467, -1)
+    cnt = add cnt, c467
+    !c467
+    !v467
+    v468 = call @sa_string_last_byte(buf, 6, 3, 255)
+    c468 = call @chk(v468, -1)
+    cnt = add cnt, c468
+    !c468
+    !v468
+    v469 = call @sa_string_last_byte(buf, 6, 5, 255)
+    c469 = call @chk(v469, -1)
+    cnt = add cnt, c469
+    !c469
+    !v469
+    v470 = call @sa_string_last_byte(buf, 6, 100, 255)
+    c470 = call @chk(v470, -1)
+    cnt = add cnt, c470
+    !c470
+    !v470
+    v471 = call @sa_string_last_byte(buf, 6, neg1, 255)
+    c471 = call @chk(v471, -1)
+    cnt = add cnt, c471
+    !c471
+    !v471
+    v472 = call @sa_string_last_byte(buf, 6, 0, 120)
+    c472 = call @chk(v472, -1)
+    cnt = add cnt, c472
+    !c472
+    !v472
+    v473 = call @sa_string_last_byte(buf, 6, 1, 120)
+    c473 = call @chk(v473, 0)
+    cnt = add cnt, c473
+    !c473
+    !v473
+    v474 = call @sa_string_last_byte(buf, 6, 3, 120)
+    c474 = call @chk(v474, 0)
+    cnt = add cnt, c474
+    !c474
+    !v474
+    v475 = call @sa_string_last_byte(buf, 6, 5, 120)
+    c475 = call @chk(v475, 3)
+    cnt = add cnt, c475
+    !c475
+    !v475
+    v476 = call @sa_string_last_byte(buf, 6, 100, 120)
+    c476 = call @chk(v476, 3)
+    cnt = add cnt, c476
+    !c476
+    !v476
+    v477 = call @sa_string_last_byte(buf, 6, neg1, 120)
+    c477 = call @chk(v477, -1)
+    cnt = add cnt, c477
+    !c477
+    !v477
+    v478 = call @sa_string_last_byte(buf, 6, 0, 364)
+    c478 = call @chk(v478, -1)
+    cnt = add cnt, c478
+    !c478
+    !v478
+    v479 = call @sa_string_last_byte(buf, 6, 1, 364)
+    c479 = call @chk(v479, -1)
+    cnt = add cnt, c479
+    !c479
+    !v479
+    v480 = call @sa_string_last_byte(buf, 6, 3, 364)
+    c480 = call @chk(v480, -1)
+    cnt = add cnt, c480
+    !c480
+    !v480
+    v481 = call @sa_string_last_byte(buf, 6, 5, 364)
+    c481 = call @chk(v481, -1)
+    cnt = add cnt, c481
+    !c481
+    !v481
+    v482 = call @sa_string_last_byte(buf, 6, 100, 364)
+    c482 = call @chk(v482, -1)
+    cnt = add cnt, c482
+    !c482
+    !v482
+    v483 = call @sa_string_last_byte(buf, 6, neg1, 364)
+    c483 = call @chk(v483, -1)
+    cnt = add cnt, c483
+    !c483
+    !v483
+    v484 = call @sa_string_last_byte(buf, 6, 0, 512)
+    c484 = call @chk(v484, -1)
+    cnt = add cnt, c484
+    !c484
+    !v484
+    v485 = call @sa_string_last_byte(buf, 6, 1, 512)
+    c485 = call @chk(v485, -1)
+    cnt = add cnt, c485
+    !c485
+    !v485
+    v486 = call @sa_string_last_byte(buf, 6, 3, 512)
+    c486 = call @chk(v486, -1)
+    cnt = add cnt, c486
+    !c486
+    !v486
+    v487 = call @sa_string_last_byte(buf, 6, 5, 512)
+    c487 = call @chk(v487, -1)
+    cnt = add cnt, c487
+    !c487
+    !v487
+    v488 = call @sa_string_last_byte(buf, 6, 100, 512)
+    c488 = call @chk(v488, -1)
+    cnt = add cnt, c488
+    !c488
+    !v488
+    v489 = call @sa_string_last_byte(buf, 6, neg1, 512)
+    c489 = call @chk(v489, -1)
+    cnt = add cnt, c489
+    !c489
+    !v489
+    v490 = call @sa_string_last_byte(buf, 6, 0, neg1)
+    c490 = call @chk(v490, -1)
+    cnt = add cnt, c490
+    !c490
+    !v490
+    v491 = call @sa_string_last_byte(buf, 6, 1, neg1)
+    c491 = call @chk(v491, -1)
+    cnt = add cnt, c491
+    !c491
+    !v491
+    v492 = call @sa_string_last_byte(buf, 6, 3, neg1)
+    c492 = call @chk(v492, -1)
+    cnt = add cnt, c492
+    !c492
+    !v492
+    v493 = call @sa_string_last_byte(buf, 6, 5, neg1)
+    c493 = call @chk(v493, -1)
+    cnt = add cnt, c493
+    !c493
+    !v493
+    v494 = call @sa_string_last_byte(buf, 6, 100, neg1)
+    c494 = call @chk(v494, -1)
+    cnt = add cnt, c494
+    !c494
+    !v494
+    v495 = call @sa_string_last_byte(buf, 6, neg1, neg1)
+    c495 = call @chk(v495, -1)
+    cnt = add cnt, c495
+    !c495
+    !v495
+    v496 = call @sa_string_last_byte(buf, neg1, 100, 108)
+    c496 = call @chk(v496, -1)
+    cnt = add cnt, c496
+    !c496
+    !v496
+    v497 = call @sa_string_last_byte(nullp, 5, 100, 108)
+    c497 = call @chk(v497, -1)
+    cnt = add cnt, c497
+    !c497
+    !v497
+    v498 = call @sa_string_last_byte(nullp, 0, 100, 108)
+    c498 = call @chk(v498, -1)
+    cnt = add cnt, c498
+    !c498
+    !v498
+    return cnt
+@main() -> i32:
+L_ENTRY:
+    cnt = 0 as i64
+    buf = alloc 128
+    nbuf = alloc 64
+    nullp = 0 as ptr
+    neg1 = sub 0, 1
+    neg5 = sub 0, 5
+    r0 = call @case0(buf, nbuf, nullp, neg1, neg5)
+    cnt = add cnt, r0
+    !r0
+    r1 = call @case1(buf, nbuf, nullp, neg1, neg5)
+    cnt = add cnt, r1
+    !r1
+    done = eq cnt, 498
+    br done -> L_OK, L_ERR
+L_OK:
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
