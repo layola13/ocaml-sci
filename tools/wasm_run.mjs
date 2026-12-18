@@ -192,6 +192,19 @@ const envTarget = {
         : Buffer.isBuffer(v) ? v.length : Buffer.byteLength(v));
     },
     sa_env_buffer_free(h) { handles.delete(Number(h)); return 0n; },
+    // io_buffer trio (unit 63b; interp fmt_buffers table, same
+    // Map and codes as env_buffer above)
+    sa_io_buffer_data(h) {
+      const v = handles.get(Number(h));
+      return v === undefined ? 0n
+        : hostAlloc(Buffer.isBuffer(v) ? v : Buffer.from(v, "utf8"));
+    },
+    sa_io_buffer_len(h) {
+      const v = handles.get(Number(h));
+      return BigInt(v === undefined ? 0
+        : Buffer.isBuffer(v) ? v.length : Buffer.byteLength(v));
+    },
+    sa_io_buffer_free(h) { handles.delete(Number(h)); return 0n; },
     sa_modstate_get_u64: (k) => modstate.get(k) ?? 0n,
     sa_modstate_set_u64(k, v) { modstate.set(k, v); return 0n; },
     sa_math_floor: Math.floor, sa_math_ceil: Math.ceil,
