@@ -2118,8 +2118,8 @@ export function makeNetEnv(H) {
   const optStore = new Map();     // handle -> Map(key -> BigInt)
   const sockoptBytes = new Map(); // "h:level:opt" -> Buffer
   const addrLists = new Map();    // h -> {addrs:[addrObj], idx}
-  let stdLastError = 0n;
-  const finishStd = (code) => { stdLastError = BigInt(code); return BigInt(code); };
+  // unit 57: std_last_error state is core-owned (shared with ext)
+  const finishStd = H.finishStd;
   const optSet = (h, key, v) => {
     let m = optStore.get(Number(h));
     if (!m) { m = new Map(); optStore.set(Number(h), m); }
@@ -2193,7 +2193,7 @@ export function makeNetEnv(H) {
     } catch { return 6n; }
   };
   Object.assign(env, {
-    sa_std_last_error: () => stdLastError,
+    sa_std_last_error: () => H.getStdLastError(),
     sa_std_net_error_code_from_status: (s) => BigInt(errFromStatus(Number(s))),
     sa_std_net_error_code_from_posix_errno: (e) => BigInt(errFromPosix(Number(e))),
     sa_std_net_error_code_from_wsa_error: (e) => BigInt(errFromWsa(Number(e))),

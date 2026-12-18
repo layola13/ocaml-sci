@@ -101,6 +101,11 @@ const fmtHandle = (text) => {
   handles.set(h, text);
   return BigInt(h);
 };
+// interp finish_std / std_last_error_state (unit 57: core-owned so
+// ext time family and net sa_std_* share one state, as in interp)
+let stdLastError = 0n;
+const finishStd = (code) => { stdLastError = BigInt(code); return BigInt(code); };
+const getStdLastError = () => stdLastError;
 let noteAllocSize = null; // ext realloc bookkeeping, set on ext load
 const hostMalloc = (n) => {
   const len = Math.max(0, Number(n));
@@ -229,6 +234,7 @@ const loadExt = () => {
   const H = {
     memBytes, memStr, hostAlloc, storeU64, storeU32, loadU64, loadU32,
     writeOut, callEntry, sleepMs, fmtHandle, hostMalloc, handles,
+    finishStd,
     allocHandle: () => nextHandle++, env, Z, OS, FS, fsFiles,
     getMemory: () => memory,
     // unit 41: process family rides the bridge worker (real
@@ -279,6 +285,7 @@ const loadNet = () => {
     loadU64,
     allocHandle: () => nextHandle++,
     allocFmt: (text) => fmtHandle(text),
+    finishStd, getStdLastError,
     callEntry,
     sleepMs,
     probeAlloc, probeEntry, probeDelete,

@@ -8,7 +8,7 @@ export function makeExtEnv(H) {
   const { memBytes, memStr, hostAlloc, storeU64, storeU32, loadU64,
           loadU32, writeOut, callEntry, sleepMs, fmtHandle,
           hostMalloc, handles, allocHandle, env, Z, OS, FS, fsFiles,
-          getMemory, procRpc } = H;
+          getMemory, procRpc, finishStd } = H;
   const memory = { get buffer() { return getMemory().buffer; } };
   const allocSizes = new Map();   // ptr(BigInt) -> length
   const chans = new Map();        // id -> {q:[], cap, closed}
@@ -18,6 +18,193 @@ export function makeExtEnv(H) {
         mpParsed = new Map(), mpBuilders = new Map(), tasksDone = new Set();
   let cbQueue = [];
   let mpBndCounter = 0;
+  // ---- time family (unit 57; interp civil_parts et al., all UTC,
+  // i64 wrap arithmetic mirrored with asIntN) ----
+  const W = (v) => BigInt.asIntN(64, v);
+  const divFloor = (a, b) => {
+    const q = a / b, r = a % b;
+    return (r !== 0n && ((r < 0n) !== (b < 0n))) ? q - 1n : q;
+  };
+  const modFloor = (a, b) => {
+    const r = a % b;
+    return (r !== 0n && ((r < 0n) !== (b < 0n))) ? r + b : r;
+  };
+  const civilParts = (ms) => {
+    const MPD = 86400000n;
+    let days = divFloor(ms, MPD);
+    let dayMs = modFloor(ms, MPD);
+    if (dayMs < 0n) { dayMs += MPD; days -= 1n; }
+    const z = W(days + 719468n);
+    const era = divFloor(z, 146097n);
+    const doe = W(z - W(era * 146097n));
+    const yoe = divFloor(
+      W(W(W(doe - divFloor(doe, 1460n)) + divFloor(doe, 36524n))
+        - divFloor(doe, 146096n)), 365n);
+    const y = W(yoe + W(era * 400n));
+    const doy = W(doe - W(W(W(yoe * 365n) + divFloor(yoe, 4n))
+      - divFloor(yoe, 100n)));
+    const mp = divFloor(W(W(5n * doy) + 2n), 153n);
+    const day = W(W(doy - divFloor(W(W(153n * mp) + 2n), 5n)) + 1n);
+    const month = mp < 10n ? mp + 3n : mp - 9n;
+    const year = month <= 2n ? W(y + 1n) : y;
+    const hour = divFloor(dayMs, 3600000n);
+    const minute = divFloor(modFloor(dayMs, 3600000n), 60000n);
+    const second = divFloor(modFloor(dayMs, 60000n), 1000n);
+    const milli = modFloor(dayMs, 1000n);
+    return [year, month, day, hour, minute, second, milli, days];
+  };
+  const daysFromCivil = (yIn, mIn, d) => {
+    const y = mIn <= 2n ? W(yIn - 1n) : yIn;
+    const era = divFloor(y, 400n);
+    const yoe = W(y - W(era * 400n));
+    const mp = modFloor(W(mIn - 3n), 12n);
+    const doy = W(divFloor(W(W(153n * mp) + 2n), 5n) + W(d - 1n));
+    const doe = W(W(W(yoe * 365n) + divFloor(yoe, 4n))
+      + W(doy - divFloor(yoe, 100n)));
+    return W(W(W(era * 146097n) + doe) - 719468n);
+  };
+  const padNum = (v, width) => {
+    const s = v.toString();
+    const neg = v < 0n;
+    const digits = neg ? s.slice(1) : s;
+    const curLen = digits.length + (neg ? 1 : 0);
+    const zeros = curLen < width ? "0".repeat(width - curLen) : "";
+    return neg ? "-" + zeros + digits : zeros + digits;
+  };
+  const isoFromMs = (ms) => {
+    const [year, month, day, hour, minute, second, milli] = civilParts(ms);
+    return padNum(year, 4) + "-" + padNum(month, 2) + "-" + padNum(day, 2)
+      + "T" + padNum(hour, 2) + ":" + padNum(minute, 2) + ":"
+      + padNum(second, 2) + "." + padNum(milli, 3) + "Z";
+  };
+  const finishParseIso = (year, month, day, hour, minute, second,
+                          milli, offsetMin) => {
+    if (month < 1n || month > 12n) return null;
+    const leap = modFloor(year, 4n) === 0n
+      && (modFloor(year, 100n) !== 0n || modFloor(year, 400n) === 0n);
+    const dim = [31n, leap ? 29n : 28n, 31n, 30n, 31n, 30n,
+                 31n, 31n, 30n, 31n, 30n, 31n][Number(month) - 1];
+    if (day < 1n || day > dim || hour > 23n || minute > 59n
+        || second > 59n) return null;
+    const days = daysFromCivil(year, month, day);
+    const total = W(W(W(W(W(days * 86400n) + W(hour * 3600n))
+      + W(W(minute * 60n) + second)) * 1000n) + milli);
+    return W(total - W(offsetMin * 60000n));
+  };
+  const parseIsoMs = (s) => {
+    const n = s.length;
+    let pos = 0;
+    const take = (k) => {
+      if (pos + k > n) return null;
+      let v = 0n;
+      for (let i = 0; i < k; i++) {
+        const c = s[pos + i];
+        if (c < "0" || c > "9") return null;
+        v = v * 10n + BigInt(c.charCodeAt(0) - 48);
+      }
+      pos += k;
+      return v;
+    };
+    const expect = (ch) => {
+      if (pos < n && s[pos] === ch) { pos++; return true; }
+      return false;
+    };
+    const year = take(4);
+    const month = expect("-") ? take(2) : null;
+    if (year === null || month === null) return null;
+    const day = expect("-") ? take(2) : null;
+    if (day === null) return null;
+    let hour = 0n, minute = 0n, second = 0n, milli = 0n, offsetMin = 0n;
+    let bad = false;
+    if (pos < n) {
+      if (s[pos] === "Z" || s[pos] === "z" || s[pos] === "+"
+          || s[pos] === "-") { /* zone directly */ }
+      else if (s[pos] !== "T" && s[pos] !== "t" && s[pos] !== " ")
+        bad = true;
+      else {
+        pos++;
+        const h = take(2);
+        if (h !== null && expect(":")) {
+          hour = h;
+          const mi = take(2);
+          if (mi !== null && expect(":")) {
+            minute = mi;
+            const sec = take(2);
+            if (sec !== null) {
+              second = sec;
+              if (pos < n && s[pos] === ".") {
+                pos++;
+                const fstart = pos;
+                while (pos < n && s[pos] >= "0" && s[pos] <= "9") pos++;
+                const flen = pos - fstart;
+                if (flen === 0 || flen > 3) bad = true;
+                else {
+                  let f = 0n;
+                  for (let i = fstart; i < pos; i++)
+                    f = f * 10n + BigInt(s.charCodeAt(i) - 48);
+                  milli = flen === 1 ? f * 100n
+                    : flen === 2 ? f * 10n : f;
+                }
+              }
+            } else bad = true;
+          } else bad = true;
+        } else bad = true;
+      }
+    }
+    if (bad) return null;
+    if (pos < n) {
+      if (s[pos] === "Z" || s[pos] === "z") pos++;
+      else if (s[pos] === "+" || s[pos] === "-") {
+        const neg = s[pos] === "-";
+        pos++;
+        const oh = take(2);
+        if (oh !== null && expect(":")) {
+          const om = take(2);
+          if (om !== null && oh <= 23n && om <= 59n) {
+            const v = oh * 60n + om;
+            offsetMin = neg ? -v : v;
+          } else bad = true;
+        } else bad = true;
+      } else bad = true;
+      if (bad || pos !== n) return null;
+    }
+    return finishParseIso(year, month, day, hour, minute, second,
+                          milli, offsetMin);
+  };
+  const timeSetField = (ms, field, value) => {
+    const [y0, mo0, d0, hour, minute, second, milli] = civilParts(ms);
+    let y = y0, mo = mo0, d = d0;
+    let tod = W(W(W(hour * 3600000n) + W(minute * 60000n))
+      + W(W(second * 1000n) + milli));
+    switch (field) {
+      case 0n: y = value; break;
+      case 1n: {
+        const tm = W(W(y0 * 12n) + value);
+        y = divFloor(tm, 12n);
+        mo = W(modFloor(tm, 12n) + 1n);
+        break;
+      }
+      case 2n: d = value; break;
+      case 3n:
+        tod = W(W(value * 3600000n) + modFloor(tod, 3600000n)); break;
+      case 4n:
+        tod = W(W(tod - modFloor(tod, 3600000n))
+          + W(W(value * 60000n) + modFloor(tod, 60000n))); break;
+      case 5n:
+        tod = W(W(tod - modFloor(tod, 60000n))
+          + W(W(value * 1000n) + modFloor(tod, 1000n))); break;
+      case 6n:
+        tod = W(W(tod - modFloor(tod, 1000n)) + value); break;
+      default: return ms;   // interp Not_found -> unchanged
+    }
+    const tm = W(W(y * 12n) + W(mo - 1n));
+    const y2 = divFloor(tm, 12n);
+    const m2 = W(modFloor(tm, 12n) + 1n);
+    const days = W(daysFromCivil(y2, m2, 1n) + W(d - 1n));
+    const totalDays = W(days + divFloor(tod, 86400000n));
+    const todNorm = W(tod - W(divFloor(tod, 86400000n) * 86400000n));
+    return W(W(W(totalDays * 86400n) * 1000n) + todNorm);
+  };
   // hostMalloc in core records sizes via this hook for realloc
   H.noteAllocSize = (p, len) => allocSizes.set(p, len);
   return {
@@ -49,6 +236,29 @@ export function makeExtEnv(H) {
         : Buffer.isBuffer(v) ? v.length : Buffer.byteLength(v));
     },
     sa_fmt_buffer_free(h) { handles.delete(Number(h)); return 0n; },
+    // time family (unit 57a; handles share the fmt table as in
+    // interp fmt_buffers, so fmt_buffer_* reads time handles too)
+    sa_time_get_full_year: (ms) => civilParts(ms)[0],
+    sa_time_get_month: (ms) => civilParts(ms)[1] - 1n,
+    sa_time_get_date: (ms) => civilParts(ms)[2],
+    sa_time_get_hours: (ms) => civilParts(ms)[3],
+    sa_time_get_minutes: (ms) => civilParts(ms)[4],
+    sa_time_get_seconds: (ms) => civilParts(ms)[5],
+    sa_time_get_milliseconds: (ms) => civilParts(ms)[6],
+    sa_time_get_day: (ms) => modFloor(civilParts(ms)[7] + 4n, 7n),
+    sa_time_set_field: (ms, field, value) => timeSetField(ms, field, value),
+    sa_time_iso_from_unix_ms: (ms) => fmtHandle(isoFromMs(ms)),
+    sa_time_parse_iso(ptr, len, out) {
+      if (out === 0n) return finishStd(1);
+      storeU64(out, 0n);
+      if (ptr === 0n && len !== 0n) return finishStd(1);
+      const text = len <= 0n ? ""
+        : memBytes(ptr, len).toString("latin1");
+      const ms = parseIsoMs(text);
+      if (ms === null) { storeU64(out, 0n); return finishStd(1); }
+      storeU64(out, BigInt.asUintN(64, ms));
+      return finishStd(0);
+    },
     // malloc family (hostAlloc-backed, leaked on free)
     malloc: (n) => hostMalloc(n),
     free() {},
