@@ -1114,6 +1114,10 @@ let emit_release ctx b r =
    sides become br_if to the claiming construct.  A claimed side
    wins over fallthrough (loop exit is the next segment but must
    br out of the loop, not fall into the back edge). *)
+(* push_cond negated: push the i32 branch condition, or its
+   negation when [negated] -- compare fusion inverts the opcode,
+   br/br_null drop an eqz, so a negated branch costs no extra
+   i32.eqz (unit 33) *)
 let emit_br2 ctx b seg_idx is_last t e push_cond =
   let fall_t = is_last && t = seg_idx + 1 && claim_depth ctx t = None in
   let fall_e = is_last && e = seg_idx + 1 && claim_depth ctx e = None in
@@ -1125,10 +1129,10 @@ let emit_br2 ctx b seg_idx is_last t e push_cond =
     match claim_depth ctx t with
     | Some d ->
         perf_audit.(8) <- perf_audit.(8) + 1;
-        push_cond ();
+        push_cond false;
         byte b 0x0d (* br_if *); uleb_int b d
     | None ->
-        push_cond ();
+        push_cond false;
         byte b 0x04; byte b 0x40; (* if *)
         incr ctx.nest;
         emit_jump ctx b t;
@@ -1139,12 +1143,10 @@ let emit_br2 ctx b seg_idx is_last t e push_cond =
     match claim_depth ctx e with
     | Some d ->
         perf_audit.(8) <- perf_audit.(8) + 1;
-        push_cond ();
-        byte b 0x45 (* i32.eqz *);
+        push_cond true;
         byte b 0x0d (* br_if *); uleb_int b d
     | None ->
-        push_cond ();
-        byte b 0x45 (* i32.eqz *);
+        push_cond true;
         byte b 0x04; byte b 0x40; (* if *)
         incr ctx.nest;
         emit_jump ctx b e;
@@ -1154,16 +1156,15 @@ let emit_br2 ctx b seg_idx is_last t e push_cond =
   else begin
     match (claim_depth ctx t, claim_depth ctx e) with
     | Some dt, Some de ->
-        push_cond ();
+        push_cond false;
         byte b 0x0d (* br_if *); uleb_int b dt;
         byte b 0x0c (* br *); uleb_int b de
     | Some dt, None ->
-        push_cond ();
+        push_cond false;
         byte b 0x0d (* br_if *); uleb_int b dt;
         emit_jump ctx b e
     | None, Some de ->
-        push_cond ();
-        byte b 0x45 (* i32.eqz *);
+        push_cond true;
         byte b 0x0d (* br_if *); uleb_int b de;
         emit_jump ctx b t
     | None, None ->
@@ -1179,7 +1180,7 @@ let emit_br2 ctx b seg_idx is_last t e push_cond =
           sleb b (Int64.of_int !(ctx.unit_of_seg).(t));
           byte b 0x41;
           sleb b (Int64.of_int !(ctx.unit_of_seg).(e));
-          push_cond ();
+          push_cond false;
           byte b 0x1b (* select *);
           set_local b ctx.pc_local;
           byte b 0x0c;
@@ -1210,6 +1211,15 @@ let cmp_opcode ctx op a =
   | Op_fcmp_gt -> Some (0x64, true)
   | Op_fcmp_ge -> Some (0x66, true)
   | _ -> None
+
+(* negated integer compare opcode: eq<->ne lt<->ge gt<->le *)
+let cmp_opcode_neg = function
+  | 0x51 -> 0x52 | 0x52 -> 0x51
+  | 0x53 -> 0x59 | 0x59 -> 0x53
+  | 0x54 -> 0x5a | 0x5a -> 0x54
+  | 0x55 -> 0x57 | 0x57 -> 0x55
+  | 0x56 -> 0x58 | 0x58 -> 0x56
+  | op -> op
 
 let emit_inst ctx b seg_idx is_last (inst : instruction) =
   match inst.body with
@@ -1346,16 +1356,17 @@ let emit_inst ctx b seg_idx is_last (inst : instruction) =
   | Br { cond; then_label; else_label } ->
       emit_br2 ctx b seg_idx is_last
         (segment_of ctx then_label) (segment_of ctx else_label)
-        (fun () ->
+        (fun negated ->
            emit_reg_as ctx b cond WI64;
            byte b 0x50 (* i64.eqz *);
-           byte b 0x45 (* i32.eqz *))
+           if not negated then byte b 0x45 (* i32.eqz *))
   | Br_null { reg; null_label; notnull_label } ->
       emit_br2 ctx b seg_idx is_last
         (segment_of ctx null_label) (segment_of ctx notnull_label)
-        (fun () ->
+        (fun negated ->
            emit_reg_as ctx b reg WI64;
-           byte b 0x50 (* i64.eqz *))
+           byte b 0x50 (* i64.eqz *);
+           if negated then byte b 0x45 (* i32.eqz *))
   | Call { dst; func; args } ->
       let callee = Hashtbl.find_opt ctx.lay.sig_of func in
       let idx =
@@ -2620,15 +2631,17 @@ let emit_consumer_slot ctx b seg_idx is_last consumer dst slot keep_stack =
   | Br { cond; then_label; else_label } when cond = dst ->
       emit_br2 ctx b seg_idx is_last
         (segment_of ctx then_label) (segment_of ctx else_label)
-        (fun () ->
+        (fun negated ->
            slot b WI64;
            byte b 0x50 (* i64.eqz *);
-           byte b 0x45 (* i32.eqz *));
+           if not negated then byte b 0x45 (* i32.eqz *));
       true
   | Br_null { reg; null_label; notnull_label } when reg = dst ->
       emit_br2 ctx b seg_idx is_last
         (segment_of ctx null_label) (segment_of ctx notnull_label)
-        (fun () -> slot b WI64; byte b 0x50 (* i64.eqz *));
+        (fun negated ->
+           slot b WI64; byte b 0x50 (* i64.eqz *);
+           if negated then byte b 0x45 (* i32.eqz *));
       true
   | Alloc { dst = c; size = Reg r; _ } when r = dst ->
       (match ctx.alloc_helper with
@@ -2760,11 +2773,18 @@ let emit_segment ctx b seg_idx uses seg =
                  emit_intervening ();
                  emit_br2 ctx b seg_idx (!j = n - 1)
                    (segment_of ctx then_label) (segment_of ctx else_label)
-                   (fun () ->
+                   (fun negated ->
                       let w = if is_float then WF64 else WI64 in
                       emit_value_as ctx b a w;
                       emit_value_as ctx b bop w;
-                      byte b opcode);
+                      if negated && not is_float then
+                        (* integer compare negation is exact;
+                           float is not (NaN), keep the eqz *)
+                        byte b (cmp_opcode_neg opcode)
+                      else begin
+                        byte b opcode;
+                        if negated then byte b 0x45 (* i32.eqz *)
+                      end);
                  true
              | None -> false)
         | _ -> false
@@ -3225,6 +3245,9 @@ let peephole_once (n_params : int) (s : string) : string =
           k := !k + 2
       | (0x41 | 0x42 | 0x43 | 0x44 | 0x20 | 0x23), Some (0x1a, _, _, _) ->
           (* unit 31: pure producer; drop deletes both *)
+          k := !k + 2
+      | 0x45, Some (0x45, _, _, _) ->
+          (* unit 33: i32.eqz; i32.eqz cancels *)
           k := !k + 2
       | (0x20 | 0x21 | 0x22), _ ->
           emit_local_op op (Int64.to_int operand);

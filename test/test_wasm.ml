@@ -1070,5 +1070,31 @@ L_ENTRY:
 |}
      in
      contains m "\xfc\x0a\x00\x00" && not (contains m "\xfc\x0c"));
+  (* unit 33 negated branch condition: an slt guard whose
+     fallthrough is the then side emits sge; br_if, no eqz *)
+  check "wasm negated cmp branch inverts opcode"
+    (let m =
+       emit
+         {|
+@f(x: i64) -> i64:
+L_ENTRY:
+    small = slt x, 2
+    br small -> L_BASE, L_REC
+L_BASE:
+    !small
+    return x
+L_REC:
+    !small
+    y = sub x, 1
+    r = call @f(y)
+    !y
+    return r
+@main() -> i32:
+L_ENTRY:
+    r = call @f(10)
+    return 0
+|}
+     in
+     contains m "\x59\x0d" && not (contains m "\x53\x45\x0d"));
   Printf.printf "wasm tests: %d passed, %d failed\n%!" !passed !failed;
   if !failed > 0 then exit 1
