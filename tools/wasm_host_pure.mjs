@@ -6872,5 +6872,30 @@ export function makePureEnv(H) {
     return BigInt(bytes.length);
   };
   Object.assign(env, { sa_b64dec: b64dec, sa_b64dec_simd: b64dec });
+  // ---- hex decode pair (unit 79b; interp try-wrapped:
+  // len>0 with null data or null out -> 0 before reading,
+  // pairs until invalid nibble or odd tail, len<=0 -> 0,
+  // any fault -> 0) ----
+  const hexdec = (data, len, out) => {
+    try {
+      const n = suI63(len);
+      if (n > 0 && BigInt(data) === 0n) return 0n;
+      if (n > 0 && BigInt(out) === 0n) return 0n;
+      const buf = n <= 0 ? Buffer.alloc(0) : memBytes(data, BigInt(n));
+      const nib = (c) =>
+        c >= 48 && c <= 57 ? c - 48 :
+        c >= 97 && c <= 102 ? c - 87 :
+        c >= 65 && c <= 70 ? c - 55 : -1;
+      const bytes = [];
+      for (let i = 0; i + 2 <= buf.length; i += 2) {
+        const hi = nib(buf[i]), lo = nib(buf[i + 1]);
+        if (hi < 0 || lo < 0) break;
+        bytes.push((hi << 4) | lo);
+      }
+      if (bytes.length > 0) writeMem(out, Buffer.from(bytes));
+      return BigInt(bytes.length);
+    } catch { return 0n; }
+  };
+  Object.assign(env, { sa_hexdec: hexdec, sa_hexdec_simd: hexdec });
   return env;
 }
