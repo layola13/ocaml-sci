@@ -1,0 +1,153 @@
+// pty read+write (unit 85b): cat echo+output round trip,
+// EOF read after /bin/true -> 0/n=0, bad-arg order mirror
+// (out null -> 1, out zeroed, buf null -> 1, absent -> 2,
+// read cap<=0 -> 0, write len<0 -> 6, len 0 -> 0).
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_pty_spawn(file: ptr, file_len: u64, argv: ptr, argv_len: u64, cols: u64, rows: u64, out: ptr) -> i32
+@extern sa_pty_read(h: u64, buf: ptr, cap: u64, out: ptr) -> i32
+@extern sa_pty_write(h: u64, buf: ptr, len: u64, out: ptr) -> i32
+@extern sa_pty_close(h: u64) -> i32
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@const CAT_P = utf8:"/bin/cat"
+@const TRUE_P = utf8:"/bin/true"
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_ENTRY:
+    cnt = 0
+    neg1 = sub 0, 1
+    out = alloc 64
+    seg = alloc 32
+    buf = alloc 256
+    nullp = 0 as ptr
+    store seg+0, &CAT_P as ptr
+    store seg+8, 8 as u64
+    r = call @sa_pty_spawn(&CAT_P, 8, seg, 1, 80, 24, out)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    h = load out+0 as u64
+    store buf+0, 97 as u8
+    store buf+1, 98 as u8
+    store buf+2, 10 as u8
+    store out+0, 777 as u64
+    r = call @sa_pty_write(h, buf, 3, out)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    n = load out+0 as u64
+    c = call @chk(n, 3)
+    cnt = add cnt, c
+    got = 0
+L_READ:
+    ge = sge got, 8
+    br ge -> L_READ_DONE, L_READ_GO
+L_READ_GO:
+    dst = ptr_add buf, got
+    cap = sub 64, got
+    r = call @sa_pty_read(h, dst, cap, out)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    n = load out+0 as u64
+    pos = sgt n, 0
+    c = call @chk(pos, 1)
+    cnt = add cnt, c
+    got = add got, n
+    jmp L_READ
+L_READ_DONE:
+    b0 = load buf+0 as u8
+    c = call @chk(b0, 97)
+    cnt = add cnt, c
+    b1 = load buf+1 as u8
+    c = call @chk(b1, 98)
+    cnt = add cnt, c
+    b2 = load buf+2 as u8
+    c = call @chk(b2, 13)
+    cnt = add cnt, c
+    b3 = load buf+3 as u8
+    c = call @chk(b3, 10)
+    cnt = add cnt, c
+    b4 = load buf+4 as u8
+    c = call @chk(b4, 97)
+    cnt = add cnt, c
+    b5 = load buf+5 as u8
+    c = call @chk(b5, 98)
+    cnt = add cnt, c
+    r = call @sa_pty_close(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_pty_read(h, buf, 64, out)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    n = load out+0 as u64
+    c = call @chk(n, 0)
+    cnt = add cnt, c
+    r = call @sa_pty_write(h, buf, 3, out)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    store seg+0, &TRUE_P as ptr
+    store seg+8, 9 as u64
+    r = call @sa_pty_spawn(&TRUE_P, 9, seg, 1, 80, 24, out)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    h = load out+0 as u64
+    store out+0, 777 as u64
+    r = call @sa_pty_read(h, buf, 64, out)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    n = load out+0 as u64
+    c = call @chk(n, 0)
+    cnt = add cnt, c
+    store out+0, 777 as u64
+    r = call @sa_pty_read(h, buf, 0, out)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    n = load out+0 as u64
+    c = call @chk(n, 0)
+    cnt = add cnt, c
+    r = call @sa_pty_read(h, buf, neg1, out)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    store out+0, 777 as u64
+    r = call @sa_pty_write(h, buf, 0, out)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    n = load out+0 as u64
+    c = call @chk(n, 0)
+    cnt = add cnt, c
+    r = call @sa_pty_write(h, buf, neg1, out)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    r = call @sa_pty_read(h, nullp, 64, out)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    r = call @sa_pty_write(h, nullp, 3, out)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    r = call @sa_pty_read(999, nullp, 64, out)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    r = call @sa_pty_read(h, buf, 64, nullp)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    r = call @sa_pty_write(h, buf, 3, nullp)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    r = call @sa_pty_close(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    done = sge cnt, 30
+    br done -> L_OK, L_ERR
+L_OK:
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1

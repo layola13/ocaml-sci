@@ -387,6 +387,41 @@ for line in sys.stdin:
             next_id += 1
             ptys[wid] = {"master": master, "pid": pid}
             out = {"status": 0, "id": wid, "pid": pid}
+        elif op == "read":
+            p = ptys.get(req["id"])
+            if p is None:
+                out = {"status": 2}
+            else:
+                try:
+                    data = os.read(p["master"], min(req["cap"], 65536))
+                    out = {"status": 0,
+                           "data": base64.b64encode(data).decode()}
+                except OSError as e:
+                    if e.errno in (errno.EIO, errno.EINTR):
+                        out = {"status": 0, "data": ""}
+                    else:
+                        out = {"status": 6}
+        elif op == "write":
+            p = ptys.get(req["id"])
+            if p is None:
+                out = {"status": 2}
+            else:
+                data = b64d(req["data"])
+                written = 0
+                status = 0
+                while written < len(data):
+                    try:
+                        n = os.write(p["master"], data[written:])
+                    except OSError as e:
+                        if e.errno == errno.EINTR:
+                            continue
+                        status = 6
+                        break
+                    if n <= 0:
+                        status = 6
+                        break
+                    written += n
+                out = {"status": status, "n": written}
         elif op == "winsize":
             p = ptys.get(req["id"])
             if p is None:

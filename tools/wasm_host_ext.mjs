@@ -2336,6 +2336,49 @@ export function makeExtEnv(H) {
               storeU32(out, p.pid);
               return 0n;
             },
+            // unit 85b: read+write. interp: out null -> 1, out
+            // u64 zeroed, buf null -> 1, absent -> 2; read
+            // cap <= 0 -> 0 (n stays 0), single read capped
+            // 65536, EIO/EINTR -> 0 with n=0, other io -> 6;
+            // write len < 0 -> 6, len 0 -> 0, loop until all
+            // written, partial count stored even on failure
+            // -> 6. Blocking like interp; bridge rpc cap
+            // 120s where interp blocks forever (disclosed).
+            sa_pty_read(h, buf, cap, out) {
+              if (out === 0n) return 1n;
+              storeU64(out, 0n);
+              if (buf === 0n) return 1n;
+              const p = ptys.get(hid(h));
+              if (!p) return 2n;
+              const capI = BigInt.asIntN(63, BigInt(cap));
+              if (capI <= 0n) return 0n;
+              const r = ptyRpc({ op: "read", id: p.wid,
+                                 cap: Number(capI) });
+              if (!r || r.status !== 0) return 6n;
+              const data = Buffer.from(r.data || "", "base64");
+              if (data.length)
+                new Uint8Array(memory.buffer).set(data, Number(buf));
+              storeU64(out, BigInt(data.length));
+              return 0n;
+            },
+            sa_pty_write(h, buf, len, out) {
+              if (out === 0n) return 1n;
+              storeU64(out, 0n);
+              if (buf === 0n) return 1n;
+              const p = ptys.get(hid(h));
+              if (!p) return 2n;
+              const lenI = BigInt.asIntN(63, BigInt(len));
+              if (lenI < 0n) return 6n;
+              if (lenI === 0n) return 0n;
+              let data;
+              try { data = memBytes(buf, lenI); }
+              catch { return 6n; }
+              const r = ptyRpc({ op: "write", id: p.wid,
+                                 data: data.toString("base64") });
+              if (!r || r.n === undefined) return 6n;
+              storeU64(out, BigInt(r.n));
+              return r.status === 0 ? 0n : 6n;
+            },
             sa_pty_winsize(h, colsOut, rowsOut) {
               if (colsOut === 0n || rowsOut === 0n) return 1n;
               const p = ptys.get(hid(h));
