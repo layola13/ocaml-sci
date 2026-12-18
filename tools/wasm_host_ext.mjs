@@ -338,6 +338,23 @@ export function makeExtEnv(H) {
       return BigInt(h);
     } catch { return 0n; }
   };
+  // unit 70d string_to helper (see sa_string_to_* below).
+  const stringToCase = (ptr, len, upper) => {
+    const n = Number(BigInt.asIntN(63, BigInt(len)));
+    if (n > 0 && BigInt(ptr) === 0n) return 0n;
+    try {
+      const s = n <= 0 ? Buffer.alloc(0)
+        : Buffer.from(memBytes(ptr, BigInt(n)));
+      for (let i = 0; i < s.length; i++) {
+        const b = s[i];
+        if (upper && b >= 97 && b <= 122) s[i] = b - 32;
+        else if (!upper && b >= 65 && b <= 90) s[i] = b + 32;
+      }
+      const h = allocHandle();
+      handles.set(h, s);
+      return BigInt(h);
+    } catch { return 0n; }
+  };
   return {
     // fmt family (interp fmt_new handles)
     sa_fmt_i64(v, base) {
@@ -416,6 +433,16 @@ export function makeExtEnv(H) {
     },
     sa_string_pad_end(ptr, len, target, pptr, plen) {
       return stringPad(ptr, len, target, pptr, plen, false);
+    },
+    // string_to family (unit 70d; interp fmt_new handles, ext
+    // like string_pad). ASCII letters only, every other byte
+    // unchanged (no locale/Unicode folding); len <= 0 is the
+    // empty handle even for null ptr; null/bad ptr len > 0 -> 0.
+    sa_string_to_lower_ascii(ptr, len) {
+      return stringToCase(ptr, len, false);
+    },
+    sa_string_to_upper_ascii(ptr, len) {
+      return stringToCase(ptr, len, true);
     },
     // time family (unit 57a; handles share the fmt table as in
     // interp fmt_buffers, so fmt_buffer_* reads time handles too)
