@@ -1079,15 +1079,11 @@ async function sftpWriteFile(sf, path, data) {
   if (failure) throw failure;
 }
 async function sftpStat(sf, path) {
-  // STAT is 17 on the wire (REALPATH is 16, ATTRS 105); interp
-  // sends 16 and expects 104, which only works against servers
-  // that answer its realpath-shaped request with NAME. Send the
-  // correct opcode, accept both reply codes (disclosed).
+  // STAT is 17 on the wire (REALPATH is 16, ATTRS 105).  Interp
+  // used to send 16/expect 104; fixed there too per Muse DM 63085.
   const { typ, reader } = await sf.call(17, [strBuf(path)]);
   if (typ === 101) throw new SshError(3, "sftp stat miss");
-  // ATTRS is 105 on the wire; interp expects 104 (its defect),
-  // accept both so real sftp-servers work too (disclosed)
-  if (typ !== 104 && typ !== 105) throw ioErr("sftp stat response");
+  if (typ !== 105) throw ioErr("sftp stat response");
   const flags = reader.u32();
   let size = 0n, perm = 0;
   if (flags & 1) {
@@ -1721,9 +1717,7 @@ async function handle(req) {
                 : root + "/" + path.replace(/^\/+/, "");
               const st = fs.statSync(full);
               const perm = st.isDirectory() ? 0o040755 : 0o100644;
-              const attrsTyp =
-                ss.sess.peerVersion.includes("OpenSSH") ? 105 : 104;
-              await sendPkt(build(attrsTyp, [u32buf(id), u32buf(1 | 4),
+              await sendPkt(build(105, [u32buf(id), u32buf(1 | 4),
                 ...u64Parts(st.size), u32buf(perm)]));
             } else {
               await sendPkt(statusPkt(id, 8));
