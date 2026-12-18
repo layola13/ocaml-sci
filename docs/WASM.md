@@ -724,3 +724,23 @@ ed25519_public 209 检查双路 ok。
 缺口 190→182，普查 1942/1942，
 test_wasm 76/76。
 详见 RESULT-WASM-UNIT65.md。
+
+单元 66 完整度续：crypto 四合
+hmac_sha1 2 + hmac_sha256 2 +
+rsa_pkcs1 2 + x509_subject 2 清。
+hmac 入 pure（node createHmac，
+raw/hex，len<=0 读空，hex 先存
+out_len 后 cap→9）；rsa_pkcs1 入
+pure（hash_alg 0/1/2 DigestInfo，
+SPKI/PKCS#1 公钥、PKCS#8/PKCS#1
+私钥自动识别，k>512 或过小→1，
+slen!=k/s>=n→0 valid 0，BigInt
+modexp）；x509_subject 入 pure
+（subject 全 TLV、CN 值内容，
+无 CN→3，CN tag 限
+UTF8/Printable/IA5/Teletex）。
+hmac_sha1 221 + hmac_sha256 341 +
+rsa_pkcs1 328 + x509_subject 185
+检查双路 ok。缺口 182→174，
+普查 1942/1942，test_wasm 76/76。
+详见 RESULT-WASM-UNIT66.md。
