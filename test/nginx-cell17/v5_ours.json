@@ -1,0 +1,210 @@
+[
+ {
+  "case": "sum_eq_len_ov",
+  "code": 206,
+  "cr": null,
+  "ct": "multipart/byteranges; boundary=00000000000000000004",
+  "cl": "5207",
+  "blen": 5207
+ },
+ {
+  "case": "sum_over_dup",
+  "code": 200,
+  "cr": null,
+  "ct": "text/plain",
+  "cl": "5000",
+  "blen": 5000
+ },
+ {
+  "case": "sum_over_triple",
+  "code": 200,
+  "cr": null,
+  "ct": "text/plain",
+  "cl": "5000",
+  "blen": 5000
+ },
+ {
+  "case": "sum_eq_len_adj",
+  "code": 206,
+  "cr": null,
+  "ct": "multipart/byteranges; boundary=00000000000000000005",
+  "cl": "5207",
+  "blen": 5207
+ },
+ {
+  "case": "zero_abc",
+  "code": 416,
+  "cr": "bytes */0",
+  "ct": "text/html",
+  "cl": "206",
+  "blen": 206
+ },
+ {
+  "case": "zero_unsat",
+  "code": 416,
+  "cr": "bytes */0",
+  "ct": "text/html",
+  "cl": "206",
+  "blen": 206
+ },
+ {
+  "case": "zero_rev",
+  "code": 416,
+  "cr": "bytes */0",
+  "ct": "text/html",
+  "cl": "206",
+  "blen": 206
+ },
+ {
+  "case": "ifrange_mismatch_invalid",
+  "code": 200,
+  "cr": null,
+  "ct": "text/plain",
+  "cl": "5000",
+  "blen": 5000
+ },
+ {
+  "case": "ifrange_mismatch_unsatmulti",
+  "code": 200,
+  "cr": null,
+  "ct": "text/plain",
+  "cl": "5000",
+  "blen": 5000
+ },
+ {
+  "case": "ifrange_match_invalid",
+  "code": 416,
+  "cr": "bytes */5000",
+  "ct": "text/html",
+  "cl": "206",
+  "blen": 206
+ },
+ {
+  "case": "head_unsat",
+  "code": 416,
+  "cr": "bytes */5000",
+  "ct": "text/html",
+  "cl": "206",
+  "blen": 0
+ },
+ {
+  "case": "head_invalid",
+  "code": 416,
+  "cr": "bytes */5000",
+  "ct": "text/html",
+  "cl": "206",
+  "blen": 0
+ },
+ {
+  "case": "head_sum_over",
+  "code": 200,
+  "cr": null,
+  "ct": "text/plain",
+  "cl": "5000",
+  "blen": 0
+ },
+ {
+  "case": "get_sum_over_body",
+  "code": 200,
+  "cr": null,
+  "ct": "text/plain",
+  "cl": "5000",
+  "blen": 5000
+ },
+ {
+  "case": "range_twice_hdr",
+  "code": 206,
+  "cr": "bytes 0-9/5000",
+  "ct": "text/plain",
+  "cl": "10",
+  "blen": 10
+ },
+ {
+  "case": "suf_then_open",
+  "code": 206,
+  "cr": null,
+  "ct": "multipart/byteranges; boundary=00000000000000000008",
+  "cl": "225",
+  "blen": 225
+ },
+ {
+  "case": "open_then_suf",
+  "code": 206,
+  "cr": null,
+  "ct": "multipart/byteranges; boundary=00000000000000000006",
+  "cl": "225",
+  "blen": 225
+ },
+ {
+  "case": "elem_5dash_space_comma",
+  "code": 200,
+  "cr": null,
+  "ct": "text/plain",
+  "cl": "5000",
+  "blen": 5000
+ },
+ {
+  "case": "unit_bytesx",
+  "code": 200,
+  "cr": null,
+  "ct": "text/plain",
+  "cl": "5000",
+  "blen": 5000
+ },
+ {
+  "case": "unit_byte",
+  "code": 200,
+  "cr": null,
+  "ct": "text/plain",
+  "cl": "5000",
+  "blen": 5000
+ },
+ {
+  "case": "eq_only",
+  "code": 200,
+  "cr": null,
+  "ct": "text/plain",
+  "cl": "5000",
+  "blen": 5000
+ },
+ {
+  "case": "bytes_eq_eq",
+  "code": 416,
+  "cr": "bytes */5000",
+  "ct": "text/html",
+  "cl": "206",
+  "blen": 206
+ },
+ {
+  "case": "dash_in_end",
+  "code": 416,
+  "cr": "bytes */5000",
+  "ct": "text/html",
+  "cl": "206",
+  "blen": 206
+ },
+ {
+  "case": "suf_huge_ok",
+  "code": 206,
+  "cr": "bytes 0-4999/5000",
+  "ct": "text/plain",
+  "cl": "5000",
+  "blen": 5000
+ },
+ {
+  "case": "suf_ovf",
+  "code": 416,
+  "cr": "bytes */5000",
+  "ct": "text/html",
+  "cl": "206",
+  "blen": 206
+ },
+ {
+  "case": "start_ovf_zeros",
+  "code": 416,
+  "cr": "bytes */5000",
+  "ct": "text/html",
+  "cl": "206",
+  "blen": 206
+ }
+]
