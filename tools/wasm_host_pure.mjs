@@ -5796,5 +5796,71 @@ export function makePureEnv(H) {
       } catch { return 3n; }
     },
   });
+  // ---- string_index family (unit 61b; interp sa_string_index_*) ----
+  // Byte search mirroring interp str_index_of_impl (no JS
+  // indexOf): start = min(from, hay_len); empty needle returns
+  // start (negative from returns itself); needle longer than
+  // hay or start past last position -> -1; negative from with
+  // a non-empty needle raises in interp (negative index) ->
+  // -1. fold is ASCII A-Z only, both sides. index_rel/index_byte
+  // return position relative to from and pre-check from > hlen
+  // (the length argument, before reading) -> -1; index_byte
+  // masks byte to low 8 bits. Bad ptr with len > 0 -> -1;
+  // len <= 0 reads empty even for null ptr. stat always 0.
+  const siFold = (b) => (b >= 65 && b <= 90 ? b + 32 : b);
+  const siIndexOf = (hay, ndl, from, fold) => {
+    const hl = hay.length, nl = ndl.length;
+    const start = Math.min(from, hl);
+    if (nl === 0) return start;
+    if (nl > hl || start > hl - nl) return -1;
+    if (start < 0) throw new Error("negative index");
+    for (let i = start; i <= hl - nl; i++) {
+      let ok = true;
+      for (let j = 0; j < nl; j++) {
+        const a = hay[i + j], b = ndl[j];
+        if ((fold ? siFold(a) : a) !== (fold ? siFold(b) : b)) {
+          ok = false; break;
+        }
+      }
+      if (ok) return i;
+    }
+    return -1;
+  };
+  Object.assign(env, {
+    sa_string_index_stat() { return 0n; },
+    sa_string_index_of(hptr, hlen, nptr, nlen, from) {
+      try {
+        return BigInt(siIndexOf(suBytes(hptr, hlen),
+                                suBytes(nptr, nlen), suI63(from), false));
+      } catch { return -1n; }
+    },
+    sa_string_index_of_fold(hptr, hlen, nptr, nlen, from) {
+      try {
+        return BigInt(siIndexOf(suBytes(hptr, hlen),
+                                suBytes(nptr, nlen), suI63(from), true));
+      } catch { return -1n; }
+    },
+    sa_string_index_rel(hptr, hlen, nptr, nlen, from, fold) {
+      const f = suI63(from);
+      if (f > suI63(hlen)) return -1n;
+      try {
+        const r = siIndexOf(suBytes(hptr, hlen), suBytes(nptr, nlen),
+                            f, BigInt(fold) !== 0n);
+        return BigInt(r < 0 ? -1 : r - f);
+      } catch { return -1n; }
+    },
+    sa_string_index_byte(hptr, hlen, from, byte) {
+      const f = suI63(from);
+      if (f > suI63(hlen)) return -1n;
+      try {
+        const hay = suBytes(hptr, hlen);
+        const b = Number(BigInt.asUintN(8, BigInt(byte)));
+        if (f < 0) throw new Error("negative index");
+        for (let i = f; i < hay.length; i++)
+          if (hay[i] === b) return BigInt(i - f);
+        return -1n;
+      } catch { return -1n; }
+    },
+  });
   return env;
 }
