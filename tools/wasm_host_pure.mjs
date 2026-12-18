@@ -7112,6 +7112,137 @@ export function makePureEnv(H) {
       } catch { return 1n; }
     },
   });
+  // ---- x509 validity + unicode pair (unit 84d) ----
+  // validity (cert,clen,nb_out,na_out): either out null
+  // -> 1; UTCTime yy<50 -> 20yy else 19yy, GeneralizedTime
+  // full year, both Z-only exact length, field ranges
+  // mo 1..12 dy 1..31 hh<=23 mi<=59 ss<=60, Hinnant
+  // days-from-civil, i64 unix seconds stored.
+  // unicode normalize (ptr,len,form,out,cap) -> needed:
+  // len<=0 -> 0 before form validation; form 0..3 =
+  // NFC/NFD/NFKC/NFKD else Panic 1402; strict UTF-8
+  // (overlong/surrogate/>U+10FFFF rejected) else Panic
+  // 1402; cap >= needed and out non-null writes, else
+  // writes nothing, needed returned either way. Node
+  // String.normalize; Unicode data version may differ
+  // from interp tables on newly-assigned codepoints.
+  const x509DaysFromCivil = (y0, m, d) => {
+    const y = m <= 2 ? y0 - 1 : y0;
+    const era = y >= 0 ? Math.floor(y / 400)
+                       : -Math.floor((-y + 399) / 400);
+    const yoe = y - era * 400;
+    const mp = m > 2 ? m - 3 : m + 9;
+    const doy = Math.floor((153 * mp + 2) / 5) + d - 1;
+    const doe = yoe * 365 + Math.floor(yoe / 4) -
+      Math.floor(yoe / 100) + doy;
+    return era * 146097 + doe - 719468;
+  };
+  const x509ParseUint = (b) => {
+    if (b.length === 0) return null;
+    let v = 0;
+    for (const c of b) {
+      if (c < 48 || c > 57) return null;
+      v = v * 10 + c - 48;
+    }
+    return v;
+  };
+  const x509ParseTime = (e) => {
+    const b = e.content;
+    let year, rest;
+    if (e.tag === 0x17) {
+      if (b.length !== 13 || b[12] !== 90) return null;
+      const yy = x509ParseUint(b.subarray(0, 2));
+      if (yy === null) return null;
+      year = yy < 50 ? 2000 + yy : 1900 + yy;
+      rest = b.subarray(2, 12);
+    } else if (e.tag === 0x18) {
+      if (b.length !== 15 || b[14] !== 90) return null;
+      year = x509ParseUint(b.subarray(0, 4));
+      if (year === null) return null;
+      rest = b.subarray(4, 14);
+    } else return null;
+    const f = [0, 2, 4, 6, 8].map(
+      (i) => x509ParseUint(rest.subarray(i, i + 2)));
+    if (f.some((x) => x === null)) return null;
+    const [mo, dy, hh, mi, ss] = f;
+    if (mo < 1 || mo > 12 || dy < 1 || dy > 31 || hh > 23 ||
+        mi > 59 || ss > 60) return null;
+    return BigInt(x509DaysFromCivil(year, mo, dy) * 86400 +
+                  hh * 3600 + mi * 60 + ss);
+  };
+  const uniPanic = (msg) => {
+    writeSync(2, `PANIC: code=1402 ${msg}\n`);
+    throw { __wasm_exit: 128 + (1402 & 0x7f) };
+  };
+  const utf8StrictDecode = (buf) => {
+    // returns JS string or null, interp byte rules
+    const cps = [];
+    let i = 0;
+    const cont = (k) => k < buf.length &&
+      (buf[k] & 0xc0) === 0x80;
+    while (i < buf.length) {
+      const b0 = buf[i];
+      if (b0 < 0x80) { cps.push(b0); i += 1; }
+      else if (b0 >= 0xc2 && b0 <= 0xdf) {
+        if (!cont(i + 1)) return null;
+        cps.push(((b0 & 0x1f) << 6) | (buf[i + 1] & 0x3f));
+        i += 2;
+      } else if (b0 >= 0xe0 && b0 <= 0xef) {
+        if (!cont(i + 1) || !cont(i + 2)) return null;
+        if (b0 === 0xe0 && buf[i + 1] < 0xa0) return null;
+        if (b0 === 0xed && buf[i + 1] > 0x9f) return null;
+        cps.push(((b0 & 0x0f) << 12) |
+                 ((buf[i + 1] & 0x3f) << 6) | (buf[i + 2] & 0x3f));
+        i += 3;
+      } else if (b0 >= 0xf0 && b0 <= 0xf4) {
+        if (!cont(i + 1) || !cont(i + 2) || !cont(i + 3))
+          return null;
+        if (b0 === 0xf0 && buf[i + 1] < 0x90) return null;
+        if (b0 === 0xf4 && buf[i + 1] > 0x8f) return null;
+        cps.push(((b0 & 0x07) << 18) |
+                 ((buf[i + 1] & 0x3f) << 12) |
+                 ((buf[i + 2] & 0x3f) << 6) | (buf[i + 3] & 0x3f));
+        i += 4;
+      } else return null;
+    }
+    return String.fromCodePoint(...cps);
+  };
+  Object.assign(env, {
+    sa_x509_validity(cert, clen, nbOut, naOut) {
+      if (BigInt(nbOut) === 0n || BigInt(naOut) === 0n) return 1n;
+      const n = suI63(clen);
+      if (n < 0 || (n > 0 && BigInt(cert) === 0n)) return 1n;
+      try {
+        const parts = x509CertParts(
+          n === 0 ? Buffer.alloc(0) : memBytes(cert, BigInt(n)));
+        if (parts === null) return 1n;
+        const kids = derChildren(parts.validity.elem);
+        if (kids === null || kids.length < 2) return 1n;
+        const a = x509ParseTime(kids[0]);
+        const b = x509ParseTime(kids[1]);
+        if (a === null || b === null) return 1n;
+        storeU64(nbOut, a);
+        storeU64(naOut, b);
+        return 0n;
+      } catch { return 1n; }
+    },
+    sa_unicode_normalize(ptr, len, form, out, cap) {
+      const n = suI63(len);
+      if (n <= 0) return 0n;
+      const f = suI63(form);
+      if (f < 0 || f > 3)
+        uniPanic("sa_unicode_normalize: invalid form code");
+      const buf = memBytes(ptr, BigInt(n));
+      const str = utf8StrictDecode(buf);
+      if (str === null)
+        uniPanic("sa_unicode_normalize: invalid UTF-8 input");
+      const forms = ["NFC", "NFD", "NFKC", "NFKD"];
+      const outB = Buffer.from(str.normalize(forms[f]), "utf8");
+      if (suI63(cap) >= outB.length && BigInt(out) !== 0n)
+        writeMem(out, outB);
+      return BigInt(outB.length);
+    },
+  });
   // ---- rsa jwk/spki pair (unit 84a) ----
   // jwk_to_spki (n_b64,n_len,e_b64,e_len,out,cap,out_len):
   // no-pad base64url ('=' invalid), decoded n/e nonempty,
