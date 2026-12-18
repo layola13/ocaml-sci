@@ -85,8 +85,11 @@ let copy_audit = ref (0, 0, 0, 0, 0, 0, 0, 0, 0)
    4 dead_dst 5 single_adj 6 br 7 br_cmp_single 8 if_br
    9 call 10 load 11 store 12 ptr_add 13 memop (unit 33)
    14 rel_fresh 15 call_defined 16 call_leaf_small 17 mul_const
-   18 div_const 19 extern_call 20 tail_call_cand (unit 36) *)
-let perf_audit = Array.make 21 0
+   18 div_const 19 extern_call 20 tail_call_cand (unit 36)
+   21 store_load_fwd 22 load_load_red 23 select_cand
+   24 br_const 25 mul_pow2 26 div_pow2 27 cmp_imm_left
+   (unit 38) *)
+let perf_audit = Array.make 28 0
 
 (* unit 22: raised when a candidate structured region turns out
    not to be structurable; the segments stay dispatch units *)
@@ -2302,7 +2305,7 @@ let rename_producer body new_dst =
 
 (* unit 27 perf audit: hot-pattern census of one function;
    unit 36 adds fresh-release / call-shape / const-op counters *)
-let audit_perf m lay segments uses owning_regs =
+let audit_perf m lay segment_of_label segments uses owning_regs =
   let uses_of r =
     match Hashtbl.find_opt uses r with Some k -> k | None -> 0
   in
@@ -2349,6 +2352,36 @@ let audit_perf m lay segments uses owning_regs =
   let rel_fresh = ref 0 and call_def = ref 0 and call_leaf = ref 0 in
   let mul_c = ref 0 and div_c = ref 0 and ext_call = ref 0 in
   let tail_c = ref 0 in
+  (* unit 38 counters *)
+  let sl_fwd = ref 0 and ll_red = ref 0 and sel_c = ref 0 in
+  let br_const = ref 0 and mul_pow2 = ref 0 and div_pow2 = ref 0 in
+  let cmp_imm_left = ref 0 in
+  let is_pow2 n = n > 0L && Int64.logand n (Int64.sub n 1L) = 0L in
+  let imm_val = function Imm n | Imm_u n -> Some n | _ -> None in
+  (* select candidate: both branch targets are a single assign
+     to the same dst followed by a jump to the same join
+     (release/move noise ignored) *)
+  let select_cand then_label else_label =
+    let shape label =
+      match Hashtbl.find_opt segment_of_label label with
+      | None -> None
+      | Some i ->
+          let bodies =
+            List.filter_map
+              (fun inst ->
+                 match inst.body with
+                 | Release _ | Move_inst _ -> None
+                 | b -> Some b)
+              segments.(i)
+          in
+          (match bodies with
+           | [ Assign { dst; _ }; Jmp join ] -> Some (dst, join)
+           | _ -> None)
+    in
+    match (shape then_label, shape else_label) with
+    | Some (d1, j1), Some (d2, j2) -> d1 = d2 && j1 = j2
+    | _ -> false
+  in
   let fresh = fresh_regs_of segments owning_regs in
   let leaf_small func =
     match Hashtbl.find_opt lay.sig_of func with
@@ -2366,19 +2399,29 @@ let audit_perf m lay segments uses owning_regs =
   in
   Array.iter
     (fun seg ->
+       (* unit 38 per-segment state: last store (single entry,
+          any other store may alias), loads since the last
+          barrier, and imm-assign definitions for br_const *)
+       let last_store = ref None in
+       let loads_seen = Hashtbl.create 8 in
+       let imm_def = Hashtbl.create 8 in
+       let barrier () =
+         last_store := None;
+         Hashtbl.clear loads_seen
+       in
        let rec go prev allocs = function
          | [] -> ()
          | inst :: rest ->
              (match inst.body with
               | Alloc { size = Imm _; _ } | Alloc { size = Imm_u _; _ } ->
-                  incr ac
-              | Alloc _ -> incr ar
+                  incr ac; barrier ()
+              | Alloc _ -> incr ar; barrier ()
               | Release r ->
-                  incr rt;
+                  incr rt; barrier ();
                   if Hashtbl.mem owning_regs r then incr ro;
                   if Hashtbl.mem fresh r then incr rel_fresh
               | Call { dst; func; _ } ->
-                  incr call;
+                  incr call; barrier ();
                   (match Hashtbl.find_opt lay.sig_of func with
                    | Some cs when cs.fkind = External -> incr ext_call
                    | Some _ ->
@@ -2389,7 +2432,7 @@ let audit_perf m lay segments uses owning_regs =
                    | Some d, { body = Return (Some (Reg r)); _ } :: _
                      when r = d -> incr tail_c
                    | _ -> ())
-              | Call_indirect _ -> incr call
+              | Call_indirect _ -> incr call; barrier ()
               | Op { op; a; b = bop; _ } ->
                   let imm = function
                     | Imm _ | Imm_u _ -> true | _ -> false
@@ -2398,20 +2441,57 @@ let audit_perf m lay segments uses owning_regs =
                    | Op_mul ->
                        if imm a || (match bop with
                                     | Some v -> imm v | None -> false)
-                       then incr mul_c
+                       then incr mul_c;
+                       let pow2 v =
+                         match imm_val v with
+                         | Some n -> is_pow2 n | None -> false
+                       in
+                       if pow2 a || (match bop with
+                                     | Some v -> pow2 v | None -> false)
+                       then incr mul_pow2
                    | Op_sdiv | Op_udiv | Op_div | Op_srem | Op_urem
                    | Op_rem ->
                        (match bop with
-                        | Some v when imm v -> incr div_c
+                        | Some v when imm v ->
+                            incr div_c;
+                            (match imm_val v with
+                             | Some n when is_pow2 n -> incr div_pow2
+                             | _ -> ())
                         | _ -> ())
-                   | _ -> ())
-              | Load _ | Atomic_load _ -> incr load
-              | Store _ | Atomic_store _ | Atomic_rmw _ | Cmpxchg _ ->
-                  incr store
+                   | _ -> ());
+                  if op_is_compare op && imm a
+                     && (match bop with
+                         | Some (Reg _) -> true | _ -> false)
+                  then incr cmp_imm_left
+              | Load { base; offset; ty; _ } ->
+                  incr load;
+                  (match !last_store with
+                   | Some (b, o, t) when b = base && o = offset && t = ty ->
+                       incr sl_fwd
+                   | _ ->
+                       if Hashtbl.mem loads_seen (base, offset, ty)
+                       then incr ll_red);
+                  Hashtbl.replace loads_seen (base, offset, ty) ()
+              | Atomic_load _ -> incr load; barrier ()
+              | Store { base; offset; ty; _ } ->
+                  incr store;
+                  Hashtbl.clear loads_seen;
+                  last_store :=
+                    Some (base, offset,
+                          (match ty with Some t -> t | None -> I64))
+              | Atomic_store _ | Atomic_rmw _ | Cmpxchg _ ->
+                  incr store; barrier ()
               | Ptr_add _ -> incr padd
-              | Memcpy _ | Memmove _ | Memset _ -> incr memop
-              | Br { cond; _ } ->
+              | Memcpy _ | Memmove _ | Memset _ ->
+                  incr memop; barrier ()
+              | Transfer _ -> barrier ()
+              | Assign { dst; src } ->
+                  Hashtbl.replace imm_def dst (imm_val src <> None)
+              | Br { cond; then_label; else_label } ->
                   incr br;
+                  if Hashtbl.find_opt imm_def cond = Some true
+                  then incr br_const;
+                  if select_cand then_label else_label then incr sel_c;
                   if uses_of cond = 1 then
                     (match prev with
                      | Some p ->
@@ -2422,6 +2502,12 @@ let audit_perf m lay segments uses owning_regs =
                           | _ -> ())
                      | None -> ())
               | _ -> ());
+             (match producer_dst inst.body with
+              | Some dst ->
+                  (match inst.body with
+                   | Assign _ -> ()
+                   | _ -> Hashtbl.replace imm_def dst false)
+              | None -> ());
              (match producer_dst inst.body with
               | Some dst ->
                   if uses_of dst = 0 then incr dead
@@ -2444,7 +2530,10 @@ let audit_perf m lay segments uses owning_regs =
   add 5 !adj; add 6 !br; add 7 !brc; add 9 !call; add 10 !load;
   add 11 !store; add 12 !padd; add 13 !memop; add 14 !rel_fresh;
   add 15 !call_def; add 16 !call_leaf; add 17 !mul_c; add 18 !div_c;
-  add 19 !ext_call; add 20 !tail_c
+  add 19 !ext_call; add 20 !tail_c;
+  add 21 !sl_fwd; add 22 !ll_red; add 23 !sel_c;
+  add 24 !br_const; add 25 !mul_pow2; add 26 !div_pow2;
+  add 27 !cmp_imm_left
 
 (* unit 23 assign-copy elimination, as an IR rewrite before
    segmentation and every per-function analysis, so provenance /
@@ -3778,7 +3867,7 @@ let emit_function m lay type_index_of returns_owning alloc_helper
   let uses = use_counts insts in
   if Sys.getenv_opt "SA_WASM_AUDIT" <> None then begin
     audit_copies segments uses reg_prim fallible_regs defined_regs insts;
-    audit_perf m lay segments uses owning_regs
+    audit_perf m lay segment_of_label segments uses owning_regs
   end;
   (* unit 22: partition segments into dispatch units; a loop
      header whose single-entry extent structures cleanly (dry-run
@@ -4326,11 +4415,14 @@ let emit_wasm (m : module_) : string =
           br_cmp_single=%d if_br=%d call=%d load=%d store=%d \
           ptr_add=%d memop=%d rel_fresh=%d call_defined=%d \
           call_leaf_small=%d mul_const=%d div_const=%d \
-          extern_call=%d tail_call_cand=%d\n%!"
+          extern_call=%d tail_call_cand=%d store_load_fwd=%d \
+          load_load_red=%d select_cand=%d br_const=%d \
+          mul_pow2=%d div_pow2=%d cmp_imm_left=%d\n%!"
          perf_audit.(0) perf_audit.(1) perf_audit.(2) perf_audit.(3)
          perf_audit.(4) perf_audit.(5) perf_audit.(6) perf_audit.(7)
          perf_audit.(8) perf_audit.(9) perf_audit.(10) perf_audit.(11)
          perf_audit.(12) perf_audit.(13) perf_audit.(14) perf_audit.(15)
          perf_audit.(16) perf_audit.(17) perf_audit.(18) perf_audit.(19)
-         perf_audit.(20));
+         perf_audit.(20) perf_audit.(21) perf_audit.(22) perf_audit.(23)
+         perf_audit.(24) perf_audit.(25) perf_audit.(26) perf_audit.(27));
   Buffer.contents out
