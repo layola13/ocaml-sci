@@ -49864,10 +49864,12 @@ L_BAD:
      parameters (omitted names are a pre-C23 extension both gcc and
      clang reject under -pedantic-errors); __attribute__/__atomic_*/
      __builtin_* sit in the reserved namespace and pass. *)
+  (* pedantic weak-stub shape; ruled prefix keeps the sentinel
+     under the abort C hybrid (unknown my_ext would exit 1) *)
   run_case ~ccflags:"-std=c11 -pedantic-errors -O1" "gnu_pedantic_weak"
     (prelude
-     ^ "@extern my_ext(x: i64) -> i64\n\
-        @main() -> i32:\nL_E:\n    r = call @my_ext(3)\n\
+     ^ "@extern sa_std_tls_foo(x: i64) -> i64\n\
+        @main() -> i32:\nL_E:\n    r = call @sa_std_tls_foo(3)\n\
         \    ok = eq r, -1\n    !r\n    br ok -> L_Y, L_N\n\
         L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
         L_N:\n    !ok\n    return 1\n")
