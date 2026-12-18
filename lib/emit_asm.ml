@@ -11559,7 +11559,7 @@ let emit_builtins m buf =
   if declared "fd_read" && not (defined "fd_read") then begin e "fd_read:"; e "    mov eax, 3"; e "    ret" end;
   if declared "fd_close" && not (defined "fd_close") then begin e "fd_close:"; e "    xor eax, eax"; e "    ret" end;
   if declared "signal" && not (defined "signal") then begin e "signal:"; e "    mov rax, rdi"; e "    ret" end;
-  (* Bounded in-memory sqlite engine (db segment units 5-54),
+  (* Bounded in-memory sqlite engine (db segment units 5-55),
      mirroring the interp engine exactly: up to four tables
      per db, each <= 8 columns, <= 32 rows, names <= 15
      bytes, text/blob cells <= 31 bytes, SQL <= 255 bytes.
@@ -11608,8 +11608,9 @@ let emit_builtins m buf =
      and HAVING agg op value [AND/OR agg op value
      [AND/OR agg op value [AND/OR agg op value
      [AND/OR agg op value [AND/OR agg op value
-     [AND/OR agg op value [AND/OR agg op value]]]]]]] on
-     aggregate queries (units 14/26/31/35/39/43/47/51; mixed AND/OR
+     [AND/OR agg op value [AND/OR agg op value
+     [AND/OR agg op value]]]]]]]] on
+     aggregate queries (units 14/26/31/35/39/43/47/51/55; mixed AND/OR
      AND tighter)
      and SELECT DISTINCT whole-row dedup on plain queries
      (unit 15; semantics in interp.ml).  query_json yields a JSON array of row
@@ -11655,7 +11656,7 @@ let emit_builtins m buf =
               l subs))
       lines in
   let sq_engine_lines = [
-    "# Bounded in-memory sqlite engine (db units 5-54), mirroring interp:";
+    "# Bounded in-memory sqlite engine (db units 5-55), mirroring interp:";
     "# four tables per db (db stride 65536, table slot 16384: live(slot0),";
     "# has_table,ncols,nrows,";
     "# name[16]@32, colnames[8][16]@48, rows@192, cell 48B type/ival/";
@@ -11690,7 +11691,7 @@ let emit_builtins m buf =
     "# 2752 acc_count, 2760 acc_n, 2768 acc_isum, 2776 acc_fsum,";
     "# 2784 acc_has_real, 2792 acc_best cell, 2840 agg_g,";
     "# 2848 agg_item, 2856 agg_pos, 2864 agg_search,";
-    "# 2872 having_flag (0-8 conditions), 2880 having_kind,";
+    "# 2872 having_flag (0-9 conditions), 2880 having_kind,";
     "# 2888 having_col, 2896 having_name[16], 2912 having_op,";
     "# 2920 having_val cell, 2968 agg_cur_kind, 2976 agg_cur_col,";
     "# 2984 agg_total, 2992 distinct_flag, 3000 distinct_cand row idx,";
@@ -11784,7 +11785,11 @@ let emit_builtins m buf =
     "# 61912 where10_flag, 61920 where10_col, 61928 where10_name[16],";
     "# 61944 where10_val, 61992 where10_op, 62000 where10_val2 cell,";
     "# 62048 in10_vals[8] cells, 62432 in10_n, 62440 like10_n,";
-    "# 62448 like10_kind[32], 62480 like10_byte[32], 62512 where_conn9.";
+    "# 62448 like10_kind[32], 62480 like10_byte[32], 62512 where_conn9,";
+    "# 62520 having9_flag, 62528 having9_kind, 62536 having9_col,";
+    "# 62544 having9_name[16], 62560 having9_op,";
+    "# 62568 having9_val cell, 62616 having_conn8 (0 AND, 1 OR),";
+    "# 62624 having9_cells[32] cells (pseudo-item sel_n+8).";
     "# scratch+16 = selected table slot after select.";
     ".Lsq_skip:";
     "    lea rcx, [rip + sa_sqlite_scratch]";
@@ -16962,9 +16967,10 @@ let emit_builtins m buf =
     "    pop r12";
     "    ret";
     "# -> rax agg_cells[agg_g][agg_item] ptr; the HAVING";
-    "# pseudo-items (agg_item = sel_n .. sel_n+7) land in";
+    "# pseudo-items (agg_item = sel_n .. sel_n+8) land in";
     "# having_cells / having2_cells / having3_cells / having4_cells /";
-    "# having5_cells / having6_cells / having7_cells / having8_cells";
+    "# having5_cells / having6_cells / having7_cells / having8_cells /";
+    "# having9_cells";
     ".Lsq_agg_dest:";
     "    lea rcx, [rip + sa_sqlite_scratch]";
     "    mov rax, [rcx+2848]";
@@ -16987,6 +16993,8 @@ let emit_builtins m buf =
     ".Lsq_ad_having23:";
     "    mov rax, [rcx+2848]";
     "    sub rax, [rcx+88]";
+    "    cmp rax, 8";
+    "    jae .Lsq_ad_having9";
     "    cmp rax, 7";
     "    jae .Lsq_ad_having8";
     "    cmp rax, 6";
@@ -17039,6 +17047,12 @@ let emit_builtins m buf =
     "    mov rax, [rcx+2840]";
     "    imul rax, rax, 48";
     "    lea rcx, [rcx+60312]";
+    "    add rax, rcx";
+    "    ret";
+    ".Lsq_ad_having9:";
+    "    mov rax, [rcx+2840]";
+    "    imul rax, rax, 48";
+    "    lea rcx, [rcx+62624]";
     "    add rax, rcx";
     "    ret";
     "# rdi group idx: JSON row object from agg_cells (table scratch+16)";
@@ -17461,6 +17475,8 @@ let emit_builtins m buf =
     "    jmp .Lsq_ab_item_dest";
     ".Lsq_ab_item_having23:";
     "    sub rax, [rcx+88]";
+    "    cmp rax, 8";
+    "    jae .Lsq_ab_item_having9";
     "    cmp rax, 7";
     "    jae .Lsq_ab_item_having8";
     "    cmp rax, 6";
@@ -17512,6 +17528,12 @@ let emit_builtins m buf =
     "    mov rdx, [rcx+60216]";
     "    mov [rcx+2968], rdx";
     "    mov rdx, [rcx+60224]";
+    "    mov [rcx+2976], rdx";
+    "    jmp .Lsq_ab_item_dest";
+    ".Lsq_ab_item_having9:";
+    "    mov rdx, [rcx+62528]";
+    "    mov [rcx+2968], rdx";
+    "    mov rdx, [rcx+62536]";
     "    mov [rcx+2976], rdx";
     ".Lsq_ab_item_dest:";
     "    call .Lsq_agg_dest";
@@ -17771,6 +17793,7 @@ let emit_builtins m buf =
     "    mov qword ptr [rax+55648], 0";
     "    mov qword ptr [rax+57968], 0";
     "    mov qword ptr [rax+60304], 0";
+    "    mov qword ptr [rax+62616], 0";
     "    mov qword ptr [rax+9496], 0";
     "    mov qword ptr [rax+9520], 0";
     "    mov qword ptr [rax+9528], -1";
@@ -18474,6 +18497,23 @@ let emit_builtins m buf =
     "    jnz .Lsq_run_err";
     "    lea rax, [rip + sa_sqlite_scratch]";
     "    mov qword ptr [rax+2872], 8";
+    "    lea rdi, [rip + .Lsq_kw_and]";
+    "    call .Lsq_accept_kw";
+    "    test eax, eax";
+    "    jnz .Lsq_run_having_ninth";
+    "    lea rdi, [rip + .Lsq_kw_or]";
+    "    call .Lsq_accept_kw";
+    "    test eax, eax";
+    "    jz .Lsq_run_select_order";
+    "    lea rax, [rip + sa_sqlite_scratch]";
+    "    mov qword ptr [rax+62616], 1";
+    ".Lsq_run_having_ninth:";
+    "    lea rdi, [rip + sa_sqlite_scratch+62520]";
+    "    call .Lsq_having_cond";
+    "    test eax, eax";
+    "    jnz .Lsq_run_err";
+    "    lea rax, [rip + sa_sqlite_scratch]";
+    "    mov qword ptr [rax+2872], 9";
     "    jmp .Lsq_run_select_order";
     "# rdi cond base (flag/kind/col/name[16]/op/val cell at";
     "# +0/+8/+16/+24/+40/+48): parse agg op value, the func";
@@ -19313,15 +19353,27 @@ let emit_builtins m buf =
     ".Lsq_act_select_having8_col:";
     "    lea rcx, [rip + sa_sqlite_scratch]";
     "    cmp qword ptr [rcx+2872], 8";
-    "    jne .Lsq_act_select_order_go";
+    "    jb .Lsq_act_select_order_go";
     "    cmp qword ptr [rcx+60216], 1";
-    "    je .Lsq_act_select_order_go";
+    "    je .Lsq_act_select_having9_col";
     "    lea rdi, [rcx+60232]";
     "    call .Lsq_find_col";
     "    cmp rax, -1";
     "    je .Lsq_run_err";
     "    lea rcx, [rip + sa_sqlite_scratch]";
     "    mov [rcx+60224], rax";
+    ".Lsq_act_select_having9_col:";
+    "    lea rcx, [rip + sa_sqlite_scratch]";
+    "    cmp qword ptr [rcx+2872], 9";
+    "    jne .Lsq_act_select_order_go";
+    "    cmp qword ptr [rcx+62528], 1";
+    "    je .Lsq_act_select_order_go";
+    "    lea rdi, [rcx+62544]";
+    "    call .Lsq_find_col";
+    "    cmp rax, -1";
+    "    je .Lsq_run_err";
+    "    lea rcx, [rip + sa_sqlite_scratch]";
+    "    mov [rcx+62536], rax";
     ".Lsq_act_select_order_go:";
     "    lea rcx, [rip + sa_sqlite_scratch]";
     "    cmp qword ptr [rcx+680], 0";
@@ -20809,7 +20861,7 @@ let emit_builtins m buf =
     "    pop rax";
     "    lea rcx, [rip + sa_sqlite_scratch]";
     "    cmp qword ptr [rcx+2872], 8";
-    "    je .Lsq_act_select_having_eighth";
+    "    jae .Lsq_act_select_having_eighth";
     "# r14=a, r15=b, rax=c, rdx=d, r10=e, r11=f, rsi=g; OR";
     "# of AND-groups (r8 finished groups, r9 current group)";
     "    lea rcx, [rip + sa_sqlite_scratch]";
@@ -20887,6 +20939,9 @@ let emit_builtins m buf =
     "    pop r10";
     "    pop rdx";
     "    pop rax";
+    "    lea rcx, [rip + sa_sqlite_scratch]";
+    "    cmp qword ptr [rcx+2872], 9";
+    "    je .Lsq_act_select_having_ninth";
     "# r14=a, r15=b, rax=c, rdx=d, r10=e, r11=f, rsi=g, rdi=h;";
     "# OR of AND-groups (r8 finished, r9 current group)";
     "    lea rcx, [rip + sa_sqlite_scratch]";
@@ -20950,6 +21005,103 @@ let emit_builtins m buf =
     ".Lsq_act_select_having8_done:";
     "    or r8, r9";
     "    mov r14, r8";
+    "    jmp .Lsq_act_select_having_test";
+    ".Lsq_act_select_having_ninth:";
+    "    push rbx";
+    "    push rax";
+    "    push rdx";
+    "    push r10";
+    "    push r11";
+    "    push rsi";
+    "    push rdi";
+    "    mov rax, [rcx+17088+r12*8]";
+    "    imul rax, rax, 48";
+    "    lea rdi, [rcx+62624]";
+    "    add rdi, rax";
+    "    lea rsi, [rcx+62568]";
+    "    call .Lsq_cell_cmp";
+    "    lea rcx, [rip + sa_sqlite_scratch]";
+    "    mov rdx, [rcx+62560]";
+    "    call .Lsq_op_apply";
+    "    mov rbx, rax";
+    "    pop rdi";
+    "    pop rsi";
+    "    pop r11";
+    "    pop r10";
+    "    pop rdx";
+    "    pop rax";
+    "# r14=a, r15=b, rax=c, rdx=d, r10=e, r11=f, rsi=g, rdi=h, rbx=i;";
+    "# OR of AND-groups (r8 finished, r9 current group)";
+    "    lea rcx, [rip + sa_sqlite_scratch]";
+    "    xor r8d, r8d";
+    "    mov r9, r14";
+    "    cmp qword ptr [rcx+9384], 0";
+    "    je .Lsq_act_select_having9_and1";
+    "    or r8, r9";
+    "    mov r9, r15";
+    "    jmp .Lsq_act_select_having9_step2";
+    ".Lsq_act_select_having9_and1:";
+    "    and r9, r15";
+    ".Lsq_act_select_having9_step2:";
+    "    cmp qword ptr [rcx+9488], 0";
+    "    je .Lsq_act_select_having9_and2";
+    "    or r8, r9";
+    "    mov r9, rax";
+    "    jmp .Lsq_act_select_having9_step3";
+    ".Lsq_act_select_having9_and2:";
+    "    and r9, rax";
+    ".Lsq_act_select_having9_step3:";
+    "    cmp qword ptr [rcx+51008], 0";
+    "    je .Lsq_act_select_having9_and3";
+    "    or r8, r9";
+    "    mov r9, rdx";
+    "    jmp .Lsq_act_select_having9_step4";
+    ".Lsq_act_select_having9_and3:";
+    "    and r9, rdx";
+    ".Lsq_act_select_having9_step4:";
+    "    cmp qword ptr [rcx+53328], 0";
+    "    je .Lsq_act_select_having9_and4";
+    "    or r8, r9";
+    "    mov r9, r10";
+    "    jmp .Lsq_act_select_having9_step5";
+    ".Lsq_act_select_having9_and4:";
+    "    and r9, r10";
+    ".Lsq_act_select_having9_step5:";
+    "    cmp qword ptr [rcx+55648], 0";
+    "    je .Lsq_act_select_having9_and5";
+    "    or r8, r9";
+    "    mov r9, r11";
+    "    jmp .Lsq_act_select_having9_step6";
+    ".Lsq_act_select_having9_and5:";
+    "    and r9, r11";
+    ".Lsq_act_select_having9_step6:";
+    "    cmp qword ptr [rcx+57968], 0";
+    "    je .Lsq_act_select_having9_and6";
+    "    or r8, r9";
+    "    mov r9, rsi";
+    "    jmp .Lsq_act_select_having9_step7";
+    ".Lsq_act_select_having9_and6:";
+    "    and r9, rsi";
+    ".Lsq_act_select_having9_step7:";
+    "    cmp qword ptr [rcx+60304], 0";
+    "    je .Lsq_act_select_having9_and7";
+    "    or r8, r9";
+    "    mov r9, rdi";
+    "    jmp .Lsq_act_select_having9_step8";
+    ".Lsq_act_select_having9_and7:";
+    "    and r9, rdi";
+    ".Lsq_act_select_having9_step8:";
+    "    cmp qword ptr [rcx+62616], 0";
+    "    je .Lsq_act_select_having9_and8";
+    "    or r8, r9";
+    "    mov r9, rbx";
+    "    jmp .Lsq_act_select_having9_done";
+    ".Lsq_act_select_having9_and8:";
+    "    and r9, rbx";
+    ".Lsq_act_select_having9_done:";
+    "    or r8, r9";
+    "    mov r14, r8";
+    "    pop rbx";
     "    jmp .Lsq_act_select_having_test";
     ".Lsq_act_select_having_combine2:";
     "    lea rcx, [rip + sa_sqlite_scratch]";

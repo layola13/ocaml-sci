@@ -382,7 +382,7 @@ type my_result = {
 }
 
 
-(* Bounded in-memory sqlite engine (db segment units 5-54),
+(* Bounded in-memory sqlite engine (db segment units 5-55),
    mirrored exactly by the ASM runtime in emit_asm.ml: up to
    four tables per db, each <= 8 columns, <= 32 rows, table/
    column names <= 15 bytes, text/blob cells <= 31 bytes,
@@ -523,7 +523,7 @@ type my_result = {
    NULL/NaN and compare in SQLite type order.  An aggregate
    query may add HAVING agg op value, optionally joined by
    AND/OR to a second, a third, a fourth, a fifth, a
-   sixth, a seventh and an eighth such condition
+   sixth, a seventh, an eighth and a ninth such condition
    (aggregates written out, never aliases, and may differ;
    values literals or ? parameters in written order; mixed
    AND/OR follows SQLite precedence, AND binding tighter
@@ -619,7 +619,7 @@ type sqlite_item =
   | Sq_item_col of string * string option
   | Sq_item_agg of sqlite_agg * string option
 
-(* HAVING: 1 to 8 aggregate comparisons in written order
+(* HAVING: 1 to 9 aggregate comparisons in written order
    with the connectors between them (bool true = OR;
    mixed AND/OR follows SQLite precedence, AND tighter);
    aggregates are written out (alias references are not
@@ -1170,7 +1170,7 @@ let sq_parse (sql : string) : sqlite_parsed =
           in
           let first = cond () in
           let rec rest conds conns =
-            if List.length conds >= 8 then
+            if List.length conds >= 9 then
               (List.rev conds, List.rev conns)
             else if accept_kw "AND" then
               rest (cond () :: conds) (false :: conns)
