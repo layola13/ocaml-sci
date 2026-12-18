@@ -466,7 +466,89 @@ let exec args = (match args with _::k::_ -> ignore (expired k) | _ -> ()); match
           | Some s1, Some s2 ->
             Resp.Bulk (Some (Printf.sprintf "%.4f" (geo_dist_m (geo_decode s1) (geo_decode s2) *. factor)))
           | _ -> Resp.Bulk None)))
- | "GEODIST"::_, _ -> Resp.Bulk (Some "0")
- | "GEOSEARCH"::_, _::k::_ -> Resp.Array (Some (match Hashtbl.find_opt zsets k with Some h->Hashtbl.fold (fun m _ a->Resp.Bulk (Some m)::a) h []|None->[]))
+ | "GEODIST"::_, _ -> Resp.Error "ERR wrong number of arguments for 'geodist' command"
+ | "GEOSEARCH"::_, _::k::rest ->
+   (* GEOSEARCH key <FROMMEMBER m|FROMLONLAT lon lat>
+        <BYRADIUS r unit|BYBOX w h unit>
+        [ASC|DESC] [COUNT n [ANY]] [WITHCOORD] [WITHDIST] [WITHHASH] *)
+   let unit_m = function "M" -> Some 1. | "KM" -> Some 1000.
+     | "MI" -> Some 1609.34 | "FT" -> Some 0.3048 | _ -> None in
+   let fnum x = match (try Some (float_of_string x) with _ -> None) with
+     | Some v when classify_float v <> FP_nan && classify_float v <> FP_infinite -> Some v
+     | _ -> None in
+   let rec parse center shape sort count wc wd wh = function
+     | [] -> (match center, shape with Some c, Some sh -> Some (c, sh, sort, count, wc, wd, wh) | _ -> None)
+     | x::m::r when String.uppercase_ascii x = "FROMMEMBER" ->
+       if center <> None then None else parse (Some (`Member m)) shape sort count wc wd wh r
+     | x::lon::lat::r when String.uppercase_ascii x = "FROMLONLAT" ->
+       if center <> None then None
+       else (match fnum lon, fnum lat with
+         | Some lon, Some lat when lon >= -180. && lon <= 180. && lat >= geo_lat_min && lat <= geo_lat_max ->
+           parse (Some (`LonLat (lon, lat))) shape sort count wc wd wh r
+         | _ -> None)
+     | x::rad::u::r when String.uppercase_ascii x = "BYRADIUS" ->
+       if shape <> None then None
+       else (match fnum rad, unit_m (String.uppercase_ascii u) with
+         | Some rad, Some f when rad >= 0. -> parse center (Some (`Radius (rad *. f, f))) sort count wc wd wh r
+         | _ -> None)
+     | x::w::h::u::r when String.uppercase_ascii x = "BYBOX" ->
+       if shape <> None then None
+       else (match fnum w, fnum h, unit_m (String.uppercase_ascii u) with
+         | Some w, Some h, Some f when w >= 0. && h >= 0. ->
+           parse center (Some (`Box (w *. f, h *. f, f))) sort count wc wd wh r
+         | _ -> None)
+     | x::r when String.uppercase_ascii x = "ASC" -> parse center shape `Asc count wc wd wh r
+     | x::r when String.uppercase_ascii x = "DESC" -> parse center shape `Desc count wc wd wh r
+     | x::n::r when String.uppercase_ascii x = "COUNT" ->
+       (match (try Some (int_of_string n) with _ -> None), r with
+        | Some n, a::r' when n > 0 && String.uppercase_ascii a = "ANY" -> parse center shape sort (Some n) wc wd wh r'
+        | Some n, _ when n > 0 -> parse center shape sort (Some n) wc wd wh r
+        | _ -> None)
+     | x::r when String.uppercase_ascii x = "WITHCOORD" -> parse center shape sort count true wd wh r
+     | x::r when String.uppercase_ascii x = "WITHDIST" -> parse center shape sort count wc true wh r
+     | x::r when String.uppercase_ascii x = "WITHHASH" -> parse center shape sort count wc wd true r
+     | _ -> None in
+   (match parse None None `None None false false false rest with
+    | None -> Resp.Error "ERR syntax error"
+    | Some (center, shape, sort, count, wc, wd, wh) ->
+      (match Hashtbl.find_opt zsets k with
+       | None -> if exists k then Resp.Error wrong
+         else (match center with `Member _ -> Resp.Error "ERR could not decode requested zset member"
+               | `LonLat _ -> Resp.Array (Some []))
+       | Some h ->
+         let center = match center with
+           | `LonLat p -> Some p
+           | `Member m -> (match Hashtbl.find_opt h m with
+               | Some sc -> Some (geo_decode sc) | None -> None) in
+         (match center with
+          | None -> Resp.Error "ERR could not decode requested zset member"
+          | Some (clon, clat) ->
+            let unit_factor = match shape with `Radius (_, f) -> f | `Box (_, _, f) -> f in
+            let hits = Hashtbl.fold (fun m sc a ->
+              let (lon, lat) = geo_decode sc in
+              let dist = geo_dist_m (clon, clat) (lon, lat) in
+              let inside = match shape with
+                | `Radius (rad, _) -> dist <= rad
+                | `Box (w, ht, _) ->
+                  geo_dist_m (clon, clat) (lon, clat) <= w /. 2.
+                  && geo_dist_m (clon, clat) (clon, lat) <= ht /. 2. in
+              if inside then (dist, m, sc, lon, lat)::a else a) h [] in
+            let hits = match sort with
+              | `Asc -> List.sort (fun (d1,m1,_,_,_) (d2,m2,_,_,_) -> if d1<>d2 then compare d1 d2 else compare m1 m2) hits
+              | `Desc -> List.sort (fun (d1,m1,_,_,_) (d2,m2,_,_,_) -> if d1<>d2 then compare d2 d1 else compare m2 m1) hits
+              | `None -> hits in
+            let hits = match count with
+              | None -> hits
+              | Some n -> let rec take i = function [] -> [] | x::r -> if i<=0 then [] else x::take (i-1) r in take n hits in
+            if not (wc || wd || wh) then
+              Resp.Array (Some (List.map (fun (_, m, _, _, _) -> Resp.Bulk (Some m)) hits))
+            else
+              Resp.Array (Some (List.map (fun (dist, m, sc, lon, lat) ->
+                Resp.Array (Some (Resp.Bulk (Some m)
+                  :: (if wd then [Resp.Bulk (Some (Printf.sprintf "%.4f" (dist /. unit_factor)))] else [])
+                  @ (if wh then [Resp.Int (Int64.of_float sc)] else [])
+                  @ (if wc then [Resp.Array (Some [Resp.Bulk (Some (Printf.sprintf "%.17g" lon));
+                                                    Resp.Bulk (Some (Printf.sprintf "%.17g" lat))])] else [])))) hits)))))
+ | "GEOSEARCH"::_, _ -> Resp.Error "ERR wrong number of arguments for 'geosearch' command"
  | cmd::_, _ -> Resp.Error ("ERR unknown command '"^String.lowercase_ascii cmd^"'")
  | [], _ -> Resp.Error "ERR empty command"
