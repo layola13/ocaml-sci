@@ -933,7 +933,35 @@ env_args 7 + env_vars 42
 114→106，普查 1942/1942，
 test_wasm 76/76。
 详见 RESULT-WASM-UNIT74.md。
-剩余 106 名全 1 名族：
+单元 75 fs 八合（mkdir_p/
+rename/symlink/hard_link/
+copy_file/write_file_
+base64/mkfifo/chown）清，
+fs 余 chroot/fchown/
+lchown。全入 ext，镜像
+interp Unix.*+fs_err_
+code：mkdir_p walk
+EEXIST 逐级吞；悬空
+symlink 建成 exists 回
+3；硬链目录 EPERM→4；
+copy 读 cap 256MiB 后
+trunc 写（同路径安全、
+目录源→6）；write_b64
+严格解码先行（"AB=C"
+quirk 照镜像，非法→6
+不建文件）；mkfifo 经
+python3 ctypes libc
+（node 无 mkfifoSync，
+缺 python3→6）；chown
+缺席 uid/gid→-1。
+fs_mkdir_rename 21 +
+fs_link 24 + fs_copy 31
++ fs_fifo_chown 20 检查
+双路 ok。缺口 106→98，
+普查 1942/1942，
+test_wasm 76/76。
+详见 RESULT-WASM-UNIT75.md。
+剩余 98 名全 1 名族：
 b64dec/simd、base64url
 decode/encode、bcrypt
 hash/verify、crypto
@@ -946,11 +974,8 @@ json、esc_html、fd
 close/read/write、fmt
 bool/bytes/i64/u64_into、
 buffer_write_to、fs
-chown/chroot/copy_file/
-fchown/hard_link/lchown/
-mkdir_p/mkfifo/rename/
-symlink/write_file_
-base64、growvec 九名、
+chroot/fchown/lchown、
+growvec 九名、
 hexdec/simd、host_is_bun、
 idset 七名、if_nametoindex/
 ifaddrs_json、io close/
