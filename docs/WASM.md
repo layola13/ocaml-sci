@@ -1226,3 +1226,32 @@ ok。缺口 42→34，普查
 1942/1942，test_wasm
 76/76。详见
 RESULT-WASM-UNIT83.md。
+
+单元 84 rsa+x509+unicode
+八合（rsa generate/
+jwk_to_spki/oaep/spki_to_
+jwk + x509 public_key/
+spki/validity + unicode_
+normalize）清。全入 pure
+宿主，cert parts 泛化。
+jwk 无填充 base64url、
+'=' 无效；oaep 手工
+MGF1-SHA256，解析后失败
+全回 4；generate even
+1024..4096 node keygen
+SPKI+PKCS#8；public_key
+algo 1/2/3/4 先存后 cap
+回 9；validity UTCTime
+yy 枢轴、ss60 可；
+normalize len≤0 回 0 先
+于 form 校验，严格
+UTF-8，Panic 1402 镜像
+rc250（node Unicode 版本
+分叉披露）。rsa_jwk_spki
+38 + rsa_oaep_generate 44
++ x509_spki_public 35 +
+x509_validity_unicode 40
+检查双路 ok。缺口
+34→26，普查 1942/1942，
+test_wasm 76/76。详见
+RESULT-WASM-UNIT84.md。
