@@ -1,0 +1,249 @@
+@import "sa_std/io/print.sai"
+
+@extern sa_http_server_new(&out_server: ptr) -> u32
+@extern sa_http_server_start(server: ptr, &host: ptr, host_len: u64, port: u16) -> u32
+@extern sa_http_server_accept(server: ptr, &out_req: ptr) -> u32
+@extern sa_http_server_resp_new_v2(req: ptr, status: u16, &out_resp: ptr) -> u32
+@extern sa_http_server_resp_add_header_v2(resp: ptr, &name: ptr, name_len: u64, &value: ptr, value_len: u64) -> u32
+@extern sa_http_server_resp_send_v2(resp: ptr, &body: ptr, body_len: u64, timeout_ms: u32) -> u32
+@extern sa_http_server_resp_send_head_v2(resp: ptr, content_length: u64, timeout_ms: u32) -> u32
+@extern sa_http_server_resp_set_content_type(resp: ptr, &ct: ptr, ct_len: u64) -> u32
+@extern sa_http_server_resp_stream_new_v2(req: ptr, status: u16, &out_resp: ptr) -> u32
+@extern sa_http_server_resp_stream_add_header_v2(resp: ptr, &name: ptr, name_len: u64, &value: ptr, value_len: u64) -> u32
+@extern sa_http_server_resp_stream_write_v2(resp: ptr, &data: ptr, data_len: u64, timeout_ms: u32) -> u32
+@extern sa_http_server_resp_stream_end_v2(resp: ptr, timeout_ms: u32) -> u32
+@extern sa_http_server_resp_free_v2(resp: ptr) -> u32
+@extern sa_http_server_req_free(^req: ptr) -> u32
+@extern sa_http_server_free(^server: ptr) -> u32
+
+@const HOST = utf8:"127.0.0.1"
+@const CTN2 = utf8:"cOnTeNt-TyPe"
+@const CTV2 = utf8:"text/html"
+@const CNN = utf8:"connection"
+@const CNV = utf8:"close"
+@const TEN = utf8:"transfer-encoding"
+@const TEV = utf8:"chunked"
+@const XN = utf8:"X-Late"
+@const XV = utf8:"v"
+@const BODY = utf8:"hi"
+@const CHUNK = utf8:"ab"
+@const XS = utf8:"xxxxxxxxxx"
+@const NL = utf8:"\n"
+@const SP = utf8:" "
+@const N1 = utf8:"X-S1"
+@const N2 = utf8:"X-S2"
+@const N3 = utf8:"X-S3"
+@const N4 = utf8:"X-S4"
+@const N5 = utf8:"X-S5"
+@const N6 = utf8:"X-S6"
+@const N7 = utf8:"X-S7"
+@const N8 = utf8:"X-S8"
+@const N9 = utf8:"X-S9"
+@const NA = utf8:"X-SA"
+@const NB = utf8:"X-SB"
+
+#def HOST_LEN = 9
+
+@main() -> i32!:
+L_ENTRY:
+    server_slot = stack_alloc 8
+    server_status = call @sa_http_server_new(&server_slot)
+    server = load server_slot+0 as ptr
+    start_status = call @sa_http_server_start(server, &HOST, HOST_LEN, 18094)
+    req_slot = stack_alloc 8
+    resp_slot = stack_alloc 8
+    accept_status = call @sa_http_server_accept(server, &req_slot)
+    req = load req_slot+0 as ptr
+    resp_status = call @sa_http_server_resp_new_v2(req, 200, &resp_slot)
+    resp = load resp_slot+0 as ptr
+    s1 = call @sa_http_server_resp_add_header_v2(resp, &CTN2, 12, &CTV2, 9)
+    s2 = call @sa_http_server_resp_add_header_v2(resp, &CNN, 10, &CNV, 5)
+    s3 = call @sa_http_server_resp_add_header_v2(resp, &TEN, 17, &TEV, 7)
+    s4 = call @sa_http_server_resp_send_v2(resp, &BODY, 2, 5000)
+    s5 = call @sa_http_server_resp_add_header_v2(resp, &XN, 6, &XV, 1)
+    s6 = call @sa_http_server_resp_set_content_type(resp, &CTV2, 9)
+    s7 = call @sa_http_server_resp_send_v2(resp, &BODY, 2, 5000)
+    sslot = stack_alloc 96
+    s1 = and s1, 255
+    store sslot+0, s1 as u64
+    ps1 = add s1, 1
+    call @sa_print_bytes(&XS, ps1)
+    call @sa_print_bytes(&SP, 1)
+    !ps1
+    s2 = and s2, 255
+    store sslot+8, s2 as u64
+    ps2 = add s2, 1
+    call @sa_print_bytes(&XS, ps2)
+    call @sa_print_bytes(&SP, 1)
+    !ps2
+    s3 = and s3, 255
+    store sslot+16, s3 as u64
+    ps3 = add s3, 1
+    call @sa_print_bytes(&XS, ps3)
+    call @sa_print_bytes(&SP, 1)
+    !ps3
+    s4 = and s4, 255
+    store sslot+24, s4 as u64
+    ps4 = add s4, 1
+    call @sa_print_bytes(&XS, ps4)
+    call @sa_print_bytes(&SP, 1)
+    !ps4
+    s5 = and s5, 255
+    store sslot+32, s5 as u64
+    ps5 = add s5, 1
+    call @sa_print_bytes(&XS, ps5)
+    call @sa_print_bytes(&SP, 1)
+    !ps5
+    s6 = and s6, 255
+    store sslot+40, s6 as u64
+    ps6 = add s6, 1
+    call @sa_print_bytes(&XS, ps6)
+    call @sa_print_bytes(&SP, 1)
+    !ps6
+    s7 = and s7, 255
+    store sslot+48, s7 as u64
+    ps7 = add s7, 1
+    call @sa_print_bytes(&XS, ps7)
+    call @sa_print_bytes(&SP, 1)
+    !ps7
+    call @sa_http_server_resp_free_v2(resp)
+    call @sa_http_server_req_free(^req)
+    accept2_status = call @sa_http_server_accept(server, &req_slot)
+    req2 = load req_slot+0 as ptr
+    resp2_status = call @sa_http_server_resp_stream_new_v2(req2, 200, &resp_slot)
+    resp2 = load resp_slot+0 as ptr
+    t1 = load sslot+0 as u64
+    l1 = add t1, 1
+    a1 = call @sa_http_server_resp_stream_add_header_v2(resp2, &N1, 4, &XS, l1)
+    t2 = load sslot+8 as u64
+    l2 = add t2, 1
+    a2 = call @sa_http_server_resp_stream_add_header_v2(resp2, &N2, 4, &XS, l2)
+    t3 = load sslot+16 as u64
+    l3 = add t3, 1
+    a3 = call @sa_http_server_resp_stream_add_header_v2(resp2, &N3, 4, &XS, l3)
+    t4 = load sslot+24 as u64
+    l4 = add t4, 1
+    a4 = call @sa_http_server_resp_stream_add_header_v2(resp2, &N4, 4, &XS, l4)
+    t5 = load sslot+32 as u64
+    l5 = add t5, 1
+    a5 = call @sa_http_server_resp_stream_add_header_v2(resp2, &N5, 4, &XS, l5)
+    t6 = load sslot+40 as u64
+    l6 = add t6, 1
+    a6 = call @sa_http_server_resp_stream_add_header_v2(resp2, &N6, 4, &XS, l6)
+    t7 = load sslot+48 as u64
+    l7 = add t7, 1
+    a7 = call @sa_http_server_resp_stream_add_header_v2(resp2, &N7, 4, &XS, l7)
+    s8 = call @sa_http_server_resp_stream_add_header_v2(resp2, &XN, 6, &XV, 1)
+    s9 = call @sa_http_server_resp_stream_write_v2(resp2, &CHUNK, 2, 5000)
+    sa = call @sa_http_server_resp_stream_end_v2(resp2, 5000)
+    sb = call @sa_http_server_resp_stream_write_v2(resp2, &CHUNK, 2, 5000)
+    sc = call @sa_http_server_resp_stream_end_v2(resp2, 5000)
+    s8 = and s8, 255
+    store sslot+56, s8 as u64
+    ps8 = add s8, 1
+    call @sa_print_bytes(&XS, ps8)
+    call @sa_print_bytes(&SP, 1)
+    !ps8
+    s9 = and s9, 255
+    store sslot+64, s9 as u64
+    ps9 = add s9, 1
+    call @sa_print_bytes(&XS, ps9)
+    call @sa_print_bytes(&SP, 1)
+    !ps9
+    sa = and sa, 255
+    store sslot+72, sa as u64
+    psa = add sa, 1
+    call @sa_print_bytes(&XS, psa)
+    call @sa_print_bytes(&SP, 1)
+    !psa
+    sb = and sb, 255
+    store sslot+80, sb as u64
+    psb = add sb, 1
+    call @sa_print_bytes(&XS, psb)
+    call @sa_print_bytes(&SP, 1)
+    !psb
+    sc = and sc, 255
+    store sslot+88, sc as u64
+    psc = add sc, 1
+    call @sa_print_bytes(&XS, psc)
+    call @sa_print_bytes(&SP, 1)
+    !psc
+    call @sa_http_server_resp_free_v2(resp2)
+    call @sa_http_server_req_free(^req2)
+    accept3_status = call @sa_http_server_accept(server, &req_slot)
+    req3 = load req_slot+0 as ptr
+    resp3_status = call @sa_http_server_resp_new_v2(req3, 204, &resp_slot)
+    resp3 = load resp_slot+0 as ptr
+    t8 = load sslot+56 as u64
+    l8 = add t8, 1
+    a8 = call @sa_http_server_resp_add_header_v2(resp3, &N8, 4, &XS, l8)
+    t9 = load sslot+64 as u64
+    l9 = add t9, 1
+    a9 = call @sa_http_server_resp_add_header_v2(resp3, &N9, 4, &XS, l9)
+    ta = load sslot+72 as u64
+    la = add ta, 1
+    aa = call @sa_http_server_resp_add_header_v2(resp3, &NA, 4, &XS, la)
+    tb = load sslot+80 as u64
+    lb = add tb, 1
+    ab = call @sa_http_server_resp_add_header_v2(resp3, &NB, 4, &XS, lb)
+    tc = load sslot+88 as u64
+    lc = add tc, 1
+    ac = call @sa_http_server_resp_add_header_v2(resp3, &NA, 4, &XS, lc)
+    head3 = call @sa_http_server_resp_send_head_v2(resp3, 0, 5000)
+    call @sa_print_bytes(&NL, 1)
+    call @sa_http_server_resp_free_v2(resp3)
+    call @sa_http_server_req_free(^req3)
+    call @sa_http_server_free(^server)
+    !server_status
+    !start_status
+    !accept_status
+    !resp_status
+    !accept2_status
+    !resp2_status
+    !accept3_status
+    !resp3_status
+    !a1
+    !a2
+    !a3
+    !a4
+    !a5
+    !a6
+    !a7
+    !a8
+    !a9
+    !aa
+    !ab
+    !ac
+    !l1
+    !l2
+    !l3
+    !l4
+    !l5
+    !l6
+    !l7
+    !l8
+    !l9
+    !la
+    !lb
+    !lc
+    !head3
+    !t1
+    !t2
+    !t3
+    !t4
+    !t5
+    !t6
+    !t7
+    !t8
+    !t9
+    !ta
+    !tb
+    !tc
+    !resp
+    !resp2
+    !resp3
+    !req
+    !req2
+    !req3
+    !server
+    return 0

@@ -1,0 +1,398 @@
+<string>:21: SyntaxWarning: invalid escape sequence '\}'
+Exception in thread Thread-5 (w):
+Exception in thread Thread-13 (w):
+Traceback (most recent call last):
+  File "/usr/lib/python3.12/threading.py", line 1073, in _bootstrap_inner
+Exception in thread Thread-18 (w):
+Traceback (most recent call last):
+  File "/usr/lib/python3.12/threading.py", line 1073, in _bootstrap_inner
+Traceback (most recent call last):
+  File "/usr/lib/python3.12/threading.py", line 1073, in _bootstrap_inner
+    self.run()
+    self.run()
+  File "/usr/lib/python3.12/threading.py", line 1010, in run
+    self.run()
+  File "/usr/lib/python3.12/threading.py", line 1010, in run
+  File "/usr/lib/python3.12/threading.py", line 1010, in run
+    self._target(*self._args, **self._kwargs)
+    self._target(*self._args, **self._kwargs)
+Exception in thread Thread-11 (w):
+Traceback (most recent call last):
+  File "<string>", line 7, in w
+    self._target(*self._args, **self._kwargs)
+  File "/usr/lib/python3.12/threading.py", line 1073, in _bootstrap_inner
+Exception in thread Thread-10 (w):
+Traceback (most recent call last):
+  File "/home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell8/bench_cell8.py", line 35, in __init__
+  File "<string>", line 7, in w
+  File "/home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell8/bench_cell8.py", line 35, in __init__
+  File "/usr/lib/python3.12/threading.py", line 1073, in _bootstrap_inner
+  File "<string>", line 7, in w
+  File "/home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell8/bench_cell8.py", line 35, in __init__
+Exception in thread Thread-21 (w):
+Exception in thread Thread-31 (w):
+Exception in thread Thread-32 (w):
+Exception in thread Thread-16 (w):
+Traceback (most recent call last):
+    self.s = socket.create_connection(("127.0.0.1", port), timeout=10)
+Traceback (most recent call last):
+  File "/usr/lib/python3.12/threading.py", line 1073, in _bootstrap_inner
+  File "/usr/lib/python3.12/threading.py", line 1073, in _bootstrap_inner
+Exception in thread Thread-30 (w):
+Traceback (most recent call last):
+Traceback (most recent call last):
+  File "/usr/lib/python3.12/threading.py", line 1073, in _bootstrap_inner
+Exception in thread Thread-15 (w):
+Traceback (most recent call last):
+    self.s = socket.create_connection(("127.0.0.1", port), timeout=10)
+  File "/usr/lib/python3.12/threading.py", line 1073, in _bootstrap_inner
+    self.s = socket.create_connection(("127.0.0.1", port), timeout=10)
+    self.run()
+    self.run()
+  File "/usr/lib/python3.12/threading.py", line 1073, in _bootstrap_inner
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.12/socket.py", line 852, in create_connection
+    self.run()
+  File "/usr/lib/python3.12/threading.py", line 1010, in run
+  File "/usr/lib/python3.12/threading.py", line 1010, in run
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.12/socket.py", line 852, in create_connection
+    self.run()
+  File "/usr/lib/python3.12/threading.py", line 1010, in run
+Exception in thread Thread-37 (w):
+Traceback (most recent call last):
+    self._target(*self._args, **self._kwargs)
+    self.run()
+  File "/usr/lib/python3.12/threading.py", line 1010, in run
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    self._target(*self._args, **self._kwargs)
+    self._target(*self._args, **self._kwargs)
+Exception in thread Thread-40 (w):
+Traceback (most recent call last):
+    self.run()
+Exception in thread Thread-39 (w):
+Traceback (most recent call last):
+  File "/usr/lib/python3.12/threading.py", line 1073, in _bootstrap_inner
+  File "<string>", line 7, in w
+    raise exceptions[0]
+Traceback (most recent call last):
+    self.run()
+  File "/usr/lib/python3.12/threading.py", line 1010, in run
+  File "<string>", line 7, in w
+  File "/home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell8/bench_cell8.py", line 35, in __init__
+  File "/usr/lib/python3.12/threading.py", line 1010, in run
+  File "/usr/lib/python3.12/threading.py", line 1073, in _bootstrap_inner
+  File "/usr/lib/python3.12/threading.py", line 1073, in _bootstrap_inner
+  File "<string>", line 7, in w
+  File "/home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell8/bench_cell8.py", line 35, in __init__
+    self._target(*self._args, **self._kwargs)
+  File "/home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell8/bench_cell8.py", line 35, in __init__
+    self.run()
+  File "/usr/lib/python3.12/threading.py", line 1010, in run
+    self.s = socket.create_connection(("127.0.0.1", port), timeout=10)
+    self.run()
+    raise exceptions[0]
+  File "/usr/lib/python3.12/socket.py", line 837, in create_connection
+    self._target(*self._args, **self._kwargs)
+    self.s = socket.create_connection(("127.0.0.1", port), timeout=10)
+    self.run()
+    self._target(*self._args, **self._kwargs)
+    self._target(*self._args, **self._kwargs)
+  File "<string>", line 7, in w
+  File "/home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell8/bench_cell8.py", line 35, in __init__
+  File "/usr/lib/python3.12/socket.py", line 852, in create_connection
+  File "/usr/lib/python3.12/threading.py", line 1073, in _bootstrap_inner
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.12/socket.py", line 852, in create_connection
+  File "/usr/lib/python3.12/threading.py", line 1010, in run
+  File "<string>", line 7, in w
+  File "/home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell8/bench_cell8.py", line 35, in __init__
+  File "<string>", line 7, in w
+  File "/home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell8/bench_cell8.py", line 35, in __init__
+  File "/usr/lib/python3.12/threading.py", line 1010, in run
+    raise exceptions[0]
+    self.run()
+Exception in thread Thread-52 (w):
+Traceback (most recent call last):
+Exception in thread Thread-53 (w):
+    self._target(*self._args, **self._kwargs)
+    sock.connect(sa)
+  File "<string>", line 7, in w
+    self.s = socket.create_connection(("127.0.0.1", port), timeout=10)
+Exception in thread Thread-57 (w):
+  File "/usr/lib/python3.12/socket.py", line 837, in create_connection
+    self._target(*self._args, **self._kwargs)
+  File "/usr/lib/python3.12/threading.py", line 1010, in run
+    self.s = socket.create_connection(("127.0.0.1", port), timeout=10)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Exception in thread Thread-58 (w):
+  File "<string>", line 7, in w
+  File "/home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell8/bench_cell8.py", line 35, in __init__
+TimeoutError: timed out
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.12/socket.py", line 852, in create_connection
+  File "/usr/lib/python3.12/socket.py", line 837, in create_connection
+  File "<string>", line 7, in w
+  File "/usr/lib/python3.12/socket.py", line 852, in create_connection
+Exception in thread Thread-51 (w):
+Exception in thread Thread-55 (w):
+Traceback (most recent call last):
+    sock.connect(sa)
+  File "/home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell8/bench_cell8.py", line 35, in __init__
+    self.s = socket.create_connection(("127.0.0.1", port), timeout=10)
+Traceback (most recent call last):
+  File "/usr/lib/python3.12/threading.py", line 1073, in _bootstrap_inner
+Exception in thread Thread-62 (w):
+  File "/usr/lib/python3.12/threading.py", line 1010, in run
+Traceback (most recent call last):
+  File "/usr/lib/python3.12/threading.py", line 1073, in _bootstrap_inner
+    sock.connect(sa)
+Exception in thread Thread-48 (w):
+Traceback (most recent call last):
+TimeoutError: timed out
+    self._target(*self._args, **self._kwargs)
+Exception in thread Thread-64 (w):
+    self.s = socket.create_connection(("127.0.0.1", port), timeout=10)
+Traceback (most recent call last):
+  File "/usr/lib/python3.12/threading.py", line 1073, in _bootstrap_inner
+Traceback (most recent call last):
+  File "/usr/lib/python3.12/threading.py", line 1073, in _bootstrap_inner
+Traceback (most recent call last):
+Exception in thread Thread-61 (w):
+TimeoutError: timed out
+  File "/usr/lib/python3.12/threading.py", line 1073, in _bootstrap_inner
+Traceback (most recent call last):
+  File "/home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell8/bench_cell8.py", line 35, in __init__
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    raise exceptions[0]
+    raise exceptions[0]
+    self._target(*self._args, **self._kwargs)
+  File "/usr/lib/python3.12/threading.py", line 1073, in _bootstrap_inner
+Traceback (most recent call last):
+  File "/usr/lib/python3.12/threading.py", line 1073, in _bootstrap_inner
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.12/socket.py", line 852, in create_connection
+  File "/usr/lib/python3.12/threading.py", line 1073, in _bootstrap_inner
+    self.run()
+  File "/usr/lib/python3.12/socket.py", line 837, in create_connection
+  File "/usr/lib/python3.12/threading.py", line 1073, in _bootstrap_inner
+    self.s = socket.create_connection(("127.0.0.1", port), timeout=10)
+    self.run()
+    self.s = socket.create_connection(("127.0.0.1", port), timeout=10)
+  File "<string>", line 7, in w
+  File "/home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell8/bench_cell8.py", line 35, in __init__
+  File "/usr/lib/python3.12/threading.py", line 1073, in _bootstrap_inner
+    self.s = socket.create_connection(("127.0.0.1", port), timeout=10)
+  File "/usr/lib/python3.12/socket.py", line 837, in create_connection
+    raise exceptions[0]
+    self.run()
+    self.run()
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    self.run()
+  File "/usr/lib/python3.12/socket.py", line 852, in create_connection
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.12/socket.py", line 852, in create_connection
+  File "/usr/lib/python3.12/socket.py", line 852, in create_connection
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.12/socket.py", line 852, in create_connection
+    sock.connect(sa)
+    self.run()
+    sock.connect(sa)
+  File "/usr/lib/python3.12/socket.py", line 852, in create_connection
+    self.run()
+  File "/usr/lib/python3.12/threading.py", line 1010, in run
+  File "/usr/lib/python3.12/threading.py", line 1010, in run
+  File "<string>", line 7, in w
+  File "/home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell8/bench_cell8.py", line 35, in __init__
+TimeoutError: timed out
+    raise exceptions[0]
+TimeoutError: timed out
+    self.run()
+  File "/usr/lib/python3.12/threading.py", line 1010, in run
+    raise exceptions[0]
+    raise exceptions[0]
+  File "/usr/lib/python3.12/socket.py", line 837, in create_connection
+    raise exceptions[0]
+    self.s = socket.create_connection(("127.0.0.1", port), timeout=10)
+    self.run()
+  File "/usr/lib/python3.12/threading.py", line 1010, in run
+  File "/usr/lib/python3.12/socket.py", line 837, in create_connection
+    raise exceptions[0]
+    self.run()
+  File "/usr/lib/python3.12/threading.py", line 1010, in run
+    raise exceptions[0]
+  File "/usr/lib/python3.12/socket.py", line 837, in create_connection
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.12/socket.py", line 852, in create_connection
+  File "/usr/lib/python3.12/socket.py", line 837, in create_connection
+  File "/usr/lib/python3.12/threading.py", line 1010, in run
+  File "/usr/lib/python3.12/threading.py", line 1010, in run
+    self._target(*self._args, **self._kwargs)
+    sock.connect(sa)
+    self._target(*self._args, **self._kwargs)
+    self._target(*self._args, **self._kwargs)
+    self._target(*self._args, **self._kwargs)
+  File "/usr/lib/python3.12/threading.py", line 1010, in run
+  File "/usr/lib/python3.12/threading.py", line 1010, in run
+    sock.connect(sa)
+    sock.connect(sa)
+    raise exceptions[0]
+  File "<string>", line 7, in w
+  File "/home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell8/bench_cell8.py", line 35, in __init__
+  File "/usr/lib/python3.12/socket.py", line 837, in create_connection
+  File "<string>", line 7, in w
+  File "<string>", line 7, in w
+  File "/home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell8/bench_cell8.py", line 35, in __init__
+    sock.connect(sa)
+TimeoutError: timed out
+TimeoutError: timed out
+    self._target(*self._args, **self._kwargs)
+    self._target(*self._args, **self._kwargs)
+  File "/home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell8/bench_cell8.py", line 35, in __init__
+  File "/usr/lib/python3.12/socket.py", line 837, in create_connection
+  File "<string>", line 7, in w
+  File "/usr/lib/python3.12/threading.py", line 1010, in run
+  File "/usr/lib/python3.12/socket.py", line 837, in create_connection
+TimeoutError: timed out
+  File "<string>", line 7, in w
+  File "/home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell8/bench_cell8.py", line 35, in __init__
+    self._target(*self._args, **self._kwargs)
+  File "<string>", line 7, in w
+  File "/home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell8/bench_cell8.py", line 35, in __init__
+    self._target(*self._args, **self._kwargs)
+    self._target(*self._args, **self._kwargs)
+    self._target(*self._args, **self._kwargs)
+    self.s = socket.create_connection(("127.0.0.1", port), timeout=10)
+TimeoutError: timed out
+  File "/home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell8/bench_cell8.py", line 35, in __init__
+    sock.connect(sa)
+    self.s = socket.create_connection(("127.0.0.1", port), timeout=10)
+  File "<string>", line 7, in w
+    sock.connect(sa)
+    sock.connect(sa)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    self.s = socket.create_connection(("127.0.0.1", port), timeout=10)
+TimeoutError: timed out
+  File "<string>", line 7, in w
+    self.s = socket.create_connection(("127.0.0.1", port), timeout=10)
+    self.s = socket.create_connection(("127.0.0.1", port), timeout=10)
+  File "/home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell8/bench_cell8.py", line 35, in __init__
+    self.s = socket.create_connection(("127.0.0.1", port), timeout=10)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.12/socket.py", line 837, in create_connection
+  File "<string>", line 7, in w
+  File "<string>", line 7, in w
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.12/socket.py", line 852, in create_connection
+TimeoutError: timed out
+    self.s = socket.create_connection(("127.0.0.1", port), timeout=10)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.12/socket.py", line 852, in create_connection
+    self.s = socket.create_connection(("127.0.0.1", port), timeout=10)
+  File "/home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell8/bench_cell8.py", line 35, in __init__
+    sock.connect(sa)
+    raise exceptions[0]
+  File "/home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell8/bench_cell8.py", line 35, in __init__
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.12/socket.py", line 852, in create_connection
+  File "/usr/lib/python3.12/socket.py", line 852, in create_connection
+  File "/usr/lib/python3.12/socket.py", line 852, in create_connection
+    raise exceptions[0]
+TimeoutError: timed out
+  File "/usr/lib/python3.12/socket.py", line 837, in create_connection
+TimeoutError: timed out
+    self.s = socket.create_connection(("127.0.0.1", port), timeout=10)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.12/socket.py", line 852, in create_connection
+  File "/home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell8/bench_cell8.py", line 35, in __init__
+    self.s = socket.create_connection(("127.0.0.1", port), timeout=10)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.12/socket.py", line 852, in create_connection
+  File "/usr/lib/python3.12/socket.py", line 852, in create_connection
+    raise exceptions[0]
+  File "/usr/lib/python3.12/socket.py", line 837, in create_connection
+  File "/usr/lib/python3.12/socket.py", line 852, in create_connection
+    raise exceptions[0]
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.12/socket.py", line 852, in create_connection
+    raise exceptions[0]
+  File "/usr/lib/python3.12/socket.py", line 837, in create_connection
+    raise exceptions[0]
+    sock.connect(sa)
+    sock.connect(sa)
+  File "/usr/lib/python3.12/socket.py", line 837, in create_connection
+  File "/usr/lib/python3.12/socket.py", line 837, in create_connection
+    raise exceptions[0]
+TimeoutError: timed out
+TimeoutError: timed out
+    self.s = socket.create_connection(("127.0.0.1", port), timeout=10)
+    raise exceptions[0]
+    sock.connect(sa)
+  File "/usr/lib/python3.12/socket.py", line 837, in create_connection
+    sock.connect(sa)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.12/socket.py", line 852, in create_connection
+  File "/usr/lib/python3.12/socket.py", line 837, in create_connection
+    raise exceptions[0]
+  File "/usr/lib/python3.12/socket.py", line 837, in create_connection
+    sock.connect(sa)
+    raise exceptions[0]
+TimeoutError: timed out
+    sock.connect(sa)
+TimeoutError: timed out
+TimeoutError: timed out
+    sock.connect(sa)
+  File "/usr/lib/python3.12/socket.py", line 837, in create_connection
+    sock.connect(sa)
+TimeoutError: timed out
+TimeoutError: timed out
+  File "/usr/lib/python3.12/socket.py", line 837, in create_connection
+    sock.connect(sa)
+TimeoutError: timed out
+    raise exceptions[0]
+TimeoutError: timed out
+  File "/usr/lib/python3.12/socket.py", line 837, in create_connection
+    sock.connect(sa)
+TimeoutError: timed out
+    sock.connect(sa)
+TimeoutError: timed out
+ok 0 bad [(0, 0, 'AttributeError'), (1, 0, 'AttributeError'), (2, 0, 'AttributeError'), (3, 0, 'AttributeError'), (5, 0, 'AttributeError'), (6, 0, 'AttributeError'), (7, 0, 'AttributeError'), (11, 0, 'AttributeError')]
+tid=34142 hrtimer_nanosleep 
+tid=34143 inet_csk_accept 
+tid=34144 futex_do_wait 
+tid=34145 inet_csk_accept 
+tid=34146 futex_do_wait 
+tid=34147 inet_csk_accept 
+tid=34148 futex_do_wait 
+tid=34149 inet_csk_accept 
+tid=34150 futex_do_wait 
+tid=34151 inet_csk_accept 
+tid=34152 futex_do_wait 
+tid=34153 inet_csk_accept 
+tid=34154 futex_do_wait 
+tid=34155 hrtimer_nanosleep 
+tid=34156 futex_do_wait 
+tid=34157 inet_csk_accept 
+tid=34158 futex_do_wait 
+tid=34159 inet_csk_accept 
+tid=34160 futex_do_wait 
+tid=34161 inet_csk_accept 
+tid=34162 futex_do_wait 
+tid=34163 inet_csk_accept 
+tid=34164 futex_do_wait 
+tid=34165 inet_csk_accept 
+tid=34166 futex_do_wait 
+tid=34167 hrtimer_nanosleep 
+tid=34168 futex_do_wait 
+tid=34169 inet_csk_accept 
+tid=34170 futex_do_wait 
+tid=34171 inet_csk_accept 
+tid=34172 futex_do_wait 
+tid=34173 inet_csk_accept 
+tid=34174 futex_do_wait 
+
+Recv-Q Send-Q Local Address:Port Peer Address:PortProcess
+

@@ -1,0 +1,18 @@
+round0 arm=ours ok=1/3200 bad=64 alive=False rss=-1
+  BAD: (12, 'ConnectionResetError', '[Errno 104] Connection reset by peer')
+  BAD: (16, 'ConnectionResetError', '[Errno 104] Connection reset by peer')
+  BAD: (13, 'ConnectionResetError', '[Errno 104] Connection reset by peer')
+  BAD: (4, 'ConnectionResetError', '[Errno 104] Connection reset by peer')
+  BAD: (0, 'OSError', 'eof in head')
+round1 arm=ours ok=2/3200 bad=64 alive=False rss=-1
+  BAD: (3, 'ConnectionResetError', '[Errno 104] Connection reset by peer')
+  BAD: (5, 'ConnectionResetError', '[Errno 104] Connection reset by peer')
+  BAD: (7, 'ConnectionResetError', '[Errno 104] Connection reset by peer')
+  BAD: (0, 'ConnectionResetError', '[Errno 104] Connection reset by peer')
+  BAD: (4, 'ConnectionResetError', '[Errno 104] Connection reset by peer')
+round2 arm=ours ok=1/3200 bad=64 alive=False rss=-1
+  BAD: (1, 'OSError', 'eof in head')
+  BAD: (7, 'ConnectionResetError', '[Errno 104] Connection reset by peer')
+  BAD: (5, 'ConnectionResetError', '[Errno 104] Connection reset by peer')
+  BAD: (8, 'ConnectionResetError', '[Errno 104] Connection reset by peer')
+  BAD: (6, 'ConnectionResetError', '[Errno 104] Connection reset by peer')

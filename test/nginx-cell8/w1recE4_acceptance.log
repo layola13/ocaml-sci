@@ -1,0 +1,99 @@
+=== run 1: shipped slanginx.toml (port 18090, root www) ===
+server pid 21796
+PASS GET /hello.txt 200 byte-exact
+PASS GET / serves index.html
+PASS GET /blob.bin byte-exact (sha256 c8f5d0341d54d951 == c8f5d0341d54d951)
+PASS blob.bin content-type octet-stream
+PASS style.css content-type text/css
+PASS HEAD /hello.txt 200
+PASS HEAD content-type text/plain
+PASS HEAD content-length 32 (G1 head shape)
+PASS HEAD response carries no body bytes
+PASS GET /missing.txt 404
+PASS GET /../slanginx.toml blocked (403)
+PASS GET /%2e%2e/slanginx.toml blocked (403)
+PASS GET /a/../../slanginx.toml blocked (403)
+PASS GET /internal/secret.txt 403 (code-layer deny, file exists on disk)
+PASS GET /assets/logo.txt served from alt root (code-layer alias)
+PASS GET /assets/only-here.txt 200 (exists only in alt root)
+PASS GET /assets/ serves alt root index
+PASS GET /big.txt 200 byte-exact (buffered path)
+PASS POST 405
+--- run 1 server log:
+slanginx: listening (address and root from config)
+slanginx: serve model merged (workers accept directly)
+--- run 1 access log:
+127.0.0.1 GET /hello.txt 200 32 "curl/8.5.0"
+127.0.0.1 GET /hello.txt 200 32 "curl/8.5.0"
+127.0.0.1 GET / 200 165 "curl/8.5.0"
+127.0.0.1 GET /blob.bin 200 4096 "curl/8.5.0"
+127.0.0.1 GET /style.css 200 20 "curl/8.5.0"
+127.0.0.1 HEAD /hello.txt 200 0 "curl/8.5.0"
+127.0.0.1 HEAD /hello.txt 200 0 "-"
+127.0.0.1 GET /missing.txt 404 10 "curl/8.5.0"
+127.0.0.1 GET /../slanginx.toml 403 10 "curl/8.5.0"
+127.0.0.1 GET /%2e%2e/slanginx.toml 403 10 "curl/8.5.0"
+127.0.0.1 GET /a/../../slanginx.toml 403 10 "curl/8.5.0"
+127.0.0.1 GET /internal/secret.txt 403 10 "curl/8.5.0"
+127.0.0.1 GET /assets/logo.txt 200 47 "curl/8.5.0"
+127.0.0.1 GET /assets/only-here.txt 200 46 "curl/8.5.0"
+127.0.0.1 GET /assets/ 200 69 "curl/8.5.0"
+127.0.0.1 GET /big.txt 200 210000 "slanginx-acceptance/1.0"
+127.0.0.1 POST /hello.txt 405 19 "curl/8.5.0"
+PASS access log: hello.txt 200 32 bytes
+PASS access log: remote is the real peer (G2)
+PASS access log: missing.txt 404 10 bytes
+PASS access log: secret.txt 403
+PASS access log: user-agent recorded
+PASS access log: big.txt 200 210000 bytes
+=== run 2: alt TOML port 18091, max_file_bytes=1024 (streaming path) ===
+server pid 21883
+PASS run2 GET /big.txt 200 byte-exact over streaming path (cap 1024)
+PASS run2 GET /blob.bin byte-exact over streaming path
+PASS run2 GET /hello.txt 200 on new port (TOML port change live)
+--- run 2 server log:
+slanginx: listening (address and root from config)
+slanginx: serve model merged (workers accept directly)
+=== run 3: alt TOML port 18092, root www-assets (TOML root change) ===
+server pid 21931
+PASS run3 GET / serves www-assets/index.html (TOML root change live)
+PASS run3 GET /hello.txt 404 (not in new root)
+--- run 3 server log:
+slanginx: listening (address and root from config)
+slanginx: serve model merged (workers accept directly)
+=== run 4: reverse proxy (port 18093, upstreams 19001/19002, dead pool) ===
+server pid 21988 (fixtures 21973 21974)
+PASS proxy GET /api/hello -> upstream A (round-robin first pick)
+PASS proxy GET /api/hello -> upstream B (round-robin second pick)
+PASS proxy echo: method forwarded
+PASS proxy echo: full path forwarded
+PASS proxy echo: query string forwarded unchanged (G4)
+PASS proxy echo: x-forwarded-for carries the peer (G2)
+PASS proxy echo: x-real-ip carries the peer
+PASS proxy echo: accept-language forwarded
+PASS proxy echo: client user-agent reaches the upstream (G5)
+PASS proxy POST: method forwarded
+PASS proxy POST: content-type forwarded
+PASS proxy POST: body forwarded byte-exact
+PASS proxy relays upstream 404 with its body
+PASS proxy HEAD: upstream content-length preserved (G1 relay)
+PASS proxy dead upstream -> explicit 502 bad gateway
+PASS status route answers
+PASS status: dead pool counted 1 request 1 error (shared dict)
+PASS status: api requests increments per proxied request (6 -> 7)
+--- run 4 server log:
+slanginx: listening (address and root from config)
+slanginx: serve model merged (workers accept directly)
+--- run 4 access log:
+127.0.0.1 GET /api/hello 200 22 "curl/8.5.0"
+127.0.0.1 GET /api/hello 200 22 "curl/8.5.0"
+127.0.0.1 GET /api/echo 200 165 "proxy-check/1.0"
+127.0.0.1 POST /api/echo 200 168 "curl/8.5.0"
+127.0.0.1 GET /api/status404 404 24 "curl/8.5.0"
+127.0.0.1 HEAD /api/hello 200 0 "curl/8.5.0"
+127.0.0.1 GET /dead/anything 502 12 "curl/8.5.0"
+127.0.0.1 GET /__slanginx/status 200 83 "curl/8.5.0"
+127.0.0.1 GET /api/hello 200 22 "curl/8.5.0"
+127.0.0.1 GET /__slanginx/status 200 83 "curl/8.5.0"
+PASS proxy access log: real peer + upstream body bytes
+=== acceptance done: FAIL count = 0 ===

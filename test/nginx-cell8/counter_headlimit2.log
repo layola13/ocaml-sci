@@ -1,0 +1,12 @@
+HEAD2 arm=ours vlen=8140 total=8185 class=served alive=True
+HEAD2 arm=ours vlen=8147 total=8192 class=served alive=True
+HEAD2 arm=ours vlen=8148 total=8193 class=closed-reset alive=True
+HEAD2 arm=ours vlen=8150 total=8195 class=closed-reset alive=True
+HEAD2 arm=ours vlen=8200 total=8245 class=closed-reset alive=True
+HEAD2 arm=ours vlen=65536 total=65581 class=closed-reset alive=True
+HEAD2 arm=gt vlen=8140 total=8185 class=served alive=True
+HEAD2 arm=gt vlen=8147 total=8192 class=served alive=True
+HEAD2 arm=gt vlen=8148 total=8193 class=closed-reset alive=True
+HEAD2 arm=gt vlen=8150 total=8195 class=closed-reset alive=True
+HEAD2 arm=gt vlen=8200 total=8245 class=closed-reset alive=True
+HEAD2 arm=gt vlen=65536 total=65581 class=closed-reset alive=True

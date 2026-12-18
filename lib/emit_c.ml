@@ -42962,7 +42962,7 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
           addv new_value
       | Atomic_rmw { dst; base; value; _ } -> add dst; add base; addv value
       | Borrow { dst; src; _ } -> add dst; add src
-      | Move_inst r | Release r | Try_bare r -> add r
+      | Move_inst r | Release { reg = r; _ } | Try_bare r -> add r
       | Assign { dst; src } -> add dst; addv src
       | Op { dst; a; b; c; _ } ->
           add dst; addv a; Option.iter addv b; Option.iter addv c
@@ -43435,7 +43435,7 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
              let release_sites = ref [] in
              for i = lo to hi - 1 do
                match m.insts.(i).body with
-               | Release r' when r' = r ->
+               | Release { reg = r'; _ } when r' = r ->
                    release_sites := i :: !release_sites
                | _ -> ()
              done;
@@ -43561,7 +43561,7 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
       let inst = m.insts.(i) in
       let line =
         match inst.body with
-        | Alloc { dst; size; stack } ->
+        | Alloc { dst; size; stack; _ } ->
             if stack then
               Printf.sprintf
                 "%s = (uint64_t)(uintptr_t)SA_ALLOCA((size_t)(%s ? %s : 1));"
@@ -43573,7 +43573,7 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
         | Load { dst; base; offset; ty; _ } ->
             Printf.sprintf "%s = %s;" (reg_name dst)
               (load_expr base offset ty)
-        | Store { base; offset; value; ty } ->
+        | Store { base; offset; value; ty; _ } ->
             store_stmt base offset value ty
         | Atomic_load { dst; base; offset; ty; ordering } ->
             Printf.sprintf "%s = %s;" (reg_name dst)
@@ -43663,7 +43663,7 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
                    (reg_name dst) (const_name c)
              | None ->
                  Printf.sprintf "%s = %s;" (reg_name dst) (reg_name src))
-        | Release r ->
+        | Release { reg = r; _ } ->
             if Hashtbl.mem free_sites i then
               Printf.sprintf "free((void *)(uintptr_t)%s);" (reg_name r)
             else ";"

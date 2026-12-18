@@ -1,0 +1,6 @@
+silent rc=1
+counter_gt rc=1
+test_sci rc=0
+
+456 passed; 0 failed; 0 skipped
+RERUN DONE

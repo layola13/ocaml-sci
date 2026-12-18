@@ -1,0 +1,5 @@
+Traceback (most recent call last):
+  File "/home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell6/probe_wsv2c.py", line 10, in <module>
+    SC = sys.argv[1]
+         ~~~~~~~~^^^
+IndexError: list index out of range

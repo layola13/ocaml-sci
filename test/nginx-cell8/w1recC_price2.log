@@ -1,0 +1,23 @@
+ours c8_small: ok=24000 bad=0 err=0 rps=3383 cpu_s/1k=0.2304 ctxt/1k=3092
+gt c8_small: ok=23786 bad=0 err=4 rps=4261 cpu_s/1k=0.1619 ctxt/1k=1787
+gt c8_small_r2: ok=23795 bad=0 err=4 rps=4857 cpu_s/1k=0.1521 ctxt/1k=1535
+ours c8_small_r2: ok=24000 bad=0 err=0 rps=4249 cpu_s/1k=0.2108 ctxt/1k=2783
+ours c8_bighead: ok=24000 bad=0 err=0 rps=3751 cpu_s/1k=0.2442 ctxt/1k=2757
+gt c8_bighead: ok=23915 bad=0 err=4 rps=4514 cpu_s/1k=0.1698 ctxt/1k=1427
+ours c1_small: ok=6000 bad=0 err=0 rps=4026 cpu_s/1k=0.1967 ctxt/1k=1879
+gt c1_small: ok=6000 bad=0 err=0 rps=6150 cpu_s/1k=0.1750 ctxt/1k=3720
+ours c32_small: ok=32000 bad=0 err=0 rps=3047 cpu_s/1k=0.2559 ctxt/1k=3310
+gt c32_small: ok=31524 bad=0 err=14 rps=3765 cpu_s/1k=0.1738 ctxt/1k=1746
+ours strace: ok=4000 bad=0 per1k={'futex': 1546.0, 'nanosleep': 759.5, 'accept4': 69.8}
+gt strace: ok=4000 bad=0 per1k={'read': 2767.0, 'openat': 1005.0, 'nanosleep': 806.8, 'futex': 84.0, 'newfstatat': 2.0, 'accept4': 1.5, 'access': 0.2}
+PRICE DONE /home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell8/w1recC_price_b3.json md5=dc6dbd1d67c5da6014ac18fc2f212f67
+  ours c8_small: cpu_s/1k=0.2304 ctxt/1k=3092 rps=3383 ok=24000 bad=0
+  gt c8_small: cpu_s/1k=0.1619 ctxt/1k=1787 rps=4261 ok=23786 bad=0
+  gt c8_small_r2: cpu_s/1k=0.1521 ctxt/1k=1535 rps=4857 ok=23795 bad=0
+  ours c8_small_r2: cpu_s/1k=0.2108 ctxt/1k=2783 rps=4249 ok=24000 bad=0
+  ours c8_bighead: cpu_s/1k=0.2442 ctxt/1k=2757 rps=3751 ok=24000 bad=0
+  gt c8_bighead: cpu_s/1k=0.1698 ctxt/1k=1427 rps=4514 ok=23915 bad=0
+  ours c1_small: cpu_s/1k=0.1967 ctxt/1k=1879 rps=4026 ok=6000 bad=0
+  gt c1_small: cpu_s/1k=0.1750 ctxt/1k=3720 rps=6150 ok=6000 bad=0
+  ours c32_small: cpu_s/1k=0.2559 ctxt/1k=3310 rps=3047 ok=32000 bad=0
+  gt c32_small: cpu_s/1k=0.1738 ctxt/1k=1746 rps=3765 ok=31524 bad=0

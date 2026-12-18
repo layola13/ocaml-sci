@@ -1,0 +1,70 @@
+{
+ "ok": 24000,
+ "bad": 0,
+ "err": 0,
+ "rps": 3642,
+ "slot0_build": {
+  "n": 35427,
+  "ns_per_call": 1490,
+  "ns_per_req": 2199.0
+ },
+ "slot1_poll0": {
+  "n": 35027,
+  "ns_per_call": 2959,
+  "ns_per_req": 4317.9
+ },
+ "slot2_ready_verify": {
+  "n": 24001,
+  "ns_per_call": 2110,
+  "ns_per_req": 2110.2
+ },
+ "slot3_pollwait_cpu": {
+  "n": 11026,
+  "ns_per_call": 13556,
+  "ns_per_req": 6227.9
+ },
+ "slot4_herd_futex_cpu": {
+  "n": 22371,
+  "ns_per_call": 12324,
+  "ns_per_req": 11487.8
+ },
+ "slot5_carry_alloc": {
+  "n": 24008,
+  "ns_per_call": 8781,
+  "ns_per_req": 8784.1
+ },
+ "slot6_recvparse": {
+  "n": 24000,
+  "ns_per_call": 8246,
+  "ns_per_req": 8246.2
+ },
+ "slot7_scan_total": {
+  "n": 25200,
+  "ns_per_call": 34432,
+  "ns_per_req": 36154.0
+ },
+ "scan_parts_ns_per_req": 26342.7,
+ "scan_total_ns_per_req": 36154.0,
+ "scan_glue_ns_per_req": 9811.3,
+ "accept_common_ns_per_req": 53184.3,
+ "counts": {
+  "build": 35427,
+  "poll0": 35027,
+  "ready_verify": 24001,
+  "pollwait_cpu": 11026,
+  "herd_futex_cpu": 22371,
+  "carry_alloc": 24008,
+  "recvparse": 24000,
+  "scan_total": 25200
+ },
+ "anomalies": {
+  "build": 0,
+  "poll0": 0,
+  "ready_verify": 0,
+  "pollwait_cpu": 0,
+  "herd_futex_cpu": 0,
+  "carry_alloc": 0,
+  "recvparse": 0,
+  "scan_total": 0
+ }
+}

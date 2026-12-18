@@ -1,0 +1,28 @@
+== d rc=0
+  S1=0
+  S2=5 wr=0
+  S3=5 wr=0
+  S4=4 wr=0
+  S5=0 wr=2
+  S6=0 wr=6
+  S7=0 wr=2
+  S8=5
+  S9=5
+  S10=5
+  S11=5
+  S12=4
+  S13=0
+  S14=0
+  S15=0
+  S16=0 wr=2
+  S17=0
+  DONE
+  head: GET /chat HTTP/1.1 | Host: 127.0.0.1:18095 | Connection: Upgrade | Upgrade: websocket | sec-websocket-version: 13 | sec-websocket-key: KEY
+  frame fin=1 op=1 form=0 masked=1 len=2 sum=509 head=b'\xff\xfe'
+  frame fin=1 op=1 form=0 masked=1 len=6 sum=795 head=b'h\xc3\xa9llo'
+  frame fin=1 op=2 form=0 masked=1 len=2 sum=209 head=b'hi'
+  frame fin=1 op=8 form=0 masked=1 len=3 sum=490 head=b'\x03\xe8\xff'
+  frame fin=1 op=8 form=0 masked=1 len=5 sum=515 head=b'\x0b\xb8bye'
+  frame fin=1 op=8 form=0 masked=1 len=5 sum=515 head=b'\x0b\xb8bye'
+  frame fin=1 op=1 form=0 masked=1 len=2 sum=209 head=b'hi'
+  ev: client-eof

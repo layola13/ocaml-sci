@@ -1,0 +1,61 @@
+D1 dune start 00:05:20 memavail_kb=463460
+D1 dune rc=0 00:05:57
+D1 build-asm rc=0 00:05:59
+D1 link rc=0 00:06:00
+91f6b6cadcac364756dd8b3fa968d98e  /home/hatch/workspace/ocaml-nginx/cell8-run/slanginx-ours-w1D1
+D1 probes start 00:06:00
+D1 probes rc=0
+get_hello: bytes_same=True d1_first_byte_s=0.0003 c_first_byte_s=0.0002 headlen=89 bodylen=21 OK
+get_empty: bytes_same=True d1_first_byte_s=0.0004 c_first_byte_s=0.0002 headlen=88 bodylen=0 OK
+get_big: bytes_same=True d1_first_byte_s=0.0003 c_first_byte_s=0.0002 headlen=93 bodylen=210000 OK
+head_hello: bytes_same=True d1_first_byte_s=0.0002 c_first_byte_s=0.0004 headlen=89 bodylen=0 OK
+get_404: bytes_same=True d1_first_byte_s=0.0002 c_first_byte_s=0.0003 headlen=96 bodylen=10 OK
+get_index: bytes_same=True d1_first_byte_s=0.0003 c_first_byte_s=0.0002 headlen=88 bodylen=47 OK
+PROBES PASS
+D1 price start 00:06:00
+D1 price rc=0
+c8 pair0 C: {"ok": 24000, "bad": 0, "err": 0, "rps": 3204, "cpu_s_per_1k": 0.2417, "utime_s_per_1k": 0.0929, "stime_s_per_1k": 0.1487, "ctxt_per_1k": 3116, "arm": "C", "pair": 0}
+c8 pair0 D1: {"ok": 24000, "bad": 0, "err": 0, "rps": 3831, "cpu_s_per_1k": 0.2208, "utime_s_per_1k": 0.0887, "stime_s_per_1k": 0.1321, "ctxt_per_1k": 2929, "arm": "D1", "pair": 0}
+c8 pair1 D1: {"ok": 24000, "bad": 0, "err": 0, "rps": 3865, "cpu_s_per_1k": 0.2183, "utime_s_per_1k": 0.0883, "stime_s_per_1k": 0.13, "ctxt_per_1k": 2934, "arm": "D1", "pair": 1}
+c8 pair1 C: {"ok": 24000, "bad": 0, "err": 0, "rps": 3360, "cpu_s_per_1k": 0.2312, "utime_s_per_1k": 0.09, "stime_s_per_1k": 0.1413, "ctxt_per_1k": 2406, "arm": "C", "pair": 1}
+c32 pair0 C: {"ok": 48000, "bad": 0, "err": 0, "rps": 2873, "cpu_s_per_1k": 0.2615, "utime_s_per_1k": 0.0935, "stime_s_per_1k": 0.1679, "ctxt_per_1k": 3368, "arm": "C", "pair": 0}
+c32 pair0 D1: {"ok": 48000, "bad": 0, "err": 0, "rps": 3108, "cpu_s_per_1k": 0.246, "utime_s_per_1k": 0.094, "stime_s_per_1k": 0.1521, "ctxt_per_1k": 3140, "arm": "D1", "pair": 0}
+c32 pair1 D1: {"ok": 48000, "bad": 0, "err": 0, "rps": 3113, "cpu_s_per_1k": 0.2456, "utime_s_per_1k": 0.0944, "stime_s_per_1k": 0.1512, "ctxt_per_1k": 3151, "arm": "D1", "pair": 1}
+c32 pair1 C: {"ok": 48000, "bad": 0, "err": 0, "rps": 2873, "cpu_s_per_1k": 0.2625, "utime_s_per_1k": 0.0921, "stime_s_per_1k": 0.1704, "ctxt_per_1k": 3290, "arm": "C", "pair": 1}
+D1 PRICE DONE
+D1 stallrepro1 start 00:07:33
+D1 stallrepro1 rc=0 END counts=[39997, 44527, 44595, 40326, 44430, 40209, 44562, 44060] errs=[0, 0, 0, 0, 0, 0, 0, 0] stalled=False
+D1 stallrepro2 start 00:09:03
+D1 stallrepro2 rc=0 END counts=[44160, 44240, 44124, 44358, 44384, 37537, 43944, 37400] errs=[0, 0, 0, 0, 0, 0, 0, 0] stalled=False
+D1 stallrepro3 start 00:10:34
+D1 stallrepro3 rc=0 END counts=[37685, 44281, 44543, 44396, 44317, 44180, 37562, 44372] errs=[0, 0, 0, 0, 0, 0, 0, 0] stalled=False
+D1 test_sci start 00:12:04
+D1 test_sci rc=1 ok   tls shaped bun asm  455 passed; 1 failed; 0 skipped 
+D1 acceptance start 00:17:15
+D1 acceptance rc=0 pass=49 fail=0
+D1 gtdiff start 00:17:18
+D1 gtdiff rc=0 pass=10 fail=0
+D1 silent start 00:17:21
+D1 silent rc=1 00:17:22
+  File "/home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell8/probe_silent.py", line 14, in run_arm
+    p = B.start_server(arm)
+        ^^^^^^^^^^^^^^^^^^^
+  File "/home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell8/bench_cell8.py", line 88, in start_server
+    raise RuntimeError(f"{arm} server exited rc={p.poll()}")
+RuntimeError: gt server exited rc=-4
+D1 counter ours start 00:17:22
+D1 counter ours rc=0
+COUNTER arm=ours oversized_head class=closed-reset wall=0.0s alive=True
+COUNTER arm=ours drip_feed class=closed-reset wall=0.1s alive=True
+COUNTER arm=ours conn65 class=served wall=0.0s alive=True
+COUNTER arm=ours pipeline_burst class=served-50 wall=0.1s alive=True
+D1 counter gt start 00:17:22
+D1 counter gt rc=1
+Traceback (most recent call last):
+  File "/home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell8/repro_counter.py", line 15, in <module>
+    p = B.start_server(arm)
+        ^^^^^^^^^^^^^^^^^^^
+  File "/home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell8/bench_cell8.py", line 88, in start_server
+    raise RuntimeError(f"{arm} server exited rc={p.poll()}")
+RuntimeError: gt server exited rc=-4
+D1 VERIFY DONE 00:17:22

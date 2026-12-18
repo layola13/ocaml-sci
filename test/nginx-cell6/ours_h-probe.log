@@ -1,0 +1,3 @@
+HANDSHAKE ok=True head=b'HTTP/1.1 101 Switching Protocols\r\nupgrade: websocket\r\nconnection: Upgrade\r\nsec-websocket-accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo='
+STATUSES {'x-s1': 5, 'x-s2': 0}
+PROBE_DONE

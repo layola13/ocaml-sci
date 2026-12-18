@@ -1,0 +1,103 @@
+@const MSG = utf8:"hello"
+@const NL = utf8:"\n"
+@const DONE = utf8:"DONE\n"
+@const EVP = utf8:" ev="
+@const OPP = utf8:" op="
+@const LNP = utf8:" len="
+@const SMP = utf8:" sum="
+@const WRP = utf8:" wr="
+@const URL = utf8:"ws://127.0.0.1:18095/chat"
+@const HI = utf8:"hi"
+@const BYE = utf8:"bye"
+@const SRV = utf8:"srv"
+@const BIN300 = utf8:"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+@const PING1 = utf8:"p1"
+@const U2 = utf8:"http://127.0.0.1:18095/chat"
+@const SP1 = utf8:"S1="
+@const SP2 = utf8:"S2="
+@extern sa_http_client_new_v2(use_tls: u8, &ca: ptr, ca_len: u64, &out: ptr) -> u32
+@extern sa_http_client_req_new_v2(client: ptr, method: u8, &url: ptr, url_len: u64, &out_req: ptr) -> u32
+@extern sa_http_client_req_add_header_v2(req: ptr, &key: ptr, key_len: u64, &value: ptr, value_len: u64) -> u32
+@extern sa_http_client_websocket_connect_v2(client: ptr, &url: ptr, url_len: u64, timeout_ms: u32, &out_ws: ptr) -> u32
+@extern sa_http_client_websocket_connect_unix_v2(client: ptr, &socket_path: ptr, socket_path_len: u64, &url: ptr, url_len: u64, timeout_ms: u32, &out_ws: ptr) -> u32
+@extern sa_http_client_req_websocket_connect_v2(req: ptr, timeout_ms: u32, &out_ws: ptr) -> u32
+@extern sa_http_client_req_websocket_connect_unix_v2(req: ptr, &socket_path: ptr, socket_path_len: u64, timeout_ms: u32, &out_ws: ptr) -> u32
+@extern sa_http_websocket_poll_v2(ws: ptr, interests: u32, timeout_ms: u32, &out_events: ptr) -> u32
+@extern sa_http_websocket_read_v2(ws: ptr, max_len: u64, &out_op: ptr, &out_ptr: ptr, &out_len: ptr) -> u32
+@extern sa_http_websocket_write_v2(ws: ptr, opcode: u8, &data: ptr, data_len: u64, &out_written: ptr) -> u32
+@extern sa_http_websocket_close_v2(ws: ptr, code: u16, &reason: ptr, reason_len: u64) -> u32
+@extern sa_http_websocket_free_v2(ws: ptr) -> u32
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+
+@pnum(n: i64) -> i64:
+L_E:
+    q = div n, 10
+    z = eq q, 0
+    br z -> L_D, L_R
+L_R:
+    !z
+    r = call @pnum(q)
+    !q
+    !r
+    jmp L_D2
+L_D:
+    !z
+    !q
+L_D2:
+    q2 = div n, 10
+    t = mul q2, 10
+    !q2
+    d = sub n, t
+    !t
+    !n
+    ch = add d, 48
+    !d
+    buf = stack_alloc 8
+    store buf+0, ch as u8
+    !ch
+    call @sa_print_bytes(&buf, 1)
+    return 0
+
+@main() -> i32:
+L_ENTRY:
+    cslot = alloc 8
+    wslot = alloc 8
+    qslot = alloc 8
+    eslot = alloc 8
+    oslot = alloc 8
+    pslot = alloc 8
+    lslot = alloc 8
+    xslot = alloc 8
+    nc = call @sa_http_client_new_v2(0, &MSG, 0, &cslot)
+    !nc
+    client = load cslot+0 as ptr
+    ws = 0 as ptr
+
+    call @sa_print_bytes(&SP1, 3)
+    st = call @sa_http_client_websocket_connect_v2(client, &U2, 27, 5000, &wslot)
+    st = and st, 255
+    ws = load wslot+0 as ptr
+    px = call @pnum(st)
+    !px
+    !st
+    call @sa_print_bytes(&NL, 1)
+    call @sa_print_bytes(&SP2, 3)
+    st = call @sa_http_websocket_free_v2(ws)
+    st = and st, 255
+    px = call @pnum(st)
+    !px
+    !st
+    call @sa_print_bytes(&NL, 1)
+    !ws
+    !client
+    !cslot
+    !wslot
+    !qslot
+    !eslot
+    !oslot
+    !pslot
+    !lslot
+    !xslot
+    call @sa_print_bytes(&DONE, 5)
+    return 0
+

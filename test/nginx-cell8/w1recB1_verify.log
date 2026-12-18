@@ -1,0 +1,32 @@
+B1V w1 start 21:37:50 load=2.55 2.88 1.77
+B1V w1 rc=0 21:38:50
+{"rps": 3533.2822750810697, "ok": 28272, "err": 0, "bad": 0, "wall": 8.001625061035156, "arm": "ours", "wl": "W1_ka_small_c8", "rss0_kb": 11580, "rss1_kb": 11600, "load0": [2.5537109375, 2.876953125, 1.77001953125], "load1": [2.24072265625, 2.79833984375, 1.755859375], "server_alive": true, "rss_abort": false, "pair": 0, "ts": "21:38:00"}
+{"rps": 4359.9020381814325, "ok": 34884, "err": 0, "bad": 0, "wall": 8.001097202301025, "arm": "gt", "wl": "W1_ka_small_c8", "rss0_kb": 15812, "rss1_kb": 18560, "load0": [2.24072265625, 2.79833984375, 1.755859375], "load1": [1.8955078125, 2.70556640625, 1.736328125], "server_alive": true, "rss_abort": false, "pair": 0, "ts": "21:38:10"}
+{"rps": 4248.989968127349, "ok": 33998, "err": 0, "bad": 0, "wall": 8.001430988311768, "arm": "gt", "wl": "W1_ka_small_c8", "rss0_kb": 15640, "rss1_kb": 18348, "load0": [1.8955078125, 2.70556640625, 1.736328125], "load1": [1.7646484375, 2.6494140625, 1.728515625], "server_alive": true, "rss_abort": false, "pair": 1, "ts": "21:38:20"}
+{"rps": 3419.396372435602, "ok": 27361, "err": 0, "bad": 0, "wall": 8.001704692840576, "arm": "ours", "wl": "W1_ka_small_c8", "rss0_kb": 11584, "rss1_kb": 11608, "load0": [1.7646484375, 2.6494140625, 1.728515625], "load1": [1.49267578125, 2.5615234375, 1.70947265625], "server_alive": true, "rss_abort": false, "pair": 1, "ts": "21:38:30"}
+{"rps": 3522.7518684323295, "ok": 28188, "err": 0, "bad": 0, "wall": 8.001698970794678, "arm": "ours", "wl": "W1_ka_small_c8", "rss0_kb": 11592, "rss1_kb": 11608, "load0": [1.49267578125, 2.5615234375, 1.70947265625], "load1": [1.3427734375, 2.4931640625, 1.6962890625], "server_alive": true, "rss_abort": false, "pair": 2, "ts": "21:38:40"}
+{"rps": 4389.432012129669, "ok": 35122, "err": 0, "bad": 0, "wall": 8.001490831375122, "arm": "gt", "wl": "W1_ka_small_c8", "rss0_kb": 15844, "rss1_kb": 18608, "load0": [1.3427734375, 2.4931640625, 1.6962890625], "load1": [1.1357421875, 2.41064453125, 1.677734375], "server_alive": true, "rss_abort": false, "pair": 2, "ts": "21:38:50"}
+B1V silent start 21:38:50
+B1V silent rc=0 21:38:52
+SILENT arm=ours normal st=200 ok=True wait=0.0s
+SILENT arm=ours silent_closed=20/20 alive=True
+SILENT arm=gt normal st=200 ok=True wait=0.0s
+SILENT arm=gt silent_closed=20/20 alive=True
+SILENT DONE
+B1V price start 21:38:52
+B1V price rc=0 21:40:38
+gt c32_small: ok=31208 bad=0 err=11 rps=3749 cpu_s/1k=0.1769 ctxt/1k=1902
+ours strace: ok=4000 bad=0 per1k={'nanosleep': 743.5, 'futex': 137.8, 'accept4': 24.2}
+gt strace: ok=4000 bad=0 per1k={'read': 2756.5, 'openat': 1005.0, 'nanosleep': 789.0, 'futex': 84.8, 'newfstatat': 2.0, 'accept4': 1.5, 'access': 0.2}
+PRICE DONE /home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell8/w1recB_price.json md5=743f214b6ca6716729a698b3ee4e5a56
+  ours c8_small: cpu_s/1k=0.2283 ctxt/1k=4346 rps=3498 ok=24000 bad=0
+  gt c8_small: cpu_s/1k=0.1543 ctxt/1k=1681 rps=4536 ok=23980 bad=0
+  gt c8_small_r2: cpu_s/1k=0.1480 ctxt/1k=1643 rps=4791 ok=23847 bad=0
+  ours c8_small_r2: cpu_s/1k=0.2188 ctxt/1k=4174 rps=4069 ok=24000 bad=0
+  ours c8_bighead: cpu_s/1k=0.2300 ctxt/1k=3808 rps=3950 ok=24000 bad=0
+  gt c8_bighead: cpu_s/1k=0.1575 ctxt/1k=1575 rps=4782 ok=23929 bad=0
+  ours c1_small: cpu_s/1k=0.1883 ctxt/1k=1875 rps=4821 ok=6000 bad=0
+  gt c1_small: cpu_s/1k=0.1600 ctxt/1k=3716 rps=6776 ok=6000 bad=0
+  ours c32_small: cpu_s/1k=0.2894 ctxt/1k=4386 rps=2994 ok=32000 bad=0
+  gt c32_small: cpu_s/1k=0.1769 ctxt/1k=1902 rps=3749 ok=31208 bad=0
+B1V DONE 21:40:38

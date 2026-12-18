@@ -396,6 +396,13 @@ type ssh_client = {
   mutable ssh_sftp : Ssh_transport.sftp option;
 }
 
+type ws2_state = {
+  mutable ws2_closed : bool;
+  mutable ws2_close_sent : bool;
+  mutable ws2_frag_op : int;
+  mutable ws2_frag : string;
+}
+
 type interp = {
   m : module_;
   blocks : (int, Bytes.t) Hashtbl.t;
@@ -457,6 +464,7 @@ type interp = {
   http_resps : (int, http_resp) Hashtbl.t;
   http_async_ops : (int, int option) Hashtbl.t;
   http_ws : (int, ws_transport * string ref) Hashtbl.t;
+  http_ws2 : (int, ws2_state) Hashtbl.t;
   http_sse : (int, int * string * int ref * bool) Hashtbl.t;
   http_readers : (int, http_reader) Hashtbl.t;
   http_servers : (int, http_server_obj) Hashtbl.t;
@@ -541,6 +549,7 @@ let block_remove it id =
 let null_ptr = VPtr (0, 0L)
 
 let create ~argv ~gas_limit ~stdout_cb ~stderr_cb m =
+  Sys.set_signal Sys.sigpipe Sys.Signal_ignore;
   let it =
     { m;
       blocks = Hashtbl.create 32;
@@ -602,6 +611,7 @@ let create ~argv ~gas_limit ~stdout_cb ~stderr_cb m =
       http_resps = Hashtbl.create 8;
       http_async_ops = Hashtbl.create 8;
       http_ws = Hashtbl.create 8;
+      http_ws2 = Hashtbl.create 8;
       http_sse = Hashtbl.create 8;
       http_readers = Hashtbl.create 8;
       http_servers = Hashtbl.create 8;
@@ -10248,169 +10258,396 @@ let tls_dial ?(timeout_ms = 15000) host port =
 
 (* Ok handle, or Error code: TLS verify failures keep their -100
    (std ws surface passes it through), everything else is -5 io. *)
-let ws_connect_handle it url headers unix_path =
+
+let ws_valid_header_name name =
+  name <> ""
+  && String.for_all
+       (fun c ->
+         (c >= 'a' && c <= 'z')
+         || (c >= 'A' && c <= 'Z')
+         || (c >= '0' && c <= '9')
+         || String.contains "!#$%&'*+-.^_`|~" c)
+       name
+
+let ws_valid_header_value value =
+  String.for_all (fun c -> c <> '\r' && c <> '\n' && c <> '\x00') value
+
+let ws_reserved_header name =
+  let n = String.lowercase_ascii name in
+  n = "connection" || n = "host" || n = "upgrade"
+  || n = "sec-websocket-key" || n = "sec-websocket-version"
+
+let ws2_state_of it h =
+  match Hashtbl.find_opt it.http_ws2 h with
+  | Some st -> st
+  | None ->
+      let st =
+        { ws2_closed = false; ws2_close_sent = false; ws2_frag_op = 0;
+          ws2_frag = "" }
+      in
+      Hashtbl.replace it.http_ws2 h st;
+      st
+
+let ws2_mark_closed st fd =
+  if not st.ws2_closed then begin
+    st.ws2_closed <- true;
+    (match fd.wt_fd with
+     | Some f -> (try Unix.shutdown f Unix.SHUTDOWN_ALL with _ -> ())
+     | None -> ())
+  end
+
+let ws2_send_frame fd opcode payload =
+  let plen = String.length payload in
+  let mask = secure_random_string 4 in
+  let header =
+    if plen < 126 then
+      String.init 2 (fun i ->
+        if i = 0 then Char.chr (0x80 lor opcode)
+        else Char.chr (0x80 lor plen))
+    else if plen <= 0xFFFF then
+      String.init 4 (fun i ->
+        match i with
+        | 0 -> Char.chr (0x80 lor opcode)
+        | 1 -> Char.chr (0x80 lor 126)
+        | 2 -> Char.chr ((plen lsr 8) land 0xFF)
+        | _ -> Char.chr (plen land 0xFF))
+    else
+      String.init 10 (fun i ->
+        match i with
+        | 0 -> Char.chr (0x80 lor opcode)
+        | 1 -> Char.chr (0x80 lor 127)
+        | _ -> Char.chr ((plen lsr (8 * (9 - i))) land 0xFF))
+  in
+  let masked =
+    String.init plen (fun i ->
+      Char.chr (Char.code payload.[i] lxor Char.code mask.[i mod 4]))
+  in
+  fd.wt_send (header ^ mask ^ masked)
+
+(* GT pollOnce mirror: returns (status, events) *)
+let ws2_poll_core st fd buf interests timeout_ms =
+  if st.ws2_closed then (2, 4)
+  else begin
+    let want_read = interests land 1 <> 0 in
+    let want_write = interests land 2 <> 0 in
+    let compute () =
+      let buffered = !buf <> "" || fd.wt_pending () in
+      let rlist, wlist =
+        match fd.wt_fd with
+        | None -> ([], [])
+        | Some f ->
+            let r, w, _ =
+              Unix.select
+                (if want_read then [ f ] else [])
+                (if want_write then [ f ] else [])
+                [] 0.0
+            in
+            (r, w)
+      in
+      let ev = ref 0 in
+      if want_read && (buffered || rlist <> []) then ev := !ev lor 1;
+      if want_write && wlist <> [] then ev := !ev lor 2;
+      !ev
+    in
+    let ev0 = compute () in
+    if ev0 <> 0 then (0, ev0)
+    else if timeout_ms = 0 then (1, 0)
+    else begin
+      (match fd.wt_fd with
+       | Some f ->
+           let _ =
+             Unix.select
+               (if want_read then [ f ] else [])
+               (if want_write then [ f ] else [])
+               []
+               (float_of_int timeout_ms /. 1000.0)
+           in
+           ()
+       | None -> ());
+      let ev1 = compute () in
+      if ev1 <> 0 then (0, ev1) else (3, 0)
+    end
+  end
+
+let ws_connect_handle it ~v2 url headers unix_path =
   let scheme_end = find_sub url "://" 0 in
-  if scheme_end < 0 then Error (-5)
+  if scheme_end < 0 || String.contains url '#' then Error (-5)
   else begin
     let scheme = String.sub url 0 scheme_end in
-    if scheme <> "ws" && scheme <> "http" && scheme <> "wss"
-       && scheme <> "https" then Error (-5)
+    if scheme <> "ws" && scheme <> "wss" then Error (-5)
     else begin
+      let tls = scheme = "wss" in
       let rest_start = scheme_end + 3 in
       let rest =
         String.sub url rest_start (String.length url - rest_start)
       in
-      let slash =
-        match String.index_opt rest '/' with
-        | Some i -> i
-        | None -> String.length rest
+      let auth_end =
+        let rec go i =
+          if i >= String.length rest then i
+          else if rest.[i] = '/' || rest.[i] = '?' then i
+          else go (i + 1)
+        in
+        go 0
       in
-      let authority = String.sub rest 0 slash in
+      let authority = String.sub rest 0 auth_end in
       let path =
-        if slash < String.length rest then
-          String.sub rest slash (String.length rest - slash)
-        else "/"
+        if auth_end >= String.length rest then "/"
+        else if rest.[auth_end] = '?' then
+          "/" ^ String.sub rest auth_end (String.length rest - auth_end)
+        else String.sub rest auth_end (String.length rest - auth_end)
       in
-      let host, port =
-        match String.index_opt authority ':' with
-        | Some ci ->
-            ( String.sub authority 0 ci,
-              try
-                int_of_string
-                  (String.sub authority (ci + 1)
-                     (String.length authority - ci - 1))
-              with _ -> if scheme = "wss" || scheme = "https" then 443 else 80 )
-        | None ->
-            (authority, if scheme = "wss" || scheme = "https" then 443 else 80)
+      let authority =
+        match String.rindex_opt authority '@' with
+        | Some at ->
+            String.sub authority (at + 1)
+              (String.length authority - at - 1)
+        | None -> authority
       in
-      if host = "" then Error (-5)
-      else
-        try
-          let fd =
-            match unix_path with
-            | Some socket_path ->
-                let fd = Unix.socket Unix.PF_UNIX Unix.SOCK_STREAM 0 in
-                (try Unix.connect fd (Unix.ADDR_UNIX socket_path)
-                 with e -> Unix.close fd; raise e);
-                fd
-            | None ->
-                let addr =
-                  try Unix.inet_addr_of_string host
-                  with _ ->
-                    (Unix.gethostbyname host).Unix.h_addr_list.(0)
-                in
-                let fd = Unix.socket Unix.PF_INET Unix.SOCK_STREAM 0 in
-                (try Unix.connect fd (Unix.ADDR_INET (addr, port))
-                 with e -> Unix.close fd; raise e);
-                fd
-          in
-          let wt =
-            if scheme = "wss" || scheme = "https" then begin
-              let cfg = tls_effective_cfg host None in
-              let conn =
-                try tls13_handshake fd cfg
-                with e -> (try Unix.close fd with _ -> ()); raise e
+      let host_hdr, host, port_opt =
+        if authority <> "" && authority.[0] = '[' then begin
+          match String.index_opt authority ']' with
+          | None -> ("", "", None)
+          | Some ci ->
+              let h = String.sub authority 1 (ci - 1) in
+              let rest2 =
+                String.sub authority (ci + 1)
+                  (String.length authority - ci - 1)
               in
-              { wt_send =
-                  (fun data -> ignore (tls_conn_write conn data));
-                wt_recv =
-                  (fun () ->
-                     try tls_conn_read conn 8192
-                     with Tls_fail _ -> "");
-                wt_close =
-                  (fun () ->
-                     (try
-                        if not conn.t_dead then
-                          tls_write_all conn.t_fd
-                            (tls_encrypt_record conn.t_suite conn.t_key_w conn.t_iv_w
-                               conn.t_seq_w 21 "\x01\x00")
-                      with _ -> ());
-                     try Unix.close conn.t_fd with _ -> ());
-                wt_fd = Some conn.t_fd;
-                wt_pending = (fun () -> conn.t_plain <> "") }
-            end else ws_plain_transport fd
-          in
-          (try
-             let key =
-               base64_encode
-                 (secure_random_string 16)
-             in
-             let host_hdr =
-               if port = 80 || port = 443 then host
-               else Printf.sprintf "%s:%d" host port
-             in
-             let extra =
-               String.concat ""
-                 (List.map (fun (k, v) -> k ^ ": " ^ v ^ "\r\n") headers)
-             in
-             let req =
-               Printf.sprintf
-                 "GET %s HTTP/1.1\r\nHost: %s\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nsec-websocket-version: 13\r\nsec-websocket-key: %s\r\n%s\r\n"
-                 path host_hdr key extra
-             in
-             wt.wt_send req;
-             let acc = ref "" in
-             let head_end = ref (-1) in
-             while !head_end < 0 do
-               let chunk = wt.wt_recv () in
-               if chunk = "" then raise End_of_file;
-               acc := !acc ^ chunk;
-               if String.length !acc > 65536 then raise End_of_file;
-               head_end := find_sub !acc "\r\n\r\n" 0
-             done;
-             let head = String.sub !acc 0 !head_end in
-             let leftover =
-               String.sub !acc (!head_end + 4)
-                 (String.length !acc - !head_end - 4)
-             in
-             let lines = String.split_on_char '\n' head in
-             let status_line =
-               match lines with [] -> "" | h :: _ -> h
-             in
-             let code =
-               match String.split_on_char ' ' status_line with
-               | _ :: c :: _ -> (try int_of_string c with _ -> 0)
-               | _ -> 0
-             in
-             let hdrs = http_header_list head in
-             let expected =
-               base64_encode
-                 (sha1_digest
-                    (key ^ "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"))
-             in
-             let upgrade_ok =
-               match http_lookup_header hdrs "upgrade" with
-               | Some v ->
-                   String.lowercase_ascii (trim_ws_t v) = "websocket"
-               | None -> false
-             in
-             let connection_ok =
-               match http_lookup_header hdrs "connection" with
-               | Some v ->
-                   find_sub (String.lowercase_ascii v) "upgrade" 0 >= 0
-               | None -> false
-             in
-             let accept_ok =
-               match http_lookup_header hdrs "sec-websocket-accept" with
-               | Some v -> trim_ws_t v = expected
-               | None -> false
-             in
-             if code <> 101 || not upgrade_ok || not connection_ok
-                || not accept_ok
-             then begin
-               wt.wt_close ();
-               Error (-5)
-             end
-             else begin
-               let h = !(it.next_handle) in
-               incr it.next_handle;
-               Hashtbl.replace it.http_ws h (wt, ref leftover);
-               Ok h
-             end
-           with e ->
-             wt.wt_close ();
-             raise e)
-        with Tls_fail code -> Error code | _ -> Error (-5)
+              let p =
+                if rest2 = "" then Some (if tls then 443 else 80)
+                else if rest2.[0] = ':' then
+                  let ps =
+                    String.sub rest2 1 (String.length rest2 - 1)
+                  in
+                  if
+                    ps <> ""
+                    && String.for_all
+                         (fun c -> c >= '0' && c <= '9')
+                         ps
+                  then
+                    let v = int_of_string ps in
+                    if v <= 65535 then Some v else None
+                  else None
+                else None
+              in
+              ("[" ^ h ^ "]", h, p)
+        end
+        else
+          match String.index_opt authority ':' with
+          | Some ci ->
+              let h = String.sub authority 0 ci in
+              let ps =
+                String.sub authority (ci + 1)
+                  (String.length authority - ci - 1)
+              in
+              let p =
+                if
+                  ps <> ""
+                  && String.for_all (fun c -> c >= '0' && c <= '9') ps
+                then
+                  let v = int_of_string ps in
+                  if v <= 65535 then Some v else None
+                else None
+              in
+              (h, h, p)
+          | None -> (authority, authority, Some (if tls then 443 else 80))
+      in
+      let headers_ok =
+        (not v2)
+        || List.for_all
+             (fun (k, v) -> ws_valid_header_name k && ws_valid_header_value v)
+             headers
+      in
+      match port_opt with
+      | None -> Error (-5)
+      | Some port ->
+          if host = "" || not headers_ok then Error (-5)
+          else if v2 && unix_path <> None && tls then Error (-5)
+          else
+            try
+              let fd =
+                try
+                match unix_path with
+                | Some socket_path ->
+                    let fd = Unix.socket Unix.PF_UNIX Unix.SOCK_STREAM 0 in
+                    (try Unix.connect fd (Unix.ADDR_UNIX socket_path)
+                     with e -> Unix.close fd; raise e);
+                    fd
+                | None ->
+                    let addrs =
+                      try
+                        Unix.getaddrinfo host (string_of_int port)
+                          [ Unix.AI_SOCKTYPE Unix.SOCK_STREAM ]
+                      with _ -> []
+                    in
+                    let rec try_addrs = function
+                      | [] -> raise (Unix.Unix_error (Unix.ECONNREFUSED, "connect", host))
+                      | ai :: rest_ai ->
+                          let fam =
+                            match ai.Unix.ai_addr with
+                            | Unix.ADDR_INET (a, _) ->
+                                if String.contains (Unix.string_of_inet_addr a) ':'
+                                then Unix.PF_INET6
+                                else Unix.PF_INET
+                            | Unix.ADDR_UNIX _ -> Unix.PF_UNIX
+                          in
+                          let fd = Unix.socket fam Unix.SOCK_STREAM 0 in
+                          (try
+                             Unix.connect fd ai.Unix.ai_addr;
+                             fd
+                           with e ->
+                             (try Unix.close fd with _ -> ());
+                             match rest_ai with
+                             | [] -> raise e
+                             | _ -> try_addrs rest_ai)
+                    in
+                    try_addrs addrs
+                with Unix.Unix_error _ -> raise (Failure "ws-dial")
+              in
+              let wt =
+                if tls then begin
+                  let cfg = tls_effective_cfg host None in
+                  let conn =
+                    try tls13_handshake fd cfg
+                    with e -> (try Unix.close fd with _ -> ()); raise e
+                  in
+                  { wt_send =
+                      (fun data -> ignore (tls_conn_write conn data));
+                    wt_recv =
+                      (fun () ->
+                         try tls_conn_read conn 8192
+                         with Tls_fail _ -> "");
+                    wt_close =
+                      (fun () ->
+                         (try
+                            if not conn.t_dead then
+                              tls_write_all conn.t_fd
+                                (tls_encrypt_record conn.t_suite conn.t_key_w conn.t_iv_w
+                                   conn.t_seq_w 21 "\x01\x00")
+                          with _ -> ());
+                         try Unix.close conn.t_fd with _ -> ());
+                    wt_fd = Some conn.t_fd;
+                    wt_pending = (fun () -> conn.t_plain <> "") }
+                end else ws_plain_transport fd
+              in
+              (try
+                 let key =
+                   base64_encode
+                     (secure_random_string 16)
+                 in
+                 let host_hdr =
+                   if v2 then host_hdr
+                   else if port = 80 || port = 443 then host_hdr
+                   else Printf.sprintf "%s:%d" host_hdr port
+                 in
+                 let shown_headers =
+                   if v2 then
+                     List.filter
+                       (fun (k, _) -> not (ws_reserved_header k))
+                       headers
+                   else headers
+                 in
+                 let extra =
+                   String.concat ""
+                     (List.map (fun (k, v) -> k ^ ": " ^ v ^ "\r\n") shown_headers)
+                 in
+                 let req =
+                   if v2 then
+                     Printf.sprintf
+                       "GET %s HTTP/1.1\r\nHost: %s\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nsec-websocket-version: 13\r\n%ssec-websocket-key: %s\r\n\r\n"
+                       path host_hdr extra key
+                   else
+                     Printf.sprintf
+                       "GET %s HTTP/1.1\r\nHost: %s\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nsec-websocket-version: 13\r\nsec-websocket-key: %s\r\n%s\r\n"
+                       path host_hdr key extra
+                 in
+                 wt.wt_send req;
+                 let acc = ref "" in
+                 let head_end = ref (-1) in
+                 while !head_end < 0 do
+                   let chunk = wt.wt_recv () in
+                   if chunk = "" then raise End_of_file;
+                   acc := !acc ^ chunk;
+                   if String.length !acc > 65536 then
+                     raise (Failure "ws-head-too-large");
+                   head_end := find_sub !acc "\r\n\r\n" 0
+                 done;
+                 let head = String.sub !acc 0 !head_end in
+                 let leftover =
+                   String.sub !acc (!head_end + 4)
+                     (String.length !acc - !head_end - 4)
+                 in
+                 let lines = String.split_on_char '\n' head in
+                 let status_line =
+                   match lines with [] -> "" | h :: _ -> h
+                 in
+                 let code =
+                   match String.split_on_char ' ' status_line with
+                   | _ :: c :: _ -> (try int_of_string c with _ -> 0)
+                   | _ -> 0
+                 in
+                 let hdrs = http_header_list head in
+                 let expected =
+                   base64_encode
+                     (sha1_digest
+                        (key ^ "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"))
+                 in
+                 let upgrade_ok =
+                   match http_lookup_header hdrs "upgrade" with
+                   | Some v ->
+                       String.lowercase_ascii (trim_ws_t v) = "websocket"
+                   | None -> false
+                 in
+                 let connection_ok =
+                   match http_lookup_header hdrs "connection" with
+                   | Some v ->
+                       let lv = String.lowercase_ascii v in
+                       let toks =
+                         String.split_on_char ','
+                           (String.map
+                              (fun c -> if c = '\t' then ' ' else c)
+                              lv)
+                       in
+                       List.exists
+                         (fun t -> trim_ws_t t = "upgrade")
+                         (List.concat_map
+                            (String.split_on_char ' ')
+                            toks)
+                   | None -> false
+                 in
+                 let accept_ok =
+                   match http_lookup_header hdrs "sec-websocket-accept" with
+                   | Some v -> trim_ws_t v = expected
+                   | None -> false
+                 in
+                 if code <> 101 || not upgrade_ok || not connection_ok
+                    || not accept_ok
+                 then begin
+                   wt.wt_close ();
+                   Error (-5)
+                 end
+                 else begin
+                   let h = !(it.next_handle) in
+                   incr it.next_handle;
+                   Hashtbl.replace it.http_ws h (wt, ref leftover);
+                   if v2 then ignore (ws2_state_of it h);
+                   Ok h
+                 end
+               with
+               | End_of_file ->
+                   wt.wt_close ();
+                   Error (-2)
+               | Failure msg when msg = "ws-head-too-large" ->
+                   wt.wt_close ();
+                   Error (-4)
+               | e ->
+                   wt.wt_close ();
+                   raise e)
+            with
+            | Failure msg when msg = "ws-dial" -> Error (-2)
+            | Tls_fail code -> Error (if v2 then -6 else code)
+            | Unix.Unix_error _ -> Error (-6)
+            | _ -> Error (-6)
     end
   end
 
@@ -13268,7 +13505,7 @@ and exec_body it fsig args =
               set_ty dst ty;
               incr pc
           | _ -> raise (Runtime_error "load base is not a pointer"))
-     | Store { base; offset; value; ty } ->
+     | Store { base; offset; value; ty; move = _ } ->
          let bv = eval_value it frame (Reg base) in
          let ptr =
            match bv with
@@ -13359,8 +13596,8 @@ and exec_body it fsig args =
          set_ty dst (if Hashtbl.mem it.const_ids src then Ptr else ty_of_reg src);
          incr pc
      | Move_inst _ -> incr pc
-     | Release r ->
-         if Hashtbl.mem alloc_roots r then begin
+     | Release { reg = r; owned } ->
+         if owned && Hashtbl.mem alloc_roots r then begin
            match Hashtbl.find_opt frame r with
            | Some (VPtr (b, 0L)) when b > 0 ->
                block_remove it b;
@@ -18674,11 +18911,15 @@ and call_builtin it name args =
                || (String.length url >= 6 && String.sub url 0 6 = "wss://"))
           then VInt (-22L)
           else
-            (match ws_connect_handle it url [] None with
+            (match ws_connect_handle it ~v2:false url [] None with
              | Ok h ->
                  mem_store it (need 2) U64 (VInt (Int64.of_int h));
                  VInt 0L
-             | Error code -> VInt (Int64.of_int code))
+             | Error code ->
+                 VInt
+                   (Int64.of_int
+                      (if code = -2 || code = -4 || code = -6 then -5
+                       else code)))
         end
       end
   | "sa_std_ws_client_add_ca_file" ->
@@ -28533,7 +28774,7 @@ and call_builtin it name args =
         let url =
           bytes_of_ptr it (need 1) (Int64.to_int (to_int64 (need 2)))
         in
-        match ws_connect_handle it url [] None with
+        match ws_connect_handle it ~v2:false url [] None with
         | Ok h ->
             mem_store it (need 3) U64 (VInt (Int64.of_int h));
             VInt 0L
@@ -28762,19 +29003,8 @@ and call_builtin it name args =
              let value =
                if vlen = 0 then "" else bytes_of_ptr it (need 3) vlen
              in
-             let name_ok =
-               key <> ""
-               && String.for_all
-                    (fun c ->
-                      let code = Char.code c in
-                      code > 32 && code < 127 && c <> ':')
-                    key
-             in
-             let value_ok =
-               String.for_all
-                 (fun c -> c <> '\r' && c <> '\n')
-                 value
-             in
+             let name_ok = ws_valid_header_name key in
+             let value_ok = ws_valid_header_value value in
              if not name_ok || not value_ok then VInt 5L
              else begin
                req.hr_headers := (key, value) :: !(req.hr_headers);
@@ -28901,11 +29131,11 @@ and call_builtin it name args =
           let url =
             bytes_of_ptr it (need 1) (Int64.to_int (to_int64 (need 2)))
           in
-          match ws_connect_handle it url [] None with
+          match ws_connect_handle it ~v2:true url [] None with
           | Ok h ->
               mem_store it (need 4) U64 (VInt (Int64.of_int h));
               VInt 0L
-          | Error _ -> VInt 6L
+          | Error c -> VInt (Int64.of_int (-c))
         end
       end
   | "sa_http_client_websocket_connect_unix_v2" ->
@@ -28923,11 +29153,11 @@ and call_builtin it name args =
         else begin
           let socket_path = bytes_of_ptr it (need 1) path_len in
           let url = bytes_of_ptr it (need 3) url_len in
-          match ws_connect_handle it url [] (Some socket_path) with
+          match ws_connect_handle it ~v2:true url [] (Some socket_path) with
           | Ok h ->
               mem_store it (need 6) U64 (VInt (Int64.of_int h));
               VInt 0L
-          | Error _ -> VInt 6L
+          | Error c -> VInt (Int64.of_int (-c))
         end
       end
   | "sa_http_client_req_websocket_connect_v2" ->
@@ -28939,13 +29169,13 @@ and call_builtin it name args =
         | None -> VInt 5L
         | Some req ->
             (match
-               ws_connect_handle it req.hr_url
+               ws_connect_handle it ~v2:true req.hr_url
                  (List.rev !(req.hr_headers)) None
              with
              | Ok wh ->
                  mem_store it (need 2) U64 (VInt (Int64.of_int wh));
                  VInt 0L
-             | Error _ -> VInt 6L)
+             | Error c -> VInt (Int64.of_int (-c)))
       end
   | "sa_http_client_req_websocket_connect_unix_v2" ->
       if to_int64 (need 4) = 0L then VInt 5L
@@ -28960,13 +29190,13 @@ and call_builtin it name args =
             else begin
               let socket_path = bytes_of_ptr it (need 1) path_len in
               match
-                ws_connect_handle it req.hr_url
+                ws_connect_handle it ~v2:true req.hr_url
                   (List.rev !(req.hr_headers)) (Some socket_path)
               with
               | Ok wh ->
                   mem_store it (need 4) U64 (VInt (Int64.of_int wh));
                   VInt 0L
-              | Error _ -> VInt 6L
+              | Error c -> VInt (Int64.of_int (-c))
             end
       end
   | "sa_http_client_sse_post" ->
@@ -29413,97 +29643,194 @@ and call_builtin it name args =
              || to_int64 (need 4) = 0L
            then VInt 5L
            else begin
-             let max_len = Int64.to_int (to_int64 (need 1)) in
-             let read_exact n =
-               while String.length !buf < n do
-                 let chunk = fd.wt_recv () in
-                 if chunk = "" then raise End_of_file;
-                 buf := !buf ^ chunk
-               done;
-               let out = String.sub !buf 0 n in
-               buf := String.sub !buf n (String.length !buf - n);
-               out
+             mem_store it (need 2) U8 (VInt 0L);
+             mem_store it (need 3) Ptr (VInt 0L);
+             mem_store it (need 4) U64 (VInt 0L);
+             let st = ws2_state_of it h in
+             let max_len64 = to_int64 (need 1) in
+             let limit =
+               if max_len64 = 0L then 16777216
+               else Int64.to_int (min max_len64 16777216L)
              in
-             let rec loop frag_opcode frag =
-               let hdr = read_exact 2 in
-               let b0 = Char.code hdr.[0] and b1 = Char.code hdr.[1] in
-               if b0 land 0x70 <> 0 then raise End_of_file;
-               if b1 land 0x80 <> 0 then raise End_of_file;
-               let fin = b0 land 0x80 <> 0 in
-               let opcode = b0 land 0x0F in
-               let plen0 = b1 land 0x7F in
-               let plen =
-                 if plen0 < 126 then plen0
-                 else if plen0 = 126 then begin
-                   let e = read_exact 2 in
-                   (Char.code e.[0] lsl 8) lor Char.code e.[1]
-                 end
-                 else begin
-                   let e = read_exact 8 in
-                   let raw = ref 0L in
-                   for i = 0 to 7 do
-                     raw :=
-                       Int64.logor (Int64.shift_left !raw 8)
-                         (Int64.of_int (Char.code e.[i]))
-                   done;
-                   if !raw < 0L || !raw > Int64.of_int max_len then
-                     raise End_of_file;
-                   Int64.to_int !raw
-                 end
-               in
-               if plen > max_len then raise End_of_file;
-               if opcode >= 8 && (not fin || plen > 125) then
-                 raise End_of_file;
-               let payload = if plen = 0 then "" else read_exact plen in
-               let deliver op data =
-                 mem_store it (need 2) U8 (VInt (Int64.of_int op));
-                 if data = "" then begin
-                   mem_store it (need 3) Ptr (VInt 0L);
-                   mem_store it (need 4) U64 (VInt 0L)
-                 end
-                 else begin
-                   mem_store it (need 3) Ptr (intern_text it data);
-                   mem_store it (need 4) U64
-                     (VInt (Int64.of_int (String.length data)))
-                 end;
-                 VInt 0L
-               in
-               if opcode = 9 then begin
-                 (* ping -> pong, same payload *)
-                 let mask =
-                   secure_random_string 4
-                 in
-                 let header =
-                   String.init 2 (fun i ->
-                     if i = 0 then Char.chr 0x8A
-                     else Char.chr (0x80 lor plen))
-                 in
-                 let masked =
-                   String.init plen (fun i ->
-                     Char.chr
-                       (Char.code payload.[i]
-                        lxor Char.code mask.[i mod 4]))
-                 in
-                 fd.wt_send (header ^ mask ^ masked);
-                 loop frag_opcode frag
-               end
-               else if opcode = 10 then loop frag_opcode frag
-               else if opcode = 8 then deliver opcode payload
-               else if opcode = 1 || opcode = 2 then begin
-                 if frag_opcode <> 0 then raise End_of_file;
-                 if fin then deliver opcode payload
-                 else loop opcode payload
-               end
-               else if opcode = 0 then begin
-                 if frag_opcode = 0 then raise End_of_file;
-                 let data = frag ^ payload in
-                 if String.length data > max_len then raise End_of_file;
-                 if fin then deliver frag_opcode data
-                 else loop frag_opcode data
-               end
-               else raise End_of_file
+             let deliver op data =
+               mem_store it (need 2) U8 (VInt (Int64.of_int op));
+               mem_store it (need 3) Ptr (intern_text it data);
+               mem_store it (need 4) U64
+                 (VInt (Int64.of_int (String.length data)));
+               VInt 0L
              in
-             try loop 0 "" with _ -> VInt 6L
+             let consume n =
+               buf := String.sub !buf n (String.length !buf - n)
+             in
+             let invalid () =
+               ws2_mark_closed st fd;
+               VInt 5L
+             in
+             let too_large () =
+               ws2_mark_closed st fd;
+               VInt 4L
+             in
+             let rec loop () =
+               let avail = String.length !buf in
+               if avail < 2 then fill ()
+               else begin
+                 let b0 = Char.code !buf.[0] in
+                 let b1 = Char.code !buf.[1] in
+                 let fin = b0 land 0x80 <> 0 in
+                 let op = b0 land 0x0F in
+                 let plen0 = b1 land 0x7F in
+                 let hdr_len, plen_opt =
+                   if plen0 < 126 then (2, Some plen0)
+                   else if plen0 = 126 then
+                     if avail < 4 then (4, None)
+                     else
+                       ( 4,
+                         Some
+                           ((Char.code !buf.[2] lsl 8)
+                            lor Char.code !buf.[3]) )
+                   else if avail < 10 then (10, None)
+                   else begin
+                     let raw = ref 0L in
+                     for k = 0 to 7 do
+                       raw :=
+                         Int64.logor (Int64.shift_left !raw 8)
+                           (Int64.of_int (Char.code !buf.[2 + k]))
+                     done;
+                     ( 10,
+                       if !raw < 0L then Some (-1)
+                       else Some (Int64.to_int !raw) )
+                   end
+                 in
+                 match plen_opt with
+                 | None -> fill ()
+                 | Some plen ->
+                     if b0 land 0x70 <> 0 then invalid ()
+                     else if b1 land 0x80 <> 0 then invalid ()
+                     else if plen < 0 then invalid ()
+                     else if plen0 = 126 && plen < 126 then invalid ()
+                     else if plen0 = 127 && plen < 65536 then invalid ()
+                     else if op >= 8 && (not fin || plen > 125) then
+                       invalid ()
+                     else if
+                       op <> 0 && op <> 1 && op <> 2 && op <> 8
+                       && op <> 9 && op <> 10
+                     then invalid ()
+                     else if plen > limit then too_large ()
+                     else if avail < hdr_len + plen then fill ()
+                     else begin
+                       let payload = String.sub !buf hdr_len plen in
+                       let flen = hdr_len + plen in
+                       if op = 9 then begin
+                         consume flen;
+                         if st.ws2_closed || st.ws2_close_sent then
+                           VInt 2L
+                         else
+                           try
+                             ws2_send_frame fd 10 payload;
+                             loop ()
+                           with _ ->
+                             ws2_mark_closed st fd;
+                             VInt 6L
+                       end
+                       else if op = 10 then begin
+                         consume flen;
+                         loop ()
+                       end
+                       else if op = 8 then begin
+                         let close_ok =
+                           if plen = 1 then false
+                           else if plen = 0 then true
+                           else begin
+                             let code =
+                               (Char.code payload.[0] lsl 8)
+                               lor Char.code payload.[1]
+                             in
+                             let code_ok =
+                               (code >= 1000 && code <= 1014
+                                && code <> 1004 && code <> 1005
+                                && code <> 1006)
+                               || (code >= 3000 && code <= 4999)
+                             in
+                             code_ok
+                             && utf8_validate_strict
+                                  (String.sub payload 2 (plen - 2))
+                           end
+                         in
+                         if not close_ok then invalid ()
+                         else begin
+                           if not st.ws2_close_sent then begin
+                             (try ws2_send_frame fd 8 payload
+                              with _ -> ());
+                             st.ws2_close_sent <- true
+                           end;
+                           consume flen;
+                           ws2_mark_closed st fd;
+                           VInt 2L
+                         end
+                       end
+                       else if op = 1 || op = 2 then begin
+                         if st.ws2_frag_op <> 0 then invalid ()
+                         else if fin then begin
+                           if op = 1 && not (utf8_validate_strict payload)
+                           then VInt 5L
+                           else begin
+                             consume flen;
+                             deliver op payload
+                           end
+                         end
+                         else begin
+                           st.ws2_frag_op <- op;
+                           st.ws2_frag <- payload;
+                           consume flen;
+                           loop ()
+                         end
+                       end
+                       else begin
+                         if st.ws2_frag_op = 0 then invalid ()
+                         else if String.length st.ws2_frag + plen > limit
+                         then too_large ()
+                         else if fin then begin
+                           let data = st.ws2_frag ^ payload in
+                           if
+                             st.ws2_frag_op = 1
+                             && not (utf8_validate_strict data)
+                           then VInt 5L
+                           else begin
+                             let fop = st.ws2_frag_op in
+                             st.ws2_frag_op <- 0;
+                             st.ws2_frag <- "";
+                             consume flen;
+                             deliver fop data
+                           end
+                         end
+                         else begin
+                           st.ws2_frag <- st.ws2_frag ^ payload;
+                           consume flen;
+                           loop ()
+                         end
+                       end
+                     end
+               end
+             and fill () =
+               let status, _ev = ws2_poll_core st fd buf 1 0 in
+               if status = 2 then VInt 2L
+               else if status = 1 then VInt 1L
+               else
+                 try
+                   let chunk = fd.wt_recv () in
+                   if chunk = "" then begin
+                     ws2_mark_closed st fd;
+                     VInt 2L
+                   end
+                   else begin
+                     buf := !buf ^ chunk;
+                     loop ()
+                   end
+                 with _ ->
+                   ws2_mark_closed st fd;
+                   VInt 6L
+             in
+             loop ()
            end)
   | "sa_http_websocket_poll_v2" ->
       if to_int64 (need 3) = 0L then VInt 5L
@@ -29513,34 +29840,24 @@ and call_builtin it name args =
         match Hashtbl.find_opt it.http_ws h with
         | None -> VInt 5L
         | Some (fd, buf) ->
-            let interests = Int64.to_int (to_int64 (need 1)) in
-            let timeout_ms = Int64.to_int (to_int64 (need 2)) in
-            (try
-               let want_read = interests land 1 <> 0 in
-               let want_write = interests land 2 <> 0 in
-               let buffered = !buf <> "" || fd.wt_pending () in
-               let timeout =
-                 if timeout_ms <= 0 || (want_read && buffered) then 0.0
-                 else float_of_int timeout_ms /. 1000.0
-               in
-               let rlist, wlist, _ =
-                 Unix.select
-                   (if want_read && not buffered then
-                      match fd.wt_fd with Some f -> [ f ] | None -> []
-                    else [])
-                   (if want_write then
-                      match fd.wt_fd with Some f -> [ f ] | None -> []
-                    else [])
-                   [] timeout
-               in
-               let events =
-                 (if want_read && (buffered || rlist <> []) then 1
-                  else 0)
-                 lor (if want_write && wlist <> [] then 2 else 0)
-               in
-               mem_store it (need 3) U32 (VInt (Int64.of_int events));
-               if events = 0 && timeout_ms > 0 then VInt 3L else VInt 0L
-             with _ -> VInt 6L)
+            let interests64 = Int64.logand (to_int64 (need 1)) 0xFFFFFFFFL in
+            let interests = Int64.to_int interests64 in
+            if interests = 0 || interests land 3 <> interests then VInt 5L
+            else begin
+              let timeout64 = Int64.logand (to_int64 (need 2)) 0xFFFFFFFFL in
+              let timeout_ms =
+                if timeout64 > 2147483647L then 2147483647
+                else Int64.to_int timeout64
+              in
+              let st = ws2_state_of it h in
+              try
+                let status, events =
+                  ws2_poll_core st fd buf interests timeout_ms
+                in
+                mem_store it (need 3) U32 (VInt (Int64.of_int events));
+                VInt (Int64.of_int status)
+              with _ -> VInt 6L
+            end
       end
   | "sa_http_websocket_write_v2" ->
       if to_int64 (need 4) = 0L then VInt 5L
@@ -29550,102 +29867,88 @@ and call_builtin it name args =
         match Hashtbl.find_opt it.http_ws h with
         | None -> VInt 5L
         | Some (fd, _) ->
-            let opcode = Int64.to_int (to_int64 (need 1)) in
-            let plen = Int64.to_int (to_int64 (need 3)) in
-            if opcode <> 1 && opcode <> 2 && opcode <> 9 && opcode <> 10
+            let opcode = Int64.to_int (to_int64 (need 1)) land 0xFF in
+            let plen64 = to_int64 (need 3) in
+            if plen64 > 0L && to_int64 (need 2) = 0L then VInt 5L
+            else if opcode <> 1 && opcode <> 2 && opcode <> 9 && opcode <> 10
             then VInt 5L
-            else if (opcode = 9 || opcode = 10) && plen > 125 then
+            else if (opcode = 9 || opcode = 10) && plen64 > 125L then
               VInt 4L
-            else if plen > 0 && to_int64 (need 2) = 0L then VInt 5L
-            else
-              (try
-                 let payload =
-                   if plen = 0 then ""
-                   else bytes_of_ptr it (need 2) plen
-                 in
-                 let mask =
-                   secure_random_string 4
-                 in
-                 let header =
-                   if plen < 126 then
-                     String.init 2 (fun i ->
-                       if i = 0 then Char.chr (0x80 lor opcode)
-                       else Char.chr (0x80 lor plen))
-                   else if plen <= 0xFFFF then
-                     String.init 4 (fun i ->
-                       match i with
-                       | 0 -> Char.chr (0x80 lor opcode)
-                       | 1 -> Char.chr (0x80 lor 126)
-                       | 2 -> Char.chr ((plen lsr 8) land 0xFF)
-                       | _ -> Char.chr (plen land 0xFF))
-                   else
-                     String.init 10 (fun i ->
-                       match i with
-                       | 0 -> Char.chr (0x80 lor opcode)
-                       | 1 -> Char.chr (0x80 lor 127)
-                       | _ -> Char.chr ((plen lsr (8 * (9 - i))) land 0xFF))
-                 in
-                 let masked =
-                   String.init plen (fun i ->
-                     Char.chr
-                       (Char.code payload.[i]
-                        lxor Char.code mask.[i mod 4]))
-                 in
-                 fd.wt_send (header ^ mask ^ masked);
-                 mem_store it (need 4) U64 (VInt (Int64.of_int plen));
-                 VInt 0L
-               with _ -> VInt 6L)
+            else begin
+              let st = ws2_state_of it h in
+              let payload_opt =
+                if plen64 = 0L then Some ""
+                else if plen64 > 16777216L then None
+                else Some (bytes_of_ptr it (need 2) (Int64.to_int plen64))
+              in
+              match payload_opt with
+              | Some payload
+                when opcode = 1 && not (utf8_validate_strict payload) ->
+                  VInt 5L
+              | _ ->
+                  if st.ws2_closed || st.ws2_close_sent then VInt 2L
+                  else if plen64 > 16777216L then VInt 4L
+                  else
+                    match payload_opt with
+                    | None -> VInt 4L
+                    | Some payload ->
+                        (try
+                           ws2_send_frame fd opcode payload;
+                           mem_store it (need 4) U64
+                             (VInt (Int64.of_int (String.length payload)));
+                           VInt 0L
+                         with _ ->
+                           ws2_mark_closed st fd;
+                           VInt 6L)
+            end
       end
   | "sa_http_websocket_close_v2" ->
       let h = Int64.to_int (to_int64 (need 0)) in
       (match Hashtbl.find_opt it.http_ws h with
        | None -> VInt 5L
        | Some (fd, _) ->
-           let code = Int64.to_int (to_int64 (need 1)) in
-           let rlen = Int64.to_int (to_int64 (need 3)) in
-           if rlen > 123 then VInt 4L
+           let code = Int64.to_int (to_int64 (need 1)) land 0xFFFF in
+           let rlen64 = to_int64 (need 3) in
+           if rlen64 > 0L && to_int64 (need 2) = 0L then VInt 5L
+           else if rlen64 > 123L then VInt 4L
            else if
              not
                ((code >= 1000 && code <= 1014 && code <> 1004
                  && code <> 1005 && code <> 1006)
                 || (code >= 3000 && code <= 4999))
            then VInt 5L
-           else if rlen > 0 && to_int64 (need 2) = 0L then VInt 5L
-           else
-             (try
-                let reason =
-                  if rlen = 0 then "" else bytes_of_ptr it (need 2) rlen
-                in
-                let payload =
-                  String.init (2 + rlen) (fun i ->
-                    if i = 0 then Char.chr ((code lsr 8) land 0xFF)
-                    else if i = 1 then Char.chr (code land 0xFF)
-                    else reason.[i - 2])
-                in
-                let plen = 2 + rlen in
-                let mask =
-                  secure_random_string 4
-                in
-                let header =
-                  String.init 2 (fun i ->
-                    if i = 0 then Char.chr 0x88
-                    else Char.chr (0x80 lor plen))
-                in
-                let masked =
-                  String.init plen (fun i ->
-                    Char.chr
-                      (Char.code payload.[i]
-                       lxor Char.code mask.[i mod 4]))
-                in
-                fd.wt_send (header ^ mask ^ masked);
-                VInt 0L
-              with _ -> VInt 6L))
+           else begin
+             let reason =
+               if rlen64 = 0L then ""
+               else bytes_of_ptr it (need 2) (Int64.to_int rlen64)
+             in
+             if not (utf8_validate_strict reason) then VInt 5L
+             else begin
+               let st = ws2_state_of it h in
+               if st.ws2_closed || st.ws2_close_sent then VInt 2L
+               else
+                 try
+                   let payload =
+                     String.init (2 + String.length reason) (fun i ->
+                       if i = 0 then Char.chr ((code lsr 8) land 0xFF)
+                       else if i = 1 then Char.chr (code land 0xFF)
+                       else reason.[i - 2])
+                   in
+                   ws2_send_frame fd 8 payload;
+                   st.ws2_close_sent <- true;
+                   VInt 0L
+                 with _ ->
+                   ws2_mark_closed st fd;
+                   VInt 6L
+             end
+           end)
   | "sa_http_websocket_free_v2" ->
       let h = Int64.to_int (to_int64 (need 0)) in
       (match Hashtbl.find_opt it.http_ws h with
        | None -> VInt 5L
        | Some (fd, _) ->
            Hashtbl.remove it.http_ws h;
+           Hashtbl.remove it.http_ws2 h;
            fd.wt_close ();
            VInt 0L)
   | "sa_http_client_resp_status" ->
@@ -29854,7 +30157,12 @@ and call_builtin it name args =
                   if not v2 then true
                   else
                     let wait_s =
-                      if name = "sa_http_server_try_ready_v2" then 0.0
+                      (* W1 recovery option A (muse 61564): mirror
+                         the ASM try_ready poll-block bound,
+                         min(parse_ms,50)ms, instead of a
+                         zero-timeout probe *)
+                      if name = "sa_http_server_try_ready_v2" then
+                        float_of_int (min timeout_ms 50) /. 1000.0
                       else float_of_int timeout_ms /. 1000.0
                     in
                     (try

@@ -1,0 +1,59 @@
+{
+ "ok": 24000,
+ "bad": 0,
+ "err": 0,
+ "rps": 3030,
+ "slot0_file_total": {
+  "n": 24000,
+  "ns_per_call": 73777,
+  "ns_per_req": 73776.6
+ },
+ "slot1_file_poll": {
+  "n": 24000,
+  "ns_per_call": 3521,
+  "ns_per_req": 3520.6
+ },
+ "slot2_rh_alloc": {
+  "n": 24000,
+  "ns_per_call": 1558,
+  "ns_per_req": 1557.7
+ },
+ "slot3_rh_build": {
+  "n": 24000,
+  "ns_per_call": 1737,
+  "ns_per_req": 1736.6
+ },
+ "slot4_rh_send": {
+  "n": 24000,
+  "ns_per_call": 27991,
+  "ns_per_req": 27990.9
+ },
+ "slot5_rh_free": {
+  "n": 24000,
+  "ns_per_call": 1702,
+  "ns_per_req": 1702.3
+ },
+ "slot6_file_sendfile": {
+  "n": 24000,
+  "ns_per_call": 23285,
+  "ns_per_req": 23285.1
+ },
+ "slot7_file_mark": {
+  "n": 24000,
+  "ns_per_call": 1359,
+  "ns_per_req": 1358.6
+ },
+ "rh_subtotal_ns_per_req": 32987.6,
+ "parts_sum_ns_per_req": 61151.9,
+ "glue_gap_ns_per_req": 12624.8,
+ "counts": {
+  "file_total": 24000,
+  "file_poll": 24000,
+  "rh_alloc": 24000,
+  "rh_build": 24000,
+  "rh_send": 24000,
+  "rh_free": 24000,
+  "file_sendfile": 24000,
+  "file_mark": 24000
+ }
+}

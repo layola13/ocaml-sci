@@ -1,0 +1,111 @@
+@import "sa_std/io/print.sai"
+
+@extern sa_http_server_new(&out_server: ptr) -> u32
+@extern sa_http_server_start(server: ptr, &host: ptr, host_len: u64, port: u16) -> u32
+@extern sa_http_server_accept(server: ptr, &out_req: ptr) -> u32
+@extern sa_http_server_resp_new_v2(req: ptr, status: u16, &out_resp: ptr) -> u32
+@extern sa_http_server_resp_add_header_v2(resp: ptr, &name: ptr, name_len: u64, &value: ptr, value_len: u64) -> u32
+@extern sa_http_server_resp_send_head_v2(resp: ptr, content_length: u64, timeout_ms: u32) -> u32
+@extern sa_http_server_resp_free_v2(resp: ptr) -> u32
+@extern sa_http_server_req_free(^req: ptr) -> u32
+@extern sa_http_server_free(^server: ptr) -> u32
+
+@const HOST = utf8:"127.0.0.1"
+@const H1N = utf8:"X-Zeta"
+@const H1V = utf8:"z1"
+@const H2N = utf8:"x-alpha"
+@const H2V = utf8:"a2"
+@const CTN = utf8:"content-length"
+@const CTV = utf8:"9"
+@const DIGITS = utf8:"0123456789"
+@const NL = utf8:"\n"
+@const AHN = utf8:"X-Ahcl"
+@const H1N2 = utf8:"X-Head1"
+@const H2N2 = utf8:"X-Head2"
+@const XS = utf8:"xxxxxxxxxx"
+
+#def HOST_LEN = 9
+
+@main() -> i32!:
+L_ENTRY:
+    server_slot = stack_alloc 8
+    server_status = call @sa_http_server_new(&server_slot)
+    server = load server_slot+0 as ptr
+    start_status = call @sa_http_server_start(server, &HOST, HOST_LEN, 18093)
+    req_slot = stack_alloc 8
+    resp_slot = stack_alloc 8
+    accept_status = call @sa_http_server_accept(server, &req_slot)
+    req = load req_slot+0 as ptr
+    resp_status = call @sa_http_server_resp_new_v2(req, 200, &resp_slot)
+    resp = load resp_slot+0 as ptr
+    ah1 = call @sa_http_server_resp_add_header_v2(resp, &H1N, 6, &H1V, 2)
+    ah2 = call @sa_http_server_resp_add_header_v2(resp, &H2N, 7, &H2V, 2)
+    ahcl = call @sa_http_server_resp_add_header_v2(resp, &CTN, 14, &CTV, 1)
+    head1 = call @sa_http_server_resp_send_head_v2(resp, 5, 5000)
+    head2 = call @sa_http_server_resp_send_head_v2(resp, 5, 0)
+    ahcl = and ahcl, 255
+    head1 = and head1, 255
+    head2 = and head2, 255
+    dslot = stack_alloc 8
+    dptr = &DIGITS
+    d_ahcl = add dptr, ahcl
+    b_ahcl = load d_ahcl+0 as u8
+    store dslot+0, b_ahcl as u8
+    call @sa_print_bytes(&dslot, 1)
+    d_head1 = add dptr, head1
+    b_head1 = load d_head1+0 as u8
+    store dslot+0, b_head1 as u8
+    call @sa_print_bytes(&dslot, 1)
+    d_head2 = add dptr, head2
+    b_head2 = load d_head2+0 as u8
+    store dslot+0, b_head2 as u8
+    call @sa_print_bytes(&dslot, 1)
+    call @sa_print_bytes(&NL, 1)
+    call @sa_http_server_resp_free_v2(resp)
+    call @sa_http_server_req_free(^req)
+    accept2_status = call @sa_http_server_accept(server, &req_slot)
+    req2 = load req_slot+0 as ptr
+    resp2_status = call @sa_http_server_resp_new_v2(req2, 204, &resp_slot)
+    resp2 = load resp_slot+0 as ptr
+    la = add ahcl, 1
+    ahx = call @sa_http_server_resp_add_header_v2(resp2, &AHN, 6, &XS, la)
+    lh1 = add head1, 1
+    ahx1 = call @sa_http_server_resp_add_header_v2(resp2, &H1N2, 7, &XS, lh1)
+    lh2 = add head2, 1
+    ahx2 = call @sa_http_server_resp_add_header_v2(resp2, &H2N2, 7, &XS, lh2)
+    !la
+    !lh1
+    !lh2
+    head3 = call @sa_http_server_resp_send_head_v2(resp2, 0, 0)
+    head3 = and head3, 255
+    d_head3 = add dptr, head3
+    b_head3 = load d_head3+0 as u8
+    store dslot+0, b_head3 as u8
+    call @sa_print_bytes(&dslot, 1)
+    call @sa_print_bytes(&NL, 1)
+    call @sa_http_server_resp_free_v2(resp2)
+    call @sa_http_server_req_free(^req2)
+    call @sa_http_server_free(^server)
+    !server_status
+    !start_status
+    !accept_status
+    !resp_status
+    !ah1
+    !ah2
+    !ahx
+    !ahx1
+    !ahx2
+    e1 = mul head1, 16
+    exitc = add e1, head2
+    !ahcl
+    !head1
+    !head2
+    !accept2_status
+    !resp2_status
+    !head3
+    !resp
+    !resp2
+    !req
+    !req2
+    !server
+    return exitc

@@ -1,0 +1,29 @@
+@import "sa_std/io/print.sai"
+@import "sa_std/encoding/toml.sai"
+@import "sa_std/fs.sai"
+
+@const P = utf8:"slanginx.toml"
+@const NL = utf8:"\n"
+
+#def P_LEN = 13
+
+@main() -> i32!:
+L_ENTRY:
+    hslot = stack_alloc 8
+    rst = call @sa_std_fs_read_file(&P, P_LEN, 65536, &hslot)
+    handle = load hslot+0 as u64
+    dlen = call @sa_fs_read_buffer_len(handle)
+    data = call @sa_fs_read_buffer_data(handle)
+    data2 = load data+0 as ptr
+    call @sa_print_bytes(&data2, 16)
+    call @sa_print_bytes(&NL, 1)
+    doc = call @sa_toml_parse(&data2, dlen)
+    ok3 = ne doc, 0
+    buf = stack_alloc 8
+    c = add ok3, 48
+    store buf+0, c as u64
+    call @sa_print_bytes(&buf, 1)
+    !data2
+    !data
+    fr = call @sa_fs_read_buffer_free(^handle)
+    return 0

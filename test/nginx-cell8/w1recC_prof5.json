@@ -1,0 +1,57 @@
+{
+ "ok": 24000,
+ "bad": 0,
+ "err": 0,
+ "rps": 2783,
+ "slot0_accept_common": {
+  "n": 25542,
+  "ns_per_call": 60605,
+  "ns_per_req": 64498.7
+ },
+ "slot1_acc_scan": {
+  "n": 25304,
+  "ns_per_call": 21877,
+  "ns_per_req": 23065.9
+ },
+ "slot2_acc_parse": {
+  "n": 24000,
+  "ns_per_call": 8611,
+  "ns_per_req": 8611.0
+ },
+ "slot3_req_free": {
+  "n": 24000,
+  "ns_per_call": 3822,
+  "ns_per_req": 3822.3
+ },
+ "slot4_file_resp": {
+  "n": 24000,
+  "ns_per_call": 206548434,
+  "ns_per_req": 206548433.5
+ },
+ "slot5_get_header": {
+  "n": 24000,
+  "ns_per_call": 2406,
+  "ns_per_req": 2406.1
+ },
+ "slot9_acc_handle": {
+  "n": 24000,
+  "ns_per_call": 1699,
+  "ns_per_req": 1699.3
+ },
+ "slot10_file_a": {
+  "n": 24000,
+  "ns_per_call": 4099,
+  "ns_per_req": 4099.5
+ },
+ "slot11_file_b": {
+  "n": 24000,
+  "ns_per_call": 28654,
+  "ns_per_req": 28654.1
+ },
+ "slot12_file_c": {
+  "n": 24000,
+  "ns_per_call": 23737,
+  "ns_per_req": 23736.7
+ },
+ "prof_ns_per_req_sum": 206709027.1
+}

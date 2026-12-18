@@ -1,0 +1,102 @@
+{
+ "c8": [
+  {
+   "ok": 24000,
+   "bad": 0,
+   "err": 0,
+   "rps": 3204,
+   "cpu_s_per_1k": 0.2417,
+   "utime_s_per_1k": 0.0929,
+   "stime_s_per_1k": 0.1487,
+   "ctxt_per_1k": 3116,
+   "arm": "C",
+   "pair": 0
+  },
+  {
+   "ok": 24000,
+   "bad": 0,
+   "err": 0,
+   "rps": 3831,
+   "cpu_s_per_1k": 0.2208,
+   "utime_s_per_1k": 0.0887,
+   "stime_s_per_1k": 0.1321,
+   "ctxt_per_1k": 2929,
+   "arm": "D1",
+   "pair": 0
+  },
+  {
+   "ok": 24000,
+   "bad": 0,
+   "err": 0,
+   "rps": 3865,
+   "cpu_s_per_1k": 0.2183,
+   "utime_s_per_1k": 0.0883,
+   "stime_s_per_1k": 0.13,
+   "ctxt_per_1k": 2934,
+   "arm": "D1",
+   "pair": 1
+  },
+  {
+   "ok": 24000,
+   "bad": 0,
+   "err": 0,
+   "rps": 3360,
+   "cpu_s_per_1k": 0.2312,
+   "utime_s_per_1k": 0.09,
+   "stime_s_per_1k": 0.1413,
+   "ctxt_per_1k": 2406,
+   "arm": "C",
+   "pair": 1
+  }
+ ],
+ "c32": [
+  {
+   "ok": 48000,
+   "bad": 0,
+   "err": 0,
+   "rps": 2873,
+   "cpu_s_per_1k": 0.2615,
+   "utime_s_per_1k": 0.0935,
+   "stime_s_per_1k": 0.1679,
+   "ctxt_per_1k": 3368,
+   "arm": "C",
+   "pair": 0
+  },
+  {
+   "ok": 48000,
+   "bad": 0,
+   "err": 0,
+   "rps": 3108,
+   "cpu_s_per_1k": 0.246,
+   "utime_s_per_1k": 0.094,
+   "stime_s_per_1k": 0.1521,
+   "ctxt_per_1k": 3140,
+   "arm": "D1",
+   "pair": 0
+  },
+  {
+   "ok": 48000,
+   "bad": 0,
+   "err": 0,
+   "rps": 3113,
+   "cpu_s_per_1k": 0.2456,
+   "utime_s_per_1k": 0.0944,
+   "stime_s_per_1k": 0.1512,
+   "ctxt_per_1k": 3151,
+   "arm": "D1",
+   "pair": 1
+  },
+  {
+   "ok": 48000,
+   "bad": 0,
+   "err": 0,
+   "rps": 2873,
+   "cpu_s_per_1k": 0.2625,
+   "utime_s_per_1k": 0.0921,
+   "stime_s_per_1k": 0.1704,
+   "ctxt_per_1k": 3290,
+   "arm": "C",
+   "pair": 1
+  }
+ ]
+}

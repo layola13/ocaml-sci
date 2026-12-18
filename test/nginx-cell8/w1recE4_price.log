@@ -1,0 +1,9 @@
+c8 pair0 D1: {"ok": 24000, "bad": 0, "err": 0, "rps": 3844, "cpu_s_per_1k": 0.2175, "utime_s_per_1k": 0.0896, "stime_s_per_1k": 0.1279, "ctxt_per_1k": 2906, "arm": "D1", "pair": 0}
+c8 pair0 E4: {"ok": 24000, "bad": 0, "err": 0, "rps": 3412, "cpu_s_per_1k": 0.2533, "utime_s_per_1k": 0.1, "stime_s_per_1k": 0.1533, "ctxt_per_1k": 2873, "arm": "E4", "pair": 0}
+c8 pair1 E4: {"ok": 24000, "bad": 0, "err": 0, "rps": 3974, "cpu_s_per_1k": 0.2108, "utime_s_per_1k": 0.0842, "stime_s_per_1k": 0.1267, "ctxt_per_1k": 2802, "arm": "E4", "pair": 1}
+c8 pair1 D1: {"ok": 24000, "bad": 0, "err": 0, "rps": 3845, "cpu_s_per_1k": 0.2179, "utime_s_per_1k": 0.0862, "stime_s_per_1k": 0.1317, "ctxt_per_1k": 2905, "arm": "D1", "pair": 1}
+c32 pair0 D1: {"ok": 48000, "bad": 0, "err": 0, "rps": 3062, "cpu_s_per_1k": 0.2475, "utime_s_per_1k": 0.0898, "stime_s_per_1k": 0.1577, "ctxt_per_1k": 3391, "arm": "D1", "pair": 0}
+c32 pair0 E4: {"ok": 45000, "bad": 0, "err": 2, "rps": 3148, "cpu_s_per_1k": 0.2402, "utime_s_per_1k": 0.0862, "stime_s_per_1k": 0.154, "ctxt_per_1k": 3407, "arm": "E4", "pair": 0}
+c32 pair1 E4: {"ok": 48000, "bad": 0, "err": 0, "rps": 3114, "cpu_s_per_1k": 0.2427, "utime_s_per_1k": 0.0887, "stime_s_per_1k": 0.154, "ctxt_per_1k": 3396, "arm": "E4", "pair": 1}
+c32 pair1 D1: {"ok": 48000, "bad": 0, "err": 0, "rps": 2903, "cpu_s_per_1k": 0.2642, "utime_s_per_1k": 0.0998, "stime_s_per_1k": 0.1644, "ctxt_per_1k": 3312, "arm": "D1", "pair": 1}
+E4 PRICE DONE

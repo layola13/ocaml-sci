@@ -1,0 +1,38 @@
+@extern sa_fmt_buffer_write_to(buffer: u64, writer: u64) -> i32
+@extern sa_print_bytes(&msg: ptr, len: u64) -> i32!
+
+@const ENDM = utf8:"\nEND\n"
+
+@main() -> i32!:
+L_ENTRY:
+    buf = alloc 128
+    three = 3 as u64
+    store buf+0, three
+    cap = 64 as u64
+    store buf+8, cap
+    x = 88 as u64
+    store buf+16, x
+    y = 89 as u64
+    store buf+17, y
+    z = 90 as u64
+    store buf+18, z
+    q = 81 as u64
+    store buf+19, q
+    store buf+20, q
+    store buf+40, q
+    store buf+79, q
+    st = call @sa_fmt_buffer_write_to(buf, 1)
+    pr = call @sa_print_bytes(&ENDM, 5)
+    !pr
+    ok = eq st, 0
+    br ok -> L_OK, L_BAD
+L_OK:
+    !buf
+    !st
+    !ok
+    return 0
+L_BAD:
+    !buf
+    !st
+    !ok
+    return 1

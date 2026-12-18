@@ -1,0 +1,20 @@
+@import "sa_std/fmt/fmt.sai"
+@main() -> i32:
+    vec = alloc 24
+    buf = alloc 64
+    store vec+0, ^buf as ptr
+    store vec+8, 3 as u64
+    b = load vec+0 as ptr
+    call @sa_mem_free(^b)
+    nb = alloc 128
+    store vec+0, ^nb as ptr
+    n = load vec+8 as u64
+    !n
+    b2 = load vec+0 as ptr
+    b2a = add b2, 0
+    call @sa_mem_free(^b2a)
+    !b2
+    va = add vec, 0
+    call @sa_mem_free(^va)
+    !vec
+    return 9

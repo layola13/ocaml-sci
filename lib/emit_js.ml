@@ -24841,7 +24841,7 @@ let call_js ctx dst func args =
 let inst_js ctx jump body =
   match body with
   | Label _ -> ("", false)
-  | Alloc { dst; size; stack = _ } ->
+  | Alloc { dst; size; stack = _; _ } ->
       (Printf.sprintf "%s = __alloc(%s);" (reg_name dst) (value_js ctx size),
        false)
   | Load { dst; base; offset; ty; is_take = _ } ->
@@ -24851,7 +24851,7 @@ let inst_js ctx jump body =
          (reg_name base) (reg_name base) offset
          (js_string (prim_type_name ty)),
        false)
-  | Store { base; offset; value; ty } ->
+  | Store { base; offset; value; ty; _ } ->
       let ty = match ty with Some t -> t | None -> I64 in
       (Printf.sprintf "__store(%s + %Ld, %s, %s);"
          (reg_name base) offset (js_string (prim_type_name ty))

@@ -1,0 +1,3 @@
+done 13172 ra32 0x4864ce ra64 0x49d972
+0x4864ce in (4743948, 'sa_f_sla__dec_u64_into')
+0x49d972 in (4836907, 'sa_f_sla__handle_request')

@@ -1,0 +1,5 @@
+{'sa_free_buckets': 21733720, 'sa_free_large': 21735776, 'sa_heap': 4956496, 'sa_heap_cursor': 4956176}
+t0 cursor 10865280 buckets {16: 15554592, 1040: 15820640} large_n 0 large_sizes []
+t2 done=9210 cursor 13274912 buckets {16: 15550768, 1040: 16624512} large_n 0 large_sizes []
+t4 done=18749 cursor 14953968 buckets {16: 19138352, 1040: 16624512} large_n 0 large_sizes []
+t6 done=29105 cursor 16777200 buckets {16: 20271008, 1040: 16624512} large_n 0 large_sizes []

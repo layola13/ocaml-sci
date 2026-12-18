@@ -1,0 +1,7 @@
+get_hello: bytes_same=True d1_first_byte_s=0.0003 c_first_byte_s=0.0002 headlen=89 bodylen=21 OK
+get_empty: bytes_same=True d1_first_byte_s=0.0004 c_first_byte_s=0.0002 headlen=88 bodylen=0 OK
+get_big: bytes_same=True d1_first_byte_s=0.0003 c_first_byte_s=0.0002 headlen=93 bodylen=210000 OK
+head_hello: bytes_same=True d1_first_byte_s=0.0002 c_first_byte_s=0.0004 headlen=89 bodylen=0 OK
+get_404: bytes_same=True d1_first_byte_s=0.0002 c_first_byte_s=0.0003 headlen=96 bodylen=10 OK
+get_index: bytes_same=True d1_first_byte_s=0.0003 c_first_byte_s=0.0002 headlen=88 bodylen=47 OK
+PROBES PASS

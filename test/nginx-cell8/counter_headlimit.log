@@ -1,0 +1,12 @@
+HEADLIMIT arm=ours vlen=65000 total=65045 class=served alive=True
+HEADLIMIT arm=ours vlen=65480 total=65525 class=served alive=True
+HEADLIMIT arm=ours vlen=65490 total=65535 class=served alive=True
+HEADLIMIT arm=ours vlen=65500 total=65545 class=closed-reset alive=True
+HEADLIMIT arm=ours vlen=65536 total=65581 class=closed-reset alive=True
+HEADLIMIT arm=ours vlen=70000 total=70045 class=closed-reset alive=True
+HEADLIMIT arm=gt vlen=65000 total=65045 class=closed-reset alive=True
+HEADLIMIT arm=gt vlen=65480 total=65525 class=closed-reset alive=True
+HEADLIMIT arm=gt vlen=65490 total=65535 class=closed-reset alive=True
+HEADLIMIT arm=gt vlen=65500 total=65545 class=closed-reset alive=True
+HEADLIMIT arm=gt vlen=65536 total=65581 class=closed-reset alive=True
+HEADLIMIT arm=gt vlen=70000 total=70045 class=closed-reset alive=True

@@ -1,0 +1,18 @@
+@import "sa_std/io/print.sai"
+@import "sa_std/encoding/toml.sai"
+
+@const T = utf8:"[server]\nhost = \"127.0.0.1\"\nport = 18090\nroot = \"www\"\nindex = \"index.html\"\naccess_log = \"logs/access.log\"\nmax_file_bytes = 33554432\n\n[shared_dict.0]\nname = \"stats\"\ncapacity = 1024\n"
+@const PATH = utf8:"server.port"
+
+#def T_LEN = 180
+#def PATH_LEN = 11
+
+@main() -> i32!:
+L_ENTRY:
+    doc = call @sa_toml_parse(&T, T_LEN)
+    ok = ne doc, 0
+    d = add ok, 48
+    buf = stack_alloc 8
+    store buf+0, d as u64
+    call @sa_print_bytes(&buf, 1)
+    return 0

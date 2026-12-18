@@ -1,0 +1,80 @@
+round0 done hang=False wall=5.6s alive=True
+round1 done hang=False wall=5.5s alive=True
+round2 done hang=False wall=5.6s alive=True
+round3 done hang=False wall=5.6s alive=True
+round4 done hang=False wall=5.5s alive=True
+round5 done hang=False wall=5.6s alive=True
+round0 OK wall=0.27
+round1 OK wall=0.30
+round2 EXC TimeoutError: timed out
+--- thread dump hang pid=10368
+tid=10368 stat=10368 (slanginx-ours-c) R 10060 10368 10368 0 -1 4194304 282 syscall=35 0x7ffd4db603f8 0x0 0xf4240 0x14ba150 0x0 0x0 0x7ffd4db603f8 0x4031e5 wchan=hrtimer_nanosleep
+tid=10369 stat=10369 (slanginx-ours-c) S 10060 10368 10368 0 -1 4194368 4 0 syscall=43 0x5 0x1faa810 0x1faa820 0x0 0x0 0x40 0x1faa710 0x40f71b wchan=inet_csk_accept
+tid=10370 stat=10370 (slanginx-ours-c) S 10060 10368 10368 0 -1 4194368 1 0 syscall=202 0x217ab4a8 0x0 0x1 0x27aadd0 0x0 0x0 0x27aadd0 0x403156 wchan=futex_do_wait
+tid=10371 stat=10371 (slanginx-ours-c) S 10060 10368 10368 0 -1 4194368 4 0 syscall=43 0x5 0x2faa810 0x2faa820 0x0 0x0 0x40 0x2faa710 0x40f71b wchan=inet_csk_accept
+tid=10372 stat=10372 (slanginx-ours-c) S 10060 10368 10368 0 -1 4194368 1 0 syscall=202 0x217ab4b8 0x0 0x1 0x37aadd0 0x0 0x0 0x37aadd0 0x403156 wchan=futex_do_wait
+tid=10373 stat=10373 (slanginx-ours-c) S 10060 10368 10368 0 -1 4194368 4 0 syscall=43 0x5 0x3faa810 0x3faa820 0x0 0x0 0x40 0x3faa710 0x40f71b wchan=inet_csk_accept
+tid=10374 stat=10374 (slanginx-ours-c) S 10060 10368 10368 0 -1 4194368 1 0 syscall=202 0x217ab4c8 0x0 0x1 0x47aadd0 0x0 0x0 0x47aadd0 0x403156 wchan=futex_do_wait
+tid=10375 stat=10375 (slanginx-ours-c) S 10060 10368 10368 0 -1 4194368 4 0 syscall=43 0x5 0x4faa810 0x4faa820 0x0 0x0 0x40 0x4faa710 0x40f71b wchan=inet_csk_accept
+tid=10376 stat=10376 (slanginx-ours-c) S 10060 10368 10368 0 -1 4194368 1 0 syscall=202 0x217ab4d8 0x0 0x1 0x57aadd0 0x0 0x0 0x57aadd0 0x403156 wchan=futex_do_wait
+tid=10377 stat=10377 (slanginx-ours-c) S 10060 10368 10368 0 -1 4194368 4 0 syscall=43 0x5 0x5faa810 0x5faa820 0x40 0x0 0x40 0x5faa710 0x40f71b wchan=inet_csk_accept
+tid=10378 stat=10378 (slanginx-ours-c) S 10060 10368 10368 0 -1 4194368 1 0 syscall=202 0x217ab4e8 0x0 0x1 0x67aadd0 0x0 0x0 0x67aadd0 0x403156 wchan=futex_do_wait
+tid=10379 stat=10379 (slanginx-ours-c) S 10060 10368 10368 0 -1 4194368 4 0 syscall=43 0x5 0x6faa810 0x6faa820 0x40 0x0 0x40 0x6faa710 0x40f71b wchan=inet_csk_accept
+tid=10380 stat=10380 (slanginx-ours-c) S 10060 10368 10368 0 -1 4194368 1 0 syscall=202 0x217ab4f8 0x0 0x1 0x77aadd0 0x0 0x0 0x77aadd0 0x403156 wchan=futex_do_wait
+tid=10381 stat=10381 (slanginx-ours-c) S 10060 10368 10368 0 -1 4194368 4 0 syscall=43 0x5 0x7faa810 0x7faa820 0x40 0x0 0x40 0x7faa710 0x40f71b wchan=inet_csk_accept
+tid=10382 stat=10382 (slanginx-ours-c) S 10060 10368 10368 0 -1 4194368 1 0 syscall=202 0x217ab508 0x0 0x1 0x87aadd0 0x0 0x0 0x87aadd0 0x403156 wchan=futex_do_wait
+tid=10383 stat=10383 (slanginx-ours-c) S 10060 10368 10368 0 -1 4194368 4 0 syscall=43 0x5 0x8faa810 0x8faa820 0x0 0x0 0x40 0x8faa710 0x40f71b wchan=inet_csk_accept
+tid=10384 stat=10384 (slanginx-ours-c) S 10060 10368 10368 0 -1 4194368 1 0 syscall=202 0x217ab518 0x0 0x1 0x97aadd0 0x0 0x0 0x97aadd0 0x403156 wchan=futex_do_wait
+tid=10385 stat=10385 (slanginx-ours-c) S 10060 10368 10368 0 -1 4194368 4 0 syscall=43 0x5 0x9faa810 0x9faa820 0xed4e00 0x0 0x21839d28 0x9faa710 0x40f71b wchan=inet_csk_accept
+tid=10386 stat=10386 (slanginx-ours-c) S 10060 10368 10368 0 -1 4194368 1 0 syscall=202 0x217ab528 0x0 0x1 0xa7aadd0 0x0 0x0 0xa7aadd0 0x403156 wchan=futex_do_wait
+tid=10387 stat=10387 (slanginx-ours-c) S 10060 10368 10368 0 -1 4194368 4 0 syscall=43 0x5 0xafaa810 0xafaa820 0x40 0x0 0x40 0xafaa710 0x40f71b wchan=inet_csk_accept
+tid=10388 stat=10388 (slanginx-ours-c) S 10060 10368 10368 0 -1 4194368 1 0 syscall=202 0x217ab538 0x0 0x1 0xb7aadd0 0x0 0x0 0xb7aadd0 0x403156 wchan=futex_do_wait
+tid=10389 stat=10389 (slanginx-ours-c) S 10060 10368 10368 0 -1 4194368 4 0 syscall=43 0x5 0xbfaa810 0xbfaa820 0x40 0x0 0x40 0xbfaa710 0x40f71b wchan=inet_csk_accept
+tid=10390 stat=10390 (slanginx-ours-c) S 10060 10368 10368 0 -1 4194368 1 0 syscall=202 0x217ab548 0x0 0x1 0xc7aadd0 0x0 0x0 0xc7aadd0 0x403156 wchan=futex_do_wait
+tid=10391 stat=10391 (slanginx-ours-c) S 10060 10368 10368 0 -1 4194368 4 0 syscall=43 0x5 0xcfaa810 0xcfaa820 0x40 0x0 0x40 0xcfaa710 0x40f71b wchan=inet_csk_accept
+tid=10392 stat=10392 (slanginx-ours-c) S 10060 10368 10368 0 -1 4194368 1 0 syscall=202 0x217ab558 0x0 0x1 0xd7aadd0 0x0 0x0 0xd7aadd0 0x403156 wchan=futex_do_wait
+tid=10393 stat=10393 (slanginx-ours-c) S 10060 10368 10368 0 -1 4194368 4 0 syscall=43 0x5 0xdfaa810 0xdfaa820 0x0 0x0 0x40 0xdfaa710 0x40f71b wchan=inet_csk_accept
+tid=10394 stat=10394 (slanginx-ours-c) S 10060 10368 10368 0 -1 4194368 1 0 syscall=202 0x217ab568 0x0 0x1 0xe7aadd0 0x0 0x0 0xe7aadd0 0x403156 wchan=futex_do_wait
+tid=10395 stat=10395 (slanginx-ours-c) S 10060 10368 10368 0 -1 4194368 4 0 syscall=43 0x5 0xefaa810 0xefaa820 0x40 0x0 0x40 0xefaa710 0x40f71b wchan=inet_csk_accept
+tid=10396 stat=10396 (slanginx-ours-c) S 10060 10368 10368 0 -1 4194368 1 0 syscall=202 0x217ab578 0x0 0x1 0xf7aadd0 0x0 0x0 0xf7aadd0 0x403156 wchan=futex_do_wait
+tid=10397 stat=10397 (slanginx-ours-c) S 10060 10368 10368 0 -1 4194368 4 0 syscall=43 0x5 0xffaa810 0xffaa820 0x0 0x0 0x40 0xffaa710 0x40f71b wchan=inet_csk_accept
+tid=10398 stat=10398 (slanginx-ours-c) S 10060 10368 10368 0 -1 4194368 1 0 syscall=202 0x217ab588 0x0 0x1 0x107aadd0 0x0 0x0 0x107aadd0 0x403156 wchan=futex_do_wait
+tid=10399 stat=10399 (slanginx-ours-c) S 10060 10368 10368 0 -1 4194368 11  syscall=43 0x5 0x10faa810 0x10faa820 0xed4e00 0x0 0x21839d28 0x10faa710 0x40f71b wchan=inet_csk_accept
+tid=10400 stat=10400 (slanginx-ours-c) S 10060 10368 10368 0 -1 4194368 1 0 syscall=202 0x217ab598 0x0 0x1 0x117aadd0 0x0 0x0 0x117aadd0 0x403156 wchan=futex_do_wait
+ESTAB 0      0          127.0.0.1:32952    127.0.0.1:18094 users:(("python3",pid=10060,fd=3))
+ESTAB 44     0          127.0.0.1:18094    127.0.0.1:32952                                   
+second conn EXC TimeoutError: timed out
+--- thread dump after-second pid=10368
+tid=10368 stat=10368 (slanginx-ours-c) S 10060 10368 10368 0 -1 4194304 282 syscall=35 0x7ffd4db603f8 0x0 0xf4240 0x14ba150 0x0 0x0 0x7ffd4db603f8 0x4031e5 wchan=hrtimer_nanosleep
+tid=10369 stat=10369 (slanginx-ours-c) S 10060 10368 10368 0 -1 4194368 4 0 syscall=43 0x5 0x1faa810 0x1faa820 0x0 0x0 0x40 0x1faa710 0x40f71b wchan=inet_csk_accept
+tid=10370 stat=10370 (slanginx-ours-c) S 10060 10368 10368 0 -1 4194368 1 0 syscall=202 0x217ab4a8 0x0 0x1 0x27aadd0 0x0 0x0 0x27aadd0 0x403156 wchan=futex_do_wait
+tid=10371 stat=10371 (slanginx-ours-c) S 10060 10368 10368 0 -1 4194368 4 0 syscall=43 0x5 0x2faa810 0x2faa820 0x0 0x0 0x40 0x2faa710 0x40f71b wchan=inet_csk_accept
+tid=10372 stat=10372 (slanginx-ours-c) S 10060 10368 10368 0 -1 4194368 1 0 syscall=202 0x217ab4b8 0x0 0x1 0x37aadd0 0x0 0x0 0x37aadd0 0x403156 wchan=futex_do_wait
+tid=10373 stat=10373 (slanginx-ours-c) S 10060 10368 10368 0 -1 4194368 4 0 syscall=43 0x5 0x3faa810 0x3faa820 0x0 0x0 0x40 0x3faa710 0x40f71b wchan=inet_csk_accept
+tid=10374 stat=10374 (slanginx-ours-c) S 10060 10368 10368 0 -1 4194368 1 0 syscall=202 0x217ab4c8 0x0 0x1 0x47aadd0 0x0 0x0 0x47aadd0 0x403156 wchan=futex_do_wait
+tid=10375 stat=10375 (slanginx-ours-c) S 10060 10368 10368 0 -1 4194368 4 0 syscall=43 0x5 0x4faa810 0x4faa820 0x0 0x0 0x40 0x4faa710 0x40f71b wchan=inet_csk_accept
+tid=10376 stat=10376 (slanginx-ours-c) S 10060 10368 10368 0 -1 4194368 1 0 syscall=202 0x217ab4d8 0x0 0x1 0x57aadd0 0x0 0x0 0x57aadd0 0x403156 wchan=futex_do_wait
+tid=10377 stat=10377 (slanginx-ours-c) S 10060 10368 10368 0 -1 4194368 4 0 syscall=43 0x5 0x5faa810 0x5faa820 0x40 0x0 0x40 0x5faa710 0x40f71b wchan=inet_csk_accept
+tid=10378 stat=10378 (slanginx-ours-c) S 10060 10368 10368 0 -1 4194368 1 0 syscall=202 0x217ab4e8 0x0 0x1 0x67aadd0 0x0 0x0 0x67aadd0 0x403156 wchan=futex_do_wait
+tid=10379 stat=10379 (slanginx-ours-c) S 10060 10368 10368 0 -1 4194368 4 0 syscall=43 0x5 0x6faa810 0x6faa820 0x40 0x0 0x40 0x6faa710 0x40f71b wchan=inet_csk_accept
+tid=10380 stat=10380 (slanginx-ours-c) S 10060 10368 10368 0 -1 4194368 1 0 syscall=202 0x217ab4f8 0x0 0x1 0x77aadd0 0x0 0x0 0x77aadd0 0x403156 wchan=futex_do_wait
+tid=10381 stat=10381 (slanginx-ours-c) S 10060 10368 10368 0 -1 4194368 4 0 syscall=43 0x5 0x7faa810 0x7faa820 0x40 0x0 0x40 0x7faa710 0x40f71b wchan=inet_csk_accept
+tid=10382 stat=10382 (slanginx-ours-c) S 10060 10368 10368 0 -1 4194368 1 0 syscall=202 0x217ab508 0x0 0x1 0x87aadd0 0x0 0x0 0x87aadd0 0x403156 wchan=futex_do_wait
+tid=10383 stat=10383 (slanginx-ours-c) S 10060 10368 10368 0 -1 4194368 4 0 syscall=43 0x5 0x8faa810 0x8faa820 0x0 0x0 0x40 0x8faa710 0x40f71b wchan=inet_csk_accept
+tid=10384 stat=10384 (slanginx-ours-c) S 10060 10368 10368 0 -1 4194368 1 0 syscall=202 0x217ab518 0x0 0x1 0x97aadd0 0x0 0x0 0x97aadd0 0x403156 wchan=futex_do_wait
+tid=10385 stat=10385 (slanginx-ours-c) S 10060 10368 10368 0 -1 4194368 4 0 syscall=43 0x5 0x9faa810 0x9faa820 0xed4e00 0x0 0x21839d28 0x9faa710 0x40f71b wchan=inet_csk_accept
+tid=10386 stat=10386 (slanginx-ours-c) S 10060 10368 10368 0 -1 4194368 1 0 syscall=202 0x217ab528 0x0 0x1 0xa7aadd0 0x0 0x0 0xa7aadd0 0x403156 wchan=futex_do_wait
+tid=10387 stat=10387 (slanginx-ours-c) S 10060 10368 10368 0 -1 4194368 4 0 syscall=43 0x5 0xafaa810 0xafaa820 0x40 0x0 0x40 0xafaa710 0x40f71b wchan=inet_csk_accept
+tid=10388 stat=10388 (slanginx-ours-c) S 10060 10368 10368 0 -1 4194368 1 0 syscall=202 0x217ab538 0x0 0x1 0xb7aadd0 0x0 0x0 0xb7aadd0 0x403156 wchan=futex_do_wait
+tid=10389 stat=10389 (slanginx-ours-c) S 10060 10368 10368 0 -1 4194368 4 0 syscall=43 0x5 0xbfaa810 0xbfaa820 0x40 0x0 0x40 0xbfaa710 0x40f71b wchan=inet_csk_accept
+tid=10390 stat=10390 (slanginx-ours-c) S 10060 10368 10368 0 -1 4194368 1 0 syscall=202 0x217ab548 0x0 0x1 0xc7aadd0 0x0 0x0 0xc7aadd0 0x403156 wchan=futex_do_wait
+tid=10391 stat=10391 (slanginx-ours-c) S 10060 10368 10368 0 -1 4194368 4 0 syscall=43 0x5 0xcfaa810 0xcfaa820 0x40 0x0 0x40 0xcfaa710 0x40f71b wchan=inet_csk_accept
+tid=10392 stat=10392 (slanginx-ours-c) S 10060 10368 10368 0 -1 4194368 1 0 syscall=202 0x217ab558 0x0 0x1 0xd7aadd0 0x0 0x0 0xd7aadd0 0x403156 wchan=futex_do_wait
+tid=10393 stat=10393 (slanginx-ours-c) S 10060 10368 10368 0 -1 4194368 4 0 syscall=43 0x5 0xdfaa810 0xdfaa820 0x0 0x0 0x40 0xdfaa710 0x40f71b wchan=inet_csk_accept
+tid=10394 stat=10394 (slanginx-ours-c) S 10060 10368 10368 0 -1 4194368 1 0 syscall=202 0x217ab568 0x0 0x1 0xe7aadd0 0x0 0x0 0xe7aadd0 0x403156 wchan=futex_do_wait
+tid=10395 stat=10395 (slanginx-ours-c) S 10060 10368 10368 0 -1 4194368 4 0 syscall=43 0x5 0xefaa810 0xefaa820 0x40 0x0 0x40 0xefaa710 0x40f71b wchan=inet_csk_accept
+tid=10396 stat=10396 (slanginx-ours-c) S 10060 10368 10368 0 -1 4194368 1 0 syscall=202 0x217ab578 0x0 0x1 0xf7aadd0 0x0 0x0 0xf7aadd0 0x403156 wchan=futex_do_wait
+tid=10397 stat=10397 (slanginx-ours-c) S 10060 10368 10368 0 -1 4194368 4 0 syscall=43 0x5 0xffaa810 0xffaa820 0x0 0x0 0x40 0xffaa710 0x40f71b wchan=inet_csk_accept
+tid=10398 stat=10398 (slanginx-ours-c) S 10060 10368 10368 0 -1 4194368 1 0 syscall=202 0x217ab588 0x0 0x1 0x107aadd0 0x0 0x0 0x107aadd0 0x403156 wchan=futex_do_wait
+tid=10399 stat=10399 (slanginx-ours-c) S 10060 10368 10368 0 -1 4194368 11  syscall=43 0x5 0x10faa810 0x10faa820 0xed4e00 0x0 0x21839d28 0x10faa710 0x40f71b wchan=inet_csk_accept
+tid=10400 stat=10400 (slanginx-ours-c) S 10060 10368 10368 0 -1 4194368 1 0 syscall=202 0x217ab598 0x0 0x1 0x117aadd0 0x0 0x0 0x117aadd0 0x403156 wchan=futex_do_wait

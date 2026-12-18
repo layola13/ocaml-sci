@@ -1307,7 +1307,7 @@ let emit_inst ctx b seg_idx is_last (inst : instruction) =
         set_reg ctx b dst
       end
       else emit_load ctx b dst base offset ty
-  | Store { base; offset; value; ty } ->
+  | Store { base; offset; value; ty; _ } ->
       emit_store ctx b base offset value (match ty with Some t -> t | None -> I64)
   | Atomic_load { dst; base; offset; ty; ordering = _ } ->
       emit_load ctx b dst base offset ty
@@ -1377,7 +1377,7 @@ let emit_inst ctx b seg_idx is_last (inst : instruction) =
       (match (Hashtbl.find_opt ctx.status_index src, Hashtbl.find_opt ctx.status_index dst) with
        | Some si, Some di -> get_local b si; set_local b di
        | _ -> ())
-  | Release r ->
+  | Release { reg = r; _ } ->
       (* must-owning provenance (see owning_regs_of): borrowed /
          interior / load / arena / float registers emit
          nothing; owning registers recycle through the runtime
@@ -1767,7 +1767,7 @@ let collect_regs (sig_ : func_sig) (insts : instruction list) =
            add base; add_value expected; add_value new_value
        | Atomic_rmw { dst; base; value; _ } -> add dst; add base; add_value value
        | Borrow { dst; src; _ } -> add dst; add src
-       | Move_inst r | Release r -> add r
+       | Move_inst r | Release { reg = r; _ } -> add r
        | Assign { dst; src } -> add dst; add_value src
        | Op { dst; a; b; c; _ } ->
            add dst; add_value a;
@@ -1966,7 +1966,7 @@ let fresh_regs_of segments owning_regs =
               Hashtbl.replace defs dst (inst.body :: prev))
            (def_dsts inst.body);
          match inst.body with
-         | Release r ->
+         | Release { reg = r; _ } ->
              Hashtbl.replace releases r
                ((match Hashtbl.find_opt releases r with
                  | Some n -> n | None -> 0) + 1)
@@ -1993,7 +1993,7 @@ let fresh_regs_of segments owning_regs =
          (fun inst ->
             match inst.body with
             | Alloc { dst; _ } -> allocs := dst :: !allocs
-            | Release r
+            | Release { reg = r; _ }
               when List.mem r !allocs
                    && Hashtbl.mem owning_regs r
                    && not (Hashtbl.mem tainted r)
@@ -2210,7 +2210,7 @@ let audit_copies segments uses reg_prim fallible_regs defined_regs insts =
   List.iter
     (fun inst ->
        match inst.body with
-       | Release r | Move_inst r -> Hashtbl.replace released r true
+       | Release { reg = r; _ } | Move_inst r -> Hashtbl.replace released r true
        | _ -> ())
     insts;
   let assigns = ref 0 and reg_src = ref 0 and self_c = ref 0 in
@@ -2223,7 +2223,7 @@ let audit_copies segments uses reg_prim fallible_regs defined_regs insts =
       | [] -> false
       | p :: rest ->
           (match p.body with
-           | Release x | Move_inst x when x <> dst && x <> src ->
+           | Release { reg = x; _ } | Move_inst x when x <> dst && x <> src ->
                adjacent rest
            | _ -> producer_dst p.body = Some src)
     in
@@ -2373,7 +2373,7 @@ let audit_perf m lay segments uses owning_regs =
               | Alloc { size = Imm _; _ } | Alloc { size = Imm_u _; _ } ->
                   incr ac
               | Alloc _ -> incr ar
-              | Release r ->
+              | Release { reg = r; _ } ->
                   incr rt;
                   if Hashtbl.mem owning_regs r then incr ro;
                   if Hashtbl.mem fresh r then incr rel_fresh
@@ -2490,7 +2490,7 @@ let rewrite_copies lay returns_owning (sig_ : func_sig) insts =
     List.iter
       (fun inst ->
          match inst.body with
-         | Release r | Move_inst r -> Hashtbl.replace released r true
+         | Release { reg = r; _ } | Move_inst r -> Hashtbl.replace released r true
          | _ -> ())
       insts;
     (* must-owning (minus escaped) for the release-of-dst rule:
@@ -2518,7 +2518,7 @@ let rewrite_copies lay returns_owning (sig_ : func_sig) insts =
                  | [] -> None
                  | prev :: rest ->
                      (match prev.body with
-                      | Release x
+                      | Release { reg = x; _ }
                         when x <> r
                              && (x <> dst || not (Hashtbl.mem owning dst)) ->
                           find (prev :: skipped) rest
@@ -2702,7 +2702,7 @@ let emit_consumer_slot ctx b seg_idx is_last consumer dst slot keep_stack =
       emit_load_gen ctx b (if keep_stack then None else Some c)
         (Some (slot b)) base offset ty;
       true
-  | Store { base; offset; value; ty } ->
+  | Store { base; offset; value; ty; _ } ->
       let ty = match ty with Some t -> t | None -> I64 in
       if base = dst then begin
         emit_store_gen ctx b (Some (slot b)) base offset None value ty;
@@ -2945,7 +2945,7 @@ let emit_segment ctx b seg_idx uses seg =
            while !j < n
                  && (match arr.(!j).body with
                      | Move_inst reg -> reg <> dst
-                     | Release reg ->
+                     | Release { reg = reg; _ } ->
                          reg <> dst
                          && (is_float (prim_of_reg ctx reg)
                              || not (Hashtbl.mem ctx.owning_regs reg)
@@ -3008,7 +3008,7 @@ let emit_segment ctx b seg_idx uses seg =
           while !k < n
                 && (match arr.(!k).body with
                     | Move_inst reg -> reg <> dst
-                    | Release reg ->
+                    | Release { reg = reg; _ } ->
                         reg <> dst
                         && (is_float (prim_of_reg ctx reg)
                             || not (Hashtbl.mem ctx.owning_regs reg))
@@ -3703,7 +3703,7 @@ let emit_function m lay type_index_of returns_owning alloc_helper
     List.exists
       (fun inst ->
          match inst.body with
-         | Release r ->
+         | Release { reg = r; _ } ->
              not (is_float (match Hashtbl.find_opt reg_prim r with
                             | Some t -> t | None -> I64))
              && Hashtbl.mem owning_regs r
@@ -4048,7 +4048,7 @@ let emit_wasm (m : module_) : string =
                     (List.filter
                        (fun inst ->
                           match inst.body with
-                          | Release r ->
+                          | Release { reg = r; _ } ->
                               not (is_float (match Hashtbl.find_opt reg_prim r with
                                              | Some t -> t | None -> I64))
                               && Hashtbl.mem owning r

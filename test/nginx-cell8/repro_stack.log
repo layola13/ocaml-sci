@@ -1,0 +1,121 @@
+Exception in thread Thread-4 (w):
+Traceback (most recent call last):
+Exception in thread Thread-7 (w):
+Exception in thread Thread-3 (w):
+Exception in thread Thread-6 (w):
+Exception in thread Thread-2 (w):
+Exception in thread Thread-5 (w):
+Traceback (most recent call last):
+Traceback (most recent call last):
+Exception in thread Thread-8 (w):
+Traceback (most recent call last):
+Traceback (most recent call last):
+Traceback (most recent call last):
+Exception in thread Thread-1 (w):
+  File "/usr/lib/python3.12/threading.py", line 1073, in _bootstrap_inner
+  File "/usr/lib/python3.12/threading.py", line 1073, in _bootstrap_inner
+  File "/usr/lib/python3.12/threading.py", line 1073, in _bootstrap_inner
+  File "/usr/lib/python3.12/threading.py", line 1073, in _bootstrap_inner
+  File "/usr/lib/python3.12/threading.py", line 1073, in _bootstrap_inner
+Traceback (most recent call last):
+  File "/usr/lib/python3.12/threading.py", line 1073, in _bootstrap_inner
+  File "/usr/lib/python3.12/threading.py", line 1073, in _bootstrap_inner
+Traceback (most recent call last):
+    self.run()
+    self.run()
+  File "/usr/lib/python3.12/threading.py", line 1010, in run
+    self.run()
+  File "/usr/lib/python3.12/threading.py", line 1073, in _bootstrap_inner
+    self.run()
+    self.run()
+  File "/usr/lib/python3.12/threading.py", line 1010, in run
+  File "/usr/lib/python3.12/threading.py", line 1010, in run
+    self.run()
+    self._target(*self._args, **self._kwargs)
+  File "/usr/lib/python3.12/threading.py", line 1010, in run
+    self.run()
+  File "/usr/lib/python3.12/threading.py", line 1010, in run
+  File "<string>", line 16, in w
+  File "/usr/lib/python3.12/threading.py", line 1010, in run
+    self._target(*self._args, **self._kwargs)
+  File "<string>", line 16, in w
+  File "/home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell8/bench_cell8.py", line 60, in get
+  File "/home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell8/bench_cell8.py", line 60, in get
+    self._target(*self._args, **self._kwargs)
+    self.run()
+    self._target(*self._args, **self._kwargs)
+  File "<string>", line 16, in w
+    return self.read_resp()
+    return self.read_resp()
+  File "/usr/lib/python3.12/threading.py", line 1010, in run
+  File "/usr/lib/python3.12/threading.py", line 1010, in run
+  File "<string>", line 16, in w
+  File "/home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell8/bench_cell8.py", line 60, in get
+    self._target(*self._args, **self._kwargs)
+  File "/home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell8/bench_cell8.py", line 60, in get
+           ^^^^^^^^^^^^^^^^
+  File "<string>", line 16, in w
+    self._target(*self._args, **self._kwargs)
+  File "/home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell8/bench_cell8.py", line 40, in read_resp
+           ^^^^^^^^^^^^^^^^
+  File "/home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell8/bench_cell8.py", line 40, in read_resp
+  File "<string>", line 16, in w
+  File "/home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell8/bench_cell8.py", line 60, in get
+    return self.read_resp()
+  File "/home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell8/bench_cell8.py", line 60, in get
+    return self.read_resp()
+           ^^^^^^^^^^^^^^^^
+  File "/home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell8/bench_cell8.py", line 40, in read_resp
+    self._target(*self._args, **self._kwargs)
+           ^^^^^^^^^^^^^^^^
+  File "/home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell8/bench_cell8.py", line 40, in read_resp
+    return self.read_resp()
+    self._target(*self._args, **self._kwargs)
+    return self.read_resp()
+           ^^^^^^^^^^^^^^^^
+  File "/home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell8/bench_cell8.py", line 40, in read_resp
+    d = self.s.recv(65536)
+  File "<string>", line 16, in w
+  File "/home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell8/bench_cell8.py", line 60, in get
+    d = self.s.recv(65536)
+  File "<string>", line 16, in w
+    d = self.s.recv(65536)
+    d = self.s.recv(65536)
+    return self.read_resp()
+           ^^^^^^^^^^^^^^^^
+        ^^^^^^^^^^^^^^^^^^
+TimeoutError: timed out
+  File "/home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell8/bench_cell8.py", line 40, in read_resp
+    d = self.s.recv(65536)
+        ^^^^^^^^^^^^^^^^^^
+           ^^^^^^^^^^^^^^^^
+  File "/home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell8/bench_cell8.py", line 60, in get
+        ^^^^^^^^^^^^^^^^^^
+TimeoutError: timed out
+        ^^^^^^^^^^^^^^^^^^
+    d = self.s.recv(65536)
+        ^^^^^^^^^^^^^^^^^^
+  File "/home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell8/bench_cell8.py", line 40, in read_resp
+TimeoutError: timed out
+        ^^^^^^^^^^^^^^^^^^
+    d = self.s.recv(65536)
+TimeoutError: timed out
+    return self.read_resp()
+TimeoutError: timed out
+TimeoutError: timed out
+           ^^^^^^^^^^^^^^^^
+        ^^^^^^^^^^^^^^^^^^
+TimeoutError: timed out
+  File "/home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell8/bench_cell8.py", line 40, in read_resp
+    d = self.s.recv(65536)
+        ^^^^^^^^^^^^^^^^^^
+TimeoutError: timed out
+start VmStk:	     136 kB
+2 s done 5712 mainstk VmStk:	     136 kB alive True
+4 s done 11702 mainstk VmStk:	     136 kB alive True
+6 s done 17065 mainstk VmStk:	     136 kB alive True
+8 s done 21800 mainstk VmStk:	     136 kB alive True
+10 s done 23153 mainstk ? alive True
+12 s done 23153 mainstk ? alive True
+14 s done 23153 mainstk ? alive True
+16 s done 23153 mainstk ? alive True
