@@ -94149,6 +94149,90 @@ L_N:
     return 1
 |}) 0 "ok\n";
 
+  (* resweep4 closing combo: the two resweep3 -> resweep4
+     conversions in one program -- peer_src stub_surface ->
+     match via sa_esc_html core mirror, missing mismatch ->
+     match via fs huge-path cap (canonicalize rc 6, out 0).
+     8 checks, differential vs interpreter. *)
+  run_case "sweep_match_combo_resweep4" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@extern sa_esc_html(&in: ptr, len: u64, &out: ptr) -> u64
+@extern sa_std_fs_canonicalize(p: ptr, plen: u64, out: ptr) -> i32
+@const HTML = utf8:"<a&b>"
+@const PMISS = utf8:"sa_cx_no_such_xyz"
+@chk(v: i64, want: i64) -> i64:
+L_E:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_E:
+    q = ptr_add p, idx
+    v = load q+0 as u8
+    !q
+    !idx
+    !p
+    c = call @chk(v, want)
+    !v
+    !want
+    return c
+@main() -> i32:
+L_E:
+    cnt = 0
+    buf = alloc 64
+    slot = alloc 8
+    r = call @sa_esc_html(&HTML, 5, &buf)
+    c = call @chk(r, 15)
+    cnt = add cnt, c
+    !c
+    !r
+    c = call @chkb(&buf, 0, 38)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 1, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 4, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 5, 38)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 14, 59)
+    cnt = add cnt, c
+    !c
+    store slot+0, 77 as u64
+    huge = 1099511627776
+    r = call @sa_std_fs_canonicalize(&PMISS, huge, slot)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    !huge
+    !slot
+    !buf
+    ok = eq cnt, 8
+    !cnt
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+
   check "emit_c merge zext diff bits fails loudly"
     (emit_fails
        "@f(c: i64) -> i64:\nL_E:\n    p = alloc 8\n\
