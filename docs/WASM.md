@@ -791,3 +791,25 @@ fs_create 21 + fs_make 23 检查
 双路 ok。缺口 166→158，普查
 1942/1942，test_wasm 76/76。
 详见 RESULT-WASM-UNIT68.md。
+
+单元 69 完整度续：fs_read 四合
+read_file_base64/view 2 +
+set_permissions/times_ms 2 +
+idmap_set/set_u64 2 +
+idmap_get/get_u64 2 清，另
+idmap 同族 new/free/has/len/
+remove/clear 6 名一并清（全族
+此前无注册）。fs_read 上限
+maxb 截断读（截断成功、
+maxb<0 open 后回 6）；fs_set
+chmod/utimes 跟随 symlink，
+times 双 0 设当前时间（interp
+NULL 语义）、负时间 Date 形；
+idmap handle 0→1/缺席→3、
+get 截断→9 存全长、get_u64
+非 8 字节→1。fs_read 80 +
+fs_set 47 + idmap_set 24 +
+idmap_get 80 检查双路 ok。
+缺口 158→144，普查
+1942/1942，test_wasm 76/76。
+详见 RESULT-WASM-UNIT69.md。
