@@ -1691,6 +1691,62 @@ SELECT DISTINCT 与聚合混用、ORDER BY 聚合
 求值格），agg_build 逐行以表达式求值代单列
 取格、DISTINCT 先行行同法重求值，既有布局
 不动，
+sqlite 标量子查询（单元 83，interp 与 ASM 同语义，
+丑小鸭自定方向）：(SELECT expr FROM u [WHERE ...])
+为表达式节点，expr 为单个非限定列或单表达式（复用
+单元 75–79 表达式机制：字面量、?、算术、一元、括号、
+标量/字符串函数、CASE、拼接 ||、CAST），单表、无
+相关（内层非限定列只在内表解析，内层表可与外层同
+表）；内层 WHERE 与外层同套条件形到统一界 32。结果
+取首个匹配行（表序）的 expr 值，多行只取首行、空
+结果出 NULL（python sqlite3 实测对照）；值类型原样
+（int/real/text/blob/NULL/NaN 同格口径）。组合面同
+表达式：SELECT 项（无别名列名为原文子串、至多 255B
+同既有）、WHERE 比较两侧、ORDER BY 键、DISTINCT、
+JOIN 项/WHERE/ORDER BY（外层限定与歧义口径同单元
+68、内层仍非限定）、UNION 两分支、INSERT..SELECT
+项、UPDATE SET 值（按更新前行求值）、DELETE/UPDATE
+WHERE、CASE（base/WHEN 值/搜索条件/THEN/ELSE）、
+函数参数、算术/拼接/CAST/一元内嵌套；聚合/GROUP
+BY/HAVING 混用维持既有表达式项界（标量在 WHERE/
+ORDER BY 别名等既有位置随表达式口径）。? 按书写序
+绑定（外层与内层交错亦然，内层 item 与内层 WHERE
+的 ? 在其书写位置计数），未绑定为 NULL；prepare
+只校验形与引用（内层表/列未知 prepare 即报错 1，
+同单元 70/81），step/query/exec 执行时物化。快照
+语义同单元 70/81：语句开始时按改前内容物化一次，
+同表 UPDATE（SET 与 WHERE 判别形）/DELETE/
+INSERT..SELECT 结果不随改动漂移（测试钉死）。
+界：每语句（UNION 每分支）至多 32 个标量子查询
+（SQL 至多 511B 内恰界不可达：最短标量形 17B，
+26 个可达入测试，界本身沿统一界 32 口径）；
+节点计数标量子查询占外层表达式 1 节点，内层 item
+为独立表达式（至多 32 节点），内层 WHERE 各条件
+表达式独立计数，全部节点仍入每语句节点池 512；
+深度上标量子查询的括号计一层（与括号/一元/函数/
+CASE 共用深度 16），内层表达式深度独立起算。恰界/
+超界入测试。坏形报错 1 且 out 槽清零、不造行、坏
+DML 不改表：多列、*、列/表别名、限定列（含相关
+引用与内层 WHERE 限定列）、内层聚合/DISTINCT/
+GROUP BY/HAVING/ORDER BY/LIMIT/JOIN/UNION（SQLite
+合法、明记界外偏离，聚合标量如 (SELECT max(a)
+FROM u) 亦然）、嵌套标量子查询、内层再嵌 IN/
+EXISTS 子查询、聚合参数内标量子查询（延续单元
+82 界）、未知表/列（含内层 item 未走 CASE 分支的
+列）、超 32 个、节点/深度/池超界；WHERE 的 IS/
+BETWEEN/IN/LIKE/GLOB 左侧标量形维持既有单列界
+报错 1（SQLite 合法、明记既有偏离延续；CASE 搜索
+条件内 IS 等形可用）；INSERT VALUES、LIMIT/OFFSET、
+JOIN ON、HAVING 比较值内标量形界外报错 1。列名
+select 仅在 ( SELECT 形提交为子查询（裸 select 仍
+按列解析，SQLite 拒收此名、手工期望注明）。ASM
+标量描述符新区 scratch+2097216（stride 21504 至多
+32，与单元 70 同形：tname/inner slots/result 首行
+格），内层左右根数组与 item 根随新区，scratch 扩至
+3145728；表达式节点 kind 10（+8 描述符序、子节点
+-1 穿既有 resolve/has-qual 遍历），物化复用
+sub_prepare/sub_row_match（描述符/根数组基址与标量
+模式走全局），既有布局不动，
 sys 文件内在函数与 sa_std_read.
 sa_std 声明 extern 已全覆盖；剩余工作为语料回归、边界加固与性能。
 
