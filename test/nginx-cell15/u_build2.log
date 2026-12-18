@@ -1,0 +1,7 @@
+U build2 start 18:49:18
+dune rc=0
+build-asm rc=0
+as rc=0
+ld rc=0
+35acdb0354006537e890f115770912d9  /home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell15/slanginx-U
+U build2 DONE 18:49:54
