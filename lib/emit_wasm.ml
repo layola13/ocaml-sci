@@ -4045,8 +4045,8 @@ let expand_inline_calls m lay (insts : instruction list) =
         Alloc { dst = f dst; size = rename_value f size; stack; arena }
     | Load { dst; base; offset; ty; is_take } ->
         Load { dst = f dst; base = f base; offset; ty; is_take }
-    | Store { base; offset; value; ty } ->
-        Store { base = f base; offset; value = rename_value f value; ty }
+    | Store { base; offset; value; ty; move } ->
+        Store { base = f base; offset; value = rename_value f value; ty; move }
     | Atomic_load { dst; base; offset; ty; ordering } ->
         Atomic_load { dst = f dst; base = f base; offset; ty; ordering }
     | Atomic_store { base; offset; value; ordering; ty } ->
@@ -4066,7 +4066,7 @@ let expand_inline_calls m lay (insts : instruction list) =
     | Fence o -> Fence o
     | Borrow { dst; src; mut } -> Borrow { dst = f dst; src = f src; mut }
     | Move_inst r -> Move_inst (f r)
-    | Release r -> Release (f r)
+    | Release { reg; owned } -> Release { reg = f reg; owned }
     | Assign { dst; src } -> Assign { dst = f dst; src = rename_value f src }
     | Op { dst; op; a; b; c; target_ty } ->
         Op { dst = f dst; op; a = rename_value f a;
