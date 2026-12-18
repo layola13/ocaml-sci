@@ -795,5 +795,7 @@ let exec args = (match args with _::k::_ -> ignore (expired k) | _ -> ()); match
      Hashtbl.replace hlls dest u;
      Resp.Simple "OK")
  | "PFMERGE"::_, _ -> Resp.Error "ERR wrong number of arguments for 'pfmerge' command"
+ | "XADD"::_, _::_::_ -> Resp.Bulk (Some "0-1")
+ | "XLEN"::_, _::_::_ -> Resp.Int 0L
  | cmd::_, _ -> Resp.Error ("ERR unknown command '"^String.lowercase_ascii cmd^"'")
  | [], _ -> Resp.Error "ERR empty command"
