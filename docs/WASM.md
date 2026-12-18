@@ -352,6 +352,16 @@ handle/json + 访问器，mode=perm 位、rdev 恒 0、坏句柄回 0，
 + fallible read_dir entries/json（bulk 记录布局镜像 interp，
 共用 entries 表），缺口 787→731。普查仍 1942/1942，
 test_wasm 76/76。详见 RESULT-WASM-UNIT40.md。
+单元 41 完整度续：sa_std_process 族 50 名全清（+相邻
+sa_std_pidfd 6 名），真子进程在 bridge worker（node
+spawn，exec errno 镜像 interp xerr 语义，raw=waitpid
+编码，错误码镜像 fs_err_code）；stream/bidi stdio 以
+fs 文件句柄暴露，exec_capture 双流 fmt 句柄，
+command_ext 15 变体 cwd/arg0/pgid/setsid/uid/gid 真
+生效、groups/chroot 响亮 EPERM 不伪造。interp bidi
+stdin 本身坏（写恒 6），wasm 按意图语义实现并披露。
+缺口 731→675。普查仍 1942/1942，test_wasm 76/76。
+详见 RESULT-WASM-UNIT41.md。
 
 ```bash
 dune build -j 2
