@@ -5413,5 +5413,182 @@ export function makePureEnv(H) {
       return rxLists.delete(rxKey(h)) ? 0n : 2n;
     },
   });
+  // ---- regex replace + split layer (unit 56b) ----
+  // rx_expand_replacement / rx_build_replace / rx_build_split
+  // ported from interp: $& $` $' $$ $1..$99 (two-digit only
+  // when in range, else one-digit, else literal $), split
+  // keeps capture groups as pieces (None for unset), empty
+  // match at piece start advances without splitting, limit
+  // 0 = unlimited, negative limit stops after first piece.
+  const rxExpandReplacement = (out, text, groups, replacement) => {
+    const total = groups.length - 1;
+    const appendGroup = (idx) => {
+      if (idx < groups.length && groups[idx])
+        out.push(text.slice(groups[idx][0], groups[idx][1]));
+    };
+    const n = replacement.length;
+    let i = 0;
+    while (i < n) {
+      const c = replacement[i];
+      if (c !== "$" || i + 1 >= n) { out.push(c); i++; continue; }
+      const next = replacement[i + 1];
+      if (next === "$") { out.push("$"); i += 2; }
+      else if (next === "&") { appendGroup(0); i += 2; }
+      else if (next === "`") {
+        if (groups[0]) out.push(text.slice(0, groups[0][0]));
+        i += 2;
+      } else if (next === "'") {
+        if (groups[0]) out.push(text.slice(groups[0][1]));
+        i += 2;
+      } else if (next >= "1" && next <= "9") {
+        const d1 = next.charCodeAt(0) - 48;
+        let consumed = 0;
+        if (i + 2 < n && replacement[i + 2] >= "0"
+            && replacement[i + 2] <= "9") {
+          const nn = d1 * 10 + (replacement.charCodeAt(i + 2) - 48);
+          if (nn >= 1 && nn <= total) {
+            appendGroup(nn);
+            consumed = 3;
+          }
+        }
+        if (consumed === 0 && d1 <= total) {
+          appendGroup(d1);
+          consumed = 2;
+        }
+        if (consumed === 0) { out.push("$"); i++; }
+        else i += consumed;
+      } else { out.push("$"); i++; }
+    }
+  };
+  const rxBuildReplace = (prog, text, replacement, global) => {
+    const out = [];
+    if (!global) {
+      const caps = rxExec(prog, text, 0, text.length);
+      if (!caps) out.push(text);
+      else {
+        const groups = rxCapsToGroups(caps, prog.ngroups);
+        const [ms, me] = groups[0] ?? [0, 0];
+        out.push(text.slice(0, ms));
+        rxExpandReplacement(out, text, groups, replacement);
+        out.push(text.slice(me));
+      }
+    } else {
+      const matches = rxCollectMatches(prog, text);
+      let last = 0;
+      for (const groups of matches) {
+        const [ms, me] = groups[0] ?? [last, last];
+        out.push(text.slice(last, ms));
+        rxExpandReplacement(out, text, groups, replacement);
+        last = me;
+      }
+      out.push(text.slice(last));
+    }
+    return out.join("");
+  };
+  const rxBuildSplit = (prog, text, limit) => {
+    const n = text.length;
+    const limitN = limit === 0n ? null : limit; // null = unlimited
+    const pieces = [];
+    let count = 0n;
+    const pushOpt = (o) => { pieces.push(o); count += 1n; };
+    const hitLimit = () => limitN !== null && count >= limitN;
+    if (n === 0) {
+      if (!rxExec(prog, text, 0, 0)) pushOpt([0, 0]);
+    } else {
+      let p = 0, q = 0, done = false;
+      while (!done && q <= n) {
+        const caps = rxExec(prog, text, q, n);
+        if (!caps) { q = n + 1; break; }
+        const groups = rxCapsToGroups(caps, prog.ngroups);
+        const [ms, me] = groups[0] ?? [q, q];
+        if (me === p) {
+          q = me + 1;
+        } else {
+          pushOpt([p, ms]);
+          if (hitLimit()) done = true;
+          else {
+            for (let gi = 1; gi < groups.length && !done; gi++) {
+              pushOpt(groups[gi]);
+              if (hitLimit()) done = true;
+            }
+            if (!done) { p = me; q = me; }
+          }
+        }
+      }
+      if (!done) pushOpt([p, n]);
+    }
+    return pieces;
+  };
+  const rxReplaceImpl = (global) => (rh, ptr, len, rptr, rlen) => {
+    const prog = rxProgs.get(rxKey(rh));
+    if (!prog) return 0n;
+    try {
+      const tlen = rxToInt(len), replLen = rxToInt(rlen);
+      if ((tlen > 0 && BigInt(ptr) === 0n)
+          || (replLen > 0 && BigInt(rptr) === 0n)) return 0n;
+      const text = rxRead(ptr, len);
+      const repl = rxRead(rptr, rlen);
+      if (text.includes("\0")) return 0n;
+      const out = rxBuildReplace(prog, text, repl, global);
+      const h = rxNextHandle++;
+      rxBuffers.set(h, out);
+      return BigInt(h);
+    } catch { return 0n; }
+  };
+  Object.assign(env, {
+    sa_regex_replace: rxReplaceImpl(false),
+    sa_regex_replace_all: rxReplaceImpl(true),
+    sa_regex_buffer_data(bh) {
+      const s = rxBuffers.get(rxKey(bh));
+      if (s === undefined) return 0n;
+      return hostAlloc(Buffer.from(s, "latin1"));
+    },
+    sa_regex_buffer_len(bh) {
+      const s = rxBuffers.get(rxKey(bh));
+      return s === undefined ? 0n : BigInt(s.length);
+    },
+    sa_regex_buffer_free(h) {
+      return rxBuffers.delete(rxKey(h)) ? 0n : 2n;
+    },
+    sa_regex_split(rh, ptr, len, limit) {
+      const prog = rxProgs.get(rxKey(rh));
+      if (!prog) return 0n;
+      try {
+        const tlen = rxToInt(len);
+        if (tlen > 0 && BigInt(ptr) === 0n) return 0n;
+        const text = rxRead(ptr, len);
+        if (text.includes("\0")) return 0n;
+        const h = rxNextHandle++;
+        rxSplits.set(h,
+          { text, pieces: rxBuildSplit(prog, text, BigInt(limit)) });
+        return BigInt(h);
+      } catch { return 0n; }
+    },
+    sa_regex_split_count(lh) {
+      const sd = rxSplits.get(rxKey(lh));
+      return sd ? BigInt(sd.pieces.length) : 0n;
+    },
+    sa_regex_split_ptr(lh, idx) {
+      const sd = rxSplits.get(rxKey(lh));
+      if (!sd) return 0n;
+      const i = rxToInt(idx);
+      if (i < 0 || i >= sd.pieces.length) return 0n;
+      const piece = sd.pieces[i];
+      if (!piece) return 0n;
+      return hostAlloc(
+        Buffer.from(sd.text.slice(piece[0], piece[1]), "latin1"));
+    },
+    sa_regex_split_len(lh, idx) {
+      const sd = rxSplits.get(rxKey(lh));
+      if (!sd) return 0n;
+      const i = rxToInt(idx);
+      if (i < 0 || i >= sd.pieces.length) return 0n;
+      const piece = sd.pieces[i];
+      return piece ? BigInt(piece[1] - piece[0]) : 0n;
+    },
+    sa_regex_split_free(h) {
+      return rxSplits.delete(rxKey(h)) ? 0n : 2n;
+    },
+  });
   return env;
 }
