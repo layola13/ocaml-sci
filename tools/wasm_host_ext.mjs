@@ -17,6 +17,18 @@ export function makeExtEnv(H) {
   const allocSizes = new Map();   // ptr(BigInt) -> length
   const chans = new Map();        // id -> {q:[], cap, closed}
   const idmaps = new Map();       // unit 69: h -> Map(key -> Buffer)
+  // growvec family (unit 77; interp 32-byte header
+  // {data,len,cap,rsv} in memory over a page-rounded
+  // zero reservation; header/data are hostAlloc'd and
+  // leaked like interp blocks). Panics mirror Panic_exn:
+  // stderr "PANIC: code=%d %s" + exit 128+(code&0x7f).
+  // OCaml int arithmetic is 63-bit; args and header
+  // fields truncate via gvI63 where interp uses to_int.
+  const gvPanic = (code, msg) => {
+    FS().writeSync(2, `PANIC: code=${code} ${msg}\n`);
+    throw { __wasm_exit: 128 + (code & 0x7f) };
+  };
+  const gvI63 = (v) => BigInt.asIntN(63, BigInt(v));
   const mutexes = new Map(), waitgroups = new Map(), rwlocks = new Map(),
         onces = new Map(), eeListeners = new Map(), cbHandles = new Map(),
         globalsU64 = new Map(), globalsBytes = new Map(),
@@ -3979,6 +3991,39 @@ export function makeExtEnv(H) {
         },
       };
     })(),
+    // unit 77a growvec new+len: max 0 defaults to
+    // 1048576; overflow panics 1216 -- interp compares
+    // eff_max against Int64.to_int(Int64.max_int/elem),
+    // whose 63-bit truncation makes the elem=1
+    // threshold -1, so every elem_size=1 reservation
+    // with eff_max >= 0 panics (interp bug, disclosed;
+    // mirrored). rsv is eff_max*elem
+    // page-rounded with a 4096 floor (negative raw
+    // truncates to 0 pages, so small negative
+    // elem/max still reserve one page, as interp);
+    // negative rsv / huge rsv throw (interp Bytes.make
+    // raises). Header stores data/len0/cap/rsv.
+    sa_growvec_new(elem_size, max_elems) {
+      const es = gvI63(elem_size), mx = gvI63(max_elems);
+      const eff = mx === 0n ? 1048576n : mx;
+      if (es > 0n && eff > gvI63(9223372036854775807n / es))
+        gvPanic(1216, "growvec reservation overflow");
+      const raw = gvI63(eff * es);
+      let rsv = gvI63((gvI63(raw + 4095n) / 4096n) * 4096n);
+      if (rsv === 0n) rsv = 4096n;
+      if (rsv < 0n) throw new Error("growvec negative reservation");
+      const data = hostAlloc(Buffer.alloc(Number(rsv)));
+      const gv = hostAlloc(Buffer.alloc(32));
+      storeU64(gv, data);
+      storeU64(gv + 8n, 0n);
+      storeU64(gv + 16n, eff);
+      storeU64(gv + 24n, rsv);
+      return gv;
+    },
+    sa_growvec_len(gv) {
+      if (BigInt(gv) === 0n) throw new Error("null growvec");
+      return loadU64(BigInt(gv) + 8n);
+    },
 
   };
 }
