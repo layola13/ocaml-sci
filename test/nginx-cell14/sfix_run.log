@@ -1,0 +1,7 @@
+SFIX start 16:07:39 memavail_kb=486224
+build-asm rc=0
+link rc=0
+376f224f510927b56a100c214026011e  /home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell14/slanginx-Sfix
+probe rc=0
+d2b125a3a4b6b816a7e994d1baec2189  /home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell14/sfix_probe.json
+SFIX DONE 16:07:46

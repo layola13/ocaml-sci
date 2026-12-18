@@ -1,0 +1,12 @@
+SG start 16:12:31 memavail_kb=518684
+376f224f510927b56a100c214026011e  /home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell14/slanginx-Sfix
+SG acceptance start 16:12:31
+SG acceptance rc=0 pass=49 fail=0
+SG gtdiff start 16:12:33
+SG gtdiff rc=0 pass=10 fail=0
+SG silent start 16:12:37
+SG silent rc=124
+SG counter start 16:17:37
+SG counter ours rc=124
+SG restored preS binary
+SG DONE 16:22:37
