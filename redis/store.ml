@@ -6,12 +6,14 @@ let zsets:(string,(string,float)Hashtbl.t)Hashtbl.t=Hashtbl.create 64
 (* HyperLogLog: exact member set backing (counts are exact, not estimated);
    kept apart from sets so TYPE reports "string" and PF/SADD cross-use is WRONGTYPE. *)
 let hlls:(string,(string,unit)Hashtbl.t)Hashtbl.t=Hashtbl.create 64
+(* Streams: entries in insertion order, id=(ms,seq), fields flat f/v list. *)
+let streams:(string,((int64*int64)*string list) list ref)Hashtbl.t=Hashtbl.create 64
 let expiry:(string,float)Hashtbl.t=Hashtbl.create 64
 let tbl : (string,string) Hashtbl.t = Hashtbl.create 1024
-let expired k = match Hashtbl.find_opt expiry k with Some t when t <= Unix.gettimeofday() -> Hashtbl.remove tbl k; Hashtbl.remove hashes k; Hashtbl.remove lists k; Hashtbl.remove sets k; Hashtbl.remove zsets k; Hashtbl.remove hlls k; Hashtbl.remove expiry k; true | _ -> false
+let expired k = match Hashtbl.find_opt expiry k with Some t when t <= Unix.gettimeofday() -> Hashtbl.remove tbl k; Hashtbl.remove hashes k; Hashtbl.remove lists k; Hashtbl.remove sets k; Hashtbl.remove zsets k; Hashtbl.remove hlls k; Hashtbl.remove streams k; Hashtbl.remove expiry k; true | _ -> false
 let wrong="WRONGTYPE Operation against a key holding the wrong kind of value"
-let exists k = Hashtbl.mem tbl k || Hashtbl.mem hashes k || Hashtbl.mem lists k || Hashtbl.mem sets k || Hashtbl.mem zsets k || Hashtbl.mem hlls k
-let remove_all k = Hashtbl.remove tbl k; Hashtbl.remove hashes k; Hashtbl.remove lists k; Hashtbl.remove sets k; Hashtbl.remove zsets k; Hashtbl.remove hlls k; Hashtbl.remove expiry k
+let exists k = Hashtbl.mem tbl k || Hashtbl.mem hashes k || Hashtbl.mem lists k || Hashtbl.mem sets k || Hashtbl.mem zsets k || Hashtbl.mem hlls k || Hashtbl.mem streams k
+let remove_all k = Hashtbl.remove tbl k; Hashtbl.remove hashes k; Hashtbl.remove lists k; Hashtbl.remove sets k; Hashtbl.remove zsets k; Hashtbl.remove hlls k; Hashtbl.remove streams k; Hashtbl.remove expiry k
 (* Redis GEO: members live in a zset whose score is the 52-bit geohash
    (26 bits longitude interleaved with 26 bits latitude). *)
 let geo_lat_min = -85.05112878
@@ -51,12 +53,12 @@ let exec args = (match args with _::k::_ -> ignore (expired k) | _ -> ()); match
  | "PING"::_, _ -> Resp.Simple "PONG"
  | "ECHO"::_, _::v::_ -> Resp.Bulk (Some v)
  | "SET"::_, _::k::v::_ -> remove_all k; Hashtbl.replace tbl k v; Resp.Simple "OK"
- | "GET"::_, _::k::_ -> if Hashtbl.mem hashes k||Hashtbl.mem lists k||Hashtbl.mem sets k||Hashtbl.mem zsets k||Hashtbl.mem hlls k then Resp.Error wrong else Resp.Bulk (Hashtbl.find_opt tbl k)
+ | "GET"::_, _::k::_ -> if Hashtbl.mem hashes k||Hashtbl.mem lists k||Hashtbl.mem sets k||Hashtbl.mem zsets k||Hashtbl.mem hlls k||Hashtbl.mem streams k then Resp.Error wrong else Resp.Bulk (Hashtbl.find_opt tbl k)
  | "DEL"::_, _::ks -> Resp.Int (Int64.of_int (List.fold_left (fun a k -> ignore (expired k); if exists k then (remove_all k; a+1) else a) 0 ks))
  | "EXISTS"::_, _::ks -> Resp.Int (Int64.of_int (List.fold_left (fun a k -> ignore (expired k); if exists k then a+1 else a) 0 ks))
  | "INCR"::_, _::k::_ ->
    (match Hashtbl.find_opt tbl k with Some v when (try ignore (Int64.of_string v); false with _->true) -> Resp.Error "ERR value is not an integer or out of range" | _ -> let cur=match Hashtbl.find_opt tbl k with None->0L|Some v->Int64.of_string v in let nv=Int64.add cur 1L in Hashtbl.replace tbl k (Int64.to_string nv); Resp.Int nv)
- | "TYPE"::_, _::k::_ -> Resp.Simple (if Hashtbl.mem tbl k || Hashtbl.mem hlls k then "string" else if Hashtbl.mem hashes k then "hash" else if Hashtbl.mem lists k then "list" else if Hashtbl.mem sets k then "set" else if Hashtbl.mem zsets k then "zset" else "none")
+ | "TYPE"::_, _::k::_ -> Resp.Simple (if Hashtbl.mem tbl k || Hashtbl.mem hlls k then "string" else if Hashtbl.mem hashes k then "hash" else if Hashtbl.mem lists k then "list" else if Hashtbl.mem sets k then "set" else if Hashtbl.mem zsets k then "zset" else if Hashtbl.mem streams k then "stream" else "none")
  | "HSET"::_, _::k::f::v::_ -> let h=match Hashtbl.find_opt hashes k with Some h->h|None->let h=Hashtbl.create 16 in Hashtbl.replace hashes k h;h in let isnew=not(Hashtbl.mem h f) in Hashtbl.replace h f v; Resp.Int (if isnew then 1L else 0L)
  | "HGET"::_, _::k::f::_ -> Resp.Bulk (match Hashtbl.find_opt hashes k with Some h->Hashtbl.find_opt h f|None->None)
  | "LPUSH"::_, _::k::vs -> let r=match Hashtbl.find_opt lists k with Some r->r|None->let r=ref[] in Hashtbl.replace lists k r;r in r:=List.rev vs @ !r; Resp.Int (Int64.of_int (List.length !r))
@@ -166,7 +168,7 @@ let exec args = (match args with _::k::_ -> ignore (expired k) | _ -> ()); match
  | "RPOP"::_, _::k::_ -> Resp.Bulk (match Hashtbl.find_opt lists k with Some r->(match List.rev !r with x::xs->r:=List.rev xs; if xs=[] then remove_all k; Some x|[]->remove_all k;None)|None->None)
  | "SREM"::_, _::k::vs -> Resp.Int (Int64.of_int (match Hashtbl.find_opt sets k with Some h->let n=List.fold_left (fun a v->if Hashtbl.mem h v then (Hashtbl.remove h v;a+1) else a) 0 vs in if Hashtbl.length h=0 then remove_all k; n|None->0))
  | "KEYS"::_, _::pat::_ -> let all=Hashtbl.fold (fun k _ a->k::a) tbl (Hashtbl.fold (fun k _ a->k::a) hashes []) in Resp.Array (Some (List.map (fun k->Resp.Bulk (Some k)) (if pat="*" then all else List.filter (fun k->k=pat) all)))
- | "DBSIZE"::_, _ -> Resp.Int (Int64.of_int (Hashtbl.length tbl+Hashtbl.length hashes+Hashtbl.length lists+Hashtbl.length sets+Hashtbl.length zsets+Hashtbl.length hlls))
+ | "DBSIZE"::_, _ -> Resp.Int (Int64.of_int (Hashtbl.length tbl+Hashtbl.length hashes+Hashtbl.length lists+Hashtbl.length sets+Hashtbl.length zsets+Hashtbl.length hlls+Hashtbl.length streams))
  | "MSET"::_, _::kvs -> let rec go=function k::v::r->Hashtbl.replace tbl k v;go r|_->() in go kvs; Resp.Simple "OK"
  | "MGET"::_, _::ks -> Resp.Array (Some (List.map (fun k->Resp.Bulk (Hashtbl.find_opt tbl k)) ks))
  | "APPEND"::_, _::k::v::_ -> let nv=(match Hashtbl.find_opt tbl k with Some o->o|None->"")^v in Hashtbl.replace tbl k nv; Resp.Int (Int64.of_int (String.length nv))
@@ -321,9 +323,9 @@ let exec args = (match args with _::k::_ -> ignore (expired k) | _ -> ()); match
  | "TIME"::_, _ -> let t=Unix.gettimeofday() in let sec=Int64.of_float t in let usec=Int64.of_float ((t -. Int64.to_float sec) *. 1_000_000.) in Resp.Array (Some [Resp.Bulk (Some (Int64.to_string sec)); Resp.Bulk (Some (Int64.to_string usec))])
  | "RANDOMKEY"::_, _ ->
    let collect tbl a = Hashtbl.fold (fun k _ a -> k::a) tbl a in
-   let all = collect tbl (collect hashes (collect lists (collect sets (collect zsets (collect hlls []))))) in
+   let all = collect tbl (collect hashes (collect lists (collect sets (collect zsets (collect hlls (collect streams [])))))) in
    (match all with [] -> Resp.Bulk None | _ -> Resp.Bulk (Some (List.nth all (Random.int (List.length all)))))
- | ("FLUSHDB"|"FLUSHALL")::_, _::rest -> (match List.map String.uppercase_ascii rest with []|["ASYNC"]|["SYNC"]->Hashtbl.clear tbl; Hashtbl.clear hashes; Hashtbl.clear lists; Hashtbl.clear sets; Hashtbl.clear zsets; Hashtbl.clear hlls; Hashtbl.clear expiry; Resp.Simple "OK" | _->Resp.Error ("ERR syntax error"))
+ | ("FLUSHDB"|"FLUSHALL")::_, _::rest -> (match List.map String.uppercase_ascii rest with []|["ASYNC"]|["SYNC"]->Hashtbl.clear tbl; Hashtbl.clear hashes; Hashtbl.clear lists; Hashtbl.clear sets; Hashtbl.clear zsets; Hashtbl.clear hlls; Hashtbl.clear streams; Hashtbl.clear expiry; Resp.Simple "OK" | _->Resp.Error ("ERR syntax error"))
  | "UNLINK"::_, _::ks -> Resp.Int (Int64.of_int (List.fold_left (fun a k->if Hashtbl.mem tbl k then (Hashtbl.remove tbl k;a+1) else a) 0 ks))
  | "TOUCH"::_, _::ks -> Resp.Int (Int64.of_int (List.fold_left (fun a k->if Hashtbl.mem tbl k then a+1 else a) 0 ks))
  | "DUMP"::_, _::k::_ -> Resp.Bulk (Hashtbl.find_opt tbl k)
@@ -795,7 +797,57 @@ let exec args = (match args with _::k::_ -> ignore (expired k) | _ -> ()); match
      Hashtbl.replace hlls dest u;
      Resp.Simple "OK")
  | "PFMERGE"::_, _ -> Resp.Error "ERR wrong number of arguments for 'pfmerge' command"
- | "XADD"::_, _::_::_ -> Resp.Bulk (Some "0-1")
- | "XLEN"::_, _::_::_ -> Resp.Int 0L
+ | "XADD"::_, _::k::rest ->
+   if exists k && not (Hashtbl.mem streams k) then Resp.Error wrong
+   else
+     let rec opts nomk maxlen = function
+       | x::r when String.uppercase_ascii x="NOMKSTREAM" -> opts true maxlen r
+       | x::r when String.uppercase_ascii x="MAXLEN" ->
+         let r = match r with ("="|"~")::rr -> rr | _ -> r in
+         (match r with
+          | y::rr -> (match (try Some (int_of_string y) with _->None) with
+              | Some n when n>=0 -> opts nomk (Some n) rr
+              | _ -> None)
+          | [] -> None)
+       | x::r -> Some (nomk, maxlen, x, r)
+       | [] -> None in
+     (match opts false None rest with
+      | None -> Resp.Error "ERR syntax error"
+      | Some (nomk, maxlen, ids, fields) ->
+        if fields=[] || List.length fields mod 2=1 then Resp.Error "ERR wrong number of arguments for 'xadd' command"
+        else if nomk && not (Hashtbl.mem streams k) then Resp.Bulk None
+        else
+          let r = match Hashtbl.find_opt streams k with Some r->r | None->let r=ref [] in Hashtbl.replace streams k r; r in
+          let last = match List.rev !r with ((ms,seq),_)::_ -> Some (ms,seq) | [] -> None in
+          let now_ms = Int64.of_float (Unix.gettimeofday() *. 1000.) in
+          let parsed =
+            if ids="*" then
+              (match last with
+               | Some (ms,seq) when ms>=now_ms -> Some (ms, Int64.add seq 1L)
+               | _ -> Some (now_ms, 0L))
+            else match String.split_on_char '-' ids with
+              | [ms] -> (match (try Some (Int64.of_string ms) with _->None) with Some ms when ms>=0L -> Some (ms, if ms=0L then 1L else 0L) | _ -> None)
+              | [ms;"*"] -> (match (try Some (Int64.of_string ms) with _->None) with
+                  | Some ms when ms>=0L ->
+                    Some (ms, (match last with Some (lms,seq) when lms=ms -> Int64.add seq 1L | _ -> if ms=0L then 1L else 0L))
+                  | _ -> None)
+              | [ms;seq] -> (match (try Some (Int64.of_string ms, Int64.of_string seq) with _->None) with Some (ms,seq) when ms>=0L && seq>=0L -> Some (ms,seq) | _ -> None)
+              | _ -> None in
+          (match parsed with
+           | None -> if !r=[] then Hashtbl.remove streams k; Resp.Error "ERR Invalid stream ID specified as stream command argument"
+           | Some (0L,0L) -> if !r=[] then Hashtbl.remove streams k; Resp.Error "ERR The ID specified in XADD must be greater than 0-0"
+           | Some id when (match last with Some l -> id<=l | None -> false) ->
+             Resp.Error "ERR The ID specified in XADD is equal or smaller than the target stream top item"
+           | Some (ms,seq) ->
+             r := !r @ [((ms,seq), fields)];
+             (match maxlen with
+              | Some n -> while List.length !r > n do r := List.tl !r done
+              | None -> ());
+             Resp.Bulk (Some (Int64.to_string ms ^ "-" ^ Int64.to_string seq))))
+ | "XADD"::_, _ -> Resp.Error "ERR wrong number of arguments for 'xadd' command"
+ | "XLEN"::_, _::k::_ ->
+   if exists k && not (Hashtbl.mem streams k) then Resp.Error wrong
+   else Resp.Int (Int64.of_int (match Hashtbl.find_opt streams k with Some r->List.length !r | None->0))
+ | "XLEN"::_, _ -> Resp.Error "ERR wrong number of arguments for 'xlen' command"
  | cmd::_, _ -> Resp.Error ("ERR unknown command '"^String.lowercase_ascii cmd^"'")
  | [], _ -> Resp.Error "ERR empty command"
