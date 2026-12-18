@@ -93792,6 +93792,85 @@ L_N:
     call @sa_print_bytes(&ERR_MSG, 4)
     return 1
 |}) 0 "ok\n";
+  (* generated-C surface (zigcc-targets registered defects):
+     term/pty block must not self-declare ioctl against the
+     included sys/ioctl.h prototype (musl int request vs glibc
+     unsigned long), windows _getpid sites need process.h, and
+     the generated header carries the -lm/-ldl link note.
+     Semantics pinned here (5 checks, differential vs
+     interpreter); the compile surface itself is fail-before
+     under zig cc musl/windows, pass-after in the RESULT. *)
+  run_case "core_c_surface" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@extern sa_std_process_id() -> i64
+@extern sa_term_winsize(handle: u64, out: ptr) -> i32
+@extern sa_std_net_unix_stream_peer_cred(h: u64, op: ptr, ou: ptr, og: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_E:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkge(v: i64, want: i64) -> i64:
+L_E:
+    c = slt v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    r = call @sa_std_process_id()
+    c = call @chkge(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    slot = alloc 64
+    slot2 = alloc 64
+    slot3 = alloc 64
+    store slot+0, 777 as i64
+    r = call @sa_term_winsize(999999, slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_net_unix_stream_peer_cred(424242, slot, slot2, slot3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chkge(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    !slot
+    !slot2
+    !slot3
+    ok = eq cnt, 5
+    !cnt
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
 
   check "emit_c merge zext diff bits fails loudly"
     (emit_fails
