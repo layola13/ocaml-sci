@@ -3705,14 +3705,14 @@ static SA_UNUSED int64_t sa_reg_lookup(void *p) {
    other shape -- large block, table growth due, existing
    (stale) registration, shadow entry present, unknown
    pointer -- falls back to sa_reg_add/sa_reg_remove with
-   identical semantics.  Small allocs use malloc+memset
-   (calloc's zeroing is the same bytes; large allocs keep
-   calloc for mmap zero pages). */
+   identical semantics.  Alloc stays calloc at every size:
+   the release/free accounting surface counts live calloc
+   blocks via --wrap, and registry tables deliberately use
+   malloc so they never enter that count. */
 static SA_UNUSED SA_INLINE void *sa_reg_alloc(uint64_t size) {
   void *p;
   if (size <= 4096) {
-    p = malloc((size_t)(size ? size : 1));
-    if (p && size) memset(p, 0, (size_t)size);
+    p = calloc(1, (size_t)(size ? size : 1));
     if (p && sa_reg_cap && (sa_reg_n + 1) * 2 <= sa_reg_cap &&
         sa_reg_pcap && (sa_reg_pn + 2) * 2 <= sa_reg_pcap) {
       uint64_t j = sa_reg_hash(p) & (sa_reg_cap - 1);
