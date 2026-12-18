@@ -6,7 +6,8 @@
 // probe-buffer state is core-owned (H.probe*) so handles from
 // the net http2 client_request read back through buffer_* here.
 import { createHash, createHmac, createCipheriv, createDecipheriv,
-         createPrivateKey, createPublicKey } from "node:crypto";
+         createPrivateKey, createPublicKey, sign as cryptoSign }
+  from "node:crypto";
 import { readSync, writeSync, readFileSync, writeFileSync } from "node:fs";
 // interp settings-JSON -> packed SETTINGS payload (sci dialect);
 // null on any invalid entry. Order: customSettings, numeric keys,
@@ -6492,6 +6493,117 @@ export function makePureEnv(H) {
         if (bits.tag !== 0x03 || bits.content.length !== 33 ||
             bits.content[0] !== 0) return 1n;
         writeMem(out, bits.content.subarray(1, 33));
+        return 0n;
+      } catch { return 1n; }
+    },
+  });
+  // ---- ed25519 sign/verify (unit 82a; interp
+  // sa_ed25519_sign/verify) ----
+  // sign: node RFC 8032 deterministic, byte-equal to interp
+  // ed_sign. verify: BigInt whole replica of interp
+  // ed_verify (cofactorless equation, decode None -> status
+  // 1, S >= L -> valid 0 status 0); node/OpenSSL would
+  // diverge on small-order / non-canonical encodings.
+  const ED_P = (1n << 255n) - 19n;
+  const ED_D = BigInt("0x52036cee2b6ffe738cc740797779e89800700a4d4141d8ab75eb4dca135978a3");
+  const ED_I = BigInt("0x2b8324804fc1df0b2b4d00993dfbd7a72f431806ad2fe478c4ee1b274a0ea0b0");
+  const ED_L = BigInt("0x1000000000000000000000000000000014def9dea2f79cd65812631a5cf5d3ed");
+  const edM = (x) => { const r = x % ED_P; return r < 0n ? r + ED_P : r; };
+  const edPow = (a, e) => {
+    let r = 1n, b = edM(a);
+    while (e > 0n) { if (e & 1n) r = edM(r * b); b = edM(b * b); e >>= 1n; }
+    return r;
+  };
+  const edLe = (buf, off, n) => {
+    let v = 0n;
+    for (let i = n - 1; i >= 0; i--) v = (v << 8n) | BigInt(buf[off + i]);
+    return v;
+  };
+  const ED_BX = BigInt("0x216936d3cd6e53fec0a4e231fdd6dc5c692cc7609525a7b2c9562d608f25d51a");
+  const ED_BY = BigInt("0x6666666666666666666666666666666666666666666666666666666666666658");
+  const ED_BASE = [ED_BX, ED_BY, 1n, edM(ED_BX * ED_BY)];
+  const edDecode = (buf) => {
+    const sign = buf[31] >> 7;
+    const yb = Buffer.from(buf.subarray(0, 32));
+    yb[31] &= 0x7f;
+    const y = edLe(yb, 0, 32);
+    if (y >= ED_P) return null;
+    const y2 = edM(y * y);
+    const xx = edM(edM(y2 - 1n) * edPow(edM(ED_D * y2 + 1n), ED_P - 2n));
+    let x = edPow(xx, (ED_P + 3n) / 8n);
+    if (edM(x * x) !== xx) {
+      x = edM(x * ED_I);
+      if (edM(x * x) !== xx) return null;
+    }
+    if (x === 0n && sign === 1) return null;
+    if (Number(x & 1n) !== sign) x = edM(-x);
+    return [x, y, 1n, edM(x * y)];
+  };
+  const edAdd = (p, q) => {
+    const a = edM(edM(p[1] - p[0]) * edM(q[1] - q[0]));
+    const b = edM(edM(p[1] + p[0]) * edM(q[1] + q[0]));
+    const c = edM(edM(2n * ED_D) * edM(p[3] * q[3]));
+    const d = edM(edM(2n * p[2]) * q[2]);
+    const e = edM(b - a), f = edM(d - c), g = edM(d + c), h = edM(b + a);
+    return [edM(e * f), edM(g * h), edM(f * g), edM(e * h)];
+  };
+  const edMul = (scalar, pt) => {
+    let r = [0n, 1n, 1n, 0n];
+    for (let i = 255; i >= 0; i--) {
+      r = edAdd(r, r);
+      if ((scalar >> BigInt(i)) & 1n) r = edAdd(r, pt);
+    }
+    return r;
+  };
+  const edEncode = (pt) => {
+    const zinv = edPow(pt[2], ED_P - 2n);
+    const xa = edM(pt[0] * zinv), ya = edM(pt[1] * zinv);
+    const b = Buffer.alloc(32);
+    let v = ya;
+    for (let i = 0; i < 32; i++) { b[i] = Number(v & 0xffn); v >>= 8n; }
+    if (xa & 1n) b[31] |= 0x80;
+    return b;
+  };
+  const edVerify = (pk, msg, sig) => {
+    const aPt = edDecode(pk), rPt = edDecode(sig.subarray(0, 32));
+    if (aPt === null || rPt === null) return null;
+    const s = edLe(sig, 32, 32);
+    if (s >= ED_L) return false;
+    const hash = createHash("sha512")
+      .update(sig.subarray(0, 32)).update(pk).update(msg).digest();
+    const k = edLe(hash, 0, 64) % ED_L;
+    return edEncode(edMul(s, ED_BASE))
+      .equals(edEncode(edAdd(rPt, edMul(k, aPt))));
+  };
+  Object.assign(env, {
+    sa_ed25519_sign(seed, msg, mlen, out) {
+      const ml = suI63(mlen);
+      if (BigInt(seed) === 0n || BigInt(out) === 0n || ml < 0 ||
+          (ml > 0 && BigInt(msg) === 0n)) return 1n;
+      try {
+        const seedB = memBytes(seed, 32n);
+        const msgB = ml === 0 ? Buffer.alloc(0) : memBytes(msg, BigInt(ml));
+        const der = Buffer.concat([
+          Buffer.from("302e020100300506032b657004220420", "hex"), seedB]);
+        const key = createPrivateKey(
+          { key: der, format: "der", type: "pkcs8" });
+        writeMem(out, cryptoSign(null, msgB, key));
+        return 0n;
+      } catch { return 1n; }
+    },
+    sa_ed25519_verify(pk, msg, mlen, sig, outValid) {
+      if (BigInt(outValid) === 0n) return 1n;
+      storeU32(outValid, 0);
+      const ml = suI63(mlen);
+      if (BigInt(pk) === 0n || BigInt(sig) === 0n || ml < 0 ||
+          (ml > 0 && BigInt(msg) === 0n)) return 1n;
+      try {
+        const pkB = memBytes(pk, 32n);
+        const msgB = ml === 0 ? Buffer.alloc(0) : memBytes(msg, BigInt(ml));
+        const sigB = memBytes(sig, 64n);
+        const v = edVerify(pkB, msgB, sigB);
+        if (v === null) return 1n;
+        if (v) storeU32(outValid, 1);
         return 0n;
       } catch { return 1n; }
     },
