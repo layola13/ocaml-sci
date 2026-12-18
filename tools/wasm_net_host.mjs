@@ -336,7 +336,7 @@ export function makeNetEnv(H) {
       } else throw new Error("bad opcode");
     }
   };
-  const wsConnect = (url, headers, unixPath) => {
+  const wsConnect = (url, headers, unixPath, tlsReq = null) => {
     const se = url.indexOf("://");
     if (se < 0) throw new Error("bad ws url");
     const scheme = url.slice(0, se);
@@ -356,7 +356,8 @@ export function makeNetEnv(H) {
     if (host === "") throw new Error("empty host");
     const c = unixPath
       ? rpc({ op: "connect", path: unixPath })
-      : rpc({ op: "connect", host, port, tls: tlsScheme, servername: host });
+      : rpc({ op: "connect", host, port, tls: tlsScheme, servername: host,
+              ...(tlsScheme && tlsReq ? tlsReq : {}) });
     if (c.error) throw new Error(c.message);
     const id = c.id;
     try {
@@ -386,6 +387,18 @@ export function makeNetEnv(H) {
       closeConn(id);
       throw e;
     }
+  };
+  const wsClientSend = (h, opcode, ptr, len) => {
+    const ws = wsH.get(Number(h));
+    if (!ws || ws.server) return -22n;
+    const n = Number(len);
+    if (n < 0 || (n > 0 && ptr === 0n)) return -22n;
+    if (opcode === 9 && n > 125) return -22n;
+    try {
+      wsWriteFrame(ws.id, opcode,
+                   n === 0 ? Buffer.alloc(0) : memBytes(ptr, len), true);
+      return 0n;
+    } catch { return -5n; }
   };
   const wsDeliver = (op, data, outOp, outPtr, outLen) => {
     const dv = H.dataView();
@@ -899,6 +912,124 @@ export function makeNetEnv(H) {
     sa_http_websocket_free_v2(h) {
       const ws = wsH.get(Number(h));
       if (!ws) return 5n;
+      wsH.delete(Number(h));
+      closeConn(ws.id);
+      return 0n;
+    },
+
+    // ---- std ws client (unit 45b; interp sa_std_ws_client_*) ----
+    // Codes mirror interp: -22 invalid/bad handle, -5 I/O. recv
+    // delivers opcode + probe buffer (fam ws_client, read back via
+    // the pure buffer_* surface); ping auto-pongs, close frame
+    // returns opcode 8 with an empty buffer, handle stays open.
+    sa_std_ws_client_connect(urlPtr, urlLen, out) {
+      if (out === 0n) return -22n;
+      storeU64(out, 0n);
+      if (Number(urlLen) <= 0 || urlPtr === 0n) return -22n;
+      const url = memStr(urlPtr, urlLen);
+      if (!url.startsWith("ws://") && !url.startsWith("wss://"))
+        return -22n;
+      let tlsReq = null;
+      if (url.startsWith("wss://")) {
+        const caPems = [];
+        for (const path of tlsGlobalCaFiles) {
+          const pem = tlsReadFile(path);
+          if (pem === null) return -5n;
+          caPems.push(pem);
+        }
+        tlsReq = { verifyTls: true, caPems };
+      }
+      try {
+        storeU64(out, BigInt(wsConnect(url, [], null, tlsReq)));
+        return 0n;
+      } catch { return -5n; }
+    },
+    sa_std_ws_client_add_ca_file(ptr, len) {
+      if (Number(len) <= 0 || ptr === 0n) return -22n;
+      const path = memStr(ptr, len);
+      if (!existsSync(path)) return -22n;
+      tlsGlobalCaFiles.push(path);
+      return 0n;
+    },
+    sa_std_ws_client_send_text(h, ptr, len) {
+      return wsClientSend(h, 1, ptr, len);
+    },
+    sa_std_ws_client_send_binary(h, ptr, len) {
+      return wsClientSend(h, 2, ptr, len);
+    },
+    sa_std_ws_client_ping(h, ptr, len) {
+      return wsClientSend(h, 9, ptr, len);
+    },
+    sa_std_ws_client_recv(h, outOp, outBuf) {
+      if (outOp === 0n || outBuf === 0n) return -22n;
+      storeU32(outOp, 0);
+      storeU64(outBuf, 0n);
+      const ws = wsH.get(Number(h));
+      if (!ws || ws.server) return -22n;
+      try {
+        let fragOpcode = 0;
+        let frag = Buffer.alloc(0);
+        while (true) {
+          const hdr = readExact(ws.id, 2);
+          const b0 = hdr[0], b1 = hdr[1];
+          if (b0 & 0x70) throw new Error("rsv bits");
+          if (b1 & 0x80) throw new Error("masked server frame");
+          const fin = !!(b0 & 0x80);
+          const opcode = b0 & 0x0f;
+          let plen = b1 & 0x7f;
+          if (plen === 126) plen = readExact(ws.id, 2).readUInt16BE(0);
+          else if (plen === 127) {
+            const raw = readExact(ws.id, 8).readBigUInt64BE(0);
+            if (raw > 16777216n) throw new Error("too large");
+            plen = Number(raw);
+          }
+          if (opcode >= 8 && (!fin || plen > 125))
+            throw new Error("control frame");
+          const payload = plen === 0 ? Buffer.alloc(0)
+            : Buffer.from(readExact(ws.id, plen));
+          if (opcode === 9) {
+            wsWriteFrame(ws.id, 10, payload, true);
+            continue;
+          }
+          if (opcode === 10) continue;
+          if (opcode === 8) {
+            storeU32(outOp, 8);
+            storeU64(outBuf,
+              BigInt(probeAlloc("ws_client", Buffer.alloc(0))));
+            return 0n;
+          }
+          if (opcode === 1 || opcode === 2) {
+            if (fragOpcode !== 0) throw new Error("fragment interleave");
+            if (fin) {
+              storeU32(outOp, opcode);
+              storeU64(outBuf, BigInt(probeAlloc("ws_client", payload)));
+              return 0n;
+            }
+            fragOpcode = opcode; frag = payload;
+          } else if (opcode === 0) {
+            if (fragOpcode === 0) throw new Error("stray continuation");
+            frag = Buffer.concat([frag, payload]);
+            if (fin) {
+              storeU32(outOp, fragOpcode);
+              storeU64(outBuf, BigInt(probeAlloc("ws_client", frag)));
+              return 0n;
+            }
+          } else throw new Error("bad opcode");
+        }
+      } catch { return -5n; }
+    },
+    sa_std_ws_client_close(h, code, rPtr, rLen) {
+      const ws = wsH.get(Number(h));
+      if (!ws || ws.server) return -22n;
+      try {
+        const reason = Number(rLen) <= 0 ? Buffer.alloc(0)
+          : memBytes(rPtr, rLen);
+        const payload = Buffer.alloc(2 + reason.length);
+        payload.writeUInt16BE(Number(code) & 0xffff, 0);
+        reason.copy(payload, 2);
+        if (payload.length <= 125)
+          wsWriteFrame(ws.id, 8, payload, true);
+      } catch { /* interp swallows send errors, still closes */ }
       wsH.delete(Number(h));
       closeConn(ws.id);
       return 0n;

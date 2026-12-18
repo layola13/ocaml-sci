@@ -23,3 +23,4 @@ bear_sysfile_test.txt
 !examples/ssh_echo_server.mjs
 !examples/ssh_keys.mjs
 !examples/ssh_echo_client.mjs
+!examples/ws_echo_server.mjs

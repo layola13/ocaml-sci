@@ -211,7 +211,14 @@ async function handle(req) {
         : req.tls
           ? tls.connect({ host: req.host, port: req.port,
                           servername: req.servername || req.host,
-                          rejectUnauthorized: false })
+                          // unit 45: ws client wss verifies like
+                          // interp (system roots + global CA files);
+                          // plain http wss keeps legacy no-verify
+                          rejectUnauthorized: !!req.verifyTls,
+                          ...(req.verifyTls
+                            ? { ca: [...tls.rootCertificates,
+                                     ...(req.caPems || [])] }
+                            : {}) })
           : net.connect(req.port, req.host);
       await new Promise((resolve, reject) => {
         const t = setTimeout(() => { sock.destroy(); reject(Object.assign(new Error("connect timeout"), { code: "ETIMEDOUT" })); }, req.timeoutMs);
