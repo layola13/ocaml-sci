@@ -1,0 +1,182 @@
+// fmt bool/bytes *_into (unit 76b): bool "true"/"false"
+// with normal tail. bytes_into mirrors interp arg-shift
+// bug: slen stored at cap-arg ptr, nothing copied,
+// out/lenp ignored (ASM has intended semantics).
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_fmt_bool_into(v: i64, out: ptr, cap: u64, lenp: ptr) -> i32
+@extern sa_fmt_bytes_into(p: ptr, len: u64, out: ptr, cap: u64, lenp: ptr) -> i32
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@const E_true = utf8:"true"
+@const E_false = utf8:"false"
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@str_eq(p: ptr, n: i64, q: ptr, m: i64) -> i64:
+L_E:
+    same = eq n, m
+    br same -> L_INIT, L_NO
+L_NO:
+    !same
+    !p
+    !n
+    !q
+    !m
+    return 0
+L_INIT:
+    !same
+    i = 0
+    jmp L_LOOP
+L_LOOP:
+    done = sge i, n
+    br done -> L_YES, L_BODY
+L_BODY:
+    !done
+    pi = ptr_add p, i
+    qi = ptr_add q, i
+    a = load pi+0 as u8
+    b = load qi+0 as u8
+    !pi
+    !qi
+    eqab = eq a, b
+    !a
+    !b
+    br eqab -> L_NEXT, L_BAD
+L_NEXT:
+    !eqab
+    i2 = add i, 1
+    !i
+    i = i2
+    jmp L_LOOP
+L_BAD:
+    !eqab
+    !i
+    !p
+    !n
+    !q
+    !m
+    return 0
+L_YES:
+    !done
+    !i
+    !p
+    !n
+    !q
+    !m
+    return 1
+@main() -> i32:
+L_ENTRY:
+    cnt = 0
+    neg1 = sub 0, 1
+    nullp = 0 as ptr
+    buf = alloc 512
+    lenp = alloc 8
+    r = call @sa_fmt_bool_into(0, buf, 512, lenp)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    n = load lenp+0 as u64
+    c = call @chk(n, 5)
+    cnt = add cnt, c
+    c = call @str_eq(buf, n, &E_false, 5)
+    cnt = add cnt, c
+    r = call @sa_fmt_bool_into(1, buf, 512, lenp)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    n = load lenp+0 as u64
+    c = call @chk(n, 4)
+    cnt = add cnt, c
+    c = call @str_eq(buf, n, &E_true, 4)
+    cnt = add cnt, c
+    r = call @sa_fmt_bool_into(neg1, buf, 512, lenp)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    n = load lenp+0 as u64
+    c = call @chk(n, 4)
+    cnt = add cnt, c
+    c = call @str_eq(buf, n, &E_true, 4)
+    cnt = add cnt, c
+    r = call @sa_fmt_bool_into(42, buf, 512, lenp)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    n = load lenp+0 as u64
+    c = call @chk(n, 4)
+    cnt = add cnt, c
+    c = call @str_eq(buf, n, &E_true, 4)
+    cnt = add cnt, c
+    r = call @sa_fmt_bool_into(1, buf, 2, lenp)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    n = load lenp+0 as u64
+    c = call @chk(n, 4)
+    cnt = add cnt, c
+    b0 = load buf+0 as u8
+    c = call @chk(b0, 116)
+    cnt = add cnt, c
+    b0 = load buf+1 as u8
+    c = call @chk(b0, 114)
+    cnt = add cnt, c
+    store buf+0, 88 as u8
+    r = call @sa_fmt_bool_into(0, buf, 0, lenp)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    n = load lenp+0 as u64
+    c = call @chk(n, 5)
+    cnt = add cnt, c
+    b0 = load buf+0 as u8
+    c = call @chk(b0, 88)
+    cnt = add cnt, c
+    r = call @sa_fmt_bool_into(1, nullp, 512, lenp)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    n = load lenp+0 as u64
+    c = call @chk(n, 4)
+    cnt = add cnt, c
+    sbuf = alloc 64
+    store sbuf+0, 65 as u8
+    store sbuf+1, 0 as u8
+    store sbuf+2, 255 as u8
+    store sbuf+3, 10 as u8
+    store sbuf+4, 66 as u8
+    store buf+0, 88 as u8
+    r = call @sa_fmt_bytes_into(sbuf, 5, buf, lenp, nullp)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    n = load lenp+0 as u64
+    c = call @chk(n, 5)
+    cnt = add cnt, c
+    b0 = load buf+0 as u8
+    c = call @chk(b0, 88)
+    cnt = add cnt, c
+    r = call @sa_fmt_bytes_into(nullp, 0, buf, lenp, nullp)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    n = load lenp+0 as u64
+    c = call @chk(n, 0)
+    cnt = add cnt, c
+    r = call @sa_fmt_bytes_into(sbuf, neg1, buf, lenp, nullp)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    n = load lenp+0 as u64
+    c = call @chk(n, 0)
+    cnt = add cnt, c
+    r = call @sa_fmt_bytes_into(sbuf, 3, nullp, lenp, buf)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    n = load lenp+0 as u64
+    c = call @chk(n, 3)
+    cnt = add cnt, c
+    done = eq cnt, 30
+    br done -> L_OK, L_ERR
+L_OK:
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1

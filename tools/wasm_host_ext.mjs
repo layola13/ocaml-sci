@@ -406,6 +406,34 @@ export function makeExtEnv(H) {
       handles.set(h, memBytes(ptr, len));
       return BigInt(h);
     },
+    // unit 76b fmt bool/bytes *_into: bool is "true"/"false"
+    // with the normal *_into tail. bytes_into mirrors an
+    // interp arg-shift bug (disclosed): the shared tail
+    // reads out/cap/lenp as args 1/2/3 (bool shape), so for
+    // the 5-arg bytes form (ptr,len,out,cap,lenp) it stores
+    // slen at the cap value as a pointer, copies nothing
+    // (copy target is the len value, not a pointer), and
+    // ignores out/lenp entirely. Cap value 0 throws
+    // (interp mem_store raise). len 63-bit truncated;
+    // len <= 0 empty even for null ptr; null/bad ptr
+    // len > 0 throws before the store. ASM backend
+    // implements the intended 5-arg semantics; interp is
+    // the census oracle, so host mirrors interp pending a
+    // bear-side interp fix.
+    sa_fmt_bool_into(v, out, cap, lenp) {
+      return fmtInto(v !== 0n ? "true" : "false", out, cap, lenp);
+    },
+    sa_fmt_bytes_into(ptr, len, out, cap, lenp) {
+      const n = Number(BigInt.asIntN(63, BigInt(len)));
+      let slen = 0;
+      if (n > 0) {
+        if (BigInt(ptr) === 0n) throw new Error("null ptr");
+        slen = memBytes(ptr, BigInt(n)).length;
+      }
+      if (BigInt(cap) === 0n) throw new Error("store to non-pointer");
+      storeU64(cap, BigInt(slen));
+      return 0n;
+    },
     sa_fmt_buffer_data(h) {
       const v = handles.get(Number(h));
       return v === undefined ? 0n
