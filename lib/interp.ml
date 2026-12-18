@@ -382,7 +382,7 @@ type my_result = {
 }
 
 
-(* Bounded in-memory sqlite engine (db segment units 5-40),
+(* Bounded in-memory sqlite engine (db segment units 5-41),
    mirrored exactly by the ASM runtime in emit_asm.ml: up to
    four tables per db, each <= 8 columns, <= 32 rows, table/
    column names <= 15 bytes, text/blob cells <= 31 bytes,
@@ -492,8 +492,8 @@ type my_result = {
    each with an optional AS alias (the JSON key; without an
    alias a plain column keys by its table name and an
    aggregate by canonical text like count-star / sum(col) with
-   the argument as written).  [GROUP BY col[, col2[, col3[, col4]]]] (at
-   most four columns; the same column repeated is legal
+   the argument as written).  [GROUP BY col[, col2[, col3[, col4[, col5]]]]] (at
+   most five columns; the same column repeated is legal
    and a repeated key then never splits a group) may follow
    WHERE; an aggregate query (any aggregate item
    or GROUP BY) allows plain items only for a group column
@@ -1114,8 +1114,11 @@ let sq_parse (sql : string) : sqlite_parsed =
             let g2 = name () in
             if accept_char ',' then begin
               let g3 = name () in
-              if accept_char ',' then [ g1; g2; g3; name () ]
-              else [ g1; g2; g3 ]
+              if accept_char ',' then begin
+                let g4 = name () in
+                if accept_char ',' then [ g1; g2; g3; g4; name () ]
+                else [ g1; g2; g3; g4 ]
+              end else [ g1; g2; g3 ]
             end else [ g1; g2 ]
           end else [ g1 ]
         end else []
