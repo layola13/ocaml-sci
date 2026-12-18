@@ -345,20 +345,34 @@ let build_layout (m : module_) : layout =
   in
   let const_addr = Hashtbl.create 64 in
   let cursor = ref 1024 in
+  (* unit 37: pack data tight -- only vtable/struct consts keep
+     8-byte alignment (i64 slots/fields); byte consts and text
+     literals align 1, so segments merge into one and the
+     alignment gaps (183B on the corpus sample) vanish.
+     Unaligned i64 loads are valid wasm; the memarg align is a
+     hint only. *)
+  (* aligned kinds first (vtable bytes are a multiple of 8, so
+     struct follows gap-free), then byte consts and texts: the
+     whole data area is one segment *)
+  let consts_ordered =
+    let rank c = match c.ckind with VTable -> 0 | Struct_ -> 1 | _ -> 2 in
+    List.stable_sort (fun a b -> compare (rank a) (rank b)) m.consts
+  in
   List.iter
     (fun c ->
        if not (Hashtbl.mem const_addr c.cname) then begin
-         cursor := align_up !cursor 8;
+         (match c.ckind with
+          | VTable | Struct_ -> cursor := align_up !cursor 8
+          | Utf8 | Hex | Repeat -> ());
          Hashtbl.add const_addr c.cname !cursor;
          cursor := !cursor + String.length (const_bytes func_index c)
        end)
-    m.consts;
+    consts_ordered;
   (* text literals interned after @const bytes, same data segments *)
   let text_addr = Hashtbl.create 16 in
   let texts = ref [] in
   List.iter
     (fun t ->
-       cursor := align_up !cursor 8;
        Hashtbl.add text_addr t !cursor;
        texts := (!cursor, t) :: !texts;
        cursor := !cursor + String.length t)
@@ -4234,17 +4248,18 @@ let emit_wasm (m : module_) : string =
   section out 10 sec;
   (* data section *)
   let data_segs =
-    List.filter_map
-      (fun c ->
-         match Hashtbl.find_opt lay.const_addr c.cname with
-         | Some addr ->
-             let bytes = const_bytes lay.func_index c in
-             if bytes = "" then None else Some (addr, bytes)
-         | None -> None)
-      m.consts
-    @ List.filter_map
-        (fun (addr, t) -> if t = "" then None else Some (addr, t))
-        lay.texts
+    List.sort (fun (a, _) (b, _) -> compare a b)
+      (List.filter_map
+         (fun c ->
+            match Hashtbl.find_opt lay.const_addr c.cname with
+            | Some addr ->
+                let bytes = const_bytes lay.func_index c in
+                if bytes = "" then None else Some (addr, bytes)
+            | None -> None)
+         m.consts
+       @ List.filter_map
+           (fun (addr, t) -> if t = "" then None else Some (addr, t))
+           lay.texts)
   in
   (* unit 20: merge a segment into the previous one (zero-filling
      the alignment gap) when the gap is smaller than the segment
