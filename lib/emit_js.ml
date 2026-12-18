@@ -13974,7 +13974,7 @@ const __net_listeners = new Map();
 const __net_streams = new Map();
 const __net_udps = new Map();
 const __NET_HELPER = [
-  "import base64,errno,os,select,socket,ssl,tempfile",
+  "import base64,errno,os,select,socket,ssl,subprocess,tempfile",
   "def send(s):",
   "    data=(s+'\\n').encode()",
   "    while data:",
@@ -14058,13 +14058,182 @@ const __NET_HELPER = [
   "    cafiles=unb64(parts[base+2]).decode().split(chr(10)) if parts[base+2]!='-' else []",
   "    capem=unb64(parts[base+3])",
   "    return sni,mode,cafiles,capem",
+  "def b64_strict(s):",
+  "    clean=bytes(c for c in s if c not in (32,9,13,10))",
+  "    n=len(clean)",
+  "    if n%4==1:",
+  "        return None",
+  "    pad=0",
+  "    if n>=2 and clean[-1]==61 and clean[-2]==61:",
+  "        pad=2",
+  "    elif n>=1 and clean[-1]==61:",
+  "        pad=1",
+  "    if 61 in clean[:n-pad] or (pad>0 and n%4!=0):",
+  "        return None",
+  "    body=clean[:n-pad]",
+  "    alpha=b'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'",
+  "    if any(c not in alpha for c in body):",
+  "        return None",
+  "    try:",
+  "        return base64.b64decode(body+b'='*((-len(body))%4))",
+  "    except Exception:",
+  "        return None",
+  "def pem_blocks(label,pem):",
+  "    begin=b'-----BEGIN '+label+b'-----'",
+  "    end=b'-----END '+label+b'-----'",
+  "    out=[];start=0",
+  "    while True:",
+  "        bs=pem.find(begin,start)",
+  "        if bs<0:",
+  "            return out",
+  "        cs=bs+len(begin)",
+  "        es=pem.find(end,cs)",
+  "        if es<0:",
+  "            return None",
+  "        der=b64_strict(pem[cs:es])",
+  "        if der is None:",
+  "            return None",
+  "        out.append(der);start=es+len(end)",
+  "def pem_wrap(label,der):",
+  "    return (b'-----BEGIN '+label+b'-----\\n'+base64.encodebytes(der)",
+  "            +b'-----END '+label+b'-----\\n')",
+  "def ossl_ok(args,data):",
+  "    try:",
+  "        r=subprocess.run(['openssl']+args,input=data,",
+  "                         stdout=subprocess.DEVNULL,",
+  "                         stderr=subprocess.DEVNULL,timeout=10)",
+  "        return r.returncode==0",
+  "    except Exception:",
+  "        return False",
+  "def der_kids(content):",
+  "    out=[];pos=0",
+  "    while pos<len(content):",
+  "        if pos+2>len(content):",
+  "            return None",
+  "        tag=content[pos];lb=content[pos+1];hdr=pos+2",
+  "        if lb<128:",
+  "            ln=lb",
+  "        else:",
+  "            cnt=lb&127",
+  "            if cnt==0 or cnt>2 or hdr+cnt>len(content):",
+  "                return None",
+  "            ln=int.from_bytes(content[hdr:hdr+cnt],'big');hdr+=cnt",
+  "        if hdr+ln>len(content):",
+  "            return None",
+  "        out.append((tag,content[hdr:hdr+ln]));pos=hdr+ln",
+  "    return out",
+  "def der_top_kids(der):",
+  "    kids=der_kids(der)",
+  "    if not kids or len(kids)!=1 or kids[0][0]!=0x30:",
+  "        return None",
+  "    return der_kids(kids[0][1])",
+  "def oid_str(content):",
+  "    if not content:",
+  "        return ''",
+  "    parts=[str(content[0]//40),str(content[0]%40)];v=0",
+  "    for c in content[1:]:",
+  "        v=(v<<7)|(c&127)",
+  "        if not c&128:",
+  "            parts.append(str(v));v=0",
+  "    return '.'.join(parts)",
+  "def key_type_ok(label,der):",
+  "    kids=der_top_kids(der)",
+  "    if kids is None:",
+  "        return False",
+  "    curves=('1.2.840.10045.3.1.7','1.3.132.0.34')",
+  "    if label==b'RSA PRIVATE KEY':",
+  "        return True",
+  "    if label==b'EC PRIVATE KEY':",
+  "        for tag,content in kids[2:]:",
+  "            if tag==0xa0:",
+  "                inner=der_kids(content)",
+  "                if inner and len(inner)==1 and inner[0][0]==6:",
+  "                    return oid_str(inner[0][1]) in curves",
+  "        return False",
+  "    if len(kids)<3 or kids[2][0]!=4:",
+  "        return False",
+  "    alg=der_kids(kids[1][1]) if kids[1][0]==0x30 else None",
+  "    if not alg or alg[0][0]!=6:",
+  "        return False",
+  "    oid=oid_str(alg[0][1])",
+  "    if oid in ('1.2.840.113549.1.1.1','1.2.840.113549.1.1.10',",
+  "               '1.3.101.112'):",
+  "        return True",
+  "    if oid=='1.2.840.10045.2.1':",
+  "        return (len(alg)>1 and alg[1][0]==6",
+  "                and oid_str(alg[1][1]) in curves)",
+  "    return False",
+  "def load_chain_ok(certpem,keypem):",
+  "    paths=[]",
+  "    try:",
+  "        for data in (certpem,keypem):",
+  "            fd,path=tempfile.mkstemp()",
+  "            os.write(fd,data);os.close(fd);paths.append(path)",
+  "        ctx=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)",
+  "        ctx.load_cert_chain(paths[0],paths[1])",
+  "        return True",
+  "    except Exception:",
+  "        return False",
+  "    finally:",
+  "        for path in paths:",
+  "            try:",
+  "                os.unlink(path)",
+  "            except OSError:",
+  "                pass",
+  "def server_ctx(certpem,keypem,alpn,require,ca):",
+  "    ctx=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)",
+  "    ctx.minimum_version=ssl.TLSVersion.TLSv1_3",
+  "    ctx.maximum_version=ssl.TLSVersion.TLSv1_3",
+  "    paths=[]",
+  "    try:",
+  "        for data in (certpem,keypem):",
+  "            fd,path=tempfile.mkstemp()",
+  "            os.write(fd,data);os.close(fd);paths.append(path)",
+  "        ctx.load_cert_chain(paths[0],paths[1])",
+  "    finally:",
+  "        for path in paths:",
+  "            try:",
+  "                os.unlink(path)",
+  "            except OSError:",
+  "                pass",
+  "    if alpn:",
+  "        ctx.set_alpn_protocols(alpn)",
+  "    if require:",
+  "        ctx.verify_mode=ssl.CERT_REQUIRED",
+  "        if ca==b'default':",
+  "            for path in ('/etc/ssl/certs/ca-certificates.crt',",
+  "                         '/etc/pki/tls/certs/ca-bundle.crt',",
+  "                         '/etc/ssl/cert.pem','/etc/pki/tls/cert.pem'):",
+  "                if os.path.exists(path):",
+  "                    ctx.load_verify_locations(cafile=path);break",
+  "        else:",
+  "            ctx.load_verify_locations(cadata=ca.decode('latin1'))",
+  "    return ctx",
+  "def recv_exact(sock,n):",
+  "    data=b''",
+  "    while len(data)<n:",
+  "        chunk=sock.recv(n-len(data))",
+  "        if not chunk:",
+  "            break",
+  "        data+=chunk",
+  "    return data",
+  "def hello_alert(sock,code):",
+  "    sock.settimeout(15)",
+  "    hdr=recv_exact(sock,5)",
+  "    if len(hdr)<5 or hdr[0]!=22:",
+  "        return False",
+  "    payload=recv_exact(sock,(hdr[3]<<8)|hdr[4])",
+  "    if len(payload)<4 or payload[0]!=1:",
+  "        return False",
+  "    sock.sendall(bytes([21,3,3,0,2,2,code]))",
+  "    return True",
   "while True:",
   "    parts=readcmd()",
   "    if parts is None:",
   "        break",
   "    cmd=parts[0]",
   "    try:",
-  "        if cmd in ('accept','read','write','uconnect','usendto','usend','urecvfrom','urecvfromnb','upeekfrom','urecv','addr','peek','nonblock','dup','xaccept','xdconnect','xsendto','xrecvfrom','xaddr','xshutdown','poll','tlsstart','tlsread','tlswrite') and int(parts[1]) not in socks:",
+  "        if cmd in ('accept','read','write','uconnect','usendto','usend','urecvfrom','urecvfromnb','upeekfrom','urecv','addr','peek','nonblock','dup','xaccept','xdconnect','xsendto','xrecvfrom','xaddr','xshutdown','poll','tlsstart','tlsread','tlswrite','tlsaccept','tlsclose') and int(parts[1]) not in socks:",
   "            raise OSError(9,'bad id')",
   "        if cmd=='listen' or cmd=='connect':",
   "            fam=socket.AF_INET6 if parts[1]=='6' else socket.AF_INET",
@@ -14246,6 +14415,109 @@ const __NET_HELPER = [
   "                send('ok %d'%len(data))",
   "            except BaseException:",
   "                send('tlserr -5')",
+  "        elif cmd=='tlsctxcheck':",
+  "            mode=int(parts[1])",
+  "            certpem=unb64(parts[2]);keypem=unb64(parts[3])",
+  "            pemerr=-22 if mode==0 else -5",
+  "            code=None;broken=0;certout=b'';keyout=b''",
+  "            if not certpem or not keypem:",
+  "                code=pemerr",
+  "            else:",
+  "                certders=pem_blocks(b'CERTIFICATE',certpem)",
+  "                if certders is None or not certders:",
+  "                    code=pemerr",
+  "                else:",
+  "                    keyfound=None",
+  "                    for label in (b'PRIVATE KEY',b'RSA PRIVATE KEY',",
+  "                                  b'EC PRIVATE KEY'):",
+  "                        ders=pem_blocks(label,keypem)",
+  "                        if ders is None:",
+  "                            code=pemerr;break",
+  "                        if ders:",
+  "                            keyfound=(label,ders[0]);break",
+  "                    if code is None and keyfound is None:",
+  "                        code=pemerr",
+  "                    if code is None:",
+  "                        label,kder=keyfound",
+  "                        keyout=pem_wrap(label,kder)",
+  "                        kept=certders if mode==0 else certders[:1]",
+  "                        if (not ossl_ok(['pkey','-noout'],keyout)",
+  "                                or not key_type_ok(label,kder)):",
+  "                            code=-5",
+  "                        elif not all(d and ossl_ok(",
+  "                                ['x509','-inform','DER','-noout'],d)",
+  "                                for d in kept):",
+  "                            code=-5",
+  "                        else:",
+  "                            certout=b''.join(",
+  "                                pem_wrap(b'CERTIFICATE',d) for d in kept)",
+  "                            if not load_chain_ok(certout,keyout):",
+  "                                if mode==0:",
+  "                                    code=-5",
+  "                                else:",
+  "                                    broken=1",
+  "            if code is not None:",
+  "                send('tlserr %d'%code)",
+  "            else:",
+  "                send('ok %s %s %d'%(b64(certout),b64(keyout),broken))",
+  "        elif cmd=='tlsaccept':",
+  "            sid=int(parts[1]);sock=socks[sid]",
+  "            certpem=unb64(parts[2]);keypem=unb64(parts[3])",
+  "            alpn=(unb64(parts[4]).decode('latin1').split(chr(10))",
+  "                  if parts[4]!='-' else [])",
+  "            maxv=int(parts[5]);require=int(parts[6])",
+  "            ca=parts[7].encode() if parts[7]=='default' else unb64(parts[7])",
+  "            broken=int(parts[8])",
+  "            if broken or maxv==2:",
+  "                try:",
+  "                    ok=hello_alert(sock,70 if maxv==2 else 80)",
+  "                except Exception:",
+  "                    ok=False",
+  "                send('tlserr %d'%(-1 if maxv==2 and ok else -5))",
+  "            else:",
+  "                try:",
+  "                    ctx=server_ctx(certpem,keypem,alpn,require,ca)",
+  "                    sock.settimeout(15)",
+  "                    ss=ctx.wrap_socket(sock,server_side=True)",
+  "                    socks[sid]=ss",
+  "                    cipher=ss.cipher()[0].encode()",
+  "                    sel=(ss.selected_alpn_protocol() or '').encode()",
+  "                    peer=ss.getpeercert(binary_form=True) or b''",
+  "                    send('ok %s %s %s'%(b64(cipher),b64(sel),b64(peer)))",
+  "                except ssl.SSLError as e:",
+  "                    socks.pop(sid,None)",
+  "                    try:",
+  "                        sock.close()",
+  "                    except Exception:",
+  "                        pass",
+  "                    msg=str(e).lower()",
+  "                    certish=any(t in msg for t in (",
+  "                        'certificate required','peer did not return',",
+  "                        'unknown ca','bad certificate',",
+  "                        'certificate verify','self signed',",
+  "                        'self-signed','unable to get local issuer',",
+  "                        'certificate expired','certificate revoked'))",
+  "                    send('tlserr %d'%(-100 if require and certish else -5))",
+  "                except BaseException:",
+  "                    socks.pop(sid,None)",
+  "                    try:",
+  "                        sock.close()",
+  "                    except Exception:",
+  "                        pass",
+  "                    send('tlserr -5')",
+  "        elif cmd=='tlsclose':",
+  "            s=socks.pop(int(parts[1]),None)",
+  "            if s is not None:",
+  "                try:",
+  "                    s.settimeout(0.3)",
+  "                    s.unwrap()",
+  "                except Exception:",
+  "                    pass",
+  "                try:",
+  "                    s.close()",
+  "                except Exception:",
+  "                    pass",
+  "            send('ok')",
   "        elif cmd=='poll':",
   "            interests=int(parts[2])",
   "            rlist,wlist,_x=select.select([socks[int(parts[1])]] if interests&1 else [],[socks[int(parts[1])]] if interests&2 else [],[],int(parts[3])/1000.0)",
@@ -15279,6 +15551,582 @@ function __tls_buffer_free(h) {
   if (h === 0) return 0;
   if (!__tls_probe.has(h)) return -22;
   __tls_probe.delete(h);
+  return 0;
+}
+/* TLS server core (sa_std_tls_server_supported,
+   ctx_create/ctx_create_memory/ctx_free,
+   ctx_set_alpn/ctx_require_client_cert/
+   ctx_set_version_bounds, accept/read/write/close,
+   negotiated_json/peer_cert_chain_json/
+   session_verify_result, status_json,
+   buffer_data/len/free), mirroring the interpreter:
+   handles from the shared 1000000 counter, negative
+   codes (-22 invalid, -5 io/handshake, -1 accept
+   when max version excludes TLS 1.3, -100 required
+   client certificate missing/unverified), out slots
+   zeroed before validation with a null out reporting
+   -22, create_memory PEM-structural failures -22
+   while the file form reports -5 and defers a
+   cert/key mismatch to accept, memory form keeping
+   extra chain certificates while the file form
+   keeps only the leaf, ALPN csv trimmed with an
+   empty string clearing, version bounds applying
+   min before validating max, accept consuming a
+   std_net stream handle even on handshake failure,
+   read/write cap/len 0 and close_notify/bare-FIN
+   reads all -5 (unlike the client family), close
+   of 0 succeeding and unknown -22, probe buffers
+   family-scoped away from the client trio, none of
+   the family touching sa_std_last_error.  Sessions
+   live in the python3 net supervisor (ssl module,
+   TLS 1.3 only, 15s handshake timeout); context
+   validation runs there too (PEM block/base64
+   structure ported, certificate/key parse and
+   match via openssl, EC curves limited to
+   P-256/P-384).  Disclosed divergences: OpenSSL
+   cipher preference differs from the interpreter's
+   AES-128-first order; peer_cert_chain_json lists
+   only the leaf (python exposes no presented
+   chain); accept takes a std_net stream handle or
+   its synthetic raw fd, other raw fds report -5;
+   exotic DER acceptance follows openssl, not the
+   native parser; non-ASCII ALPN bytes are
+   re-encoded; close sends close_notify via a
+   short-timeout unwrap; without python3 context
+   creation and accept report -5 where the
+   interpreter would succeed. */
+const __tlssrv_ctxs = new Map();
+const __tlssrv_sessions = new Map();
+const __tlssrv_probe = new Map();
+function __tlssrv_supported(out) {
+  out = Math.trunc(out);
+  if (out === 0) return -22;
+  __store(out, "u32", 1);
+  return 0;
+}
+function __tlssrv_ctx_create(aPtr, aLen, bPtr, bLen, out, files) {
+  out = Math.trunc(out);
+  if (out === 0) return -22;
+  __store(out, "u64", 0);
+  aPtr = Math.trunc(aPtr);
+  bPtr = Math.trunc(bPtr);
+  aLen = Math.trunc(aLen);
+  bLen = Math.trunc(bLen);
+  if (aPtr === 0 || bPtr === 0 || aLen < 0 || bLen < 0) return -22;
+  let a, b;
+  try {
+    a = __bytes(aPtr, aLen);
+    b = __bytes(bPtr, bLen);
+  } catch (e) { return -22; }
+  let certPem = a, keyPem = b;
+  if (files) {
+    if (aLen >= 4096 || bLen >= 4096) return -22;
+    const fs = __node_fs();
+    if (!fs) return -5;
+    try {
+      certPem = new Uint8Array(fs.readFileSync(__latin1(a)));
+      keyPem = new Uint8Array(fs.readFileSync(__latin1(b)));
+    } catch (e) { return -5; }
+  }
+  const resp = __net_cmd("tlsctxcheck " + (files ? 1 : 0) + " "
+    + __pty_b64(certPem) + " " + __pty_b64(keyPem));
+  if (!resp) return -5;
+  if (resp.startsWith("tlserr "))
+    return parseInt(resp.split(" ")[1], 10);
+  const parts = resp.split(" ");
+  if (parts[0] !== "ok" || parts.length < 4) return -5;
+  const h = __fs_next++;
+  __tlssrv_ctxs.set(h, {
+    cert: __latin1(Buffer.from(parts[1], "base64")),
+    key: __latin1(Buffer.from(parts[2], "base64")),
+    broken: parts[3] === "1",
+    alpn: [], minV: 0, maxV: 0, require: false, ca: null
+  });
+  __store(out, "u64", h);
+  return 0;
+}
+function __tlssrv_ctx_free(h) {
+  h = Math.trunc(h);
+  if (h === 0) return 0;
+  if (!__tlssrv_ctxs.has(h)) return -22;
+  __tlssrv_ctxs.delete(h);
+  return 0;
+}
+function __tlssrv_ctx_set_alpn(h, ptr, len) {
+  const ctx = __tlssrv_ctxs.get(Math.trunc(h));
+  if (!ctx) return -22;
+  len = Math.trunc(len);
+  if (len < 0) return -22;
+  ptr = Math.trunc(ptr);
+  if (ptr === 0) return -22;
+  let text;
+  try { text = len === 0 ? "" : __latin1(__bytes(ptr, len)); }
+  catch (e) { return -22; }
+  if (text === "") { ctx.alpn = []; return 0; }
+  const pieces = text.split(",").map(function (p) {
+    return p.replace(/^[ \t]+/, "").replace(/[ \t]+$/, "");
+  });
+  for (const p of pieces)
+    if (p === "" || p.length > 255) return -22;
+  ctx.alpn = pieces;
+  return 0;
+}
+function __tlssrv_ctx_require_client_cert(h, ptr, len) {
+  const ctx = __tlssrv_ctxs.get(Math.trunc(h));
+  if (!ctx) return -22;
+  len = Math.trunc(len);
+  if (len < 0) return -22;
+  const fs = __node_fs();
+  if (len === 0) {
+    if (!fs) return -5;
+    const paths = ["/etc/ssl/certs/ca-certificates.crt",
+      "/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/cert.pem",
+      "/etc/pki/tls/cert.pem"];
+    for (const path of paths) {
+      let pem;
+      try { pem = fs.readFileSync(path); }
+      catch (e) { continue; }
+      if (!__tls_pem_validate(new Uint8Array(pem))) return -5;
+      ctx.require = true;
+      ctx.ca = "default";
+      return 0;
+    }
+    return -5;
+  }
+  ptr = Math.trunc(ptr);
+  if (ptr === 0 || len >= 4096) return -22;
+  let path;
+  try { path = __latin1(__bytes(ptr, len)); }
+  catch (e) { return -22; }
+  if (!fs) return -5;
+  let pem;
+  try { pem = fs.readFileSync(path); }
+  catch (e) { return -5; }
+  if (!__tls_pem_validate(new Uint8Array(pem))) return -5;
+  ctx.require = true;
+  ctx.ca = __latin1(new Uint8Array(pem));
+  return 0;
+}
+function __tlssrv_ctx_set_version_bounds(h, mn, mx) {
+  const ctx = __tlssrv_ctxs.get(Math.trunc(h));
+  if (!ctx) return -22;
+  mn = Math.trunc(mn);
+  mx = Math.trunc(mx);
+  const valid = function (v) { return v === 0 || v === 2 || v === 3; };
+  if (!valid(mn)) return -22;
+  ctx.minV = mn;
+  if (!valid(mx)) return -22;
+  ctx.maxV = mx;
+  return 0;
+}
+function __tlssrv_json_escape(s) {
+  let out = "";
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i], k = s.charCodeAt(i);
+    if (c === "\"") out += "\\\"";
+    else if (c === "\\") out += "\\\\";
+    else if (c === "\n") out += "\\n";
+    else if (c === "\r") out += "\\r";
+    else if (c === "\t") out += "\\t";
+    else if (k < 0x20)
+      out += "\\u" + k.toString(16).padStart(4, "0");
+    else out += c;
+  }
+  return out;
+}
+function __tlssrv_accept(ctxH, fd, out) {
+  out = Math.trunc(out);
+  if (out === 0) return -22;
+  __store(out, "u64", 0);
+  const ctx = __tlssrv_ctxs.get(Math.trunc(ctxH));
+  if (!ctx) return -22;
+  fd = Math.trunc(fd);
+  if (fd < 0) return -22;
+  let id;
+  if (__net_streams.has(fd)) {
+    id = __net_streams.get(fd);
+    __net_streams.delete(fd);
+  } else if (__net_synth.has(fd)) {
+    id = __net_synth.get(fd);
+    __net_synth.delete(fd);
+    __net_synth_by_id.delete(id);
+  } else return -5;
+  const caArg = !ctx.require ? "-"
+    : ctx.ca === "default" ? "default"
+    : __pty_b64(Buffer.from(ctx.ca, "latin1"));
+  const resp = __net_cmd("tlsaccept " + id + " "
+    + __pty_b64(Buffer.from(ctx.cert, "latin1")) + " "
+    + __pty_b64(Buffer.from(ctx.key, "latin1")) + " "
+    + (ctx.alpn.length > 0
+        ? __pty_b64(Buffer.from(ctx.alpn.join("\n"), "latin1")) : "-")
+    + " " + ctx.maxV + " " + (ctx.require ? 1 : 0) + " " + caArg
+    + " " + (ctx.broken ? 1 : 0));
+  if (!resp) return -5;
+  if (resp.startsWith("tlserr "))
+    return parseInt(resp.split(" ")[1], 10);
+  const parts = resp.split(" ");
+  if (parts[0] !== "ok" || parts.length < 4) return -5;
+  const cipher = __latin1(Buffer.from(parts[1], "base64"));
+  const alpn = parts[2] === "-" ? ""
+    : __latin1(Buffer.from(parts[2], "base64"));
+  const peer = parts[3] === "-" ? null
+    : new Uint8Array(Buffer.from(parts[3], "base64"));
+  const h = __fs_next++;
+  __tlssrv_sessions.set(h, {
+    id: id, dead: false, peer: peer,
+    negotiated: "{\"version\":\"TLSv1.3\",\"cipher\":\""
+      + __tlssrv_json_escape(cipher) + "\",\"alpn\":\""
+      + __tlssrv_json_escape(alpn) + "\"}"
+  });
+  __store(out, "u64", h);
+  return 0;
+}
+function __tlssrv_read(h, buf, cap, out) {
+  out = Math.trunc(out);
+  if (out === 0) return -22;
+  __store(out, "u64", 0);
+  const sess = __tlssrv_sessions.get(Math.trunc(h));
+  if (!sess) return -22;
+  buf = Math.trunc(buf);
+  if (buf === 0) return -22;
+  cap = Math.trunc(cap);
+  if (cap < 0) return -22;
+  if (cap === 0 || sess.dead) return -5;
+  const resp = __net_cmd("tlsread " + sess.id + " " + cap);
+  if (!resp || resp === "eof" || !resp.startsWith("ok ")) {
+    sess.dead = true;
+    return -5;
+  }
+  const data = Buffer.from(resp.split(" ")[2] || "", "base64");
+  try { __mem.set(data, buf); }
+  catch (e) { sess.dead = true; return -5; }
+  __store(out, "u64", data.length);
+  return 0;
+}
+function __tlssrv_write(h, buf, len, out) {
+  out = Math.trunc(out);
+  if (out === 0) return -22;
+  __store(out, "u64", 0);
+  const sess = __tlssrv_sessions.get(Math.trunc(h));
+  if (!sess) return -22;
+  buf = Math.trunc(buf);
+  if (buf === 0) return -22;
+  len = Math.trunc(len);
+  if (len < 0) return -22;
+  if (len === 0) return -5;
+  let data;
+  try { data = __bytes(buf, len); }
+  catch (e) { return -22; }
+  if (sess.dead) return -5;
+  const resp = __net_cmd("tlswrite " + sess.id + " " + __pty_b64(data));
+  if (!resp || !resp.startsWith("ok ")) {
+    sess.dead = true;
+    return -5;
+  }
+  __store(out, "u64", parseInt(resp.split(" ")[1], 10));
+  return 0;
+}
+function __tlssrv_close(h) {
+  h = Math.trunc(h);
+  if (h === 0) return 0;
+  const sess = __tlssrv_sessions.get(h);
+  if (!sess) return -22;
+  __tlssrv_sessions.delete(h);
+  __net_cmd("tlsclose " + sess.id);
+  return 0;
+}
+function __tlssrv_probe_new(out, bytes) {
+  const h = __fs_next++;
+  __tlssrv_probe.set(h, bytes);
+  __store(out, "u64", h);
+  return 0;
+}
+function __tlssrv_children(content) {
+  const st = { pos: 0 }, acc = [];
+  while (st.pos < content.length) {
+    const c = __der_read(content, st);
+    if (!c) return null;
+    acc.push(c);
+  }
+  return acc;
+}
+function __tlssrv_oid_str(e) {
+  if (!e || e.tag !== 0x06 || e.content.length === 0) return "";
+  const b = e.content;
+  const parts = [Math.floor(b[0] / 40), b[0] % 40];
+  let v = 0;
+  for (let i = 1; i < b.length; i++) {
+    v = v * 128 + (b[i] & 127);
+    if (!(b[i] & 128)) { parts.push(v); v = 0; }
+  }
+  return parts.join(".");
+}
+function __tlssrv_dir_string(e) {
+  const b = e.content;
+  if (e.tag === 0x1e) {
+    let out = "";
+    const n = Math.floor(b.length / 2);
+    for (let i = 0; i < n; i++) {
+      const u = (b[2 * i] << 8) | b[2 * i + 1];
+      if (u >= 0xd800 && u <= 0xdbff && i + 1 < n) {
+        const u2 = (b[2 * i + 2] << 8) | b[2 * i + 3];
+        if (u2 >= 0xdc00 && u2 <= 0xdfff) {
+          out += String.fromCodePoint(
+            0x10000 + ((u - 0xd800) << 10) + (u2 - 0xdc00));
+          i++;
+          continue;
+        }
+      }
+      out += String.fromCharCode(u);
+    }
+    return out;
+  }
+  if (e.tag === 0x1c) {
+    let out = "";
+    for (let i = 0; i + 4 <= b.length; i += 4) {
+      const cp = b[i] * 16777216 + (b[i + 1] << 16)
+        + (b[i + 2] << 8) + b[i + 3];
+      try { out += String.fromCodePoint(cp); }
+      catch (err) { out += "�"; }
+    }
+    return out;
+  }
+  return __latin1(b);
+}
+const __tlssrv_name_attrs = {
+  "2.5.4.3": "CN", "2.5.4.4": "SN", "2.5.4.5": "serialNumber",
+  "2.5.4.6": "C", "2.5.4.7": "L", "2.5.4.8": "ST",
+  "2.5.4.9": "street", "2.5.4.10": "O", "2.5.4.11": "OU",
+  "2.5.4.12": "title", "2.5.4.17": "postalCode", "2.5.4.42": "GN",
+  "2.5.4.97": "organizationIdentifier",
+  "1.2.840.113549.1.9.1": "emailAddress",
+  "0.9.2342.19200300.100.1.25": "DC",
+  "0.9.2342.19200300.100.1.1": "UID"
+};
+function __tlssrv_render_name(nameEl) {
+  if (!nameEl || nameEl.tag !== 0x30) return "";
+  const rdns = __tlssrv_children(nameEl.content);
+  if (!rdns) return "";
+  const escapeValue = function (v) {
+    let out = "";
+    for (let i = 0; i < v.length; i++) {
+      const c = v[i], k = v.charCodeAt(i);
+      if (",+\"\\<>;".indexOf(c) >= 0) out += "\\" + c;
+      else if (c === "#" && i === 0) out += "\\#";
+      else if (c === " " && (i === 0 || i === v.length - 1))
+        out += "\\ ";
+      else if (k < 0x20)
+        out += "\\" + k.toString(16).toUpperCase().padStart(2, "0");
+      else out += c;
+    }
+    return out;
+  };
+  return rdns.map(function (rdn) {
+    const atvs = __tlssrv_children(rdn.content);
+    if (!atvs) return "";
+    const parts = [];
+    for (const atv of atvs) {
+      const kids = __tlssrv_children(atv.content);
+      if (kids && kids.length === 2 && kids[0].tag === 0x06) {
+        const oid = __tlssrv_oid_str(kids[0]);
+        parts.push((__tlssrv_name_attrs[oid] || oid) + " = "
+          + escapeValue(__tlssrv_dir_string(kids[1])));
+      }
+    }
+    return parts.join(" + ");
+  }).join(", ");
+}
+function __tlssrv_common_name(nameEl) {
+  if (!nameEl || nameEl.tag !== 0x30) return "";
+  const rdns = __tlssrv_children(nameEl.content);
+  if (!rdns) return "";
+  let found = "";
+  for (const rdn of rdns) {
+    const atvs = __tlssrv_children(rdn.content);
+    if (!atvs) continue;
+    for (const atv of atvs) {
+      const kids = __tlssrv_children(atv.content);
+      if (kids && kids.length === 2 && kids[0].tag === 0x06
+          && __tlssrv_oid_str(kids[0]) === "2.5.4.3" && found === "")
+        found = __tlssrv_dir_string(kids[1]);
+    }
+  }
+  return found;
+}
+function __tlssrv_x509_time(e) {
+  const yd = e.tag === 0x17 ? 2 : e.tag === 0x18 ? 4 : 0;
+  if (yd === 0) return null;
+  const s = __latin1(e.content);
+  const digits = function (i, len) {
+    if (i + len > s.length) return null;
+    let v = 0;
+    for (let j = 0; j < len; j++) {
+      const c = s.charCodeAt(i + j);
+      if (c < 48 || c > 57) return null;
+      v = v * 10 + c - 48;
+    }
+    return v;
+  };
+  let year = digits(0, yd);
+  const mon = digits(yd, 2), day = digits(yd + 2, 2);
+  const hour = digits(yd + 4, 2), min = digits(yd + 6, 2);
+  if (year === null || mon === null || day === null
+      || hour === null || min === null) return null;
+  if (yd === 2) year = year < 50 ? 2000 + year : 1900 + year;
+  let rest = yd + 8;
+  let sec = digits(rest, 2);
+  if (sec === null) sec = 0; else rest += 2;
+  if (rest < s.length && (s[rest] === "." || s[rest] === ",")) {
+    rest++;
+    while (rest < s.length && s[rest] >= "0" && s[rest] <= "9")
+      rest++;
+  }
+  let offset = 0;
+  if (rest < s.length && s[rest] !== "Z") {
+    if (s[rest] !== "+" && s[rest] !== "-") return null;
+    const hh = digits(rest + 1, 2), mm = digits(rest + 3, 2);
+    if (hh === null || mm === null) return null;
+    offset = (hh * 60 + mm) * (s[rest] === "+" ? 1 : -1);
+  }
+  return __x509_days_from_civil(year, mon, day) * 86400
+    + hour * 3600 + min * 60 + sec - offset * 60;
+}
+function __tlssrv_hex(bytes, colon) {
+  const parts = [];
+  for (const b of bytes)
+    parts.push(b.toString(16).toUpperCase().padStart(2, "0"));
+  return parts.join(colon ? ":" : "");
+}
+function __tlssrv_peer_chain(peer) {
+  if (!peer || peer.length === 0) return "{\"certificates\":[]}";
+  let fp = "";
+  try {
+    const crypto = __node_crypto();
+    fp = __tlssrv_hex(__sha_digest(crypto, "sha256", peer), true);
+  } catch (e) {
+    fp = __tlssrv_hex(new Uint8Array(32), true);
+  }
+  const defensive = "{\"certificates\":[{\"subject\":\"\","
+    + "\"issuer\":\"\",\"sha256_fingerprint\":\"" + fp
+    + "\",\"fields_parsed\":false}]}";
+  try {
+    const outer = __der_top(peer, 0x30);
+    const top = outer ? __der_children(outer) : null;
+    if (!top || top.length !== 3) return defensive;
+    const tbs = top[0], alg = top[1], sigbits = top[2];
+    if (sigbits.tag !== 0x03 || sigbits.content.length === 0
+        || sigbits.content[0] !== 0) return defensive;
+    const algKids = __der_children(alg);
+    if (!algKids || algKids.length < 1 || algKids[0].tag !== 0x06)
+      return defensive;
+    let kids = __der_children(tbs);
+    if (!kids) return defensive;
+    if (kids.length > 0 && kids[0].tag === 0xa0) kids = kids.slice(1);
+    if (kids.length < 6) return defensive;
+    const serial = kids[0], issuer = kids[2], validity = kids[3];
+    const subject = kids[4], spki = kids[5], rest = kids.slice(6);
+    const valKids = __der_children(validity);
+    const spkiKids = __der_children(spki);
+    if (!valKids || valKids.length !== 2
+        || !spkiKids || spkiKids.length !== 2) return defensive;
+    const spkiAlg = __der_children(spkiKids[0]);
+    if (!spkiAlg || spkiAlg.length < 1 || spkiAlg[0].tag !== 0x06
+        || spkiKids[1].tag !== 0x03
+        || spkiKids[1].content.length === 0
+        || spkiKids[1].content[0] !== 0) return defensive;
+    const nb = __tlssrv_x509_time(valKids[0]);
+    const na = __tlssrv_x509_time(valKids[1]);
+    if (nb === null || na === null) return defensive;
+    const sanDns = [], sanIp = [];
+    for (const e of rest) {
+      if (e.tag !== 0xa3) continue;
+      const wrapped = __tlssrv_children(e.content);
+      if (!wrapped || wrapped.length !== 1) continue;
+      const exts = __der_children(wrapped[0]);
+      if (!exts) continue;
+      for (const ext of exts) {
+        const ek = __der_children(ext);
+        if (!ek || ek.length < 2) continue;
+        const val = ek.slice(1).find(function (v) {
+          return v.tag === 0x04;
+        });
+        if (!val || __tlssrv_oid_str(ek[0]) !== "2.5.29.17")
+          continue;
+        const namesSeq = __der_top(val.content, 0x30);
+        const names = namesSeq ? __der_children(namesSeq) : null;
+        if (!names) continue;
+        for (const gn of names) {
+          if (gn.tag === 0x82) sanDns.push(__latin1(gn.content));
+          else if (gn.tag === 0x87) sanIp.push(gn.content);
+        }
+      }
+    }
+    const esc = __tlssrv_json_escape;
+    return "{\"certificates\":[{\"subject\":\""
+      + esc(__tlssrv_render_name(subject)) + "\",\"issuer\":\""
+      + esc(__tlssrv_render_name(issuer))
+      + "\",\"sha256_fingerprint\":\"" + fp
+      + "\",\"common_name\":\""
+      + esc(__tlssrv_common_name(subject)) + "\",\"san_dns\":["
+      + sanDns.map(function (n) { return "\"" + esc(n) + "\""; })
+          .join(",")
+      + "],\"san_ip\":["
+      + sanIp.map(function (ip) {
+          return "\"" + (ip.length === 4
+            ? Array.from(ip).join(".") : __tlssrv_hex(ip, true))
+            + "\"";
+        }).join(",")
+      + "],\"not_before\":" + nb + ",\"not_after\":" + na
+      + ",\"serial_hex\":\"" + __tlssrv_hex(serial.content, false)
+      + "\"}]}";
+  } catch (e) { return defensive; }
+}
+function __tlssrv_negotiated_json(h, out) {
+  out = Math.trunc(out);
+  if (out === 0) return -22;
+  __store(out, "u64", 0);
+  const sess = __tlssrv_sessions.get(Math.trunc(h));
+  if (!sess) return -22;
+  return __tlssrv_probe_new(out, __encoder.encode(sess.negotiated));
+}
+function __tlssrv_peer_cert_chain_json(h, out) {
+  out = Math.trunc(out);
+  if (out === 0) return -22;
+  __store(out, "u64", 0);
+  const sess = __tlssrv_sessions.get(Math.trunc(h));
+  if (!sess) return -22;
+  return __tlssrv_probe_new(out,
+    __encoder.encode(__tlssrv_peer_chain(sess.peer)));
+}
+function __tlssrv_session_verify_result(h, out) {
+  out = Math.trunc(out);
+  if (out === 0) return -22;
+  __store(out, "u32", 0);
+  if (!__tlssrv_sessions.has(Math.trunc(h))) return -22;
+  __store(out, "u32", 0);
+  return 0;
+}
+function __tlssrv_status_json(out) {
+  out = Math.trunc(out);
+  if (out === 0) return -22;
+  __store(out, "u64", 0);
+  return __tlssrv_probe_new(out, __encoder.encode(
+    "{\"module\":\"tls_server\",\"backend\":\"native-ocaml\","
+    + "\"supported\":true,\"protocolMachine\":true}"));
+}
+function __tlssrv_buffer_data(h) {
+  const bytes = __tlssrv_probe.get(Math.trunc(h));
+  return bytes === undefined ? 0 : __intern(bytes);
+}
+function __tlssrv_buffer_len(h) {
+  const bytes = __tlssrv_probe.get(Math.trunc(h));
+  return bytes === undefined ? 0 : bytes.length;
+}
+function __tlssrv_buffer_free(h) {
+  h = Math.trunc(h);
+  if (h === 0) return 0;
+  if (!__tlssrv_probe.has(h)) return -22;
+  __tlssrv_probe.delete(h);
   return 0;
 }
 /* Net tcp step3: the rest of sa_std_net_tcp_* (connect
@@ -21531,6 +22379,68 @@ let call_js ctx dst func args =
            assign (Printf.sprintf "__tls_buffer_len(%s)" (arg 0))
        | "sa_std_tls_client_buffer_free" ->
            assign (Printf.sprintf "__tls_buffer_free(%s)" (arg 0))
+       | "sa_std_tls_server_supported" ->
+           assign (Printf.sprintf "__tlssrv_supported(%s)" (arg 0))
+       | "sa_std_tls_server_ctx_create" ->
+           assign
+             (Printf.sprintf
+                "__tlssrv_ctx_create(%s, %s, %s, %s, %s, true)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4))
+       | "sa_std_tls_server_ctx_create_memory" ->
+           assign
+             (Printf.sprintf
+                "__tlssrv_ctx_create(%s, %s, %s, %s, %s, false)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4))
+       | "sa_std_tls_server_ctx_free" ->
+           assign (Printf.sprintf "__tlssrv_ctx_free(%s)" (arg 0))
+       | "sa_std_tls_server_ctx_set_alpn" ->
+           assign
+             (Printf.sprintf "__tlssrv_ctx_set_alpn(%s, %s, %s)"
+                (arg 0) (arg 1) (arg 2))
+       | "sa_std_tls_server_ctx_require_client_cert" ->
+           assign
+             (Printf.sprintf
+                "__tlssrv_ctx_require_client_cert(%s, %s, %s)"
+                (arg 0) (arg 1) (arg 2))
+       | "sa_std_tls_server_ctx_set_version_bounds" ->
+           assign
+             (Printf.sprintf
+                "__tlssrv_ctx_set_version_bounds(%s, %s, %s)"
+                (arg 0) (arg 1) (arg 2))
+       | "sa_std_tls_server_accept" ->
+           assign
+             (Printf.sprintf "__tlssrv_accept(%s, %s, %s)"
+                (arg 0) (arg 1) (arg 2))
+       | "sa_std_tls_server_read" ->
+           assign
+             (Printf.sprintf "__tlssrv_read(%s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_std_tls_server_write" ->
+           assign
+             (Printf.sprintf "__tlssrv_write(%s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_std_tls_server_close" ->
+           assign (Printf.sprintf "__tlssrv_close(%s)" (arg 0))
+       | "sa_std_tls_server_negotiated_json" ->
+           assign
+             (Printf.sprintf "__tlssrv_negotiated_json(%s, %s)"
+                (arg 0) (arg 1))
+       | "sa_std_tls_server_peer_cert_chain_json" ->
+           assign
+             (Printf.sprintf "__tlssrv_peer_cert_chain_json(%s, %s)"
+                (arg 0) (arg 1))
+       | "sa_std_tls_server_session_verify_result" ->
+           assign
+             (Printf.sprintf "__tlssrv_session_verify_result(%s, %s)"
+                (arg 0) (arg 1))
+       | "sa_std_tls_server_status_json" ->
+           assign (Printf.sprintf "__tlssrv_status_json(%s)" (arg 0))
+       | "sa_std_tls_server_buffer_data" ->
+           assign (Printf.sprintf "__tlssrv_buffer_data(%s)" (arg 0))
+       | "sa_std_tls_server_buffer_len" ->
+           assign (Printf.sprintf "__tlssrv_buffer_len(%s)" (arg 0))
+       | "sa_std_tls_server_buffer_free" ->
+           assign (Printf.sprintf "__tlssrv_buffer_free(%s)" (arg 0))
        | "sa_std_net_tcp_listen" ->
            assign
              (Printf.sprintf "__net_tcp_open(%s, %s, %s, %s, %s, true)"

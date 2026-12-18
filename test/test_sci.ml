@@ -15319,6 +15319,2090 @@ L_BAD:
     return 1
 |}
 
+let tls2_src = {|@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@const NL = utf8:"\n"
+@const IP = utf8:"127.0.0.1"
+@const CERTP = utf8:"/tmp/sa-js-tls2-cert.pem"
+@const KEYP = utf8:"/tmp/sa-js-tls2-key.pem"
+@const OTHERP = utf8:"/tmp/sa-js-tls2-other.pem"
+@const OKEYP = utf8:"/tmp/sa-js-tls2-okey.pem"
+@const CCERTP = utf8:"/tmp/sa-js-tls2-ccert.pem"
+@const CKEYP = utf8:"/tmp/sa-js-tls2-ckey.pem"
+@const CHAINP = utf8:"/tmp/sa-js-tls2-chain.pem"
+@const JUNKP = utf8:"/tmp/sa-js-tls2-junk.pem"
+@const MISSP = utf8:"/tmp/sa-js-tls2-missing.pem"
+@const EMPTY = utf8:""
+@const JUNK = utf8:"not a pem at all"
+@const BADB64 = utf8:"-----BEGIN CERTIFICATE-----\n!!!\n-----END CERTIFICATE-----\n"
+@const BADDER = utf8:"-----BEGIN CERTIFICATE-----\naGVsbG8=\n-----END CERTIFICATE-----\n"
+@const NOEND = utf8:"-----BEGIN CERTIFICATE-----\naGVsbG8=\n"
+@const EMPTYBLOCK = utf8:"-----BEGIN CERTIFICATE-----\n-----END CERTIFICATE-----\n"
+@const MSG = utf8:"hello-tls"
+@const HELLO5 = utf8:"hello"
+@const TAIL4 = utf8:"-tls"
+@const RESP = utf8:"echo:hello-tls"
+@const BYE = utf8:"bye"
+@const ALPN_OK = utf8:"h2, http/1.1"
+@const ALPN_BAD = utf8:"h2,,http/1.1"
+@const ALPN_SP = utf8:" , "
+@const ALPN_LONG = utf8:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+@const STATUS = utf8:"{\"module\":\"tls_server\",\"backend\":\"native-ocaml\",\"supported\":true,\"protocolMachine\":true}"
+@const NEG_VER = utf8:"\"version\":\"TLSv1.3\""
+@const NEG_CIPHER = utf8:"\"cipher\":\"TLS_"
+@const NEG_H2 = utf8:"\"alpn\":\"h2\""
+@const NEG_NOALPN = utf8:"\"alpn\":\"\""
+@const PEER_EMPTY = utf8:"{\"certificates\":[]}"
+@const NDL_SUBJ = utf8:"\"subject\":\"CN = client\""
+@const NDL_ISS = utf8:"\"issuer\":\"CN = client\""
+@const NDL_CN = utf8:"\"common_name\":\"client\""
+@const NDL_SAND = utf8:"\"san_dns\":[\"client.example\"]"
+@const NDL_SANI = utf8:"\"san_ip\":[\"127.0.0.1\"]"
+@const NDL_FP = utf8:"\"sha256_fingerprint\":\""
+@const NDL_NB = utf8:"\"not_before\":"
+@const NDL_SER = utf8:"\"serial_hex\":\""
+@const OPENSSL = utf8:"openssl"
+@const REQ = utf8:"req"
+@const X509 = utf8:"-x509"
+@const NEWKEY = utf8:"-newkey"
+@const RSA = utf8:"rsa:2048"
+@const KEYOUT = utf8:"-keyout"
+@const OUT = utf8:"-out"
+@const DAYS = utf8:"-days"
+@const D2 = utf8:"2"
+@const NODES = utf8:"-nodes"
+@const SUBJ = utf8:"-subj"
+@const SUBJ_SRV = utf8:"/CN=localhost"
+@const SUBJ_OTH = utf8:"/CN=other"
+@const SUBJ_CLI = utf8:"/CN=client"
+@const ADDEXT = utf8:"-addext"
+@const SAN_SRV = utf8:"subjectAltName=DNS:localhost,IP:127.0.0.1"
+@const SAN_CLI = utf8:"subjectAltName=DNS:client.example,IP:127.0.0.1"
+@const PYB = utf8:"python3"
+@const DASHC = utf8:"-c"
+@const CATSCRIPT = utf8:"open('/tmp/sa-js-tls2-chain.pem','wb').write(open('/tmp/sa-js-tls2-cert.pem','rb').read()+open('/tmp/sa-js-tls2-other.pem','rb').read())"
+@const CLIENT = utf8:"import socket,ssl,sys\nmode=sys.argv[1]\ntry:\n    if mode=='garbage':\n        s=socket.create_connection(('127.0.0.1',18281),timeout=10)\n        s.sendall(b'garbage-data!!')\n        s.settimeout(2)\n        try:\n            s.recv(4096)\n        except Exception:\n            pass\n        s.close()\n        sys.exit(0)\n    ctx=ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)\n    ctx.check_hostname=False\n    ctx.verify_mode=ssl.CERT_NONE\n    if mode=='mtls':\n        ctx.load_cert_chain('/tmp/sa-js-tls2-ccert.pem','/tmp/sa-js-tls2-ckey.pem')\n    if mode=='wrong':\n        ctx.load_cert_chain('/tmp/sa-js-tls2-other.pem','/tmp/sa-js-tls2-okey.pem')\n    if mode in ('echo','mtls','wrong','nocert','fail'):\n        ctx.set_alpn_protocols(['http/1.1','h2'])\n    if mode=='tls12':\n        ctx.minimum_version=ssl.TLSVersion.TLSv1_2\n        ctx.maximum_version=ssl.TLSVersion.TLSv1_2\n    s=socket.create_connection(('127.0.0.1',18281),timeout=10)\n    s.settimeout(10)\n    ss=ctx.wrap_socket(s,server_hostname='localhost')\n    ss.sendall(b'hello-tls')\n    data=b''\n    while len(data)<14:\n        chunk=ss.recv(4096)\n        if not chunk:\n            break\n        data+=chunk\n    ss.sendall(b'bye')\n    try:\n        ss.unwrap()\n    except Exception:\n        pass\n    ss.close()\nexcept Exception:\n    pass\n"
+@const MODE_ECHO = utf8:"echo"
+@const MODE_NOALPN = utf8:"noalpn"
+@const MODE_GARBAGE = utf8:"garbage"
+@const MODE_TLS12 = utf8:"tls12"
+@const MODE_FAIL = utf8:"fail"
+@const MODE_MTLS = utf8:"mtls"
+@const MODE_WRONG = utf8:"wrong"
+@const MODE_NOCERT = utf8:"nocert"
+@extern sa_std_tls_server_supported(&out: ptr) -> i32
+@extern sa_std_tls_server_ctx_create(&cert: ptr, cert_len: u64, &key: ptr, key_len: u64, &out: ptr) -> i32
+@extern sa_std_tls_server_ctx_create_memory(&cert: ptr, cert_len: u64, &key: ptr, key_len: u64, &out: ptr) -> i32
+@extern sa_std_tls_server_ctx_free(ctx: u64) -> i32
+@extern sa_std_tls_server_ctx_set_alpn(ctx: u64, &csv: ptr, len: u64) -> i32
+@extern sa_std_tls_server_ctx_require_client_cert(ctx: u64, &path: ptr, len: u64) -> i32
+@extern sa_std_tls_server_ctx_set_version_bounds(ctx: u64, mn: u32, mx: u32) -> i32
+@extern sa_std_tls_server_accept(ctx: u64, fd: i32, &out: ptr) -> i32
+@extern sa_std_tls_server_read(sess: u64, &buf: ptr, cap: u64, &out: ptr) -> i32
+@extern sa_std_tls_server_write(sess: u64, &buf: ptr, len: u64, &out: ptr) -> i32
+@extern sa_std_tls_server_close(sess: u64) -> i32
+@extern sa_std_tls_server_negotiated_json(sess: u64, &out: ptr) -> i32
+@extern sa_std_tls_server_peer_cert_chain_json(sess: u64, &out: ptr) -> i32
+@extern sa_std_tls_server_session_verify_result(sess: u64, &out: ptr) -> i32
+@extern sa_std_tls_server_status_json(&out: ptr) -> i32
+@extern sa_std_tls_server_buffer_data(buffer: u64) -> ptr
+@extern sa_std_tls_server_buffer_len(buffer: u64) -> u64
+@extern sa_std_tls_server_buffer_free(buffer: u64) -> i32
+@extern sa_std_tls_client_buffer_data(buffer: u64) -> ptr
+@extern sa_std_tls_client_buffer_len(buffer: u64) -> u64
+@extern sa_std_tls_client_buffer_free(buffer: u64) -> i32
+@extern sa_std_process_spawn(&argv: ptr, argv_len: u64, &out_handle: ptr) -> i32
+@extern sa_std_process_wait(handle: u64, &out_code: ptr) -> i32
+@extern sa_fs_write_file(&path: ptr, path_len: u64, &data: ptr, data_len: u64) -> i32
+@extern sa_fs_read_file(&path: ptr, path_len: u64, max_bytes: i64) -> u64!
+@extern sa_fs_read_buffer_data(buffer: u64) -> ptr
+@extern sa_fs_read_buffer_len(buffer: u64) -> u64
+@extern sa_std_net_tcp_listen(&host: ptr, host_len: u64, port: u32, &out_handle: ptr, &out_bound_port: ptr) -> i32
+@extern sa_std_net_tcp_accept(listener: u64, &out_handle: ptr) -> i32
+@extern sa_std_close(handle: u64) -> i32
+@extern sa_std_last_error() -> i32
+@extern memcmp(&a: ptr, &b: ptr, n: u64) -> i32
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@contains(&hay: ptr, hlen: u64, &ndl: ptr, nlen: u64) -> i64:
+L_ENTRY:
+    i = 0
+L_OUTER:
+    lim = sub hlen, nlen
+    over = sgt i, lim
+    br over -> L_NO, L_INNER_INIT
+L_INNER_INIT:
+    j = 0
+L_INNER:
+    done_j = eq j, nlen
+    br done_j -> L_YES, L_CMP
+L_CMP:
+    hp = ptr_add hay, i
+    hp2 = ptr_add hp, j
+    hb = load hp2+0 as u8
+    np2 = ptr_add ndl, j
+    nb = load np2+0 as u8
+    eqb = eq hb, nb
+    !hp
+    !hp2
+    !hb
+    !np2
+    !nb
+    br eqb -> L_NEXTJ, L_NEXTI
+L_NEXTJ:
+    !eqb
+    j = add j, 1
+    jmp L_INNER
+L_NEXTI:
+    !eqb
+    i = add i, 1
+    jmp L_OUTER
+L_YES:
+    !i
+    !j
+    !lim
+    !over
+    return 1
+L_NO:
+    !i
+    !lim
+    !over
+    return 0
+@ffi_wrapper main() -> i32:
+L_ENTRY:
+    cnt = 0
+    slot = alloc 8
+    slot2 = alloc 8
+    buf = alloc 512
+    np = 0 as ptr
+    argv = alloc 256
+    store argv+0, &OPENSSL as ptr
+    store argv+8, 7 as u64
+    store argv+16, &REQ as ptr
+    store argv+24, 3 as u64
+    store argv+32, &X509 as ptr
+    store argv+40, 5 as u64
+    store argv+48, &NEWKEY as ptr
+    store argv+56, 7 as u64
+    store argv+64, &RSA as ptr
+    store argv+72, 8 as u64
+    store argv+80, &KEYOUT as ptr
+    store argv+88, 7 as u64
+    store argv+96, &KEYP as ptr
+    store argv+104, 23 as u64
+    store argv+112, &OUT as ptr
+    store argv+120, 4 as u64
+    store argv+128, &CERTP as ptr
+    store argv+136, 24 as u64
+    store argv+144, &DAYS as ptr
+    store argv+152, 5 as u64
+    store argv+160, &D2 as ptr
+    store argv+168, 1 as u64
+    store argv+176, &NODES as ptr
+    store argv+184, 6 as u64
+    store argv+192, &SUBJ as ptr
+    store argv+200, 5 as u64
+    store argv+208, &SUBJ_SRV as ptr
+    store argv+216, 13 as u64
+    store argv+224, &ADDEXT as ptr
+    store argv+232, 7 as u64
+    store argv+240, &SAN_SRV as ptr
+    store argv+248, 41 as u64
+    v1 = call @sa_std_process_spawn(&argv, 16, &slot)
+    c1 = call @chk(v1, 0)
+    cnt = add cnt, c1
+    !c1
+    ph = load slot+0 as i64
+    v2 = call @sa_std_process_wait(ph, &slot)
+    c2 = call @chk(v2, 0)
+    cnt = add cnt, c2
+    !c2
+    s3 = load slot+0 as i64
+    c3 = call @chk(s3, 0)
+    cnt = add cnt, c3
+    !c3
+    !s3
+    !ph
+    argv = alloc 224
+    store argv+0, &OPENSSL as ptr
+    store argv+8, 7 as u64
+    store argv+16, &REQ as ptr
+    store argv+24, 3 as u64
+    store argv+32, &X509 as ptr
+    store argv+40, 5 as u64
+    store argv+48, &NEWKEY as ptr
+    store argv+56, 7 as u64
+    store argv+64, &RSA as ptr
+    store argv+72, 8 as u64
+    store argv+80, &KEYOUT as ptr
+    store argv+88, 7 as u64
+    store argv+96, &OKEYP as ptr
+    store argv+104, 24 as u64
+    store argv+112, &OUT as ptr
+    store argv+120, 4 as u64
+    store argv+128, &OTHERP as ptr
+    store argv+136, 25 as u64
+    store argv+144, &DAYS as ptr
+    store argv+152, 5 as u64
+    store argv+160, &D2 as ptr
+    store argv+168, 1 as u64
+    store argv+176, &NODES as ptr
+    store argv+184, 6 as u64
+    store argv+192, &SUBJ as ptr
+    store argv+200, 5 as u64
+    store argv+208, &SUBJ_OTH as ptr
+    store argv+216, 9 as u64
+    v4 = call @sa_std_process_spawn(&argv, 14, &slot)
+    c4 = call @chk(v4, 0)
+    cnt = add cnt, c4
+    !c4
+    ph = load slot+0 as i64
+    v5 = call @sa_std_process_wait(ph, &slot)
+    c5 = call @chk(v5, 0)
+    cnt = add cnt, c5
+    !c5
+    s6 = load slot+0 as i64
+    c6 = call @chk(s6, 0)
+    cnt = add cnt, c6
+    !c6
+    !s6
+    !ph
+    argv = alloc 256
+    store argv+0, &OPENSSL as ptr
+    store argv+8, 7 as u64
+    store argv+16, &REQ as ptr
+    store argv+24, 3 as u64
+    store argv+32, &X509 as ptr
+    store argv+40, 5 as u64
+    store argv+48, &NEWKEY as ptr
+    store argv+56, 7 as u64
+    store argv+64, &RSA as ptr
+    store argv+72, 8 as u64
+    store argv+80, &KEYOUT as ptr
+    store argv+88, 7 as u64
+    store argv+96, &CKEYP as ptr
+    store argv+104, 24 as u64
+    store argv+112, &OUT as ptr
+    store argv+120, 4 as u64
+    store argv+128, &CCERTP as ptr
+    store argv+136, 25 as u64
+    store argv+144, &DAYS as ptr
+    store argv+152, 5 as u64
+    store argv+160, &D2 as ptr
+    store argv+168, 1 as u64
+    store argv+176, &NODES as ptr
+    store argv+184, 6 as u64
+    store argv+192, &SUBJ as ptr
+    store argv+200, 5 as u64
+    store argv+208, &SUBJ_CLI as ptr
+    store argv+216, 10 as u64
+    store argv+224, &ADDEXT as ptr
+    store argv+232, 7 as u64
+    store argv+240, &SAN_CLI as ptr
+    store argv+248, 46 as u64
+    v7 = call @sa_std_process_spawn(&argv, 16, &slot)
+    c7 = call @chk(v7, 0)
+    cnt = add cnt, c7
+    !c7
+    ph = load slot+0 as i64
+    v8 = call @sa_std_process_wait(ph, &slot)
+    c8 = call @chk(v8, 0)
+    cnt = add cnt, c8
+    !c8
+    s9 = load slot+0 as i64
+    c9 = call @chk(s9, 0)
+    cnt = add cnt, c9
+    !c9
+    !s9
+    !ph
+    argv = alloc 48
+    store argv+0, &PYB as ptr
+    store argv+8, 7 as u64
+    store argv+16, &DASHC as ptr
+    store argv+24, 2 as u64
+    store argv+32, &CATSCRIPT as ptr
+    store argv+40, 136 as u64
+    v10 = call @sa_std_process_spawn(&argv, 3, &slot)
+    c10 = call @chk(v10, 0)
+    cnt = add cnt, c10
+    !c10
+    ph = load slot+0 as i64
+    v11 = call @sa_std_process_wait(ph, &slot)
+    c11 = call @chk(v11, 0)
+    cnt = add cnt, c11
+    !c11
+    s12 = load slot+0 as i64
+    c12 = call @chk(s12, 0)
+    cnt = add cnt, c12
+    !c12
+    !s12
+    !ph
+    v13 = call @sa_fs_write_file(&JUNKP, 24, &JUNK, 16)
+    c13 = call @chk(v13, 0)
+    cnt = add cnt, c13
+    !c13
+    t = call @sa_fs_read_file(&CERTP, 24, 100000)
+    fh = ? t
+    fp = call @sa_fs_read_buffer_data(fh)
+    flen = call @sa_fs_read_buffer_len(fh)
+    g14 = sgt flen, 100
+    c14 = call @chk(g14, 1)
+    cnt = add cnt, c14
+    !c14
+    !g14
+    t = call @sa_fs_read_file(&KEYP, 23, 100000)
+    kh = ? t
+    kp = call @sa_fs_read_buffer_data(kh)
+    klen = call @sa_fs_read_buffer_len(kh)
+    g15 = sgt klen, 100
+    c15 = call @chk(g15, 1)
+    cnt = add cnt, c15
+    !c15
+    !g15
+    t = call @sa_fs_read_file(&OKEYP, 24, 100000)
+    okh = ? t
+    okp = call @sa_fs_read_buffer_data(okh)
+    oklen = call @sa_fs_read_buffer_len(okh)
+    g16 = sgt oklen, 100
+    c16 = call @chk(g16, 1)
+    cnt = add cnt, c16
+    !c16
+    !g16
+    t = call @sa_fs_read_file(&CHAINP, 25, 100000)
+    chh = ? t
+    chp = call @sa_fs_read_buffer_data(chh)
+    chlen = call @sa_fs_read_buffer_len(chh)
+    g17 = sgt chlen, 100
+    c17 = call @chk(g17, 1)
+    cnt = add cnt, c17
+    !c17
+    !g17
+    v18 = call @sa_std_net_tcp_listen(&IP, 9, 18281, &slot, &slot2)
+    c18 = call @chk(v18, 0)
+    cnt = add cnt, c18
+    !c18
+    listener = load slot+0 as i64
+    g19 = sgt listener, 0
+    c19 = call @chk(g19, 1)
+    cnt = add cnt, c19
+    !c19
+    !g19
+    s20 = load slot2+0 as i64
+    c20 = call @chk(s20, 18281)
+    cnt = add cnt, c20
+    !c20
+    !s20
+    le0 = call @sa_std_last_error()
+    v21 = call @sa_std_tls_server_supported(&np)
+    c21 = call @chk(v21, -22)
+    cnt = add cnt, c21
+    !c21
+    store slot+0, 77 as i64
+    v22 = call @sa_std_tls_server_supported(&slot)
+    c22 = call @chk(v22, 0)
+    cnt = add cnt, c22
+    !c22
+    s23 = load slot+0 as i64
+    c23 = call @chk(s23, 1)
+    cnt = add cnt, c23
+    !c23
+    !s23
+    v24 = call @sa_std_tls_server_status_json(&np)
+    c24 = call @chk(v24, -22)
+    cnt = add cnt, c24
+    !c24
+    store slot+0, 77 as i64
+    v25 = call @sa_std_tls_server_status_json(&slot)
+    c25 = call @chk(v25, 0)
+    cnt = add cnt, c25
+    !c25
+    bh = load slot+0 as i64
+    g26 = sgt bh, 0
+    c26 = call @chk(g26, 1)
+    cnt = add cnt, c26
+    !c26
+    !g26
+    v27 = call @sa_std_tls_server_buffer_len(bh)
+    c27 = call @chk(v27, 88)
+    cnt = add cnt, c27
+    !c27
+    bp = call @sa_std_tls_server_buffer_data(bh)
+    v28 = call @memcmp(&bp, &STATUS, 88)
+    c28 = call @chk(v28, 0)
+    cnt = add cnt, c28
+    !c28
+    call @sa_print_bytes(&bp, 88)
+    call @sa_print_bytes(&NL, 1)
+    v29 = call @sa_std_tls_client_buffer_len(bh)
+    c29 = call @chk(v29, 0)
+    cnt = add cnt, c29
+    !c29
+    v30 = call @sa_std_tls_client_buffer_data(bh)
+    c30 = call @chk(v30, 0)
+    cnt = add cnt, c30
+    !c30
+    v31 = call @sa_std_tls_client_buffer_free(bh)
+    c31 = call @chk(v31, -22)
+    cnt = add cnt, c31
+    !c31
+    v32 = call @sa_std_tls_server_buffer_free(bh)
+    c32 = call @chk(v32, 0)
+    cnt = add cnt, c32
+    !c32
+    v33 = call @sa_std_tls_server_buffer_free(bh)
+    c33 = call @chk(v33, -22)
+    cnt = add cnt, c33
+    !c33
+    v34 = call @sa_std_tls_server_buffer_len(bh)
+    c34 = call @chk(v34, 0)
+    cnt = add cnt, c34
+    !c34
+    v35 = call @sa_std_tls_server_buffer_data(bh)
+    c35 = call @chk(v35, 0)
+    cnt = add cnt, c35
+    !c35
+    v36 = call @sa_std_tls_server_buffer_free(0)
+    c36 = call @chk(v36, 0)
+    cnt = add cnt, c36
+    !c36
+    v37 = call @sa_std_tls_server_buffer_len(424242)
+    c37 = call @chk(v37, 0)
+    cnt = add cnt, c37
+    !c37
+    v38 = call @sa_std_tls_server_buffer_data(424242)
+    c38 = call @chk(v38, 0)
+    cnt = add cnt, c38
+    !c38
+    v39 = call @sa_std_tls_server_buffer_free(424242)
+    c39 = call @chk(v39, -22)
+    cnt = add cnt, c39
+    !c39
+    v40 = call @sa_std_tls_server_buffer_free(-1)
+    c40 = call @chk(v40, -22)
+    cnt = add cnt, c40
+    !c40
+    v41 = call @sa_std_tls_server_buffer_len(-1)
+    c41 = call @chk(v41, 0)
+    cnt = add cnt, c41
+    !c41
+    le1 = call @sa_std_last_error()
+    v42 = le1
+    c42 = call @chk(v42, le0)
+    cnt = add cnt, c42
+    !c42
+    v43 = call @sa_std_tls_server_ctx_create_memory(&fp, flen, &kp, klen, &np)
+    c43 = call @chk(v43, -22)
+    cnt = add cnt, c43
+    !c43
+    store slot+0, 77 as i64
+    v44 = call @sa_std_tls_server_ctx_create_memory(&np, 3, &kp, klen, &slot)
+    c44 = call @chk(v44, -22)
+    cnt = add cnt, c44
+    !c44
+    s45 = load slot+0 as i64
+    c45 = call @chk(s45, 0)
+    cnt = add cnt, c45
+    !c45
+    !s45
+    store slot+0, 77 as i64
+    v46 = call @sa_std_tls_server_ctx_create_memory(&fp, flen, &np, 3, &slot)
+    c46 = call @chk(v46, -22)
+    cnt = add cnt, c46
+    !c46
+    s47 = load slot+0 as i64
+    c47 = call @chk(s47, 0)
+    cnt = add cnt, c47
+    !c47
+    !s47
+    store slot+0, 77 as i64
+    v48 = call @sa_std_tls_server_ctx_create_memory(&fp, -1, &kp, klen, &slot)
+    c48 = call @chk(v48, -22)
+    cnt = add cnt, c48
+    !c48
+    s49 = load slot+0 as i64
+    c49 = call @chk(s49, 0)
+    cnt = add cnt, c49
+    !c49
+    !s49
+    store slot+0, 77 as i64
+    v50 = call @sa_std_tls_server_ctx_create_memory(&fp, flen, &kp, -1, &slot)
+    c50 = call @chk(v50, -22)
+    cnt = add cnt, c50
+    !c50
+    s51 = load slot+0 as i64
+    c51 = call @chk(s51, 0)
+    cnt = add cnt, c51
+    !c51
+    !s51
+    store slot+0, 77 as i64
+    v52 = call @sa_std_tls_server_ctx_create_memory(&EMPTY, 0, &kp, klen, &slot)
+    c52 = call @chk(v52, -22)
+    cnt = add cnt, c52
+    !c52
+    s53 = load slot+0 as i64
+    c53 = call @chk(s53, 0)
+    cnt = add cnt, c53
+    !c53
+    !s53
+    store slot+0, 77 as i64
+    v54 = call @sa_std_tls_server_ctx_create_memory(&fp, flen, &EMPTY, 0, &slot)
+    c54 = call @chk(v54, -22)
+    cnt = add cnt, c54
+    !c54
+    s55 = load slot+0 as i64
+    c55 = call @chk(s55, 0)
+    cnt = add cnt, c55
+    !c55
+    !s55
+    store slot+0, 77 as i64
+    v56 = call @sa_std_tls_server_ctx_create_memory(&JUNK, 16, &kp, klen, &slot)
+    c56 = call @chk(v56, -22)
+    cnt = add cnt, c56
+    !c56
+    s57 = load slot+0 as i64
+    c57 = call @chk(s57, 0)
+    cnt = add cnt, c57
+    !c57
+    !s57
+    store slot+0, 77 as i64
+    v58 = call @sa_std_tls_server_ctx_create_memory(&fp, flen, &JUNK, 16, &slot)
+    c58 = call @chk(v58, -22)
+    cnt = add cnt, c58
+    !c58
+    s59 = load slot+0 as i64
+    c59 = call @chk(s59, 0)
+    cnt = add cnt, c59
+    !c59
+    !s59
+    store slot+0, 77 as i64
+    v60 = call @sa_std_tls_server_ctx_create_memory(&BADB64, 58, &kp, klen, &slot)
+    c60 = call @chk(v60, -22)
+    cnt = add cnt, c60
+    !c60
+    s61 = load slot+0 as i64
+    c61 = call @chk(s61, 0)
+    cnt = add cnt, c61
+    !c61
+    !s61
+    store slot+0, 77 as i64
+    v62 = call @sa_std_tls_server_ctx_create_memory(&NOEND, 37, &kp, klen, &slot)
+    c62 = call @chk(v62, -22)
+    cnt = add cnt, c62
+    !c62
+    s63 = load slot+0 as i64
+    c63 = call @chk(s63, 0)
+    cnt = add cnt, c63
+    !c63
+    !s63
+    store slot+0, 77 as i64
+    v64 = call @sa_std_tls_server_ctx_create_memory(&EMPTYBLOCK, 54, &kp, klen, &slot)
+    c64 = call @chk(v64, -5)
+    cnt = add cnt, c64
+    !c64
+    s65 = load slot+0 as i64
+    c65 = call @chk(s65, 0)
+    cnt = add cnt, c65
+    !c65
+    !s65
+    store slot+0, 77 as i64
+    v66 = call @sa_std_tls_server_ctx_create_memory(&BADDER, 63, &kp, klen, &slot)
+    c66 = call @chk(v66, -5)
+    cnt = add cnt, c66
+    !c66
+    s67 = load slot+0 as i64
+    c67 = call @chk(s67, 0)
+    cnt = add cnt, c67
+    !c67
+    !s67
+    store slot+0, 77 as i64
+    v68 = call @sa_std_tls_server_ctx_create_memory(&fp, flen, &okp, oklen, &slot)
+    c68 = call @chk(v68, -5)
+    cnt = add cnt, c68
+    !c68
+    s69 = load slot+0 as i64
+    c69 = call @chk(s69, 0)
+    cnt = add cnt, c69
+    !c69
+    !s69
+    v70 = call @sa_std_tls_server_ctx_create_memory(&fp, flen, &kp, klen, &slot)
+    c70 = call @chk(v70, 0)
+    cnt = add cnt, c70
+    !c70
+    ctxm = load slot+0 as i64
+    g71 = sgt ctxm, 0
+    c71 = call @chk(g71, 1)
+    cnt = add cnt, c71
+    !c71
+    !g71
+    v72 = call @sa_std_tls_server_ctx_create_memory(&chp, chlen, &kp, klen, &slot)
+    c72 = call @chk(v72, 0)
+    cnt = add cnt, c72
+    !c72
+    ctxchain = load slot+0 as i64
+    g73 = sgt ctxchain, 0
+    c73 = call @chk(g73, 1)
+    cnt = add cnt, c73
+    !c73
+    !g73
+    v74 = call @sa_std_tls_server_ctx_create(&CERTP, 24, &KEYP, 23, &np)
+    c74 = call @chk(v74, -22)
+    cnt = add cnt, c74
+    !c74
+    store slot+0, 77 as i64
+    v75 = call @sa_std_tls_server_ctx_create(&MISSP, 27, &KEYP, 23, &slot)
+    c75 = call @chk(v75, -5)
+    cnt = add cnt, c75
+    !c75
+    s76 = load slot+0 as i64
+    c76 = call @chk(s76, 0)
+    cnt = add cnt, c76
+    !c76
+    !s76
+    store slot+0, 77 as i64
+    v77 = call @sa_std_tls_server_ctx_create(&CERTP, 24, &MISSP, 27, &slot)
+    c77 = call @chk(v77, -5)
+    cnt = add cnt, c77
+    !c77
+    s78 = load slot+0 as i64
+    c78 = call @chk(s78, 0)
+    cnt = add cnt, c78
+    !c78
+    !s78
+    store slot+0, 77 as i64
+    v79 = call @sa_std_tls_server_ctx_create(&JUNKP, 24, &KEYP, 23, &slot)
+    c79 = call @chk(v79, -5)
+    cnt = add cnt, c79
+    !c79
+    s80 = load slot+0 as i64
+    c80 = call @chk(s80, 0)
+    cnt = add cnt, c80
+    !c80
+    !s80
+    store slot+0, 77 as i64
+    v81 = call @sa_std_tls_server_ctx_create(&CERTP, 24, &JUNKP, 24, &slot)
+    c81 = call @chk(v81, -5)
+    cnt = add cnt, c81
+    !c81
+    s82 = load slot+0 as i64
+    c82 = call @chk(s82, 0)
+    cnt = add cnt, c82
+    !c82
+    !s82
+    store slot+0, 77 as i64
+    v83 = call @sa_std_tls_server_ctx_create(&np, 3, &KEYP, 23, &slot)
+    c83 = call @chk(v83, -22)
+    cnt = add cnt, c83
+    !c83
+    s84 = load slot+0 as i64
+    c84 = call @chk(s84, 0)
+    cnt = add cnt, c84
+    !c84
+    !s84
+    store slot+0, 77 as i64
+    v85 = call @sa_std_tls_server_ctx_create(&CERTP, -1, &KEYP, 23, &slot)
+    c85 = call @chk(v85, -22)
+    cnt = add cnt, c85
+    !c85
+    s86 = load slot+0 as i64
+    c86 = call @chk(s86, 0)
+    cnt = add cnt, c86
+    !c86
+    !s86
+    store slot+0, 77 as i64
+    v87 = call @sa_std_tls_server_ctx_create(&CERTP, 4096, &KEYP, 23, &slot)
+    c87 = call @chk(v87, -22)
+    cnt = add cnt, c87
+    !c87
+    s88 = load slot+0 as i64
+    c88 = call @chk(s88, 0)
+    cnt = add cnt, c88
+    !c88
+    !s88
+    v89 = call @sa_std_tls_server_ctx_create(&CERTP, 24, &OKEYP, 24, &slot)
+    c89 = call @chk(v89, 0)
+    cnt = add cnt, c89
+    !c89
+    ctxbroken = load slot+0 as i64
+    g90 = sgt ctxbroken, 0
+    c90 = call @chk(g90, 1)
+    cnt = add cnt, c90
+    !c90
+    !g90
+    v91 = call @sa_std_tls_server_ctx_create(&CERTP, 24, &KEYP, 23, &slot)
+    c91 = call @chk(v91, 0)
+    cnt = add cnt, c91
+    !c91
+    ctxf = load slot+0 as i64
+    g92 = sgt ctxf, 0
+    c92 = call @chk(g92, 1)
+    cnt = add cnt, c92
+    !c92
+    !g92
+    v93 = call @sa_std_tls_server_ctx_set_alpn(424242, &ALPN_OK, 12)
+    c93 = call @chk(v93, -22)
+    cnt = add cnt, c93
+    !c93
+    v94 = call @sa_std_tls_server_ctx_set_alpn(ctxf, &np, 0)
+    c94 = call @chk(v94, -22)
+    cnt = add cnt, c94
+    !c94
+    v95 = call @sa_std_tls_server_ctx_set_alpn(ctxf, &ALPN_OK, -1)
+    c95 = call @chk(v95, -22)
+    cnt = add cnt, c95
+    !c95
+    v96 = call @sa_std_tls_server_ctx_set_alpn(ctxf, &ALPN_BAD, 12)
+    c96 = call @chk(v96, -22)
+    cnt = add cnt, c96
+    !c96
+    v97 = call @sa_std_tls_server_ctx_set_alpn(ctxf, &ALPN_SP, 3)
+    c97 = call @chk(v97, -22)
+    cnt = add cnt, c97
+    !c97
+    v98 = call @sa_std_tls_server_ctx_set_alpn(ctxf, &ALPN_LONG, 256)
+    c98 = call @chk(v98, -22)
+    cnt = add cnt, c98
+    !c98
+    v99 = call @sa_std_tls_server_ctx_set_alpn(ctxf, &ALPN_OK, 12)
+    c99 = call @chk(v99, 0)
+    cnt = add cnt, c99
+    !c99
+    v100 = call @sa_std_tls_server_ctx_require_client_cert(424242, &CCERTP, 25)
+    c100 = call @chk(v100, -22)
+    cnt = add cnt, c100
+    !c100
+    v101 = call @sa_std_tls_server_ctx_require_client_cert(ctxf, &CCERTP, -1)
+    c101 = call @chk(v101, -22)
+    cnt = add cnt, c101
+    !c101
+    v102 = call @sa_std_tls_server_ctx_require_client_cert(ctxf, &MISSP, 27)
+    c102 = call @chk(v102, -5)
+    cnt = add cnt, c102
+    !c102
+    v103 = call @sa_std_tls_server_ctx_require_client_cert(ctxf, &JUNKP, 24)
+    c103 = call @chk(v103, -5)
+    cnt = add cnt, c103
+    !c103
+    v104 = call @sa_std_tls_server_ctx_require_client_cert(ctxf, &np, 3)
+    c104 = call @chk(v104, -22)
+    cnt = add cnt, c104
+    !c104
+    v105 = call @sa_std_tls_server_ctx_require_client_cert(ctxf, &CCERTP, 4096)
+    c105 = call @chk(v105, -22)
+    cnt = add cnt, c105
+    !c105
+    v106 = call @sa_std_tls_server_ctx_set_version_bounds(424242, 0, 0)
+    c106 = call @chk(v106, -22)
+    cnt = add cnt, c106
+    !c106
+    v107 = call @sa_std_tls_server_ctx_set_version_bounds(ctxf, 1, 3)
+    c107 = call @chk(v107, -22)
+    cnt = add cnt, c107
+    !c107
+    v108 = call @sa_std_tls_server_ctx_set_version_bounds(ctxf, 3, 1)
+    c108 = call @chk(v108, -22)
+    cnt = add cnt, c108
+    !c108
+    v109 = call @sa_std_tls_server_ctx_set_version_bounds(ctxf, 0, 0)
+    c109 = call @chk(v109, 0)
+    cnt = add cnt, c109
+    !c109
+    v110 = call @sa_std_tls_server_ctx_set_version_bounds(ctxf, 2, 3)
+    c110 = call @chk(v110, 0)
+    cnt = add cnt, c110
+    !c110
+    v111 = call @sa_std_tls_server_ctx_set_version_bounds(ctxf, 0, 0)
+    c111 = call @chk(v111, 0)
+    cnt = add cnt, c111
+    !c111
+    v112 = call @sa_std_tls_server_ctx_free(0)
+    c112 = call @chk(v112, 0)
+    cnt = add cnt, c112
+    !c112
+    v113 = call @sa_std_tls_server_ctx_free(424242)
+    c113 = call @chk(v113, -22)
+    cnt = add cnt, c113
+    !c113
+    v114 = call @sa_std_tls_server_ctx_free(-1)
+    c114 = call @chk(v114, -22)
+    cnt = add cnt, c114
+    !c114
+    store slot+0, 77 as i64
+    v115 = call @sa_std_tls_server_accept(424242, 5, &slot)
+    c115 = call @chk(v115, -22)
+    cnt = add cnt, c115
+    !c115
+    s116 = load slot+0 as i64
+    c116 = call @chk(s116, 0)
+    cnt = add cnt, c116
+    !c116
+    !s116
+    store slot+0, 77 as i64
+    v117 = call @sa_std_tls_server_accept(ctxf, -1, &slot)
+    c117 = call @chk(v117, -22)
+    cnt = add cnt, c117
+    !c117
+    s118 = load slot+0 as i64
+    c118 = call @chk(s118, 0)
+    cnt = add cnt, c118
+    !c118
+    !s118
+    store slot+0, 77 as i64
+    v119 = call @sa_std_tls_server_accept(ctxf, 424242, &slot)
+    c119 = call @chk(v119, -5)
+    cnt = add cnt, c119
+    !c119
+    s120 = load slot+0 as i64
+    c120 = call @chk(s120, 0)
+    cnt = add cnt, c120
+    !c120
+    !s120
+    v121 = call @sa_std_tls_server_accept(ctxf, 5, &np)
+    c121 = call @chk(v121, -22)
+    cnt = add cnt, c121
+    !c121
+    store slot+0, 77 as i64
+    v122 = call @sa_std_tls_server_read(424242, &buf, 10, &slot)
+    c122 = call @chk(v122, -22)
+    cnt = add cnt, c122
+    !c122
+    s123 = load slot+0 as i64
+    c123 = call @chk(s123, 0)
+    cnt = add cnt, c123
+    !c123
+    !s123
+    store slot+0, 77 as i64
+    v124 = call @sa_std_tls_server_write(424242, &RESP, 3, &slot)
+    c124 = call @chk(v124, -22)
+    cnt = add cnt, c124
+    !c124
+    s125 = load slot+0 as i64
+    c125 = call @chk(s125, 0)
+    cnt = add cnt, c125
+    !c125
+    !s125
+    v126 = call @sa_std_tls_server_read(424242, &buf, 10, &np)
+    c126 = call @chk(v126, -22)
+    cnt = add cnt, c126
+    !c126
+    v127 = call @sa_std_tls_server_write(424242, &RESP, 3, &np)
+    c127 = call @chk(v127, -22)
+    cnt = add cnt, c127
+    !c127
+    v128 = call @sa_std_tls_server_close(424242)
+    c128 = call @chk(v128, -22)
+    cnt = add cnt, c128
+    !c128
+    v129 = call @sa_std_tls_server_close(0)
+    c129 = call @chk(v129, 0)
+    cnt = add cnt, c129
+    !c129
+    v130 = call @sa_std_tls_server_close(-1)
+    c130 = call @chk(v130, -22)
+    cnt = add cnt, c130
+    !c130
+    store slot+0, 77 as i64
+    v131 = call @sa_std_tls_server_negotiated_json(424242, &slot)
+    c131 = call @chk(v131, -22)
+    cnt = add cnt, c131
+    !c131
+    s132 = load slot+0 as i64
+    c132 = call @chk(s132, 0)
+    cnt = add cnt, c132
+    !c132
+    !s132
+    store slot+0, 77 as i64
+    v133 = call @sa_std_tls_server_peer_cert_chain_json(424242, &slot)
+    c133 = call @chk(v133, -22)
+    cnt = add cnt, c133
+    !c133
+    s134 = load slot+0 as i64
+    c134 = call @chk(s134, 0)
+    cnt = add cnt, c134
+    !c134
+    !s134
+    store slot+0, 77 as i64
+    v135 = call @sa_std_tls_server_session_verify_result(424242, &slot)
+    c135 = call @chk(v135, -22)
+    cnt = add cnt, c135
+    !c135
+    s136 = load slot+0 as i64
+    c136 = call @chk(s136, 0)
+    cnt = add cnt, c136
+    !c136
+    !s136
+    v137 = call @sa_std_tls_server_negotiated_json(424242, &np)
+    c137 = call @chk(v137, -22)
+    cnt = add cnt, c137
+    !c137
+    v138 = call @sa_std_tls_server_peer_cert_chain_json(424242, &np)
+    c138 = call @chk(v138, -22)
+    cnt = add cnt, c138
+    !c138
+    v139 = call @sa_std_tls_server_session_verify_result(424242, &np)
+    c139 = call @chk(v139, -22)
+    cnt = add cnt, c139
+    !c139
+    argv = alloc 64
+    store argv+0, &PYB as ptr
+    store argv+8, 7 as u64
+    store argv+16, &DASHC as ptr
+    store argv+24, 2 as u64
+    store argv+32, &CLIENT as ptr
+    store argv+40, 1288 as u64
+    store argv+48, &MODE_ECHO as ptr
+    store argv+56, 4 as u64
+    v140 = call @sa_std_process_spawn(&argv, 4, &slot)
+    c140 = call @chk(v140, 0)
+    cnt = add cnt, c140
+    !c140
+    client = load slot+0 as i64
+    v141 = call @sa_std_net_tcp_accept(listener, &slot)
+    c141 = call @chk(v141, 0)
+    cnt = add cnt, c141
+    !c141
+    stream = load slot+0 as i64
+    g142 = sgt stream, 0
+    c142 = call @chk(g142, 1)
+    cnt = add cnt, c142
+    !c142
+    !g142
+    store slot+0, 77 as i64
+    v143 = call @sa_std_tls_server_accept(ctxf, stream, &slot)
+    c143 = call @chk(v143, 0)
+    cnt = add cnt, c143
+    !c143
+    sess = load slot+0 as i64
+    g144 = sgt sess, 0
+    c144 = call @chk(g144, 1)
+    cnt = add cnt, c144
+    !c144
+    !g144
+    v145 = call @sa_std_close(stream)
+    c145 = call @chk(v145, 2)
+    cnt = add cnt, c145
+    !c145
+    v146 = call @sa_std_tls_server_negotiated_json(sess, &slot)
+    c146 = call @chk(v146, 0)
+    cnt = add cnt, c146
+    !c146
+    bh = load slot+0 as i64
+    blen = call @sa_std_tls_server_buffer_len(bh)
+    g147 = sgt blen, 60
+    c147 = call @chk(g147, 1)
+    cnt = add cnt, c147
+    !c147
+    !g147
+    bp = call @sa_std_tls_server_buffer_data(bh)
+    v148 = call @contains(&bp, blen, &NEG_VER, 19)
+    c148 = call @chk(v148, 1)
+    cnt = add cnt, c148
+    !c148
+    v149 = call @contains(&bp, blen, &NEG_CIPHER, 14)
+    c149 = call @chk(v149, 1)
+    cnt = add cnt, c149
+    !c149
+    v150 = call @contains(&bp, blen, &NEG_H2, 11)
+    c150 = call @chk(v150, 1)
+    cnt = add cnt, c150
+    !c150
+    v151 = call @sa_std_tls_server_buffer_free(bh)
+    c151 = call @chk(v151, 0)
+    cnt = add cnt, c151
+    !c151
+    v152 = call @sa_std_tls_server_peer_cert_chain_json(sess, &slot)
+    c152 = call @chk(v152, 0)
+    cnt = add cnt, c152
+    !c152
+    bh = load slot+0 as i64
+    v153 = call @sa_std_tls_server_buffer_len(bh)
+    c153 = call @chk(v153, 19)
+    cnt = add cnt, c153
+    !c153
+    bp = call @sa_std_tls_server_buffer_data(bh)
+    v154 = call @memcmp(&bp, &PEER_EMPTY, 19)
+    c154 = call @chk(v154, 0)
+    cnt = add cnt, c154
+    !c154
+    v155 = call @sa_std_tls_server_buffer_free(bh)
+    c155 = call @chk(v155, 0)
+    cnt = add cnt, c155
+    !c155
+    store slot+0, 77 as i64
+    v156 = call @sa_std_tls_server_session_verify_result(sess, &slot)
+    c156 = call @chk(v156, 0)
+    cnt = add cnt, c156
+    !c156
+    s157 = load slot+0 as i64
+    c157 = call @chk(s157, 0)
+    cnt = add cnt, c157
+    !c157
+    !s157
+    store slot+0, 77 as i64
+    v158 = call @sa_std_tls_server_read(sess, &buf, 0, &slot)
+    c158 = call @chk(v158, -5)
+    cnt = add cnt, c158
+    !c158
+    s159 = load slot+0 as i64
+    c159 = call @chk(s159, 0)
+    cnt = add cnt, c159
+    !c159
+    !s159
+    store slot+0, 77 as i64
+    v160 = call @sa_std_tls_server_read(sess, &buf, -1, &slot)
+    c160 = call @chk(v160, -22)
+    cnt = add cnt, c160
+    !c160
+    s161 = load slot+0 as i64
+    c161 = call @chk(s161, 0)
+    cnt = add cnt, c161
+    !c161
+    !s161
+    store slot+0, 77 as i64
+    v162 = call @sa_std_tls_server_read(sess, &np, 10, &slot)
+    c162 = call @chk(v162, -22)
+    cnt = add cnt, c162
+    !c162
+    s163 = load slot+0 as i64
+    c163 = call @chk(s163, 0)
+    cnt = add cnt, c163
+    !c163
+    !s163
+    store slot+0, 77 as i64
+    v164 = call @sa_std_tls_server_read(sess, &buf, 5, &slot)
+    c164 = call @chk(v164, 0)
+    cnt = add cnt, c164
+    !c164
+    s165 = load slot+0 as i64
+    c165 = call @chk(s165, 5)
+    cnt = add cnt, c165
+    !c165
+    !s165
+    v166 = call @memcmp(&buf, &HELLO5, 5)
+    c166 = call @chk(v166, 0)
+    cnt = add cnt, c166
+    !c166
+    store slot+0, 77 as i64
+    v167 = call @sa_std_tls_server_read(sess, &buf, 512, &slot)
+    c167 = call @chk(v167, 0)
+    cnt = add cnt, c167
+    !c167
+    s168 = load slot+0 as i64
+    c168 = call @chk(s168, 4)
+    cnt = add cnt, c168
+    !c168
+    !s168
+    v169 = call @memcmp(&buf, &TAIL4, 4)
+    c169 = call @chk(v169, 0)
+    cnt = add cnt, c169
+    !c169
+    store slot+0, 77 as i64
+    v170 = call @sa_std_tls_server_write(sess, &RESP, 0, &slot)
+    c170 = call @chk(v170, -5)
+    cnt = add cnt, c170
+    !c170
+    s171 = load slot+0 as i64
+    c171 = call @chk(s171, 0)
+    cnt = add cnt, c171
+    !c171
+    !s171
+    store slot+0, 77 as i64
+    v172 = call @sa_std_tls_server_write(sess, &RESP, -1, &slot)
+    c172 = call @chk(v172, -22)
+    cnt = add cnt, c172
+    !c172
+    s173 = load slot+0 as i64
+    c173 = call @chk(s173, 0)
+    cnt = add cnt, c173
+    !c173
+    !s173
+    store slot+0, 77 as i64
+    v174 = call @sa_std_tls_server_write(sess, &np, 3, &slot)
+    c174 = call @chk(v174, -22)
+    cnt = add cnt, c174
+    !c174
+    s175 = load slot+0 as i64
+    c175 = call @chk(s175, 0)
+    cnt = add cnt, c175
+    !c175
+    !s175
+    store slot+0, 77 as i64
+    v176 = call @sa_std_tls_server_write(sess, &RESP, 14, &slot)
+    c176 = call @chk(v176, 0)
+    cnt = add cnt, c176
+    !c176
+    s177 = load slot+0 as i64
+    c177 = call @chk(s177, 14)
+    cnt = add cnt, c177
+    !c177
+    !s177
+    store slot+0, 77 as i64
+    v178 = call @sa_std_tls_server_read(sess, &buf, 512, &slot)
+    c178 = call @chk(v178, 0)
+    cnt = add cnt, c178
+    !c178
+    s179 = load slot+0 as i64
+    c179 = call @chk(s179, 3)
+    cnt = add cnt, c179
+    !c179
+    !s179
+    v180 = call @memcmp(&buf, &BYE, 3)
+    c180 = call @chk(v180, 0)
+    cnt = add cnt, c180
+    !c180
+    store slot+0, 77 as i64
+    v181 = call @sa_std_tls_server_read(sess, &buf, 512, &slot)
+    c181 = call @chk(v181, -5)
+    cnt = add cnt, c181
+    !c181
+    s182 = load slot+0 as i64
+    c182 = call @chk(s182, 0)
+    cnt = add cnt, c182
+    !c182
+    !s182
+    store slot+0, 77 as i64
+    v183 = call @sa_std_tls_server_read(sess, &buf, 512, &slot)
+    c183 = call @chk(v183, -5)
+    cnt = add cnt, c183
+    !c183
+    s184 = load slot+0 as i64
+    c184 = call @chk(s184, 0)
+    cnt = add cnt, c184
+    !c184
+    !s184
+    store slot+0, 77 as i64
+    v185 = call @sa_std_tls_server_write(sess, &RESP, 14, &slot)
+    c185 = call @chk(v185, -5)
+    cnt = add cnt, c185
+    !c185
+    s186 = load slot+0 as i64
+    c186 = call @chk(s186, 0)
+    cnt = add cnt, c186
+    !c186
+    !s186
+    v187 = call @sa_std_tls_server_close(sess)
+    c187 = call @chk(v187, 0)
+    cnt = add cnt, c187
+    !c187
+    v188 = call @sa_std_tls_server_close(sess)
+    c188 = call @chk(v188, -22)
+    cnt = add cnt, c188
+    !c188
+    v189 = call @sa_std_process_wait(client, &slot)
+    c189 = call @chk(v189, 0)
+    cnt = add cnt, c189
+    !c189
+    s190 = load slot+0 as i64
+    c190 = call @chk(s190, 0)
+    cnt = add cnt, c190
+    !c190
+    !s190
+    v191 = call @sa_std_tls_server_ctx_set_alpn(ctxm, &EMPTY, 0)
+    c191 = call @chk(v191, 0)
+    cnt = add cnt, c191
+    !c191
+    argv = alloc 64
+    store argv+0, &PYB as ptr
+    store argv+8, 7 as u64
+    store argv+16, &DASHC as ptr
+    store argv+24, 2 as u64
+    store argv+32, &CLIENT as ptr
+    store argv+40, 1288 as u64
+    store argv+48, &MODE_NOALPN as ptr
+    store argv+56, 6 as u64
+    v192 = call @sa_std_process_spawn(&argv, 4, &slot)
+    c192 = call @chk(v192, 0)
+    cnt = add cnt, c192
+    !c192
+    client = load slot+0 as i64
+    v193 = call @sa_std_net_tcp_accept(listener, &slot)
+    c193 = call @chk(v193, 0)
+    cnt = add cnt, c193
+    !c193
+    stream = load slot+0 as i64
+    g194 = sgt stream, 0
+    c194 = call @chk(g194, 1)
+    cnt = add cnt, c194
+    !c194
+    !g194
+    store slot+0, 77 as i64
+    v195 = call @sa_std_tls_server_accept(ctxm, stream, &slot)
+    c195 = call @chk(v195, 0)
+    cnt = add cnt, c195
+    !c195
+    sess = load slot+0 as i64
+    g196 = sgt sess, 0
+    c196 = call @chk(g196, 1)
+    cnt = add cnt, c196
+    !c196
+    !g196
+    v197 = call @sa_std_close(stream)
+    c197 = call @chk(v197, 2)
+    cnt = add cnt, c197
+    !c197
+    v198 = call @sa_std_tls_server_negotiated_json(sess, &slot)
+    c198 = call @chk(v198, 0)
+    cnt = add cnt, c198
+    !c198
+    bh = load slot+0 as i64
+    blen = call @sa_std_tls_server_buffer_len(bh)
+    g199 = sgt blen, 60
+    c199 = call @chk(g199, 1)
+    cnt = add cnt, c199
+    !c199
+    !g199
+    bp = call @sa_std_tls_server_buffer_data(bh)
+    v200 = call @contains(&bp, blen, &NEG_VER, 19)
+    c200 = call @chk(v200, 1)
+    cnt = add cnt, c200
+    !c200
+    v201 = call @contains(&bp, blen, &NEG_CIPHER, 14)
+    c201 = call @chk(v201, 1)
+    cnt = add cnt, c201
+    !c201
+    v202 = call @contains(&bp, blen, &NEG_NOALPN, 9)
+    c202 = call @chk(v202, 1)
+    cnt = add cnt, c202
+    !c202
+    v203 = call @sa_std_tls_server_buffer_free(bh)
+    c203 = call @chk(v203, 0)
+    cnt = add cnt, c203
+    !c203
+    v204 = call @sa_std_tls_server_peer_cert_chain_json(sess, &slot)
+    c204 = call @chk(v204, 0)
+    cnt = add cnt, c204
+    !c204
+    bh = load slot+0 as i64
+    v205 = call @sa_std_tls_server_buffer_len(bh)
+    c205 = call @chk(v205, 19)
+    cnt = add cnt, c205
+    !c205
+    bp = call @sa_std_tls_server_buffer_data(bh)
+    v206 = call @memcmp(&bp, &PEER_EMPTY, 19)
+    c206 = call @chk(v206, 0)
+    cnt = add cnt, c206
+    !c206
+    v207 = call @sa_std_tls_server_buffer_free(bh)
+    c207 = call @chk(v207, 0)
+    cnt = add cnt, c207
+    !c207
+    store slot+0, 77 as i64
+    v208 = call @sa_std_tls_server_session_verify_result(sess, &slot)
+    c208 = call @chk(v208, 0)
+    cnt = add cnt, c208
+    !c208
+    s209 = load slot+0 as i64
+    c209 = call @chk(s209, 0)
+    cnt = add cnt, c209
+    !c209
+    !s209
+    store slot+0, 77 as i64
+    v210 = call @sa_std_tls_server_read(sess, &buf, 0, &slot)
+    c210 = call @chk(v210, -5)
+    cnt = add cnt, c210
+    !c210
+    s211 = load slot+0 as i64
+    c211 = call @chk(s211, 0)
+    cnt = add cnt, c211
+    !c211
+    !s211
+    store slot+0, 77 as i64
+    v212 = call @sa_std_tls_server_read(sess, &buf, -1, &slot)
+    c212 = call @chk(v212, -22)
+    cnt = add cnt, c212
+    !c212
+    s213 = load slot+0 as i64
+    c213 = call @chk(s213, 0)
+    cnt = add cnt, c213
+    !c213
+    !s213
+    store slot+0, 77 as i64
+    v214 = call @sa_std_tls_server_read(sess, &np, 10, &slot)
+    c214 = call @chk(v214, -22)
+    cnt = add cnt, c214
+    !c214
+    s215 = load slot+0 as i64
+    c215 = call @chk(s215, 0)
+    cnt = add cnt, c215
+    !c215
+    !s215
+    store slot+0, 77 as i64
+    v216 = call @sa_std_tls_server_read(sess, &buf, 5, &slot)
+    c216 = call @chk(v216, 0)
+    cnt = add cnt, c216
+    !c216
+    s217 = load slot+0 as i64
+    c217 = call @chk(s217, 5)
+    cnt = add cnt, c217
+    !c217
+    !s217
+    v218 = call @memcmp(&buf, &HELLO5, 5)
+    c218 = call @chk(v218, 0)
+    cnt = add cnt, c218
+    !c218
+    store slot+0, 77 as i64
+    v219 = call @sa_std_tls_server_read(sess, &buf, 512, &slot)
+    c219 = call @chk(v219, 0)
+    cnt = add cnt, c219
+    !c219
+    s220 = load slot+0 as i64
+    c220 = call @chk(s220, 4)
+    cnt = add cnt, c220
+    !c220
+    !s220
+    v221 = call @memcmp(&buf, &TAIL4, 4)
+    c221 = call @chk(v221, 0)
+    cnt = add cnt, c221
+    !c221
+    store slot+0, 77 as i64
+    v222 = call @sa_std_tls_server_write(sess, &RESP, 0, &slot)
+    c222 = call @chk(v222, -5)
+    cnt = add cnt, c222
+    !c222
+    s223 = load slot+0 as i64
+    c223 = call @chk(s223, 0)
+    cnt = add cnt, c223
+    !c223
+    !s223
+    store slot+0, 77 as i64
+    v224 = call @sa_std_tls_server_write(sess, &RESP, -1, &slot)
+    c224 = call @chk(v224, -22)
+    cnt = add cnt, c224
+    !c224
+    s225 = load slot+0 as i64
+    c225 = call @chk(s225, 0)
+    cnt = add cnt, c225
+    !c225
+    !s225
+    store slot+0, 77 as i64
+    v226 = call @sa_std_tls_server_write(sess, &np, 3, &slot)
+    c226 = call @chk(v226, -22)
+    cnt = add cnt, c226
+    !c226
+    s227 = load slot+0 as i64
+    c227 = call @chk(s227, 0)
+    cnt = add cnt, c227
+    !c227
+    !s227
+    store slot+0, 77 as i64
+    v228 = call @sa_std_tls_server_write(sess, &RESP, 14, &slot)
+    c228 = call @chk(v228, 0)
+    cnt = add cnt, c228
+    !c228
+    s229 = load slot+0 as i64
+    c229 = call @chk(s229, 14)
+    cnt = add cnt, c229
+    !c229
+    !s229
+    store slot+0, 77 as i64
+    v230 = call @sa_std_tls_server_read(sess, &buf, 512, &slot)
+    c230 = call @chk(v230, 0)
+    cnt = add cnt, c230
+    !c230
+    s231 = load slot+0 as i64
+    c231 = call @chk(s231, 3)
+    cnt = add cnt, c231
+    !c231
+    !s231
+    v232 = call @memcmp(&buf, &BYE, 3)
+    c232 = call @chk(v232, 0)
+    cnt = add cnt, c232
+    !c232
+    store slot+0, 77 as i64
+    v233 = call @sa_std_tls_server_read(sess, &buf, 512, &slot)
+    c233 = call @chk(v233, -5)
+    cnt = add cnt, c233
+    !c233
+    s234 = load slot+0 as i64
+    c234 = call @chk(s234, 0)
+    cnt = add cnt, c234
+    !c234
+    !s234
+    store slot+0, 77 as i64
+    v235 = call @sa_std_tls_server_read(sess, &buf, 512, &slot)
+    c235 = call @chk(v235, -5)
+    cnt = add cnt, c235
+    !c235
+    s236 = load slot+0 as i64
+    c236 = call @chk(s236, 0)
+    cnt = add cnt, c236
+    !c236
+    !s236
+    store slot+0, 77 as i64
+    v237 = call @sa_std_tls_server_write(sess, &RESP, 14, &slot)
+    c237 = call @chk(v237, -5)
+    cnt = add cnt, c237
+    !c237
+    s238 = load slot+0 as i64
+    c238 = call @chk(s238, 0)
+    cnt = add cnt, c238
+    !c238
+    !s238
+    v239 = call @sa_std_tls_server_close(sess)
+    c239 = call @chk(v239, 0)
+    cnt = add cnt, c239
+    !c239
+    v240 = call @sa_std_tls_server_close(sess)
+    c240 = call @chk(v240, -22)
+    cnt = add cnt, c240
+    !c240
+    v241 = call @sa_std_process_wait(client, &slot)
+    c241 = call @chk(v241, 0)
+    cnt = add cnt, c241
+    !c241
+    s242 = load slot+0 as i64
+    c242 = call @chk(s242, 0)
+    cnt = add cnt, c242
+    !c242
+    !s242
+    argv = alloc 64
+    store argv+0, &PYB as ptr
+    store argv+8, 7 as u64
+    store argv+16, &DASHC as ptr
+    store argv+24, 2 as u64
+    store argv+32, &CLIENT as ptr
+    store argv+40, 1288 as u64
+    store argv+48, &MODE_GARBAGE as ptr
+    store argv+56, 7 as u64
+    v243 = call @sa_std_process_spawn(&argv, 4, &slot)
+    c243 = call @chk(v243, 0)
+    cnt = add cnt, c243
+    !c243
+    client = load slot+0 as i64
+    v244 = call @sa_std_net_tcp_accept(listener, &slot)
+    c244 = call @chk(v244, 0)
+    cnt = add cnt, c244
+    !c244
+    stream = load slot+0 as i64
+    g245 = sgt stream, 0
+    c245 = call @chk(g245, 1)
+    cnt = add cnt, c245
+    !c245
+    !g245
+    store slot+0, 77 as i64
+    v246 = call @sa_std_tls_server_accept(ctxf, stream, &slot)
+    c246 = call @chk(v246, -5)
+    cnt = add cnt, c246
+    !c246
+    s247 = load slot+0 as i64
+    c247 = call @chk(s247, 0)
+    cnt = add cnt, c247
+    !c247
+    !s247
+    v248 = call @sa_std_close(stream)
+    c248 = call @chk(v248, 2)
+    cnt = add cnt, c248
+    !c248
+    v249 = call @sa_std_process_wait(client, &slot)
+    c249 = call @chk(v249, 0)
+    cnt = add cnt, c249
+    !c249
+    s250 = load slot+0 as i64
+    c250 = call @chk(s250, 0)
+    cnt = add cnt, c250
+    !c250
+    !s250
+    argv = alloc 64
+    store argv+0, &PYB as ptr
+    store argv+8, 7 as u64
+    store argv+16, &DASHC as ptr
+    store argv+24, 2 as u64
+    store argv+32, &CLIENT as ptr
+    store argv+40, 1288 as u64
+    store argv+48, &MODE_TLS12 as ptr
+    store argv+56, 5 as u64
+    v251 = call @sa_std_process_spawn(&argv, 4, &slot)
+    c251 = call @chk(v251, 0)
+    cnt = add cnt, c251
+    !c251
+    client = load slot+0 as i64
+    v252 = call @sa_std_net_tcp_accept(listener, &slot)
+    c252 = call @chk(v252, 0)
+    cnt = add cnt, c252
+    !c252
+    stream = load slot+0 as i64
+    g253 = sgt stream, 0
+    c253 = call @chk(g253, 1)
+    cnt = add cnt, c253
+    !c253
+    !g253
+    store slot+0, 77 as i64
+    v254 = call @sa_std_tls_server_accept(ctxf, stream, &slot)
+    c254 = call @chk(v254, -5)
+    cnt = add cnt, c254
+    !c254
+    s255 = load slot+0 as i64
+    c255 = call @chk(s255, 0)
+    cnt = add cnt, c255
+    !c255
+    !s255
+    v256 = call @sa_std_close(stream)
+    c256 = call @chk(v256, 2)
+    cnt = add cnt, c256
+    !c256
+    v257 = call @sa_std_process_wait(client, &slot)
+    c257 = call @chk(v257, 0)
+    cnt = add cnt, c257
+    !c257
+    s258 = load slot+0 as i64
+    c258 = call @chk(s258, 0)
+    cnt = add cnt, c258
+    !c258
+    !s258
+    v259 = call @sa_std_tls_server_ctx_create(&CERTP, 24, &KEYP, 23, &slot)
+    c259 = call @chk(v259, 0)
+    cnt = add cnt, c259
+    !c259
+    ctxv = load slot+0 as i64
+    v260 = call @sa_std_tls_server_ctx_set_version_bounds(ctxv, 0, 2)
+    c260 = call @chk(v260, 0)
+    cnt = add cnt, c260
+    !c260
+    argv = alloc 64
+    store argv+0, &PYB as ptr
+    store argv+8, 7 as u64
+    store argv+16, &DASHC as ptr
+    store argv+24, 2 as u64
+    store argv+32, &CLIENT as ptr
+    store argv+40, 1288 as u64
+    store argv+48, &MODE_FAIL as ptr
+    store argv+56, 4 as u64
+    v261 = call @sa_std_process_spawn(&argv, 4, &slot)
+    c261 = call @chk(v261, 0)
+    cnt = add cnt, c261
+    !c261
+    client = load slot+0 as i64
+    v262 = call @sa_std_net_tcp_accept(listener, &slot)
+    c262 = call @chk(v262, 0)
+    cnt = add cnt, c262
+    !c262
+    stream = load slot+0 as i64
+    g263 = sgt stream, 0
+    c263 = call @chk(g263, 1)
+    cnt = add cnt, c263
+    !c263
+    !g263
+    store slot+0, 77 as i64
+    v264 = call @sa_std_tls_server_accept(ctxv, stream, &slot)
+    c264 = call @chk(v264, -1)
+    cnt = add cnt, c264
+    !c264
+    s265 = load slot+0 as i64
+    c265 = call @chk(s265, 0)
+    cnt = add cnt, c265
+    !c265
+    !s265
+    v266 = call @sa_std_close(stream)
+    c266 = call @chk(v266, 2)
+    cnt = add cnt, c266
+    !c266
+    v267 = call @sa_std_process_wait(client, &slot)
+    c267 = call @chk(v267, 0)
+    cnt = add cnt, c267
+    !c267
+    s268 = load slot+0 as i64
+    c268 = call @chk(s268, 0)
+    cnt = add cnt, c268
+    !c268
+    !s268
+    argv = alloc 64
+    store argv+0, &PYB as ptr
+    store argv+8, 7 as u64
+    store argv+16, &DASHC as ptr
+    store argv+24, 2 as u64
+    store argv+32, &CLIENT as ptr
+    store argv+40, 1288 as u64
+    store argv+48, &MODE_FAIL as ptr
+    store argv+56, 4 as u64
+    v269 = call @sa_std_process_spawn(&argv, 4, &slot)
+    c269 = call @chk(v269, 0)
+    cnt = add cnt, c269
+    !c269
+    client = load slot+0 as i64
+    v270 = call @sa_std_net_tcp_accept(listener, &slot)
+    c270 = call @chk(v270, 0)
+    cnt = add cnt, c270
+    !c270
+    stream = load slot+0 as i64
+    g271 = sgt stream, 0
+    c271 = call @chk(g271, 1)
+    cnt = add cnt, c271
+    !c271
+    !g271
+    store slot+0, 77 as i64
+    v272 = call @sa_std_tls_server_accept(ctxbroken, stream, &slot)
+    c272 = call @chk(v272, -5)
+    cnt = add cnt, c272
+    !c272
+    s273 = load slot+0 as i64
+    c273 = call @chk(s273, 0)
+    cnt = add cnt, c273
+    !c273
+    !s273
+    v274 = call @sa_std_close(stream)
+    c274 = call @chk(v274, 2)
+    cnt = add cnt, c274
+    !c274
+    v275 = call @sa_std_process_wait(client, &slot)
+    c275 = call @chk(v275, 0)
+    cnt = add cnt, c275
+    !c275
+    s276 = load slot+0 as i64
+    c276 = call @chk(s276, 0)
+    cnt = add cnt, c276
+    !c276
+    !s276
+    v277 = call @sa_std_tls_server_ctx_create(&CERTP, 24, &KEYP, 23, &slot)
+    c277 = call @chk(v277, 0)
+    cnt = add cnt, c277
+    !c277
+    ctxr = load slot+0 as i64
+    v278 = call @sa_std_tls_server_ctx_require_client_cert(ctxr, &CCERTP, 25)
+    c278 = call @chk(v278, 0)
+    cnt = add cnt, c278
+    !c278
+    v279 = call @sa_std_tls_server_ctx_set_alpn(ctxr, &ALPN_OK, 12)
+    c279 = call @chk(v279, 0)
+    cnt = add cnt, c279
+    !c279
+    argv = alloc 64
+    store argv+0, &PYB as ptr
+    store argv+8, 7 as u64
+    store argv+16, &DASHC as ptr
+    store argv+24, 2 as u64
+    store argv+32, &CLIENT as ptr
+    store argv+40, 1288 as u64
+    store argv+48, &MODE_MTLS as ptr
+    store argv+56, 4 as u64
+    v280 = call @sa_std_process_spawn(&argv, 4, &slot)
+    c280 = call @chk(v280, 0)
+    cnt = add cnt, c280
+    !c280
+    client = load slot+0 as i64
+    v281 = call @sa_std_net_tcp_accept(listener, &slot)
+    c281 = call @chk(v281, 0)
+    cnt = add cnt, c281
+    !c281
+    stream = load slot+0 as i64
+    g282 = sgt stream, 0
+    c282 = call @chk(g282, 1)
+    cnt = add cnt, c282
+    !c282
+    !g282
+    store slot+0, 77 as i64
+    v283 = call @sa_std_tls_server_accept(ctxr, stream, &slot)
+    c283 = call @chk(v283, 0)
+    cnt = add cnt, c283
+    !c283
+    sess = load slot+0 as i64
+    g284 = sgt sess, 0
+    c284 = call @chk(g284, 1)
+    cnt = add cnt, c284
+    !c284
+    !g284
+    v285 = call @sa_std_close(stream)
+    c285 = call @chk(v285, 2)
+    cnt = add cnt, c285
+    !c285
+    v286 = call @sa_std_tls_server_negotiated_json(sess, &slot)
+    c286 = call @chk(v286, 0)
+    cnt = add cnt, c286
+    !c286
+    bh = load slot+0 as i64
+    blen = call @sa_std_tls_server_buffer_len(bh)
+    g287 = sgt blen, 60
+    c287 = call @chk(g287, 1)
+    cnt = add cnt, c287
+    !c287
+    !g287
+    bp = call @sa_std_tls_server_buffer_data(bh)
+    v288 = call @contains(&bp, blen, &NEG_VER, 19)
+    c288 = call @chk(v288, 1)
+    cnt = add cnt, c288
+    !c288
+    v289 = call @contains(&bp, blen, &NEG_CIPHER, 14)
+    c289 = call @chk(v289, 1)
+    cnt = add cnt, c289
+    !c289
+    v290 = call @contains(&bp, blen, &NEG_H2, 11)
+    c290 = call @chk(v290, 1)
+    cnt = add cnt, c290
+    !c290
+    v291 = call @sa_std_tls_server_buffer_free(bh)
+    c291 = call @chk(v291, 0)
+    cnt = add cnt, c291
+    !c291
+    v292 = call @sa_std_tls_server_peer_cert_chain_json(sess, &slot)
+    c292 = call @chk(v292, 0)
+    cnt = add cnt, c292
+    !c292
+    bh = load slot+0 as i64
+    blen = call @sa_std_tls_server_buffer_len(bh)
+    g293 = sgt blen, 250
+    c293 = call @chk(g293, 1)
+    cnt = add cnt, c293
+    !c293
+    !g293
+    bp = call @sa_std_tls_server_buffer_data(bh)
+    v294 = call @contains(&bp, blen, &NDL_SUBJ, 23)
+    c294 = call @chk(v294, 1)
+    cnt = add cnt, c294
+    !c294
+    v295 = call @contains(&bp, blen, &NDL_ISS, 22)
+    c295 = call @chk(v295, 1)
+    cnt = add cnt, c295
+    !c295
+    v296 = call @contains(&bp, blen, &NDL_CN, 22)
+    c296 = call @chk(v296, 1)
+    cnt = add cnt, c296
+    !c296
+    v297 = call @contains(&bp, blen, &NDL_SAND, 28)
+    c297 = call @chk(v297, 1)
+    cnt = add cnt, c297
+    !c297
+    v298 = call @contains(&bp, blen, &NDL_SANI, 22)
+    c298 = call @chk(v298, 1)
+    cnt = add cnt, c298
+    !c298
+    v299 = call @contains(&bp, blen, &NDL_FP, 22)
+    c299 = call @chk(v299, 1)
+    cnt = add cnt, c299
+    !c299
+    v300 = call @contains(&bp, blen, &NDL_NB, 13)
+    c300 = call @chk(v300, 1)
+    cnt = add cnt, c300
+    !c300
+    v301 = call @contains(&bp, blen, &NDL_SER, 14)
+    c301 = call @chk(v301, 1)
+    cnt = add cnt, c301
+    !c301
+    v302 = call @sa_std_tls_server_buffer_free(bh)
+    c302 = call @chk(v302, 0)
+    cnt = add cnt, c302
+    !c302
+    store slot+0, 77 as i64
+    v303 = call @sa_std_tls_server_session_verify_result(sess, &slot)
+    c303 = call @chk(v303, 0)
+    cnt = add cnt, c303
+    !c303
+    s304 = load slot+0 as i64
+    c304 = call @chk(s304, 0)
+    cnt = add cnt, c304
+    !c304
+    !s304
+    store slot+0, 77 as i64
+    v305 = call @sa_std_tls_server_read(sess, &buf, 512, &slot)
+    c305 = call @chk(v305, 0)
+    cnt = add cnt, c305
+    !c305
+    s306 = load slot+0 as i64
+    c306 = call @chk(s306, 9)
+    cnt = add cnt, c306
+    !c306
+    !s306
+    v307 = call @memcmp(&buf, &MSG, 9)
+    c307 = call @chk(v307, 0)
+    cnt = add cnt, c307
+    !c307
+    store slot+0, 77 as i64
+    v308 = call @sa_std_tls_server_write(sess, &RESP, 14, &slot)
+    c308 = call @chk(v308, 0)
+    cnt = add cnt, c308
+    !c308
+    s309 = load slot+0 as i64
+    c309 = call @chk(s309, 14)
+    cnt = add cnt, c309
+    !c309
+    !s309
+    store slot+0, 77 as i64
+    v310 = call @sa_std_tls_server_read(sess, &buf, 512, &slot)
+    c310 = call @chk(v310, 0)
+    cnt = add cnt, c310
+    !c310
+    s311 = load slot+0 as i64
+    c311 = call @chk(s311, 3)
+    cnt = add cnt, c311
+    !c311
+    !s311
+    v312 = call @memcmp(&buf, &BYE, 3)
+    c312 = call @chk(v312, 0)
+    cnt = add cnt, c312
+    !c312
+    store slot+0, 77 as i64
+    v313 = call @sa_std_tls_server_read(sess, &buf, 512, &slot)
+    c313 = call @chk(v313, -5)
+    cnt = add cnt, c313
+    !c313
+    s314 = load slot+0 as i64
+    c314 = call @chk(s314, 0)
+    cnt = add cnt, c314
+    !c314
+    !s314
+    v315 = call @sa_std_tls_server_close(sess)
+    c315 = call @chk(v315, 0)
+    cnt = add cnt, c315
+    !c315
+    v316 = call @sa_std_process_wait(client, &slot)
+    c316 = call @chk(v316, 0)
+    cnt = add cnt, c316
+    !c316
+    s317 = load slot+0 as i64
+    c317 = call @chk(s317, 0)
+    cnt = add cnt, c317
+    !c317
+    !s317
+    argv = alloc 64
+    store argv+0, &PYB as ptr
+    store argv+8, 7 as u64
+    store argv+16, &DASHC as ptr
+    store argv+24, 2 as u64
+    store argv+32, &CLIENT as ptr
+    store argv+40, 1288 as u64
+    store argv+48, &MODE_NOCERT as ptr
+    store argv+56, 6 as u64
+    v318 = call @sa_std_process_spawn(&argv, 4, &slot)
+    c318 = call @chk(v318, 0)
+    cnt = add cnt, c318
+    !c318
+    client = load slot+0 as i64
+    v319 = call @sa_std_net_tcp_accept(listener, &slot)
+    c319 = call @chk(v319, 0)
+    cnt = add cnt, c319
+    !c319
+    stream = load slot+0 as i64
+    g320 = sgt stream, 0
+    c320 = call @chk(g320, 1)
+    cnt = add cnt, c320
+    !c320
+    !g320
+    store slot+0, 77 as i64
+    v321 = call @sa_std_tls_server_accept(ctxr, stream, &slot)
+    c321 = call @chk(v321, -100)
+    cnt = add cnt, c321
+    !c321
+    s322 = load slot+0 as i64
+    c322 = call @chk(s322, 0)
+    cnt = add cnt, c322
+    !c322
+    !s322
+    v323 = call @sa_std_close(stream)
+    c323 = call @chk(v323, 2)
+    cnt = add cnt, c323
+    !c323
+    v324 = call @sa_std_process_wait(client, &slot)
+    c324 = call @chk(v324, 0)
+    cnt = add cnt, c324
+    !c324
+    s325 = load slot+0 as i64
+    c325 = call @chk(s325, 0)
+    cnt = add cnt, c325
+    !c325
+    !s325
+    argv = alloc 64
+    store argv+0, &PYB as ptr
+    store argv+8, 7 as u64
+    store argv+16, &DASHC as ptr
+    store argv+24, 2 as u64
+    store argv+32, &CLIENT as ptr
+    store argv+40, 1288 as u64
+    store argv+48, &MODE_WRONG as ptr
+    store argv+56, 5 as u64
+    v326 = call @sa_std_process_spawn(&argv, 4, &slot)
+    c326 = call @chk(v326, 0)
+    cnt = add cnt, c326
+    !c326
+    client = load slot+0 as i64
+    v327 = call @sa_std_net_tcp_accept(listener, &slot)
+    c327 = call @chk(v327, 0)
+    cnt = add cnt, c327
+    !c327
+    stream = load slot+0 as i64
+    g328 = sgt stream, 0
+    c328 = call @chk(g328, 1)
+    cnt = add cnt, c328
+    !c328
+    !g328
+    store slot+0, 77 as i64
+    v329 = call @sa_std_tls_server_accept(ctxr, stream, &slot)
+    c329 = call @chk(v329, -100)
+    cnt = add cnt, c329
+    !c329
+    s330 = load slot+0 as i64
+    c330 = call @chk(s330, 0)
+    cnt = add cnt, c330
+    !c330
+    !s330
+    v331 = call @sa_std_close(stream)
+    c331 = call @chk(v331, 2)
+    cnt = add cnt, c331
+    !c331
+    v332 = call @sa_std_process_wait(client, &slot)
+    c332 = call @chk(v332, 0)
+    cnt = add cnt, c332
+    !c332
+    s333 = load slot+0 as i64
+    c333 = call @chk(s333, 0)
+    cnt = add cnt, c333
+    !c333
+    !s333
+    v334 = call @sa_std_tls_server_ctx_create(&CERTP, 24, &KEYP, 23, &slot)
+    c334 = call @chk(v334, 0)
+    cnt = add cnt, c334
+    !c334
+    ctxd = load slot+0 as i64
+    v335 = call @sa_std_tls_server_ctx_require_client_cert(ctxd, &np, 0)
+    c335 = call @chk(v335, 0)
+    cnt = add cnt, c335
+    !c335
+    argv = alloc 64
+    store argv+0, &PYB as ptr
+    store argv+8, 7 as u64
+    store argv+16, &DASHC as ptr
+    store argv+24, 2 as u64
+    store argv+32, &CLIENT as ptr
+    store argv+40, 1288 as u64
+    store argv+48, &MODE_NOCERT as ptr
+    store argv+56, 6 as u64
+    v336 = call @sa_std_process_spawn(&argv, 4, &slot)
+    c336 = call @chk(v336, 0)
+    cnt = add cnt, c336
+    !c336
+    client = load slot+0 as i64
+    v337 = call @sa_std_net_tcp_accept(listener, &slot)
+    c337 = call @chk(v337, 0)
+    cnt = add cnt, c337
+    !c337
+    stream = load slot+0 as i64
+    g338 = sgt stream, 0
+    c338 = call @chk(g338, 1)
+    cnt = add cnt, c338
+    !c338
+    !g338
+    store slot+0, 77 as i64
+    v339 = call @sa_std_tls_server_accept(ctxd, stream, &slot)
+    c339 = call @chk(v339, -100)
+    cnt = add cnt, c339
+    !c339
+    s340 = load slot+0 as i64
+    c340 = call @chk(s340, 0)
+    cnt = add cnt, c340
+    !c340
+    !s340
+    v341 = call @sa_std_close(stream)
+    c341 = call @chk(v341, 2)
+    cnt = add cnt, c341
+    !c341
+    v342 = call @sa_std_process_wait(client, &slot)
+    c342 = call @chk(v342, 0)
+    cnt = add cnt, c342
+    !c342
+    s343 = load slot+0 as i64
+    c343 = call @chk(s343, 0)
+    cnt = add cnt, c343
+    !c343
+    !s343
+    v344 = call @sa_std_tls_server_ctx_free(ctxm)
+    c344 = call @chk(v344, 0)
+    cnt = add cnt, c344
+    !c344
+    v345 = call @sa_std_tls_server_ctx_free(ctxm)
+    c345 = call @chk(v345, -22)
+    cnt = add cnt, c345
+    !c345
+    v346 = call @sa_std_tls_server_ctx_set_alpn(ctxm, &ALPN_OK, 12)
+    c346 = call @chk(v346, -22)
+    cnt = add cnt, c346
+    !c346
+    store slot+0, 77 as i64
+    v347 = call @sa_std_tls_server_accept(ctxm, 5, &slot)
+    c347 = call @chk(v347, -22)
+    cnt = add cnt, c347
+    !c347
+    s348 = load slot+0 as i64
+    c348 = call @chk(s348, 0)
+    cnt = add cnt, c348
+    !c348
+    !s348
+    v349 = call @sa_std_tls_server_ctx_free(ctxf)
+    c349 = call @chk(v349, 0)
+    cnt = add cnt, c349
+    !c349
+    v350 = call @sa_std_tls_server_ctx_free(ctxbroken)
+    c350 = call @chk(v350, 0)
+    cnt = add cnt, c350
+    !c350
+    v351 = call @sa_std_tls_server_ctx_free(ctxv)
+    c351 = call @chk(v351, 0)
+    cnt = add cnt, c351
+    !c351
+    v352 = call @sa_std_tls_server_ctx_free(ctxr)
+    c352 = call @chk(v352, 0)
+    cnt = add cnt, c352
+    !c352
+    v353 = call @sa_std_tls_server_ctx_free(ctxd)
+    c353 = call @chk(v353, 0)
+    cnt = add cnt, c353
+    !c353
+    v354 = call @sa_std_tls_server_ctx_free(ctxchain)
+    c354 = call @chk(v354, 0)
+    cnt = add cnt, c354
+    !c354
+    v355 = call @sa_std_close(listener)
+    c355 = call @chk(v355, 0)
+    cnt = add cnt, c355
+    !c355
+    !ctxm
+    !ctxchain
+    !ctxbroken
+    !ctxf
+    !ctxv
+    !ctxr
+    !ctxd
+    !listener
+    !stream
+    !sess
+    !client
+    !bh
+    !bp
+    !blen
+    !fh
+    !fp
+    !flen
+    !kh
+    !kp
+    !klen
+    !okh
+    !okp
+    !oklen
+    !chh
+    !chp
+    !chlen
+    !argv
+    !np
+    !slot
+    !slot2
+    !buf
+    done = eq cnt, 355
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !done
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}
+
 let udp_src = {|@const OK_MSG = utf8:"ok\n"
 @const ERR_MSG = utf8:"err\n"
 @const HOST4 = utf8:"127.0.0.1"
@@ -66367,6 +68451,33 @@ L_N:\n\
            with the buffer trio, config free always 0 and
            freed config connect -22; exact *) 
         ("tls1", tls1_src);
+        (* tls server core over loopback (RSA certs
+           generated by openssl in-program, python TLS
+           clients spawned per phase on 18281):
+           supported/status json exact bytes with the
+           family-scoped buffer trio (client trio
+           cross-checks), create_memory PEM-structural
+           -22 vs DER/mismatch -5, create_files load
+           failures -5 with mismatch deferred to
+           accept, ALPN csv validation, require client
+           cert path/default-bundle validation, version
+           bounds validation, accept unknown/negative/
+           bogus-fd, unknown-session io/close/json/
+           verify edges, echo with server-preference
+           ALPN and split reads, io edges (cap/len 0
+           and close_notify/dead read/write all -5),
+           garbage and TLS 1.2-only clients -5,
+           max-version-2 accept -1, broken-context
+           accept -5, mTLS success with peer chain
+           subject/issuer/CN/SAN/fingerprint shape,
+           no-cert and wrong-CA and default-bundle
+           no-cert accepts -100, ctx free lifecycle,
+           none of the family touching
+           sa_std_last_error; exact except negotiated
+           cipher choice (backend preference) and peer
+           fingerprint/serial/dates (fresh cert per
+           run), which are shape-checked *)
+        ("tls2", tls2_src);
         (* tcp options/timeout/peek/vectored/clone/raw-fd/
            send-file (the remaining sa_std_net_tcp_* names):
            options are bookkeeping remembered per bare
