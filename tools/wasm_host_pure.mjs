@@ -2730,5 +2730,339 @@ export function makePureEnv(H) {
     tmOutStr(outPtr, outLen, v.ts);
     return 0n;
   }
+  // ---- toml write layer (unit 52b; interp sa_toml set/push/
+  // remove/stringify) ----
+  // set_* replaces at path (intermediate tables created, inline
+  // tables descendable, arrays by numeric segment only),
+  // array_push_* appends creating the array when free, remove
+  // deletes a key or array element, stringify emits TOML that
+  // parse reads back. Mirrors interp toml_walk_parent et al.
+  const tmWalkParent = (root, segs, create) => {
+    let table = root, i = 0;
+    const n = segs.length;
+    while (i < n) {
+      const seg = segs[i];
+      const e = table.ttab.find(([k]) => k === seg);
+      if (!e) {
+        if (!create) return { notFound: true };
+        const t = tmNewTable(1);
+        table.ttab.push([seg, t]);
+        table = t; i++;
+      } else {
+        const entry = e[1];
+        if (entry.tk === 6 && i + 1 < n) {
+          const idx = tmParseIndex(segs[i + 1]);
+          if (idx === null || idx < 0n
+              || idx >= BigInt(entry.ta.length))
+            return { invalid: true };
+          const elem = entry.ta[Number(idx)];
+          if (elem.tk !== 7) return { invalid: true };
+          table = elem; i += 2;
+        } else if (entry.tk === 7) {
+          table = entry; i++;
+        } else return { invalid: true };
+      }
+    }
+    return { table };
+  };
+  const tmSetValue = (doc, path, value) => {
+    const segs = tmSplitPath(path);
+    if (segs.length === 0) return 1n;
+    const parentSegs = segs.slice(0, -1);
+    if (tmWalkParent(doc.root, parentSegs, false).invalid) return 1n;
+    const r = tmWalkParent(doc.root, parentSegs, true);
+    if (!r.table) return 1n;
+    const key = segs[segs.length - 1];
+    const e = r.table.ttab.find(([k]) => k === key);
+    if (e) e[1] = value;
+    else r.table.ttab.push([key, value]);
+    doc.ser = "";
+    return 0n;
+  };
+  const tmPushValue = (doc, path, value, isTable) => {
+    const segs = tmSplitPath(path);
+    if (segs.length === 0) return 1n;
+    const existing = tmResolve(doc.root, path);
+    if (existing && (existing.tk !== 6
+        || (existing.aot && !isTable))) return 1n;
+    const parentSegs = segs.slice(0, -1);
+    if (tmWalkParent(doc.root, parentSegs, false).invalid) return 1n;
+    const r = tmWalkParent(doc.root, parentSegs, true);
+    if (!r.table) return 1n;
+    const key = segs[segs.length - 1];
+    const e = r.table.ttab.find(([k]) => k === key);
+    if (e) e[1].ta.push(value);
+    else {
+      const arr = tmNewVal(6);
+      arr.aot = isTable;
+      arr.ta = [value];
+      r.table.ttab.push([key, arr]);
+    }
+    doc.ser = "";
+    return 0n;
+  };
+  const tmRemoveAt = (doc, path) => {
+    const segs = tmSplitPath(path);
+    if (segs.length === 0) return 1n;
+    const n = segs.length;
+    let table = doc.root, i = 0;
+    while (i + 1 < n) {
+      const seg = segs[i];
+      const e = table.ttab.find(([k]) => k === seg);
+      if (!e) return 3n;
+      const entry = e[1];
+      if (entry.tk === 7) { table = entry; i++; }
+      else if (entry.tk === 6) {
+        const idx = tmParseIndex(segs[i + 1]);
+        if (idx === null || idx < 0n
+            || idx >= BigInt(entry.ta.length)) return 3n;
+        if (i + 2 === n) {
+          entry.ta.splice(Number(idx), 1);
+          doc.ser = "";
+          return 0n;
+        }
+        const elem = entry.ta[Number(idx)];
+        if (elem.tk !== 7) return 3n;
+        table = elem; i += 2;
+      } else return 3n;
+    }
+    const key = segs[segs.length - 1];
+    const at = table.ttab.findIndex(([k]) => k === key);
+    if (at < 0) return 3n;
+    table.ttab.splice(at, 1);
+    doc.ser = "";
+    return 0n;
+  };
+  const tmIsBareKey = (key) => key !== ""
+    && [...key].every((c) => (c >= "A" && c <= "Z")
+      || (c >= "a" && c <= "z") || (c >= "0" && c <= "9")
+      || c === "_" || c === "-");
+  const tmWriteEscaped = (out, s) => {
+    const hexd = "0123456789ABCDEF";
+    for (const c of s) {
+      if (c === '"') out.push('\\"');
+      else if (c === "\\") out.push("\\\\");
+      else if (c === "\b") out.push("\\b");
+      else if (c === "\t") out.push("\\t");
+      else if (c === "\n") out.push("\\n");
+      else if (c === "\f") out.push("\\f");
+      else if (c === "\r") out.push("\\r");
+      else {
+        const code = c.charCodeAt(0);
+        if (code < 0x20 || code === 0x7f)
+          out.push("\\u00" + hexd[(code >> 4) & 15] + hexd[code & 15]);
+        else out.push(c);
+      }
+    }
+  };
+  const tmWriteKey = (out, key) => {
+    if (tmIsBareKey(key)) out.push(key);
+    else { out.push('"'); tmWriteEscaped(out, key); out.push('"'); }
+  };
+  // interp json_f64_text: shortest round-trip digits, plain
+  // notation; non-finite handled by caller
+  const tmF64Text = (v) => {
+    if (!Number.isFinite(v)) return null;
+    const neg = Object.is(v, -0) || v < 0;
+    const av = Math.abs(v);
+    let etxt = null;
+    for (let ndig = 1; ndig <= 17; ndig++) {
+      const txt = av.toExponential(ndig - 1);
+      if (Number(txt) === av) { etxt = txt; break; }
+    }
+    if (etxt === null) etxt = av.toExponential(16);
+    const [mant, expS] = etxt.split("e");
+    const exp10 = parseInt(expS, 10);
+    let digits = mant.replace(".", "");
+    while (digits.length > 1 && digits.endsWith("0"))
+      digits = digits.slice(0, -1);
+    const n = digits.length;
+    let body;
+    if (exp10 >= n - 1) body = digits + "0".repeat(exp10 - (n - 1));
+    else if (exp10 >= 0)
+      body = digits.slice(0, exp10 + 1) + "."
+        + digits.slice(exp10 + 1);
+    else body = "0." + "0".repeat(-exp10 - 1) + digits;
+    return (neg ? "-" : "") + body;
+  };
+  const tmWriteFloat = (out, v) => {
+    if (Number.isNaN(v)) { out.push("nan"); return; }
+    if (v === Infinity) { out.push("inf"); return; }
+    if (v === -Infinity) { out.push("-inf"); return; }
+    const text = tmF64Text(v);
+    if (text === null) { out.push("nan"); return; }
+    out.push(text);
+    if (!text.includes(".") && !text.includes("e")
+        && !text.includes("E")) out.push(".0");
+  };
+  const tmWriteValue = (out, v) => {
+    switch (v.tk) {
+      case 1:
+        out.push('"'); tmWriteEscaped(out, v.ts); out.push('"');
+        break;
+      case 5: out.push(v.ts); break;
+      case 2: out.push(v.ti.toString()); break;
+      case 3: tmWriteFloat(out, v.tf); break;
+      case 4: out.push(v.tb ? "true" : "false"); break;
+      case 6:
+        out.push("[");
+        v.ta.forEach((item, idx) => {
+          if (idx > 0) out.push(", ");
+          tmWriteValue(out, item);
+        });
+        out.push("]");
+        break;
+      case 7:
+        out.push("{");
+        v.ttab.forEach(([k, item], idx) => {
+          if (idx > 0) out.push(",");
+          out.push(" ");
+          tmWriteKey(out, k);
+          out.push(" = ");
+          tmWriteValue(out, item);
+        });
+        if (v.ttab.length > 0) out.push(" ");
+        out.push("}");
+        break;
+      default: break;
+    }
+  };
+  const tmChildPrefix = (prefix, key) => {
+    const out = [];
+    tmWriteKey(out, key);
+    const seg = out.join("");
+    return prefix === "" ? seg : prefix + "." + seg;
+  };
+  const tmWriteTable = (out, table, prefix) => {
+    for (const [k, v] of table.ttab) {
+      if (v.tk !== 7 && !(v.tk === 6 && v.aot)) {
+        tmWriteKey(out, k);
+        out.push(" = ");
+        tmWriteValue(out, v);
+        out.push("\n");
+      }
+    }
+    for (const [k, v] of table.ttab) {
+      if (v.tk === 7) {
+        const p = tmChildPrefix(prefix, k);
+        out.push("[", p, "]\n");
+        tmWriteTable(out, v, p);
+      }
+    }
+    for (const [k, v] of table.ttab) {
+      if (v.tk === 6 && v.aot) {
+        const p = tmChildPrefix(prefix, k);
+        for (const elem of v.ta) {
+          if (elem.tk === 7) {
+            out.push("[[", p, "]]\n");
+            tmWriteTable(out, elem, p);
+          }
+        }
+      }
+    }
+  };
+  const tmStringifyDoc = (doc) => {
+    const out = [];
+    tmWriteTable(out, doc.root, "");
+    return out.join("");
+  };
+  // write-side prologue: handle first, then path/value null checks
+  const tmDocWrite = (h, pathPtr, pathLen, valPtr, valLen) => {
+    const doc = tmDocs.get(tmKey(h));
+    if (!doc) return { code: 2n };
+    if (tmToInt(pathLen) > 0 && pathPtr === 0n) return { code: 1n };
+    if (valPtr !== undefined && tmToInt(valLen) > 0
+        && valPtr === 0n) return { code: 1n };
+    try {
+      const r = { doc, path: tmRead(pathPtr, pathLen) };
+      if (valPtr !== undefined) r.raw = tmRead(valPtr, valLen);
+      return r;
+    } catch { return { code: 1n }; }
+  };
+  const tmSetString = (kind) => (h, p, pl, vp, vl) => {
+    const r = tmDocWrite(h, p, pl, vp, vl);
+    if (r.code) return r.code;
+    const v = tmNewVal(kind); v.ts = r.raw;
+    return tmSetValue(r.doc, r.path, v);
+  };
+  const tmPushString = (kind) => (h, p, pl, vp, vl) => {
+    const r = tmDocWrite(h, p, pl, vp, vl);
+    if (r.code) return r.code;
+    const v = tmNewVal(kind); v.ts = r.raw;
+    return tmPushValue(r.doc, r.path, v, false);
+  };
+  const tmScalarVal = (kind, raw) => {
+    const v = tmNewVal(kind);
+    if (kind === 2) v.ti = BigInt(raw);
+    else if (kind === 3) v.tf = raw;
+    else v.tb = BigInt.asUintN(32, BigInt(raw)) !== 0n;
+    return v;
+  };
+  const tmSetScalar = (kind) => (h, p, pl, raw) => {
+    const r = tmDocWrite(h, p, pl);
+    if (r.code) return r.code;
+    return tmSetValue(r.doc, r.path, tmScalarVal(kind, raw));
+  };
+  const tmPushScalar = (kind) => (h, p, pl, raw) => {
+    const r = tmDocWrite(h, p, pl);
+    if (r.code) return r.code;
+    return tmPushValue(r.doc, r.path, tmScalarVal(kind, raw), false);
+  };
+  Object.assign(env, {
+    sa_toml_set_string: tmSetString(1),
+    sa_toml_set_datetime: tmSetString(5),
+    sa_toml_array_push_string: tmPushString(1),
+    sa_toml_array_push_datetime: tmPushString(5),
+    sa_toml_set_i64: tmSetScalar(2),
+    sa_toml_set_f64: tmSetScalar(3),
+    sa_toml_set_bool: tmSetScalar(4),
+    sa_toml_array_push_i64: tmPushScalar(2),
+    sa_toml_array_push_f64: tmPushScalar(3),
+    sa_toml_array_push_bool: tmPushScalar(4),
+    sa_toml_set_table(h, p, pl) {
+      const r = tmDocWrite(h, p, pl);
+      if (r.code) return r.code;
+      const segs = tmSplitPath(r.path);
+      if (segs.length === 0) return 1n;
+      const parentSegs = segs.slice(0, -1);
+      if (tmWalkParent(r.doc.root, parentSegs, false).invalid)
+        return 1n;
+      const w = tmWalkParent(r.doc.root, parentSegs, true);
+      if (!w.table) return 1n;
+      const key = segs[segs.length - 1];
+      const e = w.table.ttab.find(([k]) => k === key);
+      if (e) {
+        if (e[1].tk !== 7) return 1n;
+        r.doc.ser = "";
+        return 0n;
+      }
+      w.table.ttab.push([key, tmNewTable(1)]);
+      r.doc.ser = "";
+      return 0n;
+    },
+    sa_toml_array_push_table(h, p, pl) {
+      const r = tmDocWrite(h, p, pl);
+      if (r.code) return r.code;
+      const t = tmNewTable(2);
+      t.header = true;
+      return tmPushValue(r.doc, r.path, t, true);
+    },
+    sa_toml_remove(h, p, pl) {
+      const r = tmDocWrite(h, p, pl);
+      if (r.code) return r.code;
+      return tmRemoveAt(r.doc, r.path);
+    },
+    sa_toml_stringify(h, outPtr, outLen) {
+      if (outPtr === 0n || outLen === 0n) return 1n;
+      storeU64(outPtr, 0n);
+      storeU64(outLen, 0n);
+      const doc = tmDocs.get(tmKey(h));
+      if (!doc) return 2n;
+      const text = tmStringifyDoc(doc);
+      doc.ser = text;
+      tmOutStr(outPtr, outLen, text);
+      return 0n;
+    },
+  });
   return env;
 }
