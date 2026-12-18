@@ -290,7 +290,7 @@ const loadNet = () => {
     fsFiles, FS,
   }));
 };
-const NET_NAME = /^(sa_http_|sa_net_|sa_netx_|sa_std_(?!compress_|multipart_|process_))/;
+const NET_NAME = /^(sa_http_|sa_net_|sa_netx_|sa_mysql_|sa_std_(?!compress_|multipart_|process_))/;
 // Pure names (unit 29): http2 pure + quic/http3 missing-library
 // surface; http2 client_request stays net (real h2c connection).
 const PURE_NAME = /^(sa_ts_|sa_cookie_|sa_std_(quic_|http3_|http2_(?!client_request)|ws_(accept_key|frame_|unmask|client_(supported|status_json|buffer_))|tui_))/;

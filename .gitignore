@@ -26,3 +26,4 @@ bear_sysfile_test.txt
 !examples/ws_echo_server.mjs
 !tools/wasm_dtls_bridge.cjs
 !examples/dtls_client.mjs
+!examples/mysql_fake_server.mjs

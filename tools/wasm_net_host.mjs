@@ -4936,6 +4936,313 @@ export function makeNetEnv(H) {
     sa_std_tls_shaped_hello_ja4: tlsShapedHello("ja4"),
   });
 
+  // ---- unit 51: sa_mysql family (wire protocol v10 client) ----
+  // Semantics mirror interp mysql dispatch: status 0 ok, -1
+  // unsupported (local infile), -5 io, -22 invalid, -101 server
+  // ERR (errno/sqlstate/message recorded on the conn), -102
+  // protocol/dead, -103 caching_sha2 full auth, -104 unsupported
+  // auth plugin; out handle slots zeroed first where interp does,
+  // and a failed connect still registers the (dead) conn handle
+  // so errno/version/connection_id stay readable. Real TCP rides
+  // the bridge worker stream ops; interp's 10s socket timeouts
+  // become a 10s cap per bridge read.
+  const myConns = new Map();    // h -> conn
+  const myStmts = new Map();    // h -> stmt (51c)
+  const myResults = new Map();  // h -> result (51b)
+  const MY_PROTO = { my: "proto" };
+  const MY_SERVER = { my: "server" };
+  const MY_UNSUPPORTED = { my: "unsupported" };
+  const MY_IO = { my: "io" };
+  const myInt = (v) => Number(BigInt.asIntN(63, v));
+  const mySlice = (ptr, len) => {
+    const n = myInt(len);
+    if (n < 0 || (n > 0 && ptr === 0n)) return null;
+    return memBytes(ptr, n);
+  };
+  const myOutStr = (buf, ptrOut, lenOut) => {
+    if (ptrOut === 0n || lenOut === 0n) return -22n;
+    storePtrLen(ptrOut, lenOut, buf);
+    return 0n;
+  };
+  const myReadExact = (c, n) => {
+    const r = readerOf(c.id);
+    while (r.buf.length < n) {
+      let more;
+      try { more = readMore(c.id, 10000); } catch { throw MY_IO; }
+      if (!more) throw MY_IO;
+    }
+    const out = r.buf.subarray(0, n);
+    r.buf = r.buf.subarray(n);
+    return out;
+  };
+  const myWritePacket = (c, payload) => {
+    let rest = payload;
+    for (;;) {
+      const chunk = Math.min(rest.length, 0xffffff);
+      const hdr = Buffer.alloc(4);
+      hdr.writeUIntLE(chunk, 0, 3);
+      hdr[3] = c.seq;
+      c.seq = (c.seq + 1) & 0xff;
+      try {
+        streamWriteAll(c.id, hdr);
+        if (chunk > 0) streamWriteAll(c.id, rest.subarray(0, chunk));
+      } catch { throw MY_IO; }
+      rest = rest.subarray(chunk);
+      if (chunk !== 0xffffff) break;
+    }
+  };
+  const myReadPacket = (c) => {
+    const parts = [];
+    for (;;) {
+      const hdr = myReadExact(c, 4);
+      const len = hdr.readUIntLE(0, 3);
+      if (hdr[3] !== c.seq) { c.dead = true; throw MY_PROTO; }
+      c.seq = (c.seq + 1) & 0xff;
+      parts.push(myReadExact(c, len));
+      if (len !== 0xffffff) break;
+    }
+    return Buffer.concat(parts);
+  };
+  const myRecordError = (c, p) => {
+    if (p.length < 3) {
+      c.errno = 0; c.sqlstate = "HY000"; c.errmsg = Buffer.alloc(0);
+      return;
+    }
+    c.errno = p[1] | (p[2] << 8);
+    if (p.length >= 9 && p[3] === 0x23) {
+      const st = p.subarray(4, 9).toString("latin1");
+      const valid = st !== "00000" && /^[0-9A-Z]{5}$/.test(st);
+      c.sqlstate = valid ? st : "HY000";
+      c.errmsg = p.subarray(9);
+    } else {
+      c.sqlstate = "HY000";
+      c.errmsg = p.length > 3 && p[3] === 0x23
+        ? Buffer.alloc(0) : p.subarray(3);
+    }
+  };
+  const myClearError = (c) => {
+    c.errno = 0; c.sqlstate = "00000"; c.errmsg = Buffer.alloc(0);
+  };
+  const myAuthToken = (plugin, password, salt) => {
+    if (password.length === 0) return Buffer.alloc(0);
+    const digest = (algo, parts) => {
+      const h = createHash(algo);
+      for (const part of parts) h.update(part);
+      return h.digest();
+    };
+    if (plugin === "mysql_native_password") {
+      const s1 = digest("sha1", [password]);
+      const s2 = digest("sha1", [s1]);
+      const mask = digest("sha1", [salt, s2]);
+      return Buffer.from(s1.map((x, i) => x ^ mask[i]));
+    }
+    const s1 = digest("sha256", [password]);
+    const s2 = digest("sha256", [s1]);
+    const mask = digest("sha256", [s2, salt]);
+    return Buffer.from(s1.map((x, i) => x ^ mask[i]));
+  };
+  Object.assign(env, {
+    sa_mysql_supported(out) {
+      if (out === 0n) return -22n;
+      storeU32(out, 1);
+      return 0n;
+    },
+    sa_mysql_connect(hptr, hlen, portV, uptr, ulen, pptr, plen,
+                     dptr, dlen, out) {
+      if (out === 0n) return -22n;
+      storeU64(out, 0n);
+      const port = myInt(portV);
+      const host = mySlice(hptr, hlen), user = mySlice(uptr, ulen);
+      const password = mySlice(pptr, plen), database = mySlice(dptr, dlen);
+      if (!host || !user || !password || !database ||
+          host.length === 0 || user.length === 0 ||
+          host.includes(0) || user.includes(0) || database.includes(0) ||
+          port <= 0 || port > 65535)
+        return -22n;
+      const c = { id: null, dead: true, seq: 0, version: Buffer.alloc(0),
+                  connId: 0, status: 0, errno: 0, sqlstate: "00000",
+                  errmsg: Buffer.alloc(0) };
+      const h = allocHandle();
+      myConns.set(h, c);
+      storeU64(out, BigInt(h));
+      try {
+        const r = rpc({ op: "connect",
+                        host: host.toString("utf8"), port }, 10000);
+        if (r.error) throw MY_IO;
+        c.id = r.id;
+        c.dead = false;
+        c.seq = 0;
+        const hs = myReadPacket(c);
+        if (hs.length > 0 && hs[0] === 0xff) {
+          myRecordError(c, hs);
+          c.dead = true;
+          return -101n;
+        }
+        // parse HandshakeV10 (interp order/bounds)
+        let pos = 1;
+        const verEnd = hs.indexOf(0, pos);
+        if (verEnd < 0) throw MY_PROTO;
+        c.version = hs.subarray(pos, verEnd);
+        pos = verEnd + 1;
+        if (pos + 31 > hs.length) throw MY_PROTO;
+        c.connId = hs.readUInt32LE(pos);
+        pos += 4;
+        const salt1 = hs.subarray(pos, pos + 8);
+        pos += 9;
+        const capLo = hs.readUInt16LE(pos);
+        pos += 2 + 1 + 2;
+        const capHi = hs.readUInt16LE(pos);
+        pos += 2;
+        const caps = capLo | (capHi << 16);
+        const authDataLen = hs[pos];
+        pos += 1 + 10;
+        const part2Len = (caps & 0x8000) !== 0
+          ? Math.max(13, authDataLen > 8 ? authDataLen - 8 : 0) : 0;
+        if (pos + part2Len > hs.length) throw MY_PROTO;
+        const copy2 = Math.min(part2Len, 12);
+        const eff2 = copy2 > 0 && hs[pos + copy2 - 1] === 0
+          ? copy2 - 1 : copy2;
+        let salt = Buffer.concat([salt1, hs.subarray(pos, pos + eff2)]);
+        pos += part2Len;
+        let plugin = "mysql_native_password";
+        if ((caps & 0x80000) !== 0 && pos < hs.length) {
+          const e = hs.indexOf(0, pos);
+          plugin = hs.subarray(pos, e < 0 ? hs.length : e)
+            .toString("latin1");
+        }
+        if (plugin !== "mysql_native_password" &&
+            plugin !== "caching_sha2_password") {
+          c.dead = true;
+          return -104n;
+        }
+        const baseCaps =
+          (0x1 | 0x4 | 0x200 | 0x2000 | 0x8000 | 0x80000) & caps;
+        const outCaps = baseCaps | 0x200 | 0x8000 | 0x80000 |
+          (database.length > 0 ? 0x8 : 0);
+        const token = myAuthToken(plugin, password, salt);
+        const head = Buffer.alloc(32);
+        head.writeUInt32LE(outCaps >>> 0, 0);
+        head[8] = 45;
+        myWritePacket(c, Buffer.concat([
+          head, user, Buffer.from([0, token.length]), token,
+          ...(database.length > 0
+              ? [database, Buffer.from([0])] : []),
+          Buffer.from(plugin + "\0", "latin1"),
+        ]));
+        let switched = false, fastDone = false, msgs = 0;
+        for (;;) {
+          if (++msgs > 8) throw MY_PROTO;
+          const resp = myReadPacket(c);
+          if (resp.length === 0) throw MY_PROTO;
+          if (resp[0] === 0x00) return 0n;
+          if (resp[0] === 0xff) {
+            myRecordError(c, resp);
+            return -101n;
+          }
+          if (resp[0] === 0xfe) {
+            if (switched) throw MY_PROTO;
+            switched = true;
+            const nameEnd = resp.indexOf(0, 1);
+            if (nameEnd < 0) throw MY_PROTO;
+            const name = resp.subarray(1, nameEnd).toString("latin1");
+            if (name !== "mysql_native_password" &&
+                name !== "caching_sha2_password") {
+              c.dead = true;
+              return -104n;
+            }
+            plugin = name;
+            let ns = resp.subarray(nameEnd + 1);
+            if (ns.length > 0 && ns[ns.length - 1] === 0)
+              ns = ns.subarray(0, ns.length - 1);
+            if (ns.length > 20) throw MY_PROTO;
+            salt = ns;
+            myWritePacket(c, myAuthToken(plugin, password, salt));
+            continue;
+          }
+          if (resp[0] === 0x01) {
+            if (plugin !== "caching_sha2_password" || resp.length < 2)
+              throw MY_PROTO;
+            if (resp[1] === 0x03) {
+              if (fastDone) throw MY_PROTO;
+              fastDone = true;
+              continue;
+            }
+            if (resp[1] === 0x04) {
+              c.dead = true;
+              return -103n;
+            }
+            throw MY_PROTO;
+          }
+          throw MY_PROTO;
+        }
+      } catch (e) {
+        c.dead = true;
+        return e === MY_PROTO ? -102n : -5n;
+      }
+    },
+    sa_mysql_close(h) {
+      const c = myConns.get(Number(h));
+      if (!c) return -22n;
+      if (!c.dead && c.id !== null) {
+        c.seq = 0;
+        try { myWritePacket(c, Buffer.from([0x01])); } catch {}
+      }
+      if (c.id !== null) closeConn(c.id);
+      myConns.delete(Number(h));
+      for (const [k, st] of myStmts)
+        if (st.conn === Number(h)) myStmts.delete(k);
+      for (const [k, r] of myResults)
+        if (r.conn === Number(h)) myResults.delete(k);
+      return 0n;
+    },
+    sa_mysql_ping(h) {
+      const c = myConns.get(Number(h));
+      if (!c) return -22n;
+      if (c.dead) return -102n;
+      myClearError(c);
+      try {
+        c.seq = 0;
+        myWritePacket(c, Buffer.from([0x0e]));
+        const pkt = myReadPacket(c);
+        if (pkt.length > 0 && pkt[0] === 0xff) {
+          myRecordError(c, pkt);
+          return -101n;
+        }
+        if (pkt.length === 0 || pkt[0] !== 0x00) {
+          c.dead = true;
+          return -102n;
+        }
+        return 0n;
+      } catch (e) {
+        c.dead = true;
+        return e === MY_PROTO ? -102n : -5n;
+      }
+    },
+    sa_mysql_errno(h) {
+      const c = myConns.get(Number(h));
+      return BigInt(c ? c.errno : 0);
+    },
+    sa_mysql_sqlstate(h, ptrOut, lenOut) {
+      const c = myConns.get(Number(h));
+      if (!c) return -22n;
+      return myOutStr(Buffer.from(c.sqlstate, "latin1"), ptrOut, lenOut);
+    },
+    sa_mysql_error_message(h, ptrOut, lenOut) {
+      const c = myConns.get(Number(h));
+      if (!c) return -22n;
+      return myOutStr(c.errmsg, ptrOut, lenOut);
+    },
+    sa_mysql_server_version(h, ptrOut, lenOut) {
+      const c = myConns.get(Number(h));
+      if (!c) return -22n;
+      return myOutStr(c.version, ptrOut, lenOut);
+    },
+    sa_mysql_connection_id(h) {
+      const c = myConns.get(Number(h));
+      return BigInt(c ? c.connId : 0);
+    },
+  });
+
   // ---- unit 43: sa_std_ssh family (client/sftp/server) ----
   // Semantics mirror interp ssh dispatch: status 0 ok, 1 invalid,
   // 2 bad handle, 3 not found, 4 access denied, 6 io, 7 net,
