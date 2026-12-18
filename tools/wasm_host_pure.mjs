@@ -5890,6 +5890,20 @@ export function makePureEnv(H) {
       } catch { return 0n; }
     },
   });
+  // ---- str_is_ascii (unit 76c; interp sa_str_is_ascii) ----
+  // All bytes <= 0x7F -> 1 else 0; len <= 0 empty -> 1 even
+  // for null ptr; null/bad ptr len > 0 -> 0 (interp
+  // catch-all).
+  Object.assign(env, {
+    sa_str_is_ascii(ptr, len) {
+      try {
+        const s = suBytes(ptr, len);
+        for (let i = 0; i < s.length; i++)
+          if (s[i] > 0x7F) return 0n;
+        return 1n;
+      } catch { return 0n; }
+    },
+  });
   // ---- string_last family (unit 70b; interp sa_string_last_*) ----
   // last_index_of mirrors str_last_index_of_impl: start =
   // min(from, hay_len); empty needle returns start (negative

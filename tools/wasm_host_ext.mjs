@@ -445,6 +445,23 @@ export function makeExtEnv(H) {
         : Buffer.isBuffer(v) ? v.length : Buffer.byteLength(v));
     },
     sa_fmt_buffer_free(h) { handles.delete(Number(h)); return 0n; },
+    // unit 76c fmt_buffer_write_to: absent buffer -> 2;
+    // wh 1 stdout / 2 stderr write-all, wh 0 -> 2, other
+    // wh -> 2 (interp resolves via net table; ext has no
+    // net table, disclosed like term_raw). Write error
+    // -> 6 (interp Unix_error arm).
+    sa_fmt_buffer_write_to(bh, wh) {
+      const v = handles.get(Number(bh));
+      if (v === undefined) return 2n;
+      if (wh !== 1n && wh !== 2n) return 2n;
+      const buf = Buffer.isBuffer(v) ? v : Buffer.from(v, "utf8");
+      try {
+        let off = 0;
+        while (off < buf.length)
+          off += FS().writeSync(Number(wh), buf, off, buf.length - off);
+        return 0n;
+      } catch { return 6n; }
+    },
     // string_from family (unit 64b; interp fmt_new handles).
     // char_code takes the low byte only (single raw byte, may be
     // invalid UTF-8); code_point maps out-of-range/surrogate to
