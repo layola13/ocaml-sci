@@ -5606,6 +5606,145 @@ export function makeNetEnv(H) {
     },
   });
 
+  // unit 51c: prepare + stmt binds/execute/close (binary rows)
+  const myBind = (kind) => (h, idx, v, vlen) => {
+    const st = myStmts.get(Number(h));
+    if (!st) return -22n;
+    const i = myInt(idx);
+    if (i < 0 || i >= st.binds.length) return -22n;
+    let binding;
+    if (kind === "null") binding = { kind };
+    else if (kind === "bytes") {
+      const s = mySlice(v, vlen);
+      if (!s) return -22n;
+      binding = { kind, v: s };
+    } else binding = { kind, v };
+    st.binds[i] = binding;
+    return 0n;
+  };
+  Object.assign(env, {
+    sa_mysql_prepare(h, sptr, slen, out) {
+      if (out === 0n) return -22n;
+      storeU64(out, 0n);
+      const c = myConns.get(Number(h));
+      if (!c) return -22n;
+      if (c.dead) return -102n;
+      const sql = mySlice(sptr, slen);
+      if (!sql || sql.length === 0) return -22n;
+      try {
+        myClearError(c);
+        c.seq = 0;
+        myWritePacket(c, Buffer.concat([Buffer.from([0x16]), sql]));
+        const first = myReadPacket(c);
+        if (first.length === 0) throw MY_PROTO;
+        if (first[0] === 0xff) {
+          myRecordError(c, first);
+          throw MY_SERVER;
+        }
+        if (first[0] !== 0x00 || first.length < 12) throw MY_PROTO;
+        const stmtId = first.readUInt32LE(1);
+        const numColumns = first.readUInt16LE(5);
+        const numParams = first.readUInt16LE(7);
+        const drainDefs = (n) => {
+          for (let i = 0; i < n; i++) {
+            const pkt = myReadPacket(c);
+            if (pkt.length > 0 && pkt[0] === 0xff) {
+              myRecordError(c, pkt);
+              throw MY_SERVER;
+            }
+          }
+          if (n > 0) {
+            const pkt = myReadPacket(c);
+            if (!myIsEof(pkt)) throw MY_PROTO;
+          }
+        };
+        drainDefs(numParams);
+        drainDefs(numColumns);
+        const sh = allocHandle();
+        myStmts.set(sh, { conn: Number(h), stmtId,
+                          binds: Array.from({ length: numParams },
+                                            () => ({ kind: "null" })) });
+        storeU64(out, BigInt(sh));
+        return 0n;
+      } catch (e) {
+        if (e === MY_SERVER) return -101n;
+        c.dead = true;
+        return e === MY_PROTO ? -102n : -5n;
+      }
+    },
+    sa_mysql_stmt_bind_null: myBind("null"),
+    sa_mysql_stmt_bind_i64: myBind("i64"),
+    sa_mysql_stmt_bind_u64: myBind("u64"),
+    sa_mysql_stmt_bind_f64: myBind("f64"),
+    sa_mysql_stmt_bind_bytes: myBind("bytes"),
+    sa_mysql_stmt_param_count(h) {
+      const st = myStmts.get(Number(h));
+      return BigInt(st ? st.binds.length : 0);
+    },
+    sa_mysql_stmt_execute(h, out) {
+      if (out === 0n) return -22n;
+      storeU64(out, 0n);
+      const st = myStmts.get(Number(h));
+      if (!st) return -22n;
+      const c = myConns.get(st.conn);
+      if (!c) return -22n;
+      if (c.dead) return -102n;
+      const n = st.binds.length;
+      const head = Buffer.alloc(1 + 4 + 1 + 4);
+      head[0] = 0x17;
+      head.writeUInt32LE(st.stmtId, 1);
+      head[5] = 0;
+      head.writeUInt32LE(1, 6);
+      const bitmap = Buffer.alloc(Math.floor((n + 7) / 8));
+      st.binds.forEach((b, i) => {
+        if (b.kind === "null")
+          bitmap[Math.floor(i / 8)] |= 1 << (i % 8);
+      });
+      const types = [];
+      const values = [];
+      for (const b of st.binds) {
+        const [t, unsigned] =
+          b.kind === "null" ? [6, 0]
+          : b.kind === "i64" ? [8, 0]
+          : b.kind === "u64" ? [8, 0x80]
+          : b.kind === "f64" ? [5, 0] : [253, 0];
+        types.push(Buffer.from([t, unsigned]));
+        if (b.kind === "i64" || b.kind === "u64") {
+          const buf = Buffer.alloc(8);
+          buf.writeBigUInt64LE(BigInt.asUintN(64, b.v));
+          values.push(buf);
+        } else if (b.kind === "f64") {
+          const buf = Buffer.alloc(8);
+          buf.writeDoubleLE(b.v);
+          values.push(buf);
+        } else if (b.kind === "bytes") {
+          values.push(myPutLenenc(BigInt(b.v.length)), b.v);
+        }
+      }
+      try {
+        const rh = myRunCommand(c, st.conn, Buffer.concat([
+          head, bitmap, Buffer.from([0x01]), ...types, ...values,
+        ]), true);
+        storeU64(out, BigInt(rh));
+        return 0n;
+      } catch (e) { return myCmdError(c, e); }
+    },
+    sa_mysql_stmt_close(h) {
+      const st = myStmts.get(Number(h));
+      if (!st) return -22n;
+      const c = myConns.get(st.conn);
+      if (c && !c.dead) {
+        c.seq = 0;
+        const payload = Buffer.alloc(5);
+        payload[0] = 0x19;
+        payload.writeUInt32LE(st.stmtId, 1);
+        try { myWritePacket(c, payload); } catch {}
+      }
+      myStmts.delete(Number(h));
+      return 0n;
+    },
+  });
+
   // ---- unit 43: sa_std_ssh family (client/sftp/server) ----
   // Semantics mirror interp ssh dispatch: status 0 ok, 1 invalid,
   // 2 bad handle, 3 not found, 4 access denied, 6 io, 7 net,

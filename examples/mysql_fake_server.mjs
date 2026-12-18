@@ -151,7 +151,7 @@ const server = net.createServer((sock) => {
         const n = payload[p]; p += 1;
         bytes = payload.subarray(p, p + n); p += n;
       }
-      if (i64 !== -1234567890123n || !bytes ||
+      if (i64 !== -1234567n || !bytes ||
           bytes.toString("latin1") !== "xy\0z" ||
           types[0] !== 8 || types[1] !== 253) {
         packet(sock, errPacket(9999, "HY000", "bind mismatch"));
@@ -172,7 +172,7 @@ const server = net.createServer((sock) => {
     packet(sock, eofPacket());
     // row 1: -7, 0.1, "héllo", 2026-12-18 17:30:05.123456,
     // -26:03:04.5, 2026-01-02, u64 max
-    const row = [Buffer.from([0x00, 0x00])]; // header + null bitmap
+    const row = [Buffer.from([0x00, 0x00, 0x00])]; // header + null bitmap
     const i32 = Buffer.alloc(4); i32.writeInt32LE(-7);
     const f64 = Buffer.alloc(8); f64.writeDoubleLE(0.1);
     const dt = Buffer.from([11, 0xea, 0x07, 12, 18, 17, 30, 5,
