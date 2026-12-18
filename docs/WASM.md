@@ -1417,3 +1417,24 @@ in-process 平
 契约项仍等裁决。
 详见
 RESULT-WASM-UNIT89.md。
+
+## unit90 net bridge
+
+rpc 唤醒 postMessage
+替 1ms 轮询：rpc_noop
+1.22→0.15ms，pingpong64
+4.5→0.15ms。SAB 二进制
+旁路（data >8KiB 原始
+字节，host 仍 base64）：
+512K write+read
+11-15→2.8-3.1ms，bulk
+1MiB →66-72MBps。
+启动地板：worker
+isolate boot 73ms
+（requires 免费），
+eager spawn 已重叠
+net import；再提前
+只省 ~2-3ms 不取。
+契约项仍等裁决。
+详见
+RESULT-WASM-UNIT90.md。
