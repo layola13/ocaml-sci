@@ -982,7 +982,9 @@ let emit_alloc_gen ctx b dst size size_slot =
   (match folded with
    | Some folded -> i64_const b folded; set_local b ctx.tmp_local
    | None -> ());
-  i64_const b 0L; set_reg ctx b dst;
+  (* unit 37: no dst = 0 initializer -- the bump condition below
+     tests cur (0 exactly when the search found no fit), and
+     every path sets dst before it is read *)
   i64_const b 0L; set_local b prev;
   (* block search_done / loop search: first fit over the
      address-ordered free list *)
@@ -1029,8 +1031,8 @@ let emit_alloc_gen ctx b dst size size_slot =
   byte b 0x0c; uleb_int b 0 (* br search *);
   byte b 0x0b (* end loop *);
   byte b 0x0b (* end block *);
-  (* dst=0 -> bump *)
-  emit_reg_as ctx b dst WI64; byte b 0x50;
+  (* cur=0 (no fit found) -> bump *)
+  get_local b cur; byte b 0x50;
   byte b 0x04; byte b 0x40;
   global_get b 0; set_local b blk;
   global_get b 0; i64_const b 16L; byte b 0x7c;
