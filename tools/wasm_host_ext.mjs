@@ -4,6 +4,10 @@
 // (~20KB, ~0.5ms). Loaded lazily on first call to a name the core
 // env does not provide, same mechanism as the net host (unit 18).
 // H: shared core helpers/state from wasm_run.mjs.
+import { createRequire } from "node:module";
+const require = createRequire(import.meta.url);
+let cpMod = null;
+const CP = () => (cpMod ??= require("node:child_process"));
 export function makeExtEnv(H) {
   const { memBytes, memStr, hostAlloc, storeU64, storeU32, loadU64,
           loadU32, writeOut, callEntry, sleepMs, fmtHandle,
@@ -1730,6 +1734,55 @@ export function makeExtEnv(H) {
               const data = b64Strict(dataArg(dptr, dlen));
               writeAll(path, data);
             }),
+          };
+        })(),
+        // unit 75d: sa_fs_mkfifo + sa_fs_chown; interp
+        // Unix.mkfifo path mode (umask applies) and
+        // Unix.chown with -1 for absent uid/gid (has_uid/
+        // has_gid flags; note interp lchown shares this
+        // arm and also follows symlinks). Node has no
+        // mkfifoSync, so mkfifo goes through a python3
+        // ctypes libc call (keyring unit 67 route),
+        // errno mapped through fs_err_code; no python3
+        // -> 6. chownSync accepts -1 (verified).
+        ...(() => {
+          const pathArg = (ptr, len) => {
+            const n = Number(BigInt.asIntN(63, BigInt(len)));
+            if (ptr === 0n && n > 0) throw { code: "EFAULT_HOST" };
+            return n <= 0 ? "" : pathOf(ptr, len);
+          };
+          const errnoCode = (e) => ({ 2: 3n, 13: 4n, 1: 4n,
+            22: 1n, 14: 1n, 9: 2n, 12: 5n, 17: 6n }[e] ?? 6n);
+          return {
+            sa_fs_mkfifo(ptr, len, mode) {
+              try {
+                const path = pathArg(ptr, len);
+                const m = Number(BigInt.asIntN(63, BigInt(mode)));
+                const r = CP().spawnSync("python3", ["-c",
+                  "import ctypes,sys;" +
+                  "libc=ctypes.CDLL(None,use_errno=True);" +
+                  "rc=libc.mkfifo(sys.argv[1].encode()," +
+                  "int(sys.argv[2]));" +
+                  "sys.exit(0 if rc==0 else ctypes.get_errno())",
+                  path, String(m)], { encoding: "utf8" });
+                if (r.error || r.status === null) return 6n;
+                return r.status === 0 ? 0n : errnoCode(r.status);
+              } catch (e) {
+                return e?.code === "EFAULT_HOST" ? 6n : errCode(e);
+              }
+            },
+            sa_fs_chown(ptr, len, uid, gid, hasUid, hasGid) {
+              try {
+                FS().chownSync(pathArg(ptr, len),
+                  BigInt(hasUid) !== 0n
+                    ? Number(BigInt.asIntN(63, BigInt(uid))) : -1,
+                  BigInt(hasGid) !== 0n
+                    ? Number(BigInt.asIntN(63, BigInt(gid))) : -1);
+                return 0n;
+              } catch (e) {
+                return e?.code === "EFAULT_HOST" ? 6n : errCode(e);
+              }
+            },
           };
         })(),
         // unit 69c: sa_idmap_set family (+ new/free: the
