@@ -6,7 +6,8 @@
 // probe-buffer state is core-owned (H.probe*) so handles from
 // the net http2 client_request read back through buffer_* here.
 import { createHash, createHmac, createCipheriv, createDecipheriv,
-         createPrivateKey, createPublicKey, sign as cryptoSign }
+         createPrivateKey, createPublicKey, sign as cryptoSign,
+         randomBytes }
   from "node:crypto";
 import { readSync, writeSync, readFileSync, writeFileSync } from "node:fs";
 // interp settings-JSON -> packed SETTINGS payload (sci dialect);
@@ -6606,6 +6607,53 @@ export function makePureEnv(H) {
         if (v) storeU32(outValid, 1);
         return 0n;
       } catch { return 1n; }
+    },
+  });
+  // ---- ed25519 seed_from_pkcs8 + crypto_random_bytes
+  // (unit 82b) ----
+  // seed_from_pkcs8 mirrors interp der reader: SEQ(version,
+  // alg SEQ(OID 1.3.101.112, ...), OCTET STRING wrapping
+  // OCTET STRING 32B seed), trailing children ignored,
+  // version unchecked. random_bytes: len 0 -> 0 even for
+  // null out, null out -> 1, failure (incl. negative len)
+  // -> 6; interp reads /dev/urandom, host node CSPRNG.
+  Object.assign(env, {
+    sa_ed25519_seed_from_pkcs8(derPtr, dlen, out) {
+      if (BigInt(out) === 0n) return 1n;
+      const n = suI63(dlen);
+      if (n < 0 || (n > 0 && BigInt(derPtr) === 0n)) return 1n;
+      try {
+        const der = n === 0 ? Buffer.alloc(0)
+                            : memBytes(derPtr, BigInt(n));
+        const outer = derRead(der, 0);
+        if (outer === null || outer.tag !== 0x30 ||
+            outer.next !== der.length) return 1n;
+        const kids = derChildren(outer);
+        if (kids === null || kids.length < 3) return 1n;
+        const algKids = derChildren(kids[1]);
+        if (algKids === null || algKids.length < 1) return 1n;
+        const oid = algKids[0];
+        if (oid.tag !== 0x06 ||
+            !oid.content.equals(Buffer.from("2b6570", "hex")))
+          return 1n;
+        const oct = kids[2];
+        if (oct.tag !== 0x04) return 1n;
+        const inner = derRead(oct.content, 0);
+        if (inner === null || inner.tag !== 0x04 ||
+            inner.next !== oct.content.length ||
+            inner.content.length !== 32) return 1n;
+        writeMem(out, inner.content);
+        return 0n;
+      } catch { return 1n; }
+    },
+    sa_crypto_random_bytes(out, len) {
+      const n = suI63(len);
+      if (n === 0) return 0n;
+      if (BigInt(out) === 0n) return 1n;
+      try {
+        writeMem(out, randomBytes(n));
+        return 0n;
+      } catch { return 6n; }
     },
   });
   // ---- hmac_sha1 family (unit 66a; interp sa_hmac_sha1*) ----
