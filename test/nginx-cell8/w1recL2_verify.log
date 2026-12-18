@@ -1,0 +1,45 @@
+L2 apply: removed 194 lines -> /home/hatch/workspace/ocaml-nginx/cell1/slanginx-main.sa
+2c72507666710c0889760c8c95138ccb  /home/hatch/workspace/ocaml-nginx/cell1/slanginx-main.sa
+2c72507666710c0889760c8c95138ccb  /home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell8/w1recL2-main.sa
+L2V dune start 07:56:05 memavail_kb=1781564
+L2V dune rc=0 07:56:06
+17d13083faa094ed72ec9d3d03769b9e  /home/hatch/workspace/ocaml-nginx/cell8-run/slanginx-ours-w1L2f
+07556be2460304fc10f53af9c6c9f631  /home/hatch/workspace/ocaml-nginx/cell8-run/slanginx-ours-w1L2
+L2V pipefin start 07:56:08
+L2V pipefin rc=0
+OURS {'pipe2_fin': 2, 'pipe3_fin': 3, 'pipe2_rst': 'rst-closed', 'drip80ms': 'err:OSError', 'silent200ms': True}
+GT9 {'pipe2_fin': 1, 'pipe3_fin': 3, 'pipe2_rst': 'rst-closed', 'drip80ms': 'err:OSError', 'silent200ms': True}
+PIPEFIN DONE
+L2V test_sci start 07:56:09 load=0.84 0.44 0.17
+L2V test_sci rc=0 ok   tls shaped bun asm  456 passed; 0 failed; 0 skipped 
+L2V acceptance start 08:01:17
+L2V acceptance rc=0 pass=49 fail=0
+L2V gtdiff start 08:01:19
+L2V gtdiff rc=0 pass=10 fail=0
+Terminated
+L2V silent start 08:01:23
+L2V silent rc=0
+SILENT arm=gt normal st=200 ok=True wait=0.0s
+SILENT arm=gt silent_closed=20/20 alive=True
+SILENT DONE
+L2V stallrepro start 08:01:24
+L2V stallrepro rc=0
+  ss: ESTAB 44     0          127.0.0.1:18094    127.0.0.1:50474 users:(("slanginx-ours-c",pid=3743,fd=7)) 
+  ss: ESTAB 0      110        127.0.0.1:18094    127.0.0.1:50542 users:(("slanginx-ours-c",pid=3743,fd=13))
+fresh conn during stall: True
+L2V counter start 08:01:32
+L2V counter ours rc=0
+COUNTER arm=ours oversized_head class=closed-reset wall=0.0s alive=True
+COUNTER arm=ours drip_feed class=closed-reset wall=0.1s alive=True
+COUNTER arm=ours conn65 class=served wall=0.0s alive=True
+COUNTER arm=ours pipeline_burst class=served-50 wall=0.0s alive=True
+L2V counter gt rc=0
+COUNTER arm=gt oversized_head class=closed-reset wall=0.0s alive=True
+COUNTER arm=gt drip_feed class=closed-reset wall=0.2s alive=True
+COUNTER arm=gt conn65 class=served wall=0.0s alive=True
+COUNTER arm=gt pipeline_burst class=served-50 wall=0.0s alive=True
+L2V staletail start 08:01:32
+L2V staletail rc=0
+LOG: 127.0.0.1 GET /missing.txt 404 10 "Y"
+STALETAIL PASS
+L2V DONE 08:01:33

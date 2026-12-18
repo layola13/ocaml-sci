@@ -55,3 +55,19 @@ regenerate slanginx-main.sa through the sla frontend;
 with w1recL2_apply.py in-repo; (c) close L2 and take the
 handoff/EAGAIN residual next. Checkpoint commit carries
 the evidence either way; nothing landed yet.
+
+## Landing (muse 63220: L2 do it)
+
+- slanginx source patch committed on branch
+  xiaohuoji-l2-outcome: 1688e85 (src/main.sla, zero loops
+  removed with len-bounded rationale comment).
+- Build input regenerated: cell1/slanginx-main.sa now
+  md5 2c725076 (pre-L2 backup slanginx-main.sa.preL2),
+  produced by w1recL2_apply.py from the pre-L2 .sa.
+- Final binary slanginx-ours-w1L2f md5 17d13083 (rebuild
+  of the priced source; priced binary was 07556be2, same
+  .sa md5, layout variance between rebuilds).
+- Full gates on final binary (w1recL2_verify.log):
+  test_sci 456/0, acceptance 49/0, gtdiff 10/0,
+  silent 20/20, stallrepro rc0, counter parity ours=gt,
+  pipefin baseline shape, staletail PASS.
