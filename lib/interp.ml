@@ -382,7 +382,7 @@ type my_result = {
 }
 
 
-(* Bounded in-memory sqlite engine (db segment units 5-72),
+(* Bounded in-memory sqlite engine (db segment units 5-73),
    mirrored exactly by the ASM runtime in emit_asm.ml: up to
    four tables per db, each <= 8 columns, <= 32 rows, table/
    column names <= 15 bytes, text/blob cells <= 31 bytes,
@@ -665,7 +665,41 @@ type my_result = {
    (DONE / ready=0, state errors at step).  ? params,
    trailing junk, BEGIN DEFERRED/IMMEDIATE/EXCLUSIVE,
    SAVEPOINT/RELEASE/ROLLBACK TO are SQLITE_ERROR.
-   No indexes or persistence in this slice. *)
+   Unit 73 adds indexes: CREATE [UNIQUE] INDEX
+   [IF NOT EXISTS] name ON t(col, ...) and DROP INDEX
+   [IF EXISTS] name, at most 8 indexes per db, 1-8
+   distinct columns each.  The ON table must exist
+   (even for IF NOT EXISTS with the index name taken,
+   as python sqlite3); a taken index name errors, or
+   with IF NOT EXISTS silently keeps the old index
+   without validating columns/uniqueness/the bound;
+   an index name colliding with a table name errors
+   (IF NOT EXISTS does not exempt), as does CREATE
+   TABLE colliding with an index name; unknown
+   columns error; CREATE UNIQUE INDEX over existing
+   duplicates errors and registers nothing.  DROP
+   TABLE drops its indexes (the names may then be
+   reused).  UNIQUE is enforced on INSERT (single /
+   multi-row / column list / INSERT..SELECT) and
+   UPDATE, atomically (the table is unchanged on
+   conflict; SQLITE_FULL is judged first, as before):
+   a row with NULL or NaN in any index column never
+   conflicts (NaN is nullish here, as SQLite binds it
+   as NULL), otherwise equality is the usual one
+   (int/real numeric, text/blob within class).  A
+   non-UNIQUE index is registration only: it never
+   changes query results, and no index accelerates
+   or re-plans queries.  The transaction snapshot
+   includes the index registry.  exec returns 0;
+   query_json on CREATE/DROP INDEX is SQLITE_ERROR;
+   prepare validates shape and references only (ON
+   table/columns, columns skipped when IF NOT EXISTS
+   names a taken index), step executes (name/bound/
+   duplicate state errors at step).  Partial indexes,
+   expression indexes, ASC/DESC, COLLATE, a missing
+   name/ON, an empty/duplicate/over-8 column list, ?
+   parameters and trailing junk are SQLITE_ERROR.
+   No persistence in this slice. *)
 type sqlite_cell =
   | Sq_null
   | Sq_int of int64
@@ -679,11 +713,21 @@ type sqlite_table = {
   mutable sq_rows : sqlite_cell list list;
 }
 
+(* unit 73 index registry entry: canonical table and
+   column names as spelled in the table *)
+type sqlite_index = {
+  sq_ix_name : string;
+  sq_ix_table : string;
+  sq_ix_unique : bool;
+  sq_ix_cols : string list;
+}
+
 type sqlite_db = {
   mutable sq_tables : sqlite_table list;
-  (* unit 72: BEGIN snapshot of sq_tables, None = no
-     transaction open on this db *)
-  mutable sq_txn : sqlite_table list option;
+  mutable sq_indexes : sqlite_index list;
+  (* unit 72: BEGIN snapshot of sq_tables (unit 73:
+     and sq_indexes), None = no transaction open *)
+  mutable sq_txn : (sqlite_table list * sqlite_index list) option;
 }
 
 type sqlite_value = Sq_lit of sqlite_cell | Sq_param of int
@@ -786,6 +830,9 @@ type sqlite_parsed =
   | Sq_drop of bool * string
   (* unit 72: 0 BEGIN, 1 COMMIT/END, 2 ROLLBACK *)
   | Sq_txn of int
+  (* unit 73: unique, if_not_exists, name, table, cols *)
+  | Sq_create_index of bool * bool * string * string * string list
+  | Sq_drop_index of bool * string
 
 type sqlite_stmt = {
   sq_stmt_db : int;
@@ -1161,6 +1208,39 @@ let sq_parse (sql : string) : sqlite_parsed =
   let stmt =
     let kw = sq_upper (ident ()) in
     if kw = "CREATE" then begin
+      (* unit 73: CREATE [UNIQUE] INDEX ... | CREATE TABLE *)
+      let unique = accept_kw "UNIQUE" in
+      let is_index =
+        if unique then begin expect_kw "INDEX"; true end
+        else accept_kw "INDEX"
+      in
+      if is_index then begin
+        let if_not_exists =
+          if accept_kw "IF" then begin
+            expect_kw "NOT"; expect_kw "EXISTS"; true
+          end else false
+        in
+        let iname = name () in
+        expect_kw "ON";
+        let tname = name () in
+        expect_char '(';
+        let rec cols acc =
+          let col = name () in
+          let acc = col :: acc in
+          if accept_char ',' then cols acc
+          else begin expect_char ')'; List.rev acc end
+        in
+        let cs = cols [] in
+        if List.length cs > 8 then err ();
+        let seen = Hashtbl.create 4 in
+        List.iter
+          (fun c ->
+             let u = sq_upper c in
+             if Hashtbl.mem seen u then err ();
+             Hashtbl.replace seen u ())
+          cs;
+        Sq_create_index (unique, if_not_exists, iname, tname, cs)
+      end else begin
       expect_kw "TABLE";
       let if_not_exists =
         if accept_kw "IF" then begin
@@ -1193,6 +1273,7 @@ let sq_parse (sql : string) : sqlite_parsed =
            Hashtbl.replace seen u ())
         cs;
       Sq_create (if_not_exists, tname, cs)
+      end
     end else if kw = "INSERT" then begin
       ignore (accept_kw "INTO");
       let tname = name () in
@@ -1413,12 +1494,21 @@ let sq_parse (sql : string) : sqlite_parsed =
       let where = opt_where () in
       Sq_delete (tname, where)
     end else if kw = "DROP" then begin
-      expect_kw "TABLE";
-      let if_exists =
-        if accept_kw "IF" then begin expect_kw "EXISTS"; true end
-        else false
-      in
-      Sq_drop (if_exists, name ())
+      (* unit 73: DROP INDEX ... | DROP TABLE ... *)
+      if accept_kw "INDEX" then begin
+        let if_exists =
+          if accept_kw "IF" then begin expect_kw "EXISTS"; true end
+          else false
+        in
+        Sq_drop_index (if_exists, name ())
+      end else begin
+        expect_kw "TABLE";
+        let if_exists =
+          if accept_kw "IF" then begin expect_kw "EXISTS"; true end
+          else false
+        in
+        Sq_drop (if_exists, name ())
+      end
     end else if kw = "BEGIN" || kw = "COMMIT" || kw = "END"
                 || kw = "ROLLBACK" then begin
       ignore (accept_kw "TRANSACTION");
@@ -1870,11 +1960,73 @@ let sq_ref_name tables ref =
   in
   go tables
 
+(* unit 73: index lookup by name (case-insensitive) *)
+let sq_index_of db iname =
+  List.find_opt
+    (fun ix -> sq_upper ix.sq_ix_name = sq_upper iname)
+    db.sq_indexes
+
+(* unit 73 UNIQUE conflict over rows for the given column
+   indexes: two rows conflict when every index column is
+   non-nullish (NULL/NaN exempt, so multiple such rows
+   are allowed) and equal under the usual equality. *)
+let sq_unique_conflict idxs rows =
+  let rec pairs = function
+    | [] -> false
+    | row :: rest ->
+        List.exists
+          (fun other ->
+             List.for_all
+               (fun i ->
+                  let a = List.nth row i and b = List.nth other i in
+                  not (sq_cell_is_null a)
+                  && not (sq_cell_is_null b)
+                  && sq_cell_cmp a b = Some 0)
+               idxs)
+          rest
+        || pairs rest
+  in
+  pairs rows
+
+(* unit 73: raise Sq_error 1 if rows would violate any
+   UNIQUE index registered on table t *)
+let sq_check_unique db t rows =
+  List.iter
+    (fun ix ->
+       if ix.sq_ix_unique
+          && sq_upper ix.sq_ix_table = sq_upper t.sq_name
+       then begin
+         let idxs =
+           List.map
+             (fun c -> Option.get (sq_col_index t c))
+             ix.sq_ix_cols
+         in
+         if sq_unique_conflict idxs rows then raise (Sq_error 1)
+       end)
+    db.sq_indexes
+
 (* Reference validation shared by prepare/exec/query/step:
    INSERT/SELECT/UPDATE/DELETE need the table (and columns/arity)
    to exist, including WHERE and SET columns. *)
 let rec sq_validate db = function
-  | Sq_create _ | Sq_drop _ | Sq_txn _ -> ()
+  | Sq_create _ | Sq_drop _ | Sq_txn _ | Sq_drop_index _ -> ()
+  | Sq_create_index (_, if_not_exists, iname, tname, cols) ->
+      (* unit 73 prepare reference validation: the ON
+         table must exist; columns must exist unless
+         IF NOT EXISTS names a taken index (then the
+         definition is not validated, as in SQLite).
+         Name collisions, the bound and existing
+         duplicates are step-time state errors. *)
+      (match sq_table_of db tname with
+       | None -> raise (Sq_error 1)
+       | Some t ->
+           if not (if_not_exists && sq_index_of db iname <> None)
+           then
+             List.iter
+               (fun c ->
+                  if sq_col_index t c = None then
+                    raise (Sq_error 1))
+               cols)
   | Sq_insert (tname, cols, rows) ->
       (match sq_table_of db tname with
        | None -> raise (Sq_error 1)
@@ -2092,6 +2244,9 @@ let sq_execute db binds = function
        | Some _ ->
            if not if_not_exists then raise (Sq_error 1)
        | None ->
+           (* unit 73: a table may not take an index name *)
+           if sq_index_of db tname <> None then
+             raise (Sq_error 1);
            if List.length db.sq_tables >= 4 then
              raise (Sq_error 1);
            db.sq_tables <-
@@ -2103,7 +2258,60 @@ let sq_execute db binds = function
            db.sq_tables <-
              List.filter
                (fun t -> sq_upper t.sq_name <> sq_upper tname)
-               db.sq_tables
+               db.sq_tables;
+           (* unit 73: DROP TABLE drops its indexes too *)
+           db.sq_indexes <-
+             List.filter
+               (fun ix ->
+                  sq_upper ix.sq_ix_table <> sq_upper tname)
+               db.sq_indexes
+       | None -> if not if_exists then raise (Sq_error 1))
+  | Sq_create_index (unique, if_not_exists, iname, tname, cols) ->
+      (* unit 73: ON table first (even when IF NOT EXISTS
+         names a taken index, as in SQLite); a taken
+         index name then skips silently under IF NOT
+         EXISTS without validating the definition, else
+         errors; a table-name collision always errors;
+         then columns, the 8-index bound, and existing
+         duplicates for UNIQUE (nothing registers on
+         error). *)
+      let t =
+        match sq_table_of db tname with
+        | Some t -> t
+        | None -> raise (Sq_error 1)
+      in
+      if sq_index_of db iname <> None then begin
+        if not if_not_exists then raise (Sq_error 1)
+      end else begin
+        if sq_table_of db iname <> None then raise (Sq_error 1);
+        let canon =
+          List.map
+            (fun c ->
+               match sq_col_index t c with
+               | Some i -> List.nth t.sq_cols i
+               | None -> raise (Sq_error 1))
+            cols
+        in
+        if List.length db.sq_indexes >= 8 then raise (Sq_error 1);
+        if unique then begin
+          let idxs =
+            List.map (fun c -> Option.get (sq_col_index t c)) canon
+          in
+          if sq_unique_conflict idxs t.sq_rows then
+            raise (Sq_error 1)
+        end;
+        db.sq_indexes <-
+          db.sq_indexes
+          @ [ { sq_ix_name = iname; sq_ix_table = t.sq_name;
+                sq_ix_unique = unique; sq_ix_cols = canon } ]
+      end
+  | Sq_drop_index (if_exists, iname) ->
+      (match sq_index_of db iname with
+       | Some _ ->
+           db.sq_indexes <-
+             List.filter
+               (fun ix -> sq_upper ix.sq_ix_name <> sq_upper iname)
+               db.sq_indexes
        | None -> if not if_exists then raise (Sq_error 1))
   | Sq_insert (tname, cols, rows) as stmt ->
       sq_validate db stmt;
@@ -2126,6 +2334,9 @@ let sq_execute db binds = function
              Array.to_list row)
           rows
       in
+      (* unit 73: UNIQUE check over existing + new rows,
+         before appending, so a conflict inserts nothing *)
+      sq_check_unique db t (t.sq_rows @ new_rows);
       t.sq_rows <- t.sq_rows @ new_rows
   | Sq_insert_select (tname, cols, src, src_cols, where) as stmt ->
       sq_validate db stmt;
@@ -2168,13 +2379,19 @@ let sq_execute db binds = function
              Array.to_list row)
           copied
       in
+      (* unit 73: UNIQUE check over existing + new rows,
+         before appending, so a conflict inserts nothing *)
+      sq_check_unique db t (t.sq_rows @ new_rows);
       t.sq_rows <- t.sq_rows @ new_rows
   | Sq_update (tname, sets, where) as stmt ->
       sq_validate db stmt;
       let t = Option.get (sq_table_of db tname) in
       (* WHERE is judged on the pre-update row; assignments then
-         apply in order (a repeated SET column keeps the last). *)
-      t.sq_rows <-
+         apply in order (a repeated SET column keeps the last).
+         Unit 73: the new rows are computed whole and checked
+         against UNIQUE indexes before assignment, so a
+         conflict leaves the table unchanged. *)
+      let new_rows =
         List.map
           (fun row ->
              if sq_where_matches db
@@ -2191,6 +2408,9 @@ let sq_execute db binds = function
                  row sets
              else row)
           t.sq_rows
+      in
+      sq_check_unique db t new_rows;
+      t.sq_rows <- new_rows
   | Sq_delete (tname, where) as stmt ->
       sq_validate db stmt;
       let t = Option.get (sq_table_of db tname) in
@@ -2215,11 +2435,15 @@ let sq_execute db binds = function
                        sq_rows =
                          List.map (List.map (fun c -> c))
                            t.sq_rows })
-                  db.sq_tables)
+                  db.sq_tables,
+                (* unit 73: index registry in the snapshot;
+                   entries are immutable, a list copy is deep *)
+                List.map (fun ix -> ix) db.sq_indexes)
        | 0, Some _ -> raise (Sq_error 1)
        | 1, Some _ -> db.sq_txn <- None
-       | 2, Some snap ->
-           db.sq_tables <- snap;
+       | 2, Some (snap_tables, snap_indexes) ->
+           db.sq_tables <- snap_tables;
+           db.sq_indexes <- snap_indexes;
            db.sq_txn <- None
        | _ -> raise (Sq_error 1))
   | Sq_select _ | Sq_union _ -> raise (Sq_error 1)
@@ -21392,7 +21616,7 @@ and call_builtin it name args =
         let h = !(it.next_handle) in
         incr it.next_handle;
         Hashtbl.replace it.sqlite_dbs h
-          { sq_tables = []; sq_txn = None };
+          { sq_tables = []; sq_indexes = []; sq_txn = None };
         mem_store it (need 2) U64 (VInt (Int64.of_int h));
         VInt 0L
       end

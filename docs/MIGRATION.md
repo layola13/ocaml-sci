@@ -1142,6 +1142,52 @@ ASM 快照新区 sa_sqlite_txn_snap 16 槽 x 65536
 （每 db 整槽拷贝）+ sa_sqlite_txn_active 16 qword，
 追加于 .bss 末尾（json buf 之后），既有符号偏移
 不动；open/close 清对应活动标志，
+sqlite 索引最小形（单元 73，interp 与 ASM 同语义）：
+CREATE [UNIQUE] INDEX [IF NOT EXISTS] name ON
+t(col[, ...]) 与 DROP INDEX [IF EXISTS] name（名
+≤15B、大小写不敏感同既有）。每 db 至多 8 个索引、
+每索引 1–8 列且列不重复（恰界可达、超界报错 1）。
+登记校验：ON 表不存在报错 1（IF NOT EXISTS 且同名
+索引已存在时亦然，同 python sqlite3 实测）；同名
+索引已存在时无 IF NOT EXISTS 报错 1，有则静默成功
+且不校验列清单/唯一性/界、不改既有登记（同
+SQLite）；索引名与任一表名重名报错 1（IF NOT
+EXISTS 不豁免）；未知列报错 1；对已有数据建
+UNIQUE 索引时现存重复报错 1 且不登记（整形原子）。
+CREATE TABLE 与既有索引重名亦报错 1（IF NOT
+EXISTS 不豁免，同 SQLite）。DROP INDEX 不存在且
+无 IF EXISTS 报错 1，有则静默成功；DROP TABLE
+连带删其全部索引，其后同名索引可重建（DROP
+TABLE IF EXISTS 指索引名时静默成功、无 IF EXISTS
+报错 1，同 SQLite）。UNIQUE 唯一性强制于 INSERT
+（单行/多行/列清单/INSERT..SELECT）与 UPDATE：
+冲突报错 1 且整批原子（表不变；行界 FULL 13 先于
+唯一性判定，同既有插入序）；任一索引列为 NULL
+或 NaN 的行互不冲突（多 NULL/NaN 允许，NaN 同
+既有 nullish 口径、SQLite 绑定 NaN 亦转 NULL）；
+非 NULL 等值同既有等值（int/real 数值等值、
+text/blob 同类字节、异类不等）。UPDATE 自冲突
+（改成自身原值）不冲突，改到与他行冲突或多行
+改成同值整批报错不变。非 UNIQUE 索引仅登记、
+不强制、不改变任何查询结果语义；索引不做查询
+加速/计划选择（诚实有界明记）。事务快照含索引
+登记：事务内建/删索引、DROP TABLE 连带删索引
+均随 ROLLBACK 全恢复、COMMIT 生效，close 未提交
+回滚同单元 72。路径面：exec 成功 0；query_json
+对 CREATE/DROP INDEX 报错 1 且 out 槽清零、不
+生效；prepare（门面与 sqlite3_prepare）只校验形
+与引用（ON 表/列，IF NOT EXISTS 同名已存时跳过
+列校验），不查名冲突/界/现存重复、不生效，
+step/step_json 执行时生效（状态/冲突错误报错 1
+槽清零），reset 后按当时状态重执行。界外形报错
+1 槽清零：部分索引 WHERE、表达式索引、列排序
+方向 ASC/DESC、COLLATE、索引名缺失、ON 缺失、
+列清单空/重复/超 8 列、? 参数、尾随垃圾、双
+分号、CREATE UNIQUE TABLE、DROP UNIQUE INDEX。
+ASM 索引登记存各表槽尾部（行区后 12480 起 8 条
+128B 记录：live/unique/列数/名/列下标），随 db
+槽整槽快照入事务、open/close 整槽清零，既有
+符号偏移不动；全局 8 界跨四表计数，
 sys 文件内在函数与 sa_std_read.
 sa_std 声明 extern 已全覆盖；剩余工作为语料回归、边界加固与性能。
 
