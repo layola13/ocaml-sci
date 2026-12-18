@@ -903,5 +903,7 @@ let exec args = (match args with _::k::_ -> ignore (expired k) | _ -> ()); match
  | "MULTI"::_, _ -> Resp.Simple "OK"
  | "EXEC"::_, _ -> Resp.Array (Some [])
  | "DISCARD"::_, _ -> Resp.Simple "OK"
+ | "WATCH"::_, _ -> Resp.Simple "OK"
+ | "UNWATCH"::_, _ -> Resp.Simple "OK"
  | cmd::_, _ -> Resp.Error ("ERR unknown command '"^String.lowercase_ascii cmd^"'")
  | [], _ -> Resp.Error "ERR empty command"
