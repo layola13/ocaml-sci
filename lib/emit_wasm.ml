@@ -272,10 +272,30 @@ let collect_texts (m : module_) : string list =
    edge (roots and vtable slots still mark it, so an exported or
    address-taken candidate keeps its body).  Corpus sample:
    157 of 278 defined calls are leaf-small. *)
+let inline_budget_env name default =
+  match Sys.getenv_opt name with
+  | Some s -> (try int_of_string s with _ -> default)
+  | None -> default
+
 let inline_candidates (m : module_) defined =
   (* call-site budget: inlining a 16-inst leaf at hundreds of
      sa_std sites grew examples 644KB -> 1.39MB; cap total
-     expanded instructions per candidate *)
+     expanded instructions per candidate.  Unit 89 pricing:
+     budget knobs are env-tunable for the ladder measurement
+     (tools/wasm_inline_pricing.py); defaults are the landed
+     budget.  MAX_EXPANDED <= 0 means no expanded cap. *)
+  let max_inst =
+    inline_budget_env "SA_WASM_INLINE_MAX_INST" 8 in
+  let max_sites =
+    inline_budget_env "SA_WASM_INLINE_MAX_SITES" 1 in
+  let max_expanded =
+    inline_budget_env "SA_WASM_INLINE_MAX_EXPANDED" 0 in
+  (* second tier (unit 89): a larger leaf may inline at fewer
+     sites; disabled when MAX_INST2 <= 0 *)
+  let max_inst2 =
+    inline_budget_env "SA_WASM_INLINE_MAX_INST2" 0 in
+  let max_sites2 =
+    inline_budget_env "SA_WASM_INLINE_MAX_SITES2" 0 in
   let sites = Hashtbl.create 64 in
   Array.iter
     (fun inst ->
@@ -302,8 +322,15 @@ let inline_candidates (m : module_) defined =
            match Hashtbl.find_opt sites s.fname with
            | Some n -> n | None -> 0
          in
-         if stop - start <= 8 && n_sites >= 1
-            && n_sites = 1 then begin
+         if n_sites >= 1
+            && ((stop - start <= max_inst
+                 && n_sites <= max_sites)
+                || (max_inst2 > 0
+                    && stop - start <= max_inst2
+                    && n_sites <= max_sites2))
+            && (max_expanded <= 0
+                || (stop - start) * n_sites <= max_expanded)
+         then begin
            let ok = ref true in
            for i = start to stop - 1 do
              match m.insts.(i).body with
