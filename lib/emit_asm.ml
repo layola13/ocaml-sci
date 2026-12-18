@@ -133168,6 +133168,11 @@ let emit_asm m =
   e "sa_dlsym_cookie: .skip 8";
   e "sa_cb_fn: .skip 128";
   e "sa_cb_arg: .skip 128";
+  (* futex words below (chan/mutex/task/rq state) must stay
+     8-aligned: app const data ahead of .bss can shift the
+     section start, and a misaligned futex word returns
+     EINVAL and spins the waiter (segment 64033 root cause) *)
+  e ".balign 8";
   e "sa_chan_head: .skip 512";
   e "sa_chan_tail: .skip 512";
     e "sa_chan_buf: .skip 1048576";
@@ -133186,6 +133191,7 @@ let emit_asm m =
     e "sa_task_stacks: .skip 536870912";
     e "sa_chan_lock: .skip 512";
     e "sa_chan_seq: .skip 512";
+  e ".balign 8";
   e "sa_task_state: .skip 512";
   e "sa_glob_lock: .skip 8";
   e "sa_glob_tab: .skip 2048";
@@ -133278,6 +133284,7 @@ let emit_asm m =
   e "sa_hs_carry_tot: .skip 512";
   (* W1 recovery segment C (muse 61815): per-server scan
      token (0 free / 1 held), futex-waited by herd workers *)
+  e ".balign 8";
   e "sa_hs_scan_token: .skip 256";
   e "sa_now_hz: .skip 8";
   e "sa_now_tsc0: .skip 8";
