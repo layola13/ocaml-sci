@@ -9,6 +9,7 @@ let hlls:(string,(string,unit)Hashtbl.t)Hashtbl.t=Hashtbl.create 64
 (* Streams: entries in insertion order, id=(ms,seq), fields flat f/v list. *)
 let streams:(string,((int64*int64)*string list) list ref)Hashtbl.t=Hashtbl.create 64
 let expiry:(string,float)Hashtbl.t=Hashtbl.create 64
+let watched:((string*string option) list) ref=ref []
 let tbl : (string,string) Hashtbl.t = Hashtbl.create 1024
 let expired k = match Hashtbl.find_opt expiry k with Some t when t <= Unix.gettimeofday() -> Hashtbl.remove tbl k; Hashtbl.remove hashes k; Hashtbl.remove lists k; Hashtbl.remove sets k; Hashtbl.remove zsets k; Hashtbl.remove hlls k; Hashtbl.remove streams k; Hashtbl.remove expiry k; true | _ -> false
 let wrong="WRONGTYPE Operation against a key holding the wrong kind of value"
@@ -901,9 +902,9 @@ let exec args = (match args with _::k::_ -> ignore (expired k) | _ -> ()); match
  | "PUNSUBSCRIBE"::_, _ -> Resp.Array (Some [Resp.Bulk (Some "punsubscribe");Resp.Bulk None;Resp.Int 0L])
  | "PUBSUB"::_, _ -> Resp.Array (Some [])
  | "MULTI"::_, _ -> Resp.Simple "OK"
- | "EXEC"::_, _ -> Resp.Array (Some [])
+ | "EXEC"::_, _ -> if List.exists (fun (k,v)->Hashtbl.find_opt tbl k<>v) !watched then (watched:=[];Resp.Array None) else (watched:=[];Resp.Array (Some []))
  | "DISCARD"::_, _ -> Resp.Simple "OK"
- | "WATCH"::_, _ -> Resp.Simple "OK"
- | "UNWATCH"::_, _ -> Resp.Simple "OK"
+ | "WATCH"::_, _::ks -> watched:=List.map (fun k->(k,Hashtbl.find_opt tbl k)) ks;Resp.Simple "OK"
+ | "UNWATCH"::_, _ -> watched:=[];Resp.Simple "OK"
  | cmd::_, _ -> Resp.Error ("ERR unknown command '"^String.lowercase_ascii cmd^"'")
  | [], _ -> Resp.Error "ERR empty command"
