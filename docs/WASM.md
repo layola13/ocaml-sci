@@ -1389,3 +1389,31 @@ examples 不变）。
 契约项仍等裁决。
 详见
 RESULT-WASM-UNIT88.md。
+
+## unit89 leaf inline 预算
+
+多点 leaf inline
+预算阶梯定价
+（tools/wasm_inline_
+pricing.py，env 旋钮
+SA_WASM_INLINE_*）：
+小叶多点免费
+（8inst/8点 examples
+不变、样本略缩），
+大叶单点便宜
+（24inst/1点
+examples -9B、样本
++2.6% med 492→495），
+9-24inst 多点样本
++10%+ 不取，16inst
+不限 examples 2.15x。
+落地双档默认
+(8,8)+(24,1)：
+multi4 进程 net
+75.7→16-28ms，
+leaf13 76→~47ms，
+in-process 平
+（收益在 Liftoff）。
+契约项仍等裁决。
+详见
+RESULT-WASM-UNIT89.md。
