@@ -6,7 +6,7 @@
 // probe-buffer state is core-owned (H.probe*) so handles from
 // the net http2 client_request read back through buffer_* here.
 import { createHash } from "node:crypto";
-import { readSync, writeSync } from "node:fs";
+import { readSync, writeSync, readFileSync, writeFileSync } from "node:fs";
 // interp settings-JSON -> packed SETTINGS payload (sci dialect);
 // null on any invalid entry. Order: customSettings, numeric keys,
 // maxHeader*, booleans (interp append order).
@@ -1042,6 +1042,358 @@ export function makePureEnv(H) {
         }
         return 0n;
       } catch { return 0n; }
+    },
+  });
+  // ---- cookie jar layer (unit 47b; interp sa_cookie_jar_*) ----
+  const ckDefaultPath = (uriPath) => {
+    if (uriPath.length === 0 || uriPath[0] !== "/") return "/";
+    const last = uriPath.lastIndexOf("/");
+    return last <= 0 ? "/" : uriPath.slice(0, last);
+  };
+  const ckSplitUrl = (url) => {
+    const schemeEnd = url.indexOf("://");
+    if (schemeEnd < 0) return null;
+    const scheme = url.slice(0, schemeEnd);
+    if (scheme === "" || [...scheme].some((c) =>
+        ckIsCtl(c.charCodeAt(0)) || c === " " || c === "/"))
+      return null;
+    const rest = url.slice(schemeEnd + 3);
+    let authEnd = rest.length;
+    for (let i = 0; i < rest.length; i++)
+      if ("/ ?#".includes(rest[i]) && rest[i] !== " " && i < authEnd)
+        authEnd = i;
+    let authority = rest.slice(0, authEnd);
+    const tail = rest.slice(authEnd);
+    const lastAt = authority.lastIndexOf("@");
+    if (lastAt >= 0) authority = authority.slice(lastAt + 1);
+    let host;
+    if (authority.startsWith("[")) {
+      const close = authority.indexOf("]");
+      if (close < 0) return null;
+      host = authority.slice(1, close);
+    } else {
+      const colon = authority.indexOf(":");
+      host = colon >= 0 ? authority.slice(0, colon) : authority;
+    }
+    if (host === "") return null;
+    let path = "";
+    if (tail.startsWith("/")) {
+      let pathEnd = tail.length;
+      for (let i = 0; i < tail.length; i++)
+        if ((tail[i] === "?" || tail[i] === "#") && i < pathEnd)
+          pathEnd = i;
+      path = tail.slice(0, pathEnd);
+    }
+    return { scheme, host, path };
+  };
+  const ckTrustworthy = (scheme, host) =>
+    ckEqFold(scheme, "https") || ckEqFold(scheme, "wss")
+    || ckEqFold(host, "localhost")
+    || (host.length >= 10
+        && ckEqFold(host.slice(host.length - 10), ".localhost"))
+    || host === "127.0.0.1" || host === "::1";
+  const ckCopy = (c) => ({ ...c });
+  const ckJarFind = (jar, name, domain, path) =>
+    jar.entries.find((e) => e.cookie.name === name
+      && e.cookie.domain === domain && e.cookie.path === path) ?? null;
+  const ckJarInsert = (jar, entry) => {
+    const domain = entry.domain ?? "";
+    const path = entry.path ?? "";
+    const old = ckJarFind(jar, entry.name, domain, path);
+    if (old) {
+      old.cookie = entry;
+      return 1; // replaced, keeps seq + position
+    }
+    jar.entries.push({ cookie: entry, seq: jar.nextSeq++ });
+    return 0;
+  };
+  const ckJarEvict = (jar, now) => {
+    const before = jar.entries.length;
+    jar.entries = jar.entries.filter((e) =>
+      e.cookie.expires === null || e.cookie.expires > now);
+    return before - jar.entries.length;
+  };
+  // SA_COOKIE_STORE_* outcome: 0 stored, 1 replaced, 2 deleted,
+  // 3 ignored-expired, 4 rejected.
+  const ckJarStoreParsed = (jar, url, parsed, now) => {
+    if (jar.policy === 1) return 4;
+    const hostLower = url.host.toLowerCase();
+    let domain, hostOnly;
+    if (parsed.domain !== null && jar.policy !== 2) {
+      if (!ckDomainMatch(parsed.domain, hostLower)) return 4;
+      domain = parsed.domain;
+      hostOnly = false;
+    } else {
+      domain = hostLower;
+      hostOnly = true;
+    }
+    if (parsed.secure && !ckTrustworthy(url.scheme, hostLower))
+      return 4;
+    const path = parsed.path ?? ckDefaultPath(url.path);
+    let expires;
+    if (parsed.maxAge !== null) {
+      if (parsed.maxAge <= 0n) expires = now;
+      else {
+        const sum = now + parsed.maxAge;
+        expires = sum > 9223372036854775807n
+          ? 9223372036854775807n : sum;
+      }
+    } else expires = parsed.expires;
+    const entry = ckCopy(parsed);
+    entry.domain = domain;
+    entry.hostOnly = hostOnly;
+    entry.path = path;
+    entry.expires = expires;
+    entry.maxAge = null;
+    if (expires !== null && expires <= now) {
+      const old = ckJarFind(jar, entry.name, domain, path);
+      if (old) {
+        jar.entries = jar.entries.filter((e) => e !== old);
+        return 2;
+      }
+      return 3;
+    }
+    return ckJarInsert(jar, entry);
+  };
+  const ckJarHeaderValue = (jar, url, now) => {
+    ckJarEvict(jar, now);
+    const matches = jar.entries.filter((e) => {
+      const c = e.cookie;
+      const domain = c.domain ?? "";
+      const path = c.path ?? "";
+      return (c.hostOnly ? ckEqFold(domain, url.host)
+                         : ckDomainMatch(domain, url.host))
+        && ckPathMatch(path, url.path)
+        && (!c.secure || ckTrustworthy(url.scheme, url.host));
+    });
+    if (matches.length === 0) return null;
+    matches.sort((a, b) => {
+      const pa = (a.cookie.path ?? "").length;
+      const pb = (b.cookie.path ?? "").length;
+      return pa !== pb ? pb - pa : a.seq - b.seq;
+    });
+    return matches.map((e) => ckSerialize(e.cookie, true)).join("; ");
+  };
+  const ckJarSaveText = (jar) => {
+    let out = "# Netscape HTTP Cookie File\n"
+      + "# Written by sa_std (sa_cookie_jar_save). "
+      + "HttpOnly cookies carry the #HttpOnly_ prefix.\n\n";
+    for (const e of jar.entries) {
+      const c = e.cookie;
+      if (c.httpOnly) out += "#HttpOnly_";
+      if (!c.hostOnly) out += ".";
+      out += (c.domain ?? "") + "\t"
+        + (c.hostOnly ? "FALSE" : "TRUE") + "\t"
+        + (c.path ?? "") + "\t"
+        + (c.secure ? "TRUE" : "FALSE") + "\t"
+        + (c.expires === null ? "0" : String(c.expires)) + "\t"
+        + c.name + "\t" + c.value + "\n";
+    }
+    return out;
+  };
+  const ckParseBoolWord = (s) =>
+    s === "TRUE" ? true : s === "FALSE" ? false : null;
+  const ckParseI64Strict = (s) => {
+    if (s.length === 0) return null;
+    let neg = false, start = 0;
+    if (s[0] === "-") { neg = true; start = 1; }
+    else if (s[0] === "+") start = 1;
+    if (start >= s.length) return null;
+    const limit = neg ? 9223372036854775808n : 9223372036854775807n;
+    let v = 0n;
+    for (let i = start; i < s.length; i++) {
+      const c = s[i];
+      if (c < "0" || c > "9") return null;
+      const digit = BigInt(c.charCodeAt(0) - 48);
+      if (v > (limit - digit) / 10n) return null;
+      v = v * 10n + digit;
+    }
+    return neg ? -v : v;
+  };
+  // Ok: entries array; Error: detail string for sa_cookie_last_error.
+  const ckParseNetscape = (data) => {
+    const pending = [];
+    const lines = data.split("\n");
+    for (let li = 0; li < lines.length; li++) {
+      let line = lines[li];
+      if (line.endsWith("\r")) line = line.slice(0, -1);
+      if (line === "") continue;
+      let httpOnly = false;
+      if (line.startsWith("#HttpOnly_")) {
+        httpOnly = true;
+        line = line.slice(10);
+      } else if (line[0] === "#") continue;
+      const fields = line.split("\t");
+      const nf = fields.length;
+      const no = li + 1;
+      if (nf > 7)
+        return `cookie: netscape line ${no} has too many fields`;
+      if (nf !== 7)
+        return `cookie: netscape line ${no} has ${nf} fields, want 7`;
+      const flagAll = ckParseBoolWord(fields[1]);
+      const secure = ckParseBoolWord(fields[3]);
+      const expiresRaw = ckParseI64Strict(fields[4]);
+      if (flagAll === null)
+        return `cookie: netscape line ${no} has a bad domain flag`;
+      if (secure === null)
+        return `cookie: netscape line ${no} has a bad secure flag`;
+      if (expiresRaw === null)
+        return `cookie: netscape line ${no} has a bad expiry`;
+      const domain = fields[0].startsWith(".")
+        ? fields[0].slice(1) : fields[0];
+      if (!ckValidDomain(domain))
+        return `cookie: netscape line ${no} has a bad domain`;
+      if (!ckValidName(fields[5]))
+        return `cookie: netscape line ${no} has a bad name`;
+      if (!ckValidValue(fields[6]))
+        return `cookie: netscape line ${no} has a bad value`;
+      if (!fields[2].startsWith("/"))
+        return `cookie: netscape line ${no} has a bad path`;
+      const entry = ckNewCookie(fields[5], fields[6]);
+      entry.domain = domain.toLowerCase();
+      entry.hostOnly = !flagAll;
+      entry.path = fields[2];
+      entry.expires = expiresRaw === 0n ? null : expiresRaw;
+      entry.secure = secure;
+      entry.httpOnly = httpOnly;
+      pending.push(entry);
+    }
+    return pending;
+  };
+  const ckJarGet = (h) => ckJars.get(ckKey(h)) ?? null;
+  const ckJarStoreAt = (jarH, urlPtr, urlLen, scPtr, scLen, now, out) => {
+    if (out === 0n) return 1n;
+    const jar = ckJarGet(jarH);
+    if (!jar) return 2n;
+    if ((urlLen > 0n && urlPtr === 0n)
+        || (scLen > 0n && scPtr === 0n)) return 1n;
+    try {
+      const url = ckSplitUrl(ckRead(urlPtr, urlLen));
+      if (!url) return 1n;
+      const parsed = ckParseSetCookie(ckRead(scPtr, scLen));
+      if (!parsed) return 1n;
+      storeU32(out, ckJarStoreParsed(jar, url, parsed, now));
+      return 0n;
+    } catch { return 1n; }
+  };
+  const ckJarHeaderAt = (jarH, urlPtr, urlLen, now, outPtr, outLen) => {
+    if (outPtr === 0n || outLen === 0n) return 1n;
+    storeU64(outPtr, 0n);
+    storeU64(outLen, 0n);
+    const jar = ckJarGet(jarH);
+    if (!jar) return 2n;
+    if (urlLen > 0n && urlPtr === 0n) return 1n;
+    try {
+      const url = ckSplitUrl(ckRead(urlPtr, urlLen));
+      if (!url) return 1n;
+      const header = ckJarHeaderValue(jar, url, now);
+      if (header === null) return 3n;
+      return ckOutString(outPtr, outLen, header);
+    } catch { return 1n; }
+  };
+  Object.assign(env, {
+    sa_cookie_jar_new() {
+      const h = ckNextHandle++;
+      ckJars.set(h, { policy: 0, entries: [], nextSeq: 1 });
+      return BigInt(h);
+    },
+    sa_cookie_jar_free(h) {
+      return ckJars.delete(ckKey(h)) ? 0n : 2n;
+    },
+    sa_cookie_jar_set_policy(h, policy) {
+      const jar = ckJarGet(h);
+      if (!jar) return 2n;
+      const p = BigInt.asUintN(32, policy);
+      if (p > 2n) return 1n;
+      jar.policy = Number(p);
+      return 0n;
+    },
+    sa_cookie_jar_policy(h, out) {
+      if (out === 0n) return 1n;
+      storeU32(out, 0);
+      const jar = ckJarGet(h);
+      if (!jar) return 2n;
+      storeU32(out, jar.policy);
+      return 0n;
+    },
+    sa_cookie_jar_store(jarH, urlPtr, urlLen, scPtr, scLen, now, out) {
+      return ckJarStoreAt(jarH, urlPtr, urlLen, scPtr, scLen, now, out);
+    },
+    sa_cookie_jar_header(jarH, urlPtr, urlLen, now, outPtr, outLen) {
+      return ckJarHeaderAt(jarH, urlPtr, urlLen, now, outPtr, outLen);
+    },
+    sa_cookie_jar_count(h, out) {
+      if (out === 0n) return 1n;
+      storeU64(out, 0n);
+      const jar = ckJarGet(h);
+      if (!jar) return 2n;
+      storeU64(out, BigInt(jar.entries.length));
+      return 0n;
+    },
+    sa_cookie_jar_at(h, index) {
+      const jar = ckJarGet(h);
+      if (!jar) return 0n;
+      if (index < 0n || index >= BigInt(jar.entries.length))
+        return 0n;
+      const copy = ckCopy(jar.entries[Number(index)].cookie);
+      copy.maxAge = null;
+      return ckRegister(copy);
+    },
+    sa_cookie_jar_clear(h) {
+      const jar = ckJarGet(h);
+      if (!jar) return 2n;
+      jar.entries = [];
+      return 0n;
+    },
+    sa_cookie_jar_evict_expired(h, now, out) {
+      if (out === 0n) return 1n;
+      storeU64(out, 0n);
+      const jar = ckJarGet(h);
+      if (!jar) return 2n;
+      storeU64(out, BigInt(ckJarEvict(jar, now)));
+      return 0n;
+    },
+    sa_cookie_jar_save(h, pathPtr, pathLen) {
+      const jar = ckJarGet(h);
+      if (!jar) return 2n;
+      if (pathLen > 0n && pathPtr === 0n) return 1n;
+      if (pathLen === 0n) return 1n;
+      try {
+        writeFileSync(memStr(pathPtr, pathLen),
+                      Buffer.from(ckJarSaveText(jar), "latin1"));
+        return 0n;
+      } catch { return 6n; }
+    },
+    sa_cookie_jar_load(h, pathPtr, pathLen, out) {
+      if (out === 0n) return 1n;
+      storeU64(out, 0n);
+      const jar = ckJarGet(h);
+      if (!jar) return 2n;
+      if (pathLen > 0n && pathPtr === 0n) return 1n;
+      if (pathLen === 0n) return 1n;
+      try {
+        const data = readFileSync(memStr(pathPtr, pathLen));
+        if (data.length > 16 * 1024 * 1024) return 6n;
+        const parsed = ckParseNetscape(data.toString("latin1"));
+        if (typeof parsed === "string") {
+          ckErr = parsed;
+          return 1n;
+        }
+        for (const entry of parsed) ckJarInsert(jar, entry);
+        storeU64(out, BigInt(parsed.length));
+        return 0n;
+      } catch { return 6n; }
+    },
+    sa_cookie_jar_request_header(jarH, urlPtr, urlLen, outPtr, outLen) {
+      return ckJarHeaderAt(jarH, urlPtr, urlLen,
+                           BigInt(Math.floor(Date.now() / 1000)),
+                           outPtr, outLen);
+    },
+    sa_cookie_jar_store_response(jarH, urlPtr, urlLen, scPtr, scLen) {
+      // outcome discarded, as in the sci hook; status still returned
+      const scratch = hostAlloc(Buffer.alloc(8));
+      return ckJarStoreAt(jarH, urlPtr, urlLen, scPtr, scLen,
+                          BigInt(Math.floor(Date.now() / 1000)), scratch);
     },
   });
   // ---- tui surface (unit 46; interp sa_std_tui_*, lib/tui.ml) ----
