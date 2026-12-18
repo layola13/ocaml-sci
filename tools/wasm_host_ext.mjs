@@ -2436,6 +2436,237 @@ export function makeExtEnv(H) {
           storeU64(out, BigInt(h));
           return 0n;
         },
+        // unit 55b: scanner + stream (10 names) on one token
+        // scanner mirroring interp json_scan_token: separators
+        // are ws , : (skipped anywhere); kinds {0 }1 [2 ]3
+        // true4 false5 null6 number7 string9 eof15; slice is
+        // decoded string / raw number text, else none. Status
+        // partial vs invalid mirrors interp exactly, incl.
+        // quirks: literal shorter than the word is partial
+        // even on mismatch, high surrogate at end of input is
+        // invalid (not partial), truncated \u hex is partial,
+        // number ending exactly at input end is partial when
+        // not ended. Partial/invalid leave pos and slice
+        // untouched (scanner_next still clears the token out).
+        ...(() => {
+          const scanners = new Map();  // handle -> state
+          const streams = new Map();   // handle -> state
+          const PARTIAL = Symbol("partial");
+          const INVALID = Symbol("invalid");
+          const scanString = (text, start) => {
+            const n = text.length;
+            let i = start + 1;
+            const out = [];
+            const hexval = (ch) => ch >= 48 && ch <= 57 ? ch - 48
+              : ch >= 97 && ch <= 102 ? ch - 87
+              : ch >= 65 && ch <= 70 ? ch - 55 : -1;
+            const readHex4 = () => {
+              if (i + 4 > n) throw PARTIAL;
+              let v = 0;
+              for (let k = 0; k < 4; k++) {
+                const h = hexval(text[i + k]);
+                if (h < 0) throw INVALID;
+                v = v * 16 + h;
+              }
+              i += 4;
+              return v;
+            };
+            const addUtf8 = (cp) => {
+              if (cp < 128) out.push(cp);
+              else if (cp < 2048) out.push(192 | (cp >> 6), 128 | (cp & 63));
+              else if (cp < 65536) out.push(224 | (cp >> 12),
+                128 | ((cp >> 6) & 63), 128 | (cp & 63));
+              else out.push(240 | (cp >> 18), 128 | ((cp >> 12) & 63),
+                128 | ((cp >> 6) & 63), 128 | (cp & 63));
+            };
+            for (;;) {
+              if (i >= n) throw PARTIAL;
+              const c = text[i];
+              if (c === 34) { i++; return [Buffer.from(out), i]; }
+              if (c === 92) {
+                i++;
+                if (i >= n) throw PARTIAL;
+                const e = text[i++];
+                if (e === 34) out.push(34);
+                else if (e === 92) out.push(92);
+                else if (e === 47) out.push(47);
+                else if (e === 98) out.push(8);
+                else if (e === 102) out.push(12);
+                else if (e === 110) out.push(10);
+                else if (e === 114) out.push(13);
+                else if (e === 116) out.push(9);
+                else if (e === 117) {
+                  const cp = readHex4();
+                  if (cp >= 55296 && cp <= 56319) {
+                    if (i + 1 < n && text[i] === 92 && text[i + 1] === 117) {
+                      i += 2;
+                      const lo = readHex4();
+                      if (lo >= 56320 && lo <= 57343)
+                        addUtf8(65536 + ((cp - 55296) << 10) + (lo - 56320));
+                      else throw INVALID;
+                    } else throw INVALID;
+                  } else if (cp >= 56320 && cp <= 57343) throw INVALID;
+                  else addUtf8(cp);
+                } else throw INVALID;
+              } else if (c < 32) throw INVALID;
+              else { out.push(c); i++; }
+            }
+          };
+          const scanNumber = (text, start) => {
+            const n = text.length;
+            let i = start;
+            const digit = () => i < n && text[i] >= 48 && text[i] <= 57;
+            if (i < n && text[i] === 45) i++;
+            if (!digit()) throw i >= n ? PARTIAL : INVALID;
+            if (text[i] === 48) i++;
+            else while (digit()) i++;
+            if (i < n && text[i] === 46) {
+              i++;
+              if (!digit()) throw i >= n ? PARTIAL : INVALID;
+              while (digit()) i++;
+            }
+            if (i < n && (text[i] === 101 || text[i] === 69)) {
+              i++;
+              if (i < n && (text[i] === 43 || text[i] === 45)) i++;
+              if (!digit()) throw i >= n ? PARTIAL : INVALID;
+              while (digit()) i++;
+            }
+            return i;
+          };
+          // returns [kind, slice|null, newpos, status]
+          // status 0 ok, 1 partial, 2 invalid
+          const scanToken = (text, start, ended) => {
+            const n = text.length;
+            let i = start;
+            const isSep = (c) => c === 32 || c === 9 || c === 10 ||
+              c === 13 || c === 44 || c === 58;
+            while (i < n && isSep(text[i])) i++;
+            if (i >= n)
+              return ended ? [15n, null, n, 0] : [100n, null, n, 1];
+            const c = text[i];
+            const lit = (word, kind) => {
+              if (i + word.length > n)
+                return ended ? [-1n, null, i, 2] : [100n, null, i, 1];
+              return text.toString("latin1", i, i + word.length) === word
+                ? [kind, null, i + word.length, 0]
+                : [-1n, null, i, 2];
+            };
+            if (c === 123) return [0n, null, i + 1, 0];
+            if (c === 125) return [1n, null, i + 1, 0];
+            if (c === 91) return [2n, null, i + 1, 0];
+            if (c === 93) return [3n, null, i + 1, 0];
+            if (c === 116) return lit("true", 4n);
+            if (c === 102) return lit("false", 5n);
+            if (c === 110) return lit("null", 6n);
+            if (c === 34) {
+              try {
+                const [decoded, endpos] = scanString(text, i);
+                return [9n, decoded, endpos, 0];
+              } catch (e) {
+                if (e === PARTIAL)
+                  return ended ? [-1n, null, i, 2] : [100n, null, i, 1];
+                return [-1n, null, i, 2];
+              }
+            }
+            if (c === 45 || (c >= 48 && c <= 57)) {
+              try {
+                const endpos = scanNumber(text, i);
+                if (endpos >= n && !ended) return [100n, null, endpos, 1];
+                return [7n, text.subarray(i, endpos), endpos, 0];
+              } catch (e) {
+                if (e === PARTIAL)
+                  return ended ? [-1n, null, i, 2] : [100n, null, i, 1];
+                return [-1n, null, i, 2];
+              }
+            }
+            return [-1n, null, i, 2];
+          };
+          return {
+            sa_json_scanner_new(out) {
+              if (out === 0n) return 1n;
+              storeU64(out, 0n);
+              const h = allocHandle();
+              scanners.set(h, {
+                text: Buffer.alloc(0), pos: 0, slice: null, ended: false,
+              });
+              storeU64(out, BigInt(h));
+              return 0n;
+            },
+            sa_json_scanner_feed(h, ptr, len) {
+              const sc = scanners.get(Number(h));
+              if (sc === undefined) return 2n;
+              if (sc.ended) return 1n;
+              try {
+                if (len > 0n && ptr === 0n) return 1n;
+                sc.text = Buffer.concat([sc.text, bytesOf(ptr, len)]);
+                return 0n;
+              } catch { return 1n; }
+            },
+            sa_json_scanner_end_input(h) {
+              const sc = scanners.get(Number(h));
+              if (sc === undefined) return 2n;
+              sc.ended = true;
+              return 0n;
+            },
+            sa_json_scanner_next(h, tok) {
+              if (tok === 0n) return 1n;
+              storeU32(tok, 4294967295);
+              storeU64(tok + 8n, 0n);
+              storeU64(tok + 16n, 0n);
+              const sc = scanners.get(Number(h));
+              if (sc === undefined) return 2n;
+              const [kind, slice, newpos, status] =
+                scanToken(sc.text, sc.pos, sc.ended);
+              if (status === 1) return 9n;
+              if (status === 2) return 1n;
+              sc.pos = newpos;
+              sc.slice = slice;
+              storeU32(tok, Number(kind));
+              if (slice !== null) {
+                storeU64(tok + 8n, hostAlloc(slice));
+                storeU64(tok + 16n, BigInt(slice.length));
+              }
+              return 0n;
+            },
+            sa_json_scanner_free(h) {
+              return scanners.delete(Number(h)) ? 0n : 2n;
+            },
+            sa_json_stream_new(ptr, len) {
+              try {
+                if (len > 0n && ptr === 0n) return 0n;
+                const h = allocHandle();
+                streams.set(h, {
+                  text: bytesOf(ptr, len), pos: 0, slice: null,
+                  ended: true,
+                });
+                return BigInt(h);
+              } catch { return 0n; }
+            },
+            sa_json_stream_next(h) {
+              const sc = streams.get(Number(h));
+              if (sc === undefined) return 4294967295n;
+              const [kind, slice, newpos, status] =
+                scanToken(sc.text, sc.pos, true);
+              if (status !== 0) return 4294967295n;
+              sc.pos = newpos;
+              sc.slice = slice;
+              return kind;
+            },
+            sa_json_stream_get_slice_ptr(h) {
+              const sc = streams.get(Number(h));
+              return sc !== undefined && sc.slice !== null
+                ? hostAlloc(sc.slice) : 0n;
+            },
+            sa_json_stream_get_slice_len(h) {
+              const sc = streams.get(Number(h));
+              return sc !== undefined && sc.slice !== null
+                ? BigInt(sc.slice.length) : 0n;
+            },
+            sa_json_stream_free(h) {
+              return streams.delete(Number(h)) ? 0n : 2n;
+            },
+          };
+        })(),
         sa_json_buffer_data(h) {
           const b = buffers.get(Number(h));
           return b === undefined ? 0n : hostAlloc(b);
