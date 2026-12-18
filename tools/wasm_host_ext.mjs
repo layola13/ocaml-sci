@@ -1992,6 +1992,32 @@ export function makeExtEnv(H) {
             },
           };
         })(),
+        // unit 80b: identity-set add/has. Interp: handle
+        // 0 -> 1, absent handle -> 3 (has out untouched);
+        // keys are raw u64, re-add is a no-op success.
+        ...(() => {
+          const hid = (h) => Number(BigInt.asIntN(63, BigInt(h)));
+          const lookup = (h) => {
+            const id = hid(h);
+            if (id === 0) return { rc: 1n };
+            const s = idsets.get(id);
+            return s ? { s } : { rc: 3n };
+          };
+          return {
+            sa_idset_add(h, key) {
+              const { s, rc } = lookup(h);
+              if (!s) return rc;
+              s.add(BigInt(key));
+              return 0n;
+            },
+            sa_idset_has(h, key, out) {
+              const { s, rc } = lookup(h);
+              if (!s) return rc;
+              storeU64(out, s.has(BigInt(key)) ? 1n : 0n);
+              return 0n;
+            },
+          };
+        })(),
         // unit 64a: sa_pty_winsize family. sa_pty_winsize mirrors
         // interp dispatch: both outs validated before the handle
         // (null -> 1), outs not zeroed; the host has no pty table
