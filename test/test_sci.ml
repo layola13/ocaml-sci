@@ -94505,6 +94505,116 @@ L_N:
     call @sa_print_bytes(&ERR_MSG, 4)
     return 1
 |}) 0 "ok\n";
+
+  (* Allocation registry cut 3: helper-buffer registration.
+     Data pointers exposed by fmt/bytes_buffer/growvec tables
+     register at expose; oversized out need sentinels (cut 2
+     shape), legit exact-size arms unchanged. *)
+  run_case "core_alloc_registry_cut3" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@const ABC = utf8:"abc"
+@extern sa_fmt_i64(v: i64, base: i64) -> u64
+@extern sa_fmt_buffer_data(h: u64) -> ptr
+@extern sa_fmt_buffer_len(h: u64) -> u64
+@extern sa_bytes_buffer_new() -> u64
+@extern sa_bytes_buffer_append(h: u64, d: ptr, len: u64) -> i32
+@extern sa_bytes_buffer_data(h: u64) -> ptr
+@extern sa_bytes_buffer_len(h: u64) -> u64
+@extern sa_growvec_new(elem: u64, max: u64) -> ptr
+@extern sa_growvec_data_ptr(gv: ptr) -> ptr
+@extern sa_esc_html(&in: ptr, len: u64, &out: ptr) -> u64
+@chk(v: i64, want: i64) -> i64:
+L_E:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    fh = call @sa_fmt_i64(123, 10)
+    v = call @sa_fmt_buffer_len(fh)
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    !v
+    p = call @sa_fmt_buffer_data(fh)
+    r = call @sa_esc_html(&ABC, 100, &p)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_esc_html(&ABC, 3, &p)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    !r
+    !p
+    !fh
+    bh = call @sa_bytes_buffer_new()
+    r = call @sa_bytes_buffer_append(bh, &ABC, 3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    p = call @sa_bytes_buffer_data(bh)
+    r = call @sa_esc_html(&ABC, 100, &p)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_bytes_buffer_append(bh, &ABC, 3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = call @sa_bytes_buffer_len(bh)
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    !v
+    p = call @sa_bytes_buffer_data(bh)
+    r = call @sa_esc_html(&ABC, 6, &p)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_esc_html(&ABC, 100, &p)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !p
+    !bh
+    gv = call @sa_growvec_new(1, 8)
+    p = call @sa_growvec_data_ptr(gv)
+    r = call @sa_esc_html(&ABC, 8192, &p)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_esc_html(&ABC, 100, &p)
+    c = call @chk(r, 100)
+    cnt = add cnt, c
+    !c
+    !r
+    !p
+    !gv
+    ok = eq cnt, 12
+    !cnt
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
   check "emit_c merge zext diff bits fails loudly"
     (emit_fails
        "@f(c: i64) -> i64:\nL_E:\n    p = alloc 8\n\
