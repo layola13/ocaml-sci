@@ -905,3 +905,76 @@ hkdf_pbkdf2 541 检查
 普查 1942/1942，
 test_wasm 76/76。
 详见 RESULT-WASM-UNIT73.md。
+
+单元 74 env 八合一
+（env_get/env_home_dir/
+env_temp_dir/
+env_set_current_dir/
+env_argc/env_args_json/
+env_vars_json/
+env_join_paths_json）清，
+env 余 split_paths_json。
+全入 core，process.env 与
+set/remove 同状态：get
+缺席/坏键回 0、空值
+len-0 句柄；temp pick 链
+TMPDIR>TMP>TEMP>/tmp；
+chdir 失败回 3；argc/args
+读 /proc/self/cmdline
+（文本指宿主映像，只验
+形）；vars JSON kv 数组
+（顺序宿主定义）；join
+移植 parse_json_string_
+array（尾随文本/尾逗号
+quirk 照镜像）。env_get
+28 + env_temp 42 +
+env_args 7 + env_vars 42
+检查双路 ok。缺口
+114→106，普查 1942/1942，
+test_wasm 76/76。
+详见 RESULT-WASM-UNIT74.md。
+剩余 106 名全 1 名族：
+b64dec/simd、base64url
+decode/encode、bcrypt
+hash/verify、crypto
+random_bytes/timing_safe_
+equal、deno atob/btoa/
+random_uuid、ed25519
+seed_from_pkcs8/sign/
+verify、env_split_paths_
+json、esc_html、fd
+close/read/write、fmt
+bool/bytes/i64/u64_into、
+buffer_write_to、fs
+chown/chroot/copy_file/
+fchown/hard_link/lchown/
+mkdir_p/mkfifo/rename/
+symlink/write_file_
+base64、growvec 九名、
+hexdec/simd、host_is_bun、
+idset 七名、if_nametoindex/
+ifaddrs_json、io close/
+flush/stderr/stdin/stdout、
+last_errno、mfind u32/u8、
+monotonic_ns、num
+add/mul/sub_checked、
+parse_float、pem_decode、
+pty kill/pid/poll/pts_
+number/read/resize/spawn/
+try_wait/write、rsa
+generate_keypair/jwk_to_
+spki/oaep_sha256_decrypt/
+spki_to_jwk、std_read/
+url_parse、str_eq_ignore_
+ascii_case/is_ascii、
+string code_point_at/
+concat/ends_with/repeat/
+replace/starts_with、task
+monitor/net_wait、test
+debug_i64/fallible_i32_
+value、thread as/into_
+pthread_t/current_id/
+raw_pthread_join/yield_
+now、unicode_normalize、
+x509 public_key/spki/
+validity。
