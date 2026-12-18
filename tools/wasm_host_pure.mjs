@@ -5904,6 +5904,108 @@ export function makePureEnv(H) {
       } catch { return 0n; }
     },
   });
+  // ---- parse_float + str_eq_ignore_ascii_case (unit 76d) ----
+  // parse_float mirrors interp float_of_string (String.trim
+  // s): trim space \\t\\n\\v\\f\\r, strip all underscores
+  // (OCaml parser skips them anywhere: "_1", "i_nf",
+  // "0_x1" all parse), optional sign, case-insensitive
+  // inf/infinity/nan, hex float 0x hex [.hex] [p sign
+  // digits] (p optional), or decimal digits [.digits] /
+  // .digits with optional e exponent. Any failure -> 0.0
+  // (interp catch-all, incl. null ptr len > 0, len <= 0).
+  // Decimal conversion via Number (correctly rounded both
+  // sides); hex via exact BigInt mantissa rounded
+  // half-even to f64 incl. subnormal/overflow-to-inf.
+  const pfDv = new DataView(new ArrayBuffer(8));
+  const pfHexToF64 = (neg, mant, exp2) => {
+    if (mant === 0n) return neg ? -0 : 0;
+    const bitlen = mant.toString(2).length;
+    let t = Math.max(-1074, exp2, exp2 + bitlen - 53);
+    const shift = t - exp2;
+    let q;
+    if (shift === 0) q = mant;
+    else {
+      const s = BigInt(shift);
+      q = mant >> s;
+      const rem = mant - (q << s);
+      const half = 1n << (s - 1n);
+      if (rem > half || (rem === half && (q & 1n) === 1n)) q += 1n;
+    }
+    if (q >= (1n << 53n)) { q >>= 1n; t += 1; }
+    if (q === 0n) return neg ? -0 : 0;
+    const v = Number(q) * Math.pow(2, t);
+    return neg ? -v : v;
+  };
+  const parseFloatText = (raw) => {
+    let a = 0, b = raw.length;
+    const ws = (c) => c === 32 || (c >= 9 && c <= 13);
+    while (a < b && ws(raw[a])) a++;
+    while (b > a && ws(raw[b - 1])) b--;
+    let s = "";
+    for (let i = a; i < b; i++)
+      if (raw[i] !== 95) s += String.fromCharCode(raw[i]);
+    let i = 0, neg = false;
+    if (s[i] === "+" || s[i] === "-") { neg = s[i] === "-"; i++; }
+    const rest = s.slice(i).toLowerCase();
+    if (rest === "inf" || rest === "infinity")
+      return neg ? -Infinity : Infinity;
+    if (rest === "nan") {
+      pfDv.setBigUint64(0, neg ? 0xFFF8000000000000n
+                               : 0x7FF8000000000000n);
+      return pfDv.getFloat64(0);
+    }
+    if (rest.startsWith("0x")) {
+      let j = i + 2, intDigits = "", fracDigits = "";
+      while (j < s.length && /[0-9a-fA-F]/.test(s[j]))
+        intDigits += s[j++];
+      if (s[j] === ".") {
+        j++;
+        while (j < s.length && /[0-9a-fA-F]/.test(s[j]))
+          fracDigits += s[j++];
+      }
+      if (intDigits.length + fracDigits.length === 0) return 0;
+      let p = 0;
+      if (s[j] === "p" || s[j] === "P") {
+        j++;
+        let pneg = false;
+        if (s[j] === "+" || s[j] === "-") { pneg = s[j] === "-"; j++; }
+        let pd = "";
+        while (j < s.length && s[j] >= "0" && s[j] <= "9") pd += s[j++];
+        if (pd.length === 0) return 0;
+        p = Math.min(parseInt(pd, 10), 100000);
+        if (pneg) p = -p;
+      }
+      if (j !== s.length) return 0;
+      const mant = BigInt("0x" + intDigits + fracDigits);
+      return pfHexToF64(neg, mant, p - 4 * fracDigits.length);
+    }
+    if (!/^(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(s.slice(i)))
+      return 0;
+    return Number(s);
+  };
+  Object.assign(env, {
+    sa_parse_float(ptr, len) {
+      try { return parseFloatText(suBytes(ptr, len)); }
+      catch { return 0; }
+    },
+    // eq_ignore_ascii_case: fold A-Z only; lengths (after
+    // len<=0 reads empty) must match; null/bad ptr with
+    // len > 0 on either side -> 0 (interp catch-all).
+    sa_str_eq_ignore_ascii_case(aptr, alen, bptr, blen) {
+      try {
+        const a = suBytes(aptr, alen);
+        const b = suBytes(bptr, blen);
+        if (a.length !== b.length) return 0n;
+        for (let i = 0; i < a.length; i++) {
+          let x = a[i], y = b[i];
+          if (x >= 65 && x <= 90) x += 32;
+          if (y >= 65 && y <= 90) y += 32;
+          if (x !== y) return 0n;
+        }
+        return 1n;
+      } catch { return 0n; }
+    },
+  });
   // ---- string_last family (unit 70b; interp sa_string_last_*) ----
   // last_index_of mirrors str_last_index_of_impl: start =
   // min(from, hay_len); empty needle returns start (negative

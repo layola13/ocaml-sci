@@ -1,0 +1,270 @@
+// parse_float + str_eq_ignore_ascii_case (unit 76d):
+// interp float_of_string(String.trim s): underscores
+// stripped anywhere, hex floats, inf/infinity/nan,
+// failure -> 0.0. Specials via fmt_f64_into text.
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_parse_float(p: ptr, len: u64) -> f64
+@extern sa_fmt_f64_into(v: f64, prec: i64, out: ptr, cap: u64, lenp: ptr) -> i32
+@extern sa_str_eq_ignore_ascii_case(a: ptr, alen: u64, b: ptr, blen: u64) -> i64
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@const P0 = utf8:"1.5"
+@const P1 = utf8:" 2.5 "
+@const P2 = utf8:"1_000.5"
+@const P3 = utf8:"_1"
+@const P4 = utf8:".5"
+@const P5 = utf8:"5."
+@const P6 = utf8:"+.5e2"
+@const P7 = utf8:"0x1.8p1"
+@const P8 = utf8:"0x1p-2"
+@const P9 = utf8:"0x1.8"
+@const P10 = utf8:"0_x1"
+@const P11 = utf8:"1e"
+@const P12 = utf8:"abc"
+@const P13 = utf8:""
+@const P14 = utf8:"1.5x"
+@const P15 = utf8:"0b101"
+@const P16 = utf8:"2.4e-324"
+@const P17 = utf8:"0.1"
+@const P18 = utf8:"0x1p-1074"
+@const P19 = utf8:"-2.5e-1"
+@const P20 = utf8:"1_0e1_0"
+@const P21 = utf8:"1e999"
+@const X0 = utf8:"inf"
+@const P22 = utf8:"-infinity"
+@const X1 = utf8:"-inf"
+@const P23 = utf8:"nan"
+@const X2 = utf8:"nan"
+@const P24 = utf8:"-nan"
+@const X3 = utf8:"-nan"
+@const P25 = utf8:"-0"
+@const X4 = utf8:"-0.000000"
+@const P26 = utf8:"i_nf"
+@const X5 = utf8:"inf"
+@const P27 = utf8:"0x1p9999"
+@const X6 = utf8:"inf"
+@const A0 = utf8:"Hello"
+@const B0 = utf8:"hELLo"
+@const A1 = utf8:"abc"
+@const B1 = utf8:"abd"
+@const A2 = utf8:""
+@const B2 = utf8:""
+@const A3 = utf8:"ab"
+@const B3 = utf8:"a"
+@const A4 = utf8:"A["
+@const B4 = utf8:"a{"
+@const A5 = utf8:"Z"
+@const B5 = utf8:"z"
+@const A6 = utf8:"a1!"
+@const B6 = utf8:"A1!"
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@str_eq(p: ptr, n: i64, q: ptr, m: i64) -> i64:
+L_E:
+    same = eq n, m
+    br same -> L_INIT, L_NO
+L_NO:
+    !same
+    !p
+    !n
+    !q
+    !m
+    return 0
+L_INIT:
+    !same
+    i = 0
+    jmp L_LOOP
+L_LOOP:
+    done = sge i, n
+    br done -> L_YES, L_BODY
+L_BODY:
+    !done
+    pi = ptr_add p, i
+    qi = ptr_add q, i
+    a = load pi+0 as u8
+    b = load qi+0 as u8
+    !pi
+    !qi
+    eqab = eq a, b
+    !a
+    !b
+    br eqab -> L_NEXT, L_BAD
+L_NEXT:
+    !eqab
+    i2 = add i, 1
+    !i
+    i = i2
+    jmp L_LOOP
+L_BAD:
+    !eqab
+    !i
+    !p
+    !n
+    !q
+    !m
+    return 0
+L_YES:
+    !done
+    !i
+    !p
+    !n
+    !q
+    !m
+    return 1
+@main() -> i32:
+L_ENTRY:
+    cnt = 0
+    neg1 = sub 0, 1
+    nullp = 0 as ptr
+    buf = alloc 512
+    lenp = alloc 8
+    f = call @sa_parse_float(&P0, 3)
+    c = fcmp_eq f, 1.5
+    cnt = add cnt, c
+    f = call @sa_parse_float(&P1, 5)
+    c = fcmp_eq f, 2.5
+    cnt = add cnt, c
+    f = call @sa_parse_float(&P2, 7)
+    c = fcmp_eq f, 1000.5
+    cnt = add cnt, c
+    f = call @sa_parse_float(&P3, 2)
+    c = fcmp_eq f, 1.0
+    cnt = add cnt, c
+    f = call @sa_parse_float(&P4, 2)
+    c = fcmp_eq f, 0.5
+    cnt = add cnt, c
+    f = call @sa_parse_float(&P5, 2)
+    c = fcmp_eq f, 5.0
+    cnt = add cnt, c
+    f = call @sa_parse_float(&P6, 5)
+    c = fcmp_eq f, 50.0
+    cnt = add cnt, c
+    f = call @sa_parse_float(&P7, 7)
+    c = fcmp_eq f, 3.0
+    cnt = add cnt, c
+    f = call @sa_parse_float(&P8, 6)
+    c = fcmp_eq f, 0.25
+    cnt = add cnt, c
+    f = call @sa_parse_float(&P9, 5)
+    c = fcmp_eq f, 1.5
+    cnt = add cnt, c
+    f = call @sa_parse_float(&P10, 4)
+    c = fcmp_eq f, 1.0
+    cnt = add cnt, c
+    f = call @sa_parse_float(&P11, 2)
+    c = fcmp_eq f, 0.0
+    cnt = add cnt, c
+    f = call @sa_parse_float(&P12, 3)
+    c = fcmp_eq f, 0.0
+    cnt = add cnt, c
+    f = call @sa_parse_float(&P13, 0)
+    c = fcmp_eq f, 0.0
+    cnt = add cnt, c
+    f = call @sa_parse_float(&P14, 4)
+    c = fcmp_eq f, 0.0
+    cnt = add cnt, c
+    f = call @sa_parse_float(&P15, 5)
+    c = fcmp_eq f, 0.0
+    cnt = add cnt, c
+    f = call @sa_parse_float(&P16, 8)
+    c = fcmp_eq f, 0.0
+    cnt = add cnt, c
+    f = call @sa_parse_float(&P17, 3)
+    c = fcmp_eq f, 0.1
+    cnt = add cnt, c
+    f = call @sa_parse_float(&P18, 9)
+    c = fcmp_eq f, 5e-324
+    cnt = add cnt, c
+    f = call @sa_parse_float(&P19, 7)
+    c = fcmp_eq f, -0.25
+    cnt = add cnt, c
+    f = call @sa_parse_float(&P20, 7)
+    c = fcmp_eq f, 100000000000.0
+    cnt = add cnt, c
+    f = call @sa_parse_float(&P21, 5)
+    r = call @sa_fmt_f64_into(f, 6, buf, 512, lenp)
+    n = load lenp+0 as u64
+    c = call @str_eq(buf, n, &X0, 3)
+    cnt = add cnt, c
+    f = call @sa_parse_float(&P22, 9)
+    r = call @sa_fmt_f64_into(f, 6, buf, 512, lenp)
+    n = load lenp+0 as u64
+    c = call @str_eq(buf, n, &X1, 4)
+    cnt = add cnt, c
+    f = call @sa_parse_float(&P23, 3)
+    r = call @sa_fmt_f64_into(f, 6, buf, 512, lenp)
+    n = load lenp+0 as u64
+    c = call @str_eq(buf, n, &X2, 3)
+    cnt = add cnt, c
+    f = call @sa_parse_float(&P24, 4)
+    r = call @sa_fmt_f64_into(f, 6, buf, 512, lenp)
+    n = load lenp+0 as u64
+    c = call @str_eq(buf, n, &X3, 4)
+    cnt = add cnt, c
+    f = call @sa_parse_float(&P25, 2)
+    r = call @sa_fmt_f64_into(f, 6, buf, 512, lenp)
+    n = load lenp+0 as u64
+    c = call @str_eq(buf, n, &X4, 9)
+    cnt = add cnt, c
+    f = call @sa_parse_float(&P26, 4)
+    r = call @sa_fmt_f64_into(f, 6, buf, 512, lenp)
+    n = load lenp+0 as u64
+    c = call @str_eq(buf, n, &X5, 3)
+    cnt = add cnt, c
+    f = call @sa_parse_float(&P27, 8)
+    r = call @sa_fmt_f64_into(f, 6, buf, 512, lenp)
+    n = load lenp+0 as u64
+    c = call @str_eq(buf, n, &X6, 3)
+    cnt = add cnt, c
+    f = call @sa_parse_float(nullp, 3)
+    c = fcmp_eq f, 0.0
+    cnt = add cnt, c
+    f = call @sa_parse_float(nullp, 0)
+    c = fcmp_eq f, 0.0
+    cnt = add cnt, c
+    r = call @sa_str_eq_ignore_ascii_case(&A0, 5, &B0, 5)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    r = call @sa_str_eq_ignore_ascii_case(&A1, 3, &B1, 3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_str_eq_ignore_ascii_case(&A2, 0, &B2, 0)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    r = call @sa_str_eq_ignore_ascii_case(&A3, 2, &B3, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_str_eq_ignore_ascii_case(&A4, 2, &B4, 2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_str_eq_ignore_ascii_case(&A5, 1, &B5, 1)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    r = call @sa_str_eq_ignore_ascii_case(&A6, 3, &B6, 3)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    r = call @sa_str_eq_ignore_ascii_case(nullp, 0, nullp, 0)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    r = call @sa_str_eq_ignore_ascii_case(nullp, 3, &A1, 3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_str_eq_ignore_ascii_case(&A1, neg1, &B2, 0)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    done = eq cnt, 40
+    br done -> L_OK, L_ERR
+L_OK:
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
