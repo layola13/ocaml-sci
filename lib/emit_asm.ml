@@ -30606,7 +30606,7 @@ e ".Lws2c_utf8_valid:";
       e ".Lh_acc_requeue:";
       (* segment P option2 (muse 63694): fresh head-parse
          timeout parks fd+partial head in the recycled pool
-         with carry + overall 5s head deadline, returns
+         with carry + overall 1s head deadline (muse 63992 ruling b), returns
          would_block; the conn resumes when readable.
          Plain accept ([rsp+848]=0) keeps old behavior.
          Pool full or deadline passed: destroy as before. *)
@@ -30616,7 +30616,7 @@ e ".Lws2c_utf8_valid:";
       e "    mov r10, rax";
       e "    cmp qword ptr [rsp+336], 0";
       e "    jne .Lh_acc_rq_dl";
-      e "    lea rax, [r10+5000]";
+      e "    lea rax, [r10+1000]";
       e "    mov [rsp+336], rax";
       e ".Lh_acc_rq_dl:";
       e "    cmp r10, [rsp+336]";

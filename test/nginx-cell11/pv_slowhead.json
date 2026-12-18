@@ -3,37 +3,53 @@
   {
    "idx": 1,
    "outcome": "eof",
-   "secs": 5.08
-  },
-  {
-   "idx": 3,
-   "outcome": "eof",
-   "secs": 5.07
-  },
-  {
-   "idx": 2,
-   "outcome": "eof",
-   "secs": 5.07
+   "secs": 1.1
   },
   {
    "idx": 0,
    "outcome": "eof",
-   "secs": 5.18
+   "secs": 1.17
   },
   {
    "idx": 5,
    "outcome": "eof",
-   "secs": 5.27
+   "secs": 1.09
+  },
+  {
+   "idx": 3,
+   "outcome": "eof",
+   "secs": 1.19
+  },
+  {
+   "idx": 2,
+   "outcome": "eof",
+   "secs": 1.2
   },
   {
    "idx": 4,
-   "outcome": "survived_drip",
-   "secs": 6.48
+   "outcome": "eof",
+   "secs": 1.19
   }
  ],
  "normal": [
   {
-   "ms": 303,
+   "ms": 2,
+   "ok": true
+  },
+  {
+   "ms": 1,
+   "ok": true
+  },
+  {
+   "ms": 1,
+   "ok": true
+  },
+  {
+   "ms": 4,
+   "ok": true
+  },
+  {
+   "ms": 3,
    "ok": true
   },
   {
@@ -49,7 +65,15 @@
    "ok": true
   },
   {
-   "ms": 95,
+   "ms": 1,
+   "ok": true
+  },
+  {
+   "ms": 74,
+   "ok": true
+  },
+  {
+   "ms": 1,
    "ok": true
   },
   {
@@ -61,45 +85,25 @@
    "ok": true
   },
   {
-   "ms": 97,
-   "ok": true
-  },
-  {
    "ms": 1,
    "ok": true
   },
   {
-   "ms": 16,
-   "ok": true
-  },
-  {
-   "ms": 1,
-   "ok": true
-  },
-  {
-   "ms": 2,
-   "ok": true
-  },
-  {
-   "ms": 1,
-   "ok": true
-  },
-  {
-   "ms": 1,
+   "ms": 4,
    "ok": true
   }
  ],
  "summary": {
-  "normal_n": 14,
-  "normal_ok": 14,
-  "max_ms": 303,
+  "normal_n": 15,
+  "normal_ok": 15,
+  "max_ms": 74,
   "slow_outcomes": [
    "eof",
    "eof",
    "eof",
    "eof",
    "eof",
-   "survived_drip"
+   "eof"
   ]
  }
 }
