@@ -30,6 +30,7 @@ async function timed(label, fn, reps = 30) {
 // slice of the remaining ~1.4ms host overhead)
 for (const [label, path] of [["wasm_run", process.env.WASM_RUN],
                              ["net_host", process.env.NET_HOST],
+                             ["net_bridge", process.env.NET_BRIDGE],
                              ["host_ext", process.env.HOST_EXT],
                              ["host_pure", process.env.HOST_PURE]]) {
   if (!path) continue;
@@ -145,6 +146,29 @@ def main():
     }
     for k, (m, mn) in external(cases, a.reps).items():
         print(f"ext_{k}\tmedian {m:.1f}ms min {mn:.1f}ms")
+    # unit 35: eager bridge spawn A/B per path. host_text imports
+    # only core names but sa_std_println matches the net-name
+    # pattern, so it may pay a worker spawn it never uses;
+    # std_net_misc/tcp are true net paths that should gain.
+    eager_env = dict(os.environ, WASM_NET_EAGER="0")
+    times = {}
+    for name, p in [("hello", hello), ("host_text", built["host_text"]),
+                    ("std_net_misc", built["std_net_misc"]),
+                    ("std_net_tcp", built["std_net_tcp"])]:
+        for tag, env in [("eager1", None), ("eager0", eager_env)]:
+            times[f"{name}_{tag}"] = (["node", "tools/wasm_run.mjs", p], env)
+    vals = {k: [] for k in times}
+    for r in range(a.reps + 2):
+        for k, (cmd, env) in times.items():
+            t = time.perf_counter()
+            subprocess.run(cmd, cwd=ROOT, env=env,
+                           stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL)
+            if r >= 2:
+                vals[k].append((time.perf_counter() - t) * 1000)
+    for k, v in vals.items():
+        print(f"ext_{k}\tmedian {statistics.median(v):.1f}ms "
+              f"min {min(v):.1f}ms")
     # unit 25: V8 compile cache (NODE_COMPILE_CACHE) on the same
     # hello, warmed once, ABAB against the plain run
     cc_dir = os.path.join(tempfile.gettempdir(), "wasm_node_ccache")
@@ -168,6 +192,7 @@ def main():
         f.write(PROFILE); prof = f.name
     env = dict(os.environ,
                NET_HOST=os.path.join(ROOT, "tools/wasm_net_host.mjs"),
+               NET_BRIDGE=os.path.join(ROOT, "tools/wasm_net_bridge.mjs"),
                WASM_RUN=os.path.join(ROOT, "tools/wasm_run.mjs"))
     ext = os.path.join(ROOT, "tools/wasm_host_ext.mjs")
     if os.path.exists(ext):
