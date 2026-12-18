@@ -54,7 +54,8 @@ ok。施工中假服务 binary row null bitmap 少一
 ## 收官验证
 
 dune build -j2 rc0，test_wasm 76/76。普查复跑
-待用户确认后执行（本轮未跑，见汇报）。
+（用户确认后补跑）：1942/1942 全 pass（3m49s），
+无回归。
 契约项未动。未跟踪 tools/__pycache__/、
 wasm_probe.txt 未提交。
 
