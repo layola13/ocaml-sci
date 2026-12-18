@@ -99042,6 +99042,230 @@ L_BAD:
     call @sa_print_bytes(&ERR_MSG, 4)
     return 1
 |}) 0 "ok\n";
+  (* alloc/free inline fast path (perf baseline suggestion 3):
+     semantic pin -- zero-init, slack shadow + drop on free,
+     alloc 0 / 4096 boundary / 8192 fallback / 70000 large,
+     multi-live interior, const-after-alloc memo safety,
+     stack_alloc, alloc/free churn loop; expectations verified
+     against the interpreter before landing *)
+  run_case "core_alloc_inline" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@const K4 = utf8:"ABCD"
+@chk(v: i64, want: i64) -> i64:
+L_E:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@wrconst(&p: ptr) -> i64:
+L_E:
+    store p+0, 6365935209750747224 as i64
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    p = alloc 64
+    v = load p+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store p+0, 41 as i64
+    v = load p+0 as i64
+    c = call @chk(v, 41)
+    cnt = add cnt, c
+    !c
+    !v
+    store p+128, 44 as i64
+    v = load p+128 as i64
+    c = call @chk(v, 44)
+    cnt = add cnt, c
+    !c
+    !v
+    !p
+    q = alloc 64
+    v = load q+128 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load q+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    !q
+    z = alloc 0
+    store z+0, 7 as i64
+    v = load z+0 as i64
+    c = call @chk(v, 7)
+    cnt = add cnt, c
+    !c
+    !v
+    !z
+    w = alloc 4096
+    store w+4088, 11 as i64
+    v = load w+4088 as i64
+    c = call @chk(v, 11)
+    cnt = add cnt, c
+    !c
+    !v
+    store w+4096, 12 as i64
+    v = load w+4096 as i64
+    c = call @chk(v, 12)
+    cnt = add cnt, c
+    !c
+    !v
+    !w
+    x = alloc 8192
+    store x+8184, 13 as i64
+    v = load x+8184 as i64
+    c = call @chk(v, 13)
+    cnt = add cnt, c
+    !c
+    !v
+    store x+8192, 14 as i64
+    v = load x+8192 as i64
+    c = call @chk(v, 14)
+    cnt = add cnt, c
+    !c
+    !v
+    !x
+    y = alloc 70000
+    store y+69992, 15 as i64
+    v = load y+69992 as i64
+    c = call @chk(v, 15)
+    cnt = add cnt, c
+    !c
+    !v
+    yi = ptr_add y, 40000
+    store yi+0, 16 as i64
+    v = load y+40000 as i64
+    c = call @chk(v, 16)
+    cnt = add cnt, c
+    !c
+    !v
+    !yi
+    !y
+    a = alloc 16
+    b = alloc 16
+    d = alloc 16
+    store a+0, 1 as i64
+    store b+0, 2 as i64
+    store d+0, 3 as i64
+    v = load a+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load d+0 as i64
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    !v
+    ai = ptr_add a, 8
+    store ai+0, 9 as i64
+    v = load a+8 as i64
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    !v
+    !ai
+    !b
+    v = load a+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    !a
+    !d
+    cp = &K4
+    v = load cp+0 as u8
+    c = call @chk(v, 65)
+    cnt = add cnt, c
+    !c
+    !v
+    e = alloc 32
+    store e+0, 21 as i64
+    wr = call @wrconst(&K4)
+    !wr
+    v = load cp+0 as i64
+    c = call @chk(v, 6365935209750747224)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load e+0 as i64
+    c = call @chk(v, 21)
+    cnt = add cnt, c
+    !c
+    !v
+    !e
+    f = alloc 32
+    store f+0, 22 as i64
+    v = load cp+0 as u8
+    c = call @chk(v, 88)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load f+0 as i64
+    c = call @chk(v, 22)
+    cnt = add cnt, c
+    !c
+    !v
+    !f
+    !cp
+    s = stack_alloc 64
+    store s+0, 31 as i64
+    v = load s+0 as i64
+    c = call @chk(v, 31)
+    cnt = add cnt, c
+    !c
+    !v
+    store s+128, 32 as i64
+    v = load s+128 as i64
+    c = call @chk(v, 32)
+    cnt = add cnt, c
+    !c
+    !v
+    !s
+    i = 0
+    sum = 0
+    jmp L_LOOP
+L_LOOP:
+    done = eq i, 1000
+    br done -> L_END, L_BODY
+L_BODY:
+    !done
+    lp = alloc 64
+    store lp+0, i as i64
+    lv = load lp+0 as i64
+    sum = add sum, lv
+    !lv
+    !lp
+    i = add i, 1
+    jmp L_LOOP
+L_END:
+    !done
+    !i
+    c = call @chk(sum, 499500)
+    cnt = add cnt, c
+    !c
+    !sum
+    ok = eq cnt, 24
+    !cnt
+    br ok -> L_OK, L_BAD
+L_OK:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
   (* prelude on-demand semantic pin: const + libc printf only, no
      registry/funnel/checked chunk is referenced (interpreter does
      not implement printf; sum 1..100 = 5050 hand-verified) *)
@@ -99105,6 +99329,11 @@ L_END:
     (contains shadow_c "sa_cx_load_fast"
      && contains shadow_c "sa_cx_store_fast"
      && contains shadow_c "sa_reg_memo_const");
+  check "emit_c alloc/free inline fast path"
+    (contains shadow_c "static SA_INLINE void *sa_reg_alloc"
+     && contains shadow_c "static SA_INLINE void sa_reg_free"
+     && contains shadow_c "if (!sa_reg_tab[j].ptr) sa_reg_n++;"
+     && contains shadow_c "sa_shadow_live");
   (* prelude on-demand (perf baseline suggestion 2): the registry/
      shadow/funnel/checked/fast prelude chunks emit only when an
      instruction or declared extern can reference them; a pure
