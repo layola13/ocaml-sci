@@ -1,0 +1,24 @@
+E4 stallrepro1 start 01:18:14
+E4 stallrepro1 rc=0 END counts=[44938, 44910, 36921, 44609, 36770, 44827, 44859, 44972] errs=[0, 0, 0, 0, 0, 0, 0, 0] stalled=False
+E4 stallrepro2 start 01:19:44
+E4 stallrepro2 rc=0 END counts=[44370, 40109, 44949, 40146, 44510, 44440, 44483, 40003] errs=[0, 0, 0, 0, 0, 0, 0, 0] stalled=False
+E4 stallrepro3 start 01:21:15
+E4 stallrepro3 rc=0 END counts=[43563, 39602, 43730, 43440, 43459, 39435, 43929, 39607] errs=[0, 0, 0, 0, 0, 0, 0, 0] stalled=False
+E4 test_sci start 01:22:45
+E4 test_sci rc=0 ok   tls shaped bun asm  456 passed; 0 failed; 0 skipped 
+E4 acceptance start 01:28:04
+E4 acceptance rc=0 pass=49 fail=0
+E4 gtdiff start 01:28:06
+E4 gtdiff rc=0 pass=10 fail=0
+E4 silent ours start 01:28:10
+E4 silent ours rc=0
+SILENT arm=ours normal st=200 ok=True wait=0.0s
+SILENT arm=ours silent_closed=20/20 alive=True
+SILENT DONE
+E4 counter ours start 01:28:10
+E4 counter ours rc=0
+COUNTER arm=ours oversized_head class=closed-reset wall=0.0s alive=True
+COUNTER arm=ours drip_feed class=closed-reset wall=0.1s alive=True
+COUNTER arm=ours conn65 class=served wall=0.0s alive=True
+COUNTER arm=ours pipeline_burst class=served-50 wall=0.0s alive=True
+E4 VERIFY2 DONE 01:28:11
