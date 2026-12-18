@@ -382,7 +382,7 @@ type my_result = {
 }
 
 
-(* Bounded in-memory sqlite engine (db segment units 5-61),
+(* Bounded in-memory sqlite engine (db segment units 5-62),
    mirrored exactly by the ASM runtime in emit_asm.ml: up to
    four tables per db, each <= 8 columns, <= 32 rows, table/
    column names <= 15 bytes, text/blob cells <= 31 bytes,
@@ -502,7 +502,8 @@ type my_result = {
    [, col3 [ASC|DESC][, col4 [ASC|DESC]
    [, col5 [ASC|DESC][, col6 [ASC|DESC]
    [, col7 [ASC|DESC][, col8 [ASC|DESC]
-   [, col9 [ASC|DESC][, col10 [ASC|DESC]]]]]]]]]] (at most ten
+   [, col9 [ASC|DESC][, col10 [ASC|DESC]
+   [, col11 [ASC|DESC]]]]]]]]]]] (at most eleven
    keys, each with its own direction; NULL/NaN smallest,
    so ASC puts NULLs first, DESC last; stable for equal keys)
    and LIMIT n [OFFSET m] (non-negative integer literal or ?
@@ -611,7 +612,7 @@ type sqlite_cond =
    is ([], [], 0). *)
 type sqlite_where = sqlite_cond list * bool list * int
 
-(* ORDER BY: up to ten (column, descending) keys in written
+(* ORDER BY: up to eleven (column, descending) keys in written
    order; [] is no ORDER BY.  LIMIT/OFFSET values are
    non-negative integer literals or ? parameters. *)
 type sqlite_order = (string * bool) list
@@ -979,10 +980,15 @@ let sq_parse (sql : string) : sqlite_parsed =
                       let eighth = key () in
                       if accept_char ',' then begin
                         let ninth = key () in
-                        if accept_char ',' then
-                          [ first; second; third; fourth; fifth; sixth;
-                            seventh; eighth; ninth; key () ]
-                        else
+                        if accept_char ',' then begin
+                          let tenth = key () in
+                          if accept_char ',' then
+                            [ first; second; third; fourth; fifth; sixth;
+                              seventh; eighth; ninth; tenth; key () ]
+                          else
+                            [ first; second; third; fourth; fifth; sixth;
+                              seventh; eighth; ninth; tenth ]
+                        end else
                           [ first; second; third; fourth; fifth; sixth;
                             seventh; eighth; ninth ]
                       end else
