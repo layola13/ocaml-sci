@@ -1730,9 +1730,9 @@ let rec classify_line ctx ln =
                 let byte_text =
                   String.trim (String.sub rest 3 (String.length rest - 3))
                 in
-                let count =
+                let count64 =
                   match parse_int_token (String.trim count_text) with
-                  | Some v -> Int64.to_int v
+                  | Some v -> v
                   | None ->
                       trap_at Trap.Forbidden_syntax ~file:ln.file ~lineno:ln.lineno
                         ~msg:"bad repeat count" ()
@@ -1763,10 +1763,18 @@ let rec classify_line ctx ln =
                 (* range-check at parse time (repeat-eval A):
                    negative count / byte outside 0..255 crashed
                    interp/C uncaught while asm .fill silently
-                   emptied/truncated; trap here, all ends loud *)
-                if count < 0 then
+                   emptied/truncated; trap here, all ends loud.
+                   Cap count at the 1 GiB registry shape
+                   (residual overview item 3): above it interp
+                   really allocated, build-c expansion OOM'd,
+                   asm .fill stayed one line. *)
+                if count64 < 0L then
                   trap_at Trap.Forbidden_syntax ~file:ln.file ~lineno:ln.lineno
                     ~msg:"repeat count must be >= 0" ();
+                if count64 > 1073741824L then
+                  trap_at Trap.Forbidden_syntax ~file:ln.file ~lineno:ln.lineno
+                    ~msg:"repeat count must be <= 1073741824" ();
+                let count = Int64.to_int count64 in
                 if byte < 0 || byte > 255 then
                   trap_at Trap.Forbidden_syntax ~file:ln.file ~lineno:ln.lineno
                     ~msg:"repeat byte must be in 0..255" ();
