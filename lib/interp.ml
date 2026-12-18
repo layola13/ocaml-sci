@@ -391,6 +391,1771 @@ type my_result = {
   mutable my_res_status : int;
 }
 
+
+(* Bounded in-memory sqlite engine (db segment units 5-41),
+   mirrored exactly by the ASM runtime in emit_asm.ml: up to
+   four tables per db, each <= 8 columns, <= 32 rows, table/
+   column names <= 15 bytes, text/blob cells <= 31 bytes,
+   SQL <= 255 bytes.  Statements: CREATE TABLE [IF NOT
+   EXISTS] t (col [type words], ...), INSERT INTO t
+   [(col, ...)] VALUES (v, ...)[, (v, ...)] (column list
+   may be a reordered subset, unlisted columns NULL; at
+   most 8 rows per statement, inserted atomically: any
+   bad row / unknown or duplicate listed column / arity
+   mismatch is SQLITE_ERROR (1) with nothing inserted, and
+   a batch that would pass 32 rows is SQLITE_FULL (13)
+   with nothing inserted), INSERT INTO t [(col, ...)]
+   SELECT col, ...|* FROM s [WHERE ...] (unit 28: plain
+   columns only, no DISTINCT/aggregate/GROUP BY/HAVING/
+   ORDER BY/LIMIT in the inner SELECT; source and target
+   in the same db, arity must match the listed target
+   columns or the whole target table, unlisted target
+   columns NULL; the matching source rows are snapshotted
+   before appending, so INSERT INTO t SELECT ... FROM t
+   copies the pre-statement rows and never feeds itself;
+   atomic like VALUES: any error inserts nothing, and a
+   copy that would pass 32 target rows is SQLITE_FULL
+   (13) with nothing inserted; ? parameters only in the
+   WHERE, in written order; step executes it once and is
+   then DONE / ready=0, query_json on it is SQLITE_ERROR),
+   SELECT *|col,... FROM t [WHERE cond
+   [(AND|OR) cond [(AND|OR) cond [(AND|OR) cond
+   [(AND|OR) cond [(AND|OR) cond]]]]]],
+   UPDATE t SET
+   col = v[, ...] [WHERE ...],
+   DELETE FROM t [WHERE ...], DROP TABLE [IF EXISTS] t,
+   optional trailing semicolon.  Values: integer, real,
+   'text' ('' escape), NULL, TRUE, FALSE, ? parameters
+   (unbound = NULL).  WHERE is one to six conditions
+   joined by AND/OR (same or different columns; mixed
+   AND/OR follows SQLite precedence, AND binding tighter
+   than OR; one parenthesis pair may group two adjacent
+   conditions of a three- to six-condition WHERE, at
+   any position -- (a conn b) conn c [conn d [conn e
+   [conn f]]], a conn (b conn c) [conn d [conn e
+   [conn f]]], a conn b conn (c conn d) [conn e
+   [conn f]], a conn b conn c conn (d conn e)
+   [conn f], or a conn b conn c conn d conn (e conn f)
+   -- and grouping overrides precedence, the remaining
+   conditions then combining with the group as one atom
+   under the same precedence; nested or second pairs, a
+   parenthesised single condition, three conditions
+   inside the pair, a pair with no condition outside it,
+   and an unclosed pair are SQLITE_ERROR):
+   a comparison
+   col op v with op one of = != <> < <= > >=, or
+   col IS [NOT] v (IS equality: like = except NULL/NaN
+   counts as a value, so NULL IS NULL hits, a NULL/NaN
+   cell IS NOT a non-null value hits, and IS NOT is the
+   exact negation; IS NULL / IS NOT NULL are the v=NULL
+   case, IS TRUE/FALSE are v=1/0 as TRUE/FALSE literals
+   parse, and ? IS NULL is SQLITE_ERROR), or
+   col [NOT] BETWEEN v1 AND v2 (inclusive bounds, equal to
+   col >= v1 AND col <= v2; the inner AND belongs to the
+   condition, so a BETWEEN condition still joins other
+   conditions with AND or OR on either side; three-valued
+   as col >= v1 AND col <= v2, so a NULL/NaN bound is not
+   true unless the other side is definitively false, in
+   which case NOT BETWEEN hits), or
+   col [NOT] IN (v, ...) with at most 8 values (the empty
+   list is allowed: IN () never hits, NOT IN () always
+   hits; values are literals or ? parameters in written
+   order, no subquery).  IN is three-valued as an OR of
+   equalities: a hit needs an equal value; with no equal
+   value, a NULL/NaN cell or list value makes IN and
+   NOT IN both not true, otherwise NOT IN hits, or
+   col [NOT] LIKE pattern [ESCAPE 'c'] (pattern a literal
+   or ? parameter; % matches any byte run, _ one byte,
+   ASCII letters fold case, other bytes compare exactly;
+   ESCAPE takes a single-byte text literal only and makes
+   the next pattern byte literal; a pattern ending in a
+   dangling escape is SQLITE_ERROR.  Only text/blob cells
+   and patterns take part, as bytes; an int/real/NULL/NaN
+   cell or pattern never matches, NOT LIKE included --
+   SQLite would convert numbers to text, this slice does
+   not), or
+   col [NOT] GLOB pattern (pattern a literal or ?
+   parameter; * matches any byte run, ? one byte, and
+   [abc] / [a-z] / [^abc] a character class, with ]
+   literal first in the class and - between two members
+   a range; matching is case-sensitive, unlike LIKE; an
+   unclosed or empty class is SQLITE_ERROR.  Only
+   text/blob cells and patterns take part, as bytes; an
+   int/real/NULL/NaN cell or pattern never matches,
+   NOT GLOB included).
+   Comparison follows the
+   SQLite type order numeric (int/real, compared
+   numerically) < text < blob, text/blob bytewise within
+   their own class; NULL or NaN on either side makes that
+   condition not true (never matches any operator,
+   including !=), so an OR still hits when the other side
+   is true and an AND never hits.  SELECT may add
+   ORDER BY col [ASC|DESC][, col2 [ASC|DESC]
+   [, col3 [ASC|DESC][, col4 [ASC|DESC]
+   [, col5 [ASC|DESC]]]]] (at most five
+   keys, each with its own direction; NULL/NaN smallest,
+   so ASC puts NULLs first, DESC last; stable for equal keys)
+   and LIMIT n [OFFSET m] (non-negative integer literal or ?
+   parameter; a parameter must bind a non-negative integer).
+   SELECT items (<= 8) are plain columns or aggregates
+   COUNT-star/COUNT(col)/SUM(col)/MIN(col)/MAX(col)/AVG(col),
+   each with an optional AS alias (the JSON key; without an
+   alias a plain column keys by its table name and an
+   aggregate by canonical text like count-star / sum(col) with
+   the argument as written).  [GROUP BY col[, col2[, col3[, col4[, col5]]]]] (at
+   most five columns; the same column repeated is legal
+   and a repeated key then never splits a group) may follow
+   WHERE; an aggregate query (any aggregate item
+   or GROUP BY) allows plain items only for a group column
+   (none without GROUP BY, and SELECT * never groups), and
+   ORDER BY then names an alias or a group column.  Groups
+   come out in first-appearance order, NULL/NaN keys in one
+   group per key position (two rows group together only
+   when all keys are group-equal: NULL/NaN one value,
+   int/real numerically equal, text/blob bytewise within
+   their class); a pure aggregate yields one row even
+   over no rows,
+   GROUP BY over no rows yields none.  COUNT-star counts rows,
+   COUNT(col) skips NULL/NaN; SUM/AVG skip NULL/NaN, are NULL
+   when nothing remains, AVG is real, SUM stays integer until
+   a real (or text/blob, counted as 0.0) input makes it real,
+   integer SUM overflow is SQLITE_ERROR; MIN/MAX skip
+   NULL/NaN and compare in SQLite type order.  An aggregate
+   query may add HAVING agg op value, optionally joined by
+   AND/OR to a second, a third, a fourth and a fifth
+   such condition
+   (aggregates written out, never aliases, and may differ;
+   values literals or ? parameters in written order; mixed
+   AND/OR follows SQLite precedence, AND binding tighter
+   than OR) after GROUP BY, or after WHERE for a pure
+   aggregate; a condition whose aggregate is NULL/NaN (or
+   whose comparison value is) is unknown (three-valued:
+   AND passes only when both sides are true, OR when
+   either is true, so a single condition never passes on
+   NULL/NaN, any operator).  All aggregates are always
+   evaluated, so an integer SUM overflow errors even when
+   another condition already decides.  HAVING
+   without GROUP BY and without an aggregate item, or on
+   SELECT *, is SQLITE_ERROR.  SELECT DISTINCT cols (or
+   DISTINCT-star) dedups whole result rows, first occurrence
+   kept (NULL/NaN one value, int/real numerically equal,
+   text/blob bytewise and never equal across classes),
+   before ORDER BY/LIMIT; DISTINCT with an aggregate item,
+   GROUP BY, or HAVING, COUNT(DISTINCT col), and ORDER BY
+   a column outside the result are SQLITE_ERROR.
+   A fifth table, a
+   seventh WHERE condition, and anything else (JOIN, ...)
+   is SQLITE_ERROR (1);
+   a full table is SQLITE_FULL (13); lifecycle misuse stays
+   SQLITE_MISUSE (21).  No joins, indexes, transactions,
+   persistence in this slice. *)
+type sqlite_cell =
+  | Sq_null
+  | Sq_int of int64
+  | Sq_real of float
+  | Sq_text of string
+  | Sq_blob of string
+
+type sqlite_table = {
+  sq_name : string;
+  sq_cols : string list;
+  mutable sq_rows : sqlite_cell list list;
+}
+
+type sqlite_db = { mutable sq_tables : sqlite_table list }
+
+type sqlite_value = Sq_lit of sqlite_cell | Sq_param of int
+
+type sqlite_op = Sq_eq | Sq_ne | Sq_lt | Sq_le | Sq_gt | Sq_ge
+
+(* One WHERE condition: a comparison, IS [NOT] NULL
+   (the bool is true for IS NULL, false for IS NOT NULL),
+   IS [NOT] value (the bool is true for the NOT form),
+   [NOT] BETWEEN lo AND hi, [NOT] IN (values),
+   [NOT] LIKE pattern [ESCAPE 'c'], or [NOT] GLOB
+   pattern; for the last four
+   the bool is true for the NOT form. *)
+type sqlite_cond =
+  | Sq_cond_cmp of string * sqlite_op * sqlite_value
+  | Sq_cond_null of string * bool
+  | Sq_cond_is of string * bool * sqlite_value
+  | Sq_cond_between of string * bool * sqlite_value * sqlite_value
+  | Sq_cond_in of string * bool * sqlite_value list
+  | Sq_cond_like of string * bool * sqlite_value * char option
+  | Sq_cond_glob of string * bool * sqlite_value
+
+(* 0 to 6 conditions in written order, the connectors
+   between them (true = OR, false = AND), and the
+   parenthesis position: 0 = no pair (mixed AND/OR then
+   follows SQLite precedence, AND binding tighter than
+   OR), 1 = the pair groups conditions 1-2, 2 = the pair
+   groups conditions 2-3, 3 = the pair groups conditions
+   3-4, 4 = the pair groups conditions 4-5, 5 = the pair
+   groups conditions 5-6.  A pair only
+   occurs in the three- to six-condition form; no WHERE
+   is ([], [], 0). *)
+type sqlite_where = sqlite_cond list * bool list * int
+
+(* ORDER BY: up to five (column, descending) keys in written
+   order; [] is no ORDER BY.  LIMIT/OFFSET values are
+   non-negative integer literals or ? parameters. *)
+type sqlite_order = (string * bool) list
+type sqlite_limit = sqlite_value option
+
+(* SELECT item: plain column or aggregate, optional AS alias.
+   The aggregate argument is kept as written for the JSON key. *)
+type sqlite_agg =
+  | Sq_count_star
+  | Sq_count of string
+  | Sq_sum of string
+  | Sq_min of string
+  | Sq_max of string
+  | Sq_avg of string
+
+type sqlite_item =
+  | Sq_item_col of string * string option
+  | Sq_item_agg of sqlite_agg * string option
+
+(* HAVING: 1 to 5 aggregate comparisons in written order
+   with the connectors between them (bool true = OR;
+   mixed AND/OR follows SQLite precedence, AND tighter);
+   aggregates are written out (alias references are not
+   accepted).  None is no HAVING. *)
+type sqlite_having_cond = sqlite_agg * sqlite_op * sqlite_value
+type sqlite_having =
+  (sqlite_having_cond list * bool list) option
+
+type sqlite_parsed =
+  | Sq_create of bool * string * string list
+  | Sq_insert of string * string list option * sqlite_value list list
+  | Sq_insert_select of string * string list option * string
+                        * string list option * sqlite_where
+  | Sq_select of bool * string * sqlite_item list option
+                 * sqlite_where
+                 * string list * sqlite_having * sqlite_order
+                 * sqlite_limit * sqlite_limit
+  | Sq_update of string * (string * sqlite_value) list * sqlite_where
+  | Sq_delete of string * sqlite_where
+  | Sq_drop of bool * string
+
+type sqlite_stmt = {
+  sq_stmt_db : int;
+  sq_parsed : sqlite_parsed;
+  sq_binds : (int, sqlite_cell) Hashtbl.t;
+  mutable sq_cursor : int;
+  mutable sq_done : bool;
+}
+
+exception Sq_error of int
+
+let sq_upper s = String.uppercase_ascii s
+
+(* GLOB pattern validation: every [ must open a class
+   [^]...] closed by a later ]; ] right after [ or [^
+   is a literal member, so [] and [^] are unclosed
+   (empty) classes.  Raises Sq_error 1. *)
+let sq_glob_validate pat =
+  let m = String.length pat in
+  let rec scan j =
+    if j < m then
+      if pat.[j] = '[' then begin
+        let j = j + 1 in
+        let j = if j < m && pat.[j] = '^' then j + 1 else j in
+        let j = if j < m && pat.[j] = ']' then j + 1 else j in
+        let rec close j =
+          if j >= m then raise (Sq_error 1)
+          else if pat.[j] = ']' then j + 1
+          else close (j + 1)
+        in
+        scan (close j)
+      end else scan (j + 1)
+  in
+  scan 0
+
+let sq_parse (sql : string) : sqlite_parsed =
+  let n = String.length sql in
+  let pos = ref 0 in
+  let params = ref 0 in
+  let err () = raise (Sq_error 1) in
+  let skip () =
+    while !pos < n
+          && (sql.[!pos] = ' ' || sql.[!pos] = '\t'
+              || sql.[!pos] = '\n' || sql.[!pos] = '\r')
+    do incr pos done
+  in
+  let peek () = skip (); if !pos < n then Some sql.[!pos] else None in
+  let is_ident_start c =
+    (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c = '_'
+  in
+  let is_ident c = is_ident_start c || (c >= '0' && c <= '9') in
+  let ident () =
+    skip ();
+    if !pos >= n || not (is_ident_start sql.[!pos]) then err ();
+    let start = !pos in
+    while !pos < n && is_ident sql.[!pos] do incr pos done;
+    String.sub sql start (!pos - start)
+  in
+  let accept_kw kw =
+    let save = !pos in
+    skip ();
+    if !pos < n && is_ident_start sql.[!pos] then begin
+      let w = ident () in
+      if sq_upper w = kw then true else begin pos := save; false end
+    end else begin pos := save; false end
+  in
+  let expect_kw kw = if not (accept_kw kw) then err () in
+  let accept_char c =
+    skip ();
+    if !pos < n && sql.[!pos] = c then begin incr pos; true end
+    else false
+  in
+  let expect_char c = if not (accept_char c) then err () in
+  let name () =
+    let w = ident () in
+    if String.length w > 15 then err ();
+    w
+  in
+  let value () =
+    skip ();
+    if !pos >= n then err ();
+    let c = sql.[!pos] in
+    if c = '?' then begin
+      incr pos; incr params; Sq_param !params
+    end else if c = '\'' then begin
+      incr pos;
+      let buf = Buffer.create 16 in
+      let rec go () =
+        if !pos >= n then err ();
+        if sql.[!pos] = '\'' then begin
+          if !pos + 1 < n && sql.[!pos + 1] = '\'' then begin
+            Buffer.add_char buf '\''; pos := !pos + 2; go ()
+          end else incr pos
+        end else begin
+          Buffer.add_char buf sql.[!pos]; incr pos; go ()
+        end
+      in
+      go ();
+      let t = Buffer.contents buf in
+      if String.length t > 31 then err ();
+      Sq_lit (Sq_text t)
+    end else if (c >= '0' && c <= '9')
+                || (c = '-' && !pos + 1 < n
+                    && sql.[!pos + 1] >= '0' && sql.[!pos + 1] <= '9')
+    then begin
+      let start = !pos in
+      if c = '-' then incr pos;
+      while !pos < n && sql.[!pos] >= '0' && sql.[!pos] <= '9' do
+        incr pos
+      done;
+      let is_real =
+        !pos < n && sql.[!pos] = '.'
+        && !pos + 1 < n && sql.[!pos + 1] >= '0'
+        && sql.[!pos + 1] <= '9'
+      in
+      if is_real then begin
+        incr pos;
+        while !pos < n && sql.[!pos] >= '0' && sql.[!pos] <= '9' do
+          incr pos
+        done;
+        let t = String.sub sql start (!pos - start) in
+        (try Sq_lit (Sq_real (float_of_string t)) with _ -> err ())
+      end else begin
+        let t = String.sub sql start (!pos - start) in
+        (try Sq_lit (Sq_int (Int64.of_string t)) with _ -> err ())
+      end
+    end else begin
+      let w = sq_upper (ident ()) in
+      if w = "NULL" then Sq_lit Sq_null
+      else if w = "TRUE" then Sq_lit (Sq_int 1L)
+      else if w = "FALSE" then Sq_lit (Sq_int 0L)
+      else err ()
+    end
+  in
+  let where_op () =
+    skip ();
+    if !pos >= n then err ();
+    let c = sql.[!pos] in
+    let next =
+      if !pos + 1 < n then Some sql.[!pos + 1] else None
+    in
+    match c, next with
+    | '=', _ -> incr pos; Sq_eq
+    | '!', Some '=' -> pos := !pos + 2; Sq_ne
+    | '<', Some '=' -> pos := !pos + 2; Sq_le
+    | '<', Some '>' -> pos := !pos + 2; Sq_ne
+    | '<', _ -> incr pos; Sq_lt
+    | '>', Some '=' -> pos := !pos + 2; Sq_ge
+    | '>', _ -> incr pos; Sq_gt
+    | _ -> err ()
+  in
+  let opt_where () =
+    let cond () =
+      let col = name () in
+      if accept_kw "IS" then begin
+        let neg = accept_kw "NOT" in
+        if accept_kw "NULL" then Sq_cond_null (col, not neg)
+        else Sq_cond_is (col, neg, value ())
+      end else begin
+        let form =
+          if accept_kw "NOT" then begin
+            if accept_kw "BETWEEN" then Some (true, 0)
+            else if accept_kw "IN" then Some (true, 1)
+            else if accept_kw "LIKE" then Some (true, 2)
+            else begin expect_kw "GLOB"; Some (true, 3) end
+          end else if accept_kw "BETWEEN" then Some (false, 0)
+          else if accept_kw "IN" then Some (false, 1)
+          else if accept_kw "LIKE" then Some (false, 2)
+          else if accept_kw "GLOB" then Some (false, 3)
+          else None
+        in
+        match form with
+        | Some (neg, 0) ->
+            let lo = value () in
+            expect_kw "AND";
+            let hi = value () in
+            Sq_cond_between (col, neg, lo, hi)
+        | Some (neg, 1) ->
+            expect_char '(';
+            let vals =
+              if accept_char ')' then []
+              else begin
+                let rec go acc =
+                  if List.length acc >= 8 then err ();
+                  let acc = value () :: acc in
+                  if accept_char ',' then go acc
+                  else begin expect_char ')'; List.rev acc end
+                in
+                go []
+              end
+            in
+            Sq_cond_in (col, neg, vals)
+        | Some (neg, 2) ->
+            let pat = value () in
+            let esc =
+              if accept_kw "ESCAPE" then begin
+                match value () with
+                | Sq_lit (Sq_text t) when String.length t = 1 ->
+                    Some t.[0]
+                | _ -> err ()
+              end else None
+            in
+            (* A literal pattern ending in a dangling escape
+               errors at parse (prepare) time, as in ASM; a
+               ? pattern is checked when it resolves. *)
+            (match pat, esc with
+             | Sq_lit (Sq_text t), Some e
+             | Sq_lit (Sq_blob t), Some e ->
+                 let rec dangling i =
+                   i < String.length t
+                   && if t.[i] = e then
+                        i + 1 >= String.length t
+                        || dangling (i + 2)
+                      else dangling (i + 1)
+                 in
+                 if dangling 0 then err ()
+             | _ -> ());
+            Sq_cond_like (col, neg, pat, esc)
+        | Some (neg, _) ->
+            let pat = value () in
+            (* A literal pattern with an unclosed or empty
+               character class errors at parse (prepare)
+               time, as in ASM; a ? pattern is checked
+               when it resolves. *)
+            (match pat with
+             | Sq_lit (Sq_text t) | Sq_lit (Sq_blob t) ->
+                 sq_glob_validate t
+             | _ -> ());
+            Sq_cond_glob (col, neg, pat)
+        | None ->
+            let op = where_op () in
+            let v = value () in
+            Sq_cond_cmp (col, op, v)
+      end
+    in
+    (* Connector between conditions: Some true = OR,
+       Some false = AND, None = no connector. *)
+    let conn () =
+      if accept_kw "AND" then Some false
+      else if accept_kw "OR" then Some true
+      else None
+    in
+    let conn_req () =
+      match conn () with Some c -> c | None -> err ()
+    in
+    if accept_kw "WHERE" then begin
+      (* At most 6 conditions, with at most one
+         parenthesis pair grouping two adjacent
+         conditions (any position) of a three- to
+         six-condition WHERE; a seventh connector is left
+         unconsumed and fails the trailing-token check.
+         A pair with no condition outside it, a single or
+         three conditions inside the pair, a second pair,
+         nesting, and an unclosed pair all error here:
+         cond () cannot start at '(', and the required
+         connector / ')' checks reject the rest. *)
+      let conds = ref [] in
+      let conns = ref [] in
+      let paren = ref 0 in
+      let item () =
+        if accept_char '(' then begin
+          if !paren <> 0 then err ();
+          if List.length !conds > 4 then err ();
+          paren := List.length !conds + 1;
+          conds := cond () :: !conds;
+          conns := conn_req () :: !conns;
+          conds := cond () :: !conds;
+          expect_char ')'
+        end else
+          conds := cond () :: !conds
+      in
+      item ();
+      let rec more () =
+        if List.length !conds < 6 then
+          match conn () with
+          | None -> ()
+          | Some k -> conns := k :: !conns; item (); more ()
+      in
+      more ();
+      if !paren <> 0 && List.length !conds < 3 then err ();
+      (List.rev !conds, List.rev !conns, !paren)
+    end else ([], [], 0)
+  in
+  let limit_value () =
+    skip ();
+    if !pos >= n then err ();
+    let c = sql.[!pos] in
+    if c = '?' then begin
+      incr pos; incr params; Sq_param !params
+    end else if c >= '0' && c <= '9' then begin
+      let start = !pos in
+      while !pos < n && sql.[!pos] >= '0' && sql.[!pos] <= '9' do
+        incr pos
+      done;
+      let t = String.sub sql start (!pos - start) in
+      (try Sq_lit (Sq_int (Int64.of_string t)) with _ -> err ())
+    end else err ()
+  in
+  let opt_order_limit () =
+    let order =
+      if accept_kw "ORDER" then begin
+        expect_kw "BY";
+        let key () =
+          let col = name () in
+          let desc =
+            if accept_kw "DESC" then true
+            else begin ignore (accept_kw "ASC"); false end
+          in
+          (col, desc)
+        in
+        let first = key () in
+        if accept_char ',' then begin
+          let second = key () in
+          if accept_char ',' then begin
+            let third = key () in
+            if accept_char ',' then begin
+              let fourth = key () in
+              if accept_char ',' then
+                [ first; second; third; fourth; key () ]
+              else [ first; second; third; fourth ]
+            end else [ first; second; third ]
+          end else [ first; second ]
+        end else [ first ]
+      end else []
+    in
+    let limit =
+      if accept_kw "LIMIT" then Some (limit_value ()) else None
+    in
+    let offset =
+      match limit with
+      | Some _ ->
+          if accept_kw "OFFSET" then Some (limit_value ())
+          else None
+      | None -> None
+    in
+    (order, limit, offset)
+  in
+  let stmt =
+    let kw = sq_upper (ident ()) in
+    if kw = "CREATE" then begin
+      expect_kw "TABLE";
+      let if_not_exists =
+        if accept_kw "IF" then begin
+          expect_kw "NOT"; expect_kw "EXISTS"; true
+        end else false
+      in
+      let tname = name () in
+      expect_char '(';
+      let rec cols acc =
+        let col = name () in
+        (* consume type/constraint words up to ',' or ')' *)
+        let rec type_words () =
+          match peek () with
+          | Some (',' | ')') -> ()
+          | Some c when is_ident_start c -> ignore (ident ()); type_words ()
+          | _ -> err ()
+        in
+        type_words ();
+        let acc = col :: acc in
+        if accept_char ',' then cols acc
+        else begin expect_char ')'; List.rev acc end
+      in
+      let cs = cols [] in
+      if List.length cs > 8 then err ();
+      let seen = Hashtbl.create 4 in
+      List.iter
+        (fun c ->
+           let u = sq_upper c in
+           if Hashtbl.mem seen u then err ();
+           Hashtbl.replace seen u ())
+        cs;
+      Sq_create (if_not_exists, tname, cs)
+    end else if kw = "INSERT" then begin
+      ignore (accept_kw "INTO");
+      let tname = name () in
+      let cols =
+        if accept_char '(' then begin
+          let rec go acc =
+            let c = name () in
+            let acc = c :: acc in
+            if accept_char ',' then go acc
+            else begin expect_char ')'; List.rev acc end
+          in
+          let cs = go [] in
+          if List.length cs > 8 then err ();
+          let seen = Hashtbl.create 4 in
+          List.iter
+            (fun c ->
+               let u = sq_upper c in
+               if Hashtbl.mem seen u then err ();
+               Hashtbl.replace seen u ())
+            cs;
+          Some cs
+        end else None
+      in
+      if accept_kw "SELECT" then begin
+        let src_cols =
+          if accept_char '*' then None
+          else begin
+            let rec go acc =
+              let c = name () in
+              let acc = c :: acc in
+              if List.length acc > 8 then err ();
+              if accept_char ',' then go acc else List.rev acc
+            in
+            Some (go [])
+          end
+        in
+        expect_kw "FROM";
+        let src = name () in
+        let where = opt_where () in
+        Sq_insert_select (tname, cols, src, src_cols, where)
+      end else begin
+      expect_kw "VALUES";
+      let row () =
+        expect_char '(';
+        let rec vals acc =
+          let v = value () in
+          let acc = v :: acc in
+          if List.length acc > 8 then err ();
+          if accept_char ',' then vals acc
+          else begin expect_char ')'; List.rev acc end
+        in
+        vals []
+      in
+      let rec rows acc =
+        let r = row () in
+        let acc = r :: acc in
+        if List.length acc > 8 then err ();
+        if accept_char ',' then rows acc else List.rev acc
+      in
+      Sq_insert (tname, cols, rows [])
+      end
+    end else if kw = "SELECT" then begin
+      let distinct = accept_kw "DISTINCT" in
+      (* aggregate call after its function name w; '(' consumed *)
+      let agg_call w =
+        let agg =
+          match sq_upper w with
+          | "COUNT" ->
+              if accept_char '*' then Sq_count_star
+              else Sq_count (name ())
+          | "SUM" -> Sq_sum (name ())
+          | "MIN" -> Sq_min (name ())
+          | "MAX" -> Sq_max (name ())
+          | "AVG" -> Sq_avg (name ())
+          | _ -> err ()
+        in
+        expect_char ')';
+        agg
+      in
+      let item () =
+        let w = name () in
+        let base =
+          if accept_char '(' then Sq_item_agg (agg_call w, None)
+          else Sq_item_col (w, None)
+        in
+        if accept_kw "AS" then begin
+          let alias = name () in
+          match base with
+          | Sq_item_col (c, _) -> Sq_item_col (c, Some alias)
+          | Sq_item_agg (a, _) -> Sq_item_agg (a, Some alias)
+        end else base
+      in
+      let cols =
+        if accept_char '*' then None
+        else begin
+          let rec go acc =
+            let it = item () in
+            let acc = it :: acc in
+            if List.length acc > 8 then err ();
+            if accept_char ',' then go acc else List.rev acc
+          in
+          Some (go [])
+        end
+      in
+      expect_kw "FROM";
+      let tname = name () in
+      let where = opt_where () in
+      let group =
+        if accept_kw "GROUP" then begin
+          expect_kw "BY";
+          let g1 = name () in
+          if accept_char ',' then begin
+            let g2 = name () in
+            if accept_char ',' then begin
+              let g3 = name () in
+              if accept_char ',' then begin
+                let g4 = name () in
+                if accept_char ',' then [ g1; g2; g3; g4; name () ]
+                else [ g1; g2; g3; g4 ]
+              end else [ g1; g2; g3 ]
+            end else [ g1; g2 ]
+          end else [ g1 ]
+        end else []
+      in
+      let having =
+        if accept_kw "HAVING" then begin
+          let cond () =
+            let w = name () in
+            expect_char '(';
+            let agg = agg_call w in
+            let op = where_op () in
+            let v = value () in
+            (agg, op, v)
+          in
+          let first = cond () in
+          let rec rest conds conns =
+            if List.length conds >= 5 then
+              (List.rev conds, List.rev conns)
+            else if accept_kw "AND" then
+              rest (cond () :: conds) (false :: conns)
+            else if accept_kw "OR" then
+              rest (cond () :: conds) (true :: conns)
+            else (List.rev conds, List.rev conns)
+          in
+          Some (rest [ first ] [])
+        end else None
+      in
+      let (order, limit, offset) = opt_order_limit () in
+      Sq_select (distinct, tname, cols, where, group, having,
+                 order, limit, offset)
+    end else if kw = "UPDATE" then begin
+      let tname = name () in
+      expect_kw "SET";
+      let rec assigns acc =
+        let col = name () in
+        expect_char '=';
+        let v = value () in
+        let acc = (col, v) :: acc in
+        if accept_char ',' then assigns acc else List.rev acc
+      in
+      let sets = assigns [] in
+      if List.length sets > 8 then err ();
+      let where = opt_where () in
+      Sq_update (tname, sets, where)
+    end else if kw = "DELETE" then begin
+      ignore (accept_kw "FROM");
+      let tname = name () in
+      let where = opt_where () in
+      Sq_delete (tname, where)
+    end else if kw = "DROP" then begin
+      expect_kw "TABLE";
+      let if_exists =
+        if accept_kw "IF" then begin expect_kw "EXISTS"; true end
+        else false
+      in
+      Sq_drop (if_exists, name ())
+    end else err ()
+  in
+  ignore (accept_char ';');
+  skip ();
+  if !pos <> n then err ();
+  stmt
+
+let sq_table_of db tname =
+  List.find_opt
+    (fun t -> sq_upper t.sq_name = sq_upper tname) db.sq_tables
+
+let sq_col_index t col =
+  let rec go i = function
+    | [] -> None
+    | c :: rest ->
+        if sq_upper c = sq_upper col then Some i else go (i + 1) rest
+  in
+  go 0 t.sq_cols
+
+let sq_resolve binds = function
+  | Sq_lit c -> c
+  | Sq_param i ->
+      (match Hashtbl.find_opt binds i with
+       | Some c -> c
+       | None -> Sq_null)
+
+(* WHERE comparison, SQLite type order: numeric (int/real,
+   compared numerically) < text < blob, text/blob bytewise
+   within their own class.  NULL or NaN on either side
+   never matches any operator, including !=. *)
+let sq_cell_rank = function
+  | Sq_null -> 0
+  | Sq_int _ | Sq_real _ -> 1
+  | Sq_text _ -> 2
+  | Sq_blob _ -> 3
+
+let sq_cell_cmp a b =
+  match a, b with
+  | Sq_null, _ | _, Sq_null -> None
+  | Sq_real x, _ when x <> x -> None
+  | _, Sq_real y when y <> y -> None
+  | Sq_int x, Sq_int y -> Some (Int64.compare x y)
+  | Sq_int x, Sq_real y ->
+      Some (Float.compare (Int64.to_float x) y)
+  | Sq_real x, Sq_int y ->
+      Some (Float.compare x (Int64.to_float y))
+  | Sq_real x, Sq_real y -> Some (Float.compare x y)
+  | Sq_text x, Sq_text y -> Some (String.compare x y)
+  | Sq_blob x, Sq_blob y -> Some (String.compare x y)
+  | _ -> Some (Int.compare (sq_cell_rank a) (sq_cell_rank b))
+
+let sq_op_matches op cmp =
+  match op, cmp with
+  | Sq_eq, 0 -> true
+  | Sq_ne, c -> c <> 0
+  | Sq_lt, c -> c < 0
+  | Sq_le, c -> c <= 0
+  | Sq_gt, c -> c > 0
+  | Sq_ge, c -> c >= 0
+  | _ -> false
+
+(* NULL and NaN both count as null for IS [NOT] NULL,
+   the same cells a comparison never matches. *)
+let sq_cell_is_null = function
+  | Sq_null -> true
+  | Sq_real x -> x <> x
+  | Sq_int _ | Sq_text _ | Sq_blob _ -> false
+
+(* LIKE matcher over bytes: % any run, _ one byte, the
+   escape byte (if any) makes the next pattern byte
+   literal; ASCII letters fold case.  Iterative greedy
+   scan with one %-backtrack point, so no exponential
+   blowup on %-heavy patterns.  A dangling escape raises
+   Sq_error 1 (literal patterns are already rejected at
+   parse time; this catches ? patterns). *)
+let sq_like_matches text pat esc =
+  let n = String.length text and m = String.length pat in
+  let fold c =
+    if c >= 'A' && c <= 'Z' then Char.chr (Char.code c + 32) else c
+  in
+  (* token at pattern index j: (kind, byte, width);
+     kind 0 literal, 1 any-one, 2 any-run *)
+  let token j =
+    match esc with
+    | Some e when pat.[j] = e ->
+        if j + 1 >= m then raise (Sq_error 1);
+        (0, pat.[j + 1], 2)
+    | _ ->
+        if pat.[j] = '%' then (2, '%', 1)
+        else if pat.[j] = '_' then (1, '_', 1)
+        else (0, pat.[j], 1)
+  in
+  (* Reject a dangling escape anywhere in the pattern,
+     even past an early mismatch, as ASM tokenization
+     does at parse time. *)
+  (match esc with
+   | Some e ->
+       let rec scan j =
+         if j < m then
+           if pat.[j] = e then begin
+             if j + 1 >= m then raise (Sq_error 1);
+             scan (j + 2)
+           end else scan (j + 1)
+       in
+       scan 0
+   | None -> ());
+  let rec go i j star_j star_i =
+    if j >= m then
+      i >= n || (star_j >= 0 && go (star_i + 1) star_j star_j (star_i + 1))
+    else
+      let (kind, b, w) = token j in
+      if kind = 2 then go i (j + w) (j + w) i
+      else if i < n && (kind = 1 || fold text.[i] = fold b) then
+        go (i + 1) (j + w) star_j star_i
+      else if star_j >= 0 && star_i < n then
+        go (star_i + 1) star_j star_j (star_i + 1)
+      else false
+  in
+  go 0 0 (-1) 0
+
+(* GLOB matcher over bytes: * any run, ? one byte,
+   [...] a character class (ranges a-z, ^ negation,
+   ] literal first, - before ] literal, a reversed
+   range matches nothing); case-sensitive.  Iterative
+   greedy scan with one *-backtrack point, so no
+   exponential blowup.  The whole pattern is validated
+   first, so a bad class raises Sq_error 1 even past an
+   early mismatch, as ASM validation does at parse. *)
+let sq_glob_matches text pat =
+  sq_glob_validate pat;
+  let n = String.length text and m = String.length pat in
+  (* class at pattern index j0 (pat.[j0] = '[') against
+     byte b: (matches, index past the closing ]);
+     the class is known closed by the validation *)
+  let class_matches j0 b =
+    let j = j0 + 1 in
+    let (invert, j) =
+      if pat.[j] = '^' then (true, j + 1) else (false, j)
+    in
+    let (seen, prior, j) =
+      if pat.[j] = ']' then (b = ']', ']', j + 1)
+      else (false, '\000', j)
+    in
+    let rec go seen prior j =
+      let c = pat.[j] in
+      if c = ']' then (seen <> invert, j + 1)
+      else if c = '-' && pat.[j + 1] <> ']' then
+        let hi = pat.[j + 1] in
+        go (seen || (prior <= b && b <= hi)) hi (j + 2)
+      else go (seen || c = b) c (j + 1)
+    in
+    go seen prior j
+  in
+  let rec go i j star_j star_i =
+    if j >= m then
+      i >= n || (star_j >= 0 && go (star_i + 1) star_j star_j (star_i + 1))
+    else if pat.[j] = '*' then go i (j + 1) (j + 1) i
+    else if i < n then
+      let (hit, w) =
+        if pat.[j] = '?' then (true, 1)
+        else if pat.[j] = '[' then
+          let (hit, next) = class_matches j text.[i] in
+          (hit, next - j)
+        else (pat.[j] = text.[i], 1)
+      in
+      if hit then go (i + 1) (j + w) star_j star_i
+      else if star_j >= 0 && star_i < n then
+        go (star_i + 1) star_j star_j (star_i + 1)
+      else false
+    else if star_j >= 0 && star_i < n then
+      go (star_i + 1) star_j star_j (star_i + 1)
+    else false
+  in
+  go 0 0 (-1) 0
+
+let sq_where_matches t binds (conds, conns, paren) row =
+  let one = function
+    | Sq_cond_cmp (col, op, v) ->
+        let i = Option.get (sq_col_index t col) in
+        (match sq_cell_cmp (List.nth row i) (sq_resolve binds v) with
+         | None -> false
+         | Some cmp -> sq_op_matches op cmp)
+    | Sq_cond_null (col, is_null) ->
+        let i = Option.get (sq_col_index t col) in
+        sq_cell_is_null (List.nth row i) = is_null
+    | Sq_cond_is (col, neg, v) ->
+        let i = Option.get (sq_col_index t col) in
+        let cell = List.nth row i in
+        let other = sq_resolve binds v in
+        (* IS equality: NULL/NaN is a value here, equal
+           only to NULL/NaN; otherwise ordinary equality
+           (numeric across int/real, text/blob in class).
+           IS NOT is the exact negation. *)
+        let equal =
+          match sq_cell_is_null cell, sq_cell_is_null other with
+          | true, true -> true
+          | true, false | false, true -> false
+          | false, false -> sq_cell_cmp cell other = Some 0
+        in
+        equal <> neg
+    | Sq_cond_between (col, neg, lo, hi) ->
+        let i = Option.get (sq_col_index t col) in
+        let cell = List.nth row i in
+        (* Three-valued, as col >= lo AND col <= hi: a
+           definitively false side makes BETWEEN false and
+           NOT BETWEEN true even when the other bound is
+           NULL/NaN; otherwise a NULL/NaN side is not true. *)
+        let ge =
+          Option.map (fun c -> c >= 0)
+            (sq_cell_cmp cell (sq_resolve binds lo))
+        in
+        let le =
+          Option.map (fun c -> c <= 0)
+            (sq_cell_cmp cell (sq_resolve binds hi))
+        in
+        (match ge, le with
+         | Some false, _ | _, Some false -> neg
+         | Some true, Some true -> not neg
+         | _ -> false)
+    | Sq_cond_in (col, neg, vals) ->
+        let i = Option.get (sq_col_index t col) in
+        let cell = List.nth row i in
+        (* Three-valued, as an OR of equalities: an equal
+           value decides (IN hits, NOT IN misses); with no
+           equal value, any NULL/NaN comparison makes both
+           forms not true; otherwise NOT IN hits (including
+           the empty list, where IN never hits). *)
+        let rec go saw_null = function
+          | [] -> if saw_null then false else neg
+          | v :: rest ->
+              (match sq_cell_cmp cell (sq_resolve binds v) with
+               | Some 0 -> not neg
+               | Some _ -> go saw_null rest
+               | None -> go true rest)
+        in
+        go false vals
+    | Sq_cond_like (col, neg, pat, esc) ->
+        let i = Option.get (sq_col_index t col) in
+        (* Only text/blob bytes take part; an int/real/
+           NULL/NaN cell or pattern never matches, either
+           form. *)
+        (match List.nth row i, sq_resolve binds pat with
+         | (Sq_text s | Sq_blob s), (Sq_text p | Sq_blob p) ->
+             sq_like_matches s p esc <> neg
+         | _ -> false)
+    | Sq_cond_glob (col, neg, pat) ->
+        let i = Option.get (sq_col_index t col) in
+        (* Same participation rule as LIKE. *)
+        (match List.nth row i, sq_resolve binds pat with
+         | (Sq_text s | Sq_blob s), (Sq_text p | Sq_blob p) ->
+             sq_glob_matches s p <> neg
+         | _ -> false)
+  in
+  (* Every condition is evaluated (as in ASM, so a bad
+     ? LIKE/GLOB pattern errors even past a deciding
+     condition); each result is "is true", so AND/OR
+     combination is ordinary boolean combination. *)
+  let combine a is_or b = if is_or then a || b else a && b in
+  (* Reduce a parenthesis pair to one atom (dropping its
+     inner connector), then combine the atoms as an OR of
+     AND groups: AND binds tighter than OR. *)
+  let rec take n = function
+    | [] -> []
+    | x :: rest -> if n <= 0 then [] else x :: take (n - 1) rest
+  in
+  let rec drop n = function
+    | [] -> []
+    | _ :: rest as l -> if n <= 0 then l else drop (n - 1) rest
+  in
+  let vals = List.map one conds in
+  let atoms, atom_conns =
+    if paren = 0 then (vals, conns)
+    else begin
+      let before = take (paren - 1) vals in
+      let group =
+        match drop (paren - 1) vals, drop (paren - 1) conns with
+        | a :: b :: _, k :: _ -> combine a k b
+        | _ -> false
+      in
+      (before @ group :: drop (paren + 1) vals,
+       take (paren - 1) conns @ drop paren conns)
+    end
+  in
+  let rec groups result group = function
+    | [], [] -> result || group
+    | v :: vs, k :: ks ->
+        if k then groups (result || group) v (vs, ks)
+        else groups result (group && v) (vs, ks)
+    | _ -> false
+  in
+  match atoms, atom_conns with
+  | [], _ -> true
+  | a :: rest, ks -> groups false a (rest, ks)
+
+let sq_validate_where t (conds, _, _) =
+  List.iter
+    (fun cond ->
+       let c =
+         match cond with
+         | Sq_cond_cmp (c, _, _) -> c
+         | Sq_cond_null (c, _) -> c
+         | Sq_cond_is (c, _, _) -> c
+         | Sq_cond_between (c, _, _, _) -> c
+         | Sq_cond_in (c, _, _) -> c
+         | Sq_cond_like (c, _, _, _) -> c
+         | Sq_cond_glob (c, _, _) -> c
+       in
+       if sq_col_index t c = None then raise (Sq_error 1))
+    conds
+
+(* Reference validation shared by prepare/exec/query/step:
+   INSERT/SELECT/UPDATE/DELETE need the table (and columns/arity)
+   to exist, including WHERE and SET columns. *)
+let sq_validate db = function
+  | Sq_create _ | Sq_drop _ -> ()
+  | Sq_insert (tname, cols, rows) ->
+      (match sq_table_of db tname with
+       | None -> raise (Sq_error 1)
+       | Some t ->
+           let arity =
+             match cols with
+             | None -> List.length t.sq_cols
+             | Some cs ->
+                 List.iter
+                   (fun c ->
+                      if sq_col_index t c = None then
+                        raise (Sq_error 1))
+                   cs;
+                 List.length cs
+           in
+           List.iter
+             (fun vals ->
+                if List.length vals <> arity then
+                  raise (Sq_error 1))
+             rows)
+  | Sq_insert_select (tname, cols, src, src_cols, where) ->
+      (match sq_table_of db tname, sq_table_of db src with
+       | Some t, Some st ->
+           let arity =
+             match cols with
+             | None -> List.length t.sq_cols
+             | Some cs ->
+                 List.iter
+                   (fun c ->
+                      if sq_col_index t c = None then
+                        raise (Sq_error 1))
+                   cs;
+                 List.length cs
+           in
+           let src_arity =
+             match src_cols with
+             | None -> List.length st.sq_cols
+             | Some cs ->
+                 List.iter
+                   (fun c ->
+                      if sq_col_index st c = None then
+                        raise (Sq_error 1))
+                   cs;
+                 List.length cs
+           in
+           if arity <> src_arity then raise (Sq_error 1);
+           sq_validate_where st where
+       | _ -> raise (Sq_error 1))
+  | Sq_select (distinct, tname, cols, where, group, having,
+               order, _, _) ->
+      (match sq_table_of db tname with
+       | None -> raise (Sq_error 1)
+       | Some t ->
+           let items = Option.value cols ~default:[] in
+           let is_agg = function
+             | Sq_item_agg _ -> true | Sq_item_col _ -> false
+           in
+           let agg_query =
+             group <> [] || List.exists is_agg items
+           in
+           if cols = None && group <> [] then
+             raise (Sq_error 1);
+           if distinct && agg_query then raise (Sq_error 1);
+           (match having with
+            | None -> ()
+            | Some (conds, _) ->
+                if not agg_query then raise (Sq_error 1);
+                List.iter
+                  (fun (agg, _, _) ->
+                     match agg with
+                     | Sq_count_star -> ()
+                     | Sq_count c | Sq_sum c | Sq_min c
+                     | Sq_max c | Sq_avg c ->
+                         if sq_col_index t c = None then
+                           raise (Sq_error 1))
+                  conds);
+           List.iter
+             (fun g ->
+                if sq_col_index t g = None then
+                  raise (Sq_error 1))
+             group;
+           List.iter
+             (fun it ->
+                let check c =
+                  if sq_col_index t c = None then
+                    raise (Sq_error 1)
+                in
+                match it with
+                | Sq_item_col (c, _) ->
+                    check c;
+                    if agg_query
+                       && not
+                            (List.exists
+                               (fun g -> sq_upper g = sq_upper c)
+                               group)
+                    then raise (Sq_error 1)
+                | Sq_item_agg (Sq_count_star, _) -> ()
+                | Sq_item_agg
+                    ((Sq_count c | Sq_sum c | Sq_min c
+                     | Sq_max c | Sq_avg c), _) -> check c)
+             items;
+           sq_validate_where t where;
+           List.iter
+             (fun (c, _) ->
+                if agg_query then begin
+                  let alias_hit =
+                    List.exists
+                      (fun it ->
+                         let a =
+                           match it with
+                           | Sq_item_col (_, a) -> a
+                           | Sq_item_agg (_, a) -> a
+                         in
+                         match a with
+                         | Some a -> sq_upper a = sq_upper c
+                         | None -> false)
+                      items
+                  in
+                  let group_hit =
+                    List.exists
+                      (fun g -> sq_upper g = sq_upper c) group
+                  in
+                  if not (alias_hit || group_hit) then
+                    raise (Sq_error 1)
+                end else begin
+                  match sq_col_index t c with
+                  | None -> raise (Sq_error 1)
+                  | Some oi ->
+                      (* DISTINCT ORDER BY must name a result
+                         column (SQLite rule); * has them all *)
+                      if distinct then
+                        match cols with
+                        | None -> ()
+                        | Some _ ->
+                            let hit =
+                              List.exists
+                                (function
+                                  | Sq_item_col (cc, _) ->
+                                      sq_col_index t cc = Some oi
+                                  | Sq_item_agg _ -> false)
+                                items
+                            in
+                            if not hit then raise (Sq_error 1)
+                end)
+             order)
+  | Sq_update (tname, sets, where) ->
+      (match sq_table_of db tname with
+       | None -> raise (Sq_error 1)
+       | Some t ->
+           List.iter
+             (fun (c, _) ->
+                if sq_col_index t c = None then raise (Sq_error 1))
+             sets;
+           sq_validate_where t where)
+  | Sq_delete (tname, where) ->
+      (match sq_table_of db tname with
+       | None -> raise (Sq_error 1)
+       | Some t -> sq_validate_where t where)
+
+(* Execute a non-SELECT statement; returns unit or raises Sq_error. *)
+let sq_execute db binds = function
+  | Sq_create (if_not_exists, tname, cols) ->
+      (match sq_table_of db tname with
+       | Some _ ->
+           if not if_not_exists then raise (Sq_error 1)
+       | None ->
+           if List.length db.sq_tables >= 4 then
+             raise (Sq_error 1);
+           db.sq_tables <-
+             db.sq_tables
+             @ [ { sq_name = tname; sq_cols = cols; sq_rows = [] } ])
+  | Sq_drop (if_exists, tname) ->
+      (match sq_table_of db tname with
+       | Some _ ->
+           db.sq_tables <-
+             List.filter
+               (fun t -> sq_upper t.sq_name <> sq_upper tname)
+               db.sq_tables
+       | None -> if not if_exists then raise (Sq_error 1))
+  | Sq_insert (tname, cols, rows) as stmt ->
+      sq_validate db stmt;
+      let t = Option.get (sq_table_of db tname) in
+      if List.length t.sq_rows + List.length rows > 32 then
+        raise (Sq_error 13);
+      let idxs =
+        match cols with
+        | None -> List.mapi (fun i _ -> i) t.sq_cols
+        | Some cs ->
+            List.map (fun c -> Option.get (sq_col_index t c)) cs
+      in
+      let new_rows =
+        List.map
+          (fun vals ->
+             let row = Array.make (List.length t.sq_cols) Sq_null in
+             List.iter2
+               (fun i v -> row.(i) <- sq_resolve binds v)
+               idxs vals;
+             Array.to_list row)
+          rows
+      in
+      t.sq_rows <- t.sq_rows @ new_rows
+  | Sq_insert_select (tname, cols, src, src_cols, where) as stmt ->
+      sq_validate db stmt;
+      let t = Option.get (sq_table_of db tname) in
+      let st = Option.get (sq_table_of db src) in
+      let idxs =
+        match cols with
+        | None -> List.mapi (fun i _ -> i) t.sq_cols
+        | Some cs ->
+            List.map (fun c -> Option.get (sq_col_index t c)) cs
+      in
+      let src_idxs =
+        match src_cols with
+        | None -> List.mapi (fun i _ -> i) st.sq_cols
+        | Some cs ->
+            List.map (fun c -> Option.get (sq_col_index st c)) cs
+      in
+      (* Snapshot the projected matching rows before
+         appending: self-copy reads pre-statement rows
+         only, and a WHERE error inserts nothing. *)
+      let copied =
+        List.filter_map
+          (fun row ->
+             if sq_where_matches st binds where row then
+               Some (List.map (fun i -> List.nth row i) src_idxs)
+             else None)
+          st.sq_rows
+      in
+      if List.length t.sq_rows + List.length copied > 32 then
+        raise (Sq_error 13);
+      let new_rows =
+        List.map
+          (fun vals ->
+             let row = Array.make (List.length t.sq_cols) Sq_null in
+             List.iter2 (fun i v -> row.(i) <- v) idxs vals;
+             Array.to_list row)
+          copied
+      in
+      t.sq_rows <- t.sq_rows @ new_rows
+  | Sq_update (tname, sets, where) as stmt ->
+      sq_validate db stmt;
+      let t = Option.get (sq_table_of db tname) in
+      (* WHERE is judged on the pre-update row; assignments then
+         apply in order (a repeated SET column keeps the last). *)
+      t.sq_rows <-
+        List.map
+          (fun row ->
+             if sq_where_matches t binds where row then
+               List.fold_left
+                 (fun row (col, v) ->
+                    let i = Option.get (sq_col_index t col) in
+                    List.mapi
+                      (fun j c -> if j = i then sq_resolve binds v else c)
+                      row)
+                 row sets
+             else row)
+          t.sq_rows
+  | Sq_delete (tname, where) as stmt ->
+      sq_validate db stmt;
+      let t = Option.get (sq_table_of db tname) in
+      t.sq_rows <-
+        List.filter
+          (fun row -> not (sq_where_matches t binds where row))
+          t.sq_rows
+  | Sq_select _ -> raise (Sq_error 1)
+
+(* Sort comparison: NULL (and NaN, stored like NULL) is the
+   smallest value, so ASC puts NULLs first and DESC puts them
+   last (SQLite order); otherwise the WHERE type order. *)
+let sq_sort_cmp a b =
+  let rank = function
+    | Sq_null -> 0
+    | Sq_real x when x <> x -> 0
+    | c -> sq_cell_rank c
+  in
+  let ra = rank a and rb = rank b in
+  if ra = 0 && rb = 0 then 0
+  else if ra = 0 then -1
+  else if rb = 0 then 1
+  else Option.get (sq_cell_cmp a b)
+
+(* LIMIT/OFFSET resolve: a non-negative integer (literal already
+   checked at parse; a ? parameter must bind one, unbound/NULL/
+   real/text/blob/negative is SQLITE_ERROR).  Values above the
+   row bound simply clamp by the take/drop below. *)
+let sq_limit_of binds = function
+  | None -> None
+  | Some v ->
+      (match sq_resolve binds v with
+       | Sq_int x when x >= 0L ->
+           Some (if x > 1000000L then 1000000 else Int64.to_int x)
+       | _ -> raise (Sq_error 1))
+
+(* SELECT result: (column names, rows of cells), WHERE-filtered,
+   ORDER BY sorted (stable: equal keys keep insertion order),
+   then OFFSET/LIMIT applied. *)
+let sq_select db binds = function
+  | Sq_select (distinct, tname, cols, where, group, having,
+               order, limit, offset)
+    as stmt ->
+      sq_validate db stmt;
+      let t = Option.get (sq_table_of db tname) in
+      let items = Option.value cols ~default:[] in
+      let is_agg = function
+        | Sq_item_agg _ -> true | Sq_item_col _ -> false
+      in
+      let agg_query = group <> [] || List.exists is_agg items in
+      let filtered =
+        List.filter (sq_where_matches t binds where) t.sq_rows
+      in
+      let col_idx c = Option.get (sq_col_index t c) in
+      let item_name = function
+        | Sq_item_col (_, Some a) -> a
+        | Sq_item_col (c, None) -> List.nth t.sq_cols (col_idx c)
+        | Sq_item_agg (_, Some a) -> a
+        | Sq_item_agg (Sq_count_star, None) -> "count(*)"
+        | Sq_item_agg (Sq_count c, None) -> "count(" ^ c ^ ")"
+        | Sq_item_agg (Sq_sum c, None) -> "sum(" ^ c ^ ")"
+        | Sq_item_agg (Sq_min c, None) -> "min(" ^ c ^ ")"
+        | Sq_item_agg (Sq_max c, None) -> "max(" ^ c ^ ")"
+        | Sq_item_agg (Sq_avg c, None) -> "avg(" ^ c ^ ")"
+      in
+      let names =
+        match cols with
+        | None -> t.sq_cols
+        | Some _ -> List.map item_name items
+      in
+      let is_nullish = function
+        | Sq_null -> true
+        | Sq_real x -> x <> x
+        | _ -> false
+      in
+      (* one aggregate over the group's rows *)
+      let agg_cell agg rows =
+        let arg_cells c =
+          let i = col_idx c in
+          List.filter_map
+            (fun row ->
+               let cell = List.nth row i in
+               if is_nullish cell then None else Some cell)
+            rows
+        in
+        match agg with
+        | Sq_count_star -> Sq_int (Int64.of_int (List.length rows))
+        | Sq_count c ->
+            Sq_int (Int64.of_int (List.length (arg_cells c)))
+        | Sq_sum c | Sq_avg c ->
+            let cells = arg_cells c in
+            if cells = [] then Sq_null
+            else begin
+              let isum = ref 0L in
+              let fsum = ref 0.0 in
+              let has_real = ref false in
+              List.iter
+                (fun cell ->
+                   match cell with
+                   | Sq_int x ->
+                       if (x > 0L
+                           && !isum > Int64.sub Int64.max_int x)
+                          || (x < 0L
+                              && !isum < Int64.sub Int64.min_int x)
+                       then raise (Sq_error 1);
+                       isum := Int64.add !isum x;
+                       fsum := !fsum +. Int64.to_float x
+                   | Sq_real x ->
+                       has_real := true;
+                       fsum := !fsum +. x
+                   | Sq_text _ | Sq_blob _ ->
+                       (* SQLite casts non-numeric text to 0.0 *)
+                       has_real := true
+                   | Sq_null -> ())
+                cells;
+              match agg with
+              | Sq_avg _ ->
+                  Sq_real
+                    (!fsum /. float_of_int (List.length cells))
+              | _ ->
+                  if !has_real then Sq_real !fsum
+                  else Sq_int !isum
+            end
+        | Sq_min c | Sq_max c ->
+            (match arg_cells c with
+             | [] -> Sq_null
+             | first :: rest ->
+                 List.fold_left
+                   (fun best cell ->
+                      let cmp = sq_sort_cmp cell best in
+                      let better =
+                        match agg with
+                        | Sq_min _ -> cmp < 0
+                        | _ -> cmp > 0
+                      in
+                      if better then cell else best)
+                   first rest)
+      in
+      (* result rows paired with their ORDER BY key cell *)
+      let results =
+        if not agg_query then begin
+          let idxs =
+            match cols with
+            | None -> List.mapi (fun i _ -> i) t.sq_cols
+            | Some _ ->
+                List.map
+                  (function
+                    | Sq_item_col (c, _) -> col_idx c
+                    | Sq_item_agg _ -> assert false)
+                  items
+          in
+          let order_idxs =
+            List.map (fun (c, _) -> col_idx c) order
+          in
+          List.map
+            (fun row ->
+               let keys =
+                 List.map (fun i -> List.nth row i) order_idxs
+               in
+               (keys, List.map (fun i -> List.nth row i) idxs))
+            filtered
+        end else begin
+          (* groups in first-appearance order; pure aggregate is
+             a single group even over no rows *)
+          let groups =
+            match group with
+            | [] -> [ ([], filtered) ]
+            | _ ->
+                let gis = List.map col_idx group in
+                List.fold_left
+                  (fun acc row ->
+                     let key =
+                       List.map (fun i -> List.nth row i) gis
+                     in
+                     let rec place = function
+                       | [] -> [ (key, [ row ]) ]
+                       | (k, rows) :: rest ->
+                           if List.for_all2
+                                (fun a b -> sq_sort_cmp a b = 0)
+                                k key
+                           then (k, rows @ [ row ]) :: rest
+                           else (k, rows) :: place rest
+                     in
+                     place acc)
+                  [] filtered
+          in
+          (* HAVING: a NULL/NaN aggregate or value makes its
+             condition unknown; AND passes only when both
+             sides are true, OR when either is true (unknown
+             counts as not true in both, which is exactly
+             the three-valued pass set); mixed AND/OR uses
+             SQLite precedence (AND tighter).  All aggregates
+             are evaluated unconditionally, so a SUM overflow
+             errors even if another condition decides. *)
+          let groups =
+            match having with
+            | None -> groups
+            | Some (conds, conns) ->
+                let cond_true rows (agg, op, v) =
+                  match
+                    sq_cell_cmp (agg_cell agg rows)
+                      (sq_resolve binds v)
+                  with
+                  | None -> false
+                  | Some cmp -> sq_op_matches op cmp
+                in
+                List.filter
+                  (fun (_, rows) ->
+                     (* OR of AND-groups: AND binds tighter *)
+                     let ts = List.map (cond_true rows) conds in
+                     let rec go res cur ts conns =
+                       match (ts, conns) with
+                       | [], [] -> res || cur
+                       | t :: ts', is_or :: conns' ->
+                           if is_or then go (res || cur) t ts' conns'
+                           else go res (cur && t) ts' conns'
+                       | _ -> false
+                     in
+                     match ts with
+                     | [] -> false
+                     | t :: ts' -> go false t ts' conns)
+                  groups
+          in
+          (* ORDER BY key source: >= 0 an item index (alias
+             hit, as before), < 0 a group key position
+             (-1 - pos) *)
+          let order_items =
+            List.map
+              (fun (c, _) ->
+                 let rec find i = function
+                   | [] -> None
+                   | it :: rest ->
+                       let a =
+                         match it with
+                         | Sq_item_col (_, a) -> a
+                         | Sq_item_agg (_, a) -> a
+                       in
+                       (match a with
+                        | Some a when sq_upper a = sq_upper c ->
+                            Some i
+                        | _ -> find (i + 1) rest)
+                 in
+                 match find 0 items with
+                 | Some i -> i
+                 | None ->
+                     let rec gfind i = function
+                       | [] -> -1
+                       | g :: rest ->
+                           if sq_upper g = sq_upper c then -1 - i
+                           else gfind (i + 1) rest
+                     in
+                     gfind 0 group)
+              order
+          in
+          List.map
+            (fun (key, rows) ->
+               let out =
+                 List.map
+                   (function
+                     | Sq_item_col (c, _) ->
+                         let rec gfind i = function
+                           | [] -> Sq_null
+                           | g :: rest ->
+                               if sq_upper g = sq_upper c then
+                                 List.nth key i
+                               else gfind (i + 1) rest
+                         in
+                         gfind 0 group
+                     | Sq_item_agg (agg, _) -> agg_cell agg rows)
+                   items
+               in
+               let okeys =
+                 List.map
+                   (fun i ->
+                      if i >= 0 then List.nth out i
+                      else List.nth key (-1 - i))
+                   order_items
+               in
+               (okeys, out))
+            groups
+        end
+      in
+      (* DISTINCT: drop later whole-row duplicates (group
+         equality: NULL/NaN one value, int/real numeric),
+         keeping first occurrences, before sort/window *)
+      let results =
+        if not distinct then results
+        else
+          List.fold_left
+            (fun acc ((_, out) as r) ->
+               if List.exists
+                    (fun (_, kept) ->
+                       List.length kept = List.length out
+                       && List.for_all2
+                            (fun a b -> sq_sort_cmp a b = 0)
+                            kept out)
+                    acc
+               then acc
+               else acc @ [ r ])
+            [] results
+      in
+      let sorted =
+        match order with
+        | [] -> results
+        | _ ->
+            List.stable_sort
+              (fun (a, _) (b, _) ->
+                 let rec cmp keys_a keys_b dirs =
+                   match keys_a, keys_b, dirs with
+                   | [], [], [] -> 0
+                   | x :: ra, y :: rb, (_, desc) :: rd ->
+                       let c = sq_sort_cmp x y in
+                       if c <> 0 then if desc then -c else c
+                       else cmp ra rb rd
+                   | _ -> 0
+                 in
+                 cmp a b order)
+              results
+      in
+      let dropped =
+        match sq_limit_of binds offset with
+        | None -> sorted
+        | Some m ->
+            let rec drop n = function
+              | [] -> []
+              | _ :: rest when n > 0 -> drop (n - 1) rest
+              | rows -> rows
+            in
+            drop m sorted
+      in
+      let taken =
+        match sq_limit_of binds limit with
+        | None -> dropped
+        | Some m ->
+            let rec take n = function
+              | [] -> []
+              | _ when n <= 0 -> []
+              | row :: rest -> row :: take (n - 1) rest
+            in
+            take m dropped
+      in
+      (names, List.map snd taken)
+  | _ -> raise (Sq_error 1)
+
+let sq_real_json f =
+  if f <> f || f = infinity || f = neg_infinity then "null"
+  else begin
+    let sign = if f < 0.0 then "-" else "" in
+    let a = abs_float f in
+    let ip = Int64.of_float a in
+    let frac =
+      Int64.of_float ((a -. Int64.to_float ip) *. 1000000.0 +. 0.5)
+    in
+    let (ip, frac) =
+      if frac >= 1000000L then (Int64.succ ip, 0L) else (ip, frac)
+    in
+    let fs = Printf.sprintf "%06Ld" frac in
+    let rec trim i =
+      if i > 1 && fs.[i - 1] = '0' then trim (i - 1) else i
+    in
+    Printf.sprintf "%s%Ld.%s" sign ip (String.sub fs 0 (trim 6))
+  end
+
+let sq_json_string s =
+  let buf = Buffer.create (String.length s + 2) in
+  Buffer.add_char buf '"';
+  String.iter
+    (fun c ->
+       match c with
+       | '"' -> Buffer.add_string buf "\\\""
+       | '\\' -> Buffer.add_string buf "\\\\"
+       | '\n' -> Buffer.add_string buf "\\n"
+       | '\r' -> Buffer.add_string buf "\\r"
+       | '\t' -> Buffer.add_string buf "\\t"
+       | c when Char.code c < 0x20 ->
+           Buffer.add_string buf
+             (Printf.sprintf "\\u%04x" (Char.code c))
+       | c -> Buffer.add_char buf c)
+    s;
+  Buffer.add_char buf '"';
+  Buffer.contents buf
+
+let sq_cell_json = function
+  | Sq_null -> "null"
+  | Sq_int i -> Int64.to_string i
+  | Sq_real f -> sq_real_json f
+  | Sq_text s | Sq_blob s -> sq_json_string s
+
+let sq_row_json names row =
+  let parts =
+    List.map2
+      (fun n c -> sq_json_string n ^ ":" ^ sq_cell_json c)
+      names row
+  in
+  "{" ^ String.concat "," parts ^ "}"
+
+let sq_rows_json names rows =
+  "[" ^ String.concat "," (List.map (sq_row_json names) rows) ^ "]"
+
 type ssh_client = {
   ssh_sess : Ssh_transport.session;
   mutable ssh_sftp : Ssh_transport.sftp option;
@@ -417,6 +2182,9 @@ type interp = {
   tls_cfgs : (int, tls_cfg) Hashtbl.t;
   pg_conns : (int, pg_conn) Hashtbl.t;
   pg_stmts : (int, pg_stmt) Hashtbl.t;
+  sqlite_stmts : (int, sqlite_stmt) Hashtbl.t;
+  sqlite_dbs : (int, sqlite_db) Hashtbl.t;
+  sqlite_fac_stmts : (int, sqlite_stmt) Hashtbl.t;
   my_conns : (int, my_conn) Hashtbl.t;
   my_stmts : (int, my_stmt) Hashtbl.t;
   my_results : (int, my_result) Hashtbl.t;
@@ -564,6 +2332,9 @@ let create ~argv ~gas_limit ~stdout_cb ~stderr_cb m =
       tls_cfgs = Hashtbl.create 8;
       pg_conns = Hashtbl.create 4;
       pg_stmts = Hashtbl.create 4;
+      sqlite_stmts = Hashtbl.create 4;
+      sqlite_dbs = Hashtbl.create 4;
+      sqlite_fac_stmts = Hashtbl.create 4;
       my_conns = Hashtbl.create 4;
       my_stmts = Hashtbl.create 4;
       my_results = Hashtbl.create 4;
@@ -13947,19 +15718,36 @@ and call_builtin it name args =
     | _ -> fmt_new it default
   in
   (* ---- MySQL/MariaDB client (wire protocol v10) ---- *)
-  let my_slice ptrv lenv =
-    let len = Int64.to_int (to_int64 lenv) in
-    if len < 0 || (len > 0 && to_int64 ptrv = 0L) then None
-    else Some (bytes_of_ptr it ptrv len)
+  (* db unit 7 boundary hardening: lengths are capped before any
+     Int64.to_int truncation (a u64 length above the cap is invalid
+     argument, never a wrapped small read); handles/indexes above
+     the OCaml int range never alias a live small handle/row. *)
+  let my_slice cap ptrv lenv =
+    let len64 = to_int64 lenv in
+    if len64 < 0L || len64 > Int64.of_int cap
+       || (len64 > 0L && to_int64 ptrv = 0L)
+    then None
+    else Some (bytes_of_ptr it ptrv (Int64.to_int len64))
+  in
+  let db_handle idx =
+    let h = to_int64 (need idx) in
+    if h < 0L || h > Int64.of_int max_int then None
+    else Some (Int64.to_int h)
   in
   let my_conn_of idx =
-    Hashtbl.find_opt it.my_conns (Int64.to_int (to_int64 (need idx)))
+    match db_handle idx with
+    | None -> None
+    | Some h -> Hashtbl.find_opt it.my_conns h
   in
   let my_stmt_of idx =
-    Hashtbl.find_opt it.my_stmts (Int64.to_int (to_int64 (need idx)))
+    match db_handle idx with
+    | None -> None
+    | Some h -> Hashtbl.find_opt it.my_stmts h
   in
   let my_result_of idx =
-    Hashtbl.find_opt it.my_results (Int64.to_int (to_int64 (need idx)))
+    match db_handle idx with
+    | None -> None
+    | Some h -> Hashtbl.find_opt it.my_results h
   in
   let my_out_str text ptrv lenv =
     if to_int64 ptrv = 0L || to_int64 lenv = 0L then VInt (-22L)
@@ -14597,7 +16385,9 @@ and call_builtin it name args =
   let pg_copy_out text outv capv lenv =
     if to_int64 lenv <> 0L then
       mem_store it lenv U64 (VInt (Int64.of_int (String.length text)));
-    if String.length text > Int64.to_int (to_int64 capv) then VInt 9L
+    if to_int64 capv >= 0L
+       && Int64.of_int (String.length text) > to_int64 capv
+    then VInt 9L
     else if String.length text = 0 then VInt 0L
     else if to_int64 outv = 0L then VInt 1L
     else begin
@@ -14606,24 +16396,39 @@ and call_builtin it name args =
     end
   in
   let pg_conn_of idx =
-    Hashtbl.find_opt it.pg_conns (Int64.to_int (to_int64 (need idx)))
+    match db_handle idx with
+    | None -> None
+    | Some h -> Hashtbl.find_opt it.pg_conns h
   in
-  let pg_slice ptrv lenv =
-    let len = Int64.to_int (to_int64 lenv) in
-    if len < 0 || (len > 0 && to_int64 ptrv = 0L) then None
-    else Some (bytes_of_ptr it ptrv len)
+  let pg_stmt_of idx =
+    match db_handle idx with
+    | None -> None
+    | Some h -> Hashtbl.find_opt it.pg_stmts h
+  in
+  let pg_slice cap ptrv lenv =
+    let len64 = to_int64 lenv in
+    if len64 < 0L || len64 > Int64.of_int cap
+       || (len64 > 0L && to_int64 ptrv = 0L)
+    then None
+    else Some (bytes_of_ptr it ptrv (Int64.to_int len64))
   in
   let pg_has_nul s = String.contains s '\000' in
+  (* Unknown handle is 2 (invalid handle); a live connection with
+     no result set yet is 3 (not found). *)
   let pg_result_conn idx =
     match pg_conn_of idx with
-    | Some c when c.pg_has_result -> Some c
-    | _ -> None
+    | None -> `Unknown
+    | Some c when c.pg_has_result -> `Conn c
+    | Some _ -> `No_result
   in
   let pg_cell c row col =
-    if row < 0 || col < 0 then None
+    if row < 0L || col < 0L
+       || row > Int64.of_int (List.length c.pg_rows)
+       || col > Int64.of_int (List.length c.pg_fields)
+    then None
     else
-      match List.nth_opt c.pg_rows row with
-      | Some r -> List.nth_opt r col
+      match List.nth_opt c.pg_rows (Int64.to_int row) with
+      | Some r -> List.nth_opt r (Int64.to_int col)
       | None -> None
   in
   let pg_xor a b =
@@ -16708,16 +18513,17 @@ and call_builtin it name args =
       if to_int64 (need 9) = 0L then VInt (-22L)
       else begin
         mem_store it (need 9) U64 (VInt 0L);
-        let port = Int64.to_int (to_int64 (need 2)) in
+        let port64 = to_int64 (need 2) in
+        let port = Int64.to_int port64 in
         match
-          ( my_slice (need 0) (need 1), my_slice (need 3) (need 4),
-            my_slice (need 5) (need 6), my_slice (need 7) (need 8) )
+          ( my_slice 4096 (need 0) (need 1), my_slice 4096 (need 3) (need 4),
+            my_slice 4096 (need 5) (need 6), my_slice 4096 (need 7) (need 8) )
         with
         | Some host, Some user, Some password, Some database ->
             if host = "" || user = "" || String.contains host '\000'
                || String.contains user '\000'
                || String.contains database '\000'
-               || port <= 0 || port > 65535
+               || port64 <= 0L || port64 > 65535L
             then VInt (-22L)
             else begin
               let c =
@@ -16975,7 +18781,7 @@ and call_builtin it name args =
         | Some c ->
             if c.my_dead then VInt (-102L)
             else
-              match my_slice (need 1) (need 2) with
+              match my_slice 60000 (need 1) (need 2) with
               | Some sql when sql <> "" && not (String.contains sql '\000') ->
                   (try
                      let h =
@@ -17002,8 +18808,8 @@ and call_builtin it name args =
         | Some c ->
             if c.my_dead then VInt (-102L)
             else
-              match my_slice (need 1) (need 2) with
-              | Some sql when sql <> "" ->
+              match my_slice 60000 (need 1) (need 2) with
+              | Some sql when sql <> "" && not (String.contains sql '\000') ->
                   (try
                      my_clear_error c;
                      c.my_seq <- 0;
@@ -17074,8 +18880,11 @@ and call_builtin it name args =
       (match my_stmt_of 0 with
        | None -> VInt (-22L)
        | Some st ->
-           let idx = Int64.to_int (to_int64 (need 1)) in
-           if idx < 0 || idx >= Array.length st.my_stmt_binds then
+           let idx64 = to_int64 (need 1) in
+           let idx = Int64.to_int idx64 in
+           if idx64 < 0L
+              || idx64 >= Int64.of_int (Array.length st.my_stmt_binds)
+           then
              VInt (-22L)
            else begin
              let binding =
@@ -17088,7 +18897,7 @@ and call_builtin it name args =
                | "sa_mysql_stmt_bind_f64" ->
                    Some (My_bind_f64 (to_float (need 2)))
                | _ ->
-                   (match my_slice (need 2) (need 3) with
+                   (match my_slice 255 (need 2) (need 3) with
                     | Some s -> Some (My_bind_bytes s)
                     | None -> None)
              in
@@ -17242,16 +19051,26 @@ and call_builtin it name args =
       (match my_result_of 0 with
        | None -> VInt (-22L)
        | Some r ->
-           let idx = Int64.to_int (to_int64 (need 1)) in
-           (match List.nth_opt r.my_res_cols idx with
+           let idx64 = to_int64 (need 1) in
+           (match
+              if idx64 < 0L
+                 || idx64 > Int64.of_int (List.length r.my_res_cols)
+              then None
+              else List.nth_opt r.my_res_cols (Int64.to_int idx64)
+            with
             | None -> VInt (-22L)
             | Some (name, _, _) -> my_out_str name (need 2) (need 3)))
   | "sa_mysql_result_column_type" ->
       (match my_result_of 0 with
        | None -> VInt 0xFFFFFFFFL
        | Some r ->
-           let idx = Int64.to_int (to_int64 (need 1)) in
-           (match List.nth_opt r.my_res_cols idx with
+           let idx64 = to_int64 (need 1) in
+           (match
+              if idx64 < 0L
+                 || idx64 > Int64.of_int (List.length r.my_res_cols)
+              then None
+              else List.nth_opt r.my_res_cols (Int64.to_int idx64)
+            with
             | None -> VInt 0xFFFFFFFFL
             | Some (_, t, _) -> VInt (Int64.of_int t)))
   | "sa_mysql_result_row_count" ->
@@ -17277,12 +19096,22 @@ and call_builtin it name args =
               || to_int64 (need 5) = 0L
            then VInt (-22L)
            else begin
-             let row = Int64.to_int (to_int64 (need 1)) in
-             let col = Int64.to_int (to_int64 (need 2)) in
-             match List.nth_opt r.my_res_rows row with
+             let row64 = to_int64 (need 1) in
+             let col64 = to_int64 (need 2) in
+             match
+               if row64 < 0L
+                  || row64 > Int64.of_int (List.length r.my_res_rows)
+               then None
+               else List.nth_opt r.my_res_rows (Int64.to_int row64)
+             with
              | None -> VInt (-22L)
              | Some rowv ->
-                 (match List.nth_opt rowv col with
+                 (match
+                    if col64 < 0L
+                       || col64 > Int64.of_int (List.length rowv)
+                    then None
+                    else List.nth_opt rowv (Int64.to_int col64)
+                  with
                   | None -> VInt (-22L)
                   | Some None ->
                       mem_store it (need 3) Ptr (intern_text it "");
@@ -17312,19 +19141,21 @@ and call_builtin it name args =
       if to_int64 (need 11) = 0L then VInt 1L
       else begin
         mem_store it (need 11) U64 (VInt 0L);
-        let port = Int64.to_int (to_int64 (need 2)) in
-        let ssl_mode = Int64.to_int (to_int64 (need 10)) in
-        if ssl_mode <> 0 then VInt 8L
+        let port64 = to_int64 (need 2) in
+        let port = Int64.to_int port64 in
+        if to_int64 (need 10) <> 0L then VInt 8L
         else
           match
-            ( pg_slice (need 0) (need 1), pg_slice (need 3) (need 4),
-              pg_slice (need 5) (need 6), pg_slice (need 7) (need 8) )
+            ( pg_slice 4096 (need 0) (need 1), pg_slice 4096 (need 3) (need 4),
+              pg_slice 4096 (need 5) (need 6), pg_slice 4096 (need 7) (need 8) )
           with
           | Some host, Some user, Some password, Some database ->
               if host = "" || user = "" || database = ""
                  || pg_has_nul host || pg_has_nul user
                  || pg_has_nul password || pg_has_nul database
-                 || port < 0 || port > 65535
+                 || port64 < 0L || port64 > 65535L
+                 || to_int64 (need 9) < 0L
+                 || to_int64 (need 9) > 4294967295L
               then VInt 1L
               else begin
                 let eff_port = if port = 0 then 5432 else port in
@@ -17415,7 +19246,7 @@ and call_builtin it name args =
           | _ -> VInt 1L
       end
   | "sa_pg_close" ->
-      let h = Int64.to_int (to_int64 (need 0)) in
+      let h = match db_handle 0 with Some h -> h | None -> -1 in
       (match Hashtbl.find_opt it.pg_conns h with
        | None -> VInt 2L
        | Some c ->
@@ -17479,7 +19310,7 @@ and call_builtin it name args =
        | Some c ->
            if c.pg_dead then VInt 7L
            else
-             (match pg_slice (need 1) (need 2) with
+             (match pg_slice 60000 (need 1) (need 2) with
               | None -> VInt 1L
               | Some sql ->
                   if sql = "" || pg_has_nul sql then VInt 1L
@@ -17509,12 +19340,14 @@ and call_builtin it name args =
         | Some c ->
             if c.pg_dead then VInt 7L
             else
-              (match pg_slice (need 1) (need 2) with
+              (match pg_slice 60000 (need 1) (need 2) with
                | None -> VInt 1L
                | Some sql ->
                    if sql = "" || pg_has_nul sql then VInt 1L
                    else begin
-                     let h = Int64.to_int (to_int64 (need 0)) in
+                     let h =
+                       match db_handle 0 with Some h -> h | None -> -1
+                     in
                      c.pg_err <- None;
                      c.pg_stmt_counter <- c.pg_stmt_counter + 1;
                      let sname =
@@ -17574,10 +19407,7 @@ and call_builtin it name args =
                    end)
       end
   | "sa_pg_stmt_param_count" ->
-      (match
-         Hashtbl.find_opt it.pg_stmts
-           (Int64.to_int (to_int64 (need 0)))
-       with
+      (match pg_stmt_of 0 with
        | None -> VInt 2L
        | Some st ->
            if to_int64 (need 1) = 0L then VInt 1L
@@ -17587,7 +19417,9 @@ and call_builtin it name args =
              VInt 0L
            end)
   | "sa_pg_stmt_free" ->
-      let sid = Int64.to_int (to_int64 (need 0)) in
+      let sid =
+        match db_handle 0 with Some h -> h | None -> -1
+      in
       (match Hashtbl.find_opt it.pg_stmts sid with
        | None -> VInt 2L
        | Some st ->
@@ -17604,21 +19436,21 @@ and call_builtin it name args =
            VInt 0L)
   | "sa_pg_bind_null" | "sa_pg_bind_text" | "sa_pg_bind_i64"
   | "sa_pg_bind_f64" | "sa_pg_bind_bool" ->
-      (match
-         Hashtbl.find_opt it.pg_stmts
-           (Int64.to_int (to_int64 (need 0)))
-       with
+      (match pg_stmt_of 0 with
        | None -> VInt 2L
        | Some st ->
-           let index = Int64.to_int (to_int64 (need 1)) in
-           if index < 1 || index > Array.length st.pg_stmt_binds then
+           let index64 = to_int64 (need 1) in
+           let index = Int64.to_int index64 in
+           if index64 < 1L
+              || index64 > Int64.of_int (Array.length st.pg_stmt_binds)
+           then
              VInt 1L
            else begin
              let value =
                match name with
                | "sa_pg_bind_null" -> Some None
                | "sa_pg_bind_text" ->
-                   (match pg_slice (need 2) (need 3) with
+                   (match pg_slice 255 (need 2) (need 3) with
                     | Some v -> Some (Some v)
                     | None -> None)
                | "sa_pg_bind_i64" ->
@@ -17642,14 +19474,10 @@ and call_builtin it name args =
       (match pg_conn_of 0 with
        | None -> VInt 2L
        | Some c ->
-           (match
-              Hashtbl.find_opt it.pg_stmts
-                (Int64.to_int (to_int64 (need 1)))
-            with
+           (match pg_stmt_of 1 with
             | None -> VInt 2L
             | Some st ->
-                if st.pg_stmt_conn
-                   <> Int64.to_int (to_int64 (need 0))
+                if Int64.of_int st.pg_stmt_conn <> to_int64 (need 0)
                 then VInt 1L
                 else if c.pg_dead then VInt 7L
                 else begin
@@ -17692,8 +19520,9 @@ and call_builtin it name args =
                 end))
   | "sa_pg_result_rows" | "sa_pg_result_cols" ->
       (match pg_result_conn 0 with
-       | None -> VInt 3L
-       | Some c ->
+       | `Unknown -> VInt 2L
+       | `No_result -> VInt 3L
+       | `Conn c ->
            if to_int64 (need 1) = 0L then VInt 1L
            else begin
              let n =
@@ -17705,19 +19534,31 @@ and call_builtin it name args =
            end)
   | "sa_pg_col_name" ->
       (match pg_result_conn 0 with
-       | None -> VInt 3L
-       | Some c ->
-           let col = Int64.to_int (to_int64 (need 1)) in
-           (match List.nth_opt c.pg_fields col with
+       | `Unknown -> VInt 2L
+       | `No_result -> VInt 3L
+       | `Conn c ->
+           let col64 = to_int64 (need 1) in
+           (match
+              if col64 < 0L
+                 || col64 > Int64.of_int (List.length c.pg_fields)
+              then None
+              else List.nth_opt c.pg_fields (Int64.to_int col64)
+            with
             | None -> VInt 1L
             | Some (n, _) ->
                 pg_copy_out n (need 2) (need 3) (need 4)))
   | "sa_pg_col_type_oid" ->
       (match pg_result_conn 0 with
-       | None -> VInt 3L
-       | Some c ->
-           let col = Int64.to_int (to_int64 (need 1)) in
-           (match List.nth_opt c.pg_fields col with
+       | `Unknown -> VInt 2L
+       | `No_result -> VInt 3L
+       | `Conn c ->
+           let col64 = to_int64 (need 1) in
+           (match
+              if col64 < 0L
+                 || col64 > Int64.of_int (List.length c.pg_fields)
+              then None
+              else List.nth_opt c.pg_fields (Int64.to_int col64)
+            with
             | None -> VInt 1L
             | Some (_, oid) ->
                 if to_int64 (need 2) = 0L then VInt 1L
@@ -17727,11 +19568,10 @@ and call_builtin it name args =
                 end))
   | "sa_pg_cell_is_null" | "sa_pg_cell_len" ->
       (match pg_result_conn 0 with
-       | None -> VInt 3L
-       | Some c ->
-           let row = Int64.to_int (to_int64 (need 1)) in
-           let col = Int64.to_int (to_int64 (need 2)) in
-           (match pg_cell c row col with
+       | `Unknown -> VInt 2L
+       | `No_result -> VInt 3L
+       | `Conn c ->
+           (match pg_cell c (to_int64 (need 1)) (to_int64 (need 2)) with
             | None -> VInt 1L
             | Some cell ->
                 if to_int64 (need 3) = 0L then VInt 1L
@@ -17750,22 +19590,20 @@ and call_builtin it name args =
                 end))
   | "sa_pg_cell_copy" ->
       (match pg_result_conn 0 with
-       | None -> VInt 3L
-       | Some c ->
-           let row = Int64.to_int (to_int64 (need 1)) in
-           let col = Int64.to_int (to_int64 (need 2)) in
-           (match pg_cell c row col with
+       | `Unknown -> VInt 2L
+       | `No_result -> VInt 3L
+       | `Conn c ->
+           (match pg_cell c (to_int64 (need 1)) (to_int64 (need 2)) with
             | None -> VInt 1L
             | Some None -> VInt 3L
             | Some (Some s) ->
                 pg_copy_out s (need 3) (need 4) (need 5)))
   | "sa_pg_cell_i64" | "sa_pg_cell_f64" | "sa_pg_cell_bool" ->
       (match pg_result_conn 0 with
-       | None -> VInt 3L
-       | Some c ->
-           let row = Int64.to_int (to_int64 (need 1)) in
-           let col = Int64.to_int (to_int64 (need 2)) in
-           (match pg_cell c row col with
+       | `Unknown -> VInt 2L
+       | `No_result -> VInt 3L
+       | `Conn c ->
+           (match pg_cell c (to_int64 (need 1)) (to_int64 (need 2)) with
             | None -> VInt 1L
             | Some None -> VInt 3L
             | Some (Some s) ->
@@ -17805,8 +19643,9 @@ and call_builtin it name args =
                 end))
   | "sa_pg_rows_affected" ->
       (match pg_result_conn 0 with
-       | None -> VInt 3L
-       | Some c ->
+       | `Unknown -> VInt 2L
+       | `No_result -> VInt 3L
+       | `Conn c ->
            if to_int64 (need 1) = 0L then VInt 1L
            else begin
              let tag = String.trim c.pg_tag in
@@ -19567,9 +21406,311 @@ and call_builtin it name args =
       (try Unix.close (Obj.magic fdnum); VInt 0L
        with e -> note_errno_exn e; VInt (-1L))
   | "signal" -> VInt (to_int64 (need 0))
-  | "sqlite3_prepare" -> VInt 0L
-  | "sqlite3_step" -> VInt 1L
-  | "sqlite3_finalize" -> VInt 0L
+  | "sqlite3_prepare" | "sa_node_plugin_sqlite_prepare" ->
+      (* Prepare (db units 1/3/4, engine unit 5): the db must be a
+         live facade handle (NULL/unknown/closed -> MISUSE 21, out
+         slot cleared); NULL/empty SQL prepares to a NULL statement
+         with SQLITE_OK; otherwise the SQL is parsed and reference
+         validated (unknown table/column, arity, unsupported SQL
+         -> SQLITE_ERROR 1, out slot cleared) and a live statement
+         handle is written. *)
+      if is_null (need 3) then VInt 21L
+      else begin
+        mem_store it (need 3) U64 (VInt 0L);
+        let dbh = Int64.to_int (to_int64 (need 0)) in
+        match Hashtbl.find_opt it.sqlite_dbs dbh with
+        | None -> VInt 21L
+        | Some db ->
+            let len = Int64.to_int (to_int64 (need 2)) in
+            if is_null (need 1) || len <= 0 then VInt 0L
+            else if len > 255 then VInt 1L
+            else begin
+              let raw =
+                try bytes_of_ptr it (need 1) len with _ -> ""
+              in
+              let sql =
+                match String.index_opt raw '\000' with
+                | Some i -> String.sub raw 0 i
+                | None -> raw
+              in
+              let trimmed =
+                String.trim sql
+              in
+              if trimmed = "" || trimmed = ";" then VInt 0L
+              else
+                try
+                  let parsed = sq_parse sql in
+                  sq_validate db parsed;
+                  let h = !(it.next_handle) in
+                  incr it.next_handle;
+                  let stmt =
+                    { sq_stmt_db = dbh; sq_parsed = parsed;
+                      sq_binds = Hashtbl.create 4;
+                      sq_cursor = 0; sq_done = false }
+                  in
+                  (if name = "sqlite3_prepare"
+                   then Hashtbl.replace it.sqlite_stmts h stmt
+                   else Hashtbl.replace it.sqlite_fac_stmts h stmt);
+                  mem_store it (need 3) U64 (VInt (Int64.of_int h));
+                  VInt 0L
+                with Sq_error code -> VInt (Int64.of_int code)
+            end
+      end
+  | "sqlite3_step" ->
+      (* SELECT steps ROW (100) per row then DONE (101); other
+         statements execute once and step DONE; stepping after
+         DONE, or a NULL/unknown/finalized statement, or a
+         statement whose db was closed, is MISUSE (21).  Engine
+         errors surface as their status (1/13). *)
+      let h = Int64.to_int (to_int64 (need 0)) in
+      (match Hashtbl.find_opt it.sqlite_stmts h with
+       | Some stmt when not stmt.sq_done ->
+           (match Hashtbl.find_opt it.sqlite_dbs stmt.sq_stmt_db with
+            | None -> VInt 21L
+            | Some db ->
+                (try
+                   match stmt.sq_parsed with
+                   | Sq_select _ ->
+                       let (_, rows) =
+                         sq_select db stmt.sq_binds stmt.sq_parsed in
+                       if stmt.sq_cursor < List.length rows then begin
+                         stmt.sq_cursor <- stmt.sq_cursor + 1;
+                         VInt 100L
+                       end else begin
+                         stmt.sq_done <- true;
+                         VInt 101L
+                       end
+                   | _ ->
+                       sq_execute db stmt.sq_binds stmt.sq_parsed;
+                       stmt.sq_done <- true;
+                       VInt 101L
+                 with Sq_error code ->
+                   stmt.sq_done <- true;
+                   VInt (Int64.of_int code)))
+       | _ -> VInt 21L)
+  | "sqlite3_finalize" | "sa_node_plugin_sqlite_finalize" ->
+      (* finalize(NULL) is SQLITE_OK; finalizing a live statement
+         frees it; double-finalize / unknown is misuse. *)
+      if is_null (need 0) then VInt 0L
+      else begin
+        let h = Int64.to_int (to_int64 (need 0)) in
+        let tbl =
+          if name = "sqlite3_finalize" then it.sqlite_stmts
+          else it.sqlite_fac_stmts
+        in
+        if Hashtbl.mem tbl h then begin
+          Hashtbl.remove tbl h;
+          VInt 0L
+        end
+        else VInt 21L
+      end
+  | "sa_node_plugin_sqlite_open" ->
+      (* open(path, path_len, &out_db) -> status (unit 2): the path
+         is accepted but not touched; every open yields a fresh
+         empty in-memory db (like ":memory:"); a NULL out slot is
+         SQLITE_MISUSE (21). *)
+      if is_null (need 2) then VInt 21L
+      else begin
+        let h = !(it.next_handle) in
+        incr it.next_handle;
+        Hashtbl.replace it.sqlite_dbs h { sq_tables = [] };
+        mem_store it (need 2) U64 (VInt (Int64.of_int h));
+        VInt 0L
+      end
+  | "sa_node_plugin_sqlite_close" ->
+      (* close(NULL) is SQLITE_OK; closing a live handle frees it
+         and discards its table; double-close / unknown is misuse. *)
+      if is_null (need 0) then VInt 0L
+      else begin
+        let h = Int64.to_int (to_int64 (need 0)) in
+        if Hashtbl.mem it.sqlite_dbs h then begin
+          Hashtbl.remove it.sqlite_dbs h;
+          VInt 0L
+        end
+        else VInt 21L
+      end
+  | "sa_node_plugin_sqlite_exec" ->
+      (* exec(db, sql, sql_len) (engine units 5/6): parses and
+         really executes CREATE/INSERT/UPDATE/DELETE/DROP; SELECT
+         is validated and its rows discarded.  Unknown/closed db
+         is misuse (21); empty
+         SQL on a live db is a no-op SQLITE_OK; bad SQL, unknown
+         table/column, or arity mismatch is SQLITE_ERROR (1). *)
+      let h = Int64.to_int (to_int64 (need 0)) in
+      (match Hashtbl.find_opt it.sqlite_dbs h with
+       | None -> VInt 21L
+       | Some db ->
+           let len = Int64.to_int (to_int64 (need 2)) in
+           if is_null (need 1) || len <= 0 then VInt 0L
+           else if len > 255 then VInt 1L
+           else begin
+             let raw = try bytes_of_ptr it (need 1) len with _ -> "" in
+             let sql =
+               match String.index_opt raw '\000' with
+               | Some i -> String.sub raw 0 i
+               | None -> raw
+             in
+             let trimmed = String.trim sql in
+             if trimmed = "" || trimmed = ";" then VInt 0L
+             else
+               try
+                 let parsed = sq_parse sql in
+                 (match parsed with
+                  | Sq_select _ ->
+                      ignore (sq_select db (Hashtbl.create 1) parsed)
+                  | _ ->
+                      sq_execute db (Hashtbl.create 1) parsed);
+                 VInt 0L
+               with Sq_error code -> VInt (Int64.of_int code)
+           end)
+  | "sa_node_plugin_sqlite_query_json" ->
+      (* query_json(db, sql, sql_len, &out_ptr, &out_len) (engine
+         unit 5): SELECT only; yields a JSON array of row objects
+         [{"col":value,...},...] in table order.  NULL out slots,
+         unknown/closed db, and empty SQL are misuse (21); non
+         SELECT or bad SQL is SQLITE_ERROR (1); out slots are
+         cleared on any error. *)
+      if is_null (need 3) || is_null (need 4) then VInt 21L
+      else begin
+        mem_store it (need 3) U64 (VInt 0L);
+        mem_store it (need 4) U64 (VInt 0L);
+        let h = Int64.to_int (to_int64 (need 0)) in
+        match Hashtbl.find_opt it.sqlite_dbs h with
+        | None -> VInt 21L
+        | Some db ->
+            let len = Int64.to_int (to_int64 (need 2)) in
+            if is_null (need 1) || len <= 0 then VInt 21L
+            else if len > 255 then VInt 1L
+            else begin
+              let raw =
+                try bytes_of_ptr it (need 1) len with _ -> ""
+              in
+              let sql =
+                match String.index_opt raw '\000' with
+                | Some i -> String.sub raw 0 i
+                | None -> raw
+              in
+              if String.trim sql = "" then VInt 21L
+              else
+                try
+                  let parsed = sq_parse sql in
+                  let (names, rows) =
+                    sq_select db (Hashtbl.create 1) parsed in
+                  let json = sq_rows_json names rows in
+                  mem_store it (need 3) Ptr (intern_text it json);
+                  mem_store it (need 4) U64
+                    (VInt (Int64.of_int (String.length json)));
+                  VInt 0L
+                with Sq_error code -> VInt (Int64.of_int code)
+            end
+      end
+  | "sa_node_plugin_sqlite_bind_int"
+  | "sa_node_plugin_sqlite_bind_double"
+  | "sa_node_plugin_sqlite_bind_text"
+  | "sa_node_plugin_sqlite_bind_blob"
+  | "sa_node_plugin_sqlite_bind_null" ->
+      (* bind_*(stmt, index, ...): index is 1-based; index < 1 or
+         a NULL/unknown/finalized statement is misuse.  Values are
+         stored typed and really used for ? parameters at step;
+         text/blob with a NULL pointer and non-zero length are
+         misuse, over 31 bytes is SQLITE_ERROR (1). *)
+      let h = Int64.to_int (to_int64 (need 0)) in
+      let idx = Int64.to_int (to_int64 (need 1)) in
+      (match Hashtbl.find_opt it.sqlite_fac_stmts h with
+       | Some stmt when idx >= 1 ->
+           let stored =
+             match name with
+             | "sa_node_plugin_sqlite_bind_int" ->
+                 Ok (Sq_int (to_int64 (need 2)))
+             | "sa_node_plugin_sqlite_bind_double" ->
+                 Ok (Sq_real (to_float (need 2)))
+             | "sa_node_plugin_sqlite_bind_null" -> Ok Sq_null
+             | _ ->
+                 let len = Int64.to_int (to_int64 (need 3)) in
+                 if len < 0 || (len > 0 && is_null (need 2))
+                 then Error 21L
+                 else if len > 31 then Error 1L
+                 else
+                   let txt =
+                     try bytes_of_ptr it (need 2) len with _ -> ""
+                   in
+                   Ok
+                     (if name = "sa_node_plugin_sqlite_bind_text"
+                      then Sq_text txt else Sq_blob txt)
+           in
+           (match stored with
+            | Ok v ->
+                if idx <= 64 then Hashtbl.replace stmt.sq_binds idx v;
+                VInt 0L
+            | Error code -> VInt code)
+       | _ -> VInt 21L)
+  | "sa_node_plugin_sqlite_step_json" ->
+      (* step_json(stmt, &ready, &out_ptr, &out_len) (engine unit
+         5): SELECT yields one row object per step (ready=1) until
+         exhausted (ready=0); other statements execute once and
+         yield ready=0.  Stepping after done without reset, NULL
+         out slots, NULL/unknown/finalized statements, and closed
+         db are misuse (21), out slots cleared when writable;
+         engine errors surface as their status (1/13). *)
+      if is_null (need 1) || is_null (need 2) || is_null (need 3)
+      then VInt 21L
+      else begin
+        mem_store it (need 1) U64 (VInt 0L);
+        mem_store it (need 2) U64 (VInt 0L);
+        mem_store it (need 3) U64 (VInt 0L);
+        let h = Int64.to_int (to_int64 (need 0)) in
+        match Hashtbl.find_opt it.sqlite_fac_stmts h with
+        | Some stmt when not stmt.sq_done ->
+            (match Hashtbl.find_opt it.sqlite_dbs stmt.sq_stmt_db with
+             | None -> VInt 21L
+             | Some db ->
+                 (try
+                    match stmt.sq_parsed with
+                    | Sq_select _ ->
+                        let (names, rows) =
+                          sq_select db stmt.sq_binds stmt.sq_parsed
+                        in
+                        if stmt.sq_cursor < List.length rows then begin
+                          let json =
+                            sq_row_json names
+                              (List.nth rows stmt.sq_cursor)
+                          in
+                          stmt.sq_cursor <- stmt.sq_cursor + 1;
+                          mem_store it (need 1) U64 (VInt 1L);
+                          mem_store it (need 2) Ptr
+                            (intern_text it json);
+                          mem_store it (need 3) U64
+                            (VInt
+                               (Int64.of_int (String.length json)));
+                          VInt 0L
+                        end else begin
+                          stmt.sq_done <- true;
+                          VInt 0L
+                        end
+                    | _ ->
+                        sq_execute db stmt.sq_binds stmt.sq_parsed;
+                        stmt.sq_done <- true;
+                        VInt 0L
+                  with Sq_error code ->
+                    stmt.sq_done <- true;
+                    VInt (Int64.of_int code)))
+        | _ -> VInt 21L
+      end
+  | "sa_node_plugin_sqlite_reset" ->
+      (* reset(stmt): back to un-stepped, cursor rewound, bindings
+         kept; NULL/unknown/finalized is misuse. *)
+      let h = Int64.to_int (to_int64 (need 0)) in
+      (match Hashtbl.find_opt it.sqlite_fac_stmts h with
+       | Some stmt ->
+           stmt.sq_cursor <- 0;
+           stmt.sq_done <- false;
+           VInt 0L
+       | None -> VInt 21L)
+  | "sa_node_plugin_sqlite_clear_bindings" ->
+      let h = Int64.to_int (to_int64 (need 0)) in
+      (match Hashtbl.find_opt it.sqlite_fac_stmts h with
+       | Some stmt -> Hashtbl.clear stmt.sq_binds; VInt 0L
+       | None -> VInt 21L)
   | "dlopen" ->
       let id = !(it.next_block) in
       incr it.next_block;
