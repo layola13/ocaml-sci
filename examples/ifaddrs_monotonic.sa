@@ -1,0 +1,82 @@
+// ifaddrs_json + monotonic_ns (unit 86d, wasm
+// only): interp C stub names, direct SA call is
+// unknown extern in interp; host projections:
+// ifaddrs (out_handle) -> status with fmt handle
+// JSON [{name,family,address,netmask,prefix_len,
+// broadcast,scope_id}], monotonic CLOCK_MONOTONIC
+// ns non-decreasing.
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_ifaddrs_json(out: ptr) -> i32
+@extern sa_monotonic_ns() -> i64
+@extern sa_fmt_buffer_data(h: u64) -> ptr
+@extern sa_fmt_buffer_len(h: u64) -> i64
+@extern sa_fmt_buffer_free(h: u64) -> i64
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_ENTRY:
+    cnt = 0
+    neg1 = sub 0, 1
+    nullp = 0 as ptr
+    out = alloc 8
+    t1 = call @sa_monotonic_ns()
+    gt = sgt t1, 0
+    c = call @chk(gt, 1)
+    cnt = add cnt, c
+    t2 = call @sa_monotonic_ns()
+    diff = sub t2, t1
+    gt = sgt diff, neg1
+    c = call @chk(gt, 1)
+    cnt = add cnt, c
+    r = call @sa_ifaddrs_json(nullp)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    store out+0, 777 as u64
+    r = call @sa_ifaddrs_json(out)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    h = load out+0 as u64
+    gt = sgt h, 0
+    c = call @chk(gt, 1)
+    cnt = add cnt, c
+    n = call @sa_fmt_buffer_len(h)
+    gt = sgt n, 2
+    c = call @chk(gt, 1)
+    cnt = add cnt, c
+    data = call @sa_fmt_buffer_data(h)
+    b = load data+0 as u8
+    c = call @chk(b, 91)
+    cnt = add cnt, c
+    d1 = ptr_add data, 1
+    b = load d1+0 as u8
+    c = call @chk(b, 123)
+    cnt = add cnt, c
+    last = sub n, 1
+    dl = ptr_add data, last
+    b = load dl+0 as u8
+    c = call @chk(b, 93)
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !d1
+    !dl
+    !out
+    done = eq cnt, 10
+    br done -> L_OK, L_ERR
+L_OK:
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1

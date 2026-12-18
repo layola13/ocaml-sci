@@ -2170,6 +2170,87 @@ export function makeExtEnv(H) {
             },
           };
         })(),
+        // unit 86d: sa_ifaddrs_json + sa_monotonic_ns.
+        // Both interp C stub names (not dispatch arms;
+        // direct SA call is unknown extern in interp).
+        // ifaddrs projection mirrors the dispatch
+        // caller shape (out_handle) -> status: null -> 1,
+        // out u64 zeroed, fmt handle stored, failure
+        // -> 6; JSON schema matches the C getifaddrs
+        // snapshot ({name,family,address,netmask,
+        // prefix_len,broadcast,scope_id}, family 2/10)
+        // via os.networkInterfaces (entry order and
+        // broadcast derivation host-defined, same route
+        // as the net host surface). monotonic_ns is
+        // CLOCK_MONOTONIC ns (process.hrtime).
+        ...(() => {
+          const parseIpv4 = (s) => {
+            const parts = String(s).split(".");
+            if (parts.length !== 4) return null;
+            const out = parts.map((p) => Number(p));
+            return out.every((v) => Number.isInteger(v) &&
+              v >= 0 && v <= 255) ? out : null;
+          };
+          return {
+            sa_ifaddrs_json(outHandle) {
+              if (BigInt(outHandle) === 0n) return 1n;
+              storeU64(outHandle, 0n);
+              try {
+                const items = [];
+                for (const [name, list] of Object.entries(
+                       OS().networkInterfaces())) {
+                  for (const a of list ?? []) {
+                    const v6 = a.family === "IPv6";
+                    let prefix = 0;
+                    if (!v6) {
+                      const mk = parseIpv4(a.netmask);
+                      if (mk) for (const b of mk)
+                        prefix += b.toString(2)
+                          .split("1").length - 1;
+                    } else {
+                      // expand :: and count mask bits
+                      const halves = String(a.netmask).split("::");
+                      const groups = [];
+                      const left = halves[0]
+                        ? halves[0].split(":") : [];
+                      const right = halves.length > 1 && halves[1]
+                        ? halves[1].split(":") : [];
+                      const fill = 8 - left.length - right.length;
+                      for (const g of left) groups.push(g);
+                      for (let i = 0; i < fill; i++)
+                        groups.push("0");
+                      for (const g of right) groups.push(g);
+                      for (const g of groups) {
+                        let v = parseInt(g, 16) || 0;
+                        while (v) { prefix += v & 1; v >>= 1; }
+                      }
+                    }
+                    let broadcast = null;
+                    if (!v6 && !a.internal && prefix < 31) {
+                      const ip = parseIpv4(a.address);
+                      const mk = parseIpv4(a.netmask);
+                      if (ip && mk)
+                        broadcast = [0, 1, 2, 3]
+                          .map((i) => ip[i] | (~mk[i] & 0xff))
+                          .join(".");
+                    }
+                    items.push({ name, family: v6 ? 10 : 2,
+                      address: a.address, netmask: a.netmask,
+                      prefix_len: prefix, broadcast,
+                      scope_id: v6 ? (a.scopeid ?? 0) : 0 });
+                  }
+                }
+                const json = JSON.stringify(items);
+                if (json === "") return 6n;
+                storeU64(outHandle, fmtHandle(json));
+                return 0n;
+              } catch { return 6n; }
+            },
+            sa_monotonic_ns() {
+              return process.hrtime.bigint();
+            },
+          };
+        })(),
         // unit 69c: sa_idmap_set family (+ new/free: the
         // whole idmap family was unregistered and set/get
         // are unusable without new). Interp: handle 0 -> 1,
