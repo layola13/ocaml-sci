@@ -5862,5 +5862,241 @@ export function makePureEnv(H) {
       } catch { return -1n; }
     },
   });
+  // ---- ecdsa_p256 family (unit 62a; interp sa_ecdsa_p256_*) ----
+  // Deterministic RFC 6979 HMAC-SHA256 signing exactly as interp
+  // (no low-s normalization), raw r||s signatures, raw x||y public
+  // keys. EC math on BigInt (node crypto signing is randomized,
+  // so it cannot byte-mirror). Verify: off-curve / coordinate >= p
+  // public key -> 1 (interp None); r/s zero or >= n -> valid=0,
+  // status 0; e = digest int minus n once when >= n. SPKI parse
+  // mirrors interp der_read/der_top/der_children (single-byte
+  // tags, definite lengths up to two long-form bytes, trailing
+  // children ignored) and p256_point_xy (uncompressed 65 and
+  // compressed 33 forms). Null-arg / negative-len checks and the
+  // out-u32 zeroing order mirror interp; bad out ptr in verify
+  // throws through (interp mem_store uncaught, crash mirror).
+  const P256_P = BigInt("0xffffffff00000001000000000000000000000000ffffffffffffffffffffffff");
+  const P256_N = BigInt("0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551");
+  const P256_B = BigInt("0x5ac635d8aa3a93e7b3ebbd55769886bc651d06b0cc53b0f63bce3c3e27d2604b");
+  const P256_G = [BigInt("0x6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296"),
+                  BigInt("0x4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5")];
+  const p256Mod = (a, m) => ((a % m) + m) % m;
+  const p256Pow = (a, e, m) => {
+    let r = 1n, x = p256Mod(a, m);
+    while (e > 0n) {
+      if (e & 1n) r = (r * x) % m;
+      x = (x * x) % m; e >>= 1n;
+    }
+    return r;
+  };
+  const p256Inv = (a, m) => p256Pow(a, m - 2n, m);
+  const p256Add = (p1, p2) => {
+    if (p1 === null) return p2;
+    if (p2 === null) return p1;
+    const [x1, y1] = p1, [x2, y2] = p2;
+    let lam;
+    if (x1 === x2) {
+      if (p256Mod(y1 + y2, P256_P) === 0n) return null;
+      lam = p256Mod((3n * x1 * x1 - 3n) * p256Inv(2n * y1, P256_P), P256_P);
+    } else {
+      lam = p256Mod((y2 - y1) * p256Inv(x2 - x1, P256_P), P256_P);
+    }
+    const x3 = p256Mod(lam * lam - x1 - x2, P256_P);
+    return [x3, p256Mod(lam * (x1 - x3) - y1, P256_P)];
+  };
+  const p256Mul = (k, pt) => {
+    let r = null, a = pt;
+    while (k > 0n) {
+      if (k & 1n) r = p256Add(r, a);
+      a = p256Add(a, a); k >>= 1n;
+    }
+    return r;
+  };
+  const p256Int = (buf, off) =>
+    BigInt("0x" + buf.subarray(off, off + 32).toString("hex"));
+  const p256Be = (v) =>
+    Buffer.from(v.toString(16).padStart(64, "0"), "hex");
+  const p256Rhs = (x) =>
+    p256Mod(x * x * x - 3n * x + P256_B, P256_P);
+  const p256EOf = (digest) => {
+    const e0 = p256Int(digest, 0);
+    return e0 >= P256_N ? e0 - P256_N : e0;
+  };
+  // null = interp None (bad public key); else boolean valid.
+  const p256Verify = (pk, digest, sig) => {
+    const qx = p256Int(pk, 0), qy = p256Int(pk, 32);
+    if (qx >= P256_P || qy >= P256_P ||
+        p256Mod(qy * qy, P256_P) !== p256Rhs(qx)) return null;
+    const r = p256Int(sig, 0), s = p256Int(sig, 32);
+    if (r === 0n || r >= P256_N || s === 0n || s >= P256_N)
+      return false;
+    const e = p256EOf(digest);
+    const w = p256Inv(s, P256_N);
+    const pt = p256Add(p256Mul((e * w) % P256_N, P256_G),
+                       p256Mul((r * w) % P256_N, [qx, qy]));
+    if (pt === null) return false;
+    const v = pt[0] >= P256_N ? pt[0] - P256_N : pt[0];
+    return v === r;
+  };
+  const sha256 = (buf) => createHash("sha256").update(buf).digest();
+  const hmac256 = (key, data) => {
+    const k = key.length > 64 ? sha256(key) : key;
+    const ipad = Buffer.alloc(64, 0x36), opad = Buffer.alloc(64, 0x5c);
+    for (let i = 0; i < k.length; i++) {
+      ipad[i] ^= k[i]; opad[i] ^= k[i];
+    }
+    return sha256(Buffer.concat([opad, sha256(Buffer.concat([ipad, data]))]));
+  };
+  const derRead = (bytes, pos) => {
+    const n = bytes.length;
+    if (pos + 2 > n) return null;
+    const tag = bytes[pos], lb = bytes[pos + 1];
+    let hdr = pos + 2, len = -1;
+    if ((lb & 0x80) === 0) len = lb;
+    else {
+      const cnt = lb & 0x7f;
+      if (cnt !== 0 && cnt <= 2 && hdr + cnt <= n) {
+        let v = 0;
+        for (let i = 0; i < cnt; i++) v = (v << 8) | bytes[hdr + i];
+        hdr += cnt; len = v;
+      }
+    }
+    if (len < 0 || hdr + len > n) return null;
+    return { tag, content: bytes.subarray(hdr, hdr + len),
+             next: hdr + len };
+  };
+  const derChildren = (e) => {
+    if (e.tag !== 0x30) return null;
+    const acc = [];
+    let pos = 0;
+    while (pos < e.content.length) {
+      const c = derRead(e.content, pos);
+      if (c === null) return null;
+      acc.push(c); pos = c.next;
+    }
+    return acc;
+  };
+  const p256PointXy = (point) => {
+    if (point.length === 65 && point[0] === 4) {
+      const x = p256Int(point, 1), y = p256Int(point, 33);
+      if (x >= P256_P || y >= P256_P) return null;
+      if (p256Mod(y * y, P256_P) !== p256Rhs(x)) return null;
+      return Buffer.from(point.subarray(1, 65));
+    }
+    if (point.length === 33 && (point[0] === 2 || point[0] === 3)) {
+      const x = p256Int(point, 1);
+      if (x >= P256_P) return null;
+      const alpha = p256Rhs(x);
+      const y = p256Pow(alpha, (P256_P + 1n) / 4n, P256_P);
+      if (p256Mod(y * y, P256_P) !== alpha) return null;
+      const wantOdd = point[0] & 1;
+      if (Number(y & 1n) === wantOdd)
+        return Buffer.concat([point.subarray(1, 33), p256Be(y)]);
+      if (y === 0n) return null;
+      return Buffer.concat([point.subarray(1, 33),
+                            p256Be(p256Mod(-y, P256_P))]);
+    }
+    return null;
+  };
+  const ecVerifyEntry = (pkPtr, digest, sigPtr, out) => {
+    storeU32(out, 0);
+    try {
+      const pk = memBytes(pkPtr, 64n);
+      const sig = memBytes(sigPtr, 64n);
+      const valid = p256Verify(pk, digest, sig);
+      if (valid === null) return 1n;
+      if (valid) storeU32(out, 1);
+      return 0n;
+    } catch { return 1n; }
+  };
+  Object.assign(env, {
+    sa_ecdsa_p256_verify(pk, msg, mlen, sig, out) {
+      if (BigInt(out) === 0n) return 1n;
+      storeU32(out, 0);
+      const n = suI63(mlen);
+      if (BigInt(pk) === 0n || BigInt(sig) === 0n || n < 0 ||
+          (n > 0 && BigInt(msg) === 0n)) return 1n;
+      try {
+        const digest = sha256(n === 0 ? Buffer.alloc(0)
+                                       : memBytes(msg, BigInt(n)));
+        return ecVerifyEntry(pk, digest, sig, out);
+      } catch { return 1n; }
+    },
+    sa_ecdsa_p256_verify_prehashed(pk, digestPtr, sig, out) {
+      if (BigInt(out) === 0n) return 1n;
+      storeU32(out, 0);
+      if (BigInt(pk) === 0n || BigInt(digestPtr) === 0n ||
+          BigInt(sig) === 0n) return 1n;
+      try {
+        return ecVerifyEntry(pk, memBytes(digestPtr, 32n), sig, out);
+      } catch { return 1n; }
+    },
+    sa_ecdsa_p256_sign(privPtr, msg, mlen, outSig) {
+      const n = suI63(mlen);
+      if (BigInt(privPtr) === 0n || BigInt(outSig) === 0n || n < 0 ||
+          (n > 0 && BigInt(msg) === 0n)) return 1n;
+      try {
+        const privBytes = memBytes(privPtr, 32n);
+        const digest = sha256(n === 0 ? Buffer.alloc(0)
+                                       : memBytes(msg, BigInt(n)));
+        const priv = p256Int(privBytes, 0);
+        if (priv === 0n || priv >= P256_N) return 1n;
+        const e = p256EOf(digest);
+        const h1 = p256Be(e);
+        let v = Buffer.alloc(32, 1), k = Buffer.alloc(32, 0);
+        k = hmac256(k, Buffer.concat([v, Buffer.from([0]), privBytes, h1]));
+        v = hmac256(k, v);
+        k = hmac256(k, Buffer.concat([v, Buffer.from([1]), privBytes, h1]));
+        v = hmac256(k, v);
+        for (;;) {
+          v = hmac256(k, v);
+          const nonce = p256Int(v, 0);
+          let sig = null;
+          if (nonce !== 0n && nonce < P256_N) {
+            const pt = p256Mul(nonce, P256_G);
+            if (pt !== null) {
+              const r = pt[0] >= P256_N ? pt[0] - P256_N : pt[0];
+              if (r !== 0n) {
+                const s = (p256Inv(nonce, P256_N) *
+                           p256Mod(e + r * priv, P256_N)) % P256_N;
+                if (s !== 0n)
+                  sig = Buffer.concat([p256Be(r), p256Be(s)]);
+              }
+            }
+          }
+          if (sig !== null) { writeMem(outSig, sig); return 0n; }
+          k = hmac256(k, Buffer.concat([v, Buffer.from([0])]));
+          v = hmac256(k, v);
+        }
+      } catch { return 1n; }
+    },
+    sa_ecdsa_p256_public_key_from_spki(derPtr, dlen, out) {
+      if (BigInt(out) === 0n) return 1n;
+      const n = suI63(dlen);
+      if (n < 0 || (n > 0 && BigInt(derPtr) === 0n)) return 1n;
+      try {
+        const der = n === 0 ? Buffer.alloc(0)
+                            : memBytes(derPtr, BigInt(n));
+        const outer = derRead(der, 0);
+        if (outer === null || outer.tag !== 0x30 ||
+            outer.next !== der.length) return 1n;
+        const kids = derChildren(outer);
+        if (kids === null || kids.length < 2) return 1n;
+        const algKids = derChildren(kids[0]);
+        if (algKids === null || algKids.length < 2) return 1n;
+        const oidEq = (e, hex) => e.tag === 0x06 &&
+          e.content.equals(Buffer.from(hex, "hex"));
+        if (!oidEq(algKids[0], "2a8648ce3d0201") ||
+            !oidEq(algKids[1], "2a8648ce3d030107")) return 1n;
+        const bits = kids[1];
+        if (bits.tag !== 0x03 || bits.content.length === 0 ||
+            bits.content[0] !== 0) return 1n;
+        const xy = p256PointXy(bits.content.subarray(1));
+        if (xy === null) return 1n;
+        writeMem(out, xy);
+        return 0n;
+      } catch { return 1n; }
+    },
+  });
   return env;
 }
