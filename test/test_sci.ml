@@ -6668,6 +6668,32 @@ L_E:
          prelude ^
          "@main() -> i32:\nL_E:\n    a = sdiv -7, 2\n    b = srem -7, 2\n    c = udiv 7, 2\n    d = urem 7, 2\n    e = sdiv 0, -1\n    f = srem 0, -1\n    s1 = eq a, -3\n    s2 = eq b, -1\n    s3 = eq c, 3\n    s4 = eq d, 1\n    s5 = eq e, 0\n    s6 = eq f, 0\n    t1 = add s1, s2\n    t2 = add s3, s4\n    t3 = add s5, s6\n    t4 = add t1, t2\n    tot = add t4, t3\n    ok = eq tot, 6\n    !a\n    !b\n    !c\n    !d\n    !e\n    !f\n    !s1\n    !s2\n    !s3\n    !s4\n    !s5\n    !s6\n    !t1\n    !t2\n    !t3\n    !t4\n    !tot\n    br ok -> L_Y, L_N\nL_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\nL_N:\n    !ok\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n",
          0, "ok\n");
+        (* ordinary-op result widening for zext/shr source width
+           (muse 65008 order 3); expectation verified interp + C *)
+        ("zext_widen",
+         prelude ^
+         "@main() -> i32:\nL_E:\n    p = alloc 8\n    store p+0, 200 as u8\n    b = load p+0 as u8\n    s = add b, 100\n    w = zext s as u64\n    ok = eq w, 300\n    !p\n    !b\n    !s\n    !w\n    br ok -> L_Y, L_N\nL_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\nL_N:\n    !ok\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n",
+         0, "ok\n");
+        ("zext_widen_i8",
+         prelude ^
+         "@main() -> i32:\nL_E:\n    p = alloc 8\n    store p+0, 100 as u8\n    b = load p+0 as i8\n    s = add b, 200\n    w = zext s as u64\n    ok = eq w, 300\n    !p\n    !b\n    !s\n    !w\n    br ok -> L_Y, L_N\nL_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\nL_N:\n    !ok\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n",
+         0, "ok\n");
+        ("zext_widen_u32",
+         prelude ^
+         "@main() -> i32:\nL_E:\n    p = alloc 8\n    store p+0, -1 as u32\n    b = load p+0 as u32\n    s = add b, 1\n    w = zext s as u64\n    ok = eq w, 4294967296\n    !p\n    !b\n    !s\n    !w\n    br ok -> L_Y, L_N\nL_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\nL_N:\n    !ok\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n",
+         0, "ok\n");
+        ("zext_widen_shr",
+         prelude ^
+         "@main() -> i32:\nL_E:\n    p = alloc 8\n    store p+0, 200 as u8\n    b = load p+0 as u8\n    s = add b, 100\n    w = shr s, 1\n    ok = eq w, 150\n    !p\n    !b\n    !s\n    !w\n    br ok -> L_Y, L_N\nL_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\nL_N:\n    !ok\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n",
+         0, "ok\n");
+        ("zext_widen_neg",
+         prelude ^
+         "@main() -> i32:\nL_E:\n    p = alloc 8\n    store p+0, 200 as u8\n    b = load p+0 as u8\n    s = neg b\n    w = zext s as u64\n    ok = eq w, -200\n    !p\n    !b\n    !s\n    !w\n    br ok -> L_Y, L_N\nL_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\nL_N:\n    !ok\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n",
+         0, "ok\n");
+        ("zext_direct",
+         prelude ^
+         "@main() -> i32:\nL_E:\n    p = alloc 8\n    store p+0, 255 as u8\n    b = load p+0 as i8\n    w = zext b as u64\n    ok = eq w, 255\n    !p\n    !b\n    !w\n    br ok -> L_Y, L_N\nL_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\nL_N:\n    !ok\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n",
+         0, "ok\n");
         ("loop",
          prelude ^
          "@main() -> i32:\nL_E:\n    buf = alloc 4\n    store buf+0, 65 as u8\n    store buf+1, 66 as u8\n    call @sa_print_bytes(&buf, 2)\n    !buf\n    return 0\n",
