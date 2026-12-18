@@ -12,9 +12,18 @@ open Sa_types
 
 type plan = {
   m : module_;
-  (* callee sig plus inner direct-call target when the body holds
-     exactly one Call (single-call layer); None inner = leaf *)
-  verdict : (string, (func_sig * string option) option) Hashtbl.t;
+  (* callee sig plus inner direct-call targets when the body holds
+     up to max_inner_calls Calls (multi-call layer); [] = leaf.
+     Second component is the first rejection reason, for the
+     SA_PROFILE callsite-weighted counter.  First-cause counts are
+     an upper bound on what relaxing one gate would unlock: a
+     callee blocked by two gates is counted only under the first. *)
+  verdict : (string, (func_sig * string list) option * string option)
+    Hashtbl.t;
+  counting : bool;
+  rejects : (string, int) Hashtbl.t;
+  total_sites : int ref;
+  expanded_sites : int ref;
 }
 
 type stats = { sites : int; expanded_insts : int }
@@ -22,18 +31,63 @@ type stats = { sites : int; expanded_insts : int }
 let max_body_insts = 64
 let max_sites_per_caller = 64
 let max_added_per_caller = 1024
+let max_params = 24
+let max_inner_args = 12
+let max_inner_calls = 4
 
-let prepare m = { m; verdict = Hashtbl.create 64 }
+let prepare m =
+  { m; verdict = Hashtbl.create 64;
+    counting = (match Sys.getenv_opt "SA_PROFILE" with
+                  | None | Some "" -> false | Some _ -> true);
+    rejects = Hashtbl.create 32; total_sites = ref 0;
+    expanded_sites = ref 0 }
+
+let count_reject plan reason =
+  if plan.counting then
+    Hashtbl.replace plan.rejects reason
+      (1 + (match Hashtbl.find_opt plan.rejects reason with
+            | Some n -> n | None -> 0))
+
+(* [inline] profile line: sites seen, sites expanded, then
+   rejection reasons weighted by callsite, descending.  Empty
+   when counting is off or no callsite was seen. *)
+let profile_line plan =
+  if not plan.counting || !(plan.total_sites) = 0 then ""
+  else begin
+    let rows =
+      Hashtbl.fold (fun r n acc -> (r, n) :: acc) plan.rejects []
+      |> List.sort (fun (_, a) (_, b) -> compare b a)
+    in
+    let b = Buffer.create 128 in
+    Printf.bprintf b "[inline] sites=%d expanded=%d"
+      !(plan.total_sites) !(plan.expanded_sites);
+    List.iter (fun (r, n) -> Printf.bprintf b " %s=%d" r n) rows;
+    Buffer.add_char b '\n';
+    Buffer.contents b
+  end
 
 let body_allowed = function
   | Op _ | Assign _ | Load _ | Store _ | Ptr_add _ | Borrow _
   | Move_inst _ | Release _ | Jmp _ | Br _ | Br_null _ | Label _
   | Return _ | Raw_cast _ | Assume_safe _ | Assume_borrow _
   | Transfer _ -> true
+  (* pure-rename batch: none of these touch rsp/frame/return or
+     status slots; emit-time fresh labels (memcpy overlap, rmw CAS
+     loop) come from the caller ctx counter, so multiple sites
+     cannot collide.  Panic exits the process, never returns. *)
+  | Fence _ | Rdtsc _ | Panic _ | Panic_msg _
+  | Memcpy _ | Memset _ | Memmove _
+  | Atomic_load _ | Atomic_store _ | Cmpxchg _ | Atomic_rmw _ -> true
   (* heap/arena alloc only: stack_alloc sub rsp is reclaimed at
      the callee epilogue, inlining it into a caller loop would
      drift rsp monotonically *)
   | Alloc { stack = false; _ } -> true
+  (* Try_op/Try_bare only inside a fallible F, rewritten at the
+     site to set the caller dst status/payload slots and jump to
+     the site end label; spliced verbatim they would jump to the
+     caller ret label and skip the rest of the caller.  Checked
+     in check_inlineable, which knows F's fallibility. *)
+  | Try_op _ | Try_bare _ -> true
   | _ -> false
 
 let single_call_enabled () =
@@ -41,25 +95,49 @@ let single_call_enabled () =
   | Some "0" -> false
   | _ -> true
 
-(* v1 single-direct-Call layer: F may hold exactly one Call to G,
+let multi_call_enabled () =
+  match Sys.getenv_opt "SA_INLINE_MULTI_CALL" with
+  | Some "0" -> false
+  | _ -> true
+
+let fallible_enabled () =
+  match Sys.getenv_opt "SA_INLINE_FALLIBLE" with
+  | Some "0" -> false
+  | _ -> true
+
+(* multi-direct-Call layer: F may hold up to max_inner_calls Calls
+   to G1..Gn (v1 was exactly one),
    expanded into the caller with the inner Call preserved verbatim
    (no transitive expansion).  G must have a known signature, be
-   non-fallible / non-variadic / non-V128, take <=6 args (register
-   passing only), and not be F itself.  A Return that directly
-   returns the inner dst (or a one-step Assign copy of it) requires
-   G.return_ty = F.return_ty, because the caller dst type would
-   otherwise be inferred from G instead of F (alias-op signedness). *)
-let check_inlineable plan (s : func_sig) =
-  if s.fkind <> Normal || s.is_variadic || s.ignored || s.should_panic
-     || s.return_fallible || s.return_ty = V128
-     || List.length s.params > 12
-  then None
+   non-fallible / non-variadic / non-V128, take <=12 args (stack
+   args go through the same emit_call path as a caller call), and
+   not be F itself.  A Return that directly returns the inner dst
+   (or a one-step Assign copy of it) requires G.return_ty =
+   F.return_ty, because the caller dst type would otherwise be
+   inferred from G instead of F (alias-op signedness).
+   V128 params are excluded on both layers: slots are 8 bytes, so
+   the param Assign copy would truncate and the type hint would
+   propagate V128 into alias-op masking. *)
+let rec check_inlineable plan (s : func_sig) =
+  let reject r = (None, Some r) in
+  if s.fkind <> Normal then reject "sig_kind"
+  else if s.is_variadic then reject "variadic"
+  else if s.ignored then reject "ignored"
+  else if s.should_panic then reject "should_panic"
+  else if s.return_fallible && not (fallible_enabled ()) then
+    reject "fallible"
+  else if s.return_ty = V128 then reject "v128_ret"
+  else if List.exists (fun p -> p.pty = V128) s.params then
+    reject "v128_param"
+  else if List.length s.params > max_params then reject "params_gt"
   else begin
     let (lo, hi) = func_range plan.m s in
-    let count = ref 0 and ok = ref (hi > lo) in
+    let count = ref 0 in
+    let bad = ref (if hi > lo then None else Some "empty_body") in
     let calls = ref [] in
     let returns = ref [] in
     let copies = ref [] in
+    let try_srcs = ref [] in
     for i = lo to hi - 1 do
       let b = plan.m.insts.(i).body in
       (match b with Label _ -> () | _ -> incr count);
@@ -67,58 +145,162 @@ let check_inlineable plan (s : func_sig) =
        | Call { dst; func; args } -> calls := (dst, func, args) :: !calls
        | Return (Some (Reg r)) -> returns := r :: !returns
        | Assign { dst; src = Reg r } -> copies := (dst, r) :: !copies
+       | Try_op { src; _ } -> try_srcs := src :: !try_srcs
+       | Try_bare src -> try_srcs := src :: !try_srcs
        | _ -> ());
-      if not (body_allowed b) then
-        (match b with Call _ -> () | _ -> ok := false);
-      (match b with
-       | Return (Some _) when s.return_ty = Void -> ok := false
-       | Return None when s.return_ty <> Void -> ok := false
-       | _ -> ())
+      if !bad = None && not (body_allowed b) then
+        (match b with
+         | Call _ -> ()
+         | _ -> bad := Some ("body:" ^ inst_kind_name (kind_tag b)));
+      if !bad = None then
+        (match b with
+         | Return (Some _) when s.return_ty = Void ->
+             bad := Some "return_void_mismatch"
+         | Return None when s.return_ty <> Void ->
+             bad := Some "return_void_mismatch"
+         | _ -> ())
     done;
-    if not !ok || !count > max_body_insts then None
-    else
-      match !calls with
-      | [] -> Some (s, None)
-      | [ (dst, gname, args) ] when single_call_enabled () ->
-          (match find_sig plan.m gname with
-           | Some g
-             when gname <> s.fname
-                  && not g.return_fallible && not g.is_variadic
-                  && g.return_ty <> V128
-                  && (match g.fkind with
-                      | Normal | External | Exported -> true
-                      | Ffi_wrapper | Test_func | Gpu -> false)
-                  && List.length args <= 6
-                  && List.length args = List.length g.params
-                  && (g.return_ty <> Void || dst = None) ->
-               let passthrough =
-                 match dst with
-                 | None -> false
-                 | Some d ->
-                     List.mem d !returns
-                     || List.exists
-                          (fun (cd, cr) -> cr = d && List.mem cd !returns)
-                          !copies
-               in
-               if passthrough && g.return_ty <> s.return_ty then None
-               else Some (s, Some gname)
-           | _ -> None)
-      | _ -> None
+    (* Try rewrite needs a fallible F (status/payload go to the
+       caller dst slots) and a src defined by an inner fallible
+       call in this body, whose status slot the rewrite loads;
+       a fallible param or copy has no status slot here. *)
+    let fallible_dsts =
+      List.fold_left
+        (fun acc (dst, gname, _) ->
+           match (dst, find_sig plan.m gname) with
+           | Some d, Some g when g.return_fallible -> d :: acc
+           | _ -> acc)
+        [] !calls
+    in
+    let bad =
+      match !bad with
+      | Some _ -> !bad
+      | None when !try_srcs <> [] && not s.return_fallible ->
+          Some "try_nonfallible"
+      | None when List.exists
+                    (fun src -> not (List.mem src fallible_dsts))
+                    !try_srcs ->
+          Some "try_src"
+      | None -> None
+    in
+    match bad with
+    | Some r -> reject r
+    | None ->
+        if !count > max_body_insts then reject "body_gt64"
+        else
+          let ncalls = List.length !calls in
+          if ncalls = 0 then (Some (s, []), None)
+          else if ncalls > max_inner_calls then reject "multi_call_gt4"
+          else if ncalls >= 1 && not (single_call_enabled ()) then
+            reject "single_disabled"
+          else if ncalls > 1 && not (multi_call_enabled ()) then
+            reject "multi_disabled"
+          else begin
+            (* validate every inner call with the single-call rules;
+               first failure wins, in body order *)
+            let rec check_all = function
+              | [] -> None
+              | (dst, gname, args) :: rest ->
+                  (match find_sig plan.m gname with
+                   | None -> Some "inner_unknown"
+                   | Some g ->
+                       if gname = s.fname then Some "inner_self"
+                       else if g.return_fallible
+                               && not (fallible_enabled ()) then
+                         Some "inner_fallible"
+                       else if g.is_variadic then Some "inner_variadic"
+                       else if g.return_ty = V128 then
+                         Some "inner_v128_ret"
+                       else if List.exists
+                                 (fun p -> p.pty = V128) g.params
+                       then Some "inner_v128_param"
+                       else if (match g.fkind with
+                                | Normal | External | Exported -> false
+                                | Ffi_wrapper | Test_func | Gpu -> true)
+                       then Some "inner_kind"
+                       else if List.length args > max_inner_args then
+                         Some "inner_args_gt"
+                       else if List.length args
+                               <> List.length g.params then
+                         Some "inner_arity"
+                       else if g.return_ty = Void && dst <> None then
+                         Some "inner_void_dst"
+                       else begin
+                         let passthrough =
+                           match dst with
+                           | None -> false
+                           | Some d ->
+                               (* transitive closure: regs that flow
+                                  into a Return through Assign copies;
+                                  a two-step copy chain propagates
+                                  G's type to the caller dst just as
+                                  a direct return does *)
+                               let seen = Hashtbl.create 16 in
+                               let rec reach r =
+                                 if Hashtbl.mem seen r then false
+                                 else begin
+                                   Hashtbl.replace seen r ();
+                                   List.mem r !returns
+                                   || List.exists
+                                        (fun (cd, cr) ->
+                                           cr = r && reach cd)
+                                        !copies
+                                 end
+                               in
+                               reach d
+                         in
+                         if passthrough
+                            && g.return_ty <> s.return_ty then
+                           Some "passthrough_ty"
+                         else check_all rest
+                       end)
+            in
+            match check_all (List.rev !calls) with
+            | Some r -> reject r
+            | None ->
+                (* If every inner callee is itself leaf-inlineable,
+                   F's own expansion already splices them, so F is
+                   one cheap call; splicing F into the caller would
+                   resurrect ncalls real calls (measured: 4-leaf
+                   wrapper 0.117s -> 0.174s).  Only multi-inline
+                   when some inner call stays a real call anyway. *)
+                let inner_leaf_inlineable gname =
+                  match find_sig plan.m gname with
+                  | None -> false
+                  | Some gs ->
+                      let (glo, ghi) = func_range plan.m gs in
+                      let has_call = ref false in
+                      for i = glo to ghi - 1 do
+                        match plan.m.insts.(i).body with
+                        | Call _ -> has_call := true
+                        | _ -> ()
+                      done;
+                      not !has_call && is_inlineable plan gname
+                in
+                if ncalls > 1
+                   && List.for_all
+                        (fun (_, g, _) -> inner_leaf_inlineable g)
+                        !calls
+                then reject "multi_inner_leaf"
+                else
+                  (Some (s, List.map (fun (_, g, _) -> g) !calls),
+                   None)
+          end
   end
 
-let inlineable plan name =
+and inlineable plan name =
   match Hashtbl.find_opt plan.verdict name with
   | Some v -> v
   | None ->
       let v =
         match find_sig plan.m name with
         | Some s -> check_inlineable plan s
-        | None -> None
+        | None -> (None, Some "unknown_sig")
       in
       Hashtbl.replace plan.verdict name v;
       v
 
-let is_inlineable plan name = inlineable plan name <> None
+and is_inlineable plan name = fst (inlineable plan name) <> None
 
 let expand_function plan (caller : func_sig) =
   let m = plan.m in
@@ -141,17 +323,38 @@ let expand_function plan (caller : func_sig) =
     (fun inst ->
        let expanded =
          match inst.body with
-         | Call { dst; func; args }
-           when !sites < max_sites_per_caller
-                && !added < max_added_per_caller ->
-             (match inlineable plan func with
-              | Some (callee, inner)
-                when List.length args = List.length callee.params
-                     && (callee.return_ty <> Void || dst = None)
-                     && func <> caller.fname
-                     && inner <> Some caller.fname ->
-                  Some (dst, callee, args)
-              | _ -> None)
+         | Call { dst; func; args } ->
+             if plan.counting then incr plan.total_sites;
+             if !sites >= max_sites_per_caller
+                || !added >= max_added_per_caller
+             then begin
+               count_reject plan "site_budget"; None
+             end else
+               (match inlineable plan func with
+                | (Some (callee, inners), _) ->
+                    if func = caller.fname
+                       || List.mem caller.fname inners
+                    then begin
+                      count_reject plan "site_self"; None
+                    end else if List.length args
+                                <> List.length callee.params
+                    then begin
+                      count_reject plan "site_arity"; None
+                    end else if callee.return_ty = Void && dst <> None
+                    then begin
+                      count_reject plan "site_void"; None
+                    end else if callee.return_fallible && dst = None
+                    then begin
+                      count_reject plan "site_fallible_void"; None
+                    end else begin
+                      if plan.counting then incr plan.expanded_sites;
+                      Some (dst, callee, args)
+                    end
+                | (None, reason) ->
+                    count_reject plan
+                      (match reason with
+                       | Some r -> r | None -> "unknown");
+                    None)
          | _ -> None
        in
        match expanded with
@@ -176,21 +379,52 @@ let expand_function plan (caller : func_sig) =
            let lab l = Printf.sprintf "inl%d_%s" sid l in
            (* end label must not collide with a renamed body label
               (body "end:" would rename to the same name) *)
-           let end_lab =
+           let body_labels =
              let (clo0, chi0) = func_range m callee in
-             let body_labels = Hashtbl.create 16 in
+             let t = Hashtbl.create 16 in
              for i = clo0 to chi0 - 1 do
                match m.insts.(i).body with
-               | Label l -> Hashtbl.replace body_labels l ()
+               | Label l -> Hashtbl.replace t l ()
                | _ -> ()
              done;
+             t
+           in
+           let fresh_lab base =
              let rec pick k =
-               let cand = if k = 0 then "end" else "end" ^ string_of_int k in
-               if Hashtbl.mem body_labels cand then pick (k + 1) else lab cand
+               let cand =
+                 if k = 0 then base else base ^ "_" ^ string_of_int k in
+               if Hashtbl.mem body_labels cand then pick (k + 1)
+               else lab cand
              in
              pick 0
            in
+           let end_lab = fresh_lab "end" in
            let rv = function Reg r -> Reg (rn r) | v -> v in
+           (* fallible expansion state: inner fallible call dsts
+              (original names) whose status slot Return/Try reads,
+              in body order like emit's fallible_regs marking *)
+           let (clo0, chi0) = func_range m callee in
+           let fallible_dsts = Hashtbl.create 8 in
+           for i = clo0 to chi0 - 1 do
+             match m.insts.(i).body with
+             | Call { dst = Some d; func; _ } ->
+                 (match find_sig m func with
+                  | Some g when g.return_fallible ->
+                      Hashtbl.replace fallible_dsts d ()
+                  | _ -> ())
+             | _ -> ()
+           done;
+           let try_id = ref 0 in
+           let status_name r = r ^ "\000status" in
+           (* caller dst type hint: payload Assign would otherwise
+              infer from the inner source register *)
+           (match dst with
+            | Some d when callee.return_fallible ->
+                hints := (d, callee.return_ty) :: !hints
+            | _ -> ());
+           let push_assign ci dst src =
+             push { ci with body = Assign { dst; src } }; incr added
+           in
            (* params: Assign copies + type hints so reg_ty inference
               keeps the callee param type (u32 alias-op signedness) *)
            List.iter2
@@ -237,11 +471,80 @@ let expand_function plan (caller : func_sig) =
                | Return (Some v) ->
                    (match dst with
                     | Some d ->
-                        push { ci with body = Assign { dst = d; src = rv v } };
-                        incr added
+                        push_assign ci d (rv v);
+                        if callee.return_fallible then
+                          push_assign ci (status_name d)
+                            (match v with
+                             | Reg r when Hashtbl.mem fallible_dsts r ->
+                                 Reg (status_name (rn r))
+                             | _ -> Imm 0L)
                     | None -> ());
                    Some (Jmp end_lab)
-               | Return None -> Some (Jmp end_lab)
+               | Return None ->
+                   (match dst with
+                    | Some d when callee.return_fallible ->
+                        push_assign ci d (Imm 0L);
+                        push_assign ci (status_name d) (Imm 0L)
+                    | _ -> ());
+                   Some (Jmp end_lab)
+               | Try_op { dst = tdst; src } ->
+                   (* only in fallible F (checked); dst is Some *)
+                   (match dst with
+                    | Some d ->
+                        incr try_id;
+                        let streg = rn (src ^ "\000trystatus") in
+                        let err_lab =
+                          fresh_lab ("tryerr" ^ string_of_int !try_id) in
+                        let ok_lab =
+                          fresh_lab ("tryok" ^ string_of_int !try_id) in
+                        push { ci with body = Load
+                                 { dst = streg; base = rn src;
+                                   offset = 0L; ty = I64;
+                                   is_take = false } };
+                        incr added;
+                        push { ci with body = Br
+                                 { cond = streg; then_label = err_lab;
+                                   else_label = ok_lab } };
+                        incr added;
+                        push { ci with body = Label err_lab };
+                        incr added;
+                        push_assign ci d (Reg (rn src));
+                        push_assign ci (status_name d) (Reg streg);
+                        push { ci with body = Jmp end_lab };
+                        incr added;
+                        push { ci with body = Label ok_lab };
+                        incr added;
+                        push_assign ci (rn tdst) (Reg (rn src))
+                    | None -> ());
+                   None
+               | Try_bare src ->
+                   (match dst with
+                    | Some d ->
+                        incr try_id;
+                        let streg = rn (src ^ "\000trystatus") in
+                        let err_lab =
+                          fresh_lab ("tryerr" ^ string_of_int !try_id) in
+                        let ok_lab =
+                          fresh_lab ("tryok" ^ string_of_int !try_id) in
+                        push { ci with body = Load
+                                 { dst = streg; base = rn src;
+                                   offset = 0L; ty = I64;
+                                   is_take = false } };
+                        incr added;
+                        push { ci with body = Br
+                                 { cond = streg; then_label = err_lab;
+                                   else_label = ok_lab } };
+                        incr added;
+                        push { ci with body = Label err_lab };
+                        incr added;
+                        push_assign ci d (Reg (rn src));
+                        push_assign ci (status_name d) (Reg streg);
+                        push { ci with body = Jmp end_lab };
+                        incr added;
+                        push { ci with body = Label ok_lab };
+                        incr added
+                    | None -> ());
+                   None
                | Raw_cast { dst; src } ->
                    Some (Raw_cast { dst = rn dst; src = rn src })
                | Assume_safe { dst; src } ->
@@ -258,6 +561,38 @@ let expand_function plan (caller : func_sig) =
                                 args = List.map
                                   (fun (a : call_arg) ->
                                      { a with aval = rv a.aval }) args })
+               | Fence o -> Some (Fence o)
+               | Rdtsc dst -> Some (Rdtsc (rn dst))
+               | Panic v -> Some (Panic (rv v))
+               | Panic_msg { code; msg; len } ->
+                   Some (Panic_msg { code = rv code;
+                                     msg = Option.map rv msg;
+                                     len = Option.map rv len })
+               | Memcpy { dst; src; n } ->
+                   Some (Memcpy { dst = rv dst; src = rv src; n = rv n })
+               | Memmove { dst; src; n } ->
+                   Some (Memmove { dst = rv dst; src = rv src; n = rv n })
+               | Memset { dst; val_byte; n } ->
+                   Some (Memset { dst = rv dst; val_byte = rv val_byte;
+                                  n = rv n })
+               | Atomic_load { dst; base; offset; ty; ordering } ->
+                   Some (Atomic_load { dst = rn dst; base = rn base;
+                                       offset; ty; ordering })
+               | Atomic_store { base; offset; value; ordering; ty } ->
+                   Some (Atomic_store { base = rn base; offset;
+                                        value = rv value; ordering; ty })
+               | Cmpxchg { dst; ok; base; offset; expected; new_value;
+                           ty; succ_ordering; fail_ordering } ->
+                   Some (Cmpxchg { dst = rn dst; ok = Option.map rn ok;
+                                   base = rn base; offset;
+                                   expected = rv expected;
+                                   new_value = rv new_value; ty;
+                                   succ_ordering; fail_ordering })
+               | Atomic_rmw { dst; base; offset; value; rmw_op;
+                              ordering; ty } ->
+                   Some (Atomic_rmw { dst = rn dst; base = rn base;
+                                      offset; value = rv value; rmw_op;
+                                      ordering; ty })
                | _ -> None (* unreachable: whitelist checked *)
              in
              match body with

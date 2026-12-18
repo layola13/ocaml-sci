@@ -332917,6 +332917,121 @@ let test_fmt_b64_recycling () =
        (Printf.sprintf "code=%d out=[%s]" build out)
    with e -> report "fmt b64 recycling asm" false (Printexc.to_string e))
 
+(* sa_fmt_bytes_into is five-arg (buf, len, out, cap, &out_len); the
+   interp shared _into tail must not treat it as four-arg like
+   bool/f64_shortest, which misread cap as out_len and copied nothing. *)
+let test_fmt_bytes_into () =
+  let src =
+    prelude
+    ^ "@const SRC = utf8:\"hello\"\n\
+       @extern sa_fmt_bytes_into(&buf: ptr, len: u64, out: ptr, out_cap: u64, &out_len: ptr) -> i32\n\
+       @ffi_wrapper main() -> i32:\n\
+       L_ENTRY:\n\
+    \032\032\032\032buf = stack_alloc 16\n\
+    \032\032\032\032len_slot = stack_alloc 8\n\
+    \032\032\032\032store len_slot+0, 999 as u64\n\
+    \032\032\032\032rc = call @sa_fmt_bytes_into(&SRC, 5, buf, 16, &len_slot)\n\
+    \032\032\032\032n = load len_slot+0 as u64\n\
+    \032\032\032\032b0 = load buf+0 as u8\n\
+    \032\032\032\032b4 = load buf+4 as u8\n\
+    \032\032\032\032buf2 = stack_alloc 16\n\
+    \032\032\032\032store buf2+3, 90 as u8\n\
+    \032\032\032\032len2_slot = stack_alloc 8\n\
+    \032\032\032\032store len2_slot+0, 999 as u64\n\
+    \032\032\032\032rc2 = call @sa_fmt_bytes_into(&SRC, 5, buf2, 3, &len2_slot)\n\
+    \032\032\032\032n2 = load len2_slot+0 as u64\n\
+    \032\032\032\032c0 = load buf2+0 as u8\n\
+    \032\032\032\032c2 = load buf2+2 as u8\n\
+    \032\032\032\032c3 = load buf2+3 as u8\n\
+    \032\032\032\032ok_rc = eq rc, 0\n\
+    \032\032\032\032ok_n = eq n, 5\n\
+    \032\032\032\032ok_b0 = eq b0, 104\n\
+    \032\032\032\032ok_b4 = eq b4, 111\n\
+    \032\032\032\032ok_rc2 = eq rc2, 0\n\
+    \032\032\032\032ok_n2 = eq n2, 5\n\
+    \032\032\032\032ok_c0 = eq c0, 104\n\
+    \032\032\032\032ok_c2 = eq c2, 108\n\
+    \032\032\032\032ok_c3 = eq c3, 90\n\
+    \032\032\032\032a1 = and ok_rc, ok_n\n\
+    \032\032\032\032a2 = and ok_b0, ok_b4\n\
+    \032\032\032\032a3 = and ok_rc2, ok_n2\n\
+    \032\032\032\032a4 = and ok_c0, ok_c2\n\
+    \032\032\032\032a5 = and a1, a2\n\
+    \032\032\032\032a6 = and a3, a4\n\
+    \032\032\032\032a7 = and a5, a6\n\
+    \032\032\032\032all = and a7, ok_c3\n\
+    \032\032\032\032!rc\n\
+    \032\032\032\032!n\n\
+    \032\032\032\032!b0\n\
+    \032\032\032\032!b4\n\
+    \032\032\032\032!rc2\n\
+    \032\032\032\032!n2\n\
+    \032\032\032\032!c0\n\
+    \032\032\032\032!c2\n\
+    \032\032\032\032!c3\n\
+    \032\032\032\032!ok_rc\n\
+    \032\032\032\032!ok_n\n\
+    \032\032\032\032!ok_b0\n\
+    \032\032\032\032!ok_b4\n\
+    \032\032\032\032!ok_rc2\n\
+    \032\032\032\032!ok_n2\n\
+    \032\032\032\032!ok_c0\n\
+    \032\032\032\032!ok_c2\n\
+    \032\032\032\032!ok_c3\n\
+    \032\032\032\032!a1\n\
+    \032\032\032\032!a2\n\
+    \032\032\032\032!a3\n\
+    \032\032\032\032!a4\n\
+    \032\032\032\032!a5\n\
+    \032\032\032\032!a6\n\
+    \032\032\032\032!a7\n\
+    \032\032\032\032!buf\n\
+    \032\032\032\032!len_slot\n\
+    \032\032\032\032!buf2\n\
+    \032\032\032\032!len2_slot\n\
+    \032\032\032\032br all -> L_Y, L_N\n\
+       L_Y:\n\
+    \032\032\032\032!all\n\
+    \032\032\032\032call @sa_print_bytes(&OK_MSG, 3)\n\
+    \032\032\032\032return 0\n\
+       L_N:\n\
+    \032\032\032\032!all\n\
+    \032\032\032\032call @sa_print_bytes(&ERR_MSG, 4)\n\
+    \032\032\032\032return 1\n"
+  in
+  expect_run "fmt bytes_into five-arg interp" src 0 "ok\n";
+  (try
+     let m = Compile.load_source ~filename:"<test>" src in
+     ignore (Compile.verify m);
+     let dir =
+       let b = Filename.temp_file "fmtbytes" "" in
+       (try Sys.remove b with _ -> ());
+       Unix.mkdir b 0o755;
+       b
+     in
+     let spath = Filename.concat dir "h.s" in
+     let opath = Filename.concat dir "h.o" in
+     let bpath = Filename.concat dir "h" in
+     let outpath = Filename.concat dir "out" in
+     let oc = open_out spath in
+     output_string oc (Emit_asm.emit_asm m);
+     close_out oc;
+     let build =
+       Sys.command
+         (Printf.sprintf "as -o %s %s && ld -o %s %s && %s > %s"
+            opath spath bpath opath bpath outpath)
+     in
+     let out =
+       try
+         let ic = open_in outpath in
+         let s = really_input_string ic (in_channel_length ic) in
+         close_in ic; s
+       with _ -> ""
+     in
+     report "fmt bytes_into five-arg asm" (build = 0 && out = "ok\n")
+       (Printf.sprintf "code=%d out=[%s]" build out)
+   with e -> report "fmt bytes_into five-arg asm" false (Printexc.to_string e))
+
 (* compress descriptor bump migration: sa_std_compress_encode/decode
    allocate via the core allocator (.Lsa_comp_alloc) and
    sa_std_compress_buffer_free really releases.  ASM churn: each side
@@ -333509,6 +333624,74 @@ let test_interp_alloc_cap () =
         \    return 0\n")
     0 "ok\n";
   Unix.putenv "SA_INTERP_MAX_BYTES" "268435456"
+
+(* growvec overflow threshold must stay in OCaml int (63-bit) domain:
+   Int64.to_int (Int64.max_int / 1) truncates to -1, so elem_size=1
+   always panicked 1216 in interp (extend had the same truncation).
+   Regression: elem=1 new+push+extend works; a true overflow still
+   panics 1216 (exit 128 + (1216 land 0x7f) = 192). *)
+let test_growvec_elem1_interp () =
+  expect_run "growvec elem1 new push extend interp"
+    (prog
+       "@const SRC = utf8:\"hi\"\n\
+        @extern sa_growvec_new(elem_size: u64, max_elems: u64) -> ^ptr\n\
+        @extern sa_growvec_push(^gv: ptr, value: u64, elem_size: u64) -> ^ptr\n\
+        @extern sa_growvec_extend_from_slice(^gv: ptr, &slice: ptr, elem_size: u64) -> ^ptr\n\
+        @extern sa_growvec_len(&gv: ptr) -> u64\n\
+        @extern sa_growvec_data_ptr(&gv: ptr) -> &ptr\n\
+        @extern sa_growvec_free(^gv: ptr) -> void\n\
+        @ffi_wrapper main() -> i32:\n\
+        L_ENTRY:\n\
+            gv = call @sa_growvec_new(1, 16)\n\
+            gv2 = call @sa_growvec_push(^gv, 65, 1)\n\
+            slice = stack_alloc 16\n\
+            store slice+0, &SRC as ptr\n\
+            store slice+8, 2 as u64\n\
+            gv3 = call @sa_growvec_extend_from_slice(^gv2, &slice, 1)\n\
+            n = call @sa_growvec_len(&gv3)\n\
+            base = call @sa_growvec_data_ptr(&gv3)\n\
+            b0 = load base+0 as u8\n\
+            b1 = load base+1 as u8\n\
+            b2 = load base+2 as u8\n\
+            ok_n = eq n, 3\n\
+            ok_b0 = eq b0, 65\n\
+            ok_b1 = eq b1, 104\n\
+            ok_b2 = eq b2, 105\n\
+            a1 = and ok_n, ok_b0\n\
+            a2 = and ok_b1, ok_b2\n\
+            all = and a1, a2\n\
+            !n\n\
+            !b0\n\
+            !b1\n\
+            !b2\n\
+            !ok_n\n\
+            !ok_b0\n\
+            !ok_b1\n\
+            !ok_b2\n\
+            !a1\n\
+            !a2\n\
+            !base\n\
+            !slice\n\
+            call @sa_growvec_free(^gv3)\n\
+            br all -> L_OK, L_BAD\n\
+        L_OK:\n\
+            !all\n\
+            call @sa_print_bytes(&OK_MSG, 3)\n\
+            return 0\n\
+        L_BAD:\n\
+            !all\n\
+            call @sa_print_bytes(&ERR_MSG, 4)\n\
+            return 1\n")
+    0 "ok\n";
+  expect_run "growvec reservation overflow panic 1216"
+    (prog
+       "@extern sa_growvec_new(elem_size: u64, max_elems: u64) -> ^ptr\n\
+        @ffi_wrapper main() -> i32:\n\
+        L_ENTRY:\n\
+        \    gv = call @sa_growvec_new(8, 1152921504606846976)\n\
+        \    !gv\n\
+        \    return 0\n")
+    192 ""
 
 let test_arena_alloc () =
   let src =
@@ -437140,15 +437323,41 @@ let test_peephole () =
     \    b = -8 as i64\n    q2 = sdiv b, 8\n    r2 = srem b, 8\n\
     \    c = 100 as i64\n    u = udiv c, 4\n    v = urem c, 32\n\
     \    m = mul q, 8\n    n = mul c, 3\n\
+    \    x1 = 3 as i64\n    y1 = srem x1, 2\n\
+    \    x2 = 3 as i64\n    y2 = srem x2, 4\n\
+    \    x3 = 7 as i64\n    y3 = srem x3, 4\n\
+    \    x4 = 10 as i64\n    y4 = srem x4, 4\n\
+    \    x5 = -3 as i64\n    y5 = srem x5, 4\n\
+    \    x6 = 7 as i64\n    y6 = srem x6, 8\n\
+    \    x7 = -7 as i64\n    y7 = srem x7, 8\n\
+    \    x8 = -3 as i64\n    y8 = srem x8, 4294967296\n\
+    \    x9 = 4294967297 as i64\n    y9 = srem x9, 4294967296\n\
     \    ok1 = eq q, -1\n    ok2 = eq r, -1\n    ok3 = eq q2, -1\n\
     \    ok4 = eq r2, 0\n    ok5 = eq u, 25\n    ok6 = eq v, 4\n\
     \    ok7 = eq m, -8\n    ok8 = eq n, 300\n\
+    \    ok9 = eq y1, 1\n    ok10 = eq y2, 3\n\
+    \    ok11 = eq y3, 3\n    ok12 = eq y4, 2\n\
+    \    ok13 = eq y5, -3\n    ok14 = eq y6, 7\n\
+    \    ok15 = eq y7, -7\n    ok16 = eq y8, -3\n\
+    \    ok17 = eq y9, 1\n\
     \    s1 = and ok1, ok2\n    s2 = and ok3, ok4\n    s3 = and ok5, ok6\n\
     \    s4 = and ok7, ok8\n    s5 = and s1, s2\n    s6 = and s3, s4\n\
-    \    ok = and s5, s6\n\
+    \    s7 = and s5, s6\n\
+    \    t1 = and ok9, ok10\n    t2 = and ok11, ok12\n\
+    \    t3 = and ok13, ok14\n    t4 = and ok15, ok16\n\
+    \    t5 = and t1, t2\n    t6 = and t3, t4\n\
+    \    t7 = and t5, t6\n    t8 = and t7, ok17\n\
+    \    ok = and s7, t8\n\
     \    !a\n    !q\n    !r\n    !b\n    !q2\n    !r2\n    !c\n    !u\n    !v\n    !m\n    !n\n\
     \    !ok1\n    !ok2\n    !ok3\n    !ok4\n    !ok5\n    !ok6\n    !ok7\n    !ok8\n\
     \    !s1\n    !s2\n    !s3\n    !s4\n    !s5\n    !s6\n\
+    \    !x1\n    !y1\n    !x2\n    !y2\n    !x3\n    !y3\n\
+    \    !x4\n    !y4\n    !x5\n    !y5\n    !x6\n    !y6\n\
+    \    !x7\n    !y7\n    !x8\n    !y8\n    !x9\n    !y9\n\
+    \    !ok9\n    !ok10\n    !ok11\n    !ok12\n    !ok13\n\
+    \    !ok14\n    !ok15\n    !ok16\n    !ok17\n\
+    \    !s7\n    !t1\n    !t2\n    !t3\n    !t4\n\
+    \    !t5\n    !t6\n    !t7\n    !t8\n\
     \    br ok -> L_Y, L_N\n\
      L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
      L_N:\n    !ok\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n"
@@ -437345,14 +437554,28 @@ let test_inline_single_call () =
      L_E:\n    b = add a, 10\n    !a\n    r = call @leaf(b)\n    !b\n    return r\n\
      @twocall(a: i64) -> i64:\n\
      L_E:\n    r = call @leaf(a)\n    s = call @leaf(r)\n    !r\n    !a\n    return s\n\
-     @fallg(a: i64) -> i64!:\n\
+     @quad(a: i64) -> i64:\n\
+     L_E:\n    r1 = call @leaf(a)\n    r2 = call @leaf(r1)\n\
+     \    r3 = call @leaf(r2)\n    r4 = call @leaf(r3)\n\
+     \    !r1\n    !r2\n    !r3\n    !a\n    return r4\n\
+     @fivecall(a: i64) -> i64:\n\
+     L_E:\n    r1 = call @leaf(a)\n    r2 = call @leaf(r1)\n\
+     \    r3 = call @leaf(r2)\n    r4 = call @leaf(r3)\n\
+     \    r5 = call @leaf(r4)\n\
+     \    !r1\n    !r2\n    !r3\n    !r4\n    !a\n    return r5\n\
+          @quadvoid() -> void:\n\
+     L_E:\n    call @sa_print_bytes(&OK_MSG, 3)\n\
+     \    call @sa_print_bytes(&OK_MSG, 3)\n    return\n\
+@fallg(a: i64) -> i64!:\n\
      L_E:\n    !a\n    return 3\n\
      @fallwrap(a: i64) -> i64:\n\
      L_E:\n    r = call @fallg(a)\n    v = ? r\n    !a\n    return v\n\
      @mismatch(a: i64) -> u32:\n\
      L_E:\n    r = call @leaf(a)\n    !a\n    return r\n\
      @main() -> i32:\n\
-     L_E:\n    r = call @wrap(31)\n    ok = eq r, 42\n    !r\n    br ok -> L_Y, L_N\n\
+     L_E:\n    r = call @wrap(31)\n    q = call @quad(38)\n\
+     \    sm = add r, q\n    !r\n    !q\n    ok = eq sm, 84\n\
+     \    !sm\n    br ok -> L_Y, L_N\n\
      L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
      L_N:\n    !ok\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n"
   in
@@ -437363,8 +437586,23 @@ let test_inline_single_call () =
      let plan = Inline_asm.prepare m in
      report "inline single-call whitelist"
        (Inline_asm.is_inlineable plan "wrap") "wrap not inlineable";
-     report "inline single-call two-call rejected"
-       (not (Inline_asm.is_inlineable plan "twocall")) "twocall inlineable";
+     report "inline multi-call inner-leaf rejected"
+       (not (Inline_asm.is_inlineable plan "twocall"))
+       "twocall inlineable despite leaf inners";
+     report "inline multi-call extern-inner whitelist"
+       (Inline_asm.is_inlineable plan "quadvoid")
+       "quadvoid not inlineable";
+     Unix.putenv "SA_INLINE_MULTI_CALL" "0";
+     let plan_moff = Inline_asm.prepare m in
+     let moff = Inline_asm.is_inlineable plan_moff "quadvoid" in
+     Unix.putenv "SA_INLINE_MULTI_CALL" "1";
+     report "inline multi-call switch" (not moff)
+       "multi switch did not disable";
+     report "inline multi-call quad inner-leaf rejected"
+       (not (Inline_asm.is_inlineable plan "quad")) "quad inlineable";
+     report "inline multi-call five-call rejected"
+       (not (Inline_asm.is_inlineable plan "fivecall"))
+       "fivecall inlineable";
      report "inline single-call fallible rejected"
        (not (Inline_asm.is_inlineable plan "fallwrap")) "fallwrap inlineable";
      report "inline single-call mismatch rejected"
@@ -437382,6 +437620,204 @@ let test_inline_single_call () =
    with e ->
      Unix.putenv "SA_INLINE_SINGLE_CALL" "1";
      report "inline single-call asm" false (Printexc.to_string e))
+
+let test_inline_pure_rename () =
+  let src = prelude ^
+    "@work(x: i64) -> i64:\n\
+     L_E:\n    p = alloc 16\n    store p+0, x\n\
+    \    old = atomic_rmw_add p+0, 3 as i64 seq_cst\n\
+    \    fence seq_cst\n    q = alloc 16\n    memcpy q, p, 8\n\
+    \    memset q, 65, 1\n    v = load q+0 as u8\n    t = rdtsc\n\
+    \    r = add old, v\n    !old\n    !v\n    !t\n    !p\n    !q\n    !x\n\
+    \    return r\n\
+     @main() -> i32:\n\
+     L_E:\n    a = call @work(39)\n    b = call @work(39)\n\
+    \    sum = add a, b\n    !a\n    !b\n    ok = eq sum, 208\n    !sum\n\
+    \    br ok -> L_Y, L_N\n\
+     L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
+     L_N:\n    !ok\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n"
+  in
+  expect_run "inline pure-rename interp" src 0 "ok\n";
+  (try
+     let m = Compile.load_source ~filename:"<test>" src in
+     ignore (Compile.verify m);
+     Unix.putenv "SA_PROFILE" "1";
+     let plan = Inline_asm.prepare m in
+     report "inline pure-rename whitelist"
+       (Inline_asm.is_inlineable plan "work") "work not inlineable";
+     let main_sig =
+       List.find (fun s -> s.Syntax.fname = "main") m.Syntax.sigs in
+     ignore (Inline_asm.expand_function plan main_sig);
+     let line = Inline_asm.profile_line plan in
+     Unix.putenv "SA_PROFILE" "";
+     report "inline reject counter"
+       (Util.contains line "expanded=2"
+        && Util.contains line "sig_kind=2")
+       ("profile line: " ^ line);
+     let asm = Emit_asm.emit_asm m in
+     report "inline pure-rename asm text"
+       (not (Util.contains asm "call sa_f_work")
+        && Util.contains asm "lock xadd"
+        && Util.contains asm "mfence"
+        && Util.contains asm "rep movsb"
+        && Util.contains asm "rep stosb"
+        && Util.contains asm "rdtsc")
+       "call remains or opcode missing"
+   with e ->
+     Unix.putenv "SA_PROFILE" "";
+     report "inline pure-rename asm" false (Printexc.to_string e))
+
+let test_inline_fallible () =
+  let src =
+    "@extern sa_fs_metadata(&path: ptr, path_len: u64) -> u64!\n\
+     @extern sa_fs_metadata_free(metadata: u64) -> i32!\n\
+     @const GOOD = utf8:\".\"\n\
+     @const BAD = utf8:\"/nonexistent-bear-xyz\"\n\
+     @wrap(&p: ptr, n: u64) -> u64!:\n\
+     L_E:\n\
+         r = call @sa_fs_metadata(&p, n)\n\
+         v = ? r\n\
+         !r\n\
+         !p\n\
+         !n\n\
+         return v\n\
+     @pass(&p: ptr, n: u64) -> u64!:\n\
+     L_E:\n\
+         r = call @sa_fs_metadata(&p, n)\n\
+         !p\n\
+         !n\n\
+         return r\n\
+     @bare(&p: ptr, n: u64) -> u64!:\n\
+     L_E:\n\
+         r = call @sa_fs_metadata(&p, n)\n\
+         ? r\n\
+         !r\n\
+         !p\n\
+         !n\n\
+         return 99\n\
+     @outer(&p: ptr, n: u64) -> u64!:\n\
+     L_E:\n\
+         r = call @wrap(&p, n)\n\
+         v = ? r\n\
+         !r\n\
+         !p\n\
+         !n\n\
+         return v\n\
+     @main() -> i32:\n\
+     L_E:\n\
+         r1 = call @wrap(&GOOD, 1)\n\
+         v1 = ? r1\n\
+         !r1\n\
+         f1 = call @sa_fs_metadata_free(v1)\n\
+         s1 = load f1+0 as i64\n\
+         ok1 = eq s1, 0\n\
+         !f1\n\
+         !s1\n\
+         !v1\n\
+         r2 = call @wrap(&BAD, 21)\n\
+         s2 = load r2+0 as i64\n\
+         ok2 = sgt s2, 0\n\
+         !r2\n\
+         !s2\n\
+         r3 = call @pass(&BAD, 21)\n\
+         s3 = load r3+0 as i64\n\
+         ok3 = sgt s3, 0\n\
+         !r3\n\
+         !s3\n\
+         r4 = call @pass(&GOOD, 1)\n\
+         v4 = ? r4\n\
+         !r4\n\
+         f4 = call @sa_fs_metadata_free(v4)\n\
+         s4 = load f4+0 as i64\n\
+         ok4 = eq s4, 0\n\
+         !f4\n\
+         !s4\n\
+         !v4\n\
+         r5 = call @bare(&BAD, 21)\n\
+         s5 = load r5+0 as i64\n\
+         ok5 = sgt s5, 0\n\
+         !r5\n\
+         !s5\n\
+         r6 = call @bare(&GOOD, 1)\n\
+         v6 = ? r6\n\
+         !r6\n\
+         ok6 = eq v6, 99\n\
+         !v6\n\
+         r7 = call @outer(&BAD, 21)\n\
+         s7 = load r7+0 as i64\n\
+         ok7 = sgt s7, 0\n\
+         !r7\n\
+         !s7\n\
+         r8 = call @outer(&GOOD, 1)\n\
+         v8 = ? r8\n\
+         !r8\n\
+         f8 = call @sa_fs_metadata_free(v8)\n\
+         s8 = load f8+0 as i64\n\
+         ok8 = eq s8, 0\n\
+         !f8\n\
+         !s8\n\
+         !v8\n\
+         sum = add ok1, ok2\n\
+         sum = add sum, ok3\n\
+         sum = add sum, ok4\n\
+         sum = add sum, ok5\n\
+         sum = add sum, ok6\n\
+         sum = add sum, ok7\n\
+         sum = add sum, ok8\n\
+         !ok1\n\
+         !ok2\n\
+         !ok3\n\
+         !ok4\n\
+         !ok5\n\
+         !ok6\n\
+         !ok7\n\
+         !ok8\n\
+         ok = eq sum, 8\n\
+         !sum\n\
+         br ok -> L_Y, L_N\n\
+     L_Y:\n\
+         !ok\n\
+         return 0\n\
+     L_N:\n\
+         !ok\n\
+         return 1\n\
+     "
+  in
+  expect_run "inline fallible interp" src 0 "";
+  (try
+     let m = Compile.load_source ~filename:"<test>" src in
+     ignore (Compile.verify m);
+     let plan = Inline_asm.prepare m in
+     report "inline fallible whitelist"
+       (Inline_asm.is_inlineable plan "wrap"
+        && Inline_asm.is_inlineable plan "pass"
+        && Inline_asm.is_inlineable plan "bare"
+        && Inline_asm.is_inlineable plan "outer")
+       "fallible wrapper not inlineable";
+     Unix.putenv "SA_INLINE_FALLIBLE" "0";
+     let plan_off = Inline_asm.prepare m in
+     let off = Inline_asm.is_inlineable plan_off "wrap" in
+     Unix.putenv "SA_INLINE_FALLIBLE" "1";
+     report "inline fallible switch" (not off) "switch did not disable";
+     let asm = Emit_asm.emit_asm m in
+     report "inline fallible asm text"
+       (not (Util.contains asm "call sa_f_pass")
+        && not (Util.contains asm "call sa_f_bare"))
+       "fallible call remains";
+     let dir = Filename.temp_file "sa_inline_fall" "" in
+     Sys.remove dir; Unix.mkdir dir 0o755;
+     let spath = Filename.concat dir "t.s" in
+     let opath = Filename.concat dir "t.o" in
+     let bpath = Filename.concat dir "t" in
+     let oc = open_out spath in output_string oc asm; close_out oc;
+     let code = Sys.command
+       (Printf.sprintf "as -o %s %s && ld -o %s %s && timeout 20 %s"
+          opath spath bpath opath bpath) in
+     report "inline fallible asm e2e" (code = 0)
+       (Printf.sprintf "code=%d" code)
+   with e ->
+     Unix.putenv "SA_INLINE_FALLIBLE" "1";
+     report "inline fallible asm" false (Printexc.to_string e))
 
 let test_constprop_asm () =
   let src = prelude ^
@@ -438985,6 +439421,8 @@ let () =
   test_perf_quick ();
   test_inline_asm ();
   test_inline_single_call ();
+  test_inline_pure_rename ();
+  test_inline_fallible ();
   test_constprop_asm ();
   test_unix_proc ();
   test_bidi ();
@@ -439037,12 +439475,14 @@ let () =
   test_json_dom_recycling ();
   test_handle_fakes_recycling ();
   test_fmt_b64_recycling ();
+  test_fmt_bytes_into ();
   test_compress_recycling ();
   test_multipart_recycling ();
   test_heap_meta_hardening ();
   test_cons_heap ();
   test_arena_alloc ();
   test_interp_alloc_cap ();
+  test_growvec_elem1_interp ();
   test_stdlib_exits ();
   test_quic_loader ();
   test_quic_loopback ();
