@@ -2290,6 +2290,56 @@ export function makeExtEnv(H) {
             storeF64(out, f);
             return true;
           }),
+        // unit 49b: object write surface (7 names). Empty key
+        // is 1 before the handle check; set replaces in place
+        // (order kept) or appends; set_node deep-clones.
+        ...(() => {
+          const cloneNode = (v) => ({
+            ...v,
+            s: v.s === undefined ? undefined : Buffer.from(v.s),
+            a: v.a === undefined ? undefined : v.a.map(cloneNode),
+            o: v.o === undefined ? undefined
+              : v.o.map(([k, el]) => [Buffer.from(k), cloneNode(el)]),
+          });
+          const setObj = (make) => (nh, kptr, klen, a, b) => {
+            try {
+              if (klen === 0n) return 1n;
+              const key = bytesOf(kptr, klen);
+              const root = nodeOf(nh);
+              if (root === undefined || root.k !== 7) return 2n;
+              const child = make(a, b);
+              if (child === null) return 2n;  // set_node bad child
+              const at = root.o.findIndex(([k]) => k.equals(key));
+              if (at >= 0) root.o[at][1] = child;
+              else root.o.push([key, child]);
+              return 0n;
+            } catch { return 1n; }
+          };
+          return {
+            sa_json_object_set_string: setObj((ptr, len) =>
+              ({ k: 5, s: bytesOf(ptr, len) })),
+            sa_json_object_set_i64: setObj((v) => ({ k: 2, i: v })),
+            sa_json_object_set_f64: setObj((v) => ({ k: 3, f: v })),
+            sa_json_object_set_bool: setObj((v) =>
+              ({ k: 1, b: v !== 0n })),
+            sa_json_object_set_null: setObj(() => ({ k: 0 })),
+            sa_json_object_set_node: setObj((ch) => {
+              const cv = nodeOf(ch);
+              return cv === undefined ? null : cloneNode(cv);
+            }),
+            sa_json_object_remove(nh, kptr, klen) {
+              try {
+                if (klen === 0n) return 1n;
+                const key = bytesOf(kptr, klen);
+                const root = nodeOf(nh);
+                if (root === undefined || root.k !== 7) return 2n;
+                const before = root.o.length;
+                root.o = root.o.filter(([k]) => !k.equals(key));
+                return root.o.length < before ? 0n : 3n;
+              } catch { return 1n; }
+            },
+          };
+        })(),
         sa_json_buffer_data(h) {
           const b = buffers.get(Number(h));
           return b === undefined ? 0n : hostAlloc(b);
