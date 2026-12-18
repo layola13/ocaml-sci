@@ -2018,6 +2018,31 @@ export function makeExtEnv(H) {
             },
           };
         })(),
+        // unit 80c: identity-set remove/clear. Interp:
+        // handle 0 -> 1, absent handle -> 3; remove of an
+        // absent key -> 3.
+        ...(() => {
+          const hid = (h) => Number(BigInt.asIntN(63, BigInt(h)));
+          const lookup = (h) => {
+            const id = hid(h);
+            if (id === 0) return { rc: 1n };
+            const s = idsets.get(id);
+            return s ? { s } : { rc: 3n };
+          };
+          return {
+            sa_idset_remove(h, key) {
+              const { s, rc } = lookup(h);
+              if (!s) return rc;
+              return s.delete(BigInt(key)) ? 0n : 3n;
+            },
+            sa_idset_clear(h) {
+              const { s, rc } = lookup(h);
+              if (!s) return rc;
+              s.clear();
+              return 0n;
+            },
+          };
+        })(),
         // unit 64a: sa_pty_winsize family. sa_pty_winsize mirrors
         // interp dispatch: both outs validated before the handle
         // (null -> 1), outs not zeroed; the host has no pty table
