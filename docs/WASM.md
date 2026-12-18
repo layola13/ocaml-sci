@@ -606,3 +606,19 @@ append len<=0 空操作（null ptr 亦
 检查双路 ok。缺口 253→240，普查
 1942/1942，test_wasm 76/76。
 详见 RESULT-WASM-UNIT59.md。
+
+单元 60 完整度续：fs_watch 6 名 +
+std_fd 6 名清。fs_watch 入 ext
+宿主：interp/asm 无 watcher 后端，
+create 清零 out 句柄、全入口回 8、
+其余 out 参不动，照镜像。std_fd
+入 net 宿主 into_raw 旁，into_raw
+扩 fs/udp 句柄；wasm raw 值=句柄
+本身（interp OS fd），裸 fd 对真
+fd 表校验/包裹，dup 别名共享
+entry+refcount，is_terminal 只认
+fs 句柄（未知回 2 且 out 不动）。
+fs_watch 23 + std_fd 58 检查双路
+ok。缺口 240→228，普查 1942/1942，
+test_wasm 76/76。
+详见 RESULT-WASM-UNIT60.md。
