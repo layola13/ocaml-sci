@@ -289,6 +289,17 @@ alloc/release 站 -3B（tag 区分度下降已披露：header 字
 它，双重释放仍必抓）。语料抽样 125040→123216B
 （-1.5%）、中位 490→483B，examples -0.7%。普查仍
 1942/1942，test_wasm 69/69。详见 RESULT-WASM-UNIT34.md。
+单元 35 启动再优化：分段复测 node 空 85.4ms、hello
+85.1（宿主噪声内 0-3ms）、http2_misc 90.3、quic_misc
+90.6；eager A/B 发现误触发——sa_std_println 是 core 名
+却命中 net 名模式，只导入 core 名的程序白付 worker
+启动+退出 ~15ms（host_text 100.1 vs eager0 85.1）。
+eager 判定排除 core envTarget 名后 host_text 84.2ms，
+真 net 路径收益保留（std_net_misc 173.7 vs eager0
+192.0、tcp 216.1 vs 225.0）。地板仍是 node 本身
+~83-85ms；剩余最大宿主片是 net 首 import parse
+3.59ms/152KB。普查仍 1942/1942，test_wasm 69/69。
+详见 RESULT-WASM-UNIT35.md。
 
 ```bash
 dune build -j 2
