@@ -397,7 +397,7 @@ type fctx = {
   pc_local : int;
   tmp_local : int;
   tmp32_local : int;
-  aux_local : int; (* 6 i64 scratch: cur, prev, blk, rem, next, size *)
+  aux_local : int; (* 8 i64 scratch: cur, prev, blk, rem, next, size, next_prev, rem_prev *)
   status_index : (string, int) Hashtbl.t;
   fallible_regs : (string, bool) Hashtbl.t;
   owning_regs : (string, bool) Hashtbl.t;
@@ -408,6 +408,7 @@ type fctx = {
   type_index_of : (wty list * wty list, int) Hashtbl.t;
   alloc_helper : int option; (* shared $alloc func index, unit 20 *)
   release_helper : int option;
+  fresh_helper : int option; (* unit 38 $release_fresh *)
   (* unit 22 structured regions: the dispatch skeleton runs over
      units (single segments or loop regions); handlers claim
      branch targets inside a region as br depths *)
@@ -934,7 +935,7 @@ let alloc_size_fold = function
          else Int64.logand (Int64.add n 15L) (-16L))
   | _ -> None
 
-let emit_alloc_gen ctx b dst size size_slot =
+let emit_alloc_gen ctx b dst size size_slot scan =
   let cur = ctx.aux_local and prev = ctx.aux_local + 1
   and blk = ctx.aux_local + 2 and rem = ctx.aux_local + 3
   and sz = ctx.aux_local + 5 in
@@ -966,6 +967,48 @@ let emit_alloc_gen ctx b dst size size_slot =
   (* unit 27 fast path: exact-fit head block (the alloc/release
      churn pattern) pops without the search loop / split checks;
      unit 36: br_if to the slow block instead of nested ifs *)
+  if scan then begin
+  (* unit 38: exact-fit scan over the first 4 free-list nodes
+     (fresh releases link at the head without coalescing, so
+     alternating size classes leave the exact block one or two
+     nodes deep; the first-fit search below would split a
+     larger block instead).  rem is the scan counter. *)
+  byte b 0x02; byte b 0x40; (* block slow *)
+  i64_const b 0L; set_local b prev;
+  i64_const b 4L; set_local b rem;
+  global_get b 1; set_local b cur;
+  byte b 0x02; byte b 0x40; (* block scan_done *)
+  byte b 0x03; byte b 0x40; (* loop scan *)
+  get_local b cur; byte b 0x50 (* eqz *);
+  byte b 0x0d; uleb_int b 2 (* br_if slow *);
+  load_i64_at b cur 0;
+  (match folded with
+   | Some folded -> i64_const b folded
+   | None -> get_local b ctx.tmp_local);
+  byte b 0x51 (* i64.eq *);
+  byte b 0x04; byte b 0x40; (* if exact fit: unlink cur *)
+  get_local b prev; byte b 0x50;
+  byte b 0x04; byte b 0x40;
+  load_i64_at b cur 8; global_set b 1;
+  byte b 0x05; (* else *)
+  store_i64_at b prev 8 (fun () -> load_i64_at b cur 8);
+  byte b 0x0b;
+  store_i64_at b cur 8 (fun () -> i64_const b heap_magic);
+  get_local b cur; i64_const b 16L; byte b 0x7c; set_reg ctx b dst;
+  byte b 0x0c; uleb_int b 4 (* br done *);
+  byte b 0x0b; (* end if exact *)
+  get_local b rem; i64_const b 1L; byte b 0x7d;
+  byte b 0x22 (* local.tee *); uleb_int b rem;
+  byte b 0x50 (* eqz *);
+  byte b 0x0d; uleb_int b 2 (* br_if slow *);
+  get_local b cur; set_local b prev;
+  load_i64_at b cur 8; set_local b cur;
+  byte b 0x0c; uleb_int b 0 (* br scan *);
+  byte b 0x0b; (* end loop scan *)
+  byte b 0x0b; (* end block scan_done *)
+  byte b 0x0b; (* end block slow *)
+  global_get b 1; set_local b cur;
+  end else begin
   byte b 0x02; byte b 0x40; (* block slow *)
   global_get b 1;
   byte b 0x22 (* local.tee *); uleb_int b cur;
@@ -982,6 +1025,8 @@ let emit_alloc_gen ctx b dst size size_slot =
   get_local b cur; i64_const b 16L; byte b 0x7c; set_reg ctx b dst;
   byte b 0x0c; uleb_int b 1 (* br done *);
   byte b 0x0b; (* end block slow *)
+  global_get b 1; set_local b cur;
+  end;
   (match folded with
    | Some folded -> i64_const b folded; set_local b ctx.tmp_local
    | None -> ());
@@ -1089,70 +1134,93 @@ let emit_release ctx b r =
   global_get b 0; get_local b blk; byte b 0x7d;
   i64_const b 16L; byte b 0x7d;
   byte b 0x56 (* gt_u *); byte b 0x0d; uleb_int b 0;
-  (* unit 27 fast path: empty free list (alloc/release churn)
-     links straight as head, skipping the insertion walk and
-     coalesce checks *)
-  global_get b 1; byte b 0x50 (* eqz *);
-  byte b 0x04; byte b 0x40;
-  (* unit 33: size word already holds sz, only the link changes *)
-  store_i64_at b blk 8 (fun () -> i64_const b 0L);
-  get_local b blk; global_set b 1;
-  byte b 0x0c; uleb_int b 1 (* br done *);
-  byte b 0x0b;
-  (* address-ordered insertion point: prev < blk <= cur *)
+  (* unit 38: the free list is no longer address-ordered --
+     fresh releases link straight at the head (see
+     emit_release_fresh), so this validated path scans the
+     whole list: already-free check, physical neighbours for
+     coalescing (next = blk+16+sz, prev = the node whose
+     payload ends at blk), unlink each coalesced neighbour,
+     then link the merged block at the head.  Alloc's
+     exact-fit head check and first-fit scan are
+     order-agnostic, and split remainders link in place. *)
+  let rem = ctx.aux_local + 3 in
+  let nxt_prev = ctx.aux_local + 6 in
+  let rem_prev = ctx.aux_local + 7 in
+  i64_const b 0L; set_local b nxt;
+  i64_const b 0L; set_local b rem;
   i64_const b 0L; set_local b prev;
   global_get b 1; set_local b cur;
   byte b 0x02; byte b 0x40; (* block scan_done *)
   byte b 0x03; byte b 0x40; (* loop scan *)
   get_local b cur; byte b 0x50; byte b 0x0d; uleb_int b 1;
   get_local b cur; get_local b blk;
-  byte b 0x5a (* ge_u *); byte b 0x0d; uleb_int b 1;
+  byte b 0x51 (* eq: already on the free list *);
+  byte b 0x0d; uleb_int b 2 (* br done *);
+  get_local b blk; i64_const b 16L; byte b 0x7c;
+  get_local b sz; byte b 0x7c;
+  get_local b cur; byte b 0x51 (* eq: next neighbour *);
+  byte b 0x04; byte b 0x40;
+  get_local b cur; set_local b nxt;
+  get_local b prev; set_local b nxt_prev;
+  byte b 0x0b;
+  get_local b cur; i64_const b 16L; byte b 0x7c;
+  load_i64_at b cur 0; byte b 0x7c;
+  get_local b blk; byte b 0x51 (* eq: prev neighbour *);
+  byte b 0x04; byte b 0x40;
+  get_local b cur; set_local b rem;
+  get_local b prev; set_local b rem_prev;
+  byte b 0x0b;
   get_local b cur; set_local b prev;
   load_i64_at b cur 8; set_local b cur;
   byte b 0x0c; uleb_int b 0 (* br scan *);
   byte b 0x0b (* end loop *);
-  byte b 0x0b (* end block *);
-  get_local b cur; get_local b blk;
-  byte b 0x51 (* eq: already on the free list *);
-  byte b 0x0d; uleb_int b 0;
-  get_local b cur; set_local b nxt;
-  (* coalesce with the next neighbour when physically adjacent *)
-  get_local b blk; i64_const b 16L; byte b 0x7c;
-  get_local b sz; byte b 0x7c;
-  get_local b cur; byte b 0x51 (* eq *);
+  byte b 0x0b (* end block scan_done *);
+  (* unlink [node] given its recorded predecessor (0 = head) *)
+  let emit_unlink node node_prev =
+    get_local b node_prev; byte b 0x50;
+    byte b 0x04; byte b 0x40;
+    load_i64_at b node 8; global_set b 1;
+    byte b 0x05; (* else *)
+    store_i64_at b node_prev 8 (fun () -> load_i64_at b node 8);
+    byte b 0x0b
+  in
+  (* coalesce with the next neighbour *)
+  get_local b nxt; byte b 0x50; byte b 0x45 (* i32.eqz *);
   byte b 0x04; byte b 0x40;
   get_local b sz; i64_const b 16L; byte b 0x7c;
-  load_i64_at b cur 0; byte b 0x7c; set_local b sz;
-  load_i64_at b cur 8; set_local b nxt;
-  byte b 0x0b;
-  (* coalesce into the prev neighbour when physically adjacent *)
-  get_local b prev; byte b 0x50; byte b 0x45 (* i32.eqz *);
+  load_i64_at b nxt 0; byte b 0x7c; set_local b sz;
+  emit_unlink nxt nxt_prev;
+  (* if rem's recorded predecessor was nxt, it is now nxt's *)
+  get_local b rem_prev; get_local b nxt;
+  byte b 0x51 (* eq *);
   byte b 0x04; byte b 0x40;
-  get_local b prev; i64_const b 16L; byte b 0x7c;
-  load_i64_at b prev 0; byte b 0x7c;
-  get_local b blk; byte b 0x51 (* eq *);
-  byte b 0x04; byte b 0x40;
-  store_i64_at b prev 0 (fun () ->
-      load_i64_at b prev 0; i64_const b 16L; byte b 0x7c;
-      get_local b sz; byte b 0x7c);
-  store_i64_at b prev 8 (fun () -> get_local b nxt);
-  byte b 0x0c; uleb_int b 2 (* br done *);
+  get_local b nxt_prev; set_local b rem_prev;
   byte b 0x0b;
+  byte b 0x0b;
+  (* coalesce into the prev neighbour *)
+  get_local b rem; byte b 0x50; byte b 0x45 (* i32.eqz *);
+  byte b 0x04; byte b 0x40;
+  load_i64_at b rem 0; i64_const b 16L; byte b 0x7c;
+  get_local b sz; byte b 0x7c; set_local b sz;
+  emit_unlink rem rem_prev;
+  get_local b rem; set_local b blk;
   byte b 0x0b;
   store_i64_at b blk 0 (fun () -> get_local b sz);
-  store_i64_at b blk 8 (fun () -> get_local b nxt);
-  get_local b prev; byte b 0x50;
-  byte b 0x04; byte b 0x40;
+  store_i64_at b blk 8 (fun () -> global_get b 1);
   get_local b blk; global_set b 1;
-  byte b 0x05 (* else *);
-  store_i64_at b prev 8 (fun () -> get_local b blk);
-  byte b 0x0b;
   byte b 0x0b (* end block done *)
 
-(* unit 36 fresh release (see fresh_regs_of): empty free list
-   links the block straight as head with no validation -- the
-   alloc/release churn pattern; a non-empty list falls back to
-   the full validated release (helper or inline), unchanged *)
+(* unit 36 fresh release (see fresh_regs_of), unit 38: always
+   links the block straight at the head with no validation and
+   no coalescing -- the block was just allocated in this
+   segment, is disjoint from every free block, and nobody else
+   can hold or free it.  Adjacent fresh blocks stay separate
+   exact-fit entries instead of merging into a block the next
+   alloc must split (the two-alloc churn pattern measured
+   7x slower under address-ordered coalescing).  The validated
+   release scans the whole list, so the unordered head links
+   stay correct there; double-release is caught by the magic
+   word the link overwrites. *)
 let emit_release_fresh ctx b r =
   let blk = ctx.aux_local + 2 in
   global_get b 1;
@@ -1165,13 +1233,19 @@ let emit_release_fresh ctx b r =
   (* size word already holds sz, only the link changes *)
   byte b 0x37; uleb_int b 3; uleb_int b 8 (* i64.store offset 8 *);
   get_local b blk; global_set b 1;
-  byte b 0x05; (* else: full validated release *)
-  (match ctx.release_helper with
+  byte b 0x05; (* else: head-link, no coalescing *)
+  (match ctx.fresh_helper with
    | Some idx ->
        emit_reg_as ctx b r WI64;
-       byte b 0x10 (* call $release *);
+       byte b 0x10 (* call $release_fresh *);
        uleb_int b idx
-   | None -> emit_release ctx b r);
+   | None ->
+       emit_reg_as ctx b r WI64; i64_const b 16L; byte b 0x7d;
+       byte b 0x22 (* local.tee *); uleb_int b blk;
+       byte b 0xa7 (* i32.wrap_i64 *);
+       global_get b 1;
+       byte b 0x37; uleb_int b 3; uleb_int b 8;
+       get_local b blk; global_set b 1);
   byte b 0x0b (* end if *)
 
 (* branch to segment [t] when the i32 pushed by [push_cond] is
@@ -1293,12 +1367,56 @@ let emit_inst ctx b seg_idx is_last (inst : instruction) =
       (match ctx.alloc_helper with
        | Some idx ->
            (match alloc_size_fold size with
-            | Some folded -> i64_const b folded
-            | None -> emit_value_as ctx b size WI64);
-           byte b 0x10 (* call $alloc *);
-           uleb_int b idx;
-           set_reg ctx b dst
-       | None -> emit_alloc_gen ctx b dst size None)
+            | Some folded ->
+                (* unit 38: inline exact-fit head pop at helper
+                   call sites (the helper body is too big for V8
+                   to inline; the churn pattern hits the head),
+                   miss falls back to the $alloc helper *)
+                let cur = ctx.aux_local in
+                let prev = ctx.aux_local + 1 in
+                byte b 0x02; byte b 0x40; (* block done *)
+                byte b 0x02; byte b 0x40; (* block miss *)
+                global_get b 1;
+                byte b 0x22 (* local.tee *); uleb_int b cur;
+                byte b 0x50 (* i64.eqz *);
+                byte b 0x0d; uleb_int b 0 (* br_if miss *);
+                load_i64_at b cur 0;
+                i64_const b folded;
+                byte b 0x51 (* i64.eq *);
+                byte b 0x04; byte b 0x40; (* if head exact: pop *)
+                load_i64_at b cur 8; global_set b 1;
+                store_i64_at b cur 8 (fun () -> i64_const b heap_magic);
+                get_local b cur; i64_const b 16L; byte b 0x7c;
+                set_reg ctx b dst;
+                byte b 0x0c; uleb_int b 2 (* br done *);
+                byte b 0x0b;
+                (* second node exact (alternating size classes) *)
+                get_local b cur; set_local b prev;
+                load_i64_at b cur 8;
+                byte b 0x22 (* local.tee *); uleb_int b cur;
+                byte b 0x50 (* i64.eqz *);
+                byte b 0x0d; uleb_int b 0 (* br_if miss *);
+                load_i64_at b cur 0;
+                i64_const b folded;
+                byte b 0x52 (* i64.ne *);
+                byte b 0x0d; uleb_int b 0 (* br_if miss *);
+                store_i64_at b prev 8 (fun () -> load_i64_at b cur 8);
+                store_i64_at b cur 8 (fun () -> i64_const b heap_magic);
+                get_local b cur; i64_const b 16L; byte b 0x7c;
+                set_reg ctx b dst;
+                byte b 0x0c; uleb_int b 1 (* br done *);
+                byte b 0x0b; (* end block miss *)
+                i64_const b folded;
+                byte b 0x10 (* call $alloc *);
+                uleb_int b idx;
+                set_reg ctx b dst;
+                byte b 0x0b (* end block done *)
+            | None ->
+                emit_value_as ctx b size WI64;
+                byte b 0x10 (* call $alloc *);
+                uleb_int b idx;
+                set_reg ctx b dst)
+       | None -> emit_alloc_gen ctx b dst size None false)
   | Load { dst; base; offset; ty; is_take = _ } ->
       if Hashtbl.mem ctx.fallible_regs base && offset = 0L then begin
         get_local b (Hashtbl.find ctx.status_index base);
@@ -2667,7 +2785,8 @@ let rewrite_store_load fallible_regs insts =
        let out =
          match inst.body with
          | Load { dst; base; offset; ty; is_take = false }
-           when (ty = I64 || ty = U64)
+           when ty = I64 (* U64 load: assign would lose the
+                            unsigned prim (census 388/389) *)
                 && not (Hashtbl.mem fallible_regs base) ->
              (match !last_store with
               | Some (b, o, value)
@@ -3006,7 +3125,7 @@ let emit_consumer_slot ctx b seg_idx is_last consumer dst slot keep_stack =
            byte b 0x10 (* call $alloc *);
            uleb_int b idx;
            set_reg ctx b c
-       | None -> emit_alloc_gen ctx b c (Reg r) (Some (slot b)));
+       | None -> emit_alloc_gen ctx b c (Reg r) (Some (slot b)) false);
       true
   | Ptr_add { dst = c; base; off } ->
       if base = dst then begin
@@ -3764,7 +3883,7 @@ let peephole_body (n_params : int) (s : string) : string =
   go 3 s
 
 let emit_function m lay type_index_of returns_owning alloc_helper
-    release_helper (sig_ : func_sig) : Buffer.t =
+    release_helper fresh_helper (sig_ : func_sig) : Buffer.t =
   let (start, stop) = func_range m sig_ in
   let insts =
     rewrite_copies lay returns_owning sig_
@@ -3884,7 +4003,7 @@ let emit_function m lay type_index_of returns_owning alloc_helper
          match inst.body with Cmpxchg { ok = Some _; _ } -> true | _ -> false)
       insts
   in
-  let need_aux = (alloc_helper = None && has_alloc) || has_inline_release in
+  let need_aux = has_alloc || has_inline_release in
   let need_tmp = (alloc_helper = None && has_alloc) || has_cmpxchg_ok in
   let need_tmp32 = has_cmpxchg_ok in
   let pc_local = status_base + List.length status_regs in
@@ -3897,6 +4016,7 @@ let emit_function m lay type_index_of returns_owning alloc_helper
       defined_regs;
       n_segments;
       segment_of_label; type_index_of; alloc_helper; release_helper;
+      fresh_helper;
       n_units = ref n_segments;
       unit_of_seg = ref (Array.init n_segments (fun i -> i));
       cur_unit = ref 0; unit_lo = ref 0; unit_hi = ref 1;
@@ -3913,7 +4033,7 @@ let emit_function m lay type_index_of returns_owning alloc_helper
     @ [ WI32 (* pc *) ]
     @ (if need_tmp then [ WI64 ] else [])
     @ (if need_tmp32 then [ WI32 ] else [])
-    @ (if need_aux then [ WI64; WI64; WI64; WI64; WI64; WI64 ] else [])
+    @ (if need_aux then [ WI64; WI64; WI64; WI64; WI64; WI64; WI64; WI64 ] else [])
   in
   let runs =
     List.fold_left
@@ -4119,6 +4239,7 @@ let helper_ctx m lay type_index_of sig_ local_index tmp_local tmp32_local
     defined_regs = Hashtbl.create 4;
     n_segments = 1; segment_of_label = Hashtbl.create 4;
     type_index_of; alloc_helper = None; release_helper = None;
+    fresh_helper = None;
     n_units = ref 1; unit_of_seg = ref [| 0 |]; cur_unit = ref 0;
     unit_lo = ref 0; unit_hi = ref 1; structured = ref false;
     nest = ref 0; handlers = ref []; no_dispatch = ref false }
@@ -4135,13 +4256,13 @@ let emit_alloc_helper m lay type_index_of sig_ : Buffer.t =
   let local_index = Hashtbl.create 4 in
   Hashtbl.add local_index "__size" 0;
   Hashtbl.add local_index "__dst" 1;
-  (* locals 1..9: dst, tmp, tmp32, aux x6, all i64 one run *)
+  (* locals 1..11: dst, tmp, tmp32, aux x8, all i64 one run *)
   let ctx = helper_ctx m lay type_index_of sig_ local_index 2 3 4 in
   let body = Buffer.create 512 in
   vec_len body 1;
-  uleb_int body 9;
+  uleb_int body 11;
   byte body (wty_byte WI64);
-  emit_alloc_gen ctx body "__dst" (Reg "__size") None;
+  emit_alloc_gen ctx body "__dst" (Reg "__size") None true;
   get_local body 1;
   byte body 0x0b (* end function *);
   sized_body body
@@ -4149,14 +4270,36 @@ let emit_alloc_helper m lay type_index_of sig_ : Buffer.t =
 let emit_release_helper m lay type_index_of sig_ : Buffer.t =
   let local_index = Hashtbl.create 4 in
   Hashtbl.add local_index "__ptr" 0;
-  (* locals 1..6: aux x6, all i64 one run; tmp/tmp32 unused *)
+  (* locals 1..8: aux x8, all i64 one run; tmp/tmp32 unused *)
   let ctx = helper_ctx m lay type_index_of sig_ local_index 0 0 1 in
   let body = Buffer.create 512 in
   vec_len body 1;
-  uleb_int body 6;
+  uleb_int body 8;
   byte body (wty_byte WI64);
   emit_release ctx body "__ptr";
   byte body 0x0b (* end function *);
+  sized_body body
+
+(* unit 38 $release_fresh: head-link a fresh block (see
+   emit_release_fresh); outlined so the inline empty-list fast
+   path keeps the old code shape *)
+let emit_fresh_helper m lay type_index_of sig_ : Buffer.t =
+  let local_index = Hashtbl.create 4 in
+  Hashtbl.add local_index "__ptr" 0;
+  let ctx = helper_ctx m lay type_index_of sig_ local_index 0 0 1 in
+  let body = Buffer.create 64 in
+  vec_len body 1;
+  uleb_int body 1;
+  byte body (wty_byte WI64);
+  (* blk = ptr - 16 (aux local 1); link = old head; head = blk *)
+  get_local body 0; i64_const body 16L; byte body 0x7d;
+  byte body 0x22 (* local.tee *); uleb_int body 1;
+  byte body 0xa7 (* i32.wrap_i64 *);
+  global_get body 1;
+  byte body 0x37; uleb_int body 3; uleb_int body 8;
+  get_local body 1; global_set body 1;
+  byte body 0x0b (* end function *);
+  ignore ctx;
   sized_body body
 
 (* ---------- module assembly ---------- *)
@@ -4190,10 +4333,10 @@ let emit_wasm (m : module_) : string =
   (* unit 20: shared alloc/release helpers when a body would be
      inlined at >= 2 reachable sites (one site stays inline: the
      helper body plus call overhead would grow the module) *)
-  let (alloc_sites, release_sites) =
+  let (alloc_sites, release_sites, fresh_sites) =
     List.fold_left
-      (fun (na, nr) s ->
-         if not (Hashtbl.mem reachable s.fname) then (na, nr)
+      (fun (na, nr, nf) s ->
+         if not (Hashtbl.mem reachable s.fname) then (na, nr, nf)
          else begin
            let (start, stop) = func_range m s in
            let insts = List.init (stop - start) (fun i -> m.insts.(start + i)) in
@@ -4207,21 +4350,40 @@ let emit_wasm (m : module_) : string =
            let owning = owning_regs_of lay returns_owning s insts in
            Hashtbl.iter (fun r _ -> Hashtbl.remove owning r)
              (escaped_regs_of insts);
-           let nr =
-             nr + List.length
-                    (List.filter
-                       (fun inst ->
-                          match inst.body with
-                          | Release r ->
-                              not (is_float (match Hashtbl.find_opt reg_prim r with
-                                             | Some t -> t | None -> I64))
-                              && Hashtbl.mem owning r
-                          | _ -> false)
-                       insts)
+           (* unit 38: fresh releases head-link (inline empty
+              path + $release_fresh helper), only validated
+              releases count toward the $release helper *)
+           let segments =
+             let segs = ref [] and cur = ref [] in
+             List.iter
+               (fun inst ->
+                  match inst.body with
+                  | Label _ ->
+                      if !cur <> [] then begin
+                        segs := List.rev !cur :: !segs; cur := []
+                      end;
+                      cur := inst :: !cur
+                  | _ -> cur := inst :: !cur)
+               insts;
+             Array.of_list (List.rev (List.rev !cur :: !segs))
            in
-           (na, nr)
+           let fresh = fresh_regs_of segments owning in
+           let (nr, nf) =
+             List.fold_left
+               (fun (nr, nf) inst ->
+                  match inst.body with
+                  | Release r
+                    when not (is_float (match Hashtbl.find_opt reg_prim r with
+                                        | Some t -> t | None -> I64))
+                         && Hashtbl.mem owning r ->
+                      if Hashtbl.mem fresh r then (nr, nf + 1)
+                      else (nr + 1, nf)
+                  | _ -> (nr, nf))
+               (nr, nf) insts
+           in
+           (na, nr, nf)
          end)
-      (0, 0) lay.defined
+      (0, 0, 0) lay.defined
   in
   let helper_base = List.length lay.externs + List.length lay.defined in
   let alloc_helper =
@@ -4232,12 +4394,21 @@ let emit_wasm (m : module_) : string =
     then Some (helper_base + (if alloc_helper <> None then 1 else 0))
     else None
   in
+  let fresh_helper =
+    if fresh_sites >= 1
+    then Some (helper_base
+               + (if alloc_helper <> None then 1 else 0)
+               + (if release_helper <> None then 1 else 0))
+    else None
+  in
   let n_helpers =
     (if alloc_helper <> None then 1 else 0)
     + (if release_helper <> None then 1 else 0)
+    + (if fresh_helper <> None then 1 else 0)
   in
   if alloc_helper <> None then ignore (register_type [ WI64 ] [ WI64 ]);
   if release_helper <> None then ignore (register_type [ WI64 ] []);
+  if fresh_helper <> None then ignore (register_type [ WI64 ] []);
   (* call_indirect types, typed like emission (float params/results);
      reachable functions only (lay.defined is post-DCE, unit 28) *)
   List.iter
@@ -4332,6 +4503,8 @@ let emit_wasm (m : module_) : string =
     uleb_int sec (Hashtbl.find type_index_of ([ WI64 ], [ WI64 ]));
   if release_helper <> None then
     uleb_int sec (Hashtbl.find type_index_of ([ WI64 ], []));
+  if fresh_helper <> None then
+    uleb_int sec (Hashtbl.find type_index_of ([ WI64 ], []));
   section out 3 sec;
   (* table section: only when lay.has_table (unit 26) *)
   if lay.has_table then begin
@@ -4402,14 +4575,16 @@ let emit_wasm (m : module_) : string =
   List.iter
     (fun s -> Buffer.add_buffer sec
        (emit_function m lay type_index_of returns_owning
-          alloc_helper release_helper s))
+          alloc_helper release_helper fresh_helper s))
     lay.defined;
   (match lay.defined with
    | dummy :: _ ->
        if alloc_helper <> None then
          Buffer.add_buffer sec (emit_alloc_helper m lay type_index_of dummy);
        if release_helper <> None then
-         Buffer.add_buffer sec (emit_release_helper m lay type_index_of dummy)
+         Buffer.add_buffer sec (emit_release_helper m lay type_index_of dummy);
+       if fresh_helper <> None then
+         Buffer.add_buffer sec (emit_fresh_helper m lay type_index_of dummy)
    | [] -> ());
   section out 10 sec;
   (* data section *)
