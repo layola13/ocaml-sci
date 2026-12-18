@@ -12,6 +12,7 @@ export function makeExtEnv(H) {
   const memory = { get buffer() { return getMemory().buffer; } };
   const allocSizes = new Map();   // ptr(BigInt) -> length
   const chans = new Map();        // id -> {q:[], cap, closed}
+  const idmaps = new Map();       // unit 69: h -> Map(key -> Buffer)
   const mutexes = new Map(), waitgroups = new Map(), rwlocks = new Map(),
         onces = new Map(), eeListeners = new Map(), cbHandles = new Map(),
         globalsU64 = new Map(), globalsBytes = new Map(),
@@ -1517,6 +1518,51 @@ export function makeExtEnv(H) {
               FS().utimesSync(setPath(ptr, len),
                 now ?? new Date(a), now ?? new Date(m));
             }),
+          };
+        })(),
+        // unit 69c: sa_idmap_set family (+ new/free: the
+        // whole idmap family was unregistered and set/get
+        // are unusable without new). Interp: handle 0 -> 1,
+        // absent handle -> 3, values are byte strings
+        // copy-in (len <= 0 stores empty), _u64 stores the
+        // 8-byte little-endian encoding in the same map.
+        // Handles from the shared host counter (interp
+        // next_handle likewise shared; values may collide
+        // numerically across families, standing disclosure).
+        ...(() => {
+          const hid = (h) => Number(BigInt.asIntN(63, BigInt(h)));
+          return {
+            sa_idmap_new(out) {
+              const h = allocHandle();
+              idmaps.set(h, new Map());
+              storeU64(out, BigInt(h));
+              return 0n;
+            },
+            sa_idmap_free(h) {
+              const id = hid(h);
+              if (id === 0) return 1n;
+              return idmaps.delete(id) ? 0n : 3n;
+            },
+            sa_idmap_set(h, key, ptr, len) {
+              const id = hid(h);
+              if (id === 0) return 1n;
+              const m = idmaps.get(id);
+              if (!m) return 3n;
+              const n = Number(BigInt.asIntN(63, BigInt(len)));
+              m.set(BigInt(key),
+                n <= 0 ? Buffer.alloc(0) : Buffer.from(memBytes(ptr, n)));
+              return 0n;
+            },
+            sa_idmap_set_u64(h, key, v) {
+              const id = hid(h);
+              if (id === 0) return 1n;
+              const m = idmaps.get(id);
+              if (!m) return 3n;
+              const b = Buffer.alloc(8);
+              b.writeBigUInt64LE(BigInt.asUintN(64, BigInt(v)));
+              m.set(BigInt(key), b);
+              return 0n;
+            },
           };
         })(),
         // unit 64a: sa_pty_winsize family. sa_pty_winsize mirrors
