@@ -22990,7 +22990,7 @@ let test_emit_c () =
         \    ok = eq r, -1\n    !r\n    br ok -> L_Y, L_N\n\
         L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
         L_N:\n    !ok\n    return 1\n")
-    0 "ok\n";
+    1 "";
   run_case "extern_variadic_stub"
     (prelude
      ^ "@extern sa_std_missing_variadic(&fmt: ptr, ...) -> i32\n\
@@ -22998,7 +22998,7 @@ let test_emit_c () =
         \    ok = eq r, -1\n    !r\n    br ok -> L_Y, L_N\n\
         L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
         L_N:\n    !ok\n    return 1\n")
-    0 "ok\n";
+    1 "";
   run_case "extern_fallible_stub"
     ("@extern sa_std_missing_fallible() -> i64!\n\
       @main() -> i32!:\nL_E:\n    r = call @sa_std_missing_fallible()\n\
@@ -24006,25 +24006,26 @@ let test_emit_c () =
         \    ok = eq r, -1\n    !r\n    !x\n    br ok -> L_Y, L_N\n\
         L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
         L_N:\n    !ok\n    return 1\n")
-    0 "ok\n";
-  (* weak stub surface inventory (2026-12-17): sentinel table pins.
-     Signed -1, fallible status 1 and variadic are pinned above
-     (extern_weak_stub / extern_fallible_stub /
-     extern_variadic_stub); void, unsigned, ptr and float sentinels
-     are pinned here.  A stub call always prints a stderr
-     diagnostic, but a program that ignores the sentinel keeps
-     running: the interpreter instead raises Runtime_error for an
-     unknown extern (exit 1) and implements 1269 extern names that
-     emit_c weak-stubs (e.g. sa_math_sqrt below, interpreter
-     sqrt(16.0) = 4.0, stub sentinel 0.0).  Abort-vs-sentinel is a
-     semantic ruling registered for muse, not changed here; these
-     pins document current behaviour. *)
+    1 "";
+  (* weak stub surface inventory (2026-12-17) + abort C hybrid
+     (muse 63932): unknown externs (any name outside the ruled
+     strong-symbol / not-mirrored family prefixes) and core/math
+     arity fallbacks print the stderr diagnostic then exit(1),
+     aligning the interpreter trap (unknown extern / missing
+     argument, exit 1); the sentinel-check recovery shape no
+     longer continues.  Ruled-family names keep the sentinel
+     (-1 signed, 0 unsigned/ptr/float, fallible status 1) so
+     capability probes, partial runtimes and fallible
+     propagation keep working; a linked runtime strong symbol
+     still overrides either stub form.  The pins below flipped
+     from sentinel recovery (exit 0 "ok") to exit 1 with no
+     stdout; extern_fallible_stub already exited 1. *)
   run_case "stub_void_continues"
     (prelude
      ^ "@extern sa_std_missing_void(x: i64) -> void\n\
         @main() -> i32:\nL_E:\n    call @sa_std_missing_void(7)\n\
         \    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n")
-    0 "ok\n";
+    1 "";
   run_case "stub_unsigned_zero"
     (prelude
      ^ "@extern sa_std_missing_u64(x: i64) -> u64\n\
@@ -24032,7 +24033,7 @@ let test_emit_c () =
         \    ok = eq r, 0\n    !r\n    br ok -> L_Y, L_N\n\
         L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
         L_N:\n    !ok\n    return 1\n")
-    0 "ok\n";
+    1 "";
   run_case "stub_ptr_null"
     (prelude
      ^ "@extern sa_std_missing_ptr(x: i64) -> ptr\n\
@@ -24040,7 +24041,7 @@ let test_emit_c () =
         \    ok = eq r, 0\n    !r\n    br ok -> L_Y, L_N\n\
         L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
         L_N:\n    !ok\n    return 1\n")
-    0 "ok\n";
+    1 "";
   run_case "stub_float_zero"
     (prelude
      ^ "@extern sa_std_missing_f64(x: i64) -> f64\n\
@@ -24048,7 +24049,7 @@ let test_emit_c () =
         \    ok = fcmp_eq r, 0.0\n    !r\n    br ok -> L_Y, L_N\n\
         L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
         L_N:\n    !ok\n    return 1\n")
-    0 "ok\n";
+    1 "";
   (* sa_math_sqrt libm-direct (A-class expansion, muse 60270):
      interpreter and generated C both return 4.0; link needs -lm,
      which the harness carries *)
@@ -24061,8 +24062,8 @@ let test_emit_c () =
         L_N:\n    !ok\n    return 1\n")
     0 "ok\n";
   (* core name with too few declared params falls back to a weak
-     stub; the interpreter traps on the missing argument instead.
-     Registered divergence pin. *)
+     stub; hybrid ruling: the stub exits 1 like the interpreter
+     missing-argument trap, no sentinel recovery. *)
   run_case "stub_core_arity_fallback"
     (prelude
      ^ "@extern sa_fmt_i64() -> u64\n\
@@ -24070,7 +24071,7 @@ let test_emit_c () =
         \    ok = eq r, 0\n    !r\n    br ok -> L_Y, L_N\n\
         L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
         L_N:\n    !ok\n    return 1\n")
-    0 "ok\n";
+    1 "";
   (* capability probe: interpreter stores u32 1 and returns 0
      (-22 on null out); stub returns -1 and leaves out untouched.
      Mirroring the constant in core would claim http2 support the
@@ -24084,6 +24085,71 @@ let test_emit_c () =
         \    v = load slot+0 as u64\n    s = add r, v\n\
         \    ok = eq s, 76\n    !r\n    !v\n    !s\n    !slot\n\
         \    br ok -> L_Y, L_N\n\
+        L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
+        L_N:\n    !ok\n    return 1\n")
+    0 "ok\n";
+  (* abort C hybrid (muse 63932): unknown extern exits 1 after
+     the diagnostic, prior stdout flushed, no continuation;
+     math arity fallback likewise; ruled-family names keep the
+     sentinel; an unknown spelling inside a ruled prefix keeps
+     the sentinel too (prefix drift, registered); a runtime
+     strong symbol overrides the fatal stub.  Expectations
+     hand-verified against the interpreter (unknown/arity trap
+     exit 1; ruled names succeed there, sentinel divergence is
+     the ruled strong-symbol route). *)
+  run_case "hybrid_unknown_after_print"
+    (prelude
+     ^ "@extern sa_std_missing_thing(x: i64) -> i32\n\
+        @main() -> i32:\nL_E:\n    call @sa_print_bytes(&OK_MSG, 3)\n\
+        \    r = call @sa_std_missing_thing(7)\n    !r\n\
+        \    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n")
+    1 "ok\n";
+  run_case "hybrid_arity_math"
+    (prelude
+     ^ "@extern sa_math_sqrt() -> f64\n\
+        @main() -> i32:\nL_E:\n    r = call @sa_math_sqrt()\n\
+        \    ok = fcmp_eq r, 0.0\n    !r\n    br ok -> L_Y, L_N\n\
+        L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
+        L_N:\n    !ok\n    return 1\n")
+    1 "";
+  run_case "hybrid_ruled_sentinel"
+    (prelude
+     ^ "@extern sa_std_tls_client_supported(&out: ptr) -> i32\n\
+        @extern sa_ts_available() -> i32\n\
+        @extern sa_keyring_available() -> i32\n\
+        @extern sa_mysql_supported(&out: ptr) -> i32\n\
+        @extern sqlite3_step(h: u64) -> i32\n\
+        @const ERR_MSG = utf8:\"err\\n\"\n\
+        @main() -> i32:\nL_E:\n    slot = alloc 8\n\
+        \    store slot+0, 77 as u64\n\
+        \    a = call @sa_std_tls_client_supported(&slot)\n\
+        \    b = call @sa_ts_available()\n\
+        \    c = call @sa_keyring_available()\n\
+        \    d = call @sa_mysql_supported(&slot)\n\
+        \    e = call @sqlite3_step(1)\n\
+        \    v = load slot+0 as u64\n\
+        \    s = add a, b\n    s = add s, c\n    s = add s, d\n\
+        \    s = add s, e\n    s = add s, v\n\
+        \    ok = eq s, 72\n\
+        \    !a\n    !b\n    !c\n    !d\n    !e\n    !v\n    !s\n    !slot\n\
+        \    br ok -> L_Y, L_N\n\
+        L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
+        L_N:\n    !ok\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n")
+    0 "ok\n";
+  run_case "hybrid_ruled_prefix_unknown"
+    (prelude
+     ^ "@extern sa_std_tls_foo(x: i64) -> i32\n\
+        @main() -> i32:\nL_E:\n    r = call @sa_std_tls_foo(7)\n\
+        \    ok = eq r, -1\n    !r\n    br ok -> L_Y, L_N\n\
+        L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
+        L_N:\n    !ok\n    return 1\n")
+    0 "ok\n";
+  run_case ~rt:"#include <stdint.h>\nint32_t sa_std_missing_thing(int64_t x) { return (int32_t)(x + 35); }\n"
+    "hybrid_strong_override"
+    (prelude
+     ^ "@extern sa_std_missing_thing(x: i64) -> i32\n\
+        @main() -> i32:\nL_E:\n    r = call @sa_std_missing_thing(7)\n\
+        \    ok = eq r, 42\n    !r\n    br ok -> L_Y, L_N\n\
         L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
         L_N:\n    !ok\n    return 1\n")
     0 "ok\n";
@@ -49886,6 +49952,29 @@ L_BAD:
      && contains core_c "#define SA_CORE_LINK __attribute__((weak))"
      && contains core_c "#define SA_CORE_LINK static"
      && contains core_c "static void sa_print_bytes");
+  (* abort C hybrid (muse 63932): unknown/arity weak stubs carry
+     exit(1) after the diagnostic; ruled-family stubs keep the
+     sentinel return and no exit *)
+  let hybrid_c =
+    emit_src
+      (prelude
+       ^ "@extern sa_std_missing_thing(x: i64) -> i32\n\
+          @extern sa_std_tls_client_supported(&out: ptr) -> i32\n\
+          @extern sa_fmt_i64() -> u64\n\
+          @main() -> i32:\nL_E:\n    slot = alloc 8\n\
+          \    a = call @sa_std_tls_client_supported(&slot)\n\
+          \    r = call @sa_std_missing_thing(7)\n\
+          \    g = call @sa_fmt_i64()\n\
+          \    s = add a, r\n    s = add s, g\n    !s\n    !slot\n\
+          \    return 0\n")
+  in
+  check "emit_c hybrid stub exit"
+    (contains hybrid_c
+       "unimplemented extern sa_std_missing_thing (weak stub; link the sa_std runtime to override)\\n\");\n  exit(1);"
+     && contains hybrid_c
+          "unimplemented extern sa_fmt_i64 (weak stub; link the sa_std runtime to override)\\n\");\n  exit(1);"
+     && contains hybrid_c
+          "unimplemented extern sa_std_tls_client_supported (weak stub; link the sa_std runtime to override)\\n\");\n  return (int32_t)-1;");
   (* examples/corpus differential sweep (184 programs): bare &const
      borrow must address the sa_const_ array, never a zero local slot;
      non-finite float literals must not emit bare inf/nan; undeclared
