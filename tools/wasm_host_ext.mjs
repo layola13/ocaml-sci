@@ -1347,6 +1347,11 @@ export function makeExtEnv(H) {
             new Uint8Array(memory.buffer).set(secret, Number(out));
             return 0n;
           };
+          const krRemove = (key) => {
+            const r = krCall({ op: "remove",
+                               key: key.toString("base64") });
+            return BigInt(r && r.status !== undefined ? r.status : 6);
+          };
           return {
             sa_keyring_available: krAvailable,
             sa_keyring_available_c: krAvailable,
@@ -1384,6 +1389,16 @@ export function makeExtEnv(H) {
               if (outLen === 0n) return 1n;
               storeU64(outLen, 0n);
               return krGet(krBytes(key, keyLen), out, cap, outLen);
+            },
+            // interp: key null/len 0 -> 1 before the probe;
+            // clear status passthrough (0 removed, 3 absent,
+            // 6 io, 8 missing library).
+            sa_keyring_remove(key, keyLen) {
+              if (key === 0n || keyLen === 0n) return 1n;
+              return krRemove(krBytes(key, keyLen));
+            },
+            sa_keyring_remove_c(key, keyLen) {
+              return krRemove(krBytes(key, keyLen));
             },
           };
         })(),
