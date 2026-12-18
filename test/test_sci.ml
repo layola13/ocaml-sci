@@ -95593,6 +95593,172 @@ L_N:
   in
   check "emit_c fixed-size out slot guard"
     (contains fixed_out_c "sa_cx_slot64");
+  (* Allocation registry stack_alloc: frame-stack registration
+     with pop on every return path.  10 checks; esc_html/sha256
+     sentinel arms are the registered safe-side divergence
+     (interpreter zero-grows). *)
+  run_case "core_alloc_registry_stack" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@const ABC = utf8:"abc"
+@extern sa_esc_html(&in: ptr, len: u64, &out: ptr) -> u64
+@extern sa_sha256(&data: ptr, data_len: u64, &out: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_E:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@rec(n: i64) -> i64:
+L_E:
+    p = stack_alloc 8
+    store p+0, n as u64
+    v = load p+4096 as i64
+    cond = eq n, 0
+    br cond -> L_B, L_R
+L_B:
+    !cond
+    r = load p+0 as i64
+    r = add r, v
+    !v
+    !p
+    return r
+L_R:
+    !cond
+    m = sub n, 1
+    r = call @rec(m)
+    !m
+    w = load p+0 as i64
+    r = add r, w
+    r = add r, v
+    !w
+    !v
+    !p
+    return r
+@main() -> i32:
+L_E:
+    cnt = 0
+    p = stack_alloc 8
+    v = load p+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store p+0, 42 as u64
+    v = load p+0 as i64
+    c = call @chk(v, 42)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load p+4096 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_esc_html(&ABC, 100, &p)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_esc_html(&ABC, 3, &p)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_sha256(&ABC, 3, &p)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    q = ptr_add p, 4
+    v = load q+4096 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    !q
+    s = call @rec(10)
+    c = call @chk(s, 55)
+    cnt = add cnt, c
+    !c
+    !s
+    r = call @sa_esc_html(&ABC, 100, &p)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    i = 0
+    acc = 0
+    jmp L_H
+L_H:
+    cond = lt i, 100
+    br cond -> L_B2, L_D
+L_B2:
+    !cond
+    t = stack_alloc 16
+    store t+0, i as u64
+    v = load t+4096 as i64
+    acc = add acc, v
+    !v
+    w = load t+0 as i64
+    acc = add acc, w
+    !w
+    !t
+    i = add i, 1
+    jmp L_H
+L_D:
+    !cond
+    !i
+    c = call @chk(acc, 4950)
+    cnt = add cnt, c
+    !c
+    !acc
+    !p
+    ok = eq cnt, 10
+    !cnt
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+  run_case "core_alloc_registry_stack_store_panic" (prelude ^ {|@main() -> i32:
+L_E:
+    p = stack_alloc 8
+    store p+4096, 42 as i64
+    !p
+    return 0
+|}) 229 "";
+  run_case "core_alloc_registry_stack_memset_panic" (prelude ^ {|@main() -> i32:
+L_E:
+    p = stack_alloc 8
+    memset p, 65, 4096
+    !p
+    return 0
+|}) 229 "";
+  run_case "core_alloc_registry_stack_negsize_panic" (prelude ^ {|@main() -> i32:
+L_E:
+    n = sub 0, 8
+    p = stack_alloc n
+    !p
+    !n
+    return 0
+|}) 235 "";
+  let stack_c =
+    emit_src
+      (prelude
+       ^ "@main() -> i32:\nL_E:\n    p = stack_alloc 8\n\
+          \    !p\n    return 0\n")
+  in
+  check "emit_c alloc registry stack frame"
+    (contains stack_c "sa_reg_stack"
+     && contains stack_c "sa_reg_frame_pop");
   check "emit_c merge zext diff bits fails loudly"
     (emit_fails
        "@f(c: i64) -> i64:\nL_E:\n    p = alloc 8\n\
