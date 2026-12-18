@@ -1,0 +1,62 @@
+// fs file family: open_write/write/seek/read/exists/len/remove.
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_std_fs_open_write(&path: ptr, len: u64, trunc: u64, &out: ptr) -> u64
+@extern sa_std_fs_file_write(h: u64, &data: ptr, len: u64, &out: ptr) -> u64
+@extern sa_std_fs_file_seek(h: u64, whence: u64, offset: i64, &out: ptr) -> u64
+@extern sa_std_fs_file_read(h: u64, &buf: ptr, cap: u64, &out: ptr) -> u64
+@extern sa_std_fs_exists(&path: ptr, len: u64) -> u64
+@extern sa_std_fs_len(&path: ptr, len: u64, &out: ptr) -> u64
+@extern sa_std_fs_remove(&path: ptr, len: u64) -> u64
+@extern sa_fs_file_close(h: u64) -> u64
+
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@const PATH = utf8:"/tmp/wasm_fs_file_probe.txt"
+@const DATA = utf8:"hello-fs"
+
+@main() -> i32:
+L_ENTRY:
+    out = alloc 8
+    store out+0, 0 as u64
+    st = call @sa_std_fs_open_write(&PATH, 27, 1, &out)
+    h = load out+0 as u64
+    st2 = call @sa_std_fs_file_write(h, &DATA, 8, &out)
+    nw = load out+0 as u64
+    st3 = call @sa_std_fs_file_seek(h, 0, 0, &out)
+    buf = alloc 16
+    st4 = call @sa_std_fs_file_read(h, &buf, 16, &out)
+    nr = load out+0 as u64
+    b0 = load buf+0 as u8
+    st5 = call @sa_fs_file_close(h)
+    st6 = call @sa_std_fs_exists(&PATH, 27)
+    st7 = call @sa_std_fs_len(&PATH, 27, &out)
+    flen = load out+0 as u64
+    st8 = call @sa_std_fs_remove(&PATH, 27)
+    st9 = call @sa_std_fs_exists(&PATH, 27)
+    total = add st, st2
+    total2 = add total, st3
+    total3 = add total2, st4
+    total4 = add total3, st5
+    total5 = add total4, st6
+    total6 = add total5, st7
+    total7 = add total6, st8
+    c1 = eq total7, 0
+    c2 = eq nw, 8
+    c3 = eq nr, 8
+    c4 = eq b0, 104
+    c5 = eq flen, 8
+    c6 = eq st9, 3
+    ok1 = and c1, c2
+    ok2 = and c3, c4
+    ok3 = and c5, c6
+    ok4 = and ok1, ok2
+    ok = and ok4, ok3
+    br ok -> L_OK, L_ERR
+
+L_OK:
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+
+L_ERR:
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1

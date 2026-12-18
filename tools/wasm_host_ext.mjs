@@ -7,7 +7,8 @@
 export function makeExtEnv(H) {
   const { memBytes, memStr, hostAlloc, storeU64, storeU32, loadU64,
           loadU32, writeOut, callEntry, sleepMs, fmtHandle,
-          hostMalloc, handles, allocHandle, env, Z, OS, getMemory } = H;
+          hostMalloc, handles, allocHandle, env, Z, OS, FS, fsFiles,
+          getMemory } = H;
   const memory = { get buffer() { return getMemory().buffer; } };
   const allocSizes = new Map();   // ptr(BigInt) -> length
   const chans = new Map();        // id -> {q:[], cap, closed}
@@ -592,5 +593,430 @@ export function makeExtEnv(H) {
     sa_std_multipart_buffer_free(h) {
       return handles.delete(Number(h)) ? 0n : 2n;
     },
+    // ---- unit 39: fs file family (sa_std_fs_* + sa_fs_file_*),
+    // interp semantics: status codes 1 inval / 2 bad handle /
+    // 3 not found / 4 permission / 5 nomem / 6 other; out-params
+    // zeroed before the attempt where interp does so.
+    ...(() => {
+      const errCode = (e) => ({ ENOENT: 3n, EACCES: 4n, EPERM: 4n,
+        EINVAL: 1n, EFAULT: 1n, EBADF: 2n, ENOMEM: 5n,
+        EEXIST: 6n }[e?.code] ?? 6n);
+      const pathOf = (ptr, len) => memStr(ptr, len);
+      const openFlags = (flags, custom) => {
+        const F = FS().constants;
+        const read = flags & 1, write = flags & 2, create = flags & 4,
+              trunc = flags & 8, append = flags & 16;
+        let fl = (read && (write || append)) ? F.O_RDWR
+          : (write || append) ? F.O_WRONLY : F.O_RDONLY;
+        if (create) fl |= F.O_CREAT;
+        if (trunc) fl |= F.O_TRUNC;
+        if (append) fl |= F.O_APPEND;
+        if (custom & 128) fl |= F.O_EXCL;
+        return fl;
+      };
+      const doOpen = (path, flags, cmode, custom) => {
+        const fs = FS();
+        if (custom & 131072) {
+          if (fs.lstatSync(path).isSymbolicLink()) {
+            const e = new Error("ELOOP"); e.code = "ELOOP"; throw e;
+          }
+        }
+        if (custom & 65536) {
+          if (!fs.statSync(path).isDirectory()) {
+            const e = new Error("ENOTDIR"); e.code = "ENOTDIR"; throw e;
+          }
+        }
+        const fd = fs.openSync(path, openFlags(flags, custom), cmode);
+        const h = allocHandle();
+        fsFiles.set(h, { fd, path });
+        return h;
+      };
+      const getFile = (h) => fsFiles.get(Number(h)) ?? null;
+      const readInto = (f, bufPtr, cap) => {
+        if (cap <= 0) return 0;
+        const buf = Buffer.alloc(cap);
+        const n = FS().readSync(f.fd, buf, 0, cap, f.pos ?? 0);
+        f.pos = (f.pos ?? 0) + n;
+        if (n > 0)
+          new Uint8Array(memory.buffer).set(buf.subarray(0, n),
+                                            Number(bufPtr));
+        return n;
+      };
+      const writeAll = (f, data) => {
+        let off = 0;
+        while (off < data.length) {
+          const n = FS().writeSync(f.fd, data, off, data.length - off,
+                                   (f.pos ?? 0) + off);
+          off += n;
+        }
+        f.pos = (f.pos ?? 0) + off;
+      };
+      const seek = (fd, whence, offset) => {
+        const fs = FS();
+        if (whence === 0) return fs.fstatSync(fd) && setPos(fd, offset);
+        const cur = curPos(fd);
+        if (whence === 1) return setPos(fd, cur + offset);
+        if (whence === 2) return setPos(fd, fs.fstatSync(fd).size + offset);
+        const e = new Error("whence"); e.code = "EINVAL"; throw e;
+      };
+      // node has no lseek; track position per handle instead.
+      const posOf = (f) => f.pos ?? 0;
+      const curPos = (fd) => {
+        for (const f of fsFiles.values()) if (f.fd === fd) return posOf(f);
+        return 0;
+      };
+      const setPos = (fd, pos) => {
+        for (const f of fsFiles.values()) if (f.fd === fd) f.pos = pos;
+        return pos;
+      };
+      const metaJson = (path) => {
+        const st = FS().lstatSync(path);
+        const ts = (t) => Math.floor(t);
+        return JSON.stringify({
+          createdAtMs: ts(st.ctimeMs), isDirectory: st.isDirectory(),
+          isFile: st.isFile(), isSymlink: st.isSymbolicLink(),
+          modifiedAtMs: ts(st.mtimeMs), accessedAtMs: ts(st.atimeMs),
+          changedAtMs: ts(st.ctimeMs), size: st.size,
+          mode: st.mode & 0o7777, uid: st.uid, gid: st.gid,
+          dev: st.dev, ino: st.ino, nlink: st.nlink, rdev: 0,
+          blksize: st.blksize ?? 4096, blocks: st.blocks ?? 0 });
+      };
+      const entries = new Map(); // dir entries handles
+      const metas = new Map();
+      return {
+        sa_fs_file_open(ptr, len, flags) {
+          try { return BigInt(doOpen(pathOf(ptr, len), Number(flags),
+                                     0o666, 0)); }
+          catch (e) { return errCode(e); }
+        },
+        sa_fs_file_create(ptr, len) {
+          try {
+            const fd = FS().openSync(pathOf(ptr, len), "w", 0o666);
+            FS().closeSync(fd); return 0n;
+          } catch (e) { return errCode(e); }
+        },
+        sa_fs_file_close(h) {
+          const f = getFile(h);
+          if (!f) return 2n;
+          fsFiles.delete(Number(h));
+          try { FS().closeSync(f.fd); } catch {}
+          return 0n;
+        },
+        sa_fs_file_read(h, buf, cap) {
+          const f = getFile(h); if (!f) return 2n;
+          try { readInto(f, buf, Number(cap)); return 0n; }
+          catch (e) { return errCode(e); }
+        },
+        sa_fs_file_read_exact(h, buf, len) {
+          const f = getFile(h); if (!f) return 2n;
+          try {
+            const want = Number(len), data = Buffer.alloc(want);
+            let got = 0;
+            while (got < want) {
+              const n = FS().readSync(f.fd, data, got, want - got,
+                                      (f.pos ?? 0) + got);
+              if (n <= 0) return 6n;
+              got += n;
+            }
+            f.pos = (f.pos ?? 0) + want;
+            new Uint8Array(memory.buffer).set(data, Number(buf));
+            return 0n;
+          } catch { return 6n; }
+        },
+        sa_fs_file_write(h, ptr, len) {
+          const f = getFile(h); if (!f) return 2n;
+          try { writeAll(f, memBytes(ptr, len)); return 0n; }
+          catch { return 6n; }
+        },
+        sa_fs_file_write_all(h, ptr, len) {
+          return this.sa_fs_file_write(h, ptr, len);
+        },
+        sa_fs_file_flush() { return 0n; },
+        sa_fs_file_sync(h) {
+          const f = getFile(h); if (!f) return 2n;
+          try { FS().fsyncSync(f.fd); return 0n; } catch { return 6n; }
+        },
+        sa_fs_file_sync_data(h) {
+          const f = getFile(h); if (!f) return 2n;
+          try { FS().fdatasyncSync(f.fd); return 0n; } catch { return 6n; }
+        },
+        sa_fs_file_truncate(h, size) {
+          const f = getFile(h); if (!f) return 2n;
+          if (!f.path) return 6n;
+          try { FS().truncateSync(f.path, Number(size)); return 0n; }
+          catch (e) { return errCode(e); }
+        },
+        sa_fs_file_seek(h, whence, offset) {
+          const f = getFile(h); if (!f) return 2n;
+          try { seek(f.fd, Number(whence), Number(offset)); return 0n; }
+          catch (e) { return e.code === "EINVAL" ? 1n : errCode(e); }
+        },
+        sa_std_fs_open_read(ptr, len, out) {
+          storeU64(out, 0n);
+          try {
+            const fd = FS().openSync(pathOf(ptr, len), "r");
+            const h = allocHandle();
+            fsFiles.set(h, { fd, path: pathOf(ptr, len), pos: 0 });
+            storeU64(out, BigInt(h)); return 0n;
+          } catch (e) { return errCode(e); }
+        },
+        sa_std_fs_open_write(ptr, len, trunc, out) {
+          storeU64(out, 0n);
+          try {
+            const F = FS().constants;
+            let fl = F.O_RDWR | F.O_CREAT;
+            if (trunc !== 0n) fl |= F.O_TRUNC;
+            const fd = FS().openSync(pathOf(ptr, len), fl, 0o666);
+            const h = allocHandle();
+            fsFiles.set(h, { fd, path: pathOf(ptr, len), pos: 0 });
+            storeU64(out, BigInt(h)); return 0n;
+          } catch (e) { return errCode(e); }
+        },
+        sa_std_fs_open_options(ptr, len, flags, cmode, custom, out) {
+          storeU64(out, 0n);
+          try {
+            const h = doOpen(pathOf(ptr, len), Number(flags),
+                             Number(cmode), Number(custom));
+            storeU64(out, BigInt(h)); return 0n;
+          } catch (e) { return errCode(e); }
+        },
+        sa_std_fs_open_create_excl(ptr, len, out) {
+          storeU64(out, 0n);
+          try {
+            const h = doOpen(pathOf(ptr, len), 1 | 2 | 4, 0o666, 128);
+            storeU64(out, BigInt(h)); return 0n;
+          } catch (e) { return errCode(e); }
+        },
+        sa_std_fs_file_from_raw_fd(fd, out) {
+          storeU64(out, 0n);
+          if (Number(fd) < 0) return 1n;
+          const h = allocHandle();
+          fsFiles.set(h, { fd: Number(fd), path: "", pos: 0 });
+          storeU64(out, BigInt(h)); return 0n;
+        },
+        sa_std_fs_file_read(h, buf, cap, outN) {
+          const f = getFile(h); if (!f) return 2n;
+          try {
+            const n = readInto(f, buf, Number(cap));
+            if (outN !== 0n && outN !== undefined) storeU64(outN, BigInt(n));
+            return 0n;
+          } catch { return 6n; }
+        },
+        sa_std_fs_file_read_at(h, buf, cap, offset, outN) {
+          const f = getFile(h); if (!f) return 2n;
+          try {
+            const data = Buffer.alloc(Math.max(0, Number(cap)));
+            const n = data.length
+              ? FS().readSync(f.fd, data, 0, data.length, Number(offset))
+              : 0;
+            if (n > 0)
+              new Uint8Array(memory.buffer).set(data.subarray(0, n),
+                                                Number(buf));
+            if (outN !== 0n && outN !== undefined) storeU64(outN, BigInt(n));
+            return 0n;
+          } catch { return 6n; }
+        },
+        sa_std_fs_file_read_exact_at(h, buf, len, offset) {
+          const f = getFile(h); if (!f) return 2n;
+          try {
+            const want = Number(len), data = Buffer.alloc(want);
+            let got = 0;
+            while (got < want) {
+              const n = FS().readSync(f.fd, data, got, want - got,
+                                      Number(offset) + got);
+              if (n <= 0) return 6n;
+              got += n;
+            }
+            new Uint8Array(memory.buffer).set(data, Number(buf));
+            return 0n;
+          } catch { return 6n; }
+        },
+        sa_std_fs_file_write(h, ptr, len, outN) {
+          const f = getFile(h); if (!f) return 2n;
+          try {
+            const n = FS().writeSync(f.fd, memBytes(ptr, len), 0,
+                                     Number(len), f.pos ?? 0);
+            f.pos = (f.pos ?? 0) + n;
+            if (outN !== 0n && outN !== undefined) storeU64(outN, BigInt(n));
+            return 0n;
+          } catch { return 6n; }
+        },
+        sa_std_fs_file_write_at(h, ptr, len, offset, outN) {
+          const f = getFile(h); if (!f) return 2n;
+          try {
+            const n = FS().writeSync(f.fd, memBytes(ptr, len), 0,
+                                     Number(len), Number(offset));
+            if (outN !== 0n && outN !== undefined) storeU64(outN, BigInt(n));
+            return 0n;
+          } catch { return 6n; }
+        },
+        sa_std_fs_file_write_all_at(h, ptr, len, offset) {
+          const f = getFile(h); if (!f) return 2n;
+          try {
+            const data = memBytes(ptr, len);
+            let off = 0;
+            while (off < data.length)
+              off += FS().writeSync(f.fd, data, off, data.length - off,
+                                    Number(offset) + off);
+            return 0n;
+          } catch { return 6n; }
+        },
+        sa_std_fs_file_seek(h, whence, offset, outPos) {
+          const f = getFile(h); if (!f) return 2n;
+          try {
+            const pos = seek(f.fd, Number(whence), Number(offset));
+            if (outPos !== 0n && outPos !== undefined)
+              storeU64(outPos, BigInt(pos));
+            return 0n;
+          } catch (e) { return e.code === "EINVAL" ? 1n : errCode(e); }
+        },
+        sa_std_fs_remove(ptr, len) {
+          try { FS().unlinkSync(pathOf(ptr, len)); return 0n; }
+          catch (e) { return errCode(e); }
+        },
+        sa_std_fs_exists(ptr, len) {
+          try { FS().accessSync(pathOf(ptr, len)); return 0n; }
+          catch { return 3n; }
+        },
+        sa_std_fs_try_exists(ptr, len, out) {
+          try {
+            FS().accessSync(pathOf(ptr, len));
+            storeU64(out, 1n);
+          } catch { storeU64(out, 0n); }
+          return 0n;
+        },
+        sa_std_fs_len(ptr, len, out) {
+          try {
+            storeU64(out, BigInt(FS().statSync(pathOf(ptr, len)).size));
+            return 0n;
+          } catch (e) { return errCode(e); }
+        },
+        sa_std_fs_read_file(ptr, len, maxb, out) {
+          return this._stdReadFile(ptr, len, maxb, out, "raw");
+        },
+        sa_std_fs_read_to_string(ptr, len, maxb, out) {
+          return this._stdReadFile(ptr, len, maxb, out, "utf8");
+        },
+        sa_std_fs_read_file_base64(ptr, len, maxb, out) {
+          return this._stdReadFile(ptr, len, maxb, out, "b64");
+        },
+        _stdReadFile(ptr, len, maxb, out, kind) {
+          storeU64(out, 0n);
+          try {
+            const data = FS().readFileSync(pathOf(ptr, len));
+            if (data.length > Number(maxb)) return 6n;
+            if (kind === "utf8") {
+              const text = data.toString("utf8");
+              if (!Buffer.from(text, "utf8").equals(data)) return 1n;
+              storeU64(out, fmtHandle(text));
+            } else if (kind === "b64") {
+              storeU64(out, fmtHandle(data.toString("base64")));
+            } else {
+              const h = allocHandle();
+              handles.set(h, data);
+              storeU64(out, BigInt(h));
+            }
+            return 0n;
+          } catch (e) { return errCode(e); }
+        },
+        sa_std_fs_read_dir_json(ptr, len, maxe, out) {
+          storeU64(out, 0n);
+          try {
+            const path = pathOf(ptr, len);
+            const names = FS().readdirSync(path).slice(0, Number(maxe));
+            const items = names.map((n) => {
+              let isd = false, isf = false;
+              try {
+                const st = FS().lstatSync(path + "/" + n);
+                isd = st.isDirectory(); isf = st.isFile();
+              } catch {}
+              return { name: n, isDirectory: isd, isFile: isf };
+            });
+            storeU64(out, fmtHandle(JSON.stringify({ entries: items })));
+            return 0n;
+          } catch (e) { return errCode(e); }
+        },
+        sa_std_fs_read_dir_entries(ptr, len, maxe, out) {
+          storeU64(out, 0n);
+          try {
+            const path = pathOf(ptr, len);
+            const names = FS().readdirSync(path).slice(0, Number(maxe));
+            const list = names.map((n) => {
+              try {
+                const st = FS().lstatSync(path + "/" + n);
+                const kind = st.isFile() ? 1 : st.isDirectory() ? 2
+                  : st.isSymbolicLink() ? 3 : 255;
+                return { name: n, kind, ino: st.ino };
+              } catch { return { name: n, kind: 255, ino: 0 }; }
+            });
+            const h = allocHandle();
+            entries.set(h, list);
+            storeU64(out, BigInt(h));
+            return 0n;
+          } catch (e) { return errCode(e); }
+        },
+        sa_std_fs_dir_entries_get(eh, idx, out) {
+          const list = entries.get(Number(eh));
+          if (!list) return 2n;
+          const i = Number(idx);
+          if (i < 0 || i >= list.length) return 3n;
+          const h = allocHandle();
+          entries.set(h, [list[i]]);
+          storeU64(out, BigInt(h));
+          return 0n;
+        },
+        sa_std_fs_metadata_json(ptr, len, out) {
+          storeU64(out, 0n);
+          try {
+            storeU64(out, fmtHandle(metaJson(pathOf(ptr, len))));
+            return 0n;
+          } catch (e) { return errCode(e); }
+        },
+        sa_std_fs_metadata(ptr, len, out) {
+          storeU64(out, 0n);
+          try {
+            const path = pathOf(ptr, len);
+            const h = allocHandle();
+            metas.set(h, FS().lstatSync(path));
+            storeU64(out, BigInt(h));
+            return 0n;
+          } catch (e) { return errCode(e); }
+        },
+        sa_std_fs_metadata_free(h) { metas.delete(Number(h)); return 0n; },
+        sa_std_fs_canonicalize(ptr, len, out) {
+          storeU64(out, 0n);
+          const path = pathOf(ptr, len);
+          const roots = (process.env.SA_FS_ROOT ?? "")
+            .split(":").filter((r) => r !== "");
+          try {
+            if (roots.length === 0) {
+              let canon;
+              try { canon = FS().realpathSync(path); }
+              catch { canon = path; }
+              storeU64(out, fmtHandle(canon));
+              return 0n;
+            }
+            const canon = FS().realpathSync(path);
+            const ok = roots.some((r) => {
+              try {
+                const rr = FS().realpathSync(r);
+                return canon === rr || canon.startsWith(rr + "/");
+              } catch { return false; }
+            });
+            if (!ok) return 4n;
+            storeU64(out, fmtHandle(canon));
+            return 0n;
+          } catch (e) { return errCode(e); }
+        },
+        sa_std_fs_read_link(ptr, len, out) {
+          storeU64(out, 0n);
+          try {
+            storeU64(out, fmtHandle(FS().readlinkSync(pathOf(ptr, len))));
+            return 0n;
+          } catch (e) { return errCode(e); }
+        },
+      };
+    })(),
+
   };
 }

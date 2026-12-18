@@ -27,7 +27,7 @@ export function makeNetEnv(H) {
   // H: { memBytes, memStr, hostAlloc, storeU64, storeU32, loadU64,
   //      allocHandle, callEntry, sleepMs }
   const { memBytes, memStr, hostAlloc, storeU64, storeU32, allocHandle,
-          callEntry, sleepMs, probeAlloc, packSettings } = H;
+          callEntry, sleepMs, probeAlloc, packSettings, fsFiles, FS } = H;
   const intern = (buf) => hostAlloc(Buffer.isBuffer(buf) ? buf : Buffer.from(buf, "utf8"));
   const storePtrLen = (ptrOut, lenOut, buf) => {
     storeU64(ptrOut, intern(buf));
@@ -2596,15 +2596,38 @@ export function makeNetEnv(H) {
       storeOut(outHandle, h);
       return 0n;
     },
-    // interp needs an fs file handle; the wasm host has no fs file
-    // handle surface, so this validates in interp order and
-    // returns 2 (documented divergence, never a fake send).
+    // unit 39: real send_file over the shared fs handle registry;
+    // interp order: outSent null -> 1, zero outs, bad stream/file
+    // -> 2, else stream count bytes from offset (file position
+    // restored), sent/nextOffset written on every finish.
     sa_std_net_tcp_stream_send_file(stream, file, offset, count,
                                     outSent, outNextOffset) {
       if (outSent === 0n) return 1n;
       storeU64(outSent, 0n);
       if (outNextOffset !== 0n) storeU64(outNextOffset, BigInt(offset));
-      return 2n;
+      const s = streams.get(Number(stream));
+      const f = fsFiles?.get(Number(file));
+      if (!s || s.rawFd !== undefined || !f) return 2n;
+      let sent = 0n;
+      const finish = (code) => {
+        storeU64(outSent, sent);
+        if (outNextOffset !== 0n)
+          storeU64(outNextOffset, BigInt(offset) + sent);
+        return code;
+      };
+      try {
+        while (sent < BigInt(count)) {
+          const want = Number(BigInt(count) - sent > 8192n
+            ? 8192n : BigInt(count) - sent);
+          const buf = Buffer.alloc(want);
+          const n = FS().readSync(f.fd, buf, 0, want,
+                                  Number(BigInt(offset) + sent));
+          if (n === 0) break;
+          streamWriteAll(s.id, buf.subarray(0, n));
+          sent += BigInt(n);
+        }
+        return finish(0n);
+      } catch { return finish(6n); }
     },
   });
   // ---- 9d: udp + sockopt passthrough + raw_socket ----

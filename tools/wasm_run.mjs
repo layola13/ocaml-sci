@@ -15,6 +15,11 @@ const require = createRequire(import.meta.url);
 let zlib = null, osMod = null;
 const Z = () => (zlib ??= require("node:zlib"));
 const OS = () => (osMod ??= require("node:os"));
+let fsMod = null;
+const FS = () => (fsMod ??= require("node:fs"));
+// unit 39: fs file handle registry, core-owned so the ext fs
+// family and the net host send_file share handles
+const fsFiles = new Map(); // handle -> {fd, path}
 
 const path = process.argv[2];
 let entry = "main";
@@ -224,7 +229,7 @@ const loadExt = () => {
   const H = {
     memBytes, memStr, hostAlloc, storeU64, storeU32, loadU64, loadU32,
     writeOut, callEntry, sleepMs, fmtHandle, hostMalloc, handles,
-    allocHandle: () => nextHandle++, env, Z, OS,
+    allocHandle: () => nextHandle++, env, Z, OS, FS, fsFiles,
     getMemory: () => memory,
   };
   Object.assign(envTarget, makeExtEnv(H));
@@ -277,6 +282,7 @@ const loadNet = () => {
     writeMem: (ptr, buf) =>
       new Uint8Array(memory.buffer).set(buf, Number(ptr)),
     stdoutWrite: (text) => process.stdout.write(text),
+    fsFiles, FS,
   }));
 };
 const NET_NAME = /^(sa_http_|sa_net_|sa_netx_|sa_std_(?!compress_|multipart_))/;
