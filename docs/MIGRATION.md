@@ -902,7 +902,8 @@ a k b k c k d k e k f k g k h k i k j k l k (m k n)），
 组合；? 参数按书写顺序绑定（含括号内，未绑定/NaN
 第十三条件三值逻辑同前）；SELECT（ORDER BY 十一键/
 LIMIT/OFFSET/GROUP BY 八列/HAVING 十一条件/DISTINCT
-组合）、UPDATE、DELETE 全支持。第十四条件、第二对
+组合）、UPDATE、DELETE 全支持。第十四条件
+（当时，单元 65 起十四条件）、第二对
 括号、嵌套括号、括号内单条件/三条件、括号无外侧
 条件、未闭合括号、未知列（任一条件）均
 prepare/query/exec 报错 1 且 out 槽清零；ASM 第十三
@@ -925,6 +926,39 @@ ASM 第十二条件区落 scratch 69400、conn11 在 69496、
 having12_cells 落 69504（pseudo-item sel_n+11，至
 71040），parser scratch 69632 扩至 71680，既有布局
 不动）、
+sqlite 十四条件 WHERE（单元 65，interp 与 ASM 同语义：
+WHERE 至多十四条件，条件形全套（比较、IS [NOT] 值/NULL、
+[NOT] BETWEEN/IN/LIKE/GLOB，第十四条件同形），同连接符
+十四 AND/十四 OR 与混合 AND/OR 均支持，混合按 SQLite
+优先级 AND 高于 OR（OR 的 AND 组，第十四条件为枢纽的
+判别形测试钉死、与左到右求值不同）；单层括号可组
+三至十四条件中任意相邻两条件（十四条件十三种位置
+(a k b) k c k d k e k f k g k h k i k j k l k m k n k o、
+a k (b k c) k d k e k f k g k h k i k j k l k m k n k o、
+a k b k (c k d) k e k f k g k h k i k j k l k m k n k o、
+a k b k c k (d k e) k f k g k h k i k j k l k m k n k o、
+a k b k c k d k (e k f) k g k h k i k j k l k m k n k o、
+a k b k c k d k e k (f k g) k h k i k j k l k m k n k o、
+a k b k c k d k e k f k (g k h) k i k j k l k m k n k o、
+a k b k c k d k e k f k g k (h k i) k j k l k m k n k o、
+a k b k c k d k e k f k g k h k (i k j) k l k m k n k o、
+a k b k c k d k e k f k g k h k i k (j k l) k m k n k o、
+a k b k c k d k e k f k g k h k i k j k (l k m) k n k o、
+a k b k c k d k e k f k g k h k i k j k l k (m k n) k o、
+a k b k c k d k e k f k g k h k i k j k l k m k (n k o)），
+分组覆盖优先、余下条件与组作一个原子按同一优先级
+组合；? 参数按书写顺序绑定（含括号内，未绑定/NaN
+第十四条件三值逻辑同前）；SELECT（ORDER BY 十一键/
+LIMIT/OFFSET/GROUP BY 八列/HAVING/DISTINCT
+组合；十四条件加 HAVING 十二条件最短形亦超 SQL
+255B 上限，组合测试取 HAVING 十条件）、UPDATE、
+DELETE 全支持。第十五条件、第二对
+括号、嵌套括号、括号内单条件/三条件、括号无外侧
+条件、未闭合括号、未知列（任一条件）均
+prepare/query/exec 报错 1 且 out 槽清零；ASM 第十四
+条件区落 scratch 71040 起（flag/col/name/val/op/val2/
+in_vals/in_n/like tokens），conn13 在 71640，至 71648、
+71680 内余 32、无需扩 scratch，既有布局不动）、
 sys 文件内在函数与 sa_std_read.
 sa_std 声明 extern 已全覆盖；剩余工作为语料回归、边界加固与性能。
 
