@@ -2056,6 +2056,66 @@ export function makeExtEnv(H) {
             },
           };
         })(),
+        // unit 86b: sa_fs_chroot + sa_fs_fchown; interp
+        // Unix.chroot / Unix.fchown (absent handle -> 2,
+        // -1 for absent uid/gid flags, fs_err_code map).
+        // Node has no chrootSync; chroot is attempted in
+        // a python3 ctypes child (mkfifo route) so the
+        // host process root never changes -- a successful
+        // chroot therefore does not affect later host fs
+        // ops, unlike interp which chroots itself
+        // (disclosed fork; return codes mirror). No
+        // python3 -> 6. fchownSync accepts -1.
+        ...(() => {
+          const pathArg = (ptr, len) => {
+            const n = Number(BigInt.asIntN(63, BigInt(len)));
+            if (ptr === 0n && n > 0) throw { code: "EFAULT_HOST" };
+            return n <= 0 ? "" : memStr(ptr, len);
+          };
+          const errCode = (e) => { noteErrno(e); return ({
+            ENOENT: 3n, EACCES: 4n, EPERM: 4n, EINVAL: 1n,
+            EFAULT: 1n, EBADF: 2n, ENOMEM: 5n, EEXIST: 6n,
+          }[e?.code] ?? 6n); };
+          const errnoName = { 1: "EPERM", 2: "ENOENT",
+            9: "EBADF", 12: "ENOMEM", 13: "EACCES",
+            14: "EFAULT", 17: "EEXIST", 20: "ENOTDIR",
+            22: "EINVAL", 36: "ENAMETOOLONG", 40: "ELOOP" };
+          const errnoCode = (e) => {
+            if (errnoName[e]) noteErrno({ code: errnoName[e] });
+            return ({ 2: 3n, 13: 4n, 1: 4n, 22: 1n, 14: 1n,
+              9: 2n, 12: 5n, 17: 6n }[e] ?? 6n);
+          };
+          return {
+            sa_fs_chroot(ptr, len) {
+              try {
+                const path = pathArg(ptr, len);
+                const r = CP().spawnSync("python3", ["-c",
+                  "import ctypes,sys;" +
+                  "libc=ctypes.CDLL(None,use_errno=True);" +
+                  "rc=libc.chroot(sys.argv[1].encode());" +
+                  "sys.exit(0 if rc==0 else ctypes.get_errno())",
+                  path], { encoding: "utf8" });
+                if (r.error || r.status === null) return 6n;
+                return r.status === 0 ? 0n : errnoCode(r.status);
+              } catch (e) {
+                return e?.code === "EFAULT_HOST" ? 6n : errCode(e);
+              }
+            },
+            sa_fs_fchown(h, uid, gid, hasUid, hasGid) {
+              const f = fsFiles.get(
+                Number(BigInt.asIntN(63, BigInt(h))));
+              if (!f) return 2n;
+              try {
+                FS().fchownSync(f.fd,
+                  BigInt(hasUid) !== 0n
+                    ? Number(BigInt.asIntN(63, BigInt(uid))) : -1,
+                  BigInt(hasGid) !== 0n
+                    ? Number(BigInt.asIntN(63, BigInt(gid))) : -1);
+                return 0n;
+              } catch (e) { return errCode(e); }
+            },
+          };
+        })(),
         // unit 69c: sa_idmap_set family (+ new/free: the
         // whole idmap family was unregistered and set/get
         // are unusable without new). Interp: handle 0 -> 1,
