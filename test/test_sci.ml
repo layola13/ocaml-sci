@@ -95350,6 +95350,17 @@ L_N:
     call @sa_print_bytes(&ERR_MSG, 4)
     return 1
 |}) 0 "ok\n";
+  let fixed_out_c =
+    emit_src
+      (prelude
+       ^ "@extern sa_time_parse_iso(&iso: ptr, len: u64, &out_ms: ptr) -> i32\n\
+          @const ISO = utf8:\"2025-01-01T00:00:00Z\"\n\
+          @main() -> i32:\nL_E:\n    slot = alloc 8\n\
+          \    r = call @sa_time_parse_iso(&ISO, 20, &slot)\n\
+          \    !r\n    !slot\n    return 0\n")
+  in
+  check "emit_c fixed-size out slot guard"
+    (contains fixed_out_c "sa_cx_slot64");
   check "emit_c merge zext diff bits fails loudly"
     (emit_fails
        "@f(c: i64) -> i64:\nL_E:\n    p = alloc 8\n\
