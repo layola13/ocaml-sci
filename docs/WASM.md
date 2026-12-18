@@ -398,6 +398,20 @@ write_node/field_node pretty 真写。example 95
 1942/1942，test_wasm 76/76。详见
 RESULT-WASM-UNIT44.md。
 
+单元 45 完整度续：sa_std_ws 族 17 名全清。
+纯面 accept_key/frame_parse/unmask/frame_build
+[_unmasked]/supported/status/buffer 入 pure 宿主
+（PURE_NAME 路由，只用纯面不起 bridge），字节级
+镜像 interp（cap/短帧回 9、null mask 出 unmasked
+帧）；client connect/add_ca/send/ping/recv/close
+入 net 宿主复用 wsConnect/wsH，码 -22/-5 镜像
+interp，recv probe buffer（fam ws_client）+
+ping 自动 pong + close 帧 op8，wss 经 bridge
+verifyTls 校验（系统根+全局 CA）。ws_frame 39
+检查、ws_client 29 检查（对 ws_echo_server）
+双路字节等。缺口 578→561。普查仍 1942/1942，
+test_wasm 76/76。详见 RESULT-WASM-UNIT45.md。
+
 ```bash
 dune build -j 2
 ./_build/default/test/test_wasm.exe          # 结构测试 76 项
