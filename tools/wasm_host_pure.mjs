@@ -6897,5 +6897,74 @@ export function makePureEnv(H) {
     } catch { return 0n; }
   };
   Object.assign(env, { sa_hexdec: hexdec, sa_hexdec_simd: hexdec });
+  // ---- base64url pair (unit 79c; interp order: len<0 or
+  // null data -> 1, out_len null -> 1, out_len stored
+  // before unsigned cap -> 9 and out null -> 1; encode
+  // unpadded; decode strips all trailing '=', len%4=1
+  // -> 1 with out_len untouched, group-wise decode
+  // writes the valid prefix before a bad group -> 1) ----
+  const B64URL_TBL =
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+  const b64urlVal = (c) =>
+    c >= 65 && c <= 90 ? c - 65 :
+    c >= 97 && c <= 122 ? c - 71 :
+    c >= 48 && c <= 57 ? c + 4 :
+    c === 45 ? 62 : c === 95 ? 63 : -1;
+  Object.assign(env, {
+    sa_base64url_encode: (data, dlen, out, cap, outLen) => {
+      const n = suI63(dlen);
+      if (n < 0 || (n > 0 && BigInt(data) === 0n)) return 1n;
+      if (BigInt(outLen) === 0n) return 1n;
+      try {
+        const buf = n === 0 ? Buffer.alloc(0) : memBytes(data, BigInt(n));
+        let enc = "";
+        for (let i = 0; i < buf.length; i += 3) {
+          const rem = buf.length - i;
+          const b0 = buf[i], b1 = rem > 1 ? buf[i + 1] : 0,
+                b2 = rem > 2 ? buf[i + 2] : 0;
+          enc += B64URL_TBL[b0 >> 2] +
+                 B64URL_TBL[((b0 & 3) << 4) | (b1 >> 4)];
+          if (rem > 1) enc += B64URL_TBL[((b1 & 15) << 2) | (b2 >> 6)];
+          if (rem > 2) enc += B64URL_TBL[b2 & 63];
+        }
+        storeU64(outLen, BigInt(enc.length));
+        if (BigInt(enc.length) > BigInt.asUintN(64, BigInt(cap)))
+          return 9n;
+        if (BigInt(out) === 0n) return 1n;
+        writeMem(out, Buffer.from(enc, "latin1"));
+        return 0n;
+      } catch { return 1n; }
+    },
+    sa_base64url_decode: (data, dlen, out, cap, outLen) => {
+      const n0 = suI63(dlen);
+      if (n0 < 0 || (n0 > 0 && BigInt(data) === 0n)) return 1n;
+      try {
+        let buf = n0 === 0 ? Buffer.alloc(0) : memBytes(data, BigInt(n0));
+        let end = buf.length;
+        while (end > 0 && buf[end - 1] === 61) end--;
+        buf = buf.subarray(0, end);
+        if (BigInt(outLen) === 0n) return 1n;
+        if (buf.length % 4 === 1) return 1n;
+        const need = Math.floor(buf.length / 4) * 3 +
+          (buf.length % 4 === 2 ? 1 : buf.length % 4 === 3 ? 2 : 0);
+        storeU64(outLen, BigInt(need));
+        if (BigInt(need) > BigInt.asUintN(64, BigInt(cap))) return 9n;
+        if (BigInt(out) === 0n) return 1n;
+        const bytes = [];
+        let bad = false;
+        for (let i = 0; i < buf.length && !bad; i += 4) {
+          const take = Math.min(4, buf.length - i);
+          const v = [];
+          for (let j = 0; j < take; j++) v.push(b64urlVal(buf[i + j]));
+          if (v.some((x) => x < 0)) { bad = true; break; }
+          bytes.push((v[0] << 2) | (v[1] >> 4));
+          if (take > 2) bytes.push(((v[1] & 15) << 4) | (v[2] >> 2));
+          if (take > 3) bytes.push(((v[2] & 3) << 6) | v[3]);
+        }
+        if (bytes.length > 0) writeMem(out, Buffer.from(bytes));
+        return bad ? 1n : 0n;
+      } catch { return 1n; }
+    },
+  });
   return env;
 }

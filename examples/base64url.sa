@@ -1,0 +1,264 @@
+// base64url pair (unit 79c): unpadded encode, strip
+// trailing '=', len%4=1 untouched out_len, prefix write.
+@extern sa_base64url_encode(data: ptr, len: u64, out: ptr, cap: u64, out_len: ptr) -> i64
+@extern sa_base64url_decode(data: ptr, len: u64, out: ptr, cap: u64, out_len: ptr) -> i64
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@const MAN = hex:\x4d\x61\x6e
+@const MA = hex:\x4d\x61
+@const M = hex:\x4d
+@const FBFF = hex:\xfb\xff
+@const E_MAN = hex:\x54\x57\x46\x75
+@const E_MA = hex:\x54\x57\x45
+@const E_M = hex:\x54\x51
+@const E_MPAD = hex:\x54\x51\x3d\x3d
+@const E_MPAD4 = hex:\x54\x51\x3d\x3d\x3d\x3d
+@const E_FB = hex:\x2d\x5f\x38
+@const E_T = hex:\x54
+@const E_BAD2 = hex:\x54\x57\x46\x75\x23\x23\x23\x23
+@const E_BAD = hex:\x23\x23\x23\x23
+@const E_PLUS = hex:\x2b\x2f\x38
+@const E_EQ = hex:\x3d\x3d\x3d\x3d
+@const EMPTY = hex:
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkb(p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@main() -> i32:
+L_ENTRY:
+    cnt = 0
+    neg1 = sub 0, 1
+    nullp = 0 as ptr
+    out = alloc 64
+    lenp = alloc 8
+    r = call @sa_base64url_encode(&MAN, 3, out, 64, lenp)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = load lenp+0 as u64
+    c = call @chk(r, 4)
+    cnt = add cnt, c
+    c = call @chkb(out, 0, 84)
+    cnt = add cnt, c
+    c = call @chkb(out, 1, 87)
+    cnt = add cnt, c
+    c = call @chkb(out, 2, 70)
+    cnt = add cnt, c
+    c = call @chkb(out, 3, 117)
+    cnt = add cnt, c
+    r = call @sa_base64url_encode(&MA, 2, out, 64, lenp)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = load lenp+0 as u64
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    c = call @chkb(out, 0, 84)
+    cnt = add cnt, c
+    c = call @chkb(out, 1, 87)
+    cnt = add cnt, c
+    c = call @chkb(out, 2, 69)
+    cnt = add cnt, c
+    r = call @sa_base64url_encode(&M, 1, out, 64, lenp)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = load lenp+0 as u64
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    c = call @chkb(out, 0, 84)
+    cnt = add cnt, c
+    c = call @chkb(out, 1, 81)
+    cnt = add cnt, c
+    r = call @sa_base64url_encode(&EMPTY, 0, out, 64, lenp)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = load lenp+0 as u64
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_base64url_encode(&FBFF, 2, out, 64, lenp)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = load lenp+0 as u64
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    c = call @chkb(out, 0, 45)
+    cnt = add cnt, c
+    c = call @chkb(out, 1, 95)
+    cnt = add cnt, c
+    c = call @chkb(out, 2, 56)
+    cnt = add cnt, c
+    r = call @sa_base64url_encode(&MAN, 3, out, 3, lenp)
+    c = call @chk(r, 9)
+    cnt = add cnt, c
+    r = load lenp+0 as u64
+    c = call @chk(r, 4)
+    cnt = add cnt, c
+    r = call @sa_base64url_encode(&MAN, 3, out, neg1, lenp)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = load lenp+0 as u64
+    c = call @chk(r, 4)
+    cnt = add cnt, c
+    r = call @sa_base64url_encode(&MAN, 3, nullp, 64, lenp)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    r = load lenp+0 as u64
+    c = call @chk(r, 4)
+    cnt = add cnt, c
+    r = call @sa_base64url_encode(&MAN, 3, out, 64, nullp)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    r = call @sa_base64url_encode(nullp, 3, out, 64, lenp)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    r = call @sa_base64url_encode(&MAN, neg1, out, 64, lenp)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    r = call @sa_base64url_encode(nullp, 0, out, 64, lenp)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = load lenp+0 as u64
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_base64url_decode(&E_MAN, 4, out, 64, lenp)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = load lenp+0 as u64
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    c = call @chkb(out, 0, 77)
+    cnt = add cnt, c
+    c = call @chkb(out, 1, 97)
+    cnt = add cnt, c
+    c = call @chkb(out, 2, 110)
+    cnt = add cnt, c
+    r = call @sa_base64url_decode(&E_MA, 3, out, 64, lenp)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = load lenp+0 as u64
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    c = call @chkb(out, 0, 77)
+    cnt = add cnt, c
+    c = call @chkb(out, 1, 97)
+    cnt = add cnt, c
+    r = call @sa_base64url_decode(&E_M, 2, out, 64, lenp)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = load lenp+0 as u64
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    c = call @chkb(out, 0, 77)
+    cnt = add cnt, c
+    r = call @sa_base64url_decode(&E_MPAD, 4, out, 64, lenp)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = load lenp+0 as u64
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    c = call @chkb(out, 0, 77)
+    cnt = add cnt, c
+    r = call @sa_base64url_decode(&E_MPAD4, 6, out, 64, lenp)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = load lenp+0 as u64
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    r = call @sa_base64url_decode(&E_FB, 3, out, 64, lenp)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = load lenp+0 as u64
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    c = call @chkb(out, 0, 251)
+    cnt = add cnt, c
+    c = call @chkb(out, 1, 255)
+    cnt = add cnt, c
+    store lenp+0, 777 as u64
+    r = call @sa_base64url_decode(&E_T, 1, out, 64, lenp)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    r = load lenp+0 as u64
+    c = call @chk(r, 777)
+    cnt = add cnt, c
+    r = call @sa_base64url_decode(&E_BAD2, 8, out, 64, lenp)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    r = load lenp+0 as u64
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    c = call @chkb(out, 0, 77)
+    cnt = add cnt, c
+    c = call @chkb(out, 1, 97)
+    cnt = add cnt, c
+    c = call @chkb(out, 2, 110)
+    cnt = add cnt, c
+    store out+0, 238 as u8
+    r = call @sa_base64url_decode(&E_BAD, 4, out, 64, lenp)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    r = load lenp+0 as u64
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    c = call @chkb(out, 0, 238)
+    cnt = add cnt, c
+    r = call @sa_base64url_decode(&E_PLUS, 3, out, 64, lenp)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    r = load lenp+0 as u64
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    r = call @sa_base64url_decode(&E_MAN, 4, out, 2, lenp)
+    c = call @chk(r, 9)
+    cnt = add cnt, c
+    r = load lenp+0 as u64
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    r = call @sa_base64url_decode(&E_MAN, 4, nullp, 64, lenp)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    r = load lenp+0 as u64
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    r = call @sa_base64url_decode(&E_MAN, 4, out, 64, nullp)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    r = call @sa_base64url_decode(nullp, 4, out, 64, lenp)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    r = call @sa_base64url_decode(&E_MAN, neg1, out, 64, lenp)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    r = call @sa_base64url_decode(&EMPTY, 0, out, 64, lenp)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = load lenp+0 as u64
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_base64url_decode(&E_EQ, 4, out, 64, lenp)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = load lenp+0 as u64
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    done = eq cnt, 77
+    br done -> L_OK, L_ERR
+L_OK:
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
