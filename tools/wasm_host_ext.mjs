@@ -608,6 +608,56 @@ export function makeExtEnv(H) {
         return BigInt(h);
       } catch { return 0n; }
     },
+    // deno btoa/atob (unit 82c; interp fmt_new handles).
+    // btoa: standard padded base64 of raw bytes. atob:
+    // interp base64_decode_exn -- length must be a multiple
+    // of 4, '=' only in group positions 2/3 (any group, so
+    // "AB=C" -> [b0, v3] and mid-string padding emits short
+    // groups), invalid -> handle 0. len <= 0 reads empty;
+    // null/bad ptr len > 0 throws (interp Runtime_error
+    // uncaught in both arms, crash mirror).
+    sa_deno_btoa(ptr, len) {
+      const n = Number(BigInt.asIntN(63, BigInt(len)));
+      let data = Buffer.alloc(0);
+      if (n > 0) {
+        if (BigInt(ptr) === 0n) throw new Error("null ptr");
+        data = Buffer.from(memBytes(ptr, BigInt(n)));
+      }
+      const h = allocHandle();
+      handles.set(h, Buffer.from(data.toString("base64"), "utf8"));
+      return BigInt(h);
+    },
+    sa_deno_atob(ptr, len) {
+      const n = Number(BigInt.asIntN(63, BigInt(len)));
+      let data = Buffer.alloc(0);
+      if (n > 0) {
+        if (BigInt(ptr) === 0n) throw new Error("null ptr");
+        data = Buffer.from(memBytes(ptr, BigInt(n)));
+      }
+      const val = (c) => {
+        if (c >= 65 && c <= 90) return c - 65;
+        if (c >= 97 && c <= 122) return c - 71;
+        if (c >= 48 && c <= 57) return c + 4;
+        if (c === 43) return 62;
+        if (c === 47) return 63;
+        return -1;
+      };
+      if (data.length % 4 !== 0) return 0n;
+      const out = [];
+      for (let i = 0; i < data.length; i += 4) {
+        const v0 = val(data[i]), v1 = val(data[i + 1]);
+        const c2 = data[i + 2], c3 = data[i + 3];
+        const v2 = c2 === 61 ? 0 : val(c2);
+        const v3 = c3 === 61 ? 0 : val(c3);
+        if (v0 < 0 || v1 < 0 || v2 < 0 || v3 < 0) return 0n;
+        out.push((v0 << 2) | (v1 >> 4));
+        if (c2 !== 61) out.push(((v1 & 15) << 4) | (v2 >> 2));
+        if (c3 !== 61) out.push(((v2 & 3) << 6) | v3);
+      }
+      const h = allocHandle();
+      handles.set(h, Buffer.from(out));
+      return BigInt(h);
+    },
     // time family (unit 57a; handles share the fmt table as in
     // interp fmt_buffers, so fmt_buffer_* reads time handles too)
     sa_time_get_full_year: (ms) => civilParts(ms)[0],
