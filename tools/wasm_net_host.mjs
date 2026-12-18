@@ -5243,6 +5243,369 @@ export function makeNetEnv(H) {
     },
   });
 
+  // unit 51b: query + result set (text rows; binary rows in 51c
+  // execute share myReadResult/myDecodeBinary)
+  const myLenenc = (s, pos) => {
+    if (pos >= s.length) throw MY_PROTO;
+    const b = s[pos];
+    if (b < 0xfb) return [BigInt(b), pos + 1, false];
+    if (b === 0xfb) return [0n, pos + 1, true];
+    if (b === 0xfc) {
+      if (pos + 3 > s.length) throw MY_PROTO;
+      return [BigInt(s.readUInt16LE(pos + 1)), pos + 3, false];
+    }
+    if (b === 0xfd) {
+      if (pos + 4 > s.length) throw MY_PROTO;
+      return [BigInt(s.readUIntLE(pos + 1, 3)), pos + 4, false];
+    }
+    if (pos + 9 > s.length) throw MY_PROTO;
+    return [s.readBigUInt64LE(pos + 1), pos + 9, false];
+  };
+  const myLenencBytes = (s, pos) => {
+    const [n, np, isNull] = myLenenc(s, pos);
+    if (isNull) throw MY_PROTO;
+    const len = myInt(n);
+    if (len < 0 || np + len > s.length) throw MY_PROTO;
+    return [s.subarray(np, np + len), np + len];
+  };
+  const myPutLenenc = (v) => {
+    // v: BigInt (bind byte length in 51c)
+    if (v < 251n) return Buffer.from([Number(v)]);
+    if (v < 65536n) {
+      const b = Buffer.alloc(3);
+      b[0] = 0xfc; b.writeUInt16LE(Number(v), 1);
+      return b;
+    }
+    if (v < 16777216n) {
+      const b = Buffer.alloc(4);
+      b[0] = 0xfd; b.writeUIntLE(Number(v), 1, 3);
+      return b;
+    }
+    const b = Buffer.alloc(9);
+    b[0] = 0xfe; b.writeBigUInt64LE(BigInt.asUintN(64, v), 1);
+    return b;
+  };
+  const myIsEof = (p) => p.length >= 1 && p[0] === 0xfe && p.length < 9;
+  const myParseOk = (p) => {
+    if (p.length === 0 || p[0] !== 0x00) throw MY_PROTO;
+    const [affected, pos1] = myLenenc(p, 1);
+    const [insertId, pos] = myLenenc(p, pos1);
+    const [status, warnings] = p.length - pos >= 4
+      ? [p.readUInt16LE(pos), p.readUInt16LE(pos + 2)] : [0, 0];
+    return [affected, insertId, status, warnings];
+  };
+  const myParseColumn = (p) => {
+    let pos = 0;
+    const skip = () => { pos = myLenencBytes(p, pos)[1]; };
+    skip(); skip(); skip(); skip();
+    const [name, np] = myLenencBytes(p, pos);
+    pos = np;
+    skip();
+    pos = myLenenc(p, pos)[1];
+    if (pos + 12 > p.length) throw MY_PROTO;
+    return [name, p[pos + 6], p.readUInt16LE(pos + 7)];
+  };
+  // OCaml Printf "%.17g"
+  const myFmtG17 = (f) => {
+    if (Number.isNaN(f)) return "nan";
+    if (!Number.isFinite(f)) return f > 0 ? "inf" : "-inf";
+    if (f === 0) return Object.is(f, -0) ? "-0" : "0";
+    const sign = f < 0 ? "-" : "";
+    const [mant, expS] = Math.abs(f).toExponential(16).split("e");
+    const exp = Number(expS);
+    let digits = mant.replace(".", "").replace(/0+$/, "");
+    if (digits === "") digits = "0";
+    if (exp < -4 || exp >= 17) {
+      const frac = digits.length > 1 ? "." + digits.slice(1) : "";
+      const es = (exp < 0 ? "-" : "+") +
+        String(Math.abs(exp)).padStart(2, "0");
+      return `${sign}${digits[0]}${frac}e${es}`;
+    }
+    if (exp >= digits.length - 1)
+      return sign + digits + "0".repeat(exp - digits.length + 1);
+    if (exp >= 0)
+      return `${sign}${digits.slice(0, exp + 1)}.${digits.slice(exp + 1)}`;
+    return `${sign}0.${"0".repeat(-exp - 1)}${digits}`;
+  };
+  const myDecodeBinary = (col, p, pos) => {
+    const [, typeCode, flags] = col;
+    const unsigned = (flags & 0x20) !== 0;
+    const take = (n) => {
+      if (pos + n > p.length) throw MY_PROTO;
+      return p.subarray(pos, pos + n);
+    };
+    const le = (n) => {
+      const s = take(n);
+      let v = 0n;
+      for (let i = n - 1; i >= 0; i--) v = (v << 8n) | BigInt(s[i]);
+      return v;
+    };
+    const fmtInt = (bits) => {
+      let v = le(bits / 8);
+      if (!unsigned) v = BigInt.asIntN(bits, v);
+      // interp Int64.to_string: unsigned 64 wraps signed
+      return [BigInt.asIntN(64, v).toString(), pos + bits / 8];
+    };
+    const fracTrim = (micros) => {
+      if (micros === 0) return "";
+      let s = "." + String(micros).padStart(6, "0");
+      while (s.length > 1 && s.endsWith("0")) s = s.slice(0, -1);
+      return s;
+    };
+    const pad = (n, w) => String(n).padStart(w, "0");
+    switch (typeCode) {
+      case 1: return fmtInt(8);
+      case 2: return fmtInt(16);
+      case 13: return [le(2).toString(), pos + 2];
+      case 3: case 9: return fmtInt(32);
+      case 8: return fmtInt(64);
+      case 4: {
+        const v = le(4);
+        const buf = Buffer.alloc(4);
+        buf.writeUInt32LE(Number(v));
+        return [myFmtG17(buf.readFloatLE(0)), pos + 4];
+      }
+      case 5: {
+        const buf = Buffer.alloc(8);
+        buf.writeBigUInt64LE(le(8));
+        return [myFmtG17(buf.readDoubleLE(0)), pos + 8];
+      }
+      case 10: {
+        if (pos >= p.length) throw MY_PROTO;
+        const n = p[pos], b = take(1 + n);
+        if (n === 0) return ["0000-00-00", pos + 1];
+        if (n < 4) throw MY_PROTO;
+        return [`${pad(b.readUInt16LE(1), 4)}-${pad(b[3], 2)}-${pad(b[4], 2)}`,
+                pos + 1 + n];
+      }
+      case 12: case 7: {
+        if (pos >= p.length) throw MY_PROTO;
+        const n = p[pos], b = take(1 + n);
+        if (n === 0) return ["0000-00-00 00:00:00", pos + 1];
+        if (n < 4) throw MY_PROTO;
+        const year = b.readUInt16LE(1);
+        if (n < 7)
+          return [`${pad(year, 4)}-${pad(b[3], 2)}-${pad(b[4], 2)} 00:00:00`,
+                  pos + 1 + n];
+        const micros = n >= 11 ? b.readUInt32LE(8) : 0;
+        return [`${pad(year, 4)}-${pad(b[3], 2)}-${pad(b[4], 2)} ` +
+                `${pad(b[5], 2)}:${pad(b[6], 2)}:${pad(b[7], 2)}` +
+                fracTrim(micros), pos + 1 + n];
+      }
+      case 11: {
+        if (pos >= p.length) throw MY_PROTO;
+        const n = p[pos], b = take(1 + n);
+        if (n === 0) return ["00:00:00", pos + 1];
+        if (n < 8) throw MY_PROTO;
+        const days = b.readUInt32LE(2);
+        const hours = days * 24 + b[6];
+        const micros = n >= 12 ? b.readUInt32LE(9) : 0;
+        return [`${b[1] !== 0 ? "-" : ""}${hours}:${pad(b[7], 2)}:` +
+                `${pad(b[8], 2)}${fracTrim(micros)}`, pos + 1 + n];
+      }
+      default: {
+        const [v, np] = myLenencBytes(p, pos);
+        return [v, np];
+      }
+    }
+  };
+  const myReadResult = (c, first, binaryRows) => {
+    if (first.length === 0) throw MY_PROTO;
+    if (first[0] === 0xff) {
+      myRecordError(c, first);
+      throw MY_SERVER;
+    }
+    const r = { conn: 0, cols: [], rows: [], cursor: 0, hasSet: false,
+                affected: 0n, insert: 0n, warnings: 0, status: 0 };
+    if (first[0] === 0x00) {
+      const [affected, insertId, status, warnings] = myParseOk(first);
+      r.affected = affected;
+      r.insert = insertId;
+      r.status = status;
+      r.warnings = warnings;
+      c.status = status;
+      return r;
+    }
+    if (first[0] === 0xfb) {
+      c.dead = true;
+      throw MY_UNSUPPORTED;
+    }
+    const [colCountV, , isNull] = myLenenc(first, 0);
+    if (isNull) throw MY_PROTO;
+    const colCount = myInt(colCountV);
+    if (colCount < 0 || colCount > 4096) throw MY_PROTO;
+    r.hasSet = true;
+    for (let i = 0; i < colCount; i++) {
+      const pkt = myReadPacket(c);
+      if (pkt.length > 0 && pkt[0] === 0xff) {
+        myRecordError(c, pkt);
+        throw MY_SERVER;
+      }
+      r.cols.push(myParseColumn(pkt));
+    }
+    {
+      const pkt = myReadPacket(c);
+      if (pkt.length > 0 && pkt[0] === 0xff) {
+        myRecordError(c, pkt);
+        throw MY_SERVER;
+      }
+      if (!myIsEof(pkt)) throw MY_PROTO;
+    }
+    for (;;) {
+      const pkt = myReadPacket(c);
+      if (pkt.length === 0) throw MY_PROTO;
+      if (pkt[0] === 0xff) {
+        myRecordError(c, pkt);
+        throw MY_SERVER;
+      }
+      if (myIsEof(pkt)) {
+        if (pkt.length >= 5) {
+          r.warnings = pkt.readUInt16LE(1);
+          r.status = pkt.readUInt16LE(3);
+          c.status = r.status;
+        }
+        break;
+      }
+      let row;
+      if (binaryRows) {
+        if (pkt[0] !== 0x00) throw MY_PROTO;
+        const bitmapLen = Math.floor((colCount + 7 + 2) / 8);
+        if (pkt.length < 1 + bitmapLen) throw MY_PROTO;
+        let pos = 1 + bitmapLen;
+        row = r.cols.map((col, i) => {
+          const bitpos = i + 2;
+          const isNull =
+            ((pkt[1 + Math.floor(bitpos / 8)] >> (bitpos % 8)) & 1) === 1;
+          if (isNull) return null;
+          const [v, np] = myDecodeBinary(col, pkt, pos);
+          pos = np;
+          return Buffer.isBuffer(v) ? v : Buffer.from(v, "utf8");
+        });
+      } else {
+        let pos = 0;
+        row = Array.from({ length: colCount }, () => {
+          const [n, np, isNull] = myLenenc(pkt, pos);
+          pos = np;
+          if (isNull) return null;
+          const len = myInt(n);
+          if (len < 0 || pos + len > pkt.length) throw MY_PROTO;
+          const v = pkt.subarray(pos, pos + len);
+          pos += len;
+          return v;
+        });
+      }
+      r.rows.push(row);
+    }
+    return r;
+  };
+  const myRunCommand = (c, connHandle, payload, binaryRows) => {
+    myClearError(c);
+    c.seq = 0;
+    myWritePacket(c, payload);
+    const first = myReadPacket(c);
+    const r = myReadResult(c, first, binaryRows);
+    r.conn = connHandle;
+    while ((r.status & 0x0008) !== 0) {
+      const extraFirst = myReadPacket(c);
+      const extra = myReadResult(c, extraFirst, binaryRows);
+      r.status = extra.status;
+    }
+    const h = allocHandle();
+    myResults.set(h, r);
+    return h;
+  };
+  const myCmdError = (c, e) => {
+    if (e === MY_SERVER) return -101n;
+    if (e === MY_UNSUPPORTED) return -1n;
+    c.dead = true;
+    return e === MY_PROTO ? -102n : -5n;
+  };
+  Object.assign(env, {
+    sa_mysql_query(h, sptr, slen, out) {
+      if (out === 0n) return -22n;
+      storeU64(out, 0n);
+      const c = myConns.get(Number(h));
+      if (!c) return -22n;
+      if (c.dead) return -102n;
+      const sql = mySlice(sptr, slen);
+      if (!sql || sql.length === 0 || sql.includes(0)) return -22n;
+      try {
+        const rh = myRunCommand(c, Number(h),
+          Buffer.concat([Buffer.from([0x03]), sql]), false);
+        storeU64(out, BigInt(rh));
+        return 0n;
+      } catch (e) { return myCmdError(c, e); }
+    },
+    sa_mysql_result_free(h) {
+      if (!myResults.has(Number(h))) return -22n;
+      myResults.delete(Number(h));
+      return 0n;
+    },
+    sa_mysql_result_has_result_set(h) {
+      const r = myResults.get(Number(h));
+      return r && r.hasSet ? 1n : 0n;
+    },
+    sa_mysql_result_column_count(h) {
+      const r = myResults.get(Number(h));
+      return BigInt(r ? r.cols.length : 0);
+    },
+    sa_mysql_result_column_name(h, idx, ptrOut, lenOut) {
+      const r = myResults.get(Number(h));
+      if (!r) return -22n;
+      const col = r.cols[myInt(idx)];
+      if (!col) return -22n;
+      return myOutStr(col[0], ptrOut, lenOut);
+    },
+    sa_mysql_result_column_type(h, idx) {
+      const r = myResults.get(Number(h));
+      if (!r) return 0xffffffffn;
+      const col = r.cols[myInt(idx)];
+      return col ? BigInt(col[1]) : 0xffffffffn;
+    },
+    sa_mysql_result_row_count(h) {
+      const r = myResults.get(Number(h));
+      return BigInt(r ? r.rows.length : 0);
+    },
+    sa_mysql_result_next(h, out) {
+      const r = myResults.get(Number(h));
+      if (!r) return -22n;
+      if (out === 0n) return -22n;
+      if (r.cursor >= r.rows.length) return 0n;
+      storeU64(out, BigInt(r.cursor));
+      r.cursor += 1;
+      return 1n;
+    },
+    sa_mysql_result_value(h, rowV, colV, ptrOut, lenOut, nullOut) {
+      const r = myResults.get(Number(h));
+      if (!r) return -22n;
+      if (ptrOut === 0n || lenOut === 0n || nullOut === 0n) return -22n;
+      const row = r.rows[myInt(rowV)];
+      if (!row) return -22n;
+      const v = row[myInt(colV)];
+      if (v === undefined) return -22n;
+      if (v === null) {
+        storePtrLen(ptrOut, lenOut, Buffer.alloc(0));
+        storeU32(nullOut, 1);
+      } else {
+        storePtrLen(ptrOut, lenOut, v);
+        storeU32(nullOut, 0);
+      }
+      return 0n;
+    },
+    sa_mysql_affected_rows(h) {
+      const r = myResults.get(Number(h));
+      return r ? BigInt.asIntN(64, r.affected) : 0n;
+    },
+    sa_mysql_last_insert_id(h) {
+      const r = myResults.get(Number(h));
+      return r ? BigInt.asIntN(64, r.insert) : 0n;
+    },
+    sa_mysql_result_warnings(h) {
+      const r = myResults.get(Number(h));
+      return BigInt(r ? r.warnings : 0);
+    },
+  });
+
   // ---- unit 43: sa_std_ssh family (client/sftp/server) ----
   // Semantics mirror interp ssh dispatch: status 0 ok, 1 invalid,
   // 2 bad handle, 3 not found, 4 access denied, 6 io, 7 net,
