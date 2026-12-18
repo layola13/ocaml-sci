@@ -585,5 +585,80 @@ let exec args = (match args with _::k::_ -> ignore (expired k) | _ -> ()); match
        Resp.Error "ERR bit is not an integer or out of range"
      | _ -> Resp.Error "ERR bit offset is not an integer or out of range")
  | "SETBIT"::_, _ -> Resp.Error "ERR wrong number of arguments for 'setbit' command"
+ | "BITOP"::op::_, _::_::dest::keys when keys <> [] ->
+   let op = String.uppercase_ascii op in
+   if not (List.mem op ["AND";"OR";"XOR";"NOT"]) then Resp.Error "ERR syntax error"
+   else if op = "NOT" && List.length keys <> 1 then
+     Resp.Error "ERR BITOP NOT must be called with a single source key."
+   else begin
+     List.iter (fun k -> ignore (expired k)) keys;
+     if List.exists (fun k -> exists k && not (Hashtbl.mem tbl k)) keys then Resp.Error wrong
+     else
+       let vals = List.map (fun k -> match Hashtbl.find_opt tbl k with Some v -> v | None -> "") keys in
+       let maxlen = List.fold_left (fun a v -> max a (String.length v)) 0 vals in
+       if maxlen = 0 then (remove_all dest; Resp.Int 0L)
+       else
+         let byte_at v i = if i < String.length v then Char.code v.[i] else 0 in
+         let buf = Bytes.make maxlen '\000' in
+         for i = 0 to maxlen - 1 do
+           let bs = List.map (fun v -> byte_at v i) vals in
+           let r = match op, bs with
+             | "AND", _ -> List.fold_left (land) 0xff bs
+             | "OR", _ -> List.fold_left (lor) 0 bs
+             | "XOR", _ -> List.fold_left (lxor) 0 bs
+             | "NOT", [b] -> lnot b land 0xff
+             | _ -> 0 in
+           Bytes.set buf i (Char.chr r)
+         done;
+         remove_all dest;
+         Hashtbl.replace tbl dest (Bytes.to_string buf);
+         Resp.Int (Int64.of_int maxlen)
+   end
+ | "BITOP"::_, _ -> Resp.Error "ERR wrong number of arguments for 'bitop' command"
+ | "BITPOS"::_, _::k::bits::rest ->
+   if exists k && not (Hashtbl.mem tbl k) then Resp.Error wrong
+   else (match (try Some (int_of_string bits) with _ -> None) with
+     | Some bit when bit = 0 || bit = 1 ->
+       let parse_int x = try Some (int_of_string x) with _ -> None in
+       let spec = match rest with
+         | [] -> Some (0, None, `Byte)
+         | [st] -> (match parse_int st with Some st -> Some (st, None, `Byte) | None -> None)
+         | [st; en] -> (match parse_int st, parse_int en with
+             | Some st, Some en -> Some (st, Some en, `Byte) | _ -> None)
+         | [st; en; unit] -> (match parse_int st, parse_int en,
+                                    String.uppercase_ascii unit with
+             | Some st, Some en, "BYTE" -> Some (st, Some en, `Byte)
+             | Some st, Some en, "BIT" -> Some (st, Some en, `Bit)
+             | _ -> None)
+         | _ -> None in
+       (match spec with
+        | None -> Resp.Error "ERR syntax error"
+        | Some (st, en_opt, unit) ->
+          let v = match Hashtbl.find_opt tbl k with Some v -> v | None -> "" in
+          let len = String.length v in
+          let total = len * 8 in
+          let to_bit_start x = match unit with
+            | `Byte -> (if x < 0 then len + x else x) * 8
+            | `Bit -> if x < 0 then total + x else x in
+          let to_bit_end x = match unit with
+            | `Byte -> (if x < 0 then len + x else x) * 8 + 7
+            | `Bit -> if x < 0 then total + x else x in
+          let start_bit = max 0 (to_bit_start st) in
+          let end_bit = match en_opt with
+            | None -> total - 1
+            | Some en -> min (total - 1) (to_bit_end en) in
+          let rec search i =
+            if i > end_bit then None
+            else
+              let b = (Char.code v.[i / 8] lsr (7 - (i mod 8))) land 1 in
+              if b = bit then Some i else search (i + 1) in
+          (match (if start_bit <= end_bit then search start_bit else None) with
+           | Some i -> Resp.Int (Int64.of_int i)
+           | None ->
+             if bit = 0 && en_opt = None then
+               Resp.Int (Int64.of_int (max start_bit total))
+             else Resp.Int (-1L)))
+     | _ -> Resp.Error "ERR The bit argument must be 1 or 0.")
+ | "BITPOS"::_, _ -> Resp.Error "ERR wrong number of arguments for 'bitpos' command"
  | cmd::_, _ -> Resp.Error ("ERR unknown command '"^String.lowercase_ascii cmd^"'")
  | [], _ -> Resp.Error "ERR empty command"
