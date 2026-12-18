@@ -382,7 +382,7 @@ type my_result = {
 }
 
 
-(* Bounded in-memory sqlite engine (db segment units 5-34),
+(* Bounded in-memory sqlite engine (db segment units 5-35),
    mirrored exactly by the ASM runtime in emit_asm.ml: up to
    four tables per db, each <= 8 columns, <= 32 rows, table/
    column names <= 15 bytes, text/blob cells <= 31 bytes,
@@ -510,7 +510,7 @@ type my_result = {
    integer SUM overflow is SQLITE_ERROR; MIN/MAX skip
    NULL/NaN and compare in SQLite type order.  An aggregate
    query may add HAVING agg op value, optionally joined by
-   AND/OR to a second and a third such condition
+   AND/OR to a second, a third and a fourth such condition
    (aggregates written out, never aliases, and may differ;
    values literals or ? parameters in written order; mixed
    AND/OR follows SQLite precedence, AND binding tighter
@@ -602,7 +602,7 @@ type sqlite_item =
   | Sq_item_col of string * string option
   | Sq_item_agg of sqlite_agg * string option
 
-(* HAVING: 1 to 3 aggregate comparisons in written order
+(* HAVING: 1 to 4 aggregate comparisons in written order
    with the connectors between them (bool true = OR;
    mixed AND/OR follows SQLite precedence, AND tighter);
    aggregates are written out (alias references are not
@@ -1118,7 +1118,7 @@ let sq_parse (sql : string) : sqlite_parsed =
           in
           let first = cond () in
           let rec rest conds conns =
-            if List.length conds >= 3 then
+            if List.length conds >= 4 then
               (List.rev conds, List.rev conns)
             else if accept_kw "AND" then
               rest (cond () :: conds) (false :: conns)
@@ -1938,18 +1938,19 @@ let sq_select db binds = function
                 in
                 List.filter
                   (fun (_, rows) ->
+                     (* OR of AND-groups: AND binds tighter *)
                      let ts = List.map (cond_true rows) conds in
-                     match (ts, conns) with
-                     | [ a ], [] -> a
-                     | [ a; b ], [ is_or ] ->
-                         if is_or then a || b else a && b
-                     | [ a; b; c ], [ o1; o2 ] ->
-                         (match (o1, o2) with
-                          | false, false -> a && b && c
-                          | true, true -> a || b || c
-                          | false, true -> (a && b) || c
-                          | true, false -> a || (b && c))
-                     | _ -> false)
+                     let rec go res cur ts conns =
+                       match (ts, conns) with
+                       | [], [] -> res || cur
+                       | t :: ts', is_or :: conns' ->
+                           if is_or then go (res || cur) t ts' conns'
+                           else go res (cur && t) ts' conns'
+                       | _ -> false
+                     in
+                     match ts with
+                     | [] -> false
+                     | t :: ts' -> go false t ts' conns)
                   groups
           in
           (* ORDER BY key source: >= 0 an item index (alias

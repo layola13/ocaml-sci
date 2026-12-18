@@ -354,11 +354,12 @@ HAVING agg op value 以 AND/OR 连接至多三条件，聚合均
 GROUP BY 后与纯聚合均支持，与 WHERE/ORDER BY/LIMIT
 可组合。NULL/NaN 聚合或比较值使该条件为未知，三值
 逻辑同单元 26；三侧聚合恒求值，任一 int SUM 溢出
-即使他侧已决定仍报错 1。第四条件、括号、任一侧别名
-引用/未知列/坏形、无聚合查询的 HAVING 均
-prepare/query/exec 报错 1 且 out 槽清零；
-ASM 第三条件区落 scratch 9392、having3_cells 落
-48768（pseudo-item sel_n+2），既有布局不动）、
+即使他侧已决定仍报错 1。当时第四条件报错、单元 35
+起四条件（见下）；括号、任一侧别名引用/未知列/坏形、
+无聚合查询的 HAVING 均 prepare/query/exec 报错 1
+且 out 槽清零；ASM 第三条件区落 scratch 9392、
+having3_cells 落 48768（pseudo-item sel_n+2），
+既有布局不动）、
 sqlite 三键 ORDER BY（单元 32，interp 与 ASM 同语义：
 ORDER BY col [ASC|DESC][, col2 [ASC|DESC]
 [, col3 [ASC|DESC]]]，至多三键、各带方向，字典序
@@ -402,6 +403,20 @@ GROUP BY/HAVING/DISTINCT 组合）、UPDATE、DELETE
 清零；ASM 第五条件区落 scratch 50304 起
 （flag/col/name/val/op/val2/in_vals/in_n/like tokens），
 conn4 在 50904，既有布局不动）、
+sqlite HAVING 四条件（单元 35，interp 与 ASM 同语义：
+HAVING agg op value 以 AND/OR 连接至多四条件，聚合均
+写全形、可为不同聚合/列，value 为字面量或 ? 参数按
+书写顺序绑定（WHERE 参数在前）；混合 AND/OR 按 SQLite
+优先级 AND 高于 OR（OR 的 AND 组，判别形测试钉死）；
+GROUP BY 后与纯聚合均支持，与 WHERE/ORDER BY/LIMIT
+可组合。NULL/NaN 聚合或比较值使该条件为未知，三值
+逻辑同单元 26；四侧聚合恒求值，任一 int SUM 溢出
+即使他侧已决定仍报错 1。第五条件、括号、任一侧别名
+引用/未知列/未知函数/缺算子、无聚合查询的 HAVING 均
+prepare/query/exec 报错 1 且 out 槽清零；
+ASM 第四条件区落 scratch 50912、conn3 在 51008、
+having4_cells 落 51016（pseudo-item sel_n+3），
+既有布局不动）、
 sys 文件内在函数与 sa_std_read。
 sa_std 声明 extern 已全覆盖；剩余工作为语料回归、边界加固与性能。
 
