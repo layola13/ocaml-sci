@@ -196,7 +196,14 @@ function udgramCall(req) {
   udgramChain = udgramChain.then(run, run);
   return udgramChain;
 }
+let sshEngine = null;
 async function handle(req) {
+  if (req.op.startsWith("ssh_")) {
+    // unit 43: real SSH engine (tools/wasm_ssh_bridge.cjs),
+    // required lazily so non-ssh programs never parse it
+    if (!sshEngine) sshEngine = require(workerData.sshPath);
+    return sshEngine.handle(req);
+  }
   switch (req.op) {
     case "connect": {
       const sock = req.path
@@ -736,7 +743,9 @@ setInterval(async () => {
 let bridge = null;
 export function startBridge() {
   const sab = new SharedArrayBuffer(16 * 1024 * 1024);
-  const worker = new Worker(WORKER_SRC, { eval: true, workerData: { sab } });
+  const sshPath = new URL("./wasm_ssh_bridge.cjs", import.meta.url).pathname;
+  const worker = new Worker(WORKER_SRC,
+    { eval: true, workerData: { sab, sshPath } });
   worker.unref();
   bridge = { sab, worker, i32: new Int32Array(sab), u8: new Uint8Array(sab), dead: false };
   return bridge;

@@ -4704,5 +4704,315 @@ export function makeNetEnv(H) {
     sa_std_tls_shaped_hello_ja3_string: tlsShapedHello("ja3_string"),
     sa_std_tls_shaped_hello_ja4: tlsShapedHello("ja4"),
   });
+
+  // ---- unit 43: sa_std_ssh family (client/sftp/server) ----
+  // Semantics mirror interp ssh dispatch: status 0 ok, 1 invalid,
+  // 2 bad handle, 3 not found, 4 access denied, 6 io, 7 net,
+  // 8 unsupported, 9 truncated; out slots cleared first where
+  // interp does; buffers behind family-tagged probe buffers
+  // ("ssh"). Real SSH is tools/wasm_ssh_bridge.cjs in the bridge
+  // worker (curve25519-sha256 + ssh-ed25519 + aes-gcm, same
+  // algorithm set as interp ssh_transport).
+  const sshClients = new Map();  // h -> worker id
+  const sshBinds = new Map();
+  const sshServerSessions = new Map();
+  const sshChannels = new Map();
+  const sshStrArg = (ptr, len, cap) => {
+    if (ptr === 0n || len < 0n || len > BigInt(cap)) return null;
+    return memBytes(ptr, len);
+  };
+  const sshPullAll = (pullId) => {
+    const parts = [];
+    let offset = 0;
+    for (;;) {
+      const r = rpc({ op: "ssh_pull", id: pullId, offset });
+      if (r.error || r.status !== 0) break;
+      const chunk = Buffer.from(r.data, "base64");
+      parts.push(chunk);
+      offset += chunk.length;
+      if (offset >= r.total || chunk.length === 0) break;
+    }
+    rpc({ op: "ssh_pull_free", id: pullId });
+    return Buffer.concat(parts);
+  };
+  const sshRegisterBuffer = (buf) => BigInt(probeAlloc("ssh", buf));
+  Object.assign(env, {
+    sa_std_ssh_supported(out) {
+      if (out === 0n) return 1n;
+      storeU32(out, 3);
+      return 0n;
+    },
+    sa_std_ssh_buffer_data(h) {
+      const e = probeEntry("ssh", h);
+      return e ? hostAlloc(e.buf) : 0n;
+    },
+    sa_std_ssh_buffer_len(h) {
+      const e = probeEntry("ssh", h);
+      return BigInt(e ? e.buf.length : 0);
+    },
+    sa_std_ssh_buffer_free(h) {
+      return probeEntry("ssh", h) && probeDelete(h) ? 0n : 2n;
+    },
+    sa_std_ssh_client_connect(hostPtr, hostLen, port, out) {
+      if (out === 0n) return 1n;
+      storeU64(out, 0n);
+      if (hostPtr === 0n || hostLen < 0n || hostLen > 65536n
+          || port < 1n || port > 65535n) return 1n;
+      const r = rpc({ op: "ssh_connect",
+        host: memStr(hostPtr, hostLen), port: Number(port) });
+      if (r.error) return 7n;
+      if (r.status !== 0) return BigInt(r.status);
+      const h = allocHandle();
+      sshClients.set(h, r.id);
+      storeU64(out, BigInt(h));
+      return 0n;
+    },
+    sa_std_ssh_hostkey_fingerprint(h, out, cap, outLen) {
+      const id = sshClients.get(Number(h));
+      if (id === undefined) return 2n;
+      if (outLen === 0n) return 1n;
+      const r = rpc({ op: "ssh_fingerprint", id });
+      if (r.error || r.status !== 0) return 6n;
+      const fp = Buffer.from(r.fp, "utf8");
+      storeU64(outLen, BigInt(fp.length));
+      if (cap < 0n || cap < BigInt(fp.length)) return 9n;
+      if (out === 0n) return 1n;
+      H.writeMem(out, fp);
+      return 0n;
+    },
+    sa_std_ssh_auth_password(h, userPtr, userLen, passPtr, passLen) {
+      const id = sshClients.get(Number(h));
+      if (id === undefined) return 2n;
+      const user = sshStrArg(userPtr, userLen, 65536);
+      const password = sshStrArg(passPtr, passLen, 65536);
+      if (user === null || password === null) return 1n;
+      const r = rpc({ op: "ssh_auth_password", id,
+        user: user.toString("base64"),
+        password: password.toString("base64") });
+      return r.error ? 4n : BigInt(r.status);
+    },
+    sa_std_ssh_auth_keyfile(h, userPtr, userLen, pubPtr, pubLen,
+                            privPtr, privLen, passPtr, passLen) {
+      const id = sshClients.get(Number(h));
+      if (id === undefined) return 2n;
+      const user = sshStrArg(userPtr, userLen, 65536);
+      const privPath = sshStrArg(privPtr, privLen, 65536);
+      if (user === null || privPath === null) return 1n;
+      const passphrase = sshStrArg(passPtr, passLen, 65536);
+      const r = rpc({ op: "ssh_auth_keyfile", id,
+        user: user.toString("base64"),
+        privPath: privPath.toString("utf8"),
+        passphrase: passphrase === null ? "" : passphrase.toString("utf8") });
+      return r.error ? 4n : BigInt(r.status);
+    },
+    sa_std_ssh_exec(h, cmdPtr, cmdLen, outStdout, outStderr, outExit) {
+      const id = sshClients.get(Number(h));
+      if (id === undefined) return 2n;
+      if (cmdPtr === 0n) return 1n;
+      if (outStdout === 0n || outStderr === 0n || outExit === 0n) return 1n;
+      storeU64(outStdout, 0n);
+      storeU64(outStderr, 0n);
+      storeU32(outExit, -1);
+      const command = sshStrArg(cmdPtr, cmdLen, 1024 * 1024);
+      if (command === null) return 1n;
+      const r = rpc({ op: "ssh_exec", id,
+        command: command.toString("base64") });
+      if (r.error || r.status !== 0) return 6n;
+      storeU64(outStdout, sshRegisterBuffer(sshPullAll(r.outPull)));
+      storeU64(outStderr, sshRegisterBuffer(sshPullAll(r.errPull)));
+      storeU32(outExit, r.exit);
+      return 0n;
+    },
+    sa_std_ssh_sftp_read(h, pathPtr, pathLen, out) {
+      const id = sshClients.get(Number(h));
+      if (id === undefined) return 2n;
+      if (out === 0n) return 1n;
+      storeU64(out, 0n);
+      const path = sshStrArg(pathPtr, pathLen, 65536);
+      if (path === null) return 1n;
+      const r = rpc({ op: "ssh_sftp_read", id,
+        path: path.toString("base64") });
+      if (r.error || r.status !== 0) return 6n;
+      storeU64(out, sshRegisterBuffer(sshPullAll(r.pull)));
+      return 0n;
+    },
+    sa_std_ssh_sftp_write(h, pathPtr, pathLen, dataPtr, dataLen) {
+      const id = sshClients.get(Number(h));
+      if (id === undefined) return 2n;
+      const path = sshStrArg(pathPtr, pathLen, 65536);
+      const data = sshStrArg(dataPtr, dataLen, 64 * 1024 * 1024);
+      if (path === null || data === null) return 1n;
+      const begin = rpc({ op: "ssh_sftp_write_begin", id,
+        path: path.toString("base64") });
+      if (begin.error || begin.status !== 0) return 6n;
+      let status = 0;
+      for (let off = 0; off < data.length; off += CHUNK) {
+        const r = rpc({ op: "ssh_sftp_write_chunk", id: begin.id,
+          data: data.subarray(off, off + CHUNK).toString("base64") });
+        if (r.error || r.status !== 0) { status = 6; break; }
+      }
+      rpc({ op: "ssh_sftp_write_end", id: begin.id });
+      return BigInt(status);
+    },
+    sa_std_ssh_sftp_stat(h, pathPtr, pathLen, outSize, outIsDir) {
+      const id = sshClients.get(Number(h));
+      if (id === undefined) return 2n;
+      if (pathPtr === 0n || outSize === 0n || outIsDir === 0n) return 1n;
+      const path = sshStrArg(pathPtr, pathLen, 65536);
+      if (path === null) return 1n;
+      const r = rpc({ op: "ssh_sftp_stat", id,
+        path: path.toString("base64") });
+      if (r.error || r.status !== 0) return 3n;
+      storeU64(outSize, BigInt(r.size));
+      storeU32(outIsDir, r.isDir ? 1 : 0);
+      return 0n;
+    },
+    sa_std_ssh_session_close(h) {
+      const id = sshClients.get(Number(h));
+      if (id === undefined) return 2n;
+      sshClients.delete(Number(h));
+      rpc({ op: "ssh_close", id });
+      return 0n;
+    },
+    sa_std_ssh_server_listen(addrPtr, addrLen, port,
+                             hkPtr, hkLen, out) {
+      if (out === 0n) return 1n;
+      storeU64(out, 0n);
+      if (hkPtr === 0n || addrLen < 0n || addrLen > 65536n
+          || hkLen < 0n || hkLen > 65536n
+          || port < 0n || port > 65535n
+          || (addrLen > 0n && addrPtr === 0n)) return 1n;
+      const addr = addrLen === 0n ? "" : memStr(addrPtr, addrLen);
+      const r = rpc({ op: "ssh_listen", addr, port: Number(port),
+        hostkeyPath: memStr(hkPtr, hkLen) });
+      if (r.error || r.status !== 0) return 6n;
+      const h = allocHandle();
+      sshBinds.set(h, r.id);
+      storeU64(out, BigInt(h));
+      return 0n;
+    },
+    sa_std_ssh_server_bind_close(h) {
+      const id = sshBinds.get(Number(h));
+      if (id === undefined) return 2n;
+      sshBinds.delete(Number(h));
+      rpc({ op: "ssh_bind_close", id });
+      return 0n;
+    },
+    sa_std_ssh_server_accept(h, out) {
+      if (out === 0n) return 1n;
+      storeU64(out, 0n);
+      const id = sshBinds.get(Number(h));
+      if (id === undefined) return 2n;
+      const r = rpc({ op: "ssh_accept", id });
+      if (r.error || r.status !== 0) return 7n;
+      const sh = allocHandle();
+      sshServerSessions.set(sh, r.id);
+      storeU64(out, BigInt(sh));
+      return 0n;
+    },
+    sa_std_ssh_server_auth_next(h, outKind, outUser, outSecret, outState) {
+      const id = sshServerSessions.get(Number(h));
+      if (id === undefined) return 2n;
+      if (outKind === 0n || outUser === 0n || outSecret === 0n
+          || outState === 0n) return 1n;
+      const r = rpc({ op: "ssh_auth_next", id });
+      if (r.error) return 6n;
+      if (r.status !== 0) return BigInt(r.status);
+      storeU32(outKind, r.kind);
+      storeU64(outUser,
+        sshRegisterBuffer(Buffer.from(r.user, "base64")));
+      storeU64(outSecret,
+        sshRegisterBuffer(Buffer.from(r.secret, "base64")));
+      storeU32(outState, r.state);
+      return 0n;
+    },
+    sa_std_ssh_server_auth_accept(h) {
+      const id = sshServerSessions.get(Number(h));
+      if (id === undefined) return 2n;
+      const r = rpc({ op: "ssh_auth_accept", id });
+      return r.error ? 6n : BigInt(r.status);
+    },
+    sa_std_ssh_server_auth_deny(h) {
+      const id = sshServerSessions.get(Number(h));
+      if (id === undefined) return 2n;
+      const r = rpc({ op: "ssh_auth_deny", id });
+      return r.error ? 6n : BigInt(r.status);
+    },
+    sa_std_ssh_server_channel_accept(h, out) {
+      if (out === 0n) return 1n;
+      storeU64(out, 0n);
+      const id = sshServerSessions.get(Number(h));
+      if (id === undefined) return 2n;
+      const r = rpc({ op: "ssh_channel_accept", id });
+      if (r.error || r.status !== 0) return 6n;
+      const ch = allocHandle();
+      sshChannels.set(ch, r.id);
+      storeU64(out, BigInt(ch));
+      return 0n;
+    },
+    sa_std_ssh_server_channel_exec(h, outKind, outCommand) {
+      const id = sshServerSessions.get(Number(h));
+      if (id === undefined) return 2n;
+      if (outKind === 0n || outCommand === 0n) return 1n;
+      storeU64(outCommand, 0n);
+      const r = rpc({ op: "ssh_channel_exec", id });
+      if (r.error) return 6n;
+      if (r.status !== 0) return BigInt(r.status);
+      storeU32(outKind, r.kind);
+      if (r.kind === 1)
+        storeU64(outCommand,
+          sshRegisterBuffer(Buffer.from(r.command, "base64")));
+      return 0n;
+    },
+    sa_std_ssh_channel_write(h, stream, dataPtr, dataLen, outWritten) {
+      const id = sshChannels.get(Number(h));
+      if (id === undefined) return 2n;
+      if (dataPtr === 0n || outWritten === 0n) return 1n;
+      if (dataLen < 0n || dataLen > BigInt(64 * 1024 * 1024)) return 1n;
+      const data = memBytes(dataPtr, dataLen);
+      let written = 0;
+      for (let off = 0; off < data.length; off += CHUNK) {
+        const chunk = data.subarray(off, off + CHUNK);
+        const r = rpc({ op: "ssh_channel_write", id,
+          stream: Number(stream), data: chunk.toString("base64") });
+        if (r.error || r.status !== 0) return 6n;
+        written += r.n;
+      }
+      storeU64(outWritten, BigInt(written));
+      return 0n;
+    },
+    sa_std_ssh_channel_read(h, stream, out, cap, outRead) {
+      const id = sshChannels.get(Number(h));
+      if (id === undefined) return 2n;
+      if (out === 0n || outRead === 0n) return 1n;
+      if (cap < 0n || cap > BigInt(64 * 1024 * 1024)) return 1n;
+      const r = rpc({ op: "ssh_channel_read", id, cap: Number(cap) });
+      if (r.error || r.status !== 0) return 6n;
+      const data = Buffer.from(r.data, "base64");
+      if (data.length > 0) H.writeMem(out, data);
+      storeU64(outRead, BigInt(data.length));
+      return 0n;
+    },
+    sa_std_ssh_channel_send_exit(h, code) {
+      const id = sshChannels.get(Number(h));
+      if (id === undefined) return 2n;
+      const r = rpc({ op: "ssh_channel_send_exit", id, code: Number(code) });
+      return r.error ? 6n : BigInt(r.status);
+    },
+    sa_std_ssh_channel_close(h) {
+      const id = sshChannels.get(Number(h));
+      if (id === undefined) return 2n;
+      sshChannels.delete(Number(h));
+      rpc({ op: "ssh_channel_close", id });
+      return 0n;
+    },
+    sa_std_ssh_server_session_close(h) {
+      const id = sshServerSessions.get(Number(h));
+      if (id === undefined) return 2n;
+      sshServerSessions.delete(Number(h));
+      rpc({ op: "ssh_server_close", id });
+      return 0n;
+    },
+  });
   return env;
 }

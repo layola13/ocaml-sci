@@ -19,3 +19,7 @@ bear_sysfile_test.txt
 !tools/wasm_net_bridge.mjs
 !examples/tls_echo_server.mjs
 !examples/tls_echo_client.mjs
+!tools/wasm_ssh_bridge.cjs
+!examples/ssh_echo_server.mjs
+!examples/ssh_keys.mjs
+!examples/ssh_echo_client.mjs
