@@ -1,0 +1,37 @@
+G1 dune start 02:59:30 memavail_kb=900396
+G1 dune rc=0 03:00:05
+G1 build-asm rc=0 03:00:07
+G1 link rc=0 03:00:07
+12e19f196b8d73d8098d09c566d7e959  /home/hatch/workspace/ocaml-nginx/cell8-run/slanginx-ours-w1G1
+G1 stallrepro1 start 03:00:07
+G1 stallrepro1 rc=0 END counts=[50710, 50726, 51143, 44829, 50807, 45087, 44745, 50697] errs=[0, 0, 0, 0, 0, 0, 0, 0] stalled=False
+G1 stallrepro2 start 03:01:38
+G1 stallrepro2 rc=0 END counts=[45401, 52304, 52161, 45410, 51945, 45228, 51933, 51642] errs=[0, 0, 0, 0, 0, 0, 0, 0] stalled=False
+G1 stallrepro3 start 03:03:08
+G1 stallrepro3 rc=0 END counts=[48557, 48874, 49185, 48692, 48827, 48821, 48799, 48715] errs=[0, 0, 0, 0, 0, 0, 0, 0] stalled=False
+G1 test_sci start 03:04:38
+G1 test_sci rc=1 ok   tls shaped bun asm  455 passed; 1 failed; 0 skipped 
+G1 acceptance start 03:09:54
+G1 acceptance rc=0 pass=49 fail=0
+G1 gtdiff start 03:09:56
+G1 gtdiff rc=0 pass=10 fail=0
+G1 silent start 03:09:59
+G1 silent rc=0 03:10:00
+SILENT arm=ours normal st=200 ok=True wait=0.0s
+SILENT arm=ours silent_closed=20/20 alive=True
+SILENT arm=gt normal st=200 ok=True wait=0.0s
+SILENT arm=gt silent_closed=20/20 alive=True
+SILENT DONE
+G1 counter ours start 03:10:00
+G1 counter ours rc=0
+COUNTER arm=ours oversized_head class=closed-reset wall=0.0s alive=True
+COUNTER arm=ours drip_feed class=closed-reset wall=0.1s alive=True
+COUNTER arm=ours conn65 class=served wall=0.0s alive=True
+COUNTER arm=ours pipeline_burst class=served-50 wall=0.0s alive=True
+G1 counter gt start 03:10:01
+G1 counter gt rc=0
+COUNTER arm=gt oversized_head class=closed-reset wall=0.0s alive=True
+COUNTER arm=gt drip_feed class=closed-reset wall=1.0s alive=True
+COUNTER arm=gt conn65 class=served wall=0.0s alive=True
+COUNTER arm=gt pipeline_burst class=served-50 wall=0.0s alive=True
+G1 VERIFY DONE 03:10:02

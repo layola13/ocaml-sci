@@ -1,0 +1,87 @@
+{
+ "ok": 24000,
+ "bad": 0,
+ "err": 0,
+ "rps": 4439,
+ "tsc_hz": 1198596880.0,
+ "slot0_total": {
+  "n": 23969,
+  "cyc_per_call": 96789,
+  "ns_per_req": 80647.4
+ },
+ "slot1_pre": {
+  "n": 23994,
+  "cyc_per_call": 2376,
+  "ns_per_req": 1982.1
+ },
+ "slot2_rh_call": {
+  "n": 23979,
+  "cyc_per_call": 11808,
+  "ns_per_req": 9843.0
+ },
+ "slot3_rh_build": {
+  "n": 23996,
+  "cyc_per_call": 209,
+  "ns_per_req": 174.4
+ },
+ "slot4_rh_senddl": {
+  "n": 23987,
+  "cyc_per_call": 11442,
+  "ns_per_req": 9541.3
+ },
+ "slot5_sendto_syscall": {
+  "n": 23996,
+  "cyc_per_call": 11337,
+  "ns_per_req": 9457.0
+ },
+ "slot6_sf_loop": {
+  "n": 23984,
+  "cyc_per_call": 82376,
+  "ns_per_req": 68681.5
+ },
+ "slot7_sf_syscall": {
+  "n": 23995,
+  "cyc_per_call": 82296,
+  "ns_per_req": 68645.8
+ },
+ "slot8_mark": {
+  "n": 23967,
+  "cyc_per_call": 43,
+  "ns_per_req": 35.4
+ },
+ "slot9_now_ms": {
+  "n": 23997,
+  "cyc_per_call": 2270,
+  "ns_per_req": 1893.3
+ },
+ "slot10_rh_epi_free": {
+  "n": 23979,
+  "cyc_per_call": 29,
+  "ns_per_req": 23.8
+ },
+ "slot11_empty": {
+  "n": 23999,
+  "cyc_per_call": 29,
+  "ns_per_req": 23.9
+ },
+ "rh_glue_ns_per_req": 103.5,
+ "sendto_glue_ns_per_req": 84.3,
+ "sf_glue_ns_per_req": 35.7,
+ "post_residual_ns_per_req": 105.3,
+ "sendto_calls_per_req": 1.0,
+ "sf_calls_per_req": 1.0,
+ "counts": {
+  "total": 23969,
+  "pre": 23994,
+  "rh_call": 23979,
+  "rh_build": 23996,
+  "rh_senddl": 23987,
+  "sendto_syscall": 23996,
+  "sf_loop": 23984,
+  "sf_syscall": 23995,
+  "mark": 23967,
+  "now_ms": 23997,
+  "rh_epi_free": 23979,
+  "empty": 23999
+ }
+}
