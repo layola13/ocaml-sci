@@ -942,6 +942,9 @@ type sqlite_expr =
   | Sq_expr_neg of sqlite_expr
   | Sq_expr_bin of char * sqlite_expr * sqlite_expr
   | Sq_expr_func of int * sqlite_expr list
+  (* unit 79: CAST, affinity id 0 INTEGER, 1 TEXT,
+     2 BLOB, 3 REAL, 4 NUMERIC; || is Sq_expr_bin '|' *)
+  | Sq_expr_cast of int * sqlite_expr
   | Sq_expr_case of sqlite_expr option
                     * (sqlite_case_when * sqlite_expr) list
                     * sqlite_expr option
@@ -1104,6 +1107,7 @@ let rec sq_expr_cols = function
   | Sq_expr_bin (_, a, b) -> sq_expr_cols a @ sq_expr_cols b
   | Sq_expr_func (_, args) ->
       List.concat_map sq_expr_cols args
+  | Sq_expr_cast (_, e) -> sq_expr_cols e
   | Sq_expr_case (base, whens, els) ->
       (match base with
        | Some e -> sq_expr_cols e
@@ -1315,9 +1319,25 @@ let sq_parse (sql : string) : sqlite_parsed =
              || sql.[!pos] = '%') then begin
         let op = sql.[!pos] in
         incr pos;
-        let r = expr_unary depth in
+        let r = expr_concat depth in
         expr_node ();
         loop (Sq_expr_bin (op, l, r))
+      end else l
+    in
+    loop (expr_concat depth)
+  (* Unit 79: || binds tighter than * / % (and so than
+     + -), looser than unary, left associative, as
+     SQLite; a single | is an error. *)
+  and expr_concat depth =
+    let rec loop l =
+      skip ();
+      if !pos < n && sql.[!pos] = '|' then begin
+        if !pos + 1 >= n || sql.[!pos + 1] <> '|' then
+          err ();
+        pos := !pos + 2;
+        let r = expr_unary depth in
+        expr_node ();
+        loop (Sq_expr_bin ('|', l, r))
       end else l
     in
     loop (expr_unary depth)
@@ -1369,7 +1389,9 @@ let sq_parse (sql : string) : sqlite_parsed =
         expr_node (); Sq_expr_lit (Sq_int 0L)
       end else begin
         skip ();
-        if !pos < n && sql.[!pos] = '(' then begin
+        if uw = "CAST" && !pos < n && sql.[!pos] = '('
+        then expr_cast depth
+        else if !pos < n && sql.[!pos] = '(' then begin
           (* unit 76 scalar function call; an unknown
              name (the aggregate names included) is an
              error in expression position *)
@@ -1464,6 +1486,62 @@ let sq_parse (sql : string) : sqlite_parsed =
     in
     expect_kw "END";
     Sq_expr_case (base, ws, els)
+  (* Unit 79 CAST(expr AS type): '(' already peeked.
+     Type name is up to four words (each <= 15 bytes,
+     as name ()) with an optional (n) or (n,m) length
+     (signed, at most ten digits each), or empty.
+     Affinity by SQLite substring rules over the joined
+     upper-case name; empty/unknown is NUMERIC. *)
+  and expr_cast depth =
+    if depth + 1 > 16 then err ();
+    expr_node ();
+    expect_char '(';
+    let e = expr_add (depth + 1) in
+    expect_kw "AS";
+    let rec words acc =
+      skip ();
+      if !pos < n && is_ident_start sql.[!pos] then begin
+        if List.length acc >= 4 then err ();
+        words (name () :: acc)
+      end else List.rev acc
+    in
+    let ws = words [] in
+    if accept_char '(' then begin
+      let num () =
+        skip ();
+        if !pos < n && (sql.[!pos] = '+' || sql.[!pos] = '-')
+        then incr pos;
+        let start = !pos in
+        while !pos < n && sql.[!pos] >= '0'
+              && sql.[!pos] <= '9' do incr pos done;
+        let len = !pos - start in
+        if len = 0 || len > 10 then err ()
+      in
+      num ();
+      if accept_char ',' then num ();
+      expect_char ')'
+    end;
+    expect_char ')';
+    let joined = sq_upper (String.concat "" ws) in
+    let contains sub =
+      let m = String.length joined
+      and k = String.length sub in
+      let rec go i =
+        i + k <= m
+        && (String.sub joined i k = sub || go (i + 1))
+      in
+      go 0
+    in
+    let aff =
+      if contains "INT" then 0
+      else if contains "CHAR" || contains "CLOB"
+              || contains "TEXT" then 1
+      else if contains "BLOB" then 2
+      else if contains "REAL" || contains "FLOA"
+              || contains "DOUB" then 3
+      else 4
+    in
+    Sq_expr_cast (aff, e)
   and expr_pred depth =
     expr_node ();
     let lhs = expr_add depth in
@@ -2676,6 +2754,125 @@ let sq_cell_int32 (c : sqlite_cell) : int64 =
   in
   Int64.of_int32 (Int64.to_int32 n64)
 
+(* Unit 79 CAST conversion.  Affinity ids as in
+   Sq_expr_cast.  Text/blob integer-prefix scan shared
+   by INTEGER (saturating) and NUMERIC (pure-integer
+   form): returns (negative, digit string, pure) where
+   pure means no fraction/exponent part follows. *)
+let sq_int_prefix (t : string) =
+  let m = String.length t in
+  let i = ref 0 in
+  while !i < m
+        && (t.[!i] = ' ' || t.[!i] = '\t'
+            || t.[!i] = '\n' || t.[!i] = '\r')
+  do incr i done;
+  let neg =
+    if !i < m && (t.[!i] = '-' || t.[!i] = '+') then begin
+      let ng = t.[!i] = '-' in incr i; ng
+    end else false
+  in
+  let start = !i in
+  while !i < m && t.[!i] >= '0' && t.[!i] <= '9' do
+    incr i
+  done;
+  let digits = String.sub t start (!i - start) in
+  let pure =
+    if !i < m && t.[!i] = '.' then false
+    else if !i < m && (t.[!i] = 'e' || t.[!i] = 'E')
+    then begin
+      let j = ref (!i + 1) in
+      if !j < m && (t.[!j] = '-' || t.[!j] = '+')
+      then incr j;
+      not (!j < m && t.[!j] >= '0' && t.[!j] <= '9')
+    end else true
+  in
+  (neg, digits, pure)
+
+(* Saturating value of an integer-prefix digit string;
+   None when it overflows int64 (for NUMERIC). *)
+let sq_digits_value neg digits saturate =
+  let rec strip i =
+    if i < String.length digits && digits.[i] = '0'
+    then strip (i + 1) else i
+  in
+  let d =
+    let i = strip 0 in
+    String.sub digits i (String.length digits - i)
+  in
+  let limit =
+    if neg then "9223372036854775808"
+    else "9223372036854775807"
+  in
+  if d = "" then Some 0L
+  else if String.length d > 19
+          || (String.length d = 19 && d > limit) then
+    if saturate then
+      Some (if neg then Int64.min_int else Int64.max_int)
+    else None
+  else if neg && d = limit then Some Int64.min_int
+  else
+    let v = Int64.of_string d in
+    Some (if neg then Int64.neg v else v)
+
+let sq_cast_eval aff c =
+  if sq_cell_is_null c then Sq_null
+  else
+    match aff with
+    | 1 -> Sq_text (sq_trunc31 (sq_cell_text c))
+    | 2 -> Sq_blob (sq_trunc31 (sq_cell_text c))
+    | 0 ->
+        (match c with
+         | Sq_int _ -> c
+         | Sq_real r ->
+             if r >= 9223372036854775808.0 then
+               Sq_int Int64.max_int
+             else if r <= -9223372036854775808.0 then
+               Sq_int Int64.min_int
+             else Sq_int (Int64.of_float r)
+         | Sq_text t | Sq_blob t ->
+             let (neg, digits, _) = sq_int_prefix t in
+             (match sq_digits_value neg digits true with
+              | Some v -> Sq_int v
+              | None -> Sq_int 0L)
+         | Sq_null -> Sq_null)
+    | 3 ->
+        (match c with
+         | Sq_real _ -> c
+         | Sq_int i -> Sq_real (Int64.to_float i)
+         | Sq_text t | Sq_blob t ->
+             (match sq_text_numeric t with
+              | Sq_num_real r -> Sq_real r
+              | Sq_num_int i ->
+                  if i = 0L then
+                    let (neg, _, _) = sq_int_prefix t in
+                    Sq_real (if neg then -0.0 else 0.0)
+                  else Sq_real (Int64.to_float i)
+              | Sq_num_null -> Sq_null)
+         | Sq_null -> Sq_null)
+    | _ ->
+        (match c with
+         | Sq_int _ | Sq_real _ -> c
+         | Sq_text t | Sq_blob t ->
+             let (neg, digits, pure) = sq_int_prefix t in
+             let pure_int =
+               if pure && digits <> "" then
+                 sq_digits_value neg digits false
+               else None
+             in
+             (match pure_int with
+              | Some v -> Sq_int v
+              | None ->
+                  (match sq_text_numeric t with
+                   | Sq_num_int i -> Sq_int i
+                   | Sq_num_real r ->
+                       if r = Float.floor r
+                          && abs_float r
+                             < 2251799813685248.0
+                       then Sq_int (Int64.of_float r)
+                       else Sq_real r
+                   | Sq_num_null -> Sq_null))
+         | Sq_null -> Sq_null)
+
 let rec sq_expr_eval binds cell_of = function
   | Sq_expr_lit c -> c
   | Sq_expr_param i ->
@@ -2690,9 +2887,21 @@ let rec sq_expr_eval binds cell_of = function
            if x = Int64.min_int then Sq_real (-. Int64.to_float x)
            else Sq_int (Int64.neg x)
        | Sq_num_real x -> Sq_real (-. x))
+  | Sq_expr_bin ('|', a, b) ->
+      (* unit 79 concat: nullish propagates, text views
+         joined, result text truncated to the 31B cell *)
+      let ca = sq_expr_eval binds cell_of a in
+      let cb = sq_expr_eval binds cell_of b in
+      if sq_cell_is_null ca || sq_cell_is_null cb
+      then Sq_null
+      else
+        Sq_text
+          (sq_trunc31 (sq_cell_text ca ^ sq_cell_text cb))
   | Sq_expr_bin (op, a, b) ->
       sq_arith op (sq_expr_eval binds cell_of a)
         (sq_expr_eval binds cell_of b)
+  | Sq_expr_cast (aff, e) ->
+      sq_cast_eval aff (sq_expr_eval binds cell_of e)
   | Sq_expr_func (fid, args) ->
       sq_func_eval fid args binds cell_of
   | Sq_expr_case (base, whens, els) ->

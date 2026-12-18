@@ -1502,6 +1502,60 @@ NUL 为普通字节（SQLite 的 replace 文本视图
 函数名）报错 1 槽清零。ASM 函数 id 7–12，
 求值于 .Lsq_strfunc（文本视图/字符单位偏移
 表/31B 截断），既有布局不动，
+sqlite 拼接 || 与 CAST 最小形（单元 79，interp 与 ASM
+同语义，丑小鸭自定方向）：|| 为二元表达式算子，
+优先级高于 * / %、低于一元（python sqlite3 实测：
+1+2||3=24、'a'||1+2=2、2*3||4=68、-1||2='-12'），
+左结合，链式 a||b||c 节点计数受每表达式 32 节点、
+深度 16、每语句节点池 512 约束。任一操作数
+NULL/NaN 出 NULL；两操作数取单元 78 文本视图
+（text/blob 字节原样、数值按单元 76 渲染，Inf 拼
+'Inf'，real 末位可与 SQLite 差一位），拼接结果恒
+text（blob||blob 亦 text，同 SQLite 实测），超 31B
+格界截断至 31B（双侧一致、明记偏离，嵌套中间
+结果同样截断）。CAST(expr AS type) 为表达式节点
+（名大小写不敏感、名与 '(' 间可空白，CAST 不跟
+'(' 时仍为普通列名（SQLite 中 select cast 需引号、
+明记偏离）；嵌套计一层深度、节点计数
+同函数）。类型名为至多 4 个词（每词至多 15B）、
+可跟 (n) 或 (n,m)（带符号整数、每数至多 10 位
+数字），可为空（CAST(x AS)）；亲和按 SQLite 子串
+规则对拼接后的类型名判定：含 INT 为 INTEGER，
+否则含 CHAR/CLOB/TEXT 为 TEXT，否则含 BLOB 为
+BLOB，否则含 REAL/FLOA/DOUB 为 REAL，否则
+（含空类型名与未知词如 FOO/BOOLEAN/DATETIME）
+为 NUMERIC（POINT 含 INT 故 INTEGER、CHARINT
+亦 INTEGER，均同实测）。转换：NULL/NaN 恒 NULL；
+TEXT/BLOB 取文本视图字节、结果恒 text/blob；
+INTEGER：整数原样、real 向零截断并饱和 int64
+（Inf 饱和）、text/blob 只解析整数前缀（跳前导
+空白、可选符号、数字，无数字为 0，如
+'123abc'=123、'12.9'=12、'1e3'=1）并饱和；
+REAL：整数转 real、real 原样、text/blob 解析实数
+前缀（无数字为 0.0、负号无数字为 -0.0，溢出
+Inf）；NUMERIC：整数/real 原样（123.0 仍 real），
+text/blob 纯整数前缀且不溢出出整数（任意
+int64），其余按实数前缀、结果为整数值且绝对值
+小于 2^51 时出整数（如 '123.0'=123、'1e2'=100、
+'1e16' 仍 real，同实测）、否则出 real，纯整数
+溢出出 real。组合面同单元 75/76/78：SELECT 项
+（无别名列名为原文子串）、WHERE 比较两侧（含
+子查询内层）、ORDER BY 键、DISTINCT、JOIN
+项/WHERE（限定与歧义同单元 68）、UNION 两
+分支、INSERT..SELECT 项（列不带限定）、UPDATE
+SET 值（按更新前行求值）、CASE/函数参数内嵌套；
+聚合/GROUP BY/HAVING 混用、聚合参数、IS/
+BETWEEN/IN/LIKE/GLOB 左侧、JOIN ON、INSERT
+VALUES、LIMIT 内 ||/CAST 均报错 1 且 out 槽清零、
+不造行。? 按书写序绑定、未绑定为 NULL；prepare
+只校验形与引用，step 同既有。坏形报错 1 槽清零：
+单竖线 |（SQLite 为位或、明记偏离）、|| 缺操作数、
+CAST 缺 AS/缺右括号/多参、类型名超 4 词或词超
+15B、长度括号坏形（非数字、超两数、词在长度后）、
+限定 CAST t.cast(...)。ASM || 为 bin 节点 op '|'、
+CAST 为节点 kind 9（+8 亲和 id、+16 子节点、
++24/+32 为 -1 复用既有 resolve 遍历），求值于
+.Lsq_concat/.Lsq_cast，既有布局不动，
 sys 文件内在函数与 sa_std_read.
 sa_std 声明 extern 已全覆盖；剩余工作为语料回归、边界加固与性能。
 
