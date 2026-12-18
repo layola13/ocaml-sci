@@ -9549,15 +9549,15 @@ L_ENTRY:
     cnt = add cnt, c
     !c
     v = call @sqlite3_prepare(&np, &ABS, 4, &slot)
-    c = call @chk(v, 0)
+    c = call @chk(v, 21)
     cnt = add cnt, c
     !c
     v = call @sqlite3_step(&np)
-    c = call @chk(v, 1)
+    c = call @chk(v, 21)
     cnt = add cnt, c
     !c
     v = call @sqlite3_step(&slot)
-    c = call @chk(v, 1)
+    c = call @chk(v, 21)
     cnt = add cnt, c
     !c
     v = call @sqlite3_finalize(&np)

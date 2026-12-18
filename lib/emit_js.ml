@@ -11608,8 +11608,10 @@ function __js_value_release(h) {
 /* npm/os/ui/dl/fd/sqlite/signal canned-compat pack,
    mirroring the interpreter's stub externs.  fd_open and
    fd_read always report 3, fd_close 0, signal is the
-   identity on its first argument, sqlite3_prepare and
-   sqlite3_finalize report 0 and sqlite3_step 1, dlopen
+   identity on its first argument; sqlite3_* mirror the
+   db engine's misuse paths only (no live db/stmt table in
+   JS yet: prepare clears the out slot and reports MISUSE
+   21, step 21, finalize NULL 0 / unknown 21), dlopen
    and dlsym hand out a fresh zeroed 8-byte block (the
    interpreter allocates a new block per call) and
    dlclose reports 0.  npm_totalmem reads MemTotal from
@@ -11634,6 +11636,12 @@ function __js_value_release(h) {
    length, copies only through a non-null buffer (the
    interpreter silently skips an undecodable buffer),
    and reads unknown handles as "user". */
+function __sqlite3_prepare(db, sql, len, out) {
+  if (!out) return 21;
+  __store(out, "u64", 0);
+  return 21;
+}
+function __sqlite3_finalize(stmt) { return stmt ? 21 : 0; }
 function __dl_block() {
   const p = __alloc(8);
   __mem.fill(0, p, p + 8);
@@ -19872,7 +19880,7 @@ function __http_ws_connect_v2(client, urlPtr, urlLen, out) {
       || Math.trunc(urlPtr) === 0)
     return 5;
   const h = __http_ws_connect(__http_bytes(urlPtr, urlLen), [], null);
-  if (h === null) return 6;
+  if (h === null) return 2;
   __store(out, "u64", h);
   return 0;
 }
@@ -19889,7 +19897,7 @@ function __http_ws_connect_unix_v2(client, pathPtr, pathLen,
     return 5;
   const h = __http_ws_connect(__http_bytes(urlPtr, urlLen), [],
                               __http_bytes(pathPtr, pathLen));
-  if (h === null) return 6;
+  if (h === null) return 2;
   __store(out, "u64", h);
   return 0;
 }
@@ -19901,7 +19909,7 @@ function __http_ws_req_connect_v2(reqH, out) {
   if (!req) return 5;
   const h = __http_ws_connect(req.url, req.headers.slice().reverse(),
                               null);
-  if (h === null) return 6;
+  if (h === null) return 2;
   __store(out, "u64", h);
   return 0;
 }
@@ -19915,7 +19923,7 @@ function __http_ws_req_connect_unix_v2(reqH, pathPtr, pathLen, out) {
   if (Math.trunc(pathPtr) === 0 || pathLen <= 0) return 5;
   const h = __http_ws_connect(req.url, req.headers.slice().reverse(),
                               __http_bytes(pathPtr, pathLen));
-  if (h === null) return 6;
+  if (h === null) return 2;
   __store(out, "u64", h);
   return 0;
 }
@@ -23309,10 +23317,15 @@ let call_js ctx dst func args =
              (Printf.sprintf "__ee_emit(%s, %s, %s, %s)"
                 (arg 0) (arg 1) (arg 2) (arg 3))
        | "fd_open" | "fd_read" -> assign "3"
-       | "fd_close" | "sqlite3_prepare" | "sqlite3_finalize"
-       | "dlclose" -> assign "0"
+       | "fd_close" | "dlclose" -> assign "0"
+       | "sqlite3_prepare" ->
+           assign
+             (Printf.sprintf "__sqlite3_prepare(%s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sqlite3_finalize" ->
+           assign (Printf.sprintf "__sqlite3_finalize(%s)" (arg 0))
        | "signal" -> assign (arg 0)
-       | "sqlite3_step" -> assign "1"
+       | "sqlite3_step" -> assign "21"
        | "dlopen" | "dlsym" -> assign "__dl_block()"
        | "npm_totalmem" -> assign "__npm_totalmem()"
        | "npm_parallelism" -> assign "__npm_parallelism()"

@@ -193,6 +193,8 @@ let bind st fctx inst id mask ?(okind = o_none) ?(oid = 0) ?(stack = false)
   (if is_live_mask (mask_of st id) && not (has_flag st id f_ephemeral) &&
       (* rebinding a borrow view: the view owns nothing *)
       mask_of st id land Cap.mask_borrow_view = 0 &&
+      (* rebinding an alloc handed out by borrow: abandoned *)
+      not (has_flag st id f_borrowed_out) &&
       not fctx.loop_locals.(id) &&
       not (replace_alloc && has_flag st id f_alloc_root)
    then
@@ -1222,7 +1224,7 @@ let join_states_go a b =
            match (rao, rbo) with
            | Some ra, Some rb ->
                let ma = ra.mask and mb = rb.mask in
-               if ma = mb then Some ra
+               if ma = mb then Some { ra with flags = ra.flags lor rb.flags }
                else if ma = 0 then begin
                  if mb <> 0 then mask_changed := true;
                  Some rb
