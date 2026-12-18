@@ -1646,6 +1646,92 @@ export function makeExtEnv(H) {
                             pathArg(tptr, tlen))),
           };
         })(),
+        // unit 75c: sa_fs_copy_file + sa_fs_write_file_base64;
+        // interp copy reads source capped at 256MiB
+        // (fs_read_all_fd) then writes O_WRONLY|O_CREAT|
+        // O_TRUNC 0o666 (same path is safe: read completes
+        // before trunc; dir source read fails EISDIR -> 6).
+        // write_file_base64 strict-decodes first (interp
+        // base64_decode_exn: length multiple of 4, '=' only
+        // honoured at group positions 2/3, anything else
+        // raises -> 6 and no file is created), then same
+        // write. len <= 0 empty path/data, null+len>0 -> 6.
+        ...(() => {
+          const pathArg = (ptr, len) => {
+            const n = Number(BigInt.asIntN(63, BigInt(len)));
+            if (ptr === 0n && n > 0) throw { code: "EFAULT_HOST" };
+            return n <= 0 ? "" : pathOf(ptr, len);
+          };
+          const dataArg = (ptr, len) => {
+            const n = Number(BigInt.asIntN(63, BigInt(len)));
+            if (ptr === 0n && n > 0) throw { code: "EFAULT_HOST" };
+            return n <= 0 ? Buffer.alloc(0) : memBytes(ptr, n);
+          };
+          const writeAll = (path, data) => {
+            const fd = FS().openSync(path, "w", 0o666);
+            try {
+              let off = 0;
+              while (off < data.length)
+                off += FS().writeSync(fd, data, off,
+                                      data.length - off, null);
+            } finally { FS().closeSync(fd); }
+          };
+          const b64Strict = (buf) => {
+            const val = (c) => {
+              if (c >= 65 && c <= 90) return c - 65;
+              if (c >= 97 && c <= 122) return c - 71;
+              if (c >= 48 && c <= 57) return c + 4;
+              if (c === 43) return 62;
+              if (c === 47) return 63;
+              throw { code: "EFAULT_HOST" };
+            };
+            const out = [];
+            for (let i = 0; i < buf.length; i += 4) {
+              if (buf.length - i < 4) throw { code: "EFAULT_HOST" };
+              const c2 = buf[i + 2], c3 = buf[i + 3];
+              const v0 = val(buf[i]), v1 = val(buf[i + 1]);
+              const v2 = c2 === 61 ? 0 : val(c2);
+              const v3 = c3 === 61 ? 0 : val(c3);
+              out.push((v0 << 2) | (v1 >> 4));
+              if (c2 !== 61) out.push(((v1 & 15) << 4) | (v2 >> 2));
+              if (c3 !== 61) out.push(((v2 & 3) << 6) | v3);
+            }
+            return Buffer.from(out);
+          };
+          const wrap = (f) => (...args) => {
+            try { f(...args); return 0n; }
+            catch (e) {
+              return e?.code === "EFAULT_HOST" ? 6n : errCode(e);
+            }
+          };
+          return {
+            sa_fs_copy_file: wrap((fptr, flen, tptr, tlen) => {
+              const from = pathArg(fptr, flen);
+              const to = pathArg(tptr, tlen);
+              const fd = FS().openSync(from, "r");
+              let data;
+              try {
+                const chunks = [];
+                let total = 0;
+                while (total < 268435456) {
+                  const want = Math.min(8192, 268435456 - total);
+                  const buf = Buffer.alloc(want);
+                  const got = FS().readSync(fd, buf, 0, want, null);
+                  if (got <= 0) break;
+                  chunks.push(buf.subarray(0, got));
+                  total += got;
+                }
+                data = Buffer.concat(chunks);
+              } finally { FS().closeSync(fd); }
+              writeAll(to, data);
+            }),
+            sa_fs_write_file_base64: wrap((ptr, len, dptr, dlen) => {
+              const path = pathArg(ptr, len);
+              const data = b64Strict(dataArg(dptr, dlen));
+              writeAll(path, data);
+            }),
+          };
+        })(),
         // unit 69c: sa_idmap_set family (+ new/free: the
         // whole idmap family was unregistered and set/get
         // are unusable without new). Interp: handle 0 -> 1,
