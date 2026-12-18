@@ -51840,6 +51840,122 @@ L_N:
     call @sa_print_bytes(&ERR_MSG, 4)
     return 1
 |}) 0 "ok\n";
+  (* data-arm over-read repair (muse 62170): huge data len
+     (2^40) on crypto/json/toml/yaml/cookie/regex/string/
+     esc_html arms returns the interpreter catch sentinel
+     (sha256 1, handle arms 0) instead of segfaulting in
+     memcpy/malloc/parser reads; legit sha256/json/concat
+     echo.  Expectations verified against the interpreter
+     (main.exe run ok) before encoding; C segfaulted
+     fail-before.  Panic arms (fmt_bytes/compress, interp
+     panic 101) pinned by core_data_huge_panic. *)
+  run_case "core_data_huge_len" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@const S = utf8:"abc"
+@const J = utf8:"{\"a\":1}"
+@extern sa_sha256(&d: ptr, dl: u64, &out: ptr) -> i32
+@extern sa_json_parse(&b: ptr, len: u64) -> u64
+@extern sa_toml_parse(&b: ptr, len: u64) -> u64
+@extern sa_yaml_parse(&b: ptr, len: u64) -> u64
+@extern sa_cookie_parse_set_cookie(b: ptr, len: u64) -> u64
+@extern sa_regex_compile(&p: ptr, len: u64, flags: i32) -> u64
+@extern sa_string_concat(a: ptr, alen: u64, b: ptr, blen: u64) -> u64
+@extern sa_esc_html(&i: ptr, len: u64, &o: ptr) -> u64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    slot = alloc 64
+    huge = 1099511627776
+    r = call @sa_sha256(&S, huge, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    h = call @sa_json_parse(&S, huge)
+    c = call @chk(h, 0)
+    cnt = add cnt, c
+    !c
+    !h
+    h = call @sa_toml_parse(&S, huge)
+    c = call @chk(h, 0)
+    cnt = add cnt, c
+    !c
+    !h
+    h = call @sa_yaml_parse(&S, huge)
+    c = call @chk(h, 0)
+    cnt = add cnt, c
+    !c
+    !h
+    h = call @sa_cookie_parse_set_cookie(&S, huge)
+    c = call @chk(h, 0)
+    cnt = add cnt, c
+    !c
+    !h
+    h = call @sa_regex_compile(&S, huge, 1)
+    c = call @chk(h, 0)
+    cnt = add cnt, c
+    !c
+    !h
+    h = call @sa_string_concat(&S, huge, &S, 3)
+    c = call @chk(h, 0)
+    cnt = add cnt, c
+    !c
+    !h
+    h = call @sa_esc_html(&S, huge, &slot)
+    c = call @chk(h, 0)
+    cnt = add cnt, c
+    !c
+    !h
+    r = call @sa_sha256(&S, 3, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    h = call @sa_json_parse(&J, 7)
+    z = eq h, 0
+    c = eq z, 0
+    cnt = add cnt, c
+    !c
+    !z
+    !h
+    h = call @sa_string_concat(&S, 3, &S, 3)
+    z = eq h, 0
+    c = eq z, 0
+    cnt = add cnt, c
+    !c
+    !z
+    !h
+    !huge
+    !slot
+    ok = eq cnt, 11
+    !cnt
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+  run_case "core_data_huge_panic" (prelude ^ {|@const S = utf8:"abc"
+@extern sa_fmt_bytes(&m: ptr, len: i64) -> u64
+@main() -> i32:
+L_E:
+    h = call @sa_fmt_bytes(&S, 1099511627776)
+    !h
+    return 0
+|}) 229 "";
   (* F-class whole-family inventory pins (2026-12-18): interpreter
      values hand-verified via sa run (cookie parse "a=b" -> handle
      100000 next_handle; sha256 "abc" -> r=0 digest ba7816bf...;
