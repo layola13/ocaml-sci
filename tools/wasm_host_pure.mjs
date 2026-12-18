@@ -4488,5 +4488,370 @@ export function makePureEnv(H) {
       return 0n;
     },
   });
+  // ---- yaml write layer (unit 53b; interp sa_yaml new/set/
+  // push/remove/stringify/to_json) ----
+  // Path segments split on plain dots; set creates intermediate
+  // tables and replaces in place, push appends creating the
+  // array, remove deletes a key or numeric array element.
+  // stringify emits block YAML parse reads back; to_json emits
+  // compact JSON, non-finite floats are an error. Mirrors
+  // interp yaml_walk_parent et al. Codes: 0 ok, 1 bad arg /
+  // wrong kind, 2 bad handle, 3 absent / out of range.
+  const ymWalkParent = (root, segs) => {
+    let cursor = root, status = 0;
+    for (const seg of segs) {
+      if (status !== 0) break;
+      if (cursor.tk === 7) {
+        const e = cursor.ttab.find(([k]) => k === seg);
+        if (e) cursor = e[1];
+        else {
+          const t = ymNewVal(7);
+          cursor.ttab.push([seg, t]);
+          cursor = t;
+        }
+      } else if (cursor.tk === 6) {
+        const idx = ymParseIndex(seg);
+        if (idx === null) status = 1;
+        else if (idx >= BigInt(cursor.ta.length)) status = 3;
+        else cursor = cursor.ta[Number(idx)];
+      } else status = 1;
+    }
+    if (status !== 0) return { code: status };
+    if (cursor.tk !== 7) return { code: 1 };
+    return { parent: cursor };
+  };
+  const ymSetValue = (doc, path, value) => {
+    if (path === "") return 1n;
+    const segs = path.split(".");
+    const r = ymWalkParent(doc.root, segs.slice(0, -1));
+    if (r.code) return BigInt(r.code);
+    const key = segs[segs.length - 1];
+    const e = r.parent.ttab.find(([k]) => k === key);
+    if (e) e[1] = value;
+    else r.parent.ttab.push([key, value]);
+    doc.ser = "";
+    return 0n;
+  };
+  const ymPushValue = (doc, path, value) => {
+    if (path === "") return 1n;
+    const existing = ymResolve(doc.root, path);
+    if (existing && existing.tk !== 6) return 1n;
+    const segs = path.split(".");
+    const r = ymWalkParent(doc.root, segs.slice(0, -1));
+    if (r.code) return BigInt(r.code);
+    const key = segs[segs.length - 1];
+    const e = r.parent.ttab.find(([k]) => k === key);
+    if (e) e[1].ta.push(value);
+    else {
+      const arr = ymNewVal(6);
+      arr.ta = [value];
+      r.parent.ttab.push([key, arr]);
+    }
+    doc.ser = "";
+    return 0n;
+  };
+  const ymRemoveAt = (doc, path) => {
+    if (path === "") return 1n;
+    const segs = path.split(".");
+    let cursor = doc.root, status = 0;
+    for (const seg of segs.slice(0, -1)) {
+      if (status !== 0) break;
+      if (cursor.tk === 7) {
+        const e = cursor.ttab.find(([k]) => k === seg);
+        if (e) cursor = e[1];
+        else status = 3;
+      } else if (cursor.tk === 6) {
+        const idx = ymParseIndex(seg);
+        if (idx === null) status = 1;
+        else if (idx >= BigInt(cursor.ta.length)) status = 3;
+        else cursor = cursor.ta[Number(idx)];
+      } else status = 1;
+    }
+    if (status !== 0) return BigInt(status);
+    const last = segs[segs.length - 1];
+    if (cursor.tk === 7) {
+      const i = cursor.ttab.findIndex(([k]) => k === last);
+      if (i < 0) return 3n;
+      cursor.ttab.splice(i, 1);
+      doc.ser = "";
+      return 0n;
+    }
+    if (cursor.tk === 6) {
+      const idx = ymParseIndex(last);
+      if (idx === null) return 1n;
+      if (idx >= BigInt(cursor.ta.length)) return 3n;
+      cursor.ta.splice(Number(idx), 1);
+      doc.ser = "";
+      return 0n;
+    }
+    return 1n;
+  };
+  const ymPlainSafe = (s, isKey) => {
+    const n = s.length;
+    if (n === 0) return false;
+    if (ymIsNull(s)) return false;
+    if (["true", "True", "TRUE", "false", "False", "FALSE"]
+        .includes(s)) return false;
+    if (ymIntSyntax(s) !== null) return false;
+    if (ymParseFloat(s) !== null) return false;
+    if (isKey && s === "<<") return false;
+    const c0 = s[0];
+    if (ymIsIndicator(c0) || c0 === "'" || c0 === '"') return false;
+    if ((c0 === "-" || c0 === "?") && (n === 1 || s[1] === " "))
+      return false;
+    if (c0 === ":") return false;
+    if (s[0] === " " || s[n - 1] === " " || s[n - 1] === ":")
+      return false;
+    for (const c of s) {
+      const code = c.charCodeAt(0);
+      if (code < 0x20 || code === 0x7f || c === "\t") return false;
+    }
+    for (let i = 0; i + 1 < n; i++) {
+      if (s[i] === ":" && s[i + 1] === " ") return false;
+      if (s[i] === " " && s[i + 1] === "#") return false;
+    }
+    if (isKey && s.includes(":")) return false;
+    return true;
+  };
+  const ymWriteString = (out, s, isKey) => {
+    if (ymPlainSafe(s, isKey)) { out.push(s); return; }
+    out.push('"');
+    for (const c of s) {
+      switch (c) {
+        case '"': out.push('\\"'); break;
+        case "\\": out.push("\\\\"); break;
+        case "\n": out.push("\\n"); break;
+        case "\r": out.push("\\r"); break;
+        case "\t": out.push("\\t"); break;
+        case "\0": out.push("\\0"); break;
+        default: {
+          const code = c.charCodeAt(0);
+          if (code < 0x20 || code === 0x7f)
+            out.push("\\x" + code.toString(16).toUpperCase()
+              .padStart(2, "0"));
+          else out.push(c);
+        }
+      }
+    }
+    out.push('"');
+  };
+  // interp yaml_write_float over json_f64_text (tmF64Text);
+  // plain notation, ".0" appended when no dot/exp
+  const ymWriteFloat = (out, v) => {
+    if (Number.isNaN(v)) { out.push(".nan"); return; }
+    if (v === Infinity) { out.push(".inf"); return; }
+    if (v === -Infinity) { out.push("-.inf"); return; }
+    const text = tmF64Text(v);
+    if (text === null) { out.push(".nan"); return; }
+    out.push(text);
+    if (!text.includes(".") && !text.includes("e")
+        && !text.includes("E")) out.push(".0");
+  };
+  const ymWriteScalar = (out, v) => {
+    switch (v.tk) {
+      case 2: out.push(v.tb ? "true" : "false"); break;
+      case 3: out.push(v.ti.toString()); break;
+      case 4: ymWriteFloat(out, v.tf); break;
+      case 5: ymWriteString(out, v.ts, false); break;
+      case 6: out.push("[]"); break;
+      case 7: out.push("{}"); break;
+      default: out.push("null"); break;
+    }
+  };
+  const ymEmitMapping = (out, table, indent) => {
+    for (const [k, v] of table.ttab) {
+      out.push(" ".repeat(indent));
+      ymWriteString(out, k, true);
+      out.push(":");
+      if (v.tk === 7) {
+        if (v.ttab.length === 0) out.push(" {}\n");
+        else { out.push("\n"); ymEmitMapping(out, v, indent + 2); }
+      } else if (v.tk === 6) {
+        if (v.ta.length === 0) out.push(" []\n");
+        else { out.push("\n"); ymEmitSequence(out, v, indent + 2); }
+      } else {
+        out.push(" ");
+        ymWriteScalar(out, v);
+        out.push("\n");
+      }
+    }
+  };
+  const ymEmitSequence = (out, arr, indent) => {
+    for (const item of arr.ta) {
+      out.push(" ".repeat(indent));
+      if (item.tk === 7) {
+        if (item.ttab.length === 0) out.push("- {}\n");
+        else {
+          out.push("-\n");
+          ymEmitMapping(out, item, indent + 2);
+        }
+      } else if (item.tk === 6) {
+        if (item.ta.length === 0) out.push("- []\n");
+        else {
+          out.push("-\n");
+          ymEmitSequence(out, item, indent + 2);
+        }
+      } else {
+        out.push("- ");
+        ymWriteScalar(out, item);
+        out.push("\n");
+      }
+    }
+  };
+  const ymStringifyDoc = (doc) => {
+    const out = [];
+    const root = doc.root;
+    if (root.tk === 7) {
+      if (root.ttab.length === 0) out.push("{}\n");
+      else ymEmitMapping(out, root, 0);
+    } else if (root.tk === 6) {
+      if (root.ta.length === 0) out.push("[]\n");
+      else ymEmitSequence(out, root, 0);
+    } else {
+      ymWriteScalar(out, root);
+      out.push("\n");
+    }
+    return out.join("");
+  };
+  class YmNonfinite extends Error {}
+  const ymWriteJsonString = (out, s) => {
+    out.push('"');
+    for (const c of s) {
+      switch (c) {
+        case '"': out.push('\\"'); break;
+        case "\\": out.push("\\\\"); break;
+        case "\n": out.push("\\n"); break;
+        case "\r": out.push("\\r"); break;
+        case "\t": out.push("\\t"); break;
+        case "\b": out.push("\\b"); break;
+        case "\f": out.push("\\f"); break;
+        default: {
+          const code = c.charCodeAt(0);
+          if (code < 0x20)
+            out.push("\\u" + code.toString(16).toUpperCase()
+              .padStart(4, "0"));
+          else out.push(c);
+        }
+      }
+    }
+    out.push('"');
+  };
+  const ymEmitJson = (out, v) => {
+    switch (v.tk) {
+      case 1: out.push("null"); break;
+      case 2: out.push(v.tb ? "true" : "false"); break;
+      case 3: out.push(v.ti.toString()); break;
+      case 4:
+        if (!Number.isFinite(v.tf)) throw new YmNonfinite();
+        ymWriteFloat(out, v.tf);
+        break;
+      case 5: ymWriteJsonString(out, v.ts); break;
+      case 6:
+        out.push("[");
+        v.ta.forEach((item, idx) => {
+          if (idx > 0) out.push(",");
+          ymEmitJson(out, item);
+        });
+        out.push("]");
+        break;
+      case 7:
+        out.push("{");
+        v.ttab.forEach(([k, item], idx) => {
+          if (idx > 0) out.push(",");
+          ymWriteJsonString(out, k);
+          out.push(":");
+          ymEmitJson(out, item);
+        });
+        out.push("}");
+        break;
+      default: throw new YmNonfinite();
+    }
+  };
+  const ymDocWrite = (h, p, pl) => ymDocPath(h, p, pl);
+  const ymSetString = (isSet) => (h, p, pl, vp, vl) => {
+    const r = ymDocWrite(h, p, pl);
+    if (r.code) return r.code;
+    const vlen = ymToInt(vl);
+    if (vlen < 0 || (vlen > 0 && vp === 0n)) return 1n;
+    let raw;
+    try { raw = ymRead(vp, vl); } catch { return 1n; }
+    const v = ymNewVal(5);
+    v.ts = raw;
+    return isSet ? ymSetValue(r.doc, r.path, v)
+                 : ymPushValue(r.doc, r.path, v);
+  };
+  const ymSetScalar = (isSet, tk) => (h, p, pl, raw) => {
+    const r = ymDocWrite(h, p, pl);
+    if (r.code) return r.code;
+    const v = ymNewVal(tk);
+    if (tk === 3) v.ti = BigInt(raw);
+    else if (tk === 4) v.tf = raw;
+    else v.tb = (BigInt(raw) & 0xffffffffn) !== 0n;
+    return isSet ? ymSetValue(r.doc, r.path, v)
+                 : ymPushValue(r.doc, r.path, v);
+  };
+  const ymSetBare = (isSet, tk) => (h, p, pl) => {
+    const r = ymDocWrite(h, p, pl);
+    if (r.code) return r.code;
+    const v = ymNewVal(tk);
+    return isSet ? ymSetValue(r.doc, r.path, v)
+                 : ymPushValue(r.doc, r.path, v);
+  };
+  Object.assign(env, {
+    sa_yaml_new() {
+      ymErr = "";
+      return ymRegisterDoc(ymNewVal(7));
+    },
+    sa_yaml_set_string: ymSetString(true),
+    sa_yaml_array_push_string: ymSetString(false),
+    sa_yaml_set_i64: ymSetScalar(true, 3),
+    sa_yaml_set_f64: ymSetScalar(true, 4),
+    sa_yaml_set_bool: ymSetScalar(true, 2),
+    sa_yaml_array_push_i64: ymSetScalar(false, 3),
+    sa_yaml_array_push_f64: ymSetScalar(false, 4),
+    sa_yaml_array_push_bool: ymSetScalar(false, 2),
+    sa_yaml_set_null: ymSetBare(true, 1),
+    sa_yaml_set_table: ymSetBare(true, 7),
+    sa_yaml_array_push_null: ymSetBare(false, 1),
+    sa_yaml_array_push_table: ymSetBare(false, 7),
+    sa_yaml_remove(h, p, pl) {
+      const r = ymDocWrite(h, p, pl);
+      if (r.code) return r.code;
+      return ymRemoveAt(r.doc, r.path);
+    },
+    sa_yaml_stringify(h, outPtr, outLen) {
+      if (outPtr === 0n || outLen === 0n) return 1n;
+      storeU64(outPtr, 0n);
+      storeU64(outLen, 0n);
+      const doc = ymDocs.get(ymKey(h));
+      if (!doc) return 2n;
+      const text = ymStringifyDoc(doc);
+      doc.ser = text;
+      ymOutStr(outPtr, outLen, text);
+      return 0n;
+    },
+    sa_yaml_to_json(h, outPtr, outLen) {
+      if (outPtr === 0n || outLen === 0n) return 1n;
+      storeU64(outPtr, 0n);
+      storeU64(outLen, 0n);
+      const doc = ymDocs.get(ymKey(h));
+      if (!doc) return 2n;
+      try {
+        const out = [];
+        ymEmitJson(out, doc.root);
+        const text = out.join("");
+        doc.ser = text;
+        ymOutStr(outPtr, outLen, text);
+        return 0n;
+      } catch (e) {
+        if (e instanceof YmNonfinite) {
+          ymErr =
+            "yaml: non-finite number cannot be represented in JSON";
+          return 1n;
+        }
+        throw e;
+      }
+    },
+  });
   return env;
 }
