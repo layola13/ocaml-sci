@@ -29394,6 +29394,20 @@ e ".Lws2c_utf8_valid:";
       e "    mov [rsp+8], rsi";
       e "    mov qword ptr [rsp+16], -1";
       e "    mov qword ptr [rsp+24], 0";
+      (* segment R (muse 64550): init the claim/deadline
+         frame fields at entry. [rsp+248] (recycled-claim
+         flag), [rsp+336] (total head deadline) and
+         [rsp+1384] (claimed slot) were left stale from
+         the previous accept call on this stack; the
+         rqfresh entry into .Lh_acc_accepted bypasses
+         freshgo's [rsp+248]=0, so allocbuf_body took
+         the recycled branch and freed the stale slot,
+         stranding a parked drip conn (recycled=0 with
+         the bitmap bit set: sweep and claim both skip
+         it, slowhead survived_drip). *)
+      e "    mov qword ptr [rsp+248], 0";
+      e "    mov qword ptr [rsp+336], 0";
+      e "    mov qword ptr [rsp+1384], 0";
       e "    mov qword ptr [rsp+1392], 0";
       e "    mov qword ptr [rsp+1416], 0";
       e "    mov rax, rdi";
@@ -30478,8 +30492,13 @@ e ".Lws2c_utf8_valid:";
          keep recv from ever timing out never armed it
          and served past the 1s bound; GT closes). A
          deadline carried in via carrytake is preserved. *)
-      e "    cmp qword ptr [rsp+848], 0";
-      e "    je .Lh_acc_dl_done";
+      (* segment R (muse 64550): arm on the plain accept
+         path too (was try-path only; plain-path drip
+         heads escaped the 1s total bound and stranded
+         fds). GT close timing on drip heads is a claim-
+         path race (rx probe: 0.4/0.6s completions served,
+         others closed 0.1-0.85s), so parity is by class
+         at the P-priced 1s bound, not per-case timing *)
       e "    cmp qword ptr [rsp+336], 0";
       e "    jne .Lh_acc_dl_done";
       e "    call .Lh_now_ms";
@@ -30529,8 +30548,6 @@ e ".Lws2c_utf8_valid:";
       (* segment Q: enforce the armed total head deadline
          on every recvloop pass (try path), so a drip
          that keeps recv fed still dies at the bound *)
-      e "    cmp qword ptr [rsp+848], 0";
-      e "    je .Lh_acc_dl_skip";
       e "    cmp qword ptr [rsp+336], 0";
       e "    je .Lh_acc_dl_skip";
       e "    call .Lh_now_ms";
