@@ -43,6 +43,10 @@ type ctx = {
   mutable include_stack : string list;
   mutable macro_depth : int;
   mutable expanded_lines : int;
+  (* canonical path -> content already read this load (or handed
+     in from the cache manifest): collect and INCLUDE expansion
+     reuse it instead of re-reading the same file *)
+  contents : (string, string) Hashtbl.t;
 }
 
 let trap_at (t : Trap.t) ~file ~lineno ~msg ?hint ?reg () =
@@ -50,7 +54,7 @@ let trap_at (t : Trap.t) ~file ~lineno ~msg ?hint ?reg () =
     (Trap.make t ~message:msg ~file ~line:lineno ~source_line:lineno
        ?register:reg ?hint ())
 
-let read_file_lines path =
+let read_file_content path =
   let ic =
     try open_in_bin path with
     | Sys_error _ ->
@@ -68,10 +72,15 @@ let read_file_lines path =
              ~hint:"split the file or raise SA_MAX_SOURCE_BYTES" ())
   in
   close_in ic;
-  (* single index scan (compile perf): split_on_char + mapi built
-     two whole-file lists and copied every line twice *)
+  content
+
+(* Visit each line of [content] in order, including the final
+   segment after a trailing newline (possibly empty), with CRLF
+   stripped.  Shared by read_file_lines and collect_file_into so
+   collect can push/expand lines during the scan instead of
+   building a raw list and traversing it again. *)
+let iter_content_lines content f =
   let n = String.length content in
-  let acc = ref [] in
   let start = ref 0 in
   let lineno = ref 1 in
   for i = 0 to n - 1 do
@@ -80,9 +89,7 @@ let read_file_lines path =
       let len =
         if len > 0 && content.[i - 1] = '\r' then len - 1 else len
       in
-      acc :=
-        { text = String.sub content !start len; file = path; lineno = !lineno }
-        :: !acc;
+      f (String.sub content !start len) !lineno;
       incr lineno;
       start := i + 1
     end
@@ -91,9 +98,14 @@ let read_file_lines path =
   let len =
     if len > 0 && content.[n - 1] = '\r' then len - 1 else len
   in
-  List.rev
-    ({ text = String.sub content !start len; file = path; lineno = !lineno }
-     :: !acc)
+  f (String.sub content !start len) !lineno
+
+let read_file_lines path =
+  let content = read_file_content path in
+  let acc = ref [] in
+  iter_content_lines content
+    (fun text lineno -> acc := { text; file = path; lineno } :: !acc);
+  List.rev !acc
 
 (* Lexical path normalization: make absolute against cwd and fold
    "." / ".." components without touching the filesystem. *)
@@ -124,7 +136,18 @@ let env_list name =
   | None -> []
   | Some v -> Util.filter (fun s -> s <> "") (Util.split_on_char ':' v)
 
-let resolve_import ~from_file ~extra_paths path =
+(* Success-only memo for resolve_import: batch builds resolve
+   the same imports from the same directories hundreds of
+   times, each paying env parsing, base dedup and file_exists
+   probes.  Key carries everything resolution depends on
+   (importing dir, extra_paths, SA_PATH, SA_STD_PATH, cwd).
+   Failures are not cached, so a file created later in the
+   same process still resolves; a closer shadowing file
+   appearing mid-process is the accepted stale risk, same
+   class as the contents table. *)
+let resolve_cache : (string, string) Hashtbl.t = Hashtbl.create 256
+
+let resolve_import_uncached ~from_file ~extra_paths path =
   (* Mirrors sci pkg/resolver.zig resolveRelativeImport: try
      base/import_path; on failure strip the first path segment and
      retry (this is what lets [src/helpers/index.sa] resolve from
@@ -230,6 +253,21 @@ let resolve_import ~from_file ~extra_paths path =
            ~hint:"searched relative to the importing file (with segment stripping), SA_PATH and sa_std"
            ())
 
+let resolve_import ~from_file ~extra_paths path =
+  let key =
+    String.concat "\000"
+      (dirname from_file :: path :: Sys.getcwd ()
+       :: (match Sys.getenv_opt "SA_PATH" with Some v -> v | None -> "")
+       :: (match Sys.getenv_opt "SA_STD_PATH" with Some v -> v | None -> "")
+       :: extra_paths)
+  in
+  match Hashtbl.find_opt resolve_cache key with
+  | Some hit -> hit
+  | None ->
+      let resolved = resolve_import_uncached ~from_file ~extra_paths path in
+      Hashtbl.replace resolve_cache key resolved;
+      resolved
+
 (* First non-whitespace char, or '\000' for a blank line.  Gates the
    per-line strip_comment+trim scans below: ordinary instruction
    lines (the ococ common case) skip them entirely. *)
@@ -266,7 +304,7 @@ let is_import_line text =
       || (match text.[!i + 7] with ' ' | '\t' | '"' -> true | _ -> false))
 
 let parse_import_path text ~file ~lineno =
-  let t = String.trim (Util.strip_comment text) in
+  let t = Util.strip_comment_trim text in
   let rest = String.trim (String.sub t 7 (String.length t - 7)) in
   if rest = "" || rest.[0] <> '"' then
     trap_at Trap.Forbidden_syntax ~file ~lineno
@@ -298,44 +336,94 @@ let stem_of path =
   if n > 3 && String.sub path (n - 3) 3 = ".sa" then String.sub path 0 (n - 3)
   else path
 
-let rec collect_file ctx ~sidecar path =
-  let canon = normalize_path path in
-  if Hashtbl.mem ctx.seen canon then []
+(* Growable line buffer (compile perf): collect_file used to return
+   a fresh list per file and concat_map/append copied the whole
+   imported subtree at every level, so a chain of N imports cost
+   O(N^2) cons copies (400-file chain, 80k lines: collect 0.80s vs
+   0.13s for a flat 366k-line file).  Pushing into one shared array
+   in the original traversal order (sidecars first, then raw lines
+   with imports expanded in place) keeps seen/visiting semantics,
+   diamond-import position, and error order identical. *)
+type line_buf = { mutable arr : line array; mutable len : int }
+
+let line_buf_create () =
+  { arr = Array.make 1024 { text = ""; file = ""; lineno = 0 }; len = 0 }
+
+let line_buf_push buf ln =
+  if buf.len = Array.length buf.arr then begin
+    let bigger = Array.make (2 * buf.len) ln in
+    Array.blit buf.arr 0 bigger 0 buf.len;
+    buf.arr <- bigger
+  end;
+  buf.arr.(buf.len) <- ln;
+  buf.len <- buf.len + 1
+
+let line_buf_to_list buf =
+  (* cons from the tail: Array.sub copied the whole buffer first *)
+  let acc = ref [] in
+  for i = buf.len - 1 downto 0 do
+    acc := buf.arr.(i) :: !acc
+  done;
+  !acc
+
+(* [canon] is already normalized: resolved imports, sidecar
+   siblings and INCLUDE targets arrive canonical, and re-running
+   normalize_path (split/fold/concat) per import was pure waste.
+   [orig] keeps the caller's spelling for the cycle diagnostic and
+   the .sa sidecar gate. *)
+let rec collect_file_into_canon ctx buf ~sidecar ~orig canon =
+  if Hashtbl.mem ctx.seen canon then ()
   else if Hashtbl.mem ctx.visiting canon then
     Trap.raise_report
       (Trap.make Trap.Forbidden_syntax
-         ~message:(Printf.sprintf "import cycle involving '%s'" path)
-         ~file:path ~hint:"remove the cyclic @import" ())
+         ~message:(Printf.sprintf "import cycle involving '%s'" orig)
+         ~file:orig ~hint:"remove the cyclic @import" ())
   else begin
     Hashtbl.replace ctx.visiting canon true;
-    let sidecar_lines =
-      if not sidecar && Util.ends_with path ".sa" then
-        Util.concat_map
-          (fun ext ->
-             let sib = stem_of canon ^ ext in
-             if Sys.file_exists sib then collect_file ctx ~sidecar:true sib
-             else [])
-          [ ".sai"; ".sal" ]
-      else []
+    if not sidecar && Util.ends_with orig ".sa" then
+      List.iter
+        (fun ext ->
+           let sib = stem_of canon ^ ext in
+           if Sys.file_exists sib then
+             collect_file_into_canon ctx buf ~sidecar:true ~orig:sib sib)
+        [ ".sai"; ".sal" ];
+    (* fused scan: lines are pushed / imports expanded during the
+       content scan, no raw list is built and re-traversed *)
+    let content =
+      match Hashtbl.find_opt ctx.contents canon with
+      | Some c -> c
+      | None ->
+          let c = read_file_content canon in
+          Hashtbl.replace ctx.contents canon c;
+          c
     in
-    let raw = read_file_lines canon in
-    let lines =
-      if not (List.exists (fun ln -> is_import_line ln.text) raw) then raw
-      else
-      Util.concat_map
-        (fun ln ->
-           if is_import_line ln.text then begin
-             let p = parse_import_path ln.text ~file:ln.file ~lineno:ln.lineno in
-             let resolved = resolve_import ~from_file:canon ~extra_paths:ctx.extra_paths p in
-             collect_file ctx ~sidecar:false resolved
-           end
-           else [ ln ])
-        raw
-    in
+    iter_content_lines content
+      (fun text lineno ->
+         if is_import_line text then begin
+           let p = parse_import_path text ~file:canon ~lineno in
+           let resolved =
+             resolve_import ~from_file:canon ~extra_paths:ctx.extra_paths p
+           in
+           collect_file_into_canon ctx buf ~sidecar:false ~orig:resolved
+             resolved
+         end
+         else line_buf_push buf { text; file = canon; lineno });
     Hashtbl.remove ctx.visiting canon;
-    Hashtbl.replace ctx.seen canon true;
-    Util.append sidecar_lines lines
+    Hashtbl.replace ctx.seen canon true
   end
+
+let collect_file_into ctx buf ~sidecar path =
+  collect_file_into_canon ctx buf ~sidecar ~orig:path (normalize_path path)
+
+let collect_file ctx ~sidecar path =
+  let buf = line_buf_create () in
+  collect_file_into ctx buf ~sidecar path;
+  line_buf_to_list buf
+
+let collect_file_canon ctx ~sidecar canon =
+  let buf = line_buf_create () in
+  collect_file_into_canon ctx buf ~sidecar ~orig:canon canon;
+  line_buf_to_list buf
 
 (* ---------------- forbidden syntax ---------------- *)
 
@@ -378,37 +466,56 @@ let find_property_chain masked =
   in
   go 0
 
+(* ident char/start tables for the per-line forbidden scan: one
+   unsafe table probe instead of two nested predicate calls per
+   character (compile perf) *)
+let ident_start_tbl =
+  String.init 256 (fun i ->
+      let c = Char.chr i in
+      if Util.is_ident_start c then '\001' else '\000')
+
+let ident_char_tbl =
+  String.init 256 (fun i ->
+      let c = Char.chr i in
+      if Util.is_ident_char c then '\001' else '\000')
+
+let[@inline] is_ident_start_fast c =
+  String.unsafe_get ident_start_tbl (Char.code c) = '\001'
+
+let rec ident_end_from raw n j =
+  if j < n
+     && String.unsafe_get ident_char_tbl (Char.code raw.[j]) = '\001'
+  then ident_end_from raw n (j + 1)
+  else j
+
+let forbidden_bad line tok =
+  trap_at Trap.Forbidden_syntax ~file:line.file ~lineno:line.lineno
+    ~msg:(Printf.sprintf "forbidden syntax '%s' in SA text" tok)
+    ~hint:"SA is flat: use labels + jmp/br and #def offsets, no blocks or keywords" ()
+
 let check_forbidden line =
   (* single allocation-free pass (compile perf): strings and //
      comments are skipped like the old masked scan; error order
-     preserved: brace, then keyword, then property chain *)
+     preserved: brace, then keyword, then property chain.  A brace
+     traps on sight (it outranks everything, so the rest of the
+     line cannot change the verdict); once a keyword is found the
+     remaining idents only need skipping while still watching for
+     a brace outside strings/comments. *)
   let raw = line.text in
   let n = String.length raw in
   let i0 = ref 0 in
   while !i0 < n && (raw.[!i0] = ' ' || raw.[!i0] = '\t') do incr i0 done;
   let skip =
     !i0 >= n || raw.[!i0] = '$'
-    || (!i0 + 6 <= n && String.sub raw !i0 6 = "@const")
+    || (!i0 + 6 <= n
+        && raw.[!i0] = '@' && raw.[!i0 + 1] = 'c' && raw.[!i0 + 2] = 'o'
+        && raw.[!i0 + 3] = 'n' && raw.[!i0 + 4] = 's'
+        && raw.[!i0 + 5] = 't')
   in
   if skip then ()
   else begin
-    let bad tok =
-      trap_at Trap.Forbidden_syntax ~file:line.file ~lineno:line.lineno
-        ~msg:(Printf.sprintf "forbidden syntax '%s' in SA text" tok)
-        ~hint:"SA is flat: use labels + jmp/br and #def offsets, no blocks or keywords" ()
-    in
-    let brace = ref None and kw = ref None and chain = ref false in
+    let kw = ref None and chain = ref false in
     let i = ref 0 in
-    let ident_end j =
-      let k = ref j in
-      while !k < n && is_ident_char raw.[!k] do incr k done;
-      !k
-    in
-    let word_eq a b w =
-      b - a = String.length w
-      && (let rec eq j = j >= b - a || (raw.[a + j] = w.[j] && eq (j + 1)) in
-          eq 0)
-    in
     while !i < n do
       let c = raw.[!i] in
       if c = '"' then begin
@@ -422,38 +529,43 @@ let check_forbidden line =
       end
       else if c = '/' && !i + 1 < n && raw.[!i + 1] = '/' then
         i := n
-      else if c = '{' || c = '}' then begin
-        if !brace = None then brace := Some (String.make 1 c);
-        incr i
-      end
-      else if Util.is_ident_start c then begin
-        let j = ident_end !i in
+      else if c = '{' || c = '}' then
+        forbidden_bad line (String.make 1 c)
+      else if is_ident_start_fast c then begin
+        let a = !i in
+        let j = ident_end_from raw n a in
         if !kw = None then begin
-          (* length dispatch instead of allocating the keyword
-             list per identifier (compile perf) *)
-          match j - !i with
-          | 2 -> if word_eq !i j "if" then kw := Some "if"
-          | 3 -> if word_eq !i j "for" then kw := Some "for"
-          | 4 -> if word_eq !i j "else" then kw := Some "else"
-          | 5 -> if word_eq !i j "while" then kw := Some "while"
-          | _ -> ()
-        end;
-        if j < n && raw.[j] = '.' && j + 1 < n
-           && Util.is_ident_start raw.[j + 1] then begin
-          let k = ident_end (j + 1) in
-          if k < n && raw.[k] = '.' && k + 1 < n
-             && Util.is_ident_start raw.[k + 1] then chain := true
+          (* length + literal char dispatch, no word_eq closure *)
+          (match j - a with
+           | 2 ->
+               if raw.[a] = 'i' && raw.[a + 1] = 'f' then kw := Some "if"
+           | 3 ->
+               if raw.[a] = 'f' && raw.[a + 1] = 'o' && raw.[a + 2] = 'r'
+               then kw := Some "for"
+           | 4 ->
+               if raw.[a] = 'e' && raw.[a + 1] = 'l' && raw.[a + 2] = 's'
+                  && raw.[a + 3] = 'e'
+               then kw := Some "else"
+           | 5 ->
+               if raw.[a] = 'w' && raw.[a + 1] = 'h' && raw.[a + 2] = 'i'
+                  && raw.[a + 3] = 'l' && raw.[a + 4] = 'e'
+               then kw := Some "while"
+           | _ -> ());
+          if not !chain
+             && j < n && raw.[j] = '.' && j + 1 < n
+             && is_ident_start_fast raw.[j + 1] then begin
+            let k = ident_end_from raw n (j + 1) in
+            if k < n && raw.[k] = '.' && k + 1 < n
+               && is_ident_start_fast raw.[k + 1] then chain := true
+          end
         end;
         i := j
       end
       else incr i
     done;
-    match !brace with
-    | Some tok -> bad tok
-    | None ->
-        (match !kw with
-         | Some w -> bad w
-         | None -> if !chain then bad "a.b.c")
+    match !kw with
+    | Some w -> forbidden_bad line w
+    | None -> if !chain then forbidden_bad line "a.b.c"
   end
 
 (* ---------------- macros ---------------- *)
@@ -487,9 +599,15 @@ let strip_macro_param tok =
   done;
   String.sub tok 0 !n
 
-let collect_macros ctx lines =
-  if not (List.exists (fun ln -> starts_word ln.text "[MACRO]") lines) then
-    lines
+(* [known]: prescan verdict from the caller.  Some false = definitely
+   absent, return untouched; Some true = definitely present, skip the
+   exists scan; None = unknown (e.g. @target filtering may have
+   removed the only occurrence), scan as before. *)
+let collect_macros ctx ?known lines =
+  if known = Some false then lines
+  else if known = None
+          && not (List.exists (fun ln -> starts_word ln.text "[MACRO]") lines)
+  then lines
   else
   let out = ref [] in
   let i = ref 0 in
@@ -676,20 +794,29 @@ let register_def ctx ln t =
       trap_at Trap.Forbidden_syntax ~file:ln.file ~lineno:ln.lineno
         ~msg:"#def requires NAME = expression" ()
 
-let collect_defs ctx lines =
+let collect_defs ctx ?known lines =
   (* no #def anywhere (the ococ common case): return the list
-     untouched instead of trim+rebuild per line *)
-  if not (List.exists (fun ln -> starts_word ln.text "#def") lines) then
-    lines
+     untouched instead of trim+rebuild per line.  [known] as in
+     collect_macros; Some true may still be absent after macro-body
+     removal, the full path below handles that correctly. *)
+  if known = Some false then lines
+  else if known = None
+          && not (List.exists (fun ln -> starts_word ln.text "#def") lines)
+  then lines
   else begin
-    let out = ref [] in
+    (* accumulator instead of cons+rev double pass (compile perf);
+       starts_word skips leading whitespace in place, so only actual
+       #def lines pay for the trim copy, and register_def receives
+       the same trimmed text as before *)
+    let out = line_buf_create () in
     List.iter
       (fun ln ->
-         let t = String.trim ln.text in
-         if starts_word t "#def" then register_def ctx ln t
-         else out := ln :: !out)
+         if first_non_ws ln.text = '#'
+            && starts_word ln.text "#def" then
+           register_def ctx ln (String.trim ln.text)
+         else line_buf_push out ln)
       lines;
-    List.rev !out
+    line_buf_to_list out
   end
 
 let fold_defs ctx text =
@@ -1287,11 +1414,17 @@ let parse_header ctx ln ~entry =
 
 (* ---------------- line classification ---------------- *)
 
+(* Zero-copy: trim bounds in place, last-char ':' vetoes almost
+   every ordinary line in O(1); ident checked over the range.
+   Whitespace set matches String.trim, so untrimmed input keeps
+   the old semantics (callers still pass trimmed text). *)
 let is_label_line t =
-  let t = String.trim t in
   let n = String.length t in
-  n >= 2 && t.[n - 1] = ':' &&
-  Util.is_ident (String.sub t 0 (n - 1))
+  let is_ws c = c = ' ' || c = '\t' || c = '\n' || c = '\r' || c = '\012' in
+  let a = ref 0 and b = ref n in
+  while !a < !b && is_ws t.[!a] do incr a done;
+  while !b > !a && is_ws t.[!b - 1] do decr b done;
+  !b - !a >= 2 && t.[!b - 1] = ':' && Util.is_ident_range t !a (!b - 1)
 
 let parse_store_like ctx rhs ~kind ~file ~lineno =
   (* rhs after "store": BASE+OFF, VALUE [as TY] ; atomic_store handled by caller *)
@@ -1548,7 +1681,7 @@ let classify_assignment ctx ln lhs rhs =
         String.sub r 1 (String.length r - 2)
       else r
     in
-    let operands = Util.map String.trim (Util.split_top_level inner ',') in
+    let operands = Util.split_top_level_trimmed inner ',' in
     append_inst ctx ln (Va_op { what = "va_arg"; operands }) ln.text
   end
   else
@@ -1562,13 +1695,17 @@ let classify_assignment ctx ln lhs rhs =
             semantics match split_as_type on split_ws tokens:
             last token is the type, second-last is as/to. *)
          let (arg_toks, ty_opt) =
-           if String.contains rest '"' || String.contains rest '(' then begin
+           if (let rec has i =
+               i < String.length rest
+               && (rest.[i] = '"' || rest.[i] = '(' || has (i + 1))
+             in
+             has 0) then begin
              let toks0 = Util.split_ws rest in
              let (toks1, ty_opt) = split_as_type toks0 in
              let arg_text = String.concat " " toks1 in
              let arg_toks =
                if String.trim arg_text = "" then []
-               else Util.map String.trim (Util.split_top_level arg_text ',')
+               else Util.split_top_level_trimmed arg_text ','
              in
              (arg_toks, ty_opt)
            end
@@ -1600,41 +1737,50 @@ let classify_assignment ctx ln lhs rhs =
              in
              let arg_toks =
                if Util.trim_fast arg_text = "" then []
-               else Util.map Util.trim_fast (Util.split_top_level arg_text ',')
+               else Util.split_top_level_trimmed arg_text ','
              in
              (arg_toks, ty_opt)
            end
          in
          let target_ty = Option.map (fun t -> parse_ty t ~file ~lineno) ty_opt in
-         let get idx =
-           if idx < List.length arg_toks then
-             Some (value_of_text ctx (List.nth arg_toks idx) ~file ~lineno)
-           else None
-         in
+         (* match operands directly: get idx re-ran List.length and
+            List.nth per operand.  Present operands are still parsed
+            left-to-right before any arity trap, as before. *)
+         let v tok = value_of_text ctx tok ~file ~lineno in
          if op_is_unary op then
-           (match get 0 with
-            | Some a ->
-                append_inst ctx ln (Op { dst; op; a; b = None; c = None; target_ty }) ln.text
-            | None ->
+           (match arg_toks with
+            | a :: _ ->
+                append_inst ctx ln (Op { dst; op; a = v a; b = None; c = None; target_ty }) ln.text
+            | [] ->
                 trap_at Trap.Forbidden_syntax ~file ~lineno
                   ~msg:(Printf.sprintf "unary op '%s' needs an operand" first_word) ())
          else if op_is_ternary op then
-           (match (get 0, get 1, get 2) with
-            | Some a, Some b, Some c ->
+           (match arg_toks with
+            | a :: b :: c :: _ ->
+                let a = v a in let b = v b in let c = v c in
                 append_inst ctx ln (Op { dst; op; a; b = Some b; c = Some c; target_ty }) ln.text
-            | _ ->
+            | a :: b :: [] ->
+                ignore (v a); ignore (v b);
+                trap_at Trap.Forbidden_syntax ~file ~lineno
+                  ~msg:(Printf.sprintf "op '%s' needs three operands" first_word) ()
+            | a :: [] ->
+                ignore (v a);
+                trap_at Trap.Forbidden_syntax ~file ~lineno
+                  ~msg:(Printf.sprintf "op '%s' needs three operands" first_word) ()
+            | [] ->
                 trap_at Trap.Forbidden_syntax ~file ~lineno
                   ~msg:(Printf.sprintf "op '%s' needs three operands" first_word) ())
          else
-           (match (get 0, get 1) with
-            | Some a, Some b ->
+           (match arg_toks with
+            | a :: b :: _ ->
+                let a = v a in let b = v b in
                 append_inst ctx ln (Op { dst; op; a; b = Some b; c = None; target_ty }) ln.text
-            | Some a, None ->
+            | [ a ] ->
                 (* unary-looking use of a binary op name: treat as assign-like op with zero *)
                 append_inst ctx ln
-                  (Op { dst; op; a; b = Some (Imm 0L); c = None; target_ty })
+                  (Op { dst; op; a = v a; b = Some (Imm 0L); c = None; target_ty })
                   ln.text
-            | _ ->
+            | [] ->
                 trap_at Trap.Forbidden_syntax ~file ~lineno
                   ~msg:(Printf.sprintf "op '%s' needs operands" first_word) ())
      | _ ->
@@ -1648,16 +1794,19 @@ let classify_direct ctx ln t =
     Util.first_word t
   in
   let rest_of kw =
-    String.trim (String.sub t (String.length kw) (String.length t - String.length kw))
+    (* bounds tightened in place, single copy (sub+trim made two);
+       kw is at the head by construction, panic( relies on the
+       length offset landing on the paren *)
+    Util.sub_trimmed t (String.length kw) (String.length t)
   in
   if Util.starts_with t "!" then begin
-    let reg = String.trim (String.sub t 1 (String.length t - 1)) in
+    let reg = Util.sub_trimmed t 1 (String.length t) in
     if not (Util.is_ident reg) then
       trap_at Trap.Forbidden_syntax ~file ~lineno ~msg:"release requires a register: !reg" ();
     append_inst ctx ln (Release { reg; owned = true }) ln.text
   end
   else if Util.starts_with t "^" then begin
-    let reg = String.trim (String.sub t 1 (String.length t - 1)) in
+    let reg = Util.sub_trimmed t 1 (String.length t) in
     if not (Util.is_ident reg) then
       trap_at Trap.Forbidden_syntax ~file ~lineno ~msg:"move requires a register: ^reg" ();
     append_inst ctx ln (Move_inst reg) ln.text
@@ -1699,7 +1848,7 @@ let classify_direct ctx ln t =
         if not (Util.starts_with arrow_rest ">") then
           trap_at Trap.Forbidden_syntax ~file ~lineno ~msg:"br_null requires 'reg -> L_NULL, L_NOTNULL'" ();
         let labels_text = String.trim (String.sub arrow_rest 1 (String.length arrow_rest - 1)) in
-        let labels = Util.map String.trim (Util.split_top_level labels_text ',') in
+        let labels = Util.split_top_level_trimmed labels_text ',' in
         (match labels with
          | [ a; b ] ->
              append_inst ctx ln
@@ -1720,7 +1869,7 @@ let classify_direct ctx ln t =
         if not (Util.starts_with arrow_rest ">") then
           trap_at Trap.Forbidden_syntax ~file ~lineno ~msg:"br requires 'cond -> L1, L2'" ();
         let labels_text = String.trim (String.sub arrow_rest 1 (String.length arrow_rest - 1)) in
-        let labels = Util.map String.trim (Util.split_top_level labels_text ',') in
+        let labels = Util.split_top_level_trimmed labels_text ',' in
         (match labels with
          | [ a; b ] ->
              append_inst ctx ln
@@ -1742,7 +1891,7 @@ let classify_direct ctx ln t =
            ln.text)
   end
   else if Util.starts_with t "?" then begin
-    let src = String.trim (String.sub t 1 (String.length t - 1)) in
+    let src = Util.sub_trimmed t 1 (String.length t) in
     if not (Util.is_ident src) then
       trap_at Trap.Forbidden_syntax ~file ~lineno ~msg:"bare ? requires a register" ();
     append_inst ctx ln (Try_bare src) ln.text
@@ -1767,7 +1916,7 @@ let classify_direct ctx ln t =
         String.sub rest 1 (String.length rest - 2)
       else rest
     in
-    let parts = Util.map String.trim (Util.split_top_level inner ',') in
+    let parts = Util.split_top_level_trimmed inner ',' in
     let panic_code tok =
       match value_of_text ctx tok ~file ~lineno with
       | (Reg _ | Const_ref _ | Imm _ | Imm_u _) as v -> v
@@ -1814,7 +1963,7 @@ let classify_direct ctx ln t =
   end
   else if first_word = "transfer" then begin
     let rest = rest_of "transfer" in
-    let parts = Util.map String.trim (Util.split_top_level rest ',') in
+    let parts = Util.split_top_level_trimmed rest ',' in
     (match parts with
      | [ c; v ] -> append_inst ctx ln (Transfer { container = c; value_reg = v }) ln.text
      | _ ->
@@ -1823,7 +1972,7 @@ let classify_direct ctx ln t =
   end
   else if first_word = "memcpy" || first_word = "memmove" then begin
     let rest = rest_of first_word in
-    let parts = Util.map String.trim (Util.split_top_level rest ',') in
+    let parts = Util.split_top_level_trimmed rest ',' in
     (match parts with
      | [ d; s; n ] ->
          let body =
@@ -1839,7 +1988,7 @@ let classify_direct ctx ln t =
   end
   else if first_word = "memset" then begin
     let rest = rest_of "memset" in
-    let parts = Util.map String.trim (Util.split_top_level rest ',') in
+    let parts = Util.split_top_level_trimmed rest ',' in
     (match parts with
      | [ d; v; n ] ->
          append_inst ctx ln
@@ -1850,7 +1999,7 @@ let classify_direct ctx ln t =
   end
   else if first_word = "wipe" then begin
     let rest = rest_of "wipe" in
-    let parts = Util.map String.trim (Util.split_top_level rest ',') in
+    let parts = Util.split_top_level_trimmed rest ',' in
     (match parts with
      | [ pv; nv ] ->
          append_inst ctx ln
@@ -1870,7 +2019,7 @@ let classify_direct ctx ln t =
         String.sub rest 1 (String.length rest - 2)
       else rest
     in
-    let operands = Util.map String.trim (Util.split_top_level inner ',') in
+    let operands = Util.split_top_level_trimmed inner ',' in
     append_inst ctx ln (Va_op { what = first_word; operands }) ln.text
   end
   else if t = "early_return" then
@@ -1885,8 +2034,7 @@ let classify_direct ctx ln t =
       ~hint:"see docs/llm_cheat_sheet.md for the SA line forms" ()
 
 let rec classify_line ctx ln =
-  let raw = Util.strip_comment ln.text in
-  let t = String.trim raw in
+  let t = Util.strip_comment_trim ln.text in
   if t = "" then ()
   else if t.[0] = '#' && Util.starts_with t "#loc" then begin
     let rest = String.trim (String.sub t 4 (String.length t - 4)) in
@@ -2340,7 +2488,7 @@ let hygiene_rename ctx ?(exclude = []) body_lines =
   in
   List.iter
     (fun raw ->
-       let t = String.trim (Util.strip_comment raw) in
+       let t = Util.strip_comment_trim raw in
        if is_label_line t then add_def (String.sub t 0 (String.length t - 1))
        else
          (match find_assignment t with
@@ -2403,7 +2551,7 @@ let find_block_end arr start opener closer =
   let i = ref (start + 1) in
   let found = ref None in
   while !i < Array.length arr && !found = None do
-    let t = String.trim (Util.strip_comment arr.(!i).text) in
+    let t = Util.strip_comment_trim arr.(!i).text in
     if starts_word t opener then incr depth
     else if t = closer then begin
       decr depth;
@@ -2457,8 +2605,34 @@ let target_marker_of text =
   end
   else None
 
-let materialize_target_native lines =
-  if not (List.exists (fun ln -> target_marker_of ln.text <> None) lines)
+(* One fused prescan (compile perf): materialize/collect_macros/
+   collect_defs each used to exists-scan the whole line list, three
+   full passes in the common no-target/no-macro/no-def unit.  First
+   non-whitespace char dispatch makes most lines a single char test.
+   Verdicts are exact for the list scanned; callers that then filter
+   via @target must downgrade macro/def verdicts to unknown. *)
+type prescan = { has_target : bool; has_macro : bool; has_def : bool }
+
+let prescan_lines lines =
+  let ht = ref false and hm = ref false and hd = ref false in
+  List.iter
+    (fun ln ->
+       if not (!ht && !hm && !hd) then
+         match first_non_ws ln.text with
+         | '@' | '/' ->
+             if not !ht && target_marker_of ln.text <> None then ht := true
+         | '[' ->
+             if not !hm && starts_word ln.text "[MACRO]" then hm := true
+         | '#' ->
+             if not !hd && starts_word ln.text "#def" then hd := true
+         | _ -> ())
+    lines;
+  { has_target = !ht; has_macro = !hm; has_def = !hd }
+
+let materialize_target_native ?known lines =
+  if known = Some false then lines
+  else if known = None
+          && not (List.exists (fun ln -> target_marker_of ln.text <> None) lines)
   then lines
   else begin
   let out = ref [] in
@@ -2511,7 +2685,12 @@ let materialize_target_native lines =
 let rec emit_lines ctx ~depth lines =
   let prev_depth = ctx.macro_depth in
   ctx.macro_depth <- depth;
-  ctx.expanded_lines <- ctx.expanded_lines + List.length lines;
+  (* Array.of_list first so the budget charge is Array.length
+     instead of a separate List.length pass over every expansion
+     (compile perf); trap order budget-then-depth is unchanged *)
+  let arr = Array.of_list lines in
+  let n = Array.length arr in
+  ctx.expanded_lines <- ctx.expanded_lines + n;
   if ctx.expanded_lines > 10_000_000 then
     Trap.raise_report
       (Trap.make Trap.Macro_recursion_limit
@@ -2521,8 +2700,6 @@ let rec emit_lines ctx ~depth lines =
     Trap.raise_report
       (Trap.make Trap.Macro_recursion_limit
          ~message:"macro expansion depth exceeded 256" ());
-  let arr = Array.of_list lines in
-  let n = Array.length arr in
   let i = ref 0 in
   while !i < n do
     let ln = arr.(!i) in
@@ -2531,7 +2708,7 @@ let rec emit_lines ctx ~depth lines =
        which does its own strip+trim (compile perf) *)
     let c0 = first_non_ws ln.text in
     let t =
-      if c0 = '[' || c0 = 'E' then String.trim (Util.strip_comment ln.text)
+      if c0 = '[' || c0 = 'E' then Util.strip_comment_trim ln.text
       else ""
     in
     if starts_word t "[REP" then begin
@@ -2556,8 +2733,8 @@ let rec emit_lines ctx ~depth lines =
            trap_at Trap.Forbidden_syntax ~file:ln.file ~lineno:ln.lineno
              ~msg:"unterminated [REP] (missing [END_REP])" ();
        | Some stop ->
-           let body = Array.sub arr (!i + 1) (stop - !i - 1) |> Array.to_list in
-           let body_len = List.length body in
+           let body_len = stop - !i - 1 in
+           let body = Array.sub arr (!i + 1) body_len |> Array.to_list in
            if count < 0 || (body_len > 0 && count > 10_000_000 / body_len) then
              trap_at Trap.Macro_recursion_limit ~file:ln.file ~lineno:ln.lineno
                ~msg:"[REP n] expansion exceeds 10000000 expanded-line budget" ();
@@ -2570,7 +2747,7 @@ let rec emit_lines ctx ~depth lines =
            let exclude_templates =
              Util.concat_map
                (fun bl ->
-                  let t = String.trim (Util.strip_comment bl.text) in
+                  let t = Util.strip_comment_trim bl.text in
                   raw_lhs_names t)
                body
            in
@@ -2612,7 +2789,7 @@ let rec emit_lines ctx ~depth lines =
       let else_pos = ref None and end_pos = ref None in
       let d = ref 1 and j = ref (!i + 1) in
       while !j < n && !end_pos = None do
-        let bt = String.trim (Util.strip_comment arr.(!j).text) in
+        let bt = Util.strip_comment_trim arr.(!j).text in
         if starts_word bt "[IF" then incr d
         else if bt = "[END_IF]" then begin
           decr d;
@@ -2653,7 +2830,7 @@ let rec emit_lines ctx ~depth lines =
            in
            let args =
              if arg_text = "" then []
-             else Util.map String.trim (Util.split_top_level arg_text ',')
+             else Util.split_top_level_trimmed arg_text ','
            in
            ignore arg_toks;
            let effective_name = if name = "CFG!" then "CFG" else name in
@@ -2695,10 +2872,14 @@ let rec emit_lines ctx ~depth lines =
              Buffer.contents b
            in
            let read_all_file path =
+             match Hashtbl.find_opt ctx.contents (normalize_path path) with
+             | Some content -> content
+             | None ->
              try
                let ic = open_in_bin path in
                let content = Util.read_channel_capped ic path in
                close_in ic;
+               Hashtbl.replace ctx.contents (normalize_path path) content;
                content
              with Sys_error msg ->
                trap_at Trap.Import_resolution_failed ~file:ln.file ~lineno:ln.lineno
@@ -2829,10 +3010,24 @@ let rec emit_lines ctx ~depth lines =
                           ~msg:"include cycle" ();
                       ctx.include_stack <- canon :: ctx.include_stack;
                       (try
-                         let inc_lines = collect_file ctx ~sidecar:false canon in
-                         let inc_lines = materialize_target_native inc_lines in
-                         let inc_lines = collect_macros ctx inc_lines in
-                         let inc_lines = collect_defs ctx inc_lines in
+                         let inc_lines = collect_file_canon ctx ~sidecar:false canon in
+                         let pre = prescan_lines inc_lines in
+                         let inc_lines =
+                           materialize_target_native
+                             ~known:pre.has_target inc_lines
+                         in
+                         let macro_known =
+                           if pre.has_target then None else Some pre.has_macro
+                         in
+                         let def_known =
+                           if pre.has_target then None else Some pre.has_def
+                         in
+                         let inc_lines =
+                           collect_macros ctx ?known:macro_known inc_lines
+                         in
+                         let inc_lines =
+                           collect_defs ctx ?known:def_known inc_lines
+                         in
                          emit_lines ctx ~depth:(depth + 1) inc_lines
                        with exn ->
                          ctx.include_stack <- List.tl ctx.include_stack;
@@ -2917,7 +3112,7 @@ let rec emit_lines ctx ~depth lines =
                      exports by design and must not be renamed *)
                   Util.concat_map
                     (fun raw ->
-                       let t = String.trim (Util.strip_comment raw) in
+                       let t = Util.strip_comment_trim raw in
                        let lhs_list = raw_lhs_names t
                        in
                        Util.filter_map
@@ -2952,7 +3147,7 @@ let rec emit_lines ctx ~depth lines =
 
 let profile_enabled () = Sys.getenv_opt "SA_PROFILE" <> None
 
-let flatten_lines ~extra_paths root_lines =
+let flatten_lines ?contents ~extra_paths root_lines =
   let t0 = if profile_enabled () then Unix.gettimeofday () else 0.0 in
   let ctx =
     { seen = Hashtbl.create 32;
@@ -2967,42 +3162,82 @@ let flatten_lines ~extra_paths root_lines =
       expanded_counter = 0;
       pending_upstream = None;
       macro_serial = 0;
-      sig_counter = 0; include_stack = []; macro_depth = 0; expanded_lines = 0 }
+      sig_counter = 0; include_stack = []; macro_depth = 0; expanded_lines = 0;
+      contents = (match contents with Some c -> c | None -> Hashtbl.create 8) }
   in
-  let root_lines = materialize_target_native root_lines in
+  (* Profile segments are split honestly: collect_macros used to
+     include materialize + check_forbidden.  Now prescan/materialize/
+     forbidden/collect_macros/collect_defs each report only themselves. *)
+  let prof = profile_enabled () in
+  let now () = if prof then Unix.gettimeofday () else 0.0 in
+  let report name t_start lines =
+    if prof then begin
+      (* elapsed first: argument evaluation order would otherwise
+         charge the List.length pass to the segment being reported *)
+      let elapsed = Unix.gettimeofday () -. t_start in
+      Printf.eprintf "[profile] %s %.3fs lines=%d\n%!" name
+        elapsed (List.length lines)
+    end
+  in
+  let pre = prescan_lines root_lines in
+  report "prescan" t0 root_lines;
+  let tm0 = now () in
+  let root_lines =
+    materialize_target_native ~known:pre.has_target root_lines
+  in
+  report "materialize" tm0 root_lines;
+  let tf0 = now () in
   List.iter (check_forbidden) root_lines;
-  let after_macros = collect_macros ctx root_lines in
-  if profile_enabled () then
-    Printf.eprintf "[profile] collect_macros %.3fs lines=%d\n%!"
-      (Unix.gettimeofday () -. t0) (List.length after_macros);
-  let td0 = if profile_enabled () then Unix.gettimeofday () else 0.0 in
-  let after_defs = collect_defs ctx after_macros in
-  if profile_enabled () then
-    Printf.eprintf "[profile] collect_defs %.3fs lines=%d\n%!"
-      (Unix.gettimeofday () -. td0) (List.length after_defs);
+  report "forbidden" tf0 root_lines;
+  (* @target filtering may have removed the only macro/#def, so the
+     prescan verdicts are only exact when no target block was present *)
+  let macro_known = if pre.has_target then None else Some pre.has_macro in
+  let def_known = if pre.has_target then None else Some pre.has_def in
+  let tc0 = now () in
+  let after_macros = collect_macros ctx ?known:macro_known root_lines in
+  report "collect_macros" tc0 after_macros;
+  let td0 = now () in
+  let after_defs = collect_defs ctx ?known:def_known after_macros in
+  report "collect_defs" td0 after_defs;
   let t1 = if profile_enabled () then Unix.gettimeofday () else 0.0 in
   emit_lines ctx ~depth:0 after_defs;
-  if profile_enabled () then
+  if profile_enabled () then begin
+    let elapsed = Unix.gettimeofday () -. t1 in
     Printf.eprintf "[profile] emit %.3fs insts~%d\n%!"
-      (Unix.gettimeofday () -. t1) (List.length ctx.insts_rev);
+      elapsed ctx.inst_count
+  end;
   { sigs = List.rev_map (fun n -> Hashtbl.find ctx.sig_tbl n) ctx.sigs_rev;
     consts = List.rev ctx.consts_rev;
     insts = Array.of_list (List.rev ctx.insts_rev) }
 
-let parse_file ?(extra_paths = []) path =
+let parse_file ?(extra_paths = []) ?contents ?root_lines path =
   let ctx0 =
     { seen = Hashtbl.create 8; visiting = Hashtbl.create 8;
       defs = Hashtbl.create 8; macros = Hashtbl.create 8;
       consts = Hashtbl.create 8; extra_paths; sigs_rev = []; sig_tbl = Hashtbl.create 64; consts_rev = []; const_count = 0;
       insts_rev = []; inst_count = 0; expanded_counter = 0; pending_upstream = None;
-      macro_serial = 0; sig_counter = 0; include_stack = []; macro_depth = 0; expanded_lines = 0 }
+      macro_serial = 0; sig_counter = 0; include_stack = []; macro_depth = 0; expanded_lines = 0;
+      contents = (match contents with Some c -> c | None -> Hashtbl.create 8) }
   in
   let tc0 = if profile_enabled () then Unix.gettimeofday () else 0.0 in
-  let lines = collect_file ctx0 ~sidecar:false path in
-  if profile_enabled () then
+  (* [root_lines] is the collect traversal dependency_manifest
+     already ran for the cache key: re-running it on a miss
+     re-scanned every closure file and re-resolved every import
+     for a byte-identical line list.  The snapshot is exactly
+     what collect_file here would rebuild (same ctx discipline,
+     sidecars first, imports in place); INCLUDE expansion still
+     happens later in flatten_lines with its own seen set. *)
+  let lines =
+    match root_lines with
+    | Some lines -> lines
+    | None -> collect_file ctx0 ~sidecar:false path
+  in
+  if profile_enabled () then begin
+    let elapsed = Unix.gettimeofday () -. tc0 in
     Printf.eprintf "[profile] collect_file %.3fs lines=%d\n%!"
-      (Unix.gettimeofday () -. tc0) (List.length lines);
-  flatten_lines ~extra_paths lines
+      elapsed (List.length lines)
+  end;
+  flatten_lines ~contents:ctx0.contents ~extra_paths lines
 
 (* Dependency closure for the build-asm content cache: every file
    a load of [path] would read (the file itself, @import targets
@@ -3027,9 +3262,9 @@ let dependency_manifest ?(extra_paths = []) path =
       defs = Hashtbl.create 8; macros = Hashtbl.create 8;
       consts = Hashtbl.create 8; extra_paths; sigs_rev = []; sig_tbl = Hashtbl.create 64; consts_rev = []; const_count = 0;
       insts_rev = []; inst_count = 0; expanded_counter = 0; pending_upstream = None;
-      macro_serial = 0; sig_counter = 0; include_stack = []; macro_depth = 0; expanded_lines = 0 }
+      macro_serial = 0; sig_counter = 0; include_stack = []; macro_depth = 0; expanded_lines = 0; contents = Hashtbl.create 8 }
   in
-  ignore (collect_file ctx0 ~sidecar:false path);
+  let root_lines = collect_file ctx0 ~sidecar:false path in
   (* INCLUDE targets: same ancestor search as macro expansion
      (dirname of the including file, then up to 8 ancestors). *)
   let resolve_include ~from_file raw =
@@ -3051,7 +3286,8 @@ let dependency_manifest ?(extra_paths = []) path =
     end
   in
   let scanned = Hashtbl.create 8 in
-  let contents = Hashtbl.create 8 in
+  (* collect already read every closure file into ctx0.contents;
+     the INCLUDE scan reuses it instead of reading each again *)
   let worklist = ref (Hashtbl.fold (fun k _ acc -> k :: acc) ctx0.seen []) in
   while !worklist <> [] do
     let file = List.hd !worklist in
@@ -3059,11 +3295,15 @@ let dependency_manifest ?(extra_paths = []) path =
     if not (Hashtbl.mem scanned file) then begin
       Hashtbl.replace scanned file true;
       let content =
-        let ic = open_in_bin file in
-        let c = Util.read_channel_capped ic file in
-        close_in ic; c
+        match Hashtbl.find_opt ctx0.contents file with
+        | Some c -> c
+        | None ->
+            let ic = open_in_bin file in
+            let c = Util.read_channel_capped ic file in
+            close_in ic;
+            Hashtbl.replace ctx0.contents file c;
+            c
       in
-      Hashtbl.replace contents file content;
       let n = String.length content in
       (* INCLUDE inside a [MACRO] body resolves relative to the
          caller file at expansion, not this file, so a static
@@ -3136,7 +3376,7 @@ let dependency_manifest ?(extra_paths = []) path =
                  in
                  if is_sa then begin
                    let before = Hashtbl.length ctx0.seen in
-                   ignore (collect_file ctx0 ~sidecar:false resolved);
+                   ignore (collect_file_canon ctx0 ~sidecar:false resolved);
                    if Hashtbl.length ctx0.seen > before then
                      worklist :=
                        Hashtbl.fold
@@ -3149,12 +3389,21 @@ let dependency_manifest ?(extra_paths = []) path =
       scan 0
     end
   done;
-  Hashtbl.fold (fun k _ acc -> k :: acc) ctx0.seen []
-  |> List.sort String.compare
-  |> List.map (fun k -> (k, Hashtbl.find_opt contents k))
+  let deps =
+    Hashtbl.fold (fun k _ acc -> k :: acc) ctx0.seen []
+    |> List.sort String.compare
+    |> List.map (fun k -> (k, Hashtbl.find_opt ctx0.contents k))
+  in
+  (* contents table rides along: a cache miss hands it to
+     parse_file so the load reuses exactly the bytes the key was
+     computed from, instead of reading the closure a third time.
+     root_lines rides along too: the miss then skips the collect
+     traversal entirely instead of re-scanning the closure. *)
+  (deps, ctx0.contents, root_lines)
 
 let dependency_closure ?(extra_paths = []) path =
-  dependency_manifest ~extra_paths path |> List.map fst
+  let (deps, _, _) = dependency_manifest ~extra_paths path in
+  List.map fst deps
 
 let parse_string ?(filename = "<string>") ?(extra_paths = []) source =
   let raw_lines = Util.split_on_char '\n' source in
@@ -3175,22 +3424,22 @@ let parse_string ?(filename = "<string>") ?(extra_paths = []) source =
       defs = Hashtbl.create 8; macros = Hashtbl.create 8;
       consts = Hashtbl.create 8; extra_paths; sigs_rev = []; sig_tbl = Hashtbl.create 64; consts_rev = []; const_count = 0;
       insts_rev = []; inst_count = 0; expanded_counter = 0; pending_upstream = None;
-      macro_serial = 0; sig_counter = 0; include_stack = []; macro_depth = 0; expanded_lines = 0 }
+      macro_serial = 0; sig_counter = 0; include_stack = []; macro_depth = 0; expanded_lines = 0; contents = Hashtbl.create 8 }
   in
-  let expanded =
-    Util.concat_map
-      (fun ln ->
-         if is_import_line ln.text then begin
-           let p = parse_import_path ln.text ~file:ln.file ~lineno:ln.lineno in
-           let resolved =
-             resolve_import ~from_file:filename ~extra_paths p
-           in
-           collect_file ctx0 ~sidecar:false resolved
-         end
-         else [ ln ])
-      lines
-  in
-  flatten_lines ~extra_paths expanded
+  let buf = line_buf_create () in
+  List.iter
+    (fun ln ->
+       if is_import_line ln.text then begin
+         let p = parse_import_path ln.text ~file:ln.file ~lineno:ln.lineno in
+         let resolved =
+           resolve_import ~from_file:filename ~extra_paths p
+         in
+         collect_file_into_canon ctx0 buf ~sidecar:false ~orig:resolved resolved
+       end
+       else line_buf_push buf ln)
+    lines;
+  let expanded = line_buf_to_list buf in
+  flatten_lines ~contents:ctx0.contents ~extra_paths expanded
 
 (* Shared with the SAB decoder: parse a rendered call argument list. *)
 let parse_call_args_text args_text =
@@ -3200,6 +3449,6 @@ let parse_call_args_text args_text =
       consts = Hashtbl.create 4; extra_paths = []; sigs_rev = []; sig_tbl = Hashtbl.create 64;
       consts_rev = []; const_count = 0; insts_rev = []; inst_count = 0; expanded_counter = 0;
       pending_upstream = None; macro_serial = 0; sig_counter = 0;
-      include_stack = []; macro_depth = 0; expanded_lines = 0 }
+      include_stack = []; macro_depth = 0; expanded_lines = 0; contents = Hashtbl.create 8 }
   in
   parse_call_args ctx args_text ~file:"<sab>" ~lineno:0
