@@ -1,0 +1,141 @@
+{
+ "arm": "gt",
+ "port": 18092,
+ "cases": {
+  "get_root": {
+   "status": "HTTP/1.1 200 OK",
+   "location": null,
+   "content-length": "11",
+   "content-type": "text/html",
+   "body_len": 11,
+   "body_prefix": "ROOT-INDEX\n",
+   "raw_head_len": 79
+  },
+  "get_file": {
+   "status": "HTTP/1.1 200 OK",
+   "location": null,
+   "content-length": "6",
+   "content-type": "text/plain",
+   "body_len": 6,
+   "body_prefix": "HELLO\n",
+   "raw_head_len": 79
+  },
+  "get_sub_noslash": {
+   "status": "HTTP/1.1 200 OK",
+   "location": null,
+   "content-length": "28",
+   "content-type": "application/octet-stream",
+   "body_len": 0,
+   "body_prefix": "",
+   "raw_head_len": 94
+  },
+  "get_sub_slash": {
+   "status": "HTTP/1.1 200 OK",
+   "location": null,
+   "content-length": "10",
+   "content-type": "text/html",
+   "body_len": 10,
+   "body_prefix": "SUB-INDEX\n",
+   "raw_head_len": 79
+  },
+  "head_sub_noslash": {
+   "status": "HTTP/1.1 200 OK",
+   "location": null,
+   "content-length": "28",
+   "content-type": "application/octet-stream",
+   "body_len": 0,
+   "body_prefix": "",
+   "raw_head_len": 94
+  },
+  "get_sub_query": {
+   "status": "HTTP/1.1 200 OK",
+   "location": null,
+   "content-length": "28",
+   "content-type": "application/octet-stream",
+   "body_len": 0,
+   "body_prefix": "",
+   "raw_head_len": 94
+  },
+  "get_deep_noslash": {
+   "status": "HTTP/1.1 200 OK",
+   "location": null,
+   "content-length": "20",
+   "content-type": "application/octet-stream",
+   "body_len": 0,
+   "body_prefix": "",
+   "raw_head_len": 94
+  },
+  "get_empty_noslash": {
+   "status": "HTTP/1.1 200 OK",
+   "location": null,
+   "content-length": "0",
+   "content-type": "application/octet-stream",
+   "body_len": 0,
+   "body_prefix": "",
+   "raw_head_len": 93
+  },
+  "get_empty_slash": {
+   "status": "HTTP/1.1 404 Not Found",
+   "location": null,
+   "content-length": "10",
+   "content-type": "text/plain",
+   "body_len": 10,
+   "body_prefix": "not found\n",
+   "raw_head_len": 87
+  },
+  "get_assets_noslash": {
+   "status": "HTTP/1.1 200 OK",
+   "location": null,
+   "content-length": "13",
+   "content-type": "text/html",
+   "body_len": 13,
+   "body_prefix": "ASSETS-INDEX\n",
+   "raw_head_len": 79
+  },
+  "get_assets_slash": {
+   "status": "HTTP/1.1 200 OK",
+   "location": null,
+   "content-length": "13",
+   "content-type": "text/html",
+   "body_len": 13,
+   "body_prefix": "ASSETS-INDEX\n",
+   "raw_head_len": 79
+  },
+  "get_assets_file": {
+   "status": "HTTP/1.1 200 OK",
+   "location": null,
+   "content-length": "11",
+   "content-type": "text/plain",
+   "body_len": 11,
+   "body_prefix": "ASSET-FILE\n",
+   "raw_head_len": 80
+  },
+  "get_missing": {
+   "status": "HTTP/1.1 404 Not Found",
+   "location": null,
+   "content-length": "10",
+   "content-type": "text/plain",
+   "body_len": 10,
+   "body_prefix": "not found\n",
+   "raw_head_len": 87
+  },
+  "get_missing_dirlike": {
+   "status": "HTTP/1.1 404 Not Found",
+   "location": null,
+   "content-length": "10",
+   "content-type": "text/plain",
+   "body_len": 10,
+   "body_prefix": "not found\n",
+   "raw_head_len": 87
+  },
+  "post_sub_noslash": {
+   "status": "HTTP/1.1 405 OK",
+   "location": null,
+   "content-length": "19",
+   "content-type": "text/plain",
+   "body_len": 19,
+   "body_prefix": "method not allowed\n",
+   "raw_head_len": 98
+  }
+ }
+}
