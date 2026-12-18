@@ -852,6 +852,12 @@
      no result or no error 3, copy-out cap 9, none
      touching [sa_std_last_error]; IPv4-only dial in the
      net supervisor, without python3 connects failing 7),
+     the tree-sitter surface ([sa_ts_*] 34 names:
+     dlopen libtree-sitter + grammars in a python3
+     ctypes supervisor mirroring the interpreter's
+     registries, shared handle counter from 1, status
+     codes and validation/out-slot order; without
+     python3 the no-core surface 0/8/2 exactly),
      the http client/request construction core
      ([sa_http_client_new]/[sa_http_client_new_with_profile]/
      [sa_http_client_new_with_proxy]/
@@ -23257,6 +23263,678 @@ function __pg_rows_affected(h, out) {
   return 0;
 }
 
+/* Tree-sitter surface (sa_ts_* 34 names: available,
+   parser_new/free/set_language, parse/parse_incremental,
+   tree_free/root/sexp/edit, node_free/type/text/
+   byte_range/child_count/named_child_count/child/
+   child_by_field/parent/is_named/is_missing/has_error/
+   start_point/end_point, query_new/free/pattern_count/
+   capture_count/capture_name, query_cursor_new/free/
+   exec/next_match/match_capture), mirroring the
+   interpreter's dlopen skin (lib/ts_stubs.c over
+   libtree-sitter + grammars): handles from one shared
+   counter starting at 1 across parsers/trees/nodes/
+   queries/cursors, never reused, checked per type;
+   status 0 ok, 1 invalid, 2 handle, 3 not-found,
+   5 nomem, 6 io, 8 unsupported, 9 truncated; argument
+   validation and out-slot clearing in the
+   interpreter's per-function order (invalid name
+   before unsupported, copy-out handle check before
+   buffer validation leaving out_len untouched on
+   handle/index errors, parse_incremental old_tree 0
+   invalid before out-slot clearing); core loading
+   all-or-nothing over the 33 symbols sci requires,
+   $SA_TREE_SITTER_DIR/libtree-sitter.so then
+   libtree-sitter.so then .so.0, grammars
+   libtree-sitter-<name>.so beside an env-dir core
+   then bare, ABI 13..15; none of the family touches
+   sa_std_last_error.  The registries and the dlopen
+   live in a python3 supervisor over ctypes (node has
+   no dlopen); without python3 available reports 0,
+   the probing constructors/set_language/parse/
+   query_new report 8 and registry-only calls report
+   2, exactly the no-core interpreter surface. */
+const __TS_HELPER = [
+  "import base64,ctypes,os",
+  "def send(s):",
+  "    data=(s+'\\n').encode()",
+  "    while data:",
+  "        data=data[os.write(3,data):]",
+  "def readcmd():",
+  "    line=b''",
+  "    while not line.endswith(b'\\n'):",
+  "        chunk=os.read(3,65536)",
+  "        if not chunk:",
+  "            return None",
+  "        line+=chunk",
+  "    return line.decode().strip().split(' ')",
+  "def unb64(tok):",
+  "    return b'' if tok=='-' else base64.b64decode(tok)",
+  "def b64(data):",
+  "    return base64.b64encode(data).decode() if data else '-'",
+  "VP=ctypes.c_void_p",
+  "U32=ctypes.c_uint32",
+  "class Node(ctypes.Structure):",
+  "    _fields_=[('context',U32*4),('id',VP),('tree',VP)]",
+  "class Point(ctypes.Structure):",
+  "    _fields_=[('row',U32),('column',U32)]",
+  "class Capture(ctypes.Structure):",
+  "    _fields_=[('node',Node),('index',U32)]",
+  "class Match(ctypes.Structure):",
+  "    _fields_=[('id',U32),('pattern_index',ctypes.c_uint16),('capture_count',ctypes.c_uint16),('captures',VP)]",
+  "class InputEdit(ctypes.Structure):",
+  "    _fields_=[('start_byte',U32),('old_end_byte',U32),('new_end_byte',U32),('start_point',Point),('old_end_point',Point),('new_end_point',Point)]",
+  "core=[None]",
+  "core_dir=[None]",
+  "loaded_env=[None]",
+  "core_ready=[0]",
+  "core_tried=[0]",
+  "fns={}",
+  "grammars={}",
+  "parsers={}",
+  "trees={}",
+  "nodes={}",
+  "queries={}",
+  "cursors={}",
+  "next_handle=[1]",
+  "def alloc_handle():",
+  "    h=next_handle[0]; next_handle[0]+=1; return h",
+  "def any_live():",
+  "    return bool(parsers or trees or nodes or queries or cursors)",
+  "def dlclose(lib):",
+  "    try:",
+  "        ctypes.CDLL(None).dlclose(VP(lib._handle))",
+  "    except Exception:",
+  "        pass",
+  "def unload_core():",
+  "    for lib,lang in list(grammars.values()):",
+  "        dlclose(lib)",
+  "    grammars.clear()",
+  "    if core[0] is not None:",
+  "        dlclose(core[0])",
+  "    core[0]=None; core_dir[0]=None; core_ready[0]=0; fns.clear()",
+  "SYMS=[('parser_new','ts_parser_new',VP,[]),('parser_delete','ts_parser_delete',None,[VP]),('parser_set_language','ts_parser_set_language',ctypes.c_int,[VP,VP]),('parse_string','ts_parser_parse_string',VP,[VP,VP,VP,U32]),('tree_delete','ts_tree_delete',None,[VP]),('tree_root_node','ts_tree_root_node',Node,[VP]),('node_string','ts_node_string',VP,[Node]),('node_type','ts_node_type',VP,[Node]),('node_is_null','ts_node_is_null',ctypes.c_int,[Node]),('node_child_count','ts_node_child_count',U32,[Node]),('node_named_child_count','ts_node_named_child_count',U32,[Node]),('node_child','ts_node_child',Node,[Node,U32]),('node_named_child','ts_node_named_child',Node,[Node,U32]),('node_child_by_field_name','ts_node_child_by_field_name',Node,[Node,VP,U32]),('node_start_byte','ts_node_start_byte',U32,[Node]),('node_end_byte','ts_node_end_byte',U32,[Node]),('node_parent','ts_node_parent',Node,[Node]),('node_is_named','ts_node_is_named',ctypes.c_int,[Node]),('node_is_missing','ts_node_is_missing',ctypes.c_int,[Node]),('node_has_error','ts_node_has_error',ctypes.c_int,[Node]),('node_start_point','ts_node_start_point',Point,[Node]),('node_end_point','ts_node_end_point',Point,[Node]),('query_new','ts_query_new',VP,[VP,VP,U32,ctypes.POINTER(U32),ctypes.POINTER(U32)]),('query_delete','ts_query_delete',None,[VP]),('query_pattern_count','ts_query_pattern_count',U32,[VP]),('query_capture_count','ts_query_capture_count',U32,[VP]),('query_capture_name_for_id','ts_query_capture_name_for_id',VP,[VP,U32,ctypes.POINTER(U32)]),('query_cursor_new','ts_query_cursor_new',VP,[]),('query_cursor_delete','ts_query_cursor_delete',None,[VP]),('query_cursor_exec','ts_query_cursor_exec',None,[VP,VP,Node]),('query_cursor_next_match','ts_query_cursor_next_match',ctypes.c_int,[VP,ctypes.POINTER(Match)]),('tree_edit','ts_tree_edit',None,[VP,ctypes.POINTER(InputEdit)])]",
+  "def ensure():",
+  "    env=os.environ.get('SA_TREE_SITTER_DIR')",
+  "    env_key=env if env is not None else ''",
+  "    if core_tried[0] and loaded_env[0]==env_key:",
+  "        return core_ready[0]",
+  "    if core_tried[0] and any_live():",
+  "        return core_ready[0]",
+  "    if core_tried[0]:",
+  "        unload_core()",
+  "    core_tried[0]=1",
+  "    loaded_env[0]=env_key",
+  "    handle=None; dir_used=None",
+  "    if env:",
+  "        try:",
+  "            handle=ctypes.CDLL(env+'/libtree-sitter.so')",
+  "            dir_used=env",
+  "        except OSError:",
+  "            handle=None",
+  "    if handle is None:",
+  "        for cand in ('libtree-sitter.so','libtree-sitter.so.0'):",
+  "            try:",
+  "                handle=ctypes.CDLL(cand); break",
+  "            except OSError:",
+  "                handle=None",
+  "    if handle is None:",
+  "        return 0",
+  "    try:",
+  "        for field,name,rest,args in SYMS:",
+  "            fn=getattr(handle,name)",
+  "            fn.restype=rest; fn.argtypes=args; fns[field]=fn",
+  "        ver=None",
+  "        for cand in ('ts_language_version','ts_language_abi_version'):",
+  "            try:",
+  "                ver=getattr(handle,cand); break",
+  "            except AttributeError:",
+  "                ver=None",
+  "        if ver is None:",
+  "            raise AttributeError('language_version')",
+  "        ver.restype=U32; ver.argtypes=[VP]; fns['language_version']=ver",
+  "    except AttributeError:",
+  "        dlclose(handle); fns.clear(); return 0",
+  "    core[0]=handle; core_dir[0]=dir_used; core_ready[0]=1",
+  "    return 1",
+  "def load_language(name):",
+  "    if name in grammars:",
+  "        return grammars[name][1]",
+  "    lib=None",
+  "    if core_dir[0]:",
+  "        try:",
+  "            lib=ctypes.CDLL(core_dir[0]+'/libtree-sitter-'+name+'.so')",
+  "        except OSError:",
+  "            lib=None",
+  "    if lib is None:",
+  "        try:",
+  "            lib=ctypes.CDLL('libtree-sitter-'+name+'.so')",
+  "        except OSError:",
+  "            return None",
+  "    try:",
+  "        fn=getattr(lib,'tree_sitter_'+name)",
+  "    except AttributeError:",
+  "        dlclose(lib); return None",
+  "    fn.restype=VP; fn.argtypes=[]",
+  "    lang=fn()",
+  "    if not lang:",
+  "        dlclose(lib); return None",
+  "    grammars[name]=(lib,lang)",
+  "    return lang",
+  "def buf_of(data):",
+  "    if not data:",
+  "        return ctypes.create_string_buffer(1)",
+  "    return (ctypes.c_char*len(data)).from_buffer_copy(data)",
+  "def reg_node(node,tree_h):",
+  "    h=alloc_handle(); nodes[h]=(node,tree_h); return h",
+  "def parse_common(ph,old_h,has_old,src):",
+  "    if not ensure():",
+  "        return '8 0'",
+  "    if ph not in parsers:",
+  "        return '2 0'",
+  "    old=None",
+  "    if has_old:",
+  "        if old_h not in trees:",
+  "            return '2 0'",
+  "        old=trees[old_h][0]",
+  "    raw=fns['parse_string'](parsers[ph],old,buf_of(src),len(src))",
+  "    if not raw:",
+  "        return '1 0'",
+  "    h=alloc_handle(); trees[h]=(raw,src)",
+  "    return '0 %d'%h",
+  "while True:",
+  "    parts=readcmd()",
+  "    if parts is None:",
+  "        break",
+  "    try:",
+  "        cmd=parts[0]",
+  "        if cmd=='avail':",
+  "            send('ok %d'%ensure())",
+  "        elif cmd=='parser_new':",
+  "            if not ensure():",
+  "                send('ok 8 0')",
+  "            else:",
+  "                raw=fns['parser_new']()",
+  "                if not raw:",
+  "                    send('ok 6 0')",
+  "                else:",
+  "                    h=alloc_handle(); parsers[h]=raw; send('ok 0 %d'%h)",
+  "        elif cmd=='cursor_new':",
+  "            if not ensure():",
+  "                send('ok 8 0')",
+  "            else:",
+  "                raw=fns['query_cursor_new']()",
+  "                if not raw:",
+  "                    send('ok 6 0')",
+  "                else:",
+  "                    h=alloc_handle(); cursors[h]=[raw,0,None]; send('ok 0 %d'%h)",
+  "        elif cmd=='set_language':",
+  "            h=int(parts[1]); name=unb64(parts[2]).decode()",
+  "            if not ensure():",
+  "                send('ok 8')",
+  "            elif h not in parsers:",
+  "                send('ok 2')",
+  "            else:",
+  "                lang=load_language(name)",
+  "                if not lang:",
+  "                    send('ok 3')",
+  "                elif not (13<=fns['language_version'](lang)<=15):",
+  "                    send('ok 8')",
+  "                elif not fns['parser_set_language'](parsers[h],lang):",
+  "                    send('ok 8')",
+  "                else:",
+  "                    send('ok 0')",
+  "        elif cmd=='parse':",
+  "            send('ok '+parse_common(int(parts[1]),0,0,unb64(parts[2])))",
+  "        elif cmd=='parse_inc':",
+  "            send('ok '+parse_common(int(parts[1]),int(parts[2]),1,unb64(parts[3])))",
+  "        elif cmd=='query_new':",
+  "            name=unb64(parts[1]).decode(); src=unb64(parts[2])",
+  "            if not ensure():",
+  "                send('ok 8 0 0 0')",
+  "            else:",
+  "                lang=load_language(name)",
+  "                if not lang:",
+  "                    send('ok 3 0 0 0')",
+  "                elif not (13<=fns['language_version'](lang)<=15):",
+  "                    send('ok 8 0 0 0')",
+  "                else:",
+  "                    off=U32(0); kind=U32(0)",
+  "                    raw=fns['query_new'](lang,buf_of(src),len(src),ctypes.byref(off),ctypes.byref(kind))",
+  "                    if not raw:",
+  "                        send('ok 1 0 %d %d'%(off.value,kind.value))",
+  "                    else:",
+  "                        h=alloc_handle(); queries[h]=raw; send('ok 0 %d 0 0'%h)",
+  "        elif cmd=='parser_free':",
+  "            h=int(parts[1])",
+  "            if h not in parsers: send('ok 2')",
+  "            else: fns['parser_delete'](parsers.pop(h)); send('ok 0')",
+  "        elif cmd=='query_free':",
+  "            h=int(parts[1])",
+  "            if h not in queries: send('ok 2')",
+  "            else: fns['query_delete'](queries.pop(h)); send('ok 0')",
+  "        elif cmd=='cursor_free':",
+  "            h=int(parts[1])",
+  "            if h not in cursors: send('ok 2')",
+  "            else: fns['query_cursor_delete'](cursors.pop(h)[0]); send('ok 0')",
+  "        elif cmd=='node_free':",
+  "            h=int(parts[1])",
+  "            if h not in nodes: send('ok 2')",
+  "            else: del nodes[h]; send('ok 0')",
+  "        elif cmd=='tree_free':",
+  "            h=int(parts[1])",
+  "            if h not in trees: send('ok 2')",
+  "            else:",
+  "                raw,src=trees.pop(h)",
+  "                for nh in [k for k,v in nodes.items() if v[1]==h]:",
+  "                    del nodes[nh]",
+  "                fns['tree_delete'](raw); send('ok 0')",
+  "        elif cmd=='tree_root':",
+  "            h=int(parts[1])",
+  "            if h not in trees: send('ok 2 0')",
+  "            else: send('ok 0 %d'%reg_node(fns['tree_root_node'](trees[h][0]),h))",
+  "        elif cmd=='tree_sexp':",
+  "            h=int(parts[1])",
+  "            if h not in trees: send('ok 2 -')",
+  "            else:",
+  "                p=fns['node_string'](fns['tree_root_node'](trees[h][0]))",
+  "                if not p: send('ok 6 -')",
+  "                else:",
+  "                    text=ctypes.string_at(p)",
+  "                    ctypes.CDLL(None).free(VP(p))",
+  "                    send('ok 0 '+b64(text))",
+  "        elif cmd=='node_type':",
+  "            h=int(parts[1])",
+  "            if h not in nodes: send('ok 2 -')",
+  "            else:",
+  "                p=fns['node_type'](nodes[h][0])",
+  "                if not p: send('ok 6 -')",
+  "                else: send('ok 0 '+b64(ctypes.string_at(p)))",
+  "        elif cmd=='node_text':",
+  "            h=int(parts[1])",
+  "            if h not in nodes: send('ok 2 -')",
+  "            else:",
+  "                node,th=nodes[h]",
+  "                if th not in trees: send('ok 2 -')",
+  "                else:",
+  "                    src=trees[th][1]",
+  "                    start=fns['node_start_byte'](node); end=fns['node_end_byte'](node)",
+  "                    if end>len(src) or start>end: send('ok 6 -')",
+  "                    else: send('ok 0 '+b64(src[start:end]))",
+  "        elif cmd=='node_byte_range':",
+  "            h=int(parts[1])",
+  "            if h not in nodes: send('ok 2 0 0')",
+  "            else:",
+  "                node=nodes[h][0]",
+  "                send('ok 0 %d %d'%(fns['node_start_byte'](node),fns['node_end_byte'](node)))",
+  "        elif cmd in ('node_child_count','node_named_child_count','node_is_named','node_is_missing','node_has_error'):",
+  "            h=int(parts[1])",
+  "            if h not in nodes: send('ok 2 0')",
+  "            else: send('ok 0 %d'%(fns[cmd](nodes[h][0]) and 1 if cmd.startswith('node_is') or cmd=='node_has_error' else fns[cmd](nodes[h][0])))",
+  "        elif cmd in ('node_start_point','node_end_point'):",
+  "            h=int(parts[1])",
+  "            if h not in nodes: send('ok 2 0 0')",
+  "            else:",
+  "                pt=fns[cmd](nodes[h][0])",
+  "                send('ok 0 %d %d'%(pt.row,pt.column))",
+  "        elif cmd=='node_child':",
+  "            h=int(parts[1]); idx=int(parts[2]); named=int(parts[3])",
+  "            if h not in nodes: send('ok 2 0')",
+  "            else:",
+  "                node,th=nodes[h]",
+  "                child=(fns['node_named_child'] if named else fns['node_child'])(node,idx)",
+  "                if fns['node_is_null'](child): send('ok 0 0')",
+  "                else: send('ok 0 %d'%reg_node(child,th))",
+  "        elif cmd=='node_child_by_field':",
+  "            h=int(parts[1]); field=unb64(parts[2])",
+  "            if h not in nodes: send('ok 2 0')",
+  "            else:",
+  "                node,th=nodes[h]",
+  "                child=fns['node_child_by_field_name'](node,buf_of(field),len(field))",
+  "                if fns['node_is_null'](child): send('ok 0 0')",
+  "                else: send('ok 0 %d'%reg_node(child,th))",
+  "        elif cmd=='node_parent':",
+  "            h=int(parts[1])",
+  "            if h not in nodes: send('ok 2 0')",
+  "            else:",
+  "                node,th=nodes[h]",
+  "                parent=fns['node_parent'](node)",
+  "                if fns['node_is_null'](parent): send('ok 0 0')",
+  "                else: send('ok 0 %d'%reg_node(parent,th))",
+  "        elif cmd in ('query_pattern_count','query_capture_count'):",
+  "            h=int(parts[1])",
+  "            if h not in queries: send('ok 2 0')",
+  "            else: send('ok 0 %d'%fns[cmd](queries[h]))",
+  "        elif cmd=='query_capture_name':",
+  "            h=int(parts[1]); idx=int(parts[2])",
+  "            if h not in queries: send('ok 2 -')",
+  "            elif idx>=fns['query_capture_count'](queries[h]): send('ok 1 -')",
+  "            else:",
+  "                ln=U32(0)",
+  "                p=fns['query_capture_name_for_id'](queries[h],idx,ctypes.byref(ln))",
+  "                if not p: send('ok 6 -')",
+  "                else: send('ok 0 '+b64(ctypes.string_at(p,ln.value)))",
+  "        elif cmd=='query_exec':",
+  "            c=int(parts[1]); q=int(parts[2]); n=int(parts[3])",
+  "            if c not in cursors or q not in queries or n not in nodes: send('ok 2')",
+  "            else:",
+  "                fns['query_cursor_exec'](cursors[c][0],queries[q],nodes[n][0])",
+  "                cursors[c][1]=nodes[n][1]; cursors[c][2]=None; send('ok 0')",
+  "        elif cmd=='query_next_match':",
+  "            c=int(parts[1])",
+  "            if c not in cursors: send('ok 2 0 0 0')",
+  "            else:",
+  "                m=Match()",
+  "                if not fns['query_cursor_next_match'](cursors[c][0],ctypes.byref(m)):",
+  "                    cursors[c][2]=None; send('ok 0 0 0 0')",
+  "                else:",
+  "                    cursors[c][2]=m",
+  "                    send('ok 0 1 %d %d'%(m.pattern_index,m.capture_count))",
+  "        elif cmd=='query_match_capture':",
+  "            c=int(parts[1]); idx=int(parts[2])",
+  "            if c not in cursors: send('ok 2 0 0')",
+  "            elif cursors[c][2] is None: send('ok 1 0 0')",
+  "            elif idx>=cursors[c][2].capture_count: send('ok 0 0 0')",
+  "            elif not cursors[c][2].captures: send('ok 6 0 0')",
+  "            else:",
+  "                cap=ctypes.cast(cursors[c][2].captures,ctypes.POINTER(Capture))[idx]",
+  "                send('ok 0 %d %d'%(reg_node(cap.node,cursors[c][1]),cap.index))",
+  "        elif cmd=='tree_edit':",
+  "            h=int(parts[1])",
+  "            if h not in trees: send('ok 2')",
+  "            else:",
+  "                v=[int(x) for x in parts[2:11]]",
+  "                edit=InputEdit(v[0],v[1],v[2],Point(v[3],v[4]),Point(v[5],v[6]),Point(v[7],v[8]))",
+  "                fns['tree_edit'](trees[h][0],ctypes.byref(edit)); send('ok 0')",
+  "        else:",
+  "            send('err')",
+  "    except Exception:",
+  "        try: send('err')",
+  "        except Exception: break",
+].join("\n");
+let __ts_sess = null;
+let __ts_sess_dead = false;
+function __ts_supervisor() {
+  if (__ts_sess) return __ts_sess;
+  if (__ts_sess_dead) return null;
+  const cp = __node_cp();
+  if (!cp || !cp.spawn || !__node_fs()) { __ts_sess_dead = true; return null; }
+  let child;
+  try {
+    child = cp.spawn("python3", ["-c", __TS_HELPER],
+      { stdio: ["ignore", "ignore", "inherit", "pipe"] });
+  } catch (e) { __ts_sess_dead = true; return null; }
+  child.on("error", function () {});
+  const sock = child.stdio && child.stdio[3];
+  const fd = sock && sock._handle && sock._handle.fd;
+  if (typeof fd !== "number" || !__make_blocking(fd)) {
+    try { child.kill(); } catch (e) {}
+    __ts_sess_dead = true;
+    return null;
+  }
+  if (child.unref) child.unref();
+  if (sock.unref) sock.unref();
+  __ts_sess = { child: child, fd: fd, buf: "" };
+  return __ts_sess;
+}
+/* One supervisor round trip; null when python3 is
+   absent or the supervisor died (the no-core surface). */
+function __ts_cmd(line) {
+  const sess = __ts_supervisor();
+  if (!sess) return null;
+  const resp = __pty_cmd(sess, line);
+  if (resp === null || !resp.startsWith("ok")) {
+    if (resp === null) { __ts_sess = null; __ts_sess_dead = true; }
+    return null;
+  }
+  return resp.split(" ");
+}
+function __ts_valid_name(bytes) {
+  if (bytes.length < 1 || bytes.length > 64) return false;
+  for (let i = 0; i < bytes.length; i++) {
+    const b = bytes[i];
+    if (!((b >= 97 && b <= 122) || (b >= 48 && b <= 57) || b === 95))
+      return false;
+  }
+  return true;
+}
+/* Length argument as the interpreter reads it: the
+   unsigned 64-bit value, so a negative JS number is
+   huge and fails every bound below. */
+function __ts_len_bad(len, max) {
+  len = Math.trunc(len);
+  return len < 0 || len > max;
+}
+function __ts_available() {
+  const p = __ts_cmd("avail");
+  return p ? parseInt(p[1], 10) : 0;
+}
+function __ts_new_handle(cmd, out) {
+  out = Math.trunc(out);
+  if (out === 0) return 1;
+  __store(out, "u64", 0);
+  const p = __ts_cmd(cmd);
+  if (!p) return 8;
+  const status = parseInt(p[1], 10);
+  if (status === 0) __store(out, "u64", parseInt(p[2], 10));
+  return status;
+}
+function __ts_set_language(h, namePtr, nameLen) {
+  namePtr = Math.trunc(namePtr);
+  if (namePtr === 0 || __ts_len_bad(nameLen, 64) || Math.trunc(nameLen) === 0)
+    return 1;
+  const name = __bytes(namePtr, nameLen);
+  if (!__ts_valid_name(name)) return 1;
+  const p = __ts_cmd("set_language " + Math.trunc(h) + " " + __pty_b64(name));
+  return p ? parseInt(p[1], 10) : 8;
+}
+function __ts_parse(h, srcPtr, srcLen, out) {
+  out = Math.trunc(out);
+  if (out === 0) return 1;
+  __store(out, "u64", 0);
+  srcPtr = Math.trunc(srcPtr);
+  if (srcPtr === 0 || __ts_len_bad(srcLen, 4294967295)) return 1;
+  const p = __ts_cmd("parse " + Math.trunc(h) + " "
+    + __pty_b64(__bytes(srcPtr, srcLen)));
+  if (!p) return 8;
+  const status = parseInt(p[1], 10);
+  if (status === 0) __store(out, "u64", parseInt(p[2], 10));
+  return status;
+}
+function __ts_parse_incremental(h, oldTree, srcPtr, srcLen, out) {
+  if (Math.trunc(oldTree) === 0) return 1;
+  out = Math.trunc(out);
+  if (out === 0) return 1;
+  __store(out, "u64", 0);
+  srcPtr = Math.trunc(srcPtr);
+  if (srcPtr === 0 || __ts_len_bad(srcLen, 4294967295)) return 1;
+  const p = __ts_cmd("parse_inc " + Math.trunc(h) + " "
+    + Math.trunc(oldTree) + " " + __pty_b64(__bytes(srcPtr, srcLen)));
+  if (!p) return 8;
+  const status = parseInt(p[1], 10);
+  if (status === 0) __store(out, "u64", parseInt(p[2], 10));
+  return status;
+}
+function __ts_query_new(langPtr, langLen, srcPtr, srcLen, out, errOff, errKind) {
+  out = Math.trunc(out);
+  if (out === 0) return 1;
+  __store(out, "u64", 0);
+  errOff = Math.trunc(errOff);
+  errKind = Math.trunc(errKind);
+  if (errOff !== 0) __store(errOff, "u32", 0);
+  if (errKind !== 0) __store(errKind, "u32", 0);
+  langPtr = Math.trunc(langPtr);
+  if (langPtr === 0 || __ts_len_bad(langLen, 64) || Math.trunc(langLen) === 0)
+    return 1;
+  const name = __bytes(langPtr, langLen);
+  if (!__ts_valid_name(name)) return 1;
+  srcPtr = Math.trunc(srcPtr);
+  if (srcPtr === 0 || __ts_len_bad(srcLen, 4294967295)) return 1;
+  const p = __ts_cmd("query_new " + __pty_b64(name) + " "
+    + __pty_b64(__bytes(srcPtr, srcLen)));
+  if (!p) return 8;
+  const status = parseInt(p[1], 10);
+  if (errOff !== 0) __store(errOff, "u32", parseInt(p[3], 10));
+  if (errKind !== 0) __store(errKind, "u32", parseInt(p[4], 10));
+  if (status === 0) __store(out, "u64", parseInt(p[2], 10));
+  return status;
+}
+function __ts_handle_out(cmd, h, out) {
+  out = Math.trunc(out);
+  if (out === 0) return 1;
+  __store(out, "u64", 0);
+  const p = __ts_cmd(cmd + " " + Math.trunc(h));
+  if (!p) return 2;
+  const status = parseInt(p[1], 10);
+  const handle = parseInt(p[2], 10);
+  if (status === 0 && handle !== 0) __store(out, "u64", handle);
+  return status;
+}
+function __ts_u32_out(cmd, h, out) {
+  out = Math.trunc(out);
+  if (out === 0) return 1;
+  __store(out, "u32", 0);
+  const p = __ts_cmd(cmd + " " + Math.trunc(h));
+  if (!p) return 2;
+  const status = parseInt(p[1], 10);
+  if (status === 0) __store(out, "u32", parseInt(p[2], 10));
+  return status;
+}
+function __ts_pair_out(cmd, h, out1, out2) {
+  out1 = Math.trunc(out1);
+  out2 = Math.trunc(out2);
+  if (out1 === 0 || out2 === 0) return 1;
+  __store(out1, "u32", 0);
+  __store(out2, "u32", 0);
+  const p = __ts_cmd(cmd + " " + Math.trunc(h));
+  if (!p) return 2;
+  const status = parseInt(p[1], 10);
+  if (status === 0) {
+    __store(out1, "u32", parseInt(p[2], 10));
+    __store(out2, "u32", parseInt(p[3], 10));
+  }
+  return status;
+}
+function __ts_node_child(h, index, named, out) {
+  out = Math.trunc(out);
+  if (out === 0) return 1;
+  __store(out, "u64", 0);
+  const p = __ts_cmd("node_child " + Math.trunc(h) + " "
+    + (Math.trunc(index) >>> 0) + " " + (Math.trunc(named) >>> 0));
+  if (!p) return 2;
+  const status = parseInt(p[1], 10);
+  const handle = parseInt(p[2], 10);
+  if (status === 0 && handle !== 0) __store(out, "u64", handle);
+  return status;
+}
+function __ts_node_child_by_field(h, fieldPtr, fieldLen, out) {
+  out = Math.trunc(out);
+  if (out === 0) return 1;
+  __store(out, "u64", 0);
+  fieldPtr = Math.trunc(fieldPtr);
+  if (fieldPtr === 0 || __ts_len_bad(fieldLen, 64)
+      || Math.trunc(fieldLen) === 0)
+    return 1;
+  const p = __ts_cmd("node_child_by_field " + Math.trunc(h) + " "
+    + __pty_b64(__bytes(fieldPtr, fieldLen)));
+  if (!p) return 2;
+  const status = parseInt(p[1], 10);
+  const handle = parseInt(p[2], 10);
+  if (status === 0 && handle !== 0) __store(out, "u64", handle);
+  return status;
+}
+function __ts_next_match(cursor, outHas, outPattern, outCaptures) {
+  outHas = Math.trunc(outHas);
+  outPattern = Math.trunc(outPattern);
+  outCaptures = Math.trunc(outCaptures);
+  if (outHas === 0 || outPattern === 0 || outCaptures === 0) return 1;
+  __store(outHas, "u32", 0);
+  __store(outPattern, "u32", 0);
+  __store(outCaptures, "u32", 0);
+  const p = __ts_cmd("query_next_match " + Math.trunc(cursor));
+  if (!p) return 2;
+  const status = parseInt(p[1], 10);
+  if (status === 0) {
+    __store(outHas, "u32", parseInt(p[2], 10));
+    __store(outPattern, "u32", parseInt(p[3], 10));
+    __store(outCaptures, "u32", parseInt(p[4], 10));
+  }
+  return status;
+}
+function __ts_match_capture(cursor, index, outNode, outCapture) {
+  outNode = Math.trunc(outNode);
+  outCapture = Math.trunc(outCapture);
+  if (outNode === 0 || outCapture === 0) return 1;
+  __store(outNode, "u64", 0);
+  __store(outCapture, "u32", 0);
+  const p = __ts_cmd("query_match_capture " + Math.trunc(cursor) + " "
+    + (Math.trunc(index) >>> 0));
+  if (!p) return 2;
+  const status = parseInt(p[1], 10);
+  const handle = parseInt(p[2], 10);
+  if (status === 0 && handle !== 0) __store(outNode, "u64", handle);
+  if (status === 0) __store(outCapture, "u32", parseInt(p[3], 10));
+  return status;
+}
+/* sci copyOut: the handle/index status runs first in
+   the supervisor; only on status 0 is the out_len
+   slot checked (null is 1, slot untouched), then
+   out_len := text length always, length over cap
+   (unsigned) is 9 with the buffer untouched, a null
+   buffer with nonempty text is 1. */
+function __ts_copy_out(text, buf, cap, outLen) {
+  outLen = Math.trunc(outLen);
+  if (outLen === 0) return 1;
+  cap = Math.trunc(cap);
+  if (cap >= 0 && text.length > cap) {
+    __store(outLen, "u64", text.length);
+    return 9;
+  }
+  buf = Math.trunc(buf);
+  if (text.length > 0 && buf === 0) {
+    __store(outLen, "u64", text.length);
+    return 1;
+  }
+  if (text.length > 0) __mem.set(text, buf);
+  __store(outLen, "u64", text.length);
+  return 0;
+}
+function __ts_text(cmd, h, buf, cap, outLen) {
+  const p = __ts_cmd(cmd + " " + Math.trunc(h));
+  if (!p) return 2;
+  const status = parseInt(p[1], 10);
+  if (status !== 0) return status;
+  const text = p[2] === "-" ? new Uint8Array(0)
+    : new Uint8Array(Buffer.from(p[2], "base64"));
+  return __ts_copy_out(text, buf, cap, outLen);
+}
+function __ts_capture_name(h, index, buf, cap, outLen) {
+  const p = __ts_cmd("query_capture_name " + Math.trunc(h) + " "
+    + (Math.trunc(index) >>> 0));
+  if (!p) return 2;
+  const status = parseInt(p[1], 10);
+  if (status !== 0) return status;
+  const text = p[2] === "-" ? new Uint8Array(0)
+    : new Uint8Array(Buffer.from(p[2], "base64"));
+  return __ts_copy_out(text, buf, cap, outLen);
+}
+function __ts_simple(cmd, a, b, c) {
+  let line = cmd + " " + Math.trunc(a);
+  if (b !== undefined) line += " " + Math.trunc(b);
+  if (c !== undefined) line += " " + Math.trunc(c);
+  const p = __ts_cmd(line);
+  return p ? parseInt(p[1], 10) : 2;
+}
+function __ts_tree_edit(h, a, b, c, d, e, f, g, i, j) {
+  const p = __ts_cmd("tree_edit " + Math.trunc(h)
+    + " " + (Math.trunc(a) >>> 0) + " " + (Math.trunc(b) >>> 0)
+    + " " + (Math.trunc(c) >>> 0) + " " + (Math.trunc(d) >>> 0)
+    + " " + (Math.trunc(e) >>> 0) + " " + (Math.trunc(f) >>> 0)
+    + " " + (Math.trunc(g) >>> 0) + " " + (Math.trunc(i) >>> 0)
+    + " " + (Math.trunc(j) >>> 0));
+  return p ? parseInt(p[1], 10) : 2;
+}
+
 /* Http server core (sa_http_server_new/start/accept,
    req_get_method/path/header/body, req_free,
    resp_new/resp_stream_new, resp_set_content_type,
@@ -27261,6 +27939,74 @@ let call_js ctx dst func args =
            assign (Printf.sprintf "__pg_cell_typed(%s, %s, %s, 2, %s)" (arg 0) (arg 1) (arg 2) (arg 3))
        | "sa_pg_rows_affected" ->
            assign (Printf.sprintf "__pg_rows_affected(%s, %s)" (arg 0) (arg 1))
+       | "sa_ts_available" ->
+           assign "__ts_available()"
+       | "sa_ts_parser_new" ->
+           assign (Printf.sprintf "__ts_new_handle(\"parser_new\", %s)" (arg 0))
+       | "sa_ts_query_cursor_new" ->
+           assign (Printf.sprintf "__ts_new_handle(\"cursor_new\", %s)" (arg 0))
+       | "sa_ts_parser_set_language" ->
+           assign (Printf.sprintf "__ts_set_language(%s, %s, %s)" (arg 0) (arg 1) (arg 2))
+       | "sa_ts_parse" ->
+           assign (Printf.sprintf "__ts_parse(%s, %s, %s, %s)" (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_ts_parse_incremental" ->
+           assign (Printf.sprintf "__ts_parse_incremental(%s, %s, %s, %s, %s)" (arg 0) (arg 1) (arg 2) (arg 3) (arg 4))
+       | "sa_ts_query_new" ->
+           assign (Printf.sprintf "__ts_query_new(%s, %s, %s, %s, %s, %s, %s)" (arg 0) (arg 1) (arg 2) (arg 3) (arg 4) (arg 5) (arg 6))
+       | "sa_ts_tree_root" ->
+           assign (Printf.sprintf "__ts_handle_out(\"tree_root\", %s, %s)" (arg 0) (arg 1))
+       | "sa_ts_node_parent" ->
+           assign (Printf.sprintf "__ts_handle_out(\"node_parent\", %s, %s)" (arg 0) (arg 1))
+       | "sa_ts_node_child_count" ->
+           assign (Printf.sprintf "__ts_u32_out(\"node_child_count\", %s, %s)" (arg 0) (arg 1))
+       | "sa_ts_node_named_child_count" ->
+           assign (Printf.sprintf "__ts_u32_out(\"node_named_child_count\", %s, %s)" (arg 0) (arg 1))
+       | "sa_ts_node_is_named" ->
+           assign (Printf.sprintf "__ts_u32_out(\"node_is_named\", %s, %s)" (arg 0) (arg 1))
+       | "sa_ts_node_is_missing" ->
+           assign (Printf.sprintf "__ts_u32_out(\"node_is_missing\", %s, %s)" (arg 0) (arg 1))
+       | "sa_ts_node_has_error" ->
+           assign (Printf.sprintf "__ts_u32_out(\"node_has_error\", %s, %s)" (arg 0) (arg 1))
+       | "sa_ts_query_pattern_count" ->
+           assign (Printf.sprintf "__ts_u32_out(\"query_pattern_count\", %s, %s)" (arg 0) (arg 1))
+       | "sa_ts_query_capture_count" ->
+           assign (Printf.sprintf "__ts_u32_out(\"query_capture_count\", %s, %s)" (arg 0) (arg 1))
+       | "sa_ts_node_byte_range" ->
+           assign (Printf.sprintf "__ts_pair_out(\"node_byte_range\", %s, %s, %s)" (arg 0) (arg 1) (arg 2))
+       | "sa_ts_node_start_point" ->
+           assign (Printf.sprintf "__ts_pair_out(\"node_start_point\", %s, %s, %s)" (arg 0) (arg 1) (arg 2))
+       | "sa_ts_node_end_point" ->
+           assign (Printf.sprintf "__ts_pair_out(\"node_end_point\", %s, %s, %s)" (arg 0) (arg 1) (arg 2))
+       | "sa_ts_node_child" ->
+           assign (Printf.sprintf "__ts_node_child(%s, %s, %s, %s)" (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_ts_node_child_by_field" ->
+           assign (Printf.sprintf "__ts_node_child_by_field(%s, %s, %s, %s)" (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_ts_query_next_match" ->
+           assign (Printf.sprintf "__ts_next_match(%s, %s, %s, %s)" (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_ts_query_match_capture" ->
+           assign (Printf.sprintf "__ts_match_capture(%s, %s, %s, %s)" (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_ts_tree_sexp" ->
+           assign (Printf.sprintf "__ts_text(\"tree_sexp\", %s, %s, %s, %s)" (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_ts_node_type" ->
+           assign (Printf.sprintf "__ts_text(\"node_type\", %s, %s, %s, %s)" (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_ts_node_text" ->
+           assign (Printf.sprintf "__ts_text(\"node_text\", %s, %s, %s, %s)" (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_ts_query_capture_name" ->
+           assign (Printf.sprintf "__ts_capture_name(%s, %s, %s, %s, %s)" (arg 0) (arg 1) (arg 2) (arg 3) (arg 4))
+       | "sa_ts_parser_free" ->
+           assign (Printf.sprintf "__ts_simple(\"parser_free\", %s)" (arg 0))
+       | "sa_ts_tree_free" ->
+           assign (Printf.sprintf "__ts_simple(\"tree_free\", %s)" (arg 0))
+       | "sa_ts_node_free" ->
+           assign (Printf.sprintf "__ts_simple(\"node_free\", %s)" (arg 0))
+       | "sa_ts_query_free" ->
+           assign (Printf.sprintf "__ts_simple(\"query_free\", %s)" (arg 0))
+       | "sa_ts_query_cursor_free" ->
+           assign (Printf.sprintf "__ts_simple(\"cursor_free\", %s)" (arg 0))
+       | "sa_ts_query_exec" ->
+           assign (Printf.sprintf "__ts_simple(\"query_exec\", %s, %s, %s)" (arg 0) (arg 1) (arg 2))
+       | "sa_ts_tree_edit" ->
+           assign (Printf.sprintf "__ts_tree_edit(%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)" (arg 0) (arg 1) (arg 2) (arg 3) (arg 4) (arg 5) (arg 6) (arg 7) (arg 8) (arg 9))
        | "sa_std_net_tcp_listen" ->
            assign
              (Printf.sprintf "__net_tcp_open(%s, %s, %s, %s, %s, true)"
