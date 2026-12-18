@@ -2136,16 +2136,15 @@ let sftp_write_file (sf : sftp) ~(path : string) ~(data : string)
 
 let sftp_stat (sf : sftp) ~(path : string) : (int64 * bool) C.res =
   let* typ, r =
-    (* SSH_FXP_STAT = 17 (16 is REALPATH, whose reply is NAME=104);
-       the ATTRS reply is 105.  Fixed 2026-12-18 per Muse DM 63085:
-       the old 16/104 pair only worked against a peer that answered
-       this client's own misreading. *)
-    sftp_call sf ~typ:17 ~extra:(fun b -> C.put_string b path)
+    (* SSH_FXP_STAT = 16 (17 is RENAME); the ATTRS reply is 104.
+       43d briefly moved this to 17/105 per Muse DM 63085; that
+       counting was wrong and Muse DM 63125 corrected it back. *)
+    sftp_call sf ~typ:16 ~extra:(fun b -> C.put_string b path)
   in
   if typ = 101 then
     let _code = sftp_status_code r in
     C.err C.Not_found
-  else if typ <> 105 then C.err (C.Io "sftp stat response")
+  else if typ <> 104 then C.err (C.Io "sftp stat response")
   else
     let* flags = C.get_u32 r in
     let size = ref 0L in

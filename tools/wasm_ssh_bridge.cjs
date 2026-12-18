@@ -1079,11 +1079,12 @@ async function sftpWriteFile(sf, path, data) {
   if (failure) throw failure;
 }
 async function sftpStat(sf, path) {
-  // STAT is 17 on the wire (REALPATH is 16, ATTRS 105).  Interp
-  // used to send 16/expect 104; fixed there too per Muse DM 63085.
-  const { typ, reader } = await sf.call(17, [strBuf(path)]);
+  // STAT is 16 on the wire (17 is RENAME), ATTRS reply 104.
+  // 43d briefly used 17/105 per Muse DM 63085; Muse DM 63125
+  // corrected the counting back to 16/104, mirroring interp.
+  const { typ, reader } = await sf.call(16, [strBuf(path)]);
   if (typ === 101) throw new SshError(3, "sftp stat miss");
-  if (typ !== 105) throw ioErr("sftp stat response");
+  if (typ !== 104) throw ioErr("sftp stat response");
   const flags = reader.u32();
   let size = 0n, perm = 0;
   if (flags & 1) {
@@ -1717,7 +1718,8 @@ async function handle(req) {
                 : root + "/" + path.replace(/^\/+/, "");
               const st = fs.statSync(full);
               const perm = st.isDirectory() ? 0o040755 : 0o100644;
-              await sendPkt(build(105, [u32buf(id), u32buf(1 | 4),
+              // ATTRS reply is 104 (Muse DM 63125 correction)
+              await sendPkt(build(104, [u32buf(id), u32buf(1 | 4),
                 ...u64Parts(st.size), u32buf(perm)]));
             } else {
               await sendPkt(statusPkt(id, 8));
