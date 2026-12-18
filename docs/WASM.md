@@ -516,3 +516,16 @@ plain/单/双引号、literal/folded 块标量、多
 to_json 非有限回 1。yaml 319 + yaml_write 107
 检查双路 ok。缺口 386→355，普查 1942/1942，
 test_wasm 76/76。详见 RESULT-WASM-UNIT53.md。
+
+单元 54 完整度续：sa_pg 族 28 名全清。conn/
+auth/exec/result + prepare/bind/execute 入 net
+宿主（NET_NAME 扩 sa_pg_），wire v3 镜像
+interp：startup kv、clear/md5/SCRAM-SHA-256、
+badmech/gss 回 8、auth 错误回 12 不注册句柄、
+exec drain 接受集与毒化、copy-out cap 9、
+rows_affected tag 尾数、bind 1 基与 %.17g、
+stmt_free CloseComplete 毒化 quirk。假服务
+examples/pg_fake_server.mjs 八模式，pg_conn 61
++ pg_query 120 + pg_stmt 64 检查双路 ok。
+缺口审计 355→326，普查 1942/1942，
+test_wasm 76/76。详见 RESULT-WASM-UNIT54.md。
