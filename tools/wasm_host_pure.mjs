@@ -8002,6 +8002,22 @@ export function makePureEnv(H) {
         return BigInt(idx < 0 ? h.length : idx);
       } catch { return BigInt(hlen); }
     },
+    // unit 87b: u32 word search, same try shape: null ptr
+    // with cnt > 0 -> cnt, cnt <= 0 -> cnt (negative too),
+    // needle masked u32, LE words, not found -> cnt, bad
+    // ptr -> raw cnt arg back.
+    sa_mfind_u32: (ptr, cnt, needle) => {
+      try {
+        const c = suI63(cnt);
+        if (c > 0 && BigInt(ptr) === 0n) return BigInt(c);
+        if (c <= 0) return BigInt(c);
+        const data = memBytes(ptr, BigInt(c) * 4n);
+        const ndl = Number(BigInt(needle) & 0xFFFFFFFFn);
+        for (let i = 0; i < c; i++)
+          if (data.readUInt32LE(i * 4) === ndl) return BigInt(i);
+        return BigInt(c);
+      } catch { return BigInt(cnt); }
+    },
   });
   return env;
 }

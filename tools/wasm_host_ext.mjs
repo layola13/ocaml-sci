@@ -2666,6 +2666,17 @@ export function makeExtEnv(H) {
             sa_pty_ioctl_ptr_int(fd, request, arg) {
               return fdErr(Number(BigInt.asIntN(63, fd)));
             },
+            // unit 87b: pts number C stub (TIOCGPTN on a
+            // ptmx master -> number, else -errno), not a
+            // dispatch arm: direct call unknown-extern in
+            // interp. Host projection: bad fd -EBADF 9, any
+            // valid fd -ENOTTY 25 (node has no ioctl and a
+            // ptmx master fd is not identifiable host-side;
+            // bridge pty masters are not exposed as fds).
+            sa_pty_pts_number(fd) {
+              const e = fdErr(Number(BigInt.asIntN(63, fd)));
+              return e === -9n ? -9n : -25n;
+            },
             // unit 72d/85a: sa_pty_close. interp dispatch:
             // absent handle -> 2, present -> remove + close
             // master -> 0 (close errors swallowed).
