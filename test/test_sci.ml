@@ -51317,6 +51317,216 @@ L_N:
     call @sa_print_bytes(&ERR_MSG, 4)
     return 1
 |}) 0 "ok\n";
+  (* sa_esc_html small segment (2026-12-18): pure HTML escape,
+     the one non-ruled stub left by resweep3 (peer_src); the
+     only sa_esc_* name in interp.ml.  41 checks, expected
+     values verified against the interpreter (main.exe run). *)
+  run_case "core_esc_html" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@extern sa_esc_html(&in: ptr, len: u64, &out: ptr) -> u64
+@const HTML = utf8:"<>&\"'x"
+@const PLAIN = utf8:"abc"
+@chk(v: i64, want: i64) -> i64:
+L_E:
+    ok = eq v, want
+    !v
+    !want
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    return 1
+L_N:
+    !ok
+    return 0
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_E:
+    q = ptr_add p, idx
+    v = load q+0 as u8
+    !q
+    !idx
+    !p
+    c = call @chk(v, want)
+    !v
+    !want
+    return c
+@main() -> i32:
+L_E:
+    cnt = 0 as i64
+    buf = alloc 128
+    inbuf = alloc 16
+    np = 0 as ptr
+    r = call @sa_esc_html(&HTML, 6, &buf)
+    c = call @chk(r, 25)
+    cnt = add cnt, c
+    !c
+    !r
+    c = call @chkb(&buf, 0, 38)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 1, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 3, 59)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 4, 38)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 5, 103)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 8, 38)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 9, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 12, 59)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 13, 38)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 14, 113)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 18, 59)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 19, 38)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 20, 35)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 23, 57)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 24, 120)
+    cnt = add cnt, c
+    !c
+    store buf+3, 90 as u8
+    r = call @sa_esc_html(&PLAIN, 3, &buf)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    !r
+    c = call @chkb(&buf, 0, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 1, 98)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 2, 99)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 3, 90)
+    cnt = add cnt, c
+    !c
+    store buf+0, 77 as u8
+    r = call @sa_esc_html(&PLAIN, 0, &buf)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    c = call @chkb(&buf, 0, 77)
+    cnt = add cnt, c
+    !c
+    neg = sub 0, 1
+    r = call @sa_esc_html(&PLAIN, neg, &buf)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !neg
+    r = call @sa_esc_html(&np, 5, &buf)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_esc_html(&HTML, 5, &np)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_esc_html(&np, 0, &buf)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_esc_html(&HTML, 0, &np)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_esc_html(&HTML, 2, &buf)
+    c = call @chk(r, 8)
+    cnt = add cnt, c
+    !c
+    !r
+    c = call @chkb(&buf, 0, 38)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 7, 59)
+    cnt = add cnt, c
+    !c
+    store buf+0, 60 as u8
+    store buf+1, 38 as u8
+    r = call @sa_esc_html(&buf, 2, &buf)
+    c = call @chk(r, 9)
+    cnt = add cnt, c
+    !c
+    !r
+    c = call @chkb(&buf, 0, 38)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 4, 38)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 5, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 8, 59)
+    cnt = add cnt, c
+    !c
+    store inbuf+0, 0 as u8
+    store inbuf+1, 128 as u8
+    store inbuf+2, 255 as u8
+    store inbuf+3, 60 as u8
+    r = call @sa_esc_html(&inbuf, 4, &buf)
+    c = call @chk(r, 7)
+    cnt = add cnt, c
+    !c
+    !r
+    c = call @chkb(&buf, 0, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 1, 128)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 2, 255)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 3, 38)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 6, 59)
+    cnt = add cnt, c
+    !c
+    !np
+    !inbuf
+    !buf
+    ok = eq cnt, 41
+    !cnt
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
   (* F-class whole-family inventory pins (2026-12-18): interpreter
      values hand-verified via sa run (cookie parse "a=b" -> handle
      100000 next_handle; sha256 "abc" -> r=0 digest ba7816bf...;
