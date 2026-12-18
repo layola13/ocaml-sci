@@ -1,0 +1,68 @@
+popen pid 20661 serving pid 20661
+done 41805 bad []
+--- dump pid=20661 ---
+  tid=20661 state=S wchan=hrtimer_nanosleep utime=16
+  tid=20662 state=S wchan=poll_schedule_timeout.constprop.0 utime=3
+  tid=20663 state=S wchan=futex_do_wait utime=0
+  tid=20664 state=S wchan=poll_schedule_timeout.constprop.0 utime=13
+  tid=20665 state=S wchan=futex_do_wait utime=0
+  tid=20666 state=S wchan=poll_schedule_timeout.constprop.0 utime=1
+  tid=20667 state=S wchan=futex_do_wait utime=0
+  tid=20668 state=R wchan=0 utime=13
+  tid=20669 state=S wchan=futex_do_wait utime=0
+  tid=20670 state=S wchan=poll_schedule_timeout.constprop.0 utime=2
+  tid=20671 state=S wchan=futex_do_wait utime=0
+  tid=20672 state=R wchan=0 utime=12
+  tid=20673 state=S wchan=futex_do_wait utime=0
+  tid=20674 state=S wchan=poll_schedule_timeout.constprop.0 utime=2
+  tid=20675 state=S wchan=futex_do_wait utime=0
+  tid=20676 state=R wchan=0 utime=12
+  tid=20677 state=S wchan=futex_do_wait utime=0
+  tid=20678 state=S wchan=poll_schedule_timeout.constprop.0 utime=2
+  tid=20679 state=S wchan=futex_do_wait utime=0
+  tid=20680 state=R wchan=0 utime=12
+  tid=20681 state=S wchan=futex_do_wait utime=0
+  tid=20682 state=S wchan=poll_schedule_timeout.constprop.0 utime=1
+  tid=20683 state=S wchan=futex_do_wait utime=0
+  tid=20684 state=R wchan=0 utime=13
+  tid=20685 state=S wchan=futex_do_wait utime=0
+  tid=20686 state=R wchan=poll_schedule_timeout.constprop.0 utime=2
+  tid=20687 state=S wchan=futex_do_wait utime=0
+  tid=20688 state=S wchan=poll_schedule_timeout.constprop.0 utime=13
+  tid=20689 state=S wchan=futex_do_wait utime=0
+  tid=20690 state=S wchan=poll_schedule_timeout.constprop.0 utime=3
+  tid=20691 state=S wchan=futex_do_wait utime=0
+  tid=20692 state=S wchan=poll_schedule_timeout.constprop.0 utime=10
+  tid=20693 state=S wchan=futex_do_wait utime=0
+  nfds=15
+    0 /dev/null
+    1 /home/hatch/workspace/ocaml-nginx/cell8-run/logs/bench-ours-server.log
+    10 socket:[703199]
+    11 socket:[703201]
+    12 socket:[704982]
+    13 socket:[703203]
+    2 /home/hatch/workspace/ocaml-nginx/cell8-run/logs/bench-ours-server.log
+    3 /home/hatch/workspace/ocaml-nginx/cell8-run/logs/ours-access.log
+    4 socket:[701324]
+    5 socket:[701325]
+    6 socket:[703193]
+    7 socket:[703196]
+    8 socket:[704976]
+    9 socket:[703198]
+  ss: ESTAB 0      110        127.0.0.1:18094    127.0.0.1:41268 users:(("slanginx-ours-c",pid=20661,fd=8)) 
+  ss: ESTAB 110    0          127.0.0.1:41258    127.0.0.1:18094 users:(("python3",pid=20660,fd=3))         
+  ss: ESTAB 110    0          127.0.0.1:41264    127.0.0.1:18094 users:(("python3",pid=20660,fd=5))         
+  ss: ESTAB 110    0          127.0.0.1:41268    127.0.0.1:18094 users:(("python3",pid=20660,fd=4))         
+  ss: ESTAB 110    0          127.0.0.1:41280    127.0.0.1:18094 users:(("python3",pid=20660,fd=6))         
+  ss: ESTAB 110    0          127.0.0.1:41292    127.0.0.1:18094 users:(("python3",pid=20660,fd=7))         
+  ss: ESTAB 110    0          127.0.0.1:41306    127.0.0.1:18094 users:(("python3",pid=20660,fd=9))         
+  ss: ESTAB 110    0          127.0.0.1:41318    127.0.0.1:18094 users:(("python3",pid=20660,fd=10))        
+  ss: ESTAB 110    0          127.0.0.1:41324    127.0.0.1:18094 users:(("python3",pid=20660,fd=8))         
+  ss: ESTAB 0      110        127.0.0.1:18094    127.0.0.1:41292 users:(("slanginx-ours-c",pid=20661,fd=10))
+  ss: ESTAB 0      110        127.0.0.1:18094    127.0.0.1:41280 users:(("slanginx-ours-c",pid=20661,fd=9)) 
+  ss: ESTAB 0      110        127.0.0.1:18094    127.0.0.1:41258 users:(("slanginx-ours-c",pid=20661,fd=6)) 
+  ss: ESTAB 0      110        127.0.0.1:18094    127.0.0.1:41306 users:(("slanginx-ours-c",pid=20661,fd=11))
+  ss: ESTAB 0      110        127.0.0.1:18094    127.0.0.1:41324 users:(("slanginx-ours-c",pid=20661,fd=13))
+  ss: ESTAB 44     0          127.0.0.1:18094    127.0.0.1:41318 users:(("slanginx-ours-c",pid=20661,fd=12))
+  ss: ESTAB 0      110        127.0.0.1:18094    127.0.0.1:41264 users:(("slanginx-ours-c",pid=20661,fd=7)) 
+fresh conn during stall: True
