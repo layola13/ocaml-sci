@@ -101415,6 +101415,17 @@ L_END:
           "uint64_t sa_fmt_buffer_len(uint64_t sa_p0);"
      && contains narrow_core_c
           "uint64_t sa_fmt_buffer_free(uint64_t sa_p0);");
+  (* residual-close eval 2+3: header notes large-repeat BSS
+     backing is writable (raw libc write undefined) and a
+     no-main non-GNU TU must reach SA/registry before raw
+     reads of large consts *)
+  check "emit_c const backing header note"
+    (contains pure_c "large repeat"
+     && contains pure_c "backing is writable"
+     && contains pure_c "raw write is undefined"
+     && contains pure_c "no @main"
+     && contains pure_c "non-GNU"
+     && contains pure_c "before any raw read");
   check "emit_c merge zext diff bits fails loudly"
     (emit_fails
        "@f(c: i64) -> i64:\nL_E:\n    p = alloc 8\n\
