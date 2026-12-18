@@ -660,5 +660,6 @@ let exec args = (match args with _::k::_ -> ignore (expired k) | _ -> ()); match
              else Resp.Int (-1L)))
      | _ -> Resp.Error "ERR The bit argument must be 1 or 0.")
  | "BITPOS"::_, _ -> Resp.Error "ERR wrong number of arguments for 'bitpos' command"
+ | "BITFIELD"::_, _ -> Resp.Array (Some [])
  | cmd::_, _ -> Resp.Error ("ERR unknown command '"^String.lowercase_ascii cmd^"'")
  | [], _ -> Resp.Error "ERR empty command"
