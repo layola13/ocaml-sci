@@ -979,6 +979,28 @@ query_json/step_json 按十二键字典序产行；
 ASM 第十二键区落 scratch 71648（col/name/desc/item，
 至 71688，parser scratch 71680 扩至 73728，
 既有布局不动）、
+sqlite 四处列表统一界 32（单元 67，interp 与 ASM 同语义：
+停 WHERE/HAVING/ORDER BY/GROUP BY 上限逐个 +1，四处
+统一至多 32 条件/条件/键/列（GROUP BY 同列重复合法、
+distinct 列仍受表列界 8 约束，新列可首次出现在第 9 位
+之后并使普通项与 ORDER BY 该列合法），超界第 33 个
+元素、任一位置未知列、DISTINCT ORDER BY 非结果列、
+聚合 ORDER BY 非别名非分组列均报错 1 且 out 槽清零；
+混合 AND/OR 仍 AND 优先、WHERE 单层括号组相邻两条件
+口径不变（括号可组第 31-32 条件），参数绑定顺序不变。
+SQL 界 255B 抬至 511B（32 条件 HAVING 最短形约 407B，
+255B 下统一界不可达；512B 报错 1），stmt binds 区随之
+后移至 +544。ASM 既有展开槽与布局不动，溢出新区：
+WHERE 条件 15-32 于 scratch 73728（stride 608）+连接符
+84672 起、通用求值（括号约化后 OR-of-AND-groups）；
+ORDER BY 键 13-32 于 85632（stride 40）；HAVING 条件
+13-32 于 86432（stride 1640，含每组 cells，通用过滤）；
+GROUP BY 列 9-32 于 119232（stride 24，解析后按首次
+出现序去重压缩回既有八槽，下游机制不变）；parser
+scratch 73728 扩至 131072。旧测试把旧界+1 当坏形的
+126 个常量同步改到新界+1（WHERE 33 条件/HAVING 33
+条件/ORDER BY 33 键/GROUP BY 33 列，HAVING 坏形因
+511B 界改紧凑形），
 sys 文件内在函数与 sa_std_read.
 sa_std 声明 extern 已全覆盖；剩余工作为语料回归、边界加固与性能。
 

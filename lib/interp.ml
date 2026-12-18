@@ -386,7 +386,7 @@ type my_result = {
    mirrored exactly by the ASM runtime in emit_asm.ml: up to
    four tables per db, each <= 8 columns, <= 32 rows, table/
    column names <= 15 bytes, text/blob cells <= 31 bytes,
-   SQL <= 255 bytes.  Statements: CREATE TABLE [IF NOT
+   SQL <= 511 bytes.  Statements: CREATE TABLE [IF NOT
    EXISTS] t (col [type words], ...), INSERT INTO t
    [(col, ...)] VALUES (v, ...)[, (v, ...)] (column list
    may be a reordered subset, unlisted columns NULL; at
@@ -419,11 +419,11 @@ type my_result = {
    DELETE FROM t [WHERE ...], DROP TABLE [IF EXISTS] t,
    optional trailing semicolon.  Values: integer, real,
    'text' ('' escape), NULL, TRUE, FALSE, ? parameters
-   (unbound = NULL).  WHERE is one to fourteen conditions
+   (unbound = NULL).  WHERE is one to thirty-two conditions (unit 67 unified bound; SQL <= 511 bytes)
    joined by AND/OR (same or different columns; mixed
    AND/OR follows SQLite precedence, AND binding tighter
    than OR; one parenthesis pair may group two adjacent
-   conditions of a three- to fourteen-condition WHERE, at
+   conditions of a three- to thirty-two-condition WHERE, at
    any position -- (a conn b) conn c [conn d [conn e
    [conn f [conn g [conn h [conn i [conn j [conn k
    [conn l [conn m [conn n]]]]]]]]]]], a conn (b conn c)
@@ -513,8 +513,8 @@ type my_result = {
    [, col5 [ASC|DESC][, col6 [ASC|DESC]
    [, col7 [ASC|DESC][, col8 [ASC|DESC]
    [, col9 [ASC|DESC][, col10 [ASC|DESC]
-   [, col11 [ASC|DESC][, col12 [ASC|DESC]]]]]]]]]]]] (at most twelve
-   keys, each with its own direction; NULL/NaN smallest,
+   [, col11 [ASC|DESC][, col12 [ASC|DESC]]]]]]]]]]]] (at most thirty-two
+   keys since unit 67, each with its own direction; NULL/NaN smallest,
    so ASC puts NULLs first, DESC last; stable for equal keys)
    and LIMIT n [OFFSET m] (non-negative integer literal or ?
    parameter; a parameter must bind a non-negative integer).
@@ -523,8 +523,8 @@ type my_result = {
    each with an optional AS alias (the JSON key; without an
    alias a plain column keys by its table name and an
    aggregate by canonical text like count-star / sum(col) with
-   the argument as written).  [GROUP BY col[, col2[, col3[, col4[, col5[, col6[, col7[, col8]]]]]]]] (at
-   most eight columns; the same column repeated is legal
+   the argument as written).  [GROUP BY col[, col2[, ...[, col32]]] (at
+   most thirty-two columns since unit 67; the same column repeated is legal
    and a repeated key then never splits a group) may follow
    WHERE; an aggregate query (any aggregate item
    or GROUP BY) allows plain items only for a group column
@@ -544,8 +544,8 @@ type my_result = {
    NULL/NaN and compare in SQLite type order.  An aggregate
    query may add HAVING agg op value, optionally joined by
    AND/OR to a second, a third, a fourth, a fifth, a
-   sixth, a seventh, an eighth, a ninth, a tenth, an
-   eleventh and a twelfth such condition
+   sixth, ... up to a thirty-second such condition
+   (unit 67 unified bound)
    (aggregates written out, never aliases, and may differ;
    values literals or ? parameters in written order; mixed
    AND/OR follows SQLite precedence, AND binding tighter
@@ -606,25 +606,18 @@ type sqlite_cond =
   | Sq_cond_like of string * bool * sqlite_value * char option
   | Sq_cond_glob of string * bool * sqlite_value
 
-(* 0 to 14 conditions in written order, the connectors
+(* 0 to 32 conditions in written order, the connectors
    between them (true = OR, false = AND), and the
    parenthesis position: 0 = no pair (mixed AND/OR then
    follows SQLite precedence, AND binding tighter than
-   OR), 1 = the pair groups conditions 1-2, 2 = the pair
-   groups conditions 2-3, 3 = the pair groups conditions
-   3-4, 4 = the pair groups conditions 4-5, 5 = the pair
-   groups conditions 5-6, 6 = the pair groups conditions
-   6-7, 7 = the pair groups conditions 7-8, 8 = the pair
-   groups conditions 8-9, 9 = the pair groups conditions
-   9-10, 10 = the pair groups conditions 10-11,
-   11 = the pair groups conditions 11-12,
-   12 = the pair groups conditions 12-13,
-   13 = the pair groups conditions 13-14.  A pair
-   only occurs in the three- to fourteen-condition form; no WHERE
-   is ([], [], 0). *)
+   OR), k (1-31) = the pair groups conditions k and
+   k+1.  A pair only occurs in the three- to
+   thirty-two-condition form; no WHERE is ([], [], 0).
+   Unit 67: WHERE/HAVING/ORDER BY/GROUP BY share one
+   list bound of 32 (SQL itself is <= 511 bytes; raised in unit 67 so the 32 bound is reachable for HAVING). *)
 type sqlite_where = sqlite_cond list * bool list * int
 
-(* ORDER BY: up to twelve (column, descending) keys in written
+(* ORDER BY: up to thirty-two (column, descending) keys in written
    order; [] is no ORDER BY.  LIMIT/OFFSET values are
    non-negative integer literals or ? parameters. *)
 type sqlite_order = (string * bool) list
@@ -644,7 +637,7 @@ type sqlite_item =
   | Sq_item_col of string * string option
   | Sq_item_agg of sqlite_agg * string option
 
-(* HAVING: 1 to 12 aggregate comparisons in written order
+(* HAVING: 1 to 32 aggregate comparisons in written order
    with the connectors between them (bool true = OR;
    mixed AND/OR follows SQLite precedence, AND tighter);
    aggregates are written out (alias references are not
@@ -911,10 +904,10 @@ let sq_parse (sql : string) : sqlite_parsed =
       match conn () with Some c -> c | None -> err ()
     in
     if accept_kw "WHERE" then begin
-      (* At most 14 conditions, with at most one
+      (* At most 32 conditions, with at most one
          parenthesis pair grouping two adjacent
          conditions (any position) of a three- to
-         fourteen-condition WHERE; a fifteenth connector is left
+         thirty-two-condition WHERE; a thirty-third connector is left
          unconsumed and fails the trailing-token check.
          A pair with no condition outside it, a single or
          three conditions inside the pair, a second pair,
@@ -927,7 +920,7 @@ let sq_parse (sql : string) : sqlite_parsed =
       let item () =
         if accept_char '(' then begin
           if !paren <> 0 then err ();
-          if List.length !conds > 12 then err ();
+          if List.length !conds > 30 then err ();
           paren := List.length !conds + 1;
           conds := cond () :: !conds;
           conns := conn_req () :: !conns;
@@ -938,7 +931,7 @@ let sq_parse (sql : string) : sqlite_parsed =
       in
       item ();
       let rec more () =
-        if List.length !conds < 14 then
+        if List.length !conds < 32 then
           match conn () with
           | None -> ()
           | Some k -> conns := k :: !conns; item (); more ()
@@ -975,52 +968,13 @@ let sq_parse (sql : string) : sqlite_parsed =
           in
           (col, desc)
         in
-        let first = key () in
-        if accept_char ',' then begin
-          let second = key () in
-          if accept_char ',' then begin
-            let third = key () in
-            if accept_char ',' then begin
-              let fourth = key () in
-              if accept_char ',' then begin
-                let fifth = key () in
-                if accept_char ',' then begin
-                  let sixth = key () in
-                  if accept_char ',' then begin
-                    let seventh = key () in
-                    if accept_char ',' then begin
-                      let eighth = key () in
-                      if accept_char ',' then begin
-                        let ninth = key () in
-                        if accept_char ',' then begin
-                          let tenth = key () in
-                          if accept_char ',' then begin
-                            let eleventh = key () in
-                            if accept_char ',' then
-                              [ first; second; third; fourth; fifth; sixth;
-                                seventh; eighth; ninth; tenth; eleventh;
-                                key () ]
-                            else
-                              [ first; second; third; fourth; fifth; sixth;
-                                seventh; eighth; ninth; tenth; eleventh ]
-                          end else
-                            [ first; second; third; fourth; fifth; sixth;
-                              seventh; eighth; ninth; tenth ]
-                        end else
-                          [ first; second; third; fourth; fifth; sixth;
-                            seventh; eighth; ninth ]
-                      end else
-                        [ first; second; third; fourth; fifth; sixth;
-                          seventh; eighth ]
-                    end else
-                      [ first; second; third; fourth; fifth; sixth;
-                        seventh ]
-                  end else [ first; second; third; fourth; fifth; sixth ]
-                end else [ first; second; third; fourth; fifth ]
-              end else [ first; second; third; fourth ]
-            end else [ first; second; third ]
-          end else [ first; second ]
-        end else [ first ]
+        let rec keys acc =
+          let acc = key () :: acc in
+          if List.length acc >= 32 then List.rev acc
+          else if accept_char ',' then keys acc
+          else List.rev acc
+        in
+        keys []
       end else []
     in
     let limit =
@@ -1180,28 +1134,13 @@ let sq_parse (sql : string) : sqlite_parsed =
       let group =
         if accept_kw "GROUP" then begin
           expect_kw "BY";
-          let g1 = name () in
-          if accept_char ',' then begin
-            let g2 = name () in
-            if accept_char ',' then begin
-              let g3 = name () in
-              if accept_char ',' then begin
-                let g4 = name () in
-                if accept_char ',' then begin
-                  let g5 = name () in
-                  if accept_char ',' then begin
-                    let g6 = name () in
-                    if accept_char ',' then begin
-                      let g7 = name () in
-                      if accept_char ',' then
-                        [ g1; g2; g3; g4; g5; g6; g7; name () ]
-                      else [ g1; g2; g3; g4; g5; g6; g7 ]
-                    end else [ g1; g2; g3; g4; g5; g6 ]
-                  end else [ g1; g2; g3; g4; g5 ]
-                end else [ g1; g2; g3; g4 ]
-              end else [ g1; g2; g3 ]
-            end else [ g1; g2 ]
-          end else [ g1 ]
+          let rec gs acc =
+            let acc = name () :: acc in
+            if List.length acc >= 32 then List.rev acc
+            else if accept_char ',' then gs acc
+            else List.rev acc
+          in
+          gs []
         end else []
       in
       let having =
@@ -1216,7 +1155,7 @@ let sq_parse (sql : string) : sqlite_parsed =
           in
           let first = cond () in
           let rec rest conds conns =
-            if List.length conds >= 12 then
+            if List.length conds >= 32 then
               (List.rev conds, List.rev conns)
             else if accept_kw "AND" then
               rest (cond () :: conds) (false :: conns)
@@ -20765,7 +20704,7 @@ and call_builtin it name args =
         | Some db ->
             let len = Int64.to_int (to_int64 (need 2)) in
             if is_null (need 1) || len <= 0 then VInt 0L
-            else if len > 255 then VInt 1L
+            else if len > 511 then VInt 1L
             else begin
               let raw =
                 try bytes_of_ptr it (need 1) len with _ -> ""
@@ -20884,7 +20823,7 @@ and call_builtin it name args =
        | Some db ->
            let len = Int64.to_int (to_int64 (need 2)) in
            if is_null (need 1) || len <= 0 then VInt 0L
-           else if len > 255 then VInt 1L
+           else if len > 511 then VInt 1L
            else begin
              let raw = try bytes_of_ptr it (need 1) len with _ -> "" in
              let sql =
@@ -20922,7 +20861,7 @@ and call_builtin it name args =
         | Some db ->
             let len = Int64.to_int (to_int64 (need 2)) in
             if is_null (need 1) || len <= 0 then VInt 21L
-            else if len > 255 then VInt 1L
+            else if len > 511 then VInt 1L
             else begin
               let raw =
                 try bytes_of_ptr it (need 1) len with _ -> ""
