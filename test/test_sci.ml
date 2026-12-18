@@ -99400,6 +99400,73 @@ L_BAD:
     call @sa_print_bytes(&ERR_MSG, 4)
     return 1
 |}) 0 "ok\n";
+  (* resweep16 combo: post-resweep15 arms read-back
+     (u64 generic div/rem unsigned, @const trailing NUL
+     byte, repeat const byte, stack_alloc 0 store/load;
+     5 checks, expectations verified both ends ok). *)
+  run_case "sweep_combo_resweep16" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@const HI = utf8:"hi"
+@const PR = repeat:3 of 'A'
+@chk(v: i64, want: i64) -> i64:
+L_E:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    p = alloc 8
+    store p+0, -1 as i64
+    v = load p+0 as u64
+    q = div v, 2
+    c = call @chk(q, 9223372036854775807)
+    cnt = add cnt, c
+    !c
+    !q
+    r = rem v, 3
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !v
+    hp = &HI
+    b = load hp+2 as u8
+    c = call @chk(b, 0)
+    cnt = add cnt, c
+    !c
+    !b
+    rp = &PR
+    b2 = load rp+2 as u8
+    c = call @chk(b2, 65)
+    cnt = add cnt, c
+    !c
+    !b2
+    sp = stack_alloc 0
+    store sp+0, 42 as i64
+    sv = load sp+0 as i64
+    c = call @chk(sv, 42)
+    cnt = add cnt, c
+    !c
+    !sv
+    !p
+    ok = eq cnt, 5
+    br ok -> L_OK, L_BAD
+L_OK:
+    !ok
+    !cnt
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !ok
+    !cnt
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
   (* fd/parse_float mirror (abort-sentinel eval found 4 names
      outside the ruled stub families): fd_open/fd_read/fd_close
      constant 3/3/0 ignoring args, sa_parse_float trim +
