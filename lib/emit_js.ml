@@ -824,6 +824,21 @@
      shared 1000000 counter, null out -22, free of 0
      succeeding and unknown -22, none touching
      [sa_std_last_error]),
+     the mysql surface ([sa_mysql_*] 30 names: wire
+     protocol v10 client, supported storing 1, connect
+     with HandshakeV10, mysql_native_password and
+     caching_sha2_password auth (one auth switch, full
+     auth -103, unknown plugin -104), ping/query/prepare
+     with stmt binds and binary-row execute, result
+     accessors over text and binary rows, errno/
+     sqlstate/error_message/server_version/
+     connection_id; handles from the shared [next_handle]
+     counter (100000), validation -22 before allocating,
+     the handle stored before dialing, server ERR -101
+     with the error recorded, protocol violations -102,
+     local-infile -1, none touching [sa_std_last_error];
+     IPv4-only dial in the net supervisor, without
+     python3 connects failing -5),
      the http client/request construction core
      ([sa_http_client_new]/[sa_http_client_new_with_profile]/
      [sa_http_client_new_with_proxy]/
@@ -21525,6 +21540,920 @@ function __ws_client_close(h, code, reasonPtr, reasonLen) {
   return 0;
 }
 
+/* Mysql surface (sa_mysql_supported/connect/close/ping/
+   query/prepare/stmt_bind_null/i64/u64/f64/bytes/
+   stmt_param_count/stmt_execute/stmt_close/errno/
+   sqlstate/error_message/server_version/connection_id/
+   result_free/result_has_result_set/result_column_count/
+   result_column_name/result_column_type/result_row_count/
+   result_next/result_value/affected_rows/last_insert_id/
+   result_warnings), mirroring the interpreter's wire
+   protocol v10 client: conn/stmt/result handles from
+   the shared __next_handle counter (100000), supported
+   storing 1 (null out -22), connect zeroing the out
+   slot first (null out -22), slice failures (negative
+   length, null pointer with positive length), an empty
+   host or user, a NUL in host/user/database (password
+   NULs allowed) and a port outside 1..65535 all -22
+   before allocating, the handle allocated and stored
+   before dialing so every later failure (dial -5,
+   handshake ERR -101 with the error recorded, unknown
+   auth plugin -104, caching_sha2 full auth -103,
+   protocol violations -102) leaves a known dead
+   connection (an auth ERR packet is -101 without the
+   dead flag), HandshakeV10 parsing with the salt
+   part-2 length rules, mysql_native_password and
+   caching_sha2_password tokens (empty password an empty
+   token), one auth switch, capability flags intersected
+   as the interpreter does, charset 45; close unknown
+   -22, COM_QUIT only when not dead, removing the
+   connection and its statements and results; ping
+   unknown -22, dead -102, clearing the error first,
+   ERR -101, a non-OK reply -102 dead, io -5 dead;
+   query zeroing the out slot (null out -22), unknown
+   -22, dead -102, empty or NUL sql -22; prepare the
+   same slot discipline with empty sql -22 but NULs
+   allowed, param/column definitions drained with
+   their EOFs; binds unknown or out-of-range index
+   -22, a bad bytes slice -22 leaving the bind
+   unchanged, param_count unknown 0; execute zeroing
+   the out slot, unknown stmt or missing connection
+   -22, dead -102, COM_STMT_EXECUTE with null bitmap,
+   type codes (null 6, i64/u64 8 with the unsigned
+   flag, f64 5, bytes 253) and lenenc bytes values;
+   stmt_close unknown -22, COM_STMT_CLOSE only when
+   the connection is alive; errno/connection_id unknown
+   0, sqlstate/error_message/server_version out-string
+   pairs (either slot null -22, interned bytes plus
+   length); result accessors unknown giving 0 (column
+   type 0xFFFFFFFF, free/next/value/column_name -22),
+   result_next checking the handle before the null out
+   slot and leaving the slot untouched at end of rows,
+   result_value null out slots -22 and row/column out
+   of range -22, NULL values an empty interned pointer
+   with length 0 and is_null 1; text and binary rows
+   decoded as the interpreter does (binary ints by
+   type code and unsigned flag, float/double %.17g,
+   date/datetime/time formatting, everything else
+   lenenc bytes), OK packets carrying affected rows,
+   insert id, status and warnings, EOF packets warnings
+   and status, more-results drained and discarded,
+   a local-infile request -1 with the connection dead,
+   server ERR packets -101 with errno/sqlstate/message
+   recorded (sqlstate validated to [0-9A-Z]{5} and not
+   00000, else HY000); packet sequence mismatches
+   -102 dead, 0xFFFFFF packet splitting both ways;
+   none of the family touches sa_std_last_error.
+   Sockets live in the net supervisor (IPv4-only dial,
+   gethostbyname first address, 10s timeouts); without
+   python3 connects fail -5 where the interpreter would
+   succeed, and closing a never-connected connection
+   does not close stdin here. */
+const __my_conns = new Map();
+const __my_stmts = new Map();
+const __my_results = new Map();
+function __my_slice(ptr, len) {
+  ptr = Math.trunc(ptr);
+  len = Math.trunc(len);
+  if (len < 0 || (len > 0 && ptr === 0)) return null;
+  try { return __bytes(ptr, len); } catch (e) { return null; }
+}
+function __my_out_str(bytes, ptr, lenPtr) {
+  ptr = Math.trunc(ptr);
+  lenPtr = Math.trunc(lenPtr);
+  if (ptr === 0 || lenPtr === 0) return -22;
+  __store(ptr, "ptr", __intern(bytes));
+  __store(lenPtr, "u64", bytes.length);
+  return 0;
+}
+function __my_err(code) { const e = new Error("sa-js: mysql " + code); e.my = code; return e; }
+function __my_read_exact(c, n) {
+  while (c.buf.length < n) {
+    const chunk = __net_entry_read(c.id, Math.max(8192, n - c.buf.length));
+    if (chunk === null || chunk.length === 0) throw __my_err(-5);
+    const grown = new Uint8Array(c.buf.length + chunk.length);
+    grown.set(c.buf, 0);
+    grown.set(chunk, c.buf.length);
+    c.buf = grown;
+  }
+  const out = c.buf.subarray(0, n);
+  c.buf = c.buf.subarray(n);
+  return out;
+}
+function __my_write_packet(c, payload) {
+  let rest = payload;
+  for (;;) {
+    const chunk = Math.min(rest.length, 0xFFFFFF);
+    const pkt = new Uint8Array(4 + chunk);
+    pkt[0] = chunk & 0xFF;
+    pkt[1] = (chunk >> 8) & 0xFF;
+    pkt[2] = (chunk >> 16) & 0xFF;
+    pkt[3] = c.seq;
+    c.seq = (c.seq + 1) & 0xFF;
+    pkt.set(rest.subarray(0, chunk), 4);
+    if (__net_entry_write_all(c.id, pkt) === null) throw __my_err(-5);
+    rest = rest.subarray(chunk);
+    if (chunk !== 0xFFFFFF) break;
+  }
+}
+function __my_read_packet(c) {
+  const parts = [];
+  let total = 0;
+  for (;;) {
+    const hdr = __my_read_exact(c, 4);
+    const len = hdr[0] | (hdr[1] << 8) | (hdr[2] << 16);
+    if (hdr[3] !== c.seq) { c.dead = true; throw __my_err(-102); }
+    c.seq = (c.seq + 1) & 0xFF;
+    const body = len === 0 ? new Uint8Array(0) : __my_read_exact(c, len);
+    parts.push(body);
+    total += len;
+    if (len !== 0xFFFFFF) break;
+  }
+  if (parts.length === 1) return parts[0];
+  const out = new Uint8Array(total);
+  let off = 0;
+  for (const p of parts) { out.set(p, off); off += p.length; }
+  return out;
+}
+function __my_record_error(c, p) {
+  if (p.length < 3) {
+    c.errno = 0;
+    c.sqlstate = "HY000";
+    c.errmsg = new Uint8Array(0);
+    return;
+  }
+  c.errno = p[1] | (p[2] << 8);
+  if (p.length >= 9 && p[3] === 35) {
+    const st = __latin1(p.subarray(4, 9));
+    const valid = st !== "00000" && /^[0-9A-Z]{5}$/.test(st);
+    c.sqlstate = valid ? st : "HY000";
+    c.errmsg = p.subarray(9);
+  } else {
+    c.sqlstate = "HY000";
+    c.errmsg = (p.length > 3 && p[3] === 35)
+      ? new Uint8Array(0) : p.subarray(3);
+  }
+}
+function __my_clear_error(c) {
+  c.errno = 0;
+  c.sqlstate = "00000";
+  c.errmsg = new Uint8Array(0);
+}
+function __my_lenenc(p, pos) {
+  if (pos >= p.length) throw __my_err(-102);
+  const b = p[pos];
+  if (b < 0xFB) return [BigInt(b), pos + 1, false];
+  if (b === 0xFB) return [0n, pos + 1, true];
+  if (b === 0xFC) {
+    if (pos + 3 > p.length) throw __my_err(-102);
+    return [BigInt(p[pos + 1] | (p[pos + 2] << 8)), pos + 3, false];
+  }
+  if (b === 0xFD) {
+    if (pos + 4 > p.length) throw __my_err(-102);
+    return [BigInt(p[pos + 1] | (p[pos + 2] << 8) | (p[pos + 3] << 16)),
+            pos + 4, false];
+  }
+  if (pos + 9 > p.length) throw __my_err(-102);
+  let v = 0n;
+  for (let i = 8; i >= 1; i--) v = (v << 8n) | BigInt(p[pos + i]);
+  return [v, pos + 9, false];
+}
+function __my_lenenc_bytes(p, pos) {
+  const r = __my_lenenc(p, pos);
+  if (r[2]) throw __my_err(-102);
+  const n = Number(r[0]);
+  if (!(n >= 0) || r[1] + n > p.length) throw __my_err(-102);
+  return [p.subarray(r[1], r[1] + n), r[1] + n];
+}
+function __my_put_lenenc(out, v) {
+  v = BigInt(v);
+  if (v < 251n) out.push(Number(v));
+  else if (v < 65536n) out.push(0xFC, Number(v & 0xFFn), Number((v >> 8n) & 0xFFn));
+  else if (v < 16777216n) {
+    out.push(0xFD);
+    for (let i = 0; i < 3; i++) out.push(Number((v >> BigInt(8 * i)) & 0xFFn));
+  } else {
+    out.push(0xFE);
+    for (let i = 0; i < 8; i++) out.push(Number((v >> BigInt(8 * i)) & 0xFFn));
+  }
+}
+function __my_is_eof(p) { return p.length >= 1 && p[0] === 0xFE && p.length < 9; }
+function __my_parse_ok(p) {
+  if (p.length === 0 || p[0] !== 0) throw __my_err(-102);
+  let r = __my_lenenc(p, 1);
+  const affected = r[0];
+  r = __my_lenenc(p, r[1]);
+  const insert = r[0];
+  let status = 0, warnings = 0;
+  if (p.length - r[1] >= 4) {
+    status = p[r[1]] | (p[r[1] + 1] << 8);
+    warnings = p[r[1] + 2] | (p[r[1] + 3] << 8);
+  }
+  return [affected, insert, status, warnings];
+}
+function __my_parse_column(p) {
+  let pos = 0;
+  for (let i = 0; i < 4; i++) pos = __my_lenenc_bytes(p, pos)[1];
+  const nr = __my_lenenc_bytes(p, pos);
+  const name = nr[0];
+  pos = __my_lenenc_bytes(p, nr[1])[1];
+  pos = __my_lenenc(p, pos)[1];
+  if (pos + 12 > p.length) throw __my_err(-102);
+  return [name, p[pos + 6], p[pos + 7] | (p[pos + 8] << 8)];
+}
+function __my_g17(f) {
+  if (Number.isNaN(f)) return "nan";
+  if (f === Infinity) return "inf";
+  if (f === -Infinity) return "-inf";
+  if (f === 0) return Object.is(f, -0) ? "-0" : "0";
+  const neg = f < 0;
+  const s = Math.abs(f).toExponential(16);
+  const epos = s.indexOf("e");
+  let digits = s.slice(0, epos).replace(".", "");
+  const exp = parseInt(s.slice(epos + 1), 10);
+  while (digits.length > 1 && digits.endsWith("0"))
+    digits = digits.slice(0, -1);
+  let body;
+  if (exp < -4 || exp >= 17) {
+    body = digits[0] + (digits.length > 1 ? "." + digits.slice(1) : "")
+      + "e" + (exp < 0 ? "-" : "+")
+      + (Math.abs(exp) < 10 ? "0" : "") + Math.abs(exp);
+  } else if (exp >= digits.length - 1) {
+    body = digits + "0".repeat(exp - (digits.length - 1));
+  } else if (exp >= 0) {
+    body = digits.slice(0, exp + 1) + "." + digits.slice(exp + 1);
+  } else {
+    body = "0." + "0".repeat(-exp - 1) + digits;
+  }
+  return (neg ? "-" : "") + body;
+}
+function __my_decode_binary(col, p, pos) {
+  const type = col[1];
+  const unsigned = (col[2] & 0x20) !== 0;
+  function take(n) {
+    if (pos + n > p.length) throw __my_err(-102);
+    return p.subarray(pos, pos + n);
+  }
+  function le(n) {
+    const s = take(n);
+    let v = 0n;
+    for (let i = n - 1; i >= 0; i--) v = (v << 8n) | BigInt(s[i]);
+    return v;
+  }
+  function fmtInt(bits) {
+    let v = le(bits / 8);
+    if (!unsigned && v >= (1n << BigInt(bits - 1)))
+      v -= 1n << BigInt(bits);
+    return [__encoder.encode(v.toString()), pos + bits / 8];
+  }
+  function fracTrim(micros) {
+    if (micros === 0) return "";
+    let s = "." + String(micros).padStart(6, "0");
+    while (s.length > 1 && s.endsWith("0")) s = s.slice(0, -1);
+    return s;
+  }
+  function pad(n, w) { return String(n).padStart(w, "0"); }
+  switch (type) {
+    case 1: return fmtInt(8);
+    case 2: return fmtInt(16);
+    case 13: return [__encoder.encode(le(2).toString()), pos + 2];
+    case 3: case 9: return fmtInt(32);
+    case 8: return fmtInt(64);
+    case 4: {
+      const b = take(4);
+      const dv = new DataView(b.buffer, b.byteOffset, 4);
+      return [__encoder.encode(__my_g17(dv.getFloat32(0, true))), pos + 4];
+    }
+    case 5: {
+      const b = take(8);
+      const dv = new DataView(b.buffer, b.byteOffset, 8);
+      return [__encoder.encode(__my_g17(dv.getFloat64(0, true))), pos + 8];
+    }
+    case 10: {
+      if (pos >= p.length) throw __my_err(-102);
+      const n = p[pos];
+      const b = take(1 + n);
+      if (n === 0) return [__encoder.encode("0000-00-00"), pos + 1];
+      if (n < 4) throw __my_err(-102);
+      return [__encoder.encode(pad(b[1] | (b[2] << 8), 4) + "-"
+        + pad(b[3], 2) + "-" + pad(b[4], 2)), pos + 1 + n];
+    }
+    case 12: case 7: {
+      if (pos >= p.length) throw __my_err(-102);
+      const n = p[pos];
+      const b = take(1 + n);
+      if (n === 0)
+        return [__encoder.encode("0000-00-00 00:00:00"), pos + 1];
+      if (n < 4) throw __my_err(-102);
+      const year = b[1] | (b[2] << 8);
+      if (n < 7)
+        return [__encoder.encode(pad(year, 4) + "-" + pad(b[3], 2)
+          + "-" + pad(b[4], 2) + " 00:00:00"), pos + 1 + n];
+      const micros = n >= 11
+        ? (b[8] | (b[9] << 8) | (b[10] << 16) | (b[11] << 24)) >>> 0 : 0;
+      return [__encoder.encode(pad(year, 4) + "-" + pad(b[3], 2) + "-"
+        + pad(b[4], 2) + " " + pad(b[5], 2) + ":" + pad(b[6], 2) + ":"
+        + pad(b[7], 2) + fracTrim(micros)), pos + 1 + n];
+    }
+    case 11: {
+      if (pos >= p.length) throw __my_err(-102);
+      const n = p[pos];
+      const b = take(1 + n);
+      if (n === 0) return [__encoder.encode("00:00:00"), pos + 1];
+      if (n < 8) throw __my_err(-102);
+      const days = (b[2] | (b[3] << 8) | (b[4] << 16) | (b[5] << 24)) >>> 0;
+      const hours = days * 24 + b[6];
+      const micros = n >= 12
+        ? (b[9] | (b[10] << 8) | (b[11] << 16) | (b[12] << 24)) >>> 0 : 0;
+      return [__encoder.encode((b[1] !== 0 ? "-" : "") + hours + ":"
+        + pad(b[7], 2) + ":" + pad(b[8], 2) + fracTrim(micros)),
+        pos + 1 + n];
+    }
+    default: return __my_lenenc_bytes(p, pos);
+  }
+}
+function __my_read_result(c, first, binaryRows) {
+  if (first.length === 0) throw __my_err(-102);
+  if (first[0] === 0xFF) {
+    __my_record_error(c, first);
+    throw __my_err(-101);
+  }
+  const r = { conn: 0, cols: [], rows: [], cursor: 0, hasSet: false,
+              affected: 0n, insert: 0n, warnings: 0, status: 0 };
+  if (first[0] === 0) {
+    const ok = __my_parse_ok(first);
+    r.affected = ok[0];
+    r.insert = ok[1];
+    r.status = ok[2];
+    r.warnings = ok[3];
+    c.status = ok[2];
+    return r;
+  }
+  if (first[0] === 0xFB) {
+    c.dead = true;
+    throw __my_err(-1);
+  }
+  const lr = __my_lenenc(first, 0);
+  if (lr[2]) throw __my_err(-102);
+  const colCount = Number(lr[0]);
+  if (!(colCount >= 0) || colCount > 4096) throw __my_err(-102);
+  r.hasSet = true;
+  for (let i = 0; i < colCount; i++) {
+    const pkt = __my_read_packet(c);
+    if (pkt.length > 0 && pkt[0] === 0xFF) {
+      __my_record_error(c, pkt);
+      throw __my_err(-101);
+    }
+    r.cols.push(__my_parse_column(pkt));
+  }
+  let pkt = __my_read_packet(c);
+  if (pkt.length > 0 && pkt[0] === 0xFF) {
+    __my_record_error(c, pkt);
+    throw __my_err(-101);
+  }
+  if (!__my_is_eof(pkt)) throw __my_err(-102);
+  for (;;) {
+    pkt = __my_read_packet(c);
+    if (pkt.length === 0) throw __my_err(-102);
+    if (pkt[0] === 0xFF) {
+      __my_record_error(c, pkt);
+      throw __my_err(-101);
+    }
+    if (__my_is_eof(pkt)) {
+      if (pkt.length >= 5) {
+        r.warnings = pkt[1] | (pkt[2] << 8);
+        r.status = pkt[3] | (pkt[4] << 8);
+        c.status = r.status;
+      }
+      break;
+    }
+    let row;
+    if (binaryRows) {
+      if (pkt[0] !== 0) throw __my_err(-102);
+      const bitmapLen = Math.floor((colCount + 7 + 2) / 8);
+      if (pkt.length < 1 + bitmapLen) throw __my_err(-102);
+      let pos = 1 + bitmapLen;
+      row = r.cols.map(function (col, i) {
+        const bitpos = i + 2;
+        const isNull = ((pkt[1 + Math.floor(bitpos / 8)]
+          >> (bitpos % 8)) & 1) === 1;
+        if (isNull) return null;
+        const d = __my_decode_binary(col, pkt, pos);
+        pos = d[1];
+        return d[0];
+      });
+    } else {
+      let pos = 0;
+      row = [];
+      for (let i = 0; i < colCount; i++) {
+        const lr2 = __my_lenenc(pkt, pos);
+        pos = lr2[1];
+        if (lr2[2]) row.push(null);
+        else {
+          const n = Number(lr2[0]);
+          if (!(n >= 0) || pos + n > pkt.length) throw __my_err(-102);
+          row.push(pkt.subarray(pos, pos + n));
+          pos += n;
+        }
+      }
+    }
+    r.rows.push(row);
+  }
+  return r;
+}
+function __my_run_command(c, connHandle, payload, binaryRows) {
+  __my_clear_error(c);
+  c.seq = 0;
+  __my_write_packet(c, payload);
+  const first = __my_read_packet(c);
+  const r = __my_read_result(c, first, binaryRows);
+  r.conn = connHandle;
+  while ((r.status & 0x0008) !== 0) {
+    const extra = __my_read_result(c, __my_read_packet(c), binaryRows);
+    r.status = extra.status;
+  }
+  const h = __next_handle++;
+  __my_results.set(h, r);
+  return h;
+}
+function __my_auth_token(plugin, password, salt) {
+  if (password.length === 0) return new Uint8Array(0);
+  const crypto = __node_crypto();
+  if (!crypto) throw __my_err(-5);
+  function digest(algo, parts) {
+    const h = crypto.createHash(algo);
+    for (const p of parts) h.update(p);
+    return new Uint8Array(h.digest());
+  }
+  let stage1, mask;
+  if (plugin === "mysql_native_password") {
+    stage1 = digest("sha1", [password]);
+    const stage2 = digest("sha1", [stage1]);
+    mask = digest("sha1", [salt, stage2]);
+  } else {
+    stage1 = digest("sha256", [password]);
+    const stage2 = digest("sha256", [stage1]);
+    mask = digest("sha256", [stage2, salt]);
+  }
+  const out = new Uint8Array(stage1.length);
+  for (let i = 0; i < stage1.length; i++) out[i] = stage1[i] ^ mask[i];
+  return out;
+}
+function __my_supported(out) {
+  out = Math.trunc(out);
+  if (out === 0) return -22;
+  __store(out, "u32", 1);
+  return 0;
+}
+function __my_connect(hostPtr, hostLen, port, userPtr, userLen,
+                      pwPtr, pwLen, dbPtr, dbLen, out) {
+  out = Math.trunc(out);
+  if (out === 0) return -22;
+  __store(out, "u64", 0);
+  port = Math.trunc(port);
+  const host = __my_slice(hostPtr, hostLen);
+  const user = __my_slice(userPtr, userLen);
+  const password = __my_slice(pwPtr, pwLen);
+  const database = __my_slice(dbPtr, dbLen);
+  if (host === null || user === null || password === null
+      || database === null)
+    return -22;
+  if (host.length === 0 || user.length === 0
+      || host.includes(0) || user.includes(0) || database.includes(0)
+      || port <= 0 || port > 65535)
+    return -22;
+  const c = { id: null, dead: true, seq: 0, buf: new Uint8Array(0),
+              version: new Uint8Array(0), connId: 0, status: 0,
+              errno: 0, sqlstate: "00000", errmsg: new Uint8Array(0) };
+  const h = __next_handle++;
+  __my_conns.set(h, c);
+  __store(out, "u64", h);
+  try {
+    const hostText = __latin1(host);
+    let ipText = null;
+    if (__parse_ipv4(hostText)) ipText = hostText;
+    else {
+      const addrs = __net_dns(1, host, port);
+      if (addrs !== null && addrs !== "")
+        ipText = addrs.split(" ")[0];
+    }
+    if (ipText === null) throw __my_err(-5);
+    const resp = __net_cmd("connect 4 "
+      + __pty_b64(__encoder.encode(ipText)) + " " + port + " 0");
+    if (!resp || !resp.startsWith("ok ")) throw __my_err(-5);
+    c.id = parseInt(resp.split(" ")[1], 10);
+    __net_cmd("settimeout " + c.id + " 10");
+    c.dead = false;
+    c.seq = 0;
+    const hs = __my_read_packet(c);
+    if (hs.length > 0 && hs[0] === 0xFF) {
+      __my_record_error(c, hs);
+      c.dead = true;
+      return -101;
+    }
+    let pos = 1;
+    let verEnd = hs.indexOf(0, pos);
+    if (verEnd < 0) throw __my_err(-102);
+    c.version = hs.subarray(pos, verEnd);
+    pos = verEnd + 1;
+    if (pos + 31 > hs.length) throw __my_err(-102);
+    c.connId = (hs[pos] | (hs[pos + 1] << 8) | (hs[pos + 2] << 16)
+      | (hs[pos + 3] << 24)) >>> 0;
+    pos += 4;
+    const salt1 = hs.subarray(pos, pos + 8);
+    pos += 9;
+    const capLo = hs[pos] | (hs[pos + 1] << 8);
+    pos += 2 + 1 + 2;
+    const capHi = hs[pos] | (hs[pos + 1] << 8);
+    pos += 2;
+    const caps = capLo | (capHi << 16);
+    const authDataLen = hs[pos];
+    pos += 1 + 10;
+    const part2Len = (caps & 0x8000) !== 0
+      ? Math.max(13, authDataLen > 8 ? authDataLen - 8 : 0) : 0;
+    if (pos + part2Len > hs.length) throw __my_err(-102);
+    const copy2 = Math.min(part2Len, 12);
+    const eff2 = copy2 > 0 && hs[pos + copy2 - 1] === 0
+      ? copy2 - 1 : copy2;
+    let salt = new Uint8Array(8 + eff2);
+    salt.set(salt1, 0);
+    salt.set(hs.subarray(pos, pos + eff2), 8);
+    pos += part2Len;
+    let plugin = "mysql_native_password";
+    if ((caps & 0x80000) !== 0 && pos < hs.length) {
+      let e = hs.indexOf(0, pos);
+      if (e < 0) e = hs.length;
+      plugin = __latin1(hs.subarray(pos, e));
+    }
+    if (plugin !== "mysql_native_password"
+        && plugin !== "caching_sha2_password") {
+      c.dead = true;
+      return -104;
+    }
+    const baseCaps = (0x1 | 0x4 | 0x200 | 0x2000 | 0x8000 | 0x80000)
+      & caps;
+    const outCaps = baseCaps | 0x200 | 0x8000 | 0x80000
+      | (database.length > 0 ? 0x8 : 0);
+    const token = __my_auth_token(plugin, password, salt);
+    const buf = [];
+    for (let i = 0; i < 4; i++) buf.push((outCaps >> (8 * i)) & 0xFF);
+    buf.push(0, 0, 0, 0, 45);
+    for (let i = 0; i < 23; i++) buf.push(0);
+    for (const b of user) buf.push(b);
+    buf.push(0, token.length);
+    for (const b of token) buf.push(b);
+    if (database.length > 0) {
+      for (const b of database) buf.push(b);
+      buf.push(0);
+    }
+    for (let i = 0; i < plugin.length; i++)
+      buf.push(plugin.charCodeAt(i));
+    buf.push(0);
+    __my_write_packet(c, new Uint8Array(buf));
+    let switched = false;
+    let fastDone = false;
+    let msgs = 0;
+    for (;;) {
+      msgs++;
+      if (msgs > 8) throw __my_err(-102);
+      const respPkt = __my_read_packet(c);
+      if (respPkt.length === 0) throw __my_err(-102);
+      const b0 = respPkt[0];
+      if (b0 === 0) return 0;
+      if (b0 === 0xFF) {
+        __my_record_error(c, respPkt);
+        return -101;
+      }
+      if (b0 === 0xFE) {
+        if (switched) throw __my_err(-102);
+        switched = true;
+        const nameEnd = respPkt.indexOf(0, 1);
+        if (nameEnd < 0) throw __my_err(-102);
+        const name = __latin1(respPkt.subarray(1, nameEnd));
+        if (name !== "mysql_native_password"
+            && name !== "caching_sha2_password") {
+          c.dead = true;
+          return -104;
+        }
+        plugin = name;
+        let ns = respPkt.subarray(nameEnd + 1);
+        if (ns.length > 0 && ns[ns.length - 1] === 0)
+          ns = ns.subarray(0, ns.length - 1);
+        if (ns.length > 20) throw __my_err(-102);
+        salt = ns;
+        __my_write_packet(c, __my_auth_token(plugin, password, salt));
+        continue;
+      }
+      if (b0 === 0x01) {
+        if (plugin !== "caching_sha2_password" || respPkt.length < 2)
+          throw __my_err(-102);
+        if (respPkt[1] === 0x03) {
+          if (fastDone) throw __my_err(-102);
+          fastDone = true;
+          continue;
+        }
+        if (respPkt[1] === 0x04) {
+          c.dead = true;
+          return -103;
+        }
+        throw __my_err(-102);
+      }
+      throw __my_err(-102);
+    }
+  } catch (e) {
+    c.dead = true;
+    return e && e.my ? e.my : -5;
+  }
+}
+function __my_close(h) {
+  h = Math.trunc(h);
+  const c = __my_conns.get(h);
+  if (!c) return -22;
+  if (!c.dead && c.id !== null) {
+    c.seq = 0;
+    try { __my_write_packet(c, new Uint8Array([0x01])); } catch (e) {}
+  }
+  if (c.id !== null) __net_cmd("close " + c.id);
+  __my_conns.delete(h);
+  for (const k of Array.from(__my_stmts.keys()))
+    if (__my_stmts.get(k).conn === h) __my_stmts.delete(k);
+  for (const k of Array.from(__my_results.keys()))
+    if (__my_results.get(k).conn === h) __my_results.delete(k);
+  return 0;
+}
+function __my_ping(h) {
+  const c = __my_conns.get(Math.trunc(h));
+  if (!c) return -22;
+  if (c.dead) return -102;
+  __my_clear_error(c);
+  try {
+    c.seq = 0;
+    __my_write_packet(c, new Uint8Array([0x0E]));
+    const pkt = __my_read_packet(c);
+    if (pkt.length > 0 && pkt[0] === 0xFF) {
+      __my_record_error(c, pkt);
+      return -101;
+    }
+    if (pkt.length === 0 || pkt[0] !== 0) {
+      c.dead = true;
+      return -102;
+    }
+    return 0;
+  } catch (e) {
+    c.dead = true;
+    return e && e.my ? e.my : -5;
+  }
+}
+function __my_query(h, sqlPtr, sqlLen, out) {
+  out = Math.trunc(out);
+  if (out === 0) return -22;
+  __store(out, "u64", 0);
+  h = Math.trunc(h);
+  const c = __my_conns.get(h);
+  if (!c) return -22;
+  if (c.dead) return -102;
+  const sql = __my_slice(sqlPtr, sqlLen);
+  if (sql === null || sql.length === 0 || sql.includes(0)) return -22;
+  const payload = new Uint8Array(1 + sql.length);
+  payload[0] = 0x03;
+  payload.set(sql, 1);
+  try {
+    const rh = __my_run_command(c, h, payload, false);
+    __store(out, "u64", rh);
+    return 0;
+  } catch (e) {
+    if (e && e.my === -101) return -101;
+    if (e && e.my === -1) return -1;
+    c.dead = true;
+    return e && e.my ? e.my : -5;
+  }
+}
+function __my_prepare(h, sqlPtr, sqlLen, out) {
+  out = Math.trunc(out);
+  if (out === 0) return -22;
+  __store(out, "u64", 0);
+  h = Math.trunc(h);
+  const c = __my_conns.get(h);
+  if (!c) return -22;
+  if (c.dead) return -102;
+  const sql = __my_slice(sqlPtr, sqlLen);
+  if (sql === null || sql.length === 0) return -22;
+  try {
+    __my_clear_error(c);
+    c.seq = 0;
+    const payload = new Uint8Array(1 + sql.length);
+    payload[0] = 0x16;
+    payload.set(sql, 1);
+    __my_write_packet(c, payload);
+    const first = __my_read_packet(c);
+    if (first.length === 0) throw __my_err(-102);
+    if (first[0] === 0xFF) {
+      __my_record_error(c, first);
+      throw __my_err(-101);
+    }
+    if (first[0] !== 0 || first.length < 12) throw __my_err(-102);
+    const stmtId = (first[1] | (first[2] << 8) | (first[3] << 16)
+      | (first[4] << 24)) >>> 0;
+    const numColumns = first[5] | (first[6] << 8);
+    const numParams = first[7] | (first[8] << 8);
+    for (let i = 0; i < numParams; i++) {
+      const pkt = __my_read_packet(c);
+      if (pkt.length > 0 && pkt[0] === 0xFF) {
+        __my_record_error(c, pkt);
+        throw __my_err(-101);
+      }
+    }
+    if (numParams > 0 && !__my_is_eof(__my_read_packet(c)))
+      throw __my_err(-102);
+    for (let i = 0; i < numColumns; i++) {
+      const pkt = __my_read_packet(c);
+      if (pkt.length > 0 && pkt[0] === 0xFF) {
+        __my_record_error(c, pkt);
+        throw __my_err(-101);
+      }
+    }
+    if (numColumns > 0 && !__my_is_eof(__my_read_packet(c)))
+      throw __my_err(-102);
+    const binds = [];
+    for (let i = 0; i < numParams; i++) binds.push({ k: 0 });
+    const sh = __next_handle++;
+    __my_stmts.set(sh, { conn: h, stmtId: stmtId, binds: binds });
+    __store(out, "u64", sh);
+    return 0;
+  } catch (e) {
+    if (e && e.my === -101) return -101;
+    c.dead = true;
+    return e && e.my ? e.my : -5;
+  }
+}
+function __my_stmt_bind(h, idx, kind, v, ptr, len) {
+  const st = __my_stmts.get(Math.trunc(h));
+  if (!st) return -22;
+  idx = Math.trunc(idx);
+  if (idx < 0 || idx >= st.binds.length) return -22;
+  let binding;
+  if (kind === 0) binding = { k: 0 };
+  else if (kind === 1) binding = { k: 1, v: BigInt(Math.trunc(v)) };
+  else if (kind === 2)
+    binding = { k: 2, v: BigInt.asUintN(64, BigInt(Math.trunc(v))) };
+  else if (kind === 3) binding = { k: 3, v: v };
+  else {
+    const s = __my_slice(ptr, len);
+    if (s === null) return -22;
+    binding = { k: 4, v: s };
+  }
+  st.binds[idx] = binding;
+  return 0;
+}
+function __my_stmt_param_count(h) {
+  const st = __my_stmts.get(Math.trunc(h));
+  return st ? st.binds.length : 0;
+}
+function __my_stmt_execute(h, out) {
+  out = Math.trunc(out);
+  if (out === 0) return -22;
+  __store(out, "u64", 0);
+  const st = __my_stmts.get(Math.trunc(h));
+  if (!st) return -22;
+  const c = __my_conns.get(st.conn);
+  if (!c) return -22;
+  if (c.dead) return -102;
+  const buf = [0x17];
+  for (let i = 0; i < 4; i++) buf.push((st.stmtId >> (8 * i)) & 0xFF);
+  buf.push(0, 1, 0, 0, 0);
+  const n = st.binds.length;
+  const bitmap = new Uint8Array(Math.floor((n + 7) / 8));
+  st.binds.forEach(function (b, i) {
+    if (b.k === 0) bitmap[Math.floor(i / 8)] |= 1 << (i % 8);
+  });
+  for (const b of bitmap) buf.push(b);
+  buf.push(1);
+  for (const b of st.binds) {
+    const t = b.k === 0 ? [6, 0] : b.k === 1 ? [8, 0]
+      : b.k === 2 ? [8, 0x80] : b.k === 3 ? [5, 0] : [253, 0];
+    buf.push(t[0], t[1]);
+  }
+  for (const b of st.binds) {
+    if (b.k === 1 || b.k === 2) {
+      const v = BigInt.asUintN(64, b.v);
+      for (let i = 0; i < 8; i++)
+        buf.push(Number((v >> BigInt(8 * i)) & 0xFFn));
+    } else if (b.k === 3) {
+      const tmp = new Uint8Array(8);
+      new DataView(tmp.buffer).setFloat64(0, b.v, true);
+      for (const x of tmp) buf.push(x);
+    } else if (b.k === 4) {
+      __my_put_lenenc(buf, b.v.length);
+      for (const x of b.v) buf.push(x);
+    }
+  }
+  try {
+    const rh = __my_run_command(c, st.conn, new Uint8Array(buf), true);
+    __store(out, "u64", rh);
+    return 0;
+  } catch (e) {
+    if (e && e.my === -101) return -101;
+    if (e && e.my === -1) return -1;
+    c.dead = true;
+    return e && e.my ? e.my : -5;
+  }
+}
+function __my_stmt_close(h) {
+  h = Math.trunc(h);
+  const st = __my_stmts.get(h);
+  if (!st) return -22;
+  const c = __my_conns.get(st.conn);
+  if (c && !c.dead && c.id !== null) {
+    c.seq = 0;
+    const payload = new Uint8Array(5);
+    payload[0] = 0x19;
+    for (let i = 0; i < 4; i++)
+      payload[1 + i] = (st.stmtId >> (8 * i)) & 0xFF;
+    try { __my_write_packet(c, payload); } catch (e) {}
+  }
+  __my_stmts.delete(h);
+  return 0;
+}
+function __my_errno(h) {
+  const c = __my_conns.get(Math.trunc(h));
+  return c ? c.errno : 0;
+}
+function __my_conn_str(h, which, ptr, lenPtr) {
+  const c = __my_conns.get(Math.trunc(h));
+  if (!c) return -22;
+  const bytes = which === 0 ? __encoder.encode(c.sqlstate)
+    : which === 1 ? c.errmsg : c.version;
+  return __my_out_str(bytes, ptr, lenPtr);
+}
+function __my_connection_id(h) {
+  const c = __my_conns.get(Math.trunc(h));
+  return c ? c.connId : 0;
+}
+function __my_result_free(h) {
+  h = Math.trunc(h);
+  if (!__my_results.has(h)) return -22;
+  __my_results.delete(h);
+  return 0;
+}
+function __my_result_num(h, which) {
+  const r = __my_results.get(Math.trunc(h));
+  if (!r) return which === 2 ? 4294967295 : 0;
+  if (which === 0) return r.hasSet ? 1 : 0;
+  if (which === 1) return r.cols.length;
+  if (which === 3) return r.rows.length;
+  if (which === 4) return Number(r.affected);
+  if (which === 5) return Number(r.insert);
+  return r.warnings;
+}
+function __my_result_column_name(h, idx, ptr, lenPtr) {
+  const r = __my_results.get(Math.trunc(h));
+  if (!r) return -22;
+  idx = Math.trunc(idx);
+  if (idx < 0 || idx >= r.cols.length) return -22;
+  return __my_out_str(r.cols[idx][0], ptr, lenPtr);
+}
+function __my_result_column_type(h, idx) {
+  const r = __my_results.get(Math.trunc(h));
+  if (!r) return 4294967295;
+  idx = Math.trunc(idx);
+  if (idx < 0 || idx >= r.cols.length) return 4294967295;
+  return r.cols[idx][1];
+}
+function __my_result_next(h, out) {
+  const r = __my_results.get(Math.trunc(h));
+  if (!r) return -22;
+  out = Math.trunc(out);
+  if (out === 0) return -22;
+  if (r.cursor >= r.rows.length) return 0;
+  __store(out, "u64", r.cursor);
+  r.cursor++;
+  return 1;
+}
+function __my_result_value(h, row, col, outPtr, outLen, outNull) {
+  const r = __my_results.get(Math.trunc(h));
+  if (!r) return -22;
+  outPtr = Math.trunc(outPtr);
+  outLen = Math.trunc(outLen);
+  outNull = Math.trunc(outNull);
+  if (outPtr === 0 || outLen === 0 || outNull === 0) return -22;
+  row = Math.trunc(row);
+  col = Math.trunc(col);
+  if (row < 0 || row >= r.rows.length) return -22;
+  const rowv = r.rows[row];
+  if (col < 0 || col >= rowv.length) return -22;
+  const v = rowv[col];
+  if (v === null) {
+    __store(outPtr, "ptr", __intern(new Uint8Array(0)));
+    __store(outLen, "u64", 0);
+    __store(outNull, "u32", 1);
+  } else {
+    __store(outPtr, "ptr", __intern(v));
+    __store(outLen, "u64", v.length);
+    __store(outNull, "u32", 0);
+  }
+  return 0;
+}
+
 /* Http server core (sa_http_server_new/start/accept,
    req_get_method/path/header/body, req_free,
    resp_new/resp_stream_new, resp_set_content_type,
@@ -25413,6 +26342,66 @@ let call_js ctx dst func args =
            assign
              (Printf.sprintf "__ws_client_close(%s, %s, %s, %s)"
                 (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_mysql_supported" ->
+           assign (Printf.sprintf "__my_supported(%s)" (arg 0))
+       | "sa_mysql_connect" ->
+           assign (Printf.sprintf "__my_connect(%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)" (arg 0) (arg 1) (arg 2) (arg 3) (arg 4) (arg 5) (arg 6) (arg 7) (arg 8) (arg 9))
+       | "sa_mysql_close" ->
+           assign (Printf.sprintf "__my_close(%s)" (arg 0))
+       | "sa_mysql_ping" ->
+           assign (Printf.sprintf "__my_ping(%s)" (arg 0))
+       | "sa_mysql_query" ->
+           assign (Printf.sprintf "__my_query(%s, %s, %s, %s)" (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_mysql_prepare" ->
+           assign (Printf.sprintf "__my_prepare(%s, %s, %s, %s)" (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_mysql_stmt_bind_null" ->
+           assign (Printf.sprintf "__my_stmt_bind(%s, %s, 0, 0, 0, 0)" (arg 0) (arg 1))
+       | "sa_mysql_stmt_bind_i64" ->
+           assign (Printf.sprintf "__my_stmt_bind(%s, %s, 1, %s, 0, 0)" (arg 0) (arg 1) (arg 2))
+       | "sa_mysql_stmt_bind_u64" ->
+           assign (Printf.sprintf "__my_stmt_bind(%s, %s, 2, %s, 0, 0)" (arg 0) (arg 1) (arg 2))
+       | "sa_mysql_stmt_bind_f64" ->
+           assign (Printf.sprintf "__my_stmt_bind(%s, %s, 3, %s, 0, 0)" (arg 0) (arg 1) (arg 2))
+       | "sa_mysql_stmt_bind_bytes" ->
+           assign (Printf.sprintf "__my_stmt_bind(%s, %s, 4, 0, %s, %s)" (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_mysql_stmt_param_count" ->
+           assign (Printf.sprintf "__my_stmt_param_count(%s)" (arg 0))
+       | "sa_mysql_stmt_execute" ->
+           assign (Printf.sprintf "__my_stmt_execute(%s, %s)" (arg 0) (arg 1))
+       | "sa_mysql_stmt_close" ->
+           assign (Printf.sprintf "__my_stmt_close(%s)" (arg 0))
+       | "sa_mysql_errno" ->
+           assign (Printf.sprintf "__my_errno(%s)" (arg 0))
+       | "sa_mysql_sqlstate" ->
+           assign (Printf.sprintf "__my_conn_str(%s, 0, %s, %s)" (arg 0) (arg 1) (arg 2))
+       | "sa_mysql_error_message" ->
+           assign (Printf.sprintf "__my_conn_str(%s, 1, %s, %s)" (arg 0) (arg 1) (arg 2))
+       | "sa_mysql_server_version" ->
+           assign (Printf.sprintf "__my_conn_str(%s, 2, %s, %s)" (arg 0) (arg 1) (arg 2))
+       | "sa_mysql_connection_id" ->
+           assign (Printf.sprintf "__my_connection_id(%s)" (arg 0))
+       | "sa_mysql_result_free" ->
+           assign (Printf.sprintf "__my_result_free(%s)" (arg 0))
+       | "sa_mysql_result_has_result_set" ->
+           assign (Printf.sprintf "__my_result_num(%s, 0)" (arg 0))
+       | "sa_mysql_result_column_count" ->
+           assign (Printf.sprintf "__my_result_num(%s, 1)" (arg 0))
+       | "sa_mysql_result_column_name" ->
+           assign (Printf.sprintf "__my_result_column_name(%s, %s, %s, %s)" (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_mysql_result_column_type" ->
+           assign (Printf.sprintf "__my_result_column_type(%s, %s)" (arg 0) (arg 1))
+       | "sa_mysql_result_row_count" ->
+           assign (Printf.sprintf "__my_result_num(%s, 3)" (arg 0))
+       | "sa_mysql_result_next" ->
+           assign (Printf.sprintf "__my_result_next(%s, %s)" (arg 0) (arg 1))
+       | "sa_mysql_result_value" ->
+           assign (Printf.sprintf "__my_result_value(%s, %s, %s, %s, %s, %s)" (arg 0) (arg 1) (arg 2) (arg 3) (arg 4) (arg 5))
+       | "sa_mysql_affected_rows" ->
+           assign (Printf.sprintf "__my_result_num(%s, 4)" (arg 0))
+       | "sa_mysql_last_insert_id" ->
+           assign (Printf.sprintf "__my_result_num(%s, 5)" (arg 0))
+       | "sa_mysql_result_warnings" ->
+           assign (Printf.sprintf "__my_result_num(%s, 6)" (arg 0))
        | "sa_std_net_tcp_listen" ->
            assign
              (Printf.sprintf "__net_tcp_open(%s, %s, %s, %s, %s, true)"
