@@ -396,6 +396,10 @@ const envTarget = {
         : Buffer.isBuffer(v) ? v.length : Buffer.byteLength(v));
     },
     sa_env_buffer_free(h) { handles.delete(Number(h)); return 0n; },
+    // io std handles (unit 78a/b; interp constants 1/2/3,
+    // the same handle space io_read/io_write check)
+    sa_io_stdin() { return 1n; },
+    sa_io_stdout() { return 2n; },
     // io_buffer trio (unit 63b; interp fmt_buffers table, same
     // Map and codes as env_buffer above)
     sa_io_buffer_data(h) {
