@@ -1300,6 +1300,38 @@ export function makeExtEnv(H) {
             },
           };
         })(),
+        // unit 67: keyring family. interp dlopens libsecret-1
+        // (SA_KEYRING_LIB override) via keyring_stubs.c; the
+        // wasm host rides the bridge worker's persistent
+        // python3 ctypes helper (tools/wasm_net_bridge.mjs),
+        // same schema/attr/status codes (0 ok, 3 not found,
+        // 5 nomem, 6 io, 8 unsupported, 1 invalid, 9 trunc).
+        // The *_c names are interp C stub names, not dispatch
+        // arms (direct call is unknown-extern in interp, cf.
+        // unit 64a pty winsize get/set); the host registers
+        // SA-shaped projections of the C helpers, skipping
+        // the OCaml-side validation layer.
+        ...(() => {
+          const krLib = () =>
+            process.env.SA_KEYRING_LIB || "libsecret-1.so.0";
+          const krCall = (sub) => {
+            try {
+              return procRpc({ op: "keyring",
+                               sub: { lib: krLib(), ...sub } });
+            } catch { return { available: 0, status: 8 }; }
+          };
+          const krBytes = (ptr, len) =>
+            len <= 0n || ptr === 0n ? Buffer.alloc(0)
+              : Buffer.from(memBytes(ptr, len));
+          const krAvailable = () => {
+            const r = krCall({ op: "available" });
+            return r && r.available ? 1n : 0n;
+          };
+          return {
+            sa_keyring_available: krAvailable,
+            sa_keyring_available_c: krAvailable,
+          };
+        })(),
         sa_std_fs_exists(ptr, len) {
           try { FS().accessSync(pathOf(ptr, len)); return 0n; }
           catch { return 3n; }

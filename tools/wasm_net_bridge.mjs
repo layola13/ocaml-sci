@@ -196,6 +196,148 @@ function udgramCall(req) {
   udgramChain = udgramChain.then(run, run);
   return udgramChain;
 }
+
+// unit 67: keyring backend. Node has no FFI, so a persistent
+// python3 ctypes helper dlopens libsecret-1 (SA_KEYRING_LIB
+// override, same as interp keyring_stubs.c / sci
+// sa_crypto_keyring.zig) and owns the secret_password_*_sync
+// calls (schema org.sa.std.Keyring, attr key). Persistent so
+// an in-memory fake libsecret fixture keeps state across
+// calls within one program, like the interp process does.
+const KEYRING_PY = \`
+import sys, json, base64, ctypes, os
+class Attr(ctypes.Structure):
+    _fields_ = [("name", ctypes.c_char_p), ("type_", ctypes.c_int)]
+class Schema(ctypes.Structure):
+    _fields_ = [("name", ctypes.c_char_p), ("flags", ctypes.c_int),
+                ("attributes", Attr * 32), ("reserved", ctypes.c_int),
+                ("r", ctypes.c_void_p * 7)]
+schema = Schema(b"org.sa.std.Keyring", 2, (Attr * 32)(Attr(b"key", 0)), 0)
+loaded_path = None
+ready = False
+store_fn = lookup_fn = clear_fn = error_free_fn = g_free_fn = None
+def ensure(path):
+    global loaded_path, ready, store_fn, lookup_fn, clear_fn
+    global error_free_fn, g_free_fn
+    if loaded_path == path:
+        return ready
+    loaded_path = path
+    ready = False
+    store_fn = lookup_fn = clear_fn = error_free_fn = g_free_fn = None
+    try:
+        h = ctypes.CDLL(path)
+    except OSError:
+        return False
+    try:
+        store_fn = h.secret_password_store_sync
+        lookup_fn = h.secret_password_lookup_sync
+        clear_fn = h.secret_password_clear_sync
+    except AttributeError:
+        return False
+    try:
+        error_free_fn = h.g_error_free
+        g_free_fn = h.g_free
+    except AttributeError:
+        try:
+            glib = ctypes.CDLL("libglib-2.0.so.0")
+            error_free_fn = glib.g_error_free
+            g_free_fn = glib.g_free
+        except (OSError, AttributeError):
+            return False
+    store_fn.restype = ctypes.c_int
+    lookup_fn.restype = ctypes.c_void_p
+    clear_fn.restype = ctypes.c_int
+    error_free_fn.restype = None
+    g_free_fn.restype = None
+    ready = True
+    return True
+def b64d(s):
+    return base64.b64decode(s) if s is not None else b""
+for line in sys.stdin:
+    req = json.loads(line)
+    op = req["op"]
+    try:
+        if not ensure(req["lib"]):
+            out = {"available": 0, "status": 8}
+        elif op == "available":
+            out = {"available": 1, "status": 0}
+        elif op == "set":
+            err = ctypes.c_void_p()
+            key = b64d(req["key"])
+            ok = store_fn(ctypes.byref(schema), b64d(req["collection"]),
+                          key, b64d(req["secret"]), None,
+                          ctypes.byref(err), b"key", key, None)
+            if err:
+                error_free_fn(err)
+                out = {"status": 6}
+            else:
+                out = {"status": 0 if ok else 6}
+        elif op == "get":
+            err = ctypes.c_void_p()
+            key = b64d(req["key"])
+            found = lookup_fn(ctypes.byref(schema), None,
+                              ctypes.byref(err), b"key", key, None)
+            if err:
+                error_free_fn(err)
+                out = {"status": 6}
+            elif not found:
+                out = {"status": 3}
+            else:
+                secret = ctypes.string_at(found)
+                g_free_fn(found)
+                out = {"status": 0,
+                       "secret": base64.b64encode(secret).decode()}
+        elif op == "remove":
+            err = ctypes.c_void_p()
+            key = b64d(req["key"])
+            ok = clear_fn(ctypes.byref(schema), None,
+                          ctypes.byref(err), b"key", key, None)
+            if err:
+                error_free_fn(err)
+                out = {"status": 6}
+            else:
+                out = {"status": 0 if ok else 3}
+        else:
+            out = {"status": 6}
+    except Exception as e:
+        out = {"status": 6, "message": str(e)}
+    sys.stdout.write(json.dumps(out) + chr(10))
+    sys.stdout.flush()
+\`;
+let keyringProc = null;
+let keyringBuf = "";
+let keyringWaiters = [];
+let keyringChain = Promise.resolve();
+function keyringCall(req) {
+  const run = () => new Promise((resolve) => {
+    if (!keyringProc) {
+      const { spawn } = require("node:child_process");
+      keyringProc = spawn("python3", ["-u", "-c", KEYRING_PY],
+                          { stdio: ["pipe", "pipe", "inherit"] });
+      keyringProc.stdout.on("data", (d) => {
+        keyringBuf += d.toString("utf8");
+        let idx;
+        while ((idx = keyringBuf.indexOf("\\n")) >= 0) {
+          const line = keyringBuf.slice(0, idx);
+          keyringBuf = keyringBuf.slice(idx + 1);
+          const w = keyringWaiters.shift();
+          if (w) w(JSON.parse(line));
+        }
+      });
+      keyringProc.on("error", (e) => {
+        const w = keyringWaiters.shift();
+        if (w) w({ available: 0, status: 8,
+                   message: "python3 helper: " + e.message });
+        keyringProc = null;
+      });
+      keyringProc.on("exit", () => { keyringProc = null; });
+    }
+    keyringWaiters.push(resolve);
+    keyringProc.stdin.write(JSON.stringify(req) + "\\n");
+  });
+  keyringChain = keyringChain.then(run, run);
+  return keyringChain;
+}
 let sshEngine = null;
 let dtlsEngine = null;
 async function handle(req) {
@@ -732,6 +874,9 @@ async function handle(req) {
         p.child.unref();
       }
       return {};
+    }
+    case "keyring": {
+      return await keyringCall(req.sub);
     }
     default:
       throw Object.assign(new Error("unknown op " + req.op), { code: "EINVAL" });

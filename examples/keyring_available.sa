@@ -1,0 +1,41 @@
+// keyring available (unit 67a): libsecret dlopen probe,
+// SA_KEYRING_LIB override same as interp. Returns the
+// available flag as exit code (1 with the fake libsecret
+// fixture, 0 with an absent library) so both environments
+// dual-check; also asserts the probe is stable and 0/1.
+@extern sa_keyring_available() -> u32
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_ENTRY:
+    cnt = 0
+    v1 = call @sa_keyring_available()
+    v2 = call @sa_keyring_available()
+    d = sub v1, v2
+    c = call @chk(d, 0)
+    cnt = add cnt, c
+    m1 = sub v1, 1
+    p = mul v1, m1
+    c = call @chk(p, 0)
+    cnt = add cnt, c
+    ok = eq cnt, 2
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return v1
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 99
