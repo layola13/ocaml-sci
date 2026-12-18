@@ -97421,6 +97421,107 @@ L_BAD:
     call @sa_print_bytes(&ERR_MSG, 4)
     return 1
 |}) 0 "ok\n";
+  (* resweep11 combo: out_begin alias three arms read back
+     (encode in==out byte0 = 97, byte15 = 104, olen = 16;
+     encode out_len==data out byte0 = 97, data i64 = 16;
+     decode in==out byte0 = 104, byte11 = 33, 10 checks);
+     verified both ends manually before insert. *)
+  run_case "sweep_alias_combo_resweep11" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@const SRC = utf8:"hello world!"
+@const ENC = utf8:"aGVsbG8gd29ybGQh"
+@extern sa_base64url_encode(&data: ptr, data_len: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_base64url_decode(&data: ptr, data_len: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_E:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    buf = alloc 64
+    memcpy buf, &SRC, 12
+    olen = alloc 8
+    r = call @sa_base64url_encode(&buf, 12, &buf, 64, &olen)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    bv = load buf+0 as u8
+    c = call @chk(bv, 97)
+    cnt = add cnt, c
+    !c
+    !bv
+    bv = load buf+15 as u8
+    c = call @chk(bv, 104)
+    cnt = add cnt, c
+    !c
+    !bv
+    v = load olen+0 as i64
+    c = call @chk(v, 16)
+    cnt = add cnt, c
+    !c
+    !v
+    !buf
+    !olen
+    data = alloc 64
+    memcpy data, &SRC, 12
+    out = alloc 64
+    r = call @sa_base64url_encode(&data, 12, &out, 64, &data)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    bv = load out+0 as u8
+    c = call @chk(bv, 97)
+    cnt = add cnt, c
+    !c
+    !bv
+    v = load data+0 as i64
+    c = call @chk(v, 16)
+    cnt = add cnt, c
+    !c
+    !v
+    !data
+    !out
+    buf = alloc 64
+    memcpy buf, &ENC, 16
+    olen = alloc 8
+    r = call @sa_base64url_decode(&buf, 16, &buf, 64, &olen)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    bv = load buf+0 as u8
+    c = call @chk(bv, 104)
+    cnt = add cnt, c
+    !c
+    !bv
+    bv = load buf+11 as u8
+    c = call @chk(bv, 33)
+    cnt = add cnt, c
+    !c
+    !bv
+    !buf
+    !olen
+    ok = eq cnt, 10
+    br ok -> L_OK, L_BAD
+L_OK:
+    !ok
+    !cnt
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !ok
+    !cnt
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
   let shadow_c =
     emit_src
       (prelude
