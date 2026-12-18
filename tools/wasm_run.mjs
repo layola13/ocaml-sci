@@ -288,6 +288,39 @@ const envTarget = {
       storeU64(out, fmtHandle(Buffer.from(chunks)));
       return 0n;
     },
+    // io_write family (unit 71a; interp stdout_cb/stderr_cb,
+    // handle 1 also writes stdout via Unix.write with errors
+    // swallowed). Data is read before the handle check
+    // (len<=0 reads empty, null ptr ok; bad ptr len>0 throws,
+    // crash mirror bounded by wasm memory). Handle outside
+    // 1..3 returns 2 with out untouched and nothing written.
+    // write stores len (signed, i63) to optional out; both
+    // return 0 on a valid handle regardless of sink errors.
+    sa_io_write(h, ptr, len, out) {
+      const blen = BigInt.asIntN(63, BigInt(len));
+      const data = blen <= 0n ? Buffer.alloc(0)
+        : memBytes(ptr, blen);
+      const hh = BigInt.asIntN(63, BigInt(h));
+      if (hh < 1n || hh > 3n) return 2n;
+      try {
+        if (hh === 3n) process.stderr.write(data);
+        else process.stdout.write(data);
+      } catch { /* interp h=1 swallows write errors */ }
+      if (out !== undefined) storeU64(out, blen);
+      return 0n;
+    },
+    sa_io_write_all(h, ptr, len) {
+      const blen = BigInt.asIntN(63, BigInt(len));
+      const data = blen <= 0n ? Buffer.alloc(0)
+        : memBytes(ptr, blen);
+      const hh = BigInt.asIntN(63, BigInt(h));
+      if (hh < 1n || hh > 3n) return 2n;
+      try {
+        if (hh === 3n) process.stderr.write(data);
+        else process.stdout.write(data);
+      } catch { /* as sa_io_write */ }
+      return 0n;
+    },
     sa_modstate_get_u64: (k) => modstate.get(k) ?? 0n,
     sa_modstate_set_u64(k, v) { modstate.set(k, v); return 0n; },
     sa_math_floor: Math.floor, sa_math_ceil: Math.ceil,
