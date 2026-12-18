@@ -667,7 +667,7 @@ let indirect_type lay reg_prim dst args carried_sig =
 (* unit 27: dst_opt None leaves the result on the stack (single-use
    stack forwarding); a_slot/b_slot emit an operand from a forwarded
    producer instead of a local get *)
-let emit_op_gen ctx b dst_opt op a a_slot bop b_slot _cop target_ty =
+let emit_op_gen ctx b dst_opt op a a_slot bop b_slot cop target_ty =
   let set_dst () =
     match dst_opt with Some dst -> set_reg ctx b dst | None -> ()
   in
@@ -682,6 +682,12 @@ let emit_op_gen ctx b dst_opt op a a_slot bop b_slot _cop target_ty =
     | None -> emit_value_as ctx b (match bop with
         | Some v -> v
         | None -> error "wasm: op %s missing operand in @%s"
+            (op_kind_name op) ctx.sig_.fname) w
+  in
+  let emit_c w =
+    emit_value_as ctx b (match cop with
+        | Some v -> v
+        | None -> error "wasm: op %s missing third operand in @%s"
             (op_kind_name op) ctx.sig_.fname) w
   in
   let lhs_prim = value_prim ctx a in
@@ -849,8 +855,19 @@ let emit_op_gen ctx b dst_opt op a a_slot bop b_slot _cop target_ty =
             | _ -> emit_a WI64);
            emit_target_trunc b target_ty);
       set_dst ()
+  | Op_ctsel | Op_ctsel_mask ->
+      (* interp: ctsel a b c = if a <> 0 then c else b;
+         ctsel_mask a b c = (c & mask) | (b & ~mask) with mask all-ones
+         iff a <> 0 -- both are exactly select b c (a == 0). *)
+      emit_b WI64;
+      emit_c WI64;
+      emit_a WI64;
+      byte b 0x50 (* i64.eqz *);
+      byte b 0x1b (* select *);
+      emit_target_trunc b target_ty;
+      set_dst ()
   | Op_add_v128 | Op_sub_v128 | Op_mul_v128 | Op_shuffle_v128
-  | Op_extract_lane | Op_insert_lane | Op_ctsel | Op_ctsel_mask ->
+  | Op_extract_lane | Op_insert_lane ->
       error "wasm: op %s not supported yet in @%s" (op_kind_name op) ctx.sig_.fname
 
 

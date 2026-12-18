@@ -1244,5 +1244,21 @@ L_ERR:
     return 1
 |})
        "\x82");
+  check "wasm ctsel emits select"
+    (contains
+       (emit {|
+@main() -> i32:
+L_ENTRY:
+    x = ctsel 1, 10, 20
+    y = ctsel_mask 0, 10, 20
+    s = add x, y
+    ok = eq s, 30
+    br ok -> L_OK, L_ERR
+L_OK:
+    return 0
+L_ERR:
+    return 1
+|})
+       "\x50\x1b");
   Printf.printf "wasm tests: %d passed, %d failed\n%!" !passed !failed;
   if !failed > 0 then exit 1

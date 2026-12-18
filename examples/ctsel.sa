@@ -1,0 +1,35 @@
+// ctsel / ctsel_mask — interp semantics: ctsel a b c = a<>0 ? c : b;
+// ctsel_mask a b c = (c & mask) | (b & ~mask), mask all-ones iff a<>0.
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+
+@main() -> i32:
+L_ENTRY:
+    x1 = ctsel 1, 10, 20
+    x2 = ctsel 0, 10, 20
+    x3 = ctsel_mask 5, 10, 20
+    x4 = ctsel_mask 0, 10, 20
+    s1 = add x1, x2
+    s2 = add x3, x4
+    s = add s1, s2
+    !x1
+    !x2
+    !x3
+    !x4
+    !s1
+    !s2
+    ok = eq s, 60
+    !s
+    br ok -> L_OK, L_ERR
+
+L_OK:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+
+L_ERR:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
