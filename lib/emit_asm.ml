@@ -115,12 +115,16 @@ type fnctx = {
      Invalidated at labels (join points) and after calls that do
      not store a result; see emit_function. *)
   mutable rax_cache : string option;
+  (* precomputed "[rbp<off>]" per slot and sanitized label prefix:
+     slot/label strings are built once per function instead of per
+     instruction (compile-time hot path) *)
+  slot_strs : (string, string) Hashtbl.t;
+  label_prefix : string;
 }
 
 let fresh_label ctx hint =
   ctx.tmp_counter <- ctx.tmp_counter + 1;
-  ".L" ^ sanitize ctx.fsig.fname ^ "_" ^ hint ^ "_"
-  ^ string_of_int ctx.tmp_counter
+  ctx.label_prefix ^ hint ^ "_" ^ string_of_int ctx.tmp_counter
 
 let emit ctx s = Buffer.add_string ctx.buf s; Buffer.add_char ctx.buf '\n'
 
@@ -153,7 +157,10 @@ let slot_offset ctx name =
       emit2 ctx "    # WARNING: unallocated slot for " (name);
       0
 
-let slot_op ctx name = "[rbp" ^ string_of_int (slot_offset ctx name) ^ "]"
+let slot_op ctx name =
+  match Hashtbl.find_opt ctx.slot_strs name with
+  | Some s -> s
+  | None -> "[rbp" ^ string_of_int (slot_offset ctx name) ^ "]"
 let status_slot_name r = r ^ "\000status"
 
 let text_label ctx s =
@@ -165,11 +172,12 @@ let text_label ctx s =
       l
 
 let emit_mov_slot ctx reg name =
+  let slot = slot_op ctx name in
   Buffer.add_string ctx.buf "    mov ";
   Buffer.add_string ctx.buf reg;
-  Buffer.add_string ctx.buf ", [rbp";
-  Buffer.add_string ctx.buf (string_of_int (slot_offset ctx name));
-  Buffer.add_string ctx.buf "]\n"
+  Buffer.add_string ctx.buf ", ";
+  Buffer.add_string ctx.buf slot;
+  Buffer.add_char ctx.buf '\n'
 
 let emit_mov_imm ctx reg n =
   Buffer.add_string ctx.buf "    mov ";
@@ -213,9 +221,10 @@ let load_op ctx reg operand =
 let store_op ctx reg dst =
   if reg = "rax" then ctx.rax_cache <- Some dst
   else if ctx.rax_cache = Some dst then ctx.rax_cache <- None;
-  Buffer.add_string ctx.buf "    mov [rbp";
-  Buffer.add_string ctx.buf (string_of_int (slot_offset ctx dst));
-  Buffer.add_string ctx.buf "], ";
+  let slot = slot_op ctx dst in
+  Buffer.add_string ctx.buf "    mov ";
+  Buffer.add_string ctx.buf slot;
+  Buffer.add_string ctx.buf ", ";
   Buffer.add_string ctx.buf reg;
   Buffer.add_char ctx.buf '\n'
 
@@ -253,8 +262,7 @@ let mask_imm_of_bits bits =
 
 let needs_truncation ty bits = prim_type_bits ty < bits
 
-let local_label ctx name =
-  Printf.sprintf ".L%s_%s" (sanitize ctx.fsig.fname) (sanitize name)
+let local_label ctx name = ctx.label_prefix ^ sanitize name
 
 let ret_label ctx = local_label ctx "ret"
 
@@ -274,21 +282,44 @@ let reg_low reg = function
   | _ -> reg
 
 let emit_extend ctx reg = function
-  | I8 -> emit ctx (Printf.sprintf "    shl %s, 56" reg);
-          emit ctx (Printf.sprintf "    sar %s, 56" reg)
-  | I1 | U8 -> emit ctx (Printf.sprintf "    and %s, 255" reg)
-  | I16 -> emit ctx (Printf.sprintf "    shl %s, 48" reg);
-           emit ctx (Printf.sprintf "    sar %s, 48" reg)
-  | U16 -> emit ctx (Printf.sprintf "    and %s, 65535" reg)
-  | I32 -> emit ctx (Printf.sprintf "    movsxd %s, %s" reg (reg_low reg I32))
-  | U32 -> emit ctx (Printf.sprintf "    mov %s, %s" (reg_low reg U32) (reg_low reg U32))
+  | I8 -> emit3 ctx "    shl " reg ", 56";
+          emit3 ctx "    sar " reg ", 56"
+  | I1 | U8 -> emit3 ctx "    and " reg ", 255"
+  | I16 -> emit3 ctx "    shl " reg ", 48";
+           emit3 ctx "    sar " reg ", 48"
+  | U16 -> emit3 ctx "    and " reg ", 65535"
+  | I32 -> emit4 ctx "    movsxd " reg ", " (reg_low reg I32)
+  | U32 ->
+      let low = reg_low reg U32 in
+      emit4 ctx "    mov " low ", " low
   | _ -> ()
 
 let mem_ref addr_reg offset =
   let off = Int64.to_int offset in
-  if off = 0 then Printf.sprintf "[%s]" addr_reg
-  else if off > 0 then Printf.sprintf "[%s + %d]" addr_reg off
-  else Printf.sprintf "[%s - %d]" addr_reg (-off)
+  if off = 0 then "[" ^ addr_reg ^ "]"
+  else if off > 0 then "[" ^ addr_reg ^ " + " ^ string_of_int off ^ "]"
+  else "[" ^ addr_reg ^ " - " ^ string_of_int (-off) ^ "]"
+
+(* write "[addr + off]" fragments straight into the buffer *)
+let add_mem_ref ctx addr_reg offset =
+  let off = Int64.to_int offset in
+  Buffer.add_char ctx.buf '[';
+  Buffer.add_string ctx.buf addr_reg;
+  if off > 0 then begin
+    Buffer.add_string ctx.buf " + ";
+    Buffer.add_string ctx.buf (string_of_int off)
+  end else if off < 0 then begin
+    Buffer.add_string ctx.buf " - ";
+    Buffer.add_string ctx.buf (string_of_int (-off))
+  end;
+  Buffer.add_char ctx.buf ']'
+
+let emit_load_mem ctx mnemonic ty offset =
+  Buffer.add_string ctx.buf mnemonic;
+  Buffer.add_string ctx.buf (width_suffix ty);
+  Buffer.add_char ctx.buf ' ';
+  add_mem_ref ctx "rax" offset;
+  Buffer.add_char ctx.buf '\n'
 
 let emit_load ctx dst ty base offset =
   if Hashtbl.mem ctx.fallible_regs base && offset = 0L then begin
@@ -300,20 +331,20 @@ let emit_load ctx dst ty base offset =
   end else begin
   load_op ctx "rax" (Reg base);
   (match ty with
-   | I8 -> emit ctx (Printf.sprintf "    movsx rax, %s %s" (width_suffix ty) (mem_ref "rax" offset))
-   | U8 | I1 -> emit ctx (Printf.sprintf "    movzx rax, %s %s" (width_suffix ty) (mem_ref "rax" offset))
-   | I16 -> emit ctx (Printf.sprintf "    movsx rax, %s %s" (width_suffix ty) (mem_ref "rax" offset))
-   | U16 -> emit ctx (Printf.sprintf "    movzx rax, %s %s" (width_suffix ty) (mem_ref "rax" offset))
-   | I32 -> emit ctx (Printf.sprintf "    movsx rax, %s %s" (width_suffix ty) (mem_ref "rax" offset))
-   | U32 -> emit ctx (Printf.sprintf "    mov eax, %s %s" (width_suffix ty) (mem_ref "rax" offset))
+   | I8 | I16 | I32 -> emit_load_mem ctx "    movsx rax, " ty offset
+   | U8 | I1 | U16 -> emit_load_mem ctx "    movzx rax, " ty offset
+   | U32 -> emit_load_mem ctx "    mov eax, " ty offset
    | F32 ->
-       emit ctx (Printf.sprintf "    movss xmm0, %s %s" (width_suffix ty) (mem_ref "rax" offset));
+       emit_load_mem ctx "    movss xmm0, " ty offset;
        emit ctx "    cvtss2sd xmm0, xmm0";
        emit ctx "    movq rax, xmm0"
    | F64 ->
-       emit ctx (Printf.sprintf "    movsd xmm0, %s %s" (width_suffix ty) (mem_ref "rax" offset));
+       emit_load_mem ctx "    movsd xmm0, " ty offset;
        emit ctx "    movq rax, xmm0"
-   | _ -> emit ctx (Printf.sprintf "    mov rax, %s" (mem_ref "rax" offset)));
+   | _ ->
+       Buffer.add_string ctx.buf "    mov rax, ";
+       add_mem_ref ctx "rax" offset;
+       Buffer.add_char ctx.buf '\n');
   store_op ctx "rax" dst
   end
 
@@ -321,11 +352,17 @@ let emit_store ctx base offset value ty =
   let sty = match ty with Some t -> t | None -> U64 in
   load_op ctx "rcx" value;
   load_op ctx "rax" (Reg base);
+  let emit_store_mem mnemonic suffix =
+    Buffer.add_string ctx.buf mnemonic;
+    add_mem_ref ctx "rax" offset;
+    Buffer.add_string ctx.buf suffix;
+    Buffer.add_char ctx.buf '\n'
+  in
   (match sty with
    | F32 ->
        emit ctx "    movq xmm0, rcx";
        emit ctx "    cvtsd2ss xmm0, xmm0";
-       emit ctx (Printf.sprintf "    movss %s, xmm0" (mem_ref "rax" offset))
+       emit_store_mem "    movss " ", xmm0"
    | F64 ->
        emit ctx "    movq xmm0, rcx";
        emit ctx (Printf.sprintf "    movsd %s, xmm0" (mem_ref "rax" offset))
@@ -358,7 +395,7 @@ let emit_op ctx dst op a b c target_ty =
           emit2 ctx "    mov rcx, " (Int64.to_string ((mask_imm t)));
           emit ctx "    and rax, rcx"
         end
-        else emit ctx (Printf.sprintf "    and rax, %Ld" (mask_imm t))
+        else emit2 ctx "    and rax, " (Int64.to_string (mask_imm t))
     | _ -> ()
   in
   let b_required () =
@@ -384,10 +421,10 @@ let emit_op ctx dst op a b c target_ty =
   let emit_and_mask reg k =
     let mask = Int64.sub (Int64.shift_left 1L k) 1L in
     if k < 32 then
-      emit ctx (Printf.sprintf "    and %s, %Ld" reg mask)
+      emit4 ctx "    and " reg ", " (Int64.to_string mask)
     else begin
       emit2 ctx "    mov rcx, " (Int64.to_string (mask));
-      emit ctx (Printf.sprintf "    and %s, rcx" reg)
+      emit3 ctx "    and " reg ", rcx"
     end
   in
   (match op with
@@ -402,18 +439,18 @@ let emit_op ctx dst op a b c target_ty =
         | Some n when op = Op_mul ->
             (match pow2_k n with
              | Some 0 -> ()
-             | Some k -> emit ctx (Printf.sprintf "    shl rax, %d" k)
+             | Some k -> emit2 ctx "    shl rax, " (string_of_int k)
              | None ->
                  if n = 0L then emit ctx "    xor eax, eax"
                  else if n = 3L then emit ctx "    lea rax, [rax + rax*2]"
                  else if n = 5L then emit ctx "    lea rax, [rax + rax*4]"
                  else if n = 9L then emit ctx "    lea rax, [rax + rax*8]"
-                 else emit ctx (Printf.sprintf "    imul rax, rax, %Ld" n))
+                 else emit2 ctx "    imul rax, rax, " (Int64.to_string n))
         | Some n ->
-            emit ctx (Printf.sprintf "    %s rax, %Ld" mnemonic n)
+            emit4 ctx "    " mnemonic " rax, " (Int64.to_string n)
         | None ->
             load_op ctx "rcx" (b_required ());
-            emit ctx (Printf.sprintf "    %s rax, rcx" mnemonic));
+            emit3 ctx "    " mnemonic " rax, rcx");
        trunc ();
        store_op ctx "rax" dst
    | Op_sdiv | Op_div | Op_udiv | Op_srem | Op_rem | Op_urem ->
@@ -430,7 +467,7 @@ let emit_op ctx dst op a b c target_ty =
             end
             else if use_unsigned then begin
               if is_rem then emit_and_mask "rax" k
-              else emit ctx (Printf.sprintf "    shr rax, %d" k)
+              else emit2 ctx "    shr rax, " (string_of_int k)
             end
             else if is_rem then begin
               (* Truncating remainder by 2^k: low k bits, minus 2^k
@@ -453,12 +490,14 @@ let emit_op ctx dst op a b c target_ty =
               emit ctx "    mov rcx, rax";
               emit ctx "    sar rcx, 63";
               if k < 32 then
-                emit ctx (Printf.sprintf "    and rcx, %Ld"
-                            (Int64.sub (Int64.shift_left 1L k) 1L))
+                emit2 ctx "    and rcx, "
+                  (Int64.to_string
+                     (Int64.sub (Int64.shift_left 1L k) 1L))
               else begin
                 (* rcx is sign mask here; use rdx for the wide mask *)
-                emit ctx (Printf.sprintf "    mov rdx, %Ld"
-                            (Int64.sub (Int64.shift_left 1L k) 1L));
+                emit2 ctx "    mov rdx, "
+                  (Int64.to_string
+                     (Int64.sub (Int64.shift_left 1L k) 1L));
                 emit ctx "    and rcx, rdx"
               end;
               emit ctx "    add rax, rcx";
@@ -536,7 +575,7 @@ let emit_op ctx dst op a b c target_ty =
            emit2 ctx "    mov rdx, " (Int64.to_string ((mask_imm lhs_ty)));
            emit ctx "    and rax, rdx"
          end
-         else emit ctx (Printf.sprintf "    and rax, %Ld" (mask_imm lhs_ty))
+         else emit2 ctx "    and rax, " (Int64.to_string (mask_imm lhs_ty))
        end;
        let mnemonic =
          match op with
@@ -546,20 +585,21 @@ let emit_op ctx dst op a b c target_ty =
          | _ -> "sar"
        in
        (match shift_imm with
-        | Some n -> emit ctx (Printf.sprintf "    %s rax, %d" mnemonic n)
-        | None -> emit ctx (Printf.sprintf "    %s rax, cl" mnemonic));
+        | Some n ->
+            emit4 ctx "    " mnemonic " rax, " (string_of_int n)
+        | None -> emit3 ctx "    " mnemonic " rax, cl");
        trunc ();
        store_op ctx "rax" dst
    | Op_eq | Op_ne | Op_slt | Op_sle | Op_sgt | Op_sge | Op_ult | Op_ule
    | Op_ugt | Op_uge | Op_gt | Op_lt ->
        load_op ctx "rax" a;
        (match imm32_opt (b_required ()) with
-        | Some n -> emit ctx (Printf.sprintf "    cmp rax, %Ld" n)
+        | Some n -> emit2 ctx "    cmp rax, " (Int64.to_string n)
         | None ->
             load_op ctx "rcx" (b_required ());
             emit ctx "    cmp rax, rcx");
        let cc = compare_cc op unsigned_lhs in
-       emit ctx (Printf.sprintf "    set%s al" cc);
+       emit3 ctx "    set" cc " al";
        emit ctx "    movzx rax, al";
        store_op ctx "rax" dst
    | Op_fadd | Op_fsub | Op_fmul | Op_fdiv ->
@@ -572,7 +612,7 @@ let emit_op ctx dst op a b c target_ty =
          | Op_fadd -> "addsd" | Op_fsub -> "subsd"
          | Op_fmul -> "mulsd" | _ -> "divsd"
        in
-       emit ctx (Printf.sprintf "    %s xmm0, xmm1" mnemonic);
+       emit3 ctx "    " mnemonic " xmm0, xmm1";
        emit ctx "    movq rax, xmm0";
        store_op ctx "rax" dst
    | Op_fneg ->
@@ -596,7 +636,7 @@ let emit_op ctx dst op a b c target_ty =
          | Op_fcmp_lt -> "b" | Op_fcmp_le -> "be"
          | Op_fcmp_gt -> "a" | _ -> "ae"
        in
-       emit ctx (Printf.sprintf "    set%s al" cc);
+       emit3 ctx "    set" cc " al";
        emit ctx "    movzx rax, al";
        store_op ctx "rax" dst
    | Op_trunc ->
@@ -618,7 +658,7 @@ let emit_op ctx dst op a b c target_ty =
            emit2 ctx "    mov rcx, " (Int64.to_string ((mask_imm_of_bits src_bits)));
            emit ctx "    and rax, rcx"
          end
-         else emit ctx (Printf.sprintf "    and rax, %Ld" (mask_imm_of_bits src_bits))
+         else emit2 ctx "    and rax, " (Int64.to_string (mask_imm_of_bits src_bits))
        end;
        store_op ctx "rax" dst
    | Op_sext ->
@@ -654,9 +694,9 @@ let emit_op ctx dst op a b c target_ty =
        emit ctx "    movq xmm1, rax";
        emit ctx "    addsd xmm0, xmm1";
        emit2 ctx "    jmp " (l_done);
-       emit ctx (Printf.sprintf "%s:" l_ok);
+       emit2 ctx l_ok ":";
        emit ctx "    cvtsi2sd xmm0, rax";
-       emit ctx (Printf.sprintf "%s:" l_done);
+       emit2 ctx l_done ":";
        emit ctx "    movq rax, xmm0";
        store_op ctx "rax" dst
    | Op_fptrunc ->
@@ -1077,13 +1117,21 @@ let emit_function ~link ~mode ~inline_plan m fsig texts =
   let buf =
     Buffer.create (max 4096 (min 1048576 ((hi - lo) * 40)))
   in
+  let slot_strs : (string, string) Hashtbl.t =
+    Hashtbl.create (max 32 (Hashtbl.length slots))
+  in
+  Hashtbl.iter
+    (fun name off ->
+       Hashtbl.replace slot_strs name
+         ("[rbp" ^ string_of_int off ^ "]"))
+    slots;
   let ctx =
-    { buf; fsig; slots; reg_ty; texts; fallible_regs = Hashtbl.create 8; tmp_counter = 0; dynamic = link = Dynamic; object_mode = mode = Object; rax_cache = None }
+    { buf; fsig; slots; reg_ty; texts; fallible_regs = Hashtbl.create 8; tmp_counter = 0; dynamic = link = Dynamic; object_mode = mode = Object; rax_cache = None; slot_strs; label_prefix = ".L" ^ sanitize fsig.fname ^ "_" }
   in
   let label = fn_label fsig in
   emit2 ctx "    .globl " (label);
-  emit ctx (Printf.sprintf "    .type %s, @function" label);
-  emit ctx (Printf.sprintf "%s:" label);
+  emit3 ctx "    .type " label ", @function";
+  emit2 ctx label ":";
   emit ctx "    push rbp";
   emit ctx "    mov rbp, rsp";
   emit2 ctx "    sub rsp, " (string_of_int (frame_size));
@@ -1091,7 +1139,7 @@ let emit_function ~link ~mode ~inline_plan m fsig texts =
     (fun i p ->
        if i < 6 then store_op ctx arg_regs.(i) p.pname
        else begin
-         emit ctx (Printf.sprintf "    mov rax, [rbp + %d]" (16 + (i - 6) * 8));
+         emit3 ctx "    mov rax, [rbp + " (string_of_int (16 + (i - 6) * 8)) "]";
          store_op ctx "rax" p.pname
        end)
     fsig.params;
@@ -1101,25 +1149,27 @@ let emit_function ~link ~mode ~inline_plan m fsig texts =
      when it is the register's sole Br: fusion leaves the slot
      unwritten, so a second Br on the same cond would read an
      uninitialized slot (string_of_int neg-flag bug, 2026-12-18). *)
-  let next_labels j =
-    let rec go k acc =
+  (* fallthrough label membership without allocating the label
+     list per Br/Jmp (label-dense functions paid a cons cell per
+     following label on every jump) *)
+  let next_label_mem j target =
+    let rec go k =
       if k < hi then
         match insts.(k).body with
-        | Label l -> go (k + 1) (l :: acc)
-        | _ -> acc
-      else acc
+        | Label l -> l = target || go (k + 1)
+        | _ -> false
+      else false
     in
-    go j []
+    go j
   in
   let emit_cond_jump cc then_label else_label after =
-    let fall = next_labels after in
-    if List.mem else_label fall then
-      emit ctx (Printf.sprintf "    j%s %s" cc (local_label ctx then_label))
-    else if List.mem then_label fall then
-      emit ctx (Printf.sprintf "    j%s %s" (invert_cc cc)
-                  (local_label ctx else_label))
+    if next_label_mem after else_label then
+      emit4 ctx "    j" cc " " (local_label ctx then_label)
+    else if next_label_mem after then_label then
+      emit4 ctx "    j" (invert_cc cc) " "
+                  (local_label ctx else_label)
     else begin
-      emit ctx (Printf.sprintf "    j%s %s" cc (local_label ctx then_label));
+      emit4 ctx "    j" cc " " (local_label ctx then_label);
       emit2 ctx "    jmp " ((local_label ctx else_label))
     end
   in
@@ -1155,7 +1205,7 @@ let emit_function ~link ~mode ~inline_plan m fsig texts =
                in
                load_op ctx "rax" a;
                (match imm32_opt bv with
-                | Some n -> emit ctx (Printf.sprintf "    cmp rax, %Ld" n)
+                | Some n -> emit2 ctx "    cmp rax, " (Int64.to_string n)
                 | None ->
                     load_op ctx "rcx" bv;
                     emit ctx "    cmp rax, rcx");
@@ -1176,14 +1226,11 @@ let emit_function ~link ~mode ~inline_plan m fsig texts =
          emit2 ctx "    jz " (l_fail);
          store_op ctx "rax" dst;
          let l_done = fresh_label ctx "alloc_done" in
-         emit ctx "    test rax, rax";
-         emit ctx (Printf.sprintf "    jz %s" l_fail);
-         store_op ctx "rax" dst;
-         emit ctx (Printf.sprintf "    jmp %s" l_done);
-         emit ctx (Printf.sprintf "%s:" l_fail);
+         emit2 ctx "    jmp " (l_done);
+         emit2 ctx l_fail ":";
          emit ctx "    mov edi, 235";
          emit ctx (if ctx.object_mode then "    call sa_oom_die" else "    call .Lsa_oom_die");
-         emit ctx (Printf.sprintf "%s:" l_done)
+         emit2 ctx l_done ":"
      | Alloc { dst; size; stack = true; arena = _ } ->
          (match size with
           | Imm _ | Imm_u _ ->
@@ -1200,7 +1247,7 @@ let emit_function ~link ~mode ~inline_plan m fsig texts =
               let l_nz = fresh_label ctx "stk_nz" in
               emit2 ctx "    jnz " (l_nz);
               emit ctx "    mov eax, 16";
-              emit ctx (Printf.sprintf "%s:" l_nz);
+              emit2 ctx l_nz ":";
               emit ctx "    sub rsp, rax";
               emit ctx "    mov rax, rsp";
               store_op ctx "rax" dst)
@@ -1262,13 +1309,13 @@ let emit_function ~link ~mode ~inline_plan m fsig texts =
               store_op ctx "rcx" dst
           | Rmw_and | Rmw_or | Rmw_xor | Rmw_min | Rmw_max | Rmw_umin | Rmw_umax ->
               (match cty with
-               | I32 -> emit ctx (Printf.sprintf "    movsxd rax, dword ptr %s" addr)
-               | U32 -> emit ctx (Printf.sprintf "    mov eax, dword ptr %s" addr)
-               | I8 | I16 -> emit ctx (Printf.sprintf "    movsx rax, %s %s" (width_suffix cty) addr)
-               | I1 | U8 | U16 -> emit ctx (Printf.sprintf "    movzx rax, %s %s" (width_suffix cty) addr)
-               | _ -> emit ctx (Printf.sprintf "    mov rax, %s" addr));
+               | I32 -> emit2 ctx "    movsxd rax, dword ptr " addr
+               | U32 -> emit2 ctx "    mov eax, dword ptr " addr
+               | I8 | I16 -> emit4 ctx "    movsx rax, " (width_suffix cty) " " addr
+               | I1 | U8 | U16 -> emit4 ctx "    movzx rax, " (width_suffix cty) " " addr
+               | _ -> emit2 ctx "    mov rax, " addr);
               let l_loop = fresh_label ctx "rmw_cas" in
-              emit ctx (Printf.sprintf "%s:" l_loop);
+              emit2 ctx l_loop ":";
               emit_extend ctx "rax" cty;
               (match rmw_op with
                | Rmw_and -> emit ctx "    mov rdx, rax"; emit ctx "    and rdx, rcx"
@@ -1293,7 +1340,7 @@ let emit_function ~link ~mode ~inline_plan m fsig texts =
                    (match o with Relaxed -> "relaxed" | Acquire -> "acquire" | Release -> "release" | Acq_rel -> "acq_rel" | Seq_cst -> "seq_cst")))
      | Borrow { dst; src; _ } ->
          if find_const m src <> None then begin
-           emit ctx (Printf.sprintf "    lea rax, [rip + sa_const_%s]" (sanitize src));
+           emit3 ctx "    lea rax, [rip + sa_const_" (sanitize src) "]";
            store_op ctx "rax" dst
          end
          else begin
@@ -1312,14 +1359,14 @@ let emit_function ~link ~mode ~inline_plan m fsig texts =
             slot directly; mark it fallible like emit_call does so
             a later Return/Load status read sees it *)
          (let n = String.length dst in
-          if n > 7 && String.sub dst (n - 7) 7 = "\000status" then
+          if n > 7 && Util.ends_with dst "\000status" then
             Hashtbl.replace ctx.fallible_regs
               (String.sub dst 0 (n - 7)) true);
          (match imm32_opt src with
           | Some n ->
               if ctx.rax_cache = Some dst then ctx.rax_cache <- None;
-              emit ctx (Printf.sprintf "    mov qword ptr %s, %Ld"
-                          (slot_op ctx dst) n)
+              emit4 ctx "    mov qword ptr " (slot_op ctx dst) ", "
+                (Int64.to_string n)
           | None ->
               load_op ctx "rax" src;
               store_op ctx "rax" dst)
@@ -1328,19 +1375,20 @@ let emit_function ~link ~mode ~inline_plan m fsig texts =
      | Ptr_add { dst; base; off } ->
          load_op ctx "rax" (Reg base);
          (match imm32_opt off with
-          | Some n -> emit ctx (Printf.sprintf "    lea rax, [rax%+Ld]" n)
+          | Some n ->
+              emit4 ctx "    lea rax, [rax" (if n >= 0L then "+" else "") (Int64.to_string n) "]"
           | None ->
               load_op ctx "rcx" off;
               emit ctx "    add rax, rcx");
          store_op ctx "rax" dst
      | Jmp l ->
-         if not (List.mem l (next_labels (!i + 1))) then
+         if not (next_label_mem (!i + 1) l) then
            emit2 ctx "    jmp " ((local_label ctx l))
      | Br { cond; then_label; else_label } ->
-         emit ctx (Printf.sprintf "    cmp qword ptr %s, 0" (slot_op ctx cond));
+         emit3 ctx "    cmp qword ptr " (slot_op ctx cond) ", 0";
          emit_cond_jump "ne" then_label else_label (!i + 1)
      | Br_null { reg; null_label; notnull_label } ->
-         emit ctx (Printf.sprintf "    cmp qword ptr %s, 0" (slot_op ctx reg));
+         emit3 ctx "    cmp qword ptr " (slot_op ctx reg) ", 0";
          emit_cond_jump "e" null_label notnull_label (!i + 1)
      | Call { dst; func; args } ->
          let callee = find_sig m func in
@@ -1350,7 +1398,7 @@ let emit_function ~link ~mode ~inline_plan m fsig texts =
            | None -> (false, I64)
          in
          let target_label =
-           match find_sig m func with
+           match callee with
            | Some cs when has_body cs -> fn_label cs
            | _ -> sanitize func
          in
@@ -1376,23 +1424,23 @@ let emit_function ~link ~mode ~inline_plan m fsig texts =
             with dst = src itself only for the status test; the value
             slot is left untouched *)
          let l_ok = fresh_label ctx "trybare_ok" in
-         emit ctx (Printf.sprintf "    cmp qword ptr %s, 0" (slot_op ctx (status_slot_name src)));
+         emit3 ctx "    cmp qword ptr " (slot_op ctx (status_slot_name src)) ", 0";
          emit2 ctx "    je " (l_ok);
          emit2 ctx "    mov rax, " ((slot_op ctx (status_slot_name src)));
          emit2 ctx "    mov rdx, " ((slot_op ctx src));
          emit2 ctx "    jmp " ((ret_label ctx));
-         emit ctx (Printf.sprintf "%s:" l_ok)
+         emit2 ctx l_ok ":"
      | Try_op { dst; src } ->
          let l_ok = fresh_label ctx "try_ok" in
-         emit ctx (Printf.sprintf "    cmp qword ptr %s, 0" (slot_op ctx (status_slot_name src)));
+         emit3 ctx "    cmp qword ptr " (slot_op ctx (status_slot_name src)) ", 0";
          emit2 ctx "    je " (l_ok);
          emit2 ctx "    mov rax, " ((slot_op ctx (status_slot_name src)));
          emit2 ctx "    mov rdx, " ((slot_op ctx src));
          emit2 ctx "    jmp " ((ret_label ctx));
-         emit ctx (Printf.sprintf "%s:" l_ok);
+         emit2 ctx l_ok ":";
          load_op ctx "rax" (Reg src);
          store_op ctx "rax" dst
-     | Early_return -> emit ctx (Printf.sprintf "    jmp %s" (ret_label ctx))
+     | Early_return -> emit2 ctx "    jmp " (ret_label ctx)
      | Panic code ->
          load_op ctx "rax" code;
          emit ctx "    and eax, 127";
@@ -1463,10 +1511,10 @@ let emit_function ~link ~mode ~inline_plan m fsig texts =
          emit ctx "    rep movsb";
          emit ctx "    cld";
          emit2 ctx "    jmp " (l_done);
-         emit ctx (Printf.sprintf "%s:" l_fwd);
+         emit2 ctx l_fwd ":";
          emit ctx "    cld";
          emit ctx "    rep movsb";
-         emit ctx (Printf.sprintf "%s:" l_done)
+         emit2 ctx l_done ":"
      | Memset { dst; val_byte; n } ->
          load_op ctx "rdi" dst;
          load_op ctx "rax" val_byte;
@@ -1481,7 +1529,7 @@ let emit_function ~link ~mode ~inline_plan m fsig texts =
      | Va_op _ -> emit_error "va_* instructions are not supported by the asm emitter"
      | Label l ->
          ctx.rax_cache <- None;
-         emit ctx (Printf.sprintf "%s:" (local_label ctx l))
+         emit3 ctx (local_label ctx l) ":" ""
      | Native text ->
          (* LLVM-style inline asm escape: an empty template is a no-op;
             anything else cannot be translated to GNU as and must fail
@@ -1505,7 +1553,7 @@ let emit_function ~link ~mode ~inline_plan m fsig texts =
     i := !i + 1
     end
   done;
-  emit ctx (Printf.sprintf "%s:" (ret_label ctx));
+  emit2 ctx (ret_label ctx) ":";
   emit ctx "    leave";
   emit ctx "    ret";
   Buffer.contents buf
@@ -4795,14 +4843,21 @@ let emit_builtins ~link ~mode m buf =
        Hashtbl.replace declared_set s.fname ();
        if has_body s then Hashtbl.replace defined_set s.fname ())
     m.sigs;
-  let called_set = Hashtbl.create 1024 in
-  Array.iter
-    (fun inst ->
-       match inst.body with
-       | Call { func; dst = _; args = _ } ->
-           Hashtbl.replace called_set func ()
-       | _ -> ())
-    m.insts;
+  (* called_set is only consulted at 9 gating sites; build it
+     lazily so chunks whose gates resolve from declarations alone
+     skip the O(insts) scan *)
+  let called_set =
+    lazy
+      (let t = Hashtbl.create 1024 in
+       Array.iter
+         (fun inst ->
+            match inst.body with
+            | Call { func; dst = _; args = _ } ->
+                Hashtbl.replace t func ()
+            | _ -> ())
+         m.insts;
+       t)
+  in
   let defined name =
     (* runtime mode provides every declared builtin itself; user
        bodies in the runtime module are suppressed, so they must
@@ -4810,8 +4865,122 @@ let emit_builtins ~link ~mode m buf =
     mode <> Runtime && Hashtbl.mem defined_set name
   in
   let declared name = Hashtbl.mem declared_set name in
-  let called name = Hashtbl.mem called_set name in
-  let has_main = List.exists (fun s -> s.fname = "main" && has_body s) m.sigs in
+  let called name = Hashtbl.mem (Lazy.force called_set) name in
+  (* declared-but-not-defined names: the 65 exists_names gates with
+     this predicate short-circuit to false when the set is empty,
+     and probe this set directly otherwise *)
+  let need_set = Hashtbl.create 256 in
+  Hashtbl.iter
+    (fun name () ->
+       if not (defined name) then Hashtbl.replace need_set name ())
+    declared_set;
+  let exists_undef raw =
+    Hashtbl.length need_set > 0
+    && exists_names (fun n -> Hashtbl.mem need_set n) raw
+  in
+  (* one pass over sigs for every prefix gate that used to rescan
+     the whole table (34 List.exists scans, the http_server v2
+     predicate alone repeated 19 times).  Prefix strings and the
+     any-vs-undef distinction are preserved exactly. *)
+  let gate_has_main = ref false in
+  let gate_http_server_v2 = ref false in
+  let gate_term = ref false in
+  let gate_time = ref false in
+  let gate_env = ref false in
+  let gate_io = ref false in
+  let gate_multipart = ref false in
+  let gate_growvec_mem = ref false in
+  let gate_http_mega = ref false in
+  let gate_net_family_undef = ref false in
+  let gate_net_undef = ref false in
+  let gate_tls_shaped_undef = ref false in
+  let gate_ecdsa_pfx_undef = ref false in
+  List.iter
+    (fun fs ->
+       let n = fs.fname in
+       if n = "main" && has_body fs then gate_has_main := true;
+       if not !gate_http_server_v2 && Util.starts_with n "sa_http_server"
+          && (Util.ends_with n "_v2"
+              || Util.starts_with n "sa_http_server_websocket")
+       then gate_http_server_v2 := true;
+       if not !gate_term && Util.starts_with n "sa_term_" then gate_term := true;
+       if not !gate_time && Util.starts_with n "sa_time_" then gate_time := true;
+       if not !gate_env && Util.starts_with n "sa_env_" then gate_env := true;
+       if not !gate_io && Util.starts_with n "sa_io_" then gate_io := true;
+       if not !gate_multipart && Util.starts_with n "sa_std_multipart"
+       then gate_multipart := true;
+       if not !gate_growvec_mem && (Util.starts_with n "sa_growvec_" || n = "sa_mem_copy"
+          || n = "sa_mem_copy_nonoverlapping" || n = "sa_mem_set")
+       then gate_growvec_mem := true;
+       if not !gate_http_mega && (Util.starts_with n "sa_http_" || Util.starts_with n "sa_std_ssh_"
+          || Util.starts_with n "sa_netx_" || Util.starts_with n "sa_ts_"
+          || Util.starts_with n "sa_std_quic_"
+          || Util.starts_with n "sa_std_dtls_"
+          || Util.starts_with n "sa_std_http2_"
+          || Util.starts_with n "sa_std_ws_"
+          || Util.starts_with n "sa_std_tls_"
+          || Util.starts_with n "sa_std_tls_shaped_"
+          || n = "sa_std_ssh_client_connect"
+          || n = "sa_std_ws_client_connect"
+          || n = "sa_std_ws_client_recv" || n = "sa_std_ws_client_close"
+          || n = "sa_std_ws_client_send_text"
+          || n = "sa_std_http2_get_packed_settings"
+          || n = "sa_std_http2_client_request"
+          || n = "sa_std_http2_client_request_with_settings"
+          || n = "sa_std_http2_perform_server_handshake"
+          || n = "sa_std_http2_get_unpacked_settings_json"
+          || n = "sa_std_tls_client_connect"
+          || n = "sa_std_tls_client_connect_config"
+          || n = "sa_std_tls_client_start_tls"
+          || n = "sa_std_tls_client_read"
+          || n = "sa_std_tls_client_write"
+          || n = "sa_std_tls_client_close"
+          || n = "sa_std_tls_client_add_ca_file"
+          || n = "sa_std_tls_server_accept"
+          || n = "sa_std_tls_server_read"
+          || n = "sa_std_tls_server_write"
+          || n = "sa_std_tls_server_close"
+          || n = "sa_std_tls_server_negotiated_json"
+          || n = "sa_std_tls_server_session_verify_result")
+       then gate_http_mega := true;
+       if not (defined n)
+          && not (!gate_net_family_undef && !gate_net_undef
+                  && !gate_tls_shaped_undef && !gate_ecdsa_pfx_undef)
+       then begin
+         if not !gate_net_family_undef && (Util.starts_with n "sa_net_"
+            || Util.starts_with n "sa_std_net_"
+            || Util.starts_with n "sa_std_tls_server_"
+            || Util.starts_with n "sa_std_tls_shaped_"
+            || Util.starts_with n "sa_std_tls_client_"
+            || Util.starts_with n "sa_std_dtls_"
+            || Util.starts_with n "sa_std_quic_"
+            || Util.starts_with n "sa_std_http3_"
+            || Util.starts_with n "sa_std_http2_"
+            || Util.starts_with n "sa_std_ssh_"
+            || Util.starts_with n "sa_std_ws_"
+            || Util.starts_with n "sa_ts_")
+         then gate_net_family_undef := true;
+         if not !gate_net_undef && (Util.starts_with n "sa_net_"
+            || Util.starts_with n "sa_std_net_")
+         then gate_net_undef := true;
+         if not !gate_tls_shaped_undef && Util.starts_with n "sa_std_tls_shaped_"
+         then gate_tls_shaped_undef := true;
+         if not !gate_ecdsa_pfx_undef && (Util.starts_with n "sa_std_tls_"
+            || Util.starts_with n "sa_std_dtls_"
+            || Util.starts_with n "sa_std_ws_"
+            || Util.starts_with n "sa_std_ssh_"
+            || Util.starts_with n "sa_std_quic_"
+            || Util.starts_with n "sa_std_http3_"
+            || Util.starts_with n "sa_std_http2_"
+            || Util.starts_with n "sa_netx_"
+            || Util.starts_with n "sa_ts_"
+            || Util.starts_with n "sa_http_client_websocket"
+            || Util.starts_with n "sa_http_client_req_websocket"
+            || Util.starts_with n "sa_http_server")
+         then gate_ecdsa_pfx_undef := true
+       end)
+    m.sigs;
+  let has_main = !gate_has_main in
   let thr_mode =
     List.exists declared [ "sa_thr_create"; "sa_thr_join"; "sa_thr_detach"; "sa_thr_exit"; "sa_thr_self_id"; "sa_thr_yield"; "sa_thr_tls_get"; "sa_thr_tls_set"; "sa_thr_after_fork_child"; "sa_thr_mutex_init"; "sa_thr_mutex_lock"; "sa_thr_mutex_try_lock"; "sa_thr_mutex_unlock"; "sa_thr_mutex_owner"; "sa_thr_cond_init"; "sa_thr_cond_wait"; "sa_thr_cond_signal"; "sa_thr_cond_broadcast"; "sa_unix_fork" ]
   in
@@ -11064,7 +11233,7 @@ sa_json_writer_finish sa_json_writer_finish_buffer sa_json_writer_free|} then be
     e "    ret";
     end;
   end;
-  if exists_names (fun n -> declared n && not (defined n)) {|sa_json_scanner_new sa_json_scanner_feed sa_json_scanner_end_input
+  if exists_undef {|sa_json_scanner_new sa_json_scanner_feed sa_json_scanner_end_input
 sa_json_scanner_next sa_json_scanner_free sa_json_stream_new
 sa_json_stream_next sa_json_stream_get_slice_ptr
 sa_json_stream_get_slice_len sa_json_stream_free|} then begin
@@ -12486,7 +12655,7 @@ sa_json_stream_get_slice_len sa_json_stream_free|} then begin
     e "    ret"
   end;
   (* shared core needs at least one fmt entry declared *)
-  if exists_names (fun n -> declared n && not (defined n)) {|sa_mysql_connect sa_pg_connect sa_fmt_i64 sa_fmt_u64 sa_fmt_bool
+  if exists_undef {|sa_mysql_connect sa_pg_connect sa_fmt_i64 sa_fmt_u64 sa_fmt_bool
 sa_fmt_bytes sa_fmt_i64_into sa_fmt_u64_into sa_fmt_bool_into
 sa_fmt_bytes_into sa_fmt_f64 sa_fmt_f64_into sa_fmt_f64_shortest
 sa_fmt_f64_shortest_into fd_open fd_read fd_close signal sqlite3_prepare
@@ -12827,7 +12996,7 @@ sa_signal_pending sa_signal_pending_peek sa_signal_ignore
 sa_signal_default sa_sigprocmask sa_sigpending sa_alarm sa_ioctl
 sa_setitimer sa_getitimer|}
   in
-  if exists_names (fun n -> declared n && not (defined n)) unix_names then begin
+  if exists_undef unix_names then begin
     let errno_write reg =
       if thr_mode && not dynamic then
         e (Printf.sprintf "    mov qword ptr fs:[16], %s" reg)
@@ -12962,7 +13131,7 @@ sa_setitimer sa_getitimer|}
     e "    ud2"
     end;
     (* sa_signal_*: pending-bit delivery, no SA_RESTART *)
-    if exists_names (fun n -> declared n && not (defined n)) {|sa_signal_watch sa_signal_ignore sa_signal_default|}
+    if exists_undef {|sa_signal_watch sa_signal_ignore sa_signal_default|}
     then begin
     e ".Lsa_signal_handler:";
     e "    push rax";
@@ -41229,7 +41398,7 @@ sa_setitimer sa_getitimer|}
     e "    ret";
   end;
   (* ---- sa_term raw/winsize/epoll (ASM) ---- *)
-  if List.exists (fun fs -> Util.starts_with fs.fname "sa_term_") m.sigs then begin
+  if !gate_term then begin
     (* .Lsa_term_fd: rdi=handle -> rax=fd or -1.  1/2/3 are stdio,
        fs/net handles are fd+1000000, epoll handles are >=2000000. *)
     e ".Lsa_term_fd:";
@@ -64800,7 +64969,7 @@ sa_toml_array_push_table sa_toml_stringify|}) || declared "sa_yaml_stringify" ||
     e "    ret"
   end;
   (* ---- sa_str_* / sa_string_* family (mirrors interp semantics) ---- *)
-  if exists_names (fun n -> declared n && not (defined n)) {|sa_str_is_ascii sa_str_eq_ignore_ascii_case sa_str_utf8_validate
+  if exists_undef {|sa_str_is_ascii sa_str_eq_ignore_ascii_case sa_str_utf8_validate
 sa_str_utf8_char_count sa_str_utf8_char_at sa_str_utf8_char_at_byte
 sa_str_utf8_lossy_next sa_str_utf8_char_range_at
 sa_str_trim_ascii_start_index sa_str_trim_ascii_end_len sa_string_concat
@@ -69007,7 +69176,7 @@ sa_fs_metadata_st_blocks sa_fs_metadata_free sa_fs_remove_dir_all|}
     e "    xor eax, eax";
     e "    ret"
   end;
-  if exists_names (fun n -> declared n && not (defined n)) {|sa_std_fs_read_file_base64 sa_fs_read_file_base64
+  if exists_undef {|sa_std_fs_read_file_base64 sa_fs_read_file_base64
 sa_fs_write_file_base64|}
   then begin
     e ".Lsa_fs_b64_val:";
@@ -69278,7 +69447,7 @@ sa_fs_write_file_base64|}
     e "    add rsp, 112";
     e "    ret"
   end;
-  if exists_names (fun n -> declared n && not (defined n)) {|sa_std_fs_read_file sa_std_fs_read_to_string sa_std_fs_read_file_base64
+  if exists_undef {|sa_std_fs_read_file sa_std_fs_read_to_string sa_std_fs_read_file_base64
 sa_fs_read_file sa_fs_read_to_string sa_fs_read_file_base64
 sa_fs_read_file_view|}
   then begin
@@ -70437,7 +70606,7 @@ sa_fs_metadata_st_ctime_nsec 1 112 0|});
     e "    add rsp, 4224";
     e "    ret"
   end;
-  if exists_names (fun n -> declared n && not (defined n)) {|sa_fs_read_dir_entries sa_std_fs_read_dir_entries
+  if exists_undef {|sa_fs_read_dir_entries sa_std_fs_read_dir_entries
 sa_std_fs_dir_entries_get sa_fs_read_dir_json sa_std_fs_read_dir_json|}
   then begin
     (* .Lsa_fs_read_entries: rdi=pathz rsi=max rdx=errptr -> rax=handle|0 *)
@@ -70892,7 +71061,7 @@ sa_std_fs_dir_entries_get sa_fs_read_dir_json sa_std_fs_read_dir_json|}
     e "    xor eax, eax";
     e "    ret"
   end;
-  if exists_names (fun n -> declared n && not (defined n)) {|sa_fs_read_dir_json sa_std_fs_read_dir_json|}
+  if exists_undef {|sa_fs_read_dir_json sa_std_fs_read_dir_json|}
   then begin
     (* .Lsa_fs_dir_json: rdi=pathz rsi=max rdx=errptr -> rax=handle|0 *)
     e ".Lsa_fs_dir_json:";
@@ -71328,7 +71497,7 @@ sa_std_fs_dir_entries_get sa_fs_read_dir_json sa_std_fs_read_dir_json|}
     e "    xor eax, eax";
     e "    ret"
   end;
-  if exists_names (fun n -> declared n && not (defined n)) {|sa_fs_make_dir sa_fs_make_dir_mode sa_fs_mkdir_p|}
+  if exists_undef {|sa_fs_make_dir sa_fs_make_dir_mode sa_fs_mkdir_p|}
   then begin
     (* .Lsa_fs_mkdir_p: rdi=pathz (mutable) esi=mode -> eax=status *)
     e ".Lsa_fs_mkdir_p:";
@@ -71563,20 +71732,8 @@ sa_std_fs_dir_entries_get sa_fs_read_dir_json sa_std_fs_read_dir_json|}
     e "    ret"
   end;
   (* ---- ASM net family helpers ---- *)
-  if List.exists (fun fs -> (Util.starts_with fs.fname "sa_net_" ||
-                             Util.starts_with fs.fname "sa_std_net_" ||
-                             Util.starts_with fs.fname "sa_std_tls_server_" ||
-                             Util.starts_with fs.fname "sa_std_tls_shaped_" ||
-                             Util.starts_with fs.fname "sa_std_tls_client_" ||
-                             Util.starts_with fs.fname "sa_std_dtls_" ||
-                             Util.starts_with fs.fname "sa_std_quic_" ||
-                             Util.starts_with fs.fname "sa_std_http3_" ||
-                             Util.starts_with fs.fname "sa_std_http2_" ||
-                             Util.starts_with fs.fname "sa_std_ssh_" ||
-                             Util.starts_with fs.fname "sa_std_ws_" ||
-                             Util.starts_with fs.fname "sa_ts_") &&
-                            not (defined fs.fname)) m.sigs ||
-     exists_names (fun n -> declared n && not (defined n)) {|sa_netx_init sa_netx_listen sa_netx_recv_ticket
+  if !gate_net_family_undef ||
+     exists_undef {|sa_netx_init sa_netx_listen sa_netx_recv_ticket
 sa_std_http2_get_packed_settings sa_std_http2_client_request
 sa_std_http2_client_request_with_settings
 sa_std_http2_perform_server_handshake
@@ -71612,7 +71769,7 @@ sa_std_net_hostname sa_std_last_error sa_std_ws_accept_key
 sa_bytes_buffer_new sa_regex_compile sa_json_stream_new
 sa_json_scanner_new sa_std_tls_client_config_new sa_std_quic_supported
 sa_std_quic_endpoint_create sa_std_tls_client_connect
-sa_fs_dir_entries_bulk sa_std_ssh_buffer_data sa_ts_available|} || List.exists (fun fs -> Util.starts_with fs.fname "sa_http_server" && (Util.ends_with fs.fname "_v2" || Util.starts_with fs.fname "sa_http_server_websocket")) m.sigs || exists_names (fun n -> declared n && not (defined n)) {|sa_http_server_set_max_body_bytes sa_http_server_stop_serving
+sa_fs_dir_entries_bulk sa_std_ssh_buffer_data sa_ts_available|} || !gate_http_server_v2 || exists_undef {|sa_http_server_set_max_body_bytes sa_http_server_stop_serving
 sa_http_server_serve_threaded|}
   then begin
     e ".Lsa_net_alloc:";
@@ -71903,10 +72060,8 @@ sa_http_server_serve_threaded|}
     e "    add rsp, 72";
     e "    ret"
   end;
-  if List.exists (fun fs -> (Util.starts_with fs.fname "sa_net_" ||
-                             Util.starts_with fs.fname "sa_std_net_") &&
-                            not (defined fs.fname)) m.sigs ||
-     exists_names (fun n -> declared n && not (defined n)) {|sa_net_ipv6_parse_ascii sa_net_socket_addr_v6_parse_ascii
+  if !gate_net_undef ||
+     exists_undef {|sa_net_ipv6_parse_ascii sa_net_socket_addr_v6_parse_ascii
 sa_net_ipv6_format_ascii sa_net_socket_addr_v6_format_ascii
 sa_std_net_to_socket_addr_first sa_std_net_to_socket_addr_list|}
   then begin
@@ -72351,10 +72506,8 @@ sa_std_net_to_socket_addr_first sa_std_net_to_socket_addr_list|}
     e "    add rsp, 96";
     e "    ret";
   end;
-  if List.exists (fun fs -> (Util.starts_with fs.fname "sa_net_" ||
-                             Util.starts_with fs.fname "sa_std_net_") &&
-                            not (defined fs.fname)) m.sigs ||
-     exists_names (fun n -> declared n && not (defined n)) {|sa_net_ipv6_format_ascii sa_net_socket_addr_v6_format_ascii
+  if !gate_net_undef ||
+     exists_undef {|sa_net_ipv6_format_ascii sa_net_socket_addr_v6_format_ascii
 sa_net_ipv4_format_ascii sa_net_socket_addr_v4_format_ascii|}
   then begin
     (* .Lsa_net_fmt6_expanded: addressHostText 8 groups *)
@@ -72526,7 +72679,7 @@ sa_net_ipv4_format_ascii sa_net_socket_addr_v4_format_ascii|}
     e "    add rsp, 192";
     e "    ret"
   end;
-  if exists_names (fun n -> declared n && not (defined n)) {|sa_net_socket_addr_v4_parse_ascii sa_net_socket_addr_v6_parse_ascii|}
+  if exists_undef {|sa_net_socket_addr_v4_parse_ascii sa_net_socket_addr_v6_parse_ascii|}
   then begin
     (* .Lsa_net_parse_port: rdi=text rsi=len -> rax=port or -1 *)
     e ".Lsa_net_parse_port:";
@@ -73066,10 +73219,8 @@ sa_net_ipv4_format_ascii sa_net_socket_addr_v4_format_ascii|}
     e "    mov eax, [rip + sa_std_last_error_state]";
     e "    ret"
   end;
-  if List.exists (fun fs -> (Util.starts_with fs.fname "sa_net_" ||
-                             Util.starts_with fs.fname "sa_std_net_") &&
-                            not (defined fs.fname)) m.sigs ||
-     exists_names (fun n -> declared n && not (defined n)) {|sa_std_net_to_socket_addr_first sa_std_net_to_socket_addr_list
+  if !gate_net_undef ||
+     exists_undef {|sa_std_net_to_socket_addr_first sa_std_net_to_socket_addr_list
 sa_std_net_addr_list_next sa_std_net_addr_list_remaining
 sa_std_net_addr_list_reset sa_std_net_addr_list_free sa_net_addr_host
 sa_net_addr_host_len sa_net_addr_port sa_net_addr_family
@@ -75217,7 +75368,7 @@ sa_std_net_hostname sa_std_net_addr_reverse_lookup|}
     e "    ret"
   end;
   (* ---- ASM net TCP/UDP helpers ---- *)
-  if exists_names (fun n -> declared n && not (defined n)) {|sa_std_net_tcp_listen sa_std_net_tcp_accept sa_std_net_tcp_accept_addr
+  if exists_undef {|sa_std_net_tcp_listen sa_std_net_tcp_accept sa_std_net_tcp_accept_addr
 sa_std_net_tcp_listener_local_addr sa_std_net_tcp_connect
 sa_std_net_tcp_connect_timeout sa_std_net_tcp_connect_timeout_addr
 sa_std_net_tcp_connect_timeout_all sa_std_net_tcp_stream_read
@@ -77321,7 +77472,7 @@ sa_std_net_udp_only_v6 152|});
     e "    ret";
   end;
   (* ---- ASM net UDP ---- *)
-  if exists_names (fun n -> declared n && not (defined n)) {|sa_std_net_udp_bind sa_net_udp_bind sa_std_net_udp_send_to
+  if exists_undef {|sa_std_net_udp_bind sa_net_udp_bind sa_std_net_udp_send_to
 sa_std_net_udp_send_to_addr sa_std_net_udp_recv_from
 sa_std_net_udp_peek_from sa_std_net_udp_recv_msg
 sa_std_net_udp_recv_multi sa_std_net_udp_set_multicast_if_v4
@@ -79520,7 +79671,7 @@ sa_net_udp_peek_from sa_net_udp_close sa_net_udp_local_addr|}
     e "    ret";
     e ".Lurl_slash: .ascii \"/\"";
   end;
-  if exists_names (fun n -> declared n && not (defined n)) {|sa_std_tls_client_add_ca_file sa_std_tls_client_buffer_data
+  if exists_undef {|sa_std_tls_client_add_ca_file sa_std_tls_client_buffer_data
 sa_std_tls_client_buffer_free sa_std_tls_client_buffer_len
 sa_std_tls_client_close sa_std_tls_shaped_connect
 sa_std_tls_shaped_start_tls sa_std_tls_shaped_read
@@ -79703,9 +79854,9 @@ sa_std_tls_shaped_hello_ja3 sa_std_tls_shaped_hello_ja3_string
 sa_std_tls_shaped_hello_ja4 sa_std_tls_shaped_session_blob
 sa_std_tls_server_read sa_std_tls_server_write sa_std_tls_server_close
 sa_std_tls_server_negotiated_json sa_std_tls_server_peer_cert_chain_json
-sa_std_tls_server_session_verify_result|} || List.exists (fun fs -> Util.starts_with fs.fname "sa_http_server" && (Util.ends_with fs.fname "_v2" || Util.starts_with fs.fname "sa_http_server_websocket")) m.sigs || exists_names (fun n -> declared n && not (defined n)) {|sa_http_server_set_max_body_bytes sa_http_server_stop_serving
+sa_std_tls_server_session_verify_result|} || !gate_http_server_v2 || exists_undef {|sa_http_server_set_max_body_bytes sa_http_server_stop_serving
 sa_http_server_serve_threaded|}
-       || declared "sa_http_server_serve_threaded" || List.exists (fun fs -> Util.starts_with fs.fname "sa_http_server" && (Util.ends_with fs.fname "_v2" || Util.starts_with fs.fname "sa_http_server_websocket")) m.sigs
+       || declared "sa_http_server_serve_threaded" || !gate_http_server_v2
        || declared "sa_http_server_set_max_body_bytes"
        || declared "sa_http_server_stop_serving"
        || declared "sa_http_server_serve_threaded"
@@ -88325,7 +88476,7 @@ end;
     e "    mov eax, 1";
     e "    ret";
 end;
-  if exists_names (fun n -> declared n && not (defined n)) {|sa_std_tls_client_add_ca_file sa_std_tls_client_buffer_data
+  if exists_undef {|sa_std_tls_client_add_ca_file sa_std_tls_client_buffer_data
 sa_std_tls_client_buffer_free sa_std_tls_client_buffer_len
 sa_std_tls_client_close sa_std_tls_shaped_connect
 sa_std_tls_shaped_start_tls sa_std_tls_shaped_read
@@ -88481,7 +88632,7 @@ sa_std_tls_shaped_hello_ja3 sa_std_tls_shaped_hello_ja3_string
 sa_std_tls_shaped_hello_ja4 sa_std_tls_shaped_session_blob
 sa_std_tls_server_read sa_std_tls_server_write sa_std_tls_server_close
 sa_std_tls_server_negotiated_json sa_std_tls_server_peer_cert_chain_json
-sa_std_tls_server_session_verify_result|} || List.exists (fun fs -> Util.starts_with fs.fname "sa_http_server" && (Util.ends_with fs.fname "_v2" || Util.starts_with fs.fname "sa_http_server_websocket")) m.sigs || exists_names (fun n -> declared n && not (defined n)) {|sa_http_server_set_max_body_bytes sa_http_server_stop_serving
+sa_std_tls_server_session_verify_result|} || !gate_http_server_v2 || exists_undef {|sa_http_server_set_max_body_bytes sa_http_server_stop_serving
 sa_http_server_serve_threaded|}
   then begin
     e ".Lsa_hash_alloc:";
@@ -89374,7 +89525,7 @@ sa_http_server_serve_threaded|}
     e "    add rsp, 512";
     e "    ret";
   end;
-  if exists_names (fun n -> declared n && not (defined n)) {|sa_deno_random_uuid sa_pem_decode|}
+  if exists_undef {|sa_deno_random_uuid sa_pem_decode|}
   then begin
     e ".Lsa15_alloc:";
     e "    mov r8, rdi";
@@ -89789,9 +89940,8 @@ sa_http_server_serve_threaded|}
     e "    ret";
   end;
   (* ---- sa_cookie value layer (ASM, RFC 6265) ---- *)
-  if List.exists (fun fs -> Util.starts_with fs.fname "sa_std_tls_shaped_" &&
-                            not (defined fs.fname)) m.sigs ||
-     exists_names (fun n -> declared n && not (defined n)) {|sa_std_tls_client_add_ca_file sa_std_tls_client_buffer_data
+  if !gate_tls_shaped_undef ||
+     exists_undef {|sa_std_tls_client_add_ca_file sa_std_tls_client_buffer_data
 sa_std_tls_client_buffer_free sa_std_tls_client_buffer_len
 sa_std_tls_client_close sa_std_tls_shaped_connect
 sa_std_tls_shaped_start_tls sa_std_tls_shaped_read
@@ -89959,7 +90109,7 @@ sa_std_tls_shaped_hello_ja3 sa_std_tls_shaped_hello_ja3_string
 sa_std_tls_shaped_hello_ja4 sa_std_tls_shaped_session_blob
 sa_std_tls_server_read sa_std_tls_server_write sa_std_tls_server_close
 sa_std_tls_server_negotiated_json sa_std_tls_server_peer_cert_chain_json
-sa_std_tls_server_session_verify_result|} || List.exists (fun fs -> Util.starts_with fs.fname "sa_http_server" && (Util.ends_with fs.fname "_v2" || Util.starts_with fs.fname "sa_http_server_websocket")) m.sigs || exists_names (fun n -> declared n && not (defined n)) {|sa_http_server_set_max_body_bytes sa_http_server_stop_serving
+sa_std_tls_server_session_verify_result|} || !gate_http_server_v2 || exists_undef {|sa_http_server_set_max_body_bytes sa_http_server_stop_serving
 sa_http_server_serve_threaded|}
   then begin
     e "# ---- sa_cookie value layer (RFC 6265) ----";
@@ -95596,7 +95746,7 @@ end;
       "sa_net_udp_join_multicast_v6";
       "sa_net_udp_leave_multicast_v6" ];
   (* ---- sa_toml document layer (ASM, TOML v1.0) ---- *)
-  if exists_names (fun n -> declared n && not (defined n)) {|sa_toml_parse sa_toml_free sa_toml_last_error sa_toml_kind
+  if exists_undef {|sa_toml_parse sa_toml_free sa_toml_last_error sa_toml_kind
 sa_toml_get_string sa_toml_get_datetime sa_toml_get_i64 sa_toml_get_f64
 sa_toml_get_bool sa_toml_array_len sa_toml_table_len
 sa_toml_array_get_string sa_toml_array_get_i64 sa_toml_new
@@ -101140,7 +101290,7 @@ sa_toml_array_push_table sa_toml_stringify|}
     e "    ret"
   end;
   (* ---- ASM net unix sockets + test assert externs ---- *)
-  if exists_names (fun n -> declared n && not (defined n)) {|sa_std_net_unix_listen sa_std_net_unix_accept
+  if exists_undef {|sa_std_net_unix_listen sa_std_net_unix_accept
 sa_std_net_unix_accept_addr sa_std_net_unix_connect sa_std_net_unix_pair
 sa_std_net_unix_addr_from_abstract_name
 sa_std_net_unix_addr_from_pathname sa_std_net_unix_listen_addr
@@ -102163,7 +102313,7 @@ sa_net_unix_addr_abstract_len sa_net_unix_addr_free|}
      equivalent in ocaml-sci process spawn, so none is applied.
      Stack-bounded argv staging: >256 entries or >7936 bytes
      per string reports ERR_NOMEM (5) instead of heap alloc. *)
-  if exists_names (fun n -> declared n && not (defined n)) {|sa_pty_spawn sa_pty_spawn_cwd sa_pty_read sa_pty_write sa_pty_poll
+  if exists_undef {|sa_pty_spawn sa_pty_spawn_cwd sa_pty_read sa_pty_write sa_pty_poll
 sa_pty_resize sa_pty_winsize sa_pty_pid sa_pty_master_fd sa_pty_kill
 sa_pty_try_wait sa_pty_close|}
   then begin
@@ -103000,7 +103150,7 @@ sa_pty_try_wait sa_pty_close|}
     e "    ret";
   end;
   (* ---- ASM process family ---- *)
-  if exists_names (fun n -> declared n && not (defined n)) {|sa_std_process_run sa_std_process_run_cwd sa_std_process_spawn
+  if exists_undef {|sa_std_process_run sa_std_process_run_cwd sa_std_process_spawn
 sa_std_process_spawn_cwd sa_std_process_spawn_stream
 sa_std_process_spawn_stream_cwd sa_std_process_spawn_bidi
 sa_std_process_spawn_bidi_cwd sa_std_process_run_command_ext
@@ -104077,7 +104227,7 @@ sa_std_process_spawn_stream_command_ext_groups 3 0 groups
 sa_std_process_run_command_ext_chroot 0 0 chroot
 sa_std_process_spawn_command_ext_chroot 1 0 chroot
 sa_std_process_spawn_stream_command_ext_chroot 3 0 chroot|});
-  if exists_names (fun n -> declared n && not (defined n)) {|sa_std_process_wait sa_std_process_wait_raw sa_std_process_try_wait
+  if exists_undef {|sa_std_process_wait sa_std_process_wait_raw sa_std_process_try_wait
 sa_std_process_try_wait_raw sa_std_process_kill
 sa_std_process_send_signal sa_std_process_send_process_group_signal
 sa_std_process_kill_process_group sa_std_process_child_id
@@ -105135,7 +105285,7 @@ sa_std_process_exit_status_continued|}
     e "    mov eax, r12d";
     e "    ret"
   end;
-  if exists_names (fun n -> declared n && not (defined n)) {|sa_yaml_parse sa_yaml_parse_at sa_yaml_count_documents sa_yaml_free
+  if exists_undef {|sa_yaml_parse sa_yaml_parse_at sa_yaml_count_documents sa_yaml_free
 sa_yaml_last_error sa_yaml_kind sa_yaml_get_string sa_yaml_get_i64
 sa_yaml_get_f64 sa_yaml_get_bool sa_yaml_array_len sa_yaml_table_len
 sa_yaml_array_get_string sa_yaml_array_get_i64 sa_yaml_table_key_at
@@ -112539,7 +112689,7 @@ sa_yaml_stringify sa_yaml_to_json|} then begin
         ("sa_yaml_array_push_table", 1, 7, `None) ];
     end;
   end;
-  if exists_names (fun n -> declared n && not (defined n)) {|sa_regex_compile sa_regex_match sa_regex_group_ptr sa_regex_group_len
+  if exists_undef {|sa_regex_compile sa_regex_match sa_regex_group_ptr sa_regex_group_len
 sa_regex_group_start sa_regex_group_count sa_regex_free
 sa_regex_match_free sa_regex_match_all sa_regex_match_list_count
 sa_regex_match_list_at sa_regex_match_list_free sa_regex_replace
@@ -116241,7 +116391,7 @@ sa_regex_split_ptr sa_regex_split_len sa_regex_split_free|} then begin
     e "    mov eax, 2";
     e "    ret";
   end;
-  if exists_names (fun n -> declared n && not (defined n)) {|sa_std_tls_client_add_ca_file sa_std_tls_client_buffer_data
+  if exists_undef {|sa_std_tls_client_add_ca_file sa_std_tls_client_buffer_data
 sa_std_tls_client_buffer_free sa_std_tls_client_buffer_len
 sa_std_tls_client_close sa_std_tls_shaped_connect
 sa_std_tls_shaped_start_tls sa_std_tls_shaped_read
@@ -116400,7 +116550,7 @@ sa_std_tls_shaped_hello_ja3 sa_std_tls_shaped_hello_ja3_string
 sa_std_tls_shaped_hello_ja4 sa_std_tls_shaped_session_blob
 sa_std_tls_server_read sa_std_tls_server_write sa_std_tls_server_close
 sa_std_tls_server_negotiated_json sa_std_tls_server_peer_cert_chain_json
-sa_std_tls_server_session_verify_result|} || List.exists (fun fs -> Util.starts_with fs.fname "sa_http_server" && (Util.ends_with fs.fname "_v2" || Util.starts_with fs.fname "sa_http_server_websocket")) m.sigs || exists_names (fun n -> declared n && not (defined n)) {|sa_http_server_set_max_body_bytes sa_http_server_stop_serving
+sa_std_tls_server_session_verify_result|} || !gate_http_server_v2 || exists_undef {|sa_http_server_set_max_body_bytes sa_http_server_stop_serving
 sa_http_server_serve_threaded|} then begin
     e "    # === TLS client config block (transcribe) ===";
     e "    # cfg 256B: [0]magic 1129532500 [8]server_name_p [16]server_name_l";
@@ -117477,7 +117627,7 @@ sa_std_tls_shaped_hello_ja3_string sa_std_tls_shaped_hello_ja4|}
     e "    pop rbx";
     e "    ret";
   end;
-  if exists_names (fun n -> (declared n || called n) && not (defined n)) {|sa_mlkem768_keygen sa_mlkem768_encaps sa_mlkem768_decaps|} || (exists_names (fun n -> declared n && not (defined n)) {|sa_std_tls_client_add_ca_file sa_std_tls_client_buffer_data
+  if exists_names (fun n -> (declared n || called n) && not (defined n)) {|sa_mlkem768_keygen sa_mlkem768_encaps sa_mlkem768_decaps|} || (exists_undef {|sa_std_tls_client_add_ca_file sa_std_tls_client_buffer_data
 sa_std_tls_client_buffer_free sa_std_tls_client_buffer_len
 sa_std_tls_client_close sa_std_tls_shaped_connect
 sa_std_tls_shaped_start_tls sa_std_tls_shaped_read
@@ -119016,7 +119166,7 @@ sa_std_tls_server_session_verify_result|} || List.exists (fun fs -> Util.starts_
     e "    xor eax, eax";
     e "    ret";
   end;
-  if exists_names (fun n -> declared n && not (defined n)) {|sa_std_tls_client_add_ca_file sa_std_tls_client_buffer_data
+  if exists_undef {|sa_std_tls_client_add_ca_file sa_std_tls_client_buffer_data
 sa_std_tls_client_buffer_free sa_std_tls_client_buffer_len
 sa_std_tls_client_close sa_std_tls_shaped_connect
 sa_std_tls_shaped_start_tls sa_std_tls_shaped_read
@@ -119516,7 +119666,7 @@ sa_std_dtls_server_write sa_std_dtls_server_close|}
     e "    mov dword ptr [rdx], 0";
     e "    jmp .Lpf_bad22"
     end;
-  if exists_names (fun n -> declared n && not (defined n)) {|sa_std_tls_client_add_ca_file sa_std_tls_client_buffer_data
+  if exists_undef {|sa_std_tls_client_add_ca_file sa_std_tls_client_buffer_data
 sa_std_tls_client_buffer_free sa_std_tls_client_buffer_len
 sa_std_tls_client_close sa_std_tls_shaped_connect
 sa_std_tls_shaped_start_tls sa_std_tls_shaped_read
@@ -133184,7 +133334,7 @@ sa_std_tls_shaped_negotiated_json sa_std_tls_shaped_peer_cert_chain_json|} then 
     e ".Lsx_ca3: .ascii \"/etc/pki/tls/cert.pem\"";
     e ".Lsw_data_skip:";
     end;
-    if exists_names (fun n -> declared n && not (defined n)) {|sa_std_tls_shaped_connect sa_std_tls_shaped_start_tls
+    if exists_undef {|sa_std_tls_shaped_connect sa_std_tls_shaped_start_tls
 sa_std_tls_shaped_read sa_std_tls_shaped_write sa_std_tls_shaped_close
 sa_std_tls_shaped_negotiated_json sa_std_tls_shaped_peer_cert_chain_json
 sa_std_tls_shaped_session_blob sa_std_tls_shaped_hello_ja3
@@ -146020,7 +146170,7 @@ sa_std_http2_perform_server_handshake|} then begin
     e "sa_h2_meta_post:";
     e "    .ascii \",\\\"frames\\\":[\\\"SETTINGS\\\",\\\"SETTINGS_ACK\\\"]}\"";
   end;
-  if exists_names (fun n -> declared n && not (defined n)) {|sa_netx_init sa_netx_listen sa_netx_recv_ticket sa_netx_push_outbound
+  if exists_undef {|sa_netx_init sa_netx_listen sa_netx_recv_ticket sa_netx_push_outbound
 sa_netx_broadcast sa_netx_close_slot sa_netx_shutdown|} then begin
     e ".Lnetx_enqueue:";
     e "    push rbx";
@@ -147180,7 +147330,7 @@ sa_std_ws_client_ping sa_std_ws_client_recv sa_std_ws_client_close|} then begin
     e ".Lpf_h2_sensitive: .ascii \"[\\\"authorization\\\",\\\"proxy-authorization\\\",\\\"cookie\\\",\\\"set-cookie\\\",\\\"x-api-key\\\",\\\"x-auth-token\\\"]\"";
     e ".Lpf_ws_status: .ascii \"{\\\"module\\\":\\\"ws_client\\\",\\\"backend\\\":\\\"pure-zig-rfc6455\\\",\\\"supported\\\":true,\\\"wss\\\":true}\"";
   end;
-  if exists_names (fun n -> declared n && not (defined n)) {|sa_std_tls_client_add_ca_file sa_std_tls_client_buffer_data
+  if exists_undef {|sa_std_tls_client_add_ca_file sa_std_tls_client_buffer_data
 sa_std_tls_client_buffer_free sa_std_tls_client_buffer_len
 sa_std_tls_client_close sa_std_tls_shaped_connect
 sa_std_tls_shaped_start_tls sa_std_tls_shaped_read
@@ -147326,7 +147476,7 @@ sa_std_tls_shaped_hello_ja3 sa_std_tls_shaped_hello_ja3_string
 sa_std_tls_shaped_hello_ja4 sa_std_tls_shaped_session_blob
 sa_std_tls_server_read sa_std_tls_server_write sa_std_tls_server_close
 sa_std_tls_server_negotiated_json sa_std_tls_server_peer_cert_chain_json
-sa_std_tls_server_session_verify_result|} || List.exists (fun fs -> Util.starts_with fs.fname "sa_http_server" && (Util.ends_with fs.fname "_v2" || Util.starts_with fs.fname "sa_http_server_websocket")) m.sigs || exists_names (fun n -> declared n && not (defined n)) {|sa_std_ws_client_connect sa_std_ws_client_send_text
+sa_std_tls_server_session_verify_result|} || !gate_http_server_v2 || exists_undef {|sa_std_ws_client_connect sa_std_ws_client_send_text
 sa_std_ws_client_send_binary sa_std_ws_client_ping sa_std_ws_client_recv
 sa_std_ws_client_close sa_std_ws_client_add_ca_file
 sa_http_client_websocket_connect sa_http_websocket_read
@@ -149181,9 +149331,7 @@ sa_http_server_serve_threaded|}
     e "    add rsp, 1024";
     e "    ret";
 
-    if (declared "sa_ecdsa_p256_sign" && not (defined "sa_ecdsa_p256_sign")) || List.exists (fun fs -> not (defined fs.fname) && exists_names (fun pfx -> Util.starts_with fs.fname pfx) {|sa_std_tls_ sa_std_dtls_ sa_std_ws_ sa_std_ssh_ sa_std_quic_
-sa_std_http3_ sa_std_http2_ sa_netx_ sa_ts_ sa_http_client_websocket
-sa_http_client_req_websocket sa_http_server|}) m.sigs then begin
+    if (declared "sa_ecdsa_p256_sign" && not (defined "sa_ecdsa_p256_sign")) || !gate_ecdsa_pfx_undef then begin
     (* ---- ECDSA P-384 sign/verify: 6-limb Jacobian, a=-3 ---- *)
     let qsl n = Printf.sprintf "[rsp+%d]" n in
     let qcall routine dst a b =
@@ -150464,7 +150612,7 @@ sa_http_client_req_websocket sa_http_server|}) m.sigs then begin
     end;
 
 
-    if (declared "sa_ecdsa_p256_sign" && not (defined "sa_ecdsa_p256_sign")) || exists_names (fun n -> declared n && not (defined n)) {|sa_std_dtls_server_accept sa_std_dtls_server_read
+    if (declared "sa_ecdsa_p256_sign" && not (defined "sa_ecdsa_p256_sign")) || exists_undef {|sa_std_dtls_server_accept sa_std_dtls_server_read
 sa_std_dtls_server_write sa_std_dtls_server_close
 sa_std_tls_server_accept sa_std_tls_shaped_connect
 sa_std_tls_shaped_start_tls sa_std_tls_shaped_read
@@ -150644,7 +150792,7 @@ sa_std_tls_server_session_verify_result|} then begin
     e "    add rsp, 2048";
     e "    ret";
     end;
-    if exists_names (fun n -> declared n && not (defined n)) {|sa_std_tls_client_add_ca_file sa_std_tls_client_buffer_data
+    if exists_undef {|sa_std_tls_client_add_ca_file sa_std_tls_client_buffer_data
 sa_std_tls_client_buffer_free sa_std_tls_client_buffer_len
 sa_std_tls_client_close sa_std_tls_shaped_connect
 sa_std_tls_shaped_start_tls sa_std_tls_shaped_read
@@ -150798,7 +150946,7 @@ sa_std_tls_shaped_hello_ja3 sa_std_tls_shaped_hello_ja3_string
 sa_std_tls_shaped_hello_ja4 sa_std_tls_shaped_session_blob
 sa_std_tls_server_read sa_std_tls_server_write sa_std_tls_server_close
 sa_std_tls_server_negotiated_json sa_std_tls_server_peer_cert_chain_json
-sa_std_tls_server_session_verify_result|} || List.exists (fun fs -> Util.starts_with fs.fname "sa_http_server" && (Util.ends_with fs.fname "_v2" || Util.starts_with fs.fname "sa_http_server_websocket")) m.sigs || exists_names (fun n -> declared n && not (defined n)) {|sa_http_server_set_max_body_bytes sa_http_server_stop_serving
+sa_std_tls_server_session_verify_result|} || !gate_http_server_v2 || exists_undef {|sa_http_server_set_max_body_bytes sa_http_server_stop_serving
 sa_http_server_serve_threaded|}
     then begin
     e "# ---- AES-GCM ----";
@@ -151687,7 +151835,7 @@ sa_http_server_serve_threaded|}
     e "    .byte 225,248,152,17,105,217,142,148,155,30,135,233,206,85,40,223";
     e "    .byte 140,161,137,13,191,230,66,104,65,153,45,15,176,84,187,22";
     end;
-    if exists_names (fun n -> declared n && not (defined n)) {|sa_std_tls_client_add_ca_file sa_std_tls_client_buffer_data
+    if exists_undef {|sa_std_tls_client_add_ca_file sa_std_tls_client_buffer_data
 sa_std_tls_client_buffer_free sa_std_tls_client_buffer_len
 sa_std_tls_client_close sa_std_tls_shaped_connect
 sa_std_tls_shaped_start_tls sa_std_tls_shaped_read
@@ -151825,7 +151973,7 @@ sa_std_tls_shaped_hello_ja3 sa_std_tls_shaped_hello_ja3_string
 sa_std_tls_shaped_hello_ja4 sa_std_tls_shaped_session_blob
 sa_std_tls_server_read sa_std_tls_server_write sa_std_tls_server_close
 sa_std_tls_server_negotiated_json sa_std_tls_server_peer_cert_chain_json
-sa_std_tls_server_session_verify_result|} || List.exists (fun fs -> Util.starts_with fs.fname "sa_http_server" && (Util.ends_with fs.fname "_v2" || Util.starts_with fs.fname "sa_http_server_websocket")) m.sigs || exists_names (fun n -> declared n && not (defined n)) {|sa_std_ws_client_connect sa_std_ws_client_send_text
+sa_std_tls_server_session_verify_result|} || !gate_http_server_v2 || exists_undef {|sa_std_ws_client_connect sa_std_ws_client_send_text
 sa_std_ws_client_send_binary sa_std_ws_client_ping sa_std_ws_client_recv
 sa_std_ws_client_close sa_std_ws_client_add_ca_file
 sa_http_client_websocket_connect sa_http_websocket_read
@@ -153124,7 +153272,7 @@ sa_http_server_serve_threaded|}
     e ".Lrsa_json_pre: .ascii \"{\\\"kty\\\":\\\"RSA\\\",\\\"n\\\":\\\"\"";
     e ".Lrsa_json_mid: .ascii \"\\\",\\\"e\\\":\\\"\"";
     end;
-    if (declared "sa_rsa_pkcs1_verify" && not (defined "sa_rsa_pkcs1_verify")) || (declared "sa_rsa_pkcs1_sign" && not (defined "sa_rsa_pkcs1_sign")) || (declared "sa_rsa_oaep_sha256_decrypt" && not (defined "sa_rsa_oaep_sha256_decrypt")) || (declared "sa_rsa_generate_keypair" && not (defined "sa_rsa_generate_keypair")) || exists_names (fun n -> declared n && not (defined n)) {|sa_std_dtls_server_accept sa_std_dtls_server_read
+    if (declared "sa_rsa_pkcs1_verify" && not (defined "sa_rsa_pkcs1_verify")) || (declared "sa_rsa_pkcs1_sign" && not (defined "sa_rsa_pkcs1_sign")) || (declared "sa_rsa_oaep_sha256_decrypt" && not (defined "sa_rsa_oaep_sha256_decrypt")) || (declared "sa_rsa_generate_keypair" && not (defined "sa_rsa_generate_keypair")) || exists_undef {|sa_std_dtls_server_accept sa_std_dtls_server_read
 sa_std_dtls_server_write sa_std_dtls_server_close
 sa_std_tls_server_accept sa_std_tls_shaped_connect
 sa_std_tls_shaped_start_tls sa_std_tls_shaped_read
@@ -155297,7 +155445,7 @@ sa_std_tls_server_session_verify_result|} then begin
     e ".Le_base: .quad 0xc9562d608f25d51a, 0x692cc7609525a7b2, 0xc0a4e231fdd6dc5c, 0x216936d3cd6e53fe, 0x6666666666666658, 0x6666666666666666, 0x6666666666666666, 0x6666666666666666, 1, 0, 0, 0, 0x6dde8ab3a5b7dda3, 0x20f09f80775152f5, 0x66ea4e8e64abe37d, 0x67875f0fd78b7665";
   end;
   if dynamic
-     && exists_names (fun n -> declared n && not (defined n)) {|sa_keyring_available sa_keyring_set sa_keyring_get sa_keyring_remove
+     && exists_undef {|sa_keyring_available sa_keyring_set sa_keyring_get sa_keyring_remove
 sa_std_quic_supported sa_std_http3_supported
 sa_std_quic_capabilities_json sa_std_quic_endpoint_create
 sa_std_quic_endpoint_destroy sa_std_quic_client_connect
@@ -155319,10 +155467,10 @@ sa_ts_query_next_match sa_ts_query_match_capture sa_ts_tree_edit
 sa_ts_parse_incremental|}
   then Dyn_loader_asm.emit_dl_streq e;
   if dynamic
-     && exists_names (fun n -> declared n && not (defined n)) {|sa_keyring_available sa_keyring_set sa_keyring_get sa_keyring_remove|}
+     && exists_undef {|sa_keyring_available sa_keyring_set sa_keyring_get sa_keyring_remove|}
   then Dyn_loader_asm.emit_keyring_dynamic e;
   if dynamic
-     && exists_names (fun n -> declared n && not (defined n)) {|sa_std_quic_supported sa_std_http3_supported
+     && exists_undef {|sa_std_quic_supported sa_std_http3_supported
 sa_std_quic_capabilities_json sa_std_quic_endpoint_create
 sa_std_quic_endpoint_destroy sa_std_quic_client_connect
 sa_std_quic_server_listen sa_std_quic_server_poll
@@ -155331,7 +155479,7 @@ sa_std_quic_conn_handshake_completed sa_std_quic_conn_close
 sa_std_quic_stream_open sa_std_quic_stream_write sa_std_quic_stream_read|}
   then Dyn_loader_asm.emit_quic_dynamic e;
   if dynamic
-     && exists_names (fun n -> declared n && not (defined n)) {|sa_ts_available sa_ts_parser_new sa_ts_parser_free
+     && exists_undef {|sa_ts_available sa_ts_parser_new sa_ts_parser_free
 sa_ts_parser_set_language sa_ts_parse sa_ts_tree_free sa_ts_tree_root
 sa_ts_tree_sexp sa_ts_node_free sa_ts_node_type sa_ts_node_text
 sa_ts_node_byte_range sa_ts_node_child_count
@@ -155344,7 +155492,7 @@ sa_ts_query_cursor_new sa_ts_query_cursor_free sa_ts_query_exec
 sa_ts_query_next_match sa_ts_query_match_capture sa_ts_tree_edit
 sa_ts_parse_incremental|}
   then Dyn_loader_asm.emit_ts_dynamic e;
-  if exists_names (fun n -> declared n && not (defined n)) {|sa_bcrypt_hash sa_bcrypt_verify sa_std_ssh_auth_keyfile
+  if exists_undef {|sa_bcrypt_hash sa_bcrypt_verify sa_std_ssh_auth_keyfile
 sa_keyring_available sa_keyring_set sa_keyring_get sa_keyring_remove|}
   then begin
     e "# ---- bcrypt native EksBlowfish + keyring unsupported ----";
@@ -156217,7 +156365,7 @@ sa_keyring_available sa_keyring_set sa_keyring_get sa_keyring_remove|}
     e "    xor eax, eax";
     e "    ret"
   end;
-  if exists_names (fun n -> declared n && not (defined n)) {|sa_pg_connect sa_pg_close sa_pg_exec sa_pg_prepare sa_pg_execute|}
+  if exists_undef {|sa_pg_connect sa_pg_close sa_pg_exec sa_pg_prepare sa_pg_execute|}
   then begin
     e "    # === sa_pg ASM bounded wire v3 client ===";
     e "    # conn struct 1024B x4, fields 32/conn, rows 128x16, arena/msg 64K/conn";
@@ -160313,7 +160461,7 @@ sa_keyring_available sa_keyring_set sa_keyring_get sa_keyring_remove|}
     e "    pop r12";
     e "    ret";
   end;
-  if exists_names (fun n -> declared n && not (defined n)) {|sa_pg_connect sa_pg_close sa_pg_exec sa_pg_prepare sa_pg_execute|}
+  if exists_undef {|sa_pg_connect sa_pg_close sa_pg_exec sa_pg_prepare sa_pg_execute|}
   then begin
     e "    # .Lpg_stmt_of: rdi handle -> rax stmt or 0";
     e ".Lpg_stmt_of:";
@@ -161010,7 +161158,7 @@ sa_keyring_available sa_keyring_set sa_keyring_get sa_keyring_remove|}
     e "    pop r12";
     e "    ret";
   end;
-  if exists_names (fun n -> declared n && not (defined n)) {|sa_mysql_connect sa_mysql_query sa_mysql_prepare sa_mysql_stmt_execute|}
+  if exists_undef {|sa_mysql_connect sa_mysql_query sa_mysql_prepare sa_mysql_stmt_execute|}
   then begin
     e "    # .Lmy_conn_of: rdi handle -> rax conn or 0";
     e ".Lmy_conn_of:";
@@ -165407,7 +165555,11 @@ sa_keyring_available sa_keyring_set sa_keyring_get sa_keyring_remove|}
      once -- the old List.mem over ~1100 builtin names per extern
      sig made this O(externs * builtins) fixed cost per chunk
      (komodo backend profile, 64479) *)
-  if mode <> Runtime then begin
+  if mode <> Runtime
+     && List.exists
+          (fun fsig -> is_extern fsig && not (defined fsig.fname))
+          m.sigs
+  then begin
     let builtin_set = Lazy.force builtin_extern_set in
     List.iter
       (fun fsig ->
