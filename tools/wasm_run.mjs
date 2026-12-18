@@ -298,6 +298,8 @@ const envTarget = {
     // return 0 on a valid handle regardless of sink errors.
     sa_io_write(h, ptr, len, out) {
       const blen = BigInt.asIntN(63, BigInt(len));
+      if (blen > 0n && BigInt(ptr) === 0n)
+        throw new Error("sa_io_write null buf");
       const data = blen <= 0n ? Buffer.alloc(0)
         : memBytes(ptr, blen);
       const hh = BigInt.asIntN(63, BigInt(h));
@@ -311,6 +313,8 @@ const envTarget = {
     },
     sa_io_write_all(h, ptr, len) {
       const blen = BigInt.asIntN(63, BigInt(len));
+      if (blen > 0n && BigInt(ptr) === 0n)
+        throw new Error("sa_io_write null buf");
       const data = blen <= 0n ? Buffer.alloc(0)
         : memBytes(ptr, blen);
       const hh = BigInt.asIntN(63, BigInt(h));
@@ -320,6 +324,66 @@ const envTarget = {
         else process.stdout.write(data);
       } catch { /* as sa_io_write */ }
       return 0n;
+    },
+    // io_writev family (unit 71b; interp segment walk).
+    // writev_all(h, base, count, stride): h outside 1..3 or
+    // stride<16 returns 2 before any read; each segment is
+    // {ptr, len} at base+i*stride (len i63, len<=0 empty),
+    // written in order to stdout (h=2) / stderr (h=3);
+    // h=1 segments are read then dropped (interp has no
+    // h=1 arm). Bad segment ptr/len throws (crash mirror).
+    // writev_pairs(h, base, base_len, pairs, count): h
+    // outside 1..3 returns 6; base read first, then each
+    // {lo, hi} u64 pair clamped lo=max(0,lo),
+    // hi=min(base_len,hi), lo<hi slice written (h=1
+    // dropped); any read fault returns 6, earlier slices
+    // already written stay written.
+    sa_io_writev_all(h, base, count, stride) {
+      const hh = BigInt.asIntN(63, BigInt(h));
+      const st = BigInt.asIntN(63, BigInt(stride));
+      if (hh < 1n || hh > 3n || st < 16n) return 2n;
+      const n = BigInt.asIntN(63, BigInt(count));
+      if (n > 0n && BigInt(base) === 0n)
+        throw new Error("sa_io_writev_all null base");
+      for (let i = 0n; i < n; i++) {
+        const off = Number(BigInt(base) + i * st);
+        const len2 = BigInt.asIntN(63, loadU64(off + 8));
+        const pv = loadU64(off);
+        if (len2 > 0n && pv === 0n)
+          throw new Error("sa_io_writev_all null segment");
+        const data = len2 <= 0n ? Buffer.alloc(0)
+          : memBytes(pv, len2);
+        if (hh === 2n) process.stdout.write(data);
+        else if (hh === 3n) process.stderr.write(data);
+      }
+      return 0n;
+    },
+    sa_io_writev_pairs(h, base, baseLen, pairs, count) {
+      const hh = BigInt.asIntN(63, BigInt(h));
+      if (hh < 1n || hh > 3n) return 6n;
+      try {
+        const blen = BigInt.asIntN(63, BigInt(baseLen));
+        if (blen > 0n && BigInt(base) === 0n)
+          throw new Error("sa_io_writev_pairs null base");
+        const data = blen <= 0n ? Buffer.alloc(0)
+          : memBytes(base, blen);
+        const n = BigInt.asIntN(63, BigInt(count));
+        if (n > 0n && BigInt(pairs) === 0n)
+          throw new Error("sa_io_writev_pairs null pairs");
+        for (let i = 0n; i < n; i++) {
+          const off = Number(BigInt(pairs) + i * 16n);
+          let lo = BigInt.asIntN(63, loadU64(off));
+          let hi = BigInt.asIntN(63, loadU64(off + 8));
+          if (lo < 0n) lo = 0n;
+          if (hi > blen) hi = blen;
+          if (lo < hi) {
+            const slice = data.subarray(Number(lo), Number(hi));
+            if (hh === 2n) process.stdout.write(slice);
+            else if (hh === 3n) process.stderr.write(slice);
+          }
+        }
+        return 0n;
+      } catch { return 6n; }
     },
     sa_modstate_get_u64: (k) => modstate.get(k) ?? 0n,
     sa_modstate_set_u64(k, v) { modstate.set(k, v); return 0n; },

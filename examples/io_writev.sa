@@ -1,0 +1,142 @@
+// io_writev family (unit 71b): writev_all segment walk
+// {ptr,len} stride>=16, h=1 read-then-dropped;
+// writev_pairs clamped {lo,hi} slices, bad h/fault -> 6.
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_io_writev_all(h: u64, base: ptr, count: u64, stride: u64) -> i32
+@extern sa_io_writev_pairs(h: u64, base: ptr, base_len: u64, pairs: ptr, count: u64) -> i32
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_ENTRY:
+    cnt = 0
+    neg1 = sub 0, 1
+    neg5 = sub 0, 5
+    buf = alloc 16
+    seg = alloc 96
+    prs = alloc 96
+    nullp = 0 as ptr
+    store buf+0, 97 as u8
+    store buf+1, 98 as u8
+    store buf+2, 99 as u8
+    store buf+3, 100 as u8
+    store buf+4, 101 as u8
+    store buf+5, 102 as u8
+    store buf+6, 103 as u8
+    store buf+7, 104 as u8
+    store buf+8, 105 as u8
+    store buf+9, 106 as u8
+    store buf+10, 10 as u8
+    p3 = ptr_add buf, 3
+    p10 = ptr_add buf, 10
+    store seg+0, buf as ptr
+    store seg+8, 3 as u64
+    store seg+16, p3 as ptr
+    store seg+24, 0 as u64
+    store seg+32, p3 as ptr
+    store seg+40, 4 as u64
+    store seg+48, p10 as ptr
+    store seg+56, 1 as u64
+    r = call @sa_io_writev_all(0, seg, 4, 16)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    r = call @sa_io_writev_all(4, seg, 4, 16)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    r = call @sa_io_writev_all(neg1, seg, 4, 16)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    r = call @sa_io_writev_all(2, seg, 4, 15)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    r = call @sa_io_writev_all(2, seg, 4, neg1)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    r = call @sa_io_writev_all(2, seg, 0, 16)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_io_writev_all(2, seg, neg5, 16)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_io_writev_all(1, seg, 4, 16)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_io_writev_all(2, seg, 4, 16)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_io_writev_all(3, seg, 1, 16)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    seg2 = alloc 64
+    store seg2+0, buf as ptr
+    store seg2+8, 2 as u64
+    store seg2+16, 999 as u64
+    p24 = ptr_add seg2, 24
+    store p24+0, p10 as ptr
+    store p24+8, 1 as u64
+    r = call @sa_io_writev_all(2, seg2, 2, 24)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    store prs+0, 0 as i64
+    store prs+8, 3 as i64
+    store prs+16, 3 as i64
+    store prs+24, 3 as i64
+    store prs+32, 5 as i64
+    store prs+40, 99 as i64
+    store prs+48, neg5 as i64
+    store prs+56, 2 as i64
+    store prs+64, 8 as i64
+    store prs+72, 5 as i64
+    r = call @sa_io_writev_pairs(0, buf, 11, prs, 5)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    r = call @sa_io_writev_pairs(4, buf, 11, prs, 5)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    r = call @sa_io_writev_pairs(1, buf, 11, prs, 5)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_io_writev_pairs(2, buf, 11, prs, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_io_writev_pairs(2, buf, 11, prs, neg5)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_io_writev_pairs(2, buf, 11, prs, 5)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_io_writev_pairs(3, buf, 11, prs, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_io_writev_pairs(2, buf, 11, nullp, 1)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    r = call @sa_io_writev_pairs(2, nullp, 5, prs, 0)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    store prs+0, 0 as i64
+    store prs+8, 0 as i64
+    r = call @sa_io_writev_pairs(2, nullp, 0, prs, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_io_writev_pairs(2, buf, neg5, prs, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !p24
+    done = eq cnt, 22
+    br done -> L_OK, L_ERR
+L_OK:
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
