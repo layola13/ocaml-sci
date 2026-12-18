@@ -1075,6 +1075,265 @@ exec 报错 1 且 out 槽清零。ASM 描述符于 scratch
 parser scratch 262144 扩至 1048576，既有布局不动；
 op 18/19 在通用/JOIN WHERE 求值映射为 IN 列表
 op 10/11 over 物化结果格，
+sqlite UNION / UNION ALL 最小形（单元 71，interp 与 ASM
+同语义，丑小鸭自定方向）：SELECT [DISTINCT] *|普通项
+（至多 8 项，限定须指分支表）FROM t [WHERE 至多 32
+条件] UNION [ALL] SELECT [DISTINCT] *|普通项 FROM u
+[WHERE] [ORDER BY 至多 32 键] [LIMIT n [OFFSET m]]，
+两分支均为 plain SELECT（DISTINCT 分支支持，分支内先
+去重；JOIN/聚合/GROUP BY/HAVING 分支、分支
+ORDER BY/LIMIT 界外报错 1；WHERE 内 IN 子查询照旧）。
+列数须一致（不一致报错 1，prepare 亦然）、列名取左
+分支（别名或裸列名，* 取左表列名）、类型不强制转换。
+UNION ALL 左行后右行保留重复；UNION 整行去重（口径同
+DISTINCT：NULL/NaN 一值、int/real 数值等值、text/blob
+异类不等），代表行取末次出现（2 UNION 2.0 出 real
+2.0），去重后按全部结果列 SQLite 类型序升序
+（NULL/NaN 首）——与 python sqlite3 实测一致（其
+UNION 经排序器出序、代表行亦末次）。复合 ORDER BY
+键指左结果列名（别名/裸名、非限定、同名取首个匹配，
+序数/限定/未知列报错 1），其后 LIMIT/OFFSET 同既有
+（? 须绑非负整数）；? 参数按书写序跨两分支与复合
+LIMIT 绑定，未绑定为 NULL。复合结果界 64 行（去重
+后、ORDER BY/LIMIT 前，LIMIT 不救界；两分支各受表界
+32 约束故恰界 32+32 可达、超界结构上不可达，界在
+代码中实查）。三条复合、INTERSECT、EXCEPT、UNION
+DISTINCT、INSERT..SELECT 带 UNION 均报错 1 且 out 槽
+清零、不造行（INSERT 目标表不动）；query_json/exec/
+prepare+bind+step_json/sqlite3_prepare/step 全路径同
+既有（prepare 只校验引用/列数/复合键名，不查行界）。
+ASM 左分支先物化入 scratch+1048576 union 区（行
+stride 384 至多 64、左列名、复合键 idx/desc），再
+重置 parser 状态（保 cur/end/params/mode/binds/
+cursor，init 状态抽为 .Lsq_init_state 子程序）解析右
+分支，parser scratch 1048576 扩至 2097152，既有布局
+不动。偏离 python sqlite3 处（均为明记界外）：聚合/
+JOIN/GROUP BY 分支、复合 ORDER BY 序数、INTERSECT/
+EXCEPT/三复合、INSERT..SELECT..UNION 在 SQLite 合法
+而本引擎报错 1；无列亲和为既有偏离（测试用无类型
+列对照，NaN/blob 期望手工注明），
+sqlite 事务 BEGIN/COMMIT/ROLLBACK 最小形（单元 72，
+interp 与 ASM 同语义）：BEGIN [TRANSACTION]、
+COMMIT [TRANSACTION]、END [TRANSACTION]、
+ROLLBACK [TRANSACTION]（大小写不敏感、尾分号/空白
+同既有语句口径）。单 db 事务：BEGIN 时对该 db
+四表全量快照（表名/列/行/格值深拷贝），ROLLBACK
+恢复快照并结束事务，COMMIT/END 丢弃快照并结束；
+事务内 INSERT/UPDATE/DELETE/CREATE/DROP 均可回滚
+（新建表回滚后消失、被 DROP 表恢复含行）。嵌套
+BEGIN 报错 1 且事务状态不变，未配对 COMMIT/END/
+ROLLBACK 报错 1，报错后 out 槽清零（既有路径口径）；
+事务内语句失败不自动回滚、不结束事务，后续语句
+照常、仍可 COMMIT/ROLLBACK（SQLite 默认口径，
+python sqlite3 isolation_level=None 手工对照一致）。
+close 时未提交事务：回滚快照后关闭（同 SQLite
+close 回滚；句柄失效、重开为空 db，口径同既有）。
+路径面：exec 成功 0；query_json 对事务语句报错 1
+且 out 槽清零（非 SELECT 同既有）；prepare
+（门面与 sqlite3_prepare）只校验形、不查事务状态、
+不立即生效，step/step_json 执行时生效（成功
+DONE/ready=0，状态错误报错 1 且槽清零），reset 后
+再 step 按当时事务状态重执行。多 db 独立：各自
+快照与状态互不影响。界外形报错 1 且槽清零：事务
+语句带 ? 参数或尾随垃圾、BEGIN DEFERRED/
+IMMEDIATE/EXCLUSIVE、SAVEPOINT/RELEASE/
+ROLLBACK TO（SQLite 合法而本引擎界外，明记偏离）。
+ASM 快照新区 sa_sqlite_txn_snap 16 槽 x 65536
+（每 db 整槽拷贝）+ sa_sqlite_txn_active 16 qword，
+追加于 .bss 末尾（json buf 之后），既有符号偏移
+不动；open/close 清对应活动标志，
+sqlite 索引最小形（单元 73，interp 与 ASM 同语义）：
+CREATE [UNIQUE] INDEX [IF NOT EXISTS] name ON
+t(col[, ...]) 与 DROP INDEX [IF EXISTS] name（名
+≤15B、大小写不敏感同既有）。每 db 至多 8 个索引、
+每索引 1–8 列且列不重复（恰界可达、超界报错 1）。
+登记校验：ON 表不存在报错 1（IF NOT EXISTS 且同名
+索引已存在时亦然，同 python sqlite3 实测）；同名
+索引已存在时无 IF NOT EXISTS 报错 1，有则静默成功
+且不校验列清单/唯一性/界、不改既有登记（同
+SQLite）；索引名与任一表名重名报错 1（IF NOT
+EXISTS 不豁免）；未知列报错 1；对已有数据建
+UNIQUE 索引时现存重复报错 1 且不登记（整形原子）。
+CREATE TABLE 与既有索引重名亦报错 1（IF NOT
+EXISTS 不豁免，同 SQLite）。DROP INDEX 不存在且
+无 IF EXISTS 报错 1，有则静默成功；DROP TABLE
+连带删其全部索引，其后同名索引可重建（DROP
+TABLE IF EXISTS 指索引名时静默成功、无 IF EXISTS
+报错 1，同 SQLite）。UNIQUE 唯一性强制于 INSERT
+（单行/多行/列清单/INSERT..SELECT）与 UPDATE：
+冲突报错 1 且整批原子（表不变；行界 FULL 13 先于
+唯一性判定，同既有插入序）；任一索引列为 NULL
+或 NaN 的行互不冲突（多 NULL/NaN 允许，NaN 同
+既有 nullish 口径、SQLite 绑定 NaN 亦转 NULL）；
+非 NULL 等值同既有等值（int/real 数值等值、
+text/blob 同类字节、异类不等）。UPDATE 自冲突
+（改成自身原值）不冲突，改到与他行冲突或多行
+改成同值整批报错不变。非 UNIQUE 索引仅登记、
+不强制、不改变任何查询结果语义；索引不做查询
+加速/计划选择（诚实有界明记）。事务快照含索引
+登记：事务内建/删索引、DROP TABLE 连带删索引
+均随 ROLLBACK 全恢复、COMMIT 生效，close 未提交
+回滚同单元 72。路径面：exec 成功 0；query_json
+对 CREATE/DROP INDEX 报错 1 且 out 槽清零、不
+生效；prepare（门面与 sqlite3_prepare）只校验形
+与引用（ON 表/列，IF NOT EXISTS 同名已存时跳过
+列校验），不查名冲突/界/现存重复、不生效，
+step/step_json 执行时生效（状态/冲突错误报错 1
+槽清零），reset 后按当时状态重执行。界外形报错
+1 槽清零：部分索引 WHERE、表达式索引、列排序
+方向 ASC/DESC、COLLATE、索引名缺失、ON 缺失、
+列清单空/重复/超 8 列、? 参数、尾随垃圾、双
+分号、CREATE UNIQUE TABLE、DROP UNIQUE INDEX。
+ASM 索引登记存各表槽尾部（行区后 12480 起 8 条
+128B 记录：live/unique/列数/名/列下标），随 db
+槽整槽快照入事务、open/close 整槽清零，既有
+符号偏移不动；全局 8 界跨四表计数，
+sqlite 列级/表级约束最小形（单元 74，interp 与 ASM
+同语义，丑小鸭自定方向）：CREATE TABLE 列定义为
+col [类型词...] [列约束...]，列约束只收 PRIMARY
+KEY [ASC|DESC]、UNIQUE、NOT NULL、NULL（NULL 为
+无操作且不撤销已声明的 NOT NULL，同 python
+sqlite3 实测），任意顺序、UNIQUE/NOT NULL/NULL
+重复声明合并；类型词须在列约束之前（约束后出现
+类型词报错 1，同 SQLite）。全部列之后可跟表级
+约束 PRIMARY KEY(col[ ASC|DESC][, ...]) 与
+UNIQUE(col[ ASC|DESC][, ...])（表约束须在全部
+列之后、其后不得再有列定义，同 SQLite；列清单
+1–8 列、重复列允许同 SQLite、未知列在执行时
+报错 1）。唯一性复用单元 73 强制：列/表 PRIMARY
+KEY 与 UNIQUE 各成一个唯一集（同列 PK+UNIQUE
+为两集、表级重复声明各计一集），每表至多 8 个
+唯一集（PK 计一集，恰界可达、超界执行时报错
+1）；唯一集存表自身登记、不物化为索引，不占
+单元 73 的 8 索引界、不占索引名（sqlite_ 前缀
+不保留，用户可自建 sqlite_x 之类索引、DROP
+INDEX 不存在的该类名按不存在报错 1；与 SQLite
+保留 sqlite_ 前缀的偏离为既有口径，名长 ≤15B
+界照常、sqlite_autoindex_t_1 本身即超界），CREATE UNIQUE
+INDEX 与约束同列叠加允许、DROP INDEX 不解除
+约束，DROP TABLE 连带清约束、同名重建为新表
+定义。唯一冲突口径同单元 73：任一集列 NULL/
+NaN 的行互不冲突、非 NULL 等值同既有（int/
+real 数值、text/blob 同类字节），INSERT（单行/
+多行/列清单/INSERT..SELECT）与 UPDATE 整批
+原子、表不变，行界 FULL 13 先于约束判定。
+PK 的 NULL 口径取 SQLite 历史行为（明记非标准
+SQL）：非 rowid 别名 PK 不隐含 NOT NULL，允许多
+行 NULL（复合 PK 任一列 NULL 亦然），要禁 NULL
+须显式 NOT NULL。INTEGER PRIMARY KEY 为 rowid
+别名（界内支持）：单列 PK 且该列类型词恰为单个
+INTEGER（大小写不敏感）时成立，列级 PRIMARY
+KEY DESC 不成立、表级 PRIMARY KEY(col DESC)
+仍成立（同 SQLite 实测），INT/INTEGER ASC 等
+多词类型不成立。别名列 INSERT 时 NULL/NaN/
+缺省列/未绑定参数按行序自动赋值（现存与本批
+已处理行最大值 +1、无行时 1，删最大行后可复用
+最大值 +1，同 SQLite 非 AUTOINCREMENT 口径；
+本批 (NULL),(10),(NULL) 得 1,10,11），显式值须
+整数或整数值 real（2.0 存为整数 2），text/blob/
+非整数 real/Inf 报错 1 整批原子；显式 NOT NULL
+不阻止自动赋值（同 SQLite）。UPDATE 改别名列
+同值域校验（NULL/text/非整数 real 报错 1 整批
+不变，WHERE 不命中则不校验），不自动赋值。
+最大值已为 int64 上限时再自动赋值报错 1（SQLite
+随机取未用值，此为明记偏离）。NOT NULL 强制于
+INSERT（显式 NULL、列清单缺省列、参数绑定
+NULL/NaN/未绑定、INSERT..SELECT 源 NULL）与
+UPDATE（命中行改 NULL/NaN 报错整批不变、未
+命中不报错），多行整批原子。多个 PK（两列
+PK、列 PK+表 PK、两表 PK、同列 PRIMARY KEY
+重复声明）执行时报错 1 且不建表。事务快照含
+约束登记：事务内建/删带约束表随 ROLLBACK 全
+恢复、COMMIT 生效，约束冲突不自动回滚、不
+结束事务，close 未提交回滚同单元 72。路径面：
+exec 成功 0；query_json 对 CREATE TABLE 报错
+1 且 out 槽清零、不生效（非 SELECT 同既有）；
+prepare（门面与 sqlite3_prepare）只校验形，
+多 PK/表约束未知列/唯一集超界在 step 执行时
+报错 1 槽清零，INSERT/UPDATE 的约束冲突亦只
+在 step/step_json 执行时判定（prepare 不查
+绑定值），reset 后按当时状态与绑定重执行；
+CREATE TABLE IF NOT EXISTS 且表已存在时静默
+成功、不校验约束语义（多 PK/未知列/超界均
+跳过，同 SQLite），但界外形在解析时即报错、
+IF NOT EXISTS 不豁免。界外形报错 1 且槽清零、
+不造行：DEFAULT、CHECK（列/表）、FOREIGN KEY、
+REFERENCES、COLLATE、GENERATED、CONSTRAINT 名、
+ON CONFLICT 子句、AUTOINCREMENT、列约束后
+类型词、PRIMARY 无 KEY、NOT 无 NULL、表约束
+空列清单/超 8 列、表约束在列之前或列在其后、
+以 PRIMARY/UNIQUE/CHECK/FOREIGN/CONSTRAINT
+为列名、? 参数、尾随垃圾（WITHOUT ROWID/
+STRICT 亦然）。ASM 约束登记存各表槽尾部索引
+登记之后（+13504：notnull 位图、rowid 列、唯一
+集数、8 集 stride 80 的列下标），随 db 槽整槽
+快照入事务、建/删表清零，既有符号偏移不动；
+解析 staging 于 scratch+1600000，
+sqlite 算术表达式列最小形（单元 75，interp 与 ASM
+同语义，丑小鸭自定方向）：表达式为列（可限定，
+JOIN 两表歧义口径同单元 68、plain SELECT 限定须
+指本表、UPDATE/DELETE/INSERT..SELECT 内限定报错
+同既有 WHERE 规矩）/字面量（既有 value 形：整数、
+digits.digits 实数、'text'、NULL、TRUE、FALSE）/
+? 参数，与二元 + - * / %、一元负/正、括号；
+优先级一元 > * / % > + -，二元左结合。每表达式
+至多 32 节点、括号/一元嵌套深度至多 16、每语句
+（UNION 两分支各自）表达式节点池至多 512，超界
+报错 1。整数 literal 幅值至多 int64 max、实数
+literal 小数位至多 15（故 -9223372036854775808
+literal 形报错 1、SQLite 合法，明记偏离；min 值
+经运算/绑定可达）。SELECT 项可为表达式（单列项
+仍为普通列、单 literal/参数项为表达式项），可选
+AS 别名（裸别名仍报错）；无别名结果列名为表达式
+原文子串（同 python sqlite3，如 a + 1、(a+1)*2），
+长至多 255B、超界报错 1（有别名不受此界）；
+一元正单列（+a）塌缩为普通列项、列名为 a
+（python sqlite3 为 +a，明记偏离，双侧一致）。
+语义：任一操作数 NULL/NaN 出 NULL；text/blob 按
+SQLite 数值前缀转换（跳前导空白、可选符号、整数
+或带小数点/指数的实数前缀，无数字前缀为整数 0，
+如 '3x'+1=4、'x'+1=1、'3.5'+1=4.5、blob 同字节
+口径）；一元正为恒等不转换（+'3' 仍 text，同
+SQLite），一元负先转换再取负。int op int 保持
+整数：除法向零截断、% 余数符号随被除数、除零/
+模零出 NULL（real 亦然）、+ - * 与一元负溢出转
+real（同 SQLite，如 max+1 出 real）；任一 real 则
+real 运算；% 同 SQLite：两操作数截断为 int64
+（饱和）后取整数余数，任一 real 时结果为 real
+（如 5.5%2=1.0、5%0.5 出 NULL）。
+组合面：WHERE 比较条件左右均可表达式（op 同
+既有六种，含子查询内层 WHERE、JOIN/UPDATE/
+DELETE/INSERT..SELECT 的 WHERE）；IS/BETWEEN/
+IN/LIKE/GLOB 左侧仍只收单列、其值侧仍只收
+value，表达式形报错 1；条件首括号仍为既有
+WHERE 分组括号，故 (a+1)>2 报错 1（SQLite 合法，
+明记偏离，写 a+1>2）。ORDER BY 键可为表达式或
+SELECT 项别名（别名优先于同名列，同 SQLite；
+限定键仍为列），DISTINCT 与表达式项/别名/
+表达式键均可（DISTINCT 单列键仍须结果列同既有）；
+UNION 两分支项与 WHERE 可表达式，列名取左分支
+（别名或表达式原文），复合 ORDER BY 仍只收左
+结果列名/别名、表达式与序数报错 1；INSERT..
+SELECT 项可表达式（无别名、列不带限定）；
+UPDATE SET col=表达式，表达式按更新前行求值
+（多赋值互不见新值，同 SQLite），约束/唯一性
+判定照旧整批原子。聚合/GROUP BY/HAVING 与
+表达式项混用报错 1（聚合参数、GROUP BY 键、
+HAVING 仍只收单列/聚合形），JOIN ON 表达式、
+INSERT VALUES 表达式、ORDER BY 单独整数序数
+均报错 1。? 参数按书写序跨 SELECT 项、WHERE
+（含子查询）、ORDER BY、LIMIT/OFFSET 绑定，未
+绑定为 NULL 同既有。函数调用（聚合五形除外）、
+CASE、CAST、字符串拼接 ||、.5/5./指数/十六进
+制/blob literal 均界外报错 1。路径面：exec/
+query_json/prepare+bind+step_json/sqlite3_prepare
++step 同既有口径，坏形/未知列/歧义报错 1 且 out
+槽清零，prepare 只校验引用不求值。real 绝对值
+不小于 2^63 的 JSON 定点形双侧同逐位除法提取
+（低位为该算法结果、非数学精确展开）。ASM
+表达式节点池于 scratch+1700000（512 节点
+stride 128），
+既有布局不动，
 sys 文件内在函数与 sa_std_read.
 sa_std 声明 extern 已全覆盖；剩余工作为语料回归、边界加固与性能。
 
