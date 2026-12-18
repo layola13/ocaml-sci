@@ -1,0 +1,233 @@
+// env temp/set_current_dir (unit 74b): TMPDIR>TMP>TEMP>
+// /tmp pick chain, empty values skipped; chdir failure
+// -> 3. Env set/remove + chdir inside the program; both
+// routes run from the repo dir and end in /tmp.
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_env_set_var(&key: ptr, klen: u64, &val: ptr, vlen: u64) -> i32
+@extern sa_env_remove_var(&key: ptr, klen: u64) -> i32
+@extern sa_fmt_buffer_data(h: u64) -> ptr
+@extern sa_fmt_buffer_len(h: u64) -> u64
+@extern sa_fmt_buffer_free(h: u64) -> i32
+@extern sa_env_temp_dir() -> u64
+@extern sa_env_set_current_dir(&path: ptr, plen: u64) -> i32
+@extern sa_env_current_dir() -> u64
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@const C_TMPDIR_0 = utf8:"TMPDIR"
+@const C_TMP_1 = utf8:"TMP"
+@const C_TEMP_2 = utf8:"TEMP"
+@const C__tmp_3 = utf8:"/tmp"
+@const C__tmp_sa74temp_4 = utf8:"/tmp/sa74temp"
+@const C__tmp_sa74tmp_5 = utf8:"/tmp/sa74tmp"
+@const C__6 = utf8:""
+@const C__tmp_sa74tmpdir_7 = utf8:"/tmp/sa74tmpdir"
+@const C__nonexistent_sa74_dir_8 = utf8:"/nonexistent-sa74-dir"
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = ne v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@str_eq(p: ptr, n: i64, q: ptr, m: i64) -> i64:
+L_E:
+    same = eq n, m
+    br same -> L_INIT, L_NO
+L_NO:
+    !same
+    !p
+    !n
+    !q
+    !m
+    return 0
+L_INIT:
+    !same
+    i = 0
+    jmp L_LOOP
+L_LOOP:
+    done = sge i, n
+    br done -> L_YES, L_BODY
+L_BODY:
+    !done
+    pi = ptr_add p, i
+    qi = ptr_add q, i
+    a = load pi+0 as u8
+    b = load qi+0 as u8
+    !pi
+    !qi
+    eqab = eq a, b
+    !a
+    !b
+    br eqab -> L_NEXT, L_BAD
+L_NEXT:
+    !eqab
+    i2 = add i, 1
+    !i
+    i = i2
+    jmp L_LOOP
+L_BAD:
+    !eqab
+    !i
+    !p
+    !n
+    !q
+    !m
+    return 0
+L_YES:
+    !done
+    !i
+    !p
+    !n
+    !q
+    !m
+    return 1
+@main() -> i32:
+L_ENTRY:
+    cnt = 0
+    r = call @sa_env_remove_var(&C_TMPDIR_0, 6)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_env_remove_var(&C_TMP_1, 3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_env_remove_var(&C_TEMP_2, 4)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    h = call @sa_env_temp_dir()
+    c = sgt h, 0
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_len(h)
+    c = call @chk(r, 4)
+    cnt = add cnt, c
+    bp = call @sa_fmt_buffer_data(h)
+    c = call @str_eq(bp, 4, &C__tmp_3, 4)
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_env_set_var(&C_TEMP_2, 4, &C__tmp_sa74temp_4, 13)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    h = call @sa_env_temp_dir()
+    c = sgt h, 0
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_len(h)
+    c = call @chk(r, 13)
+    cnt = add cnt, c
+    bp = call @sa_fmt_buffer_data(h)
+    c = call @str_eq(bp, 13, &C__tmp_sa74temp_4, 13)
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_env_set_var(&C_TMP_1, 3, &C__tmp_sa74tmp_5, 12)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    h = call @sa_env_temp_dir()
+    c = sgt h, 0
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_len(h)
+    c = call @chk(r, 12)
+    cnt = add cnt, c
+    bp = call @sa_fmt_buffer_data(h)
+    c = call @str_eq(bp, 12, &C__tmp_sa74tmp_5, 12)
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_env_set_var(&C_TMPDIR_0, 6, &C__6, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    h = call @sa_env_temp_dir()
+    c = sgt h, 0
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_len(h)
+    c = call @chk(r, 12)
+    cnt = add cnt, c
+    bp = call @sa_fmt_buffer_data(h)
+    c = call @str_eq(bp, 12, &C__tmp_sa74tmp_5, 12)
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_env_set_var(&C_TMPDIR_0, 6, &C__tmp_sa74tmpdir_7, 15)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    h = call @sa_env_temp_dir()
+    c = sgt h, 0
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_len(h)
+    c = call @chk(r, 15)
+    cnt = add cnt, c
+    bp = call @sa_fmt_buffer_data(h)
+    c = call @str_eq(bp, 15, &C__tmp_sa74tmpdir_7, 15)
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_env_remove_var(&C_TMPDIR_0, 6)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_env_remove_var(&C_TMP_1, 3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_env_remove_var(&C_TEMP_2, 4)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    h = call @sa_env_temp_dir()
+    c = sgt h, 0
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_len(h)
+    c = call @chk(r, 4)
+    cnt = add cnt, c
+    bp = call @sa_fmt_buffer_data(h)
+    c = call @str_eq(bp, 4, &C__tmp_3, 4)
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_env_set_current_dir(&C__nonexistent_sa74_dir_8, 21)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    r = call @sa_env_set_current_dir(&C__nonexistent_sa74_dir_8, 0)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    r = call @sa_env_set_current_dir(&C__nonexistent_sa74_dir_8, -1)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    r = call @sa_env_set_current_dir(&C__tmp_3, 4)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    h = call @sa_env_current_dir()
+    c = sgt h, 0
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_len(h)
+    c = call @chk(r, 4)
+    cnt = add cnt, c
+    bp = call @sa_fmt_buffer_data(h)
+    c = call @str_eq(bp, 4, &C__tmp_3, 4)
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    done = eq cnt, 42
+    br done -> L_OK, L_ERR
+L_OK:
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1

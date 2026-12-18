@@ -192,6 +192,21 @@ const envTarget = {
       const v = process.env.HOME;
       return v === undefined ? 0n : fmtHandle(v);
     },
+    // env temp/set_current_dir (unit 74b; interp pick chain
+    // TMPDIR>TMP>TEMP>"/tmp", empty values skipped;
+    // Unix.chdir, any failure -> 3). len<=0 reads empty
+    // path (chdir "" fails -> 3, as interp).
+    sa_env_temp_dir() {
+      for (const k of ["TMPDIR", "TMP", "TEMP"]) {
+        const v = process.env[k];
+        if (v) return fmtHandle(v);
+      }
+      return fmtHandle("/tmp");
+    },
+    sa_env_set_current_dir(ptr, len) {
+      const path = Number(len) <= 0 ? "" : memStr(ptr, len);
+      try { process.chdir(path); return 0n; } catch { return 3n; }
+    },
     // env_xdg family (unit 59b; interp env_xdg_home/env_xdg_dirs):
     // result is an fmt handle (fmt_buffer_data/len/free read it,
     // same table as interp fmt_buffers). Non-empty XDG var wins
