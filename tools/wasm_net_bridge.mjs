@@ -4,10 +4,12 @@
 // up to the first rpc). Real sockets live in a worker thread; the
 // wasm main thread blocks in Atomics.wait while the worker does
 // async net I/O and answers over a SharedArrayBuffer (half-duplex
-// JSON, payloads base64, chunked at 1 MiB). The worker polls the
-// request flag on a 1 ms interval: Atomics.waitAsync does not wake
-// on notify under Node 24 workers (verified), and a blocking wait
-// would stall its socket events.
+// JSON, payloads base64, chunked at 1 MiB). The main thread wakes
+// the worker with postMessage after writing the request (unit 90:
+// the old 1 ms flag poll put a ~1.2 ms floor under every rpc);
+// a 50 ms interval remains as a lost-wake fallback.
+// Atomics.waitAsync does not wake on notify under Node 24 workers
+// (verified), and a blocking wait would stall its socket events.
 //
 // Blocking ops are capped (default 120 s, WASM_NET_TIMEOUT_MS)
 // where interp would block forever; on cap the bridge is torn
@@ -18,7 +20,7 @@ export const CHUNK = 1024 * 1024;
 export const BLOCK_CAP_MS = Number(process.env.WASM_NET_TIMEOUT_MS ?? 120000);
 
 const WORKER_SRC = `
-const { workerData } = require("node:worker_threads");
+const { workerData, parentPort } = require("node:worker_threads");
 const net = require("node:net");
 const dgram = require("node:dgram");
 const tls = require("node:tls");
@@ -1090,7 +1092,7 @@ async function handle(req) {
   }
 }
 let busy = false;
-setInterval(async () => {
+async function pump() {
   if (busy || Atomics.load(i32, 0) !== 1) return;
   busy = true;
   const len = Atomics.load(i32, 1);
@@ -1104,7 +1106,9 @@ setInterval(async () => {
   Atomics.store(i32, 0, 2);
   Atomics.notify(i32, 0);
   busy = false;
-}, 1);
+}
+parentPort.on("message", pump);
+setInterval(pump, 50);
 `;
 
 let bridge = null;
@@ -1132,6 +1136,7 @@ export function rpc(req, timeoutMs = BLOCK_CAP_MS) {
   Atomics.store(b.i32, 1, payload.length);
   Atomics.store(b.i32, 0, 1);
   Atomics.notify(b.i32, 0);
+  b.worker.postMessage(1);
   const deadline = Date.now() + timeoutMs + 10000;
   while (Atomics.load(b.i32, 0) !== 2) {
     Atomics.wait(b.i32, 0, 1, 250);
