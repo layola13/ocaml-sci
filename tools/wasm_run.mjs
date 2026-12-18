@@ -114,6 +114,7 @@ const hostMalloc = (n) => {
   return p;
 };
 const modstate = new Map();
+const tlCells = new Map(); // unit 71d thread_local cells
 const envXdgHome = (key, subdir) => {
   const v = process.env[key];
   if (v) return fmtHandle(v);
@@ -405,6 +406,26 @@ const envTarget = {
     },
     sa_mem_copy_nonoverlapping(dst, src, count) {
       return envTarget.sa_mem_copy(dst, src, count);
+    },
+    // thread_local family (unit 71d; interp tl_cells).
+    // supported(out): out null -> -22, else store u32 1
+    // and return 0. slot(key): per-key 8-byte zero cell,
+    // same key returns the same ptr, distinct keys
+    // distinct ptrs; contents persist across calls.
+    // Cells are hostAlloc'd (leaked, as interp blocks).
+    sa_thread_local_supported(out) {
+      if (BigInt(out) === 0n) return -22n;
+      storeU32(out, 1);
+      return 0n;
+    },
+    sa_thread_local_slot(key) {
+      const k = BigInt(key);
+      let p = tlCells.get(k);
+      if (p === undefined) {
+        p = hostAlloc(Buffer.alloc(8));
+        tlCells.set(k, p);
+      }
+      return p;
     },
     sa_modstate_get_u64: (k) => modstate.get(k) ?? 0n,
     sa_modstate_set_u64(k, v) { modstate.set(k, v); return 0n; },
