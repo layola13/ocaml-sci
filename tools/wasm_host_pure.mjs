@@ -1930,5 +1930,805 @@ export function makePureEnv(H) {
       return 8n;
     },
   });
+  // ---- toml parse + read layer (unit 52a; interp sa_toml_*) ----
+  // TOML v1.0 document model mirroring lib/interp.ml toml_*:
+  // kinds 1 string 2 int 3 float 4 bool 5 datetime(raw) 6 array
+  // 7 table; insertion-ordered tables; created 0 implicit /
+  // 1 dotted / 2 header / 3 inline. Byte strings ride as latin1.
+  // Codes: 0 ok, 1 bad arg / wrong kind, 2 bad handle, 3 absent.
+  const tmDocs = new Map();
+  let tmNextHandle = 1;
+  let tmErr = "";
+  const tmKey = (h) => Number(BigInt.asIntN(63, BigInt(h)));
+  const tmToInt = (v) => Number(BigInt.asIntN(63, BigInt(v)));
+  const tmRead = (ptr, len) => {
+    const n = tmToInt(len);
+    if (n <= 0) return "";
+    return memBytes(ptr, BigInt(n)).toString("latin1");
+  };
+  const tmOutStr = (outPtr, outLen, s) => {
+    storeU64(outPtr, hostAlloc(Buffer.from(s, "latin1")));
+    storeU64(outLen, BigInt(s.length));
+  };
+  const tmNewVal = (tk) => ({ tk, tb: false, ti: 0n, tf: 0, ts: "",
+    ta: [], ttab: [], aot: false, created: 0, header: false });
+  const tmNewTable = (created) => {
+    const v = tmNewVal(7); v.created = created; return v;
+  };
+  class TmFail extends Error {}
+  const tmParseDocument = (src) => {
+    const n = src.length;
+    let pos = 0;
+    const fail = (dup, msg) => {
+      let line = 1, col = 1;
+      for (let i = 0; i < Math.min(pos, n); i++) {
+        if (src[i] === "\n") { line++; col = 1; } else col++;
+      }
+      throw new TmFail(`toml: ${dup ? "duplicate key" : "syntax error"}`
+        + ` (${msg}) at line ${line}, col ${col}`);
+    };
+    const peek = () => (pos < n ? src[pos] : null);
+    const skipInlineWs = () => {
+      while (pos < n && (src[pos] === " " || src[pos] === "\t")) pos++;
+    };
+    const skipComment = () => {
+      if (peek() === "#")
+        while (pos < n && src[pos] !== "\n") pos++;
+    };
+    const skipTrivia = () => {
+      let go = true;
+      while (go && pos < n) {
+        const c = src[pos];
+        if (c === " " || c === "\t" || c === "\n" || c === "\r") pos++;
+        else if (c === "#") skipComment();
+        else go = false;
+      }
+    };
+    const expectEol = () => {
+      skipInlineWs(); skipComment();
+      if (pos < n) {
+        if (src[pos] === "\r") pos++;
+        if (pos < n && src[pos] === "\n") pos++;
+        else fail(false, "expected end of line");
+      }
+    };
+    const addUtf8 = (out, cp) => {
+      if (cp < 0x80) out.push(String.fromCharCode(cp));
+      else if (cp < 0x800) out.push(String.fromCharCode(
+        0xc0 | (cp >> 6), 0x80 | (cp & 0x3f)));
+      else if (cp < 0x10000) out.push(String.fromCharCode(
+        0xe0 | (cp >> 12), 0x80 | ((cp >> 6) & 0x3f),
+        0x80 | (cp & 0x3f)));
+      else out.push(String.fromCharCode(
+        0xf0 | (cp >> 18), 0x80 | ((cp >> 12) & 0x3f),
+        0x80 | ((cp >> 6) & 0x3f), 0x80 | (cp & 0x3f)));
+    };
+    const parseEscape = (out) => {
+      const c = peek();
+      if (c === null) fail(false, "dangling escape");
+      pos++;
+      switch (c) {
+        case "b": out.push("\b"); break;
+        case "t": out.push("\t"); break;
+        case "n": out.push("\n"); break;
+        case "f": out.push("\f"); break;
+        case "r": out.push("\r"); break;
+        case '"': out.push('"'); break;
+        case "\\": out.push("\\"); break;
+        case "e": out.push("\x1b"); break;
+        case "u": case "U": {
+          const digits = c === "u" ? 4 : 8;
+          if (pos + digits > n) fail(false, "short unicode escape");
+          const hex = src.slice(pos, pos + digits);
+          // OCaml int_of_string "0x..": underscores between digits ok
+          if (!/^[0-9a-fA-F](_?[0-9a-fA-F])*$/.test(hex))
+            fail(false, "bad unicode escape");
+          const cp = parseInt(hex.replaceAll("_", ""), 16);
+          pos += digits;
+          if (cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff))
+            fail(false, "invalid unicode scalar");
+          addUtf8(out, cp);
+          break;
+        }
+        default: fail(false, "unknown escape");
+      }
+    };
+    const startsWith = (s) => src.startsWith(s, pos);
+    const parseBasicString = (multiline) => {
+      const out = [];
+      if (multiline) {
+        if (peek() === "\r") pos++;
+        if (peek() === "\n") pos++;
+      }
+      let done = false;
+      while (!done) {
+        const c = peek();
+        if (c === null) fail(false, "unterminated string");
+        else if (multiline && startsWith('"""')) {
+          pos += 3;
+          let extra = 0;
+          while (extra < 2 && peek() === '"') {
+            out.push('"'); pos++; extra++;
+          }
+          done = true;
+        } else if (!multiline && c === '"') { pos++; done = true; }
+        else if (!multiline && c === "\n")
+          fail(false, "newline in string");
+        else if (c === "\\") {
+          pos++;
+          let trimmed = false;
+          if (multiline) {
+            let p = pos, sawWs = false;
+            while (p < n && (src[p] === " " || src[p] === "\t"
+                   || src[p] === "\n" || src[p] === "\r")) {
+              sawWs = true; p++;
+            }
+            if (sawWs) { pos = p; trimmed = true; }
+          }
+          if (!trimmed) parseEscape(out);
+        } else { out.push(c); pos++; }
+      }
+      return out.join("");
+    };
+    const parseLiteralString = (multiline) => {
+      const out = [];
+      if (multiline) {
+        if (peek() === "\r") pos++;
+        if (peek() === "\n") pos++;
+      }
+      let done = false;
+      while (!done) {
+        const c = peek();
+        if (c === null) fail(false, "unterminated literal string");
+        else if (multiline && startsWith("'''")) {
+          pos += 3;
+          let extra = 0;
+          while (extra < 2 && peek() === "'") {
+            out.push("'"); pos++; extra++;
+          }
+          done = true;
+        } else if (!multiline && c === "'") { pos++; done = true; }
+        else if (!multiline && c === "\n")
+          fail(false, "newline in literal string");
+        else { out.push(c); pos++; }
+      }
+      return out.join("");
+    };
+    const isBareKeyChar = (c) =>
+      (c >= "A" && c <= "Z") || (c >= "a" && c <= "z")
+      || (c >= "0" && c <= "9") || c === "_" || c === "-";
+    const parseKeySegment = () => {
+      skipInlineWs();
+      const c = peek();
+      if (c === null) fail(false, "expected key");
+      if (c === '"') { pos++; return parseBasicString(false); }
+      if (c === "'") { pos++; return parseLiteralString(false); }
+      const start = pos;
+      while (pos < n && isBareKeyChar(src[pos])) pos++;
+      if (pos === start) fail(false, "expected key");
+      return src.slice(start, pos);
+    };
+    const parseDottedKey = () => {
+      const segs = [];
+      let go = true;
+      while (go) {
+        segs.push(parseKeySegment());
+        skipInlineWs();
+        if (peek() === ".") pos++; else go = false;
+      }
+      return segs;
+    };
+    const findEntry = (table, key) => {
+      const e = table.ttab.find(([k]) => k === key);
+      return e ? e[1] : null;
+    };
+    const descend = (v) => {
+      if (v.tk === 7) {
+        if (v.created === 3)
+          fail(false, "cannot extend an inline table");
+        return v;
+      }
+      if (v.tk === 6 && v.aot) {
+        const last = v.ta[v.ta.length - 1];
+        if (last && last.tk === 7) return last;
+        fail(false, "empty array of tables");
+      }
+      fail(false, "key conflicts with an existing value");
+    };
+    const navigate = (root, segs, flavor) => {
+      let current = root;
+      for (const seg of segs) {
+        const entry = findEntry(current, seg);
+        if (entry) current = descend(entry);
+        else {
+          const t = tmNewTable(flavor);
+          current.ttab.push([seg, t]);
+          current = t;
+        }
+      }
+      return current;
+    };
+    const insertValue = (table, key, value) => {
+      if (findEntry(table, key)) fail(true, key);
+      table.ttab.push([key, value]);
+    };
+    const parseBareToken = () => {
+      const start = pos;
+      while (pos < n && !" \t\n\r,]}#".includes(src[pos])) pos++;
+      return src.slice(start, pos);
+    };
+    const isDigit = (c) => c >= "0" && c <= "9";
+    const looksLikeDatetime = (token) => {
+      const m = token.length;
+      return (m >= 5 && isDigit(token[0]) && isDigit(token[1])
+              && isDigit(token[2]) && isDigit(token[3])
+              && token[4] === "-")
+        || (m >= 5 && isDigit(token[0]) && isDigit(token[1])
+            && token[2] === ":");
+    };
+    const parseIntToken = (cleaned) => {
+      const m = cleaned.length;
+      if (m === 0) return null;
+      let i = 0, neg = false;
+      if (cleaned[0] === "+" || cleaned[0] === "-") {
+        neg = cleaned[0] === "-"; i = 1;
+      }
+      let base = 10n;
+      if (i + 1 < m && cleaned[i] === "0") {
+        if (cleaned[i + 1] === "x") { base = 16n; i += 2; }
+        else if (cleaned[i + 1] === "o") { base = 8n; i += 2; }
+        else if (cleaned[i + 1] === "b") { base = 2n; i += 2; }
+      }
+      if (i >= m) return null;
+      const limit = neg ? 0x8000000000000000n : 0x7fffffffffffffffn;
+      let acc = 0n;
+      for (; i < m; i++) {
+        const c = cleaned[i];
+        const d = isDigit(c) ? c.charCodeAt(0) - 48
+          : c >= "a" && c <= "f" ? c.charCodeAt(0) - 87
+          : c >= "A" && c <= "F" ? c.charCodeAt(0) - 55 : -1;
+        if (d < 0 || BigInt(d) >= base) return null;
+        if (acc > (limit - BigInt(d)) / base) return null;
+        acc = acc * base + BigInt(d);
+      }
+      return neg ? -acc : acc;
+    };
+    const parseFloatToken = (cleaned) => {
+      const m = cleaned.length;
+      let i = 0;
+      if (m > 0 && (cleaned[0] === "+" || cleaned[0] === "-")) i = 1;
+      const rest = cleaned.slice(i);
+      if (rest === "inf" || rest === "nan") {
+        const v = Number(cleaned.replace("inf", "Infinity")
+          .replace("nan", "NaN"));
+        return Number.isNaN(v) && rest !== "nan" ? null : v;
+      }
+      let digits = 0;
+      while (i < m && isDigit(cleaned[i])) { i++; digits++; }
+      let fracDigits = 0;
+      if (i < m && cleaned[i] === ".") {
+        i++;
+        while (i < m && isDigit(cleaned[i])) { i++; fracDigits++; }
+      }
+      if (digits === 0 && fracDigits === 0) return null;
+      if (i < m && (cleaned[i] === "e" || cleaned[i] === "E")) {
+        i++;
+        if (i < m && (cleaned[i] === "+" || cleaned[i] === "-")) i++;
+        let edigits = 0;
+        while (i < m && isDigit(cleaned[i])) { i++; edigits++; }
+        if (edigits === 0) i = -1;
+      }
+      if (i !== m) return null;
+      const v = Number(cleaned);
+      return Number.isNaN(v) ? null : v;
+    };
+    // strict scalar validation: 1 int 2 float 3 datetime 4 inf/nan
+    const validateScalar = (token) => {
+      const m = token.length;
+      const digitAt = (i) => i < m && isDigit(token[i]);
+      const num = (i, len) => {
+        if (i + len > m) return null;
+        let acc = 0;
+        for (let j = i; j < i + len; j++) {
+          if (!digitAt(j)) return null;
+          acc = acc * 10 + (token.charCodeAt(j) - 48);
+        }
+        return acc;
+      };
+      const digitsUs = (i, isDig) => {
+        let j = i, count = 0, prevDig = false;
+        for (;;) {
+          if (j < m && isDig(token[j])) { j++; count++; prevDig = true; }
+          else if (j < m && token[j] === "_" && prevDig
+                   && j + 1 < m && isDig(token[j + 1])) {
+            j++; prevDig = false;
+          } else return [count, j];
+        }
+      };
+      const validDate = (i) => {
+        const y = num(i, 4), mo = num(i + 5, 2), d = num(i + 8, 2);
+        if (y === null || mo === null || d === null
+            || i + 10 > m || token[i + 4] !== "-" || token[i + 7] !== "-"
+            || mo < 1 || mo > 12) return null;
+        const leap = y % 4 === 0 && (y % 100 !== 0 || y % 400 === 0);
+        const dim = mo === 2 ? (leap ? 29 : 28)
+          : [4, 6, 9, 11].includes(mo) ? 30 : 31;
+        return d >= 1 && d <= dim ? i + 10 : null;
+      };
+      const validTime = (i) => {
+        const h = num(i, 2), mi = num(i + 3, 2), sec = num(i + 6, 2);
+        if (h === null || mi === null || sec === null
+            || i + 8 > m || token[i + 2] !== ":" || token[i + 5] !== ":"
+            || h > 23 || mi > 59 || sec > 59) return null;
+        const j = i + 8;
+        if (j < m && token[j] === ".") {
+          let k = j + 1;
+          while (digitAt(k)) k++;
+          return k === j + 1 ? null : k;
+        }
+        return j;
+      };
+      let datetimeCat;
+      if (m >= 10 && digitAt(0) && !digitAt(4) && token[4] === "-") {
+        const j = validDate(0);
+        if (j === null) datetimeCat = 0;
+        else if (j === m) datetimeCat = 3;
+        else if (token[j] === "T" || token[j] === "t") {
+          const k = validTime(j + 1);
+          if (k === null) datetimeCat = 0;
+          else if (k === m) datetimeCat = 3;
+          else if ((token[k] === "Z" || token[k] === "z")
+                   && k + 1 === m) datetimeCat = 3;
+          else if (token[k] === "+" || token[k] === "-") {
+            const oh = num(k + 1, 2), om = num(k + 4, 2);
+            datetimeCat = oh !== null && om !== null && k + 6 === m
+              && token[k + 3] === ":" && oh <= 23 && om <= 59 ? 3 : 0;
+          } else datetimeCat = 0;
+        } else datetimeCat = 0;
+      } else if (m >= 8 && digitAt(0) && digitAt(1) && token[2] === ":") {
+        const k = validTime(0);
+        datetimeCat = k !== null && k === m ? 3 : 0;
+      } else datetimeCat = -1;
+      if (datetimeCat >= 0) return datetimeCat;
+      let i = 0, signed = false;
+      if (m > 0 && (token[0] === "+" || token[0] === "-")) {
+        signed = true; i = 1;
+      }
+      const rest = token.slice(i);
+      if (rest === "inf" || rest === "nan") return 4;
+      if (!signed && m >= 2 && token[0] === "0"
+          && (token[1] === "x" || token[1] === "o" || token[1] === "b")) {
+        const isDig = token[1] === "x"
+          ? (c) => isDigit(c) || (c >= "a" && c <= "f")
+              || (c >= "A" && c <= "F")
+          : token[1] === "o" ? (c) => c >= "0" && c <= "7"
+          : (c) => c === "0" || c === "1";
+        const [count, j] = digitsUs(2, isDig);
+        return count > 0 && j === m ? 1 : 0;
+      }
+      if (!digitAt(i)) return 0;
+      let intOk, j;
+      if (token[i] === "0") {
+        intOk = !digitAt(i + 1) && !(i + 1 < m && token[i + 1] === "_");
+        j = i + 1;
+      } else {
+        const [count, j2] = digitsUs(i, isDigit);
+        intOk = count > 0; j = j2;
+      }
+      if (!intOk) return 0;
+      let isFloat = false, ok = true;
+      if (j < m && token[j] === ".") {
+        isFloat = true;
+        const [count, k] = digitsUs(j + 1, isDigit);
+        if (count === 0) ok = false;
+        j = k;
+      }
+      if (ok && j < m && (token[j] === "e" || token[j] === "E")) {
+        isFloat = true;
+        let k = j + 1;
+        if (k < m && (token[k] === "+" || token[k] === "-")) k++;
+        const [count, k2] = digitsUs(k, isDigit);
+        if (count === 0) ok = false;
+        j = k2;
+      }
+      if (!ok || j !== m) return 0;
+      return isFloat ? 2 : 1;
+    };
+    const parseScalarToken = (token) => {
+      if (token === "true" || token === "false") {
+        const v = tmNewVal(4); v.tb = token === "true"; return v;
+      }
+      const cat = validateScalar(token);
+      if (cat === 0) fail(false, "unrecognized value");
+      if (cat === 3) {
+        const v = tmNewVal(5); v.ts = token; return v;
+      }
+      if (token.length > 128) fail(false, "unrecognized value");
+      const cleaned = token.replaceAll("_", "");
+      if (cat === 1) {
+        const iv = parseIntToken(cleaned);
+        if (iv === null) fail(false, "unrecognized value");
+        const v = tmNewVal(2); v.ti = iv; return v;
+      }
+      const fv = parseFloatToken(cleaned);
+      if (fv === null) fail(false, "unrecognized value");
+      const v = tmNewVal(3); v.tf = fv; return v;
+    };
+    const parseValue = () => {
+      skipInlineWs();
+      const c = peek();
+      if (c === null) fail(false, "expected value");
+      if (c === '"') {
+        let s;
+        if (startsWith('"""')) { pos += 3; s = parseBasicString(true); }
+        else { pos++; s = parseBasicString(false); }
+        const v = tmNewVal(1); v.ts = s; return v;
+      }
+      if (c === "'") {
+        let s;
+        if (startsWith("'''")) { pos += 3; s = parseLiteralString(true); }
+        else { pos++; s = parseLiteralString(false); }
+        const v = tmNewVal(1); v.ts = s; return v;
+      }
+      if (c === "[") {
+        pos++;
+        const items = [];
+        let go = true;
+        while (go) {
+          skipTrivia();
+          if (peek() === "]") { pos++; go = false; }
+          else {
+            items.push(parseValue());
+            skipTrivia();
+            if (peek() === ",") pos++;
+            else if (peek() === "]") { pos++; go = false; }
+            else fail(false, "expected ',' or ']' in array");
+          }
+        }
+        const v = tmNewVal(6); v.ta = items; return v;
+      }
+      if (c === "{") {
+        pos++;
+        const table = tmNewTable(3);
+        let go = true;
+        while (go) {
+          skipInlineWs();
+          if (peek() === "}") { pos++; go = false; }
+          else {
+            parseKeyvalInto(table);
+            skipInlineWs();
+            if (peek() === ",") pos++;
+            else if (peek() === "}") { pos++; go = false; }
+            else fail(false, "expected ',' or '}' in inline table");
+          }
+        }
+        return table;
+      }
+      const token = parseBareToken();
+      if (token === "") fail(false, "expected value");
+      // offset datetime with a space instead of 'T' (unvalidated join)
+      let joined = null;
+      if (looksLikeDatetime(token) && token.length >= 10
+          && peek() === " ") {
+        pos++;
+        const tailStart = pos;
+        while (pos < n && !" \t\n,]}#".includes(src[pos])) pos++;
+        const tail = src.slice(tailStart, pos);
+        if (tail.length >= 5 && isDigit(tail[0]) && isDigit(tail[1])
+            && tail[2] === ":")
+          joined = token + "T" + tail;
+        else pos = tailStart - 1;
+      }
+      if (joined !== null) {
+        const v = tmNewVal(5); v.ts = joined; return v;
+      }
+      return parseScalarToken(token);
+    };
+    const parseKeyvalInto = (table) => {
+      const segs = parseDottedKey();
+      skipInlineWs();
+      if (peek() !== "=") fail(false, "expected '='");
+      pos++;
+      const value = parseValue();
+      const parent = navigate(table, segs.slice(0, -1), 1);
+      insertValue(parent, segs[segs.length - 1], value);
+    };
+    const parseHeader = (root) => {
+      pos++;
+      let isArray = false;
+      if (peek() === "[") { isArray = true; pos++; }
+      const segs = parseDottedKey();
+      skipInlineWs();
+      if (peek() !== "]") fail(false, "expected ']'");
+      pos++;
+      if (isArray) {
+        if (peek() !== "]") fail(false, "expected ']]'");
+        pos++;
+      }
+      expectEol();
+      const parent = navigate(root, segs.slice(0, -1), 0);
+      const last = segs[segs.length - 1];
+      if (isArray) {
+        const entry = findEntry(parent, last);
+        if (entry) {
+          if (entry.tk !== 6 || !entry.aot)
+            fail(false, "array table conflicts with existing value");
+          const t = tmNewTable(2); t.header = true;
+          entry.ta.push(t);
+          return t;
+        }
+        const t = tmNewTable(2); t.header = true;
+        const arr = tmNewVal(6); arr.aot = true; arr.ta = [t];
+        insertValue(parent, last, arr);
+        return t;
+      }
+      const entry = findEntry(parent, last);
+      if (entry) {
+        if (entry.tk !== 7)
+          fail(false, "table header conflicts with existing value");
+        if (entry.created !== 0 || entry.header) fail(true, last);
+        entry.created = 2; entry.header = true;
+        return entry;
+      }
+      const t = tmNewTable(2); t.header = true;
+      insertValue(parent, last, t);
+      return t;
+    };
+    try {
+      const root = tmNewTable(2);
+      root.header = true;
+      let current = root;
+      for (;;) {
+        skipTrivia();
+        if (pos >= n) break;
+        if (peek() === "[") current = parseHeader(root);
+        else { parseKeyvalInto(current); expectEol(); }
+      }
+      return { root };
+    } catch (e) {
+      if (e instanceof TmFail) return { error: e.message };
+      throw e;
+    }
+  };
+  const tmSplitPath = (path) => {
+    const n = path.length, segs = [];
+    let i = 0;
+    while (i < n) {
+      if (path[i] === ".") i++;
+      else if (path[i] === '"' || path[i] === "'") {
+        const quote = path[i], start = i + 1;
+        let j = start;
+        while (j < n && path[j] !== quote) j++;
+        segs.push(path.slice(start, j));
+        i = j < n ? j + 1 : j;
+      } else {
+        const start = i;
+        while (i < n && path[i] !== ".") i++;
+        segs.push(path.slice(start, i));
+      }
+    }
+    return segs;
+  };
+  const tmParseIndex = (seg) => {
+    const n = seg.length;
+    let i = 0;
+    if (n > 0 && seg[0] === "+") i = 1;
+    if (i >= n) return null;
+    let acc = 0n;
+    for (; i < n; i++) {
+      const c = seg[i];
+      if (c < "0" || c > "9") return null;
+      const d = BigInt(c.charCodeAt(0) - 48);
+      if (acc > (9223372036854775807n - d) / 10n) return null;
+      acc = acc * 10n + d;
+    }
+    return acc;
+  };
+  const tmResolve = (root, path) => {
+    const segs = tmSplitPath(path);
+    if (segs.length === 0) return null;
+    let currentTable = root, current = null;
+    for (const seg of segs) {
+      if (currentTable) {
+        const e = currentTable.ttab.find(([k]) => k === seg);
+        if (!e) return null;
+        current = e[1];
+      } else if (current && current.tk === 6) {
+        const idx = tmParseIndex(seg);
+        if (idx === null || idx < 0n
+            || idx >= BigInt(current.ta.length)) return null;
+        current = current.ta[Number(idx)];
+      } else return null;
+      currentTable = current.tk === 7 ? current : null;
+    }
+    return current;
+  };
+  const tmRegister = (root) => {
+    const h = tmNextHandle++;
+    tmDocs.set(h, { root, ser: "" });
+    return BigInt(h);
+  };
+  // read-side prologue shared shape: doc or error code, path or null
+  const tmDocPath = (h, pathPtr, pathLen) => {
+    const doc = tmDocs.get(tmKey(h));
+    if (!doc) return { code: 2n };
+    if (tmToInt(pathLen) > 0 && pathPtr === 0n) return { code: 1n };
+    try {
+      return { doc, path: tmRead(pathPtr, pathLen) };
+    } catch { return { code: 1n }; }
+  };
+  Object.assign(env, {
+    sa_toml_parse(ptr, len) {
+      tmErr = "";
+      const n = tmToInt(len);
+      if ((n > 0 && ptr === 0n) || n < 0) {
+        tmErr = "toml: invalid argument (null bytes)";
+        return 0n;
+      }
+      try {
+        const r = tmParseDocument(tmRead(ptr, len));
+        if (r.error) { tmErr = r.error; return 0n; }
+        return tmRegister(r.root);
+      } catch { return 0n; }
+    },
+    sa_toml_new() {
+      const root = tmNewTable(2);
+      root.header = true;
+      return tmRegister(root);
+    },
+    sa_toml_free(h) {
+      return tmDocs.delete(tmKey(h)) ? 0n : 2n;
+    },
+    sa_toml_last_error(outPtr, outLen) {
+      if (outPtr === 0n || outLen === 0n) return 1n;
+      if (tmErr === "") {
+        storeU64(outPtr, 0n);
+        storeU64(outLen, 0n);
+        return 3n;
+      }
+      tmOutStr(outPtr, outLen, tmErr);
+      return 0n;
+    },
+    sa_toml_kind(h, pathPtr, pathLen, out) {
+      if (out === 0n) return 1n;
+      storeU32(out, 0);
+      const r = tmDocPath(h, pathPtr, pathLen);
+      if (r.code) return r.code;
+      if (r.path === "") { storeU32(out, 7); return 0n; }
+      const v = tmResolve(r.doc.root, r.path);
+      if (!v) return 3n;
+      storeU32(out, v.tk);
+      return 0n;
+    },
+    sa_toml_get_string(h, p, pl, outPtr, outLen) {
+      return tmGetString(1, h, p, pl, outPtr, outLen);
+    },
+    sa_toml_get_datetime(h, p, pl, outPtr, outLen) {
+      return tmGetString(5, h, p, pl, outPtr, outLen);
+    },
+    sa_toml_get_i64(h, p, pl, out) {
+      if (out === 0n) return 1n;
+      storeU64(out, 0n);
+      const r = tmDocPath(h, p, pl);
+      if (r.code) return r.code;
+      const v = tmResolve(r.doc.root, r.path);
+      if (!v) return 3n;
+      if (v.tk !== 2) return 1n;
+      storeU64(out, v.ti);
+      return 0n;
+    },
+    sa_toml_get_f64(h, p, pl, out) {
+      if (out === 0n) return 1n;
+      const zero = Buffer.alloc(8);
+      writeMem(out, zero);
+      const r = tmDocPath(h, p, pl);
+      if (r.code) return r.code;
+      const v = tmResolve(r.doc.root, r.path);
+      if (!v) return 3n;
+      if (v.tk !== 3) return 1n;
+      const buf = Buffer.alloc(8);
+      buf.writeDoubleLE(v.tf);
+      writeMem(out, buf);
+      return 0n;
+    },
+    sa_toml_get_bool(h, p, pl, out) {
+      if (out === 0n) return 1n;
+      storeU32(out, 0);
+      const r = tmDocPath(h, p, pl);
+      if (r.code) return r.code;
+      const v = tmResolve(r.doc.root, r.path);
+      if (!v) return 3n;
+      if (v.tk !== 4) return 1n;
+      storeU32(out, v.tb ? 1 : 0);
+      return 0n;
+    },
+    sa_toml_array_len(h, p, pl, out) {
+      if (out === 0n) return 1n;
+      storeU64(out, 0n);
+      const r = tmDocPath(h, p, pl);
+      if (r.code) return r.code;
+      const v = tmResolve(r.doc.root, r.path);
+      if (!v) return 3n;
+      if (v.tk !== 6) return 1n;
+      storeU64(out, BigInt(v.ta.length));
+      return 0n;
+    },
+    sa_toml_table_len(h, p, pl, out) {
+      if (out === 0n) return 1n;
+      storeU64(out, 0n);
+      const r = tmDocPath(h, p, pl);
+      if (r.code) return r.code;
+      if (r.path === "") {
+        storeU64(out, BigInt(r.doc.root.ttab.length));
+        return 0n;
+      }
+      const v = tmResolve(r.doc.root, r.path);
+      if (!v) return 3n;
+      if (v.tk !== 7) return 1n;
+      storeU64(out, BigInt(v.ttab.length));
+      return 0n;
+    },
+    sa_toml_array_get_string(h, p, pl, idx, outPtr, outLen) {
+      if (outPtr === 0n || outLen === 0n) return 1n;
+      storeU64(outPtr, 0n);
+      storeU64(outLen, 0n);
+      const r = tmDocPath(h, p, pl);
+      if (r.code) return r.code;
+      const v = tmResolve(r.doc.root, r.path);
+      if (!v) return 3n;
+      if (v.tk !== 6) return 1n;
+      const i = BigInt(idx);
+      if (i < 0n || i >= BigInt(v.ta.length)) return 3n;
+      const item = v.ta[Number(i)];
+      if (item.tk !== 1) return 1n;
+      tmOutStr(outPtr, outLen, item.ts);
+      return 0n;
+    },
+    sa_toml_array_get_i64(h, p, pl, idx, out) {
+      if (out === 0n) return 1n;
+      storeU64(out, 0n);
+      const r = tmDocPath(h, p, pl);
+      if (r.code) return r.code;
+      const v = tmResolve(r.doc.root, r.path);
+      if (!v) return 3n;
+      if (v.tk !== 6) return 1n;
+      const i = BigInt(idx);
+      if (i < 0n || i >= BigInt(v.ta.length)) return 3n;
+      const item = v.ta[Number(i)];
+      if (item.tk !== 2) return 1n;
+      storeU64(out, item.ti);
+      return 0n;
+    },
+    sa_toml_table_key_at(h, p, pl, idx, outPtr, outLen) {
+      if (outPtr === 0n || outLen === 0n) return 1n;
+      storeU64(outPtr, 0n);
+      storeU64(outLen, 0n);
+      const r = tmDocPath(h, p, pl);
+      if (r.code) return r.code;
+      let table = null;
+      if (r.path === "") table = r.doc.root;
+      else {
+        const v = tmResolve(r.doc.root, r.path);
+        if (v && v.tk === 7) table = v;
+        else return v ? 1n : 3n;
+      }
+      const i = BigInt(idx);
+      if (i < 0n || i >= BigInt(table.ttab.length)) return 3n;
+      tmOutStr(outPtr, outLen, table.ttab[Number(i)][0]);
+      return 0n;
+    },
+  });
+  function tmGetString(want, h, p, pl, outPtr, outLen) {
+    if (outPtr === 0n || outLen === 0n) return 1n;
+    storeU64(outPtr, 0n);
+    storeU64(outLen, 0n);
+    const r = tmDocPath(h, p, pl);
+    if (r.code) return r.code;
+    const v = tmResolve(r.doc.root, r.path);
+    if (!v) return 3n;
+    if (v.tk !== want) return 1n;
+    tmOutStr(outPtr, outLen, v.ts);
+    return 0n;
+  }
   return env;
 }
