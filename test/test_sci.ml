@@ -94743,9 +94743,11 @@ L_N:
      memset/memcpy+memmove dst), exact-base only, interior
      falls back (cut 4c).  Interpreter zero-grows and runs
      every overshoot arm ok (verified main.exe run before
-     encoding); C panics 101 exit 229, safe-side divergence
-     same family as cut 2 sentinel.  Legit in-bounds arms
-     pinned by core_alloc_registry_cut4b (10 checks). *)
+     encoding); C panicked 101 exit 229 until the
+     slack-store shadow table closed the divergence (the
+     eight overshoot arms below now expect ok).  Legit
+     in-bounds arms pinned by core_alloc_registry_cut4b
+     (10 checks). *)
   run_case "core_alloc_registry_cut4b" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
 @chk(v: i64, want: i64) -> i64:
 L_E:
@@ -94926,8 +94928,8 @@ L_E:
      interior-in stages), 1 cut 2 sentinel divergence
      (esc_html interior-out too small: interpreter zero-grows
      returns 8, C returns 0).  Nine interior store-side
-     overshoot panic cases exit 229; interpreter zero-grows
-     every arm ok.  Unknown pointers still fall back. *)
+     overshoot cases now land in the shadow table and
+     expect ok.  Unknown pointers still fall back. *)
   run_case "core_alloc_registry_cut4c" (prelude ^ {|@extern sa_esc_html(&in: ptr, len: u64, &out: ptr) -> u64
 @const ERR_MSG = utf8:"err\n"
 @const LT2 = utf8:"<<"
@@ -95752,16 +95754,16 @@ L_E:
 |}) 235 "";
   (* resweep5 (2026-12-18): corpus slack-store arms slack_ok /
      growth_capped (alloc 16, store +2048/+8192) interpreter
-     zero-grow ok, C cut4b panic 101 exit 229, registered
-     safe-side divergence now visible in sweep as mismatch. *)
-  run_case "sweep_slack_store_slack_resweep5" (prelude ^ {|@main() -> i32:
+     zero-grow ok; C panicked 101 until the shadow table
+     closed the divergence, both arms now expect ok. *)
+  run_case "sweep_slack_store_resweep5" (prelude ^ {|@main() -> i32:
 L_E:
     buf = alloc 16
     store buf+2048, 7 as u64
     !buf
     return 0
 |}) 0 "";
-  run_case "sweep_growth_store_slack_resweep5" (prelude ^ {|@main() -> i32:
+  run_case "sweep_growth_store_resweep5" (prelude ^ {|@main() -> i32:
 L_E:
     buf = alloc 16
     store buf+8192, 1 as u64
@@ -95785,8 +95787,8 @@ L_E:
      interpreter first (memo fill/switch/switch-back, end
      pointer, esc_html staging repeat, large-block repeat,
      sa_mem_free then larger realloc interior store, 100
-     alloc/free cycles).  Two store-side panic arms exit 229;
-     interpreter zero-grows both ok.  Emit-text check pins
+     alloc/free cycles).  Two store-side slack arms expect
+     ok since the shadow table.  Emit-text check pins
      sa_reg_memo_base (the fail-before arm: the semantic
      probe passes before, memo is performance-only). *)
   run_case "core_alloc_registry_memo" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
