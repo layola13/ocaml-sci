@@ -6568,6 +6568,176 @@ let test_asm_e2e () =
     check "asm atomic lock/xchg/mfence text"
       (asm_contains "lock xadd" && asm_contains "lock cmpxchg"
        && asm_contains "xchg" && mfence_count = 1);
+    (* printf variadic (muse 65008 order 5): float extras must go
+       to xmm0-7 with al = vector count, GP extras keep their own
+       register sequence, overflow of both classes goes on the
+       stack in argument order, and rsp stays 16-byte aligned at
+       the call.  Expectations verified against build-c + cc;
+       the interpreter has no printf (unknown extern).  The asm
+       stub labels for printf/fflush are renamed so the real libc
+       symbols link in. *)
+    let printf_cases =
+      let pre =
+        "@extern printf(&fmt: ptr, ...) -> i32\n\
+         @extern fflush(p: ptr) -> i32\n"
+      in
+      [ ("printf_mix",
+         pre
+         ^ {|@const PFMT = utf8:"d=%d ld=%ld s=%s f=%f x=%x u=%u c=%c\n\0"
+@const PSTR = utf8:"hi\0"
+@main() -> i32:
+L_E:
+    x = 1.5 as f64
+    r = call @printf(&PFMT, -7, 1234567890123, &PSTR, x, 255, 42, 65)
+    f = call @fflush(0)
+    !r
+    !f
+    !x
+    return 0
+|},
+         "d=-7 ld=1234567890123 s=hi f=1.500000 x=ff u=42 c=A\n");
+        ("printf_many",
+         pre
+         ^ {|@const PFMT = utf8:"%f %f %f %f %f %f %f %f %f %f %d %d %d %d %d %d %d\n\0"
+@main() -> i32:
+L_E:
+    a = 0.5 as f64
+    b = 1.5 as f64
+    c = 2.5 as f64
+    d = 3.5 as f64
+    e = 4.5 as f64
+    g = 5.5 as f64
+    h = 6.5 as f64
+    i = 7.5 as f64
+    j = 8.5 as f64
+    k = 9.5 as f64
+    r = call @printf(&PFMT, a, b, c, d, e, g, h, i, j, k, 11, 22, 33, 44, 55, 66, 77)
+    f = call @fflush(0)
+    !r
+    !f
+    !a
+    !b
+    !c
+    !d
+    !e
+    !g
+    !h
+    !i
+    !j
+    !k
+    return 0
+|},
+         "0.500000 1.500000 2.500000 3.500000 4.500000 5.500000 \
+          6.500000 7.500000 8.500000 9.500000 11 22 33 44 55 66 77\n");
+        ("printf_nofloat",
+         pre
+         ^ {|@const PFMT = utf8:"%d %d %d %d %d %d %d %d\n\0"
+@main() -> i32:
+L_E:
+    r = call @printf(&PFMT, 1, 2, 3, 4, 5, 6, 7, 8)
+    f = call @fflush(0)
+    !r
+    !f
+    return 0
+|},
+         "1 2 3 4 5 6 7 8\n");
+        ("printf_f32",
+         pre
+         ^ {|@const PFMT = utf8:"f=%f d=%d\n\0"
+@main() -> i32:
+L_E:
+    x = 2.5 as f32
+    r = call @printf(&PFMT, x, 9)
+    f = call @fflush(0)
+    !r
+    !f
+    !x
+    return 0
+|},
+         "f=2.500000 d=9\n");
+        ("printf_interleave",
+         pre
+         ^ {|@const PFMT = utf8:"%d %f %d %f %d %d %d %d %d %f\n\0"
+@main() -> i32:
+L_E:
+    a = 1.25 as f64
+    b = 2.25 as f64
+    c = 3.25 as f64
+    r = call @printf(&PFMT, 10, a, 20, b, 30, 40, 50, 60, 70, c)
+    f = call @fflush(0)
+    !r
+    !f
+    !a
+    !b
+    !c
+    return 0
+|},
+         "10 1.250000 20 2.250000 30 40 50 60 70 3.250000\n") ]
+    in
+    if Sys.command "command -v cc >/dev/null 2>&1" <> 0 then begin
+      incr skipped;
+      Printf.printf "skip asm printf variadic e2e (cc not available)\n%!"
+    end
+    else begin
+      let replace_all s needle repl =
+        let buf = Buffer.create (String.length s) in
+        let n = String.length needle in
+        let rec go i =
+          if i + n <= String.length s && String.sub s i n = needle then begin
+            Buffer.add_string buf repl;
+            go (i + n)
+          end
+          else if i < String.length s then begin
+            Buffer.add_char buf s.[i];
+            go (i + 1)
+          end
+        in
+        go 0;
+        Buffer.contents buf
+      in
+      List.iter
+        (fun (name, src, want_out) ->
+           try
+             let m = Compile.load_source ~filename:"<asm-printf>" src in
+             ignore (Compile.verify m);
+             let asm =
+               replace_all
+                 (replace_all (Emit_asm.emit_asm m) "\nprintf:\n"
+                    "\n.Lprintf_stub:\n")
+                 "\nfflush:\n" "\n.Lfflush_stub:\n"
+             in
+             let spath = Filename.concat dir (name ^ ".s") in
+             let bpath = Filename.concat dir (name ^ ".bin") in
+             let oc = open_out spath in
+             output_string oc asm;
+             close_out oc;
+             let build =
+               Sys.command
+                 (Printf.sprintf "cc -nostartfiles -o %s %s" bpath spath)
+             in
+             if build <> 0 then
+               report ("asm e2e " ^ name) false "cc link failed"
+             else begin
+               let ic = Unix.open_process_in (bpath ^ " 2>/dev/null") in
+               let buf = Buffer.create 64 in
+               (try
+                  while true do
+                    Buffer.add_channel buf ic 128
+                  done
+                with End_of_file -> ());
+               let status = Unix.close_process_in ic in
+               let code =
+                 match status with Unix.WEXITED c -> c | _ -> -1
+               in
+               report ("asm e2e " ^ name)
+                 (code = 0 && Buffer.contents buf = want_out)
+                 (Printf.sprintf "code=%d out=[%s]" code
+                    (Buffer.contents buf))
+             end
+           with Trap.Trap_exn r ->
+             report ("asm e2e " ^ name) false ("trap " ^ Trap.name r.Trap.trap))
+        printf_cases
+    end;
     let cases =
       [ ("hello",
          prelude ^ "@main() -> i32:\nL_E:\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n",
