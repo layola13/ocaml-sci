@@ -552,5 +552,222 @@ export function makePureEnv(H) {
       return 0n;
     } catch { return 1n; }
   };
+  // ---- tui surface (unit 46; interp sa_std_tui_*, lib/tui.ml) ----
+  // Cell-buffer sessions with diff rendering; codes 0 ok, 1 bad
+  // arg, 2 bad handle, 3 out of range, 5 capacity, 6 io, 8 not a
+  // tty, 9 out too small (out_len still written, diff uncommitted).
+  const TUI_MAX_COLS = 512, TUI_MAX_ROWS = 256, TUI_MAX_SESS = 16;
+  const TUI_MAX_QUEUE = 4096;
+  const tuiDefault = () => ({ cp: 32, fg: 0xFFFFFFFF, bg: 0xFFFFFFFF,
+                              attrs: 0 });
+  const tuiInvalid = () => ({ cp: -1, fg: 0, bg: 0, attrs: 0 });
+  const tuiSessions = new Map();
+  let tuiNextHandle = 1;
+  const tuiKey = (h) => Number(BigInt.asIntN(63, h));
+  const tuiGet = (h) => tuiSessions.get(tuiKey(h)) ?? null;
+  const tuiU32 = (v) => Number(BigInt.asUintN(32, v));
+  const tuiInvalidate = (s) => {
+    s.prev = Array.from({ length: s.cols * s.rows }, tuiInvalid);
+  };
+  const tuiSetCell = (s, x, y, cp, fg, bg, attrs) => {
+    if (x < 0 || x >= s.cols || y < 0 || y >= s.rows) return 3;
+    if (cp < 0 || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF))
+      return 1;
+    s.cur[y * s.cols + x] =
+      { cp: cp === 0 ? 32 : cp, fg, bg, attrs: attrs & 0x7F };
+    return 0;
+  };
+  // interp utf8_decode: invalid bytes decode as byte value, width 1
+  const tuiUtf8Decode = (buf, i) => {
+    const n = buf.length, b0 = buf[i];
+    const cont = (j) => j < n && (buf[j] & 0xC0) === 0x80;
+    if (b0 < 0x80) return [b0, 1];
+    if ((b0 & 0xE0) === 0xC0 && cont(i + 1))
+      return [((b0 & 0x1F) << 6) | (buf[i + 1] & 0x3F), 2];
+    if ((b0 & 0xF0) === 0xE0 && cont(i + 1) && cont(i + 2))
+      return [((b0 & 0x0F) << 12) | ((buf[i + 1] & 0x3F) << 6)
+              | (buf[i + 2] & 0x3F), 3];
+    if ((b0 & 0xF8) === 0xF0 && cont(i + 1) && cont(i + 2)
+        && cont(i + 3))
+      return [((b0 & 0x07) << 18) | ((buf[i + 1] & 0x3F) << 12)
+              | ((buf[i + 2] & 0x3F) << 6) | (buf[i + 3] & 0x3F), 4];
+    return [b0, 1];
+  };
+  const TUI_ATTR_SGR = [[1, "1"], [2, "2"], [4, "3"], [8, "4"],
+                        [16, "5"], [32, "7"], [64, "9"]];
+  const tuiAddUtf8 = (chunks, cp) => {
+    if (cp < 0x80) chunks.push(Buffer.from([cp]));
+    else if (cp < 0x800)
+      chunks.push(Buffer.from([0xC0 | (cp >> 6), 0x80 | (cp & 0x3F)]));
+    else if (cp < 0x10000)
+      chunks.push(Buffer.from([0xE0 | (cp >> 12),
+        0x80 | ((cp >> 6) & 0x3F), 0x80 | (cp & 0x3F)]));
+    else
+      chunks.push(Buffer.from([0xF0 | (cp >> 18),
+        0x80 | ((cp >> 12) & 0x3F), 0x80 | ((cp >> 6) & 0x3F),
+        0x80 | (cp & 0x3F)]));
+  };
+  // Diff render; commits prev := cur (interp Tui.render).
+  const tuiRender = (s) => {
+    const chunks = [];
+    let any = false;
+    for (let y = 0; y < s.rows; y++)
+      for (let x = 0; x < s.cols; x++) {
+        const i = y * s.cols + x, c = s.cur[i], p = s.prev[i];
+        if (c.cp !== p.cp || c.fg !== p.fg || c.bg !== p.bg
+            || c.attrs !== p.attrs) {
+          any = true;
+          let head = `\x1b[${y + 1};${x + 1}H\x1b[0`;
+          for (const [bit, code] of TUI_ATTR_SGR)
+            if (c.attrs & bit) head += ";" + code;
+          if (c.fg !== 0xFFFFFFFF)
+            head += `;38;2;${(c.fg >> 16) & 0xFF};${(c.fg >> 8) & 0xFF};${c.fg & 0xFF}`;
+          if (c.bg !== 0xFFFFFFFF)
+            head += `;48;2;${(c.bg >> 16) & 0xFF};${(c.bg >> 8) & 0xFF};${c.bg & 0xFF}`;
+          chunks.push(Buffer.from(head + "m", "latin1"));
+          tuiAddUtf8(chunks, c.cp === 0 ? 32 : c.cp);
+        }
+      }
+    if (any) chunks.push(Buffer.from("\x1b[0m", "latin1"));
+    s.prev = s.cur.map((c) => ({ ...c }));
+    return Buffer.concat(chunks);
+  };
+  const tuiRenderPeek = (s) => {
+    const saved = s.prev;
+    const out = tuiRender(s);
+    s.prev = saved;
+    return out;
+  };
+  const tuiLeave = (s) => 0; // 46b: real leave
+  Object.assign(env, {
+    sa_std_tui_supported(out) {
+      if (out === 0n) return 1n;
+      storeU32(out, 15);
+      return 0n;
+    },
+    sa_std_tui_create(cols, rows, out) {
+      if (out === 0n) return 1n;
+      storeU64(out, 0n);
+      if (cols < 1n || cols > BigInt(TUI_MAX_COLS)
+          || rows < 1n || rows > BigInt(TUI_MAX_ROWS)) return 1n;
+      if (tuiSessions.size >= TUI_MAX_SESS) return 5n;
+      const c = Number(cols), r = Number(rows);
+      const h = tuiNextHandle++;
+      tuiSessions.set(h, {
+        cols: c, rows: r,
+        cur: Array.from({ length: c * r }, tuiDefault),
+        prev: Array.from({ length: c * r }, tuiInvalid),
+        entered: false, queue: Buffer.alloc(0),
+      });
+      storeU64(out, BigInt(h));
+      return 0n;
+    },
+    sa_std_tui_destroy(h) {
+      const s = tuiGet(h);
+      if (!s) return 2n;
+      tuiSessions.delete(tuiKey(h));
+      tuiLeave(s);
+      return 0n;
+    },
+    sa_std_tui_resize(h, cols, rows) {
+      const s = tuiGet(h);
+      if (!s) return 2n;
+      if (cols < 1n || cols > BigInt(TUI_MAX_COLS)
+          || rows < 1n || rows > BigInt(TUI_MAX_ROWS)) return 1n;
+      const c = Number(cols), r = Number(rows);
+      const cur = Array.from({ length: c * r }, tuiDefault);
+      const w = Math.min(c, s.cols), hh = Math.min(r, s.rows);
+      for (let y = 0; y < hh; y++)
+        for (let x = 0; x < w; x++)
+          cur[y * c + x] = s.cur[y * s.cols + x];
+      s.cols = c; s.rows = r; s.cur = cur;
+      tuiInvalidate(s);
+      return 0n;
+    },
+    sa_std_tui_size(h, outCols, outRows) {
+      const s = tuiGet(h);
+      if (!s) return 2n;
+      if (outCols === 0n || outRows === 0n) return 1n;
+      storeU64(outCols, BigInt(s.cols));
+      storeU64(outRows, BigInt(s.rows));
+      return 0n;
+    },
+    sa_std_tui_clear(h) {
+      const s = tuiGet(h);
+      if (!s) return 2n;
+      s.cur = Array.from({ length: s.cols * s.rows }, tuiDefault);
+      return 0n;
+    },
+    sa_std_tui_invalidate(h) {
+      const s = tuiGet(h);
+      if (!s) return 2n;
+      tuiInvalidate(s);
+      return 0n;
+    },
+    sa_std_tui_set_cell(h, x, y, cp, fg, bg, attrs) {
+      const s = tuiGet(h);
+      if (!s) return 2n;
+      if (x < 0n || x >= BigInt(s.cols)
+          || y < 0n || y >= BigInt(s.rows)) return 3n;
+      return BigInt(tuiSetCell(s, Number(x), Number(y), tuiU32(cp),
+                               tuiU32(fg), tuiU32(bg), tuiU32(attrs)));
+    },
+    sa_std_tui_write_text(h, x, y, textPtr, len, fg, bg, attrs,
+                          outWritten) {
+      const s = tuiGet(h);
+      if (!s) return 2n;
+      if (outWritten === 0n) return 1n;
+      storeU64(outWritten, 0n);
+      if (x < 0n || x >= BigInt(s.cols)
+          || y < 0n || y >= BigInt(s.rows)) return 3n;
+      if (len < 0n || len > 1048576n) return 1n;
+      if (len > 0n && textPtr === 0n) return 1n;
+      const text = len === 0n ? Buffer.alloc(0)
+                              : memBytes(textPtr, len);
+      const x0 = Number(x);
+      let cx = x0, cy = Number(y), written = 0, stop = false;
+      for (let i = 0; i < text.length && !stop;) {
+        const [cp, w] = tuiUtf8Decode(text, i);
+        i += w;
+        if (cp === 10) {
+          cx = x0; cy++;
+          if (cy >= s.rows) stop = true;
+        } else if (cp === 13) cx = x0;
+        else if (cp < 32 || cp === 127) { /* skip */ }
+        else if (cx >= s.cols) stop = true;
+        else {
+          // interp counts the cell even when set_cell rejects cp
+          tuiSetCell(s, cx, cy, cp, tuiU32(fg), tuiU32(bg),
+                     tuiU32(attrs));
+          cx++; written++;
+        }
+      }
+      storeU64(outWritten, BigInt(written));
+      return 0n;
+    },
+    sa_std_tui_render(h, out, cap, outLen) {
+      const s = tuiGet(h);
+      if (!s) return 2n;
+      if (outLen === 0n) return 1n;
+      const bytes = tuiRenderPeek(s);
+      storeU64(outLen, BigInt(bytes.length));
+      if (cap < 0n || cap < BigInt(bytes.length)) return 9n;
+      if (bytes.length > 0 && out === 0n) return 1n;
+      tuiRender(s);
+      if (bytes.length > 0) writeMem(out, bytes);
+      return 0n;
+    },
+    sa_std_tui_feed(h, bytesPtr, len) {
+      const s = tuiGet(h);
+      if (!s) return 2n;
+      if (len < 0n || len > 1048576n) return 1n;
+      if (len > 0n && bytesPtr === 0n) return 1n;
+      const bytes = len === 0n ? Buffer.alloc(0)
+                               : memBytes(bytesPtr, len);
+      if (s.queue.length + bytes.length > TUI_MAX_QUEUE) return 5n;
+      s.queue = Buffer.concat([s.queue, bytes]);
+      return 0n;
+    },
+  });
   return env;
 }
