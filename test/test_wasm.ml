@@ -40,7 +40,7 @@ let count_occurrences s sub =
    header stores) and one per emitted owning release (header
    compare); a non-owning release emits nothing, so the count pins
    the provenance analysis *)
-let magic_const = "\x42\x8d\xe0\xdf\xd0\x05"
+let magic_const = "\x42\x81\x40" (* unit 34: i64.const -8191 *)
 
 let hello =
   {|
@@ -672,13 +672,14 @@ let () =
      unit 31 dead-code elimination shrank each by a further
      2-6B (default return-value tails); unit 33 release trim
      shrank each by a further 13B; unit 34 return/br-0 tail
-     deletion shrank each by a further 1-2B *)
+     deletion shrank each by a further 1-2B and the sleb-2B
+     heap magic by 12B (4 sites x 3B) *)
   let oc = emit owning_call in
   check "wasm ^ptr call return release recycles"
-    (count_occurrences oc magic_const = 4 && String.length oc = 733);
+    (count_occurrences oc magic_const = 4 && String.length oc = 721);
   let bc = emit borrowed_call in
   check "wasm &ptr borrowed return release is no-op"
-    (count_occurrences bc magic_const = 4 && String.length bc = 737);
+    (count_occurrences bc magic_const = 4 && String.length bc = 725);
   let ic = emit indirect_call in
   check "wasm call_indirect return release recycles"
     (count_occurrences ic magic_const = 4);
@@ -689,17 +690,17 @@ let () =
   check "wasm table kept for call_indirect" (contains ic "table");
   let tc = emit try_call in
   check "wasm ptr! try result release recycles"
-    (count_occurrences tc magic_const = 4 && String.length tc = 779 (* unit 30 if-br -3B, unit 31 dead tail -6B *));
+    (count_occurrences tc magic_const = 4 && String.length tc = 767 (* unit 30 if-br -3B, unit 31 dead tail -6B *));
   let sa = emit stack_arena in
   check "wasm stack release recycles, arena release is no-op"
-    (count_occurrences sa magic_const = 4 && String.length sa = 720);
+    (count_occurrences sa magic_const = 4 && String.length sa = 708);
   let sp = emit split_pressure in
   check "wasm split/coalesce emit deterministic" (emit split_pressure = sp);
   check "wasm split/coalesce magic sites"
-    (count_occurrences sp magic_const = 4 && String.length sp = 750);
+    (count_occurrences sp magic_const = 4 && String.length sp = 738);
   let ec = emit escaped_call in
   check "wasm escaped call return release is no-op"
-    (count_occurrences ec magic_const = 4 && String.length ec = 754);
+    (count_occurrences ec magic_const = 4 && String.length ec = 742);
   let sn = emit std_net_host in
   check "wasm std net host externs imported"
     (contains sn "sa_std_net_error_code_name"
@@ -869,7 +870,7 @@ L_ENTRY:
   in
   check "wasm borrow copy kept, release no-op"
     (count_occurrences (emit borrow_copy) magic_const = 4
-     && String.length (emit borrow_copy) = 661);
+     && String.length (emit borrow_copy) = 649);
   (* unit 27 stack forwarding: single-use producer emits into
      the consumer slot; byte-equal to the nested form is not
      expressible, so pin that the forwarded module is smaller

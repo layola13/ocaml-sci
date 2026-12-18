@@ -871,12 +871,19 @@ let segment_of ctx label =
   | None -> error "wasm: unknown label %s in @%s" label ctx.sig_.fname
 
 (* unit 28: 32-bit magic (sleb 5B vs 10B for the old 64-bit
-   value, ~5B saved at every alloc/release site).  The tag only
-   distinguishes a live block header from freed/stale/interior
-   pointers alongside the range/size/alignment validation in
-   emit_release; freeing overwrites it with the free-list link,
-   so double-release is caught regardless of tag width. *)
-let heap_magic = 0x5a17f00dL
+   value); unit 34: -8191 (sleb 2B, 3B saved at every
+   alloc/release site).  The tag only distinguishes a live
+   block header from freed/stale/interior pointers alongside
+   the range/size/alignment validation in emit_release;
+   freeing overwrites it with the free-list link (0 or a heap
+   pointer, never -8191), so double-release is caught
+   regardless of tag width.  A stale/interior release whose
+   header word happens to hold exactly -8191 and whose size
+   word also passes validation would slip through -- the same
+   residual risk class as any fixed tag, with -8191 chosen
+   over a small positive for its rarer data pattern
+   (0xffff...e001). *)
+let heap_magic = -8191L
 
 let global_get b i = byte b 0x23; uleb_int b i
 let global_set b i = byte b 0x24; uleb_int b i

@@ -486,7 +486,7 @@ def parse(data):
                 out.append(b)
                 return bytes(out)
             out.append(b | 0x80)
-    magic = b"\x42" + sleb_bytes(0x5a17f00d)
+    magic = b"\x42" + sleb_bytes(-8191)
     info["magic_sites"] = data.count(magic)
     info["strunc"] = sum(
         data.count(b"\x42" + sleb_bytes(64 - bits) + b"\x86\x42"
