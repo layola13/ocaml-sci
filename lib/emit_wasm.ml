@@ -1,2 +1,4336 @@
+(* WASM backend, unit 1 (xiaohuoche-wasm branch).
+   Direct SA IR -> WebAssembly binary (wasm32, bulk-memory).
+   Referee: sci (Zig) src/emit_wasm/{encoder,sections,opcodes}.zig for
+   section ids / opcode numbering; sci's build-wasm route itself goes
+   LLVM-or-C -> zig cc, ocaml-sci emits the module directly.
+
+   Value model: every SA register is one wasm local.  Integer / ptr /
+   blob values are i64 (addresses are i64 values wrapped to i32 at
+   memory accesses, so the module stays wasm32 and hosts read pointers
+   as BigInt), f32/f64 registers are f32/f64 locals.  Comparisons
+   (unit 20: with >= 2 alloc / owning-release sites in reachable
+   functions, the alloc/release bodies are emitted once as shared
+   helper functions appended after the defined functions and call
+   sites shrink to a call; a single site stays inline)
+   produce i64 0/1.  Function results follow the same mapping
+   (i32/u32/... results are i64; void is no result).
+
+   Assign copies are eliminated before emission (unit 23:
+   producer-adjacent single-use assign/raw/assume_safe copies
+   rename the producer's dst, self/dead copies drop).
+   Control flow: SA labels/jumps are a general CFG.  Emission
+   first tries whole-function structured lowering (unit 22:
+   single-entry loop headers as block/loop, forward joins as
+   blocks, fallthrough); failing that, single-entry loop extents
+   become structured region units and the rest dispatch through
+   a pc local + br_table over per-unit blocks, so any label
+   graph the referee accepted is emitted faithfully.
+
+   Memory: exported "memory".  @const bytes live in active data
+   segments from offset 1024; text literals intern after them.
+   alloc/stack_alloc use a first-fit free list over 16-byte-header
+   blocks ([size][magic/next] before the user pointer), falling back
+   to bump allocation from a mutable i64 heap global (memory.grow on
+   demand).  The free list is address-ordered: alloc splits an
+   oversized block (remainder >= header+16 stays free), release
+   coalesces with physically adjacent free neighbours.  Release
+   provenance is a must-owning analysis over every definition of the
+   register (alloc, assign/try/raw-cast chains, ^ptr and
+   must-return-owning call results, call_indirect results, untracked
+   extern ptr results); borrowed/interior/load/arena/float
+   releases emit nothing, and neither does releasing a register
+   whose value escaped (stored to memory, passed by value/move/raw,
+   transferred) since ownership then lives with the escape target.  Emitted release still validates heap
+   range + header magic + block size before recycling, so
+   double-release / const-pointer / stale-alias release are no-ops.
+   Fallible functions return multi-value (i64 status, payload);
+   a fallible call result register carries a companion status local,
+   try propagates (status,payload) in a fallible caller and the bare
+   status in a plain caller (asm rax/rdx convention).  @extern functions
+   import from module "env".  call_indirect goes through a funcref
+   table holding every defined function; vtable const slots store the
+   callee's function index as i64.  Unsupported instructions
+   (non-empty native asm/va_*/rdtsc/v128 ops, @sys_exit) raise
+   Emit_error loudly instead of silently miscompiling; an
+   empty-template native escape is a no-op, as in the interpreter
+   and the asm backend. *)
+
+open Sa_types
+open Syntax
+
 exception Emit_error of string
-let emit_wasm _m = raise (Emit_error "WASM backend is deferred in ocaml-sci (ASM-only direction; see docs/MIGRATION.md)")
+
+let error fmt = Printf.ksprintf (fun s -> raise (Emit_error s)) fmt
+
+(* unit 22 loop audit accumulator (SA_WASM_AUDIT): per module
+   funcs, segments, back edges, loop headers, single-entry loop
+   candidates, candidate segments, candidates needing forward
+   structuring (forward branch into the loop interior) *)
+let loop_audit = ref (0, 0, 0, 0, 0, 0, 0)
+
+(* unit 23 assign-copy audit accumulator (SA_WASM_AUDIT): assigns,
+   reg-src assigns, self assigns, dead-dst assigns, producer-
+   adjacent single-use assigns, eligible ones (same wty, no
+   release/move of src), other copies (borrow/raw/assume/try),
+   eligible producer-adjacent other copies, status copies *)
+let copy_audit = ref (0, 0, 0, 0, 0, 0, 0, 0, 0)
+
+(* unit 27 perf audit accumulator (SA_WASM_AUDIT): alloc sites by
+   size kind, release sites (total / owning-emitted), producer
+   dsts with zero operand uses (dead tee/set), single-use
+   producers consumed by the next instruction (stack-forwarding
+   candidates), branches whose cond is a single-use compare in
+   the same segment (cmp-br fusion candidates) *)
+(* indices: 0 alloc_const 1 alloc_reg 2 release 3 release_owning
+   4 dead_dst 5 single_adj 6 br 7 br_cmp_single 8 if_br
+   9 call 10 load 11 store 12 ptr_add 13 memop (unit 33)
+   14 rel_fresh 15 call_defined 16 call_leaf_small 17 mul_const
+   18 div_const 19 extern_call 20 tail_call_cand (unit 36) *)
+let perf_audit = Array.make 21 0
+
+(* unit 22: raised when a candidate structured region turns out
+   not to be structurable; the segments stay dispatch units *)
+exception Region_fail
+
+(* ---------- binary encoding ---------- *)
+
+let byte b n = Buffer.add_char b (Char.chr (n land 0xff))
+
+let rec uleb b (n : int64) =
+  let open Int64 in
+  let low = to_int (logand n 0x7fL) in
+  let rest = shift_right_logical n 7 in
+  if rest = 0L then byte b low
+  else begin
+    byte b (low lor 0x80);
+    uleb b rest
+  end
+
+let uleb_int b n = uleb b (Int64.of_int n)
+
+let rec sleb b (n : int64) =
+  let open Int64 in
+  let low = to_int (logand n 0x7fL) in
+  let rest = shift_right n 7 in
+  let sign_bit = low land 0x40 <> 0 in
+  if (rest = 0L && not sign_bit) || (rest = -1L && sign_bit) then byte b low
+  else begin
+    byte b (low lor 0x80);
+    sleb b rest
+  end
+
+let name b s =
+  uleb_int b (String.length s);
+  Buffer.add_string b s
+
+let section b id payload =
+  byte b id;
+  uleb_int b (Buffer.length payload);
+  Buffer.add_buffer b payload
+
+let vec_len b n = uleb_int b n
+
+(* ---------- wasm types ---------- *)
+
+type wty = WI32 | WI64 | WF32 | WF64
+
+let wty_byte = function WI32 -> 0x7f | WI64 -> 0x7e | WF32 -> 0x7d | WF64 -> 0x7c
+
+let wty_of_prim = function
+  | F32 -> WF32
+  | F64 -> WF64
+  | _ -> WI64
+
+let result_wtys ty = if ty = Void then [] else [ wty_of_prim ty ]
+
+(* fallible sig: multi-value (status, payload); void payload is i64 0 *)
+let sig_result_wtys (s : func_sig) =
+  if s.return_fallible then
+    [ WI64; (if s.return_ty = Void then WI64 else wty_of_prim s.return_ty) ]
+  else result_wtys s.return_ty
+
+(* ---------- module layout ---------- *)
+
+type layout = {
+  func_index : (string, int) Hashtbl.t;
+  sig_of : (string, func_sig) Hashtbl.t;
+  const_addr : (string, int) Hashtbl.t;
+  text_addr : (string, int) Hashtbl.t;
+  texts : (int * string) list;
+  heap_base : int;
+  memory_pages : int;
+  has_table : bool;
+  defined : func_sig list; (* reachable only (unit 28 dead elim) *)
+  defined_all : func_sig list; (* pre-elim, for the audit line *)
+  externs : func_sig list; (* reachable only (unit 17 trim) *)
+  externs_all : func_sig list; (* pre-trim, for the audit line *)
+  reachable : (string, bool) Hashtbl.t;
+}
+
+let const_bytes lay_index (c : const_decl) : string =
+  match c.ckind with
+  | Utf8 | Hex | Struct_ -> c.cbytes
+  | Repeat ->
+      let count = match c.crepeat_count with Some n -> n | None -> 0 in
+      let by = match c.crepeat_byte with Some n -> n | None -> 0 in
+      String.make count (Char.chr (by land 0xff))
+  | VTable ->
+      let b = Buffer.create (8 * List.length c.vtable_slots) in
+      List.iter
+        (fun (_slot, fname) ->
+           let idx =
+             match Hashtbl.find_opt lay_index fname with
+             | Some i -> i
+             | None -> error "vtable const %s references unknown function @%s" c.cname fname
+           in
+           for i = 0 to 7 do
+             byte b (idx lsr (8 * i))
+           done)
+        c.vtable_slots;
+      Buffer.contents b
+
+let align_up n a = (n + a - 1) / a * a
+
+(* every Text_lit operand in the module, first-seen order *)
+let collect_texts (m : module_) : string list =
+  let seen = Hashtbl.create 16 in
+  let order = ref [] in
+  let add = function
+    | Text_lit t ->
+        if not (Hashtbl.mem seen t) then begin
+          Hashtbl.add seen t ();
+          order := t :: !order
+        end
+    | _ -> ()
+  in
+  let add_opt = function Some v -> add v | None -> () in
+  Array.iter
+    (fun inst ->
+       match inst.body with
+       | Alloc { size; _ } -> add size
+       | Store { value; _ } -> add value
+       | Atomic_store { value; _ } -> add value
+       | Cmpxchg { expected; new_value; _ } -> add expected; add new_value
+       | Atomic_rmw { value; _ } -> add value
+       | Assign { src; _ } -> add src
+       | Op { a; b; c; _ } -> add a; add_opt b; add_opt c
+       | Ptr_add { off; _ } -> add off
+       | Call { args; _ } -> List.iter (fun arg -> add arg.aval) args
+       | Call_indirect { fn; args; _ } ->
+           add fn; List.iter (fun arg -> add arg.aval) args
+       | Panic v -> add v
+       | Panic_msg { code; msg; len } -> add code; add_opt msg; add_opt len
+       | Return v -> add_opt v
+       | Memcpy { dst; src; n } | Memmove { dst; src; n } ->
+           add dst; add src; add n
+       | Memset { dst; val_byte; n } -> add dst; add val_byte; add n
+       | _ -> ())
+    m.insts;
+  List.rev !order
+
+(* ---------- dead-function elimination (unit 16) ---------- *)
+
+(* Reachability from roots: main, Test_func/Ffi_wrapper/Gpu defined
+   functions (may be entered by the host/test harness), and every
+   @const vtable slot (the sanctioned way a function index
+   materializes for call_indirect / spawn / coop).  Exported
+   functions are roots only when the module has no main (library
+   module): sa_std marks its whole library surface @export, and in
+   a program module those are link-time symbols, not host entries
+   (81_kv_store: 65 of 72 defined functions were @export library
+   surface, 42KB for an 878B source).  Edges: direct
+   Call targets and call_indirect carried_sig names.  Unreachable
+   defined functions emitted a 4-byte unreachable stub in unit 16;
+   unit 28 drops them outright (5B each with the function-section
+   entry, plus dead-only types): an @import of a sa_std library
+   otherwise drags the whole library into the module
+   (81_kv_store was 42KB for an 878B source).  Unreachable extern
+   imports are trimmed the same way (unit 17): every
+   function-index consumer (direct call, vtable const bytes,
+   element segment, exports) goes through the layout func_index,
+   so filtering both lists before indices are assigned remaps
+   everything consistently; vtable slots are roots, so no vtable
+   byte ever names a dropped function, and the host Proxy only
+   ever sees imports that are actually called. *)
+let compute_reachable (m : module_) sig_of defined =
+  let reach = Hashtbl.create 64 in
+  let work = ref [] in
+  let mark name =
+    if Hashtbl.mem sig_of name && not (Hashtbl.mem reach name) then begin
+      Hashtbl.add reach name true;
+      work := name :: !work
+    end
+  in
+  let has_main = List.exists (fun s -> s.fname = "main") defined in
+  List.iter
+    (fun s ->
+       if s.fname = "main"
+          || (match s.fkind with
+              | Test_func | Ffi_wrapper | Gpu -> true
+              | Exported -> not has_main
+              | Normal | External -> false)
+       then mark s.fname)
+    defined;
+  List.iter
+    (fun c -> List.iter (fun (_slot, fname) -> mark fname) c.vtable_slots)
+    m.consts;
+  while !work <> [] do
+    let name = List.hd !work in
+    work := List.tl !work;
+    match Hashtbl.find_opt sig_of name with
+    | Some s when s.fkind <> External ->
+        let (start, stop) = func_range m s in
+        for i = start to stop - 1 do
+          match m.insts.(i).body with
+          | Call { func; _ } -> mark func
+          | Call_indirect { carried_sig = Some nm; _ } -> mark nm
+          | _ -> ()
+        done
+    | _ -> ()
+  done;
+  reach
+
+let build_layout (m : module_) : layout =
+  let sig_of = Hashtbl.create 64 in
+  List.iter (fun s -> if not (Hashtbl.mem sig_of s.fname) then Hashtbl.add sig_of s.fname s) m.sigs;
+  let externs_all = List.filter (fun s -> s.fkind = External) m.sigs in
+  let defined_all = List.filter (fun s -> s.fkind <> External) m.sigs in
+  (* unit 17/28: trim extern imports and defined functions
+     unreachable from the DCE roots before assigning function
+     indices (see compute_reachable) *)
+  let reachable = compute_reachable m sig_of defined_all in
+  let externs =
+    List.filter (fun s -> Hashtbl.mem reachable s.fname) externs_all
+  in
+  let defined =
+    List.filter (fun s -> Hashtbl.mem reachable s.fname) defined_all
+  in
+  let func_index = Hashtbl.create 64 in
+  List.iteri (fun i s -> Hashtbl.replace func_index s.fname i) (externs @ defined);
+  (* @sys_exit has no wasm lowering (sci build_wasm rejects it by name) *)
+  Array.iter
+    (fun inst ->
+       match inst.body with
+       | Call { func = "sys_exit"; _ } ->
+           error "UnsupportedSysExit: call @sys_exit has no wasm lowering"
+       | _ -> ())
+    m.insts;
+  (* unit 26: the funcref table (table+element sections and the
+     "table" export, ~22B/module) is only materialized when a
+     reachable function call_indirects, a vtable const materializes
+     function indices, or a host-callback extern is imported (the
+     host enters through table.get; list mirrors callEntry users in
+     tools/wasm_host_ext.mjs + wasm_net_host.mjs).  The host already
+     tolerates a missing table export (?? null). *)
+  let callback_externs =
+    [ "pthread_spawn"; "sa_task_spawn"; "sa_task_spawn_supervised";
+      "sa_coop_run_main"; "sa_sync_once_do";
+      "sa_http_server_serve_threaded" ]
+  in
+  let has_table =
+    List.exists (fun s -> List.mem s.fname callback_externs) externs
+    || List.exists (fun c -> c.ckind = VTable) m.consts
+    || List.exists
+         (fun s ->
+            Hashtbl.mem reachable s.fname
+            && (let (start, stop) = func_range m s in
+                let found = ref false in
+                for i = start to stop - 1 do
+                  match m.insts.(i).body with
+                  | Call_indirect _ -> found := true
+                  | _ -> ()
+                done;
+                !found))
+         defined
+  in
+  let const_addr = Hashtbl.create 64 in
+  let cursor = ref 1024 in
+  (* unit 37: pack data tight -- only vtable/struct consts keep
+     8-byte alignment (i64 slots/fields); byte consts and text
+     literals align 1, so segments merge into one and the
+     alignment gaps (183B on the corpus sample) vanish.
+     Unaligned i64 loads are valid wasm; the memarg align is a
+     hint only. *)
+  (* aligned kinds first (vtable bytes are a multiple of 8, so
+     struct follows gap-free), then byte consts and texts: the
+     whole data area is one segment *)
+  let consts_ordered =
+    let rank c = match c.ckind with VTable -> 0 | Struct_ -> 1 | _ -> 2 in
+    List.stable_sort (fun a b -> compare (rank a) (rank b)) m.consts
+  in
+  List.iter
+    (fun c ->
+       if not (Hashtbl.mem const_addr c.cname) then begin
+         (match c.ckind with
+          | VTable | Struct_ -> cursor := align_up !cursor 8
+          | Utf8 | Hex | Repeat -> ());
+         Hashtbl.add const_addr c.cname !cursor;
+         cursor := !cursor + String.length (const_bytes func_index c)
+       end)
+    consts_ordered;
+  (* text literals interned after @const bytes, same data segments *)
+  let text_addr = Hashtbl.create 16 in
+  let texts = ref [] in
+  List.iter
+    (fun t ->
+       Hashtbl.add text_addr t !cursor;
+       texts := (!cursor, t) :: !texts;
+       cursor := !cursor + String.length t)
+    (collect_texts m);
+  let heap_base = align_up !cursor 16 in
+  let memory_pages = max 1 ((heap_base + 65535) / 65536) in
+  { func_index; sig_of; const_addr; text_addr; texts = List.rev !texts;
+    heap_base; memory_pages; has_table; defined; defined_all;
+    externs; externs_all; reachable }
+
+(* ---------- per-function emission ---------- *)
+
+type fctx = {
+  m : module_;
+  lay : layout;
+  sig_ : func_sig;
+  local_index : (string, int) Hashtbl.t;
+  reg_prim : (string, prim_type) Hashtbl.t;
+  pc_local : int;
+  tmp_local : int;
+  tmp32_local : int;
+  aux_local : int; (* 6 i64 scratch: cur, prev, blk, rem, next, size *)
+  status_index : (string, int) Hashtbl.t;
+  fallible_regs : (string, bool) Hashtbl.t;
+  owning_regs : (string, bool) Hashtbl.t;
+  fresh_regs : (string, bool) Hashtbl.t; (* unit 36 fresh release *)
+  defined_regs : (string, bool) Hashtbl.t;
+  n_segments : int;
+  segment_of_label : (string, int) Hashtbl.t;
+  type_index_of : (wty list * wty list, int) Hashtbl.t;
+  alloc_helper : int option; (* shared $alloc func index, unit 20 *)
+  release_helper : int option;
+  (* unit 22 structured regions: the dispatch skeleton runs over
+     units (single segments or loop regions); handlers claim
+     branch targets inside a region as br depths *)
+  n_units : int ref;
+  unit_of_seg : int array ref;
+  cur_unit : int ref;
+  unit_lo : int ref; (* current unit segment range [lo,hi) *)
+  unit_hi : int ref;
+  structured : bool ref; (* emitting inside a region unit *)
+  nest : int ref; (* structured constructs enclosing emission *)
+  handlers : (int * int) list ref; (* (target seg, nest outside) *)
+  no_dispatch : bool ref; (* whole-function structured trial *)
+}
+
+let prim_of_reg ctx r =
+  match Hashtbl.find_opt ctx.reg_prim r with Some t -> t | None -> I64
+
+let value_prim ctx = function
+  | Reg r -> prim_of_reg ctx r
+  | Const_ref _ -> Ptr
+  | Imm _ | Imm_u _ -> I64
+  | Float_lit _ -> F64
+  | Text_lit _ -> Ptr
+
+let emit_convert b from_w to_w =
+  match (from_w, to_w) with
+  | WI32, WI32 | WI64, WI64 | WF32, WF32 | WF64, WF64 -> ()
+  | WI64, WI32 -> byte b 0xa7 (* i32.wrap_i64 *)
+  | WI32, WI64 -> byte b 0xad (* i64.extend_i32_u *)
+  | WF64, WF32 -> byte b 0xb6 (* f32.demote_f64 *)
+  | WF32, WF64 -> byte b 0xbb (* f64.promote_f32 *)
+  | WI64, WF64 -> byte b 0xb9 (* f64.convert_i64_s *)
+  | WI64, WF32 ->
+      byte b 0xb9;
+      byte b 0xb6
+  | WF64, WI64 -> byte b 0xb0 (* i64.trunc_f64_s *)
+  | WF32, WI64 -> byte b 0xae (* i64.trunc_f32_s *)
+  | WI32, WF64 ->
+      byte b 0xad;
+      byte b 0xb9
+  | WI32, WF32 ->
+      byte b 0xad;
+      byte b 0xb9;
+      byte b 0xb6
+  | WF64, WI32 ->
+      byte b 0xb0;
+      byte b 0xa7
+  | WF32, WI32 ->
+      byte b 0xae;
+      byte b 0xa7
+
+let emit_value ctx b v =
+  match v with
+  | Reg r ->
+      (match Hashtbl.find_opt ctx.local_index r with
+       | Some i ->
+           byte b 0x20;
+           uleb_int b i
+       | None -> error "wasm: unknown register %s in @%s" r ctx.sig_.fname)
+  | Imm n | Imm_u n ->
+      byte b 0x42;
+      sleb b n
+  | Float_lit f ->
+      byte b 0x44;
+      let bits = Int64.bits_of_float f in
+      for i = 0 to 7 do
+        byte b (Int64.to_int (Int64.shift_right_logical bits (8 * i)))
+      done
+  | Const_ref cname ->
+      (match Hashtbl.find_opt ctx.lay.const_addr cname with
+       | Some addr ->
+           byte b 0x42;
+           sleb b (Int64.of_int addr)
+       | None -> error "wasm: unknown const &%s in @%s" cname ctx.sig_.fname)
+  | Text_lit t ->
+      (match Hashtbl.find_opt ctx.lay.text_addr t with
+       | Some addr ->
+           byte b 0x42;
+           sleb b (Int64.of_int addr)
+       | None -> error "wasm: text literal not interned in @%s" ctx.sig_.fname)
+
+let emit_value_as ctx b v to_w =
+  emit_value ctx b v;
+  emit_convert b (wty_of_prim (value_prim ctx v)) to_w
+
+let emit_reg_as ctx b r to_w = emit_value_as ctx b (Reg r) to_w
+
+let set_local b i =
+  byte b 0x21;
+  uleb_int b i
+
+let get_local b i =
+  byte b 0x20;
+  uleb_int b i
+
+let set_reg ctx b r =
+  match Hashtbl.find_opt ctx.local_index r with
+  | Some i -> set_local b i
+  | None -> error "wasm: unknown register %s in @%s" r ctx.sig_.fname
+
+let i64_const b n =
+  byte b 0x42;
+  sleb b n
+
+(* mask / sign-extend the i64 on the stack to [bits] (interp trunc);
+   unit 20 short forms: i64.extend{8,16,32}_s (1B, was shl/shr 6B),
+   u32 via wrap+extend_i32_u (2B, was mask const+and 6B) *)
+let emit_trunc_to b bits signed =
+  if bits < 64 then
+    if signed then
+      (match bits with
+       | 8 -> byte b 0xc2 (* i64.extend8_s *)
+       | 16 -> byte b 0xc3 (* i64.extend16_s *)
+       | 32 -> byte b 0xc4 (* i64.extend32_s *)
+       | _ ->
+           i64_const b (Int64.of_int (64 - bits));
+           byte b 0x86 (* i64.shl *);
+           i64_const b (Int64.of_int (64 - bits));
+           byte b 0x87 (* i64.shr_s *))
+    else if bits = 32 then begin
+      byte b 0xa7 (* i32.wrap_i64 *);
+      byte b 0xad (* i64.extend_i32_u *)
+    end
+    else begin
+      i64_const b (Int64.sub (Int64.shift_left 1L bits) 1L);
+      byte b 0x83 (* i64.and *)
+    end
+
+let emit_target_trunc b = function
+  | None -> ()
+  | Some ty ->
+      let bits = prim_type_bits ty in
+      if bits > 0 && bits < 64 then
+        emit_trunc_to b bits
+          (match ty with I1 | I8 | I16 | I32 | I64 -> true | _ -> false)
+
+let load_opcode = function
+  | I8 -> (0x30, 0) (* i64.load8_s *)
+  | U8 | I1 -> (0x31, 0)
+  | I16 -> (0x32, 1)
+  | U16 -> (0x33, 1)
+  | I32 -> (0x34, 2)
+  | U32 -> (0x35, 2)
+  | F32 -> (0x2a, 2)
+  | F64 -> (0x2b, 3)
+  | _ -> (0x29, 3) (* i64.load *)
+
+let store_opcode = function
+  | I8 | U8 | I1 -> (0x3c, 0) (* i64.store8 *)
+  | I16 | U16 -> (0x3d, 1)
+  | I32 | U32 -> (0x3e, 2)
+  | F32 -> (0x38, 2)
+  | F64 -> (0x39, 3)
+  | _ -> (0x37, 3) (* i64.store *)
+
+(* unit 26: a non-negative offset folds into the memarg immediate
+   instead of i64.const+i64.add before the wrap; returns the memarg
+   offset to emit (0 when the add was emitted, e.g. negative) *)
+let emit_addr ctx b base offset =
+  emit_reg_as ctx b base WI64;
+  if offset >= 0L && offset < 0x8000_0000L then begin
+    byte b 0xa7 (* i32.wrap_i64 *);
+    Int64.to_int offset
+  end
+  else begin
+    if offset <> 0L then begin
+      i64_const b offset;
+      byte b 0x7c (* i64.add *)
+    end;
+    byte b 0xa7 (* i32.wrap_i64 *);
+    0
+  end
+
+(* unit 27: base already on the stack as i64 (forwarded producer);
+   same memarg offset folding as emit_addr *)
+let emit_addr_pushed b offset =
+  if offset >= 0L && offset < 0x8000_0000L then begin
+    byte b 0xa7 (* i32.wrap_i64 *);
+    Int64.to_int offset
+  end
+  else begin
+    if offset <> 0L then begin
+      i64_const b offset;
+      byte b 0x7c (* i64.add *)
+    end;
+    byte b 0xa7 (* i32.wrap_i64 *);
+    0
+  end
+
+let emit_load_gen ctx b dst_opt base_slot base offset ty =
+  let mem_off =
+    match base_slot with
+    | Some f -> f WI64; emit_addr_pushed b offset
+    | None -> emit_addr ctx b base offset
+  in
+  let (op, align) = load_opcode ty in
+  byte b op;
+  uleb_int b align;
+  uleb_int b mem_off;
+  (match dst_opt with Some dst -> set_reg ctx b dst | None -> ())
+
+let emit_load ctx b dst base offset ty =
+  emit_load_gen ctx b (Some dst) None base offset ty
+
+let emit_store_gen ctx b base_slot base offset value_slot value ty =
+  let mem_off =
+    match base_slot with
+    | Some f -> f WI64; emit_addr_pushed b offset
+    | None -> emit_addr ctx b base offset
+  in
+  (match value_slot with
+   | Some f -> f (wty_of_prim ty)
+   | None -> emit_value_as ctx b value (wty_of_prim ty));
+  let (op, align) = store_opcode ty in
+  byte b op;
+  uleb_int b align;
+  uleb_int b mem_off
+
+let emit_store ctx b base offset value ty =
+  emit_store_gen ctx b None base offset None value ty
+
+let unsigned_prim = function U8 | U16 | U32 | U64 -> true | _ -> false
+
+(* call_indirect wasm type: param wtys from argument prims, result
+   wty from dst prim (inferred); fallible adds leading i64 status *)
+let indirect_type lay reg_prim dst args carried_sig =
+  let fallible =
+    match carried_sig with
+    | Some nm ->
+        (match Hashtbl.find_opt lay.sig_of nm with
+         | Some cs -> cs.return_fallible
+         | None -> false)
+    | None -> false
+  in
+  let arg_wty = function
+    | Reg r ->
+        wty_of_prim (match Hashtbl.find_opt reg_prim r with
+                     | Some t -> t | None -> I64)
+    | Float_lit _ -> WF64
+    | _ -> WI64
+  in
+  let params = List.map (fun arg -> arg_wty arg.aval) args in
+  let dst_wty =
+    match dst with
+    | Some r ->
+        wty_of_prim (match Hashtbl.find_opt reg_prim r with
+                     | Some t -> t | None -> I64)
+    | None -> WI64
+  in
+  let results =
+    if fallible then [ WI64; dst_wty ]
+    else match dst with Some _ -> [ dst_wty ] | None -> []
+  in
+  (params, results, fallible)
+
+(* unit 27: dst_opt None leaves the result on the stack (single-use
+   stack forwarding); a_slot/b_slot emit an operand from a forwarded
+   producer instead of a local get *)
+let emit_op_gen ctx b dst_opt op a a_slot bop b_slot _cop target_ty =
+  let set_dst () =
+    match dst_opt with Some dst -> set_reg ctx b dst | None -> ()
+  in
+  let emit_a w =
+    match a_slot with
+    | Some f -> f w
+    | None -> emit_value_as ctx b a w
+  in
+  let emit_b w =
+    match b_slot with
+    | Some f -> f w
+    | None -> emit_value_as ctx b (match bop with
+        | Some v -> v
+        | None -> error "wasm: op %s missing operand in @%s"
+            (op_kind_name op) ctx.sig_.fname) w
+  in
+  let lhs_prim = value_prim ctx a in
+  let int_bin opcode =
+    emit_a WI64;
+    emit_b WI64;
+    byte b opcode;
+    emit_target_trunc b target_ty;
+    set_dst ()
+  in
+  let cmp opcode =
+    emit_a WI64;
+    emit_b WI64;
+    byte b opcode;
+    byte b 0xad (* i64.extend_i32_u *);
+    set_dst ()
+  in
+  let float_bin opcode =
+    emit_a WF64;
+    emit_b WF64;
+    byte b opcode;
+    if target_ty = Some F32 then byte b 0xb6;
+    set_dst ()
+  in
+  let fcmp opcode =
+    emit_a WF64;
+    emit_b WF64;
+    byte b opcode;
+    byte b 0xad;
+    set_dst ()
+  in
+  match op with
+  | Op_add -> int_bin 0x7c
+  | Op_sub -> int_bin 0x7d
+  | Op_mul -> int_bin 0x7e
+  | Op_sdiv -> int_bin 0x7f
+  | Op_udiv -> int_bin 0x80
+  | Op_div -> int_bin (if unsigned_prim lhs_prim then 0x80 else 0x7f)
+  | Op_srem -> int_bin 0x81
+  | Op_urem -> int_bin 0x82
+  | Op_rem -> int_bin (if unsigned_prim lhs_prim then 0x82 else 0x81)
+  | Op_and -> int_bin 0x83
+  | Op_or -> int_bin 0x84
+  | Op_xor -> int_bin 0x85
+  | Op_shl -> int_bin 0x86
+  | Op_lshr ->
+      emit_a WI64;
+      emit_trunc_to b (prim_type_bits lhs_prim) false;
+      emit_b WI64;
+      byte b 0x88;
+      set_dst ()
+  | Op_ashr -> int_bin 0x87
+  | Op_shr ->
+      if unsigned_prim lhs_prim then begin
+        emit_a WI64;
+        emit_trunc_to b (prim_type_bits lhs_prim) false;
+        emit_b WI64;
+        byte b 0x88;
+        set_dst ()
+      end
+      else int_bin 0x87
+  | Op_neg ->
+      i64_const b 0L;
+      emit_a WI64;
+      byte b 0x7d;
+      emit_target_trunc b target_ty;
+      set_dst ()
+  | Op_not ->
+      emit_a WI64;
+      i64_const b (-1L);
+      byte b 0x85;
+      emit_target_trunc b target_ty;
+      set_dst ()
+  | Op_eq -> cmp 0x51
+  | Op_ne -> cmp 0x52
+  | Op_slt -> cmp 0x53
+  | Op_ult -> cmp 0x54
+  | Op_lt -> cmp (if unsigned_prim lhs_prim then 0x54 else 0x53)
+  | Op_sgt -> cmp 0x55
+  | Op_ugt -> cmp 0x56
+  | Op_gt -> cmp (if unsigned_prim lhs_prim then 0x56 else 0x55)
+  | Op_sle -> cmp 0x57
+  | Op_ule -> cmp 0x58
+  | Op_sge -> cmp 0x59
+  | Op_uge -> cmp 0x5a
+  | Op_fadd -> float_bin 0xa0
+  | Op_fsub -> float_bin 0xa1
+  | Op_fmul -> float_bin 0xa2
+  | Op_fdiv -> float_bin 0xa3
+  | Op_fneg ->
+      emit_a WF64;
+      byte b 0x9a;
+      if target_ty = Some F32 then byte b 0xb6;
+      set_dst ()
+  | Op_fcmp_eq -> fcmp 0x61
+  | Op_fcmp_ne -> fcmp 0x62
+  | Op_fcmp_lt -> fcmp 0x63
+  | Op_fcmp_le -> fcmp 0x65
+  | Op_fcmp_gt -> fcmp 0x64
+  | Op_fcmp_ge -> fcmp 0x66
+  | Op_trunc ->
+      emit_a WI64;
+      (match target_ty with
+       | Some ty ->
+           emit_trunc_to b (prim_type_bits ty)
+             (match ty with I1 | I8 | I16 | I32 | I64 -> true | _ -> false)
+       | None -> ());
+      set_dst ()
+  | Op_zext ->
+      emit_a WI64;
+      emit_trunc_to b (prim_type_bits lhs_prim) false;
+      set_dst ()
+  | Op_sext ->
+      emit_a WI64;
+      (match target_ty with
+       | Some ty -> emit_trunc_to b (prim_type_bits ty) true
+       | None -> ());
+      set_dst ()
+  | Op_fptosi ->
+      emit_a WF64;
+      byte b 0xb0;
+      emit_target_trunc b target_ty;
+      set_dst ()
+  | Op_sitofp ->
+      emit_a WI64;
+      byte b 0xb9;
+      if target_ty = Some F32 then byte b 0xb6;
+      set_dst ()
+  | Op_uitofp ->
+      emit_a WI64;
+      byte b 0xba;
+      if target_ty = Some F32 then byte b 0xb6;
+      set_dst ()
+  | Op_fptrunc ->
+      emit_a WF64;
+      if target_ty = Some F32 then byte b 0xb6;
+      set_dst ()
+  | Op_fpext ->
+      emit_a WF64;
+      set_dst ()
+  | Op_bitcast ->
+      (match target_ty with
+       | Some F64 ->
+           if is_float lhs_prim then emit_a WF64
+           else begin
+             emit_a WI64;
+             byte b 0xbf (* f64.reinterpret_i64 *)
+           end
+       | Some F32 ->
+           if is_float lhs_prim then emit_a WF32
+           else begin
+             emit_a WI64;
+             byte b 0xa7;
+             byte b 0xbe (* f32.reinterpret_i32 *)
+           end
+       | _ ->
+           (match lhs_prim with
+            | F32 ->
+                emit_a WF32;
+                byte b 0xbc (* i32.reinterpret_f32 *);
+                byte b 0xad (* i64.extend_i32_u *)
+            | F64 ->
+                emit_a WF64;
+                byte b 0xbd (* i64.reinterpret_f64 *)
+            | _ -> emit_a WI64);
+           emit_target_trunc b target_ty);
+      set_dst ()
+  | Op_add_v128 | Op_sub_v128 | Op_mul_v128 | Op_shuffle_v128
+  | Op_extract_lane | Op_insert_lane | Op_ctsel | Op_ctsel_mask ->
+      error "wasm: op %s not supported yet in @%s" (op_kind_name op) ctx.sig_.fname
+
+
+let emit_op ctx b dst op a bop cop target_ty =
+  emit_op_gen ctx b (Some dst) op a None bop None cop target_ty
+
+(* unit 22: depth of the structured construct claiming [target],
+   if any (innermost handler wins) *)
+let claim_depth ctx target =
+  match List.find_opt (fun (t, _) -> t = target) !(ctx.handlers) with
+  | Some (_, base) -> Some (!(ctx.nest) - base - 1)
+  | None -> None
+
+(* unconditional transfer to segment [target]: structured br when
+   claimed, else dispatch (pc = target unit, br to dispatch loop;
+   depth counts skeleton blocks above the current unit plus any
+   structured nesting).  An unclaimed target inside the current
+   region cannot be reached by dispatch (it lands at the region
+   start), so the region is not structurable. *)
+let emit_jump ctx b target =
+  match claim_depth ctx target with
+  | Some depth ->
+      byte b 0x0c (* br *);
+      uleb_int b depth
+  | None ->
+      if !(ctx.no_dispatch) then raise Region_fail;
+      if !(ctx.structured)
+         && target >= !(ctx.unit_lo) && target < !(ctx.unit_hi)
+      then raise Region_fail;
+      byte b 0x41 (* i32.const *);
+      sleb b (Int64.of_int !(ctx.unit_of_seg).(target));
+      set_local b ctx.pc_local;
+      byte b 0x0c (* br *);
+      uleb_int b (!(ctx.n_units) - 1 - !(ctx.cur_unit) + !(ctx.nest))
+
+let segment_of ctx label =
+  match Hashtbl.find_opt ctx.segment_of_label label with
+  | Some i -> i
+  | None -> error "wasm: unknown label %s in @%s" label ctx.sig_.fname
+
+(* unit 28: 32-bit magic (sleb 5B vs 10B for the old 64-bit
+   value); unit 34: -8191 (sleb 2B, 3B saved at every
+   alloc/release site).  The tag only distinguishes a live
+   block header from freed/stale/interior pointers alongside
+   the range/size/alignment validation in emit_release;
+   freeing overwrites it with the free-list link (0 or a heap
+   pointer, never -8191), so double-release is caught
+   regardless of tag width.  A stale/interior release whose
+   header word happens to hold exactly -8191 and whose size
+   word also passes validation would slip through -- the same
+   residual risk class as any fixed tag, with -8191 chosen
+   over a small positive for its rarer data pattern
+   (0xffff...e001). *)
+let heap_magic = -8191L
+
+let global_get b i = byte b 0x23; uleb_int b i
+let global_set b i = byte b 0x24; uleb_int b i
+
+(* load i64 at [local]+off; unit 26: non-negative off folds into
+   the memarg immediate *)
+let load_i64_at b local off =
+  get_local b local;
+  if off < 0 then begin i64_const b (Int64.of_int off); byte b 0x7c end;
+  byte b 0xa7;
+  byte b 0x29; uleb_int b 3; uleb_int b (if off < 0 then 0 else off)
+
+(* store the i64 pushed by [push] at [local]+off *)
+let store_i64_at b local off push =
+  get_local b local;
+  if off < 0 then begin i64_const b (Int64.of_int off); byte b 0x7c end;
+  byte b 0xa7;
+  push ();
+  byte b 0x37; uleb_int b 3; uleb_int b (if off < 0 then 0 else off)
+
+(* unit 27: align16(max(size,16)) folded at compile time for
+   immediate sizes (98% of sampled alloc sites); the $alloc
+   helper receives the folded size too (normalize is idempotent) *)
+let alloc_size_fold = function
+  | Imm n | Imm_u n ->
+      Some
+        (if n < 16L then 16L
+         else Int64.logand (Int64.add n 15L) (-16L))
+  | _ -> None
+
+let emit_alloc_gen ctx b dst size size_slot =
+  let cur = ctx.aux_local and prev = ctx.aux_local + 1
+  and blk = ctx.aux_local + 2 and rem = ctx.aux_local + 3
+  and sz = ctx.aux_local + 5 in
+  byte b 0x02; byte b 0x40; (* block done (unit 27 fast path) *)
+  (* tmp = align16(max(size,16)); unit 36: a folded size is not
+     stored to tmp until the fast path misses -- the exact-fit
+     compare uses the immediate *)
+  let folded =
+    match (size_slot, alloc_size_fold size) with
+    | None, Some folded -> Some folded
+    | _ ->
+        (match size_slot with
+         | Some f -> f WI64
+         | None -> emit_value_as ctx b size WI64);
+        set_local b ctx.tmp_local;
+        get_local b ctx.tmp_local;
+        i64_const b 16L;
+        byte b 0x53 (* i64.lt_s *);
+        byte b 0x04; byte b 0x40;
+        i64_const b 16L; set_local b ctx.tmp_local;
+        byte b 0x0b;
+        get_local b ctx.tmp_local;
+        i64_const b 15L; byte b 0x7c;
+        i64_const b (-16L); byte b 0x83;
+        set_local b ctx.tmp_local;
+        None
+  in
+  (* unit 33: dst = 0 deferred until the fast path misses *)
+  (* unit 27 fast path: exact-fit head block (the alloc/release
+     churn pattern) pops without the search loop / split checks;
+     unit 36: br_if to the slow block instead of nested ifs *)
+  byte b 0x02; byte b 0x40; (* block slow *)
+  global_get b 1;
+  byte b 0x22 (* local.tee *); uleb_int b cur;
+  byte b 0x50 (* i64.eqz *);
+  byte b 0x0d; uleb_int b 0 (* br_if slow *);
+  load_i64_at b cur 0;
+  (match folded with
+   | Some folded -> i64_const b folded
+   | None -> get_local b ctx.tmp_local);
+  byte b 0x52 (* i64.ne *);
+  byte b 0x0d; uleb_int b 0 (* br_if slow *);
+  load_i64_at b cur 8; global_set b 1;
+  store_i64_at b cur 8 (fun () -> i64_const b heap_magic);
+  get_local b cur; i64_const b 16L; byte b 0x7c; set_reg ctx b dst;
+  byte b 0x0c; uleb_int b 1 (* br done *);
+  byte b 0x0b; (* end block slow *)
+  (match folded with
+   | Some folded -> i64_const b folded; set_local b ctx.tmp_local
+   | None -> ());
+  (* unit 37: no dst = 0 initializer -- the bump condition below
+     tests cur (0 exactly when the search found no fit), and
+     every path sets dst before it is read *)
+  i64_const b 0L; set_local b prev;
+  (* block search_done / loop search: first fit over the
+     address-ordered free list *)
+  byte b 0x02; byte b 0x40;
+  byte b 0x03; byte b 0x40;
+  get_local b cur; byte b 0x50 (* eqz *); byte b 0x0d; uleb_int b 1;
+  load_i64_at b cur 0; set_local b sz;
+  get_local b sz;
+  get_local b ctx.tmp_local;
+  byte b 0x59 (* i64.ge_s *);
+  byte b 0x04; byte b 0x40; (* if fit *)
+  (* split when the remainder holds a header + minimum payload *)
+  get_local b sz; get_local b ctx.tmp_local; byte b 0x7d;
+  i64_const b 32L; byte b 0x59 (* i64.ge_s *);
+  byte b 0x04; byte b 0x40; (* if split *)
+  get_local b cur; i64_const b 16L; byte b 0x7c;
+  get_local b ctx.tmp_local; byte b 0x7c; set_local b rem;
+  store_i64_at b rem 0 (fun () ->
+      get_local b sz; get_local b ctx.tmp_local; byte b 0x7d;
+      i64_const b 16L; byte b 0x7d);
+  store_i64_at b rem 8 (fun () -> load_i64_at b cur 8);
+  (* link the remainder in place of cur *)
+  get_local b prev; byte b 0x50;
+  byte b 0x04; byte b 0x40;
+  get_local b rem; global_set b 1;
+  byte b 0x05 (* else *);
+  store_i64_at b prev 8 (fun () -> get_local b rem);
+  byte b 0x0b;
+  store_i64_at b cur 0 (fun () -> get_local b ctx.tmp_local);
+  byte b 0x05 (* else: take the whole block, unlink cur *);
+  get_local b prev; byte b 0x50;
+  byte b 0x04; byte b 0x40;
+  load_i64_at b cur 8; global_set b 1;
+  byte b 0x05 (* else *);
+  store_i64_at b prev 8 (fun () -> load_i64_at b cur 8);
+  byte b 0x0b;
+  byte b 0x0b (* end if split *);
+  store_i64_at b cur 8 (fun () -> i64_const b heap_magic);
+  get_local b cur; i64_const b 16L; byte b 0x7c; set_reg ctx b dst;
+  byte b 0x0c; uleb_int b 2 (* br search_done *);
+  byte b 0x0b (* end if fit *);
+  get_local b cur; set_local b prev;
+  load_i64_at b cur 8; set_local b cur;
+  byte b 0x0c; uleb_int b 0 (* br search *);
+  byte b 0x0b (* end loop *);
+  byte b 0x0b (* end block *);
+  (* cur=0 (no fit found) -> bump *)
+  get_local b cur; byte b 0x50;
+  byte b 0x04; byte b 0x40;
+  global_get b 0; set_local b blk;
+  global_get b 0; i64_const b 16L; byte b 0x7c;
+  get_local b ctx.tmp_local; byte b 0x7c;
+  global_set b 0;
+  (* grow if heap > memory.size*65536 *)
+  global_get b 0;
+  byte b 0x3f; byte b 0x00; byte b 0xad;
+  i64_const b 16L; byte b 0x86;
+  byte b 0x55 (* gt_s *);
+  byte b 0x04; byte b 0x40;
+  global_get b 0;
+  byte b 0x3f; byte b 0x00; byte b 0xad;
+  i64_const b 16L; byte b 0x86;
+  byte b 0x7d;
+  i64_const b 65535L; byte b 0x7c;
+  i64_const b 16L; byte b 0x88;
+  byte b 0xa7;
+  byte b 0x40; byte b 0x00; byte b 0x1a;
+  byte b 0x0b;
+  store_i64_at b blk 0 (fun () -> get_local b ctx.tmp_local);
+  store_i64_at b blk 8 (fun () -> i64_const b heap_magic);
+  get_local b blk; i64_const b 16L; byte b 0x7c; set_reg ctx b dst;
+  byte b 0x0b; (* end if bump *)
+  byte b 0x0b (* end block done *)
+
+let emit_release ctx b r =
+  let cur = ctx.aux_local and prev = ctx.aux_local + 1
+  and blk = ctx.aux_local + 2 and nxt = ctx.aux_local + 4
+  and sz = ctx.aux_local + 5 in
+  byte b 0x02; byte b 0x40; (* block done *)
+  (* unit 33: no separate r == 0 check -- r < 16 wraps blk to a
+     huge unsigned value the heap-top check rejects, and
+     16 <= r < heap_base + 16 fails the heap-base check *)
+  emit_reg_as ctx b r WI64; i64_const b 16L; byte b 0x7d; set_local b blk;
+  get_local b blk; i64_const b (Int64.of_int ctx.lay.heap_base);
+  byte b 0x54 (* lt_u *); byte b 0x0d; uleb_int b 0;
+  (* the whole 16-byte header must lie below the heap top *)
+  get_local b blk; global_get b 0; i64_const b 16L; byte b 0x7d;
+  byte b 0x56 (* gt_u *); byte b 0x0d; uleb_int b 0;
+  load_i64_at b blk 8; i64_const b heap_magic;
+  byte b 0x52 (* ne *); byte b 0x0d; uleb_int b 0;
+  load_i64_at b blk 0; set_local b sz;
+  get_local b sz; i64_const b 16L;
+  byte b 0x54 (* lt_u *); byte b 0x0d; uleb_int b 0;
+  get_local b sz; i64_const b 15L; byte b 0x83 (* and *);
+  byte b 0x50 (* i64.eqz *); byte b 0x45 (* i32.eqz *);
+  byte b 0x0d; uleb_int b 0;
+  (* payload must end at or below the heap top *)
+  get_local b sz;
+  global_get b 0; get_local b blk; byte b 0x7d;
+  i64_const b 16L; byte b 0x7d;
+  byte b 0x56 (* gt_u *); byte b 0x0d; uleb_int b 0;
+  (* unit 27 fast path: empty free list (alloc/release churn)
+     links straight as head, skipping the insertion walk and
+     coalesce checks *)
+  global_get b 1; byte b 0x50 (* eqz *);
+  byte b 0x04; byte b 0x40;
+  (* unit 33: size word already holds sz, only the link changes *)
+  store_i64_at b blk 8 (fun () -> i64_const b 0L);
+  get_local b blk; global_set b 1;
+  byte b 0x0c; uleb_int b 1 (* br done *);
+  byte b 0x0b;
+  (* address-ordered insertion point: prev < blk <= cur *)
+  i64_const b 0L; set_local b prev;
+  global_get b 1; set_local b cur;
+  byte b 0x02; byte b 0x40; (* block scan_done *)
+  byte b 0x03; byte b 0x40; (* loop scan *)
+  get_local b cur; byte b 0x50; byte b 0x0d; uleb_int b 1;
+  get_local b cur; get_local b blk;
+  byte b 0x5a (* ge_u *); byte b 0x0d; uleb_int b 1;
+  get_local b cur; set_local b prev;
+  load_i64_at b cur 8; set_local b cur;
+  byte b 0x0c; uleb_int b 0 (* br scan *);
+  byte b 0x0b (* end loop *);
+  byte b 0x0b (* end block *);
+  get_local b cur; get_local b blk;
+  byte b 0x51 (* eq: already on the free list *);
+  byte b 0x0d; uleb_int b 0;
+  get_local b cur; set_local b nxt;
+  (* coalesce with the next neighbour when physically adjacent *)
+  get_local b blk; i64_const b 16L; byte b 0x7c;
+  get_local b sz; byte b 0x7c;
+  get_local b cur; byte b 0x51 (* eq *);
+  byte b 0x04; byte b 0x40;
+  get_local b sz; i64_const b 16L; byte b 0x7c;
+  load_i64_at b cur 0; byte b 0x7c; set_local b sz;
+  load_i64_at b cur 8; set_local b nxt;
+  byte b 0x0b;
+  (* coalesce into the prev neighbour when physically adjacent *)
+  get_local b prev; byte b 0x50; byte b 0x45 (* i32.eqz *);
+  byte b 0x04; byte b 0x40;
+  get_local b prev; i64_const b 16L; byte b 0x7c;
+  load_i64_at b prev 0; byte b 0x7c;
+  get_local b blk; byte b 0x51 (* eq *);
+  byte b 0x04; byte b 0x40;
+  store_i64_at b prev 0 (fun () ->
+      load_i64_at b prev 0; i64_const b 16L; byte b 0x7c;
+      get_local b sz; byte b 0x7c);
+  store_i64_at b prev 8 (fun () -> get_local b nxt);
+  byte b 0x0c; uleb_int b 2 (* br done *);
+  byte b 0x0b;
+  byte b 0x0b;
+  store_i64_at b blk 0 (fun () -> get_local b sz);
+  store_i64_at b blk 8 (fun () -> get_local b nxt);
+  get_local b prev; byte b 0x50;
+  byte b 0x04; byte b 0x40;
+  get_local b blk; global_set b 1;
+  byte b 0x05 (* else *);
+  store_i64_at b prev 8 (fun () -> get_local b blk);
+  byte b 0x0b;
+  byte b 0x0b (* end block done *)
+
+(* unit 36 fresh release (see fresh_regs_of): empty free list
+   links the block straight as head with no validation -- the
+   alloc/release churn pattern; a non-empty list falls back to
+   the full validated release (helper or inline), unchanged *)
+let emit_release_fresh ctx b r =
+  let blk = ctx.aux_local + 2 in
+  global_get b 1;
+  byte b 0x50 (* i64.eqz *);
+  byte b 0x04; byte b 0x40; (* if free list empty *)
+  emit_reg_as ctx b r WI64; i64_const b 16L; byte b 0x7d;
+  byte b 0x22 (* local.tee *); uleb_int b blk;
+  byte b 0xa7 (* i32.wrap_i64 *);
+  i64_const b 0L;
+  (* size word already holds sz, only the link changes *)
+  byte b 0x37; uleb_int b 3; uleb_int b 8 (* i64.store offset 8 *);
+  get_local b blk; global_set b 1;
+  byte b 0x05; (* else: full validated release *)
+  (match ctx.release_helper with
+   | Some idx ->
+       emit_reg_as ctx b r WI64;
+       byte b 0x10 (* call $release *);
+       uleb_int b idx
+   | None -> emit_release ctx b r);
+  byte b 0x0b (* end if *)
+
+(* branch to segment [t] when the i32 pushed by [push_cond] is
+   nonzero, else segment [e].  Unit 21 fallthrough when a side is
+   the next segment and the br ends its segment; unit 22 claimed
+   sides become br_if to the claiming construct.  A claimed side
+   wins over fallthrough (loop exit is the next segment but must
+   br out of the loop, not fall into the back edge). *)
+(* push_cond negated: push the i32 branch condition, or its
+   negation when [negated] -- compare fusion inverts the opcode,
+   br/br_null drop an eqz, so a negated branch costs no extra
+   i32.eqz (unit 33) *)
+let emit_br2 ctx b seg_idx is_last t e push_cond =
+  let fall_t = is_last && t = seg_idx + 1 && claim_depth ctx t = None in
+  let fall_e = is_last && e = seg_idx + 1 && claim_depth ctx e = None in
+  if t = e then begin
+    if not fall_t then emit_jump ctx b t
+  end
+  else if fall_e then begin
+    (* unit 30: claimed target folds if{br} into br_if *)
+    match claim_depth ctx t with
+    | Some d ->
+        perf_audit.(8) <- perf_audit.(8) + 1;
+        push_cond false;
+        byte b 0x0d (* br_if *); uleb_int b d
+    | None ->
+        push_cond false;
+        byte b 0x04; byte b 0x40; (* if *)
+        incr ctx.nest;
+        emit_jump ctx b t;
+        decr ctx.nest;
+        byte b 0x0b
+  end
+  else if fall_t then begin
+    match claim_depth ctx e with
+    | Some d ->
+        perf_audit.(8) <- perf_audit.(8) + 1;
+        push_cond true;
+        byte b 0x0d (* br_if *); uleb_int b d
+    | None ->
+        push_cond true;
+        byte b 0x04; byte b 0x40; (* if *)
+        incr ctx.nest;
+        emit_jump ctx b e;
+        decr ctx.nest;
+        byte b 0x0b
+  end
+  else begin
+    match (claim_depth ctx t, claim_depth ctx e) with
+    | Some dt, Some de ->
+        push_cond false;
+        byte b 0x0d (* br_if *); uleb_int b dt;
+        byte b 0x0c (* br *); uleb_int b de
+    | Some dt, None ->
+        push_cond false;
+        byte b 0x0d (* br_if *); uleb_int b dt;
+        emit_jump ctx b e
+    | None, Some de ->
+        push_cond true;
+        byte b 0x0d (* br_if *); uleb_int b de;
+        emit_jump ctx b t
+    | None, None ->
+        if !(ctx.no_dispatch) then raise Region_fail;
+        if !(ctx.structured)
+           && ((t >= !(ctx.unit_lo) && t < !(ctx.unit_hi))
+               || (e >= !(ctx.unit_lo) && e < !(ctx.unit_hi)))
+        then raise Region_fail;
+        if !(ctx.unit_of_seg).(t) = !(ctx.unit_of_seg).(e) then
+          emit_jump ctx b t
+        else begin
+          byte b 0x41;
+          sleb b (Int64.of_int !(ctx.unit_of_seg).(t));
+          byte b 0x41;
+          sleb b (Int64.of_int !(ctx.unit_of_seg).(e));
+          push_cond false;
+          byte b 0x1b (* select *);
+          set_local b ctx.pc_local;
+          byte b 0x0c;
+          uleb_int b (!(ctx.n_units) - 1 - !(ctx.cur_unit) + !(ctx.nest))
+        end
+  end
+
+(* comparison opcode for cmp+br fusion (unit 21): (opcode, float?) *)
+let cmp_opcode ctx op a =
+  let unsigned = unsigned_prim (value_prim ctx a) in
+  match op with
+  | Op_eq -> Some (0x51, false)
+  | Op_ne -> Some (0x52, false)
+  | Op_slt -> Some (0x53, false)
+  | Op_ult -> Some (0x54, false)
+  | Op_lt -> Some ((if unsigned then 0x54 else 0x53), false)
+  | Op_sgt -> Some (0x55, false)
+  | Op_ugt -> Some (0x56, false)
+  | Op_gt -> Some ((if unsigned then 0x56 else 0x55), false)
+  | Op_sle -> Some (0x57, false)
+  | Op_ule -> Some (0x58, false)
+  | Op_sge -> Some (0x59, false)
+  | Op_uge -> Some (0x5a, false)
+  | Op_fcmp_eq -> Some (0x61, true)
+  | Op_fcmp_ne -> Some (0x62, true)
+  | Op_fcmp_lt -> Some (0x63, true)
+  | Op_fcmp_le -> Some (0x65, true)
+  | Op_fcmp_gt -> Some (0x64, true)
+  | Op_fcmp_ge -> Some (0x66, true)
+  | _ -> None
+
+(* negated integer compare opcode: eq<->ne lt<->ge gt<->le *)
+let cmp_opcode_neg = function
+  | 0x51 -> 0x52 | 0x52 -> 0x51
+  | 0x53 -> 0x59 | 0x59 -> 0x53
+  | 0x54 -> 0x5a | 0x5a -> 0x54
+  | 0x55 -> 0x57 | 0x57 -> 0x55
+  | 0x56 -> 0x58 | 0x58 -> 0x56
+  | op -> op
+
+let emit_inst ctx b seg_idx is_last (inst : instruction) =
+  match inst.body with
+  | Alloc { dst; size; stack = _; arena = _ } ->
+      (match ctx.alloc_helper with
+       | Some idx ->
+           (match alloc_size_fold size with
+            | Some folded -> i64_const b folded
+            | None -> emit_value_as ctx b size WI64);
+           byte b 0x10 (* call $alloc *);
+           uleb_int b idx;
+           set_reg ctx b dst
+       | None -> emit_alloc_gen ctx b dst size None)
+  | Load { dst; base; offset; ty; is_take = _ } ->
+      if Hashtbl.mem ctx.fallible_regs base && offset = 0L then begin
+        get_local b (Hashtbl.find ctx.status_index base);
+        emit_convert b WI64 (wty_of_prim ty);
+        set_reg ctx b dst
+      end
+      else if Hashtbl.mem ctx.fallible_regs base && offset = 8L then begin
+        emit_reg_as ctx b base (wty_of_prim ty);
+        set_reg ctx b dst
+      end
+      else emit_load ctx b dst base offset ty
+  | Store { base; offset; value; ty } ->
+      emit_store ctx b base offset value (match ty with Some t -> t | None -> I64)
+  | Atomic_load { dst; base; offset; ty; ordering = _ } ->
+      emit_load ctx b dst base offset ty
+  | Atomic_store { base; offset; value; ordering = _; ty } ->
+      emit_store ctx b base offset value (match ty with Some t -> t | None -> I64)
+  | Cmpxchg { dst; ok; base; offset; expected; new_value; ty; _ } ->
+      let ty = match ty with Some t -> t | None -> I64 in
+      emit_load ctx b dst base offset ty;
+      (* if dst == expected then store new *)
+      emit_reg_as ctx b dst WI64;
+      emit_value_as ctx b expected WI64;
+      byte b 0x51;
+      (match ok with
+       | Some okreg ->
+           byte b 0x22 (* local.tee *);
+           uleb_int b ctx.tmp32_local;
+           byte b 0xad;
+           set_reg ctx b okreg;
+           get_local b ctx.tmp32_local
+       | None -> ());
+      byte b 0x04;
+      byte b 0x40;
+      emit_store ctx b base offset new_value ty;
+      byte b 0x0b
+  | Atomic_rmw { dst; base; offset; value; rmw_op; ordering = _; ty } ->
+      let ty = match ty with Some t -> t | None -> I64 in
+      emit_load ctx b dst base offset ty;
+      let mem_off = emit_addr ctx b base offset in
+      (match rmw_op with
+       | Rmw_xchg -> emit_value_as ctx b value WI64
+       | Rmw_add | Rmw_sub | Rmw_and | Rmw_or | Rmw_xor ->
+           emit_reg_as ctx b dst WI64;
+           emit_value_as ctx b value WI64;
+           byte b
+             (match rmw_op with
+              | Rmw_add -> 0x7c
+              | Rmw_sub -> 0x7d
+              | Rmw_and -> 0x83
+              | Rmw_or -> 0x84
+              | _ -> 0x85)
+       | Rmw_min | Rmw_max | Rmw_umin | Rmw_umax ->
+           emit_reg_as ctx b dst WI64;
+           emit_value_as ctx b value WI64;
+           emit_reg_as ctx b dst WI64;
+           emit_value_as ctx b value WI64;
+           byte b
+             (match rmw_op with
+              | Rmw_min -> 0x53
+              | Rmw_max -> 0x55
+              | Rmw_umin -> 0x54
+              | _ -> 0x56);
+           byte b 0x1b (* select *));
+      let (op, align) = store_opcode ty in
+      byte b op;
+      uleb_int b align;
+      uleb_int b mem_off
+  | Fence _ -> ()
+  | Borrow { dst; src; mut = _ } ->
+      (* `dst = &CONST` flattens to Borrow with src = const name;
+         interp resolves frame first, then const table *)
+      (match Hashtbl.find_opt ctx.lay.const_addr src with
+       | Some addr when not (Hashtbl.mem ctx.defined_regs src) ->
+           i64_const b (Int64.of_int addr);
+           emit_convert b WI64 (wty_of_prim (prim_of_reg ctx dst))
+       | _ -> emit_reg_as ctx b src (wty_of_prim (prim_of_reg ctx dst)));
+      set_reg ctx b dst;
+      (match (Hashtbl.find_opt ctx.status_index src, Hashtbl.find_opt ctx.status_index dst) with
+       | Some si, Some di -> get_local b si; set_local b di
+       | _ -> ())
+  | Release r ->
+      (* must-owning provenance (see owning_regs_of): borrowed /
+         interior / load / arena / float registers emit
+         nothing; owning registers recycle through the runtime
+         range+magic+size validation in emit_release *)
+      if is_float (prim_of_reg ctx r) || not (Hashtbl.mem ctx.owning_regs r)
+      then ()
+      else if Hashtbl.mem ctx.fresh_regs r then
+        emit_release_fresh ctx b r
+      else
+        (match ctx.release_helper with
+         | Some idx ->
+             emit_reg_as ctx b r WI64;
+             byte b 0x10 (* call $release *);
+             uleb_int b idx
+         | None -> emit_release ctx b r)
+  | Move_inst _ | Transfer _ -> ()
+  | Assign { dst; src } ->
+      emit_value_as ctx b src (wty_of_prim (prim_of_reg ctx dst));
+      set_reg ctx b dst;
+      (match src with
+       | Reg r ->
+           (match (Hashtbl.find_opt ctx.status_index r, Hashtbl.find_opt ctx.status_index dst) with
+            | Some si, Some di -> get_local b si; set_local b di
+            | _ -> ())
+       | _ -> ())
+  | Op { dst; op; a; b = bop; c = cop; target_ty } ->
+      emit_op ctx b dst op a bop cop target_ty
+  | Ptr_add { dst; base; off } ->
+      emit_reg_as ctx b base WI64;
+      emit_value_as ctx b off WI64;
+      byte b 0x7c;
+      set_reg ctx b dst
+  | Jmp label ->
+      (* unit 21 fallthrough: a tail jmp to the next segment is a
+         no-op, execution falls through the block end into it
+         (unless claimed, unit 22 loop exit) *)
+      let target = segment_of ctx label in
+      if is_last && target = seg_idx + 1 && claim_depth ctx target = None
+      then ()
+      else emit_jump ctx b target
+  | Br { cond; then_label; else_label } ->
+      emit_br2 ctx b seg_idx is_last
+        (segment_of ctx then_label) (segment_of ctx else_label)
+        (fun negated ->
+           emit_reg_as ctx b cond WI64;
+           byte b 0x50 (* i64.eqz *);
+           if not negated then byte b 0x45 (* i32.eqz *))
+  | Br_null { reg; null_label; notnull_label } ->
+      emit_br2 ctx b seg_idx is_last
+        (segment_of ctx null_label) (segment_of ctx notnull_label)
+        (fun negated ->
+           emit_reg_as ctx b reg WI64;
+           byte b 0x50 (* i64.eqz *);
+           if negated then byte b 0x45 (* i32.eqz *))
+  | Call { dst; func; args } ->
+      let callee = Hashtbl.find_opt ctx.lay.sig_of func in
+      let idx =
+        match Hashtbl.find_opt ctx.lay.func_index func with
+        | Some i -> i
+        | None -> error "wasm: call to unknown function @%s in @%s" func ctx.sig_.fname
+      in
+      List.iteri
+        (fun i arg ->
+           let to_w =
+             match callee with
+             | Some s when i < List.length s.params ->
+                 wty_of_prim (List.nth s.params i).pty
+             | _ -> WI64
+           in
+           emit_value_as ctx b arg.aval to_w)
+        args;
+      byte b 0x10 (* call *);
+      uleb_int b idx;
+      let result_ty = match callee with Some s -> s.return_ty | None -> I64 in
+      let fallible = match callee with Some s -> s.return_fallible | None -> false in
+      if fallible then
+        (* stack: status, payload *)
+        (match dst with
+         | Some r ->
+             set_reg ctx b r;
+             (match Hashtbl.find_opt ctx.status_index r with
+              | Some si -> set_local b si
+              | None -> byte b 0x1a)
+         | None -> byte b 0x1a; byte b 0x1a)
+      else
+        (match dst with
+         | Some r ->
+             if result_ty = Void then i64_const b 0L;
+             set_reg ctx b r
+         | None -> if result_ty <> Void then byte b 0x1a)
+  | Call_indirect { dst; fn; args; carried_sig } ->
+      let (params, results, fallible) =
+        indirect_type ctx.lay ctx.reg_prim dst args carried_sig
+      in
+      List.iter2
+        (fun arg w -> emit_value_as ctx b arg.aval w) args params;
+      emit_value_as ctx b fn WI32;
+      let tidx =
+        match Hashtbl.find_opt ctx.type_index_of (params, results) with
+        | Some i -> i
+        | None -> error "wasm: call_indirect type not registered in @%s" ctx.sig_.fname
+      in
+      byte b 0x11 (* call_indirect *);
+      uleb_int b tidx;
+      uleb_int b 0;
+      if fallible then
+        (match dst with
+         | Some r ->
+             set_reg ctx b r;
+             (match Hashtbl.find_opt ctx.status_index r with
+              | Some si -> set_local b si
+              | None -> byte b 0x1a)
+         | None -> byte b 0x1a; byte b 0x1a)
+      else (match dst with Some r -> set_reg ctx b r | None -> ())
+  | Try_op { dst = _; src } | Try_bare src as try_inst ->
+      let si =
+        match Hashtbl.find_opt ctx.status_index src with
+        | Some si -> si
+        | None ->
+            error "wasm: try on non-fallible register %s in @%s" src ctx.sig_.fname
+      in
+      get_local b si;
+      byte b 0x50 (* i64.eqz *);
+      byte b 0x45 (* i32.eqz *);
+      byte b 0x04; byte b 0x40; (* if status <> 0 *)
+      if ctx.sig_.return_fallible then begin
+        get_local b si;
+        let payload_w =
+          if ctx.sig_.return_ty = Void then WI64
+          else wty_of_prim ctx.sig_.return_ty
+        in
+        emit_reg_as ctx b src payload_w
+      end
+      else
+        (match result_wtys ctx.sig_.return_ty with
+         | [] -> ()
+         | [ w ] -> get_local b si; emit_convert b WI64 w
+         | _ -> ());
+      byte b 0x0f (* return *);
+      byte b 0x0b;
+      (match try_inst with
+       | Try_op { dst; src } ->
+           emit_reg_as ctx b src (wty_of_prim (prim_of_reg ctx dst));
+           set_reg ctx b dst
+       | _ -> ())
+  | Early_return ->
+      if ctx.sig_.return_fallible then begin
+        i64_const b 1L;
+        (match sig_result_wtys ctx.sig_ with
+         | [ _; WF64 ] -> byte b 0x44; for _ = 1 to 8 do byte b 0 done
+         | [ _; WF32 ] -> byte b 0x43; for _ = 1 to 4 do byte b 0 done
+         | _ -> i64_const b 0L)
+      end
+      else
+        (match result_wtys ctx.sig_.return_ty with
+         | [] -> ()
+         | [ WF64 ] ->
+             byte b 0x44;
+             for _ = 1 to 8 do byte b 0 done
+         | [ WF32 ] ->
+             byte b 0x43;
+             for _ = 1 to 4 do byte b 0 done
+         | _ -> i64_const b 1L);
+      byte b 0x0f
+  | Panic _ | Panic_msg _ -> byte b 0x00 (* unreachable *)
+  | Return v when ctx.sig_.return_fallible ->
+      let payload_w =
+        if ctx.sig_.return_ty = Void then WI64
+        else wty_of_prim ctx.sig_.return_ty
+      in
+      (match v with
+       | Some (Reg r) when Hashtbl.mem ctx.fallible_regs r ->
+           get_local b (Hashtbl.find ctx.status_index r);
+           emit_reg_as ctx b r payload_w
+       | Some value -> i64_const b 0L; emit_value_as ctx b value payload_w
+       | None ->
+           i64_const b 0L;
+           (match payload_w with
+            | WF64 -> byte b 0x44; for _ = 1 to 8 do byte b 0 done
+            | WF32 -> byte b 0x43; for _ = 1 to 4 do byte b 0 done
+            | _ -> i64_const b 0L));
+      byte b 0x0f
+  | Return v ->
+      (match (v, result_wtys ctx.sig_.return_ty) with
+       | Some value, [ to_w ] -> emit_value_as ctx b value to_w
+       | Some value, [] ->
+           emit_value ctx b value;
+           byte b 0x1a
+       | None, [ WF64 ] ->
+           byte b 0x44;
+           for _ = 1 to 8 do byte b 0 done
+       | None, [ WF32 ] ->
+           byte b 0x43;
+           for _ = 1 to 4 do byte b 0 done
+       | None, [ _ ] -> i64_const b 0L
+       | None, [] -> ()
+       | _, _ -> ());
+      byte b 0x0f
+  | Raw_cast { dst; src } | Assume_safe { dst; src } ->
+      emit_reg_as ctx b src (wty_of_prim (prim_of_reg ctx dst));
+      set_reg ctx b dst;
+      (match (Hashtbl.find_opt ctx.status_index src, Hashtbl.find_opt ctx.status_index dst) with
+       | Some si, Some di -> get_local b si; set_local b di
+       | _ -> ())
+  | Assume_borrow { dst; src; mut = _ } ->
+      emit_reg_as ctx b src (wty_of_prim (prim_of_reg ctx dst));
+      set_reg ctx b dst
+  | Memcpy { dst; src; n } | Memmove { dst; src; n } ->
+      emit_value_as ctx b dst WI32;
+      emit_value_as ctx b src WI32;
+      emit_value_as ctx b n WI32;
+      byte b 0xfc;
+      uleb_int b 10 (* memory.copy *);
+      byte b 0x00;
+      byte b 0x00
+  | Memset { dst; val_byte; n } ->
+      emit_value_as ctx b dst WI32;
+      emit_value_as ctx b val_byte WI32;
+      emit_value_as ctx b n WI32;
+      byte b 0xfc;
+      uleb_int b 11 (* memory.fill *);
+      byte b 0x00
+  | Va_op { what; _ } ->
+      error "wasm: %s not supported yet in @%s" what ctx.sig_.fname
+  | Rdtsc _ -> error "wasm: rdtsc not supported yet in @%s" ctx.sig_.fname
+  | Label _ -> ()
+  | Native text ->
+      (* LLVM-style inline asm escape: an empty template is a no-op,
+         matching the interpreter and the asm backend; anything else
+         has no wasm translation and must fail loudly instead of
+         silently dropping the instruction. *)
+      let trimmed = String.trim text in
+      let empty_template =
+        trimmed = ""
+        || (try
+              let i = String.index trimmed '"' in
+              let j = String.index_from trimmed (i + 1) '"' in
+              j = i + 1
+            with Not_found -> false)
+      in
+      if empty_template then ()
+      else
+        error "wasm: native escape with non-empty inline asm not supported \
+               in @%s: %s" ctx.sig_.fname trimmed
+
+(* register prim-type inference, iterated to a fixpoint *)
+let infer_reg_prims lay (sig_ : func_sig) (insts : instruction list) =
+  let tbl = Hashtbl.create 64 in
+  let set r t = if not (Hashtbl.mem tbl r) then Hashtbl.add tbl r t in
+  List.iter (fun p -> set p.pname p.pty) sig_.params;
+  let get r = match Hashtbl.find_opt tbl r with Some t -> t | None -> I64 in
+  let value_t = function
+    | Reg r -> get r
+    | Const_ref _ -> Ptr
+    | Float_lit _ -> F64
+    | _ -> I64
+  in
+  for _pass = 1 to 4 do
+    List.iter
+      (fun inst ->
+         match inst.body with
+         | Alloc { dst; _ } -> set dst Ptr
+         | Load { dst; ty; _ } -> set dst ty
+         | Atomic_load { dst; ty; _ } -> set dst ty
+         | Cmpxchg { dst; ok; ty; _ } ->
+             set dst (match ty with Some t -> t | None -> I64);
+             (match ok with Some r -> set r I1 | None -> ())
+         | Atomic_rmw { dst; ty; _ } ->
+             set dst (match ty with Some t -> t | None -> I64)
+         | Borrow { dst; src; _ } -> set dst (get src)
+         | Assign { dst; src } -> set dst (value_t src)
+         | Raw_cast { dst; src } | Assume_safe { dst; src } -> set dst (get src)
+         | Assume_borrow { dst; src; _ } -> set dst (get src)
+         | Ptr_add { dst; _ } -> set dst Ptr
+         | Op { dst; op; a; target_ty; _ } ->
+             let t =
+               if op_is_compare op then I1
+               else
+                 match target_ty with
+                 | Some t -> t
+                 | None ->
+                     (match op with
+                      | Op_fadd | Op_fsub | Op_fmul | Op_fdiv | Op_fneg
+                      | Op_sitofp | Op_uitofp | Op_fpext -> F64
+                      | Op_fptosi -> I64
+                      | _ -> value_t a)
+             in
+             set dst t
+         | Call { dst = Some r; func; _ } ->
+             let t =
+               match Hashtbl.find_opt lay.sig_of func with
+               | Some s -> if s.return_ty = Void then I64 else s.return_ty
+               | None -> I64
+             in
+             set r t
+         | Call_indirect { dst = Some r; args; carried_sig; _ } ->
+             let carried_ty =
+               match carried_sig with
+               | Some nm ->
+                   (match Hashtbl.find_opt lay.sig_of nm with
+                    | Some cs -> Some cs.return_ty
+                    | None -> None)
+               | None -> None
+             in
+             let usage_ty = ref None in
+             List.iter
+               (fun inst2 ->
+                  if !usage_ty = None then
+                    match inst2.body with
+                    | Return (Some (Reg r2)) when r2 = r ->
+                        if sig_.return_ty <> Void then
+                          usage_ty := Some sig_.return_ty
+                    | Op { op; a; b; _ }
+                      when (a = Reg r || b = Some (Reg r))
+                           && (match op with
+                               | Op_fadd | Op_fsub | Op_fmul | Op_fdiv
+                               | Op_fneg | Op_fcmp_eq | Op_fcmp_ne
+                               | Op_fcmp_lt | Op_fcmp_le | Op_fcmp_gt
+                               | Op_fcmp_ge | Op_fptosi | Op_fptrunc -> true
+                               | _ -> false) ->
+                        usage_ty := Some F64
+                    | Store { value = Reg r2; ty = Some t; _ } when r2 = r ->
+                        usage_ty := Some t
+                    | Call { func; args; _ } ->
+                        (match Hashtbl.find_opt lay.sig_of func with
+                         | Some cs ->
+                             List.iteri
+                               (fun i arg ->
+                                  if arg.aval = Reg r
+                                     && i < List.length cs.params then
+                                    usage_ty :=
+                                      Some (List.nth cs.params i).pty)
+                               args
+                         | None -> ())
+                    | Br { cond; _ } when cond = r -> usage_ty := Some I1
+                    | _ -> ())
+               insts;
+             let arg_float =
+               List.fold_left
+                 (fun acc arg ->
+                    match acc, arg.aval with
+                    | Some _, _ -> acc
+                    | None, Reg ar ->
+                        (match get ar with
+                         | (F32 | F64) as t -> Some t
+                         | _ -> None)
+                    | None, Float_lit _ -> Some F64
+                    | None, _ -> None)
+                 None args
+             in
+             set r (match carried_ty with
+                    | Some t when t <> Void -> t
+                    | _ ->
+                        (match !usage_ty, arg_float with
+                         | Some F64, Some F32 -> F32
+                         | Some t, _ -> t
+                         | None, Some t -> t
+                         | None, None -> I64))
+         | Try_op { dst; src } -> set dst (get src)
+         | _ -> ())
+      insts
+  done;
+  tbl
+
+let collect_regs (sig_ : func_sig) (insts : instruction list) =
+  let seen = Hashtbl.create 64 in
+  let order = ref [] in
+  let add r =
+    if not (Hashtbl.mem seen r) then begin
+      Hashtbl.add seen r ();
+      order := r :: !order
+    end
+  in
+  List.iter (fun p -> add p.pname) sig_.params;
+  let add_value = function Reg r -> add r | _ -> () in
+  List.iter
+    (fun inst ->
+       match inst.body with
+       | Alloc { dst; size; _ } -> add dst; add_value size
+       | Load { dst; base; _ } -> add dst; add base
+       | Store { base; value; _ } -> add base; add_value value
+       | Atomic_load { dst; base; _ } -> add dst; add base
+       | Atomic_store { base; value; _ } -> add base; add_value value
+       | Cmpxchg { dst; ok; base; expected; new_value; _ } ->
+           add dst;
+           (match ok with Some r -> add r | None -> ());
+           add base; add_value expected; add_value new_value
+       | Atomic_rmw { dst; base; value; _ } -> add dst; add base; add_value value
+       | Borrow { dst; src; _ } -> add dst; add src
+       | Move_inst r | Release r -> add r
+       | Assign { dst; src } -> add dst; add_value src
+       | Op { dst; a; b; c; _ } ->
+           add dst; add_value a;
+           (match b with Some v -> add_value v | None -> ());
+           (match c with Some v -> add_value v | None -> ())
+       | Ptr_add { dst; base; off } -> add dst; add base; add_value off
+       | Br { cond; _ } -> add cond
+       | Br_null { reg; _ } -> add reg
+       | Call { dst; args; _ } ->
+           (match dst with Some r -> add r | None -> ());
+           List.iter (fun arg -> add_value arg.aval) args
+       | Call_indirect { dst; fn; args; _ } ->
+           (match dst with Some r -> add r | None -> ());
+           add_value fn;
+           List.iter (fun arg -> add_value arg.aval) args
+       | Try_op { dst; src } -> add dst; add src
+       | Try_bare r -> add r
+       | Panic v -> add_value v
+       | Panic_msg { code; msg; len } ->
+           add_value code;
+           (match msg with Some v -> add_value v | None -> ());
+           (match len with Some v -> add_value v | None -> ())
+       | Return (Some v) -> add_value v
+       | Raw_cast { dst; src } | Assume_safe { dst; src } -> add dst; add src
+       | Assume_borrow { dst; src; _ } -> add dst; add src
+       | Transfer { container; value_reg } -> add container; add value_reg
+       | Memcpy { dst; src; n } | Memmove { dst; src; n } ->
+           add_value dst; add_value src; add_value n
+       | Memset { dst; val_byte; n } ->
+           add_value dst; add_value val_byte; add_value n
+       | Rdtsc r -> add r
+       | _ -> ())
+    insts;
+  List.rev !order
+
+(* ---------- ownership provenance (release) ----------
+
+   A register is owning when it is not a parameter and *every*
+   definition of it produces an owned heap block: alloc (stack_alloc
+   is heap-backed in this backend, so it recycles like alloc;
+   arena_alloc ownership already left to the arena), assign / try /
+   raw-cast / assume-safe chains from an owning register, a null
+   assign, or a call result that transfers ownership.  Call results
+   transfer ownership when the callee is declared ^ptr (Move), when
+   a defined callee must-return-owning (every return yields an
+   owning register or null; least fixpoint over the call graph, so
+   recursion alone never proves ownership), or when an extern
+   returns an untracked ptr (host pointers carry no wasm header, so
+   the runtime magic/range check in emit_release decides).
+   call_indirect results are owning (the referee binds them active);
+   a carried signature naming a borrowed-return callee overrides.
+   Borrow / assume-borrow / load / ptr_add / op / parameter
+   definitions are never owning, so releasing those registers emits
+   nothing and cannot free a borrowed or interior pointer.
+   Escape: storing an owning register as a value, passing it by
+   value/move/raw, or transferring it moves ownership to the escape
+   target (the slot/struct/callee), so a later release of the
+   register (or an assign/try/raw-cast/borrow alias of it) must not
+   free the block -- SA code routinely stores a call-returned handle
+   in a slot, releases the register, and loads it back later.
+   Returning an owning register is the one escape that transfers
+   ownership to the caller and still proves must-return-owning. *)
+
+let call_result_owning lay returns_owning func =
+  match Hashtbl.find_opt lay.sig_of func with
+  | None -> false
+  | Some cs ->
+      if is_float cs.return_ty || cs.return_ty = Void then false
+      else if cs.return_cap = Some Move && cs.return_ty = Ptr then true
+      else if Hashtbl.mem returns_owning func then true
+      else
+        cs.fkind = External && cs.return_ty = Ptr
+        && cs.return_cap <> Some Borrow
+
+let indirect_result_owning lay returns_owning carried_sig =
+  match carried_sig with
+  | Some nm -> call_result_owning lay returns_owning nm
+  | None -> true
+
+let def_dsts = function
+  | Alloc { dst; _ } | Load { dst; _ } | Atomic_load { dst; _ }
+  | Borrow { dst; _ } | Assign { dst; _ } | Op { dst; _ }
+  | Ptr_add { dst; _ } | Try_op { dst; _ } | Raw_cast { dst; _ }
+  | Assume_safe { dst; _ } | Assume_borrow { dst; _ }
+  | Atomic_rmw { dst; _ } | Rdtsc dst -> [ dst ]
+  | Cmpxchg { dst; ok; _ } ->
+      dst :: (match ok with Some r -> [ r ] | None -> [])
+  | Call { dst = Some dst; _ } | Call_indirect { dst = Some dst; _ } ->
+      [ dst ]
+  | _ -> []
+
+let def_owning lay returns_owning owning = function
+  | Alloc { arena; _ } -> not arena
+  | Assign { src = Reg r; _ } -> Hashtbl.mem owning r
+  | Assign { src = Imm 0L; _ } | Assign { src = Imm_u 0L; _ } -> true
+  | Try_op { src; _ } -> Hashtbl.mem owning src
+  | Raw_cast { src; _ } | Assume_safe { src; _ } ->
+      Hashtbl.mem owning src
+  | Call { func; _ } -> call_result_owning lay returns_owning func
+  | Call_indirect { carried_sig; _ } ->
+      indirect_result_owning lay returns_owning carried_sig
+  | _ -> false
+
+let owning_regs_of lay returns_owning (sig_ : func_sig) insts =
+  let defs = Hashtbl.create 64 in
+  List.iter
+    (fun inst ->
+       List.iter
+         (fun dst ->
+            let prev =
+              match Hashtbl.find_opt defs dst with
+              | Some bodies -> bodies
+              | None -> []
+            in
+            Hashtbl.replace defs dst (inst.body :: prev))
+         (def_dsts inst.body))
+    insts;
+  let params = Hashtbl.create 8 in
+  List.iter (fun prm -> Hashtbl.replace params prm.pname true) sig_.params;
+  let owning = Hashtbl.create 16 in
+  for _pass = 1 to 16 do
+    Hashtbl.iter
+      (fun r bodies ->
+         if (not (Hashtbl.mem params r)) && not (Hashtbl.mem owning r)
+            && List.for_all (def_owning lay returns_owning owning) bodies
+         then Hashtbl.add owning r true)
+      defs
+  done;
+  owning
+
+let escaped_regs_of insts =
+  let escaped = Hashtbl.create 16 in
+  let mark r = Hashtbl.replace escaped r true in
+  let mark_value = function Reg r -> mark r | _ -> () in
+  let aliases = ref [] in
+  List.iter
+    (fun inst ->
+       match inst.body with
+       | Store { value; _ } -> mark_value value
+       | Atomic_store { value; _ } -> mark_value value
+       | Cmpxchg { expected; new_value; _ } ->
+           mark_value expected; mark_value new_value
+       | Atomic_rmw { value; _ } -> mark_value value
+       | Call { args; _ } | Call_indirect { args; _ } ->
+           List.iter
+             (fun arg ->
+                match arg.acap with
+                | Borrow -> ()
+                | By_value | Move | Raw -> mark_value arg.aval)
+             args
+       | Transfer { value_reg; _ } -> mark value_reg
+       | Assign { dst; src = Reg r } -> aliases := (dst, r) :: !aliases
+       | Try_op { dst; src } -> aliases := (dst, src) :: !aliases
+       | Raw_cast { dst; src } | Assume_safe { dst; src }
+       | Assume_borrow { dst; src; _ } | Borrow { dst; src; _ } ->
+           aliases := (dst, src) :: !aliases
+       | _ -> ())
+    insts;
+  for _pass = 1 to 16 do
+    List.iter
+      (fun (a, b) ->
+         if Hashtbl.mem escaped a then mark b;
+         if Hashtbl.mem escaped b then mark a)
+      !aliases
+  done;
+  escaped
+
+(* unit 36 fresh release: an owning register whose every
+   definition is a non-arena Alloc, with exactly one release
+   site, an Alloc of the register earlier in the same segment
+   (so each execution of the release is preceded, in that same
+   straight-line segment execution, by a fresh allocation into
+   the register), and no alias copy / call-arg / return /
+   store-value / transfer use (nobody else can hold or free the
+   block; owning already excludes escaped registers).  Such a
+   release may skip the range/magic/size validation when the
+   free list is empty and link the block straight as head --
+   the header is valid by construction and the block cannot
+   already be on an empty list.  A non-empty list falls back to
+   the full validated release, so double-release / coalesce
+   behaviour is exactly the pre-unit-36 path. *)
+let fresh_regs_of segments owning_regs =
+  let defs = Hashtbl.create 64 in
+  let releases = Hashtbl.create 16 in
+  let tainted = Hashtbl.create 16 in
+  let taint r = Hashtbl.replace tainted r true in
+  let taint_value = function Reg r -> taint r | _ -> () in
+  Array.iter
+    (List.iter (fun inst ->
+         List.iter
+           (fun dst ->
+              let prev =
+                match Hashtbl.find_opt defs dst with
+                | Some bs -> bs | None -> []
+              in
+              Hashtbl.replace defs dst (inst.body :: prev))
+           (def_dsts inst.body);
+         match inst.body with
+         | Release r ->
+             Hashtbl.replace releases r
+               ((match Hashtbl.find_opt releases r with
+                 | Some n -> n | None -> 0) + 1)
+         | Assign { dst; src = Reg r } -> taint dst; taint r
+         | Borrow { dst; src; _ } | Raw_cast { dst; src }
+         | Assume_safe { dst; src } | Assume_borrow { dst; src; _ }
+         | Try_op { dst; src } -> taint dst; taint src
+         | Call { args; _ } | Call_indirect { args; _ } ->
+             List.iter (fun arg -> taint_value arg.aval) args
+         | Return (Some v) -> taint_value v
+         | Store { value; _ } | Atomic_store { value; _ }
+         | Atomic_rmw { value; _ } -> taint_value value
+         | Cmpxchg { expected; new_value; _ } ->
+             taint_value expected; taint_value new_value
+         | Transfer { container; value_reg } ->
+             taint container; taint value_reg
+         | _ -> ()))
+    segments;
+  let fresh = Hashtbl.create 16 in
+  Array.iter
+    (fun seg ->
+       let allocs = ref [] in
+       List.iter
+         (fun inst ->
+            match inst.body with
+            | Alloc { dst; _ } -> allocs := dst :: !allocs
+            | Release r
+              when List.mem r !allocs
+                   && Hashtbl.mem owning_regs r
+                   && not (Hashtbl.mem tainted r)
+                   && (match Hashtbl.find_opt releases r with
+                       | Some 1 -> true | _ -> false)
+                   && (match Hashtbl.find_opt defs r with
+                       | Some ((_ :: _) as bs) ->
+                           List.for_all
+                             (function
+                               | Alloc { arena; _ } -> not arena
+                               | _ -> false)
+                             bs
+                       | _ -> false) ->
+                Hashtbl.replace fresh r true
+            | _ -> ())
+         seg)
+    segments;
+  fresh
+
+let returns_owning_of (sig_ : func_sig) insts owning =
+  if sig_.return_ty = Void || is_float sig_.return_ty then false
+  else
+    List.for_all
+      (fun inst ->
+         match inst.body with
+         | Return (Some (Reg r)) -> Hashtbl.mem owning r
+         | Return (Some (Imm 0L)) | Return (Some (Imm_u 0L)) -> true
+         | Return None -> true (* void payload is 0 *)
+         | Return (Some _) -> false
+         | Early_return -> false
+         | _ -> true)
+      insts
+
+let compute_returns_owning m lay =
+  let returns_owning = Hashtbl.create 16 in
+  let changed = ref true in
+  let rounds = ref 0 in
+  while !changed && !rounds < 16 do
+    incr rounds;
+    changed := false;
+    List.iter
+      (fun s ->
+         if not (Hashtbl.mem returns_owning s.fname) then begin
+           let (start, stop) = func_range m s in
+           let insts =
+             List.init (stop - start) (fun i -> m.insts.(start + i))
+           in
+           let owning = owning_regs_of lay returns_owning s insts in
+           if returns_owning_of s insts owning then begin
+             Hashtbl.add returns_owning s.fname true;
+             changed := true
+           end
+         end)
+      lay.defined
+  done;
+  returns_owning
+
+(* operand use counts over a function, excluding release/move
+   (no-ops for the interior registers peephole fusion drops) *)
+let use_counts (insts : instruction list) =
+  let tbl = Hashtbl.create 64 in
+  let add r =
+    Hashtbl.replace tbl r
+      ((match Hashtbl.find_opt tbl r with Some n -> n | None -> 0) + 1)
+  in
+  let add_value = function Reg r -> add r | _ -> () in
+  List.iter
+    (fun inst ->
+       match inst.body with
+       | Alloc { size; _ } -> add_value size
+       | Load { base; _ } | Atomic_load { base; _ } -> add base
+       | Store { base; value; _ } | Atomic_store { base; value; _ } ->
+           add base; add_value value
+       | Cmpxchg { base; expected; new_value; _ } ->
+           add base; add_value expected; add_value new_value
+       | Atomic_rmw { base; value; _ } -> add base; add_value value
+       | Borrow { src; _ } -> add src
+       | Assign { src; _ } -> add_value src
+       | Op { a; b; c; _ } ->
+           add_value a;
+           (match b with Some v -> add_value v | None -> ());
+           (match c with Some v -> add_value v | None -> ())
+       | Ptr_add { base; off; _ } -> add base; add_value off
+       | Br { cond; _ } -> add cond
+       | Br_null { reg; _ } -> add reg
+       | Call { args; _ } -> List.iter (fun arg -> add_value arg.aval) args
+       | Call_indirect { fn; args; _ } ->
+           add_value fn;
+           List.iter (fun arg -> add_value arg.aval) args
+       | Try_op { src; _ } -> add src
+       | Try_bare r -> add r
+       | Panic v -> add_value v
+       | Panic_msg { code; msg; len } ->
+           add_value code;
+           (match msg with Some v -> add_value v | None -> ());
+           (match len with Some v -> add_value v | None -> ())
+       | Return (Some v) -> add_value v
+       | Raw_cast { src; _ } | Assume_safe { src; _ }
+       | Assume_borrow { src; _ } -> add src
+       | Transfer { container; value_reg } -> add container; add value_reg
+       | Memcpy { dst; src; n } | Memmove { dst; src; n } ->
+           add_value dst; add_value src; add_value n
+       | Memset { dst; val_byte; n } ->
+           add_value dst; add_value val_byte; add_value n
+       | _ -> ())
+    insts;
+  tbl
+
+(* branch target segments of one instruction (unit 22 audit /
+   structured regions); unknown labels resolve to [] here and
+   error loudly at emission *)
+let branch_targets segment_of_label (inst : instruction) : int list =
+  let seg label =
+    match Hashtbl.find_opt segment_of_label label with
+    | Some i -> [ i ]
+    | None -> []
+  in
+  match inst.body with
+  | Jmp label -> seg label
+  | Br { then_label; else_label; _ } -> seg then_label @ seg else_label
+  | Br_null { null_label; notnull_label; _ } ->
+      seg null_label @ seg notnull_label
+  | _ -> []
+
+(* unit 22 audit: classify loop headers of one function.
+   A header h (target of a branch from segment >= h, extent
+   b = furthest such segment) is a structured-loop candidate
+   when no branch from outside [h,b] targets the interior
+   (h,b] (single entry at h; fallthrough enters h only).
+   Candidates whose interior also has a forward branch to a
+   non-next interior segment need forward structuring too. *)
+let audit_loops segment_of_label segments =
+  let n = Array.length segments in
+  let targets =
+    Array.map
+      (fun seg ->
+         List.concat_map (branch_targets segment_of_label) seg)
+      segments
+  in
+  let back_edges = ref 0 in
+  let extent = Hashtbl.create 8 in
+  Array.iteri
+    (fun i ts ->
+       List.iter
+         (fun t ->
+            if t <= i then begin
+              incr back_edges;
+              let b =
+                match Hashtbl.find_opt extent t with
+                | Some b -> max b i
+                | None -> i
+              in
+              Hashtbl.replace extent t b
+            end)
+         ts)
+    targets;
+  let headers = Hashtbl.length extent in
+  let cand = ref 0 and cand_segs = ref 0 and cand_fwd = ref 0 in
+  Hashtbl.iter
+    (fun h b ->
+       let single_entry = ref true in
+       Array.iteri
+         (fun i ts ->
+            if i < h || i > b then
+              List.iter
+                (fun t -> if t > h && t <= b then single_entry := false)
+                ts)
+         targets;
+       if !single_entry then begin
+         incr cand;
+         cand_segs := !cand_segs + (b - h + 1);
+         let fwd = ref false in
+         for i = h to b do
+           List.iter
+             (fun t ->
+                if t > i + 1 && t <= b then fwd := true)
+             targets.(i)
+         done;
+         if !fwd then incr cand_fwd
+       end)
+    extent;
+  let (f, s, be, hd, c, cs, cf) = !loop_audit in
+  loop_audit :=
+    (f + 1, s + n, be + !back_edges, hd + headers, c + !cand,
+     cs + !cand_segs, cf + !cand_fwd)
+
+(* producer instructions whose dst can be renamed to a following
+   copy's dst (unit 23): single dst, value already in the dst
+   local's wty, no extra result locals (cmpxchg ok excluded) *)
+let producer_dst = function
+  | Alloc { dst; _ } | Load { dst; _ } | Atomic_load { dst; _ }
+  | Borrow { dst; _ } | Assign { dst; _ } | Op { dst; _ }
+  | Ptr_add { dst; _ } | Try_op { dst; _ } | Raw_cast { dst; _ }
+  | Assume_safe { dst; _ } | Assume_borrow { dst; _ }
+  | Atomic_rmw { dst; _ } -> Some dst
+  | Call { dst; _ } | Call_indirect { dst; _ } -> dst
+  | _ -> None
+
+(* unit 23 audit: classify copy instructions of one function.
+   A copy is producer-adjacent when the immediately preceding
+   instruction in the same segment defines its source and that
+   source's only operand use is this copy; eligible adds same
+   wty for dst/src and no release/move of the source (those are
+   excluded from use counts but still read the local). *)
+let audit_copies segments uses reg_prim fallible_regs defined_regs insts =
+  let uses_of r =
+    match Hashtbl.find_opt uses r with Some k -> k | None -> 0
+  in
+  let wty r =
+    wty_of_prim (match Hashtbl.find_opt reg_prim r with
+                 | Some t -> t | None -> I64)
+  in
+  let released = Hashtbl.create 8 in
+  List.iter
+    (fun inst ->
+       match inst.body with
+       | Release r | Move_inst r -> Hashtbl.replace released r true
+       | _ -> ())
+    insts;
+  let assigns = ref 0 and reg_src = ref 0 and self_c = ref 0 in
+  let dead = ref 0 and prod_adj = ref 0 and elig = ref 0 in
+  let other = ref 0 and other_elig = ref 0 and status = ref 0 in
+  let classify is_assign dst src prev =
+    (* producer behind release/move of unrelated registers counts
+       as adjacent, matching rewrite_copies *)
+    let rec adjacent = function
+      | [] -> false
+      | p :: rest ->
+          (match p.body with
+           | Release x | Move_inst x when x <> dst && x <> src ->
+               adjacent rest
+           | _ -> producer_dst p.body = Some src)
+    in
+    let adjacent = adjacent prev in
+    let eligible =
+      adjacent && uses_of src = 1 && wty dst = wty src
+      && not (Hashtbl.mem released src)
+    in
+    if is_assign then begin
+      if adjacent && uses_of src = 1 then incr prod_adj;
+      if eligible then incr elig
+    end
+    else if eligible then incr other_elig
+  in
+  Array.iter
+    (fun seg ->
+       let rec go prev = function
+         (* prev: preceding instructions, latest first *)
+         | [] -> ()
+         | inst :: rest ->
+             (match inst.body with
+              | Assign { dst; src } ->
+                  incr assigns;
+                  (match src with
+                   | Reg r ->
+                       incr reg_src;
+                       if dst = r then incr self_c;
+                       if uses_of dst = 0 then incr dead;
+                       if Hashtbl.mem fallible_regs r then incr status;
+                       classify true dst r prev
+                   | _ -> if uses_of dst = 0 then incr dead)
+              | Borrow { dst; src; _ } ->
+                  incr other;
+                  if Hashtbl.mem defined_regs src then begin
+                    if Hashtbl.mem fallible_regs src then incr status;
+                    classify false dst src prev
+                  end
+              | Raw_cast { dst; src } | Assume_safe { dst; src } ->
+                  incr other;
+                  if Hashtbl.mem fallible_regs src then incr status;
+                  classify false dst src prev
+              | Assume_borrow { dst; src; _ } ->
+                  incr other;
+                  classify false dst src prev
+              | Try_op { dst; src } ->
+                  incr other;
+                  classify false dst src prev
+              | _ -> ());
+             go (inst :: prev) rest
+       in
+       go [] seg)
+    segments;
+  let (a, r, s, d, p, e, o, oe, st) = !copy_audit in
+  copy_audit :=
+    (a + !assigns, r + !reg_src, s + !self_c, d + !dead,
+     p + !prod_adj, e + !elig, o + !other, oe + !other_elig,
+     st + !status)
+
+let rename_producer body new_dst =
+  match body with
+  | Alloc r -> Alloc { r with dst = new_dst }
+  | Load r -> Load { r with dst = new_dst }
+  | Atomic_load r -> Atomic_load { r with dst = new_dst }
+  | Borrow r -> Borrow { r with dst = new_dst }
+  | Assign r -> Assign { r with dst = new_dst }
+  | Op r -> Op { r with dst = new_dst }
+  | Ptr_add r -> Ptr_add { r with dst = new_dst }
+  | Try_op r -> Try_op { r with dst = new_dst }
+  | Raw_cast r -> Raw_cast { r with dst = new_dst }
+  | Assume_safe r -> Assume_safe { r with dst = new_dst }
+  | Assume_borrow r -> Assume_borrow { r with dst = new_dst }
+  | Atomic_rmw r -> Atomic_rmw { r with dst = new_dst }
+  | Call r -> Call { r with dst = Some new_dst }
+  | Call_indirect r -> Call_indirect { r with dst = Some new_dst }
+  | _ -> body
+
+(* unit 27 perf audit: hot-pattern census of one function;
+   unit 36 adds fresh-release / call-shape / const-op counters *)
+let audit_perf m lay segments uses owning_regs =
+  let uses_of r =
+    match Hashtbl.find_opt uses r with Some k -> k | None -> 0
+  in
+  let operand_regs inst =
+    let acc = ref [] in
+    let add r = acc := r :: !acc in
+    let addv = function Reg r -> add r | _ -> () in
+    (match inst.body with
+     | Alloc { size; _ } -> addv size
+     | Load { base; _ } | Atomic_load { base; _ } -> add base
+     | Store { base; value; _ } | Atomic_store { base; value; _ } ->
+         add base; addv value
+     | Cmpxchg { base; expected; new_value; _ } ->
+         add base; addv expected; addv new_value
+     | Atomic_rmw { base; value; _ } -> add base; addv value
+     | Borrow { src; _ } -> add src
+     | Assign { src; _ } -> addv src
+     | Op { a; b; c; _ } ->
+         addv a;
+         (match b with Some v -> addv v | None -> ());
+         (match c with Some v -> addv v | None -> ())
+     | Ptr_add { base; off; _ } -> add base; addv off
+     | Br { cond; _ } -> add cond
+     | Br_null { reg; _ } -> add reg
+     | Call { args; _ } -> List.iter (fun arg -> addv arg.aval) args
+     | Call_indirect { fn; args; _ } ->
+         addv fn; List.iter (fun arg -> addv arg.aval) args
+     | Try_op { src; _ } -> add src
+     | Try_bare r -> add r
+     | Return (Some v) -> addv v
+     | Raw_cast { src; _ } | Assume_safe { src; _ }
+     | Assume_borrow { src; _ } -> add src
+     | Transfer { container; value_reg } -> add container; add value_reg
+     | Memcpy { dst; src; n } | Memmove { dst; src; n } ->
+         addv dst; addv src; addv n
+     | Memset { dst; val_byte; n } -> addv dst; addv val_byte; addv n
+     | _ -> ());
+    !acc
+  in
+  let ac = ref 0 and ar = ref 0 and rt = ref 0 and ro = ref 0 in
+  let dead = ref 0 and adj = ref 0 and br = ref 0 and brc = ref 0 in
+  let call = ref 0 and load = ref 0 and store = ref 0 in
+  let padd = ref 0 and memop = ref 0 in
+  let rel_fresh = ref 0 and call_def = ref 0 and call_leaf = ref 0 in
+  let mul_c = ref 0 and div_c = ref 0 and ext_call = ref 0 in
+  let tail_c = ref 0 in
+  let fresh = fresh_regs_of segments owning_regs in
+  let leaf_small func =
+    match Hashtbl.find_opt lay.sig_of func with
+    | Some cs when cs.fkind <> External && not cs.return_fallible ->
+        let (start, stop) = func_range m cs in
+        stop - start <= 16
+        && (let rec go i =
+              i >= stop
+              || (match m.insts.(i).body with
+                  | Call _ | Call_indirect _ -> false
+                  | _ -> go (i + 1))
+            in
+            go start)
+    | _ -> false
+  in
+  Array.iter
+    (fun seg ->
+       let rec go prev allocs = function
+         | [] -> ()
+         | inst :: rest ->
+             (match inst.body with
+              | Alloc { size = Imm _; _ } | Alloc { size = Imm_u _; _ } ->
+                  incr ac
+              | Alloc _ -> incr ar
+              | Release r ->
+                  incr rt;
+                  if Hashtbl.mem owning_regs r then incr ro;
+                  if Hashtbl.mem fresh r then incr rel_fresh
+              | Call { dst; func; _ } ->
+                  incr call;
+                  (match Hashtbl.find_opt lay.sig_of func with
+                   | Some cs when cs.fkind = External -> incr ext_call
+                   | Some _ ->
+                       incr call_def;
+                       if leaf_small func then incr call_leaf
+                   | None -> ());
+                  (match dst, rest with
+                   | Some d, { body = Return (Some (Reg r)); _ } :: _
+                     when r = d -> incr tail_c
+                   | _ -> ())
+              | Call_indirect _ -> incr call
+              | Op { op; a; b = bop; _ } ->
+                  let imm = function
+                    | Imm _ | Imm_u _ -> true | _ -> false
+                  in
+                  (match op with
+                   | Op_mul ->
+                       if imm a || (match bop with
+                                    | Some v -> imm v | None -> false)
+                       then incr mul_c
+                   | Op_sdiv | Op_udiv | Op_div | Op_srem | Op_urem
+                   | Op_rem ->
+                       (match bop with
+                        | Some v when imm v -> incr div_c
+                        | _ -> ())
+                   | _ -> ())
+              | Load _ | Atomic_load _ -> incr load
+              | Store _ | Atomic_store _ | Atomic_rmw _ | Cmpxchg _ ->
+                  incr store
+              | Ptr_add _ -> incr padd
+              | Memcpy _ | Memmove _ | Memset _ -> incr memop
+              | Br { cond; _ } ->
+                  incr br;
+                  if uses_of cond = 1 then
+                    (match prev with
+                     | Some p ->
+                         (match p.body with
+                          | Op { dst; op; _ }
+                            when dst = cond && op_is_compare op ->
+                              incr brc
+                          | _ -> ())
+                     | None -> ())
+              | _ -> ());
+             (match producer_dst inst.body with
+              | Some dst ->
+                  if uses_of dst = 0 then incr dead
+                  else if uses_of dst = 1 then
+                    (match rest with
+                     | nxt :: _ ->
+                         if List.mem dst (operand_regs nxt) then incr adj
+                     | [] -> ())
+              | None -> ());
+             go (Some inst)
+               (match inst.body with
+                | Alloc { dst; _ } -> dst :: allocs
+                | _ -> allocs)
+               rest
+       in
+       go None [] seg)
+    segments;
+  let add idx v = perf_audit.(idx) <- perf_audit.(idx) + v in
+  add 0 !ac; add 1 !ar; add 2 !rt; add 3 !ro; add 4 !dead;
+  add 5 !adj; add 6 !br; add 7 !brc; add 9 !call; add 10 !load;
+  add 11 !store; add 12 !padd; add 13 !memop; add 14 !rel_fresh;
+  add 15 !call_def; add 16 !call_leaf; add 17 !mul_c; add 18 !div_c;
+  add 19 !ext_call; add 20 !tail_c
+
+(* unit 23 assign-copy elimination, as an IR rewrite before
+   segmentation and every per-function analysis, so provenance /
+   escape / fallible / prim inference all see the rewritten form:
+   - producer-adjacent copy: P defines r, next instruction is
+     dst = r (assign / raw_cast / assume_safe, the copies owning
+     and fallible status already propagate through), r's only
+     operand use is the copy, same wty, no release/move of r:
+     rename P's dst to dst and drop the copy (the loop-carried
+     acc = acc2 / i = i2 pattern; borrow / assume_borrow copies
+     are excluded because renaming would make dst owning where
+     the borrow made it not, try_op because it checks status);
+   - self copy dst = dst drops;
+   - dead copy: assign / borrow / raw / assume dst never used
+     and never released/moved drops (status uses count as uses
+     via try/return/copy sources, so a live status keeps it).
+   Adjacency in the instruction list keeps the pair in one
+   segment (a label between them breaks adjacency), so the copy
+   executes exactly when the producer does.  Passes repeat so
+   chains collapse and newly-dead copies drop. *)
+let rewrite_copies lay returns_owning (sig_ : func_sig) insts =
+  let copy_of = function
+    | Assign { dst; src = Reg r } -> Some (dst, r)
+    | Raw_cast { dst; src } | Assume_safe { dst; src } -> Some (dst, src)
+    | _ -> None
+  in
+  let dead_copy_dst = function
+    | Assign { dst; _ } | Borrow { dst; _ } | Raw_cast { dst; _ }
+    | Assume_safe { dst; _ } | Assume_borrow { dst; _ } -> Some dst
+    | _ -> None
+  in
+  let rec pass insts =
+    let uses = use_counts insts in
+    let uses_of r =
+      match Hashtbl.find_opt uses r with Some k -> k | None -> 0
+    in
+    let reg_prim = infer_reg_prims lay sig_ insts in
+    let wty r =
+      wty_of_prim (match Hashtbl.find_opt reg_prim r with
+                   | Some t -> t | None -> I64)
+    in
+    let released = Hashtbl.create 8 in
+    List.iter
+      (fun inst ->
+         match inst.body with
+         | Release r | Move_inst r -> Hashtbl.replace released r true
+         | _ -> ())
+      insts;
+    (* must-owning (minus escaped) for the release-of-dst rule:
+       releasing a non-owning dst emits nothing, so it may sit
+       between producer and copy; owning dst is invariant under
+       the rename for assign/raw/assume_safe consumers *)
+    let owning = owning_regs_of lay returns_owning sig_ insts in
+    Hashtbl.iter (fun r _ -> Hashtbl.remove owning r)
+      (escaped_regs_of insts);
+    let changed = ref false in
+    let out = ref [] in
+    List.iter
+      (fun inst ->
+         let dropped =
+           match copy_of inst.body with
+           | Some (dst, r) when dst = r ->
+               changed := true;
+               true
+           | Some (dst, r) ->
+               (* producer may sit behind release/move of unrelated
+                  registers (the acc2 / !acc / acc = acc2 pattern);
+                  release/move of dst itself would free the new
+                  value, so those block the rename *)
+               let rec find skipped = function
+                 | [] -> None
+                 | prev :: rest ->
+                     (match prev.body with
+                      | Release x
+                        when x <> r
+                             && (x <> dst || not (Hashtbl.mem owning dst)) ->
+                          find (prev :: skipped) rest
+                      | Move_inst x when x <> dst && x <> r ->
+                          find (prev :: skipped) rest
+                      | _ ->
+                          if producer_dst prev.body = Some r
+                          then Some (List.rev skipped, prev, rest)
+                          else None)
+               in
+               (match find [] !out with
+                | Some (skipped, prev, rest)
+                  when uses_of r = 1 && wty dst = wty r
+                       && not (Hashtbl.mem released r) ->
+                    out :=
+                      skipped
+                      @ ({ prev with body = rename_producer prev.body dst }
+                         :: rest);
+                    changed := true;
+                    true
+                | _ -> false)
+           | None -> false
+         in
+         if not dropped then
+           match dead_copy_dst inst.body with
+           | Some dst
+             when uses_of dst = 0 && not (Hashtbl.mem released dst) ->
+               changed := true
+           | _ -> out := inst :: !out)
+      insts;
+    let insts = List.rev !out in
+    if !changed then pass insts else insts
+  in
+  pass insts
+
+(* unit 27 single-use stack forwarding: a producer whose dst has
+   exactly one operand use, in the next instruction (modulo
+   release/move of unrelated registers when the producer cannot
+   trap), emits straight into the consumer's operand slot instead
+   of set/get through a local.  Owning / fallible dsts are
+   excluded (a later release or status read still needs the
+   local); consumer slots are positions whose other operands are
+   pure local gets, so evaluation order is unchanged. *)
+let producer_stackable ctx (inst : instruction) =
+  match inst.body with
+  | Op _ | Load _ | Atomic_load _ | Ptr_add _ -> true
+  | Assign { dst; src } ->
+      not (Hashtbl.mem ctx.status_index dst)
+      && (match src with
+          | Reg r -> not (Hashtbl.mem ctx.status_index r)
+          | _ -> true)
+  | Borrow { dst; src; _ } | Raw_cast { dst; src }
+  | Assume_safe { dst; src } ->
+      not (Hashtbl.mem ctx.status_index dst)
+      && not (Hashtbl.mem ctx.status_index src)
+  | Assume_borrow _ -> true
+  | Call { dst = Some _; func; _ } ->
+      (match Hashtbl.find_opt ctx.lay.sig_of func with
+       | Some s -> not s.return_fallible && s.return_ty <> Void
+       | None -> true)
+  | Call_indirect { dst = Some _; carried_sig; _ } ->
+      (match carried_sig with
+       | Some nm ->
+           (match Hashtbl.find_opt ctx.lay.sig_of nm with
+            | Some s -> not s.return_fallible
+            | None -> true)
+       | None -> true)
+  | Alloc _ -> ctx.alloc_helper <> None
+  | _ -> false
+
+let producer_traps (inst : instruction) =
+  match inst.body with
+  | Load _ | Atomic_load _ | Call _ | Call_indirect _ -> true
+  | Op { op; _ } ->
+      (match op with
+       | Op_sdiv | Op_udiv | Op_div | Op_srem | Op_urem | Op_rem
+       | Op_fptosi -> true
+       | _ -> false)
+  | _ -> false
+
+let emit_producer_stack ctx b (inst : instruction) =
+  match inst.body with
+  | Op { dst = _; op; a; b = bop; c = cop; target_ty } ->
+      emit_op_gen ctx b None op a None bop None cop target_ty
+  | Load { base; offset; ty; _ } ->
+      if Hashtbl.mem ctx.fallible_regs base && offset = 0L then begin
+        get_local b (Hashtbl.find ctx.status_index base);
+        emit_convert b WI64 (wty_of_prim ty)
+      end
+      else if Hashtbl.mem ctx.fallible_regs base && offset = 8L then
+        emit_reg_as ctx b base (wty_of_prim ty)
+      else emit_load_gen ctx b None None base offset ty
+  | Atomic_load { base; offset; ty; _ } ->
+      emit_load_gen ctx b None None base offset ty
+  | Ptr_add { base; off; _ } ->
+      emit_reg_as ctx b base WI64;
+      emit_value_as ctx b off WI64;
+      byte b 0x7c (* i64.add *)
+  | Assign { dst; src } ->
+      emit_value_as ctx b src (wty_of_prim (prim_of_reg ctx dst))
+  | Borrow { dst; src; _ } ->
+      (match Hashtbl.find_opt ctx.lay.const_addr src with
+       | Some addr when not (Hashtbl.mem ctx.defined_regs src) ->
+           i64_const b (Int64.of_int addr);
+           emit_convert b WI64 (wty_of_prim (prim_of_reg ctx dst))
+       | _ -> emit_reg_as ctx b src (wty_of_prim (prim_of_reg ctx dst)))
+  | Raw_cast { dst; src } | Assume_safe { dst; src }
+  | Assume_borrow { dst; src; _ } ->
+      emit_reg_as ctx b src (wty_of_prim (prim_of_reg ctx dst))
+  | Call { func; args; _ } ->
+      let callee = Hashtbl.find_opt ctx.lay.sig_of func in
+      let idx =
+        match Hashtbl.find_opt ctx.lay.func_index func with
+        | Some i -> i
+        | None ->
+            error "wasm: call to unknown function @%s in @%s" func
+              ctx.sig_.fname
+      in
+      List.iteri
+        (fun i arg ->
+           let to_w =
+             match callee with
+             | Some s when i < List.length s.params ->
+                 wty_of_prim (List.nth s.params i).pty
+             | _ -> WI64
+           in
+           emit_value_as ctx b arg.aval to_w)
+        args;
+      byte b 0x10 (* call *);
+      uleb_int b idx
+  | Call_indirect { dst; fn; args; carried_sig } ->
+      let (params, results, _fallible) =
+        indirect_type ctx.lay ctx.reg_prim dst args carried_sig
+      in
+      List.iter2 (fun arg w -> emit_value_as ctx b arg.aval w) args params;
+      emit_value_as ctx b fn WI32;
+      let tidx =
+        match Hashtbl.find_opt ctx.type_index_of (params, results) with
+        | Some i -> i
+        | None ->
+            error "wasm: call_indirect type not registered in @%s"
+              ctx.sig_.fname
+      in
+      byte b 0x11 (* call_indirect *);
+      uleb_int b tidx;
+      uleb_int b 0
+  | Alloc { size; _ } ->
+      (match ctx.alloc_helper with
+       | Some idx ->
+           (match alloc_size_fold size with
+            | Some folded -> i64_const b folded
+            | None -> emit_value_as ctx b size WI64);
+           byte b 0x10 (* call $alloc *);
+           uleb_int b idx
+       | None -> assert false)
+  | _ -> assert false
+
+(* emit [consumer] with its operand [dst] supplied by [slot]
+   (which pushes the producer value converted to the requested
+   wty); false, emitting nothing, when there is no such slot *)
+(* unit 30: keep_stack leaves the consumer result on the stack
+   instead of setting its dst local (chain forwarding) *)
+let emit_consumer_slot ctx b seg_idx is_last consumer dst slot keep_stack =
+  match consumer.body with
+  | Op { dst = c; op; a; b = bop; c = cop; target_ty } ->
+      let cdst = if keep_stack then None else Some c in
+      if a = Reg dst then begin
+        emit_op_gen ctx b cdst op a (Some (slot b)) bop None cop target_ty;
+        true
+      end
+      else if bop = Some (Reg dst) then begin
+        emit_op_gen ctx b cdst op a None bop (Some (slot b)) cop target_ty;
+        true
+      end
+      else false
+  | Load { dst = c; base; offset; ty; _ } when base = dst ->
+      emit_load_gen ctx b (if keep_stack then None else Some c)
+        (Some (slot b)) base offset ty;
+      true
+  | Atomic_load { dst = c; base; offset; ty; _ } when base = dst ->
+      emit_load_gen ctx b (if keep_stack then None else Some c)
+        (Some (slot b)) base offset ty;
+      true
+  | Store { base; offset; value; ty } ->
+      let ty = match ty with Some t -> t | None -> I64 in
+      if base = dst then begin
+        emit_store_gen ctx b (Some (slot b)) base offset None value ty;
+        true
+      end
+      else if value = Reg dst then begin
+        emit_store_gen ctx b None base offset (Some (slot b)) value ty;
+        true
+      end
+      else false
+  | Atomic_store { base; offset; value; ty; _ } ->
+      let ty = match ty with Some t -> t | None -> I64 in
+      if base = dst then begin
+        emit_store_gen ctx b (Some (slot b)) base offset None value ty;
+        true
+      end
+      else if value = Reg dst then begin
+        emit_store_gen ctx b None base offset (Some (slot b)) value ty;
+        true
+      end
+      else false
+  | Call { dst = c; func; args } ->
+      if not (List.exists (fun arg -> arg.aval = Reg dst) args) then false
+      else begin
+        let callee = Hashtbl.find_opt ctx.lay.sig_of func in
+        let idx =
+          match Hashtbl.find_opt ctx.lay.func_index func with
+          | Some i -> i
+          | None ->
+              error "wasm: call to unknown function @%s in @%s" func
+                ctx.sig_.fname
+        in
+        List.iteri
+          (fun i arg ->
+             let to_w =
+               match callee with
+               | Some s when i < List.length s.params ->
+                   wty_of_prim (List.nth s.params i).pty
+               | _ -> WI64
+             in
+             if arg.aval = Reg dst then slot b to_w
+             else emit_value_as ctx b arg.aval to_w)
+          args;
+        byte b 0x10 (* call *);
+        uleb_int b idx;
+        let result_ty =
+          match callee with Some s -> s.return_ty | None -> I64
+        in
+        let fallible =
+          match callee with Some s -> s.return_fallible | None -> false
+        in
+        if fallible then
+          (match c with
+           | Some r ->
+               set_reg ctx b r;
+               (match Hashtbl.find_opt ctx.status_index r with
+                | Some si -> set_local b si
+                | None -> byte b 0x1a)
+           | None -> byte b 0x1a; byte b 0x1a)
+        else
+          (match c with
+           | Some r ->
+               if result_ty = Void then i64_const b 0L;
+               if not keep_stack then set_reg ctx b r
+           | None -> if result_ty <> Void then byte b 0x1a);
+        true
+      end
+  | Call_indirect { dst = c; fn; args; carried_sig } ->
+      if fn <> Reg dst
+         && not (List.exists (fun arg -> arg.aval = Reg dst) args)
+      then false
+      else begin
+        let (params, results, fallible) =
+          indirect_type ctx.lay ctx.reg_prim c args carried_sig
+        in
+        List.iter2
+          (fun arg w ->
+             if arg.aval = Reg dst then slot b w
+             else emit_value_as ctx b arg.aval w)
+          args params;
+        if fn = Reg dst then slot b WI32
+        else emit_value_as ctx b fn WI32;
+        let tidx =
+          match Hashtbl.find_opt ctx.type_index_of (params, results) with
+          | Some i -> i
+          | None ->
+              error "wasm: call_indirect type not registered in @%s"
+                ctx.sig_.fname
+        in
+        byte b 0x11 (* call_indirect *);
+        uleb_int b tidx;
+        uleb_int b 0;
+        if fallible then
+          (match c with
+           | Some r ->
+               set_reg ctx b r;
+               (match Hashtbl.find_opt ctx.status_index r with
+                | Some si -> set_local b si
+                | None -> byte b 0x1a)
+           | None -> byte b 0x1a; byte b 0x1a)
+        else (match c with
+              | Some r -> if not keep_stack then set_reg ctx b r
+              | None -> ());
+        true
+      end
+  | Return (Some (Reg r)) when r = dst ->
+      if ctx.sig_.return_fallible then begin
+        let payload_w =
+          if ctx.sig_.return_ty = Void then WI64
+          else wty_of_prim ctx.sig_.return_ty
+        in
+        i64_const b 0L;
+        slot b payload_w
+      end
+      else
+        (match result_wtys ctx.sig_.return_ty with
+         | [ w ] -> slot b w
+         | [] -> slot b WI64; byte b 0x1a (* drop *)
+         | _ -> slot b WI64);
+      byte b 0x0f (* return *);
+      true
+  | Br { cond; then_label; else_label } when cond = dst ->
+      emit_br2 ctx b seg_idx is_last
+        (segment_of ctx then_label) (segment_of ctx else_label)
+        (fun negated ->
+           slot b WI64;
+           byte b 0x50 (* i64.eqz *);
+           if not negated then byte b 0x45 (* i32.eqz *));
+      true
+  | Br_null { reg; null_label; notnull_label } when reg = dst ->
+      emit_br2 ctx b seg_idx is_last
+        (segment_of ctx null_label) (segment_of ctx notnull_label)
+        (fun negated ->
+           slot b WI64; byte b 0x50 (* i64.eqz *);
+           if negated then byte b 0x45 (* i32.eqz *));
+      true
+  | Alloc { dst = c; size = Reg r; _ } when r = dst ->
+      (match ctx.alloc_helper with
+       | Some idx ->
+           slot b WI64;
+           byte b 0x10 (* call $alloc *);
+           uleb_int b idx;
+           set_reg ctx b c
+       | None -> emit_alloc_gen ctx b c (Reg r) (Some (slot b)));
+      true
+  | Ptr_add { dst = c; base; off } ->
+      if base = dst then begin
+        slot b WI64;
+        emit_value_as ctx b off WI64;
+        byte b 0x7c;
+        if not keep_stack then set_reg ctx b c;
+        true
+      end
+      else if off = Reg dst then begin
+        emit_reg_as ctx b base WI64;
+        slot b WI64;
+        byte b 0x7c;
+        if not keep_stack then set_reg ctx b c;
+        true
+      end
+      else false
+  | Memcpy { dst = d; src; n } | Memmove { dst = d; src; n } ->
+      (* memcpy and memmove both lower to memory.copy (10);
+         12 is table.init (unit 33 regression find) *)
+      let opcode = 10 in
+      if d <> Reg dst && src <> Reg dst && n <> Reg dst then false
+      else begin
+        (if d = Reg dst then slot b WI32
+         else emit_value_as ctx b d WI32);
+        (if src = Reg dst then slot b WI32
+         else emit_value_as ctx b src WI32);
+        (if n = Reg dst then slot b WI32
+         else emit_value_as ctx b n WI32);
+        byte b 0xfc;
+        uleb_int b opcode;
+        byte b 0x00;
+        byte b 0x00;
+        true
+      end
+  | Memset { dst = d; val_byte; n } ->
+      if d <> Reg dst && val_byte <> Reg dst && n <> Reg dst then false
+      else begin
+        (if d = Reg dst then slot b WI32
+         else emit_value_as ctx b d WI32);
+        (if val_byte = Reg dst then slot b WI32
+         else emit_value_as ctx b val_byte WI32);
+        (if n = Reg dst then slot b WI32
+         else emit_value_as ctx b n WI32);
+        byte b 0xfc;
+        uleb_int b 11 (* memory.fill *);
+        byte b 0x00;
+        true
+      end
+  | _ -> false
+
+(* emit one segment with unit-21 peephole fusion:
+   - cmp whose only use is the following br: compare straight
+     into the branch condition (no extend/set/get/eqz/eqz)
+   - ptr_add whose only use is the following load/store base:
+     address computed inline (no set/get of the interior reg)
+   unit 27 adds single-use stack forwarding (above) and dead
+   pure-producer elimination *)
+let emit_segment ctx b seg_idx uses seg =
+  let arr = Array.of_list seg in
+  let n = Array.length arr in
+  let uses_of r =
+    match Hashtbl.find_opt uses r with Some k -> k | None -> 0
+  in
+  let i = ref 0 in
+  while !i < n do
+    let inst = arr.(!i) in
+    (* unit 27 dead pure producer: no operand uses, not owning
+       (no release reads the local), no status side effect *)
+    let dead =
+      match producer_dst inst.body with
+      | Some dst
+        when uses_of dst = 0
+             && not (Hashtbl.mem ctx.owning_regs dst)
+             && not (Hashtbl.mem ctx.status_index dst)
+             && not (producer_traps inst)
+             && producer_stackable ctx inst ->
+          (match inst.body with
+           | Call _ | Call_indirect _ | Alloc _ -> false
+           | _ -> true)
+      | _ -> false
+    in
+    if dead then incr i
+    else begin
+      (* consumer index: next inst, skipping release/move of
+         unrelated registers when the producer cannot trap *)
+      let dst_opt = producer_dst inst.body in
+      let j = ref (!i + 1) in
+      (match dst_opt with
+       | Some dst when uses_of dst = 1 ->
+           (* unit 30: a release that emits no code (float /
+              non-owning) may be skipped even for a trapping
+              producer -- evaluation order is unchanged; an
+              owning release emits validation code and may only
+              be skipped when the producer cannot trap *)
+           while !j < n
+                 && (match arr.(!j).body with
+                     | Move_inst reg -> reg <> dst
+                     | Release reg ->
+                         reg <> dst
+                         && (is_float (prim_of_reg ctx reg)
+                             || not (Hashtbl.mem ctx.owning_regs reg)
+                             || not (producer_traps inst))
+                     | _ -> false)
+           do incr j done
+       | _ -> ());
+      let next = if !j < n then Some arr.(!j) else None in
+      let emit_intervening () =
+        for k = !i + 1 to !j - 1 do
+          emit_inst ctx b seg_idx false arr.(k)
+        done
+      in
+      let fused =
+        match inst.body, next with
+        | Op { dst; op; a; b = Some bop; _ },
+          Some { body = Br { cond; then_label; else_label }; _ }
+          when cond = dst && uses_of dst = 1 ->
+            (match cmp_opcode ctx op a with
+             | Some (opcode, is_float) ->
+                 emit_intervening ();
+                 emit_br2 ctx b seg_idx (!j = n - 1)
+                   (segment_of ctx then_label) (segment_of ctx else_label)
+                   (fun negated ->
+                      let w = if is_float then WF64 else WI64 in
+                      emit_value_as ctx b a w;
+                      emit_value_as ctx b bop w;
+                      if negated && not is_float then
+                        (* integer compare negation is exact;
+                           float is not (NaN), keep the eqz *)
+                        byte b (cmp_opcode_neg opcode)
+                      else begin
+                        byte b opcode;
+                        if negated then byte b 0x45 (* i32.eqz *)
+                      end);
+                 true
+             | None -> false)
+        | _ -> false
+      in
+      if fused then i := !j + 1
+      else begin
+        (* unit 27 single-use stack forwarding; unit 30 chains
+           it: a consumer whose own dst is single-use forwards
+           into the next consumer in turn (ptr_add -> load -> op),
+           each link emitted at the final consumer's slot so
+           operand order is unchanged *)
+        let eligible r =
+          uses_of r = 1
+          && not (Hashtbl.mem ctx.owning_regs r)
+          && not (Hashtbl.mem ctx.fallible_regs r)
+          && not (Hashtbl.mem ctx.status_index r)
+        in
+        (* gaps after the first chain link may only skip no-op
+           releases: an owning release there originally ran
+           after the intermediate consumer, and chain emission
+           defers that consumer to the final slot, so freeing
+           first could invalidate its load/call *)
+        let skip_from idx dst =
+          let k = ref idx in
+          while !k < n
+                && (match arr.(!k).body with
+                    | Move_inst reg -> reg <> dst
+                    | Release reg ->
+                        reg <> dst
+                        && (is_float (prim_of_reg ctx reg)
+                            || not (Hashtbl.mem ctx.owning_regs reg))
+                    | _ -> false)
+          do incr k done;
+          !k
+        in
+        let rec chain _producer pdst slot cidx gaps =
+          let consumer = arr.(cidx) in
+          let extended =
+            match producer_dst consumer.body with
+            | Some c when eligible c && producer_stackable ctx consumer ->
+                let probe = Buffer.create 256 in
+                if not (emit_consumer_slot ctx probe seg_idx false
+                          consumer pdst slot true)
+                then None
+                else begin
+                  let k = skip_from (cidx + 1) c in
+                  if k >= n then None
+                  else begin
+                    let slot2 buf w =
+                      ignore (emit_consumer_slot ctx buf seg_idx false
+                                consumer pdst slot true);
+                      emit_convert buf
+                        (wty_of_prim (prim_of_reg ctx c)) w
+                    in
+                    chain consumer c slot2 k ((cidx + 1, k) :: gaps)
+                  end
+                end
+            | _ -> None
+          in
+          match extended with
+          | Some _ -> extended
+          | None ->
+              let scratch = Buffer.create 256 in
+              if emit_consumer_slot ctx scratch seg_idx (cidx = n - 1)
+                   consumer pdst slot false
+              then Some (cidx, scratch, gaps)
+              else None
+        in
+        let forwarded =
+          match dst_opt, next with
+          | Some dst, Some _consumer
+            when eligible dst && producer_stackable ctx inst ->
+              let slot buf w =
+                emit_producer_stack ctx buf inst;
+                emit_convert buf (wty_of_prim (prim_of_reg ctx dst)) w
+              in
+              (match chain inst dst slot !j [] with
+               | Some (end_idx, scratch, gaps) ->
+                   emit_intervening ();
+                   List.iter
+                     (fun (lo, hi) ->
+                        for k = lo to hi - 1 do
+                          emit_inst ctx b seg_idx false arr.(k)
+                        done)
+                     (List.rev gaps);
+                   Buffer.add_buffer b scratch;
+                   i := end_idx + 1;
+                   true
+               | None -> false)
+          | _ -> false
+        in
+        if forwarded then ()
+        else begin
+          emit_inst ctx b seg_idx (!i = n - 1) inst;
+          incr i
+        end
+      end
+    end
+  done
+
+(* unit 22 structured region emission over segment range
+   [lo,hi), entered at lo, exiting by fallthrough to hi.
+   - a loop header at lo (back edge from within, single-entry
+     extent) wraps block{loop{...}}: back/continue branches to
+     lo br the loop, exit branches to the extent end br the
+     block, end-of-body fallthrough brs the block;
+   - a forward branch from segment lo to t in (lo+1,hi) wraps
+     the skipped range in block(s) claimed by t (join branches
+     br out), then continues at t;
+   - otherwise segment lo emits plainly and the range recurses.
+   Branches to claimed targets are structured br/br_if; branches
+   outside the current unit dispatch; an unclaimed branch into
+   the unit interior raises Region_fail (dispatch cannot land
+   there), and the candidate region is abandoned. *)
+let seg_can_fallthrough seg =
+  match List.rev seg with
+  | [] -> true
+  | last :: _ ->
+      (match last.body with
+       | Jmp _ | Br _ | Br_null _ | Return _ | Panic _ | Panic_msg _
+       | Early_return -> false
+       | _ -> true)
+
+let rec emit_range ctx b uses segments targets lo hi =
+  if lo < hi then begin
+    let back_extent = ref (-1) in
+    for i = lo to hi - 1 do
+      if List.mem lo targets.(i) then back_extent := i
+    done;
+    let single_entry h extent =
+      let ok = ref true in
+      Array.iteri
+        (fun i ts ->
+           if i < h || i > extent then
+             List.iter
+               (fun t -> if t > h && t <= extent then ok := false)
+               ts)
+        targets;
+      !ok
+    in
+    if !back_extent >= lo
+       && claim_depth ctx lo = None
+       && single_entry lo !back_extent
+    then begin
+      let e = !back_extent + 1 in
+      byte b 0x02; byte b 0x40; (* block exit *)
+      incr ctx.nest;
+      ctx.handlers := (e, !(ctx.nest) - 1) :: !(ctx.handlers);
+      byte b 0x03; byte b 0x40; (* loop *)
+      incr ctx.nest;
+      ctx.handlers := (lo, !(ctx.nest) - 1) :: !(ctx.handlers);
+      emit_range ctx b uses segments targets lo e;
+      if seg_can_fallthrough segments.(e - 1) then emit_jump ctx b e;
+      ctx.handlers := List.tl (List.tl !(ctx.handlers));
+      ctx.nest := !(ctx.nest) - 2;
+      byte b 0x0b (* end loop *);
+      byte b 0x0b (* end block *);
+      emit_range ctx b uses segments targets e hi
+    end
+    else begin
+      let fwds =
+        List.sort_uniq compare
+          (List.filter (fun t -> t > lo + 1 && t < hi) targets.(lo))
+      in
+      match fwds with
+      | [] ->
+          emit_segment ctx b lo uses segments.(lo);
+          emit_range ctx b uses segments targets (lo + 1) hi
+      | _ ->
+          List.iter
+            (fun t ->
+               Array.iteri
+                 (fun i ts ->
+                    if i < lo || i >= t then
+                      List.iter
+                        (fun u ->
+                           if u > lo && u < t then raise Region_fail)
+                        ts)
+                 targets)
+            fwds;
+          let rec wrap hi = function
+            | [] ->
+                emit_segment ctx b lo uses segments.(lo);
+                emit_range ctx b uses segments targets (lo + 1) hi
+            | t :: rest ->
+                byte b 0x02; byte b 0x40; (* block join *)
+                incr ctx.nest;
+                ctx.handlers := (t, !(ctx.nest) - 1) :: !(ctx.handlers);
+                wrap t rest;
+                ctx.handlers := List.tl !(ctx.handlers);
+                decr ctx.nest;
+                byte b 0x0b (* end block *);
+                emit_range ctx b uses segments targets t hi
+          in
+          wrap hi (List.rev fwds)
+    end
+  end
+
+(* unit 26 peephole over an emitted function body (locals decl +
+   instructions): local.set x; local.get x -> local.tee x, and
+   i64.const 0; i64.eq -> i64.eqz (i64.ne -> eqz;eqz).  Adjacency
+   is in the decoded instruction stream, so a pair split by
+   end/else never rewrites (tee would leave a value at the block
+   end).  Unknown opcodes abort the rewrite for that body. *)
+(* unit 26c peephole + unit 28 local compaction over one emitted
+   function body (locals declaration + code).  Peephole:
+   local.set x; local.get x -> local.tee x, i64.const 0; i64.eq
+   -> i64.eqz (i64.ne -> eqz;eqz).  Compaction: non-param locals
+   never referenced (forwarded/dead-eliminated registers, the pc
+   local in dispatch-free bodies, unused aux scratch) drop out of
+   the declaration and the rest renumber; set-only locals rewrite
+   local.set -> drop; get-only i32/i64 locals are the zero-init
+   constant, so local.get -> const 0.  Unit 31 adds dead-code
+   elimination after unconditional terminators.  Adjacency is in
+   the decoded instruction stream, so a pair split by end/else
+   never rewrites; unknown opcodes abort the whole pass for that
+   body. *)
+let peephole_once (n_params : int) (s : string) : string =
+  let n = String.length s in
+  let get i = Char.code s.[i] in
+  let read_uleb i =
+    let rec go i acc shift =
+      let b = get i in
+      let acc = acc lor ((b land 0x7f) lsl shift) in
+      if b land 0x80 = 0 then (acc, i + 1) else go (i + 1) acc (shift + 7)
+    in
+    go i 0 0
+  in
+  let read_sleb i =
+    let rec go i acc shift =
+      let b = get i in
+      let acc = Int64.logor acc
+          (Int64.shift_left (Int64.of_int (b land 0x7f)) shift) in
+      if b land 0x80 = 0 then
+        let acc =
+          if b land 0x40 <> 0
+          then Int64.sub acc (Int64.shift_left 1L (shift + 7))
+          else acc
+        in
+        (acc, i + 1)
+      else go (i + 1) acc (shift + 7)
+    in
+    go i 0L 0
+  in
+  try
+    (* parse locals declaration into per-local type bytes *)
+    let (nruns, i) = read_uleb 0 in
+    let i = ref i in
+    let extra_tys = ref [] in
+    for _ = 1 to nruns do
+      let (cnt, j) = read_uleb !i in
+      for _ = 1 to cnt do extra_tys := get j :: !extra_tys done;
+      i := j + 1
+    done;
+    let extra_tys = Array.of_list (List.rev !extra_tys) in
+    let locals_end = !i in
+    (* decode to (op, operand, start, stop) list *)
+    let insts = ref [] in
+    while !i < n do
+      let start = !i in
+      let op = get !i in
+      incr i;
+      let operand = ref 0L in
+      (match op with
+       | 0x02 | 0x03 | 0x04 ->
+           let (_, j) = read_sleb !i in i := j
+       | 0x0c | 0x0d | 0x10 | 0x20 | 0x21 | 0x22 | 0x23 | 0x24
+       | 0x25 | 0x26 ->
+           let (v, j) = read_uleb !i in
+           operand := Int64.of_int v; i := j
+       | 0x0e ->
+           let (cnt, j) = read_uleb !i in
+           i := j;
+           for _ = 1 to cnt + 1 do
+             let (_, j) = read_uleb !i in i := j
+           done
+       | 0x11 ->
+           let (_, j) = read_uleb !i in
+           let (_, j) = read_uleb j in i := j
+       | _ when op >= 0x28 && op <= 0x3e ->
+           let (_, j) = read_uleb !i in
+           let (_, j) = read_uleb j in i := j
+       | 0x3f | 0x40 -> incr i
+       | 0x41 ->
+           let (v, j) = read_sleb !i in
+           operand := v; i := j
+       | 0x42 ->
+           let (v, j) = read_sleb !i in
+           operand := v; i := j
+       | 0x43 -> i := !i + 4
+       | 0x44 -> i := !i + 8
+       | 0xd0 ->
+           let (_, j) = read_sleb !i in i := j
+       | 0xd2 ->
+           let (_, j) = read_uleb !i in i := j
+       | 0xfc ->
+           let (sub, j) = read_uleb !i in
+           i := j;
+           (match sub with
+            (* two index operands: memory.init/copy, table.init/copy.
+               One: data.drop, memory.fill, elem.drop, table.grow/
+               size/fill.  Getting memory.fill wrong desyncs the
+               decode and the dead-code filter then deletes the
+               rest of the body (unit 33 regression find) *)
+            | 8 | 10 | 12 | 14 ->
+                let (_, j) = read_uleb !i in
+                let (_, j) = read_uleb j in i := j
+            | 9 | 11 | 13 | 15 | 16 | 17 ->
+                let (_, j) = read_uleb !i in i := j
+            | _ -> ())
+       | 0x00 | 0x01 | 0x05 | 0x0b | 0x0f | 0x1a | 0x1b -> ()
+       | _ when op >= 0x45 && op <= 0xc4 -> ()
+       | _ -> raise Exit);
+      insts := (op, !operand, start, !i) :: !insts
+    done;
+    let insts = Array.of_list (List.rev !insts) in
+    (* unit 31 dead-code elimination: instructions after an
+       unconditional terminator (br/br_table/return/unreachable)
+       up to the else/end closing the construct at the
+       terminator's depth are unreachable -- mostly the default
+       return-value tail after explicit returns.  The closing
+       else/end stays; nested constructs inside the dead region
+       drop whole.  Filtering before local classification lets
+       locals referenced only from dead code drop out too. *)
+    let insts =
+      let depth = ref 0 in
+      let dead_depth = ref (-1) in
+      Array.of_list
+        (List.filter
+           (fun (op, _, _, _) ->
+              if !dead_depth >= 0 then
+                match op with
+                | 0x02 | 0x03 | 0x04 -> incr depth; false
+                | 0x0b when !depth = !dead_depth ->
+                    dead_depth := -1; decr depth; true
+                | 0x05 when !depth = !dead_depth ->
+                    dead_depth := -1; true
+                | 0x0b -> decr depth; false
+                | _ -> false
+              else begin
+                (match op with
+                 | 0x02 | 0x03 | 0x04 -> incr depth
+                 | 0x0b -> decr depth
+                 | 0x00 | 0x0c | 0x0e | 0x0f -> dead_depth := !depth
+                 | _ -> ());
+                true
+              end)
+           (Array.to_list insts))
+    in
+    (* unit 28 local compaction: classify each extra local *)
+    let n_extra = Array.length extra_tys in
+    let gets = Array.make (n_params + n_extra) false in
+    let sets = Array.make (n_params + n_extra) false in
+    let tees = Array.make (n_params + n_extra) false in
+    Array.iter
+      (fun (op, operand, _, _) ->
+         let idx = Int64.to_int operand in
+         if idx < n_params + n_extra then
+           match op with
+           | 0x20 -> gets.(idx) <- true
+           | 0x21 -> sets.(idx) <- true
+           | 0x22 -> tees.(idx) <- true
+           | _ -> ())
+      insts;
+    (* remap.(idx) = new index, or -1 when the local drops out;
+       params always keep their index *)
+    let remap = Array.make (n_params + n_extra) (-1) in
+    for idx = 0 to n_params - 1 do remap.(idx) <- idx done;
+    let next_idx = ref n_params in
+    let kept_tys = ref [] in
+    for e = 0 to n_extra - 1 do
+      let idx = n_params + e in
+      let ty = extra_tys.(e) in
+      let keep =
+        tees.(idx)
+        || (gets.(idx) && sets.(idx))
+        || (gets.(idx) && ty <> 0x7e && ty <> 0x7f)
+      in
+      if keep then begin
+        remap.(idx) <- !next_idx;
+        incr next_idx;
+        kept_tys := ty :: !kept_tys
+      end
+    done;
+    let kept_tys = List.rev !kept_tys in
+    let out = Buffer.create n in
+    if List.length kept_tys = n_extra then
+      Buffer.add_substring out s 0 locals_end
+    else begin
+      let runs =
+        List.fold_left
+          (fun acc ty ->
+             match acc with
+             | (cnt, ty') :: rest when ty' = ty -> (cnt + 1, ty) :: rest
+             | _ -> (1, ty) :: acc)
+          [] kept_tys
+        |> List.rev
+      in
+      vec_len out (List.length runs);
+      List.iter
+        (fun (cnt, ty) -> uleb_int out cnt; byte out ty)
+        runs
+    end;
+    let emit_local_op op idx =
+      (* idx is an original local index; dropped locals rewrite
+         set -> drop and get -> const 0 (classification above) *)
+      if remap.(idx) >= 0 then begin
+        byte out op;
+        uleb_int out remap.(idx)
+      end
+      else if op = 0x21 then byte out 0x1a (* drop *)
+      else if op = 0x20 then begin
+        byte out (if extra_tys.(idx - n_params) = 0x7f then 0x41 else 0x42);
+        byte out 0x00
+      end
+      else raise Exit (* tee of a dropped local: cannot happen *)
+    in
+    (* unit 34: innermost enclosing construct per instruction
+       (0 = function body), for br-0-to-end deletion: br to a
+       block/if whose end follows immediately is fallthrough,
+       br to a loop is the back edge and must stay *)
+    let innermost = Array.make (Array.length insts) 0 in
+    let cstack = ref [] in
+    Array.iteri
+      (fun idx (op, _, _, _) ->
+         innermost.(idx) <-
+           (match !cstack with [] -> 0 | c :: _ -> c);
+         match op with
+         | 0x02 | 0x03 | 0x04 -> cstack := op :: !cstack
+         | 0x0b ->
+             (match !cstack with _ :: t -> cstack := t | [] -> ())
+         | _ -> ())
+      insts;
+    (* unit 37: const 0; local.set/tee x deletes when x is a
+       non-param local with no prior reference in the body and
+       the pair is not inside a loop construct -- wasm locals
+       are zero-initialized, the pair executes at most once
+       before any read/write of x, so x already holds 0 (the
+       alloc/release helpers' dst/prev initializers and entry
+       register zeroing).  Tee keeps the const value.  The
+       fixpoint iteration re-checks eligibility, so a second
+       const-0 set exposed by deleting the first also deletes
+       when nothing wrote x between them. *)
+    let const0_elig = Array.make (Array.length insts) false in
+    let seen_ref = Array.make (n_params + n_extra) false in
+    let loop_depth = ref 0 in
+    let cstack2 = ref [] in
+    Array.iteri
+      (fun idx (op, operand, _, _) ->
+         (if (op = 0x41 || op = 0x42) && operand = 0L
+             && !loop_depth = 0 && idx + 1 < Array.length insts then
+            let (op2, operand2, _, _) = insts.(idx + 1) in
+            let tgt = Int64.to_int operand2 in
+            if (op2 = 0x21 || op2 = 0x22)
+               && tgt >= n_params && tgt < n_params + n_extra
+               && not seen_ref.(tgt)
+            then const0_elig.(idx) <- true);
+         (match op with
+          | 0x20 | 0x21 | 0x22 ->
+              let idx2 = Int64.to_int operand in
+              if idx2 >= 0 && idx2 < n_params + n_extra then
+                seen_ref.(idx2) <- true
+          | _ -> ());
+         match op with
+         | 0x02 | 0x03 | 0x04 ->
+             cstack2 := op :: !cstack2;
+             if op = 0x03 then incr loop_depth
+         | 0x0b ->
+             (match !cstack2 with
+              | c :: t ->
+                  cstack2 := t;
+                  if c = 0x03 then decr loop_depth
+              | [] -> ())
+         | _ -> ())
+      insts;
+    (* unit 34: const;const;binop/cmp folding (no div/rem: trap
+       semantics; shifts mask like the hardware) *)
+    let const_fold k =
+      if k + 2 >= Array.length insts then None
+      else
+        let (o1, a, _, _) = insts.(k) in
+        let (o2, b, _, _) = insts.(k + 1) in
+        let (o3, _, _, _) = insts.(k + 2) in
+        if o1 <> o2 || (o1 <> 0x41 && o1 <> 0x42) then None
+        else
+          let bits = if o1 = 0x41 then 32 else 64 in
+          (* i32 operands arrive sign-extended; mask for the
+             unsigned/rotate/shift-logical ops, keep a/b signed
+             for signed compares and shr_s *)
+          let mask = if bits = 32 then 0xffffffffL else -1L in
+          let ua = Int64.logand a mask and ub = Int64.logand b mask in
+          let sh = Int64.to_int b land (bits - 1) in
+          let cmp f = Some (true, if f then 1L else 0L) in
+          let r =
+            match (bits, o3) with
+            | _, (0x6a | 0x7c) -> Some (false, Int64.add a b)
+            | _, (0x6b | 0x7d) -> Some (false, Int64.sub a b)
+            | _, (0x6c | 0x7e) -> Some (false, Int64.mul a b)
+            | _, (0x71 | 0x83) -> Some (false, Int64.logand a b)
+            | _, (0x72 | 0x84) -> Some (false, Int64.logor a b)
+            | _, (0x73 | 0x85) -> Some (false, Int64.logxor a b)
+            | _, (0x74 | 0x86) -> Some (false, Int64.shift_left a sh)
+            | _, (0x75 | 0x87) -> Some (false, Int64.shift_right a sh)
+            | _, (0x76 | 0x88) ->
+                Some (false, Int64.shift_right_logical ua sh)
+            | _, (0x77 | 0x89) ->
+                Some (false, Int64.logor (Int64.shift_left ua sh)
+                        (Int64.shift_right_logical ua (bits - sh)))
+            | _, (0x78 | 0x8a) ->
+                Some (false, Int64.logor (Int64.shift_right_logical ua sh)
+                        (Int64.shift_left ua (bits - sh)))
+            | _, (0x46 | 0x51) -> cmp (a = b)
+            | _, (0x47 | 0x52) -> cmp (a <> b)
+            | _, (0x48 | 0x53) -> cmp (Int64.compare a b < 0)
+            | _, (0x49 | 0x54) -> cmp (Int64.unsigned_compare ua ub < 0)
+            | _, (0x4a | 0x55) -> cmp (Int64.compare a b > 0)
+            | _, (0x4b | 0x56) -> cmp (Int64.unsigned_compare ua ub > 0)
+            | _, (0x4c | 0x57) -> cmp (Int64.compare a b <= 0)
+            | _, (0x4d | 0x58) -> cmp (Int64.unsigned_compare ua ub <= 0)
+            | _, (0x4e | 0x59) -> cmp (Int64.compare a b >= 0)
+            | _, (0x4f | 0x5a) -> cmp (Int64.unsigned_compare ua ub >= 0)
+            | _ -> None
+          in
+          match r with
+          | Some (is_i32, v) ->
+              let v =
+                if bits = 32 && not is_i32
+                then Int64.shift_right (Int64.shift_left v 32) 32
+                else v
+              in
+              Some (is_i32 || bits = 32, v)
+          | None -> None
+    in
+    let k = ref 0 in
+    while !k < Array.length insts do
+      let (op, operand, start, stop) = insts.(!k) in
+      let next =
+        if !k + 1 < Array.length insts then Some insts.(!k + 1) else None
+      in
+      match (op, next) with
+      | 0x0f, Some (0x0b, _, _, _)
+        when !k = Array.length insts - 2 ->
+          (* unit 34: return before the function end is fallthrough *)
+          incr k
+      | 0x0c, Some (0x0b, _, _, _)
+        when operand = 0L
+             && (innermost.(!k) = 0x02 || innermost.(!k) = 0x04) ->
+          (* unit 34: br 0 to the immediately following end *)
+          incr k
+      | (0x41 | 0x42), Some (0x21, _, _, _)
+        when operand = 0L && const0_elig.(!k) ->
+          (* unit 37: const 0; set of a zero-init local deletes *)
+          k := !k + 2
+      | (0x41 | 0x42), Some (0x22, _, _, _)
+        when operand = 0L && const0_elig.(!k) ->
+          Buffer.add_substring out s start (stop - start);
+          k := !k + 2
+      | (0x41 | 0x42), _ when const_fold !k <> None ->
+          let (is_i32, v) = Option.get (const_fold !k) in
+          byte out (if is_i32 then 0x41 else 0x42);
+          sleb out v;
+          k := !k + 3
+      | 0x21, Some (0x20, operand2, _, _)
+        when operand = operand2 ->
+          (* tee target is kept by classification (get+set) *)
+          byte out 0x22 (* local.tee *);
+          uleb_int out remap.(Int64.to_int operand);
+          k := !k + 2
+      | 0x42, Some (0x51, _, _, _) when operand = 0L ->
+          byte out 0x50 (* i64.eqz *);
+          k := !k + 2
+      | 0x42, Some (0x52, _, _, _) when operand = 0L ->
+          byte out 0x50 (* i64.eqz *);
+          byte out 0x45 (* i32.eqz *);
+          k := !k + 2
+      | (0xac | 0xad), Some (0x50, _, _, _) ->
+          (* unit 31: extend_i32_{s,u}; i64.eqz -> i32.eqz *)
+          byte out 0x45 (* i32.eqz *);
+          k := !k + 2
+      | 0x42, Some (op2, _, _, _)
+        when (operand = 0L
+              && (op2 = 0x7c || op2 = 0x7d || op2 = 0x84 || op2 = 0x85
+                  || op2 = 0x86 || op2 = 0x87 || op2 = 0x88
+                  || op2 = 0x89 || op2 = 0x8a))
+             || (operand = 1L && op2 = 0x7e)
+             || (operand = -1L && op2 = 0x83) ->
+          (* unit 31: x+0 x-0 x|0 x^0 x<<0 x>>0 x*1 x&-1 identity *)
+          k := !k + 2
+      | 0x41, Some (op2, _, _, _)
+        when (operand = 0L
+              && (op2 = 0x6a || op2 = 0x6b || op2 = 0x72 || op2 = 0x73
+                  || op2 = 0x74 || op2 = 0x75 || op2 = 0x76
+                  || op2 = 0x77 || op2 = 0x78))
+             || (operand = 1L && op2 = 0x6c)
+             || (operand = -1L && op2 = 0x71) ->
+          k := !k + 2
+      | (0x41 | 0x42 | 0x43 | 0x44 | 0x20 | 0x23), Some (0x1a, _, _, _) ->
+          (* unit 31: pure producer; drop deletes both *)
+          k := !k + 2
+      | 0x45, Some (0x45, _, _, _) ->
+          (* unit 33: i32.eqz; i32.eqz cancels *)
+          k := !k + 2
+      | (0x20 | 0x21 | 0x22), _ ->
+          emit_local_op op (Int64.to_int operand);
+          incr k
+      | _ ->
+          Buffer.add_substring out s start (stop - start);
+          incr k
+    done;
+    Buffer.contents out
+  with Exit | Invalid_argument _ -> s
+
+(* unit 31: iterate to a fixpoint -- one rewrite can expose the
+   next adjacency (identity deletion joining extend;eqz, a
+   set-only local becoming drop after a pure get) *)
+let peephole_body (n_params : int) (s : string) : string =
+  let rec go fuel s =
+    let s' = peephole_once n_params s in
+    if fuel <= 0 || s' = s then s' else go (fuel - 1) s'
+  in
+  go 3 s
+
+let emit_function m lay type_index_of returns_owning alloc_helper
+    release_helper (sig_ : func_sig) : Buffer.t =
+  let (start, stop) = func_range m sig_ in
+  let insts =
+    rewrite_copies lay returns_owning sig_
+      (List.init (stop - start) (fun i -> m.insts.(start + i)))
+  in
+  (* split into label segments *)
+  let segments = ref [] in
+  let current = ref [] in
+  let segment_of_label = Hashtbl.create 16 in
+  let seg_count = ref 0 in
+  let flush () =
+    segments := List.rev !current :: !segments;
+    current := [];
+    incr seg_count
+  in
+  List.iter
+    (fun inst ->
+       match inst.body with
+       | Label label ->
+           if !current <> [] || !seg_count > 0 then flush ()
+           else begin
+             (* first label opens segment 0 without an empty pre-segment *)
+             ()
+           end;
+           if not (Hashtbl.mem segment_of_label label) then
+             Hashtbl.add segment_of_label label !seg_count;
+           current := inst :: !current
+       | _ -> current := inst :: !current)
+    insts;
+  flush ();
+  let segments = Array.of_list (List.rev !segments) in
+  let n_segments = Array.length segments in
+  if Sys.getenv_opt "SA_WASM_AUDIT" <> None then
+    audit_loops segment_of_label segments;
+  let reg_prim = infer_reg_prims lay sig_ insts in
+  let regs = collect_regs sig_ insts in
+  let local_index = Hashtbl.create 64 in
+  List.iteri (fun i r -> Hashtbl.add local_index r i) regs;
+  (* fallible result registers: dst of fallible call, propagated
+     through assign/borrow/raw_cast/assume *)
+  let fallible_regs = Hashtbl.create 8 in
+  let mark r = Hashtbl.replace fallible_regs r true in
+  for _pass = 1 to 4 do
+    List.iter
+      (fun inst ->
+         match inst.body with
+         | Call { dst = Some r; func; _ } ->
+             (match Hashtbl.find_opt lay.sig_of func with
+              | Some cs when cs.return_fallible -> mark r
+              | _ -> ())
+         | Call_indirect { dst = Some r; carried_sig = Some nm; _ } ->
+             (match Hashtbl.find_opt lay.sig_of nm with
+              | Some cs when cs.return_fallible -> mark r
+              | _ -> ())
+         | Assign { dst; src = Reg r } ->
+             if Hashtbl.mem fallible_regs r then mark dst
+         | Borrow { dst; src; _ } | Raw_cast { dst; src }
+         | Assume_safe { dst; src } | Assume_borrow { dst; src; _ } ->
+             if Hashtbl.mem fallible_regs src then mark dst
+         | _ -> ())
+      insts
+  done;
+  let owning_regs = owning_regs_of lay returns_owning sig_ insts in
+  let escaped_regs = escaped_regs_of insts in
+  Hashtbl.iter (fun r _ -> Hashtbl.remove owning_regs r) escaped_regs;
+  let fresh_regs = fresh_regs_of segments owning_regs in
+  let defined_regs = Hashtbl.create 64 in
+  List.iter (fun p -> Hashtbl.replace defined_regs p.pname true) sig_.params;
+  List.iter
+    (fun inst ->
+       match inst.body with
+       | Alloc { dst; _ } | Load { dst; _ }
+       | Atomic_load { dst; _ } | Borrow { dst; _ } | Assign { dst; _ }
+       | Op { dst; _ } | Ptr_add { dst; _ } | Try_op { dst; _ }
+       | Raw_cast { dst; _ } | Assume_safe { dst; _ }
+       | Assume_borrow { dst; _ } | Cmpxchg { dst; _ }
+       | Atomic_rmw { dst; _ } | Rdtsc dst ->
+           Hashtbl.replace defined_regs dst true
+       | Call { dst = Some dst; _ } | Call_indirect { dst = Some dst; _ } ->
+           Hashtbl.replace defined_regs dst true
+       | _ -> ())
+    insts;
+  let status_regs =
+    List.filter (fun r -> Hashtbl.mem fallible_regs r) regs
+  in
+  let n_params = List.length sig_.params in
+  let status_base = List.length regs in
+  let status_index = Hashtbl.create 8 in
+  List.iteri (fun i r -> Hashtbl.add status_index r (status_base + i)) status_regs;
+  (* scratch locals only when this function emits the inline bodies
+     that use them (unit 20: helper call sites need none) *)
+  let has_alloc =
+    List.exists (fun inst -> match inst.body with Alloc _ -> true | _ -> false) insts
+  in
+  let has_inline_release =
+    List.exists
+      (fun inst ->
+         match inst.body with
+         | Release r ->
+             not (is_float (match Hashtbl.find_opt reg_prim r with
+                            | Some t -> t | None -> I64))
+             && Hashtbl.mem owning_regs r
+             (* unit 36: a fresh release emits its inline fast
+                path (aux blk local) even when the validated
+                fallback is the shared helper *)
+             && (release_helper = None || Hashtbl.mem fresh_regs r)
+         | _ -> false)
+      insts
+  in
+  let has_cmpxchg_ok =
+    List.exists
+      (fun inst ->
+         match inst.body with Cmpxchg { ok = Some _; _ } -> true | _ -> false)
+      insts
+  in
+  let need_aux = (alloc_helper = None && has_alloc) || has_inline_release in
+  let need_tmp = (alloc_helper = None && has_alloc) || has_cmpxchg_ok in
+  let need_tmp32 = has_cmpxchg_ok in
+  let pc_local = status_base + List.length status_regs in
+  let tmp_local = pc_local + 1 in
+  let tmp32_local = tmp_local + (if need_tmp then 1 else 0) in
+  let aux_local = tmp32_local + (if need_tmp32 then 1 else 0) in
+  let ctx =
+    { m; lay; sig_; local_index; reg_prim; pc_local; tmp_local; tmp32_local;
+      aux_local; status_index; fallible_regs; owning_regs; fresh_regs;
+      defined_regs;
+      n_segments;
+      segment_of_label; type_index_of; alloc_helper; release_helper;
+      n_units = ref n_segments;
+      unit_of_seg = ref (Array.init n_segments (fun i -> i));
+      cur_unit = ref 0; unit_lo = ref 0; unit_hi = ref 1;
+      structured = ref false; nest = ref 0; handlers = ref [];
+      no_dispatch = ref false }
+  in
+  let body = Buffer.create 1024 in
+  (* locals: regs beyond params, status, pc (i32), scratch as needed;
+     unit 20: adjacent same-type locals share one run entry *)
+  let extra_regs = List.filteri (fun i _ -> i >= n_params) regs in
+  let local_wtys =
+    List.map (fun r -> wty_of_prim (prim_of_reg ctx r)) extra_regs
+    @ List.map (fun _ -> WI64) status_regs
+    @ [ WI32 (* pc *) ]
+    @ (if need_tmp then [ WI64 ] else [])
+    @ (if need_tmp32 then [ WI32 ] else [])
+    @ (if need_aux then [ WI64; WI64; WI64; WI64; WI64; WI64 ] else [])
+  in
+  let runs =
+    List.fold_left
+      (fun acc w ->
+         match acc with
+         | (n, w') :: rest when w' = w -> (n + 1, w) :: rest
+         | _ -> (1, w) :: acc)
+      [] local_wtys
+    |> List.rev
+  in
+  vec_len body (List.length runs);
+  List.iter
+    (fun (n, w) -> uleb_int body n; byte body (wty_byte w))
+    runs;
+  (* unit 21: a single segment with no branches needs no dispatch
+     loop at all; straight-line code, return exits, fallthrough
+     reaches the epilogue *)
+  let has_branch =
+    List.exists
+      (fun inst ->
+         match inst.body with
+         | Jmp _ | Br _ | Br_null _ -> true
+         | _ -> false)
+      insts
+  in
+  let uses = use_counts insts in
+  if Sys.getenv_opt "SA_WASM_AUDIT" <> None then begin
+    audit_copies segments uses reg_prim fallible_regs defined_regs insts;
+    audit_perf m lay segments uses owning_regs
+  end;
+  (* unit 22: partition segments into dispatch units; a loop
+     header whose single-entry extent structures cleanly (dry-run
+     emission into scratch) becomes one structured region unit,
+     everything else stays a single-segment dispatch unit *)
+  let targets =
+    Array.map
+      (fun seg -> List.concat_map (branch_targets segment_of_label) seg)
+      segments
+  in
+  let units =
+    let acc = ref [] in
+    let i = ref 0 in
+    while !i < n_segments do
+      let h = !i in
+      let back = ref (-1) in
+      Array.iteri
+        (fun j ts -> if List.mem h ts then back := max !back j)
+        targets;
+      let accepted =
+        if !back >= h then begin
+          let single_entry = ref true in
+          Array.iteri
+            (fun j ts ->
+               if j < h || j > !back then
+                 List.iter
+                   (fun t ->
+                      if t > h && t <= !back then single_entry := false)
+                   ts)
+            targets;
+          if not !single_entry then false
+          else
+            try
+              ctx.unit_lo := h;
+              ctx.unit_hi := !back + 1;
+              ctx.structured := true;
+              ctx.nest := 0;
+              ctx.handlers := [];
+              ctx.cur_unit := 0;
+              emit_range ctx (Buffer.create 256) uses segments targets
+                h (!back + 1);
+              true
+            with Region_fail -> false
+        end
+        else false
+      in
+      if accepted then begin
+        acc := (h, !back + 1, true) :: !acc;
+        i := !back + 1
+      end
+      else begin
+        acc := (h, h + 1, false) :: !acc;
+        incr i
+      end
+    done;
+    Array.of_list (List.rev !acc)
+  in
+  let n_units = Array.length units in
+  ctx.n_units := n_units;
+  ctx.unit_of_seg :=
+    Array.init n_segments
+      (fun s ->
+         let u = ref 0 in
+         Array.iteri
+           (fun k (lo, hi, _) -> if s >= lo && s < hi then u := k)
+           units;
+         !u);
+  ctx.nest := 0;
+  ctx.handlers := [];
+  let emit_unit u =
+    let (lo, hi, is_structured) = units.(u) in
+    ctx.cur_unit := u;
+    ctx.unit_lo := lo;
+    ctx.unit_hi := hi;
+    ctx.structured := is_structured;
+    ctx.nest := 0;
+    ctx.handlers := [];
+    if is_structured then emit_range ctx body uses segments targets lo hi
+    else emit_segment ctx body lo uses segments.(lo)
+  in
+  (* whole-function structured trial: loops, forward joins and
+     fallthrough only, no dispatch skeleton at all *)
+  let whole =
+    try
+      ctx.unit_lo := 0;
+      ctx.unit_hi := n_segments;
+      ctx.structured := true;
+      ctx.no_dispatch := true;
+      ctx.nest := 0;
+      ctx.handlers := [];
+      ctx.cur_unit := 0;
+      let scratch = Buffer.create 1024 in
+      emit_range ctx scratch uses segments targets 0 n_segments;
+      Some scratch
+    with Region_fail -> None
+  in
+  ctx.no_dispatch := false;
+  ctx.nest := 0;
+  ctx.handlers := [];
+  (match whole with
+   | Some scratch -> Buffer.add_buffer body scratch
+  | None ->
+  if n_segments = 1 && not has_branch then
+    emit_segment ctx body 0 uses segments.(0)
+  else if n_units = 1 then
+    (* one structured region covers the function: no dispatch *)
+    emit_unit 0
+  else begin
+    (* dispatch loop over units; when the last unit is a region,
+       wrap in a block so region exit fallthrough reaches the
+       epilogue instead of redispatching on a stale pc *)
+    let (_, _, last_structured) = units.(n_units - 1) in
+    if last_structured then begin
+      byte body 0x02 (* block done *);
+      byte body 0x40
+    end;
+    byte body 0x03 (* loop *);
+    byte body 0x40;
+    for i = n_units - 1 downto 0 do
+      byte body 0x02 (* block *);
+      byte body 0x40;
+      ignore i
+    done;
+    get_local body pc_local;
+    byte body 0x0e (* br_table *);
+    vec_len body n_units;
+    for i = 0 to n_units - 1 do
+      uleb_int body i
+    done;
+    uleb_int body (n_units - 1);
+    for u = 0 to n_units - 1 do
+      byte body 0x0b (* end block unit u *);
+      emit_unit u
+      (* no tail goto: fallthrough crosses the next block end
+         straight into unit u+1 (unit 21); a unit ending in a
+         dispatching terminator never reaches here *)
+    done;
+    if last_structured then begin
+      byte body 0x0c (* br done *);
+      uleb_int body 1
+    end;
+    byte body 0x0b (* end loop *);
+    if last_structured then byte body 0x0b (* end block done *)
+  end);
+  (* fallthrough epilogue: default result *)
+  if sig_.return_fallible then i64_const body 0L;
+  (match result_wtys sig_.return_ty with
+   | [] when sig_.return_fallible -> i64_const body 0L
+   | [] -> ()
+   | [ WF64 ] ->
+       byte body 0x44;
+       for _ = 1 to 8 do byte body 0 done
+   | [ WF32 ] ->
+       byte body 0x43;
+       for _ = 1 to 4 do byte body 0 done
+   | _ -> i64_const body 0L);
+  byte body 0x0b (* end function *);
+  let body = peephole_body n_params (Buffer.contents body) in
+  let sized = Buffer.create (String.length body + 8) in
+  uleb_int sized (String.length body);
+  Buffer.add_string sized body;
+  sized
+
+(* shared $alloc/$release helpers (unit 20): the inline bodies
+   emitted once with a synthetic ctx (param + scratch locals),
+   appended after the defined functions; not exported, table
+   slots stay null (only direct calls reach them) *)
+let helper_ctx m lay type_index_of sig_ local_index tmp_local tmp32_local
+    aux_local =
+  { m; lay; sig_; local_index; reg_prim = Hashtbl.create 4;
+    pc_local = 0; tmp_local; tmp32_local; aux_local;
+    status_index = Hashtbl.create 4; fallible_regs = Hashtbl.create 4;
+    owning_regs = Hashtbl.create 4; fresh_regs = Hashtbl.create 4;
+    defined_regs = Hashtbl.create 4;
+    n_segments = 1; segment_of_label = Hashtbl.create 4;
+    type_index_of; alloc_helper = None; release_helper = None;
+    n_units = ref 1; unit_of_seg = ref [| 0 |]; cur_unit = ref 0;
+    unit_lo = ref 0; unit_hi = ref 1; structured = ref false;
+    nest = ref 0; handlers = ref []; no_dispatch = ref false }
+
+let sized_body body =
+  (* both helpers take one i64 param *)
+  let body = peephole_body 1 (Buffer.contents body) in
+  let sized = Buffer.create (String.length body + 8) in
+  uleb_int sized (String.length body);
+  Buffer.add_string sized body;
+  sized
+
+let emit_alloc_helper m lay type_index_of sig_ : Buffer.t =
+  let local_index = Hashtbl.create 4 in
+  Hashtbl.add local_index "__size" 0;
+  Hashtbl.add local_index "__dst" 1;
+  (* locals 1..9: dst, tmp, tmp32, aux x6, all i64 one run *)
+  let ctx = helper_ctx m lay type_index_of sig_ local_index 2 3 4 in
+  let body = Buffer.create 512 in
+  vec_len body 1;
+  uleb_int body 9;
+  byte body (wty_byte WI64);
+  emit_alloc_gen ctx body "__dst" (Reg "__size") None;
+  get_local body 1;
+  byte body 0x0b (* end function *);
+  sized_body body
+
+let emit_release_helper m lay type_index_of sig_ : Buffer.t =
+  let local_index = Hashtbl.create 4 in
+  Hashtbl.add local_index "__ptr" 0;
+  (* locals 1..6: aux x6, all i64 one run; tmp/tmp32 unused *)
+  let ctx = helper_ctx m lay type_index_of sig_ local_index 0 0 1 in
+  let body = Buffer.create 512 in
+  vec_len body 1;
+  uleb_int body 6;
+  byte body (wty_byte WI64);
+  emit_release ctx body "__ptr";
+  byte body 0x0b (* end function *);
+  sized_body body
+
+(* ---------- module assembly ---------- *)
+
+let emit_wasm (m : module_) : string =
+  loop_audit := (0, 0, 0, 0, 0, 0, 0);
+  copy_audit := (0, 0, 0, 0, 0, 0, 0, 0, 0);
+  let lay = build_layout m in
+  let reachable = lay.reachable in
+  let returns_owning = compute_returns_owning m lay in
+  (* collect function types *)
+  let types = ref [] in
+  let type_index_of = Hashtbl.create 16 in
+  let register_type params results =
+    match Hashtbl.find_opt type_index_of (params, results) with
+    | Some i -> i
+    | None ->
+        let i = List.length !types in
+        types := (params, results) :: !types;
+        Hashtbl.add type_index_of (params, results) i;
+        i
+  in
+  let sig_type s =
+    (List.map (fun p -> wty_of_prim p.pty) s.params, sig_result_wtys s)
+  in
+  List.iter
+    (fun s ->
+       let (p, r) = sig_type s in
+       ignore (register_type p r))
+    (lay.externs @ lay.defined);
+  (* unit 20: shared alloc/release helpers when a body would be
+     inlined at >= 2 reachable sites (one site stays inline: the
+     helper body plus call overhead would grow the module) *)
+  let (alloc_sites, release_sites) =
+    List.fold_left
+      (fun (na, nr) s ->
+         if not (Hashtbl.mem reachable s.fname) then (na, nr)
+         else begin
+           let (start, stop) = func_range m s in
+           let insts = List.init (stop - start) (fun i -> m.insts.(start + i)) in
+           let na =
+             na + List.length
+                    (List.filter
+                       (fun inst -> match inst.body with Alloc _ -> true | _ -> false)
+                       insts)
+           in
+           let reg_prim = infer_reg_prims lay s insts in
+           let owning = owning_regs_of lay returns_owning s insts in
+           Hashtbl.iter (fun r _ -> Hashtbl.remove owning r)
+             (escaped_regs_of insts);
+           let nr =
+             nr + List.length
+                    (List.filter
+                       (fun inst ->
+                          match inst.body with
+                          | Release r ->
+                              not (is_float (match Hashtbl.find_opt reg_prim r with
+                                             | Some t -> t | None -> I64))
+                              && Hashtbl.mem owning r
+                          | _ -> false)
+                       insts)
+           in
+           (na, nr)
+         end)
+      (0, 0) lay.defined
+  in
+  let helper_base = List.length lay.externs + List.length lay.defined in
+  let alloc_helper =
+    if alloc_sites >= 2 then Some helper_base else None
+  in
+  let release_helper =
+    if release_sites >= 2
+    then Some (helper_base + (if alloc_helper <> None then 1 else 0))
+    else None
+  in
+  let n_helpers =
+    (if alloc_helper <> None then 1 else 0)
+    + (if release_helper <> None then 1 else 0)
+  in
+  if alloc_helper <> None then ignore (register_type [ WI64 ] [ WI64 ]);
+  if release_helper <> None then ignore (register_type [ WI64 ] []);
+  (* call_indirect types, typed like emission (float params/results);
+     reachable functions only (lay.defined is post-DCE, unit 28) *)
+  List.iter
+    (fun s ->
+       if Hashtbl.mem reachable s.fname then begin
+         let (start, stop) = func_range m s in
+         let insts = List.init (stop - start) (fun i -> m.insts.(start + i)) in
+         let reg_prim = infer_reg_prims lay s insts in
+         List.iter
+           (fun inst ->
+              match inst.body with
+              | Call_indirect { dst; args; carried_sig; _ } ->
+                  let (params, results, _fallible) =
+                    indirect_type lay reg_prim dst args carried_sig
+                  in
+                  ignore (register_type params results)
+              | _ -> ())
+           insts
+       end)
+    lay.defined;
+  let types = Array.of_list (List.rev !types) in
+  (* unit 17 audit: SA_WASM_AUDIT=1 prints one stderr line with the
+     extern import census (total vs reachable-from-roots, entry
+     bytes as emitted) for tools/wasm_import_audit.py *)
+  (match Sys.getenv_opt "SA_WASM_AUDIT" with
+   | None -> ()
+   | Some _ ->
+       let uleb_len n =
+         let rec go n acc = if n < 128 then acc else go (n lsr 7) (acc + 1) in
+         go n 1
+       in
+       let entry_bytes s =
+         let (p, r) = sig_type s in
+         (* trimmed imports may have no registered type; their
+            would-be index byte count is 1 below 128 types *)
+         let tidx =
+           match Hashtbl.find_opt type_index_of (p, r) with
+           | Some i -> uleb_len i
+           | None -> 1
+         in
+         4 (* "env" name *) + uleb_len (String.length s.fname)
+         + String.length s.fname + 1 (* kind *) + tidx
+       in
+       let used = lay.externs (* post-trim: reachable only *) in
+       let sum = List.fold_left (fun a s -> a + entry_bytes s) 0 in
+       let dead_defined =
+         List.length lay.defined_all - List.length lay.defined
+       in
+       Printf.eprintf
+         "WASM_AUDIT imports=%d used=%d import_bytes=%d used_bytes=%d \
+          defined=%d dead_defined=%d\n%!"
+         (List.length lay.externs_all) (List.length used)
+         (sum lay.externs_all)
+         (sum used) (List.length lay.defined_all) dead_defined);
+  let out = Buffer.create 4096 in
+  Buffer.add_string out "\x00asm\x01\x00\x00\x00";
+  (* type section *)
+  let sec = Buffer.create 256 in
+  vec_len sec (Array.length types);
+  Array.iter
+    (fun (params, results) ->
+       byte sec 0x60;
+       vec_len sec (List.length params);
+       List.iter (fun t -> byte sec (wty_byte t)) params;
+       vec_len sec (List.length results);
+       List.iter (fun t -> byte sec (wty_byte t)) results)
+    types;
+  section out 1 sec;
+  (* import section *)
+  if lay.externs <> [] then begin
+    let sec = Buffer.create 256 in
+    vec_len sec (List.length lay.externs);
+    List.iter
+      (fun s ->
+         name sec "env";
+         name sec s.fname;
+         byte sec 0x00;
+         let (p, r) = sig_type s in
+         uleb_int sec (Hashtbl.find type_index_of (p, r)))
+      lay.externs;
+    section out 2 sec
+  end;
+  (* function section *)
+  let sec = Buffer.create 256 in
+  vec_len sec (List.length lay.defined + n_helpers);
+  List.iter
+    (fun s ->
+       let (p, r) = sig_type s in
+       uleb_int sec (Hashtbl.find type_index_of (p, r)))
+    lay.defined;
+  if alloc_helper <> None then
+    uleb_int sec (Hashtbl.find type_index_of ([ WI64 ], [ WI64 ]));
+  if release_helper <> None then
+    uleb_int sec (Hashtbl.find type_index_of ([ WI64 ], []));
+  section out 3 sec;
+  (* table section: only when lay.has_table (unit 26) *)
+  if lay.has_table then begin
+    let sec = Buffer.create 32 in
+    vec_len sec 1;
+    byte sec 0x70 (* funcref *);
+    byte sec 0x00 (* limits: min only *);
+    uleb_int sec
+      (List.length lay.externs + List.length lay.defined + n_helpers);
+    section out 4 sec
+  end;
+  (* memory section *)
+  let sec = Buffer.create 16 in
+  vec_len sec 1;
+  byte sec 0x00;
+  uleb_int sec lay.memory_pages;
+  section out 5 sec;
+  (* global section: heap pointer, free-list head *)
+  let sec = Buffer.create 32 in
+  vec_len sec 2;
+  byte sec (wty_byte WI64);
+  byte sec 0x01 (* mutable *);
+  i64_const sec (Int64.of_int lay.heap_base);
+  byte sec 0x0b;
+  byte sec (wty_byte WI64);
+  byte sec 0x01;
+  i64_const sec 0L;
+  byte sec 0x0b;
+  section out 6 sec;
+  (* export section *)
+  let sec = Buffer.create 256 in
+  let exports = ref [ ("memory", 0x02, 0); ("heap", 0x03, 0) ] in
+  if lay.has_table then exports := !exports @ [ ("table", 0x01, 0) ];
+  List.iter
+    (fun s ->
+       if (s.fname = "main" || s.fkind = Exported)
+          && Hashtbl.mem reachable s.fname then
+         exports :=
+           (s.fname, 0x00, Hashtbl.find lay.func_index s.fname) :: !exports)
+    lay.defined;
+  let exports = List.rev !exports in
+  vec_len sec (List.length exports);
+  List.iter
+    (fun (nm, kind, idx) ->
+       name sec nm;
+       byte sec kind;
+       uleb_int sec idx)
+    exports;
+  section out 7 sec;
+  (* element section: only with the table (unit 26) *)
+  if lay.has_table then begin
+    let sec = Buffer.create 256 in
+    vec_len sec 1;
+    uleb_int sec 0 (* active, table 0, offset expr *);
+    byte sec 0x41;
+    (* table index = function index: defined funcs sit after imports *)
+    sleb sec (Int64.of_int (List.length lay.externs));
+    byte sec 0x0b;
+    vec_len sec (List.length lay.defined);
+    List.iter
+      (fun s -> uleb_int sec (Hashtbl.find lay.func_index s.fname))
+      lay.defined;
+    section out 9 sec
+  end;
+  (* code section *)
+  let sec = Buffer.create 4096 in
+  vec_len sec (List.length lay.defined + n_helpers);
+  List.iter
+    (fun s -> Buffer.add_buffer sec
+       (emit_function m lay type_index_of returns_owning
+          alloc_helper release_helper s))
+    lay.defined;
+  (match lay.defined with
+   | dummy :: _ ->
+       if alloc_helper <> None then
+         Buffer.add_buffer sec (emit_alloc_helper m lay type_index_of dummy);
+       if release_helper <> None then
+         Buffer.add_buffer sec (emit_release_helper m lay type_index_of dummy)
+   | [] -> ());
+  section out 10 sec;
+  (* data section *)
+  let data_segs =
+    List.sort (fun (a, _) (b, _) -> compare a b)
+      (List.filter_map
+         (fun c ->
+            match Hashtbl.find_opt lay.const_addr c.cname with
+            | Some addr ->
+                let bytes = const_bytes lay.func_index c in
+                if bytes = "" then None else Some (addr, bytes)
+            | None -> None)
+         m.consts
+       @ List.filter_map
+           (fun (addr, t) -> if t = "" then None else Some (addr, t))
+           lay.texts)
+  in
+  (* unit 20: merge a segment into the previous one (zero-filling
+     the alignment gap) when the gap is smaller than the segment
+     header it saves; order preserved, overlaps never merged *)
+  let sleb_len n =
+    let rec go n acc =
+      let sign = n land 0x40 <> 0 in
+      let rest = n asr 7 in
+      if (rest = 0 && not sign) || (rest = -1 && sign) then acc
+      else go rest (acc + 1)
+    in
+    go n 1
+  in
+  let uleb_len n =
+    let rec go n acc = if n < 128 then acc else go (n lsr 7) (acc + 1) in
+    go n 1
+  in
+  let data_segs =
+    List.fold_left
+      (fun acc (addr, bytes) ->
+         match acc with
+         | (paddr, pbytes) :: rest
+           when addr >= paddr + String.length pbytes
+                && addr - (paddr + String.length pbytes)
+                   < 3 + sleb_len addr + uleb_len (String.length bytes) ->
+             let gap = addr - (paddr + String.length pbytes) in
+             (paddr, pbytes ^ String.make gap '\x00' ^ bytes) :: rest
+         | _ -> (addr, bytes) :: acc)
+      [] data_segs
+    |> List.rev
+  in
+  if data_segs <> [] then begin
+    let sec = Buffer.create 1024 in
+    vec_len sec (List.length data_segs);
+    List.iter
+      (fun (addr, bytes) ->
+         uleb_int sec 0 (* active, memory 0 *);
+         byte sec 0x41;
+         sleb sec (Int64.of_int addr);
+         byte sec 0x0b;
+         uleb_int sec (String.length bytes);
+         Buffer.add_string sec bytes)
+      data_segs;
+    section out 11 sec
+  end;
+  (match Sys.getenv_opt "SA_WASM_AUDIT" with
+   | None -> ()
+   | Some _ ->
+       let (f, s, be, hd, c, cs, cf) = !loop_audit in
+       Printf.eprintf
+         "WASM_LOOP_AUDIT funcs=%d segs=%d back_edges=%d headers=%d \
+          cand=%d cand_segs=%d cand_fwd=%d\n%!"
+         f s be hd c cs cf;
+       let (a, r, sf, d, p, e, o, oe, st) = !copy_audit in
+       Printf.eprintf
+         "WASM_COPY_AUDIT assigns=%d reg_src=%d self=%d dead_dst=%d \
+          prod_adj=%d elig=%d other=%d other_elig=%d status=%d\n%!"
+         a r sf d p e o oe st;
+       Printf.eprintf
+         "WASM_PERF_AUDIT alloc_const=%d alloc_reg=%d release=%d \
+          release_owning=%d dead_dst=%d single_adj=%d br=%d \
+          br_cmp_single=%d if_br=%d call=%d load=%d store=%d \
+          ptr_add=%d memop=%d rel_fresh=%d call_defined=%d \
+          call_leaf_small=%d mul_const=%d div_const=%d \
+          extern_call=%d tail_call_cand=%d\n%!"
+         perf_audit.(0) perf_audit.(1) perf_audit.(2) perf_audit.(3)
+         perf_audit.(4) perf_audit.(5) perf_audit.(6) perf_audit.(7)
+         perf_audit.(8) perf_audit.(9) perf_audit.(10) perf_audit.(11)
+         perf_audit.(12) perf_audit.(13) perf_audit.(14) perf_audit.(15)
+         perf_audit.(16) perf_audit.(17) perf_audit.(18) perf_audit.(19)
+         perf_audit.(20));
+  Buffer.contents out

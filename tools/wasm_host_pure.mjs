@@ -1,0 +1,415 @@
+// Pure host surface for tools/wasm_run.mjs (wasm unit 29):
+// http2 pure surface (unit 10b) + quic/http3 missing-library
+// surface (unit 10d), split out of wasm_net_host.mjs so a
+// program calling only these names does not parse the 190KB
+// net host. Loaded lazily on first call (unit 18 mechanism);
+// probe-buffer state is core-owned (H.probe*) so handles from
+// the net http2 client_request read back through buffer_* here.
+// interp settings-JSON -> packed SETTINGS payload (sci dialect);
+// null on any invalid entry. Order: customSettings, numeric keys,
+// maxHeader*, booleans (interp append order).
+export const packSettings = (json) => {
+  let obj;
+  try { obj = JSON.parse(json); } catch { return null; }
+  if (obj === null || typeof obj !== "object" || Array.isArray(obj))
+    return null;
+  const out = [];
+  let bad = false;
+  const append = (id, value) => {
+    out.push((id >> 8) & 0xff, id & 0xff, (value >>> 24) & 0xff,
+             (value >>> 16) & 0xff, (value >>> 8) & 0xff, value & 0xff);
+  };
+  const num = (v) => (typeof v === "number" && Number.isInteger(v)
+                      && v >= 0 && v <= 4294967295) ? v : null;
+  if ("customSettings" in obj) {
+    const cv = obj.customSettings;
+    if (cv === null || typeof cv !== "object" || Array.isArray(cv))
+      bad = true;
+    else {
+      const entries = Object.entries(cv);
+      if (entries.length > 10) bad = true;
+      for (const [k, value] of entries) {
+        const id = /^[+-]?\d+$/.test(k) ? Number(k) : NaN;
+        const n = num(value);
+        if (Number.isInteger(id) && id > 0 && id <= 65535 && n !== null) {
+          if (![1, 2, 3, 4, 5, 6, 8].includes(id)) append(id, n);
+        } else bad = true;
+      }
+    }
+  }
+  const numeric = (key, id, minV, maxV) => {
+    if (!(key in obj)) return;
+    const n = num(obj[key]);
+    if (n !== null && n >= minV && n <= maxV) append(id, n);
+    else bad = true;
+  };
+  numeric("headerTableSize", 1, 0, 4294967295);
+  numeric("maxConcurrentStreams", 3, 0, 4294967295);
+  numeric("initialWindowSize", 4, 0, 2147483647);
+  numeric("maxFrameSize", 5, 16384, 16777215);
+  if ("maxHeaderSize" in obj || "maxHeaderListSize" in obj) {
+    const n = num("maxHeaderSize" in obj ? obj.maxHeaderSize
+                                         : obj.maxHeaderListSize);
+    if (n !== null) append(6, n); else bad = true;
+  }
+  const boolean = (key, id) => {
+    if (!(key in obj)) return;
+    if (typeof obj[key] === "boolean") append(id, obj[key] ? 1 : 0);
+    else bad = true;
+  };
+  boolean("enablePush", 2);
+  boolean("enableConnectProtocol", 8);
+  return bad ? null : Buffer.from(out);
+};
+export function makePureEnv(H) {
+  const { memBytes, memStr, hostAlloc, storeU32, storeU64,
+          probeAlloc, probeEntry, probeDelete } = H;
+  const env = {};
+  // ---- http2 pure surface (unit 10b; interp sa_std_http2_*) ----
+  // Probe buffers mirror interp probe_buffers: family-tagged byte
+  // strings behind u64 handles; buffer_data interns a fresh copy.
+  const HTTP2_JSON = {
+    sa_std_http2_status_json:
+      "{\"module\":\"http2\",\"backend\":\"libnghttp2\",\"supported\":true,\"protocolMachine\":true,\"exports\":[\"client_request\",\"supported\",\"status\",\"version\",\"getDefaultSettings\",\"getPackedSettings\",\"getUnpackedSettings\",\"performServerHandshake\",\"constants\",\"sensitiveHeaders\"]}",
+    sa_std_http2_constants_json:
+      "{\"NGHTTP2_NV_FLAG_NONE\":0,\"NGHTTP2_NV_FLAG_NO_INDEX\":1,\"NGHTTP2_NV_FLAG_NO_EMIT_NAME\":2,\"NGHTTP2_NV_FLAG_NO_EMIT_VALUE\":4,\"NGHTTP2_NV_FLAG_NO_NEVER_INDEX\":8,\"FRAME_SETTINGS\":4,\"FRAME_HEADERS\":1,\"FRAME_DATA\":0,\"FRAME_PING\":6,\"FRAME_GOAWAY\":7,\"FRAME_WINDOW_UPDATE\":8,\"FRAME_PRIORITY\":2,\"FRAME_RST_STREAM\":3,\"FLAG_ACK\":1,\"FLAG_END_STREAM\":1,\"FLAG_END_HEADERS\":4,\"DEFAULT_HEADER_TABLE_SIZE\":4096,\"DEFAULT_MAX_CONCURRENT_STREAMS\":4294967295,\"DEFAULT_INITIAL_WINDOW_SIZE\":65535,\"DEFAULT_MAX_FRAME_SIZE\":16384,\"NGHTTP2_SETTINGS_ENABLE_PUSH\":2,\"NGHTTP2_SETTINGS_INITIAL_WINDOW_SIZE\":4,\"HTTP_STATUS_OK\":200,\"HTTP2_HEADER_PATH\":\":path\",\"HTTP2_METHOD_GET\":\"GET\"}",
+    sa_std_http2_get_default_settings_json:
+      "{\"headerTableSize\":4096,\"enablePush\":true,\"initialWindowSize\":65535,\"maxFrameSize\":16384,\"maxConcurrentStreams\":4294967295,\"maxHeaderListSize\":65535,\"maxHeaderSize\":65535,\"enableConnectProtocol\":false}",
+    sa_std_http2_sensitive_headers:
+      "[\"authorization\",\"proxy-authorization\",\"cookie\",\"set-cookie\",\"x-api-key\",\"x-auth-token\"]",
+  };
+  const unpackSettingsJson = (buf) => {
+    const fields = [], custom = [];
+    for (let i = 0; i < buf.length; i += 6) {
+      const id = (buf[i] << 8) | buf[i + 1];
+      const value = buf.readUInt32BE(i + 2);
+      switch (id) {
+        case 1: fields.push(`"headerTableSize":${value}`); break;
+        case 2: fields.push(`"enablePush":${value !== 0}`); break;
+        case 3: fields.push(`"maxConcurrentStreams":${value}`); break;
+        case 4: fields.push(`"initialWindowSize":${value}`); break;
+        case 5: fields.push(`"maxFrameSize":${value}`); break;
+        case 6:
+          fields.push(`"maxHeaderSize":${value}`);
+          fields.push(`"maxHeaderListSize":${value}`);
+          break;
+        case 8: fields.push(`"enableConnectProtocol":${value !== 0}`); break;
+        default: custom.push([id, value]);
+      }
+    }
+    if (custom.length)
+      fields.push(`"customSettings":{${custom
+        .map(([id, v]) => `"${id}":${v}`).join(",")}}`);
+    return `{${fields.join(",")}}`;
+  };
+  const http2Json = (name) => (out) => {
+    if (out === 0n) return -22n;
+    storeU64(out, 0n);
+    storeU64(out, BigInt(probeAlloc("http2", HTTP2_JSON[name])));
+    return 0n;
+  };
+  Object.assign(env, {
+    sa_std_http2_supported(out) {
+      if (out === 0n) return -22n;
+      storeU32(out, 1);
+      return 0n;
+    },
+    sa_std_http2_status_json: http2Json("sa_std_http2_status_json"),
+    sa_std_http2_constants_json: http2Json("sa_std_http2_constants_json"),
+    sa_std_http2_get_default_settings_json:
+      http2Json("sa_std_http2_get_default_settings_json"),
+    sa_std_http2_sensitive_headers:
+      http2Json("sa_std_http2_sensitive_headers"),
+    sa_std_http2_nghttp2_version_json(out) {
+      if (out === 0n) return -22n;
+      storeU64(out, 0n);
+      return -22n;
+    },
+    sa_std_http2_buffer_data(h) {
+      const e = probeEntry("http2", h);
+      return e ? hostAlloc(e.buf) : 0n;
+    },
+    sa_std_http2_buffer_len(h) {
+      const e = probeEntry("http2", h);
+      return BigInt(e ? e.buf.length : 0);
+    },
+    sa_std_http2_buffer_free(h) {
+      if (h === 0n) return 0n;
+      if (!probeEntry("http2", h)) return -22n;
+      probeDelete(h);
+      return 0n;
+    },
+    sa_std_http2_get_packed_settings(ptr, len, out) {
+      if (out === 0n) return -22n;
+      storeU64(out, 0n);
+      if (len < 0n) return -22n;
+      const json = (ptr === 0n || len === 0n) ? "" : memStr(ptr, len);
+      const packed = packSettings(json);
+      if (packed === null) return -22n;
+      storeU64(out, BigInt(probeAlloc("http2", packed)));
+      return 0n;
+    },
+    sa_std_http2_get_unpacked_settings_json(ptr, len, out) {
+      if (out === 0n) return -22n;
+      storeU64(out, 0n);
+      if (ptr === 0n || len < 0n || len % 6n !== 0n) return -22n;
+      const buf = len === 0n ? Buffer.alloc(0) : memBytes(ptr, len);
+      storeU64(out, BigInt(probeAlloc("http2", unpackSettingsJson(buf))));
+      return 0n;
+    },
+    sa_std_http2_perform_server_handshake(inPtr, inLen, setPtr, setLen,
+                                          outBytes, outJson) {
+      if (outBytes === 0n) return -22n;
+      storeU64(outBytes, 0n);
+      if (outJson === 0n) return -22n;
+      storeU64(outJson, 0n);
+      const preface = "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n";
+      if (inPtr === 0n || inLen < 0n
+          || inLen < BigInt(preface.length + 9)) return -22n;
+      const input = memBytes(inPtr, inLen);
+      if (input.subarray(0, preface.length).toString("latin1") !== preface)
+        return -22n;
+      const fs = preface.length;
+      const flen = (input[fs] << 16) | (input[fs + 1] << 8) | input[fs + 2];
+      const ftype = input[fs + 3], flags = input[fs + 4];
+      const sid = ((input[fs + 5] & 0x7f) << 24) | (input[fs + 6] << 16)
+        | (input[fs + 7] << 8) | input[fs + 8];
+      if (ftype !== 4 || sid !== 0 || (flags & 1) !== 0 || flen % 6 !== 0
+          || fs + 9 + flen > input.length) return -22n;
+      const clientJson = unpackSettingsJson(
+        input.subarray(fs + 9, fs + 9 + flen));
+      if (setLen < 0n) return -22n;
+      const sjson = (setPtr === 0n || setLen === 0n) ? ""
+        : memStr(setPtr, setLen);
+      const serverSettings = packSettings(sjson);
+      if (serverSettings === null) return -22n;
+      const frame = (fl, payload) => {
+        const hdr = Buffer.alloc(9);
+        hdr[0] = (payload.length >> 16) & 0xff;
+        hdr[1] = (payload.length >> 8) & 0xff;
+        hdr[2] = payload.length & 0xff;
+        hdr[3] = 4; hdr[4] = fl;
+        return Buffer.concat([hdr, payload]);
+      };
+      const outbound = Buffer.concat(
+        [frame(0, serverSettings), frame(1, Buffer.alloc(0))]);
+      const meta = `{"preface":true,"clientSettings":${clientJson},`
+        + `"clientSettingsBytes":${flen},`
+        + `"serverSettingsBytes":${serverSettings.length},`
+        + `"outboundBytes":${outbound.length},`
+        + `"frames":["SETTINGS","SETTINGS_ACK"]}`;
+      storeU64(outBytes, BigInt(probeAlloc("http2", outbound)));
+      storeU64(outJson, BigInt(probeAlloc("http2", meta)));
+      return 0n;
+    },
+  });
+  // ---- quic/http3 surface (unit 10d) ----
+  // Node has no QUIC stack, so the wasm host mirrors interp's
+  // missing-library path exactly: supported=0, capabilities JSON
+  // names the gap, constructors -1 (E_UNSUPPORTED) with out cleared,
+  // and every handle op takes the stub's bad-handle code (mostly
+  // -22; destroy/close of 0 is 0). Wrapper argument validation
+  // (null outs, string bounds, port range) follows lib/interp.ml.
+  const QUIC_CONSTANTS =
+    "{\"cc\":{\"RENO\":\"reno\",\"CUBIC\":\"cubic\",\"BBR\":\"bbr\"},\"DEFAULT_CIPHERS\":\"TLS_AES_128_GCM_SHA256:TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256:TLS_AES_128_CCM_SHA256\",\"DEFAULT_GROUPS\":\"X25519:P-256:P-384:P-521\",\"ALPN_H3\":\"h3\",\"STREAM_DIRECTION_BIDIRECTIONAL\":0,\"STREAM_DIRECTION_UNIDIRECTIONAL\":1}";
+  const HTTP3_CONSTANTS =
+    "{\"ALPN_H3\":\"h3\",\"RFC_HTTP3\":9114,\"RFC_QPACK\":9204,\"RFC_HTTP_DATAGRAM\":9297,\"RFC_WEBSOCKETS_OVER_HTTP3\":9220}";
+  const quicJson = (text) => (out) => {
+    if (out === 0n) return -22n;
+    storeU64(out, 0n);
+    storeU64(out, BigInt(probeAlloc("quic", text)));
+    return 0n;
+  };
+  const quicStr = (a, i, li, max) => {
+    const len = a[li];
+    if (len < 0n || len > BigInt(max)) return null;
+    if (len === 0n) return "";
+    if (a[i] === 0n) return null;
+    return memBytes(a[i], len).toString("latin1");
+  };
+  Object.assign(env, {
+    sa_std_quic_supported(out) {
+      if (out === 0n) return -22n;
+      storeU32(out, 0);
+      return 0n;
+    },
+    sa_std_http3_supported(out) {
+      if (out === 0n) return -22n;
+      storeU32(out, 0);
+      return 0n;
+    },
+    sa_std_quic_capabilities_json: quicJson(
+      "{\"module\":\"quic\",\"supported\":false,\"ngtcp2\":false,"
+      + "\"nghttp3\":false,\"gnutls\":false,\"openssl\":false,"
+      + "\"alpn\":[\"h3\"],\"protocolMachine\":false,"
+      + "\"reason\":\"wasm host has no QUIC stack (node:quic unavailable)\"}"),
+    sa_std_quic_constants_json: quicJson(QUIC_CONSTANTS),
+    sa_std_http3_constants_json: quicJson(HTTP3_CONSTANTS),
+    sa_std_quic_buffer_data(h) {
+      const e = probeEntry("quic", h);
+      return e ? hostAlloc(e.buf) : 0n;
+    },
+    sa_std_quic_buffer_len(h) {
+      const e = probeEntry("quic", h);
+      return BigInt(e ? e.buf.length : 0);
+    },
+    sa_std_quic_buffer_free(h) {
+      if (h === 0n) return 0n;
+      if (!probeEntry("quic", h)) return -22n;
+      probeDelete(h);
+      return 0n;
+    },
+    sa_std_quic_endpoint_create(out) {
+      if (out === 0n) return -22n;
+      storeU64(out, 0n);
+      return -1n;
+    },
+    sa_std_http3_session_create(out) {
+      if (out === 0n) return -22n;
+      storeU64(out, 0n);
+      return -1n;
+    },
+    sa_std_quic_endpoint_destroy: (h) => (h === 0n ? 0n : -22n),
+    sa_std_quic_conn_close: (h) => (h === 0n ? 0n : -22n),
+    sa_std_http3_session_destroy: (h) => (h === 0n ? 0n : -22n),
+    sa_std_quic_client_connect(...a) {
+      if (a[10] === 0n) return -22n;
+      storeU64(a[10], 0n);
+      const host = quicStr(a, 1, 2, 1048576);
+      const sni = quicStr(a, 4, 5, 1048576);
+      const ca = quicStr(a, 6, 7, 1048576);
+      const alpn = quicStr(a, 8, 9, 1048576);
+      if (host === null || sni === null || ca === null || alpn === null)
+        return -22n;
+      if (host === "" || a[3] <= 0n || a[3] > 65535n) return -22n;
+      return -1n;
+    },
+    sa_std_quic_server_listen(...a) {
+      const cert = quicStr(a, 2, 3, 1048576);
+      const key = quicStr(a, 4, 5, 1048576);
+      if (!cert || !key) return -22n;
+      if (a[1] <= 0n || a[1] > 65535n) return -22n;
+      return -22n; // bad endpoint handle (stub checks ep first)
+    },
+    sa_std_quic_server_poll: () => -22n,
+    sa_std_quic_conn_poll: () => -22n,
+    sa_std_quic_server_accept(ep, out) {
+      if (out === 0n) return -22n;
+      storeU64(out, 0n);
+      return -22n;
+    },
+    sa_std_quic_conn_handshake_completed(h, out) {
+      if (out === 0n) return -22n;
+      return -22n;
+    },
+    sa_std_quic_stream_open(h, out) {
+      if (out === 0n) return -22n;
+      storeU64(out, BigInt.asUintN(64, -1n));
+      return -22n;
+    },
+    sa_std_quic_stream_write(...a) {
+      if (a[5] === 0n) return -22n;
+      storeU64(a[5], 0n);
+      if (a[3] < 0n || a[3] > 16777216n || a[2] === 0n) return -22n;
+      return -22n;
+    },
+    sa_std_quic_stream_read(...a) { return quicStreamRead(a); },
+    sa_std_http3_stream_read(...a) { return quicStreamRead(a); },
+    sa_std_http3_session_bind: () => -22n,
+    sa_std_http3_submit_request(...a) {
+      if (a[9] === 0n) return -22n;
+      storeU64(a[9], BigInt.asUintN(64, -1n));
+      const m = quicStr(a, 1, 2, 16777216);
+      const auth = quicStr(a, 3, 4, 16777216);
+      const path = quicStr(a, 5, 6, 16777216);
+      const body = quicStr(a, 7, 8, 16777216);
+      if (m === null || auth === null || path === null || body === null)
+        return -22n;
+      if (m === "" || auth === "" || path === "") return -22n;
+      return -22n;
+    },
+    sa_std_http3_server_next_request(h, out) {
+      if (out === 0n) return -22n;
+      storeU64(out, BigInt.asUintN(64, -1n));
+      return -22n;
+    },
+    sa_std_http3_request_field(...a) {
+      if (a[6] === 0n) return -22n;
+      if (a[3] < 0n || a[3] > 1048576n
+          || (a[3] > 0n && a[2] === 0n)) return -22n;
+      if (a[5] < 0n) return -22n;
+      return -22n;
+    },
+    sa_std_http3_submit_response(...a) {
+      if (a[4] < 0n || a[4] > 16777216n
+          || (a[4] > 0n && a[3] === 0n)) return -22n;
+      return -22n;
+    },
+    sa_std_http3_response_status(h, sid, out) {
+      if (out === 0n) return -22n;
+      storeU32(out, 0);
+      return -22n;
+    },
+  });
+  function quicStreamRead(a) {
+    if (a[4] === 0n) return -22n;
+    storeU64(a[4], 0n);
+    if (a[5] !== 0n) storeU32(a[5], 0);
+    if (a[3] < 0n) return -22n;
+    return -22n;
+  }
+  // ---- netx reactor surface (unit 10e; interp sa_netx_*) ----
+  const netx = { init: false, capacity: 0, reactors: 0, listener: null,
+                 listened: false, slots: new Map(), queue: [], nextSlot: 1 };
+  const netxClassify = (slot, data) => {
+    const lower = data.toString("latin1").toLowerCase();
+    const isHttp = ["GET ", "POST ", "PUT ", "DELETE ", "HEAD ",
+                    "OPTIONS ", "PATCH "]
+      .some((m) => data.subarray(0, m.length).toString("latin1") === m);
+    if (slot.proto === 2) {
+      if (data.length >= 2) {
+        const b1 = data[1];
+        const masked = (b1 & 0x80) !== 0;
+        const len0 = b1 & 0x7f;
+        let plen, hdr;
+        if (len0 < 126) { plen = len0; hdr = 2; }
+        else if (len0 === 126 && data.length >= 4) {
+          plen = (data[2] << 8) | data[3]; hdr = 4;
+        } else if (data.length >= 10) {
+          const raw = data.readBigUInt64BE(2);
+          if (raw > 16777216n) { plen = -1; hdr = 10; }
+          else { plen = Number(raw); hdr = 10; }
+        } else { plen = 0; hdr = data.length; }
+        if (masked) hdr += 4;
+        if (plen < 0)
+          return { proto: 2, op: 4, flags: masked ? 8 : 0,
+                   payload: Buffer.alloc(0), rest: Buffer.alloc(0) };
+        const avail = Math.max(0, Math.min(plen, data.length - hdr));
+        const payload = Buffer.from(data.subarray(hdr, hdr + avail));
+        if (masked)
+          for (let i = 0; i < avail; i++)
+            payload[i] ^= data[hdr - 4 + (i % 4)];
+        const rest = hdr + plen < data.length
+          ? data.subarray(hdr + plen) : Buffer.alloc(0);
+        return { proto: 2, op: 4, flags: masked ? 8 : 0, payload, rest };
+      }
+      return { proto: 2, op: 4, flags: 0, payload: data,
+               rest: Buffer.alloc(0) };
+    }
+    if (isHttp) {
+      const upgrade = lower.includes("upgrade: websocket")
+        || lower.includes("upgrade:websocket");
+      if (upgrade) {
+        slot.proto = 2;
+        return { proto: 2, op: 3, flags: 2, payload: data,
+                 rest: Buffer.alloc(0) };
+      }
+      return { proto: 1, op: 2, flags: 0, payload: data,
+               rest: Buffer.alloc(0) };
+    }
+    slot.proto = 3;
+    return { proto: 3, op: 5, flags: 0, payload: data,
+             rest: Buffer.alloc(0) };
+  };
+  return env;
+}

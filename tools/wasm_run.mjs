@@ -1,0 +1,323 @@
+#!/usr/bin/env node
+// Run an ocaml-sci build-wasm module under Node.
+// Host contract (docs/WASM.md): imports from "env", memory exported as
+// "memory", pointers/i64 values cross the boundary as BigInt, f64 as
+// Number. Fallible exports return [status, payload]; exit code is the
+// status when non-zero, else the payload (interp/asm convention).
+// Usage: node tools/wasm_run.mjs prog.wasm [exportName]
+import { readFileSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+// Unit 18 startup: net host (4754 lines, ~13ms parse), zlib and os
+// load lazily on first use; a hello-class program pays none of it.
+// require(esm) loads the .mjs net host synchronously at first net
+// call, which is the only point the wasm side can observe it.
+const require = createRequire(import.meta.url);
+let zlib = null, osMod = null;
+const Z = () => (zlib ??= require("node:zlib"));
+const OS = () => (osMod ??= require("node:os"));
+
+const path = process.argv[2];
+let entry = "main";
+let progArgs = [];
+{
+  const rest = process.argv.slice(3);
+  const dd = rest.indexOf("--");
+  if (dd >= 0) {
+    if (dd > 0) entry = rest[0];
+    progArgs = rest.slice(dd + 1);
+  } else if (rest.length > 0) entry = rest[0];
+}
+if (!path) {
+  console.error("usage: wasm_run.mjs prog.wasm [exportName]");
+  process.exit(2);
+}
+const bytes = readFileSync(path);
+let memory = null;
+let heapGlobal = null;
+let table = null;
+// Host-side allocation for argv strings / fs buffers: grow memory,
+// write at the old end, then bump the exported heap global past the
+// region so program alloc never overwrites it. Leaked on free.
+const hostAlloc = (buf) => {
+  const oldPages = memory.buffer.byteLength / 65536;
+  const needPages = Math.max(1, Math.ceil((buf.length + 16) / 65536));
+  memory.grow(needPages);
+  const ptr = oldPages * 65536 + 16;
+  new Uint8Array(memory.buffer).set(buf, ptr);
+  const end = BigInt(ptr + buf.length + 16) & ~15n;
+  if (heapGlobal && heapGlobal.value < end) heapGlobal.value = end;
+  return BigInt(ptr);
+};
+let argvPtrs = null;
+const buildArgv = () => {
+  if (argvPtrs) return argvPtrs;
+  argvPtrs = [path, ...progArgs].map((a) =>
+    hostAlloc(Buffer.concat([Buffer.from(a, "utf8"), Buffer.from([0])])));
+  return argvPtrs;
+};
+const fsBuffers = new Map(); // ptr(BigInt) -> length
+const fsErr = (e) =>
+  e.code === "ENOENT" ? 3n : e.code === "EACCES" || e.code === "EPERM" ? 4n
+  : e.code === "EINVAL" ? 1n : e.code === "EBADF" ? 2n
+  : e.code === "ENOMEM" ? 5n : 6n;
+const memBytes = (ptr, len) =>
+  Buffer.from(new Uint8Array(memory.buffer, Number(ptr), Number(len)));
+const memStr = (ptr, len) => memBytes(ptr, len).toString("utf8");
+const sleepMs = (ms) => {
+  if (ms > 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+  return 0n;
+};
+
+// ---- unit 6 host surface (interp stub semantics) ----
+let nextHandle = 1;
+const handles = new Map();      // id -> string (fmt/hash/ui/mp buffers)
+const storeU64 = (ptr, v) =>
+  new DataView(memory.buffer).setBigUint64(Number(ptr), BigInt(v), true);
+const storeU32 = (ptr, v) =>
+  new DataView(memory.buffer).setUint32(Number(ptr), Number(v) >>> 0, true);
+const loadU64 = (ptr) =>
+  new DataView(memory.buffer).getBigUint64(Number(ptr), true);
+const loadU32 = (ptr) =>
+  new DataView(memory.buffer).getUint32(Number(ptr), true);
+const writeOut = (value, out, cap, lenPtr) => {
+  const buf = Buffer.isBuffer(value) ? value : Buffer.from(value, "utf8");
+  storeU64(lenPtr, BigInt(buf.length));
+  if (Number(cap) < buf.length) return 9n;
+  if (buf.length) new Uint8Array(memory.buffer).set(buf, Number(out));
+  return 0n;
+};
+const callEntry = (idx, ...args) => {
+  const fn = table?.get(Number(idx));
+  if (typeof fn !== "function") return null;
+  return fn(...args);
+};
+const fmtHandle = (text) => {
+  const h = nextHandle++;
+  handles.set(h, text);
+  return BigInt(h);
+};
+let noteAllocSize = null; // ext realloc bookkeeping, set on ext load
+const hostMalloc = (n) => {
+  const len = Math.max(0, Number(n));
+  const p = hostAlloc(Buffer.alloc(len));
+  noteAllocSize?.(p, len);
+  return p;
+};
+const modstate = new Map();
+const envTarget = {
+    sa_print_bytes(ptr, len) { process.stdout.write(memBytes(ptr, len)); },
+    sys_print(ptr, len) { process.stdout.write(memBytes(ptr, len)); },
+    sa_std_println(ptr, len) {
+      process.stdout.write(memBytes(ptr, len));
+      process.stdout.write("\n");
+      return 0n;
+    },
+    sa_time_unix_s: () => BigInt(Math.floor(Date.now() / 1000)),
+    sa_time_unix_ms: () => BigInt(Date.now()),
+    sa_time_unix_ns: () => BigInt(Date.now()) * 1000000n,
+    sa_time_instant_ns: () => process.hrtime.bigint(),
+    sa_time_sleep_ms: (ms) => sleepMs(Number(ms)),
+    sa_time_sleep_ns: (ns) => sleepMs(Number(ns) / 1e6),
+    sa_env_has(ptr, len) {
+      const key = memStr(ptr, len);
+      if (key === "" || key.includes("\0") || key.includes("=")) return 1n;
+      return key in process.env ? 0n : 3n;
+    },
+    sa_env_set_var(kptr, klen, vptr, vlen) {
+      const key = memStr(kptr, klen);
+      if (key === "" || key.includes("\0") || key.includes("=")) return 1n;
+      process.env[key] = memStr(vptr, vlen);
+      return 0n;
+    },
+    sa_env_remove_var(ptr, len) {
+      const key = memStr(ptr, len);
+      if (key === "" || key.includes("\0") || key.includes("=")) return 1n;
+      delete process.env[key];
+      return 0n;
+    },
+    sa_modstate_get_u64: (k) => modstate.get(k) ?? 0n,
+    sa_modstate_set_u64(k, v) { modstate.set(k, v); return 0n; },
+    sa_math_floor: Math.floor, sa_math_ceil: Math.ceil,
+    sa_math_sqrt: Math.sqrt, sa_math_sin: Math.sin, sa_math_cos: Math.cos,
+    sa_math_tan: Math.tan, sa_math_asin: Math.asin, sa_math_acos: Math.acos,
+    sa_math_atan: Math.atan, sa_math_atan2: Math.atan2,
+    sa_math_hypot: Math.hypot, sa_math_sinh: Math.sinh,
+    sa_math_cosh: Math.cosh, sa_math_tanh: Math.tanh, sa_math_exp: Math.exp,
+    sa_math_log: Math.log, sa_math_log10: Math.log10, sa_math_log2: Math.log2,
+    sa_math_expm1: Math.expm1, sa_math_log1p: Math.log1p,
+    // argv (interp sys_argc/sys_argv; argv[0] is the wasm path,
+    // extra args after -- ; strings NUL-terminated)
+    sys_argc: () => BigInt(buildArgv().length),
+    sys_argv: (i) => buildArgv()[Number(i)] ?? 0n,
+    // fs scalar subset (interp codes; read returns fallible
+    // [status, handle], handle = data ptr in wasm memory)
+    sa_fs_read_file(ptr, len, maxb) {
+      try {
+        const data = readFileSync(memStr(ptr, len));
+        if (data.length > Number(maxb)) return [6n, 0n];
+        const p = hostAlloc(data);
+        fsBuffers.set(p, data.length);
+        return [0n, p];
+      } catch (e) { return [fsErr(e), 0n]; }
+    },
+    sa_fs_read_to_string(ptr, len, maxb) {
+      try {
+        const data = readFileSync(memStr(ptr, len));
+        if (data.length > Number(maxb)) return [6n, 0n];
+        new TextDecoder("utf-8", { fatal: true }).decode(data);
+        const p = hostAlloc(data);
+        fsBuffers.set(p, data.length);
+        return [0n, p];
+      } catch (e) { return [e instanceof TypeError ? 1n : fsErr(e), 0n]; }
+    },
+    sa_fs_read_buffer_data(h) {
+      if (fsBuffers.has(h)) return h;
+      const v = handles.get(Number(h));
+      return v === undefined ? 0n
+        : hostAlloc(Buffer.isBuffer(v) ? v : Buffer.from(v, "utf8"));
+    },
+    sa_fs_read_buffer_len(h) {
+      if (fsBuffers.has(h)) return BigInt(fsBuffers.get(h));
+      const v = handles.get(Number(h));
+      return BigInt(v === undefined ? 0
+        : Buffer.isBuffer(v) ? v.length : Buffer.byteLength(v));
+    },
+    sa_fs_read_buffer_free(h) {
+      fsBuffers.delete(h);
+      handles.delete(Number(h));
+      return 0n;
+    },
+    sa_fs_write_file(ptr, len, dptr, dlen) {
+      try {
+        writeFileSync(memStr(ptr, len), memBytes(dptr, dlen));
+        return 0n;
+      } catch (e) { return fsErr(e); }
+    },
+    // math extras
+    sa_math_pow: Math.pow,
+    sa_math_random: () => Math.random(),
+    sa_math_frexp(x, outExp) {
+      if (x === 0) { storeU32(outExp, 0); return x; }
+      const e = Math.floor(Math.log2(Math.abs(x))) + 1;
+      storeU32(outExp, e);
+      return x / 2 ** e;
+    },
+
+};
+// Unit 6 host surface (fmt/chan/sync/multipart/...), split to
+// tools/wasm_host_ext.mjs in unit 25; net/http surface (unit 7) in
+// tools/wasm_net_host.mjs. Both load on first call to a name the
+// core envTarget does not provide (unit 18 lazy mechanism);
+// instantiation only needs a callable per import, so the proxy
+// wrapper below satisfies it without parsing either file. Name
+// routing only avoids parsing the wrong file first; the other is
+// always tried before giving up, so semantics are unchanged.
+let extLoaded = false;
+const loadExt = () => {
+  if (extLoaded) return;
+  extLoaded = true;
+  const { makeExtEnv } = require("./wasm_host_ext.mjs");
+  const H = {
+    memBytes, memStr, hostAlloc, storeU64, storeU32, loadU64, loadU32,
+    writeOut, callEntry, sleepMs, fmtHandle, hostMalloc, handles,
+    allocHandle: () => nextHandle++, env, Z, OS,
+    getMemory: () => memory,
+  };
+  Object.assign(envTarget, makeExtEnv(H));
+  noteAllocSize = H.noteAllocSize;
+};
+// Probe buffers (http2/quic family-tagged byte strings behind u64
+// handles) are core-owned since unit 29: the pure surface lives in
+// wasm_host_pure.mjs, the http2 client in the net host, and handles
+// must read back across both.
+const probeBuffers = new Map();
+const probeAlloc = (fam, buf) => {
+  const h = nextHandle++;
+  probeBuffers.set(h, { fam, buf: Buffer.isBuffer(buf) ? buf
+                         : Buffer.from(buf, "utf8") });
+  return h;
+};
+const probeEntry = (fam, h) => {
+  if (h < 0n) return null;
+  const e = probeBuffers.get(Number(h));
+  return e && e.fam === fam ? e : null;
+};
+const probeDelete = (h) => probeBuffers.delete(Number(h));
+let pureLoaded = false;
+let purePackSettings = null;
+const loadPure = () => {
+  if (pureLoaded) return;
+  pureLoaded = true;
+  const { makePureEnv, packSettings } = require("./wasm_host_pure.mjs");
+  purePackSettings = packSettings;
+  Object.assign(envTarget, makePureEnv({
+    memBytes, memStr, hostAlloc, storeU32, storeU64,
+    probeAlloc, probeEntry, probeDelete,
+  }));
+};
+let netLoaded = false;
+const loadNet = () => {
+  if (netLoaded) return;
+  netLoaded = true;
+  const { makeNetEnv } = require("./wasm_net_host.mjs");
+  Object.assign(envTarget, makeNetEnv({
+    memBytes, memStr, hostAlloc, storeU64, storeU32,
+    loadU64,
+    allocHandle: () => nextHandle++,
+    allocFmt: (text) => fmtHandle(text),
+    callEntry,
+    sleepMs,
+    probeAlloc,
+    packSettings: (json) => { loadPure(); return purePackSettings(json); },
+    dataView: () => new DataView(memory.buffer),
+    writeMem: (ptr, buf) =>
+      new Uint8Array(memory.buffer).set(buf, Number(ptr)),
+    stdoutWrite: (text) => process.stdout.write(text),
+  }));
+};
+const NET_NAME = /^(sa_http_|sa_net_|sa_netx_|sa_std_(?!compress_|multipart_))/;
+// Pure names (unit 29): http2 pure + quic/http3 missing-library
+// surface; http2 client_request stays net (real h2c connection).
+const PURE_NAME = /^sa_std_(quic_|http3_|http2_(?!client_request))/;
+const env = new Proxy(envTarget, {
+  get(target, name) {
+    if (name in target) return target[name];
+    return (...args) => {
+      if (PURE_NAME.test(name)) loadPure();
+      else if (NET_NAME.test(name)) loadNet();
+      else loadExt();
+      if (!(name in envTarget)) { loadPure(); loadExt(); loadNet(); }
+      const fn = envTarget[name];
+      if (typeof fn === "function") return fn(...args);
+      throw new Error(`env.${String(name)} not provided by wasm_run host`);
+    };
+  },
+});
+const mod = new WebAssembly.Module(bytes);
+// Unit 32: worker isolate boot (70-120ms) is the largest net
+// startup item and cannot shrink; start the bridge before main
+// runs when the module imports net names, so boot overlaps
+// program execution up to the first rpc. The bridge module is
+// small (net host parse stays lazy); worker is unref'd, so a
+// program that never rpcs still exits promptly.
+// WASM_NET_EAGER=0 restores lazy start (A/B measurement).
+if (process.env.WASM_NET_EAGER !== "0" &&
+    WebAssembly.Module.imports(mod).some((i) =>
+      NET_NAME.test(i.name) && !PURE_NAME.test(i.name) &&
+      // unit 35: core names matching the net pattern (today only
+      // sa_std_println) never rpc; spawning for them cost a
+      // host_text-class program ~15ms of worker boot + exit delay
+      !(i.name in envTarget)))
+  require("./wasm_net_bridge.mjs").startBridge();
+const instance = new WebAssembly.Instance(mod, { env });
+memory = instance.exports.memory;
+heapGlobal = instance.exports.heap ?? null;
+table = instance.exports.table ?? null;
+const fn = instance.exports[entry];
+if (typeof fn !== "function") {
+  console.error(`no exported function ${entry}`);
+  process.exit(2);
+}
+let rc = fn();
+if (Array.isArray(rc)) rc = rc[0] !== 0n && rc[0] !== 0 ? rc[0] : rc[1];
+process.exit(typeof rc === "bigint" ? Number(rc) : (rc ?? 0));

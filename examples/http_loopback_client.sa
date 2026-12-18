@@ -1,0 +1,156 @@
+// http fetch + websocket + udp + addr loopback probe (wasm unit 7)
+// pair with examples/http_loopback_server.sa on 127.0.0.1:18092
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_http_fetch_bytes(&url: ptr, url_len: u64, &buf: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_http_client_new(use_tls: u8, &out_client: ptr) -> u32
+@extern sa_http_client_websocket_connect(client: ptr, &url: ptr, url_len: u64, &out_ws: ptr) -> u32
+@extern sa_http_websocket_write(ws: ptr, opcode: u8, &data: ptr, data_len: u64) -> u32
+@extern sa_http_websocket_read(ws: ptr, max_len: u64, &out_op: ptr, &out_ptr: ptr, &out_len: ptr) -> u32
+@extern sa_net_udp_bind(&host: ptr, host_len: u64, port: u16) -> i32
+@extern sa_net_udp_send_to(sock: i32, &buf: ptr, len: u64, &host: ptr, host_len: u64, port: u16) -> i64
+@extern sa_net_udp_recv(sock: i32, &buf: ptr, cap: u64) -> i64
+@extern sa_net_udp_close(sock: i32) -> i32
+@extern sa_net_ipv4_parse_ascii(&text: ptr, text_len: u64, &out: ptr) -> i32
+@extern sa_net_socket_addr_v4_parse_ascii(&text: ptr, text_len: u64, &out: ptr) -> i32
+@extern sa_net_socket_addr_v4_format_ascii(&addr: ptr, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@const URL = utf8:"http://127.0.0.1:18092/"
+@const WS_URL = utf8:"ws://127.0.0.1:18092/ws"
+@const PING = utf8:"ping-ws"
+@const HOST = utf8:"127.0.0.1"
+@const UDP_MSG = utf8:"udp!"
+@const ADDR_TXT = utf8:"127.0.0.1:18092"
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@main() -> i32:
+L_ENTRY:
+    buf = stack_alloc 64
+    len_slot = stack_alloc 8
+    client_slot = stack_alloc 8
+    ws_slot = stack_alloc 8
+    op_slot = stack_alloc 8
+    ptr_slot = stack_alloc 8
+    ip_slot = stack_alloc 8
+    sa_slot = stack_alloc 8
+    fmt_buf = stack_alloc 32
+    s_fetch = call @sa_http_fetch_bytes(&URL, 23, &buf, 64, &len_slot)
+    fetch_len = load len_slot+0 as u64
+    fetch_first = load buf+0 as u8
+    s_client = call @sa_http_client_new(0, &client_slot)
+    client = load client_slot+0 as ptr
+    s_ws = call @sa_http_client_websocket_connect(client, &WS_URL, 23, &ws_slot)
+    ws = load ws_slot+0 as ptr
+    s_write = call @sa_http_websocket_write(ws, 1, &PING, 7)
+    s_read = call @sa_http_websocket_read(ws, 64, &op_slot, &ptr_slot, &len_slot)
+    op = load op_slot+0 as u8
+    data_ptr = load ptr_slot+0 as ptr
+    data_len = load len_slot+0 as u64
+    first = load data_ptr+0 as u8
+    udp = call @sa_net_udp_bind(&HOST, 9, 18094)
+    s_uclose = call @sa_net_udp_close(udp)
+    s_ip = call @sa_net_ipv4_parse_ascii(&HOST, 9, &ip_slot)
+    ip0 = load ip_slot+0 as u8
+    s_sa = call @sa_net_socket_addr_v4_parse_ascii(&ADDR_TXT, 15, &sa_slot)
+    s_fmt = call @sa_net_socket_addr_v4_format_ascii(&sa_slot, &fmt_buf, 32, &len_slot)
+    fmt_len = load len_slot+0 as u64
+    c1 = eq s_fetch, 0
+    c2 = eq fetch_len, 10
+    c3 = eq fetch_first, 104
+    c4 = eq s_client, 0
+    c5 = eq s_ws, 0
+    c6 = eq s_write, 0
+    c7 = eq s_read, 0
+    c8 = eq op, 1
+    c9 = eq data_len, 7
+    c10 = eq first, 112
+    c11 = sgt udp, 0
+    c12 = eq s_uclose, 0
+    c13 = eq s_uclose, 0
+    c14 = eq s_uclose, 0
+    c15 = eq s_ip, 1
+    c16 = eq ip0, 127
+    c17 = eq s_sa, 1
+    c18 = eq s_fmt, 1
+    c19 = eq fmt_len, 15
+    ok1 = and c1, c2
+    ok2 = and c3, c4
+    ok3 = and c5, c6
+    ok4 = and c7, c8
+    ok5 = and c9, c10
+    ok6 = and c11, c12
+    ok7 = and c13, c14
+    ok8 = and c15, c16
+    ok9 = and c17, c18
+    ok10 = and ok1, ok2
+    ok11 = and ok3, ok4
+    ok12 = and ok5, ok6
+    ok13 = and ok7, ok8
+    ok14 = and ok9, c19
+    ok15 = and ok10, ok11
+    ok16 = and ok12, ok13
+    ok17 = and ok14, ok15
+    ok = and ok16, ok17
+    !s_fetch
+    !fetch_len
+    !fetch_first
+    !s_client
+    !s_ws
+    !s_write
+    !s_read
+    !op
+    !first
+    !data_len
+    !data_ptr
+    !ws
+    !client
+    !udp
+    !s_uclose
+    !s_ip
+    !ip0
+    !s_sa
+    !s_fmt
+    !fmt_len
+    !c1
+    !c2
+    !c3
+    !c4
+    !c5
+    !c6
+    !c7
+    !c8
+    !c9
+    !c10
+    !c11
+    !c12
+    !c13
+    !c14
+    !c15
+    !c16
+    !c17
+    !c18
+    !c19
+    !ok1
+    !ok2
+    !ok3
+    !ok4
+    !ok5
+    !ok6
+    !ok7
+    !ok8
+    !ok9
+    !ok10
+    !ok11
+    !ok12
+    !ok13
+    !ok14
+    !ok15
+    !ok16
+    !ok17
+    br ok -> L_OK, L_ERR
+L_OK:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1

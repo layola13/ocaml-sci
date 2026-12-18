@@ -1,0 +1,227 @@
+// sa_std_net misc/addr surface probe (wasm unit 9a)
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_std_last_error() -> i32
+@extern sa_std_close(h: u64) -> i32
+@extern sa_std_net_error_code_from_status(s: i32) -> i32
+@extern sa_std_net_error_code_from_posix_errno(e: i32) -> i32
+@extern sa_std_net_error_code_from_wsa_error(e: i32) -> i32
+@extern sa_std_net_error_code_from_native_error(e: i32) -> i32
+@extern sa_std_net_error_platform() -> i32
+@extern sa_std_net_error_code_name(code: i32, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_std_net_sha256_hex(&inp: ptr, len: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_std_net_ja3_hash(&inp: ptr, len: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_std_net_ja4_hash12(&inp: ptr, len: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_std_net_hostname(&out: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_std_net_interface_addresses_json(&out: ptr) -> i32
+@extern sa_fs_read_buffer_data(h: u64) -> ptr
+@extern sa_fs_read_buffer_len(h: u64) -> u64
+@extern sa_fs_read_buffer_free(h: u64) -> i32
+@extern sa_std_net_to_socket_addr_first(&host: ptr, len: u64, port: u32, &out: ptr) -> i32
+@extern sa_std_net_to_socket_addr_list(&host: ptr, len: u64, port: u32, &out: ptr) -> i32
+@extern sa_std_net_addr_list_next(list: u64, &ok: ptr, &addr: ptr) -> i32
+@extern sa_std_net_addr_list_remaining(list: u64, &out: ptr) -> i32
+@extern sa_std_net_addr_list_reset(list: u64) -> i32
+@extern sa_std_net_addr_list_free(list: u64) -> i32
+@extern sa_std_net_addr_format(addr: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_std_net_addr_reverse_lookup(addr: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_net_addr_port(addr: u64) -> u32
+@extern sa_net_addr_family(addr: u64) -> u32
+@extern sa_net_addr_free(addr: u64) -> i32!
+@const ABC = utf8:"abc"
+@const LOOP = utf8:"127.0.0.1"
+@const LOOP6 = utf8:"::1"
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@main() -> i32:
+L_ENTRY:
+    buf = stack_alloc 256
+    len_slot = stack_alloc 8
+    h_slot = stack_alloc 8
+    ok_slot = stack_alloc 8
+    addr_slot = stack_alloc 8
+    ok = eq 1, 1
+    e1 = call @sa_std_net_error_code_from_status(4)
+    e2 = call @sa_std_net_error_code_from_status(99)
+    e3 = call @sa_std_net_error_code_from_posix_errno(111)
+    e4 = call @sa_std_net_error_code_from_wsa_error(10061)
+    e5 = call @sa_std_net_error_code_from_native_error(98)
+    e6 = call @sa_std_net_error_platform()
+    s1 = call @sa_std_net_error_code_name(3, &buf, 64, &len_slot)
+    l1 = load len_slot+0 as u64
+    b1 = load buf+0 as u8
+    s2 = call @sa_std_net_error_code_name(3, &buf, 4, &len_slot)
+    s3 = call @sa_std_net_sha256_hex(&ABC, 3, &buf, 64, &len_slot)
+    l2 = load len_slot+0 as u64
+    b2 = load buf+0 as u8
+    b3 = load buf+1 as u8
+    s4 = call @sa_std_net_sha256_hex(&ABC, 3, &buf, 10, &len_slot)
+    s5 = call @sa_std_net_ja3_hash(&ABC, 3, &buf, 32, &len_slot)
+    b4 = load buf+0 as u8
+    s6 = call @sa_std_net_ja4_hash12(&ABC, 3, &buf, 12, &len_slot)
+    l3 = load len_slot+0 as u64
+    s7 = call @sa_std_net_hostname(&buf, 256, &len_slot)
+    l4 = load len_slot+0 as u64
+    s8 = call @sa_std_net_interface_addresses_json(&h_slot)
+    jh = load h_slot+0 as u64
+    jp = call @sa_fs_read_buffer_data(jh)
+    jl = call @sa_fs_read_buffer_len(jh)
+    jb = load jp+0 as u8
+    s9 = call @sa_fs_read_buffer_free(jh)
+    s10 = call @sa_std_net_to_socket_addr_first(&LOOP, 9, 8080, &h_slot)
+    ah = load h_slot+0 as u64
+    s11 = call @sa_std_net_addr_format(ah, &buf, 64, &len_slot)
+    l5 = load len_slot+0 as u64
+    b5 = load buf+0 as u8
+    b6 = load buf+9 as u8
+    ap = call @sa_net_addr_port(ah)
+    af = call @sa_net_addr_family(ah)
+    le1 = call @sa_std_last_error()
+    s12 = call @sa_std_net_addr_format(999999, &buf, 64, &len_slot)
+    le2 = call @sa_std_last_error()
+    s13 = call @sa_std_net_addr_reverse_lookup(ah, &buf, 256, &len_slot)
+    r_ok = eq s13, 0
+    r_bad = eq s13, 6
+    s14 = call @sa_std_net_to_socket_addr_first(&LOOP6, 3, 9, &h_slot)
+    ah6 = load h_slot+0 as u64
+    s15 = call @sa_std_net_addr_format(ah6, &buf, 64, &len_slot)
+    l6 = load len_slot+0 as u64
+    s16 = call @sa_std_net_to_socket_addr_first(&LOOP, 9, 70000, &h_slot)
+    s18 = call @sa_std_net_to_socket_addr_list(&LOOP, 9, 53, &h_slot)
+    lh = load h_slot+0 as u64
+    s19 = call @sa_std_net_addr_list_remaining(lh, &len_slot)
+    l7 = load len_slot+0 as u64
+    s20 = call @sa_std_net_addr_list_next(lh, &ok_slot, &addr_slot)
+    okv = load ok_slot+0 as u64
+    av = load addr_slot+0 as u64
+    s21 = call @sa_std_net_addr_list_next(lh, &ok_slot, &addr_slot)
+    okv2 = load ok_slot+0 as u64
+    s22 = call @sa_std_net_addr_list_reset(lh)
+    s23 = call @sa_std_net_addr_list_remaining(lh, &len_slot)
+    l8 = load len_slot+0 as u64
+    s24 = call @sa_std_net_addr_list_free(lh)
+    s25 = call @sa_std_net_addr_list_next(lh, &ok_slot, &addr_slot)
+    c1 = call @sa_std_close(1)
+    c2 = call @sa_std_close(999999)
+    k0 = eq e1, 8
+    ok = and ok, k0
+    k1 = eq e2, 1
+    ok = and ok, k1
+    k2 = eq e3, 3
+    ok = and ok, k2
+    k3 = eq e4, 3
+    ok = and ok, k3
+    k4 = eq e5, 16
+    ok = and ok, k4
+    k5 = eq e6, 1
+    ok = and ok, k5
+    k6 = eq s1, 0
+    ok = and ok, k6
+    k7 = eq l1, 18
+    ok = and ok, k7
+    k8 = eq b1, 99
+    ok = and ok, k8
+    k9 = eq s2, 9
+    ok = and ok, k9
+    k10 = eq s3, 0
+    ok = and ok, k10
+    k11 = eq l2, 64
+    ok = and ok, k11
+    k12 = eq b2, 98
+    ok = and ok, k12
+    k13 = eq b3, 97
+    ok = and ok, k13
+    k14 = eq s4, 9
+    ok = and ok, k14
+    k15 = eq s5, 0
+    ok = and ok, k15
+    k16 = eq b4, 57
+    ok = and ok, k16
+    k17 = eq s6, 0
+    ok = and ok, k17
+    k18 = eq l3, 12
+    ok = and ok, k18
+    k19 = eq s7, 0
+    ok = and ok, k19
+    k20 = sgt l4, 0
+    ok = and ok, k20
+    k21 = eq s8, 0
+    ok = and ok, k21
+    k22 = sgt jh, 0
+    ok = and ok, k22
+    k23 = sgt jl, 2
+    ok = and ok, k23
+    k24 = eq jb, 91
+    ok = and ok, k24
+    k25 = eq s9, 0
+    ok = and ok, k25
+    k26 = eq s10, 0
+    ok = and ok, k26
+    k27 = sgt ah, 0
+    ok = and ok, k27
+    k28 = eq s11, 0
+    ok = and ok, k28
+    k29 = eq l5, 14
+    ok = and ok, k29
+    k30 = eq b5, 49
+    ok = and ok, k30
+    k31 = eq b6, 58
+    ok = and ok, k31
+    k32 = eq ap, 8080
+    ok = and ok, k32
+    k33 = eq af, 2
+    ok = and ok, k33
+    k34 = eq le1, 0
+    ok = and ok, k34
+    k35 = eq s12, 2
+    ok = and ok, k35
+    k36 = eq le2, 2
+    ok = and ok, k36
+    k37 = or r_ok, r_bad
+    ok = and ok, k37
+    k38 = eq s14, 0
+    ok = and ok, k38
+    k39 = eq s15, 0
+    ok = and ok, k39
+    k40 = eq l6, 19
+    ok = and ok, k40
+    k41 = eq s16, 1
+    ok = and ok, k41
+    k43 = eq s18, 0
+    ok = and ok, k43
+    k44 = eq s19, 0
+    ok = and ok, k44
+    k45 = eq l7, 1
+    ok = and ok, k45
+    k46 = eq s20, 0
+    ok = and ok, k46
+    k47 = eq okv, 1
+    ok = and ok, k47
+    k48 = sgt av, 0
+    ok = and ok, k48
+    k49 = eq s21, 0
+    ok = and ok, k49
+    k50 = eq okv2, 0
+    ok = and ok, k50
+    k51 = eq s22, 0
+    ok = and ok, k51
+    k52 = eq s23, 0
+    ok = and ok, k52
+    k53 = eq l8, 1
+    ok = and ok, k53
+    k54 = eq s24, 0
+    ok = and ok, k54
+    k55 = eq s25, 2
+    ok = and ok, k55
+    k56 = eq c1, 0
+    ok = and ok, k56
+    k57 = eq c2, 2
+    ok = and ok, k57
+    br ok -> L_OK, L_ERR
+L_OK:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1

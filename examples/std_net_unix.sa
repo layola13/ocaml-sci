@@ -1,0 +1,273 @@
+// sa_std_net unix stream+datagram probe (wasm unit 9e)
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_std_close(h: u64) -> i32
+@extern sa_std_net_unix_addr_from_abstract_name(&name: ptr, len: u64, &out: ptr) -> i32
+@extern sa_std_net_unix_addr_from_pathname(&path: ptr, len: u64, &out: ptr) -> i32
+@extern sa_std_net_unix_listen_addr(addr: u64, &out: ptr) -> i32
+@extern sa_std_net_unix_connect_addr(addr: u64, &out: ptr) -> i32
+@extern sa_std_net_unix_accept_addr(listener: u64, &out: ptr, &addr: ptr) -> i32
+@extern sa_std_net_unix_listener_local_addr(listener: u64, &out: ptr) -> i32
+@extern sa_std_net_unix_stream_peer_addr(stream: u64, &out: ptr) -> i32
+@extern sa_std_net_unix_pair(&left: ptr, &right: ptr) -> i32
+@extern sa_std_net_unix_stream_set_passcred(stream: u64, en: i32) -> i32
+@extern sa_std_net_unix_stream_passcred(stream: u64, &out: ptr) -> i32
+@extern sa_std_net_unix_stream_set_mark(stream: u64, mark: u32) -> i32
+@extern sa_std_net_unix_stream_peer_cred(stream: u64, &pid: ptr, &uid: ptr, &gid: ptr) -> i32
+@extern sa_std_net_tcp_stream_write(stream: u64, &buf: ptr, len: u64, &out: ptr) -> i32
+@extern sa_std_net_tcp_stream_read(stream: u64, &buf: ptr, cap: u64, &out: ptr) -> i32
+@extern sa_net_unix_addr_kind(addr: u64) -> u32
+@extern sa_std_net_unix_datagram_pair(&left: ptr, &right: ptr) -> i32
+@extern sa_std_net_unix_datagram_unbound(&out: ptr) -> i32
+@extern sa_std_net_unix_datagram_bind_addr(addr: u64, &out: ptr) -> i32
+@extern sa_std_net_unix_datagram_connect_addr(sock: u64, addr: u64) -> i32
+@extern sa_std_net_unix_datagram_send_to_addr(sock: u64, &buf: ptr, len: u64, addr: u64, &out: ptr) -> i32
+@extern sa_std_net_unix_datagram_recv_from(sock: u64, &buf: ptr, cap: u64, &out: ptr, &addr: ptr) -> i32
+@extern sa_std_net_unix_datagram_peek_from(sock: u64, &buf: ptr, cap: u64, &out: ptr, &addr: ptr) -> i32
+@extern sa_std_net_unix_datagram_local_addr(sock: u64, &out: ptr) -> i32
+@extern sa_std_net_unix_datagram_peer_addr(sock: u64, &out: ptr) -> i32
+@extern sa_std_net_unix_datagram_shutdown(sock: u64, how: u32) -> i32
+@extern sa_std_net_unix_datagram_peer_cred(sock: u64, &pid: ptr, &uid: ptr, &gid: ptr) -> i32
+@extern sa_std_net_udp_send(sock: u64, &buf: ptr, len: u64, &out: ptr) -> i32
+@extern sa_std_net_udp_recv(sock: u64, &buf: ptr, cap: u64, &out: ptr) -> i32
+@extern sa_std_net_udp_recv_msg(sock: u64, &buf: ptr, cap: u64, &out: ptr, &addr: ptr, &dest: ptr, &ifindex: ptr, &ts: ptr, &flags: ptr) -> i32
+@extern sa_std_net_udp_recv_multi(sock: u64, &buf: ptr, cap: u64, slot: u64, max: u64, &count: ptr, &lens: ptr, &addrs: ptr) -> i32
+@const NAME = utf8:"sa-wasm-unit9e-stream"
+@const DNAME = utf8:"sa-wasm-unit9e-dgram"
+@const PING = utf8:"ping"
+@const PONG = utf8:"pong!"
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@main() -> i32:
+L_ENTRY:
+    buf = stack_alloc 512
+    slot = stack_alloc 8
+    slot2 = stack_alloc 8
+    slot3 = stack_alloc 8
+    ok = eq 1, 1
+    a1 = call @sa_std_net_unix_addr_from_abstract_name(&NAME, 21, &slot)
+    saddr = load slot+0 as u64
+    ak = call @sa_net_unix_addr_kind(saddr)
+    l1 = call @sa_std_net_unix_listen_addr(saddr, &slot)
+    listener = load slot+0 as u64
+    la = call @sa_std_net_unix_listener_local_addr(listener, &slot)
+    laddr = load slot+0 as u64
+    lk = call @sa_net_unix_addr_kind(laddr)
+    cn = call @sa_std_net_unix_connect_addr(saddr, &slot)
+    client = load slot+0 as u64
+    ac = call @sa_std_net_unix_accept_addr(listener, &slot, &slot2)
+    server = load slot+0 as u64
+    peer = load slot2+0 as u64
+    pk = call @sa_net_unix_addr_kind(peer)
+    pa = call @sa_std_net_unix_stream_peer_addr(client, &slot)
+    paddr = load slot+0 as u64
+    pak = call @sa_net_unix_addr_kind(paddr)
+    w1 = call @sa_std_net_tcp_stream_write(client, &PING, 4, &slot)
+    r1 = call @sa_std_net_tcp_stream_read(server, &buf, 16, &slot)
+    r1v = load slot+0 as u64
+    r1b = load buf+0 as u8
+    pc1 = call @sa_std_net_unix_stream_set_passcred(client, 1)
+    pc2 = call @sa_std_net_unix_stream_passcred(client, &slot)
+    pc2v = load slot+0 as u64
+    mk = call @sa_std_net_unix_stream_set_mark(client, 9)
+    cr = call @sa_std_net_unix_stream_peer_cred(client, &slot, &slot2, &slot3)
+    crv = load slot+0 as u64
+    pr = call @sa_std_net_unix_pair(&slot, &slot2)
+    pl = load slot+0 as u64
+    prr = load slot2+0 as u64
+    w2 = call @sa_std_net_tcp_stream_write(pl, &PONG, 5, &slot)
+    r2 = call @sa_std_net_tcp_stream_read(prr, &buf, 16, &slot)
+    r2v = load slot+0 as u64
+    c1 = call @sa_std_close(pl)
+    c2 = call @sa_std_close(prr)
+    c3 = call @sa_std_close(client)
+    c4 = call @sa_std_close(server)
+    c5 = call @sa_std_close(listener)
+    dp = call @sa_std_net_unix_datagram_pair(&slot, &slot2)
+    dl = load slot+0 as u64
+    dr = load slot2+0 as u64
+    dw = call @sa_std_net_udp_send(dl, &PING, 4, &slot)
+    dwv = load slot+0 as u64
+    dr1 = call @sa_std_net_unix_datagram_peek_from(dr, &buf, 16, &slot, &slot2)
+    dr1v = load slot+0 as u64
+    dr2 = call @sa_std_net_udp_recv(dr, &buf, 16, &slot)
+    dr2v = load slot+0 as u64
+    dr2b = load buf+0 as u8
+    dw2 = call @sa_std_net_udp_send(dl, &PONG, 5, &slot)
+    dm = call @sa_std_net_udp_recv_msg(dr, &buf, 2, &slot, &slot2, &slot3, &slot3, &slot3, &slot3)
+    dmv = load slot+0 as u64
+    dw3 = call @sa_std_net_udp_send(dl, &PING, 4, &slot)
+    dw4 = call @sa_std_net_udp_send(dl, &PONG, 5, &slot)
+    dmu = call @sa_std_net_udp_recv_multi(dr, &buf, 64, 16, 4, &slot, &slot2, &slot3)
+    dmuv = load slot+0 as u64
+    da = call @sa_std_net_unix_addr_from_abstract_name(&DNAME, 20, &slot)
+    daddr = load slot+0 as u64
+    db = call @sa_std_net_unix_datagram_bind_addr(daddr, &slot)
+    dsock = load slot+0 as u64
+    dla = call @sa_std_net_unix_datagram_local_addr(dsock, &slot)
+    dladdr = load slot+0 as u64
+    dlk = call @sa_net_unix_addr_kind(dladdr)
+    du = call @sa_std_net_unix_datagram_unbound(&slot)
+    usock = load slot+0 as u64
+    dc = call @sa_std_net_unix_datagram_connect_addr(usock, daddr)
+    dpa = call @sa_std_net_unix_datagram_peer_addr(usock, &slot)
+    dw5 = call @sa_std_net_unix_datagram_send_to_addr(usock, &PING, 4, daddr, &slot)
+    dr3 = call @sa_std_net_unix_datagram_recv_from(dsock, &buf, 16, &slot, &slot2)
+    dr3v = load slot+0 as u64
+    dcr = call @sa_std_net_unix_datagram_peer_cred(usock, &slot, &slot2, &slot3)
+    dcrv = load slot+0 as u64
+    dsh = call @sa_std_net_unix_datagram_shutdown(usock, 1)
+    c6 = call @sa_std_close(usock)
+    c7 = call @sa_std_close(dsock)
+    c8 = call @sa_std_close(dl)
+    c9 = call @sa_std_close(dr)
+    k0 = eq a1, 0
+    ok = and ok, k0
+    k1 = sgt saddr, 0
+    ok = and ok, k1
+    k2 = eq ak, 2
+    ok = and ok, k2
+    k3 = eq l1, 0
+    ok = and ok, k3
+    k4 = sgt listener, 0
+    ok = and ok, k4
+    k5 = eq la, 0
+    ok = and ok, k5
+    k6 = eq lk, 1
+    ok = and ok, k6
+    k7 = eq cn, 0
+    ok = and ok, k7
+    k8 = sgt client, 0
+    ok = and ok, k8
+    k9 = eq ac, 0
+    ok = and ok, k9
+    k10 = sgt server, 0
+    ok = and ok, k10
+    k11 = eq pk, 0
+    ok = and ok, k11
+    k12 = eq pa, 0
+    ok = and ok, k12
+    k13 = eq pak, 1
+    ok = and ok, k13
+    k14 = eq w1, 0
+    ok = and ok, k14
+    k15 = eq r1, 0
+    ok = and ok, k15
+    k16 = eq r1v, 4
+    ok = and ok, k16
+    k17 = eq r1b, 112
+    ok = and ok, k17
+    k18 = eq pc1, 0
+    ok = and ok, k18
+    k19 = eq pc2, 0
+    ok = and ok, k19
+    k20 = eq pc2v, 1
+    ok = and ok, k20
+    k21 = eq mk, 0
+    ok = and ok, k21
+    k22 = eq cr, 0
+    ok = and ok, k22
+    k23 = sgt crv, 0
+    ok = and ok, k23
+    k24 = eq pr, 0
+    ok = and ok, k24
+    k25 = sgt pl, 0
+    ok = and ok, k25
+    k26 = sgt prr, 0
+    ok = and ok, k26
+    k27 = eq w2, 0
+    ok = and ok, k27
+    k28 = eq r2, 0
+    ok = and ok, k28
+    k29 = eq r2v, 5
+    ok = and ok, k29
+    k30 = eq c1, 0
+    ok = and ok, k30
+    k31 = eq c2, 0
+    ok = and ok, k31
+    k32 = eq c3, 0
+    ok = and ok, k32
+    k33 = eq c4, 0
+    ok = and ok, k33
+    k34 = eq c5, 0
+    ok = and ok, k34
+    k35 = eq dp, 0
+    ok = and ok, k35
+    k36 = sgt dl, 0
+    ok = and ok, k36
+    k37 = sgt dr, 0
+    ok = and ok, k37
+    k38 = eq dw, 0
+    ok = and ok, k38
+    k39 = eq dwv, 4
+    ok = and ok, k39
+    k40 = eq dr1, 0
+    ok = and ok, k40
+    k41 = eq dr1v, 4
+    ok = and ok, k41
+    k42 = eq dr2, 0
+    ok = and ok, k42
+    k43 = eq dr2v, 4
+    ok = and ok, k43
+    k44 = eq dr2b, 112
+    ok = and ok, k44
+    k45 = eq dw2, 0
+    ok = and ok, k45
+    k46 = eq dm, 0
+    ok = and ok, k46
+    k47 = eq dmv, 2
+    ok = and ok, k47
+    k48 = eq dw3, 0
+    ok = and ok, k48
+    k49 = eq dw4, 0
+    ok = and ok, k49
+    k50 = eq dmu, 0
+    ok = and ok, k50
+    k51 = sgt dmuv, 0
+    ok = and ok, k51
+    k52 = eq da, 0
+    ok = and ok, k52
+    k53 = eq db, 0
+    ok = and ok, k53
+    k54 = sgt dsock, 0
+    ok = and ok, k54
+    k55 = eq dla, 0
+    ok = and ok, k55
+    k56 = eq dlk, 1
+    ok = and ok, k56
+    k57 = eq du, 0
+    ok = and ok, k57
+    k58 = sgt usock, 0
+    ok = and ok, k58
+    k59 = eq dc, 0
+    ok = and ok, k59
+    k60 = eq dpa, 0
+    ok = and ok, k60
+    k61 = eq dw5, 0
+    ok = and ok, k61
+    k62 = eq dr3, 0
+    ok = and ok, k62
+    k63 = eq dr3v, 4
+    ok = and ok, k63
+    k64 = eq dcr, 0
+    ok = and ok, k64
+    k65 = sgt dcrv, 0
+    ok = and ok, k65
+    k66 = eq dsh, 0
+    ok = and ok, k66
+    k67 = eq c6, 0
+    ok = and ok, k67
+    k68 = eq c7, 0
+    ok = and ok, k68
+    k69 = eq c8, 0
+    ok = and ok, k69
+    k70 = eq c9, 0
+    ok = and ok, k70
+    br ok -> L_OK, L_ERR
+L_OK:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1

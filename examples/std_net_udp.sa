@@ -1,0 +1,249 @@
+// sa_std_net udp probe (wasm unit 9d); IP udp send may be EPERM in sandbox
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_std_close(h: u64) -> i32
+@extern sa_std_net_udp_bind(&host: ptr, len: u64, port: u32, &out: ptr) -> i32
+@extern sa_std_net_udp_local_addr(sock: u64, &out: ptr) -> i32
+@extern sa_std_net_udp_peer_addr(sock: u64, &out: ptr) -> i32
+@extern sa_std_net_udp_connect(sock: u64, &host: ptr, len: u64, port: u32) -> i32
+@extern sa_std_net_udp_send_to(sock: u64, &buf: ptr, len: u64, &host: ptr, hlen: u64, port: u32, &out: ptr) -> i32
+@extern sa_std_net_udp_recv(sock: u64, &buf: ptr, cap: u64, &out: ptr) -> i32
+@extern sa_std_net_udp_set_nonblocking(sock: u64, en: i32) -> i32
+@extern sa_std_net_udp_set_broadcast(sock: u64, en: i32) -> i32
+@extern sa_std_net_udp_broadcast(sock: u64, &out: ptr) -> i32
+@extern sa_std_net_udp_set_ttl(sock: u64, ttl: u32) -> i32
+@extern sa_std_net_udp_ttl(sock: u64, &out: ptr) -> i32
+@extern sa_std_net_udp_set_read_timeout(sock: u64, ns: u64) -> i32
+@extern sa_std_net_udp_read_timeout(sock: u64, &out: ptr) -> i32
+@extern sa_std_net_udp_join_multicast_v4(sock: u64, &mh: ptr, mlen: u64, &ih: ptr, ilen: u64) -> i32
+@extern sa_std_net_udp_leave_multicast_v6(sock: u64, &mh: ptr, mlen: u64, idx: u32) -> i32
+@extern sa_std_net_udp_set_multicast_loop_v4(sock: u64, en: i32) -> i32
+@extern sa_std_net_udp_multicast_loop_v4(sock: u64, &out: ptr) -> i32
+@extern sa_std_net_udp_set_multicast_if_v4(sock: u64, &addr: ptr) -> i32
+@extern sa_std_net_udp_multicast_if_v4(sock: u64, &out: ptr) -> i32
+@extern sa_std_net_udp_set_multicast_if_v6(sock: u64, idx: u32) -> i32
+@extern sa_std_net_udp_multicast_if_v6(sock: u64, &out: ptr) -> i32
+@extern sa_std_net_udp_set_only_v6(sock: u64, en: i32) -> i32
+@extern sa_std_net_udp_only_v6(sock: u64, &out: ptr) -> i32
+@extern sa_std_net_udp_take_error(sock: u64, &out: ptr) -> i32
+@extern sa_std_net_udp_try_clone(sock: u64, &out: ptr) -> i32
+@extern sa_std_net_udp_from_raw_fd(fd: i32, &out: ptr) -> i32
+@extern sa_std_net_udp_send_vectored(sock: u64, &iovs: ptr, count: u64, &out: ptr) -> i32
+@extern sa_std_net_udp_recv_msg(sock: u64, &buf: ptr, cap: u64, &out: ptr, &addr: ptr, &dest: ptr, &ifindex: ptr, &ts: ptr, &flags: ptr) -> i32
+@extern sa_std_net_udp_recv_multi(sock: u64, &buf: ptr, cap: u64, slot: u64, max: u64, &count: ptr, &lens: ptr, &addrs: ptr) -> i32
+@extern sa_std_net_socket_setsockopt_int(h: u64, level: i32, opt: u32, value: i32) -> i32
+@extern sa_std_net_socket_getsockopt_int(h: u64, level: i32, opt: u32, &out: ptr) -> i32
+@extern sa_std_net_socket_setsockopt(h: u64, level: i32, opt: u32, &value: ptr, len: u64) -> i32
+@extern sa_std_net_socket_getsockopt(h: u64, level: i32, opt: u32, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_std_net_raw_socket(domain: u32, typ: u32, proto: u32, &out: ptr) -> i32
+@extern sa_net_addr_port(addr: u64) -> u32
+@const LOOP = utf8:"127.0.0.1"
+@const MCAST = utf8:"239.0.0.1"
+@const PING = utf8:"ping"
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@main() -> i32:
+L_ENTRY:
+    buf = stack_alloc 512
+    slot = stack_alloc 8
+    slot2 = stack_alloc 8
+    ok = eq 1, 1
+    s1 = call @sa_std_net_udp_bind(&LOOP, 9, 0, &slot)
+    sock = load slot+0 as u64
+    s2 = call @sa_std_net_udp_local_addr(sock, &slot)
+    la = load slot+0 as u64
+    lp = call @sa_net_addr_port(la)
+    lport = lp
+    o1 = call @sa_std_net_udp_set_broadcast(sock, 1)
+    g1 = call @sa_std_net_udp_broadcast(sock, &slot)
+    g1v = load slot+0 as u64
+    o2 = call @sa_std_net_udp_set_ttl(sock, 33)
+    g2 = call @sa_std_net_udp_ttl(sock, &slot)
+    g2v = load slot+0 as u64
+    o3 = call @sa_std_net_udp_set_read_timeout(sock, 999)
+    g3 = call @sa_std_net_udp_read_timeout(sock, &slot)
+    g3v = load slot+0 as u64
+    o4 = call @sa_std_net_udp_set_multicast_loop_v4(sock, 1)
+    g4 = call @sa_std_net_udp_multicast_loop_v4(sock, &slot)
+    g4v = load slot+0 as u64
+    o5 = call @sa_std_net_udp_set_only_v6(sock, 1)
+    g5 = call @sa_std_net_udp_only_v6(sock, &slot)
+    g5v = load slot+0 as u64
+    j1 = call @sa_std_net_udp_join_multicast_v4(sock, &MCAST, 9, &LOOP, 9)
+    j2 = call @sa_std_net_udp_leave_multicast_v6(sock, &MCAST, 9, 0)
+    store buf+0, 10 as u8
+    store buf+1, 0 as u8
+    store buf+2, 0 as u8
+    store buf+3, 7 as u8
+    o6 = call @sa_std_net_udp_set_multicast_if_v4(sock, &buf)
+    g6 = call @sa_std_net_udp_multicast_if_v4(sock, &slot)
+    g6v = load slot+0 as u8
+    g6w = load slot+3 as u8
+    o7 = call @sa_std_net_udp_set_multicast_if_v6(sock, 5)
+    g7 = call @sa_std_net_udp_multicast_if_v6(sock, &slot)
+    g7v = load slot+0 as u32
+    t1 = call @sa_std_net_udp_take_error(sock, &slot)
+    t2 = call @sa_std_net_udp_take_error(999999, &slot)
+    so1 = call @sa_std_net_socket_setsockopt_int(sock, 1, 2, 12345)
+    so2 = call @sa_std_net_socket_getsockopt_int(sock, 1, 2, &slot)
+    so2v = load slot+0 as i32
+    so3 = call @sa_std_net_socket_getsockopt_int(sock, 1, 99, &slot)
+    so3v = load slot+0 as i32
+    so4 = call @sa_std_net_socket_setsockopt(sock, 1, 3, &PING, 4)
+    so5 = call @sa_std_net_socket_getsockopt(sock, 1, 3, &buf, 16, &slot)
+    so5v = load slot+0 as u64
+    so5b = load buf+0 as u8
+    n1 = call @sa_std_net_udp_set_nonblocking(sock, 1)
+    n2 = call @sa_std_net_udp_recv(sock, &buf, 16, &slot)
+    n3 = call @sa_std_net_udp_set_nonblocking(999999, 1)
+    n4 = call @sa_std_net_udp_set_nonblocking(sock, 0)
+    w1 = call @sa_std_net_udp_send_to(sock, &PING, 4, &LOOP, 9, lport, &slot)
+    w1a = eq w1, 0
+    w1b = eq w1, 6
+    cn1 = call @sa_std_net_udp_connect(sock, &LOOP, 9, lport)
+    cn2 = call @sa_std_net_udp_peer_addr(sock, &slot)
+    pa = load slot+0 as u64
+    pap = call @sa_net_addr_port(pa)
+    v1 = call @sa_std_net_udp_send_vectored(sock, &buf, 0, &slot)
+    m1 = call @sa_std_net_udp_recv_multi(sock, &buf, 64, 16, 0, &slot, &slot2, &slot2)
+    m2 = call @sa_std_net_udp_recv_multi(sock, &buf, 64, 16, 65, &slot, &slot2, &slot2)
+    m3 = call @sa_std_net_udp_recv_multi(999999, &buf, 64, 16, 2, &slot, &slot2, &slot2)
+    cl1 = call @sa_std_net_udp_try_clone(sock, &slot)
+    clone = load slot+0 as u64
+    c1 = call @sa_std_close(clone)
+    r1 = call @sa_std_net_udp_from_raw_fd(-1, &slot)
+    rw1 = call @sa_std_net_raw_socket(1, 3, 0, &slot)
+    rw2 = call @sa_std_net_raw_socket(2, 1, 0, &slot)
+    rw3 = call @sa_std_net_raw_socket(2, 3, 256, &slot)
+    rw4 = call @sa_std_net_raw_socket(2, 3, 1, &slot)
+    rw4a = eq rw4, 0
+    rw4b = eq rw4, 4
+    c2 = call @sa_std_close(sock)
+    k0 = eq s1, 0
+    ok = and ok, k0
+    k1 = sgt sock, 0
+    ok = and ok, k1
+    k2 = eq s2, 0
+    ok = and ok, k2
+    k3 = sgt lp, 0
+    ok = and ok, k3
+    k4 = eq o1, 0
+    ok = and ok, k4
+    k5 = eq g1, 0
+    ok = and ok, k5
+    k6 = eq g1v, 1
+    ok = and ok, k6
+    k7 = eq o2, 0
+    ok = and ok, k7
+    k8 = eq g2, 0
+    ok = and ok, k8
+    k9 = eq g2v, 33
+    ok = and ok, k9
+    k10 = eq o3, 0
+    ok = and ok, k10
+    k11 = eq g3, 0
+    ok = and ok, k11
+    k12 = eq g3v, 999
+    ok = and ok, k12
+    k13 = eq o4, 0
+    ok = and ok, k13
+    k14 = eq g4, 0
+    ok = and ok, k14
+    k15 = eq g4v, 1
+    ok = and ok, k15
+    k16 = eq o5, 0
+    ok = and ok, k16
+    k17 = eq g5, 0
+    ok = and ok, k17
+    k18 = eq g5v, 1
+    ok = and ok, k18
+    k19 = eq j1, 0
+    ok = and ok, k19
+    k20 = eq j2, 0
+    ok = and ok, k20
+    k21 = eq o6, 0
+    ok = and ok, k21
+    k22 = eq g6, 0
+    ok = and ok, k22
+    k23 = eq g6v, 10
+    ok = and ok, k23
+    k24 = eq g6w, 7
+    ok = and ok, k24
+    k25 = eq o7, 0
+    ok = and ok, k25
+    k26 = eq g7, 0
+    ok = and ok, k26
+    k27 = eq g7v, 5
+    ok = and ok, k27
+    k28 = eq t1, 0
+    ok = and ok, k28
+    k29 = eq t2, 2
+    ok = and ok, k29
+    k30 = eq so1, 0
+    ok = and ok, k30
+    k31 = eq so2, 0
+    ok = and ok, k31
+    k32 = eq so2v, 12345
+    ok = and ok, k32
+    k33 = eq so3, 0
+    ok = and ok, k33
+    k34 = eq so3v, 0
+    ok = and ok, k34
+    k35 = eq so4, 0
+    ok = and ok, k35
+    k36 = eq so5, 0
+    ok = and ok, k36
+    k37 = eq so5v, 4
+    ok = and ok, k37
+    k38 = eq so5b, 112
+    ok = and ok, k38
+    k39 = eq n1, 0
+    ok = and ok, k39
+    k40 = eq n2, 6
+    ok = and ok, k40
+    k41 = eq n3, 2
+    ok = and ok, k41
+    k42 = eq n4, 0
+    ok = and ok, k42
+    k43 = or w1a, w1b
+    ok = and ok, k43
+    k44 = eq cn1, 0
+    ok = and ok, k44
+    k45 = eq cn2, 0
+    ok = and ok, k45
+    k46 = eq pap, lport
+    ok = and ok, k46
+    k47 = eq v1, 1
+    ok = and ok, k47
+    k48 = eq m1, 1
+    ok = and ok, k48
+    k49 = eq m2, 1
+    ok = and ok, k49
+    k50 = eq m3, 2
+    ok = and ok, k50
+    k51 = eq cl1, 0
+    ok = and ok, k51
+    k52 = sgt clone, 0
+    ok = and ok, k52
+    k53 = eq c1, 0
+    ok = and ok, k53
+    k54 = eq r1, 2
+    ok = and ok, k54
+    k55 = eq rw1, 1
+    ok = and ok, k55
+    k56 = eq rw2, 1
+    ok = and ok, k56
+    k57 = eq rw3, 1
+    ok = and ok, k57
+    k58 = or rw4a, rw4b
+    ok = and ok, k58
+    k59 = eq c2, 0
+    ok = and ok, k59
+    br ok -> L_OK, L_ERR
+L_OK:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1

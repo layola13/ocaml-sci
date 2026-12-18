@@ -1,0 +1,294 @@
+// sa_std_net tcp opts/clone/raw probe (wasm unit 9c)
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_std_close(h: u64) -> i32
+@extern sa_std_net_tcp_listen(&host: ptr, len: u64, port: u32, &out: ptr, &bound: ptr) -> i32
+@extern sa_std_net_tcp_connect_timeout(&host: ptr, len: u64, port: u32, timeout_ns: u64, &out: ptr) -> i32
+@extern sa_std_net_tcp_accept(listener: u64, &out: ptr) -> i32
+@extern sa_std_net_tcp_stream_read(stream: u64, &buf: ptr, cap: u64, &out: ptr) -> i32
+@extern sa_std_net_tcp_stream_write(stream: u64, &buf: ptr, len: u64, &out: ptr) -> i32
+@extern sa_std_net_tcp_stream_set_read_timeout(stream: u64, ns: u64) -> i32
+@extern sa_std_net_tcp_stream_read_timeout(stream: u64, &out: ptr) -> i32
+@extern sa_std_net_tcp_stream_set_nodelay(stream: u64, en: i32) -> i32
+@extern sa_std_net_tcp_stream_nodelay(stream: u64, &out: ptr) -> i32
+@extern sa_std_net_tcp_stream_set_ttl(stream: u64, ttl: u32) -> i32
+@extern sa_std_net_tcp_stream_ttl(stream: u64, &out: ptr) -> i32
+@extern sa_std_net_tcp_stream_set_linger(stream: u64, en: i32, ns: u64) -> i32
+@extern sa_std_net_tcp_stream_linger(stream: u64, &en: ptr, &ns: ptr) -> i32
+@extern sa_std_net_tcp_stream_set_keepalive(stream: u64, en: i32) -> i32
+@extern sa_std_net_tcp_stream_keepalive(stream: u64, &out: ptr) -> i32
+@extern sa_std_net_tcp_stream_set_keepalive_params(stream: u64, idle: u32, intvl: u32, cnt: u32) -> i32
+@extern sa_std_net_tcp_stream_set_quickack(stream: u64, en: i32) -> i32
+@extern sa_std_net_tcp_stream_quickack(stream: u64, &out: ptr) -> i32
+@extern sa_std_net_tcp_stream_set_deferaccept(stream: u64, secs: u32) -> i32
+@extern sa_std_net_tcp_stream_deferaccept(stream: u64, &out: ptr) -> i32
+@extern sa_std_net_tcp_stream_set_recv_buffer_size(stream: u64, size: u32) -> i32
+@extern sa_std_net_tcp_stream_recv_buffer_size(stream: u64, &out: ptr) -> i32
+@extern sa_std_net_tcp_stream_set_send_buffer_size(stream: u64, size: u32) -> i32
+@extern sa_std_net_tcp_stream_send_buffer_size(stream: u64, &out: ptr) -> i32
+@extern sa_std_net_tcp_stream_set_nonblocking(stream: u64, en: i32) -> i32
+@extern sa_std_net_tcp_listener_set_nonblocking(listener: u64, en: i32) -> i32
+@extern sa_std_net_tcp_listener_set_reuseaddr(listener: u64, en: i32) -> i32
+@extern sa_std_net_tcp_listener_set_only_v6(listener: u64, en: i32) -> i32
+@extern sa_std_net_tcp_listener_only_v6(listener: u64, &out: ptr) -> i32
+@extern sa_std_net_tcp_listener_set_ttl(listener: u64, ttl: u32) -> i32
+@extern sa_std_net_tcp_listener_ttl(listener: u64, &out: ptr) -> i32
+@extern sa_std_net_tcp_stream_take_error(stream: u64, &out: ptr) -> i32
+@extern sa_std_net_tcp_listener_take_error(listener: u64, &out: ptr) -> i32
+@extern sa_std_net_tcp_stream_try_clone(stream: u64, &out: ptr) -> i32
+@extern sa_std_net_tcp_listener_try_clone(listener: u64, &out: ptr) -> i32
+@extern sa_std_net_tcp_stream_from_raw_fd(fd: i32, &out: ptr) -> i32
+@extern sa_std_net_tcp_listener_from_raw_fd(fd: i32, &out: ptr) -> i32
+@extern sa_std_net_tcp_stream_send_file(stream: u64, file: u64, offset: u64, count: u64, &sent: ptr, &next: ptr) -> i32
+@const LOOP = utf8:"127.0.0.1"
+@const PING = utf8:"ping"
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@main() -> i32:
+L_ENTRY:
+    buf = stack_alloc 256
+    slot = stack_alloc 8
+    slot2 = stack_alloc 8
+    ok = eq 1, 1
+    s1 = call @sa_std_net_tcp_listen(&LOOP, 9, 0, &slot, &slot2)
+    listener = load slot+0 as u64
+    bound = load slot2+0 as u32
+    s2 = call @sa_std_net_tcp_connect_timeout(&LOOP, 9, bound, 2000000000, &slot)
+    client = load slot+0 as u64
+    s3 = call @sa_std_net_tcp_accept(listener, &slot)
+    server = load slot+0 as u64
+    o1 = call @sa_std_net_tcp_stream_set_read_timeout(client, 123456789)
+    g1 = call @sa_std_net_tcp_stream_read_timeout(client, &slot)
+    g1v = load slot+0 as u64
+    o2 = call @sa_std_net_tcp_stream_set_nodelay(client, 1)
+    g2 = call @sa_std_net_tcp_stream_nodelay(client, &slot)
+    g2v = load slot+0 as u64
+    o3 = call @sa_std_net_tcp_stream_set_ttl(client, 42)
+    g3 = call @sa_std_net_tcp_stream_ttl(client, &slot)
+    g3v = load slot+0 as u64
+    o4 = call @sa_std_net_tcp_stream_set_linger(client, 1, 5000000000)
+    g4 = call @sa_std_net_tcp_stream_linger(client, &slot, &slot2)
+    g4v = load slot+0 as u64
+    g4w = load slot2+0 as u64
+    o5 = call @sa_std_net_tcp_stream_set_keepalive(client, 1)
+    g5 = call @sa_std_net_tcp_stream_keepalive(client, &slot)
+    g5v = load slot+0 as u64
+    o6 = call @sa_std_net_tcp_stream_set_keepalive_params(client, 60, 10, 3)
+    o7 = call @sa_std_net_tcp_stream_set_quickack(client, 1)
+    g7 = call @sa_std_net_tcp_stream_quickack(client, &slot)
+    g7v = load slot+0 as u64
+    o8 = call @sa_std_net_tcp_stream_set_deferaccept(client, 5)
+    g8 = call @sa_std_net_tcp_stream_deferaccept(client, &slot)
+    g8v = load slot+0 as u64
+    o9 = call @sa_std_net_tcp_stream_set_recv_buffer_size(client, 65536)
+    g9 = call @sa_std_net_tcp_stream_recv_buffer_size(client, &slot)
+    g9v = load slot+0 as u64
+    o10 = call @sa_std_net_tcp_stream_set_send_buffer_size(client, 32768)
+    g10 = call @sa_std_net_tcp_stream_send_buffer_size(client, &slot)
+    g10v = load slot+0 as u64
+    o11 = call @sa_std_net_tcp_listener_set_reuseaddr(listener, 1)
+    o12 = call @sa_std_net_tcp_listener_set_only_v6(listener, 0)
+    g12 = call @sa_std_net_tcp_listener_only_v6(listener, &slot)
+    g12v = load slot+0 as u64
+    o13 = call @sa_std_net_tcp_listener_set_ttl(listener, 64)
+    g13 = call @sa_std_net_tcp_listener_ttl(listener, &slot)
+    g13v = load slot+0 as u64
+    t1 = call @sa_std_net_tcp_stream_take_error(client, &slot)
+    t1v = load slot+0 as u64
+    t2 = call @sa_std_net_tcp_listener_take_error(listener, &slot)
+    t3 = call @sa_std_net_tcp_listener_take_error(999999, &slot)
+    o14 = call @sa_std_net_tcp_stream_set_ttl(999999, 7)
+    g14 = call @sa_std_net_tcp_stream_ttl(999999, &slot)
+    g14v = load slot+0 as u64
+    n1 = call @sa_std_net_tcp_stream_set_nonblocking(server, 1)
+    n2 = call @sa_std_net_tcp_stream_read(server, &buf, 16, &slot)
+    n3 = call @sa_std_net_tcp_stream_set_nonblocking(999999, 1)
+    w1 = call @sa_std_net_tcp_stream_write(client, &PING, 4, &slot)
+    n4 = call @sa_std_net_tcp_stream_read(server, &buf, 16, &slot)
+    n4a = eq n4, 0
+    n4b = eq n4, 6
+    n5 = call @sa_std_net_tcp_stream_set_nonblocking(server, 0)
+    n6 = call @sa_std_net_tcp_listener_set_nonblocking(listener, 1)
+    n7 = call @sa_std_net_tcp_accept(listener, &slot)
+    n8 = call @sa_std_net_tcp_listener_set_nonblocking(listener, 0)
+    cl1 = call @sa_std_net_tcp_stream_try_clone(client, &slot)
+    clone = load slot+0 as u64
+    cl2 = call @sa_std_net_tcp_stream_try_clone(999999, &slot)
+    cl3 = call @sa_std_net_tcp_listener_try_clone(listener, &slot)
+    lclone = load slot+0 as u64
+    c1 = call @sa_std_close(client)
+    w2 = call @sa_std_net_tcp_stream_write(clone, &PING, 4, &slot)
+    c2 = call @sa_std_close(clone)
+    c3 = call @sa_std_close(lclone)
+    r1 = call @sa_std_net_tcp_stream_from_raw_fd(-1, &slot)
+    r2 = call @sa_std_net_tcp_stream_from_raw_fd(0, &slot)
+    raw = load slot+0 as u64
+    r3 = call @sa_std_net_tcp_stream_read(raw, &buf, 16, &slot)
+    r3a = eq r3, 0
+    r3b = eq r3, 2
+    c4 = call @sa_std_close(raw)
+    r4 = call @sa_std_net_tcp_listener_from_raw_fd(-2, &slot)
+    store slot+0, 99 as u64
+    f1 = call @sa_std_net_tcp_stream_send_file(server, 999999, 10, 100, &slot, &slot2)
+    f1v = load slot+0 as u64
+    f1w = load slot2+0 as u64
+    c5 = call @sa_std_close(server)
+    c6 = call @sa_std_close(listener)
+    k0 = eq s1, 0
+    ok = and ok, k0
+    k1 = eq s2, 0
+    ok = and ok, k1
+    k2 = eq s3, 0
+    ok = and ok, k2
+    k3 = eq o1, 0
+    ok = and ok, k3
+    k4 = eq g1, 0
+    ok = and ok, k4
+    k5 = eq g1v, 123456789
+    ok = and ok, k5
+    k6 = eq o2, 0
+    ok = and ok, k6
+    k7 = eq g2, 0
+    ok = and ok, k7
+    k8 = eq g2v, 1
+    ok = and ok, k8
+    k9 = eq o3, 0
+    ok = and ok, k9
+    k10 = eq g3, 0
+    ok = and ok, k10
+    k11 = eq g3v, 42
+    ok = and ok, k11
+    k12 = eq o4, 0
+    ok = and ok, k12
+    k13 = eq g4, 0
+    ok = and ok, k13
+    k14 = eq g4v, 1
+    ok = and ok, k14
+    k15 = eq g4w, 5000000000
+    ok = and ok, k15
+    k16 = eq o5, 0
+    ok = and ok, k16
+    k17 = eq g5, 0
+    ok = and ok, k17
+    k18 = eq g5v, 1
+    ok = and ok, k18
+    k19 = eq o6, 0
+    ok = and ok, k19
+    k20 = eq o7, 0
+    ok = and ok, k20
+    k21 = eq g7, 0
+    ok = and ok, k21
+    k22 = eq g7v, 1
+    ok = and ok, k22
+    k23 = eq o8, 0
+    ok = and ok, k23
+    k24 = eq g8, 0
+    ok = and ok, k24
+    k25 = eq g8v, 5
+    ok = and ok, k25
+    k26 = eq o9, 0
+    ok = and ok, k26
+    k27 = eq g9, 0
+    ok = and ok, k27
+    k28 = eq g9v, 65536
+    ok = and ok, k28
+    k29 = eq o10, 0
+    ok = and ok, k29
+    k30 = eq g10, 0
+    ok = and ok, k30
+    k31 = eq g10v, 32768
+    ok = and ok, k31
+    k32 = eq o11, 0
+    ok = and ok, k32
+    k33 = eq o12, 0
+    ok = and ok, k33
+    k34 = eq g12, 0
+    ok = and ok, k34
+    k35 = eq g12v, 0
+    ok = and ok, k35
+    k36 = eq o13, 0
+    ok = and ok, k36
+    k37 = eq g13, 0
+    ok = and ok, k37
+    k38 = eq g13v, 64
+    ok = and ok, k38
+    k39 = eq t1, 0
+    ok = and ok, k39
+    k40 = eq t1v, 0
+    ok = and ok, k40
+    k41 = eq t2, 0
+    ok = and ok, k41
+    k42 = eq t3, 2
+    ok = and ok, k42
+    k43 = eq o14, 0
+    ok = and ok, k43
+    k44 = eq g14, 0
+    ok = and ok, k44
+    k45 = eq g14v, 7
+    ok = and ok, k45
+    k46 = eq n1, 0
+    ok = and ok, k46
+    k47 = eq n2, 6
+    ok = and ok, k47
+    k48 = eq n3, 2
+    ok = and ok, k48
+    k49 = eq w1, 0
+    ok = and ok, k49
+    k50 = or n4a, n4b
+    ok = and ok, k50
+    k51 = eq n5, 0
+    ok = and ok, k51
+    k52 = eq n6, 0
+    ok = and ok, k52
+    k53 = eq n7, 6
+    ok = and ok, k53
+    k54 = eq n8, 0
+    ok = and ok, k54
+    k55 = eq cl1, 0
+    ok = and ok, k55
+    k56 = sgt clone, 0
+    ok = and ok, k56
+    k57 = eq cl2, 2
+    ok = and ok, k57
+    k58 = eq cl3, 0
+    ok = and ok, k58
+    k59 = sgt lclone, 0
+    ok = and ok, k59
+    k60 = eq c1, 0
+    ok = and ok, k60
+    k61 = eq w2, 0
+    ok = and ok, k61
+    k62 = eq c2, 0
+    ok = and ok, k62
+    k63 = eq c3, 0
+    ok = and ok, k63
+    k64 = eq r1, 2
+    ok = and ok, k64
+    k65 = eq r2, 0
+    ok = and ok, k65
+    k66 = sgt raw, 0
+    ok = and ok, k66
+    k67 = or r3a, r3b
+    ok = and ok, k67
+    k68 = eq c4, 0
+    ok = and ok, k68
+    k69 = eq r4, 2
+    ok = and ok, k69
+    k70 = eq f1, 2
+    ok = and ok, k70
+    k71 = eq f1v, 0
+    ok = and ok, k71
+    k72 = eq f1w, 10
+    ok = and ok, k72
+    k73 = eq c5, 0
+    ok = and ok, k73
+    k74 = eq c6, 0
+    ok = and ok, k74
+    br ok -> L_OK, L_ERR
+L_OK:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1

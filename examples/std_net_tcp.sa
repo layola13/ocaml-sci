@@ -1,0 +1,182 @@
+// sa_std_net tcp core loopback probe (wasm unit 9b)
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_std_close(h: u64) -> i32
+@extern sa_std_net_tcp_listen(&host: ptr, len: u64, port: u32, &out: ptr, &bound: ptr) -> i32
+@extern sa_std_net_tcp_connect_timeout(&host: ptr, len: u64, port: u32, timeout_ns: u64, &out: ptr) -> i32
+@extern sa_std_net_tcp_connect(&host: ptr, len: u64, port: u32, &out: ptr) -> i32
+@extern sa_std_net_tcp_accept(listener: u64, &out: ptr) -> i32
+@extern sa_std_net_tcp_accept_addr(listener: u64, &out: ptr, &addr: ptr) -> i32
+@extern sa_std_net_tcp_listener_local_addr(listener: u64, &out: ptr) -> i32
+@extern sa_std_net_tcp_stream_read(stream: u64, &buf: ptr, cap: u64, &out: ptr) -> i32
+@extern sa_std_net_tcp_stream_peek(stream: u64, &buf: ptr, cap: u64, &out: ptr) -> i32
+@extern sa_std_net_tcp_stream_write(stream: u64, &buf: ptr, len: u64, &out: ptr) -> i32
+@extern sa_std_net_tcp_stream_read_vectored(stream: u64, &iovs: ptr, count: u64, &out: ptr) -> i32
+@extern sa_std_net_tcp_stream_write_vectored(stream: u64, &iovs: ptr, count: u64, &out: ptr) -> i32
+@extern sa_std_net_tcp_stream_local_addr(stream: u64, &out: ptr) -> i32
+@extern sa_std_net_tcp_stream_peer_addr(stream: u64, &out: ptr) -> i32
+@extern sa_std_net_poll_wait(&handles: ptr, &interests: ptr, count: u64, timeout_ms: i32, &ready: ptr, &out: ptr) -> i32
+@extern sa_net_addr_port(addr: u64) -> u32
+@const LOOP = utf8:"127.0.0.1"
+@const PING = utf8:"ping"
+@const PONG = utf8:"pong!"
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@main() -> i32:
+L_ENTRY:
+    buf = stack_alloc 256
+    buf2 = stack_alloc 256
+    iovs = stack_alloc 64
+    slot = stack_alloc 8
+    slot2 = stack_alloc 8
+    phandles = stack_alloc 16
+    pinterests = stack_alloc 16
+    pready = stack_alloc 16
+    ok = eq 1, 1
+    s1 = call @sa_std_net_tcp_listen(&LOOP, 9, 0, &slot, &slot2)
+    listener = load slot+0 as u64
+    bound = load slot2+0 as u32
+    s2 = call @sa_std_net_tcp_connect_timeout(&LOOP, 9, bound, 2000000000, &slot)
+    client = load slot+0 as u64
+    s3 = call @sa_std_net_tcp_accept_addr(listener, &slot, &slot2)
+    server = load slot+0 as u64
+    peer = load slot2+0 as u64
+    pp = call @sa_net_addr_port(peer)
+    s4 = call @sa_std_net_tcp_listener_local_addr(listener, &slot)
+    laddr = load slot+0 as u64
+    lp = call @sa_net_addr_port(laddr)
+    s5 = call @sa_std_net_tcp_stream_write(client, &PING, 4, &slot)
+    w1 = load slot+0 as u64
+    s6 = call @sa_std_net_tcp_stream_peek(server, &buf, 16, &slot)
+    r1 = load slot+0 as u64
+    b1 = load buf+0 as u8
+    s7 = call @sa_std_net_tcp_stream_read(server, &buf, 16, &slot)
+    r2 = load slot+0 as u64
+    store buf+0, 111 as u8
+    store buf+1, 111 as u8
+    store buf+0, 112 as u8
+    store buf2+0, 110 as u8
+    store buf2+1, 103 as u8
+    store buf2+2, 33 as u8
+    store iovs+0, buf as ptr
+    store iovs+8, 2 as u64
+    store iovs+16, buf2 as ptr
+    store iovs+24, 3 as u64
+    s8 = call @sa_std_net_tcp_stream_write_vectored(server, &iovs, 2, &slot)
+    w2 = load slot+0 as u64
+    s9 = call @sa_std_net_tcp_stream_read_vectored(client, &iovs, 2, &slot)
+    r3 = load slot+0 as u64
+    b2 = load buf+0 as u8
+    b3 = load buf2+2 as u8
+    s10 = call @sa_std_net_tcp_stream_local_addr(client, &slot)
+    ca = load slot+0 as u64
+    cp = call @sa_net_addr_port(ca)
+    s11 = call @sa_std_net_tcp_stream_peer_addr(client, &slot)
+    pa = load slot+0 as u64
+    pap = call @sa_net_addr_port(pa)
+    s12 = call @sa_std_net_tcp_stream_write(client, &PING, 4, &slot)
+    store phandles+0, server as u64
+    store pinterests+0, 1 as u32
+    s13 = call @sa_std_net_poll_wait(&phandles, &pinterests, 1, 2000, &pready, &slot)
+    rc1 = load slot+0 as u64
+    mask = load pready+0 as u32
+    s14 = call @sa_std_net_tcp_stream_read(server, &buf, 16, &slot)
+    s15 = call @sa_std_net_tcp_connect_timeout(&LOOP, 9, 1, 1000000000, &slot)
+    s16 = call @sa_std_net_tcp_connect_timeout(&LOOP, 9, bound, 0, &slot)
+    s17 = call @sa_std_net_tcp_accept(999999, &slot)
+    s18 = call @sa_std_net_poll_wait(&phandles, &pinterests, 0, 1, &pready, &slot)
+    c1 = call @sa_std_close(client)
+    s19 = call @sa_std_net_tcp_stream_read(server, &buf, 16, &slot)
+    r4 = load slot+0 as u64
+    c2 = call @sa_std_close(server)
+    c3 = call @sa_std_close(listener)
+    k0 = eq s1, 0
+    ok = and ok, k0
+    k1 = sgt listener, 0
+    ok = and ok, k1
+    k2 = sgt bound, 0
+    ok = and ok, k2
+    k3 = eq s2, 0
+    ok = and ok, k3
+    k4 = sgt client, 0
+    ok = and ok, k4
+    k5 = eq s3, 0
+    ok = and ok, k5
+    k6 = sgt server, 0
+    ok = and ok, k6
+    k7 = sgt pp, 0
+    ok = and ok, k7
+    k8 = eq s4, 0
+    ok = and ok, k8
+    k9 = eq lp, bound
+    ok = and ok, k9
+    k10 = eq s5, 0
+    ok = and ok, k10
+    k11 = eq w1, 4
+    ok = and ok, k11
+    k12 = eq s6, 0
+    ok = and ok, k12
+    k13 = eq r1, 4
+    ok = and ok, k13
+    k14 = eq b1, 112
+    ok = and ok, k14
+    k15 = eq s7, 0
+    ok = and ok, k15
+    k16 = eq r2, 4
+    ok = and ok, k16
+    k17 = eq s8, 0
+    ok = and ok, k17
+    k18 = eq w2, 5
+    ok = and ok, k18
+    k19 = eq s9, 0
+    ok = and ok, k19
+    k20 = eq r3, 5
+    ok = and ok, k20
+    k21 = eq b2, 112
+    ok = and ok, k21
+    k22 = eq b3, 33
+    ok = and ok, k22
+    k23 = eq s10, 0
+    ok = and ok, k23
+    k24 = sgt cp, 0
+    ok = and ok, k24
+    k25 = eq s11, 0
+    ok = and ok, k25
+    k26 = eq pap, bound
+    ok = and ok, k26
+    k27 = eq s12, 0
+    ok = and ok, k27
+    k28 = eq s13, 0
+    ok = and ok, k28
+    k29 = eq rc1, 1
+    ok = and ok, k29
+    k30 = eq mask, 1
+    ok = and ok, k30
+    k31 = eq s14, 0
+    ok = and ok, k31
+    k32 = eq s15, 3
+    ok = and ok, k32
+    k33 = eq s16, 1
+    ok = and ok, k33
+    k34 = eq s17, 2
+    ok = and ok, k34
+    k35 = eq s18, 0
+    ok = and ok, k35
+    k36 = eq c1, 0
+    ok = and ok, k36
+    k37 = eq s19, 0
+    ok = and ok, k37
+    k38 = eq r4, 0
+    ok = and ok, k38
+    k39 = eq c2, 0
+    ok = and ok, k39
+    k40 = eq c3, 0
+    ok = and ok, k40
+    br ok -> L_OK, L_ERR
+L_OK:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1

@@ -1,0 +1,122 @@
+// http+websocket loopback server probe (wasm unit 7)
+// pair with examples/http_loopback_client.sa on 127.0.0.1:18092
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_http_server_new(&out_server: ptr) -> u32
+@extern sa_http_server_start(server: ptr, &host: ptr, host_len: u64, port: u16) -> u32
+@extern sa_http_server_accept(server: ptr, &out_req: ptr) -> u32
+@extern sa_http_server_resp_new(req: ptr, status: u16, &out_resp: ptr) -> u32
+@extern sa_http_server_resp_set_content_type(resp: ptr, &ct: ptr, ct_len: u64) -> u32
+@extern sa_http_server_resp_send(resp: ptr, &body: ptr, body_len: u64) -> u32
+@extern sa_http_server_websocket_upgrade(req: ptr, &out_ws: ptr) -> u32
+@extern sa_http_server_websocket_read(ws: ptr, max_len: u64, &out_op: ptr, &out_ptr: ptr, &out_len: ptr) -> u32
+@extern sa_http_server_websocket_write(ws: ptr, opcode: u8, &data: ptr, data_len: u64) -> u32
+@const HOST = utf8:"127.0.0.1"
+@const CT = utf8:"text/plain"
+@const BODY = utf8:"hello-wasm"
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@main() -> i32:
+L_ENTRY:
+    server_slot = stack_alloc 8
+    req_slot = stack_alloc 8
+    resp_slot = stack_alloc 8
+    ws_slot = stack_alloc 8
+    op_slot = stack_alloc 8
+    ptr_slot = stack_alloc 8
+    len_slot = stack_alloc 8
+    s_new = call @sa_http_server_new(&server_slot)
+    server = load server_slot+0 as ptr
+    s_start = call @sa_http_server_start(server, &HOST, 9, 18092)
+    s_acc1 = call @sa_http_server_accept(server, &req_slot)
+    req = load req_slot+0 as ptr
+    s_resp = call @sa_http_server_resp_new(req, 200, &resp_slot)
+    resp = load resp_slot+0 as ptr
+    s_ct = call @sa_http_server_resp_set_content_type(resp, &CT, 10)
+    s_send = call @sa_http_server_resp_send(resp, &BODY, 10)
+    s_acc2 = call @sa_http_server_accept(server, &req_slot)
+    req2 = load req_slot+0 as ptr
+    s_up = call @sa_http_server_websocket_upgrade(req2, &ws_slot)
+    ws = load ws_slot+0 as ptr
+    s_read = call @sa_http_server_websocket_read(ws, 64, &op_slot, &ptr_slot, &len_slot)
+    op = load op_slot+0 as u8
+    data_ptr = load ptr_slot+0 as ptr
+    data_len = load len_slot+0 as u64
+    first = load data_ptr+0 as u8
+    s_write = call @sa_http_server_websocket_write(ws, 1, &data_ptr, data_len)
+    c1 = eq s_new, 0
+    c2 = eq s_start, 0
+    c3 = eq s_acc1, 0
+    c4 = eq s_resp, 0
+    c5 = eq s_send, 0
+    c6 = eq s_acc2, 0
+    c7 = eq s_up, 0
+    c8 = eq s_read, 0
+    c9 = eq op, 1
+    c10 = eq data_len, 7
+    c11 = eq first, 112
+    c12 = eq s_write, 0
+    c13 = eq s_ct, 0
+    ok1 = and c1, c2
+    ok2 = and c3, c4
+    ok3 = and c5, c6
+    ok4 = and c7, c8
+    ok5 = and c9, c10
+    ok6 = and c11, c12
+    ok7 = and ok1, ok2
+    ok8 = and ok3, ok4
+    ok9 = and ok5, ok6
+    ok10 = and ok7, ok8
+    ok11 = and ok9, c13
+    ok = and ok10, ok11
+    !s_new
+    !s_start
+    !s_acc1
+    !s_resp
+    !s_ct
+    !s_send
+    !s_acc2
+    !s_up
+    !s_read
+    !s_write
+    !op
+    !first
+    !data_len
+    !data_ptr
+    !ws
+    !req2
+    !resp
+    !req
+    !server
+    !c1
+    !c2
+    !c3
+    !c4
+    !c5
+    !c6
+    !c7
+    !c8
+    !c9
+    !c10
+    !c11
+    !c12
+    !c13
+    !ok1
+    !ok2
+    !ok3
+    !ok4
+    !ok5
+    !ok6
+    !ok7
+    !ok8
+    !ok9
+    !ok10
+    !ok11
+    br ok -> L_OK, L_ERR
+L_OK:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1

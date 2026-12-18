@@ -1,0 +1,70 @@
+// argv + fs host surface probe (wasm unit 4)
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sys_argc() -> i64
+@extern sys_argv(i: i64) -> ptr
+@extern sa_fs_write_file(&path: ptr, plen: u64, &data: ptr, dlen: u64) -> i64
+@extern sa_fs_read_file(&path: ptr, plen: u64, maxb: u64) -> i64!
+@extern sa_fs_read_buffer_data(h: i64) -> ptr
+@extern sa_fs_read_buffer_len(h: i64) -> i64
+@extern sa_fs_read_buffer_free(h: i64) -> i64
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@const PATH = utf8:"wasm_probe.txt"
+@const MISSING = utf8:"wasm_no_such_file_zzz.txt"
+@const BODY = utf8:"probe-body"
+@main() -> i32:
+L_ENTRY:
+    argc = call @sys_argc()
+    c1 = sge argc, 1
+    !argc
+    argv0 = call @sys_argv(0)
+    b0 = load argv0+0 as u8
+    c2 = ne b0, 0
+    !b0
+    !argv0
+    wr = call @sa_fs_write_file(&PATH, 14, &BODY, 10)
+    c3 = eq wr, 0
+    !wr
+    rd = call @sa_fs_read_file(&PATH, 14, 1024)
+    h = ? rd
+    !rd
+    dp = call @sa_fs_read_buffer_data(h)
+    dl = call @sa_fs_read_buffer_len(h)
+    c4 = eq dl, 10
+    !dl
+    fb = load dp+0 as u8
+    c5 = eq fb, 112
+    !fb
+    !dp
+    fr = call @sa_fs_read_buffer_free(h)
+    !fr
+    !h
+    miss = call @sa_fs_read_file(&MISSING, 25, 1024)
+    mst = load miss+0 as i64
+    c6 = eq mst, 3
+    !mst
+    !miss
+    ok1 = and c1, c2
+    !c1
+    !c2
+    ok2 = and c3, c4
+    !c3
+    !c4
+    ok3 = and c5, c6
+    !c5
+    !c6
+    ok4 = and ok1, ok2
+    !ok1
+    !ok2
+    ok = and ok4, ok3
+    !ok4
+    !ok3
+    br ok -> L_OK, L_ERR
+L_OK:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1

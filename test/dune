@@ -7,3 +7,8 @@
  (name test_sla)
  (modules test_sla)
  (libraries sci sla unix))
+
+(executable
+ (name test_wasm)
+ (modules test_wasm)
+ (libraries sci))

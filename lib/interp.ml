@@ -17,6 +17,16 @@ open Sa_types
 
 let rand_state = Random.State.make [| 42; 2048 |]
 
+(* sa_math_random contract (demo 973, JS backend): draw in [0,1) on
+   the 53-bit grid, like Math.random().  Random.State.float is not
+   on that grid (seeded draw 2 fails the verdict), so draw 53 bits
+   directly: 30 high bits + 23 low bits, scaled by 2^-53. *)
+let rand53 () =
+  let hi = Int64.of_int (Random.State.bits rand_state) in
+  let lo = Int64.of_int (Random.State.bits rand_state lsr 7) in
+  Int64.to_float (Int64.logor (Int64.shift_left hi 23) lo)
+  /. 9007199254740992.0
+
 exception Runtime_error of string
 exception Panic_exn of int * string
 exception Exit_exn of int
@@ -13183,7 +13193,46 @@ and exec_body it fsig args =
         when Hashtbl.find_opt defs dst = Some 1 ->
           Hashtbl.replace alloc_roots dst ()
       | _ -> ()
-    done
+    done;
+    (* Escape: an alloc root stored to memory, passed by
+       value/move/raw, or transferred moves ownership to the escape
+       target, so Release must not free the block (mirrors wasm
+       escaped_regs_of; SA code stores a handle in a slot, releases
+       the register, and loads it back later -- hashmap rehash). *)
+    let escaped : (string, unit) Hashtbl.t = Hashtbl.create 16 in
+    let mark r = Hashtbl.replace escaped r () in
+    let mark_value = function Reg r -> mark r | _ -> () in
+    let aliases = ref [] in
+    for i = lo to hi - 1 do
+      match m.insts.(i).body with
+      | Store { value; _ } -> mark_value value
+      | Atomic_store { value; _ } -> mark_value value
+      | Cmpxchg { expected; new_value; _ } ->
+          mark_value expected; mark_value new_value
+      | Atomic_rmw { value; _ } -> mark_value value
+      | Call { args; _ } | Call_indirect { args; _ } ->
+          List.iter
+            (fun arg ->
+               match arg.acap with
+               | Borrow -> ()
+               | By_value | Move | Raw -> mark_value arg.aval)
+            args
+      | Transfer { value_reg; _ } -> mark value_reg
+      | Assign { dst; src = Reg r } -> aliases := (dst, r) :: !aliases
+      | Try_op { dst; src } -> aliases := (dst, src) :: !aliases
+      | Raw_cast { dst; src } | Assume_safe { dst; src }
+      | Assume_borrow { dst; src; _ } | Borrow { dst; src; _ } ->
+          aliases := (dst, src) :: !aliases
+      | _ -> ()
+    done;
+    for _pass = 1 to 16 do
+      List.iter
+        (fun (a, b) ->
+           if Hashtbl.mem escaped a then mark b;
+           if Hashtbl.mem escaped b then mark a)
+        !aliases
+    done;
+    Hashtbl.iter (fun r () -> Hashtbl.remove alloc_roots r) escaped
   end;
   let pc = ref lo in
   let finished = ref None in
@@ -19221,7 +19270,7 @@ and call_builtin it name args =
       mem_store it (need 1) I32 (VInt (Int64.of_int exponent));
       VFloat mantissa
   | "sa_math_pow" -> VFloat (to_float (need 0) ** to_float (need 1))
-  | "sa_math_random" -> VFloat (Random.State.float rand_state 1.0)
+  | "sa_math_random" -> VFloat (rand53 ())
   | "pthread_spawn" ->
       (* synchronous model: run the entry now; its writes through the
          shared arg block are visible to the joiner, as with a real

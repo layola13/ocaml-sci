@@ -1,0 +1,195 @@
+// sa_std_quic/http3 surface probe (wasm unit 10d); missing-lib path
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_std_quic_supported(&out: ptr) -> i32
+@extern sa_std_http3_supported(&out: ptr) -> i32
+@extern sa_std_quic_capabilities_json(&out: ptr) -> i32
+@extern sa_std_quic_constants_json(&out: ptr) -> i32
+@extern sa_std_http3_constants_json(&out: ptr) -> i32
+@extern sa_std_quic_buffer_data(h: u64) -> ptr
+@extern sa_std_quic_buffer_len(h: u64) -> u64
+@extern sa_std_quic_buffer_free(h: u64) -> i32
+@extern sa_std_quic_endpoint_create(&out: ptr) -> i32
+@extern sa_std_http3_session_create(&out: ptr) -> i32
+@extern sa_std_quic_endpoint_destroy(h: u64) -> i32
+@extern sa_std_quic_conn_close(h: u64) -> i32
+@extern sa_std_http3_session_destroy(h: u64) -> i32
+@extern sa_std_quic_client_connect(ep: u64, &host: ptr, hlen: u64, port: u32, &sni: ptr, slen: u64, &ca: ptr, clen: u64, &alpn: ptr, alen: u64, &out: ptr) -> i32
+@extern sa_std_quic_server_listen(ep: u64, port: u32, &cert: ptr, clen: u64, &key: ptr, klen: u64) -> i32
+@extern sa_std_quic_server_poll(ep: u64, timeout: i32) -> i32
+@extern sa_std_quic_conn_poll(h: u64, timeout: i32) -> i32
+@extern sa_std_quic_server_accept(ep: u64, &out: ptr) -> i32
+@extern sa_std_quic_conn_handshake_completed(h: u64, &out: ptr) -> i32
+@extern sa_std_quic_stream_open(h: u64, &out: ptr) -> i32
+@extern sa_std_quic_stream_write(h: u64, sid: i64, &data: ptr, len: u64, fin: u32, &out: ptr) -> i32
+@extern sa_std_quic_stream_read(h: u64, sid: i64, &buf: ptr, cap: u64, &out_len: ptr, &out_fin: ptr) -> i32
+@extern sa_std_http3_session_bind(s: u64, conn: u64) -> i32
+@extern sa_std_http3_submit_request(s: u64, &method: ptr, mlen: u64, &auth: ptr, alen: u64, &path: ptr, plen: u64, &body: ptr, blen: u64, &out: ptr) -> i32
+@extern sa_std_http3_server_next_request(s: u64, &out: ptr) -> i32
+@extern sa_std_http3_request_field(s: u64, sid: i64, &name: ptr, nlen: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_std_http3_submit_response(s: u64, sid: i64, status: u32, &body: ptr, blen: u64) -> i32
+@extern sa_std_http3_response_status(s: u64, sid: i64, &out: ptr) -> i32
+@extern sa_std_http3_stream_read(s: u64, sid: i64, &buf: ptr, cap: u64, &out_len: ptr, &out_fin: ptr) -> i32
+@const HOST = utf8:"127.0.0.1"
+@const ALPN = utf8:"h3"
+@const GET = utf8:"GET"
+@const PATH = utf8:"/"
+@const FIELD = utf8:":method"
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@main() -> i32:
+L_ENTRY:
+    buf = stack_alloc 256
+    slot = stack_alloc 8
+    slot2 = stack_alloc 8
+    ok = eq 1, 1
+    nullp = 0 as ptr
+    s0 = call @sa_std_quic_supported(&slot)
+    v0 = load slot+0 as u32
+    s1 = call @sa_std_http3_supported(&slot)
+    v1 = load slot+0 as u32
+    s2 = call @sa_std_quic_supported(&nullp)
+    s3 = call @sa_std_quic_capabilities_json(&slot)
+    h3 = load slot+0 as u64
+    p3 = call @sa_std_quic_buffer_data(h3)
+    l3 = call @sa_std_quic_buffer_len(h3)
+    b3 = load p3+0 as u8
+    s4 = call @sa_std_quic_constants_json(&slot)
+    h4 = load slot+0 as u64
+    l4 = call @sa_std_quic_buffer_len(h4)
+    s5 = call @sa_std_http3_constants_json(&slot)
+    h5 = load slot+0 as u64
+    l5 = call @sa_std_quic_buffer_len(h5)
+    s6 = call @sa_std_quic_buffer_free(h5)
+    s7 = call @sa_std_quic_buffer_free(h5)
+    s8 = call @sa_std_quic_endpoint_create(&slot)
+    h8 = load slot+0 as u64
+    s9 = call @sa_std_http3_session_create(&slot)
+    h9 = load slot+0 as u64
+    s10 = call @sa_std_quic_endpoint_create(&nullp)
+    d0 = call @sa_std_quic_endpoint_destroy(0)
+    d1 = call @sa_std_quic_endpoint_destroy(999)
+    d2 = call @sa_std_quic_conn_close(0)
+    d3 = call @sa_std_http3_session_destroy(999)
+    c0 = call @sa_std_quic_client_connect(0, &HOST, 9, 443, &HOST, 9, &nullp, 0, &ALPN, 2, &slot)
+    hc = load slot+0 as u64
+    c1 = call @sa_std_quic_client_connect(0, &HOST, 9, 0, &HOST, 9, &nullp, 0, &ALPN, 2, &slot)
+    c2 = call @sa_std_quic_server_listen(0, 443, &HOST, 9, &HOST, 9)
+    c3 = call @sa_std_quic_server_poll(0, 0)
+    c4 = call @sa_std_quic_conn_poll(0, 0)
+    c5 = call @sa_std_quic_server_accept(0, &slot)
+    c6 = call @sa_std_quic_conn_handshake_completed(0, &slot)
+    c7 = call @sa_std_quic_stream_open(0, &slot)
+    sid7 = load slot+0 as i64
+    c8 = call @sa_std_quic_stream_write(0, 0, &HOST, 9, 1, &slot)
+    w8 = load slot+0 as u64
+    c9 = call @sa_std_quic_stream_read(0, 0, &buf, 64, &slot, &slot2)
+    r9 = load slot+0 as u64
+    c10 = call @sa_std_http3_session_bind(0, 0)
+    c11 = call @sa_std_http3_submit_request(0, &GET, 3, &HOST, 9, &PATH, 1, &nullp, 0, &slot)
+    sid11 = load slot+0 as i64
+    c12 = call @sa_std_http3_server_next_request(0, &slot)
+    c13 = call @sa_std_http3_request_field(0, 0, &FIELD, 7, &buf, 64, &slot)
+    c14 = call @sa_std_http3_submit_response(0, 0, 200, &HOST, 9)
+    c15 = call @sa_std_http3_response_status(0, 0, &slot)
+    c16 = call @sa_std_http3_stream_read(0, 0, &buf, 64, &slot, &slot2)
+    k0 = eq s0, 0
+    ok = and ok, k0
+    k1 = eq v0, 0
+    ok = and ok, k1
+    k2 = eq s1, 0
+    ok = and ok, k2
+    k3 = eq v1, 0
+    ok = and ok, k3
+    k4 = eq s2, -22
+    ok = and ok, k4
+    k5 = eq s3, 0
+    ok = and ok, k5
+    k6 = sgt h3, 0
+    ok = and ok, k6
+    k7 = sgt l3, 50
+    ok = and ok, k7
+    k8 = eq b3, 123
+    ok = and ok, k8
+    k9 = eq s4, 0
+    ok = and ok, k9
+    k10 = sgt l4, 100
+    ok = and ok, k10
+    k11 = eq s5, 0
+    ok = and ok, k11
+    k12 = eq l5, 108
+    ok = and ok, k12
+    k13 = eq s6, 0
+    ok = and ok, k13
+    k14 = eq s7, -22
+    ok = and ok, k14
+    k15 = eq s8, -1
+    ok = and ok, k15
+    k16 = eq h8, 0
+    ok = and ok, k16
+    k17 = eq s9, -1
+    ok = and ok, k17
+    k18 = eq h9, 0
+    ok = and ok, k18
+    k19 = eq s10, -22
+    ok = and ok, k19
+    k20 = eq d0, 0
+    ok = and ok, k20
+    k21 = eq d1, -22
+    ok = and ok, k21
+    k22 = eq d2, 0
+    ok = and ok, k22
+    k23 = eq d3, -22
+    ok = and ok, k23
+    k24 = eq c0, -1
+    ok = and ok, k24
+    k25 = eq hc, 0
+    ok = and ok, k25
+    k26 = eq c1, -22
+    ok = and ok, k26
+    k27 = eq c2, -22
+    ok = and ok, k27
+    k28 = eq c3, -22
+    ok = and ok, k28
+    k29 = eq c4, -22
+    ok = and ok, k29
+    k30 = eq c5, -22
+    ok = and ok, k30
+    k31 = eq c6, -22
+    ok = and ok, k31
+    k32 = eq c7, -22
+    ok = and ok, k32
+    k33 = eq sid7, -1
+    ok = and ok, k33
+    k34 = eq c8, -22
+    ok = and ok, k34
+    k35 = eq w8, 0
+    ok = and ok, k35
+    k36 = eq c9, -22
+    ok = and ok, k36
+    k37 = eq r9, 0
+    ok = and ok, k37
+    k38 = eq c10, -22
+    ok = and ok, k38
+    k39 = eq c11, -22
+    ok = and ok, k39
+    k40 = eq sid11, -1
+    ok = and ok, k40
+    k41 = eq c12, -22
+    ok = and ok, k41
+    k42 = eq c13, -22
+    ok = and ok, k42
+    k43 = eq c14, -22
+    ok = and ok, k43
+    k44 = eq c15, -22
+    ok = and ok, k44
+    k45 = eq c16, -22
+    ok = and ok, k45
+    br ok -> L_OK, L_ERR
+L_OK:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1

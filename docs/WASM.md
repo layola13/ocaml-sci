@@ -1,0 +1,333 @@
+# WASM 后端（xiaohuoche-wasm 分支，单元 1-8）
+
+`sa build-wasm prog.sa -o prog.wasm` 直接把 SA IR 发射为
+WebAssembly 二进制（wasm32 + bulk-memory），不经 LLVM/C/zig cc。
+裁判参照：sci（Zig）`src/emit_wasm/{encoder,sections,opcodes}.zig`
+的 section id / opcode 编号；sci 自身 build-wasm 走 LLVM 或 C
+回退路线，本工程直接发码。
+
+## 值模型
+
+- 每个 SA 寄存器 = 一个 wasm local。整数/ptr/blob 为 i64
+  （地址在访存时 wrap 成 i32，模块保持 wasm32），f32/f64
+  寄存器为 f32/f64 local；比较结果为 i64 的 0/1。
+- 函数结果同此映射：i32/u32 等结果以 i64 返回（JS 侧 BigInt），
+  void 无结果。`@main` 与 `@export` 函数导出，内存导出为 `memory`。
+- `@extern` 从 `env` 模块导入同名函数；指针/i64 跨界为 BigInt。
+  `tools/wasm_run.mjs` 是 Node 宿主：print 家族
+  （sa_print_bytes/sys_print/sa_std_println）、sa_time_unix_*/
+  instant_ns/sleep_*、sa_env_has/set_var/remove_var（interp
+  返回码）、sa_modstate_get/set_u64、sa_math_*（f64）；未提供
+  的 extern 调用时响亮抛错。argv：sys_argc/sys_argv
+  （argv[0]=wasm 路径，`--` 后为程序参数，NUL 结尾）。fs 标量
+  子集：sa_fs_read_file/read_to_string（fallible [status,handle]，
+  interp 错误码 ENOENT=3 等）、read_buffer_data/len/free、
+  sa_fs_write_file。宿主分配（argv/fs 缓冲）grow 内存后把导出
+  的 heap global 推过该区，程序 alloc 不覆盖。fallible 导出返回 [status,payload]，
+  宿主退出码 = status 非零取 status 否则 payload。
+
+## 内存与控制流
+
+- `@const` 字节放在 offset 1024 起的 active data segment
+  （utf8/hex/struct/repeat；vtable 槽存被调函数 index 的 i64）。
+  文本字面量值（`"..."` 操作数）去重 intern 在 @const 之后同一
+  data segment 区，值为其地址（单元 2）。
+- `alloc`/`stack_alloc`：16 字节头块（[size][magic/next] 在用户
+  指针前），地址有序 first-fit free-list 优先回收块，不足时 heap
+  global bump + `memory.grow`（单元 8）：alloc 对过大回收块
+  split（余块 >= 头+16 保持 free），release 与物理相邻的 free
+  邻居 coalesce。`release` provenance 是 must-owning 分析（单元
+  8）：寄存器非参数且每个定义都产生 owned 堆块才回收——heap
+  alloc（stack_alloc 在本后端 heap-backed，照常回收；
+  arena_alloc ownership 已离开到 arena，除外）、assign/try/
+  raw-cast/assume-safe 链、null assign、`^ptr`（Move）call 返回、
+  must-return-owning 的 defined callee（每条 return 给 owning
+  寄存器或 null，call graph 最小不动点，递归本身不证明
+  ownership；含 `ptr!` try 结果）、untracked extern ptr 返回、
+  call_indirect 返回（carried sig 指向 borrowed-return callee
+  时除外）。值逃逸过的寄存器（store 成值、by-value/move/raw
+  传参、transfer；assign/try/raw-cast/borrow alias 传播）release
+  也不发码——ownership 已随逃逸目标走，SA 代码常把 call 返回的
+  handle 存 slot 后 release 寄存器再 load 回来，真回收会 free
+  掉 slot 仍指向的块（962/964 vec 实证）。借用（`&ptr` 返回/
+  borrow/assume-borrow）/内部指针（ptr_add）/load/arena/浮点
+  寄存器 release 不发码；
+  发码的 release 仍校验 heap 范围+头 magic+块 size（对齐、>=16、
+  不越 heap top），重复 release、const 指针、stale alias 均为
+  no-op，不 double-free。
+- fallible 函数多值返回 (i64 status, payload)；fallible 调用
+  结果寄存器带 companion status local，`load r+0`=status、
+  `load r+8`=payload。`try`（`v = ? r`）status 非零时：fallible
+  调用者传播 (status,payload)，普通调用者返回裸 status（asm
+  rax/rdx 约定）。`early_return`：fallible 返回 (1,0)，普通
+  整数返回 1（注：early_return 行形当前 flattener 不接受，
+  既有问题，非 wasm 面）。
+- 标签/跳转是任意 CFG：先试整函数结构化发射（单入口循环头
+  block/loop/br、forward join block、fallthrough，单元 22），
+  成功则无 dispatch；否则单入口循环段成结构化 region unit，
+  其余段走 dispatch loop（pc local + br_table 分发到逐 unit
+  block）兜底，referee 接受的标签图都如实发射。
+- `call_indirect` 经 funcref 表（表 index = 函数 index，
+  定义函数排在导入之后）。
+
+## 已覆盖指令
+
+alloc/stack_alloc/release、try、load/store（各宽度符号/零扩展）、原子
+load/store/cmpxchg/rmw（单线程降级）、fence、borrow/move/release/
+assign/raw_cast/assume_*/transfer、整数与浮点 op 全族（除 v128 与
+ctsel）、ptr_add、jmp/br/br_null、call/call_indirect、return/
+early_return、panic/panic_msg（unreachable）、memcpy/memmove/
+memset（memory.copy/fill）。
+
+## 响亮报错（未覆盖，不静默误编译）
+
+- 非空模板 native 逃逸（空模板为 no-op，与 interp/asm 一致）、
+  va_*、rdtsc、v128/ctsel op；
+- `@sys_exit` 调用（与 sci build-wasm 一致，报 UnsupportedSysExit）。
+
+## 验证
+
+语料普查（tools/wasm_census.py）：rosetta+js 共 1942 程序，interp
+作 oracle 对比 stdout+rc。单元 5 通过 1880（96.8%）；单元 6 补齐
+宿主面（fmt/malloc/fd/npm/ee/hash/task/chan/sync/coop/global/
+compress/multipart，interp stub 语义；table 恒发恒导出供宿主回调
+spawn/coop 入口）后通过 1927（99.2%），host 缺 0、trap 0；
+余 build_fail 8（2 native 响亮+6 预期拒绝）、oracle 超时 4
+（http 301/302）、mismatch 3（2 oracle 自身 panic、1 random 非确定）。
+详见 RESULT-WASM-UNIT5.md / RESULT-WASM-UNIT6.md。单元 7 补
+net/http 宿主面（tools/wasm_net_host.mjs）：真 socket 在 worker
+线程，wasm 主线程 Atomics.wait 同步桥（1ms 轮询，waitAsync 在
+Node 24 worker 不唤醒）；http client/server（含 v2、async 同步
+模型、fetch_bytes、重试包装）、SSE（post/read/poll/turn）、
+websocket client/server（帧编解码、掩码、ping→pong）、
+net tcp/udp/addr parse-format，语义与错误码镜像 interp。
+301/302 对 node 对端 loopback 均 ok，examples/http_loopback_*
+wasm 对 wasm（http+ws+udp bind+addr）双 ok；普查复跑仍
+1927/1942（oracle 对 301/302 仍超时，无回归）。阻塞 op 上限
+默认 120s（WASM_NET_TIMEOUT_MS），interp 无限阻塞处宿主响亮
+失败。http2/3、netx 仍未提供（响亮抛错）。
+详见 RESULT-WASM-UNIT7.md。单元 8 做 call 返回 provenance +
+free-list split/coalesce（见上内存段）：examples/
+release_provenance.sa 精确断言 split 偏移（256 切 32+32+160）、
+coalesce 后整块回归、^ptr/ptr!/call_indirect 返回回收复用、
+borrowed/interior/load stale alias/arena/float release
+no-op、500 轮双块 alloc/release 压力；普查复跑仍 1927/1942。
+详见 RESULT-WASM-UNIT8.md。单元 9 补 sa_std_net 大面（interp
+166 名分五小节逐节推报）：9a misc/addr（错误码/摘要/hostname/
+接口 JSON/解析/addr list/format/reverse/close/last_error）、
+9b tcp 核心（connect/timeout/listen/accept/read/peek/write/
+vectored/poll_wait）、9c tcp opts/clone/raw_fd/send_file
+（opts 存值照 interp、try_clone refcount 别名、raw_fd 无真
+socket、send_file 无 fs 句柄面恒 2）、9d udp 全族+sockopt
+透传+raw_socket（校验照 interp 后权限状态 4）、9e unix
+stream+datagram（datagram 由 worker 内 python3 helper 持
+socket，udp 族函数共表路由）。examples/std_net_*.sa 五例
+wasm 与 interp 双 ok；普查复跑仍 1927/1942，host 缺 0。
+详见 RESULT-WASM-UNIT9.md。单元 10 补 http2/3 + netx：
+10a 恢复 dune（apt ocaml 4.14.1 + dune 3.14.0，clean build
+rc=0）；10b http2 纯面（supported/JSON/settings 打包解包/
+server handshake/probe buffer）；10c http2 h2c client 真连接
+（HPACK Huffman+动态表解码，url/connect 失败返 error-JSON
+句柄 quirk）；10d quic/http3 面（node 无 QUIC 栈，照 interp
+缺库路径 supported=0/构造 -1/坏句柄码，不假造传输）；
+10e netx reactor（accept/http/ws/raw 分类 ticket 队列）。
+examples/http2_misc.sa、http2_client.sa、quic_misc.sa、
+netx_server.sa wasm 与 interp 双 ok。
+详见 RESULT-WASM-UNIT10.md。单元 11 合并 bear 最新头，普查
+差分零差异。单元 12 分诊 mismatch 3：全 oracle 侧（973
+random 53-bit 网格、hashmap/hashset interp Release 无 escape
+分析），修 interp 后普查 1929/1942、mismatch 0。单元 13
+分诊 build_fail 8：117 空模板 native 逃逸 wasm 改 no-op
+（照 interp/asm，非空仍响亮）、6 预期拒绝 demo 普查改
+both-reject 逐字相同错误记 pass；普查 1937/1942、
+build_fail 0，余 oracle_fail 5（301/302×2 oracle 超时 +
+963 并行负载超时抖动）。详见 RESULT-WASM-UNIT13.md。单元 14
+分诊 oracle_fail 5：301/302 是普查无对端双双阻塞，普查改每
+阶段配本地对端（301 echo 服务器、302 POST 客户端，锁串行）；
+963 是 oracle 本身慢（单跑 2.0s），普查改 oracle 超时重试
+一次 3x 时限并记录；普查 **1942/1942 全 pass**，build_fail/
+oracle_fail/mismatch/host 缺/trap 全 0。详见
+RESULT-WASM-UNIT14.md。单元 15 跟随 bear 新头 `0250c53`
+（0663ad7 后 7 笔）干净合并，普查复跑仍 **1942/1942 全
+pass**，逐例差分零移动。详见 RESULT-WASM-UNIT15.md。单元 16 性能/体积对拍
+（tools/wasm_bench.py）：语料抽样 wasm 中位 727B、gzip 中位
+462B；合成计算 wasm 净时间快 interp 50-460x，短程序输在
+node 启动 ~90ms。体积异常根因是无 DCE 且 sa_std 全库
+@export；发射器加 reachability DCE（根 main/Test/Ffi/Gpu/
+vtable 槽，有 main 时 Exported 非根、无 main 库模块保留，
+死函数保索引发 unreachable stub，死导出条目删除）：81_kv_store
+42497→8888B、963 20831→7281B，普查仍 1942/1942。详见
+RESULT-WASM-UNIT16.md。单元 17 extern 导入裁剪：量化抽样未用
+导入 81/344（963 独占 69/75、1724B），布局期按 DCE 可达集过滤
+导入表再赋函数索引（call/vtable/element/export 全走 func_index
+一致重映射）：963 7281→5472B、81 8888→8767B，抽样中位 727B
+不变，普查仍 1942/1942。审计工具 tools/wasm_import_audit.py
+（SA_WASM_AUDIT=1）。详见 RESULT-WASM-UNIT17.md。单元 18 启动
+优化：net 宿主解析占宿主开销过半，wasm_run.mjs 改懒加载
+net/zlib/os + 同步实例化，hello 超 node 空跑开销 25.3→
+5.4-8.4ms，普查仍 1942/1942。详见 RESULT-WASM-UNIT18.md。
+单元 19 wasm 与 js 差分（sunny-js 只读引用）：1942 例 1865
+一致、wasm_wrong 0，非一致全 js 侧（数值宽度/i64 舍入 23、
+宿主面未长 41、响亮拒绝 10）。详见 RESULT-WASM-UNIT19.md。
+单元 20 体积优化（tools/wasm_size_audit.py 量化）：alloc/
+release 内联对 ~605B/对是主项，可达位点 >=2 抽共享
+$alloc/$release helper（单例内联）、scratch locals 按需
+声明、locals 同类型 run 分组、data 段相邻合并、trunc 短
+编码（extend*_s/wrap+extend）：语料抽样总 200655→158374B
+（-21.1%）、中位 727→620B、max 8767→4048B，examples 总
+67580→35828B（-47.0%），普查仍 1942/1942。详见
+RESULT-WASM-UNIT20.md。单元 21 性能优化（tools/wasm_perf.py
+放大合成例 + tools/wasm_perf.mjs 进程内 ABAB 计时）：段尾
+jmp/br 直落下一段免 dispatch、单段无分支函数直行、cmp+br
+与 ptr_add+load/store 段内 peephole 融合。loop20m
+131.5→49.9ms（0.379x）、mem20 144.5→96.7ms（0.669x）、
+alloc500k 9.63→8.96ms、fib28 持平，普查仍 1942/1942。
+详见 RESULT-WASM-UNIT21.md。单元 22 结构化 loop 变换
+（tools/wasm_loop_audit.py 量化：语料抽样循环头 20/20 单入口）：
+整函数结构化试发射 + region unit + dispatch 兜底，回边/
+continue/exit/forward join 全结构化 br。loop20m
+49.2→23.9ms（0.486x）、mem20 95.2→32.3ms（0.339x）、
+alloc500k 8.76→7.48ms（0.853x）、fib28 持平；语料抽样体积
+总 150295→144123B（-4.1%）、中位 595→574B，普查仍
+1942/1942。详见 RESULT-WASM-UNIT22.md。单元 23 assign
+拷贝消除（tools/wasm_copy_audit.py 量化：语料 assign 多为
+立即数、reg 拷贝稀少，热型为循环 acc=acc2/i=i2）：发射前
+IR 改写，生产者相邻单用拷贝（中间可隔无关 release、非
+owning dst 的 release）重命名生产者 dst 并删拷贝，自拷贝/
+死拷贝删除；borrow/assume_borrow/try 不作拷贝消费者以保
+provenance/status 语义。合成例体积 -8/-8/-12B、examples
+总 -24B、语料抽样不变；perf 进程内 ABAB 与 A/A 噪声内持平
+（V8 已合并 get/set），普查仍 1942/1942。详见
+RESULT-WASM-UNIT23.md。单元 24 与 js 差分复跑（sunny-js
+aefe310e）：一致 1865→1898（js 宿主面长齐 +33），js_wrong
+23 逐例未变，wasm_wrong 仍 0，普查仍 1942/1942。详见
+RESULT-WASM-UNIT24.md。单元 25 宿主启动再优化：复测宿主
+开销仅 ~1.6ms，wasm_run.mjs 自身 parse 0.75ms 占半；unit6
+宿主面（fmt/chan/sync/multipart 等 ~20KB）拆
+tools/wasm_host_ext.mjs 与 net 宿主同法懒加载（名字前缀
+路由、另一文件兜底），核心 30354→10638B、parse
+0.75→0.26ms，hello ABAB -0.8ms；census/diff/bench spawn
+带 NODE_COMPILE_CACHE 再 -1.0ms。普查仍 1942/1942。详见
+RESULT-WASM-UNIT25.md。单元 26 体积再优化：审计扩
+导入/导出名、type 使用、opcode/模式普查。无可达
+call_indirect/vtable/宿主回调导入的模块省 table+element
+段与 "table" 导出（209/243）；非负 load/store offset
+折入 memarg；函数体 peephole set+get->tee、const0+eq->eqz。
+语料抽样总 144123→129974B（-9.8%）、中位 574→519B，
+examples 总 34874→32868B（-5.8%），普查仍 1942/1942。
+详见 RESULT-WASM-UNIT26.md。单元 27 性能再优化
+（tools/wasm_perf_audit.py 量化：alloc 98% const-size、
+单用 producer 1545、alloc/release ~5.8ns/对为最大单项）：
+const-size alloc normalize 编译期折叠；alloc 精确适配
+表头快路径与 release 空表快路径（验证链不变）；
+单用 producer 栈转发直发 consumer 操作数槽（owning/
+fallible/status dst 排除，不可 trap 者可跨无关 release，
+cmp-br 融合亦跨 release）；dead 纯 producer 消除。
+进程内 ABAB 中位15 累计：fib28 4.10→1.79ms（0.436x）、
+alloc500k 2.88→1.82ms（0.631x）、loop20m/mem20 持平，
+普查仍 1942/1942。详见 RESULT-WASM-UNIT27.md。单元 28
+体积再优化：审计扩未用/set-only local 与 const/模式
+普查。死 defined 函数彻底删除（索引经 func_index
+重映射，unit16 的 4B 桩取消）；函数体后处理 local
+压缩（未引用删声明重编号、set-only 改 drop、get-only
+改 const 0，含 pc/aux scratch）；heap magic 缩至
+32 位（每 alloc/release 站 -5B）。语料抽样总
+134633→130612B（-3.0%）、中位 531→514B，examples
+总 30867→30515B，普查仍 1942/1942。export/import
+名缩短（约 3200B）属宿主契约变更，未做待裁。详见
+RESULT-WASM-UNIT28.md。单元 29 启动再优化：复测宿主
+开销 ~2.6ms、net 首 import 6.85ms 为剩余主项；http2
+纯面+quic/http3 缺库面逐字拆 tools/wasm_host_pure.mjs
+懒加载（probe 句柄状态 core 持有保跨面读回，
+packSettings 经 core 懒传 net client），http2_misc
+ABAB 99.2→85.1/86.8ms。普查仍 1942/1942。详见
+RESULT-WASM-UNIT29.md。单元 30 性能再优化：fallthrough
+if{br} 折 br_if（语料 353 处，perf 持平、体积 -6~-9B/模块）；
+链式栈转发（ptr_add→load→op、call→add，consumer dst 单用
+递归转发，no-op release 可被 trap producer 跳过，后段 gap
+只跳 no-op release 防提前释放）；release 堆顶回退定价为负
+（alloc500k 1.142x）已回退。ABAB fib28 0.952x、其余持平，
+普查仍 1942/1942。详见 RESULT-WASM-UNIT30.md。单元 31
+体积再优化：函数体后处理加 terminator 后死码消除
+（显式 return 后默认返回值尾巴整删，语料 -1115B）、
+恒等 const-op 整删（x+0 等）、extend;i64.eqz 折
+i32.eqz、pure producer;drop 整删，peephole 改不动点
+迭代。语料抽样总 128820→127392B（-1.1%）、中位
+509→503B，examples 总 30411→30221B，普查仍
+1942/1942。审计模式计数全归零；剩余为契约项
+（export/import 名缩短待裁、memory64 去 wrap）。
+详见 RESULT-WASM-UNIT31.md。单元 32 启动再优化：
+分段复测 node 空 83.3ms、hello 86.3ms（宿主 +3.0）、
+http2_misc 91.4、quic_misc 88.9；新定位 net 首 rpc 的
+worker 桥启动 93-120ms（空 worker 地板 70-93ms，isolate
+启动本身，缩源码无用）。桥逐字拆
+tools/wasm_net_bridge.mjs，core 按 Module.imports 含
+net 名（pure-only 不算）在 instantiate 前 startBridge，
+启动与 main 首 rpc 前执行重叠；net host parse 仍懒加载，
+worker unref 不挡退出，WASM_NET_EAGER=0 回懒启动。
+ABAB sleep60+listen 264.6→188.7ms、立即 listen
+203.6→187.4、std_net_tcp 233.9→217.4、hello 不变。
+普查仍 1942/1942。详见 RESULT-WASM-UNIT32.md。单元 33
+性能再优化：复测基线时发现 unit31 peephole 解码器把
+memory.fill(fc11) 读成双操作数，错位后死码过滤删函数体
+剩余部分（mem20/loop_mem rc=0 无输出，普查语料无 memset
+未暴露），已修 fc 子码元数与转发 memmove 误发
+table.init，加回归钉。分支条件取反（整数 cmp 取反
+opcode、br/br_null 省 eqz，float 因 NaN 保留）+ eqz 对
+消去；alloc dst=0 后移、release 删冗余 size 回写与独立
+零检查（范围检查蕴含）。ABAB 累计 fib28 0.964x、
+alloc500k 0.967x、loop/mem 持平；loop 旋转定价 1.003x
+不实施。普查仍 1942/1942，test_wasm 68/68。
+详见 RESULT-WASM-UNIT33.md。单元 34 体积再优化：
+peephole 删 return 紧贴函数 end（477 站）与 br 0 紧贴
+block/if end（构造栈判 loop 回边保留，248 站不动），
+const;const;binop/cmp 折叠（28 站，无 div/rem）；heap
+magic 0x5a17f00d（sleb 5B）换 -8191（sleb 2B），每
+alloc/release 站 -3B（tag 区分度下降已披露：header 字
+恰为 -8191 且 size 亦过校验的 stale/interior release
+会漏过，与任何固定 tag 同类；free 覆盖 link 永不等于
+它，双重释放仍必抓）。语料抽样 125040→123216B
+（-1.5%）、中位 490→483B，examples -0.7%。普查仍
+1942/1942，test_wasm 69/69。详见 RESULT-WASM-UNIT34.md。
+单元 35 启动再优化：分段复测 node 空 85.4ms、hello
+85.1（宿主噪声内 0-3ms）、http2_misc 90.3、quic_misc
+90.6；eager A/B 发现误触发——sa_std_println 是 core 名
+却命中 net 名模式，只导入 core 名的程序白付 worker
+启动+退出 ~15ms（host_text 100.1 vs eager0 85.1）。
+eager 判定排除 core envTarget 名后 host_text 84.2ms，
+真 net 路径收益保留（std_net_misc 173.7 vs eager0
+192.0、tcp 216.1 vs 225.0）。地板仍是 node 本身
+~83-85ms；剩余最大宿主片是 net 首 import parse
+3.59ms/152KB。普查仍 1942/1942，test_wasm 69/69。
+详见 RESULT-WASM-UNIT35.md。单元 36 性能再优化：
+审计扩 rel_fresh/call 形状计数（语料 rel_fresh 55/202、
+call_leaf_small 157/278）；leaf 内联定价持平（V8 已
+内联）不实施。fresh-release 快路径：owning、每 def 皆
+非 arena Alloc、单 release 站、同段 alloc 在前、无别名/
+逃逸使用的寄存器，free-list 空时跳过 range/magic/size
+校验直链 head，非空回落全校验（double-release/coalesce
+行为不变）；alloc exact-fit 改 br_if slow-block、folded
+size 比较用立即数不预置 tmp。alloc500k ABAB 0.754x，
+其余合成例持平；fresh inline 每站约 +26B 已披露。
+validated release 校验合并定价反慢 1.07x 不实施。
+普查仍 1942/1942，test_wasm 70/70。
+详见 RESULT-WASM-UNIT36.md。单元 37 体积再优化：
+审计扩 fresh 站分布/magic 体/const0-set 可删性/data
+间隙。peephole 删 const 0; local.set/tee（非 param、
+无先行引用、不在 loop 内，locals 零初始化；287 站，
+含 alloc/release helper prev 初始化）；data 按 kind
+对齐打包（vtable/struct 保持 8，byte const 与 text
+align 1，aligned 排前、段表按地址排序，全模块单
+segment 零间隙）；alloc slow path 删 dst=0 初始化，
+bump 条件改测 cur。语料抽样 124540→122229B
+（-1.9%）、中位 483→469B，examples -1.5%。普查仍
+1942/1942，test_wasm 71/71。详见 RESULT-WASM-UNIT37.md。
+
+```bash
+dune build -j 2
+./_build/default/test/test_wasm.exe          # 结构测试 71 项
+for e in hello fib vtable loop_mem host_text try_release argv_fs release_provenance; do
+  ./_build/default/bin/main.exe build-wasm examples/$e.sa -o /tmp/$e.wasm
+  node tools/wasm_run.mjs /tmp/$e.wasm       # 均输出 ok/hello 且 rc=0
+done
+```

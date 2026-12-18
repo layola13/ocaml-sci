@@ -1,0 +1,216 @@
+// sa_std_http2 pure surface probe (wasm unit 10b)
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_std_http2_supported(&out: ptr) -> i32
+@extern sa_std_http2_status_json(&out: ptr) -> i32
+@extern sa_std_http2_constants_json(&out: ptr) -> i32
+@extern sa_std_http2_get_default_settings_json(&out: ptr) -> i32
+@extern sa_std_http2_sensitive_headers(&out: ptr) -> i32
+@extern sa_std_http2_nghttp2_version_json(&out: ptr) -> i32
+@extern sa_std_http2_buffer_data(h: u64) -> ptr
+@extern sa_std_http2_buffer_len(h: u64) -> u64
+@extern sa_std_http2_buffer_free(h: u64) -> i32
+@extern sa_std_http2_get_packed_settings(&json: ptr, len: u64, &out: ptr) -> i32
+@extern sa_std_http2_get_unpacked_settings_json(&buf: ptr, len: u64, &out: ptr) -> i32
+@extern sa_std_http2_perform_server_handshake(&inp: ptr, ilen: u64, &set: ptr, slen: u64, &out_bytes: ptr, &out_json: ptr) -> i32
+@const SET_JSON = utf8:"{\"initialWindowSize\":1024,\"enablePush\":false,\"customSettings\":{\"99\":7}}"
+@const SRV_JSON = utf8:"{\"maxFrameSize\":16384}"
+@const BAD_JSON = utf8:"{\"maxFrameSize\":100}"
+@const PREFACE = utf8:"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@main() -> i32:
+L_ENTRY:
+    buf = stack_alloc 256
+    slot = stack_alloc 8
+    slot2 = stack_alloc 8
+    ok = eq 1, 1
+    nullp = 0 as ptr
+    s0 = call @sa_std_http2_supported(&slot)
+    v0 = load slot+0 as u32
+    s1 = call @sa_std_http2_supported(&nullp)
+    s2 = call @sa_std_http2_status_json(&slot)
+    h2 = load slot+0 as u64
+    p2 = call @sa_std_http2_buffer_data(h2)
+    l2 = call @sa_std_http2_buffer_len(h2)
+    b2 = load p2+0 as u8
+    b2b = load p2+11 as u8
+    s3 = call @sa_std_http2_buffer_free(h2)
+    s4 = call @sa_std_http2_buffer_free(h2)
+    s5 = call @sa_std_http2_buffer_free(0)
+    l5 = call @sa_std_http2_buffer_len(h2)
+    p5 = call @sa_std_http2_buffer_data(999999)
+    s6 = call @sa_std_http2_get_default_settings_json(&slot)
+    h6 = load slot+0 as u64
+    l6 = call @sa_std_http2_buffer_len(h6)
+    s7 = call @sa_std_http2_sensitive_headers(&slot)
+    h7 = load slot+0 as u64
+    l7 = call @sa_std_http2_buffer_len(h7)
+    s8 = call @sa_std_http2_constants_json(&slot)
+    h8 = load slot+0 as u64
+    l8 = call @sa_std_http2_buffer_len(h8)
+    s9 = call @sa_std_http2_nghttp2_version_json(&slot)
+    h9 = load slot+0 as u64
+    s10 = call @sa_std_http2_nghttp2_version_json(&nullp)
+    s11 = call @sa_std_http2_get_packed_settings(&SET_JSON, 71, &slot)
+    hp = load slot+0 as u64
+    lp = call @sa_std_http2_buffer_len(hp)
+    pp = call @sa_std_http2_buffer_data(hp)
+    pb0 = load pp+0 as u8
+    pb1 = load pp+1 as u8
+    pb5 = load pp+5 as u8
+    pb7 = load pp+7 as u8
+    pb11 = load pp+11 as u8
+    pb13 = load pp+13 as u8
+    s12 = call @sa_std_http2_get_packed_settings(&BAD_JSON, 20, &slot)
+    s13 = call @sa_std_http2_get_packed_settings(&nullp, 0, &slot)
+    s14 = call @sa_std_http2_get_unpacked_settings_json(&pp, 18, &slot)
+    hu = load slot+0 as u64
+    lu = call @sa_std_http2_buffer_len(hu)
+    pu = call @sa_std_http2_buffer_data(hu)
+    ub0 = load pu+0 as u8
+    ub1 = load pu+1 as u8
+    s15 = call @sa_std_http2_get_unpacked_settings_json(&nullp, 0, &slot)
+    s16 = call @sa_std_http2_get_unpacked_settings_json(&pp, 7, &slot)
+    memcpy buf, &PREFACE, 24
+    store buf+24, 0 as u8
+    store buf+25, 0 as u8
+    store buf+26, 18 as u8
+    store buf+27, 4 as u8
+    store buf+28, 0 as u8
+    store buf+29, 0 as u8
+    store buf+30, 0 as u8
+    store buf+31, 0 as u8
+    store buf+32, 0 as u8
+    dst = ptr_add buf, 33
+    memcpy dst, pp, 18
+    s17 = call @sa_std_http2_perform_server_handshake(&buf, 51, &SRV_JSON, 22, &slot, &slot2)
+    hb = load slot+0 as u64
+    hj = load slot2+0 as u64
+    lb = call @sa_std_http2_buffer_len(hb)
+    lj = call @sa_std_http2_buffer_len(hj)
+    pb = call @sa_std_http2_buffer_data(hb)
+    ob2 = load pb+2 as u8
+    ob3 = load pb+3 as u8
+    ob5 = load pb+10 as u8
+    ob9 = load pb+9 as u8
+    ob14 = load pb+13 as u8
+    ob15 = load pb+15 as u8
+    ob19 = load pb+18 as u8
+    ob23 = load pb+23 as u8
+    pj = call @sa_std_http2_buffer_data(hj)
+    jb0 = load pj+0 as u8
+    s18 = call @sa_std_http2_perform_server_handshake(&buf, 20, &SRV_JSON, 22, &slot, &slot2)
+    s19 = call @sa_std_http2_perform_server_handshake(&buf, 51, &BAD_JSON, 20, &slot, &slot2)
+    k0 = eq s0, 0
+    ok = and ok, k0
+    k1 = eq v0, 1
+    ok = and ok, k1
+    k2 = eq s1, -22
+    ok = and ok, k2
+    k3 = eq s2, 0
+    ok = and ok, k3
+    k4 = sgt h2, 0
+    ok = and ok, k4
+    k5 = eq l2, 260
+    ok = and ok, k5
+    k6 = eq b2, 123
+    ok = and ok, k6
+    k7 = eq b2b, 104
+    ok = and ok, k7
+    k8 = eq s3, 0
+    ok = and ok, k8
+    k9 = eq s4, -22
+    ok = and ok, k9
+    k10 = eq s5, 0
+    ok = and ok, k10
+    k11 = eq l5, 0
+    ok = and ok, k11
+    k12 = eq p5, 0
+    ok = and ok, k12
+    k13 = eq s6, 0
+    ok = and ok, k13
+    k14 = eq l6, 201
+    ok = and ok, k14
+    k15 = eq s7, 0
+    ok = and ok, k15
+    k16 = eq l7, 88
+    ok = and ok, k16
+    k17 = eq s8, 0
+    ok = and ok, k17
+    k18 = sgt l8, 100
+    ok = and ok, k18
+    k19 = eq s9, -22
+    ok = and ok, k19
+    k20 = eq h9, 0
+    ok = and ok, k20
+    k21 = eq s10, -22
+    ok = and ok, k21
+    k22 = eq s11, 0
+    ok = and ok, k22
+    k23 = eq lp, 18
+    ok = and ok, k23
+    k24 = eq pb0, 0
+    ok = and ok, k24
+    k25 = eq pb1, 99
+    ok = and ok, k25
+    k26 = eq pb5, 7
+    ok = and ok, k26
+    k27 = eq pb7, 4
+    ok = and ok, k27
+    k28 = eq pb11, 0
+    ok = and ok, k28
+    k29 = eq pb13, 2
+    ok = and ok, k29
+    k30 = eq s12, -22
+    ok = and ok, k30
+    k31 = eq s13, -22
+    ok = and ok, k31
+    k32 = eq s14, 0
+    ok = and ok, k32
+    k33 = eq lu, 71
+    ok = and ok, k33
+    k34 = eq ub0, 123
+    ok = and ok, k34
+    k35 = eq ub1, 34
+    ok = and ok, k35
+    k36 = eq s15, -22
+    ok = and ok, k36
+    k37 = eq s16, -22
+    ok = and ok, k37
+    k38 = eq s17, 0
+    ok = and ok, k38
+    k39 = eq lb, 24
+    ok = and ok, k39
+    k40 = eq lj, 210
+    ok = and ok, k40
+    k41 = eq ob2, 6
+    ok = and ok, k41
+    k42 = eq ob3, 4
+    ok = and ok, k42
+    k43 = eq ob5, 5
+    ok = and ok, k43
+    k44 = eq ob9, 0
+    ok = and ok, k44
+    k45 = eq ob14, 64
+    ok = and ok, k45
+    k46 = eq ob15, 0
+    ok = and ok, k46
+    k47 = eq ob19, 4
+    ok = and ok, k47
+    k48 = eq ob23, 0
+    ok = and ok, k48
+    k49 = eq jb0, 123
+    ok = and ok, k49
+    k50 = eq s18, -22
+    ok = and ok, k50
+    k51 = eq s19, -22
+    ok = and ok, k51
+    br ok -> L_OK, L_ERR
+L_OK:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
