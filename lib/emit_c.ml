@@ -9528,6 +9528,9 @@ static SA_UNUSED int32_t sa_cx_probe_unpacked(void *buf, uint64_t blen,
   let io_time_present =
     List.exists (fun s -> List.mem s.fname io_time_externs) externs
   in
+  let parse_iso_present =
+    List.exists (fun s -> s.fname = "sa_time_parse_iso") externs
+  in
   let js_present =
     List.exists (fun s -> List.mem s.fname js_externs) externs
   in
@@ -24807,7 +24810,7 @@ static SA_UNUSED void sa_cx_mem_copy(void *dst, void *src,
 |};
   if (fs_present || proc_present || net_present
       || http_server_present || http_client_present
-      || term_present)
+      || term_present || parse_iso_present)
      && not io_time_present then emit {|
 /* std last-error state shared with the io+time block:
    emitted here when that block is absent so fs/proc/net
@@ -37113,9 +37116,12 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
       | "sa_time_iso_from_unix_ms" when n >= 1 ->
           Some ([], Printf.sprintf "sa_cx_time_iso_handle(%s)" (int_p 0))
       | "sa_time_parse_iso" when n >= 3 ->
+          (* interpreter finish_std: every arm writes the std
+             last-error state (resweep3 bogus_src) *)
           Some
             ( [],
-              Printf.sprintf "sa_cx_time_parse_iso(%s, %s, %s)"
+              Printf.sprintf
+                "sa_cx_finish_std(sa_cx_time_parse_iso(%s, %s, %s))"
                 (ptr_p 0) (int_p 1) (ptr_p 2) )
       | "sa_time_format_utc" when n >= 2 ->
           Some
@@ -40907,10 +40913,13 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
           Some ([], Printf.sprintf "sa_cx_hs_ws_read(%s, %s, %s, %s, %s, 1)"
                 (int_p 0) (int_p 1) (ptr_p 2)
                 (ptr_p 3) (ptr_p 4) )
-      | "sa_http_server_websocket_write" when n >= 5 ->
-          Some ([], Printf.sprintf "sa_cx_hs_ws_write(%s, %s, %s, %s, %s, 0)"
-                (int_p 0) (int_p 1) (ptr_p 2)
-                (int_p 3) (ptr_p 4) )
+      | "sa_http_server_websocket_write" when n >= 4 ->
+          (* v1 form is 4-arg; v2 adds out_written (resweep3) *)
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_hs_ws_write(%s, %s, %s, %s, %s, 0)"
+                (int_p 0) (int_p 1) (ptr_p 2) (int_p 3)
+                (if n >= 5 then ptr_p 4 else "0") )
       | "sa_http_server_websocket_write_v2" when n >= 5 ->
           Some ([], Printf.sprintf "sa_cx_hs_ws_write(%s, %s, %s, %s, %s, 1)"
                 (int_p 0) (int_p 1) (ptr_p 2)
@@ -41952,7 +41961,7 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
        else [])
     @ (if (fs_present || proc_present || net_present
            || http_server_present || http_client_present
-           || term_present)
+           || term_present || parse_iso_present)
           && not io_time_present then
          [ "sa_cx_std_last_error"; "sa_cx_finish_std" ]
        else [])
