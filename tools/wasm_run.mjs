@@ -125,6 +125,27 @@ const envXdgHome = (key, subdir) => {
                                       : home + "/" + subdir);
 };
 const envXdgDirs = (key, dflt) => fmtHandle(process.env[key] || dflt);
+// unit 74c: interp json_escape_str, byte-wise over the
+// UTF-8 encoding (control bytes -> \u00xx lowercase hex)
+const jsonEscapeStr = (s) => {
+  let out = '"';
+  for (const b of Buffer.from(s, "utf8")) {
+    if (b === 0x22) out += '\\"';
+    else if (b === 0x5c) out += "\\\\";
+    else if (b === 0x0a) out += "\\n";
+    else if (b === 0x0d) out += "\\r";
+    else if (b === 0x09) out += "\\t";
+    else if (b < 0x20) out += "\\u" + b.toString(16).padStart(4, "0");
+    else out += String.fromCharCode(b);
+  }
+  return out + '"';
+};
+const envCmdlineArgs = () => {
+  let raw = "";
+  try { raw = FS().readFileSync("/proc/self/cmdline", "utf8"); }
+  catch { raw = ""; }
+  return raw.split("\0").filter((x) => x !== "");
+};
 const envTarget = {
     sa_print_bytes(ptr, len) { process.stdout.write(memBytes(ptr, len)); },
     // unit 39: sys_exit mirrors interp Exit_exn(code); unwind via a
@@ -206,6 +227,18 @@ const envTarget = {
     sa_env_set_current_dir(ptr, len) {
       const path = Number(len) <= 0 ? "" : memStr(ptr, len);
       try { process.chdir(path); return 0n; } catch { return 3n; }
+    },
+    // env argc/args_json (unit 74c; interp reads
+    // /proc/self/cmdline, splits NUL, drops empties).
+    // Host reads its own cmdline the same way: argv names
+    // the host image (node+wasm_run.mjs+prog.wasm here,
+    // interp binary+run+file under interp), same shape,
+    // different text by construction. JSON escaping
+    // mirrors interp json_escape_str byte-wise.
+    sa_env_argc() { return BigInt(envCmdlineArgs().length); },
+    sa_env_args_json() {
+      return fmtHandle("[" + envCmdlineArgs()
+        .map(jsonEscapeStr).join(",") + "]");
     },
     // env_xdg family (unit 59b; interp env_xdg_home/env_xdg_dirs):
     // result is an fmt handle (fmt_buffer_data/len/free read it,

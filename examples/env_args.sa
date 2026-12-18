@@ -1,0 +1,125 @@
+// env argc/args_json (unit 74c): both read
+// /proc/self/cmdline; argv text names the host image
+// (interp binary vs node), so only shape is checked:
+// argc>=3, JSON array of quoted strings.
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_env_set_var(&key: ptr, klen: u64, &val: ptr, vlen: u64) -> i32
+@extern sa_env_remove_var(&key: ptr, klen: u64) -> i32
+@extern sa_fmt_buffer_data(h: u64) -> ptr
+@extern sa_fmt_buffer_len(h: u64) -> u64
+@extern sa_fmt_buffer_free(h: u64) -> i32
+@extern sa_env_argc() -> u64
+@extern sa_env_args_json() -> u64
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = ne v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@str_eq(p: ptr, n: i64, q: ptr, m: i64) -> i64:
+L_E:
+    same = eq n, m
+    br same -> L_INIT, L_NO
+L_NO:
+    !same
+    !p
+    !n
+    !q
+    !m
+    return 0
+L_INIT:
+    !same
+    i = 0
+    jmp L_LOOP
+L_LOOP:
+    done = sge i, n
+    br done -> L_YES, L_BODY
+L_BODY:
+    !done
+    pi = ptr_add p, i
+    qi = ptr_add q, i
+    a = load pi+0 as u8
+    b = load qi+0 as u8
+    !pi
+    !qi
+    eqab = eq a, b
+    !a
+    !b
+    br eqab -> L_NEXT, L_BAD
+L_NEXT:
+    !eqab
+    i2 = add i, 1
+    !i
+    i = i2
+    jmp L_LOOP
+L_BAD:
+    !eqab
+    !i
+    !p
+    !n
+    !q
+    !m
+    return 0
+L_YES:
+    !done
+    !i
+    !p
+    !n
+    !q
+    !m
+    return 1
+@main() -> i32:
+L_ENTRY:
+    cnt = 0
+    r = call @sa_env_argc()
+    c = sge r, 3
+    cnt = add cnt, c
+    h = call @sa_env_args_json()
+    c = sgt h, 0
+    cnt = add cnt, c
+    n = call @sa_fmt_buffer_len(h)
+    c = sgt n, 2
+    cnt = add cnt, c
+    bp = call @sa_fmt_buffer_data(h)
+    b = load bp+0 as u8
+    r = b
+    c = call @chk(r, 91)
+    cnt = add cnt, c
+    b = load bp+1 as u8
+    r = b
+    c = call @chk(r, 34)
+    cnt = add cnt, c
+    lp = ptr_add bp, n
+    lp2 = ptr_add lp, -1
+    b = load lp2+0 as u8
+    r = b
+    c = call @chk(r, 93)
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_free(h)
+    r = r
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    done = eq cnt, 7
+    br done -> L_OK, L_ERR
+L_OK:
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
