@@ -412,6 +412,17 @@ verifyTls 校验（系统根+全局 CA）。ws_frame 39
 双路字节等。缺口 578→561。普查仍 1942/1942，
 test_wasm 76/76。详见 RESULT-WASM-UNIT45.md。
 
+单元 46 完整度续：sa_std_tui 族 15 名全清。
+会话/单元格/diff 渲染/feed + enter/leave/flush/
+poll_event 全入 pure 宿主（PURE_NAME 路由扩 tui_），
+字节级镜像 interp lib/tui.ml（render ESC[y;xH +
+SGR 真彩、cap 不足回 9 不提交、written 含拒 cp、
+feed 帽 4096 回 5、enter 非 tty 回 8、poll 解析
+CSI/SS3/Alt/SGR 鼠标、超时 kind0/EOF kind4）。
+tui 51 检查、tui_event 180 检查双路字节等。
+缺口 561→546。普查仍 1942/1942，
+test_wasm 76/76。详见 RESULT-WASM-UNIT46.md。
+
 ```bash
 dune build -j 2
 ./_build/default/test/test_wasm.exe          # 结构测试 76 项
