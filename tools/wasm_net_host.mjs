@@ -11,7 +11,7 @@
 // Blocking ops are capped (default 120 s, WASM_NET_TIMEOUT_MS) where
 // interp would block forever; on cap the bridge is torn down and
 // the op fails loud instead of hanging the host.
-import { createHash, randomBytes, X509Certificate } from "node:crypto";
+import { createHash, createHmac, pbkdf2Sync, randomBytes, X509Certificate } from "node:crypto";
 import { existsSync, readSync } from "node:fs";
 import { hostname, networkInterfaces } from "node:os";
 import { createSecureContext } from "node:tls";
@@ -6051,6 +6051,542 @@ export function makeNetEnv(H) {
       if (id === undefined) return 2n;
       sshServerSessions.delete(Number(h));
       rpc({ op: "ssh_server_close", id });
+      return 0n;
+    },
+  });
+  // ---- unit 54: sa_pg family (PostgreSQL wire v3 client) ----
+  // Semantics mirror interp pg dispatch: status 0 ok, 1 invalid,
+  // 2 unknown handle, 3 no result/no error/null cell, 6 io (exec/
+  // execute), 7 protocol/dead (connect/prepare io too), 8
+  // unsupported (ssl_mode!=0, auth method), 9 copy-out cap,
+  // 12 server ErrorResponse (recorded on the conn). Failed
+  // connect registers no handle (out stays 0). Real TCP rides
+  // the bridge worker stream ops; interp SO_RCVTIMEO/SNDTIMEO
+  // (timeout_ms, 0 -> 10000) becomes a per-read cap, and the
+  // connect rpc is capped the same (interp connect blocks).
+  const pgConns = new Map();   // h -> conn
+  const pgStmts = new Map();   // h -> stmt (54b)
+  const PG_PROTO = { pg: "proto" };
+  const PG_SERVER = { pg: "server" };
+  const PG_IO = { pg: "io" };
+  const pgInt = (v) => Number(BigInt.asIntN(63, v));
+  const pgSlice = (ptr, len) => {
+    const n = pgInt(len);
+    if (n < 0 || (n > 0 && ptr === 0n)) return null;
+    return memBytes(ptr, n);
+  };
+  const pgCopyOut = (text, out, cap, lenPtr) => {
+    if (lenPtr !== 0n) storeU64(lenPtr, BigInt(text.length));
+    if (text.length > pgInt(cap)) return 9n;
+    if (text.length === 0) return 0n;
+    if (out === 0n) return 1n;
+    H.writeMem(out, text);
+    return 0n;
+  };
+  const pgReadExact = (c, n) => {
+    const r = readerOf(c.id);
+    while (r.buf.length < n) {
+      let more;
+      try { more = readMore(c.id, c.timeoutMs); } catch { throw PG_IO; }
+      if (!more) throw PG_IO;
+    }
+    const out = r.buf.subarray(0, n);
+    r.buf = r.buf.subarray(n);
+    return out;
+  };
+  const pgSend = (c, kind, body) => {
+    const head = Buffer.alloc(kind ? 5 : 4);
+    let off = 0;
+    if (kind) head[off++] = kind.charCodeAt(0);
+    head.writeUInt32BE(body.length + 4, off);
+    try {
+      streamWriteAll(c.id, head);
+      if (body.length) streamWriteAll(c.id, body);
+    } catch { throw PG_IO; }
+  };
+  const pgReadMsg = (c) => {
+    const head = pgReadExact(c, 5);
+    const len = head.readInt32BE(1);
+    if (len < 4 || len > (1 << 30)) { c.dead = true; throw PG_PROTO; }
+    return [String.fromCharCode(head[0]), pgReadExact(c, len - 4)];
+  };
+  const pgCstrAt = (s, i) => {
+    const j = s.indexOf(0, i);
+    if (j < 0) throw PG_PROTO;
+    return [s.subarray(i, j), j + 1];
+  };
+  const pgParseError = (body) => {
+    let sev = Buffer.alloc(0), code = Buffer.alloc(0),
+        msg = Buffer.alloc(0), det = Buffer.alloc(0);
+    let i = 0;
+    try {
+      while (i < body.length && body[i] !== 0) {
+        const kind = String.fromCharCode(body[i]);
+        const [v, ni] = pgCstrAt(body, i + 1);
+        i = ni;
+        if (kind === "S") { if (sev.length === 0) sev = v; }
+        else if (kind === "V") sev = v;
+        else if (kind === "C") code = v;
+        else if (kind === "M") msg = v;
+        else if (kind === "D") det = v;
+      }
+    } catch (e) { if (e !== PG_PROTO) throw e; }
+    return { sev, code, msg, det };
+  };
+  const pgParamStatus = (c, body) => {
+    try {
+      const [name, i] = pgCstrAt(body, 0);
+      const [value] = pgCstrAt(body, i);
+      if (name.toString("latin1") === "server_version")
+        c.version = value;
+    } catch (e) { if (e !== PG_PROTO) throw e; }
+  };
+  // Drain until ReadyForQuery; 0, or 12 on ErrorResponse.
+  const pgDrain = (c, collect) => {
+    let sawError = false;
+    for (;;) {
+      const [kind, body] = pgReadMsg(c);
+      switch (kind) {
+        case "Z":
+          if (body.length === 1) c.txn = String.fromCharCode(body[0]);
+          return sawError ? 12 : 0;
+        case "T":
+          if (collect) {
+            if (body.length < 2) throw PG_PROTO;
+            const count = body.readUInt16BE(0);
+            let i = 2;
+            const fields = [];
+            for (let k = 0; k < count; k++) {
+              const [name, ni] = pgCstrAt(body, i);
+              i = ni;
+              if (i + 18 > body.length) throw PG_PROTO;
+              fields.push([name, body.readInt32BE(i + 6)]);
+              i += 18;
+            }
+            c.fields = fields; c.rows = []; c.tag = Buffer.alloc(0);
+            c.hasResult = true;
+          }
+          break;
+        case "D":
+          if (collect) {
+            if (body.length < 2) throw PG_PROTO;
+            const count = body.readUInt16BE(0);
+            let i = 2;
+            const row = [];
+            for (let k = 0; k < count; k++) {
+              if (i + 4 > body.length) throw PG_PROTO;
+              const len = body.readInt32BE(i);
+              i += 4;
+              if (len === -1) row.push(null);
+              else if (len < 0 || i + len > body.length)
+                throw PG_PROTO;
+              else { row.push(body.subarray(i, i + len)); i += len; }
+            }
+            c.rows.push(row);
+          }
+          break;
+        case "C":
+          if (collect) {
+            c.tag = body.length > 0 && body[body.length - 1] === 0
+              ? body.subarray(0, body.length - 1) : body;
+            c.hasResult = true;
+          }
+          break;
+        case "E":
+          c.err = pgParseError(body); sawError = true; break;
+        case "I":
+          if (collect) {
+            c.fields = []; c.rows = []; c.tag = Buffer.alloc(0);
+            c.hasResult = true;
+          }
+          break;
+        case "n": case "t": case "1": case "2": case "s":
+        case "N": case "A": case "K":
+          break;
+        case "S": pgParamStatus(c, body); break;
+        default: c.dead = true; throw PG_PROTO;
+      }
+    }
+  };
+  const pgConnOf = (h) => pgConns.get(Number(h));
+  const pgResultConn = (h) => {
+    const c = pgConnOf(h);
+    return c && c.hasResult ? c : undefined;
+  };
+  const pgCell = (c, row, col) => {
+    if (row < 0 || col < 0) return undefined;
+    const r = c.rows[row];
+    return r ? r[col] : undefined;
+  };
+  const pgSaslEscape = (s) =>
+    Buffer.from(s.toString("latin1").replaceAll("=", "=3D")
+      .replaceAll(",", "=2C"), "latin1");
+  // Authenticate after startup: 0 ok, 8 unsupported, 12 server
+  // error; throws PG_PROTO/PG_IO/PG_SERVER (scram e= attr).
+  const pgAuthenticate = (c, user, password) => {
+    let method = null, scramBare = null, scramNonce = "",
+        expectedSig = null, verified = false;
+    const sha256 = (parts) => {
+      const h = createHash("sha256");
+      for (const p of parts) h.update(p);
+      return h.digest();
+    };
+    const hmac = (key, data) =>
+      createHmac("sha256", key).update(data).digest();
+    for (let n = 0; ; n++) {
+      if (n > 32) throw PG_PROTO;
+      const [kind, body] = pgReadMsg(c);
+      if (kind === "E") { c.err = pgParseError(body); return 12; }
+      if (kind === "S") { pgParamStatus(c, body); continue; }
+      if (kind === "N") continue;
+      if (kind !== "R") throw PG_PROTO;
+      if (body.length < 4) throw PG_PROTO;
+      const code = body.readInt32BE(0);
+      if (code === 0) {
+        if (expectedSig !== null && !verified) throw PG_PROTO;
+        return 0;
+      }
+      if (code === 3) {
+        if (method !== null) throw PG_PROTO;
+        method = "clear";
+        pgSend(c, "p", Buffer.concat([password, Buffer.from([0])]));
+      } else if (code === 5) {
+        if (method !== null) throw PG_PROTO;
+        if (body.length < 8) throw PG_PROTO;
+        method = "md5";
+        const salt = body.subarray(4, 8);
+        const hex = (parts) => {
+          const h = createHash("md5");
+          for (const p of parts) h.update(p);
+          return h.digest("hex");
+        };
+        const inner = hex([password, user]);
+        const resp = "md5" + hex([Buffer.from(inner, "latin1"), salt]);
+        pgSend(c, "p", Buffer.from(resp + "\0", "latin1"));
+      } else if (code === 10) {
+        if (method !== null) throw PG_PROTO;
+        const mechs = body.subarray(4).toString("latin1")
+          .split("\0");
+        if (!mechs.includes("SCRAM-SHA-256")) return 8;
+        method = "sasl";
+        scramNonce = randomBytes(18).toString("base64");
+        scramBare = Buffer.concat([
+          Buffer.from("n=", "latin1"), pgSaslEscape(user),
+          Buffer.from(",r=" + scramNonce, "latin1")]);
+        const first = Buffer.concat([
+          Buffer.from("n,,", "latin1"), scramBare]);
+        const lenBuf = Buffer.alloc(4);
+        lenBuf.writeUInt32BE(first.length, 0);
+        pgSend(c, "p", Buffer.concat([
+          Buffer.from("SCRAM-SHA-256\0", "latin1"), lenBuf, first]));
+      } else if (code === 11) {
+        if (method !== "sasl") throw PG_PROTO;
+        const serverFirst = body.subarray(4);
+        let serverNonce = "", saltB64 = "", iterations = 0;
+        for (const part of serverFirst.toString("latin1").split(",")) {
+          if (part.length < 2 || part[1] !== "=") throw PG_PROTO;
+          const v = part.slice(2);
+          if (part[0] === "r") serverNonce = v;
+          else if (part[0] === "s") saltB64 = v;
+          else if (part[0] === "i") {
+            if (!/^[+-]?[0-9][0-9_]*$/.test(v)) throw PG_PROTO;
+            iterations = Number(v.replaceAll("_", ""));
+          }
+          else if (part[0] === "e") throw PG_SERVER;
+          else throw PG_PROTO;
+        }
+        if (serverNonce === "" || saltB64 === "" ||
+            iterations === 0 || iterations > 1000000 ||
+            serverNonce.length < scramNonce.length ||
+            serverNonce.slice(0, scramNonce.length) !== scramNonce)
+          throw PG_PROTO;
+        if (!/^[A-Za-z0-9+/]*={0,2}$/.test(saltB64) ||
+            saltB64.length % 4 !== 0) throw PG_PROTO;
+        const salt = Buffer.from(saltB64, "base64");
+        if (salt.length > 64) throw PG_PROTO;
+        const salted = pbkdf2Sync(password, salt, iterations, 32,
+                                   "sha256");
+        const clientKey = hmac(salted, "Client Key");
+        const storedKey = sha256([clientKey]);
+        const withoutProof = "c=biws,r=" + serverNonce;
+        const authMsg = Buffer.concat([
+          scramBare, Buffer.from(",", "latin1"), serverFirst,
+          Buffer.from("," + withoutProof, "latin1")]);
+        const clientSig = hmac(storedKey, authMsg);
+        const proof = Buffer.from(
+          clientKey.map((x, i) => x ^ clientSig[i]));
+        const serverKey = hmac(salted, "Server Key");
+        expectedSig = hmac(serverKey, authMsg);
+        pgSend(c, "p", Buffer.from(
+          withoutProof + ",p=" + proof.toString("base64"), "latin1"));
+      } else if (code === 12) {
+        if (method !== "sasl") throw PG_PROTO;
+        const serverFinal = body.subarray(4).toString("latin1");
+        if (serverFinal.length < 2 || serverFinal[1] !== "=" ||
+            serverFinal.includes(",")) throw PG_PROTO;
+        if (serverFinal[0] === "v") {
+          const b64 = serverFinal.slice(2);
+          if (!/^[A-Za-z0-9+/]*={0,2}$/.test(b64) ||
+              b64.length % 4 !== 0) throw PG_PROTO;
+          const got = Buffer.from(b64, "base64");
+          if (expectedSig === null || !got.equals(expectedSig))
+            throw PG_PROTO;
+          verified = true;
+        } else if (serverFinal[0] === "e") throw PG_SERVER;
+        else throw PG_PROTO;
+      } else return 8;
+    }
+  };
+  Object.assign(env, {
+    sa_pg_connect(hptr, hlen, portV, uptr, ulen, pptr, plen,
+                  dptr, dlen, timeoutV, sslModeV, out) {
+      if (out === 0n) return 1n;
+      storeU64(out, 0n);
+      const port = pgInt(portV);
+      if (pgInt(sslModeV) !== 0) return 8n;
+      const host = pgSlice(hptr, hlen), user = pgSlice(uptr, ulen);
+      const password = pgSlice(pptr, plen),
+            database = pgSlice(dptr, dlen);
+      if (!host || !user || !password || !database ||
+          host.length === 0 || user.length === 0 ||
+          database.length === 0 ||
+          host.includes(0) || user.includes(0) ||
+          password.includes(0) || database.includes(0) ||
+          port < 0 || port > 65535)
+        return 1n;
+      const effPort = port === 0 ? 5432 : port;
+      const t = pgInt(timeoutV);
+      const timeoutMs = t === 0 ? 10000 : t;
+      const c = { id: null, dead: false, txn: "I",
+                  version: Buffer.alloc(0), fields: [], rows: [],
+                  tag: Buffer.alloc(0), hasResult: false, err: null,
+                  stmtCounter: 0, timeoutMs };
+      try {
+        const r = rpc({ op: "connect",
+                        host: host.toString("utf8"), port: effPort },
+                      Math.max(1, timeoutMs));
+        if (r.error) throw PG_IO;
+        c.id = r.id;
+        const proto = Buffer.alloc(4);
+        proto.writeUInt32BE(196608, 0);
+        const kv = (k, v) => Buffer.concat([
+          Buffer.from(k + "\0", "latin1"), v, Buffer.from([0])]);
+        pgSend(c, null, Buffer.concat([
+          proto, kv("user", user), kv("database", database),
+          kv("client_encoding", Buffer.from("UTF8", "latin1")),
+          kv("application_name", Buffer.from("sa_std_pg", "latin1")),
+          Buffer.from([0])]));
+        let authRc;
+        try { authRc = pgAuthenticate(c, user, password); }
+        catch (e) {
+          if (e === PG_SERVER) authRc = 12; else throw e;
+        }
+        if (authRc !== 0) { closeConn(c.id); return BigInt(authRc); }
+        for (;;) {
+          const [kind, body] = pgReadMsg(c);
+          if (kind === "Z") {
+            if (body.length === 1)
+              c.txn = String.fromCharCode(body[0]);
+            break;
+          }
+          if (kind === "S") { pgParamStatus(c, body); continue; }
+          if (kind === "E") {
+            c.err = pgParseError(body);
+            closeConn(c.id);
+            return 12n;
+          }
+          if (kind === "N" || kind === "K") continue;
+          throw PG_PROTO;
+        }
+        const h = allocHandle();
+        pgConns.set(h, c);
+        storeU64(out, BigInt(h));
+        return 0n;
+      } catch (e) {
+        if (c.id !== null) closeConn(c.id);
+        return 7n;
+      }
+    },
+    sa_pg_close(h) {
+      const c = pgConnOf(h);
+      if (!c) return 2n;
+      pgConns.delete(Number(h));
+      for (const [k, st] of pgStmts)
+        if (st.conn === Number(h)) pgStmts.delete(k);
+      if (!c.dead) { try { pgSend(c, "X", Buffer.alloc(0)); } catch {} }
+      if (c.id !== null) closeConn(c.id);
+      return 0n;
+    },
+    sa_pg_server_version(h, out, cap, lenPtr) {
+      const c = pgConnOf(h);
+      if (!c) return 2n;
+      return pgCopyOut(c.version, out, cap, lenPtr);
+    },
+    sa_pg_txn_status(h, out) {
+      const c = pgConnOf(h);
+      if (!c) return 2n;
+      if (out === 0n) return 1n;
+      storeU32(out, c.txn === "I" ? 0 : c.txn === "T" ? 1
+                    : c.txn === "E" ? 2 : 3);
+      return 0n;
+    },
+    sa_pg_last_sqlstate(h, out) {
+      const c = pgConnOf(h);
+      if (!c) return 2n;
+      if (!c.err) return 3n;
+      if (out === 0n) return 1n;
+      H.writeMem(out, c.err.code.length === 5 ? c.err.code
+                      : Buffer.from("00000", "latin1"));
+      return 0n;
+    },
+    sa_pg_last_error(h, out, cap, lenPtr) {
+      const c = pgConnOf(h);
+      if (!c) return 2n;
+      if (!c.err) return 3n;
+      return pgCopyOut(c.err.msg, out, cap, lenPtr);
+    },
+    sa_pg_last_error_detail(h, out, cap, lenPtr) {
+      const c = pgConnOf(h);
+      if (!c) return 2n;
+      if (!c.err) return 3n;
+      return pgCopyOut(c.err.det, out, cap, lenPtr);
+    },
+    sa_pg_exec(h, sptr, slen) {
+      const c = pgConnOf(h);
+      if (!c) return 2n;
+      if (c.dead) return 7n;
+      const sql = pgSlice(sptr, slen);
+      if (!sql || sql.length === 0 || sql.includes(0)) return 1n;
+      c.err = null; c.fields = []; c.rows = [];
+      c.tag = Buffer.alloc(0); c.hasResult = false;
+      try {
+        pgSend(c, "Q", Buffer.concat([sql, Buffer.from([0])]));
+        return BigInt(pgDrain(c, true));
+      } catch (e) {
+        c.dead = true;
+        return e === PG_PROTO ? 7n : 6n;
+      }
+    },
+    sa_pg_result_rows(h, out) {
+      const c = pgResultConn(h);
+      if (!c) return 3n;
+      if (out === 0n) return 1n;
+      storeU64(out, BigInt(c.rows.length));
+      return 0n;
+    },
+    sa_pg_result_cols(h, out) {
+      const c = pgResultConn(h);
+      if (!c) return 3n;
+      if (out === 0n) return 1n;
+      storeU64(out, BigInt(c.fields.length));
+      return 0n;
+    },
+    sa_pg_col_name(h, colV, out, cap, lenPtr) {
+      const c = pgResultConn(h);
+      if (!c) return 3n;
+      // interp List.nth_opt raises on negative col (crash mirror)
+      if (pgInt(colV) < 0) throw new Error("List.nth");
+      const f = c.fields[pgInt(colV)];
+      if (!f) return 1n;
+      return pgCopyOut(f[0], out, cap, lenPtr);
+    },
+    sa_pg_col_type_oid(h, colV, out) {
+      const c = pgResultConn(h);
+      if (!c) return 3n;
+      if (pgInt(colV) < 0) throw new Error("List.nth");
+      const f = c.fields[pgInt(colV)];
+      if (!f) return 1n;
+      if (out === 0n) return 1n;
+      storeU32(out, f[1]);
+      return 0n;
+    },
+    sa_pg_cell_is_null(h, rowV, colV, out) {
+      const c = pgResultConn(h);
+      if (!c) return 3n;
+      const cell = pgCell(c, pgInt(rowV), pgInt(colV));
+      if (cell === undefined) return 1n;
+      if (out === 0n) return 1n;
+      storeU32(out, cell === null ? 1 : 0);
+      return 0n;
+    },
+    sa_pg_cell_len(h, rowV, colV, out) {
+      const c = pgResultConn(h);
+      if (!c) return 3n;
+      const cell = pgCell(c, pgInt(rowV), pgInt(colV));
+      if (cell === undefined) return 1n;
+      if (out === 0n) return 1n;
+      storeU64(out, BigInt(cell === null ? 0 : cell.length));
+      return 0n;
+    },
+    sa_pg_cell_copy(h, rowV, colV, out, cap, lenPtr) {
+      const c = pgResultConn(h);
+      if (!c) return 3n;
+      const cell = pgCell(c, pgInt(rowV), pgInt(colV));
+      if (cell === undefined) return 1n;
+      if (cell === null) return 3n;
+      return pgCopyOut(cell, out, cap, lenPtr);
+    },
+    sa_pg_cell_i64(h, rowV, colV, out) {
+      const c = pgResultConn(h);
+      if (!c) return 3n;
+      const cell = pgCell(c, pgInt(rowV), pgInt(colV));
+      if (cell === undefined) return 1n;
+      if (cell === null) return 3n;
+      if (out === 0n) return 1n;
+      const t = cell.toString("latin1").trim();
+      // OCaml Int64.of_string_opt: sign, 0x/0o/0b, underscores
+      const m = /^([+-]?)(0[xX][0-9a-fA-F_]+|0[oO][0-7_]+|0[bB][01_]+|[0-9][0-9_]*)$/
+        .exec(t);
+      if (!m) return 1n;
+      let v;
+      try { v = BigInt(m[2].replaceAll("_", "")); } catch { return 1n; }
+      if (m[1] === "-") v = -v;
+      if (v > 9223372036854775807n || v < -9223372036854775808n)
+        return 1n;
+      storeU64(out, v);
+      return 0n;
+    },
+    sa_pg_cell_f64(h, rowV, colV, out) {
+      const c = pgResultConn(h);
+      if (!c) return 3n;
+      const cell = pgCell(c, pgInt(rowV), pgInt(colV));
+      if (cell === undefined) return 1n;
+      if (cell === null) return 3n;
+      if (out === 0n) return 1n;
+      const t = cell.toString("latin1").trim();
+      let v;
+      if (t === "Infinity") v = Infinity;
+      else if (t === "-Infinity") v = -Infinity;
+      else if (t === "NaN") v = NaN;
+      else if (/^[+-]?([0-9][0-9_]*(\.[0-9_]*)?|\.[0-9][0-9_]*)([eE][+-]?[0-9][0-9_]*)?$/
+               .test(t))
+        v = Number(t.replaceAll("_", ""));
+      else if (/^[+-]?(inf(inity)?|nan)$/i.test(t))
+        v = /nan/i.test(t) ? NaN : (t.startsWith("-") ? -Infinity : Infinity);
+      else return 1n;
+      H.dataView().setFloat64(Number(out), v, true);
+      return 0n;
+    },
+    sa_pg_cell_bool(h, rowV, colV, out) {
+      const c = pgResultConn(h);
+      if (!c) return 3n;
+      const cell = pgCell(c, pgInt(rowV), pgInt(colV));
+      if (cell === undefined) return 1n;
+      if (cell === null) return 3n;
+      if (out === 0n) return 1n;
+      const t = cell.toString("latin1").trim();
+      if (t === "t") { storeU32(out, 1); return 0n; }
+      if (t === "f") { storeU32(out, 0); return 0n; }
+      return 1n;
+    },
+    sa_pg_rows_affected(h, out) {
+      const c = pgResultConn(h);
+      if (!c) return 3n;
+      if (out === 0n) return 1n;
+      const tag = c.tag.toString("latin1").trim();
+      const m = /(?:^| )([0-9]+)$/.exec(tag);
+      if (!m) return 3n;
+      storeU64(out, BigInt(m[1]));
       return 0n;
     },
   });
