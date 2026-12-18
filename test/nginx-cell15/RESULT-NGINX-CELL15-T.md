@@ -72,3 +72,23 @@ t*_gt_nginx.json, t*_gt2.json (GT arm), tv4_* gate logs,
 slanginx-T4/.sa/.s. GT arm on 25027
 /media/vdb/xiaohuoji-work/nginx-cell15-gt/ (gtt3.log,
 acceptance 49/0).
+
+## Fix round (t5/t5b Host counterexamples, 2026-12-19)
+
+Watch pricing (probe_t5 43 cases + t5b manual) found Host-shape
+counterexamples against the first T landing: Host validation
+gaps (double dot, lone dot, leading colon/unbracketed IPv6,
+tab in Host OWS -> nginx 400), Location normalization (nginx
+lowercases host, discards Host port always appending
+:server_port, strips trailing dots, bracket through ]),
+absolute-form authority wins over Host header, long Host
+(8000) truncation. Fixes: runtime Host validation additions +
+absolute-form authority validation (no percent, no double
+dot, name-form charset/port classes) + authority exposed as
+effective Host via req_get_header; slanginx Location host
+normalization. Differential after fix (slanginx-U
+35acdb0354006537e890f115770912d9): t/t2/t4/t5 code+location
+0 diffs vs real nginx; t3 retains only the 3 assets_root
+fixture-config cases. Gates: churn 0/4000x2, slowhead 6/6,
+test_sci 456/0, gtdiff 10 PASS, silent 20/20, counter classes
+unchanged. Evidence: t*_oursU.json, tvu_* logs, u_verify.sh.

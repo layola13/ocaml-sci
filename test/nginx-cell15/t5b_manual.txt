@@ -1,0 +1,30 @@
+Segment T probe5b manual readings (raw socket, 2026-12-19 01:46-01:50 CST)
+GT: nginx 1.24.0 25027 127.0.0.1:18096 (stopped by concurrent main-session GT-arm chain after file_host_colononly; remaining GT cases below marked GT-pending)
+ours: slanginx-T 6a41f5f6 local 127.0.0.1:18096
+
+case                      GT code/loc                              ours code/loc
+abs_userinfo              400                                      400
+abs_upper_scheme_dir      301 http://foo:18096/sub/                301 /sub/
+abs_https_scheme_dir      301 http://foo:18096/sub/                301 /sub/
+abs_ipv6_auth             301 http://[2001:db8::1]:18096/sub/      301 /sub/
+abs_auth_trailing_dot     301 http://foo:18096/sub/                301 /sub/
+abs_auth_empty            400                                      400
+host_dotdot_mid x..y      400                                      301 /sub/
+host_dot_only .           400                                      301 /sub/
+host_hyphen_only -        301 http://-:18096/sub/                  301 /sub/
+host_colon_only :9999     400                                      301 /sub/
+host_bracket_empty []     301 http://[]:18096/sub/                 301 /sub/
+host_bracket_noend [::1   301 http://[::1:18096/sub/               301 /sub/
+host_bracket_junk_after   301 http://[::1]:18096/sub/              301 /sub/
+host_ipv6_zone            301 http://[fe80::1%25eth0]:18096/sub/   301 /sub/
+host_ipv6_bad [xyz]       301 http://[xyz]:18096/sub/              301 /sub/
+host_trailing_spaces      301 http://x:18096/sub/                  301 /sub/
+host_leading_spaces       301 http://x:18096/sub/                  301 /sub/
+host_leading_tab          400                                      301 /sub/
+host_trailing_tab         400                                      301 /sub/
+host_space_tab_trail      400                                      301 /sub/
+host_tab_space_trail      400                                      301 /sub/
+file_host_dotdot          400                                      (GT-pending ours rerun)
+file_host_nobracket6     400                                      (GT-pending ours rerun)
+file_host_colononly       400                                      (GT-pending ours rerun)
+host_dotdot_lead ..x      GT-pending (nginx stopped mid-probe)     301 /sub/ (ours from t5b ours run: host_dotdot_lead not in ours list; pending)
