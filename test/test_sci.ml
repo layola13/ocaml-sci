@@ -25974,6 +25974,1207 @@ L_BAD:
     return 1
 |}
 
+let ssh1_src = {|@const SCRIPTB = utf8:"import socket, hashlib, base64, ctypes, os, sys\nlib = ctypes.CDLL(\"libcrypto.so.3\")\nlib.EVP_PKEY_new_raw_private_key.restype = ctypes.c_void_p\nlib.EVP_PKEY_new_raw_private_key.argtypes = [ctypes.c_int, ctypes.c_void_p, ctypes.c_char_p, ctypes.c_size_t]\nlib.EVP_PKEY_new_raw_public_key.restype = ctypes.c_void_p\nlib.EVP_PKEY_new_raw_public_key.argtypes = [ctypes.c_int, ctypes.c_void_p, ctypes.c_char_p, ctypes.c_size_t]\nfor f in (\"EVP_MD_CTX_new\", \"EVP_PKEY_CTX_new_id\", \"EVP_aes_256_gcm\", \"EVP_aes_128_gcm\", \"EVP_CIPHER_CTX_new\"):\n    getattr(lib, f).restype = ctypes.c_void_p\nVP = ctypes.c_void_p\nfor _f, _a in {\n \"EVP_PKEY_get_raw_public_key\": [VP, VP, VP],\n \"EVP_PKEY_free\": [VP], \"EVP_MD_CTX_free\": [VP], \"EVP_PKEY_CTX_free\": [VP],\n \"EVP_DigestSignInit\": [VP, VP, VP, VP, VP], \"EVP_DigestVerifyInit\": [VP, VP, VP, VP, VP],\n \"EVP_DigestSign\": [VP, VP, VP, ctypes.c_char_p, ctypes.c_size_t],\n \"EVP_DigestVerify\": [VP, ctypes.c_char_p, ctypes.c_size_t, ctypes.c_char_p, ctypes.c_size_t],\n \"EVP_PKEY_keygen_init\": [VP], \"EVP_PKEY_keygen\": [VP, VP],\n \"EVP_PKEY_CTX_new\": [VP, VP], \"EVP_PKEY_derive_init\": [VP],\n \"EVP_PKEY_derive_set_peer\": [VP, VP], \"EVP_PKEY_derive\": [VP, VP, VP],\n \"EVP_EncryptInit_ex\": [VP, VP, VP, ctypes.c_char_p, ctypes.c_char_p],\n \"EVP_DecryptInit_ex\": [VP, VP, VP, ctypes.c_char_p, ctypes.c_char_p],\n \"EVP_CIPHER_CTX_ctrl\": [VP, ctypes.c_int, ctypes.c_int, VP],\n \"EVP_EncryptUpdate\": [VP, VP, VP, ctypes.c_char_p, ctypes.c_int],\n \"EVP_DecryptUpdate\": [VP, VP, VP, ctypes.c_char_p, ctypes.c_int],\n \"EVP_EncryptFinal_ex\": [VP, VP, VP], \"EVP_DecryptFinal_ex\": [VP, VP, VP],\n \"EVP_CIPHER_CTX_free\": [VP],\n}.items():\n    getattr(lib, _f).argtypes = _a\nlib.EVP_PKEY_CTX_new.restype = VP\ndef ed_pub(seed):\n    p = lib.EVP_PKEY_new_raw_private_key(1087, None, seed, 32)\n    buf = ctypes.create_string_buffer(32); ln = ctypes.c_size_t(32)\n    assert lib.EVP_PKEY_get_raw_public_key(p, buf, ctypes.byref(ln)) == 1\n    lib.EVP_PKEY_free(p)\n    return buf.raw\ndef ed_sign(seed, msg):\n    p = lib.EVP_PKEY_new_raw_private_key(1087, None, seed, 32)\n    ctx = lib.EVP_MD_CTX_new()\n    assert lib.EVP_DigestSignInit(ctx, None, None, None, p) == 1\n    sig = ctypes.create_string_buffer(64); ln = ctypes.c_size_t(64)\n    assert lib.EVP_DigestSign(ctx, sig, ctypes.byref(ln), msg, len(msg)) == 1\n    lib.EVP_MD_CTX_free(ctx); lib.EVP_PKEY_free(p)\n    return sig.raw[:ln.value]\ndef ed_verify(pub, msg, sig):\n    p = lib.EVP_PKEY_new_raw_public_key(1087, None, pub, 32)\n    ctx = lib.EVP_MD_CTX_new()\n    ok = lib.EVP_DigestVerifyInit(ctx, None, None, None, p) == 1 and \\\n         lib.EVP_DigestVerify(ctx, sig, len(sig), msg, len(msg)) == 1\n    lib.EVP_MD_CTX_free(ctx); lib.EVP_PKEY_free(p)\n    return ok\ndef x25519_keypair():\n    ctx = lib.EVP_PKEY_CTX_new_id(1034, None)\n    assert lib.EVP_PKEY_keygen_init(ctx) == 1\n    p = ctypes.c_void_p(0)\n    assert lib.EVP_PKEY_keygen(ctx, ctypes.byref(p)) == 1\n    buf = ctypes.create_string_buffer(32); ln = ctypes.c_size_t(32)\n    assert lib.EVP_PKEY_get_raw_public_key(p, buf, ctypes.byref(ln)) == 1\n    lib.EVP_PKEY_CTX_free(ctx)\n    return p, buf.raw\ndef x25519_derive(priv, peer_pub):\n    peer = lib.EVP_PKEY_new_raw_public_key(1034, None, peer_pub, 32)\n    ctx = lib.EVP_PKEY_CTX_new(priv, None)\n    assert lib.EVP_PKEY_derive_init(ctx) == 1\n    assert lib.EVP_PKEY_derive_set_peer(ctx, peer) == 1\n    buf = ctypes.create_string_buffer(32); ln = ctypes.c_size_t(32)\n    assert lib.EVP_PKEY_derive(ctx, buf, ctypes.byref(ln)) == 1\n    lib.EVP_PKEY_CTX_free(ctx); lib.EVP_PKEY_free(peer)\n    return buf.raw[:ln.value]\ndef gcm(key, nonce, aad, data, tag=None):\n    ctx = lib.EVP_CIPHER_CTX_new()\n    cipher = lib.EVP_aes_256_gcm() if len(key) == 32 else lib.EVP_aes_128_gcm()\n    out = ctypes.create_string_buffer(len(data) + 16)\n    outl = ctypes.c_int(0); finl = ctypes.c_int(0)\n    if tag is None:\n        assert lib.EVP_EncryptInit_ex(ctx, cipher, None, None, None) == 1\n        assert lib.EVP_CIPHER_CTX_ctrl(ctx, 9, len(nonce), None) == 1\n        assert lib.EVP_EncryptInit_ex(ctx, None, None, key, nonce) == 1\n        assert lib.EVP_EncryptUpdate(ctx, None, ctypes.byref(outl), aad, len(aad)) == 1\n        assert lib.EVP_EncryptUpdate(ctx, out, ctypes.byref(outl), data, len(data)) == 1\n        n = outl.value\n        assert lib.EVP_EncryptFinal_ex(ctx, ctypes.byref(out, n), ctypes.byref(finl)) == 1\n        n += finl.value\n        tbuf = ctypes.create_string_buffer(16)\n        assert lib.EVP_CIPHER_CTX_ctrl(ctx, 16, 16, tbuf) == 1\n        lib.EVP_CIPHER_CTX_free(ctx)\n        return out.raw[:n], tbuf.raw\n    assert lib.EVP_DecryptInit_ex(ctx, cipher, None, None, None) == 1\n    assert lib.EVP_CIPHER_CTX_ctrl(ctx, 9, len(nonce), None) == 1\n    assert lib.EVP_DecryptInit_ex(ctx, None, None, key, nonce) == 1\n    assert lib.EVP_DecryptUpdate(ctx, None, ctypes.byref(outl), aad, len(aad)) == 1\n    assert lib.EVP_DecryptUpdate(ctx, out, ctypes.byref(outl), data, len(data)) == 1\n    n = outl.value\n    assert lib.EVP_CIPHER_CTX_ctrl(ctx, 17, 16, tag) == 1\n    assert lib.EVP_DecryptFinal_ex(ctx, ctypes.byref(out, n), ctypes.byref(finl)) == 1\n    n += finl.value\n    lib.EVP_CIPHER_CTX_free(ctx)\n    return out.raw[:n]\ndef S(b):\n    if isinstance(b, str): b = b.encode()\n    return len(b).to_bytes(4, \"big\") + b\ndef mpint(b):\n    b = b.lstrip(b\"\\0\")\n    if not b: return S(b\"\")\n    if b[0] & 128: b = b\"\\0\" + b\n    return S(b)\nclass R:\n    def __init__(s, buf): s.buf = buf; s.pos = 0\n    def bytes(s, n):\n        o = s.buf[s.pos:s.pos+n]; assert len(o) == n; s.pos += n; return o\n    def u8(s): return s.bytes(1)[0]\n    def u32(s): return int.from_bytes(s.bytes(4), \"big\")\n    def string(s): return s.bytes(s.u32())\n    def boolean(s): return s.u8() != 0\n    def names(s):\n        t = s.string().decode()\n        return t.split(\",\") if t else []\nHOST_SEED = bytes(range(32))\nHOST_PUB = ed_pub(HOST_SEED)\nHOST_BLOB = S(\"ssh-ed25519\") + S(HOST_PUB)\nclass Conn:\n    def __init__(s, c, role):\n        s.c = c; s.role = role; s.buf = b\"\"\n        s.send_cipher = None; s.recv_cipher = None\n    def exact(s, n):\n        while len(s.buf) < n:\n            x = s.c.recv(65536)\n            if not x: raise EOFError\n            s.buf += x\n        o, s.buf = s.buf[:n], s.buf[n:]\n        return o\n    def line(s):\n        while b\"\\n\" not in s.buf:\n            x = s.c.recv(65536)\n            if not x: raise EOFError\n            s.buf += x\n        i = s.buf.index(b\"\\n\")\n        o, s.buf = s.buf[:i].rstrip(b\"\\r\"), s.buf[i+1:]\n        return o.decode()\n    def send_raw(s, data): s.c.sendall(data)\n    def send_packet(s, payload):\n        if s.send_cipher is None:\n            base = 4 + 1 + len(payload)\n            pad = (8 - base % 8) % 8\n            if pad < 4: pad += 8\n            wire = (1 + len(payload) + pad).to_bytes(4, \"big\") + bytes([pad]) + payload + os.urandom(pad)\n            s.c.sendall(wire)\n        else:\n            key, iv, counter = s.send_cipher\n            base = 1 + len(payload)\n            pad = (16 - base % 16) % 16\n            if pad < 4: pad += 16\n            body = bytes([pad]) + payload + os.urandom(pad)\n            lenstr = len(body).to_bytes(4, \"big\")\n            nonce = iv[:4] + ((int.from_bytes(iv[4:], \"big\") + counter) % (1 << 64)).to_bytes(8, \"big\")\n            ct, tag = gcm(key, nonce, lenstr, body)\n            s.send_cipher = (key, iv, counter + 1)\n            s.c.sendall(lenstr + ct + tag)\n    def recv_packet(s):\n        lenstr = s.exact(4)\n        plen = int.from_bytes(lenstr, \"big\")\n        assert 5 <= plen <= 35000, plen\n        if s.recv_cipher is None:\n            body = s.exact(plen)\n            pad = body[0]\n            return body[1:1 + plen - 1 - pad]\n        rest = s.exact(plen + 16)\n        key, iv, counter = s.recv_cipher\n        nonce = iv[:4] + ((int.from_bytes(iv[4:], \"big\") + counter) % (1 << 64)).to_bytes(8, \"big\")\n        body = gcm(key, nonce, lenstr, rest[:plen], rest[plen:])\n        s.recv_cipher = (key, iv, counter + 1)\n        pad = body[0]\n        return body[1:len(body) - pad]\n    def recv_msg(s):\n        while True:\n            p = s.recv_packet()\n            if p[0] in (2, 3, 4, 7):\n                continue\n            assert p[0] != 1, \"disconnect\"\n            return p\n    def kexinit(s, enc=(\"aes256-gcm@openssh.com\", \"aes128-gcm@openssh.com\"),\n                kex=(\"curve25519-sha256\", \"curve25519-sha256@libssh.org\")):\n        lists = [kex, (\"ssh-ed25519\",), enc, enc,\n                 (\"hmac-sha2-256\",), (\"hmac-sha2-256\",),\n                 (\"none\",), (\"none\",), (), ()]\n        return b\"\\x14\" + os.urandom(16) + b\"\".join(S(\",\".join(l)) for l in lists) + b\"\\0\" + (0).to_bytes(4, \"big\")\n    def parse_kexinit(s, payload):\n        r = R(payload)\n        assert r.u8() == 20\n        r.bytes(16)\n        return [r.names() for _ in range(10)]\n    def handshake(s, enc=None, bad_sig=False, banner=()):\n        for b in banner:\n            s.send_raw(b + b\"\\r\\n\")\n        s.send_raw(b\"SSH-2.0-fakepeer\\r\\n\")\n        peer_version = None\n        while True:\n            line = s.line()\n            if line.startswith(\"SSH-\"):\n                peer_version = line\n                break\n        ours = s.kexinit(enc=enc) if enc else s.kexinit()\n        s.send_packet(ours)\n        peer_payload = s.recv_msg()\n        peer_lists = s.parse_kexinit(peer_payload)\n        our_lists = s.parse_kexinit(ours)\n        client_lists = our_lists if s.role == \"client\" else peer_lists\n        server_lists = peer_lists if s.role == \"client\" else our_lists\n        def neg(i):\n            for a in client_lists[i]:\n                if a in server_lists[i]: return a\n            raise AssertionError(\"no common alg %d\" % i)\n        enc_c, enc_s = neg(2), neg(3)\n        v_c = \"SSH-2.0-fakepeer\" if s.role == \"client\" else peer_version\n        v_s = peer_version if s.role == \"client\" else \"SSH-2.0-fakepeer\"\n        i_c = ours if s.role == \"client\" else peer_payload\n        i_s = peer_payload if s.role == \"client\" else ours\n        priv, q_ours = x25519_keypair()\n        if s.role == \"client\":\n            s.send_packet(b\"\\x1e\" + S(q_ours))\n            reply = s.recv_msg()\n            r = R(reply)\n            assert r.u8() == 31\n            blob = r.string(); q_s = r.string(); sig_blob = r.string()\n            q_c = q_ours\n            k = x25519_derive(priv, q_s)\n            h = hashlib.sha256(S(v_c) + S(v_s) + S(i_c) + S(i_s) + S(blob)\n                               + S(q_c) + S(q_s) + mpint(k)).digest()\n            sr = R(sig_blob)\n            assert sr.string() == b\"ssh-ed25519\"\n            sig = sr.string()\n            br = R(blob)\n            assert br.string() == b\"ssh-ed25519\"\n            pub = br.string()\n            assert ed_verify(pub, h, sig), \"host sig\"\n            s.host_blob = blob\n        else:\n            init = s.recv_msg()\n            r = R(init)\n            assert r.u8() == 30\n            q_c = r.string()\n            q_s = q_ours\n            k = x25519_derive(priv, q_c)\n            h = hashlib.sha256(S(v_c) + S(v_s) + S(i_c) + S(i_s) + S(HOST_BLOB)\n                               + S(q_c) + S(q_s) + mpint(k)).digest()\n            sig = ed_sign(HOST_SEED, h)\n            if bad_sig: sig = bytes([sig[0] ^ 1]) + sig[1:]\n            s.send_packet(b\"\\x1f\" + S(HOST_BLOB) + S(q_s)\n                          + S(S(\"ssh-ed25519\") + S(sig)))\n        s.session_id = h\n        def derive(letter, ln):\n            km = mpint(k)\n            acc = hashlib.sha256(km + h + letter + h).digest()\n            while len(acc) < ln:\n                acc += hashlib.sha256(km + h + acc).digest()\n            return acc[:ln]\n        keylen = lambda e: 32 if e.startswith(\"aes256\") else 16\n        iv_c, iv_s = derive(b\"A\", 12), derive(b\"B\", 12)\n        key_c, key_s = derive(b\"C\", keylen(enc_c)), derive(b\"D\", keylen(enc_s))\n        if s.role == \"client\":\n            s.send_cipher = (key_c, iv_c, 0)\n            recv_cipher = (key_s, iv_s, 0)\n        else:\n            s.send_cipher = (key_s, iv_s, 0)\n            recv_cipher = (key_c, iv_c, 0)\n        plain_send = s.send_cipher\n        s.send_cipher = None\n        s.send_packet(b\"\\x15\")\n        s.send_cipher = plain_send\n        nk = s.recv_msg()\n        assert nk[0] == 21, nk\n        s.recv_cipher = recv_cipher\n    def expect_service(s):\n        p = s.recv_msg()\n        r = R(p)\n        assert r.u8() == 5 and r.string() == b\"ssh-userauth\"\n        s.send_packet(b\"\\x06\" + S(\"ssh-userauth\"))\n    def auth_failure(s, methods=b\"password,publickey\"):\n        s.send_packet(bytes([51]) + S(methods) + b\"\\0\")\n    def close(s):\n        try: s.c.close()\n        except Exception: pass\n\nPLAIN_PEM = \"\"\"-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAMwAAAAtzc2gtZW\nQyNTUxOQAAACC46FjlvkGVf71bUC4ZvI/RtrMmj7aagoWiuPzkeOt8UgAAAJiALuKjgC7i\nowAAAAtzc2gtZWQyNTUxOQAAACC46FjlvkGVf71bUC4ZvI/RtrMmj7aagoWiuPzkeOt8Ug\nAAAEASYx0jRPrQDBV4xDYVVHSOVTe22HqAKSJkdiyClKcXorjoWOW+QZV/vVtQLhm8j9G2\nsyaPtpqChaK4/OR463xSAAAAEXJvb3RAaHRjaC1ydW50aW1lAQIDBA==\n-----END OPENSSH PRIVATE KEY-----\n\"\"\"\nENC_PEM = \"\"\"-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAACmFlczI1Ni1jdHIAAAAGYmNyeXB0AAAAGAAAABAl6FMuPu\nzlcYO8GDH+3WZYAAAAGAAAAAEAAAAzAAAAC3NzaC1lZDI1NTE5AAAAIFnOTET61tFxyYSF\nAmAGPhe6biYjpvO2XYIwjKuFm9VmAAAAoCKGiBIWKw+CVt++32hzHIM2h/Gx145AQzKmsE\nVwizo/QU4UrPIJJ5aJflTV8K0nmvncMQDCAXVs1OacyLxIfIfER+sgoWkhmASv+vIX3Hou\n0fX9v0mclma10dHcUiODTyxj5ojzrGSqJ1BxQZzsVGAMIA5baXDbPGEya/RcLyPrG5KKAp\niA3rPTcas2mG7oB0y8zW2f5vgD3G4NCxKiSjw=\n-----END OPENSSH PRIVATE KEY-----\n\"\"\"\nPKCS8_PEM = \"\"\"-----BEGIN PRIVATE KEY-----\nMC4CAQAwBQYDK2VwBCIEINCjg91fTjpkHUQPO4u+9YBoeftwp/kxN4odGyhpa/Lc\n-----END PRIVATE KEY-----\n\"\"\"\nPLAIN_BLOB = bytes.fromhex(\"0000000b7373682d6564323535313900000020b8e858e5be41957fbd5b502e19bc8fd1b6b3268fb69a8285a2b8fce478eb7c52\")\nENC_BLOB = bytes.fromhex(\"0000000b7373682d656432353531390000002059ce4c44fad6d171c984850260063e17ba6e2623a6f3b65d82308cab859bd566\")\nPKCS8_PUB = bytes.fromhex(\"7e574093057a2655ceae249c32e40c6edab8eb792857d4ad1e2571a8e7fb5691\")\nPKCS8_BLOB = S(\"ssh-ed25519\") + S(PKCS8_PUB)\ndef write_keys():\n    pub = HOST_PUB\n    priv = (0x11223344).to_bytes(4, \"big\") * 2 + S(\"ssh-ed25519\") + S(pub) \\\n        + S(HOST_SEED + pub) + S(\"\")\n    pad = (8 - len(priv) % 8) % 8\n    priv += bytes(range(1, pad + 1))\n    body = b\"openssh-key-v1\\0\" + S(\"none\") + S(\"none\") + S(\"\") \\\n        + (1).to_bytes(4, \"big\") + S(HOST_BLOB) + S(priv)\n    b64 = base64.b64encode(body).decode()\n    lines = [b64[i:i+70] for i in range(0, len(b64), 70)]\n    pem = \"-----BEGIN OPENSSH PRIVATE KEY-----\\n\" + \"\\n\".join(lines) \\\n        + \"\\n-----END OPENSSH PRIVATE KEY-----\\n\"\n    open(\"/tmp/sa_ssh1_hostkey\", \"w\").write(pem)\n    open(\"/tmp/sa_ssh1_plain\", \"w\").write(PLAIN_PEM)\n    open(\"/tmp/sa_ssh1_enc\", \"w\").write(ENC_PEM)\n    open(\"/tmp/sa_ssh1_pkcs8\", \"w\").write(PKCS8_PEM)\ndef pubkey_auth(conn, blob):\n    p = conn.recv_msg(); r = R(p)\n    assert r.u8() == 50 and r.string() == b\"bear\"\n    assert r.string() == b\"ssh-connection\"\n    assert r.string() == b\"publickey\"\n    assert r.boolean() == False\n    assert r.string() == b\"ssh-ed25519\"\n    assert r.string() == blob\n    conn.send_packet(bytes([60]) + S(\"ssh-ed25519\") + S(blob))\n    p = conn.recv_msg(); r = R(p)\n    assert r.u8() == 50 and r.string() == b\"bear\"\n    r.string(); assert r.string() == b\"publickey\"\n    assert r.boolean() == True\n    assert r.string() == b\"ssh-ed25519\"\n    assert r.string() == blob\n    sig_blob = r.string()\n    sr = R(sig_blob)\n    assert sr.string() == b\"ssh-ed25519\"\n    sig = sr.string()\n    data = S(conn.session_id) + bytes([50]) + S(\"bear\") + S(\"ssh-connection\") \\\n        + S(\"publickey\") + b\"\\x01\" + S(\"ssh-ed25519\") + S(blob)\n    br = R(blob); br.string(); pub = br.string()\n    assert ed_verify(pub, data, sig)\n    conn.send_packet(bytes([52]))\ndef exec_channel(conn, cmd, out, err, code):\n    p = conn.recv_msg(); r = R(p)\n    assert r.u8() == 90 and r.string() == b\"session\"\n    sender = r.u32(); r.u32(); r.u32()\n    conn.send_packet(bytes([91]) + sender.to_bytes(4, \"big\") + (7).to_bytes(4, \"big\")\n                     + (2097152).to_bytes(4, \"big\") + (32768).to_bytes(4, \"big\"))\n    p = conn.recv_msg(); r = R(p)\n    assert r.u8() == 98 and r.u32() == 7 and r.string() == b\"exec\"\n    assert r.boolean() == True\n    assert r.string() == cmd\n    conn.send_packet(bytes([99]) + sender.to_bytes(4, \"big\"))\n    if out:\n        conn.send_packet(bytes([94]) + sender.to_bytes(4, \"big\") + S(out))\n    if err:\n        conn.send_packet(bytes([95]) + sender.to_bytes(4, \"big\")\n                         + (1).to_bytes(4, \"big\") + S(err))\n    conn.send_packet(bytes([98]) + sender.to_bytes(4, \"big\")\n                     + S(\"exit-status\") + b\"\\0\" + code.to_bytes(4, \"big\"))\n    conn.send_packet(bytes([96]) + sender.to_bytes(4, \"big\"))\n    conn.send_packet(bytes([97]) + sender.to_bytes(4, \"big\"))\n    p = conn.recv_msg(); r = R(p)\n    assert r.u8() == 97 and r.u32() == 7\ndef server_mode(port):\n    write_keys()\n    srv = socket.socket(); srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)\n    srv.bind((\"127.0.0.1\", port)); srv.listen(8)\n    def accept():\n        c, _ = srv.accept(); c.settimeout(15)\n        return c\n    # A main\n    conn = Conn(accept(), \"server\")\n    conn.handshake(enc=(\"aes128-gcm@openssh.com\",), banner=(b\"hello banner\",))\n    conn.expect_service()\n    for want_pw, ok in ((b\"wrong\", False), (b\"secret\", True)):\n        p = conn.recv_msg(); r = R(p)\n        assert r.u8() == 50 and r.string() == b\"bear\"\n        assert r.string() == b\"ssh-connection\"\n        assert r.string() == b\"password\"\n        assert r.boolean() == False\n        assert r.string() == want_pw\n        if ok:\n            conn.send_packet(bytes([52]))\n        else:\n            conn.auth_failure()\n    exec_channel(conn, b\"echo hi\", b\"hello out\\n\", b\"oops\\n\", 7)\n    # sftp\n    p = conn.recv_msg(); r = R(p)\n    assert r.u8() == 90 and r.string() == b\"session\"\n    sender = r.u32(); r.u32(); r.u32()\n    conn.send_packet(bytes([91]) + sender.to_bytes(4, \"big\") + (8).to_bytes(4, \"big\")\n                     + (2097152).to_bytes(4, \"big\") + (32768).to_bytes(4, \"big\"))\n    p = conn.recv_msg(); r = R(p)\n    assert r.u8() == 98 and r.u32() == 8 and r.string() == b\"subsystem\"\n    assert r.boolean() == True and r.string() == b\"sftp\"\n    conn.send_packet(bytes([99]) + sender.to_bytes(4, \"big\"))\n    def sftp_recv():\n        data = b\"\"\n        while len(data) < 4 or len(data) < 4 + int.from_bytes(data[:4], \"big\"):\n            p = conn.recv_msg(); r = R(p)\n            assert r.u8() == 94; r.u32(); data += r.string()\n        return data[4:4 + int.from_bytes(data[:4], \"big\")]\n    def sftp_send(payload):\n        conn.send_packet(bytes([94]) + sender.to_bytes(4, \"big\")\n                         + S(len(payload).to_bytes(4, \"big\") + payload))\n    def status(rid, code):\n        sftp_send(bytes([101]) + rid.to_bytes(4, \"big\")\n                  + code.to_bytes(4, \"big\") + S(\"\") + S(\"\"))\n    p = sftp_recv(); r = R(p)\n    assert r.u8() == 1 and r.u32() == 3\n    sftp_send(bytes([2]) + (3).to_bytes(4, \"big\"))\n    p = sftp_recv(); r = R(p)\n    assert r.u8() == 3; rid = r.u32()\n    assert r.string() == b\"/tmp/x.txt\" and r.u32() == 1 and r.u32() == 0\n    sftp_send(bytes([102]) + rid.to_bytes(4, \"big\") + S(b\"h1\"))\n    p = sftp_recv(); r = R(p)\n    assert r.u8() == 5; rid = r.u32(); assert r.string() == b\"h1\"\n    assert int.from_bytes(r.bytes(8), \"big\") == 0 and r.u32() == 32768\n    sftp_send(bytes([103]) + rid.to_bytes(4, \"big\") + S(b\"filedata\"))\n    p = sftp_recv(); r = R(p)\n    assert r.u8() == 5; rid = r.u32(); r.string()\n    assert int.from_bytes(r.bytes(8), \"big\") == 8\n    status(rid, 1)\n    p = sftp_recv(); r = R(p)\n    assert r.u8() == 4; rid = r.u32(); assert r.string() == b\"h1\"\n    status(rid, 0)\n    p = sftp_recv(); r = R(p)\n    assert r.u8() == 3; rid = r.u32()\n    assert r.string() == b\"/tmp/y.txt\" and r.u32() == (2 | 8 | 16) and r.u32() == 0\n    sftp_send(bytes([102]) + rid.to_bytes(4, \"big\") + S(b\"h2\"))\n    p = sftp_recv(); r = R(p)\n    assert r.u8() == 6; rid = r.u32(); assert r.string() == b\"h2\"\n    assert int.from_bytes(r.bytes(8), \"big\") == 0\n    assert r.string() == b\"wdata\"\n    status(rid, 0)\n    p = sftp_recv(); r = R(p)\n    assert r.u8() == 4; rid = r.u32(); assert r.string() == b\"h2\"\n    status(rid, 0)\n    p = sftp_recv(); r = R(p)\n    assert r.u8() == 16; rid = r.u32(); assert r.string() == b\"/tmp\"\n    attrs = (1 | 2 | 4).to_bytes(4, \"big\") + (4096).to_bytes(8, \"big\") \\\n        + (1000).to_bytes(4, \"big\") + (1000).to_bytes(4, \"big\") \\\n        + (0o40755).to_bytes(4, \"big\")\n    sftp_send(bytes([104]) + rid.to_bytes(4, \"big\") + attrs)\n    p = sftp_recv(); r = R(p)\n    assert r.u8() == 16; rid = r.u32(); assert r.string() == b\"/nope\"\n    status(rid, 2)\n    p = conn.recv_packet()\n    assert p[0] == 1\n    conn.close()\n    # B garbage banner then EOF\n    c = accept(); c.sendall(b\"hello\\n\"); c.close()\n    # C old version\n    c = accept(); c.sendall(b\"SSH-1.5-old\\r\\n\")\n    try:\n        while c.recv(4096): pass\n    except Exception: pass\n    c.close()\n    # D no common kex\n    conn = Conn(accept(), \"server\")\n    conn.send_raw(b\"SSH-2.0-fakepeer\\r\\n\")\n    while True:\n        if conn.line().startswith(\"SSH-\"): break\n    conn.send_packet(conn.kexinit(kex=(\"diffie-hellman-group14-sha256\",)))\n    p = conn.recv_msg()\n    assert p[0] == 20\n    conn.close()\n    # E bad host signature\n    conn = Conn(accept(), \"server\")\n    try:\n        conn.handshake(bad_sig=True)\n    except Exception:\n        pass\n    conn.close()\n    # F plain keyfile\n    conn = Conn(accept(), \"server\")\n    conn.handshake()\n    conn.expect_service()\n    pubkey_auth(conn, PLAIN_BLOB)\n    exec_channel(conn, b\"keycmd\", b\"keyout\", b\"\", 0)\n    p = conn.recv_packet(); assert p[0] == 1\n    conn.close()\n    # G enc + pkcs8 keyfiles on one connection\n    conn = Conn(accept(), \"server\")\n    conn.handshake()\n    conn.expect_service()\n    pubkey_auth(conn, ENC_BLOB)\n    p = conn.recv_packet(); assert p[0] == 1\n    conn.close()\n    srv.close()\ndef client_mode(port):\n    seed = bytes(range(32, 64))\n    pub = ed_pub(seed)\n    blob = S(\"ssh-ed25519\") + S(pub)\n    # conn1 password + exec\n    c = socket.create_connection((\"127.0.0.1\", port), timeout=15)\n    conn = Conn(c, \"client\")\n    conn.handshake()\n    assert conn.host_blob == HOST_BLOB\n    conn.send_packet(b\"\\x05\" + S(\"ssh-userauth\"))\n    p = conn.recv_msg(); r = R(p)\n    assert r.u8() == 6 and r.string() == b\"ssh-userauth\"\n    for pw, want in ((b\"wrong\", 51), (b\"secret\", 52)):\n        conn.send_packet(bytes([50]) + S(\"bear\") + S(\"ssh-connection\")\n                         + S(\"password\") + b\"\\0\" + S(pw))\n        p = conn.recv_msg(); r = R(p)\n        assert r.u8() == want, p\n        if want == 51:\n            assert r.string() == b\"password,publickey\"\n            assert r.boolean() == False\n    conn.send_packet(bytes([90]) + S(\"session\") + (5).to_bytes(4, \"big\")\n                     + (2097152).to_bytes(4, \"big\") + (32768).to_bytes(4, \"big\"))\n    p = conn.recv_msg(); r = R(p)\n    assert r.u8() == 91 and r.u32() == 5\n    remote = r.u32(); r.u32(); r.u32()\n    conn.send_packet(bytes([98]) + remote.to_bytes(4, \"big\") + S(\"exec\")\n                     + b\"\\x01\" + S(\"srv cmd\"))\n    p = conn.recv_msg(); r = R(p)\n    assert r.u8() == 99 and r.u32() == 5\n    conn.send_packet(bytes([94]) + remote.to_bytes(4, \"big\") + S(b\"pingdata\"))\n    got = []\n    while True:\n        p = conn.recv_msg(); r = R(p)\n        t = r.u8(); assert r.u32() == 5\n        if t == 94: got.append((b\"out\", r.string()))\n        elif t == 95:\n            assert r.u32() == 1\n            got.append((b\"err\", r.string()))\n        elif t == 98:\n            assert r.string() == b\"exit-status\"\n            assert r.boolean() == False\n            got.append((b\"exit\", r.u32()))\n        elif t == 96: got.append((b\"eof\", None))\n        elif t == 97:\n            got.append((b\"close\", None))\n            break\n        else: raise AssertionError(t)\n    assert got == [(b\"out\", b\"srv out\\n\"), (b\"err\", b\"srv err\\n\"),\n                   (b\"exit\", 3), (b\"eof\", None), (b\"close\", None)], got\n    conn.send_packet(bytes([97]) + remote.to_bytes(4, \"big\"))\n    p = conn.recv_packet()\n    assert p[0] == 1\n    conn.close()\n    # conn2 pubkey query + signed + shell\n    c = socket.create_connection((\"127.0.0.1\", port), timeout=15)\n    conn = Conn(c, \"client\")\n    conn.handshake()\n    conn.send_packet(b\"\\x05\" + S(\"ssh-userauth\"))\n    p = conn.recv_msg(); assert p[0] == 6\n    conn.send_packet(bytes([50]) + S(\"bear\") + S(\"ssh-connection\")\n                     + S(\"publickey\") + b\"\\0\" + S(\"ssh-ed25519\") + S(blob))\n    p = conn.recv_msg(); r = R(p)\n    assert r.u8() == 60 and r.string() == b\"ssh-ed25519\" and r.string() == blob\n    data = S(conn.session_id) + bytes([50]) + S(\"bear\") + S(\"ssh-connection\") \\\n        + S(\"publickey\") + b\"\\x01\" + S(\"ssh-ed25519\") + S(blob)\n    sig = ed_sign(seed, data)\n    conn.send_packet(bytes([50]) + S(\"bear\") + S(\"ssh-connection\")\n                     + S(\"publickey\") + b\"\\x01\" + S(\"ssh-ed25519\") + S(blob)\n                     + S(S(\"ssh-ed25519\") + S(sig)))\n    p = conn.recv_msg(); assert p[0] == 52\n    conn.send_packet(bytes([90]) + S(\"session\") + (9).to_bytes(4, \"big\")\n                     + (2097152).to_bytes(4, \"big\") + (32768).to_bytes(4, \"big\"))\n    p = conn.recv_msg(); r = R(p)\n    assert r.u8() == 91 and r.u32() == 9\n    remote = r.u32(); r.u32(); r.u32()\n    conn.send_packet(bytes([98]) + remote.to_bytes(4, \"big\") + S(\"pty-req\")\n                     + b\"\\x01\" + S(\"xterm\") + (80).to_bytes(4, \"big\")\n                     + (24).to_bytes(4, \"big\") + (0).to_bytes(4, \"big\")\n                     + (0).to_bytes(4, \"big\") + S(b\"\"))\n    p = conn.recv_msg(); r = R(p)\n    assert r.u8() == 99 and r.u32() == 9\n    conn.send_packet(bytes([98]) + remote.to_bytes(4, \"big\") + S(\"shell\") + b\"\\x01\")\n    p = conn.recv_msg(); r = R(p)\n    assert r.u8() == 99 and r.u32() == 9\n    got = []\n    while True:\n        p = conn.recv_msg(); r = R(p)\n        t = r.u8(); assert r.u32() == 9\n        if t == 94: got.append((b\"out\", r.string()))\n        elif t == 98:\n            assert r.string() == b\"exit-status\"\n            r.boolean()\n            got.append((b\"exit\", r.u32()))\n        elif t == 96: got.append((b\"eof\", None))\n        elif t == 97:\n            got.append((b\"close\", None))\n            break\n        else: raise AssertionError(t)\n    assert got == [(b\"out\", b\"sh\\n\"), (b\"exit\", 0),\n                   (b\"eof\", None), (b\"close\", None)], got\n    conn.send_packet(bytes([97]) + remote.to_bytes(4, \"big\"))\n    p = conn.recv_packet()\n    assert p[0] == 1\n    conn.close()\nif __name__ == \"__main__\":\n    if sys.argv[1] == \"server\":\n        server_mode(int(sys.argv[2]))\n    else:\n        client_mode(int(sys.argv[2]))\n"
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@const PYB = utf8:"python3"
+@const DASHC = utf8:"-c"
+@const MODE_S = utf8:"server"
+@const MODE_C = utf8:"client"
+@const PORT_S = utf8:"18411"
+@const PORT_C = utf8:"18412"
+@const HOST = utf8:"127.0.0.1"
+@const USER = utf8:"bear"
+@const WRONG = utf8:"wrong"
+@const PASS = utf8:"secret"
+@const CMD = utf8:"echo hi"
+@const KEYCMD = utf8:"keycmd"
+@const FP = utf8:"lbmsoA0yIEcEiVDRnMWuzm+nV+3ZEEpVIURqFoeSspg="
+@const HELLOUT = utf8:"hello out\n"
+@const OOPS = utf8:"oops\n"
+@const FILEDATA = utf8:"filedata"
+@const WDATA = utf8:"wdata"
+@const KEYOUT = utf8:"keyout"
+@const PATH_X = utf8:"/tmp/x.txt"
+@const PATH_Y = utf8:"/tmp/y.txt"
+@const PATH_TMP = utf8:"/tmp"
+@const PATH_NOPE = utf8:"/nope"
+@const HKPATH = utf8:"/tmp/sa_ssh1_hostkey"
+@const PLAINPATH = utf8:"/tmp/sa_ssh1_plain"
+@const ENCPATH = utf8:"/tmp/sa_ssh1_enc"
+@const PKCS8PATH = utf8:"/tmp/sa_ssh1_pkcs8"
+@const BADPATH = utf8:"/tmp/sa_ssh1_missing"
+@const HUNTER = utf8:"hunter2"
+@const BADPASS = utf8:"nope"
+@const SRVCMD = utf8:"srv cmd"
+@const PINGDATA = utf8:"pingdata"
+@const SRVOUT = utf8:"srv out\n"
+@const SRVERR = utf8:"srv err\n"
+@const SHOUT = utf8:"sh\n"
+@extern sa_std_ssh_supported(&out: ptr) -> i32
+@extern sa_std_ssh_buffer_data(buffer: u64) -> ptr
+@extern sa_std_ssh_buffer_len(buffer: u64) -> u64
+@extern sa_std_ssh_buffer_free(buffer: u64) -> i32
+@extern sa_std_ssh_client_connect(&host: ptr, host_len: u64, port: u32, &out: ptr) -> i32
+@extern sa_std_ssh_hostkey_fingerprint(session: ptr, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_std_ssh_auth_password(session: ptr, &user: ptr, user_len: u64, &password: ptr, password_len: u64) -> i32
+@extern sa_std_ssh_auth_keyfile(session: ptr, &user: ptr, user_len: u64, &pub: ptr, pub_len: u64, &priv: ptr, priv_len: u64, &pass: ptr, pass_len: u64) -> i32
+@extern sa_std_ssh_exec(session: ptr, &command: ptr, command_len: u64, &out_stdout: ptr, &out_stderr: ptr, &out_exit: ptr) -> i32
+@extern sa_std_ssh_sftp_read(session: ptr, &path: ptr, path_len: u64, &out: ptr) -> i32
+@extern sa_std_ssh_sftp_write(session: ptr, &path: ptr, path_len: u64, &data: ptr, data_len: u64) -> i32
+@extern sa_std_ssh_sftp_stat(session: ptr, &path: ptr, path_len: u64, &out_size: ptr, &out_is_dir: ptr) -> i32
+@extern sa_std_ssh_session_close(session: ptr) -> i32
+@extern sa_std_ssh_server_listen(&addr: ptr, addr_len: u64, port: u32, &hostkey: ptr, hostkey_len: u64, &out: ptr) -> i32
+@extern sa_std_ssh_server_accept(bind: ptr, &out: ptr) -> i32
+@extern sa_std_ssh_server_bind_close(bind: ptr) -> i32
+@extern sa_std_ssh_server_auth_next(session: ptr, &out_kind: ptr, &out_user: ptr, &out_secret: ptr, &out_state: ptr) -> i32
+@extern sa_std_ssh_server_auth_accept(session: ptr) -> i32
+@extern sa_std_ssh_server_auth_deny(session: ptr) -> i32
+@extern sa_std_ssh_server_channel_accept(session: ptr, &out: ptr) -> i32
+@extern sa_std_ssh_server_channel_exec(session: ptr, &out_kind: ptr, &out_command: ptr) -> i32
+@extern sa_std_ssh_server_session_close(session: ptr) -> i32
+@extern sa_std_ssh_channel_write(channel: ptr, stream: u32, &data: ptr, data_len: u64, &out_written: ptr) -> i32
+@extern sa_std_ssh_channel_read(channel: ptr, stream: u32, &buf: ptr, cap: u64, &out_read: ptr) -> i32
+@extern sa_std_ssh_channel_send_exit(channel: ptr, exit_code: u32) -> i32
+@extern sa_std_ssh_channel_close(channel: ptr) -> i32
+@extern sa_std_process_spawn(&argv: ptr, argv_len: u64, &out_handle: ptr) -> i32
+@extern sa_std_process_wait(handle: u64, &out_code: ptr) -> i32
+@extern sa_time_sleep_ms(ms: u64) -> i32
+@extern sa_std_last_error() -> i32
+@extern memcmp(&a: ptr, &b: ptr, n: u64) -> i32
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_ENTRY:
+    cnt = 0
+    slot = alloc 8
+    slot2 = alloc 8
+    slot3 = alloc 8
+    slot4 = alloc 8
+    buf = alloc 512
+    argv = alloc 80
+    np = 0 as ptr
+    neg = sub 0, 1
+    le0 = call @sa_std_last_error()
+    v1 = call @sa_std_ssh_supported(&np)
+    c1 = call @chk(v1, 1)
+    cnt = add cnt, c1
+    !c1
+    !v1
+    store slot+0, 77 as i64
+    v2 = call @sa_std_ssh_supported(&slot)
+    c2 = call @chk(v2, 0)
+    cnt = add cnt, c2
+    !c2
+    !v2
+    v3 = load slot+0 as u32
+    c3 = call @chk(v3, 3)
+    cnt = add cnt, c3
+    !c3
+    !v3
+    v4 = call @sa_std_ssh_buffer_data(424242)
+    c4 = call @chk(v4, 0)
+    cnt = add cnt, c4
+    !c4
+    !v4
+    v5 = call @sa_std_ssh_buffer_len(424242)
+    c5 = call @chk(v5, 0)
+    cnt = add cnt, c5
+    !c5
+    !v5
+    v6 = call @sa_std_ssh_buffer_free(424242)
+    c6 = call @chk(v6, 2)
+    cnt = add cnt, c6
+    !c6
+    !v6
+    v7 = call @sa_std_ssh_buffer_free(0)
+    c7 = call @chk(v7, 2)
+    cnt = add cnt, c7
+    !c7
+    !v7
+    v8 = call @sa_std_ssh_hostkey_fingerprint(999, &buf, 64, &slot)
+    c8 = call @chk(v8, 2)
+    cnt = add cnt, c8
+    !c8
+    !v8
+    v9 = call @sa_std_ssh_auth_password(999, &USER, 4, &PASS, 6)
+    c9 = call @chk(v9, 2)
+    cnt = add cnt, c9
+    !c9
+    !v9
+    v10 = call @sa_std_ssh_auth_keyfile(999, &USER, 4, &np, 0, &PLAINPATH, 18, &np, 0)
+    c10 = call @chk(v10, 2)
+    cnt = add cnt, c10
+    !c10
+    !v10
+    v11 = call @sa_std_ssh_exec(999, &CMD, 7, &slot, &slot2, &slot3)
+    c11 = call @chk(v11, 2)
+    cnt = add cnt, c11
+    !c11
+    !v11
+    v12 = call @sa_std_ssh_sftp_read(999, &PATH_X, 10, &slot)
+    c12 = call @chk(v12, 2)
+    cnt = add cnt, c12
+    !c12
+    !v12
+    v13 = call @sa_std_ssh_sftp_write(999, &PATH_Y, 10, &WDATA, 5)
+    c13 = call @chk(v13, 2)
+    cnt = add cnt, c13
+    !c13
+    !v13
+    v14 = call @sa_std_ssh_sftp_stat(999, &PATH_TMP, 4, &slot, &slot2)
+    c14 = call @chk(v14, 2)
+    cnt = add cnt, c14
+    !c14
+    !v14
+    v15 = call @sa_std_ssh_session_close(999)
+    c15 = call @chk(v15, 2)
+    cnt = add cnt, c15
+    !c15
+    !v15
+    v16 = call @sa_std_ssh_server_accept(999, &slot)
+    c16 = call @chk(v16, 2)
+    cnt = add cnt, c16
+    !c16
+    !v16
+    v17 = call @sa_std_ssh_server_bind_close(999)
+    c17 = call @chk(v17, 2)
+    cnt = add cnt, c17
+    !c17
+    !v17
+    v18 = call @sa_std_ssh_server_auth_next(999, &slot, &slot2, &slot3, &slot4)
+    c18 = call @chk(v18, 2)
+    cnt = add cnt, c18
+    !c18
+    !v18
+    v19 = call @sa_std_ssh_server_auth_accept(999)
+    c19 = call @chk(v19, 2)
+    cnt = add cnt, c19
+    !c19
+    !v19
+    v20 = call @sa_std_ssh_server_auth_deny(999)
+    c20 = call @chk(v20, 2)
+    cnt = add cnt, c20
+    !c20
+    !v20
+    v21 = call @sa_std_ssh_server_channel_accept(999, &slot)
+    c21 = call @chk(v21, 2)
+    cnt = add cnt, c21
+    !c21
+    !v21
+    v22 = call @sa_std_ssh_server_channel_exec(999, &slot, &slot2)
+    c22 = call @chk(v22, 2)
+    cnt = add cnt, c22
+    !c22
+    !v22
+    v23 = call @sa_std_ssh_server_session_close(999)
+    c23 = call @chk(v23, 2)
+    cnt = add cnt, c23
+    !c23
+    !v23
+    v24 = call @sa_std_ssh_channel_write(999, 0, &WDATA, 5, &slot)
+    c24 = call @chk(v24, 2)
+    cnt = add cnt, c24
+    !c24
+    !v24
+    v25 = call @sa_std_ssh_channel_read(999, 0, &buf, 64, &slot)
+    c25 = call @chk(v25, 2)
+    cnt = add cnt, c25
+    !c25
+    !v25
+    v26 = call @sa_std_ssh_channel_send_exit(999, 0)
+    c26 = call @chk(v26, 2)
+    cnt = add cnt, c26
+    !c26
+    !v26
+    v27 = call @sa_std_ssh_channel_close(999)
+    c27 = call @chk(v27, 2)
+    cnt = add cnt, c27
+    !c27
+    !v27
+    v28 = call @sa_std_ssh_client_connect(&HOST, 9, 18411, &np)
+    c28 = call @chk(v28, 1)
+    cnt = add cnt, c28
+    !c28
+    !v28
+    store slot+0, 55 as i64
+    v29 = call @sa_std_ssh_client_connect(&np, 9, 18411, &slot)
+    c29 = call @chk(v29, 1)
+    cnt = add cnt, c29
+    !c29
+    !v29
+    v30 = load slot+0 as i64
+    c30 = call @chk(v30, 0)
+    cnt = add cnt, c30
+    !c30
+    !v30
+    store slot+0, 55 as i64
+    v31 = call @sa_std_ssh_client_connect(&HOST, 65537, 18411, &slot)
+    c31 = call @chk(v31, 1)
+    cnt = add cnt, c31
+    !c31
+    !v31
+    v32 = load slot+0 as i64
+    c32 = call @chk(v32, 0)
+    cnt = add cnt, c32
+    !c32
+    !v32
+    v33 = call @sa_std_ssh_client_connect(&HOST, 9, 0, &slot)
+    c33 = call @chk(v33, 1)
+    cnt = add cnt, c33
+    !c33
+    !v33
+    v34 = call @sa_std_ssh_client_connect(&HOST, 9, 65536, &slot)
+    c34 = call @chk(v34, 1)
+    cnt = add cnt, c34
+    !c34
+    !v34
+    v35 = call @sa_std_ssh_client_connect(&HOST, 9, 18419, &slot)
+    c35 = call @chk(v35, 7)
+    cnt = add cnt, c35
+    !c35
+    !v35
+    v36 = load slot+0 as i64
+    c36 = call @chk(v36, 0)
+    cnt = add cnt, c36
+    !c36
+    !v36
+    store argv+0, &PYB as ptr
+    store argv+8, 7 as u64
+    store argv+16, &DASHC as ptr
+    store argv+24, 2 as u64
+    store argv+32, &SCRIPTB as ptr
+    store argv+40, 26724 as u64
+    store argv+48, &MODE_S as ptr
+    store argv+56, 6 as u64
+    store argv+64, &PORT_S as ptr
+    store argv+72, 5 as u64
+    v37 = call @sa_std_process_spawn(&argv, 5, &slot4)
+    c37 = call @chk(v37, 0)
+    cnt = add cnt, c37
+    !c37
+    !v37
+    v38 = load slot4+0 as i64
+    proc = v38
+    v39 = call @sa_time_sleep_ms(700)
+    c39 = call @chk(v39, 0)
+    cnt = add cnt, c39
+    !c39
+    !v39
+    v40 = call @sa_std_ssh_client_connect(&HOST, 9, 18411, &slot)
+    c40 = call @chk(v40, 0)
+    cnt = add cnt, c40
+    !c40
+    !v40
+    v41 = load slot+0 as i64
+    sess = v41
+    v42 = call @chk(sess, 100000)
+    cnt = add cnt, v42
+    !v42
+    v43 = call @sa_std_ssh_hostkey_fingerprint(sess, &buf, 10, &slot)
+    c43 = call @chk(v43, 9)
+    cnt = add cnt, c43
+    !c43
+    !v43
+    v44 = load slot+0 as i64
+    c44 = call @chk(v44, 44)
+    cnt = add cnt, c44
+    !c44
+    !v44
+    v45 = call @sa_std_ssh_hostkey_fingerprint(sess, &buf, 64, &np)
+    c45 = call @chk(v45, 1)
+    cnt = add cnt, c45
+    !c45
+    !v45
+    v46 = call @sa_std_ssh_hostkey_fingerprint(sess, &np, 64, &slot)
+    c46 = call @chk(v46, 1)
+    cnt = add cnt, c46
+    !c46
+    !v46
+    v47 = load slot+0 as i64
+    c47 = call @chk(v47, 44)
+    cnt = add cnt, c47
+    !c47
+    !v47
+    v48 = call @sa_std_ssh_hostkey_fingerprint(sess, &buf, 44, &slot)
+    c48 = call @chk(v48, 0)
+    cnt = add cnt, c48
+    !c48
+    !v48
+    v49 = load slot+0 as i64
+    c49 = call @chk(v49, 44)
+    cnt = add cnt, c49
+    !c49
+    !v49
+    v50 = call @memcmp(&buf, &FP, 44)
+    c50 = call @chk(v50, 0)
+    cnt = add cnt, c50
+    !c50
+    !v50
+    v51 = call @sa_std_ssh_auth_password(sess, &np, 4, &PASS, 6)
+    c51 = call @chk(v51, 1)
+    cnt = add cnt, c51
+    !c51
+    !v51
+    v52 = call @sa_std_ssh_auth_password(sess, &USER, 4, &WRONG, 5)
+    c52 = call @chk(v52, 4)
+    cnt = add cnt, c52
+    !c52
+    !v52
+    v53 = call @sa_std_ssh_auth_password(sess, &USER, 4, &PASS, 6)
+    c53 = call @chk(v53, 0)
+    cnt = add cnt, c53
+    !c53
+    !v53
+    v54 = call @sa_std_ssh_exec(sess, &np, 7, &slot, &slot2, &slot3)
+    c54 = call @chk(v54, 1)
+    cnt = add cnt, c54
+    !c54
+    !v54
+    v55 = call @sa_std_ssh_exec(sess, &CMD, 7, &np, &slot2, &slot3)
+    c55 = call @chk(v55, 1)
+    cnt = add cnt, c55
+    !c55
+    !v55
+    store slot+0, 55 as i64
+    store slot2+0, 55 as i64
+    store slot3+0, 55 as i32
+    v56 = call @sa_std_ssh_exec(sess, &CMD, 7, &slot, &slot2, &slot3)
+    c56 = call @chk(v56, 0)
+    cnt = add cnt, c56
+    !c56
+    !v56
+    v57 = load slot+0 as i64
+    obuf = v57
+    v58 = call @chk(obuf, 1000001)
+    cnt = add cnt, v58
+    !v58
+    v59 = load slot2+0 as i64
+    ebuf = v59
+    v60 = call @chk(ebuf, 1000002)
+    cnt = add cnt, v60
+    !v60
+    v61 = load slot3+0 as i32
+    c61 = call @chk(v61, 7)
+    cnt = add cnt, c61
+    !c61
+    !v61
+    v62 = call @sa_std_ssh_buffer_len(obuf)
+    c62 = call @chk(v62, 10)
+    cnt = add cnt, c62
+    !c62
+    !v62
+    v63 = load slot+0 as i64
+    v64 = call @sa_std_ssh_buffer_data(obuf)
+    optr = v64
+    v65 = call @memcmp(&optr, &HELLOUT, 10)
+    c65 = call @chk(v65, 0)
+    cnt = add cnt, c65
+    !c65
+    !v65
+    v66 = call @sa_std_ssh_buffer_len(ebuf)
+    c66 = call @chk(v66, 5)
+    cnt = add cnt, c66
+    !c66
+    !v66
+    v67 = call @sa_std_ssh_buffer_data(ebuf)
+    eptr = v67
+    v68 = call @memcmp(&eptr, &OOPS, 5)
+    c68 = call @chk(v68, 0)
+    cnt = add cnt, c68
+    !c68
+    !v68
+    v69 = call @sa_std_ssh_buffer_free(obuf)
+    c69 = call @chk(v69, 0)
+    cnt = add cnt, c69
+    !c69
+    !v69
+    v70 = call @sa_std_ssh_buffer_free(obuf)
+    c70 = call @chk(v70, 2)
+    cnt = add cnt, c70
+    !c70
+    !v70
+    v71 = call @sa_std_ssh_buffer_free(ebuf)
+    c71 = call @chk(v71, 0)
+    cnt = add cnt, c71
+    !c71
+    !v71
+    v72 = call @sa_std_ssh_sftp_read(sess, &PATH_X, 10, &np)
+    c72 = call @chk(v72, 1)
+    cnt = add cnt, c72
+    !c72
+    !v72
+    v73 = call @sa_std_ssh_sftp_read(sess, &np, 10, &slot)
+    c73 = call @chk(v73, 1)
+    cnt = add cnt, c73
+    !c73
+    !v73
+    v74 = load slot+0 as i64
+    c74 = call @chk(v74, 0)
+    cnt = add cnt, c74
+    !c74
+    !v74
+    v75 = call @sa_std_ssh_sftp_read(sess, &PATH_X, 10, &slot)
+    c75 = call @chk(v75, 0)
+    cnt = add cnt, c75
+    !c75
+    !v75
+    v76 = load slot+0 as i64
+    rbuf = v76
+    v77 = call @chk(rbuf, 1000003)
+    cnt = add cnt, v77
+    !v77
+    v78 = call @sa_std_ssh_buffer_len(rbuf)
+    c78 = call @chk(v78, 8)
+    cnt = add cnt, c78
+    !c78
+    !v78
+    v79 = call @sa_std_ssh_buffer_data(rbuf)
+    rptr = v79
+    v80 = call @memcmp(&rptr, &FILEDATA, 8)
+    c80 = call @chk(v80, 0)
+    cnt = add cnt, c80
+    !c80
+    !v80
+    v81 = call @sa_std_ssh_buffer_free(rbuf)
+    c81 = call @chk(v81, 0)
+    cnt = add cnt, c81
+    !c81
+    !v81
+    v82 = call @sa_std_ssh_sftp_write(sess, &PATH_Y, 10, &WDATA, 5)
+    c82 = call @chk(v82, 0)
+    cnt = add cnt, c82
+    !c82
+    !v82
+    v83 = call @sa_std_ssh_sftp_write(sess, &PATH_Y, 10, &np, 5)
+    c83 = call @chk(v83, 1)
+    cnt = add cnt, c83
+    !c83
+    !v83
+    v84 = call @sa_std_ssh_sftp_stat(sess, &PATH_TMP, 4, &np, &slot2)
+    c84 = call @chk(v84, 1)
+    cnt = add cnt, c84
+    !c84
+    !v84
+    v85 = call @sa_std_ssh_sftp_stat(sess, &PATH_TMP, 4, &slot, &slot2)
+    c85 = call @chk(v85, 0)
+    cnt = add cnt, c85
+    !c85
+    !v85
+    v86 = load slot+0 as i64
+    c86 = call @chk(v86, 4096)
+    cnt = add cnt, c86
+    !c86
+    !v86
+    v87 = load slot2+0 as u32
+    c87 = call @chk(v87, 1)
+    cnt = add cnt, c87
+    !c87
+    !v87
+    v88 = call @sa_std_ssh_sftp_stat(sess, &PATH_NOPE, 5, &slot, &slot2)
+    c88 = call @chk(v88, 3)
+    cnt = add cnt, c88
+    !c88
+    !v88
+    v89 = call @sa_std_ssh_session_close(sess)
+    c89 = call @chk(v89, 0)
+    cnt = add cnt, c89
+    !c89
+    !v89
+    v90 = call @sa_std_ssh_session_close(sess)
+    c90 = call @chk(v90, 2)
+    cnt = add cnt, c90
+    !c90
+    !v90
+    v91 = call @sa_std_ssh_auth_password(sess, &USER, 4, &PASS, 6)
+    c91 = call @chk(v91, 2)
+    cnt = add cnt, c91
+    !c91
+    !v91
+    store slot+0, 55 as i64
+    v92 = call @sa_std_ssh_client_connect(&HOST, 9, 18411, &slot)
+    c92 = call @chk(v92, 7)
+    cnt = add cnt, c92
+    !c92
+    !v92
+    v93 = load slot+0 as i64
+    c93 = call @chk(v93, 0)
+    cnt = add cnt, c93
+    !c93
+    !v93
+    store slot+0, 55 as i64
+    v94 = call @sa_std_ssh_client_connect(&HOST, 9, 18411, &slot)
+    c94 = call @chk(v94, 8)
+    cnt = add cnt, c94
+    !c94
+    !v94
+    v95 = load slot+0 as i64
+    c95 = call @chk(v95, 0)
+    cnt = add cnt, c95
+    !c95
+    !v95
+    store slot+0, 55 as i64
+    v96 = call @sa_std_ssh_client_connect(&HOST, 9, 18411, &slot)
+    c96 = call @chk(v96, 8)
+    cnt = add cnt, c96
+    !c96
+    !v96
+    v97 = load slot+0 as i64
+    c97 = call @chk(v97, 0)
+    cnt = add cnt, c97
+    !c97
+    !v97
+    store slot+0, 55 as i64
+    v98 = call @sa_std_ssh_client_connect(&HOST, 9, 18411, &slot)
+    c98 = call @chk(v98, 7)
+    cnt = add cnt, c98
+    !c98
+    !v98
+    v99 = load slot+0 as i64
+    c99 = call @chk(v99, 0)
+    cnt = add cnt, c99
+    !c99
+    !v99
+    v100 = call @sa_std_ssh_client_connect(&HOST, 9, 18411, &slot)
+    c100 = call @chk(v100, 0)
+    cnt = add cnt, c100
+    !c100
+    !v100
+    v101 = load slot+0 as i64
+    sess = v101
+    v102 = call @chk(sess, 100001)
+    cnt = add cnt, v102
+    !v102
+    v103 = call @sa_std_ssh_auth_keyfile(sess, &USER, 4, &np, 0, &BADPATH, 19, &np, 0)
+    c103 = call @chk(v103, 4)
+    cnt = add cnt, c103
+    !c103
+    !v103
+    v104 = call @sa_std_ssh_auth_keyfile(sess, &USER, 4, &np, 0, &PLAINPATH, 18, &np, 0)
+    c104 = call @chk(v104, 0)
+    cnt = add cnt, c104
+    !c104
+    !v104
+    v105 = call @sa_std_ssh_exec(sess, &KEYCMD, 6, &slot, &slot2, &slot3)
+    c105 = call @chk(v105, 0)
+    cnt = add cnt, c105
+    !c105
+    !v105
+    v106 = load slot+0 as i64
+    obuf = v106
+    v107 = call @chk(obuf, 1000004)
+    cnt = add cnt, v107
+    !v107
+    v108 = load slot2+0 as i64
+    c108 = call @chk(v108, 1000005)
+    cnt = add cnt, c108
+    !c108
+    !v108
+    v109 = load slot3+0 as i32
+    c109 = call @chk(v109, 0)
+    cnt = add cnt, c109
+    !c109
+    !v109
+    v110 = call @sa_std_ssh_buffer_len(obuf)
+    c110 = call @chk(v110, 6)
+    cnt = add cnt, c110
+    !c110
+    !v110
+    v111 = call @sa_std_ssh_buffer_data(obuf)
+    optr = v111
+    v112 = call @memcmp(&optr, &KEYOUT, 6)
+    c112 = call @chk(v112, 0)
+    cnt = add cnt, c112
+    !c112
+    !v112
+    v113 = call @sa_std_ssh_buffer_free(obuf)
+    c113 = call @chk(v113, 0)
+    cnt = add cnt, c113
+    !c113
+    !v113
+    v114 = load slot2+0 as i64
+    ebuf = v114
+    v115 = call @sa_std_ssh_buffer_len(ebuf)
+    c115 = call @chk(v115, 0)
+    cnt = add cnt, c115
+    !c115
+    !v115
+    v116 = call @sa_std_ssh_buffer_free(ebuf)
+    c116 = call @chk(v116, 0)
+    cnt = add cnt, c116
+    !c116
+    !v116
+    v117 = call @sa_std_ssh_session_close(sess)
+    c117 = call @chk(v117, 0)
+    cnt = add cnt, c117
+    !c117
+    !v117
+    v118 = call @sa_std_ssh_client_connect(&HOST, 9, 18411, &slot)
+    c118 = call @chk(v118, 0)
+    cnt = add cnt, c118
+    !c118
+    !v118
+    v119 = load slot+0 as i64
+    sess = v119
+    v120 = call @chk(sess, 100002)
+    cnt = add cnt, v120
+    !v120
+    v121 = call @sa_std_ssh_auth_keyfile(sess, &USER, 4, &np, 0, &ENCPATH, 16, &BADPASS, 4)
+    c121 = call @chk(v121, 4)
+    cnt = add cnt, c121
+    !c121
+    !v121
+    v122 = call @sa_std_ssh_auth_keyfile(sess, &USER, 4, &np, 0, &PKCS8PATH, 18, &np, 0)
+    c122 = call @chk(v122, 4)
+    cnt = add cnt, c122
+    !c122
+    !v122
+    v123 = call @sa_std_ssh_auth_keyfile(sess, &USER, 4, &np, 0, &ENCPATH, 16, &HUNTER, 7)
+    c123 = call @chk(v123, 0)
+    cnt = add cnt, c123
+    !c123
+    !v123
+    v124 = call @sa_std_ssh_session_close(sess)
+    c124 = call @chk(v124, 0)
+    cnt = add cnt, c124
+    !c124
+    !v124
+    v125 = call @sa_std_process_wait(proc, &slot)
+    c125 = call @chk(v125, 0)
+    cnt = add cnt, c125
+    !c125
+    !v125
+    v126 = load slot+0 as i32
+    c126 = call @chk(v126, 0)
+    cnt = add cnt, c126
+    !c126
+    !v126
+    v127 = call @sa_std_ssh_server_listen(&HOST, 9, 18412, &HKPATH, 20, &np)
+    c127 = call @chk(v127, 1)
+    cnt = add cnt, c127
+    !c127
+    !v127
+    store slot+0, 55 as i64
+    v128 = call @sa_std_ssh_server_listen(&HOST, 9, 18412, &BADPATH, 19, &slot)
+    c128 = call @chk(v128, 6)
+    cnt = add cnt, c128
+    !c128
+    !v128
+    v129 = load slot+0 as i64
+    c129 = call @chk(v129, 0)
+    cnt = add cnt, c129
+    !c129
+    !v129
+    v130 = call @sa_std_ssh_server_listen(&HOST, 9, 65536, &HKPATH, 20, &slot)
+    c130 = call @chk(v130, 1)
+    cnt = add cnt, c130
+    !c130
+    !v130
+    v131 = call @sa_std_ssh_server_listen(&np, 9, 18412, &HKPATH, 20, &slot)
+    c131 = call @chk(v131, 1)
+    cnt = add cnt, c131
+    !c131
+    !v131
+    v132 = call @sa_std_ssh_server_listen(&HOST, 9, 18412, &np, 19, &slot)
+    c132 = call @chk(v132, 1)
+    cnt = add cnt, c132
+    !c132
+    !v132
+    v133 = call @sa_std_ssh_server_listen(&HOST, 9, 18412, &HKPATH, 20, &slot)
+    c133 = call @chk(v133, 0)
+    cnt = add cnt, c133
+    !c133
+    !v133
+    v134 = load slot+0 as i64
+    bind = v134
+    v135 = call @chk(bind, 100003)
+    cnt = add cnt, v135
+    !v135
+    store argv+0, &PYB as ptr
+    store argv+8, 7 as u64
+    store argv+16, &DASHC as ptr
+    store argv+24, 2 as u64
+    store argv+32, &SCRIPTB as ptr
+    store argv+40, 26724 as u64
+    store argv+48, &MODE_C as ptr
+    store argv+56, 6 as u64
+    store argv+64, &PORT_C as ptr
+    store argv+72, 5 as u64
+    v136 = call @sa_std_process_spawn(&argv, 5, &slot4)
+    c136 = call @chk(v136, 0)
+    cnt = add cnt, c136
+    !c136
+    !v136
+    v137 = load slot4+0 as i64
+    proc = v137
+    v138 = call @sa_time_sleep_ms(700)
+    c138 = call @chk(v138, 0)
+    cnt = add cnt, c138
+    !c138
+    !v138
+    v139 = call @sa_std_ssh_server_accept(bind, &np)
+    c139 = call @chk(v139, 1)
+    cnt = add cnt, c139
+    !c139
+    !v139
+    v140 = call @sa_std_ssh_server_accept(bind, &slot)
+    c140 = call @chk(v140, 0)
+    cnt = add cnt, c140
+    !c140
+    !v140
+    v141 = load slot+0 as i64
+    ssess = v141
+    v142 = call @chk(ssess, 100004)
+    cnt = add cnt, v142
+    !v142
+    v143 = call @sa_std_ssh_server_auth_next(ssess, &np, &slot2, &slot3, &slot4)
+    c143 = call @chk(v143, 1)
+    cnt = add cnt, c143
+    !c143
+    !v143
+    v144 = call @sa_std_ssh_server_auth_accept(ssess)
+    c144 = call @chk(v144, 1)
+    cnt = add cnt, c144
+    !c144
+    !v144
+    v145 = call @sa_std_ssh_server_auth_deny(ssess)
+    c145 = call @chk(v145, 1)
+    cnt = add cnt, c145
+    !c145
+    !v145
+    v146 = call @sa_std_ssh_server_auth_next(ssess, &slot, &slot2, &slot3, &slot4)
+    c146 = call @chk(v146, 0)
+    cnt = add cnt, c146
+    !c146
+    !v146
+    v147 = load slot+0 as u32
+    c147 = call @chk(v147, 1)
+    cnt = add cnt, c147
+    !c147
+    !v147
+    v148 = load slot2+0 as i64
+    ubuf = v148
+    v149 = call @chk(ubuf, 1000007)
+    cnt = add cnt, v149
+    !v149
+    v150 = load slot3+0 as i64
+    sbuf = v150
+    v151 = call @chk(sbuf, 1000008)
+    cnt = add cnt, v151
+    !v151
+    v152 = load slot4+0 as i32
+    c152 = call @chk(v152, 0)
+    cnt = add cnt, c152
+    !c152
+    !v152
+    v153 = call @sa_std_ssh_buffer_len(ubuf)
+    c153 = call @chk(v153, 4)
+    cnt = add cnt, c153
+    !c153
+    !v153
+    v154 = call @sa_std_ssh_buffer_data(ubuf)
+    uptr = v154
+    v155 = call @memcmp(&uptr, &USER, 4)
+    c155 = call @chk(v155, 0)
+    cnt = add cnt, c155
+    !c155
+    !v155
+    v156 = call @sa_std_ssh_buffer_len(sbuf)
+    c156 = call @chk(v156, 5)
+    cnt = add cnt, c156
+    !c156
+    !v156
+    v157 = call @sa_std_ssh_buffer_data(sbuf)
+    sptr = v157
+    v158 = call @memcmp(&sptr, &WRONG, 5)
+    c158 = call @chk(v158, 0)
+    cnt = add cnt, c158
+    !c158
+    !v158
+    v159 = call @sa_std_ssh_buffer_free(ubuf)
+    c159 = call @chk(v159, 0)
+    cnt = add cnt, c159
+    !c159
+    !v159
+    v160 = call @sa_std_ssh_buffer_free(sbuf)
+    c160 = call @chk(v160, 0)
+    cnt = add cnt, c160
+    !c160
+    !v160
+    v161 = call @sa_std_ssh_server_auth_next(ssess, &slot, &slot2, &slot3, &slot4)
+    c161 = call @chk(v161, 1)
+    cnt = add cnt, c161
+    !c161
+    !v161
+    v162 = call @sa_std_ssh_server_auth_deny(ssess)
+    c162 = call @chk(v162, 0)
+    cnt = add cnt, c162
+    !c162
+    !v162
+    v163 = call @sa_std_ssh_server_auth_next(ssess, &slot, &slot2, &slot3, &slot4)
+    c163 = call @chk(v163, 0)
+    cnt = add cnt, c163
+    !c163
+    !v163
+    v164 = load slot+0 as u32
+    c164 = call @chk(v164, 1)
+    cnt = add cnt, c164
+    !c164
+    !v164
+    v165 = load slot2+0 as i64
+    c165 = call @chk(v165, 1000009)
+    cnt = add cnt, c165
+    !c165
+    !v165
+    v166 = load slot3+0 as i64
+    sbuf = v166
+    v167 = call @chk(sbuf, 1000010)
+    cnt = add cnt, v167
+    !v167
+    v168 = call @sa_std_ssh_buffer_len(sbuf)
+    c168 = call @chk(v168, 6)
+    cnt = add cnt, c168
+    !c168
+    !v168
+    v169 = call @sa_std_ssh_buffer_data(sbuf)
+    sptr = v169
+    v170 = call @memcmp(&sptr, &PASS, 6)
+    c170 = call @chk(v170, 0)
+    cnt = add cnt, c170
+    !c170
+    !v170
+    v171 = load slot2+0 as i64
+    ubuf = v171
+    v172 = call @sa_std_ssh_buffer_free(ubuf)
+    c172 = call @chk(v172, 0)
+    cnt = add cnt, c172
+    !c172
+    !v172
+    v173 = call @sa_std_ssh_buffer_free(sbuf)
+    c173 = call @chk(v173, 0)
+    cnt = add cnt, c173
+    !c173
+    !v173
+    v174 = call @sa_std_ssh_server_auth_accept(ssess)
+    c174 = call @chk(v174, 0)
+    cnt = add cnt, c174
+    !c174
+    !v174
+    v175 = call @sa_std_ssh_server_channel_accept(ssess, &slot)
+    c175 = call @chk(v175, 0)
+    cnt = add cnt, c175
+    !c175
+    !v175
+    v176 = load slot+0 as i64
+    chan = v176
+    v177 = call @chk(chan, 100005)
+    cnt = add cnt, v177
+    !v177
+    v178 = call @sa_std_ssh_server_channel_exec(ssess, &np, &slot2)
+    c178 = call @chk(v178, 1)
+    cnt = add cnt, c178
+    !c178
+    !v178
+    store slot2+0, 55 as i64
+    v179 = call @sa_std_ssh_server_channel_exec(ssess, &slot, &slot2)
+    c179 = call @chk(v179, 0)
+    cnt = add cnt, c179
+    !c179
+    !v179
+    v180 = load slot+0 as u32
+    c180 = call @chk(v180, 1)
+    cnt = add cnt, c180
+    !c180
+    !v180
+    v181 = load slot2+0 as i64
+    cbuf = v181
+    v182 = call @chk(cbuf, 1000011)
+    cnt = add cnt, v182
+    !v182
+    v183 = call @sa_std_ssh_buffer_len(cbuf)
+    c183 = call @chk(v183, 7)
+    cnt = add cnt, c183
+    !c183
+    !v183
+    v184 = call @sa_std_ssh_buffer_data(cbuf)
+    cptr = v184
+    v185 = call @memcmp(&cptr, &SRVCMD, 7)
+    c185 = call @chk(v185, 0)
+    cnt = add cnt, c185
+    !c185
+    !v185
+    v186 = call @sa_std_ssh_buffer_free(cbuf)
+    c186 = call @chk(v186, 0)
+    cnt = add cnt, c186
+    !c186
+    !v186
+    v187 = call @sa_std_ssh_channel_read(chan, 0, &np, 64, &slot)
+    c187 = call @chk(v187, 1)
+    cnt = add cnt, c187
+    !c187
+    !v187
+    v188 = call @sa_std_ssh_channel_read(chan, 0, &buf, 64, &slot)
+    c188 = call @chk(v188, 0)
+    cnt = add cnt, c188
+    !c188
+    !v188
+    v189 = load slot+0 as i64
+    c189 = call @chk(v189, 8)
+    cnt = add cnt, c189
+    !c189
+    !v189
+    v190 = call @memcmp(&buf, &PINGDATA, 8)
+    c190 = call @chk(v190, 0)
+    cnt = add cnt, c190
+    !c190
+    !v190
+    v191 = call @sa_std_ssh_channel_write(chan, 0, &np, 8, &slot)
+    c191 = call @chk(v191, 1)
+    cnt = add cnt, c191
+    !c191
+    !v191
+    v192 = call @sa_std_ssh_channel_write(chan, 0, &SRVOUT, 8, &slot)
+    c192 = call @chk(v192, 0)
+    cnt = add cnt, c192
+    !c192
+    !v192
+    v193 = load slot+0 as i64
+    c193 = call @chk(v193, 8)
+    cnt = add cnt, c193
+    !c193
+    !v193
+    v194 = call @sa_std_ssh_channel_write(chan, 1, &SRVERR, 8, &slot)
+    c194 = call @chk(v194, 0)
+    cnt = add cnt, c194
+    !c194
+    !v194
+    v195 = load slot+0 as i64
+    c195 = call @chk(v195, 8)
+    cnt = add cnt, c195
+    !c195
+    !v195
+    v196 = call @sa_std_ssh_channel_send_exit(chan, 3)
+    c196 = call @chk(v196, 0)
+    cnt = add cnt, c196
+    !c196
+    !v196
+    v197 = call @sa_std_ssh_channel_close(chan)
+    c197 = call @chk(v197, 0)
+    cnt = add cnt, c197
+    !c197
+    !v197
+    v198 = call @sa_std_ssh_channel_close(chan)
+    c198 = call @chk(v198, 2)
+    cnt = add cnt, c198
+    !c198
+    !v198
+    v199 = call @sa_std_ssh_server_session_close(ssess)
+    c199 = call @chk(v199, 0)
+    cnt = add cnt, c199
+    !c199
+    !v199
+    v200 = call @sa_std_ssh_server_session_close(ssess)
+    c200 = call @chk(v200, 2)
+    cnt = add cnt, c200
+    !c200
+    !v200
+    v201 = call @sa_std_ssh_server_accept(bind, &slot)
+    c201 = call @chk(v201, 0)
+    cnt = add cnt, c201
+    !c201
+    !v201
+    v202 = load slot+0 as i64
+    ssess = v202
+    v203 = call @chk(ssess, 100006)
+    cnt = add cnt, v203
+    !v203
+    v204 = call @sa_std_ssh_server_auth_next(ssess, &slot, &slot2, &slot3, &slot4)
+    c204 = call @chk(v204, 0)
+    cnt = add cnt, c204
+    !c204
+    !v204
+    v205 = load slot+0 as u32
+    c205 = call @chk(v205, 2)
+    cnt = add cnt, c205
+    !c205
+    !v205
+    v206 = load slot2+0 as i64
+    c206 = call @chk(v206, 1000012)
+    cnt = add cnt, c206
+    !c206
+    !v206
+    v207 = load slot3+0 as i64
+    sbuf = v207
+    v208 = call @chk(sbuf, 1000013)
+    cnt = add cnt, v208
+    !v208
+    v209 = load slot4+0 as i32
+    c209 = call @chk(v209, 0)
+    cnt = add cnt, c209
+    !c209
+    !v209
+    v210 = call @sa_std_ssh_buffer_len(sbuf)
+    c210 = call @chk(v210, 68)
+    cnt = add cnt, c210
+    !c210
+    !v210
+    v211 = load slot2+0 as i64
+    ubuf = v211
+    v212 = call @sa_std_ssh_buffer_free(ubuf)
+    c212 = call @chk(v212, 0)
+    cnt = add cnt, c212
+    !c212
+    !v212
+    v213 = call @sa_std_ssh_buffer_free(sbuf)
+    c213 = call @chk(v213, 0)
+    cnt = add cnt, c213
+    !c213
+    !v213
+    v214 = call @sa_std_ssh_server_auth_accept(ssess)
+    c214 = call @chk(v214, 0)
+    cnt = add cnt, c214
+    !c214
+    !v214
+    v215 = call @sa_std_ssh_server_auth_next(ssess, &slot, &slot2, &slot3, &slot4)
+    c215 = call @chk(v215, 0)
+    cnt = add cnt, c215
+    !c215
+    !v215
+    v216 = load slot+0 as u32
+    c216 = call @chk(v216, 2)
+    cnt = add cnt, c216
+    !c216
+    !v216
+    v217 = load slot2+0 as i64
+    c217 = call @chk(v217, 1000014)
+    cnt = add cnt, c217
+    !c217
+    !v217
+    v218 = load slot3+0 as i64
+    c218 = call @chk(v218, 1000015)
+    cnt = add cnt, c218
+    !c218
+    !v218
+    v219 = load slot4+0 as i32
+    c219 = call @chk(v219, 1)
+    cnt = add cnt, c219
+    !c219
+    !v219
+    v220 = load slot2+0 as i64
+    ubuf = v220
+    v221 = load slot3+0 as i64
+    sbuf = v221
+    v222 = call @sa_std_ssh_buffer_free(ubuf)
+    c222 = call @chk(v222, 0)
+    cnt = add cnt, c222
+    !c222
+    !v222
+    v223 = call @sa_std_ssh_buffer_free(sbuf)
+    c223 = call @chk(v223, 0)
+    cnt = add cnt, c223
+    !c223
+    !v223
+    v224 = call @sa_std_ssh_server_auth_accept(ssess)
+    c224 = call @chk(v224, 0)
+    cnt = add cnt, c224
+    !c224
+    !v224
+    v225 = call @sa_std_ssh_server_channel_accept(ssess, &slot)
+    c225 = call @chk(v225, 0)
+    cnt = add cnt, c225
+    !c225
+    !v225
+    v226 = load slot+0 as i64
+    chan = v226
+    v227 = call @chk(chan, 100007)
+    cnt = add cnt, v227
+    !v227
+    store slot2+0, 55 as i64
+    v228 = call @sa_std_ssh_server_channel_exec(ssess, &slot, &slot2)
+    c228 = call @chk(v228, 0)
+    cnt = add cnt, c228
+    !c228
+    !v228
+    v229 = load slot+0 as u32
+    c229 = call @chk(v229, 2)
+    cnt = add cnt, c229
+    !c229
+    !v229
+    v230 = load slot2+0 as i64
+    c230 = call @chk(v230, 0)
+    cnt = add cnt, c230
+    !c230
+    !v230
+    v231 = call @sa_std_ssh_channel_write(chan, 0, &SHOUT, 3, &slot)
+    c231 = call @chk(v231, 0)
+    cnt = add cnt, c231
+    !c231
+    !v231
+    v232 = load slot+0 as i64
+    c232 = call @chk(v232, 3)
+    cnt = add cnt, c232
+    !c232
+    !v232
+    v233 = call @sa_std_ssh_channel_send_exit(chan, 0)
+    c233 = call @chk(v233, 0)
+    cnt = add cnt, c233
+    !c233
+    !v233
+    v234 = call @sa_std_ssh_channel_close(chan)
+    c234 = call @chk(v234, 0)
+    cnt = add cnt, c234
+    !c234
+    !v234
+    v235 = call @sa_std_ssh_server_session_close(ssess)
+    c235 = call @chk(v235, 0)
+    cnt = add cnt, c235
+    !c235
+    !v235
+    v236 = call @sa_std_ssh_server_bind_close(bind)
+    c236 = call @chk(v236, 0)
+    cnt = add cnt, c236
+    !c236
+    !v236
+    v237 = call @sa_std_ssh_server_bind_close(bind)
+    c237 = call @chk(v237, 2)
+    cnt = add cnt, c237
+    !c237
+    !v237
+    v238 = call @sa_std_process_wait(proc, &slot)
+    c238 = call @chk(v238, 0)
+    cnt = add cnt, c238
+    !c238
+    !v238
+    v239 = load slot+0 as i32
+    c239 = call @chk(v239, 0)
+    cnt = add cnt, c239
+    !c239
+    !v239
+    v240 = call @sa_std_last_error()
+    c240 = call @chk(v240, le0)
+    cnt = add cnt, c240
+    !c240
+    !v240
+    okc = eq cnt, 207
+    br okc -> L_OK, L_ERR
+L_OK:
+    !okc
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    !okc
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}
 let h2real1_src = {|@const OK_MSG = utf8:"ok\n"
 @const ERR_MSG = utf8:"err\n"
 @const PYB = utf8:"python3"
@@ -78557,6 +79758,31 @@ L_N:\n\
            buffer order, last_error untouched; exact,
            109 checks *)
         ("ts1", ts1_src);
+        (* ssh full family (sa_std_ssh_* 26 names) vs a
+           python3 ctypes-libcrypto fake peer on loopback
+           18411/18412: supported 3, unknown handles 2,
+           buffer trio, connect validation/refused/
+           garbage-banner 7, old version and no-common-kex
+           8, bad host signature 7, fingerprint exact +
+           cap 9, password auth, exec stdout/stderr/exit,
+           sftp read/write/stat, plain + bcrypt-encrypted
+           keyfile auth, PKCS#8 keyfile 4 (the
+           interpreter's octal-escaped OID literal never
+           matches a real key; JS mirrors it), server
+           listen/accept, pending password auth deny/
+           accept, channel exec + read/write/exit,
+           publickey query/signed auth, pty+shell kind 2,
+           handles from 100000, buffers from the shared
+           1000000 counter (process spawns consume one
+           each), last_error untouched; exact, 207
+           checks *)
+        ("ssh1", ssh1_src);
+        (* ssh unknown-handle matrix (existing probe4,
+           now also JS): supported 3, connect refused
+           127.0.0.1:22 -> 7, bad hostkey listen 6, all
+           unknown handles 2, buffer data/len 0, free 2;
+           exact, 29 checks *)
+        ("probe4", probe4_src);
         ("http2settings", http2settings_src);
         (* tcp options/timeout/peek/vectored/clone/raw-fd/
            send-file (the remaining sa_std_net_tcp_* names):

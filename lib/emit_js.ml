@@ -852,6 +852,21 @@
      no result or no error 3, copy-out cap 9, none
      touching [sa_std_last_error]; IPv4-only dial in the
      net supervisor, without python3 connects failing 7),
+     the ssh surface ([sa_std_ssh_*] 26 names:
+     supported/buffer trio, client connect/fingerprint/
+     password+keyfile auth/exec/sftp read-write-stat/
+     close, server listen/accept/bind-close, pending
+     auth next/accept/deny, channel accept/exec and
+     channel write/read/send-exit/close; native
+     curve25519-sha256 + ssh-ed25519 + aes-gcm record
+     layer mirroring lib/ssh_transport.ml, handles from
+     the shared [next_handle] counter (100000), result
+     buffers from the shared 1000000 counter with free
+     unknown 2, status codes 1/2/3/4/6/7/8/9 in
+     interpreter order, none touching
+     [sa_std_last_error]; node crypto, sockets in the
+     net supervisor, without python3 connects/listen/
+     accept fail 7/6/7),
      the tree-sitter surface ([sa_ts_*] 34 names:
      dlopen libtree-sitter + grammars in a python3
      ctypes supervisor mirroring the interpreter's
@@ -23263,6 +23278,1700 @@ function __pg_rows_affected(h, out) {
   return 0;
 }
 
+
+/* Ssh surface (sa_std_ssh_* 26 names: supported,
+   buffer_data/len/free, client_connect,
+   hostkey_fingerprint, auth_password, auth_keyfile,
+   exec, sftp_read/write/stat, session_close,
+   server_listen/accept/bind_close, server_auth_next/
+   accept/deny, server_channel_accept,
+   server_channel_exec, channel_write/read/send_exit/
+   close, server_session_close), mirroring the
+   interpreter's native SSH (lib/ssh_core.ml +
+   lib/ssh_transport.ml): curve25519-sha256 (+libssh
+   alias) kex, ssh-ed25519 host key only, aes256/128-
+   gcm@openssh.com record layer (packet_length clear
+   as AAD, IV low-64 counter, send padding block 16,
+   receive lenient), password and ed25519 publickey
+   userauth (unencrypted and aes256-ctr/bcrypt
+   OpenSSH keys, PKCS#8), one session channel exec
+   capture (64MiB cap) and SFTP v3 read/write/stat,
+   server pending-auth state machine (kind 1 password
+   / 2 publickey, state 0 query / 1 signed, secret the
+   password or base64 key blob) and channel exec/shell
+   pumping (pty/env/other accepted); status codes
+   0/1 invalid/2 handle/3 not-found/4 access/6 io/
+   7 net/8 unsupported/9 truncated, out slots zeroed
+   and validation in interpreter order, session/bind/
+   server-session/channel handles from the shared
+   __next_handle counter (100000), result buffers from
+   the shared __fs_next counter (1000000) in their own
+   family (free unknown 2, not -22), none touching
+   sa_std_last_error.  Crypto is node crypto; sockets
+   live in the net supervisor (20s timeouts as the
+   interpreter); without python3 or node crypto the
+   creating calls fail where the interpreter would
+   succeed (connect/listen/accept 7/6/7). */
+const __ssh_sessions = new Map();
+const __ssh_binds = new Map();
+const __ssh_server_sessions = new Map();
+const __ssh_channels = new Map();
+const __ssh_buffers = new Map();
+function __ssh_err(code) {
+  const e = new Error("sa-js: ssh " + code);
+  e.ssh = code;
+  return e;
+}
+function __ssh_throw(code) { throw __ssh_err(code); }
+function __ssh_crypto() {
+  const c = __node_crypto();
+  if (!c) __ssh_throw(7);
+  return c;
+}
+function __ssh_sha256(data) {
+  return new Uint8Array(
+    __ssh_crypto().createHash("sha256").update(data).digest());
+}
+function __ssh_sha512(data) {
+  return new Uint8Array(
+    __ssh_crypto().createHash("sha512").update(data).digest());
+}
+function __ssh_random(n) {
+  return new Uint8Array(__ssh_crypto().randomBytes(n));
+}
+function __ssh_cat() {
+  let n = 0;
+  for (let i = 0; i < arguments.length; i++) n += arguments[i].length;
+  const o = new Uint8Array(n);
+  let p = 0;
+  for (let i = 0; i < arguments.length; i++) {
+    o.set(arguments[i], p);
+    p += arguments[i].length;
+  }
+  return o;
+}
+function __ssh_u32b(n) {
+  return new Uint8Array([(n >>> 24) & 255, (n >>> 16) & 255,
+                         (n >>> 8) & 255, n & 255]);
+}
+function __ssh_str(b) {
+  if (typeof b === "string") b = __encoder.encode(b);
+  return __ssh_cat(__ssh_u32b(b.length), b);
+}
+function __ssh_mpint(b) {
+  let i = 0;
+  while (i < b.length && b[i] === 0) i++;
+  if (i === b.length) return __ssh_str(new Uint8Array(0));
+  let body = b.subarray(i);
+  if (body[0] & 128) body = __ssh_cat(new Uint8Array([0]), body);
+  return __ssh_str(body);
+}
+function __ssh_reader(buf) { return { buf: buf, pos: 0 }; }
+function __ssh_get_bytes(r, n) {
+  if (n < 0 || n > r.buf.length - r.pos) __ssh_throw(1);
+  const s = r.buf.subarray(r.pos, r.pos + n);
+  r.pos += n;
+  return s;
+}
+function __ssh_get_u8(r) { return __ssh_get_bytes(r, 1)[0]; }
+function __ssh_get_u32(r) {
+  const s = __ssh_get_bytes(r, 4);
+  return ((s[0] << 24) | (s[1] << 16) | (s[2] << 8) | s[3]) >>> 0;
+}
+function __ssh_get_string(r) {
+  const n = __ssh_get_u32(r);
+  if (n > 1048576) __ssh_throw(1);
+  return __ssh_get_bytes(r, n);
+}
+function __ssh_get_bool(r) { return __ssh_get_u8(r) !== 0; }
+function __ssh_get_names(r) {
+  const s = __latin1(__ssh_get_string(r));
+  return s === "" ? [] : s.split(",");
+}
+function __ssh_expect_end(r) {
+  if (r.pos !== r.buf.length) __ssh_throw(1);
+}
+function __ssh_build(code, parts) {
+  return __ssh_cat.apply(null, [new Uint8Array([code])].concat(parts));
+}
+function __ssh_all_zero(b) {
+  for (let i = 0; i < b.length; i++) if (b[i] !== 0) return false;
+  return true;
+}
+/* key objects from raw material via DER prefixes */
+function __ssh_der_key(prefixHex, raw, kind) {
+  const crypto = __ssh_crypto();
+  const der = Buffer.concat([Buffer.from(prefixHex, "hex"),
+                             Buffer.from(raw)]);
+  try {
+    return kind === "private"
+      ? crypto.createPrivateKey({ key: der, format: "der", type: "pkcs8" })
+      : crypto.createPublicKey({ key: der, format: "der", type: "spki" });
+  } catch (e) { __ssh_throw(7); }
+}
+function __ssh_x25519(scalar, u) {
+  const crypto = __ssh_crypto();
+  try {
+    const priv = __ssh_der_key("302e020100300506032b656e04220420",
+                               scalar, "private");
+    const pub = __ssh_der_key("302a300506032b656e032100", u, "public");
+    return new Uint8Array(
+      crypto.diffieHellman({ privateKey: priv, publicKey: pub }));
+  } catch (e) {
+    if (e && e.ssh) throw e;
+    return new Uint8Array(32);
+  }
+}
+function __ssh_ed_pub(seed) {
+  const crypto = __ssh_crypto();
+  const priv = __ssh_der_key("302e020100300506032b657004220420",
+                             seed, "private");
+  const der = crypto.createPublicKey(priv)
+    .export({ format: "der", type: "spki" });
+  return new Uint8Array(der.subarray(der.length - 32));
+}
+function __ssh_ed_sign(seed, msg) {
+  const crypto = __ssh_crypto();
+  const priv = __ssh_der_key("302e020100300506032b657004220420",
+                             seed, "private");
+  return new Uint8Array(crypto.sign(null, msg, priv));
+}
+function __ssh_ed_verify(pub, msg, sig) {
+  try {
+    const crypto = __ssh_crypto();
+    const key = __ssh_der_key("302a300506032b6570032100", pub, "public");
+    return crypto.verify(null, msg, key, sig);
+  } catch (e) { return false; }
+}
+function __ssh_gcm_crypt(key, nonce, aad, data, tag) {
+  const crypto = __ssh_crypto();
+  const algo = key.length === 32 ? "aes-256-gcm" : "aes-128-gcm";
+  if (tag === null) {
+    const c = crypto.createCipheriv(algo, key, nonce,
+                                     { authTagLength: 16 });
+    c.setAAD(aad);
+    const ct = Buffer.concat([c.update(data), c.final()]);
+    return [new Uint8Array(ct), new Uint8Array(c.getAuthTag())];
+  }
+  const d = crypto.createDecipheriv(algo, key, nonce,
+                                    { authTagLength: 16 });
+  d.setAAD(aad);
+  d.setAuthTag(tag);
+  try {
+    return new Uint8Array(Buffer.concat([d.update(data), d.final()]));
+  } catch (e) { return null; }
+}
+function __ssh_nonce(c) {
+  const b = new Uint8Array(c.iv);
+  let carry = c.counter;
+  for (let i = 11; i >= 4 && carry !== 0n; i--) {
+    const v = BigInt(b[i]) + (carry & 255n);
+    b[i] = Number(v & 255n);
+    carry = (carry >> 8n) + (v >> 8n);
+  }
+  return b;
+}
+function __ssh_pad_len(block, payloadLen, aead) {
+  const base = aead ? 1 + payloadLen : 4 + 1 + payloadLen;
+  const rem = base % block;
+  let pad = rem === 0 ? 0 : block - rem;
+  if (pad < 4) pad += block;
+  return pad;
+}
+function __ssh_session(id, role) {
+  return { id: id, role: role, buf: new Uint8Array(0),
+           sendCipher: null, recvCipher: null, established: false,
+           peerVersion: "", hostKeyBlob: null, sessionId: null,
+           nextChannelId: 0, userauthStarted: false, closed: false,
+           junk: 0, sftp: null };
+}
+function __ssh_io_code(s) { return s.established ? 6 : 7; }
+function __ssh_write_all(s, data) {
+  if (__net_entry_write_all(s.id, data) === null)
+    __ssh_throw(__ssh_io_code(s));
+}
+function __ssh_read_more(s) {
+  const chunk = __net_entry_read(s.id, 16384);
+  if (chunk === null || chunk.length === 0)
+    __ssh_throw(__ssh_io_code(s));
+  s.buf = __ssh_cat(s.buf, new Uint8Array(chunk));
+}
+function __ssh_read_exactly(s, n) {
+  while (s.buf.length < n) __ssh_read_more(s);
+  const out = s.buf.subarray(0, n);
+  s.buf = s.buf.subarray(n);
+  return out;
+}
+function __ssh_read_line(s) {
+  for (;;) {
+    const i = s.buf.indexOf(10);
+    if (i >= 0) {
+      let line = s.buf.subarray(0, i);
+      s.buf = s.buf.subarray(i + 1);
+      if (line.length > 0 && line[line.length - 1] === 13)
+        line = line.subarray(0, line.length - 1);
+      return __latin1(line);
+    }
+    if (s.buf.length > 1024) __ssh_throw(7);
+    __ssh_read_more(s);
+  }
+}
+function __ssh_send_packet(s, payload) {
+  let wire;
+  if (!s.sendCipher) {
+    const pad = __ssh_pad_len(8, payload.length, false);
+    wire = __ssh_cat(__ssh_u32b(1 + payload.length + pad),
+                     new Uint8Array([pad]), payload,
+                     __ssh_random(pad));
+  } else {
+    const c = s.sendCipher;
+    const pad = __ssh_pad_len(16, payload.length, true);
+    const body = __ssh_cat(new Uint8Array([pad]), payload,
+                           __ssh_random(pad));
+    const lenStr = __ssh_u32b(body.length);
+    const r = __ssh_gcm_crypt(c.key, __ssh_nonce(c), lenStr, body, null);
+    c.counter += 1n;
+    wire = __ssh_cat(lenStr, r[0], r[1]);
+  }
+  __ssh_write_all(s, wire);
+}
+function __ssh_recv_packet(s) {
+  const lenStr = __ssh_read_exactly(s, 4);
+  const r = __ssh_reader(lenStr);
+  const packetLength = __ssh_get_u32(r);
+  if (packetLength < 5 || packetLength > 35000) __ssh_throw(7);
+  if (!s.recvCipher) {
+    if ((packetLength + 4) % 8 !== 0) __ssh_throw(7);
+  } else if (packetLength % 8 !== 0
+             && (packetLength + 4) % 8 !== 0) __ssh_throw(7);
+  if (!s.recvCipher) {
+    const body = __ssh_read_exactly(s, packetLength);
+    const pad = body[0];
+    if (pad < 4 || pad >= packetLength) __ssh_throw(7);
+    const payloadLen = packetLength - 1 - pad;
+    if (payloadLen < 1) __ssh_throw(7);
+    return body.subarray(1, 1 + payloadLen);
+  }
+  const rest = __ssh_read_exactly(s, packetLength + 16);
+  const ct = rest.subarray(0, packetLength);
+  const tag = rest.subarray(packetLength, packetLength + 16);
+  const c = s.recvCipher;
+  const body = __ssh_gcm_crypt(c.key, __ssh_nonce(c), lenStr, ct, tag);
+  if (body === null) __ssh_throw(7);
+  c.counter += 1n;
+  if (body.length < 5) __ssh_throw(7);
+  const pad = body[0];
+  const payloadLen = body.length - 1 - pad;
+  if (pad < 4 || payloadLen < 1) __ssh_throw(7);
+  return body.subarray(1, 1 + payloadLen);
+}
+function __ssh_msg_code(p) { return p.length === 0 ? -1 : p[0]; }
+function __ssh_recv_msg(s) {
+  for (;;) {
+    const payload = __ssh_recv_packet(s);
+    const code = __ssh_msg_code(payload);
+    if (code === 2 || code === 3 || code === 4 || code === 7) {
+      s.junk++;
+      if (s.junk > 1000) __ssh_throw(7);
+      continue;
+    }
+    if (code === 1) __ssh_throw(7);
+    return payload;
+  }
+}
+function __ssh_handle_global(s, payload) {
+  if (__ssh_msg_code(payload) !== 80) return false;
+  const r = __ssh_reader(payload);
+  __ssh_get_u8(r);
+  __ssh_get_string(r);
+  const want = __ssh_get_bool(r);
+  if (want) __ssh_send_packet(s, __ssh_build(82, []));
+  return true;
+}
+function __ssh_kexinit_payload() {
+  const lists = [
+    ["curve25519-sha256", "curve25519-sha256@libssh.org"],
+    ["ssh-ed25519"],
+    ["aes256-gcm@openssh.com", "aes128-gcm@openssh.com"],
+    ["aes256-gcm@openssh.com", "aes128-gcm@openssh.com"],
+    ["hmac-sha2-256"], ["hmac-sha2-256"],
+    ["none"], ["none"], [], []];
+  const parts = [new Uint8Array([20]), __ssh_random(16)];
+  for (const l of lists) parts.push(__ssh_str(l.join(",")));
+  parts.push(new Uint8Array([0]));
+  parts.push(__ssh_u32b(0));
+  return __ssh_cat.apply(null, parts);
+}
+function __ssh_decode_kexinit(payload) {
+  const r = __ssh_reader(payload);
+  if (__ssh_get_u8(r) !== 20) __ssh_throw(7);
+  __ssh_get_bytes(r, 16);
+  const k = { kex: __ssh_get_names(r), host: __ssh_get_names(r),
+              encC: __ssh_get_names(r), encS: __ssh_get_names(r),
+              macC: __ssh_get_names(r), macS: __ssh_get_names(r),
+              compC: __ssh_get_names(r), compS: __ssh_get_names(r) };
+  __ssh_get_names(r);
+  __ssh_get_names(r);
+  k.firstFollows = __ssh_get_bool(r);
+  __ssh_get_u32(r);
+  __ssh_expect_end(r);
+  return k;
+}
+function __ssh_negotiate(client, server) {
+  for (const a of client) if (server.indexOf(a) >= 0) return a;
+  __ssh_throw(8);
+}
+function __ssh_derive(k, h, letter, len) {
+  const km = __ssh_mpint(k);
+  let acc = __ssh_sha256(__ssh_cat(km, h,
+                                   new Uint8Array([letter]), h));
+  while (acc.length < len)
+    acc = __ssh_cat(acc, __ssh_sha256(__ssh_cat(km, h, acc)));
+  return acc.subarray(0, len);
+}
+function __ssh_ed_blob(pub) {
+  return __ssh_cat(__ssh_str("ssh-ed25519"), __ssh_str(pub));
+}
+function __ssh_parse_ed_blob(blob) {
+  const r = __ssh_reader(blob);
+  const alg = __latin1(__ssh_get_string(r));
+  if (alg !== "ssh-ed25519") __ssh_throw(7);
+  const pub = __ssh_get_string(r);
+  __ssh_expect_end(r);
+  if (pub.length !== 32) __ssh_throw(7);
+  return pub;
+}
+function __ssh_sig_blob(sig) {
+  return __ssh_cat(__ssh_str("ssh-ed25519"), __ssh_str(sig));
+}
+function __ssh_do_kex(s, hostSeed) {
+  __ssh_write_all(s, __encoder.encode("SSH-2.0-ocaml-sci\r\n"));
+  let bannerLeft = 50;
+  for (;;) {
+    const line = __ssh_read_line(s);
+    if (line.startsWith("SSH-")) {
+      if (line.length > 255 || line.length < 8) __ssh_throw(7);
+      if (!(line.startsWith("SSH-2.0-")
+            || line.startsWith("SSH-1.99-"))) __ssh_throw(8);
+      s.peerVersion = line;
+      break;
+    }
+    if (bannerLeft <= 0) __ssh_throw(7);
+    if (line.length > 255) __ssh_throw(7);
+    bannerLeft--;
+  }
+  const vC = s.role === "client" ? "SSH-2.0-ocaml-sci" : s.peerVersion;
+  const vS = s.role === "client" ? s.peerVersion : "SSH-2.0-ocaml-sci";
+  const ourPayload = __ssh_kexinit_payload();
+  __ssh_send_packet(s, ourPayload);
+  const peerPayload = __ssh_recv_msg(s);
+  const peer = __ssh_decode_kexinit(peerPayload);
+  const ours = __ssh_decode_kexinit(ourPayload);
+  const iC = s.role === "client" ? ourPayload : peerPayload;
+  const iS = s.role === "client" ? peerPayload : ourPayload;
+  const clientKex = s.role === "client" ? ours : peer;
+  const serverKex = s.role === "client" ? peer : ours;
+  const neg = {
+    kex: __ssh_negotiate(clientKex.kex, serverKex.kex),
+    host: __ssh_negotiate(clientKex.host, serverKex.host),
+    encC: __ssh_negotiate(clientKex.encC, serverKex.encC),
+    encS: __ssh_negotiate(clientKex.encS, serverKex.encS),
+    compC: __ssh_negotiate(clientKex.compC, serverKex.compC),
+    compS: __ssh_negotiate(clientKex.compS, serverKex.compS) };
+  __ssh_negotiate(clientKex.macC, serverKex.macC);
+  __ssh_negotiate(clientKex.macS, serverKex.macS);
+  if (neg.kex !== "curve25519-sha256"
+      && neg.kex !== "curve25519-sha256@libssh.org") __ssh_throw(8);
+  if (neg.host !== "ssh-ed25519") __ssh_throw(8);
+  const keyLen = (enc) => enc === "aes256-gcm@openssh.com" ? 32
+    : enc === "aes128-gcm@openssh.com" ? 16 : 0;
+  if (!keyLen(neg.encC) || !keyLen(neg.encS)) __ssh_throw(8);
+  if (neg.compC !== "none" || neg.compS !== "none") __ssh_throw(8);
+  if (peer.firstFollows
+      && ((peer.kex[0] || "") !== neg.kex
+          || (peer.host[0] || "") !== neg.host))
+    __ssh_recv_packet(s);
+  const priv = __ssh_random(32);
+  const base = new Uint8Array(32);
+  base[0] = 9;
+  const qOurs = __ssh_x25519(priv, base);
+  if (qOurs.length !== 32 || __ssh_all_zero(qOurs)) __ssh_throw(7);
+  let qC, qS, hostBlob, sigBlob;
+  if (s.role === "client") {
+    __ssh_send_packet(s, __ssh_build(30, [__ssh_str(qOurs)]));
+    const reply = __ssh_recv_msg(s);
+    const r = __ssh_reader(reply);
+    if (__ssh_get_u8(r) !== 31) __ssh_throw(7);
+    hostBlob = __ssh_get_string(r);
+    qS = __ssh_get_string(r);
+    sigBlob = __ssh_get_string(r);
+    __ssh_expect_end(r);
+    if (qS.length !== 32) __ssh_throw(7);
+    qC = qOurs;
+  } else {
+    const init = __ssh_recv_msg(s);
+    const r = __ssh_reader(init);
+    if (__ssh_get_u8(r) !== 30) __ssh_throw(7);
+    qC = __ssh_get_string(r);
+    __ssh_expect_end(r);
+    if (qC.length !== 32) __ssh_throw(7);
+    qS = qOurs;
+    hostBlob = __ssh_ed_blob(__ssh_ed_pub(hostSeed));
+    const k0 = __ssh_x25519(priv, qC);
+    if (__ssh_all_zero(k0)) __ssh_throw(7);
+    const h0 = __ssh_sha256(__ssh_cat(
+      __ssh_str(vC), __ssh_str(vS), __ssh_str(iC), __ssh_str(iS),
+      __ssh_str(hostBlob), __ssh_str(qC), __ssh_str(qS),
+      __ssh_mpint(k0)));
+    sigBlob = __ssh_sig_blob(__ssh_ed_sign(hostSeed, h0));
+    __ssh_send_packet(s, __ssh_build(31, [__ssh_str(hostBlob),
+                                          __ssh_str(qS),
+                                          __ssh_str(sigBlob)]));
+  }
+  const qPeer = s.role === "client" ? qS : qC;
+  const k = __ssh_x25519(priv, qPeer);
+  if (k.length !== 32 || __ssh_all_zero(k)) __ssh_throw(7);
+  const h = __ssh_sha256(__ssh_cat(
+    __ssh_str(vC), __ssh_str(vS), __ssh_str(iC), __ssh_str(iS),
+    __ssh_str(hostBlob), __ssh_str(qC), __ssh_str(qS),
+    __ssh_mpint(k)));
+  if (s.role === "client") {
+    const r = __ssh_reader(hostBlob);
+    const blobAlg = __latin1(__ssh_get_string(r));
+    if (blobAlg !== neg.host) __ssh_throw(7);
+    const pub = __ssh_parse_ed_blob(hostBlob);
+    const sr = __ssh_reader(sigBlob);
+    const sigAlg = __latin1(__ssh_get_string(sr));
+    const sig = __ssh_get_string(sr);
+    __ssh_expect_end(sr);
+    if (sigAlg !== "ssh-ed25519" || sig.length !== 64) __ssh_throw(7);
+    if (!__ssh_ed_verify(pub, h, sig)) __ssh_throw(7);
+    s.hostKeyBlob = hostBlob;
+  }
+  const ivC = __ssh_derive(k, h, 65, 12);
+  const ivS = __ssh_derive(k, h, 66, 12);
+  const keyC = __ssh_derive(k, h, 67, keyLen(neg.encC));
+  const keyS = __ssh_derive(k, h, 68, keyLen(neg.encS));
+  const sendKey = s.role === "client" ? keyC : keyS;
+  const sendIv = s.role === "client" ? ivC : ivS;
+  const recvKey = s.role === "client" ? keyS : keyC;
+  const recvIv = s.role === "client" ? ivS : ivC;
+  __ssh_send_packet(s, __ssh_build(21, []));
+  s.sendCipher = { key: sendKey, iv: sendIv, counter: 0n };
+  const nk = __ssh_recv_msg(s);
+  if (__ssh_msg_code(nk) !== 21) __ssh_throw(7);
+  s.recvCipher = { key: recvKey, iv: recvIv, counter: 0n };
+  s.sessionId = h;
+  s.established = true;
+}
+function __ssh_disconnect(s) {
+  if (s.closed) return;
+  s.closed = true;
+  try {
+    __ssh_send_packet(s, __ssh_build(1, [__ssh_u32b(11),
+                                         __ssh_str("bye"),
+                                         __ssh_str("")]));
+  } catch (e) {}
+  __net_cmd("close " + s.id);
+}
+function __ssh_auth_failure(methods) {
+  return __ssh_build(51, [__ssh_str(methods.join(",")),
+                          new Uint8Array([0])]);
+}
+function __ssh_ensure_userauth(s) {
+  if (s.userauthStarted) return;
+  s.userauthStarted = true;
+  __ssh_send_packet(s, __ssh_build(5, [__ssh_str("ssh-userauth")]));
+  for (;;) {
+    const p = __ssh_recv_msg(s);
+    const code = __ssh_msg_code(p);
+    if (code === 6) return;
+    if (code === 53) continue;
+    __ssh_throw(7);
+  }
+}
+function __ssh_client_auth_password(s, user, password) {
+  __ssh_ensure_userauth(s);
+  __ssh_send_packet(s, __ssh_build(50, [
+    __ssh_str(user), __ssh_str("ssh-connection"),
+    __ssh_str("password"), new Uint8Array([0]),
+    __ssh_str(password)]));
+  for (;;) {
+    const p = __ssh_recv_msg(s);
+    const code = __ssh_msg_code(p);
+    if (code === 52) return;
+    if (code === 53) continue;
+    if (code === 51 || code === 60) __ssh_throw(4);
+    __ssh_throw(7);
+  }
+}
+function __ssh_pubkey_auth_data(s, user, blob) {
+  if (!s.sessionId) __ssh_throw(7);
+  return __ssh_cat(__ssh_str(s.sessionId),
+                   __ssh_build(50, [__ssh_str(user),
+                                    __ssh_str("ssh-connection"),
+                                    __ssh_str("publickey"),
+                                    new Uint8Array([1]),
+                                    __ssh_str("ssh-ed25519"),
+                                    __ssh_str(blob)]));
+}
+function __ssh_client_auth_publickey(s, user, seed) {
+  const blob = __ssh_ed_blob(__ssh_ed_pub(seed));
+  __ssh_ensure_userauth(s);
+  __ssh_send_packet(s, __ssh_build(50, [
+    __ssh_str(user), __ssh_str("ssh-connection"),
+    __ssh_str("publickey"), new Uint8Array([0]),
+    __ssh_str("ssh-ed25519"), __ssh_str(blob)]));
+  let accepted = false;
+  for (;;) {
+    const p = __ssh_recv_msg(s);
+    const code = __ssh_msg_code(p);
+    if (code === 60) break;
+    if (code === 52) { accepted = true; break; }
+    if (code === 53) continue;
+    if (code === 51) __ssh_throw(4);
+    __ssh_throw(7);
+  }
+  if (accepted) return;
+  const data = __ssh_pubkey_auth_data(s, user, blob);
+  const sigBlob = __ssh_sig_blob(__ssh_ed_sign(seed, data));
+  __ssh_send_packet(s, __ssh_build(50, [
+    __ssh_str(user), __ssh_str("ssh-connection"),
+    __ssh_str("publickey"), new Uint8Array([1]),
+    __ssh_str("ssh-ed25519"), __ssh_str(blob),
+    __ssh_str(sigBlob)]));
+  for (;;) {
+    const p = __ssh_recv_msg(s);
+    const code = __ssh_msg_code(p);
+    if (code === 52) return;
+    if (code === 53) continue;
+    if (code === 51 || code === 60) __ssh_throw(4);
+    __ssh_throw(7);
+  }
+}
+/* key-file parsing: PEM, OpenSSH (none / aes256-ctr+bcrypt),
+   PKCS#8 ed25519; failures throw status codes the caller maps */
+function __ssh_b64_decode(text) {
+  const clean = text.split("\n").map((l) => l.trim())
+    .filter((l) => l !== "").join("");
+  if (clean.length % 4 !== 0) return null;
+  if (!/^[A-Za-z0-9+/]*={0,2}$/.test(clean)) return null;
+  return new Uint8Array(Buffer.from(clean, "base64"));
+}
+function __ssh_pem_body(text) {
+  const lines = text.split("\n");
+  let i = 0;
+  while (i < lines.length
+         && !lines[i].trim().startsWith("-----BEGIN")) i++;
+  if (i >= lines.length) return null;
+  const acc = [];
+  for (i++; i < lines.length; i++) {
+    const line = lines[i].trim();
+    if (line.startsWith("-----") && line.length > 10
+        && line.substr(5, 3) === "END")
+      return acc.join("");
+    acc.push(line);
+  }
+  return null;
+}
+function __ssh_bcrypt_pbkdf(pass, salt, rounds, keylen) {
+  const sha2pass = __ssh_sha512(pass);
+  const bcryptHash = (sha2salt) => {
+    const st = __bcrypt_state();
+    __bf_expand_salt(st, sha2pass, sha2salt, false);
+    for (let i = 0; i < 64; i++) {
+      __bf_expand_zero(st, sha2salt, false);
+      __bf_expand_zero(st, sha2pass, false);
+    }
+    const magic = "OxychromaticBlowfishSwatDynamite";
+    const cdata = new Uint32Array(8);
+    for (let i = 0; i < 8; i++) {
+      let w = 0;
+      for (let j = 0; j < 4; j++)
+        w = ((w << 8) | magic.charCodeAt(4 * i + j)) >>> 0;
+      cdata[i] = w;
+    }
+    for (let n = 0; n < 64; n++)
+      for (let i = 0; i < 4; i++) {
+        const blk = [cdata[2 * i], cdata[2 * i + 1]];
+        __bf_encrypt(st, blk);
+        cdata[2 * i] = blk[0];
+        cdata[2 * i + 1] = blk[1];
+      }
+    const out = new Uint8Array(32);
+    for (let i = 0; i < 32; i++)
+      out[i] = (cdata[(i / 4) | 0] >>> (8 * (i % 4))) & 255;
+    return out;
+  };
+  const stride = Math.ceil(keylen / 32);
+  const amt0 = Math.ceil(keylen / stride);
+  const outKey = new Uint8Array(keylen);
+  let remaining = keylen;
+  let count = 1;
+  while (remaining > 0) {
+    const countsalt = __ssh_cat(salt, __ssh_u32b(count));
+    let tmp = bcryptHash(__ssh_sha512(countsalt));
+    const out = new Uint8Array(tmp);
+    for (let i = 2; i <= rounds; i++) {
+      tmp = bcryptHash(__ssh_sha512(tmp));
+      for (let j = 0; j < 32; j++) out[j] ^= tmp[j];
+    }
+    const amt = Math.min(amt0, remaining);
+    for (let i = 0; i < amt; i++)
+      outKey[i * stride + (count - 1)] = out[i];
+    remaining -= amt;
+    count++;
+  }
+  return outKey;
+}
+function __ssh_parse_openssh(der, passphrase) {
+  const magic = __encoder.encode("openssh-key-v1\0");
+  if (der.length < magic.length
+      || __latin1(der.subarray(0, magic.length)) !== __latin1(magic))
+    __ssh_throw(1);
+  const r = __ssh_reader(der);
+  __ssh_get_bytes(r, magic.length);
+  const cipher = __latin1(__ssh_get_string(r));
+  const kdf = __latin1(__ssh_get_string(r));
+  const kdfopts = __ssh_get_string(r);
+  const nkeys = __ssh_get_u32(r);
+  if (nkeys !== 1) __ssh_throw(1);
+  __ssh_get_string(r);
+  const privEnc = __ssh_get_string(r);
+  let privBlock;
+  if (cipher === "none" && kdf === "none") {
+    privBlock = privEnc;
+  } else if (cipher === "aes256-ctr" && kdf === "bcrypt") {
+    if (passphrase.length === 0) __ssh_throw(4);
+    const kr = __ssh_reader(kdfopts);
+    const salt = __ssh_get_string(kr);
+    const rounds = __ssh_get_u32(kr);
+    if (rounds < 1 || rounds > 1000) __ssh_throw(1);
+    if (privEnc.length % 16 !== 0) __ssh_throw(1);
+    const material = __ssh_bcrypt_pbkdf(passphrase, salt, rounds, 48);
+    const crypto = __ssh_crypto();
+    const d = crypto.createDecipheriv(
+      "aes-256-ctr", material.subarray(0, 32), material.subarray(32, 48));
+    privBlock = new Uint8Array(
+      Buffer.concat([d.update(privEnc), d.final()]));
+  } else __ssh_throw(8);
+  const pr = __ssh_reader(privBlock);
+  const check1 = __ssh_get_u32(pr);
+  const check2 = __ssh_get_u32(pr);
+  if (check1 !== check2) __ssh_throw(4);
+  const keytype = __latin1(__ssh_get_string(pr));
+  if (keytype !== "ssh-ed25519") __ssh_throw(8);
+  __ssh_get_string(pr);
+  const priv = __ssh_get_string(pr);
+  if (priv.length !== 64) __ssh_throw(1);
+  return priv.subarray(0, 32);
+}
+function __ssh_parse_pkcs8(der) {
+  let pos = 0;
+  const byte = () => {
+    if (pos >= der.length) __ssh_throw(1);
+    return der[pos++];
+  };
+  const length = () => {
+    const n = byte();
+    if (n < 128) return n;
+    const k = n & 127;
+    if (k === 0 || k > 2) __ssh_throw(1);
+    let acc = 0;
+    for (let i = 0; i < k; i++) acc = (acc << 8) | byte();
+    return acc;
+  };
+  const tlv = (want) => {
+    if (byte() !== want) __ssh_throw(1);
+    const len = length();
+    if (pos + len > der.length) __ssh_throw(1);
+    const body = der.subarray(pos, pos + len);
+    pos += len;
+    return body;
+  };
+  const outer = tlv(0x30);
+  der = outer;
+  pos = 0;
+  tlv(0x02);
+  const alg = tlv(0x30);
+  /* Interpreter compares against the octal-escaped literal
+     "\006\003\042\101\160" = 06 03 22 41 70, so a real
+     PKCS#8 Ed25519 key (OID 06 03 2a 65 70) always fails
+     there; mirror that exactly. */
+  const wantAlg = new Uint8Array([6, 3, 34, 65, 112]);
+  if (alg.length !== wantAlg.length
+      || alg.some((v, i) => v !== wantAlg[i])) __ssh_throw(8);
+  const inner = tlv(0x04);
+  if (inner.length !== 34 || inner[0] !== 4 || inner[1] !== 32)
+    __ssh_throw(1);
+  return inner.subarray(2, 34);
+}
+function __ssh_parse_key_text(textBytes, passphrase) {
+  const text = __latin1(textBytes);
+  const b64 = __ssh_pem_body(text);
+  if (b64 === null) __ssh_throw(1);
+  const der = __ssh_b64_decode(b64);
+  if (der === null) __ssh_throw(1);
+  if (der.length >= 15
+      && __latin1(der.subarray(0, 14)) === "openssh-key-v1")
+    return __ssh_parse_openssh(der, passphrase);
+  return __ssh_parse_pkcs8(der);
+}
+function __ssh_read_key_file(pathBytes) {
+  const fs = __node_fs();
+  if (!fs) return null;
+  try {
+    const path = __decoder.decode(pathBytes);
+    const st = fs.statSync(path);
+    if (st.size > 1024 * 1024) return null;
+    return new Uint8Array(fs.readFileSync(path));
+  } catch (e) { return null; }
+}
+/* channels */
+const __ssh_window = 2 * 1024 * 1024;
+const __ssh_max_packet = 32768;
+function __ssh_channel_obj(s, localId, peerId, window, maxPacket) {
+  return { sess: s, localId: localId, peerId: peerId,
+           peerWindow: window, peerMax: maxPacket,
+           inbuf: new Uint8Array(0), eof: false, closed: false,
+           unadjusted: 0 };
+}
+function __ssh_send_window_adjust(s, peerId, add) {
+  __ssh_send_packet(s, __ssh_build(93, [__ssh_u32b(peerId),
+                                        __ssh_u32b(add)]));
+}
+function __ssh_channel_failure(s, peerId) {
+  __ssh_send_packet(s, __ssh_build(100, [__ssh_u32b(peerId)]));
+}
+function __ssh_channel_pump(ch) {
+  const s = ch.sess;
+  const payload = __ssh_recv_msg(s);
+  const code = __ssh_msg_code(payload);
+  const r = __ssh_reader(payload);
+  if (code === 93) {
+    __ssh_get_u8(r); __ssh_get_u32(r);
+    ch.peerWindow += __ssh_get_u32(r);
+    return true;
+  }
+  if (code === 94 || code === 95) {
+    __ssh_get_u8(r); __ssh_get_u32(r);
+    if (code === 95) __ssh_get_u32(r);
+    ch.inbuf = __ssh_cat(ch.inbuf, __ssh_get_string(r));
+    return true;
+  }
+  if (code === 96) { ch.eof = true; return true; }
+  if (code === 97) { ch.closed = true; return false; }
+  if (code === 98) {
+    __ssh_get_u8(r); __ssh_get_u32(r);
+    __ssh_get_string(r);
+    if (__ssh_get_bool(r)) __ssh_channel_failure(s, ch.peerId);
+    return true;
+  }
+  if (code === 90) {
+    __ssh_get_u8(r);
+    __ssh_get_string(r);
+    const sender = __ssh_get_u32(r);
+    __ssh_send_packet(s, __ssh_build(92, [
+      __ssh_u32b(sender), __ssh_u32b(3),
+      __ssh_str("only one session channel"), __ssh_str("")]));
+    return true;
+  }
+  if (__ssh_handle_global(s, payload)) return true;
+  __ssh_throw(7);
+}
+function __ssh_client_open_channel(s) {
+  const localId = s.nextChannelId++;
+  __ssh_send_packet(s, __ssh_build(90, [
+    __ssh_str("session"), __ssh_u32b(localId),
+    __ssh_u32b(__ssh_window), __ssh_u32b(__ssh_max_packet)]));
+  for (;;) {
+    const payload = __ssh_recv_msg(s);
+    const code = __ssh_msg_code(payload);
+    if (code === 91) {
+      const r = __ssh_reader(payload);
+      __ssh_get_u8(r);
+      const recipient = __ssh_get_u32(r);
+      const sender = __ssh_get_u32(r);
+      const window = __ssh_get_u32(r);
+      const maxPacket = __ssh_get_u32(r);
+      if (recipient !== localId) __ssh_throw(7);
+      return __ssh_channel_obj(s, localId, sender, window, maxPacket);
+    }
+    if (code === 92) __ssh_throw(6);
+    if (__ssh_handle_global(s, payload)) continue;
+    __ssh_throw(7);
+  }
+}
+function __ssh_server_accept_channel(s) {
+  const localId = s.nextChannelId++;
+  for (;;) {
+    const payload = __ssh_recv_msg(s);
+    const code = __ssh_msg_code(payload);
+    if (code === 90) {
+      const r = __ssh_reader(payload);
+      __ssh_get_u8(r);
+      const chanType = __latin1(__ssh_get_string(r));
+      const sender = __ssh_get_u32(r);
+      const window = __ssh_get_u32(r);
+      const maxPacket = __ssh_get_u32(r);
+      if (chanType !== "session") {
+        __ssh_send_packet(s, __ssh_build(92, [
+          __ssh_u32b(sender), __ssh_u32b(3),
+          __ssh_str("only session channels"), __ssh_str("")]));
+        continue;
+      }
+      __ssh_send_packet(s, __ssh_build(91, [
+        __ssh_u32b(sender), __ssh_u32b(localId),
+        __ssh_u32b(__ssh_window), __ssh_u32b(__ssh_max_packet)]));
+      return __ssh_channel_obj(s, localId, sender, window, maxPacket);
+    }
+    if (__ssh_handle_global(s, payload)) continue;
+    __ssh_throw(7);
+  }
+}
+function __ssh_channel_request(ch, request, extraParts) {
+  const s = ch.sess;
+  __ssh_send_packet(s, __ssh_build(98, [
+    __ssh_u32b(ch.peerId), __ssh_str(request),
+    new Uint8Array([1])].concat(extraParts)));
+  for (;;) {
+    const payload = __ssh_recv_msg(s);
+    const code = __ssh_msg_code(payload);
+    if (code === 99) return;
+    if (code === 100) __ssh_throw(6);
+    if (code === 94 || code === 95 || code === 93 || code === 96) {
+      const r = __ssh_reader(payload);
+      __ssh_get_u8(r); __ssh_get_u32(r);
+      if (code === 94 || code === 95) {
+        if (code === 95) __ssh_get_u32(r);
+        ch.inbuf = __ssh_cat(ch.inbuf, __ssh_get_string(r));
+      } else if (code === 93) {
+        ch.peerWindow += __ssh_get_u32(r);
+      } else ch.eof = true;
+      continue;
+    }
+    if (code === 97) __ssh_throw(6);
+    if (__ssh_handle_global(s, payload)) continue;
+    __ssh_throw(7);
+  }
+}
+function __ssh_server_channel_request(ch) {
+  const s = ch.sess;
+  for (;;) {
+    const payload = __ssh_recv_msg(s);
+    const code = __ssh_msg_code(payload);
+    if (code === 98) {
+      const r = __ssh_reader(payload);
+      __ssh_get_u8(r); __ssh_get_u32(r);
+      const req = __latin1(__ssh_get_string(r));
+      const want = __ssh_get_bool(r);
+      return [req, r, want];
+    }
+    if (code === 94 || code === 95 || code === 93 || code === 96) {
+      const r = __ssh_reader(payload);
+      __ssh_get_u8(r); __ssh_get_u32(r);
+      if (code === 94 || code === 95) {
+        if (code === 95) __ssh_get_u32(r);
+        ch.inbuf = __ssh_cat(ch.inbuf, __ssh_get_string(r));
+      } else if (code === 93) {
+        ch.peerWindow += __ssh_get_u32(r);
+      } else ch.eof = true;
+      continue;
+    }
+    if (code === 97) __ssh_throw(6);
+    if (__ssh_handle_global(s, payload)) continue;
+    __ssh_throw(7);
+  }
+}
+function __ssh_channel_write_data(ch, data, extended) {
+  const s = ch.sess;
+  const chunkCap = Math.min(ch.peerMax, __ssh_max_packet)
+    - (extended ? 13 : 9);
+  if (chunkCap <= 0) __ssh_throw(7);
+  let off = 0;
+  while (off < data.length) {
+    if (ch.peerWindow <= 0) {
+      if (!__ssh_channel_pump(ch)) __ssh_throw(6);
+      continue;
+    }
+    const n = Math.min(data.length - off,
+                       Math.min(chunkCap, ch.peerWindow));
+    const chunk = data.subarray(off, off + n);
+    if (extended)
+      __ssh_send_packet(s, __ssh_build(95, [__ssh_u32b(ch.peerId),
+                                            __ssh_u32b(1),
+                                            __ssh_str(chunk)]));
+    else
+      __ssh_send_packet(s, __ssh_build(94, [__ssh_u32b(ch.peerId),
+                                            __ssh_str(chunk)]));
+    ch.peerWindow -= n;
+    off += n;
+  }
+}
+function __ssh_channel_read_exactly(ch, n) {
+  for (;;) {
+    if (ch.inbuf.length >= n) {
+      const out = ch.inbuf.subarray(0, n);
+      ch.inbuf = ch.inbuf.subarray(n);
+      ch.unadjusted += n;
+      if (ch.unadjusted >= 512 * 1024) {
+        const add = ch.unadjusted;
+        ch.unadjusted = 0;
+        __ssh_send_window_adjust(ch.sess, ch.peerId, add);
+      }
+      return out;
+    }
+    if (ch.eof || ch.closed) __ssh_throw(6);
+    __ssh_channel_pump(ch);
+  }
+}
+function __ssh_channel_close_obj(ch) {
+  if (ch.closed) return;
+  ch.closed = true;
+  try {
+    __ssh_send_packet(ch.sess,
+                      __ssh_build(96, [__ssh_u32b(ch.peerId)]));
+  } catch (e) {}
+  try {
+    __ssh_send_packet(ch.sess,
+                      __ssh_build(97, [__ssh_u32b(ch.peerId)]));
+  } catch (e) {}
+}
+function __ssh_client_exec(s, command) {
+  const localId = s.nextChannelId++;
+  __ssh_send_packet(s, __ssh_build(90, [
+    __ssh_str("session"), __ssh_u32b(localId),
+    __ssh_u32b(__ssh_window), __ssh_u32b(__ssh_max_packet)]));
+  let peerId;
+  for (;;) {
+    const payload = __ssh_recv_msg(s);
+    const code = __ssh_msg_code(payload);
+    if (code === 91) {
+      const r = __ssh_reader(payload);
+      __ssh_get_u8(r);
+      const recipient = __ssh_get_u32(r);
+      peerId = __ssh_get_u32(r);
+      __ssh_get_u32(r);
+      __ssh_get_u32(r);
+      if (recipient !== localId) __ssh_throw(7);
+      break;
+    }
+    if (code === 92) __ssh_throw(6);
+    if (__ssh_handle_global(s, payload)) continue;
+    __ssh_throw(7);
+  }
+  __ssh_send_packet(s, __ssh_build(98, [
+    __ssh_u32b(peerId), __ssh_str("exec"), new Uint8Array([1]),
+    __ssh_str(command)]));
+  let stdout = new Uint8Array(0);
+  let stderr = new Uint8Array(0);
+  let exitStatus = -1;
+  let accepted = false;
+  let unadjusted = 0;
+  const append = (isErr, data) => {
+    if (stdout.length + stderr.length + data.length
+        > 64 * 1024 * 1024) __ssh_throw(6);
+    if (isErr) stderr = __ssh_cat(stderr, data);
+    else stdout = __ssh_cat(stdout, data);
+    unadjusted += data.length;
+    if (unadjusted >= 512 * 1024) {
+      const add = unadjusted;
+      unadjusted = 0;
+      __ssh_send_window_adjust(s, peerId, add);
+    }
+  };
+  for (;;) {
+    const payload = __ssh_recv_msg(s);
+    const code = __ssh_msg_code(payload);
+    const r = __ssh_reader(payload);
+    if (code === 99) { accepted = true; continue; }
+    if (code === 100) {
+      if (accepted) continue;
+      __ssh_throw(6);
+    }
+    if (code === 94) {
+      __ssh_get_u8(r); __ssh_get_u32(r);
+      append(false, __ssh_get_string(r));
+      continue;
+    }
+    if (code === 95) {
+      __ssh_get_u8(r); __ssh_get_u32(r);
+      const dt = __ssh_get_u32(r);
+      const data = __ssh_get_string(r);
+      if (dt === 1) append(true, data);
+      continue;
+    }
+    if (code === 93 || code === 96) continue;
+    if (code === 97) {
+      __ssh_send_packet(s, __ssh_build(97, [__ssh_u32b(peerId)]));
+      if (!accepted) __ssh_throw(6);
+      return { stdout: stdout, stderr: stderr,
+               exitStatus: exitStatus };
+    }
+    if (code === 98) {
+      __ssh_get_u8(r); __ssh_get_u32(r);
+      const req = __latin1(__ssh_get_string(r));
+      const want = __ssh_get_bool(r);
+      if (req === "exit-status") exitStatus = __ssh_get_u32(r);
+      else if (req === "exit-signal") {}
+      else if (want) __ssh_channel_failure(s, peerId);
+      continue;
+    }
+    if (code === 90) {
+      __ssh_get_u8(r);
+      __ssh_get_string(r);
+      const sender = __ssh_get_u32(r);
+      __ssh_send_packet(s, __ssh_build(92, [
+        __ssh_u32b(sender), __ssh_u32b(2),
+        __ssh_str("unsupported channel type"), __ssh_str("")]));
+      continue;
+    }
+    if (__ssh_handle_global(s, payload)) continue;
+    __ssh_throw(7);
+  }
+}
+/* SFTP v3 client */
+function __ssh_sftp_send(sf, payload) {
+  __ssh_channel_write_data(sf.ch,
+                           __ssh_cat(__ssh_u32b(payload.length),
+                                     payload), false);
+}
+function __ssh_sftp_recv(sf) {
+  const lenStr = __ssh_channel_read_exactly(sf.ch, 4);
+  const len = __ssh_get_u32(__ssh_reader(lenStr));
+  if (len < 1 || len > 1024 * 1024) __ssh_throw(6);
+  return __ssh_channel_read_exactly(sf.ch, len);
+}
+function __ssh_sftp_call(sf, typ, parts) {
+  const id = sf.nextId++;
+  __ssh_sftp_send(sf, __ssh_build(typ, [__ssh_u32b(id)].concat(parts)));
+  const resp = __ssh_sftp_recv(sf);
+  const r = __ssh_reader(resp);
+  const rtyp = __ssh_get_u8(r);
+  const rid = __ssh_get_u32(r);
+  if (rid !== id) __ssh_throw(6);
+  return [rtyp, r];
+}
+function __ssh_sftp_status(r) {
+  try { return __ssh_get_u32(r); } catch (e) { return -1; }
+}
+function __ssh_sftp_open_session(s) {
+  const ch = __ssh_client_open_channel(s);
+  __ssh_channel_request(ch, "subsystem", [__ssh_str("sftp")]);
+  const sf = { ch: ch, nextId: 1 };
+  __ssh_sftp_send(sf, __ssh_build(1, [__ssh_u32b(3)]));
+  const resp = __ssh_sftp_recv(sf);
+  const r = __ssh_reader(resp);
+  if (__ssh_get_u8(r) !== 2) __ssh_throw(6);
+  __ssh_get_u32(r);
+  return sf;
+}
+function __ssh_sftp_open_file(sf, path, flags) {
+  const res = __ssh_sftp_call(sf, 3, [__ssh_str(path),
+                                      __ssh_u32b(flags),
+                                      __ssh_u32b(0)]);
+  if (res[0] === 102) return __ssh_get_string(res[1]);
+  __ssh_throw(6);
+}
+function __ssh_sftp_close_handle(sf, handle) {
+  try { __ssh_sftp_call(sf, 4, [__ssh_str(handle)]); } catch (e) {}
+}
+function __ssh_sftp_read_file(sf, path) {
+  const handle = __ssh_sftp_open_file(sf, path, 1);
+  let out = new Uint8Array(0);
+  try {
+    let offset = 0;
+    for (;;) {
+      const res = __ssh_sftp_call(sf, 5, [
+        __ssh_str(handle),
+        __ssh_u32b(Math.floor(offset / 4294967296)),
+        __ssh_u32b(offset >>> 0), __ssh_u32b(32768)]);
+      if (res[0] === 103) {
+        const data = __ssh_get_string(res[1]);
+        if (out.length + data.length > 64 * 1024 * 1024)
+          __ssh_throw(6);
+        out = __ssh_cat(out, data);
+        if (data.length === 0) break;
+        offset += data.length;
+        continue;
+      }
+      if (res[0] === 101) {
+        if (__ssh_sftp_status(res[1]) === 1) break;
+        __ssh_throw(6);
+      }
+      __ssh_throw(6);
+    }
+  } finally {
+    __ssh_sftp_close_handle(sf, handle);
+  }
+  return out;
+}
+function __ssh_sftp_write_file(sf, path, data) {
+  const handle = __ssh_sftp_open_file(sf, path, 0x2 | 0x8 | 0x10);
+  try {
+    let offset = 0;
+    while (offset < data.length) {
+      const n = Math.min(32768, data.length - offset);
+      const res = __ssh_sftp_call(sf, 6, [
+        __ssh_str(handle),
+        __ssh_u32b(Math.floor(offset / 4294967296)),
+        __ssh_u32b(offset >>> 0),
+        __ssh_str(data.subarray(offset, offset + n))]);
+      if (res[0] === 101 && __ssh_sftp_status(res[1]) === 0) {
+        offset += n;
+        continue;
+      }
+      __ssh_throw(6);
+    }
+  } finally {
+    __ssh_sftp_close_handle(sf, handle);
+  }
+}
+function __ssh_sftp_stat(sf, path) {
+  const res = __ssh_sftp_call(sf, 16, [__ssh_str(path)]);
+  if (res[0] === 101) __ssh_throw(3);
+  if (res[0] !== 104) __ssh_throw(6);
+  const r = res[1];
+  const flags = __ssh_get_u32(r);
+  let size = 0n;
+  let perm = 0;
+  if (flags & 1) {
+    const hi = __ssh_get_u32(r);
+    const lo = __ssh_get_u32(r);
+    size = (BigInt(hi) << 32n) | BigInt(lo);
+  }
+  if (flags & 2) { __ssh_get_u32(r); __ssh_get_u32(r); }
+  if (flags & 4) perm = __ssh_get_u32(r);
+  return [size, (perm & 0o170000) === 0o040000];
+}
+/* extern surface */
+function __ssh_register_buffer(bytes) {
+  const h = __fs_next++;
+  __ssh_buffers.set(h, bytes);
+  return h;
+}
+function __ssh_supported(out) {
+  out = Math.trunc(out);
+  if (out === 0) return 1;
+  __store(out, "u32", 3);
+  return 0;
+}
+function __ssh_buffer_data(h) {
+  const b = __ssh_buffers.get(Math.trunc(h));
+  return b ? __intern(b) : 0;
+}
+function __ssh_buffer_len(h) {
+  const b = __ssh_buffers.get(Math.trunc(h));
+  return b ? b.length : 0;
+}
+function __ssh_buffer_free(h) {
+  h = Math.trunc(h);
+  if (!__ssh_buffers.has(h)) return 2;
+  __ssh_buffers.delete(h);
+  return 0;
+}
+function __ssh_str_arg(ptr, len, cap) {
+  ptr = Math.trunc(ptr);
+  len = Math.trunc(len);
+  if (ptr === 0 || len < 0 || len > cap) return null;
+  try { return __bytes(ptr, len); } catch (e) { return null; }
+}
+function __ssh_dial(hostBytes, port) {
+  const na = __net_resolve(hostBytes, port);
+  if (!na) return null;
+  const wire = __net_na_wire(na);
+  if (wire === null) return null;
+  const resp = __net_cmd("connect " + wire);
+  if (!resp || !resp.startsWith("ok ")) return null;
+  const id = parseInt(resp.split(" ")[1], 10);
+  __net_cmd("settimeout " + id + " 20");
+  return id;
+}
+function __ssh_client_connect(hostPtr, hostLen, port, out) {
+  out = Math.trunc(out);
+  if (out === 0) return 1;
+  __store(out, "u64", 0);
+  hostPtr = Math.trunc(hostPtr);
+  hostLen = Math.trunc(hostLen);
+  port = Math.trunc(port);
+  if (hostPtr === 0 || hostLen < 0 || hostLen > 65536
+      || port < 1 || port > 65535) return 1;
+  let host;
+  try { host = __bytes(hostPtr, hostLen); } catch (e) { return 1; }
+  const id = __ssh_dial(host, port);
+  if (id === null) return 7;
+  const s = __ssh_session(id, "client");
+  try {
+    __ssh_do_kex(s, null);
+  } catch (e) {
+    __net_cmd("close " + id);
+    return e && e.ssh ? e.ssh : 7;
+  }
+  const h = __next_handle++;
+  __ssh_sessions.set(h, { sess: s, sftp: null });
+  __store(out, "u64", h);
+  return 0;
+}
+function __ssh_server_listen(addrPtr, addrLen, port, hkPtr, hkLen, out) {
+  out = Math.trunc(out);
+  if (out === 0) return 1;
+  __store(out, "u64", 0);
+  addrPtr = Math.trunc(addrPtr);
+  addrLen = Math.trunc(addrLen);
+  hkPtr = Math.trunc(hkPtr);
+  hkLen = Math.trunc(hkLen);
+  port = Math.trunc(port);
+  if (hkPtr === 0 || addrLen < 0 || addrLen > 65536
+      || hkLen < 0 || hkLen > 65536
+      || port < 0 || port > 65535
+      || (addrLen > 0 && addrPtr === 0)) return 1;
+  let addr, hkPath;
+  try {
+    addr = addrLen === 0 ? new Uint8Array(0)
+      : __bytes(addrPtr, addrLen);
+    hkPath = __bytes(hkPtr, hkLen);
+  } catch (e) { return 1; }
+  const text = __ssh_read_key_file(hkPath);
+  if (text === null) return 6;
+  let seed;
+  try {
+    seed = __ssh_parse_key_text(text, new Uint8Array(0));
+  } catch (e) { return 6; }
+  const host = __latin1(addr);
+  let na;
+  if (host === "" || host === "0.0.0.0")
+    na = { ip: new Uint8Array(4), port: port, v6: false, scope: 0 };
+  else {
+    na = __net_resolve(addr, port);
+    if (!na) return 6;
+  }
+  const wire = __net_na_wire(na);
+  if (wire === null) return 6;
+  const resp = __net_cmd("listen " + wire + " 16");
+  if (!resp || !resp.startsWith("ok ")) return 6;
+  const id = parseInt(resp.split(" ")[1], 10);
+  const h = __next_handle++;
+  __ssh_binds.set(h, { id: id, seed: seed });
+  __store(out, "u64", h);
+  return 0;
+}
+function __ssh_server_accept(bindH, out) {
+  out = Math.trunc(out);
+  if (out === 0) return 1;
+  __store(out, "u64", 0);
+  const bind = __ssh_binds.get(Math.trunc(bindH));
+  if (!bind) return 2;
+  const resp = __net_cmd("accept " + bind.id);
+  if (!resp || !resp.startsWith("ok ")) return 7;
+  const id = parseInt(resp.split(" ")[1], 10);
+  __net_cmd("settimeout " + id + " 20");
+  const s = __ssh_session(id, "server");
+  try {
+    __ssh_do_kex(s, bind.seed);
+  } catch (e) {
+    __net_cmd("close " + id);
+    return 7;
+  }
+  const h = __next_handle++;
+  __ssh_server_sessions.set(h, {
+    sess: s, serviceStarted: false, pending: null, authed: false,
+    channel: null, authAttempts: 0, globalCount: 0 });
+  __store(out, "u64", h);
+  return 0;
+}
+function __ssh_server_channel_accept(sessH, out) {
+  out = Math.trunc(out);
+  if (out === 0) return 1;
+  __store(out, "u64", 0);
+  const ss = __ssh_server_sessions.get(Math.trunc(sessH));
+  if (!ss) return 2;
+  try {
+    if (!ss.authed) __ssh_throw(6);
+    const ch = __ssh_server_accept_channel(ss.sess);
+    ss.channel = ch;
+    const h = __next_handle++;
+    __ssh_channels.set(h, ch);
+    __store(out, "u64", h);
+    return 0;
+  } catch (e) { return e && e.ssh ? 6 : 6; }
+}
+function __ssh_client_op(name, args) {
+  const h = Math.trunc(args[0]);
+  const client = __ssh_sessions.get(h);
+  if (!client) return 2;
+  const s = client.sess;
+  const ensureSftp = () => {
+    if (!client.sftp) client.sftp = __ssh_sftp_open_session(s);
+    return client.sftp;
+  };
+  try {
+    if (name === "fingerprint") {
+      const out = Math.trunc(args[1]);
+      const cap = Math.trunc(args[2]);
+      const outLen = Math.trunc(args[3]);
+      if (outLen === 0) return 1;
+      if (!s.hostKeyBlob) return 6;
+      const fp = __encoder.encode(
+        Buffer.from(__ssh_sha256(s.hostKeyBlob)).toString("base64"));
+      __store(outLen, "u64", fp.length);
+      if (cap >= 0 && cap < fp.length) return 9;
+      if (out === 0) return 1;
+      __mem.set(fp, out);
+      return 0;
+    }
+    if (name === "auth_password") {
+      const user = __ssh_str_arg(args[1], args[2], 65536);
+      const password = __ssh_str_arg(args[3], args[4], 65536);
+      if (!user || !password) return 1;
+      try {
+        __ssh_client_auth_password(s, user, password);
+      } catch (e) { return 4; }
+      return 0;
+    }
+    if (name === "auth_keyfile") {
+      const user = __ssh_str_arg(args[1], args[2], 65536);
+      const privPath = __ssh_str_arg(args[5], args[6], 65536);
+      if (!user || !privPath) return 1;
+      const text = __ssh_read_key_file(privPath);
+      if (text === null) return 4;
+      let seed;
+      try {
+        const pass = __ssh_str_arg(args[7], args[8], 65536);
+        seed = __ssh_parse_key_text(
+          text, pass || new Uint8Array(0));
+      } catch (e) { return 4; }
+      try {
+        __ssh_client_auth_publickey(s, user, seed);
+      } catch (e) { return 4; }
+      return 0;
+    }
+    if (name === "exec") {
+      if (Math.trunc(args[1]) === 0) return 1;
+      const outStdout = Math.trunc(args[3]);
+      const outStderr = Math.trunc(args[4]);
+      const outExit = Math.trunc(args[5]);
+      if (outStdout === 0 || outStderr === 0 || outExit === 0)
+        return 1;
+      __store(outStdout, "u64", 0);
+      __store(outStderr, "u64", 0);
+      __store(outExit, "i32", -1);
+      const command = __ssh_str_arg(args[1], args[2], 1024 * 1024);
+      if (!command) return 1;
+      let result;
+      try {
+        result = __ssh_client_exec(s, command);
+      } catch (e) { return 6; }
+      __store(outStdout, "u64",
+              __ssh_register_buffer(result.stdout));
+      __store(outStderr, "u64",
+              __ssh_register_buffer(result.stderr));
+      __store(outExit, "i32", result.exitStatus);
+      return 0;
+    }
+    if (name === "sftp_read") {
+      const out = Math.trunc(args[3]);
+      if (out === 0) return 1;
+      __store(out, "u64", 0);
+      const path = __ssh_str_arg(args[1], args[2], 65536);
+      if (!path) return 1;
+      let data;
+      try {
+        data = __ssh_sftp_read_file(ensureSftp(), path);
+      } catch (e) { return 6; }
+      __store(out, "u64", __ssh_register_buffer(data));
+      return 0;
+    }
+    if (name === "sftp_write") {
+      const path = __ssh_str_arg(args[1], args[2], 65536);
+      const data = __ssh_str_arg(args[3], args[4], 64 * 1024 * 1024);
+      if (!path || !data) return 1;
+      try {
+        __ssh_sftp_write_file(ensureSftp(), path, data);
+      } catch (e) { return 6; }
+      return 0;
+    }
+    if (name === "sftp_stat") {
+      if (Math.trunc(args[1]) === 0 || Math.trunc(args[3]) === 0
+          || Math.trunc(args[4]) === 0) return 1;
+      const path = __ssh_str_arg(args[1], args[2], 65536);
+      if (!path) return 1;
+      let sf;
+      try { sf = ensureSftp(); } catch (e) { return 3; }
+      let res;
+      try {
+        res = __ssh_sftp_stat(sf, path);
+      } catch (e) { return 3; }
+      __dv.setBigInt64(Math.trunc(args[3]), res[0], true);
+      __store(Math.trunc(args[4]), "u32", res[1] ? 1 : 0);
+      return 0;
+    }
+    /* session_close */
+    __ssh_sessions.delete(h);
+    __ssh_disconnect(s);
+    return 0;
+  } catch (e) {
+    return e && e.ssh ? e.ssh : 6;
+  }
+}
+function __ssh_server_bind_close(h) {
+  h = Math.trunc(h);
+  const bind = __ssh_binds.get(h);
+  if (!bind) return 2;
+  __ssh_binds.delete(h);
+  __net_cmd("close " + bind.id);
+  return 0;
+}
+function __ssh_server_auth_failure(ss) {
+  __ssh_send_packet(ss.sess,
+                    __ssh_auth_failure(["password", "publickey"]));
+}
+function __ssh_server_auth_next_inner(ss) {
+  if (ss.pending) __ssh_throw(1);
+  if (ss.authed) __ssh_throw(6);
+  const s = ss.sess;
+  while (!ss.serviceStarted) {
+    const payload = __ssh_recv_msg(s);
+    if (__ssh_msg_code(payload) === 5) {
+      const r = __ssh_reader(payload);
+      __ssh_get_u8(r);
+      const service = __latin1(__ssh_get_string(r));
+      if (service !== "ssh-userauth") __ssh_throw(7);
+      ss.serviceStarted = true;
+      __ssh_send_packet(s, __ssh_build(6, [__ssh_str("ssh-userauth")]));
+    } else if (__ssh_handle_global(s, payload)) {
+      ss.globalCount++;
+      if (ss.globalCount > 100) __ssh_throw(7);
+    } else __ssh_throw(7);
+  }
+  for (;;) {
+    const payload = __ssh_recv_msg(s);
+    if (__ssh_msg_code(payload) !== 50) {
+      if (__ssh_handle_global(s, payload)) {
+        ss.globalCount++;
+        if (ss.globalCount > 100) __ssh_throw(7);
+        continue;
+      }
+      __ssh_throw(6);
+    }
+    ss.authAttempts++;
+    if (ss.authAttempts > 20) __ssh_throw(4);
+    const r = __ssh_reader(payload);
+    __ssh_get_u8(r);
+    const user = __ssh_get_string(r);
+    __ssh_get_string(r);
+    const method = __latin1(__ssh_get_string(r));
+    if (method === "password") {
+      const change = __ssh_get_bool(r);
+      if (change) {
+        __ssh_server_auth_failure(ss);
+        continue;
+      }
+      const password = __ssh_get_string(r);
+      const pa = { kind: 1, user: user, secret: password,
+                   state: 0, alg: "", blob: null };
+      ss.pending = pa;
+      return pa;
+    }
+    if (method === "publickey") {
+      const hasSig = __ssh_get_bool(r);
+      const alg = __latin1(__ssh_get_string(r));
+      const blob = __ssh_get_string(r);
+      if (alg !== "ssh-ed25519") {
+        __ssh_server_auth_failure(ss);
+        continue;
+      }
+      const secret = __encoder.encode(
+        Buffer.from(blob).toString("base64"));
+      if (!hasSig) {
+        const pa = { kind: 2, user: user, secret: secret,
+                     state: 0, alg: alg, blob: blob };
+        ss.pending = pa;
+        return pa;
+      }
+      const sigBlob = __ssh_get_string(r);
+      let verified = false;
+      try {
+        const pub = __ssh_parse_ed_blob(blob);
+        const sr = __ssh_reader(sigBlob);
+        const sigAlg = __latin1(__ssh_get_string(sr));
+        const sig = __ssh_get_string(sr);
+        __ssh_expect_end(sr);
+        const data = __ssh_pubkey_auth_data(s, user, blob);
+        verified = sigAlg === "ssh-ed25519" && sig.length === 64
+          && __ssh_ed_verify(pub, data, sig);
+      } catch (e) { verified = false; }
+      if (!verified) {
+        __ssh_server_auth_failure(ss);
+        continue;
+      }
+      const pa = { kind: 2, user: user, secret: secret,
+                   state: 1, alg: alg, blob: blob };
+      ss.pending = pa;
+      return pa;
+    }
+    __ssh_server_auth_failure(ss);
+  }
+}
+function __ssh_server_op(name, args) {
+  const h = Math.trunc(args[0]);
+  const ss = __ssh_server_sessions.get(h);
+  if (!ss) return 2;
+  try {
+    if (name === "auth_next") {
+      if (Math.trunc(args[1]) === 0 || Math.trunc(args[2]) === 0
+          || Math.trunc(args[3]) === 0 || Math.trunc(args[4]) === 0)
+        return 1;
+      let pa;
+      try {
+        pa = __ssh_server_auth_next_inner(ss);
+      } catch (e) { return e && e.ssh ? e.ssh : 6; }
+      __store(Math.trunc(args[1]), "u32", pa.kind);
+      __store(Math.trunc(args[2]), "u64",
+              __ssh_register_buffer(pa.user));
+      __store(Math.trunc(args[3]), "u64",
+              __ssh_register_buffer(pa.secret));
+      __store(Math.trunc(args[4]), "i32", pa.state);
+      return 0;
+    }
+    if (name === "auth_accept") {
+      if (!ss.pending) return 1;
+      const pa = ss.pending;
+      ss.pending = null;
+      try {
+        if (pa.kind === 2 && pa.state === 0)
+          __ssh_send_packet(ss.sess, __ssh_build(60, [
+            __ssh_str(pa.alg), __ssh_str(pa.blob)]));
+        else {
+          __ssh_send_packet(ss.sess, __ssh_build(52, []));
+          ss.authed = true;
+        }
+      } catch (e) { return e && e.ssh ? e.ssh : 6; }
+      return 0;
+    }
+    if (name === "auth_deny") {
+      if (!ss.pending) return 1;
+      ss.pending = null;
+      try {
+        __ssh_server_auth_failure(ss);
+      } catch (e) { return e && e.ssh ? e.ssh : 6; }
+      return 0;
+    }
+    if (name === "channel_exec") {
+      if (Math.trunc(args[1]) === 0 || Math.trunc(args[2]) === 0)
+        return 1;
+      __store(Math.trunc(args[2]), "u64", 0);
+      if (!ss.channel) return 1;
+      const ch = ss.channel;
+      let pumped = 0;
+      try {
+        for (;;) {
+          const res = __ssh_server_channel_request(ch);
+          const req = res[0], r = res[1], want = res[2];
+          if (req === "exec") {
+            const command = __ssh_get_string(r);
+            if (want)
+              __ssh_send_packet(ss.sess,
+                                __ssh_build(99, [__ssh_u32b(ch.peerId)]));
+            __store(Math.trunc(args[1]), "u32", 1);
+            __store(Math.trunc(args[2]), "u64",
+                    __ssh_register_buffer(command));
+            return 0;
+          }
+          if (req === "shell") {
+            if (want)
+              __ssh_send_packet(ss.sess,
+                                __ssh_build(99, [__ssh_u32b(ch.peerId)]));
+            __store(Math.trunc(args[1]), "u32", 2);
+            return 0;
+          }
+          if (want)
+            __ssh_send_packet(ss.sess,
+                              __ssh_build(99, [__ssh_u32b(ch.peerId)]));
+          pumped++;
+          if (pumped > 100) __ssh_throw(7);
+        }
+      } catch (e) { return e && e.ssh ? e.ssh : 6; }
+    }
+    /* session_close */
+    __ssh_server_sessions.delete(h);
+    ss.pending = null;
+    __ssh_disconnect(ss.sess);
+    return 0;
+  } catch (e) {
+    return e && e.ssh ? e.ssh : 6;
+  }
+}
+function __ssh_channel_op(name, args) {
+  const h = Math.trunc(args[0]);
+  const ch = __ssh_channels.get(h);
+  if (!ch) return 2;
+  try {
+    if (name === "write") {
+      if (Math.trunc(args[2]) === 0 || Math.trunc(args[4]) === 0)
+        return 1;
+      const len = Math.trunc(args[3]);
+      if (len < 0 || len > 64 * 1024 * 1024) return 1;
+      let data;
+      try { data = __bytes(Math.trunc(args[2]), len); }
+      catch (e) { return 1; }
+      try {
+        __ssh_channel_write_data(ch, data, Math.trunc(args[1]) === 1);
+      } catch (e) { return 6; }
+      __store(Math.trunc(args[4]), "u64", data.length);
+      return 0;
+    }
+    if (name === "read") {
+      if (Math.trunc(args[2]) === 0 || Math.trunc(args[4]) === 0)
+        return 1;
+      const cap = Math.trunc(args[3]);
+      if (cap < 0 || cap > 64 * 1024 * 1024) return 1;
+      let data;
+      try {
+        if (cap <= 0) data = new Uint8Array(0);
+        else {
+          for (;;) {
+            if (ch.inbuf.length > 0) {
+              const n = Math.min(cap, ch.inbuf.length);
+              data = ch.inbuf.subarray(0, n);
+              ch.inbuf = ch.inbuf.subarray(n);
+              ch.unadjusted += n;
+              if (ch.unadjusted >= 512 * 1024) {
+                const add = ch.unadjusted;
+                ch.unadjusted = 0;
+                __ssh_send_window_adjust(ch.sess, ch.peerId, add);
+              }
+              break;
+            }
+            if (ch.eof || ch.closed) {
+              data = new Uint8Array(0);
+              break;
+            }
+            __ssh_channel_pump(ch);
+          }
+        }
+      } catch (e) { return 6; }
+      if (data.length > 0) __mem.set(data, Math.trunc(args[2]));
+      __store(Math.trunc(args[4]), "u64", data.length);
+      return 0;
+    }
+    if (name === "send_exit") {
+      try {
+        __ssh_send_packet(ch.sess, __ssh_build(98, [
+          __ssh_u32b(ch.peerId), __ssh_str("exit-status"),
+          new Uint8Array([0]),
+          __ssh_u32b(Math.trunc(args[1]) >>> 0)]));
+      } catch (e) { return 6; }
+      return 0;
+    }
+    /* close */
+    __ssh_channels.delete(h);
+    __ssh_channel_close_obj(ch);
+    return 0;
+  } catch (e) {
+    return e && e.ssh ? e.ssh : 6;
+  }
+}
+
 /* Tree-sitter surface (sa_ts_* 34 names: available,
    parser_new/free/set_language, parse/parse_incremental,
    tree_free/root/sexp/edit, node_free/type/text/
@@ -27939,6 +29648,58 @@ let call_js ctx dst func args =
            assign (Printf.sprintf "__pg_cell_typed(%s, %s, %s, 2, %s)" (arg 0) (arg 1) (arg 2) (arg 3))
        | "sa_pg_rows_affected" ->
            assign (Printf.sprintf "__pg_rows_affected(%s, %s)" (arg 0) (arg 1))
+       | "sa_std_ssh_supported" ->
+           assign (Printf.sprintf "__ssh_supported(%s)" (arg 0))
+       | "sa_std_ssh_buffer_data" ->
+           assign (Printf.sprintf "__ssh_buffer_data(%s)" (arg 0))
+       | "sa_std_ssh_buffer_len" ->
+           assign (Printf.sprintf "__ssh_buffer_len(%s)" (arg 0))
+       | "sa_std_ssh_buffer_free" ->
+           assign (Printf.sprintf "__ssh_buffer_free(%s)" (arg 0))
+       | "sa_std_ssh_client_connect" ->
+           assign (Printf.sprintf "__ssh_client_connect(%s, %s, %s, %s)" (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_std_ssh_server_listen" ->
+           assign (Printf.sprintf "__ssh_server_listen(%s, %s, %s, %s, %s, %s)" (arg 0) (arg 1) (arg 2) (arg 3) (arg 4) (arg 5))
+       | "sa_std_ssh_server_accept" ->
+           assign (Printf.sprintf "__ssh_server_accept(%s, %s)" (arg 0) (arg 1))
+       | "sa_std_ssh_server_channel_accept" ->
+           assign (Printf.sprintf "__ssh_server_channel_accept(%s, %s)" (arg 0) (arg 1))
+       | "sa_std_ssh_server_bind_close" ->
+           assign (Printf.sprintf "__ssh_server_bind_close(%s)" (arg 0))
+       | "sa_std_ssh_hostkey_fingerprint" ->
+           assign (Printf.sprintf "__ssh_client_op(\"fingerprint\", [%s, %s, %s, %s])" (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_std_ssh_auth_password" ->
+           assign (Printf.sprintf "__ssh_client_op(\"auth_password\", [%s, %s, %s, %s, %s])" (arg 0) (arg 1) (arg 2) (arg 3) (arg 4))
+       | "sa_std_ssh_auth_keyfile" ->
+           assign (Printf.sprintf "__ssh_client_op(\"auth_keyfile\", [%s, %s, %s, %s, %s, %s, %s, %s, %s])" (arg 0) (arg 1) (arg 2) (arg 3) (arg 4) (arg 5) (arg 6) (arg 7) (arg 8))
+       | "sa_std_ssh_exec" ->
+           assign (Printf.sprintf "__ssh_client_op(\"exec\", [%s, %s, %s, %s, %s, %s])" (arg 0) (arg 1) (arg 2) (arg 3) (arg 4) (arg 5))
+       | "sa_std_ssh_sftp_read" ->
+           assign (Printf.sprintf "__ssh_client_op(\"sftp_read\", [%s, %s, %s, %s])" (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_std_ssh_sftp_write" ->
+           assign (Printf.sprintf "__ssh_client_op(\"sftp_write\", [%s, %s, %s, %s, %s])" (arg 0) (arg 1) (arg 2) (arg 3) (arg 4))
+       | "sa_std_ssh_sftp_stat" ->
+           assign (Printf.sprintf "__ssh_client_op(\"sftp_stat\", [%s, %s, %s, %s, %s])" (arg 0) (arg 1) (arg 2) (arg 3) (arg 4))
+       | "sa_std_ssh_session_close" ->
+           assign (Printf.sprintf "__ssh_client_op(\"session_close\", [%s])" (arg 0))
+       | "sa_std_ssh_server_auth_next" ->
+           assign (Printf.sprintf "__ssh_server_op(\"auth_next\", [%s, %s, %s, %s, %s])" (arg 0) (arg 1) (arg 2) (arg 3) (arg 4))
+       | "sa_std_ssh_server_auth_accept" ->
+           assign (Printf.sprintf "__ssh_server_op(\"auth_accept\", [%s])" (arg 0))
+       | "sa_std_ssh_server_auth_deny" ->
+           assign (Printf.sprintf "__ssh_server_op(\"auth_deny\", [%s])" (arg 0))
+       | "sa_std_ssh_server_channel_exec" ->
+           assign (Printf.sprintf "__ssh_server_op(\"channel_exec\", [%s, %s, %s])" (arg 0) (arg 1) (arg 2))
+       | "sa_std_ssh_server_session_close" ->
+           assign (Printf.sprintf "__ssh_server_op(\"session_close\", [%s])" (arg 0))
+       | "sa_std_ssh_channel_write" ->
+           assign (Printf.sprintf "__ssh_channel_op(\"write\", [%s, %s, %s, %s, %s])" (arg 0) (arg 1) (arg 2) (arg 3) (arg 4))
+       | "sa_std_ssh_channel_read" ->
+           assign (Printf.sprintf "__ssh_channel_op(\"read\", [%s, %s, %s, %s, %s])" (arg 0) (arg 1) (arg 2) (arg 3) (arg 4))
+       | "sa_std_ssh_channel_send_exit" ->
+           assign (Printf.sprintf "__ssh_channel_op(\"send_exit\", [%s, %s])" (arg 0) (arg 1))
+       | "sa_std_ssh_channel_close" ->
+           assign (Printf.sprintf "__ssh_channel_op(\"close\", [%s])" (arg 0))
        | "sa_ts_available" ->
            assign "__ts_available()"
        | "sa_ts_parser_new" ->
