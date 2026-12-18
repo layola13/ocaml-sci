@@ -437,6 +437,41 @@ const envTarget = {
       try { FS().closeSync(Number(BigInt.asIntN(63, BigInt(fd)))); return 0n; }
       catch (e) { noteErrno(e); return -1n; }
     },
+    // fd_read/fd_write (unit 78d; interp single Unix.read /
+    // Unix.write on the raw OS fd, byte count or -1 with
+    // raw errno noted; cap/len < 0 is -1 with errno 22;
+    // cap 0 reads nothing and returns 0 even on a bad fd;
+    // len 0 write also returns 0 on a bad fd, probed
+    // against interp, node writeSync would throw EBADF).
+    // Bad buf faults are caught by interp's outer handler
+    // and return -1; a null read buf silently drops the
+    // data (interp mem_copy_in) and still returns n, a
+    // null write buf faults in bytes_of_ptr and is -1.
+    sa_fd_read(fd, buf, cap) {
+      const c = BigInt.asIntN(63, BigInt(cap));
+      if (c < 0n) { lastErrno = 22n; return -1n; }
+      if (c === 0n) return 0n;
+      try {
+        const b = Buffer.alloc(Number(c));
+        const n = FS().readSync(Number(BigInt.asIntN(63, BigInt(fd))),
+          b, 0, b.length, null);
+        if (n > 0 && BigInt(buf) !== 0n)
+          new Uint8Array(memory.buffer).set(b.subarray(0, n), Number(buf));
+        return BigInt(n);
+      } catch (e) { noteErrno(e); return -1n; }
+    },
+    sa_fd_write(fd, buf, len) {
+      const l = BigInt.asIntN(63, BigInt(len));
+      if (l < 0n) { lastErrno = 22n; return -1n; }
+      if (l === 0n) return 0n;
+      try {
+        if (BigInt(buf) === 0n)
+          throw new Error("sa_fd_write null buf");
+        const data = memBytes(buf, l);
+        return BigInt(FS().writeSync(Number(BigInt.asIntN(63, BigInt(fd))),
+          data, 0, data.length, null));
+      } catch (e) { noteErrno(e); return -1n; }
+    },
     // io_buffer trio (unit 63b; interp fmt_buffers table, same
     // Map and codes as env_buffer above)
     sa_io_buffer_data(h) {
