@@ -2043,6 +2043,22 @@ export function makeExtEnv(H) {
             },
           };
         })(),
+        // unit 80d: identity-set len. Interp: handle
+        // 0 -> 1, absent handle -> 3, out untouched on
+        // either error.
+        ...(() => {
+          const hid = (h) => Number(BigInt.asIntN(63, BigInt(h)));
+          return {
+            sa_idset_len(h, out) {
+              const id = hid(h);
+              if (id === 0) return 1n;
+              const s = idsets.get(id);
+              if (!s) return 3n;
+              storeU64(out, BigInt(s.size));
+              return 0n;
+            },
+          };
+        })(),
         // unit 64a: sa_pty_winsize family. sa_pty_winsize mirrors
         // interp dispatch: both outs validated before the handle
         // (null -> 1), outs not zeroed; the host has no pty table
@@ -4139,6 +4155,12 @@ export function makeExtEnv(H) {
     sa_growvec_capacity(gv) {
       if (BigInt(gv) === 0n) throw new Error("null growvec");
       return loadU64(BigInt(gv) + 16n);
+    },
+    // unit 80d: header rsv field (page-rounded
+    // reservation bytes stored by new).
+    sa_growvec_reserved(gv) {
+      if (BigInt(gv) === 0n) throw new Error("null growvec");
+      return loadU64(BigInt(gv) + 24n);
     },
     sa_growvec_extend_from_slice(gv, slice, elem_size) {
       const g = BigInt(gv);
