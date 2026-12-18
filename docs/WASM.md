@@ -278,11 +278,21 @@ opcode、br/br_null 省 eqz，float 因 NaN 保留）+ eqz 对
 零检查（范围检查蕴含）。ABAB 累计 fib28 0.964x、
 alloc500k 0.967x、loop/mem 持平；loop 旋转定价 1.003x
 不实施。普查仍 1942/1942，test_wasm 68/68。
-详见 RESULT-WASM-UNIT33.md。
+详见 RESULT-WASM-UNIT33.md。单元 34 体积再优化：
+peephole 删 return 紧贴函数 end（477 站）与 br 0 紧贴
+block/if end（构造栈判 loop 回边保留，248 站不动），
+const;const;binop/cmp 折叠（28 站，无 div/rem）；heap
+magic 0x5a17f00d（sleb 5B）换 -8191（sleb 2B），每
+alloc/release 站 -3B（tag 区分度下降已披露：header 字
+恰为 -8191 且 size 亦过校验的 stale/interior release
+会漏过，与任何固定 tag 同类；free 覆盖 link 永不等于
+它，双重释放仍必抓）。语料抽样 125040→123216B
+（-1.5%）、中位 490→483B，examples -0.7%。普查仍
+1942/1942，test_wasm 69/69。详见 RESULT-WASM-UNIT34.md。
 
 ```bash
 dune build -j 2
-./_build/default/test/test_wasm.exe          # 结构测试 68 项
+./_build/default/test/test_wasm.exe          # 结构测试 69 项
 for e in hello fib vtable loop_mem host_text try_release argv_fs release_provenance; do
   ./_build/default/bin/main.exe build-wasm examples/$e.sa -o /tmp/$e.wasm
   node tools/wasm_run.mjs /tmp/$e.wasm       # 均输出 ok/hello 且 rc=0
