@@ -1483,6 +1483,42 @@ export function makeExtEnv(H) {
             },
           };
         })(),
+        // unit 69b: sa_fs_set family; interp Unix.chmod /
+        // Unix.utimes (both follow symlinks, fs_err_code).
+        // len <= 0 empty path -> ENOENT 3, null ptr with
+        // len > 0 -> 6. Mode masked to 0o7777 as the kernel
+        // does (node rejects negative modes outright).
+        // Times are ms since epoch converted to float
+        // seconds, accessed first then modified.
+        ...(() => {
+          const setPath = (ptr, len) => {
+            const n = Number(BigInt.asIntN(63, BigInt(len)));
+            if (ptr === 0n && n > 0) throw { code: "EFAULT_HOST" };
+            return n <= 0 ? "" : pathOf(ptr, len);
+          };
+          const wrap = (f) => (...args) => {
+            try { f(...args); return 0n; }
+            catch (e) {
+              return e?.code === "EFAULT_HOST" ? 6n : errCode(e);
+            }
+          };
+          return {
+            sa_fs_set_permissions: wrap((ptr, len, mode) =>
+              FS().chmodSync(setPath(ptr, len),
+                Number(BigInt.asIntN(63, BigInt(mode))) & 0o7777)),
+            // Date objects: numeric seconds < 0 become "now"
+            // in node/libuv, interp sets pre-epoch times.
+            // Both zero is interp Unix.utimes NULL times:
+            // set both to the current time, not the epoch.
+            sa_fs_set_times_ms: wrap((ptr, len, accessed, modified) => {
+              const a = Number(BigInt.asIntN(63, BigInt(accessed)));
+              const m = Number(BigInt.asIntN(63, BigInt(modified)));
+              const now = a === 0 && m === 0 ? new Date() : null;
+              FS().utimesSync(setPath(ptr, len),
+                now ?? new Date(a), now ?? new Date(m));
+            }),
+          };
+        })(),
         // unit 64a: sa_pty_winsize family. sa_pty_winsize mirrors
         // interp dispatch: both outs validated before the handle
         // (null -> 1), outs not zeroed; the host has no pty table
