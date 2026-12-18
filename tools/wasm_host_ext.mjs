@@ -4,15 +4,33 @@
 // (~20KB, ~0.5ms). Loaded lazily on first call to a name the core
 // env does not provide, same mechanism as the net host (unit 18).
 // H: shared core helpers/state from wasm_run.mjs.
+import { createRequire } from "node:module";
+const require = createRequire(import.meta.url);
+let cpMod = null;
+const CP = () => (cpMod ??= require("node:child_process"));
 export function makeExtEnv(H) {
   const { memBytes, memStr, hostAlloc, storeU64, storeU32, loadU64,
           loadU32, writeOut, callEntry, sleepMs, fmtHandle,
           hostMalloc, handles, allocHandle, env, Z, OS, FS, fsFiles,
-          getMemory, procRpc, finishStd } = H;
+          getMemory, procRpc, finishStd, noteErrno } = H;
   const memory = { get buffer() { return getMemory().buffer; } };
   const allocSizes = new Map();   // ptr(BigInt) -> length
   const chans = new Map();        // id -> {q:[], cap, closed}
   const idmaps = new Map();       // unit 69: h -> Map(key -> Buffer)
+  const idsets = new Map();       // unit 80: h -> Set(key)
+  const threadResults = new Map(); // unit 83c: h -> i64 result
+  // growvec family (unit 77; interp 32-byte header
+  // {data,len,cap,rsv} in memory over a page-rounded
+  // zero reservation; header/data are hostAlloc'd and
+  // leaked like interp blocks). Panics mirror Panic_exn:
+  // stderr "PANIC: code=%d %s" + exit 128+(code&0x7f).
+  // OCaml int arithmetic is 63-bit; args and header
+  // fields truncate via gvI63 where interp uses to_int.
+  const gvPanic = (code, msg) => {
+    FS().writeSync(2, `PANIC: code=${code} ${msg}\n`);
+    throw { __wasm_exit: 128 + (code & 0x7f) };
+  };
+  const gvI63 = (v) => BigInt.asIntN(63, BigInt(v));
   const mutexes = new Map(), waitgroups = new Map(), rwlocks = new Map(),
         onces = new Map(), eeListeners = new Map(), cbHandles = new Map(),
         globalsU64 = new Map(), globalsBytes = new Map(),
@@ -302,15 +320,17 @@ export function makeExtEnv(H) {
   // min(cap, slen) bytes (cap 63-bit truncated; cap <= 0 or
   // null out copies nothing), always return 0. Null/OOB
   // lenp or OOB out throws, mirroring interp's raise.
-  const fmtInto = (text, out, cap, lenp) => {
-    storeU64(lenp, BigInt(text.length));
+  const fmtIntoBytes = (buf, out, cap, lenp) => {
+    storeU64(lenp, BigInt(buf.length));
     const capN = Number(BigInt.asIntN(63, BigInt(cap)));
-    const toCopy = Math.min(capN, text.length);
+    const toCopy = Math.min(capN, buf.length);
     if (toCopy > 0 && out !== 0n)
       new Uint8Array(memory.buffer).set(
-        Buffer.from(text, "utf8").subarray(0, toCopy), Number(out));
+        buf.subarray(0, toCopy), Number(out));
     return 0n;
   };
+  const fmtInto = (text, out, cap, lenp) =>
+    fmtIntoBytes(Buffer.from(text, "utf8"), out, cap, lenp);
   // unit 70c string_pad helper (see sa_string_pad_* below).
   const stringPad = (ptr, len, target, pptr, plen, atStart) => {
     const i63 = (v) => Number(BigInt.asIntN(63, BigInt(v)));
@@ -356,14 +376,31 @@ export function makeExtEnv(H) {
     } catch { return 0n; }
   };
   return {
-    // fmt family (interp fmt_new handles)
+    // fmt family (interp fmt_new handles). Handle i64 base
+    // 16/8 is Printf %Lx/%Lo (unsigned two's-complement
+    // digits, unit 76a fix; previously signed "-ff" form);
+    // u64 base 8 falls through to unsigned decimal.
     sa_fmt_i64(v, base) {
-      return fmtHandle(base === 16n ? v.toString(16)
-        : base === 8n ? v.toString(8) : v.toString(10));
+      const u = BigInt.asUintN(64, v);
+      return fmtHandle(base === 16n ? u.toString(16)
+        : base === 8n ? u.toString(8) : v.toString(10));
     },
     sa_fmt_u64(v, base) {
       const u = BigInt.asUintN(64, v);
       return fmtHandle(base === 16n ? u.toString(16) : u.toString(10));
+    },
+    // unit 76a fmt i64/u64 *_into: interp base 16 is %Lx for
+    // both; i64 other bases (incl. 8) signed decimal, u64
+    // other bases unsigned decimal. Tail is fmtInto.
+    sa_fmt_i64_into(v, base, out, cap, lenp) {
+      const text = base === 16n
+        ? BigInt.asUintN(64, v).toString(16) : v.toString(10);
+      return fmtInto(text, out, cap, lenp);
+    },
+    sa_fmt_u64_into(v, base, out, cap, lenp) {
+      const u = BigInt.asUintN(64, v);
+      return fmtInto(base === 16n ? u.toString(16) : u.toString(10),
+                     out, cap, lenp);
     },
     // unit 68b: handle forms share the exact text helpers
     // with the *_into forms below (previously toFixed/String,
@@ -383,6 +420,34 @@ export function makeExtEnv(H) {
       handles.set(h, memBytes(ptr, len));
       return BigInt(h);
     },
+    // unit 76b fmt bool/bytes *_into: bool is "true"/"false"
+    // with the normal *_into tail. bytes_into mirrors an
+    // interp arg-shift bug (disclosed): the shared tail
+    // reads out/cap/lenp as args 1/2/3 (bool shape), so for
+    // the 5-arg bytes form (ptr,len,out,cap,lenp) it stores
+    // slen at the cap value as a pointer, copies nothing
+    // (copy target is the len value, not a pointer), and
+    // ignores out/lenp entirely. Cap value 0 throws
+    // (interp mem_store raise). len 63-bit truncated;
+    // len <= 0 empty even for null ptr; null/bad ptr
+    // len > 0 throws before the store. ASM backend
+    // implements the intended 5-arg semantics; interp is
+    // the census oracle, so host mirrors interp pending a
+    // bear-side interp fix.
+    sa_fmt_bool_into(v, out, cap, lenp) {
+      return fmtInto(v !== 0n ? "true" : "false", out, cap, lenp);
+    },
+    sa_fmt_bytes_into(ptr, len, out, cap, lenp) {
+      const n = Number(BigInt.asIntN(63, BigInt(len)));
+      let slen = 0;
+      if (n > 0) {
+        if (BigInt(ptr) === 0n) throw new Error("null ptr");
+        slen = memBytes(ptr, BigInt(n)).length;
+      }
+      if (BigInt(cap) === 0n) throw new Error("store to non-pointer");
+      storeU64(cap, BigInt(slen));
+      return 0n;
+    },
     sa_fmt_buffer_data(h) {
       const v = handles.get(Number(h));
       return v === undefined ? 0n
@@ -394,6 +459,23 @@ export function makeExtEnv(H) {
         : Buffer.isBuffer(v) ? v.length : Buffer.byteLength(v));
     },
     sa_fmt_buffer_free(h) { handles.delete(Number(h)); return 0n; },
+    // unit 76c fmt_buffer_write_to: absent buffer -> 2;
+    // wh 1 stdout / 2 stderr write-all, wh 0 -> 2, other
+    // wh -> 2 (interp resolves via net table; ext has no
+    // net table, disclosed like term_raw). Write error
+    // -> 6 (interp Unix_error arm).
+    sa_fmt_buffer_write_to(bh, wh) {
+      const v = handles.get(Number(bh));
+      if (v === undefined) return 2n;
+      if (wh !== 1n && wh !== 2n) return 2n;
+      const buf = Buffer.isBuffer(v) ? v : Buffer.from(v, "utf8");
+      try {
+        let off = 0;
+        while (off < buf.length)
+          off += FS().writeSync(Number(wh), buf, off, buf.length - off);
+        return 0n;
+      } catch { return 6n; }
+    },
     // string_from family (unit 64b; interp fmt_new handles).
     // char_code takes the low byte only (single raw byte, may be
     // invalid UTF-8); code_point maps out-of-range/surrogate to
@@ -421,6 +503,23 @@ export function makeExtEnv(H) {
         return BigInt(h);
       } catch { return 0n; }
     },
+    // repeat: count <= 0 or len == 0 -> empty handle (s is
+    // still read first, so null ptr len > 0 -> 0 even when
+    // count <= 0); count/len i63.
+    sa_string_repeat(ptr, len, count) {
+      const m = Number(BigInt.asIntN(63, BigInt(len)));
+      const n = Number(BigInt.asIntN(63, BigInt(count)));
+      try {
+        if (m > 0 && BigInt(ptr) === 0n) throw new Error("null ptr");
+        const s = m <= 0 ? Buffer.alloc(0)
+          : Buffer.from(memBytes(ptr, BigInt(m)));
+        const out = n <= 0 || m === 0 ? Buffer.alloc(0)
+          : Buffer.concat(Array.from({ length: n }, () => s));
+        const h = allocHandle();
+        handles.set(h, out);
+        return BigInt(h);
+      } catch { return 0n; }
+    },
     // string_pad family (unit 70c; interp fmt_new handles, so
     // ext like string_from). target <= len(s) or plen == 0
     // returns a copy of s; plen < 0 reads an empty pad and
@@ -443,6 +542,139 @@ export function makeExtEnv(H) {
     },
     sa_string_to_upper_ascii(ptr, len) {
       return stringToCase(ptr, len, true);
+    },
+    // string_concat/repeat/replace (unit 81; interp fmt_new
+    // handles, ext like string_pad). len <= 0 reads empty
+    // even for null ptr; null/bad ptr len > 0 -> 0 (interp
+    // catch-all), reads in argument order.
+    sa_string_concat(lptr, llen, rptr, rlen) {
+      const read = (p, n) => {
+        const m = Number(BigInt.asIntN(63, BigInt(n)));
+        if (m <= 0) return Buffer.alloc(0);
+        if (BigInt(p) === 0n) throw new Error("null ptr");
+        return Buffer.from(memBytes(p, BigInt(m)));
+      };
+      try {
+        const out = Buffer.concat([read(lptr, llen), read(rptr, rlen)]);
+        const h = allocHandle();
+        handles.set(h, out);
+        return BigInt(h);
+      } catch { return 0n; }
+    },
+    // replace: empty needle inserts rep at front (all=0)
+    // or around every byte (all!=0, interp quirk shape);
+    // needle longer than hay -> copy of hay; non-overlapping
+    // left-to-right scan, first only when all=0. Reads hay,
+    // needle, rep in order; null/bad len > 0 -> 0.
+    sa_string_replace(hptr, hlen, nptr, nlen, rptr, rlen, all) {
+      const read = (p, n) => {
+        const m = Number(BigInt.asIntN(63, BigInt(n)));
+        if (m <= 0) return Buffer.alloc(0);
+        if (BigInt(p) === 0n) throw new Error("null ptr");
+        return Buffer.from(memBytes(p, BigInt(m)));
+      };
+      try {
+        const hay = read(hptr, hlen);
+        const ndl = read(nptr, nlen);
+        const rep = read(rptr, rlen);
+        const hl = hay.length, nl = ndl.length;
+        let out;
+        if (nl === 0) {
+          if (BigInt(all) === 0n) out = Buffer.concat([rep, hay]);
+          else {
+            const parts = [];
+            for (let i = 0; i < hl; i++) {
+              parts.push(rep, hay.subarray(i, i + 1));
+            }
+            parts.push(rep);
+            out = Buffer.concat(parts);
+          }
+        } else if (nl > hl) out = hay;
+        else {
+          const parts = [];
+          let i = 0, replaced = false;
+          while (i + nl <= hl) {
+            let ok = BigInt(all) !== 0n || !replaced;
+            if (ok)
+              for (let j = 0; j < nl; j++)
+                if (hay[i + j] !== ndl[j]) { ok = false; break; }
+            if (ok) { parts.push(rep); i += nl; replaced = true; }
+            else { parts.push(hay.subarray(i, i + 1)); i++; }
+          }
+          if (i < hl) parts.push(hay.subarray(i));
+          out = Buffer.concat(parts);
+        }
+        const h = allocHandle();
+        handles.set(h, out);
+        return BigInt(h);
+      } catch { return 0n; }
+    },
+    // deno btoa/atob (unit 82c; interp fmt_new handles).
+    // btoa: standard padded base64 of raw bytes. atob:
+    // interp base64_decode_exn -- length must be a multiple
+    // of 4, '=' only in group positions 2/3 (any group, so
+    // "AB=C" -> [b0, v3] and mid-string padding emits short
+    // groups), invalid -> handle 0. len <= 0 reads empty;
+    // null/bad ptr len > 0 throws (interp Runtime_error
+    // uncaught in both arms, crash mirror).
+    sa_deno_btoa(ptr, len) {
+      const n = Number(BigInt.asIntN(63, BigInt(len)));
+      let data = Buffer.alloc(0);
+      if (n > 0) {
+        if (BigInt(ptr) === 0n) throw new Error("null ptr");
+        data = Buffer.from(memBytes(ptr, BigInt(n)));
+      }
+      const h = allocHandle();
+      handles.set(h, Buffer.from(data.toString("base64"), "utf8"));
+      return BigInt(h);
+    },
+    sa_deno_atob(ptr, len) {
+      const n = Number(BigInt.asIntN(63, BigInt(len)));
+      let data = Buffer.alloc(0);
+      if (n > 0) {
+        if (BigInt(ptr) === 0n) throw new Error("null ptr");
+        data = Buffer.from(memBytes(ptr, BigInt(n)));
+      }
+      const val = (c) => {
+        if (c >= 65 && c <= 90) return c - 65;
+        if (c >= 97 && c <= 122) return c - 71;
+        if (c >= 48 && c <= 57) return c + 4;
+        if (c === 43) return 62;
+        if (c === 47) return 63;
+        return -1;
+      };
+      if (data.length % 4 !== 0) return 0n;
+      const out = [];
+      for (let i = 0; i < data.length; i += 4) {
+        const v0 = val(data[i]), v1 = val(data[i + 1]);
+        const c2 = data[i + 2], c3 = data[i + 3];
+        const v2 = c2 === 61 ? 0 : val(c2);
+        const v3 = c3 === 61 ? 0 : val(c3);
+        if (v0 < 0 || v1 < 0 || v2 < 0 || v3 < 0) return 0n;
+        out.push((v0 << 2) | (v1 >> 4));
+        if (c2 !== 61) out.push(((v1 & 15) << 4) | (v2 >> 2));
+        if (c3 !== 61) out.push(((v2 & 3) << 6) | v3);
+      }
+      const h = allocHandle();
+      handles.set(h, Buffer.from(out));
+      return BigInt(h);
+    },
+    // deno random_uuid (unit 82d; interp fmt_new handle):
+    // v4 uuid lowercase hex dashed, failure -> 0. Interp
+    // reads /dev/urandom; host node CSPRNG via ext require.
+    sa_deno_random_uuid() {
+      try {
+        const raw = require("node:crypto").randomBytes(16);
+        raw[6] = (raw[6] & 0x0f) | 0x40;
+        raw[8] = (raw[8] & 0x3f) | 0x80;
+        const hex = raw.toString("hex");
+        const uuid = hex.slice(0, 8) + "-" + hex.slice(8, 12) + "-" +
+          hex.slice(12, 16) + "-" + hex.slice(16, 20) + "-" +
+          hex.slice(20, 32);
+        const h = allocHandle();
+        handles.set(h, Buffer.from(uuid, "utf8"));
+        return BigInt(h);
+      } catch { return 0n; }
     },
     // time family (unit 57a; handles share the fmt table as in
     // interp fmt_buffers, so fmt_buffer_* reads time handles too)
@@ -666,13 +898,56 @@ export function makeExtEnv(H) {
       return BigInt(v === undefined ? 0
         : Buffer.isBuffer(v) ? v.length : Buffer.byteLength(v));
     },
-    // threads/tasks: synchronous model, entry = table index
+    // threads/tasks: synchronous model, entry = table index.
+    // Unit 83c: spawn records the entry result keyed by
+    // handle (interp thread_results) so raw join can
+    // consume it; non-function entry records 0, as interp.
     pthread_spawn(entry, arg) {
-      callEntry(entry, arg);
-      return BigInt(allocHandle());
+      const res = callEntry(entry, arg);
+      const h = allocHandle();
+      threadResults.set(h,
+        typeof res === "bigint" ? res
+        : typeof res === "number" ? BigInt(Math.trunc(res)) : 0n);
+      return BigInt(h);
     },
     sa_pthread_join: () => 0n,
     pthread_drop() {},
+    // thread identity/yield (unit 83a; interp current_id is
+    // getpid, yield_now is a no-op returning 0). The pid
+    // value is process-defined; shape (positive, stable
+    // across calls) matches interp.
+    sa_thread_current_id: () => BigInt(process.pid),
+    sa_thread_yield_now: () => 0n,
+    // as/into raw handle projection (unit 83b; interp
+    // stores h itself as u64, 0 handle stores 0 and
+    // returns 2; null out crashes in interp mem_store,
+    // mirrored with a throw).
+    sa_thread_as_pthread_t(h, out) {
+      if (BigInt(out) === 0n)
+        throw new Error("store to non-pointer");
+      storeU64(out, BigInt(h));
+      return BigInt(h) === 0n ? 2n : 0n;
+    },
+    sa_thread_into_pthread_t(h, out) {
+      return env.sa_thread_as_pthread_t(h, out);
+    },
+    // raw join (unit 83c; interp stores u32 0 to out
+    // first, raw 0 or unknown handle returns 2, known
+    // handle stores u32 result, consumes it, returns 0.
+    // Handle key truncates to OCaml int, as interp.
+    // Null out crashes in interp mem_store, mirrored.)
+    sa_thread_raw_pthread_join(raw, out) {
+      if (BigInt(out) === 0n)
+        throw new Error("store to non-pointer");
+      storeU32(out, 0);
+      const r = BigInt(raw);
+      if (r === 0n) return 2n;
+      const k = Number(BigInt.asIntN(63, r));
+      if (!threadResults.has(k)) return 2n;
+      storeU32(out, Number(threadResults.get(k) & 0xffffffffn));
+      threadResults.delete(k);
+      return 0n;
+    },
     sa_task_spawn(entry, arg, outp) {
       const h = allocHandle();
       storeU64(outp, BigInt(h));
@@ -1094,9 +1369,9 @@ export function makeExtEnv(H) {
     // 3 not found / 4 permission / 5 nomem / 6 other; out-params
     // zeroed before the attempt where interp does so.
     ...(() => {
-      const errCode = (e) => ({ ENOENT: 3n, EACCES: 4n, EPERM: 4n,
+      const errCode = (e) => { noteErrno(e); return ({ ENOENT: 3n, EACCES: 4n, EPERM: 4n,
         EINVAL: 1n, EFAULT: 1n, EBADF: 2n, ENOMEM: 5n,
-        EEXIST: 6n }[e?.code] ?? 6n);
+        EEXIST: 6n }[e?.code] ?? 6n); };
       const pathOf = (ptr, len) => memStr(ptr, len);
       const openFlags = (flags, custom) => {
         const F = FS().constants;
@@ -1587,6 +1862,200 @@ export function makeExtEnv(H) {
             }),
           };
         })(),
+        // unit 75a: sa_fs_mkdir_p + sa_fs_rename; interp
+        // mkdir_p is fs_mkdir_p path 0o777 (same walk as
+        // make_dir unit 68d), rename is Unix.rename. len
+        // <= 0 reads the empty path (mkdir_p no-op 0,
+        // rename ENOENT 3), null ptr with len > 0 -> 6.
+        ...(() => {
+          const pathArg = (ptr, len) => {
+            const n = Number(BigInt.asIntN(63, BigInt(len)));
+            if (ptr === 0n && n > 0) throw { code: "EFAULT_HOST" };
+            return n <= 0 ? "" : pathOf(ptr, len);
+          };
+          const wrap = (f) => (...args) => {
+            try { f(...args); return 0n; }
+            catch (e) {
+              return e?.code === "EFAULT_HOST" ? 6n : errCode(e);
+            }
+          };
+          return {
+            sa_fs_mkdir_p: wrap((ptr, len) => {
+              const path = pathArg(ptr, len);
+              let cur = path.startsWith("/") ? "/" : "";
+              for (const part of path.split("/")) {
+                if (part === "" || part === ".") continue;
+                cur = cur === "" ? part
+                  : cur.endsWith("/") ? cur + part : cur + "/" + part;
+                try { FS().mkdirSync(cur, 0o777); }
+                catch (e) { if (e?.code !== "EEXIST") throw e; }
+              }
+            }),
+            sa_fs_rename: wrap((fptr, flen, tptr, tlen) =>
+              FS().renameSync(pathArg(fptr, flen),
+                              pathArg(tptr, tlen))),
+          };
+        })(),
+        // unit 75b: sa_fs_symlink + sa_fs_hard_link; interp
+        // Unix.symlink target linkp / Unix.link from to,
+        // fs_err_code. Empty target/link path -> ENOENT 3,
+        // existing link path -> EEXIST 6, null+len>0 -> 6.
+        ...(() => {
+          const pathArg = (ptr, len) => {
+            const n = Number(BigInt.asIntN(63, BigInt(len)));
+            if (ptr === 0n && n > 0) throw { code: "EFAULT_HOST" };
+            return n <= 0 ? "" : pathOf(ptr, len);
+          };
+          const wrap = (f) => (...args) => {
+            try { f(...args); return 0n; }
+            catch (e) {
+              return e?.code === "EFAULT_HOST" ? 6n : errCode(e);
+            }
+          };
+          return {
+            sa_fs_symlink: wrap((tptr, tlen, lptr, llen) =>
+              FS().symlinkSync(pathArg(tptr, tlen),
+                               pathArg(lptr, llen))),
+            sa_fs_hard_link: wrap((fptr, flen, tptr, tlen) =>
+              FS().linkSync(pathArg(fptr, flen),
+                            pathArg(tptr, tlen))),
+          };
+        })(),
+        // unit 75c: sa_fs_copy_file + sa_fs_write_file_base64;
+        // interp copy reads source capped at 256MiB
+        // (fs_read_all_fd) then writes O_WRONLY|O_CREAT|
+        // O_TRUNC 0o666 (same path is safe: read completes
+        // before trunc; dir source read fails EISDIR -> 6).
+        // write_file_base64 strict-decodes first (interp
+        // base64_decode_exn: length multiple of 4, '=' only
+        // honoured at group positions 2/3, anything else
+        // raises -> 6 and no file is created), then same
+        // write. len <= 0 empty path/data, null+len>0 -> 6.
+        ...(() => {
+          const pathArg = (ptr, len) => {
+            const n = Number(BigInt.asIntN(63, BigInt(len)));
+            if (ptr === 0n && n > 0) throw { code: "EFAULT_HOST" };
+            return n <= 0 ? "" : pathOf(ptr, len);
+          };
+          const dataArg = (ptr, len) => {
+            const n = Number(BigInt.asIntN(63, BigInt(len)));
+            if (ptr === 0n && n > 0) throw { code: "EFAULT_HOST" };
+            return n <= 0 ? Buffer.alloc(0) : memBytes(ptr, n);
+          };
+          const writeAll = (path, data) => {
+            const fd = FS().openSync(path, "w", 0o666);
+            try {
+              let off = 0;
+              while (off < data.length)
+                off += FS().writeSync(fd, data, off,
+                                      data.length - off, null);
+            } finally { FS().closeSync(fd); }
+          };
+          const b64Strict = (buf) => {
+            const val = (c) => {
+              if (c >= 65 && c <= 90) return c - 65;
+              if (c >= 97 && c <= 122) return c - 71;
+              if (c >= 48 && c <= 57) return c + 4;
+              if (c === 43) return 62;
+              if (c === 47) return 63;
+              throw { code: "EFAULT_HOST" };
+            };
+            const out = [];
+            for (let i = 0; i < buf.length; i += 4) {
+              if (buf.length - i < 4) throw { code: "EFAULT_HOST" };
+              const c2 = buf[i + 2], c3 = buf[i + 3];
+              const v0 = val(buf[i]), v1 = val(buf[i + 1]);
+              const v2 = c2 === 61 ? 0 : val(c2);
+              const v3 = c3 === 61 ? 0 : val(c3);
+              out.push((v0 << 2) | (v1 >> 4));
+              if (c2 !== 61) out.push(((v1 & 15) << 4) | (v2 >> 2));
+              if (c3 !== 61) out.push(((v2 & 3) << 6) | v3);
+            }
+            return Buffer.from(out);
+          };
+          const wrap = (f) => (...args) => {
+            try { f(...args); return 0n; }
+            catch (e) {
+              return e?.code === "EFAULT_HOST" ? 6n : errCode(e);
+            }
+          };
+          return {
+            sa_fs_copy_file: wrap((fptr, flen, tptr, tlen) => {
+              const from = pathArg(fptr, flen);
+              const to = pathArg(tptr, tlen);
+              const fd = FS().openSync(from, "r");
+              let data;
+              try {
+                const chunks = [];
+                let total = 0;
+                while (total < 268435456) {
+                  const want = Math.min(8192, 268435456 - total);
+                  const buf = Buffer.alloc(want);
+                  const got = FS().readSync(fd, buf, 0, want, null);
+                  if (got <= 0) break;
+                  chunks.push(buf.subarray(0, got));
+                  total += got;
+                }
+                data = Buffer.concat(chunks);
+              } finally { FS().closeSync(fd); }
+              writeAll(to, data);
+            }),
+            sa_fs_write_file_base64: wrap((ptr, len, dptr, dlen) => {
+              const path = pathArg(ptr, len);
+              const data = b64Strict(dataArg(dptr, dlen));
+              writeAll(path, data);
+            }),
+          };
+        })(),
+        // unit 75d: sa_fs_mkfifo + sa_fs_chown; interp
+        // Unix.mkfifo path mode (umask applies) and
+        // Unix.chown with -1 for absent uid/gid (has_uid/
+        // has_gid flags; note interp lchown shares this
+        // arm and also follows symlinks). Node has no
+        // mkfifoSync, so mkfifo goes through a python3
+        // ctypes libc call (keyring unit 67 route),
+        // errno mapped through fs_err_code; no python3
+        // -> 6. chownSync accepts -1 (verified).
+        ...(() => {
+          const pathArg = (ptr, len) => {
+            const n = Number(BigInt.asIntN(63, BigInt(len)));
+            if (ptr === 0n && n > 0) throw { code: "EFAULT_HOST" };
+            return n <= 0 ? "" : pathOf(ptr, len);
+          };
+          const errnoCode = (e) => ({ 2: 3n, 13: 4n, 1: 4n,
+            22: 1n, 14: 1n, 9: 2n, 12: 5n, 17: 6n }[e] ?? 6n);
+          return {
+            sa_fs_mkfifo(ptr, len, mode) {
+              try {
+                const path = pathArg(ptr, len);
+                const m = Number(BigInt.asIntN(63, BigInt(mode)));
+                const r = CP().spawnSync("python3", ["-c",
+                  "import ctypes,sys;" +
+                  "libc=ctypes.CDLL(None,use_errno=True);" +
+                  "rc=libc.mkfifo(sys.argv[1].encode()," +
+                  "int(sys.argv[2]));" +
+                  "sys.exit(0 if rc==0 else ctypes.get_errno())",
+                  path, String(m)], { encoding: "utf8" });
+                if (r.error || r.status === null) return 6n;
+                return r.status === 0 ? 0n : errnoCode(r.status);
+              } catch (e) {
+                return e?.code === "EFAULT_HOST" ? 6n : errCode(e);
+              }
+            },
+            sa_fs_chown(ptr, len, uid, gid, hasUid, hasGid) {
+              try {
+                FS().chownSync(pathArg(ptr, len),
+                  BigInt(hasUid) !== 0n
+                    ? Number(BigInt.asIntN(63, BigInt(uid))) : -1,
+                  BigInt(hasGid) !== 0n
+                    ? Number(BigInt.asIntN(63, BigInt(gid))) : -1);
+                return 0n;
+              } catch (e) {
+                return e?.code === "EFAULT_HOST" ? 6n : errCode(e);
+              }
+            },
+          };
+        })(),
         // unit 69c: sa_idmap_set family (+ new/free: the
         // whole idmap family was unregistered and set/get
         // are unusable without new). Interp: handle 0 -> 1,
@@ -1692,6 +2161,94 @@ export function makeExtEnv(H) {
               const { m, rc } = lookup(h);
               if (!m) return rc;
               m.clear();
+              return 0n;
+            },
+          };
+        })(),
+        // unit 80a: identity-set new/free. Interp: handle
+        // 0 -> 1, absent handle -> 3; handles from the
+        // shared host counter (interp next_handle likewise
+        // shared; values may collide numerically across
+        // families, standing disclosure).
+        ...(() => {
+          const hid = (h) => Number(BigInt.asIntN(63, BigInt(h)));
+          return {
+            sa_idset_new(out) {
+              const h = allocHandle();
+              idsets.set(h, new Set());
+              storeU64(out, BigInt(h));
+              return 0n;
+            },
+            sa_idset_free(h) {
+              const id = hid(h);
+              if (id === 0) return 1n;
+              return idsets.delete(id) ? 0n : 3n;
+            },
+          };
+        })(),
+        // unit 80b: identity-set add/has. Interp: handle
+        // 0 -> 1, absent handle -> 3 (has out untouched);
+        // keys are raw u64, re-add is a no-op success.
+        ...(() => {
+          const hid = (h) => Number(BigInt.asIntN(63, BigInt(h)));
+          const lookup = (h) => {
+            const id = hid(h);
+            if (id === 0) return { rc: 1n };
+            const s = idsets.get(id);
+            return s ? { s } : { rc: 3n };
+          };
+          return {
+            sa_idset_add(h, key) {
+              const { s, rc } = lookup(h);
+              if (!s) return rc;
+              s.add(BigInt(key));
+              return 0n;
+            },
+            sa_idset_has(h, key, out) {
+              const { s, rc } = lookup(h);
+              if (!s) return rc;
+              storeU64(out, s.has(BigInt(key)) ? 1n : 0n);
+              return 0n;
+            },
+          };
+        })(),
+        // unit 80c: identity-set remove/clear. Interp:
+        // handle 0 -> 1, absent handle -> 3; remove of an
+        // absent key -> 3.
+        ...(() => {
+          const hid = (h) => Number(BigInt.asIntN(63, BigInt(h)));
+          const lookup = (h) => {
+            const id = hid(h);
+            if (id === 0) return { rc: 1n };
+            const s = idsets.get(id);
+            return s ? { s } : { rc: 3n };
+          };
+          return {
+            sa_idset_remove(h, key) {
+              const { s, rc } = lookup(h);
+              if (!s) return rc;
+              return s.delete(BigInt(key)) ? 0n : 3n;
+            },
+            sa_idset_clear(h) {
+              const { s, rc } = lookup(h);
+              if (!s) return rc;
+              s.clear();
+              return 0n;
+            },
+          };
+        })(),
+        // unit 80d: identity-set len. Interp: handle
+        // 0 -> 1, absent handle -> 3, out untouched on
+        // either error.
+        ...(() => {
+          const hid = (h) => Number(BigInt.asIntN(63, BigInt(h)));
+          return {
+            sa_idset_len(h, out) {
+              const id = hid(h);
+              if (id === 0) return 1n;
+              const s = idsets.get(id);
+              if (!s) return 3n;
+              storeU64(out, BigInt(s.size));
               return 0n;
             },
           };
@@ -2255,8 +2812,8 @@ export function makeExtEnv(H) {
     // encoding (exit<<8 | signal); core-dump bit and stopped
     // status are not observable via node and stay 0/-1.
     ...(() => {
-      const errCode = (e) => ({ ENOENT: 3n, EACCES: 4n, EPERM: 4n,
-        EINVAL: 1n, EFAULT: 1n, EBADF: 2n, ENOMEM: 5n }[e?.code] ?? 6n);
+      const errCode = (e) => { noteErrno(e); return ({ ENOENT: 3n, EACCES: 4n, EPERM: 4n,
+        EINVAL: 1n, EFAULT: 1n, EBADF: 2n, ENOMEM: 5n }[e?.code] ?? 6n); };
       const procs = new Map();   // handle -> {wid,pid,pgid,pidfd,status}
       const pidfds = new Map();  // pidfd handle -> proc handle
       const rpc = (req) => {
@@ -3717,6 +4274,122 @@ export function makeExtEnv(H) {
         },
       };
     })(),
+    // unit 77a growvec new+len: max 0 defaults to
+    // 1048576; overflow panics 1216 -- interp compares
+    // eff_max against Int64.to_int(Int64.max_int/elem),
+    // whose 63-bit truncation makes the elem=1
+    // threshold -1, so every elem_size=1 reservation
+    // with eff_max >= 0 panics (interp bug, disclosed;
+    // mirrored). rsv is eff_max*elem
+    // page-rounded with a 4096 floor (negative raw
+    // truncates to 0 pages, so small negative
+    // elem/max still reserve one page, as interp);
+    // negative rsv / huge rsv throw (interp Bytes.make
+    // raises). Header stores data/len0/cap/rsv.
+    sa_growvec_new(elem_size, max_elems) {
+      const es = gvI63(elem_size), mx = gvI63(max_elems);
+      const eff = mx === 0n ? 1048576n : mx;
+      if (es > 0n && eff > gvI63(9223372036854775807n / es))
+        gvPanic(1216, "growvec reservation overflow");
+      const raw = gvI63(eff * es);
+      let rsv = gvI63((gvI63(raw + 4095n) / 4096n) * 4096n);
+      if (rsv === 0n) rsv = 4096n;
+      if (rsv < 0n) throw new Error("growvec negative reservation");
+      const data = hostAlloc(Buffer.alloc(Number(rsv)));
+      const gv = hostAlloc(Buffer.alloc(32));
+      storeU64(gv, data);
+      storeU64(gv + 8n, 0n);
+      storeU64(gv + 16n, eff);
+      storeU64(gv + 24n, rsv);
+      return gv;
+    },
+    sa_growvec_len(gv) {
+      if (BigInt(gv) === 0n) throw new Error("null growvec");
+      return loadU64(BigInt(gv) + 8n);
+    },
+    // unit 77b growvec push+data_ptr: push stores at
+    // data+len*elem_size with width 1/2/4 by elem_size
+    // (any other size stores u64), no elem_size check
+    // against new; len>=cap panics 1215. Returns gv.
+    sa_growvec_data_ptr(gv) {
+      if (BigInt(gv) === 0n) throw new Error("null growvec");
+      return loadU64(BigInt(gv));
+    },
+    sa_growvec_push(gv, value, elem_size) {
+      const g = BigInt(gv);
+      if (g === 0n) throw new Error("null growvec");
+      const es = gvI63(elem_size);
+      const len = gvI63(loadU64(g + 8n));
+      const cap = gvI63(loadU64(g + 16n));
+      if (len >= cap)
+        gvPanic(1215, "growvec push exceeds reservation");
+      const slot = loadU64(g) + BigInt.asUintN(64, gvI63(len * es));
+      const dv = new DataView(memory.buffer);
+      if (es === 1n) dv.setUint8(Number(slot), Number(BigInt.asUintN(8, BigInt(value))));
+      else if (es === 2n)
+        dv.setUint16(Number(slot),
+          Number(BigInt.asUintN(16, BigInt(value))), true);
+      else if (es === 4n)
+        dv.setUint32(Number(slot),
+          Number(BigInt.asUintN(32, BigInt(value))), true);
+      else dv.setBigUint64(Number(slot), BigInt(value), true);
+      storeU64(g + 8n, len + 1n);
+      return g;
+    },
+    // unit 77c growvec extend_from_slice+capacity:
+    // slice is {ptr,len}; add_len 0 is a no-op (src
+    // never loaded). Interp overflow check compares
+    // len against Int64.to_int(Int64.max_int)-add_len
+    // = -1-add_len (63-bit truncation, same bug family
+    // as new), so every add_len>0 with len>=0 panics
+    // 1216 and the copy path is unreachable in interp
+    // (disclosed, please bear fix; mirrored here --
+    // when interp is fixed this condition must change
+    // with it). Copy code below is the intended path.
+    sa_growvec_capacity(gv) {
+      if (BigInt(gv) === 0n) throw new Error("null growvec");
+      return loadU64(BigInt(gv) + 16n);
+    },
+    // unit 80d: header rsv field (page-rounded
+    // reservation bytes stored by new).
+    sa_growvec_reserved(gv) {
+      if (BigInt(gv) === 0n) throw new Error("null growvec");
+      return loadU64(BigInt(gv) + 24n);
+    },
+    sa_growvec_extend_from_slice(gv, slice, elem_size) {
+      const g = BigInt(gv);
+      if (g === 0n) throw new Error("null growvec");
+      const add = gvI63(loadU64(BigInt(slice) + 8n));
+      if (add !== 0n) {
+        const es = gvI63(elem_size);
+        const len = gvI63(loadU64(g + 8n));
+        const cap = gvI63(loadU64(g + 16n));
+        if (add < 0n || len > gvI63(-1n - add))
+          gvPanic(1216, "growvec extend overflow");
+        const needed = len + add;
+        if (needed > cap)
+          gvPanic(1215, "growvec extend exceeds reservation");
+        const count = gvI63(add * es);
+        if (count > 0n) {
+          const data = memBytes(loadU64(BigInt(slice)), count);
+          const dst = loadU64(g) + BigInt.asUintN(64, gvI63(len * es));
+          new Uint8Array(memory.buffer).set(data, Number(dst));
+        }
+        storeU64(g + 8n, needed);
+      }
+      return g;
+    },
+    // unit 77d growvec is_empty+free: is_empty is
+    // header len==0. free is a no-op (header/data are
+    // leaked hostAlloc, as interp blocks elsewhere);
+    // null free is a no-op in interp too. Disclosed:
+    // use-after-free / double-free crash interp
+    // (block removed) but read stale here.
+    sa_growvec_is_empty(gv) {
+      if (BigInt(gv) === 0n) throw new Error("null growvec");
+      return loadU64(BigInt(gv) + 8n) === 0n ? 1n : 0n;
+    },
+    sa_growvec_free(gv) { return undefined; },
 
   };
 }

@@ -1,0 +1,125 @@
+// fs_symlink + fs_hard_link (unit 75b); interp
+// Unix.symlink/Unix.link, fs_err_code (existing -> 6,
+// missing -> 3, hard-link dir EPERM -> 4). Empty
+// target/link path -> 3, null+len>0 -> 6. Tree
+// prebuilt externally: /tmp/wasm_fs_link_probe/
+// {file.txt,dir/} rebuilt before each backend run.
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_fs_symlink(target: ptr, tlen: u64, link: ptr, llen: u64) -> i32
+@extern sa_fs_hard_link(from: ptr, flen: u64, to: ptr, tlen: u64) -> i32
+@extern sa_std_fs_exists(path: ptr, len: u64) -> i32
+@extern sa_fs_metadata(path: ptr, plen: u64) -> i64!
+@extern sa_fs_metadata_is_symlink(h: u64) -> u64
+@extern sa_fs_metadata_is_file(h: u64) -> u64
+@extern sa_fs_metadata_free(h: u64) -> u64
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@const FILE = utf8:"/tmp/wasm_fs_link_probe/file.txt"
+@const DIR = utf8:"/tmp/wasm_fs_link_probe/dir"
+@const SLINK = utf8:"/tmp/wasm_fs_link_probe/slink"
+@const DLINK = utf8:"/tmp/wasm_fs_link_probe/dlink"
+@const NOPE = utf8:"/tmp/wasm_fs_link_probe/nope.txt"
+@const HLINK = utf8:"/tmp/wasm_fs_link_probe/hlink"
+@const HLINK2 = utf8:"/tmp/wasm_fs_link_probe/hlink2"
+@const X = utf8:"/tmp/wasm_fs_link_probe/x"
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_ENTRY:
+    cnt = 0
+    neg1 = sub 0, 1
+    nullp = 0 as ptr
+    r = call @sa_fs_symlink(&FILE, 32, &SLINK, 29)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_std_fs_exists(&SLINK, 29)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    md = call @sa_fs_metadata(&SLINK, 29)
+    h = ? md
+    r = call @sa_fs_metadata_is_symlink(h)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    r = call @sa_fs_metadata_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_fs_symlink(&FILE, 32, &SLINK, 29)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    r = call @sa_fs_symlink(&NOPE, 32, &DLINK, 29)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_std_fs_exists(&DLINK, 29)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    md = call @sa_fs_metadata(&DLINK, 29)
+    h = ? md
+    r = call @sa_fs_metadata_is_symlink(h)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    r = call @sa_fs_metadata_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_fs_symlink(&FILE, 0, &X, 25)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    r = call @sa_fs_symlink(&FILE, 32, &X, 0)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    r = call @sa_fs_symlink(nullp, 5, &X, 25)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    r = call @sa_fs_symlink(&FILE, 32, nullp, 5)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    r = call @sa_fs_hard_link(&FILE, 32, &HLINK, 29)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_std_fs_exists(&HLINK, 29)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    md = call @sa_fs_metadata(&HLINK, 29)
+    h = ? md
+    r = call @sa_fs_metadata_is_symlink(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_fs_metadata_is_file(h)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    r = call @sa_fs_metadata_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_fs_hard_link(&FILE, 32, &HLINK, 29)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    r = call @sa_fs_hard_link(&NOPE, 32, &HLINK2, 30)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    r = call @sa_fs_hard_link(&DIR, 27, &HLINK2, 30)
+    c = call @chk(r, 4)
+    cnt = add cnt, c
+    r = call @sa_fs_hard_link(&FILE, 0, &HLINK2, 30)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    r = call @sa_fs_hard_link(nullp, 5, &HLINK2, 30)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    r = call @sa_fs_hard_link(&FILE, 32, nullp, 5)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    done = eq cnt, 24
+    br done -> L_OK, L_ERR
+L_OK:
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1

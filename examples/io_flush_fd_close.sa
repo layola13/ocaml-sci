@@ -1,0 +1,52 @@
+// io_flush + fd_close (unit 78c): flush always 0;
+// fd_close closes the raw OS fd: bad fd -1, closing
+// stderr (2) 0, second close -1. Stderr close last so
+// the ok print on stdout is unaffected.
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_io_flush(h: u64) -> i32
+@extern sa_fd_close(fd: u64) -> i64
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_ENTRY:
+    cnt = 0
+    neg1 = sub 0, 1
+    r = call @sa_io_flush(2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_io_flush(0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_io_flush(9999)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_fd_close(9999)
+    c = call @chk(r, neg1)
+    cnt = add cnt, c
+    r = call @sa_fd_close(neg1)
+    c = call @chk(r, neg1)
+    cnt = add cnt, c
+    r = call @sa_fd_close(2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_fd_close(2)
+    c = call @chk(r, neg1)
+    cnt = add cnt, c
+    done = eq cnt, 7
+    br done -> L_OK, L_ERR
+L_OK:
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1

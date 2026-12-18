@@ -1,0 +1,292 @@
+// fmt i64/u64 *_into (unit 76a): interp base 16 is Printf
+// %Lx (unsigned two's-complement hex) for both; i64 other
+// bases (incl. 8) signed decimal, u64 other bases unsigned
+// decimal. Tail: full length stored first, min(cap, slen)
+// copied, cap<=0/null out copies nothing, always 0.
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_fmt_i64_into(v: i64, base: i64, out: ptr, cap: u64, lenp: ptr) -> i32
+@extern sa_fmt_u64_into(v: u64, base: i64, out: ptr, cap: u64, lenp: ptr) -> i32
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@const E0 = utf8:"0"
+@const E1 = utf8:"42"
+@const E2 = utf8:"-42"
+@const E3 = utf8:"ff"
+@const E4 = utf8:"ffffffffffffffff"
+@const E5 = utf8:"ffffffffffffff01"
+@const E6 = utf8:"8"
+@const E7 = utf8:"-8"
+@const E8 = utf8:"-9223372036854775808"
+@const E9 = utf8:"9223372036854775807"
+@const E10 = utf8:"8000000000000000"
+@const E11 = utf8:"123456789"
+@const E12 = utf8:"0"
+@const E13 = utf8:"18446744073709551615"
+@const E14 = utf8:"ffffffffffffffff"
+@const E15 = utf8:"9223372036854775808"
+@const E16 = utf8:"255"
+@const E17 = utf8:"10"
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@str_eq(p: ptr, n: i64, q: ptr, m: i64) -> i64:
+L_E:
+    same = eq n, m
+    br same -> L_INIT, L_NO
+L_NO:
+    !same
+    !p
+    !n
+    !q
+    !m
+    return 0
+L_INIT:
+    !same
+    i = 0
+    jmp L_LOOP
+L_LOOP:
+    done = sge i, n
+    br done -> L_YES, L_BODY
+L_BODY:
+    !done
+    pi = ptr_add p, i
+    qi = ptr_add q, i
+    a = load pi+0 as u8
+    b = load qi+0 as u8
+    !pi
+    !qi
+    eqab = eq a, b
+    !a
+    !b
+    br eqab -> L_NEXT, L_BAD
+L_NEXT:
+    !eqab
+    i2 = add i, 1
+    !i
+    i = i2
+    jmp L_LOOP
+L_BAD:
+    !eqab
+    !i
+    !p
+    !n
+    !q
+    !m
+    return 0
+L_YES:
+    !done
+    !i
+    !p
+    !n
+    !q
+    !m
+    return 1
+@main() -> i32:
+L_ENTRY:
+    cnt = 0
+    neg1 = sub 0, 1
+    neg42 = sub 0, 42
+    neg255 = sub 0, 255
+    neg8 = sub 0, 8
+    nullp = 0 as ptr
+    buf = alloc 512
+    lenp = alloc 8
+    minv = shl 1, 63
+    maxv = sub minv, 1
+    r = call @sa_fmt_i64_into(0, 10, buf, 512, lenp)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    n = load lenp+0 as u64
+    c = call @chk(n, 1)
+    cnt = add cnt, c
+    c = call @str_eq(buf, n, &E0, 1)
+    cnt = add cnt, c
+    r = call @sa_fmt_i64_into(42, 10, buf, 512, lenp)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    n = load lenp+0 as u64
+    c = call @chk(n, 2)
+    cnt = add cnt, c
+    c = call @str_eq(buf, n, &E1, 2)
+    cnt = add cnt, c
+    r = call @sa_fmt_i64_into(neg42, 10, buf, 512, lenp)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    n = load lenp+0 as u64
+    c = call @chk(n, 3)
+    cnt = add cnt, c
+    c = call @str_eq(buf, n, &E2, 3)
+    cnt = add cnt, c
+    r = call @sa_fmt_i64_into(255, 16, buf, 512, lenp)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    n = load lenp+0 as u64
+    c = call @chk(n, 2)
+    cnt = add cnt, c
+    c = call @str_eq(buf, n, &E3, 2)
+    cnt = add cnt, c
+    r = call @sa_fmt_i64_into(neg1, 16, buf, 512, lenp)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    n = load lenp+0 as u64
+    c = call @chk(n, 16)
+    cnt = add cnt, c
+    c = call @str_eq(buf, n, &E4, 16)
+    cnt = add cnt, c
+    r = call @sa_fmt_i64_into(neg255, 16, buf, 512, lenp)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    n = load lenp+0 as u64
+    c = call @chk(n, 16)
+    cnt = add cnt, c
+    c = call @str_eq(buf, n, &E5, 16)
+    cnt = add cnt, c
+    r = call @sa_fmt_i64_into(8, 8, buf, 512, lenp)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    n = load lenp+0 as u64
+    c = call @chk(n, 1)
+    cnt = add cnt, c
+    c = call @str_eq(buf, n, &E6, 1)
+    cnt = add cnt, c
+    r = call @sa_fmt_i64_into(neg8, 8, buf, 512, lenp)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    n = load lenp+0 as u64
+    c = call @chk(n, 2)
+    cnt = add cnt, c
+    c = call @str_eq(buf, n, &E7, 2)
+    cnt = add cnt, c
+    r = call @sa_fmt_i64_into(minv, 10, buf, 512, lenp)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    n = load lenp+0 as u64
+    c = call @chk(n, 20)
+    cnt = add cnt, c
+    c = call @str_eq(buf, n, &E8, 20)
+    cnt = add cnt, c
+    r = call @sa_fmt_i64_into(maxv, 10, buf, 512, lenp)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    n = load lenp+0 as u64
+    c = call @chk(n, 19)
+    cnt = add cnt, c
+    c = call @str_eq(buf, n, &E9, 19)
+    cnt = add cnt, c
+    r = call @sa_fmt_i64_into(minv, 16, buf, 512, lenp)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    n = load lenp+0 as u64
+    c = call @chk(n, 16)
+    cnt = add cnt, c
+    c = call @str_eq(buf, n, &E10, 16)
+    cnt = add cnt, c
+    r = call @sa_fmt_i64_into(123456789, 2, buf, 512, lenp)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    n = load lenp+0 as u64
+    c = call @chk(n, 9)
+    cnt = add cnt, c
+    c = call @str_eq(buf, n, &E11, 9)
+    cnt = add cnt, c
+    r = call @sa_fmt_u64_into(0, 10, buf, 512, lenp)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    n = load lenp+0 as u64
+    c = call @chk(n, 1)
+    cnt = add cnt, c
+    c = call @str_eq(buf, n, &E12, 1)
+    cnt = add cnt, c
+    r = call @sa_fmt_u64_into(neg1, 10, buf, 512, lenp)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    n = load lenp+0 as u64
+    c = call @chk(n, 20)
+    cnt = add cnt, c
+    c = call @str_eq(buf, n, &E13, 20)
+    cnt = add cnt, c
+    r = call @sa_fmt_u64_into(neg1, 16, buf, 512, lenp)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    n = load lenp+0 as u64
+    c = call @chk(n, 16)
+    cnt = add cnt, c
+    c = call @str_eq(buf, n, &E14, 16)
+    cnt = add cnt, c
+    r = call @sa_fmt_u64_into(minv, 10, buf, 512, lenp)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    n = load lenp+0 as u64
+    c = call @chk(n, 19)
+    cnt = add cnt, c
+    c = call @str_eq(buf, n, &E15, 19)
+    cnt = add cnt, c
+    r = call @sa_fmt_u64_into(255, 8, buf, 512, lenp)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    n = load lenp+0 as u64
+    c = call @chk(n, 3)
+    cnt = add cnt, c
+    c = call @str_eq(buf, n, &E16, 3)
+    cnt = add cnt, c
+    r = call @sa_fmt_u64_into(16, 16, buf, 512, lenp)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    n = load lenp+0 as u64
+    c = call @chk(n, 2)
+    cnt = add cnt, c
+    c = call @str_eq(buf, n, &E17, 2)
+    cnt = add cnt, c
+    store buf+0, 88 as u8
+    r = call @sa_fmt_i64_into(12345, 10, buf, 2, lenp)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    n = load lenp+0 as u64
+    c = call @chk(n, 5)
+    cnt = add cnt, c
+    b0 = load buf+0 as u8
+    c = call @chk(b0, 49)
+    cnt = add cnt, c
+    b0 = load buf+1 as u8
+    c = call @chk(b0, 50)
+    cnt = add cnt, c
+    store buf+0, 88 as u8
+    r = call @sa_fmt_u64_into(12345, 10, buf, 0, lenp)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    n = load lenp+0 as u64
+    c = call @chk(n, 5)
+    cnt = add cnt, c
+    b0 = load buf+0 as u8
+    c = call @chk(b0, 88)
+    cnt = add cnt, c
+    r = call @sa_fmt_i64_into(neg42, 10, buf, neg1, lenp)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    n = load lenp+0 as u64
+    c = call @chk(n, 3)
+    cnt = add cnt, c
+    b0 = load buf+0 as u8
+    c = call @chk(b0, 88)
+    cnt = add cnt, c
+    r = call @sa_fmt_u64_into(42, 10, nullp, 512, lenp)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    n = load lenp+0 as u64
+    c = call @chk(n, 2)
+    cnt = add cnt, c
+    done = eq cnt, 66
+    br done -> L_OK, L_ERR
+L_OK:
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1

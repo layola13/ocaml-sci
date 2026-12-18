@@ -1,0 +1,272 @@
+// deno btoa/atob (unit 82c): padded base64 handle;
+// atob strict multiple-of-4, '=' only group pos 2/3
+// (AB=C and mid-string padding quirks), invalid -> 0.
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_deno_btoa(p: ptr, len: u64) -> i64
+@extern sa_deno_atob(p: ptr, len: u64) -> i64
+@extern sa_fmt_buffer_data(h: u64) -> ptr
+@extern sa_fmt_buffer_len(h: u64) -> i64
+@extern sa_fmt_buffer_free(h: u64) -> i64
+@const B0 = hex:\x68\x65\x6c\x6c\x6f
+@const B2 = hex:\x61
+@const B3 = hex:\x61\x62
+@const B4 = hex:\x61\x62\x63
+@const B5 = hex:\xff\x00\xfe
+@const B6 = hex:\x68\x65\x6c\x6c\x6f\x20\x77\x6f\x72\x6c\x64\x21
+@const A0 = hex:\x61\x47\x56\x73\x62\x47\x38\x3d
+@const A2 = hex:\x59\x51\x3d\x3d
+@const A3 = hex:\x59\x57\x49\x3d
+@const A4 = hex:\x41\x42\x3d\x43
+@const A5 = hex:\x41\x42\x3d\x3d\x43\x44\x3d\x3d
+@const A6 = hex:\x61\x62\x63
+@const A7 = hex:\x61\x47\x56\x73\x62\x47\x38
+@const A8 = hex:\x3d\x41\x41\x41
+@const A9 = hex:\x41\x3d\x41\x41
+@const A10 = hex:\x61\x47\x56\x73\x20\x62\x47\x38\x3d
+@const A11 = hex:\x61\x47\x56\x73\x62\x47\x38\x2a
+@const A12 = hex:\x3d\x3d\x3d\x3d
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkb(p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@main() -> i32:
+L_ENTRY:
+    cnt = 0
+    neg1 = sub 0, 1
+    nullp = 0 as ptr
+    h = call @sa_deno_btoa(&B0, 5)
+    n = call @sa_fmt_buffer_len(h)
+    c = call @chk(n, 8)
+    cnt = add cnt, c
+    d = call @sa_fmt_buffer_data(h)
+    c = call @chkb(d, 0, 97)
+    cnt = add cnt, c
+    c = call @chkb(d, 1, 71)
+    cnt = add cnt, c
+    c = call @chkb(d, 2, 86)
+    cnt = add cnt, c
+    c = call @chkb(d, 3, 115)
+    cnt = add cnt, c
+    c = call @chkb(d, 4, 98)
+    cnt = add cnt, c
+    c = call @chkb(d, 5, 71)
+    cnt = add cnt, c
+    c = call @chkb(d, 6, 56)
+    cnt = add cnt, c
+    c = call @chkb(d, 7, 61)
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_free(h)
+    h = call @sa_deno_btoa(&nullp, 0)
+    n = call @sa_fmt_buffer_len(h)
+    c = call @chk(n, 0)
+    cnt = add cnt, c
+    d = call @sa_fmt_buffer_data(h)
+    r = call @sa_fmt_buffer_free(h)
+    h = call @sa_deno_btoa(&B2, 1)
+    n = call @sa_fmt_buffer_len(h)
+    c = call @chk(n, 4)
+    cnt = add cnt, c
+    d = call @sa_fmt_buffer_data(h)
+    c = call @chkb(d, 0, 89)
+    cnt = add cnt, c
+    c = call @chkb(d, 1, 81)
+    cnt = add cnt, c
+    c = call @chkb(d, 2, 61)
+    cnt = add cnt, c
+    c = call @chkb(d, 3, 61)
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_free(h)
+    h = call @sa_deno_btoa(&B3, 2)
+    n = call @sa_fmt_buffer_len(h)
+    c = call @chk(n, 4)
+    cnt = add cnt, c
+    d = call @sa_fmt_buffer_data(h)
+    c = call @chkb(d, 0, 89)
+    cnt = add cnt, c
+    c = call @chkb(d, 1, 87)
+    cnt = add cnt, c
+    c = call @chkb(d, 2, 73)
+    cnt = add cnt, c
+    c = call @chkb(d, 3, 61)
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_free(h)
+    h = call @sa_deno_btoa(&B4, 3)
+    n = call @sa_fmt_buffer_len(h)
+    c = call @chk(n, 4)
+    cnt = add cnt, c
+    d = call @sa_fmt_buffer_data(h)
+    c = call @chkb(d, 0, 89)
+    cnt = add cnt, c
+    c = call @chkb(d, 1, 87)
+    cnt = add cnt, c
+    c = call @chkb(d, 2, 74)
+    cnt = add cnt, c
+    c = call @chkb(d, 3, 106)
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_free(h)
+    h = call @sa_deno_btoa(&B5, 3)
+    n = call @sa_fmt_buffer_len(h)
+    c = call @chk(n, 4)
+    cnt = add cnt, c
+    d = call @sa_fmt_buffer_data(h)
+    c = call @chkb(d, 0, 47)
+    cnt = add cnt, c
+    c = call @chkb(d, 1, 119)
+    cnt = add cnt, c
+    c = call @chkb(d, 2, 68)
+    cnt = add cnt, c
+    c = call @chkb(d, 3, 43)
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_free(h)
+    h = call @sa_deno_btoa(&B6, 12)
+    n = call @sa_fmt_buffer_len(h)
+    c = call @chk(n, 16)
+    cnt = add cnt, c
+    d = call @sa_fmt_buffer_data(h)
+    c = call @chkb(d, 0, 97)
+    cnt = add cnt, c
+    c = call @chkb(d, 1, 71)
+    cnt = add cnt, c
+    c = call @chkb(d, 2, 86)
+    cnt = add cnt, c
+    c = call @chkb(d, 3, 115)
+    cnt = add cnt, c
+    c = call @chkb(d, 4, 98)
+    cnt = add cnt, c
+    c = call @chkb(d, 5, 71)
+    cnt = add cnt, c
+    c = call @chkb(d, 6, 56)
+    cnt = add cnt, c
+    c = call @chkb(d, 7, 103)
+    cnt = add cnt, c
+    c = call @chkb(d, 8, 100)
+    cnt = add cnt, c
+    c = call @chkb(d, 9, 50)
+    cnt = add cnt, c
+    c = call @chkb(d, 10, 57)
+    cnt = add cnt, c
+    c = call @chkb(d, 11, 121)
+    cnt = add cnt, c
+    c = call @chkb(d, 12, 98)
+    cnt = add cnt, c
+    c = call @chkb(d, 13, 71)
+    cnt = add cnt, c
+    c = call @chkb(d, 14, 81)
+    cnt = add cnt, c
+    c = call @chkb(d, 15, 104)
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_free(h)
+    h = call @sa_deno_atob(&A0, 8)
+    n = call @sa_fmt_buffer_len(h)
+    c = call @chk(n, 5)
+    cnt = add cnt, c
+    d = call @sa_fmt_buffer_data(h)
+    c = call @chkb(d, 0, 104)
+    cnt = add cnt, c
+    c = call @chkb(d, 1, 101)
+    cnt = add cnt, c
+    c = call @chkb(d, 2, 108)
+    cnt = add cnt, c
+    c = call @chkb(d, 3, 108)
+    cnt = add cnt, c
+    c = call @chkb(d, 4, 111)
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_free(h)
+    h = call @sa_deno_atob(&nullp, 0)
+    n = call @sa_fmt_buffer_len(h)
+    c = call @chk(n, 0)
+    cnt = add cnt, c
+    d = call @sa_fmt_buffer_data(h)
+    r = call @sa_fmt_buffer_free(h)
+    h = call @sa_deno_atob(&A2, 4)
+    n = call @sa_fmt_buffer_len(h)
+    c = call @chk(n, 1)
+    cnt = add cnt, c
+    d = call @sa_fmt_buffer_data(h)
+    c = call @chkb(d, 0, 97)
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_free(h)
+    h = call @sa_deno_atob(&A3, 4)
+    n = call @sa_fmt_buffer_len(h)
+    c = call @chk(n, 2)
+    cnt = add cnt, c
+    d = call @sa_fmt_buffer_data(h)
+    c = call @chkb(d, 0, 97)
+    cnt = add cnt, c
+    c = call @chkb(d, 1, 98)
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_free(h)
+    h = call @sa_deno_atob(&A4, 4)
+    n = call @sa_fmt_buffer_len(h)
+    c = call @chk(n, 2)
+    cnt = add cnt, c
+    d = call @sa_fmt_buffer_data(h)
+    c = call @chkb(d, 0, 0)
+    cnt = add cnt, c
+    c = call @chkb(d, 1, 2)
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_free(h)
+    h = call @sa_deno_atob(&A5, 8)
+    n = call @sa_fmt_buffer_len(h)
+    c = call @chk(n, 2)
+    cnt = add cnt, c
+    d = call @sa_fmt_buffer_data(h)
+    c = call @chkb(d, 0, 0)
+    cnt = add cnt, c
+    c = call @chkb(d, 1, 8)
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_free(h)
+    h = call @sa_deno_atob(&A6, 3)
+    c = call @chk(h, 0)
+    cnt = add cnt, c
+    h = call @sa_deno_atob(&A7, 7)
+    c = call @chk(h, 0)
+    cnt = add cnt, c
+    h = call @sa_deno_atob(&A8, 4)
+    c = call @chk(h, 0)
+    cnt = add cnt, c
+    h = call @sa_deno_atob(&A9, 4)
+    c = call @chk(h, 0)
+    cnt = add cnt, c
+    h = call @sa_deno_atob(&A10, 9)
+    c = call @chk(h, 0)
+    cnt = add cnt, c
+    h = call @sa_deno_atob(&A11, 8)
+    c = call @chk(h, 0)
+    cnt = add cnt, c
+    h = call @sa_deno_atob(&A12, 4)
+    c = call @chk(h, 0)
+    cnt = add cnt, c
+    h = call @sa_deno_btoa(&B0, neg1)
+    n = call @sa_fmt_buffer_len(h)
+    c = call @chk(n, 0)
+    cnt = add cnt, c
+    h = call @sa_deno_atob(&A0, neg1)
+    n = call @sa_fmt_buffer_len(h)
+    c = call @chk(n, 0)
+    cnt = add cnt, c
+
+    done = eq cnt, 74
+    br done -> L_OK, L_ERR
+L_OK:
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1

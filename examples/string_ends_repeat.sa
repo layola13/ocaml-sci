@@ -1,0 +1,280 @@
+// string ends_with+repeat (unit 81b): ends_with byte
+// compare, empty needle -> 1, null len>0 -> 0;
+// repeat fmt handle, count<=0 or len==0 -> empty,
+// null len>0 -> 0 even count<=0.
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_string_ends_with(p: ptr, len: u64, q: ptr, qlen: u64) -> i64
+@extern sa_string_repeat(p: ptr, len: u64, count: u64) -> i64
+@extern sa_fmt_buffer_data(h: u64) -> ptr
+@extern sa_fmt_buffer_len(h: u64) -> i64
+@extern sa_fmt_buffer_free(h: u64) -> i64
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@case0(buf: ptr, pbuf: ptr, rbuf: ptr, nullp: ptr, neg1: i64, neg5: i64) -> i64:
+L_ENTRY:
+    cnt = 0 as i64
+    store buf+0, 104 as u8
+    store buf+1, 101 as u8
+    store buf+2, 108 as u8
+    store buf+3, 108 as u8
+    store buf+4, 111 as u8
+    store pbuf+0, 108 as u8
+    store pbuf+1, 108 as u8
+    store pbuf+2, 111 as u8
+    v1 = call @sa_string_ends_with(buf, 5, pbuf, 3)
+    c2 = call @chk(v1, 1)
+    cnt = add cnt, c2
+    !c2
+    !v1
+    store pbuf+0, 104 as u8
+    store pbuf+1, 101 as u8
+    store pbuf+2, 108 as u8
+    v3 = call @sa_string_ends_with(buf, 5, pbuf, 3)
+    c4 = call @chk(v3, 0)
+    cnt = add cnt, c4
+    !c4
+    !v3
+    v5 = call @sa_string_ends_with(buf, 5, buf, 5)
+    c6 = call @chk(v5, 1)
+    cnt = add cnt, c6
+    !c6
+    !v5
+    v7 = call @sa_string_ends_with(buf, 5, buf, 6)
+    c8 = call @chk(v7, 0)
+    cnt = add cnt, c8
+    !c8
+    !v7
+    v9 = call @sa_string_ends_with(buf, 5, pbuf, 0)
+    c10 = call @chk(v9, 1)
+    cnt = add cnt, c10
+    !c10
+    !v9
+    v11 = call @sa_string_ends_with(buf, 0, pbuf, 0)
+    c12 = call @chk(v11, 1)
+    cnt = add cnt, c12
+    !c12
+    !v11
+    v13 = call @sa_string_ends_with(buf, 0, pbuf, 1)
+    c14 = call @chk(v13, 0)
+    cnt = add cnt, c14
+    !c14
+    !v13
+    v15 = call @sa_string_ends_with(nullp, 3, pbuf, 2)
+    c16 = call @chk(v15, 0)
+    cnt = add cnt, c16
+    !c16
+    !v15
+    v17 = call @sa_string_ends_with(buf, 5, nullp, 2)
+    c18 = call @chk(v17, 0)
+    cnt = add cnt, c18
+    !c18
+    !v17
+    v19 = call @sa_string_ends_with(buf, neg1, pbuf, 0)
+    c20 = call @chk(v19, 1)
+    cnt = add cnt, c20
+    !c20
+    !v19
+    v21 = call @sa_string_ends_with(buf, 5, pbuf, neg1)
+    c22 = call @chk(v21, 1)
+    cnt = add cnt, c22
+    !c22
+    !v21
+    h23 = call @sa_string_repeat(buf, 2, 3)
+    ln24 = call @sa_fmt_buffer_len(h23)
+    c25 = call @chk(ln24, 6)
+    cnt = add cnt, c25
+    !c25
+    !ln24
+    dp26 = call @sa_fmt_buffer_data(h23)
+    bb27 = load dp26+0 as u8
+    cb28 = call @chk(bb27, 104)
+    cnt = add cnt, cb28
+    !cb28
+    !bb27
+    !dp26
+    dp29 = call @sa_fmt_buffer_data(h23)
+    bb30 = load dp29+1 as u8
+    cb31 = call @chk(bb30, 101)
+    cnt = add cnt, cb31
+    !cb31
+    !bb30
+    !dp29
+    dp32 = call @sa_fmt_buffer_data(h23)
+    bb33 = load dp32+2 as u8
+    cb34 = call @chk(bb33, 104)
+    cnt = add cnt, cb34
+    !cb34
+    !bb33
+    !dp32
+    dp35 = call @sa_fmt_buffer_data(h23)
+    bb36 = load dp35+3 as u8
+    cb37 = call @chk(bb36, 101)
+    cnt = add cnt, cb37
+    !cb37
+    !bb36
+    !dp35
+    dp38 = call @sa_fmt_buffer_data(h23)
+    bb39 = load dp38+4 as u8
+    cb40 = call @chk(bb39, 104)
+    cnt = add cnt, cb40
+    !cb40
+    !bb39
+    !dp38
+    dp41 = call @sa_fmt_buffer_data(h23)
+    bb42 = load dp41+5 as u8
+    cb43 = call @chk(bb42, 101)
+    cnt = add cnt, cb43
+    !cb43
+    !bb42
+    !dp41
+    fr44 = call @sa_fmt_buffer_free(h23)
+    !fr44
+    !h23
+    h45 = call @sa_string_repeat(buf, 2, 1)
+    ln46 = call @sa_fmt_buffer_len(h45)
+    c47 = call @chk(ln46, 2)
+    cnt = add cnt, c47
+    !c47
+    !ln46
+    dp48 = call @sa_fmt_buffer_data(h45)
+    bb49 = load dp48+0 as u8
+    cb50 = call @chk(bb49, 104)
+    cnt = add cnt, cb50
+    !cb50
+    !bb49
+    !dp48
+    dp51 = call @sa_fmt_buffer_data(h45)
+    bb52 = load dp51+1 as u8
+    cb53 = call @chk(bb52, 101)
+    cnt = add cnt, cb53
+    !cb53
+    !bb52
+    !dp51
+    fr54 = call @sa_fmt_buffer_free(h45)
+    !fr54
+    !h45
+    h55 = call @sa_string_repeat(buf, 2, 0)
+    ln56 = call @sa_fmt_buffer_len(h55)
+    c57 = call @chk(ln56, 0)
+    cnt = add cnt, c57
+    !c57
+    !ln56
+    fr58 = call @sa_fmt_buffer_free(h55)
+    !fr58
+    !h55
+    h59 = call @sa_string_repeat(buf, 2, neg1)
+    ln60 = call @sa_fmt_buffer_len(h59)
+    c61 = call @chk(ln60, 0)
+    cnt = add cnt, c61
+    !c61
+    !ln60
+    fr62 = call @sa_fmt_buffer_free(h59)
+    !fr62
+    !h59
+    h63 = call @sa_string_repeat(buf, 0, 5)
+    ln64 = call @sa_fmt_buffer_len(h63)
+    c65 = call @chk(ln64, 0)
+    cnt = add cnt, c65
+    !c65
+    !ln64
+    fr66 = call @sa_fmt_buffer_free(h63)
+    !fr66
+    !h63
+    h67 = call @sa_string_repeat(buf, neg1, 5)
+    ln68 = call @sa_fmt_buffer_len(h67)
+    c69 = call @chk(ln68, 0)
+    cnt = add cnt, c69
+    !c69
+    !ln68
+    fr70 = call @sa_fmt_buffer_free(h67)
+    !fr70
+    !h67
+    h71 = call @sa_string_repeat(nullp, 0, 5)
+    ln72 = call @sa_fmt_buffer_len(h71)
+    c73 = call @chk(ln72, 0)
+    cnt = add cnt, c73
+    !c73
+    !ln72
+    fr74 = call @sa_fmt_buffer_free(h71)
+    !fr74
+    !h71
+    h75 = call @sa_string_repeat(nullp, 2, 3)
+    c76 = call @chk(h75, 0)
+    cnt = add cnt, c76
+    !c76
+    !h75
+    h77 = call @sa_string_repeat(nullp, 2, 0)
+    c78 = call @chk(h77, 0)
+    cnt = add cnt, c78
+    !c78
+    !h77
+    store rbuf+0, 0 as u8
+    store rbuf+1, 255 as u8
+    h79 = call @sa_string_repeat(rbuf, 2, 2)
+    ln80 = call @sa_fmt_buffer_len(h79)
+    c81 = call @chk(ln80, 4)
+    cnt = add cnt, c81
+    !c81
+    !ln80
+    dp82 = call @sa_fmt_buffer_data(h79)
+    bb83 = load dp82+0 as u8
+    cb84 = call @chk(bb83, 0)
+    cnt = add cnt, cb84
+    !cb84
+    !bb83
+    !dp82
+    dp85 = call @sa_fmt_buffer_data(h79)
+    bb86 = load dp85+1 as u8
+    cb87 = call @chk(bb86, 255)
+    cnt = add cnt, cb87
+    !cb87
+    !bb86
+    !dp85
+    dp88 = call @sa_fmt_buffer_data(h79)
+    bb89 = load dp88+2 as u8
+    cb90 = call @chk(bb89, 0)
+    cnt = add cnt, cb90
+    !cb90
+    !bb89
+    !dp88
+    dp91 = call @sa_fmt_buffer_data(h79)
+    bb92 = load dp91+3 as u8
+    cb93 = call @chk(bb92, 255)
+    cnt = add cnt, cb93
+    !cb93
+    !bb92
+    !dp91
+    fr94 = call @sa_fmt_buffer_free(h79)
+    !fr94
+    !h79
+    return cnt
+@main() -> i32:
+L_ENTRY:
+    cnt = 0 as i64
+    buf = alloc 256
+    pbuf = alloc 128
+    rbuf = alloc 128
+    nullp = 0 as ptr
+    neg1 = sub 0, 1
+    neg5 = sub 0, 5
+    r0 = call @case0(buf, pbuf, rbuf, nullp, neg1, neg5)
+    cnt = add cnt, r0
+    !r0
+    done = eq cnt, 33
+    br done -> L_OK, L_ERR
+L_OK:
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1

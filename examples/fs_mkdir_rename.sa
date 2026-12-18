@@ -1,0 +1,108 @@
+// fs_mkdir_p + fs_rename (unit 75a); interp fs_mkdir_p
+// walk 0o777 (EEXIST swallowed per level, empty/"."
+// no-op 0) and Unix.rename (fs_err_code). len<=0 empty
+// path, null+len>0 -> 6. Tree prebuilt externally:
+// /tmp/wasm_fs_mr_probe/{file.txt,existdir/} rebuilt
+// before each backend run.
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_fs_mkdir_p(path: ptr, len: u64) -> i32
+@extern sa_fs_rename(from: ptr, flen: u64, to: ptr, tlen: u64) -> i32
+@extern sa_std_fs_exists(path: ptr, len: u64) -> i32
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@const DEEP = utf8:"/tmp/wasm_fs_mr_probe/a/b/c"
+@const AB = utf8:"/tmp/wasm_fs_mr_probe/a/b"
+@const FILE = utf8:"/tmp/wasm_fs_mr_probe/file.txt"
+@const FILECHILD = utf8:"/tmp/wasm_fs_mr_probe/file.txt/sub"
+@const DOTONLY = utf8:"."
+@const RENAMED = utf8:"/tmp/wasm_fs_mr_probe/renamed.txt"
+@const EXISTDIR = utf8:"/tmp/wasm_fs_mr_probe/existdir"
+@const NOPE = utf8:"/tmp/wasm_fs_mr_probe/nope.txt"
+@const NODIR = utf8:"/tmp/wasm_fs_mr_probe/nodir/x.txt"
+@const DEEP2 = utf8:"/tmp/wasm_fs_mr_probe/a/b/c2"
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_ENTRY:
+    cnt = 0
+    neg1 = sub 0, 1
+    nullp = 0 as ptr
+    r = call @sa_fs_mkdir_p(&DEEP, 27)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_std_fs_exists(&DEEP, 27)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_std_fs_exists(&AB, 25)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_fs_mkdir_p(&DEEP, 27)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_fs_mkdir_p(&FILE, 30)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_fs_mkdir_p(&FILECHILD, 34)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    r = call @sa_fs_mkdir_p(&DEEP, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_fs_mkdir_p(&DEEP, neg1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_fs_mkdir_p(&DOTONLY, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_fs_mkdir_p(nullp, 5)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    r = call @sa_fs_rename(&FILE, 30, &RENAMED, 33)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_std_fs_exists(&RENAMED, 33)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_std_fs_exists(&FILE, 30)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    r = call @sa_fs_rename(&NOPE, 30, &RENAMED, 33)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    r = call @sa_fs_rename(&RENAMED, 33, &NODIR, 33)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    r = call @sa_fs_rename(&RENAMED, 33, &EXISTDIR, 30)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    r = call @sa_fs_rename(&DEEP, 27, &DEEP2, 28)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_std_fs_exists(&DEEP2, 28)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_fs_rename(&RENAMED, 0, &FILE, 30)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    r = call @sa_fs_rename(nullp, 5, &FILE, 30)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    r = call @sa_fs_rename(&RENAMED, 33, nullp, 5)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    done = eq cnt, 21
+    br done -> L_OK, L_ERR
+L_OK:
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1

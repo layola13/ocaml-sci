@@ -1,0 +1,117 @@
+// hexdec pair (unit 79b): pair stop-at-invalid,
+// odd tail, null data/out -> 0, len<=0 -> 0.
+@extern sa_hexdec(data: ptr, len: u64, out: ptr) -> i64
+@extern sa_hexdec_simd(data: ptr, len: u64, out: ptr) -> i64
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@const S1 = hex:\x64\x65\x61\x64\x42\x45\x45\x46
+@const S2 = hex:\x30\x61\x31\x42\x32\x63
+@const S3 = hex:\x61\x62\x63
+@const S4 = hex:\x7a\x7a\x31\x31
+@const S5 = hex:\x31\x31\x7a\x7a\x32\x32
+@const S6 = hex:\x31\x67\x32\x32
+@const S7 = hex:
+@const S8 = hex:\x66\x66\x30\x30
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkb(p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@main() -> i32:
+L_ENTRY:
+    cnt = 0
+    neg1 = sub 0, 1
+    nullp = 0 as ptr
+    out = alloc 64
+    r = call @sa_hexdec(&S1, 8, out)
+    c = call @chk(r, 4)
+    cnt = add cnt, c
+    c = call @chkb(out, 0, 222)
+    cnt = add cnt, c
+    c = call @chkb(out, 1, 173)
+    cnt = add cnt, c
+    c = call @chkb(out, 2, 190)
+    cnt = add cnt, c
+    c = call @chkb(out, 3, 239)
+    cnt = add cnt, c
+    r = call @sa_hexdec(&S2, 6, out)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    c = call @chkb(out, 0, 10)
+    cnt = add cnt, c
+    c = call @chkb(out, 1, 27)
+    cnt = add cnt, c
+    c = call @chkb(out, 2, 44)
+    cnt = add cnt, c
+    r = call @sa_hexdec(&S3, 3, out)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    c = call @chkb(out, 0, 171)
+    cnt = add cnt, c
+    r = call @sa_hexdec(&S4, 4, out)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_hexdec(&S5, 6, out)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    c = call @chkb(out, 0, 17)
+    cnt = add cnt, c
+    r = call @sa_hexdec(&S6, 4, out)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_hexdec(&S7, 0, out)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_hexdec(&S8, neg1, out)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_hexdec(nullp, 4, out)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_hexdec(&S8, 4, nullp)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_hexdec(&S8, 0, nullp)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_hexdec_simd(&S1, 8, out)
+    c = call @chk(r, 4)
+    cnt = add cnt, c
+    c = call @chkb(out, 0, 222)
+    cnt = add cnt, c
+    c = call @chkb(out, 1, 173)
+    cnt = add cnt, c
+    c = call @chkb(out, 2, 190)
+    cnt = add cnt, c
+    c = call @chkb(out, 3, 239)
+    cnt = add cnt, c
+    r = call @sa_hexdec_simd(&S5, 6, out)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    c = call @chkb(out, 0, 17)
+    cnt = add cnt, c
+    r = call @sa_hexdec_simd(nullp, 2, out)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    done = eq cnt, 28
+    br done -> L_OK, L_ERR
+L_OK:
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1

@@ -61,10 +61,29 @@ const buildArgv = () => {
   return argvPtrs;
 };
 const fsBuffers = new Map(); // ptr(BigInt) -> length
-const fsErr = (e) =>
-  e.code === "ENOENT" ? 3n : e.code === "EACCES" || e.code === "EPERM" ? 4n
+const fsErr = (e) => {
+  noteErrno(e);
+  return e.code === "ENOENT" ? 3n : e.code === "EACCES" || e.code === "EPERM" ? 4n
   : e.code === "EINVAL" ? 1n : e.code === "EBADF" ? 2n
   : e.code === "ENOMEM" ? 5n : 6n;
+};
+// interp last_errno_state (units 78c/81d): raw errno of
+// the most recent failing sa_fd_* / sa_fs_* call (interp
+// fs_err_code notes every Unix_error), 0 until first
+// failure, successes do not clear.
+let lastErrno = 0n;
+const ERRNO_OF = { EPERM: 1, ENOENT: 2, EINTR: 4, EIO: 5, EBADF: 9,
+  ECHILD: 10, EAGAIN: 11, ENOMEM: 12, EACCES: 13, EFAULT: 14,
+  EBUSY: 16, EEXIST: 17, EXDEV: 18, ENODEV: 19, ENOTDIR: 20,
+  EISDIR: 21, EINVAL: 22, ENFILE: 23, EMFILE: 24, EFBIG: 27,
+  ENOSPC: 28, ESPIPE: 29, EROFS: 30, EPIPE: 32, ENAMETOOLONG: 36,
+  ENOSYS: 38, ENOTEMPTY: 39, ELOOP: 40, EOPNOTSUPP: 95,
+  EAFNOSUPPORT: 97, EADDRINUSE: 98, EADDRNOTAVAIL: 99,
+  ECONNRESET: 104, ETIMEDOUT: 110, ECONNREFUSED: 111 };
+const noteErrno = (e) => {
+  if (e && typeof e.code === "string")
+    lastErrno = BigInt(ERRNO_OF[e.code] ?? 5);
+};
 const memBytes = (ptr, len) =>
   Buffer.from(new Uint8Array(memory.buffer, Number(ptr), Number(len)));
 const memStr = (ptr, len) => memBytes(ptr, len).toString("utf8");
@@ -115,6 +134,13 @@ const hostMalloc = (n) => {
 };
 const modstate = new Map();
 const tlCells = new Map(); // unit 71d thread_local cells
+const numChecked = (r) => { // unit 83d checked i64 arithmetic
+  if (r > 9223372036854775807n || r < -9223372036854775808n) {
+    FS().writeSync(2, "PANIC: code=9001 arithmetic overflow\n");
+    throw { __wasm_exit: 169 };
+  }
+  return r;
+};
 const envXdgHome = (key, subdir) => {
   const v = process.env[key];
   if (v) return fmtHandle(v);
@@ -125,6 +151,117 @@ const envXdgHome = (key, subdir) => {
                                       : home + "/" + subdir);
 };
 const envXdgDirs = (key, dflt) => fmtHandle(process.env[key] || dflt);
+// unit 74c: interp json_escape_str, byte-wise over the
+// UTF-8 encoding (control bytes -> \u00xx lowercase hex)
+const jsonEscapeStr = (s) => {
+  let out = '"';
+  for (const b of Buffer.from(s, "utf8")) {
+    if (b === 0x22) out += '\\"';
+    else if (b === 0x5c) out += "\\\\";
+    else if (b === 0x0a) out += "\\n";
+    else if (b === 0x0d) out += "\\r";
+    else if (b === 0x09) out += "\\t";
+    else if (b < 0x20) out += "\\u" + b.toString(16).padStart(4, "0");
+    else out += String.fromCharCode(b);
+  }
+  return out + '"';
+};
+// unit 74d: interp parse_json_string_array port; returns
+// array of JS strings (UTF-8 decoded) or null. \u escapes
+// encode as UTF-8 bytes in interp; lone surrogates keep
+// their code point (3-byte form), mirrored via Buffer.
+const parseJsonStringArray = (s) => {
+  const n = s.length;
+  let pos = 0;
+  const skipWs = () => {
+    while (pos < n && " \t\n\r".includes(s[pos])) pos++;
+  };
+  const parseString = () => {
+    if (pos >= n || s[pos] !== '"') return null;
+    pos++;
+    const bytes = [];
+    let ok = true, closed = false;
+    while (ok && !closed && pos < n) {
+      const c = s[pos];
+      if (c === '"') { pos++; closed = true; }
+      else if (c === "\\") {
+        pos++;
+        if (pos >= n) ok = false;
+        else {
+          const e = s[pos];
+          if (e === '"') bytes.push(0x22);
+          else if (e === "\\") bytes.push(0x5c);
+          else if (e === "/") bytes.push(0x2f);
+          else if (e === "b") bytes.push(8);
+          else if (e === "f") bytes.push(12);
+          else if (e === "n") bytes.push(10);
+          else if (e === "r") bytes.push(13);
+          else if (e === "t") bytes.push(9);
+          else if (e === "u") {
+            if (pos + 4 >= n) ok = false;
+            else {
+              const hex = s.slice(pos + 1, pos + 5);
+              if (!/^[0-9a-fA-F]+$/.test(hex)) ok = false;
+              else {
+                let cp = parseInt(hex, 16);
+                pos += 4;
+                if (cp >= 0xd800 && cp <= 0xdbff &&
+                    pos + 6 < n && s[pos + 1] === "\\" &&
+                    s[pos + 2] === "u") {
+                  const hex2 = s.slice(pos + 3, pos + 7);
+                  const cp1 = /^[0-9a-fA-F]+$/.test(hex2)
+                    ? parseInt(hex2, 16) : -1;
+                  if (cp1 >= 0xdc00 && cp1 <= 0xdfff) {
+                    pos += 6;
+                    cp = 0x10000 + ((cp - 0xd800) << 10) +
+                      (cp1 - 0xdc00);
+                  }
+                }
+                for (const b of Buffer.from(
+                  String.fromCodePoint(cp), "utf8")) bytes.push(b);
+                // lone surrogate: fromCodePoint gives U+FFFD;
+                // interp emits the 3-byte form of cp itself
+                if (cp >= 0xd800 && cp <= 0xdfff) {
+                  bytes.splice(bytes.length - 3, 3,
+                    0xe0 | (cp >> 12),
+                    0x80 | ((cp >> 6) & 0x3f),
+                    0x80 | (cp & 0x3f));
+                }
+              }
+            }
+          } else ok = false;
+          pos++;
+        }
+      } else {
+        for (const b of Buffer.from(c, "utf8")) bytes.push(b);
+        pos++;
+      }
+    }
+    return ok && closed
+      ? Buffer.from(bytes).toString("utf8") : null;
+  };
+  skipWs();
+  if (pos >= n || s[pos] !== "[") return null;
+  pos++;
+  skipWs();
+  const acc = [];
+  for (;;) {
+    if (pos < n && s[pos] === "]") { pos++; return acc; }
+    const item = parseString();
+    if (item === null) return null;
+    acc.push(item);
+    skipWs();
+    if (pos < n && s[pos] === ",") { pos++; skipWs(); }
+    else if (pos < n && s[pos] === "]") { pos++; return acc; }
+    else return null;
+  }
+};
+const envCmdlineArgs = () => {
+  let raw = "";
+  try { raw = FS().readFileSync("/proc/self/cmdline", "utf8"); }
+  catch { raw = ""; }
+  return raw.split("\0").filter((x) => x !== "");
+};
 const envTarget = {
     sa_print_bytes(ptr, len) { process.stdout.write(memBytes(ptr, len)); },
     // unit 39: sys_exit mirrors interp Exit_exn(code); unwind via a
@@ -145,6 +282,20 @@ const envTarget = {
     },
     sa_assert_eq_i64_at(actual, expected, code) {
       return envTarget.sa_assert_eq_i64(actual, expected, code);
+    },
+    // checked i64 arithmetic (unit 83d; interp raises
+    // Panic_exn(9001, "arithmetic overflow") on overflow,
+    // mirrored as stderr + exit 128+(9001&0x7f)=169).
+    // Exact BigInt result range-checked against i64,
+    // same verdicts as interp's branchy checks.
+    sa_num_add_checked(a, b) {
+      return numChecked(BigInt(a) + BigInt(b));
+    },
+    sa_num_sub_checked(a, b) {
+      return numChecked(BigInt(a) - BigInt(b));
+    },
+    sa_num_mul_checked(a, b) {
+      return numChecked(BigInt(a) * BigInt(b));
     },
     sys_print(ptr, len) { process.stdout.write(memBytes(ptr, len)); },
     sa_std_println(ptr, len) {
@@ -174,6 +325,83 @@ const envTarget = {
       if (key === "" || key.includes("\0") || key.includes("=")) return 1n;
       delete process.env[key];
       return 0n;
+    },
+    // env get/home (unit 74a; interp env_lookup over
+    // env_overrides + Unix.getenv; host process.env is the
+    // shared state set/remove above mutate, same observable
+    // lookup). get: empty/NUL/'=' key or absent -> 0, else
+    // fmt handle (empty value -> len-0 handle, not 0).
+    // home_dir: HOME absent -> 0, else handle verbatim
+    // (empty HOME -> len-0 handle). len<=0 reads empty key.
+    sa_env_get(ptr, len) {
+      const key = Number(len) <= 0 ? "" : memStr(ptr, len);
+      if (key === "" || key.includes("\0") || key.includes("=")) return 0n;
+      const v = process.env[key];
+      return v === undefined ? 0n : fmtHandle(v);
+    },
+    sa_env_home_dir() {
+      const v = process.env.HOME;
+      return v === undefined ? 0n : fmtHandle(v);
+    },
+    // env temp/set_current_dir (unit 74b; interp pick chain
+    // TMPDIR>TMP>TEMP>"/tmp", empty values skipped;
+    // Unix.chdir, any failure -> 3). len<=0 reads empty
+    // path (chdir "" fails -> 3, as interp).
+    sa_env_temp_dir() {
+      for (const k of ["TMPDIR", "TMP", "TEMP"]) {
+        const v = process.env[k];
+        if (v) return fmtHandle(v);
+      }
+      return fmtHandle("/tmp");
+    },
+    sa_env_set_current_dir(ptr, len) {
+      const path = Number(len) <= 0 ? "" : memStr(ptr, len);
+      try { process.chdir(path); return 0n; } catch { return 3n; }
+    },
+    // env argc/args_json (unit 74c; interp reads
+    // /proc/self/cmdline, splits NUL, drops empties).
+    // Host reads its own cmdline the same way: argv names
+    // the host image (node+wasm_run.mjs+prog.wasm here,
+    // interp binary+run+file under interp), same shape,
+    // different text by construction. JSON escaping
+    // mirrors interp json_escape_str byte-wise.
+    sa_env_argc() { return BigInt(envCmdlineArgs().length); },
+    sa_env_args_json() {
+      return fmtHandle("[" + envCmdlineArgs()
+        .map(jsonEscapeStr).join(",") + "]");
+    },
+    // env vars_json/join_paths_json (unit 74d; interp
+    // json_kv_array over environment+overrides, host
+    // process.env entries in insertion order; join parses
+    // a JSON string array with interp parse_json_string_
+    // array, invalid or NUL part -> 0, else ':'-joined
+    // handle; trailing text after ']' ignored, as interp)
+    sa_env_vars_json() {
+      const parts = Object.entries(process.env).map(([k, v]) =>
+        `{"key":${jsonEscapeStr(k)},"value":${jsonEscapeStr(v)}}`);
+      return fmtHandle("[" + parts.join(",") + "]");
+    },
+    sa_env_join_paths_json(ptr, len) {
+      const input = Number(len) <= 0 ? "" : memStr(ptr, len);
+      const parts = parseJsonStringArray(input);
+      if (parts === null || parts.some((x) => x.includes("\0")))
+        return 0n;
+      return fmtHandle(parts.join(":"));
+    },
+    // env split_paths_json (unit 81d; interp
+    // split_keep_empty on ':' then json_string_array:
+    // empty input -> [""], leading/trailing/double ':'
+    // keep empty parts; no try in interp, so null/bad ptr
+    // len > 0 throws through, crash mirror. Input is
+    // UTF-8 decoded like the rest of the env family:
+    // non-UTF-8 bytes do not round-trip, disclosed.)
+    sa_env_split_paths_json(ptr, len) {
+      const n = Number(BigInt.asIntN(63, BigInt(len)));
+      if (n > 0 && BigInt(ptr) === 0n)
+        throw new Error("sa_env_split_paths_json null ptr");
+      const input = n <= 0 ? "" : memStr(ptr, BigInt(n));
+      return fmtHandle("[" + input.split(":")
+        .map(jsonEscapeStr).join(",") + "]");
     },
     // env_xdg family (unit 59b; interp env_xdg_home/env_xdg_dirs):
     // result is an fmt handle (fmt_buffer_data/len/free read it,
@@ -223,6 +451,67 @@ const envTarget = {
         : Buffer.isBuffer(v) ? v.length : Buffer.byteLength(v));
     },
     sa_env_buffer_free(h) { handles.delete(Number(h)); return 0n; },
+    // io std handles (unit 78a/b; interp constants 1/2/3,
+    // the same handle space io_read/io_write check)
+    sa_io_stdin() { return 1n; },
+    sa_io_stdout() { return 2n; },
+    sa_io_stderr() { return 3n; },
+    // io_close (unit 78b; interp: handles 1..3 return 0,
+    // anything else 2; no stream is actually closed)
+    sa_io_close(h) {
+      const hh = BigInt.asIntN(63, BigInt(h));
+      return hh >= 1n && hh <= 3n ? 0n : 2n;
+    },
+    // io_flush (unit 78c; interp constant 0, args ignored)
+    sa_io_flush() { return 0n; },
+    // fd_close (unit 78c; interp Unix.close on the raw OS
+    // fd, 0 on success, -1 with raw errno in last_errno on
+    // failure). The argument is a raw OS fd exactly as
+    // interp; host handle numbers from into_raw are not OS
+    // fds (std_fd disclosure), so closing one of those
+    // closes whatever OS fd shares the number.
+    sa_fd_close(fd) {
+      try { FS().closeSync(Number(BigInt.asIntN(63, BigInt(fd)))); return 0n; }
+      catch (e) { noteErrno(e); return -1n; }
+    },
+    // fd_read/fd_write (unit 78d; interp single Unix.read /
+    // Unix.write on the raw OS fd, byte count or -1 with
+    // raw errno noted; cap/len < 0 is -1 with errno 22;
+    // cap 0 reads nothing and returns 0 even on a bad fd;
+    // len 0 write also returns 0 on a bad fd, probed
+    // against interp, node writeSync would throw EBADF).
+    // Bad buf faults are caught by interp's outer handler
+    // and return -1; a null read buf silently drops the
+    // data (interp mem_copy_in) and still returns n, a
+    // null write buf faults in bytes_of_ptr and is -1.
+    sa_fd_read(fd, buf, cap) {
+      const c = BigInt.asIntN(63, BigInt(cap));
+      if (c < 0n) { lastErrno = 22n; return -1n; }
+      if (c === 0n) return 0n;
+      try {
+        const b = Buffer.alloc(Number(c));
+        const n = FS().readSync(Number(BigInt.asIntN(63, BigInt(fd))),
+          b, 0, b.length, null);
+        if (n > 0 && BigInt(buf) !== 0n)
+          new Uint8Array(memory.buffer).set(b.subarray(0, n), Number(buf));
+        return BigInt(n);
+      } catch (e) { noteErrno(e); return -1n; }
+    },
+    sa_fd_write(fd, buf, len) {
+      const l = BigInt.asIntN(63, BigInt(len));
+      if (l < 0n) { lastErrno = 22n; return -1n; }
+      if (l === 0n) return 0n;
+      try {
+        if (BigInt(buf) === 0n)
+          throw new Error("sa_fd_write null buf");
+        const data = memBytes(buf, l);
+        return BigInt(FS().writeSync(Number(BigInt.asIntN(63, BigInt(fd))),
+          data, 0, data.length, null));
+      } catch (e) { noteErrno(e); return -1n; }
+    },
+    // last_errno reader (unit 81d; interp
+    // last_errno_state verbatim)
+    sa_last_errno() { return lastErrno; },
     // io_buffer trio (unit 63b; interp fmt_buffers table, same
     // Map and codes as env_buffer above)
     sa_io_buffer_data(h) {
@@ -512,7 +801,7 @@ const loadExt = () => {
   const H = {
     memBytes, memStr, hostAlloc, storeU64, storeU32, loadU64, loadU32,
     writeOut, callEntry, sleepMs, fmtHandle, hostMalloc, handles,
-    finishStd,
+    finishStd, noteErrno,
     allocHandle: () => nextHandle++, env, Z, OS, FS, fsFiles,
     getMemory: () => memory,
     // unit 41: process family rides the bridge worker (real
@@ -563,7 +852,7 @@ const loadNet = () => {
     loadU64,
     allocHandle: () => nextHandle++,
     allocFmt: (text) => fmtHandle(text),
-    finishStd, getStdLastError,
+    finishStd, getStdLastError, noteErrno,
     callEntry,
     sleepMs,
     probeAlloc, probeEntry, probeDelete,
@@ -578,7 +867,7 @@ const loadNet = () => {
 const NET_NAME = /^(sa_http_|sa_net_|sa_netx_|sa_mysql_|sa_pg_|sa_std_(?!compress_|multipart_|process_))/;
 // Pure names (unit 29): http2 pure + quic/http3 missing-library
 // surface; http2 client_request stays net (real h2c connection).
-const PURE_NAME = /^(sa_x509_subject|sa_rsa_pkcs1_|sa_hmac_sha256|sa_hmac_sha1|sa_aes_gcm_|sa_ecdsa_p256_|sa_ecdsa_signature_|sa_ed25519_public_|sa_string_index_|sa_string_last_|sa_str_trim_|sa_str_utf8_|sa_bytes_buffer_|sa_ts_|sa_cookie_|sa_toml_|sa_yaml_|sa_regex_|sa_std_(quic_|http3_|http2_(?!client_request)|ws_(accept_key|frame_|unmask|client_(supported|status_json|buffer_))|tui_))/;
+const PURE_NAME = /^(sa_b64dec|sa_hexdec|sa_base64url_|sa_esc_html$|sa_pem_decode$|sa_x509_subject|sa_rsa_pkcs1_|sa_hmac_sha256|sa_hmac_sha1|sa_sha1$|sa_sha256$|sa_sha384$|sa_sha512$|sa_md5$|sa_hmac_sha512$|sa_hkdf_sha256$|sa_pbkdf2_hmac_sha256$|sa_aes_gcm_|sa_ecdsa_p256_|sa_ecdsa_signature_|sa_ed25519_(public_|sign$|verify$|seed_from_pkcs8$)|sa_crypto_(random_bytes|timing_safe_equal)$|sa_string_index_|sa_string_last_|sa_string_starts_with$|sa_string_ends_with$|sa_string_code_point_at$|sa_str_trim_|sa_str_utf8_|sa_str_is_ascii$|sa_parse_float$|sa_str_eq_ignore_ascii_case$|sa_bytes_buffer_|sa_ts_|sa_cookie_|sa_toml_|sa_yaml_|sa_regex_|sa_std_(quic_|http3_|http2_(?!client_request)|ws_(accept_key|frame_|unmask|client_(supported|status_json|buffer_))|tui_))/;
 const env = new Proxy(envTarget, {
   get(target, name) {
     if (name in target) return target[name];

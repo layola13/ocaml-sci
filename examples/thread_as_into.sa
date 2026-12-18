@@ -1,0 +1,71 @@
+// thread raw handle projection (unit 83b): as/into
+// store the handle itself as u64; 0 stores 0, returns 2.
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_thread_as_pthread_t(h: i64, out: ptr) -> i64
+@extern sa_thread_into_pthread_t(h: i64, out: ptr) -> i64
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_ENTRY:
+    cnt = 0
+    neg1 = sub 0, 1
+    slot = alloc 16
+    store slot+0, 77 as u64
+    r = call @sa_thread_as_pthread_t(5, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = load slot+0 as u64
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    store slot+0, 77 as u64
+    r = call @sa_thread_as_pthread_t(0, slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    r = load slot+0 as u64
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_thread_as_pthread_t(neg1, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = load slot+0 as i64
+    c = call @chk(r, neg1)
+    cnt = add cnt, c
+    big = add 4294967296, 7
+    r = call @sa_thread_into_pthread_t(big, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = load slot+0 as u64
+    c = call @chk(r, big)
+    cnt = add cnt, c
+    store slot+0, 88 as u64
+    r = call @sa_thread_into_pthread_t(0, slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    r = load slot+0 as u64
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    store slot+8, 99 as u64
+    r = call @sa_thread_as_pthread_t(3, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = load slot+8 as u64
+    c = call @chk(r, 99)
+    cnt = add cnt, c
+    done = eq cnt, 12
+    br done -> L_OK, L_ERR
+L_OK:
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1

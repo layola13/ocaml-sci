@@ -1,0 +1,91 @@
+// fmt_buffer_write_to + str_is_ascii (unit 76c):
+// write_to absent buffer -> 2, wh 1 stdout / 2 stderr,
+// wh 0/3/-1 -> 2, freed handle -> 2. Stdout "42" then
+// ok, stderr "42". is_ascii: all bytes <= 0x7F -> 1,
+// len<=0 -> 1, null len>0 -> 0.
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_fmt_i64(v: i64, base: i64) -> u64
+@extern sa_fmt_buffer_write_to(bh: u64, wh: i64) -> i32
+@extern sa_fmt_buffer_free(h: u64) -> u64
+@extern sa_str_is_ascii(p: ptr, len: u64) -> i64
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@const HELLO = utf8:"hello"
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_ENTRY:
+    cnt = 0
+    neg1 = sub 0, 1
+    nullp = 0 as ptr
+    h = call @sa_fmt_i64(42, 10)
+    r = call @sa_fmt_buffer_write_to(h, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_write_to(h, 2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_write_to(999999, 1)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_write_to(h, 0)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_write_to(h, 3)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_write_to(h, neg1)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_free(h)
+    r = call @sa_fmt_buffer_write_to(h, 1)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    r = call @sa_str_is_ascii(&HELLO, 5)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    r = call @sa_str_is_ascii(&HELLO, 0)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    r = call @sa_str_is_ascii(nullp, 0)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    r = call @sa_str_is_ascii(nullp, 3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_str_is_ascii(&HELLO, neg1)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    r = call @sa_str_is_ascii(&HELLO, 2)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    sbuf = alloc 8
+    store sbuf+0, 104 as u8
+    store sbuf+1, 127 as u8
+    store sbuf+2, 128 as u8
+    store sbuf+3, 255 as u8
+    r = call @sa_str_is_ascii(sbuf, 2)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    r = call @sa_str_is_ascii(sbuf, 3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_str_is_ascii(sbuf, 4)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    done = eq cnt, 16
+    br done -> L_OK, L_ERR
+L_OK:
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1

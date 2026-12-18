@@ -1,0 +1,43 @@
+// thread identity/yield (unit 83a): current_id is the
+// process pid (positive, stable); yield_now returns 0.
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_thread_current_id() -> i64
+@extern sa_thread_yield_now() -> i64
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_ENTRY:
+    cnt = 0
+    id1 = call @sa_thread_current_id()
+    c = gt id1, 0
+    cnt = add cnt, c
+    id2 = call @sa_thread_current_id()
+    c = eq id1, id2
+    cnt = add cnt, c
+    r = call @sa_thread_yield_now()
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_thread_yield_now()
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    id3 = call @sa_thread_current_id()
+    c = eq id1, id3
+    cnt = add cnt, c
+    done = eq cnt, 5
+    br done -> L_OK, L_ERR
+L_OK:
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1

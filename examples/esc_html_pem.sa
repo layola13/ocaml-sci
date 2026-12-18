@@ -1,0 +1,253 @@
+// esc_html + pem_decode (unit 79d): entity escape,
+// marker search, header-line skip, strict decode.
+@extern sa_esc_html(data: ptr, len: u64, out: ptr) -> i64
+@extern sa_pem_decode(pem: ptr, pem_len: u64, label: ptr, label_len: u64, out: ptr, cap: u64, out_len: ptr) -> i64
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@const ESC_IN = hex:\x3c\x61\x20\x68\x72\x65\x66\x3d\x22\x78\x22\x3e\x26\x27
+@const PLAIN = hex:\x61\x62\x63
+@const EMPTY = hex:
+@const PEM1 = hex:\x6a\x75\x6e\x6b\x0a\x2d\x2d\x2d\x2d\x2d\x42\x45\x47\x49\x4e\x20\x43\x45\x52\x54\x49\x46\x49\x43\x41\x54\x45\x2d\x2d\x2d\x2d\x2d\x0a\x50\x72\x6f\x63\x2d\x54\x79\x70\x65\x3a\x20\x34\x2c\x45\x4e\x43\x52\x59\x50\x54\x45\x44\x0a\x0a\x54\x57\x46\x75\x0a\x2d\x2d\x2d\x2d\x2d\x45\x4e\x44\x20\x43\x45\x52\x54\x49\x46\x49\x43\x41\x54\x45\x2d\x2d\x2d\x2d\x2d\x0a\x74\x61\x69\x6c
+@const PEM_MA = hex:\x2d\x2d\x2d\x2d\x2d\x42\x45\x47\x49\x4e\x20\x58\x2d\x2d\x2d\x2d\x2d\x0a\x54\x57\x45\x3d\x0a\x2d\x2d\x2d\x2d\x2d\x45\x4e\x44\x20\x58\x2d\x2d\x2d\x2d\x2d
+@const PEM_Q = hex:\x2d\x2d\x2d\x2d\x2d\x42\x45\x47\x49\x4e\x20\x58\x2d\x2d\x2d\x2d\x2d\x0a\x41\x42\x3d\x43\x0a\x2d\x2d\x2d\x2d\x2d\x45\x4e\x44\x20\x58\x2d\x2d\x2d\x2d\x2d
+@const PEM_BAD = hex:\x2d\x2d\x2d\x2d\x2d\x42\x45\x47\x49\x4e\x20\x58\x2d\x2d\x2d\x2d\x2d\x0a\x23\x23\x23\x23\x0a\x2d\x2d\x2d\x2d\x2d\x45\x4e\x44\x20\x58\x2d\x2d\x2d\x2d\x2d
+@const PEM_SHORT = hex:\x2d\x2d\x2d\x2d\x2d\x42\x45\x47\x49\x4e\x20\x58\x2d\x2d\x2d\x2d\x2d\x0a\x54\x57\x46\x0a\x2d\x2d\x2d\x2d\x2d\x45\x4e\x44\x20\x58\x2d\x2d\x2d\x2d\x2d
+@const PEM_NOEND = hex:\x2d\x2d\x2d\x2d\x2d\x42\x45\x47\x49\x4e\x20\x58\x2d\x2d\x2d\x2d\x2d\x0a\x54\x57\x46\x75\x0a
+@const PEM_CRLF = hex:\x2d\x2d\x2d\x2d\x2d\x42\x45\x47\x49\x4e\x20\x58\x2d\x2d\x2d\x2d\x2d\x0d\x0a\x54\x57\x46\x75\x0d\x0a\x2d\x2d\x2d\x2d\x2d\x45\x4e\x44\x20\x58\x2d\x2d\x2d\x2d\x2d
+@const PEM_NL = hex:\x2d\x2d\x2d\x2d\x2d\x42\x45\x47\x49\x4e\x20\x2d\x2d\x2d\x2d\x2d\x0a\x54\x57\x46\x75\x0a\x2d\x2d\x2d\x2d\x2d\x45\x4e\x44\x20\x2d\x2d\x2d\x2d\x2d
+@const LBL_CERT = hex:\x43\x45\x52\x54\x49\x46\x49\x43\x41\x54\x45
+@const LBL_X = hex:\x58
+@const LBL_Y = hex:\x59
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkb(p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@main() -> i32:
+L_ENTRY:
+    cnt = 0
+    neg1 = sub 0, 1
+    nullp = 0 as ptr
+    out = alloc 256
+    lenp = alloc 8
+    r = call @sa_esc_html(&ESC_IN, 14, out)
+    c = call @chk(r, 38)
+    cnt = add cnt, c
+    c = call @chkb(out, 0, 38)
+    cnt = add cnt, c
+    c = call @chkb(out, 1, 108)
+    cnt = add cnt, c
+    c = call @chkb(out, 2, 116)
+    cnt = add cnt, c
+    c = call @chkb(out, 3, 59)
+    cnt = add cnt, c
+    c = call @chkb(out, 4, 97)
+    cnt = add cnt, c
+    c = call @chkb(out, 5, 32)
+    cnt = add cnt, c
+    c = call @chkb(out, 6, 104)
+    cnt = add cnt, c
+    c = call @chkb(out, 7, 114)
+    cnt = add cnt, c
+    c = call @chkb(out, 8, 101)
+    cnt = add cnt, c
+    c = call @chkb(out, 9, 102)
+    cnt = add cnt, c
+    c = call @chkb(out, 10, 61)
+    cnt = add cnt, c
+    c = call @chkb(out, 11, 38)
+    cnt = add cnt, c
+    c = call @chkb(out, 12, 113)
+    cnt = add cnt, c
+    c = call @chkb(out, 13, 117)
+    cnt = add cnt, c
+    c = call @chkb(out, 14, 111)
+    cnt = add cnt, c
+    c = call @chkb(out, 15, 116)
+    cnt = add cnt, c
+    c = call @chkb(out, 16, 59)
+    cnt = add cnt, c
+    c = call @chkb(out, 17, 120)
+    cnt = add cnt, c
+    c = call @chkb(out, 18, 38)
+    cnt = add cnt, c
+    c = call @chkb(out, 19, 113)
+    cnt = add cnt, c
+    c = call @chkb(out, 20, 117)
+    cnt = add cnt, c
+    c = call @chkb(out, 21, 111)
+    cnt = add cnt, c
+    c = call @chkb(out, 22, 116)
+    cnt = add cnt, c
+    c = call @chkb(out, 23, 59)
+    cnt = add cnt, c
+    c = call @chkb(out, 24, 38)
+    cnt = add cnt, c
+    c = call @chkb(out, 25, 103)
+    cnt = add cnt, c
+    c = call @chkb(out, 26, 116)
+    cnt = add cnt, c
+    c = call @chkb(out, 27, 59)
+    cnt = add cnt, c
+    c = call @chkb(out, 28, 38)
+    cnt = add cnt, c
+    c = call @chkb(out, 29, 97)
+    cnt = add cnt, c
+    c = call @chkb(out, 30, 109)
+    cnt = add cnt, c
+    c = call @chkb(out, 31, 112)
+    cnt = add cnt, c
+    c = call @chkb(out, 32, 59)
+    cnt = add cnt, c
+    c = call @chkb(out, 33, 38)
+    cnt = add cnt, c
+    c = call @chkb(out, 34, 35)
+    cnt = add cnt, c
+    c = call @chkb(out, 35, 51)
+    cnt = add cnt, c
+    c = call @chkb(out, 36, 57)
+    cnt = add cnt, c
+    c = call @chkb(out, 37, 59)
+    cnt = add cnt, c
+    r = call @sa_esc_html(&PLAIN, 3, out)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    c = call @chkb(out, 0, 97)
+    cnt = add cnt, c
+    c = call @chkb(out, 1, 98)
+    cnt = add cnt, c
+    c = call @chkb(out, 2, 99)
+    cnt = add cnt, c
+    r = call @sa_esc_html(&EMPTY, 0, out)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_esc_html(&PLAIN, neg1, out)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_esc_html(nullp, 3, out)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_esc_html(&PLAIN, 3, nullp)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_esc_html(&EMPTY, 0, nullp)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_pem_decode(&PEM1, 92, &LBL_CERT, 11, out, 256, lenp)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = load lenp+0 as u64
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    c = call @chkb(out, 0, 77)
+    cnt = add cnt, c
+    c = call @chkb(out, 1, 97)
+    cnt = add cnt, c
+    c = call @chkb(out, 2, 110)
+    cnt = add cnt, c
+    r = call @sa_pem_decode(&PEM_MA, 38, &LBL_X, 1, out, 256, lenp)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = load lenp+0 as u64
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    c = call @chkb(out, 0, 77)
+    cnt = add cnt, c
+    c = call @chkb(out, 1, 97)
+    cnt = add cnt, c
+    r = call @sa_pem_decode(&PEM_Q, 38, &LBL_X, 1, out, 256, lenp)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = load lenp+0 as u64
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    c = call @chkb(out, 0, 0)
+    cnt = add cnt, c
+    c = call @chkb(out, 1, 2)
+    cnt = add cnt, c
+    store lenp+0, 777 as u64
+    r = call @sa_pem_decode(&PEM_BAD, 38, &LBL_X, 1, out, 256, lenp)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    r = load lenp+0 as u64
+    c = call @chk(r, 777)
+    cnt = add cnt, c
+    r = call @sa_pem_decode(&PEM_SHORT, 37, &LBL_X, 1, out, 256, lenp)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    r = call @sa_pem_decode(&PEM1, 92, &LBL_Y, 1, out, 256, lenp)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    r = load lenp+0 as u64
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_pem_decode(&PEM_NOEND, 23, &LBL_X, 1, out, 256, lenp)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    r = load lenp+0 as u64
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_pem_decode(&PEM_CRLF, 40, &LBL_X, 1, out, 256, lenp)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = load lenp+0 as u64
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    c = call @chkb(out, 0, 77)
+    cnt = add cnt, c
+    c = call @chkb(out, 1, 97)
+    cnt = add cnt, c
+    c = call @chkb(out, 2, 110)
+    cnt = add cnt, c
+    r = call @sa_pem_decode(&PEM_NL, 36, &EMPTY, 0, out, 256, lenp)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = load lenp+0 as u64
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    r = call @sa_pem_decode(&PEM1, 92, &LBL_CERT, 11, out, 2, lenp)
+    c = call @chk(r, 9)
+    cnt = add cnt, c
+    r = load lenp+0 as u64
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    r = call @sa_pem_decode(&PEM1, 92, &LBL_CERT, 11, nullp, 256, lenp)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    r = load lenp+0 as u64
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    r = call @sa_pem_decode(&PEM1, 92, &LBL_CERT, 11, out, 256, nullp)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    r = call @sa_pem_decode(nullp, 92, &LBL_CERT, 11, out, 256, lenp)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    r = call @sa_pem_decode(&PEM1, neg1, &LBL_CERT, 11, out, 256, lenp)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    r = load lenp+0 as u64
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    done = eq cnt, 83
+    br done -> L_OK, L_ERR
+L_OK:
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1

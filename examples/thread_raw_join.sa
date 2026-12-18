@@ -1,0 +1,120 @@
+// thread raw join (unit 83c): spawn records the entry
+// result; raw join stores u32 0 first, unknown/0 handle
+// returns 2, known handle stores u32 result, consumes
+// it, returns 0.
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern pthread_spawn(entry: ptr, arg: ptr) -> i64
+@extern sa_thread_raw_pthread_join(raw: i64, out: ptr) -> i64
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@const WORKER_VT = vtable { call = @worker }
+@const NEG_VT = vtable { call = @worker_neg }
+@const BIG_VT = vtable { call = @worker_big }
+@worker(arg: ptr) -> i64:
+L_ENTRY:
+    v = load arg+0 as i64
+    r = add v, 40
+    return r
+@worker_neg(arg: ptr) -> i64:
+L_ENTRY:
+    r = sub 0, 1
+    return r
+@worker_big(arg: ptr) -> i64:
+L_ENTRY:
+    r = add 4294967296, 5
+    return r
+@ffi_wrapper spawn_worker(slot: ptr) -> i64:
+L_ENTRY:
+    vt = &WORKER_VT
+    wf = load vt+0 as ptr
+    ws = assume_safe wf
+    h = call @pthread_spawn(ws, slot)
+    return h
+@ffi_wrapper spawn_neg(slot: ptr) -> i64:
+L_ENTRY:
+    vt = &NEG_VT
+    wf = load vt+0 as ptr
+    ws = assume_safe wf
+    h = call @pthread_spawn(ws, slot)
+    return h
+@ffi_wrapper spawn_big(slot: ptr) -> i64:
+L_ENTRY:
+    vt = &BIG_VT
+    wf = load vt+0 as ptr
+    ws = assume_safe wf
+    h = call @pthread_spawn(ws, slot)
+    return h
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_ENTRY:
+    cnt = 0
+    neg1 = sub 0, 1
+    slot = alloc 16
+    out = alloc 8
+    store slot+0, 2 as i64
+    h = call @spawn_worker(slot)
+    c = gt h, 0
+    cnt = add cnt, c
+    store out+0, 77 as u32
+    store out+4, 171 as u8
+    r = call @sa_thread_raw_pthread_join(h, out)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    v = load out+0 as u32
+    c = call @chk(v, 42)
+    cnt = add cnt, c
+    v = load out+4 as u8
+    c = call @chk(v, 171)
+    cnt = add cnt, c
+    store out+0, 77 as u32
+    r = call @sa_thread_raw_pthread_join(h, out)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    v = load out+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    store out+0, 77 as u32
+    r = call @sa_thread_raw_pthread_join(0, out)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    v = load out+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    store out+0, 77 as u32
+    r = call @sa_thread_raw_pthread_join(999999, out)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    v = load out+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    h2 = call @spawn_neg(slot)
+    r = call @sa_thread_raw_pthread_join(h2, out)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    v = load out+0 as i32
+    c = call @chk(v, neg1)
+    cnt = add cnt, c
+    h3 = call @spawn_big(slot)
+    r = call @sa_thread_raw_pthread_join(h3, out)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    v = load out+0 as u32
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    done = eq cnt, 14
+    br done -> L_OK, L_ERR
+L_OK:
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1

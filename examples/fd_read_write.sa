@@ -1,0 +1,90 @@
+// fd_read + fd_write (unit 78d): raw OS fd single
+// read/write, byte count or -1. Stdin is fed
+// "hello\nworld" (11 bytes) by the dual-path runner.
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_fd_read(fd: u64, buf: ptr, cap: u64) -> i64
+@extern sa_fd_write(fd: u64, buf: ptr, len: u64) -> i64
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_ENTRY:
+    cnt = 0
+    neg1 = sub 0, 1
+    buf = alloc 32
+    nullp = 0 as ptr
+    store buf+0, 87 as u8
+    store buf+1, 49 as u8
+    store buf+2, 10 as u8
+    r = call @sa_fd_write(1, buf, 3)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    store buf+1, 50 as u8
+    r = call @sa_fd_write(2, buf, 3)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    r = call @sa_fd_write(9999, buf, 3)
+    c = call @chk(r, neg1)
+    cnt = add cnt, c
+    r = call @sa_fd_write(9999, buf, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_fd_write(1, buf, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_fd_write(1, buf, neg1)
+    c = call @chk(r, neg1)
+    cnt = add cnt, c
+    r = call @sa_fd_write(1, nullp, 3)
+    c = call @chk(r, neg1)
+    cnt = add cnt, c
+    r = call @sa_fd_write(1, nullp, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_fd_read(9999, buf, 4)
+    c = call @chk(r, neg1)
+    cnt = add cnt, c
+    r = call @sa_fd_read(9999, buf, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_fd_read(0, buf, neg1)
+    c = call @chk(r, neg1)
+    cnt = add cnt, c
+    r = call @sa_fd_read(0, buf, 5)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    r = load buf+0 as u8
+    c = call @chk(r, 104)
+    cnt = add cnt, c
+    r = load buf+4 as u8
+    c = call @chk(r, 111)
+    cnt = add cnt, c
+    r = call @sa_fd_read(0, nullp, 1)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    r = call @sa_fd_read(0, buf, 100)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    r = load buf+0 as u8
+    c = call @chk(r, 119)
+    cnt = add cnt, c
+    r = call @sa_fd_read(0, buf, 100)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    done = eq cnt, 18
+    br done -> L_OK, L_ERR
+L_OK:
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1

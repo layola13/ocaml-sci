@@ -1,0 +1,415 @@
+// ed25519 sign/verify (unit 82a): RFC 8032 vectors 1/2,
+// tamper/S>=L/decode-None arms, null/neg checks; valid
+// out preset then zeroed on error paths.
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_ed25519_sign(seed: ptr, msg: ptr, mlen: u64, out: ptr) -> i32
+@extern sa_ed25519_verify(pk: ptr, msg: ptr, mlen: u64, sig: ptr, valid: ptr) -> i32
+@const SEED1 = hex:\x9d\x61\xb1\x9d\xef\xfd\x5a\x60\xba\x84\x4a\xf4\x92\xec\x2c\xc4\x44\x49\xc5\x69\x7b\x32\x69\x19\x70\x3b\xac\x03\x1c\xae\x7f\x60
+@const PK1 = hex:\xd7\x5a\x98\x01\x82\xb1\x0a\xb7\xd5\x4b\xfe\xd3\xc9\x64\x07\x3a\x0e\xe1\x72\xf3\xda\xa6\x23\x25\xaf\x02\x1a\x68\xf7\x07\x51\x1a
+@const SIG1 = hex:\xe5\x56\x43\x00\xc3\x60\xac\x72\x90\x86\xe2\xcc\x80\x6e\x82\x8a\x84\x87\x7f\x1e\xb8\xe5\xd9\x74\xd8\x73\xe0\x65\x22\x49\x01\x55\x5f\xb8\x82\x15\x90\xa3\x3b\xac\xc6\x1e\x39\x70\x1c\xf9\xb4\x6b\xd2\x5b\xf5\xf0\x59\x5b\xbe\x24\x65\x51\x41\x43\x8e\x7a\x10\x0b
+@const SEED2 = hex:\x4c\xcd\x08\x9b\x28\xff\x96\xda\x9d\xb6\xc3\x46\xec\x11\x4e\x0f\x5b\x8a\x31\x9f\x35\xab\xa6\x24\xda\x8c\xf6\xed\x4f\xb8\xa6\xfb
+@const PK2 = hex:\x3d\x40\x17\xc3\xe8\x43\x89\x5a\x92\xb7\x0a\xa7\x4d\x1b\x7e\xbc\x9c\x98\x2c\xcf\x2e\xc4\x96\x8c\xc0\xcd\x55\xf1\x2a\xf4\x66\x0c
+@const SIG2 = hex:\x92\xa0\x09\xa9\xf0\xd4\xca\xb8\x72\x0e\x82\x0b\x5f\x64\x25\x40\xa2\xb2\x7b\x54\x16\x50\x3f\x8f\xb3\x76\x22\x23\xeb\xdb\x69\xda\x08\x5a\xc1\xe4\x3e\x15\x99\x6e\x45\x8f\x36\x13\xd0\xf1\x1d\x8c\x38\x7b\x2e\xae\xb4\x30\x2a\xee\xb0\x0d\x29\x16\x12\xbb\x0c\x00
+@const SIG_SL = hex:\xe5\x56\x43\x00\xc3\x60\xac\x72\x90\x86\xe2\xcc\x80\x6e\x82\x8a\x84\x87\x7f\x1e\xb8\xe5\xd9\x74\xd8\x73\xe0\x65\x22\x49\x01\x55\xed\xd3\xf5\x5c\x1a\x63\x12\x58\xd6\x9c\xf7\xa2\xde\xf9\xde\x14\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x10
+@const SIG_TAMPER = hex:\xe4\x56\x43\x00\xc3\x60\xac\x72\x90\x86\xe2\xcc\x80\x6e\x82\x8a\x84\x87\x7f\x1e\xb8\xe5\xd9\x74\xd8\x73\xe0\x65\x22\x49\x01\x55\x5f\xb8\x82\x15\x90\xa3\x3b\xac\xc6\x1e\x39\x70\x1c\xf9\xb4\x6b\xd2\x5b\xf5\xf0\x59\x5b\xbe\x24\x65\x51\x41\x43\x8e\x7a\x10\x0b
+@const PK_BADY = hex:\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff
+@const PK_X0S1 = hex:\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x80
+@const SIG_BADR = hex:\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\x5f\xb8\x82\x15\x90\xa3\x3b\xac\xc6\x1e\x39\x70\x1c\xf9\xb4\x6b\xd2\x5b\xf5\xf0\x59\x5b\xbe\x24\x65\x51\x41\x43\x8e\x7a\x10\x0b
+@const MSG72 = hex:\x72
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkb(p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@main() -> i32:
+L_ENTRY:
+    cnt = 0
+    neg1 = sub 0, 1
+    nullp = 0 as ptr
+    out = alloc 64
+    valid = alloc 8
+    r = call @sa_ed25519_sign(&SEED1, &nullp, 0, out)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    c = call @chkb(out, 0, 229)
+    cnt = add cnt, c
+    c = call @chkb(out, 1, 86)
+    cnt = add cnt, c
+    c = call @chkb(out, 2, 67)
+    cnt = add cnt, c
+    c = call @chkb(out, 3, 0)
+    cnt = add cnt, c
+    c = call @chkb(out, 4, 195)
+    cnt = add cnt, c
+    c = call @chkb(out, 5, 96)
+    cnt = add cnt, c
+    c = call @chkb(out, 6, 172)
+    cnt = add cnt, c
+    c = call @chkb(out, 7, 114)
+    cnt = add cnt, c
+    c = call @chkb(out, 8, 144)
+    cnt = add cnt, c
+    c = call @chkb(out, 9, 134)
+    cnt = add cnt, c
+    c = call @chkb(out, 10, 226)
+    cnt = add cnt, c
+    c = call @chkb(out, 11, 204)
+    cnt = add cnt, c
+    c = call @chkb(out, 12, 128)
+    cnt = add cnt, c
+    c = call @chkb(out, 13, 110)
+    cnt = add cnt, c
+    c = call @chkb(out, 14, 130)
+    cnt = add cnt, c
+    c = call @chkb(out, 15, 138)
+    cnt = add cnt, c
+    c = call @chkb(out, 16, 132)
+    cnt = add cnt, c
+    c = call @chkb(out, 17, 135)
+    cnt = add cnt, c
+    c = call @chkb(out, 18, 127)
+    cnt = add cnt, c
+    c = call @chkb(out, 19, 30)
+    cnt = add cnt, c
+    c = call @chkb(out, 20, 184)
+    cnt = add cnt, c
+    c = call @chkb(out, 21, 229)
+    cnt = add cnt, c
+    c = call @chkb(out, 22, 217)
+    cnt = add cnt, c
+    c = call @chkb(out, 23, 116)
+    cnt = add cnt, c
+    c = call @chkb(out, 24, 216)
+    cnt = add cnt, c
+    c = call @chkb(out, 25, 115)
+    cnt = add cnt, c
+    c = call @chkb(out, 26, 224)
+    cnt = add cnt, c
+    c = call @chkb(out, 27, 101)
+    cnt = add cnt, c
+    c = call @chkb(out, 28, 34)
+    cnt = add cnt, c
+    c = call @chkb(out, 29, 73)
+    cnt = add cnt, c
+    c = call @chkb(out, 30, 1)
+    cnt = add cnt, c
+    c = call @chkb(out, 31, 85)
+    cnt = add cnt, c
+    c = call @chkb(out, 32, 95)
+    cnt = add cnt, c
+    c = call @chkb(out, 33, 184)
+    cnt = add cnt, c
+    c = call @chkb(out, 34, 130)
+    cnt = add cnt, c
+    c = call @chkb(out, 35, 21)
+    cnt = add cnt, c
+    c = call @chkb(out, 36, 144)
+    cnt = add cnt, c
+    c = call @chkb(out, 37, 163)
+    cnt = add cnt, c
+    c = call @chkb(out, 38, 59)
+    cnt = add cnt, c
+    c = call @chkb(out, 39, 172)
+    cnt = add cnt, c
+    c = call @chkb(out, 40, 198)
+    cnt = add cnt, c
+    c = call @chkb(out, 41, 30)
+    cnt = add cnt, c
+    c = call @chkb(out, 42, 57)
+    cnt = add cnt, c
+    c = call @chkb(out, 43, 112)
+    cnt = add cnt, c
+    c = call @chkb(out, 44, 28)
+    cnt = add cnt, c
+    c = call @chkb(out, 45, 249)
+    cnt = add cnt, c
+    c = call @chkb(out, 46, 180)
+    cnt = add cnt, c
+    c = call @chkb(out, 47, 107)
+    cnt = add cnt, c
+    c = call @chkb(out, 48, 210)
+    cnt = add cnt, c
+    c = call @chkb(out, 49, 91)
+    cnt = add cnt, c
+    c = call @chkb(out, 50, 245)
+    cnt = add cnt, c
+    c = call @chkb(out, 51, 240)
+    cnt = add cnt, c
+    c = call @chkb(out, 52, 89)
+    cnt = add cnt, c
+    c = call @chkb(out, 53, 91)
+    cnt = add cnt, c
+    c = call @chkb(out, 54, 190)
+    cnt = add cnt, c
+    c = call @chkb(out, 55, 36)
+    cnt = add cnt, c
+    c = call @chkb(out, 56, 101)
+    cnt = add cnt, c
+    c = call @chkb(out, 57, 81)
+    cnt = add cnt, c
+    c = call @chkb(out, 58, 65)
+    cnt = add cnt, c
+    c = call @chkb(out, 59, 67)
+    cnt = add cnt, c
+    c = call @chkb(out, 60, 142)
+    cnt = add cnt, c
+    c = call @chkb(out, 61, 122)
+    cnt = add cnt, c
+    c = call @chkb(out, 62, 16)
+    cnt = add cnt, c
+    c = call @chkb(out, 63, 11)
+    cnt = add cnt, c
+    r = call @sa_ed25519_sign(&SEED2, &MSG72, 1, out)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    c = call @chkb(out, 0, 146)
+    cnt = add cnt, c
+    c = call @chkb(out, 1, 160)
+    cnt = add cnt, c
+    c = call @chkb(out, 2, 9)
+    cnt = add cnt, c
+    c = call @chkb(out, 3, 169)
+    cnt = add cnt, c
+    c = call @chkb(out, 4, 240)
+    cnt = add cnt, c
+    c = call @chkb(out, 5, 212)
+    cnt = add cnt, c
+    c = call @chkb(out, 6, 202)
+    cnt = add cnt, c
+    c = call @chkb(out, 7, 184)
+    cnt = add cnt, c
+    c = call @chkb(out, 8, 114)
+    cnt = add cnt, c
+    c = call @chkb(out, 9, 14)
+    cnt = add cnt, c
+    c = call @chkb(out, 10, 130)
+    cnt = add cnt, c
+    c = call @chkb(out, 11, 11)
+    cnt = add cnt, c
+    c = call @chkb(out, 12, 95)
+    cnt = add cnt, c
+    c = call @chkb(out, 13, 100)
+    cnt = add cnt, c
+    c = call @chkb(out, 14, 37)
+    cnt = add cnt, c
+    c = call @chkb(out, 15, 64)
+    cnt = add cnt, c
+    c = call @chkb(out, 16, 162)
+    cnt = add cnt, c
+    c = call @chkb(out, 17, 178)
+    cnt = add cnt, c
+    c = call @chkb(out, 18, 123)
+    cnt = add cnt, c
+    c = call @chkb(out, 19, 84)
+    cnt = add cnt, c
+    c = call @chkb(out, 20, 22)
+    cnt = add cnt, c
+    c = call @chkb(out, 21, 80)
+    cnt = add cnt, c
+    c = call @chkb(out, 22, 63)
+    cnt = add cnt, c
+    c = call @chkb(out, 23, 143)
+    cnt = add cnt, c
+    c = call @chkb(out, 24, 179)
+    cnt = add cnt, c
+    c = call @chkb(out, 25, 118)
+    cnt = add cnt, c
+    c = call @chkb(out, 26, 34)
+    cnt = add cnt, c
+    c = call @chkb(out, 27, 35)
+    cnt = add cnt, c
+    c = call @chkb(out, 28, 235)
+    cnt = add cnt, c
+    c = call @chkb(out, 29, 219)
+    cnt = add cnt, c
+    c = call @chkb(out, 30, 105)
+    cnt = add cnt, c
+    c = call @chkb(out, 31, 218)
+    cnt = add cnt, c
+    c = call @chkb(out, 32, 8)
+    cnt = add cnt, c
+    c = call @chkb(out, 33, 90)
+    cnt = add cnt, c
+    c = call @chkb(out, 34, 193)
+    cnt = add cnt, c
+    c = call @chkb(out, 35, 228)
+    cnt = add cnt, c
+    c = call @chkb(out, 36, 62)
+    cnt = add cnt, c
+    c = call @chkb(out, 37, 21)
+    cnt = add cnt, c
+    c = call @chkb(out, 38, 153)
+    cnt = add cnt, c
+    c = call @chkb(out, 39, 110)
+    cnt = add cnt, c
+    c = call @chkb(out, 40, 69)
+    cnt = add cnt, c
+    c = call @chkb(out, 41, 143)
+    cnt = add cnt, c
+    c = call @chkb(out, 42, 54)
+    cnt = add cnt, c
+    c = call @chkb(out, 43, 19)
+    cnt = add cnt, c
+    c = call @chkb(out, 44, 208)
+    cnt = add cnt, c
+    c = call @chkb(out, 45, 241)
+    cnt = add cnt, c
+    c = call @chkb(out, 46, 29)
+    cnt = add cnt, c
+    c = call @chkb(out, 47, 140)
+    cnt = add cnt, c
+    c = call @chkb(out, 48, 56)
+    cnt = add cnt, c
+    c = call @chkb(out, 49, 123)
+    cnt = add cnt, c
+    c = call @chkb(out, 50, 46)
+    cnt = add cnt, c
+    c = call @chkb(out, 51, 174)
+    cnt = add cnt, c
+    c = call @chkb(out, 52, 180)
+    cnt = add cnt, c
+    c = call @chkb(out, 53, 48)
+    cnt = add cnt, c
+    c = call @chkb(out, 54, 42)
+    cnt = add cnt, c
+    c = call @chkb(out, 55, 238)
+    cnt = add cnt, c
+    c = call @chkb(out, 56, 176)
+    cnt = add cnt, c
+    c = call @chkb(out, 57, 13)
+    cnt = add cnt, c
+    c = call @chkb(out, 58, 41)
+    cnt = add cnt, c
+    c = call @chkb(out, 59, 22)
+    cnt = add cnt, c
+    c = call @chkb(out, 60, 18)
+    cnt = add cnt, c
+    c = call @chkb(out, 61, 187)
+    cnt = add cnt, c
+    c = call @chkb(out, 62, 12)
+    cnt = add cnt, c
+    c = call @chkb(out, 63, 0)
+    cnt = add cnt, c
+    r = call @sa_ed25519_sign(&nullp, &MSG72, 1, out)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    r = call @sa_ed25519_sign(&SEED1, &MSG72, 1, &nullp)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    r = call @sa_ed25519_sign(&SEED1, &MSG72, neg1, out)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    r = call @sa_ed25519_sign(&SEED1, &nullp, 1, out)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    store valid+0, 7 as u32
+    r = call @sa_ed25519_verify(&PK1, &nullp, 0, &SIG1, valid)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    v = load valid+0 as u32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    store valid+0, 7 as u32
+    r = call @sa_ed25519_verify(&PK2, &MSG72, 1, &SIG2, valid)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    v = load valid+0 as u32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    store valid+0, 7 as u32
+    r = call @sa_ed25519_verify(&PK2, &nullp, 0, &SIG2, valid)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    v = load valid+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    store valid+0, 7 as u32
+    r = call @sa_ed25519_verify(&PK1, &nullp, 0, &SIG_TAMPER, valid)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    v = load valid+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    store valid+0, 7 as u32
+    r = call @sa_ed25519_verify(&PK1, &nullp, 0, &SIG_SL, valid)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    v = load valid+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    store valid+0, 7 as u32
+    r = call @sa_ed25519_verify(&PK_BADY, &nullp, 0, &SIG1, valid)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    v = load valid+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    store valid+0, 7 as u32
+    r = call @sa_ed25519_verify(&PK_X0S1, &nullp, 0, &SIG1, valid)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    v = load valid+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    store valid+0, 7 as u32
+    r = call @sa_ed25519_verify(&PK1, &nullp, 0, &SIG_BADR, valid)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    v = load valid+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    store valid+0, 7 as u32
+    r = call @sa_ed25519_verify(&nullp, &nullp, 0, &SIG1, valid)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    v = load valid+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    store valid+0, 7 as u32
+    r = call @sa_ed25519_verify(&PK1, &nullp, 0, &nullp, valid)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    v = load valid+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    store valid+0, 7 as u32
+    r = call @sa_ed25519_verify(&PK1, &MSG72, neg1, &SIG1, valid)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    v = load valid+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    store valid+0, 7 as u32
+    r = call @sa_ed25519_verify(&PK1, &nullp, 1, &SIG1, valid)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    v = load valid+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    r = call @sa_ed25519_verify(&PK1, &nullp, 0, &SIG1, &nullp)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+
+    done = eq cnt, 159
+    br done -> L_OK, L_ERR
+L_OK:
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1

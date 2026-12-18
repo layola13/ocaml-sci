@@ -19,8 +19,9 @@ import { isatty } from "node:tty";
 import { CHUNK, BLOCK_CAP_MS, rpc } from "./wasm_net_bridge.mjs";
 
 
-// interp fs_err_code mapping (node errno string -> status)
-const fsErrCode = (code) =>
+// interp fs_err_code mapping (node errno string -> status);
+// unit 81d: also notes raw errno for the last-errno reader
+const fsErrCodeRaw = (code) =>
   code === "ENOENT" ? 3 : code === "EACCES" || code === "EPERM" ? 4
   : code === "EINVAL" || code === "EFAULT" ? 1
   : code === "EBADF" ? 2 : code === "ENOMEM" ? 5 : 6;
@@ -30,7 +31,11 @@ export function makeNetEnv(H) {
   //      allocHandle, callEntry, sleepMs }
   const { memBytes, memStr, hostAlloc, storeU64, storeU32, loadU64,
           allocHandle, callEntry, sleepMs, probeAlloc, probeEntry,
-          probeDelete, packSettings, fsFiles, FS } = H;
+          probeDelete, packSettings, fsFiles, FS, noteErrno } = H;
+  const fsErrCode = (code) => {
+    noteErrno?.({ code });
+    return fsErrCodeRaw(code);
+  };
   const intern = (buf) => hostAlloc(Buffer.isBuffer(buf) ? buf : Buffer.from(buf, "utf8"));
   const storePtrLen = (ptrOut, lenOut, buf) => {
     storeU64(ptrOut, intern(buf));

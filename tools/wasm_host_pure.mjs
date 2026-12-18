@@ -6,7 +6,9 @@
 // probe-buffer state is core-owned (H.probe*) so handles from
 // the net http2 client_request read back through buffer_* here.
 import { createHash, createHmac, createCipheriv, createDecipheriv,
-         createPrivateKey, createPublicKey } from "node:crypto";
+         createPrivateKey, createPublicKey, sign as cryptoSign,
+         randomBytes }
+  from "node:crypto";
 import { readSync, writeSync, readFileSync, writeFileSync } from "node:fs";
 // interp settings-JSON -> packed SETTINGS payload (sci dialect);
 // null on any invalid entry. Order: customSettings, numeric keys,
@@ -5890,6 +5892,122 @@ export function makePureEnv(H) {
       } catch { return 0n; }
     },
   });
+  // ---- str_is_ascii (unit 76c; interp sa_str_is_ascii) ----
+  // All bytes <= 0x7F -> 1 else 0; len <= 0 empty -> 1 even
+  // for null ptr; null/bad ptr len > 0 -> 0 (interp
+  // catch-all).
+  Object.assign(env, {
+    sa_str_is_ascii(ptr, len) {
+      try {
+        const s = suBytes(ptr, len);
+        for (let i = 0; i < s.length; i++)
+          if (s[i] > 0x7F) return 0n;
+        return 1n;
+      } catch { return 0n; }
+    },
+  });
+  // ---- parse_float + str_eq_ignore_ascii_case (unit 76d) ----
+  // parse_float mirrors interp float_of_string (String.trim
+  // s): trim space \\t\\n\\v\\f\\r, strip all underscores
+  // (OCaml parser skips them anywhere: "_1", "i_nf",
+  // "0_x1" all parse), optional sign, case-insensitive
+  // inf/infinity/nan, hex float 0x hex [.hex] [p sign
+  // digits] (p optional), or decimal digits [.digits] /
+  // .digits with optional e exponent. Any failure -> 0.0
+  // (interp catch-all, incl. null ptr len > 0, len <= 0).
+  // Decimal conversion via Number (correctly rounded both
+  // sides); hex via exact BigInt mantissa rounded
+  // half-even to f64 incl. subnormal/overflow-to-inf.
+  const pfDv = new DataView(new ArrayBuffer(8));
+  const pfHexToF64 = (neg, mant, exp2) => {
+    if (mant === 0n) return neg ? -0 : 0;
+    const bitlen = mant.toString(2).length;
+    let t = Math.max(-1074, exp2, exp2 + bitlen - 53);
+    const shift = t - exp2;
+    let q;
+    if (shift === 0) q = mant;
+    else {
+      const s = BigInt(shift);
+      q = mant >> s;
+      const rem = mant - (q << s);
+      const half = 1n << (s - 1n);
+      if (rem > half || (rem === half && (q & 1n) === 1n)) q += 1n;
+    }
+    if (q >= (1n << 53n)) { q >>= 1n; t += 1; }
+    if (q === 0n) return neg ? -0 : 0;
+    const v = Number(q) * Math.pow(2, t);
+    return neg ? -v : v;
+  };
+  const parseFloatText = (raw) => {
+    let a = 0, b = raw.length;
+    const ws = (c) => c === 32 || (c >= 9 && c <= 13);
+    while (a < b && ws(raw[a])) a++;
+    while (b > a && ws(raw[b - 1])) b--;
+    let s = "";
+    for (let i = a; i < b; i++)
+      if (raw[i] !== 95) s += String.fromCharCode(raw[i]);
+    let i = 0, neg = false;
+    if (s[i] === "+" || s[i] === "-") { neg = s[i] === "-"; i++; }
+    const rest = s.slice(i).toLowerCase();
+    if (rest === "inf" || rest === "infinity")
+      return neg ? -Infinity : Infinity;
+    if (rest === "nan") {
+      pfDv.setBigUint64(0, neg ? 0xFFF8000000000000n
+                               : 0x7FF8000000000000n);
+      return pfDv.getFloat64(0);
+    }
+    if (rest.startsWith("0x")) {
+      let j = i + 2, intDigits = "", fracDigits = "";
+      while (j < s.length && /[0-9a-fA-F]/.test(s[j]))
+        intDigits += s[j++];
+      if (s[j] === ".") {
+        j++;
+        while (j < s.length && /[0-9a-fA-F]/.test(s[j]))
+          fracDigits += s[j++];
+      }
+      if (intDigits.length + fracDigits.length === 0) return 0;
+      let p = 0;
+      if (s[j] === "p" || s[j] === "P") {
+        j++;
+        let pneg = false;
+        if (s[j] === "+" || s[j] === "-") { pneg = s[j] === "-"; j++; }
+        let pd = "";
+        while (j < s.length && s[j] >= "0" && s[j] <= "9") pd += s[j++];
+        if (pd.length === 0) return 0;
+        p = Math.min(parseInt(pd, 10), 100000);
+        if (pneg) p = -p;
+      }
+      if (j !== s.length) return 0;
+      const mant = BigInt("0x" + intDigits + fracDigits);
+      return pfHexToF64(neg, mant, p - 4 * fracDigits.length);
+    }
+    if (!/^(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(s.slice(i)))
+      return 0;
+    return Number(s);
+  };
+  Object.assign(env, {
+    sa_parse_float(ptr, len) {
+      try { return parseFloatText(suBytes(ptr, len)); }
+      catch { return 0; }
+    },
+    // eq_ignore_ascii_case: fold A-Z only; lengths (after
+    // len<=0 reads empty) must match; null/bad ptr with
+    // len > 0 on either side -> 0 (interp catch-all).
+    sa_str_eq_ignore_ascii_case(aptr, alen, bptr, blen) {
+      try {
+        const a = suBytes(aptr, alen);
+        const b = suBytes(bptr, blen);
+        if (a.length !== b.length) return 0n;
+        for (let i = 0; i < a.length; i++) {
+          let x = a[i], y = b[i];
+          if (x >= 65 && x <= 90) x += 32;
+          if (y >= 65 && y <= 90) y += 32;
+          if (x !== y) return 0n;
+        }
+        return 1n;
+      } catch { return 0n; }
+    },
+  });
   // ---- string_last family (unit 70b; interp sa_string_last_*) ----
   // last_index_of mirrors str_last_index_of_impl: start =
   // min(from, hay_len); empty needle returns start (negative
@@ -5926,6 +6044,45 @@ export function makePureEnv(H) {
         for (let i = endpos - 1; i >= 0; i--)
           if (hay[i] === b) return BigInt(i);
         return -1n;
+      } catch { return -1n; }
+    },
+  });
+  // ---- string starts/ends/code_point (unit 81; interp
+  // sa_string_starts_with / ends_with / code_point_at) ----
+  // Byte compare only. Empty needle -> 1 (even empty hay);
+  // needle longer than hay -> 0; len <= 0 reads empty even
+  // for null ptr; null/bad ptr len > 0 -> 0 (interp
+  // catch-all). code_point_at returns the raw byte at idx
+  // (interp Char.code, not a decoded code point); idx out
+  // of range or bad ptr -> -1.
+  Object.assign(env, {
+    sa_string_starts_with(hptr, hlen, nptr, nlen) {
+      try {
+        const hay = suBytes(hptr, hlen);
+        const ndl = suBytes(nptr, nlen);
+        if (ndl.length > hay.length) return 0n;
+        for (let i = 0; i < ndl.length; i++)
+          if (hay[i] !== ndl[i]) return 0n;
+        return 1n;
+      } catch { return 0n; }
+    },
+    sa_string_ends_with(hptr, hlen, nptr, nlen) {
+      try {
+        const hay = suBytes(hptr, hlen);
+        const ndl = suBytes(nptr, nlen);
+        if (ndl.length > hay.length) return 0n;
+        const off = hay.length - ndl.length;
+        for (let i = 0; i < ndl.length; i++)
+          if (hay[off + i] !== ndl[i]) return 0n;
+        return 1n;
+      } catch { return 0n; }
+    },
+    sa_string_code_point_at(ptr, len, idx) {
+      try {
+        const s = suBytes(ptr, len);
+        const i = suI63(idx);
+        if (i < 0 || i >= s.length) return -1n;
+        return BigInt(s[i]);
       } catch { return -1n; }
     },
   });
@@ -6341,6 +6498,185 @@ export function makePureEnv(H) {
       } catch { return 1n; }
     },
   });
+  // ---- ed25519 sign/verify (unit 82a; interp
+  // sa_ed25519_sign/verify) ----
+  // sign: node RFC 8032 deterministic, byte-equal to interp
+  // ed_sign. verify: BigInt whole replica of interp
+  // ed_verify (cofactorless equation, decode None -> status
+  // 1, S >= L -> valid 0 status 0); node/OpenSSL would
+  // diverge on small-order / non-canonical encodings.
+  const ED_P = (1n << 255n) - 19n;
+  const ED_D = BigInt("0x52036cee2b6ffe738cc740797779e89800700a4d4141d8ab75eb4dca135978a3");
+  const ED_I = BigInt("0x2b8324804fc1df0b2b4d00993dfbd7a72f431806ad2fe478c4ee1b274a0ea0b0");
+  const ED_L = BigInt("0x1000000000000000000000000000000014def9dea2f79cd65812631a5cf5d3ed");
+  const edM = (x) => { const r = x % ED_P; return r < 0n ? r + ED_P : r; };
+  const edPow = (a, e) => {
+    let r = 1n, b = edM(a);
+    while (e > 0n) { if (e & 1n) r = edM(r * b); b = edM(b * b); e >>= 1n; }
+    return r;
+  };
+  const edLe = (buf, off, n) => {
+    let v = 0n;
+    for (let i = n - 1; i >= 0; i--) v = (v << 8n) | BigInt(buf[off + i]);
+    return v;
+  };
+  const ED_BX = BigInt("0x216936d3cd6e53fec0a4e231fdd6dc5c692cc7609525a7b2c9562d608f25d51a");
+  const ED_BY = BigInt("0x6666666666666666666666666666666666666666666666666666666666666658");
+  const ED_BASE = [ED_BX, ED_BY, 1n, edM(ED_BX * ED_BY)];
+  const edDecode = (buf) => {
+    const sign = buf[31] >> 7;
+    const yb = Buffer.from(buf.subarray(0, 32));
+    yb[31] &= 0x7f;
+    const y = edLe(yb, 0, 32);
+    if (y >= ED_P) return null;
+    const y2 = edM(y * y);
+    const xx = edM(edM(y2 - 1n) * edPow(edM(ED_D * y2 + 1n), ED_P - 2n));
+    let x = edPow(xx, (ED_P + 3n) / 8n);
+    if (edM(x * x) !== xx) {
+      x = edM(x * ED_I);
+      if (edM(x * x) !== xx) return null;
+    }
+    if (x === 0n && sign === 1) return null;
+    if (Number(x & 1n) !== sign) x = edM(-x);
+    return [x, y, 1n, edM(x * y)];
+  };
+  const edAdd = (p, q) => {
+    const a = edM(edM(p[1] - p[0]) * edM(q[1] - q[0]));
+    const b = edM(edM(p[1] + p[0]) * edM(q[1] + q[0]));
+    const c = edM(edM(2n * ED_D) * edM(p[3] * q[3]));
+    const d = edM(edM(2n * p[2]) * q[2]);
+    const e = edM(b - a), f = edM(d - c), g = edM(d + c), h = edM(b + a);
+    return [edM(e * f), edM(g * h), edM(f * g), edM(e * h)];
+  };
+  const edMul = (scalar, pt) => {
+    let r = [0n, 1n, 1n, 0n];
+    for (let i = 255; i >= 0; i--) {
+      r = edAdd(r, r);
+      if ((scalar >> BigInt(i)) & 1n) r = edAdd(r, pt);
+    }
+    return r;
+  };
+  const edEncode = (pt) => {
+    const zinv = edPow(pt[2], ED_P - 2n);
+    const xa = edM(pt[0] * zinv), ya = edM(pt[1] * zinv);
+    const b = Buffer.alloc(32);
+    let v = ya;
+    for (let i = 0; i < 32; i++) { b[i] = Number(v & 0xffn); v >>= 8n; }
+    if (xa & 1n) b[31] |= 0x80;
+    return b;
+  };
+  const edVerify = (pk, msg, sig) => {
+    const aPt = edDecode(pk), rPt = edDecode(sig.subarray(0, 32));
+    if (aPt === null || rPt === null) return null;
+    const s = edLe(sig, 32, 32);
+    if (s >= ED_L) return false;
+    const hash = createHash("sha512")
+      .update(sig.subarray(0, 32)).update(pk).update(msg).digest();
+    const k = edLe(hash, 0, 64) % ED_L;
+    return edEncode(edMul(s, ED_BASE))
+      .equals(edEncode(edAdd(rPt, edMul(k, aPt))));
+  };
+  Object.assign(env, {
+    sa_ed25519_sign(seed, msg, mlen, out) {
+      const ml = suI63(mlen);
+      if (BigInt(seed) === 0n || BigInt(out) === 0n || ml < 0 ||
+          (ml > 0 && BigInt(msg) === 0n)) return 1n;
+      try {
+        const seedB = memBytes(seed, 32n);
+        const msgB = ml === 0 ? Buffer.alloc(0) : memBytes(msg, BigInt(ml));
+        const der = Buffer.concat([
+          Buffer.from("302e020100300506032b657004220420", "hex"), seedB]);
+        const key = createPrivateKey(
+          { key: der, format: "der", type: "pkcs8" });
+        writeMem(out, cryptoSign(null, msgB, key));
+        return 0n;
+      } catch { return 1n; }
+    },
+    sa_ed25519_verify(pk, msg, mlen, sig, outValid) {
+      if (BigInt(outValid) === 0n) return 1n;
+      storeU32(outValid, 0);
+      const ml = suI63(mlen);
+      if (BigInt(pk) === 0n || BigInt(sig) === 0n || ml < 0 ||
+          (ml > 0 && BigInt(msg) === 0n)) return 1n;
+      try {
+        const pkB = memBytes(pk, 32n);
+        const msgB = ml === 0 ? Buffer.alloc(0) : memBytes(msg, BigInt(ml));
+        const sigB = memBytes(sig, 64n);
+        const v = edVerify(pkB, msgB, sigB);
+        if (v === null) return 1n;
+        if (v) storeU32(outValid, 1);
+        return 0n;
+      } catch { return 1n; }
+    },
+  });
+  // ---- ed25519 seed_from_pkcs8 + crypto_random_bytes
+  // (unit 82b) ----
+  // seed_from_pkcs8 mirrors interp der reader: SEQ(version,
+  // alg SEQ(OID 1.3.101.112, ...), OCTET STRING wrapping
+  // OCTET STRING 32B seed), trailing children ignored,
+  // version unchecked. random_bytes: len 0 -> 0 even for
+  // null out, null out -> 1, failure (incl. negative len)
+  // -> 6; interp reads /dev/urandom, host node CSPRNG.
+  Object.assign(env, {
+    sa_ed25519_seed_from_pkcs8(derPtr, dlen, out) {
+      if (BigInt(out) === 0n) return 1n;
+      const n = suI63(dlen);
+      if (n < 0 || (n > 0 && BigInt(derPtr) === 0n)) return 1n;
+      try {
+        const der = n === 0 ? Buffer.alloc(0)
+                            : memBytes(derPtr, BigInt(n));
+        const outer = derRead(der, 0);
+        if (outer === null || outer.tag !== 0x30 ||
+            outer.next !== der.length) return 1n;
+        const kids = derChildren(outer);
+        if (kids === null || kids.length < 3) return 1n;
+        const algKids = derChildren(kids[1]);
+        if (algKids === null || algKids.length < 1) return 1n;
+        const oid = algKids[0];
+        if (oid.tag !== 0x06 ||
+            !oid.content.equals(Buffer.from("2b6570", "hex")))
+          return 1n;
+        const oct = kids[2];
+        if (oct.tag !== 0x04) return 1n;
+        const inner = derRead(oct.content, 0);
+        if (inner === null || inner.tag !== 0x04 ||
+            inner.next !== oct.content.length ||
+            inner.content.length !== 32) return 1n;
+        writeMem(out, inner.content);
+        return 0n;
+      } catch { return 1n; }
+    },
+    sa_crypto_random_bytes(out, len) {
+      const n = suI63(len);
+      if (n === 0) return 0n;
+      if (BigInt(out) === 0n) return 1n;
+      try {
+        writeMem(out, randomBytes(n));
+        return 0n;
+      } catch { return 6n; }
+    },
+  });
+  // ---- crypto_timing_safe_equal (unit 82d) ----
+  // out null -> 1; out u32 zeroed first (bad ptr throws,
+  // crash mirror); len <= 0 reads empty; equal iff raw
+  // lens equal and bytes equal (both-negative lens with
+  // empty reads count equal, interp shape); read failure
+  // -> 1 with out left 0.
+  Object.assign(env, {
+    sa_crypto_timing_safe_equal(a, alen, b, blen, out) {
+      if (BigInt(out) === 0n) return 1n;
+      storeU32(out, 0);
+      const al = suI63(alen), bl = suI63(blen);
+      try {
+        if ((al > 0 && BigInt(a) === 0n) ||
+            (bl > 0 && BigInt(b) === 0n)) return 1n;
+        const ab = al <= 0 ? Buffer.alloc(0) : memBytes(a, BigInt(al));
+        const bb = bl <= 0 ? Buffer.alloc(0) : memBytes(b, BigInt(bl));
+        if (al === bl && ab.equals(bb)) storeU32(out, 1);
+        return 0n;
+      } catch { return 1n; }
+    },
+  });
   // ---- hmac_sha1 family (unit 66a; interp sa_hmac_sha1*) ----
   // (key,klen,msg,mlen,out) raw 20B; _hex (...,out,cap,out_len)
   // 40B lower hex. len<=0 reads empty (interp bytes_of_ptr);
@@ -6390,6 +6726,104 @@ export function makePureEnv(H) {
   Object.assign(env, {
     sa_hmac_sha256: hmacRaw("sha256"),
     sa_hmac_sha256_hex: hmacHex("sha256", 64),
+  });
+  // ---- digest family (unit 73a; interp sa_sha1/sa_sha256) ----
+  // (data,len,out) raw digest. out null -> 1 first, then
+  // len>0 && data null -> 1; len<=0 reads empty; bad ptr
+  // inside try -> 1. Node createHash byte-equal.
+  const digestRaw = (alg) => (data, len, out) => {
+    if (BigInt(out) === 0n) return 1n;
+    const dl = suI63(len);
+    if (dl > 0 && BigInt(data) === 0n) return 1n;
+    try {
+      const buf = dl <= 0 ? Buffer.alloc(0) : memBytes(data, BigInt(dl));
+      writeMem(out, createHash(alg).update(buf).digest());
+      return 0n;
+    } catch { return 1n; }
+  };
+  Object.assign(env, {
+    sa_sha1: digestRaw("sha1"),
+    sa_sha256: digestRaw("sha256"),
+  });
+  // ---- sha384+sha512 (unit 73b; same digestRaw shape) ----
+  Object.assign(env, {
+    sa_sha384: digestRaw("sha384"),
+    sa_sha512: digestRaw("sha512"),
+  });
+  // ---- md5+hmac_sha512 (unit 73c) ----
+  // md5 same digestRaw shape; hmac_sha512 reuses hmacRaw
+  // (unit 66a shape, raw 64B, no _hex arm in interp).
+  Object.assign(env, {
+    sa_md5: digestRaw("md5"),
+    sa_hmac_sha512: hmacRaw("sha512"),
+  });
+  // ---- hkdf+pbkdf2 (unit 73d; interp sa_hkdf_sha256 /
+  // sa_pbkdf2_hmac_sha256) ----
+  // hkdf (salt,slen,ikm,ilen,info,flen,out,out_len): out_len
+  // <0 or >8160 -> 1, then out null (len>0), then null inputs
+  // with len>0; empty salt = 32 zero bytes (interp), expand
+  // counter from 1. pbkdf2 (pw,pwlen,salt,slen,iterations,
+  // out,out_len): iterations<1 or out_len<0 -> 1, then out
+  // null, then null pw/salt. len<=0 reads empty; out_len 0
+  // writes nothing (null out ok). Manual HMAC-SHA256 loops
+  // byte-equal to interp.
+  const hmac256buf = (key, msg) =>
+    createHmac("sha256", key).update(msg).digest();
+  const readArg = (ptr, len) => {
+    const l = suI63(len);
+    return l <= 0 ? Buffer.alloc(0) : memBytes(ptr, BigInt(l));
+  };
+  Object.assign(env, {
+    sa_hkdf_sha256: (salt, slen, ikm, ilen, info, flen, out, outLen) => {
+      const ol = suI63(outLen);
+      if (ol < 0 || ol > 255 * 32) return 1n;
+      if (ol > 0 && BigInt(out) === 0n) return 1n;
+      if ((suI63(slen) > 0 && BigInt(salt) === 0n) ||
+          (suI63(ilen) > 0 && BigInt(ikm) === 0n) ||
+          (suI63(flen) > 0 && BigInt(info) === 0n)) return 1n;
+      try {
+        let saltB = readArg(salt, slen);
+        if (saltB.length === 0) saltB = Buffer.alloc(32);
+        const prk = hmac256buf(saltB, readArg(ikm, ilen));
+        const infoB = readArg(info, flen);
+        const okm = Buffer.alloc(ol);
+        let prev = Buffer.alloc(0), done = 0, counter = 1;
+        while (done < ol) {
+          prev = hmac256buf(prk,
+            Buffer.concat([prev, infoB, Buffer.from([counter])]));
+          prev.copy(okm, done);
+          done += 32; counter++;
+        }
+        if (ol > 0) writeMem(out, okm);
+        return 0n;
+      } catch { return 1n; }
+    },
+    sa_pbkdf2_hmac_sha256: (pw, pwlen, salt, slen, iterations, out, outLen) => {
+      const it = suI63(iterations), ol = suI63(outLen);
+      if (it < 1 || ol < 0) return 1n;
+      if (ol > 0 && BigInt(out) === 0n) return 1n;
+      if ((suI63(pwlen) > 0 && BigInt(pw) === 0n) ||
+          (suI63(slen) > 0 && BigInt(salt) === 0n)) return 1n;
+      try {
+        const pwB = readArg(pw, pwlen), saltB = readArg(salt, slen);
+        const dk = Buffer.alloc(ol);
+        let done = 0, block = 1;
+        while (done < ol) {
+          const idx = Buffer.alloc(4);
+          idx.writeUInt32BE(block);
+          let u = hmac256buf(pwB, Buffer.concat([saltB, idx]));
+          const t = Buffer.from(u);
+          for (let i = 2; i <= it; i++) {
+            u = hmac256buf(pwB, u);
+            for (let j = 0; j < 32; j++) t[j] ^= u[j];
+          }
+          t.copy(dk, done);
+          done += 32; block++;
+        }
+        if (ol > 0) writeMem(out, dk);
+        return 0n;
+      } catch { return 1n; }
+    },
   });
   // ---- rsa_pkcs1 family (unit 66c; interp sa_rsa_pkcs1_*) ----
   // verify (key,klen,hash_alg,digest,dlen,sig,slen,out_valid),
@@ -6623,6 +7057,213 @@ export function makePureEnv(H) {
   Object.assign(env, {
     sa_x509_subject: x509SubjectEntry(false),
     sa_x509_subject_cn: x509SubjectEntry(true),
+  });
+  // ---- b64 decode pair (unit 79a; interp stops at first
+  // non-alphabet char incl '=', partial group 2->1B 3->2B
+  // 1->0B; null out writes nothing, count still returned;
+  // len<=0 reads empty; bad data ptr with len>0 raises in
+  // interp (no try) -> throw here, crash mirror) ----
+  const b64Val = (c) =>
+    c >= 65 && c <= 90 ? c - 65 :
+    c >= 97 && c <= 122 ? c - 71 :
+    c >= 48 && c <= 57 ? c + 4 :
+    c === 43 ? 62 : c === 47 ? 63 : -1;
+  const b64dec = (data, len, out) => {
+    const n = suI63(len);
+    let buf = Buffer.alloc(0);
+    if (n > 0) {
+      if (BigInt(data) === 0n) throw new Error("expected pointer");
+      buf = memBytes(data, BigInt(n));
+    }
+    const bytes = [];
+    let acc = 0, nch = 0;
+    for (let i = 0; i < buf.length; i++) {
+      const v = b64Val(buf[i]);
+      if (v < 0) break;
+      acc = (acc << 6) | v; nch++;
+      if (nch === 4) {
+        bytes.push((acc >> 16) & 255, (acc >> 8) & 255, acc & 255);
+        acc = 0; nch = 0;
+      }
+    }
+    if (nch === 2) bytes.push((acc >> 4) & 255);
+    else if (nch === 3) bytes.push((acc >> 10) & 255, (acc >> 2) & 255);
+    if (BigInt(out) !== 0n) writeMem(out, Buffer.from(bytes));
+    return BigInt(bytes.length);
+  };
+  Object.assign(env, { sa_b64dec: b64dec, sa_b64dec_simd: b64dec });
+  // ---- hex decode pair (unit 79b; interp try-wrapped:
+  // len>0 with null data or null out -> 0 before reading,
+  // pairs until invalid nibble or odd tail, len<=0 -> 0,
+  // any fault -> 0) ----
+  const hexdec = (data, len, out) => {
+    try {
+      const n = suI63(len);
+      if (n > 0 && BigInt(data) === 0n) return 0n;
+      if (n > 0 && BigInt(out) === 0n) return 0n;
+      const buf = n <= 0 ? Buffer.alloc(0) : memBytes(data, BigInt(n));
+      const nib = (c) =>
+        c >= 48 && c <= 57 ? c - 48 :
+        c >= 97 && c <= 102 ? c - 87 :
+        c >= 65 && c <= 70 ? c - 55 : -1;
+      const bytes = [];
+      for (let i = 0; i + 2 <= buf.length; i += 2) {
+        const hi = nib(buf[i]), lo = nib(buf[i + 1]);
+        if (hi < 0 || lo < 0) break;
+        bytes.push((hi << 4) | lo);
+      }
+      if (bytes.length > 0) writeMem(out, Buffer.from(bytes));
+      return BigInt(bytes.length);
+    } catch { return 0n; }
+  };
+  Object.assign(env, { sa_hexdec: hexdec, sa_hexdec_simd: hexdec });
+  // ---- base64url pair (unit 79c; interp order: len<0 or
+  // null data -> 1, out_len null -> 1, out_len stored
+  // before unsigned cap -> 9 and out null -> 1; encode
+  // unpadded; decode strips all trailing '=', len%4=1
+  // -> 1 with out_len untouched, group-wise decode
+  // writes the valid prefix before a bad group -> 1) ----
+  const B64URL_TBL =
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+  const b64urlVal = (c) =>
+    c >= 65 && c <= 90 ? c - 65 :
+    c >= 97 && c <= 122 ? c - 71 :
+    c >= 48 && c <= 57 ? c + 4 :
+    c === 45 ? 62 : c === 95 ? 63 : -1;
+  Object.assign(env, {
+    sa_base64url_encode: (data, dlen, out, cap, outLen) => {
+      const n = suI63(dlen);
+      if (n < 0 || (n > 0 && BigInt(data) === 0n)) return 1n;
+      if (BigInt(outLen) === 0n) return 1n;
+      try {
+        const buf = n === 0 ? Buffer.alloc(0) : memBytes(data, BigInt(n));
+        let enc = "";
+        for (let i = 0; i < buf.length; i += 3) {
+          const rem = buf.length - i;
+          const b0 = buf[i], b1 = rem > 1 ? buf[i + 1] : 0,
+                b2 = rem > 2 ? buf[i + 2] : 0;
+          enc += B64URL_TBL[b0 >> 2] +
+                 B64URL_TBL[((b0 & 3) << 4) | (b1 >> 4)];
+          if (rem > 1) enc += B64URL_TBL[((b1 & 15) << 2) | (b2 >> 6)];
+          if (rem > 2) enc += B64URL_TBL[b2 & 63];
+        }
+        storeU64(outLen, BigInt(enc.length));
+        if (BigInt(enc.length) > BigInt.asUintN(64, BigInt(cap)))
+          return 9n;
+        if (BigInt(out) === 0n) return 1n;
+        writeMem(out, Buffer.from(enc, "latin1"));
+        return 0n;
+      } catch { return 1n; }
+    },
+    sa_base64url_decode: (data, dlen, out, cap, outLen) => {
+      const n0 = suI63(dlen);
+      if (n0 < 0 || (n0 > 0 && BigInt(data) === 0n)) return 1n;
+      try {
+        let buf = n0 === 0 ? Buffer.alloc(0) : memBytes(data, BigInt(n0));
+        let end = buf.length;
+        while (end > 0 && buf[end - 1] === 61) end--;
+        buf = buf.subarray(0, end);
+        if (BigInt(outLen) === 0n) return 1n;
+        if (buf.length % 4 === 1) return 1n;
+        const need = Math.floor(buf.length / 4) * 3 +
+          (buf.length % 4 === 2 ? 1 : buf.length % 4 === 3 ? 2 : 0);
+        storeU64(outLen, BigInt(need));
+        if (BigInt(need) > BigInt.asUintN(64, BigInt(cap))) return 9n;
+        if (BigInt(out) === 0n) return 1n;
+        const bytes = [];
+        let bad = false;
+        for (let i = 0; i < buf.length && !bad; i += 4) {
+          const take = Math.min(4, buf.length - i);
+          const v = [];
+          for (let j = 0; j < take; j++) v.push(b64urlVal(buf[i + j]));
+          if (v.some((x) => x < 0)) { bad = true; break; }
+          bytes.push((v[0] << 2) | (v[1] >> 4));
+          if (take > 2) bytes.push(((v[1] & 15) << 4) | (v[2] >> 2));
+          if (take > 3) bytes.push(((v[2] & 3) << 6) | v[3]);
+        }
+        if (bytes.length > 0) writeMem(out, Buffer.from(bytes));
+        return bad ? 1n : 0n;
+      } catch { return 1n; }
+    },
+  });
+  // ---- html escape (unit 79d; interp try-wrapped like
+  // the hex pair: len>0 null data/out -> 0, escape
+  // <>&"' as &lt; &gt; &amp; &quot; &#39;, return length)
+  // + pem decode (out_len null -> 1 first; BEGIN/END
+  // label markers missing -> store 0, return 3; body
+  // lines trimmed, empty and ':' header lines skipped,
+  // strict 4-group decode incl. interp "AB=C" quirk
+  // (byte0+byte2 emitted); out_len stored before signed
+  // cap -> 9 and out null -> 1; faults -> 1) ----
+  Object.assign(env, {
+    sa_esc_html: (data, len, out) => {
+      try {
+        const n = suI63(len);
+        if (n > 0 && BigInt(data) === 0n) return 0n;
+        if (n > 0 && BigInt(out) === 0n) return 0n;
+        const buf = n <= 0 ? Buffer.alloc(0) : memBytes(data, BigInt(n));
+        const parts = [];
+        for (const c of buf) {
+          if (c === 60) parts.push("&lt;");
+          else if (c === 62) parts.push("&gt;");
+          else if (c === 38) parts.push("&amp;");
+          else if (c === 34) parts.push("&quot;");
+          else if (c === 39) parts.push("&#39;");
+          else parts.push(String.fromCharCode(c));
+        }
+        const esc = Buffer.from(parts.join(""), "latin1");
+        if (esc.length > 0) writeMem(out, esc);
+        return BigInt(esc.length);
+      } catch { return 0n; }
+    },
+    sa_pem_decode: (pem, pemLen, label, labelLen, out, cap, outLen) => {
+      if (BigInt(outLen) === 0n) return 1n;
+      try {
+        const read = (ptr, len) => {
+          const n = suI63(len);
+          if (n <= 0) return Buffer.alloc(0);
+          if (BigInt(ptr) === 0n) throw new Error("expected pointer");
+          return memBytes(ptr, BigInt(n));
+        };
+        const pemB = read(pem, pemLen), labelB = read(label, labelLen);
+        const begin = Buffer.concat(
+          [Buffer.from("-----BEGIN "), labelB, Buffer.from("-----")]);
+        const end = Buffer.concat(
+          [Buffer.from("-----END "), labelB, Buffer.from("-----")]);
+        const bpos = pemB.indexOf(begin);
+        if (bpos < 0) { storeU64(outLen, 0n); return 3n; }
+        const bodyStart = bpos + begin.length;
+        const epos = pemB.indexOf(end, bodyStart);
+        if (epos < 0) { storeU64(outLen, 0n); return 3n; }
+        const body = pemB.subarray(bodyStart, epos).toString("latin1");
+        let b64 = "";
+        for (const rawLine of body.split("\n")) {
+          const line = rawLine.replace(/^[\t\n\r\f ]+|[\t\n\r\f ]+$/g, "");
+          if (line === "" || line.includes(":")) continue;
+          b64 += line;
+        }
+        // strict group decode, interp base64_decode_exn port
+        const bytes = [];
+        for (let i = 0; i < b64.length; i += 4) {
+          if (b64.length - i < 4) throw new Error("base64");
+          const c2 = b64[i + 2], c3 = b64[i + 3];
+          const v0 = b64Val(b64.charCodeAt(i));
+          const v1 = b64Val(b64.charCodeAt(i + 1));
+          const v2 = c2 === "=" ? 0 : b64Val(b64.charCodeAt(i + 2));
+          const v3 = c3 === "=" ? 0 : b64Val(b64.charCodeAt(i + 3));
+          if (v0 < 0 || v1 < 0 || v2 < 0 || v3 < 0)
+            throw new Error("base64");
+          bytes.push((v0 << 2) | (v1 >> 4));
+          if (c2 !== "=") bytes.push(((v1 & 15) << 4) | (v2 >> 2));
+          if (c3 !== "=") bytes.push(((v2 & 3) << 6) | v3);
+        }
+        storeU64(outLen, BigInt(bytes.length));
+        if (bytes.length > suI63(cap)) return 9n;
+        if (BigInt(out) === 0n) return 1n;
+        if (bytes.length > 0) writeMem(out, Buffer.from(bytes));
+        return 0n;
+      } catch { return 1n; }
+    },
   });
   return env;
 }

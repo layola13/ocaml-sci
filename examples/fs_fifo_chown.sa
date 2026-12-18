@@ -1,0 +1,113 @@
+// fs_mkfifo + fs_chown (unit 75d); interp Unix.mkfifo
+// (umask applies; host via python3 ctypes libc, node
+// has no mkfifoSync) and Unix.chown with -1 for absent
+// uid/gid flags. Existing fifo -> 6, missing parent
+// -> 3, chown missing -> 3, empty path -> 3,
+// null+len>0 -> 6. Runs as root: chown 0/0 and
+// flag-absent forms succeed, uid/gid read back 0.
+// Tree prebuilt externally: /tmp/wasm_fs_fifo_probe/
+// {file.txt} rebuilt before each backend run.
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_fs_mkfifo(path: ptr, len: u64, mode: i64) -> i32
+@extern sa_fs_chown(path: ptr, len: u64, uid: i64, gid: i64, has_uid: i64, has_gid: i64) -> i32
+@extern sa_std_fs_exists(path: ptr, len: u64) -> i32
+@extern sa_fs_metadata(path: ptr, plen: u64) -> i64!
+@extern sa_fs_metadata_is_fifo(h: u64) -> u64
+@extern sa_fs_metadata_mode(h: u64) -> u64
+@extern sa_fs_metadata_uid(h: u64) -> u64
+@extern sa_fs_metadata_gid(h: u64) -> u64
+@extern sa_fs_metadata_free(h: u64) -> u64
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@const FIFO = utf8:"/tmp/wasm_fs_fifo_probe/fifo1"
+@const FIFO2 = utf8:"/tmp/wasm_fs_fifo_probe/fifo2"
+@const FILE = utf8:"/tmp/wasm_fs_fifo_probe/file.txt"
+@const NOPE = utf8:"/tmp/wasm_fs_fifo_probe/nope"
+@const NODIR = utf8:"/tmp/wasm_fs_fifo_probe/nodir/fifo"
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_ENTRY:
+    cnt = 0
+    neg1 = sub 0, 1
+    nullp = 0 as ptr
+    r = call @sa_fs_mkfifo(&FIFO, 29, 384)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_std_fs_exists(&FIFO, 29)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    md = call @sa_fs_metadata(&FIFO, 29)
+    h = ? md
+    r = call @sa_fs_metadata_is_fifo(h)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    r = call @sa_fs_metadata_mode(h)
+    c = call @chk(r, 384)
+    cnt = add cnt, c
+    r = call @sa_fs_metadata_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_fs_mkfifo(&FIFO, 29, 384)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    r = call @sa_fs_mkfifo(&FILE, 32, 384)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    r = call @sa_fs_mkfifo(&NODIR, 34, 384)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    r = call @sa_fs_mkfifo(&FIFO2, 0, 384)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    r = call @sa_fs_mkfifo(nullp, 5, 384)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    r = call @sa_fs_chown(&FILE, 32, 0, 0, 1, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    md = call @sa_fs_metadata(&FILE, 32)
+    h = ? md
+    r = call @sa_fs_metadata_uid(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_fs_metadata_gid(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_fs_metadata_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_fs_chown(&FILE, 32, 12345, 0, 0, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_fs_chown(&FILE, 32, 0, 12345, 1, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_fs_chown(&FILE, 32, 12345, 12345, 0, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_fs_chown(&NOPE, 28, 0, 0, 1, 1)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    r = call @sa_fs_chown(&FILE, 0, 0, 0, 1, 1)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    r = call @sa_fs_chown(nullp, 5, 0, 0, 1, 1)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    done = eq cnt, 20
+    br done -> L_OK, L_ERR
+L_OK:
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1

@@ -1,0 +1,43 @@
+// io std handles (unit 78a): stdin=1, stdout=2 constants,
+// the handle space io_read/io_write check.
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_io_stdin() -> i64
+@extern sa_io_stdout() -> i64
+@extern sa_io_write_all(h: u64, buf: ptr, len: u64) -> i32
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@const HI_MSG = utf8:"hi\n"
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_ENTRY:
+    cnt = 0
+    r = call @sa_io_stdin()
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    r = call @sa_io_stdout()
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    r = call @sa_io_stdin()
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    h = call @sa_io_stdout()
+    r = call @sa_io_write_all(h, &HI_MSG, 3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    done = eq cnt, 4
+    br done -> L_OK, L_ERR
+L_OK:
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1

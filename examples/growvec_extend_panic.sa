@@ -1,0 +1,16 @@
+// growvec extend panic (unit 77c): any add_len>0
+// panics 1216 in interp (63-bit threshold
+// truncation, copy path unreachable); expect
+// stderr "PANIC: code=1216 growvec extend
+// overflow", exit 192, both paths.
+@extern sa_growvec_new(elem_size: u64, max_elems: u64) -> ptr
+@extern sa_growvec_extend_from_slice(^gv: ptr, &slice: ptr, elem_size: u64) -> ptr
+@main() -> i32:
+L_ENTRY:
+    gv = call @sa_growvec_new(8, 2)
+    buf = alloc 32
+    sl = alloc 16
+    store sl+0, buf as ptr
+    store sl+8, 3 as i64
+    r = call @sa_growvec_extend_from_slice(^gv, &sl, 8)
+    return 0

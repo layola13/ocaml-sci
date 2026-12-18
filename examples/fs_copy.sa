@@ -1,0 +1,242 @@
+// fs_copy_file + fs_write_file_base64 (unit 75c);
+// interp copy: read capped 256MiB then trunc-write
+// 0o666 (same path safe, dir source -> 6); write_b64
+// strict decode first (len multiple of 4, '=' only at
+// group pos 2/3, "AB=C" quirk -> bytes [0,2]), invalid
+// -> 6 and no file created. Content verified via
+// read_file_base64 readback. Tree prebuilt externally:
+// /tmp/wasm_fs_copy_probe/{src.txt,exist.txt,dir/}
+// rebuilt before each backend run.
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_fs_copy_file(from: ptr, flen: u64, to: ptr, tlen: u64) -> i32
+@extern sa_fs_write_file_base64(path: ptr, len: u64, data: ptr, dlen: u64) -> i32
+@extern sa_std_fs_exists(path: ptr, len: u64) -> i32
+@extern sa_fs_read_file_base64(path: ptr, len: u64, maxb: i64) -> i64!
+@extern sa_env_buffer_data(h: u64) -> ptr
+@extern sa_env_buffer_len(h: u64) -> u64
+@extern sa_env_buffer_free(h: u64) -> i32
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@const SRC = utf8:"/tmp/wasm_fs_copy_probe/src.txt"
+@const DST = utf8:"/tmp/wasm_fs_copy_probe/dst.txt"
+@const EXIST = utf8:"/tmp/wasm_fs_copy_probe/exist.txt"
+@const DIR = utf8:"/tmp/wasm_fs_copy_probe/dir"
+@const NOPE = utf8:"/tmp/wasm_fs_copy_probe/nope.txt"
+@const DST2 = utf8:"/tmp/wasm_fs_copy_probe/dst2.txt"
+@const DST3 = utf8:"/tmp/wasm_fs_copy_probe/dst3.txt"
+@const NODIR = utf8:"/tmp/wasm_fs_copy_probe/nodir/x.txt"
+@const OUT1 = utf8:"/tmp/wasm_fs_copy_probe/out1.bin"
+@const OUT2 = utf8:"/tmp/wasm_fs_copy_probe/out2.bin"
+@const OUT3 = utf8:"/tmp/wasm_fs_copy_probe/out3.bin"
+@const OUT4 = utf8:"/tmp/wasm_fs_copy_probe/out4.bin"
+@const OUT5 = utf8:"/tmp/wasm_fs_copy_probe/out5.bin"
+@const OUT6 = utf8:"/tmp/wasm_fs_copy_probe/out6.bin"
+@const B64_HELLO_WORLD = utf8:"aGVsbG8gd29ybGQ="
+@const B64_HELLO = utf8:"aGVsbG8="
+@const B64_BADLEN = utf8:"aGVsbG8"
+@const B64_BADCHAR = utf8:"aGV*sbG8"
+@const B64_QUIRK = utf8:"AB=C"
+@const B64_QUIRK_OUT = utf8:"AAI="
+@const B64_EQEQ = utf8:"===="
+@const B64_AB = utf8:"YWI="
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@str_eq(p: ptr, n: i64, q: ptr, m: i64) -> i64:
+L_E:
+    same = eq n, m
+    br same -> L_INIT, L_NO
+L_NO:
+    !same
+    !p
+    !n
+    !q
+    !m
+    return 0
+L_INIT:
+    !same
+    i = 0
+    jmp L_LOOP
+L_LOOP:
+    done = sge i, n
+    br done -> L_YES, L_BODY
+L_BODY:
+    !done
+    pi = ptr_add p, i
+    qi = ptr_add q, i
+    a = load pi+0 as u8
+    b = load qi+0 as u8
+    !pi
+    !qi
+    eqab = eq a, b
+    !a
+    !b
+    br eqab -> L_NEXT, L_BAD
+L_NEXT:
+    !eqab
+    i2 = add i, 1
+    !i
+    i = i2
+    jmp L_LOOP
+L_BAD:
+    !eqab
+    !i
+    !p
+    !n
+    !q
+    !m
+    return 0
+L_YES:
+    !done
+    !i
+    !p
+    !n
+    !q
+    !m
+    return 1
+@main() -> i32:
+L_ENTRY:
+    cnt = 0
+    neg1 = sub 0, 1
+    nullp = 0 as ptr
+    r = call @sa_fs_copy_file(&SRC, 31, &DST, 31)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    md = call @sa_fs_read_file_base64(&DST, 31, 100000)
+    h = ? md
+    dp = call @sa_env_buffer_data(h)
+    dl = call @sa_env_buffer_len(h)
+    r = call @str_eq(dp, dl, &B64_HELLO_WORLD, 16)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    fr = call @sa_env_buffer_free(h)
+    r = call @sa_fs_copy_file(&SRC, 31, &EXIST, 33)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    md = call @sa_fs_read_file_base64(&EXIST, 33, 100000)
+    h = ? md
+    dp = call @sa_env_buffer_data(h)
+    dl = call @sa_env_buffer_len(h)
+    r = call @str_eq(dp, dl, &B64_HELLO_WORLD, 16)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    fr = call @sa_env_buffer_free(h)
+    r = call @sa_fs_copy_file(&SRC, 31, &SRC, 31)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    md = call @sa_fs_read_file_base64(&SRC, 31, 100000)
+    h = ? md
+    dp = call @sa_env_buffer_data(h)
+    dl = call @sa_env_buffer_len(h)
+    r = call @str_eq(dp, dl, &B64_HELLO_WORLD, 16)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    fr = call @sa_env_buffer_free(h)
+    r = call @sa_fs_copy_file(&NOPE, 32, &DST2, 32)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    r = call @sa_std_fs_exists(&DST2, 32)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    r = call @sa_fs_copy_file(&DIR, 27, &DST3, 32)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    r = call @sa_fs_copy_file(&SRC, 31, &NODIR, 35)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    r = call @sa_fs_copy_file(&SRC, 0, &DST, 31)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    r = call @sa_fs_copy_file(nullp, 5, &DST, 31)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    r = call @sa_fs_copy_file(&SRC, 31, nullp, 5)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    r = call @sa_fs_write_file_base64(&OUT1, 32, &B64_HELLO, 8)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    md = call @sa_fs_read_file_base64(&OUT1, 32, 100000)
+    h = ? md
+    dp = call @sa_env_buffer_data(h)
+    dl = call @sa_env_buffer_len(h)
+    r = call @str_eq(dp, dl, &B64_HELLO, 8)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    fr = call @sa_env_buffer_free(h)
+    r = call @sa_fs_write_file_base64(&OUT2, 32, &B64_HELLO, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_std_fs_exists(&OUT2, 32)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    md = call @sa_fs_read_file_base64(&OUT2, 32, 100000)
+    h = ? md
+    r = call @sa_env_buffer_len(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    fr = call @sa_env_buffer_free(h)
+    r = call @sa_fs_write_file_base64(&OUT3, 32, &B64_BADLEN, 7)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    r = call @sa_std_fs_exists(&OUT3, 32)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    r = call @sa_fs_write_file_base64(&OUT3, 32, &B64_BADCHAR, 8)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    r = call @sa_std_fs_exists(&OUT3, 32)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    r = call @sa_fs_write_file_base64(&OUT4, 32, &B64_QUIRK, 4)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    md = call @sa_fs_read_file_base64(&OUT4, 32, 100000)
+    h = ? md
+    dp = call @sa_env_buffer_data(h)
+    dl = call @sa_env_buffer_len(h)
+    r = call @str_eq(dp, dl, &B64_QUIRK_OUT, 4)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    fr = call @sa_env_buffer_free(h)
+    r = call @sa_fs_write_file_base64(&OUT5, 32, &B64_EQEQ, 4)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    r = call @sa_fs_write_file_base64(&OUT6, 32, &B64_AB, 4)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    md = call @sa_fs_read_file_base64(&OUT6, 32, 100000)
+    h = ? md
+    dp = call @sa_env_buffer_data(h)
+    dl = call @sa_env_buffer_len(h)
+    r = call @str_eq(dp, dl, &B64_AB, 4)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    fr = call @sa_env_buffer_free(h)
+    r = call @sa_fs_write_file_base64(&NODIR, 35, &B64_AB, 4)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    r = call @sa_fs_write_file_base64(&OUT1, 0, &B64_AB, 4)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    r = call @sa_fs_write_file_base64(nullp, 5, &B64_AB, 4)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    r = call @sa_fs_write_file_base64(&OUT1, 32, nullp, 5)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    done = eq cnt, 31
+    br done -> L_OK, L_ERR
+L_OK:
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1

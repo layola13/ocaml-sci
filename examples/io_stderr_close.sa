@@ -1,0 +1,57 @@
+// io_stderr + io_close (unit 78b): stderr=3 constant;
+// close returns 0 for handles 1..3, 2 otherwise, and does
+// not actually close (write after close still works).
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_io_stderr() -> i64
+@extern sa_io_close(h: u64) -> i32
+@extern sa_io_write_all(h: u64, buf: ptr, len: u64) -> i32
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@const E3_MSG = utf8:"e3\n"
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_ENTRY:
+    cnt = 0
+    neg1 = sub 0, 1
+    r = call @sa_io_stderr()
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    r = call @sa_io_close(1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_io_close(2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_io_close(3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_io_close(0)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    r = call @sa_io_close(4)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    r = call @sa_io_close(neg1)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    h = call @sa_io_stderr()
+    r = call @sa_io_write_all(h, &E3_MSG, 3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    done = eq cnt, 8
+    br done -> L_OK, L_ERR
+L_OK:
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1

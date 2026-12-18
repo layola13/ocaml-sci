@@ -1,0 +1,61 @@
+// identity-set new/free (unit 80a): handle 0 -> 1,
+// absent handle -> 3, free removes (second free -> 3).
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_idset_new(out: ptr) -> i32
+@extern sa_idset_free(handle: u64) -> i32
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_ENTRY:
+    cnt = 0
+    op = alloc 8
+    store op+0, 0 as i64
+    rc = call @sa_idset_new(op)
+    c = call @chk(rc, 0)
+    cnt = add cnt, c
+    h = load op+0 as i64
+    c = ne h, 0
+    cnt = add cnt, c
+    op2 = alloc 8
+    store op2+0, 0 as i64
+    rc = call @sa_idset_new(op2)
+    c = call @chk(rc, 0)
+    cnt = add cnt, c
+    h2 = load op2+0 as i64
+    c = ne h2, h
+    cnt = add cnt, c
+    rc = call @sa_idset_free(0)
+    c = call @chk(rc, 1)
+    cnt = add cnt, c
+    rc = call @sa_idset_free(987654321)
+    c = call @chk(rc, 3)
+    cnt = add cnt, c
+    rc = call @sa_idset_free(h)
+    c = call @chk(rc, 0)
+    cnt = add cnt, c
+    rc = call @sa_idset_free(h)
+    c = call @chk(rc, 3)
+    cnt = add cnt, c
+    rc = call @sa_idset_free(h2)
+    c = call @chk(rc, 0)
+    cnt = add cnt, c
+    !op
+    !op2
+    done = eq cnt, 9
+    br done -> L_OK, L_ERR
+L_OK:
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1

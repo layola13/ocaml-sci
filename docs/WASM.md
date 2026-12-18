@@ -882,3 +882,347 @@ extern）。缺口 128→122，
 普查 1942/1942，
 test_wasm 76/76。
 详见 RESULT-WASM-UNIT72.md。
+
+单元 73 crypto 八合
+（sha1/sha256/sha384/
+sha512/md5/hmac_sha512/
+hkdf_sha256/
+pbkdf2_hmac_sha256）清。
+全入 pure：digestRaw
+(data,len,out) out null
+先验回 1、len<=0 读空；
+hmac_sha512 复用 hmacRaw；
+hkdf/pbkdf2 手工
+HMAC-SHA256 循环镜像
+interp（空 salt 32 零、
+out_len 上限 8160、
+iterations<1 回 1）。
+sha1_sha256 382 +
+sha384_sha512 802 +
+md5_hmac_sha512 661 +
+hkdf_pbkdf2 541 检查
+双路 ok。缺口 122→114，
+普查 1942/1942，
+test_wasm 76/76。
+详见 RESULT-WASM-UNIT73.md。
+
+单元 74 env 八合一
+（env_get/env_home_dir/
+env_temp_dir/
+env_set_current_dir/
+env_argc/env_args_json/
+env_vars_json/
+env_join_paths_json）清，
+env 余 split_paths_json。
+全入 core，process.env 与
+set/remove 同状态：get
+缺席/坏键回 0、空值
+len-0 句柄；temp pick 链
+TMPDIR>TMP>TEMP>/tmp；
+chdir 失败回 3；argc/args
+读 /proc/self/cmdline
+（文本指宿主映像，只验
+形）；vars JSON kv 数组
+（顺序宿主定义）；join
+移植 parse_json_string_
+array（尾随文本/尾逗号
+quirk 照镜像）。env_get
+28 + env_temp 42 +
+env_args 7 + env_vars 42
+检查双路 ok。缺口
+114→106，普查 1942/1942，
+test_wasm 76/76。
+详见 RESULT-WASM-UNIT74.md。
+单元 75 fs 八合（mkdir_p/
+rename/symlink/hard_link/
+copy_file/write_file_
+base64/mkfifo/chown）清，
+fs 余 chroot/fchown/
+lchown。全入 ext，镜像
+interp Unix.*+fs_err_
+code：mkdir_p walk
+EEXIST 逐级吞；悬空
+symlink 建成 exists 回
+3；硬链目录 EPERM→4；
+copy 读 cap 256MiB 后
+trunc 写（同路径安全、
+目录源→6）；write_b64
+严格解码先行（"AB=C"
+quirk 照镜像，非法→6
+不建文件）；mkfifo 经
+python3 ctypes libc
+（node 无 mkfifoSync，
+缺 python3→6）；chown
+缺席 uid/gid→-1。
+fs_mkdir_rename 21 +
+fs_link 24 + fs_copy 31
++ fs_fifo_chown 20 检查
+双路 ok。缺口 106→98，
+普查 1942/1942，
+test_wasm 76/76。
+详见 RESULT-WASM-UNIT75.md。
+单元 76 fmt 八合（fmt
+i64/u64/bool/bytes_into、
+buffer_write_to 五名 +
+parse_float/str_is_ascii/
+str_eq_ignore_ascii_case）
+清，fmt 族清零。into 五名
+入 ext：i64/u64 base16 皆
+%Lx、i64 其他 base 有符号
+十进制、u64 无符号；尾部
+全长先存、min(cap,slen)
+拷、cap<=0/null out 不拷。
+bytes_into 镜像 interp
+arg-shift bug（slen 写 cap
+位指针、不拷、out/lenp
+忽略，ASM 为正确语义，
+待 bear 修 interp）。附带
+修 handle 形 fmt_i64
+base16/8 为 %Lx/%Lo。
+write_to 缺席→2、wh1/2
+写 stdout/stderr、余→2
+（ext 无 net 表披露）。
+parse_float 入 pure 镜像
+float_of_string(trim)：
+全域去下划线、hex float
+BigInt 精确半偶舍入、
+失败→0.0。fmt_int_into
+66 + fmt_bool_bytes_into
+30 + fmt_write_to 16 +
+parse_float 40 检查双路
+ok。缺口 98→90，普查
+1942/1942，test_wasm
+76/76。详见
+RESULT-WASM-UNIT76.md。
+剩余 90 名全 1 名族：
+b64dec/simd、base64url
+decode/encode、bcrypt
+hash/verify、crypto
+random_bytes/timing_safe_
+equal、deno atob/btoa/
+random_uuid、ed25519
+seed_from_pkcs8/sign/
+verify、env_split_paths_
+json、esc_html、fd
+close/read/write、fs
+chroot/fchown/lchown、
+growvec 九名、
+hexdec/simd、host_is_bun、
+idset 七名、if_nametoindex/
+ifaddrs_json、io close/
+flush/stderr/stdin/stdout、
+last_errno、mfind u32/u8、
+monotonic_ns、num
+add/mul/sub_checked、
+pem_decode、
+pty kill/pid/poll/pts_
+number/read/resize/spawn/
+try_wait/write、rsa
+generate_keypair/jwk_to_
+spki/oaep_sha256_decrypt/
+spki_to_jwk、std_read/
+url_parse、string
+code_point_at/
+concat/ends_with/repeat/
+replace/starts_with、task
+monitor/net_wait、test
+debug_i64/fallible_i32_
+value、thread as/into_
+pthread_t/current_id/
+raw_pthread_join/yield_
+now、unicode_normalize、
+x509 public_key/spki/
+validity。
+单元 77 growvec 八合
+（new/len/push/data_ptr/
+extend_from_slice/
+capacity/is_empty/free，
+留 reserved）清。入
+ext：32 字节头 {data,
+len,cap,rsv} 落 wasm
+内存，预留页取整 4096
+下限，max=0 默认
+1048576。披露 interp
+bug 两处（请 bear 修，
+宿主镜像）：new 溢出
+阈值 63 位截断使
+elem_size=1 恒 panic
+1216；extend 阈值
+-1-add_len 使 add_len>0
+恒 panic 1216、拷贝
+路径不可达。push 宽
+1/2/4/余 u64、恰满
+panic 1215；free no-op
+泄漏（use-after-free
+披露）。growvec_new 22
++ push 17 + extend 8 +
+free 5 检查双路 ok，
+panic 四例双路 stderr/
+rc 逐字等。缺口 90→82，
+普查 1942/1942，
+test_wasm 76/76。详见
+RESULT-WASM-UNIT77.md。
+剩余 74 名全 1 名族（见
+RESULT-WASM-UNIT78.md）。
+
+单元 78 fd+io 八合
+（fd_read/write/close +
+io stdin/stdout/stderr/
+close/flush）清。全入
+core。io 三句柄常量
+1/2/3；io_close 1..3 回
+0 余回 2 不真关；flush
+恒 0。fd 族原始 OS fd
+单次读写回字节数/-1
+记 last errno（仅 fd 族
+已接，fs 族待读名单元
+补）；cap/len<0 回 -1
+errno22；len0 写坏 fd
+回 0、null 读 buf 静默
+丢弃回 n、null 写 buf
+回 -1，皆探针实证镜像。
+披露 into_raw 句柄号非
+OS fd。io_stdin_stdout 4
++ io_stderr_close 8 +
+io_flush_fd_close 7 +
+fd_read_write 18 检查
+双路 ok。缺口 82→74，
+普查 1942/1942，
+test_wasm 76/76。详见
+RESULT-WASM-UNIT78.md。
+
+单元 79 encoding 八合
+（b64dec/simd、hexdec/
+simd、base64url
+encode/decode、esc_html、
+pem_decode）清。全入
+pure。b64dec 遇非字母表
+即停、部分组 2→1/3→2
+字节、null out 只回计数、
+坏 data 指针 throw 镜像；
+hexdec try 形 null 先回
+0、成对停于无效 nibble；
+base64url 无填充、decode
+剥尾 '='、len%4=1 回 1
+out_len 不动、坏组前
+前缀已写；esc_html 五
+实体；pem 标记缺失回 3、
+跳 ':' 头行、严格组
+解码含 "AB=C" quirk。
+b64dec 39 + hexdec 28 +
+base64url 77 +
+esc_html_pem 83 检查
+双路 ok。缺口 74→66，
+普查 1942/1942，
+test_wasm 76/76。详见
+RESULT-WASM-UNIT79.md。
+
+单元 80 idset+growvec
+八合（idset new/free/
+add/has/remove/len/clear
++ growvec_reserved）清，
+growvec 族补齐。全入
+ext。句柄 0→1、缺席
+→3（has/len out 不动）；
+key 原始 u64，重复 add
+成功，remove 缺席 key
+→3，clear 清空留句柄；
+reserved 读头 rsv 页
+取整预留字节。句柄共享
+宿主计数器，跨族数值
+可撞（沿披露）。
+idset_new 9 + idset_add
+19 + idset_remove 20 +
+idset_len 15 检查双路
+ok。缺口 66→58，普查
+1942/1942，test_wasm
+76/76。详见
+RESULT-WASM-UNIT80.md。
+
+单元 81 string+env 八合
+（string concat/
+starts_with/ends_with/
+repeat/replace/
+code_point_at +
+env_split_paths_json +
+last_errno）清。
+concat/repeat/replace 入
+ext fmt 句柄，starts/
+ends/code_point_at 入
+pure，env_split/
+last_errno 入 core。
+len<=0 读空、null/bad
+len>0 回 0（split 抛错
+镜像）；replace 空
+needle 前插/逐字节
+环绕 quirk 照镜像；
+code_point_at 原始字节
+非解码码点；split 保
+空段；fs 失败记 errno
+接线 core/ext/net 三处
+照 interp fs_err_code。
+string_concat_starts 47
++ string_ends_repeat 33
++ string_replace_code 58
++ env_split_errno 112
+检查双路 ok。缺口
+58→50，普查 1942/1942，
+test_wasm 76/76。详见
+RESULT-WASM-UNIT81.md。
+
+单元 82 ed25519+crypto+
+deno 八合（ed25519
+seed_from_pkcs8/sign/
+verify + crypto
+random_bytes/
+timing_safe_equal + deno
+atob/btoa/random_uuid）
+清。ed25519/crypto 入
+pure，deno 入 ext fmt
+句柄。sign node RFC8032
+字节等；verify BigInt
+全镜像 interp 方程
+（解码 None→1、S>=L→
+valid0）；seed der
+reader 形；random len0
+null→0、负长→6；atob
+严格四组、'=' 组位
+quirk 照镜像、无效回
+0，btoa/atob null
+len>0 崩溃镜像；uuid
+v4 形；timing 双负长
+空读算等。
+ed25519_sign_verify 159
++ ed25519_seed_random
+146 + deno_btoa_atob 74
++ deno_uuid_timing 99
+检查双路 ok。缺口
+50→42，普查 1942/1942，
+test_wasm 76/76。详见
+RESULT-WASM-UNIT82.md。
+
+单元 83 thread+num_checked
+八合（thread as/current/
+into/raw_join/yield +
+num add/sub/mul_checked）
+清。thread 入 ext，
+num_checked 入 core。
+current_id 宿主 pid 形同
+interp getpid；as/into
+存句柄本身、0 回 2、
+null out 崩溃镜像；
+raw_join out 先存 0、
+未知回 2、已知存 u32
+结果消费，spawn 记录
+entry 结果同族接线；
+num_checked 精确范围
+校验，溢出 Panic 9001
+stderr 逐字等 exit 169。
+thread_current_yield 5 +
+thread_as_into 12 +
+thread_raw_join 14 +
+num_checked 17 检查双路
+ok。缺口 42→34，普查
+1942/1942，test_wasm
+76/76。详见
+RESULT-WASM-UNIT83.md。
