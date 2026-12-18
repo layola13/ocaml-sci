@@ -6672,7 +6672,100 @@ L_E:
     !c
     return 0
 |},
-         "10 1.250000 20 2.250000 30 40 50 60 70 3.250000\n") ]
+         "10 1.250000 20 2.250000 30 40 50 60 70 3.250000\n");
+        (* stack_alloc 0 alignment + @const trailing NUL: imm
+           size 0 must still subtract 16 (rsp alignment at libc
+           calls), byte consts (incl. empty/repeat) carry a
+           trailing NUL like emit_c so %s does not read into
+           the adjacent const.  Expectations verified build-c;
+           interpreter has no printf. *)
+        ("stk0_printf",
+         pre
+         ^ {|@const PFMT = utf8:"f=%f d=%d\n\0"
+@main() -> i32:
+L_E:
+    p = stack_alloc 0
+    x = 1.5 as f64
+    r = call @printf(&PFMT, x, 9)
+    f = call @fflush(0)
+    !r
+    !f
+    !x
+    return 0
+|},
+         "f=1.500000 d=9\n");
+        ("stk_dyn0_printf",
+         pre
+         ^ {|@const PFMT = utf8:"f=%f d=%d\n\0"
+@main() -> i32:
+L_E:
+    n = 0 as i64
+    p = stack_alloc n
+    x = 1.5 as f64
+    r = call @printf(&PFMT, x, 9)
+    f = call @fflush(0)
+    !r
+    !f
+    !x
+    !n
+    return 0
+|},
+         "f=1.500000 d=9\n");
+        ("const_nonul",
+         pre
+         ^ {|@const PA = utf8:"AAA"
+@const PB = utf8:"BBB\0"
+@const PFMT = utf8:"s=%s\n\0"
+@main() -> i32:
+L_E:
+    r = call @printf(&PFMT, &PA)
+    f = call @fflush(0)
+    !r
+    !f
+    return 0
+|},
+         "s=AAA\n");
+        ("const_empty",
+         pre
+         ^ {|@const PE = utf8:""
+@const PB = utf8:"BBB\0"
+@const PFMT = utf8:"s=[%s]\n\0"
+@main() -> i32:
+L_E:
+    r = call @printf(&PFMT, &PE)
+    f = call @fflush(0)
+    !r
+    !f
+    return 0
+|},
+         "s=[]\n");
+        ("const_fmt_nonul",
+         pre
+         ^ {|@const PFMT = utf8:"hi\n"
+@const PZ = utf8:"ZZZ\0"
+@main() -> i32:
+L_E:
+    r = call @printf(&PFMT)
+    f = call @fflush(0)
+    !r
+    !f
+    return 0
+|},
+         "hi\n");
+        ("const_repeat",
+         pre
+         ^ {|@const PR = repeat:3 of 'A'
+@const PB = utf8:"BBB\0"
+@const PFMT = utf8:"s=%s\n\0"
+@main() -> i32:
+L_E:
+    r = call @printf(&PFMT, &PR)
+    f = call @fflush(0)
+    !r
+    !f
+    return 0
+|},
+         "s=AAA\n") ]
     in
     if Sys.command "command -v cc >/dev/null 2>&1" <> 0 then begin
       incr skipped;
@@ -6876,6 +6969,20 @@ L_E:
          prelude ^
          "@main() -> i32:\nL_E:\n    a = sdiv -7, 2\n    b = srem -7, 2\n    c = udiv 7, 2\n    d = urem 7, 2\n    e = sdiv 0, -1\n    f = srem 0, -1\n    s1 = eq a, -3\n    s2 = eq b, -1\n    s3 = eq c, 3\n    s4 = eq d, 1\n    s5 = eq e, 0\n    s6 = eq f, 0\n    t1 = add s1, s2\n    t2 = add s3, s4\n    t3 = add s5, s6\n    t4 = add t1, t2\n    tot = add t4, t3\n    ok = eq tot, 6\n    !a\n    !b\n    !c\n    !d\n    !e\n    !f\n    !s1\n    !s2\n    !s3\n    !s4\n    !s5\n    !s6\n    !t1\n    !t2\n    !t3\n    !t4\n    !tot\n    br ok -> L_Y, L_N\nL_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\nL_N:\n    !ok\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n",
          0, "ok\n");
+        (* stack_alloc size guard: outside [0, 1 GiB] panics 107
+           exit 235 like interpreter/C, imm and dynamic alike *)
+        ("stk_neg",
+         "@main() -> i32:\nL_E:\n    p = stack_alloc -8\n    !p\n    return 0\n",
+         235, "");
+        ("stk_dyn_neg",
+         "@main() -> i32:\nL_E:\n    n = -8 as i64\n    p = stack_alloc n\n    !p\n    !n\n    return 0\n",
+         235, "");
+        ("stk_huge",
+         "@main() -> i32:\nL_E:\n    p = stack_alloc 1073741825\n    !p\n    return 0\n",
+         235, "");
+        ("stk_dyn_huge",
+         "@main() -> i32:\nL_E:\n    n = 1073741825 as i64\n    p = stack_alloc n\n    !p\n    !n\n    return 0\n",
+         235, "");
         (* ordinary-op result widening for zext/shr source width
            (muse 65008 order 3); expectation verified interp + C *)
         ("zext_widen",
