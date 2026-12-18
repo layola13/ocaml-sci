@@ -95350,6 +95350,238 @@ L_N:
     call @sa_print_bytes(&ERR_MSG, 4)
     return 1
 |}) 0 "ok\n";
+  (* Allocation registry non-buffer exposed pointers:
+     register-on-expose for json/toml/yaml/cookie intern and
+     multipart part_body / regex group pointers.  28 checks;
+     esc_html overshoot sentinel is the registered safe-side
+     divergence (interpreter zero-grows). *)
+  run_case "core_alloc_registry_nonbuf" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@const ABC = utf8:"abc"
+@const JDOC = utf8:"{\"k\":\"abc\"}"
+@const K = utf8:"k"
+@const TDOC = utf8:"a = \"abc\""
+@const YDOC = utf8:"a: abc"
+@const A = utf8:"a"
+@const CDOC = utf8:"a=abc"
+@const CT = utf8:"multipart/form-data; boundary=Bb"
+@const MBODY = hex:\x2d\x2d\x42\x62\x0d\x0a\x43\x6f\x6e\x74\x65\x6e\x74\x2d\x44\x69\x73\x70\x6f\x73\x69\x74\x69\x6f\x6e\x3a\x20\x66\x6f\x72\x6d\x2d\x64\x61\x74\x61\x3b\x20\x6e\x61\x6d\x65\x3d\x22\x74\x22\x0d\x0a\x0d\x0a\x57\x6f\x72\x6c\x64\x0d\x0a\x2d\x2d\x42\x62\x2d\x2d\x0d\x0a
+@extern sa_esc_html(&in: ptr, len: u64, &out: ptr) -> u64
+@extern sa_json_parse(&b: ptr, len: u64) -> u64
+@extern sa_json_object_get_string(node: u64, &key: ptr, key_len: u64, &out_ptr: ptr, &out_len: ptr) -> i32
+@extern sa_json_object_key_at(node: u64, index: u64, &out_ptr: ptr, &out_len: ptr) -> i32
+@extern sa_json_string_ptr(node: u64) -> ptr
+@extern sa_json_string_len(node: u64) -> u64
+@extern sa_toml_parse(&b: ptr, len: u64) -> u64
+@extern sa_toml_get_string(doc: u64, &path: ptr, path_len: u64, &out_ptr: ptr, &out_len: ptr) -> i32
+@extern sa_yaml_parse(&b: ptr, len: u64) -> u64
+@extern sa_yaml_get_string(doc: u64, &path: ptr, path_len: u64, &out_ptr: ptr, &out_len: ptr) -> i32
+@extern sa_cookie_parse_set_cookie(&b: ptr, len: u64) -> u64
+@extern sa_cookie_value(handle: u64, &out_ptr: ptr, &out_len: ptr) -> i32
+@extern sa_regex_compile(&pat: ptr, len: u64, flags: i32) -> u64
+@extern sa_regex_match(re: u64, &text: ptr, len: u64) -> u64
+@extern sa_regex_group_ptr(m: u64, idx: u64) -> ptr
+@extern sa_regex_group_len(m: u64, idx: u64) -> u64
+@extern sa_std_multipart_parse(&body: ptr, body_len: u64, &ct: ptr, ct_len: u64, &out: ptr) -> i32
+@extern sa_std_multipart_part_body(h: u64, idx: u64, &out_ptr: ptr, &out_len: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_E:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    slot = stack_alloc 8
+    slot2 = stack_alloc 8
+    h = call @sa_json_parse(&JDOC, 11)
+    r = call @sa_json_object_get_string(h, &K, 1, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    r = call @sa_esc_html(&ABC, 100, &p)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_esc_html(&ABC, 3, &p)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    !r
+    !p
+    !h
+    h = call @sa_json_parse(&JDOC, 11)
+    r = call @sa_json_object_key_at(h, 0, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    r = call @sa_esc_html(&ABC, 100, &p)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_esc_html(&ABC, 1, &p)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    !p
+    !h
+    h = call @sa_toml_parse(&TDOC, 9)
+    r = call @sa_toml_get_string(h, &A, 1, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    r = call @sa_esc_html(&ABC, 100, &p)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_esc_html(&ABC, 3, &p)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    !r
+    !p
+    !h
+    h = call @sa_yaml_parse(&YDOC, 6)
+    r = call @sa_yaml_get_string(h, &A, 1, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    r = call @sa_esc_html(&ABC, 100, &p)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_esc_html(&ABC, 3, &p)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    !r
+    !p
+    !h
+    h = call @sa_cookie_parse_set_cookie(&CDOC, 5)
+    r = call @sa_cookie_value(h, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    r = call @sa_esc_html(&ABC, 100, &p)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_esc_html(&ABC, 3, &p)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    !r
+    !p
+    !h
+    re = call @sa_regex_compile(&ABC, 3, 1)
+    m = call @sa_regex_match(re, &ABC, 3)
+    v = call @sa_regex_group_len(m, 0)
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    !v
+    p = call @sa_regex_group_ptr(m, 0)
+    r = call @sa_esc_html(&ABC, 100, &p)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_esc_html(&ABC, 3, &p)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    !r
+    !p
+    !m
+    !re
+    r = call @sa_std_multipart_parse(&MBODY, 65, &CT, 32, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    h = load slot+0 as u64
+    r = call @sa_std_multipart_part_body(h, 0, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    r = call @sa_esc_html(&ABC, 100, &p)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_esc_html(&ABC, 5, &p)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    !c
+    !r
+    !p
+    !h
+    !slot
+    !slot2
+    ok = eq cnt, 28
+    !cnt
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
   let fixed_out_c =
     emit_src
       (prelude
