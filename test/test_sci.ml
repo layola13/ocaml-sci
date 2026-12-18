@@ -100152,6 +100152,65 @@ L_N:
     call @sa_print_bytes(&ERR_MSG, 4)
     return 1
 |}) 0 "ok\n";
+  (* printf subset (printf-eval option A): interpreter printf/
+     fflush/putchar/puts mirror libc; %n and unknown conversions
+     fail loudly.  Expectations differential-checked vs glibc. *)
+  expect_run "interp printf subset"
+    {|@extern printf(&fmt: ptr, ...) -> i32
+@extern fflush(&f: ptr) -> i32
+@extern putchar(c: i32) -> i32
+@extern puts(&s: ptr) -> i32
+@const F1 = utf8:"v=%d s=%s c=%c x=%x f=%.2f %%\n"
+@const F2 = utf8:"[%5d][%-5d|][%05d][%+d][% d][%u][%o][%#x][%#o]\n"
+@const F3 = utf8:"hd=%hd hhd=%hhd d=%d ld=%ld lld=%lld\n"
+@const F4 = utf8:"[%.2s][%*d][%.*f][%e][%g][%a]\n"
+@const F5 = utf8:"ret=%d\n"
+@const STR = utf8:"hi"
+@const HELLO = utf8:"hello"
+@main() -> i32:
+L_E:
+    r = call @printf(&F1, 5050, &STR, 65, 255, 1.5)
+    !r
+    n = sub 0, 42
+    r = call @printf(&F2, 42, 42, n, 42, 42, 4294967295, 8, 255, 8)
+    !r
+    !n
+    r = call @printf(&F3, 70000, 300, 4294967295, 5000000000, 5000000000)
+    !r
+    r = call @printf(&F4, &HELLO, 6, 42, 2, 1.5, 12345.678, 0.00001234, 1.5)
+    !r
+    r = call @printf(&F1, 5050, &STR, 65, 255, 1.5)
+    q = call @printf(&F5, r)
+    !q
+    !r
+    r = call @putchar(65)
+    !r
+    r = call @puts(&STR)
+    !r
+    r = call @fflush(&STR)
+    !r
+    return 0
+|} 0
+    "v=5050 s=hi c=A x=ff f=1.50 %\n\
+     [   42][42   |][-0042][+42][ 42][4294967295][10][0xff][010]\n\
+     hd=4464 hhd=44 d=-1 ld=5000000000 lld=5000000000\n\
+     [he][    42][1.50][1.234568e+04][1.234e-05][0x1.8p+0]\n\
+     v=5050 s=hi c=A x=ff f=1.50 %\nret=30\nAhi\n";
+  check "interp printf %n/unknown loud"
+    (let loud src =
+       try
+         ignore (run_str src);
+         false
+       with Interp.Runtime_error _ -> true
+     in
+     loud
+       "@extern printf(&fmt: ptr, ...) -> i32\n\
+        @const F = utf8:\"%n\\n\"\n\
+        @main() -> i32:\nL_E:\n    r = call @printf(&F, 0)\n    !r\n    return 0\n"
+     && loud
+          "@extern printf(&fmt: ptr, ...) -> i32\n\
+           @const F = utf8:\"%q\\n\"\n\
+           @main() -> i32:\nL_E:\n    r = call @printf(&F, 1)\n    !r\n    return 0\n");
   (* fd/parse_float mirror (abort-sentinel eval found 4 names
      outside the ruled stub families): fd_open/fd_read/fd_close
      constant 3/3/0 ignoring args, sa_parse_float trim +
