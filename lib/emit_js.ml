@@ -1329,10 +1329,24 @@ function __sext(v, bits) {
 }
 const __bc_dv = new DataView(new ArrayBuffer(8));
 function __bitcast_f2i(v, srcBits, dstBits, signed) {
-  let x;
-  if (srcBits === 32) { __bc_dv.setFloat32(0, v, true); x = __bc_dv.getUint32(0, true); }
-  else { __bc_dv.setFloat64(0, v, true); x = Number(__bc_dv.getBigUint64(0, true)); }
-  return signed ? __sext(x, dstBits) : __trunc(x, dstBits);
+  if (srcBits === 32) {
+    __bc_dv.setFloat32(0, v, true);
+    const x = __bc_dv.getUint32(0, true);
+    return signed ? __sext(x, dstBits) : __trunc(x, dstBits);
+  }
+  /* 64-bit pattern: mask/sign-convert in BigInt before Number(),
+     which would round the raw pattern (all-ones NaN 404 became
+     2**64, low bits of narrow targets were lost).  A 64-bit
+     target is signed-held for both i64 and u64 (u64max = -1,
+     the load model), exact inside the 2^53 value limit. */
+  __bc_dv.setFloat64(0, v, true);
+  let b = __bc_dv.getBigUint64(0, true);
+  if (dstBits < 64) {
+    b = BigInt.asUintN(dstBits, b);
+    const x = Number(b);
+    return signed ? __sext(x, dstBits) : x;
+  }
+  return Number(BigInt.asIntN(64, b));
 }
 function __bitcast_i2f32(v) {
   __bc_dv.setUint32(0, __trunc(v, 32), true);

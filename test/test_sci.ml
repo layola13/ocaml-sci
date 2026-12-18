@@ -78398,6 +78398,74 @@ let corpus1_src =
     \    call @sa_print_bytes(&ERR_MSG, 4)\n\
     \    return 1\n"
 
+(* corpus batch 2: f64 bitcast roundtrips (404 NaN all-ones and
+   narrow targets of a 64-bit pattern; the raw pattern must be
+   masked/sign-converted in BigInt, not rounded through Number) *)
+let corpus2_src =
+  prog
+    "@main() -> i32:\n\
+     L_E:\n\
+    \    m = -1 as i64\n\
+    \    f = bitcast m as f64\n\
+    \    b = bitcast f as i64\n\
+    \    c_nan = eq b, -1\n\
+    \    lo = bitcast f as i32\n\
+    \    c_lo = eq lo, -1\n\
+    \    lou = bitcast f as u32\n\
+    \    c_lou = eq lou, 4294967295\n\
+    \    pat = 283686952306183 as i64\n\
+    \    pf = bitcast pat as f64\n\
+    \    pb = bitcast pf as i64\n\
+    \    c_pat = eq pb, pat\n\
+    \    plo = bitcast pf as i32\n\
+    \    c_plo = eq plo, 67438087\n\
+    \    pbyte = bitcast pf as i8\n\
+    \    c_pbyte = eq pbyte, 7\n\
+    \    m2 = -2 as i64\n\
+    \    f2 = bitcast m2 as f64\n\
+    \    lo2 = bitcast f2 as u32\n\
+    \    c_lo2 = eq lo2, 4294967294\n\
+    \    a1 = and c_nan, c_lo\n\
+    \    a2 = and a1, c_lou\n\
+    \    a3 = and a2, c_pat\n\
+    \    a4 = and a3, c_plo\n\
+    \    a5 = and a4, c_pbyte\n\
+    \    ok = and a5, c_lo2\n\
+    \    !m\n\
+    \    !f\n\
+    \    !b\n\
+    \    !lo\n\
+    \    !lou\n\
+    \    !pat\n\
+    \    !pf\n\
+    \    !pb\n\
+    \    !plo\n\
+    \    !pbyte\n\
+    \    !m2\n\
+    \    !f2\n\
+    \    !lo2\n\
+    \    !c_nan\n\
+    \    !c_lo\n\
+    \    !c_lou\n\
+    \    !c_pat\n\
+    \    !c_plo\n\
+    \    !c_pbyte\n\
+    \    !c_lo2\n\
+    \    !a1\n\
+    \    !a2\n\
+    \    !a3\n\
+    \    !a4\n\
+    \    !a5\n\
+    \    br ok -> L_Y, L_N\n\
+     L_Y:\n\
+    \    !ok\n\
+    \    call @sa_print_bytes(&OK_MSG, 3)\n\
+    \    return 0\n\
+     L_N:\n\
+    \    !ok\n\
+    \    call @sa_print_bytes(&ERR_MSG, 4)\n\
+    \    return 1\n"
+
 let test_js_e2e () =
   let have_node =
     Sys.command "command -v node >/dev/null 2>&1" = 0
@@ -88445,6 +88513,7 @@ L_N:\n\
         ("httpjoined", httpjoined_src);
         ("httpclientvar", httpclientvar_src);
         ("corpus1", corpus1_src);
+        ("corpus2", corpus2_src);
         ("exit_code",
          prog "@main() -> i32:\nL_E:\n    return 7\n") ]
     in
