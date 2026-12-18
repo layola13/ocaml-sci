@@ -11559,7 +11559,7 @@ let emit_builtins m buf =
   if declared "fd_read" && not (defined "fd_read") then begin e "fd_read:"; e "    mov eax, 3"; e "    ret" end;
   if declared "fd_close" && not (defined "fd_close") then begin e "fd_close:"; e "    xor eax, eax"; e "    ret" end;
   if declared "signal" && not (defined "signal") then begin e "signal:"; e "    mov rax, rdi"; e "    ret" end;
-  (* Bounded in-memory sqlite engine (db segment units 5-35),
+  (* Bounded in-memory sqlite engine (db segment units 5-38),
      mirroring the interp engine exactly: up to four tables
      per db, each <= 8 columns, <= 32 rows, names <= 15
      bytes, text/blob cells <= 31 bytes, SQL <= 255 bytes.
@@ -11577,15 +11577,16 @@ let emit_builtins m buf =
      SQLITE_FULL (13) with nothing inserted; semantics in
      interp.ml),
      SELECT *|cols FROM t [WHERE cond [(AND|OR) cond
-     [(AND|OR) cond [(AND|OR) cond [(AND|OR) cond]]]]],
+     [(AND|OR) cond [(AND|OR) cond [(AND|OR) cond
+     [(AND|OR) cond]]]]]],
      UPDATE t SET
      col = v[, ...]
      [WHERE ...], DELETE FROM t [WHERE ...], DROP TABLE
      [IF EXISTS]; values integer, real, 'text', NULL, TRUE,
-     FALSE, ? parameters.  WHERE is one to five conditions
+     FALSE, ? parameters.  WHERE is one to six conditions
      joined by AND/OR (mixed follows SQLite precedence, AND
      tighter than OR; one parenthesis pair may group two
-     adjacent conditions of a three- to five-condition
+     adjacent conditions of a three- to six-condition
      WHERE at any position, overriding precedence;
      semantics in interp.ml), comparison op one of
      = != <> < <= > >=, SQLite type order
@@ -11594,7 +11595,7 @@ let emit_builtins m buf =
      side makes that condition not true (never matches any
      operator, including !=), so an OR still hits when the
      other side is true.  A fifth
-     table, a sixth WHERE condition, bad SQL / unknown table
+     table, a seventh WHERE condition, bad SQL / unknown table
      or column / arity is SQLITE_ERROR (1), a full table
      SQLITE_FULL (13),
      lifecycle misuse SQLITE_MISUSE (21), slot exhaustion
@@ -11651,7 +11652,7 @@ let emit_builtins m buf =
               l subs))
       lines in
   let sq_engine_lines = [
-    "# Bounded in-memory sqlite engine (db units 5-37), mirroring interp:";
+    "# Bounded in-memory sqlite engine (db units 5-38), mirroring interp:";
     "# four tables per db (db stride 65536, table slot 16384: live(slot0),";
     "# has_table,ncols,nrows,";
     "# name[16]@32, colnames[8][16]@48, rows@192, cell 48B type/ival/";
@@ -11671,7 +11672,8 @@ let emit_builtins m buf =
     "# 712 order_desc, 720 limit_flag, 728 limit_is_param, 736 limit_cell,";
     "# 784 offset_flag, 792 offset_is_param, 800 offset_cell, 848 sort_n,";
     "# 984 win_start, 992 win_end/limit_tmp, 1000 sort_j,";
-    "# 2560 where_conn1 (0 AND, 1 OR; conn2 8664, conn3 9280, conn4 50904),";
+    "# 2560 where_conn1 (0 AND, 1 OR; conn2 8664, conn3 9280, conn4 50904,";
+    "# conn5 53224),";
     "# 2568 group_flag (0-4 group columns), 2576 group_col,";
     "# 2584 group_name[16], 13440 group2_col, 13448 group2_name[16],";
     "# 13464 group3_col, 13472 group3_name[16],";
@@ -11694,7 +11696,7 @@ let emit_builtins m buf =
     "# 8096 where3_val, 8144 where3_op, 8152 where3_val2 cell,";
     "# 8200 in3_vals[8] cells, 8584 in3_n, 8592 like3_n,";
     "# 8600 like3_kind[32], 8632 like3_byte[32], 8664 where_conn2,";
-    "# 8672 where_paren (0 none, 1/2/3/4 pair groups cond1-2/2-3/3-4/4-5),";
+    "# 8672 where_paren (0 none, 1-5 pair groups cond1-2/2-3/3-4/4-5/5-6),";
     "# 8680 where4_flag, 8688 where4_col, 8696 where4_name[16],";
     "# 8712 where4_val, 8760 where4_op, 8768 where4_val2 cell,";
     "# 8816 in4_vals[8] cells, 9200 in4_n, 9208 like4_n,";
@@ -11732,7 +11734,11 @@ let emit_builtins m buf =
     "# 51008 having_conn3 (0 AND, 1 OR), 51016 having4_cells[32] cells";
     "# (pseudo-item sel_n+3), 52552 order4_col, 52560 order4_name[16],";
     "# 52576 order4_desc, 52584 order4_item (agg: item idx, -2/-3/-4/-5";
-    "# group keys).";
+    "# group keys), 52624 where6_flag, 52632 where6_col,";
+    "# 52640 where6_name[16], 52656 where6_val, 52704 where6_op,";
+    "# 52712 where6_val2 cell, 52760 in6_vals[8] cells, 53144 in6_n,";
+    "# 53152 like6_n, 53160 like6_kind[32], 53192 like6_byte[32],";
+    "# 53224 where_conn5.";
     "# scratch+16 = selected table slot after select.";
     ".Lsq_skip:";
     "    lea rcx, [rip + sa_sqlite_scratch]";
@@ -12854,6 +12860,9 @@ let emit_builtins m buf =
     "    cmp rbp, 9200";
     "    je .Lsq_wc_like_base";
     "    lea r8, [rip + sa_sqlite_scratch+50832]";
+    "    cmp rbp, 50824";
+    "    je .Lsq_wc_like_base";
+    "    lea r8, [rip + sa_sqlite_scratch+53152]";
     ".Lsq_wc_like_base:";
     "    cmp qword ptr [r14], 2";
     "    je .Lsq_wc_like_text";
@@ -12990,22 +12999,24 @@ let emit_builtins m buf =
     "    pop rbp";
     "    pop rbx";
     "    ret";
-    "# optional WHERE: 1-5 conditions joined by AND/OR, with";
+    "# optional WHERE: 1-6 conditions joined by AND/OR, with";
     "# at most one parenthesis pair grouping two adjacent";
-    "# conditions of a 3- to 5-condition WHERE at any position";
-    "# ((a k b) k c [k d [k e]], a k (b k c) [k d [k e]],";
-    "# a k b k (c k d) [k e], a k b k c k (d k e)).";
+    "# conditions of a 3- to 6-condition WHERE at any position";
+    "# ((a k b) k c [k d [k e [k f]]], a k (b k c) [k d [k e";
+    "# [k f]]], a k b k (c k d) [k e [k f]], a k b k c k";
+    "# (d k e) [k f], a k b k c k d k (e k f)).";
     "# -> eax status; cond slots +408/424/448/608,";
     "# +528/544/560/616, +8064/8080/8096/8144,";
-    "# +8680/8696/8712/8760, +50304/50320/50336/50384";
-    "# (flag/name/val/op), conn1 +2560, conn2 +8664,";
-    "# conn3 +9280, conn4 +50904 (0 AND, 1 OR), where_paren";
-    "# +8672 (0 none, 1/2/3/4 pair starts at cond1/2/3/4).";
+    "# +8680/8696/8712/8760, +50304/50320/50336/50384,";
+    "# +52624/52640/52656/52704 (flag/name/val/op), conn1 +2560,";
+    "# conn2 +8664, conn3 +9280, conn4 +50904, conn5 +53224";
+    "# (0 AND, 1 OR), where_paren +8672 (0 none, 1-5 pair";
+    "# starts at cond1/2/3/4/5).";
     "# A pair with no condition outside it, a single or three";
     "# conditions inside the pair, a second pair, nesting, and";
     "# an unclosed pair error 1 (where_cond cannot start at an";
     "# open paren, required connector / close-paren checks";
-    "# reject the rest); a sixth connector is left for the";
+    "# reject the rest); a seventh connector is left for the";
     "# trailing-token check.  r12 = conditions parsed so far.";
     ".Lsq_opt_where:";
     "    push rbx";
@@ -13020,7 +13031,7 @@ let emit_builtins m buf =
     "    test eax, eax";
     "    jnz .Lsq_ow_ret";
     ".Lsq_ow_loop:";
-    "    cmp r12, 5";
+    "    cmp r12, 6";
     "    jae .Lsq_ow_finish";
     "    call .Lsq_ow_conn";
     "    cmp rax, -1";
@@ -13057,7 +13068,7 @@ let emit_builtins m buf =
     "    lea rax, [rip + sa_sqlite_scratch]";
     "    cmp qword ptr [rax+8672], 0";
     "    jne .Lsq_ow_item_err";
-    "    cmp r12, 3";
+    "    cmp r12, 4";
     "    ja .Lsq_ow_item_err";
     "    lea rcx, [r12+1]";
     "    mov [rax+8672], rcx";
@@ -13107,7 +13118,7 @@ let emit_builtins m buf =
     ".Lsq_ow_conn_or:";
     "    mov eax, 1";
     "    ret";
-    "# rdi connector index 0-3, rsi value 0 AND / 1 OR";
+    "# rdi connector index 0-4, rsi value 0 AND / 1 OR";
     ".Lsq_ow_conn_store:";
     "    lea rax, [rip + sa_sqlite_scratch]";
     "    test rdi, rdi";
@@ -13116,6 +13127,11 @@ let emit_builtins m buf =
     "    je .Lsq_ow_cs2";
     "    cmp rdi, 2";
     "    je .Lsq_ow_cs3";
+    "    cmp rdi, 3";
+    "    je .Lsq_ow_cs4";
+    "    mov [rax+53224], rsi";
+    "    ret";
+    ".Lsq_ow_cs4:";
     "    mov [rax+50904], rsi";
     "    ret";
     ".Lsq_ow_cs3:";
@@ -13127,7 +13143,7 @@ let emit_builtins m buf =
     ".Lsq_ow_cs2:";
     "    mov [rax+8664], rsi";
     "    ret";
-    "# parse one condition into slot r12 (0-4), set its flag";
+    "# parse one condition into slot r12 (0-5), set its flag";
     ".Lsq_ow_cond_slot:";
     "    test r12, r12";
     "    jz .Lsq_ow_slot1";
@@ -13137,6 +13153,17 @@ let emit_builtins m buf =
     "    je .Lsq_ow_slot3";
     "    cmp r12, 3";
     "    je .Lsq_ow_slot4";
+    "    cmp r12, 4";
+    "    je .Lsq_ow_slot5";
+    "    lea rdi, [rip + sa_sqlite_scratch+52640]";
+    "    mov esi, 52704";
+    "    lea rdx, [rip + sa_sqlite_scratch+52656]";
+    "    lea rcx, [rip + sa_sqlite_scratch+52712]";
+    "    lea r8, [rip + sa_sqlite_scratch+52760]";
+    "    mov r9d, 53144";
+    "    mov r13d, 52624";
+    "    jmp .Lsq_ow_slot_call";
+    ".Lsq_ow_slot5:";
     "    lea rdi, [rip + sa_sqlite_scratch+50320]";
     "    mov esi, 50384";
     "    lea rdx, [rip + sa_sqlite_scratch+50336]";
@@ -13189,7 +13216,7 @@ let emit_builtins m buf =
     "    xor eax, eax";
     ".Lsq_ow_slot_ret:";
     "    ret";
-    "# resolve WHERE column names -> +416/+536/+8072/+8688/+50312;";
+    "# resolve WHERE column names -> +416/+536/+8072/+8688/+50312/+52632;";
     ".Lsq_resolve_where:";
     "    lea rax, [rip + sa_sqlite_scratch]";
     "    cmp qword ptr [rax+408], 0";
@@ -13232,6 +13259,14 @@ let emit_builtins m buf =
     "    je .Lsq_rw_err";
     "    lea rcx, [rip + sa_sqlite_scratch]";
     "    mov [rcx+50312], rax";
+    "    cmp qword ptr [rcx+52624], 0";
+    "    je .Lsq_rw_ok";
+    "    lea rdi, [rcx+52640]";
+    "    call .Lsq_find_col";
+    "    cmp rax, -1";
+    "    je .Lsq_rw_err";
+    "    lea rcx, [rip + sa_sqlite_scratch]";
+    "    mov [rcx+52632], rax";
     ".Lsq_rw_ok:";
     "    xor eax, eax";
     "    ret";
@@ -13837,10 +13872,10 @@ let emit_builtins m buf =
     "    pop rbx";
     "    ret";
     "# rdi row idx -> eax matches WHERE (table in rbx, resolved";
-    "# cols); 1-5 conditions, all evaluated, AND binds tighter";
+    "# cols); 1-6 conditions, all evaluated, AND binds tighter";
     "# than OR (a OR b AND c = a OR (b AND c)) unless where_paren";
-    "# groups cond1-2 (1), cond2-3 (2), cond3-4 (3), or";
-    "# cond4-5 (4), overriding precedence (group is one atom)";
+    "# groups cond1-2 (1), cond2-3 (2), cond3-4 (3), cond4-5 (4),";
+    "# or cond5-6 (5), overriding precedence (group is one atom)";
     ".Lsq_row_matches:";
     "    push rdi";
     "    lea rcx, [rip + sa_sqlite_scratch]";
@@ -13957,6 +13992,234 @@ let emit_builtins m buf =
     "    lea rcx, [rcx+50832]";
     ".Lsq_rm_call5:";
     "    call .Lsq_cond_apply";
+    "    lea rcx, [rip + sa_sqlite_scratch]";
+    "    cmp qword ptr [rcx+52624], 0";
+    "    je .Lsq_rm_five";
+    "    push rax";
+    "    mov rax, [rsp+40]";
+    "    imul rax, rax, 384";
+    "    lea rdi, [rbx+192]";
+    "    add rdi, rax";
+    "    mov rax, [rcx+52632]";
+    "    imul rax, rax, 48";
+    "    add rdi, rax";
+    "    lea rsi, [rcx+52656]";
+    "    mov rdx, [rcx+52704]";
+    "    lea r8, [rcx+52760]";
+    "    mov r9, [rcx+53144]";
+    "    cmp rdx, 12";
+    "    jae .Lsq_rm_like6";
+    "    lea rcx, [rcx+52712]";
+    "    jmp .Lsq_rm_call6";
+    ".Lsq_rm_like6:";
+    "    lea rcx, [rcx+53152]";
+    ".Lsq_rm_call6:";
+    "    call .Lsq_cond_apply";
+    "# rax = f, [rsp] = e, [rsp+8] = d, [rsp+16] = c,";
+    "# [rsp+24] = b, [rsp+32] = a, [rsp+40] = row idx";
+    "    mov rdi, rax";
+    "    mov rsi, [rsp]";
+    "    mov rdx, [rsp+8]";
+    "    mov r11, [rsp+16]";
+    "    mov r10, [rsp+24]";
+    "    mov r9, [rsp+32]";
+    "    lea r8, [rip + sa_sqlite_scratch]";
+    "    cmp qword ptr [r8+8672], 1";
+    "    je .Lsq_rm6_p1";
+    "    cmp qword ptr [r8+8672], 2";
+    "    je .Lsq_rm6_p2";
+    "    cmp qword ptr [r8+8672], 3";
+    "    je .Lsq_rm6_p3";
+    "    cmp qword ptr [r8+8672], 4";
+    "    je .Lsq_rm6_p4";
+    "    cmp qword ptr [r8+8672], 5";
+    "    je .Lsq_rm6_p5";
+    "# no pair: OR of AND groups over a,b,c,d,e,f";
+    "# (r9,r10,r11,rdx,rsi,rdi), conns k1..k5 in scratch";
+    "    xor eax, eax";
+    "    cmp qword ptr [r8+2560], 0";
+    "    jne .Lsq_rm6_np_or1";
+    "    and r9, r10";
+    "    jmp .Lsq_rm6_np_2";
+    ".Lsq_rm6_np_or1:";
+    "    or rax, r9";
+    "    mov r9, r10";
+    ".Lsq_rm6_np_2:";
+    "    cmp qword ptr [r8+8664], 0";
+    "    jne .Lsq_rm6_np_or2";
+    "    and r9, r11";
+    "    jmp .Lsq_rm6_np_3";
+    ".Lsq_rm6_np_or2:";
+    "    or rax, r9";
+    "    mov r9, r11";
+    ".Lsq_rm6_np_3:";
+    "    cmp qword ptr [r8+9280], 0";
+    "    jne .Lsq_rm6_np_or3";
+    "    and r9, rdx";
+    "    jmp .Lsq_rm6_np_4";
+    ".Lsq_rm6_np_or3:";
+    "    or rax, r9";
+    "    mov r9, rdx";
+    ".Lsq_rm6_np_4:";
+    "    cmp qword ptr [r8+50904], 0";
+    "    jne .Lsq_rm6_np_or4";
+    "    and r9, rsi";
+    "    jmp .Lsq_rm6_np_5";
+    ".Lsq_rm6_np_or4:";
+    "    or rax, r9";
+    "    mov r9, rsi";
+    ".Lsq_rm6_np_5:";
+    "    cmp qword ptr [r8+53224], 0";
+    "    jne .Lsq_rm6_np_or5";
+    "    and r9, rdi";
+    "    jmp .Lsq_rm6_np_done";
+    ".Lsq_rm6_np_or5:";
+    "    or rax, r9";
+    "    mov r9, rdi";
+    ".Lsq_rm6_np_done:";
+    "    or rax, r9";
+    "    add rsp, 48";
+    "    ret";
+    "# pair cond1-2: atoms (a k1 b), c, d, e, f; conns k2..k5";
+    "# (atom conns stashed at [rsp]..[rsp+24] for atoms5)";
+    ".Lsq_rm6_p1:";
+    "    cmp qword ptr [r8+2560], 0";
+    "    jne .Lsq_rm6_p1_or";
+    "    and r9, r10";
+    "    jmp .Lsq_rm6_p1_done";
+    ".Lsq_rm6_p1_or:";
+    "    or r9, r10";
+    ".Lsq_rm6_p1_done:";
+    "    mov r10, r11";
+    "    mov r11, rdx";
+    "    mov rdx, rsi";
+    "    mov rsi, rdi";
+    "    mov rax, [r8+8664]";
+    "    mov [rsp], rax";
+    "    mov rax, [r8+9280]";
+    "    mov [rsp+8], rax";
+    "    mov rax, [r8+50904]";
+    "    mov [rsp+16], rax";
+    "    mov rax, [r8+53224]";
+    "    mov [rsp+24], rax";
+    "    jmp .Lsq_rm6_atoms5";
+    "# pair cond2-3: atoms a, (b k2 c), d, e, f; k1,k3,k4,k5";
+    ".Lsq_rm6_p2:";
+    "    cmp qword ptr [r8+8664], 0";
+    "    jne .Lsq_rm6_p2_or";
+    "    and r10, r11";
+    "    jmp .Lsq_rm6_p2_done";
+    ".Lsq_rm6_p2_or:";
+    "    or r10, r11";
+    ".Lsq_rm6_p2_done:";
+    "    mov r11, rdx";
+    "    mov rdx, rsi";
+    "    mov rsi, rdi";
+    "    mov rax, [r8+2560]";
+    "    mov [rsp], rax";
+    "    mov rax, [r8+9280]";
+    "    mov [rsp+8], rax";
+    "    mov rax, [r8+50904]";
+    "    mov [rsp+16], rax";
+    "    mov rax, [r8+53224]";
+    "    mov [rsp+24], rax";
+    "    jmp .Lsq_rm6_atoms5";
+    "# pair cond3-4: atoms a, b, (c k3 d), e, f; k1,k2,k4,k5";
+    ".Lsq_rm6_p3:";
+    "    cmp qword ptr [r8+9280], 0";
+    "    jne .Lsq_rm6_p3_or";
+    "    and r11, rdx";
+    "    jmp .Lsq_rm6_p3_done";
+    ".Lsq_rm6_p3_or:";
+    "    or r11, rdx";
+    ".Lsq_rm6_p3_done:";
+    "    mov rdx, rsi";
+    "    mov rsi, rdi";
+    "    mov rax, [r8+2560]";
+    "    mov [rsp], rax";
+    "    mov rax, [r8+8664]";
+    "    mov [rsp+8], rax";
+    "    mov rax, [r8+50904]";
+    "    mov [rsp+16], rax";
+    "    mov rax, [r8+53224]";
+    "    mov [rsp+24], rax";
+    "    jmp .Lsq_rm6_atoms5";
+    "# pair cond4-5: atoms a, b, c, (d k4 e), f; k1,k2,k3,k5";
+    ".Lsq_rm6_p4:";
+    "    cmp qword ptr [r8+50904], 0";
+    "    jne .Lsq_rm6_p4_or";
+    "    and rdx, rsi";
+    "    jmp .Lsq_rm6_p4_done";
+    ".Lsq_rm6_p4_or:";
+    "    or rdx, rsi";
+    ".Lsq_rm6_p4_done:";
+    "    mov rsi, rdi";
+    "    mov rax, [r8+2560]";
+    "    mov [rsp], rax";
+    "    mov rax, [r8+8664]";
+    "    mov [rsp+8], rax";
+    "    mov rax, [r8+9280]";
+    "    mov [rsp+16], rax";
+    "    mov rax, [r8+53224]";
+    "    mov [rsp+24], rax";
+    "    jmp .Lsq_rm6_atoms5";
+    "# pair cond5-6: atoms a, b, c, d, (e k5 f); k1,k2,k3,k4";
+    ".Lsq_rm6_p5:";
+    "    cmp qword ptr [r8+53224], 0";
+    "    jne .Lsq_rm6_p5_or";
+    "    and rsi, rdi";
+    "    jmp .Lsq_rm6_p5_done";
+    ".Lsq_rm6_p5_or:";
+    "    or rsi, rdi";
+    ".Lsq_rm6_p5_done:";
+    "    mov rax, [r8+2560]";
+    "    mov [rsp], rax";
+    "    mov rax, [r8+8664]";
+    "    mov [rsp+8], rax";
+    "    mov rax, [r8+9280]";
+    "    mov [rsp+16], rax";
+    "    mov rax, [r8+50904]";
+    "    mov [rsp+24], rax";
+    "# five atoms r9,r10,r11,rdx,rsi with conns at";
+    "# [rsp],[rsp+8],[rsp+16],[rsp+24] (1 = OR), AND tighter";
+    ".Lsq_rm6_atoms5:";
+    "    xor eax, eax";
+    "    cmp qword ptr [rsp], 0";
+    "    jne .Lsq_rm6_a5_or1";
+    "    and r9, r10";
+    "    jmp .Lsq_rm6_a5_2";
+    ".Lsq_rm6_a5_or1:";
+    "    or rax, r9";
+    "    mov r9, r10";
+    ".Lsq_rm6_a5_2:";
+    "    cmp qword ptr [rsp+8], 0";
+    "    jne .Lsq_rm6_a5_or2";
+    "    and r9, r11";
+    "    jmp .Lsq_rm6_a5_3";
+    ".Lsq_rm6_a5_or2:";
+    "    or rax, r9";
+    "    mov r9, r11";
+    ".Lsq_rm6_a5_3:";
+    "    cmp qword ptr [rsp+16], 0";
+    "    jne .Lsq_rm6_a5_or3";
+    "    and r9, rdx";
+    "    jmp .Lsq_rm6_a5_4";
+    ".Lsq_rm6_a5_or3:";
+    "    or rax, r9";
+    "    mov r9, rdx";
+    ".Lsq_rm6_a5_4:";
+    "    cmp qword ptr [rsp+24], 0";
+    "    jne .Lsq_rm6_a5_or4";
+    "    and r9, rsi";
+    "    jmp .Lsq_rm6_a5_done";
+    ".Lsq_rm6_a5_or4:";
+    "    or rax, r9";
+    "    mov r9, rsi";
+    ".Lsq_rm6_a5_done:";
+    "    or rax, r9";
+    "    add rsp, 48";
+    "    ret";
+    ".Lsq_rm_five:";
     "# rax = e, [rsp] = d, [rsp+8] = c, [rsp+16] = b,";
     "# [rsp+24] = a, [rsp+32] = row idx";
     "    mov rsi, rax";
@@ -15392,6 +15655,9 @@ let emit_builtins m buf =
     "    mov qword ptr [rax+50304], 0";
     "    mov qword ptr [rax+50384], 0";
     "    mov qword ptr [rax+50904], 0";
+    "    mov qword ptr [rax+52624], 0";
+    "    mov qword ptr [rax+52704], 0";
+    "    mov qword ptr [rax+53224], 0";
     "    mov qword ptr [rax+9384], 0";
     "    mov qword ptr [rax+9488], 0";
     "    mov qword ptr [rax+51008], 0";
