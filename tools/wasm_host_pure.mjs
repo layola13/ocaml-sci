@@ -6656,6 +6656,27 @@ export function makePureEnv(H) {
       } catch { return 6n; }
     },
   });
+  // ---- crypto_timing_safe_equal (unit 82d) ----
+  // out null -> 1; out u32 zeroed first (bad ptr throws,
+  // crash mirror); len <= 0 reads empty; equal iff raw
+  // lens equal and bytes equal (both-negative lens with
+  // empty reads count equal, interp shape); read failure
+  // -> 1 with out left 0.
+  Object.assign(env, {
+    sa_crypto_timing_safe_equal(a, alen, b, blen, out) {
+      if (BigInt(out) === 0n) return 1n;
+      storeU32(out, 0);
+      const al = suI63(alen), bl = suI63(blen);
+      try {
+        if ((al > 0 && BigInt(a) === 0n) ||
+            (bl > 0 && BigInt(b) === 0n)) return 1n;
+        const ab = al <= 0 ? Buffer.alloc(0) : memBytes(a, BigInt(al));
+        const bb = bl <= 0 ? Buffer.alloc(0) : memBytes(b, BigInt(bl));
+        if (al === bl && ab.equals(bb)) storeU32(out, 1);
+        return 0n;
+      } catch { return 1n; }
+    },
+  });
   // ---- hmac_sha1 family (unit 66a; interp sa_hmac_sha1*) ----
   // (key,klen,msg,mlen,out) raw 20B; _hex (...,out,cap,out_len)
   // 40B lower hex. len<=0 reads empty (interp bytes_of_ptr);

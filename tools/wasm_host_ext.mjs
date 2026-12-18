@@ -658,6 +658,23 @@ export function makeExtEnv(H) {
       handles.set(h, Buffer.from(out));
       return BigInt(h);
     },
+    // deno random_uuid (unit 82d; interp fmt_new handle):
+    // v4 uuid lowercase hex dashed, failure -> 0. Interp
+    // reads /dev/urandom; host node CSPRNG via ext require.
+    sa_deno_random_uuid() {
+      try {
+        const raw = require("node:crypto").randomBytes(16);
+        raw[6] = (raw[6] & 0x0f) | 0x40;
+        raw[8] = (raw[8] & 0x3f) | 0x80;
+        const hex = raw.toString("hex");
+        const uuid = hex.slice(0, 8) + "-" + hex.slice(8, 12) + "-" +
+          hex.slice(12, 16) + "-" + hex.slice(16, 20) + "-" +
+          hex.slice(20, 32);
+        const h = allocHandle();
+        handles.set(h, Buffer.from(uuid, "utf8"));
+        return BigInt(h);
+      } catch { return 0n; }
+    },
     // time family (unit 57a; handles share the fmt table as in
     // interp fmt_buffers, so fmt_buffer_* reads time handles too)
     sa_time_get_full_year: (ms) => civilParts(ms)[0],
