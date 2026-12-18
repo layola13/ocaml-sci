@@ -99000,6 +99000,78 @@ L_BAD:
     call @sa_print_bytes(&ERR_MSG, 4)
     return 1
 |}) 0 "ok\n";
+  (* resweep15 combo: post-resweep14 arms read-back
+     (bytes_into five-arg cap2 need 5 byte 104 guard 88,
+     u8 add zext widen 300, sdiv -7/2 = -3; 5 checks,
+     expectations verified both ends ok exit 0). *)
+  run_case "sweep_combo_resweep15" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@const HELLO_MSG = utf8:"hello"
+@extern sa_fmt_bytes_into(&msg: ptr, len: i64, out: ptr, cap: i64, out_len: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_E:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    buf = alloc 16
+    memset buf, 88, 16
+    lp = alloc 8
+    rc = call @sa_fmt_bytes_into(&HELLO_MSG, 5, &buf, 2, &lp)
+    n = load lp+0 as u64
+    c = call @chk(n, 5)
+    cnt = add cnt, c
+    !c
+    !n
+    !rc
+    b0 = load buf+0 as u8
+    c = call @chk(b0, 104)
+    cnt = add cnt, c
+    !c
+    !b0
+    b2 = load buf+2 as u8
+    c = call @chk(b2, 88)
+    cnt = add cnt, c
+    !c
+    !b2
+    p = alloc 8
+    store p+0, 200 as u8
+    b = load p+0 as u8
+    s = add b, 100
+    w = zext s as u64
+    c = call @chk(w, 300)
+    cnt = add cnt, c
+    !c
+    !b
+    !s
+    !w
+    q = sdiv -7, 2
+    c = call @chk(q, -3)
+    cnt = add cnt, c
+    !c
+    !q
+    !p
+    !buf
+    !lp
+    ok = eq cnt, 5
+    br ok -> L_OK, L_BAD
+L_OK:
+    !ok
+    !cnt
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !ok
+    !cnt
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
   (* fd/parse_float mirror (abort-sentinel eval found 4 names
      outside the ruled stub families): fd_open/fd_read/fd_close
      constant 3/3/0 ignoring args, sa_parse_float trim +
