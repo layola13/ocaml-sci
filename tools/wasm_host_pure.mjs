@@ -7,7 +7,7 @@
 // the net http2 client_request read back through buffer_* here.
 import { createHash, createHmac, createCipheriv, createDecipheriv,
          createPrivateKey, createPublicKey, sign as cryptoSign,
-         randomBytes }
+         generateKeyPairSync, randomBytes }
   from "node:crypto";
 import { readSync, writeSync, readFileSync, writeFileSync } from "node:fs";
 // interp settings-JSON -> packed SETTINGS payload (sci dialect);
@@ -7164,6 +7164,108 @@ export function makePureEnv(H) {
           `"e":"${b64urlEnc(parsed[1])}"}`, "utf8");
         return rsaWriteOut(out, cap, outLen, json);
       } catch { return 1n; }
+    },
+  });
+  // ---- rsa oaep/generate pair (unit 84b) ----
+  // oaep decrypt (key,klen,label,llen,ct,clen,out,cap,
+  // out_len): out_len null -> 1, else zeroed first; neg
+  // lens / null ptrs -> 1; key parse fail -> 1; every
+  // decryption failure past parsing -> 4 (clen != k,
+  // k < 66 or k > 512, c >= n, em[0] != 0, label hash,
+  // PS scan); success stores msg len, then cap -> 9,
+  // out null -> 1. MGF1-SHA256 manual, BigInt modexp.
+  // generate (bits,pub_out,pub_cap,pub_len,priv_out,
+  // priv_cap,priv_len): len ptrs null -> 1, both zeroed,
+  // bits outside even 1024..4096 -> 1; lens stored, then
+  // either over cap -> 9, either out null -> 1; node
+  // keygen SPKI + PKCS#8 e=65537, failure -> 5.
+  const mgf1Sha256 = (seed, outLen) => {
+    const parts = [];
+    let got = 0;
+    for (let counter = 0; got < outLen; counter++) {
+      const cbe = Buffer.alloc(4);
+      cbe.writeUInt32BE(counter, 0);
+      const h = createHash("sha256").update(seed).update(cbe)
+        .digest();
+      parts.push(h); got += h.length;
+    }
+    return Buffer.concat(parts).subarray(0, outLen);
+  };
+  Object.assign(env, {
+    sa_rsa_oaep_sha256_decrypt(key, klen, label, llen, ct, clen,
+                               out, cap, outLen) {
+      if (BigInt(outLen) === 0n) return 1n;
+      storeU64(outLen, 0n);
+      const kl = suI63(klen), ll = suI63(llen), cl = suI63(clen);
+      if (kl < 0 || ll < 0 || cl < 0 ||
+          (kl > 0 && BigInt(key) === 0n) ||
+          (ll > 0 && BigInt(label) === 0n) ||
+          (cl > 0 && BigInt(ct) === 0n)) return 1n;
+      try {
+        const parsed = rsaParsePrivate(
+          kl === 0 ? Buffer.alloc(0) : memBytes(key, BigInt(kl)));
+        if (parsed === null) return 1n;
+        const [nB, dB] = parsed;
+        const k = nB.length;
+        if (cl !== k || k < 66 || k > 512) return 4n;
+        const labelB = ll === 0 ? Buffer.alloc(0)
+                                 : memBytes(label, BigInt(ll));
+        const ctB = memBytes(ct, BigInt(cl));
+        const n = bnOf(nB), c = bnOf(ctB);
+        if (c >= n) return 4n;
+        const m = bnPowmod(c, bnOf(dB), n);
+        const em = Buffer.from(
+          m.toString(16).padStart(k * 2, "0"), "hex");
+        if (em[0] !== 0) return 4n;
+        const maskedSeed = em.subarray(1, 33);
+        const maskedDb = em.subarray(33);
+        const seedMask = mgf1Sha256(maskedDb, 32);
+        const seed = Buffer.from(maskedSeed.map(
+          (b, i) => b ^ seedMask[i]));
+        const dbMask = mgf1Sha256(seed, k - 33);
+        const db = Buffer.from(maskedDb.map(
+          (b, i) => b ^ dbMask[i]));
+        const lHash = createHash("sha256").update(labelB).digest();
+        if (!db.subarray(0, 32).equals(lHash)) return 4n;
+        let sep = -1, bad = false;
+        for (let i = 32; i < db.length; i++) {
+          if (sep < 0) {
+            if (db[i] === 1) sep = i;
+            else if (db[i] !== 0) bad = true;
+          }
+        }
+        if (bad || sep < 0) return 4n;
+        const msg = db.subarray(sep + 1);
+        storeU64(outLen, BigInt(msg.length));
+        if (msg.length > suI63(cap)) return 9n;
+        if (BigInt(out) === 0n) return 1n;
+        writeMem(out, msg);
+        return 0n;
+      } catch { return 1n; }
+    },
+    sa_rsa_generate_keypair(bits, pubOut, pubCap, pubLen,
+                            privOut, privCap, privLen) {
+      if (BigInt(pubLen) === 0n || BigInt(privLen) === 0n)
+        return 1n;
+      storeU64(pubLen, 0n);
+      storeU64(privLen, 0n);
+      const b = suI63(bits);
+      if (b < 1024 || b > 4096 || b % 2 !== 0) return 1n;
+      try {
+        const { publicKey, privateKey } = generateKeyPairSync(
+          "rsa", { modulusLength: b, publicExponent: 65537,
+            publicKeyEncoding: { type: "spki", format: "der" },
+            privateKeyEncoding: { type: "pkcs8", format: "der" } });
+        storeU64(pubLen, BigInt(publicKey.length));
+        storeU64(privLen, BigInt(privateKey.length));
+        if (publicKey.length > suI63(pubCap) ||
+            privateKey.length > suI63(privCap)) return 9n;
+        if (BigInt(pubOut) === 0n || BigInt(privOut) === 0n)
+          return 1n;
+        writeMem(pubOut, publicKey);
+        writeMem(privOut, privateKey);
+        return 0n;
+      } catch { return 5n; }
     },
   });
   // ---- b64 decode pair (unit 79a; interp stops at first
