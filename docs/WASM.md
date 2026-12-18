@@ -423,6 +423,19 @@ tui 51 检查、tui_event 180 检查双路字节等。
 缺口 561→546。普查仍 1942/1942，
 test_wasm 76/76。详见 RESULT-WASM-UNIT46.md。
 
+单元 47 完整度续：sa_cookie_jar 族 14 名 + 相邻
+cookie 值层 29 名全清。值层 parse/new/访问器/
+setter/match/header pairs/last_error 与 jar
+store/header/policy/at/evict/save/load/墙钟钩子
+全入 pure 宿主（PURE_NAME 路由扩 sa_cookie_），
+字节级镜像 interp RFC 6265（cookie-date 解析、
+Max-Age 饱和、outcome 0-4、path 长序+seq、
+Netscape 文件严格原子 load、错误文案）。
+cookie 149 检查、cookie_jar 98 检查双路 ok，
+save 文件字节等。缺口 546→503。普查仍
+1942/1942，test_wasm 76/76。详见
+RESULT-WASM-UNIT47.md。
+
 ```bash
 dune build -j 2
 ./_build/default/test/test_wasm.exe          # 结构测试 76 项
