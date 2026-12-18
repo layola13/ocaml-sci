@@ -3064,5 +3064,1429 @@ export function makePureEnv(H) {
       return 0n;
     },
   });
+  // ---- yaml parse + read layer (unit 53a; interp sa_yaml_*) ----
+  // Configuration-grade YAML 1.2 subset mirroring lib/interp.ml
+  // y_*/yaml_*: kinds 1 null 2 bool 3 int 4 float 5 string
+  // 6 array 7 table; block/flow, plain/single/double scalars,
+  // literal/folded block scalars, multi-document streams,
+  // anchors/aliases (deep copies), merge keys. Tags, complex
+  // keys, tab indentation, duplicate keys are hard errors with
+  // line/col. Byte strings ride as latin1.
+  // Codes: 0 ok, 1 bad arg / wrong kind, 2 bad handle, 3 absent.
+  const ymDocs = new Map();
+  let ymNextHandle = 1;
+  let ymErr = "";
+  const ymKey = (h) => Number(BigInt.asIntN(63, BigInt(h)));
+  const ymToInt = (v) => Number(BigInt.asIntN(63, BigInt(v)));
+  const ymRead = (ptr, len) => {
+    const n = ymToInt(len);
+    if (n <= 0) return "";
+    return memBytes(ptr, BigInt(n)).toString("latin1");
+  };
+  const ymOutStr = (outPtr, outLen, s) => {
+    storeU64(outPtr, hostAlloc(Buffer.from(s, "latin1")));
+    storeU64(outLen, BigInt(s.length));
+  };
+  const ymNewVal = (tk) => ({ tk, tb: false, ti: 0n, tf: 0, ts: "",
+    ta: [], ttab: [] });
+  class YmFail extends Error {}
+  class YmUnterminated extends Error {}
+  const ymFailAt = (line, col, msg) => {
+    throw new YmFail(
+      `yaml: syntax error (${msg}) at line ${line}, col ${col}`);
+  };
+  const ymFailUnsupported = (line, col, msg) => {
+    throw new YmFail(
+      `yaml: unsupported (${msg}) at line ${line}, col ${col}`);
+  };
+  const ymFailDup = (key, line, col) => {
+    throw new YmFail(
+      `yaml: duplicate key (${key}) at line ${line}, col ${col}`);
+  };
+  const ymFailAlias = (name, line, col) => {
+    throw new YmFail(
+      `yaml: unknown alias (${name}) at line ${line}, col ${col}`);
+  };
+  const ymRtrim = (s) => {
+    let e = s.length;
+    while (e > 0 && (s[e - 1] === " " || s[e - 1] === "\t"
+                     || s[e - 1] === "\r")) e--;
+    return s.slice(0, e);
+  };
+  const ymTrim = (s) => {
+    let i = 0;
+    while (i < s.length && (s[i] === " " || s[i] === "\t")) i++;
+    return ymRtrim(s.slice(i));
+  };
+  const ymIsBlank = (s) => {
+    for (const c of s) if (c !== " " && c !== "\t") return false;
+    return true;
+  };
+  const ymIsComment = (s) => {
+    let i = 0;
+    while (i < s.length && (s[i] === " " || s[i] === "\t")) i++;
+    return i < s.length && s[i] === "#";
+  };
+  const ymStripComment = (s) => {
+    const n = s.length;
+    let i = 0, quote = null;
+    while (i < n) {
+      const c = s[i];
+      if (quote === "'") {
+        if (c === "'") {
+          if (i + 1 < n && s[i + 1] === "'") i += 2;
+          else { quote = null; i++; }
+        } else i++;
+      } else if (quote === '"') {
+        if (c === "\\") i += 2;
+        else { if (c === '"') quote = null; i++; }
+      } else if (c === "#"
+                 && (i === 0 || s[i - 1] === " " || s[i - 1] === "\t"))
+        return ymRtrim(s.slice(0, i));
+      else {
+        if ((c === "'" || c === '"')
+            && (i === 0 || s[i - 1] === " " || s[i - 1] === "\t"
+                || s[i - 1] === ":" || s[i - 1] === "["
+                || s[i - 1] === "{" || s[i - 1] === ","))
+          quote = c;
+        i++;
+      }
+    }
+    return ymRtrim(s);
+  };
+  const ymPeek = (cur) =>
+    cur.i < cur.buf.length ? cur.buf[cur.i] : null;
+  const ymPeekAt = (cur, off) =>
+    cur.i + off < cur.buf.length ? cur.buf[cur.i + off] : null;
+  const ymBump = (cur) => {
+    const c = ymPeek(cur);
+    if (c === null) return null;
+    cur.i++;
+    if (c === "\n") { cur.line++; cur.col = 1; }
+    else cur.col++;
+    return c;
+  };
+  const ymConsumeNewlineRun = (cur) => {
+    let n = 0;
+    while (ymPeek(cur) === "\n") {
+      ymBump(cur); n++;
+      while (ymPeek(cur) === " " || ymPeek(cur) === "\t") ymBump(cur);
+    }
+    return n;
+  };
+  const ymAppendFolded = (out, newlines) => {
+    if (newlines <= 1) out.push(" ");
+    else for (let k = 0; k < newlines - 1; k++) out.push("\n");
+  };
+  const ymSpacesBeforeNewline = (cur) => {
+    let j = cur.i;
+    const n = cur.buf.length;
+    while (j < n && (cur.buf[j] === " " || cur.buf[j] === "\t")) j++;
+    return j < n && cur.buf[j] === "\n";
+  };
+  const ymParseSingle = (cur) => {
+    ymBump(cur);
+    const out = [];
+    for (;;) {
+      const c = ymPeek(cur);
+      if (c === null) throw new YmUnterminated();
+      else if (c === "'") {
+        if (ymPeekAt(cur, 1) === "'") {
+          ymBump(cur); ymBump(cur); out.push("'");
+        } else { ymBump(cur); return out.join(""); }
+      } else if (c === "\n") {
+        const n = ymConsumeNewlineRun(cur);
+        const next = ymPeek(cur);
+        if (next !== null && next !== "'" && out.length > 0)
+          ymAppendFolded(out, n);
+      } else if ((c === " " || c === "\t")
+                 && ymSpacesBeforeNewline(cur)) {
+        while (ymPeek(cur) === " " || ymPeek(cur) === "\t") ymBump(cur);
+      } else { out.push(c); ymBump(cur); }
+    }
+  };
+  const ymAppendCodepoint = (out, cp, line, col) => {
+    if (cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff))
+      ymFailAt(line, col,
+        "escape sequence is not a valid unicode codepoint");
+    if (cp < 0x80) out.push(String.fromCharCode(cp));
+    else if (cp < 0x800) out.push(String.fromCharCode(
+      0xc0 | (cp >> 6), 0x80 | (cp & 0x3f)));
+    else if (cp < 0x10000) out.push(String.fromCharCode(
+      0xe0 | (cp >> 12), 0x80 | ((cp >> 6) & 0x3f),
+      0x80 | (cp & 0x3f)));
+    else out.push(String.fromCharCode(
+      0xf0 | (cp >> 18), 0x80 | ((cp >> 12) & 0x3f),
+      0x80 | ((cp >> 6) & 0x3f), 0x80 | (cp & 0x3f)));
+  };
+  const ymParseDouble = (cur) => {
+    ymBump(cur);
+    const out = [];
+    for (;;) {
+      const c = ymPeek(cur);
+      if (c === null) throw new YmUnterminated();
+      else if (c === '"') { ymBump(cur); return out.join(""); }
+      else if (c === "\n") {
+        const n = ymConsumeNewlineRun(cur);
+        const next = ymPeek(cur);
+        if (next !== null && next !== '"' && out.length > 0)
+          ymAppendFolded(out, n);
+      } else if ((c === " " || c === "\t")
+                 && ymSpacesBeforeNewline(cur)) {
+        while (ymPeek(cur) === " " || ymPeek(cur) === "\t") ymBump(cur);
+      } else if (c === "\\") {
+        const escLine = cur.line, escCol = cur.col;
+        ymBump(cur);
+        const e = ymPeek(cur);
+        if (e === null) throw new YmUnterminated();
+        else if (e === "\n") ymConsumeNewlineRun(cur);
+        else {
+          ymBump(cur);
+          switch (e) {
+            case "0": out.push("\0"); break;
+            case "a": out.push("\x07"); break;
+            case "b": out.push("\b"); break;
+            case "t": case "\t": out.push("\t"); break;
+            case "n": out.push("\n"); break;
+            case "v": out.push("\x0b"); break;
+            case "f": out.push("\f"); break;
+            case "r": out.push("\r"); break;
+            case "e": out.push("\x1b"); break;
+            case '"': out.push('"'); break;
+            case "/": out.push("/"); break;
+            case "\\": out.push("\\"); break;
+            case " ": out.push(" "); break;
+            case "N": ymAppendCodepoint(out, 0x85, escLine, escCol); break;
+            case "_": ymAppendCodepoint(out, 0xa0, escLine, escCol); break;
+            case "L": ymAppendCodepoint(out, 0x2028, escLine, escCol); break;
+            case "P": ymAppendCodepoint(out, 0x2029, escLine, escCol); break;
+            case "x": case "u": case "U": {
+              const digits = e === "x" ? 2 : e === "u" ? 4 : 8;
+              let cp = 0;
+              for (let k = 0; k < digits; k++) {
+                const h = ymPeek(cur);
+                if (h === null) throw new YmUnterminated();
+                let d;
+                if (h >= "0" && h <= "9") d = h.charCodeAt(0) - 48;
+                else if (h >= "a" && h <= "f") d = h.charCodeAt(0) - 87;
+                else if (h >= "A" && h <= "F") d = h.charCodeAt(0) - 55;
+                else ymFailAt(escLine, escCol,
+                  "invalid hex digit in escape sequence");
+                cp = cp * 16 + d;
+                ymBump(cur);
+              }
+              ymAppendCodepoint(out, cp, escLine, escCol);
+              break;
+            }
+            default:
+              ymFailAt(escLine, escCol,
+                "unknown escape character in double-quoted scalar");
+          }
+        }
+      } else { out.push(c); ymBump(cur); }
+    }
+  };
+  const ymIsNull = (t) =>
+    t === "" || t === "~" || t === "null" || t === "Null"
+    || t === "NULL";
+  const ymDigitVal = (c) => {
+    if (c >= "0" && c <= "9") return c.charCodeAt(0) - 48;
+    if (c >= "a" && c <= "f") return c.charCodeAt(0) - 87;
+    if (c >= "A" && c <= "F") return c.charCodeAt(0) - 55;
+    return 0;
+  };
+  const ymIsDigitBase = (c, base) => {
+    let v = null;
+    if (c >= "0" && c <= "9") v = c.charCodeAt(0) - 48;
+    else if (c >= "a" && c <= "f") v = c.charCodeAt(0) - 87;
+    else if (c >= "A" && c <= "F") v = c.charCodeAt(0) - 55;
+    return v !== null && v < base;
+  };
+  const ymValidDigitRun = (s, base) => {
+    const n = s.length;
+    if (n === 0 || s[0] === "_" || s[n - 1] === "_") return false;
+    let prevUs = false, ok = true;
+    for (const c of s) {
+      if (c === "_") { if (prevUs) ok = false; prevUs = true; }
+      else {
+        if (!ymIsDigitBase(c, base)) ok = false;
+        prevUs = false;
+      }
+    }
+    return ok;
+  };
+  // [neg, base, digits] or null
+  const ymIntSyntax = (text) => {
+    const n = text.length;
+    let neg = false, start = 0;
+    if (n > 0 && (text[0] === "+" || text[0] === "-")) {
+      neg = text[0] === "-"; start = 1;
+    }
+    const s = text.slice(start);
+    const m = s.length;
+    if (m === 0) return null;
+    if (m > 2 && s[0] === "0" && (s[1] === "x" || s[1] === "X"))
+      return ymValidDigitRun(s.slice(2), 16)
+        ? [neg, 16, s.slice(2)] : null;
+    if (m > 2 && s[0] === "0" && (s[1] === "o" || s[1] === "O"))
+      return ymValidDigitRun(s.slice(2), 8)
+        ? [neg, 8, s.slice(2)] : null;
+    if (m > 2 && s[0] === "0" && (s[1] === "b" || s[1] === "B"))
+      return ymValidDigitRun(s.slice(2), 2)
+        ? [neg, 2, s.slice(2)] : null;
+    if (m > 1 && s[0] === "0" && ymValidDigitRun(s, 8))
+      return [neg, 8, s];
+    if (ymValidDigitRun(s, 10)) return [neg, 10, s];
+    return null;
+  };
+  const ymParseIntExact = ([neg, base, digits]) => {
+    let mag = 0n, overflow = false;
+    const b = BigInt(base);
+    for (const c of digits) {
+      if (c !== "_" && !overflow) {
+        const d = BigInt(ymDigitVal(c));
+        const limit = ((1n << 64n) - 1n - d) / b;
+        if (mag > limit) overflow = true;
+        else mag = mag * b + d;
+      }
+    }
+    if (overflow) return null;
+    if (neg) {
+      if (mag > (1n << 63n)) return null;
+      return mag === (1n << 63n) ? -(1n << 63n) : -mag;
+    }
+    if (mag > (1n << 63n) - 1n) return null;
+    return mag;
+  };
+  const ymFloatFromInt = ([neg, base, digits]) => {
+    let v = 0;
+    for (const c of digits)
+      if (c !== "_") v = v * base + ymDigitVal(c);
+    return neg ? -v : v;
+  };
+  const ymParseFloat = (text) => {
+    const n = text.length;
+    let neg = false, start = 0;
+    if (n > 0 && (text[0] === "+" || text[0] === "-")) {
+      neg = text[0] === "-"; start = 1;
+    }
+    const s = text.slice(start);
+    if (s === ".inf" || s === ".Inf" || s === ".INF")
+      return neg ? -Infinity : Infinity;
+    if (s === ".nan" || s === ".NaN" || s === ".NAN") return NaN;
+    const ei = s.indexOf("e"), ej = s.indexOf("E");
+    let mant, exp = null;
+    if (ei >= 0 && ej >= 0) {
+      const k = Math.min(ei, ej);
+      mant = s.slice(0, k); exp = s.slice(k + 1);
+    } else if (ei >= 0) { mant = s.slice(0, ei); exp = s.slice(ei + 1); }
+    else if (ej >= 0) { mant = s.slice(0, ej); exp = s.slice(ej + 1); }
+    else mant = s;
+    let expOk = true;
+    if (exp !== null) {
+      const ed = exp.length > 0 && (exp[0] === "+" || exp[0] === "-")
+        ? exp.slice(1) : exp;
+      expOk = ymValidDigitRun(ed, 10);
+    }
+    let mantOk;
+    const di = mant.indexOf(".");
+    if (di >= 0) {
+      const a = mant.slice(0, di), b = mant.slice(di + 1);
+      mantOk = !(a === "" && b === "")
+        && (a === "" || ymValidDigitRun(a, 10))
+        && (b === "" || ymValidDigitRun(b, 10));
+    } else mantOk = exp !== null && ymValidDigitRun(mant, 10);
+    if (!(expOk && mantOk)) return null;
+    let cleaned = (neg ? "-" : "") + s.replaceAll("_", "");
+    if (cleaned.length >= 128) return null;
+    const ci = cleaned.indexOf(".");
+    if (ci >= 0 && (ci + 1 === cleaned.length
+                    || cleaned[ci + 1] === "e"
+                    || cleaned[ci + 1] === "E"))
+      cleaned = cleaned.slice(0, ci + 1) + "0" + cleaned.slice(ci + 1);
+    const v = Number(cleaned);
+    return Number.isNaN(v) && cleaned !== "NaN" ? null : v;
+  };
+  const ymNull = () => ymNewVal(1);
+  const ymString = (s) => { const v = ymNewVal(5); v.ts = s; return v; };
+  const ymResolvePlain = (text) => {
+    if (ymIsNull(text)) return ymNull();
+    if (text === "true" || text === "True" || text === "TRUE") {
+      const v = ymNewVal(2); v.tb = true; return v;
+    }
+    if (text === "false" || text === "False" || text === "FALSE")
+      return ymNewVal(2);
+    const syn = ymIntSyntax(text);
+    if (syn) {
+      const i = ymParseIntExact(syn);
+      if (i !== null) { const v = ymNewVal(3); v.ti = i; return v; }
+      const v = ymNewVal(4); v.tf = ymFloatFromInt(syn); return v;
+    }
+    const f = ymParseFloat(text);
+    if (f !== null) { const v = ymNewVal(4); v.tf = f; return v; }
+    return ymString(text);
+  };
+  const ymClone = (v) => {
+    const out = ymNewVal(v.tk);
+    out.tb = v.tb; out.ti = v.ti; out.tf = v.tf; out.ts = v.ts;
+    out.ta = v.ta.map(ymClone);
+    out.ttab = v.ttab.map(([k, x]) => [k, ymClone(x)]);
+    return out;
+  };
+  const ymIsIndicator = (c) =>
+    "!&*[]{},#|>@%`".includes(c);
+  // [key, colonIndex] or null
+  const ymScanBlockKey = (content, lineNo) => {
+    const n = content.length;
+    if (n === 0) return null;
+    const c0 = content[0];
+    if (c0 === "'" || c0 === '"') {
+      const cur = { buf: content, i: 0, line: lineNo, col: 1 };
+      try {
+        const key = c0 === "'" ? ymParseSingle(cur)
+                               : ymParseDouble(cur);
+        let j = cur.i;
+        while (j < n && content[j] === " ") j++;
+        if (j < n && content[j] === ":"
+            && (j + 1 === n || content[j + 1] === " "))
+          return [key, j];
+        return null;
+      } catch (e) {
+        if (e instanceof YmUnterminated) return null;
+        throw e;
+      }
+    }
+    if (ymIsIndicator(c0)) return null;
+    let i = 0;
+    while (i < n) {
+      const c = content[i];
+      if (c === ":" && (i + 1 === n || content[i + 1] === " ")) {
+        const key = ymRtrim(content.slice(0, i));
+        if (key !== "") return [key, i];
+        return null;
+      } else if (c === "#" && i > 0 && content[i - 1] === " ")
+        return null;
+      else i++;
+    }
+    return null;
+  };
+  const ymMarkerRest = (raw, marker) => {
+    if (!raw.startsWith(marker)) return null;
+    if (raw.length === marker.length) return "";
+    const c = raw[marker.length];
+    if (c !== " " && c !== "\t") return null;
+    return raw.slice(marker.length + 1);
+  };
+  // [lines, ranges]
+  const ymSplitDocuments = (src) => {
+    const lines = [], ranges = [];
+    let docOpen = false, afterEnd = false, curStart = 0;
+    const phys = src.split("\n");
+    phys.forEach((raw0, idx) => {
+      const lineNo = idx + 1;
+      const raw = raw0.length > 0 && raw0[raw0.length - 1] === "\r"
+        ? raw0.slice(0, -1) : raw0;
+      let handled = false;
+      if (!docOpen && raw.length > 0 && raw[0] === "%") {
+        handled = true;
+        if (raw.startsWith("%YAML")) {
+          const rest = ymTrim(raw.slice(5));
+          const si = rest.indexOf(" "), ti = rest.indexOf("\t");
+          let tok;
+          if (si >= 0 && ti >= 0) tok = rest.slice(0, Math.min(si, ti));
+          else if (si >= 0) tok = rest.slice(0, si);
+          else if (ti >= 0) tok = rest.slice(0, ti);
+          else tok = rest;
+          const dot = tok.indexOf(".");
+          let ok = false;
+          if (dot >= 0) {
+            const major = tok.slice(0, dot);
+            const minor = tok.slice(dot + 1);
+            ok = major === "1" && minor !== ""
+              && /^[0-9]+$/.test(minor);
+          }
+          if (!ok) ymFailUnsupported(lineNo, 1,
+            "only %YAML 1.x documents are supported");
+        } else if (raw.startsWith("%TAG"))
+          ymFailUnsupported(lineNo, 1, "%TAG directive");
+        else ymFailUnsupported(lineNo, 1, "unknown directive");
+      }
+      if (!handled) {
+        const rest = ymMarkerRest(raw, "---");
+        if (rest !== null) {
+          handled = true;
+          if (docOpen) ranges.push([curStart, lines.length]);
+          docOpen = true; afterEnd = false;
+          curStart = lines.length;
+          if (ymTrim(rest) !== "" && !ymIsComment(rest)) {
+            let off = 0;
+            while (off < rest.length
+                   && (rest[off] === " " || rest[off] === "\t")) off++;
+            lines.push({ no: lineNo, raw: rest.slice(off),
+                         col0: 4 + off });
+          }
+        }
+      }
+      if (!handled) {
+        const rest = ymMarkerRest(raw, "...");
+        if (rest !== null) {
+          handled = true;
+          if (ymTrim(rest) !== "")
+            ymFailAt(lineNo, 5,
+              "unexpected content after document end marker");
+          if (docOpen) {
+            ranges.push([curStart, lines.length]);
+            docOpen = false;
+          }
+          afterEnd = true;
+        }
+      }
+      if (!handled) {
+        const significant = !ymIsBlank(raw) && !ymIsComment(raw);
+        if (significant && afterEnd)
+          ymFailAt(lineNo, 1, "did not find expected <document start>");
+        if (!docOpen) {
+          if (significant) {
+            docOpen = true; afterEnd = false;
+            curStart = lines.length;
+            lines.push({ no: lineNo, raw, col0: 0 });
+          }
+        } else lines.push({ no: lineNo, raw, col0: 0 });
+      }
+    });
+    if (docOpen) ranges.push([curStart, lines.length]);
+    return [lines, ranges];
+  };
+  const ymBuilderAdd = (parts, key, value, line, col) => {
+    for (const p of parts)
+      if (p.entry && p.entry[0] === key) ymFailDup(key, line, col);
+    parts.push({ entry: [key, value] });
+  };
+  const ymBuilderMerge = (parts, value, line, col) => {
+    if (value.tk === 7) parts.push({ merge: value });
+    else if (value.tk === 6) {
+      for (const item of value.ta) {
+        if (item.tk !== 7) ymFailAt(line, col,
+          "merge key value must be a mapping or a sequence of mappings");
+        parts.push({ merge: item });
+      }
+    } else ymFailAt(line, col,
+      "merge key value must be a mapping or a sequence of mappings");
+  };
+  const ymBuilderFinish = (parts) => {
+    const table = ymNewVal(7);
+    const hasExplicit = (key) =>
+      parts.some((p) => p.entry && p.entry[0] === key);
+    for (const p of parts) {
+      if (p.entry) table.ttab.push(p.entry);
+      else for (const [k, v] of p.merge.ttab)
+        if (!table.ttab.some(([kk]) => kk === k) && !hasExplicit(k))
+          table.ttab.push([k, v]);
+    }
+    return table;
+  };
+  const ymLineIndent = (line) => {
+    const n = line.raw.length;
+    let i = 0, firstTab = null;
+    while (i < n && (line.raw[i] === " " || line.raw[i] === "\t")) {
+      if (line.raw[i] === "\t" && firstTab === null) firstTab = i;
+      i++;
+    }
+    if (i >= n) return 0;
+    if (firstTab !== null)
+      ymFailAt(line.no, line.col0 + firstTab + 1,
+        "tab character used for indentation");
+    return i;
+  };
+  const ymIsSeqStart = (content) =>
+    (content.length === 1 && content[0] === "-")
+    || (content.length > 1 && content[0] === "-"
+        && content[1] === " ");
+  const ymIsAnchorChar = (c) =>
+    (c >= "a" && c <= "z") || (c >= "A" && c <= "Z")
+    || (c >= "0" && c <= "9") || c === "_" || c === "-";
+  const ymValidAnchor = (name) =>
+    name !== "" && [...name].every(ymIsAnchorChar);
+  // [anchor, rest, col]
+  const ymStripPrefixes = (text, lineNo, col, existing) => {
+    let rest = text, c = col, anchor = existing;
+    for (;;) {
+      let k = 0;
+      while (k < rest.length && (rest[k] === " " || rest[k] === "\t"))
+        k++;
+      rest = rest.slice(k); c += k;
+      if (rest === "") break;
+      else if (rest[0] === "&") {
+        if (anchor !== null)
+          ymFailAt(lineNo, c, "duplicate anchor on the same node");
+        let e = 1;
+        while (e < rest.length && ymIsAnchorChar(rest[e])) e++;
+        if (e === 1) ymFailAt(lineNo, c, "empty anchor name");
+        anchor = rest.slice(1, e);
+        rest = rest.slice(e); c += e;
+      } else if (rest[0] === "!")
+        ymFailUnsupported(lineNo, c, "explicit tags are not supported");
+      else break;
+    }
+    return [anchor, rest, c];
+  };
+  const ymSkipBlank = (p) => {
+    while (p.pos < p.end
+           && (ymIsBlank(p.lines[p.pos].raw)
+               || ymIsComment(p.lines[p.pos].raw))) p.pos++;
+  };
+  const ymPeekView = (p) => {
+    const line = p.lines[p.pos];
+    const ind = ymLineIndent(line);
+    return { no: line.no, ind, content: line.raw.slice(ind),
+             col: line.col0 + ind + 1, physical: true };
+  };
+  const ymRegister = (p, anchor, value) => {
+    if (anchor !== null) p.anchors.set(anchor, value);
+  };
+  const ymParseBlockNode = (p, minIndent, anchor, parentIndent) => {
+    let first = null;
+    if (p.pending) { first = p.pending; p.pending = null; }
+    else {
+      ymSkipBlank(p);
+      if (p.pos < p.end) {
+        const v = ymPeekView(p);
+        if (v.ind >= minIndent) first = v;
+      }
+    }
+    if (!first) return ymNull();
+    const content = ymStripComment(first.content);
+    const [pfxAnchor, rest, pfxCol] =
+      ymStripPrefixes(content, first.no, first.col, anchor);
+    if (rest === "") {
+      if (first.physical) p.pos++;
+      ymSkipBlank(p);
+      if (p.pos >= p.end) {
+        ymRegister(p, pfxAnchor, ymNull());
+        return ymNull();
+      }
+      const nv = ymPeekView(p);
+      if (nv.ind < first.ind) {
+        ymRegister(p, pfxAnchor, ymNull());
+        return ymNull();
+      }
+      return ymParseBlockNode(p, first.ind, pfxAnchor, parentIndent);
+    }
+    if (ymIsSeqStart(rest))
+      return ymParseBlockSequence(p, first.ind, pfxAnchor,
+        { ...first, content: rest, col: pfxCol });
+    if (ymScanBlockKey(rest, first.no) !== null)
+      return ymParseBlockMapping(p, first.ind, pfxAnchor,
+        { ...first, content: rest, col: pfxCol });
+    if (first.physical) p.pos++;
+    return ymParseInlineNode(p, rest, first.no, pfxCol,
+      parentIndent, pfxAnchor);
+  };
+  const ymParseNestedValue = (p, keyIndent, anchor, allowSameSeq) => {
+    ymSkipBlank(p);
+    if (p.pos >= p.end) {
+      ymRegister(p, anchor, ymNull());
+      return ymNull();
+    }
+    const nv = ymPeekView(p);
+    if (nv.ind > keyIndent)
+      return ymParseBlockNode(p, keyIndent + 1, anchor, keyIndent);
+    if (allowSameSeq && nv.ind === keyIndent) {
+      const content = ymStripComment(nv.content);
+      const [pfxAnchor, rest, pfxCol] =
+        ymStripPrefixes(content, nv.no, nv.col, anchor);
+      if (ymIsSeqStart(rest))
+        return ymParseBlockSequence(p, keyIndent, pfxAnchor,
+          { ...nv, content: rest, col: pfxCol });
+      ymRegister(p, anchor, ymNull());
+      return ymNull();
+    }
+    ymRegister(p, anchor, ymNull());
+    return ymNull();
+  };
+  const ymParseValueAfterKey = (p, restRaw, lineNo, restCol,
+                                keyIndent) => {
+    const [anchor, rest, col] =
+      ymStripPrefixes(restRaw, lineNo, restCol, null);
+    if (rest === "") return ymParseNestedValue(p, keyIndent, anchor, true);
+    return ymParseInlineNode(p, rest, lineNo, col, keyIndent, anchor);
+  };
+  const ymParseBlockMapping = (p, indent, anchor, first) => {
+    const parts = [];
+    let firstPending = first;
+    for (;;) {
+      let v = null;
+      if (firstPending) { v = firstPending; firstPending = null; }
+      else {
+        ymSkipBlank(p);
+        if (p.pos < p.end) {
+          const pv = ymPeekView(p);
+          if (pv.ind === indent) v = pv;
+        }
+      }
+      if (!v) break;
+      const content = ymStripComment(v.content);
+      if (content === "") {
+        if (v.physical) p.pos++;
+      } else if (ymIsSeqStart(content)) {
+        if (!v.physical) ymFailAt(v.no, v.col,
+          "unexpected sequence entry inside a mapping");
+        break;
+      } else {
+        if (content.length >= 2 && content[0] === "?"
+            && content[1] === " ")
+          ymFailUnsupported(v.no, v.col, "explicit (complex) keys");
+        const scanned = ymScanBlockKey(content, v.no);
+        if (!scanned)
+          ymFailAt(v.no, v.col, "could not find expected ':'");
+        const [key, colon] = scanned;
+        if (v.physical) p.pos++;
+        const rest = content.slice(colon + 1);
+        const value = ymParseValueAfterKey(p, rest, v.no,
+          v.col + colon + 1, indent);
+        if (key === "<<") ymBuilderMerge(parts, value, v.no, v.col);
+        else ymBuilderAdd(parts, key, value, v.no, v.col);
+      }
+    }
+    const result = ymBuilderFinish(parts);
+    ymRegister(p, anchor, result);
+    return result;
+  };
+  const ymParseBlockSequence = (p, indent, anchor, first) => {
+    const items = [];
+    let firstPending = first;
+    for (;;) {
+      let v = null;
+      if (firstPending) { v = firstPending; firstPending = null; }
+      else {
+        ymSkipBlank(p);
+        if (p.pos < p.end) {
+          const pv = ymPeekView(p);
+          if (pv.ind === indent) v = pv;
+        }
+      }
+      if (!v) break;
+      const content = ymStripComment(v.content);
+      if (!ymIsSeqStart(content)) {
+        if (!v.physical)
+          ymFailAt(v.no, v.col, "expected a sequence entry");
+        break;
+      }
+      if (v.physical) p.pos++;
+      let idx = 1;
+      while (idx < content.length && content[idx] === " ") idx++;
+      const rest = content.slice(idx);
+      let item;
+      if (rest === "") item = ymParseNestedValue(p, indent, null, false);
+      else {
+        p.pending = { no: v.no, ind: indent + idx, content: rest,
+                      col: v.col + idx, physical: false };
+        item = ymParseBlockNode(p, indent + idx, null, indent);
+      }
+      items.push(item);
+    }
+    const result = ymNewVal(6);
+    result.ta = items;
+    ymRegister(p, anchor, result);
+    return result;
+  };
+  const ymParseInlineNode = (p, text, lineNo, col, parentIndent,
+                             anchor) => {
+    const c0 = text[0];
+    let value;
+    if (c0 === "|" || c0 === ">")
+      value = ymParseBlockScalar(p, text, lineNo, col, parentIndent);
+    else if (c0 === "[" || c0 === "{") {
+      const buf = ymGatherFlow(p, text, lineNo);
+      const cur = { buf, i: 0, line: lineNo, col };
+      value = ymFlowParseNode(p, cur);
+      ymFlowSkipWs(cur);
+      if (cur.i !== buf.length)
+        ymFailAt(cur.line, cur.col,
+          "unexpected content after flow collection");
+    } else if (c0 === "'" || c0 === '"')
+      value = ymString(ymParseQuotedGathered(p, text, lineNo, col, c0));
+    else if (c0 === "*") {
+      const name = ymTrim(text.slice(1));
+      if (!ymValidAnchor(name))
+        ymFailAt(lineNo, col, "invalid alias name");
+      const src = p.anchors.get(name);
+      if (src === undefined) ymFailAlias(name, lineNo, col + 1);
+      value = ymClone(src);
+    } else value = ymParsePlainBlock(p, text, lineNo, col, parentIndent);
+    ymRegister(p, anchor, value);
+    return value;
+  };
+  const ymParseQuotedGathered = (p, firstText, lineNo, col, quote) => {
+    let buf = firstText;
+    for (;;) {
+      const cur = { buf, i: 0, line: lineNo, col };
+      try {
+        const text = quote === "'" ? ymParseSingle(cur)
+                                   : ymParseDouble(cur);
+        let rest = buf.slice(cur.i);
+        const nl = rest.indexOf("\n");
+        if (nl >= 0) rest = rest.slice(0, nl);
+        if (ymTrim(ymStripComment(rest)) !== "")
+          ymFailAt(cur.line, cur.col,
+            "unexpected content after quoted scalar");
+        return text;
+      } catch (e) {
+        if (!(e instanceof YmUnterminated)) throw e;
+        if (p.pos >= p.end)
+          ymFailAt(lineNo, col, "unterminated quoted scalar");
+        buf = buf + "\n" + p.lines[p.pos].raw;
+        p.pos++;
+      }
+    }
+  };
+  const ymParsePlainBlock = (p, firstText, lineNo, col,
+                             parentIndent) => {
+    if (firstText.length > 1 && firstText[0] === "-"
+        && firstText[1] === " ")
+      ymFailAt(lineNo, col,
+        "block sequence entries are not allowed in this context");
+    if (firstText.length > 1 && firstText[0] === "?"
+        && firstText[1] === " ")
+      ymFailUnsupported(lineNo, col, "explicit (complex) keys");
+    let hasColonSpace = false;
+    for (let i = 0; i + 1 < firstText.length; i++)
+      if (firstText[i] === ":" && firstText[i + 1] === " ")
+        hasColonSpace = true;
+    if (hasColonSpace)
+      ymFailAt(lineNo, col, "mapping values are not allowed here");
+    const parts = [[ymRtrim(firstText), 0]];
+    let scan = p.pos, consumed = p.pos, pendingBlanks = 0;
+    let go = true;
+    while (go && scan < p.end) {
+      const line = p.lines[scan];
+      if (ymIsBlank(line.raw) || ymIsComment(line.raw)) {
+        pendingBlanks++; scan++;
+      } else {
+        const ind = ymLineIndent(line);
+        if (ind <= parentIndent) go = false;
+        else {
+          const content = ymStripComment(line.raw.slice(ind));
+          if (content === "") { pendingBlanks++; scan++; }
+          else if (ymIsSeqStart(content))
+            ymFailAt(line.no, line.col0 + ind + 1,
+              "block sequence entries are not allowed in this context");
+          else if (ymScanBlockKey(content, line.no) !== null)
+            ymFailAt(line.no, line.col0 + ind + 1,
+              "mapping values are not allowed here");
+          else {
+            parts.push([content, pendingBlanks + 1]);
+            pendingBlanks = 0;
+            scan++; consumed = scan;
+          }
+        }
+      }
+    }
+    p.pos = consumed;
+    const out = [];
+    parts.forEach(([text, gap], idx) => {
+      if (idx > 0) ymAppendFolded(out, gap);
+      out.push(text);
+    });
+    return ymResolvePlain(out.join(""));
+  };
+  const ymParseBlockScalar = (p, header, lineNo, col, parentIndent) => {
+    const folded = header[0] === ">";
+    let chomp = 0, indicator = null;
+    let seenChomp = false, seenInd = false, i = 1;
+    let go = true;
+    while (go && i < header.length) {
+      const c = header[i];
+      if (c === "+" || c === "-") {
+        if (seenChomp) ymFailAt(lineNo, col + i,
+          "duplicate chomping indicator in block scalar header");
+        seenChomp = true;
+        chomp = c === "+" ? 2 : 1;
+        i++;
+      } else if (c >= "1" && c <= "9") {
+        if (seenInd) ymFailAt(lineNo, col + i,
+          "duplicate indent indicator in block scalar header");
+        seenInd = true;
+        indicator = c.charCodeAt(0) - 48;
+        i++;
+      } else go = false;
+    }
+    if (ymTrim(header.slice(i)) !== "")
+      ymFailAt(lineNo, col + i, "invalid block scalar header");
+    const countSpaces = (s) => {
+      let k = 0;
+      while (k < s.length && s[k] === " ") k++;
+      return k;
+    };
+    let contentIndent = null;
+    if (indicator !== null) contentIndent = parentIndent + indicator;
+    else {
+      let detected = null, j = p.pos;
+      while (detected === null && j < p.end) {
+        const line = p.lines[j];
+        if (!ymIsBlank(line.raw)) detected = countSpaces(line.raw);
+        j++;
+      }
+      if (detected !== null && detected > parentIndent)
+        contentIndent = detected;
+    }
+    if (contentIndent === null) return ymString("");
+    const collected = [];
+    let j = p.pos;
+    go = true;
+    while (go && j < p.end) {
+      const line = p.lines[j];
+      if (ymIsBlank(line.raw)) { collected.push(""); j++; }
+      else if (countSpaces(line.raw) < contentIndent) go = false;
+      else { collected.push(line.raw.slice(contentIndent)); j++; }
+    }
+    p.pos = j;
+    let trailing = 0;
+    const body = [...collected];
+    while (body.length > 0 && body[body.length - 1] === "") {
+      trailing++; body.pop();
+    }
+    const out = [];
+    if (!folded) {
+      body.forEach((l, idx) => {
+        if (idx > 0) out.push("\n");
+        out.push(l);
+      });
+    } else {
+      let idx = 0;
+      while (idx < body.length && body[idx] === "") {
+        out.push("\n"); idx++;
+      }
+      let havePrev = false, prev = "", gap = 0;
+      while (idx < body.length) {
+        const l = body[idx];
+        if (havePrev) {
+          if (gap === 1) {
+            if ((prev !== "" && prev[0] === " ")
+                || (l !== "" && l[0] === " ")) out.push("\n");
+            else out.push(" ");
+          } else for (let k = 0; k < gap - 1; k++) out.push("\n");
+        }
+        out.push(l);
+        prev = l; havePrev = true;
+        let blanks = 0, nxt = idx + 1;
+        while (nxt < body.length && body[nxt] === "") {
+          blanks++; nxt++;
+        }
+        gap = blanks + 1;
+        idx = nxt;
+      }
+    }
+    if (body.length > 0)
+      for (let k = 0; k <= trailing; k++) out.push("\n");
+    else for (let k = 0; k < trailing; k++) out.push("\n");
+    let text = out.join("");
+    const stripNl = (s) => {
+      let e = s.length;
+      while (e > 0 && s[e - 1] === "\n") e--;
+      return s.slice(0, e);
+    };
+    if (chomp === 1) text = stripNl(text);
+    else if (chomp === 0) {
+      const s = stripNl(text);
+      text = s === "" ? "" : s + "\n";
+    }
+    return ymString(text);
+  };
+  const ymGatherFlow = (p, firstText, lineNo) => {
+    let buf = firstText;
+    while (!ymFlowBalanced(buf)) {
+      if (p.pos >= p.end)
+        ymFailAt(lineNo, 1, "unterminated flow collection");
+      buf = buf + "\n" + p.lines[p.pos].raw;
+      p.pos++;
+    }
+    return buf;
+  };
+  const ymFlowBalanced = (buf) => {
+    let depth = 0, quote = null, comment = false, i = 0;
+    const n = buf.length;
+    while (i < n) {
+      const c = buf[i];
+      if (comment) {
+        if (c === "\n") comment = false;
+        i++;
+      } else if (quote === "'") {
+        if (c === "'") {
+          if (i + 1 < n && buf[i + 1] === "'") i += 2;
+          else { quote = null; i++; }
+        } else i++;
+      } else if (quote === '"') {
+        if (c === "\\") i += 2;
+        else { if (c === '"') quote = null; i++; }
+      } else if (c === "#"
+                 && (i === 0 || buf[i - 1] === " "
+                     || buf[i - 1] === "\t" || buf[i - 1] === "\n")) {
+        comment = true; i++;
+      } else {
+        if (c === "'" || c === '"') quote = c;
+        if (c === "[" || c === "{") depth++;
+        if (c === "]" || c === "}") depth--;
+        i++;
+      }
+    }
+    return depth <= 0;
+  };
+  const ymFlowSkipWs = (cur) => {
+    for (;;) {
+      const c = ymPeek(cur);
+      if (c === " " || c === "\t" || c === "\n" || c === "\r")
+        ymBump(cur);
+      else if (c === "#") {
+        while (ymPeek(cur) !== null && ymPeek(cur) !== "\n")
+          ymBump(cur);
+      } else break;
+    }
+  };
+  const ymFlowReadAnchor = (cur) => {
+    const start = cur.i;
+    for (;;) {
+      const c = ymPeek(cur);
+      if (c !== null && ymIsAnchorChar(c)) ymBump(cur);
+      else break;
+    }
+    if (cur.i === start)
+      ymFailAt(cur.line, cur.col, "empty anchor name");
+    return cur.buf.slice(start, cur.i);
+  };
+  // [value, keyText]
+  const ymFlowParseNodeFull = (p, cur) => {
+    let anchor = null;
+    for (;;) {
+      ymFlowSkipWs(cur);
+      const c = ymPeek(cur);
+      if (c === null) ymFailAt(cur.line, cur.col,
+        "unexpected end of flow collection");
+      else if (c === "&") {
+        if (anchor !== null) ymFailAt(cur.line, cur.col,
+          "duplicate anchor on the same node");
+        ymBump(cur);
+        anchor = ymFlowReadAnchor(cur);
+      } else if (c === "!") ymFailUnsupported(cur.line, cur.col,
+        "explicit tags are not supported");
+      else break;
+    }
+    const node = ymFlowParseAtom(p, cur);
+    ymRegister(p, anchor, node[0]);
+    return node;
+  };
+  const ymFlowParseNode = (p, cur) => ymFlowParseNodeFull(p, cur)[0];
+  const ymFlowParseAtom = (p, cur) => {
+    const c = ymPeek(cur);
+    if (c === null) ymFailAt(cur.line, cur.col,
+      "unexpected end of flow collection");
+    if (c === "[") return ymFlowParseSequence(p, cur);
+    if (c === "{") return ymFlowParseMapping(p, cur);
+    if (c === "|" || c === ">") ymFailAt(cur.line, cur.col,
+      "block scalars are not allowed in flow collections");
+    if (c === "'" || c === '"') {
+      let text;
+      try {
+        text = c === "'" ? ymParseSingle(cur) : ymParseDouble(cur);
+      } catch (e) {
+        if (e instanceof YmUnterminated)
+          ymFailAt(cur.line, cur.col, "unterminated quoted scalar");
+        throw e;
+      }
+      return [ymString(text), text];
+    }
+    if (c === "*") {
+      ymBump(cur);
+      const name = ymFlowReadAnchor(cur);
+      const src = p.anchors.get(name);
+      if (src === undefined) ymFailAlias(name, cur.line, cur.col);
+      const v = ymClone(src);
+      return [v, v.tk === 5 ? v.ts : null];
+    }
+    return ymFlowParsePlain(p, cur);
+  };
+  const ymFlowParsePlain = (p, cur) => {
+    const startLine = cur.line, startCol = cur.col;
+    const raw = [];
+    let prev = null;
+    for (;;) {
+      const c = ymPeek(cur);
+      if (c === null) break;
+      if (c === "," || c === "[" || c === "]" || c === "{"
+          || c === "}") break;
+      if (c === ":") {
+        const nx = ymPeekAt(cur, 1);
+        if (nx === null || nx === " " || nx === "\t" || nx === "\n"
+            || nx === "," || nx === "]" || nx === "}"
+            || nx === "[" || nx === "{") break;
+      }
+      if (c === "#" && (prev === null || prev === " "
+                        || prev === "\t" || prev === "\n")) break;
+      raw.push(c);
+      prev = c;
+      ymBump(cur);
+    }
+    const text = ymFoldFlowPlain(raw.join(""));
+    if (text === "") ymFailAt(startLine, startCol, "expected a value");
+    return [ymResolvePlain(text), text];
+  };
+  const ymFoldFlowPlain = (raw) => {
+    const out = [];
+    let started = false, pending = 0;
+    for (const seg0 of raw.split("\n")) {
+      const seg = ymTrim(seg0);
+      if (!started) {
+        if (seg !== "") { out.push(seg); started = true; }
+      } else if (seg === "") pending++;
+      else {
+        ymAppendFolded(out, pending + 1);
+        out.push(seg);
+        pending = 0;
+      }
+    }
+    return out.join("");
+  };
+  const ymFlowParsePairValue = (p, cur) => {
+    ymFlowSkipWs(cur);
+    const c = ymPeek(cur);
+    if (c === null || c === "," || c === "}" || c === "]")
+      return ymNull();
+    return ymFlowParseNode(p, cur);
+  };
+  const ymFlowParseSequence = (p, cur) => {
+    ymBump(cur);
+    const items = [];
+    ymFlowSkipWs(cur);
+    if (ymPeek(cur) === "]") {
+      ymBump(cur);
+      return [ymNewVal(6), null];
+    }
+    for (;;) {
+      items.push(ymFlowParseEntry(p, cur));
+      ymFlowSkipWs(cur);
+      const c = ymPeek(cur);
+      if (c === null) ymFailAt(cur.line, cur.col,
+        "unterminated flow sequence");
+      else if (c === ",") {
+        ymBump(cur);
+        ymFlowSkipWs(cur);
+        if (ymPeek(cur) === "]") { ymBump(cur); break; }
+      } else if (c === "]") { ymBump(cur); break; }
+      else ymFailAt(cur.line, cur.col,
+        "expected ',' or ']' in flow sequence");
+    }
+    const v = ymNewVal(6);
+    v.ta = items;
+    return [v, null];
+  };
+  const ymFlowParseEntry = (p, cur) => {
+    const [firstValue, firstKey] = ymFlowParseNodeFull(p, cur);
+    ymFlowSkipWs(cur);
+    if (ymPeek(cur) === ":") {
+      if (firstKey === null) ymFailAt(cur.line, cur.col,
+        "mapping key in a flow sequence must be a scalar");
+      const keyLine = cur.line, keyCol = cur.col;
+      ymBump(cur);
+      const parts = [];
+      const value = ymFlowParsePairValue(p, cur);
+      if (firstKey === "<<")
+        ymBuilderMerge(parts, value, keyLine, keyCol);
+      else ymBuilderAdd(parts, firstKey, value, keyLine, keyCol);
+      return ymBuilderFinish(parts);
+    }
+    return firstValue;
+  };
+  const ymFlowParseMapping = (p, cur) => {
+    ymBump(cur);
+    const parts = [];
+    ymFlowSkipWs(cur);
+    if (ymPeek(cur) === "}") {
+      ymBump(cur);
+      return [ymBuilderFinish(parts), null];
+    }
+    for (;;) {
+      ymFlowSkipWs(cur);
+      if (ymPeek(cur) === "?") {
+        const nx = ymPeekAt(cur, 1);
+        if (nx === null || nx === " " || nx === "\t" || nx === "\n"
+            || nx === "," || nx === "}")
+          ymFailUnsupported(cur.line, cur.col,
+            "explicit (complex) keys");
+      }
+      const keyLine = cur.line, keyCol = cur.col;
+      const [, keyOpt] = ymFlowParseNodeFull(p, cur);
+      if (keyOpt === null) ymFailAt(keyLine, keyCol,
+        "mapping key must be a scalar (complex keys are unsupported)");
+      ymFlowSkipWs(cur);
+      let value;
+      if (ymPeek(cur) === ":") {
+        ymBump(cur);
+        value = ymFlowParsePairValue(p, cur);
+      } else value = ymNull();
+      if (keyOpt === "<<") ymBuilderMerge(parts, value, keyLine, keyCol);
+      else ymBuilderAdd(parts, keyOpt, value, keyLine, keyCol);
+      ymFlowSkipWs(cur);
+      const c = ymPeek(cur);
+      if (c === null) ymFailAt(cur.line, cur.col,
+        "unterminated flow mapping");
+      else if (c === ",") {
+        ymBump(cur);
+        ymFlowSkipWs(cur);
+        if (ymPeek(cur) === "}") { ymBump(cur); break; }
+      } else if (c === "}") { ymBump(cur); break; }
+      else ymFailAt(cur.line, cur.col,
+        "expected ',' or '}' in flow mapping");
+    }
+    return [ymBuilderFinish(parts), null];
+  };
+  const ymParseRoot = (p) => {
+    ymSkipBlank(p);
+    if (p.pos >= p.end) return ymNull();
+    const v = ymParseBlockNode(p, 0, null, 0);
+    ymSkipBlank(p);
+    if (p.pos < p.end)
+      ymFailAt(p.lines[p.pos].no, 1,
+        "unexpected content after the document's root node");
+    return v;
+  };
+  // {root} or {error}
+  const ymParseDocument = (src, index) => {
+    try {
+      const [lines, ranges] = ymSplitDocuments(src);
+      if (index !== null && index >= ranges.length)
+        return { error:
+          `yaml: document index ${index} out of range `
+          + `(${ranges.length} document(s) in stream)` };
+      if (ranges.length === 0) return { root: ymNull() };
+      const [start, finish] = ranges[index === null ? 0 : index];
+      const p = { lines, end: finish, pos: start,
+                  anchors: new Map(), pending: null };
+      return { root: ymParseRoot(p) };
+    } catch (e) {
+      if (e instanceof YmFail) return { error: e.message };
+      throw e;
+    }
+  };
+  const ymCountDocuments = (src) => {
+    try {
+      const [, ranges] = ymSplitDocuments(src);
+      return { count: ranges.length };
+    } catch (e) {
+      if (e instanceof YmFail) return { error: e.message };
+      throw e;
+    }
+  };
+  const ymParseIndex = (seg) => {
+    if (seg === "" || !/^[0-9]+$/.test(seg)) return null;
+    try {
+      const v = BigInt(seg);
+      return v < 0n ? null : v;
+    } catch { return null; }
+  };
+  const ymResolve = (root, path) => {
+    if (path === "") return root;
+    let cursor = root;
+    for (const seg of path.split(".")) {
+      if (cursor === null) break;
+      if (cursor.tk === 7) {
+        const e = cursor.ttab.find(([k]) => k === seg);
+        cursor = e ? e[1] : null;
+      } else if (cursor.tk === 6) {
+        const idx = ymParseIndex(seg);
+        cursor = idx !== null && idx < BigInt(cursor.ta.length)
+          ? cursor.ta[Number(idx)] : null;
+      } else cursor = null;
+    }
+    return cursor;
+  };
+  const ymRegisterDoc = (root) => {
+    const h = ymNextHandle++;
+    ymDocs.set(h, { root, ser: "" });
+    return BigInt(h);
+  };
+  // read-side prologue: doc or error code, path or null;
+  // negative path_len is bad arg (interp), unlike toml
+  const ymDocPath = (h, pathPtr, pathLen) => {
+    const doc = ymDocs.get(ymKey(h));
+    if (!doc) return { code: 2n };
+    const plen = ymToInt(pathLen);
+    if (plen < 0 || (plen > 0 && pathPtr === 0n)) return { code: 1n };
+    try {
+      return { doc, path: ymRead(pathPtr, pathLen) };
+    } catch { return { code: 1n }; }
+  };
+  const ymParseEntry = (ptr, len, index) => {
+    ymErr = "";
+    const n = ymToInt(len);
+    if (n < 0 || (n > 0 && ptr === 0n)) {
+      ymErr = "yaml: invalid argument (null bytes)";
+      return 0n;
+    }
+    try {
+      const r = ymParseDocument(ymRead(ptr, len), index);
+      if (r.error) { ymErr = r.error; return 0n; }
+      return ymRegisterDoc(r.root);
+    } catch { return 0n; }
+  };
+  Object.assign(env, {
+    sa_yaml_parse(ptr, len) {
+      return ymParseEntry(ptr, len, null);
+    },
+    sa_yaml_parse_at(ptr, len, index) {
+      // interp: negative index raises in List.nth, caught, err
+      // stays cleared; out-of-range sets the range message
+      return ymParseEntry(ptr, len, ymToInt(index));
+    },
+    sa_yaml_count_documents(ptr, len, out) {
+      ymErr = "";
+      if (out === 0n) return 1n;
+      storeU64(out, 0n);
+      const n = ymToInt(len);
+      if (n < 0 || (n > 0 && ptr === 0n)) return 1n;
+      try {
+        const r = ymCountDocuments(ymRead(ptr, len));
+        if (r.error) { ymErr = r.error; return 1n; }
+        storeU64(out, BigInt(r.count));
+        return 0n;
+      } catch { return 1n; }
+    },
+    sa_yaml_free(h) {
+      return ymDocs.delete(ymKey(h)) ? 0n : 2n;
+    },
+    sa_yaml_last_error(outPtr, outLen) {
+      if (outPtr === 0n || outLen === 0n) return 1n;
+      if (ymErr === "") {
+        storeU64(outPtr, 0n);
+        storeU64(outLen, 0n);
+        return 3n;
+      }
+      ymOutStr(outPtr, outLen, ymErr);
+      return 0n;
+    },
+    sa_yaml_kind(h, p, pl, out) {
+      if (out === 0n) return 1n;
+      storeU32(out, 0);
+      const r = ymDocPath(h, p, pl);
+      if (r.code) return r.code;
+      const v = ymResolve(r.doc.root, r.path);
+      if (!v) return 3n;
+      storeU32(out, v.tk);
+      return 0n;
+    },
+    sa_yaml_get_string(h, p, pl, outPtr, outLen) {
+      if (outPtr === 0n || outLen === 0n) return 1n;
+      storeU64(outPtr, 0n);
+      storeU64(outLen, 0n);
+      const r = ymDocPath(h, p, pl);
+      if (r.code) return r.code;
+      const v = ymResolve(r.doc.root, r.path);
+      if (!v) return 3n;
+      if (v.tk !== 5) return 1n;
+      ymOutStr(outPtr, outLen, v.ts);
+      return 0n;
+    },
+    sa_yaml_get_i64(h, p, pl, out) {
+      if (out === 0n) return 1n;
+      storeU64(out, 0n);
+      const r = ymDocPath(h, p, pl);
+      if (r.code) return r.code;
+      const v = ymResolve(r.doc.root, r.path);
+      if (!v) return 3n;
+      if (v.tk !== 3) return 1n;
+      storeU64(out, v.ti);
+      return 0n;
+    },
+    sa_yaml_get_f64(h, p, pl, out) {
+      if (out === 0n) return 1n;
+      writeMem(out, Buffer.alloc(8));
+      const r = ymDocPath(h, p, pl);
+      if (r.code) return r.code;
+      const v = ymResolve(r.doc.root, r.path);
+      if (!v) return 3n;
+      if (v.tk !== 4) return 1n;
+      const buf = Buffer.alloc(8);
+      buf.writeDoubleLE(v.tf);
+      writeMem(out, buf);
+      return 0n;
+    },
+    sa_yaml_get_bool(h, p, pl, out) {
+      if (out === 0n) return 1n;
+      storeU32(out, 0);
+      const r = ymDocPath(h, p, pl);
+      if (r.code) return r.code;
+      const v = ymResolve(r.doc.root, r.path);
+      if (!v) return 3n;
+      if (v.tk !== 2) return 1n;
+      storeU32(out, v.tb ? 1 : 0);
+      return 0n;
+    },
+    sa_yaml_array_len(h, p, pl, out) {
+      if (out === 0n) return 1n;
+      storeU64(out, 0n);
+      const r = ymDocPath(h, p, pl);
+      if (r.code) return r.code;
+      const v = ymResolve(r.doc.root, r.path);
+      if (!v) return 3n;
+      if (v.tk !== 6) return 1n;
+      storeU64(out, BigInt(v.ta.length));
+      return 0n;
+    },
+    sa_yaml_table_len(h, p, pl, out) {
+      if (out === 0n) return 1n;
+      storeU64(out, 0n);
+      const r = ymDocPath(h, p, pl);
+      if (r.code) return r.code;
+      const v = ymResolve(r.doc.root, r.path);
+      if (!v) return 3n;
+      if (v.tk !== 7) return 1n;
+      storeU64(out, BigInt(v.ttab.length));
+      return 0n;
+    },
+    sa_yaml_array_get_string(h, p, pl, idx, outPtr, outLen) {
+      if (outPtr === 0n || outLen === 0n) return 1n;
+      storeU64(outPtr, 0n);
+      storeU64(outLen, 0n);
+      const r = ymDocPath(h, p, pl);
+      if (r.code) return r.code;
+      const v = ymResolve(r.doc.root, r.path);
+      if (!v) return 3n;
+      if (v.tk !== 6) return 1n;
+      const i = BigInt(idx);
+      if (i < 0n || i >= BigInt(v.ta.length)) return 3n;
+      const item = v.ta[Number(i)];
+      if (item.tk !== 5) return 1n;
+      ymOutStr(outPtr, outLen, item.ts);
+      return 0n;
+    },
+    sa_yaml_array_get_i64(h, p, pl, idx, out) {
+      if (out === 0n) return 1n;
+      storeU64(out, 0n);
+      const r = ymDocPath(h, p, pl);
+      if (r.code) return r.code;
+      const v = ymResolve(r.doc.root, r.path);
+      if (!v) return 3n;
+      if (v.tk !== 6) return 1n;
+      const i = BigInt(idx);
+      if (i < 0n || i >= BigInt(v.ta.length)) return 3n;
+      const item = v.ta[Number(i)];
+      if (item.tk !== 3) return 1n;
+      storeU64(out, item.ti);
+      return 0n;
+    },
+    sa_yaml_table_key_at(h, p, pl, idx, outPtr, outLen) {
+      if (outPtr === 0n || outLen === 0n) return 1n;
+      storeU64(outPtr, 0n);
+      storeU64(outLen, 0n);
+      const r = ymDocPath(h, p, pl);
+      if (r.code) return r.code;
+      const v = ymResolve(r.doc.root, r.path);
+      if (!v) return 3n;
+      if (v.tk !== 7) return 1n;
+      const i = BigInt(idx);
+      if (i < 0n || i >= BigInt(v.ttab.length)) return 3n;
+      ymOutStr(outPtr, outLen, v.ttab[Number(i)][0]);
+      return 0n;
+    },
+  });
   return env;
 }
