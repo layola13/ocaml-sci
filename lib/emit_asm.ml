@@ -336,63 +336,6 @@ let emit_store ctx base offset value ty =
    | I32 | U32 ->
        emit ctx (Printf.sprintf "    mov %s, ecx" (mem_ref "rax" offset))
    | _ -> emit ctx (Printf.sprintf "    mov %s, rcx" (mem_ref "rax" offset)))
-
-(* sub-register name at [ty] width for rax/rcx/rdx (al/ax/eax/rax) *)
-let sub_reg reg ty =
-  let stem = String.sub reg 1 1 in
-  match ty with
-  | I1 | I8 | U8 -> stem ^ "l"
-  | I16 | U16 -> stem ^ "x"
-  | I32 | U32 | F32 -> "e" ^ stem ^ "x"
-  | _ -> reg
-
-(* extend the low [ty]-width bits of [reg] to 64 bits the way the
-   interpreter's mem_load does (signed types sign-extend); the
-   movsx/movzx/mov forms used here do not disturb flags, so this
-   is safe between lock cmpxchg and sete *)
-let emit_extend ctx reg ty =
-  match ty with
-  | I8 -> emit ctx (Printf.sprintf "    movsx %s, %s" reg (sub_reg reg ty))
-  | I1 | U8 -> emit ctx (Printf.sprintf "    movzx %s, %s" reg (sub_reg reg ty))
-  | I16 -> emit ctx (Printf.sprintf "    movsx %s, %s" reg (sub_reg reg ty))
-  | U16 -> emit ctx (Printf.sprintf "    movzx %s, %s" reg (sub_reg reg ty))
-  | I32 -> emit ctx (Printf.sprintf "    movsxd %s, %s" reg (sub_reg reg ty))
-  | U32 | F32 ->
-      emit ctx (Printf.sprintf "    mov %s, %s" (sub_reg reg ty) (sub_reg reg ty))
-  | _ -> ()
-
-(* load [ty]-width memory at [addr] into rax, extended like mem_load *)
-let emit_load_extend ctx addr ty =
-  match ty with
-  | I8 -> emit ctx (Printf.sprintf "    movsx rax, byte ptr %s" addr)
-  | I1 | U8 -> emit ctx (Printf.sprintf "    movzx rax, byte ptr %s" addr)
-  | I16 -> emit ctx (Printf.sprintf "    movsx rax, word ptr %s" addr)
-  | U16 -> emit ctx (Printf.sprintf "    movzx rax, word ptr %s" addr)
-  | I32 -> emit ctx (Printf.sprintf "    movsxd rax, dword ptr %s" addr)
-  | U32 | F32 -> emit ctx (Printf.sprintf "    mov eax, dword ptr %s" addr)
-  | _ -> emit ctx (Printf.sprintf "    mov rax, %s" addr)
-
-(* seq_cst atomic store (acquire/acq_rel strengthen to seq_cst,
-   mirroring emit_c store_order): xchg with memory is implicitly
-   locked and drains the store buffer, which plain mov does not.
-   Weaker orderings keep the plain store (release is free on TSO). *)
-let emit_atomic_store ctx base offset value ty ordering =
-  match ordering with
-  | Seq_cst | Acquire | Acq_rel ->
-      let sty = match ty with Some t -> t | None -> U64 in
-      load_op ctx "rcx" value;
-      load_op ctx "rax" (Reg base);
-      (match sty with
-       | F32 ->
-           emit ctx "    movq xmm0, rcx";
-           emit ctx "    cvtsd2ss xmm0, xmm0";
-           emit ctx "    movd ecx, xmm0"
-       | _ -> ());
-      emit ctx
-        (Printf.sprintf "    xchg %s %s, %s" (width_suffix sty)
-           (mem_ref "rax" offset) (sub_reg "rcx" sty))
-  | Relaxed | Release -> emit_store ctx base offset value ty
-
 let emit_op ctx dst op a b c target_ty =
   let lhs_ty =
     match a with
