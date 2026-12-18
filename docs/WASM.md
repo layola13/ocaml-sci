@@ -813,3 +813,25 @@ idmap_get 80 检查双路 ok。
 缺口 158→144，普查
 1942/1942，test_wasm 76/76。
 详见 RESULT-WASM-UNIT69.md。
+
+单元 70 完整度续：str_trim 四合
+ascii_start_index/end_len 2 +
+last_index_of/last_byte 2 +
+pad_start/pad_end 2 +
+to_lower/to_upper_ascii 2 清。
+str_trim/string_last 入 pure，
+string_pad/string_to 回 fmt
+句柄入 ext（string_from 先例）。
+ws 恰 space+\t\n\r\v\f，
+end_len 为去尾后长度；
+last 空针回 min(from,len)
+（负 from 回自身），last_byte
+from 为 end-exclusive 界；
+pad target<=len/plen==0/plen<0
+回 s，fill 平铺截断；
+to 仅 ASCII 折叠。str_trim 238 +
+string_last 498 + string_pad 358 +
+string_to 242 检查双路 ok。
+缺口 144→136，普查
+1942/1942，test_wasm 76/76。
+详见 RESULT-WASM-UNIT70.md。
