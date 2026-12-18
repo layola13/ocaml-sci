@@ -6325,5 +6325,152 @@ export function makePureEnv(H) {
     sa_hmac_sha256: hmacRaw("sha256"),
     sa_hmac_sha256_hex: hmacHex("sha256", 64),
   });
+  // ---- rsa_pkcs1 family (unit 66c; interp sa_rsa_pkcs1_*) ----
+  // verify (key,klen,hash_alg,digest,dlen,sig,slen,out_valid),
+  // sign (key,klen,hash_alg,digest,dlen,out,cap,out_len).
+  // hash_alg 0/1/2 = sha256/384/512 DigestInfo prefixes, exact
+  // digest length. Keys: SPKI or bare PKCS#1 public, PKCS#8 or
+  // bare PKCS#1 private, auto-detected as interp (der reader,
+  // trailing children ignored, INTEGER magnitude strips leading
+  // zeros, negative rejected). k = modulus magnitude length;
+  // k < prefix+digest+11 or k > 512 -> 1. Verify: out_valid
+  // zeroed first (bad ptr throws, crash mirror), slen != k or
+  // s >= n -> status 0 valid 0, EMSA-PKCS1-v1_5 compare.
+  // Sign: out_len stored (inside try) before cap -> 9 and
+  // out-null -> 1. BigInt modexp byte-equal to interp.
+  const RSA_HASH = [
+    [32, "3031300d060960864801650304020105000420"],
+    [48, "3041300d060960864801650304020205000430"],
+    [64, "3051300d060960864801650304020305000440"],
+  ];
+  const derIntMag = (e) => {
+    if (e.tag !== 0x02 || e.content.length === 0) return null;
+    if (e.content[0] & 0x80) return null;
+    let i = 0;
+    while (i + 1 < e.content.length && e.content[i] === 0) i++;
+    return e.content.subarray(i);
+  };
+  const derTopSeq = (der) => {
+    const outer = derRead(der, 0);
+    if (outer === null || outer.tag !== 0x30 ||
+        outer.next !== der.length) return null;
+    return derChildren(outer);
+  };
+  const oidIs = (e, hex) => e.tag === 0x06 &&
+    e.content.equals(Buffer.from(hex, "hex"));
+  const rsaParsePublic = (der) => {
+    const kids = derTopSeq(der);
+    if (kids === null || kids.length === 0) return null;
+    const first = kids[0];
+    if (first.tag === 0x30) {
+      if (kids.length < 2) return null;
+      const algKids = derChildren(first);
+      const bits = kids[1];
+      if (algKids === null || algKids.length < 1 ||
+          !oidIs(algKids[0], "2a864886f70d010101") ||
+          bits.tag !== 0x03 || bits.content.length === 0 ||
+          bits.content[0] !== 0) return null;
+      return rsaParsePublic(bits.content.subarray(1));
+    }
+    if (kids.length < 2) return null;
+    const n = derIntMag(first), e = derIntMag(kids[1]);
+    return n === null || e === null ? null : [n, e];
+  };
+  const rsaParsePrivate = (der) => {
+    const kids = derTopSeq(der);
+    if (kids === null || kids.length < 2) return null;
+    const second = kids[1];
+    if (second.tag === 0x30) {
+      if (kids.length < 3) return null;
+      const algKids = derChildren(second);
+      const oct = kids[2];
+      if (algKids === null || algKids.length < 1 ||
+          !oidIs(algKids[0], "2a864886f70d010101") ||
+          oct.tag !== 0x04) return null;
+      return rsaParsePrivate(oct.content);
+    }
+    if (kids.length < 4) return null;
+    const n = derIntMag(second), d = derIntMag(kids[3]);
+    return n === null || d === null ? null : [n, d];
+  };
+  const bnOf = (buf) =>
+    buf.length === 0 ? 0n : BigInt("0x" + buf.toString("hex"));
+  const bnPowmod = (base, exp, mod) => {
+    let r = 1n, b = base % mod, e = exp;
+    while (e > 0n) {
+      if (e & 1n) r = (r * b) % mod;
+      b = (b * b) % mod; e >>= 1n;
+    }
+    return r;
+  };
+  const rsaEmsa = (k, prefixHex, digest) => {
+    const prefix = Buffer.from(prefixHex, "hex");
+    const tLen = prefix.length + digest.length;
+    const em = Buffer.alloc(k, 0xff);
+    em[0] = 0; em[1] = 1; em[k - tLen - 1] = 0;
+    prefix.copy(em, k - tLen);
+    digest.copy(em, k - digest.length);
+    return em;
+  };
+  Object.assign(env, {
+    sa_rsa_pkcs1_verify(key, klen, alg, digest, dlen, sig, slen,
+                        outValid) {
+      if (BigInt(outValid) === 0n) return 1n;
+      storeU32(outValid, 0); // bad ptr throws (crash mirror)
+      const kl = suI63(klen), dl = suI63(dlen), sl = suI63(slen);
+      if (kl < 0 || dl < 0 || sl < 0 ||
+          (kl > 0 && BigInt(key) === 0n) ||
+          (dl > 0 && BigInt(digest) === 0n) ||
+          (sl > 0 && BigInt(sig) === 0n)) return 1n;
+      try {
+        const h = RSA_HASH[suI63(alg)];
+        if (h === undefined || dl !== h[0]) return 1n;
+        const parsed = rsaParsePublic(
+          kl === 0 ? Buffer.alloc(0) : memBytes(key, BigInt(kl)));
+        if (parsed === null) return 1n;
+        const [nB, eB] = parsed;
+        const k = nB.length;
+        if (k < h[1].length / 2 + h[0] + 11 || k > 512) return 1n;
+        if (sl !== k) return 0n;
+        const sigB = memBytes(sig, BigInt(sl));
+        const digB = memBytes(digest, BigInt(dl));
+        const n = bnOf(nB), s = bnOf(sigB);
+        if (s >= n) return 0n;
+        const m = bnPowmod(s, bnOf(eB), n);
+        const em = Buffer.from(
+          m.toString(16).padStart(k * 2, "0"), "hex");
+        if (em.equals(rsaEmsa(k, h[1], digB))) storeU32(outValid, 1);
+        return 0n;
+      } catch { return 1n; }
+    },
+    sa_rsa_pkcs1_sign(key, klen, alg, digest, dlen, out, cap,
+                      outLen) {
+      const kl = suI63(klen), dl = suI63(dlen);
+      if (kl < 0 || dl < 0 ||
+          (kl > 0 && BigInt(key) === 0n) ||
+          (dl > 0 && BigInt(digest) === 0n) ||
+          BigInt(outLen) === 0n) return 1n;
+      try {
+        const h = RSA_HASH[suI63(alg)];
+        if (h === undefined || dl !== h[0]) return 1n;
+        const parsed = rsaParsePrivate(
+          kl === 0 ? Buffer.alloc(0) : memBytes(key, BigInt(kl)));
+        if (parsed === null) return 1n;
+        const [nB, dB] = parsed;
+        const k = nB.length;
+        if (k < h[1].length / 2 + h[0] + 11 || k > 512) return 1n;
+        const digB = memBytes(digest, BigInt(dl));
+        const em = rsaEmsa(k, h[1], digB);
+        const s = bnPowmod(bnOf(em), bnOf(dB), bnOf(nB));
+        const sigB = Buffer.from(
+          s.toString(16).padStart(k * 2, "0"), "hex");
+        storeU64(outLen, BigInt(k));
+        if (k > suI63(cap)) return 9n;
+        if (BigInt(out) === 0n) return 1n;
+        writeMem(out, sigB);
+        return 0n;
+      } catch { return 1n; }
+    },
+  });
   return env;
 }
