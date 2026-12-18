@@ -4323,7 +4323,8 @@ export function makeNetEnv(H) {
     }
     return "";
   };
-  const tlsCtxCreate = (memory) => (aPtr, aLen, bPtr, bLen, out) => {
+  const tlsCtxCreate = (memory, table = tlsServerCtxs) =>
+    (aPtr, aLen, bPtr, bLen, out) => {
     if (out === 0n) return -22n;
     storeU64(out, 0n);
     const l0 = Number(aLen), l1 = Number(bLen);
@@ -4355,7 +4356,7 @@ export function makeNetEnv(H) {
       try { new X509Certificate(certs[0]); } catch { return -5n; }
     }
     const h = allocHandle();
-    tlsServerCtxs.set(h, { cert, key, alpn: [], requireCert: false,
+    table.set(h, { cert, key, alpn: [], requireCert: false,
                            caPem: null, minV: 0, maxV: 0 });
     storeU64(out, BigInt(h));
     return 0n;
@@ -4478,6 +4479,45 @@ export function makeNetEnv(H) {
       if (!s) return -22n;
       storeU32(out, s.verifyResult);
       return 0n;
+    },
+  });
+
+  // ---- unit 50: sa_std_dtls family (server only) ----
+  // Semantics mirror interp dtls dispatch + lib/dtls.ml session:
+  // status 0 / -5 io+handshake / -22 invalid; out slots zeroed
+  // first where interp does; ctx from cert/key files (first cert,
+  // key match deferred to accept); status JSON behind family
+  // "dtls" probe buffers. Real DTLS 1.2 (ECDHE P-256 + AES-GCM,
+  // HelloVerifyRequest cookie) is a JS engine in the bridge
+  // worker (tools/wasm_dtls_bridge.cjs), node has no DTLS stack.
+  const dtlsCtxs = new Map();
+  const dtlsSessions = new Map();
+  Object.assign(env, {
+    sa_std_dtls_supported: tlsSupported,
+    sa_std_dtls_status_json(out) {
+      if (out === 0n) return -22n;
+      storeU64(out, 0n);
+      storeU64(out, BigInt(probeAlloc("dtls",
+        '{"module":"dtls","backend":"native-ocaml",' +
+        '"supported":true,"protocolMachine":true}')));
+      return 0n;
+    },
+    sa_std_dtls_buffer_data(h) {
+      const e = probeEntry("dtls", h);
+      return e ? hostAlloc(e.buf) : 0n;
+    },
+    sa_std_dtls_buffer_len(h) {
+      const e = probeEntry("dtls", h);
+      return BigInt(e ? e.buf.length : 0);
+    },
+    sa_std_dtls_buffer_free(h) {
+      if (h === 0n) return 0n;
+      return probeEntry("dtls", h) && probeDelete(h) ? 0n : -22n;
+    },
+    sa_std_dtls_server_ctx_create: tlsCtxCreate(false, dtlsCtxs),
+    sa_std_dtls_server_ctx_free(h) {
+      if (h === 0n) return 0n;
+      return dtlsCtxs.delete(Number(h)) ? 0n : -22n;
     },
   });
 
