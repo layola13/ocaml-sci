@@ -525,6 +525,24 @@ export function makeExtEnv(H) {
     sa_string_to_upper_ascii(ptr, len) {
       return stringToCase(ptr, len, true);
     },
+    // string_concat/repeat/replace (unit 81; interp fmt_new
+    // handles, ext like string_pad). len <= 0 reads empty
+    // even for null ptr; null/bad ptr len > 0 -> 0 (interp
+    // catch-all), reads in argument order.
+    sa_string_concat(lptr, llen, rptr, rlen) {
+      const read = (p, n) => {
+        const m = Number(BigInt.asIntN(63, BigInt(n)));
+        if (m <= 0) return Buffer.alloc(0);
+        if (BigInt(p) === 0n) throw new Error("null ptr");
+        return Buffer.from(memBytes(p, BigInt(m)));
+      };
+      try {
+        const out = Buffer.concat([read(lptr, llen), read(rptr, rlen)]);
+        const h = allocHandle();
+        handles.set(h, out);
+        return BigInt(h);
+      } catch { return 0n; }
+    },
     // time family (unit 57a; handles share the fmt table as in
     // interp fmt_buffers, so fmt_buffer_* reads time handles too)
     sa_time_get_full_year: (ms) => civilParts(ms)[0],

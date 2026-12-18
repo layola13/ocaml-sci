@@ -6045,6 +6045,26 @@ export function makePureEnv(H) {
       } catch { return -1n; }
     },
   });
+  // ---- string starts/ends/code_point (unit 81; interp
+  // sa_string_starts_with / ends_with / code_point_at) ----
+  // Byte compare only. Empty needle -> 1 (even empty hay);
+  // needle longer than hay -> 0; len <= 0 reads empty even
+  // for null ptr; null/bad ptr len > 0 -> 0 (interp
+  // catch-all). code_point_at returns the raw byte at idx
+  // (interp Char.code, not a decoded code point); idx out
+  // of range or bad ptr -> -1.
+  Object.assign(env, {
+    sa_string_starts_with(hptr, hlen, nptr, nlen) {
+      try {
+        const hay = suBytes(hptr, hlen);
+        const ndl = suBytes(nptr, nlen);
+        if (ndl.length > hay.length) return 0n;
+        for (let i = 0; i < ndl.length; i++)
+          if (hay[i] !== ndl[i]) return 0n;
+        return 1n;
+      } catch { return 0n; }
+    },
+  });
   // ---- ecdsa_p256 family (unit 62a; interp sa_ecdsa_p256_*) ----
   // Deterministic RFC 6979 HMAC-SHA256 signing exactly as interp
   // (no low-s normalization), raw r||s signatures, raw x||y public
