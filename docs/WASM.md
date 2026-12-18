@@ -446,6 +446,17 @@ ts_query 47 检查双路 ok。缺口 503→469。普查仍
 1942/1942，test_wasm 76/76。真库在场时两路分叉，
 已披露。详见 RESULT-WASM-UNIT48.md。
 
+单元 49 完整度续：sa_json_object 族 13 名全清，
+入 ext 宿主 unit44 节点注册表。读面 get（子句柄
+别名共享）/key_at/get_string/typed getter 与写面
+set 族（替换保序、set_node 深克隆）/remove，码
+0/1/2/3、校验序、out 清零宽度、负 key_len 空键、
+f64 2^63 落 i64 最小均镜像 interp；typed getter
+空键 interp 抛 Not_found 崩溃，宿主同抛镜像
+（探针双路中止点等）。json_object 130 检查双路
+字节等。缺口 469→456。普查仍 1942/1942，
+test_wasm 76/76。详见 RESULT-WASM-UNIT49.md。
+
 ```bash
 dune build -j 2
 ./_build/default/test/test_wasm.exe          # 结构测试 76 项
