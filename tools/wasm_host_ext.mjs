@@ -4024,6 +4024,35 @@ export function makeExtEnv(H) {
       if (BigInt(gv) === 0n) throw new Error("null growvec");
       return loadU64(BigInt(gv) + 8n);
     },
+    // unit 77b growvec push+data_ptr: push stores at
+    // data+len*elem_size with width 1/2/4 by elem_size
+    // (any other size stores u64), no elem_size check
+    // against new; len>=cap panics 1215. Returns gv.
+    sa_growvec_data_ptr(gv) {
+      if (BigInt(gv) === 0n) throw new Error("null growvec");
+      return loadU64(BigInt(gv));
+    },
+    sa_growvec_push(gv, value, elem_size) {
+      const g = BigInt(gv);
+      if (g === 0n) throw new Error("null growvec");
+      const es = gvI63(elem_size);
+      const len = gvI63(loadU64(g + 8n));
+      const cap = gvI63(loadU64(g + 16n));
+      if (len >= cap)
+        gvPanic(1215, "growvec push exceeds reservation");
+      const slot = loadU64(g) + BigInt.asUintN(64, gvI63(len * es));
+      const dv = new DataView(memory.buffer);
+      if (es === 1n) dv.setUint8(Number(slot), Number(BigInt.asUintN(8, BigInt(value))));
+      else if (es === 2n)
+        dv.setUint16(Number(slot),
+          Number(BigInt.asUintN(16, BigInt(value))), true);
+      else if (es === 4n)
+        dv.setUint32(Number(slot),
+          Number(BigInt.asUintN(32, BigInt(value))), true);
+      else dv.setBigUint64(Number(slot), BigInt(value), true);
+      storeU64(g + 8n, len + 1n);
+      return g;
+    },
 
   };
 }

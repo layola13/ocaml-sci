@@ -1,0 +1,100 @@
+// growvec push+data_ptr (unit 77b): push stores at
+// data+len*elem_size, width 1/2/4 by elem_size, any
+// other size stores u64; no elem_size check vs new;
+// returns gv; data_ptr stable across pushes.
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_growvec_new(elem_size: u64, max_elems: u64) -> ptr
+@extern sa_growvec_len(&gv: ptr) -> u64
+@extern sa_growvec_data_ptr(&gv: ptr) -> ptr
+@extern sa_growvec_push(^gv: ptr, value: u64, elem_size: u64) -> ptr
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_ENTRY:
+    cnt = 0
+    gv = call @sa_growvec_new(8, 4)
+    gvi = gv as i64
+    dp = call @sa_growvec_data_ptr(&gv)
+    dpi = dp as i64
+    t = ne dpi, 0
+    c = call @chk(t, 1)
+    cnt = add cnt, c
+    hdr = load gv+0 as i64
+    c = call @chk(dpi, hdr)
+    cnt = add cnt, c
+    r = call @sa_growvec_push(^gv, 111, 8)
+    ri = r as i64
+    c = call @chk(ri, gvi)
+    cnt = add cnt, c
+    v = call @sa_growvec_len(&gv)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    r = call @sa_growvec_push(^gv, 222, 8)
+    r = call @sa_growvec_push(^gv, 333, 8)
+    v = call @sa_growvec_len(&gv)
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    v = load dp+0 as i64
+    c = call @chk(v, 111)
+    cnt = add cnt, c
+    v = load dp+8 as i64
+    c = call @chk(v, 222)
+    cnt = add cnt, c
+    v = load dp+16 as i64
+    c = call @chk(v, 333)
+    cnt = add cnt, c
+    dp2 = call @sa_growvec_data_ptr(&gv)
+    dp2i = dp2 as i64
+    c = call @chk(dp2i, dpi)
+    cnt = add cnt, c
+    gv2 = call @sa_growvec_new(8, 8)
+    dpb = call @sa_growvec_data_ptr(&gv2)
+    r = call @sa_growvec_push(^gv2, 511, 1)
+    v = load dpb+0 as u8
+    c = call @chk(v, 255)
+    cnt = add cnt, c
+    v = load dpb+1 as u8
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    r = call @sa_growvec_push(^gv2, 4660, 2)
+    v = load dpb+2 as u16
+    c = call @chk(v, 4660)
+    cnt = add cnt, c
+    v = load dpb+4 as u8
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    r = call @sa_growvec_push(^gv2, 3735928559, 4)
+    v = load dpb+8 as u32
+    c = call @chk(v, 3735928559)
+    cnt = add cnt, c
+    r = call @sa_growvec_push(^gv2, 424242, 3)
+    v = load dpb+9 as i64
+    c = call @chk(v, 424242)
+    cnt = add cnt, c
+    v = call @sa_growvec_len(&gv2)
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    gv3 = call @sa_growvec_new(8, 2)
+    r = call @sa_growvec_push(^gv3, 10, 8)
+    r = call @sa_growvec_push(^gv3, 20, 8)
+    v = call @sa_growvec_len(&gv3)
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    done = eq cnt, 17
+    br done -> L_OK, L_ERR
+L_OK:
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1

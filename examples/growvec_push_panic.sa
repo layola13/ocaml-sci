@@ -1,0 +1,12 @@
+// growvec push panic (unit 77b): push past reservation
+// panics 1215; expect stderr "PANIC: code=1215
+// growvec push exceeds reservation", exit 191,
+// both paths.
+@extern sa_growvec_new(elem_size: u64, max_elems: u64) -> ptr
+@extern sa_growvec_push(^gv: ptr, value: u64, elem_size: u64) -> ptr
+@main() -> i32:
+L_ENTRY:
+    gv = call @sa_growvec_new(8, 1)
+    r = call @sa_growvec_push(^gv, 10, 8)
+    r = call @sa_growvec_push(^gv, 20, 8)
+    return 0
