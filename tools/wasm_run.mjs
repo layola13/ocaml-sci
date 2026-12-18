@@ -140,6 +140,96 @@ const jsonEscapeStr = (s) => {
   }
   return out + '"';
 };
+// unit 74d: interp parse_json_string_array port; returns
+// array of JS strings (UTF-8 decoded) or null. \u escapes
+// encode as UTF-8 bytes in interp; lone surrogates keep
+// their code point (3-byte form), mirrored via Buffer.
+const parseJsonStringArray = (s) => {
+  const n = s.length;
+  let pos = 0;
+  const skipWs = () => {
+    while (pos < n && " \t\n\r".includes(s[pos])) pos++;
+  };
+  const parseString = () => {
+    if (pos >= n || s[pos] !== '"') return null;
+    pos++;
+    const bytes = [];
+    let ok = true, closed = false;
+    while (ok && !closed && pos < n) {
+      const c = s[pos];
+      if (c === '"') { pos++; closed = true; }
+      else if (c === "\\") {
+        pos++;
+        if (pos >= n) ok = false;
+        else {
+          const e = s[pos];
+          if (e === '"') bytes.push(0x22);
+          else if (e === "\\") bytes.push(0x5c);
+          else if (e === "/") bytes.push(0x2f);
+          else if (e === "b") bytes.push(8);
+          else if (e === "f") bytes.push(12);
+          else if (e === "n") bytes.push(10);
+          else if (e === "r") bytes.push(13);
+          else if (e === "t") bytes.push(9);
+          else if (e === "u") {
+            if (pos + 4 >= n) ok = false;
+            else {
+              const hex = s.slice(pos + 1, pos + 5);
+              if (!/^[0-9a-fA-F]+$/.test(hex)) ok = false;
+              else {
+                let cp = parseInt(hex, 16);
+                pos += 4;
+                if (cp >= 0xd800 && cp <= 0xdbff &&
+                    pos + 6 < n && s[pos + 1] === "\\" &&
+                    s[pos + 2] === "u") {
+                  const hex2 = s.slice(pos + 3, pos + 7);
+                  const cp1 = /^[0-9a-fA-F]+$/.test(hex2)
+                    ? parseInt(hex2, 16) : -1;
+                  if (cp1 >= 0xdc00 && cp1 <= 0xdfff) {
+                    pos += 6;
+                    cp = 0x10000 + ((cp - 0xd800) << 10) +
+                      (cp1 - 0xdc00);
+                  }
+                }
+                for (const b of Buffer.from(
+                  String.fromCodePoint(cp), "utf8")) bytes.push(b);
+                // lone surrogate: fromCodePoint gives U+FFFD;
+                // interp emits the 3-byte form of cp itself
+                if (cp >= 0xd800 && cp <= 0xdfff) {
+                  bytes.splice(bytes.length - 3, 3,
+                    0xe0 | (cp >> 12),
+                    0x80 | ((cp >> 6) & 0x3f),
+                    0x80 | (cp & 0x3f));
+                }
+              }
+            }
+          } else ok = false;
+          pos++;
+        }
+      } else {
+        for (const b of Buffer.from(c, "utf8")) bytes.push(b);
+        pos++;
+      }
+    }
+    return ok && closed
+      ? Buffer.from(bytes).toString("utf8") : null;
+  };
+  skipWs();
+  if (pos >= n || s[pos] !== "[") return null;
+  pos++;
+  skipWs();
+  const acc = [];
+  for (;;) {
+    if (pos < n && s[pos] === "]") { pos++; return acc; }
+    const item = parseString();
+    if (item === null) return null;
+    acc.push(item);
+    skipWs();
+    if (pos < n && s[pos] === ",") { pos++; skipWs(); }
+    else if (pos < n && s[pos] === "]") { pos++; return acc; }
+    else return null;
+  }
+};
 const envCmdlineArgs = () => {
   let raw = "";
   try { raw = FS().readFileSync("/proc/self/cmdline", "utf8"); }
@@ -239,6 +329,24 @@ const envTarget = {
     sa_env_args_json() {
       return fmtHandle("[" + envCmdlineArgs()
         .map(jsonEscapeStr).join(",") + "]");
+    },
+    // env vars_json/join_paths_json (unit 74d; interp
+    // json_kv_array over environment+overrides, host
+    // process.env entries in insertion order; join parses
+    // a JSON string array with interp parse_json_string_
+    // array, invalid or NUL part -> 0, else ':'-joined
+    // handle; trailing text after ']' ignored, as interp)
+    sa_env_vars_json() {
+      const parts = Object.entries(process.env).map(([k, v]) =>
+        `{"key":${jsonEscapeStr(k)},"value":${jsonEscapeStr(v)}}`);
+      return fmtHandle("[" + parts.join(",") + "]");
+    },
+    sa_env_join_paths_json(ptr, len) {
+      const input = Number(len) <= 0 ? "" : memStr(ptr, len);
+      const parts = parseJsonStringArray(input);
+      if (parts === null || parts.some((x) => x.includes("\0")))
+        return 0n;
+      return fmtHandle(parts.join(":"));
     },
     // env_xdg family (unit 59b; interp env_xdg_home/env_xdg_dirs):
     // result is an fmt handle (fmt_buffer_data/len/free read it,

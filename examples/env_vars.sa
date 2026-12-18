@@ -1,0 +1,299 @@
+// env vars_json/join_paths_json (unit 74d): vars is a
+// JSON kv array over the live environment (order is
+// host-defined, checked by containment); join parses a
+// JSON string array, invalid/NUL part -> 0, trailing
+// text after ']' and trailing comma accepted (interp quirks).
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_env_set_var(&key: ptr, klen: u64, &val: ptr, vlen: u64) -> i32
+@extern sa_env_remove_var(&key: ptr, klen: u64) -> i32
+@extern sa_fmt_buffer_data(h: u64) -> ptr
+@extern sa_fmt_buffer_len(h: u64) -> u64
+@extern sa_fmt_buffer_free(h: u64) -> i32
+@extern sa_env_vars_json() -> u64
+@extern sa_env_join_paths_json(&input: ptr, plen: u64) -> u64
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@const C_SA_WASM_ENV74_0 = utf8:"SA_WASM_ENV74"
+@const C_zz74_1 = utf8:"zz74"
+@const C___key___SA_WASM_ENV74___value___zz74___2 = utf8:"{\"key\":\"SA_WASM_ENV74\",\"value\":\"zz74\"}"
+@const C____a____b___c___3 = utf8:"[\"/a\",\"/b\",\"c\"]"
+@const C__a__b_c_4 = utf8:"/a:/b:c"
+@const C____5 = utf8:"[]"
+@const C__6 = utf8:""
+@const C______7 = utf8:"[\"\"]"
+@const C_____x_____y_____8 = utf8:" [ \"x\" , \"y\" ] "
+@const C_x_y_9 = utf8:"x:y"
+@const C___a__trailing_10 = utf8:"[\"a\"]trailing"
+@const C_a_11 = utf8:"a"
+@const C___a_u0041___b_n___12 = utf8:"[\"a\\u0041\",\"b\\n\"]"
+@const C_aA_b__13 = utf8:"aA:b\n"
+@const C____ud83d_ude00___14 = utf8:"[\"\\ud83d\\ude00\"]"
+@const C___15 = utf8:"😀"
+@const C___a____16 = utf8:"[\"a\",]"
+@const C___a__17 = utf8:"[\"a\""
+@const C_not_json_18 = utf8:"not json"
+@const C___a_u0000b___19 = utf8:"[\"a\\u0000b\"]"
+@const C___a_x___20 = utf8:"[\"a\\x\"]"
+@const C___a___21 = utf8:"[\"a\"]"
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = ne v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@str_eq(p: ptr, n: i64, q: ptr, m: i64) -> i64:
+L_E:
+    same = eq n, m
+    br same -> L_INIT, L_NO
+L_NO:
+    !same
+    !p
+    !n
+    !q
+    !m
+    return 0
+L_INIT:
+    !same
+    i = 0
+    jmp L_LOOP
+L_LOOP:
+    done = sge i, n
+    br done -> L_YES, L_BODY
+L_BODY:
+    !done
+    pi = ptr_add p, i
+    qi = ptr_add q, i
+    a = load pi+0 as u8
+    b = load qi+0 as u8
+    !pi
+    !qi
+    eqab = eq a, b
+    !a
+    !b
+    br eqab -> L_NEXT, L_BAD
+L_NEXT:
+    !eqab
+    i2 = add i, 1
+    !i
+    i = i2
+    jmp L_LOOP
+L_BAD:
+    !eqab
+    !i
+    !p
+    !n
+    !q
+    !m
+    return 0
+L_YES:
+    !done
+    !i
+    !p
+    !n
+    !q
+    !m
+    return 1
+@contains(p: ptr, n: i64, q: ptr, m: i64) -> i64:
+L_E:
+    i = 0
+    jmp L_LOOP
+L_LOOP:
+    lim = sub n, m
+    over = sgt i, lim
+    br over -> L_NO, L_TRY
+L_TRY:
+    !over
+    pi = ptr_add p, i
+    c = call @str_eq(pi, m, q, m)
+    !pi
+    br c -> L_YES, L_NEXT
+L_NEXT:
+    !c
+    i2 = add i, 1
+    !i
+    i = i2
+    jmp L_LOOP
+L_YES:
+    !c
+    !i
+    !p
+    !n
+    !q
+    !m
+    return 1
+L_NO:
+    !over
+    !i
+    !p
+    !n
+    !q
+    !m
+    return 0
+@main() -> i32:
+L_ENTRY:
+    cnt = 0
+    r = call @sa_env_set_var(&C_SA_WASM_ENV74_0, 13, &C_zz74_1, 4)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    h = call @sa_env_vars_json()
+    c = sgt h, 0
+    cnt = add cnt, c
+    n = call @sa_fmt_buffer_len(h)
+    bp = call @sa_fmt_buffer_data(h)
+    r = call @contains(bp, n, &C___key___SA_WASM_ENV74___value___zz74___2, 38)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    b = load bp+0 as u8
+    r = b
+    c = call @chk(r, 91)
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_free(h)
+    r = r
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_env_remove_var(&C_SA_WASM_ENV74_0, 13)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    h = call @sa_env_vars_json()
+    n = call @sa_fmt_buffer_len(h)
+    bp = call @sa_fmt_buffer_data(h)
+    r = call @contains(bp, n, &C___key___SA_WASM_ENV74___value___zz74___2, 38)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_free(h)
+    r = r
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    h = call @sa_env_join_paths_json(&C____a____b___c___3, 15)
+    c = sgt h, 0
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_len(h)
+    c = call @chk(r, 7)
+    cnt = add cnt, c
+    bp = call @sa_fmt_buffer_data(h)
+    c = call @str_eq(bp, 7, &C__a__b_c_4, 7)
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    h = call @sa_env_join_paths_json(&C____5, 2)
+    c = sgt h, 0
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_len(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    h = call @sa_env_join_paths_json(&C______7, 4)
+    c = sgt h, 0
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_len(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    h = call @sa_env_join_paths_json(&C_____x_____y_____8, 15)
+    c = sgt h, 0
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_len(h)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    bp = call @sa_fmt_buffer_data(h)
+    c = call @str_eq(bp, 3, &C_x_y_9, 3)
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    h = call @sa_env_join_paths_json(&C___a__trailing_10, 13)
+    c = sgt h, 0
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_len(h)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    bp = call @sa_fmt_buffer_data(h)
+    c = call @str_eq(bp, 1, &C_a_11, 1)
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    h = call @sa_env_join_paths_json(&C___a_u0041___b_n___12, 17)
+    c = sgt h, 0
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_len(h)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    bp = call @sa_fmt_buffer_data(h)
+    c = call @str_eq(bp, 5, &C_aA_b__13, 5)
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    h = call @sa_env_join_paths_json(&C____ud83d_ude00___14, 16)
+    c = sgt h, 0
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_len(h)
+    c = call @chk(r, 4)
+    cnt = add cnt, c
+    bp = call @sa_fmt_buffer_data(h)
+    c = call @str_eq(bp, 4, &C___15, 4)
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    h = call @sa_env_join_paths_json(&C___a____16, 6)
+    c = sgt h, 0
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_len(h)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    bp = call @sa_fmt_buffer_data(h)
+    c = call @str_eq(bp, 1, &C_a_11, 1)
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_env_join_paths_json(&C___a__17, 4)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_env_join_paths_json(&C_not_json_18, 8)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_env_join_paths_json(&C___a_u0000b___19, 12)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_env_join_paths_json(&C___a_x___20, 7)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_env_join_paths_json(&C__6, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_env_join_paths_json(&C___a___21, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_env_join_paths_json(&C___a___21, -1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    done = eq cnt, 45
+    br done -> L_OK, L_ERR
+L_OK:
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
