@@ -1200,3 +1200,29 @@ ed25519_sign_verify 159
 50→42，普查 1942/1942，
 test_wasm 76/76。详见
 RESULT-WASM-UNIT82.md。
+
+单元 83 thread+num_checked
+八合（thread as/current/
+into/raw_join/yield +
+num add/sub/mul_checked）
+清。thread 入 ext，
+num_checked 入 core。
+current_id 宿主 pid 形同
+interp getpid；as/into
+存句柄本身、0 回 2、
+null out 崩溃镜像；
+raw_join out 先存 0、
+未知回 2、已知存 u32
+结果消费，spawn 记录
+entry 结果同族接线；
+num_checked 精确范围
+校验，溢出 Panic 9001
+stderr 逐字等 exit 169。
+thread_current_yield 5 +
+thread_as_into 12 +
+thread_raw_join 14 +
+num_checked 17 检查双路
+ok。缺口 42→34，普查
+1942/1942，test_wasm
+76/76。详见
+RESULT-WASM-UNIT83.md。
