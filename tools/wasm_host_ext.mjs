@@ -560,6 +560,54 @@ export function makeExtEnv(H) {
         return BigInt(h);
       } catch { return 0n; }
     },
+    // replace: empty needle inserts rep at front (all=0)
+    // or around every byte (all!=0, interp quirk shape);
+    // needle longer than hay -> copy of hay; non-overlapping
+    // left-to-right scan, first only when all=0. Reads hay,
+    // needle, rep in order; null/bad len > 0 -> 0.
+    sa_string_replace(hptr, hlen, nptr, nlen, rptr, rlen, all) {
+      const read = (p, n) => {
+        const m = Number(BigInt.asIntN(63, BigInt(n)));
+        if (m <= 0) return Buffer.alloc(0);
+        if (BigInt(p) === 0n) throw new Error("null ptr");
+        return Buffer.from(memBytes(p, BigInt(m)));
+      };
+      try {
+        const hay = read(hptr, hlen);
+        const ndl = read(nptr, nlen);
+        const rep = read(rptr, rlen);
+        const hl = hay.length, nl = ndl.length;
+        let out;
+        if (nl === 0) {
+          if (BigInt(all) === 0n) out = Buffer.concat([rep, hay]);
+          else {
+            const parts = [];
+            for (let i = 0; i < hl; i++) {
+              parts.push(rep, hay.subarray(i, i + 1));
+            }
+            parts.push(rep);
+            out = Buffer.concat(parts);
+          }
+        } else if (nl > hl) out = hay;
+        else {
+          const parts = [];
+          let i = 0, replaced = false;
+          while (i + nl <= hl) {
+            let ok = BigInt(all) !== 0n || !replaced;
+            if (ok)
+              for (let j = 0; j < nl; j++)
+                if (hay[i + j] !== ndl[j]) { ok = false; break; }
+            if (ok) { parts.push(rep); i += nl; replaced = true; }
+            else { parts.push(hay.subarray(i, i + 1)); i++; }
+          }
+          if (i < hl) parts.push(hay.subarray(i));
+          out = Buffer.concat(parts);
+        }
+        const h = allocHandle();
+        handles.set(h, out);
+        return BigInt(h);
+      } catch { return 0n; }
+    },
     // time family (unit 57a; handles share the fmt table as in
     // interp fmt_buffers, so fmt_buffer_* reads time handles too)
     sa_time_get_full_year: (ms) => civilParts(ms)[0],
