@@ -94402,7 +94402,7 @@ L_E:
     !r
     !fh
     r = call @sa_esc_html(&ABC, 100, &small)
-    c = call @chk(r, 0)
+    c = call @chk(r, 100)
     cnt = add cnt, c
     !c
     !r
@@ -94413,7 +94413,7 @@ L_E:
     !r
     tiny = alloc 1
     r = call @sa_fmt_i64_into(12345, 10, tiny, 64, slot)
-    c = call @chk(r, 9)
+    c = call @chk(r, 0)
     cnt = add cnt, c
     !c
     !r
@@ -94428,7 +94428,7 @@ L_E:
     !c
     !r
     r = call @sa_base64url_encode(&small, 30, &small, 64, &slot)
-    c = call @chk(r, 9)
+    c = call @chk(r, 0)
     cnt = add cnt, c
     !c
     !r
@@ -94443,7 +94443,7 @@ L_E:
     !c
     !r
     r = call @sa_crypto_random_bytes(small, 64)
-    c = call @chk(r, 6)
+    c = call @chk(r, 0)
     cnt = add cnt, c
     !c
     !r
@@ -94543,7 +94543,7 @@ L_E:
     !v
     p = call @sa_fmt_buffer_data(fh)
     r = call @sa_esc_html(&ABC, 100, &p)
-    c = call @chk(r, 0)
+    c = call @chk(r, 100)
     cnt = add cnt, c
     !c
     !r
@@ -94562,7 +94562,7 @@ L_E:
     !r
     p = call @sa_bytes_buffer_data(bh)
     r = call @sa_esc_html(&ABC, 100, &p)
-    c = call @chk(r, 0)
+    c = call @chk(r, 100)
     cnt = add cnt, c
     !c
     !r
@@ -94583,7 +94583,7 @@ L_E:
     !c
     !r
     r = call @sa_esc_html(&ABC, 100, &p)
-    c = call @chk(r, 0)
+    c = call @chk(r, 100)
     cnt = add cnt, c
     !c
     !r
@@ -94592,7 +94592,7 @@ L_E:
     gv = call @sa_growvec_new(8, 4)
     p = call @sa_growvec_data_ptr(gv)
     r = call @sa_esc_html(&ABC, 8192, &p)
-    c = call @chk(r, 0)
+    c = call @chk(r, 8192)
     cnt = add cnt, c
     !c
     !r
@@ -95039,7 +95039,7 @@ L_E:
     ob = alloc 8
     oq = ptr_add ob, 4
     r = call @sa_esc_html(&LT2, 2, &oq)
-    c = call @chk(r, 0)
+    c = call @chk(r, 8)
     cnt = add cnt, c
     !c
     !r
@@ -95227,7 +95227,7 @@ L_E:
     small = alloc 8
     olen = alloc 8
     r = call @sa_sha256(&ABC, 3, &small)
-    c = call @chk(r, 1)
+    c = call @chk(r, 0)
     cnt = add cnt, c
     !c
     !r
@@ -95244,38 +95244,38 @@ L_E:
     !bv
     !big
     r = call @sa_ed25519_sign(&SEED, &ABC, 3, &small)
-    c = call @chk(r, 1)
+    c = call @chk(r, 0)
     cnt = add cnt, c
     !c
     !r
     tiny = alloc 2
     r = call @sa_net_ipv4_parse_ascii(&IP, 7, &tiny)
-    c = call @chk(r, 0)
+    c = call @chk(r, 1)
     cnt = add cnt, c
     !c
     !r
     r = call @sa_net_ipv6_parse_ascii(&IP6, 3, &small)
-    c = call @chk(r, 0)
+    c = call @chk(r, 1)
     cnt = add cnt, c
     !c
     !r
     r = call @sa_aes_gcm_encrypt(&KEY256, 32, &NONCE, &ABC, 0, &PT, 16, &small, 64, &olen)
-    c = call @chk(r, 9)
+    c = call @chk(r, 0)
     cnt = add cnt, c
     !c
     !r
     r = call @sa_bcrypt_hash(&PW, 9, 4, &small, 128, &olen)
-    c = call @chk(r, 9)
+    c = call @chk(r, 0)
     cnt = add cnt, c
     !c
     !r
     r = call @sa_ecdsa_signature_der_to_raw(&SIGDER, 40, &small)
-    c = call @chk(r, 1)
+    c = call @chk(r, 0)
     cnt = add cnt, c
     !c
     !r
     r = call @sa_crypto_timing_safe_equal(&ABC, 3, &ABC, 3, &tiny)
-    c = call @chk(r, 1)
+    c = call @chk(r, 0)
     cnt = add cnt, c
     !c
     !r
@@ -95297,7 +95297,7 @@ L_E:
     !c
     !r
     v = load slot4+0 as i32
-    c = call @chk(v, 0)
+    c = call @chk(v, 522812416)
     cnt = add cnt, c
     !c
     !v
@@ -95322,7 +95322,7 @@ L_E:
     !c
     !r
     v = load olen4+0 as i32
-    c = call @chk(v, 0)
+    c = call @chk(v, 5)
     cnt = add cnt, c
     !c
     !v
@@ -95413,7 +95413,7 @@ L_E:
     !v
     p = load slot+0 as ptr
     r = call @sa_esc_html(&ABC, 100, &p)
-    c = call @chk(r, 0)
+    c = call @chk(r, 100)
     cnt = add cnt, c
     !c
     !r
@@ -95437,7 +95437,7 @@ L_E:
     !v
     p = load slot+0 as ptr
     r = call @sa_esc_html(&ABC, 100, &p)
-    c = call @chk(r, 0)
+    c = call @chk(r, 100)
     cnt = add cnt, c
     !c
     !r
@@ -95461,7 +95461,7 @@ L_E:
     !v
     p = load slot+0 as ptr
     r = call @sa_esc_html(&ABC, 100, &p)
-    c = call @chk(r, 0)
+    c = call @chk(r, 100)
     cnt = add cnt, c
     !c
     !r
@@ -95485,7 +95485,7 @@ L_E:
     !v
     p = load slot+0 as ptr
     r = call @sa_esc_html(&ABC, 100, &p)
-    c = call @chk(r, 0)
+    c = call @chk(r, 100)
     cnt = add cnt, c
     !c
     !r
@@ -95509,7 +95509,7 @@ L_E:
     !v
     p = load slot+0 as ptr
     r = call @sa_esc_html(&ABC, 100, &p)
-    c = call @chk(r, 0)
+    c = call @chk(r, 100)
     cnt = add cnt, c
     !c
     !r
@@ -95529,7 +95529,7 @@ L_E:
     !v
     p = call @sa_regex_group_ptr(m, 0)
     r = call @sa_esc_html(&ABC, 100, &p)
-    c = call @chk(r, 0)
+    c = call @chk(r, 100)
     cnt = add cnt, c
     !c
     !r
@@ -95559,7 +95559,7 @@ L_E:
     !v
     p = load slot+0 as ptr
     r = call @sa_esc_html(&ABC, 100, &p)
-    c = call @chk(r, 0)
+    c = call @chk(r, 100)
     cnt = add cnt, c
     !c
     !r
@@ -95660,7 +95660,7 @@ L_E:
     !c
     !v
     r = call @sa_esc_html(&ABC, 100, &p)
-    c = call @chk(r, 0)
+    c = call @chk(r, 100)
     cnt = add cnt, c
     !c
     !r
@@ -95670,7 +95670,7 @@ L_E:
     !c
     !r
     r = call @sa_sha256(&ABC, 3, &p)
-    c = call @chk(r, 1)
+    c = call @chk(r, 0)
     cnt = add cnt, c
     !c
     !r
@@ -95687,7 +95687,7 @@ L_E:
     !c
     !s
     r = call @sa_esc_html(&ABC, 100, &p)
-    c = call @chk(r, 0)
+    c = call @chk(r, 100)
     cnt = add cnt, c
     !c
     !r

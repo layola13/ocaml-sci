@@ -3520,26 +3520,107 @@ static SA_UNUSED int sa_cx_out_ok(const void *p, int64_t need) {
   avail = sa_reg_lookup((void *)p);
   return avail < 0 || need <= avail;
 }
+/* Funnel-out shadow alignment: an exact-need destination in a
+   registered block smaller than the write no longer returns
+   the cut 2 sentinel; the in-bounds prefix lands in real
+   memory and the overshoot in the shadow table, mirroring
+   the interpreter zero-grow (loads and funnel staging reads
+   merge both).  Unknown pointers write bare as before;
+   NULL is a no-op here (arms keep their own NULL codes).
+   Recv/read cap destinations keep the muse-ruled
+   sentinel-on-cap (datagram retained), not converted. */
+static SA_UNUSED void sa_cx_out_copy(void *out, const void *src,
+                                     int64_t n) {
+  void *blk;
+  uint64_t blk_size;
+  int64_t avail;
+  if (!out || n <= 0) return;
+  avail = sa_reg_lookup_ex(out, &blk, &blk_size);
+  if (avail < 0) {
+    sa_raw_memmove(out, src, (size_t)n);
+    return;
+  }
+  sa_shadow_write(blk, blk_size, blk_size - (uint64_t)avail,
+                  src, (uint64_t)n);
+}
+static SA_UNUSED void sa_cx_out_zero(void *out, int64_t n) {
+  void *blk;
+  uint64_t blk_size;
+  int64_t avail;
+  if (!out || n <= 0) return;
+  avail = sa_reg_lookup_ex(out, &blk, &blk_size);
+  if (avail < 0) {
+    sa_raw_memset(out, 0, (size_t)n);
+    return;
+  }
+  {
+    uint64_t at = blk_size - (uint64_t)avail;
+    if (at < blk_size) {
+      uint64_t k = blk_size - at;
+      if (k > (uint64_t)n) k = (uint64_t)n;
+      sa_raw_memset((char *)blk + at, 0, (size_t)k);
+      at += k;
+      n -= (int64_t)k;
+    }
+    if (n > 0) {
+      struct sa_shadow_ent *e =
+        sa_shadow_ensure(blk, at + (uint64_t)n);
+      sa_raw_memset(e->buf + at, 0, (size_t)n);
+    }
+  }
+}
+/* In-place exact-need writers: begin returns a writable
+   contiguous pointer (the shadow buffer at the block offset
+   when the registered block is too small, with the real
+   prefix copied in so read-modify shapes see current bytes;
+   out itself otherwise).  End syncs the in-bounds prefix
+   back.  Arms must end on every path after begin, error
+   paths included, to preserve partial-write visibility. */
+static SA_UNUSED void *sa_cx_out_begin(void *out, int64_t need) {
+  void *blk;
+  uint64_t blk_size, at;
+  int64_t avail;
+  struct sa_shadow_ent *e;
+  if (!out || need <= 0) return out;
+  avail = sa_reg_lookup_ex(out, &blk, &blk_size);
+  if (avail < 0 || need <= avail) return out;
+  at = blk_size - (uint64_t)avail;
+  e = sa_shadow_ensure(blk, at + (uint64_t)need);
+  if (avail > 0)
+    sa_raw_memcpy(e->buf + at, out, (size_t)avail);
+  return e->buf + at;
+}
+static SA_UNUSED void sa_cx_out_end(void *out, int64_t need,
+                                    void *w) {
+  void *blk;
+  uint64_t blk_size, k;
+  int64_t avail;
+  if (!out || !w || w == out || need <= 0) return;
+  avail = sa_reg_lookup_ex(out, &blk, &blk_size);
+  if (avail < 0) return;
+  k = (uint64_t)avail < (uint64_t)need ? (uint64_t)avail
+                                       : (uint64_t)need;
+  if (k) sa_raw_memcpy(out, w, (size_t)k);
+}
 /* Fixed-size out slots: a registered block smaller than the
-   slot width skips the write instead of over-writing past the
-   block (the interpreter zero-grows and the write lands;
-   registered safe-side divergence, return codes unchanged).
-   Unknown/interior/stack pointers and NULL write as before
-   (NULL previously crashed; skipping is the safe side). */
+   slot width shadow-writes the overshoot (the interpreter
+   zero-grows and the write lands; load reads it back).
+   Unknown pointers write bare as before; NULL skips (it
+   previously crashed; skipping is the safe side). */
 static SA_UNUSED void sa_cx_slot64(void *p, uint64_t v) {
-  if (p && sa_cx_out_ok(p, 8)) *(uint64_t *)p = v;
+  if (p) sa_cx_out_copy(p, &v, 8);
 }
 static SA_UNUSED void sa_cx_slot32(void *p, uint32_t v) {
-  if (p && sa_cx_out_ok(p, 4)) *(uint32_t *)p = v;
+  if (p) sa_cx_out_copy(p, &v, 4);
 }
 static SA_UNUSED void sa_cx_slot8(void *p, uint8_t v) {
-  if (p && sa_cx_out_ok(p, 1)) *(uint8_t *)p = v;
+  if (p) sa_cx_out_copy(p, &v, 1);
 }
 static SA_UNUSED void sa_cx_slotf64(void *p, double v) {
-  if (p && sa_cx_out_ok(p, 8)) *(double *)p = v;
+  if (p) sa_cx_out_copy(p, &v, 8);
 }
 static SA_UNUSED void sa_cx_slotptr(void *p, void *v) {
-  if (p && sa_cx_out_ok(p, 8)) *(void **)p = v;
+  if (p) sa_cx_out_copy(p, &v, 8);
 }
 /* Cut 4a: instruction-level load / atomic_load checked-zero.
    Exact-base registered block: in-bounds bytes read raw, the
@@ -3925,8 +4006,7 @@ static SA_UNUSED int32_t sa_fmt_free(uint64_t h) {
 static SA_UNUSED int32_t sa_fmt_into(const char *data, uint64_t len, void *out, int64_t cap, void *out_len) {
   if (out_len) sa_cx_slot64(out_len, len);
   uint64_t n = cap <= 0 ? 0 : ((uint64_t)cap < len ? (uint64_t)cap : len);
-  if (!sa_cx_out_ok(out, (int64_t)n)) return 9;
-  if (out && n) memcpy(out, data, (size_t)n);
+  if (out && n) sa_cx_out_copy(out, data, (int64_t)n);
   return 0;
 }
 static SA_UNUSED char *sa_fmt_f64_text(double v, int64_t prec, uint64_t *out_len) {
@@ -4244,45 +4324,43 @@ static SA_UNUSED int32_t sa_cx_format_out(const char *text, int len,
                                           void *out, int64_t cap64,
                                           void *out_len) {
   uint64_t cap = cap64 < 0 ? ~(uint64_t)0 : (uint64_t)cap64;
-  if (!sa_cx_out_ok(out, (uint64_t)len > cap ? (int64_t)cap : len))
-    return 0;
   if ((uint64_t)len > cap) {
-    if (cap) memcpy(out, text, (size_t)cap);
+    if (cap) sa_cx_out_copy(out, text, (int64_t)cap);
     return 0;
   }
-  memcpy(out, text, (size_t)len);
+  sa_cx_out_copy(out, text, len);
   sa_cx_slot64(out_len, (uint64_t)len);
   return 1;
 }
 static SA_UNUSED int32_t sa_cx_net_ipv4_parse(void *text, int64_t tlen,
                                               void *out) {
-  if (!out || !sa_cx_out_ok(out, 4)) return 0;
-  memset(out, 0, 4);
+  if (!out) return 0;
+  sa_cx_out_zero(out, 4);
   if (tlen > SA_CX_DATA_MAX || (tlen > 0 && !text)) return 0;
   text = sa_cx_stage(text, tlen);
   unsigned char b[4];
   if (!sa_cx_parse_ipv4((const unsigned char *)text,
                         tlen < 0 ? 0 : tlen, b)) return 0;
-  memcpy(out, b, 4);
+  sa_cx_out_copy(out, b, 4);
   return 1;
 }
 static SA_UNUSED int32_t sa_cx_net_ipv6_parse(void *text, int64_t tlen,
                                               void *out) {
-  if (!out || !sa_cx_out_ok(out, 16)) return 0;
-  memset(out, 0, 16);
+  if (!out) return 0;
+  sa_cx_out_zero(out, 16);
   if (tlen > SA_CX_DATA_MAX || (tlen > 0 && !text)) return 0;
   text = sa_cx_stage(text, tlen);
   unsigned char b[16];
   uint32_t scope;
   if (!sa_cx_parse_ipv6_scoped((const unsigned char *)text,
                                tlen < 0 ? 0 : tlen, b, &scope)) return 0;
-  memcpy(out, b, 16);
+  sa_cx_out_copy(out, b, 16);
   return 1;
 }
 static SA_UNUSED int32_t sa_cx_net_sock_v4_parse(void *text, int64_t tlen,
                                                  void *out) {
-  if (!out || !sa_cx_out_ok(out, 8)) return 0;
-  memset(out, 0, 8);
+  if (!out) return 0;
+  sa_cx_out_zero(out, 8);
   if (tlen > SA_CX_DATA_MAX || (tlen > 0 && !text)) return 0;
   text = sa_cx_stage(text, tlen);
   const unsigned char *s = (const unsigned char *)text;
@@ -4294,18 +4372,20 @@ static SA_UNUSED int32_t sa_cx_net_sock_v4_parse(void *text, int64_t tlen,
   int port;
   if (!sa_cx_parse_ipv4(s, ci, b4)) return 0;
   if (!sa_cx_parse_port(s + ci + 1, n - ci - 1, &port)) return 0;
-  unsigned char *o = (unsigned char *)out;
+  unsigned char *o =
+    (unsigned char *)sa_cx_out_begin(out, 8);
   memcpy(o, b4, 4);
   o[4] = (unsigned char)(port & 0xff);
   o[5] = (unsigned char)(port >> 8);
   o[6] = 0;
   o[7] = 0;
+  sa_cx_out_end(out, 8, o);
   return 1;
 }
 static SA_UNUSED int32_t sa_cx_net_sock_v6_parse(void *text, int64_t tlen,
                                                  void *out) {
-  if (!out || !sa_cx_out_ok(out, 32)) return 0;
-  memset(out, 0, 32);
+  if (!out) return 0;
+  sa_cx_out_zero(out, 32);
   if (tlen > SA_CX_DATA_MAX || (tlen > 0 && !text)) return 0;
   text = sa_cx_stage(text, tlen);
   const unsigned char *s = (const unsigned char *)text;
@@ -4321,7 +4401,8 @@ static SA_UNUSED int32_t sa_cx_net_sock_v6_parse(void *text, int64_t tlen,
   int port;
   if (!sa_cx_parse_ipv6_scoped(s + 1, close - 1, b16, &scope)) return 0;
   if (!sa_cx_parse_port(s + close + 2, n - close - 2, &port)) return 0;
-  unsigned char *o = (unsigned char *)out;
+  unsigned char *o =
+    (unsigned char *)sa_cx_out_begin(out, 32);
   memcpy(o, b16, 16);
   o[16] = (unsigned char)(port & 0xff);
   o[17] = (unsigned char)(port >> 8);
@@ -4329,6 +4410,7 @@ static SA_UNUSED int32_t sa_cx_net_sock_v6_parse(void *text, int64_t tlen,
   for (int i = 0; i < 4; i++)
     o[24 + i] = (unsigned char)((scope >> (8 * i)) & 0xff);
   for (int i = 28; i < 32; i++) o[i] = 0;
+  sa_cx_out_end(out, 32, o);
   return 1;
 }
 static SA_UNUSED int32_t sa_cx_net_ipv4_format(void *addr, void *out,
@@ -4396,10 +4478,9 @@ static SA_UNUSED int32_t sa_cx_base64url_encode(void *data, int64_t dlen,
   uint64_t need = (uint64_t)(dlen / 3) * 4 + (rem ? (uint64_t)rem + 1 : 0);
   sa_cx_slot64(out_len, need);
   if (need > cap) return 9;
-  if (!sa_cx_out_ok(out, (int64_t)need)) return 9;
   if (!out) return 1;
   const unsigned char *s = (const unsigned char *)data;
-  char *o = (char *)out;
+  char *o = (char *)sa_cx_out_begin(out, (int64_t)need);
   int64_t i = 0;
   uint64_t m = 0;
   while (i + 3 <= dlen) {
@@ -4420,6 +4501,7 @@ static SA_UNUSED int32_t sa_cx_base64url_encode(void *data, int64_t dlen,
     o[m++] = tbl[((b0 & 3) << 4) | (b1 >> 4)];
     o[m++] = tbl[(b1 & 15) << 2];
   }
+  sa_cx_out_end(out, (int64_t)need, o);
   return 0;
 }
 static SA_UNUSED int sa_cx_b64url_val(unsigned char ch) {
@@ -4445,9 +4527,9 @@ static SA_UNUSED int32_t sa_cx_base64url_decode(void *data, int64_t dlen0,
                 + (n % 4 == 2 ? 1 : n % 4 == 3 ? 2 : 0);
   sa_cx_slot64(out_len, need);
   if (need > cap) return 9;
-  if (!sa_cx_out_ok(out, (int64_t)need)) return 9;
   if (!out) return 1;
-  unsigned char *o = (unsigned char *)out;
+  unsigned char *o =
+    (unsigned char *)sa_cx_out_begin(out, (int64_t)need);
   uint64_t m = 0;
   int64_t i = 0;
   while (i < n) {
@@ -4455,13 +4537,17 @@ static SA_UNUSED int32_t sa_cx_base64url_decode(void *data, int64_t dlen0,
     int v[4];
     for (int k = 0; k < take; k++) {
       v[k] = sa_cx_b64url_val(s[i + k]);
-      if (v[k] < 0) return 1;
+      if (v[k] < 0) {
+        sa_cx_out_end(out, (int64_t)need, o);
+        return 1;
+      }
     }
     if (take >= 2) o[m++] = (unsigned char)((v[0] << 2) | (v[1] >> 4));
     if (take >= 3) o[m++] = (unsigned char)(((v[1] & 15) << 4) | (v[2] >> 2));
     if (take >= 4) o[m++] = (unsigned char)(((v[2] & 3) << 6) | v[3]);
     i += take;
   }
+  sa_cx_out_end(out, (int64_t)need, o);
   return 0;
 }
 static SA_UNUSED uint64_t sa_cx_b64dec(void *in, int64_t len, void *out) {
@@ -4505,8 +4591,7 @@ static SA_UNUSED uint64_t sa_cx_b64dec(void *in, int64_t len, void *out) {
     }
     m += 2;
   }
-  if (out && !sa_cx_out_ok(out, (int64_t)m)) { free(tmp); return 0; }
-  if (out && m) memcpy(out, tmp, (size_t)m);
+  if (out && m) sa_cx_out_copy(out, tmp, (int64_t)m);
   free(tmp);
   return m;
 }
@@ -4531,8 +4616,7 @@ static SA_UNUSED uint64_t sa_cx_hexdec(void *in, int64_t len, void *out) {
     if (hi < 0 || lo < 0) break;
     o[m++] = (unsigned char)((hi << 4) | lo);
   }
-  if (!sa_cx_out_ok(out, (int64_t)m)) { free(tmp); return 0; }
-  if (m) memcpy(out, tmp, (size_t)m);
+  if (m) sa_cx_out_copy(out, tmp, (int64_t)m);
   free(tmp);
   return m;
 }
@@ -4597,8 +4681,7 @@ static SA_UNUSED uint64_t sa_cx_esc_html(void *in, int64_t len,
     if (esc) { memcpy(tmp + m, esc, (size_t)elen); m += elen; }
     else tmp[m++] = (char)s[i];
   }
-  if (!sa_cx_out_ok(out, (int64_t)m)) { free(tmp); return 0; }
-  memcpy(out, tmp, (size_t)m);
+  sa_cx_out_copy(out, tmp, (int64_t)m);
   free(tmp);
   return m;
 }
@@ -4673,8 +4756,7 @@ static SA_UNUSED int sa_cx_url_copy_out(const unsigned char *src,
   if (out) {
     int64_t cap = (int64_t)cap_bits;
     if (cap >= 0 && len > cap) return 0;
-    if (!sa_cx_out_ok(out, len)) return 0;
-    memcpy(out, src, (size_t)len);
+    sa_cx_out_copy(out, src, len);
   }
   if (out_len) sa_cx_slot64(out_len, (uint64_t)len);
   return 1;
@@ -5269,9 +5351,8 @@ static SA_UNUSED int32_t sa_cx_der_write_out(void *out, int64_t cap,
   if (!out_len) return 1;
   sa_cx_slot64(out_len, (uint64_t)len);
   if (len > cap) return 9;
-  if (!sa_cx_out_ok(out, len)) return 9;
   if (!out) return 1;
-  if (len > 0) memcpy(out, data, (size_t)len);
+  if (len > 0) sa_cx_out_copy(out, data, len);
   return 0;
 }
 static SA_UNUSED int sa_cx_der_cert_parts(const unsigned char *cert,
@@ -5441,7 +5522,7 @@ static SA_UNUSED int sa_cx_p256_point_xy(const unsigned char *point,
 }
 static SA_UNUSED int32_t sa_cx_der_ecdsa_from_spki(void *der, int64_t dlen,
                                                    void *out) {
-  if (out && !sa_cx_out_ok(out, 64)) return 1;
+  if (!out) return 1;
   static const unsigned char oid_ec[] =
     { 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01 };
   static const unsigned char oid_p256[] =
@@ -5460,13 +5541,19 @@ static SA_UNUSED int32_t sa_cx_der_ecdsa_from_spki(void *der, int64_t dlen,
       || !sa_cx_der_oid_is(&alg_kids[1], oid_p256, 8)) return 1;
   if (kids[1].tag != 0x03 || kids[1].clen == 0 || kids[1].content[0] != 0)
     return 1;
-  return sa_cx_p256_point_xy(kids[1].content + 1, kids[1].clen - 1,
-                             (unsigned char *)out) ? 0 : 1;
+  {
+    unsigned char xy[64];
+    if (!sa_cx_p256_point_xy(kids[1].content + 1,
+                             kids[1].clen - 1, xy))
+      return 1;
+    sa_cx_out_copy(out, xy, 64);
+    return 0;
+  }
 }
 static SA_UNUSED int32_t sa_cx_der_ed_from_spki(void *der, int64_t dlen,
                                                 void *out) {
   static const unsigned char oid_ed[] = { 0x2b, 0x65, 0x70 };
-  if (!out || !sa_cx_out_ok(out, 32)) return 1;
+  if (!out) return 1;
   if (dlen < 0 || dlen > SA_CX_DATA_MAX || (dlen > 0 && !der)) return 1;
   der = sa_cx_stage(der, dlen);
   sa_cx_der_elem outer, kids[2], alg_kids[1];
@@ -5479,13 +5566,13 @@ static SA_UNUSED int32_t sa_cx_der_ed_from_spki(void *der, int64_t dlen,
   if (!sa_cx_der_oid_is(&alg_kids[0], oid_ed, 3)) return 1;
   if (kids[1].tag != 0x03 || kids[1].clen != 33 || kids[1].content[0] != 0)
     return 1;
-  memcpy(out, kids[1].content + 1, 32);
+  sa_cx_out_copy(out, kids[1].content + 1, 32);
   return 0;
 }
 static SA_UNUSED int32_t sa_cx_der_ed_seed_pkcs8(void *der, int64_t dlen,
                                                  void *out) {
   static const unsigned char oid_ed[] = { 0x2b, 0x65, 0x70 };
-  if (!out || !sa_cx_out_ok(out, 32)) return 1;
+  if (!out) return 1;
   if (dlen < 0 || dlen > SA_CX_DATA_MAX || (dlen > 0 && !der)) return 1;
   der = sa_cx_stage(der, dlen);
   sa_cx_der_elem outer, kids[3], alg_kids[1], inner;
@@ -5500,7 +5587,7 @@ static SA_UNUSED int32_t sa_cx_der_ed_seed_pkcs8(void *der, int64_t dlen,
   if (!sa_cx_der_top(kids[2].content, kids[2].clen, 0x04, &inner))
     return 1;
   if (inner.clen != 32) return 1;
-  memcpy(out, inner.content, 32);
+  sa_cx_out_copy(out, inner.content, 32);
   return 0;
 }
 static SA_UNUSED int64_t sa_cx_der_len_size(int64_t len) {
@@ -5953,9 +6040,9 @@ static SA_UNUSED int32_t sa_cx_rsa_pkcs1_sign(
   sa_cx_bn_modexp(m, d_bytes, d_exp_len, n, l, s);
   sa_cx_bn_to_bytes(s, l, sig_bytes, k);
   sa_cx_slot64(out_len, (uint64_t)k);
-  if (k > cap || !sa_cx_out_ok(out, k)) return 9;
+  if (k > cap) return 9;
   if (!out) return 1;
-  memcpy(out, sig_bytes, (size_t)k);
+  sa_cx_out_copy(out, sig_bytes, k);
   return 0;
 }
 |};
@@ -6382,9 +6469,9 @@ static SA_UNUSED int32_t sa_cx_bcrypt_hash(void *pw, int64_t pw_len,
                           (int)cost, 0, ct);
   sa_cx_bcrypt_format('b', (int)cost, salt, ct, text);
   sa_cx_slot64(out_len, 60);
-  if (cap < 60 || !sa_cx_out_ok(out, 60)) return 9;
+  if (cap < 60) return 9;
   if (!out) return 1;
-  memcpy(out, text, 60);
+  sa_cx_out_copy(out, text, 60);
   return 0;
 }
 static SA_UNUSED int32_t sa_cx_bcrypt_verify(void *pw, int64_t pw_len,
@@ -9707,8 +9794,8 @@ static SA_UNUSED int64_t sa_cx_unicode_normalize(const void *text,
     i += sa_cx_uni_encode_len(acc.v[k]);
   }
   free(acc.v);
-  if (cap >= needed && out && sa_cx_out_ok(out, needed))
-    memcpy(out, result, (size_t)needed);
+  if (cap >= needed && out)
+    sa_cx_out_copy(out, result, needed);
   free(result);
   return needed;
 }
@@ -10757,8 +10844,7 @@ static SA_UNUSED int32_t sa_cx_mp_write_out(const char *data, uint64_t len,
                                             void *out_len) {
   sa_cx_slot64(out_len, len);
   if ((int64_t)cap < (int64_t)len) return 9;
-  if (!sa_cx_out_ok(out, (int64_t)len)) return 9;
-  if (out && len) memcpy(out, data, (size_t)len);
+  if (out && len) sa_cx_out_copy(out, data, (int64_t)len);
   return 0;
 }
 static SA_UNUSED sa_cx_mp_doc *sa_cx_mp_find_doc(uint64_t h) {
@@ -12663,8 +12749,7 @@ static SA_UNUSED int32_t sa_cx_aes_gcm(void *key, int64_t klen,
   if (!encrypt && dlen < 16) return 1;
   uint64_t olen = encrypt ? (uint64_t)dlen + 16 : (uint64_t)(dlen - 16);
   sa_cx_slot64(out_len, olen);
-  if ((int64_t)olen > cap || !sa_cx_out_ok(out, (int64_t)olen))
-    return 9;
+  if ((int64_t)olen > cap) return 9;
   if (!out) return 1;
   if (klen != 16 && klen != 32) return 1;
   /* the interpreter reads inputs into strings first and raises
@@ -12686,7 +12771,7 @@ static SA_UNUSED int32_t sa_cx_aes_gcm(void *key, int64_t klen,
                       tmp, tag);
   if (encrypt) {
     memcpy(tmp + body, tag, 16);
-    memcpy(out, tmp, (size_t)(body + 16));
+    sa_cx_out_copy(out, tmp, body + 16);
     free(tmp);
     return 0;
   }
@@ -12694,7 +12779,7 @@ static SA_UNUSED int32_t sa_cx_aes_gcm(void *key, int64_t klen,
     free(tmp);
     return 4;
   }
-  if (body > 0) memcpy(out, tmp, (size_t)body);
+  if (body > 0) sa_cx_out_copy(out, tmp, body);
   free(tmp);
   return 0;
 }
@@ -13073,16 +13158,16 @@ static SA_UNUSED void sa_cx_ed_public_key_bytes(const unsigned char *seed,
   sa_cx_ed_encode(out, &pt);
 }
 static SA_UNUSED int32_t sa_cx_ed_public_key(void *seed, void *out) {
-  if (seed == NULL || out == NULL || !sa_cx_out_ok(out, 32)) return 1;
+  if (seed == NULL || out == NULL) return 1;
   unsigned char seedb[32], pkb[32];
   memcpy(seedb, seed, 32);
   sa_cx_ed_public_key_bytes(seedb, pkb);
-  memcpy(out, pkb, 32);
+  sa_cx_out_copy(out, pkb, 32);
   return 0;
 }
 static SA_UNUSED int32_t sa_cx_ed_sign(void *seed, void *msg, int64_t mlen,
                                        void *out) {
-  if (seed == NULL || out == NULL || !sa_cx_out_ok(out, 64) || mlen < 0
+  if (seed == NULL || out == NULL || mlen < 0
       || mlen > SA_CX_DATA_MAX || (mlen > 0 && msg == NULL))
     return 1;
   msg = sa_cx_stage(msg, mlen);
@@ -13123,7 +13208,7 @@ static SA_UNUSED int32_t sa_cx_ed_sign(void *seed, void *msg, int64_t mlen,
   unsigned char sig[64];
   memcpy(sig, r_enc, 32);
   sa_cx_ed_to_le(sig + 32, s);
-  memcpy(out, sig, 64);
+  sa_cx_out_copy(out, sig, 64);
   free(msgb);
   return 0;
 }
@@ -13486,7 +13571,7 @@ static SA_UNUSED void sa_cx_hmac_sha256(const unsigned char *key,
 }
 static SA_UNUSED int32_t sa_cx_ecdsa_sign(void *priv, void *msg,
                                            int64_t mlen, void *out) {
-  if (priv == NULL || out == NULL || !sa_cx_out_ok(out, 64) || mlen < 0
+  if (priv == NULL || out == NULL || mlen < 0
       || mlen > SA_CX_DATA_MAX || (mlen > 0 && msg == NULL))
     return 1;
   msg = sa_cx_stage(msg, mlen);
@@ -13562,7 +13647,7 @@ static SA_UNUSED int32_t sa_cx_ecdsa_sign(void *priv, void *msg,
       unsigned char sig[64];
       sa_cx_ec_to_be(sig, r);
       sa_cx_ec_to_be(sig + 32, s);
-      memcpy(out, sig, 64);
+      sa_cx_out_copy(out, sig, 64);
       return 0;
     }
     memcpy(data, v, 32);
@@ -21978,11 +22063,12 @@ static SA_UNUSED void sa_cx_cr_digest(int alg, const unsigned char *data,
 }
 static SA_UNUSED int32_t sa_cx_cr_hash(int alg, void *data, int64_t dlen,
                                        void *out) {
-  if (!out || !sa_cx_out_ok(out, sa_cx_cr_digest_len(alg))) return 1;
+  unsigned char dig[64];
+  if (!out) return 1;
   if (dlen > SA_CX_DATA_MAX || (dlen > 0 && !data)) return 1;
   data = sa_cx_stage(data, dlen);
-  sa_cx_cr_digest(alg, (const unsigned char *)data, dlen,
-                  (unsigned char *)out);
+  sa_cx_cr_digest(alg, (const unsigned char *)data, dlen, dig);
+  sa_cx_out_copy(out, dig, sa_cx_cr_digest_len(alg));
   return 0;
 }
 static SA_UNUSED void sa_cx_cr_hmac(int alg, int64_t block,
@@ -22012,13 +22098,15 @@ static SA_UNUSED int32_t sa_cx_cr_hmac_entry(int alg, int64_t block,
                                              void *key, int64_t klen,
                                              void *msg, int64_t mlen,
                                              void *out) {
-  if (!out || !sa_cx_out_ok(out, sa_cx_cr_digest_len(alg))) return 1;
+  unsigned char dig[64];
+  if (!out) return 1;
   if (klen > SA_CX_DATA_MAX || mlen > SA_CX_DATA_MAX ||
       (klen > 0 && !key) || (mlen > 0 && !msg)) return 1;
   key = sa_cx_stage(key, klen);
   msg = sa_cx_stage(msg, mlen);
   sa_cx_cr_hmac(alg, block, (const unsigned char *)key, klen,
-                (const unsigned char *)msg, mlen, (unsigned char *)out);
+                (const unsigned char *)msg, mlen, dig);
+  sa_cx_out_copy(out, dig, sa_cx_cr_digest_len(alg));
   return 0;
 }
 static SA_UNUSED int32_t sa_cx_cr_hmac_hex(int alg, void *key, int64_t klen,
@@ -22032,16 +22120,19 @@ static SA_UNUSED int32_t sa_cx_cr_hmac_hex(int alg, void *key, int64_t klen,
   if (!out_len) return 1;
   sa_cx_slot64(out_len, (uint64_t)need);
   if (cap < need) return 9;
-  if (!sa_cx_out_ok(out, need)) return 9;
   if (klen > SA_CX_DATA_MAX || mlen > SA_CX_DATA_MAX ||
       (klen > 0 && !key) || (mlen > 0 && !msg) || !out) return 1;
   key = sa_cx_stage(key, klen);
   msg = sa_cx_stage(msg, mlen);
   sa_cx_cr_hmac(alg, 64, (const unsigned char *)key, klen,
                 (const unsigned char *)msg, mlen, dig);
-  for (i = 0; i < need / 2; i++) {
-    ((char *)out)[2*i] = tbl[dig[i] >> 4];
-    ((char *)out)[2*i+1] = tbl[dig[i] & 15];
+  {
+    char hex[64];
+    for (i = 0; i < need / 2; i++) {
+      hex[2*i] = tbl[dig[i] >> 4];
+      hex[2*i+1] = tbl[dig[i] & 15];
+    }
+    sa_cx_out_copy(out, hex, need);
   }
   return 0;
 }
@@ -22053,7 +22144,6 @@ static SA_UNUSED int32_t sa_cx_cr_pbkdf2(void *pw, int64_t pwlen,
   uint32_t block = 1;
   if (iterations < 1 || out_len < 0) return 1;
   if (out_len > 0 && !out) return 1;
-  if (!sa_cx_out_ok(out, out_len)) return 1;
   if (pwlen > SA_CX_DATA_MAX || slen > SA_CX_DATA_MAX ||
       (pwlen > 0 && !pw) || (slen > 0 && !salt)) return 1;
   pw = sa_cx_stage(pw, pwlen);
@@ -22078,7 +22168,7 @@ static SA_UNUSED int32_t sa_cx_cr_pbkdf2(void *pw, int64_t pwlen,
       for (i = 0; i < 32; i++) t[i] = (unsigned char)(t[i] ^ u[i]);
     }
     take = out_len - done < 32 ? out_len - done : 32;
-    memcpy((unsigned char *)out + done, t, (size_t)take);
+    sa_cx_out_copy((unsigned char *)out + done, t, take);
     done += take;
     block++;
   }
@@ -22093,7 +22183,6 @@ static SA_UNUSED int32_t sa_cx_cr_hkdf(void *salt, int64_t slen,
   int counter = 1;
   if (out_len < 0 || out_len > 255 * 32) return 1;
   if (out_len > 0 && !out) return 1;
-  if (!sa_cx_out_ok(out, out_len)) return 1;
   if (slen > SA_CX_DATA_MAX || ilen > SA_CX_DATA_MAX
       || flen > SA_CX_DATA_MAX
       || (slen > 0 && !salt) || (ilen > 0 && !ikm)
@@ -22123,7 +22212,7 @@ static SA_UNUSED int32_t sa_cx_cr_hkdf(void *salt, int64_t slen,
     free(buf);
     prev_len = 32;
     take = out_len - done < 32 ? out_len - done : 32;
-    memcpy((unsigned char *)out + done, prev, (size_t)take);
+    sa_cx_out_copy((unsigned char *)out + done, prev, take);
     done += take;
     counter++;
   }
@@ -22134,11 +22223,14 @@ static SA_UNUSED int32_t sa_cx_cr_random(void *out, int64_t len) {
   size_t got;
   if (len == 0) return 0;
   if (!out) return 1;
-  if (len < 0 || len > SA_CX_DATA_MAX || !sa_cx_out_ok(out, len))
-    return 6;
+  if (len < 0 || len > SA_CX_DATA_MAX) return 6;
   f = fopen("/dev/urandom", "rb");
   if (!f) return 6;
-  got = fread(out, 1, (size_t)len, f);
+  {
+    void *w = sa_cx_out_begin(out, len);
+    got = fread(w, 1, (size_t)len, f);
+    sa_cx_out_end(out, len, w);
+  }
   fclose(f);
   return got == (size_t)len ? 0 : 6;
 }
@@ -22147,7 +22239,7 @@ static SA_UNUSED int32_t sa_cx_cr_timing_equal(void *a, int64_t alen,
                                                void *out) {
   int64_t i;
   unsigned diff = 0;
-  if (!out || !sa_cx_out_ok(out, 4)) return 1;
+  if (!out) return 1;
   sa_cx_slot32(out, 0);
   if (alen > SA_CX_DATA_MAX || blen > SA_CX_DATA_MAX
       || (alen > 0 && !a) || (blen > 0 && !b)) return 1;
@@ -22267,9 +22359,9 @@ static SA_UNUSED int32_t sa_cx_cr_pem_decode(void *pem, int64_t pem_len,
   }
   free(b64);
   sa_cx_slot64(out_len, (uint64_t)dlen);
-  if (dlen > cap || !sa_cx_out_ok(out, dlen)) { free(dec); return 9; }
+  if (dlen > cap) { free(dec); return 9; }
   if (!out) { free(dec); return 1; }
-  if (dlen > 0) memcpy(out, dec, (size_t)dlen);
+  if (dlen > 0) sa_cx_out_copy(out, dec, dlen);
   free(dec);
   return 0;
 }
@@ -22366,7 +22458,7 @@ static SA_UNUSED int32_t sa_cx_cr_ecdsa_der_to_raw(void *der, int64_t dlen,
   sa_cx_der_elem outer, kids[2];
   int cnt;
   unsigned char raw[64];
-  if (!out || !sa_cx_out_ok(out, 64)) return 1;
+  if (!out) return 1;
   if (dlen < 0 || dlen > SA_CX_DATA_MAX || (dlen > 0 && !der)) return 1;
   der = sa_cx_stage(der, dlen);
   if (!sa_cx_der_top((const unsigned char *)der, dlen, 0x30, &outer))
@@ -22374,7 +22466,7 @@ static SA_UNUSED int32_t sa_cx_cr_ecdsa_der_to_raw(void *der, int64_t dlen,
   if (!sa_cx_der_children(&outer, kids, 2, &cnt) || cnt != 2) return 1;
   if (!sa_cx_cr_ecdsa_der_int(&kids[0], raw)
       || !sa_cx_cr_ecdsa_der_int(&kids[1], raw + 32)) return 1;
-  memcpy(out, raw, 64);
+  sa_cx_out_copy(out, raw, 64);
   return 0;
 }
 static SA_UNUSED int32_t sa_cx_cr_ecdsa_raw_to_der(void *raw, void *out,
@@ -22466,11 +22558,10 @@ static SA_UNUSED int32_t sa_cx_cr_rsa_oaep_decrypt(
   }
   if (bad || sep < 0) return 4;
   sa_cx_slot64(out_len, (uint64_t)(k - 33 - sep - 1));
-  if (k - 33 - sep - 1 > cap
-      || !sa_cx_out_ok(out, k - 33 - sep - 1)) return 9;
+  if (k - 33 - sep - 1 > cap) return 9;
   if (!out) return 1;
   if (k - 33 - sep - 1 > 0)
-    memcpy(out, db + sep + 1, (size_t)(k - 33 - sep - 1));
+    sa_cx_out_copy(out, db + sep + 1, k - 33 - sep - 1);
   return 0;
 }
 /* rsa keygen mirror: 30-bit-limb arithmetic beyond the modexp
@@ -22844,12 +22935,11 @@ static SA_UNUSED int32_t sa_cx_cr_rsa_keygen(int64_t bits, void *pub_out,
     pub_len_v = sa_cx_cr_der_wrap(0x30, body, blen, spki);
     sa_cx_slot64(pub_len, (uint64_t)pub_len_v);
     sa_cx_slot64(priv_len, (uint64_t)priv_len_v);
-    if (pub_len_v > pub_cap || priv_len_v > priv_cap
-        || !sa_cx_out_ok(pub_out, pub_len_v)
-        || !sa_cx_out_ok(priv_out, priv_len_v)) return 9;
+    if (pub_len_v > pub_cap || priv_len_v > priv_cap)
+      return 9;
     if (!pub_out || !priv_out) return 1;
-    memcpy(pub_out, spki, (size_t)pub_len_v);
-    memcpy(priv_out, pkcs8, (size_t)priv_len_v);
+    sa_cx_out_copy(pub_out, spki, pub_len_v);
+    sa_cx_out_copy(priv_out, pkcs8, priv_len_v);
     return 0;
   }
 }
@@ -23728,8 +23818,7 @@ static SA_UNUSED int32_t sa_cx_st_copy_out(const char *v, int64_t vlen,
   cap = sa_cx_st_i63(cap);
   sa_cx_slot64(olen, (uint64_t)vlen);
   to_copy = cap < vlen ? cap : vlen;
-  if (!sa_cx_out_ok(out, to_copy)) return 9;
-  if (to_copy > 0 && out) memcpy(out, v, (size_t)to_copy);
+  if (to_copy > 0 && out) sa_cx_out_copy(out, v, to_copy);
   return cap < vlen ? 9 : 0;
 }
 static SA_UNUSED int32_t sa_cx_st_idmap_get(uint64_t h, uint64_t k, void *out,
@@ -24675,8 +24764,7 @@ static SA_UNUSED int32_t sa_cx_ui_username(uint64_t h, void *buf, int64_t cap,
   }
   if (out_len) sa_cx_slot64(out_len, (uint64_t)len);
   if (c < len) return 1;
-  if (!sa_cx_out_ok(buf, len)) return 1;
-  if (buf && len > 0) memcpy(buf, uname, (size_t)len);
+  if (buf && len > 0) sa_cx_out_copy(buf, uname, len);
   return 0;
 }
 |};
@@ -36003,9 +36091,8 @@ static SA_UNUSED int32_t sa_cx_hc_sse_read(int64_t h, void *buf,
   if (cap <= 0) return 0;
   avail = e->body_len > e->offset ? e->body_len - e->offset : 0;
   n = (uint64_t)cap < avail ? (uint64_t)cap : avail;
-  if (!sa_cx_out_ok(buf, (int64_t)n)) return 1;
   if (n > 0) {
-    memcpy(buf, e->body + e->offset, (size_t)n);
+    sa_cx_out_copy(buf, e->body + e->offset, (int64_t)n);
     e->offset += n;
   }
   sa_cx_slot64(out, n);
@@ -37652,7 +37739,7 @@ static SA_UNUSED int32_t sa_cx_tui_render_arm(uint64_t h, void *out,
          (uint64_t)(s->cols * s->rows) * sizeof(sa_cx_tui_cell));
   free(saved);
   sa_cx_slot64(out_len, need);
-  if (cap < 0 || cap < (int64_t)need || !sa_cx_out_ok(out, (int64_t)need)) {
+  if (cap < 0 || cap < (int64_t)need) {
     free(rendered);
     return 9;
   }
@@ -37662,7 +37749,7 @@ static SA_UNUSED int32_t sa_cx_tui_render_arm(uint64_t h, void *out,
   }
   memcpy(s->prev, s->cur,
          (uint64_t)(s->cols * s->rows) * sizeof(sa_cx_tui_cell));
-  if (need > 0) memcpy(out, rendered, (size_t)need);
+  if (need > 0) sa_cx_out_copy(out, rendered, (int64_t)need);
   free(rendered);
   return 0;
 }
@@ -42590,7 +42677,9 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
       "sa_reg_memo_base"; "sa_reg_memo_size";
       "sa_reg_memo_invalidate";
       "sa_stage_buf"; "sa_stage_cap"; "sa_stage_next";
-      "sa_cx_stage"; "sa_cx_out_ok"; "sa_cx_slot64";
+      "sa_cx_stage"; "sa_cx_out_ok"; "sa_cx_out_copy";
+      "sa_cx_out_zero"; "sa_cx_out_begin"; "sa_cx_out_end";
+      "sa_cx_slot64";
       "sa_cx_slot32"; "sa_cx_slot8"; "sa_cx_slotf64";
       "sa_cx_slotptr"; "sa_cx_load_bits";
       "sa_cx_atomic_load_bits"; "sa_cx_resolve";
