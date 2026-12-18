@@ -3930,6 +3930,39 @@ static SA_UNUSED void sa_cx_memset_dst(void *dst, int byte,
   let extern_ret_type (s : func_sig) =
     if s.return_fallible then "struct sa_fallible" else c_type s.return_ty
   in
+  (* Narrow-declaration truncation: the interpreter reads the full
+     u64 argument slot and ignores the declared parameter type, so
+     a core wrapper prototype spelled with the declared narrow type
+     (hash_alg: u32, base: i32, len: u16, return i8) truncated the
+     slot at the call site and in the wrapper.  Core wrappers
+     therefore take and return integer slots as uint64_t (ptr and
+     float declarations keep their C form, which already carries
+     the full value); call sites cast integer arguments to
+     uint64_t for core/builtin/math callees.  Weak stubs and libc
+     externs keep the declared form: a linked runtime/libc symbol
+     has that ABI, and the stub sentinel ignores its arguments. *)
+  let slot_type = function
+    | Ptr | Blob_handle -> "void *"
+    | F32 -> "float"
+    | F64 -> "double"
+    | Void -> "void"
+    | _ -> "uint64_t"
+  in
+  let core_ret_type (s : func_sig) =
+    if s.return_fallible then "struct sa_fallible"
+    else slot_type s.return_ty
+  in
+  let core_params (s : func_sig) =
+    match s.params with
+    | [] -> if s.is_variadic then "" else "void"
+    | ps ->
+        String.concat ", "
+          (List.mapi
+             (fun i p ->
+                slot_type p.pty ^ Printf.sprintf " sa_p%d" i)
+             ps)
+        ^ (if s.is_variadic then ", ..." else "")
+  in
   let extern_params (s : func_sig) named =
     match s.params with
     | [] -> if s.is_variadic then "" else "void"
@@ -42606,8 +42639,8 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
     | None -> false
     | Some (prelude, value) ->
         emit
-          (Printf.sprintf "SA_CORE_LINK %s %s(%s) {" (extern_ret_type s)
-             (sanitize s.fname) (extern_params s true));
+          (Printf.sprintf "SA_CORE_LINK %s %s(%s) {" (core_ret_type s)
+             (sanitize s.fname) (core_params s));
         List.iter (fun line -> emit ("  " ^ line)) prelude;
         if s.return_fallible then
           (* the fs read trio and the fs metadata/read_dir
@@ -42641,8 +42674,8 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
            | F64 -> emit (Printf.sprintf "  return (double)(%s);" value)
            | Ptr | Blob_handle ->
                emit (Printf.sprintf "  return (void *)(uintptr_t)(%s);" value)
-           | t ->
-               emit (Printf.sprintf "  return (%s)(%s);" (c_type t) value));
+           | _ ->
+               emit (Printf.sprintf "  return (uint64_t)(%s);" value));
         emit "}";
         true
   in
@@ -44879,6 +44912,16 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
                           call (status_name d) (reg_name d)
                       else Printf.sprintf "%s = %s;" (reg_name d) call)
              | Some cs ->
+                 (* core/builtin/math wrappers take integer slots as
+                    uint64_t (see slot_type): cast to the full slot,
+                    not the declared narrow type.  Other externs
+                    (weak stub / libc / runtime strong symbol) keep
+                    the declared ABI form. *)
+                 let full_slot =
+                   List.mem cs.fname core_externs
+                   || List.mem cs.fname builtin_externs
+                   || List.mem_assoc cs.fname math_direct_externs
+                 in
                  let cast_args =
                    List.map2
                      (fun (p : param) e ->
@@ -44887,7 +44930,10 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
                             Printf.sprintf "(void *)(uintptr_t)(%s)" e
                         | F32 -> Printf.sprintf "(float)sa_f64(%s)" e
                         | F64 -> Printf.sprintf "sa_f64(%s)" e
-                        | t -> Printf.sprintf "(%s)(%s)" (c_type t) e)
+                        | t ->
+                            if full_slot then
+                              Printf.sprintf "(uint64_t)(%s)" e
+                            else Printf.sprintf "(%s)(%s)" (c_type t) e)
                      cs.params
                      (List.init (List.length cs.params) (fun i ->
                           match List.nth_opt arg_strs i with
