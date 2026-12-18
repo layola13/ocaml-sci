@@ -78481,10 +78481,10 @@ let test_js_e2e () =
       Unix.mkdir base 0o755;
       base
     in
-    let run_node ?stdin ?err_path name src format =
+    let run_node ?stdin ?err_path ?(test_mode = false) name src format =
       let m = Compile.load_source ~filename:"<test>" src in
       ignore (Compile.verify m);
-      let js = Emit_js.emit_js m ~format in
+      let js = Emit_js.emit_js m ~format ~test_mode in
       let ext = match format with `Esm -> ".mjs" | `Cjs -> ".cjs" in
       let path = Filename.concat dir (name ^ ext) in
       let oc = open_out_bin path in
@@ -93257,6 +93257,40 @@ L_N:\n\
          (Printf.sprintf "code=%d out=[%s] err=[%s]" ncode nout nerr)
      with Emit_js.Emit_error msg ->
        report "js panic exit parity" false ("emit: " ^ msg));
+    (* @test harness parity (build-js --test): pass/fail/should_panic/
+       ignored/void/int/fallible classification, test stdout discarded,
+       identical lines + summary + exit as interp sa test *)
+    (try
+       let src =
+         prog
+           ("@const NOISE = utf8:\"noise\\n\"\n\
+          @test \"alpha passes\"() -> i32:\n\
+          L_E:\n\
+          \    call @sa_print_bytes(&NOISE, 6)\n\
+          \    return 0\n\
+          @test \"beta fails\"() -> i32:\n\
+          L_E:\n\
+          \    return 3\n\
+          @test should_panic \"gamma panics\"():\n\
+          L_E:\n\
+          \    panic(42)\n\
+          @test ignored \"delta skipped\"():\n\
+          L_E:\n\
+          \    panic(43)\n\
+          @test \"epsilon void\"():\n\
+          L_E:\n\
+          \    return\n")
+       in
+       let (ncode, nout) = run_node ~test_mode:true "testharness" src `Esm in
+       report "js test harness parity"
+         (ncode = 1
+          && nout
+             = "test alpha passes ... ok\ntest beta fails ... FAILED\n\
+                test gamma panics ... ok\ntest epsilon void ... ok\n\
+                3 passed; 1 failed; 1 skipped\n")
+         (Printf.sprintf "code=%d out=[%s]" ncode nout)
+     with Emit_js.Emit_error msg ->
+       report "js test harness parity" false ("emit: " ^ msg));
     (* checked arithmetic overflow panics loudly under node *)
     (try
        let src =

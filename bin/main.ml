@@ -7,7 +7,7 @@
      sa check <file.sa> [--emit-sab <path>]   flatten + verify only
      sa run <file.sa> [args...] [--gas N]     interpret via the in-process VM
      sa build-asm <file.sa> [-o out.s]        x86-64 GNU as output
-     sa build-js <file.sa> [-o out.mjs] [--format esm|cjs]
+     sa build-js <file.sa> [-o out.mjs] [--format esm|cjs] [--test]
      sa build-ll <file.sa> [-o out.ll]        LLVM IR text (scalar subset)
      sa build-wasm <file.sa> [-o out.wasm]    WebAssembly binary (subset)
      sa build-c <file.sa>                     deferred (sci emit_c port)
@@ -28,7 +28,7 @@ let usage =
   \  check <file.sa> [--emit-sab <path>]      flatten + verify (.sa)\n\
   \  run <file.sa> [args...] [--gas N]        interpret the program\n\
   \  build-asm <file.sa> [-o out.s]           x86-64 GNU assembler output\n\
-  \  build-js <file.sa> [-o out.mjs] [--format esm|cjs]\n\
+  \  build-js <file.sa> [-o out.mjs] [--format esm|cjs] [--test]\n\
   \  build-ll <file.sa> [-o out.ll]           LLVM IR text\n\
   \  build-wasm <file.sa> [-o out.wasm]       WebAssembly binary\n\
   \  build-c <file.sa> [-o out.c]             deferred\n\
@@ -115,6 +115,7 @@ let split_options args =
     | "--gas" :: v :: rest ->
         value_opts := ("gas", v) :: !value_opts; go rest
     | "--list" :: rest -> flags := "list" :: !flags; go rest
+    | "--test" :: rest -> flags := "test" :: !flags; go rest
     | "--dump-ir" :: rest -> flags := "dump-ir" :: !flags; go rest
     | x :: rest -> pos := x :: !pos; go rest
   in
@@ -181,7 +182,7 @@ let do_build_asm opts pos =
   write_file out src;
   0
 
-let do_build_js opts pos =
+let do_build_js opts flags pos =
   let path = file_arg pos "build-js" in
   let (m, _gas) = load_and_verify path in
   let format =
@@ -198,7 +199,9 @@ let do_build_js opts pos =
     | None -> replace_extension path (if format = `Cjs then ".cjs" else ".mjs")
   in
   (try
-     let src = Emit_js.emit_js m ~format in
+     let src =
+       Emit_js.emit_js m ~format ~test_mode:(List.mem "test" flags)
+     in
      write_file out src
    with Emit_js.Emit_error msg ->
      Printf.eprintf "error: build-js: %s\n%!" msg;
@@ -392,7 +395,7 @@ let run argv =
        | "check" -> do_check opts flags pos
        | "run" -> do_run opts pos
        | "build-asm" -> do_build_asm opts pos
-       | "build-js" -> do_build_js opts pos
+       | "build-js" -> do_build_js opts flags pos
        | "build-ll" | "emit-llvm" -> do_build_ll opts pos
        | "build-wasm" -> do_build_wasm opts pos
        | "build-c" -> do_build_c opts pos

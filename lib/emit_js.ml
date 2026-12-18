@@ -1310,11 +1310,27 @@ function __u64(a) { return BigInt.asUintN(64, BigInt(Math.trunc(a))); }
 function __udiv(a, b) { if (b === 0) __panic(100, "division by zero"); return Number(__u64(a) / __u64(b)); }
 function __urem(a, b) { if (b === 0) __panic(100, "division by zero"); return Number(__u64(a) % __u64(b)); }
 function __ucmp(a, b) { const x = __u64(a), y = __u64(b); return x < y ? -1 : x > y ? 1 : 0; }
-function __lshr64(a, s) { return Number(__u64(a) >> BigInt(Math.trunc(s) & 63)); }
+function __lshr64(a, s) { return Number(BigInt.asIntN(64, __u64(a) >> BigInt(Math.trunc(s) & 63))); }
 function __band(a, b) { return Number(BigInt(Math.trunc(a)) & BigInt(Math.trunc(b))); }
 function __bor(a, b) { return Number(BigInt(Math.trunc(a)) | BigInt(Math.trunc(b))); }
 function __bxor(a, b) { return Number(BigInt(Math.trunc(a)) ^ BigInt(Math.trunc(b))); }
 function __bnot(a) { return Number(~BigInt(Math.trunc(a))); }
+/* 64-bit integer arithmetic wraps in BigInt before Number():
+   plain double ops lose the low bits once the exact result
+   passes 2^53 (hash write: (seed ^ 1) * prime in double made
+   true/false hashes collide; wrapping first keeps the prime
+   delta visible at double spacing).  Results are signed-held
+   and exact to 2^53, the disclosed value-model limit. */
+function __i64(a) { return BigInt(Math.trunc(a)); }
+function __w64(x) { return Number(BigInt.asIntN(64, x)); }
+function __add64(a, b) { return __w64(__i64(a) + __i64(b)); }
+function __sub64(a, b) { return __w64(__i64(a) - __i64(b)); }
+function __mul64(a, b) { return __w64(__i64(a) * __i64(b)); }
+function __neg64(a) { return __w64(-__i64(a)); }
+function __shl64(a, s) { return __w64(__i64(a) << BigInt(Math.trunc(s) & 63)); }
+function __ashr64(a, s) { return Number(__i64(a) >> BigInt(Math.trunc(s) & 63)); }
+function __sdiv64(a, b) { if (b === 0) __panic(100, "division by zero"); return __w64(__i64(a) / __i64(b)); }
+function __srem64(a, b) { if (b === 0) __panic(100, "division by zero"); return __w64(__i64(a) % __i64(b)); }
 function __trunc(v, bits) {
   if (bits >= 64) return v;
   const m = 2 ** bits;
@@ -1466,9 +1482,20 @@ const __fmt_buffers = new Map();
 let __fmt_next = 1;
 function __fmt_new(bytes) { const h = __fmt_next++; __fmt_buffers.set(h, bytes); return h; }
 function __fmt_text(s) { return __fmt_new(__encoder.encode(s)); }
-function __fmt_data(h) { const b = __fmt_buffers.get(h); return b ? __intern(b) : 0; }
+/* Buffer data pointers are stable per handle (interp buffers are
+   real memory: slice ptr == buffer data ptr, writes through the
+   pointer are visible to later buffer reads).  Intern once and
+   cache; __fmt_write_to refreshes from memory. */
+const __fmt_ptrs = new Map();
+function __fmt_data(h) {
+  const b = __fmt_buffers.get(h);
+  if (!b) return 0;
+  let p = __fmt_ptrs.get(h);
+  if (p === undefined) { p = __intern(b); __fmt_ptrs.set(h, p); }
+  return p;
+}
 function __fmt_len(h) { const b = __fmt_buffers.get(h); return b ? b.length : 0; }
-function __fmt_free(h) { __fmt_buffers.delete(h); return 0; }
+function __fmt_free(h) { __fmt_ptrs.delete(h); __fmt_buffers.delete(h); return 0; }
 function __fmt_i64(v, base) {
   const x = BigInt(Math.trunc(v));
   if (base === 16) return BigInt.asUintN(64, x).toString(16);
@@ -1987,8 +2014,10 @@ function __bytes_buffer_free(h) {
 let __last_error = 0;
 function __finish(c) { __last_error = c; return c; }
 function __fmt_write_to(h, wh) {
-  const b = __fmt_buffers.get(Math.trunc(h));
+  let b = __fmt_buffers.get(Math.trunc(h));
   if (!b) return 2;
+  const p = __fmt_ptrs.get(Math.trunc(h));
+  if (p !== undefined) b = __mem.subarray(p, p + b.length);
   if (wh === 1 || wh === 2) {
     const stream = (typeof process !== "undefined")
       ? (wh === 1 ? process.stdout : process.stderr) : null;
@@ -28499,26 +28528,26 @@ let op_js ctx dst op a b c target_ty =
   in
   let expr =
     match op with
-    | Op_add -> trunc (Printf.sprintf "(%s + %s)" a (b ()))
-    | Op_sub -> trunc (Printf.sprintf "(%s - %s)" a (b ()))
-    | Op_mul -> trunc (Printf.sprintf "(%s * %s)" a (b ()))
-    | Op_sdiv -> trunc (Printf.sprintf "__sdiv(%s, %s)" a (b ()))
+    | Op_add -> trunc (Printf.sprintf "__add64(%s, %s)" a (b ()))
+    | Op_sub -> trunc (Printf.sprintf "__sub64(%s, %s)" a (b ()))
+    | Op_mul -> trunc (Printf.sprintf "__mul64(%s, %s)" a (b ()))
+    | Op_sdiv -> trunc (Printf.sprintf "__sdiv64(%s, %s)" a (b ()))
     | Op_div ->
         if unsigned_lhs then trunc (Printf.sprintf "__udiv(%s, %s)" a (b ()))
-        else trunc (Printf.sprintf "__sdiv(%s, %s)" a (b ()))
+        else trunc (Printf.sprintf "__sdiv64(%s, %s)" a (b ()))
     | Op_udiv -> trunc (Printf.sprintf "__udiv(%s, %s)" a (b ()))
-    | Op_srem -> trunc (Printf.sprintf "__srem(%s, %s)" a (b ()))
+    | Op_srem -> trunc (Printf.sprintf "__srem64(%s, %s)" a (b ()))
     | Op_rem ->
         if unsigned_lhs then trunc (Printf.sprintf "__urem(%s, %s)" a (b ()))
-        else trunc (Printf.sprintf "__srem(%s, %s)" a (b ()))
+        else trunc (Printf.sprintf "__srem64(%s, %s)" a (b ()))
     | Op_urem -> trunc (Printf.sprintf "__urem(%s, %s)" a (b ()))
-    | Op_neg -> trunc (Printf.sprintf "(-%s)" a)
+    | Op_neg -> trunc (Printf.sprintf "__neg64(%s)" a)
     | Op_and -> trunc (Printf.sprintf "__band(%s, %s)" a (b ()))
     | Op_or -> trunc (Printf.sprintf "__bor(%s, %s)" a (b ()))
     | Op_xor -> trunc (Printf.sprintf "__bxor(%s, %s)" a (b ()))
     | Op_not -> trunc (Printf.sprintf "__bnot(%s)" a)
     | Op_shl ->
-        trunc (Printf.sprintf "(%s * 2 ** (%s & 63))" a (b ()))
+        trunc (Printf.sprintf "__shl64(%s, %s)" a (b ()))
     | Op_lshr ->
         (* mask to the source width first (347: i32 -1 lshr 0 is
            4294967295, not 2^64-1) *)
@@ -28528,7 +28557,7 @@ let op_js ctx dst op a b c target_ty =
         else
           Printf.sprintf "__lshr64(%s, %s)" a (b ())
     | Op_ashr ->
-        trunc (Printf.sprintf "Math.floor(%s / 2 ** (%s & 63))" a (b ()))
+        trunc (Printf.sprintf "__ashr64(%s, %s)" a (b ()))
     | Op_shr ->
         if unsigned_lhs then
           if lhs_bits < 64 then
@@ -28537,7 +28566,7 @@ let op_js ctx dst op a b c target_ty =
           else
             Printf.sprintf "__lshr64(%s, %s)" a (b ())
         else
-          trunc (Printf.sprintf "Math.floor(%s / 2 ** (%s & 63))" a (b ()))
+          trunc (Printf.sprintf "__ashr64(%s, %s)" a (b ()))
     | Op_eq -> Printf.sprintf "(%s === %s ? 1 : 0)" a (b ())
     | Op_ne -> Printf.sprintf "(%s !== %s ? 1 : 0)" a (b ())
     | Op_slt -> Printf.sprintf "(%s < %s ? 1 : 0)" a (b ())
@@ -33369,7 +33398,16 @@ let bytes_js s =
   in
   "[" ^ String.concat "," parts ^ "]"
 
-let emit_js m ~format =
+(* Display name of an @test sig, mirroring bin/main.ml [do_test]:
+   strip the surrounding quotes of a quoted test name. *)
+let test_display_name s =
+  let n = s.fname in
+  let len = String.length n in
+  if len >= 2 && n.[0] = '"' && n.[len - 1] = '"' then
+    String.sub n 1 (len - 2)
+  else n
+
+let emit_js ?(test_mode = false) m ~format =
   let ctx =
     {
       m;
@@ -33494,7 +33532,79 @@ let emit_js m ~format =
                  else None)
                bodies));
        emit ctx "};\n");
-  if has_main then
+  if test_mode then begin
+    (* @test harness mirroring interp [sa test] (bin/main.ml do_test):
+       run each Test_func with a body in sig order in this process
+       (module state persists across tests, as in the interpreter),
+       discard test stdout/stderr, classify pass/fail/panic with
+       should_panic inversion and ignored skipping, print the same
+       "test NAME ... ok|FAILED" lines and summary, exit 0 iff no
+       failures.  Non-void returns: fallible [status,payload] fails
+       on status <> 0, plain int fails on <> 0; void always passes
+       absent panic.  Any JS exception classifies panic, mirroring
+       Interp.Panic_exn / Runtime_error.  Disclosed divergence:
+       raw fd writes (fs.writeSync(1,...)) bypass the stdout patch. *)
+    let tests =
+      List.filter
+        (fun s -> s.fkind = Sa_types.Test_func && has_body s)
+        m.sigs
+    in
+    emit ctx "function __run_tests() {\n  const __tests = [\n";
+    List.iter
+      (fun s ->
+        emit ctx
+          (Printf.sprintf
+             "    { name: %s, fn: %s, shouldPanic: %b, ignored: %b, kind: %s },\n"
+             (js_string (test_display_name s))
+             (fn_name s.fname) s.should_panic s.ignored
+             (if s.return_ty = Sa_types.Void then "\"void\""
+              else if s.return_fallible then "\"fallible\""
+              else "\"int\"")))
+      tests;
+    emit ctx
+      "  ];\n\
+      \  let passed = 0, failed = 0, skipped = 0;\n\
+      \  const out = (s) => { if (typeof process !== \"undefined\" && process.stdout) process.stdout.write(s); else console.log(s); };\n\
+      \  for (const t of __tests) {\n\
+      \    if (t.ignored) { skipped++; continue; }\n\
+      \    let outcome;\n\
+      \    const so = typeof process !== \"undefined\" ? process.stdout : null;\n\
+      \    const se = typeof process !== \"undefined\" ? process.stderr : null;\n\
+      \    const soW = so ? so.write : null, seW = se ? se.write : null;\n\
+      \    const cl = console.log, ce = console.error, cw = console.warn;\n\
+      \    if (so) so.write = () => true;\n\
+      \    if (se) se.write = () => true;\n\
+      \    console.log = console.error = console.warn = () => {};\n\
+      \    try {\n\
+      \      const rv = t.fn();\n\
+      \      if (t.kind === \"void\") outcome = \"pass\";\n\
+      \      else if (t.kind === \"fallible\") outcome = (Array.isArray(rv) && rv[0] !== 0) ? \"fail\" : \"pass\";\n\
+      \      else outcome = (typeof rv === \"number\" && rv !== 0) ? \"fail\" : \"pass\";\n\
+      \    } catch (e) { outcome = \"panic\"; }\n\
+      \    if (so) so.write = soW;\n\
+      \    if (se) se.write = seW;\n\
+      \    console.log = cl; console.error = ce; console.warn = cw;\n\
+      \    const ok = (outcome === \"pass\" && !t.shouldPanic) || (outcome === \"panic\" && t.shouldPanic);\n\
+      \    if (ok) { passed++; out(\"test \" + t.name + \" ... ok\\n\"); }\n\
+      \    else { failed++; out(\"test \" + t.name + \" ... FAILED\\n\"); }\n\
+      \  }\n\
+      \  out(passed + \" passed; \" + failed + \" failed; \" + skipped + \" skipped\\n\");\n\
+      \  __exit(failed === 0 ? 0 : 1);\n\
+       }\n";
+    (match format with
+     | `Esm ->
+         emit ctx
+           "if (typeof process !== \"undefined\" && process.argv && \
+            process.argv[1] && \
+            import.meta.url.endsWith(process.argv[1].split(\"/\").pop())) {\n\
+            \  __run_tests();\n}\n"
+     | `Cjs ->
+         emit ctx
+           "if (typeof require !== \"undefined\" && typeof module !== \
+            \"undefined\" && require.main === module) {\n\
+            \  __run_tests();\n}\n")
+  end
+  else if has_main then
     (match format with
      | `Esm ->
          emit ctx
