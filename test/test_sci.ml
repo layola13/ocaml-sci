@@ -97994,6 +97994,333 @@ L_BAD:
     call @sa_print_bytes(&ERR_MSG, 4)
     return 1
 |}) 0 "ok\n";
+  (* fd/parse_float mirror (abort-sentinel eval found 4 names
+     outside the ruled stub families): fd_open/fd_read/fd_close
+     constant 3/3/0 ignoring args, sa_parse_float trim +
+     float_of_string (underscore strip, strtod full-consume,
+     hex/inf/nan forms) with 0.0 on any failure; 38 checks,
+     expectations verified against the interpreter first
+     (ok exit 0), C err fail-before (weak stubs). *)
+  run_case "core_fd_parse_float" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@extern fd_open(&path: ptr, len: u64, flags: i64) -> i64
+@extern fd_read(fd: i64, &buf: ptr, cap: u64) -> i64
+@extern fd_close(fd: i64) -> i64
+@extern sa_parse_float(&ptr: ptr, len: u64) -> f64
+@const PATH = utf8:"/tmp"
+@const N25 = utf8:"2.5"
+@const NEXP = utf8:" -12.5e2 "
+@const BAD = utf8:"abc"
+@const UND = utf8:"1_000.5"
+@const UND2 = utf8:"_1"
+@const HEX = utf8:"0x1.8p1"
+@const HEX2 = utf8:"0x10"
+@const INF = utf8:"inf"
+@const NINF = utf8:"-infinity"
+@const NAN = utf8:"nan"
+@const NANP = utf8:"nan(1)"
+@const BIG = utf8:"1e999"
+@const SMALL = utf8:"1e-999"
+@const NZ = utf8:"-0.0"
+@const EONLY = utf8:"1e"
+@const DOT = utf8:"."
+@const DOT5 = utf8:".5"
+@const ONEDOT = utf8:"1."
+@const DEN = utf8:"5e-324"
+@const SUB = utf8:"2.5x"
+@chk(v: i64, want: i64) -> i64:
+L_E:
+    ok = eq v, want
+    !v
+    !want
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    return 1
+L_N:
+    !ok
+    return 0
+@chkf(v: f64, want: f64) -> i64:
+L_E:
+    ok = fcmp_eq v, want
+    !v
+    !want
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    return 1
+L_N:
+    !ok
+    return 0
+@chknan(v: f64) -> i64:
+L_E:
+    ok = fcmp_ne v, v
+    !v
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    return 1
+L_N:
+    !ok
+    return 0
+@chkinf(v: f64) -> i64:
+L_E:
+    ok = fcmp_gt v, 1e308
+    !v
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    return 1
+L_N:
+    !ok
+    return 0
+@chkninf(v: f64) -> i64:
+L_E:
+    ok = fcmp_lt v, -1e308
+    !v
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    return 1
+L_N:
+    !ok
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0 as i64
+    buf = alloc 64
+    np = 0 as ptr
+    r = call @fd_open(&PATH, 4, 0)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @fd_read(3, &buf, 16)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @fd_close(3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    neg = sub 0, 1
+    r = call @fd_close(neg)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !neg
+    r = call @fd_open(&np, 0, 0)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @fd_read(9999, &np, 0)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    !r
+    v = call @sa_parse_float(&N25, 3)
+    c = call @chkf(v, 2.5)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_parse_float(&NEXP, 9)
+    c = call @chkf(v, -1250.0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_parse_float(&BAD, 3)
+    c = call @chkf(v, 0.0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_parse_float(&BAD, 0)
+    c = call @chkf(v, 0.0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_parse_float(&UND, 7)
+    c = call @chkf(v, 1000.5)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_parse_float(&UND2, 2)
+    c = call @chkf(v, 1.0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_parse_float(&HEX, 7)
+    c = call @chkf(v, 3.0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_parse_float(&HEX2, 4)
+    c = call @chkf(v, 16.0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_parse_float(&INF, 3)
+    c = call @chkinf(v)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_parse_float(&NINF, 9)
+    c = call @chkninf(v)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_parse_float(&NAN, 3)
+    c = call @chknan(v)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_parse_float(&NANP, 6)
+    c = call @chknan(v)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_parse_float(&BIG, 5)
+    c = call @chkinf(v)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_parse_float(&SMALL, 6)
+    c = call @chkf(v, 0.0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_parse_float(&NZ, 4)
+    w = fdiv 1.0, v
+    c = call @chkninf(w)
+    cnt = add cnt, c
+    !c
+    !w
+    !v
+    v = call @sa_parse_float(&EONLY, 2)
+    c = call @chkf(v, 0.0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_parse_float(&DOT, 1)
+    c = call @chkf(v, 0.0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_parse_float(&DOT5, 2)
+    c = call @chkf(v, 0.5)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_parse_float(&ONEDOT, 2)
+    c = call @chkf(v, 1.0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_parse_float(&DEN, 6)
+    w = fcmp_ne v, 0.0
+    wi = and w, w
+    c = call @chk(wi, 1)
+    cnt = add cnt, c
+    !c
+    !wi
+    !w
+    !v
+    v = call @sa_parse_float(&SUB, 3)
+    c = call @chkf(v, 2.5)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_parse_float(&SUB, 4)
+    c = call @chkf(v, 0.0)
+    cnt = add cnt, c
+    !c
+    !v
+    neg = sub 0, 1
+    v = call @sa_parse_float(&N25, neg)
+    c = call @chkf(v, 0.0)
+    cnt = add cnt, c
+    !c
+    !v
+    !neg
+    v = call @sa_parse_float(&np, 3)
+    c = call @chkf(v, 0.0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_parse_float(&N25, 100)
+    c = call @chkf(v, 0.0)
+    cnt = add cnt, c
+    !c
+    !v
+    huge = 1099511627776 as i64
+    v = call @sa_parse_float(&N25, huge)
+    c = call @chkf(v, 0.0)
+    cnt = add cnt, c
+    !c
+    !v
+    !huge
+    wrap = sub 0, 9223372036854775807
+    wrap = sub wrap, 1
+    wrap = add wrap, 3
+    v = call @sa_parse_float(&N25, wrap)
+    c = call @chkf(v, 2.5)
+    cnt = add cnt, c
+    !c
+    !v
+    !wrap
+    v = call @sa_parse_float(&N25, 4611686018427387904)
+    c = call @chkf(v, 0.0)
+    cnt = add cnt, c
+    !c
+    !v
+    store buf+0, 12 as u8
+    store buf+1, 50 as u8
+    store buf+2, 46 as u8
+    store buf+3, 53 as u8
+    store buf+4, 12 as u8
+    v = call @sa_parse_float(&buf, 5)
+    c = call @chkf(v, 2.5)
+    cnt = add cnt, c
+    !c
+    !v
+    store buf+0, 11 as u8
+    v = call @sa_parse_float(&buf, 4)
+    c = call @chkf(v, 2.5)
+    cnt = add cnt, c
+    !c
+    !v
+    store buf+0, 50 as u8
+    store buf+1, 46 as u8
+    store buf+2, 53 as u8
+    store buf+3, 11 as u8
+    v = call @sa_parse_float(&buf, 4)
+    c = call @chkf(v, 0.0)
+    cnt = add cnt, c
+    !c
+    !v
+    store buf+1, 0 as u8
+    store buf+2, 53 as u8
+    v = call @sa_parse_float(&buf, 3)
+    c = call @chkf(v, 0.0)
+    cnt = add cnt, c
+    !c
+    !v
+    !np
+    !buf
+    ok = eq cnt, 38
+    !cnt
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
   let shadow_c =
     emit_src
       (prelude
