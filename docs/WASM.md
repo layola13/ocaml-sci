@@ -482,6 +482,18 @@ examples/mysql_fake_server.mjs 七模式，mysql_conn
 缺口 445→415，test_wasm 76/76。详见
 RESULT-WASM-UNIT51.md。
 
+单元 52 完整度续：sa_toml 族 29 名全清。解析+
+读面（parse/new/free/last_error/kind/get_*/
+array/table 读）+ 写面（set_*/array_push_*/
+remove/stringify）入 pure 宿主（PURE_NAME 扩
+sa_toml_），TOML v1.0 文档模型镜像 interp：严格
+标量校验、重复键/表重定义硬错误带行列、inline
+不可扩展、空格 datetime 未校验拼接、set 保序
+替换、push aot 规则、stringify 标量/表/aot
+序与 float 平记法。toml 249 + toml_write 93
+检查双路 ok。缺口 415→386，普查 1942/1942，
+test_wasm 76/76。详见 RESULT-WASM-UNIT52.md。
+
 ```bash
 dune build -j 2
 ./_build/default/test/test_wasm.exe          # 结构测试 76 项
