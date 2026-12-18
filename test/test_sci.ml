@@ -51212,6 +51212,111 @@ L_BAD:
     call @sa_print_bytes(&ERR_MSG, 4)
     return 1
 |}) 0 "ok\n";
+  (* resweep3 (2026-12-18): sa_time_parse_iso writes the std
+     last-error state on every arm (interpreter finish_std);
+     the C helper returned the code without writing it, found
+     by the post-expansion examples resweep (bogus_src).
+     Expected values verified against the interpreter. *)
+  run_case "core_time_parse_iso_last_error" (prelude ^ {|@extern sa_time_parse_iso(&iso: ptr, len: u64, &out_ms: ptr) -> i32
+@extern sa_std_last_error() -> i32
+@const ISO1 = utf8:"2020-01-01"
+@const ISO2 = utf8:"junk"
+@chk(v: i64, want: i64) -> i64:
+L_E:
+    ok = eq v, want
+    !v
+    !want
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    return 1
+L_N:
+    !ok
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0 as i64
+    olen = alloc 8
+    np = 0 as ptr
+    r = call @sa_time_parse_iso(&ISO2, 4, &olen)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_last_error()
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_time_parse_iso(&ISO1, 10, &olen)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load olen+0 as i64
+    c = call @chk(iv, 1577836800000)
+    cnt = add cnt, c
+    !c
+    !iv
+    r = call @sa_std_last_error()
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_time_parse_iso(&ISO1, 10, &np)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_last_error()
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_time_parse_iso(&np, 5, &olen)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_last_error()
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    !np
+    !olen
+    ok = eq cnt, 9
+    !cnt
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+  (* resweep3: v1 websocket_write is 4-arg (v2 adds out_written);
+     the core arm required n >= 5 so the v1 form fell back to the
+     weak stub.  Bad handle returns 2, interpreter-verified. *)
+  run_case "core_http_server_ws_write_v1" (prelude ^ {|@extern sa_http_server_websocket_write(ws: u64, opcode: u8, &data: ptr, data_len: u64) -> u32
+@const BODY = utf8:"hello"
+@main() -> i32:
+L_E:
+    r = call @sa_http_server_websocket_write(0, 1, &BODY, 5)
+    ok = eq r, 2
+    !r
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
   (* F-class whole-family inventory pins (2026-12-18): interpreter
      values hand-verified via sa run (cookie parse "a=b" -> handle
      100000 next_handle; sha256 "abc" -> r=0 digest ba7816bf...;
