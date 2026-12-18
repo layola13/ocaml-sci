@@ -2084,6 +2084,46 @@ export function makeExtEnv(H) {
           return 0n;
         } catch { return 1n; }
       };
+      // ---- unit 49: sa_json_object family (13 names) on the
+      // unit-44 node registry. Codes: 0 ok, 1 invalid/type,
+      // 2 bad handle or non-object, 3 absent/out of range.
+      // Validation order mirrors interp.ml per name (empty key
+      // is 1 for get/get_string/set/remove and crashes the
+      // typed getters; a negative key_len reads as empty key).
+      const nodeOf = (h) => nodes.get(Number(h));
+      const childOf = (root, key) => {
+        const e = root.o.find(([k]) => k.equals(key));
+        return e === undefined ? undefined : e[1];
+      };
+      const storeU8 = (ptr, v) =>
+        new DataView(memory.buffer).setUint8(Number(ptr), v);
+      const storeF64 = (ptr, v) =>
+        new DataView(memory.buffer).setFloat64(Number(ptr), v, true);
+      // typed getter shared shape: out cleared at its own width
+      // (bool u8, i64 u64, f64 f64) before the handle check;
+      // absent key is 3 on an object root, non-object root is
+      // 2, wrong kind is 1. Empty/unreadable key on an object
+      // root crashes interp (its try re-raises Not_found past
+      // the match), so the host throws likewise instead of
+      // inventing a code; verified by a dual crash probe.
+      const objGetTyped = (clear, conv) => (nh, kptr, klen, out) => {
+        if (out === 0n) return 1n;
+        clear(out);
+        const root = nodeOf(nh);
+        if (root === undefined) return 2n;
+        let child;
+        if (root.k === 7) {
+          if (klen === 0n)
+            throw new Error("sa_json_object_get_*: Not_found (interp crash mirror)");
+          try {
+            child = childOf(root, bytesOf(kptr, klen));
+          } catch {
+            throw new Error("sa_json_object_get_*: Not_found (interp crash mirror)");
+          }
+        }
+        if (child === undefined) return root.k === 7 ? 3n : 2n;
+        return conv(child, out) ? 0n : 1n;
+      };
       return {
         sa_json_writer_new(ws, _emitNull, strArr, esc, nonport, out) {
           if (out === 0n) return 1n;
@@ -2159,6 +2199,97 @@ export function makeExtEnv(H) {
         sa_json_free(h) {
           return nodes.delete(Number(h)) ? 0n : 2n;
         },
+        // unit 49a: object read surface (6 names)
+        sa_json_object_get(nh, kptr, klen, out) {
+          if (out === 0n) return 1n;
+          storeU64(out, 0n);
+          const root = nodeOf(nh);
+          if (root === undefined || root.k !== 7) return 2n;
+          try {
+            if (klen === 0n) return 1n;
+            const child = childOf(root, bytesOf(kptr, klen));
+            if (child === undefined) return 3n;
+            // alias: the new handle shares the child jval, so
+            // mutation through it is visible from the parent
+            const h = allocHandle();
+            nodes.set(h, child);
+            storeU64(out, BigInt(h));
+            return 0n;
+          } catch { return 1n; }
+        },
+        sa_json_object_key_at(nh, idx, outPtr, outLen) {
+          if (outPtr === 0n || outLen === 0n) return 1n;
+          storeU64(outPtr, 0n);
+          storeU64(outLen, 0n);
+          const root = nodeOf(nh);
+          if (root === undefined || root.k !== 7) return 2n;
+          if (idx < 0n || idx >= BigInt(root.o.length)) return 3n;
+          const key = root.o[Number(idx)][0];
+          storeU64(outPtr, hostAlloc(key));
+          storeU64(outLen, BigInt(key.length));
+          return 0n;
+        },
+        sa_json_object_get_string(nh, kptr, klen, outPtr, outLen) {
+          if (outPtr === 0n || outLen === 0n) return 1n;
+          storeU64(outPtr, 0n);
+          storeU64(outLen, 0n);
+          try {
+            if (klen === 0n) return 1n;
+            const key = bytesOf(kptr, klen);
+            const root = nodeOf(nh);
+            if (root === undefined || root.k !== 7) return 2n;
+            const child = childOf(root, key);
+            if (child === undefined) return 3n;
+            if (child.k !== 5 && child.k !== 4) return 1n;
+            storeU64(outPtr, hostAlloc(child.s));
+            storeU64(outLen, BigInt(child.s.length));
+            return 0n;
+          } catch { return 1n; }
+        },
+        sa_json_object_get_bool: objGetTyped(
+          (out) => storeU8(out, 0),
+          (c, out) => {
+            if (c.k !== 1) return false;
+            storeU8(out, c.b ? 1 : 0);
+            return true;
+          }),
+        sa_json_object_get_i64: objGetTyped(
+          (out) => storeU64(out, 0n),
+          (c, out) => {
+            let iv;
+            if (c.k === 2) iv = c.i;
+            else if (c.k === 3) {
+              if (!Number.isFinite(c.f) || Math.round(c.f) !== c.f)
+                return false;
+              // interp bound is jf > 9223372036854775807.0, whose
+              // literal rounds to 2^63, so 2^63 itself passes and
+              // Int64.of_float wraps it to the i64 minimum
+              if (c.f > 9223372036854775807 || c.f < -(2 ** 63))
+                return false;
+              iv = c.f === 2 ** 63 ? -(2n ** 63n) : BigInt(c.f);
+            } else if (c.k === 4) {
+              try { iv = BigInt(c.s.toString("latin1")); }
+              catch { return false; }
+              if (iv < -(2n ** 63n) || iv >= 2n ** 63n) return false;
+            } else return false;
+            storeU64(out, iv);
+            return true;
+          }),
+        sa_json_object_get_f64: objGetTyped(
+          (out) => storeF64(out, 0),
+          (c, out) => {
+            let f;
+            if (c.k === 2) f = Number(c.i);
+            else if (c.k === 3) {
+              if (!Number.isFinite(c.f)) return false;
+              f = c.f;
+            } else if (c.k === 4) {
+              f = Number(c.s.toString("latin1"));
+              if (!Number.isFinite(f)) return false;
+            } else return false;
+            storeF64(out, f);
+            return true;
+          }),
         sa_json_buffer_data(h) {
           const b = buffers.get(Number(h));
           return b === undefined ? 0n : hostAlloc(b);
