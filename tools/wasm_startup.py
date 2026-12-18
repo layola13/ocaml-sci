@@ -30,7 +30,8 @@ async function timed(label, fn, reps = 30) {
 // slice of the remaining ~1.4ms host overhead)
 for (const [label, path] of [["wasm_run", process.env.WASM_RUN],
                              ["net_host", process.env.NET_HOST],
-                             ["host_ext", process.env.HOST_EXT]]) {
+                             ["host_ext", process.env.HOST_EXT],
+                             ["host_pure", process.env.HOST_PURE]]) {
   if (!path) continue;
   const src = readFileSync(path, "utf8");
   console.log(`parse_${label}_bytes\t${src.length}`);
@@ -60,6 +61,13 @@ t = performance.now();
 const ext = await import(process.env.HOST_EXT);
 console.log(`import_host_ext_first\t${(performance.now() - t).toFixed(3)}`);
 await timed("makeExtEnv", () => ext.makeExtEnv(H));
+// unit 32: pure surface first import (split out in 29b)
+if (process.env.HOST_PURE) {
+  t = performance.now();
+  const pure = await import(process.env.HOST_PURE);
+  console.log(`import_host_pure_first\t${(performance.now() - t).toFixed(3)}`);
+  await timed("makePureEnv", () => pure.makePureEnv(H));
+}
 for (const [name, path] of [["hello", helloPath], ["big", bigPath]]) {
   if (!path) continue;
   const bytes = readFileSync(path);
@@ -105,7 +113,8 @@ def main():
     # Each example built once; ext = host_text (fmt surface),
     # net = std_net_misc (sa_std_ surface -> net host parse).
     built = {}
-    for name in ["host_text", "std_net_misc", "http2_misc"]:
+    for name in ["host_text", "std_net_misc", "http2_misc",
+                 "quic_misc", "std_net_tcp", "fib"]:
         p = os.path.join(tempfile.gettempdir(), f"wasm_startup_{name}.wasm")
         subprocess.run([os.path.join(ROOT, "_build/default/bin/main.exe"),
                         "build-wasm", f"examples/{name}.sa", "-o", p],
@@ -126,6 +135,11 @@ def main():
                                   built["std_net_misc"]],
         "wasm_run_http2_misc": ["node", "tools/wasm_run.mjs",
                                 built["http2_misc"]],
+        "wasm_run_quic_misc": ["node", "tools/wasm_run.mjs",
+                               built["quic_misc"]],
+        "wasm_run_std_net_tcp": ["node", "tools/wasm_run.mjs",
+                                 built["std_net_tcp"]],
+        "wasm_run_fib": ["node", "tools/wasm_run.mjs", built["fib"]],
         "sa_run_hello": ["./_build/default/bin/main.exe", "run",
                          "examples/hello.sa"],
     }
@@ -158,6 +172,9 @@ def main():
     ext = os.path.join(ROOT, "tools/wasm_host_ext.mjs")
     if os.path.exists(ext):
         env["HOST_EXT"] = ext
+    pure = os.path.join(ROOT, "tools/wasm_host_pure.mjs")
+    if os.path.exists(pure):
+        env["HOST_PURE"] = pure
     out = subprocess.run(["node", "--experimental-vm-modules", prof,
                           hello, a.big], cwd=ROOT, env=env,
                          capture_output=True, text=True)
