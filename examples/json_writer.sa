@@ -23,6 +23,10 @@
 @extern sa_json_buffer_data(buffer: u64) -> ptr
 @extern sa_json_buffer_len(buffer: u64) -> u64
 @extern sa_json_buffer_free(buffer: u64) -> i32
+@extern sa_json_parse(&bytes: ptr, len: u64) -> u64
+@extern sa_json_free(node: u64) -> i32
+@extern sa_json_writer_write_node(w: u64, node: u64) -> i32
+@extern sa_json_writer_field_node(w: u64, &key: ptr, key_len: u64, node: u64) -> i32
 
 @const OK_MSG = utf8:"ok\n"
 @const ERR_MSG = utf8:"err\n"
@@ -36,6 +40,9 @@
 @const K_E = utf8:"kéy"
 @const V_BEAR = utf8:"bear"
 @const V_X = utf8:"x"
+@const K_NODE = utf8:"node"
+@const NODE_DOC = utf8:"{\"a\":-7,\"b\":[1,\"x\",true,null,1.5],\"a\":2}"
+@const BAD_DOC = utf8:"{\"a\":}"
 @const V_ESC = utf8:"a\"b\\c\td"
 
 @chk(v: i64, want: i64) -> i64:
@@ -483,10 +490,153 @@ L_E:
     !st
     !c
     !w
+    node = call @sa_json_parse(&NODE_DOC, 40)
+    nodeok = ne node, 0
+    st = nodeok
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_json_writer_new(2, 0, 0, 0, 0, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    w = load slot+0 as u64
+    st = call @sa_json_writer_begin_object(w)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_json_writer_field_node(w, &K_NODE, 4, node)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_json_writer_end_object(w)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_json_writer_finish(w, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    buf = load slot+0 as u64
+    bp = call @sa_json_buffer_data(buf)
+    bl = call @sa_json_buffer_len(buf)
+    call @sa_print_bytes(&bp, bl)
+    call @sa_print_bytes(&NL, 1)
+    !bp
+    !bl
+    st = call @sa_json_buffer_free(buf)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    !buf
+    st = call @sa_json_writer_free(w)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    !w
+    st = call @sa_json_writer_new(0, 0, 0, 0, 0, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    w = load slot+0 as u64
+    st = call @sa_json_writer_write_node(w, node)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_json_writer_finish(w, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    buf = load slot+0 as u64
+    bp = call @sa_json_buffer_data(buf)
+    bl = call @sa_json_buffer_len(buf)
+    call @sa_print_bytes(&bp, bl)
+    call @sa_print_bytes(&NL, 1)
+    !bp
+    !bl
+    st = call @sa_json_buffer_free(buf)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    !buf
+    st = call @sa_json_writer_free(w)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    !w
+    st = call @sa_json_parse(&BAD_DOC, 6)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_json_free(node)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    !node
+    st = call @sa_json_free(999999)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_json_writer_new(0, 0, 0, 0, 0, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    w = load slot+0 as u64
+    st = call @sa_json_writer_write_node(w, 999999)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_json_writer_write_null(w)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_json_writer_finish(w, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    buf = load slot+0 as u64
+    bp = call @sa_json_buffer_data(buf)
+    bl = call @sa_json_buffer_len(buf)
+    call @sa_print_bytes(&bp, bl)
+    call @sa_print_bytes(&NL, 1)
+    !bp
+    !bl
+    st = call @sa_json_buffer_free(buf)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    !buf
+    st = call @sa_json_writer_free(w)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    !w
     !nanv
     !infv
     !ninfv
-    ok = eq cnt, 73
+    ok = eq cnt, 95
     !cnt
     !slot
     br ok -> L_OK, L_ERR

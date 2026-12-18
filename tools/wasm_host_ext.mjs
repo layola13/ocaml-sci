@@ -1645,12 +1645,186 @@ export function makeExtEnv(H) {
     // ws 0..6, escape table, escape_unicode UTF-8 validation,
     // str_arr byte-array strings, nonportable nan/inf strings,
     // plain-notation shortest f64. write_node/field_node land
-    // in 44b with the node registry; until then no node handle
-    // exists host-side, so they return 1 like interp's unknown
-    // node. Codes: 0 ok, 1 invalid/incomplete, 2 bad handle.
+    // Codes: 0 ok, 1 invalid/incomplete, 2 bad handle.
+    // 44b: node registry + sa_json_parse/sa_json_free (adjacent,
+    // write_node needs a node source) + pretty node writing.
     ...(() => {
       const writers = new Map();  // handle -> writer state
       const buffers = new Map();  // handle -> Buffer
+      const nodes = new Map();    // handle -> jval (unit 44b)
+      // interp json_parse_document, byte-exact: depth cap 128,
+      // dup keys replace in place, i64 overflow falls to f64,
+      // float overflow fails, lone surrogates fail, raw >=128
+      // bytes pass through. jval kinds mirror interp jk.
+      const parseJson = (data) => {
+        const n = data.length;
+        let i = 0, failed = false;
+        const peek = () => (i < n ? data[i] : -1);
+        const skipWs = () => {
+          while (i < n && (data[i] === 32 || data[i] === 9 ||
+                 data[i] === 10 || data[i] === 13)) i++;
+        };
+        const parseString = () => {
+          if (peek() !== 34) return null;
+          i++;
+          const out = [];
+          const hexval = (ch) => ch >= 48 && ch <= 57 ? ch - 48
+            : ch >= 97 && ch <= 102 ? ch - 87
+            : ch >= 65 && ch <= 70 ? ch - 55 : -1;
+          const readHex4 = () => {
+            if (i + 4 > n) return -1;
+            let v = 0;
+            for (let k = 0; k < 4; k++) {
+              const h = hexval(data[i + k]);
+              if (h < 0) return -1;
+              v = v * 16 + h;
+            }
+            i += 4;
+            return v;
+          };
+          const addUtf8 = (cp) => {
+            if (cp < 128) out.push(cp);
+            else if (cp < 2048) out.push(192 | (cp >> 6), 128 | (cp & 63));
+            else if (cp < 65536) out.push(224 | (cp >> 12),
+              128 | ((cp >> 6) & 63), 128 | (cp & 63));
+            else out.push(240 | (cp >> 18), 128 | ((cp >> 12) & 63),
+              128 | ((cp >> 6) & 63), 128 | (cp & 63));
+          };
+          while (!failed) {
+            if (i >= n) { failed = true; break; }
+            const c = data[i];
+            if (c === 34) { i++; break; }
+            if (c === 92) {
+              i++;
+              if (i >= n) { failed = true; break; }
+              const e = data[i++];
+              if (e === 34) out.push(34);
+              else if (e === 92) out.push(92);
+              else if (e === 47) out.push(47);
+              else if (e === 98) out.push(8);
+              else if (e === 102) out.push(12);
+              else if (e === 110) out.push(10);
+              else if (e === 114) out.push(13);
+              else if (e === 116) out.push(9);
+              else if (e === 117) {
+                const cp = readHex4();
+                if (cp < 0) failed = true;
+                else if (cp >= 55296 && cp <= 56319) {
+                  if (i + 1 < n && data[i] === 92 && data[i + 1] === 117) {
+                    i += 2;
+                    const lo = readHex4();
+                    if (lo >= 56320 && lo <= 57343)
+                      addUtf8(65536 + ((cp - 55296) << 10) + (lo - 56320));
+                    else failed = true;
+                  } else failed = true;
+                } else if (cp >= 56320 && cp <= 57343) failed = true;
+                else addUtf8(cp);
+              } else failed = true;
+            } else if (c < 32) failed = true;
+            else { out.push(c); i++; }
+          }
+          return failed ? null : Buffer.from(out);
+        };
+        const finishNumber = (start, isFloat) => {
+          const txt = data.toString("latin1", start, i);
+          if (!isFloat) {
+            try {
+              const iv = BigInt(txt);
+              if (iv >= -(2n ** 63n) && iv < 2n ** 63n)
+                return { k: 2, i: iv };
+            } catch { /* fall through to f64 */ }
+          }
+          const f = Number(txt);
+          if (!Number.isFinite(f)) return null;
+          return { k: 3, f };
+        };
+        const parseNumber = () => {
+          const start = i;
+          if (peek() === 45) i++;
+          if (i >= n || data[i] < 48 || data[i] > 57) return null;
+          if (data[i] === 48) i++;
+          else while (i < n && data[i] >= 48 && data[i] <= 57) i++;
+          let isFloat = false;
+          if (i < n && data[i] === 46) {
+            isFloat = true;
+            i++;
+            if (i >= n || data[i] < 48 || data[i] > 57) return null;
+            while (i < n && data[i] >= 48 && data[i] <= 57) i++;
+          }
+          if (i < n && (data[i] === 101 || data[i] === 69)) {
+            isFloat = true;
+            i++;
+            if (i < n && (data[i] === 43 || data[i] === 45)) i++;
+            if (i >= n || data[i] < 48 || data[i] > 57) return null;
+            while (i < n && data[i] >= 48 && data[i] <= 57) i++;
+          }
+          return finishNumber(start, isFloat);
+        };
+        const parseValue = (depth) => {
+          if (depth > 128) return null;
+          skipWs();
+          if (i >= n) return null;
+          const c = data[i];
+          if (c === 123) {
+            i++;
+            const v = { k: 7, o: [] };
+            skipWs();
+            if (i < n && data[i] === 125) { i++; return v; }
+            for (;;) {
+              skipWs();
+              const key = parseString();
+              if (key === null) return null;
+              skipWs();
+              if (i >= n || data[i] !== 58) return null;
+              i++;
+              const el = parseValue(depth + 1);
+              if (el === null) return null;
+              const at = v.o.findIndex(([k]) => k.equals(key));
+              if (at >= 0) v.o[at][1] = el;
+              else v.o.push([key, el]);
+              skipWs();
+              if (i < n && data[i] === 44) { i++; continue; }
+              if (i < n && data[i] === 125) { i++; return v; }
+              return null;
+            }
+          }
+          if (c === 91) {
+            i++;
+            const v = { k: 6, a: [] };
+            skipWs();
+            if (i < n && data[i] === 93) { i++; return v; }
+            for (;;) {
+              const el = parseValue(depth + 1);
+              if (el === null) return null;
+              v.a.push(el);
+              skipWs();
+              if (i < n && data[i] === 44) { i++; continue; }
+              if (i < n && data[i] === 93) { i++; return v; }
+              return null;
+            }
+          }
+          if (c === 34) {
+            const txt = parseString();
+            return txt === null ? null : { k: 5, s: txt };
+          }
+          const lit = (word, v) => {
+            if (data.toString("latin1", i, i + word.length) === word) {
+              i += word.length;
+              return v;
+            }
+            return null;
+          };
+          if (c === 116) return lit("true", { k: 1, b: true });
+          if (c === 102) return lit("false", { k: 1, b: false });
+          if (c === 110) return lit("null", { k: 0 });
+          if (c === 45 || (c >= 48 && c <= 57)) return parseNumber();
+          return null;
+        };
+        const v = parseValue(0);
+        if (v === null) return null;
+        skipWs();
+        return i === n ? v : null;
+      };
       const bytesOf = (ptr, len) => {
         const n = Number(len);
         if (n <= 0) return Buffer.alloc(0);
@@ -1739,6 +1913,76 @@ export function makeExtEnv(H) {
         if (w.strArr)
           return Buffer.from("[" + [...data].join(",") + "]");
         return escapeJson(data, w.escUnicode);
+      };
+      // interp json_stringify_pretty_to (node strings/keys use
+      // escape, never str_arr); null on any failure.
+      const prettyNode = (w, v, depth) => {
+        const out = [];
+        const go = (v, depth) => {
+          switch (v.k) {
+            case 0: out.push(Buffer.from("null")); return true;
+            case 1: out.push(Buffer.from(v.b ? "true" : "false"));
+              return true;
+            case 2: out.push(Buffer.from(v.i.toString())); return true;
+            case 3: {
+              const t = f64WriterText(w, v.f);
+              if (t === null) return false;
+              out.push(t);
+              return true;
+            }
+            case 4: out.push(v.s); return true;
+            case 5: {
+              const t = escapeJson(v.s, w.escUnicode);
+              if (t === null) return false;
+              out.push(t);
+              return true;
+            }
+            case 6: {
+              out.push(Buffer.from("["));
+              let first = true;
+              for (const el of v.a) {
+                if (w.ws !== 0) {
+                  if (!first) out.push(Buffer.from(","));
+                  out.push(Buffer.from(
+                    "\n" + INDENT[w.ws].repeat(depth + 1)));
+                } else if (!first) out.push(Buffer.from(","));
+                first = false;
+                if (!go(el, depth + 1)) return false;
+              }
+              if (w.ws !== 0 && !first)
+                out.push(Buffer.from("\n" + INDENT[w.ws].repeat(depth)));
+              out.push(Buffer.from("]"));
+              return true;
+            }
+            case 7: {
+              out.push(Buffer.from("{"));
+              let first = true;
+              for (const [key, el] of v.o) {
+                if (w.ws !== 0) {
+                  if (!first) out.push(Buffer.from(","));
+                  out.push(Buffer.from(
+                    "\n" + INDENT[w.ws].repeat(depth + 1)));
+                } else if (!first) out.push(Buffer.from(","));
+                first = false;
+                const qt = escapeJson(key, w.escUnicode);
+                if (qt === null) return false;
+                out.push(qt, Buffer.from(w.ws !== 0 ? ": " : ":"));
+                if (!go(el, depth + 1)) return false;
+              }
+              if (w.ws !== 0 && !first)
+                out.push(Buffer.from("\n" + INDENT[w.ws].repeat(depth)));
+              out.push(Buffer.from("}"));
+              return true;
+            }
+            default: return false;
+          }
+        };
+        return go(v, depth) ? Buffer.concat(out) : null;
+      };
+      const nodeText = (w, nh) => {
+        const v = nodes.get(Number(nh));
+        return v === undefined ? null
+          : prettyNode(w, v, w.stack.length);
       };
       const append = (w, t) => w.chunks.push(
         Buffer.isBuffer(t) ? t : Buffer.from(t));
@@ -1868,7 +2112,7 @@ export function makeExtEnv(H) {
         sa_json_writer_write_string: writeVal((w, ptr, len) =>
           stringText(w, bytesOf(ptr, len))),
         sa_json_writer_write_null: writeVal(() => Buffer.from("null")),
-        sa_json_writer_write_node: writeVal(() => null),
+        sa_json_writer_write_node: writeVal((w, nh) => nodeText(w, nh)),
         sa_json_writer_object_field(h, kptr, klen) {
           const w = writerOf(h);
           if (!w) return 2n;
@@ -1885,7 +2129,7 @@ export function makeExtEnv(H) {
           Buffer.from(v.toString())),
         sa_json_writer_field_f64: fieldVal((w, v) => f64WriterText(w, v)),
         sa_json_writer_field_null: fieldVal(() => Buffer.from("null")),
-        sa_json_writer_field_node: fieldVal(() => null),
+        sa_json_writer_field_node: fieldVal((w, nh) => nodeText(w, nh)),
         sa_json_writer_finish(h, out) {
           if (out === 0n) return 1n;
           storeU64(out, 0n);
@@ -1902,6 +2146,18 @@ export function makeExtEnv(H) {
         },
         sa_json_writer_free(h) {
           return writers.delete(Number(h)) ? 0n : 2n;
+        },
+        sa_json_parse(ptr, len) {
+          try {
+            const v = parseJson(bytesOf(ptr, len));
+            if (v === null) return 0n;
+            const h = allocHandle();
+            nodes.set(h, v);
+            return BigInt(h);
+          } catch { return 0n; }
+        },
+        sa_json_free(h) {
+          return nodes.delete(Number(h)) ? 0n : 2n;
         },
         sa_json_buffer_data(h) {
           const b = buffers.get(Number(h));
