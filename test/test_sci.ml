@@ -95770,6 +95770,31 @@ L_E:
     !buf
     return 0
 |}) 0 "";
+  (* resweep6 (2026-12-18): corpus slack_ok / growth_capped
+     converted mismatch -> match after the shadow table; one
+     program pins both arms with read-back (store +2048 = 7,
+     store +8192 = 1, sum 8), verified ok on interpreter and
+     build-c first. *)
+  run_case "sweep_slack_combo_resweep6" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@main() -> i32:
+L_E:
+    buf = alloc 16
+    store buf+2048, 7 as u64
+    store buf+8192, 1 as u64
+    a = load buf+2048 as u64
+    b = load buf+8192 as u64
+    c = add a, b
+    ok = eq c, 8
+    br ok -> L_OK, L_ERR
+L_OK:
+    call sa_print_bytes(&OK_MSG, 3)
+    !buf
+    return 0
+L_ERR:
+    call sa_print_bytes(&ERR_MSG, 4)
+    !buf
+    return 1
+|}) 0 "ok\n";
   let stack_c =
     emit_src
       (prelude
