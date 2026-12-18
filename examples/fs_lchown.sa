@@ -1,0 +1,87 @@
+// fs_lchown (unit 86c); interp lchown shares the
+// chown arm (Unix.chown follows symlinks: link
+// target chowned, link itself not; host mirrors,
+// not lchownSync).
+// Tree prebuilt externally:
+// /tmp/wasm_fs_lchown_probe/{file.txt,link->file.txt}
+// rebuilt before each backend run. Runs as root.
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_fs_lchown(path: ptr, len: u64, uid: i64, gid: i64, has_uid: i64, has_gid: i64) -> i32
+@extern sa_fs_metadata(path: ptr, plen: u64) -> i64!
+@extern sa_fs_metadata_uid(h: u64) -> u64
+@extern sa_fs_metadata_free(h: u64) -> u64
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@const FILE = utf8:"/tmp/wasm_fs_lchown_probe/file.txt"
+@const LINK = utf8:"/tmp/wasm_fs_lchown_probe/link"
+@const NOPE = utf8:"/tmp/wasm_fs_lchown_probe/nope"
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_ENTRY:
+    cnt = 0
+    nullp = 0 as ptr
+    r = call @sa_fs_lchown(&FILE, 34, 12345, 0, 1, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    md = call @sa_fs_metadata(&FILE, 34)
+    mh = ? md
+    r = call @sa_fs_metadata_uid(mh)
+    c = call @chk(r, 12345)
+    cnt = add cnt, c
+    r = call @sa_fs_metadata_free(mh)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_fs_lchown(&FILE, 34, 0, 0, 1, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_fs_lchown(&LINK, 30, 12345, 0, 1, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    md = call @sa_fs_metadata(&FILE, 34)
+    mh = ? md
+    r = call @sa_fs_metadata_uid(mh)
+    c = call @chk(r, 12345)
+    cnt = add cnt, c
+    r = call @sa_fs_metadata_free(mh)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    md = call @sa_fs_metadata(&LINK, 30)
+    mh = ? md
+    r = call @sa_fs_metadata_uid(mh)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_fs_metadata_free(mh)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_fs_lchown(&LINK, 30, 0, 0, 1, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_fs_lchown(&NOPE, 30, 0, 0, 1, 1)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    r = call @sa_fs_lchown(&FILE, 0, 0, 0, 1, 1)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    r = call @sa_fs_lchown(nullp, 5, 0, 0, 1, 1)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    r = call @sa_fs_lchown(&FILE, 34, 0, 0, 0, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    done = eq cnt, 14
+    br done -> L_OK, L_ERR
+L_OK:
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1

@@ -2116,6 +2116,60 @@ export function makeExtEnv(H) {
             },
           };
         })(),
+        // unit 86c: sa_fs_lchown + sa_if_nametoindex.
+        // lchown shares interp's chown arm (Unix.chown,
+        // follows symlinks -- the link itself is never
+        // chowned; mirrored, not lchownSync).
+        // nametoindex is an interp C stub name (not a
+        // dispatch arm; direct SA call is unknown extern
+        // in interp): SA-shaped projection
+        // (ptr,len) -> ifindex, 0 = no such interface,
+        // name truncated at first NUL like the C string
+        // the stub receives; host reads
+        // /sys/class/net/<name>/ifindex, names with '/'
+        // rejected to 0 like libc. len<=0 -> 0; bad ptr
+        // throws (bytes_of_ptr crash mirror).
+        ...(() => {
+          const pathArg = (ptr, len) => {
+            const n = Number(BigInt.asIntN(63, BigInt(len)));
+            if (ptr === 0n && n > 0) throw { code: "EFAULT_HOST" };
+            return n <= 0 ? "" : memStr(ptr, len);
+          };
+          const errCode = (e) => { noteErrno(e); return ({
+            ENOENT: 3n, EACCES: 4n, EPERM: 4n, EINVAL: 1n,
+            EFAULT: 1n, EBADF: 2n, ENOMEM: 5n, EEXIST: 6n,
+          }[e?.code] ?? 6n); };
+          return {
+            sa_fs_lchown(ptr, len, uid, gid, hasUid, hasGid) {
+              try {
+                FS().chownSync(pathArg(ptr, len),
+                  BigInt(hasUid) !== 0n
+                    ? Number(BigInt.asIntN(63, BigInt(uid))) : -1,
+                  BigInt(hasGid) !== 0n
+                    ? Number(BigInt.asIntN(63, BigInt(gid))) : -1);
+                return 0n;
+              } catch (e) {
+                return e?.code === "EFAULT_HOST" ? 6n : errCode(e);
+              }
+            },
+            sa_if_nametoindex(ptr, len) {
+              const n = Number(BigInt.asIntN(63, BigInt(len)));
+              if (n <= 0) return 0n;
+              const raw = memBytes(ptr, BigInt(n));
+              const nul = raw.indexOf(0);
+              const name = (nul < 0 ? raw : raw.subarray(0, nul))
+                .toString("utf8");
+              if (!name || name.includes("/")) return 0n;
+              try {
+                const text = FS().readFileSync(
+                  `/sys/class/net/${name}/ifindex`, "utf8");
+                const idx = parseInt(text, 10);
+                return Number.isInteger(idx) && idx > 0
+                  ? BigInt(idx) : 0n;
+              } catch { return 0n; }
+            },
+          };
+        })(),
         // unit 69c: sa_idmap_set family (+ new/free: the
         // whole idmap family was unregistered and set/get
         // are unusable without new). Interp: handle 0 -> 1,
