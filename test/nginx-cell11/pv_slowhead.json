@@ -1,0 +1,105 @@
+{
+ "slow": [
+  {
+   "idx": 1,
+   "outcome": "eof",
+   "secs": 5.08
+  },
+  {
+   "idx": 3,
+   "outcome": "eof",
+   "secs": 5.07
+  },
+  {
+   "idx": 2,
+   "outcome": "eof",
+   "secs": 5.07
+  },
+  {
+   "idx": 0,
+   "outcome": "eof",
+   "secs": 5.18
+  },
+  {
+   "idx": 5,
+   "outcome": "eof",
+   "secs": 5.27
+  },
+  {
+   "idx": 4,
+   "outcome": "survived_drip",
+   "secs": 6.48
+  }
+ ],
+ "normal": [
+  {
+   "ms": 303,
+   "ok": true
+  },
+  {
+   "ms": 1,
+   "ok": true
+  },
+  {
+   "ms": 1,
+   "ok": true
+  },
+  {
+   "ms": 1,
+   "ok": true
+  },
+  {
+   "ms": 95,
+   "ok": true
+  },
+  {
+   "ms": 2,
+   "ok": true
+  },
+  {
+   "ms": 1,
+   "ok": true
+  },
+  {
+   "ms": 97,
+   "ok": true
+  },
+  {
+   "ms": 1,
+   "ok": true
+  },
+  {
+   "ms": 16,
+   "ok": true
+  },
+  {
+   "ms": 1,
+   "ok": true
+  },
+  {
+   "ms": 2,
+   "ok": true
+  },
+  {
+   "ms": 1,
+   "ok": true
+  },
+  {
+   "ms": 1,
+   "ok": true
+  }
+ ],
+ "summary": {
+  "normal_n": 14,
+  "normal_ok": 14,
+  "max_ms": 303,
+  "slow_outcomes": [
+   "eof",
+   "eof",
+   "eof",
+   "eof",
+   "eof",
+   "survived_drip"
+  ]
+ }
+}
