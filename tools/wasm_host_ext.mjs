@@ -1426,6 +1426,42 @@ export function makeExtEnv(H) {
         storeU64(out, BigInt(pf));
         return 0n;
       };
+      const commandExt = (kind, variant, a) => {
+        const mode = kind === "spawn" ? 0 : 1;
+        const extra = variant === "base" ? 0
+          : variant === "pidfd" ? 1
+          : variant === "uid_gid" ? 4 : 3;
+        const outI = 11 + extra;
+        const outs = kind === "spawn_stream"
+          ? [a[outI], a[outI + 1], a[outI + 2]] : [a[outI]];
+        for (const o of outs) storeU64(o, 0n);
+        try {
+          const argv = parseArgv(a[0], a[1]);
+          if (!argv.length) return 1n;
+          const o = { argv, mode,
+            cwd: a[4] !== 0n ? memStr(a[2], a[3]) : null,
+            arg0: a[7] !== 0n ? memStr(a[5], a[6]) : null,
+            pgid: a[9] !== 0n ? Number(a[8]) : null,
+            setsid: a[10] !== 0n };
+          if (variant === "pidfd") o.createPidfd = a[11] !== 0n;
+          if (variant === "uid_gid") {
+            o.uid = a[12] !== 0n ? Number(a[11]) : null;
+            o.gid = a[14] !== 0n ? Number(a[13]) : null;
+          }
+          if (variant === "groups")
+            o.groups = a[13] !== 0n ? parseGroups(a[11], a[12]) : null;
+          if (variant === "chroot")
+            o.chroot = a[13] !== 0n ? memStr(a[11], a[12]) : null;
+          const [h, st] = spawnCommon(o);
+          if (kind === "run") waitRaw(st);
+          storeU64(outs[0], BigInt(h));
+          if (kind === "spawn_stream") {
+            storeU64(outs[1], BigInt(fileHandle(st, "out")));
+            storeU64(outs[2], BigInt(fileHandle(st, "err")));
+          }
+          return 0n;
+        } catch (e) { return errCode(e); }
+      };
       return {
         sa_std_process_run(argv, alen, out) {
           return runOut(argv, alen, null, out);
@@ -1585,6 +1621,21 @@ export function makeExtEnv(H) {
           return h === undefined ? 2n
             : tryWaitCommon(BigInt(h), true, ready, out);
         },
+        sa_std_process_run_command_ext(...a) { return commandExt("run", "base", a); },
+        sa_std_process_run_command_ext_pidfd(...a) { return commandExt("run", "pidfd", a); },
+        sa_std_process_run_command_ext_uid_gid(...a) { return commandExt("run", "uid_gid", a); },
+        sa_std_process_run_command_ext_groups(...a) { return commandExt("run", "groups", a); },
+        sa_std_process_run_command_ext_chroot(...a) { return commandExt("run", "chroot", a); },
+        sa_std_process_spawn_command_ext(...a) { return commandExt("spawn", "base", a); },
+        sa_std_process_spawn_command_ext_pidfd(...a) { return commandExt("spawn", "pidfd", a); },
+        sa_std_process_spawn_command_ext_uid_gid(...a) { return commandExt("spawn", "uid_gid", a); },
+        sa_std_process_spawn_command_ext_groups(...a) { return commandExt("spawn", "groups", a); },
+        sa_std_process_spawn_command_ext_chroot(...a) { return commandExt("spawn", "chroot", a); },
+        sa_std_process_spawn_stream_command_ext(...a) { return commandExt("spawn_stream", "base", a); },
+        sa_std_process_spawn_stream_command_ext_pidfd(...a) { return commandExt("spawn_stream", "pidfd", a); },
+        sa_std_process_spawn_stream_command_ext_uid_gid(...a) { return commandExt("spawn_stream", "uid_gid", a); },
+        sa_std_process_spawn_stream_command_ext_groups(...a) { return commandExt("spawn_stream", "groups", a); },
+        sa_std_process_spawn_stream_command_ext_chroot(...a) { return commandExt("spawn_stream", "chroot", a); },
       };
     })(),
 

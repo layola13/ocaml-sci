@@ -481,7 +481,9 @@ async function handle(req) {
       const child = spawn(req.argv[0], req.argv.slice(1), opts);
       const id = nextId++;
       const p = { child, pid: child.pid ?? -1,
-        pgid: detached ? (child.pid ?? -1)
+        // interp records pgid only from the pgid option (0 -> pid);
+        // setsid alone leaves pp_pgid=-1 and group ops return 2
+        pgid: req.pgid === 0 ? (child.pid ?? -1)
           : (req.pgid !== undefined && req.pgid !== null ? req.pgid : -1),
         out: Buffer.alloc(0), err: Buffer.alloc(0),
         outEof: req.mode === 0, errEof: req.mode === 0,
@@ -510,7 +512,7 @@ async function handle(req) {
         child.once("error", reject);
       }).catch((e) => { throw e; });
       p.pid = child.pid;
-      if (detached) p.pgid = child.pid;
+      if (req.pgid === 0) p.pgid = child.pid;
       child.on("error", () => {});
       procs.set(id, p);
       return { id, pid: p.pid, pgid: p.pgid };
