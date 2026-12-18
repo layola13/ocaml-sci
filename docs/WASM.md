@@ -1116,3 +1116,25 @@ esc_html_pem 83 检查
 普查 1942/1942，
 test_wasm 76/76。详见
 RESULT-WASM-UNIT79.md。
+
+单元 80 idset+growvec
+八合（idset new/free/
+add/has/remove/len/clear
++ growvec_reserved）清，
+growvec 族补齐。全入
+ext。句柄 0→1、缺席
+→3（has/len out 不动）；
+key 原始 u64，重复 add
+成功，remove 缺席 key
+→3，clear 清空留句柄；
+reserved 读头 rsv 页
+取整预留字节。句柄共享
+宿主计数器，跨族数值
+可撞（沿披露）。
+idset_new 9 + idset_add
+19 + idset_remove 20 +
+idset_len 15 检查双路
+ok。缺口 66→58，普查
+1942/1942，test_wasm
+76/76。详见
+RESULT-WASM-UNIT80.md。
