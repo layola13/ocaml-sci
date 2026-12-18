@@ -1319,3 +1319,37 @@ ifaddrs/monotonic 10
 18→10，普查 1942/1942，
 test_wasm 76/76。详见
 RESULT-WASM-UNIT86.md。
+
+单元 87（十合清零）：
+host_is_bun、mfind_u8/
+u32、pty_pts_number、
+std_read、std_url_parse、
+task_monitor、
+task_net_wait、
+test_debug_i64、
+test_fallible_i32_value
+十名清，宿主缺口
+10→0（审计 1347/1347）。
+host_is_bun/test 两名入
+core（bun 恒 0、debug
+sink 最新 16 条故障吞、
+fallible [0,原值]）；
+mfind 两名与 url_parse
+入 pure（memfind 未找到
+回 hay 长/cnt、null hay
+回原参；url 全移植
+interp userinfo/括号/
+端口/copy_out 截断序）；
+pty_pts/std_read/task
+两名入 ext（pts 为 C
+stub 投影坏 fd -9 有效
+fd -25；std_read out 先
+清零、null buf 读后丢
+弃回 0；monitor 给 cap1
+chan 预载 (handle,0)、
+net_wait interest 校验
+回 1/2）。探针双路 ok
+（pts wasm ok）。普查
+1942/1942，test_wasm
+76/76。详见
+RESULT-WASM-UNIT87.md。
