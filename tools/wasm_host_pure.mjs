@@ -4853,5 +4853,565 @@ export function makePureEnv(H) {
       }
     },
   });
+  // ---- regex engine + match layer (unit 56a; interp sa_regex_*) ----
+  // Byte-for-byte port of lib/interp.ml rx_* (self-written
+  // backtracking engine, BRE/ERE by cflags bit0, icase bit1,
+  // newline bit2): parser, compiler and exec mirror interp
+  // including quirks (stacked quantifiers, \d = literal d,
+  // \S includes newline, BRE ^/$ positional rules, interval
+  // cap 255, 2M step cap per start position). Exec is an
+  // explicit-stack version of interp's recursive run(); step
+  // counting is identical (one per instruction visit), caps
+  // snapshots at split points replace save/restore unwinding.
+  // Byte strings ride as latin1. Handles: one local counter
+  // shared by the regex families (interp fs_next global;
+  // numeric values differ, cross-family collision possible
+  // vs other host families, existing disclosure).
+  const rxProgs = new Map(), rxMatches = new Map(),
+        rxLists = new Map(), rxSplits = new Map(),
+        rxBuffers = new Map();
+  let rxNextHandle = 1;
+  const rxKey = (h) => Number(BigInt.asIntN(63, BigInt(h)));
+  const rxToInt = (v) => Number(BigInt.asIntN(63, BigInt(v)));
+  const rxRead = (ptr, len) => {
+    const n = rxToInt(len);
+    if (n <= 0) return "";
+    return memBytes(ptr, BigInt(n)).toString("latin1");
+  };
+  class RxFail extends Error {}
+  const rxClassCharPred = (name, code) => {
+    const c = String.fromCharCode(code);
+    switch (name) {
+      case "alpha": return (c >= "a" && c <= "z") || (c >= "A" && c <= "Z");
+      case "digit": return c >= "0" && c <= "9";
+      case "alnum": return (c >= "a" && c <= "z") || (c >= "A" && c <= "Z")
+        || (c >= "0" && c <= "9");
+      case "upper": return c >= "A" && c <= "Z";
+      case "lower": return c >= "a" && c <= "z";
+      case "space": return c === " " || c === "\t" || c === "\n"
+        || code === 12 || code === 13;
+      case "blank": return c === " " || c === "\t";
+      case "punct": return (code >= 33 && code <= 47)
+        || (code >= 58 && code <= 64) || (code >= 91 && code <= 96)
+        || (code >= 123 && code <= 126);
+      case "cntrl": return code < 32 || code === 127;
+      case "xdigit": return (c >= "0" && c <= "9") || (c >= "a" && c <= "f")
+        || (c >= "A" && c <= "F");
+      case "graph": return code >= 33 && code <= 126;
+      case "print": return code >= 32 && code <= 126;
+      default: throw new RxFail();
+    }
+  };
+  const rxWordBitmap = (neg) => {
+    const bm = new Uint8Array(32);
+    for (let code = 0; code < 256; code++) {
+      const c = String.fromCharCode(code);
+      const is = (c >= "a" && c <= "z") || (c >= "A" && c <= "Z")
+        || (c >= "0" && c <= "9") || c === "_";
+      if (is !== neg) bm[code >> 3] |= 1 << (code & 7);
+    }
+    return bm;
+  };
+  const rxSpaceBitmap = (neg) => {
+    const bm = new Uint8Array(32);
+    for (let code = 0; code < 256; code++) {
+      const is = code === 32 || code === 9 || code === 10
+        || code === 11 || code === 12 || code === 13;
+      if (is !== neg) bm[code >> 3] |= 1 << (code & 7);
+    }
+    return bm;
+  };
+  // AST nodes: [kind, a, b]; kinds empty/char/any/class/bol/eol/
+  // group/concat/alt/repeat/backref/wb (repeat: a=body b=[lo,hi])
+  const rxParsePattern = (pat, extended, newline) => {
+    const s = pat, n = s.length;
+    let pos = 0, ngroups = 0;
+    const peek = () => (pos < n ? s[pos] : null);
+    const peek2 = () => (pos + 1 < n ? s[pos + 1] : null);
+    const bump = () => (pos < n ? s[pos++] : null);
+    const isAltSep = () => {
+      const c = peek();
+      if (c === "|" && extended) return true;
+      if (c === "\\" && !extended) return peek2() === "|";
+      return false;
+    };
+    const isGroupClose = () => {
+      const c = peek();
+      if (c === ")" && extended) return true;
+      if (c === "\\" && !extended) return peek2() === ")";
+      return false;
+    };
+    const parseAlt = () => {
+      const first = parseConcat();
+      if (isAltSep()) {
+        pos += extended ? 1 : 2;
+        return ["alt", first, parseAlt()];
+      }
+      return first;
+    };
+    const parseConcat = () => {
+      let last = ["empty"], any = false;
+      while (pos < n && !isAltSep() && !isGroupClose()) {
+        const item = parseRepeat(!any);
+        any = true;
+        last = last[0] === "empty" ? item : ["concat", last, item];
+      }
+      return last;
+    };
+    const parseRepeat = (firstInConcat) => {
+      let node = parseAtom(firstInConcat);
+      const quantAhead = () => {
+        const c = peek();
+        if (c === "*") return true;
+        if (extended && (c === "+" || c === "?" || c === "{")) return true;
+        if (!extended && c === "\\") {
+          const c2 = peek2();
+          return c2 === "+" || c2 === "?" || c2 === "{";
+        }
+        return false;
+      };
+      while (quantAhead()) {
+        const c = peek();
+        if (c === "*") { pos++; node = ["repeat", node, [0, -1]]; }
+        else if (c === "+") { pos++; node = ["repeat", node, [1, -1]]; }
+        else if (c === "?") { pos++; node = ["repeat", node, [0, 1]]; }
+        else if (c === "{") { pos++; node = parseInterval(node); }
+        else { // backslash, BRE
+          pos++;
+          const c2 = bump();
+          if (c2 === "+") node = ["repeat", node, [1, -1]];
+          else if (c2 === "?") node = ["repeat", node, [0, 1]];
+          else if (c2 === "{") node = parseInterval(node);
+          else throw new RxFail();
+        }
+      }
+      return node;
+    };
+    const parseInterval = (node) => {
+      const readUint = () => {
+        let acc = 0n, any = false;
+        while (pos < n && s[pos] >= "0" && s[pos] <= "9") {
+          acc = BigInt.asIntN(63, acc * 10n + BigInt(s.charCodeAt(pos) - 48));
+          any = true;
+          pos++;
+        }
+        return any ? acc : null;
+      };
+      const loB = readUint();
+      if (loB === null) throw new RxFail();
+      let hiB;
+      if (peek() === ",") {
+        pos++;
+        const v = readUint();
+        hiB = v === null ? -1n : v;
+      } else hiB = loB;
+      const closeOk = extended ? peek() === "}"
+        : peek() === "\\" && peek2() === "}";
+      if (!closeOk) throw new RxFail();
+      pos += extended ? 1 : 2;
+      const lo = Number(loB), hi = Number(hiB);
+      if (lo > 255 || hi > 255 || (hi >= 0 && hi < lo)) throw new RxFail();
+      return ["repeat", node, [lo, hi]];
+    };
+    const parseAtom = (first) => {
+      const c = bump();
+      if (c === null) return ["empty"];
+      if (c === "(" && extended) {
+        const slot = ++ngroups;
+        const body = parseAlt();
+        if (isGroupClose()) { pos++; return ["group", slot, body]; }
+        throw new RxFail();
+      }
+      if (c === "\\" && !extended) {
+        const c2 = bump();
+        if (c2 === null) throw new RxFail();
+        if (c2 === "(") {
+          const slot = ++ngroups;
+          const body = parseAlt();
+          if (isGroupClose()) { pos += 2; return ["group", slot, body]; }
+          throw new RxFail();
+        }
+        return rxEscapeAtom(c2, () => ngroups);
+      }
+      if (c === "\\") {
+        const c2 = bump();
+        if (c2 === null) throw new RxFail();
+        return rxEscapeAtom(c2, () => ngroups);
+      }
+      if (c === ".") return ["any", !newline];
+      if (c === "[") return ["class", parseClass()];
+      if (c === "^") return (extended || first) ? ["bol"] : ["char", 94];
+      if (c === "$") {
+        const atEnd = pos >= n || isAltSep() || isGroupClose();
+        return (extended || atEnd) ? ["eol"] : ["char", 36];
+      }
+      if (extended && (c === "*" || c === "+" || c === "?"))
+        throw new RxFail();
+      return ["char", c.charCodeAt(0)];
+    };
+    const rxEscapeAtom = (c2, getNg) => {
+      if (c2 >= "1" && c2 <= "9") {
+        const g = c2.charCodeAt(0) - 48;
+        if (g > getNg()) throw new RxFail();
+        return ["backref", g];
+      }
+      switch (c2) {
+        case "b": return ["wb", 0];
+        case "B": return ["wb", 1];
+        case "<": return ["wb", 2];
+        case ">": return ["wb", 3];
+        case "w": return ["class", rxWordBitmap(false)];
+        case "W": return ["class", rxWordBitmap(true)];
+        case "s": return ["class", rxSpaceBitmap(false)];
+        case "S": return ["class", rxSpaceBitmap(true)];
+        default: return ["char", c2.charCodeAt(0)];
+      }
+    };
+    const parseClass = () => {
+      const bm = new Uint8Array(32);
+      let negate = false;
+      if (peek() === "^") { negate = true; pos++; }
+      let first = true;
+      const setChar = (code) => { bm[code >> 3] |= 1 << (code & 7); };
+      for (;;) {
+        const c = peek();
+        if (c === null) throw new RxFail();
+        if (c === "]" && !first) { pos++; break; }
+        first = false;
+        parseClassItem(setChar);
+      }
+      if (negate) {
+        for (let i = 0; i < 32; i++) bm[i] = 255 - bm[i];
+        if (newline) bm[10 >> 3] &= 255 - (1 << (10 & 7));
+      }
+      return bm;
+    };
+    const parseClassItem = (setChar) => {
+      const c1 = bump();
+      if (c1 === null) throw new RxFail();
+      if (c1 === "[" && peek() === ":") {
+        pos += 2;
+        const start = pos;
+        let e = -1;
+        for (let i = start; ; i++) {
+          if (i + 1 >= n) throw new RxFail();
+          if (s[i] === ":" && s[i + 1] === "]") { e = i; break; }
+        }
+        const name = s.slice(start, e);
+        pos = e + 2;
+        for (let code = 0; code < 256; code++)
+          if (rxClassCharPred(name, code)) setChar(code);
+      } else if (c1 === "[" && (peek() === "." || peek() === "=")) {
+        pos++;
+        const x = bump();
+        if (x === null) throw new RxFail();
+        setChar(x.charCodeAt(0));
+        if (bump() === null || bump() === null) throw new RxFail();
+      } else if (peek() === "-") {
+        pos++;
+        const c2 = peek();
+        if (c2 === "]") { setChar(c1.charCodeAt(0)); setChar(45); }
+        else if (c2 !== null) {
+          pos++;
+          const lo = c1.charCodeAt(0), hi = c2.charCodeAt(0);
+          if (hi < lo) throw new RxFail();
+          for (let code = lo; code <= hi; code++) setChar(code);
+        } else throw new RxFail();
+      } else setChar(c1.charCodeAt(0));
+    };
+    const ast = parseAlt();
+    if (pos < n) throw new RxFail();
+    return [ast, ngroups];
+  };
+  // insts: [op, a, b]
+  const rxCompileAst = (ast, ngroups, icase, newline) => {
+    const prog = [];
+    const emit = (inst) => { prog.push(inst); return prog.length - 1; };
+    const gen = (node) => {
+      switch (node[0]) {
+        case "empty": break;
+        case "char": emit(["char", node[1]]); break;
+        case "any": emit(["any", node[1]]); break;
+        case "class": emit(["class", node[1]]); break;
+        case "bol": emit(["bol"]); break;
+        case "eol": emit(["eol"]); break;
+        case "group":
+          emit(["save", node[1] * 2]);
+          gen(node[2]);
+          emit(["save", node[1] * 2 + 1]);
+          break;
+        case "concat": gen(node[1]); gen(node[2]); break;
+        case "alt": {
+          const splitAt = emit(["split", 0, 0]);
+          const branchA = prog.length;
+          gen(node[1]);
+          const jmpAt = emit(["jmp", 0]);
+          const branchB = prog.length;
+          prog[splitAt] = ["split", branchA, branchB];
+          gen(node[2]);
+          prog[jmpAt] = ["jmp", prog.length];
+          break;
+        }
+        case "repeat": {
+          const body = node[1], lo = node[2][0], hi = node[2][1];
+          if (hi < 0) {
+            if (lo === 0) {
+              const splitAt = emit(["split", 0, 0]);
+              const bodyPc = prog.length;
+              gen(body);
+              emit(["jmp", splitAt]);
+              prog[splitAt] = ["split", bodyPc, prog.length];
+            } else {
+              for (let i = 2; i <= lo; i++) gen(body);
+              const bodyPc = prog.length;
+              gen(body);
+              const splitAt = emit(["split", bodyPc, 0]);
+              prog[splitAt] = ["split", bodyPc, prog.length];
+            }
+          } else {
+            for (let i = 1; i <= lo; i++) gen(body);
+            const patches = [];
+            for (let i = 0; i < hi - lo; i++) {
+              const splitAt = emit(["split", 0, 0]);
+              patches.push(splitAt);
+              prog[splitAt] = ["split", prog.length, 0];
+              gen(body);
+            }
+            const after = prog.length;
+            for (const p of patches) prog[p] = ["split", prog[p][1], after];
+          }
+          break;
+        }
+        case "backref": emit(["backref", node[1]]); break;
+        case "wb": emit(["wb", node[1]]); break;
+      }
+    };
+    emit(["save", 0]);
+    gen(ast);
+    emit(["save", 1]);
+    emit(["match"]);
+    return { insts: prog, ngroups, icase, newline };
+  };
+  const rxCompilePattern = (pat, cflags) => {
+    const extended = (cflags & 1) !== 0;
+    const icase = (cflags & 2) !== 0;
+    const newline = (cflags & 4) !== 0;
+    try {
+      const [ast, ngroups] = rxParsePattern(pat, extended, newline);
+      return rxCompileAst(ast, ngroups, icase, newline);
+    } catch (e) {
+      if (e instanceof RxFail) return null;
+      throw e;
+    }
+  };
+  const rxLower = (code) =>
+    (code >= 65 && code <= 90) ? code + 32 : code;
+  const rxUpper = (code) =>
+    (code >= 97 && code <= 122) ? code - 32 : code;
+  const rxCharEq = (icase, a, b) =>
+    icase ? rxLower(a) === rxLower(b) : a === b;
+  const rxClassMatch = (bm, icase, code) => {
+    const test = (ch) => (bm[ch >> 3] & (1 << (ch & 7))) !== 0;
+    return test(code)
+      || (icase && (test(rxUpper(code)) || test(rxLower(code))));
+  };
+  const rxIsWord = (code) =>
+    (code >= 97 && code <= 122) || (code >= 65 && code <= 90)
+    || (code >= 48 && code <= 57) || code === 95;
+  // returns caps array or null; mirrors interp rx_exec
+  const rxExec = (prog, text, rangeStart, rangeEnd) => {
+    const insts = prog.insts, ntext = text.length;
+    const ncaps = 2 * (prog.ngroups + 1);
+    for (let start = rangeStart; start <= rangeEnd; start++) {
+      let caps = new Array(ncaps).fill(-1);
+      let steps = 0, pc = 0, sp = start;
+      const stack = [];
+      let matched = false;
+      for (;;) {
+        steps++;
+        if (steps > 2000000) break;
+        const inst = insts[pc];
+        let advance = null; // [pc, sp] or null = backtrack
+        switch (inst[0]) {
+          case "char":
+            if (sp < rangeEnd && rxCharEq(prog.icase,
+                text.charCodeAt(sp), inst[1])) advance = [pc + 1, sp + 1];
+            break;
+          case "any":
+            if (sp < rangeEnd && (inst[1] || text[sp] !== "\n"))
+              advance = [pc + 1, sp + 1];
+            break;
+          case "class":
+            if (sp < rangeEnd && rxClassMatch(inst[1], prog.icase,
+                text.charCodeAt(sp))) advance = [pc + 1, sp + 1];
+            break;
+          case "bol":
+            if (sp === rangeStart || (prog.newline && sp > 0
+                && sp <= ntext && text[sp - 1] === "\n"))
+              advance = [pc + 1, sp];
+            break;
+          case "eol":
+            if (sp === rangeEnd || (prog.newline && sp < rangeEnd
+                && text[sp] === "\n")) advance = [pc + 1, sp];
+            break;
+          case "save":
+            caps[inst[1]] = sp;
+            advance = [pc + 1, sp];
+            break;
+          case "split":
+            stack.push([inst[2], sp, caps.slice()]);
+            if (stack.length > 1000000)
+              throw new RangeError("regex choice stack");
+            advance = [inst[1], sp];
+            break;
+          case "jmp": advance = [inst[1], sp]; break;
+          case "match": matched = true; break;
+          case "backref": {
+            const gs = caps[inst[1] * 2], ge = caps[inst[1] * 2 + 1];
+            if (gs >= 0 && ge >= 0) {
+              const len = ge - gs;
+              if (sp + len <= rangeEnd) {
+                let ok = true;
+                for (let i = 0; i < len; i++)
+                  if (!rxCharEq(prog.icase, text.charCodeAt(sp + i),
+                      text.charCodeAt(gs + i))) { ok = false; break; }
+                if (ok) advance = [pc + 1, sp + len];
+              }
+            }
+            break;
+          }
+          case "wb": {
+            const before = sp - 1 >= 0 && sp - 1 < ntext
+              ? rxIsWord(text.charCodeAt(sp - 1)) : false;
+            const after = sp >= 0 && sp < ntext
+              ? rxIsWord(text.charCodeAt(sp)) : false;
+            const ok = inst[1] === 0 ? before !== after
+              : inst[1] === 1 ? before === after
+              : inst[1] === 2 ? !before && after
+              : before && !after;
+            if (ok) advance = [pc + 1, sp];
+            break;
+          }
+        }
+        if (matched) break;
+        if (advance) { pc = advance[0]; sp = advance[1]; continue; }
+        const choice = stack.pop();
+        if (!choice) break;
+        pc = choice[0]; sp = choice[1]; caps = choice[2];
+      }
+      if (matched) return caps;
+    }
+    return null;
+  };
+  const rxCapsToGroups = (caps, ngroups) => {
+    const groups = [];
+    for (let i = 0; i <= ngroups; i++) {
+      const so = caps[i * 2], eo = caps[i * 2 + 1];
+      groups.push(so < 0 || eo < 0 ? null : [so, eo]);
+    }
+    return groups;
+  };
+  const rxCollectMatches = (prog, text) => {
+    const n = text.length, acc = [];
+    let pos = 0;
+    while (pos <= n) {
+      const caps = rxExec(prog, text, pos, n);
+      if (!caps) break;
+      const groups = rxCapsToGroups(caps, prog.ngroups);
+      const [ms, me] = groups[0] ?? [pos, pos];
+      acc.push(groups);
+      pos = me === ms ? me + 1 : me;
+    }
+    return acc;
+  };
+  const rxGroupAt = (md, gi) => {
+    if (!md || gi < 0 || gi >= md.groups.length) return null;
+    return md.groups[gi];
+  };
+  Object.assign(env, {
+    sa_regex_compile(ptr, len, cflags) {
+      try {
+        const plen = rxToInt(len);
+        if (plen > 0 && BigInt(ptr) === 0n) return 0n;
+        let pat = rxRead(ptr, len);
+        const zi = pat.indexOf("\0");
+        if (zi >= 0) pat = pat.slice(0, zi);
+        const prog = rxCompilePattern(pat, rxToInt(cflags));
+        if (!prog) return 0n;
+        const h = rxNextHandle++;
+        rxProgs.set(h, prog);
+        return BigInt(h);
+      } catch { return 0n; }
+    },
+    sa_regex_match(rh, ptr, len) {
+      const prog = rxProgs.get(rxKey(rh));
+      if (!prog) return 0n;
+      try {
+        const tlen = rxToInt(len);
+        if (tlen > 0 && BigInt(ptr) === 0n) return 0n;
+        const text = rxRead(ptr, len);
+        if (text.includes("\0")) return 0n;
+        const caps = rxExec(prog, text, 0, text.length);
+        if (!caps) return 0n;
+        const h = rxNextHandle++;
+        rxMatches.set(h,
+          { text, groups: rxCapsToGroups(caps, prog.ngroups) });
+        return BigInt(h);
+      } catch { return 0n; }
+    },
+    sa_regex_group_ptr(mh, gi) {
+      const md = rxMatches.get(rxKey(mh));
+      const g = rxGroupAt(md, rxToInt(gi));
+      if (!g) return 0n;
+      return hostAlloc(Buffer.from(md.text.slice(g[0], g[1]), "latin1"));
+    },
+    sa_regex_group_len(mh, gi) {
+      const g = rxGroupAt(rxMatches.get(rxKey(mh)), rxToInt(gi));
+      return g ? BigInt(g[1] - g[0]) : 0n;
+    },
+    sa_regex_group_start(mh, gi) {
+      const g = rxGroupAt(rxMatches.get(rxKey(mh)), rxToInt(gi));
+      return g ? BigInt(g[0]) : 0n;
+    },
+    sa_regex_group_count(rh) {
+      const prog = rxProgs.get(rxKey(rh));
+      return prog ? BigInt(prog.ngroups + 1) : 0n;
+    },
+    sa_regex_free(h) {
+      return rxProgs.delete(rxKey(h)) ? 0n : 2n;
+    },
+    sa_regex_match_free(h) {
+      return rxMatches.delete(rxKey(h)) ? 0n : 2n;
+    },
+    sa_regex_match_all(rh, ptr, len) {
+      const prog = rxProgs.get(rxKey(rh));
+      if (!prog) return 0n;
+      try {
+        const tlen = rxToInt(len);
+        if (tlen > 0 && BigInt(ptr) === 0n) return 0n;
+        const text = rxRead(ptr, len);
+        if (text.includes("\0")) return 0n;
+        const h = rxNextHandle++;
+        rxLists.set(h, { text, matches: rxCollectMatches(prog, text) });
+        return BigInt(h);
+      } catch { return 0n; }
+    },
+    sa_regex_match_list_count(lh) {
+      const ld = rxLists.get(rxKey(lh));
+      return ld ? BigInt(ld.matches.length) : 0n;
+    },
+    sa_regex_match_list_at(lh, idx) {
+      const ld = rxLists.get(rxKey(lh));
+      if (!ld) return 0n;
+      const i = rxToInt(idx);
+      if (i < 0 || i >= ld.matches.length) return 0n;
+      const h = rxNextHandle++;
+      rxMatches.set(h, { text: ld.text, groups: ld.matches[i] });
+      return BigInt(h);
+    },
+    sa_regex_match_list_free(h) {
+      return rxLists.delete(rxKey(h)) ? 0n : 2n;
+    },
+  });
   return env;
 }
