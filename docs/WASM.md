@@ -703,3 +703,24 @@ pty_winsize 13 + string_from 56
 检查双路 ok。缺口 196→190，普查
 1942/1942，test_wasm 76/76。
 详见 RESULT-WASM-UNIT64.md。
+
+单元 65 完整度续：2 名小族四合并
+aes_gcm 2 + assert_eq 2 +
+ecdsa_signature 2 + ed25519_public
+2 清。aes_gcm 入 pure（node
+AES-128/256-GCM，tag 尾随，检查
+序镜像 interp，tag 不符→4）；
+assert_eq 入 core（不等镜像
+Panic_exn 全形：stderr PANIC +
+退出 128+(code&0x7f)，_at 位置参
+忽略）；ecdsa_signature 入 pure
+（DER↔raw，镜像 ecdsa_der_int
+严格形）；ed25519_public 入 pure
+（seed→pk node PKCS8/SPKI 派生，
+from_spki 镜像 der reader）。
+aes_gcm 112 + assert_eq 7+失败形 +
+ecdsa_signature 500 +
+ed25519_public 209 检查双路 ok。
+缺口 190→182，普查 1942/1942，
+test_wasm 76/76。
+详见 RESULT-WASM-UNIT65.md。
