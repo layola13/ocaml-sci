@@ -11,7 +11,7 @@ const require = createRequire(import.meta.url);
 const ssh = require("../tools/wasm_ssh_bridge.cjs");
 const b64 = (s) => Buffer.from(s).toString("base64");
 writeKeys();
-mkdirSync("/tmp/sa-ssh43-root", { recursive: true });
+mkdirSync("/tmp/sa-ssh43-root/sub", { recursive: true });
 async function authLoop(id) {
   for (;;) {
     const an = await ssh.handle({ op: "ssh_auth_next", id });

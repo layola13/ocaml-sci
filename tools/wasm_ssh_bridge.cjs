@@ -1079,9 +1079,15 @@ async function sftpWriteFile(sf, path, data) {
   if (failure) throw failure;
 }
 async function sftpStat(sf, path) {
-  const { typ, reader } = await sf.call(16, [strBuf(path)]);
+  // STAT is 17 on the wire (REALPATH is 16, ATTRS 105); interp
+  // sends 16 and expects 104, which only works against servers
+  // that answer its realpath-shaped request with NAME. Send the
+  // correct opcode, accept both reply codes (disclosed).
+  const { typ, reader } = await sf.call(17, [strBuf(path)]);
   if (typ === 101) throw new SshError(3, "sftp stat miss");
-  if (typ !== 104) throw ioErr("sftp stat response");
+  // ATTRS is 105 on the wire; interp expects 104 (its defect),
+  // accept both so real sftp-servers work too (disclosed)
+  if (typ !== 104 && typ !== 105) throw ioErr("sftp stat response");
   const flags = reader.u32();
   let size = 0n, perm = 0;
   if (flags & 1) {
@@ -1648,6 +1654,7 @@ async function handle(req) {
           const pkt = await ch.readExactly(len);
           const r = new Reader(pkt);
           const typ = r.u8();
+          if (process.env.SSH_SFTP_DEBUG) console.error("sftp typ", typ);
           if (typ === 1) {
             await sendPkt(build(2, [u32buf(3)]));
             continue;
@@ -1657,7 +1664,8 @@ async function handle(req) {
             if (typ === 3) { // OPEN
               const path = r.string().toString("utf8");
               const flags = r.u32();
-              const full = root + "/" + path.replace(/^\/+/, "");
+              const full = path.startsWith(root + "/") ? path
+                : root + "/" + path.replace(/^\/+/, "");
               const mode = (flags & 0x2) ? "w+" : "r";
               const fd = fs.openSync(full, mode);
               const h = String(nextHandle++);
@@ -1683,12 +1691,22 @@ async function handle(req) {
               fs.writeSync(handles.get(h), data, 0, data.length,
                            hi * 4294967296 + lo);
               await sendPkt(statusPkt(id, 0));
-            } else if (typ === 16 || typ === 7) { // STAT / LSTAT
+            } else if (typ === 16 || typ === 7 || typ === 17) { // STAT / LSTAT
               const path = r.string().toString("utf8");
-              const full = root + "/" + path.replace(/^\/+/, "");
+              if (typ === 16 && path === ".") {
+                // OpenSSH REALPATH shares opcode 16 with STAT;
+                // answer NAME for the "." probe its client sends
+                await sendPkt(build(104, [u32buf(id), u32buf(1),
+                  strBuf(root), strBuf(root), u32buf(0)]));
+                continue;
+              }
+              const full = path.startsWith(root + "/") ? path
+                : root + "/" + path.replace(/^\/+/, "");
               const st = fs.statSync(full);
               const perm = st.isDirectory() ? 0o040755 : 0o100644;
-              await sendPkt(build(104, [u32buf(id), u32buf(1 | 4),
+              const attrsTyp =
+                ss.sess.peerVersion.includes("OpenSSH") ? 105 : 104;
+              await sendPkt(build(attrsTyp, [u32buf(id), u32buf(1 | 4),
                 ...u64Parts(st.size), u32buf(perm)]));
             } else {
               await sendPkt(statusPkt(id, 8));

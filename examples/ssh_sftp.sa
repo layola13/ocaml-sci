@@ -1,0 +1,95 @@
+// ssh sftp family vs examples/ssh_echo_server.mjs sftp port
+// 18445 (unit 43b), rooted at /tmp/sa-ssh43-root.
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_std_ssh_buffer_data(h: u64) -> ptr
+@extern sa_std_ssh_buffer_len(h: u64) -> u64
+@extern sa_std_ssh_buffer_free(h: u64) -> i32
+@extern sa_std_ssh_client_connect(&host: ptr, len: u64, port: u32, &out: ptr) -> i32
+@extern sa_std_ssh_auth_password(h: u64, &user: ptr, ulen: u64, &pass: ptr, plen: u64) -> i32
+@extern sa_std_ssh_sftp_read(h: u64, &path: ptr, plen: u64, &out: ptr) -> i32
+@extern sa_std_ssh_sftp_write(h: u64, &path: ptr, plen: u64, &data: ptr, dlen: u64) -> i32
+@extern sa_std_ssh_sftp_stat(h: u64, &path: ptr, plen: u64, &out_size: ptr, &out_is_dir: ptr) -> i32
+@extern sa_std_ssh_session_close(h: u64) -> i32
+@const LOOP = utf8:"127.0.0.1"
+@const ALICE = utf8:"alice"
+@const HUNTER = utf8:"hunter2"
+@const FILE = utf8:"hello.txt"
+@const DATA = utf8:"hello-sftp!"
+@const MISS = utf8:"nope.txt"
+@const DOT = utf8:"sub"
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_ENTRY:
+    cnt = 0
+    slot = alloc 8
+    slot2 = alloc 8
+    r = call @sa_std_ssh_client_connect(&LOOP, 9, 18445, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    h = load slot+0 as u64
+    r = call @sa_std_ssh_auth_password(h, &ALICE, 5, &HUNTER, 7)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_std_ssh_sftp_write(h, &FILE, 9, &DATA, 11)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_std_ssh_sftp_stat(h, &FILE, 9, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    v = load slot+0 as u64
+    c = call @chk(v, 11)
+    cnt = add cnt, c
+    v = load slot2+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    r = call @sa_std_ssh_sftp_read(h, &FILE, 9, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    bh = load slot+0 as u64
+    bl = call @sa_std_ssh_buffer_len(bh)
+    c = call @chk(bl, 11)
+    cnt = add cnt, c
+    bp = call @sa_std_ssh_buffer_data(bh)
+    b0 = load bp+6 as u8
+    c = call @chk(b0, 115)
+    cnt = add cnt, c
+    r = call @sa_std_ssh_buffer_free(bh)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_std_ssh_sftp_stat(h, &MISS, 8, &slot, &slot2)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    r = call @sa_std_ssh_sftp_read(h, &MISS, 8, &slot)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    r = call @sa_std_ssh_sftp_stat(h, &DOT, 3, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    v = load slot2+0 as u32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    r = call @sa_std_ssh_sftp_stat(999999, &FILE, 9, &slot, &slot2)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    r = call @sa_std_ssh_session_close(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    done = eq cnt, 16
+    br done -> L_OK, L_ERR
+L_OK:
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
