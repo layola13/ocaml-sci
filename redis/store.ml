@@ -3,12 +3,15 @@ let hashes:(string,(string,string)Hashtbl.t)Hashtbl.t=Hashtbl.create 64
 let lists:(string,string list ref)Hashtbl.t=Hashtbl.create 64
 let sets:(string,(string,unit)Hashtbl.t)Hashtbl.t=Hashtbl.create 64
 let zsets:(string,(string,float)Hashtbl.t)Hashtbl.t=Hashtbl.create 64
+(* HyperLogLog: exact member set backing (counts are exact, not estimated);
+   kept apart from sets so TYPE reports "string" and PF/SADD cross-use is WRONGTYPE. *)
+let hlls:(string,(string,unit)Hashtbl.t)Hashtbl.t=Hashtbl.create 64
 let expiry:(string,float)Hashtbl.t=Hashtbl.create 64
 let tbl : (string,string) Hashtbl.t = Hashtbl.create 1024
-let expired k = match Hashtbl.find_opt expiry k with Some t when t <= Unix.gettimeofday() -> Hashtbl.remove tbl k; Hashtbl.remove hashes k; Hashtbl.remove lists k; Hashtbl.remove sets k; Hashtbl.remove zsets k; Hashtbl.remove expiry k; true | _ -> false
+let expired k = match Hashtbl.find_opt expiry k with Some t when t <= Unix.gettimeofday() -> Hashtbl.remove tbl k; Hashtbl.remove hashes k; Hashtbl.remove lists k; Hashtbl.remove sets k; Hashtbl.remove zsets k; Hashtbl.remove hlls k; Hashtbl.remove expiry k; true | _ -> false
 let wrong="WRONGTYPE Operation against a key holding the wrong kind of value"
-let exists k = Hashtbl.mem tbl k || Hashtbl.mem hashes k || Hashtbl.mem lists k || Hashtbl.mem sets k || Hashtbl.mem zsets k
-let remove_all k = Hashtbl.remove tbl k; Hashtbl.remove hashes k; Hashtbl.remove lists k; Hashtbl.remove sets k; Hashtbl.remove zsets k; Hashtbl.remove expiry k
+let exists k = Hashtbl.mem tbl k || Hashtbl.mem hashes k || Hashtbl.mem lists k || Hashtbl.mem sets k || Hashtbl.mem zsets k || Hashtbl.mem hlls k
+let remove_all k = Hashtbl.remove tbl k; Hashtbl.remove hashes k; Hashtbl.remove lists k; Hashtbl.remove sets k; Hashtbl.remove zsets k; Hashtbl.remove hlls k; Hashtbl.remove expiry k
 (* Redis GEO: members live in a zset whose score is the 52-bit geohash
    (26 bits longitude interleaved with 26 bits latitude). *)
 let geo_lat_min = -85.05112878
@@ -48,18 +51,18 @@ let exec args = (match args with _::k::_ -> ignore (expired k) | _ -> ()); match
  | "PING"::_, _ -> Resp.Simple "PONG"
  | "ECHO"::_, _::v::_ -> Resp.Bulk (Some v)
  | "SET"::_, _::k::v::_ -> remove_all k; Hashtbl.replace tbl k v; Resp.Simple "OK"
- | "GET"::_, _::k::_ -> if Hashtbl.mem hashes k||Hashtbl.mem lists k||Hashtbl.mem sets k||Hashtbl.mem zsets k then Resp.Error wrong else Resp.Bulk (Hashtbl.find_opt tbl k)
+ | "GET"::_, _::k::_ -> if Hashtbl.mem hashes k||Hashtbl.mem lists k||Hashtbl.mem sets k||Hashtbl.mem zsets k||Hashtbl.mem hlls k then Resp.Error wrong else Resp.Bulk (Hashtbl.find_opt tbl k)
  | "DEL"::_, _::ks -> Resp.Int (Int64.of_int (List.fold_left (fun a k -> ignore (expired k); if exists k then (remove_all k; a+1) else a) 0 ks))
  | "EXISTS"::_, _::ks -> Resp.Int (Int64.of_int (List.fold_left (fun a k -> ignore (expired k); if exists k then a+1 else a) 0 ks))
  | "INCR"::_, _::k::_ ->
    (match Hashtbl.find_opt tbl k with Some v when (try ignore (Int64.of_string v); false with _->true) -> Resp.Error "ERR value is not an integer or out of range" | _ -> let cur=match Hashtbl.find_opt tbl k with None->0L|Some v->Int64.of_string v in let nv=Int64.add cur 1L in Hashtbl.replace tbl k (Int64.to_string nv); Resp.Int nv)
- | "TYPE"::_, _::k::_ -> Resp.Simple (if Hashtbl.mem tbl k then "string" else if Hashtbl.mem hashes k then "hash" else if Hashtbl.mem lists k then "list" else if Hashtbl.mem sets k then "set" else if Hashtbl.mem zsets k then "zset" else "none")
+ | "TYPE"::_, _::k::_ -> Resp.Simple (if Hashtbl.mem tbl k || Hashtbl.mem hlls k then "string" else if Hashtbl.mem hashes k then "hash" else if Hashtbl.mem lists k then "list" else if Hashtbl.mem sets k then "set" else if Hashtbl.mem zsets k then "zset" else "none")
  | "HSET"::_, _::k::f::v::_ -> let h=match Hashtbl.find_opt hashes k with Some h->h|None->let h=Hashtbl.create 16 in Hashtbl.replace hashes k h;h in let isnew=not(Hashtbl.mem h f) in Hashtbl.replace h f v; Resp.Int (if isnew then 1L else 0L)
  | "HGET"::_, _::k::f::_ -> Resp.Bulk (match Hashtbl.find_opt hashes k with Some h->Hashtbl.find_opt h f|None->None)
  | "LPUSH"::_, _::k::vs -> let r=match Hashtbl.find_opt lists k with Some r->r|None->let r=ref[] in Hashtbl.replace lists k r;r in r:=List.rev vs @ !r; Resp.Int (Int64.of_int (List.length !r))
  | "RPUSH"::_, _::k::vs -> let r=match Hashtbl.find_opt lists k with Some r->r|None->let r=ref[] in Hashtbl.replace lists k r;r in r:=!r@vs; Resp.Int (Int64.of_int (List.length !r))
  | "LLEN"::_, _::k::_ -> Resp.Int (Int64.of_int (match Hashtbl.find_opt lists k with Some r->List.length !r|None->0))
- | "SADD"::_, _::k::vs -> let h=match Hashtbl.find_opt sets k with Some h->h|None->let h=Hashtbl.create 16 in Hashtbl.replace sets k h;h in Resp.Int (Int64.of_int (List.fold_left (fun a v->if Hashtbl.mem h v then a else (Hashtbl.replace h v ();a+1)) 0 vs))
+ | "SADD"::_, _::k::vs -> if exists k && not (Hashtbl.mem sets k) then Resp.Error wrong else let h=match Hashtbl.find_opt sets k with Some h->h|None->let h=Hashtbl.create 16 in Hashtbl.replace sets k h;h in Resp.Int (Int64.of_int (List.fold_left (fun a v->if Hashtbl.mem h v then a else (Hashtbl.replace h v ();a+1)) 0 vs))
  | "SISMEMBER"::_, _::k::v::_ -> Resp.Int (match Hashtbl.find_opt sets k with Some h->if Hashtbl.mem h v then 1L else 0L|None->0L)
  | "SMISMEMBER"::_, _::k::vs ->
    if vs=[] then Resp.Error "ERR wrong number of arguments for 'smismember' command"
@@ -163,7 +166,7 @@ let exec args = (match args with _::k::_ -> ignore (expired k) | _ -> ()); match
  | "RPOP"::_, _::k::_ -> Resp.Bulk (match Hashtbl.find_opt lists k with Some r->(match List.rev !r with x::xs->r:=List.rev xs; if xs=[] then remove_all k; Some x|[]->remove_all k;None)|None->None)
  | "SREM"::_, _::k::vs -> Resp.Int (Int64.of_int (match Hashtbl.find_opt sets k with Some h->let n=List.fold_left (fun a v->if Hashtbl.mem h v then (Hashtbl.remove h v;a+1) else a) 0 vs in if Hashtbl.length h=0 then remove_all k; n|None->0))
  | "KEYS"::_, _::pat::_ -> let all=Hashtbl.fold (fun k _ a->k::a) tbl (Hashtbl.fold (fun k _ a->k::a) hashes []) in Resp.Array (Some (List.map (fun k->Resp.Bulk (Some k)) (if pat="*" then all else List.filter (fun k->k=pat) all)))
- | "DBSIZE"::_, _ -> Resp.Int (Int64.of_int (Hashtbl.length tbl+Hashtbl.length hashes+Hashtbl.length lists+Hashtbl.length sets+Hashtbl.length zsets))
+ | "DBSIZE"::_, _ -> Resp.Int (Int64.of_int (Hashtbl.length tbl+Hashtbl.length hashes+Hashtbl.length lists+Hashtbl.length sets+Hashtbl.length zsets+Hashtbl.length hlls))
  | "MSET"::_, _::kvs -> let rec go=function k::v::r->Hashtbl.replace tbl k v;go r|_->() in go kvs; Resp.Simple "OK"
  | "MGET"::_, _::ks -> Resp.Array (Some (List.map (fun k->Resp.Bulk (Hashtbl.find_opt tbl k)) ks))
  | "APPEND"::_, _::k::v::_ -> let nv=(match Hashtbl.find_opt tbl k with Some o->o|None->"")^v in Hashtbl.replace tbl k nv; Resp.Int (Int64.of_int (String.length nv))
@@ -318,9 +321,9 @@ let exec args = (match args with _::k::_ -> ignore (expired k) | _ -> ()); match
  | "TIME"::_, _ -> let t=Unix.gettimeofday() in let sec=Int64.of_float t in let usec=Int64.of_float ((t -. Int64.to_float sec) *. 1_000_000.) in Resp.Array (Some [Resp.Bulk (Some (Int64.to_string sec)); Resp.Bulk (Some (Int64.to_string usec))])
  | "RANDOMKEY"::_, _ ->
    let collect tbl a = Hashtbl.fold (fun k _ a -> k::a) tbl a in
-   let all = collect tbl (collect hashes (collect lists (collect sets (collect zsets [])))) in
+   let all = collect tbl (collect hashes (collect lists (collect sets (collect zsets (collect hlls []))))) in
    (match all with [] -> Resp.Bulk None | _ -> Resp.Bulk (Some (List.nth all (Random.int (List.length all)))))
- | ("FLUSHDB"|"FLUSHALL")::_, _::rest -> (match List.map String.uppercase_ascii rest with []|["ASYNC"]|["SYNC"]->Hashtbl.clear tbl; Hashtbl.clear hashes; Hashtbl.clear lists; Hashtbl.clear sets; Hashtbl.clear zsets; Hashtbl.clear expiry; Resp.Simple "OK" | _->Resp.Error ("ERR syntax error"))
+ | ("FLUSHDB"|"FLUSHALL")::_, _::rest -> (match List.map String.uppercase_ascii rest with []|["ASYNC"]|["SYNC"]->Hashtbl.clear tbl; Hashtbl.clear hashes; Hashtbl.clear lists; Hashtbl.clear sets; Hashtbl.clear zsets; Hashtbl.clear hlls; Hashtbl.clear expiry; Resp.Simple "OK" | _->Resp.Error ("ERR syntax error"))
  | "UNLINK"::_, _::ks -> Resp.Int (Int64.of_int (List.fold_left (fun a k->if Hashtbl.mem tbl k then (Hashtbl.remove tbl k;a+1) else a) 0 ks))
  | "TOUCH"::_, _::ks -> Resp.Int (Int64.of_int (List.fold_left (fun a k->if Hashtbl.mem tbl k then a+1 else a) 0 ks))
  | "DUMP"::_, _::k::_ -> Resp.Bulk (Hashtbl.find_opt tbl k)
@@ -770,7 +773,27 @@ let exec args = (match args with _::k::_ -> ignore (expired k) | _ -> ()); match
         Resp.Array (Some results))
  | (("BITFIELD"|"BITFIELD_RO") as cmd)::_, _ ->
    Resp.Error ("ERR wrong number of arguments for '" ^ String.lowercase_ascii cmd ^ "' command")
- | "PFADD"::_, _::k::ms -> Resp.Int (let h=match Hashtbl.find_opt sets k with Some h->h|None->let h=Hashtbl.create 16 in Hashtbl.add sets k h;h in let before=Hashtbl.length h in List.iter (fun m->Hashtbl.replace h m ()) ms; if Hashtbl.length h>before then 1L else 0L)
- | "PFCOUNT"::_, _::k::_ -> Resp.Int (Int64.of_int (match Hashtbl.find_opt sets k with Some h->Hashtbl.length h|None->0))
+ | "PFADD"::_, _::k::ms ->
+   if exists k && not (Hashtbl.mem hlls k) then Resp.Error wrong
+   else (let (h, created) = match Hashtbl.find_opt hlls k with Some h -> (h, false) | None -> let h = Hashtbl.create 16 in Hashtbl.add hlls k h; (h, true) in
+     let before = Hashtbl.length h in
+     List.iter (fun m -> Hashtbl.replace h m ()) ms;
+     Resp.Int (if created || Hashtbl.length h > before then 1L else 0L))
+ | "PFADD"::_, _ -> Resp.Error "ERR wrong number of arguments for 'pfadd' command"
+ | "PFCOUNT"::_, _::ks when ks <> [] ->
+   List.iter (fun k -> ignore (expired k)) ks;
+   if List.exists (fun k -> exists k && not (Hashtbl.mem hlls k)) ks then Resp.Error wrong
+   else (let u = Hashtbl.create 64 in
+     List.iter (fun k -> match Hashtbl.find_opt hlls k with Some h -> Hashtbl.iter (fun m () -> Hashtbl.replace u m ()) h | None -> ()) ks;
+     Resp.Int (Int64.of_int (Hashtbl.length u)))
+ | "PFCOUNT"::_, _ -> Resp.Error "ERR wrong number of arguments for 'pfcount' command"
+ | "PFMERGE"::_, _::dest::srcs ->
+   List.iter (fun k -> ignore (expired k)) srcs;
+   if List.exists (fun k -> exists k && not (Hashtbl.mem hlls k)) (dest::srcs) then Resp.Error wrong
+   else (let u = Hashtbl.create 64 in
+     List.iter (fun k -> match Hashtbl.find_opt hlls k with Some h -> Hashtbl.iter (fun m () -> Hashtbl.replace u m ()) h | None -> ()) (dest::srcs);
+     Hashtbl.replace hlls dest u;
+     Resp.Simple "OK")
+ | "PFMERGE"::_, _ -> Resp.Error "ERR wrong number of arguments for 'pfmerge' command"
  | cmd::_, _ -> Resp.Error ("ERR unknown command '"^String.lowercase_ascii cmd^"'")
  | [], _ -> Resp.Error "ERR empty command"
