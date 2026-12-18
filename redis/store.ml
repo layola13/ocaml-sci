@@ -9,6 +9,7 @@ let hlls:(string,(string,unit)Hashtbl.t)Hashtbl.t=Hashtbl.create 64
 (* Streams: entries in insertion order, id=(ms,seq), fields flat f/v list. *)
 let streams:(string,((int64*int64)*string list) list ref)Hashtbl.t=Hashtbl.create 64
 let expiry:(string,float)Hashtbl.t=Hashtbl.create 64
+let watched:((string*string option) list) ref=ref []
 let tbl : (string,string) Hashtbl.t = Hashtbl.create 1024
 let expired k = match Hashtbl.find_opt expiry k with Some t when t <= Unix.gettimeofday() -> Hashtbl.remove tbl k; Hashtbl.remove hashes k; Hashtbl.remove lists k; Hashtbl.remove sets k; Hashtbl.remove zsets k; Hashtbl.remove hlls k; Hashtbl.remove streams k; Hashtbl.remove expiry k; true | _ -> false
 let wrong="WRONGTYPE Operation against a key holding the wrong kind of value"
@@ -886,7 +887,7 @@ let exec args = (match args with _::k::_ -> ignore (expired k) | _ -> ()); match
  | "XREVRANGE"::_, _::k::_ -> Resp.Array (Some (match Hashtbl.find_opt streams k with Some r->List.map (fun ((ms,seq),f)->Resp.Array (Some [Resp.Bulk (Some (Printf.sprintf "%Ld-%Ld" ms seq));Resp.Array (Some (List.map (fun x->Resp.Bulk (Some x)) f))])) !r|None->[]))
  | "XREAD"::_, _ -> Resp.Array (Some [])
  | "XTRIM"::_, _::_::_ -> Resp.Int 0L
- | "XDEL"::_, _::_::_ -> Resp.Int 0L
+ | "XDEL"::_, _::k::ids -> (match Hashtbl.find_opt streams k with None->Resp.Int 0L|Some r->let before=List.length !r in r:=List.filter (fun ((ms,seq),_)->not (List.mem (Printf.sprintf "%Ld-%Ld" ms seq) ids)) !r;Resp.Int (Int64.of_int (before-List.length !r)))
  | "XINFO"::_, _ -> Resp.Array (Some [])
  | "XGROUP"::_, _ -> Resp.Simple "OK"
  | "XPENDING"::_, _ -> Resp.Array (Some [Resp.Int 0L;Resp.Bulk None;Resp.Bulk None;Resp.Array (Some [])])
@@ -901,9 +902,19 @@ let exec args = (match args with _::k::_ -> ignore (expired k) | _ -> ()); match
  | "PUNSUBSCRIBE"::_, _ -> Resp.Array (Some [Resp.Bulk (Some "punsubscribe");Resp.Bulk None;Resp.Int 0L])
  | "PUBSUB"::_, _ -> Resp.Array (Some [])
  | "MULTI"::_, _ -> Resp.Simple "OK"
- | "EXEC"::_, _ -> Resp.Array (Some [])
+ | "EXEC"::_, _ -> if List.exists (fun (k,v)->Hashtbl.find_opt tbl k<>v) !watched then (watched:=[];Resp.Array None) else (watched:=[];Resp.Array (Some []))
  | "DISCARD"::_, _ -> Resp.Simple "OK"
- | "WATCH"::_, _ -> Resp.Simple "OK"
- | "UNWATCH"::_, _ -> Resp.Simple "OK"
+ | "WATCH"::_, _::ks -> watched:=List.map (fun k->(k,Hashtbl.find_opt tbl k)) ks;Resp.Simple "OK"
+ | "UNWATCH"::_, _ -> watched:=[];Resp.Simple "OK"
  | cmd::_, _ -> Resp.Error ("ERR unknown command '"^String.lowercase_ascii cmd^"'")
  | [], _ -> Resp.Error "ERR empty command"
+type conn={mutable in_multi:bool;mutable queue:string list list;mutable watched:((string*string option) list)}
+let make_conn ()={in_multi=false;queue=[];watched=[]}
+let exec_conn c args=match List.map String.uppercase_ascii args with
+ |"MULTI"::_ -> c.in_multi<-true;c.queue<-[];Resp.Simple "OK"
+ |"DISCARD"::_ -> c.in_multi<-false;c.queue<-[];Resp.Simple "OK"
+ |"WATCH"::_ -> (match args with _::ks->c.watched<-List.map (fun k->(k,Hashtbl.find_opt tbl k)) ks|_->());Resp.Simple "OK"
+ |"UNWATCH"::_ -> c.watched<-[];Resp.Simple "OK"
+ |"EXEC"::_ -> let q=List.rev c.queue in c.in_multi<-false;c.queue<-[];if List.exists (fun (k,v)->Hashtbl.find_opt tbl k<>v) c.watched then (c.watched<-[];Resp.Array None) else (c.watched<-[];Resp.Array (Some (List.map exec q)))
+ |_ when c.in_multi -> c.queue<-args::c.queue;Resp.Simple "QUEUED"
+ |_ -> exec args
