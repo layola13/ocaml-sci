@@ -235,6 +235,22 @@ let test_parser () =
   expect_ok "repeat normal"
     ("@const R = repeat:3 of 'A'\n\
       @main() -> i32:\nL_ENTRY:\n    return 0\n");
+  (* repeat count cap (residual overview item 3): count above
+     the 1 GiB registry shape diverged by resource -- interp
+     really allocated, build-c const_bytes expansion OOM,
+     asm .fill one line. Parse-time cap, all ends loud;
+     boundary count itself stays legal. *)
+  expect_trap "forbidden repeat count over cap"
+    ("@const R = repeat:1073741825 of 'A'\n\
+      @main() -> i32:\nL_ENTRY:\n    return 0\n")
+    Trap.Forbidden_syntax;
+  expect_trap "forbidden repeat count huge"
+    ("@const R = repeat:2147483648 of 'A'\n\
+      @main() -> i32:\nL_ENTRY:\n    return 0\n")
+    Trap.Forbidden_syntax;
+  expect_ok "repeat count at cap"
+    ("@const R = repeat:1073741824 of 'A'\n\
+      @main() -> i32:\nL_ENTRY:\n    return 0\n");
   (* macro with %param-constructed export name (DYN_CALL shape) *)
   expect_ok "macro param-constructed export"
     ("[MACRO] GETV %out, %obj\n\
