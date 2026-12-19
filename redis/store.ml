@@ -215,19 +215,31 @@ let bytes_to_human n =
   else if n < 1024 * 1024 * 1024 then
     Printf.sprintf "%.2fM" (float_of_int n /. 1048576.)
   else Printf.sprintf "%.2fG" (float_of_int n /. 1073741824.)
-let memory_doctor () =
+(* Sum of MEMORY USAGE over every live key (expired keys purged),
+   with the live-key count, the count carrying a TTL, and the
+   biggest key.  Shared by MEMORY DOCTOR and MEMORY STATS so both
+   report the same dataset. *)
+let memory_dataset () =
   let seen = Hashtbl.create 64 in
   let collect tbl =
     Hashtbl.iter (fun k _ -> Hashtbl.replace seen k ()) tbl in
   collect tbl; collect hashes; collect lists; collect sets;
   collect zsets; collect hlls; collect streams;
-  let total = ref 0 and biggest_key = ref "" and biggest = ref 0 in
+  let total = ref 0 and keys = ref 0 and expires = ref 0 in
+  let biggest_key = ref "" and biggest = ref 0 in
   Hashtbl.iter (fun k () ->
     if not (expired k) then begin
       let u = memory_usage k 0 in
       total := !total + u;
+      incr keys;
+      if Hashtbl.mem expiry k then incr expires;
       if u > !biggest then (biggest := u; biggest_key := k)
     end) seen;
+  (!total, !keys, !expires, !biggest_key, !biggest)
+let memory_doctor () =
+  let (total_v, _, _, biggest_key_v, biggest_v) = memory_dataset () in
+  let total = ref total_v and biggest_key = ref biggest_key_v in
+  let biggest = ref biggest_v in
   if !total > !memory_peak then memory_peak := !total;
   let warnings = ref [] in
   if !biggest >= 1024 * 1024 && !biggest * 2 > !total then
@@ -640,6 +652,75 @@ let server_start=Unix.gettimeofday()
 let argv_mem_of args = List.fold_left (fun a x -> a + String.length x) 0 args
 let multi_mem_of queue = List.fold_left (fun a cmd -> a + argv_mem_of cmd) 0 queue
 let omem_of queue = List.fold_left (fun a v -> a + String.length (Resp.encode v)) 0 queue
+(* MEMORY STATS, derived from the same accounting as MEMORY USAGE /
+   DOCTOR: dataset.bytes is the summed per-key usage, the hashtable
+   overheads are the bucket arrays (smallest power-of-two capacity
+   holding the entries, minimum 4, 8 bytes per bucket; the expires
+   table only exists while some key carries a TTL, and db.0 is only
+   reported for a non-empty db, as in Redis), clients.normal is the
+   current command's argv bytes plus RESP bytes queued for clients,
+   and overhead.total / total.allocated / keys.bytes-per-key /
+   dataset.percentage / peak.percentage follow Redis's definitions.
+   There is no replication backlog, replica, AOF buffer or Lua
+   engine, so those lines are true 0s; startup.allocated is not
+   separately accounted in this model (0).  No separate allocator
+   is tracked, so allocator.* mirrors total.allocated and the
+   fragmentation / RSS ratios are 1.00 with 0 excess bytes.  Peak
+   is the shared monotonic peak (see MEMORY DOCTOR), raised to
+   total.allocated when this call observes a new maximum. *)
+let memory_stats () =
+  let (dataset, keys, expires, _, _) = memory_dataset () in
+  let buckets n =
+    if n <= 0 then 0
+    else
+      let rec cap c = if c >= n then c else cap (c * 2) in
+      cap 4 * 8 in
+  let main_oh = buckets keys and expires_oh = buckets expires in
+  let clients_normal =
+    !global_argv_mem
+    + Hashtbl.fold (fun _ c a -> a + omem_of c.pc_queue) pubsub_clients 0 in
+  let overhead = main_oh + expires_oh + clients_normal in
+  let total = dataset + overhead in
+  if total > !memory_peak then memory_peak := total;
+  let peak = !memory_peak in
+  let pct num den =
+    if den <= 0 then "0.00%"
+    else Printf.sprintf "%.2f%%"
+           (float_of_int num *. 100. /. float_of_int den) in
+  let bulk name = Resp.Bulk (Some name) in
+  let int name v = [bulk name; Resp.Int (Int64.of_int v)] in
+  let str name v = [bulk name; Resp.Bulk (Some v)] in
+  Resp.Array (Some (List.concat [
+    int "peak.allocated" peak;
+    int "total.allocated" total;
+    int "startup.allocated" 0;
+    int "replication.backlog" 0;
+    int "clients.slaves" 0;
+    int "clients.normal" clients_normal;
+    int "aof.buffer" 0;
+    int "lua.caches" 0;
+    (if keys = 0 then []
+     else [bulk "db.0";
+           Resp.Array (Some (List.concat [
+             int "overhead.hashtable.main" main_oh;
+             int "overhead.hashtable.expires" expires_oh ]))]);
+    int "overhead.total" overhead;
+    int "keys.count" keys;
+    int "keys.bytes-per-key" (if keys = 0 then 0 else dataset / keys);
+    int "dataset.bytes" dataset;
+    str "dataset.percentage" (pct dataset total);
+    str "peak.percentage" (pct total peak);
+    int "allocator.allocated" total;
+    int "allocator.active" total;
+    int "allocator.resident" total;
+    str "allocator-fragmentation.ratio" "1.00";
+    int "allocator-fragmentation.bytes" 0;
+    str "allocator-rss.ratio" "1.00";
+    int "allocator-rss.bytes" 0;
+    str "rss-overhead.ratio" "1.00";
+    int "rss-overhead.bytes" 0;
+    str "fragmentation" "1.00";
+    int "fragmentation.bytes" 0 ]))
 let client_info_string ~flags ~id ~addr ~laddr ~fd ~name ~age ~idle ~sub ~psub ~multi ~watch ~lib_name ~lib_ver ~db ~resp ~user ~redir ~cmd ~argv_mem ~multi_mem ~omem ~oll =
   Printf.sprintf
     "id=%d addr=%s laddr=%s fd=%d name=%s age=%d idle=%d flags=%s db=%d sub=%d psub=%d ssub=0 multi=%d qbuf=0 qbuf-free=0 argv-mem=%d multi-mem=%d rbs=65536 rbp=0 obl=0 oll=%d omem=%d tot-mem=%d events=r cmd=%s user=%s redir=%d resp=%d watch=%d client-id=%d lib-name=%s lib-ver=%s"
@@ -1461,7 +1542,7 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
       if expired k || not (exists k) then Resp.Bulk None
       else Resp.Int (Int64.of_int (memory_usage k samples)))
  | "MEMORY"::"DOCTOR"::_, [_;_] -> Resp.Simple (memory_doctor ())
- | "MEMORY"::"STATS"::_, [_;_] -> Resp.Array (Some [Resp.Bulk (Some "peak.allocated");Resp.Int 0L;Resp.Bulk (Some "total.allocated");Resp.Int 0L;Resp.Bulk (Some "startup.allocated");Resp.Int 0L;Resp.Bulk (Some "replication.backlog");Resp.Int 0L;Resp.Bulk (Some "clients.slaves");Resp.Int 0L;Resp.Bulk (Some "clients.normal");Resp.Int 1L;Resp.Bulk (Some "aof.buffer");Resp.Int 0L;Resp.Bulk (Some "lua.caches");Resp.Int 0L;Resp.Bulk (Some "db.0");Resp.Array (Some [Resp.Bulk (Some "overhead.hashtable.main");Resp.Int 0L;Resp.Bulk (Some "overhead.hashtable.expires");Resp.Int 0L])])
+ | "MEMORY"::"STATS"::_, [_;_] -> memory_stats ()
  | "MEMORY"::_, _ -> Resp.Error "ERR syntax error"
  | "SLOWLOG"::_, _ -> Resp.Array (Some [])
  | "CONFIG"::"GET"::_, _::_::pat::[] ->

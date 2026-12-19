@@ -1657,4 +1657,89 @@ check "memory-doctor-strong" (
   && (match Store.exec ["memory"; "doctor"] with Resp.Simple _ -> true | _ -> false)
   && (match Store.exec ["MEMORY"; "DOCTOR"; "extra"] with Resp.Error _ -> true | _ -> false)
   && (match Store.exec ["MEMORY"; "DOCTOR"; "x"; "y"] with Resp.Error _ -> true | _ -> false));
-check "memory-stats-real" (match Store.exec ["MEMORY";"STATS"] with Resp.Array (Some l)->List.length l>5|_->false);print_endline "redis tests OK"
+check "memory-stats-strong" (
+  let stats () =
+    match Store.exec ["MEMORY"; "STATS"] with
+    | Resp.Array (Some xs) ->
+      let rec pairs acc = function
+        | Resp.Bulk (Some k) :: v :: rest -> pairs ((k, v) :: acc) rest
+        | [] -> acc
+        | _ -> acc in
+      pairs [] xs
+    | _ -> [] in
+  let get_int st k = match List.assoc_opt k st with
+    | Some (Resp.Int n) -> Int64.to_int n | _ -> -1 in
+  let get_str st k = match List.assoc_opt k st with
+    | Some (Resp.Bulk (Some v)) -> v | _ -> "" in
+  let usage k = match Store.exec ["MEMORY"; "USAGE"; k; "SAMPLES"; "0"] with
+    | Resp.Int n -> Int64.to_int n | _ -> -1 in
+  let pct st k =
+    let v = get_str st k in
+    if v = "" || v.[String.length v - 1] <> '%' then -1.
+    else float_of_string (String.sub v 0 (String.length v - 1)) in
+  ignore (Store.exec ["FLUSHALL"]);
+  let empty = stats () in
+  ignore (Store.exec ["SET"; "ms-big"; String.make 200000 'x']);
+  ignore (Store.exec ["SET"; "ms-small"; "v"]);
+  ignore (Store.exec ["PEXPIRE"; "ms-small"; "100000"]);
+  let full = stats () in
+  let dataset = get_int full "dataset.bytes" in
+  let db0 = match List.assoc_opt "db.0" full with
+    | Some (Resp.Array (Some [Resp.Bulk (Some "overhead.hashtable.main");
+                                Resp.Int main_oh;
+                                Resp.Bulk (Some "overhead.hashtable.expires");
+                                Resp.Int expires_oh])) ->
+      (Int64.to_int main_oh, Int64.to_int expires_oh)
+    | _ -> (-1, -1) in
+  let usage_big = usage "ms-big" and usage_small = usage "ms-small" in
+  ignore (Store.exec ["DEL"; "ms-big"]);
+  let after = stats () in
+  (* empty db: no db.0, zero dataset/keys, total is pure overhead *)
+  get_int empty "keys.count" = 0
+  && get_int empty "dataset.bytes" = 0
+  && get_int empty "keys.bytes-per-key" = 0
+  && List.assoc_opt "db.0" empty = None
+  && get_int empty "total.allocated" = get_int empty "overhead.total"
+  && get_int empty "clients.normal" >= String.length "MEMORYSTATS"
+  && get_int empty "peak.allocated" >= get_int empty "total.allocated"
+  (* dataset is exactly the summed MEMORY USAGE of the live keys *)
+  && get_int full "keys.count" = 2
+  && dataset = usage_big + usage_small
+  && dataset > 200000 && dataset < 201000
+  && get_int full "keys.bytes-per-key" = dataset / 2
+  (* hashtable overheads: bucket arrays for 2 keys / 1 expiry *)
+  && db0 = (32, 32)
+  && get_int full "overhead.total"
+     = 32 + 32 + get_int full "clients.normal"
+  && get_int full "total.allocated"
+     = dataset + get_int full "overhead.total"
+  && pct full "dataset.percentage" > 90.
+  && pct full "dataset.percentage" <= 100.
+  && get_int full "peak.allocated" >= get_int full "total.allocated"
+  && pct full "peak.percentage" > 0.
+  && pct full "peak.percentage" <= 100.
+  (* subsystems this instance does not have report true 0s *)
+  && get_int full "startup.allocated" = 0
+  && get_int full "replication.backlog" = 0
+  && get_int full "clients.slaves" = 0
+  && get_int full "aof.buffer" = 0
+  && get_int full "lua.caches" = 0
+  (* no separate allocator tracked: allocator mirrors total *)
+  && get_int full "allocator.allocated" = get_int full "total.allocated"
+  && get_int full "allocator.active" = get_int full "total.allocated"
+  && get_int full "allocator.resident" = get_int full "total.allocated"
+  && get_str full "allocator-fragmentation.ratio" = "1.00"
+  && get_int full "allocator-fragmentation.bytes" = 0
+  && get_str full "fragmentation" = "1.00"
+  && get_int full "fragmentation.bytes" = 0
+  (* deleting the big key drops total/dataset; peak is monotonic *)
+  && get_int after "keys.count" = 1
+  && get_int after "dataset.bytes" < 1000
+  && get_int after "total.allocated" < get_int full "total.allocated"
+  && get_int after "peak.allocated" >= get_int full "peak.allocated"
+  && pct after "peak.percentage" < 100.
+  (* lowercase form and arity errors *)
+  && (match Store.exec ["memory"; "stats"] with Resp.Array (Some _) -> true | _ -> false)
+  && (match Store.exec ["MEMORY"; "STATS"; "extra"] with Resp.Error _ -> true | _ -> false)
+  && (match Store.exec ["MEMORY"; "STATS"; "x"; "y"] with Resp.Error _ -> true | _ -> false));
+print_endline "redis tests OK"
