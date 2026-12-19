@@ -2265,3 +2265,17 @@ examples186 705,535B 哈希不变。普查
 1942/1942，test_wasm 76/76，缺口 0。
 契约项仍等裁决。详见
 RESULT-WASM-UNIT130.md。
+
+## unit131 自选热点
+
+定价：si classify direct 6.8、code
+whole 13.7（emit 本体）。落地：
+classify_direct 首词 (长度,首字符)
+kind 分发免 fw_eq 长链；emit_segment
+每指令 dst/use count 单算免重复
+字符串哈希。A/B 收益在噪声内披露
+（调用/哈希消除为结构性收益）。
+探针 23 例逐字同。examples186
+705,535B 哈希不变。普查 1942/1942，
+test_wasm 76/76，缺口 0。契约项仍
+等裁决。详见 RESULT-WASM-UNIT131.md。
