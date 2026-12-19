@@ -3069,6 +3069,60 @@ warnings 属末句），无 next_result
 （bind_u64 execute 类型字节、
 stmt_free 错误口径、COPY IN 数据
 面、f64 指数形）或 sci 引擎持久化。
+单元107 pg/mysql 剩余面收口
+（interp+ASM 同语料双跑）：f64 指
+数形文本双侧一致——ASM shortest
+core 重写为精确大整数长除法提取
+19 位 digits+sticky，1..17 位候选
+（精确 digits round-half-even）以
+大整数与相邻 double 中点精确比
+较判 round-trip（x87 parse 回验
+在 1e210 类极端指数误差跨界、
+随机差分 4/2093 后改精确比较，
+复测 2093+3263 随机/结构化值
+interp=ASM=Python repr）；指数形
+（exp<-4 或 >=16，d[.ddd]e±XX）
+用于 pg bind_f64、mysql binary
+float/double 解码、sa_fmt_f64_
+shortest(_into)，nan/inf/-inf 拼
+写双侧同（pg Infinity/NaN、mysql
+inf/nan 既有专用拼写不变）；定点
+形（json/toml/yaml）同 digits 全
+程定点、调用方缓冲扩至 400B，
+1e100/1e-100/5e-324 与 interp 逐
+字一致。bind_u64：execute 类型字
+节 (8,0x80) 与 i64 (8,0) 入语料
+（mock 断言类型+u64max 位模式，
+binary row unsigned bigint 回文本
+20 位、double 1.5e-7 回 1.5e-07）。
+句柄 generation：ASM 句柄改
+tag<<56|gen<<8|slot（pg conn/
+stmt、my conn/result/stmt 五类
+tag 互斥，pg stmt 不再与 sqlite
+stmt 800001 重叠），close/free/
+conn 关闭级联 bump gen（48 位），
+旧句柄在槽位复用后失效、跨类型
+句柄失效，与 interp 单调句柄同
+口径；顺带 pg txn_status/col_
+type_oid/cell is_null/cell_bool 的
+u32 out 改 64 位零扩展写（句柄
+tag 残留 slot 上半曾污染读数）。
+stmt_free/stmt_close 口径入语料：
+双 free、conn 关闭后、dead conn
+（不发包回 0）、pg Close 服务器
+错误（26000）回 0 且 sqlstate 可
+读、连接可用、exec 后清错。语
+料：pg 125->180、mysql 123->159、
+boundary 86->131（fmt shortest
+21 值双检+handle 形）。偏离明记：
+ASM 槽位界不变（pg conn4/stmt16、
+mysql conn4/stmt16/result8，interp
+无此界，超界 ASM nomem/proto 与
+interp 成功仍分叉）；句柄数值本
+身双侧不同（只保证失效语义）；
+多结果只暴露首结果集不变。下
+一步：COPY IN 数据面、槽位界
+interp 对齐或 sci 引擎持久化。
 sys 文件内在函数与 sa_std_read.
 sa_std 声明 extern 已全覆盖；剩余工作为语料回归、边界加固与性能。
 

@@ -11812,7 +11812,7 @@ while True:
         msg(c,b'S',cstr('server_version')+cstr('16.2'))
         msg(c,b'K',struct.pack('>II',123,456))
         ready(c)
-        binds=[]; npar_saved=[0]; txn=[b'I']
+        binds=[]; npar_saved=[0]; txn=[b'I']; closeerr=set()
         while True:
             k,b=readmsg(c)
             if k==b'X': break
@@ -11886,6 +11886,7 @@ while True:
                         if k2==b'S': break
                     err(c,'42601','syntax error at or near "badprep"'); txn[0]=b'E'; ready(c,b'E')
                     continue
+                if 'closeerr' in sql: closeerr.add(parts[0].decode())
                 import re; npar=len(set(re.findall(r'\$\d+',sql)))
                 msg(c,b'1')
                 # stash for describe via closure var
@@ -11915,7 +11916,10 @@ while True:
                     for v in binds: datarow(c,[v])
                     msg(c,b'C',cstr(f'SELECT {len(binds)}'))
             elif k==b'C':
-                msg(c,b'3')
+                if b[1:].rstrip(b'\0').decode() in closeerr:
+                    err(c,'26000','prepared statement does not exist')
+                else:
+                    msg(c,b'3')
             elif k==b'S':
                 ready(c,txn[0])
             elif k==b'H':
@@ -11957,6 +11961,13 @@ let pg_src_template = {|
 @const SQL_CELLS = utf8:"cells"
 @const SQL_LONGNAME = utf8:"longname"
 @const SQL_WIDE = utf8:"wide17"
+@const SQL_CLOSEERR = utf8:"closeerr $1"
+@const EXP_P0 = utf8:"1e+16"
+@const EXP_P1 = utf8:"1.5e+20"
+@const EXP_P2 = utf8:"1e-05"
+@const EXP_P3 = utf8:"-1.25e-07"
+@const EXP_P4 = utf8:"1e+300"
+@const EXP_P5 = utf8:"5e-324"
 @const TXT = utf8:"hello"
 @const OK_MSG = utf8:"ok\n"
 @const ERR_MSG = utf8:"err\n"
@@ -11999,6 +12010,38 @@ L_Y:
     return 1
 L_N:
     !c
+    return 0
+@chks(&p: ptr, &e: ptr, len: i64) -> i64:
+L_ENTRY:
+    i = 0
+    jmp L_H
+L_H:
+    done = uge i, len
+    br done -> L_Y, L_B
+L_B:
+    q = add p, i
+    a = load q+0 as u8
+    !q
+    q = add e, i
+    b = load q+0 as u8
+    !q
+    same = eq a, b
+    !a
+    !b
+    br same -> L_NX, L_N
+L_NX:
+    !same
+    !done
+    i = add i, 1
+    jmp L_H
+L_Y:
+    !done
+    !i
+    return 1
+L_N:
+    !same
+    !done
+    !i
     return 0
 @ffi_wrapper main() -> i32:
 L_ENTRY:
@@ -12563,7 +12606,234 @@ L_ENTRY:
     c = call @chk(r, 8)
     cnt = add cnt, c
     !c
-    done = eq cnt, 125
+    r = call @sa_pg_connect(&HOST, 9, PORT_PLACEHOLDER, &USER, 4, &PASS, 6, &DB, 5, 5000, 0, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h2 = load slot+0 as u64
+    r = call @sa_pg_exec(h, &SQL_SEL, 35)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_close(h)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_stmt_free(h2)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_prepare(h2, &SQL_ONE, 9, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    stmt2 = load slot+0 as u64
+    r = call @sa_pg_close(stmt2)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_bind_f64(stmt2, 1, 1e16)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_execute(h2, stmt2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_cell_copy(h2, 0, 0, &buf, 64, &slot)
+    v = load slot+0 as u64
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    !c
+    c = call @chks(&buf, &EXP_P0, 5)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_bind_f64(stmt2, 1, 1.5e20)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_execute(h2, stmt2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_cell_copy(h2, 0, 0, &buf, 64, &slot)
+    v = load slot+0 as u64
+    c = call @chk(v, 7)
+    cnt = add cnt, c
+    !c
+    c = call @chks(&buf, &EXP_P1, 7)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_bind_f64(stmt2, 1, 0.00001)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_execute(h2, stmt2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_cell_copy(h2, 0, 0, &buf, 64, &slot)
+    v = load slot+0 as u64
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    !c
+    c = call @chks(&buf, &EXP_P2, 5)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_bind_f64(stmt2, 1, -1.25e-7)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_execute(h2, stmt2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_cell_copy(h2, 0, 0, &buf, 64, &slot)
+    v = load slot+0 as u64
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    c = call @chks(&buf, &EXP_P3, 9)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_bind_f64(stmt2, 1, 1e300)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_execute(h2, stmt2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_cell_copy(h2, 0, 0, &buf, 64, &slot)
+    v = load slot+0 as u64
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    c = call @chks(&buf, &EXP_P4, 6)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_bind_f64(stmt2, 1, 5e-324)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_execute(h2, stmt2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_cell_copy(h2, 0, 0, &buf, 64, &slot)
+    v = load slot+0 as u64
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    c = call @chks(&buf, &EXP_P5, 6)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_stmt_free(stmt2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_stmt_free(stmt2)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_prepare(h2, &SQL_ONE, 9, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    stmt3 = load slot+0 as u64
+    r = call @sa_pg_bind_null(stmt2, 1)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_stmt_free(stmt2)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_stmt_param_count(stmt3, &slot)
+    v = load slot+0 as u64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_close(h2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_stmt_free(stmt3)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_exec(h2, &SQL_SEL, 35)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_connect(&HOST, 9, PORT_PLACEHOLDER, &USER, 4, &PASS, 6, &DB, 5, 5000, 0, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h3 = load slot+0 as u64
+    r = call @sa_pg_exec(h2, &SQL_SEL, 35)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_exec(h3, &SQL_SEL, 35)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_prepare(h3, &SQL_CLOSEERR, 11, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    stmt4 = load slot+0 as u64
+    r = call @sa_pg_stmt_free(stmt4)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_last_sqlstate(h3, &buf)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    b0 = load buf+0 as u8
+    c = call @chk(b0, 50)
+    cnt = add cnt, c
+    !c
+    b0 = load buf+1 as u8
+    c = call @chk(b0, 54)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_exec(h3, &SQL_SEL, 35)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_last_sqlstate(h3, &buf)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_prepare(h3, &SQL_ONE, 9, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    stmt4 = load slot+0 as u64
+    r = call @sa_pg_exec(h3, &SQL_WIDE, 6)
+    c = call @chk(r, 7)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_stmt_free(stmt4)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_stmt_free(stmt4)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_close(h3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_close(h3)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 180
     br done -> L_OK, L_BAD
 L_OK:
     !done
@@ -347300,7 +347570,33 @@ let db_boundary_src = {|
 @extern sa_mysql_result_value(result: u64, row_idx: u64, col_idx: u64, out_ptr: ptr, out_len: ptr, out_is_null: ptr) -> i32
 @extern sa_mysql_affected_rows(result: u64) -> u64
 @extern sa_mysql_last_insert_id(result: u64) -> u64
+@const EXP_F0 = utf8:"0.1"
+@const EXP_F1 = utf8:"1e+16"
+@const EXP_F2 = utf8:"1.5e+20"
+@const EXP_F3 = utf8:"1e-05"
+@const EXP_F4 = utf8:"-1.25e-07"
+@const EXP_F5 = utf8:"1e+300"
+@const EXP_F6 = utf8:"5e-324"
+@const EXP_F7 = utf8:"1.7976931348623157e+308"
+@const EXP_F8 = utf8:"2.2250738585072014e-308"
+@const EXP_F9 = utf8:"0.0"
+@const EXP_F10 = utf8:"-0.0"
+@const EXP_F11 = utf8:"100.0"
+@const EXP_F12 = utf8:"0.0001"
+@const EXP_F13 = utf8:"9999999999999998.0"
+@const EXP_F14 = utf8:"123456789.12345679"
+@const EXP_F15 = utf8:"0.30000000000000004"
+@const EXP_F16 = utf8:"1000000000000000.0"
+@const EXP_F17 = utf8:"1.2345678901234568e+17"
+@const EXP_F18 = utf8:"inf"
+@const EXP_F19 = utf8:"-inf"
+@const EXP_F20 = utf8:"nan"
 @extern sa_mysql_result_warnings(result: u64) -> u32
+@extern sa_fmt_f64_shortest_into(value: f64, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_fmt_f64_shortest(value: f64) -> u64
+@extern sa_fmt_buffer_data(handle: u64) -> ptr
+@extern sa_fmt_buffer_len(handle: u64) -> u64
+@extern sa_fmt_buffer_free(handle: u64) -> i32
 @extern sa_print_bytes(msg: ptr, len: u64) -> void
 @chk(v: i64, want: i64) -> i64:
 L_ENTRY:
@@ -347311,6 +347607,38 @@ L_Y:
     return 1
 L_N:
     !c
+    return 0
+@chks(&p: ptr, &e: ptr, len: i64) -> i64:
+L_ENTRY:
+    i = 0
+    jmp L_H
+L_H:
+    done = uge i, len
+    br done -> L_Y, L_B
+L_B:
+    q = add p, i
+    a = load q+0 as u8
+    !q
+    q = add e, i
+    b = load q+0 as u8
+    !q
+    same = eq a, b
+    !a
+    !b
+    br same -> L_NX, L_N
+L_NX:
+    !same
+    !done
+    i = add i, 1
+    jmp L_H
+L_Y:
+    !done
+    !i
+    return 1
+L_N:
+    !same
+    !done
+    !i
     return 0
 @ffi_wrapper main() -> i32:
 L_ENTRY:
@@ -347664,7 +347992,189 @@ L_ENTRY:
     c = call @chk(r, 0)
     cnt = add cnt, c
     !c
-    done = eq cnt, 86
+    z = fdiv 0.0, 0.0
+    r = call @sa_fmt_f64_shortest_into(0.1, &buf, 64, &slot)
+    v = load slot+0 as u64
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    c = call @chks(&buf, &EXP_F0, 3)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fmt_f64_shortest_into(1e16, &buf, 64, &slot)
+    v = load slot+0 as u64
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    !c
+    c = call @chks(&buf, &EXP_F1, 5)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fmt_f64_shortest_into(1.5e20, &buf, 64, &slot)
+    v = load slot+0 as u64
+    c = call @chk(v, 7)
+    cnt = add cnt, c
+    !c
+    c = call @chks(&buf, &EXP_F2, 7)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fmt_f64_shortest_into(0.00001, &buf, 64, &slot)
+    v = load slot+0 as u64
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    !c
+    c = call @chks(&buf, &EXP_F3, 5)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fmt_f64_shortest_into(-1.25e-7, &buf, 64, &slot)
+    v = load slot+0 as u64
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    c = call @chks(&buf, &EXP_F4, 9)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fmt_f64_shortest_into(1e300, &buf, 64, &slot)
+    v = load slot+0 as u64
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    c = call @chks(&buf, &EXP_F5, 6)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fmt_f64_shortest_into(5e-324, &buf, 64, &slot)
+    v = load slot+0 as u64
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    c = call @chks(&buf, &EXP_F6, 6)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fmt_f64_shortest_into(1.7976931348623157e308, &buf, 64, &slot)
+    v = load slot+0 as u64
+    c = call @chk(v, 23)
+    cnt = add cnt, c
+    !c
+    c = call @chks(&buf, &EXP_F7, 23)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fmt_f64_shortest_into(2.2250738585072014e-308, &buf, 64, &slot)
+    v = load slot+0 as u64
+    c = call @chk(v, 23)
+    cnt = add cnt, c
+    !c
+    c = call @chks(&buf, &EXP_F8, 23)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fmt_f64_shortest_into(0.0, &buf, 64, &slot)
+    v = load slot+0 as u64
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    c = call @chks(&buf, &EXP_F9, 3)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fmt_f64_shortest_into(-0.0, &buf, 64, &slot)
+    v = load slot+0 as u64
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    !c
+    c = call @chks(&buf, &EXP_F10, 4)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fmt_f64_shortest_into(100.0, &buf, 64, &slot)
+    v = load slot+0 as u64
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    !c
+    c = call @chks(&buf, &EXP_F11, 5)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fmt_f64_shortest_into(0.0001, &buf, 64, &slot)
+    v = load slot+0 as u64
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    c = call @chks(&buf, &EXP_F12, 6)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fmt_f64_shortest_into(9999999999999998.0, &buf, 64, &slot)
+    v = load slot+0 as u64
+    c = call @chk(v, 18)
+    cnt = add cnt, c
+    !c
+    c = call @chks(&buf, &EXP_F13, 18)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fmt_f64_shortest_into(123456789.123456789, &buf, 64, &slot)
+    v = load slot+0 as u64
+    c = call @chk(v, 18)
+    cnt = add cnt, c
+    !c
+    c = call @chks(&buf, &EXP_F14, 18)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fmt_f64_shortest_into(0.30000000000000004, &buf, 64, &slot)
+    v = load slot+0 as u64
+    c = call @chk(v, 19)
+    cnt = add cnt, c
+    !c
+    c = call @chks(&buf, &EXP_F15, 19)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fmt_f64_shortest_into(1e15, &buf, 64, &slot)
+    v = load slot+0 as u64
+    c = call @chk(v, 18)
+    cnt = add cnt, c
+    !c
+    c = call @chks(&buf, &EXP_F16, 18)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fmt_f64_shortest_into(1.2345678901234568e17, &buf, 64, &slot)
+    v = load slot+0 as u64
+    c = call @chk(v, 22)
+    cnt = add cnt, c
+    !c
+    c = call @chks(&buf, &EXP_F17, 22)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fmt_f64_shortest_into(1e999, &buf, 64, &slot)
+    v = load slot+0 as u64
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    c = call @chks(&buf, &EXP_F18, 3)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fmt_f64_shortest_into(-1e999, &buf, 64, &slot)
+    v = load slot+0 as u64
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    !c
+    c = call @chks(&buf, &EXP_F19, 4)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fmt_f64_shortest_into(z, &buf, 64, &slot)
+    v = load slot+0 as u64
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    c = call @chks(&buf, &EXP_F20, 3)
+    cnt = add cnt, c
+    !c
+    fh = call @sa_fmt_f64_shortest(1.5e20)
+    v = call @sa_fmt_buffer_len(fh)
+    c = call @chk(v, 7)
+    cnt = add cnt, c
+    !c
+    fp = call @sa_fmt_buffer_data(fh)
+    c = call @chks(&fp, &EXP_F2, 7)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fmt_buffer_free(fh)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 131
     br done -> L_OK, L_BAD
 L_OK:
     !done
@@ -348025,6 +348535,11 @@ while True:
                     for nm,ty,fl in [('a',1,32),('b',8,32),('c',10,0),('d',12,0),('e',11,0),('f',5,0)]:
                         send(coldef(nm,ty,fl))
                     send(eof())
+                elif 'u64bind' in psql:
+                    send(b'\x00'+struct.pack('<I',80)+struct.pack('<H',2)+struct.pack('<H',2)+b'\x00'+struct.pack('<H',0))
+                    for _ in range(2): send(coldef('?',253))
+                    send(eof())
+                    send(coldef('u',8,32)); send(coldef('f',5,0)); send(eof())
                 elif 'noparam' in psql:
                     send(b'\x00'+struct.pack('<I',79)+struct.pack('<H',0)+struct.pack('<H',0)+b'\x00'+struct.pack('<H',0))
                 else:
@@ -348046,6 +348561,24 @@ while True:
                     row+=bytes([11])+struct.pack('<HBBBBBI',2024,12,19,13,14,15,123456)
                     row+=bytes([12,1])+struct.pack('<I',1)+bytes([2,3,4])+struct.pack('<I',500000)
                     row+=struct.pack('<d',0.1)
+                    send(row); send(eof()); continue
+                if sid==80:
+                    pos=5+1+4
+                    bitmap=cmd[pos]; pos+=1
+                    assert cmd[pos]==1; pos+=1
+                    types=[]
+                    for i in range(2):
+                        types.append((cmd[pos],cmd[pos+1])); pos+=2
+                    assert types==[(8,128),(8,0)],types
+                    assert bitmap==0,bitmap
+                    uv=struct.unpack('<Q',cmd[pos:pos+8])[0]; pos+=8
+                    assert uv==18446744073709551615,uv
+                    iv=struct.unpack('<q',cmd[pos:pos+8])[0]; pos+=8
+                    assert iv==-1,iv
+                    send(lenenc(2))
+                    send(coldef('u',8,32)); send(coldef('f',5,0))
+                    send(eof())
+                    row=b'\x00\x00'+struct.pack('<Q',18446744073709551615)+struct.pack('<d',1.5e-7)
                     send(row); send(eof()); continue
                 assert sid==77
                 pos=5+1+4
@@ -348101,6 +348634,9 @@ let my_src_template = {|@const HOST = utf8:"127.0.0.1"
 @const SQL_TYPES = utf8:"types"
 @const SQL_NOPARAM = utf8:"noparam"
 @const SQL_WIDE = utf8:"wide33"
+@const SQL_U64 = utf8:"u64bind ?,?"
+@const EXP_U64MAX = utf8:"18446744073709551615"
+@const EXP_FEXP = utf8:"1.5e-07"
 @const BOOM = utf8:"boom"
 @const TXT = utf8:"hello"
 @const OK_MSG = utf8:"ok\n"
@@ -348145,6 +348681,38 @@ L_Y:
     return 1
 L_N:
     !c
+    return 0
+@chks(&p: ptr, &e: ptr, len: i64) -> i64:
+L_ENTRY:
+    i = 0
+    jmp L_H
+L_H:
+    done = uge i, len
+    br done -> L_Y, L_B
+L_B:
+    q = add p, i
+    a = load q+0 as u8
+    !q
+    q = add e, i
+    b = load q+0 as u8
+    !q
+    same = eq a, b
+    !a
+    !b
+    br same -> L_NX, L_N
+L_NX:
+    !same
+    !done
+    i = add i, 1
+    jmp L_H
+L_Y:
+    !done
+    !i
+    return 1
+L_N:
+    !same
+    !done
+    !i
     return 0
 @ffi_wrapper main() -> i32:
 L_ENTRY:
@@ -348690,7 +349258,162 @@ L_ENTRY:
     c = call @chk(r, -22)
     cnt = add cnt, c
     !c
-    done = eq cnt, 123
+    r = call @sa_mysql_connect(&HOST, 9, PORT_PLACEHOLDER, &USER, 4, &PASS, 6, &DB, 5, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h2 = load slot+0 as u64
+    r = call @sa_mysql_ping(h)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    r = call @sa_mysql_stmt_close(h2)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    r = call @sa_mysql_prepare(h2, &SQL_U64, 11, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    stmt2 = load slot+0 as u64
+    v = call @sa_mysql_stmt_param_count(stmt2)
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_mysql_stmt_bind_u64(stmt2, 0, -1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_mysql_stmt_bind_i64(stmt2, 1, -1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_mysql_stmt_bind_u64(stmt2, 2, 1)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    r = call @sa_mysql_stmt_execute(stmt2, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    res = load slot+0 as u64
+    store slot3+0, 0 as i64
+    r = call @sa_mysql_result_value(res, 0, 0, &slot, &slot2, &slot3)
+    v = load slot2+0 as u64
+    c = call @chk(v, 20)
+    cnt = add cnt, c
+    !c
+    p = load slot+0 as u64
+    c = call @chks(&p, &EXP_U64MAX, 20)
+    cnt = add cnt, c
+    !c
+    store slot3+0, 0 as i64
+    r = call @sa_mysql_result_value(res, 0, 1, &slot, &slot2, &slot3)
+    v = load slot2+0 as u64
+    c = call @chk(v, 7)
+    cnt = add cnt, c
+    !c
+    p = load slot+0 as u64
+    c = call @chks(&p, &EXP_FEXP, 7)
+    cnt = add cnt, c
+    !c
+    r = call @sa_mysql_result_free(res)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_mysql_result_free(res)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    r = call @sa_mysql_query(h2, &SQL_SEL, 28, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    res2 = load slot+0 as u64
+    v = call @sa_mysql_result_row_count(res)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_mysql_result_free(res2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_mysql_stmt_close(stmt2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_mysql_stmt_close(stmt2)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    r = call @sa_mysql_prepare(h2, &SQL_U64, 11, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    stmt3 = load slot+0 as u64
+    r = call @sa_mysql_stmt_bind_u64(stmt2, 0, 1)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    r = call @sa_mysql_stmt_close(stmt2)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    r = call @sa_mysql_close(stmt3)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    r = call @sa_mysql_close(h2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_mysql_stmt_close(stmt3)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    r = call @sa_mysql_ping(h2)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    r = call @sa_mysql_connect(&HOST, 9, PORT_PLACEHOLDER, &USER, 4, &PASS, 6, &DB, 5, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h3 = load slot+0 as u64
+    r = call @sa_mysql_ping(h2)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    r = call @sa_mysql_ping(h3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_mysql_prepare(h3, &SQL_PREP, 17, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    stmt4 = load slot+0 as u64
+    r = call @sa_mysql_query(h3, &SQL_WIDE, 6, &slot)
+    c = call @chk(r, -102)
+    cnt = add cnt, c
+    !c
+    r = call @sa_mysql_stmt_close(stmt4)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_mysql_stmt_close(stmt4)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    r = call @sa_mysql_close(h3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_mysql_close(h3)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 159
     store slot+0, cnt as i64
     br done -> L_OK, L_BAD
 L_OK:
