@@ -80,6 +80,7 @@ type ctx = {
   def_first : bool array; (* unit 122: first chars of def names *)
   macros : (string, macro) Hashtbl.t;
   consts : (string, const_decl) Hashtbl.t;
+  const_first : bool array; (* unit 128: first chars of const names *)
   extra_paths : string list;
   mutable sigs_rev : string list;
   sig_tbl : (string, func_sig) Hashtbl.t;
@@ -94,6 +95,14 @@ type ctx = {
   mutable macro_depth : int;
   mutable expanded_lines : int;
 }
+
+(* unit 128: const membership gated on first char (was a
+   Hashtbl.mem string hash per ident operand); registration
+   sets the bit, so a clear bit proves absence *)
+let const_mem ctx s =
+  String.length s > 0
+  && ctx.const_first.(Char.code s.[0])
+  && Hashtbl.mem ctx.consts s
 
 let trap_at (t : Trap.t) ~file ~lineno ~msg ?hint ?reg () =
   Trap.raise_report
@@ -1368,13 +1377,13 @@ let rec parse_value ctx tok ~file ~lineno =
     else None
   in
   if Util.is_ident tok then
-    if Hashtbl.mem ctx.consts tok then Const_ref tok else Reg tok
+    if const_mem ctx tok then Const_ref tok else Reg tok
   else if tok.[0] = '"' then Text_lit (decode_string_literal ~file ~lineno tok)
   else if
     (match amp_name with Some nm -> Util.is_ident nm | None -> false)
   then begin
     let nm = match amp_name with Some nm -> nm | None -> assert false in
-    if Hashtbl.mem ctx.consts nm then Const_ref nm else Reg nm
+    if const_mem ctx nm then Const_ref nm else Reg nm
   end
   else begin
     (* strip a trailing " as TYPE" cast suffix used by typed
@@ -1411,7 +1420,7 @@ let rec parse_value ctx tok ~file ~lineno =
 and parse_value_atom ctx tok ~file ~lineno =
   if tok.[0] = '"' then Text_lit (decode_string_literal ~file ~lineno tok)
   else if Util.is_ident tok then
-    if Hashtbl.mem ctx.consts tok then Const_ref tok else Reg tok
+    if const_mem ctx tok then Const_ref tok else Reg tok
   else begin
     (* unit 101: is_int_pattern + parse_int_token fused into one
        scan. Pattern-true but parse-None (leading '_' after the
@@ -1644,8 +1653,11 @@ let parse_call_args_span ?(no_quote = false) ctx args_text a0 b0
            else (By_value, raw)
          in
          let aval =
-           if acap = Borrow && Util.is_ident rest && Hashtbl.mem ctx.consts rest
-           then Const_ref rest
+           (* unit 128: ident rest is exactly parse_value's
+              ident branch for every cap (rest is pre-trimmed);
+              skip the call/trim/amp scan *)
+           if Util.is_ident rest then
+             if const_mem ctx rest then Const_ref rest else Reg rest
            else parse_value ctx rest ~file ~lineno
          in
          { acap; aval }
@@ -1836,7 +1848,7 @@ let parse_call_rhs ?known_indirect ctx rhs ~file ~lineno =
   if indirect then begin
     let fn =
       if Util.is_ident callee_text then
-        if Hashtbl.mem ctx.consts callee_text then Const_ref callee_text
+        if const_mem ctx callee_text then Const_ref callee_text
         else Reg callee_text
       else parse_value ctx callee_text ~file ~lineno
     in
@@ -2335,7 +2347,7 @@ let classify_assignment ctx ln lhs rhs =
   end
   else if Util.starts_with rhs "&mut" && (String.length rhs = 4 || rhs.[4] = ' ' || rhs.[4] = '\t') then begin
     let src = trim_span_sub rhs 4 (String.length rhs) in
-    if not (Util.is_ident src) && not (Hashtbl.mem ctx.consts src) then
+    if not (Util.is_ident src) && not (const_mem ctx src) then
       trap_at Trap.Forbidden_syntax ~file ~lineno ~msg:"borrow source must be a register or @const" ();
     append_inst ctx ln (Borrow { dst; src; mut = true })
   end
@@ -2976,6 +2988,8 @@ let rec classify_line_go ctx ln t =
         end
         else begin
           Hashtbl.replace ctx.consts nm decl;
+          if String.length nm > 0 then
+            ctx.const_first.(Char.code nm.[0]) <- true;
           ctx.consts_rev <- decl :: ctx.consts_rev
         end;
         ctx.expanded_counter <- ctx.expanded_counter + 1
@@ -3776,7 +3790,7 @@ let flatten_lines ~extra_paths root_lines =
       visiting = Hashtbl.create 32;
       defs = Hashtbl.create 64; def_first = Array.make 256 false;
       macros = Hashtbl.create 1024; (* unit 117: sa_std macro count is thousands; was 32, repeated rehash *)
-      consts = Hashtbl.create 32;
+      consts = Hashtbl.create 32; const_first = Array.make 256 false;
       extra_paths;
       sigs_rev = []; sig_tbl = Hashtbl.create 64;
       consts_rev = [];
@@ -3825,7 +3839,7 @@ let parse_file ?(extra_paths = []) path =
   let ctx0 =
     { seen = Hashtbl.create 8; visiting = Hashtbl.create 8;
       defs = Hashtbl.create 8; def_first = Array.make 256 false; macros = Hashtbl.create 8;
-      consts = Hashtbl.create 8; extra_paths; sigs_rev = []; sig_tbl = Hashtbl.create 64; consts_rev = [];
+      consts = Hashtbl.create 8; const_first = Array.make 256 false; extra_paths; sigs_rev = []; sig_tbl = Hashtbl.create 64; consts_rev = [];
       insts_rev = []; inst_count = 0; expanded_counter = 0; pending_upstream = None;
       macro_serial = 0; sig_counter = 0; include_stack = []; macro_depth = 0; expanded_lines = 0 }
   in
@@ -3866,7 +3880,7 @@ let parse_string ?(filename = "<string>") ?(extra_paths = []) source =
   let ctx0 =
     { seen = Hashtbl.create 8; visiting = Hashtbl.create 8;
       defs = Hashtbl.create 8; def_first = Array.make 256 false; macros = Hashtbl.create 8;
-      consts = Hashtbl.create 8; extra_paths; sigs_rev = []; sig_tbl = Hashtbl.create 64; consts_rev = [];
+      consts = Hashtbl.create 8; const_first = Array.make 256 false; extra_paths; sigs_rev = []; sig_tbl = Hashtbl.create 64; consts_rev = [];
       insts_rev = []; inst_count = 0; expanded_counter = 0; pending_upstream = None;
       macro_serial = 0; sig_counter = 0; include_stack = []; macro_depth = 0; expanded_lines = 0 }
   in
@@ -3890,7 +3904,7 @@ let parse_call_args_text args_text =
   let ctx =
     { seen = Hashtbl.create 4; visiting = Hashtbl.create 4;
       defs = Hashtbl.create 4; def_first = Array.make 256 false; macros = Hashtbl.create 4;
-      consts = Hashtbl.create 4; extra_paths = []; sigs_rev = []; sig_tbl = Hashtbl.create 64;
+      consts = Hashtbl.create 4; const_first = Array.make 256 false; extra_paths = []; sigs_rev = []; sig_tbl = Hashtbl.create 64;
       consts_rev = []; insts_rev = []; inst_count = 0; expanded_counter = 0;
       pending_upstream = None; macro_serial = 0; sig_counter = 0;
       include_stack = []; macro_depth = 0; expanded_lines = 0 }
