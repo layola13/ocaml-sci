@@ -101774,6 +101774,60 @@ L_E:
     return 0
 |}) 0
     "fdwt0=0 ts=0 t1=41041 fw=3 bad=-1 e=9 sig=0 miss=1\nok\n";
+  (* resweep42 combo: thr mutex/cond + modstate plain/_u64 +
+     descriptor set-empty + cpu_ns positive in one program. *)
+  run_case "sweep_combo_resweep42" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@extern sa_thr_mutex_lock(&m: ptr) -> i32
+@extern sa_thr_mutex_unlock(&m: ptr) -> i32
+@extern sa_thr_cond_wait(&c: ptr, &m: ptr, timeout_ms: i64) -> i32
+@extern sa_thr_cond_broadcast(&c: ptr) -> i32
+@extern sa_modstate_set(key: u64, value: u64) -> i32
+@extern sa_modstate_get_u64(key: u64) -> u64
+@extern sa_env_set_var(k: ptr, klen: u64, v: ptr, vlen: u64) -> i32
+@extern sa_env_get(k: ptr, klen: u64) -> ptr
+@extern sa_time_cpu_ns() -> i64
+@extern printf(&fmt: ptr, ...) -> i32
+@const KEY = utf8:"SA_SWEEP42_EMPTY"
+@const VAL = utf8:"x"
+@const FO = utf8:"l=%d w=%d b=%d u=%d ms=%d ene=%d elen=%d pos=%d\n"
+@main() -> i32:
+L_E:
+    m = stack_alloc 32
+    c = stack_alloc 32
+    l = call @sa_thr_mutex_lock(&m)
+    w = call @sa_thr_cond_wait(&c, &m, 0)
+    b = call @sa_thr_cond_broadcast(&c)
+    u = call @sa_thr_mutex_unlock(&m)
+    r = call @sa_modstate_set(42, 42042)
+    ms = call @sa_modstate_get_u64(42)
+    r2 = call @sa_env_set_var(&KEY, 16, &VAL, 0)
+    e = call @sa_env_get(&KEY, 16)
+    e0 = eq e, 0
+    ene = eq e0, 0
+    elen = load e+0 as i64
+    cpu = call @sa_time_cpu_ns()
+    pos = slt 0, cpu
+    q = call @printf(&FO, l, w, b, u, ms, ene, elen, pos)
+    !q
+    !pos
+    !cpu
+    !elen
+    !ene
+    !e0
+    !e
+    !r2
+    !ms
+    !r
+    !u
+    !b
+    !w
+    !l
+    !c
+    !m
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+|}) 0
+    "l=0 w=110 b=0 u=0 ms=42042 ene=1 elen=0 pos=1\nok\n";
   (* printf subset (printf-eval option A): interpreter printf/
      fflush/putchar/puts mirror libc; %n and unknown conversions
      fail loudly.  Expectations differential-checked vs glibc. *)
