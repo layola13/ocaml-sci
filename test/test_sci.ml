@@ -23572,7 +23572,7 @@ L_ENTRY:
     !c42
     !v42
     v43 = call @sa_mysql_connect(&np, 9, 18301, &USER, 4, &PASS, 6, &DB, 5, &slot)
-    c43 = call @chk(v43, -1)
+    c43 = call @chk(v43, -22)
     cnt = add cnt, c43
     !c43
     !v43
@@ -23582,7 +23582,7 @@ L_ENTRY:
     !c44
     !v44
     v45 = call @sa_mysql_connect(&HOSTNUL, 11, 18301, &USER, 4, &PASS, 6, &DB, 5, &slot)
-    c45 = call @chk(v45, -1)
+    c45 = call @chk(v45, -22)
     cnt = add cnt, c45
     !c45
     !v45
