@@ -1,0 +1,89 @@
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_fmt_i64_into(v: i64, base: i64, out: ptr, cap: u64, lenp: ptr) -> i32
+@extern sa_str_eq_ignore_ascii_case(a: ptr, alen: u64, b: ptr, blen: u64) -> i64
+@extern sa_str_is_ascii(p: ptr, len: u64) -> i64
+@extern sa_string_starts_with(p: ptr, len: u64, q: ptr, qlen: u64) -> i64
+@extern sa_string_ends_with(p: ptr, len: u64, q: ptr, qlen: u64) -> i64
+@const NL = utf8:"\n"
+@const SP = utf8:" "
+@show(v: i64, &buf: ptr, lenp: ptr) -> i64:
+L_ENTRY:
+    st = call @sa_fmt_i64_into(v, 10, buf, 32, lenp)
+    !st
+    n = load lenp+0 as i64
+    call @sa_print_bytes(&buf, n)
+    !n
+    call @sa_print_bytes(&SP, 1)
+    return 0
+@main() -> i32:
+L_ENTRY:
+    buf = alloc 64
+    lenp = alloc 8
+    a = alloc 64
+    b = alloc 64
+    store a+0, 64 as u8
+    store a+1, 91 as u8
+    store a+2, 123 as u8
+    store a+3, 193 as u8
+    store a+4, 65 as u8
+    store a+5, 90 as u8
+    store a+6, 97 as u8
+    store a+7, 122 as u8
+    store a+8, 48 as u8
+    store a+9, 126 as u8
+    store b+0, 96 as u8
+    store b+1, 123 as u8
+    store b+2, 91 as u8
+    store b+3, 225 as u8
+    store b+4, 97 as u8
+    store b+5, 122 as u8
+    store b+6, 65 as u8
+    store b+7, 90 as u8
+    store b+8, 48 as u8
+    store b+9, 126 as u8
+    v = call @sa_str_eq_ignore_ascii_case(a, 10, b, 10)
+    r = call @show(v, &buf, lenp)
+    !r
+    !v
+    store b+0, 64 as u8
+    store b+1, 91 as u8
+    store b+2, 123 as u8
+    store b+3, 193 as u8
+    v = call @sa_str_eq_ignore_ascii_case(a, 10, b, 10)
+    r = call @show(v, &buf, lenp)
+    !r
+    !v
+    v = call @sa_str_eq_ignore_ascii_case(a, 9, b, 9)
+    r = call @show(v, &buf, lenp)
+    !r
+    !v
+    v = call @sa_str_is_ascii(a, 10)
+    r = call @show(v, &buf, lenp)
+    !r
+    !v
+    store a+3, 65 as u8
+    v = call @sa_str_is_ascii(a, 10)
+    r = call @show(v, &buf, lenp)
+    !r
+    !v
+    v = call @sa_string_starts_with(a, 10, a, 10)
+    r = call @show(v, &buf, lenp)
+    !r
+    !v
+    store b+0, 65 as u8
+    store b+1, 90 as u8
+    store b+2, 97 as u8
+    store b+3, 122 as u8
+    store b+4, 48 as u8
+    store b+5, 126 as u8
+    v = call @sa_string_ends_with(a, 10, b, 6)
+    r = call @show(v, &buf, lenp)
+    !r
+    !v
+    store b+5, 127 as u8
+    v = call @sa_string_ends_with(a, 10, b, 6)
+    r = call @show(v, &buf, lenp)
+    !r
+    !v
+    call @sa_print_bytes(&NL, 1)
+    return 0

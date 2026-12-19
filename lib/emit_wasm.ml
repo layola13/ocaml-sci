@@ -5454,6 +5454,27 @@ let emit_intrinsic_body (func_index : (string, int) Hashtbl.t)
     op 0x2d (* load8_u *); uleb_int b 0; uleb_int b 0;
     op 0xad (* extend_i32_u *)
   in
+  (* unit 104d: word at local base + local idx (caller
+     guarantees 8 bytes inside the validated span) *)
+  let load_word base idx =
+    get base; get idx; op 0x7c; op 0xa7 (* wrap *);
+    op 0x29 (* i64.load *); uleb_int b 0; uleb_int b 0
+  in
+  let k64 v = i64_const b v in
+  (* SWAR ASCII fold in place: A-Z -> a-z per byte, other
+     bytes (incl. >= 0x80) unchanged.  Masked adds avoid
+     cross-byte carry; ~x clears high-bit bytes. *)
+  let fold_word loc =
+    get loc; k64 0x7f7f7f7f7f7f7f7fL; op 0x83;
+    k64 0x3f3f3f3f3f3f3f3fL; op 0x7c;
+    get loc; k64 0x7f7f7f7f7f7f7f7fL; op 0x83;
+    k64 0x2525252525252525L; op 0x7c; k (-1); op 0x85 (* xor *);
+    op 0x83;
+    get loc; k (-1); op 0x85; op 0x83;
+    k64 0x8080808080808080L; op 0x83;
+    k 2; op 0x88 (* shr_u *);
+    get loc; op 0x7c; set loc
+  in
   let locals n =
     if n = 0 then vec_len b 0
     else begin
@@ -5541,12 +5562,20 @@ let emit_intrinsic_body (func_index : (string, int) Hashtbl.t)
    | "sa_io_stdout" -> locals 0; k 2
    | "sa_io_stderr" -> locals 0; k 3
    | "sa_str_is_ascii" ->
-       (* params p=0 len=1; locals n=2 i=3 mem=4 *)
-       locals 3;
+       (* params p=0 len=1; locals n=2 i=3 mem=4 w=5 *)
+       locals 4;
        as_i63 2 1; set_mem 4;
        get 2; k 0; op 0x57 (* le_s *); if_ (); ret_const 1; end_ ();
        check_span 0 2 4 (fun () -> ret_const 0);
        k 0; set 3;
+       block_ (); loop_ ();
+       get 3; k 8; op 0x7c; get 2; op 0x55 (* gt_s *); br_if 1;
+       load_word 0 3; set 5;
+       get 5; k64 0x8080808080808080L; op 0x83;
+       op 0x50 (* eqz *); op 0x45 (* i32.eqz *); if_ ();
+       ret_const 0; end_ ();
+       get 3; k 8; op 0x7c; set 3;
+       br 0; end_ (); end_ ();
        block_ (); loop_ ();
        get 3; get 2; op 0x59 (* ge_s *); br_if 1;
        load_byte 0 3; k 127; op 0x56 (* gt_u *);
@@ -5557,8 +5586,8 @@ let emit_intrinsic_body (func_index : (string, int) Hashtbl.t)
    | "sa_string_starts_with" | "sa_string_ends_with"
    | "sa_str_eq_ignore_ascii_case" ->
        (* params hp=0 hl=1 np=2 nl=3;
-          locals hn=4 nn=5 i=6 mem=7 base=8 a=9 c=10 *)
-       locals 7;
+          locals hn=4 nn=5 i=6 mem=7 base=8 a=9 c=10 wa=11 wb=12 *)
+       locals 9;
        as_i63 4 1; as_i63 5 3; set_mem 7;
        check_span 0 4 7 (fun () -> ret_const 0);
        check_span 2 5 7 (fun () -> ret_const 0);
@@ -5574,6 +5603,18 @@ let emit_intrinsic_body (func_index : (string, int) Hashtbl.t)
          end else begin get 0; set 8 end
        end;
        k 0; set 6;
+       (* unit 104d word loop *)
+       block_ (); loop_ ();
+       get 6; k 8; op 0x7c; get 5; op 0x55 (* gt_s *); br_if 1;
+       load_word 8 6; set 11;
+       load_word 2 6; set 12;
+       if s.fname = "sa_str_eq_ignore_ascii_case" then begin
+         fold_word 11; fold_word 12
+       end;
+       get 11; get 12; op 0x52 (* ne *);
+       if_ (); ret_const 0; end_ ();
+       get 6; k 8; op 0x7c; set 6;
+       br 0; end_ (); end_ ();
        block_ (); loop_ ();
        get 6; get 5; op 0x59 (* ge_s *); br_if 1;
        load_byte 8 6; set 9;
@@ -5891,7 +5932,7 @@ let emit_intrinsic_body (func_index : (string, int) Hashtbl.t)
           acc=5 ok=6 cp=7 w=8 b0=9 b1=10 b2=11 b3=12.
           Bad span: validate -> 1, count -> 0. *)
        let validate = s.fname = "sa_str_utf8_validate" in
-       locals 11;
+       locals 12;
        as_i63 2 1; set_mem 4;
        check_span 0 2 4
          (fun () -> ret_const (if validate then 1 else 0));
@@ -5899,6 +5940,15 @@ let emit_intrinsic_body (func_index : (string, int) Hashtbl.t)
        k 0; set 3; k 0; set 5;
        block_ (); loop_ ();
        get 3; get 2; op 0x59 (* ge_s *); br_if 1;
+       (* unit 104d: all-ASCII word skip *)
+       get 3; k 8; op 0x7c; get 2; op 0x57 (* le_s *); if_ ();
+       load_word 0 3; set 13;
+       get 13; k64 0x8080808080808080L; op 0x83;
+       op 0x50 (* eqz *); if_ ();
+       get 3; k 8; op 0x7c; set 3;
+       get 5; k 8; op 0x7c; set 5;
+       br 2 (* continue loop *); end_ ();
+       end_ ();
        decode_utf8 0 2 3 6 7 8 9 10 11 12;
        get 6; op 0x50 (* eqz *); if_ ();
        ret_const (if validate then 1 else 0); end_ ();
