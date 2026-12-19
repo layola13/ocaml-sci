@@ -4916,6 +4916,22 @@ let rec emit_range ctx b uses segments targets lo hi =
    the emit loop, and physical-identity return when a pass
    changes nothing.  Byte output identical to the pre-94c
    implementation (examples hash + census verified). *)
+(* unit 120: decode scratch arrays reused across peephole_once
+   calls (peephole is never reentrant: peephole_body is the only
+   caller and emission helpers do not recurse into it), so the
+   per-round alloc/zero of four cap-sized arrays disappears.
+   Operands are plain ints: indices and i32 consts always fit;
+   an i64 const outside (-2^62, 2^62) stores the min_int
+   sentinel in operands and its exact value in a side list
+   keyed by instruction index (remapped by dead-code
+   compaction), consulted only by const folding.  The sentinel
+   never equals 0/1/-1 or a local index, so every other
+   operand test is unchanged. *)
+let peep_scratch_ops = ref (Array.make 0 0)
+let peep_scratch_operands = ref (Array.make 0 0)
+let peep_scratch_starts = ref (Array.make 0 0)
+let peep_scratch_stops = ref (Array.make 0 0)
+
 let peephole_once (n_params : int) (s : string) : string =
   let n = String.length s in
   let get i = Char.code s.[i] in
@@ -4980,23 +4996,32 @@ let peephole_once (n_params : int) (s : string) : string =
     done;
     let extra_tys = Array.of_list (List.rev !extra_tys) in
     let locals_end = !i in
-    (* decode to parallel arrays *)
-    let cap = ref (max 256 (min 16384 (n / 2 + 16))) in
-    let ops = ref (Array.make !cap 0) in
-    let operands = ref (Array.make !cap 0L) in
-    let starts = ref (Array.make !cap 0) in
-    let stops = ref (Array.make !cap 0) in
+    (* decode to parallel arrays (unit 120 scratch reuse) *)
+    let need = max 256 (min 16384 (n / 2 + 16)) in
+    let cap = ref (Array.length !peep_scratch_ops) in
+    if !cap < need then begin
+      peep_scratch_ops := Array.make need 0;
+      peep_scratch_operands := Array.make need 0;
+      peep_scratch_starts := Array.make need 0;
+      peep_scratch_stops := Array.make need 0;
+      cap := need
+    end;
+    let ops = ref !peep_scratch_ops in
+    let operands = ref !peep_scratch_operands in
+    let starts = ref !peep_scratch_starts in
+    let stops = ref !peep_scratch_stops in
+    let big_consts = ref [] in
     let ninst = ref 0 in
     while !i < n do
       let start = !i in
       let op = get !i in
       incr i;
-      let operand = ref 0L in
+      let operand = ref 0 in
       (match op with
        | 0x02 | 0x03 | 0x04 -> skip_leb ()
        | 0x0c | 0x0d | 0x10 | 0x20 | 0x21 | 0x22 | 0x23 | 0x24
        | 0x25 | 0x26 ->
-           operand := Int64.of_int (read_uleb ())
+           operand := read_uleb ()
        | 0x0e ->
            let cnt = read_uleb () in
            for _ = 1 to cnt + 1 do skip_leb () done
@@ -5005,7 +5030,14 @@ let peephole_once (n_params : int) (s : string) : string =
        | _ when op >= 0x28 && op <= 0x3e ->
            skip_leb (); skip_leb ()
        | 0x3f | 0x40 -> incr i
-       | 0x41 | 0x42 -> operand := read_sleb ()
+       | 0x41 | 0x42 ->
+           let v = read_sleb () in
+           if v > -4611686018427387904L && v < 4611686018427387904L
+           then operand := Int64.to_int v
+           else begin
+             operand := min_int;
+             big_consts := (!ninst, v) :: !big_consts
+           end
        | 0x43 -> i := !i + 4
        | 0x44 -> i := !i + 8
        | 0xd0 -> skip_leb ()
@@ -5034,9 +5066,7 @@ let peephole_once (n_params : int) (s : string) : string =
         ops := grow_int !ops;
         starts := grow_int !starts;
         stops := grow_int !stops;
-        let b = Array.make ncap 0L in
-        Array.blit !operands 0 b 0 !cap;
-        operands := b;
+        operands := grow_int !operands;
         cap := ncap
       end;
       (!ops).(!ninst) <- op;
@@ -5045,6 +5075,10 @@ let peephole_once (n_params : int) (s : string) : string =
       (!stops).(!ninst) <- !i;
       incr ninst
     done;
+    peep_scratch_ops := !ops;
+    peep_scratch_operands := !operands;
+    peep_scratch_starts := !starts;
+    peep_scratch_stops := !stops;
     let ops = !ops and operands = !operands
     and starts = !starts and stops = !stops in
     profile_since 15 peep_t0;
@@ -5082,6 +5116,11 @@ let peephole_once (n_params : int) (s : string) : string =
           end
         in
         if keep then begin
+          (* unit 120: big-const side list follows compaction *)
+          if operands.(r) = min_int then
+            big_consts :=
+              (!w, List.assoc r !big_consts)
+              :: List.remove_assoc r !big_consts;
           if !w <> r then begin
             ops.(!w) <- op;
             operands.(!w) <- operands.(r);
@@ -5099,7 +5138,7 @@ let peephole_once (n_params : int) (s : string) : string =
     let sets = Array.make (n_params + n_extra) false in
     let tees = Array.make (n_params + n_extra) false in
     for k = 0 to m - 1 do
-      let idx = Int64.to_int operands.(k) in
+      let idx = operands.(k) in
       if idx < n_params + n_extra then
         match ops.(k) with
         | 0x20 -> gets.(idx) <- true
@@ -5203,17 +5242,17 @@ let peephole_once (n_params : int) (s : string) : string =
     let cstack2 = ref [] in
     for k = 0 to m - 1 do
       let op = ops.(k) in
-      (if (op = 0x41 || op = 0x42) && operands.(k) = 0L
+      (if (op = 0x41 || op = 0x42) && operands.(k) = 0
           && !loop_depth = 0 && k + 1 < m then
          let op2 = ops.(k + 1) in
-         let tgt = Int64.to_int operands.(k + 1) in
+         let tgt = operands.(k + 1) in
          if (op2 = 0x21 || op2 = 0x22)
             && tgt >= n_params && tgt < n_params + n_extra
             && not seen_ref.(tgt)
          then const0_elig.(k) <- true);
       (match op with
        | 0x20 | 0x21 | 0x22 ->
-           let idx2 = Int64.to_int operands.(k) in
+           let idx2 = operands.(k) in
            if idx2 >= 0 && idx2 < n_params + n_extra then
              seen_ref.(idx2) <- true
        | _ -> ());
@@ -5234,11 +5273,20 @@ let peephole_once (n_params : int) (s : string) : string =
     let const_fold k =
       if k + 2 >= m then None
       else
-        let o1 = ops.(k) and a = operands.(k) in
-        let o2 = ops.(k + 1) and b = operands.(k + 1) in
+        let o1 = ops.(k) and ai = operands.(k) in
+        let o2 = ops.(k + 1) and bi = operands.(k + 1) in
         let o3 = ops.(k + 2) in
         if o1 <> o2 || (o1 <> 0x41 && o1 <> 0x42) then None
         else
+          (* unit 120: exact values, big consts via side list *)
+          let a =
+            if ai = min_int then List.assoc k !big_consts
+            else Int64.of_int ai
+          in
+          let b =
+            if bi = min_int then List.assoc (k + 1) !big_consts
+            else Int64.of_int bi
+          in
           let bits = if o1 = 0x41 then 32 else 64 in
           let mask = if bits = 32 then 0xffffffffL else -1L in
           let ua = Int64.logand a mask and ub = Int64.logand b mask in
@@ -5296,26 +5344,26 @@ let peephole_once (n_params : int) (s : string) : string =
       let operand = operands.(!k) in
       let has_next = !k + 1 < m in
       let op2 = if has_next then ops.(!k + 1) else -1 in
-      let operand2 = if has_next then operands.(!k + 1) else 0L in
+      let operand2 = if has_next then operands.(!k + 1) else 0 in
       if op = 0x0f && op2 = 0x0b && !k = m - 2 then begin
         (* unit 34: return before the function end is fallthrough *)
         changed := true;
         incr k
       end
-      else if op = 0x0c && op2 = 0x0b && operand = 0L
+      else if op = 0x0c && op2 = 0x0b && operand = 0
               && (innermost.(!k) = 0x02 || innermost.(!k) = 0x04) then begin
         (* unit 34: br 0 to the immediately following end *)
         changed := true;
         incr k
       end
       else if (op = 0x41 || op = 0x42) && op2 = 0x21
-              && operand = 0L && const0_elig.(!k) then begin
+              && operand = 0 && const0_elig.(!k) then begin
         (* unit 37: const 0; set of a zero-init local deletes *)
         changed := true;
         k := !k + 2
       end
       else if (op = 0x41 || op = 0x42) && op2 = 0x22
-              && operand = 0L && const0_elig.(!k) then begin
+              && operand = 0 && const0_elig.(!k) then begin
         changed := true;
         verbatim !k;
         k := !k + 2
@@ -5329,13 +5377,13 @@ let peephole_once (n_params : int) (s : string) : string =
              sleb out v;
              k := !k + 3
          | None ->
-             if op = 0x42 && op2 = 0x51 && operand = 0L then begin
+             if op = 0x42 && op2 = 0x51 && operand = 0 then begin
                changed := true;
                flush_run ();
                byte out 0x50 (* i64.eqz *);
                k := !k + 2
              end
-             else if op = 0x42 && op2 = 0x52 && operand = 0L then begin
+             else if op = 0x42 && op2 = 0x52 && operand = 0 then begin
                changed := true;
                flush_run ();
                byte out 0x50 (* i64.eqz *);
@@ -5343,23 +5391,23 @@ let peephole_once (n_params : int) (s : string) : string =
                k := !k + 2
              end
              else if op = 0x42 && has_next
-                     && ((operand = 0L
+                     && ((operand = 0
                           && (op2 = 0x7c || op2 = 0x7d || op2 = 0x84
                               || op2 = 0x85 || op2 = 0x86 || op2 = 0x87
                               || op2 = 0x88 || op2 = 0x89 || op2 = 0x8a))
-                         || (operand = 1L && op2 = 0x7e)
-                         || (operand = -1L && op2 = 0x83)) then begin
+                         || (operand = 1 && op2 = 0x7e)
+                         || (operand = -1 && op2 = 0x83)) then begin
                (* unit 31: x+0 x-0 x|0 x^0 x<<0 x>>0 x*1 x&-1 *)
                changed := true;
                k := !k + 2
              end
              else if op = 0x41 && has_next
-                     && ((operand = 0L
+                     && ((operand = 0
                           && (op2 = 0x6a || op2 = 0x6b || op2 = 0x72
                               || op2 = 0x73 || op2 = 0x74 || op2 = 0x75
                               || op2 = 0x76 || op2 = 0x77 || op2 = 0x78))
-                         || (operand = 1L && op2 = 0x6c)
-                         || (operand = -1L && op2 = 0x71)) then begin
+                         || (operand = 1 && op2 = 0x6c)
+                         || (operand = -1 && op2 = 0x71)) then begin
                changed := true;
                k := !k + 2
              end
@@ -5377,7 +5425,7 @@ let peephole_once (n_params : int) (s : string) : string =
         changed := true;
         flush_run ();
         byte out 0x22 (* local.tee *);
-        uleb_int out remap.(Int64.to_int operand);
+        uleb_int out remap.(operand);
         k := !k + 2
       end
       else if (op = 0xac || op = 0xad) && op2 = 0x50 then begin
@@ -5399,7 +5447,7 @@ let peephole_once (n_params : int) (s : string) : string =
         k := !k + 2
       end
       else if op = 0x20 || op = 0x21 || op = 0x22 then begin
-        let idx = Int64.to_int operand in
+        let idx = operand in
         if remap.(idx) = idx
            && stops.(!k) - starts.(!k) = 1 + uleb_len idx then
           verbatim !k
