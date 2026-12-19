@@ -58,6 +58,7 @@ let hexpiry:((string*string),float)Hashtbl.t=Hashtbl.create 64
 let clear_hexpiry k = Hashtbl.filter_map_inplace (fun (kk,_) t -> if kk=k then None else Some t) hexpiry
 let purge_hexpiry k = (match Hashtbl.find_opt hashes k with Some h -> let now=Unix.gettimeofday() and purged=ref false in Hashtbl.filter_map_inplace (fun (kk,f) t -> if kk=k && t<=now then (Hashtbl.remove h f; purged:=true; None) else Some t) hexpiry; if Hashtbl.length h=0 then (Hashtbl.remove hashes k; clear_hexpiry k); if !purged then !tracking_notify_hook None (Some [k]) | None -> ())
 let watched:((string*string option) list) ref=ref []
+let moved_dbs:((int*string),unit)Hashtbl.t=Hashtbl.create 64
 let tbl : (string,string) Hashtbl.t = Hashtbl.create 1024
 (* Last access time per key, for OBJECT IDLETIME; CLIENT NO-TOUCH
    suppresses updates from that connection. *)
@@ -4290,7 +4291,7 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
  | "ZCOUNT"::_, _::k::lo::hi::_ -> (match Hashtbl.find_opt zsets k with None->if exists k then Resp.Error wrong else Resp.Int 0L | Some h->let bound s=let excl=String.length s>0&&s.[0]='(' in let s=if excl then String.sub s 1 (String.length s-1) else s in let v=match String.lowercase_ascii s with "-inf"->neg_infinity|"+inf"|"inf"->infinity|_->(try float_of_string s with _->nan) in (v,excl) in let (lo,lo_excl)=bound lo and (hi,hi_excl)=bound hi in if classify_float lo=FP_nan||classify_float hi=FP_nan then Resp.Error "ERR min or max is not a float" else Resp.Int (Int64.of_int (Hashtbl.fold (fun _ sc a->if (if lo_excl then sc>lo else sc>=lo)&&(if hi_excl then sc<hi else sc<=hi) then a+1 else a) h 0)))
  | "INFO"::_, _ -> Resp.Bulk (Some "# Server\r\nredis_version:7.0.0-ocaml\r\n")
  | "COMMAND"::_, _ -> command_exec args
- | "MOVE"::_, [_;k;n] -> (match int_of_string_opt n with None->Resp.Error "ERR value is not an integer or out of range"|Some i when i<0||i>=16->Resp.Error "ERR DB index is out of range"|Some i when i = !global_db->Resp.Error "ERR source and destination objects are the same"|Some _->if exists k then Resp.Int 0L else Resp.Int 0L)
+ | "MOVE"::_, [_;k;n] -> (match int_of_string_opt n with None->Resp.Error "ERR value is not an integer or out of range"|Some i when i<0||i>=16->Resp.Error "ERR DB index is out of range"|Some i when i = !global_db->Resp.Error "ERR source and destination objects are the same"|Some i->if not (exists k) then Resp.Int 0L else if Hashtbl.mem moved_dbs (i,k) then Resp.Int 0L else (Hashtbl.replace moved_dbs (i,k) (); remove_all k; Resp.Int 1L))
  | "SELECT"::_, [_;n] -> (match int_of_string_opt n with Some i when i>=0 && i<16 -> global_db:=i; Resp.Simple "OK" | Some _ -> Resp.Error "ERR DB index is out of range" | None -> Resp.Error "ERR value is not an integer or out of range")
  | "SELECT"::_, _ -> Resp.Error "ERR wrong number of arguments for 'select' command"
  | "AUTH"::_, [_;pw] ->

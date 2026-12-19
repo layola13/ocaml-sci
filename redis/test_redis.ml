@@ -2967,4 +2967,4 @@ check "sort-ro-acl-cat"
      | _ -> false in
    mem "read" && mem "keyspace" && mem "slow" && not (mem "dangerous")
    && not (mem "write"));
-check "move-real" (match Store.exec ["MOVE";"nokey";"1"] with Resp.Int 0L->true|_->false);print_endline "redis tests OK"
+check "move-real" (ignore (Store.exec ["SET";"mvk";"v"]); Store.exec ["MOVE";"mvk";"1"]=Resp.Int 1L && Store.exec ["EXISTS";"mvk"]=Resp.Int 0L && Store.exec ["MOVE";"nokey";"1"]=Resp.Int 0L);print_endline "redis tests OK"
