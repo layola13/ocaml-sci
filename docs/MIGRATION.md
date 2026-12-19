@@ -2598,6 +2598,21 @@ FNV-1a 尾；跨后端打开对方文件回 26，格式统一为后续
 单元。无锁：同路径双句柄/多进程 last-writer-wins
 （明记）；WAL/同 sqlite 文件格式互读未做。新增
 persist 双侧同语料 82 项检查（文件两端自删）。
+单元98 持久化格式统一（interp+ASM 同语义）：选 ASM
+raw 槽布局为唯一格式 SCIDB98U（magic + u64 长 +
+四区域 94208B + FNV-1a 尾），双侧同读同写，interp
+写的 ASM 能开、ASM 写的 interp 能开，表/索引/视图/
+触发器/FK/默认值/CHECK 跨后端强制不降级。旧双格式
+迁移兼容读：SCIDB97A（同 payload）双侧可读，
+SCIDB97I 逻辑格式 interp 可读，下一次 save 一律重写
+为 SCIDB98U（97I 文件须先经 interp 打开迁移，ASM
+直开 97I 仍回 26，明记）。interp 编码把 CHECK 条件
+渲染回 SQL 文本存槽尾、解码重解析，视图定义同法
+重解析；名字超 15B、渲染 CHECK 超 240B、触发器
+WHEN 超 255B/body 超 639B 时 save 回 14 不截断。
+ASM load 恢复触发器 seq 计数器至已载入最大值，
+新触发器不插队。新增 persist98 跨后端阶段 12 项
+（双向互读、97I 迁移、97A 双侧读）。
 sys 文件内在函数与 sa_std_read.
 sa_std 声明 extern 已全覆盖；剩余工作为语料回归、边界加固与性能。
 

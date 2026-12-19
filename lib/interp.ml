@@ -1470,280 +1470,25 @@ let sq_upper s = String.uppercase_ascii s
    and saves after every successful non-SELECT statement
    outside a transaction, on COMMIT / outermost RELEASE
    (both fall out of that rule) and on close (an open
-   transaction rolls back first, as before).  Format:
-   magic "SCIDB97I", an explicit binary encoding of
-   tables / indexes / views / triggers (length-prefixed
-   strings, int64 little-endian scalars, tagged variants;
-   no Marshal), and a 16-byte MD5 trailer over the
-   payload.  Writes go to path.tmp<pid>, fsync, rename
-   over path, mode 0600, so a crash mid-save leaves the
-   previous file intact.  An absent file is created empty
-   at open (an empty file is a valid empty db); a
-   non-empty file that fails magic / digest / structural
-   checks makes open fail with SQLITE_NOTADB (26) and is
-   left untouched; IO failures are SQLITE_CANTOPEN (14).
-   The ASM side has its own raw-slot format with a
-   different magic: opening one backend's file with the
-   other is a 26, documented deviation, unification is a
-   later unit.  No locking: two handles or processes on
-   one path are last-writer-wins. *)
+   transaction rolls back first, as before).  Unit 98
+   unifies the file format on the ASM raw-slot layout
+   (magic "SCIDB98U", see sq_persist_encode_raw below
+   the parser): both backends read and write it, so a
+   file written by one opens in the other.  The
+   unit-97 interp logical encoding below (magic
+   "SCIDB97I", explicit binary, MD5 trailer) is kept
+   as a read-only migration path: load accepts it and
+   the next save rewrites it as SCIDB98U.  Writes go
+   to path.tmp<pid>, fsync, rename over path, mode
+   0600, so a crash mid-save leaves the previous file
+   intact.  An absent file is created empty at open
+   (an empty file is a valid empty db); a non-empty
+   file that fails magic / checksum / structural
+   checks makes open fail with SQLITE_NOTADB (26) and
+   is left untouched; IO failures are
+   SQLITE_CANTOPEN (14).  No locking: two handles or
+   processes on one path are last-writer-wins. *)
 let sq_persist_magic = "SCIDB97I"
-
-let sq_persist_encode db =
-  let buf = Buffer.create 4096 in
-  let w_i n =
-    let v = Int64.of_int n in
-    for k = 0 to 7 do
-      Buffer.add_char buf
-        (Char.chr
-           (Int64.to_int
-              (Int64.logand
-                 (Int64.shift_right_logical v (8 * k))
-                 255L)))
-    done
-  in
-  let w_i64 v =
-    for k = 0 to 7 do
-      Buffer.add_char buf
-        (Char.chr
-           (Int64.to_int
-              (Int64.logand
-                 (Int64.shift_right_logical v (8 * k))
-                 255L)))
-    done
-  in
-  let w_b b = w_i (if b then 1 else 0) in
-  let w_s s = w_i (String.length s); Buffer.add_string buf s in
-  let w_list f xs = w_i (List.length xs); List.iter f xs in
-  let w_opt f = function
-    | None -> w_i 0
-    | Some x -> w_i 1; f x
-  in
-  let w_cell = function
-    | Sq_null -> w_i 0
-    | Sq_int v -> w_i 1; w_i64 v
-    | Sq_real f -> w_i 2; w_i64 (Int64.bits_of_float f)
-    | Sq_text s -> w_i 3; w_s s
-    | Sq_blob s -> w_i 4; w_s s
-  in
-  let w_value = function
-    | Sq_lit c -> w_i 0; w_cell c
-    | Sq_param n -> w_i 1; w_i n
-    | Sq_default -> w_i 2
-  in
-  let w_op = function
-    | Sq_eq -> w_i 0 | Sq_ne -> w_i 1 | Sq_lt -> w_i 2
-    | Sq_le -> w_i 3 | Sq_gt -> w_i 4 | Sq_ge -> w_i 5
-  in
-  let w_colref (q, c) = w_opt w_s q; w_s c in
-  let rec w_expr = function
-    | Sq_expr_lit c -> w_i 0; w_cell c
-    | Sq_expr_param n -> w_i 1; w_i n
-    | Sq_expr_col r -> w_i 2; w_colref r
-    | Sq_expr_neg e -> w_i 3; w_expr e
-    | Sq_expr_bin (op, a, b) ->
-        w_i 4; w_i (Char.code op); w_expr a; w_expr b
-    | Sq_expr_func (fid, args) ->
-        w_i 5; w_i fid; w_list w_expr args
-    | Sq_expr_cast (aff, e) -> w_i 6; w_i aff; w_expr e
-    | Sq_expr_case (base, whens, els) ->
-        w_i 7; w_opt w_expr base;
-        w_list
-          (fun (when_, then_) ->
-             (match when_ with
-              | Sq_when_val e -> w_i 0; w_expr e
-              | Sq_when_pred p -> w_i 1; w_pred p);
-             w_expr then_)
-          whens;
-        w_opt w_expr els
-    | Sq_expr_scalar sc -> w_i 8; w_scalar sc
-  and w_pred = function
-    | Sq_pred_truthy e -> w_i 0; w_expr e
-    | Sq_pred_cmp (a, op, b) ->
-        w_i 1; w_expr a; w_op op; w_expr b
-    | Sq_pred_is (e, neg, v) ->
-        w_i 2; w_expr e; w_b neg; w_opt w_expr v
-    | Sq_pred_between (e, neg, lo, hi) ->
-        w_i 3; w_expr e; w_b neg; w_expr lo; w_expr hi
-    | Sq_pred_in (e, neg, vs) ->
-        w_i 4; w_expr e; w_b neg; w_list w_value vs
-    | Sq_pred_like (e, neg, v, esc) ->
-        w_i 5; w_expr e; w_b neg; w_value v;
-        w_opt (fun c -> w_i (Char.code c)) esc
-    | Sq_pred_glob (e, neg, v) ->
-        w_i 6; w_expr e; w_b neg; w_value v
-  and w_cond = function
-    | Sq_cond_expr (a, op, b) ->
-        w_i 0; w_expr a; w_op op; w_expr b
-    | Sq_cond_cmp (r, op, v) ->
-        w_i 1; w_colref r; w_op op; w_value v
-    | Sq_cond_null (e, isnull) -> w_i 2; w_expr e; w_b isnull
-    | Sq_cond_is (e, neg, v) ->
-        w_i 3; w_expr e; w_b neg; w_value v
-    | Sq_cond_between (e, neg, lo, hi) ->
-        w_i 4; w_expr e; w_b neg; w_value lo; w_value hi
-    | Sq_cond_in (e, neg, vs) ->
-        w_i 5; w_expr e; w_b neg; w_list w_value vs
-    | Sq_cond_in_sub (r, neg, sub) ->
-        w_i 6; w_colref r; w_b neg; w_sub sub
-    | Sq_cond_exists (neg, sub) -> w_i 7; w_b neg; w_sub sub
-    | Sq_cond_like (e, neg, v, esc) ->
-        w_i 8; w_expr e; w_b neg; w_value v;
-        w_opt (fun c -> w_i (Char.code c)) esc
-    | Sq_cond_glob (e, neg, v) ->
-        w_i 9; w_expr e; w_b neg; w_value v
-  and w_sub sub =
-    w_s sub.sq_sub_table; w_s sub.sq_sub_col;
-    w_where sub.sq_sub_where
-  and w_scalar sc =
-    w_s sc.sq_sc_table; w_expr sc.sq_sc_item;
-    w_where sc.sq_sc_where
-  and w_where (conds, conns, paren) =
-    w_list w_cond conds; w_list w_b conns; w_i paren
-  in
-  let w_agg = function
-    | Sq_count_star -> w_i 0
-    | Sq_count (e, raw, d) ->
-        w_i 1; w_expr e; w_s raw; w_b d
-    | Sq_sum (e, raw, d) -> w_i 2; w_expr e; w_s raw; w_b d
-    | Sq_min (e, raw, d) -> w_i 3; w_expr e; w_s raw; w_b d
-    | Sq_max (e, raw, d) -> w_i 4; w_expr e; w_s raw; w_b d
-    | Sq_avg (e, raw, d) -> w_i 5; w_expr e; w_s raw; w_b d
-  in
-  let w_item = function
-    | Sq_item_col (r, alias) ->
-        w_i 0; w_colref r; w_opt w_s alias
-    | Sq_item_agg (agg, alias) ->
-        w_i 1; w_agg agg; w_opt w_s alias
-    | Sq_item_expr (e, raw, alias) ->
-        w_i 2; w_expr e; w_s raw; w_opt w_s alias
-  in
-  let w_having = w_opt (fun (conds, conns) ->
-      w_list
-        (fun (agg, op, v) -> w_agg agg; w_op op; w_value v)
-        conds;
-      w_list w_b conns)
-  in
-  let w_order =
-    w_list (fun (key, desc) ->
-        (match key with
-         | Sq_order_col r -> w_i 0; w_colref r
-         | Sq_order_expr e -> w_i 1; w_expr e);
-        w_b desc)
-  in
-  let w_limit = w_opt w_value in
-  let w_upsert u =
-    w_opt (w_list w_s) u.sq_up_target;
-    w_opt
-      (w_list (fun (c, e) -> w_s c; w_opt w_expr e))
-      u.sq_up_sets;
-    w_where u.sq_up_where
-  in
-  let w_returning = w_opt (w_opt (w_list w_item)) in
-  let w_fk_stage (cols, parent, pcols, od, ou) =
-    w_list w_s cols; w_s parent; w_opt (w_list w_s) pcols;
-    w_i od; w_i ou
-  in
-  let w_checks =
-    w_list (fun (where, len) -> w_where where; w_i len)
-  in
-  let rec w_parsed = function
-    | Sq_create (ine, name, cols, nn, it, uniq, pkc, defs,
-                 checks, fks) ->
-        w_i 0; w_b ine; w_s name; w_list w_s cols;
-        w_list w_b nn; w_list w_b it;
-        w_list (fun (cs, k) -> w_list w_s cs; w_i k) uniq;
-        w_i pkc; w_list (w_opt w_expr) defs;
-        w_checks checks; w_list w_fk_stage fks
-    | Sq_insert (mode, name, cols, rows, up, ret, dv) ->
-        w_i 1; w_i mode; w_s name; w_opt (w_list w_s) cols;
-        w_list (w_list w_value) rows; w_opt w_upsert up;
-        w_returning ret; w_b dv
-    | Sq_insert_select (mode, name, cols, src, items, where,
-                        up, ret) ->
-        w_i 2; w_i mode; w_s name; w_opt (w_list w_s) cols;
-        w_s src; w_opt (w_list w_item) items; w_where where;
-        w_opt w_upsert up; w_returning ret
-    | Sq_select (distinct, name, join, items, where, group,
-                 having, order, limit, offset) ->
-        w_i 3; w_b distinct; w_s name;
-        w_opt
-          (fun (t, left, a, b) ->
-             w_s t; w_b left; w_colref a; w_colref b)
-          join;
-        w_opt (w_list w_item) items; w_where where;
-        w_list w_s group; w_having having; w_order order;
-        w_limit limit; w_limit offset
-    | Sq_union (all, a, b, order, limit, offset) ->
-        w_i 4; w_b all; w_parsed a; w_parsed b;
-        w_order order; w_limit limit; w_limit offset
-    | Sq_update (name, sets, where, ret) ->
-        w_i 5; w_s name;
-        w_list (fun (c, e) -> w_s c; w_opt w_expr e) sets;
-        w_where where; w_returning ret
-    | Sq_delete (name, where, ret) ->
-        w_i 6; w_s name; w_where where; w_returning ret
-    | Sq_drop (ie, name) -> w_i 7; w_b ie; w_s name
-    | Sq_txn (op, name) -> w_i 8; w_i op; w_s name
-    | Sq_create_index (uniq, ine, name, table, cols) ->
-        w_i 9; w_b uniq; w_b ine; w_s name; w_s table;
-        w_list w_s cols
-    | Sq_drop_index (ie, name) -> w_i 10; w_b ie; w_s name
-    | Sq_alter_add (table, col, nn, def, checks, pkuniq, fks) ->
-        w_i 11; w_s table; w_s col; w_b nn;
-        w_opt w_expr def; w_checks checks; w_b pkuniq;
-        w_list w_fk_stage fks
-    | Sq_alter_rename_table (a, b) -> w_i 12; w_s a; w_s b
-    | Sq_alter_rename_col (t, a, b) ->
-        w_i 13; w_s t; w_s a; w_s b
-    | Sq_alter_drop_col (t, c) -> w_i 14; w_s t; w_s c
-    | Sq_ctas (ine, name, cols, inner) ->
-        w_i 15; w_b ine; w_s name; w_opt (w_list w_s) cols;
-        w_parsed inner
-    | Sq_create_view (ine, name, cols, inner, text) ->
-        w_i 16; w_b ine; w_s name; w_opt (w_list w_s) cols;
-        w_parsed inner; w_s text
-    | Sq_drop_view (ie, name) -> w_i 17; w_b ie; w_s name
-    | Sq_create_trigger (ine, name, timing, event, table,
-                         when_, body) ->
-        w_i 18; w_b ine; w_s name; w_i timing; w_i event;
-        w_s table; w_opt w_s when_; w_list w_s body
-    | Sq_drop_trigger (ie, name) -> w_i 19; w_b ie; w_s name
-  in
-  let w_fk fk =
-    w_list w_i fk.sq_fk_cols; w_s fk.sq_fk_parent;
-    w_opt (w_list w_s) fk.sq_fk_pcols;
-    w_i fk.sq_fk_on_delete; w_i fk.sq_fk_on_update
-  in
-  let w_table t =
-    w_s t.sq_name; w_list w_s t.sq_cols;
-    w_list (w_list w_cell) t.sq_rows;
-    w_list w_b t.sq_notnull;
-    w_list (w_list w_i) t.sq_uniq;
-    w_opt w_i t.sq_rowid;
-    w_list (w_opt w_cell) t.sq_defaults;
-    w_checks t.sq_checks;
-    w_opt (w_list w_i) t.sq_pk;
-    w_list w_fk t.sq_fks
-  in
-  w_list w_table db.sq_tables;
-  w_list
-    (fun ix ->
-       w_s ix.sq_ix_name; w_s ix.sq_ix_table;
-       w_b ix.sq_ix_unique; w_list w_s ix.sq_ix_cols)
-    db.sq_indexes;
-  w_list
-    (fun v ->
-       w_s v.sq_v_name; w_opt (w_list w_s) v.sq_v_cols;
-       w_parsed v.sq_v_inner; w_s v.sq_v_text)
-    db.sq_views;
-  w_list
-    (fun tr ->
-       w_s tr.sq_tr_name; w_s tr.sq_tr_table;
-       w_i tr.sq_tr_timing; w_i tr.sq_tr_event;
-       w_opt w_s tr.sq_tr_when; w_list w_s tr.sq_tr_body)
-    db.sq_triggers;
-  Buffer.contents buf
 
 let sq_persist_decode payload =
   let len = String.length payload in
@@ -2287,81 +2032,6 @@ let sq_persist_decode payload =
      || List.length views > 4 || List.length triggers > 8
   then bad ();
   (tables, indexes, views, triggers)
-
-let sq_persist_save db =
-  match db.sq_path with
-  | None -> ()
-  | Some path ->
-      let payload = sq_persist_encode db in
-      let tmp =
-        path ^ ".tmp" ^ string_of_int (Unix.getpid ())
-      in
-      (try
-         let oc =
-           open_out_gen
-             [ Open_wronly; Open_creat; Open_trunc; Open_binary ]
-             0o600 tmp
-         in
-         (try
-            output_string oc sq_persist_magic;
-            output_string oc payload;
-            output_string oc (Digest.string payload);
-            flush oc;
-            Unix.fsync (Unix.descr_of_out_channel oc);
-            close_out oc
-          with e ->
-            (try close_out oc with _ -> ());
-            raise e);
-         Unix.rename tmp path
-       with _ ->
-         (try Unix.unlink tmp with _ -> ());
-         raise (Sq_error 14))
-
-(* Load a file-backed db's registries.  Absent file:
-   create it empty (open fails 14 when the directory is
-   missing or unwritable) and start empty. *)
-let sq_persist_load path =
-  if not (Sys.file_exists path) then begin
-    (try
-       let oc =
-         open_out_gen
-           [ Open_wronly; Open_creat; Open_append;
-             Open_binary ]
-           0o600 path
-       in
-       close_out oc
-     with _ -> raise (Sq_error 14));
-    ([], [], [], [])
-  end
-  else begin
-    let data =
-      try
-        let ic = open_in_bin path in
-        let n = in_channel_length ic in
-        if n > 4194304 then begin
-          close_in ic;
-          raise (Sq_error 26)
-        end;
-        let s = really_input_string ic n in
-        close_in ic;
-        s
-      with Sq_error _ as e -> raise e
-         | _ -> raise (Sq_error 14)
-    in
-    let n = String.length data in
-    if n = 0 then ([], [], [], [])
-    else begin
-      let m = String.length sq_persist_magic in
-      if n < m + 16
-         || String.sub data 0 m <> sq_persist_magic
-      then raise (Sq_error 26);
-      let payload = String.sub data m (n - m - 16) in
-      if Digest.string payload
-         <> String.sub data (n - 16) 16
-      then raise (Sq_error 26);
-      sq_persist_decode payload
-    end
-  end
 
 (* GLOB pattern validation: every [ must open a class
    [^]...] closed by a later ]; ] right after [ or [^
@@ -4675,6 +4345,919 @@ let rec sq_parse (sql : string) : sqlite_parsed =
   skip ();
   if !pos <> n then err ();
   stmt
+
+(* unit 98 unified persistence format: the ASM raw-slot
+   layout is the one file format both backends read and
+   write.  File = magic "SCIDB98U" + u64 payload length
+   (94208) + payload + u64 FNV-1a checksum of the
+   payload.  Payload regions: db slot 65536 (four
+   16384 table slots), view defs 4096 (4 x 1024),
+   trigger defs 8192 (8 x 1024), FK defs 16384
+   (4 x 4096, per table slot).  Load also accepts the
+   unit-97 ASM magic "SCIDB97A" (same payload) and
+   the unit-97 interp logical format "SCIDB97I"
+   (sq_persist_decode above); the next save rewrites
+   either as SCIDB98U, which is the migration path.
+   CHECK conditions are stored as text in the slot
+   tail, so encoding renders the parsed condition
+   back to SQL (compact, precedence-aware) and
+   decoding re-parses it; view definitions likewise
+   re-parse from their stored text.  Names over the
+   15-byte slot bound, a rendered CHECK over 240
+   bytes, or a trigger WHEN/body over the slot bounds
+   make save fail with 14 rather than truncate. *)
+let sq_persist_magic98 = "SCIDB98U"
+let sq_persist_magic97a = "SCIDB97A"
+let sq_persist_payload_len = 94208
+
+let sq_fnv1a (s : string) : int64 =
+  let h = ref (-3750763034362895579L) in
+  String.iter
+    (fun c ->
+       h := Int64.mul
+              (Int64.logxor !h (Int64.of_int (Char.code c)))
+              1099511628211L)
+    s;
+  !h
+
+(* SQL rendering of a CHECK condition for the slot
+   tail.  Precedence: || binds tighter than * / %,
+   which bind tighter than + - (unit 79). *)
+let sq_render_check (where : sqlite_where) : string =
+  let buf = Buffer.create 128 in
+  let add = Buffer.add_string buf in
+  let cell = function
+    | Sq_null -> add "null"
+    | Sq_int v ->
+        if v = Int64.min_int then add "(-9223372036854775807-1)"
+        else add (Int64.to_string v)
+    | Sq_real f ->
+        if f <> f then add "(9e999-9e999)"
+        else if f = infinity then add "9e999"
+        else if f = neg_infinity then add "-9e999"
+        else begin
+          let s =
+            let s15 = Printf.sprintf "%.15g" f in
+            if float_of_string s15 = f then s15
+            else Printf.sprintf "%.17g" f
+          in
+          add s;
+          if not (String.contains s '.' || String.contains s 'e')
+          then add ".0"
+        end
+    | Sq_text s ->
+        add "'";
+        String.iter
+          (fun c -> if c = '\'' then add "''"
+                    else Buffer.add_char buf c)
+          s;
+        add "'"
+    | Sq_blob s ->
+        add "x'";
+        String.iter
+          (fun c ->
+             add (Printf.sprintf "%02x" (Char.code c)))
+          s;
+        add "'"
+  in
+  let value = function
+    | Sq_lit c -> cell c
+    | Sq_param _ -> add "?"
+    | Sq_default -> add "default"
+  in
+  let op = function
+    | Sq_eq -> "=" | Sq_ne -> "<>" | Sq_lt -> "<"
+    | Sq_le -> "<=" | Sq_gt -> ">" | Sq_ge -> ">="
+  in
+  let colref (q, c) =
+    (match q with Some t -> add t; add "." | None -> ());
+    add c
+  in
+  let func_name = function
+    | 0 -> "abs" | 1 -> "coalesce" | 2 -> "length"
+    | 3 -> "typeof" | 4 -> "upper" | 5 -> "lower"
+    | 6 -> "round" | 7 -> "substr" | 8 -> "instr"
+    | 9 -> "trim" | 10 -> "ltrim" | 11 -> "rtrim"
+    | 12 -> "replace" | _ -> "abs"
+  in
+  let rec expr prec = function
+    | Sq_expr_lit c -> cell c
+    | Sq_expr_param _ -> add "?"
+    | Sq_expr_col r -> colref r
+    | Sq_expr_neg e -> add "-"; expr 4 e
+    | Sq_expr_bin (o, a, b) ->
+        let p =
+          match o with '|' -> 3 | '*' | '/' | '%' -> 2
+          | _ -> 1
+        in
+        if p < prec then add "(";
+        expr p a;
+        add (if o = '|' then "||" else String.make 1 o);
+        expr (p + 1) b;
+        if p < prec then add ")"
+    | Sq_expr_func (fid, args) ->
+        add (func_name fid); add "(";
+        List.iteri
+          (fun i a -> if i > 0 then add ","; expr 0 a)
+          args;
+        add ")"
+    | Sq_expr_cast (aff, e) ->
+        add "cast("; expr 0 e; add " as ";
+        add (match aff with
+             | 0 -> "integer" | 1 -> "text" | 2 -> "blob"
+             | 3 -> "real" | _ -> "numeric");
+        add ")"
+    | Sq_expr_case (base, whens, els) ->
+        add "case";
+        (match base with
+         | Some e -> add " "; expr 0 e | None -> ());
+        List.iter
+          (fun (w, t) ->
+             add " when ";
+             (match w with
+              | Sq_when_val e -> expr 0 e
+              | Sq_when_pred p -> pred p);
+             add " then "; expr 0 t)
+          whens;
+        (match els with
+         | Some e -> add " else "; expr 0 e | None -> ());
+        add " end"
+    | Sq_expr_scalar sc ->
+        add "(select "; expr 0 sc.sq_sc_item;
+        add " from "; add sc.sq_sc_table;
+        where_sql sc.sq_sc_where;
+        add ")"
+  and pred = function
+    | Sq_pred_truthy e -> expr 0 e
+    | Sq_pred_cmp (a, o, b) ->
+        expr 0 a; add (op o); expr 0 b
+    | Sq_pred_is (e, neg, v) ->
+        expr 0 e;
+        add (if neg then " is not " else " is ");
+        (match v with
+         | Some e2 -> expr 0 e2 | None -> add "null")
+    | Sq_pred_between (e, neg, lo, hi) ->
+        expr 0 e;
+        add (if neg then " not between " else " between ");
+        expr 0 lo; add " and "; expr 0 hi
+    | Sq_pred_in (e, neg, vs) ->
+        expr 0 e;
+        add (if neg then " not in(" else " in(");
+        List.iteri
+          (fun i v -> if i > 0 then add ","; value v)
+          vs;
+        add ")"
+    | Sq_pred_like (e, neg, v, esc) ->
+        expr 0 e;
+        add (if neg then " not like " else " like ");
+        value v;
+        (match esc with
+         | Some c ->
+             add " escape '";
+             if c = '\'' then add "''"
+             else Buffer.add_char buf c;
+             add "'"
+         | None -> ())
+    | Sq_pred_glob (e, neg, v) ->
+        expr 0 e;
+        add (if neg then " not glob " else " glob ");
+        value v
+  and cond = function
+    | Sq_cond_expr (a, o, b) ->
+        expr 0 a; add (op o); expr 0 b
+    | Sq_cond_cmp (r, o, v) ->
+        colref r; add (op o); value v
+    | Sq_cond_null (e, isnull) ->
+        expr 0 e;
+        add (if isnull then " is null" else " is not null")
+    | Sq_cond_is (e, neg, v) ->
+        expr 0 e;
+        add (if neg then " is not " else " is ");
+        value v
+    | Sq_cond_between (e, neg, lo, hi) ->
+        expr 0 e;
+        add (if neg then " not between " else " between ");
+        value lo; add " and "; value hi
+    | Sq_cond_in (e, neg, vs) ->
+        expr 0 e;
+        add (if neg then " not in(" else " in(");
+        List.iteri
+          (fun i v -> if i > 0 then add ","; value v)
+          vs;
+        add ")"
+    | Sq_cond_in_sub (r, neg, sub) ->
+        colref r;
+        add (if neg then " not in(select " else " in(select ");
+        add sub.sq_sub_col; add " from ";
+        add sub.sq_sub_table;
+        where_sql sub.sq_sub_where;
+        add ")"
+    | Sq_cond_exists (neg, sub) ->
+        add (if neg then "not exists(select " else "exists(select ");
+        add (if sub.sq_sub_col = "" then "*"
+             else sub.sq_sub_col);
+        add " from "; add sub.sq_sub_table;
+        where_sql sub.sq_sub_where;
+        add ")"
+    | Sq_cond_like (e, neg, v, esc) ->
+        expr 0 e;
+        add (if neg then " not like " else " like ");
+        value v;
+        (match esc with
+         | Some c ->
+             add " escape '";
+             if c = '\'' then add "''"
+             else Buffer.add_char buf c;
+             add "'"
+         | None -> ())
+    | Sq_cond_glob (e, neg, v) ->
+        expr 0 e;
+        add (if neg then " not glob " else " glob ");
+        value v
+  and where_sql (conds, conns, paren) =
+    if conds <> [] then begin
+      add " where ";
+      cond_list conds conns paren
+    end
+  and cond_list conds conns paren =
+    List.iteri
+      (fun i c ->
+         if i > 0 then
+           add (if List.nth conns (i - 1) then " or "
+                else " and ");
+         if paren <> 0 && paren = i + 1 then add "(";
+         cond c;
+         if paren <> 0 && paren = i then add ")")
+      conds
+  in
+  let (conds, conns, paren) = where in
+  cond_list conds conns paren;
+  Buffer.contents buf
+
+let sq_persist_encode_raw db : string =
+  let out = Bytes.make sq_persist_payload_len '\000' in
+  let fail () = raise (Sq_error 14) in
+  let put_i64 off v =
+    for k = 0 to 7 do
+      Bytes.set out (off + k)
+        (Char.chr
+           (Int64.to_int
+              (Int64.logand
+                 (Int64.shift_right_logical v (8 * k))
+                 255L)))
+    done
+  in
+  let put_i off n = put_i64 off (Int64.of_int n) in
+  let put_name off s =
+    if String.length s > 15 then fail ();
+    Bytes.blit_string s 0 out off (String.length s)
+  in
+  let put_cell off = function
+    | Sq_null -> put_i off 0
+    | Sq_int v -> put_i off 1; put_i64 (off + 8) v
+    | Sq_text s ->
+        if String.length s > 31 then fail ();
+        put_i off 2; put_i (off + 8) (String.length s);
+        Bytes.blit_string s 0 out (off + 16)
+          (String.length s)
+    | Sq_real f ->
+        put_i off 3;
+        put_i64 (off + 8) (Int64.bits_of_float f)
+    | Sq_blob s ->
+        if String.length s > 31 then fail ();
+        put_i off 4; put_i (off + 8) (String.length s);
+        Bytes.blit_string s 0 out (off + 16)
+          (String.length s)
+  in
+  put_i 0 1;
+  List.iteri
+    (fun ti t ->
+       let base = ti * 16384 in
+       put_i (base + 8) 1;
+       put_i (base + 16) (List.length t.sq_cols);
+       put_i (base + 24) (List.length t.sq_rows);
+       put_name (base + 32) t.sq_name;
+       List.iteri
+         (fun ci c -> put_name (base + 48 + ci * 16) c)
+         t.sq_cols;
+       List.iteri
+         (fun ri row ->
+            List.iteri
+              (fun ci cell ->
+                 put_cell
+                   (base + 192 + ri * 384 + ci * 48) cell)
+              row)
+         t.sq_rows;
+       (* indexes registered on this table *)
+       let ixs =
+         List.filter
+           (fun ix -> sq_upper ix.sq_ix_table
+                      = sq_upper t.sq_name)
+           db.sq_indexes
+       in
+       if List.length ixs > 8 then fail ();
+       List.iteri
+         (fun ii ix ->
+            let rec_ = base + 12480 + ii * 128 in
+            put_i rec_ 1;
+            put_i (rec_ + 8) (if ix.sq_ix_unique then 1 else 0);
+            put_i (rec_ + 16) (List.length ix.sq_ix_cols);
+            put_name (rec_ + 24) ix.sq_ix_name;
+            List.iteri
+              (fun ci c ->
+                 let idx =
+                   let rec find i = function
+                     | [] -> fail ()
+                     | x :: xs ->
+                         if sq_upper x = sq_upper c then i
+                         else find (i + 1) xs
+                   in
+                   find 0 t.sq_cols
+                 in
+                 put_i (rec_ + 40 + ci * 8) idx)
+              ix.sq_ix_cols)
+         ixs;
+       (* constraints *)
+       let nn_mask =
+         List.fold_left
+           (fun (i, m) b ->
+              (i + 1, if b then m lor (1 lsl i) else m))
+           (0, 0) t.sq_notnull
+         |> snd
+       in
+       put_i (base + 13504) nn_mask;
+       put_i (base + 13512)
+         (match t.sq_rowid with Some i -> i | None -> -1);
+       if List.length t.sq_uniq > 8 then fail ();
+       put_i (base + 13520) (List.length t.sq_uniq);
+       let pk_marked = ref false in
+       List.iteri
+         (fun si set ->
+            let rec_ = base + 13528 + si * 80 in
+            put_i rec_ (List.length set);
+            let kind =
+              if not !pk_marked && t.sq_pk = Some set
+              then begin pk_marked := true; 1 end
+              else 0
+            in
+            put_i (rec_ + 8) kind;
+            List.iteri
+              (fun ci idx -> put_i (rec_ + 16 + ci * 8) idx)
+              set)
+         t.sq_uniq;
+       (* defaults *)
+       let def_mask =
+         List.fold_left
+           (fun (i, m) d ->
+              (i + 1,
+               if d <> None then m lor (1 lsl i) else m))
+           (0, 0) t.sq_defaults
+         |> snd
+       in
+       put_i (base + 14176) def_mask;
+       List.iteri
+         (fun ci d ->
+            match d with
+            | Some cell ->
+                put_cell (base + 14184 + ci * 48) cell
+            | None -> ())
+         t.sq_defaults;
+       (* checks as rendered text *)
+       if List.length t.sq_checks > 8 then fail ();
+       let texts =
+         List.map (fun (w, _) -> sq_render_check w)
+           t.sq_checks
+       in
+       let total =
+         List.fold_left
+           (fun acc s -> acc + 8 + String.length s) 0 texts
+       in
+       if total > 1792
+          || List.exists (fun s -> String.length s > 240)
+               texts
+       then fail ();
+       put_i (base + 14568) (List.length texts);
+       put_i (base + 14576) total;
+       let pos = ref (base + 14584) in
+       List.iter
+         (fun s ->
+            put_i !pos (String.length s);
+            Bytes.blit_string s 0 out (!pos + 8)
+              (String.length s);
+            pos := !pos + 8 + String.length s)
+         texts;
+       (* FK definitions for this slot *)
+       let fkbase = 77824 + ti * 4096 in
+       if List.length t.sq_fks > 8 then fail ();
+       put_i fkbase (List.length t.sq_fks);
+       List.iteri
+         (fun fi fk ->
+            let rec_ = fkbase + 16 + fi * 256 in
+            put_i rec_ (List.length fk.sq_fk_cols);
+            put_i (rec_ + 8) fk.sq_fk_on_delete;
+            put_i (rec_ + 16) fk.sq_fk_on_update;
+            put_name (rec_ + 24) fk.sq_fk_parent;
+            List.iteri
+              (fun ci idx -> put_i (rec_ + 40 + ci * 8) idx)
+              fk.sq_fk_cols;
+            (match fk.sq_fk_pcols with
+             | None -> put_i (rec_ + 104) (-1)
+             | Some cols ->
+                 put_i (rec_ + 104) (List.length cols);
+                 List.iteri
+                   (fun ci c ->
+                      put_name (rec_ + 112 + ci * 16) c)
+                   cols))
+         t.sq_fks)
+    db.sq_tables;
+  (* views *)
+  if List.length db.sq_views > 4 then fail ();
+  List.iteri
+    (fun vi v ->
+       let rec_ = 65536 + vi * 1024 in
+       put_i rec_ 1;
+       (match v.sq_v_cols with
+        | None -> put_i (rec_ + 8) (-1)
+        | Some cols ->
+            put_i (rec_ + 8) (List.length cols);
+            List.iteri
+              (fun ci c -> put_name (rec_ + 32 + ci * 16) c)
+              cols);
+       put_name (rec_ + 16) v.sq_v_name;
+       if String.length v.sq_v_text > 512 then fail ();
+       put_i (rec_ + 160) (String.length v.sq_v_text);
+       Bytes.blit_string v.sq_v_text 0 out (rec_ + 168)
+         (String.length v.sq_v_text))
+    db.sq_views;
+  (* triggers, seq in creation order *)
+  if List.length db.sq_triggers > 8 then fail ();
+  List.iteri
+    (fun tri tr ->
+       let rec_ = 69632 + tri * 1024 in
+       put_i rec_ 1;
+       put_i (rec_ + 8) (tri + 1);
+       put_i (rec_ + 16) tr.sq_tr_timing;
+       put_i (rec_ + 24) tr.sq_tr_event;
+       put_name (rec_ + 32) tr.sq_tr_name;
+       put_name (rec_ + 48) tr.sq_tr_table;
+       (match tr.sq_tr_when with
+        | None -> put_i (rec_ + 64) 0
+        | Some w ->
+            if String.length w > 255 then fail ();
+            put_i (rec_ + 64) (String.length w);
+            Bytes.blit_string w 0 out (rec_ + 72)
+              (String.length w));
+       let body = String.concat ";" tr.sq_tr_body in
+       if String.length body > 639 then fail ();
+       put_i (rec_ + 328) (String.length body);
+       Bytes.blit_string body 0 out (rec_ + 336)
+         (String.length body))
+    db.sq_triggers;
+  Bytes.to_string out
+
+let sq_persist_decode_raw (payload : string) =
+  let bad () = raise (Sq_error 26) in
+  if String.length payload <> sq_persist_payload_len
+  then bad ();
+  let get_i64 off =
+    let v = ref 0L in
+    for k = 7 downto 0 do
+      v := Int64.logor (Int64.shift_left !v 8)
+             (Int64.of_int (Char.code payload.[off + k]))
+    done;
+    !v
+  in
+  let get_i off =
+    let v = get_i64 off in
+    if v < -1000000L || v > 1000000L then bad ();
+    Int64.to_int v
+  in
+  let get_name off =
+    let rec scan i =
+      if i >= 16 then bad ()
+      else if payload.[off + i] = '\000' then i
+      else scan (i + 1)
+    in
+    let n = scan 0 in
+    if n = 0 then bad ();
+    String.sub payload off n
+  in
+  let get_cell off =
+    match get_i off with
+    | 0 -> Sq_null
+    | 1 -> Sq_int (get_i64 (off + 8))
+    | 2 ->
+        let n = get_i (off + 8) in
+        if n < 0 || n > 31 then bad ();
+        Sq_text (String.sub payload (off + 16) n)
+    | 3 -> Sq_real (Int64.float_of_bits (get_i64 (off + 8)))
+    | 4 ->
+        let n = get_i (off + 8) in
+        if n < 0 || n > 31 then bad ();
+        Sq_blob (String.sub payload (off + 16) n)
+    | _ -> bad ()
+  in
+  let range lo hi v = if v < lo || v > hi then bad () in
+  if get_i 0 <> 1 then bad ();
+  let tables = ref [] in
+  let indexes = ref [] in
+  for ti = 0 to 3 do
+    let base = ti * 16384 in
+    let has = get_i (base + 8) in
+    range 0 1 has;
+    if has = 1 then begin
+      let ncols = get_i (base + 16) in
+      range 1 8 ncols;
+      let nrows = get_i (base + 24) in
+      range 0 32 nrows;
+      let name = get_name (base + 32) in
+      let cols =
+        List.init ncols
+          (fun ci -> get_name (base + 48 + ci * 16))
+      in
+      let rows =
+        List.init nrows (fun ri ->
+            List.init ncols (fun ci ->
+                get_cell
+                  (base + 192 + ri * 384 + ci * 48)))
+      in
+      for ii = 0 to 7 do
+        let rec_ = base + 12480 + ii * 128 in
+        let live = get_i rec_ in
+        range 0 1 live;
+        if live = 1 then begin
+          let unique = get_i (rec_ + 8) in
+          range 0 1 unique;
+          let inc = get_i (rec_ + 16) in
+          range 1 8 inc;
+          let iname = get_name (rec_ + 24) in
+          let icols =
+            List.init inc (fun ci ->
+                let idx = get_i (rec_ + 40 + ci * 8) in
+                range 0 (ncols - 1) idx;
+                List.nth cols idx)
+          in
+          indexes :=
+            !indexes
+            @ [ { sq_ix_name = iname; sq_ix_table = name;
+                  sq_ix_unique = unique = 1;
+                  sq_ix_cols = icols } ]
+        end
+      done;
+      let nn_mask = get_i (base + 13504) in
+      let rowid = get_i (base + 13512) in
+      if rowid <> -1 then range 0 (ncols - 1) rowid;
+      let nsets = get_i (base + 13520) in
+      range 0 8 nsets;
+      let uniq = ref [] in
+      let pk = ref None in
+      for si = 0 to nsets - 1 do
+        let rec_ = base + 13528 + si * 80 in
+        let sc = get_i rec_ in
+        range 1 8 sc;
+        let kind = get_i (rec_ + 8) in
+        range 0 2 kind;
+        let set =
+          List.init sc (fun ci ->
+              let idx = get_i (rec_ + 16 + ci * 8) in
+              range 0 (ncols - 1) idx;
+              idx)
+        in
+        if kind <> 0 then begin
+          if !pk <> None then bad ();
+          pk := Some set
+        end;
+        uniq := !uniq @ [ set ]
+      done;
+      let def_mask = get_i (base + 14176) in
+      let defaults =
+        List.init ncols (fun ci ->
+            if def_mask land (1 lsl ci) <> 0
+            then Some (get_cell (base + 14184 + ci * 48))
+            else None)
+      in
+      let nchecks = get_i (base + 14568) in
+      range 0 8 nchecks;
+      let total = get_i (base + 14576) in
+      range 0 1792 total;
+      let checks = ref [] in
+      let pos = ref (base + 14584) in
+      let sum = ref 0 in
+      for _ = 1 to nchecks do
+        if !pos + 8 > base + 16384 then bad ();
+        let len = get_i !pos in
+        range 1 240 len;
+        if !pos + 8 + len > base + 16384 then bad ();
+        let text = String.sub payload (!pos + 8) len in
+        let parsed =
+          try
+            match sq_parse
+                    ("create table sq98chk(x check("
+                     ^ text ^ "))") with
+            | Sq_create (_, _, _, _, _, _, _, _, cs, _) ->
+                (match cs with
+                 | [ (w, _) ] -> w
+                 | _ -> bad ())
+            | _ -> bad ()
+          with Sq_error _ -> bad ()
+        in
+        checks := !checks @ [ (parsed, len) ];
+        sum := !sum + 8 + len;
+        pos := !pos + 8 + len
+      done;
+      if !sum <> total then bad ();
+      let fkbase = 77824 + ti * 4096 in
+      let nfk = get_i fkbase in
+      range 0 8 nfk;
+      let fks =
+        List.init nfk (fun fi ->
+            let rec_ = fkbase + 16 + fi * 256 in
+            let fc = get_i rec_ in
+            range 1 8 fc;
+            let od = get_i (rec_ + 8) in
+            range 0 4 od;
+            let ou = get_i (rec_ + 16) in
+            range 0 4 ou;
+            let parent = get_name (rec_ + 24) in
+            let child =
+              List.init fc (fun ci ->
+                  let idx = get_i (rec_ + 40 + ci * 8) in
+                  range 0 (ncols - 1) idx;
+                  idx)
+            in
+            let pn = get_i (rec_ + 104) in
+            let pcols =
+              if pn = -1 then None
+              else begin
+                if pn <> fc then bad ();
+                Some
+                  (List.init pn (fun ci ->
+                       get_name (rec_ + 112 + ci * 16)))
+              end
+            in
+            { sq_fk_cols = child; sq_fk_parent = parent;
+              sq_fk_pcols = pcols; sq_fk_on_delete = od;
+              sq_fk_on_update = ou })
+      in
+      tables :=
+        !tables
+        @ [ { sq_name = name; sq_cols = cols;
+              sq_rows = rows;
+              sq_notnull =
+                List.init ncols
+                  (fun ci -> nn_mask land (1 lsl ci) <> 0);
+              sq_uniq = !uniq;
+              sq_rowid =
+                (if rowid = -1 then None else Some rowid);
+              sq_defaults = defaults;
+              sq_checks = !checks; sq_pk = !pk;
+              sq_fks = fks } ]
+    end
+  done;
+  if List.length !indexes > 8 then bad ();
+  let views = ref [] in
+  for vi = 0 to 3 do
+    let rec_ = 65536 + vi * 1024 in
+    let live = get_i rec_ in
+    range 0 1 live;
+    if live = 1 then begin
+      let nlist = get_i (rec_ + 8) in
+      if nlist <> -1 then range 1 8 nlist;
+      let name = get_name (rec_ + 16) in
+      let cols =
+        if nlist = -1 then None
+        else
+          Some
+            (List.init nlist
+               (fun ci -> get_name (rec_ + 32 + ci * 16)))
+      in
+      let deflen = get_i (rec_ + 160) in
+      range 1 512 deflen;
+      let text = String.sub payload (rec_ + 168) deflen in
+      let inner =
+        try
+          match sq_parse ("create view sq98v as " ^ text)
+          with
+          | Sq_create_view (_, _, _, inner, _) -> inner
+          | _ -> bad ()
+        with Sq_error _ -> bad ()
+      in
+      views :=
+        !views
+        @ [ { sq_v_name = name; sq_v_cols = cols;
+              sq_v_inner = inner; sq_v_text = text } ]
+    end
+  done;
+  let trigs = ref [] in
+  for tri = 0 to 7 do
+    let rec_ = 69632 + tri * 1024 in
+    let live = get_i rec_ in
+    range 0 1 live;
+    if live = 1 then begin
+      let seq = get_i (rec_ + 8) in
+      let timing = get_i (rec_ + 16) in
+      range 0 1 timing;
+      let event = get_i (rec_ + 24) in
+      range 0 2 event;
+      let name = get_name (rec_ + 32) in
+      let table = get_name (rec_ + 48) in
+      let when_len = get_i (rec_ + 64) in
+      range 0 255 when_len;
+      let when_ =
+        if when_len = 0 then None
+        else
+          Some
+            (String.trim
+               (String.sub payload (rec_ + 72) when_len))
+      in
+      let body_len = get_i (rec_ + 328) in
+      range 1 639 body_len;
+      let body_text =
+        String.sub payload (rec_ + 336) body_len
+      in
+      (* split on semicolons outside string literals *)
+      let body =
+        let parts = ref [] in
+        let start = ref 0 in
+        let i = ref 0 in
+        let n = String.length body_text in
+        while !i < n do
+          (match body_text.[!i] with
+           | '\'' ->
+               incr i;
+               let closed = ref false in
+               while not !closed && !i < n do
+                 if body_text.[!i] = '\'' then begin
+                   if !i + 1 < n && body_text.[!i + 1] = '\''
+                   then i := !i + 2
+                   else begin incr i; closed := true end
+                 end else incr i
+               done
+           | ';' ->
+               parts :=
+                 String.trim
+                   (String.sub body_text !start
+                      (!i - !start))
+                 :: !parts;
+               incr i;
+               start := !i
+           | _ -> incr i)
+        done;
+        parts :=
+          String.trim
+            (String.sub body_text !start (n - !start))
+          :: !parts;
+        let parts = List.rev !parts in
+        if List.exists (fun s -> s = "") parts then bad ();
+        parts
+      in
+      trigs :=
+        (seq,
+         { sq_tr_name = name; sq_tr_table = table;
+           sq_tr_timing = timing; sq_tr_event = event;
+           sq_tr_when = when_; sq_tr_body = body })
+        :: !trigs
+    end
+  done;
+  let triggers =
+    !trigs
+    |> List.sort (fun (a, _) (b, _) -> compare a b)
+    |> List.map snd
+  in
+  (!tables, !indexes, !views, triggers)
+
+let sq_persist_save db =
+  match db.sq_path with
+  | None -> ()
+  | Some path ->
+      let payload = sq_persist_encode_raw db in
+      let tmp =
+        path ^ ".tmp" ^ string_of_int (Unix.getpid ())
+      in
+      (try
+         let oc =
+           open_out_gen
+             [ Open_wronly; Open_creat; Open_trunc; Open_binary ]
+             0o600 tmp
+         in
+         (try
+            output_string oc sq_persist_magic98;
+            let lenb = Bytes.make 8 '\000' in
+            for k = 0 to 7 do
+              Bytes.set lenb k
+                (Char.chr
+                   ((sq_persist_payload_len lsr (8 * k))
+                    land 255))
+            done;
+            output_string oc (Bytes.to_string lenb);
+            output_string oc payload;
+            let sum = sq_fnv1a payload in
+            let sumb = Bytes.make 8 '\000' in
+            for k = 0 to 7 do
+              Bytes.set sumb k
+                (Char.chr
+                   (Int64.to_int
+                      (Int64.logand
+                         (Int64.shift_right_logical sum
+                            (8 * k))
+                         255L)))
+            done;
+            output_string oc (Bytes.to_string sumb);
+            flush oc;
+            Unix.fsync (Unix.descr_of_out_channel oc);
+            close_out oc
+          with e ->
+            (try close_out oc with _ -> ());
+            raise e);
+         Unix.rename tmp path
+       with Sq_error _ as e ->
+         (try Unix.unlink tmp with _ -> ());
+         raise e
+       | _ ->
+         (try Unix.unlink tmp with _ -> ());
+         raise (Sq_error 14))
+
+(* Load a file-backed db's registries.  Absent file:
+   create it empty (open fails 14 when the directory is
+   missing or unwritable) and start empty.  Accepts
+   the unified SCIDB98U format, the unit-97 ASM
+   SCIDB97A (same payload) and the unit-97 interp
+   SCIDB97I logical format; anything else, or a
+   checksum / structural failure, is 26 and the file
+   is left untouched. *)
+let sq_persist_load path =
+  if not (Sys.file_exists path) then begin
+    (try
+       let oc =
+         open_out_gen
+           [ Open_wronly; Open_creat; Open_append;
+             Open_binary ]
+           0o600 path
+       in
+       close_out oc
+     with _ -> raise (Sq_error 14));
+    ([], [], [], [])
+  end
+  else begin
+    let data =
+      try
+        let ic = open_in_bin path in
+        let n = in_channel_length ic in
+        if n > 4194304 then begin
+          close_in ic;
+          raise (Sq_error 26)
+        end;
+        let s = really_input_string ic n in
+        close_in ic;
+        s
+      with Sq_error _ as e -> raise e
+         | _ -> raise (Sq_error 14)
+    in
+    let n = String.length data in
+    if n = 0 then ([], [], [], [])
+    else if n >= 8
+            && (String.sub data 0 8 = sq_persist_magic98
+                || String.sub data 0 8
+                   = sq_persist_magic97a)
+    then begin
+      if n <> 16 + sq_persist_payload_len + 8
+      then raise (Sq_error 26);
+      let plen = ref 0L in
+      for k = 7 downto 0 do
+        plen :=
+          Int64.logor (Int64.shift_left !plen 8)
+            (Int64.of_int (Char.code data.[8 + k]))
+      done;
+      if !plen <> Int64.of_int sq_persist_payload_len
+      then raise (Sq_error 26);
+      let payload =
+        String.sub data 16 sq_persist_payload_len
+      in
+      let stored = ref 0L in
+      for k = 7 downto 0 do
+        stored :=
+          Int64.logor (Int64.shift_left !stored 8)
+            (Int64.of_int
+               (Char.code
+                  data.[16 + sq_persist_payload_len + k]))
+      done;
+      if sq_fnv1a payload <> !stored
+      then raise (Sq_error 26);
+      sq_persist_decode_raw payload
+    end
+    else begin
+      let m = String.length sq_persist_magic in
+      if n < m + 16
+         || String.sub data 0 m <> sq_persist_magic
+      then raise (Sq_error 26);
+      let payload = String.sub data m (n - m - 16) in
+      if Digest.string payload
+         <> String.sub data (n - 16) 16
+      then raise (Sq_error 26);
+      sq_persist_decode payload
+    end
+  end
+
 
 let sq_table_of db tname =
   List.find_opt

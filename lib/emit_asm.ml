@@ -50792,8 +50792,13 @@ let emit_builtins m buf =
     ".Lsq_sl_done:";
     "    ret";
   ] in
-  (* unit 97 persistence (ASM side): raw-slot file format,
-     magic "SCIDB97A" + u64 payload length + the four
+  (* unit 97 persistence, unit 98 unified format: the
+     raw-slot layout is the one file format both
+     backends read and write, magic "SCIDB98U" (load
+     also accepts the unit-97 ASM magic "SCIDB97A",
+     same payload; the unit-97 interp logical format
+     is read and migrated by the interp side, see
+     interp.ml) + u64 payload length + the four
      per-db regions (db slot 65536, view defs 4096,
      trigger defs 8192, FK defs 16384 = 94208 bytes) +
      u64 FNV-1a checksum of the payload.  Save writes
@@ -50802,9 +50807,7 @@ let emit_builtins m buf =
      checksum before copying anything in; corrupt is
      26 (SQLITE_NOTADB), IO failure is 14
      (SQLITE_CANTOPEN), the file is left untouched.
-     The interp side has its own logical format with a
-     different magic (see interp.ml); cross-backend
-     opens are a 26, unification is a later unit.  Path
+     Path
      slots: sa_sqlite_paths 16 x 1088 (len, bytes[1024],
      NUL); len 0 = in-memory.  No locking. *)
   let sq_persist_lines = [
@@ -51086,7 +51089,10 @@ let emit_builtins m buf =
     "    lea rcx, [rip + sa_sqlite_scratch]";
     "    mov rax, [rcx]";
     "    cmp rax, [rip + .Lsq_persist_magic]";
+    "    je .Lsq_pl_magic_ok";
+    "    cmp rax, [rip + .Lsq_persist_magic97]";
     "    jne .Lsq_pl_notadb";
+    ".Lsq_pl_magic_ok:";
     "    cmp qword ptr [rcx+8], 94208";
     "    jne .Lsq_pl_notadb";
     "    cmp qword ptr [rcx+16], 1";
@@ -51102,7 +51108,7 @@ let emit_builtins m buf =
     "    xor r14d, r14d";
     ".Lsq_pl_copy_loop:";
     "    cmp r12, 4";
-    "    jae .Lsq_pl_ok";
+    "    jae .Lsq_pl_seq";
     "    mov rdi, rbx";
     "    mov esi, r12d";
     "    call .Lsq_persist_region";
@@ -51115,6 +51121,27 @@ let emit_builtins m buf =
     "    add r14, rdx";
     "    inc r12";
     "    jmp .Lsq_pl_copy_loop";
+    "# unit 98: restore the trigger seq counter past";
+    "# every loaded seq so new triggers fire after them";
+    ".Lsq_pl_seq:";
+    "    xor r12d, r12d";
+    ".Lsq_pl_seq_loop:";
+    "    cmp r12, 8";
+    "    jae .Lsq_pl_ok";
+    "    mov rax, r12";
+    "    shl rax, 10";
+    "    lea rcx, [rip + sa_sqlite_scratch+69648]";
+    "    add rcx, rax";
+    "    cmp qword ptr [rcx], 0";
+    "    je .Lsq_pl_seq_next";
+    "    mov rax, [rcx+8]";
+    "    lea rcx, [rip + sa_sqlite_trig_seq]";
+    "    cmp rax, [rcx]";
+    "    jbe .Lsq_pl_seq_next";
+    "    mov [rcx], rax";
+    ".Lsq_pl_seq_next:";
+    "    inc r12";
+    "    jmp .Lsq_pl_seq_loop";
     ".Lsq_pl_create:";
     "    lea rdi, [r15+8]";
     "    mov esi, 1089";
@@ -51180,7 +51207,8 @@ let emit_builtins m buf =
     "    xor eax, eax";
     "    ret";
     "    .balign 8";
-    ".Lsq_persist_magic: .ascii \"SCIDB97A\"";
+    ".Lsq_persist_magic: .ascii \"SCIDB98U\"";
+    ".Lsq_persist_magic97: .ascii \"SCIDB97A\"";
     ".Lsq_memory_magic: .ascii \":memory:\"";
   ] in
   let sq_open_lines = [
