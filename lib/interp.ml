@@ -9632,7 +9632,7 @@ let env_descriptor it s =
    releases (double/bogus free is a no-op). *)
 let descriptor_ptr it v =
   match decode_ptr it v with
-  | Some (b, off) when b > 0 -> Some (b, off)
+  | Some (b, off) when b > 0 && Hashtbl.mem it.blocks b -> Some (b, off)
   | _ -> None
 
 let buffer_data_value it v =

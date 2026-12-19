@@ -398740,7 +398740,7 @@ let test_stdlib_exits () =
        \    call @sa_print_bytes(&ERR_MSG, 4)\n\
        \    return 1\n"
   in
-  expect_run "stdlib exits interp" src 0 "ok\n";
+  expect_run "stdlib exits interp" src 0 "ok\nok\n";
   (try
      let m = Compile.load_source ~filename:"<stdlib-exits>" src in
      ignore (Compile.verify m);
