@@ -4182,7 +4182,8 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
  | "PTTL"::_, _::k::_ -> ignore (expired k); (match Hashtbl.find_opt expiry k with Some t when exists k -> Resp.Int (Int64.of_float (max 0. ((t -. Unix.gettimeofday()) *. 1000.))) | _ -> Resp.Int (if exists k then -1L else -2L))
  | "EXPIRETIME"::_, _::k::_ -> ignore (expired k); (match Hashtbl.find_opt expiry k with Some t when exists k -> Resp.Int (Int64.of_float t) | _ -> Resp.Int (if exists k then -1L else -2L))
  | "PEXPIRETIME"::_, _::k::_ -> (match Hashtbl.find_opt expiry k with Some t when exists k -> Resp.Int (Int64.of_float (t *. 1000.)) | _ -> Resp.Int (if exists k then -1L else -2L))
- | "HDEL"::_, _::k::fs -> Resp.Int (Int64.of_int (match Hashtbl.find_opt hashes k with Some h->let n=List.fold_left (fun a f->if Hashtbl.mem h f then (Hashtbl.remove h f;Hashtbl.remove hexpiry (k,f);a+1) else a) 0 fs in if Hashtbl.length h=0 then remove_all k; n|None->0))
+ | "HDEL"::_, _::k::(_::_ as fs) -> if exists k && not (Hashtbl.mem hashes k) then Resp.Error wrong else Resp.Int (Int64.of_int (match Hashtbl.find_opt hashes k with Some h->let n=List.fold_left (fun a f->if Hashtbl.mem h f then (Hashtbl.remove h f;Hashtbl.remove hexpiry (k,f);a+1) else a) 0 fs in if Hashtbl.length h=0 then remove_all k; n|None->0))
+ | "HDEL"::_, _ -> Resp.Error "ERR wrong number of arguments for 'hdel' command"
  | (("BLPOP"|"BRPOP") as cmd)::_, _::ks ->
    let ks,timeout_s=match List.rev ks with t::r->List.rev r,t|[]->[],"0" in
    if ks=[] then Resp.Error ("ERR wrong number of arguments for '"^String.lowercase_ascii cmd^"' command") else
