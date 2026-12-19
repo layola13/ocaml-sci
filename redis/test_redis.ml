@@ -1275,4 +1275,154 @@ check "client-kill-user-tcp-real" (
        cleanup (); ok
      with _ -> cleanup (); false));
 
-check "client-kill-laddr-real" (Store.exec ["CLIENT";"KILL";"LADDR";"127.0.0.1:99999"]=Resp.Int 0L);print_endline "redis tests OK"
+check "client-kill-laddr-strong" (
+  (* CLIENT KILL LADDR: exact local ip:port match only (the listen
+     address, not the peer addr). Malformed forms and combined-filter
+     mismatches kill nobody, a subscribed victim's subscriptions are
+     cleaned up, two connections sharing one laddr are both counted,
+     self is skipped by default but not with SKIPME no, and an
+     unrelated connection keeps working throughout. *)
+  let has hay needle =
+    let lh = String.length hay and ln = String.length needle in
+    let rec go i = i + ln <= lh && (String.sub hay i ln = needle || go (i + 1)) in
+    go 0 in
+  let err = function Resp.Error _ -> true | _ -> false in
+  let a = Store.make_conn () and b = Store.make_conn ()
+  and c = Store.make_conn () and d = Store.make_conn ()
+  and e = Store.make_conn () in
+  Store.set_conn_local a "127.0.0.1:48240" 40;
+  Store.set_conn_local b "127.0.0.1:48241" 41;
+  Store.set_conn_local c "127.0.0.1:48242" 42;
+  Store.set_conn_local d "127.0.0.1:48243" 43;
+  Store.set_conn_local e "127.0.0.1:48243" 44;
+  Store.set_conn_addr b "127.0.0.1:58241";
+  ignore (Store.exec_conn b [ "CLIENT"; "SETNAME"; "killladdrvictim" ]);
+  ignore (Store.exec_conn b [ "SUBSCRIBE"; "killladdrchan" ]);
+  ignore (Store.exec_conn c [ "CLIENT"; "SETNAME"; "killladdrsurvivor" ]);
+  match Store.exec_conn c [ "CLIENT"; "ID" ] with
+  | Resp.Int idc ->
+    let idcs = Int64.to_string idc in
+    err (Store.exec_conn a [ "CLIENT"; "KILL"; "LADDR" ])
+    && err (Store.exec_conn a [ "CLIENT"; "KILL"; "LADDR"; "127.0.0.1:48241"; "junk" ])
+    && err (Store.exec_conn a [ "CLIENT"; "KILL"; "LADDR"; "127.0.0.1:48241"; "SKIPME"; "maybe" ])
+    && Store.exec_conn a [ "CLIENT"; "KILL"; "LADDR"; "127.0.0.1:99999" ] = Resp.Int 0L
+    && Store.exec_conn a [ "CLIENT"; "KILL"; "LADDR"; "127.0.0.1:48249" ] = Resp.Int 0L
+    (* peer addr is not the local addr: must not match *)
+    && Store.exec_conn a [ "CLIENT"; "KILL"; "LADDR"; "127.0.0.1:58241" ] = Resp.Int 0L
+    && Store.exec_conn a [ "CLIENT"; "KILL"; "LADDR"; "127.0.0.1:48241"; "TYPE"; "normal" ] = Resp.Int 0L
+    && Store.exec_conn a [ "CLIENT"; "KILL"; "LADDR"; "127.0.0.1:48241"; "USER"; "nosuch" ] = Resp.Int 0L
+    && Store.exec_conn a [ "CLIENT"; "KILL"; "LADDR"; "127.0.0.1:48241"; "ADDR"; "127.0.0.1:1" ] = Resp.Int 0L
+    && Store.exec_conn a [ "CLIENT"; "KILL"; "LADDR"; "127.0.0.1:48241"; "ID"; idcs ] = Resp.Int 0L
+    && Store.exec_conn b [ "PING" ] = Resp.Simple "PONG"
+    && Store.exec_conn a [ "client"; "kill"; "laddr"; "127.0.0.1:48241" ] = Resp.Int 1L
+    && err (Store.exec_conn b [ "PING" ])
+    && Store.exec_conn a [ "PUBLISH"; "killladdrchan"; "hello" ] = Resp.Int 0L
+    && (match Store.exec_conn a [ "CLIENT"; "LIST" ] with
+        | Resp.Bulk (Some s) ->
+          not (has s "name=killladdrvictim ") && has s "name=killladdrsurvivor "
+          && has s "laddr=127.0.0.1:48242 "
+        | _ -> false)
+    && Store.exec_conn a [ "CLIENT"; "KILL"; "LADDR"; "127.0.0.1:48241" ] = Resp.Int 0L
+    && Store.exec_conn a [ "CLIENT"; "KILL"; "LADDR"; "127.0.0.1:48243" ] = Resp.Int 2L
+    && err (Store.exec_conn d [ "PING" ]) && err (Store.exec_conn e [ "PING" ])
+    && Store.exec_conn a [ "CLIENT"; "KILL"; "LADDR"; "127.0.0.1:48243" ] = Resp.Int 0L
+    && Store.exec_conn c [ "PING" ] = Resp.Simple "PONG"
+    && Store.exec_conn a [ "CLIENT"; "KILL"; "LADDR"; "127.0.0.1:48240" ] = Resp.Int 0L
+    && Store.exec_conn a [ "PING" ] = Resp.Simple "PONG"
+    && Store.exec_conn a [ "CLIENT"; "KILL"; "LADDR"; "127.0.0.1:48240"; "SKIPME"; "no" ] = Resp.Int 1L
+    && err (Store.exec_conn a [ "PING" ])
+    && Store.exec_conn c [ "PING" ] = Resp.Simple "PONG"
+  | _ -> false);
+check "client-kill-laddr-tcp-real" (
+  (* Server-level CLIENT KILL LADDR over real TCP: every connection to
+     one listener shares its laddr, so killing the listen addr from
+     one conn closes the other two sockets (EOF) but skips self by
+     default; a wrong laddr kills nobody and a repeat gets :0. *)
+  let port = 26800 + (Unix.getpid () mod 1200) in
+  match Unix.fork () with
+  | 0 -> (try Server.serve port with _ -> ()); exit 0
+  | pid ->
+    let fds = ref [] in
+    let cleanup () =
+      List.iter (fun fd -> try Unix.close fd with _ -> ()) !fds;
+      (try Unix.kill pid Sys.sigkill with _ -> ());
+      ignore (Unix.waitpid [] pid) in
+    let contains hay needle =
+      let rec find i =
+        i + String.length needle <= String.length hay
+        && (String.sub hay i (String.length needle) = needle || find (i + 1)) in
+      find 0 in
+    let index_of hay needle =
+      let rec find i =
+        if i + String.length needle > String.length hay then -1
+        else if String.sub hay i (String.length needle) = needle then i
+        else find (i + 1) in
+      find 0 in
+    (try
+       let connect () =
+         let rec try_connect n =
+           let fd = Unix.socket Unix.PF_INET Unix.SOCK_STREAM 0 in
+           try
+             Unix.connect fd (Unix.ADDR_INET (Unix.inet_addr_loopback, port));
+             fds := fd :: !fds; fd
+           with Unix.Unix_error _ ->
+             Unix.close fd;
+             if n <= 0 then raise (Failure "kill laddr server did not start");
+             Unix.sleepf 0.05; try_connect (n - 1) in
+         try_connect 40 in
+       let send_cmd fd args =
+         let payload =
+           Resp.encode (Resp.Array (Some (List.map (fun a -> Resp.Bulk (Some a)) args))) in
+         ignore (Unix.write fd (Bytes.of_string payload) 0 (String.length payload)) in
+       let recv_until fd needle =
+         let buf = Bytes.create 4096 and acc = ref "" in
+         let rec loop tries =
+           if contains !acc needle then !acc
+           else if tries <= 0 then !acc
+           else
+             let r, _, _ = Unix.select [ fd ] [] [] 0.1 in
+             if r = [] then loop (tries - 1)
+             else begin
+               let n = Unix.read fd buf 0 (Bytes.length buf) in
+               if n > 0 then acc := !acc ^ Bytes.sub_string buf 0 n;
+               loop (tries - 1)
+             end in
+         loop 50 in
+       let eof fd =
+         let buf = Bytes.create 4096 in
+         let rec loop tries =
+           if tries <= 0 then false
+           else
+             let r, _, _ = Unix.select [ fd ] [] [] 0.1 in
+             if r = [] then loop (tries - 1)
+             else Unix.read fd buf 0 (Bytes.length buf) = 0 in
+         loop 50 in
+       let local_addr fd =
+         send_cmd fd [ "CLIENT"; "INFO" ];
+         let info = recv_until fd " fd=" in
+         let i = index_of info " laddr=" and j = index_of info " fd=" in
+         if i < 0 || j <= i + 7 then None
+         else Some (String.sub info (i + 7) (j - i - 7)) in
+       let a = connect () and b = connect () and c = connect () in
+       (match local_addr b with
+        | None -> cleanup (); false
+        | Some bladdr ->
+          (* laddr is the listen address all three share *)
+          let ok = bladdr = Printf.sprintf "127.0.0.1:%d" port in
+          send_cmd a [ "CLIENT"; "KILL"; "LADDR"; "127.0.0.1:1" ];
+          let ok = ok && contains (recv_until a ":0\r\n") ":0\r\n" in
+          send_cmd b [ "PING" ];
+          let ok = ok && contains (recv_until b "+PONG\r\n") "+PONG\r\n" in
+          send_cmd c [ "PING" ];
+          let ok = ok && contains (recv_until c "+PONG\r\n") "+PONG\r\n" in
+          send_cmd a [ "CLIENT"; "KILL"; "LADDR"; bladdr ];
+          let ok = ok && contains (recv_until a ":2\r\n") ":2\r\n" in
+          let ok = ok && eof b && eof c in
+          send_cmd a [ "CLIENT"; "KILL"; "LADDR"; bladdr ];
+          let ok = ok && contains (recv_until a ":0\r\n") ":0\r\n" in
+          send_cmd a [ "PING" ];
+          let ok = ok && contains (recv_until a "+PONG\r\n") "+PONG\r\n" in
+          cleanup (); ok)
+     with _ -> cleanup (); false));
+
+print_endline "redis tests OK"
