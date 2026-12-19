@@ -37,6 +37,12 @@ def handle(c):
             c.sendall(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n")
             c.sendall(b"3e8\r\n"+pat(1000,11)+b"\r\n")
             c.sendall(b"3e8\r\n"+pat(500,13))
+        elif path=="/chunk64":
+            BLOCK=bytes(range(256))*256
+            c.sendall(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n")
+            for k in range(4):
+                c.sendall(b"%x\r\n"%len(BLOCK)+BLOCK+b"\r\n")
+            c.sendall(b"0\r\n\r\n")
         elif path=="/clbig":
             body=pat(40000000)
             c.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 40000000\r\nConnection: close\r\n\r\n")

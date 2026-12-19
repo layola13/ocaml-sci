@@ -26303,11 +26303,16 @@ let emit_builtins m buf =
       e "    mov r8, qword ptr [r10+rbx*8]";
       e "    lea r10, [rip + sa_hc_stream_buflen]";
       e "    mov r9, qword ptr [r10+rbx*8]";
-      e "    mov rax, r9";
-      e "    sub rax, r8";
+      e ".Lh_sr_cscan:";
+      (* segment AI fix: the 8192 guard bounds the
+         size line itself, not the buffered remainder
+         (a fill can legitimately buffer a whole
+         64KB chunk behind its size line) *)
+      e "    mov rax, r8";
+      e "    lea r10, [rip + sa_hc_stream_bufpos]";
+      e "    sub rax, qword ptr [r10+rbx*8]";
       e "    cmp rax, 8192";
       e "    ja .Lh_sr_malformed";
-      e ".Lh_sr_cscan:";
       e "    cmp r8, r9";
       e "    jae .Lh_sr_csize_fill";
       e "    mov rax, qword ptr [rsp+8]";
