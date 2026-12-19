@@ -1527,3 +1527,31 @@ analyses/expand/peephole
 转 unit94。契约项仍等
 裁决。详见
 RESULT-WASM-UNIT93.md。
+
+## unit94 发射热点 analyses/expand/peephole
+
+定价（string_index，
+code ~85ms）：expand
+19.8 几乎全 rewrite_
+copies 19.1；analyses
+23.3（owning 10.1 /
+collect 5.5 / prims 3.9
+/ defscan 3.6）；
+peephole 18.0（decode
+13.5）。94b rewrite_
+copies 的 reg_prim /
+owning 改 lazy，code
+85→~74。94c peephole
+平行数组解码+死码原地
+压缩+verbatim 合并+
+恒等返回，peephole
+18→~8.5。94d owning
+预分类、escaped 前沿
+淘汰、defscan 融合、
+usage_tys 静态预计算，
+code ~68ms。发射字节
+哈希全程不变，普查
+1942/1942，test_wasm
+76/76，缺口 0。契约项
+仍等裁决。详见
+RESULT-WASM-UNIT94.md。
