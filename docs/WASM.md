@@ -1837,3 +1837,22 @@ while 循环；106e find_assignment 快路径
 186 发射哈希不变。普查 1942/1942，
 test_wasm 76/76，缺口 0。契约项仍等
 裁决。详见 RESULT-WASM-UNIT106.md。
+
+## unit107 剩余热点继续优化
+
+定价：si_build load 49.4（assign_call
+14.5）、code 54.7（analyses 18.4、whole
+17.0、peephole 9.7）；963_check
+check_forbidden 22.8、collect_macros
+12.5；运行时 b64dec60 279、hexdec64
+230、esc_html64 200 ns/iter。107b
+parse_call_rhs 单遍扫描（assign_call
+14.7→12.8ms）；107c fresh_regs_of 状态表
+（fresh 5.0→4.1ms）；107d hexdec SWAR
+字环 + esc_html 干净字直拷（230→53.7、
+200→49.0 ns/iter，探针内建 vs 宿主
+sha256 同）。试形撤回：check_forbidden
+尾递归、collect_macros 单遍、peep_decode
+内联均无收益。普查 1942/1942，
+test_wasm 76/76，缺口 0。契约项仍等
+裁决。详见 RESULT-WASM-UNIT107.md。
