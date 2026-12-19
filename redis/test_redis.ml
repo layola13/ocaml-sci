@@ -2222,4 +2222,4 @@ check "acl-getuser-real"
    (* clean up the test user; afterwards it is gone again *)
    && Store.exec ["ACL"; "DELUSER"; "getuser1"] = Resp.Int 1L
    && Store.exec ["ACL"; "GETUSER"; "getuser1"] = Resp.Array None);
-print_endline "redis tests OK"
+check "acl-dryrun-real" (Store.exec ["ACL";"DRYRUN";"default";"GET";"k"]=Resp.Bulk (Some "OK"));print_endline "redis tests OK"
