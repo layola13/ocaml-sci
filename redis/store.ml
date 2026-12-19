@@ -465,6 +465,7 @@ let client_reply_mode args =
   | ["CLIENT"; "REPLY"; ("ON" | "OFF" | "SKIP" as m)] -> Some m
   | _ -> None
 let valid_lib_value v = v <> "" && not (String.exists (fun ch -> ch <= ' ' || ch = '\127') v)
+let valid_client_name v = not (String.exists (fun ch -> ch <= ' ' || ch = '\127') v)
 let server_start=Unix.gettimeofday()
 let client_info_string ~flags ~id ~addr ~name ~age ~idle ~sub ~psub ~multi ~watch ~lib_name ~lib_ver =
   Printf.sprintf
@@ -1190,7 +1191,8 @@ let exec_main args = (match args with _::k::_ -> ignore (expired k); purge_hexpi
  | "QUIT"::_, _ -> Resp.Simple "OK"
  | "RESET"::_, _ -> global_reply_off:=false; global_reply_skip_next:=false; Resp.Simple "RESET"
  | "HELLO"::_, _::v::_ -> if v="2"||v="3" then Resp.Array (Some [Resp.Bulk (Some "server");Resp.Bulk (Some "redis");Resp.Bulk (Some "version");Resp.Bulk (Some "7.0.0");Resp.Bulk (Some "proto");Resp.Int (Int64.of_string v);Resp.Bulk (Some "id");Resp.Int 1L;Resp.Bulk (Some "mode");Resp.Bulk (Some "standalone");Resp.Bulk (Some "role");Resp.Bulk (Some "master");Resp.Bulk (Some "modules");Resp.Array (Some [])]) else Resp.Error "ERR unsupported protocol version"
- | "CLIENT"::"SETNAME"::_, _::_::n::_ -> client_name:=Some n;Resp.Simple "OK"
+ | "CLIENT"::"SETNAME"::_, [_;_;n] when valid_client_name n -> client_name:=Some n;Resp.Simple "OK"
+ | "CLIENT"::"SETNAME"::_, _ -> Resp.Error "ERR syntax error"
  | "CLIENT"::"GETNAME"::_, _ -> Resp.Bulk !client_name
  | "CLIENT"::"ID"::_, _ -> Resp.Int 1L
  | "CLIENT"::"INFO"::_, _ -> Resp.Bulk (Some (client_info_string ~flags:("N" ^ (if !global_no_evict then "e" else "") ^ (if !global_no_touch then "T" else "")) ~id:1
@@ -2686,7 +2688,7 @@ let rec exec_conn_inner c args=
  |"EXEC"::_ -> let q=List.rev c.queue in c.in_multi<-false;c.queue<-[];if List.exists (fun (k,v)->Hashtbl.find_opt tbl k<>v) c.watched then (c.watched<-[];Resp.Array None) else (c.watched<-[];Resp.Array (Some (List.map (exec_conn_inner c) q)))
  |_ when c.in_multi -> c.queue<-args::c.queue;Resp.Simple "QUEUED"
  |cmd::_ when (c.pc.pc_subs<>[]||c.pc.pc_psubs<>[]) && not (List.mem cmd ["SUBSCRIBE";"PSUBSCRIBE";"UNSUBSCRIBE";"PUNSUBSCRIBE";"PING";"QUIT";"RESET";"CLIENT"]) -> Resp.Error "ERR subscribed mode: command not allowed"
- |"CLIENT"::"SETNAME"::_ -> (match args with _::_::n::_ -> c.cname<-Some n;Resp.Simple "OK" | _ -> Resp.Error "ERR syntax error")
+ |"CLIENT"::"SETNAME"::_ -> (match args with [_;_;n] when valid_client_name n -> c.cname<-Some n;Resp.Simple "OK" | _ -> Resp.Error "ERR syntax error")
  |"CLIENT"::"GETNAME"::_ -> Resp.Bulk c.cname
  |"CLIENT"::"ID"::_ -> Resp.Int (Int64.of_int c.pc.pc_id)
  |"CLIENT"::"INFO"::_ -> Resp.Bulk (Some (client_info_string
