@@ -1521,7 +1521,41 @@ let exec args = (match args with _::k::_ -> ignore (expired k); purge_hexpiry k 
                | None -> Hashtbl.remove hexpiry (k,f)) pairs;
              purge_hexpiry k;
              Resp.Int 1L)
- | "HEXPIRE"::_, _::k::_::"FIELDS"::_::rest -> Resp.Array (Some (List.map (fun f -> match Hashtbl.find_opt hashes k with Some h when Hashtbl.mem h f -> Resp.Int 1L | _ -> Resp.Int (-2L)) rest))
+ | (("HEXPIRE"|"HPEXPIRE"|"HEXPIREAT"|"HPEXPIREAT") as cmd)::_, _::k::tstr::rest ->
+   (* HEXPIRE/HPEXPIRE/HEXPIREAT/HPEXPIREAT key time [NX|XX|GT|LT] FIELDS n f...
+      Per field: 1 expiry set, 2 field deleted (deadline in past),
+      0 condition not met, -2 field/key missing. No-expiry counts as
+      infinite for GT (fails) / LT (passes). *)
+   if Hashtbl.mem tbl k || Hashtbl.mem lists k || Hashtbl.mem sets k || Hashtbl.mem zsets k || Hashtbl.mem hlls k || Hashtbl.mem streams k then Resp.Error wrong
+   else (match float_of_string_opt tstr with
+     | None -> Resp.Error "ERR value is not an integer or out of range"
+     | Some t ->
+       let now = Unix.gettimeofday () in
+       let deadline = match cmd with "HEXPIRE" -> now +. t | "HPEXPIRE" -> now +. t /. 1000. | "HEXPIREAT" -> t | _ -> t /. 1000. in
+       let cond, rest = match rest with x::r when List.mem (String.uppercase_ascii x) ["NX";"XX";"GT";"LT"] -> (Some (String.uppercase_ascii x), r) | _ -> (None, rest) in
+       (match rest with
+        | x::n::fields when String.uppercase_ascii x = "FIELDS" ->
+          (match int_of_string_opt n with
+           | Some cnt when cnt > 0 && List.length fields = cnt ->
+             let h = Hashtbl.find_opt hashes k in
+             let res = List.map (fun f ->
+               match h with
+               | Some h when Hashtbl.mem h f ->
+                 let cur = Hashtbl.find_opt hexpiry (k,f) in
+                 let ok = match cond with
+                   | None -> true
+                   | Some "NX" -> cur = None
+                   | Some "XX" -> cur <> None
+                   | Some "GT" -> (match cur with Some c -> deadline > c | None -> false)
+                   | _ -> (match cur with Some c -> deadline < c | None -> true) in
+                 if not ok then Resp.Int 0L
+                 else if deadline <= now then (Hashtbl.remove h f; Hashtbl.remove hexpiry (k,f); Resp.Int 2L)
+                 else (Hashtbl.replace hexpiry (k,f) deadline; Resp.Int 1L)
+               | _ -> Resp.Int (-2L)) fields in
+             (match h with Some h when Hashtbl.length h = 0 -> Hashtbl.remove hashes k; clear_hexpiry k | _ -> ());
+             Resp.Array (Some res)
+           | _ -> Resp.Error "ERR syntax error")
+        | _ -> Resp.Error "ERR syntax error"))
  | cmd::_, _ -> Resp.Error ("ERR unknown command '"^String.lowercase_ascii cmd^"'")
  | [], _ -> Resp.Error "ERR empty command"
 type conn={mutable in_multi:bool;mutable queue:string list list;mutable watched:((string*string option) list)}
