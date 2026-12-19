@@ -97,6 +97,27 @@ let expect_run name src expected_code expected_out =
   | Interp.Panic_exn (c, m) ->
       report name false (Printf.sprintf "panic %d %s" c m)
 
+(* expect_run with fd 0 redirected to a temp file holding [input]
+   (scanf/getchar stdin probes); fd 0 restored afterwards. *)
+let expect_run_stdin name src input expected_code expected_out =
+  let path = Filename.temp_file "ocaml_sci_stdin" ".txt" in
+  let oc = open_out_bin path in
+  output_string oc input;
+  close_out oc;
+  let saved = Unix.dup Unix.stdin in
+  let fd = Unix.openfile path [ Unix.O_RDONLY ] 0 in
+  Unix.dup2 fd Unix.stdin;
+  Unix.close fd;
+  (try expect_run name src expected_code expected_out
+   with e ->
+     Unix.dup2 saved Unix.stdin;
+     Unix.close saved;
+     Sys.remove path;
+     raise e);
+  Unix.dup2 saved Unix.stdin;
+  Unix.close saved;
+  Sys.remove path
+
 let prelude =
   "@extern sa_print_bytes(&msg: ptr, len: u64) -> void\n\
    @const OK_MSG = utf8:\"ok\\n\"\n\
@@ -23996,8 +24017,8 @@ let test_emit_c () =
   let dir = Filename.temp_file "ocaml_sci_c_" "" in
   Sys.remove dir;
   Unix.mkdir dir 0o755;
-  let run_case ?rt ?(wrap = false) ?(ccflags = "-std=c99 -O1") name src
-      want_code want_out =
+  let run_case ?rt ?(wrap = false) ?(ccflags = "-std=c99 -O1") ?stdin
+      name src want_code want_out =
     (try
        let m = Compile.load_source ~filename:"<c-test>" src in
        ignore (Compile.verify m);
@@ -24027,7 +24048,18 @@ let test_emit_c () =
        if build <> 0 then
          report ("emit_c " ^ name) false "cc failed (see .c.err)"
        else begin
-         let ic = Unix.open_process_in (Filename.quote bpath ^ " 2>/dev/null") in
+         let cmd =
+           match stdin with
+           | None -> Filename.quote bpath ^ " 2>/dev/null"
+           | Some input ->
+               let ipath = Filename.concat dir (name ^ ".stdin") in
+               let oc = open_out_bin ipath in
+               output_string oc input;
+               close_out oc;
+               Filename.quote bpath ^ " < " ^ Filename.quote ipath
+               ^ " 2>/dev/null"
+         in
+         let ic = Unix.open_process_in cmd in
          let buf = Buffer.create 64 in
          (try
             while true do
@@ -102960,6 +102992,80 @@ L_E:
            @main() -> i32:\nL_E:\n    buf = alloc 16\n\
            \    r = call @scanf(0, buf)\n\
            \    !r\n    !buf\n    return 0\n");
+  (* scanf-pushback A (scanf-pushback-eval option A): generated
+     C stdin is unbuffered when scanf/getchar is declared, so
+     mixing scanf/getchar with raw sa_io_read loses only the
+     pushback byte on both ends (the interpreter shape), not a
+     whole libc buffer window.  Same-source differential,
+     stdin fed on both ends. *)
+  let scanf_mix_src =
+    {|@extern scanf(&fmt: ptr, ...) -> i32
+@extern printf(&fmt: ptr, ...) -> i32
+@extern sa_io_read(h: u64, buf: ptr, cap: u64, out_len: ptr) -> i32
+@const F1 = utf8:"%d"
+@const FO = utf8:"a=%d n=%d s=[%s]\n"
+@main() -> i32:
+L_E:
+    buf = alloc 128
+    p64 = ptr_add buf, 64
+    r = call @scanf(&F1, buf)
+    a = load buf+0 as i32
+    slot = alloc 8
+    rc = call @sa_io_read(1, p64, 32, slot)
+    n = load slot+0 as i64
+    q = call @printf(&FO, a, n, p64)
+    !q
+    !rc
+    !n
+    !a
+    !r
+    !p64
+    !slot
+    !buf
+    return 0
+|}
+  in
+  let getchar_mix_src =
+    {|@extern getchar() -> i32
+@extern printf(&fmt: ptr, ...) -> i32
+@extern sa_io_read(h: u64, buf: ptr, cap: u64, out_len: ptr) -> i32
+@const FO = utf8:"g=%c n=%d s=[%s]\n"
+@main() -> i32:
+L_E:
+    buf = alloc 128
+    slot = alloc 8
+    g = call @getchar()
+    rc = call @sa_io_read(1, buf, 32, slot)
+    n = load slot+0 as i64
+    q = call @printf(&FO, g, n, buf)
+    !q
+    !rc
+    !n
+    !g
+    !slot
+    !buf
+    return 0
+|}
+  in
+  run_case ~stdin:"42 hello\n" "scanf_pushback_a"
+    (prelude ^ scanf_mix_src) 0 "a=42 n=6 s=[hello\n]\n";
+  expect_run_stdin "interp scanf pushback a" scanf_mix_src
+    "42 hello\n" 0 "a=42 n=6 s=[hello\n]\n";
+  run_case ~stdin:"Xhello\n" "getchar_pushback_a"
+    (prelude ^ getchar_mix_src) 0 "g=X n=6 s=[hello\n]\n";
+  expect_run_stdin "interp getchar pushback a" getchar_mix_src
+    "Xhello\n" 0 "g=X n=6 s=[hello\n]\n";
+  check "emit_c stdin ionbf gating"
+    (contains (emit_src (prelude ^ scanf_mix_src))
+       "setvbuf(stdin, NULL, _IONBF, 0)"
+     && contains (emit_src (prelude ^ getchar_mix_src))
+          "setvbuf(stdin, NULL, _IONBF, 0)"
+     && not
+          (contains
+             (emit_src
+                (prelude
+                 ^ "@main() -> i32:\nL_E:\n    return 0\n"))
+             "setvbuf(stdin"));
   (* fileno family (fileno-eval option A): fileno returns the
      stream fd, fdopen wraps an fd (bad fd and mode/access
      mismatch NULL like glibc, "w" does not truncate, "a"
