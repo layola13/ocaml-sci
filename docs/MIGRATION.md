@@ -2296,6 +2296,90 @@ kind 7 扩 op 3/4/5（名 scratch+128）：保存点
 （sa_sqlite_txn_active 之后），既有符号偏移
 不动；open/close 清 meta，快照只在活深度下
 读、槽复用无残留，
+sqlite CREATE VIEW/DROP VIEW（单元 93，interp
+与 ASM 同语义，丑小鸭自定方向）：CREATE VIEW
+[IF NOT EXISTS] v [(列名清单)] AS SELECT...，
+SELECT 为既有全组合面（WHERE/JOIN/LEFT JOIN/
+聚合/GROUP BY/HAVING/DISTINCT/ORDER BY/LIMIT/
+UNION[ALL]/IN 与 EXISTS 与标量子查询/表达式，
+FROM 必备）；DROP VIEW [IF EXISTS] v。创建不
+校验内层引用（同 SQLite 实测：引用尚不存在的
+表/列、自引用、成环均可创建，查询时报错 1；
+基表后建/删后重建同名同列则视图复活），但
+内层在创建时可求值时清单个数须与结果列数
+一致、结果列数至多 8、无清单最终列名至多
+15B，否则创建报错 1 不登记（SQLite 清单
+个数不符创建成功、查询才报错，明记偏离；
+内层不可求值时这些判定推迟到查询）。列名
+清单覆盖结果列名，清单重名（大小写不敏感）/
+空/超 8 个解析期报错 1（SQLite 重名清单自动
+改名，明记偏离）；无清单列名取 SELECT 结果
+列名、重名后出现者依次试原名加 :1、:2 取首个
+未占用者（同 CTAS/SQLite 实测，聚合规范名与
+表达式源文本同 CTAS 口径）。视图每次语句按
+当前基表数据求值（非物化快照，语句内为语句
+前快照）：SELECT FROM 视图可组合 WHERE/
+ORDER BY/LIMIT/DISTINCT/聚合/GROUP BY/HAVING、
+与表/视图 JOIN、子查询 IN/EXISTS/标量引用、
+INSERT..SELECT FROM 视图、CTAS FROM 视图、
+UNION 分支引用、视图引用视图（链式，环在
+查询时报错 1 不造行）。与表/视图重名报错 1，
+IF NOT EXISTS 已存跳过且不校验内层引用（同
+实测，坏引用亦跳过，坏形与内层 ? 仍报错），
+与索引重名报错 1 且 IF NOT EXISTS 不豁免（同
+实测）；CREATE TABLE/CTAS 用视图名报错 1、
+IF NOT EXISTS 跳过，CREATE INDEX 用视图名
+或 ON 视图报错 1（IF NOT EXISTS 不豁免，同
+实测）。DROP VIEW 表名、DROP TABLE 视图名
+报错 1 且 IF EXISTS 不豁免（同实测），DROP
+VIEW 索引名/不存在名报错 1、IF EXISTS 跳过。
+视图不可写：INSERT（含 INSERT..SELECT/
+REPLACE/UPSERT/RETURNING）/UPDATE/DELETE
+视图报错 1 不改数据（prepare 即报），ALTER
+TABLE 视图（ADD/RENAME/DROP COLUMN）报错 1
+（prepare 只校验形）。基表 ALTER RENAME TO/
+RENAME COLUMN 后视图定义跟随改名仍可用
+（星号视图列名随之，清单名不变，同实测；
+但改列名使下游视图引用的旧列名失效时
+SQLite 拒绝改名、本引擎改名成功而下游查询
+报错，明记偏离），DROP COLUMN 被视图显式
+引用时报错 1 不删（同实测，星号视图不算
+显式引用、删列后收缩，ADD COLUMN 后星号
+视图扩张），DROP 基表后查视图报错 1；
+改名/删列的视图引用判定按定义文本标识符
+扫描（字符串字面量、函数名、AS 别名、限定
+词不算列引用），子查询/无 AS 别名同名等角落
+可能与 SQLite 不同，明记。事务/保存点回滚
+含视图登记，close 槽复用无残留，多 db 独立。
+界（明记偏离）：每 db 至多 4 个视图（与表
+界分开计，恰界可达、第 5 个报错 1，SQLite
+无此界）、视图名/清单名至多 15B、定义文本
+至多 512B（改名重写超界报错 1 不改表）、
+结果列至多 8、物化行至多 32（超界查询报错
+1 不造行，创建时行数不判）；? 在视图定义中
+解析期报错 1（同实测 parameters are not
+allowed in views，字符串字面量内 ? 不算）。
+TEMP/TEMPORARY VIEW、AS VALUES、AS
+(SELECT...)、CREATE OR REPLACE VIEW 报错 1
+（SQLite 前三者中 TEMP/VALUES 合法，明记
+偏离）。路径面沿 DDL：query_json 对 CREATE/
+DROP VIEW 报错 1 且 out 槽清零不生效，exec/
+step 生效（step_json ready=0、sqlite3_step
+DONE），prepare 只校验形（内层引用不校验、
+? 报错），reset 后重执行按当时状态判定；
+prepare SELECT FROM 视图按当前物化列校验。
+旧语料无把 CREATE/DROP VIEW 当坏形的语句。
+ASM kind 12/13：视图登记新区
+sa_sqlite_view_defs 16 db x 4 x 1024（名/清单/
+定义文本）加物化槽 sa_sqlite_view_slots
+16 x 4 x 16384 与事务/保存点视图快照区，
+追加于 .bss 末尾（sa_sqlite_sp_meta 之后），
+既有符号偏移不动；每条语句解析前先按登记
+序多轮刷新物化槽（复用 CTAS 捕获路径，坏
+视图槽失效、引用时报错，无关语句不受影响，
+RETURNING 缓存跨刷新保存恢复），表查找扩
+至物化槽、写/DDL 路径按登记表拒视图名，
+open/close 清登记与物化槽，
 sys 文件内在函数与 sa_std_read.
 sa_std 声明 extern 已全覆盖；剩余工作为语料回归、边界加固与性能。
 
