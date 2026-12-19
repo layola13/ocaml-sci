@@ -2410,4 +2410,102 @@ check "fcall-real"
        && List.mem "fcall_ro" (members "slow")
        && List.mem "fcall_ro" (members "read")
        && not (List.mem "fcall" (members "read"))));
-check "eval-real" (Store.exec ["EVAL";"return ARGV[1]";"0";"hi"]=Resp.Bulk (Some "hi"));check "script-real" (match Store.exec ["SCRIPT";"LOAD";"return 1"] with Resp.Bulk (Some h)->String.length h=40 && Store.exec ["SCRIPT";"EXISTS";h]=Resp.Array (Some [Resp.Int 1L]) && Store.exec ["EVALSHA";h;"0"]=Resp.Int 1L && Store.exec ["SCRIPT";"FLUSH"]=Resp.Simple "OK" && Store.exec ["SCRIPT";"EXISTS";h]=Resp.Array (Some [Resp.Int 0L])|_->false);print_endline "redis tests OK"
+check "eval-real" (Store.exec ["EVAL";"return ARGV[1]";"0";"hi"]=Resp.Bulk (Some "hi"));check "script-real" (match Store.exec ["SCRIPT";"LOAD";"return 1"] with Resp.Bulk (Some h)->String.length h=40 && Store.exec ["SCRIPT";"EXISTS";h]=Resp.Array (Some [Resp.Int 1L]) && Store.exec ["EVALSHA";h;"0"]=Resp.Int 1L && Store.exec ["SCRIPT";"FLUSH"]=Resp.Simple "OK" && Store.exec ["SCRIPT";"EXISTS";h]=Resp.Array (Some [Resp.Int 0L])|_->false);check "function-flush-delete-list-strong"
+  (let bulk s = Resp.Bulk (Some s) in
+   let is_err = function Resp.Error _ -> true | _ -> false in
+   let lib_names = function
+     | Resp.Array (Some libs) ->
+       List.map (function
+         | Resp.Array (Some (_ :: Resp.Bulk (Some n) :: _)) -> n
+         | _ -> "?") libs
+     | _ -> ["<not-array>"] in
+   let code_alpha =
+     "#!lua name=alpha\n"
+     ^ "redis.register_function{function_name='a1', callback=function(keys, args) return 'A1' end, description='alpha one'}\n"
+     ^ "redis.register_function{function_name='a2', callback=function(keys, args) return 'A2' end, flags={'no-writes'}}\n" in
+   let code_alpine =
+     "#!lua name=alpine\nredis.register_function('alp1', function(keys, args) return 'ALP' end)\n" in
+   let code_beta =
+     "#!lua name=beta\nredis.register_function('b1', function(keys, args) return 'B1' end)\n" in
+   (* FLUSH on empty registry; LIST empty *)
+   Store.exec ["FUNCTION"; "FLUSH"] = Resp.Simple "OK"
+   && Store.exec ["FUNCTION"; "LIST"] = Resp.Array (Some [])
+   && Store.exec ["FUNCTION"; "LOAD"; code_alpha] = bulk "alpha"
+   && Store.exec ["FUNCTION"; "LOAD"; code_alpine] = bulk "alpine"
+   && Store.exec ["FUNCTION"; "LOAD"; code_beta] = bulk "beta"
+   (* LIST all, sorted; LIBRARYNAME is a glob pattern, case-sensitive *)
+   && lib_names (Store.exec ["FUNCTION"; "LIST"]) = ["alpha"; "alpine"; "beta"]
+   && lib_names (Store.exec ["FUNCTION"; "LIST"; "LIBRARYNAME"; "alp*"])
+        = ["alpha"; "alpine"]
+   && lib_names (Store.exec ["FUNCTION"; "LIST"; "LIBRARYNAME"; "alpha"])
+        = ["alpha"]
+   && lib_names (Store.exec ["FUNCTION"; "LIST"; "LIBRARYNAME"; "ALPHA"]) = []
+   && lib_names (Store.exec ["FUNCTION"; "LIST"; "LIBRARYNAME"; "a?pha"])
+        = ["alpha"]
+   && lib_names (Store.exec ["FUNCTION"; "LIST"; "LIBRARYNAME"; "[ab]*"])
+        = ["alpha"; "alpine"; "beta"]
+   && lib_names (Store.exec ["FUNCTION"; "LIST"; "LIBRARYNAME"; "*"])
+        = ["alpha"; "alpine"; "beta"]
+   && lib_names (Store.exec ["function"; "list"; "libraryname"; "b*"])
+        = ["beta"]
+   (* description/flags rendered; no library_code without WITHCODE *)
+   && (let rec contains v = function
+         | Resp.Array (Some xs) -> List.exists (contains v) xs
+         | x -> x = v in
+       match Store.exec ["FUNCTION"; "LIST"; "LIBRARYNAME"; "alpha"] with
+       | (Resp.Array (Some [Resp.Array (Some fields)]) as whole) ->
+         not (List.mem (bulk "library_code") fields)
+         && contains (bulk "alpha one") whole
+         && contains (bulk "no-writes") whole
+       | _ -> false)
+   (* WITHCODE (either order, lowercase) adds the verbatim code *)
+   && (match Store.exec ["FUNCTION"; "LIST"; "withcode";
+                          "libraryname"; "beta"] with
+       | Resp.Array (Some [Resp.Array (Some fields)]) ->
+         List.mem (bulk "library_code") fields
+         && List.mem (bulk code_beta) fields
+       | _ -> false)
+   (* LIST syntax errors *)
+   && is_err (Store.exec ["FUNCTION"; "LIST"; "LIBRARYNAME"])
+   && is_err (Store.exec ["FUNCTION"; "LIST"; "BOGUS"])
+   && is_err (Store.exec ["FUNCTION"; "LIST"; "WITHCODE"; "extra"])
+   (* DELETE removes exactly that library: LIST/FCALL/STATS follow *)
+   && Store.exec ["FCALL"; "b1"; "0"] = bulk "B1"
+   && Store.exec ["FUNCTION"; "DELETE"; "beta"] = Resp.Simple "OK"
+   && lib_names (Store.exec ["FUNCTION"; "LIST"]) = ["alpha"; "alpine"]
+   && Store.exec ["FCALL"; "b1"; "0"] = Resp.Error "ERR Function not found"
+   && Store.exec ["FUNCTION"; "DELETE"; "beta"]
+        = Resp.Error "ERR Library not found"
+   && is_err (Store.exec ["FUNCTION"; "DELETE"])
+   && is_err (Store.exec ["FUNCTION"; "DELETE"; "alpha"; "extra"])
+   && lib_names (Store.exec ["FUNCTION"; "LIST"]) = ["alpha"; "alpine"]
+   (* deleted function names are freed for re-registration elsewhere *)
+   && Store.exec ["function"; "delete"; "alpine"] = Resp.Simple "OK"
+   && Store.exec ["FUNCTION"; "LOAD";
+                  "#!lua name=gamma\nredis.register_function('alp1', function(keys, args) return 'G1' end)\n"]
+        = bulk "gamma"
+   && Store.exec ["FCALL"; "alp1"; "0"] = bulk "G1"
+   && (match Store.exec ["FUNCTION"; "STATS"] with
+       | Resp.Array (Some [_; _; _;
+           Resp.Array (Some [_; Resp.Array (Some
+             [_; Resp.Int 2L; _; Resp.Int 3L])])]) -> true
+       | _ -> false)
+   (* bad FLUSH option errors and does not clear the registry *)
+   && is_err (Store.exec ["FUNCTION"; "FLUSH"; "BOGUS"])
+   && is_err (Store.exec ["FUNCTION"; "FLUSH"; "ASYNC"; "extra"])
+   && lib_names (Store.exec ["FUNCTION"; "LIST"]) = ["alpha"; "gamma"]
+   (* FLUSH SYNC/ASYNC (lowercase too) empties everything *)
+   && Store.exec ["function"; "flush"; "sync"] = Resp.Simple "OK"
+   && Store.exec ["FUNCTION"; "LIST"] = Resp.Array (Some [])
+   && Store.exec ["FCALL"; "a1"; "0"] = Resp.Error "ERR Function not found"
+   && (match Store.exec ["FUNCTION"; "STATS"] with
+       | Resp.Array (Some [_; _; _;
+           Resp.Array (Some [_; Resp.Array (Some
+             [_; Resp.Int 0L; _; Resp.Int 0L])])]) -> true
+       | _ -> false)
+   && Store.exec ["FUNCTION"; "FLUSH"; "ASYNC"] = Resp.Simple "OK"
+   (* same library/function names load again after FLUSH *)
+   && Store.exec ["FUNCTION"; "LOAD"; code_alpha] = bulk "alpha"
+   && Store.exec ["FCALL"; "a1"; "0"] = bulk "A1"
+   && Store.exec ["FUNCTION"; "FLUSH"] = Resp.Simple "OK");
+print_endline "redis tests OK"

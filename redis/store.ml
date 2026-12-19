@@ -1443,7 +1443,7 @@ type fn_library = {
   fl_name : string;
   fl_engine : string;
   fl_code : string;
-  fl_functions : (string * string list) list;
+  fl_functions : (string * string list * string option) list;
 }
 let fn_libraries : (string, fn_library) Hashtbl.t = Hashtbl.create 8
 let fn_find_sub s sub from =
@@ -1516,6 +1516,20 @@ let fn_parse_library code =
                   collect (ob + 1) []
                 | _ -> [])
              | _ -> [] in
+           let description_after pos =
+             let limit =
+               match fn_find_sub code "register_function" pos with
+               | Some nxt -> min (pos + 400) nxt
+               | None -> pos + 400 in
+             match fn_find_sub code "description" pos with
+             | Some di when di < limit ->
+               (match String.index_from_opt code di '=' with
+                | Some eq when eq < limit ->
+                  (match quoted_after (eq + 1) limit with
+                   | Some (d, _) -> Some d
+                   | None -> None)
+                | _ -> None)
+             | _ -> None in
            let rec scan pos acc =
              match fn_find_sub code "register_function" pos with
              | None -> List.rev acc
@@ -1527,7 +1541,7 @@ let fn_parse_library code =
                  | _ -> after in
                (match quoted_after name_pos (after + 200) with
                 | Some (fname, next) ->
-                  scan next ((fname, flags_after after) :: acc)
+                  scan next ((fname, flags_after after, description_after after) :: acc)
                 | None -> scan after acc) in
            Ok { fl_name = name; fl_engine = "LUA"; fl_code = code;
                 fl_functions = scan 0 [] })
@@ -1541,15 +1555,15 @@ let fn_load ~replace code =
                     lib.fl_name)
     else
       let clash =
-        List.find_opt (fun (fname, _) ->
+        List.find_opt (fun (fname, _, _) ->
           Hashtbl.fold (fun lname other acc ->
             acc || (lname <> lib.fl_name
-                    && List.exists (fun (f, _) -> f = fname)
+                    && List.exists (fun (f, _, _) -> f = fname)
                          other.fl_functions))
             fn_libraries false)
           lib.fl_functions in
       (match clash with
-       | Some (fname, _) ->
+       | Some (fname, _, _) ->
          Resp.Error (Printf.sprintf "ERR Function '%s' already exists" fname)
        | None ->
          Hashtbl.replace fn_libraries lib.fl_name lib;
@@ -1568,7 +1582,9 @@ let fn_list args =
     let libs =
       Hashtbl.fold (fun _ lib acc -> lib :: acc) fn_libraries []
       |> List.filter (fun lib ->
-           match name with None -> true | Some n -> lib.fl_name = n)
+           match name with
+           | None -> true
+           | Some pat -> glob_match pat lib.fl_name)
       |> List.sort (fun a b -> String.compare a.fl_name b.fl_name) in
     let bulk s = Resp.Bulk (Some s) in
     Resp.Array (Some (List.map (fun lib ->
@@ -1576,10 +1592,11 @@ let fn_list args =
         bulk "library_name"; bulk lib.fl_name;
         bulk "engine"; bulk lib.fl_engine;
         bulk "functions";
-        Resp.Array (Some (List.map (fun (fname, flags) ->
+        Resp.Array (Some (List.map (fun (fname, flags, descr) ->
           Resp.Array (Some [
             bulk "name"; bulk fname;
-            bulk "description"; Resp.Bulk None;
+            bulk "description";
+            (match descr with Some d -> bulk d | None -> Resp.Bulk None);
             bulk "flags";
             Resp.Array (Some (List.map bulk flags)) ]))
           lib.fl_functions)) ]
@@ -1680,7 +1697,7 @@ let function_command args =
          "FLUSH [ASYNC|SYNC]\n    Delete all libraries.";
          "HELP\n    Return this help.";
          "KILL\n    Kill the currently executing function.";
-         "LIST [LIBRARYNAME <library-name>] [WITHCODE]\n    Return information about all libraries.";
+         "LIST [LIBRARYNAME <library-name-pattern>] [WITHCODE]\n    Return information about all libraries.";
          "LOAD [REPLACE] <function-code>\n    Create a library with the given code.";
          "RESTORE <payload> [FLUSH|APPEND|REPLACE]\n    Restore libraries from a DUMP payload.";
          "STATS\n    Return information about the function engines." ]))
@@ -3092,8 +3109,9 @@ let fcall_command ~readonly args =
              match acc with
              | Some _ -> acc
              | None ->
-               (match List.assoc_opt fname lib.fl_functions with
-                | Some flags -> Some (lib, flags)
+               (match List.find_opt (fun (n, _, _) -> n = fname)
+                        lib.fl_functions with
+                | Some (_, flags, _) -> Some (lib, flags)
                 | None -> None))
              fn_libraries None in
          (match found with
