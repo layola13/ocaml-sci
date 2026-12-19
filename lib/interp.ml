@@ -429,6 +429,8 @@ type interp = {
   waitgroups : (int, int ref) Hashtbl.t;
   globals_u64 : (string, int64) Hashtbl.t;
   modstate : (int64, int64) Hashtbl.t;
+  thr_tls : int64 ref;
+  thr_mutexes : ((int * int64), bool) Hashtbl.t;
   globals_bytes : (string, string) Hashtbl.t;
   idmaps : (int, (int64, string) Hashtbl.t) Hashtbl.t;
   idsets : (int, (int64, unit) Hashtbl.t) Hashtbl.t;
@@ -549,6 +551,8 @@ let create ~argv ~gas_limit ~stdout_cb ~stderr_cb m =
       waitgroups = Hashtbl.create 8;
       globals_u64 = Hashtbl.create 8;
       modstate = Hashtbl.create 8;
+      thr_tls = ref 0L;
+      thr_mutexes = Hashtbl.create 8;
       globals_bytes = Hashtbl.create 8;
       idmaps = Hashtbl.create 4;
       idsets = Hashtbl.create 4;
@@ -16321,6 +16325,77 @@ and call_builtin it name args =
   | "sa_modstate_set_u64" | "sa_modstate_set" ->
       Hashtbl.replace it.modstate (to_int64 (need 0)) (to_int64 (need 1));
       VInt 0L
+  (* thr family + fd/errno/signal gaps (ococ hello blocker,
+     komodo 67800 signatures, 67894 nails): one TLS slot,
+     unset reads 0; mutex/cond live in zeroed 32-byte slots
+     keyed by address here (emit_c futexes the slot word);
+     the interpreter is synchronous, so cond_wait cannot
+     block -- a timed wait answers ETIMEDOUT 110 and an
+     infinite wait answers a spurious wakeup 0 (allowed),
+     mutex re-held either way; re-locking a held mutex
+     answers EDEADLK 35 where emit_c deadlocks.
+     sa_fd_write is a raw write(2) (fd 1/2 route through
+     the capture callbacks like sa_io_write), -1 with the
+     modelled errno set on failure; sa_last_errno reads
+     the errno slot; sa_signal_pending drains the pending
+     mask, always 0 here (no async signals modelled;
+     emit_c installs handlers and exchanges the mask). *)
+  | "sa_thr_tls_get" -> VInt !(it.thr_tls)
+  | "sa_thr_tls_set" ->
+      it.thr_tls := to_int64 (need 0);
+      VInt 0L
+  | "sa_thr_mutex_lock" ->
+      let key =
+        match need 0 with
+        | VPtr (id, off) -> (id, off)
+        | v -> (-1, to_int64 v)
+      in
+      if Hashtbl.find_opt it.thr_mutexes key = Some true then VInt 35L
+      else begin
+        Hashtbl.replace it.thr_mutexes key true;
+        VInt 0L
+      end
+  | "sa_thr_mutex_unlock" ->
+      let key =
+        match need 0 with
+        | VPtr (id, off) -> (id, off)
+        | v -> (-1, to_int64 v)
+      in
+      Hashtbl.replace it.thr_mutexes key false;
+      VInt 0L
+  | "sa_thr_cond_wait" ->
+      let timeout_ms = to_int64 (need 2) in
+      VInt (if timeout_ms < 0L then 0L else 110L)
+  | "sa_thr_cond_broadcast" -> VInt 0L
+  | "sa_fd_write" ->
+      let fd = Int64.to_int (to_int64 (need 0)) in
+      let len64 = to_int64 (need 2) in
+      if len64 < 0L then begin
+        errno_set it 22;
+        VInt (-1L)
+      end
+      else begin
+        let len = Int64.to_int len64 in
+        let data = bytes_of_ptr it (need 1) len in
+        if fd = 1 then begin
+          it.stdout_cb data;
+          VInt len64
+        end
+        else if fd = 2 then begin
+          it.stderr_cb data;
+          VInt len64
+        end
+        else
+          try
+            VInt
+              (Int64.of_int
+                 (Unix.write (Obj.magic fd) (Bytes.of_string data) 0 len))
+          with Unix.Unix_error (e, _, _) ->
+            errno_set_unix it e;
+            VInt (-1L)
+      end
+  | "sa_last_errno" -> VInt (Int64.of_int (errno_get it))
+  | "sa_signal_pending" -> VInt 0L
   | "sa_deno_btoa" ->
       let len = Int64.to_int (to_int64 (need 1)) in
       fmt_new it (base64_encode (bytes_of_ptr it (need 0) len))
