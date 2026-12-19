@@ -1,0 +1,48 @@
+{
+ "diffs": [],
+ "rows": [
+  {
+   "case": "get_badchunk",
+   "status": "HTTP/1.1 400 Bad Request",
+   "how": "complete",
+   "bytes": 327
+  },
+  {
+   "case": "get_cl_over1m",
+   "status": "HTTP/1.1 413 Request Entity Too Large",
+   "how": "complete",
+   "bytes": 366
+  },
+  {
+   "case": "get_ck_over1m",
+   "status": "HTTP/1.1 413 Request Entity Too Large",
+   "how": "complete",
+   "bytes": 366
+  },
+  {
+   "case": "head_badchunk",
+   "status": "HTTP/1.1 400 Bad Request",
+   "how": "eof",
+   "bytes": 161
+  },
+  {
+   "case": "get_cl_bad_trailer",
+   "status": "HTTP/1.1 400 Bad Request",
+   "how": "complete",
+   "bytes": 327
+  },
+  {
+   "case": "pipelined_get_body",
+   "status": "HTTP/1.1 200 OK",
+   "how": "complete",
+   "second_status": "HTTP/1.1 200 OK",
+   "first_body": "hello"
+  },
+  {
+   "case": "pipelined_static_get_body",
+   "status": "HTTP/1.1 200 OK",
+   "how": "complete",
+   "second_status": "HTTP/1.1 200 OK"
+  }
+ ]
+}

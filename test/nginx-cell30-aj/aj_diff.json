@@ -1,0 +1,149 @@
+{
+ "diffs": [],
+ "rows": [
+  {
+   "case": "cl_eof",
+   "status": null,
+   "how": "eof",
+   "dt": 0.0,
+   "bytes": 0,
+   "body": ""
+  },
+  {
+   "case": "ck_eof",
+   "status": null,
+   "how": "eof",
+   "dt": 0.0,
+   "bytes": 0,
+   "body": ""
+  },
+  {
+   "case": "get_cl_complete",
+   "status": "HTTP/1.1 200 OK",
+   "how": "complete",
+   "dt": 0.0,
+   "bytes": 135,
+   "body": "hello"
+  },
+  {
+   "case": "get_ck_complete",
+   "status": "HTTP/1.1 200 OK",
+   "how": "complete",
+   "dt": 0.0,
+   "bytes": 135,
+   "body": "hello"
+  },
+  {
+   "case": "get_cl_eof",
+   "status": null,
+   "how": "eof",
+   "dt": 0.0,
+   "bytes": 0,
+   "body": ""
+  },
+  {
+   "case": "get_ck_eof",
+   "status": null,
+   "how": "eof",
+   "dt": 0.0,
+   "bytes": 0,
+   "body": ""
+  },
+  {
+   "case": "head_cl_complete",
+   "status": "HTTP/1.1 200 OK",
+   "how": "head",
+   "dt": 0.0,
+   "bytes": 130,
+   "body": ""
+  },
+  {
+   "case": "head_cl_eof",
+   "status": null,
+   "how": "eof",
+   "dt": 0.0,
+   "bytes": 0,
+   "body": ""
+  },
+  {
+   "case": "get_expect_eof",
+   "status": "HTTP/1.1 100 Continue",
+   "how": "eof",
+   "dt": 0.0,
+   "bytes": 25,
+   "body": ""
+  },
+  {
+   "case": "get_expect_complete",
+   "status": "HTTP/1.1 100 Continue",
+   "how": "complete",
+   "dt": 0.0,
+   "bytes": 160,
+   "body": "hello"
+  },
+  {
+   "case": "post_expect_complete",
+   "status": "HTTP/1.1 100 Continue",
+   "how": "complete",
+   "dt": 0.0,
+   "bytes": 160,
+   "body": "hello"
+  },
+  {
+   "case": "get_nobody",
+   "status": "HTTP/1.1 200 OK",
+   "how": "complete",
+   "dt": 0.0,
+   "bytes": 130,
+   "body": ""
+  },
+  {
+   "case": "head_nobody",
+   "status": "HTTP/1.1 200 OK",
+   "how": "head",
+   "dt": 0.0,
+   "bytes": 130,
+   "body": ""
+  },
+  {
+   "case": "get_cl0",
+   "status": "HTTP/1.1 200 OK",
+   "how": "complete",
+   "dt": 0.0,
+   "bytes": 130,
+   "body": ""
+  },
+  {
+   "case": "static_get_cl_eof",
+   "status": "HTTP/1.1 200 OK",
+   "how": "complete",
+   "dt": 0.0,
+   "bytes": 252,
+   "body": "hello-aj\n"
+  },
+  {
+   "case": "static_get_cl_complete",
+   "status": "HTTP/1.1 200 OK",
+   "how": "complete",
+   "dt": 0.0,
+   "bytes": 252,
+   "body": "hello-aj\n"
+  },
+  {
+   "case": "static_post_cl_eof",
+   "status": "HTTP/1.1 405 Not Allowed",
+   "how": "complete",
+   "dt": 0.0,
+   "bytes": 332,
+   "body": "<html>\r\n<head><title>405 Not Allowed</ti"
+  },
+  {
+   "case": "static_get_ck_eof",
+   "status": "HTTP/1.1 200 OK",
+   "how": "complete",
+   "dt": 0.0,
+   "bytes": 252,
+   "body": "hello-aj\n"
+  }
+ ]
+}
