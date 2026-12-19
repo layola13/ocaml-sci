@@ -1334,22 +1334,15 @@ let build_elf st =
   (* materialise the always-present sections before snapshotting *)
   List.iter (fun name -> ignore (get_section st name))
     [ ".text"; ".data"; ".bss" ];
-  (* section data as mutable bytes for branch patching *)
-  let sec_bytes = Hashtbl.create 8 in
-  Hashtbl.iter
-    (fun name sec ->
-       (* Buffer.contents is a fresh string with no other
-          reference, so viewing it as bytes for branch patching
-          is safe and saves a full copy of every section *)
-       Hashtbl.replace sec_bytes name
-         (Bytes.unsafe_of_string (Buffer.contents sec.sbuf)))
-    st.sections;
-  (* branch fixups -> direct patch or relocation.  Fixup relocs
-     collected separately: iterating st.fixups (reverse emission
-     order) and consing yields emission order, roff ascending
-     per section. *)
+  (* Branch fixups -> direct patch or relocation.  Direct
+     patches are only recorded here and applied to the output
+     bytes after layout, so section payloads are copied exactly
+     once (Buffer.blit into out) instead of Buffer.contents
+     snapshot plus blit.  Fixup relocs collected separately:
+     iterating st.fixups (reverse emission order) and consing
+     yields emission order, roff ascending per section. *)
   let fixup_relocs = ref [] in
-  let last_patch_sec = ref ("", Bytes.empty) in
+  let patches = ref [] in
   List.iter
     (fun fx ->
        let target = resolve_alias [] fx.flabel in
@@ -1357,15 +1350,7 @@ let build_elf st =
        | Some (tsec, toff)
          when tsec = fx.fsec
               && (not fx.fplt || is_local_label fx.flabel) ->
-           let rel = toff - (fx.foff + 4) in
-           let data =
-             if fst !last_patch_sec = fx.fsec then snd !last_patch_sec
-             else begin
-               let d = Hashtbl.find sec_bytes fx.fsec in
-               last_patch_sec := (fx.fsec, d); d
-             end
-           in
-           Bytes.set_int32_le data fx.foff (Int32.of_int rel)
+           patches := (fx.fsec, fx.foff, toff - (fx.foff + 4)) :: !patches
        | _ ->
            if is_local_label fx.flabel && target = None then
              fail "undefined local label %s" fx.flabel;
@@ -1476,32 +1461,13 @@ let build_elf st =
   List.iter (scan true) !fixup_relocs;
   List.iter (scan false) st.relocs;
   let needed_section_syms = !needed_section_syms in
-  let merge_relocs fx dr =
-    let rec go acc fx dr =
-      match (fx, dr) with
-      | [], [] -> List.rev acc
-      | [], d :: dr -> go (d :: acc) [] dr
-      | f :: fx, [] -> go (f :: acc) fx []
-      | ((fa, _, _) as f) :: fx', ((da, _, _) as d) :: dr' ->
-          if fa.roff <= da.roff then go (f :: acc) fx' dr
-          else go (d :: acc) fx dr'
-    in
-    go [] fx dr
-  in
-  Hashtbl.iter
-    (fun _name (fbucket, dbucket, _count) ->
-       (* fbucket was consed in ascending order: reverse it;
-          dbucket was consed from reverse-emission st.relocs
-          and is already ascending.  Merged result parks in
-          dbucket. *)
-       dbucket := merge_relocs (List.rev !fbucket) !dbucket;
-       fbucket := [])
-    relocs_by_sec_tbl;
-  let relocs_by_sec name =
-    match Hashtbl.find_opt relocs_by_sec_tbl name with
-    | Some (_f, rs, _count) -> !rs
-    | None -> []
-  in
+  (* No merged intermediate list: the two bucket streams are
+     merged at rela write time, straight into the output bytes
+     (compile perf).  fbucket was consed in ascending order so
+     it is descending and is reversed at write time; dbucket
+     was consed from reverse-emission st.relocs and is already
+     ascending.  Tie order (fixup before direct on equal roff,
+     via <=) is preserved in the write loop. *)
   let reloc_count_by_sec name =
     match Hashtbl.find_opt relocs_by_sec_tbl name with
     | Some (_f, _rs, count) -> !count
@@ -1512,7 +1478,7 @@ let build_elf st =
   List.iter
     (fun name ->
        final_names := name :: !final_names;
-       if relocs_by_sec name <> [] then
+       if reloc_count_by_sec name > 0 then
          final_names := (".rela" ^ name) :: !final_names)
     content_names;
   let final_names =
@@ -1600,22 +1566,23 @@ let build_elf st =
     @ List.map (mk_symbol 1) global_names
   in
   let first_global = 1 + n_local + n_section_syms in
-  let sym_index_tbl = Hashtbl.create 256 in
+  (* backfill the shared index cells carried by reloc entries:
+     walk symbols once probing key_cells directly (first-wins
+     via the -1 sentinel), instead of building a second
+     name->index table; then verify every cell was filled *)
   List.iteri
     (fun i s ->
        let k =
          if s.sym_info = 3 then "\x00sec:" ^ s.sym_name else s.sym_name
        in
-       if not (Hashtbl.mem sym_index_tbl k) then
-         Hashtbl.replace sym_index_tbl k i)
+       match Hashtbl.find_opt key_cells k with
+       | Some cell -> if !cell < 0 then cell := i
+       | None -> ())
     symbols;
-  (* backfill the shared index cells carried by reloc entries:
-     one hash probe per distinct key, none per relocation *)
   Hashtbl.iter
     (fun key cell ->
-       match Hashtbl.find_opt sym_index_tbl key with
-       | Some i -> cell := i
-       | None -> fail "internal: relocation symbol %s missing" key)
+       if !cell < 0 then
+         fail "internal: relocation symbol %s missing" key)
     key_cells;
   (* string tables *)
   let build_strtab iter_names =
@@ -1661,7 +1628,7 @@ let build_elf st =
     else if name = ".strtab" then String.length strtab
     else if name = ".shstrtab" then String.length shstrtab
     else if is_rela name then 24 * reloc_count_by_sec (rela_target name)
-    else Bytes.length (Hashtbl.find sec_bytes name)
+    else Buffer.length (get_section st name).sbuf
   in
   let type_of name =
     if name = ".symtab" then 2
@@ -1700,9 +1667,9 @@ let build_elf st =
     let len = String.length s in
     Bytes.blit_string s 0 out !cur len; cur := !cur + len
   in
-  let add_bytes b =
-    let len = Bytes.length b in
-    Bytes.blit b 0 out !cur len; cur := !cur + len
+  let add_buffer buf =
+    let len = Buffer.length buf in
+    Buffer.blit buf 0 out !cur len; cur := !cur + len
   in
   let pad_to align = cur := align_up !cur align in
   (* ELF header, final values *)
@@ -1738,21 +1705,47 @@ let build_elf st =
            symbols
        else if name = ".strtab" then add_string strtab
        else if name = ".shstrtab" then add_string shstrtab
-       else if is_rela name then
-         List.iter
-           (fun (r, cell, add) ->
-              (* r_offset high half rides the zero fill (roff is
-                 a section offset, < 2^31); r_info split into
-                 type/sym halves avoids Int64 boxing per reloc *)
-              Bytes.set_int32_le out !cur (Int32.of_int r.roff);
-              Bytes.set_int32_le out (!cur + 8) (Int32.of_int r.rtype);
-              Bytes.set_int32_le out (!cur + 12) (Int32.of_int !cell);
-              Bytes.set_int64_le out (!cur + 16) add;
-              cur := !cur + 24)
-           (relocs_by_sec (rela_target name))
+       else if is_rela name then begin
+         let write_entry (r, cell, add) =
+           (* r_offset high half rides the zero fill (roff is
+              a section offset, < 2^31); r_info split into
+              type/sym halves avoids Int64 boxing per reloc *)
+           Bytes.set_int32_le out !cur (Int32.of_int r.roff);
+           Bytes.set_int32_le out (!cur + 8) (Int32.of_int r.rtype);
+           Bytes.set_int32_le out (!cur + 12) (Int32.of_int !cell);
+           Bytes.set_int64_le out (!cur + 16) add;
+           cur := !cur + 24
+         in
+         match Hashtbl.find_opt relocs_by_sec_tbl (rela_target name) with
+         | None -> ()
+         | Some (fbucket, dbucket, _count) ->
+             let rec go fx dr =
+               match (fx, dr) with
+               | [], [] -> ()
+               | [], d :: dr -> write_entry d; go [] dr
+               | f :: fx, [] -> write_entry f; go fx []
+               | ((fa, _, _) as f) :: fx', ((da, _, _) as d) :: dr' ->
+                   if fa.roff <= da.roff then begin
+                     write_entry f; go fx' dr
+                   end else begin
+                     write_entry d; go fx dr'
+                   end
+             in
+             go (List.rev !fbucket) !dbucket
+       end
        else if type_of name <> 8 (* not NOBITS *) then
-         add_bytes (Hashtbl.find sec_bytes name))
+         add_buffer (get_section st name).sbuf)
     final_names;
+  (* apply recorded branch patches in place; sections that did
+     not make final_names or are NOBITS had their patch land in
+     a discarded snapshot before, so skip those here too *)
+  List.iter
+    (fun (fsec, foff, rel) ->
+       match Hashtbl.find_opt sec_offsets fsec with
+       | Some off when fst (section_props fsec) <> 8 ->
+           Bytes.set_int32_le out (off + foff) (Int32.of_int rel)
+       | _ -> ())
+    !patches;
   pad_to 8;
   let write_shdr ~name_off ~ty ~flags ~off ~size ~link ~info ~align
       ~entsize =
