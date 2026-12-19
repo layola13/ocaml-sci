@@ -36141,6 +36141,15 @@ and call_builtin it name args =
           else begin
             let r = pipe_c flags buf in
             bytes_to_ptr it (need 0) buf 8;
+            if r = 0 then begin
+              (* register raw fds so handle-form consumers
+                 (epoll ctl target = fd + 1000000) resolve them,
+                 mirroring sunny-js interp *)
+              let rfd = Int32.to_int (Bytes.get_int32_le buf 0) in
+              let wfd = Int32.to_int (Bytes.get_int32_le buf 4) in
+              ignore (fs_alloc_file_rawfd it (Obj.magic rfd) "");
+              ignore (fs_alloc_file_rawfd it (Obj.magic wfd) "")
+            end;
             r
           end
         end
@@ -36154,7 +36163,8 @@ and call_builtin it name args =
         else dup2_c (Int64.to_int (to_int64 (need 0)))
                (Int64.to_int (to_int64 (need 1))) flags
       in
-      if ret < 0 then last_errno_state := Int64.of_int (-ret);
+      if ret < 0 then last_errno_state := Int64.of_int (-ret)
+      else ignore (fs_alloc_file_rawfd it (Obj.magic ret) "");
       VInt (Int64.of_int ret)
   | "sa_fcntl" ->
       let cmd = Int64.to_int (to_int64 (need 1)) in
@@ -36163,7 +36173,9 @@ and call_builtin it name args =
         else fcntl_c (Int64.to_int (to_int64 (need 0))) cmd
                (Int64.to_int (to_int64 (need 2)))
       in
-      if ret < 0 then last_errno_state := Int64.of_int (-ret);
+      if ret < 0 then last_errno_state := Int64.of_int (-ret)
+      else if cmd = 0 || cmd = 1030 then
+        ignore (fs_alloc_file_rawfd it (Obj.magic ret) "");
       VInt (Int64.of_int ret)
   | "sa_umask" ->
       VInt (Int64.of_int
