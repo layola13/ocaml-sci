@@ -101147,6 +101147,97 @@ L_N:
     call @sa_print_bytes(&ERR_MSG, 4)
     return 1
 |}) 0 "err null=1 c=120 t=1 ferr=1\nok\n";
+  run_case "sweep_combo_resweep34" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@extern fopen(&path: ptr, &mode: ptr) -> ptr
+@extern fclose(stream: ptr) -> i32
+@extern fputs(&s: ptr, stream: ptr) -> i32
+@extern fgetc(stream: ptr) -> i32
+@extern remove(&path: ptr) -> i32
+@extern rename(&old: ptr, &new: ptr) -> i32
+@extern printf(&fmt: ptr, ...) -> i32
+@const BIG = repeat:268435456 of 'b'
+@const S18 = repeat:18 of 'W'
+@const U = utf8:"f"
+@const PA = utf8:"/tmp/ocaml_sci_resweep34_probe1.txt"
+@const PB = utf8:"/tmp/ocaml_sci_resweep34_probe2.txt"
+@const MW = utf8:"w"
+@const MR = utf8:"r"
+@const DATA = utf8:"mn o"
+@const FMT = utf8:"rm rn=%d c=%d rm=%d rm2=%d\n"
+@main() -> i32:
+L_E:
+    bp = &BIG
+    b0 = load bp+0 as u8
+    bm = load bp+134217728 as u8
+    bl = load bp+268435455 as u8
+    bn = load bp+268435456 as u8
+    sp0 = &S18
+    sb = load sp0+17 as u8
+    up = &U
+    ub = load up+0 as u8
+    k1 = eq b0, 98
+    k2 = eq bm, 98
+    k3 = eq bl, 98
+    k4 = eq bn, 0
+    k5 = eq sb, 87
+    k6 = eq ub, 102
+    s1 = add k1, k2
+    s2 = add s1, k3
+    s3 = add s2, k4
+    s4 = add s3, k5
+    s = add s4, k6
+    ok = eq s, 6
+    !b0
+    !bm
+    !bl
+    !bn
+    !sb
+    !ub
+    !k1
+    !k2
+    !k3
+    !k4
+    !k5
+    !k6
+    !s1
+    !s2
+    !s3
+    !s4
+    !s
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    r = call @remove(&PA)
+    !r
+    r = call @remove(&PB)
+    !r
+    f = call @fopen(&PA, &MW)
+    w = call @fputs(&DATA, f)
+    !w
+    x = call @fclose(f)
+    !x
+    !f
+    rn = call @rename(&PA, &PB)
+    f = call @fopen(&PB, &MR)
+    c = call @fgetc(f)
+    x = call @fclose(f)
+    !x
+    !f
+    rm = call @remove(&PB)
+    rm2 = call @remove(&PB)
+    q = call @printf(&FMT, rn, c, rm, rm2)
+    !q
+    !rn
+    !c
+    !rm
+    !rm2
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "rm rn=0 c=109 rm=0 rm2=-1\nok\n";
   (* printf subset (printf-eval option A): interpreter printf/
      fflush/putchar/puts mirror libc; %n and unknown conversions
      fail loudly.  Expectations differential-checked vs glibc. *)
