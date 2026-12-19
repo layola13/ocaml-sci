@@ -1215,6 +1215,8 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
  | "HELLO"::_, _::v::_ -> if v="2"||v="3" then (global_resp:=int_of_string v; Resp.Array (Some [Resp.Bulk (Some "server");Resp.Bulk (Some "redis");Resp.Bulk (Some "version");Resp.Bulk (Some "7.0.0");Resp.Bulk (Some "proto");Resp.Int (Int64.of_string v);Resp.Bulk (Some "id");Resp.Int 1L;Resp.Bulk (Some "mode");Resp.Bulk (Some "standalone");Resp.Bulk (Some "role");Resp.Bulk (Some "master");Resp.Bulk (Some "modules");Resp.Array (Some [])])) else Resp.Error "ERR unsupported protocol version"
  | "CLIENT"::"SETNAME"::_, [_;_;n] when valid_client_name n -> client_name:=Some n;Resp.Simple "OK"
  | "CLIENT"::"SETNAME"::_, _ -> Resp.Error "ERR syntax error"
+ | "CLIENT"::"GETREDIR"::_, [_;_] -> Resp.Int (-1L)
+ | "CLIENT"::"GETREDIR"::_, _ -> Resp.Error "ERR syntax error"
  | "CLIENT"::"GETNAME"::_, [_;_] -> Resp.Bulk !client_name
  | "CLIENT"::"GETNAME"::_, _ -> Resp.Error "ERR syntax error"
  | "CLIENT"::"ID"::_, [_;_] -> Resp.Int 1L
@@ -2749,6 +2751,7 @@ let rec exec_conn_inner c args=
  |"AUTH"::_ -> (if not c.in_exec then c.caching_next<-None);(match args with [_;_] -> c.user<-"default"; Resp.Simple "OK" | [_;u;_] -> c.user<-u; Resp.Simple "OK" | _ -> Resp.Error "ERR wrong number of arguments for 'auth' command")
  |"HELLO"::_ -> (if not c.in_exec then c.caching_next<-None);(match args with _::v::_ when v="2"||v="3" -> c.resp<-int_of_string v; Resp.Array (Some [Resp.Bulk (Some "server");Resp.Bulk (Some "redis");Resp.Bulk (Some "version");Resp.Bulk (Some "7.0.0");Resp.Bulk (Some "proto");Resp.Int (Int64.of_string v);Resp.Bulk (Some "id");Resp.Int (Int64.of_int c.pc.pc_id);Resp.Bulk (Some "mode");Resp.Bulk (Some "standalone");Resp.Bulk (Some "role");Resp.Bulk (Some "master");Resp.Bulk (Some "modules");Resp.Array (Some [])]) | _ -> Resp.Error "ERR unsupported protocol version")
  |"CLIENT"::"SETNAME"::_ -> (match args with [_;_;n] when valid_client_name n -> c.cname<-Some n;Resp.Simple "OK" | _ -> Resp.Error "ERR syntax error")
+ |"CLIENT"::"GETREDIR"::_ -> (match args with [_;_] -> Resp.Int (Int64.of_int (match c.track_redirect with Some i->i|None-> -1)) | _ -> Resp.Error "ERR syntax error")
  |"CLIENT"::"GETNAME"::_ -> (match args with [_;_] -> Resp.Bulk c.cname | _ -> Resp.Error "ERR syntax error")
  |"CLIENT"::"ID"::_ -> (match args with [_;_] -> Resp.Int (Int64.of_int c.pc.pc_id) | _ -> Resp.Error "ERR syntax error")
  |"CLIENT"::"INFO"::_ -> (match args with [_;_] -> Resp.Bulk (Some (client_info_string
