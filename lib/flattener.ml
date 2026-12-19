@@ -3870,13 +3870,18 @@ let profile_enabled () = Sys.getenv_opt "SA_PROFILE" <> None
 let flatten_lines ~extra_paths root_lines =
   let t0 = if profile_enabled () then Unix.gettimeofday () else 0.0 in
   let ctx =
-    { seen = Hashtbl.create 32;
-      visiting = Hashtbl.create 32;
-      defs = Hashtbl.create 64; def_first = Array.make 256 false;
-      macros = Hashtbl.create 1024; (* unit 117: sa_std macro count is thousands; was 32, repeated rehash *)
-      consts = Hashtbl.create 32; const_first = Array.make 256 false;
+    { seen = Hashtbl.create 128;
+      visiting = Hashtbl.create 128;
+      (* unit 129: presize to sa_std scale (963 case: 4725
+         macros, ~1560 defs, ~1569 sigs, 41 consts, 51 files;
+         was 1024/64/64/32/32 -- repeated rehash + long chains
+         on every registration/lookup).  Fragment ctxs below
+         stay small. *)
+      defs = Hashtbl.create 2048; def_first = Array.make 256 false;
+      macros = Hashtbl.create 8192;
+      consts = Hashtbl.create 128; const_first = Array.make 256 false;
       extra_paths;
-      sigs_rev = []; sig_tbl = Hashtbl.create 64;
+      sigs_rev = []; sig_tbl = Hashtbl.create 2048;
       consts_rev = [];
       insts_rev = []; inst_count = 0;
       expanded_counter = 0;
