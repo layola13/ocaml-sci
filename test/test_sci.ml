@@ -385164,6 +385164,164 @@ let test_http_bad_upstream () =
    with e ->
      report "http bad upstream asm" false (Printexc.to_string e))
 
+
+(* stream_abort: flush partial chunked body, abort, downstream
+   must see EOF without terminal chunk. *)
+let http_stream_abort_src_template = {|
+@const HOST = utf8:"127.0.0.1"
+@const BODY = utf8:"hello"
+@extern sa_http_server_new_v2(&out: ptr) -> u32
+@extern sa_http_server_start_v2(server: ptr, &host: ptr, host_len: u64, port: u16) -> u32
+@extern sa_http_server_accept_v2(server: ptr, timeout_ms: u32, &out: ptr) -> u32
+@extern sa_http_server_resp_stream_new_v2(req: ptr, status: u16, &out: ptr) -> u32
+@extern sa_http_server_resp_stream_write_v2(resp: ptr, &body: ptr, body_len: u64, timeout_ms: u32) -> u32
+@extern sa_http_server_resp_stream_flush_v2(resp: ptr) -> u32
+@extern sa_http_server_resp_stream_abort_v2(resp: ptr) -> u32
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@ffi_wrapper main() -> i32:
+L_ENTRY:
+    sslot = alloc 8
+    qslot = alloc 8
+    pslot = alloc 8
+    out = alloc 8
+    r = call @sa_http_server_new_v2(&sslot)
+    srv = load sslot+0 as i64
+    r = call @sa_http_server_start_v2(srv, &HOST, 9, PORT_NUM)
+    r = call @sa_http_server_accept_v2(srv, 5000, &qslot)
+    req = load qslot+0 as i64
+    r = call @sa_http_server_resp_stream_new_v2(req, 200, &pslot)
+    resp = load pslot+0 as i64
+    r = call @sa_http_server_resp_stream_write_v2(resp, &BODY, 5, 100)
+    r = call @sa_http_server_resp_stream_flush_v2(resp)
+    r = call @sa_http_server_resp_stream_abort_v2(resp)
+    d = add r, 48
+    store out+0, d as u8
+    call @sa_print_bytes(&out, 1)
+    !d
+    !resp
+    !req
+    !srv
+    !r
+    !sslot
+    !qslot
+    !pslot
+    !out
+    return 0
+|}
+
+let test_http_stream_abort () =
+  let free_port () =
+    let s = Unix.socket Unix.PF_INET Unix.SOCK_STREAM 0 in
+    Unix.bind s (Unix.ADDR_INET (Unix.inet_addr_loopback, 0));
+    let p =
+      match Unix.getsockname s with
+      | Unix.ADDR_INET (_, p) -> p
+      | _ -> 0
+    in
+    Unix.close s; p
+  in
+  let client port =
+    let rec connect_try n =
+      try
+        let s = Unix.socket Unix.PF_INET Unix.SOCK_STREAM 0 in
+        Unix.connect s (Unix.ADDR_INET (Unix.inet_addr_loopback, port));
+        s
+      with _ ->
+        if n <= 0 then raise Exit;
+        Unix.sleepf 0.05; connect_try (n - 1)
+    in
+    let s = connect_try 100 in
+    Unix.setsockopt_float s Unix.SO_RCVTIMEO 5.0;
+    let req = "GET / HTTP/1.1\r\nHost: x\r\n\r\n" in
+    ignore (Unix.write s (Bytes.of_string req) 0 (String.length req));
+    let buf = Buffer.create 256 in
+    let chunk = Bytes.create 4096 in
+    (try
+       while true do
+         let n = Unix.read s chunk 0 4096 in
+         if n = 0 then raise Exit;
+         Buffer.add_subbytes buf chunk 0 n
+       done
+     with Exit | Unix.Unix_error _ -> ());
+    (try Unix.close s with _ -> ());
+    Buffer.contents buf
+  in
+  let check_wire tag wire =
+    let has sub =
+      let rec go i =
+        i + String.length sub <= String.length wire
+        && (String.sub wire i (String.length sub) = sub || go (i + 1))
+      in
+      go 0
+    in
+    report ("http stream abort " ^ tag)
+      (has "hello" && not (has "0\r\n\r\n"))
+      (Printf.sprintf "wire=[%s]" wire)
+  in
+  (* interp in a thread *)
+  (try
+     let port = free_port () in
+     let src =
+       let b = Buffer.create 1024 in
+       let t = http_stream_abort_src_template in
+       let rec go i =
+         if i < String.length t then begin
+           if i + 8 <= String.length t && String.sub t i 8 = "PORT_NUM"
+           then begin Buffer.add_string b (string_of_int port); go (i + 8) end
+           else begin Buffer.add_char b t.[i]; go (i + 1) end
+         end
+       in
+       go 0; Buffer.contents b
+     in
+     (match Unix.fork () with
+      | 0 ->
+          (try ignore (run_str src) with _ -> ());
+          Unix._exit 0
+      | pid ->
+          check_wire "interp" (client port);
+          (try ignore (Unix.waitpid [] pid) with _ -> ()))
+   with e ->
+     report "http stream abort interp" false (Printexc.to_string e));
+  (* asm binary *)
+  (try
+     let port = free_port () in
+     let src =
+       let b = Buffer.create 1024 in
+       let t = http_stream_abort_src_template in
+       let rec go i =
+         if i < String.length t then begin
+           if i + 8 <= String.length t && String.sub t i 8 = "PORT_NUM"
+           then begin Buffer.add_string b (string_of_int port); go (i + 8) end
+           else begin Buffer.add_char b t.[i]; go (i + 1) end
+         end
+       in
+       go 0; Buffer.contents b
+     in
+     let m = Compile.load_source ~filename:"<abort-asm>" src in
+     ignore (Compile.verify m);
+     let dir = Filename.temp_file "httpabort" "" in
+     Sys.remove dir; Unix.mkdir dir 0o755;
+     let spath = Filename.concat dir "a.s" in
+     let opath = Filename.concat dir "a.o" in
+     let bpath = Filename.concat dir "a.bin" in
+     let oc = open_out spath in
+     output_string oc (Emit_asm.emit_asm m); close_out oc;
+     let build =
+       Sys.command
+         (Printf.sprintf "as -o %s %s && ld -o %s %s" opath spath bpath opath)
+     in
+     if build <> 0 then report "http stream abort asm" false "build fail"
+     else begin
+       let pid =
+         Unix.create_process bpath [| bpath |] Unix.stdin Unix.stdout
+           Unix.stderr
+       in
+       check_wire "asm" (client port);
+       (try ignore (Unix.waitpid [] pid) with _ -> ())
+     end
+   with e ->
+     report "http stream abort asm" false (Printexc.to_string e))
+
 let tls_mock_py = {|#!/usr/bin/env python3
 import socket, ssl, sys
 ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -389137,6 +389295,180 @@ let test_f4_bump_recycling () =
          (Printf.sprintf "code=%d out=[%s]" code out)
      end
    with e -> report "f4 bump recycling asm" false (Printexc.to_string e))
+
+
+(* F4 home-slot provenance (relay 66416): a Vec buffer stored into
+   a non-escaping home slot and later loaded back must really free
+   on Release; before the extension the loaded release was a
+   no-op and the buffer leaked (panic 8811).  Churn allocates
+   6000 x 64KiB through the home slot, exceeding the 256MiB arena
+   if the loaded release does not recycle.  Negative cases: a
+   slot that also stores a borrowed alias, and a home that
+   escapes to a callee which overwrites the slot, must both keep
+   the loaded release a no-op (the still-live keep block and its
+   contents survive). *)
+let test_f4_home_slot_recycling () =
+  let asm_run name src =
+    (try
+       let m = Compile.load_source ~filename:"<test>" src in
+       ignore (Compile.verify m);
+       let dir =
+         let b = Filename.temp_file "f4home" "" in
+         (try Sys.remove b with _ -> ());
+         Unix.mkdir b 0o755;
+         b
+       in
+       let spath = Filename.concat dir "h.s" in
+       let opath = Filename.concat dir "h.o" in
+       let bpath = Filename.concat dir "h" in
+       let outpath = Filename.concat dir "out" in
+       let oc = open_out spath in
+       output_string oc (Emit_asm.emit_asm m);
+       close_out oc;
+       let build =
+         Sys.command
+           (Printf.sprintf "as -o %s %s && ld -o %s %s && %s > %s"
+              opath spath bpath opath bpath outpath)
+       in
+       let out =
+         try
+           let ic = open_in outpath in
+           let s = really_input_string ic (in_channel_length ic) in
+           close_in ic; s
+         with _ -> ""
+       in
+       report name (build = 0 && out = "ok\n")
+         (Printf.sprintf "code=%d out=[%s]" build out)
+     with e -> report name false (Printexc.to_string e))
+  in
+  let churn =
+    prelude
+    ^ String.concat "\n"
+        [ "@ffi_wrapper main() -> i32:";
+          "L_ENTRY:";
+          "    slot = stack_alloc 16";
+          "    home = stack_alloc 24";
+          "    store slot+0, 0 as u64";
+          "    store slot+8, 0 as u64";
+          "    store home+0, 0 as ptr";
+          "    store home+8, 0 as u64";
+          "    jmp L_H";
+          "L_H:";
+          "    i = load slot+0 as u64";
+          "    done = uge i, 6000";
+          "    br done -> L_M, L_B";
+          "L_B:";
+          "    buf = alloc 65536";
+          "    store buf+0, i as u64";
+          "    store home+0, buf as ptr";
+          "    old = load home+0 as ptr";
+          "    v = load old+0 as u64";
+          "    ok = eq v, i";
+          "    cnt = load slot+8 as u64";
+          "    cnt2 = add cnt, ok";
+          "    store slot+8, cnt2 as u64";
+          "    !old";
+          "    i2 = add i, 1";
+          "    store slot+0, i2 as u64";
+          "    !v";
+          "    !ok";
+          "    !cnt";
+          "    !cnt2";
+          "    !i2";
+          "    !i";
+          "    !done";
+          "    jmp L_H";
+          "L_M:";
+          "    !i";
+          "    !done";
+          "    cnt5 = load slot+8 as u64";
+          "    ok2 = eq cnt5, 6000";
+          "    !cnt5";
+          "    br ok2 -> L_OK, L_ERR";
+          "L_OK:";
+          "    !ok2";
+          "    call @sa_print_bytes(&OK_MSG, 3)";
+          "    return 0";
+          "L_ERR:";
+          "    !ok2";
+          "    call @sa_print_bytes(&ERR_MSG, 4)";
+          "    return 1";
+          "" ]
+  in
+  expect_run "f4 home slot recycling interp" churn 0 "ok\n";
+  asm_run "f4 home slot recycling asm" churn;
+  let mixed =
+    prelude
+    ^ String.concat "\n"
+        [ "@ffi_wrapper main() -> i32:";
+          "L_ENTRY:";
+          "    home = stack_alloc 24";
+          "    keep = alloc 64";
+          "    store keep+0, 777 as u64";
+          "    buf = alloc 64";
+          "    store home+0, buf as ptr";
+          "    alias = &keep";
+          "    store home+0, alias as ptr";
+          "    old = load home+0 as ptr";
+          "    !old";
+          "    v = load keep+0 as u64";
+          "    ok = eq v, 777";
+          "    !v";
+          "    !alias";
+          "    !buf";
+          "    !keep";
+          "    !home";
+          "    br ok -> L_OK, L_ERR";
+          "L_OK:";
+          "    !ok";
+          "    call @sa_print_bytes(&OK_MSG, 3)";
+          "    return 0";
+          "L_ERR:";
+          "    !ok";
+          "    call @sa_print_bytes(&ERR_MSG, 4)";
+          "    return 1";
+          "" ]
+  in
+  expect_run "f4 home slot mixed store interp" mixed 0 "ok\n";
+  asm_run "f4 home slot mixed store asm" mixed;
+  let escaped =
+    prelude
+    ^ String.concat "\n"
+        [ "@poke(p: ptr, v: ptr) -> void:";
+          "L_E:";
+          "    store p+0, v as ptr";
+          "    return";
+          "@ffi_wrapper main() -> i32:";
+          "L_ENTRY:";
+          "    home = stack_alloc 24";
+          "    keep = alloc 64";
+          "    store keep+0, 777 as u64";
+          "    buf = alloc 64";
+          "    store home+0, buf as ptr";
+          "    kb = &keep";
+          "    call @poke(&home, kb)";
+          "    old = load home+0 as ptr";
+          "    !old";
+          "    v = load keep+0 as u64";
+          "    ok = eq v, 777";
+          "    !v";
+          "    !kb";
+          "    !buf";
+          "    !keep";
+          "    !home";
+          "    br ok -> L_OK, L_ERR";
+          "L_OK:";
+          "    !ok";
+          "    call @sa_print_bytes(&OK_MSG, 3)";
+          "    return 0";
+          "L_ERR:";
+          "    !ok";
+          "    call @sa_print_bytes(&ERR_MSG, 4)";
+          "    return 1";
+          "" ]
+  in
+  expect_run "f4 home slot escaped home interp" escaped 0 "ok\n";
+  asm_run "f4 home slot escaped home asm" escaped
 
 
 (* pf buffer family (quic/dtls/tls/http2/ws/ssh JSON buffers):
@@ -501427,6 +501759,7 @@ let () =
   test_http2_client ();
   test_http_retry ();
   test_http_bad_upstream ();
+  test_http_stream_abort ();
   test_tls_client ();
   test_tls_client_p384_chain ();
   test_dns_asm ();
@@ -501453,6 +501786,7 @@ let () =
   test_tls_shaped_timeout ();
   test_tls_shaped_mtls ();
   test_f4_bump_recycling ();
+  test_f4_home_slot_recycling ();
   test_pf_buffer_recycling ();
   test_net_addr_list_recycling ();
   test_json_buffer_writer_recycling ();

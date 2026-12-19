@@ -1409,7 +1409,14 @@ let emit_function ~link ~mode ~inline_plan ~constprop m fsig texts buf =
      and not a param -> Release frees; borrow/scalar/stack/assign
      results stay no-op (leak but safe).  arena_alloc roots are
      excluded: ownership already transferred to the arena/GC, so
-     !p on them is a machine no-op and never recycles the block. *)
+     !p on them is a machine no-op and never recycles the block.
+     Home-slot extension (relay 66416): a load from a non-escaping
+     home slot that only ever stores alloc roots (or 0) inherits
+     the provenance, so a Vec buffer dropped through its home
+     slot really frees; see Release_prov for the exact rules.
+     Constprop preserves Alloc/Load/Store shapes and never
+     substitutes a pointer register, so the post-constprop body
+     is the right input here. *)
   let decr tbl r =
     match Hashtbl.find_opt tbl r with
     | Some c -> decr c
@@ -1429,6 +1436,12 @@ let emit_function ~link ~mode ~inline_plan ~constprop m fsig texts buf =
              | Some c when !c = 1 -> Hashtbl.replace alloc_roots dst ()
              | _ -> ())
           dsts;
+        Release_prov.extend
+          ~single:(fun r ->
+            match Hashtbl.find_opt defs r with
+            | Some c -> !c = 1
+            | None -> false)
+          ~roots:alloc_roots insts lo hi;
         (fun r -> Hashtbl.mem alloc_roots r)
   in
   let ctx =
@@ -2013,6 +2026,7 @@ sa_http_server_resp_new sa_http_server_resp_send
 sa_http_server_resp_set_content_type sa_http_server_resp_free
 sa_http_server_resp_stream_write sa_http_server_resp_stream_flush
 sa_http_server_resp_stream_end sa_http_server_resp_stream_free
+sa_http_server_resp_stream_abort
 sa_http_server_free sa_http_server_new_v2 sa_http_server_start_v2
 sa_http_server_accept_v2 sa_http_server_try_ready_v2 sa_http_server_hist_v2
 sa_http_server_hist_reset_v2 sa_http_server_req_discard_body_v2 sa_http_server_req_free_v2
@@ -2023,6 +2037,7 @@ sa_http_server_resp_send_v2 sa_http_server_resp_send_head_v2
 sa_http_server_resp_stream_new_v2 sa_http_server_resp_stream_add_header_v2
 sa_http_server_resp_stream_write_v2 sa_http_server_resp_stream_flush_v2
 sa_http_server_resp_stream_end_v2 sa_http_server_resp_stream_free_v2
+sa_http_server_resp_stream_abort_v2
 sa_http_server_req_peer_addr_v2 sa_http_server_resp_send_file_v2
 sa_http_server_set_max_body_bytes sa_http_server_stop_serving
 sa_http_server_serve_threaded sa_http_server_websocket_upgrade
@@ -70935,7 +70950,7 @@ sa_setitimer sa_getitimer|}
       e "    pop rbx";
       e "    ret";
   end;
-  if (declared "sa_http_server_resp_stream_flush" || declared "sa_http_server_resp_stream_end" || declared "sa_http_server_resp_send" || declared "sa_http_server_resp_stream_free" || declared "sa_http_server_resp_free" || declared "sa_http_server_resp_free_v2" || declared "sa_http_server_resp_send_v2" || declared "sa_http_server_resp_send_head_v2" || declared "sa_http_server_resp_stream_flush_v2" || declared "sa_http_server_resp_stream_end_v2" || declared "sa_http_server_resp_stream_free_v2" || declared "sa_http_server_serve_threaded" || List.exists (fun fs -> Util.starts_with fs.fname "sa_http_server" && (Util.ends_with fs.fname "_v2" || Util.starts_with fs.fname "sa_http_server_websocket")) m.sigs) && not (defined "sa_http_server_resp_stream_flush") && not (defined "sa_http_server_resp_stream_end") && not (defined "sa_http_server_resp_send") && not (defined "sa_http_server_resp_stream_free") && not (defined "sa_http_server_resp_free") then begin
+  if (declared "sa_http_server_resp_stream_flush" || declared "sa_http_server_resp_stream_end" || declared "sa_http_server_resp_stream_abort" || declared "sa_http_server_resp_stream_abort_v2" || declared "sa_http_server_resp_send" || declared "sa_http_server_resp_stream_free" || declared "sa_http_server_resp_free" || declared "sa_http_server_resp_free_v2" || declared "sa_http_server_resp_send_v2" || declared "sa_http_server_resp_send_head_v2" || declared "sa_http_server_resp_stream_flush_v2" || declared "sa_http_server_resp_stream_end_v2" || declared "sa_http_server_resp_stream_free_v2" || declared "sa_http_server_serve_threaded" || List.exists (fun fs -> Util.starts_with fs.fname "sa_http_server" && (Util.ends_with fs.fname "_v2" || Util.starts_with fs.fname "sa_http_server_websocket")) m.sigs) && not (defined "sa_http_server_resp_stream_flush") && not (defined "sa_http_server_resp_stream_end") && not (defined "sa_http_server_resp_send") && not (defined "sa_http_server_resp_stream_free") && not (defined "sa_http_server_resp_free") then begin
       e "sa_http_server_resp_stream_flush:";
       e "    call .Lh_stream_flush_inner";
       e "    cmp eax, 1";
@@ -71209,6 +71224,33 @@ sa_setitimer sa_getitimer|}
     e "    pop r13";
     e "    pop r12";
     e "    pop rbx";
+    e "    ret";
+    e "sa_http_server_resp_stream_abort:";
+    e "    mov rcx, rdi";
+    e "    dec rcx";
+    e "    and ecx, 63";
+    e "    lea rax, [rip + sa_hs_resp_abort]";
+    e "    mov qword ptr [rax+rcx*8], 1";
+    e "    mov rax, rcx";
+    e "    mov r10, rax";
+    e "    shl rax, 5";
+    e "    shl r10, 6";
+    e "    add rax, r10";
+    e "    lea rdx, [rip + sa_http_sresps]";
+    e "    add rdx, rax";
+    e "    cmp qword ptr [rdx+72], 0";
+    e "    je .Lh_sabort_fail";
+    e "    cmp qword ptr [rdx+40], 0";
+    e "    jne .Lh_sabort_fail";
+    e "    mov qword ptr [rdx+40], 1";
+    e "    mov qword ptr [rdx+32], 0";
+    e "    mov rdi, [rdx]";
+    e "    mov eax, 3";
+    e "    syscall";
+    e "    xor eax, eax";
+    e "    ret";
+    e ".Lh_sabort_fail:";
+    e "    mov eax, 2";
     e "    ret";
     e "sa_http_server_resp_send:";
     e "    call .Lh_resp_send_inner";
@@ -72313,12 +72355,11 @@ sa_setitimer sa_getitimer|}
       e "    jz .Lsv2_ab_invalid";
       e "    cmp qword ptr [rax+40], 0";
       e "    jne .Lsv2_ab_closed";
-      e "    mov rcx, rbx";
-      e "    dec rcx";
-      e "    and ecx, 63";
-      e "    lea rax, [rip + sa_hs_resp_abort]";
-      e "    mov qword ptr [rax+rcx*8], 1";
-      e "    xor eax, eax";
+      e "    mov rdi, rbx";
+      e "    call sa_http_server_resp_stream_abort";
+      e "    test eax, eax";
+      e "    jz .Lsv2_ab_out";
+      e "    mov eax, 6";
       e "    jmp .Lsv2_ab_out";
       e ".Lsv2_ab_closed:";
       e "    mov eax, 2";

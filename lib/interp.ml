@@ -22553,7 +22553,8 @@ and exec_body it fsig args =
       (match v with VFallible _ -> v | _ -> VFallible (0L, v))
     else v
   in
-  (* F4 Release provenance, mirrors ASM: defined once by heap Alloc *)
+  (* F4 Release provenance, mirrors ASM: defined once by heap Alloc,
+     plus the home-slot load extension (relay 66416, Release_prov) *)
   let alloc_roots : (string, unit) Hashtbl.t = Hashtbl.create 16 in
   begin
     let defs : (string, int) Hashtbl.t = Hashtbl.create 32 in
@@ -22583,6 +22584,9 @@ and exec_body it fsig args =
           Hashtbl.replace alloc_roots dst ()
       | _ -> ()
     done;
+    Release_prov.extend
+      ~single:(fun r -> Hashtbl.find_opt defs r = Some 1)
+      ~roots:alloc_roots m.insts lo hi;
     (* Escape: an alloc root stored to memory, passed by
        value/move/raw, or transferred moves ownership to the escape
        target, so Release must not free the block (mirrors wasm
@@ -40868,6 +40872,22 @@ and call_builtin it name args =
                 (try Unix.close r.hsr_fd with _ -> ());
                 VInt 0L
               with _ -> VInt 2L)
+           end)
+  | "sa_http_server_resp_stream_abort" | "sa_http_server_resp_stream_abort_v2" ->
+      (* stream_abort: already-sent head/partial body, then close
+         without the terminal chunk so downstream sees truncation
+         (bad-upstream differential), never a fake-complete body. *)
+      let h = Int64.to_int (to_int64 (need 0)) in
+      (match Hashtbl.find_opt it.http_sresps h with
+       | None -> if Util.ends_with name "_v2" then VInt 5L else VInt 2L
+       | Some r ->
+           if r.hsr_ended then VInt 2L
+           else begin
+             r.hsr_ended <- true;
+             r.hsr_buf <- "";
+             (try Unix.shutdown r.hsr_fd Unix.SHUTDOWN_ALL with _ -> ());
+             (try Unix.close r.hsr_fd with _ -> ());
+             VInt 0L
            end)
   | "sa_http_server_resp_send" | "sa_http_server_resp_send_v2" ->
       let h = Int64.to_int (to_int64 (need 0)) in
