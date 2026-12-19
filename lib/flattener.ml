@@ -1881,6 +1881,27 @@ let ca_part s start stop =
   let b = ca_skip_ws_rev s a (stop - 1) in
   if b < a then "" else String.sub s a (b - a + 1)
 
+(* unit 148: plain-run skips for the ca_scan/ca_scan_build
+   state machines -- in-quote bytes other than quote/backslash
+   and out-of-quote bytes other than quote/paren/comma leave
+   depth/in_q/esc unchanged, so a run collapses to one scan
+   with the same end state *)
+let rec ca_skip_qrun s n j =
+  if j < n then begin
+    let c = String.unsafe_get s j in
+    if c <> '"' && c <> '\\' then ca_skip_qrun s n (j + 1) else j
+  end
+  else j
+
+let rec ca_skip_plain s n j =
+  if j < n then begin
+    let c = String.unsafe_get s j in
+    if c <> '"' && c <> '(' && c <> ')' && c <> ','
+    then ca_skip_plain s n (j + 1)
+    else j
+  end
+  else j
+
 let rec ca_scan s n i depth in_q esc start parts =
   if i >= n then List.rev (ca_part s start n :: parts)
   else
@@ -1890,7 +1911,9 @@ let rec ca_scan s n i depth in_q esc start parts =
       ca_scan s n (i + 1) depth in_q true start parts
     else if c = '"' then
       ca_scan s n (i + 1) depth (not in_q) false start parts
-    else if in_q then ca_scan s n (i + 1) depth in_q false start parts
+    else if in_q then
+      ca_scan s n (ca_skip_qrun s n (i + 1)) depth in_q false
+        start parts
     else if c = '(' then
       ca_scan s n (i + 1) (depth + 1) in_q false start parts
     else if c = ')' then
@@ -1898,7 +1921,9 @@ let rec ca_scan s n i depth in_q esc start parts =
     else if c = ',' && depth = 0 then
       ca_scan s n (i + 1) depth in_q false (i + 1)
         (ca_part s start i :: parts)
-    else ca_scan s n (i + 1) depth in_q false start parts
+    else
+      ca_scan s n (ca_skip_plain s n (i + 1)) depth in_q false
+        start parts
 
 (* unit 135: arg builder/split at top level (was build_one_span/
    build_one/present/split/build closures allocated per call plus
@@ -1996,8 +2021,8 @@ let rec ca_scan_build ctx s n i depth in_q esc start acc ~file ~lineno =
       ca_scan_build ctx s n (i + 1) depth (not in_q) false start acc
         ~file ~lineno
     else if in_q then
-      ca_scan_build ctx s n (i + 1) depth in_q false start acc
-        ~file ~lineno
+      ca_scan_build ctx s n (ca_skip_qrun s n (i + 1)) depth in_q
+        false start acc ~file ~lineno
     else if c = '(' then
       ca_scan_build ctx s n (i + 1) (depth + 1) in_q false start acc
         ~file ~lineno
@@ -2009,8 +2034,8 @@ let rec ca_scan_build ctx s n i depth in_q esc start acc ~file ~lineno =
         (ca_build_one_span ctx s start i ~file ~lineno :: acc)
         ~file ~lineno
     else
-      ca_scan_build ctx s n (i + 1) depth in_q false start acc
-        ~file ~lineno
+      ca_scan_build ctx s n (ca_skip_plain s n (i + 1)) depth in_q
+        false start acc ~file ~lineno
 
 (* unit 124: span form -- call rhs passes [open+1, close) of the
    rhs string directly (was: args_text substring copy + trim);
