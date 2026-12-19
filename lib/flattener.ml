@@ -1250,78 +1250,117 @@ let collect_defs ctx lines =
    [text] itself with no allocation.  Scan semantics unchanged,
    including the trailing-dot token rule and the separator char
    emitted after each token (space at end of text). *)
+(* unit 141: state-passing scan (was buf/in_q/esc/i refs +
+   emit_upto closure per line when #defs exist; token end and
+   trailing-dot strip were ref loops per token).  Lazy-buffer
+   semantics unchanged: [buf] stays None until the first fold,
+   and the separator char after each token is emitted exactly
+   as before (space at end of text). *)
+let fd_emit_upto text buf pos =
+  match buf with
+  | Some _ -> buf
+  | None ->
+      let b = Buffer.create (String.length text) in
+      Buffer.add_substring b text 0 pos;
+      Some b
+
+let rec fd_tok_end text n j =
+  if j < n && (Util.is_ident_char text.[j] || text.[j] = '.')
+  then fd_tok_end text n (j + 1)
+  else j
+
+let rec fd_dot_end text start j =
+  if j > start && text.[j - 1] = '.' then fd_dot_end text start (j - 1)
+  else j
+
+let rec fd_scan ctx text n i in_q esc buf =
+  if i >= n then buf
+  else
+    let c = text.[i] in
+    if esc then begin
+      (match buf with Some b -> Buffer.add_char b c | None -> ());
+      fd_scan ctx text n (i + 1) in_q false buf
+    end
+    else if c = '\\' && in_q then begin
+      (match buf with Some b -> Buffer.add_char b c | None -> ());
+      fd_scan ctx text n (i + 1) in_q true buf
+    end
+    else if c = '"' then begin
+      (match buf with Some b -> Buffer.add_char b c | None -> ());
+      fd_scan ctx text n (i + 1) (not in_q) false buf
+    end
+    else if not in_q && Util.is_ident_start c then begin
+      let start = i in
+      let endpos = fd_dot_end text start (fd_tok_end text n i) in
+      (* unit 122: first-char gate -- a token whose first char
+         starts no def name cannot fold; skip substring+hash,
+         emit span+separator exactly as the miss path did *)
+      let buf =
+        match
+          if ctx.def_first.(Char.code text.[start]) then
+            Hashtbl.find_opt ctx.defs
+              (String.sub text start (endpos - start))
+          else None
+        with
+        | Some v ->
+            let buf = fd_emit_upto text buf start in
+            (match buf with
+             | Some b -> Buffer.add_string b (Int64.to_string v)
+             | None -> ());
+            buf
+        | None ->
+            (match buf with
+             | Some b ->
+                 Buffer.add_substring b text start (endpos - start)
+             | None -> ());
+            buf
+      in
+      (match buf with
+       | Some b ->
+           Buffer.add_char b (if endpos < n then text.[endpos] else ' ')
+       | None -> ());
+      fd_scan ctx text n (endpos + 1) in_q false buf
+    end
+    else begin
+      (match buf with Some b -> Buffer.add_char b c | None -> ());
+      fd_scan ctx text n (i + 1) in_q false buf
+    end
+
 let fold_defs ctx text =
   if Hashtbl.length ctx.defs = 0 then text
-  else begin
-    let n = String.length text in
-    let buf = ref None in
-    let emit_upto pos =
-      match !buf with
-      | Some _ -> ()
-      | None ->
-          let b = Buffer.create n in
-          Buffer.add_substring b text 0 pos;
-          buf := Some b
-    in
-    let in_q = ref false and esc = ref false in
-    let i = ref 0 in
-    while !i < n do
-      let c = text.[!i] in
-      if !esc then begin
-        (match !buf with Some b -> Buffer.add_char b c | None -> ());
-        esc := false; incr i
-      end
-      else if c = '\\' && !in_q then begin
-        (match !buf with Some b -> Buffer.add_char b c | None -> ());
-        esc := true; incr i
-      end
-      else if c = '"' then begin
-        (match !buf with Some b -> Buffer.add_char b c | None -> ());
-        in_q := not !in_q; incr i
-      end
-      else if not !in_q && Util.is_ident_start c then begin
-        let start = !i in
-        let j = ref !i in
-        while !j < n && (Util.is_ident_char text.[!j] || text.[!j] = '.') do
-          incr j
-        done;
-        let endpos = ref !j in
-        while !endpos > start && text.[!endpos - 1] = '.' do decr endpos done;
-        (* unit 122: first-char gate -- a token whose first char
-           starts no def name cannot fold; skip substring+hash,
-           emit span+separator exactly as the miss path did *)
-        (match
-           if ctx.def_first.(Char.code text.[start]) then
-             Hashtbl.find_opt ctx.defs
-               (String.sub text start (!endpos - start))
-           else None
-         with
-         | Some v ->
-             emit_upto start;
-             (match !buf with
-              | Some b -> Buffer.add_string b (Int64.to_string v)
-              | None -> ())
-         | None ->
-             (match !buf with
-              | Some b ->
-                  Buffer.add_substring b text start (!endpos - start)
-              | None -> ()));
-        (match !buf with
-         | Some b ->
-             Buffer.add_char b (if !endpos < n then text.[!endpos] else ' ')
-         | None -> ());
-        i := !endpos + 1;
-        if !endpos >= n then i := n
-      end
-      else begin
-        (match !buf with Some b -> Buffer.add_char b c | None -> ());
-        incr i
-      end
-    done;
-    match !buf with None -> text | Some b -> Buffer.contents b
-  end
+  else
+    match fd_scan ctx text (String.length text) 0 false false None with
+    | None -> text
+    | Some b -> Buffer.contents b
 
 (* ---------------- value / operand parsing ---------------- *)
+
+(* unit 141: tail scan (was an i ref per string literal) *)
+let rec dsl_scan ~file ~lineno s n b i =
+  if i < n - 1 then begin
+    let c = s.[i] in
+    if c = '\\' && i + 1 < n - 1 then begin
+      let e = s.[i + 1] in
+      (match e with
+       | 'n' -> Buffer.add_char b '\n'
+       | 't' -> Buffer.add_char b '\t'
+       | 'r' -> Buffer.add_char b '\r'
+       | '0' -> Buffer.add_char b '\000'
+       | '\\' -> Buffer.add_char b '\\'
+       | '"' -> Buffer.add_char b '"'
+       | 'x' when i + 3 < n ->
+           let hex = String.sub s (i + 2) 2 in
+           (try Buffer.add_char b (Char.chr (int_of_string ("0x" ^ hex)))
+            with _ -> Buffer.add_char b e)
+       | _ -> Buffer.add_char b e);
+      dsl_scan ~file ~lineno s n b
+        (if e = 'x' && i + 3 < n then i + 4 else i + 2)
+    end
+    else begin
+      Buffer.add_char b c;
+      dsl_scan ~file ~lineno s n b (i + 1)
+    end
+  end
 
 let decode_string_literal ~file ~lineno s =
   (* s includes the surrounding quotes *)
@@ -1330,56 +1369,43 @@ let decode_string_literal ~file ~lineno s =
     trap_at Trap.Forbidden_syntax ~file ~lineno
       ~msg:"expected a quoted string literal" ();
   let b = Buffer.create n in
-  let i = ref 1 in
-  while !i < n - 1 do
-    let c = s.[!i] in
-    if c = '\\' && !i + 1 < n - 1 then begin
-      let e = s.[!i + 1] in
-      (match e with
-       | 'n' -> Buffer.add_char b '\n'; i := !i + 2
-       | 't' -> Buffer.add_char b '\t'; i := !i + 2
-       | 'r' -> Buffer.add_char b '\r'; i := !i + 2
-       | '0' -> Buffer.add_char b '\000'; i := !i + 2
-       | '\\' -> Buffer.add_char b '\\'; i := !i + 2
-       | '"' -> Buffer.add_char b '"'; i := !i + 2
-       | 'x' when !i + 3 < n ->
-           let hex = String.sub s (!i + 2) 2 in
-           (try Buffer.add_char b (Char.chr (int_of_string ("0x" ^ hex)))
-            with _ -> Buffer.add_char b e);
-           i := !i + 4
-       | _ -> Buffer.add_char b e; i := !i + 2)
-    end
-    else begin Buffer.add_char b c; incr i end
-  done;
+  dsl_scan ~file ~lineno s n b 1;
   Buffer.contents b
 
 (* Decode an unquoted byte-escape sequence (\xNN, \n, ...) as used
    by [hex:] const literals: [hex:\\x01\\x00]. *)
-let decode_escape_bytes ~file ~lineno s =
-  let n = String.length s in
-  let b = Buffer.create n in
-  let i = ref 0 in
-  while !i < n do
-    let c = s.[!i] in
-    if c = '\\' && !i + 1 < n then begin
-      let e = s.[!i + 1] in
+(* unit 141: tail scan (was an i ref per hex literal) *)
+let rec deb_scan ~file ~lineno s n b i =
+  if i < n then begin
+    let c = s.[i] in
+    if c = '\\' && i + 1 < n then begin
+      let e = s.[i + 1] in
       (match e with
-       | 'n' -> Buffer.add_char b '\n'; i := !i + 2
-       | 't' -> Buffer.add_char b '\t'; i := !i + 2
-       | 'r' -> Buffer.add_char b '\r'; i := !i + 2
-       | '0' -> Buffer.add_char b '\000'; i := !i + 2
-       | '\\' -> Buffer.add_char b '\\'; i := !i + 2
-       | 'x' when !i + 3 < n ->
-           let hex = String.sub s (!i + 2) 2 in
+       | 'n' -> Buffer.add_char b '\n'
+       | 't' -> Buffer.add_char b '\t'
+       | 'r' -> Buffer.add_char b '\r'
+       | '0' -> Buffer.add_char b '\000'
+       | '\\' -> Buffer.add_char b '\\'
+       | 'x' when i + 3 < n ->
+           let hex = String.sub s (i + 2) 2 in
            (try Buffer.add_char b (Char.chr (int_of_string ("0x" ^ hex)))
             with _ ->
               trap_at Trap.Forbidden_syntax ~file ~lineno
-                ~msg:"invalid \\x escape in hex literal" ());
-           i := !i + 4
-       | _ -> Buffer.add_char b e; i := !i + 2)
+                ~msg:"invalid \\x escape in hex literal" ())
+       | _ -> Buffer.add_char b e);
+      deb_scan ~file ~lineno s n b
+        (if e = 'x' && i + 3 < n then i + 4 else i + 2)
     end
-    else begin Buffer.add_char b c; incr i end
-  done;
+    else begin
+      Buffer.add_char b c;
+      deb_scan ~file ~lineno s n b (i + 1)
+    end
+  end
+
+let decode_escape_bytes ~file ~lineno s =
+  let n = String.length s in
+  let b = Buffer.create n in
+  deb_scan ~file ~lineno s n b 0;
   Buffer.contents b
 
 (* unit 141: state-passing scan (was ok/any_digit refs per
