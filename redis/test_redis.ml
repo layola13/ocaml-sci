@@ -1458,4 +1458,38 @@ check "object-encoding-strong" (
   && (match Store.exec ["OBJECT";"ENCODING"] with Resp.Error _ -> true | _ -> false)
   && (match Store.exec ["OBJECT";"ENCODING";"oe-int";"extra"] with Resp.Error _ -> true | _ -> false)
   && (match Store.exec ["OBJECT";"BOGUS";"oe-int"] with Resp.Error _ -> true | _ -> false));
-check "object-refcount-real" (ignore (Store.exec ["SET";"ork";"v"]); Store.exec ["OBJECT";"REFCOUNT";"ork"]=Resp.Int 1L && Store.exec ["OBJECT";"REFCOUNT";"nosuch123"]=Resp.Bulk None);print_endline "redis tests OK"
+check "object-refcount-strong" (
+  let rc k = Store.exec ["OBJECT";"REFCOUNT";k] in
+  let set k v = ignore (Store.exec ["SET";k;v]) in
+  set "or-shared0" "0"; set "or-shared100" "100"; set "or-shared100b" "100";
+  set "or-shared9999" "9999"; set "or-10000" "10000"; set "or-neg" "-1";
+  set "or-leading" "001"; set "or-plus" "+1"; set "or-empty" "";
+  set "or-str" "v"; set "or-raw" (String.make 45 'a');
+  ignore (Store.exec ["HSET";"or-hash";"f";"v"]);
+  ignore (Store.exec ["RPUSH";"or-list";"a"]);
+  ignore (Store.exec ["SADD";"or-set";"1"]);
+  ignore (Store.exec ["ZADD";"or-zset";"1";"m"]);
+  ignore (Store.exec ["XADD";"or-stream";"*";"f";"v"]);
+  ignore (Store.exec ["PFADD";"or-hll";"a"]);
+  set "or-incr" "41"; ignore (Store.exec ["INCR";"or-incr"]);
+  set "or-exp" "100"; ignore (Store.exec ["PEXPIRE";"or-exp";"1"]); Unix.sleepf 0.01;
+  set "or-over" "100";
+  let over_shared = rc "or-over" in set "or-over" "hello";
+  let over_str = rc "or-over" in set "or-over" "7";
+  rc "or-shared0"=Resp.Int 2147483647L && rc "or-shared100"=Resp.Int 2147483647L
+  && rc "or-shared100b"=Resp.Int 2147483647L && rc "or-shared9999"=Resp.Int 2147483647L
+  && rc "or-incr"=Resp.Int 2147483647L
+  && rc "or-10000"=Resp.Int 1L && rc "or-neg"=Resp.Int 1L
+  && rc "or-leading"=Resp.Int 1L && rc "or-plus"=Resp.Int 1L
+  && rc "or-empty"=Resp.Int 1L && rc "or-str"=Resp.Int 1L && rc "or-raw"=Resp.Int 1L
+  && rc "or-hash"=Resp.Int 1L && rc "or-list"=Resp.Int 1L && rc "or-set"=Resp.Int 1L
+  && rc "or-zset"=Resp.Int 1L && rc "or-stream"=Resp.Int 1L && rc "or-hll"=Resp.Int 1L
+  && over_shared=Resp.Int 2147483647L && over_str=Resp.Int 1L
+  && rc "or-over"=Resp.Int 2147483647L
+  && rc "or-missing-xyz"=Resp.Bulk None && rc "or-exp"=Resp.Bulk None
+  && Store.exec ["object";"refcount";"or-shared100"]=Resp.Int 2147483647L
+  && (match Store.exec ["OBJECT";"REFCOUNT"] with Resp.Error _ -> true | _ -> false)
+  && (match Store.exec ["OBJECT";"REFCOUNT";"or-str";"extra"] with Resp.Error _ -> true | _ -> false)
+  && (match Store.exec ["OBJECT";"BOGUS";"or-str"] with Resp.Error _ -> true | _ -> false)
+  && ignore (Store.exec ["DEL";"or-str"]) = () && rc "or-str"=Resp.Bulk None);
+print_endline "redis tests OK"

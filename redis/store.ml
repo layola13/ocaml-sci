@@ -1251,7 +1251,16 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
  | "SCAN"::_, _ -> Resp.Array (Some [Resp.Bulk (Some "0"); Resp.Array (Some (Hashtbl.fold (fun k _ a->Resp.Bulk (Some k)::a) tbl []))])
  | "ZSCAN"::_, _::k::_ -> Resp.Array (Some [Resp.Bulk (Some "0"); Resp.Array (Some (match Hashtbl.find_opt zsets k with Some h->Hashtbl.fold (fun m sc a->Resp.Bulk (Some (Printf.sprintf "%g" sc))::Resp.Bulk (Some m)::a) h []|None->[]))])
  | "OBJECT"::"IDLETIME"::_, _::_::k::[] -> if expired k || not (exists k) then Resp.Bulk None else Resp.Int (Int64.of_int (max 0 (int_of_float (Unix.gettimeofday () -. (match Hashtbl.find_opt key_access k with Some t -> t | None -> Unix.gettimeofday ())))))
- | "OBJECT"::"REFCOUNT"::_, _::_::k::[] -> if expired k || not (exists k) then Resp.Bulk None else Resp.Int 1L
+ | "OBJECT"::"REFCOUNT"::_, _::_::k::[] ->
+   if expired k || not (exists k) then Resp.Bulk None
+   else Resp.Int (match Hashtbl.find_opt tbl k with
+     (* Redis shared-integer pool: canonical 0..9999 string values are
+        shared objects with refcount INT_MAX; every other value object
+        (non-shared int, embstr/raw, collections, stream, HLL) is 1. *)
+     | Some v -> (match Int64.of_string_opt v with
+         | Some n when Int64.to_string n = v && n >= 0L && n <= 9999L -> 2147483647L
+         | _ -> 1L)
+     | None -> 1L)
  | "OBJECT"::"ENCODING"::_, _::_::k::[] ->
    if expired k || not (exists k) then Resp.Bulk None
    else
