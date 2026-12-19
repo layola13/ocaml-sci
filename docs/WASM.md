@@ -1816,3 +1816,81 @@ fmt_f64 精确格式化未做。探针内建 vs 宿主
 逐字节同。普查 1942/1942，test_wasm 76/76，
 缺口 0。契约项仍等裁决。详见
 RESULT-WASM-UNIT105.md。
+
+## unit106 编译速度（第三轮）
+
+定价：启动已非地板（瘦身聚合 1.8ms/进程）；
+si_build 瘦身 141.5 = load 49.2 + verify
+17.4 + wasm code 60.3 + site_count 10.4；
+963_check 瘦身 82.1 = collect_file 33.0 +
+forbidden 25.8 + macros 12.3 + collect_read
+11.5。106b per-function reg 表按 inst 数
+预尺寸（owning_scan 10.0 为主，64 桶
+rehash）；106c referee collect/labels 等
+预尺寸 + const_index 模块缓存（verify
+17.4→13.9）；106d collect_file 反向累加器
++ read_split memchr + check_forbidden
+while 循环；106e find_assignment 快路径
+（4.3→2.5）。交错 A/B 累计：si_build
+143.2→122.4、963_build 85.4→73.0（均
+-14.5%）、si_check 59.8→56.7。examples
+186 发射哈希不变。普查 1942/1942，
+test_wasm 76/76，缺口 0。契约项仍等
+裁决。详见 RESULT-WASM-UNIT106.md。
+
+## unit107 剩余热点继续优化
+
+定价：si_build load 49.4（assign_call
+14.5）、code 54.7（analyses 18.4、whole
+17.0、peephole 9.7）；963_check
+check_forbidden 22.8、collect_macros
+12.5；运行时 b64dec60 279、hexdec64
+230、esc_html64 200 ns/iter。107b
+parse_call_rhs 单遍扫描（assign_call
+14.7→12.8ms）；107c fresh_regs_of 状态表
+（fresh 5.0→4.1ms）；107d hexdec SWAR
+字环 + esc_html 干净字直拷（230→53.7、
+200→49.0 ns/iter，探针内建 vs 宿主
+sha256 同）。试形撤回：check_forbidden
+尾递归、collect_macros 单遍、peep_decode
+内联均无收益。普查 1942/1942，
+test_wasm 76/76，缺口 0。契约项仍等
+裁决。详见 RESULT-WASM-UNIT107.md。
+
+## unit108 编译速度：963 forbidden 专项
+
+定价：963_check check_forbidden 23.1ms
+（49767 行、skip 17%、scan 2.07MB，
+11.2ns/字节；si 15.3、examples 聚合
+15.1ns/字节），触发字节行 <1%。108b
+干净段快速环（类表+unsafe_get，引号/
+反斜杠落回原双引号状态机）：963 阶段
+23.1→7.3ms、si 6.5→1.5、聚合
+32.7→9.2；1747 例差分 0 diff。108c
+collect_macros（4725 宏/32608 body 行）
+opener span 直解 + bracket 判定免 trim +
+list 直走：阶段 ~13.5→~10.3ms，29 例
+宏探针 0 diff。交错 A/B 963_check
+72.9→53.3ms。examples186 发射哈希不变
+（703,075B）。普查 1942/1942，
+test_wasm 76/76，缺口 0。契约项仍等
+裁决。详见 RESULT-WASM-UNIT108.md。
+
+## unit109 编译速度：剩余热点定价
+
+定价（阶段中位9）：963_check 墙 65.6ms，
+collect_file 29.1（read_split 16.8 最大
+单项）、collect_macros 9.3、
+check_forbidden 7.5；si_check 墙 65.4，
+classify 32.4；si_build 墙 127.2，code
+47.8（analyses 15.3/whole 12.7/peephole
+9.4）、verify 12.1、site_count 8.1。
+109b read_split 尾递归状态传递：阶段
+15.3→14.5ms，墙钟噪声内。试形撤回：
+parse_value ident 快速路无收益；
+site_count 早退评估无用（si 10/10 全
+需）。剩余为弥散 OCaml 地板，无单点
+大头。examples186 发射哈希不变
+（703,075B）。普查 1942/1942，
+test_wasm 76/76，缺口 0。契约项仍等
+裁决。详见 RESULT-WASM-UNIT109.md。
