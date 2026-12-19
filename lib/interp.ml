@@ -465,7 +465,7 @@ type interp = {
   file_flags : (int, (bool ref * bool ref)) Hashtbl.t;
   file_pushback : (int, int list ref) Hashtbl.t;
   file_append : (int, bool) Hashtbl.t;
-  file_errno : string ref;
+  errno_block : int option ref;
   strerror_cache : (int, int) Hashtbl.t;
   fs_metas : (int, fs_meta) Hashtbl.t;
   fs_entries : (int, (string * int * int64) list) Hashtbl.t;
@@ -585,7 +585,7 @@ let create ~argv ~gas_limit ~stdout_cb ~stderr_cb m =
       file_flags = Hashtbl.create 16;
       file_pushback = Hashtbl.create 16;
       file_append = Hashtbl.create 16;
-      file_errno = ref "Success";
+      errno_block = ref None;
       strerror_cache = Hashtbl.create 16;
       fs_metas = Hashtbl.create 16;
       fs_entries = Hashtbl.create 16;
@@ -13904,8 +13904,9 @@ let interp_sscanf it args =
    modelled errno is set by fopen/tmpfile/freopen/fdopen and
    positioning failures and by read/write/close/scanf stream
    failures (EBADF on a wrong-mode stream, glibc; an EOF
-   read leaves it unchanged); strerror/__errno_location
-   remain absent (options B/C).
+   read leaves it unchanged).  strerror (option B) and
+   the numeric __errno_location slot (errno-loc-eval
+   option A) are modelled below.
    Fileno family (fileno-eval option A): fileno returns the
    stream fd; fdopen wraps an fd (bad fd NULL, mode/access
    mismatch NULL via /proc/self/fdinfo flags where available,
@@ -13956,6 +13957,85 @@ let file_pushback it h =
 
 let file_discard_pushback it h = (file_pushback it h) := []
 
+(* Numeric errno model (errno-loc-eval option A): the
+   modelled errno is one 8-byte slot block (i32 code at
+   offset 0, zero pad) -- the authoritative source.
+   __errno_location returns its address (same every
+   call, initial 0); modelled failures write the numeric
+   code into the slot, perror/strerror read it, and a
+   program store into the slot drives them at once
+   (glibc: the slot is errno itself).  Success leaves
+   the slot unchanged.  Registered divergences: the pad
+   bytes are defined zero/stale where glibc has unknown
+   neighbours, freeing the slot resets it to 0 on next
+   use (glibc: undefined), single slot vs glibc TLS
+   (indistinguishable single-threaded; the task model
+   is synchronous), windows _errno name not modelled. *)
+let errno_slot it =
+  match !(it.errno_block) with
+  | Some id when Hashtbl.mem it.blocks id -> id
+  | _ ->
+      let id = !(it.next_block) in
+      incr it.next_block;
+      Hashtbl.replace it.blocks id (Bytes.make 8 '\000');
+      it.errno_block := Some id;
+      id
+
+let errno_set it code =
+  let bytes = block_bytes it (errno_slot it, 0L) in
+  for i = 0 to 3 do
+    Bytes.set bytes i
+      (Char.chr ((code lsr (8 * i)) land 0xff))
+  done
+
+let errno_get it =
+  let bytes = block_bytes it (errno_slot it, 0L) in
+  let acc = ref 0 in
+  for i = 3 downto 0 do
+    acc := (!acc lsl 8) lor Char.code (Bytes.get bytes i)
+  done;
+  if !acc >= 0x80000000 then !acc - 0x100000000 else !acc
+
+(* Unix.error variant -> Linux errno number (the modelled
+   surface runs on Linux/glibc numbers, as strerror's
+   table); EUNKNOWNERR carries the raw number. *)
+let unix_errno_code = function
+  | Unix.E2BIG -> 7 | Unix.EACCES -> 13 | Unix.EAGAIN -> 11
+  | Unix.EBADF -> 9 | Unix.EBUSY -> 16 | Unix.ECHILD -> 10
+  | Unix.EDEADLK -> 35 | Unix.EDOM -> 33 | Unix.EEXIST -> 17
+  | Unix.EFAULT -> 14 | Unix.EFBIG -> 27 | Unix.EINTR -> 4
+  | Unix.EINVAL -> 22 | Unix.EIO -> 5 | Unix.EISDIR -> 21
+  | Unix.EMFILE -> 24 | Unix.EMLINK -> 31
+  | Unix.ENAMETOOLONG -> 36 | Unix.ENFILE -> 23
+  | Unix.ENODEV -> 19 | Unix.ENOENT -> 2 | Unix.ENOEXEC -> 8
+  | Unix.ENOLCK -> 37 | Unix.ENOMEM -> 12 | Unix.ENOSPC -> 28
+  | Unix.ENOSYS -> 38 | Unix.ENOTDIR -> 20
+  | Unix.ENOTEMPTY -> 39 | Unix.ENOTTY -> 25
+  | Unix.ENXIO -> 6 | Unix.EPERM -> 1 | Unix.EPIPE -> 32
+  | Unix.ERANGE -> 34 | Unix.EROFS -> 30 | Unix.ESPIPE -> 29
+  | Unix.ESRCH -> 3 | Unix.EXDEV -> 18
+  | Unix.EWOULDBLOCK -> 11 | Unix.EINPROGRESS -> 115
+  | Unix.EALREADY -> 114 | Unix.ENOTSOCK -> 88
+  | Unix.EDESTADDRREQ -> 89 | Unix.EMSGSIZE -> 90
+  | Unix.EPROTOTYPE -> 91 | Unix.ENOPROTOOPT -> 92
+  | Unix.EPROTONOSUPPORT -> 93 | Unix.ESOCKTNOSUPPORT -> 94
+  | Unix.EOPNOTSUPP -> 95 | Unix.EPFNOSUPPORT -> 96
+  | Unix.EAFNOSUPPORT -> 97 | Unix.EADDRINUSE -> 98
+  | Unix.EADDRNOTAVAIL -> 99 | Unix.ENETDOWN -> 100
+  | Unix.ENETUNREACH -> 101 | Unix.ENETRESET -> 102
+  | Unix.ECONNABORTED -> 103 | Unix.ECONNRESET -> 104
+  | Unix.ENOBUFS -> 105 | Unix.EISCONN -> 106
+  | Unix.ENOTCONN -> 107 | Unix.ESHUTDOWN -> 108
+  | Unix.ETOOMANYREFS -> 109 | Unix.ETIMEDOUT -> 110
+  | Unix.ECONNREFUSED -> 111 | Unix.EHOSTDOWN -> 112
+  | Unix.EHOSTUNREACH -> 113 | Unix.ELOOP -> 40
+  | Unix.EOVERFLOW -> 75 | Unix.EUNKNOWNERR n -> n
+
+let errno_set_unix it e = errno_set it (unix_errno_code e)
+
+let interp_errno_location it =
+  VPtr (errno_slot it, 0L)
+
 (* one input byte: >= 0 byte (pushback first), -1 EOF,
    -2 read error; sets the EOF/error indicators like glibc,
    and the modelled errno on a read error (an EOF read
@@ -13970,10 +14050,10 @@ let file_read_byte it h fd =
       let n =
         try Unix.read fd buf 0 1 with
         | Unix.Unix_error (e, _, _) ->
-            it.file_errno := Unix.error_message e;
+            errno_set_unix it e;
             -1
         | _ ->
-            it.file_errno := "Input/output error";
+            errno_set it 5;
             -1
       in
       if n = 0 then begin
@@ -14007,10 +14087,10 @@ let file_write_all it fd bytes =
     let n =
       try Unix.write fd bytes !sent (len - !sent) with
       | Unix.Unix_error (e, _, _) ->
-          it.file_errno := Unix.error_message e;
+          errno_set_unix it e;
           -1
       | _ ->
-          it.file_errno := "Input/output error";
+          errno_set it 5;
           -1
     in
     if n <= 0 then failed := true else sent := !sent + n
@@ -14092,11 +14172,11 @@ let interp_fopen it args =
   match
     (try Ok (Unix.openfile path (file_open_flags access plus excl) 0o666)
      with
-     | Unix.Unix_error (e, _, _) -> Error (Unix.error_message e)
-     | _ -> Error "Input/output error")
+     | Unix.Unix_error (e, _, _) -> Error (unix_errno_code e)
+     | _ -> Error 5)
   with
   | Error msg ->
-      it.file_errno := msg;
+      errno_set it msg;
       VInt 0L
   | Ok fd ->
       let h = fs_alloc_file it fd path in
@@ -14195,10 +14275,10 @@ let interp_fclose it args =
   Hashtbl.remove it.file_append h;
   (try Unix.close fd; VInt 0L with
    | Unix.Unix_error (e, _, _) ->
-       it.file_errno := Unix.error_message e;
+       errno_set_unix it e;
        VInt (-1L)
    | _ ->
-       it.file_errno := "Input/output error";
+       errno_set it 5;
        VInt (-1L))
 
 let interp_fprintf it args =
@@ -14285,10 +14365,10 @@ let interp_fread it args =
           let n =
             try Unix.read fd bytes (start + !got) (total - !got) with
             | Unix.Unix_error (e, _, _) ->
-                it.file_errno := Unix.error_message e;
+                errno_set_unix it e;
                 -1
             | _ ->
-                it.file_errno := "Input/output error";
+                errno_set it 5;
                 -1
           in
           if n = 0 then begin
@@ -14330,14 +14410,14 @@ let interp_fseek it args =
   in
   match whence with
   | None ->
-      it.file_errno := "Invalid argument";
+      errno_set it 22;
       VInt (-1L)
   | Some cmd ->
       (match
          (try Some (Unix.LargeFile.lseek fd offset cmd) with _ -> None)
        with
        | None ->
-           it.file_errno := "Invalid argument";
+           errno_set it 22;
            VInt (-1L)
        | Some _ ->
            (fst (file_flags it h)) := false;
@@ -14390,7 +14470,7 @@ let interp_fgetpos it args =
       done;
       VInt 0L
   | _ ->
-      it.file_errno := "Invalid argument";
+      errno_set it 22;
       VInt (-1L)
 
 let interp_fsetpos it args =
@@ -14404,14 +14484,14 @@ let interp_fsetpos it args =
         (Int64.of_int (Char.code (Bytes.get bytes (start + i))))
   done;
   if !pos < 0L then begin
-    it.file_errno := "Invalid argument";
+    errno_set it 22;
     VInt (-1L)
   end else
     match
       (try Some (Unix.LargeFile.lseek fd !pos Unix.SEEK_SET) with _ -> None)
     with
     | None ->
-        it.file_errno := "Invalid argument";
+        errno_set it 22;
         VInt (-1L)
     | Some _ ->
         (fst (file_flags it h)) := false;
@@ -14433,7 +14513,7 @@ let interp_setvbuf it args =
   match to_int64 (List.nth args 2) with
   | 0L | 1L | 2L -> VInt 0L
   | _ ->
-      it.file_errno := "Invalid argument";
+      errno_set it 22;
       VInt (-1L)
 
 let interp_setbuf it args =
@@ -14445,12 +14525,12 @@ let interp_tmpfile it =
   match
     (try Ok (Unix.openfile path [ Unix.O_RDWR ] 0o600)
      with
-     | Unix.Unix_error (e, _, _) -> Error (Unix.error_message e)
-     | _ -> Error "Input/output error")
+     | Unix.Unix_error (e, _, _) -> Error (unix_errno_code e)
+     | _ -> Error 5)
   with
   | Error msg ->
       (try Sys.remove path with _ -> ());
-      it.file_errno := msg;
+      errno_set it msg;
       VInt 0L
   | Ok fd ->
       (try Sys.remove path with _ -> ());
@@ -14460,8 +14540,74 @@ let interp_tmpfile it =
       Hashtbl.replace it.file_append h false;
       VInt (Int64.of_int h)
 
+(* strerror table (strerror-eval option A, extended by
+   errno-location A to cover every code the Unix variant
+   mapping can produce): glibc standard C-locale strings,
+   verbatim from the host glibc. *)
+let strerror_table =
+  [ (0, "Success"); (1, "Operation not permitted");
+    (2, "No such file or directory"); (3, "No such process");
+    (4, "Interrupted system call"); (5, "Input/output error");
+    (6, "No such device or address");
+    (7, "Argument list too long"); (8, "Exec format error");
+    (9, "Bad file descriptor"); (10, "No child processes");
+    (11, "Resource temporarily unavailable");
+    (12, "Cannot allocate memory"); (13, "Permission denied");
+    (14, "Bad address"); (16, "Device or resource busy");
+    (17, "File exists"); (18, "Invalid cross-device link");
+    (19, "No such device"); (20, "Not a directory");
+    (21, "Is a directory"); (22, "Invalid argument");
+    (23, "Too many open files in system");
+    (24, "Too many open files");
+    (25, "Inappropriate ioctl for device");
+    (26, "Text file busy"); (27, "File too large");
+    (28, "No space left on device"); (29, "Illegal seek");
+    (30, "Read-only file system"); (31, "Too many links");
+    (32, "Broken pipe");
+    (33, "Numerical argument out of domain");
+    (34, "Numerical result out of range");
+    (35, "Resource deadlock avoided");
+    (36, "File name too long"); (37, "No locks available");
+    (38, "Function not implemented");
+    (39, "Directory not empty");
+    (40, "Too many levels of symbolic links");
+    (42, "No message of desired type");
+    (61, "No data available");
+    (75, "Value too large for defined data type");
+    (88, "Socket operation on non-socket");
+    (89, "Destination address required");
+    (90, "Message too long");
+    (91, "Protocol wrong type for socket");
+    (92, "Protocol not available");
+    (93, "Protocol not supported");
+    (94, "Socket type not supported");
+    (95, "Operation not supported");
+    (96, "Protocol family not supported");
+    (97, "Address family not supported by protocol");
+    (98, "Address already in use");
+    (99, "Cannot assign requested address");
+    (100, "Network is down"); (101, "Network is unreachable");
+    (102, "Network dropped connection on reset");
+    (103, "Software caused connection abort");
+    (104, "Connection reset by peer");
+    (105, "No buffer space available");
+    (106, "Transport endpoint is already connected");
+    (107, "Transport endpoint is not connected");
+    (108, "Cannot send after transport endpoint shutdown");
+    (109, "Too many references: cannot splice");
+    (110, "Connection timed out"); (111, "Connection refused");
+    (112, "Host is down"); (113, "No route to host");
+    (114, "Operation already in progress");
+    (115, "Operation now in progress");
+    (122, "Disk quota exceeded") ]
+
+let strerror_msg code =
+  match List.assoc_opt code strerror_table with
+  | Some m -> m
+  | None -> Printf.sprintf "Unknown error %d" code
+
 let interp_perror it args =
-  let msg = !(it.file_errno) in
+  let msg = strerror_msg (errno_get it) in
   let line =
     match printf_cstr it (List.hd args) with
     | Some s when s <> "" -> s ^ ": " ^ msg
@@ -14489,40 +14635,7 @@ let interp_perror it args =
    codes outside the table read as unknown (glibc knows
    more), cached block is writable (glibc known strings are
    read-only).  strerror leaves the modelled errno
-   unchanged.  __errno_location stays registered (option
-   B numeric model). *)
-let strerror_table =
-  [ (0, "Success"); (1, "Operation not permitted");
-    (2, "No such file or directory"); (3, "No such process");
-    (4, "Interrupted system call"); (5, "Input/output error");
-    (6, "No such device or address");
-    (7, "Argument list too long"); (8, "Exec format error");
-    (9, "Bad file descriptor"); (10, "No child processes");
-    (11, "Resource temporarily unavailable");
-    (12, "Cannot allocate memory"); (13, "Permission denied");
-    (14, "Bad address"); (16, "Device or resource busy");
-    (17, "File exists"); (18, "Invalid cross-device link");
-    (19, "No such device"); (20, "Not a directory");
-    (21, "Is a directory"); (22, "Invalid argument");
-    (23, "Too many open files in system");
-    (24, "Too many open files"); (26, "Text file busy");
-    (28, "No space left on device"); (29, "Illegal seek");
-    (30, "Read-only file system"); (31, "Too many links");
-    (32, "Broken pipe");
-    (33, "Numerical argument out of domain");
-    (34, "Numerical result out of range");
-    (36, "File name too long");
-    (38, "Function not implemented");
-    (39, "Directory not empty");
-    (40, "Too many levels of symbolic links");
-    (42, "No message of desired type");
-    (61, "No data available"); (95, "Operation not supported");
-    (98, "Address already in use");
-    (99, "Cannot assign requested address");
-    (104, "Connection reset by peer");
-    (110, "Connection timed out"); (111, "Connection refused");
-    (122, "Disk quota exceeded") ]
-
+   unchanged. *)
 let interp_strerror it args =
   let code =
     match List.hd args with
@@ -14533,11 +14646,7 @@ let interp_strerror it args =
     match Hashtbl.find_opt it.strerror_cache code with
     | Some id -> id
     | None ->
-        let msg =
-          match List.assoc_opt code strerror_table with
-          | Some m -> m
-          | None -> Printf.sprintf "Unknown error %d" code
-        in
+        let msg = strerror_msg code in
         let bytes = Bytes.make (String.length msg + 1) '\000' in
         Bytes.blit_string msg 0 bytes 0 (String.length msg);
         let id = !(it.next_block) in
@@ -14555,26 +14664,26 @@ let interp_remove it args =
      with
      | Unix.Unix_error (Unix.EISDIR, _, _) -> Error `Isdir
      | Unix.Unix_error (e, _, _) ->
-         Error (`Msg (Unix.error_message e))
-     | _ -> Error (`Msg "Input/output error"))
+         Error (`Msg (unix_errno_code e))
+     | _ -> Error (`Msg 5))
   with
   | Ok () -> VInt 0L
   | Error (`Msg msg) ->
-      it.file_errno := msg;
+      errno_set it msg;
       VInt (-1L)
   | Error `Isdir ->
       (match
          (try Unix.rmdir path; Ok ()
           with
           | Unix.Unix_error (e, _, _) ->
-              Error (Unix.error_message e)
-          | _ -> Error "Input/output error")
+              Error (unix_errno_code e)
+          | _ -> Error 5)
        with
        | Ok () ->
-           it.file_errno := "Is a directory";
+           errno_set it 21;
            VInt 0L
        | Error msg ->
-           it.file_errno := msg;
+           errno_set it msg;
            VInt (-1L))
 
 let interp_rename it args =
@@ -14583,12 +14692,12 @@ let interp_rename it args =
   match
     (try Unix.rename oldp newp; Ok ()
      with
-     | Unix.Unix_error (e, _, _) -> Error (Unix.error_message e)
-     | _ -> Error "Input/output error")
+     | Unix.Unix_error (e, _, _) -> Error (unix_errno_code e)
+     | _ -> Error 5)
   with
   | Ok () -> VInt 0L
   | Error msg ->
-      it.file_errno := msg;
+      errno_set it msg;
       VInt (-1L)
 
 (* mkstemp (tmpnam-eval option A): glibc shape -- the
@@ -14613,7 +14722,7 @@ let interp_mkstemp it args =
   let tmpl = file_cstr it "mkstemp" (List.hd args) in
   let len = String.length tmpl in
   if len < 6 || String.sub tmpl (len - 6) 6 <> "XXXXXX" then begin
-    it.file_errno := "Invalid argument";
+    errno_set it 22;
     VInt (-1L)
   end else begin
     let (bytes, start) = file_buf it "mkstemp" (List.hd args) len in
@@ -14623,7 +14732,7 @@ let interp_mkstemp it args =
     let prefix = String.sub tmpl 0 (len - 6) in
     let rec attempt n =
       if n <= 0 then begin
-        it.file_errno := "File exists";
+        errno_set it 17;
         VInt (-1L)
       end else begin
         let suffix =
@@ -14639,15 +14748,15 @@ let interp_mkstemp it args =
            with
            | Unix.Unix_error (Unix.EEXIST, _, _) -> Error `Exist
            | Unix.Unix_error (e, _, _) ->
-               Error (`Msg (Unix.error_message e))
-           | _ -> Error (`Msg "Input/output error"))
+               Error (`Msg (unix_errno_code e))
+           | _ -> Error (`Msg 5))
         with
         | Ok fd ->
             Bytes.blit_string suffix 0 bytes (start + len - 6) 6;
             VInt (Int64.of_int (Obj.magic fd : int))
         | Error `Exist -> attempt (n - 1)
         | Error (`Msg msg) ->
-            it.file_errno := msg;
+            errno_set it msg;
             VInt (-1L)
       end
     in
@@ -14690,7 +14799,7 @@ let interp_fdopen it args =
   let fd : Unix.file_descr = Obj.magic fdnum in
   match (try ignore (Unix.fstat fd); true with _ -> false) with
   | false ->
-      it.file_errno := "Bad file descriptor";
+      errno_set it 9;
       VInt 0L
   | true ->
       let flags = file_fd_flags fdnum in
@@ -14704,7 +14813,7 @@ let interp_fdopen it args =
             (need_read && acc = 1) || (need_write && acc = 0)
       in
       if mismatch then begin
-        it.file_errno := "Invalid argument";
+        errno_set it 22;
         VInt 0L
       end else begin
         let append =
@@ -14735,15 +14844,15 @@ let interp_freopen it args =
   match
     (try Ok (Unix.openfile path (file_open_flags access plus excl) 0o666)
      with
-     | Unix.Unix_error (e, _, _) -> Error (Unix.error_message e)
-     | _ -> Error "Input/output error")
+     | Unix.Unix_error (e, _, _) -> Error (unix_errno_code e)
+     | _ -> Error 5)
   with
   | Error msg ->
       Hashtbl.remove it.fs_files h;
       Hashtbl.remove it.file_flags h;
       Hashtbl.remove it.file_pushback h;
       Hashtbl.remove it.file_append h;
-      it.file_errno := msg;
+      errno_set it msg;
       VInt 0L
   | Ok fd ->
       Hashtbl.replace it.fs_files h (fd, path);
@@ -20796,6 +20905,7 @@ and call_builtin it name args =
   | "strerror" ->
       ignore (need 0);
       interp_strerror it args
+  | "__errno_location" -> interp_errno_location it
   | "remove" ->
       ignore (need 0);
       interp_remove it args

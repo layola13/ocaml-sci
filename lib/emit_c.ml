@@ -2630,7 +2630,8 @@ let libc_externs =
     "fputs"; "fputc"; "putc"; "fgetc"; "getc";
     "fseek"; "ftell"; "rewind"; "feof"; "ferror"; "clearerr";
     "fgetpos"; "fsetpos"; "ungetc"; "setvbuf"; "setbuf";
-    "tmpfile"; "perror"; "strerror"; "remove"; "fileno"; "fdopen"; "freopen";
+    "tmpfile"; "perror"; "strerror"; "__errno_location";
+    "remove"; "fileno"; "fdopen"; "freopen";
     "mkstemp";
     "getline"; "getdelim";
     "atoi"; "strtod"; "fopen"; "fclose"; "fread"; "time";
@@ -2929,20 +2930,22 @@ let emit_c (m : module_) : string =
   emit "#if defined(_WIN32)";
   emit "#include <process.h>";
   emit "#endif";
-  (* fileno/fdopen/getline/getdelim/mkstemp are POSIX names
-     with no ISO C declaration: self-declare when the
-     program uses them (a compatible redeclaration where
-     libc already declares them; freopen is C89 and needs
-     none) *)
+  (* fileno/fdopen/getline/getdelim/mkstemp/__errno_location
+     are POSIX names with no ISO C declaration: self-declare
+     when the program uses them (a compatible redeclaration
+     where libc already declares them; freopen is C89 and
+     needs none; windows has _errno instead, registered) *)
   if
     List.exists
       (fun s ->
          s.fname = "fileno" || s.fname = "fdopen"
          || s.fname = "getline" || s.fname = "getdelim"
-         || s.fname = "mkstemp")
+         || s.fname = "mkstemp" || s.fname = "__errno_location")
       externs
   then begin
     emit "#if !defined(_WIN32)";
+    if List.exists (fun s -> s.fname = "__errno_location") externs then
+      emit "extern int *__errno_location(void);";
     if List.exists (fun s -> s.fname = "fileno") externs then
       emit "extern int fileno(FILE *);";
     if List.exists (fun s -> s.fname = "fdopen") externs then

@@ -105897,13 +105897,13 @@ L_E:
     !v1
     !f
     store p+0, 13 as i32
-    call @perror(&PW13)
     v2 = load p+0 as i32
     s = call @strerror(v2)
     r = call @printf(&F3, s)
     !r
     !s
     !v2
+    call @perror(&PW13)
     store p+0, 0 as i32
     f = call @fopen(&OKP, &MW)
     isok = ne f, 0
