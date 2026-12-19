@@ -100607,6 +100607,83 @@ L_N:
     call @sa_print_bytes(&ERR_MSG, 4)
     return 1
 |}) 0 "rest gp=0 c=51 sp=0 u=88 c2=88 t=3\nok\n";
+  run_case "sweep_combo_resweep28" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@extern sscanf(&str: ptr, &fmt: ptr, ...) -> i32
+@extern printf(&fmt: ptr, ...) -> i32
+@const BIG = repeat:4194304 of 'Y'
+@const S12 = repeat:12 of 'Z'
+@const U = utf8:"a"
+@const IN = utf8:"7 hi 2.5"
+@const F = utf8:"%d %s %lf%n"
+@const FMT = utf8:"scan r=%d a=%d s=%s d=%.2f n=%d\n"
+@main() -> i32:
+L_E:
+    bp = &BIG
+    b0 = load bp+0 as u8
+    bm = load bp+2097152 as u8
+    bl = load bp+4194303 as u8
+    bn = load bp+4194304 as u8
+    sp0 = &S12
+    sb = load sp0+11 as u8
+    up = &U
+    ub = load up+0 as u8
+    k1 = eq b0, 89
+    k2 = eq bm, 89
+    k3 = eq bl, 89
+    k4 = eq bn, 0
+    k5 = eq sb, 90
+    k6 = eq ub, 97
+    s1 = add k1, k2
+    s2 = add s1, k3
+    s3 = add s2, k4
+    s4 = add s3, k5
+    s = add s4, k6
+    ok = eq s, 6
+    !b0
+    !bm
+    !bl
+    !bn
+    !sb
+    !ub
+    !k1
+    !k2
+    !k3
+    !k4
+    !k5
+    !k6
+    !s1
+    !s2
+    !s3
+    !s4
+    !s
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    buf = alloc 128
+    p8 = ptr_add buf, 8
+    p72 = ptr_add buf, 72
+    p80 = ptr_add buf, 80
+    r = call @sscanf(&IN, &F, buf, p8, p72, p80)
+    a = load buf+0 as i32
+    d = load buf+72 as f64
+    n = load buf+80 as i32
+    q = call @printf(&FMT, r, a, p8, d, n)
+    !q
+    !r
+    !a
+    !d
+    !n
+    !p8
+    !p72
+    !p80
+    !buf
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "scan r=3 a=7 s=hi d=2.50 n=8\nok\n";
   (* printf subset (printf-eval option A): interpreter printf/
      fflush/putchar/puts mirror libc; %n and unknown conversions
      fail loudly.  Expectations differential-checked vs glibc. *)
