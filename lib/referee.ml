@@ -1678,7 +1678,7 @@ let verify module_ =
   in
   precheck_calls module_;
   if Sys.getenv_opt "SA_PROFILE" <> None then
-    Printf.eprintf "[profile] precheck %.3fs\n%!" (Unix.gettimeofday () -. t0);
+    Printf.eprintf "[profile] precheck %.4fs\n%!" (Unix.gettimeofday () -. t0);
   let total = ref 0 in
   List.iter
     (fun fsig ->
@@ -1707,7 +1707,7 @@ let verify module_ =
        end)
     module_.sigs;
   if Sys.getenv_opt "SA_PROFILE" <> None then
-    Printf.eprintf "[profile] verify-body total %.3fs clones=%d joins=%d blocks=%d clone=%.2fs join=%.2fs process=%.2fs\n%!"
+    Printf.eprintf "[profile] verify-body total %.4fs clones=%d joins=%d blocks=%d clone=%.4fs join=%.4fs process=%.4fs\n%!"
       (Unix.gettimeofday () -. t0) !stat_clones !stat_joins !stat_blocks
       !tm_clone !tm_join !tm_process;
   !total

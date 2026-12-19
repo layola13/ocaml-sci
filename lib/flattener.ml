@@ -55,8 +55,15 @@ let tm_classify = ref 0.0
 let tm_collect_read = ref 0.0
 let tm_resolve = ref 0.0
 let cnt_classify = ref 0
+(* unit 97: finer load accumulators *)
+let tm_read_io = ref 0.0
+let tm_read_split = ref 0.0
+let tm_import_scan = ref 0.0
+let cnt_files = ref 0
+let cnt_bytes = ref 0
 
 let read_file_lines path =
+  let t_io0 = if prof_on then Unix.gettimeofday () else 0.0 in
   let ic =
     try open_in_bin path with
     | Sys_error _ ->
@@ -74,6 +81,13 @@ let read_file_lines path =
              ~hint:"split the file or raise SA_MAX_SOURCE_BYTES" ())
   in
   close_in ic;
+  if prof_on then begin
+    let now = Unix.gettimeofday () in
+    tm_read_io := !tm_read_io +. (now -. t_io0);
+    incr cnt_files;
+    cnt_bytes := !cnt_bytes + String.length content
+  end;
+  let t_sp0 = if prof_on then Unix.gettimeofday () else 0.0 in
   (* unit 95: fused split+record build (was split list then mapi) *)
   let n = String.length content in
   let acc = ref [] in
@@ -96,7 +110,10 @@ let read_file_lines path =
     end
   done;
   push n;
-  List.rev !acc
+  let lines = List.rev !acc in
+  if prof_on then
+    tm_read_split := !tm_read_split +. (Unix.gettimeofday () -. t_sp0);
+  lines
 
 (* Lexical path normalization: make absolute against cwd and fold
    "." / ".." components without touching the filesystem. *)
@@ -309,7 +326,16 @@ let rec collect_file ctx ~sidecar path =
       let acc = ref [] in
       List.iter
         (fun ln ->
-           if is_import_line ln.text then begin
+           let is_imp =
+             if prof_on then begin
+               let t0 = Unix.gettimeofday () in
+               let r = is_import_line ln.text in
+               tm_import_scan := !tm_import_scan +. (Unix.gettimeofday () -. t0);
+               r
+             end
+             else is_import_line ln.text
+           in
+           if is_imp then begin
              let p = parse_import_path ln.text ~file:ln.file ~lineno:ln.lineno in
              let resolved =
                if prof_on then begin
@@ -2858,7 +2884,7 @@ let flatten_lines ~extra_paths root_lines =
   let delta name extra =
     if profile_enabled () then begin
       let now = Unix.gettimeofday () in
-      Printf.eprintf "[profile] %s %.3fs%s\n%!" name (now -. !mark) extra;
+      Printf.eprintf "[profile] %s %.4fs%s\n%!" name (now -. !mark) extra;
       mark := now
     end
   in
@@ -2875,9 +2901,10 @@ let flatten_lines ~extra_paths root_lines =
   emit_lines ctx ~depth:0 after_defs;
   if profile_enabled () then
     Printf.eprintf
-      "[profile] emit %.3fs insts~%d classify=%.3fs/%d collect_read=%.3fs resolve=%.3fs\n%!"
+      "[profile] emit %.4fs insts~%d classify=%.4fs/%d collect_read=%.4fs resolve=%.4fs read_io=%.4fs read_split=%.4fs import_scan=%.4fs files=%d bytes=%d\n%!"
       (Unix.gettimeofday () -. t1) (List.length ctx.insts_rev)
-      !tm_classify !cnt_classify !tm_collect_read !tm_resolve;
+      !tm_classify !cnt_classify !tm_collect_read !tm_resolve
+      !tm_read_io !tm_read_split !tm_import_scan !cnt_files !cnt_bytes;
   { sigs = List.rev_map (fun n -> Hashtbl.find ctx.sig_tbl n) ctx.sigs_rev;
     consts = List.rev ctx.consts_rev;
     insts = Array.of_list (List.rev ctx.insts_rev) }
@@ -2893,7 +2920,7 @@ let parse_file ?(extra_paths = []) path =
   let t0 = if profile_enabled () then Unix.gettimeofday () else 0.0 in
   let lines = collect_file ctx0 ~sidecar:false path in
   if profile_enabled () then
-    Printf.eprintf "[profile] collect_file %.3fs lines=%d\n%!"
+    Printf.eprintf "[profile] collect_file %.4fs lines=%d\n%!"
       (Unix.gettimeofday () -. t0) (List.length lines);
   flatten_lines ~extra_paths lines
 
