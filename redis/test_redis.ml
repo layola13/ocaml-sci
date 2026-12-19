@@ -1884,7 +1884,7 @@ check "acl-cat-strong" (
        = ["fcall"; "fcall_ro"; "function|delete"; "function|dump";
           "function|flush"; "function|help"; "function|kill";
           "function|list"; "function|load"; "function|restore";
-          "function|stats"; "script|help"]
+          "function|stats"; "script|help"; "script|kill"]
   (* unknown category: Redis-style error naming the category *)
   && (match Store.exec ["ACL"; "CAT"; "boguscat"] with
       | Resp.Error e ->
@@ -2714,4 +2714,55 @@ check "script-help-real"
        && List.mem "script|help" (members "scripting")
        && not (List.mem "script|help" (members "dangerous")))
    && Store.exec ["SCRIPT"; "FLUSH"] = Resp.Simple "OK");
-check "script-kill-real" (match Store.exec ["SCRIPT";"KILL"] with Resp.Error e->String.length e>10|_->false);print_endline "redis tests OK"
+check "script-kill-real"
+  (let bulk s = Resp.Bulk (Some s) in
+   let is_err = function Resp.Error _ -> true | _ -> false in
+   let notbusy =
+     Resp.Error "NOTBUSY No scripts in execution right now." in
+   let killed =
+     Resp.Error "ERR Script killed by user with SCRIPT KILL" in
+   let unkillable = bulk
+     "UNKILLABLE Sorry the script already executed write commands against the dataset. You can either wait the script termination or kill the server in a hard way using the SHUTDOWN NOSAVE command." in
+   ignore (Store.exec ["DEL"; "skillkey"; "skillw"; "skillouter"]);
+   (* idle: NOTBUSY either case, arity error *)
+   Store.exec ["SCRIPT"; "KILL"] = notbusy
+   && Store.exec ["script"; "kill"] = notbusy
+   && is_err (Store.exec ["SCRIPT"; "KILL"; "extra"])
+   (* kill before any write: stops, later SET never runs *)
+   && Store.exec ["EVAL";
+        "local r = redis.call('SCRIPT', 'KILL') redis.call('SET', 'skillkey', 'x') return 'alive'";
+        "0"] = killed
+   && Store.exec ["GET"; "skillkey"] = Resp.Bulk None
+   (* Lua pcall cannot swallow a kill *)
+   && Store.exec ["EVAL";
+        "local ok, e = pcall(function() redis.call('SCRIPT', 'KILL') while true do end end) return 'alive'";
+        "0"] = killed
+   (* kill after a write: UNKILLABLE, script runs to completion *)
+   && Store.exec ["EVAL";
+        "redis.call('SET', 'skillw', '1') local r = redis.pcall('SCRIPT', 'KILL') return r['err']";
+        "0"] = unkillable
+   && Store.exec ["GET"; "skillw"] = bulk "1"
+   (* SCRIPT KILL does not kill a running function, and vice versa *)
+   && Store.exec ["EVAL";
+        "local r = redis.pcall('FUNCTION', 'KILL') return r['err']";
+        "0"] = bulk "NOTBUSY No scripts in execution right now."
+   (* killing a nested script terminates the enclosing script too *)
+   && Store.exec ["EVAL";
+        "local r = redis.pcall('EVAL', \"redis.call('SCRIPT', 'KILL') return 'inner'\", '0') redis.call('SET', 'skillouter', 'x') return 'outer-alive'";
+        "0"] = killed
+   && Store.exec ["GET"; "skillouter"] = Resp.Bulk None
+   (* EVALSHA path kills the same way *)
+   && (match Store.exec ["SCRIPT"; "LOAD";
+          "redis.call('SCRIPT', 'KILL') return 'alive'"] with
+       | Resp.Bulk (Some sha) ->
+         Store.exec ["EVALSHA"; sha; "0"] = killed
+       | _ -> false)
+   (* state cleared afterwards: idle again, normal EVAL still works *)
+   && Store.exec ["SCRIPT"; "KILL"] = notbusy
+   && Store.exec ["EVAL"; "return 'ok'"; "0"] = bulk "ok"
+   (* ACL: script|kill in slow/scripting/dangerous like function|kill *)
+   && (match Store.exec ["ACL"; "CAT"; "scripting"] with
+       | Resp.Array (Some ms) ->
+         List.mem (bulk "script|kill") ms
+       | _ -> false));
+print_endline "redis tests OK"
