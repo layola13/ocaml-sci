@@ -449,16 +449,71 @@ let pubsub_exec c args =
 let xread args = match args with _::"STREAMS"::k::last::_ -> (match Hashtbl.find_opt streams k with Some r -> let entries=List.filter (fun ((ms,seq),_) -> Printf.sprintf "%Ld-%Ld" ms seq > last) !r in if entries=[] then Resp.Array None else Resp.Array (Some [Resp.Array (Some [Resp.Bulk (Some k);Resp.Array (Some (List.map (fun ((ms,seq),f)->Resp.Array (Some [Resp.Bulk (Some (Printf.sprintf "%Ld-%Ld" ms seq));Resp.Array (Some (List.map (fun x->Resp.Bulk (Some x)) f))])) entries))])]) | None -> Resp.Array None) | _ -> Resp.Array None
 let client_name=ref None
 let server_start=Unix.gettimeofday()
-let client_info_string ~id ~addr ~name ~age ~idle ~sub ~psub ~multi =
+let client_info_string ~flags ~id ~addr ~name ~age ~idle ~sub ~psub ~multi =
   Printf.sprintf
-    "id=%d addr=%s laddr=127.0.0.1:6379 fd=0 name=%s age=%d idle=%d flags=N db=0 sub=%d psub=%d ssub=0 multi=%d qbuf=0 qbuf-free=0 argv-mem=0 multi-mem=0 rbs=1024 rbp=0 obl=0 oll=0 omem=0 tot-mem=0 events=r cmd=client user=default redir=-1 resp=2 lib-name= lib-ver="
-    id addr (match name with Some n -> n | None -> "") age idle sub psub multi
+    "id=%d addr=%s laddr=127.0.0.1:6379 fd=0 name=%s age=%d idle=%d flags=%s db=0 sub=%d psub=%d ssub=0 multi=%d qbuf=0 qbuf-free=0 argv-mem=0 multi-mem=0 rbs=1024 rbp=0 obl=0 oll=0 omem=0 tot-mem=0 events=r cmd=client user=default redir=-1 resp=2 lib-name= lib-ver="
+    id addr (match name with Some n -> n | None -> "") age idle flags sub psub multi
 (* Set once the conn registry exists (below); CLIENT LIST in exec_main
    delegates here so the global path lists real connections too. *)
 let client_list_hook : (string list -> Resp.value) ref =
   ref (fun _ -> Resp.Bulk (Some ""))
 let client_kill_hook : (int option -> string list -> Resp.value) ref =
   ref (fun _ _ -> Resp.Error "ERR syntax error")
+(* CLIENT TRACKING (per-connection, real implementation below once the
+   conn registry exists).  Writes anywhere (global exec, exec_conn,
+   EXEC) notify through this hook: writer id (None = global path) and
+   the written keys, or None for a flush (invalidate everything). *)
+let tracking_notify_hook : (int option -> string list option -> unit) ref =
+  ref (fun _ _ -> ())
+(* Keys a command reads/writes, for tracking.  None = all keys (flush).
+   Best-effort key extraction following each command's arity shape. *)
+let command_keys args =
+  let take n xs =
+    let rec go n acc = function
+      | [] -> List.rev acc
+      | x :: r -> if n <= 0 then List.rev acc else go (n - 1) (x :: acc) r in
+    go n [] xs in
+  match args with
+  | [] -> Some []
+  | cmd :: rest ->
+    (match String.uppercase_ascii cmd, rest with
+     | ("FLUSHALL" | "FLUSHDB" | "SWAPDB"), _ -> None
+     | ("PING" | "ECHO" | "CLIENT" | "HELLO" | "SELECT" | "AUTH" | "INFO"
+       | "COMMAND" | "TIME" | "RANDOMKEY" | "DBSIZE" | "RESET" | "QUIT"
+       | "MULTI" | "EXEC" | "DISCARD" | "UNWATCH" | "SUBSCRIBE"
+       | "PSUBSCRIBE" | "UNSUBSCRIBE" | "PUNSUBSCRIBE" | "PUBLISH"
+       | "PUBSUB" | "SLOWLOG" | "CONFIG" | "KEYS" | "SCAN" | "LASTSAVE"
+       | "BGSAVE" | "SAVE" | "FUNCTION" | "SCRIPT"), _ -> Some []
+     | ("MGET" | "DEL" | "UNLINK" | "EXISTS" | "TOUCH" | "WATCH"
+       | "SINTER" | "SUNION" | "SDIFF" | "PFCOUNT" | "PFMERGE"
+       | "SINTERSTORE" | "SUNIONSTORE" | "SDIFFSTORE"), ks -> Some ks
+     | ("MSET" | "MSETNX"), ks ->
+       let rec pairs acc = function
+         | k :: _ :: r -> pairs (k :: acc) r | _ -> List.rev acc in
+       Some (pairs [] ks)
+     | ("RENAME" | "RENAMENX" | "COPY" | "LMOVE" | "BLMOVE" | "RPOPLPUSH"
+       | "BRPOPLPUSH" | "SMOVE" | "GEOSEARCHSTORE"), k1 :: k2 :: _ ->
+       Some [k1; k2]
+     | ("OBJECT" | "MEMORY" | "XGROUP" | "XINFO"), _ :: k :: _ -> Some [k]
+     | "BITOP", _ :: dest :: ks -> Some (dest :: ks)
+     | ("ZINTERSTORE" | "ZUNIONSTORE" | "ZDIFFSTORE"), dest :: n :: ks ->
+       Some (dest :: (match int_of_string_opt n with
+                      | Some cnt -> take cnt ks | None -> []))
+     | ("ZINTER" | "ZUNION" | "ZDIFF" | "LMPOP" | "ZMPOP"
+       | "BLMPOP" | "BZMPOP"), n :: ks ->
+       Some (match int_of_string_opt n with
+             | Some cnt -> take cnt ks | None -> [])
+     | ("EVAL" | "EVALSHA" | "FCALL"), _ :: n :: ks ->
+       Some (match int_of_string_opt n with
+             | Some cnt -> take cnt ks | None -> [])
+     | "SORT", k :: opts ->
+       let rec find_store = function
+         | [] -> [k]
+         | x :: dest :: _ when String.uppercase_ascii x = "STORE" -> [k; dest]
+         | _ :: r -> find_store r in
+       Some (find_store opts)
+     | _, k :: _ -> Some [k]
+     | _, [] -> Some [])
 (* CLIENT PAUSE timeout [WRITE|ALL] / CLIENT UNPAUSE.
    Pausing holds other clients' commands until the deadline or an
    UNPAUSE; the issuing client (owner) is exempt so it can UNPAUSE.
@@ -1068,7 +1123,7 @@ let exec_main args = (match args with _::k::_ -> ignore (expired k); purge_hexpi
  | "CLIENT"::"SETNAME"::_, _::_::n::_ -> client_name:=Some n;Resp.Simple "OK"
  | "CLIENT"::"GETNAME"::_, _ -> Resp.Bulk !client_name
  | "CLIENT"::"ID"::_, _ -> Resp.Int 1L
- | "CLIENT"::"INFO"::_, _ -> Resp.Bulk (Some (client_info_string ~id:1
+ | "CLIENT"::"INFO"::_, _ -> Resp.Bulk (Some (client_info_string ~flags:"N" ~id:1
       ~addr:"127.0.0.1:0" ~name:!client_name
       ~age:(int_of_float (Unix.gettimeofday () -. server_start)) ~idle:0
       ~sub:(List.length default_pubsub_client.pc_subs)
@@ -2239,11 +2294,21 @@ let exec args =
   (match List.map String.uppercase_ascii args with
    | "CLIENT" :: ("PAUSE" | "UNPAUSE") :: _ -> ()
    | _ -> wait_if_paused ~self_id:None ~queued:[] args);
-  match pubsub_exec default_pubsub_client args with
-  | Some r -> r | None -> exec_main args
-type conn={mutable in_multi:bool;mutable queue:string list list;mutable watched:((string*string option) list);pc:pubsub_client;mutable cname:string option;created:float;mutable last:float;mutable addr:string;mutable killed:bool}
+  let r = match pubsub_exec default_pubsub_client args with
+    | Some r -> r | None -> exec_main args in
+  (match r with
+   | Resp.Error _ -> ()
+   | _ -> if is_write_command args
+          then !tracking_notify_hook None (command_keys args));
+  r
+type conn={mutable in_multi:bool;mutable queue:string list list;mutable watched:((string*string option) list);pc:pubsub_client;mutable cname:string option;created:float;mutable last:float;mutable addr:string;mutable killed:bool;
+  mutable tracking:bool;mutable track_redirect:int option;
+  mutable track_prefixes:string list;mutable track_bcast:bool;
+  mutable track_optin:bool;mutable track_optout:bool;
+  mutable track_noloop:bool;mutable track_keys:string list;
+  mutable caching_next:bool option}
 let conns : (int, conn) Hashtbl.t = Hashtbl.create 16
-let make_conn ()=let now=Unix.gettimeofday () in let c={in_multi=false;queue=[];watched=[];pc=make_pubsub_client ();cname=None;created=now;last=now;addr="127.0.0.1:0";killed=false} in Hashtbl.replace conns c.pc.pc_id c; c
+let make_conn ()=let now=Unix.gettimeofday () in let c={in_multi=false;queue=[];watched=[];pc=make_pubsub_client ();cname=None;created=now;last=now;addr="127.0.0.1:0";killed=false;tracking=false;track_redirect=None;track_prefixes=[];track_bcast=false;track_optin=false;track_optout=false;track_noloop=false;track_keys=[];caching_next=None} in Hashtbl.replace conns c.pc.pc_id c; c
 let set_conn_addr c addr = c.addr <- addr
 let conn_killed c = c.killed
 let client_list args =
@@ -2279,7 +2344,8 @@ let client_list args =
                       | Some "pubsub" -> c.pc.pc_subs <> [] || c.pc.pc_psubs <> []
                       | Some _ -> false)) in
     Resp.Bulk (Some (String.concat "" (List.map (fun c ->
-      client_info_string ~id:c.pc.pc_id ~addr:c.addr ~name:c.cname
+      client_info_string ~flags:(if c.tracking then "Nt" else "N")
+        ~id:c.pc.pc_id ~addr:c.addr ~name:c.cname
         ~age:(int_of_float (now -. c.created))
         ~idle:(int_of_float (now -. c.last))
         ~sub:(List.length c.pc.pc_subs) ~psub:(List.length c.pc.pc_psubs)
@@ -2356,9 +2422,149 @@ let client_kill self_id args =
        Resp.Int (Int64.of_int (List.length victims)))
 let () = client_kill_hook := client_kill
 
+
+(* CLIENT TRACKING ON|OFF [REDIRECT id] [PREFIX prefix ...] [BCAST]
+   [OPTIN|OPTOUT] [NOLOOP], plus CLIENT CACHING YES|NO.
+   Default mode tracks keys this connection reads; a later write to a
+   tracked key queues one invalidation (one-shot: the key leaves the
+   tracked set) and the client must re-read to track it again.  BCAST
+   invalidates on every write matching a PREFIX (no prefixes = all).
+   OPTIN tracks only reads right after CLIENT CACHING YES, OPTOUT
+   tracks reads except right after CLIENT CACHING NO.  NOLOOP
+   suppresses invalidations for this connection's own writes.
+   Delivery: with REDIRECT, a RESP2 pub/sub message on
+   __redis__:invalidate queued to the target connection; otherwise a
+   RESP3 push frame queued to this connection (server drains queues).
+   A flush invalidates with a null key.  Known limits: lazy key
+   expiry does not invalidate, and a write command that turns out to
+   modify nothing (e.g. DEL of a missing key) still invalidates. *)
+let tracking_notify writer keys =
+  let has_prefix p k =
+    String.length k >= String.length p
+    && String.sub k 0 (String.length p) = p in
+  Hashtbl.iter (fun _ c ->
+    if c.tracking then begin
+      let matched : Resp.value list =
+        match keys with
+        | None ->
+          if c.track_bcast || c.track_keys <> [] then [Resp.Bulk None] else []
+        | Some ks ->
+          List.filter_map (fun k ->
+            let hit =
+              if c.track_bcast then
+                c.track_prefixes = []
+                || List.exists (fun p -> has_prefix p k) c.track_prefixes
+              else List.mem k c.track_keys in
+            if hit then Some (Resp.Bulk (Some k)) else None) ks in
+      if matched <> [] then begin
+        (match keys with
+         | Some ks when not c.track_bcast ->
+           c.track_keys <- List.filter (fun k -> not (List.mem k ks)) c.track_keys
+         | _ -> ());
+        if not (c.track_noloop && writer = Some c.pc.pc_id) then begin
+          let bulk x = Resp.Bulk (Some x) in
+          match c.track_redirect with
+          | Some rid ->
+            (match Hashtbl.find_opt conns rid with
+             | Some target ->
+               target.pc.pc_queue <- target.pc.pc_queue @
+                 [Resp.Array (Some [bulk "message";
+                                     bulk "__redis__:invalidate";
+                                     Resp.Array (Some matched)])]
+             | None -> ())
+          | None ->
+            c.pc.pc_queue <- c.pc.pc_queue @
+              [Resp.Push [bulk "invalidate"; Resp.Array (Some matched)]]
+        end
+      end
+    end) conns
+let () = tracking_notify_hook := tracking_notify
+let client_tracking c args =
+  match args with
+  | [] -> Resp.Error "ERR syntax error"
+  | mode :: opts ->
+    (match String.uppercase_ascii mode, opts with
+     | "OFF", [] ->
+       c.tracking <- false; c.track_redirect <- None;
+       c.track_prefixes <- []; c.track_bcast <- false;
+       c.track_optin <- false; c.track_optout <- false;
+       c.track_noloop <- false; c.track_keys <- [];
+       c.caching_next <- None;
+       Resp.Simple "OK"
+     | "OFF", _ -> Resp.Error "ERR syntax error"
+     | "ON", _ ->
+       let redirect = ref None and prefixes = ref [] in
+       let bcast = ref false and optin = ref false in
+       let optout = ref false and noloop = ref false in
+       let rec parse = function
+         | [] -> Ok ()
+         | x :: rest ->
+           (match String.uppercase_ascii x, rest with
+            | "REDIRECT", id :: r ->
+              (match int_of_string_opt id with
+               | Some i when i > 0 && Hashtbl.mem conns i ->
+                 redirect := Some i; parse r
+               | Some _ ->
+                 Error "ERR The client ID you want to redirect to does not exist"
+               | None -> Error "ERR value is not an integer or out of range")
+            | "PREFIX", p :: r -> prefixes := p :: !prefixes; parse r
+            | "BCAST", _ -> bcast := true; parse rest
+            | "OPTIN", _ -> optin := true; parse rest
+            | "OPTOUT", _ -> optout := true; parse rest
+            | "NOLOOP", _ -> noloop := true; parse rest
+            | _ -> Error "ERR syntax error") in
+       (match parse opts with
+        | Error e -> Resp.Error e
+        | Ok () ->
+          if !prefixes <> [] && not !bcast then
+            Resp.Error "ERR PREFIX option requires BCAST mode to be enabled"
+          else if !optin && !optout then
+            Resp.Error "ERR OPTIN and OPTOUT options are mutually exclusive"
+          else if (!optin || !optout) && !bcast then
+            Resp.Error "ERR OPTIN/OPTOUT options are not compatible with BCAST"
+          else begin
+            c.tracking <- true; c.track_redirect <- !redirect;
+            c.track_prefixes <- List.rev !prefixes;
+            c.track_bcast <- !bcast; c.track_optin <- !optin;
+            c.track_optout <- !optout; c.track_noloop <- !noloop;
+            c.caching_next <- None;
+            Resp.Simple "OK"
+          end)
+     | _ -> Resp.Error "ERR syntax error")
+let client_caching c args =
+  match args with
+  | [v] ->
+    if not (c.tracking && (c.track_optin || c.track_optout)) then
+      Resp.Error
+        "ERR CLIENT CACHING can be used only when tracking is enabled with OPTIN or OPTOUT"
+    else (match String.uppercase_ascii v with
+          | "YES" -> c.caching_next <- Some true; Resp.Simple "OK"
+          | "NO" -> c.caching_next <- Some false; Resp.Simple "OK"
+          | _ -> Resp.Error "ERR syntax error")
+  | _ -> Resp.Error "ERR syntax error"
+(* Record read keys for tracking before a non-write command runs;
+   consumes a pending CLIENT CACHING decision. *)
+let tracking_record_read c args =
+  if c.tracking && not c.track_bcast && not (is_write_command args) then begin
+    let should =
+      if c.track_optin then c.caching_next = Some true
+      else if c.track_optout then c.caching_next <> Some false
+      else true in
+    if should then
+      (match command_keys args with
+       | Some ks ->
+         List.iter (fun k ->
+           if not (List.mem k c.track_keys)
+           then c.track_keys <- k :: c.track_keys) ks
+       | None -> ())
+  end;
+  (match List.map String.uppercase_ascii args with
+   | "CLIENT" :: _ -> ()
+   | _ -> c.caching_next <- None)
+
 let command_held_conn c args =
   command_held ~self_id:(Some c.pc.pc_id) ~queued:c.queue args
-let exec_conn c args=
+let rec exec_conn c args=
  if c.killed then Resp.Error "ERR client killed" else
  let () = wait_if_paused ~self_id:(Some c.pc.pc_id) ~queued:c.queue args in
  let now=Unix.gettimeofday () in
@@ -2369,13 +2575,14 @@ let exec_conn c args=
  |"DISCARD"::_ -> c.in_multi<-false;c.queue<-[];Resp.Simple "OK"
  |"WATCH"::_ -> (match args with _::ks->c.watched<-List.map (fun k->(k,Hashtbl.find_opt tbl k)) ks|_->());Resp.Simple "OK"
  |"UNWATCH"::_ -> c.watched<-[];Resp.Simple "OK"
- |"EXEC"::_ -> let q=List.rev c.queue in c.in_multi<-false;c.queue<-[];if List.exists (fun (k,v)->Hashtbl.find_opt tbl k<>v) c.watched then (c.watched<-[];Resp.Array None) else (c.watched<-[];Resp.Array (Some (List.map exec q)))
+ |"EXEC"::_ -> let q=List.rev c.queue in c.in_multi<-false;c.queue<-[];if List.exists (fun (k,v)->Hashtbl.find_opt tbl k<>v) c.watched then (c.watched<-[];Resp.Array None) else (c.watched<-[];Resp.Array (Some (List.map (exec_conn c) q)))
  |_ when c.in_multi -> c.queue<-args::c.queue;Resp.Simple "QUEUED"
  |cmd::_ when (c.pc.pc_subs<>[]||c.pc.pc_psubs<>[]) && not (List.mem cmd ["SUBSCRIBE";"PSUBSCRIBE";"UNSUBSCRIBE";"PUNSUBSCRIBE";"PING";"QUIT";"RESET"]) -> Resp.Error "ERR subscribed mode: command not allowed"
  |"CLIENT"::"SETNAME"::_ -> (match args with _::_::n::_ -> c.cname<-Some n;Resp.Simple "OK" | _ -> Resp.Error "ERR syntax error")
  |"CLIENT"::"GETNAME"::_ -> Resp.Bulk c.cname
  |"CLIENT"::"ID"::_ -> Resp.Int (Int64.of_int c.pc.pc_id)
- |"CLIENT"::"INFO"::_ -> Resp.Bulk (Some (client_info_string ~id:c.pc.pc_id
+ |"CLIENT"::"INFO"::_ -> Resp.Bulk (Some (client_info_string
+      ~flags:(if c.tracking then "Nt" else "N") ~id:c.pc.pc_id
       ~addr:c.addr ~name:c.cname ~age:(int_of_float (now -. c.created)) ~idle
       ~sub:(List.length c.pc.pc_subs) ~psub:(List.length c.pc.pc_psubs)
       ~multi:(if c.in_multi then List.length c.queue else -1)))
@@ -2383,4 +2590,14 @@ let exec_conn c args=
  |"CLIENT"::"KILL"::_ -> (match args with _::_::rest -> client_kill (Some c.pc.pc_id) rest | _ -> Resp.Error "ERR syntax error")
  |"CLIENT"::"PAUSE"::_ -> (match args with _::_::rest -> client_pause (Some c.pc.pc_id) rest | _ -> Resp.Error "ERR syntax error")
  |"CLIENT"::"UNPAUSE"::_ -> (match args with _::_::rest -> client_unpause rest | _ -> Resp.Error "ERR syntax error")
- |_ -> (match pubsub_exec c.pc args with Some r -> r | None -> exec_main args)
+ |"CLIENT"::"TRACKING"::_ -> (match args with _::_::rest -> client_tracking c rest | _ -> Resp.Error "ERR syntax error")
+ |"CLIENT"::"CACHING"::_ -> (match args with _::_::rest -> client_caching c rest | _ -> Resp.Error "ERR syntax error")
+ |_ ->
+   tracking_record_read c args;
+   let r = match pubsub_exec c.pc args with
+     | Some r -> r | None -> exec_main args in
+   (match r with
+    | Resp.Error _ -> ()
+    | _ -> if is_write_command args
+           then tracking_notify (Some c.pc.pc_id) (command_keys args));
+   r
