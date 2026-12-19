@@ -1630,42 +1630,17 @@ let rec ca_scan s n i depth in_q esc start parts =
 (* unit 124: span form -- call rhs passes [open+1, close) of the
    rhs string directly (was: args_text substring copy + trim);
    parts/build identical, presence scans bounded by [b] *)
-let parse_call_args_span ctx args_text a0 b0 ~file ~lineno =
+let parse_call_args_span ?(no_quote = false) ctx args_text a0 b0
+    ~file ~lineno =
   let a = ca_skip_ws args_text a0 (b0 - 1) in
   let b = ca_skip_ws_rev args_text a (b0 - 1) + 1 in
   if b <= a then []
   else
-    (* unit 101: depth-0 comma split producing pre-trimmed
-       substrings (one copy per arg, not two).  unit 113: single
-       scan with split_top_level's quote/escape state folded in
-       (was two index_opt pre-scans for quote/backslash, with a
-       split_top_level fallback); parts identical either way. *)
-    let raw_args =
-      (* unit 122: no quote/paren -> depth stays 0 and in_q stays
-         false in ca_scan, so splitting is plain comma memchr;
-         parts identical (ca_part trims same ws set) *)
-      let present c =
-        match String.index_from_opt args_text a c with
-        | Some i -> i < b
-        | None -> false
-      in
-      if not (present '"') && not (present '(') && not (present ')')
-      then begin
-        let rec split start acc =
-          match String.index_from_opt args_text start ',' with
-          | Some i when i < b ->
-              split (i + 1) (ca_part args_text start i :: acc)
-          | _ -> List.rev (ca_part args_text start b :: acc)
-        in
-        split a []
-      end
-      else
-        ca_scan args_text b a 0 false false a []
-    in
-    (* unit 121: single rev build (was Util.map = rev_map + rev) *)
-    let rec build acc = function
-      | [] -> List.rev acc
-      | raw :: rest_args ->
+    (* unit 125: one-arg builder shared by both split paths;
+       the memchr fast path builds during the split (was:
+       raw_args list + rev + second traversal).  Arg parse
+       order/traps identical either way. *)
+    let build_one raw =
          let arg =
          (* unit 116: [raw] is pre-trimmed by [push] above (same ws
             set as Util.trim); &mut check gated on first char *)
@@ -1695,9 +1670,43 @@ let parse_call_args_span ctx args_text a0 b0 ~file ~lineno =
          in
          { acap; aval }
          in
-         build (arg :: acc) rest_args
+         arg
     in
-    build [] raw_args
+    (* unit 101: depth-0 comma split producing pre-trimmed
+       substrings (one copy per arg, not two).  unit 113: single
+       scan with split_top_level's quote/escape state folded in;
+       parts identical either way.  unit 122: no quote/paren ->
+       depth stays 0 and in_q stays false in ca_scan, so
+       splitting is plain comma memchr.  unit 125: [no_quote]
+       (caller matched the paren span quote-free) also makes a
+       stray [')'] impossible without ['('], so only the ['(']
+       presence scan remains. *)
+    let present c =
+      match String.index_from_opt args_text a c with
+      | Some i -> i < b
+      | None -> false
+    in
+    if (no_quote || not (present '"'))
+       && not (present '(')
+       && (no_quote || not (present ')'))
+    then begin
+      let rec split start acc =
+        match String.index_from_opt args_text start ',' with
+        | Some i when i < b ->
+            split (i + 1)
+              (build_one (ca_part args_text start i) :: acc)
+        | _ ->
+            List.rev (build_one (ca_part args_text start b) :: acc)
+      in
+      split a []
+    end
+    else
+      (* unit 121: single rev build (was Util.map = rev_map + rev) *)
+      let rec build acc = function
+        | [] -> List.rev acc
+        | raw :: rest_args -> build (build_one raw :: acc) rest_args
+      in
+      build [] (ca_scan args_text b a 0 false false a [])
 
 let parse_call_args ctx args_text ~file ~lineno =
   parse_call_args_span ctx args_text 0 (String.length args_text)
@@ -1767,12 +1776,13 @@ let parse_call_rhs ctx rhs ~file ~lineno =
     done;
     !i
   in
+  let no_quote = String.index_opt rhs '"' = None in
   let (open_idx, close) =
     (* unit 123: no quote anywhere -> in_q never set, esc only
        swallows the char at [start]; paren matching is memchr
        jumps between '(' / ')' (depth semantics identical,
        ')' before open ignored as in scan) *)
-    if String.index_opt rhs '"' = None then begin
+    if no_quote then begin
       match (if start + 1 > n then None
              else String.index_from_opt rhs (start + 1) '(') with
       | None -> (-1, None)
@@ -1834,7 +1844,8 @@ let parse_call_rhs ctx rhs ~file ~lineno =
     else None
   in
   let args =
-    parse_call_args_span ctx rhs (open_idx + 1) close ~file ~lineno
+    parse_call_args_span ~no_quote ctx rhs (open_idx + 1) close
+      ~file ~lineno
   in
   if indirect then begin
     let fn =
