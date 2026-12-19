@@ -1505,6 +1505,50 @@ let split_ordering_suffix toks =
   in
   go [] toks
 
+(* unit 116: parse_call_args scan as state-passing tail recursion
+   (was ref loop + push closure).  Split semantics identical to
+   unit 113: depth-0 commas, quote/escape state, pre-trimmed
+   parts (same ws set). *)
+let rec ca_skip_ws s a b =
+  if a <= b
+     && (match s.[a] with
+         | ' ' | '\012' | '\n' | '\r' | '\t' -> true
+         | _ -> false)
+  then ca_skip_ws s (a + 1) b
+  else a
+
+let rec ca_skip_ws_rev s a b =
+  if b >= a
+     && (match s.[b] with
+         | ' ' | '\012' | '\n' | '\r' | '\t' -> true
+         | _ -> false)
+  then ca_skip_ws_rev s a (b - 1)
+  else b
+
+let ca_part s start stop =
+  let a = ca_skip_ws s start (stop - 1) in
+  let b = ca_skip_ws_rev s a (stop - 1) in
+  if b < a then "" else String.sub s a (b - a + 1)
+
+let rec ca_scan s n i depth in_q esc start parts =
+  if i >= n then List.rev (ca_part s start n :: parts)
+  else
+    let c = s.[i] in
+    if esc then ca_scan s n (i + 1) depth in_q false start parts
+    else if c = '\\' && in_q then
+      ca_scan s n (i + 1) depth in_q true start parts
+    else if c = '"' then
+      ca_scan s n (i + 1) depth (not in_q) false start parts
+    else if in_q then ca_scan s n (i + 1) depth in_q false start parts
+    else if c = '(' then
+      ca_scan s n (i + 1) (depth + 1) in_q false start parts
+    else if c = ')' then
+      ca_scan s n (i + 1) (depth - 1) in_q false start parts
+    else if c = ',' && depth = 0 then
+      ca_scan s n (i + 1) depth in_q false (i + 1)
+        (ca_part s start i :: parts)
+    else ca_scan s n (i + 1) depth in_q false start parts
+
 let parse_call_args ctx args_text ~file ~lineno =
   let args_text = Util.trim args_text in
   if args_text = "" then []
@@ -1515,38 +1559,7 @@ let parse_call_args ctx args_text ~file ~lineno =
        (was two index_opt pre-scans for quote/backslash, with a
        split_top_level fallback); parts identical either way. *)
     let raw_args =
-      let n = String.length args_text in
-      let is_ws = function
-        | ' ' | '\012' | '\n' | '\r' | '\t' -> true
-        | _ -> false
-      in
-      let parts = ref [] in
-      let depth = ref 0 and in_q = ref false and esc = ref false in
-      let start = ref 0 in
-      let push stop =
-        let a = ref !start and b = ref (stop - 1) in
-        while !a <= !b && is_ws args_text.[!a] do incr a done;
-        while !b >= !a && is_ws args_text.[!b] do decr b done;
-        parts :=
-          (if !b < !a then "" else String.sub args_text !a (!b - !a + 1))
-          :: !parts
-      in
-      for i = 0 to n - 1 do
-        let c = args_text.[i] in
-        if !esc then esc := false
-        else if c = '\\' && !in_q then esc := true
-        else if c = '"' then in_q := not !in_q
-        else if not !in_q then
-          (match c with
-           | '(' -> incr depth
-           | ')' -> decr depth
-           | ',' when !depth = 0 ->
-               push i;
-               start := i + 1
-           | _ -> ())
-      done;
-      push n;
-      List.rev !parts
+      ca_scan args_text (String.length args_text) 0 0 false false 0 []
     in
     Util.map
       (fun raw ->
