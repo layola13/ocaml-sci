@@ -598,6 +598,11 @@ let build_layout (m : module_) : layout =
         [ Ptr; U64; Ptr ], (I32 | I64) -> true
       | ( "sa_base64url_encode" | "sa_base64url_decode" ),
         [ Ptr; U64; Ptr; U64; Ptr ], (I32 | I64) -> true
+      (* unit 105d: timing_safe_equal + mfind_u32 (host
+         617/387 ns/iter in unit 105a) *)
+      | "sa_crypto_timing_safe_equal",
+        [ Ptr; U64; Ptr; U64; Ptr ], (I32 | I64) -> true
+      | "sa_mfind_u32", [ Ptr; I64; I64 ], I64 -> true
       | _ -> false
   in
   let (intrinsics, externs) =
@@ -6553,6 +6558,86 @@ let emit_intrinsic_body (func_index : (string, int) Hashtbl.t)
        get 8; k 4; op 0x7c; set 8;
        br 0; end_ (); end_ ();
        get 9
+   | "sa_crypto_timing_safe_equal" ->
+       (* unit 105d: params a=0 alen=1 b=2 blen=3 out=4;
+          locals al=5 bl=6 i=7 mem=8 wa=9 wb=10.
+          Mirrors host: out null -> 1; out u32 zeroed first
+          (bad out traps, crash mirror); len<=0 reads
+          empty; null ptr with len>0 -> 1; span fault -> 1
+          with out left 0; equal iff raw lens equal and
+          bytes equal. *)
+       locals 6;
+       get 4; op 0x50 (* eqz *); if_ (); ret_const 1; end_ ();
+       get 4; op 0xa7 (* wrap *); k 0; op 0xa7;
+       op 0x36 (* i32.store *); uleb_int b 2; uleb_int b 0;
+       as_i63 5 1; as_i63 6 3; set_mem 8;
+       get 5; k 0; op 0x55 (* gt_s *); get 0; op 0x50;
+       op 0x71 (* i32.and *); if_ (); ret_const 1; end_ ();
+       get 6; k 0; op 0x55; get 2; op 0x50; op 0x71;
+       if_ (); ret_const 1; end_ ();
+       check_span 0 5 8 (fun () -> ret_const 1);
+       check_span 2 6 8 (fun () -> ret_const 1);
+       get 5; get 6; op 0x52 (* ne *); if_ (); ret_const 0; end_ ();
+       get 5; k 0; op 0x57 (* le_s *); if_ ();
+       get 4; op 0xa7; k 1; op 0xa7;
+       op 0x36; uleb_int b 2; uleb_int b 0;
+       ret_const 0; end_ ();
+       k 0; set 7;
+       block_ (); loop_ ();
+       get 7; k 8; op 0x7c; get 5; op 0x55; br_if 1;
+       load_word 0 7; set 9;
+       load_word 2 7; set 10;
+       get 9; get 10; op 0x52; if_ (); ret_const 0; end_ ();
+       get 7; k 8; op 0x7c; set 7;
+       br 0; end_ (); end_ ();
+       block_ (); loop_ ();
+       get 7; get 5; op 0x59 (* ge_s *); br_if 1;
+       load_byte 0 7; load_byte 2 7;
+       op 0x52; if_ (); ret_const 0; end_ ();
+       get 7; k 1; op 0x7c; set 7;
+       br 0; end_ (); end_ ();
+       get 4; op 0xa7; k 1; op 0xa7;
+       op 0x36; uleb_int b 2; uleb_int b 0;
+       k 0
+   | "sa_mfind_u32" ->
+       (* unit 105d: params ptr=0 cnt=1 needle=2;
+          locals c=3 i=4 mem=5 bc=6 w=7 x=8 bytes=9.
+          Try shape: cnt i63; cnt<=0 -> cnt; null ptr
+          cnt>0 -> cnt; span fault -> raw cnt arg; needle
+          masked u32; LE words; not found -> cnt. *)
+       locals 7;
+       as_i63 3 1; set_mem 5;
+       get 3; k 0; op 0x57 (* le_s *); if_ (); ret_local 3; end_ ();
+       get 0; op 0x50; if_ (); ret_local 3; end_ ();
+       get 3; get 5; k 2; op 0x88 (* shr_u *); op 0x56 (* gt_u *);
+       if_ (); ret_local 1; end_ ();
+       get 3; k 4; op 0x7e; set 9;
+       check_span 0 9 5 (fun () -> ret_local 1);
+       get 2; k64 0xffffffffL; op 0x83;
+       get 2; k 32; op 0x86 (* shl *); op 0x84; set 6;
+       k 0; set 4;
+       block_ (); loop_ ();
+       get 4; k 2; op 0x7c; get 3; op 0x55 (* gt_s *); br_if 1;
+       get 4; k 4; op 0x7e; set 9;
+       load_word 0 9; set 7;
+       get 7; get 6; op 0x85 (* xor *); set 8;
+       get 8; k64 0xffffffffL; op 0x83; op 0x50 (* eqz *);
+       if_ (); ret_local 4; end_ ();
+       get 8; k 32; op 0x88; op 0x50;
+       if_ (); get 4; k 1; op 0x7c; op 0x0f; end_ ();
+       get 4; k 2; op 0x7c; set 4;
+       br 0; end_ (); end_ ();
+       block_ (); loop_ ();
+       get 4; get 3; op 0x59 (* ge_s *); br_if 1;
+       get 4; k 4; op 0x7e; set 9;
+       get 0; get 9; op 0x7c; op 0xa7 (* wrap *);
+       op 0x28 (* i32.load *); uleb_int b 2; uleb_int b 0;
+       op 0xad (* extend_i32_u *);
+       get 2; k64 0xffffffffL; op 0x83;
+       op 0x51 (* eq *); if_ (); ret_local 4; end_ ();
+       get 4; k 1; op 0x7c; set 4;
+       br 0; end_ (); end_ ();
+       get 3
    | "sa_mem_copy" | "sa_mem_copy_nonoverlapping" ->
        (* unit 105b: params dst=0 src=1 count=2; local n=3.
           Mirrors host: count i63, <=0 no-op even null ptrs;
