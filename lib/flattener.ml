@@ -482,10 +482,13 @@ let rec collect_file_into ctx acc ~sidecar path =
       | [] -> ()
       | ln :: rest_lines ->
          let is_imp =
-           if ln.len > 0
-              && (match String.unsafe_get ln.src ln.off with
-                  | ' ' | '\t' | '\n' | '\r' | '\012' | '@' -> false
-                  | _ -> true)
+           (* unit 144: fused gate -- only a first non-ws '@'
+              can be an import (was: every indented line paid
+              the is_import_line call + indent re-scan) *)
+           if ln.len = 0
+              || (let n = ln.off + ln.len in
+                  let i = tt_lo ln.src n ln.off in
+                  i >= n || String.unsafe_get ln.src i <> '@')
            then false
            else if prof_on then begin
              let t0 = Unix.gettimeofday () in
@@ -1025,11 +1028,16 @@ let bracket_kind ln =
    unit 137: collect_macros helpers at top level (was
    maybe_bracket/find_first/take_rev/walk/scan/eq_body closures
    allocated per file, maybe_bracket called per line) *)
+(* unit 144: fused gate -- first non-ws byte must be '['
+   (was: any ws-led line passed, then bracket_kind re-scanned
+   the indent and returned 0; ws set identical to bk_skip) *)
 let cm_maybe_bracket ln =
-  ln.len > 0
-  && (match String.unsafe_get ln.src ln.off with
-      | '[' | ' ' | '\012' | '\n' | '\r' | '\t' -> true
-      | _ -> false)
+  if ln.len = 0 then false
+  else begin
+    let n = ln.off + ln.len in
+    let i = tt_lo ln.src n ln.off in
+    i < n && String.unsafe_get ln.src i = '['
+  end
 
 let rec cm_find_first i = function
   | [] -> None
