@@ -49,6 +49,13 @@ let trap_at (t : Trap.t) ~file ~lineno ~msg ?hint ?reg () =
     (Trap.make t ~message:msg ~file ~line:lineno ~source_line:lineno
        ?register:reg ?hint ())
 
+(* unit 95: SA_PROFILE sub-stage accumulators (seconds) *)
+let prof_on = Sys.getenv_opt "SA_PROFILE" <> None
+let tm_classify = ref 0.0
+let tm_collect_read = ref 0.0
+let tm_resolve = ref 0.0
+let cnt_classify = ref 0
+
 let read_file_lines path =
   let ic =
     try open_in_bin path with
@@ -274,13 +281,29 @@ let rec collect_file ctx ~sidecar path =
           [ ".sai"; ".sal" ]
       else []
     in
-    let raw = read_file_lines canon in
+    let raw =
+      if prof_on then begin
+        let t0 = Unix.gettimeofday () in
+        let r = read_file_lines canon in
+        tm_collect_read := !tm_collect_read +. (Unix.gettimeofday () -. t0);
+        r
+      end
+      else read_file_lines canon
+    in
     let lines =
       Util.concat_map
         (fun ln ->
            if is_import_line ln.text then begin
              let p = parse_import_path ln.text ~file:ln.file ~lineno:ln.lineno in
-             let resolved = resolve_import ~from_file:canon ~extra_paths:ctx.extra_paths p in
+             let resolved =
+               if prof_on then begin
+                 let t0 = Unix.gettimeofday () in
+                 let r = resolve_import ~from_file:canon ~extra_paths:ctx.extra_paths p in
+                 tm_resolve := !tm_resolve +. (Unix.gettimeofday () -. t0);
+                 r
+               end
+               else resolve_import ~from_file:canon ~extra_paths:ctx.extra_paths p
+             in
              collect_file ctx ~sidecar:false resolved
            end
            else [ ln ])
@@ -1665,7 +1688,7 @@ let classify_direct ctx ln t =
       ~msg:(Printf.sprintf "unrecognized line '%s'" t)
       ~hint:"see docs/llm_cheat_sheet.md for the SA line forms" ()
 
-let rec classify_line ctx ln =
+let rec classify_line_go ctx ln =
   let raw = Util.strip_comment ln.text in
   let t = String.trim raw in
   if t = "" then ()
@@ -1987,6 +2010,15 @@ and find_assignment t =
       else go (i + 1)
   in
   go 0
+
+let classify_line ctx ln =
+  if prof_on then begin
+    let t0 = Unix.gettimeofday () in
+    classify_line_go ctx ln;
+    tm_classify := !tm_classify +. (Unix.gettimeofday () -. t0);
+    incr cnt_classify
+  end
+  else classify_line_go ctx ln
 
 (* ---------------- macro expansion emission ---------------- *)
 
@@ -2681,27 +2713,30 @@ let flatten_lines ~extra_paths root_lines =
       macro_serial = 0;
       sig_counter = 0; include_stack = []; macro_depth = 0; expanded_lines = 0 }
   in
+  let mark = ref t0 in
+  let delta name extra =
+    if profile_enabled () then begin
+      let now = Unix.gettimeofday () in
+      Printf.eprintf "[profile] %s %.3fs%s\n%!" name (now -. !mark) extra;
+      mark := now
+    end
+  in
   let root_lines = materialize_target_native root_lines in
-  if profile_enabled () then
-    Printf.eprintf "[profile] materialize %.3fs lines=%d\n%!"
-      (Unix.gettimeofday () -. t0) (List.length root_lines);
+  delta "materialize" (Printf.sprintf " lines=%d" (List.length root_lines));
   List.iter (check_forbidden) root_lines;
-  if profile_enabled () then
-    Printf.eprintf "[profile] check_forbidden %.3fs\n%!"
-      (Unix.gettimeofday () -. t0);
+  delta "check_forbidden" "";
   let after_macros = collect_macros ctx root_lines in
-  if profile_enabled () then
-    Printf.eprintf "[profile] collect_macros %.3fs lines=%d\n%!"
-      (Unix.gettimeofday () -. t0) (List.length after_macros);
+  delta "collect_macros"
+    (Printf.sprintf " lines=%d" (List.length after_macros));
   let after_defs = collect_defs ctx after_macros in
-  if profile_enabled () then
-    Printf.eprintf "[profile] collect_defs %.3fs lines=%d\n%!"
-      (Unix.gettimeofday () -. t0) (List.length after_defs);
+  delta "collect_defs" (Printf.sprintf " lines=%d" (List.length after_defs));
   let t1 = if profile_enabled () then Unix.gettimeofday () else 0.0 in
   emit_lines ctx ~depth:0 after_defs;
   if profile_enabled () then
-    Printf.eprintf "[profile] emit %.3fs insts~%d\n%!"
-      (Unix.gettimeofday () -. t1) (List.length ctx.insts_rev);
+    Printf.eprintf
+      "[profile] emit %.3fs insts~%d classify=%.3fs/%d collect_read=%.3fs resolve=%.3fs\n%!"
+      (Unix.gettimeofday () -. t1) (List.length ctx.insts_rev)
+      !tm_classify !cnt_classify !tm_collect_read !tm_resolve;
   { sigs = List.rev_map (fun n -> Hashtbl.find ctx.sig_tbl n) ctx.sigs_rev;
     consts = List.rev ctx.consts_rev;
     insts = Array.of_list (List.rev ctx.insts_rev) }
