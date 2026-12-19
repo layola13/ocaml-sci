@@ -1918,4 +1918,4 @@ check "acl-whoami-real" (Store.exec ["ACL";"WHOAMI"]=Resp.Bulk (Some "default"))
       && List.mem "acl|list" (members "slow")
       && List.mem "acl|list" (members "dangerous")
       && List.mem "acl|whoami" (members "fast")));
-print_endline "redis tests OK"
+check "acl-users-real" (match Store.exec ["ACL";"USERS"] with Resp.Array (Some [_])->true|_->false);print_endline "redis tests OK"

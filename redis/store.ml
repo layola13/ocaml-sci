@@ -1774,6 +1774,7 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
  | "ACL"::"CAT"::_, _::_::rest -> acl_cat rest
  | "ACL"::"WHOAMI"::_, [_;_] -> Resp.Bulk (Some !global_user)
  | "ACL"::"LIST"::_, [_;_] -> acl_list ()
+ | "ACL"::"USERS"::_, [_;_] -> Resp.Array (Some (Hashtbl.fold (fun _ u acc -> Resp.Array (Some [Resp.Bulk (Some "flags");Resp.Array (Some [Resp.Bulk (Some (if u.au_enabled then "on" else "off"));Resp.Bulk (Some "allchannels");Resp.Bulk (Some "allcommands");Resp.Bulk (Some "allkeys")]);Resp.Bulk (Some "passwords");Resp.Array (Some (List.map (fun h->Resp.Bulk (Some h)) u.au_password_hashes));Resp.Bulk (Some "commands");Resp.Bulk (Some "+@all");Resp.Bulk (Some "keys");Resp.Bulk (Some "~*");Resp.Bulk (Some "channels");Resp.Bulk (Some "&*");Resp.Bulk (Some "selectors");Resp.Array (Some [])])::acc) acl_users []))
  | "ACL"::_, _ -> Resp.Error "ERR syntax error"
  | "SLOWLOG"::_, _ -> Resp.Array (Some [])
  | "CONFIG"::"GET"::_, _::_::pat::[] ->
