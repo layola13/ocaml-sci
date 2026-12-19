@@ -5189,20 +5189,21 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
  | "XADD"::_, _::k::rest ->
    if exists k && not (Hashtbl.mem streams k) then Resp.Error wrong
    else
-     let rec opts nomk maxlen = function
-       | x::r when String.uppercase_ascii x="NOMKSTREAM" -> opts true maxlen r
+     let rec opts nomk maxlen minid = function
+       | x::r when String.uppercase_ascii x="NOMKSTREAM" -> opts true maxlen minid r
        | x::r when String.uppercase_ascii x="MAXLEN" ->
          let r = match r with ("="|"~")::rr -> rr | _ -> r in
          (match r with
           | y::rr -> (match (try Some (int_of_string y) with _->None) with
-              | Some n when n>=0 -> opts nomk (Some n) rr
+              | Some n when n>=0 -> opts nomk (Some n) minid rr
               | _ -> None)
           | [] -> None)
-       | x::r -> Some (nomk, maxlen, x, r)
+       | x::r when String.uppercase_ascii x="MINID" -> let r=match r with ("="|"~")::rr->rr|_->r in (match r with y::rr->(match String.split_on_char '-' y with [a;b]->(match (try Some (Int64.of_string a,Int64.of_string b) with _->None) with Some id->opts nomk maxlen (Some id) rr|None->None)|[a]->(match (try Some (Int64.of_string a) with _->None) with Some a->opts nomk maxlen (Some (a,0L)) rr|None->None)|_->None)|[]->None)
+       | x::r -> Some (nomk, maxlen, minid, x, r)
        | [] -> None in
-     (match opts false None rest with
+     (match opts false None None rest with
       | None -> Resp.Error "ERR syntax error"
-      | Some (nomk, maxlen, ids, fields) ->
+      | Some (nomk, maxlen, minid, ids, fields) ->
         if fields=[] || List.length fields mod 2=1 then Resp.Error "ERR wrong number of arguments for 'xadd' command"
         else if nomk && not (Hashtbl.mem streams k) then Resp.Bulk None
         else
@@ -5237,6 +5238,7 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
              (match maxlen with
               | Some n -> while List.length !r > n do (match !r with (id,_)::_ -> if id> !max_deleted then max_deleted:=id | [] -> ()); r := List.tl !r done
               | None -> ());
+             (match minid with Some mid->while (match !r with (id,_)::_ -> id<mid|[]->false) do (match !r with (id,_)::_ -> if id> !max_deleted then max_deleted:=id|[]->()); r:=List.tl !r done|None->());
              meta := ((ms,seq), Int64.succ entries_added, !max_deleted);
              Resp.Bulk (Some (Int64.to_string ms ^ "-" ^ Int64.to_string seq))))
  | "XADD"::_, _ -> Resp.Error "ERR wrong number of arguments for 'xadd' command"
