@@ -47,6 +47,23 @@ let rec tt_hi src a b =
 
 (* bounded scan: index_from_opt would memchr past the line
    into the rest of the file content *)
+(* unit 143: plain-run skip -- a byte that is not '/', '"' or
+   '\\' changes no tt_cut state in either quote state (esc is
+   only set outside quotes and consumed before this branch),
+   so a run of such bytes is skipped in one scan; a special
+   byte reaching the last branch ('\\' in quotes, lone '/')
+   advances one byte, then the run.  Transitions identical. *)
+let tt_plain =
+  Array.init 256 (fun i ->
+      let c = Char.chr i in
+      c <> '/' && c <> '"' && c <> '\\')
+
+let rec tt_skip_plain src stop i =
+  if i < stop
+     && Array.unsafe_get tt_plain (Char.code (String.unsafe_get src i))
+  then tt_skip_plain src stop (i + 1)
+  else i
+
 let rec tt_cut src stop i in_q esc =
   if i >= stop then stop
   else
@@ -57,7 +74,7 @@ let rec tt_cut src stop i in_q esc =
     else if not in_q && c = '/' && i + 1 < stop
             && String.unsafe_get src (i + 1) = '/'
     then i
-    else tt_cut src stop (i + 1) in_q false
+    else tt_cut src stop (tt_skip_plain src stop (i + 1)) in_q false
 
 (* [Util.trim (line_text ln)] with one substring copy *)
 let trim_text ln =
