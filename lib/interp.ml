@@ -1397,8 +1397,14 @@ type sqlite_parsed =
      query, Some v = set (busy_timeout already
      normalized 0..60000 at parse; foreign_keys
      only Some 1 survives parse, journal_mode only
-     Some 0 = DELETE) *)
-  | Sq_pragma of int * int option
+     Some 0 = DELETE).  Unit 101 introspection:
+     kind 3 table_info / 4 index_list /
+     5 foreign_key_list with the object name in
+     the third field (None = no argument, Some ""
+     = a numeric argument, which matches nothing,
+     as SQLite), kind 6 database_list (argument
+     parsed but ignored, as SQLite) *)
+  | Sq_pragma of int * int option * string option
 
 (* unit 93 view registry entry: name as written,
    optional column-name list, the inner SELECT
@@ -4365,12 +4371,19 @@ let rec sq_parse (sql : string) : sqlite_parsed =
     end else if kw = "PRAGMA" then begin
       (* unit 100 PRAGMA subset: [main.]busy_timeout /
          foreign_keys / journal_mode, query or
-         = value / (value).  Unknown names, a
-         non-main schema, foreign_keys off and
-         journal_mode other than DELETE error here
-         at parse (prepare/exec/query alike), where
-         SQLite silently accepts or ignores;
-         honest bounds, see docs/MIGRATION.md.
+         = value / (value); unit 101 adds the
+         read-only introspection names table_info /
+         index_list / foreign_key_list (the value
+         is the object name: a word or 'string', a
+         number matches nothing, no value answers
+         no rows, all as SQLite) and database_list
+         (value parsed and ignored, as SQLite).
+         Unknown names, a non-main schema,
+         foreign_keys off and journal_mode other
+         than DELETE error here at parse
+         (prepare/exec/query alike), where SQLite
+         silently accepts or ignores; honest
+         bounds, see docs/MIGRATION.md.
          A value is a signed number (fraction
          truncated), a word, or a 'string' <= 31
          bytes; ? parameters error, as SQLite. *)
@@ -4386,6 +4399,10 @@ let rec sq_parse (sql : string) : sqlite_parsed =
         | "BUSY_TIMEOUT" -> 0
         | "FOREIGN_KEYS" -> 1
         | "JOURNAL_MODE" -> 2
+        | "TABLE_INFO" -> 3
+        | "INDEX_LIST" -> 4
+        | "FOREIGN_KEY_LIST" -> 5
+        | "DATABASE_LIST" -> 6
         | _ -> err ()
       in
       let parse_value () =
@@ -4474,7 +4491,17 @@ let rec sq_parse (sql : string) : sqlite_parsed =
         end
       in
       match kind, raw with
-      | _, None -> Sq_pragma (kind, None)
+      | 6, _ -> Sq_pragma (6, None, None)
+      | (3 | 4 | 5), None -> Sq_pragma (kind, None, None)
+      | (3 | 4 | 5), Some v ->
+          let arg =
+            match v with
+            | `Word w -> w
+            | `Str t -> t
+            | `Num _ -> ""
+          in
+          Sq_pragma (kind, None, Some arg)
+      | _, None -> Sq_pragma (kind, None, None)
       | 0, Some v ->
           let ms =
             match v with
@@ -4484,7 +4511,7 @@ let rec sq_parse (sql : string) : sqlite_parsed =
                 (match str_int t with
                  | Some x -> x | None -> 0)
           in
-          Sq_pragma (0, Some (max 0 (min 60000 ms)))
+          Sq_pragma (0, Some (max 0 (min 60000 ms)), None)
       | 1, Some v ->
           let on =
             match v with
@@ -4496,7 +4523,7 @@ let rec sq_parse (sql : string) : sqlite_parsed =
                 || (match str_int t with
                     | Some x -> x > 0 | None -> false)
           in
-          if on then Sq_pragma (1, Some 1) else err ()
+          if on then Sq_pragma (1, Some 1, None) else err ()
       | _, Some v ->
           let delete =
             match v with
@@ -4504,7 +4531,7 @@ let rec sq_parse (sql : string) : sqlite_parsed =
             | `Word w -> w = "DELETE"
             | `Str t -> sq_upper t = "DELETE"
           in
-          if delete then Sq_pragma (2, Some 0) else err ()
+          if delete then Sq_pragma (2, Some 0, None) else err ()
     end else err ()
   in
   ignore (accept_char ';');
@@ -4814,17 +4841,25 @@ let sq_persist_encode_raw db : string =
                    (base + 192 + ri * 384 + ci * 48) cell)
               row)
          t.sq_rows;
-       (* indexes registered on this table *)
+       (* indexes registered on this table; unit 101:
+          the record tail +104 carries the global
+          creation sequence (list position here, a
+          max+1 counter in ASM) so index_list can
+          answer in reverse creation order after a
+          drop/recreate and across backends *)
        let ixs =
-         List.filter
-           (fun ix -> sq_upper ix.sq_ix_table
-                      = sq_upper t.sq_name)
-           db.sq_indexes
+         List.filter_map
+           (fun (gi, ix) ->
+              if sq_upper ix.sq_ix_table
+                 = sq_upper t.sq_name
+              then Some (gi, ix) else None)
+           (List.mapi (fun gi ix -> (gi, ix)) db.sq_indexes)
        in
        if List.length ixs > 8 then fail ();
        List.iteri
-         (fun ii ix ->
+         (fun ii (gi, ix) ->
             let rec_ = base + 12480 + ii * 128 in
+            put_i (rec_ + 104) gi;
             put_i rec_ 1;
             put_i (rec_ + 8) (if ix.sq_ix_unique then 1 else 0);
             put_i (rec_ + 16) (List.length ix.sq_ix_cols);
@@ -5065,9 +5100,10 @@ let sq_persist_decode_raw (payload : string) =
           in
           indexes :=
             !indexes
-            @ [ { sq_ix_name = iname; sq_ix_table = name;
-                  sq_ix_unique = unique = 1;
-                  sq_ix_cols = icols } ]
+            @ [ (get_i (rec_ + 104),
+                 { sq_ix_name = iname; sq_ix_table = name;
+                   sq_ix_unique = unique = 1;
+                   sq_ix_cols = icols }) ]
         end
       done;
       let nn_mask = get_i (base + 13504) in
@@ -5181,6 +5217,14 @@ let sq_persist_decode_raw (payload : string) =
     end
   done;
   if List.length !indexes > 8 then bad ();
+  (* unit 101: restore creation order by the record
+     sequence (stable, so pre-101 files with all-zero
+     sequences keep their slot order) *)
+  let indexes =
+    List.map snd
+      (List.stable_sort
+         (fun (a, _) (b, _) -> compare a b) !indexes)
+  in
   let views = ref [] in
   for vi = 0 to 3 do
     let rec_ = 65536 + vi * 1024 in
@@ -5290,7 +5334,7 @@ let sq_persist_decode_raw (payload : string) =
     |> List.sort (fun (a, _) (b, _) -> compare a b)
     |> List.map snd
   in
-  (!tables, !indexes, !views, triggers)
+  (!tables, indexes, !views, triggers)
 
 (* unit 99: file lock + content token.  The token is
    FNV-1a over the whole file mixed with its length;
@@ -8748,6 +8792,233 @@ let sq_trig_refs_col db tname col =
              @ tr.sq_tr_body))
     db.sq_triggers
 
+(* Unit 101 PRAGMA introspection rows (read-only;
+   kinds 3 table_info, 4 index_list,
+   5 foreign_key_list, 6 database_list), answered
+   from the registries exactly as registered:
+   column types are not registered (only the
+   rowid alias implies the exact type INTEGER),
+   so type answers "" otherwise; DEFAULT answers
+   the evaluated default cell rendered as SQL
+   text (the declared expression text is not
+   retained); PRIMARY KEY / UNIQUE constraint
+   sets are not index-registry entries and do not
+   appear in index_list (no sqlite_autoindex
+   rows are invented); a missing object, an index
+   name, or no argument answers no rows, as
+   SQLite; table_info on a view answers its
+   materialized columns and errors when the view
+   does not materialize, as SQLite; index_list /
+   foreign_key_list on a view answer no rows.
+   Row order follows SQLite: table_info in column
+   order, index_list in reverse creation order,
+   foreign_key_list in reverse declaration order
+   with id counting from 0 in that order. *)
+let sq_pragma101_rows db kind arg =
+  let int i = Sq_int (Int64.of_int i) in
+  let text t = Sq_text t in
+  (* evaluated DEFAULT cell as SQL text, the same
+     rendering ASM emits (real via the engine's
+     JSON real rendering, text single-quoted with
+     '' doubling, blob as X'hex') *)
+  let default_text = function
+    | Sq_null -> "NULL"
+    | Sq_int i -> Int64.to_string i
+    | Sq_real f ->
+        if f <> f || f = infinity || f = neg_infinity
+        then "null"
+        else if abs_float f >= 9223372036854775808.0
+        then begin
+          let sign = if f < 0.0 then "-" else "" in
+          let rec digits acc x =
+            if x < 1.0 then acc
+            else
+              let q = Float.floor (x /. 10.0) in
+              let d =
+                max 0
+                  (min 9
+                     (int_of_float (x -. q *. 10.0)))
+              in
+              digits (string_of_int d :: acc) q
+          in
+          sign
+          ^ String.concat "" (digits [] (abs_float f))
+          ^ ".0"
+        end else begin
+          let sign = if f < 0.0 then "-" else "" in
+          let a = abs_float f in
+          let ip = Int64.of_float a in
+          let frac =
+            Int64.of_float
+              ((a -. Int64.to_float ip) *. 1000000.0
+               +. 0.5)
+          in
+          let (ip, frac) =
+            if frac >= 1000000L
+            then (Int64.succ ip, 0L) else (ip, frac)
+          in
+          let fs = Printf.sprintf "%06Ld" frac in
+          let rec trim i =
+            if i > 1 && fs.[i - 1] = '0'
+            then trim (i - 1) else i
+          in
+          Printf.sprintf "%s%Ld.%s" sign ip
+            (String.sub fs 0 (trim 6))
+        end
+    | Sq_text t ->
+        let buf = Buffer.create (String.length t + 2) in
+        Buffer.add_char buf '\'';
+        String.iter
+          (fun c ->
+             if c = '\'' then Buffer.add_string buf "''"
+             else Buffer.add_char buf c)
+          t;
+        Buffer.add_char buf '\'';
+        Buffer.contents buf
+    | Sq_blob t ->
+        let buf = Buffer.create (2 * String.length t + 3) in
+        Buffer.add_string buf "X'";
+        String.iter
+          (fun c ->
+             Buffer.add_string buf
+               (Printf.sprintf "%02x" (Char.code c)))
+          t;
+        Buffer.add_char buf '\'';
+        Buffer.contents buf
+  in
+  match kind with
+  | 3 ->
+      let names =
+        [ "cid"; "name"; "type"; "notnull";
+          "dflt_value"; "pk" ]
+      in
+      let rows =
+        match arg with
+        | None | Some "" -> []
+        | Some obj ->
+            (match sq_table_of db obj with
+             | Some t ->
+                 List.mapi
+                   (fun ci cname ->
+                      let pk =
+                        match t.sq_pk with
+                        | None -> 0
+                        | Some cols ->
+                            let rec find pos = function
+                              | [] -> 0
+                              | x :: rest ->
+                                  if x = ci then pos
+                                  else find (pos + 1) rest
+                            in
+                            find 1 cols
+                      in
+                      [ int ci; text cname;
+                        text
+                          (if t.sq_rowid = Some ci
+                           then "INTEGER" else "");
+                        int
+                          (if List.nth t.sq_notnull ci
+                           then 1 else 0);
+                        (match List.nth t.sq_defaults ci with
+                         | None -> Sq_null
+                         | Some cell ->
+                             text (default_text cell));
+                        int pk ])
+                   t.sq_cols
+             | None ->
+                 (match sq_view_of db obj with
+                  | None -> []
+                  | Some v ->
+                      (match
+                         !sq_view_trial_ref db v.sq_v_inner
+                       with
+                       | Some (result_names, rows)
+                         when List.length rows <= 32 ->
+                           let cols =
+                             sq_view_final_cols v.sq_v_cols
+                               result_names
+                           in
+                           List.mapi
+                             (fun ci cname ->
+                                [ int ci; text cname;
+                                  text ""; int 0; Sq_null;
+                                  int 0 ])
+                             cols
+                       | _ -> raise (Sq_error 1))))
+      in
+      (names, rows)
+  | 4 ->
+      let names =
+        [ "seq"; "name"; "unique"; "origin"; "partial" ]
+      in
+      let rows =
+        match arg with
+        | None | Some "" -> []
+        | Some obj ->
+            (match sq_table_of db obj with
+             | None -> []
+             | Some t ->
+                 let ixs =
+                   List.filter
+                     (fun ix ->
+                        sq_upper ix.sq_ix_table
+                        = sq_upper t.sq_name)
+                     db.sq_indexes
+                 in
+                 List.mapi
+                   (fun seq ix ->
+                      [ int seq; text ix.sq_ix_name;
+                        int (if ix.sq_ix_unique then 1 else 0);
+                        text "c"; int 0 ])
+                   (List.rev ixs))
+      in
+      (names, rows)
+  | 5 ->
+      let names =
+        [ "id"; "seq"; "table"; "from"; "to";
+          "on_update"; "on_delete"; "match" ]
+      in
+      let action = function
+        | 1 -> "RESTRICT"
+        | 2 -> "CASCADE"
+        | 3 -> "SET NULL"
+        | 4 -> "SET DEFAULT"
+        | _ -> "NO ACTION"
+      in
+      let rows =
+        match arg with
+        | None | Some "" -> []
+        | Some obj ->
+            (match sq_table_of db obj with
+             | None -> []
+             | Some t ->
+                 List.concat
+                   (List.mapi
+                      (fun id fk ->
+                         List.mapi
+                           (fun seq ci ->
+                              [ int id; int seq;
+                                text fk.sq_fk_parent;
+                                text (List.nth t.sq_cols ci);
+                                (match fk.sq_fk_pcols with
+                                 | None -> Sq_null
+                                 | Some pcols ->
+                                     text
+                                       (List.nth pcols seq));
+                                text
+                                  (action fk.sq_fk_on_update);
+                                text
+                                  (action fk.sq_fk_on_delete);
+                                text "NONE" ])
+                           fk.sq_fk_cols)
+                      (List.rev t.sq_fks)))
+      in
+      (names, rows)
+  | _ ->
+      ([ "seq"; "name"; "file" ],
+       [ [ int 0; text "main";
+           text (Option.value db.sq_path ~default:"") ] ])
+
 let sq_execute_raw db binds = function
   | Sq_create (if_not_exists, tname, cols, notnull,
                int_type, sets, pk_count, defaults, checks,
@@ -9701,13 +9972,17 @@ let sq_execute_raw db binds = function
             | Some [] -> raise (Sq_error 1))
        | _ -> raise (Sq_error 1));
       None
-  | Sq_pragma (kind, value) ->
+  | Sq_pragma (kind, value, arg) ->
       (* unit 100: connection-level only, never
          persisted; busy_timeout set/query and
          journal_mode answer one row, foreign_keys
          query answers 1 (always enforced) and its
          accepted set form answers no row, as
-         SQLite (python3 sqlite3 measured) *)
+         SQLite (python3 sqlite3 measured).
+         Unit 101 introspection kinds answer their
+         registry rows and mutate nothing (no save,
+         busy_timeout untouched; sq_execute_top
+         already skips the save for PRAGMA). *)
       (match kind, value with
        | 0, Some ms -> db.sq_busy <- ms
        | _ -> ());
@@ -9718,9 +9993,10 @@ let sq_execute_raw db binds = function
                  [ [ Sq_int (Int64.of_int db.sq_busy) ] ])
        | 1, None ->
            Some ([ "foreign_keys" ], [ [ Sq_int 1L ] ])
-       | _ ->
+       | 2, _ ->
            Some ([ "journal_mode" ],
-                 [ [ Sq_text "delete" ] ]))
+                 [ [ Sq_text "delete" ] ])
+       | _ -> Some (sq_pragma101_rows db kind arg))
   | Sq_select _ | Sq_union _ | Sq_ctas _ ->
       raise (Sq_error 1)
 
@@ -30123,6 +30399,29 @@ and call_builtin it name args =
                        end
                    | None ->
                        (match stmt.sq_parsed with
+                        | Sq_pragma (kind, _, _)
+                          when kind >= 3 ->
+                            (* unit 101: read-only rows
+                               recompute per step, as
+                               ASM (no RETURNING cache) *)
+                            let (_, rows) =
+                              match
+                                sq_execute_top db
+                                  stmt.sq_binds
+                                  stmt.sq_parsed
+                              with
+                              | Some result -> result
+                              | None -> ([], [])
+                            in
+                            if stmt.sq_cursor
+                               < List.length rows then begin
+                              stmt.sq_cursor <-
+                                stmt.sq_cursor + 1;
+                              VInt 100L
+                            end else begin
+                              stmt.sq_done <- true;
+                              VInt 101L
+                            end
                         | Sq_select _ | Sq_union _ ->
                             let (_, rows) =
                               sq_select db stmt.sq_binds
@@ -30441,6 +30740,18 @@ and call_builtin it name args =
                     | Some result -> emit result
                     | None ->
                         (match stmt.sq_parsed with
+                         | Sq_pragma (kind, _, _)
+                           when kind >= 3 ->
+                             (* unit 101: recompute per
+                                step, as ASM *)
+                             emit
+                               (match
+                                  sq_execute_top db
+                                    stmt.sq_binds
+                                    stmt.sq_parsed
+                                with
+                                | Some result -> result
+                                | None -> ([], []))
                          | Sq_select _ | Sq_union _ ->
                              emit
                                (sq_select db stmt.sq_binds
