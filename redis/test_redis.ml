@@ -3089,4 +3089,25 @@ check "bzpopmin-timeout-invalid"
   (match Store.exec ["BZPOPMIN"; "bzexp"; "abc"] with Resp.Error _ -> true | _ -> false);
 check "bzpopmax-timeout-negative"
   (match Store.exec ["BZPOPMAX"; "bzexp"; "-1"] with Resp.Error _ -> true | _ -> false);
-check "blpop-real" (ignore (Store.exec ["RPUSH";"blk";"a";"b"]); Store.exec ["BLPOP";"blk";"0"]=Resp.Array (Some [Resp.Bulk (Some "blk");Resp.Bulk (Some "a")]) && Store.exec ["BRPOP";"blk";"0"]=Resp.Array (Some [Resp.Bulk (Some "blk");Resp.Bulk (Some "b")]));print_endline "redis tests OK"
+check "blpop-real" (ignore (Store.exec ["RPUSH";"blk";"a";"b"]); Store.exec ["BLPOP";"blk";"0"]=Resp.Array (Some [Resp.Bulk (Some "blk");Resp.Bulk (Some "a")]) && Store.exec ["BRPOP";"blk";"0"]=Resp.Array (Some [Resp.Bulk (Some "blk");Resp.Bulk (Some "b")]) && Store.exec ["EXISTS";"blk"]=Resp.Int 0L);
+check "blpop-multikey-order" (ignore (Store.exec ["DEL";"blk1";"blk2"]); ignore (Store.exec ["RPUSH";"blk2";"x"]); ignore (Store.exec ["RPUSH";"blk1";"y"]); Store.exec ["BLPOP";"blk1";"blk2";"0"]=Resp.Array (Some [Resp.Bulk (Some "blk1");Resp.Bulk (Some "y")]) && Store.exec ["BRPOP";"blk-missing";"blk2";"0"]=Resp.Array (Some [Resp.Bulk (Some "blk2");Resp.Bulk (Some "x")]));
+check "blpop-timeout0-blocks-until-data"
+  (ignore (Store.exec ["DEL"; "blk0"]);
+   let result = ref (Resp.Error "pending") in
+   let th = Thread.create (fun () -> result := Store.exec ["BLPOP"; "blk0"; "0"]) () in
+   Unix.sleepf 0.25;
+   let still_blocked = !result = Resp.Error "pending" in
+   ignore (Store.exec ["RPUSH"; "blk0"; "v0"]);
+   Thread.join th;
+   still_blocked && !result = Resp.Array (Some [Resp.Bulk (Some "blk0"); Resp.Bulk (Some "v0")]));
+check "brpop-timeout-positive-expires"
+  (ignore (Store.exec ["DEL"; "blkexp"]);
+   let t0 = Unix.gettimeofday () in
+   let r = Store.exec ["BRPOP"; "blkexp"; "0.2"] in
+   let elapsed = Unix.gettimeofday () -. t0 in
+   r = Resp.Array None && elapsed >= 0.15 && elapsed < 2.0);
+check "blpop-wrongtype" (ignore (Store.exec ["SET";"blkstr";"v"]); (match Store.exec ["BLPOP";"blkstr";"0"] with Resp.Error e -> String.length e >= 9 && String.sub e 0 9 = "WRONGTYPE" | _ -> false) && (match Store.exec ["BRPOP";"blk-missing2";"blkstr";"0"] with Resp.Error e -> String.length e >= 9 && String.sub e 0 9 = "WRONGTYPE" | _ -> false));
+check "blpop-timeout-invalid" (match Store.exec ["BLPOP";"blkexp";"abc"] with Resp.Error _ -> true | _ -> false);
+check "brpop-timeout-negative" (match Store.exec ["BRPOP";"blkexp";"-1"] with Resp.Error _ -> true | _ -> false);
+check "blpop-arity" (match Store.exec ["BLPOP";"0"] with Resp.Error _ -> true | _ -> false);
+print_endline "redis tests OK"
