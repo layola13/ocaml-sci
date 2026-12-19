@@ -100515,6 +100515,98 @@ L_N:
     call @sa_print_bytes(&ERR_MSG, 4)
     return 1
 |}) 0 "pos c=52 t=5 e=0\nok\n";
+  run_case "sweep_combo_resweep27" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@extern fopen(&path: ptr, &mode: ptr) -> ptr
+@extern fclose(f: ptr) -> i32
+@extern fputs(&s: ptr, f: ptr) -> i32
+@extern fseek(f: ptr, offset: i64, whence: i32) -> i32
+@extern fgetc(f: ptr) -> i32
+@extern fgetpos(f: ptr, &pos: ptr) -> i32
+@extern fsetpos(f: ptr, &pos: ptr) -> i32
+@extern ungetc(c: i32, f: ptr) -> i32
+@extern ftell(f: ptr) -> i64
+@extern printf(&fmt: ptr, ...) -> i32
+@const BIG = repeat:2097152 of 'V'
+@const S11 = repeat:11 of 'W'
+@const U = utf8:"X"
+@const PATH = utf8:"sa_combo27_tmp.txt"
+@const MWP = utf8:"w+"
+@const DIG = utf8:"0123456789"
+@const FMT = utf8:"rest gp=%d c=%d sp=%d u=%d c2=%d t=%d\n"
+@main() -> i32:
+L_E:
+    bp = &BIG
+    b0 = load bp+0 as u8
+    bm = load bp+1048576 as u8
+    bl = load bp+2097151 as u8
+    bn = load bp+2097152 as u8
+    sp0 = &S11
+    sb = load sp0+10 as u8
+    up = &U
+    ub = load up+0 as u8
+    k1 = eq b0, 86
+    k2 = eq bm, 86
+    k3 = eq bl, 86
+    k4 = eq bn, 0
+    k5 = eq sb, 87
+    k6 = eq ub, 88
+    s1 = add k1, k2
+    s2 = add s1, k3
+    s3 = add s2, k4
+    s4 = add s3, k5
+    s = add s4, k6
+    ok = eq s, 6
+    !b0
+    !bm
+    !bl
+    !bn
+    !sb
+    !ub
+    !k1
+    !k2
+    !k3
+    !k4
+    !k5
+    !k6
+    !s1
+    !s2
+    !s3
+    !s4
+    !s
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    f = call @fopen(&PATH, &MWP)
+    buf = alloc 64
+    r = call @fputs(&DIG, f)
+    !r
+    sk = call @fseek(f, 3, 0)
+    !sk
+    gp = call @fgetpos(f, &buf)
+    c = call @fgetc(f)
+    sp = call @fsetpos(f, &buf)
+    u = call @ungetc(88, f)
+    c2 = call @fgetc(f)
+    t = call @ftell(f)
+    q = call @printf(&FMT, gp, c, sp, u, c2, t)
+    !q
+    !gp
+    !c
+    !sp
+    !u
+    !c2
+    !t
+    x = call @fclose(f)
+    !x
+    !f
+    !buf
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "rest gp=0 c=51 sp=0 u=88 c2=88 t=3\nok\n";
   (* printf subset (printf-eval option A): interpreter printf/
      fflush/putchar/puts mirror libc; %n and unknown conversions
      fail loudly.  Expectations differential-checked vs glibc. *)
