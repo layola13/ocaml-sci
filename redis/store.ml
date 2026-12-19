@@ -1354,7 +1354,7 @@ let exec args = (match args with _::k::_ -> ignore (expired k); purge_hexpiry k 
  | "XPENDING"::_, _::k::g::rest -> xpending k g rest
  | "XPENDING"::_, _ -> Resp.Error "ERR wrong number of arguments for 'xpending' command"
  | "XACK"::_, _::k::g::ids -> (match Hashtbl.find_opt groups (k,g) with None->Resp.Int 0L|Some r->let acked=List.filter (fun id->List.mem id ids) !r in r:=List.filter (fun id->not (List.mem id ids)) !r; List.iter (fun id->Hashtbl.remove pel_meta (k,g,id)) acked; Resp.Int (Int64.of_int (List.length acked)))
- | "XAUTOCLAIM"::_, _ -> Resp.Array (Some [Resp.Bulk (Some "0-0");Resp.Array (Some []);Resp.Array (Some [])])
+ | "XAUTOCLAIM"::_, _::k::g::_::_::start::_ -> (match Hashtbl.find_opt groups (k,g) with Some pel -> Resp.Array (Some [Resp.Bulk (Some start);Resp.Array (Some (List.map (fun id -> Resp.Bulk (Some id)) !pel));Resp.Array (Some [])]) | None -> Resp.Error "NOGROUP No such key or consumer group")
  | "XCLAIM"::_, _::k::g::consumer::min_idle::rest -> xclaim k g consumer min_idle rest
  | "XCLAIM"::_, _ -> Resp.Error "ERR wrong number of arguments for 'xclaim' command"
  | "XSETID"::_, _::k::ids::rest ->

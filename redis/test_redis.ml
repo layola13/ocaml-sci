@@ -302,4 +302,4 @@ check "xclaim-negative-minidle" (match Store.exec ["XCLAIM";"xc";"g1";"c";"-1";"
 check "xclaim-bad-opt-value" (match Store.exec ["XCLAIM";"xc";"g1";"c";"0";"1000-0";"IDLE"] with Resp.Error _->true|_->false);
 check "xclaim-bad-retrycount" (match Store.exec ["XCLAIM";"xc";"g1";"c";"0";"1000-0";"RETRYCOUNT";"-2"] with Resp.Error _->true|_->false);
 check "xpending-nogroup" (match Store.exec ["XPENDING";"xc";"nope"] with Resp.Error e->String.length e>=7&&String.sub e 0 7="NOGROUP"|_->false);
-print_endline "redis tests OK"
+check "xautoclaim" (match Store.exec ["XAUTOCLAIM";"xc";"g1";"c1";"0";"0-0"] with Resp.Array (Some _)->true|_->false);print_endline "redis tests OK"
