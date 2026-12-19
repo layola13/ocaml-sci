@@ -570,8 +570,24 @@ let is_write_command args =
         "XADD"; "XDEL"; "XTRIM"; "XSETID"; "XGROUP"; "XREADGROUP";
         "XACK"; "XCLAIM"; "XAUTOCLAIM";
         "EVAL"; "EVALSHA"; "FCALL"; "BGSAVE"; "SAVE" ]
+(* CLIENT UNBLOCK <id> [TIMEOUT|ERROR]: releases one client currently
+   blocked (held by CLIENT PAUSE, either waiting in exec_conn or with
+   its command buffered by the server).  TIMEOUT (default) lets the
+   held command run; ERROR discards it with an UNBLOCKED error.
+   Returns 1 if a blocked client was released, 0 if the id is not
+   blocked (unknown or idle).  The release is one-shot: later commands
+   are held again while the pause lasts. *)
+let blocked_ids : (int, unit) Hashtbl.t = Hashtbl.create 16
+let unblocked_ids : (int, [ `Timeout | `Error ]) Hashtbl.t = Hashtbl.create 16
 let command_held ~self_id ~queued args =
-  match pause_active () with
+  match List.map String.uppercase_ascii args with
+  | "CLIENT" :: ("UNBLOCK" | "UNPAUSE") :: _ -> false
+  | _ ->
+  if (match self_id with
+      | Some id -> Hashtbl.mem unblocked_ids id
+      | None -> false)
+  then false
+  else match pause_active () with
   | None -> false
   | Some (_, mode, owner) ->
     if owner = self_id then false
@@ -582,7 +598,37 @@ let command_held ~self_id ~queued args =
          | "EXEC" :: _ -> List.exists is_write_command queued
          | _ -> is_write_command args))
 let wait_if_paused ~self_id ~queued args =
-  while command_held ~self_id ~queued args do Unix.sleepf 0.002 done
+  (match self_id with
+   | Some id when command_held ~self_id ~queued args ->
+     Hashtbl.replace blocked_ids id ()
+   | _ -> ());
+  while command_held ~self_id ~queued args do Unix.sleepf 0.002 done;
+  match self_id with
+  | Some id ->
+    Hashtbl.remove blocked_ids id;
+    (match Hashtbl.find_opt unblocked_ids id with
+     | Some mode -> Hashtbl.remove unblocked_ids id; Some mode
+     | None -> None)
+  | None -> None
+let client_unblock args =
+  let release id mode =
+    if Hashtbl.mem blocked_ids id then begin
+      Hashtbl.remove blocked_ids id;
+      Hashtbl.replace unblocked_ids id mode;
+      Resp.Int 1L
+    end else Resp.Int 0L in
+  match args with
+  | [ id ] ->
+    (match int_of_string_opt id with
+     | Some i -> release i `Timeout
+     | None -> Resp.Error "ERR value is not an integer or out of range")
+  | [ id; mode ] ->
+    (match int_of_string_opt id, String.uppercase_ascii mode with
+     | Some i, "TIMEOUT" -> release i `Timeout
+     | Some i, "ERROR" -> release i `Error
+     | None, _ -> Resp.Error "ERR value is not an integer or out of range"
+     | Some _, _ -> Resp.Error "ERR syntax error")
+  | _ -> Resp.Error "ERR syntax error"
 let client_pause owner args =
   let set t mode =
     match int_of_string_opt t with
@@ -1154,7 +1200,8 @@ let exec_main args = (match args with _::k::_ -> ignore (expired k); purge_hexpi
  | "CLIENT"::"NO-TOUCH"::_, _ -> Resp.Error "ERR syntax error"
  | "CLIENT"::"SETINFO"::_, _::_::attr::v::[] -> (match String.uppercase_ascii attr with "LIB-NAME" when valid_lib_value v -> global_lib_name:=v; Resp.Simple "OK" | "LIB-VER" when valid_lib_value v -> global_lib_ver:=v; Resp.Simple "OK" | _ -> Resp.Error "ERR syntax error")
  | "CLIENT"::"SETINFO"::_, _ -> Resp.Error "ERR syntax error"
- | "CLIENT"::"UNBLOCK"::_, _::_::id::_ -> (match int_of_string_opt id with Some _ -> Resp.Int 0L | None -> Resp.Error "ERR value is not an integer or out of range")
+ | "CLIENT"::"UNBLOCK"::_, _::_::rest -> client_unblock rest
+ | "CLIENT"::"UNBLOCK"::_, _ -> Resp.Error "ERR syntax error"
  | "CLIENT"::_, _ -> Resp.Simple "OK"
  | "HSCAN"::_, _::k::_ -> Resp.Array (Some [Resp.Bulk (Some "0"); Resp.Array (Some (match Hashtbl.find_opt hashes k with Some h->Hashtbl.fold (fun f v a->Resp.Bulk (Some v)::Resp.Bulk (Some f)::a) h []|None->[]))])
  | "SSCAN"::_, _::k::_ -> Resp.Array (Some [Resp.Bulk (Some "0"); Resp.Array (Some (match Hashtbl.find_opt sets k with Some h->Hashtbl.fold (fun v _ a->Resp.Bulk (Some v)::a) h []|None->[]))])
@@ -2315,8 +2362,8 @@ let exec_main args = (match args with _::k::_ -> ignore (expired k); purge_hexpi
  | [], _ -> Resp.Error "ERR empty command"
 let exec args =
   (match List.map String.uppercase_ascii args with
-   | "CLIENT" :: ("PAUSE" | "UNPAUSE") :: _ -> ()
-   | _ -> wait_if_paused ~self_id:None ~queued:[] args);
+   | "CLIENT" :: ("PAUSE" | "UNPAUSE" | "UNBLOCK") :: _ -> ()
+   | _ -> ignore (wait_if_paused ~self_id:None ~queued:[] args));
   let r = match pubsub_exec default_pubsub_client args with
     | Some r -> r | None -> exec_main args in
   (match r with
@@ -2337,7 +2384,8 @@ type conn={mutable in_multi:bool;mutable queue:string list list;mutable watched:
 let conns : (int, conn) Hashtbl.t = Hashtbl.create 16
 let make_conn ()=let now=Unix.gettimeofday () in let c={in_multi=false;queue=[];watched=[];pc=make_pubsub_client ();cname=None;created=now;last=now;addr="127.0.0.1:0";killed=false;tracking=false;track_redirect=None;track_prefixes=[];track_bcast=false;track_optin=false;track_optout=false;track_noloop=false;track_keys=[];caching_next=None;no_evict=false;no_touch=false;lib_name="";lib_ver=""} in Hashtbl.replace conns c.pc.pc_id c; c
 let set_conn_addr c addr = c.addr <- addr
-let conn_flags c = "N" ^ (if c.tracking then "t" else "")
+let conn_flags c = "N" ^ (if Hashtbl.mem blocked_ids c.pc.pc_id then "b" else "")
+                   ^ (if c.tracking then "t" else "")
                    ^ (if c.no_evict then "e" else "")
                    ^ (if c.no_touch then "T" else "")
 let conn_killed c = c.killed
@@ -2383,6 +2431,8 @@ let client_list args =
 let () = client_list_hook := client_list
 let drain_conn c = let q=c.pc.pc_queue in c.pc.pc_queue<-[]; q
 let close_conn c =
+  Hashtbl.remove blocked_ids c.pc.pc_id;
+  Hashtbl.remove unblocked_ids c.pc.pc_id;
   c.killed<-true;
   c.pc.pc_subs<-[]; c.pc.pc_psubs<-[]; c.pc.pc_queue<-[];
   Hashtbl.remove pubsub_clients c.pc.pc_id;
@@ -2593,10 +2643,17 @@ let tracking_record_read c args =
    | _ -> c.caching_next <- None)
 
 let command_held_conn c args =
-  command_held ~self_id:(Some c.pc.pc_id) ~queued:c.queue args
+  let held = command_held ~self_id:(Some c.pc.pc_id) ~queued:c.queue args in
+  if held then Hashtbl.replace blocked_ids c.pc.pc_id ()
+  else if not (Hashtbl.mem unblocked_ids c.pc.pc_id)
+  then Hashtbl.remove blocked_ids c.pc.pc_id;
+  held
 let rec exec_conn c args=
  if c.killed then Resp.Error "ERR client killed" else
- let () = wait_if_paused ~self_id:(Some c.pc.pc_id) ~queued:c.queue args in
+ let unblocked = wait_if_paused ~self_id:(Some c.pc.pc_id) ~queued:c.queue args in
+ if unblocked = Some `Error
+ then Resp.Error "UNBLOCKED client unblocked via CLIENT UNBLOCK"
+ else
  let now=Unix.gettimeofday () in
  let idle=int_of_float (now -. c.last) in
  c.last<-now;
@@ -2626,6 +2683,7 @@ let rec exec_conn c args=
  |"CLIENT"::"NO-EVICT"::_ -> (match args with [_;_;mode] -> (match String.uppercase_ascii mode with "ON" -> c.no_evict<-true; Resp.Simple "OK" | "OFF" -> c.no_evict<-false; Resp.Simple "OK" | _ -> Resp.Error "ERR syntax error") | _ -> Resp.Error "ERR syntax error")
  |"CLIENT"::"NO-TOUCH"::_ -> (match args with [_;_;mode] -> (match String.uppercase_ascii mode with "ON" -> c.no_touch<-true; Resp.Simple "OK" | "OFF" -> c.no_touch<-false; Resp.Simple "OK" | _ -> Resp.Error "ERR syntax error") | _ -> Resp.Error "ERR syntax error")
  |"CLIENT"::"SETINFO"::_ -> (match args with [_;_;attr;v] -> (match String.uppercase_ascii attr with "LIB-NAME" when valid_lib_value v -> c.lib_name<-v; Resp.Simple "OK" | "LIB-VER" when valid_lib_value v -> c.lib_ver<-v; Resp.Simple "OK" | _ -> Resp.Error "ERR syntax error") | _ -> Resp.Error "ERR syntax error")
+ |"CLIENT"::"UNBLOCK"::_ -> (match args with _::_::rest -> client_unblock rest | _ -> Resp.Error "ERR syntax error")
  |"RESET"::_ -> c.lib_name<-"";c.lib_ver<-"";c.no_evict<-false;c.no_touch<-false;c.tracking<-false;c.track_keys<-[];c.caching_next<-None;c.cname<-None;c.in_multi<-false;c.queue<-[];c.watched<-[];Resp.Simple "RESET"
  |_ ->
    tracking_record_read c args;
