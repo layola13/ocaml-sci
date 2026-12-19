@@ -66,39 +66,14 @@ let ends_with s suffix =
   let n = String.length s and m = String.length suffix in
   n >= m && suffix_eq s suffix (n - m) m 0
 
-let split_on_char sep s =
-  let n = String.length s in
-  let parts = ref [] in
-  let start = ref 0 in
-  for i = 0 to n - 1 do
-    if s.[i] = sep then begin
-      parts := String.sub s !start (i - !start) :: !parts;
-      start := i + 1
-    end
-  done;
-  List.rev (String.sub s !start (n - !start) :: !parts)
+(* unit 142: state-passing scans (was two refs per call) *)
+let rec soc_loop sep s n start i acc =
+  if i >= n then List.rev (String.sub s start (n - start) :: acc)
+  else if s.[i] = sep then
+    soc_loop sep s n (i + 1) (i + 1) (String.sub s start (i - start) :: acc)
+  else soc_loop sep s n start (i + 1) acc
 
-(* Split on runs of space/tab, dropping empty fields.
-   unit 95: index-based (was per-char list building). *)
-let split_ws s =
-  let n = String.length s in
-  let parts = ref [] in
-  let i = ref 0 in
-  while !i < n do
-    while !i < n && (s.[!i] = ' ' || s.[!i] = '\t' || s.[!i] = '\r') do
-      incr i
-    done;
-    if !i < n then begin
-      let start = !i in
-      while
-        !i < n && s.[!i] <> ' ' && s.[!i] <> '\t' && s.[!i] <> '\r'
-      do
-        incr i
-      done;
-      parts := String.sub s start (!i - start) :: !parts
-    end
-  done;
-  List.rev !parts
+let split_on_char sep s = soc_loop sep s (String.length s) 0 0 []
 
 (* First space/tab/CR-delimited field, as [split_ws] head, without
    splitting the rest (unit 97). *)
@@ -115,6 +90,19 @@ let first_word s =
   let start = fw_skip_ws s n 0 in
   let i = fw_scan s n start in
   if start = 0 && i = n then s else String.sub s start (i - start)
+
+(* Split on runs of space/tab/CR, dropping empty fields.
+   unit 95: index-based; unit 142: state-passing over the fw
+   scans (was two refs + nested while loops per call). *)
+let rec sw_loop s n i acc =
+  let start = fw_skip_ws s n i in
+  if start >= n then List.rev acc
+  else begin
+    let j = fw_scan s n start in
+    sw_loop s n j (String.sub s start (j - start) :: acc)
+  end
+
+let split_ws s = sw_loop s (String.length s) 0 []
 
 let contains s sub =
   let n = String.length s and m = String.length sub in
@@ -147,26 +135,30 @@ let split_once_outside_quotes s sep =
 
 (* Split on [sep] at paren depth 0 and outside quotes (for call args
    and parameter lists; nominal types contain parens). *)
-let split_top_level s sep =
-  let n = String.length s in
-  let parts = ref [] in
-  let depth = ref 0 and in_q = ref false and esc = ref false in
-  let start = ref 0 in
-  for i = 0 to n - 1 do
+(* unit 142: state-passing scan (was five refs per call;
+   branch order / state transitions verbatim) *)
+let rec stl_loop s sep n start i depth in_q esc acc =
+  if i >= n then List.rev (String.sub s start (n - start) :: acc)
+  else begin
     let c = s.[i] in
-    if !esc then esc := false
-    else if c = '\\' && !in_q then esc := true
-    else if c = '"' then in_q := not !in_q
-    else if not !in_q then
+    if esc then stl_loop s sep n start (i + 1) depth in_q false acc
+    else if c = '\\' && in_q then
+      stl_loop s sep n start (i + 1) depth in_q true acc
+    else if c = '"' then
+      stl_loop s sep n start (i + 1) depth (not in_q) esc acc
+    else if in_q then stl_loop s sep n start (i + 1) depth in_q esc acc
+    else
       (match c with
-       | '(' -> incr depth
-       | ')' -> decr depth
-       | _ when c = sep && !depth = 0 ->
-           parts := String.sub s !start (i - !start) :: !parts;
-           start := i + 1
-       | _ -> ())
-  done;
-  List.rev (String.sub s !start (n - !start) :: !parts)
+       | '(' -> stl_loop s sep n start (i + 1) (depth + 1) in_q esc acc
+       | ')' -> stl_loop s sep n start (i + 1) (depth - 1) in_q esc acc
+       | _ when c = sep && depth = 0 ->
+           stl_loop s sep n (i + 1) (i + 1) depth in_q esc
+             (String.sub s start (i - start) :: acc)
+       | _ -> stl_loop s sep n start (i + 1) depth in_q esc acc)
+  end
+
+let split_top_level s sep =
+  stl_loop s sep (String.length s) 0 0 0 false false []
 
 let strip_comment line =
   if String.index_opt line '/' = None then line
