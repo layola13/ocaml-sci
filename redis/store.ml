@@ -1240,6 +1240,32 @@ let exec args = (match args with _::k::_ -> ignore (expired k) | _ -> ()); match
  | "ZUNION"::_, _::nk::rest -> (match int_of_string_opt nk with Some n when n>0 -> let keys=List.filteri (fun i _->i<n) rest in let withscores=List.mem "WITHSCORES" rest in let acc=Hashtbl.create 16 in List.iter (fun k->match Hashtbl.find_opt zsets k with Some h->Hashtbl.iter (fun m sc->Hashtbl.replace acc m (sc+.(match Hashtbl.find_opt acc m with Some x->x|None->0.))) h|None->()) keys; let sorted=List.sort (fun (x,a)(y,b)->if a<>b then compare a b else compare x y) (Hashtbl.fold (fun m sc a->(m,sc)::a) acc []) in Resp.Array (Some (List.concat_map (fun (m,sc)->if withscores then [Resp.Bulk (Some m);Resp.Bulk (Some (Printf.sprintf "%g" sc))] else [Resp.Bulk (Some m)]) sorted))|_->Resp.Error "ERR syntax error")
  | "ZUNIONSTORE"::_, _::dst::nk::rest -> (match int_of_string_opt nk with Some n when n>0 -> let keys=List.filteri (fun i _->i<n) rest in let acc=Hashtbl.create 16 in List.iter (fun k->match Hashtbl.find_opt zsets k with Some h->Hashtbl.iter (fun m sc->Hashtbl.replace acc m (sc+.(match Hashtbl.find_opt acc m with Some x->x|None->0.))) h|None->()) keys; if Hashtbl.length acc=0 then (Hashtbl.remove zsets dst;Resp.Int 0L) else (Hashtbl.replace zsets dst acc;Resp.Int (Int64.of_int (Hashtbl.length acc)))|_->Resp.Error "ERR syntax error")
  | "ZINTERSTORE"::_, _::dst::nk::rest -> (match int_of_string_opt nk with Some n when n>0 -> let keys=List.filteri (fun i _->i<n) rest in let acc=Hashtbl.create 16 in (match keys with []->()|first::others->(match Hashtbl.find_opt zsets first with Some h->Hashtbl.iter (fun m sc->if List.for_all (fun k->match Hashtbl.find_opt zsets k with Some hh->Hashtbl.mem hh m|None->false) others then Hashtbl.replace acc m (List.fold_left (fun a k->a+.(match Hashtbl.find_opt zsets k with Some hh->(match Hashtbl.find_opt hh m with Some x->x|None->0.)|None->0.)) sc others)) h|None->())); if Hashtbl.length acc=0 then (Hashtbl.remove zsets dst;Resp.Int 0L) else (Hashtbl.replace zsets dst acc;Resp.Int (Int64.of_int (Hashtbl.length acc)))|_->Resp.Error "ERR syntax error")
+ | "ZDIFFSTORE"::_, _::dst::nk::rest ->
+   (match int_of_string_opt nk with
+    | None -> Resp.Error "ERR value is not an integer or out of range"
+    | Some n when n <= 0 -> Resp.Error "ERR at least 1 input key is needed for 'zdiffstore' command"
+    | Some n ->
+      let keys = List.filteri (fun i _ -> i < n) rest in
+      let opts = List.filteri (fun i _ -> i >= n) rest in
+      if List.length keys < n || opts <> [] then Resp.Error "ERR syntax error"
+      else begin
+        List.iter (fun k -> ignore (expired k)) keys;
+        if List.exists (fun k -> exists k && not (Hashtbl.mem zsets k)) keys then Resp.Error wrong
+        else
+          let acc = Hashtbl.create 16 in
+          (match keys with
+           | [] -> ()
+           | first::others ->
+             (match Hashtbl.find_opt zsets first with
+              | None -> ()
+              | Some h ->
+                Hashtbl.iter (fun m sc ->
+                  if not (List.exists (fun k -> match Hashtbl.find_opt zsets k with Some hh -> Hashtbl.mem hh m | None -> false) others)
+                  then Hashtbl.replace acc m sc) h));
+          remove_all dst;
+          if Hashtbl.length acc = 0 then Resp.Int 0L
+          else (Hashtbl.replace zsets dst acc; Resp.Int (Int64.of_int (Hashtbl.length acc)))
+      end)
  | cmd::_, _ -> Resp.Error ("ERR unknown command '"^String.lowercase_ascii cmd^"'")
  | [], _ -> Resp.Error "ERR empty command"
 type conn={mutable in_multi:bool;mutable queue:string list list;mutable watched:((string*string option) list)}
