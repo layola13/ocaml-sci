@@ -1727,6 +1727,7 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
  | "MEMORY"::_, _ -> Resp.Error "ERR syntax error"
  | "ACL"::"CAT"::_, _::_::rest -> acl_cat rest
  | "ACL"::"WHOAMI"::_, [_;_] -> Resp.Bulk (Some !global_user)
+ | "ACL"::"LIST"::_, [_;_] -> Resp.Array (Some [Resp.Bulk (Some "user default on nopass ~* &* +@all")])
  | "ACL"::_, _ -> Resp.Error "ERR syntax error"
  | "SLOWLOG"::_, _ -> Resp.Array (Some [])
  | "CONFIG"::"GET"::_, _::_::pat::[] ->

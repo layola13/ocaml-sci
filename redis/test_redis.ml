@@ -1894,4 +1894,4 @@ check "acl-cat-strong" (
       | Resp.Error _ -> true | _ -> false)
   && (match Store.exec ["ACL"] with Resp.Error _ -> true | _ -> false)
   && (match Store.exec ["ACL"; "BOGUS"] with Resp.Error _ -> true | _ -> false));
-check "acl-whoami-real" (Store.exec ["ACL";"WHOAMI"]=Resp.Bulk (Some "default"));print_endline "redis tests OK"
+check "acl-whoami-real" (Store.exec ["ACL";"WHOAMI"]=Resp.Bulk (Some "default"));check "acl-list-real" (match Store.exec ["ACL";"LIST"] with Resp.Array (Some [Resp.Bulk (Some s)])->String.length s>10|_->false);print_endline "redis tests OK"
