@@ -1068,7 +1068,7 @@ let acl_categories : (string * string list) list =
       "function|load"; "function|restore"; "function|stats"; "info"; "keys"; "lrange";
       "memory|doctor"; "memory|malloc-stats";
       "memory|purge"; "memory|stats"; "memory|usage"; "mget"; "mset";
-      "pubsub|channels"; "scan"; "sdiff"; "sinter"; "smembers";
+      "pubsub|channels"; "scan"; "script|help"; "sdiff"; "sinter"; "smembers";
       "sort"; "sscan"; "sunion"; "xinfo"; "xrange"; "xread"; "xrevrange";
       "zrange"; "zscan"; "zunion"]);
     ("blocking", ["brpoplpush"; "xread"; "xreadgroup"]);
@@ -1088,7 +1088,7 @@ let acl_categories : (string * string list) list =
      ["fcall"; "fcall_ro"; "function|delete"; "function|dump";
       "function|flush"; "function|help"; "function|kill";
       "function|list"; "function|load"; "function|restore";
-      "function|stats"]) ]
+      "function|stats"; "script|help"]) ]
 let acl_cat args =
   let bulk_list xs =
     Resp.Array (Some (List.map (fun x -> Resp.Bulk (Some x)) xs)) in
@@ -3960,6 +3960,8 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
  | "EVALSHA"::_, _::rest -> eval_command ~sha:true rest
  | "EVAL_RO"::_, _::rest -> eval_command ~sha:false ~readonly:true rest
  | "EVALSHA_RO"::_, _::rest -> eval_command ~sha:true ~readonly:true rest
+ | "SCRIPT"::"HELP"::_, [_;_] -> Resp.Array (Some (List.map (fun s -> Resp.Bulk (Some s)) ["SCRIPT <subcommand> [<arg> ...]. Subcommands are:";"DEBUG <YES|SYNC|NO>\n    Set the debug mode for executed scripts.";"EXISTS <sha1> [<sha1> ...]\n    Check existence of scripts in the script cache.";"FLUSH [ASYNC|SYNC]\n    Flush the Lua scripts cache.";"HELP\n    Print this help.";"KILL\n    Kill the currently executing script.";"LOAD <script>\n    Load a script into the scripts cache without executing it."]))
+ | "SCRIPT"::"HELP"::_, _ -> Resp.Error "ERR syntax error"
  | "SCRIPT"::"LOAD"::_, [_;_;script] -> Hashtbl.replace script_cache (sha1_hex script) script; Resp.Bulk (Some (sha1_hex script))
  | "SCRIPT"::"EXISTS"::_, _::_::shas -> Resp.Array (Some (List.map (fun h -> Resp.Int (if Hashtbl.mem script_cache (String.lowercase_ascii h) then 1L else 0L)) shas))
  | "SCRIPT"::"FLUSH"::_, [_;_] -> Hashtbl.clear script_cache; Resp.Simple "OK"

@@ -1884,7 +1884,7 @@ check "acl-cat-strong" (
        = ["fcall"; "fcall_ro"; "function|delete"; "function|dump";
           "function|flush"; "function|help"; "function|kill";
           "function|list"; "function|load"; "function|restore";
-          "function|stats"]
+          "function|stats"; "script|help"]
   (* unknown category: Redis-style error naming the category *)
   && (match Store.exec ["ACL"; "CAT"; "boguscat"] with
       | Resp.Error e ->
@@ -2674,4 +2674,44 @@ check "function-help-real"
        && List.mem "function|help" (members "scripting")
        && not (List.mem "function|help" (members "dangerous")))
    && Store.exec ["FUNCTION"; "FLUSH"] = Resp.Simple "OK");
+check "script-help-real"
+  (let bulk s = Resp.Bulk (Some s) in
+   let expected =
+     Resp.Array (Some (List.map bulk
+       ["SCRIPT <subcommand> [<arg> ...]. Subcommands are:";
+        "DEBUG <YES|SYNC|NO>\n    Set the debug mode for executed scripts.";
+        "EXISTS <sha1> [<sha1> ...]\n    Check existence of scripts in the script cache.";
+        "FLUSH [ASYNC|SYNC]\n    Flush the Lua scripts cache.";
+        "HELP\n    Print this help.";
+        "KILL\n    Kill the currently executing script.";
+        "LOAD <script>\n    Load a script into the scripts cache without executing it."])) in
+   Store.exec ["SCRIPT"; "HELP"] = expected
+   && Store.exec ["script"; "help"] = expected
+   && Store.exec ["ScRiPt"; "HeLp"] = expected
+   && Store.exec ["SCRIPT"; "HELP"; "extra"]
+        = Resp.Error "ERR syntax error"
+   && Store.exec ["SCRIPT"; "HELP"; "x"; "y"]
+        = Resp.Error "ERR syntax error"
+   (* help does not mutate the script cache *)
+   && (match Store.exec ["SCRIPT"; "LOAD"; "return 7"] with
+       | Resp.Bulk (Some h) ->
+         Store.exec ["SCRIPT"; "HELP"] = expected
+         && Store.exec ["SCRIPT"; "EXISTS"; h]
+              = Resp.Array (Some [Resp.Int 1L])
+         && Store.exec ["EVALSHA"; h; "0"] = Resp.Int 7L
+       | _ -> false)
+   (* same reply on a connection *)
+   && (let c = Store.make_conn () in
+       Store.exec_conn c ["script"; "help"] = expected
+       && Store.exec_conn c ["SCRIPT"; "HELP"; "extra"]
+            = Resp.Error "ERR syntax error")
+   (* script|help ACL categories: @slow/@scripting, not @dangerous *)
+   && (let members cat = match Store.exec ["ACL"; "CAT"; cat] with
+         | Resp.Array (Some xs) ->
+           List.map (function Resp.Bulk (Some x) -> x | _ -> "?") xs
+         | _ -> [] in
+       List.mem "script|help" (members "slow")
+       && List.mem "script|help" (members "scripting")
+       && not (List.mem "script|help" (members "dangerous")))
+   && Store.exec ["SCRIPT"; "FLUSH"] = Resp.Simple "OK");
 print_endline "redis tests OK"
