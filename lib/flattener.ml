@@ -2449,7 +2449,45 @@ let classify_assignment ctx ln lhs rhs =
 
 let classify_direct ctx ln t =
   let file = ln.file and lineno = ln.lineno in
-  let first_word = Util.first_word t in
+  (* unit 129: first word as a span of [t] (was a substring copy
+     per direct line + long else-if string compares; unit 128
+     did the assignment side).  Span bounds replicate
+     Util.first_word exactly (skip space/tab/CR, then to
+     space/tab/CR or end); the string materializes only where
+     a branch needs it (rest_of length, va_op name, trap msg).
+     Branch order unchanged. *)
+  let n_t = String.length t in
+  let fw_start =
+    let rec go i =
+      if i < n_t && (t.[i] = ' ' || t.[i] = '\t' || t.[i] = '\r')
+      then go (i + 1) else i
+    in
+    go 0
+  in
+  let fw_len =
+    let rec go i =
+      if i < n_t && t.[i] <> ' ' && t.[i] <> '\t' && t.[i] <> '\r'
+      then go (i + 1) else i
+    in
+    go fw_start - fw_start
+  in
+  let fw_eq kw =
+    fw_len = String.length kw
+    && (let rec eq i =
+          i >= fw_len || (t.[fw_start + i] = kw.[i] && eq (i + 1))
+        in
+        eq 0)
+  in
+  let first_word =
+    let cache = ref None in
+    fun () ->
+      match !cache with
+      | Some w -> w
+      | None ->
+          let w = String.sub t fw_start fw_len in
+          cache := Some w;
+          w
+  in
   let rest_of kw =
     trim_span_sub t (String.length kw) (String.length t)
   in
@@ -2465,13 +2503,13 @@ let classify_direct ctx ln t =
       trap_at Trap.Forbidden_syntax ~file ~lineno ~msg:"move requires a register: ^reg" ();
     append_inst ctx ln (Move_inst reg)
   end
-  else if first_word = "store" then begin
+  else if fw_eq "store" then begin
     let (base, offset, value, ty) =
       parse_store_like ctx (rest_of "store") ~kind:"store" ~file ~lineno
     in
     append_inst ctx ln (Store { base; offset; value; ty })
   end
-  else if first_word = "atomic_store" then begin
+  else if fw_eq "atomic_store" then begin
     let rest = rest_of "atomic_store" in
     let parts = Util.split_top_level rest ',' in
     if List.length parts < 2 then
@@ -2488,13 +2526,13 @@ let classify_direct ctx ln t =
     in
     append_inst ctx ln (Atomic_store { base; offset; value; ordering; ty })
   end
-  else if first_word = "jmp" then begin
+  else if fw_eq "jmp" then begin
     let label = rest_of "jmp" in
     if not (Util.is_ident label) then
       trap_at Trap.Forbidden_syntax ~file ~lineno ~msg:"jmp requires a label" ();
     append_inst ctx ln (Jmp label)
   end
-  else if first_word = "br_null" then begin
+  else if fw_eq "br_null" then begin
     let rest = rest_of "br_null" in
     match Util.split_once_outside_quotes rest '-' with
     | cond_text, Some arrow ->
@@ -2515,7 +2553,7 @@ let classify_direct ctx ln t =
         trap_at Trap.Forbidden_syntax ~file ~lineno
           ~msg:"br_null requires 'reg -> L_NULL, L_NOTNULL'" ();
   end
-  else if first_word = "br" then begin
+  else if fw_eq "br" then begin
     let rest = rest_of "br" in
     match Util.split_once_outside_quotes rest '-' with
     | cond_text, Some arrow ->
@@ -2534,10 +2572,10 @@ let classify_direct ctx ln t =
     | _, None ->
         trap_at Trap.Forbidden_syntax ~file ~lineno ~msg:"br requires 'cond -> L1, L2'" ();
   end
-  else if first_word = "call" || first_word = "call_indirect" then begin
-    let (fnv, args, carried) = parse_call_rhs ~known_indirect:(first_word = "call_indirect") ctx t ~file ~lineno in
+  else if fw_eq "call" || fw_eq "call_indirect" then begin
+    let (fnv, args, carried) = parse_call_rhs ~known_indirect:(fw_eq "call_indirect") ctx t ~file ~lineno in
     (match fnv with
-     | Reg fname when first_word = "call" ->
+     | Reg fname when fw_eq "call" ->
          append_inst ctx ln (Call { dst = None; func = fname; args })
      | other ->
          append_inst ctx ln
@@ -2549,8 +2587,8 @@ let classify_direct ctx ln t =
       trap_at Trap.Forbidden_syntax ~file ~lineno ~msg:"bare ? requires a register" ();
     append_inst ctx ln (Try_bare src)
   end
-  else if first_word = "return" || first_word = "ret" then begin
-    let rest = rest_of first_word in
+  else if fw_eq "return" || fw_eq "ret" then begin
+    let rest = rest_of (first_word ()) in
     if rest = "" then append_inst ctx ln (Return None)
     else begin
       let tok =
@@ -2560,7 +2598,7 @@ let classify_direct ctx ln t =
       append_inst ctx ln (Return (Some (value_of_text ctx tok ~file ~lineno)))
     end
   end
-  else if first_word = "panic" || first_word = "panic_msg" ||
+  else if fw_eq "panic" || fw_eq "panic_msg" ||
           Util.starts_with t "panic(" || Util.starts_with t "panic_msg(" then begin
     let is_msg = Util.starts_with t "panic_msg" in
     let rest = rest_of (if is_msg then "panic_msg" else "panic") in
@@ -2602,7 +2640,7 @@ let classify_direct ctx ln t =
       append_inst ctx ln (Panic_msg { code; msg; len })
     end
   end
-  else if first_word = "fence" then begin
+  else if fw_eq "fence" then begin
     let rest = rest_of "fence" in
     let ordering =
       if rest = "" then None
@@ -2614,7 +2652,7 @@ let classify_direct ctx ln t =
            ~msg:(Printf.sprintf "invalid fence ordering '%s'" rest) ();
      | _ -> append_inst ctx ln (Fence ordering))
   end
-  else if first_word = "transfer" then begin
+  else if fw_eq "transfer" then begin
     let rest = rest_of "transfer" in
     let parts = Util.map Util.trim (Util.split_top_level rest ',') in
     (match parts with
@@ -2623,13 +2661,13 @@ let classify_direct ctx ln t =
          trap_at Trap.Forbidden_syntax ~file ~lineno
            ~msg:"transfer requires container, value" ());
   end
-  else if first_word = "memcpy" || first_word = "memmove" then begin
-    let rest = rest_of first_word in
+  else if fw_eq "memcpy" || fw_eq "memmove" then begin
+    let rest = rest_of (first_word ()) in
     let parts = Util.map Util.trim (Util.split_top_level rest ',') in
     (match parts with
      | [ d; s; n ] ->
          let body =
-           if first_word = "memcpy" then
+           if fw_eq "memcpy" then
              Memcpy { dst = value_of_text ctx d ~file ~lineno; src = value_of_text ctx s ~file ~lineno; n = value_of_text ctx n ~file ~lineno }
            else
              Memmove { dst = value_of_text ctx d ~file ~lineno; src = value_of_text ctx s ~file ~lineno; n = value_of_text ctx n ~file ~lineno }
@@ -2637,9 +2675,9 @@ let classify_direct ctx ln t =
          append_inst ctx ln body
      | _ ->
          trap_at Trap.Forbidden_syntax ~file ~lineno
-           ~msg:(Printf.sprintf "%s requires dst, src, n" first_word) ());
+           ~msg:(Printf.sprintf "%s requires dst, src, n" (first_word ())) ());
   end
-  else if first_word = "memset" then begin
+  else if fw_eq "memset" then begin
     let rest = rest_of "memset" in
     let parts = Util.map Util.trim (Util.split_top_level rest ',') in
     (match parts with
@@ -2650,7 +2688,7 @@ let classify_direct ctx ln t =
      | _ ->
          trap_at Trap.Forbidden_syntax ~file ~lineno ~msg:"memset requires dst, val, n" ());
   end
-  else if first_word = "wipe" then begin
+  else if fw_eq "wipe" then begin
     let rest = rest_of "wipe" in
     let parts = Util.map Util.trim (Util.split_top_level rest ',') in
     (match parts with
@@ -2663,17 +2701,17 @@ let classify_direct ctx ln t =
      | _ ->
          trap_at Trap.Forbidden_syntax ~file ~lineno ~msg:"wipe requires ptr, len" ())
   end
-  else if first_word = "lfence" || first_word = "verw" then
+  else if fw_eq "lfence" || fw_eq "verw" then
     append_inst ctx ln (Fence (Some Seq_cst))
-  else if first_word = "va_start" || first_word = "va_end" then begin
-    let rest = rest_of first_word in
+  else if fw_eq "va_start" || fw_eq "va_end" then begin
+    let rest = rest_of (first_word ()) in
     let inner =
       if Util.starts_with rest "(" && Util.ends_with rest ")" then
         String.sub rest 1 (String.length rest - 2)
       else rest
     in
     let operands = Util.map Util.trim (Util.split_top_level inner ',') in
-    append_inst ctx ln (Va_op { what = first_word; operands })
+    append_inst ctx ln (Va_op { what = first_word (); operands })
   end
   else if t = "early_return" then
     append_inst ctx ln Early_return
