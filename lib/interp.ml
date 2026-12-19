@@ -331,6 +331,10 @@ type pg_conn = {
   mutable pg_has_result : bool;
   mutable pg_err : (string * string * string * string) option;
   mutable pg_stmt_counter : int;
+  mutable pg_copy_in : bool;
+  mutable pg_copy_collect : bool;
+  mutable pg_copy_sync : bool;
+  mutable pg_copy_saw_error : bool;
 }
 
 type pg_stmt = {
@@ -27034,14 +27038,16 @@ and call_builtin it name args =
   (* Drain until ReadyForQuery. collect fills the result set.
      Returns 0, or 12 when an ErrorResponse was seen.
      Raises Pg_proto / Unix errors on surprises (caller poisons). *)
-  let pg_drain (c : pg_conn) collect =
-    let saw_error = ref false in
+  let pg_drain (c : pg_conn) collect sync =
+    let saw_error = ref c.pg_copy_saw_error in
     let arena = ref 0 in
     let rec loop () =
       let (kind, body) = pg_read_msg c in
       match kind with
       | 'Z' ->
           if String.length body = 1 then c.pg_txn <- body.[0];
+          c.pg_copy_in <- false;
+          c.pg_copy_saw_error <- false;
           if !saw_error then 12 else 0
       | 'T' ->
           if collect then begin
@@ -27127,8 +27133,15 @@ and call_builtin it name args =
           end;
           loop ()
       | 'G' ->
-          pg_send c.pg_fd (Some 'f') "unsupported\000";
-          loop ()
+          (* unit 108: COPY IN data plane.  Suspend the drain and
+             report 13 (copy-in pending); sa_pg_copy_in_data sends
+             CopyData frames, done/fail resume this drain with the
+             saved collect/saw_error state. *)
+          c.pg_copy_in <- true;
+          c.pg_copy_collect <- collect;
+          c.pg_copy_sync <- sync;
+          c.pg_copy_saw_error <- !saw_error;
+          13
       | 'H' | 'W' | 'd' | 'c' -> loop ()
       | 'n' | 't' | '1' | '2' | '3' | 's' | 'N' | 'A' | 'K' -> loop ()
       | 'S' ->
@@ -29099,6 +29112,7 @@ and call_builtin it name args =
                || String.contains database '\000'
                || port64 <= 0L || port64 > 65535L
             then VInt (-22L)
+            else if Hashtbl.length it.my_conns >= 4 then VInt (-12L)
             else begin
               let c =
                 { my_fd = Unix.stdin; my_dead = true; my_seq = 0;
@@ -29393,6 +29407,8 @@ and call_builtin it name args =
             else
               match my_slice 60000 (need 1) (need 2) with
               | Some sql when sql <> "" && not (String.contains sql '\000') ->
+                  if Hashtbl.length it.my_stmts >= 16 then VInt (-12L)
+                  else
                   (try
                      my_clear_error c;
                      c.my_seq <- 0;
@@ -29744,6 +29760,7 @@ and call_builtin it name args =
                  || to_int64 (need 9) < 0L
                  || to_int64 (need 9) > 4294967295L
               then VInt 1L
+              else if Hashtbl.length it.pg_conns >= 4 then VInt 5L
               else begin
                 let eff_port = if port = 0 then 5432 else port in
                 let timeout_ms =
@@ -29770,7 +29787,10 @@ and call_builtin it name args =
                        { pg_fd = fd; pg_dead = false; pg_txn = 'I';
                          pg_version = ""; pg_fields = []; pg_rows = [];
                          pg_tag = ""; pg_has_result = false;
-                         pg_err = None; pg_stmt_counter = 0 }
+                         pg_err = None; pg_stmt_counter = 0;
+                         pg_copy_in = false; pg_copy_collect = false;
+                         pg_copy_sync = false;
+                         pg_copy_saw_error = false }
                      in
                      let buf = Buffer.create 128 in
                      pg_put_u32 buf 196608;
@@ -29896,6 +29916,7 @@ and call_builtin it name args =
        | None -> VInt 2L
        | Some c ->
            if c.pg_dead then VInt 7L
+           else if c.pg_copy_in then VInt 13L
            else
              (match pg_slice 60000 (need 1) (need 2) with
               | None -> VInt 1L
@@ -29909,15 +29930,77 @@ and call_builtin it name args =
                     c.pg_has_result <- false;
                     try
                       pg_send c.pg_fd (Some 'Q') (sql ^ "\000");
-                      VInt (Int64.of_int (pg_drain c true))
+                      VInt (Int64.of_int (pg_drain c true false))
                     with
                     | Pg_proto ->
                         c.pg_dead <- true;
+                        c.pg_copy_in <- false;
                         VInt 7L
                     | Unix.Unix_error _ | End_of_file ->
                         c.pg_dead <- true;
+                        c.pg_copy_in <- false;
                         VInt 6L
                   end))
+  | "sa_pg_copy_in_data" ->
+      (match pg_conn_of 0 with
+       | None -> VInt 2L
+       | Some c ->
+           if not c.pg_copy_in then VInt 3L
+           else
+             (match pg_slice 1048576 (need 1) (need 2) with
+              | None -> VInt 1L
+              | Some data ->
+                  (try
+                     let rec send_chunks off =
+                       if off < String.length data then begin
+                         let n = min 60000 (String.length data - off) in
+                         pg_send c.pg_fd (Some 'd')
+                           (String.sub data off n);
+                         send_chunks (off + n)
+                       end
+                     in
+                     send_chunks 0;
+                     VInt 0L
+                   with Unix.Unix_error _ | End_of_file ->
+                     c.pg_dead <- true;
+                     c.pg_copy_in <- false;
+                     VInt 6L)))
+  | "sa_pg_copy_in_done" | "sa_pg_copy_in_fail" ->
+      (match pg_conn_of 0 with
+       | None -> VInt 2L
+       | Some c ->
+           if not c.pg_copy_in then VInt 3L
+           else
+             let msg =
+               if name = "sa_pg_copy_in_done" then Some ""
+               else
+                 match pg_slice 255 (need 1) (need 2) with
+                 | Some m when not (pg_has_nul m) -> Some m
+                 | _ -> None
+             in
+             (match msg with
+              | None -> VInt 1L
+              | Some m ->
+                  (try
+                     if name = "sa_pg_copy_in_done" then
+                       pg_send c.pg_fd (Some 'c') ""
+                     else
+                       pg_send c.pg_fd (Some 'f') (m ^ "\000");
+                     if c.pg_copy_sync then
+                       pg_send c.pg_fd (Some 'S') "";
+                     c.pg_copy_in <- false;
+                     VInt
+                       (Int64.of_int
+                          (pg_drain c c.pg_copy_collect c.pg_copy_sync))
+                   with
+                   | Pg_proto ->
+                       c.pg_dead <- true;
+                       c.pg_copy_in <- false;
+                       VInt 7L
+                   | Unix.Unix_error _ | End_of_file ->
+                       c.pg_dead <- true;
+                       c.pg_copy_in <- false;
+                       VInt 6L)))
   | "sa_pg_prepare" ->
       if to_int64 (need 3) = 0L then VInt 1L
       else begin
@@ -29926,11 +30009,13 @@ and call_builtin it name args =
         | None -> VInt 2L
         | Some c ->
             if c.pg_dead then VInt 7L
+            else if c.pg_copy_in then VInt 13L
             else
               (match pg_slice 60000 (need 1) (need 2) with
                | None -> VInt 1L
                | Some sql ->
                    if sql = "" || pg_has_nul sql then VInt 1L
+                   else if Hashtbl.length it.pg_stmts >= 16 then VInt 5L
                    else begin
                      let h =
                        match db_handle 0 with Some h -> h | None -> -1
@@ -30016,12 +30101,12 @@ and call_builtin it name args =
        | Some st ->
            Hashtbl.remove it.pg_stmts sid;
            (match Hashtbl.find_opt it.pg_conns st.pg_stmt_conn with
-            | Some c when not c.pg_dead ->
+            | Some c when not c.pg_dead && not c.pg_copy_in ->
                 (try
                    pg_send c.pg_fd (Some 'C')
                      ("S" ^ st.pg_stmt_name ^ "\000");
                    pg_send c.pg_fd (Some 'S') "";
-                   ignore (pg_drain c false)
+                   ignore (pg_drain c false true)
                  with _ -> c.pg_dead <- true)
             | _ -> ());
            VInt 0L)
@@ -30075,6 +30160,7 @@ and call_builtin it name args =
                 if Int64.of_int st.pg_stmt_conn <> to_int64 (need 0)
                 then VInt 1L
                 else if c.pg_dead then VInt 7L
+                else if c.pg_copy_in then VInt 13L
                 else begin
                   c.pg_err <- None;
                   c.pg_fields <- [];
@@ -30104,13 +30190,15 @@ and call_builtin it name args =
                     pg_put_u32 ebuf 0;
                     pg_send c.pg_fd (Some 'E') (Buffer.contents ebuf);
                     pg_send c.pg_fd (Some 'S') "";
-                    VInt (Int64.of_int (pg_drain c true))
+                    VInt (Int64.of_int (pg_drain c true true))
                   with
                   | Pg_proto ->
                       c.pg_dead <- true;
+                      c.pg_copy_in <- false;
                       VInt 7L
                   | Unix.Unix_error _ | End_of_file ->
                       c.pg_dead <- true;
+                      c.pg_copy_in <- false;
                       VInt 6L
                 end))
   | "sa_pg_result_rows" | "sa_pg_result_cols" ->

@@ -3123,6 +3123,42 @@ interp 成功仍分叉）；句柄数值本
 多结果只暴露首结果集不变。下
 一步：COPY IN 数据面、槽位界
 interp 对齐或 sci 引擎持久化。
+单元108 pg COPY IN 数据面+槽位界
+interp 对齐（interp+ASM 同语料
+双跑）：COPY IN 不再 CopyFail
+unsupported——exec/execute 遇
+CopyInResponse 挂起排空回 13
+（copy-in pending），新增扩展面
+extern（参照 .sai 无此三面，明记
+扩展）：sa_pg_copy_in_data（单次
+≤1MiB、60000B 分帧 CopyData，
+空数据 no-op）、sa_pg_copy_in_
+done / sa_pg_copy_in_fail（msg
+≤255B）续排空回 0/12/13（多语句
+后续再遇 COPY IN 再挂起），
+collect/saw_error 跨挂起保存
+（COPY 前已错 done 仍回 12）；
+extended execute 起的 COPY 在
+done/fail 后补 Sync（simple
+query 不补）；挂起期间 exec/
+prepare/execute 回 13 不发包，
+stmt_free 跳过 Close，data/done/
+fail 非挂起回 3、坏参回 1 且
+状态不变。槽位界 interp 向 ASM
+对齐（校验后、发包前查）：pg
+conn4/stmt16 满回 5、mysql
+conn4/stmt16 满回 -12、mysql
+result8 满回 -102（既有），out
+槽清零，释放后可再占。mock 改
+线程化以测多连接同存。语料：
+pg 180->247（COPY 数据/多语句/
+前错/fail/execute COPY+槽位），
+mysql 159->199（槽位）。偏离
+明记：三 copy extern 为扩展面、
+13/3 为新状态码；句柄数值双侧
+不同不变；多结果只暴露首结果
+集不变。下一步：sci 引擎持久化
+或 pg/mysql 真服务器差分。
 sys 文件内在函数与 sa_std_read.
 sa_std 声明 extern 已全覆盖；剩余工作为语料回归、边界加固与性能。
 
