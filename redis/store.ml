@@ -171,7 +171,7 @@ let memory_usage k samples =
         | [] -> acc | x :: r -> if i <= 0 then acc else take (i-1) (acc+x) r in
       take samples 0 sizes * n / samples in
   let base = 24 + sds_size (String.length k) + 16
-             + (if Hashtbl.mem expiry k then 24 else 0) in
+             + (ignore (expired k); if Hashtbl.mem expiry k then 24 else 0) in
   let value =
     match Hashtbl.find_opt tbl k with
     | Some v -> if canon_int v then 0 else sds_size (String.length v) + 2
@@ -233,7 +233,7 @@ let memory_dataset () =
       let u = memory_usage k 0 in
       total := !total + u;
       incr keys;
-      if Hashtbl.mem expiry k then incr expires;
+      ignore (expired k); if Hashtbl.mem expiry k then incr expires;
       if u > !biggest then (biggest := u; biggest_key := k)
     end) seen;
   (!total, !keys, !expires, !biggest_key, !biggest)
@@ -4123,7 +4123,7 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
  | "DECR"::_, _::k::_ -> let cur=match Hashtbl.find_opt tbl k with None->0L|Some v->(try Int64.of_string v with _->0L) in let nv=Int64.sub cur 1L in Hashtbl.replace tbl k (Int64.to_string nv); Resp.Int nv
  | "EXPIRE"::_, _::k::sec::rest -> (match float_of_string_opt sec with None->Resp.Error "ERR value is not an integer or out of range"|Some sec->let deadline=Unix.gettimeofday()+.sec in let cond=match List.map String.uppercase_ascii rest with []->Some (fun _->true)|["NX"]->Some (fun cur->cur=None)|["XX"]->Some (fun cur->cur<>None)|["GT"]->Some (fun cur->match cur with Some t->deadline>t|None->false)|["LT"]->Some (fun cur->match cur with Some t->deadline<t|None->true)|_->None in (match cond with None->Resp.Error "ERR syntax error"|Some f->if exists k && f (Hashtbl.find_opt expiry k) then (if sec<=0. then remove_all k else Hashtbl.replace expiry k deadline; Resp.Int 1L) else Resp.Int 0L))
  | "TTL"::_, _::k::_ -> (match Hashtbl.find_opt expiry k with Some t when exists k->Resp.Int (Int64.of_float (max 0. (t -. Unix.gettimeofday())))|_->Resp.Int (if exists k then -1L else -2L))
- | "PERSIST"::_, _::k::_ -> if Hashtbl.mem expiry k then (Hashtbl.remove expiry k; Resp.Int 1L) else Resp.Int 0L
+ | "PERSIST"::_, _::k::_ -> ignore (expired k); if Hashtbl.mem expiry k then (Hashtbl.remove expiry k; Resp.Int 1L) else Resp.Int 0L
  | (("PEXPIRE"|"EXPIREAT"|"PEXPIREAT") as cmd)::_, _::k::v::rest ->
    (match Int64.of_string_opt v with
     | None -> Resp.Error "ERR value is not an integer or out of range"
