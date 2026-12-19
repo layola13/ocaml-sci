@@ -1220,11 +1220,9 @@ let parse_call_args ctx args_text ~file ~lineno =
        pre-trimmed substrings (one copy per arg, not two). *)
     let raw_args =
       let n = String.length args_text in
-      let rec clean i =
-        i >= n
-        || (let c = args_text.[i] in c <> '"' && c <> '\\' && clean (i + 1))
-      in
-      if not (clean 0) then Util.split_top_level args_text ','
+      if String.index_opt args_text '"' <> None
+         || String.index_opt args_text '\\' <> None
+      then Util.split_top_level args_text ','
       else begin
         let is_ws = function
           | ' ' | '\012' | '\n' | '\r' | '\t' -> true
@@ -2441,6 +2439,35 @@ let rec classify_line_go ctx ln t =
 
 and find_assignment t =
   let n = String.length t in
+  (* unit 106e: fast path -- first '=' with no quote/backslash/
+     paren before it is exactly the candidate the full scan finds
+     (depth 0, outside quotes); validation identical.  Avoids
+     scanning the whole rhs of every assignment line. *)
+  let fast =
+    match String.index_opt t '=' with
+    | None -> Some None
+    | Some i ->
+        let rec clean j =
+          j >= i
+          || (let c = t.[j] in
+              c <> '"' && c <> '\\' && c <> '(' && c <> ')' && clean (j + 1))
+        in
+        if not (clean 0) then None
+        else begin
+          let lhs = Util.trim (String.sub t 0 i) in
+          let rhs = Util.trim (String.sub t (i + 1) (n - i - 1)) in
+          if lhs <> "" && rhs <> "" &&
+             (Util.is_ident lhs ||
+              (match Util.split_on_char ',' lhs with
+               | [ a; b ] -> Util.is_ident (Util.trim a) && Util.is_ident (Util.trim b)
+               | _ -> false))
+          then Some (Some (lhs, rhs))
+          else Some None
+        end
+  in
+  match fast with
+  | Some r -> r
+  | None ->
   let in_q = ref false and esc = ref false and depth = ref 0 in
   let rec go i =
     if i >= n then None
