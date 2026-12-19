@@ -424093,12 +424093,11 @@ L_BAD:
     return 1
 |}
 
-(* sigbatch: fork/dup2 deliberately not checked here -- interp
-   GT implements them for real (c/bear), emit_js answers -38
-   ENOSYS (bear-confirmed JS caliber); running them in-process
-   would fork the test runner and dup stdout onto stderr,
-   poisoning every later differential.  JS -38 coverage lives
-   in the ococ harness / whole-program smoke.  The trailing
+(* sigbatch: fork deliberately not checked here -- interp GT
+   implements it for real (c/bear), emit_js answers -38 ENOSYS
+   (bear-confirmed JS caliber); running it in-process would fork
+   the test runner.  dup2 is checked only on a bad fd (-EBADF,
+   no side effect; JS dup2 alias shape landed sunny-js 48f8a08).  The trailing
    signal_default batch undoes term_restore_install's handlers
    (SIGTERM handler would make a later fork+kill child exit
    143 instead of dying by signal).
@@ -424279,6 +424278,8 @@ L_ENTRY:
     !c
     r = call @sa_signal_default(15)
     c = call @chk(r, 0)
+    r = call @sa_dup2(9999, 200, 0)
+    c = call @chk(r, -9)
     cnt = add cnt, c
     !c
     r = call @sa_std_fs_remove(&SB_PATH, 23)
@@ -424290,7 +424291,7 @@ L_ENTRY:
     !fd
     !slot
     !st
-    done = eq cnt, 30
+    done = eq cnt, 31
     !cnt
     br done -> L_OK, L_BAD
 L_OK:
@@ -424298,6 +424299,341 @@ L_OK:
     return 0
 L_BAD:
     !done
+    return 1
+|}
+
+(* pipe/dup2/fcntl/lockf/waitpid differential: real pipe
+   fds both sides (interp syscalls, JS fifo-backed), dup2
+   alias, fcntl getfl/setfl/getfd/setfd/dupfd-cloexec,
+   epoll readiness on the pipe read end, lockf tlock/test/
+   ulock, waitpid ECHILD/EINVAL, setsid/setpgid negative,
+   fork -38 both sides, EOF and double-close EBADF. *)
+let pipebatch_src =
+  prog
+    {|@extern sa_pipe(&out: ptr, flags: i32) -> i32
+@extern sa_dup2(src: i32, dst: i32, flags: i32) -> i32
+@extern sa_fcntl(fd: i32, cmd: i32, arg: i64) -> i32
+@extern sa_unix_lockf(fd: i32, cmd: i32, len: i64) -> i32
+@extern sa_unix_waitpid(pid: i32, &out: ptr, options: i32) -> i32
+@extern sa_unix_setsid() -> i32
+@extern sa_unix_setpgid(pid: i32, pgid: i32) -> i32
+@extern sa_unix_fork() -> i32
+@extern sa_fd_read(fd: i32, &buf: ptr, cap: i64) -> i64
+@extern sa_fd_write(fd: i32, &buf: ptr, len: i64) -> i64
+@extern sa_fd_close(fd: i32) -> i64
+@extern sa_fstat(fd: i32, &out: ptr) -> i32
+@extern sa_last_errno() -> i64
+@extern sa_std_fs_open_options(&path: ptr, path_len: u64, flags: u32, create_mode: u32, custom_flags: u32, &out_handle: ptr) -> i64
+@extern sa_std_fs_remove(&path: ptr, path_len: u64) -> i64
+@extern sa_term_epoll_create(flags: u32, &out_handle: ptr) -> i64
+@extern sa_term_epoll_ctl(epoll: u64, op: u32, target: u64, events: u32, data: u64) -> i64
+@extern sa_term_epoll_wait(epoll: u64, &events: ptr, max_events: u64, timeout_ms: i32, &out_count: ptr) -> i64
+@extern sa_term_epoll_close(epoll: u64) -> i64
+@const PB_PATH = utf8:"/tmp/sa_js_pipebatch.txt"
+@const PB_DATA = utf8:"ping"
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_ENTRY:
+    cnt = 0
+    slot = alloc 8
+    buf = alloc 16
+    st = alloc 144
+    ev = alloc 16
+    store slot+0, 0 as i64
+    r = call @sa_pipe(&slot, 1)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pipe(&slot, 524288)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    pr = load slot+0 as i32
+    pw = load slot+4 as i32
+    pos = sgt pr, 2
+    c = call @chk(pos, 1)
+    cnt = add cnt, c
+    !c
+    !pos
+    pos = sgt pw, 2
+    c = call @chk(pos, 1)
+    cnt = add cnt, c
+    !c
+    !pos
+    ne = ne pr, pw
+    c = call @chk(ne, 1)
+    cnt = add cnt, c
+    !c
+    !ne
+    r = call @sa_fstat(pw, &st)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    mode = load st+24 as i32
+    kind = and mode, 61440
+    c = call @chk(kind, 4096)
+    cnt = add cnt, c
+    !c
+    !mode
+    !kind
+    n = call @sa_fd_write(pw, &PB_DATA, 4)
+    c = call @chk(n, 4)
+    cnt = add cnt, c
+    !c
+    n = call @sa_fd_read(pr, &buf, 16)
+    c = call @chk(n, 4)
+    cnt = add cnt, c
+    !c
+    b0 = load buf+0 as u8
+    c = call @chk(b0, 112)
+    cnt = add cnt, c
+    !c
+    !b0
+    fl = call @sa_fcntl(pw, 3, 0)
+    acc = and fl, 3
+    c = call @chk(acc, 1)
+    cnt = add cnt, c
+    !c
+    !fl
+    !acc
+    fl = call @sa_fcntl(pr, 3, 0)
+    acc = and fl, 3
+    c = call @chk(acc, 0)
+    cnt = add cnt, c
+    !c
+    !acc
+    r = call @sa_fcntl(pr, 1, 0)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fcntl(pr, 2, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fcntl(pr, 1, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 0 as i64
+    r = call @sa_term_epoll_create(524288, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    ep = load slot+0 as i64
+    tgt = add pr, 1000000
+    r = call @sa_term_epoll_ctl(ep, 1, tgt, 1, 7)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !tgt
+    n = call @sa_fd_write(pw, &PB_DATA, 1)
+    c = call @chk(n, 1)
+    cnt = add cnt, c
+    !c
+    store slot+0, 0 as i64
+    r = call @sa_term_epoll_wait(ep, &ev, 1, 1000, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    nready = load slot+0 as i64
+    c = call @chk(nready, 1)
+    cnt = add cnt, c
+    !c
+    !nready
+    data = load ev+8 as i64
+    c = call @chk(data, 7)
+    cnt = add cnt, c
+    !c
+    !data
+    r = call @sa_term_epoll_close(ep)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    n = call @sa_fd_read(pr, &buf, 16)
+    c = call @chk(n, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_dup2(pw, 200, 0)
+    c = call @chk(r, 200)
+    cnt = add cnt, c
+    !c
+    n = call @sa_fd_write(200, &PB_DATA, 1)
+    c = call @chk(n, 1)
+    cnt = add cnt, c
+    !c
+    n = call @sa_fd_read(pr, &buf, 16)
+    c = call @chk(n, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fd_close(200)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    n = call @sa_fd_write(pw, &PB_DATA, 1)
+    c = call @chk(n, 1)
+    cnt = add cnt, c
+    !c
+    n = call @sa_fd_read(pr, &buf, 16)
+    c = call @chk(n, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_dup2(9999, 201, 0)
+    c = call @chk(r, -9)
+    cnt = add cnt, c
+    !c
+    d = call @sa_fcntl(pr, 1030, 0)
+    pos = sgt d, 2
+    c = call @chk(pos, 1)
+    cnt = add cnt, c
+    !c
+    !pos
+    n = call @sa_fd_write(pw, &PB_DATA, 1)
+    c = call @chk(n, 1)
+    cnt = add cnt, c
+    !c
+    n = call @sa_fd_read(d, &buf, 16)
+    c = call @chk(n, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fd_close(d)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !d
+    flnb = or fl, 2048
+    r = call @sa_fcntl(pr, 4, flnb)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !flnb
+    n = call @sa_fd_read(pr, &buf, 16)
+    c = call @chk(n, -1)
+    cnt = add cnt, c
+    !c
+    e = call @sa_last_errno()
+    c = call @chk(e, 11)
+    cnt = add cnt, c
+    !c
+    !e
+    r = call @sa_fcntl(pr, 4, fl)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !fl
+    store slot+0, 0 as i64
+    r = call @sa_std_fs_open_options(&PB_PATH, 24, 14, 420, 0, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    fd = sub h, 1000000
+    pos = sgt fd, 2
+    c = call @chk(pos, 1)
+    cnt = add cnt, c
+    !c
+    !pos
+    r = call @sa_unix_lockf(fd, 2, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_unix_lockf(fd, 3, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_unix_lockf(fd, 0, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_unix_lockf(fd, 9, 0)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    store slot+0, 0 as i64
+    r = call @sa_unix_waitpid(999999, &slot, 0)
+    c = call @chk(r, -10)
+    cnt = add cnt, c
+    !c
+    r = call @sa_unix_waitpid(999999, &slot, 4)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    r = call @sa_unix_setsid()
+    neg = slt r, 0
+    c = call @chk(neg, 1)
+    cnt = add cnt, c
+    !c
+    !neg
+    r = call @sa_unix_setpgid(999999, 0)
+    neg = slt r, 0
+    c = call @chk(neg, 1)
+    cnt = add cnt, c
+    !c
+    !neg
+    r = call @sa_unix_fork()
+    c = call @chk(r, -38)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fd_close(pw)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    n = call @sa_fd_read(pr, &buf, 16)
+    c = call @chk(n, 0)
+    cnt = add cnt, c
+    !c
+    !n
+    r = call @sa_fd_close(pr)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fd_close(pr)
+    c = call @chk(r, -1)
+    cnt = add cnt, c
+    !c
+    e = call @sa_last_errno()
+    c = call @chk(e, 9)
+    cnt = add cnt, c
+    !c
+    !e
+    !r
+    !pr
+    !pw
+    !ep
+    r = call @sa_fd_close(fd)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !h
+    !fd
+    r = call @sa_std_fs_remove(&PB_PATH, 24)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !slot
+    !buf
+    !st
+    !ev
+    done = eq cnt, 56
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !done
+    call @sa_print_bytes(&ERR_MSG, 4)
     return 1
 |}
 
@@ -424407,6 +424743,34 @@ L_ENTRY:
     cnt = add cnt, c
     !c
     !r
+    store slot+0, 0 as i64
+    r = call @sa_std_fs_open_options(&FD_PATH, 21, 1, 420, 0, &slot)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    !r
+    e = call @sa_last_errno()
+    c = call @chk(e, 2)
+    cnt = add cnt, c
+    !c
+    !e
+    store slot+0, 0 as i64
+    r = call @sa_std_fs_open_options(&FD_PATH, 21, 2, 384, 524352, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    h3 = load slot+0 as i64
+    fd3 = sub h3, 1000000
+    r = call @sa_fd_close(fd3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !h3
+    !fd3
+    r = call @sa_std_fs_remove(&FD_PATH, 21)
+    !r
     !h
     !fd
     !h2
@@ -424414,7 +424778,7 @@ L_ENTRY:
     !slot
     !st
     !buf
-    done = eq cnt, 15
+    done = eq cnt, 19
     !cnt
     br done -> L_OK, L_BAD
 L_OK:
@@ -434488,6 +434852,7 @@ L_N:\n\
         ("wide1", wide1_src);
         ("fdstat", fdstat_src);
         ("sigbatch", sigbatch_src);
+        ("pipebatch", pipebatch_src);
         ("exit_code",
          prog "@main() -> i32:\nL_E:\n    return 7\n") ]
     in

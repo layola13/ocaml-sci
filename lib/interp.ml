@@ -20944,6 +20944,11 @@ let fs_open_flags flags create_mode custom =
   if trunc then fl := Unix.O_TRUNC :: !fl;
   if append then fl := Unix.O_APPEND :: !fl;
   if custom land 128 <> 0 then fl := Unix.O_EXCL :: !fl;
+  (* generated Unix layer encodes these as Linux values in custom *)
+  if custom land 64 <> 0 && not create then fl := Unix.O_CREAT :: !fl;
+  if custom land 512 <> 0 && not trunc then fl := Unix.O_TRUNC :: !fl;
+  if custom land 1024 <> 0 && not append then fl := Unix.O_APPEND :: !fl;
+  if custom land 2048 <> 0 then fl := Unix.O_NONBLOCK :: !fl;
   (!fl, create_mode)
 
 let fs_alloc_file it fd path =
@@ -37193,7 +37198,11 @@ and call_builtin it name args =
       (try
          let path = bytes_of_ptr it (need 0) plen in
          VInt (Int64.of_int (fs_do_open it path flags 0o666 0))
-       with Unix.Unix_error _ as e -> VInt (Int64.of_int (fs_err_code e))
+       with Unix.Unix_error (code, _, _) as e ->
+              (* generated OCaml channel layer reads the raw errno
+                 back via sa_last_errno after a nonzero status *)
+              it.last_errno <- errno_of_unix_error code;
+              VInt (Int64.of_int (fs_err_code e))
             | _ -> VInt 6L)
   | "sa_fs_file_create" ->
       let plen = Int64.to_int (to_int64 (need 1)) in
@@ -37202,7 +37211,11 @@ and call_builtin it name args =
          let fd = Unix.openfile path [Unix.O_WRONLY; Unix.O_CREAT; Unix.O_TRUNC] 0o666 in
          Unix.close fd;
          VInt 0L
-       with Unix.Unix_error _ as e -> VInt (Int64.of_int (fs_err_code e))
+       with Unix.Unix_error (code, _, _) as e ->
+              (* generated OCaml channel layer reads the raw errno
+                 back via sa_last_errno after a nonzero status *)
+              it.last_errno <- errno_of_unix_error code;
+              VInt (Int64.of_int (fs_err_code e))
             | _ -> VInt 6L)
   | "sa_fs_file_close" ->
       let h = to_int64 (need 0) in
@@ -37375,7 +37388,11 @@ and call_builtin it name args =
          let h = fs_alloc_file_rawfd it fd path in
          mem_store it (need 2) U64 (VInt (Int64.of_int h));
          VInt 0L
-       with Unix.Unix_error _ as e -> VInt (Int64.of_int (fs_err_code e))
+       with Unix.Unix_error (code, _, _) as e ->
+              (* generated OCaml channel layer reads the raw errno
+                 back via sa_last_errno after a nonzero status *)
+              it.last_errno <- errno_of_unix_error code;
+              VInt (Int64.of_int (fs_err_code e))
             | _ -> VInt 6L)
   | "sa_std_fs_open_write" ->
       let plen = Int64.to_int (to_int64 (need 1)) in
@@ -37389,7 +37406,11 @@ and call_builtin it name args =
          let h = fs_alloc_file_rawfd it fd path in
          mem_store it (need 3) U64 (VInt (Int64.of_int h));
          VInt 0L
-       with Unix.Unix_error _ as e -> VInt (Int64.of_int (fs_err_code e))
+       with Unix.Unix_error (code, _, _) as e ->
+              (* generated OCaml channel layer reads the raw errno
+                 back via sa_last_errno after a nonzero status *)
+              it.last_errno <- errno_of_unix_error code;
+              VInt (Int64.of_int (fs_err_code e))
             | _ -> VInt 6L)
   | "sa_std_fs_open_options" ->
       let plen = Int64.to_int (to_int64 (need 1)) in
@@ -37402,7 +37423,11 @@ and call_builtin it name args =
          let h = fs_do_open_rawfd it path flags cmode custom in
          mem_store it (need 5) U64 (VInt (Int64.of_int h));
          VInt 0L
-       with Unix.Unix_error _ as e -> VInt (Int64.of_int (fs_err_code e))
+       with Unix.Unix_error (code, _, _) as e ->
+              (* generated OCaml channel layer reads the raw errno
+                 back via sa_last_errno after a nonzero status *)
+              it.last_errno <- errno_of_unix_error code;
+              VInt (Int64.of_int (fs_err_code e))
             | _ -> VInt 6L)
   | "sa_std_fs_open_create_excl" ->
       let plen = Int64.to_int (to_int64 (need 1)) in
@@ -37412,7 +37437,11 @@ and call_builtin it name args =
          let h = fs_do_open_rawfd it path (1 lor 2 lor 4) 0o666 128 in
          mem_store it (need 2) U64 (VInt (Int64.of_int h));
          VInt 0L
-       with Unix.Unix_error _ as e -> VInt (Int64.of_int (fs_err_code e))
+       with Unix.Unix_error (code, _, _) as e ->
+              (* generated OCaml channel layer reads the raw errno
+                 back via sa_last_errno after a nonzero status *)
+              it.last_errno <- errno_of_unix_error code;
+              VInt (Int64.of_int (fs_err_code e))
             | _ -> VInt 6L)
   | "sa_std_fs_file_from_raw_fd" ->
       let fdnum = Int64.to_int (to_int64 (need 0)) in
@@ -37572,7 +37601,11 @@ and call_builtin it name args =
          let path = bytes_of_ptr it (need 0) plen in
          Unix.unlink path;
          VInt 0L
-       with Unix.Unix_error _ as e -> VInt (Int64.of_int (fs_err_code e))
+       with Unix.Unix_error (code, _, _) as e ->
+              (* generated OCaml channel layer reads the raw errno
+                 back via sa_last_errno after a nonzero status *)
+              it.last_errno <- errno_of_unix_error code;
+              VInt (Int64.of_int (fs_err_code e))
             | _ -> VInt 6L)
   | "sa_std_fs_exists" ->
       let plen = Int64.to_int (to_int64 (need 1)) in
@@ -37598,7 +37631,11 @@ and call_builtin it name args =
          let st = Unix.stat path in
          mem_store it (need 2) U64 (VInt (Int64.of_int st.Unix.st_size));
          VInt 0L
-       with Unix.Unix_error _ as e -> VInt (Int64.of_int (fs_err_code e))
+       with Unix.Unix_error (code, _, _) as e ->
+              (* generated OCaml channel layer reads the raw errno
+                 back via sa_last_errno after a nonzero status *)
+              it.last_errno <- errno_of_unix_error code;
+              VInt (Int64.of_int (fs_err_code e))
             | _ -> VInt 6L)
   | "sa_std_fs_read_file" | "sa_std_fs_read_to_string" | "sa_std_fs_read_file_base64" ->
       let plen = Int64.to_int (to_int64 (need 1)) in
@@ -37624,7 +37661,11 @@ and call_builtin it name args =
            mem_store it (need 3) U64 hv;
            VInt 0L
          end
-       with Unix.Unix_error _ as e -> VInt (Int64.of_int (fs_err_code e))
+       with Unix.Unix_error (code, _, _) as e ->
+              (* generated OCaml channel layer reads the raw errno
+                 back via sa_last_errno after a nonzero status *)
+              it.last_errno <- errno_of_unix_error code;
+              VInt (Int64.of_int (fs_err_code e))
             | _ -> VInt 6L)
   | "sa_std_fs_read_dir_json" ->
       let plen = Int64.to_int (to_int64 (need 1)) in
@@ -37661,7 +37702,11 @@ and call_builtin it name args =
          let hv = fmt_new it ("{\"entries\":[" ^ String.concat "," items ^ "]}") in
          mem_store it (need 3) U64 hv;
          VInt 0L
-       with Unix.Unix_error _ as e -> VInt (Int64.of_int (fs_err_code e))
+       with Unix.Unix_error (code, _, _) as e ->
+              (* generated OCaml channel layer reads the raw errno
+                 back via sa_last_errno after a nonzero status *)
+              it.last_errno <- errno_of_unix_error code;
+              VInt (Int64.of_int (fs_err_code e))
             | _ -> VInt 6L)
   | "sa_std_fs_read_dir_entries" ->
       let plen = Int64.to_int (to_int64 (need 1)) in
@@ -37692,7 +37737,11 @@ and call_builtin it name args =
          Hashtbl.replace it.fs_entries h entries;
          mem_store it (need 3) U64 (VInt (Int64.of_int h));
          VInt 0L
-       with Unix.Unix_error _ as e -> VInt (Int64.of_int (fs_err_code e))
+       with Unix.Unix_error (code, _, _) as e ->
+              (* generated OCaml channel layer reads the raw errno
+                 back via sa_last_errno after a nonzero status *)
+              it.last_errno <- errno_of_unix_error code;
+              VInt (Int64.of_int (fs_err_code e))
             | _ -> VInt 6L)
   | "sa_std_fs_dir_entries_get" ->
       let eh = Int64.to_int (to_int64 (need 0)) in
@@ -37716,7 +37765,11 @@ and call_builtin it name args =
          let hv = fmt_new it (fs_metadata_json_ext m) in
          mem_store it (need 2) U64 hv;
          VInt 0L
-       with Unix.Unix_error _ as e -> VInt (Int64.of_int (fs_err_code e))
+       with Unix.Unix_error (code, _, _) as e ->
+              (* generated OCaml channel layer reads the raw errno
+                 back via sa_last_errno after a nonzero status *)
+              it.last_errno <- errno_of_unix_error code;
+              VInt (Int64.of_int (fs_err_code e))
             | _ -> VInt 6L)
   | "sa_std_fs_metadata" ->
       let plen = Int64.to_int (to_int64 (need 1)) in
@@ -37729,7 +37782,11 @@ and call_builtin it name args =
          Hashtbl.replace it.fs_metas h (fs_meta_of_stat path st);
          mem_store it (need 2) U64 (VInt (Int64.of_int h));
          VInt 0L
-       with Unix.Unix_error _ as e -> VInt (Int64.of_int (fs_err_code e))
+       with Unix.Unix_error (code, _, _) as e ->
+              (* generated OCaml channel layer reads the raw errno
+                 back via sa_last_errno after a nonzero status *)
+              it.last_errno <- errno_of_unix_error code;
+              VInt (Int64.of_int (fs_err_code e))
             | _ -> VInt 6L)
   | "sa_std_fs_metadata_free" ->
       let h = Int64.to_int (to_int64 (need 0)) in
@@ -37771,7 +37828,11 @@ and call_builtin it name args =
          let hv = fmt_new it target in
          mem_store it (need 2) U64 hv;
          VInt 0L
-       with Unix.Unix_error _ as e -> VInt (Int64.of_int (fs_err_code e))
+       with Unix.Unix_error (code, _, _) as e ->
+              (* generated OCaml channel layer reads the raw errno
+                 back via sa_last_errno after a nonzero status *)
+              it.last_errno <- errno_of_unix_error code;
+              VInt (Int64.of_int (fs_err_code e))
             | _ -> VInt 6L)
   | "sa_fs_read_file" ->
       let plen = Int64.to_int (to_int64 (need 1)) in
@@ -37823,7 +37884,11 @@ and call_builtin it name args =
          (match fs_write_all_fd fd (Bytes.of_string data) with
           | Some _ -> Unix.close fd; VInt 0L
           | None -> Unix.close fd; VInt 6L)
-       with Unix.Unix_error _ as e -> VInt (Int64.of_int (fs_err_code e))
+       with Unix.Unix_error (code, _, _) as e ->
+              (* generated OCaml channel layer reads the raw errno
+                 back via sa_last_errno after a nonzero status *)
+              it.last_errno <- errno_of_unix_error code;
+              VInt (Int64.of_int (fs_err_code e))
             | _ -> VInt 6L)
   | "sa_fs_write_file_base64" ->
       let plen = Int64.to_int (to_int64 (need 1)) in
@@ -37835,7 +37900,11 @@ and call_builtin it name args =
          (match fs_write_all_fd fd (Bytes.of_string data) with
           | Some _ -> Unix.close fd; VInt 0L
           | None -> Unix.close fd; VInt 6L)
-       with Unix.Unix_error _ as e -> VInt (Int64.of_int (fs_err_code e))
+       with Unix.Unix_error (code, _, _) as e ->
+              (* generated OCaml channel layer reads the raw errno
+                 back via sa_last_errno after a nonzero status *)
+              it.last_errno <- errno_of_unix_error code;
+              VInt (Int64.of_int (fs_err_code e))
             | _ -> VInt 6L)
   | "sa_fs_read_file_view" ->
       let plen = Int64.to_int (to_int64 (need 1)) in
@@ -37853,7 +37922,11 @@ and call_builtin it name args =
            mem_store it (need 4) U64 (VInt (Int64.of_int (String.length content)));
            VInt 0L
          end
-       with Unix.Unix_error _ as e -> VInt (Int64.of_int (fs_err_code e))
+       with Unix.Unix_error (code, _, _) as e ->
+              (* generated OCaml channel layer reads the raw errno
+                 back via sa_last_errno after a nonzero status *)
+              it.last_errno <- errno_of_unix_error code;
+              VInt (Int64.of_int (fs_err_code e))
             | _ -> VInt 6L)
   | "sa_std_net_interface_addresses_json" ->
       if to_int64 (need 0) = 0L then VInt 1L
@@ -38172,7 +38245,11 @@ and call_builtin it name args =
          let path = bytes_of_ptr it (need 0) plen in
          Unix.unlink path;
          VInt 0L
-       with Unix.Unix_error _ as e -> VInt (Int64.of_int (fs_err_code e))
+       with Unix.Unix_error (code, _, _) as e ->
+              (* generated OCaml channel layer reads the raw errno
+                 back via sa_last_errno after a nonzero status *)
+              it.last_errno <- errno_of_unix_error code;
+              VInt (Int64.of_int (fs_err_code e))
             | _ -> VInt 6L)
   | "sa_fs_remove_path" ->
       let plen = Int64.to_int (to_int64 (need 1)) in
@@ -38195,7 +38272,11 @@ and call_builtin it name args =
          in
          rm_tree path;
          VInt 0L
-       with Unix.Unix_error _ as e -> VInt (Int64.of_int (fs_err_code e))
+       with Unix.Unix_error (code, _, _) as e ->
+              (* generated OCaml channel layer reads the raw errno
+                 back via sa_last_errno after a nonzero status *)
+              it.last_errno <- errno_of_unix_error code;
+              VInt (Int64.of_int (fs_err_code e))
             | _ -> VInt 6L)
   | "sa_fs_rename" ->
       let flen = Int64.to_int (to_int64 (need 1)) in
@@ -38205,7 +38286,11 @@ and call_builtin it name args =
          let top = bytes_of_ptr it (need 2) tlen in
          Unix.rename fromp top;
          VInt 0L
-       with Unix.Unix_error _ as e -> VInt (Int64.of_int (fs_err_code e))
+       with Unix.Unix_error (code, _, _) as e ->
+              (* generated OCaml channel layer reads the raw errno
+                 back via sa_last_errno after a nonzero status *)
+              it.last_errno <- errno_of_unix_error code;
+              VInt (Int64.of_int (fs_err_code e))
             | _ -> VInt 6L)
   | "sa_fs_make_dir" ->
       let plen = Int64.to_int (to_int64 (need 1)) in
@@ -38213,7 +38298,11 @@ and call_builtin it name args =
          let path = bytes_of_ptr it (need 0) plen in
          fs_mkdir_p path 0o777;
          VInt 0L
-       with Unix.Unix_error _ as e -> VInt (Int64.of_int (fs_err_code e))
+       with Unix.Unix_error (code, _, _) as e ->
+              (* generated OCaml channel layer reads the raw errno
+                 back via sa_last_errno after a nonzero status *)
+              it.last_errno <- errno_of_unix_error code;
+              VInt (Int64.of_int (fs_err_code e))
             | _ -> VInt 6L)
   | "sa_fs_create_dir" ->
       let plen = Int64.to_int (to_int64 (need 1)) in
@@ -38221,7 +38310,11 @@ and call_builtin it name args =
          let path = bytes_of_ptr it (need 0) plen in
          Unix.mkdir path 0o777;
          VInt 0L
-       with Unix.Unix_error _ as e -> VInt (Int64.of_int (fs_err_code e))
+       with Unix.Unix_error (code, _, _) as e ->
+              (* generated OCaml channel layer reads the raw errno
+                 back via sa_last_errno after a nonzero status *)
+              it.last_errno <- errno_of_unix_error code;
+              VInt (Int64.of_int (fs_err_code e))
             | _ -> VInt 6L)
   | "sa_fs_make_dir_mode" ->
       let plen = Int64.to_int (to_int64 (need 1)) in
@@ -38230,7 +38323,11 @@ and call_builtin it name args =
          let path = bytes_of_ptr it (need 0) plen in
          fs_mkdir_p path mode;
          VInt 0L
-       with Unix.Unix_error _ as e -> VInt (Int64.of_int (fs_err_code e))
+       with Unix.Unix_error (code, _, _) as e ->
+              (* generated OCaml channel layer reads the raw errno
+                 back via sa_last_errno after a nonzero status *)
+              it.last_errno <- errno_of_unix_error code;
+              VInt (Int64.of_int (fs_err_code e))
             | _ -> VInt 6L)
   | "sa_fs_create_dir_mode" ->
       let plen = Int64.to_int (to_int64 (need 1)) in
@@ -38239,7 +38336,11 @@ and call_builtin it name args =
          let path = bytes_of_ptr it (need 0) plen in
          Unix.mkdir path mode;
          VInt 0L
-       with Unix.Unix_error _ as e -> VInt (Int64.of_int (fs_err_code e))
+       with Unix.Unix_error (code, _, _) as e ->
+              (* generated OCaml channel layer reads the raw errno
+                 back via sa_last_errno after a nonzero status *)
+              it.last_errno <- errno_of_unix_error code;
+              VInt (Int64.of_int (fs_err_code e))
             | _ -> VInt 6L)
   | "sa_fs_mkdir_p" ->
       let plen = Int64.to_int (to_int64 (need 1)) in
@@ -38247,7 +38348,11 @@ and call_builtin it name args =
          let path = bytes_of_ptr it (need 0) plen in
          fs_mkdir_p path 0o777;
          VInt 0L
-       with Unix.Unix_error _ as e -> VInt (Int64.of_int (fs_err_code e))
+       with Unix.Unix_error (code, _, _) as e ->
+              (* generated OCaml channel layer reads the raw errno
+                 back via sa_last_errno after a nonzero status *)
+              it.last_errno <- errno_of_unix_error code;
+              VInt (Int64.of_int (fs_err_code e))
             | _ -> VInt 6L)
   | "sa_fs_remove_dir" ->
       let plen = Int64.to_int (to_int64 (need 1)) in
@@ -38255,7 +38360,11 @@ and call_builtin it name args =
          let path = bytes_of_ptr it (need 0) plen in
          Unix.rmdir path;
          VInt 0L
-       with Unix.Unix_error _ as e -> VInt (Int64.of_int (fs_err_code e))
+       with Unix.Unix_error (code, _, _) as e ->
+              (* generated OCaml channel layer reads the raw errno
+                 back via sa_last_errno after a nonzero status *)
+              it.last_errno <- errno_of_unix_error code;
+              VInt (Int64.of_int (fs_err_code e))
             | _ -> VInt 6L)
   | "sa_fs_remove_dir_all" ->
       let plen = Int64.to_int (to_int64 (need 1)) in
@@ -38278,7 +38387,11 @@ and call_builtin it name args =
          in
          rm_tree path;
          VInt 0L
-       with Unix.Unix_error _ as e -> VInt (Int64.of_int (fs_err_code e))
+       with Unix.Unix_error (code, _, _) as e ->
+              (* generated OCaml channel layer reads the raw errno
+                 back via sa_last_errno after a nonzero status *)
+              it.last_errno <- errno_of_unix_error code;
+              VInt (Int64.of_int (fs_err_code e))
             | _ -> VInt 6L)
   | "sa_fs_copy_file" ->
       let flen = Int64.to_int (to_int64 (need 1)) in
@@ -38293,7 +38406,11 @@ and call_builtin it name args =
          (match fs_write_all_fd ofd (Bytes.of_string data) with
           | Some _ -> Unix.close ofd; VInt 0L
           | None -> Unix.close ofd; VInt 6L)
-       with Unix.Unix_error _ as e -> VInt (Int64.of_int (fs_err_code e))
+       with Unix.Unix_error (code, _, _) as e ->
+              (* generated OCaml channel layer reads the raw errno
+                 back via sa_last_errno after a nonzero status *)
+              it.last_errno <- errno_of_unix_error code;
+              VInt (Int64.of_int (fs_err_code e))
             | _ -> VInt 6L)
   | "sa_fs_set_permissions" ->
       let plen = Int64.to_int (to_int64 (need 1)) in
@@ -38302,7 +38419,11 @@ and call_builtin it name args =
          let path = bytes_of_ptr it (need 0) plen in
          Unix.chmod path mode;
          VInt 0L
-       with Unix.Unix_error _ as e -> VInt (Int64.of_int (fs_err_code e))
+       with Unix.Unix_error (code, _, _) as e ->
+              (* generated OCaml channel layer reads the raw errno
+                 back via sa_last_errno after a nonzero status *)
+              it.last_errno <- errno_of_unix_error code;
+              VInt (Int64.of_int (fs_err_code e))
             | _ -> VInt 6L)
   | "sa_fs_set_times_ms" ->
       let plen = Int64.to_int (to_int64 (need 1)) in
@@ -38312,7 +38433,11 @@ and call_builtin it name args =
          let path = bytes_of_ptr it (need 0) plen in
          Unix.utimes path accessed modified;
          VInt 0L
-       with Unix.Unix_error _ as e -> VInt (Int64.of_int (fs_err_code e))
+       with Unix.Unix_error (code, _, _) as e ->
+              (* generated OCaml channel layer reads the raw errno
+                 back via sa_last_errno after a nonzero status *)
+              it.last_errno <- errno_of_unix_error code;
+              VInt (Int64.of_int (fs_err_code e))
             | _ -> VInt 6L)
   | "sa_fs_hard_link" ->
       let flen = Int64.to_int (to_int64 (need 1)) in
@@ -38322,7 +38447,11 @@ and call_builtin it name args =
          let top = bytes_of_ptr it (need 2) tlen in
          Unix.link fromp top;
          VInt 0L
-       with Unix.Unix_error _ as e -> VInt (Int64.of_int (fs_err_code e))
+       with Unix.Unix_error (code, _, _) as e ->
+              (* generated OCaml channel layer reads the raw errno
+                 back via sa_last_errno after a nonzero status *)
+              it.last_errno <- errno_of_unix_error code;
+              VInt (Int64.of_int (fs_err_code e))
             | _ -> VInt 6L)
   | "sa_fs_symlink" ->
       let tlen = Int64.to_int (to_int64 (need 1)) in
@@ -38332,7 +38461,11 @@ and call_builtin it name args =
          let linkp = bytes_of_ptr it (need 2) llen in
          Unix.symlink target linkp;
          VInt 0L
-       with Unix.Unix_error _ as e -> VInt (Int64.of_int (fs_err_code e))
+       with Unix.Unix_error (code, _, _) as e ->
+              (* generated OCaml channel layer reads the raw errno
+                 back via sa_last_errno after a nonzero status *)
+              it.last_errno <- errno_of_unix_error code;
+              VInt (Int64.of_int (fs_err_code e))
             | _ -> VInt 6L)
   | "sa_fs_chown" | "sa_fs_lchown" ->
       let plen = Int64.to_int (to_int64 (need 1)) in
@@ -38344,7 +38477,11 @@ and call_builtin it name args =
          let path = bytes_of_ptr it (need 0) plen in
          Unix.chown path (if has_uid then uid else -1) (if has_gid then gid else -1);
          VInt 0L
-       with Unix.Unix_error _ as e -> VInt (Int64.of_int (fs_err_code e))
+       with Unix.Unix_error (code, _, _) as e ->
+              (* generated OCaml channel layer reads the raw errno
+                 back via sa_last_errno after a nonzero status *)
+              it.last_errno <- errno_of_unix_error code;
+              VInt (Int64.of_int (fs_err_code e))
             | _ -> VInt 6L)
   | "sa_fs_fchown" ->
       let h = to_int64 (need 0) in
@@ -38366,7 +38503,11 @@ and call_builtin it name args =
          let path = bytes_of_ptr it (need 0) plen in
          Unix.chroot path;
          VInt 0L
-       with Unix.Unix_error _ as e -> VInt (Int64.of_int (fs_err_code e))
+       with Unix.Unix_error (code, _, _) as e ->
+              (* generated OCaml channel layer reads the raw errno
+                 back via sa_last_errno after a nonzero status *)
+              it.last_errno <- errno_of_unix_error code;
+              VInt (Int64.of_int (fs_err_code e))
             | _ -> VInt 6L)
   | "sa_fs_mkfifo" ->
       let plen = Int64.to_int (to_int64 (need 1)) in
@@ -38375,7 +38516,11 @@ and call_builtin it name args =
          let path = bytes_of_ptr it (need 0) plen in
          Unix.mkfifo path mode;
          VInt 0L
-       with Unix.Unix_error _ as e -> VInt (Int64.of_int (fs_err_code e))
+       with Unix.Unix_error (code, _, _) as e ->
+              (* generated OCaml channel layer reads the raw errno
+                 back via sa_last_errno after a nonzero status *)
+              it.last_errno <- errno_of_unix_error code;
+              VInt (Int64.of_int (fs_err_code e))
             | _ -> VInt 6L)
   | "sa_fs_watch_create" ->
       mem_store it (need 0) U64 (VInt 0L);
@@ -38742,7 +38887,11 @@ and call_builtin it name args =
            mem_store it (need 2) U64 (VInt (Int64.of_int h));
            VInt 0L
          end
-       with Unix.Unix_error _ as e -> VInt (Int64.of_int (fs_err_code e))
+       with Unix.Unix_error (code, _, _) as e ->
+              (* generated OCaml channel layer reads the raw errno
+                 back via sa_last_errno after a nonzero status *)
+              it.last_errno <- errno_of_unix_error code;
+              VInt (Int64.of_int (fs_err_code e))
             | _ -> VInt 6L)
   | "sa_std_process_run_cwd" | "sa_std_process_spawn_cwd" ->
       let alen = Int64.to_int (to_int64 (need 1)) in
@@ -38763,7 +38912,11 @@ and call_builtin it name args =
            mem_store it (need 4) U64 (VInt (Int64.of_int h));
            VInt 0L
          end
-       with Unix.Unix_error _ as e -> VInt (Int64.of_int (fs_err_code e))
+       with Unix.Unix_error (code, _, _) as e ->
+              (* generated OCaml channel layer reads the raw errno
+                 back via sa_last_errno after a nonzero status *)
+              it.last_errno <- errno_of_unix_error code;
+              VInt (Int64.of_int (fs_err_code e))
             | _ -> VInt 6L)
   | "sa_std_process_spawn_stream" | "sa_std_process_spawn_stream_cwd" ->
       let has_cwd = name = "sa_std_process_spawn_stream_cwd" in
@@ -38798,7 +38951,11 @@ and call_builtin it name args =
             | None -> ());
            VInt 0L
          end
-       with Unix.Unix_error _ as e -> VInt (Int64.of_int (fs_err_code e))
+       with Unix.Unix_error (code, _, _) as e ->
+              (* generated OCaml channel layer reads the raw errno
+                 back via sa_last_errno after a nonzero status *)
+              it.last_errno <- errno_of_unix_error code;
+              VInt (Int64.of_int (fs_err_code e))
             | _ -> VInt 6L)
   | "sa_std_process_spawn_bidi" | "sa_std_process_spawn_bidi_cwd" ->
       let has_cwd = name = "sa_std_process_spawn_bidi_cwd" in
@@ -38839,7 +38996,11 @@ and call_builtin it name args =
             | None -> ());
            VInt 0L
          end
-       with Unix.Unix_error _ as e -> VInt (Int64.of_int (fs_err_code e))
+       with Unix.Unix_error (code, _, _) as e ->
+              (* generated OCaml channel layer reads the raw errno
+                 back via sa_last_errno after a nonzero status *)
+              it.last_errno <- errno_of_unix_error code;
+              VInt (Int64.of_int (fs_err_code e))
             | _ -> VInt 6L)
   | "sa_std_process_child_id" ->
       let h = Int64.to_int (to_int64 (need 0)) in
@@ -39064,7 +39225,11 @@ and call_builtin it name args =
            Hashtbl.remove it.proc_procs h;
            VInt 0L
          end
-       with Unix.Unix_error _ as e -> VInt (Int64.of_int (fs_err_code e))
+       with Unix.Unix_error (code, _, _) as e ->
+              (* generated OCaml channel layer reads the raw errno
+                 back via sa_last_errno after a nonzero status *)
+              it.last_errno <- errno_of_unix_error code;
+              VInt (Int64.of_int (fs_err_code e))
             | _ -> VInt 6L)
   | "sa_std_process_exec_command_ext" ->
       let alen = Int64.to_int (to_int64 (need 1)) in
@@ -39089,7 +39254,11 @@ and call_builtin it name args =
            Hashtbl.remove it.proc_procs h;
            VInt (Int64.of_int (proc_exit_code_of_raw raw))
          end
-       with Unix.Unix_error _ as e -> VInt (Int64.of_int (fs_err_code e))
+       with Unix.Unix_error (code, _, _) as e ->
+              (* generated OCaml channel layer reads the raw errno
+                 back via sa_last_errno after a nonzero status *)
+              it.last_errno <- errno_of_unix_error code;
+              VInt (Int64.of_int (fs_err_code e))
             | _ -> VInt 6L)
   | "sa_std_process_close" ->
       let h = Int64.to_int (to_int64 (need 0)) in
@@ -39131,7 +39300,11 @@ and call_builtin it name args =
            mem_store it (need 11) U64 (VInt (Int64.of_int h));
            VInt 0L
          end
-       with Unix.Unix_error _ as e -> VInt (Int64.of_int (fs_err_code e))
+       with Unix.Unix_error (code, _, _) as e ->
+              (* generated OCaml channel layer reads the raw errno
+                 back via sa_last_errno after a nonzero status *)
+              it.last_errno <- errno_of_unix_error code;
+              VInt (Int64.of_int (fs_err_code e))
             | _ -> VInt 6L)
 
   | "sa_std_process_spawn_command_ext" ->
@@ -39156,7 +39329,11 @@ and call_builtin it name args =
            mem_store it (need 11) U64 (VInt (Int64.of_int h));
            VInt 0L
          end
-       with Unix.Unix_error _ as e -> VInt (Int64.of_int (fs_err_code e))
+       with Unix.Unix_error (code, _, _) as e ->
+              (* generated OCaml channel layer reads the raw errno
+                 back via sa_last_errno after a nonzero status *)
+              it.last_errno <- errno_of_unix_error code;
+              VInt (Int64.of_int (fs_err_code e))
             | _ -> VInt 6L)
 
   | "sa_std_process_spawn_stream_command_ext" ->
@@ -39192,7 +39369,11 @@ and call_builtin it name args =
             | None -> ());
            VInt 0L
          end
-       with Unix.Unix_error _ as e -> VInt (Int64.of_int (fs_err_code e))
+       with Unix.Unix_error (code, _, _) as e ->
+              (* generated OCaml channel layer reads the raw errno
+                 back via sa_last_errno after a nonzero status *)
+              it.last_errno <- errno_of_unix_error code;
+              VInt (Int64.of_int (fs_err_code e))
             | _ -> VInt 6L)
 
   | "sa_std_process_run_command_ext_pidfd" ->
@@ -39218,7 +39399,11 @@ and call_builtin it name args =
            mem_store it (need 12) U64 (VInt (Int64.of_int h));
            VInt 0L
          end
-       with Unix.Unix_error _ as e -> VInt (Int64.of_int (fs_err_code e))
+       with Unix.Unix_error (code, _, _) as e ->
+              (* generated OCaml channel layer reads the raw errno
+                 back via sa_last_errno after a nonzero status *)
+              it.last_errno <- errno_of_unix_error code;
+              VInt (Int64.of_int (fs_err_code e))
             | _ -> VInt 6L)
 
   | "sa_std_process_spawn_command_ext_pidfd" ->
@@ -39244,7 +39429,11 @@ and call_builtin it name args =
            mem_store it (need 12) U64 (VInt (Int64.of_int h));
            VInt 0L
          end
-       with Unix.Unix_error _ as e -> VInt (Int64.of_int (fs_err_code e))
+       with Unix.Unix_error (code, _, _) as e ->
+              (* generated OCaml channel layer reads the raw errno
+                 back via sa_last_errno after a nonzero status *)
+              it.last_errno <- errno_of_unix_error code;
+              VInt (Int64.of_int (fs_err_code e))
             | _ -> VInt 6L)
 
   | "sa_std_process_spawn_stream_command_ext_pidfd" ->
@@ -39281,7 +39470,11 @@ and call_builtin it name args =
             | None -> ());
            VInt 0L
          end
-       with Unix.Unix_error _ as e -> VInt (Int64.of_int (fs_err_code e))
+       with Unix.Unix_error (code, _, _) as e ->
+              (* generated OCaml channel layer reads the raw errno
+                 back via sa_last_errno after a nonzero status *)
+              it.last_errno <- errno_of_unix_error code;
+              VInt (Int64.of_int (fs_err_code e))
             | _ -> VInt 6L)
 
   | "sa_std_process_run_command_ext_uid_gid" ->
@@ -39308,7 +39501,11 @@ and call_builtin it name args =
            mem_store it (need 15) U64 (VInt (Int64.of_int h));
            VInt 0L
          end
-       with Unix.Unix_error _ as e -> VInt (Int64.of_int (fs_err_code e))
+       with Unix.Unix_error (code, _, _) as e ->
+              (* generated OCaml channel layer reads the raw errno
+                 back via sa_last_errno after a nonzero status *)
+              it.last_errno <- errno_of_unix_error code;
+              VInt (Int64.of_int (fs_err_code e))
             | _ -> VInt 6L)
 
   | "sa_std_process_spawn_command_ext_uid_gid" ->
@@ -39335,7 +39532,11 @@ and call_builtin it name args =
            mem_store it (need 15) U64 (VInt (Int64.of_int h));
            VInt 0L
          end
-       with Unix.Unix_error _ as e -> VInt (Int64.of_int (fs_err_code e))
+       with Unix.Unix_error (code, _, _) as e ->
+              (* generated OCaml channel layer reads the raw errno
+                 back via sa_last_errno after a nonzero status *)
+              it.last_errno <- errno_of_unix_error code;
+              VInt (Int64.of_int (fs_err_code e))
             | _ -> VInt 6L)
 
   | "sa_std_process_spawn_stream_command_ext_uid_gid" ->
@@ -39373,7 +39574,11 @@ and call_builtin it name args =
             | None -> ());
            VInt 0L
          end
-       with Unix.Unix_error _ as e -> VInt (Int64.of_int (fs_err_code e))
+       with Unix.Unix_error (code, _, _) as e ->
+              (* generated OCaml channel layer reads the raw errno
+                 back via sa_last_errno after a nonzero status *)
+              it.last_errno <- errno_of_unix_error code;
+              VInt (Int64.of_int (fs_err_code e))
             | _ -> VInt 6L)
 
   | "sa_std_process_run_command_ext_groups" ->
@@ -39399,7 +39604,11 @@ and call_builtin it name args =
            mem_store it (need 14) U64 (VInt (Int64.of_int h));
            VInt 0L
          end
-       with Unix.Unix_error _ as e -> VInt (Int64.of_int (fs_err_code e))
+       with Unix.Unix_error (code, _, _) as e ->
+              (* generated OCaml channel layer reads the raw errno
+                 back via sa_last_errno after a nonzero status *)
+              it.last_errno <- errno_of_unix_error code;
+              VInt (Int64.of_int (fs_err_code e))
             | _ -> VInt 6L)
 
   | "sa_std_process_spawn_command_ext_groups" ->
@@ -39425,7 +39634,11 @@ and call_builtin it name args =
            mem_store it (need 14) U64 (VInt (Int64.of_int h));
            VInt 0L
          end
-       with Unix.Unix_error _ as e -> VInt (Int64.of_int (fs_err_code e))
+       with Unix.Unix_error (code, _, _) as e ->
+              (* generated OCaml channel layer reads the raw errno
+                 back via sa_last_errno after a nonzero status *)
+              it.last_errno <- errno_of_unix_error code;
+              VInt (Int64.of_int (fs_err_code e))
             | _ -> VInt 6L)
 
   | "sa_std_process_spawn_stream_command_ext_groups" ->
@@ -39462,7 +39675,11 @@ and call_builtin it name args =
             | None -> ());
            VInt 0L
          end
-       with Unix.Unix_error _ as e -> VInt (Int64.of_int (fs_err_code e))
+       with Unix.Unix_error (code, _, _) as e ->
+              (* generated OCaml channel layer reads the raw errno
+                 back via sa_last_errno after a nonzero status *)
+              it.last_errno <- errno_of_unix_error code;
+              VInt (Int64.of_int (fs_err_code e))
             | _ -> VInt 6L)
 
   | "sa_std_process_run_command_ext_chroot" ->
@@ -39488,7 +39705,11 @@ and call_builtin it name args =
            mem_store it (need 14) U64 (VInt (Int64.of_int h));
            VInt 0L
          end
-       with Unix.Unix_error _ as e -> VInt (Int64.of_int (fs_err_code e))
+       with Unix.Unix_error (code, _, _) as e ->
+              (* generated OCaml channel layer reads the raw errno
+                 back via sa_last_errno after a nonzero status *)
+              it.last_errno <- errno_of_unix_error code;
+              VInt (Int64.of_int (fs_err_code e))
             | _ -> VInt 6L)
 
   | "sa_std_process_spawn_command_ext_chroot" ->
@@ -39514,7 +39735,11 @@ and call_builtin it name args =
            mem_store it (need 14) U64 (VInt (Int64.of_int h));
            VInt 0L
          end
-       with Unix.Unix_error _ as e -> VInt (Int64.of_int (fs_err_code e))
+       with Unix.Unix_error (code, _, _) as e ->
+              (* generated OCaml channel layer reads the raw errno
+                 back via sa_last_errno after a nonzero status *)
+              it.last_errno <- errno_of_unix_error code;
+              VInt (Int64.of_int (fs_err_code e))
             | _ -> VInt 6L)
 
   | "sa_std_process_spawn_stream_command_ext_chroot" ->
@@ -39551,7 +39776,11 @@ and call_builtin it name args =
             | None -> ());
            VInt 0L
          end
-       with Unix.Unix_error _ as e -> VInt (Int64.of_int (fs_err_code e))
+       with Unix.Unix_error (code, _, _) as e ->
+              (* generated OCaml channel layer reads the raw errno
+                 back via sa_last_errno after a nonzero status *)
+              it.last_errno <- errno_of_unix_error code;
+              VInt (Int64.of_int (fs_err_code e))
             | _ -> VInt 6L)
   | "sa_std_process_id" -> VInt (Int64.of_int (Unix.getpid ()))
   | "sa_std_process_parent_id" -> VInt (Int64.of_int (Unix.getppid ()))
@@ -39582,7 +39811,11 @@ and call_builtin it name args =
          Hashtbl.replace it.net_listeners h fd;
          mem_store it (need 2) U64 (VInt (Int64.of_int h));
          VInt 0L
-       with Unix.Unix_error _ as e -> VInt (Int64.of_int (fs_err_code e))
+       with Unix.Unix_error (code, _, _) as e ->
+              (* generated OCaml channel layer reads the raw errno
+                 back via sa_last_errno after a nonzero status *)
+              it.last_errno <- errno_of_unix_error code;
+              VInt (Int64.of_int (fs_err_code e))
             | _ -> VInt 6L)
   | "sa_std_net_unix_accept" ->
       let lh = Int64.to_int (to_int64 (need 0)) in
@@ -39630,7 +39863,11 @@ and call_builtin it name args =
          Hashtbl.replace it.net_streams h fd;
          mem_store it (need 2) U64 (VInt (Int64.of_int h));
          VInt 0L
-       with Unix.Unix_error _ as e -> VInt (Int64.of_int (fs_err_code e))
+       with Unix.Unix_error (code, _, _) as e ->
+              (* generated OCaml channel layer reads the raw errno
+                 back via sa_last_errno after a nonzero status *)
+              it.last_errno <- errno_of_unix_error code;
+              VInt (Int64.of_int (fs_err_code e))
             | _ -> VInt 6L)
   | "sa_std_net_unix_pair" ->
       mem_store it (need 0) U64 (VInt 0L);
@@ -39820,7 +40057,11 @@ and call_builtin it name args =
          Hashtbl.replace it.net_udps h fd;
          mem_store it (need 2) U64 (VInt (Int64.of_int h));
          VInt 0L
-       with Unix.Unix_error _ as e -> VInt (Int64.of_int (fs_err_code e))
+       with Unix.Unix_error (code, _, _) as e ->
+              (* generated OCaml channel layer reads the raw errno
+                 back via sa_last_errno after a nonzero status *)
+              it.last_errno <- errno_of_unix_error code;
+              VInt (Int64.of_int (fs_err_code e))
             | _ -> VInt 6L)
   | "sa_std_net_unix_datagram_bind_addr" ->
       let ah = to_int64 (need 0) in
@@ -40656,7 +40897,11 @@ and call_builtin it name args =
          mem_store it (need 3) U64 (VInt (Int64.of_int h));
          mem_store it (need 4) U32 (VInt (Int64.of_int bound));
          VInt 0L
-       with Unix.Unix_error _ as e -> VInt (Int64.of_int (fs_err_code e))
+       with Unix.Unix_error (code, _, _) as e ->
+              (* generated OCaml channel layer reads the raw errno
+                 back via sa_last_errno after a nonzero status *)
+              it.last_errno <- errno_of_unix_error code;
+              VInt (Int64.of_int (fs_err_code e))
             | _ -> VInt 6L)
   | "sa_std_net_tcp_accept" ->
       let lh = Int64.to_int (to_int64 (need 0)) in
@@ -40719,7 +40964,11 @@ and call_builtin it name args =
               Hashtbl.replace it.net_streams h fd;
               mem_store it (need 3) U64 (VInt (Int64.of_int h));
               VInt 0L)
-       with Unix.Unix_error _ as e -> VInt (Int64.of_int (fs_err_code e))
+       with Unix.Unix_error (code, _, _) as e ->
+              (* generated OCaml channel layer reads the raw errno
+                 back via sa_last_errno after a nonzero status *)
+              it.last_errno <- errno_of_unix_error code;
+              VInt (Int64.of_int (fs_err_code e))
             | _ -> VInt 6L)
   | "sa_std_net_tcp_connect_timeout" ->
       let hlen = Int64.to_int (to_int64 (need 1)) in
@@ -41216,7 +41465,11 @@ and call_builtin it name args =
          Hashtbl.replace it.net_udps h fd;
          mem_store it (need 3) U64 (VInt (Int64.of_int h));
          VInt 0L
-       with Unix.Unix_error _ as e -> VInt (Int64.of_int (fs_err_code e))
+       with Unix.Unix_error (code, _, _) as e ->
+              (* generated OCaml channel layer reads the raw errno
+                 back via sa_last_errno after a nonzero status *)
+              it.last_errno <- errno_of_unix_error code;
+              VInt (Int64.of_int (fs_err_code e))
             | _ -> VInt 6L)
   | "sa_std_net_udp_send_to" ->
       let sh = Int64.to_int (to_int64 (need 0)) in
@@ -42728,7 +42981,11 @@ and call_builtin it name args =
          incr it.fs_next;
          Hashtbl.replace it.net_udps h fd;
          VInt (Int64.of_int h)
-       with Unix.Unix_error _ as e -> VInt (Int64.of_int (fs_err_code e))
+       with Unix.Unix_error (code, _, _) as e ->
+              (* generated OCaml channel layer reads the raw errno
+                 back via sa_last_errno after a nonzero status *)
+              it.last_errno <- errno_of_unix_error code;
+              VInt (Int64.of_int (fs_err_code e))
             | _ -> VInt 6L)
   | "sa_net_udp_connect" ->
       let sh = Int64.to_int (to_int64 (need 0)) in

@@ -1653,6 +1653,16 @@ function __thr_yield() {
   return 0;
 }
 let __last_errno = 0;
+/* Raw-fd alias table for the pipe/dup2 family: generated
+   code passes bare fd numbers, so pipe ends and dup2
+   targets live here keyed by the number the program sees,
+   sharing one {real, refs} record per open file
+   description.  Closing an alias drops a reference; the
+   real fd closes at the last one, as in the kernel.  A
+   number the program dup2s onto shadows whatever node
+   holds there without touching node's own table. */
+const __rawfd = new Map();
+const __cloexec_fds = new Map();
 /* komodo ocaml-sa channels store the sa_std_fs_open_options out
    word as a bare fd and read/write/close through sa_fd_*; in
    emit_js that out word is a __fs_files handle, so resolve
@@ -1660,10 +1670,18 @@ let __last_errno = 0;
    raw fd: 0/1/2 and Unix.openfile descriptors). Entry pos is
    kept in sync so mixed handle/raw access stays coherent. */
 function __fd_resolve(fd) {
+  const raw = __rawfd.get(fd);
+  if (raw)
+    return { fd: raw.real, entry: raw.entry || null, key: fd,
+             rawfd: raw };
   if (typeof __fs_files === "undefined") return { fd: fd, entry: null };
   const e = __fs_files.get(fd + 1000000) || __fs_files.get(fd);
   return e ? { fd: e.fd, entry: e, key: e.fd + 1000000 }
            : { fd: fd, entry: null, key: fd };
+}
+function __stdio_fd(n) {
+  const raw = __rawfd.get(n);
+  return raw ? raw.real : n;
 }
 function __fd_write(fd, buf, len) {
   fd = __truncn(__num(fd)); buf = __truncn(__num(buf));
@@ -1702,6 +1720,25 @@ function __fd_close(fd) {
   fd = __truncn(__num(fd));
   const fs = __node_fs();
   if (!fs) { __last_errno = 38; return -1; }
+  const raw = __rawfd.get(fd);
+  if (raw) {
+    __rawfd.delete(fd);
+    __cloexec_fds.delete(fd);
+    if (--raw.refs <= 0) {
+      __lock_release(raw.real);
+      try { fs.closeSync(raw.real); }
+      catch (e) {
+        __last_errno = (e && e.errno) ? Math.abs(e.errno) : 5;
+        return -1;
+      }
+      if (typeof __fs_files !== "undefined") {
+        const fe = __fs_files.get(raw.real + 1000000);
+        if (fe && fe.fd === raw.real)
+          __fs_files.delete(raw.real + 1000000);
+      }
+    }
+    return 0;
+  }
   const r = __fd_resolve(fd);
   try {
     fs.closeSync(r.fd);
@@ -1765,12 +1802,21 @@ function __cpu_ns() {
    disposition; SIGKILL/SIGSTOP and out-of-range numbers answer
    -22 (EINVAL) as the kernel does.  Signals node cannot name
    (real-time range) watch successfully but never deliver --
-   disclosed, the pending bit simply never lands.  fork, pipe,
-   dup2, fcntl, lockf, waitpid, setsid, setpgid and the pty
-   master fd have no honest single-process JS shape (a python3
-   child cannot fork, dup or lock on node's behalf), so they
-   answer -38 (ENOSYS) and the generated wrapper raises
-   Unix_error instead of faking success. */
+   disclosed, the pending bit simply never lands.  pipe,
+   dup2, fcntl, lockf and waitpid have real shapes below
+   (fifo-backed pipe fds in node itself, a dup2 alias table
+   over real fds, fcntl/lockf through a python3 helper
+   inheriting the fd, waitpid delegated to the supervisor
+   holding the child).  fork has no honest shape in a
+   synchronous single JS process -- the child branch is a
+   continuation of the caller's stack, which neither a
+   supervisor nor a second node can resume -- so it answers
+   -38 (ENOSYS) and the generated wrapper raises Unix_error
+   instead of faking success; setsid/setpgid answer the
+   kernel error where that is determinable (EPERM for a
+   group/session leader, ESRCH/ECHILD for strangers) and
+   -38 where the act itself cannot be performed on node,
+   and the pty master fd stays -38. */
 const __sig_names = {
   1: "SIGHUP", 2: "SIGINT", 3: "SIGQUIT", 4: "SIGILL",
   5: "SIGTRAP", 6: "SIGABRT", 7: "SIGBUS", 8: "SIGFPE",
@@ -2027,7 +2073,8 @@ function __unix_execve(pathPtr, pathLen, argv, argvLen, envp, envpLen) {
     }
   } catch (e) { return -22; }
   const res = cp.spawnSync(file, args.slice(1),
-    { stdio: "inherit", env: env });
+    { stdio: [__stdio_fd(0), __stdio_fd(1), __stdio_fd(2)],
+      env: env });
   if (res.error) {
     if (res.error.code === "ENOENT") return -2;
     if (res.error.code === "EACCES") return -13;
@@ -2042,6 +2089,490 @@ function __unix_execve(pathPtr, pathLen, argv, argvLen, envp, envpLen) {
   }
   __exit(res.status === null ? 127 : res.status);
   return 0;
+}
+/* pipe/dup2/fcntl/lockf/waitpid family (bear sa_pipe over
+   pipe2, sa_dup2, sa_fcntl, sa_unix_lockf, sa_unix_waitpid;
+   shapes answer the value or the negated errno, and record
+   __last_errno alongside).  Node cannot create a pipe, dup
+   or lock, so: a pipe is a temporary fifo opened at both
+   ends in node itself and unlinked, giving real pipe fds
+   (fstat says fifo, wrong-direction access is EBADF, EOF
+   and EPIPE are the kernel's, select/epoll and
+   set_nonblock work on the numbers); dup2 is the __rawfd
+   alias table over real fds (the target number shadows
+   node's own table entry, stdio aliases are honored by
+   fd_read/write, io_write/read, execve and process spawn);
+   fcntl F_GETFL reads /proc fdinfo, F_SETFL runs in a
+   python3 helper inheriting the fd (file status flags are
+   shared through the open file description), F_DUPFD and
+   F_DUPFD_CLOEXEC dup through /proc/self/fd reopen (an
+   independent description, offset linked where an entry
+   exists), F_GETFD/F_SETFD answer from a registry (node
+   opens are close-on-exec underneath and the spawn routes
+   close by number, so the registry is the observable
+   truth); lockf is held by a dedicated python3 supervisor
+   inheriting the fd, since a lock taken in a short-lived
+   helper would die with it (closing any other descriptor
+   for the file does not release it here, where POSIX
+   would -- disclosed); waitpid delegates to the process
+   or pty supervisor holding the child, and a pid no
+   supervisor holds is -10 (ECHILD), the kernel's answer
+   for a child this process does not have.  Without
+   python3, pipe/fcntl-setfl/lockf answer -38. */
+function __fd_valid(fd) {
+  if (__rawfd.has(fd)) return true;
+  const fs = __node_fs();
+  if (!fs) return false;
+  try { fs.fstatSync(fd); return true; } catch (e) { return false; }
+}
+function __rawfd_register(fd, real, entry) {
+  const shared = { real: real, refs: 1, entry: entry || null };
+  __rawfd.set(fd, shared);
+  if (typeof __fs_files !== "undefined" && entry) {
+    const key = real + 1000000;
+    const old = __fs_files.get(key);
+    if (!old || old.fd === real) __fs_files.set(key, entry);
+  }
+  return shared;
+}
+let __pipe_seq = 0;
+function __pipe(out, flags) {
+  out = __truncn(__num(out)); flags = __truncn(__num(flags));
+  if (flags & ~(524288 | 2048)) { __last_errno = 22; return -22; }
+  const fs = __node_fs(), cp = __node_cp();
+  if (!fs || !cp || !cp.spawnSync) { __last_errno = 38; return -38; }
+  let tmpdir = "/tmp";
+  try {
+    const osm = typeof process !== "undefined"
+      && process.getBuiltinModule
+      ? process.getBuiltinModule("node:os")
+      : (typeof require !== "undefined" ? require("node:os") : null);
+    if (osm && osm.tmpdir) tmpdir = osm.tmpdir();
+  } catch (e) {}
+  const dirs = tmpdir === "/tmp" ? ["/tmp"] : [tmpdir, "/tmp"];
+  const c = fs.constants;
+  let lastErr = 5;
+  for (const dir of dirs) {
+    for (let attempt = 0; attempt < 8; attempt++) {
+      const path = dir + "/sa-pipe-"
+        + (typeof process !== "undefined" ? process.pid : 0)
+        + "-" + (++__pipe_seq) + "-"
+        + Math.floor(Math.random() * 0xffffffff).toString(16);
+      const mk = cp.spawnSync("python3",
+        ["-c",
+         "import os,sys\n"
+         + "try:\n os.mkfifo(sys.argv[1],0o600)\n"
+         + "except OSError as e:\n print(e.errno)\n",
+         path],
+        { encoding: "utf8", timeout: 60000 });
+      if (mk.error || mk.status !== 0) { lastErr = 38; continue; }
+      const mkErr = parseInt(mk.stdout, 10);
+      if (Number.isFinite(mkErr) && mkErr > 0) {
+        lastErr = mkErr;
+        if (mkErr === 17) continue;
+        break;
+      }
+      let r = -1, w = -1;
+      try {
+        r = fs.openSync(path, c.O_RDONLY | c.O_NONBLOCK);
+        w = fs.openSync(path, c.O_WRONLY | c.O_NONBLOCK);
+      } catch (e) {
+        lastErr = (e && e.errno) ? Math.abs(e.errno) : 5;
+        if (r >= 0) { try { fs.closeSync(r); } catch (e2) {} }
+        try { fs.unlinkSync(path); } catch (e2) {}
+        continue;
+      }
+      try { fs.unlinkSync(path); } catch (e) {}
+      if (!(flags & 2048)) {
+        const clr = cp.spawnSync("python3",
+          ["-c",
+           "import fcntl,os\n"
+           + "for fd in (3,4):\n"
+           + " fl=fcntl.fcntl(fd,fcntl.F_GETFL)\n"
+           + " fcntl.fcntl(fd,fcntl.F_SETFL,fl&~os.O_NONBLOCK)\n"],
+          { stdio: ["ignore", "ignore", "ignore", r, w],
+            timeout: 60000 });
+        if (clr.error || clr.status !== 0) {
+          try { fs.closeSync(r); } catch (e) {}
+          try { fs.closeSync(w); } catch (e) {}
+          __last_errno = 38;
+          return -38;
+        }
+      }
+      __rawfd_register(r, r,
+        { fd: r, path: "", pos: 0, append: false, raw: true });
+      __rawfd_register(w, w,
+        { fd: w, path: "", pos: 0, append: false, raw: true });
+      __cloexec_fds.set(r, (flags & 524288) !== 0);
+      __cloexec_fds.set(w, (flags & 524288) !== 0);
+      __dv.setInt32(out, r, true);
+      __dv.setInt32(out + 4, w, true);
+      return 0;
+    }
+  }
+  __last_errno = lastErr;
+  return -lastErr;
+}
+function __dup2(oldfd, newfd, flags) {
+  oldfd = __truncn(__num(oldfd)); newfd = __truncn(__num(newfd));
+  flags = __truncn(__num(flags));
+  if (flags & ~524288) { __last_errno = 22; return -22; }
+  if (newfd < 0 || newfd > 1048575) { __last_errno = 9; return -9; }
+  if (!__fd_valid(oldfd)) { __last_errno = 9; return -9; }
+  if (oldfd === newfd) {
+    if (flags & 524288) { __last_errno = 22; return -22; }
+    return newfd;
+  }
+  const fs = __node_fs();
+  const prev = __rawfd.get(newfd);
+  if (prev) {
+    __rawfd.delete(newfd);
+    if (--prev.refs <= 0) {
+      __lock_release(prev.real);
+      if (fs) { try { fs.closeSync(prev.real); } catch (e) {} }
+    }
+  } else if (typeof __fs_files !== "undefined") {
+    const fe = __fs_files.get(newfd + 1000000);
+    if (fe && fe.fd === newfd && __fd_resolve(oldfd).fd !== newfd) {
+      if (fs) { try { fs.closeSync(newfd); } catch (e) {} }
+      __fs_files.delete(newfd + 1000000);
+    }
+  }
+  let shared = __rawfd.get(oldfd);
+  if (!shared) {
+    const r = __fd_resolve(oldfd);
+    shared = { real: r.fd, refs: 1, entry: r.entry || null };
+    __rawfd.set(oldfd, shared);
+  }
+  shared.refs++;
+  __rawfd.set(newfd, shared);
+  __cloexec_fds.set(newfd, (flags & 524288) !== 0);
+  return newfd;
+}
+function __fcntl(fd, cmd, arg) {
+  fd = __truncn(__num(fd)); cmd = __truncn(__num(cmd));
+  arg = __truncn(__num(arg));
+  if (!__fd_valid(fd)) { __last_errno = 9; return -9; }
+  const real = __fd_resolve(fd).fd;
+  const fs = __node_fs(), cp = __node_cp();
+  if (cmd === 0 || cmd === 1030) {
+    if (arg < 0 || arg > 1048575) { __last_errno = 22; return -22; }
+    if (!fs) { __last_errno = 38; return -38; }
+    const held = [];
+    let dupfd = __dup_fd(real);
+    while (dupfd >= 0 && dupfd < arg && held.length < 4096) {
+      held.push(dupfd);
+      dupfd = __dup_fd(real);
+    }
+    for (const h of held) { try { fs.closeSync(h); } catch (e) {} }
+    if (dupfd < 0 || dupfd < arg) {
+      if (dupfd >= 0) { try { fs.closeSync(dupfd); } catch (e) {} }
+      __last_errno = 24;
+      return -24;
+    }
+    const src = __fd_resolve(fd).entry;
+    const entry = { fd: dupfd, path: "", pos: src ? src.pos : 0,
+                    append: src ? src.append : false, raw: true };
+    if (src) {
+      Object.defineProperty(entry, "pos", {
+        get: function () { return src.pos; },
+        set: function (v) { src.pos = v; },
+        enumerable: true, configurable: true });
+    }
+    __rawfd_register(dupfd, dupfd, entry);
+    __cloexec_fds.set(dupfd, cmd === 1030);
+    return dupfd;
+  }
+  if (cmd === 1) return __cloexec_fds.get(fd) ? 1 : 0;
+  if (cmd === 2) { __cloexec_fds.set(fd, (arg & 1) !== 0); return 0; }
+  if (cmd === 3) {
+    const info = __fdinfo(real);
+    if (!info) { __last_errno = 9; return -9; }
+    return info.flags;
+  }
+  if (cmd === 4) {
+    if (!cp || !cp.spawnSync) { __last_errno = 38; return -38; }
+    const res = cp.spawnSync("python3",
+      ["-c",
+       "import fcntl,sys\n"
+       + "try:\n fcntl.fcntl(3,fcntl.F_SETFL,int(sys.argv[1]))\n"
+       + "except OSError as e:\n print(e.errno)\n",
+       String(arg)],
+      { stdio: ["ignore", "pipe", "ignore", real],
+        encoding: "utf8", timeout: 60000 });
+    if (res.error || res.status !== 0) {
+      __last_errno = 38;
+      return -38;
+    }
+    const en = parseInt(res.stdout, 10);
+    if (Number.isFinite(en) && en > 0) {
+      __last_errno = en;
+      return -en;
+    }
+    return 0;
+  }
+  if (cmd < 0 || cmd > 1031) { __last_errno = 22; return -22; }
+  __last_errno = 38;
+  return -38;
+}
+const __lock_sessions = new Map();
+const __LOCK_HELPER = [
+  "import fcntl,os,sys",
+  "def send(s):",
+  "    data=(s+'\\n').encode()",
+  "    while data:",
+  "        data=data[os.write(4,data):]",
+  "buf=b''",
+  "while True:",
+  "    while not buf.endswith(b'\\n'):",
+  "        chunk=os.read(4,65536)",
+  "        if not chunk:",
+  "            sys.exit(0)",
+  "        buf+=chunk",
+  "    line=buf.decode().strip(); buf=b''",
+  "    parts=line.split(' ')",
+  "    try:",
+  "        if parts[0]=='lock':",
+  "            fcntl.lockf(3,int(parts[1]),int(parts[2]))",
+  "            send('ok')",
+  "        elif parts[0]=='unlock':",
+  "            fcntl.lockf(3,fcntl.LOCK_UN,0)",
+  "            send('ok')",
+  "        else:",
+  "            send('err 22')",
+  "    except OSError as e:",
+  "        send('err %d'%(e.errno or 5))",
+].join("\n");
+function __sess_cmd(sess, line) {
+  const fs = __node_fs();
+  if (!fs || !sess) return null;
+  try { fs.writeSync(sess.fd, line + "\n"); }
+  catch (e) { return null; }
+  for (;;) {
+    const idx = sess.buf.indexOf("\n");
+    if (idx >= 0) {
+      const resp = sess.buf.slice(0, idx);
+      sess.buf = sess.buf.slice(idx + 1);
+      return resp;
+    }
+    const chunk = Buffer.alloc(65536);
+    let n;
+    try { n = fs.readSync(sess.fd, chunk, 0, 65536, null); }
+    catch (e) {
+      if (e && e.code === "EAGAIN") {
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1);
+        continue;
+      }
+      return null;
+    }
+    if (n === 0) return null;
+    sess.buf += chunk.toString("utf8", 0, n);
+  }
+}
+function __lock_release(real) {
+  const sess = __lock_sessions.get(real);
+  if (!sess) return;
+  __lock_sessions.delete(real);
+  const fs = __node_fs();
+  if (fs) { try { fs.closeSync(sess.fd); } catch (e) {} }
+  try { sess.child.kill(); } catch (e) {}
+}
+function __lockf(fd, cmd, len) {
+  fd = __truncn(__num(fd)); cmd = __truncn(__num(cmd));
+  len = __truncn(__num(len));
+  if (cmd < 0 || cmd > 5) { __last_errno = 22; return -22; }
+  if (!__fd_valid(fd)) { __last_errno = 9; return -9; }
+  const real = __fd_resolve(fd).fd;
+  const cp = __node_cp();
+  if (!cp || !cp.spawn || !cp.spawnSync) {
+    __last_errno = 38;
+    return -38;
+  }
+  if (cmd === 3) {
+    const held = __lock_sessions.get(real);
+    if (held && held.held) return 0;
+    const res = cp.spawnSync("python3",
+      ["-c",
+       "import fcntl\n"
+       + "try:\n"
+       + " fcntl.lockf(3,fcntl.LOCK_EX|fcntl.LOCK_NB,0)\n"
+       + " fcntl.lockf(3,fcntl.LOCK_UN,0)\n"
+       + "except OSError as e:\n print(e.errno)\n"],
+      { stdio: ["ignore", "pipe", "ignore", real],
+        encoding: "utf8", timeout: 60000 });
+    if (res.error || res.status !== 0) {
+      __last_errno = 38;
+      return -38;
+    }
+    const en = parseInt(res.stdout, 10);
+    if (Number.isFinite(en) && en > 0) {
+      __last_errno = (en === 11 || en === 13) ? 13 : en;
+      return -__last_errno;
+    }
+    return 0;
+  }
+  if (cmd === 0) {
+    const sess = __lock_sessions.get(real);
+    if (!sess || !sess.held) return 0;
+    const resp = __sess_cmd(sess, "unlock");
+    sess.held = false;
+    if (resp === "ok") return 0;
+    __last_errno = 5;
+    return -5;
+  }
+  let sess = __lock_sessions.get(real);
+  if (!sess) {
+    let child;
+    try {
+      child = cp.spawn("python3", ["-c", __LOCK_HELPER],
+        { stdio: ["ignore", "ignore", "inherit", real, "pipe"] });
+    } catch (e) { __last_errno = 38; return -38; }
+    child.on("error", function () {});
+    const sock = child.stdio && child.stdio[4];
+    const sfd = sock && sock._handle && sock._handle.fd;
+    if (typeof sfd !== "number" || !__make_blocking(sfd)) {
+      try { child.kill(); } catch (e) {}
+      __last_errno = 38;
+      return -38;
+    }
+    if (child.unref) child.unref();
+    if (sock.unref) sock.unref();
+    sess = { child: child, fd: sfd, buf: "", held: false };
+    __lock_sessions.set(real, sess);
+  }
+  const op = cmd === 1 ? 2 : cmd === 2 ? 6 : cmd === 4 ? 1 : 5;
+  const resp = __sess_cmd(sess, "lock " + op + " " + len);
+  if (resp === "ok") { sess.held = true; return 0; }
+  const m = resp ? /^err ([0-9]+)$/.exec(resp) : null;
+  let en = m ? parseInt(m[1], 10) : 5;
+  if ((cmd === 2 || cmd === 5) && (en === 11 || en === 13)) en = 13;
+  __last_errno = en;
+  return -en;
+}
+function __wait_candidates(pid) {
+  const out = [];
+  const myPgid = pid === 0 ? __py_session("getpgid", 0) : -1;
+  const match = function (cpid, pgid) {
+    if (pid > 0) return cpid === pid;
+    if (pid === -1) return true;
+    if (pid === 0) return pgid > 0 && pgid === myPgid;
+    return pgid === -pid;
+  };
+  if (typeof __procs !== "undefined") {
+    for (const st of __procs.values()) {
+      if (st.pid > 0 && st.status < 0 && match(st.pid, st.pgid))
+        out.push({ kind: "proc", st: st, pid: st.pid });
+    }
+  }
+  if (typeof __ptys !== "undefined") {
+    for (const sess of __ptys.values()) {
+      if (sess.pid > 0 && !sess.reaped && match(sess.pid, -1))
+        out.push({ kind: "pty", sess: sess, pid: sess.pid });
+    }
+  }
+  return out;
+}
+function __wait_try(cand, opts) {
+  if (cand.kind === "proc") {
+    const resp = __proc_cmd(cand.st, "trywait " + opts);
+    if (!resp || resp === "err") return null;
+    const parts = resp.split(" ");
+    if (parts[1] !== "1") return { ready: false };
+    const raw = parseInt(parts[2], 10) || 0;
+    if ((raw & 0xff) !== 0x7f) cand.st.status = raw;
+    return { ready: true, raw: raw };
+  }
+  const resp = __pty_cmd(cand.sess, "trywait " + opts);
+  if (!resp || resp === "err") return null;
+  const parts = resp.split(" ");
+  if (parts[1] !== "1") return { ready: false };
+  const raw = parts.length > 3 ? parseInt(parts[3], 10) || 0
+    : (parseInt(parts[2], 10) || 0) << 8;
+  if ((raw & 0xff) !== 0x7f) cand.sess.reaped = true;
+  return { ready: true, raw: raw };
+}
+function __waitpid(pid, out, options) {
+  pid = __truncn(__num(pid)); out = __truncn(__num(out));
+  options = __truncn(__num(options));
+  if (options & ~11) { __last_errno = 22; return -22; }
+  const opts = options & 10;
+  const cands = __wait_candidates(pid);
+  if (cands.length === 0) { __last_errno = 10; return -10; }
+  for (const cand of cands) {
+    const r = __wait_try(cand, opts);
+    if (r && r.ready) {
+      __dv.setInt32(out, r.raw, true);
+      return cand.pid;
+    }
+  }
+  if (options & 1) return 0;
+  const cand = cands[0];
+  if (cand.kind === "proc") {
+    const resp = __proc_cmd(cand.st, "wait " + opts);
+    if (!resp || resp === "err") { __last_errno = 10; return -10; }
+    const raw = parseInt(resp.split(" ")[1], 10) || 0;
+    if ((raw & 0xff) !== 0x7f) cand.st.status = raw;
+    __dv.setInt32(out, raw, true);
+    return cand.pid;
+  }
+  for (;;) {
+    const r = __wait_try(cand, opts);
+    if (r && r.ready) {
+      __dv.setInt32(out, r.raw, true);
+      return cand.pid;
+    }
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2);
+  }
+}
+function __setsid() {
+  const pgid = __py_session("getpgid", 0);
+  if (typeof process !== "undefined" && pgid === process.pid) {
+    __last_errno = 1;
+    return -1;
+  }
+  __last_errno = 38;
+  return -38;
+}
+function __setpgid(pid, pgid) {
+  pid = __truncn(__num(pid)); pgid = __truncn(__num(pgid));
+  if (pid < 0 || pgid < 0) { __last_errno = 22; return -22; }
+  const self = typeof process !== "undefined" ? process.pid : -1;
+  if (pid === 0 || pid === self) {
+    const sid = __py_session("getsid", 0);
+    if (sid === self) { __last_errno = 1; return -1; }
+    __last_errno = 38;
+    return -38;
+  }
+  if (typeof __procs !== "undefined") {
+    for (const st of __procs.values()) {
+      if (st.pid === pid && st.sess) {
+        const resp = __proc_cmd(st, "setpgid " + pgid);
+        if (resp === "ok") { st.pgid = pgid === 0 ? pid : pgid; return 0; }
+        const m = resp ? /^err ([0-9]+)$/.exec(resp) : null;
+        __last_errno = m ? parseInt(m[1], 10) : 5;
+        return -__last_errno;
+      }
+    }
+  }
+  if (typeof __ptys !== "undefined") {
+    for (const sess of __ptys.values()) {
+      if (sess.pid === pid) {
+        const resp = __pty_cmd(sess, "setpgid " + pgid);
+        if (resp === "ok") return 0;
+        const m = resp ? /^err ([0-9]+)$/.exec(resp) : null;
+        __last_errno = m ? parseInt(m[1], 10) : 5;
+        return -__last_errno;
+      }
+    }
+  }
+  if (typeof process !== "undefined" && process.kill) {
+    try { process.kill(pid, 0); }
+    catch (e) {
+      if (e && e.code === "ESRCH") { __last_errno = 3; return -3; }
+    }
+  }
+  __last_errno = 10;
+  return -10;
 }
 function __sys_write_file(pathPtr, pathLen, dataPtr, dataLen) {
   const fs = __node_fs();
@@ -3193,7 +3724,13 @@ function __io_write(h, ptr, len, outPtr, all) {
   h = __truncn(h);
   const data = __bytes(ptr, len);
   if (h < 1 || h > 3) return 2;
-  __io_stream_write(h, data);
+  const alias = h >= 2 ? __rawfd.get(h - 1) : null;
+  if (alias) {
+    const fs = __node_fs();
+    if (!fs) return 6;
+    try { fs.writeSync(alias.real, Buffer.from(data)); }
+    catch (e) { return 6; }
+  } else __io_stream_write(h, data);
   if (!all && outPtr >= 0) __store(outPtr, "u64", __truncn(len));
   return 0;
 }
@@ -3202,7 +3739,8 @@ function __io_read_some(cap) {
   if (!fs) throw new Error("sa-js: sa_io_read needs node fs (stdin)");
   const buf = Buffer.alloc(cap);
   let n = 0;
-  try { n = fs.readSync(0, buf, 0, cap, null); } catch (e) { n = 0; }
+  try { n = fs.readSync(__stdio_fd(0), buf, 0, cap, null); }
+  catch (e) { n = 0; }
   return buf.subarray(0, n);
 }
 function __io_read(h, ptr, cap, outPtr) {
@@ -3298,6 +3836,12 @@ function __fs_need() {
   return fs;
 }
 function __fs_err(e) {
+  /* Generated OCaml channel layer reads the raw errno back via
+     sa_last_errno after a nonzero status (ocaml_raw_open), so
+     record it here alongside the mapped status code; without
+     this a failed open of a missing file read back errno 0/5
+     and surfaced as success or EIO instead of ENOENT. */
+  __last_errno = (e && e.errno) ? Math.abs(e.errno) : 5;
   switch (e && e.code) {
     case "ENOENT": return 3;
     case "EACCES": case "EPERM": return 4;
@@ -4105,6 +4649,19 @@ function __std_fs_open(ptr, len, flags, cmode, custom, out) {
   if (flags & 8) fl |= c.O_TRUNC;
   if (append) fl |= c.O_APPEND;
   if (custom & 128) fl |= c.O_EXCL;
+  /* The generated Unix layer encodes O_CREAT/O_TRUNC/O_APPEND/
+     O_NONBLOCK/O_DSYNC/O_SYNC as their Linux values in custom
+     (bear ASM ORs custom & ~3 straight into the open syscall
+     flags); honor them here or Unix.openfile O_CREAT silently
+     drops creation and a missing database file stays ENOENT.
+     O_NOCTTY (256) and O_CLOEXEC (524288) have no node shape
+     and are no-ops, as in the interpreter. */
+  if (custom & 64) fl |= c.O_CREAT;
+  if (custom & 512) fl |= c.O_TRUNC;
+  if (custom & 1024) fl |= c.O_APPEND;
+  if (custom & 2048) fl |= c.O_NONBLOCK;
+  if (custom & 4096) fl |= c.O_DSYNC;
+  if (custom & 1052672) fl |= c.O_SYNC;
   try {
     const path = __fs_path(ptr, len);
     if (custom & 131072) {
@@ -4121,7 +4678,7 @@ function __std_fs_open(ptr, len, flags, cmode, custom, out) {
     }
     const fd = fs.openSync(path, fl, __truncn(cmode) & 0o7777);
     const h = 1000000 + fd; /* bear ASM: handle = raw fd + 1000000 */
-    __fs_files.set(h, { fd: fd, path: path, pos: 0, append: append });
+    __fs_files.set(h, { fd: fd, path: path, pos: 0, append: append || (custom & 1024) !== 0 });
     __store(out, "u64", h);
     return 0;
   } catch (e) { return __fs_err(e); }
@@ -13184,6 +13741,15 @@ function __fd_dup_raw(fdnum, out) {
   fdnum = __truncn(__num(fdnum));
   __store(__truncn(__num(out)), "u64", 0);
   if (fdnum < 0) return 2;
+  const rawDup = __rawfd.get(fdnum);
+  if (rawDup) {
+    const dupfd = __dup_fd(rawDup.real);
+    if (dupfd < 0) return 6;
+    __rawfd_register(dupfd, dupfd,
+      { fd: dupfd, path: "", pos: 0, append: false, raw: true });
+    __store(__truncn(__num(out)), "u64", dupfd + 1000000);
+    return 0;
+  }
   if (__proc_synth.has(fdnum)) {
     const rec = __proc_synth.get(fdnum);
     const probe = { proc: rec.st, which: rec.which };
@@ -13323,6 +13889,11 @@ function __fd_close_raw(fdnum) {
   return 0;
 }
 function __fd_is_terminal(h, out) {
+  const raw = __rawfd.get(__truncn(h) - 1000000);
+  if (raw) {
+    __store(__truncn(out), "u64", __isatty(raw.real) ? 1 : 0);
+    return 0;
+  }
   const e = __fs_files.get(__truncn(h));
   if (!e) return 2;
   __store(__truncn(out), "u64", __isatty(e.fd) ? 1 : 0);
@@ -13376,9 +13947,11 @@ function __fd_dup(h, out) {
 }
 function __term_fd(h) {
   h = __truncn(h);
-  if (h === 1) return 0;
-  if (h === 2) return 1;
-  if (h === 3) return 2;
+  if (h === 1) return __stdio_fd(0);
+  if (h === 2) return __stdio_fd(1);
+  if (h === 3) return __stdio_fd(2);
+  const raw = __rawfd.get(h - 1000000);
+  if (raw) return raw.real;
   const e = __fs_files.get(h);
   return e ? e.fd : -1;
 }
@@ -14915,29 +15488,41 @@ const __PROC_HELPER = [
   "            else:",
   "                send('ok %d'%pid)",
   "        elif cmd=='wait':",
+  "            opts=int(parts[1]) if len(parts)>1 else 0",
   "            if status<0:",
   "                while True:",
   "                    try:",
-  "                        _wp,st=os.waitpid(pid,0)",
+  "                        _wp,st=os.waitpid(pid,opts)",
   "                        break",
   "                    except InterruptedError:",
   "                        continue",
   "                if os.WIFSIGNALED(st):",
   "                    st=st&~0x80",
-  "                status=st",
-  "            send('ok %d'%status)",
+  "                if not os.WIFSTOPPED(st):",
+  "                    status=st",
+  "                send('ok %d'%st)",
+  "            else:",
+  "                send('ok %d'%status)",
   "        elif cmd=='trywait':",
+  "            opts=int(parts[1]) if len(parts)>1 else 0",
   "            if status>=0:",
   "                send('ok 1 %d'%status)",
   "            else:",
-  "                wp,st=os.waitpid(pid,os.WNOHANG)",
+  "                wp,st=os.waitpid(pid,os.WNOHANG|opts)",
   "                if wp==0:",
   "                    send('ok 0 0')",
   "                else:",
   "                    if os.WIFSIGNALED(st):",
   "                        st=st&~0x80",
-  "                    status=st",
-  "                    send('ok 1 %d'%status)",
+  "                    if not os.WIFSTOPPED(st):",
+  "                        status=st",
+  "                    send('ok 1 %d'%st)",
+  "        elif cmd=='setpgid':",
+  "            try:",
+  "                os.setpgid(pid,int(parts[1]))",
+  "                send('ok')",
+  "            except OSError as e:",
+  "                send('err %d'%(e.errno or 5))",
   "        elif cmd=='read':",
   "            fd=out_r if parts[1]=='0' else err_r",
   "            if fd<0:",
@@ -15056,7 +15641,8 @@ function __proc_spawn_core(argvB, cwdB, hasCwd, mode, opts) {
   let child;
   try {
     child = cp.spawn("python3", ["-c", __PROC_HELPER],
-      { stdio: ["inherit", "inherit", "inherit", "pipe"] });
+      { stdio: [__stdio_fd(0), __stdio_fd(1), __stdio_fd(2),
+                "pipe"] });
   } catch (e) { return { rc: 6 }; }
   child.on("error", function () {});
   const sock = child.stdio && child.stdio[3];
@@ -15729,17 +16315,24 @@ const __PTY_HELPER = [
   "            os.kill(pid,int(parts[1]))",
   "            send('ok')",
   "        elif cmd=='trywait':",
-  "            wpid,status=os.waitpid(pid,os.WNOHANG)",
+  "            opts=int(parts[1]) if len(parts)>1 else 0",
+  "            wpid,status=os.waitpid(pid,os.WNOHANG|opts)",
   "            if wpid==0:",
-  "                send('ok 0 0')",
+  "                send('ok 0 0 0')",
   "            elif os.WIFEXITED(status):",
-  "                send('ok 1 %d'%os.WEXITSTATUS(status))",
+  "                send('ok 1 %d %d'%(os.WEXITSTATUS(status),status))",
   "            elif os.WIFSIGNALED(status):",
-  "                send('ok 1 %d'%(128+os.WTERMSIG(status)))",
+  "                send('ok 1 %d %d'%(128+os.WTERMSIG(status),status&~0x80))",
   "            elif os.WIFSTOPPED(status):",
-  "                send('ok 1 %d'%(0x7f|(os.WSTOPSIG(status)<<8)))",
+  "                send('ok 1 %d %d'%(0x7f|(os.WSTOPSIG(status)<<8),status))",
   "            else:",
-  "                send('ok 1 0')",
+  "                send('ok 1 0 %d'%status)",
+  "        elif cmd=='setpgid':",
+  "            try:",
+  "                os.setpgid(pid,int(parts[1]))",
+  "                send('ok')",
+  "            except OSError as e:",
+  "                send('err %d'%(e.errno or 5))",
   "        elif cmd=='close':",
   "            try:",
   "                os.close(master)",
@@ -22595,7 +23188,13 @@ function __set_nonblock_fd(fd, enabled) {
 }
 function __net_set_nonblocking(table, h, enabled) {
   const entry = table.get(__truncn(h));
-  if (entry === undefined) return 2;
+  if (entry === undefined) {
+    const raw = __rawfd.get(__truncn(h) - 1000000);
+    if (raw)
+      return __set_nonblock_fd(raw.real, __truncn(enabled) !== 0)
+        ? 0 : 6;
+    return 2;
+  }
   const en = __truncn(enabled) !== 0;
   if (typeof entry === "number") {
     const resp = __net_cmd("nonblock " + entry + " " + (en ? 1 : 0));
@@ -31371,11 +31970,31 @@ let call_js ctx dst func args =
            assign
              (Printf.sprintf "__unix_execve(%s, %s, %s, %s, %s, %s)"
                 (arg 0) (arg 1) (arg 2) (arg 3) (arg 4) (arg 5))
+       | "sa_pipe" ->
+           assign (Printf.sprintf "__pipe(%s, %s)" (arg 0) (arg 1))
+       | "sa_dup2" ->
+           assign
+             (Printf.sprintf "__dup2(%s, %s, %s)" (arg 0) (arg 1)
+                (arg 2))
+       | "sa_fcntl" ->
+           assign
+             (Printf.sprintf "__fcntl(%s, %s, %s)" (arg 0) (arg 1)
+                (arg 2))
+       | "sa_unix_lockf" ->
+           assign
+             (Printf.sprintf "__lockf(%s, %s, %s)" (arg 0) (arg 1)
+                (arg 2))
+       | "sa_unix_waitpid" ->
+           assign
+             (Printf.sprintf "__waitpid(%s, %s, %s)" (arg 0)
+                (arg 1) (arg 2))
+       | "sa_unix_setsid" -> assign "__setsid()"
+       | "sa_unix_setpgid" ->
+           assign
+             (Printf.sprintf "__setpgid(%s, %s)" (arg 0) (arg 1))
        (* No honest single-process JS shape; -38 (ENOSYS) lets
           the generated wrapper raise Unix_error. *)
-       | "sa_unix_fork" | "sa_unix_waitpid" | "sa_unix_setsid"
-       | "sa_unix_setpgid" | "sa_unix_lockf" | "sa_pipe"
-       | "sa_dup2" | "sa_fcntl" ->
+       | "sa_unix_fork" ->
            assign "-38"
        | "sa_fd_write" ->
            assign
