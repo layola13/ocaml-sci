@@ -872,59 +872,57 @@ let collect_macros ctx lines =
   else begin
   (* unit 108: walk the list directly (no Array.of_list) and
      test macro open/close without trimming every '[' line;
-     the trim is computed only for an actual [MACRO] opener *)
-  let out = ref [] in
-  let rest_lines = ref lines in
-  while !rest_lines <> [] do
-    let ln = List.hd !rest_lines in
-    if bracket_starts_word ln.text "[MACRO]" then begin
-      if prof_on then incr cnt_cm_macros;
-      (match parse_macro_opener ln.text with
-       | None ->
-           trap_at Trap.Forbidden_syntax ~file:ln.file ~lineno:ln.lineno
-             ~msg:"[MACRO] requires a name" ();
-       | Some (name, params) ->
-           let body = ref [] in
-           let closed = ref false in
-           rest_lines := List.tl !rest_lines;
-           while !rest_lines <> [] && not !closed do
-             let bl = List.hd !rest_lines in
-             (* unit 108: only '['-led body lines can close or
-                nest; skip both word tests otherwise *)
-             if first_non_ws bl.text <> '[' then begin
-               if prof_on then incr cnt_cm_body;
-               body := bl.text :: !body
-             end
-             else if trimmed_eq bl.text "[END_MACRO]" then closed := true
-             else if bracket_starts_word bl.text "[MACRO]" then
-               trap_at Trap.Forbidden_syntax ~file:bl.file ~lineno:bl.lineno
-                 ~msg:"nested [MACRO] definition" ()
-             else begin
-               if prof_on then incr cnt_cm_body;
-               body := bl.text :: !body
-             end;
-             rest_lines := List.tl !rest_lines
-           done;
-           if not !closed then
-             trap_at Trap.Forbidden_syntax ~file:ln.file ~lineno:ln.lineno
-               ~msg:"unterminated [MACRO] (missing [END_MACRO])" ();
-           let new_mac = { mparams = params; mbody = List.rev !body } in
-           (match Hashtbl.find_opt ctx.macros name with
-            | Some old_mac
-              when old_mac.mparams = new_mac.mparams &&
-                   old_mac.mbody = new_mac.mbody ->
-                if prof_on then incr cnt_cm_dup
-            | Some _ ->
-                trap_at Trap.Duplicate_def ~file:ln.file ~lineno:ln.lineno
-                  ~msg:(Printf.sprintf "duplicate macro '%s'" name) ()
-            | None -> Hashtbl.replace ctx.macros name new_mac))
-    end
-    else begin
-      out := ln :: !out;
-      rest_lines := List.tl !rest_lines
-    end
-  done;
-  List.rev !out
+     the trim is computed only for an actual [MACRO] opener.
+     unit 112: tail-recursive walk (was ref + hd/tl loops);
+     trap order/messages unchanged. *)
+  let rec collect_body ln acc = function
+    | [] ->
+        trap_at Trap.Forbidden_syntax ~file:ln.file ~lineno:ln.lineno
+          ~msg:"unterminated [MACRO] (missing [END_MACRO])" ()
+    | bl :: rest ->
+        (* unit 108: only '['-led body lines can close or
+           nest; skip both word tests otherwise *)
+        if first_non_ws bl.text <> '[' then begin
+          if prof_on then incr cnt_cm_body;
+          collect_body ln (bl.text :: acc) rest
+        end
+        else if trimmed_eq bl.text "[END_MACRO]" then
+          (List.rev acc, rest)
+        else if bracket_starts_word bl.text "[MACRO]" then
+          trap_at Trap.Forbidden_syntax ~file:bl.file ~lineno:bl.lineno
+            ~msg:"nested [MACRO] definition" ()
+        else begin
+          if prof_on then incr cnt_cm_body;
+          collect_body ln (bl.text :: acc) rest
+        end
+  in
+  let rec walk out = function
+    | [] -> List.rev out
+    | ln :: rest ->
+        if bracket_starts_word ln.text "[MACRO]" then begin
+          if prof_on then incr cnt_cm_macros;
+          match parse_macro_opener ln.text with
+          | None ->
+              trap_at Trap.Forbidden_syntax ~file:ln.file ~lineno:ln.lineno
+                ~msg:"[MACRO] requires a name" ()
+          | Some (name, params) ->
+              let (body, rest) = collect_body ln [] rest in
+              let new_mac = { mparams = params; mbody = body } in
+              (match Hashtbl.find_opt ctx.macros name with
+               | Some old_mac
+                 when old_mac.mparams = new_mac.mparams &&
+                      old_mac.mbody = new_mac.mbody ->
+                   if prof_on then incr cnt_cm_dup
+               | Some _ ->
+                   trap_at Trap.Duplicate_def ~file:ln.file
+                     ~lineno:ln.lineno
+                     ~msg:(Printf.sprintf "duplicate macro '%s'" name) ()
+               | None -> Hashtbl.replace ctx.macros name new_mac);
+              walk out rest
+        end
+        else walk (ln :: out) rest
+  in
+  walk [] lines
   end
 
 (* ---------------- #def dictionary ---------------- *)
@@ -1063,17 +1061,21 @@ let collect_defs ctx lines =
   if not (List.exists (fun ln -> first_non_ws ln.text = '#') lines) then
     lines
   else begin
-    let out = ref [] in
-    List.iter
-      (fun ln ->
-         if first_non_ws ln.text = '#' then begin
-           let t = Util.trim ln.text in
-           if starts_word t "#def" then register_def ctx ln t
-           else out := ln :: !out
-         end
-         else out := ln :: !out)
-      lines;
-    List.rev !out
+    (* unit 112: tail-recursive walk *)
+    let rec walk out = function
+      | [] -> List.rev out
+      | ln :: rest ->
+          if first_non_ws ln.text = '#' then begin
+            let t = Util.trim ln.text in
+            if starts_word t "#def" then begin
+              register_def ctx ln t;
+              walk out rest
+            end
+            else walk (ln :: out) rest
+          end
+          else walk (ln :: out) rest
+    in
+    walk [] lines
   end
 
 (* unit 95: lazy buffer -- most lines fold nothing and now return
