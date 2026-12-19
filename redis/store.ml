@@ -1556,6 +1556,7 @@ let exec args = (match args with _::k::_ -> ignore (expired k); purge_hexpiry k 
              Resp.Array (Some res)
            | _ -> Resp.Error "ERR syntax error")
         | _ -> Resp.Error "ERR syntax error"))
+ | "HTTL"::_, _::k::"FIELDS"::_::rest -> Resp.Array (Some (List.map (fun f -> match Hashtbl.find_opt hashes k with Some h when Hashtbl.mem h f -> Resp.Int (-1L) | _ -> Resp.Int (-2L)) rest))
  | cmd::_, _ -> Resp.Error ("ERR unknown command '"^String.lowercase_ascii cmd^"'")
  | [], _ -> Resp.Error "ERR empty command"
 type conn={mutable in_multi:bool;mutable queue:string list list;mutable watched:((string*string option) list)}
