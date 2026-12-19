@@ -4952,7 +4952,7 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
    else if exists k && not (Hashtbl.mem tbl k) then Resp.Error wrong
    else (match (try Some (int_of_string off) with _ -> None),
                (try Some (int_of_string value) with _ -> None) with
-     | Some off, Some bitval when off >= 0 && (bitval = 0 || bitval = 1) ->
+     | Some off, Some bitval when off >= 0 && off <= 4294967295 && (bitval = 0 || bitval = 1) ->
        let byte = off / 8 and bit = 7 - (off mod 8) in
        let old = match Hashtbl.find_opt tbl k with Some v -> v | None -> "" in
        let buf = Bytes.make (max (String.length old) (byte + 1)) '\000' in
