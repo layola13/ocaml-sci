@@ -2694,6 +2694,9 @@ let flatten_lines ~extra_paths root_lines =
     Printf.eprintf "[profile] collect_macros %.3fs lines=%d\n%!"
       (Unix.gettimeofday () -. t0) (List.length after_macros);
   let after_defs = collect_defs ctx after_macros in
+  if profile_enabled () then
+    Printf.eprintf "[profile] collect_defs %.3fs lines=%d\n%!"
+      (Unix.gettimeofday () -. t0) (List.length after_defs);
   let t1 = if profile_enabled () then Unix.gettimeofday () else 0.0 in
   emit_lines ctx ~depth:0 after_defs;
   if profile_enabled () then

@@ -293,6 +293,7 @@ let profile_mark name =
   end
 (* unit 93c: per-function phase accumulators (emit_function) *)
 let profile_acc = Array.make 8 0.0
+let profile_cnt = Array.make 4 0
 let profile_since idx t0 =
   if profile_on then profile_acc.(idx) <- profile_acc.(idx) +. (Sys.time () -. t0)
 
@@ -3228,6 +3229,7 @@ let rewrite_copies lay returns_owning (sig_ : func_sig) insts =
     | _ -> None
   in
   let rec pass insts =
+    profile_cnt.(0) <- profile_cnt.(0) + 1;
     let uses = use_counts insts in
     let uses_of r =
       match Hashtbl.find_opt uses r with Some k -> k | None -> 0
@@ -4513,7 +4515,10 @@ let peephole_once (n_params : int) (s : string) : string =
    next adjacency (identity deletion joining extend;eqz, a
    set-only local becoming drop after a pure get) *)
 let peephole_body (n_params : int) (s : string) : string =
+  profile_cnt.(1) <- profile_cnt.(1) + 1;
+  profile_cnt.(2) <- profile_cnt.(2) + String.length s;
   let rec go fuel s =
+    profile_cnt.(3) <- profile_cnt.(3) + 1;
     let s' = peephole_once n_params s in
     if fuel <= 0 || s' = s then s' else go (fuel - 1) s'
   in
@@ -5487,4 +5492,8 @@ let emit_wasm (m : module_) : string =
       (profile_acc.(2) *. 1000.0) (profile_acc.(3) *. 1000.0)
       (profile_acc.(4) *. 1000.0) (profile_acc.(5) *. 1000.0)
       (profile_acc.(6) *. 1000.0) (profile_acc.(7) *. 1000.0);
+    Printf.eprintf
+      "PROFILE counts rewrite_passes=%d peephole_bodies=%d \
+       peephole_bytes=%d peephole_once=%d\n%!"
+      profile_cnt.(0) profile_cnt.(1) profile_cnt.(2) profile_cnt.(3);
   Buffer.contents out
