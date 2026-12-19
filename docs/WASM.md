@@ -2500,3 +2500,21 @@ A/B 963_check -6.1%/反序基线慢 1.1%
 705,535B 哈希不变。普查 1942/1942，
 test_wasm 76/76，缺口 0。契约项仍等
 裁决。详见 RESULT-WASM-UNIT143.md。
+
+## unit144 自选热点
+
+定价：si classify 25.0（assign_call
+12.3 最大单项）、963 collect_file
+20.6（read_split 6.4、forbidden 6.8、
+macros 3.9、import_scan 2.6）。落地：
+parse_call_rhs 赋值路径免 trim
+（pretrimmed）、callee span 原地 ident
+校验、nested has_paren 免重扫；
+collect_file/collect_macros 融合缩进门
+（首个非 ws 字节 '@'/'[' 才进）。
+A/B si_check -1.5%/-1.0%、si_build
+-2.2%，963 方向不一致噪声披露。探针
+38 例逐字同。examples186 705,535B
+哈希不变。普查 1942/1942，
+test_wasm 76/76，缺口 0。契约项仍等
+裁决。详见 RESULT-WASM-UNIT144.md。
