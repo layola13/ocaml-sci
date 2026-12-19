@@ -1240,7 +1240,14 @@ let rec parse_value ctx tok ~file ~lineno =
   let tok = Util.trim tok in
   if tok = "" then
     trap_at Trap.Forbidden_syntax ~file ~lineno ~msg:"empty operand" ();
-  if tok.[0] = '"' then Text_lit (decode_string_literal ~file ~lineno tok)
+  (* unit 113: pure-ident fast path -- the common operand shape;
+     an ident cannot be a string/&/*/cast form, so this is exactly
+     what parse_value_atom would return, minus the cast-suffix
+     scan.  Non-idents fail is_ident at their first non-ident
+     char (digit/quote/sign starts fail immediately). *)
+  if Util.is_ident tok then
+    if Hashtbl.mem ctx.consts tok then Const_ref tok else Reg tok
+  else if tok.[0] = '"' then Text_lit (decode_string_literal ~file ~lineno tok)
   else if (tok.[0] = '&' || tok.[0] = '*')
           && Util.is_ident (Util.trim (String.sub tok 1 (String.length tok - 1))) then begin
     let nm = Util.trim (String.sub tok 1 (String.length tok - 1)) in
