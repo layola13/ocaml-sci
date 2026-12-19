@@ -1666,6 +1666,76 @@ let rec ca_scan s n i depth in_q esc start parts =
         (ca_part s start i :: parts)
     else ca_scan s n (i + 1) depth in_q false start parts
 
+(* unit 135: arg builder/split at top level (was build_one_span/
+   build_one/present/split/build closures allocated per call plus
+   trim_span/go per arg).  Semantics transcribed exactly from
+   units 124/125/130. *)
+let ca_trim_span s x b =
+  let ra = ca_skip_ws s x (b - 1) in
+  let rb = ca_skip_ws_rev s ra (b - 1) + 1 in
+  (ra, if rb < ra then ra else rb)
+
+let rec ca_ident_rest s rb i =
+  i >= rb || (Util.is_ident_char s.[i] && ca_ident_rest s rb (i + 1))
+
+let ca_build_one_span ctx s start stop ~file ~lineno =
+  let a = ca_skip_ws s start (stop - 1) in
+  let b = ca_skip_ws_rev s a (stop - 1) + 1 in
+  if b <= a then
+    { acap = By_value; aval = parse_value ctx "" ~file ~lineno }
+  else begin
+    let (acap, (ra, rb)) =
+      match s.[a] with
+      | '&' ->
+          if b - a >= 4 && s.[a + 1] = 'm' && s.[a + 2] = 'u'
+             && s.[a + 3] = 't'
+             && (a + 4 >= b || s.[a + 4] = ' ' || s.[a + 4] = '\t')
+          then (Borrow, ca_trim_span s (a + 4) b)
+          else (Borrow, ca_trim_span s (a + 1) b)
+      | '^' -> (Move, ca_trim_span s (a + 1) b)
+      | '*' -> (Raw, ca_trim_span s (a + 1) b)
+      | _ -> (By_value, (a, b))
+    in
+    let aval =
+      (* unit 128: ident rest is exactly parse_value's
+         ident branch for every cap (rest is pre-trimmed) *)
+      if rb > ra && Util.is_ident_start s.[ra]
+         && ca_ident_rest s rb (ra + 1)
+      then begin
+        let name = String.sub s ra (rb - ra) in
+        if const_mem ctx name then Const_ref name else Reg name
+      end
+      else
+        parse_value ctx (String.sub s ra (rb - ra)) ~file ~lineno
+    in
+    { acap; aval }
+  end
+
+let ca_present args_text a b c =
+  match String.index_from_opt args_text a c with
+  | Some i -> i < b
+  | None -> false
+
+let rec ca_split_build ctx args_text b start acc ~file ~lineno =
+  match String.index_from_opt args_text start ',' with
+  | Some i when i < b ->
+      ca_split_build ctx args_text b (i + 1)
+        (ca_build_one_span ctx args_text start i ~file ~lineno :: acc)
+        ~file ~lineno
+  | _ ->
+      List.rev
+        (ca_build_one_span ctx args_text start b ~file ~lineno :: acc)
+
+(* unit 121: single rev build (was Util.map = rev_map + rev) *)
+let rec ca_build_list ctx acc raws ~file ~lineno =
+  match raws with
+  | [] -> List.rev acc
+  | raw :: rest_args ->
+      ca_build_list ctx
+        (ca_build_one_span ctx raw 0 (String.length raw) ~file ~lineno
+         :: acc)
+        rest_args ~file ~lineno
+
 (* unit 124: span form -- call rhs passes [open+1, close) of the
    rhs string directly (was: args_text substring copy + trim);
    parts/build identical, presence scans bounded by [b] *)
@@ -1674,96 +1744,12 @@ let parse_call_args_span ?(no_quote = false) ?(no_paren = false) ctx
   let a = ca_skip_ws args_text a0 (b0 - 1) in
   let b = ca_skip_ws_rev args_text a (b0 - 1) + 1 in
   if b <= a then []
-  else
-    (* unit 125: one-arg builder shared by both split paths;
-       the memchr fast path builds during the split (was:
-       raw_args list + rev + second traversal).  Arg parse
-       order/traps identical either way. *)
-    (* unit 130: span builder -- was ca_part copy per arg plus a
-       second trim_span_sub copy for &/^/* rests.  Trim bounds,
-       cap dispatch and ident test on the span; the only copy is
-       the operand name (ident) or the rest handed to parse_value.
-       &mut boundary: [a,b) is trimmed, so starts_word's
-       all-ws-rest case collapses to a+4>=b. *)
-    let build_one_span s start stop =
-      let a = ca_skip_ws s start (stop - 1) in
-      let b = ca_skip_ws_rev s a (stop - 1) + 1 in
-      if b <= a then
-        { acap = By_value; aval = parse_value ctx "" ~file ~lineno }
-      else begin
-        let trim_span x =
-          let ra = ca_skip_ws s x (b - 1) in
-          let rb = ca_skip_ws_rev s ra (b - 1) + 1 in
-          (ra, if rb < ra then ra else rb)
-        in
-        let (acap, (ra, rb)) =
-          match s.[a] with
-          | '&' ->
-              if b - a >= 4 && s.[a + 1] = 'm' && s.[a + 2] = 'u'
-                 && s.[a + 3] = 't'
-                 && (a + 4 >= b || s.[a + 4] = ' ' || s.[a + 4] = '\t')
-              then (Borrow, trim_span (a + 4))
-              else (Borrow, trim_span (a + 1))
-          | '^' -> (Move, trim_span (a + 1))
-          | '*' -> (Raw, trim_span (a + 1))
-          | _ -> (By_value, (a, b))
-        in
-        let aval =
-          (* unit 128: ident rest is exactly parse_value's
-             ident branch for every cap (rest is pre-trimmed) *)
-          if rb > ra && Util.is_ident_start s.[ra]
-             && (let rec go i =
-                   i >= rb || (Util.is_ident_char s.[i] && go (i + 1))
-                 in
-                 go (ra + 1))
-          then begin
-            let name = String.sub s ra (rb - ra) in
-            if const_mem ctx name then Const_ref name else Reg name
-          end
-          else
-            parse_value ctx (String.sub s ra (rb - ra)) ~file ~lineno
-        in
-        { acap; aval }
-      end
-    in
-    let build_one raw =
-      build_one_span raw 0 (String.length raw)
-    in
-    (* unit 101: depth-0 comma split producing pre-trimmed
-       substrings (one copy per arg, not two).  unit 113: single
-       scan with split_top_level's quote/escape state folded in;
-       parts identical either way.  unit 122: no quote/paren ->
-       depth stays 0 and in_q stays false in ca_scan, so
-       splitting is plain comma memchr.  unit 125: [no_quote]
-       (caller matched the paren span quote-free) also makes a
-       stray [')'] impossible without ['('], so only the ['(']
-       presence scan remains. *)
-    let present c =
-      match String.index_from_opt args_text a c with
-      | Some i -> i < b
-      | None -> false
-    in
-    if (no_quote || not (present '"'))
-       && (no_paren || not (present '('))
-       && (no_quote || not (present ')'))
-    then begin
-      let rec split start acc =
-        match String.index_from_opt args_text start ',' with
-        | Some i when i < b ->
-            split (i + 1)
-              (build_one_span args_text start i :: acc)
-        | _ ->
-            List.rev (build_one_span args_text start b :: acc)
-      in
-      split a []
-    end
-    else
-      (* unit 121: single rev build (was Util.map = rev_map + rev) *)
-      let rec build acc = function
-        | [] -> List.rev acc
-        | raw :: rest_args -> build (build_one raw :: acc) rest_args
-      in
-      build [] (ca_scan args_text b a 0 false false a [])
+  else if (no_quote || not (ca_present args_text a b '"'))
+          && (no_paren || not (ca_present args_text a b '('))
+          && (no_quote || not (ca_present args_text a b ')'))
+  then ca_split_build ctx args_text b a [] ~file ~lineno
+  else ca_build_list ctx [] (ca_scan args_text b a 0 false false a [])
+         ~file ~lineno
 
 let parse_call_args ctx args_text ~file ~lineno =
   parse_call_args_span ctx args_text 0 (String.length args_text)
