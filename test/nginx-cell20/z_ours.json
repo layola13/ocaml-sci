@@ -1,0 +1,66 @@
+{
+ "head_412": {
+  "status": "HTTP/1.1 412 Precondition Failed",
+  "conn": "keep-alive",
+  "cl": 182,
+  "extra_body": 0,
+  "second": "HTTP/1.1 200 OK",
+  "closed": false
+ },
+ "head_404": {
+  "status": "HTTP/1.1 404 Not Found",
+  "conn": "keep-alive",
+  "cl": 162,
+  "extra_body": 0,
+  "second": "HTTP/1.1 200 OK",
+  "closed": false
+ },
+ "head_403": {
+  "status": "HTTP/1.1 403 Forbidden",
+  "conn": "keep-alive",
+  "cl": 162,
+  "extra_body": 0,
+  "second": "HTTP/1.1 200 OK",
+  "closed": false
+ },
+ "head_416": {
+  "status": "HTTP/1.1 416 Requested Range Not Satisfiable",
+  "conn": "keep-alive",
+  "cl": 206,
+  "extra_body": 0,
+  "second": "HTTP/1.1 200 OK",
+  "closed": false
+ },
+ "head_405": {
+  "status": "HTTP/1.1 200 OK",
+  "conn": "keep-alive",
+  "cl": 6,
+  "extra_body": 0,
+  "second": "HTTP/1.1 200 OK",
+  "closed": false
+ },
+ "get_412": {
+  "status": "HTTP/1.1 412 Precondition Failed",
+  "conn": "keep-alive",
+  "cl": 182,
+  "extra_body": 182,
+  "second": "HTTP/1.1 200 OK",
+  "closed": false
+ },
+ "head_304": {
+  "status": "HTTP/1.1 200 OK",
+  "conn": "keep-alive",
+  "cl": 6,
+  "extra_body": 0,
+  "second": "HTTP/1.1 200 OK",
+  "closed": false
+ },
+ "head_301": {
+  "status": "HTTP/1.1 301 Moved Permanently",
+  "conn": "keep-alive",
+  "cl": 178,
+  "extra_body": 0,
+  "second": "HTTP/1.1 200 OK",
+  "closed": false
+ }
+}

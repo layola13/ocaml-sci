@@ -1,0 +1,155 @@
+XV start 00:16:46 memavail_kb=1498404
+1b93ec2568aa1ae2dc6f1023d6ea1654  /home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell20/slanginx-Z
+md5sum: /home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell20/slanginx-Z.sa: No such file or directory
+probe_t rc=0
+probe_t2 rc=0
+probe_t3 rc=0
+probe_t4 rc=0
+probe_t5 rc=0
+KeyError: 'name'
+KeyError: 'name'
+KeyError: 'name'
+KeyError: 'name'
+KeyError: 'name'
+range rc=1
+                               ~~~~~~~~^^^
+IndexError: list index out of range
+cond rc=0
+cond2 rc=0
+sfix rc=0
+churn1 rc=0
+SAMPLES [{'i': 199, 'fds': 6, 'rss_kb': 21192}, {'i': 399, 'fds': 6, 'rss_kb': 21248}, {'i': 599, 'fds': 6, 'rss_kb': 21304}, {'i': 799, 'fds': 6, 'rss_kb': 21360}, {'i': 999, 'fds': 6, 'rss_kb': 21416}, {'i': 1199, 'fds': 6, 'rss_kb': 21472}, {'i': 1399, 'fds': 6, 'rss_kb': 21532}, {'i': 1599, 'fds': 6, 'rss_kb': 21588}, {'i': 1799, 'fds': 6, 'rss_kb': 21644}, {'i': 1999, 'fds': 6, 'rss_kb': 21700}, {'i': 2199, 'fds': 6, 'rss_kb': 21756}, {'i': 2399, 'fds': 6, 'rss_kb': 21812}, {'i': 2599, 'fds': 6, 'rss_kb': 21868}, {'i': 2799, 'fds': 6, 'rss_kb': 21924}, {'i': 2999, 'fds': 6, 'rss_kb': 21980}, {'i': 3199, 'fds': 6, 'rss_kb': 22036}, {'i': 3399, 'fds': 6, 'rss_kb': 22092}, {'i': 3599, 'fds': 6, 'rss_kb': 22148}, {'i': 3799, 'fds': 6, 'rss_kb': 22204}, {'i': 3999, 'fds': 6, 'rss_kb': 22260}]
+churn2 rc=0
+SAMPLES [{'i': 199, 'fds': 6, 'rss_kb': 22316}, {'i': 399, 'fds': 6, 'rss_kb': 22376}, {'i': 599, 'fds': 6, 'rss_kb': 22432}, {'i': 799, 'fds': 6, 'rss_kb': 22488}, {'i': 999, 'fds': 6, 'rss_kb': 22544}, {'i': 1199, 'fds': 6, 'rss_kb': 22600}, {'i': 1399, 'fds': 6, 'rss_kb': 22656}, {'i': 1599, 'fds': 6, 'rss_kb': 22712}, {'i': 1799, 'fds': 6, 'rss_kb': 22768}, {'i': 1999, 'fds': 6, 'rss_kb': 22824}, {'i': 2199, 'fds': 6, 'rss_kb': 22880}, {'i': 2399, 'fds': 6, 'rss_kb': 22936}, {'i': 2599, 'fds': 6, 'rss_kb': 22992}, {'i': 2799, 'fds': 6, 'rss_kb': 23048}, {'i': 2999, 'fds': 6, 'rss_kb': 23104}, {'i': 3199, 'fds': 6, 'rss_kb': 23160}, {'i': 3399, 'fds': 6, 'rss_kb': 23216}, {'i': 3599, 'fds': 6, 'rss_kb': 23276}, {'i': 3799, 'fds': 6, 'rss_kb': 23332}, {'i': 3999, 'fds': 6, 'rss_kb': 23388}]
+slowhead rc=0
+{
+ "slow": [
+  {
+   "idx": 1,
+   "outcome": "eof",
+   "secs": 0.98
+  },
+  {
+   "idx": 0,
+   "outcome": "eof",
+   "secs": 0.98
+  },
+  {
+   "idx": 3,
+   "outcome": "eof",
+   "secs": 0.98
+  },
+  {
+   "idx": 4,
+   "outcome": "eof",
+   "secs": 0.98
+  },
+  {
+   "idx": 2,
+   "outcome": "eof",
+   "secs": 1.06
+  },
+  {
+   "idx": 5,
+   "outcome": "eof",
+   "secs": 1.08
+  }
+ ],
+ "normal": [
+  {
+   "ms": 123,
+   "ok": true
+  },
+  {
+   "ms": 1,
+   "ok": true
+  },
+  {
+   "ms": 1,
+   "ok": true
+  },
+  {
+   "ms": 1,
+   "ok": true
+  },
+  {
+   "ms": 1,
+   "ok": true
+  },
+  {
+   "ms": 1,
+   "ok": true
+  },
+  {
+   "ms": 1,
+   "ok": true
+  },
+  {
+   "ms": 1,
+   "ok": true
+  },
+  {
+   "ms": 1,
+   "ok": true
+  },
+  {
+   "ms": 1,
+   "ok": true
+  },
+  {
+   "ms": 1,
+   "ok": true
+  },
+  {
+   "ms": 1,
+   "ok": true
+  },
+  {
+   "ms": 1,
+   "ok": true
+  },
+  {
+   "ms": 1,
+   "ok": true
+  },
+  {
+   "ms": 1,
+   "ok": true
+  },
+  {
+   "ms": 1,
+   "ok": true
+  },
+  {
+   "ms": 1,
+   "ok": true
+  },
+  {
+   "ms": 1,
+   "ok": true
+  },
+  {
+   "ms": 1,
+   "ok": true
+  },
+  {
+   "ms": 1,
+   "ok": true
+  }
+ ],
+ "summary": {
+  "normal_n": 20,
+  "normal_ok": 20,
+  "max_ms": 123,
+  "slow_outcomes": [
+   "eof",
+   "eof",
+   "eof",
+   "eof",
+   "eof",
+   "eof"
+  ]
+ }
+}acceptance rc=0
+49
+test_sci start 00:17:40
