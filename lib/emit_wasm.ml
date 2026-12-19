@@ -292,7 +292,7 @@ let profile_mark name =
     profile_last := now
   end
 (* unit 93c: per-function phase accumulators (emit_function) *)
-let profile_acc = Array.make 8 0.0
+let profile_acc = Array.make 20 0.0
 let profile_cnt = Array.make 4 0
 let profile_since idx t0 =
   if profile_on then profile_acc.(idx) <- profile_acc.(idx) +. (Sys.time () -. t0)
@@ -4143,6 +4143,7 @@ let peephole_once (n_params : int) (s : string) : string =
     in
     go i 0L 0
   in
+  let peep_t0 = Sys.time () in
   try
     (* parse locals declaration into per-local type bytes *)
     let (nruns, i) = read_uleb 0 in
@@ -4215,6 +4216,8 @@ let peephole_once (n_params : int) (s : string) : string =
       insts := (op, !operand, start, !i) :: !insts
     done;
     let insts = Array.of_list (List.rev !insts) in
+    profile_since 15 peep_t0;
+    let peep_t0 = Sys.time () in
     (* unit 31 dead-code elimination: instructions after an
        unconditional terminator (br/br_table/return/unreachable)
        up to the else/end closing the construct at the
@@ -4432,6 +4435,8 @@ let peephole_once (n_params : int) (s : string) : string =
               Some (is_i32 || bits = 32, v)
           | None -> None
     in
+    profile_since 16 peep_t0;
+    let peep_t0 = Sys.time () in
     let k = ref 0 in
     while !k < Array.length insts do
       let (op, operand, start, stop) = insts.(!k) in
@@ -4508,6 +4513,7 @@ let peephole_once (n_params : int) (s : string) : string =
           Buffer.add_substring out s start (stop - start);
           incr k
     done;
+    profile_since 17 peep_t0;
     Buffer.contents out
   with Exit | Invalid_argument _ -> s
 
@@ -4605,11 +4611,14 @@ let emit_function m lay type_index_of returns_owning alloc_helper
     release_helper fresh_helper (sig_ : func_sig) : Buffer.t =
   let prof_t0 = Sys.time () in
   let (start, stop) = func_range m sig_ in
-  let insts =
-    rewrite_copies lay returns_owning sig_
-      (expand_inline_calls m lay
-         (List.init (stop - start) (fun i -> m.insts.(start + i))))
+  let expanded =
+    expand_inline_calls m lay
+      (List.init (stop - start) (fun i -> m.insts.(start + i)))
   in
+  profile_since 8 prof_t0;
+  let prof_t0 = Sys.time () in
+  let insts = rewrite_copies lay returns_owning sig_ expanded in
+  profile_since 9 prof_t0;
   profile_since 0 prof_t0;
   let prof_t0 = Sys.time () in
   (* fallible result registers: dst of fallible call, propagated
@@ -4676,9 +4685,13 @@ let emit_function m lay type_index_of returns_owning alloc_helper
   flush ();
   let segments = Array.of_list (List.rev !segments) in
   let n_segments = Array.length segments in
+  profile_since 10 prof_t0;
+  let prof_t0 = Sys.time () in
   if Sys.getenv_opt "SA_WASM_AUDIT" <> None then
     audit_loops segment_of_label segments;
   let reg_prim = infer_reg_prims lay sig_ insts in
+  profile_since 11 prof_t0;
+  let prof_t0 = Sys.time () in
   let regs = collect_regs sig_ insts in
   (* unit 91c: shared __dvi_ locals for guard-branch leaf inline
      bodies (only in functions that call_indirect) *)
@@ -4716,10 +4729,14 @@ let emit_function m lay type_index_of returns_owning alloc_helper
   in
   let local_index = Hashtbl.create 64 in
   List.iteri (fun i r -> Hashtbl.add local_index r i) regs;
+  profile_since 12 prof_t0;
+  let prof_t0 = Sys.time () in
   let owning_regs = owning_regs_of lay returns_owning sig_ insts in
   let escaped_regs = escaped_regs_of insts in
   Hashtbl.iter (fun r _ -> Hashtbl.remove owning_regs r) escaped_regs;
   let fresh_regs = fresh_regs_of segments owning_regs in
+  profile_since 13 prof_t0;
+  let prof_t0 = Sys.time () in
   let defined_regs = Hashtbl.create 64 in
   List.iter (fun p -> Hashtbl.replace defined_regs p.pname true) sig_.params;
   List.iter
@@ -4834,6 +4851,7 @@ let emit_function m lay type_index_of returns_owning alloc_helper
          | _ -> false)
       insts
   in
+  profile_since 14 prof_t0;
   profile_since 2 prof_t0;
   let prof_t0 = Sys.time () in
   let uses = use_counts insts in
@@ -5484,16 +5502,28 @@ let emit_wasm (m : module_) : string =
          perf_audit.(20) perf_audit.(21) perf_audit.(22) perf_audit.(23)
          perf_audit.(24) perf_audit.(25) perf_audit.(26) perf_audit.(27));
   profile_mark "data";
-  if profile_on then
+  if profile_on then begin
     Printf.eprintf
       "PROFILE fn_phases expand=%.1f fallible=%.1f analyses=%.1f \
        uses=%.1f units=%.1f whole=%.1f emit=%.1f peephole=%.1f ms\n%!"
-      (profile_acc.(0) *. 1000.0) (profile_acc.(1) *. 1000.0)
-      (profile_acc.(2) *. 1000.0) (profile_acc.(3) *. 1000.0)
+      ((profile_acc.(8) +. profile_acc.(9)) *. 1000.0) (profile_acc.(1) *. 1000.0)
+      ((profile_acc.(10) +. profile_acc.(11) +. profile_acc.(12)
+        +. profile_acc.(13) +. profile_acc.(14)) *. 1000.0)
+      (profile_acc.(3) *. 1000.0)
       (profile_acc.(4) *. 1000.0) (profile_acc.(5) *. 1000.0)
       (profile_acc.(6) *. 1000.0) (profile_acc.(7) *. 1000.0);
     Printf.eprintf
+      "PROFILE sub expand_inline=%.1f rewrite_copies=%.1f seg=%.1f \
+       prims=%.1f collect=%.1f owning=%.1f defscan=%.1f \
+       peep_decode=%.1f peep_mid=%.1f peep_emit=%.1f ms\n%!"
+      (profile_acc.(8) *. 1000.0) (profile_acc.(9) *. 1000.0)
+      (profile_acc.(10) *. 1000.0) (profile_acc.(11) *. 1000.0)
+      (profile_acc.(12) *. 1000.0) (profile_acc.(13) *. 1000.0)
+      (profile_acc.(14) *. 1000.0) (profile_acc.(15) *. 1000.0)
+      (profile_acc.(16) *. 1000.0) (profile_acc.(17) *. 1000.0);
+    Printf.eprintf
       "PROFILE counts rewrite_passes=%d peephole_bodies=%d \
        peephole_bytes=%d peephole_once=%d\n%!"
-      profile_cnt.(0) profile_cnt.(1) profile_cnt.(2) profile_cnt.(3);
+      profile_cnt.(0) profile_cnt.(1) profile_cnt.(2) profile_cnt.(3)
+  end;
   Buffer.contents out
