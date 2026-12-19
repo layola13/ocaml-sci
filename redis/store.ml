@@ -1477,7 +1477,7 @@ let exec args = (match args with _::k::_ -> ignore (expired k) | _ -> ()); match
                Resp.Int (Int64.of_int (List.length values))
              | None -> Resp.Array (Some (List.map (fun v -> Resp.Bulk v) values))))))
  | "SORT"::_, _ -> Resp.Error "ERR wrong number of arguments for 'sort' command"
- | "HRANDFIELD"::_, _::k::_ -> (match Hashtbl.find_opt hashes k with Some h when Hashtbl.length h>0 -> let f=Hashtbl.fold (fun x _ _->x) h "" in Resp.Bulk (Some f) | _ -> Resp.Bulk None)
+ | "HRANDFIELD"::_, _::k::rest -> (match Hashtbl.find_opt hashes k with Some h -> let fields=Hashtbl.fold (fun x v a->(x,v)::a) h [] in (match rest with [] -> (match fields with (f,_)::_ -> Resp.Bulk (Some f) | [] -> Resp.Bulk None) | cnt::_ -> let n=match int_of_string_opt cnt with Some x->x|None->0 in let picked=List.filteri (fun i _->i<abs n) fields in if List.mem "WITHVALUES" rest then Resp.Array (Some (List.concat_map (fun (f,v)->[Resp.Bulk (Some f);Resp.Bulk (Some v)]) picked)) else Resp.Array (Some (List.map (fun (f,_)->Resp.Bulk (Some f)) picked))) | None -> if Hashtbl.mem tbl k then Resp.Error "WRONGTYPE Operation against a key holding the wrong kind of value" else (match rest with []->Resp.Bulk None|_->Resp.Array (Some [])))
  | cmd::_, _ -> Resp.Error ("ERR unknown command '"^String.lowercase_ascii cmd^"'")
  | [], _ -> Resp.Error "ERR empty command"
 type conn={mutable in_multi:bool;mutable queue:string list list;mutable watched:((string*string option) list)}
