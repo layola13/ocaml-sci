@@ -1528,17 +1528,69 @@ function __sigprocmask(how, set, oldPtr) {
   else if (how === 1) __sig_mask = __i64(__sig_mask & ~set);
   else if (how === 2) __sig_mask = set;
   else return -22;
+  /* SIGKILL (9) and SIGSTOP (19) cannot be blocked; the kernel
+     silently drops those bits from the resulting mask, and the
+     generated bootstrap's block-all (~0) relies on reading back
+     a mask without them (bear DM 68501/68509). */
+  __sig_mask = __i64(__sig_mask & ~((1n << 8n) | (1n << 18n)));
   return 0;
+}
+/* Thread identity/exit mirror bear's interp synchronous model:
+   main tid is the pid, created tids count up from pid+100000,
+   create swaps tls/errno/tid (and the virtual mask, which is
+   per-thread in the real model: the bootstrap blocks all in
+   main, the entry restores the saved mask, and main's mask
+   must stay blocked after join) and restores the caller's on
+   return; sa_thr_exit in a created thread ends it with the
+   given result word for join, in main it exits the process. */
+const __thr_main_tid =
+  (typeof process !== "undefined" && process.pid) ? process.pid : 1;
+let __thr_tid = __thr_main_tid;
+let __thr_next_tid = __thr_main_tid + 100000;
+class __ThrExit {
+  constructor(value) { this.value = value; }
+}
+function __thr_exit(value) {
+  value = __i64(value);
+  if (__thr_tid === __thr_main_tid) __exit(Number(value & 255n));
+  throw new __ThrExit(value);
 }
 let __thr_next = 1;
 const __thr_results = new Map();
 function __thr_create(entry, arg, stackBytes, outPtr) {
   const f = __fns[__truncn(__num(entry)) - 1];
-  if (!f) return -22;
-  const handle = __thr_next++;
-  const result = f(arg);
-  __thr_results.set(handle, result === undefined ? 0 : result);
+  stackBytes = __num(stackBytes);
   outPtr = __truncn(__num(outPtr));
+  if (!f || !(stackBytes >= 0 && stackBytes <= 1073741824)) {
+    if (outPtr) { try { __dv.setBigInt64(outPtr, 0n, true); } catch (e) {} }
+    return -22;
+  }
+  const savedTls = __thr_tls;
+  const savedErrno = __last_errno;
+  const savedTid = __thr_tid;
+  const savedMask = __sig_mask;
+  __thr_tid = ++__thr_next_tid;
+  __thr_tls = 0;
+  __last_errno = 0;
+  let result;
+  try {
+    result = f(arg);
+  } catch (e) {
+    if (e instanceof __ThrExit) result = e.value;
+    else {
+      __thr_tls = savedTls;
+      __last_errno = savedErrno;
+      __thr_tid = savedTid;
+      __sig_mask = savedMask;
+      throw e;
+    }
+  }
+  __thr_tls = savedTls;
+  __last_errno = savedErrno;
+  __thr_tid = savedTid;
+  __sig_mask = savedMask;
+  const handle = __thr_next++;
+  __thr_results.set(handle, result === undefined ? 0 : result);
   if (outPtr) __dv.setBigInt64(outPtr, BigInt(handle), true);
   return 0;
 }
@@ -1548,6 +1600,12 @@ function __thr_join(handle, outPtr) {
   outPtr = __truncn(__num(outPtr));
   if (outPtr)
     __dv.setBigInt64(outPtr, __i64(__thr_results.get(handle)), true);
+  __thr_results.delete(handle);
+  return 0;
+}
+function __thr_detach(handle) {
+  handle = __truncn(__num(handle));
+  if (!__thr_results.has(handle)) return -22;
   __thr_results.delete(handle);
   return 0;
 }
@@ -29580,6 +29638,16 @@ let call_js ctx dst func args =
        | "sa_thr_join" ->
            assign
              (Printf.sprintf "__thr_join(%s, %s)" (arg 0) (arg 1))
+       | "sa_thr_detach" ->
+           assign (Printf.sprintf "__thr_detach(%s)" (arg 0))
+       | "sa_thr_exit" ->
+           assign (Printf.sprintf "__thr_exit(%s)" (arg 0))
+       | "sa_thr_self_id" -> assign "__thr_tid"
+       | "sa_thr_yield" -> assign "0"
+       | "sa_thr_after_fork_child" ->
+           assign
+             "(__thr_tls = 0, __last_errno = 0, \
+              __thr_tid = __thr_main_tid, 0)"
        | "sa_sigprocmask" ->
            assign
              (Printf.sprintf "__sigprocmask(%s, %s, %s)" (arg 0)
