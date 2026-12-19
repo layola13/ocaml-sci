@@ -5254,7 +5254,50 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
    let entries=List.filteri (fun i _->i<cnt) entries in
    Resp.Array (Some (List.map (fun ((ms,seq),f)->Resp.Array (Some [Resp.Bulk (Some (Printf.sprintf "%Ld-%Ld" ms seq));Resp.Array (Some (List.map (fun x->Resp.Bulk (Some x)) f))])) entries))
  | "XREAD"::_, args -> xread args
- | "XTRIM"::_, _::k::rest -> (match Hashtbl.find_opt streams k,rest with Some r,["MAXLEN";n]|Some r,["MAXLEN";"=";n]|Some r,["MAXLEN";"~";n]->let keep=int_of_string n in let before=List.length !r in if before>keep then (let dropped=List.filteri (fun i _->i<before-keep) !r in r:=List.filteri (fun i _->i>=before-keep) !r; let meta=stream_meta_of k r in let (l,ea,md)= !meta in let md=List.fold_left (fun acc (id,_)->max acc id) md dropped in meta:=(l,ea,md));Resp.Int (Int64.of_int (before-List.length !r))|_->Resp.Int 0L)
+ | "XTRIM"::_, _::k::rest ->
+   let up = List.map String.uppercase_ascii rest in
+   let parse_minid v = match String.split_on_char '-' v with
+     | [ms] -> (match Int64.of_string_opt ms with Some ms when ms>=0L -> Some (ms,0L) | _ -> None)
+     | [ms;seq] -> (match Int64.of_string_opt ms, Int64.of_string_opt seq with Some ms,Some seq when ms>=0L && seq>=0L -> Some (ms,seq) | _ -> None)
+     | _ -> None in
+   let parsed = match up, rest with
+     | ("MAXLEN"::tl), (_::rtl) | ("MINID"::tl), (_::rtl) ->
+       let strategy = List.hd up in
+       let approx, tl, rtl = match tl, rtl with
+         | ("="::t), (_::r) -> (false,t,r) | ("~"::t), (_::r) -> (true,t,r) | _ -> (false,tl,rtl) in
+       (match tl, rtl with
+        | [_], [v] -> Some (strategy, approx, v, None)
+        | [_;"LIMIT";_], [v;_;n] when approx ->
+          (match int_of_string_opt n with Some lim when lim>=0 -> Some (strategy, approx, v, Some lim) | _ -> None)
+        | _ -> None)
+     | _ -> None in
+   (match parsed with
+    | None -> Resp.Error "ERR syntax error"
+    | Some (strategy, _approx, v, limit) ->
+      let threshold = if strategy="MAXLEN"
+        then (match int_of_string_opt v with Some n when n>=0 -> Some (`Len n) | _ -> None)
+        else (match parse_minid v with Some id -> Some (`Id id) | None -> None) in
+      (match threshold with
+       | None -> Resp.Error (if strategy="MAXLEN" then "ERR value is not an integer or out of range"
+                             else "ERR Invalid stream ID specified as stream command argument")
+       | Some thr ->
+         if exists k && not (Hashtbl.mem streams k) then Resp.Error wrong
+         else (match Hashtbl.find_opt streams k with
+          | None -> Resp.Int 0L
+          | Some r ->
+            let cap = match limit with Some lim -> lim | None -> max_int in
+            let deletable = match thr with
+              | `Len keep -> max 0 (List.length !r - keep)
+              | `Id minid -> List.length (List.filter (fun (id,_) -> id < minid) !r) in
+            let ndel = min cap deletable in
+            let dropped = List.filteri (fun i _ -> i < ndel) !r in
+            r := List.filteri (fun i _ -> i >= ndel) !r;
+            let meta = stream_meta_of k r in
+            let (l,ea,md) = !meta in
+            let md = List.fold_left (fun acc (id,_) -> max acc id) md dropped in
+            meta := (l,ea,md);
+            Resp.Int (Int64.of_int ndel))))
+ | "XTRIM"::_, _ -> Resp.Error "ERR wrong number of arguments for 'xtrim' command"
  | "XDEL"::_, _::k::ids -> (match Hashtbl.find_opt streams k with None->Resp.Int 0L|Some r->let before=List.length !r in let dropped=List.filter (fun (id,_)->List.mem (fmt_stream_id id) ids) !r in r:=List.filter (fun (id,_)->not (List.mem (fmt_stream_id id) ids)) !r; let meta=stream_meta_of k r in let (l,ea,md)= !meta in let md=List.fold_left (fun acc (id,_)->max acc id) md dropped in meta:=(l,ea,md);Resp.Int (Int64.of_int (before-List.length !r)))
  | "XINFO"::"STREAM"::_, _::_::k::_ -> (match Hashtbl.find_opt streams k with Some r -> let (last_id,entries_added,max_deleted)= !(stream_meta_of k r) in let entry_resp = function (id,f) -> Resp.Array (Some [Resp.Bulk (Some (fmt_stream_id id));Resp.Array (Some (List.map (fun x->Resp.Bulk (Some x)) f))]) in Resp.Array (Some [Resp.Bulk (Some "length");Resp.Int (Int64.of_int (List.length !r));Resp.Bulk (Some "last-generated-id");Resp.Bulk (Some (fmt_stream_id last_id));Resp.Bulk (Some "max-deleted-entry-id");Resp.Bulk (Some (fmt_stream_id max_deleted));Resp.Bulk (Some "entries-added");Resp.Int entries_added;Resp.Bulk (Some "first-entry");(match !r with e::_ -> entry_resp e | [] -> Resp.Bulk None);Resp.Bulk (Some "last-entry");(match List.rev !r with e::_ -> entry_resp e | [] -> Resp.Bulk None)]) | None -> Resp.Error "ERR no such key")
  | "XINFO"::"GROUPS"::_, _::_::k::_ ->
