@@ -1053,8 +1053,8 @@ SELECT（聚合/GROUP BY/HAVING/DISTINCT/ORDER BY/
 LIMIT/JOIN 组合，外层列可限定）、UPDATE、DELETE、
 INSERT..SELECT 全支持。子查询 SELECT 只收单个非限定
 列：*、多列、聚合、DISTINCT、GROUP BY、HAVING、
-ORDER BY、LIMIT、JOIN、列/表别名、限定列（含相关
-引用 t.col 与内层 WHERE 限定列）、内层再嵌子查询
+ORDER BY、LIMIT、JOIN、列/表别名、限定列（相关
+引用与内层限定列见单元 94）、内层再嵌子查询
 IN 均报错 1 且 out 槽清零（逐形测试）。内层 WHERE
 与外层同套条件形（比较、IS/IS NOT、IS NULL、
 BETWEEN、IN 列表、LIKE、GLOB、AND/OR、单层括号）
@@ -1607,8 +1607,8 @@ FROM u [WHERE ...])，item 只收 *、单个非限定列、
 常量 1 三形，结果只看内层有无匹配行（NULL/NaN 格
 行照样计数，空表/无匹配 EXISTS 永假、NOT EXISTS
 恒真）；多列、聚合、DISTINCT、GROUP BY、HAVING、
-ORDER BY、LIMIT、JOIN、列/表别名、限定列（含相关
-引用 t.col 与内层 WHERE 限定列）、1 以外常量
+ORDER BY、LIMIT、JOIN、列/表别名、限定列（相关引用
+与内层限定列见单元 94）、1 以外常量
 （2/0/1.0/'x'/NULL/?/-1/+1）与表达式项均报错 1
 且 out 槽清零（逐形测试，SQLite 多为合法、明记
 界外偏离）。单表、无相关（内层表可与外层同表，
@@ -1726,8 +1726,8 @@ INSERT..SELECT 结果不随改动漂移（测试钉死）。
 深度上标量子查询的括号计一层（与括号/一元/函数/
 CASE 共用深度 16），内层表达式深度独立起算。恰界/
 超界入测试。坏形报错 1 且 out 槽清零、不造行、坏
-DML 不改表：多列、*、列/表别名、限定列（含相关
-引用与内层 WHERE 限定列）、内层聚合/DISTINCT/
+DML 不改表：多列、*、列/表别名、项限定列（内层
+WHERE 相关/限定引用见单元 94）、内层聚合/DISTINCT/
 GROUP BY/HAVING/ORDER BY/LIMIT/JOIN/UNION（SQLite
 合法、明记界外偏离，聚合标量如 (SELECT max(a)
 FROM u) 亦然）、嵌套标量子查询、内层再嵌 IN/
@@ -2380,6 +2380,41 @@ sa_sqlite_view_defs 16 db x 4 x 1024（名/清单/
 RETURNING 缓存跨刷新保存恢复），表查找扩
 至物化槽、写/DDL 路径按登记表拒视图名，
 open/close 清登记与物化槽，
+sqlite 相关子查询（单元 94，interp 与 ASM 同语义，
+丑小鸭自定方向）：EXISTS/IN/标量子查询（单元
+70/81/83）的内层 WHERE 可引用外层表限定列 t.col，
+外层行逐行求值（内层按语句前快照、每外层行重求
+值；UPDATE/DELETE/INSERT..SELECT 的外层行与内层
+表均为改前内容，结果不随改动漂移）。内层限定
+u.col（内表名）与非限定列为内层作用域；内表与
+外表同名时限定名绑内表（同 SQLite 遮蔽，无别名
+故同名相关不可达）；非限定列只在内表解析、只存
+在于外表时报错 1（SQLite 向外解析，明记偏离），
+两表同名列非限定取内表（同 SQLite）。支持面：
+SELECT（含 JOIN/LEFT JOIN 时 t.col 与 u.col 均可、
+聚合/GROUP BY/DISTINCT/ORDER BY/LIMIT 组合，相关
+标量在项/WHERE/ORDER BY）、UPDATE SET/WHERE、
+DELETE WHERE、INSERT..SELECT 项/WHERE、UNION
+分支、CTAS/视图定义内（相关指其自身 FROM）；
+? 按书写序绑定（外层与内层交错亦然），未绑定为
+NULL，prepare 即校验外层引用（未知限定词/外层列
+prepare/query/exec 报错 1、out 槽清零、坏 DML 不
+改表）。NULL 三值、空结果、首行标量等语义同
+70/81/83 逐行适用（python sqlite3 实测对照）。
+界与偏离（明记）：嵌套层数仍一层（内层再嵌
+IN/EXISTS/标量子查询报错 1，SQLite 合法）；子查
+询项限定列（IN/EXISTS 项、标量项表达式含 t.col）
+报错 1；RETURNING、UPSERT SET/WHERE 内相关报错
+1（SQLite 合法）；聚合参数内标量、HAVING、CASE
+WHEN 内 EXISTS 维持既有界；其余界（内层条件 32、
+标量 32 个、节点/深度/池）不变。ASM 相关描述符
+尾部标志（+21320 相关/+21328 已解析/+21336 禁
+相关），内层单列限定名存新区 scratch+9000064
+[mode][desc][cond]，相关引用解析为外层下标+1000
+（表达式节点与单列槽同），内表整槽快照于
+scratch+9048576 [mode][desc]，cond 求值与标量求
+值时按外层行重物化（保存恢复外层条件 vals/atoms
+与表达式 temps），既有布局不动，
 sys 文件内在函数与 sa_std_read.
 sa_std 声明 extern 已全覆盖；剩余工作为语料回归、边界加固与性能。
 
