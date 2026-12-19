@@ -1,0 +1,72 @@
+{
+ "echo_plain": {
+  "status": "HTTP/1.1 200 OK",
+  "cl": "59",
+  "te": null,
+  "loc": null,
+  "body_len": 59,
+  "md5": "7f4ae65bffc1ebbdfc803ff66b58d01c",
+  "body": "GET /echo HTTP/1.0\nconnection: close\nhost: 127.0.0.1:18098\n",
+  "wall": 0.0
+ },
+ "echo_custom": {
+  "status": "HTTP/1.1 200 OK",
+  "cl": "105",
+  "te": null,
+  "loc": null,
+  "body_len": 105,
+  "md5": "0c97e9cbdb204217bee61db7fab27add",
+  "body": "GET /echo HTTP/1.0\nconnection: close\nhost: 127.0.0.1:18098\nuser-agent: probe/1.0\nx-custom-header: abc123\n",
+  "wall": 0.0
+ },
+ "echo_xff": {
+  "status": "HTTP/1.1 200 OK",
+  "cl": "88",
+  "te": null,
+  "loc": null,
+  "body_len": 88,
+  "md5": "f0a91b91c8afd20c68c234a6eb39442c",
+  "body": "GET /echo HTTP/1.0\nconnection: close\nhost: 127.0.0.1:18098\nx-forwarded-for: 203.0.113.9\n",
+  "wall": 0.0
+ },
+ "chunked": {
+  "status": "HTTP/1.1 200 OK",
+  "cl": null,
+  "te": "chunked",
+  "loc": null,
+  "body_len": 23,
+  "md5": "6b3877405ba2b7f2cec356dbe00e6492",
+  "body": "chunked-body-0123456789",
+  "wall": 0.0
+ },
+ "chunkedbig": {
+  "status": "HTTP/1.1 200 OK",
+  "cl": null,
+  "te": "chunked",
+  "loc": null,
+  "body_len": 200000,
+  "md5": "4b98146705d4b0b98b758a78ff6fb73f",
+  "body": "",
+  "wall": 0.0
+ },
+ "redir": {
+  "status": "HTTP/1.1 301 Moved Permanently",
+  "cl": "0",
+  "te": null,
+  "loc": "http://example.com/target",
+  "body_len": 0,
+  "md5": "d41d8cd98f00b204e9800998ecf8427e",
+  "body": "",
+  "wall": 0.0
+ },
+ "slow": {
+  "status": "HTTP/1.1 504 Gateway Time-out",
+  "cl": "176",
+  "te": null,
+  "loc": null,
+  "body_len": 176,
+  "md5": "1181a28b73b7c76b904390926b8f61f4",
+  "body": "<html>\r\n<head><title>504 Gateway Time-out</title></head>\r\n<body>\r\n<center><h1>504 Gateway Time-out</h1></center>\r\n<hr><center>nginx/1.24.0 (Ubuntu)</center>\r\n</body>\r\n</html>\r\n",
+  "wall": 2.0
+ }
+}

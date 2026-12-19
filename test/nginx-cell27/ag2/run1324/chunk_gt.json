@@ -1,0 +1,87 @@
+{
+ "ext": {
+  "raw": "HTTP/1.1 200 OK\r\nServer: nginx/1.24.0 (Ubuntu)\r\nDate: Sat, 19 Dec 2026 06:05:18 GMT\r\nContent-Type: text/plain\r\nContent-Length: 96\r\nConnection: close\r\n\r\nHEAD:POST /p3/echo HTTP/1.0|Host: 127.0.0.1:18199|Connection: close|Content-Length: 5 BODY:hello",
+  "closed": false,
+  "wall": 0.0
+ },
+ "extbare": {
+  "raw": "HTTP/1.1 200 OK\r\nServer: nginx/1.24.0 (Ubuntu)\r\nDate: Sat, 19 Dec 2026 06:05:18 GMT\r\nContent-Type: text/plain\r\nContent-Length: 96\r\nConnection: close\r\n\r\nHEAD:POST /p3/echo HTTP/1.0|Host: 127.0.0.1:18199|Connection: close|Content-Length: 5 BODY:hello",
+  "closed": false,
+  "wall": 0.0
+ },
+ "emptysize": {
+  "raw": "HTTP/1.1 400 Bad Request\r\nServer: nginx/1.24.0 (Ubuntu)\r\nDate: Sat, 19 Dec 2026 06:05:18 GMT\r\nContent-Type: text/html\r\nContent-Length: 166\r\nConnection: close\r\n\r\n<html>\r\n<head><title>400 Bad Request</title></head>\r\n<body>\r\n<center><h1>400 Bad Request</h1></center>\r\n<hr><center>nginx/1.24.0 (Ubuntu)</center>\r\n</body>\r\n</html>\r\n",
+  "closed": false,
+  "wall": 0.0
+ },
+ "semionly": {
+  "raw": "HTTP/1.1 400 Bad Request\r\nServer: nginx/1.24.0 (Ubuntu)\r\nDate: Sat, 19 Dec 2026 06:05:18 GMT\r\nContent-Type: text/html\r\nContent-Length: 166\r\nConnection: close\r\n\r\n<html>\r\n<head><title>400 Bad Request</title></head>\r\n<body>\r\n<center><h1>400 Bad Request</h1></center>\r\n<hr><center>nginx/1.24.0 (Ubuntu)</center>\r\n</body>\r\n</html>\r\n",
+  "closed": false,
+  "wall": 0.0
+ },
+ "huge": {
+  "raw": "HTTP/1.1 413 Request Entity Too Large\r\nServer: nginx/1.24.0 (Ubuntu)\r\nDate: Sat, 19 Dec 2026 06:05:18 GMT\r\nContent-Type: text/html\r\nContent-Length: 192\r\nConnection: close\r\n\r\n<html>\r\n<head><title>413 Request Entity Too Large</title></head>\r\n<body>\r\n<center><h1>413 Request Entity Too Large</h1></center>\r\n<hr><center>nginx/1.24.0 (Ubuntu)</center>\r\n</body>\r\n</html>\r\n",
+  "closed": false,
+  "wall": 0.0
+ },
+ "big9": {
+  "raw": "HTTP/1.1 413 Request Entity Too Large\r\nServer: nginx/1.24.0 (Ubuntu)\r\nDate: Sat, 19 Dec 2026 06:05:18 GMT\r\nContent-Type: text/html\r\nContent-Length: 192\r\nConnection: close\r\n\r\n<html>\r\n<head><title>413 Request Entity Too Large</title></head>\r\n<body>\r\n<center><h1>413 Request Entity Too Large</h1></center>\r\n<hr><center>nginx/1.24.0 (Ubuntu)</center>\r\n</body>\r\n</html>\r\n",
+  "closed": false,
+  "wall": 0.0
+ },
+ "leadzero": {
+  "raw": "HTTP/1.1 200 OK\r\nServer: nginx/1.24.0 (Ubuntu)\r\nDate: Sat, 19 Dec 2026 06:05:18 GMT\r\nContent-Type: text/plain\r\nContent-Length: 96\r\nConnection: close\r\n\r\nHEAD:POST /p3/echo HTTP/1.0|Host: 127.0.0.1:18199|Connection: close|Content-Length: 5 BODY:hello",
+  "closed": false,
+  "wall": 0.0
+ },
+ "space": {
+  "raw": "HTTP/1.1 200 OK\r\nServer: nginx/1.24.0 (Ubuntu)\r\nDate: Sat, 19 Dec 2026 06:05:18 GMT\r\nContent-Type: text/plain\r\nContent-Length: 96\r\nConnection: close\r\n\r\nHEAD:POST /p3/echo HTTP/1.0|Host: 127.0.0.1:18199|Connection: close|Content-Length: 5 BODY:hello",
+  "closed": false,
+  "wall": 0.0
+ },
+ "badcrlf": {
+  "raw": "HTTP/1.1 400 Bad Request\r\nServer: nginx/1.24.0 (Ubuntu)\r\nDate: Sat, 19 Dec 2026 06:05:18 GMT\r\nContent-Type: text/html\r\nContent-Length: 166\r\nConnection: close\r\n\r\n<html>\r\n<head><title>400 Bad Request</title></head>\r\n<body>\r\n<center><h1>400 Bad Request</h1></center>\r\n<hr><center>nginx/1.24.0 (Ubuntu)</center>\r\n</body>\r\n</html>\r\n",
+  "closed": false,
+  "wall": 0.0
+ },
+ "lfonly": {
+  "raw": "HTTP/1.1 200 OK\r\nServer: nginx/1.24.0 (Ubuntu)\r\nDate: Sat, 19 Dec 2026 06:05:18 GMT\r\nContent-Type: text/plain\r\nContent-Length: 96\r\nConnection: close\r\n\r\nHEAD:POST /p3/echo HTTP/1.0|Host: 127.0.0.1:18199|Connection: close|Content-Length: 5 BODY:hello",
+  "closed": false,
+  "wall": 0.0
+ },
+ "trailgarbage": {
+  "raw": "HTTP/1.1 200 OK\r\nServer: nginx/1.24.0 (Ubuntu)\r\nDate: Sat, 19 Dec 2026 06:05:18 GMT\r\nContent-Type: text/plain\r\nContent-Length: 96\r\nConnection: close\r\n\r\nHEAD:POST /p3/echo HTTP/1.0|Host: 127.0.0.1:18199|Connection: close|Content-Length: 5 BODY:hello",
+  "closed": false,
+  "wall": 0.0
+ },
+ "expectbad": {
+  "raw": "HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 400 Bad Request\r\nServer: nginx/1.24.0 (Ubuntu)\r\nDate: Sat, 19 Dec 2026 06:05:18 GMT\r\nContent-Type: text/html\r\nContent-Length: 166\r\nConnection: close\r\n\r\n<html>\r\n<head><title>400 Bad Request</title></head>\r\n<body>\r\n<center><h1>400 Bad Request</h1></center>\r\n<hr><center>nginx/1.24.0 (Ubuntu)</center>\r\n</body>\r\n</html>\r\n",
+  "closed": true,
+  "wall": 0.0
+ },
+ "staticbad": {
+  "raw": "HTTP/1.1 405 Not Allowed\r\nServer: nginx/1.24.0 (Ubuntu)\r\nDate: Sat, 19 Dec 2026 06:05:18 GMT\r\nContent-Type: text/html\r\nContent-Length: 166\r\nConnection: close\r\n\r\n<html>\r\n<head><title>405 Not Allowed</title></head>\r\n<body>\r\n<center><h1>405 Not Allowed</h1></center>\r\n<hr><center>nginx/1.24.0 (Ubuntu)</center>\r\n</body>\r\n</html>\r\n",
+  "closed": false,
+  "wall": 0.0
+ },
+ "staticexpectbad": {
+  "raw": "HTTP/1.1 405 Not Allowed\r\nServer: nginx/1.24.0 (Ubuntu)\r\nDate: Sat, 19 Dec 2026 06:05:18 GMT\r\nContent-Type: text/html\r\nContent-Length: 166\r\nConnection: close\r\n\r\n<html>\r\n<head><title>405 Not Allowed</title></head>\r\n<body>\r\n<center><h1>405 Not Allowed</h1></center>\r\n<hr><center>nginx/1.24.0 (Ubuntu)</center>\r\n</body>\r\n</html>\r\n",
+  "closed": false,
+  "wall": 0.0
+ },
+ "chunkbadka": {
+  "raw": "HTTP/1.1 400 Bad Request\r\nServer: nginx/1.24.0 (Ubuntu)\r\nDate: Sat, 19 Dec 2026 06:05:18 GMT\r\nContent-Type: text/html\r\nContent-Length: 166\r\nConnection: close\r\n\r\n<html>\r\n<head><title>400 Bad Request</title></head>\r\n<body>\r\n<center><h1>400 Bad Request</h1></center>\r\n<hr><center>nginx/1.24.0 (Ubuntu)</center>\r\n</body>\r\n</html>\r\n",
+  "closed": false,
+  "wall": 0.0
+ },
+ "cl413": {
+  "raw": "HTTP/1.1 413 Request Entity Too Large\r\nServer: nginx/1.24.0 (Ubuntu)\r\nDate: Sat, 19 Dec 2026 06:05:18 GMT\r\nContent-Type: text/html\r\nContent-Length: 192\r\nConnection: close\r\n\r\n<html>\r\n<head><title>413 Request Entity Too Large</title></head>\r\n<body>\r\n<center><h1>413 Request Entity Too Large</h1></center>\r\n<hr><center>nginx/1.24.0 (Ubuntu)</center>\r\n</body>\r\n</html>\r\n",
+  "closed": false,
+  "wall": 0.0
+ },
+ "after": {
+  "raw": "HTTP/1.1 200 OK\r\nServer: nginx/1.24.0 (Ubuntu)\r\nDate: Sat, 19 Dec 2026 06:05:18 GMT\r\nContent-Type: text/plain\r\nContent-Length: 6\r\nLast-Modified: Sat, 19 Dec 2026 04:55:06 GMT\r\nConnection: close\r\nETag: \"6b260e2a-6\"\r\nAccept-Ranges: bytes\r\n\r\nhello\n",
+  "closed": false,
+  "wall": 0.0
+ }
+}

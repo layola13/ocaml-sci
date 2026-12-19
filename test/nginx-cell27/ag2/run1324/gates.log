@@ -1,0 +1,28 @@
+AG gates start 06:06:54 memavail_kb=1214048
+d50ff339bf2e03d3e34bd54c0ba87535  /home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell27/slanginx-AG6
+154d4358880ad44335f857d47963453d  /home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell27/slanginx-AG.sa
+test_sci rc=126 timeout: failed to run command './_build/default/test/test_sci.exe': Permission denied 
+acceptance rc=98 pass=30 fail=0
+gtdiff rc=1 pass=8 fail=2
+CELL pipeline_chunked FAIL r1=b'HTTP/1.1 405 Not Allowed' r2=b'HTTP/1.1 200 OK'
+GTDIFF FAIL ['pipeline_chunked']
+Terminated
+silent rc=0
+SILENT arm=gt normal st=200 ok=True wait=0.0s
+SILENT arm=gt silent_closed=20/20 alive=True
+SILENT DONE
+stallrepro rc=0
+  ss: ESTAB 0      267        127.0.0.1:18094    127.0.0.1:33310 users:(("slanginx-ours-c",pid=38759,fd=11))
+  ss: ESTAB 44     0          127.0.0.1:18094    127.0.0.1:33304 users:(("slanginx-ours-c",pid=38759,fd=12))
+fresh conn during stall: True
+counter ours rc=0
+COUNTER arm=ours oversized_head class=other-status:400 wall=0.0s alive=True
+COUNTER arm=ours drip_feed class=closed-reset wall=1.0s alive=True
+COUNTER arm=ours conn65 class=served wall=0.0s alive=True
+COUNTER arm=ours pipeline_burst class=served-50 wall=0.0s alive=True
+counter gt rc=0
+COUNTER arm=gt oversized_head class=closed-reset wall=0.0s alive=True
+COUNTER arm=gt drip_feed class=closed-reset wall=0.3s alive=True
+COUNTER arm=gt conn65 class=served wall=0.0s alive=True
+COUNTER arm=gt pipeline_burst class=served-50 wall=0.0s alive=True
+AG gates DONE 06:07:24

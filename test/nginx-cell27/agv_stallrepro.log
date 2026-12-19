@@ -1,0 +1,2 @@
+server pid=42003 bin=/home/hatch/workspace/ocaml-nginx/cell8-run/slanginx-ours-cell8
+END counts=[17006, 17144, 17217, 16515, 17424, 16288, 16340, 17114] errs=[0, 0, 0, 0, 0, 0, 0, 0] stalled=False
