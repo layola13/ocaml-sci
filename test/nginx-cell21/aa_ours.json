@@ -1,0 +1,34 @@
+{
+ "huge_multi": {
+  "status": "HTTP/1.1 206 Partial Content",
+  "cl": "19000226",
+  "te": null,
+  "ct": "multipart/byteranges; boundary=00000000000000000001",
+  "body_len": 19000226,
+  "md5": "c10b8112e7676e419835e0c9c02033c5"
+ },
+ "huge_multi3": {
+  "status": "HTTP/1.1 206 Partial Content",
+  "cl": "20000328",
+  "te": null,
+  "ct": "multipart/byteranges; boundary=00000000000000000001",
+  "body_len": 20000328,
+  "md5": "666673222719a5eef692e1dc7d913d35"
+ },
+ "huge_single": {
+  "status": "HTTP/1.1 206 Partial Content",
+  "cl": "20000000",
+  "te": null,
+  "ct": "text/plain",
+  "body_len": 20000000,
+  "md5": "50c4f208b0b65a273f6c4fb143fd525a"
+ },
+ "huge_head_multi": {
+  "status": "HTTP/1.1 206 Partial Content",
+  "cl": "19000226",
+  "te": null,
+  "ct": "multipart/byteranges; boundary=00000000000000000002",
+  "body_len": 0,
+  "md5": "d41d8cd98f00b204e9800998ecf8427e"
+ }
+}

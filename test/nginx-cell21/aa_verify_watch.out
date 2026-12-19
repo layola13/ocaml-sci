@@ -1,0 +1,1 @@
+aa_verify_watch.sh: line 20: 14843 Segmentation fault      SLANGINX_CONFIG=ours.toml setsid nohup "$C21/slanginx-AA-watch" > "$C21/aav_server.log" 2>&1

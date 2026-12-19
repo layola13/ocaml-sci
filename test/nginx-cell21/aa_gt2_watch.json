@@ -1,0 +1,72 @@
+{
+ "huge_multi": {
+  "status": "HTTP/1.1 206 Partial Content",
+  "cl": "19000226",
+  "te": null,
+  "ct_shape": "multipart/byteranges; boundary=BND",
+  "bnd": "00000000000000000052",
+  "body_len": 19000226,
+  "md5": "ffef926bf3e88c716ebc4deec08903e0",
+  "md5_norm": "ca591a89afbdba761fe2e68aa45dda50"
+ },
+ "huge_multi3": {
+  "status": "HTTP/1.1 206 Partial Content",
+  "cl": "20000328",
+  "te": null,
+  "ct_shape": "multipart/byteranges; boundary=BND",
+  "bnd": "00000000000000000053",
+  "body_len": 20000328,
+  "md5": "faa4d00512752380673a882e01e9caf6",
+  "md5_norm": "36528623013a2d0d5a212c6c38bf0068"
+ },
+ "huge_single": {
+  "status": "HTTP/1.1 206 Partial Content",
+  "cl": "20000000",
+  "te": null,
+  "ct_shape": "text/plain",
+  "bnd": "",
+  "body_len": 20000000,
+  "md5": "50c4f208b0b65a273f6c4fb143fd525a",
+  "md5_norm": "50c4f208b0b65a273f6c4fb143fd525a"
+ },
+ "huge_head_multi": {
+  "status": "HTTP/1.1 206 Partial Content",
+  "cl": "19000226",
+  "te": null,
+  "ct_shape": "multipart/byteranges; boundary=BND",
+  "bnd": "00000000000000000054",
+  "body_len": 0,
+  "md5": "d41d8cd98f00b204e9800998ecf8427e",
+  "md5_norm": "d41d8cd98f00b204e9800998ecf8427e"
+ },
+ "small_multi": {
+  "status": "HTTP/1.1 206 Partial Content",
+  "cl": "411",
+  "te": null,
+  "ct_shape": "multipart/byteranges; boundary=BND",
+  "bnd": "00000000000000000055",
+  "body_len": 411,
+  "md5": "5502ccdcc42a2c6325e5d81e3a9f816d",
+  "md5_norm": "9f59c8f864af0d7c36749cab2c4488bb"
+ },
+ "edge_16mb": {
+  "status": "HTTP/1.1 206 Partial Content",
+  "cl": "16777442",
+  "te": null,
+  "ct_shape": "multipart/byteranges; boundary=BND",
+  "bnd": "00000000000000000056",
+  "body_len": 16777442,
+  "md5": "13557586e237c4eb6160fc265b631fc5",
+  "md5_norm": "3f60b4696a09f29a8ad855d91955e78b"
+ },
+ "over_16mb": {
+  "status": "HTTP/1.1 206 Partial Content",
+  "cl": "16777443",
+  "te": null,
+  "ct_shape": "multipart/byteranges; boundary=BND",
+  "bnd": "00000000000000000057",
+  "body_len": 16777443,
+  "md5": "c5175e813d0624f96a3ebcb5f422310c",
+  "md5_norm": "94fc94c6345dccfe3941392da59c4274"
+ }
+}

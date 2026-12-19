@@ -1,0 +1,29 @@
+AA_VERIFY start 00:59:15 memavail_kb=1389760
+d3138324d53b96b324b4431234c38878  /home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell21/slanginx-AA-watch
+server pid=14843 alive=yes
+probe_aa2 rc=1
+Traceback (most recent call last):
+  File "/home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell21/probe_aa2.py", line 32, in <module>
+    R["huge_multi3"]=run(b"bytes=0-5999999,6000000-11999999,12000000-19999999")
+                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell21/probe_aa2.py", line 6, in run
+    s=socket.create_connection(("127.0.0.1",port),timeout=15)
+      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.12/socket.py", line 852, in create_connection
+    raise exceptions[0]
+  File "/usr/lib/python3.12/socket.py", line 837, in create_connection
+    sock.connect(sa)
+ConnectionRefusedError: [Errno 111] Connection refused
+range rc=1
+    port=int(sys.argv[1]); tag=sys.argv[2]
+                               ~~~~~~~~^^^
+IndexError: list index out of range
+cond rc=1
+cond2 rc=1
+acceptance rc=0
+49
+test_sci start 00:59:22
+test_sci rc=1
+
+446 passed; 9 failed; 0 skipped
+AA_VERIFY DONE 01:04:32
