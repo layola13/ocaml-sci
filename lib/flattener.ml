@@ -539,6 +539,32 @@ let fb_ident =
       (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c = '_'
       || (c >= '0' && c <= '9'))
 
+(* unit 134: reusable scan state (was ~12 ref allocations + a
+   [bad] closure per line; 963 case scans 49,794 lines).
+   check_forbidden is not reentrant (no callbacks; traps raise),
+   and every field is reset at entry, so one shared record is
+   exact. *)
+type fb_state = {
+  mutable fb_i0 : int; mutable fb_i : int;
+  mutable fb_q : bool; mutable fb_esc : bool;
+  mutable fb_sq : bool; mutable fb_sesc : bool;
+  mutable fb_prev_ident : bool;
+  mutable fb_brace : int; mutable fb_kw : int;
+  mutable fb_chain : bool; mutable fb_stop : bool;
+  mutable fb_clean : bool;
+}
+
+let fb_state =
+  { fb_i0 = 0; fb_i = 0; fb_q = false; fb_esc = false;
+    fb_sq = false; fb_sesc = false; fb_prev_ident = false;
+    fb_brace = 0; fb_kw = 0; fb_chain = false; fb_stop = false;
+    fb_clean = true }
+
+let fb_bad line tok =
+  trap_at Trap.Forbidden_syntax ~file:line.file ~lineno:line.lineno
+    ~msg:(Printf.sprintf "forbidden syntax '%s' in SA text" tok)
+    ~hint:"SA is flat: use labels + jmp/br and #def offsets, no blocks or keywords" ()
+
 let check_forbidden line =
   (* unit 97: comment stripping fused into the scan (a [//] outside
      quotes ends the scan, exactly where strip_comment cut), and a
@@ -550,15 +576,16 @@ let check_forbidden line =
     | ' ' | '\012' | '\n' | '\r' | '\t' -> true
     | _ -> false
   in
-  let i0 = ref line.off in
-  while !i0 < n && is_ws raw.[!i0] do incr i0 done;
+  let st = fb_state in
+  st.fb_i0 <- line.off;
+  while st.fb_i0 < n && is_ws raw.[st.fb_i0] do st.fb_i0 <- st.fb_i0 + 1 done;
   let skip =
-    !i0 >= n
-    || (raw.[!i0] = '/' && !i0 + 1 < n && raw.[!i0 + 1] = '/')
-    || raw.[!i0] = '$'
-    || (n - !i0 >= 6
-        && raw.[!i0] = '@' && raw.[!i0 + 1] = 'c' && raw.[!i0 + 2] = 'o'
-        && raw.[!i0 + 3] = 'n' && raw.[!i0 + 4] = 's' && raw.[!i0 + 5] = 't')
+    st.fb_i0 >= n
+    || (raw.[st.fb_i0] = '/' && st.fb_i0 + 1 < n && raw.[st.fb_i0 + 1] = '/')
+    || raw.[st.fb_i0] = '$'
+    || (n - st.fb_i0 >= 6
+        && raw.[st.fb_i0] = '@' && raw.[st.fb_i0 + 1] = 'c' && raw.[st.fb_i0 + 2] = 'o'
+        && raw.[st.fb_i0 + 3] = 'n' && raw.[st.fb_i0 + 4] = 's' && raw.[st.fb_i0 + 5] = 't')
   in
   if prof_on then begin
     incr cnt_fb_lines;
@@ -567,11 +594,6 @@ let check_forbidden line =
   end;
   if skip then ()
   else begin
-    let bad tok =
-      trap_at Trap.Forbidden_syntax ~file:line.file ~lineno:line.lineno
-        ~msg:(Printf.sprintf "forbidden syntax '%s' in SA text" tok)
-        ~hint:"SA is flat: use labels + jmp/br and #def offsets, no blocks or keywords" ()
-    in
     (* kw bits: if=1 else=2 while=4 for=8; brace: 0 none, else char code.
        Dual quote state: [q]/[esc] is the forbidden scan's (escape
        inside quotes), [sq]/[sesc] is strip_comment's (escape
@@ -584,12 +606,12 @@ let check_forbidden line =
       (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c = '_'
     in
     let ident_char c = ident_start c || (c >= '0' && c <= '9') in
-    let i = ref line.off in
-    let q = ref false and esc = ref false in
-    let sq = ref false and sesc = ref false in
-    let prev_ident = ref false in
-    let brace = ref 0 and kw = ref 0 and chain = ref false in
-    let stop = ref false in
+    st.fb_i <- line.off;
+    st.fb_q <- false; st.fb_esc <- false;
+    st.fb_sq <- false; st.fb_sesc <- false;
+    st.fb_prev_ident <- false;
+    st.fb_brace <- 0; st.fb_kw <- 0; st.fb_chain <- false;
+    st.fb_stop <- false;
     (* unit 108: clean-segment fast loop.  While no quote or
        backslash has been seen, both quote states are false and
        the full machine below reduces to: ident runs (keyword +
@@ -598,13 +620,13 @@ let check_forbidden line =
        to the full machine at that byte with kw/chain/prev_ident
        carried over; transitions are otherwise transcribed
        exactly. *)
-    let clean = ref true in
-    while !clean && not !stop && !i < n do
-      let c = String.unsafe_get raw !i in
+    st.fb_clean <- true;
+    while st.fb_clean && not st.fb_stop && st.fb_i < n do
+      let c = String.unsafe_get raw st.fb_i in
       match Array.unsafe_get fb_class (Char.code c) with
       | 1 ->
-          let start = !i in
-          let j = ref (!i + 1) in
+          let start = st.fb_i in
+          let j = ref (st.fb_i + 1) in
           while
             !j < n
             &&
@@ -614,33 +636,33 @@ let check_forbidden line =
             incr j
           done;
           let len = !j - start in
-          if not !prev_ident then
-            kw :=
+          if not st.fb_prev_ident then
+            st.fb_kw <-
               (match len with
                | 2
                  when String.unsafe_get raw start = 'i'
                       && String.unsafe_get raw (start + 1) = 'f' ->
-                   !kw lor 1
+                   st.fb_kw lor 1
                | 4
                  when String.unsafe_get raw start = 'e'
                       && String.unsafe_get raw (start + 1) = 'l'
                       && String.unsafe_get raw (start + 2) = 's'
                       && String.unsafe_get raw (start + 3) = 'e' ->
-                   !kw lor 2
+                   st.fb_kw lor 2
                | 5
                  when String.unsafe_get raw start = 'w'
                       && String.unsafe_get raw (start + 1) = 'h'
                       && String.unsafe_get raw (start + 2) = 'i'
                       && String.unsafe_get raw (start + 3) = 'l'
                       && String.unsafe_get raw (start + 4) = 'e' ->
-                   !kw lor 4
+                   st.fb_kw lor 4
                | 3
                  when String.unsafe_get raw start = 'f'
                       && String.unsafe_get raw (start + 1) = 'o'
                       && String.unsafe_get raw (start + 2) = 'r' ->
-                   !kw lor 8
-               | _ -> !kw);
-          if (not !chain) && !j + 1 < n
+                   st.fb_kw lor 8
+               | _ -> st.fb_kw);
+          if (not st.fb_chain) && !j + 1 < n
              && String.unsafe_get raw !j = '.'
              && Array.unsafe_get fb_class (Char.code (String.unsafe_get raw (!j + 1)))
                 = 1
@@ -654,106 +676,106 @@ let check_forbidden line =
             do
               incr k
             done;
-            chain :=
+            st.fb_chain <-
               !k + 1 < n && String.unsafe_get raw !k = '.'
               && Array.unsafe_get fb_class (Char.code (String.unsafe_get raw (!k + 1)))
                  = 1
           end;
-          prev_ident := true;
-          i := !j
+          st.fb_prev_ident <- true;
+          st.fb_i <- !j
       | 2 ->
-          prev_ident := true;
-          incr i
-      | 3 -> clean := false
+          st.fb_prev_ident <- true;
+          st.fb_i <- st.fb_i + 1
+      | 3 -> st.fb_clean <- false
       | 4 ->
-          brace := Char.code c;
-          stop := true
+          st.fb_brace <- Char.code c;
+          st.fb_stop <- true
       | 5 ->
-          if !i + 1 < n && String.unsafe_get raw (!i + 1) = '/' then
-            stop := true
+          if st.fb_i + 1 < n && String.unsafe_get raw (st.fb_i + 1) = '/' then
+            st.fb_stop <- true
           else begin
-            prev_ident := false;
-            incr i
+            st.fb_prev_ident <- false;
+            st.fb_i <- st.fb_i + 1
           end
       | _ ->
-          prev_ident := false;
-          incr i
+          st.fb_prev_ident <- false;
+          st.fb_i <- st.fb_i + 1
     done;
-    while not !stop && !i < n do
-      let c = raw.[!i] in
-      if (not !sesc) && (not !sq) && c = '/' && !i + 1 < n
-         && raw.[!i + 1] = '/'
-      then stop := true
+    while not st.fb_stop && st.fb_i < n do
+      let c = raw.[st.fb_i] in
+      if (not st.fb_sesc) && (not st.fb_sq) && c = '/' && st.fb_i + 1 < n
+         && raw.[st.fb_i + 1] = '/'
+      then st.fb_stop <- true
       else begin
         (* unit 108: tuple-free form of the strip-state update *)
-        if !sesc then sesc := false
-        else if c = '\\' && not !sq then sesc := true
-        else if c = '"' then sq := not !sq;
-        if !esc then begin
-          esc := false; prev_ident := false; incr i
+        if st.fb_sesc then st.fb_sesc <- false
+        else if c = '\\' && not st.fb_sq then st.fb_sesc <- true
+        else if c = '"' then st.fb_sq <- not st.fb_sq;
+        if st.fb_esc then begin
+          st.fb_esc <- false; st.fb_prev_ident <- false; st.fb_i <- st.fb_i + 1
         end
-        else if c = '\\' && !q then begin
-          esc := true; prev_ident := false; incr i
+        else if c = '\\' && st.fb_q then begin
+          st.fb_esc <- true; st.fb_prev_ident <- false; st.fb_i <- st.fb_i + 1
         end
         else if c = '"' then begin
-          q := not !q; prev_ident := false; incr i
+          st.fb_q <- not st.fb_q; st.fb_prev_ident <- false; st.fb_i <- st.fb_i + 1
         end
-        else if !q then begin
-          prev_ident := false; incr i
+        else if st.fb_q then begin
+          st.fb_prev_ident <- false; st.fb_i <- st.fb_i + 1
         end
         else if ident_start c then begin
-          let start = !i in
-          let j = ref !i in
+          let start = st.fb_i in
+          let j = ref st.fb_i in
           while !j < n && ident_char raw.[!j] do incr j done;
           let len = !j - start in
-          if not !prev_ident then
-            kw :=
+          if not st.fb_prev_ident then
+            st.fb_kw <-
               (match len with
                | 2 when raw.[start] = 'i' && raw.[start + 1] = 'f' ->
-                   !kw lor 1
+                   st.fb_kw lor 1
                | 4
                  when raw.[start] = 'e' && raw.[start + 1] = 'l'
                       && raw.[start + 2] = 's' && raw.[start + 3] = 'e' ->
-                   !kw lor 2
+                   st.fb_kw lor 2
                | 5
                  when raw.[start] = 'w' && raw.[start + 1] = 'h'
                       && raw.[start + 2] = 'i' && raw.[start + 3] = 'l'
                       && raw.[start + 4] = 'e' ->
-                   !kw lor 4
+                   st.fb_kw lor 4
                | 3
                  when raw.[start] = 'f' && raw.[start + 1] = 'o'
                       && raw.[start + 2] = 'r' ->
-                   !kw lor 8
-               | _ -> !kw);
-          if (not !chain) && !j + 1 < n && raw.[!j] = '.'
+                   st.fb_kw lor 8
+               | _ -> st.fb_kw);
+          if (not st.fb_chain) && !j + 1 < n && raw.[!j] = '.'
              && ident_start raw.[!j + 1]
           then begin
             let k = ref (!j + 1) in
             while !k < n && ident_char raw.[!k] do incr k done;
-            chain :=
+            st.fb_chain <-
               !k + 1 < n && raw.[!k] = '.' && ident_start raw.[!k + 1]
           end;
           (* ident chars cannot change strip state; sesc was
              consumed by the first char above *)
-          sesc := false;
-          prev_ident := true;
-          i := !j
+          st.fb_sesc <- false;
+          st.fb_prev_ident <- true;
+          st.fb_i <- !j
         end
         else if c = '{' || c = '}' then begin
-          brace := Char.code c; stop := true
+          st.fb_brace <- Char.code c; st.fb_stop <- true
         end
         else begin
-          prev_ident := ident_char c; incr i
+          st.fb_prev_ident <- ident_char c; st.fb_i <- st.fb_i + 1
         end
       end
     done;
-    let (brace, kw, chain) = (!brace, !kw, !chain) in
-    if brace <> 0 then bad (String.make 1 (Char.chr brace))
-    else if kw land 1 <> 0 then bad "if"
-    else if kw land 2 <> 0 then bad "else"
-    else if kw land 4 <> 0 then bad "while"
-    else if kw land 8 <> 0 then bad "for"
-    else if chain then bad "a.b.c"
+    let (brace, kw, chain) = (st.fb_brace, st.fb_kw, st.fb_chain) in
+    if brace <> 0 then fb_bad line (String.make 1 (Char.chr brace))
+    else if kw land 1 <> 0 then fb_bad line "if"
+    else if kw land 2 <> 0 then fb_bad line "else"
+    else if kw land 4 <> 0 then fb_bad line "while"
+    else if kw land 8 <> 0 then fb_bad line "for"
+    else if chain then fb_bad line "a.b.c"
   end
 
 (* ---------------- macros ---------------- *)
