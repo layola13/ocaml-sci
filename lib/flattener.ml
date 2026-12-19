@@ -2078,7 +2078,42 @@ let classify_assignment ctx ln lhs rhs =
     | None -> Util.map Util.trim (Util.split_on_char ',' lhs)
   in
   let rhs = Util.trim rhs in
-  let first_word = Util.first_word rhs in
+  (* unit 128: first word as a span of the trimmed rhs (was a
+     substring copy per assignment line); the string is
+     materialized only for op dispatch / trap messages.
+     Special keywords are disjoint from op names (58 ops, max
+     length 12), so special-shape lines skip the op hash. *)
+  let fw_len =
+    let n = String.length rhs in
+    let rec go i =
+      if i < n && rhs.[i] <> ' ' && rhs.[i] <> '\t' && rhs.[i] <> '\r'
+      then go (i + 1) else i
+    in
+    go 0
+  in
+  let fw_eq kw =
+    fw_len = String.length kw
+    && (let rec eq i =
+          i >= fw_len || (rhs.[i] = kw.[i] && eq (i + 1))
+        in
+        eq 0)
+  in
+  let fw_starts kw =
+    let m = String.length kw in
+    fw_len >= m
+    && (let rec eq i = i >= m || (rhs.[i] = kw.[i] && eq (i + 1)) in
+        eq 0)
+  in
+  let first_word =
+    let cache = ref None in
+    fun () ->
+      match !cache with
+      | Some w -> w
+      | None ->
+          let w = String.sub rhs 0 fw_len in
+          cache := Some w;
+          w
+  in
   let rest_of kw =
     (* unit 127: trim_span_sub single copy (was sub+trim) *)
     trim_span_sub rhs (String.length kw) (String.length rhs)
@@ -2094,7 +2129,7 @@ let classify_assignment ctx ln lhs rhs =
                ~msg:"expected a single destination register" ())
   in
   let dst =
-    if first_word = "cmpxchg" then
+    if fw_eq "cmpxchg" then
       (match lhs_single with
        | Some d -> d
        | None ->
@@ -2109,9 +2144,20 @@ let classify_assignment ctx ln lhs rhs =
      compares per op line (inline, no closure).  Multi-dst
      op lines already trap
      in [dst] above, as before. *)
-  match parse_op_kind first_word with
+  match
+    (if fw_len > 12 || fw_len = 0
+        || not (Util.is_ident_start rhs.[0])
+        || fw_eq "call" || fw_eq "call_indirect" || fw_eq "alloc"
+        || fw_eq "arena_alloc" || fw_eq "stack_alloc"
+        || fw_eq "load" || fw_eq "take" || fw_eq "atomic_load"
+        || fw_starts "atomic_rmw_" || fw_eq "cmpxchg"
+        || fw_eq "ptr_add" || fw_eq "assume_safe"
+        || fw_eq "assume_borrow" || fw_eq "rdtsc" || fw_eq "va_arg"
+     then None
+     else parse_op_kind (first_word ()))
+  with
   | Some op when lhs_single <> None || List.length lhs_names = 1 ->
-         let rest = rest_of first_word in
+         let rest = rest_of (first_word ()) in
          (* unit 101: when [rest] has no quote/tab/CR/double-space,
             split_ws+concat is the identity, so find the trailing
             [as ty]/[to ty] by index scan instead of allocating
@@ -2165,7 +2211,7 @@ let classify_assignment ctx ln lhs rhs =
                 append_inst ctx ln (Op { dst; op; a; b = None; c = None; target_ty })
             | [] ->
                 trap_at Trap.Forbidden_syntax ~file ~lineno
-                  ~msg:(Printf.sprintf "unary op '%s' needs an operand" first_word) ())
+                  ~msg:(Printf.sprintf "unary op '%s' needs an operand" (first_word ())) ())
          else if op_is_ternary op then
            (match arg_toks with
             | a :: b :: c :: _ ->
@@ -2176,14 +2222,14 @@ let classify_assignment ctx ln lhs rhs =
             | a :: b :: [] ->
                 ignore (eval a); ignore (eval b);
                 trap_at Trap.Forbidden_syntax ~file ~lineno
-                  ~msg:(Printf.sprintf "op '%s' needs three operands" first_word) ()
+                  ~msg:(Printf.sprintf "op '%s' needs three operands" (first_word ())) ()
             | a :: [] ->
                 ignore (eval a);
                 trap_at Trap.Forbidden_syntax ~file ~lineno
-                  ~msg:(Printf.sprintf "op '%s' needs three operands" first_word) ()
+                  ~msg:(Printf.sprintf "op '%s' needs three operands" (first_word ())) ()
             | [] ->
                 trap_at Trap.Forbidden_syntax ~file ~lineno
-                  ~msg:(Printf.sprintf "op '%s' needs three operands" first_word) ())
+                  ~msg:(Printf.sprintf "op '%s' needs three operands" (first_word ())) ())
          else
            (match arg_toks with
             | a :: b :: _ ->
@@ -2197,14 +2243,14 @@ let classify_assignment ctx ln lhs rhs =
                   (Op { dst; op; a; b = Some (Imm 0L); c = None; target_ty })
             | [] ->
                 trap_at Trap.Forbidden_syntax ~file ~lineno
-                  ~msg:(Printf.sprintf "op '%s' needs operands" first_word) ())
+                  ~msg:(Printf.sprintf "op '%s' needs operands" (first_word ())) ())
   | _ ->
-  if first_word = "call" || first_word = "call_indirect" then begin
-    let (fnv, args, carried) = parse_call_rhs ~known_indirect:(first_word = "call_indirect") ctx rhs ~file ~lineno in
+  if fw_eq "call" || fw_eq "call_indirect" then begin
+    let (fnv, args, carried) = parse_call_rhs ~known_indirect:(fw_eq "call_indirect") ctx rhs ~file ~lineno in
     match fnv with
     | Reg fname ->
         let body =
-          if first_word = "call_indirect" then
+          if fw_eq "call_indirect" then
             Call_indirect { dst = Some dst; fn = Reg fname; args; carried_sig = carried }
           else Call { dst = Some dst; func = fname; args }
         in
@@ -2214,20 +2260,20 @@ let classify_assignment ctx ln lhs rhs =
           (Call_indirect { dst = Some dst; fn = other; args; carried_sig = carried })
          
   end
-  else if first_word = "alloc" && starts_word rhs "alloc" then
+  else if fw_eq "alloc" && starts_word rhs "alloc" then
     append_inst ctx ln (Alloc { dst; size = value_of_text ctx (rest_of "alloc") ~file ~lineno; stack = false; arena = false })
-  else if first_word = "arena_alloc" then
+  else if fw_eq "arena_alloc" then
     (* arena_alloc N: ownership transfers to the arena/GC at birth.
        Referee never demands !p (no MemoryLeak) and no backend ever
        recycles the block on !p; reclaimed whole-arena only.  This is
        the sanctioned escape shape for GC-heap allocators (komodo
        59991): derived pointers may outlive the root register. *)
     append_inst ctx ln (Alloc { dst; size = value_of_text ctx (rest_of "arena_alloc") ~file ~lineno; stack = false; arena = true })
-  else if first_word = "stack_alloc" then
+  else if fw_eq "stack_alloc" then
     append_inst ctx ln (Alloc { dst; size = value_of_text ctx (rest_of "stack_alloc") ~file ~lineno; stack = true; arena = false })
-  else if first_word = "load" || first_word = "take" then begin
-    let is_take = first_word = "take" in
-    let rest = rest_of first_word in
+  else if fw_eq "load" || fw_eq "take" then begin
+    let is_take = fw_eq "take" in
+    let rest = rest_of (if is_take then "take" else "load") in
     let toks = Util.split_ws rest in
     let (btoks, ty_opt) = split_as_type toks in
     let btext = String.concat " " btoks in
@@ -2237,7 +2283,7 @@ let classify_assignment ctx ln lhs rhs =
     in
     append_inst ctx ln (Load { dst; base; offset; ty; is_take })
   end
-  else if first_word = "atomic_load" then begin
+  else if fw_eq "atomic_load" then begin
     let rest = rest_of "atomic_load" in
     let toks0 = Util.split_ws rest in
     let (toks1, ords1) = split_ordering_suffix toks0 in
@@ -2251,8 +2297,8 @@ let classify_assignment ctx ln lhs rhs =
     in
     append_inst ctx ln (Atomic_load { dst; base; offset; ty; ordering })
   end
-  else if Util.starts_with first_word "atomic_rmw_" && first_word <> "atomic_rmw" then begin
-    let opname = String.sub first_word 11 (String.length first_word - 11) in
+  else if fw_starts "atomic_rmw_" && not (fw_eq "atomic_rmw") then begin
+    let opname = String.sub rhs 11 (fw_len - 11) in
     let rmw_op =
       match parse_rmw_op opname with
       | Some o -> o
@@ -2260,7 +2306,7 @@ let classify_assignment ctx ln lhs rhs =
           trap_at Trap.Forbidden_syntax ~file ~lineno
             ~msg:(Printf.sprintf "unknown atomic_rmw op '%s'" opname) ()
     in
-    let rest = rest_of first_word in
+    let rest = rest_of (first_word ()) in
     let parts = Util.split_top_level rest ',' in
     if List.length parts < 2 then
       trap_at Trap.Forbidden_syntax ~file ~lineno ~msg:"atomic_rmw requires base+off, value" ();
@@ -2276,7 +2322,7 @@ let classify_assignment ctx ln lhs rhs =
     let ty = Option.map (fun t -> parse_ty t ~file ~lineno) ty_opt in
     append_inst ctx ln (Atomic_rmw { dst; base; offset; value; rmw_op; ordering; ty })
   end
-  else if first_word = "cmpxchg" then begin
+  else if fw_eq "cmpxchg" then begin
     let (dst', ok') =
       match lhs_single with
       | Some d -> (d, None)
@@ -2334,7 +2380,7 @@ let classify_assignment ctx ln lhs rhs =
                  succ_ordering = succ; fail_ordering = fail })
      
   end
-  else if first_word = "ptr_add" then begin
+  else if fw_eq "ptr_add" then begin
     let rest = rest_of "ptr_add" in
     let parts = Util.split_top_level rest ',' in
     if List.length parts <> 2 then
@@ -2371,20 +2417,20 @@ let classify_assignment ctx ln lhs rhs =
       trap_at Trap.Forbidden_syntax ~file ~lineno ~msg:"? source must be a register" ();
     append_inst ctx ln (Try_op { dst; src })
   end
-  else if first_word = "assume_safe" then begin
+  else if fw_eq "assume_safe" then begin
     let src = Util.trim (rest_of "assume_safe") in
     append_inst ctx ln (Assume_safe { dst; src })
   end
-  else if first_word = "assume_borrow" then begin
+  else if fw_eq "assume_borrow" then begin
     let rest = rest_of "assume_borrow" in
     let parts = Util.split_top_level rest ',' in
     let src = Util.trim (List.nth parts 0) in
     let mut = List.length parts > 1 && Util.trim (List.nth parts 1) = "mut" in
     append_inst ctx ln (Assume_borrow { dst; src; mut })
   end
-  else if first_word = "rdtsc" then
+  else if fw_eq "rdtsc" then
     append_inst ctx ln (Rdtsc dst)
-  else if first_word = "va_arg" then begin
+  else if fw_eq "va_arg" then begin
     let rest = rest_of "va_arg" in
     let inner =
       let r = Util.trim rest in
