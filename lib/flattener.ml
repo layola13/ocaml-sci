@@ -965,76 +965,88 @@ let collect_macros ctx lines =
                        && bracket_starts_word ln "[MACRO]") lines) then
     lines
   else begin
-  (* unit 108: walk the list directly (no Array.of_list) and
-     test macro open/close without trimming every '[' line;
-     the trim is computed only for an actual [MACRO] opener.
-     unit 112: tail-recursive walk (was ref + hd/tl loops);
-     trap order/messages unchanged. *)
-  let rec collect_body ln acc = function
-    | [] ->
-        trap_at Trap.Forbidden_syntax ~file:ln.file ~lineno:ln.lineno
-          ~msg:"unterminated [MACRO] (missing [END_MACRO])" ()
-    | bl :: rest ->
-        (* unit 108: only '['-led body lines can close or
-           nest; skip both word tests otherwise *)
-        if not (bracket_led bl) then begin
-          if prof_on then incr cnt_cm_body;
-          collect_body ln (bl :: acc) rest
-        end
-        else if trimmed_eq bl "[END_MACRO]" then
-          (List.rev acc, rest)
-        else if bracket_starts_word bl "[MACRO]" then
-          trap_at Trap.Forbidden_syntax ~file:bl.file ~lineno:bl.lineno
-            ~msg:"nested [MACRO] definition" ()
-        else begin
-          if prof_on then incr cnt_cm_body;
-          collect_body ln (bl :: acc) rest
-        end
+  (* unit 124: array in-place compaction (was cons + rev, two
+     cons cells per kept line).  Scan/trap/registration order
+     identical: opener parse, body scan (nested/unterminated
+     traps), dup check, then continue after [END_MACRO].
+     Write index never passes read index, and body slices are
+     materialized before any later write can reach them. *)
+  let arr = Array.of_list lines in
+  let n = Array.length arr in
+  let out = ref 0 in
+  let i = ref 0 in
+  while !i < n do
+    let ln = arr.(!i) in
+    if bracket_led ln && bracket_starts_word ln "[MACRO]" then begin
+      if prof_on then incr cnt_cm_macros;
+      match parse_macro_opener ln with
+      | None ->
+          trap_at Trap.Forbidden_syntax ~file:ln.file ~lineno:ln.lineno
+            ~msg:"[MACRO] requires a name" ()
+      | Some (name, params) ->
+          let j = ref (!i + 1) in
+          let closed = ref false in
+          while not !closed do
+            if !j >= n then
+              trap_at Trap.Forbidden_syntax ~file:ln.file
+                ~lineno:ln.lineno
+                ~msg:"unterminated [MACRO] (missing [END_MACRO])" ();
+            let bl = arr.(!j) in
+            if bracket_led bl && trimmed_eq bl "[END_MACRO]" then
+              closed := true
+            else if bracket_led bl
+                    && bracket_starts_word bl "[MACRO]" then
+              trap_at Trap.Forbidden_syntax ~file:bl.file
+                ~lineno:bl.lineno
+                ~msg:"nested [MACRO] definition" ()
+            else incr j
+          done;
+          if prof_on then
+            cnt_cm_body := !cnt_cm_body + (!j - !i - 1);
+          let body =
+            let rec slice k acc =
+              if k <= !i then acc else slice (k - 1) (arr.(k) :: acc)
+            in
+            slice (!j - 1) []
+          in
+          let new_mac = { mparams = params; mbody = body } in
+          (match Hashtbl.find_opt ctx.macros name with
+           | Some old_mac
+             when old_mac.mparams = new_mac.mparams &&
+                  (let rec eq_body a b =
+                     match a, b with
+                     | [], [] -> true
+                     | x :: xs, y :: ys ->
+                         x.len = y.len
+                         && (let rec eqc i =
+                               i >= x.len
+                               || (String.unsafe_get x.src (x.off + i)
+                                   = String.unsafe_get y.src (y.off + i)
+                                   && eqc (i + 1))
+                             in
+                             eqc 0)
+                         && eq_body xs ys
+                     | _ -> false
+                   in
+                   eq_body old_mac.mbody new_mac.mbody) ->
+               if prof_on then incr cnt_cm_dup
+           | Some _ ->
+               trap_at Trap.Duplicate_def ~file:ln.file
+                 ~lineno:ln.lineno
+                 ~msg:(Printf.sprintf "duplicate macro '%s'" name) ()
+           | None -> Hashtbl.replace ctx.macros name new_mac);
+          i := !j + 1
+    end
+    else begin
+      arr.(!out) <- ln;
+      incr out;
+      incr i
+    end
+  done;
+  let rec build k acc =
+    if k < 0 then acc else build (k - 1) (arr.(k) :: acc)
   in
-  let rec walk out = function
-    | [] -> List.rev out
-    | ln :: rest ->
-        if bracket_led ln && bracket_starts_word ln "[MACRO]" then begin
-          if prof_on then incr cnt_cm_macros;
-          match parse_macro_opener ln with
-          | None ->
-              trap_at Trap.Forbidden_syntax ~file:ln.file ~lineno:ln.lineno
-                ~msg:"[MACRO] requires a name" ()
-          | Some (name, params) ->
-              let (body, rest) = collect_body ln [] rest in
-              let new_mac = { mparams = params; mbody = body } in
-              (match Hashtbl.find_opt ctx.macros name with
-               | Some old_mac
-                 when old_mac.mparams = new_mac.mparams &&
-                      (* unit 122: span-wise body compare (was
-                         Util.map line_text both sides) *)
-                      (let rec eq_body a b =
-                         match a, b with
-                         | [], [] -> true
-                         | x :: xs, y :: ys ->
-                             x.len = y.len
-                             && (let rec eqc i =
-                                   i >= x.len
-                                   || (String.unsafe_get x.src (x.off + i)
-                                       = String.unsafe_get y.src (y.off + i)
-                                       && eqc (i + 1))
-                                 in
-                                 eqc 0)
-                             && eq_body xs ys
-                         | _ -> false
-                       in
-                       eq_body old_mac.mbody new_mac.mbody) ->
-                   if prof_on then incr cnt_cm_dup
-               | Some _ ->
-                   trap_at Trap.Duplicate_def ~file:ln.file
-                     ~lineno:ln.lineno
-                     ~msg:(Printf.sprintf "duplicate macro '%s'" name) ()
-               | None -> Hashtbl.replace ctx.macros name new_mac);
-              walk out rest
-        end
-        else walk (ln :: out) rest
-  in
-  walk [] lines
+  build (!out - 1) []
   end
 
 (* ---------------- #def dictionary ---------------- *)
@@ -3263,6 +3275,12 @@ let target_marker_of ln =
   else None
 
 let materialize_target_native lines =
+  (* unit 124: no @target marker anywhere -> identity (was
+     cons+rev copy of every line); marker scan is the same
+     per-line test the walk below performs *)
+  if not (List.exists (fun ln -> target_marker_of ln <> None) lines)
+  then lines
+  else begin
   let out = ref [] in
   let depth = ref 0 in
   let current = ref false in
@@ -3308,6 +3326,7 @@ let materialize_target_native lines =
            ~msg:"unterminated @target-begin block" ()
      | None -> ());
   List.rev !out
+  end
 
 let rec emit_lines ctx ~depth lines =
   let prev_depth = ctx.macro_depth in
