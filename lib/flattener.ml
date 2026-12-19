@@ -120,9 +120,45 @@ let read_file_lines path =
 
 (* Lexical path normalization: make absolute against cwd and fold
    "." / ".." components without touching the filesystem. *)
+let cwd_cache = ref None
+let getcwd_cached () =
+  match !cwd_cache with
+  | Some d -> d
+  | None ->
+      let d = Sys.getcwd () in
+      cwd_cache := Some d;
+      d
+
+(* unit 97: already-normalized absolute paths (the common case:
+   resolve_import output re-normalized by collect_file) return
+   as-is; identity holds iff no empty/dot/dotdot components and
+   no trailing slash, which the scan below verifies. *)
 let normalize_path path =
+  let n = String.length path in
+  let already =
+    n > 1 && path.[0] = '/' && path.[n - 1] <> '/'
+    && (let rec go i =
+          if i >= n then true
+          else if path.[i] = '/' then
+            (* component after this slash must not be "", ".", ".." *)
+            if i + 1 >= n then false
+            else if path.[i + 1] = '/' then false
+            else if path.[i + 1] = '.' then
+              if i + 2 >= n then false
+              else if path.[i + 2] = '/' then false
+              else if path.[i + 2] = '.' && (i + 3 >= n || path.[i + 3] = '/')
+              then false
+              else go (i + 1)
+            else go (i + 1)
+          else go (i + 1)
+        in
+        go 0)
+  in
+  if already then path
+  else
   let absolute =
-    if Util.starts_with path "/" then path else Filename.concat (Sys.getcwd ()) path
+    if Util.starts_with path "/" then path
+    else Filename.concat (getcwd_cached ()) path
   in
   let parts = Util.split_on_char '/' absolute in
   let stack = ref [] in
@@ -142,10 +178,19 @@ let dirname path =
   | Some 0 -> "/"
   | Some i -> String.sub path 0 i
 
+let env_list_cache : (string * string option * string list) list ref = ref []
 let env_list name =
-  match Sys.getenv_opt name with
-  | None -> []
-  | Some v -> Util.filter (fun s -> s <> "") (Util.split_on_char ':' v)
+  let v = Sys.getenv_opt name in
+  match List.find_opt (fun (n, ov, _) -> n = name && ov = v) !env_list_cache with
+  | Some (_, _, xs) -> xs
+  | None ->
+      let xs =
+        match v with
+        | None -> []
+        | Some v -> Util.filter (fun s -> s <> "") (Util.split_on_char ':' v)
+      in
+      env_list_cache := (name, v, xs) :: !env_list_cache;
+      xs
 
 let resolve_import ~from_file ~extra_paths path =
   (* Mirrors sci pkg/resolver.zig resolveRelativeImport: try
@@ -381,7 +426,11 @@ let is_ident_char c = Util.is_ident_char c
    keyword (ident not preceded by ident char), else a.b.c chain;
    quoted regions count as spaces. *)
 let check_forbidden line =
-  let raw = Util.strip_comment line.text in
+  (* unit 97: comment stripping fused into the scan (a [//] outside
+     quotes ends the scan, exactly where strip_comment cut), and a
+     found brace returns at once (brace outranks every other
+     finding, first brace wins). *)
+  let raw = line.text in
   let n = String.length raw in
   let is_ws = function
     | ' ' | '\012' | '\n' | '\r' | '\t' -> true
@@ -390,7 +439,9 @@ let check_forbidden line =
   let i0 = ref 0 in
   while !i0 < n && is_ws raw.[!i0] do incr i0 done;
   let skip =
-    !i0 >= n || raw.[!i0] = '$'
+    !i0 >= n
+    || (raw.[!i0] = '/' && !i0 + 1 < n && raw.[!i0 + 1] = '/')
+    || raw.[!i0] = '$'
     || (n - !i0 >= 6
         && raw.[!i0] = '@' && raw.[!i0 + 1] = 'c' && raw.[!i0 + 2] = 'o'
         && raw.[!i0 + 3] = 'n' && raw.[!i0 + 4] = 's' && raw.[!i0 + 5] = 't')
@@ -402,62 +453,74 @@ let check_forbidden line =
         ~msg:(Printf.sprintf "forbidden syntax '%s' in SA text" tok)
         ~hint:"SA is flat: use labels + jmp/br and #def offsets, no blocks or keywords" ()
     in
-    (* kw bits: if=1 else=2 while=4 for=8; brace: 0 none, else char code *)
-    let rec go i in_q esc prev_ident brace kw chain =
+    (* kw bits: if=1 else=2 while=4 for=8; brace: 0 none, else char code.
+       Dual quote state: [q]/[esc] is the forbidden scan's (escape
+       inside quotes), [sq]/[sesc] is strip_comment's (escape
+       outside quotes) deciding where a [//] comment cuts; the two
+       diverged historically and both are preserved exactly. *)
+    let rec go i q esc sq sesc prev_ident brace kw chain =
       if i >= n then (brace, kw, chain)
       else begin
         let c = raw.[i] in
-        if esc then go (i + 1) in_q false false brace kw chain
-        else if c = '\\' && in_q then go (i + 1) in_q true false brace kw chain
-        else if c = '"' then go (i + 1) (not in_q) false false brace kw chain
-        else if in_q then go (i + 1) in_q false false brace kw chain
-        else if Util.is_ident_start c then begin
-          let start = i in
-          let j = ref i in
-          while !j < n && is_ident_char raw.[!j] do incr j done;
-          let len = !j - start in
-          let kw =
-            if prev_ident then kw
-            else
-              match len with
-              | 2 when raw.[start] = 'i' && raw.[start + 1] = 'f' -> kw lor 1
-              | 4
-                when raw.[start] = 'e' && raw.[start + 1] = 'l'
-                     && raw.[start + 2] = 's' && raw.[start + 3] = 'e' ->
-                  kw lor 2
-              | 5
-                when raw.[start] = 'w' && raw.[start + 1] = 'h'
-                     && raw.[start + 2] = 'i' && raw.[start + 3] = 'l'
-                     && raw.[start + 4] = 'e' ->
-                  kw lor 4
-              | 3
-                when raw.[start] = 'f' && raw.[start + 1] = 'o'
-                     && raw.[start + 2] = 'r' ->
-                  kw lor 8
-              | _ -> kw
-          in
-          let chain =
-            if
-              (not chain) && !j + 1 < n && raw.[!j] = '.'
-              && Util.is_ident_start raw.[!j + 1]
-            then begin
-              let k = ref (!j + 1) in
-              while !k < n && is_ident_char raw.[!k] do incr k done;
-              !k + 1 < n && raw.[!k] = '.' && Util.is_ident_start raw.[!k + 1]
-            end
-            else chain
-          in
-          go !j in_q false true brace kw chain
-        end
+        if (not sesc) && (not sq) && c = '/' && i + 1 < n && raw.[i + 1] = '/'
+        then (brace, kw, chain)
         else begin
-          let brace =
-            if (c = '{' || c = '}') && brace = 0 then Char.code c else brace
+          let (sq, sesc) =
+            if sesc then (sq, false)
+            else if c = '\\' && not sq then (sq, true)
+            else if c = '"' then (not sq, false)
+            else (sq, false)
           in
-          go (i + 1) in_q false (is_ident_char c) brace kw chain
+          if esc then go (i + 1) q false sq sesc false brace kw chain
+          else if c = '\\' && q then go (i + 1) q true sq sesc false brace kw chain
+          else if c = '"' then go (i + 1) (not q) false sq sesc false brace kw chain
+          else if q then go (i + 1) q false sq sesc false brace kw chain
+          else if Util.is_ident_start c then begin
+            let start = i in
+            let j = ref i in
+            while !j < n && is_ident_char raw.[!j] do incr j done;
+            let len = !j - start in
+            let kw =
+              if prev_ident then kw
+              else
+                match len with
+                | 2 when raw.[start] = 'i' && raw.[start + 1] = 'f' -> kw lor 1
+                | 4
+                  when raw.[start] = 'e' && raw.[start + 1] = 'l'
+                       && raw.[start + 2] = 's' && raw.[start + 3] = 'e' ->
+                    kw lor 2
+                | 5
+                  when raw.[start] = 'w' && raw.[start + 1] = 'h'
+                       && raw.[start + 2] = 'i' && raw.[start + 3] = 'l'
+                       && raw.[start + 4] = 'e' ->
+                    kw lor 4
+                | 3
+                  when raw.[start] = 'f' && raw.[start + 1] = 'o'
+                       && raw.[start + 2] = 'r' ->
+                    kw lor 8
+                | _ -> kw
+            in
+            let chain =
+              if
+                (not chain) && !j + 1 < n && raw.[!j] = '.'
+                && Util.is_ident_start raw.[!j + 1]
+              then begin
+                let k = ref (!j + 1) in
+                while !k < n && is_ident_char raw.[!k] do incr k done;
+                !k + 1 < n && raw.[!k] = '.' && Util.is_ident_start raw.[!k + 1]
+              end
+              else chain
+            in
+            (* ident chars cannot change strip state; sesc was
+               consumed by the first char above *)
+            go !j q false sq false true brace kw chain
+          end
+          else if c = '{' || c = '}' then (Char.code c, kw, chain)
+          else go (i + 1) q false sq sesc (is_ident_char c) brace kw chain
         end
       end
     in
-    let (brace, kw, chain) = go 0 false false false 0 0 false in
+    let (brace, kw, chain) = go 0 false false false false false 0 0 false in
     if brace <> 0 then bad (String.make 1 (Char.chr brace))
     else if kw land 1 <> 0 then bad "if"
     else if kw land 2 <> 0 then bad "else"
