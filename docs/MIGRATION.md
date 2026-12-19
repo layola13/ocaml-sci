@@ -2770,6 +2770,58 @@ sqlite3_step、删索引、文件库重开登记）；
 pragma101 语料原以 table_xinfo/index_info
 作未知坏形的两条改用 module_list/
 foreign_key_check（仍未知、报错口径不变）。
+单元103 sqlite_master / sqlite_schema 目录表
+只读查询最小形（interp+ASM 同语义，口径先经
+python3 sqlite3 实测）：目录表以物化临时表
+（interp）/每 db 一个目录槽（ASM，每语句重建）
+接入普通读路径，列形 type/name/tbl_name/
+rootpage/sql 同实测；SELECT（含 WHERE/ORDER
+BY/GROUP BY/聚合/DISTINCT/表达式）、JOIN、
+UNION、IN/EXISTS/标量子查询、INSERT..SELECT
+源、CTAS 源、CREATE VIEW 定义、触发器体均可
+读，exec 丢弃行、query_json 回全行、prepare
+只验形、step_json/sqlite3_step 逐行（每 step
+按当前登记重算，同 pragma101/102），事务内
+见未提交 DDL、回滚随之消失，文件库重开登记
+照常列出。行一对象一行：表、显式索引、视图
+（含破视图）、触发器，至多 4+8+4+8=24 行；
+行序按表/索引/视图/触发器分组、组内按名
+（大小写不敏感）排序——登记无跨类创建序，
+与 SQLite 的创建序不同，偏离明记。登记没有
+的信息不编造：原始 CREATE 文本未登记，sql
+恒 NULL（SQLite 回 CREATE 文本、仅 autoindex
+为 NULL；本引擎 PK/UNIQUE 约束集不是索引
+登记，目录亦不回 sqlite_autoindex 行，沿
+单元101 口径）；无页号，rootpage 恒 0
+（SQLite 视图/触发器为 0、表/索引为页号）。
+目录自身不在行内（同实测）。只读与保留名：
+INSERT/UPDATE/DELETE 目录报错 1（prepare 期
+即拒）；CREATE TABLE/VIEW/INDEX/TRIGGER/CTAS
+以目录名为名报错 1（IF NOT EXISTS 不豁免，
+同实测），ALTER 改名到目录名报错，DROP
+TABLE/VIEW、ALTER 目录报错（IF EXISTS 不
+豁免，同实测），CREATE INDEX ON 目录、CREATE
+TRIGGER ON 目录报错；DROP INDEX/TRIGGER
+IF EXISTS 目录名无此对象、静默成功（同
+实测）。仅 sqlite_master/sqlite_schema 两名
+保留，其余 sqlite_ 前缀仍可作对象名（SQLite
+全前缀保留，偏离沿单元74 口径）；无
+main. 前缀表名形（全引擎无 schema 限定表名，
+main.sqlite_master 报错）、无 rowid 列
+（select rowid 报错）、两目录名 JOIN 报错
+（SQLite 报列歧义），FK REFERENCES 目录在
+DML 时按父表缺失报错。PRAGMA table_info/
+table_xinfo(sqlite_master/sqlite_schema) 回
+五列及 SQLite 类型 TEXT/TEXT/TEXT/INT/TEXT
+（单元101 条目中目录表不存在、回空行的
+口径自本单元起改此）；index_list/
+foreign_key_list(目录) 回空行（同实测）。
+新增 catalog103 双侧同语料 192 项检查（空库、
+四类对象全行、WHERE/ORDER/GROUP/JOIN/子查询/
+UNION、pragma 四形、step/sqlite3_step、写与
+DDL 保留名 22 形、INSERT..SELECT/CTAS/视图
+读目录、事务、破视图、删索引/触发器/视图、
+busy_timeout 不变、文件库重开登记）。
 sys 文件内在函数与 sa_std_read.
 sa_std 声明 extern 已全覆盖；剩余工作为语料回归、边界加固与性能。
 

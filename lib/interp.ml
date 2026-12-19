@@ -1488,6 +1488,13 @@ exception Sq_error of int
 
 let sq_upper s = String.uppercase_ascii s
 
+(* unit 103: the read-only catalog table, under
+   either of its SQLite names *)
+let sq_catalog_name s =
+  match sq_upper s with
+  | "SQLITE_MASTER" | "SQLITE_SCHEMA" -> true
+  | _ -> false
+
 (* unit 97 persistence (interp side): a file-backed db
    (open path other than "" / ":memory:") loads on open
    and saves after every successful non-SELECT statement
@@ -7396,6 +7403,12 @@ let sq_select_tables db tname join =
        | Some (uname, left, lref, rref) ->
            if sq_upper uname = sq_upper tname then
              raise (Sq_error 1);
+           (* unit 103: the two catalog names are one
+              table; joining them is a self-join
+              (SQLite: ambiguous columns) *)
+           if sq_catalog_name tname
+              && sq_catalog_name uname then
+             raise (Sq_error 1);
            (match sq_table_of db uname with
             | None -> raise (Sq_error 1)
             | Some u ->
@@ -8834,7 +8847,10 @@ let sq_trig_refs_col db tname col =
    columns are registered) plus the trailing
    rowid row seqno=n, cid=-1, name NULL, key 0,
    as SQLite.  A table, view or missing name
-   answers no index rows, as SQLite. *)
+   answers no index rows, as SQLite.  Unit 103:
+   table_info / table_xinfo on the catalog
+   (sqlite_master / sqlite_schema) answer its
+   five columns with their SQLite types. *)
 let sq_pragma101_rows db kind arg =
   let int i = Sq_int (Int64.of_int i) in
   let text t = Sq_text t in
@@ -8917,6 +8933,17 @@ let sq_pragma101_rows db kind arg =
       let rows =
         match arg with
         | None | Some "" -> []
+        | Some obj when sq_catalog_name obj
+                        && sq_table_of db obj = None
+                        && sq_view_of db obj = None ->
+            List.mapi
+              (fun ci (cname, ctype) ->
+                 [ int ci; text cname; text ctype;
+                   int 0; Sq_null; int 0 ]
+                 @ (if kind = 9 then [ int 0 ] else []))
+              [ ("type", "TEXT"); ("name", "TEXT");
+                ("tbl_name", "TEXT");
+                ("rootpage", "INT"); ("sql", "TEXT") ]
         | Some obj ->
             (match sq_table_of db obj with
              | Some t ->
@@ -9089,6 +9116,9 @@ let sq_execute_raw db binds = function
   | Sq_create (if_not_exists, tname, cols, notnull,
                int_type, sets, pk_count, defaults, checks,
                fk_stages) ->
+      (* unit 103: the catalog names are reserved,
+         IF NOT EXISTS does not exempt, as SQLite *)
+      if sq_catalog_name tname then raise (Sq_error 1);
       (match sq_table_of db tname with
        | Some _ ->
            if not if_not_exists then raise (Sq_error 1)
@@ -9209,8 +9239,10 @@ let sq_execute_raw db binds = function
       None
   | Sq_drop (if_exists, tname) ->
       (* unit 93: DROP TABLE on a view errors, even
-         under IF EXISTS, as SQLite *)
-      if sq_view_of db tname <> None then
+         under IF EXISTS, as SQLite; unit 103: the
+         catalog may not be dropped either *)
+      if sq_view_of db tname <> None
+         || sq_catalog_name tname then
         raise (Sq_error 1);
       (match sq_table_of db tname with
        | Some _ ->
@@ -9241,6 +9273,7 @@ let sq_execute_raw db binds = function
          then columns, the 8-index bound, and existing
          duplicates for UNIQUE (nothing registers on
          error). *)
+      if sq_catalog_name iname then raise (Sq_error 1);
       let t =
         match sq_table_of db tname with
         | Some t -> t
@@ -9301,6 +9334,7 @@ let sq_execute_raw db binds = function
          (documented deviation from SQLite, which
          defers the arity check to query time);
          the 32-row bound is query-time only. *)
+      if sq_catalog_name vname then raise (Sq_error 1);
       if sq_table_of db vname <> None
          || sq_view_of db vname <> None
       then begin
@@ -9323,7 +9357,9 @@ let sq_execute_raw db binds = function
   | Sq_drop_view (if_exists, vname) ->
       (* unit 93: DROP VIEW on a table errors, even
          under IF EXISTS, as SQLite; an index name
-         or unknown name is no such view *)
+         or unknown name is no such view; unit 103:
+         the catalog may not be dropped *)
+      if sq_catalog_name vname then raise (Sq_error 1);
       (match sq_view_of db vname with
        | Some _ ->
            db.sq_views <-
@@ -9344,7 +9380,11 @@ let sq_execute_raw db binds = function
          trigger name then skips silently under
          IF NOT EXISTS, else errors; the name may
          equal a table/view/index name (separate
-         namespace, measured); at most 8 triggers *)
+         namespace, measured); at most 8 triggers;
+         unit 103: the catalog names are reserved
+         here too, and ON the catalog finds no
+         real table *)
+      if sq_catalog_name trname then raise (Sq_error 1);
       (match sq_table_of db tname with
        | None -> raise (Sq_error 1)
        | Some t ->
@@ -9493,8 +9533,10 @@ let sq_execute_raw db binds = function
       if sq_index_of db new_name <> None then
         raise (Sq_error 1);
       (* unit 93: nor a view name; view definitions
-         referencing the table follow the new name *)
-      if sq_view_of db new_name <> None then
+         referencing the table follow the new name;
+         unit 103: nor a catalog name *)
+      if sq_view_of db new_name <> None
+         || sq_catalog_name new_name then
         raise (Sq_error 1);
       let views =
         sq_views_rewritten db (fun text ->
@@ -10694,6 +10736,82 @@ let sq_select_expanded db binds stmt =
   sq_validate db stmt;
   sq_select_raw db binds (sq_materialize db binds stmt)
 
+(* Unit 103 catalog table (sqlite_master /
+   sqlite_schema), materialized from the registries
+   like a view: columns type/name/tbl_name/
+   rootpage/sql, one row per table, index, view
+   and trigger (at most 4+8+4+8=24), grouped in
+   that order and name-sorted within a group (the
+   registries hold no cross-kind creation order).
+   The original CREATE text is not registered, so
+   sql is NULL for every row (SQLite answers the
+   CREATE text, NULL only for autoindexes, which
+   are not registered here either); no page
+   numbers exist, so rootpage is 0 for every row
+   (SQLite: 0 for views/triggers, a page number
+   for tables/indexes).  Both deviations are
+   documented in docs/MIGRATION.md. *)
+let sq_catalog_table db written =
+  let by_name rows =
+    let name_of row =
+      match List.nth row 1 with
+      | Sq_text s -> sq_upper s
+      | _ -> ""
+    in
+    List.sort
+      (fun a b -> String.compare (name_of a) (name_of b))
+      rows
+  in
+  let row ty name tbl =
+    [ Sq_text ty; Sq_text name; Sq_text tbl;
+      Sq_int 0L; Sq_null ]
+  in
+  let rows =
+    by_name
+      (List.map
+         (fun t -> row "table" t.sq_name t.sq_name)
+         db.sq_tables)
+    @ by_name
+        (List.map
+           (fun ix ->
+              row "index" ix.sq_ix_name ix.sq_ix_table)
+           db.sq_indexes)
+    @ by_name
+        (List.map
+           (fun v -> row "view" v.sq_v_name v.sq_v_name)
+           db.sq_views)
+    @ by_name
+        (List.map
+           (fun tr ->
+              row "trigger" tr.sq_tr_name tr.sq_tr_table)
+           db.sq_triggers)
+  in
+  let cols =
+    [ "type"; "name"; "tbl_name"; "rootpage"; "sql" ]
+  in
+  { sq_name = written; sq_cols = cols; sq_rows = rows;
+    sq_notnull = List.map (fun _ -> false) cols;
+    sq_uniq = []; sq_rowid = None;
+    sq_defaults = List.map (fun _ -> None) cols;
+    sq_checks = []; sq_pk = None; sq_fks = [] }
+
+(* catalog temporaries for the catalog names a
+   statement reads (none when a legacy real table
+   or view already holds the name) *)
+let sq_catalog_temps db refs =
+  let seen = ref [] in
+  List.filter_map
+    (fun r ->
+       if sq_catalog_name r
+          && sq_table_of db r = None
+          && sq_view_of db r = None
+          && not (List.mem (sq_upper r) !seen)
+       then begin
+         seen := sq_upper r :: !seen;
+         Some (sq_catalog_table db r)
+       end else None)
+    refs
+
 let sq_expand_db db stmt =
   let temps = ref [] in
   let rec materialize visiting v =
@@ -10716,7 +10834,10 @@ let sq_expand_db db stmt =
         (sq_read_refs db v.sq_v_inner);
       let db' =
         { db with
-          sq_tables = db.sq_tables @ !temps;
+          sq_tables =
+            db.sq_tables @ !temps
+            @ sq_catalog_temps db
+                (sq_read_refs db v.sq_v_inner);
           sq_views = [] }
       in
       let (names, rows) =
@@ -10742,9 +10863,14 @@ let sq_expand_db db stmt =
            materialize [] v
        | _ -> ())
     (sq_read_refs db stmt);
+  let catalog =
+    sq_catalog_temps db (sq_read_refs db stmt)
+  in
   ({ db with
-     sq_tables = db.sq_tables @ !temps; sq_views = [] },
-   List.map (fun t -> sq_upper t.sq_name) !temps)
+     sq_tables = db.sq_tables @ !temps @ catalog;
+     sq_views = [] },
+   List.map (fun t -> sq_upper t.sq_name)
+     (!temps @ catalog))
 
 (* CREATE VIEW trial (see sq_view_trial_ref): the
    inner SELECT over the expanded db, or None when
@@ -10773,7 +10899,14 @@ let sq_write_target = function
    only; writing a view errors here *)
 let sq_validate_prepare db stmt =
   (match sq_write_target stmt with
-   | Some tname when sq_view_of db tname <> None ->
+   | Some tname
+     when sq_view_of db tname <> None
+          || sq_catalog_name tname ->
+       raise (Sq_error 1)
+   | _ -> ());
+  (match stmt with
+   | Sq_ctas (_, tname, _, _)
+     when sq_catalog_name tname ->
        raise (Sq_error 1)
    | _ -> ());
   match stmt with
@@ -11379,6 +11512,9 @@ let sq_fk_enforce db binds stmt before_tables before_indexes =
 
 let sq_execute_core_raw db binds stmt =
   match stmt with
+  | Sq_ctas (_, tname, _, _)
+    when sq_catalog_name tname ->
+      raise (Sq_error 1)
   | Sq_ctas (if_not_exists, tname, _, _)
     when sq_table_of db tname <> None
          || sq_view_of db tname <> None ->
@@ -11402,7 +11538,9 @@ let sq_execute_core_raw db binds stmt =
       sq_execute_raw db binds stmt
   | _ ->
       (match sq_write_target stmt with
-       | Some tname when sq_view_of db tname <> None ->
+       | Some tname
+         when sq_view_of db tname <> None
+              || sq_catalog_name tname ->
            raise (Sq_error 1)
        | _ -> ());
       let (db', temps) = sq_expand_db db stmt in
