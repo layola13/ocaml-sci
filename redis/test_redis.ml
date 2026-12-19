@@ -224,4 +224,4 @@ check "xsetid-omit-xadd-next" (Store.exec ["XADD";"xs3";"2000-1";"f";"c"]=Resp.B
 ignore(Store.exec ["XADD";"xs4";"1000-0";"f";"a"]);ignore(Store.exec ["XADD";"xs4";"1001-0";"f";"b"]);ignore(Store.exec ["XADD";"xs4";"1002-0";"f";"c"]);
 ignore(Store.exec ["XTRIM";"xs4";"MAXLEN";"1"]);
 check "xtrim-maxdeleted" (match Store.exec ["XINFO";"STREAM";"xs4"] with Resp.Array (Some [_;Resp.Int 1L;_;Resp.Bulk (Some "1002-0");_;Resp.Bulk (Some "1001-0");_;Resp.Int 3L;_;_;_;_])->true|_->false);
-check "xclaim" (match Store.exec ["XCLAIM";"xr";"g1";"c1";"0";"0-1"] with Resp.Array (Some _)->true|_->false);print_endline "redis tests OK"
+check "xclaim" (match Store.exec ["XCLAIM";"xr";"g1";"c1";"0";"0-1"] with Resp.Array (Some _)->true|_->false);check "xclaim-justid" (match Store.exec ["XCLAIM";"xr";"g1";"c1";"0";"JUSTID"] with Resp.Array (Some _)->true|_->false);print_endline "redis tests OK"
