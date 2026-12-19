@@ -79091,6 +79091,13 @@ let test_js_e2e () =
            "@main() -> i32:\nL_E:\n    a = fmul 1.5, 4.0\n    b = fdiv a, 2.0\n    ok = fcmp_eq b, 3.0\n    !a\n    !b\n    br ok -> L_Y, L_N\n\
             L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
             L_N:\n    !ok\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n");
+        ("float_boxed",
+         "@extern sa_math_atan(x: f64) -> f64\n\
+          @extern sa_math_sqrt(x: f64) -> f64\n"
+         ^ prog
+             "@main() -> i32:\nL_E:\n    slot = alloc 8\n    store slot+0, 4607182418800017408 as i64\n    x = load slot+0 as i64\n    y = call @sa_math_atan(x)\n    store slot+0, y as i64\n    z = load slot+0 as f64\n    lo = fcmp_gt z, 0.78\n    hi = fcmp_lt z, 0.79\n    c1 = and lo, hi\n    store slot+0, 4621819117588971520 as i64\n    w = load slot+0 as i64\n    r = call @sa_math_sqrt(w)\n    c2 = fcmp_eq r, 4.0\n    p = fmul r, r\n    c3 = fcmp_eq p, 16.0\n    n = fptosi p\n    c4 = eq n, 16\n    f = sitofp n\n    c5 = fcmp_eq f, 16.0\n    c12 = and c1, c2\n    c34 = and c3, c4\n    ok1 = and c12, c34\n    ok = and ok1, c5\n    !slot\n    !x\n    !y\n    !z\n    !lo\n    !hi\n    !c1\n    !w\n    !r\n    !c2\n    !p\n    !c3\n    !n\n    !c4\n    !f\n    !c5\n    !c12\n    !c34\n    !ok1\n    br ok -> L_Y, L_N\n\
+             L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
+             L_N:\n    !ok\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n");
         ("vtable",
          prog
            "@const VT = vtable { call = @dbl }\n\

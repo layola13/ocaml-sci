@@ -1386,7 +1386,25 @@ function __sge(a, b) {
   return (typeof a === "bigint" || typeof b === "bigint"
     ? __i64(a) >= __i64(b) : a >= b) ? 1 : 0;
 }
-function __f64v(a) { return typeof a === "bigint" ? Number(a) : a; }
+/* Float registers hold the f64 bit pattern as a signed BigInt
+   word, like every other 64-bit register (komodo ocaml-sa code
+   loads boxed floats as i64 and passes the bits to f64 externs
+   and fmul; the interpreter/ASM treat the register as bits).
+   [__f64v] reinterprets a word to the JS Number value (a Number
+   operand is already a value, e.g. an f32 or a helper result);
+   [__f64bits] wraps a Number value back to the word. */
+function __f64v(a) { return typeof a === "bigint" ? __bitcast_i2f64(a) : a; }
+function __f64bits(v) {
+  return typeof v === "bigint" ? v : __bitcast_f2i(v, 64, 64, true);
+}
+function __f32v(a) {
+  return typeof a === "bigint"
+    ? __bitcast_i2f32(Number(BigInt.asUintN(32, a))) : a;
+}
+function __i64bits(v) {
+  return typeof v === "bigint" ? v
+    : BigInt.asIntN(64, BigInt(__truncn(v)));
+}
 function __fptosi64(a) {
   if (Number.isNaN(a)) return 0n;
   if (a === Infinity) return 9223372036854775807n;
@@ -1541,7 +1559,8 @@ function __load(ptr, ty) {
     case "u64": return __dv.getBigInt64(ptr, true);
     case "ptr": return Number(__dv.getBigInt64(ptr, true));
     case "f32": return __dv.getFloat32(ptr, true);
-    case "f64": return __dv.getFloat64(ptr, true);
+    /* f64 loads yield the bit-pattern word (see __f64v). */
+    case "f64": return __dv.getBigInt64(ptr, true);
     default: throw new Error("sa-js: load of unsupported type " + ty);
   }
 }
@@ -1558,8 +1577,8 @@ function __store(ptr, ty, v) {
     case "u64": case "ptr":
       __dv.setBigUint64(ptr, BigInt.asUintN(64, __i64(v)), true);
       return;
-    case "f32": __dv.setFloat32(ptr, v, true); return;
-    case "f64": __dv.setFloat64(ptr, v, true); return;
+    case "f32": __dv.setFloat32(ptr, __f32v(v), true); return;
+    case "f64": __dv.setFloat64(ptr, __f64v(v), true); return;
     default: throw new Error("sa-js: store of unsupported type " + ty);
   }
 }
@@ -28709,9 +28728,9 @@ let value_js ctx = function
         Printf.sprintf "(%Ldn)" n
       else Int64.to_string n
   | Float_lit f ->
-      if Float.is_nan f then "NaN"
-      else if Float.is_infinite f then (if f > 0.0 then "Infinity" else "-Infinity")
-      else Printf.sprintf "%.17g" f
+      (* Bit-pattern word, like every 64-bit register (see
+         [__f64v] in the prelude). *)
+      Printf.sprintf "(%Ldn)" (Int64.bits_of_float f)
   | Text_lit s ->
       (match Hashtbl.find_opt ctx.text_addr s with
        | Some e -> e
@@ -28812,17 +28831,27 @@ let op_js ctx dst op a b c target_ty =
     | Op_ule -> Printf.sprintf "(__ucmp(%s, %s) <= 0 ? 1 : 0)" a (b ())
     | Op_ugt -> Printf.sprintf "(__ucmp(%s, %s) > 0 ? 1 : 0)" a (b ())
     | Op_uge -> Printf.sprintf "(__ucmp(%s, %s) >= 0 ? 1 : 0)" a (b ())
-    | Op_fadd -> Printf.sprintf "(%s + %s)" a (b ())
-    | Op_fsub -> Printf.sprintf "(%s - %s)" a (b ())
-    | Op_fmul -> Printf.sprintf "(%s * %s)" a (b ())
-    | Op_fdiv -> Printf.sprintf "(%s / %s)" a (b ())
-    | Op_fneg -> Printf.sprintf "(-%s)" a
-    | Op_fcmp_eq -> Printf.sprintf "(%s === %s ? 1 : 0)" a (b ())
-    | Op_fcmp_ne -> Printf.sprintf "(%s !== %s ? 1 : 0)" a (b ())
-    | Op_fcmp_lt -> Printf.sprintf "(%s < %s ? 1 : 0)" a (b ())
-    | Op_fcmp_le -> Printf.sprintf "(%s <= %s ? 1 : 0)" a (b ())
-    | Op_fcmp_gt -> Printf.sprintf "(%s > %s ? 1 : 0)" a (b ())
-    | Op_fcmp_ge -> Printf.sprintf "(%s >= %s ? 1 : 0)" a (b ())
+    | Op_fadd ->
+        Printf.sprintf "__f64bits(__f64v(%s) + __f64v(%s))" a (b ())
+    | Op_fsub ->
+        Printf.sprintf "__f64bits(__f64v(%s) - __f64v(%s))" a (b ())
+    | Op_fmul ->
+        Printf.sprintf "__f64bits(__f64v(%s) * __f64v(%s))" a (b ())
+    | Op_fdiv ->
+        Printf.sprintf "__f64bits(__f64v(%s) / __f64v(%s))" a (b ())
+    | Op_fneg -> Printf.sprintf "__f64bits(-__f64v(%s))" a
+    | Op_fcmp_eq ->
+        Printf.sprintf "(__f64v(%s) === __f64v(%s) ? 1 : 0)" a (b ())
+    | Op_fcmp_ne ->
+        Printf.sprintf "(__f64v(%s) !== __f64v(%s) ? 1 : 0)" a (b ())
+    | Op_fcmp_lt ->
+        Printf.sprintf "(__f64v(%s) < __f64v(%s) ? 1 : 0)" a (b ())
+    | Op_fcmp_le ->
+        Printf.sprintf "(__f64v(%s) <= __f64v(%s) ? 1 : 0)" a (b ())
+    | Op_fcmp_gt ->
+        Printf.sprintf "(__f64v(%s) > __f64v(%s) ? 1 : 0)" a (b ())
+    | Op_fcmp_ge ->
+        Printf.sprintf "(__f64v(%s) >= __f64v(%s) ? 1 : 0)" a (b ())
     | Op_trunc ->
         let signed =
           match target_ty with
@@ -28837,19 +28866,22 @@ let op_js ctx dst op a b c target_ty =
         if lhs_bits < 64 then Printf.sprintf "__trunc(%s, %d)" a lhs_bits
         else a
     | Op_sext -> Printf.sprintf "__sext(%s, %d)" a bits
-    | Op_fptosi -> trunc (Printf.sprintf "__fptosi64(%s)" a)
+    | Op_fptosi -> trunc (Printf.sprintf "__fptosi64(__f64v(%s))" a)
     | Op_sitofp | Op_uitofp ->
         (* f32 targets round to float32 (400); uitofp of a
-           negative-held u64 goes through __u (388 class) *)
+           negative-held u64 goes through __u (388 class);
+           f64 results are bit-pattern words *)
         let v =
           if op = Op_uitofp then Printf.sprintf "__u(%s)" a
-          else Printf.sprintf "__f64v(%s)" a
+          else Printf.sprintf "__num(%s)" a
         in
         if target_ty = Some F32 then Printf.sprintf "Math.fround(%s)" v
-        else v
-    | Op_fpext -> a
+        else Printf.sprintf "__f64bits(%s)" v
+    | Op_fpext -> Printf.sprintf "__f64bits(__f32v(%s))" a
     | Op_fptrunc ->
-        if target_ty = Some F32 then Printf.sprintf "Math.fround(%s)" a else a
+        if target_ty = Some F32 then
+          Printf.sprintf "Math.fround(__f64v(%s))" a
+        else a
     | Op_bitcast ->
         (* reinterpret, mirroring the interpreter: float<->int
            goes through the bit pattern (400/402), int->int masks
@@ -28860,13 +28892,16 @@ let op_js ctx dst op a b c target_ty =
              let signed =
                match t with I1 | I8 | I16 | I32 | I64 -> true | _ -> false
              in
-             Printf.sprintf "__bitcast_f2i(%s, %d, %d, %s)" a
+             Printf.sprintf "__bitcast_f2i(%s, %d, %d, %s)"
+               (if lhs_ty = Some F32 then
+                  Printf.sprintf "__f32v(%s)" a
+                else Printf.sprintf "__f64v(%s)" a)
                (if lhs_ty = Some F32 then 32 else 64) bits
                (if signed then "true" else "false")
          | Some t, Some (F32 | F64) when is_integer t ->
              if target_ty = Some F32 then
                Printf.sprintf "__bitcast_i2f32(%s)" a
-             else Printf.sprintf "__bitcast_i2f64(%s)" a
+             else Printf.sprintf "__i64bits(%s)" a
          | _, Some t when is_integer t ->
              let signed =
                match t with I1 | I8 | I16 | I32 | I64 -> true | _ -> false
@@ -28933,11 +28968,26 @@ let call_js ctx dst func args =
         [ 3 ]
     | _ -> []
   in
+  (* f64/f32 parameters arrive as bit-pattern words; helpers
+     consume JS Number values, so reinterpret at the boundary
+     (komodo code passes boxed-float bits to the sa_math family). *)
+  let param_ty i =
+    match find_sig ctx.m func with
+    | Some s -> (
+        match List.nth_opt s.params i with
+        | Some p -> Some p.pty
+        | None -> None)
+    | None -> None
+  in
   let arg i =
     match List.nth_opt argv i with
     | Some v ->
         if List.mem i raw_args then v
-        else Printf.sprintf "__num(%s)" v
+        else
+          (match param_ty i with
+           | Some F64 -> Printf.sprintf "__f64v(%s)" v
+           | Some F32 -> Printf.sprintf "__f32v(%s)" v
+           | _ -> Printf.sprintf "__num(%s)" v)
     | None ->
         raise (Emit_error ("build-js: call to " ^ func ^ " missing argument"))
   in
@@ -28975,16 +29025,30 @@ let call_js ctx dst func args =
     | Some s -> s.return_ty = I64 || s.return_ty = U64
     | None -> false
   in
+  (* f64 results wrap back to the bit-pattern word. *)
+  let ret_f64 =
+    match find_sig ctx.m func with
+    | Some s -> s.return_ty = F64
+    | None -> false
+  in
   let assign e =
     let e =
       if native_fallible && not declared_fallible then
         let e = Printf.sprintf "(%s)[1]" e in
-        if ret_wide then Printf.sprintf "__bigret(%s)" e else e
+        if ret_wide then Printf.sprintf "__bigret(%s)" e
+        else if ret_f64 then Printf.sprintf "__f64bits(%s)" e
+        else e
       else if declared_fallible && not native_fallible then
         if ret_wide then Printf.sprintf "[0, __bigret(%s)]" e
+        else if ret_f64 then Printf.sprintf "[0, __f64bits(%s)]" e
         else Printf.sprintf "[0, %s]" e
+      else if native_fallible && declared_fallible && ret_f64 then
+        Printf.sprintf
+          "(function (__p) { return [__p[0], __f64bits(__p[1])]; })(%s)" e
       else if ret_wide && not declared_fallible then
         Printf.sprintf "__bigret(%s)" e
+      else if ret_f64 && not declared_fallible then
+        Printf.sprintf "__f64bits(%s)" e
       else e
     in
     match dst with
