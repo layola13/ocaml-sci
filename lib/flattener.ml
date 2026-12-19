@@ -874,56 +874,94 @@ let trimmed_eq ln word =
    then trailing comma/space/tab stripped (strip_macro_param
    order).  Returns None when there is no name token. *)
 let parse_macro_opener ln =
+  (* unit 117: state-passing token scan (was refs + spans list +
+     rev + strip closures per opener; 4725 openers on 963).
+     Token/strip semantics transcribed exactly. *)
   let txt = ln.src in
   let n = ln.off + ln.len in
   let is_ws c =
     c = ' ' || c = '\012' || c = '\n' || c = '\r' || c = '\t'
   in
-  let j = ref ln.off in
-  while !j < n && is_ws (String.unsafe_get txt !j) do incr j done;
-  let e = ref n in
-  while !e > !j + 7 && is_ws (String.unsafe_get txt (!e - 1)) do
-    decr e
-  done;
+  let rec skip_ws i =
+    if i < n && is_ws (String.unsafe_get txt i) then skip_ws (i + 1)
+    else i
+  in
+  let j = skip_ws ln.off in
+  let rec trim_end e =
+    if e > j + 7 && is_ws (String.unsafe_get txt (e - 1)) then
+      trim_end (e - 1)
+    else e
+  in
+  let e = trim_end n in
   let is_sep c = c = ' ' || c = '\t' || c = '\r' || c = ',' in
-  let spans = ref [] in
-  let i = ref (!j + 7) in
-  while !i < !e do
-    while !i < !e && is_sep (String.unsafe_get txt !i) do incr i done;
-    if !i < !e then begin
-      let start = !i in
-      while !i < !e && not (is_sep (String.unsafe_get txt !i)) do
-        incr i
-      done;
-      spans := (start, !i) :: !spans
+  let rec skip_sep i =
+    if i < e && is_sep (String.unsafe_get txt i) then skip_sep (i + 1)
+    else i
+  in
+  let rec tok_end i =
+    if i < e && not (is_sep (String.unsafe_get txt i)) then
+      tok_end (i + 1)
+    else i
+  in
+  (* strip_macro_param on span [a,b): ws-trim, one leading '%',
+     trailing comma/space/tab *)
+  let strip_span a b =
+    let rec fwd a =
+      if a < b && is_ws (String.unsafe_get txt a) then fwd (a + 1)
+      else a
+    in
+    let a = fwd a in
+    let rec back b =
+      if b > a && is_ws (String.unsafe_get txt (b - 1)) then
+        back (b - 1)
+      else b
+    in
+    let b = back b in
+    let a =
+      if a < b && String.unsafe_get txt a = '%' then a + 1 else a
+    in
+    let rec back2 b =
+      if b > a then begin
+        let c = String.unsafe_get txt (b - 1) in
+        if c = ',' || c = ' ' || c = '\t' then back2 (b - 1) else b
+      end
+      else b
+    in
+    let b = back2 b in
+    String.sub txt a (b - a)
+  in
+  let rec params i acc =
+    let i = skip_sep i in
+    if i >= e then List.rev acc
+    else begin
+      let j = tok_end i in
+      params j (strip_span i j :: acc)
     end
-  done;
-  match List.rev !spans with
-  | [] -> None
-  | (a, b) :: rest ->
-      let strip_span (a, b) =
-        let a = ref a and b = ref b in
-        while !a < !b && is_ws (String.unsafe_get txt !a) do incr a done;
-        while !b > !a && is_ws (String.unsafe_get txt (!b - 1)) do
-          decr b
-        done;
-        if !a < !b && String.unsafe_get txt !a = '%' then incr a;
-        while
-          !b > !a
-          &&
-          (let c = String.unsafe_get txt (!b - 1) in
-           c = ',' || c = ' ' || c = '\t')
-        do
-          decr b
-        done;
-        String.sub txt !a (!b - !a)
-      in
-      Some (String.sub txt a (b - a), Util.map strip_span rest)
+  in
+  let i = skip_sep (j + 7) in
+  if i >= e then None
+  else begin
+    let j = tok_end i in
+    Some (String.sub txt i (j - i), params j [])
+  end
+
+(* unit 117: '['-led test with first-byte fast path (most lines
+   start non-ws); equivalent to first_non_ws ln = '[' *)
+let bracket_led ln =
+  if ln.len = 0 then false
+  else begin
+    let c = String.unsafe_get ln.src ln.off in
+    if c = '[' then true
+    else if c = ' ' || c = '\012' || c = '\n' || c = '\r'
+            || c = '\t'
+    then first_non_ws ln = '['
+    else false
+  end
 
 let collect_macros ctx lines =
   (* unit 101: no '['-led line -> no macro can open; return the
      list itself instead of Array.of_list + cons + rev copies *)
-  if not (List.exists (fun ln -> first_non_ws ln = '[') lines) then
+  if not (List.exists bracket_led lines) then
     lines
   else begin
   (* unit 108: walk the list directly (no Array.of_list) and
@@ -938,7 +976,7 @@ let collect_macros ctx lines =
     | bl :: rest ->
         (* unit 108: only '['-led body lines can close or
            nest; skip both word tests otherwise *)
-        if first_non_ws bl <> '[' then begin
+        if not (bracket_led bl) then begin
           if prof_on then incr cnt_cm_body;
           collect_body ln (bl :: acc) rest
         end
@@ -3585,7 +3623,7 @@ let flatten_lines ~extra_paths root_lines =
     { seen = Hashtbl.create 32;
       visiting = Hashtbl.create 32;
       defs = Hashtbl.create 64;
-      macros = Hashtbl.create 32;
+      macros = Hashtbl.create 1024; (* unit 117: sa_std macro count is thousands; was 32, repeated rehash *)
       consts = Hashtbl.create 32;
       extra_paths;
       sigs_rev = []; sig_tbl = Hashtbl.create 64;
