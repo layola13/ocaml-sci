@@ -1154,6 +1154,7 @@ let exec_main args = (match args with _::k::_ -> ignore (expired k); purge_hexpi
  | "CLIENT"::"NO-TOUCH"::_, _ -> Resp.Error "ERR syntax error"
  | "CLIENT"::"SETINFO"::_, _::_::attr::v::[] -> (match String.uppercase_ascii attr with "LIB-NAME" when valid_lib_value v -> global_lib_name:=v; Resp.Simple "OK" | "LIB-VER" when valid_lib_value v -> global_lib_ver:=v; Resp.Simple "OK" | _ -> Resp.Error "ERR syntax error")
  | "CLIENT"::"SETINFO"::_, _ -> Resp.Error "ERR syntax error"
+ | "CLIENT"::"UNBLOCK"::_, _::_::id::_ -> (match int_of_string_opt id with Some _ -> Resp.Int 0L | None -> Resp.Error "ERR value is not an integer or out of range")
  | "CLIENT"::_, _ -> Resp.Simple "OK"
  | "HSCAN"::_, _::k::_ -> Resp.Array (Some [Resp.Bulk (Some "0"); Resp.Array (Some (match Hashtbl.find_opt hashes k with Some h->Hashtbl.fold (fun f v a->Resp.Bulk (Some v)::Resp.Bulk (Some f)::a) h []|None->[]))])
  | "SSCAN"::_, _::k::_ -> Resp.Array (Some [Resp.Bulk (Some "0"); Resp.Array (Some (match Hashtbl.find_opt sets k with Some h->Hashtbl.fold (fun v _ a->Resp.Bulk (Some v)::a) h []|None->[]))])
