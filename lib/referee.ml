@@ -231,6 +231,11 @@ type fctx = {
      by absolute instruction index; None for non-Call and for
      declared sys_* calls (rechecked in do_call per visit) *)
   callees : (func_sig * int) option array;
+  (* F4 home-slot provenance roots (Release_prov): a load from a
+     non-escaping home slot that only stores alloc roots inherits
+     provenance, so its Release really frees despite the interior
+     mask a ptr load normally carries *)
+  prov_roots : (string, unit) Hashtbl.t;
 }
 
 let fail (fctx : fctx) inst t msg ?reg ?hint ?expected ?actual () =
@@ -1061,13 +1066,17 @@ let process_inst st fctx idx =
          | _ -> true)
       in
       let owned =
-        m land Cap.mask_active <> 0 &&
-        m land Cap.mask_borrow_view = 0 &&
-        m land Cap.mask_interior_ptr = 0 &&
-        not (has_flag st rid_ f_stack) &&
-        not (is_consumed_mask m) &&
-        m <> Cap.mask_untracked &&
-        not scalar_temp
+        (m land Cap.mask_active <> 0 &&
+         m land Cap.mask_borrow_view = 0 &&
+         m land Cap.mask_interior_ptr = 0 &&
+         not (has_flag st rid_ f_stack) &&
+         not (is_consumed_mask m) &&
+         m <> Cap.mask_untracked &&
+         not scalar_temp)
+        || (Hashtbl.mem fctx.prov_roots rname &&
+            m land Cap.mask_borrow_view = 0 &&
+            not (is_consumed_mask m) &&
+            not scalar_temp)
       in
       fctx.module_.insts.(idx) <-
         { inst with body = Release { reg = rname; owned } };
@@ -1712,9 +1721,42 @@ let verify_func module_ const_index callees fsig =
        | None -> ())
     released_names;
   let loop_locals = Array.make nregs false in
+  let prov_roots : (string, unit) Hashtbl.t = Hashtbl.create 16 in
+  begin
+    let defs : (string, int) Hashtbl.t = Hashtbl.create 32 in
+    let bump r =
+      Hashtbl.replace defs r
+        ((match Hashtbl.find_opt defs r with Some n -> n | None -> 0) + 1)
+    in
+    List.iter (fun prm -> bump prm.pname) fsig.params;
+    for i = lo to hi - 1 do
+      match module_.insts.(i).body with
+      | Alloc { dst; _ } | Load { dst; _ } | Atomic_load { dst; _ }
+      | Atomic_rmw { dst; _ } | Borrow { dst; _ } | Assign { dst; _ }
+      | Op { dst; _ } | Ptr_add { dst; _ } | Try_op { dst; _ }
+      | Raw_cast { dst; _ } | Assume_safe { dst; _ }
+      | Assume_borrow { dst; _ } | Rdtsc dst -> bump dst
+      | Cmpxchg { dst; ok; _ } ->
+          bump dst;
+          (match ok with Some o -> bump o | None -> ())
+      | Call { dst = Some d; _ } | Call_indirect { dst = Some d; _ } ->
+          bump d
+      | _ -> ()
+    done;
+    for i = lo to hi - 1 do
+      match module_.insts.(i).body with
+      | Alloc { dst; stack = false; arena = false; _ }
+        when Hashtbl.find_opt defs dst = Some 1 ->
+          Hashtbl.replace prov_roots dst ()
+      | _ -> ()
+    done;
+    Release_prov.extend
+      ~single:(fun r -> Hashtbl.find_opt defs r = Some 1)
+      ~roots:prov_roots module_.insts lo hi
+  end;
   let fctx =
     { module_; sig_ = fsig; lo; hi; reg_names; reg_id; const_index;
-      released_anywhere; loop_locals; callees }
+      released_anywhere; loop_locals; callees; prov_roots }
   in
   (* loop-local allocation regions (leak-check exemption) via a
      difference array over region intervals: the old per-alloc
