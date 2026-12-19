@@ -2406,3 +2406,23 @@ find_matching_paren 状态传递
 705,535B 哈希不变。普查 1942/1942，
 test_wasm 76/76，缺口 0。契约项仍
 等裁决。详见 RESULT-WASM-UNIT138.md。
+
+## unit139 自选热点
+
+定价：si classify 26.2（assign_call
+13.5、assign_op 2.6、direct 1.4）、963
+collect_file 21.0（forbidden 7.2、
+macros 6.9、read_split 6.5）。落地：
+starts_word 三闭包提升顶层（sw_skip/
+sw_eq/sw_rest_ws，26 调用点）、
+bracket_kind 三闭包（bk_skip/bk_eq/
+bk_rest_ws）、parse_macro_opener 约十
+闭包（pmo_*，4725 openers）、
+first_non_ws 去 ref（fnw_scan）。累计
+A/B 963_check -7.7%/反序基线慢 7.4%、
+963_build -8.7%/反序基线慢 5.9%，
+si 噪声披露。探针 20 例逐字同。
+examples186 705,535B 哈希不变。普查
+1942/1942，test_wasm 76/76，缺口 0。
+契约项仍等裁决。详见
+RESULT-WASM-UNIT139.md。
