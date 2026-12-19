@@ -511,6 +511,10 @@ let inline_candidates (m : module_) defined =
 
 let compute_reachable (m : module_) sig_of defined inline_set =
   let reach = Hashtbl.create 64 in
+  (* unit 118: rdtsc use among reachable defined functions,
+     collected in the reachability scan (was a separate full
+     insts sweep in build_layout) *)
+  let uses_rdtsc = ref false in
   let work = ref [] in
   let mark name =
     if Hashtbl.mem sig_of name && not (Hashtbl.mem reach name) then begin
@@ -543,11 +547,12 @@ let compute_reachable (m : module_) sig_of defined inline_set =
               (* unit 88d: inlined at every direct call site *)
               if not (Hashtbl.mem inline_set func) then mark func
           | Call_indirect { carried_sig = Some nm; _ } -> mark nm
+          | Rdtsc _ -> uses_rdtsc := true
           | _ -> ()
         done
     | _ -> ()
   done;
-  reach
+  (reach, !uses_rdtsc)
 
 let build_layout (m : module_) : layout =
   let sig_of = Hashtbl.create 64 in
@@ -558,7 +563,8 @@ let build_layout (m : module_) : layout =
      unreachable from the DCE roots before assigning function
      indices (see compute_reachable) *)
   let inline_set = inline_candidates m defined_all in
-  let reachable = compute_reachable m sig_of defined_all inline_set in
+  let (reachable, uses_rdtsc) =
+    compute_reachable m sig_of defined_all inline_set in
   let externs =
     List.filter (fun s -> Hashtbl.mem reachable s.fname) externs_all
   in
@@ -569,17 +575,6 @@ let build_layout (m : module_) : layout =
      microseconds); synthesize the sa_time_unix_ns import when a
      reachable function uses rdtsc and the module did not declare it *)
   let externs =
-    let uses_rdtsc =
-      List.exists
-        (fun s ->
-           let (start, stop) = func_range m s in
-           let found = ref false in
-           for i = start to stop - 1 do
-             match m.insts.(i).body with Rdtsc _ -> found := true | _ -> ()
-           done;
-           !found)
-        defined
-    in
     if uses_rdtsc
        && not (List.exists (fun s -> s.fname = "sa_time_unix_ns") externs)
     then
