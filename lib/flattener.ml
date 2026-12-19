@@ -1228,7 +1228,7 @@ let parse_base_offset tok ~file ~lineno =
 
 let dummy_inst =
   { body = Early_return; source_line = 0; expanded_line = 0;
-    upstream = None; origin_file = ""; raw_text = ""; from_macro = false }
+    upstream = None; origin_file = ""; raw_src = ""; raw_off = 0; raw_len = 0; from_macro = false }
 
 let append_inst ctx ln body raw =
   ctx.expanded_counter <- ctx.expanded_counter + 1;
@@ -1238,7 +1238,7 @@ let append_inst ctx ln body raw =
       expanded_line = ctx.expanded_counter;
       upstream = ctx.pending_upstream;
       origin_file = ln.file;
-      raw_text = raw;
+      raw_src = raw; raw_off = 0; raw_len = String.length raw;
       from_macro = ctx.macro_depth > 0 }
   in
   ctx.pending_upstream <- None;
