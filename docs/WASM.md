@@ -1931,3 +1931,22 @@ RESULT-WASM-UNIT110.md。
 （219,177→219,071，披露）。普查
 1942/1942，test_wasm 76/76，缺口 0。详见
 RESULT-WASM-UNIT111.md。
+
+## unit112 编译速度
+
+定价（中位15）：963_check read_split
+14.6/collect_macros 9.2/forbidden 7.3；
+si classify 30.6（body 16.4/assign_call
+11.8/find_assign 4.0）；si_build code 48.4
+（analyses 15.8/whole 12.9/peephole 9.3）、
+verify 12.6、site_count 8.1ms。112b
+analyses 哈希单查找（collect_regs/infer
+set/use_counts 计数格）。112c
+find_assignment span 化单拷贝，29 例探针
+0 diff，si_build A/B 115.9→113.1。112d
+collect_macros/collect_defs 尾递归，10 例
+探针 0 diff。peephole decode 试形无收益
+撤回。examples186 705,535B 哈希不变。
+普查 1942/1942，test_wasm 76/76，缺口 0。
+契约项仍等裁决。详见
+RESULT-WASM-UNIT112.md。
