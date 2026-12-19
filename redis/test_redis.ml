@@ -1742,4 +1742,33 @@ check "memory-stats-strong" (
   && (match Store.exec ["memory"; "stats"] with Resp.Array (Some _) -> true | _ -> false)
   && (match Store.exec ["MEMORY"; "STATS"; "extra"] with Resp.Error _ -> true | _ -> false)
   && (match Store.exec ["MEMORY"; "STATS"; "x"; "y"] with Resp.Error _ -> true | _ -> false));
-check "memory-purge-real" (Store.exec ["MEMORY";"PURGE"]=Resp.Simple "OK");print_endline "redis tests OK"
+check "memory-purge-strong" (
+  ignore (Store.exec ["FLUSHALL"]);
+  let big = String.make 100000 'p' in
+  ignore (Store.exec ["SET"; "mp-str"; big]);
+  ignore (Store.exec ["HSET"; "mp-hash"; "f"; "v"]);
+  ignore (Store.exec ["RPUSH"; "mp-list"; "a"; "b"]);
+  let usage_before = Store.exec ["MEMORY"; "USAGE"; "mp-str"; "SAMPLES"; "0"] in
+  (* purge is a heap compaction, not a data operation: OK, idempotent,
+     case-insensitive, and every live key survives byte-for-byte *)
+  Store.exec ["MEMORY"; "PURGE"] = Resp.Simple "OK"
+  && Store.exec ["memory"; "purge"] = Resp.Simple "OK"
+  && Store.exec ["GET"; "mp-str"] = Resp.Bulk (Some big)
+  && Store.exec ["HGET"; "mp-hash"; "f"] = Resp.Bulk (Some "v")
+  && Store.exec ["LRANGE"; "mp-list"; "0"; "-1"]
+     = Resp.Array (Some [Resp.Bulk (Some "a"); Resp.Bulk (Some "b")])
+  && Store.exec ["MEMORY"; "USAGE"; "mp-str"; "SAMPLES"; "0"] = usage_before
+  (* arity errors, and the failed calls do not purge or drop data *)
+  && (match Store.exec ["MEMORY"; "PURGE"; "extra"] with Resp.Error _ -> true | _ -> false)
+  && (match Store.exec ["MEMORY"; "PURGE"; "x"; "y"] with Resp.Error _ -> true | _ -> false)
+  && Store.exec ["GET"; "mp-str"] = Resp.Bulk (Some big)
+  (* after freeing a large value, purge still succeeds and the key
+     stays gone while the survivors remain readable *)
+  && Store.exec ["DEL"; "mp-str"] = Resp.Int 1L
+  && Store.exec ["MEMORY"; "PURGE"] = Resp.Simple "OK"
+  && Store.exec ["EXISTS"; "mp-str"] = Resp.Int 0L
+  && Store.exec ["HGET"; "mp-hash"; "f"] = Resp.Bulk (Some "v")
+  (* purge on an empty db is also OK *)
+  && Store.exec ["FLUSHALL"] = Resp.Simple "OK"
+  && Store.exec ["MEMORY"; "PURGE"] = Resp.Simple "OK");
+print_endline "redis tests OK"

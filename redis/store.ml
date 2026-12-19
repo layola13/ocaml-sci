@@ -1543,7 +1543,11 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
       else Resp.Int (Int64.of_int (memory_usage k samples)))
  | "MEMORY"::"DOCTOR"::_, [_;_] -> Resp.Simple (memory_doctor ())
  | "MEMORY"::"STATS"::_, [_;_] -> memory_stats ()
- | "MEMORY"::"PURGE"::_, [_;_] -> Gc.compact (); Resp.Simple "OK"
+ | "MEMORY"::"PURGE"::_, [_;_] ->
+   (* Redis asks jemalloc to purge dirty pages back to the OS; the
+      OCaml analogue is a full major collection plus heap compaction,
+      which releases free heap chunks.  Live data is untouched. *)
+   Gc.compact (); Resp.Simple "OK"
  | "MEMORY"::_, _ -> Resp.Error "ERR syntax error"
  | "SLOWLOG"::_, _ -> Resp.Array (Some [])
  | "CONFIG"::"GET"::_, _::_::pat::[] ->
