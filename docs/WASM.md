@@ -2464,3 +2464,21 @@ examples186 705,535B 哈希不变。普查
 1942/1942，test_wasm 76/76，缺口 0。
 契约项仍等裁决。详见
 RESULT-WASM-UNIT141.md。
+
+## unit142 自选热点
+
+定价：si classify 26.1（assign_op 8.8、
+assign_call 7.1）、963 collect_file 21.0
+（forbidden 7.1、read_split 6.4、
+macros 3.9、import_scan 2.6）。落地：
+util 分割扫描状态传递（sw_loop/soc_loop/
+stl_loop，去每调用 2-5 ref）、
+split_once_outside_quotes/strip_comment
+状态传递 soq_loop/sc_loop、contains
+ct_go/ct_eq、list 遍历 *_loop 顶层。
+累计 A/B 方向不一致噪声披露（si_check
+-2.1%/反序基线快 1.3%）。探针 28 例
+逐字同。examples186 705,535B 哈希不变。
+普查 1942/1942，test_wasm 76/76，缺口 0。
+契约项仍等裁决。详见
+RESULT-WASM-UNIT142.md。
