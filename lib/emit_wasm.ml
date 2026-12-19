@@ -2894,6 +2894,169 @@ let fresh_regs_of segments owning_regs =
   profile_since 22 prof_t0;
   fresh
 
+(* unit 113: owning + escaped + fresh in one insts scan (was
+   three traversals in emit_function and site_count).  Each
+   table receives exactly the same operation sequence as the
+   separate analyses (same scan order, same table sizes), so
+   candidate/iteration orders and fixpoint caps are unchanged;
+   only the traversal and body-match dispatch are shared.
+   Returns (owning with escaped removed, fresh). *)
+let owning_fresh_of lay returns_owning (sig_ : func_sig) segments insts =
+  if profile_on then profile_cnt.(4) <- profile_cnt.(4) + 1;
+  let prof_t0 = Sys.time () in
+  let params = Hashtbl.create 8 in
+  List.iter (fun prm -> Hashtbl.replace params prm.pname true) sig_.params;
+  let owning = Hashtbl.create (reg_tbl_size (List.length insts / 4)) in
+  let defs = Hashtbl.create (reg_tbl_size (List.length insts)) in
+  let classify dst body =
+    let (static_ok, deps) =
+      match Hashtbl.find_opt defs dst with
+      | Some cell -> cell
+      | None ->
+          let cell = (ref true, ref []) in
+          Hashtbl.add defs dst cell;
+          cell
+    in
+    match body with
+    | Assign { src = Reg d; _ } -> deps := d :: !deps
+    | Try_op { src = d; _ } -> deps := d :: !deps
+    | Raw_cast { src = d; _ } | Assume_safe { src = d; _ } ->
+        deps := d :: !deps
+    | _ ->
+        if not (def_owning lay returns_owning owning body)
+        then static_ok := false
+  in
+  let escaped = Hashtbl.create (reg_tbl_size (List.length insts / 4)) in
+  let mark r = Hashtbl.replace escaped r true in
+  let mark_value = function Reg r -> mark r | _ -> () in
+  let aliases = ref [] in
+  let fdefs = Hashtbl.create (reg_tbl_size (Array.length segments * 64)) in
+  let releases = Hashtbl.create 64 in
+  let tainted = Hashtbl.create (reg_tbl_size (Array.length segments * 16)) in
+  let taint r = Hashtbl.replace tainted r true in
+  let taint_value = function Reg r -> taint r | _ -> () in
+  let note_def dst body =
+    let ok =
+      match body with Alloc { arena; _ } -> not arena | _ -> false
+    in
+    match Hashtbl.find_opt fdefs dst with
+    | Some 1 -> if not ok then Hashtbl.replace fdefs dst 2
+    | Some _ -> ()
+    | None -> Hashtbl.add fdefs dst (if ok then 1 else 2)
+  in
+  let def2 dst body = classify dst body; note_def dst body in
+  List.iter
+    (fun inst ->
+       (match inst.body with
+        | Alloc { dst; _ } | Load { dst; _ } | Atomic_load { dst; _ }
+        | Borrow { dst; _ } | Assign { dst; _ } | Op { dst; _ }
+        | Ptr_add { dst; _ } | Try_op { dst; _ } | Raw_cast { dst; _ }
+        | Assume_safe { dst; _ } | Assume_borrow { dst; _ }
+        | Atomic_rmw { dst; _ } | Rdtsc dst -> def2 dst inst.body
+        | Cmpxchg { dst; ok; _ } ->
+            def2 dst inst.body;
+            (match ok with
+             | Some r -> def2 r inst.body
+             | None -> ())
+        | Call { dst = Some dst; _ }
+        | Call_indirect { dst = Some dst; _ } -> def2 dst inst.body
+        | _ -> ());
+       match inst.body with
+       | Store { value; _ } -> mark_value value; taint_value value
+       | Atomic_store { value; _ } -> mark_value value; taint_value value
+       | Cmpxchg { expected; new_value; _ } ->
+           mark_value expected; mark_value new_value;
+           taint_value expected; taint_value new_value
+       | Atomic_rmw { value; _ } -> mark_value value; taint_value value
+       | Call { args; _ } | Call_indirect { args; _ } ->
+           List.iter
+             (fun arg ->
+                (match arg.acap with
+                 | Borrow -> ()
+                 | By_value | Move | Raw -> mark_value arg.aval);
+                taint_value arg.aval)
+             args
+       | Transfer { container; value_reg } ->
+           mark value_reg; taint container; taint value_reg
+       | Assign { dst; src = Reg r } ->
+           aliases := (dst, r) :: !aliases; taint dst; taint r
+       | Try_op { dst; src } ->
+           aliases := (dst, src) :: !aliases; taint dst; taint src
+       | Raw_cast { dst; src } | Assume_safe { dst; src }
+       | Assume_borrow { dst; src; _ } | Borrow { dst; src; _ } ->
+           aliases := (dst, src) :: !aliases; taint dst; taint src
+       | Release r ->
+           Hashtbl.replace releases r
+             ((match Hashtbl.find_opt releases r with
+               | Some n -> n | None -> 0) + 1)
+       | Return (Some v) -> taint_value v
+       | _ -> ())
+    insts;
+  profile_since 19 prof_t0;
+  let prof_t0 = Sys.time () in
+  let candidates = ref [] in
+  Hashtbl.iter
+    (fun r (static_ok, deps) ->
+       if !static_ok && not (Hashtbl.mem params r) then
+         candidates := (r, !deps) :: !candidates)
+    defs;
+  let candidates = Array.of_list (List.rev !candidates) in
+  let pass = ref 0 in
+  let continue = ref true in
+  while !continue && !pass < 16 do
+    incr pass;
+    let added = ref false in
+    Array.iter
+      (fun (r, deps) ->
+         if not (Hashtbl.mem owning r)
+            && List.for_all (fun d -> Hashtbl.mem owning d) deps
+         then begin Hashtbl.add owning r true; added := true end)
+      candidates;
+    if not !added then continue := false
+  done;
+  profile_since 20 prof_t0;
+  let prof_t0 = Sys.time () in
+  let pass = ref 0 in
+  let continue = ref true in
+  while !continue && !pass < 16 do
+    incr pass;
+    let before = Hashtbl.length escaped in
+    aliases :=
+      List.filter
+        (fun (a, b) ->
+           if Hashtbl.mem escaped a then mark b;
+           if Hashtbl.mem escaped b then mark a;
+           not (Hashtbl.mem escaped a && Hashtbl.mem escaped b))
+        !aliases;
+    if Hashtbl.length escaped = before then continue := false
+  done;
+  Hashtbl.iter (fun r _ -> Hashtbl.remove owning r) escaped;
+  profile_since 21 prof_t0;
+  let prof_t0 = Sys.time () in
+  let fresh = Hashtbl.create 16 in
+  Array.iter
+    (fun seg ->
+       let allocs = ref [] in
+       List.iter
+         (fun inst ->
+            match inst.body with
+            | Alloc { dst; _ } -> allocs := dst :: !allocs
+            | Release r
+              when List.mem r !allocs
+                   && Hashtbl.mem owning r
+                   && not (Hashtbl.mem tainted r)
+                   && (match Hashtbl.find_opt releases r with
+                       | Some 1 -> true | _ -> false)
+                   && (match Hashtbl.find_opt fdefs r with
+                       | Some 1 -> true
+                       | _ -> false) ->
+                Hashtbl.replace fresh r true
+            | _ -> ())
+         seg)
+    segments;
+  profile_since 22 prof_t0;
+  (owning, fresh)
+
 let returns_owning_of (sig_ : func_sig) insts owning =
   if sig_.return_ty = Void || is_float sig_.return_ty then false
   else
@@ -5118,10 +5281,8 @@ let emit_function m lay type_index_of returns_owning alloc_helper
   List.iteri (fun i r -> Hashtbl.add local_index r i) regs;
   profile_since 12 prof_t0;
   let prof_t0 = Sys.time () in
-  let owning_regs = owning_regs_of lay returns_owning sig_ insts in
-  let escaped_regs = escaped_regs_of insts in
-  Hashtbl.iter (fun r _ -> Hashtbl.remove owning_regs r) escaped_regs;
-  let fresh_regs = fresh_regs_of segments owning_regs in
+  let (owning_regs, fresh_regs) =
+    owning_fresh_of lay returns_owning sig_ segments insts in
   profile_since 13 prof_t0;
   let prof_t0 = Sys.time () in
   let defined_regs = Hashtbl.create (reg_tbl_size (List.length insts)) in
@@ -7160,7 +7321,12 @@ let emit_wasm (m : module_) : string =
              (escaped_regs_of insts);
            (* unit 38: fresh releases head-link (inline empty
               path + $release_fresh helper), only validated
-              releases count toward the $release helper *)
+              releases count toward the $release helper.
+              unit 113: the fused owning_fresh_of scan measured
+              slower here (site_count 7.6->13.0ms interleaved;
+              many small functions, fresh usually skipped by the
+              owning-empty guard), so site_count keeps the
+              separate analyses; emit_function uses the fusion. *)
            let segments =
              let segs = ref [] and cur = ref [] in
              List.iter
