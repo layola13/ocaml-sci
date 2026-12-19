@@ -13262,6 +13262,197 @@ let interp_snprintf ~name ~cap it args =
   end;
   VInt (Int64.of_int len)
 
+(* stdio file model (file-model-eval option A): fopen returns a
+   VInt handle in the fs number segment (fs_files table, shared
+   with the sa_std_fs family); streams are unbuffered fds, so
+   fflush is a no-op and exit without fclose loses nothing
+   (glibc exit flushes; _exit dropping buffered data is a
+   registered divergence).  fopen failure returns NULL (VInt 0)
+   mirroring glibc; errno is not modelled.  Unknown mode
+   letters, null/bad/closed streams and buffer domains past the
+   destination block fail loudly (glibc NULL/UB; safe side, cf.
+   printf %n).  fputs returns 1 on success (glibc). *)
+let file_stream it name v =
+  match v with
+  | VInt h ->
+      (match Hashtbl.find_opt it.fs_files (Int64.to_int h) with
+       | Some (fd, _) -> fd
+       | None -> raise (Runtime_error (name ^ ": bad stream")))
+  | _ -> raise (Runtime_error (name ^ ": bad stream"))
+
+let file_cstr it name v =
+  match printf_cstr it v with
+  | Some s -> s
+  | None -> raise (Runtime_error (name ^ ": null string"))
+
+let file_write_all fd bytes =
+  let len = Bytes.length bytes in
+  let sent = ref 0 in
+  let failed = ref false in
+  while !sent < len && not !failed do
+    let n = try Unix.write fd bytes !sent (len - !sent) with _ -> -1 in
+    if n <= 0 then failed := true else sent := !sent + n
+  done;
+  (!sent, !failed)
+
+let file_buf it name v need =
+  if is_null v then raise (Runtime_error (name ^ ": null buffer"));
+  match decode_ptr it v with
+  | None -> raise (Runtime_error (name ^ ": expected buffer pointer"))
+  | Some (b, off) ->
+      let bytes = block_bytes it (b, off) in
+      if Int64.compare off 0L < 0
+         || Int64.compare off (Int64.of_int (max_block_bytes ())) > 0
+      then raise (Runtime_error (name ^ ": buffer pointer out of bounds"));
+      let start = Int64.to_int off in
+      if start + need > Bytes.length bytes then
+        raise (Runtime_error (name ^ ": buffer too small"));
+      (bytes, start)
+
+let file_total name size count =
+  let cap = 0x40000000L in
+  if Int64.compare size cap > 0
+     || Int64.compare count (Int64.div cap size) > 0
+  then raise (Runtime_error (name ^ ": buffer too small"));
+  Int64.to_int (Int64.mul size count)
+
+let interp_fopen it args =
+  let path = file_cstr it "fopen" (List.nth args 0) in
+  let mode = file_cstr it "fopen" (List.nth args 1) in
+  if String.length mode = 0 then
+    raise (Runtime_error "fopen: empty mode");
+  let plus = ref false and excl = ref false in
+  String.iteri
+    (fun i ch ->
+       if i > 0 then
+         match ch with
+         | '+' -> plus := true
+         | 'b' | 'e' -> ()
+         | 'x' -> excl := true
+         | _ ->
+             raise
+               (Runtime_error
+                  (Printf.sprintf "fopen: unsupported mode %S" mode)))
+    mode;
+  let flags =
+    match mode.[0] with
+    | 'r' -> [ (if !plus then Unix.O_RDWR else Unix.O_RDONLY) ]
+    | 'w' ->
+        [ (if !plus then Unix.O_RDWR else Unix.O_WRONLY);
+          Unix.O_CREAT; Unix.O_TRUNC ]
+    | 'a' ->
+        [ (if !plus then Unix.O_RDWR else Unix.O_WRONLY);
+          Unix.O_CREAT; Unix.O_APPEND ]
+    | _ ->
+        raise
+          (Runtime_error
+             (Printf.sprintf "fopen: unsupported mode %S" mode))
+  in
+  let flags = if !excl then Unix.O_EXCL :: flags else flags in
+  match (try Some (Unix.openfile path flags 0o666) with _ -> None) with
+  | None -> VInt 0L
+  | Some fd -> VInt (Int64.of_int (fs_alloc_file it fd path))
+
+let interp_fclose it args =
+  let v = List.hd args in
+  let fd = file_stream it "fclose" v in
+  (match v with
+   | VInt h -> Hashtbl.remove it.fs_files (Int64.to_int h)
+   | _ -> ());
+  (try Unix.close fd; VInt 0L with _ -> VInt (-1L))
+
+let interp_fprintf it args =
+  let fd = file_stream it "fprintf" (List.hd args) in
+  let s = interp_format ~name:"fprintf" ~fmt_idx:1 it args in
+  let (sent, failed) = file_write_all fd (Bytes.of_string s) in
+  if failed && sent = 0 then VInt (-1L)
+  else VInt (Int64.of_int sent)
+
+let interp_fputs it args =
+  let s = file_cstr it "fputs" (List.nth args 0) in
+  let fd = file_stream it "fputs" (List.nth args 1) in
+  let (_, failed) = file_write_all fd (Bytes.of_string s) in
+  if failed then VInt (-1L) else VInt 1L
+
+let interp_fputc it args =
+  let b = Int64.to_int (Int64.logand (to_int64 (List.nth args 0)) 0xFFL) in
+  let fd = file_stream it "fputc" (List.nth args 1) in
+  let (_, failed) =
+    file_write_all fd (Bytes.make 1 (Char.chr b))
+  in
+  if failed then VInt (-1L) else VInt (Int64.of_int b)
+
+let interp_fgetc it args =
+  let fd = file_stream it "fgetc" (List.hd args) in
+  let buf = Bytes.create 1 in
+  let n = try Unix.read fd buf 0 1 with _ -> -1 in
+  if n <= 0 then VInt (-1L)
+  else VInt (Int64.of_int (Char.code (Bytes.get buf 0)))
+
+let interp_fgets it args =
+  let bufv = List.nth args 0 in
+  let n = to_int64 (List.nth args 1) in
+  let fd = file_stream it "fgets" (List.nth args 2) in
+  if n <= 0L then VInt 0L
+  else begin
+    let cap = Int64.to_int (min n 0x40000000L) in
+    let acc = Buffer.create 64 in
+    let one = Bytes.create 1 in
+    let stop = ref false in
+    while Buffer.length acc < cap - 1 && not !stop do
+      let r = try Unix.read fd one 0 1 with _ -> -1 in
+      if r <= 0 then stop := true
+      else begin
+        Buffer.add_char acc (Bytes.get one 0);
+        if Bytes.get one 0 = '\n' then stop := true
+      end
+    done;
+    if Buffer.length acc = 0 then VInt 0L
+    else begin
+      let s = Buffer.contents acc in
+      let (bytes, start) =
+        file_buf it "fgets" bufv (String.length s + 1)
+      in
+      Bytes.blit_string s 0 bytes start (String.length s);
+      Bytes.set bytes (start + String.length s) '\000';
+      bufv
+    end
+  end
+
+let interp_fread it args =
+  let size = to_int64 (List.nth args 1) in
+  let count = to_int64 (List.nth args 2) in
+  let fd = file_stream it "fread" (List.nth args 3) in
+  if size <= 0L || count <= 0L then VInt 0L
+  else begin
+    let total = file_total "fread" size count in
+    let (bytes, start) = file_buf it "fread" (List.nth args 0) total in
+    let got = ref 0 in
+    let stop = ref false in
+    while !got < total && not !stop do
+      let n =
+        try Unix.read fd bytes (start + !got) (total - !got)
+        with _ -> -1
+      in
+      if n <= 0 then stop := true else got := !got + n
+    done;
+    VInt (Int64.div (Int64.of_int !got) size)
+  end
+
+let interp_fwrite it args =
+  let size = to_int64 (List.nth args 1) in
+  let count = to_int64 (List.nth args 2) in
+  let fd = file_stream it "fwrite" (List.nth args 3) in
+  if size <= 0L || count <= 0L then VInt 0L
+  else begin
+    let total = file_total "fwrite" size count in
+    let (bytes, start) = file_buf it "fwrite" (List.nth args 0) total in
+    let (sent, _) =
+      file_write_all fd (Bytes.sub bytes start total)
+    in
+    VInt (Int64.div (Int64.of_int sent) size)
+  end
+
 let rec exec it fsig args =
   it.depth := !(it.depth) + 1;
   if !(it.depth) > 1024 then begin
@@ -19139,7 +19330,8 @@ and call_builtin it name args =
       ignore (need 1);
       interp_snprintf ~name:"sprintf" ~cap:None it args
   | "fflush" ->
-      ignore (need 0);
+      let v = need 0 in
+      if not (is_null v) then ignore (file_stream it "fflush" v);
       VInt 0L
   | "putchar" ->
       let b = Int64.to_int (Int64.logand (to_int64 (need 0)) 0xFFL) in
@@ -19151,6 +19343,33 @@ and call_builtin it name args =
            it.stdout_cb (s ^ "\n");
            VInt (Int64.of_int (String.length s + 1))
        | None -> raise (Runtime_error "puts: null string"))
+  | "fopen" ->
+      ignore (need 1);
+      interp_fopen it args
+  | "fclose" ->
+      ignore (need 0);
+      interp_fclose it args
+  | "fprintf" ->
+      ignore (need 1);
+      interp_fprintf it args
+  | "fputs" ->
+      ignore (need 1);
+      interp_fputs it args
+  | "fputc" ->
+      ignore (need 1);
+      interp_fputc it args
+  | "fgetc" ->
+      ignore (need 0);
+      interp_fgetc it args
+  | "fgets" ->
+      ignore (need 2);
+      interp_fgets it args
+  | "fread" ->
+      ignore (need 3);
+      interp_fread it args
+  | "fwrite" ->
+      ignore (need 3);
+      interp_fwrite it args
   | "sa_math_floor" -> VFloat (floor (to_float (need 0)))
   | "sa_math_ceil" -> VFloat (ceil (to_float (need 0)))
   | "sa_math_sqrt" -> VFloat (sqrt (to_float (need 0)))
