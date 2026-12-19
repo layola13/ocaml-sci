@@ -32,6 +32,8 @@ let prof_on () = Sys.getenv_opt "SA_PROFILE" <> None
 let tm_clone = ref 0.0
 let tm_join = ref 0.0
 let tm_process = ref 0.0
+let tm_collect = ref 0.0
+let tm_pre = ref 0.0
 let stat_clones = ref 0
 let stat_joins = ref 0
 let stat_blocks = ref 0
@@ -1186,11 +1188,13 @@ let fail_at_label module_ fsig idx t msg reg ?expected ?actual ?func_name ?is_ff
        ?upstream_file:up_file ~upstream_line:up_line ~upstream_col:up_col ())
 
 let collect_reg_names m fsig lo hi =
-  let seen = Hashtbl.create 64 in
+  (* unit 106c: presize from the body length (64 buckets rehashed
+     repeatedly on multi-thousand-reg bodies) *)
+  let seen = Hashtbl.create (max 64 (min 8192 (hi - lo))) in
   let order = ref [] in
   let add name =
     if name <> "" && not (Hashtbl.mem seen name) then begin
-      Hashtbl.replace seen name true;
+      Hashtbl.add seen name true;
       order := name :: !order
     end
   in
@@ -1248,19 +1252,33 @@ let collect_reg_names m fsig lo hi =
     | Fence _ | Jmp _ | Early_return | Label _ | Native _ -> ()
   done;
   let names = Array.of_list (List.rev !order) in
-  let ids = Hashtbl.create 64 in
+  let ids = Hashtbl.create (max 64 (Array.length names)) in
   Array.iteri (fun i n -> Hashtbl.replace ids n i) names;
   (names, ids)
 
+(* unit 106c: const name -> index is module-level; was rebuilt
+   (list map + array + hash fill) for every function *)
+let const_index_cache : (module_ * (string, int) Hashtbl.t) option ref =
+  ref None
+
+let const_index_of module_ =
+  match !const_index_cache with
+  | Some (m', tbl) when m' == module_ -> tbl
+  | _ ->
+      let tbl = Hashtbl.create (max 16 (List.length module_.consts)) in
+      List.iteri
+        (fun i c -> Hashtbl.replace tbl c.cname i) module_.consts;
+      const_index_cache := Some (module_, tbl);
+      tbl
+
 let verify_func module_ fsig =
+  let tp_ = if prof_on () then Unix.gettimeofday () else 0.0 in
   let (lo, hi) = func_range module_ fsig in
   let (reg_names, reg_id) = collect_reg_names module_ fsig lo hi in
+  if prof_on () then tm_collect := !tm_collect +. (Unix.gettimeofday () -. tp_);
+  let tp_ = if prof_on () then Unix.gettimeofday () else 0.0 in
   let nregs = Array.length reg_names in
-  let const_index = Hashtbl.create 16 in
-  let const_names =
-    Array.of_list (Util.map (fun c -> c.cname) module_.consts)
-  in
-  Array.iteri (fun i n -> Hashtbl.replace const_index n i) const_names;
+  let const_index = const_index_of module_ in
   let released_anywhere = Array.make nregs false in
   let set_released name =
     match Hashtbl.find_opt reg_id name with
@@ -1288,7 +1306,7 @@ let verify_func module_ fsig =
       released_anywhere; loop_locals }
   in
   (* label table + duplicate check *)
-  let labels = Hashtbl.create 16 in
+  let labels = Hashtbl.create (max 16 (min 2048 ((hi - lo) / 8))) in
   for i = lo to hi - 1 do
     match module_.insts.(i).body with
     | Label name ->
@@ -1300,7 +1318,8 @@ let verify_func module_ fsig =
   done;
   (* loop-local allocation regions (for the leak-check exemption) *)
   (let regions = ref [] in
-   let max_back : (string, int) Hashtbl.t = Hashtbl.create 16 in
+   let max_back : (string, int) Hashtbl.t =
+     Hashtbl.create (max 16 (min 2048 ((hi - lo) / 8))) in
    for i = lo to hi - 1 do
      let targets =
        match module_.insts.(i).body with
@@ -1375,7 +1394,7 @@ let verify_func module_ fsig =
     fail_at_label module_ fsig (hi - 1) Trap.Fallthrough_forbidden
       "function body ends without a terminator (jmp/br/return/panic)" "" ();
   (* basic blocks *)
-  let leaders = Hashtbl.create 16 in
+  let leaders = Hashtbl.create (max 16 (min 2048 ((hi - lo) / 8))) in
   Hashtbl.replace leaders lo ();
   for i = lo to hi - 1 do
     (match module_.insts.(i).body with
@@ -1528,6 +1547,7 @@ let verify_func module_ fsig =
     end;
     top
   in
+  if prof_on () then tm_pre := !tm_pre +. (Unix.gettimeofday () -. tp_);
   if nblocks > 0 then enqueue 0;
   while Array.length !heap > 0 do
     let b = dequeue () in
@@ -1710,4 +1730,6 @@ let verify module_ =
     Printf.eprintf "[profile] verify-body total %.4fs clones=%d joins=%d blocks=%d clone=%.4fs join=%.4fs process=%.4fs\n%!"
       (Unix.gettimeofday () -. t0) !stat_clones !stat_joins !stat_blocks
       !tm_clone !tm_join !tm_process;
+    Printf.eprintf "[profile] verify-sub collect=%.4fs pre=%.4fs\n%!"
+      !tm_collect !tm_pre;
   !total
