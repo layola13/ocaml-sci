@@ -2824,4 +2824,4 @@ check "script-debug-real"
             "redis.call('SET', 'sdbg', 'after-reset') return 'done'"; "0"]
           = bulk "done"
        && Store.exec ["GET"; "sdbg"] = bulk "after-reset"));
-print_endline "redis tests OK"
+check "command-real" (match Store.exec ["COMMAND"] with Resp.Array (Some l)->List.length l>5|_->false);print_endline "redis tests OK"
