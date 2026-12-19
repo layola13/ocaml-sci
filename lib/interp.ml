@@ -1260,26 +1260,6 @@ type sqlite_index = {
   sq_ix_cols : string list;
 }
 
-type sqlite_db = {
-  mutable sq_tables : sqlite_table list;
-  mutable sq_indexes : sqlite_index list;
-  (* unit 72: BEGIN snapshot of sq_tables (unit 73:
-     and sq_indexes), None = no transaction open;
-     unit 92: a SAVEPOINT outside a transaction also
-     fills it (the pre-savepoint state a full
-     ROLLBACK returns to) *)
-  mutable sq_txn : (sqlite_table list * sqlite_index list) option;
-  (* unit 92: savepoint stack, most recent first, at
-     most 8 entries (name as written, full snapshot);
-     sq_sp_origin is true when the open transaction
-     was started by SAVEPOINT rather than BEGIN, so
-     releasing the outermost savepoint commits *)
-  mutable sq_sp :
-    (string * (sqlite_table list * sqlite_index list)) list;
-  mutable sq_sp_origin : bool;
-}
-
-
 (* 0 to 32 conditions in written order, the connectors
    between them (true = OR, false = AND), and the
    parenthesis position: 0 = no pair (mixed AND/OR then
@@ -1410,6 +1390,51 @@ type sqlite_parsed =
      an extension; SQLite rejects it) *)
   | Sq_ctas of bool * string * string list option
                * sqlite_parsed
+  (* unit 93: CREATE VIEW [IF NOT EXISTS] v
+     [(col, ...)] AS SELECT ... with the inner
+     definition text; DROP VIEW [IF EXISTS] v *)
+  | Sq_create_view of bool * string * string list option
+                      * sqlite_parsed * string
+  | Sq_drop_view of bool * string
+
+(* unit 93 view registry entry: name as written,
+   optional column-name list, the inner SELECT
+   (Sq_select / Sq_union) and its trimmed source
+   text (the definition; rename rewriting and the
+   512-byte bound judge the text, as in ASM) *)
+type sqlite_view = {
+  sq_v_name : string;
+  sq_v_cols : string list option;
+  sq_v_inner : sqlite_parsed;
+  sq_v_text : string;
+}
+
+
+type sqlite_snapshot =
+  sqlite_table list * sqlite_index list * sqlite_view list
+
+type sqlite_db = {
+  mutable sq_tables : sqlite_table list;
+  mutable sq_indexes : sqlite_index list;
+  (* unit 93: view registry, at most 4 per db *)
+  mutable sq_views : sqlite_view list;
+  (* unit 72: BEGIN snapshot of sq_tables (unit 73:
+     and sq_indexes, unit 93: and sq_views), None =
+     no transaction open; unit 92: a SAVEPOINT
+     outside a transaction also fills it (the
+     pre-savepoint state a full ROLLBACK returns
+     to) *)
+  mutable sq_txn : sqlite_snapshot option;
+  (* unit 92: savepoint stack, most recent first, at
+     most 8 entries (name as written, full snapshot);
+     sq_sp_origin is true when the open transaction
+     was started by SAVEPOINT rather than BEGIN, so
+     releasing the outermost savepoint commits *)
+  mutable sq_sp : (string * sqlite_snapshot) list;
+  mutable sq_sp_origin : bool;
+}
+
+
 
 type sqlite_stmt = {
   sq_stmt_db : int;
@@ -2791,6 +2816,54 @@ let sq_parse (sql : string) : sqlite_parsed =
              Hashtbl.replace seen u ())
           cs;
         Sq_create_index (unique, if_not_exists, iname, tname, cs)
+      end else if accept_kw "VIEW" then begin
+        (* unit 93 CREATE VIEW [IF NOT EXISTS] v
+           [(col, ...)] AS SELECT ...; the column
+           list duplicates / over-8 error here (as
+           CTAS), a ? anywhere in the inner SELECT
+           errors here (SQLite: parameters are not
+           allowed in views, even under an
+           IF NOT EXISTS skip); inner references
+           are not validated at creation *)
+        let if_not_exists =
+          if accept_kw "IF" then begin
+            expect_kw "NOT"; expect_kw "EXISTS"; true
+          end else false
+        in
+        let vname = name () in
+        let cols =
+          if accept_char '(' then begin
+            let rec go acc =
+              let c = name () in
+              let acc = c :: acc in
+              if List.length acc > 8 then err ();
+              if accept_char ',' then go acc
+              else begin expect_char ')'; List.rev acc end
+            in
+            let cs = go [] in
+            let seen = Hashtbl.create 4 in
+            List.iter
+              (fun c ->
+                 let u = sq_upper c in
+                 if Hashtbl.mem seen u then err ();
+                 Hashtbl.replace seen u ())
+              cs;
+            Some cs
+          end else None
+        in
+        expect_kw "AS";
+        skip ();
+        let inner_start = !pos in
+        let params_before = !params in
+        expect_kw "SELECT";
+        let inner = parse_select () in
+        if !params <> params_before then err ();
+        let raw =
+          String.sub sql inner_start (!pos - inner_start)
+        in
+        let text = String.trim raw in
+        Sq_create_view (if_not_exists, vname, cols, inner,
+                        text)
       end else begin
       expect_kw "TABLE";
       let if_not_exists =
@@ -3187,13 +3260,20 @@ let sq_parse (sql : string) : sqlite_parsed =
       let returning = opt_returning () in
       Sq_delete (tname, where, returning)
     end else if kw = "DROP" then begin
-      (* unit 73: DROP INDEX ... | DROP TABLE ... *)
+      (* unit 73: DROP INDEX ... | DROP TABLE ...;
+         unit 93: DROP VIEW ... *)
       if accept_kw "INDEX" then begin
         let if_exists =
           if accept_kw "IF" then begin expect_kw "EXISTS"; true end
           else false
         in
         Sq_drop_index (if_exists, name ())
+      end else if accept_kw "VIEW" then begin
+        let if_exists =
+          if accept_kw "IF" then begin expect_kw "EXISTS"; true end
+          else false
+        in
+        Sq_drop_view (if_exists, name ())
       end else begin
         expect_kw "TABLE";
         let if_exists =
@@ -3337,6 +3417,12 @@ let sq_parse (sql : string) : sqlite_parsed =
 let sq_table_of db tname =
   List.find_opt
     (fun t -> sq_upper t.sq_name = sq_upper tname) db.sq_tables
+
+(* unit 93: view registry lookup (case-insensitive) *)
+let sq_view_of db vname =
+  List.find_opt
+    (fun v -> sq_upper v.sq_v_name = sq_upper vname)
+    db.sq_views
 
 let sq_col_index t col =
   let rec go i = function
@@ -4701,7 +4787,10 @@ let rec sq_parsed_scalars = function
   | Sq_create _ | Sq_drop _ | Sq_txn _
   | Sq_create_index _ | Sq_drop_index _
   | Sq_alter_add _ | Sq_alter_rename_table _
-  | Sq_alter_rename_col _ | Sq_alter_drop_col _ ->
+  | Sq_alter_rename_col _ | Sq_alter_drop_col _
+  (* unit 93: inner scalar subqueries evaluate at
+     view materialization, not at CREATE VIEW *)
+  | Sq_create_view _ | Sq_drop_view _ ->
       ([], [])
   | Sq_insert (_, _, _, _, upsert, returning, _) ->
       (sq_upsert_scalars upsert
@@ -5562,7 +5651,11 @@ let sq_validate_returning tname t = function
 let rec sq_validate_raw db = function
   | Sq_create _ | Sq_drop _ | Sq_txn _ | Sq_drop_index _
   | Sq_alter_add _ | Sq_alter_rename_table _
-  | Sq_alter_rename_col _ | Sq_alter_drop_col _ -> ()
+  | Sq_alter_rename_col _ | Sq_alter_drop_col _
+  (* unit 93: CREATE/DROP VIEW validate shape only;
+     name conflicts and the inner SELECT are
+     step/exec state, as CREATE/DROP TABLE *)
+  | Sq_create_view _ | Sq_drop_view _ -> ()
   | Sq_create_index (_, if_not_exists, iname, tname, cols) ->
       (* unit 73 prepare reference validation: the ON
          table must exist; columns must exist unless
@@ -6119,6 +6212,206 @@ let sq_rename_checks is_table old new_name checks =
   if total > 1792 then raise (Sq_error 1);
   checks
 
+(* Unit 93 view definition text scanning: rename
+   rewriting and DROP COLUMN reference checks judge
+   the definition text token by token, exactly as
+   the ASM engine does over its stored text.
+   Tokens are identifiers, string literals and
+   single other characters (whitespace skipped).
+   A table reference is an identifier equal to the
+   table name right after FROM/JOIN or right
+   before a '.' qualifier dot.  A column reference
+   (in a definition that references the table) is
+   an identifier equal to the column that is not a
+   qualifier (next token '.'), not a function name
+   (next token '('), not an AS alias, not a
+   FROM/JOIN table name, and, when qualified
+   (previous token '.'), qualified by that table. *)
+type sq_def_token = {
+  sq_dt_start : int;
+  sq_dt_len : int;
+  sq_dt_ident : string option;
+  sq_dt_char : char option;
+}
+
+let sq_def_tokens text =
+  let n = String.length text in
+  let is_start c =
+    (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
+    || c = '_'
+  in
+  let is_ident c = is_start c || (c >= '0' && c <= '9') in
+  let rec go i acc =
+    if i >= n then List.rev acc
+    else
+      let c = text.[i] in
+      if c = ' ' || c = '\t' || c = '\n' || c = '\r'
+      then go (i + 1) acc
+      else if c = '\'' then begin
+        let rec str j =
+          if j >= n then n
+          else if text.[j] = '\'' then
+            if j + 1 < n && text.[j + 1] = '\''
+            then str (j + 2)
+            else j + 1
+          else str (j + 1)
+        in
+        let j = str (i + 1) in
+        go j
+          ({ sq_dt_start = i; sq_dt_len = j - i;
+             sq_dt_ident = None; sq_dt_char = None }
+           :: acc)
+      end else if is_start c then begin
+        let rec id j =
+          if j < n && is_ident text.[j] then id (j + 1)
+          else j
+        in
+        let j = id (i + 1) in
+        go j
+          ({ sq_dt_start = i; sq_dt_len = j - i;
+             sq_dt_ident =
+               Some (String.sub text i (j - i));
+             sq_dt_char = None }
+           :: acc)
+      end else
+        go (i + 1)
+          ({ sq_dt_start = i; sq_dt_len = 1;
+             sq_dt_ident = None; sq_dt_char = Some c }
+           :: acc)
+  in
+  go 0 []
+
+let sq_def_token_is tok word =
+  match tok.sq_dt_ident with
+  | Some w -> sq_upper w = sq_upper word
+  | None -> false
+
+let sq_def_refs_table text tname =
+  let toks = Array.of_list (sq_def_tokens text) in
+  let m = Array.length toks in
+  let rec go i =
+    if i >= m then false
+    else if sq_def_token_is toks.(i) tname
+            && ((i > 0
+                 && (sq_def_token_is toks.(i - 1) "FROM"
+                     || sq_def_token_is toks.(i - 1)
+                          "JOIN"))
+                || (i + 1 < m
+                    && toks.(i + 1).sq_dt_char = Some '.'))
+    then true
+    else go (i + 1)
+  in
+  go 0
+
+let sq_def_col_ref toks i tname col =
+  let m = Array.length toks in
+  sq_def_token_is toks.(i) col
+  && not (i + 1 < m && toks.(i + 1).sq_dt_char = Some '.')
+  && not (i + 1 < m && toks.(i + 1).sq_dt_char = Some '(')
+  && not
+       (i > 0
+        && (sq_def_token_is toks.(i - 1) "AS"
+            || sq_def_token_is toks.(i - 1) "FROM"
+            || sq_def_token_is toks.(i - 1) "JOIN"))
+  && (if i > 1 && toks.(i - 1).sq_dt_char = Some '.'
+      then sq_def_token_is toks.(i - 2) tname
+      else not (i > 0 && toks.(i - 1).sq_dt_char = Some '.'))
+
+let sq_def_refs_col text tname col =
+  sq_def_refs_table text tname
+  && begin
+       let toks = Array.of_list (sq_def_tokens text) in
+       let rec go i =
+         i < Array.length toks
+         && (sq_def_col_ref toks i tname col || go (i + 1))
+       in
+       go 0
+     end
+
+let sq_def_rewrite text pred new_name =
+  let toks = Array.of_list (sq_def_tokens text) in
+  let buf = Buffer.create (String.length text + 16) in
+  let pos = ref 0 in
+  Array.iteri
+    (fun i tok ->
+       if pred toks i then begin
+         Buffer.add_substring buf text !pos
+           (tok.sq_dt_start - !pos);
+         Buffer.add_string buf new_name;
+         pos := tok.sq_dt_start + tok.sq_dt_len
+       end)
+    toks;
+  Buffer.add_substring buf text !pos
+    (String.length text - !pos);
+  Buffer.contents buf
+
+(* Rewrite every view definition with [rewrite]
+   (text -> text); a changed definition over the
+   512-byte bound or no longer parsing errors
+   before anything is installed, so the ALTER
+   that called this stays atomic. *)
+let sq_views_rewritten db rewrite =
+  List.map
+    (fun v ->
+       let text = rewrite v.sq_v_text in
+       if text = v.sq_v_text then v
+       else begin
+         if String.length text > 512 then
+           raise (Sq_error 1);
+         let inner =
+           try sq_parse text
+           with Sq_error _ -> raise (Sq_error 1)
+         in
+         (match inner with
+          | Sq_select _ | Sq_union _ -> ()
+          | _ -> raise (Sq_error 1));
+         { v with sq_v_inner = inner; sq_v_text = text }
+       end)
+    db.sq_views
+
+(* Unit 93 final view column names from a result
+   name list: at most 8 columns; a column list must
+   match the arity; without a list, duplicate names
+   rename with :1, :2, ... as CTAS and a final name
+   over 15 bytes errors. *)
+let sq_view_final_cols cols names =
+  if List.length names > 8 then raise (Sq_error 1);
+  match cols with
+  | Some cs ->
+      if List.length cs <> List.length names then
+        raise (Sq_error 1);
+      cs
+  | None ->
+      let taken = ref [] in
+      List.map
+        (fun nm ->
+           let rec pick cand k =
+             if List.exists
+                  (fun x -> sq_upper x = sq_upper cand)
+                  !taken
+             then
+               pick (nm ^ ":" ^ string_of_int (k + 1))
+                 (k + 1)
+             else cand
+           in
+           let cand = pick nm 0 in
+           if String.length cand > 15 then
+             raise (Sq_error 1);
+           taken := cand :: !taken;
+           cand)
+        names
+
+(* Unit 93 CREATE VIEW trial evaluation, installed
+   after sq_select_raw below (it needs view
+   expansion): Some (names, rows) when the inner
+   SELECT evaluates on the current db, None when
+   it does not (unknown/broken references), in
+   which case creation still registers the view. *)
+let sq_view_trial_ref :
+    (sqlite_db -> sqlite_parsed ->
+     (string list * sqlite_cell list list) option) ref =
+  ref (fun _ _ -> None)
+
 (* Execute a non-SELECT statement; returns the
    RETURNING result (unit 86) or None, or raises
    Sq_error. *)
@@ -6131,6 +6424,11 @@ let sq_execute_raw db binds = function
            (* unit 74: IF NOT EXISTS on an existing table
               skips constraint validation, as SQLite *)
        | None ->
+           (* unit 93: a view name collides (IF NOT
+              EXISTS skips, as an existing table) *)
+           if sq_view_of db tname <> None then begin
+             if not if_not_exists then raise (Sq_error 1)
+           end else begin
            (* unit 74: validate constraints before
               registering anything: at most one PRIMARY
               KEY declaration, at most 8 uniqueness sets,
@@ -6203,9 +6501,14 @@ let sq_execute_raw db binds = function
                    sq_notnull = notnull; sq_uniq = uniq;
                    sq_rowid = rowid;
                    sq_defaults = defaults;
-                   sq_checks = checks } ]);
+                   sq_checks = checks } ]
+           end);
       None
   | Sq_drop (if_exists, tname) ->
+      (* unit 93: DROP TABLE on a view errors, even
+         under IF EXISTS, as SQLite *)
+      if sq_view_of db tname <> None then
+        raise (Sq_error 1);
       (match sq_table_of db tname with
        | Some _ ->
            db.sq_tables <-
@@ -6234,6 +6537,11 @@ let sq_execute_raw db binds = function
         | Some t -> t
         | None -> raise (Sq_error 1)
       in
+      (* unit 93: an index may not take a view name,
+         even under IF NOT EXISTS (the ON-view case
+         already errored above, as SQLite) *)
+      if sq_view_of db iname <> None then
+        raise (Sq_error 1);
       if sq_index_of db iname <> None then begin
         if not if_not_exists then raise (Sq_error 1)
       end else begin
@@ -6268,6 +6576,56 @@ let sq_execute_raw db binds = function
                (fun ix -> sq_upper ix.sq_ix_name <> sq_upper iname)
                db.sq_indexes
        | None -> if not if_exists then raise (Sq_error 1));
+      None
+  | Sq_create_view (if_not_exists, vname, cols, inner,
+                    text) ->
+      (* unit 93: a table/view name collides (IF NOT
+         EXISTS skips without validating the inner
+         SELECT, as SQLite), an index name always
+         errors, at most 4 views per db.  Inner
+         references are not validated: a view over
+         missing/broken/circular references still
+         registers and errors at query time.  When
+         the inner SELECT does evaluate now, the
+         column-list arity, the 8-column bound and
+         final column names are judged at creation
+         (documented deviation from SQLite, which
+         defers the arity check to query time);
+         the 32-row bound is query-time only. *)
+      if sq_table_of db vname <> None
+         || sq_view_of db vname <> None
+      then begin
+        if not if_not_exists then raise (Sq_error 1)
+      end else begin
+        if sq_index_of db vname <> None then
+          raise (Sq_error 1);
+        if List.length db.sq_views >= 4 then
+          raise (Sq_error 1);
+        (match !sq_view_trial_ref db inner with
+         | Some (names, _rows) ->
+             ignore (sq_view_final_cols cols names)
+         | None -> ());
+        db.sq_views <-
+          db.sq_views
+          @ [ { sq_v_name = vname; sq_v_cols = cols;
+                sq_v_inner = inner; sq_v_text = text } ]
+      end;
+      None
+  | Sq_drop_view (if_exists, vname) ->
+      (* unit 93: DROP VIEW on a table errors, even
+         under IF EXISTS, as SQLite; an index name
+         or unknown name is no such view *)
+      (match sq_view_of db vname with
+       | Some _ ->
+           db.sq_views <-
+             List.filter
+               (fun v ->
+                  sq_upper v.sq_v_name <> sq_upper vname)
+               db.sq_views
+       | None ->
+           if sq_table_of db vname <> None then
+             raise (Sq_error 1);
+           if not if_exists then raise (Sq_error 1));
       None
   | Sq_alter_add (tname, col, notnull, default, checks,
                   pk_uq) ->
@@ -6355,6 +6713,24 @@ let sq_execute_raw db binds = function
         raise (Sq_error 1);
       if sq_index_of db new_name <> None then
         raise (Sq_error 1);
+      (* unit 93: nor a view name; view definitions
+         referencing the table follow the new name *)
+      if sq_view_of db new_name <> None then
+        raise (Sq_error 1);
+      let views =
+        sq_views_rewritten db (fun text ->
+          sq_def_rewrite text
+            (fun toks i ->
+               sq_def_token_is toks.(i) t.sq_name
+               && ((i > 0
+                    && (sq_def_token_is toks.(i - 1) "FROM"
+                        || sq_def_token_is toks.(i - 1)
+                             "JOIN"))
+                   || (i + 1 < Array.length toks
+                       && toks.(i + 1).sq_dt_char
+                          = Some '.')))
+            new_name)
+      in
       let checks =
         sq_rename_checks true t.sq_name new_name t.sq_checks
       in
@@ -6372,6 +6748,7 @@ let sq_execute_raw db binds = function
              then { ix with sq_ix_table = new_name }
              else ix)
           db.sq_indexes;
+      db.sq_views <- views;
       None
   | Sq_alter_rename_col (tname, old, new_name) ->
       (* unit 90: renaming to its own name (or a case
@@ -6395,6 +6772,17 @@ let sq_execute_raw db binds = function
            if j <> idx && sq_upper c = sq_upper new_name
            then raise (Sq_error 1))
         t.sq_cols;
+      (* unit 93: view definitions referencing this
+         table follow the new column name *)
+      let views =
+        sq_views_rewritten db (fun text ->
+          if sq_def_refs_table text t.sq_name then
+            sq_def_rewrite text
+              (fun toks i ->
+                 sq_def_col_ref toks i t.sq_name old)
+              new_name
+          else text)
+      in
       let checks =
         sq_rename_checks false old new_name t.sq_checks
       in
@@ -6426,6 +6814,7 @@ let sq_execute_raw db binds = function
                      ix.sq_ix_cols }
              else ix)
           db.sq_indexes;
+      db.sq_views <- views;
       None
   | Sq_alter_drop_col (tname, col) ->
       (* unit 90: at least one column must remain; a
@@ -6464,6 +6853,14 @@ let sq_execute_raw db binds = function
                   (sq_cond_cols cond))
              conds)
         t.sq_checks;
+      (* unit 93: a column a view explicitly
+         references may not be dropped, as SQLite
+         (a star view is not an explicit reference) *)
+      List.iter
+        (fun v ->
+           if sq_def_refs_col v.sq_v_text t.sq_name col
+           then raise (Sq_error 1))
+        db.sq_views;
       let remove xs =
         List.filteri (fun j _ -> j <> idx) xs
       in
@@ -6726,11 +7123,13 @@ let sq_execute_raw db binds = function
       in
       let snapshot () =
         (copy_tables db.sq_tables,
-         List.map (fun ix -> ix) db.sq_indexes)
+         List.map (fun ix -> ix) db.sq_indexes,
+         List.map (fun v -> v) db.sq_views)
       in
-      let restore (snap_tables, snap_indexes) =
+      let restore (snap_tables, snap_indexes, snap_views) =
         db.sq_tables <- copy_tables snap_tables;
-        db.sq_indexes <- List.map (fun ix -> ix) snap_indexes
+        db.sq_indexes <- List.map (fun ix -> ix) snap_indexes;
+        db.sq_views <- List.map (fun v -> v) snap_views
       in
       let clear_txn () =
         db.sq_txn <- None;
@@ -7360,9 +7759,167 @@ let rec sq_select_raw db binds = function
       (names, taken)
   | _ -> raise (Sq_error 1)
 
-let sq_select db binds stmt =
+(* Unit 93 view expansion: a statement's read
+   references (FROM/JOIN tables, INSERT..SELECT
+   source, IN/EXISTS/scalar subquery tables) that
+   name views are materialized, transitively and
+   in dependency order, into temporary tables
+   appended to a copy of the db (the real tables
+   are shared records, so DML on them lands; the
+   caller syncs the table/index lists back without
+   the temporaries).  A view materializes by
+   running its inner SELECT on the current data:
+   at most 8 columns, at most 32 rows, column-list
+   arity and final names judged by
+   sq_view_final_cols; a cycle, a missing/broken
+   reference or a bound violation raises Sq_error
+   1 and no rows are invented.  Write targets are
+   never read references, so INSERT/UPDATE/DELETE
+   on a view still finds no table (and sq_execute
+   guards the self-referencing case explicitly). *)
+let rec sq_where_refs (conds, _, _) =
+  List.concat_map
+    (function
+      | Sq_cond_in_sub (_, _, sub)
+      | Sq_cond_exists (_, sub) ->
+          sub.sq_sub_table :: sq_where_refs sub.sq_sub_where
+      | _ -> [])
+    conds
+
+let sq_upsert_refs = function
+  | None -> []
+  | Some up -> sq_where_refs up.sq_up_where
+
+let rec sq_read_refs db stmt =
+  let scalars =
+    List.map (fun sc -> sc.sq_sc_table)
+      (fst (sq_parsed_scalars stmt))
+  in
+  match stmt with
+  | Sq_select (_, tname, join, _, where, _, _, _, _, _) ->
+      tname
+      :: (match join with
+          | Some (uname, _, _, _) -> [ uname ]
+          | None -> [])
+      @ sq_where_refs where @ scalars
+  | Sq_union (_, lb, rb, _, _, _) ->
+      sq_read_refs db lb @ sq_read_refs db rb
+  | Sq_insert_select (_, _, _, src, _, where, upsert, _) ->
+      src :: sq_where_refs where @ sq_upsert_refs upsert
+      @ scalars
+  | Sq_insert (_, _, _, _, upsert, _, _) ->
+      sq_upsert_refs upsert @ scalars
+  | Sq_update (_, _, where, _) | Sq_delete (_, where, _) ->
+      sq_where_refs where @ scalars
+  | Sq_ctas (_, tname, _, inner) ->
+      (* a taken target decides the statement before
+         the inner SELECT is touched (unit 91/93) *)
+      if sq_table_of db tname <> None
+         || sq_view_of db tname <> None
+         || sq_index_of db tname <> None
+      then []
+      else sq_read_refs db inner
+  | _ -> scalars
+
+let sq_select_expanded db binds stmt =
   sq_validate db stmt;
   sq_select_raw db binds (sq_materialize db binds stmt)
+
+let sq_expand_db db stmt =
+  let temps = ref [] in
+  let rec materialize visiting v =
+    if List.exists
+         (fun t ->
+            sq_upper t.sq_name = sq_upper v.sq_v_name)
+         !temps
+    then ()
+    else begin
+      if List.exists
+           (fun n -> sq_upper n = sq_upper v.sq_v_name)
+           visiting
+      then raise (Sq_error 1);
+      List.iter
+        (fun r ->
+           match sq_view_of db r with
+           | Some dep when sq_table_of db r = None ->
+               materialize (v.sq_v_name :: visiting) dep
+           | _ -> ())
+        (sq_read_refs db v.sq_v_inner);
+      let db' =
+        { db with
+          sq_tables = db.sq_tables @ !temps;
+          sq_views = [] }
+      in
+      let (names, rows) =
+        sq_select_expanded db' (Hashtbl.create 1)
+          v.sq_v_inner
+      in
+      if List.length rows > 32 then raise (Sq_error 1);
+      let cols = sq_view_final_cols v.sq_v_cols names in
+      temps :=
+        !temps
+        @ [ { sq_name = v.sq_v_name; sq_cols = cols;
+              sq_rows = rows;
+              sq_notnull = List.map (fun _ -> false) cols;
+              sq_uniq = []; sq_rowid = None;
+              sq_defaults = List.map (fun _ -> None) cols;
+              sq_checks = [] } ]
+    end
+  in
+  List.iter
+    (fun r ->
+       match sq_view_of db r with
+       | Some v when sq_table_of db r = None ->
+           materialize [] v
+       | _ -> ())
+    (sq_read_refs db stmt);
+  ({ db with
+     sq_tables = db.sq_tables @ !temps; sq_views = [] },
+   List.map (fun t -> sq_upper t.sq_name) !temps)
+
+(* CREATE VIEW trial (see sq_view_trial_ref): the
+   inner SELECT over the expanded db, or None when
+   it does not evaluate now *)
+let () =
+  sq_view_trial_ref :=
+    (fun db inner ->
+       try
+         let (db', _) = sq_expand_db db inner in
+         Some
+           (sq_select_expanded db' (Hashtbl.create 1)
+              inner)
+       with Sq_error _ -> None)
+
+let sq_write_target = function
+  | Sq_insert (_, tname, _, _, _, _, _)
+  | Sq_insert_select (_, tname, _, _, _, _, _, _)
+  | Sq_update (tname, _, _, _)
+  | Sq_delete (tname, _, _) -> Some tname
+  | _ -> None
+
+(* Prepare-time validation (unit 93): expand view
+   references so SELECT FROM a view validates
+   against its current columns; a taken CTAS
+   target and CREATE/DROP VIEW validate shape
+   only; writing a view errors here *)
+let sq_validate_prepare db stmt =
+  (match sq_write_target stmt with
+   | Some tname when sq_view_of db tname <> None ->
+       raise (Sq_error 1)
+   | _ -> ());
+  match stmt with
+  | Sq_ctas (_, tname, _, _)
+    when sq_table_of db tname <> None
+         || sq_view_of db tname <> None
+         || sq_index_of db tname <> None ->
+      ()
+  | _ ->
+      let (db', _) = sq_expand_db db stmt in
+      sq_validate db' stmt
+
+let sq_select db binds stmt =
+  let (db', _) = sq_expand_db db stmt in
+  sq_select_expanded db' binds stmt
 
 (* Unit 91 CREATE TABLE AS SELECT execution (after
    sq_select_raw, which it reuses for the inner SELECT
@@ -7379,67 +7936,68 @@ let sq_select db binds stmt =
    SQLite measured: later occurrences try name:1,
    name:2, ... for the first unused (case-insensitive)
    name; a final name over 15 bytes errors.  The new
-   table has no constraints, defaults or rowid alias. *)
+   table has no constraints, defaults or rowid alias.
+   Unit 93: a view name is a taken target too, and
+   the inner SELECT may read views (materialized
+   temporaries ride the expanded db; the four-table
+   bound judges real tables only). *)
 let sq_execute db binds stmt =
-  sq_validate db stmt;
-  match sq_materialize db binds stmt with
-  | Sq_ctas (if_not_exists, tname, cols, inner) ->
-      (match sq_table_of db tname with
-       | Some _ ->
-           if not if_not_exists then raise (Sq_error 1)
-       | None ->
-           if sq_index_of db tname <> None then
-             raise (Sq_error 1);
-           if List.length db.sq_tables >= 4 then
-             raise (Sq_error 1);
-           let (names, rows) =
-             sq_select_raw db binds inner
-           in
-           if List.length names > 8 then
-             raise (Sq_error 1);
-           if List.length rows > 32 then
-             raise (Sq_error 1);
-           let cols =
-             match cols with
-             | Some cs ->
-                 if List.length cs <> List.length names
-                 then raise (Sq_error 1);
-                 cs
-             | None ->
-                 let taken = ref [] in
-                 List.map
-                   (fun nm ->
-                      let rec pick cand k =
-                        if List.exists
-                             (fun x ->
-                                sq_upper x = sq_upper cand)
-                             !taken
-                        then
-                          pick
-                            (nm ^ ":"
-                             ^ string_of_int (k + 1))
-                            (k + 1)
-                        else cand
-                      in
-                      let cand = pick nm 0 in
-                      if String.length cand > 15 then
-                        raise (Sq_error 1);
-                      taken := cand :: !taken;
-                      cand)
-                   names
-           in
-           db.sq_tables <-
-             db.sq_tables
-             @ [ { sq_name = tname; sq_cols = cols;
-                   sq_rows = rows;
-                   sq_notnull =
-                     List.map (fun _ -> false) cols;
-                   sq_uniq = []; sq_rowid = None;
-                   sq_defaults =
-                     List.map (fun _ -> None) cols;
-                   sq_checks = [] } ]);
+  match stmt with
+  | Sq_ctas (if_not_exists, tname, _, _)
+    when sq_table_of db tname <> None
+         || sq_view_of db tname <> None ->
+      if not if_not_exists then raise (Sq_error 1);
       None
-  | stmt -> sq_execute_raw db binds stmt
+  | Sq_ctas (_, tname, _, _)
+    when sq_index_of db tname <> None ->
+      raise (Sq_error 1)
+  | Sq_create _ | Sq_drop _ | Sq_txn _
+  | Sq_create_index _ | Sq_drop_index _
+  | Sq_alter_add _ | Sq_alter_rename_table _
+  | Sq_alter_rename_col _ | Sq_alter_drop_col _
+  | Sq_create_view _ | Sq_drop_view _ ->
+      (* DDL with no read references executes on the
+         real db (view registry included) *)
+      sq_validate db stmt;
+      sq_execute_raw db binds stmt
+  | _ ->
+      (match sq_write_target stmt with
+       | Some tname when sq_view_of db tname <> None ->
+           raise (Sq_error 1)
+       | _ -> ());
+      let (db', temps) = sq_expand_db db stmt in
+      sq_validate db' stmt;
+      let result =
+        match sq_materialize db' binds stmt with
+        | Sq_ctas (_, tname, cols, inner) ->
+            if List.length db.sq_tables >= 4 then
+              raise (Sq_error 1);
+            let (names, rows) =
+              sq_select_raw db' binds inner
+            in
+            if List.length rows > 32 then
+              raise (Sq_error 1);
+            let cols = sq_view_final_cols cols names in
+            db'.sq_tables <-
+              db'.sq_tables
+              @ [ { sq_name = tname; sq_cols = cols;
+                    sq_rows = rows;
+                    sq_notnull =
+                      List.map (fun _ -> false) cols;
+                    sq_uniq = []; sq_rowid = None;
+                    sq_defaults =
+                      List.map (fun _ -> None) cols;
+                    sq_checks = [] } ];
+            None
+        | stmt -> sq_execute_raw db' binds stmt
+      in
+      db.sq_tables <-
+        List.filter
+          (fun t ->
+             not (List.mem (sq_upper t.sq_name) temps))
+          db'.sq_tables;
+      db.sq_indexes <- db'.sq_indexes;
+      result
 
 let sq_real_json f =
   if f <> f || f = infinity || f = neg_infinity then "null"
@@ -29681,7 +30239,7 @@ and call_builtin it name args =
               else
                 try
                   let parsed = sq_parse sql in
-                  sq_validate db parsed;
+                  sq_validate_prepare db parsed;
                   let h = !(it.next_handle) in
                   incr it.next_handle;
                   let stmt =
@@ -29781,7 +30339,8 @@ and call_builtin it name args =
         let h = !(it.next_handle) in
         incr it.next_handle;
         Hashtbl.replace it.sqlite_dbs h
-          { sq_tables = []; sq_indexes = []; sq_txn = None;
+          { sq_tables = []; sq_indexes = []; sq_views = [];
+            sq_txn = None;
             sq_sp = []; sq_sp_origin = false };
         mem_store it (need 2) U64 (VInt (Int64.of_int h));
         VInt 0L
