@@ -4123,88 +4123,91 @@ let rec emit_range ctx b uses segments targets lo hi =
    the decoded instruction stream, so a pair split by end/else
    never rewrites; unknown opcodes abort the whole pass for that
    body. *)
+(* unit 94c: parallel-array decode (no per-inst tuple/list),
+   in-place dead-code compaction, verbatim-run coalescing in
+   the emit loop, and physical-identity return when a pass
+   changes nothing.  Byte output identical to the pre-94c
+   implementation (examples hash + census verified). *)
 let peephole_once (n_params : int) (s : string) : string =
   let n = String.length s in
   let get i = Char.code s.[i] in
-  let read_uleb i =
-    let rec go i acc shift =
-      let b = get i in
-      let acc = acc lor ((b land 0x7f) lsl shift) in
-      if b land 0x80 = 0 then (acc, i + 1) else go (i + 1) acc (shift + 7)
-    in
-    go i 0 0
+  let i = ref 0 in
+  let uacc = ref 0 in
+  let read_uleb () =
+    uacc := 0;
+    let shift = ref 0 in
+    let cont = ref true in
+    while !cont do
+      let b = get !i in
+      incr i;
+      uacc := !uacc lor ((b land 0x7f) lsl !shift);
+      if b land 0x80 = 0 then cont := false else shift := !shift + 7
+    done;
+    !uacc
   in
-  let read_sleb i =
-    let rec go i acc shift =
-      let b = get i in
-      let acc = Int64.logor acc
-          (Int64.shift_left (Int64.of_int (b land 0x7f)) shift) in
-      if b land 0x80 = 0 then
-        let acc =
-          if b land 0x40 <> 0
-          then Int64.sub acc (Int64.shift_left 1L (shift + 7))
-          else acc
-        in
-        (acc, i + 1)
-      else go (i + 1) acc (shift + 7)
-    in
-    go i 0L 0
+  let sacc = ref 0L in
+  let read_sleb () =
+    sacc := 0L;
+    let shift = ref 0 in
+    let cont = ref true in
+    while !cont do
+      let b = get !i in
+      incr i;
+      sacc := Int64.logor !sacc
+          (Int64.shift_left (Int64.of_int (b land 0x7f)) !shift);
+      if b land 0x80 = 0 then begin
+        if b land 0x40 <> 0 then
+          sacc := Int64.sub !sacc (Int64.shift_left 1L (!shift + 7));
+        cont := false
+      end else shift := !shift + 7
+    done;
+    !sacc
   in
   let peep_t0 = Sys.time () in
   try
     (* parse locals declaration into per-local type bytes *)
-    let (nruns, i) = read_uleb 0 in
-    let i = ref i in
+    let nruns = read_uleb () in
     let extra_tys = ref [] in
     for _ = 1 to nruns do
-      let (cnt, j) = read_uleb !i in
-      for _ = 1 to cnt do extra_tys := get j :: !extra_tys done;
-      i := j + 1
+      let cnt = read_uleb () in
+      let ty = get !i in
+      for _ = 1 to cnt do extra_tys := ty :: !extra_tys done;
+      incr i
     done;
     let extra_tys = Array.of_list (List.rev !extra_tys) in
     let locals_end = !i in
-    (* decode to (op, operand, start, stop) list *)
-    let insts = ref [] in
+    (* decode to parallel arrays *)
+    let cap = ref 256 in
+    let ops = ref (Array.make !cap 0) in
+    let operands = ref (Array.make !cap 0L) in
+    let starts = ref (Array.make !cap 0) in
+    let stops = ref (Array.make !cap 0) in
+    let ninst = ref 0 in
     while !i < n do
       let start = !i in
       let op = get !i in
       incr i;
       let operand = ref 0L in
       (match op with
-       | 0x02 | 0x03 | 0x04 ->
-           let (_, j) = read_sleb !i in i := j
+       | 0x02 | 0x03 | 0x04 -> ignore (read_sleb ())
        | 0x0c | 0x0d | 0x10 | 0x20 | 0x21 | 0x22 | 0x23 | 0x24
        | 0x25 | 0x26 ->
-           let (v, j) = read_uleb !i in
-           operand := Int64.of_int v; i := j
+           operand := Int64.of_int (read_uleb ())
        | 0x0e ->
-           let (cnt, j) = read_uleb !i in
-           i := j;
-           for _ = 1 to cnt + 1 do
-             let (_, j) = read_uleb !i in i := j
-           done
+           let cnt = read_uleb () in
+           for _ = 1 to cnt + 1 do ignore (read_uleb ()) done
        | 0x11 ->
-           let (_, j) = read_uleb !i in
-           let (_, j) = read_uleb j in i := j
+           ignore (read_uleb ()); ignore (read_uleb ())
        | _ when op >= 0x28 && op <= 0x3e ->
-           let (_, j) = read_uleb !i in
-           let (_, j) = read_uleb j in i := j
+           ignore (read_uleb ()); ignore (read_uleb ())
        | 0x3f | 0x40 -> incr i
-       | 0x41 ->
-           let (v, j) = read_sleb !i in
-           operand := v; i := j
-       | 0x42 ->
-           let (v, j) = read_sleb !i in
-           operand := v; i := j
+       | 0x41 | 0x42 -> operand := read_sleb ()
        | 0x43 -> i := !i + 4
        | 0x44 -> i := !i + 8
-       | 0xd0 ->
-           let (_, j) = read_sleb !i in i := j
-       | 0xd2 ->
-           let (_, j) = read_uleb !i in i := j
+       | 0xd0 -> ignore (read_sleb ())
+       | 0xd2 -> ignore (read_uleb ())
        | 0xfc ->
-           let (sub, j) = read_uleb !i in
-           i := j;
+           let sub = read_uleb () in
            (match sub with
             (* two index operands: memory.init/copy, table.init/copy.
                One: data.drop, memory.fill, elem.drop, table.grow/
@@ -4212,67 +4215,94 @@ let peephole_once (n_params : int) (s : string) : string =
                decode and the dead-code filter then deletes the
                rest of the body (unit 33 regression find) *)
             | 8 | 10 | 12 | 14 ->
-                let (_, j) = read_uleb !i in
-                let (_, j) = read_uleb j in i := j
-            | 9 | 11 | 13 | 15 | 16 | 17 ->
-                let (_, j) = read_uleb !i in i := j
+                ignore (read_uleb ()); ignore (read_uleb ())
+            | 9 | 11 | 13 | 15 | 16 | 17 -> ignore (read_uleb ())
             | _ -> ())
        | 0x00 | 0x01 | 0x05 | 0x0b | 0x0f | 0x1a | 0x1b -> ()
        | _ when op >= 0x45 && op <= 0xc4 -> ()
        | _ -> raise Exit);
-      insts := (op, !operand, start, !i) :: !insts
+      if !ninst = !cap then begin
+        let ncap = !cap * 2 in
+        let grow_int a =
+          let b = Array.make ncap 0 in
+          Array.blit a 0 b 0 !cap; b
+        in
+        ops := grow_int !ops;
+        starts := grow_int !starts;
+        stops := grow_int !stops;
+        let b = Array.make ncap 0L in
+        Array.blit !operands 0 b 0 !cap;
+        operands := b;
+        cap := ncap
+      end;
+      (!ops).(!ninst) <- op;
+      (!operands).(!ninst) <- !operand;
+      (!starts).(!ninst) <- start;
+      (!stops).(!ninst) <- !i;
+      incr ninst
     done;
-    let insts = Array.of_list (List.rev !insts) in
+    let ops = !ops and operands = !operands
+    and starts = !starts and stops = !stops in
     profile_since 15 peep_t0;
     let peep_t0 = Sys.time () in
-    (* unit 31 dead-code elimination: instructions after an
-       unconditional terminator (br/br_table/return/unreachable)
-       up to the else/end closing the construct at the
-       terminator's depth are unreachable -- mostly the default
-       return-value tail after explicit returns.  The closing
-       else/end stays; nested constructs inside the dead region
-       drop whole.  Filtering before local classification lets
-       locals referenced only from dead code drop out too. *)
-    let insts =
+    (* unit 31 dead-code elimination, in-place compaction:
+       instructions after an unconditional terminator
+       (br/br_table/return/unreachable) up to the else/end
+       closing the construct at the terminator's depth are
+       unreachable.  The closing else/end stays; nested
+       constructs inside the dead region drop whole. *)
+    let changed = ref false in
+    let m =
       let depth = ref 0 in
       let dead_depth = ref (-1) in
-      Array.of_list
-        (List.filter
-           (fun (op, _, _, _) ->
-              if !dead_depth >= 0 then
-                match op with
-                | 0x02 | 0x03 | 0x04 -> incr depth; false
-                | 0x0b when !depth = !dead_depth ->
-                    dead_depth := -1; decr depth; true
-                | 0x05 when !depth = !dead_depth ->
-                    dead_depth := -1; true
-                | 0x0b -> decr depth; false
-                | _ -> false
-              else begin
-                (match op with
-                 | 0x02 | 0x03 | 0x04 -> incr depth
-                 | 0x0b -> decr depth
-                 | 0x00 | 0x0c | 0x0e | 0x0f -> dead_depth := !depth
-                 | _ -> ());
-                true
-              end)
-           (Array.to_list insts))
+      let w = ref 0 in
+      for r = 0 to !ninst - 1 do
+        let op = ops.(r) in
+        let keep =
+          if !dead_depth >= 0 then
+            match op with
+            | 0x02 | 0x03 | 0x04 -> incr depth; false
+            | 0x0b when !depth = !dead_depth ->
+                dead_depth := -1; decr depth; true
+            | 0x05 when !depth = !dead_depth ->
+                dead_depth := -1; true
+            | 0x0b -> decr depth; false
+            | _ -> false
+          else begin
+            (match op with
+             | 0x02 | 0x03 | 0x04 -> incr depth
+             | 0x0b -> decr depth
+             | 0x00 | 0x0c | 0x0e | 0x0f -> dead_depth := !depth
+             | _ -> ());
+            true
+          end
+        in
+        if keep then begin
+          if !w <> r then begin
+            ops.(!w) <- op;
+            operands.(!w) <- operands.(r);
+            starts.(!w) <- starts.(r);
+            stops.(!w) <- stops.(r)
+          end;
+          incr w
+        end else changed := true
+      done;
+      !w
     in
     (* unit 28 local compaction: classify each extra local *)
     let n_extra = Array.length extra_tys in
     let gets = Array.make (n_params + n_extra) false in
     let sets = Array.make (n_params + n_extra) false in
     let tees = Array.make (n_params + n_extra) false in
-    Array.iter
-      (fun (op, operand, _, _) ->
-         let idx = Int64.to_int operand in
-         if idx < n_params + n_extra then
-           match op with
-           | 0x20 -> gets.(idx) <- true
-           | 0x21 -> sets.(idx) <- true
-           | 0x22 -> tees.(idx) <- true
-           | _ -> ())
-      insts;
+    for k = 0 to m - 1 do
+      let idx = Int64.to_int operands.(k) in
+      if idx < n_params + n_extra then
+        match ops.(k) with
+        | 0x20 -> gets.(idx) <- true
+        | 0x21 -> sets.(idx) <- true
+        | 0x22 -> tees.(idx) <- true
+        | _ -> ()
+    done;
     (* remap.(idx) = new index, or -1 when the local drops out;
        params always keep their index *)
     let remap = Array.make (n_params + n_extra) (-1) in
@@ -4294,6 +4324,7 @@ let peephole_once (n_params : int) (s : string) : string =
       end
     done;
     let kept_tys = List.rev !kept_tys in
+    if List.length kept_tys <> n_extra then changed := true;
     let out = Buffer.create n in
     if List.length kept_tys = n_extra then
       Buffer.add_substring out s 0 locals_end
@@ -4312,92 +4343,99 @@ let peephole_once (n_params : int) (s : string) : string =
         (fun (cnt, ty) -> uleb_int out cnt; byte out ty)
         runs
     end;
+    (* verbatim run coalescing: pending [run_start, run_stop)
+       slice of s not yet flushed to out *)
+    let run_start = ref (-1) in
+    let run_stop = ref (-1) in
+    let flush_run () =
+      if !run_start >= 0 then begin
+        Buffer.add_substring out s !run_start (!run_stop - !run_start);
+        run_start := -1
+      end
+    in
+    let verbatim k =
+      if !run_start >= 0 && !run_stop = starts.(k) then
+        run_stop := stops.(k)
+      else begin
+        flush_run ();
+        run_start := starts.(k);
+        run_stop := stops.(k)
+      end
+    in
     let emit_local_op op idx =
       (* idx is an original local index; dropped locals rewrite
          set -> drop and get -> const 0 (classification above) *)
       if remap.(idx) >= 0 then begin
+        flush_run ();
         byte out op;
         uleb_int out remap.(idx)
       end
-      else if op = 0x21 then byte out 0x1a (* drop *)
+      else if op = 0x21 then begin flush_run (); byte out 0x1a end
       else if op = 0x20 then begin
+        flush_run ();
         byte out (if extra_tys.(idx - n_params) = 0x7f then 0x41 else 0x42);
         byte out 0x00
       end
       else raise Exit (* tee of a dropped local: cannot happen *)
     in
     (* unit 34: innermost enclosing construct per instruction
-       (0 = function body), for br-0-to-end deletion: br to a
-       block/if whose end follows immediately is fallthrough,
-       br to a loop is the back edge and must stay *)
-    let innermost = Array.make (Array.length insts) 0 in
+       (0 = function body), for br-0-to-end deletion *)
+    let innermost = Array.make m 0 in
     let cstack = ref [] in
-    Array.iteri
-      (fun idx (op, _, _, _) ->
-         innermost.(idx) <-
-           (match !cstack with [] -> 0 | c :: _ -> c);
-         match op with
-         | 0x02 | 0x03 | 0x04 -> cstack := op :: !cstack
-         | 0x0b ->
-             (match !cstack with _ :: t -> cstack := t | [] -> ())
-         | _ -> ())
-      insts;
-    (* unit 37: const 0; local.set/tee x deletes when x is a
-       non-param local with no prior reference in the body and
-       the pair is not inside a loop construct -- wasm locals
-       are zero-initialized, the pair executes at most once
-       before any read/write of x, so x already holds 0 (the
-       alloc/release helpers' dst/prev initializers and entry
-       register zeroing).  Tee keeps the const value.  The
-       fixpoint iteration re-checks eligibility, so a second
-       const-0 set exposed by deleting the first also deletes
-       when nothing wrote x between them. *)
-    let const0_elig = Array.make (Array.length insts) false in
+    for k = 0 to m - 1 do
+      innermost.(k) <- (match !cstack with [] -> 0 | c :: _ -> c);
+      match ops.(k) with
+      | 0x02 | 0x03 | 0x04 -> cstack := ops.(k) :: !cstack
+      | 0x0b ->
+          (match !cstack with _ :: t -> cstack := t | [] -> ())
+      | _ -> ()
+    done;
+    (* unit 37: const 0; local.set/tee x eligibility (see
+       pre-94c comment): zero-init local, no prior reference,
+       not inside a loop *)
+    let const0_elig = Array.make m false in
     let seen_ref = Array.make (n_params + n_extra) false in
     let loop_depth = ref 0 in
     let cstack2 = ref [] in
-    Array.iteri
-      (fun idx (op, operand, _, _) ->
-         (if (op = 0x41 || op = 0x42) && operand = 0L
-             && !loop_depth = 0 && idx + 1 < Array.length insts then
-            let (op2, operand2, _, _) = insts.(idx + 1) in
-            let tgt = Int64.to_int operand2 in
-            if (op2 = 0x21 || op2 = 0x22)
-               && tgt >= n_params && tgt < n_params + n_extra
-               && not seen_ref.(tgt)
-            then const0_elig.(idx) <- true);
-         (match op with
-          | 0x20 | 0x21 | 0x22 ->
-              let idx2 = Int64.to_int operand in
-              if idx2 >= 0 && idx2 < n_params + n_extra then
-                seen_ref.(idx2) <- true
-          | _ -> ());
-         match op with
-         | 0x02 | 0x03 | 0x04 ->
-             cstack2 := op :: !cstack2;
-             if op = 0x03 then incr loop_depth
-         | 0x0b ->
-             (match !cstack2 with
-              | c :: t ->
-                  cstack2 := t;
-                  if c = 0x03 then decr loop_depth
-              | [] -> ())
-         | _ -> ())
-      insts;
+    for k = 0 to m - 1 do
+      let op = ops.(k) in
+      (if (op = 0x41 || op = 0x42) && operands.(k) = 0L
+          && !loop_depth = 0 && k + 1 < m then
+         let op2 = ops.(k + 1) in
+         let tgt = Int64.to_int operands.(k + 1) in
+         if (op2 = 0x21 || op2 = 0x22)
+            && tgt >= n_params && tgt < n_params + n_extra
+            && not seen_ref.(tgt)
+         then const0_elig.(k) <- true);
+      (match op with
+       | 0x20 | 0x21 | 0x22 ->
+           let idx2 = Int64.to_int operands.(k) in
+           if idx2 >= 0 && idx2 < n_params + n_extra then
+             seen_ref.(idx2) <- true
+       | _ -> ());
+      match op with
+      | 0x02 | 0x03 | 0x04 ->
+          cstack2 := op :: !cstack2;
+          if op = 0x03 then incr loop_depth
+      | 0x0b ->
+          (match !cstack2 with
+           | c :: t ->
+               cstack2 := t;
+               if c = 0x03 then decr loop_depth
+           | [] -> ())
+      | _ -> ()
+    done;
     (* unit 34: const;const;binop/cmp folding (no div/rem: trap
        semantics; shifts mask like the hardware) *)
     let const_fold k =
-      if k + 2 >= Array.length insts then None
+      if k + 2 >= m then None
       else
-        let (o1, a, _, _) = insts.(k) in
-        let (o2, b, _, _) = insts.(k + 1) in
-        let (o3, _, _, _) = insts.(k + 2) in
+        let o1 = ops.(k) and a = operands.(k) in
+        let o2 = ops.(k + 1) and b = operands.(k + 1) in
+        let o3 = ops.(k + 2) in
         if o1 <> o2 || (o1 <> 0x41 && o1 <> 0x42) then None
         else
           let bits = if o1 = 0x41 then 32 else 64 in
-          (* i32 operands arrive sign-extended; mask for the
-             unsigned/rotate/shift-logical ops, keep a/b signed
-             for signed compares and shr_s *)
           let mask = if bits = 32 then 0xffffffffL else -1L in
           let ua = Int64.logand a mask and ub = Int64.logand b mask in
           let sh = Int64.to_int b land (bits - 1) in
@@ -4444,84 +4482,137 @@ let peephole_once (n_params : int) (s : string) : string =
     in
     profile_since 16 peep_t0;
     let peep_t0 = Sys.time () in
+    let uleb_len v =
+      let rec go v acc = if v < 128 then acc else go (v lsr 7) (acc + 1) in
+      go v 1
+    in
     let k = ref 0 in
-    while !k < Array.length insts do
-      let (op, operand, start, stop) = insts.(!k) in
-      let next =
-        if !k + 1 < Array.length insts then Some insts.(!k + 1) else None
-      in
-      match (op, next) with
-      | 0x0f, Some (0x0b, _, _, _)
-        when !k = Array.length insts - 2 ->
-          (* unit 34: return before the function end is fallthrough *)
-          incr k
-      | 0x0c, Some (0x0b, _, _, _)
-        when operand = 0L
-             && (innermost.(!k) = 0x02 || innermost.(!k) = 0x04) ->
-          (* unit 34: br 0 to the immediately following end *)
-          incr k
-      | (0x41 | 0x42), Some (0x21, _, _, _)
-        when operand = 0L && const0_elig.(!k) ->
-          (* unit 37: const 0; set of a zero-init local deletes *)
-          k := !k + 2
-      | (0x41 | 0x42), Some (0x22, _, _, _)
-        when operand = 0L && const0_elig.(!k) ->
-          Buffer.add_substring out s start (stop - start);
-          k := !k + 2
-      | (0x41 | 0x42), _ when const_fold !k <> None ->
-          let (is_i32, v) = Option.get (const_fold !k) in
-          byte out (if is_i32 then 0x41 else 0x42);
-          sleb out v;
-          k := !k + 3
-      | 0x21, Some (0x20, operand2, _, _)
-        when operand = operand2 ->
-          (* tee target is kept by classification (get+set) *)
-          byte out 0x22 (* local.tee *);
-          uleb_int out remap.(Int64.to_int operand);
-          k := !k + 2
-      | 0x42, Some (0x51, _, _, _) when operand = 0L ->
-          byte out 0x50 (* i64.eqz *);
-          k := !k + 2
-      | 0x42, Some (0x52, _, _, _) when operand = 0L ->
-          byte out 0x50 (* i64.eqz *);
-          byte out 0x45 (* i32.eqz *);
-          k := !k + 2
-      | (0xac | 0xad), Some (0x50, _, _, _) ->
-          (* unit 31: extend_i32_{s,u}; i64.eqz -> i32.eqz *)
-          byte out 0x45 (* i32.eqz *);
-          k := !k + 2
-      | 0x42, Some (op2, _, _, _)
-        when (operand = 0L
-              && (op2 = 0x7c || op2 = 0x7d || op2 = 0x84 || op2 = 0x85
-                  || op2 = 0x86 || op2 = 0x87 || op2 = 0x88
-                  || op2 = 0x89 || op2 = 0x8a))
-             || (operand = 1L && op2 = 0x7e)
-             || (operand = -1L && op2 = 0x83) ->
-          (* unit 31: x+0 x-0 x|0 x^0 x<<0 x>>0 x*1 x&-1 identity *)
-          k := !k + 2
-      | 0x41, Some (op2, _, _, _)
-        when (operand = 0L
-              && (op2 = 0x6a || op2 = 0x6b || op2 = 0x72 || op2 = 0x73
-                  || op2 = 0x74 || op2 = 0x75 || op2 = 0x76
-                  || op2 = 0x77 || op2 = 0x78))
-             || (operand = 1L && op2 = 0x6c)
-             || (operand = -1L && op2 = 0x71) ->
-          k := !k + 2
-      | (0x41 | 0x42 | 0x43 | 0x44 | 0x20 | 0x23), Some (0x1a, _, _, _) ->
-          (* unit 31: pure producer; drop deletes both *)
-          k := !k + 2
-      | 0x45, Some (0x45, _, _, _) ->
-          (* unit 33: i32.eqz; i32.eqz cancels *)
-          k := !k + 2
-      | (0x20 | 0x21 | 0x22), _ ->
-          emit_local_op op (Int64.to_int operand);
-          incr k
-      | _ ->
-          Buffer.add_substring out s start (stop - start);
-          incr k
+    while !k < m do
+      let op = ops.(!k) in
+      let operand = operands.(!k) in
+      let has_next = !k + 1 < m in
+      let op2 = if has_next then ops.(!k + 1) else -1 in
+      let operand2 = if has_next then operands.(!k + 1) else 0L in
+      if op = 0x0f && op2 = 0x0b && !k = m - 2 then begin
+        (* unit 34: return before the function end is fallthrough *)
+        changed := true;
+        incr k
+      end
+      else if op = 0x0c && op2 = 0x0b && operand = 0L
+              && (innermost.(!k) = 0x02 || innermost.(!k) = 0x04) then begin
+        (* unit 34: br 0 to the immediately following end *)
+        changed := true;
+        incr k
+      end
+      else if (op = 0x41 || op = 0x42) && op2 = 0x21
+              && operand = 0L && const0_elig.(!k) then begin
+        (* unit 37: const 0; set of a zero-init local deletes *)
+        changed := true;
+        k := !k + 2
+      end
+      else if (op = 0x41 || op = 0x42) && op2 = 0x22
+              && operand = 0L && const0_elig.(!k) then begin
+        changed := true;
+        verbatim !k;
+        k := !k + 2
+      end
+      else if (op = 0x41 || op = 0x42) then
+        (match const_fold !k with
+         | Some (is_i32, v) ->
+             changed := true;
+             flush_run ();
+             byte out (if is_i32 then 0x41 else 0x42);
+             sleb out v;
+             k := !k + 3
+         | None ->
+             if op = 0x42 && op2 = 0x51 && operand = 0L then begin
+               changed := true;
+               flush_run ();
+               byte out 0x50 (* i64.eqz *);
+               k := !k + 2
+             end
+             else if op = 0x42 && op2 = 0x52 && operand = 0L then begin
+               changed := true;
+               flush_run ();
+               byte out 0x50 (* i64.eqz *);
+               byte out 0x45 (* i32.eqz *);
+               k := !k + 2
+             end
+             else if op = 0x42 && has_next
+                     && ((operand = 0L
+                          && (op2 = 0x7c || op2 = 0x7d || op2 = 0x84
+                              || op2 = 0x85 || op2 = 0x86 || op2 = 0x87
+                              || op2 = 0x88 || op2 = 0x89 || op2 = 0x8a))
+                         || (operand = 1L && op2 = 0x7e)
+                         || (operand = -1L && op2 = 0x83)) then begin
+               (* unit 31: x+0 x-0 x|0 x^0 x<<0 x>>0 x*1 x&-1 *)
+               changed := true;
+               k := !k + 2
+             end
+             else if op = 0x41 && has_next
+                     && ((operand = 0L
+                          && (op2 = 0x6a || op2 = 0x6b || op2 = 0x72
+                              || op2 = 0x73 || op2 = 0x74 || op2 = 0x75
+                              || op2 = 0x76 || op2 = 0x77 || op2 = 0x78))
+                         || (operand = 1L && op2 = 0x6c)
+                         || (operand = -1L && op2 = 0x71)) then begin
+               changed := true;
+               k := !k + 2
+             end
+             else if op2 = 0x1a then begin
+               (* unit 31: pure producer; drop deletes both *)
+               changed := true;
+               k := !k + 2
+             end
+             else begin
+               verbatim !k;
+               incr k
+             end)
+      else if op = 0x21 && op2 = 0x20 && operand = operand2 then begin
+        (* tee target is kept by classification (get+set) *)
+        changed := true;
+        flush_run ();
+        byte out 0x22 (* local.tee *);
+        uleb_int out remap.(Int64.to_int operand);
+        k := !k + 2
+      end
+      else if (op = 0xac || op = 0xad) && op2 = 0x50 then begin
+        (* unit 31: extend_i32_{s,u}; i64.eqz -> i32.eqz *)
+        changed := true;
+        flush_run ();
+        byte out 0x45 (* i32.eqz *);
+        k := !k + 2
+      end
+      else if (op = 0x43 || op = 0x44 || op = 0x20 || op = 0x23)
+              && op2 = 0x1a then begin
+        (* unit 31: pure producer; drop deletes both *)
+        changed := true;
+        k := !k + 2
+      end
+      else if op = 0x45 && op2 = 0x45 then begin
+        (* unit 33: i32.eqz; i32.eqz cancels *)
+        changed := true;
+        k := !k + 2
+      end
+      else if op = 0x20 || op = 0x21 || op = 0x22 then begin
+        let idx = Int64.to_int operand in
+        if remap.(idx) = idx
+           && stops.(!k) - starts.(!k) = 1 + uleb_len idx then
+          verbatim !k
+        else begin
+          changed := true;
+          emit_local_op op idx
+        end;
+        incr k
+      end
+      else begin
+        verbatim !k;
+        incr k
+      end
     done;
+    flush_run ();
     profile_since 17 peep_t0;
-    Buffer.contents out
+    if !changed then Buffer.contents out else s
   with Exit | Invalid_argument _ -> s
 
 (* unit 31: iterate to a fixpoint -- one rewrite can expose the
@@ -4533,7 +4624,7 @@ let peephole_body (n_params : int) (s : string) : string =
   let rec go fuel s =
     profile_cnt.(3) <- profile_cnt.(3) + 1;
     let s' = peephole_once n_params s in
-    if fuel <= 0 || s' = s then s' else go (fuel - 1) s'
+    if fuel <= 0 || s' == s then s' else go (fuel - 1) s'
   in
   go 3 s
 
