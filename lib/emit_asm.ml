@@ -41463,7 +41463,7 @@ sa_setitimer sa_getitimer|}
     e "ret";
     e ".Lthr_cwait_inval:";
     e "mov rax, -22";
-    e "ret|}";
+    e "ret";
     end;
     if declared "sa_thr_cond_signal" && not (defined "sa_thr_cond_signal") then begin
     e "sa_thr_cond_signal:";
@@ -41482,7 +41482,7 @@ sa_setitimer sa_getitimer|}
     e "ret";
     e ".Lthr_csig_inval:";
     e "mov rax, -22";
-    e "ret|}";
+    e "ret";
     end;
     if declared "sa_thr_cond_broadcast" && not (defined "sa_thr_cond_broadcast") then begin
     e "sa_thr_cond_broadcast:";
@@ -41501,7 +41501,7 @@ sa_setitimer sa_getitimer|}
     e "ret";
     e ".Lthr_cbcast_inval:";
     e "mov rax, -22";
-    e "ret|}";
+    e "ret";
     end
   end;
   if declared "sa_thread_current_id" && not (defined "sa_thread_current_id") then begin
