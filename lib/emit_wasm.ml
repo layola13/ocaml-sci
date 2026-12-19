@@ -3125,8 +3125,10 @@ let owning_fresh_of it lay returns_owning (sig_ : func_sig) segments insts =
   List.iter (fun prm -> params.(id_of it prm.pname) <- true) sig_.params;
   let owning = Array.make n false in
   let defs = Array.make n None in
-  let classify dst body =
-    let i = id_of it dst in
+  (* unit 117: thread intern ids through the fused scan; each
+     register name was hashed 2-4x per instruction (classify +
+     note_def + aliases/taint/mark) *)
+  let classify i body =
     let (static_ok, deps) =
       match defs.(i) with
       | Some cell -> cell
@@ -3146,28 +3148,37 @@ let owning_fresh_of it lay returns_owning (sig_ : func_sig) segments insts =
   in
   let escaped = Array.make n false in
   let n_escaped = ref 0 in
-  let mark r =
-    let i = id_of it r in
+  let tainted = Array.make n false in
+  let mark_id i =
     if not escaped.(i) then begin escaped.(i) <- true; incr n_escaped end
   in
-  let mark_value = function Reg r -> mark r | _ -> () in
+  let mark_taint_value = function
+    | Reg r ->
+        let i = id_of it r in
+        mark_id i; tainted.(i) <- true
+    | _ -> ()
+  in
   let aliases = ref [] in
   let fdefs = Array.make n 0 in
   let releases = Array.make n 0 in
-  let tainted = Array.make n false in
   let taint r = tainted.(id_of it r) <- true in
   let taint_value = function Reg r -> taint r | _ -> () in
-  let note_def dst body =
+  let taint_id i = tainted.(i) <- true in
+  let note_def i body =
     let ok =
       match body with Alloc { arena; _ } -> not arena | _ -> false
     in
-    let i = id_of it dst in
     match fdefs.(i) with
     | 1 -> if not ok then fdefs.(i) <- 2
     | 0 -> fdefs.(i) <- (if ok then 1 else 2)
     | _ -> ()
   in
-  let def2 dst body = classify dst body; note_def dst body in
+  let cur_dst = ref (-1) in
+  let def2 dst body =
+    let i = id_of it dst in
+    cur_dst := i;
+    classify i body; note_def i body
+  in
   List.iter
     (fun inst ->
        (match inst.body with
@@ -3185,32 +3196,39 @@ let owning_fresh_of it lay returns_owning (sig_ : func_sig) segments insts =
         | Call_indirect { dst = Some dst; _ } -> def2 dst inst.body
         | _ -> ());
        match inst.body with
-       | Store { value; _ } -> mark_value value; taint_value value
-       | Atomic_store { value; _ } -> mark_value value; taint_value value
+       | Store { value; _ } -> mark_taint_value value
+       | Atomic_store { value; _ } -> mark_taint_value value
        | Cmpxchg { expected; new_value; _ } ->
-           mark_value expected; mark_value new_value;
-           taint_value expected; taint_value new_value
-       | Atomic_rmw { value; _ } -> mark_value value; taint_value value
+           mark_taint_value expected; mark_taint_value new_value
+       | Atomic_rmw { value; _ } -> mark_taint_value value
        | Call { args; _ } | Call_indirect { args; _ } ->
            List.iter
              (fun arg ->
-                (match arg.acap with
-                 | Borrow -> ()
-                 | By_value | Move | Raw -> mark_value arg.aval);
-                taint_value arg.aval)
+                match arg.aval with
+                | Reg r ->
+                    let i = id_of it r in
+                    (match arg.acap with
+                     | Borrow -> ()
+                     | By_value | Move | Raw -> mark_id i);
+                    taint_id i
+                | _ -> ())
              args
        | Transfer { container; value_reg } ->
-           mark value_reg; taint container; taint value_reg
-       | Assign { dst; src = Reg r } ->
-           aliases := (id_of it dst, id_of it r) :: !aliases;
-           taint dst; taint r
-       | Try_op { dst; src } ->
-           aliases := (id_of it dst, id_of it src) :: !aliases;
-           taint dst; taint src
-       | Raw_cast { dst; src } | Assume_safe { dst; src }
-       | Assume_borrow { dst; src; _ } | Borrow { dst; src; _ } ->
-           aliases := (id_of it dst, id_of it src) :: !aliases;
-           taint dst; taint src
+           let i = id_of it value_reg in
+           mark_id i; taint container; taint_id i
+       | Assign { src = Reg r; _ } ->
+           let j = id_of it r in
+           aliases := (!cur_dst, j) :: !aliases;
+           taint_id !cur_dst; taint_id j
+       | Try_op { src; _ } ->
+           let j = id_of it src in
+           aliases := (!cur_dst, j) :: !aliases;
+           taint_id !cur_dst; taint_id j
+       | Raw_cast { src; _ } | Assume_safe { src; _ }
+       | Assume_borrow { src; _ } | Borrow { src; _ } ->
+           let j = id_of it src in
+           aliases := (!cur_dst, j) :: !aliases;
+           taint_id !cur_dst; taint_id j
        | Release r ->
            let i = id_of it r in
            releases.(i) <- releases.(i) + 1
