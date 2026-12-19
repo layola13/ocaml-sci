@@ -2110,3 +2110,68 @@ examples186 705,535B 哈希不变，大常数
 探针逐字节同。普查 1942/1942，test_wasm
 76/76，缺口 0。契约项仍等裁决。详见
 RESULT-WASM-UNIT120.md。
+
+## unit121 自选热点
+
+定价（绝对值仍约 1.85 倍，占比为准；121c
+时本机速度恢复）：si classify 50.1
+（assign_call 22.5）、963 collect_file
+40.8（macros 16.7、forbidden 14.0、
+read_split 13.9）、si_build code 72.0。
+落地：parse_call_args 单次 rev 构建、
+classify_assignment 无逗号 lhs 跳过单元素
+表、check_forbidden 类表 Bytes+Char.code
+改 int 数组 + fb_ident 布尔表，A/B
+963_check -3.6%、si_check -2.2%（前两项
+单独平坦噪声）；op 参数 split_top_level+
+map trim 改 ca_scan 预 trim + arity 直接
+匹配，A/B 噪声级披露。examples186
+705,535B 哈希不变。普查 1942/1942，
+test_wasm 76/76，缺口 0。契约项仍等
+裁决。详见 RESULT-WASM-UNIT121.md。
+
+## unit122 自选热点
+
+定价（本机速度恢复）：si classify 31.0
+（assign_call 13.4）、963 collect_file
+24.0（macros 10.3、read_split 7.4、
+forbidden 6.0）、si_build code 33.8。
+落地：fold_defs 首字符门（def_first 表，
+非候选 token 跳 substring+hash，发射逐字
+同）+ collect_macros bracket_led 门 +
+dup 正文 span 比较，A/B 963_check -2.2%、
+si 噪声翻转披露；parse_call_args 无
+引号/括号逗号 memchr 分割 + 参数前缀
+首字符分发，累计 A/B si_check -2.6%、
+963_check -3.3%。examples186 705,535B
+哈希不变。普查 1942/1942，test_wasm
+76/76，缺口 0。契约项仍等裁决。详见
+RESULT-WASM-UNIT122.md。
+
+## unit123 自选热点
+
+定价：si classify 31.4（assign_call
+18.3 最大单项）、963 collect_file 23.8
+（macros 9.8、read_split 7.3、forbidden
+6.0）。落地：parse_call_rhs 无引号括号
+memchr 跳转（esc 怪癖保留，探针逐字同），
+A/B 噪声翻转披露；collect_macros 无
+opener 恒等返回 + call 分支前置，累计
+墙平坦披露。examples186 705,535B 哈希
+不变。普查 1942/1942，test_wasm 76/76，
+缺口 0。契约项仍等裁决。详见
+RESULT-WASM-UNIT123.md。
+
+## unit124 自选热点
+
+定价：si assign_call 16.1 最大单项、963
+collect_macros 8.4/read_split 7.3/forbidden
+6.1。落地：parse_call_args span 版（免
+args_text 拷贝）+ callee span-trim，si_check
+A/B -2.2% 方向一致；materialize 无 marker
+恒等 + collect_macros 数组原地压实，
+963_check 方向一致、累计 963_build -1.8%。
+探针逐字同。examples186 705,535B 哈希
+不变。普查 1942/1942，test_wasm 76/76，
+缺口 0。契约项仍等裁决。详见
+RESULT-WASM-UNIT124.md。
