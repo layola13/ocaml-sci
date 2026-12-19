@@ -1136,4 +1136,4 @@ check "client-kill-type-tcp-real" (
        cleanup (); ok
      with _ -> cleanup (); false));
 
-print_endline "redis tests OK"
+check "client-kill-user-real2" (Store.exec ["CLIENT";"KILL";"USER";"nosuchuser"]=Resp.Int 0L);print_endline "redis tests OK"
