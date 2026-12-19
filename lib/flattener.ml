@@ -579,7 +579,26 @@ let strip_macro_param tok =
   done;
   String.sub tok 0 !n
 
+(* unit 101: first non-ws char of a line, or '\000' if blank *)
+let first_non_ws txt =
+  let m = String.length txt in
+  let j = ref 0 in
+  while
+    !j < m
+    && (match txt.[!j] with
+        | ' ' | '\012' | '\n' | '\r' | '\t' -> true
+        | _ -> false)
+  do
+    incr j
+  done;
+  if !j < m then txt.[!j] else '\000'
+
 let collect_macros ctx lines =
+  (* unit 101: no '['-led line -> no macro can open; return the
+     list itself instead of Array.of_list + cons + rev copies *)
+  if not (List.exists (fun ln -> first_non_ws ln.text = '[') lines) then
+    lines
+  else begin
   let out = ref [] in
   let i = ref 0 in
   let arr = Array.of_list lines in
@@ -660,6 +679,7 @@ let collect_macros ctx lines =
     end
   done;
   List.rev !out
+  end
 
 (* ---------------- #def dictionary ---------------- *)
 
@@ -793,28 +813,22 @@ let register_def ctx ln t =
         ~msg:"#def requires NAME = expression" ()
 
 let collect_defs ctx lines =
-  let out = ref [] in
-  List.iter
-    (fun ln ->
-       let txt = ln.text in
-       let m = String.length txt in
-       let j = ref 0 in
-       while
-         !j < m
-         && (match txt.[!j] with
-             | ' ' | '\012' | '\n' | '\r' | '\t' -> true
-             | _ -> false)
-       do
-         incr j
-       done;
-       if !j < m && txt.[!j] = '#' then begin
-         let t = Util.trim txt in
-         if starts_word t "#def" then register_def ctx ln t
-         else out := ln :: !out
-       end
-       else out := ln :: !out)
-    lines;
-  List.rev !out
+  (* unit 101: no '#'-led line -> no #def; identity fast path *)
+  if not (List.exists (fun ln -> first_non_ws ln.text = '#') lines) then
+    lines
+  else begin
+    let out = ref [] in
+    List.iter
+      (fun ln ->
+         if first_non_ws ln.text = '#' then begin
+           let t = Util.trim ln.text in
+           if starts_word t "#def" then register_def ctx ln t
+           else out := ln :: !out
+         end
+         else out := ln :: !out)
+      lines;
+    List.rev !out
+  end
 
 (* unit 95: lazy buffer -- most lines fold nothing and now return
    [text] itself with no allocation.  Scan semantics unchanged,
