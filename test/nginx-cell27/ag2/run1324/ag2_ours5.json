@@ -1,0 +1,107 @@
+{
+ "locpath": {
+  "raw": "HTTP/1.1 302 Found\r\nServer: nginx/1.24.0 (Ubuntu)\r\nDate: Sat, 19 Dec 2026 06:03:41 GMT\r\nContent-Length: 0\r\nConnection: close\r\nLocation: /new\r\n\r\n",
+  "closed": false,
+  "wall": 0.0
+ },
+ "locrel": {
+  "raw": "HTTP/1.1 302 Found\r\nServer: nginx/1.24.0 (Ubuntu)\r\nDate: Sat, 19 Dec 2026 06:03:41 GMT\r\nContent-Length: 0\r\nConnection: close\r\nLocation: new\r\n\r\n",
+  "closed": false,
+  "wall": 0.0
+ },
+ "locquery": {
+  "raw": "HTTP/1.1 302 Found\r\nServer: nginx/1.24.0 (Ubuntu)\r\nDate: Sat, 19 Dec 2026 06:03:41 GMT\r\nContent-Length: 0\r\nLocation: http://example.org:18184/new?x=1&y=2\r\nConnection: close\r\n\r\n",
+  "closed": false,
+  "wall": 0.0
+ },
+ "locother": {
+  "raw": "HTTP/1.1 302 Found\r\nServer: nginx/1.24.0 (Ubuntu)\r\nDate: Sat, 19 Dec 2026 06:03:41 GMT\r\nContent-Length: 0\r\nConnection: close\r\nLocation: http://other.example/new\r\n\r\n",
+  "closed": false,
+  "wall": 0.0
+ },
+ "locp3": {
+  "raw": "HTTP/1.1 302 Found\r\nServer: nginx/1.24.0 (Ubuntu)\r\nDate: Sat, 19 Dec 2026 06:03:41 GMT\r\nContent-Length: 0\r\nLocation: http://example.org:18184/p3/new\r\nConnection: close\r\n\r\n",
+  "closed": false,
+  "wall": 0.0
+ },
+ "loccase": {
+  "raw": "HTTP/1.1 302 Found\r\nServer: nginx/1.24.0 (Ubuntu)\r\nDate: Sat, 19 Dec 2026 06:03:41 GMT\r\nContent-Length: 0\r\nConnection: close\r\nLocation: HTTP://127.0.0.1:18199/New\r\n\r\n",
+  "closed": false,
+  "wall": 0.0
+ },
+ "locpath_p4": {
+  "raw": "HTTP/1.1 302 Found\r\nServer: nginx/1.24.0 (Ubuntu)\r\nDate: Sat, 19 Dec 2026 06:03:41 GMT\r\nContent-Length: 0\r\nConnection: close\r\nLocation: /new\r\n\r\n",
+  "closed": false,
+  "wall": 0.0
+ },
+ "locabs_p4": {
+  "raw": "HTTP/1.1 302 Found\r\nServer: nginx/1.24.0 (Ubuntu)\r\nDate: Sat, 19 Dec 2026 06:03:41 GMT\r\nContent-Length: 0\r\nLocation: http://example.org:18184/p4/new?x=1&y=2\r\nConnection: close\r\n\r\n",
+  "closed": false,
+  "wall": 0.0
+ },
+ "refresh": {
+  "raw": "HTTP/1.1 200 OK\r\nServer: nginx/1.24.0 (Ubuntu)\r\nDate: Sat, 19 Dec 2026 06:03:41 GMT\r\nContent-Length: 2\r\nConnection: close\r\nRefresh: 5; url=/new\r\n\r\nok",
+  "closed": false,
+  "wall": 0.0
+ },
+ "refreshbare": {
+  "raw": "HTTP/1.1 200 OK\r\nServer: nginx/1.24.0 (Ubuntu)\r\nDate: Sat, 19 Dec 2026 06:03:41 GMT\r\nContent-Length: 2\r\nConnection: close\r\nRefresh: 5; url=/new\r\n\r\nok",
+  "closed": false,
+  "wall": 0.0
+ },
+ "connamed": {
+  "raw": "HTTP/1.1 200 OK\r\nServer: nginx/1.24.0 (Ubuntu)\r\nDate: Sat, 19 Dec 2026 06:03:41 GMT\r\nContent-Length: 2\r\nConnection: close\r\nX-Foo: secret\r\nX-Bar: keep\r\n\r\nok",
+  "closed": false,
+  "wall": 0.0
+ },
+ "serverhdr": {
+  "raw": "HTTP/1.1 200 OK\r\nServer: nginx/1.24.0 (Ubuntu)\r\nDate: Sat, 19 Dec 2026 06:03:41 GMT\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
+  "closed": false,
+  "wall": 0.0
+ },
+ "status304": {
+  "raw": "HTTP/1.1 304 Not Modified\r\nServer: nginx/1.24.0 (Ubuntu)\r\nDate: Sat, 19 Dec 2026 06:03:41 GMT\r\nConnection: close\r\nETag: \"abc\"\r\nX-A: 1\r\n\r\n",
+  "closed": true,
+  "wall": 0.0
+ },
+ "status103": {
+  "raw": "HTTP/1.1 103 Early Hints\r\nServer: nginx/1.24.0 (Ubuntu)\r\nDate: Sat, 19 Dec 2026 06:03:41 GMT\r\nConnection: close\r\nLink: </style.css>; rel=preload\r\n\r\nHTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok",
+  "closed": true,
+  "wall": 0.0
+ },
+ "wwwauth2": {
+  "raw": "HTTP/1.1 401 Unauthorized\r\nServer: nginx/1.24.0 (Ubuntu)\r\nDate: Sat, 19 Dec 2026 06:03:41 GMT\r\nContent-Length: 2\r\nConnection: close\r\nWWW-Authenticate: Basic realm=\"a\"\r\nWWW-Authenticate: Bearer realm=\"b\"\r\n\r\nok",
+  "closed": false,
+  "wall": 0.0
+ },
+ "emptyhdr": {
+  "raw": "HTTP/1.1 200 OK\r\nServer: nginx/1.24.0 (Ubuntu)\r\nDate: Sat, 19 Dec 2026 06:03:41 GMT\r\nContent-Length: 2\r\nConnection: close\r\nX-Empty: \r\nX-Space: \r\n\r\nok",
+  "closed": false,
+  "wall": 0.0
+ },
+ "trailer": {
+  "raw": "HTTP/1.1 200 OK\r\nServer: nginx/1.24.0 (Ubuntu)\r\nDate: Sat, 19 Dec 2026 06:03:41 GMT\r\nContent-Type: text/plain\r\nTransfer-Encoding: chunked\r\nConnection: close\r\nTrailer: X-T\r\n\r\n2\r\nok\r\n0\r\n\r\n",
+  "closed": true,
+  "wall": 0.0
+ },
+ "chunkboth": {
+  "raw": "HTTP/1.1 400 Bad Request\r\nServer: nginx/1.24.0 (Ubuntu)\r\nDate: Sat, 19 Dec 2026 06:03:41 GMT\r\nContent-Type: text/html\r\nContent-Length: 166\r\nConnection: close\r\n\r\n<html>\r\n<head><title>400 Bad Request</title></head>\r\n<body>\r\n<center><h1>400 Bad Request</h1></center>\r\n<hr><center>nginx/1.24.0 (Ubuntu)</center>\r\n</body>\r\n</html>\r\n",
+  "closed": false,
+  "wall": 0.0
+ },
+ "chunkbad": {
+  "raw": "HTTP/1.1 400 Bad Request\r\nServer: nginx/1.24.0 (Ubuntu)\r\nDate: Sat, 19 Dec 2026 06:03:41 GMT\r\nContent-Type: text/html\r\nContent-Length: 166\r\nConnection: close\r\n\r\n<html>\r\n<head><title>400 Bad Request</title></head>\r\n<body>\r\n<center><h1>400 Bad Request</h1></center>\r\n<hr><center>nginx/1.24.0 (Ubuntu)</center>\r\n</body>\r\n</html>\r\n",
+  "closed": true,
+  "wall": 0.0
+ },
+ "chunkstatic_ka": {
+  "raw": "HTTP/1.1 405 Not Allowed\r\nServer: nginx/1.24.0 (Ubuntu)\r\nDate: Sat, 19 Dec 2026 06:03:41 GMT\r\nContent-Type: text/html\r\nContent-Length: 166\r\nConnection: keep-alive\r\n\r\n<html>\r\n<head><title>405 Not Allowed</title></head>\r\n<body>\r\n<center><h1>405 Not Allowed</h1></center>\r\n<hr><center>nginx/1.24.0 (Ubuntu)</center>\r\n</body>\r\n</html>\r\nHTTP/1.1 200 OK\r\nServer: nginx/1.24.0 (Ubuntu)\r\nDate: Sat, 19 Dec 2026 06:03:41 GMT\r\nContent-Type: text/plain\r\nContent-Length: 6\r\nLast-Modified: Sat, 19 Dec 2026 05:41:59 GMT\r\nConnection: close\r\nETag: \"6b261927-6\"\r\nAccept-Ranges: bytes\r\n\r\nhello\n",
+  "closed": true,
+  "wall": 0.0
+ },
+ "chunkproxy_ka": {
+  "raw": "HTTP/1.1 200 OK\r\nServer: nginx/1.24.0 (Ubuntu)\r\nDate: Sat, 19 Dec 2026 06:03:41 GMT\r\nContent-Type: text/plain\r\nContent-Length: 96\r\nConnection: keep-alive\r\n\r\nHEAD:POST /p3/echo HTTP/1.0|Host: 127.0.0.1:18199|Connection: close|Content-Length: 5 BODY:helloHTTP/1.1 200 OK\r\nServer: nginx/1.24.0 (Ubuntu)\r\nDate: Sat, 19 Dec 2026 06:03:41 GMT\r\nContent-Type: text/plain\r\nContent-Length: 6\r\nLast-Modified: Sat, 19 Dec 2026 05:41:59 GMT\r\nConnection: close\r\nETag: \"6b261927-6\"\r\nAccept-Ranges: bytes\r\n\r\nhello\n",
+  "closed": true,
+  "wall": 0.0
+ }
+}

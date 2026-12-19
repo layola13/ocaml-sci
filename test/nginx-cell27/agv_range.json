@@ -1,0 +1,233 @@
+{
+ "plain200": {
+  "body_len": 6,
+  "body_md5": "b1946ac92492",
+  "hdrs": {
+   "accept-ranges": "bytes",
+   "connection": "close",
+   "content-length": "6",
+   "content-type": "text/plain"
+  },
+  "status": "HTTP/1.1 200 OK"
+ },
+ "r_404": {
+  "body_len": 162,
+  "body_md5": "37d5c3a24983",
+  "hdrs": {
+   "connection": "close",
+   "content-length": "162",
+   "content-type": "text/html"
+  },
+  "status": "HTTP/1.1 404 Not Found"
+ },
+ "r_a_b": {
+  "body_len": 4,
+  "body_md5": "4229d691b07b",
+  "hdrs": {
+   "connection": "close",
+   "content-length": "4",
+   "content-range": "bytes 0-3/6",
+   "content-type": "text/plain"
+  },
+  "status": "HTTP/1.1 206 Partial Content"
+ },
+ "r_a_gt_b": {
+  "body_len": 206,
+  "body_md5": "70b054e66338",
+  "hdrs": {
+   "connection": "close",
+   "content-length": "206",
+   "content-range": "bytes */6",
+   "content-type": "text/html"
+  },
+  "status": "HTTP/1.1 416 Requested Range Not Satisfiable"
+ },
+ "r_a_open": {
+  "body_len": 1,
+  "body_md5": "68b329da9893",
+  "hdrs": {
+   "connection": "close",
+   "content-length": "1",
+   "content-range": "bytes 5-5/6",
+   "content-type": "text/plain"
+  },
+  "status": "HTTP/1.1 206 Partial Content"
+ },
+ "r_bigfile": {
+  "body_len": 162,
+  "body_md5": "37d5c3a24983",
+  "hdrs": {
+   "connection": "close",
+   "content-length": "162",
+   "content-type": "text/html"
+  },
+  "status": "HTTP/1.1 404 Not Found"
+ },
+ "r_bin": {
+  "body_len": 162,
+  "body_md5": "37d5c3a24983",
+  "hdrs": {
+   "connection": "close",
+   "content-length": "162",
+   "content-type": "text/html"
+  },
+  "status": "HTTP/1.1 404 Not Found"
+ },
+ "r_dir301": {
+  "body_len": 162,
+  "body_md5": "1d1ed962f2c3",
+  "hdrs": {
+   "connection": "close",
+   "content-length": "162",
+   "content-type": "text/html"
+  },
+  "status": "HTTP/1.1 403 Forbidden"
+ },
+ "r_empty_both": {
+  "body_len": 206,
+  "body_md5": "70b054e66338",
+  "hdrs": {
+   "connection": "close",
+   "content-length": "206",
+   "content-range": "bytes */6",
+   "content-type": "text/html"
+  },
+  "status": "HTTP/1.1 416 Requested Range Not Satisfiable"
+ },
+ "r_exact_end": {
+  "body_len": 6,
+  "body_md5": "b1946ac92492",
+  "hdrs": {
+   "connection": "close",
+   "content-length": "6",
+   "content-range": "bytes 0-5/6",
+   "content-type": "text/plain"
+  },
+  "status": "HTTP/1.1 206 Partial Content"
+ },
+ "r_head": {
+  "body_len": 0,
+  "body_md5": "d41d8cd98f00",
+  "hdrs": {
+   "connection": "close",
+   "content-length": "4",
+   "content-range": "bytes 0-3/6",
+   "content-type": "text/plain"
+  },
+  "status": "HTTP/1.1 206 Partial Content"
+ },
+ "r_head_unsat": {
+  "body_len": 0,
+  "body_md5": "d41d8cd98f00",
+  "hdrs": {
+   "connection": "close",
+   "content-length": "206",
+   "content-range": "bytes */6",
+   "content-type": "text/html"
+  },
+  "status": "HTTP/1.1 416 Requested Range Not Satisfiable"
+ },
+ "r_keepalive": {
+  "first": "HTTP/1.1 206 Partial Content",
+  "second": "HTTP/1.1 200 OK",
+  "second_len": 6
+ },
+ "r_multi": {
+  "body_len": 196,
+  "body_md5": "70e2fbac5537",
+  "hdrs": {
+   "connection": "close",
+   "content-length": "196",
+   "content-type": "multipart/byteranges; boundary=00000000000000000001"
+  },
+  "status": "HTTP/1.1 206 Partial Content"
+ },
+ "r_nondigit": {
+  "body_len": 206,
+  "body_md5": "70b054e66338",
+  "hdrs": {
+   "connection": "close",
+   "content-length": "206",
+   "content-range": "bytes */6",
+   "content-type": "text/html"
+  },
+  "status": "HTTP/1.1 416 Requested Range Not Satisfiable"
+ },
+ "r_start_eq_len": {
+  "body_len": 206,
+  "body_md5": "70b054e66338",
+  "hdrs": {
+   "connection": "close",
+   "content-length": "206",
+   "content-range": "bytes */6",
+   "content-type": "text/html"
+  },
+  "status": "HTTP/1.1 416 Requested Range Not Satisfiable"
+ },
+ "r_suffix": {
+  "body_len": 4,
+  "body_md5": "3d60df79efca",
+  "hdrs": {
+   "connection": "close",
+   "content-length": "4",
+   "content-range": "bytes 2-5/6",
+   "content-type": "text/plain"
+  },
+  "status": "HTTP/1.1 206 Partial Content"
+ },
+ "r_suffix0": {
+  "body_len": 206,
+  "body_md5": "70b054e66338",
+  "hdrs": {
+   "connection": "close",
+   "content-length": "206",
+   "content-range": "bytes */6",
+   "content-type": "text/html"
+  },
+  "status": "HTTP/1.1 416 Requested Range Not Satisfiable"
+ },
+ "r_suffix_big": {
+  "body_len": 6,
+  "body_md5": "b1946ac92492",
+  "hdrs": {
+   "connection": "close",
+   "content-length": "6",
+   "content-range": "bytes 0-5/6",
+   "content-type": "text/plain"
+  },
+  "status": "HTTP/1.1 206 Partial Content"
+ },
+ "r_unit_case": {
+  "body_len": 4,
+  "body_md5": "4229d691b07b",
+  "hdrs": {
+   "connection": "close",
+   "content-length": "4",
+   "content-range": "bytes 0-3/6",
+   "content-type": "text/plain"
+  },
+  "status": "HTTP/1.1 206 Partial Content"
+ },
+ "r_unsat": {
+  "body_len": 206,
+  "body_md5": "70b054e66338",
+  "hdrs": {
+   "connection": "close",
+   "content-length": "206",
+   "content-range": "bytes */6",
+   "content-type": "text/html"
+  },
+  "status": "HTTP/1.1 416 Requested Range Not Satisfiable"
+ },
+ "r_wrongunit": {
+  "body_len": 6,
+  "body_md5": "b1946ac92492",
+  "hdrs": {
+   "accept-ranges": "bytes",
+   "connection": "close",
+   "content-length": "6",
+   "content-type": "text/plain"
+  },
+  "status": "HTTP/1.1 200 OK"
+ }
+}

@@ -1,0 +1,37 @@
+{
+ "p5_locmis": {
+  "raw": "HTTP/1.1 302 Found\r\nServer: nginx/1.24.0 (Ubuntu)\r\nDate: Sat, 19 Dec 2026 06:03:46 GMT\r\nContent-Length: 0\r\nConnection: close\r\nLocation: http://127.0.0.1:18199/other/new\r\n\r\n",
+  "closed": true,
+  "wall": 0.0
+ },
+ "p4_refreshother": {
+  "raw": "HTTP/1.1 200 OK\r\nServer: nginx/1.24.0 (Ubuntu)\r\nDate: Sat, 19 Dec 2026 06:03:46 GMT\r\nContent-Length: 2\r\nConnection: close\r\nRefresh: 5; url=/p4/new\r\n\r\nok",
+  "closed": true,
+  "wall": 0.0
+ },
+ "p5_refresh": {
+  "raw": "HTTP/1.1 200 OK\r\nServer: nginx/1.24.0 (Ubuntu)\r\nDate: Sat, 19 Dec 2026 06:03:46 GMT\r\nContent-Length: 2\r\nConnection: close\r\nRefresh: 5; url=http://127.0.0.1:18199/new\r\n\r\nok",
+  "closed": true,
+  "wall": 0.0
+ },
+ "refreshupper": {
+  "raw": "HTTP/1.1 200 OK\r\nServer: nginx/1.24.0 (Ubuntu)\r\nDate: Sat, 19 Dec 2026 06:03:46 GMT\r\nContent-Length: 2\r\nConnection: close\r\nRefresh: 5; url=/new\r\n\r\nok",
+  "closed": true,
+  "wall": 0.0
+ },
+ "lochtps": {
+  "raw": "HTTP/1.1 302 Found\r\nServer: nginx/1.24.0 (Ubuntu)\r\nDate: Sat, 19 Dec 2026 06:03:46 GMT\r\nContent-Length: 0\r\nConnection: close\r\nLocation: https://127.0.0.1:18199/new\r\n\r\n",
+  "closed": true,
+  "wall": 0.0
+ },
+ "status103slow": {
+  "raw": "HTTP/1.1 103 Early Hints\r\nServer: nginx/1.24.0 (Ubuntu)\r\nDate: Sat, 19 Dec 2026 06:03:47 GMT\r\nConnection: close\r\nLink: </a.css>; rel=preload\r\n\r\nHTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok",
+  "closed": true,
+  "wall": 0.4
+ },
+ "status103slow_ka": {
+  "raw": "HTTP/1.1 103 Early Hints\r\nServer: nginx/1.24.0 (Ubuntu)\r\nDate: Sat, 19 Dec 2026 06:03:47 GMT\r\nConnection: keep-alive\r\nLink: </a.css>; rel=preload\r\n\r\nHTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nokHTTP/1.1 200 OK\r\nServer: nginx/1.24.0 (Ubuntu)\r\nDate: Sat, 19 Dec 2026 06:03:47 GMT\r\nContent-Type: text/plain\r\nContent-Length: 6\r\nLast-Modified: Sat, 19 Dec 2026 05:41:59 GMT\r\nConnection: close\r\nETag: \"6b261927-6\"\r\nAccept-Ranges: bytes\r\n\r\nhello\n",
+  "closed": true,
+  "wall": 0.5
+ }
+}
