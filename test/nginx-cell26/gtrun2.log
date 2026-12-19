@@ -1,0 +1,6 @@
+smoke_rc=0
+hello
+probe_rc=0
+counter_rc=1
+-rw-r--r-- 1 root root 1717 Dec 19 12:16 af_gt.json
+GTRUN2_DONE

@@ -1,0 +1,52 @@
+{
+ "closebody": {
+  "status": "HTTP/1.1 200 OK",
+  "cl": null,
+  "te": "chunked",
+  "body_len": 20,
+  "md5": "c92ac3f74f23509202bc6c7d888f87a5",
+  "body": "close-delimited-body",
+  "closed": false,
+  "wall": 0.0
+ },
+ "midstall": {
+  "status": "HTTP/1.1 504 OK",
+  "cl": "176",
+  "te": null,
+  "body_len": 176,
+  "md5": "1181a28b73b7c76b904390926b8f61f4",
+  "body": "<html>\r\n<head><title>504 Gateway Time-out</title></head>\r\n<body>\r\n<center><h1>504 Gateway Time-out</h1></center>\r\n<hr><center>nginx/1.24.0 (Ubuntu)</center>\r\n</body>\r\n</html>\r\n",
+  "closed": false,
+  "wall": 8.0
+ },
+ "garbage": {
+  "status": "HTTP/1.1 502 OK",
+  "cl": "166",
+  "te": null,
+  "body_len": 166,
+  "md5": "a870bc46599eebe66d9661181312bc82",
+  "body": "<html>\r\n<head><title>502 Bad Gateway</title></head>\r\n<body>\r\n<center><h1>502 Bad Gateway</h1></center>\r\n<hr><center>nginx/1.24.0 (Ubuntu)</center>\r\n</body>\r\n</html>\r\n",
+  "closed": false,
+  "wall": 0.0
+ },
+ "midreset": {
+  "status": "HTTP/1.1 502 OK",
+  "cl": "166",
+  "te": null,
+  "body_len": 166,
+  "md5": "a870bc46599eebe66d9661181312bc82",
+  "body": "<html>\r\n<head><title>502 Bad Gateway</title></head>\r\n<body>\r\n<center><h1>502 Bad Gateway</h1></center>\r\n<hr><center>nginx/1.24.0 (Ubuntu)</center>\r\n</body>\r\n</html>\r\n",
+  "closed": false,
+  "wall": 0.0
+ },
+ "chunkstall": {
+  "status": "HTTP/1.1 504 OK",
+  "cl": "176",
+  "te": null,
+  "body_len": 176,
+  "md5": "1181a28b73b7c76b904390926b8f61f4",
+  "body": "<html>\r\n<head><title>504 Gateway Time-out</title></head>\r\n<body>\r\n<center><h1>504 Gateway Time-out</h1></center>\r\n<hr><center>nginx/1.24.0 (Ubuntu)</center>\r\n</body>\r\n</html>\r\n",
+  "closed": false,
+  "wall": 8.0
+ }
+}
