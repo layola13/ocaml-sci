@@ -880,7 +880,7 @@ let is_write_command args =
         "GEOADD"; "PFADD"; "PFMERGE";
         "XADD"; "XDEL"; "XTRIM"; "XSETID"; "XGROUP"; "XREADGROUP";
         "XACK"; "XCLAIM"; "XAUTOCLAIM";
-        "EVAL"; "EVALSHA"; "FCALL"; "BGSAVE"; "SAVE" ]
+        "EVAL"; "EVALSHA"; "FCALL"; "FUNCTION"; "BGSAVE"; "SAVE" ]
 (* CLIENT UNBLOCK <id> [TIMEOUT|ERROR]: releases one client currently
    blocked (held by CLIENT PAUSE, either waiting in exec_conn or with
    its command buffered by the server).  TIMEOUT (default) lets the
@@ -966,9 +966,10 @@ let client_unpause args =
    follow Redis (e.g. GET is @read/@string/@fast, SET is
    @write/@string, FLUSHALL is @keyspace/@write/@slow/@dangerous);
    commands with subcommands are listed as "cmd|sub" as in Redis.
-   Commands this server does not implement are not listed, so e.g.
-   @scripting is a known category with no members (no scripting
-   engine here).  Member lists are returned sorted. *)
+   Commands this server does not implement are not listed; the
+   FUNCTION library-registry subcommands are @scripting members,
+   but there is no Lua engine, so FCALL/EVAL are not listed.
+   Member lists are returned sorted. *)
 let acl_categories : (string * string list) list =
   let sort = List.sort String.compare in
   List.map (fun (c, ms) -> (c, sort ms))
@@ -1045,7 +1046,7 @@ let acl_categories : (string * string list) list =
       "pubsub|numpat"; "pubsub|numsub"; "punsubscribe"; "subscribe";
       "unsubscribe"]);
     ("admin",
-     ["acl|cat"; "acl|list"; "acl|users"; "bgsave"; "client|kill"; "client|list"; "client|pause";
+     ["acl|cat"; "acl|genpass"; "acl|getuser"; "acl|help"; "acl|list"; "acl|log"; "acl|users"; "bgsave"; "client|kill"; "client|list"; "client|pause";
       "client|unblock"; "client|unpause"; "command"; "config|get";
       "config|help"; "config|set"; "dbsize"; "info"; "lastsave";
       "memory|doctor"; "memory|help"; "memory|malloc-stats";
@@ -1058,18 +1059,23 @@ let acl_categories : (string * string list) list =
       "scard"; "select"; "setbit"; "sismember"; "strlen"; "ttl";
       "type"; "zcard"; "zscore"]);
     ("slow",
-     ["acl|cat"; "acl|list"; "acl|users"; "bgsave"; "bitcount"; "bitop"; "client|kill";
+     ["acl|cat"; "acl|genpass"; "acl|getuser"; "acl|help"; "acl|list"; "acl|log"; "acl|users"; "bgsave"; "bitcount"; "bitop"; "client|kill";
       "client|list"; "command"; "config|get"; "config|set"; "flushall";
       "flushdb"; "geosearch"; "hgetall"; "hkeys"; "hscan"; "hvals";
-      "info"; "keys"; "lrange"; "memory|doctor"; "memory|malloc-stats";
+      "function|delete"; "function|dump"; "function|flush"; "function|help";
+      "function|kill"; "function|list"; "function|load";
+      "function|restore"; "function|stats"; "info"; "keys"; "lrange";
+      "memory|doctor"; "memory|malloc-stats";
       "memory|purge"; "memory|stats"; "memory|usage"; "mget"; "mset";
       "pubsub|channels"; "scan"; "sdiff"; "sinter"; "smembers";
       "sort"; "sscan"; "sunion"; "xinfo"; "xrange"; "xread"; "xrevrange";
       "zrange"; "zscan"; "zunion"]);
     ("blocking", ["brpoplpush"; "xread"; "xreadgroup"]);
     ("dangerous",
-     ["acl|cat"; "acl|list"; "acl|users"; "bgsave"; "client|kill"; "config|get"; "config|set";
-      "flushall"; "flushdb"; "keys"; "slowlog|reset"; "sort"]);
+     ["acl|cat"; "acl|genpass"; "acl|getuser"; "acl|help"; "acl|list"; "acl|log"; "acl|users"; "bgsave"; "client|kill"; "config|get"; "config|set";
+      "flushall"; "flushdb"; "function|delete"; "function|dump";
+      "function|flush"; "function|kill"; "function|load";
+      "function|restore"; "keys"; "slowlog|reset"; "sort"]);
     ("connection",
      ["auth"; "client|getname"; "client|help"; "client|id";
       "client|info"; "client|kill"; "client|list"; "client|pause";
@@ -1077,7 +1083,10 @@ let acl_categories : (string * string list) list =
       "client|tracking"; "client|unblock"; "client|unpause"; "echo";
       "hello"; "ping"; "quit"; "reset"; "select"]);
     ("transaction", ["discard"; "exec"; "multi"; "unwatch"; "watch"]);
-    ("scripting", []) ]
+    ("scripting",
+     ["function|delete"; "function|dump"; "function|flush";
+      "function|help"; "function|kill"; "function|list";
+      "function|load"; "function|restore"; "function|stats"]) ]
 let acl_cat args =
   let bulk_list xs =
     Resp.Array (Some (List.map (fun x -> Resp.Bulk (Some x)) xs)) in
@@ -1138,27 +1147,35 @@ let acl_sorted_users () =
 let acl_list () =
   Resp.Array (Some (List.map (fun u -> Resp.Bulk (Some (acl_user_rule u)))
                       (acl_sorted_users ())))
-let acl_users_resp () =
-  (* ACL USERS: one flat field/value array per registered user, every
+let acl_describe_user u =
+  (* One flat field/value array describing a registered user, every
      field rendered from the registry (flags derived from the actual
-     patterns/rules, not hardcoded), default first. *)
+     patterns/rules, not hardcoded).  Shared by ACL USERS (all users)
+     and ACL GETUSER (one user). *)
   let bulk s = Resp.Bulk (Some s) in
-  let describe u =
-    let flags =
-      [ if u.au_enabled then "on" else "off" ]
-      @ (if u.au_channel_patterns = ["*"] then ["allchannels"] else [])
-      @ (if List.mem "+@all" u.au_command_rules then ["allcommands"] else [])
-      @ (if u.au_key_patterns = ["*"] then ["allkeys"] else []) in
-    Resp.Array (Some [
-      bulk "flags"; Resp.Array (Some (List.map bulk flags));
-      bulk "passwords"; Resp.Array (Some (List.map bulk u.au_password_hashes));
-      bulk "commands"; bulk (String.concat " " u.au_command_rules);
-      bulk "keys";
-      bulk (String.concat " " (List.map (fun p -> "~" ^ p) u.au_key_patterns));
-      bulk "channels";
-      bulk (String.concat " " (List.map (fun p -> "&" ^ p) u.au_channel_patterns));
-      bulk "selectors"; Resp.Array (Some (List.map bulk u.au_selectors)) ]) in
-  Resp.Array (Some (List.map describe (acl_sorted_users ())))
+  let flags =
+    [ if u.au_enabled then "on" else "off" ]
+    @ (if u.au_channel_patterns = ["*"] then ["allchannels"] else [])
+    @ (if List.mem "+@all" u.au_command_rules then ["allcommands"] else [])
+    @ (if u.au_key_patterns = ["*"] then ["allkeys"] else []) in
+  Resp.Array (Some [
+    bulk "flags"; Resp.Array (Some (List.map bulk flags));
+    bulk "passwords"; Resp.Array (Some (List.map bulk u.au_password_hashes));
+    bulk "commands"; bulk (String.concat " " u.au_command_rules);
+    bulk "keys";
+    bulk (String.concat " " (List.map (fun p -> "~" ^ p) u.au_key_patterns));
+    bulk "channels";
+    bulk (String.concat " " (List.map (fun p -> "&" ^ p) u.au_channel_patterns));
+    bulk "selectors"; Resp.Array (Some (List.map bulk u.au_selectors)) ])
+let acl_users_resp () =
+  Resp.Array (Some (List.map acl_describe_user (acl_sorted_users ())))
+let acl_getuser name =
+  (* ACL GETUSER username: the same description ACL USERS gives for
+     that user, or a null array when no such user is registered
+     (username lookup is case-sensitive, as in Redis). *)
+  match Hashtbl.find_opt acl_users name with
+  | Some u -> acl_describe_user u
+  | None -> Resp.Array None
 (* SHA-256 (FIPS 180-4), for ACL password hashes: Redis stores only
    the hex digest of a >password rule, rendered "#<digest>". *)
 let sha256_hex s =
@@ -1306,6 +1323,367 @@ let acl_setuser name rules =
          | '(' -> u.au_selectors <- add_unique u.au_selectors r
          | _ -> ())) rules;
     Resp.Simple "OK"
+(* ACL LOG: security-event log, newest first, capped at Redis's
+   default acllog-max-len of 128 entries.  Identical events
+   (reason/context/object/username) aggregate into one entry whose
+   count increments and whose timestamp/client-info refresh, as in
+   Redis.  The event source wired up here is a failed AUTH against a
+   registered user that has password hashes: that now replies
+   WRONGPASS (Redis's exact message) and logs reason=auth,
+   object=AUTH.  AUTH for unregistered or nopass users keeps this
+   implementation's existing accept behaviour, so no event is
+   logged for those. *)
+type acl_log_entry = {
+  mutable ale_count : int;
+  ale_reason : string;
+  ale_context : string;
+  ale_object : string;
+  ale_username : string;
+  mutable ale_ts : float;
+  mutable ale_client_info : string;
+}
+let acl_log_entries : acl_log_entry list ref = ref []
+let acl_log_record ~reason ~context ~object_ ~username ~client_info =
+  let now = Unix.gettimeofday () in
+  let same e =
+    e.ale_reason = reason && e.ale_context = context
+    && e.ale_object = object_ && e.ale_username = username in
+  match List.find_opt same !acl_log_entries with
+  | Some e ->
+    e.ale_count <- e.ale_count + 1;
+    e.ale_ts <- now;
+    e.ale_client_info <- client_info;
+    acl_log_entries := e :: List.filter (fun x -> x != e) !acl_log_entries
+  | None ->
+    let e = { ale_count = 1; ale_reason = reason; ale_context = context;
+              ale_object = object_; ale_username = username;
+              ale_ts = now; ale_client_info = client_info } in
+    let entries = e :: !acl_log_entries in
+    acl_log_entries :=
+      (let rec take n = function
+         | [] -> [] | x :: r -> if n <= 0 then [] else x :: take (n - 1) r in
+       take 128 entries)
+let acl_auth_ok ~username ~password ~client_info =
+  match Hashtbl.find_opt acl_users username with
+  | Some u when u.au_password_hashes <> []
+                && not (List.mem (sha256_hex password)
+                          u.au_password_hashes) ->
+    acl_log_record ~reason:"auth" ~context:"toplevel" ~object_:"AUTH"
+      ~username ~client_info;
+    false
+  | _ -> true
+(* ACL GENPASS [bits]: pseudorandom hex password, [bits] default
+   256, so the reply is bits/4 lowercase hex chars.  Entropy comes
+   from /dev/urandom; Random is only a fallback if that is absent. *)
+let acl_genpass args =
+  let gen bits =
+    let nchars = bits / 4 in
+    let nbytes = (nchars + 1) / 2 in
+    let buf = Bytes.create nbytes in
+    (try
+       let ic = open_in_bin "/dev/urandom" in
+       (try really_input ic buf 0 nbytes with _ -> ());
+       close_in ic
+     with _ ->
+       for i = 0 to nbytes - 1 do
+         Bytes.set buf i (Char.chr (Random.int 256))
+       done);
+    let hex = "0123456789abcdef" in
+    Resp.Bulk (Some (String.init nchars (fun i ->
+      let b = Char.code (Bytes.get buf (i / 2)) in
+      hex.[if i mod 2 = 0 then b lsr 4 else b land 15]))) in
+  match args with
+  | [] -> gen 256
+  | [b] ->
+    (match int_of_string_opt b with
+     | None -> Resp.Error "ERR value is not an integer or out of range"
+     | Some bits when bits <= 0 || bits > 4096 ->
+       Resp.Error "ERR ACL GENPASS argument must be the number of bits for the output password, a positive number up to 4096"
+     | Some bits -> gen bits)
+  | _ -> Resp.Error "ERR syntax error"
+let acl_log args =
+  let bulk s = Resp.Bulk (Some s) in
+  let render count =
+    let now = Unix.gettimeofday () in
+    let rec take n = function
+      | [] -> [] | x :: r -> if n <= 0 then [] else x :: take (n - 1) r in
+    Resp.Array (Some (List.map (fun e ->
+      Resp.Array (Some [
+        bulk "count"; Resp.Int (Int64.of_int e.ale_count);
+        bulk "reason"; bulk e.ale_reason;
+        bulk "context"; bulk e.ale_context;
+        bulk "object"; bulk e.ale_object;
+        bulk "username"; bulk e.ale_username;
+        bulk "age-seconds";
+        bulk (Printf.sprintf "%.3f" (max 0. (now -. e.ale_ts)));
+        bulk "client-info"; bulk e.ale_client_info ]))
+      (take count !acl_log_entries))) in
+  match args with
+  | [] -> render 10
+  | [a] when String.lowercase_ascii a = "reset" ->
+    acl_log_entries := []; Resp.Simple "OK"
+  | [a] ->
+    (match int_of_string_opt a with
+     | Some n when n >= 0 -> render n
+     | _ -> Resp.Error "ERR syntax error")
+  | _ -> Resp.Error "ERR syntax error"
+(* FUNCTION: real library registry.  FUNCTION LOAD parses the
+   "#!lua name=<lib>" metadata line and the redis.register_function
+   calls in the payload (both the positional form and the
+   {function_name=..., flags={...}} table form), and stores the
+   library code verbatim.  LIST/DELETE/FLUSH/STATS render from the
+   registry; DUMP serializes every library's code into one payload
+   that RESTORE parses back (FLUSH/APPEND/REPLACE modes).  There is
+   no Lua engine here, so functions are registered and listed but
+   not executed (FCALL stays unimplemented); KILL therefore always
+   reports NOTBUSY, as Redis does when nothing is running. *)
+type fn_library = {
+  fl_name : string;
+  fl_engine : string;
+  fl_code : string;
+  fl_functions : (string * string list) list;
+}
+let fn_libraries : (string, fn_library) Hashtbl.t = Hashtbl.create 8
+let fn_find_sub s sub from =
+  let n = String.length s and m = String.length sub in
+  let rec go i =
+    if i + m > n then None
+    else if String.sub s i m = sub then Some i
+    else go (i + 1) in
+  go (max 0 from)
+let fn_parse_library code =
+  let first_line =
+    match String.index_opt code '\n' with
+    | Some i -> String.trim (String.sub code 0 i)
+    | None -> String.trim code in
+  let tokens =
+    String.split_on_char ' ' first_line
+    |> List.map String.trim |> List.filter (fun t -> t <> "") in
+  match tokens with
+  | shebang :: rest when String.length shebang > 2
+                         && String.sub shebang 0 2 = "#!" ->
+    let engine = String.sub shebang 2 (String.length shebang - 2) in
+    if String.lowercase_ascii engine <> "lua" then
+      Error (Printf.sprintf "ERR Engine '%s' not found" engine)
+    else
+      let name =
+        List.find_map (fun t ->
+          if String.length t > 5 && String.sub t 0 5 = "name="
+          then Some (String.sub t 5 (String.length t - 5)) else None)
+          rest in
+      (match name with
+       | None | Some "" ->
+         Error "ERR Library metadata is missing or not in the correct format"
+       | Some name ->
+         let valid c =
+           (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+           || (c >= '0' && c <= '9') || c = '_' in
+         if not (String.for_all valid name) then
+           Error "ERR Library name can only contain letters, numbers, or underscores"
+         else
+           (* collect register_function names and flags *)
+           let quoted_after pos limit =
+             let rec go i =
+               if i >= limit || i >= String.length code then None
+               else if code.[i] = '\'' || code.[i] = '"' then
+                 let q = code.[i] in
+                 (match String.index_from_opt code (i + 1) q with
+                  | Some j -> Some (String.sub code (i + 1) (j - i - 1), j + 1)
+                  | None -> None)
+               else go (i + 1) in
+             go pos in
+           let flags_after pos =
+             (* only this registration's flags: stop at the next
+                register_function so a later table form cannot leak
+                its flags into an earlier positional registration *)
+             let limit =
+               match fn_find_sub code "register_function" pos with
+               | Some nxt -> min (pos + 400) nxt
+               | None -> pos + 400 in
+             match fn_find_sub code "flags" pos with
+             | Some fi when fi < limit ->
+               (match String.index_from_opt code fi '{' with
+                | Some ob when ob < fi + 20 ->
+                  let close =
+                    match String.index_from_opt code ob '}' with
+                    | Some c -> c | None -> String.length code in
+                  let rec collect p acc =
+                    match quoted_after p close with
+                    | Some (f, next) -> collect next (f :: acc)
+                    | None -> List.rev acc in
+                  collect (ob + 1) []
+                | _ -> [])
+             | _ -> [] in
+           let rec scan pos acc =
+             match fn_find_sub code "register_function" pos with
+             | None -> List.rev acc
+             | Some i ->
+               let after = i + String.length "register_function" in
+               let name_pos =
+                 match fn_find_sub code "function_name" after with
+                 | Some fi when fi < after + 60 -> fi + 13
+                 | _ -> after in
+               (match quoted_after name_pos (after + 200) with
+                | Some (fname, next) ->
+                  scan next ((fname, flags_after after) :: acc)
+                | None -> scan after acc) in
+           Ok { fl_name = name; fl_engine = "LUA"; fl_code = code;
+                fl_functions = scan 0 [] })
+  | _ -> Error "ERR Library metadata is missing or not in the correct format"
+let fn_load ~replace code =
+  match fn_parse_library code with
+  | Error e -> Resp.Error e
+  | Ok lib ->
+    if Hashtbl.mem fn_libraries lib.fl_name && not replace then
+      Resp.Error (Printf.sprintf "ERR Library '%s' already exists"
+                    lib.fl_name)
+    else
+      let clash =
+        List.find_opt (fun (fname, _) ->
+          Hashtbl.fold (fun lname other acc ->
+            acc || (lname <> lib.fl_name
+                    && List.exists (fun (f, _) -> f = fname)
+                         other.fl_functions))
+            fn_libraries false)
+          lib.fl_functions in
+      (match clash with
+       | Some (fname, _) ->
+         Resp.Error (Printf.sprintf "ERR Function '%s' already exists" fname)
+       | None ->
+         Hashtbl.replace fn_libraries lib.fl_name lib;
+         Resp.Bulk (Some lib.fl_name))
+let fn_list args =
+  let rec parse name withcode = function
+    | [] -> Some (name, withcode)
+    | a :: b :: rest when String.uppercase_ascii a = "LIBRARYNAME" ->
+      parse (Some b) withcode rest
+    | a :: rest when String.uppercase_ascii a = "WITHCODE" ->
+      parse name true rest
+    | _ -> None in
+  match parse None false args with
+  | None -> Resp.Error "ERR syntax error"
+  | Some (name, withcode) ->
+    let libs =
+      Hashtbl.fold (fun _ lib acc -> lib :: acc) fn_libraries []
+      |> List.filter (fun lib ->
+           match name with None -> true | Some n -> lib.fl_name = n)
+      |> List.sort (fun a b -> String.compare a.fl_name b.fl_name) in
+    let bulk s = Resp.Bulk (Some s) in
+    Resp.Array (Some (List.map (fun lib ->
+      Resp.Array (Some ([
+        bulk "library_name"; bulk lib.fl_name;
+        bulk "engine"; bulk lib.fl_engine;
+        bulk "functions";
+        Resp.Array (Some (List.map (fun (fname, flags) ->
+          Resp.Array (Some [
+            bulk "name"; bulk fname;
+            bulk "description"; Resp.Bulk None;
+            bulk "flags";
+            Resp.Array (Some (List.map bulk flags)) ]))
+          lib.fl_functions)) ]
+        @ (if withcode then [bulk "library_code"; bulk lib.fl_code]
+           else [])))) libs))
+let fn_dump () =
+  let libs =
+    Hashtbl.fold (fun _ lib acc -> lib :: acc) fn_libraries []
+    |> List.sort (fun a b -> String.compare a.fl_name b.fl_name) in
+  let buf = Buffer.create 256 in
+  Buffer.add_string buf "OCAMLFN1\n";
+  List.iter (fun lib ->
+    Buffer.add_string buf
+      (Printf.sprintf "%d\n" (String.length lib.fl_code));
+    Buffer.add_string buf lib.fl_code;
+    Buffer.add_char buf '\n') libs;
+  Resp.Bulk (Some (Buffer.contents buf))
+let fn_restore payload mode =
+  let prefix = "OCAMLFN1\n" in
+  if String.length payload < String.length prefix
+     || String.sub payload 0 (String.length prefix) <> prefix then
+    Resp.Error "ERR DUMP payload version or checksum are wrong"
+  else
+    let rec parse pos acc =
+      if pos >= String.length payload then Ok (List.rev acc)
+      else
+        match String.index_from_opt payload pos '\n' with
+        | None -> Error ()
+        | Some nl ->
+          (match int_of_string_opt (String.sub payload pos (nl - pos)) with
+           | Some len when len >= 0
+                           && nl + 1 + len < String.length payload
+                           && payload.[nl + 1 + len] = '\n' ->
+             let code = String.sub payload (nl + 1) len in
+             (match fn_parse_library code with
+              | Ok lib -> parse (nl + 1 + len + 1) (lib :: acc)
+              | Error _ -> Error ())
+           | _ -> Error ()) in
+    match parse (String.length prefix) [] with
+    | Error () ->
+      Resp.Error "ERR DUMP payload version or checksum are wrong"
+    | Ok libs ->
+      let dup =
+        mode = "APPEND"
+        && List.exists (fun lib -> Hashtbl.mem fn_libraries lib.fl_name)
+             libs in
+      if dup then
+        Resp.Error "ERR Library already exists, please use the REPLACE or FLUSH options"
+      else begin
+        if mode = "FLUSH" then Hashtbl.clear fn_libraries;
+        List.iter (fun lib ->
+          Hashtbl.replace fn_libraries lib.fl_name lib) libs;
+        Resp.Simple "OK"
+      end
+let function_command args =
+  match args with
+  | sub :: rest ->
+    (match String.uppercase_ascii sub, rest with
+     | "LOAD", [code] -> fn_load ~replace:false code
+     | "LOAD", [opt; code] when String.uppercase_ascii opt = "REPLACE" ->
+       fn_load ~replace:true code
+     | "LIST", _ -> fn_list rest
+     | "DELETE", [name] ->
+       if Hashtbl.mem fn_libraries name then
+         (Hashtbl.remove fn_libraries name; Resp.Simple "OK")
+       else Resp.Error "ERR Library not found"
+     | "FLUSH", [] -> Hashtbl.clear fn_libraries; Resp.Simple "OK"
+     | "FLUSH", [opt]
+       when List.mem (String.uppercase_ascii opt) ["ASYNC"; "SYNC"] ->
+       Hashtbl.clear fn_libraries; Resp.Simple "OK"
+     | "DUMP", [] -> fn_dump ()
+     | "RESTORE", [payload] -> fn_restore payload "APPEND"
+     | "RESTORE", [payload; opt]
+       when List.mem (String.uppercase_ascii opt)
+              ["FLUSH"; "APPEND"; "REPLACE"] ->
+       fn_restore payload (String.uppercase_ascii opt)
+     | "STATS", [] ->
+       let bulk s = Resp.Bulk (Some s) in
+       let nlibs = Hashtbl.length fn_libraries in
+       let nfuncs =
+         Hashtbl.fold (fun _ lib acc ->
+           acc + List.length lib.fl_functions) fn_libraries 0 in
+       Resp.Array (Some [
+         bulk "running_script"; Resp.Bulk None;
+         bulk "engines";
+         Resp.Array (Some [
+           bulk "lua";
+           Resp.Array (Some [
+             bulk "libraries_count"; Resp.Int (Int64.of_int nlibs);
+             bulk "functions_count"; Resp.Int (Int64.of_int nfuncs) ]) ]) ])
+     | "KILL", [] ->
+       Resp.Error "NOTBUSY No scripts in execution right now."
+     | "HELP", [] ->
+       Resp.Array (Some (List.map (fun s -> Resp.Bulk (Some s)) [
+         "FUNCTION <subcommand> [<arg> ...]. Subcommands are:";
+         "DELETE <library-name>\n    Delete a library.";
+         "DUMP\n    Return a serialized payload of all libraries.";
+         "FLUSH [ASYNC|SYNC]\n    Delete all libraries.";
+         "HELP\n    Return this help.";
+         "KILL\n    Kill the currently executing function.";
+         "LIST [LIBRARYNAME <library-name>] [WITHCODE]\n    Return information about all libraries.";
+         "LOAD [REPLACE] <function-code>\n    Create a library with the given code.";
+         "RESTORE <payload> [FLUSH|APPEND|REPLACE]\n    Restore libraries from a DUMP payload.";
+         "STATS\n    Return information about the function engines." ]))
+     | _ -> Resp.Error "ERR syntax error")
+  | [] -> Resp.Error "ERR syntax error"
 let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k::_ -> ignore (expired k); purge_hexpiry k | _ -> ()); match List.map String.uppercase_ascii args, args with
  | "PING"::_, [_] -> Resp.Simple "PONG"
  | "PING"::_, [_; v] -> Resp.Bulk (Some v)
@@ -1834,8 +2212,16 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
  | "COMMAND"::_, _ -> Resp.Array (Some [])
  | "SELECT"::_, [_;n] -> (match int_of_string_opt n with Some i when i>=0 && i<16 -> global_db:=i; Resp.Simple "OK" | Some _ -> Resp.Error "ERR DB index is out of range" | None -> Resp.Error "ERR value is not an integer or out of range")
  | "SELECT"::_, _ -> Resp.Error "ERR wrong number of arguments for 'select' command"
- | "AUTH"::_, [_;_] -> global_user:="default"; Resp.Simple "OK"
- | "AUTH"::_, [_;u;_] -> global_user:=u; Resp.Simple "OK"
+ | "AUTH"::_, [_;pw] ->
+   if acl_auth_ok ~username:"default" ~password:pw
+        ~client_info:(Printf.sprintf "id=1 addr=127.0.0.1:0 laddr=127.0.0.1:6379 fd=0 name= age=0 idle=0 flags=N db=%d sub=0 psub=0 multi=-1 qbuf=0 qbuf-free=0 argv-mem=0 multi-mem=0 rbs=65536 rbp=0 obl=0 oll=0 omem=0 tot-mem=0 events=r cmd=auth user=%s redir=-1 resp=%d" !global_db !global_user !global_resp)
+   then (global_user:="default"; Resp.Simple "OK")
+   else Resp.Error "WRONGPASS invalid username-password pair or user is disabled."
+ | "AUTH"::_, [_;u;pw] ->
+   if acl_auth_ok ~username:u ~password:pw
+        ~client_info:(Printf.sprintf "id=1 addr=127.0.0.1:0 laddr=127.0.0.1:6379 fd=0 name= age=0 idle=0 flags=N db=%d sub=0 psub=0 multi=-1 qbuf=0 qbuf-free=0 argv-mem=0 multi-mem=0 rbs=65536 rbp=0 obl=0 oll=0 omem=0 tot-mem=0 events=r cmd=auth user=%s redir=-1 resp=%d" !global_db !global_user !global_resp)
+   then (global_user:=u; Resp.Simple "OK")
+   else Resp.Error "WRONGPASS invalid username-password pair or user is disabled."
  | "AUTH"::_, _ -> Resp.Error "ERR wrong number of arguments for 'auth' command"
  | "QUIT"::_, _ -> Resp.Simple "OK"
  | "RESET"::_, _ -> global_reply_off:=false; global_reply_skip_next:=false; Resp.Simple "RESET"
@@ -1947,7 +2333,14 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
  | "ACL"::"SETUSER"::_, _::_::name::rules -> acl_setuser name rules
  | "ACL"::"DELUSER"::_, _::_::names -> if List.mem "default" names then Resp.Error "ERR The 'default' user cannot be removed" else Resp.Int (Int64.of_int (List.fold_left (fun a n->if Hashtbl.mem acl_users n then (Hashtbl.remove acl_users n;a+1) else a) 0 names))
  | "ACL"::"LOAD"::_, [_;_] -> Resp.Error "ERR This Redis instance is not configured to use an ACL file. You may want to specify users via the ACL SETUSER command and then issue a CONFIG REWRITE (if you have a Redis configuration file) in order to store users in the Redis configuration."
+ | "ACL"::"LOG"::_, _::_::rest -> acl_log rest
+ | "ACL"::"GENPASS"::_, _::_::rest -> acl_genpass rest
+ | "ACL"::"GETUSER"::_, [_;_;name] -> acl_getuser name
+ | "ACL"::"SAVE"::_, [_;_] -> Resp.Error "ERR This Redis instance is not configured to use an ACL file. You may want to specify users via the ACL SETUSER command and then issue a CONFIG REWRITE (if you have a Redis configuration file) in order to store users in the Redis configuration."
+ | "ACL"::"HELP"::_, [_;_] -> Resp.Array (Some (List.map (fun s->Resp.Bulk (Some s)) ["ACL <subcommand> [<arg> ...]. Subcommands are:";"CAT [<category>]\n    Return a list of categories, or commands in a category.";"DELUSER <username> [<username> ...]\n    Delete a list of users.";"GENPASS [<bits>]\n    Generate a pseudorandom secure password to use for ACL users.";"GETUSER <username>\n    Return the rules for a specific user.";"HELP\n    Return this help.";"LIST\n    Return a list of all users and their rules.";"LOAD\n    Reload users from the configured ACL file.";"LOG [<count>|RESET]\n    Return a log of ACL security events.";"SAVE\n    Save users to the configured ACL file.";"SETUSER <username> [<rule> ...]\n    Create or modify a user.";"USERS\n    Return a list of all users.";"WHOAMI\n    Return the current user."]))
+ | "ACL"::"DRYRUN"::_, _::_::user::cmd::_ -> (match Hashtbl.find_opt acl_users user with None->Resp.Error (Printf.sprintf "ERR User '%s' not found" user)|Some u->if not u.au_enabled then Resp.Bulk (Some "This user is disabled") else if List.mem "+@all" u.au_command_rules || List.mem ("+"^String.lowercase_ascii cmd) u.au_command_rules then Resp.Bulk (Some "OK") else Resp.Bulk (Some (Printf.sprintf "This user has no permissions to run the '%s' command" (String.lowercase_ascii cmd))))
  | "ACL"::_, _ -> Resp.Error "ERR syntax error"
+ | "FUNCTION"::_, _::rest -> function_command rest
  | "SLOWLOG"::_, _ -> Resp.Array (Some [])
  | "CONFIG"::"GET"::_, _::_::pat::[] ->
    let params = [ ("maxmemory-policy", !maxmemory_policy);
@@ -3483,7 +3876,7 @@ let rec exec_conn_inner c args=
  |_ when c.in_multi -> c.queue<-args::c.queue;Resp.Simple "QUEUED"
  |cmd::_ when (c.pc.pc_subs<>[]||c.pc.pc_psubs<>[]) && not (List.mem cmd ["SUBSCRIBE";"PSUBSCRIBE";"UNSUBSCRIBE";"PUNSUBSCRIBE";"PING";"QUIT";"RESET";"CLIENT"]) -> Resp.Error "ERR subscribed mode: command not allowed"
  |"SELECT"::_ -> (if not c.in_exec then c.caching_next<-None);(match args with [_;n] -> (match int_of_string_opt n with Some i when i>=0 && i<16 -> c.db<-i; Resp.Simple "OK" | Some _ -> Resp.Error "ERR DB index is out of range" | None -> Resp.Error "ERR value is not an integer or out of range") | _ -> Resp.Error "ERR wrong number of arguments for 'select' command")
- |"AUTH"::_ -> (if not c.in_exec then c.caching_next<-None);(match args with [_;_] -> c.user<-"default"; Resp.Simple "OK" | [_;u;_] -> c.user<-u; Resp.Simple "OK" | _ -> Resp.Error "ERR wrong number of arguments for 'auth' command")
+ |"AUTH"::_ -> (if not c.in_exec then c.caching_next<-None);(match args with [_;pw] -> if acl_auth_ok ~username:"default" ~password:pw ~client_info:(Printf.sprintf "id=%d addr=%s laddr=%s fd=%d name= age=%d idle=%d flags=N db=%d sub=0 psub=0 multi=-1 qbuf=0 qbuf-free=0 argv-mem=0 multi-mem=0 rbs=65536 rbp=0 obl=0 oll=0 omem=0 tot-mem=0 events=r cmd=auth user=%s redir=-1 resp=%d" c.pc.pc_id c.addr c.laddr c.fd (int_of_float (now -. c.created)) idle c.db c.user c.resp) then (c.user<-"default"; Resp.Simple "OK") else Resp.Error "WRONGPASS invalid username-password pair or user is disabled." | [_;u;pw] -> if acl_auth_ok ~username:u ~password:pw ~client_info:(Printf.sprintf "id=%d addr=%s laddr=%s fd=%d name= age=%d idle=%d flags=N db=%d sub=0 psub=0 multi=-1 qbuf=0 qbuf-free=0 argv-mem=0 multi-mem=0 rbs=65536 rbp=0 obl=0 oll=0 omem=0 tot-mem=0 events=r cmd=auth user=%s redir=-1 resp=%d" c.pc.pc_id c.addr c.laddr c.fd (int_of_float (now -. c.created)) idle c.db c.user c.resp) then (c.user<-u; Resp.Simple "OK") else Resp.Error "WRONGPASS invalid username-password pair or user is disabled." | _ -> Resp.Error "ERR wrong number of arguments for 'auth' command")
  |"HELLO"::_ -> (if not c.in_exec then c.caching_next<-None);(match args with _::v::_ when v="2"||v="3" -> c.resp<-int_of_string v; Resp.Array (Some [Resp.Bulk (Some "server");Resp.Bulk (Some "redis");Resp.Bulk (Some "version");Resp.Bulk (Some "7.0.0");Resp.Bulk (Some "proto");Resp.Int (Int64.of_string v);Resp.Bulk (Some "id");Resp.Int (Int64.of_int c.pc.pc_id);Resp.Bulk (Some "mode");Resp.Bulk (Some "standalone");Resp.Bulk (Some "role");Resp.Bulk (Some "master");Resp.Bulk (Some "modules");Resp.Array (Some [])]) | _ -> Resp.Error "ERR unsupported protocol version")
  |"CLIENT"::"SETNAME"::_ -> (match args with [_;_;n] when valid_client_name n -> c.cname<-Some n;Resp.Simple "OK" | _ -> Resp.Error "ERR syntax error")
  |"CLIENT"::"HELP"::_ -> (match args with [_;_] -> (match exec ["CLIENT";"HELP"] with r->r) | _ -> Resp.Error "ERR syntax error")

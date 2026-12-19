@@ -1878,8 +1878,12 @@ check "acl-cat-strong" (
   && has "stream" "xadd" && has "pubsub" "publish"
   && has "blocking" "xread" && has "transaction" "multi"
   && has "admin" "acl|cat" && has "slow" "acl|cat"
-  (* no scripting engine here: category known but empty, not an error *)
-  && members "scripting" = []
+  (* FUNCTION registry subcommands are the @scripting members;
+     no Lua engine, so no fcall/eval *)
+  && members "scripting"
+       = ["function|delete"; "function|dump"; "function|flush";
+          "function|help"; "function|kill"; "function|list";
+          "function|load"; "function|restore"; "function|stats"]
   (* unknown category: Redis-style error naming the category *)
   && (match Store.exec ["ACL"; "CAT"; "boguscat"] with
       | Resp.Error e ->
@@ -1993,4 +1997,333 @@ check "acl-setuser-real"
    && alice_line () = "user alice off nopass ~* &* +@all"
    && Store.exec ["ACL"; "SETUSER"; "alice"; "reset"] = Resp.Simple "OK"
    && alice_line () = "user alice off nopass -@all");
-check "acl-deluser-real" (ignore (Store.exec ["ACL";"SETUSER";"bob";"on"]); Store.exec ["ACL";"DELUSER";"bob"]=Resp.Int 1L && Store.exec ["ACL";"DELUSER";"bob"]=Resp.Int 0L);check "acl-load-real" (match Store.exec ["ACL";"LOAD"] with Resp.Error e->String.length e>20|_->false);print_endline "redis tests OK"
+check "acl-deluser-real" (ignore (Store.exec ["ACL";"SETUSER";"bob";"on"]); Store.exec ["ACL";"DELUSER";"bob"]=Resp.Int 1L && Store.exec ["ACL";"DELUSER";"bob"]=Resp.Int 0L);check "acl-load-real"
+  (let before = Store.exec ["ACL"; "LIST"] in
+   Store.exec ["ACL"; "LOAD"]
+   = Resp.Error
+       "ERR This Redis instance is not configured to use an ACL file. You may want to specify users via the ACL SETUSER command and then issue a CONFIG REWRITE (if you have a Redis configuration file) in order to store users in the Redis configuration."
+   && Store.exec ["acl"; "load"] = Store.exec ["ACL"; "LOAD"]
+   && Store.exec ["ACL"; "LOAD"; "extra"] = Resp.Error "ERR syntax error"
+   && Store.exec ["ACL"; "LIST"] = before);
+check "acl-save-real"
+  (let before = Store.exec ["ACL"; "LIST"] in
+   Store.exec ["ACL"; "SAVE"]
+   = Resp.Error
+       "ERR This Redis instance is not configured to use an ACL file. You may want to specify users via the ACL SETUSER command and then issue a CONFIG REWRITE (if you have a Redis configuration file) in order to store users in the Redis configuration."
+   && Store.exec ["acl"; "save"] = Store.exec ["ACL"; "SAVE"]
+   && Store.exec ["ACL"; "SAVE"; "extra"] = Resp.Error "ERR syntax error"
+   && Store.exec ["ACL"; "LIST"] = before);
+check "acl-log-real"
+  (let field e k =
+     match e with
+     | Resp.Array (Some xs) ->
+       let rec go = function
+         | Resp.Bulk (Some a) :: v :: _ when a = k -> Some v
+         | _ :: _ :: r -> go r
+         | _ -> None in
+       go xs
+     | _ -> None in
+   let entries = function
+     | Resp.Array (Some xs) -> xs | _ -> [] in
+   (* RESET clears, empty log renders as empty array *)
+   Store.exec ["ACL"; "LOG"; "RESET"] = Resp.Simple "OK"
+   && Store.exec ["ACL"; "LOG"] = Resp.Array (Some [])
+   (* a registered user with a password: wrong AUTH is WRONGPASS and
+      logs one aggregated auth event; right AUTH still works *)
+   && Store.exec ["ACL"; "SETUSER"; "loguser"; "on"; ">hunter2";
+                  "allkeys"; "allcommands"] = Resp.Simple "OK"
+   && Store.exec ["AUTH"; "loguser"; "wrong"]
+      = Resp.Error
+          "WRONGPASS invalid username-password pair or user is disabled."
+   && Store.exec ["AUTH"; "loguser"; "alsowrong"]
+      = Resp.Error
+          "WRONGPASS invalid username-password pair or user is disabled."
+   && (match entries (Store.exec ["ACL"; "LOG"]) with
+       | [e] ->
+         field e "count" = Some (Resp.Int 2L)
+         && field e "reason" = Some (Resp.Bulk (Some "auth"))
+         && field e "context" = Some (Resp.Bulk (Some "toplevel"))
+         && field e "object" = Some (Resp.Bulk (Some "AUTH"))
+         && field e "username" = Some (Resp.Bulk (Some "loguser"))
+         && (match field e "age-seconds" with
+             | Some (Resp.Bulk (Some a)) ->
+               (match float_of_string_opt a with
+                | Some f -> f >= 0. && f < 60. | None -> false)
+             | _ -> false)
+         && (match field e "client-info" with
+             | Some (Resp.Bulk (Some ci)) ->
+               String.length ci > 10
+               && (let rec has i =
+                     i + 8 <= String.length ci
+                     && (String.sub ci i 8 = "cmd=auth" || has (i + 1)) in
+                   has 0)
+             | _ -> false)
+       | _ -> false)
+   (* count argument limits entries; 0 yields empty; bad args syntax *)
+   && Store.exec ["ACL"; "LOG"; "0"] = Resp.Array (Some [])
+   && List.length (entries (Store.exec ["ACL"; "LOG"; "1"])) = 1
+   && List.length (entries (Store.exec ["acl"; "log"; "5"])) = 1
+   && Store.exec ["ACL"; "LOG"; "bogus"] = Resp.Error "ERR syntax error"
+   && Store.exec ["ACL"; "LOG"; "-1"] = Resp.Error "ERR syntax error"
+   && Store.exec ["ACL"; "LOG"; "1"; "extra"]
+      = Resp.Error "ERR syntax error"
+   (* correct password authenticates and adds no log entry *)
+   && Store.exec ["AUTH"; "loguser"; "hunter2"] = Resp.Simple "OK"
+   && Store.exec ["ACL"; "WHOAMI"] = Resp.Bulk (Some "loguser")
+   && List.length (entries (Store.exec ["ACL"; "LOG"])) = 1
+   && Store.exec ["AUTH"; "secret"] = Resp.Simple "OK"
+   (* conn path: failed AUTH on a connection logs too, aggregating
+      into the same entry *)
+   && (let c = Store.make_conn () in
+       Store.exec_conn c ["AUTH"; "loguser"; "nope"]
+       = Resp.Error
+           "WRONGPASS invalid username-password pair or user is disabled."
+       && Store.exec_conn c ["AUTH"; "loguser"; "hunter2"]
+          = Resp.Simple "OK")
+   && (match entries (Store.exec ["ACL"; "LOG"]) with
+       | [e] -> field e "count" = Some (Resp.Int 3L)
+       | _ -> false)
+   (* acl|log category membership: @admin/@slow/@dangerous *)
+   && (let members cat = match Store.exec ["ACL"; "CAT"; cat] with
+         | Resp.Array (Some xs) ->
+           List.map (function Resp.Bulk (Some x) -> x | _ -> "?") xs
+         | _ -> [] in
+       List.mem "acl|log" (members "admin")
+       && List.mem "acl|log" (members "slow")
+       && List.mem "acl|log" (members "dangerous"))
+   (* RESET (case-insensitive) clears; clean up the test user *)
+   && Store.exec ["acl"; "log"; "reset"] = Resp.Simple "OK"
+   && Store.exec ["ACL"; "LOG"] = Resp.Array (Some [])
+   && Store.exec ["ACL"; "DELUSER"; "loguser"] = Resp.Int 1L);
+check "acl-help-real"
+  (let lines = match Store.exec ["ACL"; "HELP"] with
+     | Resp.Array (Some xs) ->
+       List.map (function Resp.Bulk (Some x) -> x | _ -> "?") xs
+     | _ -> [] in
+   let has_prefix pre =
+     List.exists (fun l ->
+       String.length l >= String.length pre
+       && String.sub l 0 (String.length pre) = pre) lines in
+   (* header plus one entry per implemented ACL subcommand, in
+      Redis's alphabetical order, each with a description line *)
+   List.length lines = 13
+   && List.hd lines = "ACL <subcommand> [<arg> ...]. Subcommands are:"
+   && List.for_all has_prefix
+        ["CAT [<category>]"; "DELUSER <username>"; "GENPASS [<bits>]";
+         "GETUSER <username>"; "HELP"; "LIST";
+         "LOAD"; "LOG [<count>|RESET]"; "SAVE";
+         "SETUSER <username>"; "USERS"; "WHOAMI"]
+   && List.for_all (fun l ->
+        l = List.hd lines
+        || (let rec has_nl i =
+              i + 5 < String.length l
+              && (String.sub l i 5 = "\n    " || has_nl (i + 1)) in
+            has_nl 0))
+        lines
+   (* case-insensitive, extra args are a syntax error, help does
+      not mutate the user registry *)
+   && Store.exec ["acl"; "help"] = Store.exec ["ACL"; "HELP"]
+   && Store.exec ["Acl"; "Help"] = Store.exec ["ACL"; "HELP"]
+   && Store.exec ["ACL"; "HELP"; "extra"]
+      = Resp.Error "ERR syntax error"
+   && (let before = Store.exec ["ACL"; "LIST"] in
+       ignore (Store.exec ["ACL"; "HELP"]);
+       Store.exec ["ACL"; "LIST"] = before)
+   (* acl|help category membership: @admin/@slow/@dangerous *)
+   && (let members cat = match Store.exec ["ACL"; "CAT"; cat] with
+         | Resp.Array (Some xs) ->
+           List.map (function Resp.Bulk (Some x) -> x | _ -> "?") xs
+         | _ -> [] in
+       List.mem "acl|help" (members "admin")
+       && List.mem "acl|help" (members "slow")
+       && List.mem "acl|help" (members "dangerous")));
+check "acl-genpass-real"
+  (let is_hex s =
+     String.length s > 0
+     && String.for_all (fun c ->
+          (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) s in
+   let gen args = match Store.exec args with
+     | Resp.Bulk (Some s) -> s | _ -> "" in
+   (* default 256 bits = 64 hex chars; explicit bits -> bits/4 *)
+   String.length (gen ["ACL"; "GENPASS"]) = 64
+   && is_hex (gen ["ACL"; "GENPASS"])
+   && String.length (gen ["ACL"; "GENPASS"; "128"]) = 32
+   && is_hex (gen ["acl"; "genpass"; "128"])
+   && String.length (gen ["ACL"; "GENPASS"; "4"]) = 1
+   && String.length (gen ["ACL"; "GENPASS"; "4096"]) = 1024
+   (* successive passwords differ (256-bit space) *)
+   && gen ["ACL"; "GENPASS"] <> gen ["ACL"; "GENPASS"]
+   (* bad bits: non-integer, zero/negative, over the 4096 cap *)
+   && Store.exec ["ACL"; "GENPASS"; "bogus"]
+      = Resp.Error "ERR value is not an integer or out of range"
+   && (match Store.exec ["ACL"; "GENPASS"; "0"] with
+       | Resp.Error e -> String.length e > 20 | _ -> false)
+   && (match Store.exec ["ACL"; "GENPASS"; "-8"] with
+       | Resp.Error _ -> true | _ -> false)
+   && (match Store.exec ["ACL"; "GENPASS"; "4097"] with
+       | Resp.Error _ -> true | _ -> false)
+   && Store.exec ["ACL"; "GENPASS"; "128"; "extra"]
+      = Resp.Error "ERR syntax error"
+   (* generation does not mutate the user registry *)
+   && (let before = Store.exec ["ACL"; "LIST"] in
+       ignore (Store.exec ["ACL"; "GENPASS"]);
+       Store.exec ["ACL"; "LIST"] = before)
+   (* acl|genpass category membership: @admin/@slow/@dangerous *)
+   && (let members cat = match Store.exec ["ACL"; "CAT"; cat] with
+         | Resp.Array (Some xs) ->
+           List.map (function Resp.Bulk (Some x) -> x | _ -> "?") xs
+         | _ -> [] in
+       List.mem "acl|genpass" (members "admin")
+       && List.mem "acl|genpass" (members "slow")
+       && List.mem "acl|genpass" (members "dangerous")));
+check "acl-getuser-real"
+  (let bulk s = Resp.Bulk (Some s) in
+   let secret_hash =
+     "2bb80d537b1da3e38bd30361aa855686bde0eacd7162fef6a25fe97bf527a25b" in
+   (* default user: same description ACL USERS gives it *)
+   Store.exec ["ACL"; "GETUSER"; "default"]
+     = Resp.Array (Some [
+         bulk "flags";
+         Resp.Array (Some [bulk "on"; bulk "allchannels";
+                           bulk "allcommands"; bulk "allkeys"]);
+         bulk "passwords"; Resp.Array (Some []);
+         bulk "commands"; bulk "+@all";
+         bulk "keys"; bulk "~*";
+         bulk "channels"; bulk "&*";
+         bulk "selectors"; Resp.Array (Some []) ])
+   (* unregistered user is a null array, not an error *)
+   && Store.exec ["ACL"; "GETUSER"; "nosuchuser"] = Resp.Array None
+   (* a registered user renders its actual rules: password hash only,
+      no all* flags for scoped patterns, -@all base kept *)
+   && Store.exec ["ACL"; "SETUSER"; "getuser1"; "on"; ">secret";
+                  "~cache:*"; "&news:*"; "+get"] = Resp.Simple "OK"
+   && Store.exec ["acl"; "getuser"; "getuser1"]
+        = Resp.Array (Some [
+            bulk "flags"; Resp.Array (Some [bulk "on"]);
+            bulk "passwords"; Resp.Array (Some [bulk secret_hash]);
+            bulk "commands"; bulk "-@all +get";
+            bulk "keys"; bulk "~cache:*";
+            bulk "channels"; bulk "&news:*";
+            bulk "selectors"; Resp.Array (Some []) ])
+   (* username lookup is case-sensitive *)
+   && Store.exec ["ACL"; "GETUSER"; "Getuser1"] = Resp.Array None
+   (* missing / extra argument is a syntax error *)
+   && Store.exec ["ACL"; "GETUSER"] = Resp.Error "ERR syntax error"
+   && Store.exec ["ACL"; "GETUSER"; "default"; "extra"]
+        = Resp.Error "ERR syntax error"
+   (* lookup does not mutate the registry *)
+   && (let before = Store.exec ["ACL"; "LIST"] in
+       ignore (Store.exec ["ACL"; "GETUSER"; "getuser1"]);
+       Store.exec ["ACL"; "LIST"] = before)
+   (* acl|getuser category membership: @admin/@slow/@dangerous *)
+   && (let members cat = match Store.exec ["ACL"; "CAT"; cat] with
+         | Resp.Array (Some xs) ->
+           List.map (function Resp.Bulk (Some x) -> x | _ -> "?") xs
+         | _ -> [] in
+       List.mem "acl|getuser" (members "admin")
+       && List.mem "acl|getuser" (members "slow")
+       && List.mem "acl|getuser" (members "dangerous"))
+   (* clean up the test user; afterwards it is gone again *)
+   && Store.exec ["ACL"; "DELUSER"; "getuser1"] = Resp.Int 1L
+   && Store.exec ["ACL"; "GETUSER"; "getuser1"] = Resp.Array None);
+check "acl-dryrun-real" (Store.exec ["ACL";"DRYRUN";"default";"GET";"k"]=Resp.Bulk (Some "OK"));
+check "function-real"
+  (let bulk s = Resp.Bulk (Some s) in
+   let is_err = function Resp.Error _ -> true | _ -> false in
+   let code1 = "#!lua name=mylib1\nredis.register_function('myfunc1', function(keys, args) return 1 end)\nredis.register_function{function_name='myfunc2', callback=function(keys, args) return 2 end, flags={'no-writes'}}\n" in
+   let code2 = "#!lua name=mylib2\nredis.register_function(\"otherfunc\", function(keys, args) return 3 end)\n" in
+   Store.exec ["FUNCTION"; "FLUSH"] = Resp.Simple "OK"
+   && Store.exec ["FUNCTION"; "LIST"] = Resp.Array (Some [])
+   (* LOAD parses metadata + both register_function forms *)
+   && Store.exec ["FUNCTION"; "LOAD"; code1] = bulk "mylib1"
+   && Store.exec ["function"; "load"; code2] = bulk "mylib2"
+   (* duplicate library / duplicate function / bad metadata rejected *)
+   && is_err (Store.exec ["FUNCTION"; "LOAD"; code1])
+   && is_err (Store.exec ["FUNCTION"; "LOAD";
+                "#!lua name=mylib3\nredis.register_function('myfunc1', function() end)\n"])
+   && is_err (Store.exec ["FUNCTION"; "LOAD"; "redis.register_function('x', function() end)"])
+   && is_err (Store.exec ["FUNCTION"; "LOAD"; "#!lua\nredis.register_function('x', function() end)"])
+   && is_err (Store.exec ["FUNCTION"; "LOAD"; "#!python name=pylib\npass"])
+   && is_err (Store.exec ["FUNCTION"; "LOAD"; "#!lua name=bad-name\nredis.register_function('x', function() end)"])
+   (* LIST renders registry; LIBRARYNAME filter; WITHCODE adds code *)
+   && Store.exec ["FUNCTION"; "LIST"; "LIBRARYNAME"; "mylib1"]
+        = Resp.Array (Some [Resp.Array (Some [
+            bulk "library_name"; bulk "mylib1";
+            bulk "engine"; bulk "LUA";
+            bulk "functions";
+            Resp.Array (Some [
+              Resp.Array (Some [bulk "name"; bulk "myfunc1";
+                                bulk "description"; Resp.Bulk None;
+                                bulk "flags"; Resp.Array (Some [])]);
+              Resp.Array (Some [bulk "name"; bulk "myfunc2";
+                                bulk "description"; Resp.Bulk None;
+                                bulk "flags";
+                                Resp.Array (Some [bulk "no-writes"])]) ]) ])])
+   && (match Store.exec ["FUNCTION"; "LIST"] with
+       | Resp.Array (Some libs) -> List.length libs = 2 | _ -> false)
+   && (match Store.exec ["FUNCTION"; "LIST"; "LIBRARYNAME"; "nosuch"] with
+       | Resp.Array (Some []) -> true | _ -> false)
+   && (match Store.exec ["FUNCTION"; "LIST"; "WITHCODE";
+                          "LIBRARYNAME"; "mylib2"] with
+       | Resp.Array (Some [Resp.Array (Some fields)]) ->
+         List.mem (bulk "library_code") fields
+         && List.mem (bulk code2) fields
+       | _ -> false)
+   && is_err (Store.exec ["FUNCTION"; "LIST"; "BOGUS"])
+   (* STATS counts libraries and functions *)
+   && Store.exec ["FUNCTION"; "STATS"]
+        = Resp.Array (Some [
+            bulk "running_script"; Resp.Bulk None;
+            bulk "engines";
+            Resp.Array (Some [bulk "lua";
+              Resp.Array (Some [bulk "libraries_count"; Resp.Int 2L;
+                                bulk "functions_count"; Resp.Int 3L])]) ])
+   (* DUMP/RESTORE round-trip: APPEND dup errors, REPLACE overwrites,
+      FLUSH clears first, garbage payload rejected *)
+   && (let payload = match Store.exec ["FUNCTION"; "DUMP"] with
+         | Resp.Bulk (Some p) -> p | _ -> "" in
+       payload <> ""
+       && is_err (Store.exec ["FUNCTION"; "RESTORE"; payload])
+       && Store.exec ["FUNCTION"; "RESTORE"; payload; "REPLACE"]
+            = Resp.Simple "OK"
+       && Store.exec ["FUNCTION"; "DELETE"; "mylib1"] = Resp.Simple "OK"
+       && Store.exec ["FUNCTION"; "DELETE"; "mylib2"] = Resp.Simple "OK"
+       && Store.exec ["FUNCTION"; "RESTORE"; payload; "APPEND"]
+            = Resp.Simple "OK"
+       && (match Store.exec ["FUNCTION"; "LIST"] with
+           | Resp.Array (Some libs) -> List.length libs = 2 | _ -> false)
+       && Store.exec ["FUNCTION"; "RESTORE"; payload; "FLUSH"]
+            = Resp.Simple "OK"
+       && is_err (Store.exec ["FUNCTION"; "RESTORE"; "garbage"])
+       && is_err (Store.exec ["FUNCTION"; "RESTORE"; payload; "BOGUS"]))
+   (* REPLACE swaps code under the same library name *)
+   && Store.exec ["FUNCTION"; "LOAD"; "REPLACE";
+                  "#!lua name=mylib1\nredis.register_function('newfunc', function() end)\n"]
+        = bulk "mylib1"
+   && (match Store.exec ["FUNCTION"; "STATS"] with
+       | Resp.Array (Some [_; _; _;
+           Resp.Array (Some [_; Resp.Array (Some
+             [_; Resp.Int 2L; _; Resp.Int 2L])])]) -> true
+       | _ -> false)
+   (* DELETE missing errors; KILL is NOTBUSY; HELP lists subcommands *)
+   && is_err (Store.exec ["FUNCTION"; "DELETE"; "nosuchlib"])
+   && Store.exec ["FUNCTION"; "KILL"]
+        = Resp.Error "NOTBUSY No scripts in execution right now."
+   && (match Store.exec ["FUNCTION"; "HELP"] with
+       | Resp.Array (Some lines) -> List.length lines = 10 | _ -> false)
+   && is_err (Store.exec ["FUNCTION"])
+   && is_err (Store.exec ["FUNCTION"; "BOGUS"])
+   && is_err (Store.exec ["FUNCTION"; "FLUSH"; "BOGUS"])
+   (* FLUSH [ASYNC] empties the registry *)
+   && Store.exec ["FUNCTION"; "FLUSH"; "ASYNC"] = Resp.Simple "OK"
+   && Store.exec ["FUNCTION"; "LIST"] = Resp.Array (Some [])
+   (* category membership: scripting + slow, load also dangerous *)
+   && (let members cat = match Store.exec ["ACL"; "CAT"; cat] with
+         | Resp.Array (Some xs) ->
+           List.map (function Resp.Bulk (Some x) -> x | _ -> "?") xs
+         | _ -> [] in
+       List.mem "function|load" (members "scripting")
+       && List.mem "function|list" (members "slow")
+       && List.mem "function|load" (members "dangerous")
+       && not (List.mem "function|list" (members "dangerous"))));
+print_endline "redis tests OK"
