@@ -1,0 +1,50 @@
+{
+ "esc_root_file": {
+  "status": "HTTP/1.1 403 Forbidden",
+  "cl": "162",
+  "body_len": 162,
+  "md5": "1d1ed962f2c3b3101433906b6b71e395"
+ },
+ "esc_assets2": {
+  "status": "HTTP/1.1 403 Forbidden",
+  "cl": "162",
+  "body_len": 162,
+  "md5": "1d1ed962f2c3b3101433906b6b71e395"
+ },
+ "esc_enc": {
+  "status": "HTTP/1.1 403 Forbidden",
+  "cl": "162",
+  "body_len": 162,
+  "md5": "1d1ed962f2c3b3101433906b6b71e395"
+ },
+ "esc_sub2": {
+  "status": "HTTP/1.1 403 Forbidden",
+  "cl": "162",
+  "body_len": 162,
+  "md5": "1d1ed962f2c3b3101433906b6b71e395"
+ },
+ "esc_assets_dotdot2": {
+  "status": "HTTP/1.1 403 Forbidden",
+  "cl": "162",
+  "body_len": 162,
+  "md5": "1d1ed962f2c3b3101433906b6b71e395"
+ },
+ "esc_mixed": {
+  "status": "HTTP/1.1 403 Forbidden",
+  "cl": "162",
+  "body_len": 162,
+  "md5": "1d1ed962f2c3b3101433906b6b71e395"
+ },
+ "esc_deep_ok": {
+  "status": "HTTP/1.1 200 OK",
+  "cl": "6",
+  "body_len": 6,
+  "md5": "b1946ac92492d2347c6235b4d2611184"
+ },
+ "esc_assets_ok": {
+  "status": "HTTP/1.1 200 OK",
+  "cl": "6",
+  "body_len": 6,
+  "md5": "b1946ac92492d2347c6235b4d2611184"
+ }
+}

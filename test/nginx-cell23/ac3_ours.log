@@ -1,0 +1,15 @@
+sub_dot {'status': 'HTTP/1.1 200 OK', 'cl': '19', 'ct': 'text/html', 'loc_path': None, 'body_len': 19, 'md5': 'd82ed90b1314b07c7c306133876f6d39'}
+noidx_dot {'status': 'HTTP/1.1 403 Forbidden', 'cl': '162', 'ct': 'text/html', 'loc_path': None, 'body_len': 162, 'md5': '1d1ed962f2c3b3101433906b6b71e395'}
+assets_dotdot {'status': 'HTTP/1.1 200 OK', 'cl': '20', 'ct': 'text/html', 'loc_path': None, 'body_len': 20, 'md5': 'b20547737245ceb55fe36f5b16ca689e'}
+assets_dotdot_slash {'status': 'HTTP/1.1 200 OK', 'cl': '20', 'ct': 'text/html', 'loc_path': None, 'body_len': 20, 'md5': 'b20547737245ceb55fe36f5b16ca689e'}
+root_dot {'status': 'HTTP/1.1 200 OK', 'cl': '20', 'ct': 'text/html', 'loc_path': None, 'body_len': 20, 'md5': 'b20547737245ceb55fe36f5b16ca689e'}
+root_dotdot {'status': 'HTTP/1.1 400 Bad Request', 'cl': '166', 'ct': 'text/html', 'loc_path': None, 'body_len': 166, 'md5': '2160b178f671d30b868cde2211115f73'}
+file_dot {'status': 'HTTP/1.1 404 Not Found', 'cl': '162', 'ct': 'text/html', 'loc_path': None, 'body_len': 162, 'md5': '37d5c3a24983196361e6ce9b1a499464'}
+sub_dotdot {'status': 'HTTP/1.1 200 OK', 'cl': '20', 'ct': 'text/html', 'loc_path': None, 'body_len': 20, 'md5': 'b20547737245ceb55fe36f5b16ca689e'}
+assets_enc_dot {'status': 'HTTP/1.1 200 OK', 'cl': '22', 'ct': 'text/html', 'loc_path': None, 'body_len': 22, 'md5': '389646994664f4ac8966138267c0cd3d'}
+assets_enc_dotdot_seg {'status': 'HTTP/1.1 200 OK', 'cl': '20', 'ct': 'text/html', 'loc_path': None, 'body_len': 20, 'md5': 'b20547737245ceb55fe36f5b16ca689e'}
+assets_dot_query {'status': 'HTTP/1.1 200 OK', 'cl': '22', 'ct': 'text/html', 'loc_path': None, 'body_len': 22, 'md5': '389646994664f4ac8966138267c0cd3d'}
+post_assets_dot {'status': 'HTTP/1.1 405 Not Allowed', 'cl': '166', 'ct': 'text/html', 'loc_path': None, 'body_len': 166, 'md5': 'd5ce8ba8dcf98117e9329c3419a8298a'}
+head_assets_dot {'status': 'HTTP/1.1 200 OK', 'cl': '22', 'ct': 'text/html', 'loc_path': None, 'body_len': 0, 'md5': 'd41d8cd98f00b204e9800998ecf8427e'}
+assets_dot2 {'status': 'HTTP/1.1 200 OK', 'cl': '22', 'ct': 'text/html', 'loc_path': None, 'body_len': 22, 'md5': '389646994664f4ac8966138267c0cd3d'}
+empty_seg_dot {'status': 'HTTP/1.1 200 OK', 'cl': '20', 'ct': 'text/html', 'loc_path': None, 'body_len': 20, 'md5': 'b20547737245ceb55fe36f5b16ca689e'}
