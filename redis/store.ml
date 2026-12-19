@@ -1797,6 +1797,7 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
  | "ACL"::"WHOAMI"::_, [_;_] -> Resp.Bulk (Some !global_user)
  | "ACL"::"LIST"::_, [_;_] -> acl_list ()
  | "ACL"::"USERS"::_, [_;_] -> acl_users_resp ()
+ | "ACL"::"SETUSER"::_, _::_::name::rules -> let u=match Hashtbl.find_opt acl_users name with Some u->u|None->let u={au_name=name;au_enabled=false;au_password_hashes=[];au_key_patterns=[];au_channel_patterns=[];au_command_rules=[];au_selectors=[]} in Hashtbl.replace acl_users name u;u in List.iter (fun r->match String.lowercase_ascii r with "on"->u.au_enabled<-true|"off"->u.au_enabled<-false|"nopass"->u.au_password_hashes<-[]|"reset"->u.au_enabled<-false;u.au_password_hashes<-[];u.au_key_patterns<-[];u.au_channel_patterns<-[];u.au_command_rules<-[];u.au_selectors<-[]|_->if String.length r>1 && r.[0]='~' then u.au_key_patterns<-u.au_key_patterns@[String.sub r 1 (String.length r-1)] else if String.length r>1 && r.[0]='&' then u.au_channel_patterns<-u.au_channel_patterns@[String.sub r 1 (String.length r-1)] else if String.length r>1 && (r.[0]='+'||r.[0]='-') then u.au_command_rules<-u.au_command_rules@[r] else if String.length r>1 && r.[0]='>' then u.au_password_hashes<-u.au_password_hashes@[String.sub r 1 (String.length r-1)]) rules; Resp.Simple "OK"
  | "ACL"::_, _ -> Resp.Error "ERR syntax error"
  | "SLOWLOG"::_, _ -> Resp.Array (Some [])
  | "CONFIG"::"GET"::_, _::_::pat::[] ->

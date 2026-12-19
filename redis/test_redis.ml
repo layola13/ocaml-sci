@@ -1945,4 +1945,4 @@ check "acl-users-real"
        List.mem "acl|users" (members "admin")
        && List.mem "acl|users" (members "slow")
        && List.mem "acl|users" (members "dangerous")));
-print_endline "redis tests OK"
+check "acl-setuser-real" (Store.exec ["ACL";"SETUSER";"alice";"on";"nopass";"~*";"+get"]=Resp.Simple "OK");print_endline "redis tests OK"
