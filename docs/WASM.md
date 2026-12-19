@@ -1875,3 +1875,22 @@ list 直走：阶段 ~13.5→~10.3ms，29 例
 （703,075B）。普查 1942/1942，
 test_wasm 76/76，缺口 0。契约项仍等
 裁决。详见 RESULT-WASM-UNIT108.md。
+
+## unit109 编译速度：剩余热点定价
+
+定价（阶段中位9）：963_check 墙 65.6ms，
+collect_file 29.1（read_split 16.8 最大
+单项）、collect_macros 9.3、
+check_forbidden 7.5；si_check 墙 65.4，
+classify 32.4；si_build 墙 127.2，code
+47.8（analyses 15.3/whole 12.7/peephole
+9.4）、verify 12.1、site_count 8.1。
+109b read_split 尾递归状态传递：阶段
+15.3→14.5ms，墙钟噪声内。试形撤回：
+parse_value ident 快速路无收益；
+site_count 早退评估无用（si 10/10 全
+需）。剩余为弥散 OCaml 地板，无单点
+大头。examples186 发射哈希不变
+（703,075B）。普查 1942/1942，
+test_wasm 76/76，缺口 0。契约项仍等
+裁决。详见 RESULT-WASM-UNIT109.md。
