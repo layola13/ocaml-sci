@@ -293,7 +293,7 @@ let profile_mark name =
   end
 (* unit 93c: per-function phase accumulators (emit_function) *)
 let profile_acc = Array.make 20 0.0
-let profile_cnt = Array.make 4 0
+let profile_cnt = Array.make 8 0
 let profile_since idx t0 =
   if profile_on then profile_acc.(idx) <- profile_acc.(idx) +. (Sys.time () -. t0)
 
@@ -2486,7 +2486,7 @@ let def_owning lay returns_owning owning = function
       indirect_result_owning lay returns_owning carried_sig
   | _ -> false
 
-let owning_regs_of lay returns_owning (sig_ : func_sig) insts =
+let owning_regs_of_raw lay returns_owning (sig_ : func_sig) insts =
   let defs = Hashtbl.create 64 in
   List.iter
     (fun inst ->
@@ -2543,6 +2543,16 @@ let owning_regs_of lay returns_owning (sig_ : func_sig) insts =
     if not !added then continue := false
   done;
   owning
+
+(* unit 96a: owning analysis total time / call count *)
+let owning_regs_of lay returns_owning sig_ insts =
+  if profile_on then begin
+    profile_cnt.(4) <- profile_cnt.(4) + 1;
+    let t0 = Sys.time () in
+    let r = owning_regs_of_raw lay returns_owning sig_ insts in
+    profile_acc.(18) <- profile_acc.(18) +. (Sys.time () -. t0);
+    r
+  end else owning_regs_of_raw lay returns_owning sig_ insts
 
 let escaped_regs_of insts =
   let escaped = Hashtbl.create 16 in
@@ -5094,7 +5104,9 @@ let emit_function m lay type_index_of returns_owning alloc_helper
       let scratch = Buffer.create 1024 in
       emit_range ctx scratch uses segments targets 0 n_segments;
       Some scratch
-    with Region_fail -> None
+    with Region_fail ->
+      if profile_on then profile_cnt.(5) <- profile_cnt.(5) + 1;
+      None
   in
   profile_since 5 prof_t0;
   let prof_t0 = Sys.time () in
@@ -5294,6 +5306,11 @@ let emit_wasm (m : module_) : string =
       (fun (na, nr, nf) s ->
          if not (Hashtbl.mem reachable s.fname) then (na, nr, nf)
          else begin
+           if profile_on then begin
+             profile_cnt.(6) <- profile_cnt.(6) + 1;
+             if na < 2 || nr < 2 || nf < 1 then
+               profile_cnt.(7) <- profile_cnt.(7) + 1
+           end;
            let (start, stop) = func_range m s in
            let insts = List.init (stop - start) (fun i -> m.insts.(start + i)) in
            let na =
@@ -5661,7 +5678,10 @@ let emit_wasm (m : module_) : string =
       (profile_acc.(16) *. 1000.0) (profile_acc.(17) *. 1000.0);
     Printf.eprintf
       "PROFILE counts rewrite_passes=%d peephole_bodies=%d \
-       peephole_bytes=%d peephole_once=%d\n%!"
+       peephole_bytes=%d peephole_once=%d owning_calls=%d \
+       owning_ms=%.1f whole_fail=%d site_fns=%d site_needed=%d\n%!"
       profile_cnt.(0) profile_cnt.(1) profile_cnt.(2) profile_cnt.(3)
+      profile_cnt.(4) (profile_acc.(18) *. 1000.0) profile_cnt.(5)
+      profile_cnt.(6) profile_cnt.(7)
   end;
   Buffer.contents out
