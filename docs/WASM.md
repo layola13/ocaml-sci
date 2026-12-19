@@ -2279,3 +2279,22 @@ kind 分发免 fw_eq 长链；emit_segment
 705,535B 哈希不变。普查 1942/1942，
 test_wasm 76/76，缺口 0。契约项仍
 等裁决。详见 RESULT-WASM-UNIT131.md。
+
+## unit132 自选热点
+
+定价：si classify body 17.1
+（assign_call 7.7、direct 7.0）、
+963 collect_macros 8.0/read_split
+7.1。落地：classify_assignment/
+direct 每行闭包消除（fw_eq/
+fw_starts 改顶层 span helper，
+first_word 缓存/rest_of/one_dst
+内联）。A/B si_check 新快
+1.0-4.0% 两序方向一致（噪声
+披露）。collect_macros 列表形与
+site_count 数组计数试形平坦
+撤回。探针 42 例逐字同。
+examples186 705,535B 哈希不变。
+普查 1942/1942，test_wasm
+76/76，缺口 0。契约项仍等
+裁决。详见 RESULT-WASM-UNIT132.md。
