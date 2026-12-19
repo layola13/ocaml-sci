@@ -101517,6 +101517,91 @@ L_N:
     call @sa_print_bytes(&ERR_MSG, 4)
     return 1
 |}) 0 "el init=0 null=1 e=2 s=Permission denied\nok\n";
+  run_case "sweep_combo_resweep38" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@extern sa_modstate_get(key: u64) -> u64
+@extern sa_modstate_set(key: u64, value: u64) -> i32
+@extern sa_modstate_get_u64(key: u64) -> u64
+@extern sa_thr_tls_get() -> u64
+@extern sa_thr_tls_set(v: u64) -> i32
+@extern sa_fd_write(fd: i32, &buf: ptr, len: i64) -> i64
+@extern sa_last_errno() -> i64
+@extern sa_signal_pending() -> i64
+@extern printf(&fmt: ptr, ...) -> i32
+@const BIG = repeat:335544320 of 'e'
+@const S21 = repeat:21 of 'Z'
+@const U = utf8:"h"
+@const MSG = utf8:"fdw"
+@const FMT = utf8:"ms a=%d b=%d t=%d fw=%d bad=%d e=%d sig=%d\n"
+@main() -> i32:
+L_E:
+    bp = &BIG
+    b0 = load bp+0 as u8
+    bm = load bp+167772160 as u8
+    bl = load bp+335544319 as u8
+    bn = load bp+335544320 as u8
+    sp0 = &S21
+    sb = load sp0+20 as u8
+    up = &U
+    ub = load up+0 as u8
+    k1 = eq b0, 101
+    k2 = eq bm, 101
+    k3 = eq bl, 101
+    k4 = eq bn, 0
+    k5 = eq sb, 90
+    k6 = eq ub, 104
+    s1 = add k1, k2
+    s2 = add s1, k3
+    s3 = add s2, k4
+    s4 = add s3, k5
+    s = add s4, k6
+    ok = eq s, 6
+    !b0
+    !bm
+    !bl
+    !bn
+    !sb
+    !ub
+    !k1
+    !k2
+    !k3
+    !k4
+    !k5
+    !k6
+    !s1
+    !s2
+    !s3
+    !s4
+    !s
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    r = call @sa_modstate_set(7, 42)
+    a = call @sa_modstate_get_u64(7)
+    b = call @sa_modstate_get(999)
+    ts = call @sa_thr_tls_set(777)
+    t = call @sa_thr_tls_get()
+    fw = call @sa_fd_write(1, &MSG, 3)
+    bad = call @sa_fd_write(9999, &MSG, 3)
+    e = call @sa_last_errno()
+    sig = call @sa_signal_pending()
+    q = call @printf(&FMT, a, b, t, fw, bad, e, sig)
+    !q
+    !sig
+    !e
+    !bad
+    !fw
+    !t
+    !ts
+    !b
+    !a
+    !r
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "fdwms a=42 b=0 t=777 fw=3 bad=-1 e=9 sig=0\nok\n";
   (* printf subset (printf-eval option A): interpreter printf/
      fflush/putchar/puts mirror libc; %n and unknown conversions
      fail loudly.  Expectations differential-checked vs glibc. *)
