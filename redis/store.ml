@@ -1133,6 +1133,8 @@ let exec_main args = (match args with _::k::_ -> ignore (expired k); purge_hexpi
  | "CLIENT"::"PAUSE"::_, _:: _::rest -> client_pause None rest
  | "CLIENT"::"UNPAUSE"::_, _:: _::rest -> client_unpause rest
  | "CLIENT"::"TRACKING"::_, _::_::mode::_ -> if List.mem (String.uppercase_ascii mode) ["ON";"OFF"] then Resp.Simple "OK" else Resp.Error "ERR syntax error"
+ | "CLIENT"::"NO-EVICT"::_, _::_::mode::_ -> if List.mem (String.uppercase_ascii mode) ["ON";"OFF"] then Resp.Simple "OK" else Resp.Error "ERR syntax error"
+ | "CLIENT"::"NO-TOUCH"::_, _::_::mode::_ -> if List.mem (String.uppercase_ascii mode) ["ON";"OFF"] then Resp.Simple "OK" else Resp.Error "ERR syntax error"
  | "CLIENT"::_, _ -> Resp.Simple "OK"
  | "HSCAN"::_, _::k::_ -> Resp.Array (Some [Resp.Bulk (Some "0"); Resp.Array (Some (match Hashtbl.find_opt hashes k with Some h->Hashtbl.fold (fun f v a->Resp.Bulk (Some v)::Resp.Bulk (Some f)::a) h []|None->[]))])
  | "SSCAN"::_, _::k::_ -> Resp.Array (Some [Resp.Bulk (Some "0"); Resp.Array (Some (match Hashtbl.find_opt sets k with Some h->Hashtbl.fold (fun v _ a->Resp.Bulk (Some v)::a) h []|None->[]))])
