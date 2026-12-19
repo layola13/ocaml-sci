@@ -2234,3 +2234,115 @@ examples186 705,535B 哈希不变。普查
 1942/1942，test_wasm 76/76，缺口 0。
 契约项仍等裁决。详见
 RESULT-WASM-UNIT128.md。
+
+## unit129 自选热点
+
+定价：si classify 25.9（assign_call 9.9、
+direct 4.2）、963 collect_macros 9.2/
+read_split 7.4/forbidden 6.3。落地：
+classify_direct 首词改 span 分发免每
+direct 行拷贝（128c 的 direct 侧），A/B
+噪声披露；主 ctx 表预尺寸到 sa_std
+规模（macros 8192/defs 2048/sig 2048，
+旧 1024/64/64 反复 rehash），963_check
+累计 A/B -3.2%。探针逐字同。
+examples186 705,535B 哈希不变。普查
+1942/1942，test_wasm 76/76，缺口 0。
+契约项仍等裁决。详见
+RESULT-WASM-UNIT129.md。
+
+## unit130 自选热点
+
+定价：si assign_call 12.8、963
+collect_macros 7.7/read_split 7.1/
+forbidden 6.2/import_scan 3.3。落地：
+call 实参改 span 构建免 ca_part 拷贝 +
+&/^/* 二次 trim 拷贝；collect import/
+macros 首字符门免逐行函数调用。A/B
+收益在噪声内披露（拷贝/调用消除为
+结构性收益）。探针逐字同。
+examples186 705,535B 哈希不变。普查
+1942/1942，test_wasm 76/76，缺口 0。
+契约项仍等裁决。详见
+RESULT-WASM-UNIT130.md。
+
+## unit131 自选热点
+
+定价：si classify direct 6.8、code
+whole 13.7（emit 本体）。落地：
+classify_direct 首词 (长度,首字符)
+kind 分发免 fw_eq 长链；emit_segment
+每指令 dst/use count 单算免重复
+字符串哈希。A/B 收益在噪声内披露
+（调用/哈希消除为结构性收益）。
+探针 23 例逐字同。examples186
+705,535B 哈希不变。普查 1942/1942，
+test_wasm 76/76，缺口 0。契约项仍
+等裁决。详见 RESULT-WASM-UNIT131.md。
+
+## unit132 自选热点
+
+定价：si classify body 17.1
+（assign_call 7.7、direct 7.0）、
+963 collect_macros 8.0/read_split
+7.1。落地：classify_assignment/
+direct 每行闭包消除（fw_eq/
+fw_starts 改顶层 span helper，
+first_word 缓存/rest_of/one_dst
+内联）。A/B si_check 新快
+1.0-4.0% 两序方向一致（噪声
+披露）。collect_macros 列表形与
+site_count 数组计数试形平坦
+撤回。探针 42 例逐字同。
+examples186 705,535B 哈希不变。
+普查 1942/1942，test_wasm
+76/76，缺口 0。契约项仍等
+裁决。详见 RESULT-WASM-UNIT132.md。
+
+## unit133 自选热点
+
+定价：si assign_call 12.4、963
+collect_macros 7.9/read_split 6.4/
+forbidden 6.3。落地：parse_call_rhs
+括号匹配跟踪 nested，args 解析免
+present('(') 重扫；collect_macros
+首 opener 只定位一次免前缀重查
+（无 opener 仍 identity）。A/B
+963_check 累计 -1.5%/反序 +0.1%
+（噪声披露）。探针 30 例逐字同。
+examples186 705,535B 哈希不变。
+普查 1942/1942，test_wasm
+76/76，缺口 0。契约项仍等
+裁决。详见 RESULT-WASM-UNIT133.md。
+
+## unit134 自选热点
+
+定价：si classify 25.9（assign_call
+9.8、direct 4.6）、963 collect_macros
+8.1/read_split 6.5/forbidden 6.3。
+落地：starts_word 去 ref + emit_lines
+[REP/[IF/EXPAND 首字符门；
+check_forbidden 状态改共享可复用
+记录（原每行 ~12 ref + bad 闭包）。
+累计 A/B 963_check -0.9%、si_check
+-2.7%（噪声披露）。探针 33 例逐字
+同。examples186 705,535B 哈希不变。
+普查 1942/1942，test_wasm 76/76，
+缺口 0。契约项仍等裁决。详见
+RESULT-WASM-UNIT134.md。
+
+## unit135 自选热点
+
+定价：si classify 28.1（assign_call
+10.9、find_assign 6.3）、963
+collect_macros 8.0/read_split 6.6/
+forbidden 6.1。落地：check_forbidden
+去每行三闭包 + ident run j/k ref
+（顶层 fb_is_ws/fb_ident_end + 类表）；
+parse_call_args_span 闭包提升顶层
+ca_build_one_span 等。A/B 漂移噪声
+披露（si_build -1.6%）。探针 42 例
+逐字同。examples186 705,535B 哈希
+不变。普查 1942/1942，test_wasm
+76/76，缺口 0。契约项仍等裁决。
+详见 RESULT-WASM-UNIT135.md。
