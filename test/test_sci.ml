@@ -97,6 +97,27 @@ let expect_run name src expected_code expected_out =
   | Interp.Panic_exn (c, m) ->
       report name false (Printf.sprintf "panic %d %s" c m)
 
+(* expect_run with fd 0 redirected to a temp file holding [input]
+   (scanf/getchar stdin probes); fd 0 restored afterwards. *)
+let expect_run_stdin name src input expected_code expected_out =
+  let path = Filename.temp_file "ocaml_sci_stdin" ".txt" in
+  let oc = open_out_bin path in
+  output_string oc input;
+  close_out oc;
+  let saved = Unix.dup Unix.stdin in
+  let fd = Unix.openfile path [ Unix.O_RDONLY ] 0 in
+  Unix.dup2 fd Unix.stdin;
+  Unix.close fd;
+  (try expect_run name src expected_code expected_out
+   with e ->
+     Unix.dup2 saved Unix.stdin;
+     Unix.close saved;
+     Sys.remove path;
+     raise e);
+  Unix.dup2 saved Unix.stdin;
+  Unix.close saved;
+  Sys.remove path
+
 let prelude =
   "@extern sa_print_bytes(&msg: ptr, len: u64) -> void\n\
    @const OK_MSG = utf8:\"ok\\n\"\n\
@@ -425352,8 +425373,8 @@ let test_emit_c () =
   let dir = Filename.temp_file "ocaml_sci_c_" "" in
   Sys.remove dir;
   Unix.mkdir dir 0o755;
-  let run_case ?rt ?(wrap = false) ?(ccflags = "-std=c99 -O1") name src
-      want_code want_out =
+  let run_case ?rt ?(wrap = false) ?(ccflags = "-std=c99 -O1") ?stdin
+      name src want_code want_out =
     (try
        let m = Compile.load_source ~filename:"<c-test>" src in
        ignore (Compile.verify m);
@@ -425383,7 +425404,18 @@ let test_emit_c () =
        if build <> 0 then
          report ("emit_c " ^ name) false "cc failed (see .c.err)"
        else begin
-         let ic = Unix.open_process_in (Filename.quote bpath ^ " 2>/dev/null") in
+         let cmd =
+           match stdin with
+           | None -> Filename.quote bpath ^ " 2>/dev/null"
+           | Some input ->
+               let ipath = Filename.concat dir (name ^ ".stdin") in
+               let oc = open_out_bin ipath in
+               output_string oc input;
+               close_out oc;
+               Filename.quote bpath ^ " < " ^ Filename.quote ipath
+               ^ " 2>/dev/null"
+         in
+         let ic = Unix.open_process_in cmd in
          let buf = Buffer.create 64 in
          (try
             while true do
@@ -504349,6 +504381,169 @@ L_E:
            @main() -> i32:\nL_E:\n    buf = alloc 16\n\
            \    r = call @scanf(0, buf)\n\
            \    !r\n    !buf\n    return 0\n");
+  (* scanf-pushback A (scanf-pushback-eval option A): generated
+     C stdin is unbuffered when scanf/getchar is declared, so
+     mixing scanf/getchar with raw sa_io_read loses only the
+     pushback byte on both ends (the interpreter shape), not a
+     whole libc buffer window.  Same-source differential,
+     stdin fed on both ends. *)
+  let scanf_mix_src =
+    {|@extern scanf(&fmt: ptr, ...) -> i32
+@extern printf(&fmt: ptr, ...) -> i32
+@extern sa_io_read(h: u64, buf: ptr, cap: u64, out_len: ptr) -> i32
+@const F1 = utf8:"%d"
+@const FO = utf8:"a=%d n=%d s=[%s]\n"
+@main() -> i32:
+L_E:
+    buf = alloc 128
+    p64 = ptr_add buf, 64
+    r = call @scanf(&F1, buf)
+    a = load buf+0 as i32
+    slot = alloc 8
+    rc = call @sa_io_read(1, p64, 32, slot)
+    n = load slot+0 as i64
+    q = call @printf(&FO, a, n, p64)
+    !q
+    !rc
+    !n
+    !a
+    !r
+    !p64
+    !slot
+    !buf
+    return 0
+|}
+  in
+  let getchar_mix_src =
+    {|@extern getchar() -> i32
+@extern printf(&fmt: ptr, ...) -> i32
+@extern sa_io_read(h: u64, buf: ptr, cap: u64, out_len: ptr) -> i32
+@const FO = utf8:"g=%c n=%d s=[%s]\n"
+@main() -> i32:
+L_E:
+    buf = alloc 128
+    slot = alloc 8
+    g = call @getchar()
+    rc = call @sa_io_read(1, buf, 32, slot)
+    n = load slot+0 as i64
+    q = call @printf(&FO, g, n, buf)
+    !q
+    !rc
+    !n
+    !g
+    !slot
+    !buf
+    return 0
+|}
+  in
+  run_case ~stdin:"42 hello\n" "scanf_pushback_a"
+    (prelude ^ scanf_mix_src) 0 "a=42 n=6 s=[hello\n]\n";
+  expect_run_stdin "interp scanf pushback a" scanf_mix_src
+    "42 hello\n" 0 "a=42 n=6 s=[hello\n]\n";
+  run_case ~stdin:"Xhello\n" "getchar_pushback_a"
+    (prelude ^ getchar_mix_src) 0 "g=X n=6 s=[hello\n]\n";
+  expect_run_stdin "interp getchar pushback a" getchar_mix_src
+    "Xhello\n" 0 "g=X n=6 s=[hello\n]\n";
+  check "emit_c stdin ionbf gating"
+    (contains (emit_src (prelude ^ scanf_mix_src))
+       "setvbuf(stdin, NULL, _IONBF, 0)"
+     && contains (emit_src (prelude ^ getchar_mix_src))
+          "setvbuf(stdin, NULL, _IONBF, 0)"
+     && not
+          (contains
+             (emit_src
+                (prelude
+                 ^ "@main() -> i32:\nL_E:\n    return 0\n"))
+             "setvbuf(stdin"));
+  (* modstate plain-name collision (ococ hello blocker): plain
+     sa_modstate_get/set must not collide with the emit_c
+     internal helper; they mirror as core aliases of the _u64
+     pair sharing one table on both ends. *)
+  let modstate_plain_src =
+    {|@extern sa_modstate_get(key: u64) -> u64
+@extern sa_modstate_set(key: u64, value: u64) -> i32
+@extern sa_modstate_get_u64(key: u64) -> u64
+@extern sa_modstate_set_u64(key: u64, value: u64) -> i32
+@extern printf(&fmt: ptr, ...) -> i32
+@const FO = utf8:"a=%d b=%d c=%d\n"
+@main() -> i32:
+L_E:
+    r = call @sa_modstate_set(7, 42)
+    a = call @sa_modstate_get_u64(7)
+    r2 = call @sa_modstate_set_u64(7, 9)
+    b = call @sa_modstate_get(7)
+    c = call @sa_modstate_get(999)
+    q = call @printf(&FO, a, b, c)
+    !q
+    !c
+    !b
+    !r2
+    !a
+    !r
+    return 0
+|}
+  in
+  run_case "modstate_plain_a" (prelude ^ modstate_plain_src) 0
+    "a=42 b=9 c=0\n";
+  expect_run "interp modstate plain a" modstate_plain_src 0
+    "a=42 b=9 c=0\n";
+  (* thr family + fd/errno/signal gaps (ococ hello blocker,
+     komodo 67800 signatures): TLS cell, futex-shaped
+     mutex/cond on zeroed 32-byte slots, cond_wait timeout
+     0 answers ETIMEDOUT 110 with the mutex re-held,
+     sa_fd_write writes raw and reports -1/EBADF through
+     sa_last_errno, sa_signal_pending drains an empty
+     mask to 0. *)
+  let thr_gaps_src =
+    {|@extern sa_thr_tls_get() -> u64
+@extern sa_thr_tls_set(v: u64) -> i32
+@extern sa_thr_mutex_lock(&m: ptr) -> i32
+@extern sa_thr_mutex_unlock(&m: ptr) -> i32
+@extern sa_thr_cond_wait(&c: ptr, &m: ptr, timeout_ms: i64) -> i32
+@extern sa_thr_cond_broadcast(&c: ptr) -> i32
+@extern sa_fd_write(fd: i32, &buf: ptr, len: i64) -> i64
+@extern sa_last_errno() -> i64
+@extern sa_signal_pending() -> i64
+@extern printf(&fmt: ptr, ...) -> i32
+@const MSG = utf8:"fdw"
+@const FO = utf8:"t0=%d ts=%d t1=%d l=%d w=%d b=%d u=%d fw=%d bad=%d e=%d sig=%d\n"
+@main() -> i32:
+L_E:
+    m = stack_alloc 32
+    c = stack_alloc 32
+    t0 = call @sa_thr_tls_get()
+    ts = call @sa_thr_tls_set(12345)
+    t1 = call @sa_thr_tls_get()
+    l = call @sa_thr_mutex_lock(&m)
+    w = call @sa_thr_cond_wait(&c, &m, 0)
+    b = call @sa_thr_cond_broadcast(&c)
+    u = call @sa_thr_mutex_unlock(&m)
+    fw = call @sa_fd_write(1, &MSG, 3)
+    bad = call @sa_fd_write(9999, &MSG, 3)
+    e = call @sa_last_errno()
+    sig = call @sa_signal_pending()
+    q = call @printf(&FO, t0, ts, t1, l, w, b, u, fw, bad, e, sig)
+    !q
+    !sig
+    !e
+    !bad
+    !fw
+    !u
+    !b
+    !w
+    !l
+    !t1
+    !ts
+    !t0
+    !c
+    !m
+    return 0
+|}
+  in
+  run_case "thr_gaps_a" (prelude ^ thr_gaps_src) 0
+    "fdwt0=0 ts=0 t1=12345 l=0 w=110 b=0 u=0 fw=3 bad=-1 e=9 sig=0\n";
+  expect_run "interp thr gaps a" thr_gaps_src 0
+    "fdwt0=0 ts=0 t1=12345 l=0 w=110 b=0 u=0 fw=3 bad=-1 e=9 sig=0\n";
   (* fileno family (fileno-eval option A): fileno returns the
      stream fd, fdopen wraps an fd (bad fd and mode/access
      mismatch NULL like glibc, "w" does not truncate, "a"

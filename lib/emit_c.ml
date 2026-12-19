@@ -231,6 +231,15 @@ let intrinsic_sigs =
    signature; an unexpected arity falls back to a weak stub. *)
 let core_externs =
   [ "sa_std_println"; "sa_modstate_get_u64"; "sa_modstate_set_u64";
+    "sa_modstate_get"; "sa_modstate_set";
+    (* thr family + fd/errno/signal gaps (ococ hello
+       blocker, komodo 67800/67894): TLS slot, futex
+       mutex/cond on zeroed 32-byte slots, raw fd write,
+       errno read, signal pending mask *)
+    "sa_thr_tls_get"; "sa_thr_tls_set"; "sa_thr_mutex_lock";
+    "sa_thr_mutex_unlock"; "sa_thr_cond_wait";
+    "sa_thr_cond_broadcast"; "sa_fd_write"; "sa_last_errno";
+    "sa_signal_pending";
     "sa_fmt_i64"; "sa_fmt_u64"; "sa_fmt_f64"; "sa_fmt_f64_shortest";
     "sa_fmt_bool"; "sa_fmt_bytes"; "sa_fmt_buffer_data";
     "sa_fmt_buffer_len"; "sa_fmt_buffer_free"; "sa_fmt_i64_into";
@@ -4877,12 +4886,12 @@ static SA_UNUSED int sa_fmt_shortest(char *buf, size_t cap, double v) {
 static uint64_t *sa_mod_keys SA_UNUSED;
 static uint64_t *sa_mod_vals SA_UNUSED;
 static uint64_t sa_mod_n SA_UNUSED;
-static SA_UNUSED uint64_t sa_modstate_get(uint64_t key) {
+static SA_UNUSED uint64_t sa_cx_modstate_get(uint64_t key) {
   for (uint64_t i = 0; i < sa_mod_n; i++)
     if (sa_mod_keys[i] == key) return sa_mod_vals[i];
   return 0;
 }
-static SA_UNUSED int32_t sa_modstate_set(uint64_t key, uint64_t val) {
+static SA_UNUSED int32_t sa_cx_modstate_set(uint64_t key, uint64_t val) {
   for (uint64_t i = 0; i < sa_mod_n; i++)
     if (sa_mod_keys[i] == key) { sa_mod_vals[i] = val; return 0; }
   sa_mod_keys = realloc(sa_mod_keys, (sa_mod_n + 1) * sizeof(uint64_t));
@@ -4893,6 +4902,212 @@ static SA_UNUSED int32_t sa_modstate_set(uint64_t key, uint64_t val) {
   return 0;
 }|}
   end;
+  let thr_present =
+    List.exists
+      (fun s ->
+         List.mem s.fname
+           [ "sa_thr_tls_get"; "sa_thr_tls_set";
+             "sa_thr_mutex_lock"; "sa_thr_mutex_unlock";
+             "sa_thr_cond_wait"; "sa_thr_cond_broadcast";
+             "sa_fd_write"; "sa_last_errno";
+             "sa_signal_pending" ])
+      externs
+  in
+  if thr_present then
+    emit
+      {|/* thr family + fd/errno/signal gaps (ococ hello
+   blocker, komodo 67800 signatures, 67894 nails): one
+   _Thread_local slot, unset reads 0; mutex/cond live in
+   zeroed 32-byte slots and are NOT cast to pthread
+   objects (40/48 bytes on glibc) -- the first word is a
+   futex word (mutex 0/1/2 unlocked/locked/locked with
+   waiters, cond a sequence counter), zero -lpthread.
+   cond_wait timeout -1 waits without bound, spurious
+   wakeups are allowed and the caller rechecks; a timed
+   wait answers ETIMEDOUT 110, mutex re-held either way.
+   sa_fd_write is a raw write(2), -1 with errno set;
+   sa_last_errno reads errno; sa_signal_pending lazily
+   installs handlers for the curated async set below
+   (fatal synchronous and stop signals keep their
+   default disposition, registered) and drains the
+   pending mask with a locked exchange, bit = signo.
+   Non-linux: mutex/cond degrade to atomic spin/spurious
+   shapes (registered), windows TLS is a plain static. */
+#if !defined(_WIN32)
+#include <errno.h>
+#if defined(__has_include)
+# if __has_include(<time.h>)
+#  include <time.h>
+# endif
+#endif
+/* Strict C99 hides the POSIX prototypes used below
+   (write/syscall/signal/clock_gettime, struct timespec);
+   self-declare over ABI-identical shapes, the io_time
+   chunk precedent.  signal() replaces sigaction so no
+   struct sigaction layout is needed. */
+#if defined(CLOCK_MONOTONIC)
+#define SA_CX_THR_TS struct timespec
+#define SA_CX_THR_CLOCK_MONO CLOCK_MONOTONIC
+#elif defined(__linux__)
+#ifndef SA_CX_TIMESPEC_DEFINED
+#define SA_CX_TIMESPEC_DEFINED 1
+struct sa_cx_timespec { long tv_sec; long tv_nsec; };
+#endif
+int clock_gettime(int, struct sa_cx_timespec *);
+#define SA_CX_THR_TS struct sa_cx_timespec
+#define SA_CX_THR_CLOCK_MONO 1
+#endif
+long write(int, const void *, unsigned long);
+void (*signal(int, void (*)(int)))(int);
+#if defined(__linux__)
+long syscall(long, ...);
+#if defined(SYS_futex)
+#define SA_CX_FUTEX_NR SYS_futex
+#elif defined(__x86_64__)
+#define SA_CX_FUTEX_NR 202
+#elif defined(__aarch64__)
+#define SA_CX_FUTEX_NR 98
+#endif
+#endif
+#endif
+#if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L \
+    && !defined(_WIN32)
+static _Thread_local uint64_t sa_cx_thr_tls SA_UNUSED;
+#elif defined(__GNUC__) && !defined(_WIN32)
+static __thread uint64_t sa_cx_thr_tls SA_UNUSED;
+#else
+static uint64_t sa_cx_thr_tls SA_UNUSED;
+#endif
+static SA_UNUSED uint64_t sa_cx_thr_tls_get(void) {
+  return sa_cx_thr_tls;
+}
+static SA_UNUSED int32_t sa_cx_thr_tls_set(uint64_t v) {
+  sa_cx_thr_tls = v;
+  return 0;
+}
+static SA_UNUSED int sa_cx_futex(uint32_t *u, int op, uint32_t v,
+                                 int64_t timeout_ms) {
+#if defined(SA_CX_FUTEX_NR)
+  SA_CX_THR_TS ts;
+  SA_CX_THR_TS *tp = 0;
+  if (timeout_ms >= 0) {
+    ts.tv_sec = (time_t)(timeout_ms / 1000);
+    ts.tv_nsec = (long)(timeout_ms % 1000) * 1000000L;
+    tp = &ts;
+  }
+  return (int)syscall(SA_CX_FUTEX_NR, u, op, v, tp, (void *)0, 0u);
+#else
+  (void)u; (void)op; (void)v; (void)timeout_ms;
+  return -1;
+#endif
+}
+static SA_UNUSED int32_t sa_cx_thr_mutex_lock(void *m) {
+  uint32_t *w = (uint32_t *)m;
+  uint32_t exp = 0;
+  if (__atomic_compare_exchange_n(w, &exp, 1u, 0,
+                                  __ATOMIC_ACQUIRE,
+                                  __ATOMIC_RELAXED))
+    return 0;
+  for (;;) {
+    if (__atomic_exchange_n(w, 2u, __ATOMIC_ACQUIRE) == 0)
+      return 0;
+    sa_cx_futex(w, 0, 2u, -1);
+  }
+}
+static SA_UNUSED int32_t sa_cx_thr_mutex_unlock(void *m) {
+  uint32_t *w = (uint32_t *)m;
+  if (__atomic_exchange_n(w, 0u, __ATOMIC_RELEASE) == 2u)
+    sa_cx_futex(w, 1, 1u, -1);
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_thr_cond_wait(void *c, void *m,
+                                             int64_t timeout_ms) {
+  uint32_t *seq = (uint32_t *)c;
+  uint32_t s0 = __atomic_load_n(seq, __ATOMIC_RELAXED);
+  int32_t rc = 0;
+  sa_cx_thr_mutex_unlock(m);
+  if (timeout_ms < 0) {
+    while (__atomic_load_n(seq, __ATOMIC_RELAXED) == s0)
+      sa_cx_futex(seq, 0, s0, -1);
+  } else {
+#if defined(__linux__) && !defined(_WIN32)
+    SA_CX_THR_TS dl;
+    clock_gettime(SA_CX_THR_CLOCK_MONO, &dl);
+    dl.tv_sec += (time_t)(timeout_ms / 1000);
+    dl.tv_nsec += (long)(timeout_ms % 1000) * 1000000L;
+    if (dl.tv_nsec >= 1000000000L) {
+      dl.tv_sec++;
+      dl.tv_nsec -= 1000000000L;
+    }
+    for (;;) {
+      SA_CX_THR_TS now;
+      int64_t remain;
+      if (__atomic_load_n(seq, __ATOMIC_RELAXED) != s0) break;
+      clock_gettime(SA_CX_THR_CLOCK_MONO, &now);
+      remain = (int64_t)(dl.tv_sec - now.tv_sec) * 1000
+             + (dl.tv_nsec - now.tv_nsec) / 1000000;
+      if (remain <= 0) { rc = 110; break; }
+      sa_cx_futex(seq, 0, s0, remain);
+    }
+#else
+    rc = 110;
+#endif
+  }
+  sa_cx_thr_mutex_lock(m);
+  return rc;
+}
+static SA_UNUSED int32_t sa_cx_thr_cond_broadcast(void *c) {
+  uint32_t *seq = (uint32_t *)c;
+  __atomic_add_fetch(seq, 1u, __ATOMIC_RELEASE);
+  sa_cx_futex(seq, 1, 0x7fffffffu, -1);
+  return 0;
+}
+static SA_UNUSED int64_t sa_cx_fd_write(int64_t fd, void *buf,
+                                        int64_t len) {
+#if defined(_WIN32)
+  (void)fd; (void)buf; (void)len;
+  return -1;
+#else
+  long r;
+  if (len < 0) { errno = EINVAL; return -1; }
+  r = write((int)fd, buf, (size_t)len);
+  return (int64_t)r;
+#endif
+}
+static SA_UNUSED int64_t sa_cx_last_errno(void) {
+#if defined(_WIN32)
+  return 0;
+#else
+  return (int64_t)errno;
+#endif
+}
+static uint64_t sa_cx_sig_mask SA_UNUSED;
+static int sa_cx_sig_installed SA_UNUSED;
+#if !defined(_WIN32)
+static SA_UNUSED void sa_cx_sig_handler(int sig) {
+  if (sig >= 0 && sig < 64)
+    __atomic_fetch_or(&sa_cx_sig_mask, (uint64_t)1 << sig,
+                      __ATOMIC_SEQ_CST);
+}
+#endif
+static SA_UNUSED int64_t sa_cx_signal_pending(void) {
+#if defined(_WIN32)
+  return 0;
+#else
+  if (!sa_cx_sig_installed) {
+    static const int sigs[] = { 1, 2, 3, 10, 12, 13, 14, 15,
+                                16, 17, 23, 26, 27, 28, 29,
+                                30, 31 };
+    size_t i;
+    sa_cx_sig_installed = 1;
+    for (i = 0; i < sizeof sigs / sizeof sigs[0]; i++)
+      signal(sigs[i], sa_cx_sig_handler);
+  }
+  return (int64_t)__atomic_exchange_n(&sa_cx_sig_mask, 0,
+                                      __ATOMIC_SEQ_CST);
+#endif
+}
+|};
   let core2_present =
     List.exists (fun s -> List.mem s.fname core2_externs) externs
   in
@@ -39339,13 +39554,38 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
                   "fwrite(%s, 1, (int64_t)%s > 0 ? (size_t)%s : 0, stdout); putchar('\\n'); fflush(stdout);"
                   (p 0) (p 1) (p 1) ],
               "0" )
-      | "sa_modstate_get_u64" when n >= 1 ->
-          Some ([], Printf.sprintf "sa_modstate_get((uint64_t)%s)" (p 0))
-      | "sa_modstate_set_u64" when n >= 2 ->
+      | ("sa_modstate_get_u64" | "sa_modstate_get") when n >= 1 ->
+          Some ([], Printf.sprintf "sa_cx_modstate_get((uint64_t)%s)" (p 0))
+      | ("sa_modstate_set_u64" | "sa_modstate_set") when n >= 2 ->
           Some
             ( [],
-              Printf.sprintf "sa_modstate_set((uint64_t)%s, (uint64_t)%s)"
+              Printf.sprintf "sa_cx_modstate_set((uint64_t)%s, (uint64_t)%s)"
                 (p 0) (p 1) )
+      | "sa_thr_tls_get" when n >= 0 ->
+          Some ([], "sa_cx_thr_tls_get()")
+      | "sa_thr_tls_set" when n >= 1 ->
+          Some
+            ([], Printf.sprintf "sa_cx_thr_tls_set((uint64_t)%s)" (p 0))
+      | "sa_thr_mutex_lock" when n >= 1 ->
+          Some ([], Printf.sprintf "sa_cx_thr_mutex_lock(%s)" (ptr_p 0))
+      | "sa_thr_mutex_unlock" when n >= 1 ->
+          Some ([], Printf.sprintf "sa_cx_thr_mutex_unlock(%s)" (ptr_p 0))
+      | "sa_thr_cond_wait" when n >= 3 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_thr_cond_wait(%s, %s, %s)" (ptr_p 0)
+                (ptr_p 1) (int_p 2) )
+      | "sa_thr_cond_broadcast" when n >= 1 ->
+          Some
+            ([], Printf.sprintf "sa_cx_thr_cond_broadcast(%s)" (ptr_p 0))
+      | "sa_fd_write" when n >= 3 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_fd_write(%s, %s, %s)" (int_p 0)
+                (ptr_p 1) (int_p 2) )
+      | "sa_last_errno" when n >= 0 -> Some ([], "sa_cx_last_errno()")
+      | "sa_signal_pending" when n >= 0 ->
+          Some ([], "sa_cx_signal_pending()")
       | "sa_fmt_f64" when n >= 1 ->
           let prec = if n >= 2 then p 1 else "6" in
           Some
@@ -45095,8 +45335,17 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
            "sa_fmt_valid"; "sa_fmt_data"; "sa_fmt_len"; "sa_fmt_free";
            "sa_fmt_into"; "sa_fmt_f64_text"; "sa_fmt_f64_handle";
            "sa_fmt_f64_into_cap"; "sa_fmt_shortest"; "sa_mod_keys";
-           "sa_mod_vals"; "sa_mod_n"; "sa_modstate_get";
-           "sa_modstate_set" ]
+           "sa_mod_vals"; "sa_mod_n"; "sa_cx_modstate_get";
+           "sa_cx_modstate_set" ]
+       else [])
+    @ (if thr_present then
+         [ "sa_cx_thr_tls"; "sa_cx_thr_tls_get";
+           "sa_cx_thr_tls_set"; "sa_cx_futex";
+           "sa_cx_thr_mutex_lock"; "sa_cx_thr_mutex_unlock";
+           "sa_cx_thr_cond_wait"; "sa_cx_thr_cond_broadcast";
+           "sa_cx_fd_write"; "sa_cx_last_errno";
+           "sa_cx_sig_mask"; "sa_cx_sig_installed";
+           "sa_cx_sig_handler"; "sa_cx_signal_pending" ]
        else [])
     @ List.filter_map
         (fun (s : func_sig) ->
@@ -46386,6 +46635,16 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
    | Some s ->
        emit "int main(int argc, char **argv) {";
        emit "  sa_argc_g = argc; sa_argv_g = argv;";
+       (* scanf-pushback A: unbuffered stdin when scanf/getchar
+          is declared, so mixing them with raw sa_io_read loses
+          only the pushback byte (the interpreter shape), not a
+          whole libc buffer window; no-main library form is not
+          covered (registered), a program setvbuf wins after *)
+       if
+         List.exists
+           (fun e -> e.fname = "scanf" || e.fname = "getchar")
+           externs
+       then emit "  setvbuf(stdin, NULL, _IONBF, 0);";
        if has_large_repeat then emit "  sa_const_fill();";
        if s.return_fallible then begin
          emit
