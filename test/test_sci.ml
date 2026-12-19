@@ -100228,6 +100228,68 @@ L_E:
     call @sa_print_bytes(&OK_MSG, 3)
     return 0
 |}) 0 "v=5050 s=hi\nok\n";
+  run_case "sweep_combo_resweep23" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@extern printf(&fmt: ptr, ...) -> i32
+@extern fflush(f: ptr) -> i32
+@const BIG = repeat:131072 of 'M'
+@const S7 = repeat:7 of 'N'
+@const U = utf8:"O"
+@const FMT = utf8:"v=%d s=%s\n"
+@const STR = utf8:"hi"
+@main() -> i32:
+L_E:
+    bp = &BIG
+    b0 = load bp+0 as u8
+    bm = load bp+65536 as u8
+    bl = load bp+131071 as u8
+    bn = load bp+131072 as u8
+    sp = &S7
+    sb = load sp+6 as u8
+    up = &U
+    ub = load up+0 as u8
+    k1 = eq b0, 77
+    k2 = eq bm, 77
+    k3 = eq bl, 77
+    k4 = eq bn, 0
+    k5 = eq sb, 78
+    k6 = eq ub, 79
+    s1 = add k1, k2
+    s2 = add s1, k3
+    s3 = add s2, k4
+    s4 = add s3, k5
+    s = add s4, k6
+    ok = eq s, 6
+    !b0
+    !bm
+    !bl
+    !bn
+    !sb
+    !ub
+    !k1
+    !k2
+    !k3
+    !k4
+    !k5
+    !k6
+    !s1
+    !s2
+    !s3
+    !s4
+    !s
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    r = call @printf(&FMT, 5050, &STR)
+    !r
+    r = call @fflush(0)
+    !r
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "v=5050 s=hi\nok\n";
   (* printf subset (printf-eval option A): interpreter printf/
      fflush/putchar/puts mirror libc; %n and unknown conversions
      fail loudly.  Expectations differential-checked vs glibc. *)
