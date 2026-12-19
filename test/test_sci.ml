@@ -100211,6 +100211,23 @@ L_N:
     call @sa_print_bytes(&ERR_MSG, 4)
     return 1
 |}) 0 "v=5050 s=hi\nok\n";
+  (* fflush shape (resweep22): fflush takes a FILE*; the probe
+     must pass NULL (flush all streams), not a fake pointer --
+     the interpreter ignores the argument but glibc fflush on a
+     non-FILE* is UB and segfaults in the C build. *)
+  run_case "printf_fflush_null" (prelude ^ {|@extern printf(&fmt: ptr, ...) -> i32
+@extern fflush(&f: ptr) -> i32
+@const FMT = utf8:"v=%d s=%s\n"
+@const STR = utf8:"hi"
+@main() -> i32:
+L_E:
+    r = call @printf(&FMT, 5050, &STR)
+    !r
+    r = call @fflush(&STR)
+    !r
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+|}) 0 "v=5050 s=hi\nok\n";
   (* printf subset (printf-eval option A): interpreter printf/
      fflush/putchar/puts mirror libc; %n and unknown conversions
      fail loudly.  Expectations differential-checked vs glibc. *)
