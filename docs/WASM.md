@@ -2070,3 +2070,24 @@ peep_decode 类别表+状态传递 decode
 哈希不变。普查 1942/1942，test_wasm
 76/76，缺口 0。契约项仍等裁决。详见
 RESULT-WASM-UNIT118.md。
+
+## unit119 自选热点
+
+定价（绝对值仍约 1.85 倍，占比为准）：
+si_build code 84.0、classify 49.0、verify
+28.7、returns_owning 11.5。口径更正：
+fn_phases expand = expand_inline +
+rewrite_copies 双计，真 expand_inline
+1.5ms、rewrite_copies 10.4ms，expand
+站点 si/963 均为 0（counts 新增
+expand_fns/sites/callee_insts）。落地：
+无站点恒等快路跳 concat_map；released
+并入 use_counts 一遍 + 未变跳 rev +
+候选 id 算一次；returns_owning callee
+表懒建（si -0.5%/963 -2.0% A/B，噪声
+披露）。试形撤回：Array.sub+to_list
+替 List.init +1.6%；insts lay 共享缓存
++1.4%/+2.4%。examples186 705,535B
+哈希不变，探针逐字同。普查 1942/1942，
+test_wasm 76/76，缺口 0。契约项仍等
+裁决。详见 RESULT-WASM-UNIT119.md。
