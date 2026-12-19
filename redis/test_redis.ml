@@ -1894,4 +1894,28 @@ check "acl-cat-strong" (
       | Resp.Error _ -> true | _ -> false)
   && (match Store.exec ["ACL"] with Resp.Error _ -> true | _ -> false)
   && (match Store.exec ["ACL"; "BOGUS"] with Resp.Error _ -> true | _ -> false));
-check "acl-whoami-real" (Store.exec ["ACL";"WHOAMI"]=Resp.Bulk (Some "default"));check "acl-list-real" (match Store.exec ["ACL";"LIST"] with Resp.Array (Some [Resp.Bulk (Some s)])->String.length s>10|_->false);print_endline "redis tests OK"
+check "acl-whoami-real" (Store.exec ["ACL";"WHOAMI"]=Resp.Bulk (Some "default"));check "acl-list-real" (
+  (* exact Redis rule syntax for the registered default user *)
+  Store.exec ["ACL"; "LIST"]
+    = Resp.Array (Some [Resp.Bulk (Some "user default on nopass ~* &* +@all")])
+  && Store.exec ["acl"; "list"] = Store.exec ["ACL"; "LIST"]
+  && Store.exec ["Acl"; "List"] = Store.exec ["ACL"; "LIST"]
+  (* extra argument / unknown subcommand are syntax errors *)
+  && (match Store.exec ["ACL"; "LIST"; "extra"] with Resp.Error _ -> true | _ -> false)
+  (* AUTH does not create a user: LIST still shows only default *)
+  && Store.exec ["AUTH"; "alice"; "secret"] = Resp.Simple "OK"
+  && Store.exec ["ACL"; "WHOAMI"] = Resp.Bulk (Some "alice")
+  && Store.exec ["ACL"; "LIST"]
+       = Resp.Array (Some [Resp.Bulk (Some "user default on nopass ~* &* +@all")])
+  && Store.exec ["AUTH"; "secret"] = Resp.Simple "OK"
+  && Store.exec ["ACL"; "WHOAMI"] = Resp.Bulk (Some "default")
+  (* acl|list is in @admin/@slow/@dangerous, acl|whoami in @fast *)
+  && (let members cat = match Store.exec ["ACL"; "CAT"; cat] with
+        | Resp.Array (Some xs) ->
+          List.map (function Resp.Bulk (Some x) -> x | _ -> "?") xs
+        | _ -> [] in
+      List.mem "acl|list" (members "admin")
+      && List.mem "acl|list" (members "slow")
+      && List.mem "acl|list" (members "dangerous")
+      && List.mem "acl|whoami" (members "fast")));
+print_endline "redis tests OK"

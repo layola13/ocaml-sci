@@ -1045,20 +1045,20 @@ let acl_categories : (string * string list) list =
       "pubsub|numpat"; "pubsub|numsub"; "punsubscribe"; "subscribe";
       "unsubscribe"]);
     ("admin",
-     ["acl|cat"; "bgsave"; "client|kill"; "client|list"; "client|pause";
+     ["acl|cat"; "acl|list"; "bgsave"; "client|kill"; "client|list"; "client|pause";
       "client|unblock"; "client|unpause"; "command"; "config|get";
       "config|help"; "config|set"; "dbsize"; "info"; "lastsave";
       "memory|doctor"; "memory|help"; "memory|malloc-stats";
       "memory|purge"; "memory|stats"; "slowlog|get"; "slowlog|help";
       "slowlog|len"; "slowlog|reset"; "time"]);
     ("fast",
-     ["auth"; "client|getname"; "client|id"; "client|setname"; "echo";
+     ["acl|whoami"; "auth"; "client|getname"; "client|id"; "client|setname"; "echo";
       "exists"; "get"; "getbit"; "hello"; "hexists"; "hget"; "hlen";
       "incr"; "incrby"; "llen"; "ping"; "pttl"; "quit"; "reset";
       "scard"; "select"; "setbit"; "sismember"; "strlen"; "ttl";
       "type"; "zcard"; "zscore"]);
     ("slow",
-     ["acl|cat"; "bgsave"; "bitcount"; "bitop"; "client|kill";
+     ["acl|cat"; "acl|list"; "bgsave"; "bitcount"; "bitop"; "client|kill";
       "client|list"; "command"; "config|get"; "config|set"; "flushall";
       "flushdb"; "geosearch"; "hgetall"; "hkeys"; "hscan"; "hvals";
       "info"; "keys"; "lrange"; "memory|doctor"; "memory|malloc-stats";
@@ -1068,7 +1068,7 @@ let acl_categories : (string * string list) list =
       "zrange"; "zscan"; "zunion"]);
     ("blocking", ["brpoplpush"; "xread"; "xreadgroup"]);
     ("dangerous",
-     ["acl|cat"; "bgsave"; "client|kill"; "config|get"; "config|set";
+     ["acl|cat"; "acl|list"; "bgsave"; "client|kill"; "config|get"; "config|set";
       "flushall"; "flushdb"; "keys"; "slowlog|reset"; "sort"]);
     ("connection",
      ["auth"; "client|getname"; "client|help"; "client|id";
@@ -1091,6 +1091,52 @@ let acl_cat args =
          "ERR Unknown category '%s'. Try ACL CAT without arguments to list all the available categories"
          cat))
   | _ -> Resp.Error "ERR syntax error"
+(* ACL user registry.  ACL LIST renders each registered user from
+   these fields in Redis rule syntax, e.g.
+   "user default on nopass ~* &* +@all".  Passwords are stored as
+   SHA-256 hex hashes (rendered "#<hash>"); an empty password list
+   renders "nopass".  Key patterns render "~<pat>", channel patterns
+   "&<pat>", command rules verbatim ("+@all", "-@all", "+get", ...),
+   and selectors verbatim after the root rules.  AUTH does not create
+   users (as in Redis), so only registered users appear.  The default
+   user is the only one until ACL SETUSER lands, which will mutate
+   this same registry. *)
+type acl_user = {
+  au_name : string;
+  mutable au_enabled : bool;
+  mutable au_password_hashes : string list;
+  mutable au_key_patterns : string list;
+  mutable au_channel_patterns : string list;
+  mutable au_command_rules : string list;
+  mutable au_selectors : string list;
+}
+let acl_users : (string, acl_user) Hashtbl.t = Hashtbl.create 8
+let () =
+  Hashtbl.replace acl_users "default"
+    { au_name = "default"; au_enabled = true; au_password_hashes = [];
+      au_key_patterns = ["*"]; au_channel_patterns = ["*"];
+      au_command_rules = ["+@all"]; au_selectors = [] }
+let acl_user_rule u =
+  let parts =
+    [ "user"; u.au_name; (if u.au_enabled then "on" else "off") ]
+    @ (match u.au_password_hashes with
+       | [] -> ["nopass"]
+       | hs -> List.map (fun h -> "#" ^ h) hs)
+    @ List.map (fun pat -> "~" ^ pat) u.au_key_patterns
+    @ List.map (fun pat -> "&" ^ pat) u.au_channel_patterns
+    @ u.au_command_rules
+    @ u.au_selectors in
+  String.concat " " parts
+let acl_list () =
+  (* default first (as in Redis), remaining users sorted by name *)
+  let users = Hashtbl.fold (fun _ u acc -> u :: acc) acl_users [] in
+  let users =
+    List.sort (fun a b ->
+      match a.au_name = "default", b.au_name = "default" with
+      | true, false -> -1
+      | false, true -> 1
+      | _ -> String.compare a.au_name b.au_name) users in
+  Resp.Array (Some (List.map (fun u -> Resp.Bulk (Some (acl_user_rule u))) users))
 let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k::_ -> ignore (expired k); purge_hexpiry k | _ -> ()); match List.map String.uppercase_ascii args, args with
  | "PING"::_, [_] -> Resp.Simple "PONG"
  | "PING"::_, [_; v] -> Resp.Bulk (Some v)
@@ -1727,7 +1773,7 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
  | "MEMORY"::_, _ -> Resp.Error "ERR syntax error"
  | "ACL"::"CAT"::_, _::_::rest -> acl_cat rest
  | "ACL"::"WHOAMI"::_, [_;_] -> Resp.Bulk (Some !global_user)
- | "ACL"::"LIST"::_, [_;_] -> Resp.Array (Some [Resp.Bulk (Some "user default on nopass ~* &* +@all")])
+ | "ACL"::"LIST"::_, [_;_] -> acl_list ()
  | "ACL"::_, _ -> Resp.Error "ERR syntax error"
  | "SLOWLOG"::_, _ -> Resp.Array (Some [])
  | "CONFIG"::"GET"::_, _::_::pat::[] ->
