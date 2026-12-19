@@ -365,8 +365,16 @@ let is_import_line ln =
   done;
   if !i >= n || text.[!i] <> '@' then false
   else
-    let t = trimmed_text ln in
-    Util.starts_with t "@import"
+    (* unit 127: span check for "@import" -- trimmed_text
+       materialized every '@' line (@const/@extern/@export);
+       first non-ws char is '@', so trimmed starts_with
+       "@import" iff the next 6 span chars are "import"
+       (a comment cut inside the word breaks the match in
+       both shapes) *)
+    !i + 7 <= n
+    && text.[!i + 1] = 'i' && text.[!i + 2] = 'm'
+    && text.[!i + 3] = 'p' && text.[!i + 4] = 'o'
+    && text.[!i + 5] = 'r' && text.[!i + 6] = 't'
 
 let parse_import_path text ~file ~lineno =
   let t = Util.trim (Util.strip_comment text) in
@@ -2060,7 +2068,8 @@ let classify_assignment ctx ln lhs rhs =
   let rhs = Util.trim rhs in
   let first_word = Util.first_word rhs in
   let rest_of kw =
-    Util.trim (String.sub rhs (String.length kw) (String.length rhs - String.length kw))
+    (* unit 127: trim_span_sub single copy (was sub+trim) *)
+    trim_span_sub rhs (String.length kw) (String.length rhs)
   in
   let one_dst () =
     match lhs_single with
@@ -2227,27 +2236,27 @@ let classify_assignment ctx ln lhs rhs =
     append_inst ctx ln (Ptr_add { dst; base; off })
   end
   else if Util.starts_with rhs "&mut" && (String.length rhs = 4 || rhs.[4] = ' ' || rhs.[4] = '\t') then begin
-    let src = Util.trim (String.sub rhs 4 (String.length rhs - 4)) in
+    let src = trim_span_sub rhs 4 (String.length rhs) in
     if not (Util.is_ident src) && not (Hashtbl.mem ctx.consts src) then
       trap_at Trap.Forbidden_syntax ~file ~lineno ~msg:"borrow source must be a register or @const" ();
     append_inst ctx ln (Borrow { dst; src; mut = true })
   end
   else if Util.starts_with rhs "&" && not (Util.starts_with rhs "&@") then begin
-    let src = Util.trim (String.sub rhs 1 (String.length rhs - 1)) in
+    let src = trim_span_sub rhs 1 (String.length rhs) in
     if not (Util.is_ident src) then
       trap_at Trap.Forbidden_syntax ~file ~lineno ~msg:"borrow source must be a register" ();
     append_inst ctx ln (Borrow { dst; src; mut = false })
   end
-  else if Util.starts_with rhs "*" && Util.is_ident (Util.trim (String.sub rhs 1 (String.length rhs - 1))) then begin
-    let src = Util.trim (String.sub rhs 1 (String.length rhs - 1)) in
+  else if Util.starts_with rhs "*" && Util.is_ident (trim_span_sub rhs 1 (String.length rhs)) then begin
+    let src = trim_span_sub rhs 1 (String.length rhs) in
     append_inst ctx ln (Raw_cast { dst; src })
   end
   else if Util.starts_with rhs "^" then begin
-    let srcv = value_of_text ctx (Util.trim (String.sub rhs 1 (String.length rhs - 1))) ~file ~lineno in
+    let srcv = value_of_text ctx (trim_span_sub rhs 1 (String.length rhs)) ~file ~lineno in
     append_inst ctx ln (Assign { dst; src = srcv })
   end
   else if Util.starts_with rhs "?" then begin
-    let src = Util.trim (String.sub rhs 1 (String.length rhs - 1)) in
+    let src = trim_span_sub rhs 1 (String.length rhs) in
     if not (Util.is_ident src) then
       trap_at Trap.Forbidden_syntax ~file ~lineno ~msg:"? source must be a register" ();
     append_inst ctx ln (Try_op { dst; src })
@@ -2376,16 +2385,16 @@ let classify_direct ctx ln t =
   let file = ln.file and lineno = ln.lineno in
   let first_word = Util.first_word t in
   let rest_of kw =
-    Util.trim (String.sub t (String.length kw) (String.length t - String.length kw))
+    trim_span_sub t (String.length kw) (String.length t)
   in
   if Util.starts_with t "!" then begin
-    let reg = Util.trim (String.sub t 1 (String.length t - 1)) in
+    let reg = trim_span_sub t 1 (String.length t) in
     if not (Util.is_ident reg) then
       trap_at Trap.Forbidden_syntax ~file ~lineno ~msg:"release requires a register: !reg" ();
     append_inst ctx ln (Release reg)
   end
   else if Util.starts_with t "^" then begin
-    let reg = Util.trim (String.sub t 1 (String.length t - 1)) in
+    let reg = trim_span_sub t 1 (String.length t) in
     if not (Util.is_ident reg) then
       trap_at Trap.Forbidden_syntax ~file ~lineno ~msg:"move requires a register: ^reg" ();
     append_inst ctx ln (Move_inst reg)
@@ -2469,7 +2478,7 @@ let classify_direct ctx ln t =
            (Call_indirect { dst = None; fn = other; args; carried_sig = carried }))
   end
   else if Util.starts_with t "?" then begin
-    let src = Util.trim (String.sub t 1 (String.length t - 1)) in
+    let src = trim_span_sub t 1 (String.length t) in
     if not (Util.is_ident src) then
       trap_at Trap.Forbidden_syntax ~file ~lineno ~msg:"bare ? requires a register" ();
     append_inst ctx ln (Try_bare src)
