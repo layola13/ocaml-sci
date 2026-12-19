@@ -152,6 +152,9 @@ def read_response(s, timeout=100, slow=False, head_only=False):
             for mb in (1, 5, 10, 20, 30, 40):
                 if mb not in marks and len(buf) >= mb * 1024 * 1024:
                     marks[mb] = round(now, 2)
+            if len(buf) > 50 * 1024 * 1024:
+                end = "cap"
+                break
             if slow:
                 time.sleep(0.05)
     except (socket.timeout, TimeoutError):
@@ -191,15 +194,13 @@ def req(port, path, method="GET", timeout=100, slow=False, head_only=False, clos
 
 def run_arm(port):
     out = {}
-    out["cl40"] = req(port, "/cl40")
-    out["chunked40"] = req(port, "/chunked40")
-    out["drip40"] = req(port, "/drip40")
-    out["reset20"] = req(port, "/reset20")
-    out["premeof"] = req(port, "/premeof")
-    out["chunkext"] = req(port, "/chunkext")
-    out["headbig"] = req(port, "/headbig", method="HEAD", head_only=True)
-    out["interim"] = req(port, "/interim")
-    out["slowclient"] = req(port, "/slow5", slow=True)
+    for name, kw in [("cl40", {}), ("chunked40", {}), ("drip40", {}), ("reset20", {}),
+                     ("premeof", {}), ("chunkext", {}),
+                     ("headbig", {"method": "HEAD", "head_only": True}),
+                     ("interim", {}), ("slowclient", {"slow": True})]:
+        path = "/slow5" if name == "slowclient" else "/" + name
+        print("case", port, name, flush=True)
+        out[name] = req(port, path, **kw)
     # keep-alive: two requests on one connection, CL/chunked bounded reads
     def read_bounded(s):
         s.settimeout(10)

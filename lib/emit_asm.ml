@@ -36539,14 +36539,23 @@ e ".Lws2c_utf8_valid:";
       e "    call .Lh_append_blob";
       (* segment AA: declared-length streams flush raw
          past 64KB buffered (append_blob realloc growth is
-         quadratic against the bump arena otherwise) *)
+         quadratic against the bump arena otherwise).
+         Segment AI: chunked streams flush framed chunks
+         at the same threshold; without it the blob grows
+         to the arena limit and truncates (~581KB). The
+         buffered-length mode (+48 clear, no declared
+         length) still waits for end, which frames by
+         the final buffered total. *)
       e "    mov rdx, [rsp]";
       e "    mov rcx, r12";
       e "    dec rcx";
       e "    and ecx, 63";
       e "    lea rax, [rip + sa_hs_resp_declen]";
       e "    cmp qword ptr [rax+rcx*8], 0";
+      e "    jne .Lh_sw_flushchk";
+      e "    cmp qword ptr [rdx+48], 0";
       e "    je .Lh_sw_done";
+      e ".Lh_sw_flushchk:";
       e "    cmp qword ptr [rdx+32], 65536";
       e "    jb .Lh_sw_done";
       e "    mov rdi, r12";
