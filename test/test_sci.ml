@@ -102197,6 +102197,58 @@ L_E:
     return 0
 |}) 0
     "t1=49 t2=49049 ms=49049 mu=49049 hlen=8 tb=122 pos=1 sig=0\nok\n";
+  run_case "sweep_combo_resweep50" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@extern sa_thr_tls_get() -> u64
+@extern sa_thr_tls_set(v: u64) -> i32
+@extern sa_modstate_set(key: u64, value: u64) -> i32
+@extern sa_modstate_get(key: u64) -> u64
+@extern sa_modstate_get_u64(key: u64) -> u64
+@extern sa_env_set_var(k: ptr, klen: u64, v: ptr, vlen: u64) -> i32
+@extern sa_env_get(k: ptr, klen: u64) -> ptr
+@extern sa_time_cpu_ns() -> i64
+@extern sa_signal_pending() -> i64
+@extern printf(&fmt: ptr, ...) -> i32
+@const KEY = utf8:"SA_SWEEP50_HIT"
+@const VAL = utf8:"sweep50z"
+@const FO = utf8:"t1=%d t2=%d ms=%d mu=%d hlen=%d tb=%d pos=%d sig=%d\n"
+@main() -> i32:
+L_E:
+    ts1 = call @sa_thr_tls_set(50)
+    t1 = call @sa_thr_tls_get()
+    ts2 = call @sa_thr_tls_set(50050)
+    t2 = call @sa_thr_tls_get()
+    r1 = call @sa_modstate_set(50, 50)
+    r2 = call @sa_modstate_set(50, 50050)
+    ms = call @sa_modstate_get(50)
+    mu = call @sa_modstate_get_u64(50)
+    r3 = call @sa_env_set_var(&KEY, 14, &VAL, 8)
+    h = call @sa_env_get(&KEY, 14)
+    hlen = load h+0 as i64
+    tb = load h+23 as u8
+    cpu = call @sa_time_cpu_ns()
+    pos = slt 0, cpu
+    sig = call @sa_signal_pending()
+    q = call @printf(&FO, t1, t2, ms, mu, hlen, tb, pos, sig)
+    !q
+    !sig
+    !pos
+    !cpu
+    !tb
+    !hlen
+    !h
+    !r3
+    !mu
+    !ms
+    !r2
+    !r1
+    !t2
+    !ts2
+    !t1
+    !ts1
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+|}) 0
+    "t1=50 t2=50050 ms=50050 mu=50050 hlen=8 tb=122 pos=1 sig=0\nok\n";
   (* printf subset (printf-eval option A): interpreter printf/
      fflush/putchar/puts mirror libc; %n and unknown conversions
      fail loudly.  Expectations differential-checked vs glibc. *)
