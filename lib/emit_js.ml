@@ -1257,24 +1257,55 @@ let js_string s =
   Buffer.contents b
 
 let runtime = {js|
-const __mem = new Uint8Array(16 * 1024 * 1024);
-const __dv = new DataView(__mem.buffer);
+/* Sparse/reserve linear memory: a resizable ArrayBuffer reserves
+   up to 16 GiB of virtual address space up front and commits only
+   the pages __alloc grows into (initial commit 16 MiB, the old
+   fixed size).  Generated programs that mmap a multi-GiB PROT_NONE
+   reserve before main (ocaml-sa GC heap cap 2 GiB + shadow/marker/
+   ephemeron stacks) therefore bump-allocate through the reserve
+   without materializing it; load/store/extern helpers keep using
+   plain offsets into __mem/__dv, which are length-tracking views.
+   Engines without resizable ArrayBuffers fall back to the fixed
+   16 MiB arena and the old out-of-memory failure. */
+const __mem_buf = (() => {
+  for (const max of [16, 4]) {
+    try {
+      return new ArrayBuffer(16 * 1024 * 1024,
+        { maxByteLength: max * 1024 * 1024 * 1024 });
+    } catch (e) { /* try a smaller reservation */ }
+  }
+  return new ArrayBuffer(16 * 1024 * 1024);
+})();
+const __mem = new Uint8Array(__mem_buf);
+const __dv = new DataView(__mem_buf);
 let __heap = 1024;
 function __num(v) { return typeof v === "bigint" ? Number(v) : v; }
 function __truncn(v) { return Math.trunc(__num(v)); }
 function __bigret(v) {
   return typeof v === "number" ? BigInt(__truncn(v)) : v;
 }
+function __mem_reserve(end) {
+  if (end <= __mem.length) return;
+  if (!__mem_buf.resizable || end > __mem_buf.maxByteLength)
+    throw new Error("sa-js: out of memory");
+  __mem_buf.resize(end);
+}
 let __alloc = function (n) {
-  n = Math.max(8, (__truncn(__num(n)) + 7) & ~7);
+  /* Alignment via division, not & ~7: bitwise ops are 32-bit and
+     a 2 GiB reserve length would wrap negative. */
+  n = Math.max(8, Math.ceil(__truncn(__num(n)) / 8) * 8);
   const p = __heap;
   __heap += n;
-  if (__heap > __mem.length) throw new Error("sa-js: out of memory");
+  __mem_reserve(__heap);
   return p;
 };
 function __intern(bytes) {
-  const p = __alloc(Math.max(1, bytes.length));
+  /* One trailing zero byte: interned buffers double as C strings
+     (sys_argv consumers scan for the NUL), and at the exact heap
+     top the byte past the string is outside the DataView. */
+  const p = __alloc(bytes.length + 1);
   __mem.set(bytes, p);
+  __mem[p + bytes.length] = 0;
   return p;
 }
 const __decoder = new TextDecoder();
@@ -1431,6 +1462,46 @@ function __mmap(fd, len) {
   if (len < 0) return 0;
   return __alloc(Math.max(1, len));
 }
+/* sa_thr_* (ocaml-sa generated runtime): JS execution is
+   single-threaded, so the TLS slot is one cell, mutex lock/unlock
+   and cond broadcast are no-ops returning 0 (the caller blocks
+   stay zero-initialized, as the ASM futex words would be when
+   uncontended), and cond_wait can only time out -- an infinite
+   wait has no second thread to broadcast, so it fails loudly
+   instead of spinning.  sa_signal_pending is 0 (no signal
+   delivery into the JS event loop is modeled). */
+let __thr_tls = 0;
+function __thr_tls_get() { return __thr_tls; }
+function __thr_tls_set(v) { __thr_tls = v; return 0; }
+function __thr_cond_wait(timeoutMs) {
+  timeoutMs = __truncn(__num(timeoutMs));
+  if (timeoutMs < 0)
+    throw new Error("sa-js: sa_thr_cond_wait infinite wait in single-threaded JS");
+  if (timeoutMs > 0)
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, timeoutMs);
+  return 0;
+}
+let __last_errno = 0;
+function __fd_write(fd, buf, len) {
+  fd = __truncn(__num(fd)); buf = __truncn(__num(buf));
+  len = __truncn(__num(len));
+  if (len < 0) { __last_errno = 22; return -1; }
+  const fs = __node_fs();
+  if (!fs) { __last_errno = 38; return -1; }
+  try {
+    return fs.writeSync(fd, Buffer.from(__mem.subarray(buf, buf + len)));
+  } catch (e) {
+    __last_errno = (e && e.errno) ? Math.abs(e.errno) : 5;
+    return -1;
+  }
+}
+function __cpu_ns() {
+  if (typeof process !== "undefined" && process.cpuUsage) {
+    const u = process.cpuUsage();
+    return BigInt(u.user + u.system) * 1000n;
+  }
+  return __monotonic_ns();
+}
 function __sys_write_file(pathPtr, pathLen, dataPtr, dataLen) {
   const fs = __node_fs();
   if (!fs) return -1;
@@ -1494,7 +1565,7 @@ function __store(ptr, ty, v) {
 }
 const __alloc_sizes = new Map();
 const __alloc0 = __alloc;
-__alloc = function (n) { const p = __alloc0(n); __alloc_sizes.set(p, Math.max(8, (__truncn(__num(n)) + 7) & ~7)); return p; };
+__alloc = function (n) { const p = __alloc0(n); __alloc_sizes.set(p, Math.max(8, Math.ceil(__truncn(__num(n)) / 8) * 8)); return p; };
 function __malloc(n) {
   n = __truncn(__num(n));
   if (n < 0) __panic(107, "malloc size negative");
@@ -2348,11 +2419,31 @@ function __env_str(ptr, len) {
 function __env_key_ok(k) {
   return k !== "" && !k.includes("\0") && !k.includes("=");
 }
+/* Descriptor layout for the sa_env_* getters (sa_env_get,
+   current_exe/dir, temp/home/xdg dirs, args/vars/split/join
+   JSON), confirmed by bear DM 67819: the ASM side returns a real
+   pointer with [ret+0]=len, [ret+8]=0 (cap slot unwritten, do
+   not depend on it), bytes at ret+16; missing/illegal key is 0,
+   an empty value is a non-null len=0 descriptor.  The pointer
+   is ALSO registered as a fmt buffer handle, so the existing
+   sa_env_buffer_len/data/free surface keeps working on the same
+   value. */
+function __desc_text(s) {
+  const bytes = __encoder.encode(s);
+  const p = __alloc(16 + bytes.length + 1);
+  __store(p, "i64", bytes.length);
+  __store(p + 8, "i64", 0);
+  __mem.set(bytes, p + 16);
+  __mem[p + 16 + bytes.length] = 0;
+  __fmt_buffers.set(p, bytes);
+  __fmt_ptrs.set(p, p + 16);
+  return p;
+}
 function __env_get(ptr, len) {
   const k = __env_str(ptr, len);
   if (!__env_key_ok(k)) return 0;
   const v = __env_lookup(k);
-  return v === null ? 0 : __fmt_text(v);
+  return v === null ? 0 : __desc_text(v);
 }
 function __env_has(ptr, len) {
   const k = __env_str(ptr, len);
@@ -2374,7 +2465,7 @@ function __env_remove_var(ptr, len) {
 function __env_current_dir() {
   let d = "";
   try { d = process.cwd(); } catch (e) { d = ""; }
-  return __fmt_text(d);
+  return __desc_text(d);
 }
 function __env_set_current_dir(ptr, len) {
   try { process.chdir(__env_str(ptr, len)); return 0; }
@@ -2383,18 +2474,18 @@ function __env_set_current_dir(ptr, len) {
 function __env_temp_dir() {
   for (const k of ["TMPDIR", "TMP", "TEMP"]) {
     const v = __env_lookup(k);
-    if (v !== null && v !== "") return __fmt_text(v);
+    if (v !== null && v !== "") return __desc_text(v);
   }
-  return __fmt_text("/tmp");
+  return __desc_text("/tmp");
 }
 function __env_current_exe() {
   const x = (typeof process !== "undefined" && process.execPath)
     ? process.execPath : "";
-  return __fmt_text(x);
+  return __desc_text(x);
 }
 function __env_home_dir() {
   const v = __env_lookup("HOME");
-  return v === null ? 0 : __fmt_text(v);
+  return v === null ? 0 : __desc_text(v);
 }
 function __json_escape(s) {
   let out = "\"";
@@ -2418,7 +2509,7 @@ function __env_args() {
   return (typeof process !== "undefined" && process.argv)
     ? process.argv.slice() : [];
 }
-function __env_args_json() { return __fmt_text(__json_str_array(__env_args())); }
+function __env_args_json() { return __desc_text(__json_str_array(__env_args())); }
 function __env_argc() { return __env_args().length; }
 function __env_vars_json() {
   const base = [];
@@ -2437,10 +2528,10 @@ function __env_vars_json() {
   const body = base.map(([k, v]) =>
     "{\"key\":" + __json_escape(k) + ",\"value\":" + __json_escape(v) + "}"
   ).join(",");
-  return __fmt_text("[" + body + "]");
+  return __desc_text("[" + body + "]");
 }
 function __env_split_paths(ptr, len) {
-  return __fmt_text(__json_str_array(__env_str(ptr, len).split(":")));
+  return __desc_text(__json_str_array(__env_str(ptr, len).split(":")));
 }
 function __parse_json_str_array(s) {
   const n = s.length;
@@ -2510,19 +2601,19 @@ function __env_join_paths(ptr, len) {
   const parts = __parse_json_str_array(__env_str(ptr, len));
   if (parts === null) return 0;
   if (parts.some(x => x.includes("\0"))) return 0;
-  return __fmt_text(parts.join(":"));
+  return __desc_text(parts.join(":"));
 }
 function __env_xdg_home(key, subdir) {
   const v = __env_lookup(key);
-  if (v !== null && v !== "") return __fmt_text(v);
+  if (v !== null && v !== "") return __desc_text(v);
   const home = __env_lookup("HOME");
   if (home === null) return 0;
   const h = home === "" ? "/" : home;
-  return __fmt_text(h.endsWith("/") ? h + subdir : h + "/" + subdir);
+  return __desc_text(h.endsWith("/") ? h + subdir : h + "/" + subdir);
 }
 function __env_xdg_dirs(key, dflt) {
   const v = __env_lookup(key);
-  return __fmt_text(v !== null && v !== "" ? v : dflt);
+  return __desc_text(v !== null && v !== "" ? v : dflt);
 }
 function __env_buffer_free(h) {
   __fmt_buffers.delete(__truncn(h));
@@ -29269,6 +29360,20 @@ let call_js ctx dst func args =
            assign
              (Printf.sprintf "__io_write(%s, %s, %s, -1, true)" (arg 0)
                 (arg 1) (arg 2))
+       | "sa_thr_tls_get" -> assign "__thr_tls_get()"
+       | "sa_thr_tls_set" ->
+           assign (Printf.sprintf "__thr_tls_set(%s)" (arg 0))
+       | "sa_thr_mutex_lock" | "sa_thr_mutex_unlock"
+       | "sa_thr_cond_broadcast" -> assign "0"
+       | "sa_thr_cond_wait" ->
+           assign (Printf.sprintf "__thr_cond_wait(%s)" (arg 2))
+       | "sa_signal_pending" -> assign "0"
+       | "sa_fd_write" ->
+           assign
+             (Printf.sprintf "__fd_write(%s, %s, %s)" (arg 0) (arg 1)
+                (arg 2))
+       | "sa_last_errno" -> assign "__last_errno"
+       | "sa_time_cpu_ns" -> assign "__cpu_ns()"
        | "sa_io_read" ->
            let out = if List.length argv > 3 then arg 3 else "-1" in
            assign
