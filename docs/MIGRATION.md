@@ -1945,6 +1945,73 @@ plain/c84/c85 apply、UPDATE、DELETE 各成功点
 逐行求值入缓存区，stmt 槽扩至 32768（返回行
 缓存于 +4096，step 逐行从缓存出、交错语句互不
 干扰），scratch 扩至 6324224，既有符号偏移不动，
+sqlite DEFAULT 列默认值（单元 87，interp 与 ASM
+同语义，丑小鸭自定方向）：CREATE TABLE 列约束
+DEFAULT 字面量（带符号数值/字符串/NULL/TRUE/
+FALSE，沿既有字面量界：整数幅值至多 int64 上限、
+负整数许 -9223372036854775808、实数 digits.digits
+且小数位至多 15、text 至多 31B）或 DEFAULT
+(expr) 括号表达式（复用单元 75–79 机制：算术/
+一元/括号/标量与字符串函数/CASE/拼接/CAST，
+至多 32 节点、深度 16、外层括号计一层）。表达式
+须恒定：列引用（含限定与未知列名）、?、标量子
+查询/EXISTS/IN 子查询、聚合与未知函数名一律
+解析期报错 1（SQLite 非恒定在 CREATE 报错同向，
+但未知函数延迟到 INSERT、IF NOT EXISTS 已存在
+表跳过语义校验，本引擎解析期即报且不豁免，明记
+偏离）；函数集确定性，CREATE 时求值一次存格，
+与 SQLite 逐行求值对确定性表达式等价（random
+等非确定函数不在集内报错）；无列亲和转换
+（SQLite 按列类型转换默认值，明记偏离，沿既有
+无亲和口径）。重复 DEFAULT 报错 1（SQLite 后者
+胜，明记偏离）；CURRENT_TIME/DATE/TIMESTAMP、
+blob 字面量、指数/.5/5. 字面量、-'5'/-(expr)
+等界外报错 1（明记）。填值：INSERT 省列、
+INSERT..SELECT 未列列取默认值（无声明为 NULL），
+VALUES 中 DEFAULT 关键字取该列默认值、
+UPDATE/UPSERT DO UPDATE 的 SET col=DEFAULT 写
+默认值（无声明为 NULL；此二形 SQLite 语法错，
+为本引擎扩展、明记，只许整个 RHS/值位为
+DEFAULT，DEFAULT+1/(DEFAULT) 报错），INSERT
+[OR IGNORE/REPLACE/ABORT] INTO t DEFAULT VALUES
+与 REPLACE 动词整行默认值（同 SQLite；不许列
+清单、不许 ON CONFLICT，RETURNING 许；INTO 可
+省沿既有）；显式 NULL/绑定 NULL 不触发默认值。
+交互：默认值先填候选行再走既有逐行序（rowid
+赋值/校验、NOT NULL、唯一性/冲突形/UPSERT
+目标、32 行 FULL），DEFAULT NULL 加 NOT NULL
+省列插入报错、OR IGNORE 跳过、OR REPLACE 报错，
+UNIQUE/PK 默认值重复冲突同普通冲突形，UPSERT
+候选行缺省列为默认值（excluded.col 见之、候选
+NOT NULL 以默认值判定），RETURNING 返回填值后
+实际行。rowid 别名：INSERT 省列/VALUES
+DEFAULT/DEFAULT VALUES/显式 NULL 均自动赋值、
+忽略声明默认值（同 SQLite），SET rowidcol=
+DEFAULT 写存储默认值再走 rowid 域校验（NULL/
+text/非整数 real 报错 1、整数值 real 转整数、
+未命中行不校验）。事务快照含默认值登记（回滚
+DROP/CREATE 恢复旧默认值、COMMIT 生效），DROP
+TABLE 连带清除、同名重建为新定义。路径面沿
+既有（query_json 无 RETURNING 报错清零不生效、
+带 RETURNING 执行、prepare 只校验形与引用且
+DEFAULT 坏形解析期即报、step/reset/clear 按
+当时状态重执行、DEFAULT 不占 ? 绑定位）。坏形
+报错 1 且 out 槽清零、不改表：DEFAULT 后非法
+形、表级 DEFAULT、列名 default、DEFAULT 后
+类型词、重复 DEFAULT、非恒定/未知名表达式、
+超节点/深度/31B/幅值/小数位界、SELECT/WHERE/
+INSERT..SELECT 中 DEFAULT。旧语料把 DEFAULT 当
+坏形的四处（单元 74）改为非恒定形（default (a)/
+default ?）。ASM 默认登记在表槽尾 +14176
+（mask、cells[8] 于 +14184，create/drop 清零
+区扩至覆盖之、事务快照整槽拷贝自动覆盖），
+staging 与 VALUES/SET DEFAULT 掩码、DEFAULT
+VALUES 标志、in-default-expr 标志存
+scratch+1610400 区（init_state 清理），候选行
+组装（VALUES/INSERT..SELECT 快照）先填默认值
+再逐列覆盖，表达式解析以 in-default 标志拒
+列/?/子查询（CASE 谓词内 ? 以参数计数不变
+校验），既有符号偏移不动，
 sys 文件内在函数与 sa_std_read.
 sa_std 声明 extern 已全覆盖；剩余工作为语料回归、边界加固与性能。
 

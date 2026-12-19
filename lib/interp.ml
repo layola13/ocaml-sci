@@ -654,6 +654,41 @@ type my_result = {
    after DDL, a second RETURNING, a bare alias,
    t.* and *, item are SQLITE_ERROR (SQLite allows
    *, item and bare aliases; documented bound).
+   Unit 87 adds column DEFAULT: CREATE TABLE column
+   constraint DEFAULT literal (signed numeric / 'text'
+   <= 31 bytes / NULL / TRUE / FALSE, the existing
+   literal bounds) or DEFAULT (expr), a constant
+   unit-75..79 expression (no column, ? parameter or
+   subquery; unknown functions error at parse, where
+   SQLite defers to INSERT -- documented bound;
+   CURRENT_TIME/DATE/TIMESTAMP, blob literals and
+   exponent/.5/5. literals are outside the slice),
+   evaluated once at CREATE and stored as a cell (the
+   function set is deterministic, so per-row
+   evaluation in SQLite agrees; no column affinity
+   conversion, as everywhere in this engine).
+   Duplicate DEFAULT and a table-level DEFAULT error
+   (SQLite takes the last duplicate; documented
+   bound), as do a type word after DEFAULT and a
+   column named default.  Omitted INSERT columns,
+   INSERT..SELECT unlisted columns and the DEFAULT
+   keyword in VALUES take the default (NULL when
+   none is declared); INSERT DEFAULT VALUES inserts
+   one all-default row (no column list, no ON
+   CONFLICT, RETURNING allowed, as SQLite); UPDATE
+   and UPSERT DO UPDATE SET col=DEFAULT set the
+   default (NULL when none) -- VALUES DEFAULT and
+   SET col=DEFAULT are syntax errors in SQLite and
+   are a documented extension here.  Defaults feed
+   NOT NULL / uniqueness / conflict / UPSERT
+   candidate (excluded.col) / RETURNING exactly as
+   explicit values; a rowid-alias column ignores its
+   default on INSERT (omitted / DEFAULT / NULL all
+   auto-assign, as SQLite) while SET col=DEFAULT
+   writes the stored default under the usual rowid
+   domain check.  The default registry rides the
+   table registration (transaction snapshot, DROP
+   TABLE clears it).
    IN is three-valued as an OR of
    equalities: a hit needs an equal value; with no equal
    value, a NULL/NaN cell or list value makes IN and
@@ -913,7 +948,7 @@ type my_result = {
    execution (prepare validates shape only; step
    executes), and CREATE TABLE IF NOT EXISTS on an
    existing table skips constraint validation, as
-   SQLite.  DEFAULT, CHECK, FOREIGN KEY, REFERENCES,
+   SQLite.  CHECK, FOREIGN KEY, REFERENCES,
    COLLATE, GENERATED, CONSTRAINT names, ON CONFLICT,
    AUTOINCREMENT, a type word after a column
    constraint, PRIMARY without KEY, NOT without NULL,
@@ -1068,6 +1103,9 @@ type sqlite_table = {
   sq_notnull : bool list;
   sq_uniq : int list list;
   sq_rowid : int option;
+  (* unit 87: per-column DEFAULT cell, None = none
+     declared (omitted columns then take NULL) *)
+  sq_defaults : sqlite_cell option list;
 }
 
 (* unit 73 index registry entry: canonical table and
@@ -1087,7 +1125,10 @@ type sqlite_db = {
   mutable sq_txn : (sqlite_table list * sqlite_index list) option;
 }
 
-type sqlite_value = Sq_lit of sqlite_cell | Sq_param of int
+(* Sq_default is the VALUES DEFAULT keyword (unit 87),
+   only produced in INSERT VALUES rows *)
+type sqlite_value =
+  | Sq_lit of sqlite_cell | Sq_param of int | Sq_default
 
 type sqlite_op = Sq_eq | Sq_ne | Sq_lt | Sq_le | Sq_gt | Sq_ge
 
@@ -1235,7 +1276,8 @@ type sqlite_having =
    (None = DO NOTHING), optional WHERE (empty = none) *)
 type sqlite_upsert = {
   sq_up_target : string list option;
-  sq_up_sets : (string * sqlite_expr) list option;
+  (* unit 87: None value = SET col=DEFAULT *)
+  sq_up_sets : (string * sqlite_expr option) list option;
   sq_up_where : sqlite_where;
 }
 
@@ -1252,6 +1294,7 @@ type sqlite_parsed =
      PRIMARY KEY declaration count *)
   | Sq_create of bool * string * string list * bool list
                  * bool list * (string list * int) list * int
+                 * sqlite_expr option list
   (* unit 84: conflict mode 0 plain / OR ABORT, 1 OR
      IGNORE, 2 OR REPLACE (REPLACE verb = 2);
      unit 85: optional UPSERT clause *)
@@ -1259,6 +1302,7 @@ type sqlite_parsed =
                  * sqlite_value list list
                  * sqlite_upsert option
                  * sqlite_returning
+                 * bool (* unit 87: DEFAULT VALUES *)
   | Sq_insert_select of int * string * string list option
                         * string * sqlite_item list option
                         * sqlite_where
@@ -1277,7 +1321,7 @@ type sqlite_parsed =
      compound ORDER BY / LIMIT / OFFSET *)
   | Sq_union of bool * sqlite_parsed * sqlite_parsed
                 * sqlite_order * sqlite_limit * sqlite_limit
-  | Sq_update of string * (string * sqlite_expr) list * sqlite_where
+  | Sq_update of string * (string * sqlite_expr option) list * sqlite_where
                  * sqlite_returning
   | Sq_delete of string * sqlite_where * sqlite_returning
   | Sq_drop of bool * string
@@ -1607,13 +1651,13 @@ let sq_parse (sql : string) : sqlite_parsed =
       expr_node ();
       (match value () with
        | Sq_lit cell -> Sq_expr_lit cell
-       | Sq_param _ -> err ())
+       | Sq_param _ | Sq_default -> err ())
     end else if c >= '0' && c <= '9' then begin
       expr_number_check ();
       expr_node ();
       (match value () with
        | Sq_lit cell -> Sq_expr_lit cell
-       | Sq_param _ -> err ())
+       | Sq_param _ | Sq_default -> err ())
     end else if is_ident_start c then begin
       let w = name () in
       let uw = sq_upper w in
@@ -1870,6 +1914,127 @@ let sq_parse (sql : string) : sqlite_parsed =
     if !expr_pool - start - (!expr_excluded - excl) > 32
     then err ();
     e
+  (* Unit 87 DEFAULT value: a literal (signed numeric
+     with the expression-literal magnitude / fraction
+     bounds, -9223372036854775808 allowed as SQLite,
+     'text', NULL, TRUE, FALSE) or a parenthesised
+     constant expression.  A column reference, ?
+     parameter or subquery anywhere inside errors at
+     parse (SQLite: not-constant error at CREATE,
+     skipped under IF NOT EXISTS on an existing table;
+     the parse-time rejection is the documented
+     bound), as do CURRENT_* keywords, blob literals
+     and unknown functions (the expression parser
+     rejects the last). *)
+  and default_value () =
+    let rec const_expr = function
+      | Sq_expr_lit _ -> ()
+      | Sq_expr_param _ | Sq_expr_col _
+      | Sq_expr_scalar _ -> err ()
+      | Sq_expr_neg e -> const_expr e
+      | Sq_expr_bin (_, a, b) -> const_expr a; const_expr b
+      | Sq_expr_func (_, args) -> List.iter const_expr args
+      | Sq_expr_cast (_, e) -> const_expr e
+      | Sq_expr_case (base, whens, els) ->
+          Option.iter const_expr base;
+          List.iter
+            (fun (w, t) ->
+               (match w with
+                | Sq_when_val e -> const_expr e
+                | Sq_when_pred pr -> const_pred pr);
+               const_expr t)
+            whens;
+          Option.iter const_expr els
+    and const_pred = function
+      | Sq_pred_truthy e -> const_expr e
+      | Sq_pred_cmp (a, _, b) -> const_expr a; const_expr b
+      | Sq_pred_is (a, _, b) ->
+          const_expr a; Option.iter const_expr b
+      | Sq_pred_between (a, _, lo, hi) ->
+          const_expr a; const_expr lo; const_expr hi
+      | Sq_pred_in (a, _, vals) ->
+          const_expr a;
+          List.iter
+            (function Sq_lit _ -> () | _ -> err ()) vals
+      | Sq_pred_like (a, _, pat, _) ->
+          const_expr a;
+          (match pat with Sq_lit _ -> () | _ -> err ())
+      | Sq_pred_glob (a, _, pat) ->
+          const_expr a;
+          (match pat with Sq_lit _ -> () | _ -> err ())
+    in
+    (* numeric literal bounds at the current position
+       (optional sign already peeked): integer magnitude
+       <= int64 max (<= 2^63 when negated and integral),
+       at most 15 fraction digits; does not consume *)
+    let number_check neg =
+      let i = ref !pos in
+      if !i < n && (sql.[!i] = '+' || sql.[!i] = '-')
+      then incr i;
+      let start = !i in
+      while !i < n && sql.[!i] >= '0' && sql.[!i] <= '9'
+      do incr i done;
+      let digits = String.sub sql start (!i - start) in
+      let is_real =
+        !i + 1 < n && sql.[!i] = '.'
+        && sql.[!i + 1] >= '0' && sql.[!i + 1] <= '9'
+      in
+      let rec strip j =
+        if j < String.length digits && digits.[j] = '0'
+        then strip (j + 1) else j
+      in
+      let d =
+        String.sub digits (strip 0)
+          (String.length digits - strip 0)
+      in
+      let limit =
+        if neg && not is_real then "9223372036854775808"
+        else "9223372036854775807"
+      in
+      if String.length d > 19
+         || (String.length d = 19 && d > limit)
+      then err ();
+      if is_real then begin
+        i := !i + 2;
+        let frac = ref 1 in
+        while !i < n && sql.[!i] >= '0' && sql.[!i] <= '9'
+        do incr frac; incr i done;
+        if !frac > 15 then err ()
+      end
+    in
+    skip ();
+    if !pos >= n then err ();
+    let c = sql.[!pos] in
+    if c = '(' then begin
+      incr pos;
+      let start = !expr_pool in
+      let e = expr_add 1 in
+      expect_char ')';
+      if !expr_pool - start > 32 then err ();
+      const_expr e;
+      e
+    end else if c = '?' then err ()
+    else if c = '+' then begin
+      if !pos + 1 >= n || sql.[!pos + 1] < '0'
+         || sql.[!pos + 1] > '9' then err ();
+      number_check false;
+      incr pos;
+      (match value () with
+       | Sq_lit cell -> Sq_expr_lit cell
+       | _ -> err ())
+    end else if (c >= '0' && c <= '9')
+                || (c = '-' && !pos + 1 < n
+                    && sql.[!pos + 1] >= '0'
+                    && sql.[!pos + 1] <= '9')
+    then begin
+      number_check (c = '-');
+      (match value () with
+       | Sq_lit cell -> Sq_expr_lit cell
+       | _ -> err ())
+    end else
+      (match value () with
+       | Sq_lit cell -> Sq_expr_lit cell
+       | _ -> err ())
   (* Unit 83 scalar subquery after ( SELECT: one
      expression item, FROM one table, optional inner
      WHERE (no nested subquery: in_sub bars scalar /
@@ -2298,6 +2463,7 @@ let sq_parse (sql : string) : sqlite_parsed =
       let cols_rev = ref [] in
       let notnull_rev = ref [] in
       let inttype_rev = ref [] in
+      let defaults_rev = ref [] in
       let sets_rev = ref [] in
       let pk_count = ref 0 in
       let seen_table_constr = ref false in
@@ -2328,7 +2494,8 @@ let sq_parse (sql : string) : sqlite_parsed =
           in
           add_set (names []) kind
         end else if uw = "CHECK" || uw = "FOREIGN"
-                    || uw = "CONSTRAINT" then err ()
+                    || uw = "CONSTRAINT" || uw = "DEFAULT"
+        then err ()
         else begin
           if !seen_table_constr then err ();
           if String.length w > 15 then err ();
@@ -2339,6 +2506,7 @@ let sq_parse (sql : string) : sqlite_parsed =
           let constr_seen = ref false in
           let col_pk = ref false in
           let col_uq = ref false in
+          let col_default = ref None in
           let rec words () =
             match peek () with
             | Some (',' | ')') -> ()
@@ -2366,7 +2534,15 @@ let sq_parse (sql : string) : sqlite_parsed =
                      expect_kw "NULL";
                      constr_seen := true; notnull := true
                  | "NULL" -> constr_seen := true
-                 | "DEFAULT" | "CHECK" | "REFERENCES"
+                 | "DEFAULT" ->
+                     (* unit 87: one DEFAULT per column
+                        (duplicate errors, documented
+                        bound); the value is a literal or
+                        parenthesised constant expression *)
+                     if !col_default <> None then err ();
+                     constr_seen := true;
+                     col_default := Some (default_value ())
+                 | "CHECK" | "REFERENCES"
                  | "COLLATE" | "GENERATED" | "CONSTRAINT"
                  | "FOREIGN" | "AUTOINCREMENT" | "ON" -> err ()
                  | _ ->
@@ -2380,7 +2556,8 @@ let sq_parse (sql : string) : sqlite_parsed =
           words ();
           cols_rev := w :: !cols_rev;
           notnull_rev := !notnull :: !notnull_rev;
-          inttype_rev := !int_type :: !inttype_rev
+          inttype_rev := !int_type :: !inttype_rev;
+          defaults_rev := !col_default :: !defaults_rev
         end;
         if accept_char ',' then entry ()
         else expect_char ')'
@@ -2396,7 +2573,8 @@ let sq_parse (sql : string) : sqlite_parsed =
         cs;
       Sq_create (if_not_exists, tname, cs,
                  List.rev !notnull_rev, List.rev !inttype_rev,
-                 List.rev !sets_rev, !pk_count)
+                 List.rev !sets_rev, !pk_count,
+                 List.rev !defaults_rev)
       end
     end else if kw = "INSERT" || kw = "REPLACE" then begin
       (* unit 84: INSERT OR IGNORE / OR REPLACE / OR
@@ -2457,7 +2635,10 @@ let sq_parse (sql : string) : sqlite_parsed =
             let rec assigns acc =
               let col = name () in
               expect_char '=';
-              let v = expr () in
+              let v =
+                if accept_kw "DEFAULT" then None
+                else Some (expr ())
+              in
               let acc = (col, v) :: acc in
               if accept_char ',' then assigns acc
               else List.rev acc
@@ -2493,7 +2674,16 @@ let sq_parse (sql : string) : sqlite_parsed =
           Some cs
         end else None
       in
-      if accept_kw "SELECT" then begin
+      if accept_kw "DEFAULT" then begin
+        (* unit 87 INSERT DEFAULT VALUES: one all-default
+           row, no column list, no ON CONFLICT (SQLite),
+           RETURNING allowed *)
+        expect_kw "VALUES";
+        if cols <> None then err ();
+        let returning = opt_returning () in
+        Sq_insert (mode, tname, None, [ [] ], None,
+                   returning, true)
+      end else if accept_kw "SELECT" then begin
         let src_cols =
           if accept_char '*' then None
           else begin
@@ -2528,7 +2718,10 @@ let sq_parse (sql : string) : sqlite_parsed =
       let row () =
         expect_char '(';
         let rec vals acc =
-          let v = value () in
+          let v =
+            if accept_kw "DEFAULT" then Sq_default
+            else value ()
+          in
           let acc = v :: acc in
           if List.length acc > 8 then err ();
           if accept_char ',' then vals acc
@@ -2545,7 +2738,8 @@ let sq_parse (sql : string) : sqlite_parsed =
       let vals = rows [] in
       let upsert = opt_upsert true in
       let returning = opt_returning () in
-      Sq_insert (mode, tname, cols, vals, upsert, returning)
+      Sq_insert (mode, tname, cols, vals, upsert, returning,
+                 false)
       end
     end else if kw = "SELECT" then begin
       (* aggregate call after its function name w; '(' consumed *)
@@ -2765,7 +2959,10 @@ let sq_parse (sql : string) : sqlite_parsed =
       let rec assigns acc =
         let col = name () in
         expect_char '=';
-        let v = expr () in
+        let v =
+          if accept_kw "DEFAULT" then None
+          else Some (expr ())
+        in
         let acc = (col, v) :: acc in
         if accept_char ',' then assigns acc else List.rev acc
       in
@@ -2822,6 +3019,8 @@ let sq_col_index t col =
 
 let sq_resolve binds = function
   | Sq_lit c -> c
+  | Sq_default -> Sq_null (* unit 87: VALUES rows intercept
+                            it before resolving *)
   | Sq_param i ->
       (match Hashtbl.find_opt binds i with
        | Some c -> c
@@ -4012,7 +4211,10 @@ let sq_upsert_scalars = function
        | None -> []
        | Some sets ->
            List.concat_map
-             (fun (_, e) -> sq_expr_scalars e) sets)
+             (fun (_, e) ->
+                match e with
+                | Some e -> sq_expr_scalars e
+                | None -> []) sets)
       @ sq_where_scalars up.sq_up_where
 
 let sq_returning_scalars = function
@@ -4027,7 +4229,7 @@ let sq_returning_scalars = function
 let rec sq_parsed_scalars = function
   | Sq_create _ | Sq_drop _ | Sq_txn _
   | Sq_create_index _ | Sq_drop_index _ -> ([], [])
-  | Sq_insert (_, _, _, _, upsert, returning) ->
+  | Sq_insert (_, _, _, _, upsert, returning, _) ->
       (sq_upsert_scalars upsert
        @ sq_returning_scalars returning, [])
   | Sq_insert_select (_, _, _, _, src_cols, where, upsert,
@@ -4084,7 +4286,10 @@ let rec sq_parsed_scalars = function
       (a1 @ a2, b1 @ b2)
   | Sq_update (_, sets, where, returning) ->
       (List.concat_map
-         (fun (_, e) -> sq_expr_scalars e) sets
+         (fun (_, e) ->
+            match e with
+            | Some e -> sq_expr_scalars e
+            | None -> []) sets
        @ sq_where_scalars where
        @ sq_returning_scalars returning, [])
   | Sq_delete (_, where, returning) ->
@@ -4235,7 +4440,8 @@ let sq_upsert_materialize db binds = function
             Option.map
               (List.map
                  (fun (c, e) ->
-                    (c, sq_expr_materialize db binds e)))
+                    (c, Option.map
+                          (sq_expr_materialize db binds) e)))
               up.sq_up_sets;
           sq_up_where =
             sq_where_materialize db binds up.sq_up_where }
@@ -4247,11 +4453,12 @@ let sq_returning_materialize db binds = function
   | ret -> ret
 
 let rec sq_materialize db binds = function
-  | Sq_insert (mode, tname, cols, rows, upsert, returning) ->
+  | Sq_insert (mode, tname, cols, rows, upsert, returning,
+               dv) ->
       Sq_insert
         (mode, tname, cols, rows,
          sq_upsert_materialize db binds upsert,
-         sq_returning_materialize db binds returning)
+         sq_returning_materialize db binds returning, dv)
   | Sq_insert_select (mode, tname, cols, src, src_cols, where,
                       upsert, returning) ->
       Sq_insert_select
@@ -4288,7 +4495,8 @@ let rec sq_materialize db binds = function
         (tname,
          List.map
            (fun (c, e) ->
-              (c, sq_expr_materialize db binds e))
+              (c, Option.map
+                    (sq_expr_materialize db binds) e))
            sets,
          sq_where_materialize db binds where,
          sq_returning_materialize db binds returning)
@@ -4527,6 +4735,24 @@ let sq_rowid_update t rows =
         (fun row -> sq_row_set row i (sq_rowid_cell (List.nth row i)))
         rows
 
+(* unit 87: the declared DEFAULT cell of column index i
+   (Sq_null when none declared) and a fresh candidate
+   row pre-filled with defaults; the rowid-alias column
+   starts NULL so INSERT auto-assigns exactly as for an
+   omitted / explicit-NULL cell (SQLite ignores a
+   rowid default on INSERT) *)
+let sq_default_cell t i =
+  match List.nth t.sq_defaults i with
+  | Some c -> c
+  | None -> Sq_null
+
+let sq_default_row t =
+  List.mapi
+    (fun i d ->
+       if t.sq_rowid = Some i then Sq_null
+       else match d with Some c -> c | None -> Sq_null)
+    t.sq_defaults
+
 (* unit 84: every uniqueness set on table t as column
    indexes -- UNIQUE indexes registered on t (unit 73)
    plus PRIMARY KEY / UNIQUE constraint sets (unit 74) *)
@@ -4672,8 +4898,11 @@ let sq_validate_upsert db t = function
              (fun (c, e) ->
                 if sq_col_index t c = None then
                   raise (Sq_error 1);
-                List.iter (sq_validate_upsert_ref t)
-                  (sq_expr_cols e))
+                match e with
+                | Some e ->
+                    List.iter (sq_validate_upsert_ref t)
+                      (sq_expr_cols e)
+                | None -> ())
              sets);
       let (conds, _, _) = up.sq_up_where in
       List.iter
@@ -4762,7 +4991,12 @@ let sq_upsert_apply db binds t up new_rows =
              let vals =
                List.map
                  (fun (col, e) ->
-                    (col, sq_expr_eval binds cell_of e))
+                    (col,
+                     match e with
+                     | Some e -> sq_expr_eval binds cell_of e
+                     | None ->
+                         sq_default_cell t
+                           (Option.get (sq_col_index t col))))
                  assigns
              in
              let new_old =
@@ -4846,7 +5080,8 @@ let rec sq_validate_raw db = function
                   if sq_col_index t c = None then
                     raise (Sq_error 1))
                cols)
-  | Sq_insert (_, tname, cols, rows, upsert, returning) ->
+  | Sq_insert (_, tname, cols, rows, upsert, returning,
+               dv) ->
       (match sq_table_of db tname with
        | None -> raise (Sq_error 1)
        | Some t ->
@@ -4861,11 +5096,12 @@ let rec sq_validate_raw db = function
                    cs;
                  List.length cs
            in
-           List.iter
-             (fun vals ->
-                if List.length vals <> arity then
-                  raise (Sq_error 1))
-             rows;
+           if not dv then
+             List.iter
+               (fun vals ->
+                  if List.length vals <> arity then
+                    raise (Sq_error 1))
+               rows;
            sq_validate_upsert db t upsert;
            sq_validate_returning tname t returning)
   | Sq_insert_select (_, tname, cols, src, src_cols, where,
@@ -5089,13 +5325,16 @@ let rec sq_validate_raw db = function
            List.iter
              (fun (c, e) ->
                 if sq_col_index t c = None then raise (Sq_error 1);
-                List.iter
-                  (function
-                    | (Some _, _) -> raise (Sq_error 1)
-                    | (None, cc) ->
-                        if sq_col_index t cc = None then
-                          raise (Sq_error 1))
-                  (sq_expr_cols e))
+                match e with
+                | Some e ->
+                    List.iter
+                      (function
+                        | (Some _, _) -> raise (Sq_error 1)
+                        | (None, cc) ->
+                            if sq_col_index t cc = None then
+                              raise (Sq_error 1))
+                      (sq_expr_cols e)
+                | None -> ())
              sets;
            sq_validate_where db t where;
            sq_validate_returning tname t returning)
@@ -5191,7 +5430,7 @@ let sq_returning_result binds t returning ret_rows =
       Some (names, rows)
 
 let sq_has_returning = function
-  | Sq_insert (_, _, _, _, _, Some _)
+  | Sq_insert (_, _, _, _, _, Some _, _)
   | Sq_insert_select (_, _, _, _, _, _, _, Some _)
   | Sq_update (_, _, _, Some _)
   | Sq_delete (_, _, Some _) -> true
@@ -5202,7 +5441,7 @@ let sq_has_returning = function
    Sq_error. *)
 let sq_execute_raw db binds = function
   | Sq_create (if_not_exists, tname, cols, notnull,
-               int_type, sets, pk_count) ->
+               int_type, sets, pk_count, defaults) ->
       (match sq_table_of db tname with
        | Some _ ->
            if not if_not_exists then raise (Sq_error 1)
@@ -5243,11 +5482,22 @@ let sq_execute_raw db binds = function
              raise (Sq_error 1);
            if List.length db.sq_tables >= 4 then
              raise (Sq_error 1);
+           (* unit 87: constant DEFAULT expressions
+              evaluate once here (deterministic set) *)
+           let defaults =
+             List.map
+               (Option.map
+                  (fun e ->
+                     sq_expr_eval (Hashtbl.create 1)
+                       (fun _ -> raise (Sq_error 1)) e))
+               defaults
+           in
            db.sq_tables <-
              db.sq_tables
              @ [ { sq_name = tname; sq_cols = cols; sq_rows = [];
                    sq_notnull = notnull; sq_uniq = uniq;
-                   sq_rowid = rowid } ]);
+                   sq_rowid = rowid;
+                   sq_defaults = defaults } ]);
       None
   | Sq_drop (if_exists, tname) ->
       (match sq_table_of db tname with
@@ -5313,7 +5563,8 @@ let sq_execute_raw db binds = function
                db.sq_indexes
        | None -> if not if_exists then raise (Sq_error 1));
       None
-  | Sq_insert (mode, tname, cols, rows, upsert, returning)
+  | Sq_insert (mode, tname, cols, rows, upsert, returning,
+               dv)
     as stmt ->
       sq_validate db stmt;
       let t = Option.get (sq_table_of db tname) in
@@ -5331,14 +5582,21 @@ let sq_execute_raw db binds = function
             List.map (fun c -> Option.get (sq_col_index t c)) cs
       in
       let new_rows =
-        List.map
-          (fun vals ->
-             let row = Array.make (List.length t.sq_cols) Sq_null in
-             List.iter2
-               (fun i v -> row.(i) <- sq_resolve binds v)
-               idxs vals;
-             Array.to_list row)
-          rows
+        if dv then [ sq_default_row t ]
+        else
+          List.map
+            (fun vals ->
+               let row =
+                 Array.of_list (sq_default_row t)
+               in
+               List.iter2
+                 (fun i v ->
+                    match v with
+                    | Sq_default -> ()
+                    | _ -> row.(i) <- sq_resolve binds v)
+                 idxs vals;
+               Array.to_list row)
+            rows
       in
       (* unit 74: rowid-alias assignment/validation,
          then unit 73/74 UNIQUE + NOT NULL check over
@@ -5403,7 +5661,7 @@ let sq_execute_raw db binds = function
       let new_rows =
         List.map
           (fun vals ->
-             let row = Array.make (List.length t.sq_cols) Sq_null in
+             let row = Array.of_list (sq_default_row t) in
              List.iter2 (fun i v -> row.(i) <- v) idxs vals;
              Array.to_list row)
           copied
@@ -5447,7 +5705,15 @@ let sq_execute_raw db binds = function
              if sq_where_matches db cell_of binds where then
                let vals =
                  List.map
-                   (fun (col, e) -> (col, sq_expr_eval binds cell_of e))
+                   (fun (col, e) ->
+                      (col,
+                       match e with
+                       | Some e ->
+                           sq_expr_eval binds cell_of e
+                       | None ->
+                           sq_default_cell t
+                             (Option.get
+                                (sq_col_index t col))))
                    sets
                in
                (List.fold_left
