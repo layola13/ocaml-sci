@@ -104749,7 +104749,228 @@ L_END:
         L_B:\n    !c\n    x = load p+0 as u64\n\
         \    i = add i, 1\n    jmp L_H\n\
         L_X:\n    !c\n    w = zext x as u64\n\
-        \    !x\n    !i\n    !p\n    !w\n    return 0\n")
+        \    !x\n    !i\n    !p\n    !w\n    return 0\n");
+  (* errno A (errno-eval option A): read/write/scanf failure
+     paths set the modelled errno message like glibc --
+     fread/fgetc/fgets/getline/fscanf on a write-only stream
+     and fputs/fputc/fwrite/fprintf on a read-only stream
+     report EBADF via perror, an EOF read leaves errno
+     unchanged; stderr captured separately on both ends
+     (the usual harnesses discard it).  Expectations
+     differential-checked vs glibc. *)
+  let errno_src = prelude ^ {|@extern fopen(&path: ptr, &mode: ptr) -> ptr
+@extern fclose(stream: ptr) -> i32
+@extern fputs(&s: ptr, stream: ptr) -> i32
+@extern fputc(c: i32, stream: ptr) -> i32
+@extern fwrite(&buf: ptr, size: u64, count: u64, stream: ptr) -> u64
+@extern fprintf(stream: ptr, &fmt: ptr, ...) -> i32
+@extern fread(&buf: ptr, size: u64, count: u64, stream: ptr) -> u64
+@extern fgetc(stream: ptr) -> i32
+@extern fgets(&buf: ptr, n: i32, stream: ptr) -> ptr
+@extern getline(lineptr: ptr, n: ptr, stream: ptr) -> i64
+@extern fscanf(stream: ptr, &fmt: ptr, ...) -> i32
+@extern rewind(stream: ptr) -> void
+@extern feof(stream: ptr) -> i32
+@extern ferror(stream: ptr) -> i32
+@extern free(p: ptr) -> void
+@extern perror(&s: ptr) -> void
+@extern printf(&fmt: ptr, ...) -> i32
+@const PATH = utf8:"/tmp/ocaml_sci_errno_a_probe.txt"
+@const MISS = utf8:"/tmp/ocaml_sci_errno_a_missing_xyz.txt"
+@const MR = utf8:"r"
+@const MW = utf8:"w"
+@const MWP = utf8:"w+"
+@const HI = utf8:"hi\n"
+@const ZZ = utf8:"zz"
+@const FMTD = utf8:"%d"
+@const PINIT = utf8:"init"
+@const POPEN = utf8:"open"
+@const PEOF = utf8:"eof"
+@const PREAD = utf8:"read"
+@const PGETC = utf8:"getc"
+@const PGETS = utf8:"gets"
+@const PGL = utf8:"getline"
+@const PSCAN = utf8:"fscanf"
+@const PPUTS = utf8:"fputs"
+@const PPUTC = utf8:"fputc"
+@const PWRITE = utf8:"fwrite"
+@const PPRINTF = utf8:"fprintf"
+@const F1 = utf8:"miss null=%d\n"
+@const F2 = utf8:"eof fe=%d ferr=%d\n"
+@const F3 = utf8:"fread n=%ld ferr=%d\n"
+@const F4 = utf8:"fgetc=%d\n"
+@const F5 = utf8:"fgets null=%d\n"
+@const F6 = utf8:"getline=%ld\n"
+@const F7 = utf8:"fscanf=%d fe=%d ferr=%d\n"
+@const F8 = utf8:"fputs=%d\n"
+@const F9 = utf8:"fputc=%d\n"
+@const F10 = utf8:"fwrite=%ld\n"
+@const F11 = utf8:"fprintf=%d\n"
+@main() -> i32:
+L_E:
+    slot = alloc 16
+    p8 = ptr_add slot, 8
+    buf = alloc 64
+    store slot+0, 0 as i64
+    store slot+8, 0 as i64
+    call @perror(&PINIT)
+    m = call @fopen(&MISS, &MR)
+    isnull = eq m, 0
+    q = call @printf(&F1, isnull)
+    !q
+    !isnull
+    !m
+    call @perror(&POPEN)
+    f = call @fopen(&PATH, &MWP)
+    w = call @fputs(&HI, f)
+    !w
+    call @rewind(f)
+    jmp L_RD
+L_RD:
+    c = call @fgetc(f)
+    more = sge c, 0
+    br more -> L_RD, L_EOF
+L_EOF:
+    !more
+    !c
+    fe = call @feof(f)
+    ferr = call @ferror(f)
+    q = call @printf(&F2, fe, ferr)
+    !q
+    !fe
+    !ferr
+    call @perror(&PEOF)
+    x = call @fclose(f)
+    !x
+    !f
+    f = call @fopen(&PATH, &MW)
+    n = call @fread(&buf, 1, 4, f)
+    ferr = call @ferror(f)
+    q = call @printf(&F3, n, ferr)
+    !q
+    !n
+    !ferr
+    call @perror(&PREAD)
+    c = call @fgetc(f)
+    q = call @printf(&F4, c)
+    !q
+    !c
+    call @perror(&PGETC)
+    g = call @fgets(&buf, 16, f)
+    isnull = eq g, 0
+    q = call @printf(&F5, isnull)
+    !q
+    !isnull
+    !g
+    call @perror(&PGETS)
+    store slot+0, 0 as i64
+    store slot+8, 0 as i64
+    gl = call @getline(slot, p8, f)
+    q = call @printf(&F6, gl)
+    !q
+    !gl
+    call @perror(&PGL)
+    line = load slot+0 as ptr
+    call @free(line)
+    !line
+    store buf+0, 0 as i64
+    r = call @fscanf(f, &FMTD, &buf)
+    fe = call @feof(f)
+    ferr = call @ferror(f)
+    q = call @printf(&F7, r, fe, ferr)
+    !q
+    !r
+    !fe
+    !ferr
+    call @perror(&PSCAN)
+    x = call @fclose(f)
+    !x
+    !f
+    f = call @fopen(&PATH, &MR)
+    r = call @fputs(&ZZ, f)
+    q = call @printf(&F8, r)
+    !q
+    !r
+    call @perror(&PPUTS)
+    r = call @fputc(65, f)
+    q = call @printf(&F9, r)
+    !q
+    !r
+    call @perror(&PPUTC)
+    n = call @fwrite(&ZZ, 1, 2, f)
+    q = call @printf(&F10, n)
+    !q
+    !n
+    call @perror(&PWRITE)
+    r = call @fprintf(f, &ZZ)
+    q = call @printf(&F11, r)
+    !q
+    !r
+    call @perror(&PPRINTF)
+    x = call @fclose(f)
+    !x
+    !f
+    !p8
+    !buf
+    !slot
+    return 0
+|} in
+  let errno_out = "miss null=1\neof fe=1 ferr=0\nfread n=0 ferr=1\nfgetc=-1\nfgets null=1\ngetline=-1\nfscanf=-1 fe=0 ferr=1\nfputs=-1\nfputc=-1\nfwrite=0\nfprintf=-1\n" in
+  let errno_err = "init: Success\nopen: No such file or directory\neof: No such file or directory\nread: Bad file descriptor\ngetc: Bad file descriptor\ngets: Bad file descriptor\ngetline: Bad file descriptor\nfscanf: Bad file descriptor\nfputs: Bad file descriptor\nfputc: Bad file descriptor\nfwrite: Bad file descriptor\nfprintf: Bad file descriptor\n" in
+  check "interp errno a"
+    (try
+       let m = Compile.load_source ~filename:"<errno-a>" errno_src in
+       ignore (Compile.verify m);
+       let out = Buffer.create 256 in
+       let err = Buffer.create 256 in
+       let code =
+         Interp.run_module m ~argv:[] ~gas_limit:None
+           ~stdout:(Buffer.add_string out)
+           ~stderr:(Buffer.add_string err)
+       in
+       code = 0 && Buffer.contents out = errno_out
+       && Buffer.contents err = errno_err
+     with _ -> false);
+  check "emit_c errno a"
+    (try
+       let m = Compile.load_source ~filename:"<errno-a>" errno_src in
+       ignore (Compile.verify m);
+       let cpath = Filename.concat dir "errno_a.c" in
+       let bpath = Filename.concat dir "errno_a.bin" in
+       let opath = Filename.concat dir "errno_a.out" in
+       let epath = Filename.concat dir "errno_a.err" in
+       let oc = open_out cpath in
+       output_string oc (Emit_c.emit_c m);
+       close_out oc;
+       let build =
+         Sys.command
+           (Printf.sprintf "cc -std=c99 -O1 -o %s %s -lm 2>%s.ccerr"
+              (Filename.quote bpath) (Filename.quote cpath)
+              (Filename.quote cpath))
+       in
+       if build <> 0 then false
+       else begin
+         let run =
+           Sys.command
+             (Printf.sprintf "%s >%s 2>%s" (Filename.quote bpath)
+                (Filename.quote opath) (Filename.quote epath))
+         in
+         let read_all p =
+           let ic = open_in p in
+           let b = Buffer.create 256 in
+           (try
+              while true do
+                Buffer.add_channel b ic 128
+              done
+            with End_of_file -> ());
+           close_in ic;
+           Buffer.contents b
+         in
+         run = 0 && read_all opath = errno_out
+         && read_all epath = errno_err
+       end
+     with _ -> false)
+
 
 let () =
   test_emit_c ();
