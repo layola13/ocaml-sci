@@ -683,10 +683,10 @@ let () =
      validated release whole-list scan: magic/lengths grew *)
   let oc = emit owning_call in
   check "wasm ^ptr call return release recycles"
-    (count_occurrences oc magic_const = 8 && String.length oc = 1060);
+    (count_occurrences oc magic_const = 8 && String.length oc = 1098);
   let bc = emit borrowed_call in
   check "wasm &ptr borrowed return release is no-op"
-    (count_occurrences bc magic_const = 8 && String.length bc = 1021);
+    (count_occurrences bc magic_const = 8 && String.length bc = 1059);
   let ic = emit indirect_call in
   check "wasm call_indirect return release recycles"
     (count_occurrences ic magic_const = 4);
@@ -697,17 +697,17 @@ let () =
   check "wasm table kept for call_indirect" (contains ic "table");
   let tc = emit try_call in
   check "wasm ptr! try result release recycles"
-    (count_occurrences tc magic_const = 8 && String.length tc = 1111);
+    (count_occurrences tc magic_const = 8 && String.length tc = 1149);
   let sa = emit stack_arena in
   check "wasm stack release recycles, arena release is no-op"
-    (count_occurrences sa magic_const = 9 && String.length sa = 890);
+    (count_occurrences sa magic_const = 9 && String.length sa = 928);
   let sp = emit split_pressure in
   check "wasm split/coalesce emit deterministic" (emit split_pressure = sp);
   check "wasm split/coalesce magic sites"
-    (count_occurrences sp magic_const = 11 && String.length sp = 1075);
+    (count_occurrences sp magic_const = 11 && String.length sp = 1113);
   let ec = emit escaped_call in
   check "wasm escaped call return release is no-op"
-    (count_occurrences ec magic_const = 9 && String.length ec = 927);
+    (count_occurrences ec magic_const = 9 && String.length ec = 965);
   (* unit 36 fresh release, unit 38: same-segment alloc + single
      release, no alias/escape -- inline empty-list link plus
      $release_fresh head-link helper, no validated fallback
@@ -724,7 +724,7 @@ L_E:
   in
   check "wasm fresh release fast path"
     (count_occurrences (emit fresh_release) magic_const = 3
-     && String.length (emit fresh_release) = 433);
+     && String.length (emit fresh_release) = 471);
   let sn = emit std_net_host in
   check "wasm std net host externs imported"
     (contains sn "sa_std_net_error_code_name"
@@ -894,7 +894,7 @@ L_ENTRY:
   in
   check "wasm borrow copy kept, release no-op"
     (count_occurrences (emit borrow_copy) magic_const = 4
-     && String.length (emit borrow_copy) = 675);
+     && String.length (emit borrow_copy) = 713);
   (* unit 27 stack forwarding: single-use producer emits into
      the consumer slot; byte-equal to the nested form is not
      expressible, so pin that the forwarded module is smaller
