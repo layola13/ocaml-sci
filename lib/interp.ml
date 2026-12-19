@@ -20330,37 +20330,81 @@ and call_builtin it name args =
            it.last_errno <- en;
            VInt (Int64.of_int (-en)))
   | "sa_unix_spawn" ->
-      (* Pinned shape (komodo relay 70159, prerr generic
-         text accepted muse 70164, no err_msg): fork+exec
+      (* cfg64B shape (muse 70209, komodo 70222, bear spec
+         70233; the flat 17-arg form is void): fork+exec
          as one extern, since JS cannot fork a
          continuation.  path and argv[0] are separate;
          argv/envp are (ptr,len) pair arrays truncated at
-         the first NUL; has_env 0 inherits, 1 uses envp
-         (empty env is real); has_cwd likewise.  stdio
-         fds -1 inherit, -2 close that standard fd, >= 0
-         dup2 source (staged first, so a source landing
-         on 0/1/2 cannot clobber another route).  The
-         close list (i32 array) is closed after the
-         dup2s, skipping 0/1/2.  flags bit0 setsid,
-         bit1 setpgid(pgid), bit2 PATH lookup (execvp;
-         otherwise execve on path).  Pre-fork validation
-         answers -errno; child setup/exec failure writes
-         the generic prerr line to fd 2 and _exit(127),
-         so waitpid sees 127 and spawn returns the pid. *)
+         the first NUL; envp null inherits, non-null
+         len 0 is a true empty env.  cfg (null = all
+         defaults, else 64B zero-filled): +0/+4/+8 stdio
+         i32 (-1 inherit, -2 /dev/null, -3 close, >= 0
+         dup2 source staged first), +12 flags u32
+         (1 setsid, 2 keep SIGPIPE, 4 close all,
+         8 PATH lookup, 16 exec_fail_127), +16 cwd ptr,
+         +24 cwd_len (null inherits; non-null len 0 is
+         a child setup failure), +32 pgid i32 (0 none,
+         -1 own group, > 0 join), +36 reserved u32 = 0,
+         +40 close_ptr, +48 close_len (i32 array, closed
+         after the dup2s skipping 0/1/2, silent on
+         duplicates/closed/negative, union with flag 4),
+         +56 reserved u64 = 0.  Structural errors answer
+         -errno synchronously in both modes; child
+         setup/exec failure is synchronous -errno with
+         the child reaped and no prerr by default, and
+         with flag 16 the child writes the generic prerr
+         line to its post-dup2/close stderr and
+         _exit(127), spawn returning the pid.  Fork
+         failure is synchronous -errno in both modes. *)
       let path_len = Int64.to_int (to_int64 (need 1)) in
       let argv_len = Int64.to_int (to_int64 (need 3)) in
       let env_len = Int64.to_int (to_int64 (need 5)) in
-      let has_env = Int64.to_int (to_int64 (need 6)) in
-      let stdio =
-        [ Int64.to_int (to_int64 (need 7));
-          Int64.to_int (to_int64 (need 8));
-          Int64.to_int (to_int64 (need 9)) ]
+      let cfg = need 6 in
+      let cfg_i32 off =
+        if to_int64 cfg = 0L then 0
+        else
+          Int64.to_int
+            (to_int64
+               (mem_load it
+                  (match decode_ptr it cfg with
+                   | Some (b, o) ->
+                       VPtr (b, Int64.add o (Int64.of_int off))
+                   | None -> null_ptr)
+                  I32))
       in
-      let close_len = Int64.to_int (to_int64 (need 11)) in
-      let cwd_len = Int64.to_int (to_int64 (need 13)) in
-      let has_cwd = Int64.to_int (to_int64 (need 14)) in
-      let flags = Int64.to_int (to_int64 (need 15)) in
-      let pgid = Int64.to_int (to_int64 (need 16)) in
+      let cfg_u64 off =
+        if to_int64 cfg = 0L then 0L
+        else
+          to_int64
+            (mem_load it
+               (match decode_ptr it cfg with
+                | Some (b, o) ->
+                    VPtr (b, Int64.add o (Int64.of_int off))
+                | None -> null_ptr)
+               U64)
+      in
+      let cfg_ptr off =
+        if to_int64 cfg = 0L then null_ptr
+        else
+          mem_load it
+            (match decode_ptr it cfg with
+             | Some (b, o) ->
+                 VPtr (b, Int64.add o (Int64.of_int off))
+             | None -> null_ptr)
+            Ptr
+      in
+      let stdio =
+        if to_int64 cfg = 0L then [ -1; -1; -1 ]
+        else [ cfg_i32 0; cfg_i32 4; cfg_i32 8 ]
+      in
+      let flags = cfg_i32 12 in
+      let cwd_ptr = cfg_ptr 16 in
+      let cwd_len = Int64.to_int (cfg_u64 24) in
+      let pgid = cfg_i32 32 in
+      let reserved36 = cfg_i32 36 in
+      let close_ptr = cfg_ptr 40 in
+      let close_len = Int64.to_int (cfg_u64 48) in
+      let reserved56 = cfg_u64 56 in
       let neg en =
         it.last_errno <- en;
         VInt (Int64.of_int (-en))
@@ -20369,6 +20413,23 @@ and call_builtin it name args =
         match String.index_opt s '\000' with
         | Some i -> String.sub s 0 i
         | None -> s
+      in
+      let pair_lens ptr_v count =
+        let rec go i acc =
+          if i >= count then Some (List.rev acc)
+          else
+            let base =
+              match decode_ptr it ptr_v with
+              | Some (b, o) ->
+                  VPtr (b, Int64.add o (Int64.of_int (i * 16 + 8)))
+              | None -> null_ptr
+            in
+            let slen =
+              Int64.to_int (to_int64 (mem_load it base U64))
+            in
+            if slen < 0 then None else go (i + 1) (slen :: acc)
+        in
+        go 0 []
       in
       let parse_pairs ptr_v count =
         let rec go i acc =
@@ -20398,153 +20459,264 @@ and call_builtin it name args =
         in
         go 0 []
       in
-      if flags land lnot 7 <> 0 || flags land 3 = 3 then neg 22
-      else if path_len < 0 then neg 22
-      else if argv_len <= 0 || argv_len > 4096 then neg 22
-      else if env_len < 0 || env_len > 4096 then neg 22
-      else if close_len < 0 || close_len > 4096 then neg 22
-      else if cwd_len < 0 then neg 22
-      else if flags land 2 <> 0 && pgid < 0 then neg 22
+      if flags land lnot 31 <> 0 then neg 22
+      else if List.exists (fun fd -> fd < -3) stdio then neg 22
+      else if flags land 1 <> 0 && pgid <> 0 then neg 22
+      else if reserved36 <> 0 || reserved56 <> 0L then neg 22
+      else if path_len < 0 || argv_len <= 0 || argv_len > 4096
+              || env_len < 0 || env_len > 4096
+              || close_len < 0 || close_len > 4096
+              || cwd_len < 0 then neg 22
+      else if to_int64 cwd_ptr = 0L && cwd_len > 0 then neg 22
+      else if to_int64 close_ptr = 0L && close_len > 0 then neg 22
       else if path_len > 0 && to_int64 (need 0) = 0L then neg 14
       else if to_int64 (need 2) = 0L then neg 14
-      else if has_env <> 0 && env_len > 0
-              && to_int64 (need 4) = 0L then neg 14
-      else if close_len > 0 && to_int64 (need 10) = 0L then neg 14
-      else if has_cwd <> 0 && cwd_len > 0
-              && to_int64 (need 12) = 0L then neg 14
       else
-        let fd_ok fd =
-          fd = -1 || fd = -2
-          || (fd >= 0
-              && (try
-                    ignore
-                      (Unix.fstat
-                         (Obj.magic fd : Unix.file_descr));
-                    true
-                  with _ -> false))
-        in
-        if not (List.for_all fd_ok stdio) then neg 9
-        else
-          (match
-             ( parse_pairs (need 2) argv_len,
-               if has_env = 0 then Some []
-               else parse_pairs (need 4) env_len )
-           with
-           | None, _ | _, None -> neg 14
-           | Some argv, Some env ->
-               let path =
-                 cstr (bytes_of_ptr it (need 0) path_len)
-               in
-               let close_fds =
-                 let rec go i acc =
-                   if i >= close_len then List.rev acc
-                   else
-                     let base =
-                       match decode_ptr it (need 10) with
-                       | Some (b, o) ->
-                           VPtr
-                             ( b,
-                               Int64.add o (Int64.of_int (i * 4)) )
-                       | None -> null_ptr
-                     in
-                     go (i + 1)
-                       (Int64.to_int
-                          (to_int64 (mem_load it base I32))
-                        :: acc)
-                 in
-                 go 0 []
-               in
-               let cwd =
-                 if has_cwd = 0 then None
-                 else
-                   Some (cstr (bytes_of_ptr it (need 12) cwd_len))
-               in
-               (try
-                  match Unix.fork () with
-                  | 0 ->
-                      (try
-                         let staged =
-                           List.map
-                             (fun fd ->
-                               if fd >= 0 then
-                                 Some
-                                   (Unix.dup
-                                      (Obj.magic fd
-                                       : Unix.file_descr))
-                               else None)
-                             stdio
-                         in
-                         List.iteri
-                           (fun i fd ->
-                             if fd = -2 then
+        (match
+           ( pair_lens (need 2) argv_len,
+             if to_int64 (need 4) = 0L then Some []
+             else pair_lens (need 4) env_len )
+         with
+         | None, _ | _, None -> neg 22
+         | Some alens, Some elens ->
+             let staged_bytes =
+               path_len + cwd_len
+               + List.fold_left ( + ) 0 alens
+               + List.fold_left ( + ) 0 elens
+             in
+             if staged_bytes > 1048576 then neg 7
+             else
+               (match
+                  ( parse_pairs (need 2) argv_len,
+                    if to_int64 (need 4) = 0L then Some []
+                    else parse_pairs (need 4) env_len )
+                with
+                | None, _ | _, None -> neg 14
+                | Some argv, Some env ->
+                    let path =
+                      cstr (bytes_of_ptr it (need 0) path_len)
+                    in
+                    let close_fds =
+                      let rec go i acc =
+                        if i >= close_len then List.rev acc
+                        else
+                          let base =
+                            match decode_ptr it close_ptr with
+                            | Some (b, o) ->
+                                VPtr
+                                  ( b,
+                                    Int64.add o
+                                      (Int64.of_int (i * 4)) )
+                            | None -> null_ptr
+                          in
+                          go (i + 1)
+                            (Int64.to_int
+                               (to_int64 (mem_load it base I32))
+                             :: acc)
+                      in
+                      go 0 []
+                    in
+                    let cwd =
+                      if to_int64 cwd_ptr = 0L then None
+                      else
+                        Some
+                          (cstr (bytes_of_ptr it cwd_ptr cwd_len))
+                    in
+                    let fail127 = flags land 16 <> 0 in
+                    let (xerr_r, xerr_w) = Unix.pipe () in
+                    Unix.set_close_on_exec xerr_w;
+                    (try
+                       match Unix.fork () with
+                       | 0 ->
+                           (try
+                              Unix.close xerr_r;
+                              let staged =
+                                List.map
+                                  (fun fd ->
+                                    if fd >= 0 then
+                                      Some
+                                        (Unix.dup
+                                           (Obj.magic fd
+                                            : Unix.file_descr))
+                                    else None)
+                                  stdio
+                              in
+                              List.iteri
+                                (fun i fd ->
+                                  let target =
+                                    (Obj.magic i : Unix.file_descr)
+                                  in
+                                  if fd = -3 then
+                                    (try Unix.close target
+                                     with _ -> ())
+                                  else if fd = -2 then begin
+                                    let dn =
+                                      Unix.openfile "/dev/null"
+                                        [ (if i = 0 then Unix.O_RDONLY
+                                           else Unix.O_WRONLY) ]
+                                        0
+                                    in
+                                    Unix.dup2 dn target;
+                                    if (Obj.magic dn : int) > 2 then
+                                      Unix.close dn
+                                  end
+                                  else
+                                    match List.nth staged i with
+                                    | Some t -> Unix.dup2 t target
+                                    | None -> ())
+                                stdio;
+                              List.iter
+                                (function
+                                  | Some t ->
+                                      (try Unix.close t with _ -> ())
+                                  | None -> ())
+                                staged;
+                              List.iter
+                                (fun fd ->
+                                  if fd > 2 then
+                                    try
+                                      Unix.close
+                                        (Obj.magic fd
+                                         : Unix.file_descr)
+                                    with _ -> ())
+                                close_fds;
+                              if flags land 4 <> 0 then begin
+                                let dh = Unix.opendir "/proc/self/fd" in
+                                let rec collect acc =
+                                  match
+                                    (try Some (Unix.readdir dh)
+                                     with End_of_file -> None)
+                                  with
+                                  | None -> acc
+                                  | Some name -> collect (name :: acc)
+                                in
+                                let names = collect [] in
+                                Unix.closedir dh;
+                                List.iter
+                                  (fun name ->
+                                    match int_of_string_opt name with
+                                    | Some fd
+                                      when fd > 2
+                                           && fd
+                                              <> (Obj.magic xerr_w
+                                                  : int) ->
+                                        (try
+                                           Unix.close
+                                             (Obj.magic fd
+                                              : Unix.file_descr)
+                                         with _ -> ())
+                                    | _ -> ())
+                                  names
+                              end;
+                              if flags land 2 = 0 then
+                                Sys.set_signal Sys.sigpipe
+                                  Sys.Signal_default;
+                              if flags land 1 <> 0 then
+                                ignore (Unix.setsid ())
+                              else if pgid <> 0 then begin
+                                let rc =
+                                  setpgid_self_c
+                                    (if pgid = -1 then 0 else pgid)
+                                in
+                                if rc < 0 then
+                                  raise
+                                    (Unix.Unix_error
+                                       (Unix.EPERM, "setpgid", ""))
+                              end;
+                              (match cwd with
+                               | Some c -> Unix.chdir c
+                               | None -> ());
+                              if path = "" then
+                                raise
+                                  (Unix.Unix_error
+                                     (Unix.ENOENT, "exec", ""));
+                              let env_arr =
+                                if to_int64 (need 4) = 0L then
+                                  Unix.environment ()
+                                else Array.of_list env
+                              in
+                              if flags land 8 <> 0 then
+                                Unix.execvpe path
+                                  (Array.of_list argv) env_arr
+                              else
+                                Unix.execve path
+                                  (Array.of_list argv) env_arr
+                            with Unix.Unix_error (ecode, _, _) ->
+                              if fail127 then begin
+                                (try
+                                   let msg =
+                                     Bytes.of_string
+                                       "sa_unix_spawn: exec failed\n"
+                                   in
+                                   ignore
+                                     (Unix.write Unix.stderr msg 0
+                                        (Bytes.length msg))
+                                 with _ -> ())
+                              end
+                              else
+                                (try
+                                   let en =
+                                     errno_of_unix_error ecode
+                                   in
+                                   let buf = Bytes.create 4 in
+                                   Bytes.set buf 0
+                                     (Char.chr (en land 0xFF));
+                                   Bytes.set buf 1
+                                     (Char.chr
+                                        ((en lsr 8) land 0xFF));
+                                   ignore
+                                     (Unix.write xerr_w buf 0 4)
+                                 with _ -> ());
+                              Unix._exit 127
+                            | _ ->
+                              if fail127 then
+                                (try
+                                   let msg =
+                                     Bytes.of_string
+                                       "sa_unix_spawn: exec failed\n"
+                                   in
+                                   ignore
+                                     (Unix.write Unix.stderr msg 0
+                                      (Bytes.length msg))
+                                 with _ -> ())
+                              else
+                                (try
+                                   let buf = Bytes.create 4 in
+                                   Bytes.set buf 0 (Char.chr 5);
+                                   ignore
+                                     (Unix.write xerr_w buf 0 4)
+                                 with _ -> ());
+                              Unix._exit 127)
+                       | pid ->
+                           Unix.close xerr_w;
+                           if fail127 then begin
+                             Unix.close xerr_r;
+                             VInt (Int64.of_int pid)
+                           end
+                           else begin
+                             let buf = Bytes.create 4 in
+                             let n =
+                               try Unix.read xerr_r buf 0 4
+                               with _ -> 0
+                             in
+                             Unix.close xerr_r;
+                             if n > 0 then begin
+                               let en =
+                                 Char.code (Bytes.get buf 0)
+                                 lor (Char.code (Bytes.get buf 1)
+                                      lsl 8)
+                               in
                                (try
-                                  Unix.close
-                                    (Obj.magic i
-                                     : Unix.file_descr)
-                                with _ -> ())
-                             else
-                               match List.nth staged i with
-                               | Some t ->
-                                   Unix.dup2 t
-                                     (Obj.magic i
-                                      : Unix.file_descr)
-                               | None -> ())
-                           stdio;
-                         List.iter
-                           (function
-                             | Some t ->
-                                 (try Unix.close t with _ -> ())
-                             | None -> ())
-                           staged;
-                         List.iter
-                           (fun fd ->
-                             if fd > 2 then
-                               try
-                                 Unix.close
-                                   (Obj.magic fd
-                                    : Unix.file_descr)
-                               with _ -> ())
-                           close_fds;
-                         if flags land 1 <> 0 then
-                           ignore (Unix.setsid ())
-                         else if flags land 2 <> 0 then begin
-                           let rc = setpgid_self_c pgid in
-                           if rc < 0 then
-                             raise
-                               (Unix.Unix_error
-                                  (Unix.EPERM, "setpgid", ""))
-                         end;
-                         (match cwd with
-                          | Some c -> Unix.chdir c
-                          | None -> ());
-                         if path = "" then
-                           raise
-                             (Unix.Unix_error
-                                (Unix.ENOENT, "exec", ""));
-                         let env_arr =
-                           if has_env = 0 then Unix.environment ()
-                           else Array.of_list env
-                         in
-                         if flags land 4 <> 0 then
-                           Unix.execvpe path (Array.of_list argv)
-                             env_arr
-                         else
-                           Unix.execve path (Array.of_list argv)
-                             env_arr
-                       with _ ->
-                         (try
-                            let msg =
-                              Bytes.of_string
-                                "sa_unix_spawn: exec failed\n"
-                            in
-                            ignore
-                              (Unix.write Unix.stderr msg 0
-                                 (Bytes.length msg))
-                          with _ -> ());
-                         Unix._exit 127)
-                  | pid -> VInt (Int64.of_int pid)
-                with Unix.Unix_error (e, _, _) ->
-                  neg (errno_of_unix_error e)))
+                                  ignore (Unix.waitpid [] pid)
+                                with _ -> ());
+                               neg en
+                             end
+                             else VInt (Int64.of_int pid)
+                           end
+                     with Unix.Unix_error (e, _, _) ->
+                       (try Unix.close xerr_r with _ -> ());
+                       (try Unix.close xerr_w with _ -> ());
+                       neg (errno_of_unix_error e))))
   | "sa_unix_fork" | "sa_unix_setsid" | "sa_unix_setpgid"
   | "sa_ioctl" | "sa_unix_execve" ->
       it.last_errno <- 38;
@@ -33026,6 +33198,11 @@ let rec exit_code_of_result v =
   | _ -> 0
 
 let run_module m ~argv ~gas_limit ~stdout ~stderr =
+  (* Node ignores SIGPIPE; mirror it so spawn flag 2 (keep
+     SIGPIPE) has the same inherited disposition on both
+     sides and writes surface as EPIPE instead of killing
+     the interpreter. *)
+  Sys.set_signal Sys.sigpipe Sys.Signal_ignore;
   let it = create ~argv ~gas_limit ~stdout_cb:stdout ~stderr_cb:stderr m in
   let main_sig =
     let rec find = function
