@@ -105,11 +105,11 @@ let remove_all k = Hashtbl.remove key_freq k; Hashtbl.remove key_access k; Hasht
    (26 bits longitude interleaved with 26 bits latitude). *)
 let geo_lat_min = -85.05112878
 let geo_lat_max = 85.05112878
-let geo_encode lon lat =
+let geo_encode_range lon lat lat_min lat_max =
   let scale = 67108864. (* 2^26 *) in
   let clamp x = max 0L (min 67108863L x) in
   let lon_off = clamp (Int64.of_float ((lon +. 180.) /. 360. *. scale)) in
-  let lat_off = clamp (Int64.of_float ((lat -. geo_lat_min) /. (geo_lat_max -. geo_lat_min) *. scale)) in
+  let lat_off = clamp (Int64.of_float ((lat -. lat_min) /. (lat_max -. lat_min) *. scale)) in
   let bits = ref 0L in
   for i = 0 to 25 do
     let lb = Int64.logand (Int64.shift_right_logical lat_off i) 1L in
@@ -118,6 +118,7 @@ let geo_encode lon lat =
     bits := Int64.logor !bits (Int64.shift_left ob (2 * i + 1))
   done;
   Int64.to_float !bits
+let geo_encode lon lat = geo_encode_range lon lat geo_lat_min geo_lat_max
 let geo_decode score =
   let bits = Int64.of_float score in
   let lat_off = ref 0L and lon_off = ref 0L in
@@ -989,7 +990,7 @@ let acl_categories : (string * string list) list =
     ("read",
      ["bitcount"; "bitfield_ro"; "bitpos"; "dbsize"; "dump"; "exists";
       "fcall_ro";
-      "geodist"; "geopos"; "geosearch"; "get"; "getbit"; "getrange";
+      "geodist"; "geohash"; "geopos"; "geosearch"; "get"; "getbit"; "getrange";
       "hexists"; "hexpiretime"; "hget"; "hgetall"; "hkeys"; "hlen";
       "hmget"; "hpttl"; "hrandfield"; "hscan"; "httl"; "hvals"; "keys";
       "lcs"; "lindex"; "llen"; "lpos"; "lrange"; "memory|usage"; "mget";
@@ -1043,7 +1044,7 @@ let acl_categories : (string * string list) list =
       "getbit"; "setbit"]);
     ("hyperloglog", ["pfadd"; "pfcount"; "pfmerge"]);
     ("geo",
-     ["geoadd"; "geodist"; "geopos"; "geosearch"; "geosearchstore"]);
+     ["geoadd"; "geodist"; "geohash"; "geopos"; "geosearch"; "geosearchstore"]);
     ("stream",
      ["xack"; "xadd"; "xautoclaim"; "xclaim"; "xdel"; "xgroup";
       "xinfo"; "xlen"; "xpending"; "xrange"; "xread"; "xreadgroup";
@@ -1068,7 +1069,7 @@ let acl_categories : (string * string list) list =
     ("slow",
      ["acl|cat"; "acl|genpass"; "acl|getuser"; "acl|help"; "acl|list"; "acl|log"; "acl|users"; "bgsave"; "bitcount"; "bitop"; "client|kill";
       "client|list"; "command"; "config|get"; "config|set"; "flushall";
-      "flushdb"; "geosearch"; "hgetall"; "hkeys"; "hscan"; "hvals";
+      "flushdb"; "geohash"; "geosearch"; "hgetall"; "hkeys"; "hscan"; "hvals";
       "function|delete"; "function|dump"; "function|flush"; "function|help";
       "fcall"; "fcall_ro"; "function|kill"; "function|list";
       "function|load"; "function|restore"; "function|stats"; "info"; "keys"; "lrange";
@@ -3439,6 +3440,7 @@ let command_table : command_info list = [
   { ci_name = "function"; ci_arity = -2; ci_flags = ["admin"; "scripting"]; ci_first = 0; ci_last = 0; ci_step = 0; ci_group = "scripting"; ci_summary = "A container for function commands" };
   { ci_name = "geoadd"; ci_arity = -5; ci_flags = ["write"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "geo"; ci_summary = "Add one or more geospatial items in the geospatial index represented using a sorted set" };
   { ci_name = "geodist"; ci_arity = -4; ci_flags = ["readonly"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "geo"; ci_summary = "Return the distance between two members of a geospatial index" };
+  { ci_name = "geohash"; ci_arity = -3; ci_flags = ["readonly"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "geo"; ci_summary = "Return members from a geospatial index as geohash strings" };
   { ci_name = "geopos"; ci_arity = -3; ci_flags = ["readonly"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "geo"; ci_summary = "Return longitude and latitude of members of a geospatial index" };
   { ci_name = "geosearch"; ci_arity = -6; ci_flags = ["readonly"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "geo"; ci_summary = "Query a sorted set representing a geospatial index to fetch members matching a given shape" };
   { ci_name = "get"; ci_arity = 2; ci_flags = ["readonly"; "fast"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "string"; ci_summary = "Get the value of a key" };
@@ -4618,7 +4620,7 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
                              Resp.Bulk (Some (Printf.sprintf "%.17g" lat))])) ms)))
  | "GEOHASH"::_, _::k::ms ->
    if ms = [] then Resp.Error "ERR wrong number of arguments for 'geohash' command"
-   else (match Hashtbl.find_opt zsets k with None -> if exists k then Resp.Error wrong else Resp.Array (Some (List.map (fun _->Resp.Bulk None) ms)) | Some h -> Resp.Array (Some (List.map (fun m -> match Hashtbl.find_opt h m with None -> Resp.Bulk None | Some score -> let bits = Int64.of_float score in let chars="0123456789bcdefghjkmnpqrstuvwxyz" in let buf=Bytes.make 11 '0' in for i=0 to 10 do let shift=52-(i+1)*5 in let idx=if shift>=0 then Int64.to_int (Int64.logand (Int64.shift_right_logical bits shift) 31L) else Int64.to_int (Int64.logand (Int64.shift_left bits (-shift)) 31L) in Bytes.set buf i chars.[idx] done; Resp.Bulk (Some (Bytes.to_string buf))) ms)))
+   else (match Hashtbl.find_opt zsets k with None -> if exists k then Resp.Error wrong else Resp.Array (Some (List.map (fun _->Resp.Bulk None) ms)) | Some h -> Resp.Array (Some (List.map (fun m -> match Hashtbl.find_opt h m with None -> Resp.Bulk None | Some score -> (* Redis: internal lat range is +-85.05112878, standard geohash uses +-90: decode then re-encode; 11th char is '0' (only 52 bits) *) let (lon, lat) = geo_decode score in let bits = Int64.of_float (geo_encode_range lon lat (-90.) 90.) in let chars="0123456789bcdefghjkmnpqrstuvwxyz" in let buf=Bytes.make 11 '0' in for i=0 to 9 do let idx=Int64.to_int (Int64.logand (Int64.shift_right_logical bits (52-(i+1)*5)) 31L) in Bytes.set buf i chars.[idx] done; Resp.Bulk (Some (Bytes.to_string buf))) ms)))
  | "GEODIST"::_, _::k::m1::m2::rest ->
    let unit = match List.map String.uppercase_ascii rest with
      | [] | ["M"] -> Some 1.

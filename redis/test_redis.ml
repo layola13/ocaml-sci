@@ -2837,7 +2837,7 @@ check "script-debug-real"
     (List.for_all (fun n -> List.mem n names)
        ["get"; "set"; "del"; "ping"; "eval"; "fcall"; "function"; "script";
         "acl"; "client"; "memory"; "object"; "xadd"; "zadd"; "hset";
-        "subscribe"; "command"; "config"; "slowlog"; "geoadd"; "pfadd"]);
+        "subscribe"; "command"; "config"; "slowlog"; "geoadd"; "geohash"; "pfadd"]);
   check "command-no-phantom"
     (List.for_all (fun n -> not (List.mem n names))
        ["cluster"; "migrate"; "shutdown"; "bzpopmax"; "move"]);
@@ -2902,4 +2902,27 @@ check "script-debug-real"
     (List.length (arr (Store.exec ["COMMAND"; "HELP"])) >= 10);
   check "command-unknown-sub"
     (match Store.exec ["COMMAND"; "NOSUCH"] with Resp.Error _ -> true | _ -> false));
-check "geohash-real" (ignore (Store.exec ["GEOADD";"ghk";"13.361389";"38.115556";"Palermo"]); match Store.exec ["GEOHASH";"ghk";"Palermo";"nope"] with Resp.Array (Some [Resp.Bulk (Some h);Resp.Bulk None])->String.length h=11|_->false);print_endline "redis tests OK"
+check "geohash-exact-redis"
+  (ignore (Store.exec ["GEOADD";"Sicily";"13.361389";"38.115556";"Palermo";
+                        "15.087269";"37.502669";"Catania"]);
+   Store.exec ["GEOHASH";"Sicily";"Palermo";"Catania";"nope"]
+   = Resp.Array (Some [Resp.Bulk (Some "sqc8b49rny0");
+                       Resp.Bulk (Some "sqdtr74hyu0"); Resp.Bulk None])
+   && (match Store.exec ["GEOHASH";"Sicily"] with Resp.Error _ -> true | _ -> false)
+   && (ignore (Store.exec ["SET";"ghstr";"v"]);
+       match Store.exec ["GEOHASH";"ghstr";"m"] with
+       | Resp.Error e -> String.length e >= 9 && String.sub e 0 9 = "WRONGTYPE"
+       | _ -> false)
+   && Store.exec ["GEOHASH";"nosuchkey";"m"]
+      = Resp.Array (Some [Resp.Bulk None]));
+check "geohash-command-table"
+  (match Store.exec ["COMMAND";"INFO";"geohash"] with
+   | Resp.Array (Some [Resp.Array (Some [Resp.Bulk (Some "geohash");
+       Resp.Int (-3L); Resp.Array (Some flags); Resp.Int 1L; Resp.Int 1L;
+       Resp.Int 1L; Resp.Array (Some cats); _; _; _])]) ->
+     List.mem (Resp.Bulk (Some "readonly")) flags
+     && List.mem (Resp.Bulk (Some "@geo")) cats
+     && List.mem (Resp.Bulk (Some "@read")) cats
+     && List.mem (Resp.Bulk (Some "@slow")) cats
+   | _ -> false);
+print_endline "redis tests OK"
