@@ -49,23 +49,22 @@ let append xs ys = List.rev_append (List.rev xs) ys
 
 let concat xss = concat_map (fun xs -> xs) xss
 
-(* unit 95: allocation-free prefix/suffix/contains (was String.sub) *)
+(* unit 95: allocation-free prefix/suffix/contains (was String.sub);
+   unit 136: scan helpers at top level (was a fresh [go] closure
+   allocated on every call) *)
+let rec prefix_eq s prefix n i =
+  i >= n || (s.[i] = prefix.[i] && prefix_eq s prefix n (i + 1))
+
 let starts_with s prefix =
   let n = String.length prefix in
-  if String.length s < n then false
-  else begin
-    let rec go i = i >= n || (s.[i] = prefix.[i] && go (i + 1)) in
-    go 0
-  end
+  String.length s >= n && prefix_eq s prefix n 0
+
+let rec suffix_eq s suffix off m i =
+  i >= m || (s.[off + i] = suffix.[i] && suffix_eq s suffix off m (i + 1))
 
 let ends_with s suffix =
   let n = String.length s and m = String.length suffix in
-  if n < m then false
-  else begin
-    let off = n - m in
-    let rec go i = i >= m || (s.[off + i] = suffix.[i] && go (i + 1)) in
-    go 0
-  end
+  n >= m && suffix_eq s suffix (n - m) m 0
 
 let split_on_char sep s =
   let n = String.length s in
@@ -103,17 +102,19 @@ let split_ws s =
 
 (* First space/tab/CR-delimited field, as [split_ws] head, without
    splitting the rest (unit 97). *)
+let rec fw_skip_ws s n i =
+  if i < n && (s.[i] = ' ' || s.[i] = '\t' || s.[i] = '\r')
+  then fw_skip_ws s n (i + 1) else i
+
+let rec fw_scan s n i =
+  if i < n && s.[i] <> ' ' && s.[i] <> '\t' && s.[i] <> '\r'
+  then fw_scan s n (i + 1) else i
+
 let first_word s =
   let n = String.length s in
-  let i = ref 0 in
-  while !i < n && (s.[!i] = ' ' || s.[!i] = '\t' || s.[!i] = '\r') do
-    incr i
-  done;
-  let start = !i in
-  while !i < n && s.[!i] <> ' ' && s.[!i] <> '\t' && s.[!i] <> '\r' do
-    incr i
-  done;
-  if start = 0 && !i = n then s else String.sub s start (!i - start)
+  let start = fw_skip_ws s n 0 in
+  let i = fw_scan s n start in
+  if start = 0 && i = n then s else String.sub s start (i - start)
 
 let contains s sub =
   let n = String.length s and m = String.length sub in
@@ -187,17 +188,27 @@ let strip_comment line =
   go 0
 
 (* String.trim semantics, but returns [s] itself when nothing to trim
-   (the common case for already-trimmed pipeline text). *)
+   (the common case for already-trimmed pipeline text).
+   unit 136: top-level ws predicate + recursive scans (was an
+   [is_ws] closure and two refs allocated on every call; trim is
+   called several times per classified line). *)
+let trim_is_ws = function
+  | ' ' | '\012' | '\n' | '\r' | '\t' -> true
+  | _ -> false
+
+let rec trim_lo s n i =
+  if i < n && trim_is_ws s.[i] then trim_lo s n (i + 1) else i
+
+let rec trim_hi s i j =
+  if j > i && trim_is_ws s.[j] then trim_hi s i (j - 1) else j
+
 let trim s =
   let n = String.length s in
-  let is_ws = function ' ' | '\012' | '\n' | '\r' | '\t' -> true | _ -> false in
-  let i = ref 0 in
-  while !i < n && is_ws s.[!i] do incr i done;
-  if !i = n then if n = 0 then s else ""
+  let i = trim_lo s n 0 in
+  if i = n then if n = 0 then s else ""
   else begin
-    let j = ref (n - 1) in
-    while !j > !i && is_ws s.[!j] do decr j done;
-    if !i = 0 && !j = n - 1 then s else String.sub s !i (!j - !i + 1)
+    let j = trim_hi s i (n - 1) in
+    if i = 0 && j = n - 1 then s else String.sub s i (j - i + 1)
   end
 
 let drop n xs =
@@ -215,10 +226,12 @@ let is_ident_start c =
   (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c = '_'
 let is_ident_char c = is_ident_start c || (c >= '0' && c <= '9')
 
+let rec ident_rest s n i =
+  i >= n || (is_ident_char s.[i] && ident_rest s n (i + 1))
+
 let is_ident s =
-  String.length s > 0 && is_ident_start s.[0] &&
-  (let rec go i = i >= String.length s || (is_ident_char s.[i] && go (i + 1)) in
-   go 1)
+  let n = String.length s in
+  n > 0 && is_ident_start s.[0] && ident_rest s n 1
 
 (* issue7 #20: cap whole-file reads of compiler inputs so a huge .sa
    (or include/.sab) cannot OOM the compiler before any other budget
