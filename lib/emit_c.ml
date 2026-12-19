@@ -25334,6 +25334,61 @@ static SA_UNUSED int sa_cx_env_lookup(const char *key, const char **val,
     return 1;
   }
 }
+/* descriptor shape (komodo 68020): sa_env_get /
+   sa_env_current_exe / sa_env_current_dir return a string
+   descriptor true pointer -- len i64 at +0, bytes at +16,
+   no NUL required (one pad byte is allocated anyway).
+   Ownership stays implementation-side: the caller borrows,
+   copies out immediately and never frees, so descriptors
+   are immortal here (registered for bounds-checked loads,
+   never released); env_get absent is 0 while set-empty is
+   a len=0 descriptor.  The env buffer accessors accept
+   descriptors (data = +16, len = field, free = no-op)
+   beside the fmt handles the rest of the env family
+   still returns. */
+static void **sa_cx_descs SA_UNUSED;
+static uint64_t sa_cx_descs_n SA_UNUSED;
+static SA_UNUSED uint64_t sa_cx_desc_new(const char *data, uint64_t len) {
+  char *d;
+  if ((int64_t)len > SA_CX_DATA_MAX) sa_panic(101);
+  data = (const char *)sa_cx_stage(data, (int64_t)len);
+  d = (char *)malloc((size_t)len + 17);
+  memset(d, 0, (size_t)len + 17);
+  memcpy(d, &len, 8);
+  if (len) memcpy(d + 16, data, (size_t)len);
+  sa_cx_descs = (void **)realloc(sa_cx_descs,
+                                 (sa_cx_descs_n + 1) * sizeof(void *));
+  sa_cx_descs[sa_cx_descs_n++] = d;
+  sa_reg_add(d, len + 16);
+  return (uint64_t)(uintptr_t)d;
+}
+static SA_UNUSED int sa_cx_desc_is(uint64_t h) {
+  for (uint64_t i = 0; i < sa_cx_descs_n; i++)
+    if ((uint64_t)(uintptr_t)sa_cx_descs[i] == h) return 1;
+  return 0;
+}
+static SA_UNUSED void *sa_cx_env_buffer_data(uint64_t h) {
+  if (sa_cx_desc_is(h)) {
+    char *d = (char *)(uintptr_t)h;
+    uint64_t len;
+    memcpy(&len, d, 8);
+    sa_reg_add(d + 16, len);
+    return (void *)(d + 16);
+  }
+  return sa_fmt_data(h);
+}
+static SA_UNUSED uint64_t sa_cx_env_buffer_len(uint64_t h) {
+  if (sa_cx_desc_is(h)) {
+    uint64_t len;
+    memcpy(&len, (char *)(uintptr_t)h, 8);
+    return len;
+  }
+  return sa_fmt_len(h);
+}
+static SA_UNUSED int32_t sa_cx_env_buffer_free(uint64_t h) {
+  if (sa_cx_desc_is(h)) return 0;
+  return sa_fmt_free(h);
+}
 static SA_UNUSED uint64_t sa_cx_env_get(void *k, int64_t klen) {
   sa_cx_env_slice ks = sa_cx_env_in(k, klen);
   char *key;
@@ -25343,7 +25398,7 @@ static SA_UNUSED uint64_t sa_cx_env_get(void *k, int64_t klen) {
   if (sa_cx_env_key_bad(ks)) return 0;
   key = sa_cx_env_dup(ks.p, ks.n);
   if (!sa_cx_env_lookup(key, &val, &vlen)) { free(key); return 0; }
-  h = sa_fmt_new(val, (uint64_t)vlen);
+  h = sa_cx_desc_new(val, (uint64_t)vlen);
   free(key);
   return h;
 }
@@ -25441,7 +25496,7 @@ static SA_UNUSED uint64_t sa_cx_env_current_dir(void) {
   for (;;) {
     char *buf = (char *)malloc(cap);
     if (SA_CX_ENV_GETCWD(buf, cap)) {
-      uint64_t h = sa_fmt_new(buf, (uint64_t)strlen(buf));
+      uint64_t h = sa_cx_desc_new(buf, (uint64_t)strlen(buf));
       free(buf);
       return h;
     }
@@ -25450,7 +25505,7 @@ static SA_UNUSED uint64_t sa_cx_env_current_dir(void) {
     cap *= 2;
   }
 #endif
-  return sa_fmt_new("", 0);
+  return sa_cx_desc_new("", 0);
 }
 static SA_UNUSED int32_t sa_cx_env_set_current_dir(void *p, int64_t plen) {
   sa_cx_env_slice ps = sa_cx_env_in(p, plen);
@@ -25475,9 +25530,9 @@ static SA_UNUSED uint64_t sa_cx_env_current_exe(void) {
 # ifdef __linux__
   n = (long)readlink("/proc/self/exe", buf, sizeof buf - 1);
 # endif
-  if (n > 0) return sa_fmt_new(buf, (uint64_t)n);
+  if (n > 0) return sa_cx_desc_new(buf, (uint64_t)n);
 #endif
-  return sa_fmt_new("", 0);
+  return sa_cx_desc_new("", 0);
 }
 /* growable byte buffer for JSON building */
 typedef struct {
@@ -41411,11 +41466,11 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
       | "sa_env_vars_json" when n >= 0 ->
           Some ([], "sa_cx_env_vars_json()")
       | "sa_env_buffer_data" when n >= 1 ->
-          Some ([], Printf.sprintf "sa_fmt_data((uint64_t)%s)" (p 0))
+          Some ([], Printf.sprintf "sa_cx_env_buffer_data((uint64_t)%s)" (p 0))
       | "sa_env_buffer_len" when n >= 1 ->
-          Some ([], Printf.sprintf "sa_fmt_len((uint64_t)%s)" (p 0))
+          Some ([], Printf.sprintf "sa_cx_env_buffer_len((uint64_t)%s)" (p 0))
       | "sa_env_buffer_free" when n >= 1 ->
-          Some ([], Printf.sprintf "sa_fmt_free((uint64_t)%s)" (p 0))
+          Some ([], Printf.sprintf "sa_cx_env_buffer_free((uint64_t)%s)" (p 0))
       | "sa_env_home_dir" when n >= 0 ->
           Some ([], "sa_cx_env_home_dir()")
       | "sa_env_temp_dir" when n >= 0 ->
@@ -44661,7 +44716,10 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
            "sa_cx_env_i63"; "sa_cx_env_in"; "sa_cx_env_dup";
            "sa_cx_env_ent"; "sa_cx_env_ov"; "sa_cx_env_ov_n";
            "sa_cx_env_ov_find"; "sa_cx_env_key_bad";
-           "sa_cx_env_lookup"; "sa_cx_env_get"; "sa_cx_env_has";
+           "sa_cx_env_lookup"; "sa_cx_descs"; "sa_cx_descs_n";
+           "sa_cx_desc_new"; "sa_cx_desc_is";
+           "sa_cx_env_buffer_data"; "sa_cx_env_buffer_len";
+           "sa_cx_env_buffer_free"; "sa_cx_env_get"; "sa_cx_env_has";
            "sa_cx_env_set_var"; "sa_cx_env_home_dir";
            "sa_cx_env_temp_dir"; "sa_cx_env_xdg_home";
            "sa_cx_env_xdg_dirs"; "sa_cx_env_current_dir";

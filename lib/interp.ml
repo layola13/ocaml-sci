@@ -495,6 +495,7 @@ type interp = {
   next_handle : int ref;
   next_block : int ref;
   next_fmt : int ref;
+  desc_blocks : (int, unit) Hashtbl.t;
   text_cache : (string, tvalue) Hashtbl.t;
   labels : (string, (string, int) Hashtbl.t) Hashtbl.t;
   argv : string list;
@@ -617,6 +618,7 @@ let create ~argv ~gas_limit ~stdout_cb ~stderr_cb m =
       next_handle = ref 100000;
       next_block = ref 1;
       next_fmt = ref 1;
+      desc_blocks = Hashtbl.create 8;
       text_cache = Hashtbl.create 8;
       labels = Hashtbl.create 16;
       argv;
@@ -882,6 +884,40 @@ let intern_text it s =
       let v = VPtr (id, 0L) in
       Hashtbl.replace it.text_cache s v;
       v
+
+(* descriptor shape (komodo 68020): sa_env_get /
+   sa_env_current_exe / sa_env_current_dir return a string
+   descriptor block -- len i64 at +0, bytes at +16, no NUL
+   required; borrowed, never freed by the caller, so the
+   block is immortal here.  desc_blocks marks descriptor
+   block ids so the env buffer accessors can accept them
+   beside fmt handles. *)
+let desc_new it s =
+  let id = !(it.next_block) in
+  incr it.next_block;
+  let len = String.length s in
+  let bytes = Bytes.make (16 + len) '\000' in
+  write_bytes_le bytes 0L 8 (Int64.of_int len);
+  Bytes.blit_string s 0 bytes 16 len;
+  Hashtbl.replace it.blocks id bytes;
+  Hashtbl.replace it.desc_blocks id ();
+  VPtr (id, 0L)
+
+let desc_len it id off =
+  match Hashtbl.find_opt it.blocks id with
+  | Some bytes ->
+      let o = Int64.to_int off in
+      if o < 0 || o + 8 > Bytes.length bytes then 0L
+      else begin
+        let acc = ref 0L in
+        for i = 7 downto 0 do
+          acc :=
+            Int64.logor (Int64.shift_left !acc 8)
+              (Int64.of_int (Char.code (Bytes.get bytes (o + i))))
+        done;
+        !acc
+      end
+  | None -> 0L
 
 let eval_value it frame v =
   match v with
@@ -27608,7 +27644,7 @@ and call_builtin it name args =
       if key = "" || String.contains key '\000' || String.contains key '='
       then VInt 0L
       else (match env_lookup it key with
-            | Some v -> fmt_new it v
+            | Some v -> desc_new it v
             | None -> VInt 0L)
   | "sa_env_has" ->
       let klen = Int64.to_int (to_int64 (need 1)) in
@@ -27639,7 +27675,7 @@ and call_builtin it name args =
         VInt 0L
       end
   | "sa_env_current_dir" ->
-      fmt_new it (try Unix.getcwd () with _ -> "")
+      desc_new it (try Unix.getcwd () with _ -> "")
   | "sa_env_set_current_dir" ->
       let plen = Int64.to_int (to_int64 (need 1)) in
       let path = bytes_of_ptr it (need 0) plen in
@@ -27657,7 +27693,7 @@ and call_builtin it name args =
               | None ->
                   (match pick "TEMP" with Some v -> v | None -> "/tmp")))
   | "sa_env_current_exe" ->
-      fmt_new it (try Unix.readlink "/proc/self/exe" with _ -> "")
+      desc_new it (try Unix.readlink "/proc/self/exe" with _ -> "")
   | "sa_env_home_dir" ->
       (match env_lookup it "HOME" with
        | Some v -> fmt_new it v
@@ -27752,19 +27788,30 @@ and call_builtin it name args =
   | "sa_env_xdg_config_dirs" ->
       env_xdg_dirs "XDG_CONFIG_DIRS" "/etc/xdg"
   | "sa_env_buffer_data" ->
-      let h = Int64.to_int (to_int64 (need 0)) in
-      (match Hashtbl.find_opt it.fmt_buffers h with
-       | Some s -> intern_text it s
-       | None -> null_ptr)
+      (match need 0 with
+       | VPtr (id, off) when Hashtbl.mem it.desc_blocks id ->
+           VPtr (id, Int64.add off 16L)
+       | v ->
+           let h = Int64.to_int (to_int64 v) in
+           (match Hashtbl.find_opt it.fmt_buffers h with
+            | Some s -> intern_text it s
+            | None -> null_ptr))
   | "sa_env_buffer_len" ->
-      let h = Int64.to_int (to_int64 (need 0)) in
-      (match Hashtbl.find_opt it.fmt_buffers h with
-       | Some s -> VInt (Int64.of_int (String.length s))
-       | None -> VInt 0L)
+      (match need 0 with
+       | VPtr (id, off) when Hashtbl.mem it.desc_blocks id ->
+           VInt (desc_len it id off)
+       | v ->
+           let h = Int64.to_int (to_int64 v) in
+           (match Hashtbl.find_opt it.fmt_buffers h with
+            | Some s -> VInt (Int64.of_int (String.length s))
+            | None -> VInt 0L))
   | "sa_env_buffer_free" ->
-      let h = Int64.to_int (to_int64 (need 0)) in
-      Hashtbl.remove it.fmt_buffers h;
-      VInt 0L
+      (match need 0 with
+       | VPtr (id, _) when Hashtbl.mem it.desc_blocks id -> VInt 0L
+       | v ->
+           let h = Int64.to_int (to_int64 v) in
+           Hashtbl.remove it.fmt_buffers h;
+           VInt 0L)
   | "sa_io_stdin" -> VInt 1L
   | "sa_io_stdout" -> VInt 2L
   | "sa_io_stderr" -> VInt 3L
