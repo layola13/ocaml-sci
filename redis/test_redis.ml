@@ -527,7 +527,44 @@ let xport = 16000 + (Unix.getpid () mod 2000) in
    send_cmd pub ["PUBLISH"; "gone"; "anyone"];
    check "xconn-disconnect-cleanup"
      (contains (recv_until pub ":0\r\n") ":0\r\n");
+   (* inline commands over the socket: plain-text lines, quoted args,
+      empty line ignored, unbalanced quotes error, mixed with RESP *)
+   let send_raw fd raw =
+     ignore (Unix.write fd (Bytes.of_string raw) 0 (String.length raw)) in
+   send_raw pub "PING\r\n";
+   check "inline-ping" (contains (recv_until pub "+PONG\r\n") "+PONG\r\n");
+   send_raw pub "SET ikey \"hello world\"\r\n";
+   check "inline-set-dquoted" (contains (recv_until pub "+OK\r\n") "+OK\r\n");
+   send_raw pub "GET ikey\n";
+   check "inline-get-lf"
+     (contains (recv_until pub "$11\r\nhello world\r\n") "$11\r\nhello world\r\n");
+   send_raw pub "SET ikey 'it\\'s ok'\r\nGET ikey\r\n";
+   check "inline-squoted-escape"
+     (contains (recv_until pub "$7\r\nit's ok\r\n") "$7\r\nit's ok\r\n");
+   send_raw pub "SET ikey \"a\\x41\\tb\"\r\nGET ikey\r\n";
+   check "inline-hex-tab-escape"
+     (contains (recv_until pub "$4\r\naA\tb\r\n") "$4\r\naA\tb\r\n");
+   send_raw pub "\r\nPING inline-arg\r\n";
+   check "inline-empty-line-ignored"
+     (contains (recv_until pub "$10\r\ninline-arg\r\n") "$10\r\ninline-arg\r\n");
+   send_raw pub "SET ikey \"unterminated\r\n";
+   check "inline-unbalanced-quotes"
+     (contains (recv_until pub "unbalanced quotes") "unbalanced quotes");
+   send_raw pub "PING\r\n";
+   ignore (recv_until pub "+PONG\r\n");
+   check "inline-after-error-alive" true;
    Unix.close pub;
    Unix.kill xpid Sys.sigkill;
    ignore (Unix.waitpid [] xpid));
+check "ping-arg" (Store.exec ["PING";"hi"] = Resp.Bulk (Some "hi"));
+check "ping-arity" (match Store.exec ["PING";"a";"b"] with Resp.Error _ -> true | _ -> false);
+check "inline-split-basic" (Resp.split_inline "  SET  k   v " = Ok ["SET";"k";"v"]);
+check "inline-split-empty" (Resp.split_inline "   " = Ok []);
+check "inline-split-dquote" (Resp.split_inline "SET k \"a b\"" = Ok ["SET";"k";"a b"]);
+check "inline-split-escapes" (Resp.split_inline "SET k \"a\\nb\\x43\"" = Ok ["SET";"k";"a\nbC"]);
+check "inline-split-squote" (Resp.split_inline "SET k 'a\\'b'" = Ok ["SET";"k";"a'b"]);
+check "inline-split-squote-backslash" (Resp.split_inline "SET k 'a\\nb'" = Ok ["SET";"k";"a\\nb"]);
+check "inline-split-unterminated" (match Resp.split_inline "SET k \"abc" with Result.Error _ -> true | Ok _ -> false);
+check "inline-split-junk-after-quote" (match Resp.split_inline "SET k \"a\"b" with Result.Error _ -> true | Ok _ -> false);
+check "inline-split-quote-in-token" (match Resp.split_inline "SET k a\"b" with Result.Error _ -> true | Ok _ -> false);
 check "subscribed-limit" (let c=Store.make_conn () in ignore (Store.exec_conn c ["SUBSCRIBE";"ch"]); match Store.exec_conn c ["GET";"k"] with Resp.Error _->true|_->false);print_endline "redis tests OK"

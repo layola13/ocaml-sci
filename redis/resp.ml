@@ -27,3 +27,71 @@ let parse s =
       | _->None)|None->None)
   | _ -> None in
  go 0
+
+(* Inline command splitting, following Redis sdssplitargs: whitespace
+   separated tokens; double quotes support the usual backslash and hex
+   escapes (any other escaped char is literal); single quotes support an
+   escaped single quote only.  A quote inside an unquoted token, junk right after a closing
+   quote, or an unterminated quote is a protocol error. *)
+let split_inline s =
+  let n = String.length s in
+  let is_space c = c = ' ' || c = '\t' || c = '\r' || c = '\n' in
+  let hex c =
+    if c >= '0' && c <= '9' then Some (Char.code c - Char.code '0')
+    else if c >= 'a' && c <= 'f' then Some (10 + Char.code c - Char.code 'a')
+    else if c >= 'A' && c <= 'F' then Some (10 + Char.code c - Char.code 'A')
+    else None
+  in
+  let err = Result.Error "ERR Protocol error: unbalanced quotes in request" in
+  let rec tokens i acc =
+    let i = ref i in
+    while !i < n && is_space s.[!i] do incr i done;
+    if !i >= n then Ok (List.rev acc)
+    else if s.[!i] = '"' then begin
+      incr i;
+      let buf = Buffer.create 16 and closed = ref false in
+      while not !closed && !i < n do
+        match s.[!i] with
+        | '"' -> closed := true; incr i
+        | '\\' when !i + 1 < n ->
+            (match s.[!i + 1] with
+             | 'x' when !i + 3 < n ->
+                 (match hex s.[!i + 2], hex s.[!i + 3] with
+                  | Some hi, Some lo ->
+                      Buffer.add_char buf (Char.chr (hi * 16 + lo)); i := !i + 4
+                  | _ -> Buffer.add_char buf 'x'; i := !i + 2)
+             | 'n' -> Buffer.add_char buf '\n'; i := !i + 2
+             | 'r' -> Buffer.add_char buf '\r'; i := !i + 2
+             | 't' -> Buffer.add_char buf '\t'; i := !i + 2
+             | 'a' -> Buffer.add_char buf '\007'; i := !i + 2
+             | 'b' -> Buffer.add_char buf '\008'; i := !i + 2
+             | c -> Buffer.add_char buf c; i := !i + 2)
+        | c -> Buffer.add_char buf c; incr i
+      done;
+      if not !closed || (!i < n && not (is_space s.[!i])) then err
+      else tokens !i (Buffer.contents buf :: acc)
+    end
+    else if s.[!i] = '\'' then begin
+      incr i;
+      let buf = Buffer.create 16 and closed = ref false in
+      while not !closed && !i < n do
+        match s.[!i] with
+        | '\'' -> closed := true; incr i
+        | '\\' when !i + 1 < n && s.[!i + 1] = '\'' ->
+            Buffer.add_char buf '\''; i := !i + 2
+        | c -> Buffer.add_char buf c; incr i
+      done;
+      if not !closed || (!i < n && not (is_space s.[!i])) then err
+      else tokens !i (Buffer.contents buf :: acc)
+    end
+    else begin
+      let start = !i and bad = ref false in
+      while !i < n && not (is_space s.[!i]) do
+        if s.[!i] = '"' || s.[!i] = '\'' then bad := true;
+        incr i
+      done;
+      if !bad then err
+      else tokens !i (String.sub s start (!i - start) :: acc)
+    end
+  in
+  tokens 0 []

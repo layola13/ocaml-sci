@@ -47,21 +47,45 @@ let serve port =
   in
   let run_commands c =
     let rec drain () =
-      match Resp.parse c.inbuf with
-      | Some (Resp.Array (Some xs), used) ->
-          c.inbuf <- String.sub c.inbuf used (String.length c.inbuf - used);
-          let args =
-            List.filter_map
-              (function Resp.Bulk (Some a) -> Some a | _ -> None)
-              xs
-          in
-          let reply = Store.exec_conn c.conn args in
-          c.outbuf <- c.outbuf ^ Resp.encode reply;
-          (* PUBLISH (or anything queueing messages) must reach subscribers
-             on other connections now, not after their next command. *)
-          drain_all ();
-          drain ()
-      | _ -> ()
+      if c.inbuf = "" then ()
+      else if c.inbuf.[0] = '*' then
+        match Resp.parse c.inbuf with
+        | Some (Resp.Array (Some xs), used) ->
+            c.inbuf <- String.sub c.inbuf used (String.length c.inbuf - used);
+            let args =
+              List.filter_map
+                (function Resp.Bulk (Some a) -> Some a | _ -> None)
+                xs
+            in
+            let reply = Store.exec_conn c.conn args in
+            c.outbuf <- c.outbuf ^ Resp.encode reply;
+            (* PUBLISH (or anything queueing messages) must reach subscribers
+               on other connections now, not after their next command. *)
+            drain_all ();
+            drain ()
+        | _ -> () (* incomplete RESP array: wait for more bytes *)
+      else
+        (* Inline command: one plain-text line, e.g. PING or
+           SET k "hello world".  Wait for the full line before running. *)
+        match String.index_opt c.inbuf '\n' with
+        | None -> ()
+        | Some j ->
+            let line = String.sub c.inbuf 0 j in
+            let line =
+              if line <> "" && line.[String.length line - 1] = '\r' then
+                String.sub line 0 (String.length line - 1)
+              else line
+            in
+            c.inbuf <-
+              String.sub c.inbuf (j + 1) (String.length c.inbuf - j - 1);
+            (match Resp.split_inline line with
+             | Ok [] -> () (* empty line: ignored, as in Redis *)
+             | Ok args ->
+                 let reply = Store.exec_conn c.conn args in
+                 c.outbuf <- c.outbuf ^ Resp.encode reply;
+                 drain_all ()
+             | Result.Error e -> c.outbuf <- c.outbuf ^ Resp.encode (Resp.Error e));
+            drain ()
     in
     drain ()
   in
