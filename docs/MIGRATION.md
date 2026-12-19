@@ -1137,8 +1137,8 @@ DONE/ready=0，状态错误报错 1 且槽清零），reset 后
 再 step 按当时事务状态重执行。多 db 独立：各自
 快照与状态互不影响。界外形报错 1 且槽清零：事务
 语句带 ? 参数或尾随垃圾、BEGIN DEFERRED/
-IMMEDIATE/EXCLUSIVE、SAVEPOINT/RELEASE/
-ROLLBACK TO（SQLite 合法而本引擎界外，明记偏离）。
+IMMEDIATE/EXCLUSIVE。SAVEPOINT/RELEASE/
+ROLLBACK TO 于单元 92 补齐（见该条目）。
 ASM 快照新区 sa_sqlite_txn_snap 16 槽 x 65536
 （每 db 整槽拷贝）+ sa_sqlite_txn_active 16 qword，
 追加于 .bss 末尾（json buf 之后），既有符号偏移
@@ -2192,6 +2192,110 @@ prepare 只校验形、step 生效、reset 后重执行
 索引/CHECK 文本引用再压缩列名/行格/notnull 与
 default 掩码及格/唯一集与索引下标/rowid 下标，
 既有符号偏移不动，
+sqlite CREATE TABLE AS SELECT（单元 91，interp 与
+ASM 同语义，丑小鸭自定方向）：CREATE TABLE
+[IF NOT EXISTS] t [(列名清单)] AS SELECT...，
+SELECT 为既有全组合面（FROM 必备，WHERE/JOIN/
+LEFT JOIN/聚合/GROUP BY/HAVING/DISTINCT/
+ORDER BY/LIMIT/OFFSET/UNION[ALL]/IN 与 EXISTS
+与标量子查询/表达式与函数/CASE/CAST，? 按书写
+序绑定、未绑 NULL）；列名清单是本引擎扩展
+（python3 sqlite3 实测清单形语法错、明记），清单
+覆盖结果列名、个数须与结果列数一致否则报错 1
+不建表，清单重名（大小写不敏感）/空/超 8 个
+解析期报错 1。无清单时列名取 SELECT 结果列名：
+别名、裸列名（限定形取裸名）、表达式修剪后源
+文本、聚合取本引擎规范名（count(*)/sum(x)/
+count(distinct x)，小写函数名；SQLite 取书写
+原文如 COUNT(*)，明记偏离）；重名列名同 SQLite
+实测自动改名：后出现者依次试原名加 :1、:2……
+取首个未被占用者（大小写不敏感判占用，如
+x,X,x 得 x、x:1、x:2，x as "x:1",x,x 得
+x:1、x、x:2；本引擎无引号标识符，别名 x:1
+只能由改名产生）；最终列名超 15B（含改名后、
+表达式/聚合名）报错 1 不建表（SQLite 无此界、
+明记），清单覆盖时结果名不参与判定、超长亦可。
+行数界 32（ORDER BY/LIMIT 窗口后判定，JOIN
+128 行界与 UNION 64 行界沿既有）、列界 8（JOIN
+星号展开超 8 报错）、四表界：超界报错 1 整批
+原子不建表；表名已存报错 1，IF NOT EXISTS
+已存跳过且不校验不执行内层 SELECT（同 SQLite
+实测，坏表名/坏列名亦跳过，坏形解析仍报错），
+与索引重名报错 1 且 IF NOT EXISTS 不豁免
+（同实测，内层不校验）；新表无约束无默认无
+索引无 rowid 别名（重行/NULL 行可再插入），
+事务内可回滚、DROP 后可重建、其后 ALTER/
+CREATE INDEX 照常。路径面沿既有 DDL：
+query_json 报错 1 且 out 槽清零不生效，exec/
+step 生效（step_json ready=0、sqlite3_step
+DONE），prepare 目标不存在时校验内层引用、
+目标已存或与索引重名时只校验形（step 再判
+跳过/报错，SQLite prepare 即报已存、明记偏离，
+沿单元 89/90），reset 后重执行按当时状态判定
+（已建则报错、IF NOT EXISTS 则跳过），? 绑定
+在 step 生效。坏形报错 1、out 槽清零、不建表
+不改既有表：AS VALUES、AS (SELECT...)、
+TEMP/TEMPORARY、WITHOUT ROWID、RETURNING、
+尾随垃圾、内层未知表/列（目标不存在时）。
+旧语料无把 CTAS 当坏形的语句。ASM kind 11：
+目标名/清单暂存 scratch+8600000，SELECT 解析
+与执行复用既有路径，三条输出路径（普通/聚合、
+JOIN、UNION）窗口处捕获列名与行格至暂存区，
+全校验（界/清单个数/改名后列名长）后才落槽，
+既有符号偏移不动，
+sqlite SAVEPOINT/RELEASE/ROLLBACK TO（单元 92，
+interp 与 ASM 同语义，丑小鸭自定方向）：
+SAVEPOINT name、RELEASE [SAVEPOINT] name、
+ROLLBACK [TRANSACTION] TO [SAVEPOINT] name
+（大小写不敏感、尾分号/空白同既有）。事务外
+SAVEPOINT 起事务（等价 BEGIN 加保存点）：
+RELEASE 最外层保存点即提交结束事务，
+COMMIT/END 提交、ROLLBACK 全回滚到
+SAVEPOINT 前，SAVEPOINT 后 BEGIN 报错 1 状态
+不变。事务内 SAVEPOINT 压栈，同名可重复压、
+RELEASE/ROLLBACK TO 命中最近同名；RELEASE
+弹掉该保存点及其后全部（BEGIN 起的事务弹到
+最外层仍在事务内、其后 COMMIT/ROLLBACK
+照常），ROLLBACK TO 恢复该保存点快照、保留
+该保存点可重复回滚、弹掉其后保存点、事务
+继续；未知 RELEASE/ROLLBACK TO 报错 1 状态
+不变。BEGIN 后保存点随 COMMIT/END/ROLLBACK
+全量结束一并清栈。快照为整 db（interp 深拷贝
+表加索引登记，ASM 整槽 65536 拷贝），DDL/
+DML/建删索引/约束登记/ALTER 均随回滚。
+可选 SAVEPOINT 关键字先消费：RELEASE
+SAVEPOINT 与 ROLLBACK TO SAVEPOINT 单独为
+不完整形报错 1（同 SQLite），SAVEPOINT 本身
+可作名（SAVEPOINT SAVEPOINT 合法，须 RELEASE
+SAVEPOINT SAVEPOINT 释放）；BEGIN/END/
+RELEASE/ROLLBACK 亦可作名，SQLite 在该位置
+拒绝的保留词（TRANSACTION/TO/COMMIT/SELECT/
+TABLE/WHERE 等，python3 sqlite3 实测全表）
+报错 1。界（明记偏离）：每 db 至多 8 个保存
+点（恰界可达、第 9 个报错 1 状态不变，SQLite
+无此界）、名 ≤15B（恰 15B 可达、16B 报错，
+沿既有标识符口径）、无引号标识符（单引号/
+双引号/方括号/反引号名报错 1，SQLite 合法而
+本引擎界外，沿既有 name 口径不新开面）。路径
+面同事务语句：exec 生效；query_json 报错 1
+槽清零不生效；prepare（门面与 sqlite3）只
+校验形不查状态，step/step_json 生效（DONE/
+ready=0，状态错误报错 1 槽清零），reset 重
+执行按当时状态。多 db 独立栈；close 未提交
+（含 SAVEPOINT 起的事务）回滚后关闭、槽复用
+无残留。坏形报错 1：缺名、? 参数、尾随垃圾、
+双分号、保留词名、超 15B 名、引号名。旧语料
+同步：单元 72 语料 S11/S12（savepoint s/
+release s）改期望为成功（起事务又提交、净无
+事务，S13 rollback to s 仍未知报错），计数
+不变；单元 72 条目界外一句改指本条。ASM
+kind 7 扩 op 3/4/5（名 scratch+128）：保存点
+快照新区 sa_sqlite_sp_snap 16 db x 8 x 65536
+加 sa_sqlite_sp_meta 16 x 256（深度、事务
+来源标志、名字栈 8 x 16B），追加于 .bss 末尾
+（sa_sqlite_txn_active 之后），既有符号偏移
+不动；open/close 清 meta，快照只在活深度下
+读、槽复用无残留，
 sys 文件内在函数与 sa_std_read.
 sa_std 声明 extern 已全覆盖；剩余工作为语料回归、边界加固与性能。
 

@@ -906,8 +906,18 @@ type my_result = {
    statement is SQLITE_ERROR (non-SELECT, as usual);
    prepare only validates the shape, step executes
    (DONE / ready=0, state errors at step).  ? params,
-   trailing junk, BEGIN DEFERRED/IMMEDIATE/EXCLUSIVE,
-   SAVEPOINT/RELEASE/ROLLBACK TO are SQLITE_ERROR.
+   trailing junk and BEGIN DEFERRED/IMMEDIATE/
+   EXCLUSIVE are SQLITE_ERROR.  Unit 92 adds
+   SAVEPOINT name / RELEASE [SAVEPOINT] name /
+   ROLLBACK [TRANSACTION] TO [SAVEPOINT] name:
+   SAVEPOINT outside a transaction starts one
+   (releasing the outermost commits), at most 8
+   savepoints per db, same-name nesting hits the
+   nearest, ROLLBACK TO keeps its savepoint,
+   unknown names error with the state unchanged;
+   names are the plain <= 15-byte identifier bound
+   minus the words SQLite refuses there, no
+   quoted identifiers (documented deviations).
    Unit 73 adds indexes: CREATE [UNIQUE] INDEX
    [IF NOT EXISTS] name ON t(col, ...) and DROP INDEX
    [IF EXISTS] name, at most 8 indexes per db, 1-8
@@ -1254,8 +1264,19 @@ type sqlite_db = {
   mutable sq_tables : sqlite_table list;
   mutable sq_indexes : sqlite_index list;
   (* unit 72: BEGIN snapshot of sq_tables (unit 73:
-     and sq_indexes), None = no transaction open *)
+     and sq_indexes), None = no transaction open;
+     unit 92: a SAVEPOINT outside a transaction also
+     fills it (the pre-savepoint state a full
+     ROLLBACK returns to) *)
   mutable sq_txn : (sqlite_table list * sqlite_index list) option;
+  (* unit 92: savepoint stack, most recent first, at
+     most 8 entries (name as written, full snapshot);
+     sq_sp_origin is true when the open transaction
+     was started by SAVEPOINT rather than BEGIN, so
+     releasing the outermost savepoint commits *)
+  mutable sq_sp :
+    (string * (sqlite_table list * sqlite_index list)) list;
+  mutable sq_sp_origin : bool;
 }
 
 
@@ -1366,8 +1387,10 @@ type sqlite_parsed =
                  * sqlite_returning
   | Sq_delete of string * sqlite_where * sqlite_returning
   | Sq_drop of bool * string
-  (* unit 72: 0 BEGIN, 1 COMMIT/END, 2 ROLLBACK *)
-  | Sq_txn of int
+  (* unit 72: 0 BEGIN, 1 COMMIT/END, 2 ROLLBACK;
+     unit 92: 3 SAVEPOINT, 4 RELEASE, 5 ROLLBACK TO,
+     with the savepoint name ("" for ops 0-2) *)
+  | Sq_txn of int * string
   (* unit 73: unique, if_not_exists, name, table, cols *)
   | Sq_create_index of bool * bool * string * string * string list
   | Sq_drop_index of bool * string
@@ -1382,6 +1405,11 @@ type sqlite_parsed =
   | Sq_alter_rename_table of string * string
   | Sq_alter_rename_col of string * string * string
   | Sq_alter_drop_col of string * string
+  (* unit 91: CREATE TABLE [IF NOT EXISTS] t
+     [(col, ...)] AS SELECT ... (the column list is
+     an extension; SQLite rejects it) *)
+  | Sq_ctas of bool * string * string list option
+               * sqlite_parsed
 
 type sqlite_stmt = {
   sq_stmt_db : int;
@@ -1509,6 +1537,35 @@ let sq_parse (sql : string) : sqlite_parsed =
   let name () =
     let w = ident () in
     if String.length w > 15 then err ();
+    w
+  in
+  (* unit 92 savepoint name: the plain name() bound
+     (<= 15 bytes, no quoted identifiers, as
+     everywhere in this engine), minus the words
+     SQLite itself refuses in this position
+     (python3 sqlite3 measured; BEGIN / END /
+     RELEASE / ROLLBACK / SAVEPOINT are allowed
+     names there and here) *)
+  let sp_name () =
+    let w = name () in
+    (match sq_upper w with
+     | "ADD" | "ALL" | "ALTER" | "AND" | "AS"
+     | "AUTOINCREMENT" | "BETWEEN" | "CASE" | "CAST"
+     | "CHECK" | "COLLATE" | "COLUMN" | "COMMIT"
+     | "CONFLICT" | "CONSTRAINT" | "CREATE" | "CROSS"
+     | "DEFAULT" | "DEFERRABLE" | "DELETE" | "DISTINCT"
+     | "DROP" | "ELSE" | "EXCEPT" | "FOREIGN" | "FROM"
+     | "GENERATED" | "GLOB" | "GROUP" | "HAVING" | "IN"
+     | "INDEX" | "INDEXED" | "INNER" | "INSERT"
+     | "INTERSECT" | "INTO" | "IS" | "ISNULL" | "JOIN"
+     | "LEFT" | "LIKE" | "LIMIT" | "NATURAL" | "NOT"
+     | "NOTNULL" | "NULL" | "ON" | "OR" | "ORDER"
+     | "OUTER" | "PRIMARY" | "REFERENCES" | "RETURNING"
+     | "RIGHT" | "SELECT" | "SET" | "TABLE" | "THEN"
+     | "TO" | "TRANSACTION" | "UNION" | "UNIQUE"
+     | "UPDATE" | "USING" | "VALUES" | "VIRTUAL"
+     | "WHEN" | "WHERE" -> err ()
+     | _ -> ());
     w
   in
   let colref () =
@@ -2484,371 +2541,9 @@ let sq_parse (sql : string) : sqlite_parsed =
       Some (Some (go []))
     end
   in
-  let stmt =
-    let kw = sq_upper (ident ()) in
-    if kw = "CREATE" then begin
-      (* unit 73: CREATE [UNIQUE] INDEX ... | CREATE TABLE *)
-      let unique = accept_kw "UNIQUE" in
-      let is_index =
-        if unique then begin expect_kw "INDEX"; true end
-        else accept_kw "INDEX"
-      in
-      if is_index then begin
-        let if_not_exists =
-          if accept_kw "IF" then begin
-            expect_kw "NOT"; expect_kw "EXISTS"; true
-          end else false
-        in
-        let iname = name () in
-        expect_kw "ON";
-        let tname = name () in
-        expect_char '(';
-        let rec cols acc =
-          let col = name () in
-          let acc = col :: acc in
-          if accept_char ',' then cols acc
-          else begin expect_char ')'; List.rev acc end
-        in
-        let cs = cols [] in
-        if List.length cs > 8 then err ();
-        let seen = Hashtbl.create 4 in
-        List.iter
-          (fun c ->
-             let u = sq_upper c in
-             if Hashtbl.mem seen u then err ();
-             Hashtbl.replace seen u ())
-          cs;
-        Sq_create_index (unique, if_not_exists, iname, tname, cs)
-      end else begin
-      expect_kw "TABLE";
-      let if_not_exists =
-        if accept_kw "IF" then begin
-          expect_kw "NOT"; expect_kw "EXISTS"; true
-        end else false
-      in
-      let tname = name () in
-      expect_char '(';
-      (* unit 74: column definitions with optional type
-         words then column constraints, then table
-         constraints PRIMARY KEY(cols) / UNIQUE(cols).
-         Uniqueness sets are staged by column name and
-         resolved at execution, so an unknown
-         table-constraint column, multiple PRIMARY KEY
-         declarations and the 8-set bound are step-time
-         errors (skipped by IF NOT EXISTS on an existing
-         table); bad shapes error here.  At most 64 sets
-         stage (unreachable within 511 bytes). *)
-      let cols_rev = ref [] in
-      let notnull_rev = ref [] in
-      let inttype_rev = ref [] in
-      let defaults_rev = ref [] in
-      let checks_rev = ref [] in
-      let checks_total = ref 0 in
-      let add_check () =
-        if List.length !checks_rev >= 8 then err ();
-        let (w, len) = check_conds () in
-        checks_total := !checks_total + 8 + len;
-        if !checks_total > 1792 then err ();
-        checks_rev := (w, len) :: !checks_rev
-      in
-      let sets_rev = ref [] in
-      let pk_count = ref 0 in
-      let seen_table_constr = ref false in
-      let add_set names kind =
-        if List.length !sets_rev >= 64 then err ();
-        sets_rev := (names, kind) :: !sets_rev
-      in
-      let rec entry () =
-        let w = ident () in
-        let uw = sq_upper w in
-        if uw = "PRIMARY" || uw = "UNIQUE" then begin
-          (* table constraint: only after >= 1 column *)
-          if !cols_rev = [] then err ();
-          seen_table_constr := true;
-          let kind =
-            if uw = "PRIMARY" then begin
-              expect_kw "KEY"; incr pk_count; 1
-            end else 0
-          in
-          expect_char '(';
-          let rec names acc =
-            let c = name () in
-            ignore (accept_kw "ASC" || accept_kw "DESC");
-            let acc = c :: acc in
-            if List.length acc > 8 then err ();
-            if accept_char ',' then names acc
-            else begin expect_char ')'; List.rev acc end
-          in
-          add_set (names []) kind
-        end else if uw = "CHECK" || uw = "CONSTRAINT" then begin
-          (* unit 88 table CHECK, optionally named
-             (CONSTRAINT name CHECK; the name is not
-             stored); only after >= 1 column *)
-          if !cols_rev = [] then err ();
-          seen_table_constr := true;
-          if uw = "CONSTRAINT" then begin
-            ignore (name ());
-            expect_kw "CHECK"
-          end;
-          add_check ()
-        end else if uw = "FOREIGN" || uw = "DEFAULT"
-        then err ()
-        else begin
-          if !seen_table_constr then err ();
-          if String.length w > 15 then err ();
-          if List.length !cols_rev >= 8 then err ();
-          let notnull = ref false in
-          let type_count = ref 0 in
-          let int_type = ref false in
-          let constr_seen = ref false in
-          let col_pk = ref false in
-          let col_uq = ref false in
-          let col_default = ref None in
-          let rec words () =
-            match peek () with
-            | Some (',' | ')') -> ()
-            | Some c when is_ident_start c ->
-                let tw = ident () in
-                (match sq_upper tw with
-                 | "PRIMARY" ->
-                     expect_kw "KEY";
-                     let desc =
-                       if accept_kw "DESC" then true
-                       else begin ignore (accept_kw "ASC"); false end
-                     in
-                     incr pk_count;
-                     constr_seen := true;
-                     if not !col_pk then begin
-                       col_pk := true;
-                       add_set [ w ] (if desc then 2 else 1)
-                     end
-                 | "UNIQUE" ->
-                     constr_seen := true;
-                     if not !col_uq then begin
-                       col_uq := true; add_set [ w ] 0
-                     end
-                 | "NOT" ->
-                     expect_kw "NULL";
-                     constr_seen := true; notnull := true
-                 | "NULL" -> constr_seen := true
-                 | "DEFAULT" ->
-                     (* unit 87: one DEFAULT per column
-                        (duplicate errors, documented
-                        bound); the value is a literal or
-                        parenthesised constant expression *)
-                     if !col_default <> None then err ();
-                     constr_seen := true;
-                     col_default := Some (default_value ())
-                 | "CHECK" ->
-                     (* unit 88 column CHECK *)
-                     constr_seen := true;
-                     add_check ()
-                 | "CONSTRAINT" ->
-                     constr_seen := true;
-                     ignore (name ());
-                     expect_kw "CHECK";
-                     add_check ()
-                 | "REFERENCES"
-                 | "COLLATE" | "GENERATED"
-                 | "FOREIGN" | "AUTOINCREMENT" | "ON" -> err ()
-                 | _ ->
-                     if !constr_seen then err ();
-                     incr type_count;
-                     int_type :=
-                       !type_count = 1 && sq_upper tw = "INTEGER");
-                words ()
-            | _ -> err ()
-          in
-          words ();
-          cols_rev := w :: !cols_rev;
-          notnull_rev := !notnull :: !notnull_rev;
-          inttype_rev := !int_type :: !inttype_rev;
-          defaults_rev := !col_default :: !defaults_rev
-        end;
-        if accept_char ',' then entry ()
-        else expect_char ')'
-      in
-      entry ();
-      let cs = List.rev !cols_rev in
-      let seen = Hashtbl.create 4 in
-      List.iter
-        (fun c ->
-           let u = sq_upper c in
-           if Hashtbl.mem seen u then err ();
-           Hashtbl.replace seen u ())
-        cs;
-      Sq_create (if_not_exists, tname, cs,
-                 List.rev !notnull_rev, List.rev !inttype_rev,
-                 List.rev !sets_rev, !pk_count,
-                 List.rev !defaults_rev,
-                 List.rev !checks_rev)
-      end
-    end else if kw = "INSERT" || kw = "REPLACE" then begin
-      (* unit 84: INSERT OR IGNORE / OR REPLACE / OR
-         ABORT (= plain); OR FAIL / OR ROLLBACK and any
-         other OR word are outside the slice.  The
-         REPLACE verb is INSERT OR REPLACE, no OR clause
-         after it.  Unit 85: an ON CONFLICT clause is
-         accepted only on a plain INSERT (no OR clause,
-         not the REPLACE verb). *)
-      let plain = ref (kw = "INSERT") in
-      let mode =
-        if kw = "REPLACE" then 2
-        else if accept_kw "OR" then begin
-          plain := false;
-          if accept_kw "IGNORE" then 1
-          else if accept_kw "REPLACE" then 2
-          else if accept_kw "ABORT" then 0
-          else err ()
-        end else 0
-      in
-      (* unit 85 UPSERT clause after VALUES rows or an
-         INSERT..SELECT (whose source WHERE must be
-         present, as in SQLite) *)
-      let opt_upsert src_where_present =
-        if not (accept_kw "ON") then None
-        else begin
-          if not !plain then err ();
-          if not src_where_present then err ();
-          expect_kw "CONFLICT";
-          let target =
-            if accept_char '(' then begin
-              let rec go acc =
-                let c = name () in
-                let acc = c :: acc in
-                if accept_char ',' then go acc
-                else begin expect_char ')'; List.rev acc end
-              in
-              let cs = go [] in
-              if List.length cs > 8 then err ();
-              let seen = Hashtbl.create 4 in
-              List.iter
-                (fun c ->
-                   let u = sq_upper c in
-                   if Hashtbl.mem seen u then err ();
-                   Hashtbl.replace seen u ())
-                cs;
-              Some cs
-            end else None
-          in
-          expect_kw "DO";
-          if accept_kw "NOTHING" then
-            Some { sq_up_target = target; sq_up_sets = None;
-                   sq_up_where = ([], [], 0) }
-          else begin
-            expect_kw "UPDATE";
-            if target = None then err ();
-            expect_kw "SET";
-            let rec assigns acc =
-              let col = name () in
-              expect_char '=';
-              let v =
-                if accept_kw "DEFAULT" then None
-                else Some (expr ())
-              in
-              let acc = (col, v) :: acc in
-              if accept_char ',' then assigns acc
-              else List.rev acc
-            in
-            let sets = assigns [] in
-            if List.length sets > 8 then err ();
-            let where = opt_where () in
-            Some { sq_up_target = target;
-                   sq_up_sets = Some sets;
-                   sq_up_where = where }
-          end
-        end
-      in
-      ignore (accept_kw "INTO");
-      let tname = name () in
-      let cols =
-        if accept_char '(' then begin
-          let rec go acc =
-            let c = name () in
-            let acc = c :: acc in
-            if accept_char ',' then go acc
-            else begin expect_char ')'; List.rev acc end
-          in
-          let cs = go [] in
-          if List.length cs > 8 then err ();
-          let seen = Hashtbl.create 4 in
-          List.iter
-            (fun c ->
-               let u = sq_upper c in
-               if Hashtbl.mem seen u then err ();
-               Hashtbl.replace seen u ())
-            cs;
-          Some cs
-        end else None
-      in
-      if accept_kw "DEFAULT" then begin
-        (* unit 87 INSERT DEFAULT VALUES: one all-default
-           row, no column list, no ON CONFLICT (SQLite),
-           RETURNING allowed *)
-        expect_kw "VALUES";
-        if cols <> None then err ();
-        let returning = opt_returning () in
-        Sq_insert (mode, tname, None, [ [] ], None,
-                   returning, true)
-      end else if accept_kw "SELECT" then begin
-        let src_cols =
-          if accept_char '*' then None
-          else begin
-            let item () =
-              let e = expr () in
-              match e with
-              | Sq_expr_col (None, _ as r) -> Sq_item_col (r, None)
-              | Sq_expr_col (Some _, _) -> err ()
-              | _ -> Sq_item_expr (e, "", None)
-            in
-            let rec go acc =
-              let it = item () in
-              let acc = it :: acc in
-              if List.length acc > 8 then err ();
-              if accept_char ',' then go acc else List.rev acc
-            in
-            Some (go [])
-          end
-        in
-        expect_kw "FROM";
-        let src = name () in
-        let where = opt_where () in
-        let upsert =
-          opt_upsert (let (conds, _, _) = where in conds <> [])
-        in
-        let returning = opt_returning () in
-        Sq_insert_select
-          (mode, tname, cols, src, src_cols, where, upsert,
-           returning)
-      end else begin
-      expect_kw "VALUES";
-      let row () =
-        expect_char '(';
-        let rec vals acc =
-          let v =
-            if accept_kw "DEFAULT" then Sq_default
-            else value ()
-          in
-          let acc = v :: acc in
-          if List.length acc > 8 then err ();
-          if accept_char ',' then vals acc
-          else begin expect_char ')'; List.rev acc end
-        in
-        vals []
-      in
-      let rec rows acc =
-        let r = row () in
-        let acc = r :: acc in
-        if List.length acc > 8 then err ();
-        if accept_char ',' then rows acc else List.rev acc
-      in
-      let vals = rows [] in
-      let upsert = opt_upsert true in
-      let returning = opt_returning () in
-      Sq_insert (mode, tname, cols, vals, upsert, returning,
-                 false)
-      end
-    end else if kw = "SELECT" then begin
+  (* unit 91: the SELECT parser, shared by a plain
+     SELECT statement and CREATE TABLE AS SELECT *)
+  let parse_select () =
       (* aggregate call after its function name w; '(' consumed *)
       let agg_call w =
         (* unit 80: optional DISTINCT / ALL before the
@@ -3060,7 +2755,414 @@ let sq_parse (sql : string) : sqlite_parsed =
         Sq_select (distinct, tname, join, cols, where, group,
                    having, order, limit, offset)
       end
-    end else if kw = "UPDATE" then begin
+  in
+  let stmt =
+    let kw = sq_upper (ident ()) in
+    if kw = "CREATE" then begin
+      (* unit 73: CREATE [UNIQUE] INDEX ... | CREATE TABLE *)
+      let unique = accept_kw "UNIQUE" in
+      let is_index =
+        if unique then begin expect_kw "INDEX"; true end
+        else accept_kw "INDEX"
+      in
+      if is_index then begin
+        let if_not_exists =
+          if accept_kw "IF" then begin
+            expect_kw "NOT"; expect_kw "EXISTS"; true
+          end else false
+        in
+        let iname = name () in
+        expect_kw "ON";
+        let tname = name () in
+        expect_char '(';
+        let rec cols acc =
+          let col = name () in
+          let acc = col :: acc in
+          if accept_char ',' then cols acc
+          else begin expect_char ')'; List.rev acc end
+        in
+        let cs = cols [] in
+        if List.length cs > 8 then err ();
+        let seen = Hashtbl.create 4 in
+        List.iter
+          (fun c ->
+             let u = sq_upper c in
+             if Hashtbl.mem seen u then err ();
+             Hashtbl.replace seen u ())
+          cs;
+        Sq_create_index (unique, if_not_exists, iname, tname, cs)
+      end else begin
+      expect_kw "TABLE";
+      let if_not_exists =
+        if accept_kw "IF" then begin
+          expect_kw "NOT"; expect_kw "EXISTS"; true
+        end else false
+      in
+      let tname = name () in
+      (* unit 91 CREATE TABLE AS SELECT: AS directly, or
+         a column-name list then AS (an extension;
+         SQLite rejects the list).  The list is tried
+         speculatively: anything else falls back to the
+         column-definition parse below, so (a int, b)
+         and (primary key(a)) still parse as before.
+         A duplicate / over-8 list followed by AS errors
+         in the fallback parse too. *)
+      let ctas_cols =
+        if accept_kw "AS" then Some None
+        else begin
+          let save = !pos in
+          try
+            expect_char '(';
+            let rec go acc =
+              let c = name () in
+              let acc = c :: acc in
+              if List.length acc > 8 then err ();
+              if accept_char ',' then go acc
+              else begin expect_char ')'; List.rev acc end
+            in
+            let cs = go [] in
+            let seen = Hashtbl.create 4 in
+            List.iter
+              (fun c ->
+                 let u = sq_upper c in
+                 if Hashtbl.mem seen u then err ();
+                 Hashtbl.replace seen u ())
+              cs;
+            if accept_kw "AS" then Some (Some cs)
+            else begin pos := save; None end
+          with Sq_error _ -> pos := save; None
+        end
+      in
+      match ctas_cols with
+      | Some cols ->
+          expect_kw "SELECT";
+          Sq_ctas (if_not_exists, tname, cols,
+                   parse_select ())
+      | None -> begin
+      expect_char '(';
+      (* unit 74: column definitions with optional type
+         words then column constraints, then table
+         constraints PRIMARY KEY(cols) / UNIQUE(cols).
+         Uniqueness sets are staged by column name and
+         resolved at execution, so an unknown
+         table-constraint column, multiple PRIMARY KEY
+         declarations and the 8-set bound are step-time
+         errors (skipped by IF NOT EXISTS on an existing
+         table); bad shapes error here.  At most 64 sets
+         stage (unreachable within 511 bytes). *)
+      let cols_rev = ref [] in
+      let notnull_rev = ref [] in
+      let inttype_rev = ref [] in
+      let defaults_rev = ref [] in
+      let checks_rev = ref [] in
+      let checks_total = ref 0 in
+      let add_check () =
+        if List.length !checks_rev >= 8 then err ();
+        let (w, len) = check_conds () in
+        checks_total := !checks_total + 8 + len;
+        if !checks_total > 1792 then err ();
+        checks_rev := (w, len) :: !checks_rev
+      in
+      let sets_rev = ref [] in
+      let pk_count = ref 0 in
+      let seen_table_constr = ref false in
+      let add_set names kind =
+        if List.length !sets_rev >= 64 then err ();
+        sets_rev := (names, kind) :: !sets_rev
+      in
+      let rec entry () =
+        let w = ident () in
+        let uw = sq_upper w in
+        if uw = "PRIMARY" || uw = "UNIQUE" then begin
+          (* table constraint: only after >= 1 column *)
+          if !cols_rev = [] then err ();
+          seen_table_constr := true;
+          let kind =
+            if uw = "PRIMARY" then begin
+              expect_kw "KEY"; incr pk_count; 1
+            end else 0
+          in
+          expect_char '(';
+          let rec names acc =
+            let c = name () in
+            ignore (accept_kw "ASC" || accept_kw "DESC");
+            let acc = c :: acc in
+            if List.length acc > 8 then err ();
+            if accept_char ',' then names acc
+            else begin expect_char ')'; List.rev acc end
+          in
+          add_set (names []) kind
+        end else if uw = "CHECK" || uw = "CONSTRAINT" then begin
+          (* unit 88 table CHECK, optionally named
+             (CONSTRAINT name CHECK; the name is not
+             stored); only after >= 1 column *)
+          if !cols_rev = [] then err ();
+          seen_table_constr := true;
+          if uw = "CONSTRAINT" then begin
+            ignore (name ());
+            expect_kw "CHECK"
+          end;
+          add_check ()
+        end else if uw = "FOREIGN" || uw = "DEFAULT"
+        then err ()
+        else begin
+          if !seen_table_constr then err ();
+          if String.length w > 15 then err ();
+          if List.length !cols_rev >= 8 then err ();
+          let notnull = ref false in
+          let type_count = ref 0 in
+          let int_type = ref false in
+          let constr_seen = ref false in
+          let col_pk = ref false in
+          let col_uq = ref false in
+          let col_default = ref None in
+          let rec words () =
+            match peek () with
+            | Some (',' | ')') -> ()
+            | Some c when is_ident_start c ->
+                let tw = ident () in
+                (match sq_upper tw with
+                 | "PRIMARY" ->
+                     expect_kw "KEY";
+                     let desc =
+                       if accept_kw "DESC" then true
+                       else begin ignore (accept_kw "ASC"); false end
+                     in
+                     incr pk_count;
+                     constr_seen := true;
+                     if not !col_pk then begin
+                       col_pk := true;
+                       add_set [ w ] (if desc then 2 else 1)
+                     end
+                 | "UNIQUE" ->
+                     constr_seen := true;
+                     if not !col_uq then begin
+                       col_uq := true; add_set [ w ] 0
+                     end
+                 | "NOT" ->
+                     expect_kw "NULL";
+                     constr_seen := true; notnull := true
+                 | "NULL" -> constr_seen := true
+                 | "DEFAULT" ->
+                     (* unit 87: one DEFAULT per column
+                        (duplicate errors, documented
+                        bound); the value is a literal or
+                        parenthesised constant expression *)
+                     if !col_default <> None then err ();
+                     constr_seen := true;
+                     col_default := Some (default_value ())
+                 | "CHECK" ->
+                     (* unit 88 column CHECK *)
+                     constr_seen := true;
+                     add_check ()
+                 | "CONSTRAINT" ->
+                     constr_seen := true;
+                     ignore (name ());
+                     expect_kw "CHECK";
+                     add_check ()
+                 | "REFERENCES"
+                 | "COLLATE" | "GENERATED"
+                 | "FOREIGN" | "AUTOINCREMENT" | "ON" -> err ()
+                 | _ ->
+                     if !constr_seen then err ();
+                     incr type_count;
+                     int_type :=
+                       !type_count = 1 && sq_upper tw = "INTEGER");
+                words ()
+            | _ -> err ()
+          in
+          words ();
+          cols_rev := w :: !cols_rev;
+          notnull_rev := !notnull :: !notnull_rev;
+          inttype_rev := !int_type :: !inttype_rev;
+          defaults_rev := !col_default :: !defaults_rev
+        end;
+        if accept_char ',' then entry ()
+        else expect_char ')'
+      in
+      entry ();
+      let cs = List.rev !cols_rev in
+      let seen = Hashtbl.create 4 in
+      List.iter
+        (fun c ->
+           let u = sq_upper c in
+           if Hashtbl.mem seen u then err ();
+           Hashtbl.replace seen u ())
+        cs;
+      Sq_create (if_not_exists, tname, cs,
+                 List.rev !notnull_rev, List.rev !inttype_rev,
+                 List.rev !sets_rev, !pk_count,
+                 List.rev !defaults_rev,
+                 List.rev !checks_rev)
+      end
+      end
+    end else if kw = "INSERT" || kw = "REPLACE" then begin
+      (* unit 84: INSERT OR IGNORE / OR REPLACE / OR
+         ABORT (= plain); OR FAIL / OR ROLLBACK and any
+         other OR word are outside the slice.  The
+         REPLACE verb is INSERT OR REPLACE, no OR clause
+         after it.  Unit 85: an ON CONFLICT clause is
+         accepted only on a plain INSERT (no OR clause,
+         not the REPLACE verb). *)
+      let plain = ref (kw = "INSERT") in
+      let mode =
+        if kw = "REPLACE" then 2
+        else if accept_kw "OR" then begin
+          plain := false;
+          if accept_kw "IGNORE" then 1
+          else if accept_kw "REPLACE" then 2
+          else if accept_kw "ABORT" then 0
+          else err ()
+        end else 0
+      in
+      (* unit 85 UPSERT clause after VALUES rows or an
+         INSERT..SELECT (whose source WHERE must be
+         present, as in SQLite) *)
+      let opt_upsert src_where_present =
+        if not (accept_kw "ON") then None
+        else begin
+          if not !plain then err ();
+          if not src_where_present then err ();
+          expect_kw "CONFLICT";
+          let target =
+            if accept_char '(' then begin
+              let rec go acc =
+                let c = name () in
+                let acc = c :: acc in
+                if accept_char ',' then go acc
+                else begin expect_char ')'; List.rev acc end
+              in
+              let cs = go [] in
+              if List.length cs > 8 then err ();
+              let seen = Hashtbl.create 4 in
+              List.iter
+                (fun c ->
+                   let u = sq_upper c in
+                   if Hashtbl.mem seen u then err ();
+                   Hashtbl.replace seen u ())
+                cs;
+              Some cs
+            end else None
+          in
+          expect_kw "DO";
+          if accept_kw "NOTHING" then
+            Some { sq_up_target = target; sq_up_sets = None;
+                   sq_up_where = ([], [], 0) }
+          else begin
+            expect_kw "UPDATE";
+            if target = None then err ();
+            expect_kw "SET";
+            let rec assigns acc =
+              let col = name () in
+              expect_char '=';
+              let v =
+                if accept_kw "DEFAULT" then None
+                else Some (expr ())
+              in
+              let acc = (col, v) :: acc in
+              if accept_char ',' then assigns acc
+              else List.rev acc
+            in
+            let sets = assigns [] in
+            if List.length sets > 8 then err ();
+            let where = opt_where () in
+            Some { sq_up_target = target;
+                   sq_up_sets = Some sets;
+                   sq_up_where = where }
+          end
+        end
+      in
+      ignore (accept_kw "INTO");
+      let tname = name () in
+      let cols =
+        if accept_char '(' then begin
+          let rec go acc =
+            let c = name () in
+            let acc = c :: acc in
+            if accept_char ',' then go acc
+            else begin expect_char ')'; List.rev acc end
+          in
+          let cs = go [] in
+          if List.length cs > 8 then err ();
+          let seen = Hashtbl.create 4 in
+          List.iter
+            (fun c ->
+               let u = sq_upper c in
+               if Hashtbl.mem seen u then err ();
+               Hashtbl.replace seen u ())
+            cs;
+          Some cs
+        end else None
+      in
+      if accept_kw "DEFAULT" then begin
+        (* unit 87 INSERT DEFAULT VALUES: one all-default
+           row, no column list, no ON CONFLICT (SQLite),
+           RETURNING allowed *)
+        expect_kw "VALUES";
+        if cols <> None then err ();
+        let returning = opt_returning () in
+        Sq_insert (mode, tname, None, [ [] ], None,
+                   returning, true)
+      end else if accept_kw "SELECT" then begin
+        let src_cols =
+          if accept_char '*' then None
+          else begin
+            let item () =
+              let e = expr () in
+              match e with
+              | Sq_expr_col (None, _ as r) -> Sq_item_col (r, None)
+              | Sq_expr_col (Some _, _) -> err ()
+              | _ -> Sq_item_expr (e, "", None)
+            in
+            let rec go acc =
+              let it = item () in
+              let acc = it :: acc in
+              if List.length acc > 8 then err ();
+              if accept_char ',' then go acc else List.rev acc
+            in
+            Some (go [])
+          end
+        in
+        expect_kw "FROM";
+        let src = name () in
+        let where = opt_where () in
+        let upsert =
+          opt_upsert (let (conds, _, _) = where in conds <> [])
+        in
+        let returning = opt_returning () in
+        Sq_insert_select
+          (mode, tname, cols, src, src_cols, where, upsert,
+           returning)
+      end else begin
+      expect_kw "VALUES";
+      let row () =
+        expect_char '(';
+        let rec vals acc =
+          let v =
+            if accept_kw "DEFAULT" then Sq_default
+            else value ()
+          in
+          let acc = v :: acc in
+          if List.length acc > 8 then err ();
+          if accept_char ',' then vals acc
+          else begin expect_char ')'; List.rev acc end
+        in
+        vals []
+      in
+      let rec rows acc =
+        let r = row () in
+        let acc = r :: acc in
+        if List.length acc > 8 then err ();
+        if accept_char ',' then rows acc else List.rev acc
+      in
+      let vals = rows [] in
+      let upsert = opt_upsert true in
+      let returning = opt_returning () in
+      Sq_insert (mode, tname, cols, vals, upsert, returning,
+                 false)
+      end
+    end else if kw = "SELECT" then parse_select ()
+    else if kw = "UPDATE" then begin
       let tname = name () in
       expect_kw "SET";
       let rec assigns acc =
@@ -3101,10 +3203,32 @@ let sq_parse (sql : string) : sqlite_parsed =
         Sq_drop (if_exists, name ())
       end
     end else if kw = "BEGIN" || kw = "COMMIT" || kw = "END"
-                || kw = "ROLLBACK" then begin
-      ignore (accept_kw "TRANSACTION");
-      Sq_txn (if kw = "BEGIN" then 0
-              else if kw = "ROLLBACK" then 2 else 1)
+                || kw = "ROLLBACK" || kw = "SAVEPOINT"
+                || kw = "RELEASE" then begin
+      (* unit 72 BEGIN/COMMIT/END/ROLLBACK
+         [TRANSACTION]; unit 92 SAVEPOINT name,
+         RELEASE [SAVEPOINT] name and ROLLBACK
+         [TRANSACTION] TO [SAVEPOINT] name.  The
+         optional SAVEPOINT keyword is consumed
+         first, so a bare RELEASE SAVEPOINT /
+         ROLLBACK TO SAVEPOINT is an incomplete
+         shape, as in SQLite, while SAVEPOINT
+         SAVEPOINT names a savepoint "savepoint"
+         that RELEASE SAVEPOINT SAVEPOINT frees. *)
+      if kw = "SAVEPOINT" then Sq_txn (3, sp_name ())
+      else if kw = "RELEASE" then begin
+        ignore (accept_kw "SAVEPOINT");
+        Sq_txn (4, sp_name ())
+      end else begin
+        ignore (accept_kw "TRANSACTION");
+        if kw = "ROLLBACK" && accept_kw "TO" then begin
+          ignore (accept_kw "SAVEPOINT");
+          Sq_txn (5, sp_name ())
+        end else
+          Sq_txn
+            ((if kw = "BEGIN" then 0
+              else if kw = "ROLLBACK" then 2 else 1), "")
+      end
     end else if kw = "ALTER" then begin
       (* unit 89: ALTER TABLE t ADD [COLUMN] coldef;
          the column definition mirrors CREATE TABLE
@@ -4634,6 +4758,7 @@ let rec sq_parsed_scalars = function
       let (a1, b1) = sq_parsed_scalars lb in
       let (a2, b2) = sq_parsed_scalars rb in
       (a1 @ a2, b1 @ b2)
+  | Sq_ctas (_, _, _, inner) -> sq_parsed_scalars inner
   | Sq_update (_, sets, where, returning) ->
       (List.concat_map
          (fun (_, e) ->
@@ -4854,6 +4979,21 @@ let rec sq_materialize db binds = function
       Sq_delete
         (tname, sq_where_materialize db binds where,
          sq_returning_materialize db binds returning)
+  | Sq_ctas (if_not_exists, tname, cols, inner) as stmt ->
+      (* unit 91: an existing table / index name decides
+         the statement before the inner SELECT is
+         touched (IF NOT EXISTS skips it entirely, as
+         SQLite), so scalar subqueries materialize only
+         when the table will really be created *)
+      if sq_table_of db tname <> None
+         || List.exists
+              (fun ix ->
+                 sq_upper ix.sq_ix_name = sq_upper tname)
+              db.sq_indexes
+      then stmt
+      else
+        Sq_ctas (if_not_exists, tname, cols,
+                 sq_materialize db binds inner)
   | stmt -> stmt
 
 (* WHERE validation outside SELECT (UPDATE / DELETE /
@@ -5678,6 +5818,7 @@ let rec sq_validate_raw db = function
                     end)
              order
       end
+  | Sq_ctas (_, _, _, inner) -> sq_validate_raw db inner
   | Sq_update (tname, sets, where, returning) ->
       (match sq_table_of db tname with
        | None -> raise (Sq_error 1)
@@ -5747,8 +5888,17 @@ let rec sq_validate_raw db = function
         order
 
 let sq_validate db stmt =
-  sq_validate_scalars db stmt;
-  sq_validate_raw db stmt
+  match stmt with
+  | Sq_ctas (_, tname, _, _)
+    when sq_table_of db tname <> None
+         || sq_index_of db tname <> None ->
+      (* unit 91: shape only; step/exec decides the
+         IF NOT EXISTS skip or the collision error,
+         and the inner SELECT is not validated *)
+      ()
+  | _ ->
+      sq_validate_scalars db stmt;
+      sq_validate_raw db stmt
 
 (* Unit 86: evaluate RETURNING items over the captured
    full rows; None when the statement has no clause.
@@ -6556,34 +6706,97 @@ let sq_execute_raw db binds = function
              if matched then None else Some row)
           pairs;
       result
-  | Sq_txn op ->
+  | Sq_txn (op, spname) ->
+      (* unit 72 transactions, unit 92 savepoints.
+         Every snapshot is the whole db (tables deep-
+         copied, unit 73 index registry list-copied;
+         entries are immutable), so DDL, DML, index
+         and constraint registration all roll back
+         together.  Restoring installs a fresh copy,
+         never the snapshot itself, so a savepoint
+         kept by ROLLBACK TO can be rolled back to
+         again after further writes. *)
+      let copy_tables tables =
+        List.map
+          (fun t ->
+             { t with
+               sq_rows =
+                 List.map (List.map (fun c -> c)) t.sq_rows })
+          tables
+      in
+      let snapshot () =
+        (copy_tables db.sq_tables,
+         List.map (fun ix -> ix) db.sq_indexes)
+      in
+      let restore (snap_tables, snap_indexes) =
+        db.sq_tables <- copy_tables snap_tables;
+        db.sq_indexes <- List.map (fun ix -> ix) snap_indexes
+      in
+      let clear_txn () =
+        db.sq_txn <- None;
+        db.sq_sp <- [];
+        db.sq_sp_origin <- false
+      in
+      (* nearest same-name savepoint (case-insensitive):
+         the stack from that entry on, or None *)
+      let rec find_sp = function
+        | [] -> None
+        | ((n, _) :: _) as stack
+          when sq_upper n = sq_upper spname -> Some stack
+        | _ :: rest -> find_sp rest
+      in
       (match op, db.sq_txn with
        | 0, None ->
-           db.sq_txn <-
-             Some
-               (List.map
-                  (fun t ->
-                     { t with
-                       sq_rows =
-                         List.map (List.map (fun c -> c))
-                           t.sq_rows })
-                  db.sq_tables,
-                (* unit 73: index registry in the snapshot;
-                   entries are immutable, a list copy is deep *)
-                List.map (fun ix -> ix) db.sq_indexes)
+           db.sq_txn <- Some (snapshot ());
+           db.sq_sp <- [];
+           db.sq_sp_origin <- false
        | 0, Some _ -> raise (Sq_error 1)
-       | 1, Some _ -> db.sq_txn <- None
-       | 2, Some (snap_tables, snap_indexes) ->
-           db.sq_tables <- snap_tables;
-           db.sq_indexes <- snap_indexes;
-           db.sq_txn <- None
+       | 1, Some _ -> clear_txn ()
+       | 2, Some snap ->
+           restore snap;
+           clear_txn ()
+       | 3, _ ->
+           (* SAVEPOINT: at most 8 per db (the 9th
+              errors with the state unchanged);
+              outside a transaction it starts one,
+              exactly like BEGIN plus the savepoint *)
+           if List.length db.sq_sp >= 8 then
+             raise (Sq_error 1);
+           let snap = snapshot () in
+           (match db.sq_txn with
+            | None ->
+                db.sq_txn <- Some snap;
+                db.sq_sp <- [];
+                db.sq_sp_origin <- true
+            | Some _ -> ());
+           db.sq_sp <- (spname, snap) :: db.sq_sp
+       | 4, Some _ ->
+           (* RELEASE: drop the named savepoint and
+              every later one; dropping the outermost
+              of a SAVEPOINT-started transaction
+              commits and ends it, a BEGIN-started
+              transaction stays open *)
+           (match find_sp db.sq_sp with
+            | None -> raise (Sq_error 1)
+            | Some (_ :: older) ->
+                db.sq_sp <- older;
+                if older = [] && db.sq_sp_origin then
+                  clear_txn ()
+            | Some [] -> raise (Sq_error 1))
+       | 5, Some _ ->
+           (* ROLLBACK TO: restore the named snapshot,
+              keep that savepoint, drop later ones,
+              stay in the transaction *)
+           (match find_sp db.sq_sp with
+            | None -> raise (Sq_error 1)
+            | Some (((_, snap) :: _) as stack) ->
+                restore snap;
+                db.sq_sp <- stack
+            | Some [] -> raise (Sq_error 1))
        | _ -> raise (Sq_error 1));
       None
-  | Sq_select _ | Sq_union _ -> raise (Sq_error 1)
-
-let sq_execute db binds stmt =
-  sq_validate db stmt;
-  sq_execute_raw db binds (sq_materialize db binds stmt)
+  | Sq_select _ | Sq_union _ | Sq_ctas _ ->
+      raise (Sq_error 1)
 
 (* Sort comparison: NULL (and NaN, stored like NULL) is the
    smallest value, so ASC puts NULLs first and DESC puts them
@@ -7150,6 +7363,83 @@ let rec sq_select_raw db binds = function
 let sq_select db binds stmt =
   sq_validate db stmt;
   sq_select_raw db binds (sq_materialize db binds stmt)
+
+(* Unit 91 CREATE TABLE AS SELECT execution (after
+   sq_select_raw, which it reuses for the inner SELECT
+   whole: WHERE/JOIN/aggregate/GROUP BY/HAVING/
+   DISTINCT/ORDER BY/LIMIT/UNION/subqueries and ?
+   written order all ride the SELECT machinery).
+   An existing table skips under IF NOT EXISTS without
+   touching the inner SELECT, as SQLite; an index-name
+   collision errors either way.  Bounds (8 columns,
+   32 rows after the ORDER BY/LIMIT window, four
+   tables) and the column-list arity are judged before
+   anything registers, so every error is atomic.
+   Without a list, duplicate result names rename as
+   SQLite measured: later occurrences try name:1,
+   name:2, ... for the first unused (case-insensitive)
+   name; a final name over 15 bytes errors.  The new
+   table has no constraints, defaults or rowid alias. *)
+let sq_execute db binds stmt =
+  sq_validate db stmt;
+  match sq_materialize db binds stmt with
+  | Sq_ctas (if_not_exists, tname, cols, inner) ->
+      (match sq_table_of db tname with
+       | Some _ ->
+           if not if_not_exists then raise (Sq_error 1)
+       | None ->
+           if sq_index_of db tname <> None then
+             raise (Sq_error 1);
+           if List.length db.sq_tables >= 4 then
+             raise (Sq_error 1);
+           let (names, rows) =
+             sq_select_raw db binds inner
+           in
+           if List.length names > 8 then
+             raise (Sq_error 1);
+           if List.length rows > 32 then
+             raise (Sq_error 1);
+           let cols =
+             match cols with
+             | Some cs ->
+                 if List.length cs <> List.length names
+                 then raise (Sq_error 1);
+                 cs
+             | None ->
+                 let taken = ref [] in
+                 List.map
+                   (fun nm ->
+                      let rec pick cand k =
+                        if List.exists
+                             (fun x ->
+                                sq_upper x = sq_upper cand)
+                             !taken
+                        then
+                          pick
+                            (nm ^ ":"
+                             ^ string_of_int (k + 1))
+                            (k + 1)
+                        else cand
+                      in
+                      let cand = pick nm 0 in
+                      if String.length cand > 15 then
+                        raise (Sq_error 1);
+                      taken := cand :: !taken;
+                      cand)
+                   names
+           in
+           db.sq_tables <-
+             db.sq_tables
+             @ [ { sq_name = tname; sq_cols = cols;
+                   sq_rows = rows;
+                   sq_notnull =
+                     List.map (fun _ -> false) cols;
+                   sq_uniq = []; sq_rowid = None;
+                   sq_defaults =
+                     List.map (fun _ -> None) cols;
+                   sq_checks = [] } ]);
+      None
+  | stmt -> sq_execute_raw db binds stmt
 
 let sq_real_json f =
   if f <> f || f = infinity || f = neg_infinity then "null"
@@ -29412,14 +29702,17 @@ and call_builtin it name args =
         let h = !(it.next_handle) in
         incr it.next_handle;
         Hashtbl.replace it.sqlite_dbs h
-          { sq_tables = []; sq_indexes = []; sq_txn = None };
+          { sq_tables = []; sq_indexes = []; sq_txn = None;
+            sq_sp = []; sq_sp_origin = false };
         mem_store it (need 2) U64 (VInt (Int64.of_int h));
         VInt 0L
       end
   | "sa_node_plugin_sqlite_close" ->
       (* close(NULL) is SQLITE_OK; closing a live handle frees it
          and discards its tables (unit 72: an open transaction
-         rolls back first, then the handle is invalid as usual);
+         rolls back first, then the handle is invalid as usual;
+         unit 92: savepoints and a SAVEPOINT-started
+         transaction go with it, a reopened db is fresh);
          double-close / unknown is misuse. *)
       if is_null (need 0) then VInt 0L
       else begin
