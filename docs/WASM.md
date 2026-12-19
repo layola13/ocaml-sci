@@ -2383,3 +2383,26 @@ collect_macros（cm_*，maybe_bracket
 普查 1942/1942，test_wasm 76/76，
 缺口 0。契约项仍等裁决。详见
 RESULT-WASM-UNIT137.md。
+
+## unit138 自选热点
+
+定价：si classify 23.1（assign_call
+6.6、assign_op 6.5、direct 1.4）、963
+collect_file 20.8（forbidden 7.0、
+macros 6.6、read_split 6.4）。落地：
+flattener 剩余每行闭包/ref 提升顶层——
+fw_eq_span/fw_starts_span eq 扫描
+（fw_eq_from）、classify_direct 首词
+扫描（fw_start_scan/fw_len_scan）、
+parse_value cast 扫描（pv_skip_sep/
+pv_take_tok）、parse_base_offset
+（pbo_ident_end/pbo_skip_blank）、
+split_as_type/ordering（sat_*/sos_go）、
+find_matching_paren 状态传递
+（fmp_scan）。累计 A/B si_check -0.9%/
+反序 0.0%、963_check -0.8%/反序基线
+慢 1.7%、963_build -2.1%（噪声披露）。
+探针 18 例逐字同。examples186
+705,535B 哈希不变。普查 1942/1942，
+test_wasm 76/76，缺口 0。契约项仍
+等裁决。详见 RESULT-WASM-UNIT138.md。
