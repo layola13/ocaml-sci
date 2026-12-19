@@ -7609,6 +7609,7 @@ type interp = {
   file_pushback : (int, int list ref) Hashtbl.t;
   file_append : (int, bool) Hashtbl.t;
   file_errno : string ref;
+  strerror_cache : (int, int) Hashtbl.t;
   fs_metas : (int, fs_meta) Hashtbl.t;
   fs_entries : (int, (string * int * int64) list) Hashtbl.t;
   fs_next : int ref;
@@ -7769,6 +7770,7 @@ let create ~argv ~gas_limit ~stdout_cb ~stderr_cb m =
       file_pushback = Hashtbl.create 16;
       file_append = Hashtbl.create 16;
       file_errno = ref "Success";
+      strerror_cache = Hashtbl.create 16;
       fs_metas = Hashtbl.create 16;
       fs_entries = Hashtbl.create 16;
       fs_next = ref 1000000;
@@ -22289,6 +22291,76 @@ let interp_perror it args =
    error, ENOTEMPTY).  Success otherwise leaves errno
    unchanged.  tmpnam stays registered (glibc itself
    warns it is dangerous). *)
+(* strerror (strerror-eval option A): glibc shape -- known
+   codes standard C-locale strings from an embedded table
+   (common codes, covering the modelled errno surface),
+   unknown codes "Unknown error N".  Per-code cached static
+   block: same code same pointer, distinct known codes
+   distinct pointers with contents never overwritten by a
+   later call.  Registered divergences: unknown codes each
+   get their own block (glibc shares one static buffer),
+   codes outside the table read as unknown (glibc knows
+   more), cached block is writable (glibc known strings are
+   read-only).  strerror leaves the modelled errno
+   unchanged.  __errno_location stays registered (option
+   B numeric model). *)
+let strerror_table =
+  [ (0, "Success"); (1, "Operation not permitted");
+    (2, "No such file or directory"); (3, "No such process");
+    (4, "Interrupted system call"); (5, "Input/output error");
+    (6, "No such device or address");
+    (7, "Argument list too long"); (8, "Exec format error");
+    (9, "Bad file descriptor"); (10, "No child processes");
+    (11, "Resource temporarily unavailable");
+    (12, "Cannot allocate memory"); (13, "Permission denied");
+    (14, "Bad address"); (16, "Device or resource busy");
+    (17, "File exists"); (18, "Invalid cross-device link");
+    (19, "No such device"); (20, "Not a directory");
+    (21, "Is a directory"); (22, "Invalid argument");
+    (23, "Too many open files in system");
+    (24, "Too many open files"); (26, "Text file busy");
+    (28, "No space left on device"); (29, "Illegal seek");
+    (30, "Read-only file system"); (31, "Too many links");
+    (32, "Broken pipe");
+    (33, "Numerical argument out of domain");
+    (34, "Numerical result out of range");
+    (36, "File name too long");
+    (38, "Function not implemented");
+    (39, "Directory not empty");
+    (40, "Too many levels of symbolic links");
+    (42, "No message of desired type");
+    (61, "No data available"); (95, "Operation not supported");
+    (98, "Address already in use");
+    (99, "Cannot assign requested address");
+    (104, "Connection reset by peer");
+    (110, "Connection timed out"); (111, "Connection refused");
+    (122, "Disk quota exceeded") ]
+
+let interp_strerror it args =
+  let code =
+    match List.hd args with
+    | VInt n -> Int64.to_int (Int64.of_int32 (Int64.to_int32 n))
+    | _ -> raise (Runtime_error "strerror: expected integer code")
+  in
+  let id =
+    match Hashtbl.find_opt it.strerror_cache code with
+    | Some id -> id
+    | None ->
+        let msg =
+          match List.assoc_opt code strerror_table with
+          | Some m -> m
+          | None -> Printf.sprintf "Unknown error %d" code
+        in
+        let bytes = Bytes.make (String.length msg + 1) '\000' in
+        Bytes.blit_string msg 0 bytes 0 (String.length msg);
+        let id = !(it.next_block) in
+        incr it.next_block;
+        Hashtbl.replace it.blocks id bytes;
+        Hashtbl.replace it.strerror_cache code id;
+        id
+  in
+  VInt (Int64.shift_left (Int64.of_int id) 40)
+
 let interp_remove it args =
   let path = file_cstr it "remove" (List.hd args) in
   match
@@ -28852,6 +28924,9 @@ and call_builtin it name args =
   | "perror" ->
       ignore (need 0);
       interp_perror it args
+  | "strerror" ->
+      ignore (need 0);
+      interp_strerror it args
   | "remove" ->
       ignore (need 0);
       interp_remove it args

@@ -495165,6 +495165,76 @@ L_N:
     call @sa_print_bytes(&ERR_MSG, 4)
     return 1
 |}) 0 "rm rn=0 c=109 rm=0 rm2=-1\nok\n";
+  run_case "sweep_combo_resweep35" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@extern fopen(&path: ptr, &mode: ptr) -> ptr
+@extern strerror(code: i32) -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@const BIG = repeat:536870912 of 'c'
+@const S19 = repeat:19 of 'X'
+@const U = utf8:"g"
+@const PX = utf8:"/tmp/ocaml_sci_resweep35_missing.txt"
+@const MR = utf8:"r"
+@const FMT = utf8:"se s=%s z=%s null=%d\n"
+@main() -> i32:
+L_E:
+    bp = &BIG
+    b0 = load bp+0 as u8
+    bm = load bp+268435456 as u8
+    bl = load bp+536870911 as u8
+    bn = load bp+536870912 as u8
+    sp0 = &S19
+    sb = load sp0+18 as u8
+    up = &U
+    ub = load up+0 as u8
+    k1 = eq b0, 99
+    k2 = eq bm, 99
+    k3 = eq bl, 99
+    k4 = eq bn, 0
+    k5 = eq sb, 88
+    k6 = eq ub, 103
+    s1 = add k1, k2
+    s2 = add s1, k3
+    s3 = add s2, k4
+    s4 = add s3, k5
+    s = add s4, k6
+    ok = eq s, 6
+    !b0
+    !bm
+    !bl
+    !bn
+    !sb
+    !ub
+    !k1
+    !k2
+    !k3
+    !k4
+    !k5
+    !k6
+    !s1
+    !s2
+    !s3
+    !s4
+    !s
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    f = call @fopen(&PX, &MR)
+    isnull = eq f, 0
+    e2 = call @strerror(2)
+    e0 = call @strerror(0)
+    q = call @printf(&FMT, e2, e0, isnull)
+    !q
+    !e2
+    !e0
+    !isnull
+    !f
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "se s=No such file or directory z=Success null=1\nok\n";
   (* printf subset (printf-eval option A): interpreter printf/
      fflush/putchar/puts mirror libc; %n and unknown conversions
      fail loudly.  Expectations differential-checked vs glibc. *)
@@ -499305,7 +499375,148 @@ L_E:
        "@extern rename(old: ptr, new: ptr) -> i32\n\
         @const P = utf8:\"/tmp/ocaml_sci_remove_a_a.txt\"\n\
         @main() -> i32:\nL_E:\n    r = call @rename(&P, 0)\n\
-        \    !r\n    return 0\n")
+        \    !r\n    return 0\n");
+
+  (* strerror A (strerror-eval option A): glibc shape --
+     known codes standard strings, unknown "Unknown error N",
+     same code same cached pointer, distinct known codes
+     distinct pointers, strerror leaves errno unchanged
+     (perror after fopen miss still ENOENT).  stderr
+     captured separately like errno A. *)
+  let strerror_src = prelude ^ {|@extern strerror(code: i32) -> ptr
+@extern fopen(&path: ptr, &mode: ptr) -> ptr
+@extern perror(&s: ptr) -> void
+@extern printf(&fmt: ptr, ...) -> i32
+@const PX = utf8:"/tmp/ocaml_sci_strerror_a_missing.txt"
+@const MR = utf8:"r"
+@const PAFTER = utf8:"after"
+@const F1 = utf8:"0=%s\n"
+@const F2 = utf8:"2=%s\n"
+@const F3 = utf8:"9=%s\n"
+@const F4 = utf8:"13=%s\n"
+@const F5 = utf8:"22=%s\n"
+@const F6 = utf8:"39=%s\n"
+@const F7 = utf8:"110=%s\n"
+@const F8 = utf8:"9999=%s\n"
+@const F9 = utf8:"neg=%s\n"
+@const F10 = utf8:"same=%d diff=%d\n"
+@const F11 = utf8:"null=%d\n"
+@main() -> i32:
+L_E:
+    s = call @strerror(0)
+    q = call @printf(&F1, s)
+    !q
+    !s
+    s = call @strerror(2)
+    q = call @printf(&F2, s)
+    !q
+    a = s
+    !s
+    s = call @strerror(9)
+    q = call @printf(&F3, s)
+    !q
+    b = s
+    !s
+    s = call @strerror(13)
+    q = call @printf(&F4, s)
+    !q
+    !s
+    s = call @strerror(22)
+    q = call @printf(&F5, s)
+    !q
+    !s
+    s = call @strerror(39)
+    q = call @printf(&F6, s)
+    !q
+    !s
+    s = call @strerror(110)
+    q = call @printf(&F7, s)
+    !q
+    !s
+    s = call @strerror(9999)
+    q = call @printf(&F8, s)
+    !q
+    !s
+    s = call @strerror(-1)
+    q = call @printf(&F9, s)
+    !q
+    !s
+    s = call @strerror(2)
+    same = eq s, a
+    diff = ne s, b
+    q = call @printf(&F10, same, diff)
+    !q
+    !same
+    !diff
+    !s
+    !a
+    !b
+    f = call @fopen(&PX, &MR)
+    isnull = eq f, 0
+    q = call @printf(&F11, isnull)
+    !q
+    !isnull
+    !f
+    s = call @strerror(13)
+    !s
+    call @perror(&PAFTER)
+    return 0
+|} in
+  let strerror_out = "0=Success\n2=No such file or directory\n9=Bad file descriptor\n13=Permission denied\n22=Invalid argument\n39=Directory not empty\n110=Connection timed out\n9999=Unknown error 9999\nneg=Unknown error -1\nsame=1 diff=1\nnull=1\n" in
+  let strerror_err = "after: No such file or directory\n" in
+  check "interp strerror a"
+    (try
+       let m = Compile.load_source ~filename:"<strerror-a>" strerror_src in
+       ignore (Compile.verify m);
+       let out = Buffer.create 256 in
+       let err = Buffer.create 256 in
+       let code =
+         Interp.run_module m ~argv:[] ~gas_limit:None
+           ~stdout:(Buffer.add_string out)
+           ~stderr:(Buffer.add_string err)
+       in
+       code = 0 && Buffer.contents out = strerror_out
+       && Buffer.contents err = strerror_err
+     with _ -> false);
+  check "emit_c strerror a"
+    (try
+       let m = Compile.load_source ~filename:"<strerror-a>" strerror_src in
+       ignore (Compile.verify m);
+       let cpath = Filename.concat dir "strerror_a.c" in
+       let bpath = Filename.concat dir "strerror_a.bin" in
+       let opath = Filename.concat dir "strerror_a.out" in
+       let epath = Filename.concat dir "strerror_a.err" in
+       let oc = open_out cpath in
+       output_string oc (Emit_c.emit_c m);
+       close_out oc;
+       let build =
+         Sys.command
+           (Printf.sprintf "cc -std=c99 -O1 -o %s %s -lm 2>%s.ccerr"
+              (Filename.quote bpath) (Filename.quote cpath)
+              (Filename.quote cpath))
+       in
+       if build <> 0 then false
+       else begin
+         let run =
+           Sys.command
+             (Printf.sprintf "%s >%s 2>%s" (Filename.quote bpath)
+                (Filename.quote opath) (Filename.quote epath))
+         in
+         let read_all p =
+           let ic = open_in p in
+           let b = Buffer.create 256 in
+           (try
+              while true do
+                Buffer.add_channel b ic 128
+              done
+            with End_of_file -> ());
+           close_in ic;
+           Buffer.contents b
+         in
+         run = 0 && read_all opath = strerror_out
+         && read_all epath = strerror_err
+       end
+     with _ -> false)
 
 
 let test_atomic_lowering () =
