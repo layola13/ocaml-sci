@@ -1601,4 +1601,60 @@ check "memory-usage-strong" (
   && is_err (Store.exec ["MEMORY";"USAGE";"mu-big";"SAMPLES"])
   && is_err (Store.exec ["MEMORY";"BOGUS";"mu-big"])
   && is_err (Store.exec ["MEMORY"]));
-check "memory-doctor-real" (match Store.exec ["MEMORY";"DOCTOR"] with Resp.Simple s->String.length s>20|_->false);print_endline "redis tests OK"
+check "memory-doctor-strong" (
+  let contains hay needle =
+    let n = String.length needle and h = String.length hay in
+    let rec go i = i + n <= h && (String.sub hay i n = needle || go (i + 1)) in
+    n = 0 || go 0 in
+  let doctor () = match Store.exec ["MEMORY"; "DOCTOR"] with
+    | Resp.Simple s -> s | _ -> "" in
+  (* parse a "Label: 1.23M" line back to approximate bytes *)
+  let field s label =
+    let lines = String.split_on_char '\n' s in
+    match List.find_opt (fun l ->
+      String.length l > String.length label
+      && String.sub l 0 (String.length label) = label) lines with
+    | None -> -1.
+    | Some l ->
+      let v = String.sub l (String.length label)
+                (String.length l - String.length label) in
+      let mult = match v.[String.length v - 1] with
+        | 'B' -> 1. | 'K' -> 1024. | 'M' -> 1048576. | 'G' -> 1073741824.
+        | _ -> 0. in
+      float_of_string (String.sub v 0 (String.length v - 1)) *. mult in
+  ignore (Store.exec ["FLUSHALL"]);
+  let empty = doctor () in
+  ignore (Store.exec ["SET"; "md-big"; String.make 200000 'x']);
+  let with_big = doctor () in
+  ignore (Store.exec ["SET"; "md-huge"; String.make 5000000 'y']);
+  let with_huge = doctor () in
+  ignore (Store.exec ["DEL"; "md-huge"]);
+  let after_del = doctor () in
+  let total = field with_big "Total memory used: " in
+  (* empty instance: no problem, zero total, all four encoding hints *)
+  contains empty "Sam, I have no problem to report."
+  && field empty "Total memory used: " = 0.
+  && contains empty "Memory used by lua engine: 0"
+  && contains empty "Hashes are encoded as listpacks when they have less than 128 entries"
+  && contains empty "Sets are encoded as intsets when they have less than 512 entries"
+  && contains empty "Sorted sets are encoded as listpacks when they have less than 128 entries"
+  && contains empty "Lists are encoded as listpacks when the biggest entry does not exceed 64 bytes."
+  (* total tracks real accounting: 200000-byte value dominates *)
+  && total > 190000. && total < 210000.
+  && field with_big "Peak memory: " >= total
+  && field with_big "Peak memory used: " = field with_big "Peak memory: "
+  (* a >=1MiB key holding over half the total is called out by name *)
+  && contains with_huge "Sam, I have a few problems to report."
+  && contains with_huge "the biggest key 'md-huge'"
+  && field with_huge "Total memory used: " > 5000000.
+  (* after deleting it, total falls back but peak is monotonic and
+     the peak-vs-current warning fires *)
+  && field after_del "Total memory used: " < 210000.
+  && field after_del "Peak memory: " > 5000000.
+  && contains after_del "peak memory"
+  && contains after_del "much larger than the memory currently used"
+  (* lowercase form and arity errors *)
+  && (match Store.exec ["memory"; "doctor"] with Resp.Simple _ -> true | _ -> false)
+  && (match Store.exec ["MEMORY"; "DOCTOR"; "extra"] with Resp.Error _ -> true | _ -> false)
+  && (match Store.exec ["MEMORY"; "DOCTOR"; "x"; "y"] with Resp.Error _ -> true | _ -> false));
+print_endline "redis tests OK"

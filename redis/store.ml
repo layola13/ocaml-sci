@@ -201,6 +201,72 @@ let memory_usage k samples =
                   32 + List.fold_left (fun a f -> a + String.length f + 2) 0 fields) !r)
               | None -> if Hashtbl.mem hlls k then 12320 else 0))))) in
   base + value
+(* MEMORY DOCTOR: report derived from the same accounting as MEMORY
+   USAGE, summed over every live key.  Peak is the largest total this
+   accounting has observed at a DOCTOR call (monotonic, survives
+   FLUSHALL, as in Redis).  Sizes use Redis bytesToHuman formatting.
+   Warnings: a single key holding at least half of all accounted
+   memory (and >= 1MiB), and a peak at least twice the current total.
+   There is no Lua engine, so its line is a true 0. *)
+let memory_peak = ref 0
+let bytes_to_human n =
+  if n < 1024 then Printf.sprintf "%dB" n
+  else if n < 1024 * 1024 then Printf.sprintf "%.2fK" (float_of_int n /. 1024.)
+  else if n < 1024 * 1024 * 1024 then
+    Printf.sprintf "%.2fM" (float_of_int n /. 1048576.)
+  else Printf.sprintf "%.2fG" (float_of_int n /. 1073741824.)
+let memory_doctor () =
+  let seen = Hashtbl.create 64 in
+  let collect tbl =
+    Hashtbl.iter (fun k _ -> Hashtbl.replace seen k ()) tbl in
+  collect tbl; collect hashes; collect lists; collect sets;
+  collect zsets; collect hlls; collect streams;
+  let total = ref 0 and biggest_key = ref "" and biggest = ref 0 in
+  Hashtbl.iter (fun k () ->
+    if not (expired k) then begin
+      let u = memory_usage k 0 in
+      total := !total + u;
+      if u > !biggest then (biggest := u; biggest_key := k)
+    end) seen;
+  if !total > !memory_peak then memory_peak := !total;
+  let warnings = ref [] in
+  if !biggest >= 1024 * 1024 && !biggest * 2 > !total then
+    warnings := Printf.sprintf
+      "* Warning: the biggest key '%s' accounts for %s of the %s total \
+       memory used. Consider splitting it or using a more compact encoding."
+      !biggest_key (bytes_to_human !biggest) (bytes_to_human !total)
+      :: !warnings;
+  if !memory_peak >= 2 * !total && !memory_peak - !total >= 65536 then
+    warnings := Printf.sprintf
+      "* Warning: peak memory (%s) is much larger than the memory \
+       currently used (%s); the instance once held far more data than \
+       it does now."
+      (bytes_to_human !memory_peak) (bytes_to_human !total)
+      :: !warnings;
+  let warnings = List.rev !warnings in
+  let head =
+    if warnings = [] then
+      "Sam, I have no problem to report. I can only account for what \
+       happens on this instance."
+    else
+      "Sam, I have a few problems to report. I can only account for \
+       what happens on this instance." in
+  Printf.sprintf
+    "%s\n\nPeak memory: %s\nPeak memory used: %s\nTotal memory used: %s\n\
+     Memory used by lua engine: 0\n%s\nI have few memory hints for you:\n\n\
+     * Hashes are encoded as listpacks when they have less than 128 \
+     entries, and the biggest entry does not exceed 64 bytes.\n\
+     * Sets are encoded as intsets when they have less than 512 entries, \
+     and the biggest entry is not greater than 64. Note that 64 is the \
+     biggest integer in the set, not the biggest string.\n\
+     * Sorted sets are encoded as listpacks when they have less than 128 \
+     entries and the biggest entry does not exceed 64 bytes.\n\
+     * Lists are encoded as listpacks when the biggest entry does not \
+     exceed 64 bytes.\n"
+    head (bytes_to_human !memory_peak) (bytes_to_human !memory_peak)
+    (bytes_to_human !total)
+    (if warnings = [] then ""
+     else "\n" ^ String.concat "\n" warnings ^ "\n")
 let nogroup k g cmd = Resp.Error (Printf.sprintf "NOGROUP No such key '%s' or consumer group '%s' in %s command" k g cmd)
 let pel_entry k g id = Hashtbl.find_opt pel_meta (k,g,id)
 let xpending k g rest =
@@ -1394,7 +1460,7 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
     | Some samples ->
       if expired k || not (exists k) then Resp.Bulk None
       else Resp.Int (Int64.of_int (memory_usage k samples)))
- | "MEMORY"::"DOCTOR"::_, [_;_] -> Resp.Simple "Sam, I have no problem to report. I can only account for what happens on this instance.\n\nPeak memory: 1M\nPeak memory used: 1M\nTotal memory used: 1M\nMemory used by lua engine: 0\n\nI have few memory hints for you:\n\n* Hashes are encoded as listpacks when they have less than 128 entries, and the biggest entry does not exceed 64 bytes."
+ | "MEMORY"::"DOCTOR"::_, [_;_] -> Resp.Simple (memory_doctor ())
  | "MEMORY"::_, _ -> Resp.Error "ERR syntax error"
  | "SLOWLOG"::_, _ -> Resp.Array (Some [])
  | "CONFIG"::"GET"::_, _::_::pat::[] ->
