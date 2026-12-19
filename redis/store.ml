@@ -1195,7 +1195,8 @@ let exec_main args = (match args with _::k::_ -> ignore (expired k); purge_hexpi
  | "CLIENT"::"SETNAME"::_, _ -> Resp.Error "ERR syntax error"
  | "CLIENT"::"GETNAME"::_, [_;_] -> Resp.Bulk !client_name
  | "CLIENT"::"GETNAME"::_, _ -> Resp.Error "ERR syntax error"
- | "CLIENT"::"ID"::_, _ -> Resp.Int 1L
+ | "CLIENT"::"ID"::_, [_;_] -> Resp.Int 1L
+ | "CLIENT"::"ID"::_, _ -> Resp.Error "ERR syntax error"
  | "CLIENT"::"INFO"::_, _ -> Resp.Bulk (Some (client_info_string ~flags:("N" ^ (if !global_no_evict then "e" else "") ^ (if !global_no_touch then "T" else "")) ~id:1
       ~addr:"127.0.0.1:0" ~name:!client_name
       ~age:(int_of_float (Unix.gettimeofday () -. server_start)) ~idle:0
@@ -2691,7 +2692,7 @@ let rec exec_conn_inner c args=
  |cmd::_ when (c.pc.pc_subs<>[]||c.pc.pc_psubs<>[]) && not (List.mem cmd ["SUBSCRIBE";"PSUBSCRIBE";"UNSUBSCRIBE";"PUNSUBSCRIBE";"PING";"QUIT";"RESET";"CLIENT"]) -> Resp.Error "ERR subscribed mode: command not allowed"
  |"CLIENT"::"SETNAME"::_ -> (match args with [_;_;n] when valid_client_name n -> c.cname<-Some n;Resp.Simple "OK" | _ -> Resp.Error "ERR syntax error")
  |"CLIENT"::"GETNAME"::_ -> (match args with [_;_] -> Resp.Bulk c.cname | _ -> Resp.Error "ERR syntax error")
- |"CLIENT"::"ID"::_ -> Resp.Int (Int64.of_int c.pc.pc_id)
+ |"CLIENT"::"ID"::_ -> (match args with [_;_] -> Resp.Int (Int64.of_int c.pc.pc_id) | _ -> Resp.Error "ERR syntax error")
  |"CLIENT"::"INFO"::_ -> Resp.Bulk (Some (client_info_string
       ~flags:(conn_flags c) ~id:c.pc.pc_id
       ~addr:c.addr ~name:c.cname ~age:(int_of_float (now -. c.created)) ~idle
