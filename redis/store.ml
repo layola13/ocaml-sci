@@ -1045,7 +1045,7 @@ let acl_categories : (string * string list) list =
       "pubsub|numpat"; "pubsub|numsub"; "punsubscribe"; "subscribe";
       "unsubscribe"]);
     ("admin",
-     ["acl|cat"; "acl|help"; "acl|list"; "acl|log"; "acl|users"; "bgsave"; "client|kill"; "client|list"; "client|pause";
+     ["acl|cat"; "acl|genpass"; "acl|help"; "acl|list"; "acl|log"; "acl|users"; "bgsave"; "client|kill"; "client|list"; "client|pause";
       "client|unblock"; "client|unpause"; "command"; "config|get";
       "config|help"; "config|set"; "dbsize"; "info"; "lastsave";
       "memory|doctor"; "memory|help"; "memory|malloc-stats";
@@ -1058,7 +1058,7 @@ let acl_categories : (string * string list) list =
       "scard"; "select"; "setbit"; "sismember"; "strlen"; "ttl";
       "type"; "zcard"; "zscore"]);
     ("slow",
-     ["acl|cat"; "acl|help"; "acl|list"; "acl|log"; "acl|users"; "bgsave"; "bitcount"; "bitop"; "client|kill";
+     ["acl|cat"; "acl|genpass"; "acl|help"; "acl|list"; "acl|log"; "acl|users"; "bgsave"; "bitcount"; "bitop"; "client|kill";
       "client|list"; "command"; "config|get"; "config|set"; "flushall";
       "flushdb"; "geosearch"; "hgetall"; "hkeys"; "hscan"; "hvals";
       "info"; "keys"; "lrange"; "memory|doctor"; "memory|malloc-stats";
@@ -1068,7 +1068,7 @@ let acl_categories : (string * string list) list =
       "zrange"; "zscan"; "zunion"]);
     ("blocking", ["brpoplpush"; "xread"; "xreadgroup"]);
     ("dangerous",
-     ["acl|cat"; "acl|help"; "acl|list"; "acl|log"; "acl|users"; "bgsave"; "client|kill"; "config|get"; "config|set";
+     ["acl|cat"; "acl|genpass"; "acl|help"; "acl|list"; "acl|log"; "acl|users"; "bgsave"; "client|kill"; "config|get"; "config|set";
       "flushall"; "flushdb"; "keys"; "slowlog|reset"; "sort"]);
     ("connection",
      ["auth"; "client|getname"; "client|help"; "client|id";
@@ -1355,6 +1355,35 @@ let acl_auth_ok ~username ~password ~client_info =
       ~username ~client_info;
     false
   | _ -> true
+(* ACL GENPASS [bits]: pseudorandom hex password, [bits] default
+   256, so the reply is bits/4 lowercase hex chars.  Entropy comes
+   from /dev/urandom; Random is only a fallback if that is absent. *)
+let acl_genpass args =
+  let gen bits =
+    let nchars = bits / 4 in
+    let nbytes = (nchars + 1) / 2 in
+    let buf = Bytes.create nbytes in
+    (try
+       let ic = open_in_bin "/dev/urandom" in
+       (try really_input ic buf 0 nbytes with _ -> ());
+       close_in ic
+     with _ ->
+       for i = 0 to nbytes - 1 do
+         Bytes.set buf i (Char.chr (Random.int 256))
+       done);
+    let hex = "0123456789abcdef" in
+    Resp.Bulk (Some (String.init nchars (fun i ->
+      let b = Char.code (Bytes.get buf (i / 2)) in
+      hex.[if i mod 2 = 0 then b lsr 4 else b land 15]))) in
+  match args with
+  | [] -> gen 256
+  | [b] ->
+    (match int_of_string_opt b with
+     | None -> Resp.Error "ERR value is not an integer or out of range"
+     | Some bits when bits <= 0 || bits > 4096 ->
+       Resp.Error "ERR ACL GENPASS argument must be the number of bits for the output password, a positive number up to 4096"
+     | Some bits -> gen bits)
+  | _ -> Resp.Error "ERR syntax error"
 let acl_log args =
   let bulk s = Resp.Bulk (Some s) in
   let render count =
@@ -2031,8 +2060,9 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
  | "ACL"::"DELUSER"::_, _::_::names -> if List.mem "default" names then Resp.Error "ERR The 'default' user cannot be removed" else Resp.Int (Int64.of_int (List.fold_left (fun a n->if Hashtbl.mem acl_users n then (Hashtbl.remove acl_users n;a+1) else a) 0 names))
  | "ACL"::"LOAD"::_, [_;_] -> Resp.Error "ERR This Redis instance is not configured to use an ACL file. You may want to specify users via the ACL SETUSER command and then issue a CONFIG REWRITE (if you have a Redis configuration file) in order to store users in the Redis configuration."
  | "ACL"::"LOG"::_, _::_::rest -> acl_log rest
+ | "ACL"::"GENPASS"::_, _::_::rest -> acl_genpass rest
  | "ACL"::"SAVE"::_, [_;_] -> Resp.Error "ERR This Redis instance is not configured to use an ACL file. You may want to specify users via the ACL SETUSER command and then issue a CONFIG REWRITE (if you have a Redis configuration file) in order to store users in the Redis configuration."
- | "ACL"::"HELP"::_, [_;_] -> Resp.Array (Some (List.map (fun s->Resp.Bulk (Some s)) ["ACL <subcommand> [<arg> ...]. Subcommands are:";"CAT [<category>]\n    Return a list of categories, or commands in a category.";"DELUSER <username> [<username> ...]\n    Delete a list of users.";"HELP\n    Return this help.";"LIST\n    Return a list of all users and their rules.";"LOAD\n    Reload users from the configured ACL file.";"LOG [<count>|RESET]\n    Return a log of ACL security events.";"SAVE\n    Save users to the configured ACL file.";"SETUSER <username> [<rule> ...]\n    Create or modify a user.";"USERS\n    Return a list of all users.";"WHOAMI\n    Return the current user."]))
+ | "ACL"::"HELP"::_, [_;_] -> Resp.Array (Some (List.map (fun s->Resp.Bulk (Some s)) ["ACL <subcommand> [<arg> ...]. Subcommands are:";"CAT [<category>]\n    Return a list of categories, or commands in a category.";"DELUSER <username> [<username> ...]\n    Delete a list of users.";"GENPASS [<bits>]\n    Generate a pseudorandom secure password to use for ACL users.";"HELP\n    Return this help.";"LIST\n    Return a list of all users and their rules.";"LOAD\n    Reload users from the configured ACL file.";"LOG [<count>|RESET]\n    Return a log of ACL security events.";"SAVE\n    Save users to the configured ACL file.";"SETUSER <username> [<rule> ...]\n    Create or modify a user.";"USERS\n    Return a list of all users.";"WHOAMI\n    Return the current user."]))
  | "ACL"::_, _ -> Resp.Error "ERR syntax error"
  | "SLOWLOG"::_, _ -> Resp.Array (Some [])
  | "CONFIG"::"GET"::_, _::_::pat::[] ->

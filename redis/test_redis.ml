@@ -2102,10 +2102,11 @@ check "acl-help-real"
        && String.sub l 0 (String.length pre) = pre) lines in
    (* header plus one entry per implemented ACL subcommand, in
       Redis's alphabetical order, each with a description line *)
-   List.length lines = 11
+   List.length lines = 12
    && List.hd lines = "ACL <subcommand> [<arg> ...]. Subcommands are:"
    && List.for_all has_prefix
-        ["CAT [<category>]"; "DELUSER <username>"; "HELP"; "LIST";
+        ["CAT [<category>]"; "DELUSER <username>"; "GENPASS [<bits>]";
+         "HELP"; "LIST";
          "LOAD"; "LOG [<count>|RESET]"; "SAVE";
          "SETUSER <username>"; "USERS"; "WHOAMI"]
    && List.for_all (fun l ->
@@ -2132,4 +2133,43 @@ check "acl-help-real"
        List.mem "acl|help" (members "admin")
        && List.mem "acl|help" (members "slow")
        && List.mem "acl|help" (members "dangerous")));
+check "acl-genpass-real"
+  (let is_hex s =
+     String.length s > 0
+     && String.for_all (fun c ->
+          (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) s in
+   let gen args = match Store.exec args with
+     | Resp.Bulk (Some s) -> s | _ -> "" in
+   (* default 256 bits = 64 hex chars; explicit bits -> bits/4 *)
+   String.length (gen ["ACL"; "GENPASS"]) = 64
+   && is_hex (gen ["ACL"; "GENPASS"])
+   && String.length (gen ["ACL"; "GENPASS"; "128"]) = 32
+   && is_hex (gen ["acl"; "genpass"; "128"])
+   && String.length (gen ["ACL"; "GENPASS"; "4"]) = 1
+   && String.length (gen ["ACL"; "GENPASS"; "4096"]) = 1024
+   (* successive passwords differ (256-bit space) *)
+   && gen ["ACL"; "GENPASS"] <> gen ["ACL"; "GENPASS"]
+   (* bad bits: non-integer, zero/negative, over the 4096 cap *)
+   && Store.exec ["ACL"; "GENPASS"; "bogus"]
+      = Resp.Error "ERR value is not an integer or out of range"
+   && (match Store.exec ["ACL"; "GENPASS"; "0"] with
+       | Resp.Error e -> String.length e > 20 | _ -> false)
+   && (match Store.exec ["ACL"; "GENPASS"; "-8"] with
+       | Resp.Error _ -> true | _ -> false)
+   && (match Store.exec ["ACL"; "GENPASS"; "4097"] with
+       | Resp.Error _ -> true | _ -> false)
+   && Store.exec ["ACL"; "GENPASS"; "128"; "extra"]
+      = Resp.Error "ERR syntax error"
+   (* generation does not mutate the user registry *)
+   && (let before = Store.exec ["ACL"; "LIST"] in
+       ignore (Store.exec ["ACL"; "GENPASS"]);
+       Store.exec ["ACL"; "LIST"] = before)
+   (* acl|genpass category membership: @admin/@slow/@dangerous *)
+   && (let members cat = match Store.exec ["ACL"; "CAT"; cat] with
+         | Resp.Array (Some xs) ->
+           List.map (function Resp.Bulk (Some x) -> x | _ -> "?") xs
+         | _ -> [] in
+       List.mem "acl|genpass" (members "admin")
+       && List.mem "acl|genpass" (members "slow")
+       && List.mem "acl|genpass" (members "dangerous")));
 print_endline "redis tests OK"
