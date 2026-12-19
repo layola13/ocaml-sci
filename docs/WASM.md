@@ -1709,3 +1709,23 @@ mul_checked 精确签名内建为 defined 体（符号位/
 mul 40.7→5.7；examples +95B，语料样本不变。
 普查 1942/1942，test_wasm 76/76，缺口 0。
 契约项仍等裁决。详见 RESULT-WASM-UNIT99.md。
+
+## unit100 启动地板
+
+定价（tools/wasm_startup_floor.py）：node 本体
+~85ms 是地板（builtin 首导入 ~0，jitless 更差），
+hello core 开销 ~6ms；首导入 pure/ext/net 各
++16~19ms，真大头是 make*Env 首呼编译整函数体
+~10.5-12.5ms（V8 懒编译，compile cache 不覆盖
+内层函数，同文件 chunk 化无效）。三宿主文件
+family 段提为顶层 chunk 函数 + 懒代理按名编译
+（pure 15 族/305 键、net 11 族/520 键、ext
+5 chunk 直达索引/462 键，键集逐字相等）；
+bridge eager spawn 收窄到冷启动可 rpc 名
+（net-local 不再白付 ~33ms worker，pty/keyring
+新增 eager，WASM_NET_EAGER=1 恢复旧行为）。
+pure_probe 109→95、ext_probe 108→93、
+net_probe eager 143→97ms。剩余地板 node 本体
+不可压。普查 1942/1942，test_wasm 76/76，
+缺口 0。契约项仍等裁决。详见
+RESULT-WASM-UNIT100.md。

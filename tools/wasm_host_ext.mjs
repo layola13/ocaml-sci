@@ -428,11 +428,11 @@ function extChunkCore(H, S) {
       return BigInt(h);
     } catch { return 0n; }
   };
-  Object.assign(S, { W, allocSizes, cbQueue, chans, civilParts, daysFromCivil, divFloor, f64Bits, f64Decomp, f64Dv, f64ExpDigits, f64ShortestText, finishParseIso, fmtDigits, fmtF64Text, fmtIntInto, fmtInto, fmtIntoBytes, gvI63, gvPanic, idmaps, idsets, isoFromMs, memory, modFloor, mpBndCounter, mutexes, padNum, parseIsoMs, roundHalfEvenDiv, stringPad, stringToCase, threadResults, timeSetField });
+  Object.assign(S, { W, allocSizes, cbQueue, chans, civilParts, daysFromCivil, divFloor, f64Bits, f64Decomp, f64Dv, f64ExpDigits, f64ShortestText, finishParseIso, fmtDigits, fmtF64Text, fmtIntInto, fmtInto, fmtIntoBytes, gvI63, gvPanic, idmaps, idsets, isoFromMs, memory, modFloor, mpBndCounter, mutexes, padNum, parseIsoMs, roundHalfEvenDiv, stringPad, stringToCase, threadResults, timeSetField, waitgroups, rwlocks, onces, eeListeners, cbHandles, globalsU64, globalsBytes, mpParsed, mpBuilders, tasksDone });
 }
 function extChunk0(H, S) {
   const { memBytes, memU8, memStr, hostAlloc, storeU64, storeU32, loadU64, loadU32, writeOut, callEntry, sleepMs, fmtHandle, hostMalloc, handles, allocHandle, env, Z, OS, FS, fsFiles, getMemory, procRpc, finishStd, noteErrno } = H;
-  const { allocSizes, cbQueue, chans, civilParts, f64ShortestText, fmtF64Text, fmtIntInto, fmtInto, isoFromMs, memory, modFloor, mpBndCounter, mutexes, padNum, parseIsoMs, stringPad, stringToCase, threadResults, timeSetField } = S;
+  const { allocSizes, cbQueue, chans, civilParts, f64ShortestText, fmtF64Text, fmtIntInto, fmtInto, isoFromMs, memory, modFloor, mutexes, padNum, parseIsoMs, stringPad, stringToCase, threadResults, timeSetField, waitgroups, rwlocks, onces, eeListeners, cbHandles, globalsU64, globalsBytes, mpParsed, mpBuilders, tasksDone } = S;
   return {
     // fmt family (interp fmt_new handles). Handle i64 base
     // 16/8 is Printf %Lx/%Lo (unsigned two's-complement
@@ -1375,7 +1375,7 @@ function extChunk0(H, S) {
     },
     sa_std_multipart_builder_new(outp) {
       const boundary =
-        `----sa-std-multipart-${process.pid}-${mpBndCounter++}`;
+        `----sa-std-multipart-${process.pid}-${S.mpBndCounter++}`;
       const h = allocHandle();
       mpBuilders.set(h, { boundary, body: Buffer.alloc(0), finished: false });
       storeU64(outp, BigInt(h));
