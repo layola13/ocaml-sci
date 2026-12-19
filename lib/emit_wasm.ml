@@ -2271,11 +2271,15 @@ let infer_reg_prims lay (sig_ : func_sig) (insts : instruction list) =
          insts;
        usage)
   in
-  (* unit 93c: first-set-wins table; a pass that adds no key
-     leaves every [get] unchanged, so later passes are identical *)
+  (* unit 96e: one pass suffices.  First-set-wins (93c) and
+     every pattern below sets its dst unconditionally, so after
+     pass 1 every settable reg is in the table; a second pass
+     could only re-attempt sets that all no-op (its [added]
+     stays false and the old loop exited).  Forward-reference
+     [get] defaults therefore freeze exactly as before. *)
   let pass = ref 0 in
   let continue = ref true in
-  while !continue && !pass < 4 do
+  while !continue && !pass < 1 do
     incr pass;
     added := false;
     List.iter
