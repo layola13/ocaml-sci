@@ -490,16 +490,23 @@ let is_ident_char c = Util.is_ident_char c
 (* unit 108: byte classes for the clean-segment fast loop:
    1 ident_start, 2 digit, 3 quote/backslash (bail to the full
    dual-quote machine), 4 brace, 5 slash, 0 other. *)
+(* unit 121: int array (was Bytes + Char.code per byte) *)
 let fb_class =
-  Bytes.init 256 (fun i ->
+  Array.init 256 (fun i ->
       let c = Char.chr i in
       if (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c = '_'
-      then '\001'
-      else if c >= '0' && c <= '9' then '\002'
-      else if c = '"' || c = '\\' then '\003'
-      else if c = '{' || c = '}' then '\004'
-      else if c = '/' then '\005'
-      else '\000')
+      then 1
+      else if c >= '0' && c <= '9' then 2
+      else if c = '"' || c = '\\' then 3
+      else if c = '{' || c = '}' then 4
+      else if c = '/' then 5
+      else 0)
+
+let fb_ident =
+  Array.init 256 (fun i ->
+      let c = Char.chr i in
+      (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c = '_'
+      || (c >= '0' && c <= '9'))
 
 let check_forbidden line =
   (* unit 97: comment stripping fused into the scan (a [//] outside
@@ -563,19 +570,15 @@ let check_forbidden line =
     let clean = ref true in
     while !clean && not !stop && !i < n do
       let c = String.unsafe_get raw !i in
-      match Char.code (Bytes.unsafe_get fb_class (Char.code c)) with
+      match Array.unsafe_get fb_class (Char.code c) with
       | 1 ->
           let start = !i in
           let j = ref (!i + 1) in
           while
             !j < n
             &&
-            (let cl =
-               Char.code
-                 (Bytes.unsafe_get fb_class
-                    (Char.code (String.unsafe_get raw !j)))
-             in
-             cl = 1 || cl = 2)
+            Array.unsafe_get fb_ident
+              (Char.code (String.unsafe_get raw !j))
           do
             incr j
           done;
@@ -608,29 +611,21 @@ let check_forbidden line =
                | _ -> !kw);
           if (not !chain) && !j + 1 < n
              && String.unsafe_get raw !j = '.'
-             && Char.code
-                  (Bytes.unsafe_get fb_class
-                     (Char.code (String.unsafe_get raw (!j + 1))))
+             && Array.unsafe_get fb_class (Char.code (String.unsafe_get raw (!j + 1)))
                 = 1
           then begin
             let k = ref (!j + 1) in
             while
               !k < n
               &&
-              (let cl =
-                 Char.code
-                   (Bytes.unsafe_get fb_class
-                      (Char.code (String.unsafe_get raw !k)))
-               in
-               cl = 1 || cl = 2)
+              Array.unsafe_get fb_ident
+                (Char.code (String.unsafe_get raw !k))
             do
               incr k
             done;
             chain :=
               !k + 1 < n && String.unsafe_get raw !k = '.'
-              && Char.code
-                   (Bytes.unsafe_get fb_class
-                      (Char.code (String.unsafe_get raw (!k + 1))))
+              && Array.unsafe_get fb_class (Char.code (String.unsafe_get raw (!k + 1)))
                  = 1
           end;
           prev_ident := true;
@@ -1599,8 +1594,11 @@ let parse_call_args ctx args_text ~file ~lineno =
     let raw_args =
       ca_scan args_text (String.length args_text) 0 0 false false 0 []
     in
-    Util.map
-      (fun raw ->
+    (* unit 121: single rev build (was Util.map = rev_map + rev) *)
+    let rec build acc = function
+      | [] -> List.rev acc
+      | raw :: rest_args ->
+         let arg =
          (* unit 116: [raw] is pre-trimmed by [push] above (same ws
             set as Util.trim); &mut check gated on first char *)
          let mut_borrow =
@@ -1623,8 +1621,11 @@ let parse_call_args ctx args_text ~file ~lineno =
            then Const_ref rest
            else parse_value ctx rest ~file ~lineno
          in
-         { acap; aval })
-      raw_args
+         { acap; aval }
+         in
+         build (arg :: acc) rest_args
+    in
+    build [] raw_args
 
 let find_matching_paren s open_idx =
   let n = String.length s in
@@ -1950,9 +1951,16 @@ let parse_store_like ctx rhs ~kind ~file ~lineno =
 
 let classify_assignment ctx ln lhs rhs =
   let file = ln.file and lineno = ln.lineno in
+  (* unit 121: no-comma lhs (the common case) skips the
+     one-element list; [lhs_names] is [] then and only the
+     comma paths (cmpxchg multi-dst, op arity) consult it *)
+  let lhs_single =
+    if String.index_opt lhs ',' = None then Some (Util.trim lhs) else None
+  in
   let lhs_names =
-    if String.index_opt lhs ',' = None then [ Util.trim lhs ]
-    else Util.map Util.trim (Util.split_on_char ',' lhs)
+    match lhs_single with
+    | Some _ -> []
+    | None -> Util.map Util.trim (Util.split_on_char ',' lhs)
   in
   let rhs = Util.trim rhs in
   let first_word = Util.first_word rhs in
@@ -1960,15 +1968,21 @@ let classify_assignment ctx ln lhs rhs =
     Util.trim (String.sub rhs (String.length kw) (String.length rhs - String.length kw))
   in
   let one_dst () =
-    match lhs_names with
-    | [ d ] -> d
-    | _ ->
-        trap_at Trap.Forbidden_syntax ~file ~lineno
-          ~msg:"expected a single destination register" ()
+    match lhs_single with
+    | Some d -> d
+    | None ->
+        (match lhs_names with
+         | [ d ] -> d
+         | _ ->
+             trap_at Trap.Forbidden_syntax ~file ~lineno
+               ~msg:"expected a single destination register" ())
   in
   let dst =
     if first_word = "cmpxchg" then
-      (match lhs_names with [ d ] | d :: _ -> d | [] -> one_dst ())
+      (match lhs_single with
+       | Some d -> d
+       | None ->
+           (match lhs_names with [ d ] | d :: _ -> d | [] -> one_dst ()))
     else one_dst ()
   in
   if first_word = "alloc" && starts_word rhs "alloc" then
@@ -2050,12 +2064,15 @@ let classify_assignment ctx ln lhs rhs =
   end
   else if first_word = "cmpxchg" then begin
     let (dst', ok') =
-      match lhs_names with
-      | [ d ] -> (d, None)
-      | [ d; o ] -> (d, Some o)
-      | _ ->
-          trap_at Trap.Forbidden_syntax ~file ~lineno
-            ~msg:"cmpxchg destination is 'dst' or 'dst, ok'" ()
+      match lhs_single with
+      | Some d -> (d, None)
+      | None ->
+          (match lhs_names with
+           | [ d ] -> (d, None)
+           | [ d; o ] -> (d, Some o)
+           | _ ->
+               trap_at Trap.Forbidden_syntax ~file ~lineno
+                 ~msg:"cmpxchg destination is 'dst' or 'dst, ok'" ())
     in
     let rest = rest_of "cmpxchg" in
     let parts = Util.split_top_level rest ',' in
@@ -2166,7 +2183,8 @@ let classify_assignment ctx ln lhs rhs =
   end
   else
     (match parse_op_kind first_word with
-     | Some op when List.length lhs_names = 1 && first_word <> "alloc" ->
+     | Some op when (lhs_single <> None || List.length lhs_names = 1)
+                    && first_word <> "alloc" ->
          let rest = rest_of first_word in
          (* unit 101: when [rest] has no quote/tab/CR/double-space,
             split_ws+concat is the identity, so find the trailing
