@@ -2346,3 +2346,20 @@ ca_build_one_span 等。A/B 漂移噪声
 不变。普查 1942/1942，test_wasm
 76/76，缺口 0。契约项仍等裁决。
 详见 RESULT-WASM-UNIT135.md。
+
+## unit136 自选热点
+
+定价：si classify 27.0（assign_call
+10.8、find_assign 5.9）、963
+collect_macros 8.1/read_split 7.0/
+forbidden 7.1。落地：Util.trim/
+starts_with/ends_with/is_ident/
+first_word 每调用闭包+ref 消除（助手
+提升顶层）；classify_assignment 特殊
+关键字首字符门 + fw_len 提升。累计
+A/B si_check -6.0%/反序基线慢 2.4%
+方向一致（si_build +0.5% 噪声披露）。
+探针 20 例逐字同。examples186
+705,535B 哈希不变。普查 1942/1942，
+test_wasm 76/76，缺口 0。契约项仍
+等裁决。详见 RESULT-WASM-UNIT136.md。
