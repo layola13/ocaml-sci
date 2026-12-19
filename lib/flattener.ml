@@ -74,15 +74,29 @@ let read_file_lines path =
              ~hint:"split the file or raise SA_MAX_SOURCE_BYTES" ())
   in
   close_in ic;
-  let raw_lines = Util.split_on_char '\n' content in
-  Util.mapi
-    (fun i s ->
-       let s =
-         let n = String.length s in
-         if n > 0 && s.[n - 1] = '\r' then String.sub s 0 (n - 1) else s
-       in
-       { text = s; file = path; lineno = i + 1 })
-    raw_lines
+  (* unit 95: fused split+record build (was split list then mapi) *)
+  let n = String.length content in
+  let acc = ref [] in
+  let start = ref 0 in
+  let lineno = ref 1 in
+  let push stop =
+    let len = stop - !start in
+    let len =
+      if len > 0 && content.[stop - 1] = '\r' then len - 1 else len
+    in
+    acc :=
+      { text = String.sub content !start len; file = path; lineno = !lineno }
+      :: !acc;
+    incr lineno
+  in
+  for i = 0 to n - 1 do
+    if content.[i] = '\n' then begin
+      push i;
+      start := i + 1
+    end
+  done;
+  push n;
+  List.rev !acc
 
 (* Lexical path normalization: make absolute against cwd and fold
    "." / ".." components without touching the filesystem. *)
@@ -290,24 +304,31 @@ let rec collect_file ctx ~sidecar path =
       end
       else read_file_lines canon
     in
+    (* unit 95: rev-accumulator fold (was concat_map of singletons) *)
     let lines =
-      Util.concat_map
+      let acc = ref [] in
+      List.iter
         (fun ln ->
            if is_import_line ln.text then begin
              let p = parse_import_path ln.text ~file:ln.file ~lineno:ln.lineno in
              let resolved =
                if prof_on then begin
                  let t0 = Unix.gettimeofday () in
-                 let r = resolve_import ~from_file:canon ~extra_paths:ctx.extra_paths p in
+                 let r =
+                   resolve_import ~from_file:canon
+                     ~extra_paths:ctx.extra_paths p
+                 in
                  tm_resolve := !tm_resolve +. (Unix.gettimeofday () -. t0);
                  r
                end
-               else resolve_import ~from_file:canon ~extra_paths:ctx.extra_paths p
+               else
+                 resolve_import ~from_file:canon ~extra_paths:ctx.extra_paths p
              in
-             collect_file ctx ~sidecar:false resolved
+             acc := List.rev_append (collect_file ctx ~sidecar:false resolved) !acc
            end
-           else [ ln ])
-        raw
+           else acc := ln :: !acc)
+        raw;
+      List.rev !acc
     in
     Hashtbl.remove ctx.visiting canon;
     Hashtbl.replace ctx.seen canon true;
@@ -325,83 +346,95 @@ let is_ident_char c = Util.is_ident_char c
    word-boundaries and chain adjacency match the masked version.
    Report priority unchanged: first brace, then if/else/while/for,
    then property chain. *)
+(* unit 95: allocation-free rewrite.  Semantics identical to the
+   ref-loop version: skip empty/$/@const lines (after comment strip
+   and trim); otherwise first brace wins, else if/else/while/for
+   keyword (ident not preceded by ident char), else a.b.c chain;
+   quoted regions count as spaces. *)
 let check_forbidden line =
   let raw = Util.strip_comment line.text in
-  let t = Util.trim raw in
+  let n = String.length raw in
+  let is_ws = function
+    | ' ' | '\012' | '\n' | '\r' | '\t' -> true
+    | _ -> false
+  in
+  let i0 = ref 0 in
+  while !i0 < n && is_ws raw.[!i0] do incr i0 done;
   let skip =
-    t = "" || Util.starts_with t "$" || Util.starts_with t "@const"
+    !i0 >= n || raw.[!i0] = '$'
+    || (n - !i0 >= 6
+        && raw.[!i0] = '@' && raw.[!i0 + 1] = 'c' && raw.[!i0 + 2] = 'o'
+        && raw.[!i0 + 3] = 'n' && raw.[!i0 + 4] = 's' && raw.[!i0 + 5] = 't')
   in
   if skip then ()
   else begin
-    let n = String.length raw in
     let bad tok =
       trap_at Trap.Forbidden_syntax ~file:line.file ~lineno:line.lineno
         ~msg:(Printf.sprintf "forbidden syntax '%s' in SA text" tok)
         ~hint:"SA is flat: use labels + jmp/br and #def offsets, no blocks or keywords" ()
     in
-    let brace = ref None in
-    let kw_if = ref false and kw_else = ref false in
-    let kw_while = ref false and kw_for = ref false in
-    let chain = ref false in
-    let in_q = ref false and esc = ref false in
-    let prev_ident = ref false in
-    let i = ref 0 in
-    while !i < n do
-      let c = raw.[!i] in
-      if !esc then begin esc := false; prev_ident := false; incr i end
-      else if c = '\\' && !in_q then begin
-        esc := true; prev_ident := false; incr i
-      end
-      else if c = '"' then begin
-        in_q := not !in_q; prev_ident := false; incr i
-      end
-      else if !in_q then begin prev_ident := false; incr i end
-      else if Util.is_ident_start c then begin
-        let start = !i in
-        while !i < n && is_ident_char raw.[!i] do incr i done;
-        let len = !i - start in
-        if not !prev_ident then begin
-          match len with
-          | 2 when raw.[start] = 'i' && raw.[start + 1] = 'f' ->
-              kw_if := true
-          | 4 when raw.[start] = 'e' && raw.[start + 1] = 'l'
-                   && raw.[start + 2] = 's' && raw.[start + 3] = 'e' ->
-              kw_else := true
-          | 5 when raw.[start] = 'w' && raw.[start + 1] = 'h'
-                   && raw.[start + 2] = 'i' && raw.[start + 3] = 'l'
-                   && raw.[start + 4] = 'e' ->
-              kw_while := true
-          | 3 when raw.[start] = 'f' && raw.[start + 1] = 'o'
-                   && raw.[start + 2] = 'r' ->
-              kw_for := true
-          | _ -> ()
-        end;
-        (* property chain: span '.' ident '.' ident, raw-adjacent *)
-        if not !chain && !i + 1 < n && raw.[!i] = '.'
-           && Util.is_ident_start raw.[!i + 1] then begin
-          let j = ref (!i + 1) in
-          while !j < n && is_ident_char raw.[!j] do incr j done;
-          if !j + 1 < n && raw.[!j] = '.'
-             && Util.is_ident_start raw.[!j + 1]
-          then chain := true
-        end;
-        prev_ident := true
-      end
+    (* kw bits: if=1 else=2 while=4 for=8; brace: 0 none, else char code *)
+    let rec go i in_q esc prev_ident brace kw chain =
+      if i >= n then (brace, kw, chain)
       else begin
-        if (c = '{' || c = '}') && !brace = None then
-          brace := Some (String.make 1 c);
-        prev_ident := is_ident_char c;
-        incr i
+        let c = raw.[i] in
+        if esc then go (i + 1) in_q false false brace kw chain
+        else if c = '\\' && in_q then go (i + 1) in_q true false brace kw chain
+        else if c = '"' then go (i + 1) (not in_q) false false brace kw chain
+        else if in_q then go (i + 1) in_q false false brace kw chain
+        else if Util.is_ident_start c then begin
+          let start = i in
+          let j = ref i in
+          while !j < n && is_ident_char raw.[!j] do incr j done;
+          let len = !j - start in
+          let kw =
+            if prev_ident then kw
+            else
+              match len with
+              | 2 when raw.[start] = 'i' && raw.[start + 1] = 'f' -> kw lor 1
+              | 4
+                when raw.[start] = 'e' && raw.[start + 1] = 'l'
+                     && raw.[start + 2] = 's' && raw.[start + 3] = 'e' ->
+                  kw lor 2
+              | 5
+                when raw.[start] = 'w' && raw.[start + 1] = 'h'
+                     && raw.[start + 2] = 'i' && raw.[start + 3] = 'l'
+                     && raw.[start + 4] = 'e' ->
+                  kw lor 4
+              | 3
+                when raw.[start] = 'f' && raw.[start + 1] = 'o'
+                     && raw.[start + 2] = 'r' ->
+                  kw lor 8
+              | _ -> kw
+          in
+          let chain =
+            if
+              (not chain) && !j + 1 < n && raw.[!j] = '.'
+              && Util.is_ident_start raw.[!j + 1]
+            then begin
+              let k = ref (!j + 1) in
+              while !k < n && is_ident_char raw.[!k] do incr k done;
+              !k + 1 < n && raw.[!k] = '.' && Util.is_ident_start raw.[!k + 1]
+            end
+            else chain
+          in
+          go !j in_q false true brace kw chain
+        end
+        else begin
+          let brace =
+            if (c = '{' || c = '}') && brace = 0 then Char.code c else brace
+          in
+          go (i + 1) in_q false (is_ident_char c) brace kw chain
+        end
       end
-    done;
-    match !brace with
-    | Some tok -> bad tok
-    | None ->
-        if !kw_if then bad "if"
-        else if !kw_else then bad "else"
-        else if !kw_while then bad "while"
-        else if !kw_for then bad "for"
-        else if !chain then bad "a.b.c"
+    in
+    let (brace, kw, chain) = go 0 false false false 0 0 false in
+    if brace <> 0 then bad (String.make 1 (Char.chr brace))
+    else if kw land 1 <> 0 then bad "if"
+    else if kw land 2 <> 0 then bad "else"
+    else if kw land 4 <> 0 then bad "while"
+    else if kw land 8 <> 0 then bad "for"
+    else if chain then bad "a.b.c"
   end
 
 (* ---------------- macros ---------------- *)
@@ -461,7 +494,21 @@ let collect_macros ctx lines =
   let n = Array.length arr in
   while !i < n do
     let ln = arr.(!i) in
-    let t = Util.trim ln.text in
+    (* unit 95: only '['-led lines can open a macro; skip trim else *)
+    let t =
+      let txt = ln.text in
+      let m = String.length txt in
+      let j = ref 0 in
+      while
+        !j < m
+        && (match txt.[!j] with
+            | ' ' | '\012' | '\n' | '\r' | '\t' -> true
+            | _ -> false)
+      do
+        incr j
+      done;
+      if !j < m && txt.[!j] = '[' then Util.trim txt else ""
+    in
     if starts_word t "[MACRO]" then begin
       let rest = Util.trim (String.sub t 7 (String.length t - 7)) in
       let rest =
@@ -481,7 +528,20 @@ let collect_macros ctx lines =
            incr i;
            while !i < n && not !closed do
              let bl = arr.(!i) in
-             let bt = Util.trim bl.text in
+             let bt =
+               let txt = bl.text in
+               let m = String.length txt in
+               let j = ref 0 in
+               while
+                 !j < m
+                 && (match txt.[!j] with
+                     | ' ' | '\012' | '\n' | '\r' | '\t' -> true
+                     | _ -> false)
+               do
+                 incr j
+               done;
+               if !j < m && txt.[!j] = '[' then Util.trim txt else ""
+             in
              if bt = "[END_MACRO]" then closed := true
              else if starts_word bt "[MACRO]" then
                trap_at Trap.Forbidden_syntax ~file:bl.file ~lineno:bl.lineno
@@ -644,8 +704,22 @@ let collect_defs ctx lines =
   let out = ref [] in
   List.iter
     (fun ln ->
-       let t = Util.trim ln.text in
-       if starts_word t "#def" then register_def ctx ln t
+       let txt = ln.text in
+       let m = String.length txt in
+       let j = ref 0 in
+       while
+         !j < m
+         && (match txt.[!j] with
+             | ' ' | '\012' | '\n' | '\r' | '\t' -> true
+             | _ -> false)
+       do
+         incr j
+       done;
+       if !j < m && txt.[!j] = '#' then begin
+         let t = Util.trim txt in
+         if starts_word t "#def" then register_def ctx ln t
+         else out := ln :: !out
+       end
        else out := ln :: !out)
     lines;
   List.rev !out
