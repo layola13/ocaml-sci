@@ -2192,6 +2192,57 @@ prepare 只校验形、step 生效、reset 后重执行
 索引/CHECK 文本引用再压缩列名/行格/notnull 与
 default 掩码及格/唯一集与索引下标/rowid 下标，
 既有符号偏移不动，
+sqlite CREATE TABLE AS SELECT（单元 91，interp 与
+ASM 同语义，丑小鸭自定方向）：CREATE TABLE
+[IF NOT EXISTS] t [(列名清单)] AS SELECT...，
+SELECT 为既有全组合面（FROM 必备，WHERE/JOIN/
+LEFT JOIN/聚合/GROUP BY/HAVING/DISTINCT/
+ORDER BY/LIMIT/OFFSET/UNION[ALL]/IN 与 EXISTS
+与标量子查询/表达式与函数/CASE/CAST，? 按书写
+序绑定、未绑 NULL）；列名清单是本引擎扩展
+（python3 sqlite3 实测清单形语法错、明记），清单
+覆盖结果列名、个数须与结果列数一致否则报错 1
+不建表，清单重名（大小写不敏感）/空/超 8 个
+解析期报错 1。无清单时列名取 SELECT 结果列名：
+别名、裸列名（限定形取裸名）、表达式修剪后源
+文本、聚合取本引擎规范名（count(*)/sum(x)/
+count(distinct x)，小写函数名；SQLite 取书写
+原文如 COUNT(*)，明记偏离）；重名列名同 SQLite
+实测自动改名：后出现者依次试原名加 :1、:2……
+取首个未被占用者（大小写不敏感判占用，如
+x,X,x 得 x、x:1、x:2，x as "x:1",x,x 得
+x:1、x、x:2；本引擎无引号标识符，别名 x:1
+只能由改名产生）；最终列名超 15B（含改名后、
+表达式/聚合名）报错 1 不建表（SQLite 无此界、
+明记），清单覆盖时结果名不参与判定、超长亦可。
+行数界 32（ORDER BY/LIMIT 窗口后判定，JOIN
+128 行界与 UNION 64 行界沿既有）、列界 8（JOIN
+星号展开超 8 报错）、四表界：超界报错 1 整批
+原子不建表；表名已存报错 1，IF NOT EXISTS
+已存跳过且不校验不执行内层 SELECT（同 SQLite
+实测，坏表名/坏列名亦跳过，坏形解析仍报错），
+与索引重名报错 1 且 IF NOT EXISTS 不豁免
+（同实测，内层不校验）；新表无约束无默认无
+索引无 rowid 别名（重行/NULL 行可再插入），
+事务内可回滚、DROP 后可重建、其后 ALTER/
+CREATE INDEX 照常。路径面沿既有 DDL：
+query_json 报错 1 且 out 槽清零不生效，exec/
+step 生效（step_json ready=0、sqlite3_step
+DONE），prepare 目标不存在时校验内层引用、
+目标已存或与索引重名时只校验形（step 再判
+跳过/报错，SQLite prepare 即报已存、明记偏离，
+沿单元 89/90），reset 后重执行按当时状态判定
+（已建则报错、IF NOT EXISTS 则跳过），? 绑定
+在 step 生效。坏形报错 1、out 槽清零、不建表
+不改既有表：AS VALUES、AS (SELECT...)、
+TEMP/TEMPORARY、WITHOUT ROWID、RETURNING、
+尾随垃圾、内层未知表/列（目标不存在时）。
+旧语料无把 CTAS 当坏形的语句。ASM kind 11：
+目标名/清单暂存 scratch+8600000，SELECT 解析
+与执行复用既有路径，三条输出路径（普通/聚合、
+JOIN、UNION）窗口处捕获列名与行格至暂存区，
+全校验（界/清单个数/改名后列名长）后才落槽，
+既有符号偏移不动，
 sys 文件内在函数与 sa_std_read.
 sa_std 声明 extern 已全覆盖；剩余工作为语料回归、边界加固与性能。
 
