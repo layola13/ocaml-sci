@@ -1615,9 +1615,13 @@ let rec ca_scan s n i depth in_q esc start parts =
         (ca_part s start i :: parts)
     else ca_scan s n (i + 1) depth in_q false start parts
 
-let parse_call_args ctx args_text ~file ~lineno =
-  let args_text = Util.trim args_text in
-  if args_text = "" then []
+(* unit 124: span form -- call rhs passes [open+1, close) of the
+   rhs string directly (was: args_text substring copy + trim);
+   parts/build identical, presence scans bounded by [b] *)
+let parse_call_args_span ctx args_text a0 b0 ~file ~lineno =
+  let a = ca_skip_ws args_text a0 (b0 - 1) in
+  let b = ca_skip_ws_rev args_text a (b0 - 1) + 1 in
+  if b <= a then []
   else
     (* unit 101: depth-0 comma split producing pre-trimmed
        substrings (one copy per arg, not two).  unit 113: single
@@ -1628,20 +1632,23 @@ let parse_call_args ctx args_text ~file ~lineno =
       (* unit 122: no quote/paren -> depth stays 0 and in_q stays
          false in ca_scan, so splitting is plain comma memchr;
          parts identical (ca_part trims same ws set) *)
-      if String.index_opt args_text '"' = None
-         && String.index_opt args_text '(' = None
-         && String.index_opt args_text ')' = None
+      let present c =
+        match String.index_from_opt args_text a c with
+        | Some i -> i < b
+        | None -> false
+      in
+      if not (present '"') && not (present '(') && not (present ')')
       then begin
-        let n = String.length args_text in
         let rec split start acc =
           match String.index_from_opt args_text start ',' with
-          | Some i -> split (i + 1) (ca_part args_text start i :: acc)
-          | None -> List.rev (ca_part args_text start n :: acc)
+          | Some i when i < b ->
+              split (i + 1) (ca_part args_text start i :: acc)
+          | _ -> List.rev (ca_part args_text start b :: acc)
         in
-        split 0 []
+        split a []
       end
       else
-        ca_scan args_text (String.length args_text) 0 0 false false 0 []
+        ca_scan args_text b a 0 false false a []
     in
     (* unit 121: single rev build (was Util.map = rev_map + rev) *)
     let rec build acc = function
@@ -1679,6 +1686,10 @@ let parse_call_args ctx args_text ~file ~lineno =
          build (arg :: acc) rest_args
     in
     build [] raw_args
+
+let parse_call_args ctx args_text ~file ~lineno =
+  parse_call_args_span ctx args_text 0 (String.length args_text)
+    ~file ~lineno
 
 let find_matching_paren s open_idx =
   let n = String.length s in
@@ -1780,10 +1791,13 @@ let parse_call_rhs ctx rhs ~file ~lineno =
         trap_at Trap.Forbidden_syntax ~file ~lineno
           ~msg:"unbalanced parentheses in call" ()
   in
+  (* unit 124: span-trim then one sub (was sub + trim, two subs
+     when ws present) *)
   let callee_text =
-    Util.trim (String.sub rhs start (open_idx - start))
+    let a = ca_skip_ws rhs start (open_idx - 1) in
+    let b = ca_skip_ws_rev rhs a (open_idx - 1) + 1 in
+    if b <= a then "" else String.sub rhs a (b - a)
   in
-  let args_text = String.sub rhs (open_idx + 1) (close - open_idx - 1) in
   let carried_sig =
     if indirect then begin
       let tail =
@@ -1807,7 +1821,9 @@ let parse_call_rhs ctx rhs ~file ~lineno =
     end
     else None
   in
-  let args = parse_call_args ctx args_text ~file ~lineno in
+  let args =
+    parse_call_args_span ctx rhs (open_idx + 1) close ~file ~lineno
+  in
   if indirect then begin
     let fn =
       if Util.is_ident callee_text then
