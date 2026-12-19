@@ -2421,8 +2421,38 @@ let classify_direct ctx ln t =
       ~hint:"see docs/llm_cheat_sheet.md for the SA line forms" ()
 
 let rec classify_line_go ctx ln t =
+  (* unit 116: first-char dispatch.  [t] is trimmed at every call
+     site; a leading-whitespace [t] (defensive) takes the original
+     predicate chain.  For c0 in {'#','@','$'} the label predicate
+     is always false (is_ident rejects those first chars), and the
+     other prefix predicates are false by first char, so branch
+     selection is identical. *)
+  let c0 = if t = "" then '\000' else t.[0] in
+  let lead_ws =
+    match c0 with ' ' | '\012' | '\n' | '\r' | '\t' -> true | _ -> false
+  in
+  let is_loc = c0 = '#' && Util.starts_with t "#loc" in
+  let is_const =
+    if lead_ws then starts_word t "@const"
+    else c0 = '@' && starts_word t "@const"
+  in
+  let is_def =
+    if lead_ws then starts_word t "#def"
+    else c0 = '#' && starts_word t "#def"
+  in
+  let is_header =
+    if lead_ws then header_kind_of_prefix t <> None
+    else c0 = '@' && header_kind_of_prefix t <> None
+  in
+  let is_label =
+    if lead_ws then is_label_line t
+    else
+      c0 <> '#' && c0 <> '@' && c0 <> '$' && c0 <> '\000'
+      && is_label_line t
+  in
+  let is_native = c0 = '$' in
   if t = "" then ()
-  else if Util.starts_with t "#loc" then begin
+  else if is_loc then begin
     let rest = Util.trim (String.sub t 4 (String.length t - 4)) in
     (* form: "file":line:col *)
     let rec find_colon i in_q esc =
@@ -2454,7 +2484,7 @@ let rec classify_line_go ctx ln t =
               trap_at Trap.Forbidden_syntax ~file:ln.file ~lineno:ln.lineno
                 ~msg:"#loc requires \"file\":line:col" ()));
   end
-  else if starts_word t "@const" then begin
+  else if is_const then begin
     let rest = Util.trim (String.sub t 6 (String.length t - 6)) in
     match Util.split_once_outside_quotes rest '=' with
     | _, None ->
@@ -2673,9 +2703,9 @@ let rec classify_line_go ctx ln t =
         end;
         ctx.expanded_counter <- ctx.expanded_counter + 1
   end
-  else if starts_word t "#def" then
+  else if is_def then
     register_def ctx ln t
-  else if header_kind_of_prefix t <> None then begin
+  else if is_header then begin
     (* entry is the index the next instruction will occupy *)
     let next_idx = ctx.inst_count in
     let fsig = parse_header ctx ln ~entry:next_idx in
@@ -2695,11 +2725,11 @@ let rec classify_line_go ctx ln t =
            trap_at Trap.Duplicate_def ~file:ln.file ~lineno:ln.lineno
              ~msg:(Printf.sprintf "duplicate function definition '%s'" fsig.fname) ())
   end
-  else if is_label_line t then begin
+  else if is_label then begin
     let label = String.sub t 0 (String.length t - 1) in
     append_inst ctx ln (Label label)
   end
-  else if Util.starts_with t "$" then begin
+  else if is_native then begin
     if not (Util.ends_with t "$" && String.length t >= 2) then
       trap_at Trap.Forbidden_syntax ~file:ln.file ~lineno:ln.lineno
         ~msg:"unterminated native escape ($ ... $)" ();
