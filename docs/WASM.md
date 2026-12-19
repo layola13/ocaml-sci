@@ -1777,3 +1777,24 @@ examples 180 check 输出与发射逐字节全同
 0 diff。普查 1942/1942，test_wasm 76/76，
 缺口 0。契约项仍等裁决。详见
 RESULT-WASM-UNIT103.md。
+
+## unit104 运行时性能（纯扫描族内建 + SWAR）
+
+定价：unit98e/99 后剩余宿主纯族 JS 字节环
+200–1142ns/iter（utf8/index/last/trim）。
+104b index/last/trim 八名内建，104c str_utf8
+六名内建（严格标量解码镜像 suScalar），
+104d is_ascii/starts/ends/eq_ignore SWAR
+字环 + utf8 ASCII 字跳，104e mfind/index/
+index_byte/last_byte SWAR memchr 候选跳字
+（fold 双广播）。代表数 ns/iter：
+index_of64 896→15.9、index_of_fold64
+873→22.7、utf8_validate64 984→9.9、
+utf8_count64 1142→14.4、is_ascii256
+148.7→22.4、eq_ignore64 136→29.7、
+mfind_u8_256 250.6→44.1、trim 203/217→
+8.9/9.9；last_index_of64 10.0→16.7 披露。
+examples 原 180 +1.09% 体积。普查
+1942/1942，test_wasm 76/76，缺口 0。
+契约项仍等裁决。详见
+RESULT-WASM-UNIT104.md。
