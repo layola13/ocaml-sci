@@ -1,4 +1,16 @@
 (executable
  (name main)
  (public_name sa)
+ (modules main)
+ (libraries sci))
+
+; Slim binaries (unit 103, Muse DM 67257): same sci library,
+; ocamlopt links only referenced units, so sa_check pulls
+; Flattener+Referee and sa_wasm adds Emit_wasm -- no Emit_asm /
+; Interp frametable weight.  cli_common is shared by the two
+; slim mains only; full sa (main.ml) is untouched.
+(executables
+ (names sa_check sa_wasm)
+ (public_names sa_check sa_wasm)
+ (modules cli_common sa_check sa_wasm)
  (libraries sci))
