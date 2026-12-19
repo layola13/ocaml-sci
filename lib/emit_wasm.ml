@@ -309,10 +309,18 @@ let profile_mark name =
     profile_last := now
   end
 (* unit 93c: per-function phase accumulators (emit_function) *)
-let profile_acc = Array.make 20 0.0
+let profile_acc = Array.make 32 0.0
 let profile_cnt = Array.make 8 0
 let profile_since idx t0 =
   if profile_on then profile_acc.(idx) <- profile_acc.(idx) +. (Sys.time () -. t0)
+
+(* unit 106b: presize per-function reg tables from the inst count;
+   starting at 64 buckets rehashes repeatedly on multi-thousand-reg
+   functions (string_index case fns: ~2258 insts).  Iteration-order
+   note: owning candidate order may change with bucket count; the
+   owning set is the least fixpoint unless the 16-pass cap binds
+   (examples hash + census verify no byte change). *)
+let reg_tbl_size n = max 64 (min 8192 n)
 
 (* leaf shape for inlining (unit 88d criteria, site budget aside);
    unit 91c reuses it for devirt guard-branch inline, where the
@@ -2343,7 +2351,7 @@ and devirt_hit_emitter ctx b ~results ~n_args ~args_get fname _idx =
 
 (* register prim-type inference, iterated to a fixpoint *)
 let infer_reg_prims lay (sig_ : func_sig) (insts : instruction list) =
-  let tbl = Hashtbl.create 64 in
+  let tbl = Hashtbl.create (reg_tbl_size (List.length insts)) in
   let added = ref false in
   let set r t =
     if not (Hashtbl.mem tbl r) then begin
@@ -2495,7 +2503,7 @@ let infer_reg_prims lay (sig_ : func_sig) (insts : instruction list) =
   tbl
 
 let collect_regs (sig_ : func_sig) (insts : instruction list) =
-  let seen = Hashtbl.create 64 in
+  let seen = Hashtbl.create (reg_tbl_size (List.length insts)) in
   let order = ref [] in
   let add r =
     if not (Hashtbl.mem seen r) then begin
@@ -2624,16 +2632,17 @@ let def_owning lay returns_owning owning = function
   | _ -> false
 
 let owning_regs_of_raw lay returns_owning (sig_ : func_sig) insts =
+  let prof_t0 = Sys.time () in
   let params = Hashtbl.create 8 in
   List.iter (fun prm -> Hashtbl.replace params prm.pname true) sig_.params;
-  let owning = Hashtbl.create 16 in
+  let owning = Hashtbl.create (reg_tbl_size (List.length insts / 4)) in
   (* unit 96c: classify defs in the same single scan that builds
      the def table (was: body lists per reg, then a second
      classify walk).  Same key set / insertion sequence / table
      size, so candidate order (= defs iteration order) and the
      16-pass cap semantics of unit 94d are unchanged; def_owning
      still sees the empty owning table, as before. *)
-  let defs = Hashtbl.create 64 in
+  let defs = Hashtbl.create (reg_tbl_size (List.length insts)) in
   let classify dst body =
     let (static_ok, deps) =
       match Hashtbl.find_opt defs dst with
@@ -2669,6 +2678,8 @@ let owning_regs_of_raw lay returns_owning (sig_ : func_sig) insts =
        | Call_indirect { dst = Some dst; _ } -> classify dst inst.body
        | _ -> ())
     insts;
+  profile_since 19 prof_t0;
+  let prof_t0 = Sys.time () in
   let candidates = ref [] in
   Hashtbl.iter
     (fun r (static_ok, deps) ->
@@ -2689,6 +2700,7 @@ let owning_regs_of_raw lay returns_owning (sig_ : func_sig) insts =
       candidates;
     if not !added then continue := false
   done;
+  profile_since 20 prof_t0;
   owning
 
 (* unit 96a: owning analysis total time / call count *)
@@ -2702,7 +2714,8 @@ let owning_regs_of lay returns_owning sig_ insts =
   end else owning_regs_of_raw lay returns_owning sig_ insts
 
 let escaped_regs_of insts =
-  let escaped = Hashtbl.create 16 in
+  let prof_t0 = Sys.time () in
+  let escaped = Hashtbl.create (reg_tbl_size (List.length insts / 4)) in
   let mark r = Hashtbl.replace escaped r true in
   let mark_value = function Reg r -> mark r | _ -> () in
   let aliases = ref [] in
@@ -2745,6 +2758,7 @@ let escaped_regs_of insts =
         !aliases;
     if Hashtbl.length escaped = before then continue := false
   done;
+  profile_since 21 prof_t0;
   escaped
 
 (* unit 36 fresh release: an owning register whose every
@@ -2762,9 +2776,10 @@ let escaped_regs_of insts =
    the full validated release, so double-release / coalesce
    behaviour is exactly the pre-unit-36 path. *)
 let fresh_regs_of segments owning_regs =
-  let defs = Hashtbl.create 64 in
-  let releases = Hashtbl.create 16 in
-  let tainted = Hashtbl.create 16 in
+  let prof_t0 = Sys.time () in
+  let defs = Hashtbl.create (reg_tbl_size (Array.length segments * 64)) in
+  let releases = Hashtbl.create 64 in
+  let tainted = Hashtbl.create (reg_tbl_size (Array.length segments * 16)) in
   let taint r = Hashtbl.replace tainted r true in
   let taint_value = function Reg r -> taint r | _ -> () in
   Array.iter
@@ -2823,6 +2838,7 @@ let fresh_regs_of segments owning_regs =
             | _ -> ())
          seg)
     segments;
+  profile_since 22 prof_t0;
   fresh
 
 let returns_owning_of (sig_ : func_sig) insts owning =
@@ -2922,7 +2938,7 @@ let compute_returns_owning m lay =
 (* operand use counts over a function, excluding release/move
    (no-ops for the interior registers peephole fusion drops) *)
 let use_counts (insts : instruction list) =
-  let tbl = Hashtbl.create 64 in
+  let tbl = Hashtbl.create (reg_tbl_size (List.length insts)) in
   let add r =
     Hashtbl.replace tbl r
       ((match Hashtbl.find_opt tbl r with Some n -> n | None -> 0) + 1)
@@ -5043,7 +5059,7 @@ let emit_function m lay type_index_of returns_owning alloc_helper
       regs @ List.rev !extra
     end
   in
-  let local_index = Hashtbl.create 64 in
+  let local_index = Hashtbl.create (reg_tbl_size (List.length regs)) in
   List.iteri (fun i r -> Hashtbl.add local_index r i) regs;
   profile_since 12 prof_t0;
   let prof_t0 = Sys.time () in
@@ -5053,7 +5069,7 @@ let emit_function m lay type_index_of returns_owning alloc_helper
   let fresh_regs = fresh_regs_of segments owning_regs in
   profile_since 13 prof_t0;
   let prof_t0 = Sys.time () in
-  let defined_regs = Hashtbl.create 64 in
+  let defined_regs = Hashtbl.create (reg_tbl_size (List.length insts)) in
   List.iter (fun p -> Hashtbl.replace defined_regs p.pname true) sig_.params;
   (* unit 94d: one fused scan for defined_regs + has_* flags
      (was six List.exists/iter passes; has_branch included) *)
@@ -7188,6 +7204,10 @@ let emit_wasm (m : module_) : string =
        owning_ms=%.1f whole_fail=%d site_fns=%d site_needed=%d\n%!"
       profile_cnt.(0) profile_cnt.(1) profile_cnt.(2) profile_cnt.(3)
       profile_cnt.(4) (profile_acc.(18) *. 1000.0) profile_cnt.(5)
-      profile_cnt.(6) profile_cnt.(7)
+      profile_cnt.(6) profile_cnt.(7);
+    Printf.eprintf
+      "PROFILE sub2 owning_scan=%.1f owning_fix=%.1f escaped=%.1f fresh=%.1f ms\n%!"
+      (profile_acc.(19) *. 1000.0) (profile_acc.(20) *. 1000.0)
+      (profile_acc.(21) *. 1000.0) (profile_acc.(22) *. 1000.0)
   end;
   Buffer.contents out
