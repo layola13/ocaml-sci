@@ -1894,3 +1894,59 @@ site_count 早退评估无用（si 10/10 全
 （703,075B）。普查 1942/1942，
 test_wasm 76/76，缺口 0。契约项仍等
 裁决。详见 RESULT-WASM-UNIT109.md。
+
+## unit110 运行时性能：base64 SWAR
+
+定价（中位11）：base64url_dec64 458、
+b64dec60 285、base64url_enc48 154
+ns/iter；宿主地板 md5/sha256/sha1
+2672-2887、parse_float+fmt_f64 2000；
+string_repeat/concat 1963-2997 但返回
+宿主 handle，内建需改契约不做。110b
+b64dec/base64url_decode SWAR 字环
+（8字→6B，掩码范围判定+精确等值掩码+
+折叠字母值+打包，256值×8位穷举验证，
+无效字落回标量精确停/坏组前缀）：
+285→153、458→212。110c
+base64url_encode SWAR（6B→8字，值打包+
+无分支字符映射，字载入越尾仅内存内）：
+154→118。探针扩长例内建 vs 宿主逐字节
+同。examples186 发射 703,075→716,631B
+（SWAR 体+探针，披露）。普查
+1942/1942，test_wasm 76/76，缺口 0。
+契约项仍等裁决。详见
+RESULT-WASM-UNIT110.md。
+
+## unit111 体积优化
+
+定价（examples186 总 716,631B，gzip9
+219,177）：code 84.3%、data 7.5%、import
+5.6%（名占 36,315B）。契约项名缩短定价约
+省 30,513B（4.3%），未实施等裁决。111b
+内建别名去重：b64dec/hexdec 的 _simd 变体
+与基名同体双发，双名同形只发一体，
+-9,539B。111c data 零串切段（首尾裁剪+
+内部长零串切段），-1,557B。累计
+716,631→705,535B（-1.55%）；gzip 收益小
+（219,177→219,071，披露）。普查
+1942/1942，test_wasm 76/76，缺口 0。详见
+RESULT-WASM-UNIT111.md。
+
+## unit112 编译速度
+
+定价（中位15）：963_check read_split
+14.6/collect_macros 9.2/forbidden 7.3；
+si classify 30.6（body 16.4/assign_call
+11.8/find_assign 4.0）；si_build code 48.4
+（analyses 15.8/whole 12.9/peephole 9.3）、
+verify 12.6、site_count 8.1ms。112b
+analyses 哈希单查找（collect_regs/infer
+set/use_counts 计数格）。112c
+find_assignment span 化单拷贝，29 例探针
+0 diff，si_build A/B 115.9→113.1。112d
+collect_macros/collect_defs 尾递归，10 例
+探针 0 diff。peephole decode 试形无收益
+撤回。examples186 705,535B 哈希不变。
+普查 1942/1942，test_wasm 76/76，缺口 0。
+契约项仍等裁决。详见
+RESULT-WASM-UNIT112.md。

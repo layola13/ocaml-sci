@@ -656,9 +656,44 @@ let build_layout (m : module_) : layout =
                     is_variadic = false; ignored = false;
                     should_panic = false } ] )
   in
+  (* unit 111b: alias intrinsics whose emitted bodies are
+     byte-identical to a base intrinsic (the _simd encoding
+     variants share the scalar body): when both names are
+     intrinsic with the same shape, emit one body and point
+     the alias name at the base index (priced 9,620B of
+     duplicate bodies across examples186 in unit 111a). *)
+  let intrinsic_aliases =
+    [ ("sa_b64dec_simd", "sa_b64dec");
+      ("sa_hexdec_simd", "sa_hexdec") ]
+  in
+  let same_shape a b =
+    List.map (fun p -> p.pty) a.params
+    = List.map (fun p -> p.pty) b.params
+    && a.return_ty = b.return_ty
+  in
+  let active_aliases =
+    List.filter
+      (fun (alias, base) ->
+         match
+           ( List.find_opt (fun s -> s.fname = alias) intrinsics,
+             List.find_opt (fun s -> s.fname = base) intrinsics )
+         with
+         | Some a, Some b -> same_shape a b
+         | _ -> false)
+      intrinsic_aliases
+  in
+  let intrinsics =
+    List.filter
+      (fun s -> not (List.mem_assoc s.fname active_aliases))
+      intrinsics
+  in
   let func_index = Hashtbl.create 64 in
   List.iteri (fun i s -> Hashtbl.replace func_index s.fname i)
     (externs @ intrinsics @ defined);
+  List.iter
+    (fun (alias, base) ->
+       Hashtbl.replace func_index alias (Hashtbl.find func_index base))
+    active_aliases;
   (* unit 26: the funcref table (table+element sections and the
      "table" export, ~22B/module) is only materialized when a
      reachable function call_indirects, a vtable const materializes
@@ -2354,9 +2389,9 @@ let infer_reg_prims lay (sig_ : func_sig) (insts : instruction list) =
   let tbl = Hashtbl.create (reg_tbl_size (List.length insts)) in
   let added = ref false in
   let set r t =
-    if not (Hashtbl.mem tbl r) then begin
-      Hashtbl.add tbl r t; added := true
-    end
+    match Hashtbl.find_opt tbl r with
+    | Some _ -> ()
+    | None -> Hashtbl.add tbl r t; added := true
   in
   List.iter (fun p -> set p.pname p.pty) sig_.params;
   let get r = match Hashtbl.find_opt tbl r with Some t -> t | None -> I64 in
@@ -2375,7 +2410,9 @@ let infer_reg_prims lay (sig_ : func_sig) (insts : instruction list) =
     lazy
       (let usage = Hashtbl.create 16 in
        let set_usage r t =
-         if not (Hashtbl.mem usage r) then Hashtbl.add usage r t
+         match Hashtbl.find_opt usage r with
+         | Some _ -> ()
+         | None -> Hashtbl.add usage r t
        in
        List.iter
          (fun inst ->
@@ -2506,10 +2543,12 @@ let collect_regs (sig_ : func_sig) (insts : instruction list) =
   let seen = Hashtbl.create (reg_tbl_size (List.length insts)) in
   let order = ref [] in
   let add r =
-    if not (Hashtbl.mem seen r) then begin
-      Hashtbl.add seen r ();
-      order := r :: !order
-    end
+    (* unit 112: single lookup (was mem + add) *)
+    match Hashtbl.find_opt seen r with
+    | Some () -> ()
+    | None ->
+        Hashtbl.add seen r ();
+        order := r :: !order
   in
   List.iter (fun p -> add p.pname) sig_.params;
   let add_value = function Reg r -> add r | _ -> () in
@@ -2953,9 +2992,11 @@ let compute_returns_owning m lay =
    (no-ops for the interior registers peephole fusion drops) *)
 let use_counts (insts : instruction list) =
   let tbl = Hashtbl.create (reg_tbl_size (List.length insts)) in
+  (* unit 112: count cells (one lookup per use; was find+replace) *)
   let add r =
-    Hashtbl.replace tbl r
-      ((match Hashtbl.find_opt tbl r with Some n -> n | None -> 0) + 1)
+    match Hashtbl.find_opt tbl r with
+    | Some c -> incr c
+    | None -> Hashtbl.add tbl r (ref 1)
   in
   let add_value = function Reg r -> add r | _ -> () in
   List.iter
@@ -3098,7 +3139,7 @@ let producer_dst = function
    excluded from use counts but still read the local). *)
 let audit_copies segments uses reg_prim fallible_regs defined_regs insts =
   let uses_of r =
-    match Hashtbl.find_opt uses r with Some k -> k | None -> 0
+    match Hashtbl.find_opt uses r with Some c -> !c | None -> 0
   in
   let wty r =
     wty_of_prim (match Hashtbl.find_opt reg_prim r with
@@ -3202,7 +3243,7 @@ let rename_producer body new_dst =
    unit 36 adds fresh-release / call-shape / const-op counters *)
 let audit_perf m lay segment_of_label segments uses owning_regs =
   let uses_of r =
-    match Hashtbl.find_opt uses r with Some k -> k | None -> 0
+    match Hashtbl.find_opt uses r with Some c -> !c | None -> 0
   in
   let operand_regs inst =
     let acc = ref [] in
@@ -3464,7 +3505,7 @@ let rewrite_copies lay returns_owning (sig_ : func_sig) insts =
     profile_cnt.(0) <- profile_cnt.(0) + 1;
     let uses = use_counts insts in
     let uses_of r =
-      match Hashtbl.find_opt uses r with Some k -> k | None -> 0
+      match Hashtbl.find_opt uses r with Some c -> !c | None -> 0
     in
     (* unit 94b: reg_prim / owning are only consulted on copy
        candidates; compute lazily on first need *)
@@ -4023,7 +4064,7 @@ let emit_segment ctx b seg_idx uses seg =
   let arr = Array.of_list seg in
   let n = Array.length arr in
   let uses_of r =
-    match Hashtbl.find_opt uses r with Some k -> k | None -> 0
+    match Hashtbl.find_opt uses r with Some c -> !c | None -> 0
   in
   let i = ref 0 in
   while !i < n do
@@ -5651,6 +5692,153 @@ let emit_intrinsic_body (func_index : (string, int) Hashtbl.t)
     get v; k 26; op 0x53; if_ ();
     get v; k 65; op 0x7c; set dst; end_ ()
   in
+
+  (* unit 110b: SWAR base64 word decode (8 chars -> 6 bytes),
+     design verified exhaustively (256 byte values x 8
+     positions + random words) against the scalar alphabet.
+     range_mask_w: 0x80 in bytes of src inside [lo,hi]
+     (masked adds, no cross-byte carry; high-bit bytes
+     cleared by ~src).  eq_mask_w: exact zero-byte mask of
+     src ^ broadcast c (the (x-ONES)&~x form false-positives
+     on 0x01 after 0x00, so use ~((x&L7)+L7|x)). *)
+  let range_mask_w src lo hi dst tmp =
+    get src; k64 0x7f7f7f7f7f7f7f7fL; op 0x83; set tmp;
+    get tmp;
+    k64 (Int64.mul (Int64.of_int (0x80 - lo)) 0x0101010101010101L);
+    op 0x7c; k64 0x8080808080808080L; op 0x83;
+    get tmp;
+    k64 (Int64.mul (Int64.of_int (0x7f - hi)) 0x0101010101010101L);
+    op 0x7c; k64 0x8080808080808080L; op 0x83;
+    k (-1); op 0x85; op 0x83;
+    get src; k (-1); op 0x85; op 0x83;
+    k64 0x8080808080808080L; op 0x83; set dst
+  in
+  let eq_mask_w src c dst tmp =
+    get src;
+    k64 (Int64.mul (Int64.of_int c) 0x0101010101010101L);
+    op 0x85; set tmp;
+    get tmp; k64 0x7f7f7f7f7f7f7f7fL; op 0x83;
+    k64 0x7f7f7f7f7f7f7f7fL; op 0x7c;
+    get tmp; op 0x84; k (-1); op 0x85;
+    k64 0x8080808080808080L; op 0x83; set dst
+  in
+  (* sel = mask - ((mask >> 7) & ONES): 0x7f per set byte *)
+  let sel_w mask sel =
+    get mask; k 7; op 0x88 (* shr_u *);
+    k64 0x0101010101010101L; op 0x83; set sel;
+    get mask; get sel; op 0x7d; set sel
+  in
+  (* decode word wl: ok=1 iff all 8 chars in alphabet;
+     dst = 6 packed bytes in low 48 bits (garbage above
+     only from masked terms: zero).  Caller stores 6 bytes
+     only when ok. *)
+  let b64_swar_decode url wl mU mL mD mA mB vword tmp ok dst sel =
+    range_mask_w wl 65 90 mU tmp;
+    range_mask_w wl 97 122 mL tmp;
+    range_mask_w wl 48 57 mD tmp;
+    eq_mask_w wl (if url then 45 else 43) mA tmp;
+    eq_mask_w wl (if url then 95 else 47) mB tmp;
+    get mU; get mL; op 0x84; get mD; op 0x84;
+    get mA; op 0x84; get mB; op 0x84;
+    k64 0x8080808080808080L; op 0x51 (* eq *);
+    op 0xad (* extend_i32_u *); set ok;
+    (* letters: ((w|0x20..) + 57*ONES) & 0x3f.. = fold-71
+       mod 64; upper subtract 26 *)
+    get wl; k64 0x2020202020202020L; op 0x84;
+    k64 0x3939393939393939L; op 0x7c;
+    k64 0x3f3f3f3f3f3f3f3fL; op 0x83; set vword;
+    get mU; get mL; op 0x84; set tmp;
+    sel_w tmp sel;
+    get vword; get sel; op 0x83; set vword;
+    get mU; k 7; op 0x88;
+    k64 0x0101010101010101L; op 0x83;
+    k 26; op 0x7e (* mul *); set tmp;
+    get vword; get tmp; op 0x7d; set vword;
+    (* digits: (c + 4) & 63 *)
+    get wl; k64 0x7f7f7f7f7f7f7f7fL; op 0x83;
+    k64 0x0404040404040404L; op 0x7c;
+    k64 0x3f3f3f3f3f3f3f3fL; op 0x83; set tmp;
+    sel_w mD sel;
+    get tmp; get sel; op 0x83;
+    get vword; op 0x84; set vword;
+    sel_w mA sel;
+    k64 0x3e3e3e3e3e3e3e3eL; get sel; op 0x83;
+    get vword; op 0x84; set vword;
+    sel_w mB sel;
+    k64 0x3f3f3f3f3f3f3f3fL; get sel; op 0x83;
+    get vword; op 0x84; set vword;
+    (* pack 8x6bit values (byte i = v_i) into 6 bytes *)
+    k 0; set dst;
+    let term dir amt mask =
+      get vword; k amt; op dir;
+      k64 mask; op 0x83;
+      get dst; op 0x84; set dst
+    in
+    term 0x86 2 0x00000000000000fcL;
+    term 0x88 12 0x0000000000000003L;
+    term 0x86 4 0x000000000000f000L;
+    term 0x88 10 0x0000000000000f00L;
+    term 0x86 6 0x0000000000c00000L;
+    term 0x88 8 0x00000000003f0000L;
+    term 0x88 6 0x00000000fc000000L;
+    term 0x88 20 0x0000000003000000L;
+    term 0x88 4 0x000000f000000000L;
+    term 0x88 18 0x0000000f00000000L;
+    term 0x88 2 0x0000c00000000000L;
+    term 0x88 16 0x00003f0000000000L
+  in
+  (* store low 6 bytes of dst at out+w (exact, no spill) *)
+  let store6 out w dst =
+    get out; get w; op 0x7c; op 0xa7 (* wrap *);
+    get dst; op 0xa7;
+    op 0x36 (* i32.store *); uleb_int b 2; uleb_int b 0;
+    get out; get w; op 0x7c; k 4; op 0x7c; op 0xa7;
+    get dst; k 32; op 0x88; op 0xa7;
+    op 0x3b (* i32.store16 *); uleb_int b 1; uleb_int b 0
+  in
+
+  (* unit 110c: SWAR base64url encode word: 6 input bytes
+     in low 48 bits of wl -> 8 alphabet chars in dst.
+     Value pack + branchless char map (base v+65, +6 past
+     'Z', -75 past 'z', -13 at 62, +36 at 63); verified
+     exhaustively per value/position + random words. *)
+  let b64url_swar_encode wl vword m1 m2 m62 m63 tmp sel dst =
+    k 0; set vword;
+    let term dir amt mask =
+      get wl; k amt; op dir;
+      k64 mask; op 0x83;
+      get vword; op 0x84; set vword
+    in
+    term 0x88 2 0x000000000000003fL;
+    term 0x86 12 0x0000000000003000L;
+    term 0x88 4 0x0000000000000f00L;
+    term 0x86 10 0x00000000003c0000L;
+    term 0x88 6 0x0000000000030000L;
+    term 0x86 8 0x000000003f000000L;
+    term 0x86 6 0x0000003f00000000L;
+    term 0x86 20 0x0000300000000000L;
+    term 0x86 4 0x00000f0000000000L;
+    term 0x86 18 0x003c000000000000L;
+    term 0x86 2 0x0003000000000000L;
+    term 0x86 16 0x3f00000000000000L;
+    range_mask_w vword 26 63 m1 tmp;
+    range_mask_w vword 52 63 m2 tmp;
+    range_mask_w vword 62 63 m62 tmp;
+    eq_mask_w vword 63 m63 tmp;
+    get m62; get m63; k (-1); op 0x85; op 0x83; set m62;
+    get vword; k64 0x4141414141414141L; op 0x7c; set dst;
+    let adj mask c add =
+      get mask; k 7; op 0x88 (* shr_u *);
+      k64 0x0101010101010101L; op 0x83; set sel;
+      get sel; k c; op 0x7e (* mul *); set tmp;
+      get dst; get tmp; op (if add then 0x7c else 0x7d);
+      set dst
+    in
+    adj m1 6 true;
+    adj m2 75 false;
+    adj m62 13 false;
+    adj m63 36 true
+  in
   (* if len > 0 and out span exceeds memory then fail *)
   let check_out out len mem fail =
     get len; k 0; op 0x55 (* gt_s *); if_ ();
@@ -6244,8 +6432,12 @@ let emit_intrinsic_body (func_index : (string, int) Hashtbl.t)
           count only; len<=0 empty; null/bad data ptr
           len>0 throws (trap); OOB out traps, no partial.
           Single-pass write when out holds the max output;
-          exact two-pass otherwise. *)
-       locals 12;
+          exact two-pass otherwise.  unit 110b SWAR word
+          loop (locals wl=15 mU=16 mL=17 mD=18 mA=19 mB=20
+          val=21 tmp2=22 ok=23 dst=24 sel=25) ahead of the
+          scalar loop; invalid word falls into scalar at
+          the exact stop char. *)
+       locals 23;
        as_i63 3 1; set_mem 10;
        get 3; k 0; op 0x57 (* le_s *); if_ (); ret_const 0; end_ ();
        get 0; op 0x50 (* eqz *); if_ ();
@@ -6253,6 +6445,16 @@ let emit_intrinsic_body (func_index : (string, int) Hashtbl.t)
        check_span 0 3 10 (fun () -> op 0x00);
        let decode_write () =
          k 0; set 4; k 0; set 5; k 0; set 6; k 0; set 12;
+         block_ (); loop_ ();
+         get 4; k 8; op 0x7c; get 11; op 0x55 (* gt_s *);
+         br_if 1;
+         load_word 0 4; set 15;
+         b64_swar_decode false 15 16 17 18 19 20 21 22 23 24 25;
+         get 23; op 0x50 (* eqz *); br_if 1;
+         store6 2 12 24;
+         get 12; k 6; op 0x7c; set 12;
+         get 4; k 8; op 0x7c; set 4;
+         br 0; end_ (); end_ ();
          block_ (); loop_ ();
          get 4; get 11; op 0x59 (* ge_s *); br_if 1;
          load_byte 0 4; set 9;
@@ -6513,8 +6715,11 @@ let emit_intrinsic_body (func_index : (string, int) Hashtbl.t)
           Order mirrors host: n<0/null data -> 1, outlen
           null -> 1, data span fault -> 1 (outlen
           untouched), store enc, enc >u cap -> 9, out
-          null -> 1, out span fault -> 1. *)
-       locals 11;
+          null -> 1, out span fault -> 1.  unit 110c SWAR
+          word loop (locals wl=16 vword=17 m1=18 m2=19
+          m62=20 m63=21 tmp2=22 sel=23 dst=24); word load
+          needs i+8<=n, tail stays scalar. *)
+       locals 20;
        as_i63 5 1; set_mem 12;
        get 5; k 0; op 0x53 (* lt_s *); if_ (); ret_const 1; end_ ();
        get 5; k 0; op 0x55; get 0; op 0x50; op 0x71;
@@ -6533,6 +6738,21 @@ let emit_intrinsic_body (func_index : (string, int) Hashtbl.t)
        get 2; op 0x50; if_ (); ret_const 1; end_ ();
        check_out 2 7 12 (fun () -> ret_const 1);
        k 0; set 6; k 0; set 14;
+       block_ (); loop_ ();
+       get 6; k 6; op 0x7c; get 5; op 0x55 (* gt_s *);
+       br_if 1;
+       (* word load reads 2 bytes past the 6 used; only
+          when they stay inside memory (values unused) *)
+       get 0; get 6; op 0x7c; k 8; op 0x7c;
+       get 12; op 0x56 (* gt_u *); br_if 1;
+       load_word 0 6; set 16;
+       b64url_swar_encode 16 17 18 19 20 21 22 23 24;
+       get 2; get 14; op 0x7c; op 0xa7 (* wrap *);
+       get 24;
+       op 0x37 (* i64.store *); uleb_int b 3; uleb_int b 0;
+       get 14; k 8; op 0x7c; set 14;
+       get 6; k 6; op 0x7c; set 6;
+       br 0; end_ (); end_ ();
        block_ (); loop_ ();
        get 6; get 5; op 0x59; br_if 1;
        get 5; get 6; op 0x7d; set 8;
@@ -6573,8 +6793,12 @@ let emit_intrinsic_body (func_index : (string, int) Hashtbl.t)
           1, len%4=1 -> 1 (outlen untouched), store need,
           need >u cap -> 9, out null -> 1, bad group ->
           valid prefix written then 1; out span fault ->
-          1 with nothing written. *)
-       locals 15;
+          1 with nothing written.  unit 110b SWAR word
+          loops in both passes (locals wl=20 mU=21 mL=22
+          mD=23 mA=24 mB=25 val=26 tmp2=27 ok=28 dst=29
+          sel=30); invalid word falls into the scalar
+          group loop at the exact bad group. *)
+       locals 26;
        as_i63 5 1; set_mem 11;
        get 5; k 0; op 0x53; if_ (); ret_const 1; end_ ();
        get 5; k 0; op 0x55; get 0; op 0x50; op 0x71;
@@ -6603,6 +6827,14 @@ let emit_intrinsic_body (func_index : (string, int) Hashtbl.t)
        (* pass 1: find bad group, prefix = bytes before it *)
        k 0; set 8; k 0; set 9; get 7; set 10;
        block_ (); loop_ ();
+       get 8; k 8; op 0x7c; get 6; op 0x55 (* gt_s *);
+       br_if 1;
+       load_word 0 8; set 20;
+       b64_swar_decode true 20 21 22 23 24 25 26 27 28 29 30;
+       get 28; op 0x50 (* eqz *); br_if 1;
+       get 8; k 8; op 0x7c; set 8;
+       br 0; end_ (); end_ ();
+       block_ (); loop_ ();
        get 8; get 6; op 0x59; br_if 1;
        get 6; get 8; op 0x7d; set 16;
        get 16; k 4; op 0x55; if_ (); k 4; set 16; end_ ();
@@ -6630,6 +6862,18 @@ let emit_intrinsic_body (func_index : (string, int) Hashtbl.t)
        check_out 2 10 11 (fun () -> ret_const 1);
        (* pass 2: write prefix groups *)
        k 0; set 8; k 0; set 17;
+       block_ (); loop_ ();
+       get 17; k 6; op 0x7c; get 10; op 0x55 (* gt_s *);
+       br_if 1;
+       get 8; k 8; op 0x7c; get 6; op 0x55;
+       br_if 1;
+       load_word 0 8; set 20;
+       b64_swar_decode true 20 21 22 23 24 25 26 27 28 29 30;
+       get 28; op 0x50 (* eqz *); br_if 1;
+       store6 2 17 29;
+       get 17; k 6; op 0x7c; set 17;
+       get 8; k 8; op 0x7c; set 8;
+       br 0; end_ (); end_ ();
        block_ (); loop_ ();
        get 17; get 10; op 0x59; br_if 1;
        load_byte 0 8; set 18; b64_val 18 12 true;
@@ -7218,6 +7462,43 @@ let emit_wasm (m : module_) : string =
          | _ -> (addr, bytes) :: acc)
       [] data_segs
     |> List.rev
+  in
+  (* unit 111c: memory is zero-initialized, so long zero runs
+     inside a segment need no bytes: trim leading/trailing
+     zeros and split at interior runs longer than the segment
+     header they cost (priced 1,649B of >=8B runs in 111a). *)
+  let data_segs =
+    let split_seg (addr, bytes) =
+      let n = String.length bytes in
+      let chunks = ref [] in
+      let start = ref 0 in
+      let i = ref 0 in
+      while !i < n do
+        if bytes.[!i] = '\x00' then begin
+          let j = ref !i in
+          while !j < n && bytes.[!j] = '\x00' do incr j done;
+          let run = !j - !i in
+          let header =
+            3 + sleb_len (addr + !j) + uleb_len (n - !j)
+          in
+          if run > header then begin
+            if !i > !start then
+              chunks :=
+                (addr + !start,
+                 String.sub bytes !start (!i - !start))
+                :: !chunks;
+            start := !j
+          end;
+          i := !j
+        end else incr i
+      done;
+      if n > !start then
+        chunks :=
+          (addr + !start, String.sub bytes !start (n - !start))
+          :: !chunks;
+      List.rev !chunks
+    in
+    List.concat_map split_seg data_segs
   in
   if data_segs <> [] then begin
     let sec = Buffer.create 1024 in
