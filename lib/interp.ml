@@ -159,6 +159,7 @@ external pty_winsize_set : Unix.file_descr -> int -> int -> int
 external pty_poll_events : Unix.file_descr -> int -> int = "sa_pty_poll"
 external fcntl_setfl : Unix.file_descr -> int -> int = "sa_fcntl_setfl"
 external setpgid_self_c : int -> int = "sa_setpgid_self"
+external dupfd_min_c : int -> int -> int = "sa_dupfd_min"
 external ifaddrs_json : unit -> string = "sa_ifaddrs_json"
 external if_nametoindex_c : string -> int = "sa_if_nametoindex"
 external monotonic_ns_c : unit -> int64 = "sa_monotonic_ns"
@@ -20530,17 +20531,70 @@ and call_builtin it name args =
                        | 0 ->
                            (try
                               Unix.close xerr_r;
+                              (* Stage all three sources at
+                                 >= 10 first (bear 70306): a
+                                 source landing on 0/1/2 cannot
+                                 clobber another route.  On a
+                                 staging failure, establish the
+                                 child stderr from its encoding
+                                 before reporting, so prerr
+                                 lands on the post-dup2/close
+                                 stderr; a bad stderr source
+                                 itself means silent _exit(127),
+                                 never the original stderr. *)
+                              let stage_err = ref 0 in
                               let staged =
                                 List.map
                                   (fun fd ->
-                                    if fd >= 0 then
-                                      Some
-                                        (Unix.dup
-                                           (Obj.magic fd
-                                            : Unix.file_descr))
+                                    if fd >= 0 then begin
+                                      let rc = dupfd_min_c fd 10 in
+                                      if rc < 0 then begin
+                                        if !stage_err = 0 then
+                                          stage_err := -rc;
+                                        None
+                                      end
+                                      else
+                                        Some
+                                          (Obj.magic rc
+                                           : Unix.file_descr)
+                                    end
                                     else None)
                                   stdio
                               in
+                              if !stage_err <> 0 then begin
+                                (match List.nth stdio 2 with
+                                 | -1 -> ()
+                                 | -2 ->
+                                     (try
+                                        let dn =
+                                          Unix.openfile "/dev/null"
+                                            [ Unix.O_WRONLY ] 0
+                                        in
+                                        Unix.dup2 dn Unix.stderr;
+                                        if (Obj.magic dn : int) > 2
+                                        then Unix.close dn
+                                      with _ -> ())
+                                 | -3 ->
+                                     (try Unix.close Unix.stderr
+                                      with _ -> ())
+                                 | fd when fd >= 0 -> (
+                                     match List.nth staged 2 with
+                                     | Some t ->
+                                         (try
+                                            Unix.dup2 t Unix.stderr
+                                          with _ -> ())
+                                     | None ->
+                                         (try
+                                            Unix.close Unix.stderr
+                                          with _ -> ()))
+                                 | _ -> ());
+                                raise
+                                  (Unix.Unix_error
+                                     ( (if !stage_err = 9 then
+                                          Unix.EBADF
+                                        else Unix.EIO),
+                                       "sa_unix_spawn", "" ))
+                              end;
                               List.iteri
                                 (fun i fd ->
                                   let target =

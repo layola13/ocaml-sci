@@ -227,3 +227,14 @@ CAMLprim value sa_setpgid_self(value pgid)
     return Val_int(-errno);
   return Val_int(0);
 }
+
+/* fcntl(F_DUPFD_CLOEXEC, min) for sa_unix_spawn stdio staging:
+   staged sources land at >= min so dup2 to 0/1/2 cannot clobber
+   another route.  New fd on success, -errno on failure. */
+CAMLprim value sa_dupfd_min(value fd, value minfd)
+{
+  int rc = fcntl(Int_val(fd), F_DUPFD_CLOEXEC, Int_val(minfd));
+  if (rc < 0)
+    return Val_int(-errno);
+  return Val_int(rc);
+}

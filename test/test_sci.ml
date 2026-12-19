@@ -79946,6 +79946,37 @@ L_ENTRY:
     !c
     !raw
     !pid
+    big = alloc 1048576
+    store argv+0, &big as ptr
+    store argv+8, 1048567 as u64
+    store cfg+0, -1 as i32
+    store cfg+4, -1 as i32
+    store cfg+8, -1 as i32
+    store cfg+12, 0 as u32
+    store cfg+16, &np as ptr
+    store cfg+24, 0 as u64
+    store cfg+32, 0 as i32
+    store cfg+36, 0 as u32
+    store cfg+40, &clos as ptr
+    store cfg+48, 0 as u64
+    store cfg+56, 0 as u64
+    pid = call @sa_unix_spawn(&TRUE, 9, &argv, 1, &np, 0, &cfg)
+    pos = sgt pid, 0
+    c = call @chk(pos, 1)
+    cnt = add cnt, c
+    !c
+    !pos
+    raw = call @waitraw(pid, &slot)
+    c = call @chk(raw, 0)
+    cnt = add cnt, c
+    !c
+    !raw
+    !pid
+    !big
+    store argv+0, &ECHO2 as ptr
+    store argv+8, 4 as u64
+    store argv+16, &HELLO as ptr
+    store argv+24, 11 as u64
     store argv+0, &ECHO2 as ptr
     store argv+8, 4 as u64
     store argv+16, &HELLO as ptr
@@ -80459,6 +80490,51 @@ L_ENTRY:
     r = call @sa_fd_close(pr)
     !r
     !pr
+    r = call @sa_pipe(&slot, 524288)
+    !r
+    pr = load slot+0 as i32
+    pw = load slot+4 as i32
+    store clos+0, pr as i32
+    store cfg+0, -1 as i32
+    store cfg+4, pw as i32
+    store cfg+8, pw as i32
+    store cfg+12, 16 as u32
+    store cfg+16, &TMPD as ptr
+    store cfg+24, 4 as u64
+    store cfg+32, 0 as i32
+    store cfg+36, 0 as u32
+    store cfg+40, &clos as ptr
+    store cfg+48, 1 as u64
+    store cfg+56, 0 as u64
+    store cfg+24, 0 as u64
+    pid = call @sa_unix_spawn(&ECHO, 9, &argv, 2, &np, 0, &cfg)
+    pos = sgt pid, 0
+    c = call @chk(pos, 1)
+    cnt = add cnt, c
+    !c
+    !pos
+    r = call @sa_fd_close(pw)
+    !r
+    !pw
+    raw = call @waitraw(pid, &slot)
+    c = call @chk(raw, 32512)
+    cnt = add cnt, c
+    !c
+    !raw
+    !pid
+    n = call @sa_fd_read(pr, &buf, 64)
+    c = call @chk(n, 27)
+    cnt = add cnt, c
+    !c
+    !n
+    b = load buf+0 as u8
+    c = call @chk(b, 115)
+    cnt = add cnt, c
+    !c
+    !b
+    r = call @sa_fd_close(pr)
+    !r
+    !pr
     store argv+0, &BADBIN as ptr
     store argv+8, 25 as u64
     r = call @sa_pipe(&slot, 524288)
@@ -80577,6 +80653,89 @@ L_ENTRY:
     store cfg+0, -1 as i32
     store cfg+4, 9999 as i32
     store cfg+8, pw as i32
+    store cfg+12, 16 as u32
+    store cfg+16, &np as ptr
+    store cfg+24, 0 as u64
+    store cfg+32, 0 as i32
+    store cfg+36, 0 as u32
+    store cfg+40, &clos as ptr
+    store cfg+48, 1 as u64
+    store cfg+56, 0 as u64
+    pid = call @sa_unix_spawn(&BADBIN, 25, &argv, 1, &np, 0, &cfg)
+    pos = sgt pid, 0
+    c = call @chk(pos, 1)
+    cnt = add cnt, c
+    !c
+    !pos
+    r = call @sa_fd_close(pw)
+    !r
+    !pw
+    raw = call @waitraw(pid, &slot)
+    c = call @chk(raw, 32512)
+    cnt = add cnt, c
+    !c
+    !raw
+    !pid
+    n = call @sa_fd_read(pr, &buf, 64)
+    c = call @chk(n, 27)
+    cnt = add cnt, c
+    !c
+    !n
+    b = load buf+0 as u8
+    c = call @chk(b, 115)
+    cnt = add cnt, c
+    !c
+    !b
+    r = call @sa_fd_close(pr)
+    !r
+    !pr
+    r = call @sa_pipe(&slot, 524288)
+    !r
+    pr = load slot+0 as i32
+    pw = load slot+4 as i32
+    store clos+0, pr as i32
+    store cfg+0, 9999 as i32
+    store cfg+4, pw as i32
+    store cfg+8, pw as i32
+    store cfg+12, 16 as u32
+    store cfg+16, &np as ptr
+    store cfg+24, 0 as u64
+    store cfg+32, 0 as i32
+    store cfg+36, 0 as u32
+    store cfg+40, &clos as ptr
+    store cfg+48, 1 as u64
+    store cfg+56, 0 as u64
+    pid = call @sa_unix_spawn(&BADBIN, 25, &argv, 1, &np, 0, &cfg)
+    pos = sgt pid, 0
+    c = call @chk(pos, 1)
+    cnt = add cnt, c
+    !c
+    !pos
+    r = call @sa_fd_close(pw)
+    !r
+    !pw
+    raw = call @waitraw(pid, &slot)
+    c = call @chk(raw, 32512)
+    cnt = add cnt, c
+    !c
+    !raw
+    !pid
+    n = call @sa_fd_read(pr, &buf, 64)
+    c = call @chk(n, 27)
+    cnt = add cnt, c
+    !c
+    !n
+    r = call @sa_fd_close(pr)
+    !r
+    !pr
+    r = call @sa_pipe(&slot, 524288)
+    !r
+    pr = load slot+0 as i32
+    pw = load slot+4 as i32
+    store clos+0, pr as i32
+    store cfg+0, -1 as i32
+    store cfg+4, pw as i32
+    store cfg+8, 9999 as i32
     store cfg+12, 16 as u32
     store cfg+16, &np as ptr
     store cfg+24, 0 as u64
@@ -81043,7 +81202,7 @@ L_ENTRY:
     cnt = add cnt, c
     !c
     !r
-    ok = eq cnt, 106
+    ok = eq cnt, 119
     !cnt
     br ok -> L_OK, L_ERR
 L_OK:
