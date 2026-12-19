@@ -2487,46 +2487,56 @@ let def_owning lay returns_owning owning = function
   | _ -> false
 
 let owning_regs_of_raw lay returns_owning (sig_ : func_sig) insts =
-  let defs = Hashtbl.create 64 in
-  List.iter
-    (fun inst ->
-       List.iter
-         (fun dst ->
-            let prev =
-              match Hashtbl.find_opt defs dst with
-              | Some bodies -> bodies
-              | None -> []
-            in
-            Hashtbl.replace defs dst (inst.body :: prev))
-         (def_dsts inst.body))
-    insts;
   let params = Hashtbl.create 8 in
   List.iter (fun prm -> Hashtbl.replace params prm.pname true) sig_.params;
   let owning = Hashtbl.create 16 in
-  (* unit 94d: classify each candidate's defs once into
-     (static_ok, dep regs); passes then only test dep
-     membership.  Candidate order = defs iteration order and
-     within-pass additions stay visible, so the 16-pass cap
-     and early exit give the identical set. *)
+  (* unit 96c: classify defs in the same single scan that builds
+     the def table (was: body lists per reg, then a second
+     classify walk).  Same key set / insertion sequence / table
+     size, so candidate order (= defs iteration order) and the
+     16-pass cap semantics of unit 94d are unchanged; def_owning
+     still sees the empty owning table, as before. *)
+  let defs = Hashtbl.create 64 in
+  let classify dst body =
+    let (static_ok, deps) =
+      match Hashtbl.find_opt defs dst with
+      | Some cell -> cell
+      | None ->
+          let cell = (ref true, ref []) in
+          Hashtbl.add defs dst cell;
+          cell
+    in
+    match body with
+    | Assign { src = Reg d; _ } -> deps := d :: !deps
+    | Try_op { src = d; _ } -> deps := d :: !deps
+    | Raw_cast { src = d; _ } | Assume_safe { src = d; _ } ->
+        deps := d :: !deps
+    | _ ->
+        if not (def_owning lay returns_owning owning body)
+        then static_ok := false
+  in
+  List.iter
+    (fun inst ->
+       match inst.body with
+       | Alloc { dst; _ } | Load { dst; _ } | Atomic_load { dst; _ }
+       | Borrow { dst; _ } | Assign { dst; _ } | Op { dst; _ }
+       | Ptr_add { dst; _ } | Try_op { dst; _ } | Raw_cast { dst; _ }
+       | Assume_safe { dst; _ } | Assume_borrow { dst; _ }
+       | Atomic_rmw { dst; _ } | Rdtsc dst -> classify dst inst.body
+       | Cmpxchg { dst; ok; _ } ->
+           classify dst inst.body;
+           (match ok with
+            | Some r -> classify r inst.body
+            | None -> ())
+       | Call { dst = Some dst; _ }
+       | Call_indirect { dst = Some dst; _ } -> classify dst inst.body
+       | _ -> ())
+    insts;
   let candidates = ref [] in
   Hashtbl.iter
-    (fun r bodies ->
-       if not (Hashtbl.mem params r) then begin
-         let static_ok = ref true in
-         let deps = ref [] in
-         List.iter
-           (fun body ->
-              match body with
-              | Assign { src = Reg d; _ } -> deps := d :: !deps
-              | Try_op { src = d; _ } -> deps := d :: !deps
-              | Raw_cast { src = d; _ } | Assume_safe { src = d; _ } ->
-                  deps := d :: !deps
-              | _ ->
-                  if not (def_owning lay returns_owning owning body)
-                  then static_ok := false)
-           bodies;
-         if !static_ok then candidates := (r, !deps) :: !candidates
-       end)
+    (fun r (static_ok, deps) ->
+       if !static_ok && not (Hashtbl.mem params r) then
+         candidates := (r, !deps) :: !candidates)
     defs;
   let candidates = Array.of_list (List.rev !candidates) in
   let pass = ref 0 in
