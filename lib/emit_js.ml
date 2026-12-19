@@ -2651,8 +2651,7 @@ function __env_key_ok(k) {
    is ALSO registered as a fmt buffer handle, so the existing
    sa_env_buffer_len/data/free surface keeps working on the same
    value. */
-function __desc_text(s) {
-  const bytes = __encoder.encode(s);
+function __desc_bytes(bytes) {
   const p = __alloc(16 + bytes.length + 1);
   __store(p, "i64", bytes.length);
   __store(p + 8, "i64", 0);
@@ -2662,6 +2661,7 @@ function __desc_text(s) {
   __fmt_ptrs.set(p, p + 16);
   return p;
 }
+function __desc_text(s) { return __desc_bytes(__encoder.encode(s)); }
 function __env_get(ptr, len) {
   const k = __env_str(ptr, len);
   if (!__env_key_ok(k)) return 0;
@@ -4102,7 +4102,7 @@ function __std_fs_canonicalize(ptr, len, out) {
     let canon;
     try { canon = fs.realpathSync(p, { encoding: "buffer" }); }
     catch (e) { canon = p; }
-    __store(out, "u64", __fmt_new(Buffer.from(
+    __store(out, "u64", __desc_bytes(Buffer.from(
       __fs_untranslate_str(canon.toString("latin1")), "latin1")));
     return 0;
   }
@@ -4122,7 +4122,7 @@ function __std_fs_canonicalize(ptr, len, out) {
       || canonStr.startsWith(r + "/");
   });
   if (!allowed) return 4;
-  __store(out, "u64", __fmt_new(canon));
+  __store(out, "u64", __desc_bytes(canon));
   return 0;
 }
 function __std_fs_read_link(ptr, len, out) {
@@ -4130,7 +4130,7 @@ function __std_fs_read_link(ptr, len, out) {
   try {
     const target = __fs_need().readlinkSync(__fs_path_buf(ptr, len),
       { encoding: "buffer" });
-    __store(out, "u64", __fmt_new(target));
+    __store(out, "u64", __desc_bytes(target));
     return 0;
   } catch (e) { return __fs_err(e); }
 }
