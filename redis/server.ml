@@ -122,11 +122,7 @@ let serve port =
         let fd, _ = Unix.accept sock in
         Unix.set_nonblock fd;
         let conn = Store.make_conn () in
-        (match Unix.getpeername fd with
-         | Unix.ADDR_INET (ip, port) ->
-             Store.set_conn_addr conn
-               (Unix.string_of_inet_addr ip ^ ":" ^ string_of_int port)
-         | Unix.ADDR_UNIX _ -> ());
+        Store.set_conn_socket conn fd;
         clients := { fd; conn; inbuf = ""; outbuf = "" } :: !clients
       with Unix.Unix_error _ -> ()
     end;
