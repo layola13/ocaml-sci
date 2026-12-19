@@ -29134,7 +29134,7 @@ function __hsrv_new(out, v2) {
   out = __truncn(out);
   if (v2 && out === 0) return 5;
   const h = __next_handle++;
-  __hsrv_servers.set(h, { id: null, maxBody: 2097152, stopped: false });
+  __hsrv_servers.set(h, { id: null, maxBody: 2097152, stopped: false, pool: [] });
   if (out === 0) throw new Error("sa-js: store to non-pointer");
   __store(out, "u64", h);
   return 0;
@@ -29163,8 +29163,8 @@ function __hsrv_start(h, hostPtr, hostLen, port, v2) {
   srv.id = parseInt(resp.split(" ")[1], 10);
   return 0;
 }
-function __hsrv_read_request(id) {
-  let acc = "";
+function __hsrv_read_request(id, initial, srv) {
+  let acc = initial || "";
   let hdrEnd = -1;
   while (hdrEnd < 0) {
     const chunk = __net_entry_read(id, 8192);
@@ -29195,6 +29195,7 @@ function __hsrv_read_request(id) {
     }
   }
   let body = "";
+  let leftover = "";
   if (chunked || clen > 0) {
     for (;;) {
       let complete;
@@ -29214,11 +29215,30 @@ function __hsrv_read_request(id) {
     }
     body = chunked ? __http_chunked_decode(acc, bodyOff)
       : acc.substring(bodyOff, bodyOff + clen);
+    if (!chunked && acc.length >= bodyOff + clen)
+      leftover = acc.substring(bodyOff + clen);
+  } else if (acc.length > bodyOff) {
+    leftover = acc.substring(bodyOff);
+  }
+  const version = parts.length > 2
+    ? __http_trim(parts[2]).replace(/\r$/, "") : "";
+  let keep = false;
+  if (!chunked) {
+    const cv = __http_lookup(hdrs, "connection");
+    const toks = cv === null ? []
+      : cv.split(",").map(function (t) {
+          return __http_trim(t).toLowerCase();
+        });
+    if (toks.indexOf("close") >= 0) keep = false;
+    else if (version === "HTTP/1.1") keep = true;
+    else if (version === "HTTP/1.0")
+      keep = toks.indexOf("keep-alive") >= 0;
   }
   const rh = __next_handle++;
   __hsrv_reqs.set(rh, {
     id: id, method: method, path: path, target: target,
-    headers: hdrs, body: __http_latin1_bytes(body)
+    headers: hdrs, body: __http_latin1_bytes(body),
+    keep: keep, done: false, leftover: leftover, srv: srv || null
   });
   return rh;
 }
@@ -29227,7 +29247,12 @@ function __hsrv_accept_conn(srv) {
   if (!resp || !resp.startsWith("ok "))
     throw new Error("sa-js: hsrv accept");
   const id = parseInt(resp.split(" ")[1], 10);
-  return __hsrv_read_request(id);
+  return __hsrv_read_request(id, "", srv);
+}
+function __hsrv_poll_ready(id, wait) {
+  const resp = __net_cmd("poll " + id + " 1 " + wait);
+  return resp && resp.startsWith("ok ")
+    && (parseInt(resp.split(" ")[1], 10) & 1) !== 0;
 }
 function __hsrv_accept(h, timeoutMs, out, mode) {
   const v2 = mode !== 0;
@@ -29238,18 +29263,39 @@ function __hsrv_accept(h, timeoutMs, out, mode) {
   if (v2) __store(out, "u64", 0);
   const srv = __hsrv_servers.get(__truncn(h));
   if (!srv || srv.id === null) return v2 ? 5 : 2;
-  if (v2) {
-    const wait = mode === 2 ? 0 : timeoutMs;
-    let ready = false;
-    if (wait >= 0) {
-      const resp = __net_cmd("poll " + srv.id + " 1 " + wait);
-      if (resp && resp.startsWith("ok "))
-        ready = (parseInt(resp.split(" ")[1], 10) & 1) !== 0;
-    }
-    if (!ready) return (mode === 2 || timeoutMs === 0) ? 1 : 3;
-  }
+  const wait = !v2 ? -1 : (mode === 2 ? 0 : timeoutMs);
   try {
-    const rh = __hsrv_accept_conn(srv);
+    let rh = null;
+    for (;;) {
+      const pooledIdx = srv.pool.findIndex(function (p) {
+        return p.leftover !== "" || __hsrv_poll_ready(p.id, 0);
+      });
+      if (pooledIdx >= 0) {
+        const p = srv.pool.splice(pooledIdx, 1)[0];
+        try {
+          rh = __hsrv_read_request(p.id, p.leftover, srv);
+          break;
+        } catch (e) {
+          if (e && /store to non-pointer/.test(e.message)) throw e;
+          continue;
+        }
+      }
+      if (__hsrv_poll_ready(srv.id, 0)) {
+        rh = __hsrv_accept_conn(srv);
+        break;
+      }
+      if (wait === 0) return (mode === 2 || timeoutMs === 0) ? 1 : 3;
+      const slice = wait < 0 ? 50 : Math.min(timeoutMs, 50);
+      if (__hsrv_poll_ready(srv.id, slice)) {
+        rh = __hsrv_accept_conn(srv);
+        break;
+      }
+      if (wait > 0) {
+        if (timeoutMs <= slice)
+          return (mode === 2 || timeoutMs === 0) ? 1 : 3;
+        timeoutMs -= slice;
+      }
+    }
     if (out === 0) throw new Error("sa-js: store to non-pointer");
     __store(out, "u64", rh);
     return 0;
@@ -29305,8 +29351,16 @@ function __hsrv_req_header(h, kPtr, kLen, outPtr, outLen) {
 }
 function __hsrv_req_free(h, v2) {
   h = __truncn(h);
-  if (__hsrv_reqs.has(h)) {
+  const q = __hsrv_reqs.get(h);
+  if (q) {
     __hsrv_reqs.delete(h);
+    if (q.done && q.keep) {
+      if (q.srv && q.srv.pool.length < 16)
+        q.srv.pool.push({ id: q.id, leftover: q.leftover });
+      else __net_cmd("close " + q.id);
+    } else if (!q.done) {
+      __net_cmd("close " + q.id);
+    }
     return 0;
   }
   return v2 ? 5 : 2;
@@ -29321,7 +29375,8 @@ function __hsrv_resp_new(reqH, status, out, chunked, v2) {
   const rh = __next_handle++;
   __hsrv_resps.set(rh, {
     id: r.id, status: status, chunked: chunked, sent: false,
-    buf: new Uint8Array(0), ended: false, ct: null, headers: []
+    buf: new Uint8Array(0), ended: false, ct: null, headers: [],
+    keep: r.keep, req: r
   });
   if (out === 0) throw new Error("sa-js: store to non-pointer");
   __store(out, "u64", rh);
@@ -29363,10 +29418,17 @@ function __hsrv_head(r, extra) {
     ctLine += pair[0] + ": " + pair[1] + "\r\n";
   return __http_latin1_bytes(
     "HTTP/1.1 " + r.status + " " + __hsrv_reason(r.status)
-    + "\r\n" + ctLine + extra + "Connection: close\r\n\r\n");
+    + "\r\n" + ctLine + extra
+    + (r.keep ? "Connection: keep-alive\r\n\r\n"
+              : "Connection: close\r\n\r\n"));
 }
 function __hsrv_close_conn(r) {
-  __net_cmd("close " + r.id);
+  r.ended = true;
+  if (r.req) {
+    r.req.done = true;
+    if (!r.keep) r.req.keep = false;
+  }
+  if (!r.keep) __net_cmd("close " + r.id);
 }
 function __hsrv_resp_send_head(h, clen) {
   const r = __hsrv_resps.get(__truncn(h));
@@ -29407,6 +29469,7 @@ function __hsrv_resp_stream_flush(h, v2) {
   if (!r) return v2 ? 5 : 2;
   if (r.ended) return 2;
   if (!r.sent) {
+    if (!r.chunked) r.keep = false;
     const head = __hsrv_head(r,
       r.chunked ? "Transfer-Encoding: chunked\r\n" : "");
     if (__net_entry_write_all(r.id, head) === null) return 2;
@@ -29486,6 +29549,8 @@ function __hsrv_free(h, v2) {
   const srv = __hsrv_servers.get(h);
   if (!srv) return v2 ? 5 : 2;
   __hsrv_servers.delete(h);
+  for (const p of srv.pool) __net_cmd("close " + p.id);
+  srv.pool = [];
   if (srv.id !== null) __net_cmd("close " + srv.id);
   return 0;
 }
@@ -29516,6 +29581,8 @@ function __hsrv_serve_threaded(h, handler, ctx, maxRequests) {
          && (maxRequests === 0 || served < maxRequests)) {
     try {
       const rh = __hsrv_accept_conn(srv);
+      const rq = __hsrv_reqs.get(rh);
+      if (rq) { rq.keep = false; rq.srv = null; }
       served++;
       fn(rh, ctx);
     } catch (e) {
@@ -29586,6 +29653,7 @@ function __hsrv_resp_send_file(h, fileFd, offset, count, outSent) {
     remaining -= n;
   }
   __store(outSent, "u64", sent);
+  if (sent !== count) r.keep = false;
   r.ended = true;
   __hsrv_close_conn(r);
   return sent !== count ? 6 : 0;

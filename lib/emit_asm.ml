@@ -1573,11 +1573,33 @@ let emit_function ~link ~mode ~inline_plan ~constprop m fsig texts buf =
               else
                 (match Hashtbl.find_opt stack_regions dst with
                  | Some off ->
+                     (* bear 8811: frame-fixed region is zeroed on
+                        each execution, matching interp fresh
+                        zeroed blocks *)
+                     let sz = max 16 (((Int64.to_int n + 15) / 16) * 16) in
                      emit ctx (Printf.sprintf "    lea rax, [rbp%d]" off);
+                     if sz <= 64 then
+                       for k = 0 to sz / 8 - 1 do
+                         emit ctx
+                           (Printf.sprintf "    mov qword ptr [rax%s], 0"
+                              (if k = 0 then ""
+                               else "+" ^ string_of_int (k * 8)))
+                       done
+                     else begin
+                       emit ctx "    mov rdi, rax";
+                       emit ctx (Printf.sprintf "    mov ecx, %d" sz);
+                       emit ctx "    xor eax, eax";
+                       emit ctx "    rep stosb";
+                       emit ctx (Printf.sprintf "    lea rax, [rbp%d]" off)
+                     end;
                      store_op ctx "rax" dst
                  | None ->
                      let sz = ((Int64.to_int n + 15) / 16) * 16 in
                      emit ctx (Printf.sprintf "    sub rsp, %d" (max 16 sz));
+                     emit ctx "    mov rdi, rsp";
+                     emit ctx (Printf.sprintf "    mov ecx, %d" (max 16 sz));
+                     emit ctx "    xor eax, eax";
+                     emit ctx "    rep stosb";
                      emit ctx "    mov rax, rsp";
                      store_op ctx "rax" dst)
           | _ ->
@@ -1593,6 +1615,10 @@ let emit_function ~link ~mode ~inline_plan ~constprop m fsig texts buf =
               emit ctx "    mov eax, 16";
               emit2 ctx l_nz ":";
               emit ctx "    sub rsp, rax";
+              emit ctx "    mov rcx, rax";
+              emit ctx "    mov rdi, rsp";
+              emit ctx "    xor eax, eax";
+              emit ctx "    rep stosb";
               emit ctx "    mov rax, rsp";
               store_op ctx "rax" dst;
               let l_done = fresh_label ctx "stk_done" in
@@ -62584,7 +62610,20 @@ sa_setitimer sa_getitimer|}
     e "    mov eax, 54";
     e "    syscall";
     e ".Lh_send_notimeout:";
-    e "    mov r8, 32768";
+    (* bear: size the send buffer from url/header/body lengths
+       instead of a fixed 32KiB (large bodies overflowed) *)
+    e "    mov rax, [rsp]";
+    e "    shl rax, 6";
+    e "    lea r10, [rip + sa_http_reqs]";
+    e "    add rax, r10";
+    e "    mov r8, [rax+32]";
+    e "    add r8, [rax+48]";
+    e "    add r8, [rsp+104]";
+    e "    add r8, [rsp+120]";
+    e "    mov rax, [rsp+168]";
+    e "    shl rax, 1";
+    e "    add r8, rax";
+    e "    add r8, 8192";
     e "    call .Lh_alloc_raw";
     e "    test rax, rax";
     e "    jz .Lh_send_failclose";
@@ -70802,6 +70841,7 @@ sa_setitimer sa_getitimer|}
     e ".Lh_acc_gotbuf:";
     e "    mov r12, rax";
     e "    mov [rsp+24], rax";
+    e "    mov qword ptr [rsp+1504], 262144";
     e "    mov qword ptr [rsp+32], 0";
     e "    mov qword ptr [rsp+40], -1";
     e "    mov qword ptr [rsp+56], -1";
@@ -70817,8 +70857,33 @@ sa_setitimer sa_getitimer|}
     e "    jae .Lh_acc_failclose";
     e ".Lh_acc_dl_skip:";
     e "    mov rax, [rsp+32]";
-    e "    cmp rax, 253952";
+    (* bear: grow the accept buffer past 256KiB (doubling, 64MiB
+       cap) instead of truncating large request bodies; the old
+       buffer is leaked like bear's, a grown buffer returned to
+       bufcache is simply reused at the 262144 floor cap *)
+    e "    mov rcx, [rsp+1504]";
+    e "    sub rcx, 8192";
+    e "    cmp rax, rcx";
+    e "    jb .Lh_acc_room";
+    e "    cmp qword ptr [rsp+1504], 67108864";
     e "    jae .Lh_acc_recvdone";
+    e "    mov r8, [rsp+1504]";
+    e "    shl r8, 1";
+    e "    mov [rsp+1512], r8";
+    e "    call .Lh_alloc_raw";
+    e "    test rax, rax";
+    e "    jz .Lh_acc_failclose";
+    e "    mov rdi, rax";
+    e "    mov rsi, r12";
+    e "    mov rcx, [rsp+32]";
+    e "    mov r12, rax";
+    e "    mov [rsp+24], rax";
+    e "    cld";
+    e "    rep movsb";
+    e "    mov rax, [rsp+1512]";
+    e "    mov [rsp+1504], rax";
+    e "    jmp .Lh_acc_recvloop";
+    e ".Lh_acc_room:";
       (* segment I1 (muse 62921): recv-first. A recycled
          claim recvs with MSG_DONTWAIT at once; the poll
          probe (50ms try / 30s plain, same bound and same
@@ -70829,7 +70894,7 @@ sa_setitimer sa_getitimer|}
       e "    mov rax, [rsp+32]";
       e "    mov rdi, [rsp+16]";
       e "    lea rsi, [r12+rax]";
-      e "    mov rdx, 262144";
+      e "    mov rdx, [rsp+1504]";
       e "    sub rdx, rax";
       e "    cmp rdx, 8192";
       e "    jbe .Lh_acc_go";
@@ -74008,14 +74073,26 @@ sa_setitimer sa_getitimer|}
          The plain path keeps poll0 + listenonly. *)
     e "    cmp r14, 1";
     e "    je .Lsv2_acc_pbwait";
+      (* bear keepalive: the plain accept wait must include
+         parked keep-alive fds for the full timeout, not
+         just a zero-timeout snapshot then listen-only;
+         a sequential second request on a parked conn
+         otherwise strands until timeout *) 
     e "    lea rdi, [rsp+16]";
     e "    mov rsi, r10";
-    e "    xor edx, edx";
+    e "    mov rdx, r12";
+    e "    cmp rdx, 2147483647";
+    e "    jbe .Lsv2_acc_plainpoll";
+    e "    mov edx, 2147483647";
+    e ".Lsv2_acc_plainpoll:";
     e "    mov eax, 7";
     e "    syscall";
     e "    test rax, rax";
     e "    jg .Lsv2_acc_go";
-    e "    jmp .Lsv2_acc_listenonly";
+    e "    test r12, r12";
+    e "    jz .Lsv2_acc_would";
+    e "    mov eax, 3";
+    e "    jmp .Lsv2_acc_out";
     e ".Lsv2_acc_pbwait:";
       (* poll-blocking is a first block for task settle: mark
          it here, mirroring the accept body entry, so spawn

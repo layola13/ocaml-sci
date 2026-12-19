@@ -54914,7 +54914,7 @@ let http5_src = {|@const OK_MSG = utf8:"ok\n"
 @const PEERIP = utf8:"127.0.0.1"
 @const P_VERDICT = utf8:"/verdict/12"
 @const SERVED = utf8:"served"
-@const SCRIPTB = utf8:"import socket,time\nPORT=18180\npassed=0\ndef conn():\n    for _ in range(500):\n        try:\n            return socket.create_connection(('127.0.0.1',PORT),timeout=5)\n        except OSError:\n            time.sleep(0.01)\n    raise SystemExit(9)\ndef readall(c):\n    data=b''\n    while True:\n        x=c.recv(8192)\n        if not x:\n            return data\n        data+=x\ndef req(data):\n    c=conn(); c.sendall(data); out=readall(c); c.close(); return out\ndef check(got,want):\n    global passed\n    if got==want:\n        passed+=1\ndef frame(op,payload,fin=1,masked=1):\n    b0=(fin<<7)|op; ln=len(payload)\n    if ln<126:\n        hdr=bytes([b0,(masked<<7)|ln])\n    elif ln<=65535:\n        hdr=bytes([b0,(masked<<7)|126])+ln.to_bytes(2,'big')\n    else:\n        hdr=bytes([b0,(masked<<7)|127])+ln.to_bytes(8,'big')\n    if masked:\n        mask=b'\\x01\\x02\\x03\\x04'\n        return hdr+mask+bytes(payload[i]^mask[i%4] for i in range(ln))\n    return hdr+payload\ndef readhead(c):\n    data=b''\n    while b'\\r\\n\\r\\n' not in data:\n        x=c.recv(8192)\n        if not x:\n            break\n        data+=x\n    head,sep,rest=data.partition(b'\\r\\n\\r\\n')\n    return head+sep,rest\ndef readframes(c,buf):\n    frames=[]\n    while True:\n        while len(buf)<2:\n            x=c.recv(8192)\n            if not x:\n                return frames\n            buf+=x\n        b0,b1=buf[0],buf[1]; ln=b1&127; off=2\n        if ln==126:\n            while len(buf)<4:\n                buf+=c.recv(8192)\n            ln=int.from_bytes(buf[2:4],'big'); off=4\n        elif ln==127:\n            while len(buf)<10:\n                buf+=c.recv(8192)\n            ln=int.from_bytes(buf[2:10],'big'); off=10\n        while len(buf)<off+ln:\n            x=c.recv(8192)\n            if not x:\n                return frames\n            buf+=x\n        frames.append((b0&15,buf[off:off+ln]))\n        buf=buf[off+ln:]\n        if frames[-1][0]==8:\n            return frames\nopen('/tmp/sa-js-http5.txt','wb').write(b'file-body!')\ncheck(req(b'GET /hello?x=1 HTTP/1.1\\r\\nHost: h\\r\\nX-Test: bear\\r\\nConnection: close\\r\\n\\r\\n'),\n      b'HTTP/1.1 200 OK\\r\\nContent-Type: text/plain\\r\\nx-out: yes\\r\\nContent-Length: 5\\r\\nConnection: close\\r\\n\\r\\nhello')\ncheck(req(b'POST /echo HTTP/1.1\\r\\nHost: h\\r\\nContent-Length: 4\\r\\n\\r\\nping'),\n      b'HTTP/1.1 201 Created\\r\\nx-s: v\\r\\nTransfer-Encoding: chunked\\r\\nConnection: close\\r\\n\\r\\n2\\r\\nab\\r\\n2\\r\\ncd\\r\\n0\\r\\n\\r\\n')\ncheck(req(b'POST /chunked HTTP/1.1\\r\\nHost: h\\r\\nTransfer-Encoding: chunked\\r\\n\\r\\n3\\r\\nabc\\r\\n2\\r\\nde\\r\\n0\\r\\n\\r\\n'),\n      b'HTTP/1.1 404 Not Found\\r\\nContent-Type: text/plain\\r\\nContent-Length: 4\\r\\nConnection: close\\r\\n\\r\\nnope')\ncheck(req(b'GET /head HTTP/1.1\\r\\nHost: h\\r\\n\\r\\n'),\n      b'HTTP/1.1 204 No Content\\r\\nx-a: \\tb\\r\\nContent-Length: 0\\r\\nConnection: close\\r\\n\\r\\n')\ncheck(req(b'GET /file HTTP/1.1\\r\\nHost: h\\r\\n\\r\\n'),\n      b'HTTP/1.1 200 OK\\r\\nContent-Length: 100\\r\\nConnection: close\\r\\n\\r\\nbody!')\nc=conn()\nc.sendall(b'GET /ws HTTP/1.1\\r\\nHost: h\\r\\nUpgrade: websocket\\r\\nConnection: keep-alive, Upgrade\\r\\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\\r\\nSec-WebSocket-Version: 13\\r\\n\\r\\n')\nhead,rest=readhead(c)\ncheck(head,b'HTTP/1.1 101 Switching Protocols\\r\\nupgrade: websocket\\r\\nconnection: Upgrade\\r\\nsec-websocket-accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\\r\\n\\r\\n')\nc.sendall(frame(1,b'hi')+frame(9,b'p')+frame(1,b'Hel',fin=0)+frame(0,b'lo')+frame(2,b'')+frame(1,b'last'))\ncheck(readframes(c,rest),[(1,b'yo'),(10,b'p'),(8,b'\\x03\\xe8bye')])\nc.close()\ncheck(req(b'GET /wsbad HTTP/1.1\\r\\nHost: h\\r\\nUpgrade: websocket\\r\\nConnection: Upgrade\\r\\nSec-WebSocket-Version: 13\\r\\n\\r\\n'),\n      b'HTTP/1.1 400 Bad Request\\r\\nContent-Length: 3\\r\\nConnection: close\\r\\n\\r\\nbad')\nc=conn()\nc.sendall(b'GET /ws1 HTTP/1.1\\r\\nHost: h\\r\\nUpgrade: websocket\\r\\nConnection: Upgrade\\r\\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\\r\\nSec-WebSocket-Version: 13\\r\\n\\r\\n')\nhead,rest=readhead(c)\ncheck(head,b'HTTP/1.1 101 Switching Protocols\\r\\nupgrade: websocket\\r\\nconnection: Upgrade\\r\\nsec-websocket-accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\\r\\n\\r\\n')\nc.sendall(frame(1,b'hi',masked=0))\ncheck(readall(c),b'')\nc.close()\ncheck(req(b'GET /a HTTP/1.1\\r\\nHost: h\\r\\n\\r\\n'),\n      b'HTTP/1.1 200 OK\\r\\nContent-Length: 6\\r\\nConnection: close\\r\\n\\r\\nserved')\ncheck(req(b'GET /b HTTP/1.1\\r\\nHost: h\\r\\n\\r\\n'),\n      b'HTTP/1.1 200 OK\\r\\nContent-Length: 6\\r\\nConnection: close\\r\\n\\r\\nserved')\nreq(('GET /verdict/%d HTTP/1.1\\r\\nHost: h\\r\\n\\r\\n'%passed).encode())"
+@const SCRIPTB = utf8:"import socket,time\nPORT=18180\npassed=0\ndef conn():\n    for _ in range(500):\n        try:\n            return socket.create_connection(('127.0.0.1',PORT),timeout=5)\n        except OSError:\n            time.sleep(0.01)\n    raise SystemExit(9)\ndef readall(c):\n    data=b''\n    while True:\n        x=c.recv(8192)\n        if not x:\n            return data\n        data+=x\ndef req(data):\n    c=conn(); c.sendall(data); out=readall(c); c.close(); return out\ndef check(got,want):\n    global passed\n    if got==want:\n        passed+=1\ndef frame(op,payload,fin=1,masked=1):\n    b0=(fin<<7)|op; ln=len(payload)\n    if ln<126:\n        hdr=bytes([b0,(masked<<7)|ln])\n    elif ln<=65535:\n        hdr=bytes([b0,(masked<<7)|126])+ln.to_bytes(2,'big')\n    else:\n        hdr=bytes([b0,(masked<<7)|127])+ln.to_bytes(8,'big')\n    if masked:\n        mask=b'\\x01\\x02\\x03\\x04'\n        return hdr+mask+bytes(payload[i]^mask[i%4] for i in range(ln))\n    return hdr+payload\ndef readhead(c):\n    data=b''\n    while b'\\r\\n\\r\\n' not in data:\n        x=c.recv(8192)\n        if not x:\n            break\n        data+=x\n    head,sep,rest=data.partition(b'\\r\\n\\r\\n')\n    return head+sep,rest\ndef readframes(c,buf):\n    frames=[]\n    while True:\n        while len(buf)<2:\n            x=c.recv(8192)\n            if not x:\n                return frames\n            buf+=x\n        b0,b1=buf[0],buf[1]; ln=b1&127; off=2\n        if ln==126:\n            while len(buf)<4:\n                buf+=c.recv(8192)\n            ln=int.from_bytes(buf[2:4],'big'); off=4\n        elif ln==127:\n            while len(buf)<10:\n                buf+=c.recv(8192)\n            ln=int.from_bytes(buf[2:10],'big'); off=10\n        while len(buf)<off+ln:\n            x=c.recv(8192)\n            if not x:\n                return frames\n            buf+=x\n        frames.append((b0&15,buf[off:off+ln]))\n        buf=buf[off+ln:]\n        if frames[-1][0]==8:\n            return frames\nopen('/tmp/sa-js-http5.txt','wb').write(b'file-body!')\ncheck(req(b'GET /hello?x=1 HTTP/1.1\\r\\nHost: h\\r\\nX-Test: bear\\r\\nConnection: close\\r\\n\\r\\n'),\n      b'HTTP/1.1 200 OK\\r\\nContent-Type: text/plain\\r\\nx-out: yes\\r\\nContent-Length: 5\\r\\nConnection: close\\r\\n\\r\\nhello')\ncheck(req(b'POST /echo HTTP/1.1\\r\\nHost: h\\r\\nContent-Length: 4\\r\\nConnection: close\\r\\n\\r\\nping'),\n      b'HTTP/1.1 201 Created\\r\\nx-s: v\\r\\nTransfer-Encoding: chunked\\r\\nConnection: close\\r\\n\\r\\n2\\r\\nab\\r\\n2\\r\\ncd\\r\\n0\\r\\n\\r\\n')\ncheck(req(b'POST /chunked HTTP/1.1\\r\\nHost: h\\r\\nTransfer-Encoding: chunked\\r\\nConnection: close\\r\\n\\r\\n3\\r\\nabc\\r\\n2\\r\\nde\\r\\n0\\r\\n\\r\\n'),\n      b'HTTP/1.1 404 Not Found\\r\\nContent-Type: text/plain\\r\\nContent-Length: 4\\r\\nConnection: close\\r\\n\\r\\nnope')\ncheck(req(b'GET /head HTTP/1.1\\r\\nHost: h\\r\\nConnection: close\\r\\n\\r\\n'),\n      b'HTTP/1.1 204 No Content\\r\\nx-a: \\tb\\r\\nContent-Length: 0\\r\\nConnection: close\\r\\n\\r\\n')\ncheck(req(b'GET /file HTTP/1.1\\r\\nHost: h\\r\\nConnection: close\\r\\n\\r\\n'),\n      b'HTTP/1.1 200 OK\\r\\nContent-Length: 100\\r\\nConnection: close\\r\\n\\r\\nbody!')\nc=conn()\nc.sendall(b'GET /ws HTTP/1.1\\r\\nHost: h\\r\\nUpgrade: websocket\\r\\nConnection: keep-alive, Upgrade\\r\\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\\r\\nSec-WebSocket-Version: 13\\r\\n\\r\\n')\nhead,rest=readhead(c)\ncheck(head,b'HTTP/1.1 101 Switching Protocols\\r\\nupgrade: websocket\\r\\nconnection: Upgrade\\r\\nsec-websocket-accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\\r\\n\\r\\n')\nc.sendall(frame(1,b'hi')+frame(9,b'p')+frame(1,b'Hel',fin=0)+frame(0,b'lo')+frame(2,b'')+frame(1,b'last'))\ncheck(readframes(c,rest),[(1,b'yo'),(10,b'p'),(8,b'\\x03\\xe8bye')])\nc.close()\ncheck(req(b'GET /wsbad HTTP/1.1\\r\\nHost: h\\r\\nUpgrade: websocket\\r\\nConnection: close, Upgrade\\r\\nSec-WebSocket-Version: 13\\r\\n\\r\\n'),\n      b'HTTP/1.1 400 Bad Request\\r\\nContent-Length: 3\\r\\nConnection: close\\r\\n\\r\\nbad')\nc=conn()\nc.sendall(b'GET /ws1 HTTP/1.1\\r\\nHost: h\\r\\nUpgrade: websocket\\r\\nConnection: Upgrade\\r\\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\\r\\nSec-WebSocket-Version: 13\\r\\n\\r\\n')\nhead,rest=readhead(c)\ncheck(head,b'HTTP/1.1 101 Switching Protocols\\r\\nupgrade: websocket\\r\\nconnection: Upgrade\\r\\nsec-websocket-accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\\r\\n\\r\\n')\nc.sendall(frame(1,b'hi',masked=0))\ncheck(readall(c),b'')\nc.close()\ncheck(req(b'GET /a HTTP/1.1\\r\\nHost: h\\r\\nConnection: close\\r\\n\\r\\n'),\n      b'HTTP/1.1 200 OK\\r\\nContent-Length: 6\\r\\nConnection: close\\r\\n\\r\\nserved')\ncheck(req(b'GET /b HTTP/1.1\\r\\nHost: h\\r\\nConnection: close\\r\\n\\r\\n'),\n      b'HTTP/1.1 200 OK\\r\\nContent-Length: 6\\r\\nConnection: close\\r\\n\\r\\nserved')\nreq(('GET /verdict/%d HTTP/1.1\\r\\nHost: h\\r\\nConnection: close\\r\\n\\r\\n'%passed).encode())"
 @extern sa_print_bytes(&msg: ptr, len: u64) -> void
 @extern sa_std_process_spawn(&argv: ptr, argv_len: u64, &out_handle: ptr) -> i32
 @extern sa_std_process_wait(handle: u64, &out_code: ptr) -> i32
@@ -55303,7 +55303,7 @@ L_ENTRY:
     store ap+0, &SCRIPTB as ptr
     !ap
     ap = add argv, 40
-    store ap+0, 4444 as u64
+    store ap+0, 4598 as u64
     !ap
     v44 = call @sa_std_process_spawn(&argv, 3, &slot)
     c44 = call @chk(v44, 0)
@@ -63583,6 +63583,9 @@ L_N:
          prelude ^
          "@main() -> i32:\nL_E:\n    buf = alloc 4\n    store buf+0, 65 as u8\n    store buf+1, 66 as u8\n    call @sa_print_bytes(&buf, 2)\n    !buf\n    return 0\n",
          0, "AB");
+        ("stack_alloc_loop_reuse",
+         "@main() -> i32:\nL_E:\n    slot = stack_alloc 8\n    store slot+0, 0 as u64\n    jmp L_H\nL_H:\n    i = load slot+0 as u64\n    done = uge i, 400000\n    br done -> L_D, L_B\nL_B:\n    hdr = stack_alloc 24\n    v = load hdr+0 as u64\n    bad = ne v, 0\n    br bad -> L_F, L_O\nL_O:\n    store hdr+0, 123 as u64\n    i2 = add i, 1\n    store slot+0, i2 as u64\n    !i2\n    !v\n    !bad\n    !hdr\n    !i\n    !done\n    jmp L_H\nL_D:\n    !i\n    !done\n    !slot\n    return 0\nL_F:\n    return 9\n",
+         0, "");
         ("math",
          prelude ^
          "@extern sa_math_tan(x: f64) -> f64\n\
@@ -387971,6 +387974,193 @@ let test_http_stream_abort () =
    with e ->
      report "http stream abort asm" false (Printexc.to_string e))
 
+(* g_keepalive: second response on one downstream connection.
+   Sequential reuse dual-route: req1 HTTP/1.1 (keep-alive),
+   req2 Connection: close on the same socket. *)
+let http_keepalive_src_template = {|
+@const HOST = utf8:"127.0.0.1"
+@const BODY1 = utf8:"one"
+@const BODY2 = utf8:"two!"
+@extern sa_http_server_new_v2(&out: ptr) -> u32
+@extern sa_http_server_start_v2(server: ptr, &host: ptr, host_len: u64, port: u16) -> u32
+@extern sa_http_server_accept_v2(server: ptr, timeout_ms: u32, &out: ptr) -> u32
+@extern sa_http_server_resp_new_v2(req: ptr, status: u16, &out: ptr) -> u32
+@extern sa_http_server_resp_send_v2(resp: ptr, &body: ptr, body_len: u64, timeout_ms: u32) -> u32
+@extern sa_http_server_resp_free_v2(resp: ptr) -> u32
+@extern sa_http_server_req_free_v2(req: ptr) -> u32
+@ffi_wrapper main() -> i32:
+L_ENTRY:
+    sslot = alloc 8
+    qslot = alloc 8
+    pslot = alloc 8
+    r = call @sa_http_server_new_v2(&sslot)
+    srv = load sslot+0 as i64
+    r = call @sa_http_server_start_v2(srv, &HOST, 9, PORT_NUM)
+    r = call @sa_http_server_accept_v2(srv, 5000, &qslot)
+    req = load qslot+0 as i64
+    r = call @sa_http_server_resp_new_v2(req, 200, &pslot)
+    resp = load pslot+0 as i64
+    r = call @sa_http_server_resp_send_v2(resp, &BODY1, 3, 100)
+    r = call @sa_http_server_resp_free_v2(resp)
+    r = call @sa_http_server_req_free_v2(req)
+    r = call @sa_http_server_accept_v2(srv, 5000, &qslot)
+    req = load qslot+0 as i64
+    r = call @sa_http_server_resp_new_v2(req, 200, &pslot)
+    resp = load pslot+0 as i64
+    r = call @sa_http_server_resp_send_v2(resp, &BODY2, 4, 100)
+    r = call @sa_http_server_resp_free_v2(resp)
+    r = call @sa_http_server_req_free_v2(req)
+    !resp
+    !req
+    !srv
+    !r
+    !sslot
+    !qslot
+    !pslot
+    return 0
+|}
+
+let test_http_keepalive () =
+  let free_port () =
+    let s = Unix.socket Unix.PF_INET Unix.SOCK_STREAM 0 in
+    Unix.bind s (Unix.ADDR_INET (Unix.inet_addr_loopback, 0));
+    let p =
+      match Unix.getsockname s with
+      | Unix.ADDR_INET (_, p) -> p | _ -> 0
+    in
+    Unix.close s; p
+  in
+  let subst port =
+    let t = http_keepalive_src_template in
+    let b = Buffer.create 1024 in
+    let rec go i =
+      if i < String.length t then begin
+        if i + 8 <= String.length t && String.sub t i 8 = "PORT_NUM"
+        then begin Buffer.add_string b (string_of_int port); go (i + 8) end
+        else begin Buffer.add_char b t.[i]; go (i + 1) end
+      end
+    in
+    go 0; Buffer.contents b
+  in
+  let client port =
+    let rec connect_try n =
+      try
+        let s = Unix.socket Unix.PF_INET Unix.SOCK_STREAM 0 in
+        Unix.connect s (Unix.ADDR_INET (Unix.inet_addr_loopback, port));
+        s
+      with _ ->
+        if n <= 0 then raise Exit;
+        Unix.sleepf 0.05; connect_try (n - 1)
+    in
+    let s = connect_try 100 in
+    Unix.setsockopt_float s Unix.SO_RCVTIMEO 5.0;
+    let send str =
+      ignore (Unix.write s (Bytes.of_string str) 0 (String.length str))
+    in
+    let read_n n =
+      let buf = Bytes.create n in
+      let rec go off =
+        if off < n then begin
+          let k = Unix.read s buf off (n - off) in
+          if k = 0 then raise Exit;
+          go (off + k)
+        end
+      in
+      go 0; Bytes.to_string buf
+    in
+    let read_resp () =
+      let buf = Buffer.create 256 in
+      let chunk = Bytes.create 1 in
+      let rec head () =
+        let k = Unix.read s chunk 0 1 in
+        if k = 0 then raise Exit;
+        Buffer.add_subbytes buf chunk 0 k;
+        let t = Buffer.contents buf in
+        if String.length t < 4
+           || String.sub t (String.length t - 4) 4 <> "\r\n\r\n"
+        then head ()
+      in
+      head ();
+      let hdr = Buffer.contents buf in
+      let cl =
+        let low = String.lowercase_ascii hdr in
+        let key = "content-length: " in
+        let rec find i =
+          if i + String.length key > String.length low then 0
+          else if String.sub low i (String.length key) = key then
+            int_of_string
+              (String.trim
+                 (String.sub hdr (i + String.length key)
+                    (String.index_from hdr i '\r'
+                     - i - String.length key)))
+          else find (i + 1)
+        in
+        find 0
+      in
+      hdr ^ read_n cl
+    in
+    (* AH boundary: 1MiB body crosses old 253952 accept cap *)
+    send ("POST /1 HTTP/1.1\r\nHost: x\r\nContent-Length: 1048576\r\n\r\n"
+          ^ String.make 1048576 'x');
+    let r1 = read_resp () in
+    send "GET /2 HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n";
+    let r2 = read_resp () in
+    let eof =
+      try Unix.read s (Bytes.create 1) 0 1 = 0 with _ -> true
+    in
+    (try Unix.close s with _ -> ());
+    (r1, r2, eof)
+  in
+  let check_wire tag (r1, r2, eof) =
+    let has wire sub = Util.contains wire sub in
+    report ("http keepalive " ^ tag)
+      (has (String.lowercase_ascii r1) "connection: keep-alive"
+       && has r1 "one"
+       && has (String.lowercase_ascii r2) "connection: close"
+       && has r2 "two!" && eof)
+      (Printf.sprintf "r1=[%s] r2=[%s] eof=%b" r1 r2 eof)
+  in
+  (try
+     let port = free_port () in
+     let src = subst port in
+     (match Unix.fork () with
+      | 0 ->
+          (try ignore (run_str src) with _ -> ());
+          Unix._exit 0
+      | pid ->
+          check_wire "interp" (client port);
+          (try ignore (Unix.waitpid [] pid) with _ -> ()))
+   with e ->
+     report "http keepalive interp" false (Printexc.to_string e));
+  (try
+     let port = free_port () in
+     let src = subst port in
+     let m = Compile.load_source ~filename:"<ka-asm>" src in
+     ignore (Compile.verify m);
+     let dir = Filename.temp_file "httpka" "" in
+     Sys.remove dir; Unix.mkdir dir 0o755;
+     let spath = Filename.concat dir "a.s" in
+     let opath = Filename.concat dir "a.o" in
+     let bpath = Filename.concat dir "a.bin" in
+     let oc = open_out spath in
+     output_string oc (Emit_asm.emit_asm m); close_out oc;
+     let build =
+       Sys.command
+         (Printf.sprintf "as -o %s %s && ld -o %s %s" opath spath bpath opath)
+     in
+     if build <> 0 then report "http keepalive asm" false "build fail"
+     else begin
+       let pid =
+         Unix.create_process bpath [| bpath |] Unix.stdin Unix.stdout
+           Unix.stderr
+       in
+       check_wire "asm" (client port);
+       (try ignore (Unix.waitpid [] pid) with _ -> ())
+     end
+   with e ->
+     report "http keepalive asm" false (Printexc.to_string e))
+
+
 let tls_mock_py = {|#!/usr/bin/env python3
 import socket, ssl, sys
 ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -504847,6 +505037,7 @@ let () =
   test_http_retry ();
   test_http_bad_upstream ();
   test_http_stream_abort ();
+  test_http_keepalive ();
   test_tls_client ();
   test_tls_client_p384_chain ();
   test_dns_asm ();
