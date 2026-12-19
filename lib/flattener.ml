@@ -1444,42 +1444,44 @@ let parse_call_args ctx args_text ~file ~lineno =
   let args_text = Util.trim args_text in
   if args_text = "" then []
   else
-    (* unit 101: with no quote/backslash, split_top_level+trim is a
-       plain depth-0 comma split; do it in one pass producing
-       pre-trimmed substrings (one copy per arg, not two). *)
+    (* unit 101: depth-0 comma split producing pre-trimmed
+       substrings (one copy per arg, not two).  unit 113: single
+       scan with split_top_level's quote/escape state folded in
+       (was two index_opt pre-scans for quote/backslash, with a
+       split_top_level fallback); parts identical either way. *)
     let raw_args =
       let n = String.length args_text in
-      if String.index_opt args_text '"' <> None
-         || String.index_opt args_text '\\' <> None
-      then Util.split_top_level args_text ','
-      else begin
-        let is_ws = function
-          | ' ' | '\012' | '\n' | '\r' | '\t' -> true
-          | _ -> false
-        in
-        let parts = ref [] in
-        let depth = ref 0 in
-        let start = ref 0 in
-        let push stop =
-          let a = ref !start and b = ref (stop - 1) in
-          while !a <= !b && is_ws args_text.[!a] do incr a done;
-          while !b >= !a && is_ws args_text.[!b] do decr b done;
-          parts :=
-            (if !b < !a then "" else String.sub args_text !a (!b - !a + 1))
-            :: !parts
-        in
-        for i = 0 to n - 1 do
-          match args_text.[i] with
-          | '(' -> incr depth
-          | ')' -> decr depth
-          | ',' when !depth = 0 ->
-              push i;
-              start := i + 1
-          | _ -> ()
-        done;
-        push n;
-        List.rev !parts
-      end
+      let is_ws = function
+        | ' ' | '\012' | '\n' | '\r' | '\t' -> true
+        | _ -> false
+      in
+      let parts = ref [] in
+      let depth = ref 0 and in_q = ref false and esc = ref false in
+      let start = ref 0 in
+      let push stop =
+        let a = ref !start and b = ref (stop - 1) in
+        while !a <= !b && is_ws args_text.[!a] do incr a done;
+        while !b >= !a && is_ws args_text.[!b] do decr b done;
+        parts :=
+          (if !b < !a then "" else String.sub args_text !a (!b - !a + 1))
+          :: !parts
+      in
+      for i = 0 to n - 1 do
+        let c = args_text.[i] in
+        if !esc then esc := false
+        else if c = '\\' && !in_q then esc := true
+        else if c = '"' then in_q := not !in_q
+        else if not !in_q then
+          (match c with
+           | '(' -> incr depth
+           | ')' -> decr depth
+           | ',' when !depth = 0 ->
+               push i;
+               start := i + 1
+           | _ -> ())
+      done;
+      push n;
+      List.rev !parts
     in
     Util.map
       (fun raw ->
