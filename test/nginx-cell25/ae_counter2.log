@@ -1,0 +1,5 @@
+counter-uri rc=0
+probe-nouri rc=0
+nouri echo first line: GET /p2/echo HTTP/1.0
+nouri slow wall: 3.1 HTTP/1.1 504 Gateway Time-out
+nouri default preserved: True

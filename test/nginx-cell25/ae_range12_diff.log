@@ -1,0 +1,8 @@
+range rc=0
+DIFF r_dir301
+ gt= {'body_len': 178, 'body_md5': '21a2558972e3', 'hdrs': {'connection': 'close', 'content-length': '178', 'content-type': 'text/html', 'location': 'http://x:18096/internal/'}, 'status': 'HTTP/1.1 301 Moved Permanently'}
+ ours= {'body_len': 162, 'body_md5': '1d1ed962f2c3', 'hdrs': {'connection': 'close', 'content-length': '162', 'content-type': 'text/html'}, 'status': 'HTTP/1.1 403 Forbidden'}
+DIFF r_multi
+ gt= {'body_len': 196, 'body_md5': '48e5d61df59d', 'hdrs': {'connection': 'close', 'content-length': '196', 'content-type': 'multipart/byteranges; boundary=00000000000000000058'}, 'status': 'HTTP/1.1 206 Partial Content'}
+ ours= {'body_len': 196, 'body_md5': '70e2fbac5537', 'hdrs': {'connection': 'close', 'content-length': '196', 'content-type': 'multipart/byteranges; boundary=00000000000000000001'}, 'status': 'HTTP/1.1 206 Partial Content'}
+range(cell12 fixture) vs real nginx total 22 diffs 2
