@@ -4122,7 +4122,7 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
  | "ZREM"::_, _::k::ms -> Resp.Int (Int64.of_int (match Hashtbl.find_opt zsets k with Some h->let n=List.fold_left (fun a m->if Hashtbl.mem h m then (Hashtbl.remove h m;a+1) else a) 0 ms in if Hashtbl.length h=0 then remove_all k; n|None->0))
  | "DECR"::_, _::k::_ -> let cur=match Hashtbl.find_opt tbl k with None->0L|Some v->(try Int64.of_string v with _->0L) in let nv=Int64.sub cur 1L in Hashtbl.replace tbl k (Int64.to_string nv); Resp.Int nv
  | "EXPIRE"::_, _::k::sec::rest -> (match Int64.of_string_opt sec with None->Resp.Error "ERR value is not an integer or out of range"|Some sec64->let sec=Int64.to_float sec64 in let deadline=Unix.gettimeofday()+.sec in let cond=match List.map String.uppercase_ascii rest with []->Some (fun _->true)|["NX"]->Some (fun cur->cur=None)|["XX"]->Some (fun cur->cur<>None)|["GT"]->Some (fun cur->match cur with Some t->deadline>t|None->false)|["LT"]->Some (fun cur->match cur with Some t->deadline<t|None->true)|_->None in (match cond with None->Resp.Error "ERR syntax error"|Some f->if exists k && f (Hashtbl.find_opt expiry k) then (if sec<=0. then remove_all k else Hashtbl.replace expiry k deadline; Resp.Int 1L) else Resp.Int 0L))
- | "TTL"::_, _::k::_ -> (match Hashtbl.find_opt expiry k with Some t when exists k->Resp.Int (Int64.of_float (max 0. (t -. Unix.gettimeofday())))|_->Resp.Int (if exists k then -1L else -2L))
+ | "TTL"::_, _::k::_ -> ignore (expired k); (match Hashtbl.find_opt expiry k with Some t when exists k->Resp.Int (Int64.of_float (max 0. (t -. Unix.gettimeofday())))|_->Resp.Int (if exists k then -1L else -2L))
  | "PERSIST"::_, _::k::_ -> ignore (expired k); if Hashtbl.mem expiry k then (Hashtbl.remove expiry k; Resp.Int 1L) else Resp.Int 0L
  | (("PEXPIRE"|"EXPIREAT"|"PEXPIREAT") as cmd)::_, _::k::v::rest ->
    (match Int64.of_string_opt v with
@@ -4147,8 +4147,8 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
          if exists k && f (Hashtbl.find_opt expiry k) then
            (if deadline <= now then remove_all k else Hashtbl.replace expiry k deadline; Resp.Int 1L)
          else Resp.Int 0L))
- | "PTTL"::_, _::k::_ -> (match Hashtbl.find_opt expiry k with Some t when exists k -> Resp.Int (Int64.of_float (max 0. ((t -. Unix.gettimeofday()) *. 1000.))) | _ -> Resp.Int (if exists k then -1L else -2L))
- | "EXPIRETIME"::_, _::k::_ -> (match Hashtbl.find_opt expiry k with Some t when exists k -> Resp.Int (Int64.of_float t) | _ -> Resp.Int (if exists k then -1L else -2L))
+ | "PTTL"::_, _::k::_ -> ignore (expired k); (match Hashtbl.find_opt expiry k with Some t when exists k -> Resp.Int (Int64.of_float (max 0. ((t -. Unix.gettimeofday()) *. 1000.))) | _ -> Resp.Int (if exists k then -1L else -2L))
+ | "EXPIRETIME"::_, _::k::_ -> ignore (expired k); (match Hashtbl.find_opt expiry k with Some t when exists k -> Resp.Int (Int64.of_float t) | _ -> Resp.Int (if exists k then -1L else -2L))
  | "PEXPIRETIME"::_, _::k::_ -> (match Hashtbl.find_opt expiry k with Some t when exists k -> Resp.Int (Int64.of_float (t *. 1000.)) | _ -> Resp.Int (if exists k then -1L else -2L))
  | "HDEL"::_, _::k::fs -> Resp.Int (Int64.of_int (match Hashtbl.find_opt hashes k with Some h->let n=List.fold_left (fun a f->if Hashtbl.mem h f then (Hashtbl.remove h f;Hashtbl.remove hexpiry (k,f);a+1) else a) 0 fs in if Hashtbl.length h=0 then remove_all k; n|None->0))
  | (("BLPOP"|"BRPOP") as cmd)::_, _::ks ->
