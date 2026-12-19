@@ -2234,3 +2234,19 @@ examples186 705,535B 哈希不变。普查
 1942/1942，test_wasm 76/76，缺口 0。
 契约项仍等裁决。详见
 RESULT-WASM-UNIT128.md。
+
+## unit129 自选热点
+
+定价：si classify 25.9（assign_call 9.9、
+direct 4.2）、963 collect_macros 9.2/
+read_split 7.4/forbidden 6.3。落地：
+classify_direct 首词改 span 分发免每
+direct 行拷贝（128c 的 direct 侧），A/B
+噪声披露；主 ctx 表预尺寸到 sa_std
+规模（macros 8192/defs 2048/sig 2048，
+旧 1024/64/64 反复 rehash），963_check
+累计 A/B -3.2%。探针逐字同。
+examples186 705,535B 哈希不变。普查
+1942/1942，test_wasm 76/76，缺口 0。
+契约项仍等裁决。详见
+RESULT-WASM-UNIT129.md。
