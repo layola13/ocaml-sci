@@ -1,25 +1,108 @@
-let handle_client fd =
- let conn=Store.make_conn () in
- let buf=Bytes.create 65536 in
- let pending=ref "" in
- let rec loop () =
-  let n=Unix.read fd buf 0 (Bytes.length buf) in
-  if n>0 then begin
-   pending:=!pending ^ Bytes.sub_string buf 0 n;
-   let rec drain () =
-    match Resp.parse !pending with
-    | Some (Resp.Array (Some xs), used) ->
-      pending:=String.sub !pending used (String.length !pending-used);
-      let args=List.filter_map (function Resp.Bulk (Some a)->Some a|_->None) xs in
-      let out=Resp.encode (Store.exec_conn conn args) ^ String.concat "" (List.map Resp.encode (Store.drain_conn conn)) in
-      ignore (Unix.write fd (Bytes.of_string out) 0 (String.length out));
-      drain ()
-    | _ -> () in
-   drain (); loop ()
-  end in loop ()
+(* Single-process select loop: every connection shares the one store, so a
+   PUBLISH on one connection is pushed to idle subscribers on other
+   connections immediately (cross-connection push), and plain commands see
+   each other's writes.  (Fork-per-connection would give each client a
+   private copy of the store and make push impossible.) *)
+
+type client = {
+  fd : Unix.file_descr;
+  conn : Store.conn;
+  mutable inbuf : string;
+  mutable outbuf : string;
+}
+
 let serve port =
- let sock=Unix.socket Unix.PF_INET Unix.SOCK_STREAM 0 in
- Unix.setsockopt sock Unix.SO_REUSEADDR true;
- Unix.bind sock (Unix.ADDR_INET (Unix.inet_addr_loopback, port));
- Unix.listen sock 128;
- while true do let fd,_=Unix.accept sock in (match Unix.fork () with 0 -> Unix.close sock; (try handle_client fd with _ -> ()); Unix.close fd; exit 0 | _ -> Unix.close fd) done
+  Sys.set_signal Sys.sigpipe Sys.Signal_ignore;
+  let sock = Unix.socket Unix.PF_INET Unix.SOCK_STREAM 0 in
+  Unix.setsockopt sock Unix.SO_REUSEADDR true;
+  Unix.bind sock (Unix.ADDR_INET (Unix.inet_addr_loopback, port));
+  Unix.listen sock 128;
+  Unix.set_nonblock sock;
+  let clients : client list ref = ref [] in
+  let close_client c =
+    clients := List.filter (fun x -> x.fd <> c.fd) !clients;
+    Store.close_conn c.conn;
+    (try Unix.close c.fd with _ -> ())
+  in
+  (* Move every client's queued pub/sub messages into its outbuf. *)
+  let drain_all () =
+    List.iter
+      (fun c ->
+        List.iter
+          (fun v -> c.outbuf <- c.outbuf ^ Resp.encode v)
+          (Store.drain_conn c.conn))
+      !clients
+  in
+  let flush c =
+    if c.outbuf <> "" then
+      try
+        let b = Bytes.of_string c.outbuf in
+        let n = Unix.write c.fd b 0 (Bytes.length b) in
+        c.outbuf <- String.sub c.outbuf n (String.length c.outbuf - n)
+      with
+      | Unix.Unix_error (Unix.EAGAIN, _, _)
+      | Unix.Unix_error (Unix.EWOULDBLOCK, _, _) ->
+          ()
+      | Unix.Unix_error _ -> close_client c
+  in
+  let run_commands c =
+    let rec drain () =
+      match Resp.parse c.inbuf with
+      | Some (Resp.Array (Some xs), used) ->
+          c.inbuf <- String.sub c.inbuf used (String.length c.inbuf - used);
+          let args =
+            List.filter_map
+              (function Resp.Bulk (Some a) -> Some a | _ -> None)
+              xs
+          in
+          let reply = Store.exec_conn c.conn args in
+          c.outbuf <- c.outbuf ^ Resp.encode reply;
+          (* PUBLISH (or anything queueing messages) must reach subscribers
+             on other connections now, not after their next command. *)
+          drain_all ();
+          drain ()
+      | _ -> ()
+    in
+    drain ()
+  in
+  let buf = Bytes.create 65536 in
+  while true do
+    let read_fds = sock :: List.map (fun c -> c.fd) !clients in
+    let write_fds =
+      List.filter_map
+        (fun c -> if c.outbuf <> "" then Some c.fd else None)
+        !clients
+    in
+    let readable, _writable, _ =
+      try Unix.select read_fds write_fds [] (-1.0)
+      with Unix.Unix_error (Unix.EINTR, _, _) -> ([], [], [])
+    in
+    if List.mem sock readable then begin
+      try
+        let fd, _ = Unix.accept sock in
+        Unix.set_nonblock fd;
+        clients :=
+          { fd; conn = Store.make_conn (); inbuf = ""; outbuf = "" }
+          :: !clients
+      with Unix.Unix_error _ -> ()
+    end;
+    List.iter
+      (fun c ->
+        if List.mem c.fd readable then
+          try
+            let n = Unix.read c.fd buf 0 (Bytes.length buf) in
+            if n = 0 then close_client c
+            else begin
+              c.inbuf <- c.inbuf ^ Bytes.sub_string buf 0 n;
+              run_commands c
+            end
+          with
+          | Unix.Unix_error (Unix.EAGAIN, _, _)
+          | Unix.Unix_error (Unix.EWOULDBLOCK, _, _) ->
+              ()
+          | Unix.Unix_error _ -> close_client c)
+      !clients;
+    (* Flush everyone: a publish may have queued output for clients that
+       were not readable/writable at select time. *)
+    List.iter flush !clients
+  done

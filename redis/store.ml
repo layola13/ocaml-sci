@@ -311,9 +311,9 @@ let xautoclaim k g consumer min_idle_s start_s rest =
 (* Pub/Sub: a real subscription registry. Each connection (and the implicit
    client behind [exec]) owns its channel/pattern subscription sets; the
    global registry is what PUBSUB CHANNELS/NUMSUB/NUMPAT and PUBLISH count.
-   Published messages are queued per receiving client and drained by the
-   server after that client's next reply (the server loop is sequential, so
-   there is no cross-connection push yet). *)
+   Published messages are queued per receiving client; the server drains
+   every client's queue after each command and pushes to idle subscribers
+   over their sockets (cross-connection push). *)
 let glob_match pat s =
   let lp = String.length pat and ls = String.length s in
   let memo = Hashtbl.create 64 in
@@ -2136,6 +2136,9 @@ let exec args = match pubsub_exec default_pubsub_client args with Some r -> r | 
 type conn={mutable in_multi:bool;mutable queue:string list list;mutable watched:((string*string option) list);pc:pubsub_client}
 let make_conn ()={in_multi=false;queue=[];watched=[];pc=make_pubsub_client ()}
 let drain_conn c = let q=c.pc.pc_queue in c.pc.pc_queue<-[]; q
+let close_conn c =
+  c.pc.pc_subs<-[]; c.pc.pc_psubs<-[]; c.pc.pc_queue<-[];
+  Hashtbl.remove pubsub_clients c.pc.pc_id
 let exec_conn c args=match List.map String.uppercase_ascii args with
  |"MULTI"::_ -> c.in_multi<-true;c.queue<-[];Resp.Simple "OK"
  |"DISCARD"::_ -> c.in_multi<-false;c.queue<-[];Resp.Simple "OK"
