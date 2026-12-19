@@ -1556,7 +1556,30 @@ let exec args = (match args with _::k::_ -> ignore (expired k); purge_hexpiry k 
              Resp.Array (Some res)
            | _ -> Resp.Error "ERR syntax error")
         | _ -> Resp.Error "ERR syntax error"))
- | "HTTL"::_, _::k::"FIELDS"::_::rest -> Resp.Array (Some (List.map (fun f -> match Hashtbl.find_opt hashes k with Some h when Hashtbl.mem h f -> Resp.Int (-1L) | _ -> Resp.Int (-2L)) rest))
+ | (("HTTL"|"HPTTL"|"HEXPIRETIME"|"HPEXPIRETIME") as cmd)::_, _::k::rest ->
+   (* HTTL/HPTTL/HEXPIRETIME/HPEXPIRETIME key FIELDS n f...
+      Per field: -2 field/key missing, -1 no expiry, else remaining
+      seconds/ms (HTTL/HPTTL) or absolute epoch seconds/ms. *)
+   if Hashtbl.mem tbl k || Hashtbl.mem lists k || Hashtbl.mem sets k || Hashtbl.mem zsets k || Hashtbl.mem hlls k || Hashtbl.mem streams k then Resp.Error wrong
+   else (match rest with
+     | x::n::fields when String.uppercase_ascii x = "FIELDS" ->
+       (match int_of_string_opt n with
+        | Some cnt when cnt > 0 && List.length fields = cnt ->
+          let now = Unix.gettimeofday () in
+          let h = Hashtbl.find_opt hashes k in
+          Resp.Array (Some (List.map (fun f ->
+            match h with
+            | Some h when Hashtbl.mem h f ->
+              (match Hashtbl.find_opt hexpiry (k,f) with
+               | None -> Resp.Int (-1L)
+               | Some t -> Resp.Int (Int64.of_float (match cmd with
+                   | "HTTL" -> floor (t -. now)
+                   | "HPTTL" -> floor ((t -. now) *. 1000.)
+                   | "HEXPIRETIME" -> floor t
+                   | _ -> floor (t *. 1000.))))
+            | _ -> Resp.Int (-2L)) fields))
+        | _ -> Resp.Error "ERR syntax error")
+     | _ -> Resp.Error "ERR syntax error")
  | cmd::_, _ -> Resp.Error ("ERR unknown command '"^String.lowercase_ascii cmd^"'")
  | [], _ -> Resp.Error "ERR empty command"
 type conn={mutable in_multi:bool;mutable queue:string list list;mutable watched:((string*string option) list)}
