@@ -2840,7 +2840,7 @@ check "script-debug-real"
         "subscribe"; "command"; "config"; "slowlog"; "geoadd"; "pfadd"]);
   check "command-no-phantom"
     (List.for_all (fun n -> not (List.mem n names))
-       ["cluster"; "migrate"; "shutdown"; "geohash"; "bzpopmax"; "move"]);
+       ["cluster"; "migrate"; "shutdown"; "bzpopmax"; "move"]);
   check "command-entries-wellformed"
     (List.for_all (function
        | Resp.Array (Some [Resp.Bulk (Some _); Resp.Int arity;
@@ -2902,4 +2902,4 @@ check "script-debug-real"
     (List.length (arr (Store.exec ["COMMAND"; "HELP"])) >= 10);
   check "command-unknown-sub"
     (match Store.exec ["COMMAND"; "NOSUCH"] with Resp.Error _ -> true | _ -> false));
-print_endline "redis tests OK"
+check "geohash-real" (ignore (Store.exec ["GEOADD";"ghk";"13.361389";"38.115556";"Palermo"]); match Store.exec ["GEOHASH";"ghk";"Palermo";"nope"] with Resp.Array (Some [Resp.Bulk (Some h);Resp.Bulk None])->String.length h=11|_->false);print_endline "redis tests OK"

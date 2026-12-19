@@ -4616,6 +4616,9 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
          | Some score -> let (lon, lat) = geo_decode score in
            Resp.Array (Some [Resp.Bulk (Some (Printf.sprintf "%.17g" lon));
                              Resp.Bulk (Some (Printf.sprintf "%.17g" lat))])) ms)))
+ | "GEOHASH"::_, _::k::ms ->
+   if ms = [] then Resp.Error "ERR wrong number of arguments for 'geohash' command"
+   else (match Hashtbl.find_opt zsets k with None -> if exists k then Resp.Error wrong else Resp.Array (Some (List.map (fun _->Resp.Bulk None) ms)) | Some h -> Resp.Array (Some (List.map (fun m -> match Hashtbl.find_opt h m with None -> Resp.Bulk None | Some score -> let bits = Int64.of_float score in let chars="0123456789bcdefghjkmnpqrstuvwxyz" in let buf=Bytes.make 11 '0' in for i=0 to 10 do let shift=52-(i+1)*5 in let idx=if shift>=0 then Int64.to_int (Int64.logand (Int64.shift_right_logical bits shift) 31L) else Int64.to_int (Int64.logand (Int64.shift_left bits (-shift)) 31L) in Bytes.set buf i chars.[idx] done; Resp.Bulk (Some (Bytes.to_string buf))) ms)))
  | "GEODIST"::_, _::k::m1::m2::rest ->
    let unit = match List.map String.uppercase_ascii rest with
      | [] | ["M"] -> Some 1.
