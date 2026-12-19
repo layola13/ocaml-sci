@@ -1492,4 +1492,4 @@ check "object-refcount-strong" (
   && (match Store.exec ["OBJECT";"REFCOUNT";"or-str";"extra"] with Resp.Error _ -> true | _ -> false)
   && (match Store.exec ["OBJECT";"BOGUS";"or-str"] with Resp.Error _ -> true | _ -> false)
   && ignore (Store.exec ["DEL";"or-str"]) = () && rc "or-str"=Resp.Bulk None);
-print_endline "redis tests OK"
+check "object-idletime-real" (ignore (Store.exec ["SET";"oik";"v"]); match Store.exec ["OBJECT";"IDLETIME";"oik"] with Resp.Int n->n>=0L|_->false);print_endline "redis tests OK"
