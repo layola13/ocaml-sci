@@ -2714,4 +2714,4 @@ check "script-help-real"
        && List.mem "script|help" (members "scripting")
        && not (List.mem "script|help" (members "dangerous")))
    && Store.exec ["SCRIPT"; "FLUSH"] = Resp.Simple "OK");
-print_endline "redis tests OK"
+check "script-kill-real" (match Store.exec ["SCRIPT";"KILL"] with Resp.Error e->String.length e>10|_->false);print_endline "redis tests OK"
