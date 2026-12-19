@@ -100684,6 +100684,102 @@ L_N:
     call @sa_print_bytes(&ERR_MSG, 4)
     return 1
 |}) 0 "scan r=3 a=7 s=hi d=2.50 n=8\nok\n";
+  run_case "sweep_combo_resweep29" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@extern fopen(&path: ptr, &mode: ptr) -> ptr
+@extern fclose(stream: ptr) -> i32
+@extern fputs(&s: ptr, stream: ptr) -> i32
+@extern rewind(stream: ptr) -> void
+@extern ftell(stream: ptr) -> i64
+@extern fscanf(stream: ptr, &fmt: ptr, ...) -> i32
+@extern getc(stream: ptr) -> i32
+@extern printf(&fmt: ptr, ...) -> i32
+@const BIG = repeat:8388608 of 'Y'
+@const S13 = repeat:13 of 'Z'
+@const U = utf8:"a"
+@const PATH = utf8:"/tmp/ocaml_sci_resweep29_probe.txt"
+@const MWP = utf8:"w+"
+@const DATA = utf8:"9 yo 3.5"
+@const F = utf8:"%d %s %lf%n"
+@const FMT = utf8:"scan r=%d a=%d s=%s d=%.2f n=%d c=%d t=%ld\n"
+@main() -> i32:
+L_E:
+    bp = &BIG
+    b0 = load bp+0 as u8
+    bm = load bp+4194304 as u8
+    bl = load bp+8388607 as u8
+    bn = load bp+8388608 as u8
+    sp0 = &S13
+    sb = load sp0+12 as u8
+    up = &U
+    ub = load up+0 as u8
+    k1 = eq b0, 89
+    k2 = eq bm, 89
+    k3 = eq bl, 89
+    k4 = eq bn, 0
+    k5 = eq sb, 90
+    k6 = eq ub, 97
+    s1 = add k1, k2
+    s2 = add s1, k3
+    s3 = add s2, k4
+    s4 = add s3, k5
+    s = add s4, k6
+    ok = eq s, 6
+    !b0
+    !bm
+    !bl
+    !bn
+    !sb
+    !ub
+    !k1
+    !k2
+    !k3
+    !k4
+    !k5
+    !k6
+    !s1
+    !s2
+    !s3
+    !s4
+    !s
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    buf = alloc 128
+    p8 = ptr_add buf, 8
+    p72 = ptr_add buf, 72
+    p80 = ptr_add buf, 80
+    f = call @fopen(&PATH, &MWP)
+    w = call @fputs(&DATA, f)
+    !w
+    call @rewind(f)
+    r = call @fscanf(f, &F, buf, p8, p72, p80)
+    a = load buf+0 as i32
+    d = load buf+72 as f64
+    n = load buf+80 as i32
+    c = call @getc(f)
+    t = call @ftell(f)
+    q = call @printf(&FMT, r, a, p8, d, n, c, t)
+    !q
+    !r
+    !a
+    !d
+    !n
+    !c
+    !t
+    x = call @fclose(f)
+    !x
+    !f
+    !p8
+    !p72
+    !p80
+    !buf
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "scan r=3 a=9 s=yo d=3.50 n=8 c=-1 t=8\nok\n";
   (* printf subset (printf-eval option A): interpreter printf/
      fflush/putchar/puts mirror libc; %n and unknown conversions
      fail loudly.  Expectations differential-checked vs glibc. *)
