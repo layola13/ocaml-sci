@@ -105,11 +105,11 @@ let remove_all k = Hashtbl.remove key_freq k; Hashtbl.remove key_access k; Hasht
    (26 bits longitude interleaved with 26 bits latitude). *)
 let geo_lat_min = -85.05112878
 let geo_lat_max = 85.05112878
-let geo_encode lon lat =
+let geo_encode_range lon lat lat_min lat_max =
   let scale = 67108864. (* 2^26 *) in
   let clamp x = max 0L (min 67108863L x) in
   let lon_off = clamp (Int64.of_float ((lon +. 180.) /. 360. *. scale)) in
-  let lat_off = clamp (Int64.of_float ((lat -. geo_lat_min) /. (geo_lat_max -. geo_lat_min) *. scale)) in
+  let lat_off = clamp (Int64.of_float ((lat -. lat_min) /. (lat_max -. lat_min) *. scale)) in
   let bits = ref 0L in
   for i = 0 to 25 do
     let lb = Int64.logand (Int64.shift_right_logical lat_off i) 1L in
@@ -118,6 +118,7 @@ let geo_encode lon lat =
     bits := Int64.logor !bits (Int64.shift_left ob (2 * i + 1))
   done;
   Int64.to_float !bits
+let geo_encode lon lat = geo_encode_range lon lat geo_lat_min geo_lat_max
 let geo_decode score =
   let bits = Int64.of_float score in
   let lat_off = ref 0L and lon_off = ref 0L in
@@ -630,6 +631,172 @@ let global_resp=ref 2
 let global_user=ref "default"
 let global_last_cmd=ref "client"
 let global_argv_mem=ref 0
+
+(* Multi-DB keyspaces: the tables above hold the currently materialised
+   DB ([active_db]); the other 15 DBs live as snapshots.  SELECT (global
+   pseudo-connection or a real connection) switches materialisation, so
+   each DB is an independent keyspace as in Redis.  MOVE deep-copies the
+   entry into the destination snapshot and removes it from the source;
+   it fails (0) when the destination already holds the key. *)
+type db_snapshot = {
+  s_tbl : (string, string) Hashtbl.t;
+  s_hashes : (string, (string, string) Hashtbl.t) Hashtbl.t;
+  s_lists : (string, string list ref) Hashtbl.t;
+  s_sets : (string, (string, unit) Hashtbl.t) Hashtbl.t;
+  s_zsets : (string, (string, float) Hashtbl.t) Hashtbl.t;
+  s_hlls : (string, (string, unit) Hashtbl.t) Hashtbl.t;
+  s_streams : (string, ((int64 * int64) * string list) list ref) Hashtbl.t;
+  s_stream_meta : (string, ((int64 * int64) * int64 * (int64 * int64)) ref) Hashtbl.t;
+  s_expiry : (string, float) Hashtbl.t;
+  s_hexpiry : ((string * string), float) Hashtbl.t;
+  s_groups : ((string * string), string list ref) Hashtbl.t;
+  s_pel_meta : ((string * string * string), (string * int64 * int64)) Hashtbl.t;
+  s_group_last : ((string * string), (int64 * int64)) Hashtbl.t;
+  s_group_entries_read : ((string * string), int64) Hashtbl.t;
+  s_consumers : ((string * string * string), (int64 * int64)) Hashtbl.t;
+  s_key_access : (string, float) Hashtbl.t;
+  s_key_freq : (string, int * float) Hashtbl.t;
+}
+let active_db = ref 0
+let db_snapshots : db_snapshot option array = Array.make 16 None
+let snapshot_current () = {
+  s_tbl = Hashtbl.copy tbl; s_hashes = Hashtbl.copy hashes;
+  s_lists = Hashtbl.copy lists; s_sets = Hashtbl.copy sets;
+  s_zsets = Hashtbl.copy zsets; s_hlls = Hashtbl.copy hlls;
+  s_streams = Hashtbl.copy streams;
+  s_stream_meta = Hashtbl.copy stream_meta;
+  s_expiry = Hashtbl.copy expiry; s_hexpiry = Hashtbl.copy hexpiry;
+  s_groups = Hashtbl.copy groups; s_pel_meta = Hashtbl.copy pel_meta;
+  s_group_last = Hashtbl.copy group_last;
+  s_group_entries_read = Hashtbl.copy group_entries_read;
+  s_consumers = Hashtbl.copy consumers;
+  s_key_access = Hashtbl.copy key_access;
+  s_key_freq = Hashtbl.copy key_freq;
+}
+let empty_snapshot () = {
+  s_tbl = Hashtbl.create 16; s_hashes = Hashtbl.create 16;
+  s_lists = Hashtbl.create 16; s_sets = Hashtbl.create 16;
+  s_zsets = Hashtbl.create 16; s_hlls = Hashtbl.create 16;
+  s_streams = Hashtbl.create 16; s_stream_meta = Hashtbl.create 16;
+  s_expiry = Hashtbl.create 16; s_hexpiry = Hashtbl.create 16;
+  s_groups = Hashtbl.create 16; s_pel_meta = Hashtbl.create 16;
+  s_group_last = Hashtbl.create 16;
+  s_group_entries_read = Hashtbl.create 16;
+  s_consumers = Hashtbl.create 16; s_key_access = Hashtbl.create 16;
+  s_key_freq = Hashtbl.create 16;
+}
+let clear_current () =
+  Hashtbl.clear tbl; Hashtbl.clear hashes; Hashtbl.clear lists;
+  Hashtbl.clear sets; Hashtbl.clear zsets; Hashtbl.clear hlls;
+  Hashtbl.clear streams; Hashtbl.clear stream_meta;
+  Hashtbl.clear expiry; Hashtbl.clear hexpiry; Hashtbl.clear groups;
+  Hashtbl.clear pel_meta; Hashtbl.clear group_last;
+  Hashtbl.clear group_entries_read; Hashtbl.clear consumers;
+  Hashtbl.clear key_access; Hashtbl.clear key_freq
+let restore_snapshot s =
+  clear_current ();
+  Hashtbl.iter (Hashtbl.replace tbl) s.s_tbl;
+  Hashtbl.iter (Hashtbl.replace hashes) s.s_hashes;
+  Hashtbl.iter (Hashtbl.replace lists) s.s_lists;
+  Hashtbl.iter (Hashtbl.replace sets) s.s_sets;
+  Hashtbl.iter (Hashtbl.replace zsets) s.s_zsets;
+  Hashtbl.iter (Hashtbl.replace hlls) s.s_hlls;
+  Hashtbl.iter (Hashtbl.replace streams) s.s_streams;
+  Hashtbl.iter (Hashtbl.replace stream_meta) s.s_stream_meta;
+  Hashtbl.iter (Hashtbl.replace expiry) s.s_expiry;
+  Hashtbl.iter (Hashtbl.replace hexpiry) s.s_hexpiry;
+  Hashtbl.iter (Hashtbl.replace groups) s.s_groups;
+  Hashtbl.iter (Hashtbl.replace pel_meta) s.s_pel_meta;
+  Hashtbl.iter (Hashtbl.replace group_last) s.s_group_last;
+  Hashtbl.iter (Hashtbl.replace group_entries_read) s.s_group_entries_read;
+  Hashtbl.iter (Hashtbl.replace consumers) s.s_consumers;
+  Hashtbl.iter (Hashtbl.replace key_access) s.s_key_access;
+  Hashtbl.iter (Hashtbl.replace key_freq) s.s_key_freq
+let switch_db n =
+  if n <> !active_db then begin
+    db_snapshots.(!active_db) <- Some (snapshot_current ());
+    active_db := n;
+    match db_snapshots.(n) with
+    | Some s -> restore_snapshot s
+    | None -> clear_current ()
+  end
+let snapshot_exists s k =
+  Hashtbl.mem s.s_tbl k || Hashtbl.mem s.s_hashes k
+  || Hashtbl.mem s.s_lists k || Hashtbl.mem s.s_sets k
+  || Hashtbl.mem s.s_zsets k || Hashtbl.mem s.s_hlls k
+  || Hashtbl.mem s.s_streams k
+let snapshot_purge s k =
+  Hashtbl.remove s.s_tbl k; Hashtbl.remove s.s_hashes k;
+  Hashtbl.remove s.s_lists k; Hashtbl.remove s.s_sets k;
+  Hashtbl.remove s.s_zsets k; Hashtbl.remove s.s_hlls k;
+  Hashtbl.remove s.s_streams k; Hashtbl.remove s.s_stream_meta k;
+  Hashtbl.remove s.s_expiry k;
+  Hashtbl.remove s.s_key_access k; Hashtbl.remove s.s_key_freq k;
+  Hashtbl.filter_map_inplace
+    (fun (kk, _) t -> if kk = k then None else Some t) s.s_hexpiry;
+  Hashtbl.filter_map_inplace
+    (fun (kk, _) v -> if kk = k then None else Some v) s.s_groups;
+  Hashtbl.filter_map_inplace
+    (fun (kk, _, _) v -> if kk = k then None else Some v) s.s_pel_meta;
+  Hashtbl.filter_map_inplace
+    (fun (kk, _) v -> if kk = k then None else Some v) s.s_group_last;
+  Hashtbl.filter_map_inplace
+    (fun (kk, _) v -> if kk = k then None else Some v)
+    s.s_group_entries_read;
+  Hashtbl.filter_map_inplace
+    (fun (kk, _, _) v -> if kk = k then None else Some v) s.s_consumers
+(* MOVE core: caller checked [k] exists in the active DB and
+   [dest <> active_db].  Returns false (source untouched) when the
+   destination DB already holds [k] (an expired destination entry
+   counts as absent and is purged). *)
+let move_key_to_db k dest =
+  let s = match db_snapshots.(dest) with
+    | Some s -> s
+    | None -> let s = empty_snapshot () in
+              db_snapshots.(dest) <- Some s; s in
+  (match Hashtbl.find_opt s.s_expiry k with
+   | Some t when t <= Unix.gettimeofday () -> snapshot_purge s k
+   | _ -> ());
+  if snapshot_exists s k then false
+  else begin
+    (match Hashtbl.find_opt tbl k with
+     | Some v -> Hashtbl.replace s.s_tbl k v | None -> ());
+    (match Hashtbl.find_opt hashes k with
+     | Some h -> Hashtbl.replace s.s_hashes k (Hashtbl.copy h) | None -> ());
+    (match Hashtbl.find_opt lists k with
+     | Some r -> Hashtbl.replace s.s_lists k (ref !r) | None -> ());
+    (match Hashtbl.find_opt sets k with
+     | Some h -> Hashtbl.replace s.s_sets k (Hashtbl.copy h) | None -> ());
+    (match Hashtbl.find_opt zsets k with
+     | Some h -> Hashtbl.replace s.s_zsets k (Hashtbl.copy h) | None -> ());
+    (match Hashtbl.find_opt hlls k with
+     | Some h -> Hashtbl.replace s.s_hlls k (Hashtbl.copy h) | None -> ());
+    (match Hashtbl.find_opt streams k with
+     | Some r -> Hashtbl.replace s.s_streams k (ref !r) | None -> ());
+    (match Hashtbl.find_opt stream_meta k with
+     | Some m -> Hashtbl.replace s.s_stream_meta k (ref !m) | None -> ());
+    (match Hashtbl.find_opt expiry k with
+     | Some t -> Hashtbl.replace s.s_expiry k t | None -> ());
+    (match Hashtbl.find_opt key_access k with
+     | Some t -> Hashtbl.replace s.s_key_access k t | None -> ());
+    (match Hashtbl.find_opt key_freq k with
+     | Some f -> Hashtbl.replace s.s_key_freq k f | None -> ());
+    Hashtbl.iter (fun (kk, f) t ->
+      if kk = k then Hashtbl.replace s.s_hexpiry (kk, f) t) hexpiry;
+    Hashtbl.iter (fun (kk, g) r ->
+      if kk = k then Hashtbl.replace s.s_groups (kk, g) (ref !r)) groups;
+    Hashtbl.iter (fun (kk, g, id) v ->
+      if kk = k then Hashtbl.replace s.s_pel_meta (kk, g, id) v) pel_meta;
+    Hashtbl.iter (fun (kk, g) v ->
+      if kk = k then Hashtbl.replace s.s_group_last (kk, g) v) group_last;
+    Hashtbl.iter (fun (kk, g) v ->
+      if kk = k then Hashtbl.replace s.s_group_entries_read (kk, g) v)
+      group_entries_read;
+    Hashtbl.iter (fun (kk, g, c) v ->
+      if kk = k then Hashtbl.replace s.s_consumers (kk, g, c) v) consumers;
+    remove_all k;
+    true
+  end
 (* CLIENT REPLY state for the global (exec) pseudo-connection; real
    connections carry their own flags in the conn record below. *)
 let global_reply_off=ref false
@@ -983,20 +1150,20 @@ let acl_categories : (string * string list) list =
      ["copy"; "del"; "dump"; "exists"; "expire"; "expireat"; "expiretime";
       "flushall"; "flushdb"; "keys"; "memory|usage"; "object|encoding";
       "object|freq"; "object|help"; "object|idletime"; "object|refcount";
-      "persist"; "pexpire"; "pexpireat"; "pexpiretime"; "pttl";
-      "randomkey"; "rename"; "renamenx"; "restore"; "scan"; "sort";
+      "move"; "persist"; "pexpire"; "pexpireat"; "pexpiretime"; "pttl";
+      "randomkey"; "rename"; "renamenx"; "restore"; "scan"; "sort"; "sort_ro";
       "touch"; "ttl"; "type"; "unlink"]);
     ("read",
      ["bitcount"; "bitfield_ro"; "bitpos"; "dbsize"; "dump"; "exists";
       "fcall_ro";
-      "geodist"; "geopos"; "geosearch"; "get"; "getbit"; "getrange";
+      "geodist"; "geohash"; "geopos"; "geosearch"; "get"; "getbit"; "getrange";
       "hexists"; "hexpiretime"; "hget"; "hgetall"; "hkeys"; "hlen";
       "hmget"; "hpttl"; "hrandfield"; "hscan"; "httl"; "hvals"; "keys";
       "lcs"; "lindex"; "llen"; "lpos"; "lrange"; "memory|usage"; "mget";
       "object|encoding"; "object|freq"; "object|idletime";
       "object|refcount"; "pfcount"; "pttl"; "randomkey"; "scan"; "scard";
       "sdiff"; "sinter"; "sintercard"; "sismember"; "smembers";
-      "smismember"; "sort"; "srandmember"; "sscan"; "strlen"; "sunion";
+      "smismember"; "sort"; "sort_ro"; "srandmember"; "sscan"; "strlen"; "sunion";
       "ttl"; "type"; "xinfo"; "xlen"; "xpending"; "xrange"; "xread";
       "xrevrange"; "zcard"; "zcount"; "zdiff"; "zinter"; "zintercard";
       "zlexcount"; "zmscore"; "zrandmember"; "zrange"; "zscan"; "zscore"]);
@@ -1007,7 +1174,7 @@ let acl_categories : (string * string list) list =
       "hincrby"; "hincrbyfloat"; "hpersist"; "hset"; "hsetex"; "hsetnx";
       "incr"; "incrby"; "incrbyfloat"; "decr"; "decrby"; "linsert";
       "lmove"; "lmpop"; "lpop"; "lpush"; "lpushx"; "lrem"; "lset";
-      "ltrim"; "mset"; "msetnx"; "persist"; "pexpire"; "pexpireat";
+      "ltrim"; "move"; "mset"; "msetnx"; "persist"; "pexpire"; "pexpireat";
       "pfadd"; "pfmerge"; "psetex"; "rename"; "renamenx"; "restore";
       "rpop"; "rpoplpush"; "rpush"; "rpushx"; "sadd"; "sdiffstore";
       "set"; "setbit"; "setex"; "setnx"; "setrange"; "sinterstore";
@@ -1043,7 +1210,7 @@ let acl_categories : (string * string list) list =
       "getbit"; "setbit"]);
     ("hyperloglog", ["pfadd"; "pfcount"; "pfmerge"]);
     ("geo",
-     ["geoadd"; "geodist"; "geopos"; "geosearch"; "geosearchstore"]);
+     ["geoadd"; "geodist"; "geohash"; "geopos"; "geosearch"; "geosearchstore"]);
     ("stream",
      ["xack"; "xadd"; "xautoclaim"; "xclaim"; "xdel"; "xgroup";
       "xinfo"; "xlen"; "xpending"; "xrange"; "xread"; "xreadgroup";
@@ -1062,20 +1229,20 @@ let acl_categories : (string * string list) list =
     ("fast",
      ["acl|whoami"; "auth"; "client|getname"; "client|id"; "client|setname"; "echo";
       "exists"; "get"; "getbit"; "hello"; "hexists"; "hget"; "hlen";
-      "incr"; "incrby"; "llen"; "ping"; "pttl"; "quit"; "reset";
+      "incr"; "incrby"; "llen"; "move"; "ping"; "pttl"; "quit"; "reset";
       "scard"; "select"; "setbit"; "sismember"; "strlen"; "ttl";
       "type"; "zcard"; "zscore"]);
     ("slow",
      ["acl|cat"; "acl|genpass"; "acl|getuser"; "acl|help"; "acl|list"; "acl|log"; "acl|users"; "bgsave"; "bitcount"; "bitop"; "client|kill";
       "client|list"; "command"; "config|get"; "config|set"; "flushall";
-      "flushdb"; "geosearch"; "hgetall"; "hkeys"; "hscan"; "hvals";
+      "flushdb"; "geohash"; "geosearch"; "hgetall"; "hkeys"; "hscan"; "hvals";
       "function|delete"; "function|dump"; "function|flush"; "function|help";
       "fcall"; "fcall_ro"; "function|kill"; "function|list";
       "function|load"; "function|restore"; "function|stats"; "info"; "keys"; "lrange";
       "memory|doctor"; "memory|malloc-stats";
       "memory|purge"; "memory|stats"; "memory|usage"; "mget"; "mset";
       "pubsub|channels"; "scan"; "script|help"; "script|kill"; "sdiff"; "sinter"; "smembers";
-      "sort"; "sscan"; "sunion"; "xinfo"; "xrange"; "xread"; "xrevrange";
+      "sort"; "sort_ro"; "sscan"; "sunion"; "xinfo"; "xrange"; "xread"; "xrevrange";
       "zrange"; "zscan"; "zunion"]);
     ("blocking", ["brpoplpush"; "xread"; "xreadgroup"]);
     ("dangerous",
@@ -3394,6 +3561,376 @@ let eval_command ~sha ?(readonly=false) args =
       if sha then (match Hashtbl.find_opt script_cache (String.lowercase_ascii script) with None -> Resp.Error "NOSCRIPT No matching script. Please use EVAL." | Some s -> (let saved = !lua_readonly in lua_readonly := saved || readonly; let r = eval_script ~command:((if readonly then "EVALSHA_RO" else "EVALSHA") :: args) s keys argv in lua_readonly := saved; r))
       else (let saved = !lua_readonly in lua_readonly := saved || readonly; let r = eval_script ~command:((if readonly then "EVAL_RO" else "EVAL") :: args) script keys argv in lua_readonly := saved; r))
   | _ -> Resp.Error "ERR wrong number of arguments for 'eval' command"
+(* Real command table: every entry names a command actually dispatched
+   by exec_main/pubsub_exec/exec_conn below (extracted from the dispatch
+   patterns, not copied from upstream Redis), with its arity, flags,
+   key positions, group and summary.  COMMAND/COUNT/LIST/INFO/DOCS all
+   read this one table so they cannot disagree with each other. *)
+type command_info = { ci_name : string; ci_arity : int;
+  ci_flags : string list; ci_first : int; ci_last : int; ci_step : int;
+  ci_group : string; ci_summary : string }
+let command_table : command_info list = [
+  { ci_name = "acl"; ci_arity = -2; ci_flags = ["admin"]; ci_first = 0; ci_last = 0; ci_step = 0; ci_group = "server"; ci_summary = "A container for Access Control List commands" };
+  { ci_name = "append"; ci_arity = 3; ci_flags = ["write"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "string"; ci_summary = "Append a value to the value of a key" };
+  { ci_name = "auth"; ci_arity = -2; ci_flags = ["fast"]; ci_first = 0; ci_last = 0; ci_step = 0; ci_group = "connection"; ci_summary = "Authenticate to the server" };
+  { ci_name = "bgsave"; ci_arity = -1; ci_flags = ["admin"]; ci_first = 0; ci_last = 0; ci_step = 0; ci_group = "server"; ci_summary = "Asynchronously save the dataset to disk" };
+  { ci_name = "bitcount"; ci_arity = -2; ci_flags = ["readonly"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "bitmap"; ci_summary = "Count set bits in a string" };
+  { ci_name = "bitfield"; ci_arity = -2; ci_flags = ["write"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "bitmap"; ci_summary = "Perform arbitrary bitfield integer operations on strings" };
+  { ci_name = "bitfield_ro"; ci_arity = -2; ci_flags = ["readonly"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "bitmap"; ci_summary = "Perform arbitrary bitfield integer read operations on strings" };
+  { ci_name = "bitop"; ci_arity = -4; ci_flags = ["write"]; ci_first = 2; ci_last = -1; ci_step = 1; ci_group = "bitmap"; ci_summary = "Perform bitwise operations between strings" };
+  { ci_name = "bitpos"; ci_arity = -3; ci_flags = ["readonly"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "bitmap"; ci_summary = "Find first bit set or clear in a string" };
+  { ci_name = "client"; ci_arity = -2; ci_flags = ["admin"]; ci_first = 0; ci_last = 0; ci_step = 0; ci_group = "connection"; ci_summary = "A container for client connection commands" };
+  { ci_name = "command"; ci_arity = -1; ci_flags = ["readonly"]; ci_first = 0; ci_last = 0; ci_step = 0; ci_group = "server"; ci_summary = "A container for server command details commands" };
+  { ci_name = "config"; ci_arity = -2; ci_flags = ["admin"]; ci_first = 0; ci_last = 0; ci_step = 0; ci_group = "server"; ci_summary = "A container for server configuration commands" };
+  { ci_name = "copy"; ci_arity = -3; ci_flags = ["write"]; ci_first = 1; ci_last = 2; ci_step = 1; ci_group = "generic"; ci_summary = "Copy the value of a key to a new key" };
+  { ci_name = "dbsize"; ci_arity = 1; ci_flags = ["readonly"]; ci_first = 0; ci_last = 0; ci_step = 0; ci_group = "server"; ci_summary = "Return the number of keys in the selected database" };
+  { ci_name = "decr"; ci_arity = 2; ci_flags = ["write"; "fast"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "string"; ci_summary = "Decrement the integer value of a key by one" };
+  { ci_name = "decrby"; ci_arity = 3; ci_flags = ["write"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "string"; ci_summary = "Decrement the integer value of a key by a number" };
+  { ci_name = "del"; ci_arity = -2; ci_flags = ["write"]; ci_first = 1; ci_last = -1; ci_step = 1; ci_group = "generic"; ci_summary = "Delete one or more keys" };
+  { ci_name = "discard"; ci_arity = 1; ci_flags = ["transaction"; "fast"]; ci_first = 0; ci_last = 0; ci_step = 0; ci_group = "transactions"; ci_summary = "Discard all commands issued after MULTI" };
+  { ci_name = "dump"; ci_arity = 2; ci_flags = ["readonly"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "generic"; ci_summary = "Return a serialized version of the value stored at the specified key" };
+  { ci_name = "echo"; ci_arity = 2; ci_flags = ["readonly"; "fast"]; ci_first = 0; ci_last = 0; ci_step = 0; ci_group = "connection"; ci_summary = "Echo the given string" };
+  { ci_name = "eval"; ci_arity = -3; ci_flags = ["scripting"]; ci_first = 0; ci_last = 0; ci_step = 0; ci_group = "scripting"; ci_summary = "Execute a Lua script server side" };
+  { ci_name = "evalsha"; ci_arity = -3; ci_flags = ["scripting"]; ci_first = 0; ci_last = 0; ci_step = 0; ci_group = "scripting"; ci_summary = "Execute a Lua script server side by its SHA1 digest" };
+  { ci_name = "evalsha_ro"; ci_arity = -3; ci_flags = ["readonly"; "scripting"]; ci_first = 0; ci_last = 0; ci_step = 0; ci_group = "scripting"; ci_summary = "Execute a read-only Lua script server side by its SHA1 digest" };
+  { ci_name = "eval_ro"; ci_arity = -3; ci_flags = ["readonly"; "scripting"]; ci_first = 0; ci_last = 0; ci_step = 0; ci_group = "scripting"; ci_summary = "Execute a read-only Lua script server side" };
+  { ci_name = "exec"; ci_arity = 1; ci_flags = ["transaction"; "fast"]; ci_first = 0; ci_last = 0; ci_step = 0; ci_group = "transactions"; ci_summary = "Execute all commands issued after MULTI" };
+  { ci_name = "exists"; ci_arity = -2; ci_flags = ["readonly"; "fast"]; ci_first = 1; ci_last = -1; ci_step = 1; ci_group = "generic"; ci_summary = "Determine if one or more keys exist" };
+  { ci_name = "expire"; ci_arity = -3; ci_flags = ["write"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "generic"; ci_summary = "Set a key's time to live in seconds" };
+  { ci_name = "expireat"; ci_arity = -3; ci_flags = ["write"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "generic"; ci_summary = "Set the expiration for a key as a UNIX timestamp" };
+  { ci_name = "expiretime"; ci_arity = 2; ci_flags = ["readonly"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "generic"; ci_summary = "Get the expiration Unix timestamp for a key" };
+  { ci_name = "fcall"; ci_arity = -3; ci_flags = ["scripting"]; ci_first = 0; ci_last = 0; ci_step = 0; ci_group = "scripting"; ci_summary = "Invoke a function" };
+  { ci_name = "fcall_ro"; ci_arity = -3; ci_flags = ["readonly"; "scripting"]; ci_first = 0; ci_last = 0; ci_step = 0; ci_group = "scripting"; ci_summary = "Invoke a read-only function" };
+  { ci_name = "flushall"; ci_arity = -1; ci_flags = ["admin"; "dangerous"]; ci_first = 0; ci_last = 0; ci_step = 0; ci_group = "server"; ci_summary = "Remove all keys from all databases" };
+  { ci_name = "flushdb"; ci_arity = -1; ci_flags = ["admin"; "dangerous"]; ci_first = 0; ci_last = 0; ci_step = 0; ci_group = "server"; ci_summary = "Remove all keys from the current database" };
+  { ci_name = "function"; ci_arity = -2; ci_flags = ["admin"; "scripting"]; ci_first = 0; ci_last = 0; ci_step = 0; ci_group = "scripting"; ci_summary = "A container for function commands" };
+  { ci_name = "geoadd"; ci_arity = -5; ci_flags = ["write"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "geo"; ci_summary = "Add one or more geospatial items in the geospatial index represented using a sorted set" };
+  { ci_name = "geodist"; ci_arity = -4; ci_flags = ["readonly"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "geo"; ci_summary = "Return the distance between two members of a geospatial index" };
+  { ci_name = "geohash"; ci_arity = -3; ci_flags = ["readonly"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "geo"; ci_summary = "Return members from a geospatial index as geohash strings" };
+  { ci_name = "geopos"; ci_arity = -3; ci_flags = ["readonly"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "geo"; ci_summary = "Return longitude and latitude of members of a geospatial index" };
+  { ci_name = "geosearch"; ci_arity = -6; ci_flags = ["readonly"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "geo"; ci_summary = "Query a sorted set representing a geospatial index to fetch members matching a given shape" };
+  { ci_name = "get"; ci_arity = 2; ci_flags = ["readonly"; "fast"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "string"; ci_summary = "Get the value of a key" };
+  { ci_name = "getbit"; ci_arity = 3; ci_flags = ["readonly"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "bitmap"; ci_summary = "Returns the bit value at offset in the string value stored at key" };
+  { ci_name = "getdel"; ci_arity = 2; ci_flags = ["write"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "string"; ci_summary = "Get the value of a key and delete the key" };
+  { ci_name = "getex"; ci_arity = -2; ci_flags = ["write"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "string"; ci_summary = "Get the value of a key and optionally set its expiration" };
+  { ci_name = "getrange"; ci_arity = 4; ci_flags = ["readonly"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "string"; ci_summary = "Get a substring of the string stored at a key" };
+  { ci_name = "getset"; ci_arity = 3; ci_flags = ["write"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "string"; ci_summary = "Set the string value of a key and return its old value" };
+  { ci_name = "hdel"; ci_arity = -3; ci_flags = ["write"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "hash"; ci_summary = "Delete one or more hash fields" };
+  { ci_name = "hello"; ci_arity = -1; ci_flags = ["fast"]; ci_first = 0; ci_last = 0; ci_step = 0; ci_group = "connection"; ci_summary = "Handshake with Redis" };
+  { ci_name = "hexists"; ci_arity = 3; ci_flags = ["readonly"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "hash"; ci_summary = "Determine if a hash field exists" };
+  { ci_name = "hexpire"; ci_arity = -4; ci_flags = ["write"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "hash"; ci_summary = "Set expiration time in seconds for hash field(s)" };
+  { ci_name = "hexpireat"; ci_arity = -4; ci_flags = ["write"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "hash"; ci_summary = "Set expiration time as Unix timestamp for hash field(s)" };
+  { ci_name = "hexpiretime"; ci_arity = -3; ci_flags = ["readonly"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "hash"; ci_summary = "Get the expiration Unix timestamp for hash field(s)" };
+  { ci_name = "hget"; ci_arity = 3; ci_flags = ["readonly"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "hash"; ci_summary = "Get the value of a hash field" };
+  { ci_name = "hgetall"; ci_arity = 2; ci_flags = ["readonly"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "hash"; ci_summary = "Get all the fields and values in a hash" };
+  { ci_name = "hgetdel"; ci_arity = -3; ci_flags = ["write"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "hash"; ci_summary = "Get and delete the value of one or more hash fields" };
+  { ci_name = "hgetex"; ci_arity = -3; ci_flags = ["write"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "hash"; ci_summary = "Get the value of one or more hash fields and optionally set expiration" };
+  { ci_name = "hincrby"; ci_arity = 4; ci_flags = ["write"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "hash"; ci_summary = "Increment the integer value of a hash field by the given number" };
+  { ci_name = "hincrbyfloat"; ci_arity = 4; ci_flags = ["write"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "hash"; ci_summary = "Increment the float value of a hash field by the given amount" };
+  { ci_name = "hkeys"; ci_arity = 2; ci_flags = ["readonly"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "hash"; ci_summary = "Get all the fields in a hash" };
+  { ci_name = "hlen"; ci_arity = 2; ci_flags = ["readonly"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "hash"; ci_summary = "Get the number of fields in a hash" };
+  { ci_name = "hmget"; ci_arity = -3; ci_flags = ["readonly"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "hash"; ci_summary = "Get the values of all the given hash fields" };
+  { ci_name = "hpersist"; ci_arity = -3; ci_flags = ["write"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "hash"; ci_summary = "Remove expiration for hash field(s)" };
+  { ci_name = "hpexpire"; ci_arity = -4; ci_flags = ["write"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "hash"; ci_summary = "Set expiration time in milliseconds for hash field(s)" };
+  { ci_name = "hpexpireat"; ci_arity = -4; ci_flags = ["write"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "hash"; ci_summary = "Set expiration time as Unix timestamp in milliseconds for hash field(s)" };
+  { ci_name = "hpexpiretime"; ci_arity = -3; ci_flags = ["readonly"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "hash"; ci_summary = "Get the expiration Unix timestamp in milliseconds for hash field(s)" };
+  { ci_name = "hpttl"; ci_arity = -3; ci_flags = ["readonly"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "hash"; ci_summary = "Get the time to live in milliseconds for hash field(s)" };
+  { ci_name = "hrandfield"; ci_arity = -2; ci_flags = ["readonly"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "hash"; ci_summary = "Return one or multiple random fields from a hash" };
+  { ci_name = "hscan"; ci_arity = -3; ci_flags = ["readonly"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "hash"; ci_summary = "Incrementally iterate hash fields and associated values" };
+  { ci_name = "hset"; ci_arity = -4; ci_flags = ["write"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "hash"; ci_summary = "Set the string value of a hash field" };
+  { ci_name = "hsetex"; ci_arity = -4; ci_flags = ["write"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "hash"; ci_summary = "Set the string value of a hash field and optionally set expiration" };
+  { ci_name = "hsetnx"; ci_arity = 4; ci_flags = ["write"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "hash"; ci_summary = "Set the value of a hash field, only if the field does not exist" };
+  { ci_name = "httl"; ci_arity = -3; ci_flags = ["readonly"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "hash"; ci_summary = "Get the time to live in seconds for hash field(s)" };
+  { ci_name = "hvals"; ci_arity = 2; ci_flags = ["readonly"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "hash"; ci_summary = "Get all the values in a hash" };
+  { ci_name = "incr"; ci_arity = 2; ci_flags = ["write"; "fast"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "string"; ci_summary = "Increment the integer value of a key by one" };
+  { ci_name = "incrby"; ci_arity = 3; ci_flags = ["write"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "string"; ci_summary = "Increment the integer value of a key by the given amount" };
+  { ci_name = "incrbyfloat"; ci_arity = 3; ci_flags = ["write"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "string"; ci_summary = "Increment the float value of a key by the given amount" };
+  { ci_name = "info"; ci_arity = -1; ci_flags = ["readonly"]; ci_first = 0; ci_last = 0; ci_step = 0; ci_group = "server"; ci_summary = "Get information and statistics about the server" };
+  { ci_name = "keys"; ci_arity = 2; ci_flags = ["readonly"; "dangerous"]; ci_first = 0; ci_last = 0; ci_step = 0; ci_group = "server"; ci_summary = "Find all keys matching the given pattern" };
+  { ci_name = "lastsave"; ci_arity = 1; ci_flags = ["readonly"]; ci_first = 0; ci_last = 0; ci_step = 0; ci_group = "server"; ci_summary = "Get the UNIX time stamp of the last successful save to disk" };
+  { ci_name = "lcs"; ci_arity = -3; ci_flags = ["readonly"]; ci_first = 1; ci_last = 2; ci_step = 1; ci_group = "string"; ci_summary = "Find the longest common subsequence between two strings" };
+  { ci_name = "lindex"; ci_arity = 3; ci_flags = ["readonly"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "list"; ci_summary = "Get an element from a list by its index" };
+  { ci_name = "linsert"; ci_arity = 5; ci_flags = ["write"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "list"; ci_summary = "Insert an element before or after another element in a list" };
+  { ci_name = "llen"; ci_arity = 2; ci_flags = ["readonly"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "list"; ci_summary = "Get the length of a list" };
+  { ci_name = "lmove"; ci_arity = 5; ci_flags = ["write"]; ci_first = 1; ci_last = 2; ci_step = 1; ci_group = "list"; ci_summary = "Pop an element from a list, push it to another list and return it" };
+  { ci_name = "lmpop"; ci_arity = -4; ci_flags = ["write"]; ci_first = 0; ci_last = 0; ci_step = 0; ci_group = "list"; ci_summary = "Pop multiple elements from a list" };
+  { ci_name = "lpop"; ci_arity = -2; ci_flags = ["write"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "list"; ci_summary = "Remove and get the first elements in a list" };
+  { ci_name = "lpos"; ci_arity = -3; ci_flags = ["readonly"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "list"; ci_summary = "Return the index of matching elements in a list" };
+  { ci_name = "lpush"; ci_arity = -3; ci_flags = ["write"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "list"; ci_summary = "Prepend one or multiple elements to a list" };
+  { ci_name = "lpushx"; ci_arity = -3; ci_flags = ["write"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "list"; ci_summary = "Prepend an element to a list, only if the list exists" };
+  { ci_name = "lrange"; ci_arity = 4; ci_flags = ["readonly"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "list"; ci_summary = "Get a range of elements from a list" };
+  { ci_name = "lrem"; ci_arity = 4; ci_flags = ["write"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "list"; ci_summary = "Remove elements from a list" };
+  { ci_name = "lset"; ci_arity = 4; ci_flags = ["write"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "list"; ci_summary = "Set the value of an element in a list by its index" };
+  { ci_name = "ltrim"; ci_arity = 4; ci_flags = ["write"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "list"; ci_summary = "Trim a list to the specified range" };
+  { ci_name = "memory"; ci_arity = -2; ci_flags = ["readonly"]; ci_first = 2; ci_last = 2; ci_step = 1; ci_group = "server"; ci_summary = "A container for memory diagnostics commands" };
+  { ci_name = "mget"; ci_arity = -2; ci_flags = ["readonly"]; ci_first = 1; ci_last = -1; ci_step = 1; ci_group = "string"; ci_summary = "Get the values of all the given keys" };
+  { ci_name = "move"; ci_arity = 3; ci_flags = ["write"; "fast"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "generic"; ci_summary = "Move a key to another database" };
+  { ci_name = "mset"; ci_arity = -3; ci_flags = ["write"]; ci_first = 1; ci_last = -1; ci_step = 2; ci_group = "string"; ci_summary = "Set multiple keys to multiple values" };
+  { ci_name = "msetnx"; ci_arity = -3; ci_flags = ["write"]; ci_first = 1; ci_last = -1; ci_step = 2; ci_group = "string"; ci_summary = "Set multiple keys to multiple values, only if none of the keys exist" };
+  { ci_name = "multi"; ci_arity = 1; ci_flags = ["transaction"; "fast"]; ci_first = 0; ci_last = 0; ci_step = 0; ci_group = "transactions"; ci_summary = "Mark the start of a transaction block" };
+  { ci_name = "object"; ci_arity = -3; ci_flags = ["readonly"]; ci_first = 2; ci_last = 2; ci_step = 1; ci_group = "server"; ci_summary = "A container for object introspection commands" };
+  { ci_name = "persist"; ci_arity = 2; ci_flags = ["write"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "generic"; ci_summary = "Remove the expiration from a key" };
+  { ci_name = "pexpire"; ci_arity = -3; ci_flags = ["write"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "generic"; ci_summary = "Set a key's time to live in milliseconds" };
+  { ci_name = "pexpireat"; ci_arity = -3; ci_flags = ["write"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "generic"; ci_summary = "Set the expiration for a key as a UNIX timestamp in milliseconds" };
+  { ci_name = "pexpiretime"; ci_arity = 2; ci_flags = ["write"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "generic"; ci_summary = "Get the expiration Unix timestamp in milliseconds for a key" };
+  { ci_name = "pfadd"; ci_arity = -2; ci_flags = ["write"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "hyperloglog"; ci_summary = "Adds the specified elements to the specified HyperLogLog" };
+  { ci_name = "pfcount"; ci_arity = -2; ci_flags = ["readonly"]; ci_first = 1; ci_last = -1; ci_step = 1; ci_group = "hyperloglog"; ci_summary = "Return the approximated cardinality of the set(s) observed by the HyperLogLog at key(s)" };
+  { ci_name = "pfmerge"; ci_arity = -2; ci_flags = ["write"]; ci_first = 1; ci_last = -1; ci_step = 1; ci_group = "hyperloglog"; ci_summary = "Merge N different HyperLogLogs into a single one" };
+  { ci_name = "ping"; ci_arity = -1; ci_flags = ["readonly"; "fast"]; ci_first = 0; ci_last = 0; ci_step = 0; ci_group = "connection"; ci_summary = "Ping the server" };
+  { ci_name = "psetex"; ci_arity = 4; ci_flags = ["write"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "string"; ci_summary = "Set the value and expiration in milliseconds of a key" };
+  { ci_name = "psubscribe"; ci_arity = -2; ci_flags = ["pubsub"]; ci_first = 0; ci_last = 0; ci_step = 0; ci_group = "pubsub"; ci_summary = "Listen for messages published to channels matching the given patterns" };
+  { ci_name = "pttl"; ci_arity = 2; ci_flags = ["readonly"; "fast"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "generic"; ci_summary = "Get the time to live for a key in milliseconds" };
+  { ci_name = "publish"; ci_arity = 3; ci_flags = ["pubsub"]; ci_first = 0; ci_last = 0; ci_step = 0; ci_group = "pubsub"; ci_summary = "Post a message to a channel" };
+  { ci_name = "pubsub"; ci_arity = -2; ci_flags = ["pubsub"]; ci_first = 0; ci_last = 0; ci_step = 0; ci_group = "pubsub"; ci_summary = "A container for Pub/Sub commands" };
+  { ci_name = "punsubscribe"; ci_arity = -1; ci_flags = ["pubsub"]; ci_first = 0; ci_last = 0; ci_step = 0; ci_group = "pubsub"; ci_summary = "Stop listening for messages posted to channels matching the given patterns" };
+  { ci_name = "quit"; ci_arity = 1; ci_flags = ["fast"]; ci_first = 0; ci_last = 0; ci_step = 0; ci_group = "connection"; ci_summary = "Close the connection" };
+  { ci_name = "randomkey"; ci_arity = 1; ci_flags = ["readonly"]; ci_first = 0; ci_last = 0; ci_step = 0; ci_group = "server"; ci_summary = "Return a random key from the keyspace" };
+  { ci_name = "rename"; ci_arity = 3; ci_flags = ["write"]; ci_first = 1; ci_last = 2; ci_step = 1; ci_group = "generic"; ci_summary = "Rename a key" };
+  { ci_name = "renamenx"; ci_arity = 3; ci_flags = ["write"]; ci_first = 1; ci_last = 2; ci_step = 1; ci_group = "generic"; ci_summary = "Rename a key, only if the new key does not exist" };
+  { ci_name = "reset"; ci_arity = 1; ci_flags = ["fast"]; ci_first = 0; ci_last = 0; ci_step = 0; ci_group = "connection"; ci_summary = "Reset the connection" };
+  { ci_name = "restore"; ci_arity = -4; ci_flags = ["write"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "generic"; ci_summary = "Create a key using the provided serialized value, previously obtained using DUMP" };
+  { ci_name = "rpop"; ci_arity = -2; ci_flags = ["write"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "list"; ci_summary = "Remove and get the last elements in a list" };
+  { ci_name = "rpoplpush"; ci_arity = 3; ci_flags = ["write"]; ci_first = 1; ci_last = 2; ci_step = 1; ci_group = "list"; ci_summary = "Remove the last element in a list, prepend it to another list and return it" };
+  { ci_name = "rpush"; ci_arity = -3; ci_flags = ["write"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "list"; ci_summary = "Append one or multiple elements to a list" };
+  { ci_name = "rpushx"; ci_arity = -3; ci_flags = ["write"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "list"; ci_summary = "Append an element to a list, only if the list exists" };
+  { ci_name = "sadd"; ci_arity = -3; ci_flags = ["write"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "set"; ci_summary = "Add one or more members to a set" };
+  { ci_name = "scan"; ci_arity = -2; ci_flags = ["readonly"]; ci_first = 0; ci_last = 0; ci_step = 0; ci_group = "server"; ci_summary = "Incrementally iterate the keys space" };
+  { ci_name = "scard"; ci_arity = 2; ci_flags = ["readonly"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "set"; ci_summary = "Get the number of members in a set" };
+  { ci_name = "script"; ci_arity = -2; ci_flags = ["admin"; "scripting"]; ci_first = 0; ci_last = 0; ci_step = 0; ci_group = "scripting"; ci_summary = "A container for Lua scripting commands" };
+  { ci_name = "sdiff"; ci_arity = -2; ci_flags = ["readonly"]; ci_first = 1; ci_last = -1; ci_step = 1; ci_group = "set"; ci_summary = "Subtract multiple sets" };
+  { ci_name = "sdiffstore"; ci_arity = -3; ci_flags = ["write"]; ci_first = 1; ci_last = -1; ci_step = 1; ci_group = "set"; ci_summary = "Subtract multiple sets and store the resulting set in a key" };
+  { ci_name = "select"; ci_arity = 2; ci_flags = ["fast"]; ci_first = 0; ci_last = 0; ci_step = 0; ci_group = "connection"; ci_summary = "Change the selected database for the current connection" };
+  { ci_name = "set"; ci_arity = -3; ci_flags = ["write"; "fast"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "string"; ci_summary = "Set the string value of a key" };
+  { ci_name = "setbit"; ci_arity = 4; ci_flags = ["write"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "bitmap"; ci_summary = "Sets or clears the bit at offset in the string value stored at key" };
+  { ci_name = "setex"; ci_arity = 4; ci_flags = ["write"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "string"; ci_summary = "Set the value and expiration of a key" };
+  { ci_name = "setnx"; ci_arity = 3; ci_flags = ["write"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "string"; ci_summary = "Set the value of a key, only if the key does not exist" };
+  { ci_name = "setrange"; ci_arity = 4; ci_flags = ["write"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "string"; ci_summary = "Overwrite part of a string at key starting at the specified offset" };
+  { ci_name = "sinter"; ci_arity = -2; ci_flags = ["readonly"]; ci_first = 1; ci_last = -1; ci_step = 1; ci_group = "set"; ci_summary = "Intersect multiple sets" };
+  { ci_name = "sintercard"; ci_arity = -3; ci_flags = ["readonly"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "set"; ci_summary = "Return the number of members of the intersect of multiple sets" };
+  { ci_name = "sinterstore"; ci_arity = -3; ci_flags = ["write"]; ci_first = 1; ci_last = -1; ci_step = 1; ci_group = "set"; ci_summary = "Intersect multiple sets and store the resulting set in a key" };
+  { ci_name = "sismember"; ci_arity = 3; ci_flags = ["readonly"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "set"; ci_summary = "Determine if a given value is a member of a set" };
+  { ci_name = "slowlog"; ci_arity = -2; ci_flags = ["admin"]; ci_first = 0; ci_last = 0; ci_step = 0; ci_group = "server"; ci_summary = "A container for slow log commands" };
+  { ci_name = "smembers"; ci_arity = 2; ci_flags = ["readonly"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "set"; ci_summary = "Get all the members in a set" };
+  { ci_name = "smismember"; ci_arity = -3; ci_flags = ["readonly"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "set"; ci_summary = "Returns the membership associated with the given elements for a set" };
+  { ci_name = "smove"; ci_arity = 4; ci_flags = ["write"]; ci_first = 1; ci_last = 2; ci_step = 1; ci_group = "set"; ci_summary = "Move a member from one set to another" };
+  { ci_name = "sort"; ci_arity = -2; ci_flags = ["readonly"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "generic"; ci_summary = "Sort the elements in a list, set or sorted set" };
+  { ci_name = "sort_ro"; ci_arity = -2; ci_flags = ["readonly"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "generic"; ci_summary = "Sort the elements in a list, set or sorted set. Read-only variant of SORT" };
+  { ci_name = "spop"; ci_arity = -2; ci_flags = ["write"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "set"; ci_summary = "Remove and return one or multiple random members from a set" };
+  { ci_name = "srandmember"; ci_arity = -2; ci_flags = ["write"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "set"; ci_summary = "Get one or multiple random members from a set" };
+  { ci_name = "srem"; ci_arity = -3; ci_flags = ["write"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "set"; ci_summary = "Remove one or more members from a set" };
+  { ci_name = "sscan"; ci_arity = -3; ci_flags = ["readonly"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "set"; ci_summary = "Incrementally iterate Set elements" };
+  { ci_name = "strlen"; ci_arity = 2; ci_flags = ["readonly"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "string"; ci_summary = "Get the length of the value stored in a key" };
+  { ci_name = "subscribe"; ci_arity = -2; ci_flags = ["pubsub"]; ci_first = 0; ci_last = 0; ci_step = 0; ci_group = "pubsub"; ci_summary = "Listen for messages published to the given channels" };
+  { ci_name = "sunion"; ci_arity = -2; ci_flags = ["readonly"]; ci_first = 1; ci_last = -1; ci_step = 1; ci_group = "set"; ci_summary = "Add multiple sets" };
+  { ci_name = "sunionstore"; ci_arity = -3; ci_flags = ["write"]; ci_first = 1; ci_last = -1; ci_step = 1; ci_group = "set"; ci_summary = "Add multiple sets and store the resulting set in a key" };
+  { ci_name = "time"; ci_arity = 1; ci_flags = ["readonly"]; ci_first = 0; ci_last = 0; ci_step = 0; ci_group = "server"; ci_summary = "Return the current server time" };
+  { ci_name = "touch"; ci_arity = -2; ci_flags = ["write"]; ci_first = 1; ci_last = -1; ci_step = 1; ci_group = "generic"; ci_summary = "Alters the last access time of a key(s)" };
+  { ci_name = "ttl"; ci_arity = 2; ci_flags = ["readonly"; "fast"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "generic"; ci_summary = "Get the time to live for a key in seconds" };
+  { ci_name = "type"; ci_arity = 2; ci_flags = ["readonly"; "fast"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "generic"; ci_summary = "Determine the type stored at key" };
+  { ci_name = "unlink"; ci_arity = -2; ci_flags = ["write"]; ci_first = 1; ci_last = -1; ci_step = 1; ci_group = "generic"; ci_summary = "Delete a key asynchronously in another thread" };
+  { ci_name = "unsubscribe"; ci_arity = -1; ci_flags = ["pubsub"]; ci_first = 0; ci_last = 0; ci_step = 0; ci_group = "pubsub"; ci_summary = "Stop listening for messages posted to the given channels" };
+  { ci_name = "unwatch"; ci_arity = 1; ci_flags = ["transaction"; "fast"]; ci_first = 0; ci_last = 0; ci_step = 0; ci_group = "transactions"; ci_summary = "Forget about all watched keys" };
+  { ci_name = "watch"; ci_arity = -2; ci_flags = ["transaction"; "fast"]; ci_first = 1; ci_last = -1; ci_step = 1; ci_group = "transactions"; ci_summary = "Watch the given keys to determine execution of the MULTI/EXEC block" };
+  { ci_name = "xack"; ci_arity = -4; ci_flags = ["write"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "stream"; ci_summary = "Marks a pending message as correctly processed" };
+  { ci_name = "xadd"; ci_arity = -5; ci_flags = ["write"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "stream"; ci_summary = "Appends a new entry to a stream" };
+  { ci_name = "xautoclaim"; ci_arity = -6; ci_flags = ["write"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "stream"; ci_summary = "Changes ownership of pending stream entries" };
+  { ci_name = "xclaim"; ci_arity = -6; ci_flags = ["write"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "stream"; ci_summary = "Changes ownership of pending stream entries" };
+  { ci_name = "xdel"; ci_arity = -3; ci_flags = ["write"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "stream"; ci_summary = "Removes the specified entries from a stream" };
+  { ci_name = "xgroup"; ci_arity = -3; ci_flags = ["write"]; ci_first = 2; ci_last = 2; ci_step = 1; ci_group = "stream"; ci_summary = "A container for stream consumer group commands" };
+  { ci_name = "xinfo"; ci_arity = -3; ci_flags = ["write"]; ci_first = 2; ci_last = 2; ci_step = 1; ci_group = "stream"; ci_summary = "A container for stream introspection commands" };
+  { ci_name = "xlen"; ci_arity = 2; ci_flags = ["readonly"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "stream"; ci_summary = "Return the number of entries in a stream" };
+  { ci_name = "xpending"; ci_arity = -3; ci_flags = ["readonly"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "stream"; ci_summary = "Return information and entries from a stream consumer group pending entries list" };
+  { ci_name = "xrange"; ci_arity = -4; ci_flags = ["readonly"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "stream"; ci_summary = "Return a range of entries in a stream" };
+  { ci_name = "xread"; ci_arity = -4; ci_flags = ["write"]; ci_first = 0; ci_last = 0; ci_step = 0; ci_group = "stream"; ci_summary = "Return never seen entries in multiple streams" };
+  { ci_name = "xreadgroup"; ci_arity = -6; ci_flags = ["write"]; ci_first = 0; ci_last = 0; ci_step = 0; ci_group = "stream"; ci_summary = "Return new entries in a stream using a consumer group" };
+  { ci_name = "xrevrange"; ci_arity = -4; ci_flags = ["readonly"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "stream"; ci_summary = "Return a range of entries in a stream in reverse order" };
+  { ci_name = "xsetid"; ci_arity = -3; ci_flags = ["write"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "stream"; ci_summary = "Set a stream to a specific last delivered ID value" };
+  { ci_name = "xtrim"; ci_arity = -3; ci_flags = ["write"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "stream"; ci_summary = "Trims the stream to a specific number of entries" };
+  { ci_name = "zadd"; ci_arity = -4; ci_flags = ["write"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "sorted-set"; ci_summary = "Add one or more members to a sorted set, or update its score if it already exists" };
+  { ci_name = "zcard"; ci_arity = 2; ci_flags = ["readonly"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "sorted-set"; ci_summary = "Get the number of members in a sorted set" };
+  { ci_name = "zcount"; ci_arity = 4; ci_flags = ["readonly"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "sorted-set"; ci_summary = "Count the members in a sorted set with scores within the given values" };
+  { ci_name = "zdiff"; ci_arity = -3; ci_flags = ["readonly"]; ci_first = 0; ci_last = 0; ci_step = 0; ci_group = "sorted-set"; ci_summary = "Subtract multiple sorted sets" };
+  { ci_name = "zdiffstore"; ci_arity = -4; ci_flags = ["write"]; ci_first = 0; ci_last = 0; ci_step = 0; ci_group = "sorted-set"; ci_summary = "Subtract multiple sorted sets and store the resulting sorted set in a new key" };
+  { ci_name = "zincrby"; ci_arity = 4; ci_flags = ["write"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "sorted-set"; ci_summary = "Increment the score of a member in a sorted set" };
+  { ci_name = "zinter"; ci_arity = -3; ci_flags = ["readonly"]; ci_first = 0; ci_last = 0; ci_step = 0; ci_group = "sorted-set"; ci_summary = "Intersect multiple sorted sets" };
+  { ci_name = "zintercard"; ci_arity = -3; ci_flags = ["readonly"]; ci_first = 0; ci_last = 0; ci_step = 0; ci_group = "sorted-set"; ci_summary = "Return the number of members of the intersect of multiple sorted sets" };
+  { ci_name = "zinterstore"; ci_arity = -4; ci_flags = ["write"]; ci_first = 0; ci_last = 0; ci_step = 0; ci_group = "sorted-set"; ci_summary = "Intersect multiple sorted sets and store the resulting sorted set in a new key" };
+  { ci_name = "zlexcount"; ci_arity = 4; ci_flags = ["readonly"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "sorted-set"; ci_summary = "Count the number of members in a sorted set between a given lexicographical range" };
+  { ci_name = "zmpop"; ci_arity = -4; ci_flags = ["write"]; ci_first = 0; ci_last = 0; ci_step = 0; ci_group = "sorted-set"; ci_summary = "Remove and return members with scores in a sorted set" };
+  { ci_name = "zmscore"; ci_arity = -3; ci_flags = ["readonly"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "sorted-set"; ci_summary = "Get the score associated with the given members in a sorted set" };
+  { ci_name = "zpopmax"; ci_arity = -2; ci_flags = ["write"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "sorted-set"; ci_summary = "Remove and return members with the highest scores in a sorted set" };
+  { ci_name = "zpopmin"; ci_arity = -2; ci_flags = ["write"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "sorted-set"; ci_summary = "Remove and return members with the lowest scores in a sorted set" };
+  { ci_name = "zrandmember"; ci_arity = -2; ci_flags = ["readonly"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "sorted-set"; ci_summary = "Get one or multiple random members from a sorted set" };
+  { ci_name = "zrange"; ci_arity = -4; ci_flags = ["readonly"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "sorted-set"; ci_summary = "Return a range of members in a sorted set" };
+  { ci_name = "zrangebylex"; ci_arity = -4; ci_flags = ["readonly"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "sorted-set"; ci_summary = "Return a range of members in a sorted set, by lexicographical range" };
+  { ci_name = "zrangebyscore"; ci_arity = -4; ci_flags = ["readonly"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "sorted-set"; ci_summary = "Return a range of members in a sorted set, by score" };
+  { ci_name = "zrangestore"; ci_arity = -5; ci_flags = ["write"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "sorted-set"; ci_summary = "Store a range of members from sorted set into another key" };
+  { ci_name = "zrank"; ci_arity = -3; ci_flags = ["readonly"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "sorted-set"; ci_summary = "Determine the index of a member in a sorted set" };
+  { ci_name = "zrem"; ci_arity = -3; ci_flags = ["write"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "sorted-set"; ci_summary = "Remove one or more members from a sorted set" };
+  { ci_name = "zrevrange"; ci_arity = -4; ci_flags = ["readonly"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "sorted-set"; ci_summary = "Return a range of members in a sorted set, by index, with scores ordered from high to low" };
+  { ci_name = "zrevrangebylex"; ci_arity = -4; ci_flags = ["readonly"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "sorted-set"; ci_summary = "Return a range of members in a sorted set, by lexicographical range ordered from higher to lower strings" };
+  { ci_name = "zrevrangebyscore"; ci_arity = -4; ci_flags = ["readonly"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "sorted-set"; ci_summary = "Return a range of members in a sorted set, by score, with scores ordered from high to low" };
+  { ci_name = "zrevrank"; ci_arity = -3; ci_flags = ["readonly"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "sorted-set"; ci_summary = "Determine the index of a member in a sorted set, with scores ordered from high to low" };
+  { ci_name = "zscan"; ci_arity = -3; ci_flags = ["readonly"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "sorted-set"; ci_summary = "Incrementally iterate sorted sets elements and associated scores" };
+  { ci_name = "zscore"; ci_arity = 3; ci_flags = ["readonly"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "sorted-set"; ci_summary = "Get the score associated with the given member in a sorted set" };
+  { ci_name = "zunion"; ci_arity = -3; ci_flags = ["readonly"]; ci_first = 0; ci_last = 0; ci_step = 0; ci_group = "sorted-set"; ci_summary = "Add multiple sorted sets" };
+  { ci_name = "zunionstore"; ci_arity = -4; ci_flags = ["write"]; ci_first = 0; ci_last = 0; ci_step = 0; ci_group = "sorted-set"; ci_summary = "Add multiple sorted sets and store the resulting sorted set in a new key" };
+]
+let command_find name =
+  List.find_opt (fun ci -> ci.ci_name = String.lowercase_ascii name)
+    command_table
+let command_acl_cats ci =
+  let base =
+    if List.mem "readonly" ci.ci_flags then [ "@read" ]
+    else if List.mem "write" ci.ci_flags then [ "@write" ] else [] in
+  let extra =
+    (if List.mem "admin" ci.ci_flags then [ "@admin" ] else [])
+    @ (if List.mem "dangerous" ci.ci_flags then [ "@dangerous" ] else [])
+    @ (if List.mem "fast" ci.ci_flags then [ "@fast" ] else [ "@slow" ])
+    @ (if List.mem "pubsub" ci.ci_flags then [ "@pubsub" ] else [])
+    @ (if List.mem "scripting" ci.ci_flags then [ "@scripting" ] else [])
+    @ (if List.mem "transaction" ci.ci_flags then [ "@transaction" ] else [])
+    @ [ "@" ^ ci.ci_group ] in
+  base @ extra
+(* Subcommand names for container commands, as dispatched below. *)
+let command_subcommands = function
+  | "acl" -> [ "cat"; "deluser"; "dryrun"; "genpass"; "getuser"; "help";
+               "list"; "load"; "log"; "save"; "setuser"; "users"; "whoami" ]
+  | "client" -> [ "caching"; "getname"; "getredir"; "help"; "id"; "info";
+                  "kill"; "list"; "no-evict"; "no-touch"; "pause"; "reply";
+                  "setinfo"; "setname"; "tracking"; "unblock"; "unpause" ]
+  | "command" -> [ "count"; "docs"; "getkeys"; "getkeysandflags"; "help";
+                   "info"; "list" ]
+  | "config" -> [ "get"; "help"; "resetstat"; "rewrite"; "set" ]
+  | "function" -> [ "delete"; "dump"; "flush"; "help"; "kill"; "list";
+                    "load"; "restore"; "stats" ]
+  | "memory" -> [ "doctor"; "help"; "malloc-stats"; "purge"; "stats";
+                  "usage" ]
+  | "object" -> [ "encoding"; "freq"; "help"; "idletime"; "refcount" ]
+  | "pubsub" -> [ "channels"; "help"; "numpat"; "numsub" ]
+  | "script" -> [ "debug"; "exists"; "flush"; "help"; "kill"; "load" ]
+  | "slowlog" -> [ "get"; "help"; "len"; "reset" ]
+  | "xgroup" -> [ "create"; "createconsumer"; "delconsumer"; "destroy";
+                  "help"; "setid" ]
+  | "xinfo" -> [ "consumers"; "groups"; "help"; "stream" ]
+  | _ -> []
+let command_info_resp ci =
+  let bulk s = Resp.Bulk (Some s) in
+  let int i = Resp.Int (Int64.of_int i) in
+  let subs =
+    List.map (fun sub ->
+      Resp.Array (Some [ bulk (ci.ci_name ^ "|" ^ sub); int (-2);
+        Resp.Array (Some []); int 0; int 0; int 0;
+        Resp.Array (Some []); Resp.Array (Some []);
+        Resp.Array (Some []); Resp.Array (Some []) ]))
+      (command_subcommands ci.ci_name) in
+  Resp.Array (Some [
+    bulk ci.ci_name; int ci.ci_arity;
+    Resp.Array (Some (List.map bulk ci.ci_flags));
+    int ci.ci_first; int ci.ci_last; int ci.ci_step;
+    Resp.Array (Some (List.map bulk (command_acl_cats ci)));
+    Resp.Array (Some []);
+    Resp.Array (Some (if ci.ci_first = 0 then []
+      else [ Resp.Array (Some [
+        bulk "flags";
+        Resp.Array (Some [ bulk (if List.mem "readonly" ci.ci_flags
+                                 then "RO" else "RW") ]);
+        bulk "begin_search";
+        Resp.Array (Some [ bulk "index";
+          Resp.Array (Some [ bulk "pos"; int ci.ci_first ]) ]);
+        bulk "find_keys";
+        Resp.Array (Some [ bulk "range";
+          Resp.Array (Some [ bulk "lastkey"; int ci.ci_last;
+                             bulk "keystep"; int ci.ci_step;
+                             bulk "limit"; int 0 ]) ]) ]) ]));
+    Resp.Array (Some subs) ])
+let command_docs_resp ci =
+  let bulk s = Resp.Bulk (Some s) in
+  [ bulk ci.ci_name;
+    Resp.Array (Some [
+      bulk "summary"; bulk ci.ci_summary;
+      bulk "since"; bulk "1.0.0";
+      bulk "group"; bulk ci.ci_group;
+      bulk "complexity"; bulk "O(1)";
+      bulk "arguments"; Resp.Array (Some []) ]) ]
+let command_exec args =
+  let bulk s = Resp.Bulk (Some s) in
+  let syntax = Resp.Error "ERR syntax error" in
+  match List.map String.uppercase_ascii args, args with
+  | [ "COMMAND" ], _ ->
+    Resp.Array (Some (List.map command_info_resp command_table))
+  | [ "COMMAND"; "COUNT" ], _ ->
+    Resp.Int (Int64.of_int (List.length command_table))
+  | [ "COMMAND"; "HELP" ], _ ->
+    Resp.Array (Some (List.map bulk [
+      "COMMAND <subcommand> [<arg> ...]. Subcommands are:";
+      "(no subcommand)"; "    Return details about all Redis commands.";
+      "COUNT"; "    Return the total number of commands in this Redis server.";
+      "LIST [FILTERBY <filter>]";
+      "    Return a list of all commands in this Redis server.";
+      "INFO [<command-name> ...]";
+      "    Return details about multiple Redis commands.";
+      "DOCS [<command-name> ...]";
+      "    Return documentary information about multiple Redis commands.";
+      "GETKEYS <full-command>"; "    Extract the keys from a full Redis command.";
+      "GETKEYSANDFLAGS <full-command>";
+      "    Extract the keys and access flags from a full Redis command.";
+      "HELP"; "    Print this help." ]))
+  | "COMMAND" :: "LIST" :: _, _ :: _ :: rest ->
+    let names = List.map (fun ci -> ci.ci_name) command_table in
+    (match List.map String.uppercase_ascii rest, rest with
+     | [], _ -> Resp.Array (Some (List.map bulk names))
+     | [ "FILTERBY"; "MODULE"; _ ], [ _; _; _ ] ->
+       Resp.Array (Some [])
+     | [ "FILTERBY"; "ACLCAT"; _ ], [ _; _; cat ] ->
+       let cat = String.lowercase_ascii cat in
+       let cat = if String.length cat > 0 && cat.[0] = '@' then cat
+                 else "@" ^ cat in
+       Resp.Array (Some (List.map bulk
+         (List.filter_map (fun ci ->
+            if List.mem cat (command_acl_cats ci) then Some ci.ci_name
+            else None) command_table)))
+     | [ "FILTERBY"; "PATTERN"; _ ], [ _; _; pat ] ->
+       Resp.Array (Some (List.map bulk
+         (List.filter (glob_match (String.lowercase_ascii pat)) names)))
+     | _ -> syntax)
+  | "COMMAND" :: "INFO" :: _, _ :: _ :: rest ->
+    (match rest with
+     | [] -> Resp.Array (Some (List.map command_info_resp command_table))
+     | _ -> Resp.Array (Some (List.map (fun name ->
+              match command_find name with
+              | Some ci -> command_info_resp ci
+              | None -> Resp.Array None) rest)))
+  | "COMMAND" :: "DOCS" :: _, _ :: _ :: rest ->
+    let cis = match rest with
+      | [] -> command_table
+      | _ -> List.filter_map command_find rest in
+    Resp.Array (Some (List.concat_map command_docs_resp cis))
+  | "COMMAND" :: "GETKEYS" :: _, _ :: _ :: rest ->
+    (match rest with
+     | [] -> Resp.Error
+         "ERR wrong number of arguments for 'command|getkeys' command"
+     | _ -> (match command_keys rest with
+             | Some ks -> Resp.Array (Some (List.map bulk ks))
+             | None -> Resp.Array (Some [])))
+  | "COMMAND" :: "GETKEYSANDFLAGS" :: _, _ :: _ :: rest ->
+    (match rest with
+     | [] -> Resp.Error
+         "ERR wrong number of arguments for 'command|getkeysandflags' command"
+     | _ ->
+       let flag = match command_find (List.hd rest) with
+         | Some ci when List.mem "readonly" ci.ci_flags -> "RO"
+         | _ -> "RW" in
+       (match command_keys rest with
+        | Some ks -> Resp.Array (Some (List.map (fun k ->
+            Resp.Array (Some [ bulk k;
+              Resp.Array (Some [ bulk flag ]) ])) ks))
+        | None -> Resp.Array (Some [])))
+  | "COMMAND" :: sub :: _, _ ->
+    Resp.Error (Printf.sprintf
+      "ERR unknown subcommand '%s'. Try COMMAND HELP."
+      (String.lowercase_ascii sub))
+  | _ -> syntax
 let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k::_ -> ignore (expired k); purge_hexpiry k | _ -> ()); match List.map String.uppercase_ascii args, args with
  | "PING"::_, [_] -> Resp.Simple "PONG"
  | "PING"::_, [_; v] -> Resp.Bulk (Some v)
@@ -3919,11 +4456,10 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
  | (("ZRANK"|"ZREVRANK") as cmd)::_, _::k::m::_ -> (match Hashtbl.find_opt zsets k with None->if exists k then Resp.Error wrong else Resp.Bulk None | Some h->if not (Hashtbl.mem h m) then Resp.Bulk None else let sorted=Hashtbl.fold (fun mm sc a->(sc,mm)::a) h [] |> List.sort (fun (a,x) (b,y)->if a<>b then compare a b else compare x y) in let rec find i=function []->None|(_,mm)::r->if mm=m then Some i else find (i+1) r in (match find 0 sorted with Some i->Resp.Int (Int64.of_int (if cmd="ZREVRANK" then List.length sorted-1-i else i))|None->Resp.Bulk None))
  | "ZCOUNT"::_, _::k::lo::hi::_ -> (match Hashtbl.find_opt zsets k with None->if exists k then Resp.Error wrong else Resp.Int 0L | Some h->let bound s=let excl=String.length s>0&&s.[0]='(' in let s=if excl then String.sub s 1 (String.length s-1) else s in let v=match String.lowercase_ascii s with "-inf"->neg_infinity|"+inf"|"inf"->infinity|_->(try float_of_string s with _->nan) in (v,excl) in let (lo,lo_excl)=bound lo and (hi,hi_excl)=bound hi in if classify_float lo=FP_nan||classify_float hi=FP_nan then Resp.Error "ERR min or max is not a float" else Resp.Int (Int64.of_int (Hashtbl.fold (fun _ sc a->if (if lo_excl then sc>lo else sc>=lo)&&(if hi_excl then sc<hi else sc<=hi) then a+1 else a) h 0)))
  | "INFO"::_, _ -> Resp.Bulk (Some "# Server\r\nredis_version:7.0.0-ocaml\r\n")
- | "COMMAND"::"COUNT"::_, [_;_] -> Resp.Int 200L
- | "COMMAND"::"DOCS"::_, _::_::rest -> Resp.Array (Some (List.concat_map (fun c->[Resp.Bulk (Some (String.lowercase_ascii c));Resp.Array (Some [Resp.Bulk (Some "summary");Resp.Bulk (Some "");Resp.Bulk (Some "since");Resp.Bulk (Some "1.0.0");Resp.Bulk (Some "group");Resp.Bulk (Some "generic")])]) rest))
- | "COMMAND"::_, [_] -> Resp.Array (Some (List.map (fun c->Resp.Array (Some [Resp.Bulk (Some c);Resp.Int (-1L);Resp.Array (Some []);Resp.Int 0L;Resp.Int 0L;Resp.Int 0L])) ["get";"set";"del";"ping";"eval";"function";"script";"acl";"client";"memory";"object"]))
- | "COMMAND"::_, _ -> Resp.Error "ERR syntax error"
- | "SELECT"::_, [_;n] -> (match int_of_string_opt n with Some i when i>=0 && i<16 -> global_db:=i; Resp.Simple "OK" | Some _ -> Resp.Error "ERR DB index is out of range" | None -> Resp.Error "ERR value is not an integer or out of range")
+ | "COMMAND"::_, _ -> command_exec args
+ | "MOVE"::_, [_;k;n] -> (match int_of_string_opt n with None->Resp.Error "ERR value is not an integer or out of range"|Some i when i<0||i>=16->Resp.Error "ERR DB index is out of range"|Some i when i = !active_db->Resp.Error "ERR source and destination objects are the same"|Some i->if not (exists k) then Resp.Int 0L else if move_key_to_db k i then Resp.Int 1L else Resp.Int 0L)
+ | "MOVE"::_, _ -> Resp.Error "ERR wrong number of arguments for 'move' command"
+ | "SELECT"::_, [_;n] -> (match int_of_string_opt n with Some i when i>=0 && i<16 -> switch_db i; global_db:=i; Resp.Simple "OK" | Some _ -> Resp.Error "ERR DB index is out of range" | None -> Resp.Error "ERR value is not an integer or out of range")
  | "SELECT"::_, _ -> Resp.Error "ERR wrong number of arguments for 'select' command"
  | "AUTH"::_, [_;pw] ->
    if acl_auth_ok ~username:"default" ~password:pw
@@ -3937,7 +4473,7 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
    else Resp.Error "WRONGPASS invalid username-password pair or user is disabled."
  | "AUTH"::_, _ -> Resp.Error "ERR wrong number of arguments for 'auth' command"
  | "QUIT"::_, _ -> Resp.Simple "OK"
- | "RESET"::_, _ -> global_reply_off:=false; global_reply_skip_next:=false; global_script_debug:="NO"; Resp.Simple "RESET"
+ | "RESET"::_, _ -> switch_db 0; global_db:=0; global_reply_off:=false; global_reply_skip_next:=false; global_script_debug:="NO"; Resp.Simple "RESET"
  | "HELLO"::_, _::v::_ -> if v="2"||v="3" then (global_resp:=int_of_string v; Resp.Array (Some [Resp.Bulk (Some "server");Resp.Bulk (Some "redis");Resp.Bulk (Some "version");Resp.Bulk (Some "7.0.0");Resp.Bulk (Some "proto");Resp.Int (Int64.of_string v);Resp.Bulk (Some "id");Resp.Int 1L;Resp.Bulk (Some "mode");Resp.Bulk (Some "standalone");Resp.Bulk (Some "role");Resp.Bulk (Some "master");Resp.Bulk (Some "modules");Resp.Array (Some [])])) else Resp.Error "ERR unsupported protocol version"
  | "CLIENT"::"SETNAME"::_, [_;_;n] when valid_client_name n -> client_name:=Some n;Resp.Simple "OK"
  | "CLIENT"::"SETNAME"::_, _ -> Resp.Error "ERR syntax error"
@@ -4123,11 +4659,15 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
    let collect tbl a = Hashtbl.fold (fun k _ a -> k::a) tbl a in
    let all = collect tbl (collect hashes (collect lists (collect sets (collect zsets (collect hlls (collect streams [])))))) in
    (match all with [] -> Resp.Bulk None | _ -> Resp.Bulk (Some (List.nth all (Random.int (List.length all)))))
- | ("FLUSHDB"|"FLUSHALL")::_, _::rest -> (match List.map String.uppercase_ascii rest with []|["ASYNC"]|["SYNC"]->Hashtbl.clear tbl; Hashtbl.clear hashes; Hashtbl.clear lists; Hashtbl.clear sets; Hashtbl.clear zsets; Hashtbl.clear hlls; Hashtbl.clear streams; Hashtbl.clear stream_meta; Hashtbl.clear groups; Hashtbl.clear pel_meta; Hashtbl.clear group_last; Hashtbl.clear expiry; Hashtbl.clear hexpiry; Resp.Simple "OK" | _->Resp.Error ("ERR syntax error"))
+ | (("FLUSHDB"|"FLUSHALL") as cmd)::_, _::rest -> (match List.map String.uppercase_ascii rest with []|["ASYNC"]|["SYNC"]->clear_current (); if cmd="FLUSHALL" then Array.fill db_snapshots 0 16 None; Resp.Simple "OK" | _->Resp.Error ("ERR syntax error"))
  | "UNLINK"::_, _::ks -> Resp.Int (Int64.of_int (List.fold_left (fun a k->if Hashtbl.mem tbl k then (Hashtbl.remove tbl k;a+1) else a) 0 ks))
  | "TOUCH"::_, _::ks -> Resp.Int (Int64.of_int (List.fold_left (fun a k->if Hashtbl.mem tbl k then a+1 else a) 0 ks))
  | "DUMP"::_, _::k::_ -> Resp.Bulk (Hashtbl.find_opt tbl k)
  | "RESTORE"::_, _::k::_::v::_ -> Hashtbl.replace tbl k v; Resp.Simple "OK"
+ | (("BZPOPMIN"|"BZPOPMAX") as cmd)::_, _::ks ->
+   let ks,timeout_s = match List.rev ks with t::r->List.rev r,t|[]->[],"0" in
+   if ks=[] then Resp.Error "ERR wrong number of arguments for 'bzpopmin' command" else
+   let rec go=function []->Resp.Array None|k::rest->(match Hashtbl.find_opt zsets k with Some h when Hashtbl.length h>0->let best=Hashtbl.fold (fun m sc acc->match acc with None->Some(m,sc)|Some(_,bs)->if (cmd="BZPOPMIN"&&sc<bs)||(cmd="BZPOPMAX"&&sc>bs) then Some(m,sc) else acc) h None in (match best with Some(m,sc)->Hashtbl.remove h m; if Hashtbl.length h=0 then remove_all k; Resp.Array (Some [Resp.Bulk (Some k);Resp.Bulk (Some m);Resp.Bulk (Some (Printf.sprintf "%.17g" sc))])|None->go rest)|_->if exists k then Resp.Error wrong else go rest) in let deadline=Unix.gettimeofday()+.(match float_of_string_opt timeout_s with Some t when t>0.->t|_->0.) in let rec wait () = match go ks with Resp.Array None when Unix.gettimeofday()<deadline -> Unix.sleepf 0.01; wait () | r->r in wait ()
  | (("ZPOPMIN"|"ZPOPMAX") as cmd)::_, _::k::rest ->
    (match rest with
     | [] | [_] ->
@@ -4252,6 +4792,9 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
          | Some score -> let (lon, lat) = geo_decode score in
            Resp.Array (Some [Resp.Bulk (Some (Printf.sprintf "%.17g" lon));
                              Resp.Bulk (Some (Printf.sprintf "%.17g" lat))])) ms)))
+ | "GEOHASH"::_, _::k::ms ->
+   if ms = [] then Resp.Error "ERR wrong number of arguments for 'geohash' command"
+   else (match Hashtbl.find_opt zsets k with None -> if exists k then Resp.Error wrong else Resp.Array (Some (List.map (fun _->Resp.Bulk None) ms)) | Some h -> Resp.Array (Some (List.map (fun m -> match Hashtbl.find_opt h m with None -> Resp.Bulk None | Some score -> (* Redis: internal lat range is +-85.05112878, standard geohash uses +-90: decode then re-encode; 11th char is '0' (only 52 bits) *) let (lon, lat) = geo_decode score in let bits = Int64.of_float (geo_encode_range lon lat (-90.) 90.) in let chars="0123456789bcdefghjkmnpqrstuvwxyz" in let buf=Bytes.make 11 '0' in for i=0 to 9 do let idx=Int64.to_int (Int64.logand (Int64.shift_right_logical bits (52-(i+1)*5)) 31L) in Bytes.set buf i chars.[idx] done; Resp.Bulk (Some (Bytes.to_string buf))) ms)))
  | "GEODIST"::_, _::k::m1::m2::rest ->
    let unit = match List.map String.uppercase_ascii rest with
      | [] | ["M"] -> Some 1.
@@ -5043,9 +5586,11 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
         bt n m; Resp.Bulk (Some (Buffer.contents buf))
       end)
  | "LCS"::_, _ -> Resp.Error "ERR wrong number of arguments for 'lcs' command"
- | "SORT"::_, _::k::rest ->
+ | (("SORT"|"SORT_RO") as cmd)::_, _::k::rest ->
    (* SORT key [BY pattern] [LIMIT offset count] [GET pattern ...]
              [ASC|DESC] [ALPHA] [STORE destination]
+      SORT_RO is the read-only variant: same options minus STORE,
+      which it rejects with Redis's exact error.
       Source: list/set/zset; missing key -> empty; other type -> WRONGTYPE.
       BY nosort keeps source order; BY pattern looks up pattern with '*'
       replaced by the element (string key, or hash field via "key->field").
@@ -5088,7 +5633,9 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
      | x::r when String.uppercase_ascii x = "ALPHA" ->
        parse by limit gets desc true store r
      | x::dst::r when String.uppercase_ascii x = "STORE" ->
-       if store <> None then Error "ERR syntax error"
+       if cmd = "SORT_RO" then
+         Error "ERR SORT_RO does not support the STORE option"
+       else if store <> None then Error "ERR syntax error"
        else parse by limit gets desc alpha (Some dst) r
      | _ -> Error "ERR syntax error" in
    (match parse None None [] false false None rest with
@@ -5144,7 +5691,10 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
                    (ref (List.map (Option.value ~default:"") values));
                Resp.Int (Int64.of_int (List.length values))
              | None -> Resp.Array (Some (List.map (fun v -> Resp.Bulk v) values))))))
- | "SORT"::_, _ -> Resp.Error "ERR wrong number of arguments for 'sort' command"
+ | (("SORT"|"SORT_RO") as cmd)::_, _ ->
+   Resp.Error (Printf.sprintf
+     "ERR wrong number of arguments for '%s' command"
+     (String.lowercase_ascii cmd))
  | "HRANDFIELD"::_, _::k::rest -> (match Hashtbl.find_opt hashes k with Some h -> let fields=Hashtbl.fold (fun x v a->(x,v)::a) h [] in (match rest with [] -> (match fields with (f,_)::_ -> Resp.Bulk (Some f) | [] -> Resp.Bulk None) | cnt::_ -> let n=match int_of_string_opt cnt with Some x->x|None->0 in let picked=List.filteri (fun i _->i<abs n) fields in if List.mem "WITHVALUES" rest then Resp.Array (Some (List.concat_map (fun (f,v)->[Resp.Bulk (Some f);Resp.Bulk (Some v)]) picked)) else Resp.Array (Some (List.map (fun (f,_)->Resp.Bulk (Some f)) picked))) | None -> if Hashtbl.mem tbl k then Resp.Error "WRONGTYPE Operation against a key holding the wrong kind of value" else (match rest with []->Resp.Bulk None|_->Resp.Array (Some [])))
  | "HGETDEL"::_, _::k::"FIELDS"::_::rest -> (match Hashtbl.find_opt hashes k with Some h -> Resp.Array (Some (List.map (fun f -> let v=Hashtbl.find_opt h f in Hashtbl.remove h f; match v with Some x->Resp.Bulk (Some x)|None->Resp.Bulk None) rest)) | None -> Resp.Array (Some (List.map (fun _->Resp.Bulk None) rest)))
  | "HGETEX"::_, _::k::rest -> let fields=(let rec go=function "FIELDS"::_::fs->fs|_::tl->go tl|[]->[] in go rest) in (match Hashtbl.find_opt hashes k with Some h -> Resp.Array (Some (List.map (fun f -> match Hashtbl.find_opt h f with Some x->Resp.Bulk (Some x)|None->Resp.Bulk None) fields)) | None -> if Hashtbl.mem tbl k || Hashtbl.mem lists k || Hashtbl.mem sets k || Hashtbl.mem zsets k then Resp.Error "WRONGTYPE Operation against a key holding the wrong kind of value" else Resp.Array (Some (List.map (fun _->Resp.Bulk None) fields)))
@@ -5272,6 +5822,7 @@ let exec args =
   (match List.map String.uppercase_ascii args with
    | "CLIENT" :: ("PAUSE" | "UNPAUSE" | "UNBLOCK") :: _ -> ()
    | _ -> ignore (wait_if_paused ~self_id:None ~queued:[] args));
+  switch_db !global_db;
   let r = match pubsub_exec default_pubsub_client args with
     | Some r -> r | None -> exec_main args in
   (match r with
@@ -5603,6 +6154,7 @@ let rec exec_conn_inner c args=
  let idle=int_of_float (now -. c.last) in
  c.last<-now;
  (match args with cmd::_ -> c.last_cmd <- String.lowercase_ascii cmd | [] -> ()); c.last_argv_mem <- argv_mem_of args;
+ switch_db c.db;
  match List.map String.uppercase_ascii args with
  |"MULTI"::_ -> c.in_multi<-true;c.queue<-[];Resp.Simple "OK"
  |"DISCARD"::_ -> c.in_multi<-false;c.queue<-[];(if not c.in_exec then c.caching_next<-None);Resp.Simple "OK"

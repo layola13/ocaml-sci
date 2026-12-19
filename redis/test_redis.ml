@@ -2824,4 +2824,234 @@ check "script-debug-real"
             "redis.call('SET', 'sdbg', 'after-reset') return 'done'"; "0"]
           = bulk "done"
        && Store.exec ["GET"; "sdbg"] = bulk "after-reset"));
-check "command-real" (match Store.exec ["COMMAND"] with Resp.Array (Some l)->List.length l>5|_->false);print_endline "redis tests OK"
+(* COMMAND: real table, COUNT/LIST/INFO/DOCS mutually consistent *)
+ (let arr = function Resp.Array (Some l) -> l | _ -> [] in
+  let bulks l = List.filter_map (function Resp.Bulk (Some s) -> Some s | _ -> None) l in
+  let all = arr (Store.exec ["COMMAND"]) in
+  let count = match Store.exec ["COMMAND"; "COUNT"] with Resp.Int n -> Int64.to_int n | _ -> -1 in
+  let names = bulks (arr (Store.exec ["COMMAND"; "LIST"])) in
+  check "command-count-eq" (count = List.length all && count = List.length names && count >= 200);
+  check "command-names-unique"
+    (List.length (List.sort_uniq compare names) = List.length names);
+  check "command-names-cover"
+    (List.for_all (fun n -> List.mem n names)
+       ["get"; "set"; "del"; "ping"; "eval"; "fcall"; "function"; "script";
+        "acl"; "client"; "memory"; "object"; "xadd"; "zadd"; "hset";
+        "subscribe"; "command"; "config"; "slowlog"; "geoadd"; "geohash"; "pfadd"]);
+  check "command-no-phantom"
+    (List.for_all (fun n -> not (List.mem n names))
+       ["cluster"; "migrate"; "shutdown"; "bzpopmax"]);
+  check "command-entries-wellformed"
+    (List.for_all (function
+       | Resp.Array (Some [Resp.Bulk (Some _); Resp.Int arity;
+           Resp.Array (Some flags); Resp.Int _; Resp.Int _; Resp.Int _;
+           Resp.Array (Some cats); Resp.Array (Some _);
+           Resp.Array (Some _); Resp.Array (Some _)]) ->
+         arity <> 0L && flags <> [] && cats <> []
+       | _ -> false) all);
+  let info1 n = match arr (Store.exec ["COMMAND"; "INFO"; n]) with [x] -> x | _ -> Resp.Array None in
+  check "command-info-get"
+    (match info1 "get" with
+     | Resp.Array (Some [Resp.Bulk (Some "get"); Resp.Int 2L;
+         Resp.Array (Some flags); Resp.Int 1L; Resp.Int 1L; Resp.Int 1L;
+         _; _; _; _]) -> List.mem (Resp.Bulk (Some "readonly")) flags
+     | _ -> false);
+  check "command-info-set-write"
+    (match info1 "SET" with
+     | Resp.Array (Some [Resp.Bulk (Some "set"); Resp.Int (-3L);
+         Resp.Array (Some flags); _; _; _; _; _; _; _]) ->
+       List.mem (Resp.Bulk (Some "write")) flags
+     | _ -> false);
+  check "command-info-unknown" (info1 "nosuchcmd" = Resp.Array None);
+  check "command-info-all"
+    (List.length (arr (Store.exec ["COMMAND"; "INFO"])) = count);
+  let docs = arr (Store.exec ["COMMAND"; "DOCS"; "get"; "set"]) in
+  check "command-docs"
+    (match docs with
+     | [Resp.Bulk (Some "get"); Resp.Array (Some fields); Resp.Bulk (Some "set"); _] ->
+       (match fields with
+        | Resp.Bulk (Some "summary") :: Resp.Bulk (Some s) :: _ ->
+          String.length s > 10
+        | _ -> false)
+       && List.mem (Resp.Bulk (Some "string")) fields
+     | _ -> false);
+  check "command-docs-all"
+    (List.length (arr (Store.exec ["COMMAND"; "DOCS"])) = 2 * count);
+  let read_names = bulks (arr (Store.exec
+    ["COMMAND"; "LIST"; "FILTERBY"; "ACLCAT"; "read"])) in
+  check "command-list-aclcat"
+    (List.mem "get" read_names && not (List.mem "set" read_names));
+  let g_names = bulks (arr (Store.exec
+    ["COMMAND"; "LIST"; "FILTERBY"; "PATTERN"; "g*"])) in
+  check "command-list-pattern"
+    (List.mem "get" g_names && List.mem "geoadd" g_names
+     && not (List.mem "set" g_names));
+  check "command-list-module-empty"
+    (Store.exec ["COMMAND"; "LIST"; "FILTERBY"; "MODULE"; "x"]
+     = Resp.Array (Some []));
+  check "command-getkeys"
+    (Store.exec ["COMMAND"; "GETKEYS"; "SET"; "k1"; "v"]
+     = Resp.Array (Some [Resp.Bulk (Some "k1")])
+     && Store.exec ["COMMAND"; "GETKEYS"; "DEL"; "a"; "b"]
+        = Resp.Array (Some [Resp.Bulk (Some "a"); Resp.Bulk (Some "b")]));
+  check "command-getkeysandflags"
+    (Store.exec ["COMMAND"; "GETKEYSANDFLAGS"; "GET"; "k1"]
+     = Resp.Array (Some [Resp.Array (Some [Resp.Bulk (Some "k1");
+         Resp.Array (Some [Resp.Bulk (Some "RO")])])]));
+  check "command-help"
+    (List.length (arr (Store.exec ["COMMAND"; "HELP"])) >= 10);
+  check "command-unknown-sub"
+    (match Store.exec ["COMMAND"; "NOSUCH"] with Resp.Error _ -> true | _ -> false));
+check "geohash-exact-redis"
+  (ignore (Store.exec ["GEOADD";"Sicily";"13.361389";"38.115556";"Palermo";
+                        "15.087269";"37.502669";"Catania"]);
+   Store.exec ["GEOHASH";"Sicily";"Palermo";"Catania";"nope"]
+   = Resp.Array (Some [Resp.Bulk (Some "sqc8b49rny0");
+                       Resp.Bulk (Some "sqdtr74hyu0"); Resp.Bulk None])
+   && (match Store.exec ["GEOHASH";"Sicily"] with Resp.Error _ -> true | _ -> false)
+   && (ignore (Store.exec ["SET";"ghstr";"v"]);
+       match Store.exec ["GEOHASH";"ghstr";"m"] with
+       | Resp.Error e -> String.length e >= 9 && String.sub e 0 9 = "WRONGTYPE"
+       | _ -> false)
+   && Store.exec ["GEOHASH";"nosuchkey";"m"]
+      = Resp.Array (Some [Resp.Bulk None]));
+check "geohash-command-table"
+  (match Store.exec ["COMMAND";"INFO";"geohash"] with
+   | Resp.Array (Some [Resp.Array (Some [Resp.Bulk (Some "geohash");
+       Resp.Int (-3L); Resp.Array (Some flags); Resp.Int 1L; Resp.Int 1L;
+       Resp.Int 1L; Resp.Array (Some cats); _; _; _])]) ->
+     List.mem (Resp.Bulk (Some "readonly")) flags
+     && List.mem (Resp.Bulk (Some "@geo")) cats
+     && List.mem (Resp.Bulk (Some "@read")) cats
+     && List.mem (Resp.Bulk (Some "@slow")) cats
+   | _ -> false);
+check "sort-ro-real"
+  (ignore (Store.exec ["DEL";"srol"]);
+   ignore (Store.exec ["RPUSH";"srol";"10";"2";"1"]);
+   Store.exec ["SORT_RO";"srol"]
+     = Resp.Array (Some [Resp.Bulk (Some "1"); Resp.Bulk (Some "2");
+                         Resp.Bulk (Some "10")])
+   && Store.exec ["SORT_RO";"srol";"DESC";"LIMIT";"0";"2"]
+      = Resp.Array (Some [Resp.Bulk (Some "10"); Resp.Bulk (Some "2")])
+   && Store.exec ["SORT_RO";"sro-missing"] = Resp.Array (Some [])
+   && (ignore (Store.exec ["SADD";"sros";"b";"a"]);
+       Store.exec ["SORT_RO";"sros";"ALPHA"]
+       = Resp.Array (Some [Resp.Bulk (Some "a"); Resp.Bulk (Some "b")]))
+   && (ignore (Store.exec ["SET";"srostr";"v"]);
+       match Store.exec ["SORT_RO";"srostr"] with
+       | Resp.Error e -> String.length e >= 9 && String.sub e 0 9 = "WRONGTYPE"
+       | _ -> false)
+   && (match Store.exec ["SORT_RO"] with Resp.Error _ -> true | _ -> false));
+check "sort-ro-store-rejected"
+  (ignore (Store.exec ["DEL";"srodst"]);
+   Store.exec ["SORT_RO";"srol";"STORE";"srodst"]
+     = Resp.Error "ERR SORT_RO does not support the STORE option"
+   && Store.exec ["EXISTS";"srodst"] = Resp.Int 0L
+   && Store.exec ["LRANGE";"srol";"0";"-1"]
+      = Resp.Array (Some [Resp.Bulk (Some "10"); Resp.Bulk (Some "2");
+                          Resp.Bulk (Some "1")]));
+check "sort-ro-command-table"
+  (match Store.exec ["COMMAND";"INFO";"sort_ro"] with
+   | Resp.Array (Some [Resp.Array (Some [Resp.Bulk (Some "sort_ro");
+       Resp.Int (-2L); Resp.Array (Some flags); Resp.Int 1L; Resp.Int 1L;
+       Resp.Int 1L; Resp.Array (Some cats); _; _; _])]) ->
+     List.mem (Resp.Bulk (Some "readonly")) flags
+     && List.mem (Resp.Bulk (Some "@read")) cats
+     && List.mem (Resp.Bulk (Some "@slow")) cats
+     && List.mem (Resp.Bulk (Some "@generic")) cats
+     && not (List.mem (Resp.Bulk (Some "@write")) cats)
+   | _ -> false);
+check "sort-ro-acl-cat"
+  (let mem cat = match Store.exec ["ACL";"CAT";cat] with
+     | Resp.Array (Some xs) -> List.mem (Resp.Bulk (Some "sort_ro")) xs
+     | _ -> false in
+   mem "read" && mem "keyspace" && mem "slow" && not (mem "dangerous")
+   && not (mem "write"));
+check "move-real"
+  (ignore (Store.exec ["SELECT"; "0"]);
+   ignore (Store.exec ["SET"; "mvk"; "v"]);
+   Store.exec ["EXPIRE"; "mvk"; "100"] = Resp.Int 1L
+   && Store.exec ["MOVE"; "mvk"; "1"] = Resp.Int 1L
+   && Store.exec ["EXISTS"; "mvk"] = Resp.Int 0L
+   && Store.exec ["GET"; "mvk"] = Resp.Bulk None
+   && Store.exec ["SELECT"; "1"] = Resp.Simple "OK"
+   && Store.exec ["GET"; "mvk"] = Resp.Bulk (Some "v")
+   && (match Store.exec ["TTL"; "mvk"] with
+       | Resp.Int t -> t > 0L && t <= 100L | _ -> false)
+   && Store.exec ["DEL"; "mvk"] = Resp.Int 1L
+   && Store.exec ["SELECT"; "0"] = Resp.Simple "OK");
+check "move-dest-exists"
+  (ignore (Store.exec ["SET"; "mvk2"; "src"]);
+   ignore (Store.exec ["SELECT"; "1"]);
+   ignore (Store.exec ["SET"; "mvk2"; "dst"]);
+   ignore (Store.exec ["SELECT"; "0"]);
+   Store.exec ["MOVE"; "mvk2"; "1"] = Resp.Int 0L
+   && Store.exec ["GET"; "mvk2"] = Resp.Bulk (Some "src")
+   && Store.exec ["SELECT"; "1"] = Resp.Simple "OK"
+   && Store.exec ["GET"; "mvk2"] = Resp.Bulk (Some "dst")
+   && Store.exec ["DEL"; "mvk2"] = Resp.Int 1L
+   && Store.exec ["SELECT"; "0"] = Resp.Simple "OK"
+   && Store.exec ["DEL"; "mvk2"] = Resp.Int 1L);
+check "move-hash-and-errors"
+  (ignore (Store.exec ["HSET"; "mvh"; "f"; "v"]);
+   Store.exec ["MOVE"; "mvh"; "2"] = Resp.Int 1L
+   && Store.exec ["TYPE"; "mvh"] = Resp.Simple "none"
+   && Store.exec ["SELECT"; "2"] = Resp.Simple "OK"
+   && Store.exec ["HGET"; "mvh"; "f"] = Resp.Bulk (Some "v")
+   && Store.exec ["DEL"; "mvh"] = Resp.Int 1L
+   && Store.exec ["SELECT"; "0"] = Resp.Simple "OK"
+   && Store.exec ["MOVE"; "mv-missing"; "1"] = Resp.Int 0L
+   && (match Store.exec ["MOVE"; "mv-missing"; "0"] with
+       | Resp.Error _ -> true | _ -> false)
+   && (match Store.exec ["MOVE"; "mv-missing"; "16"] with
+       | Resp.Error _ -> true | _ -> false)
+   && (match Store.exec ["MOVE"; "mv-missing"; "-1"] with
+       | Resp.Error _ -> true | _ -> false)
+   && (match Store.exec ["MOVE"; "mv-missing"; "x"] with
+       | Resp.Error _ -> true | _ -> false)
+   && (match Store.exec ["MOVE"; "onlykey"] with
+       | Resp.Error _ -> true | _ -> false)
+   && (match Store.exec ["MOVE"; "k"; "1"; "extra"] with
+       | Resp.Error _ -> true | _ -> false));
+check "move-conn-db-isolation"
+  (let c = Store.make_conn () in
+   Store.exec_conn c ["SELECT"; "5"] = Resp.Simple "OK"
+   && Store.exec_conn c ["SET"; "mvc"; "cv"] = Resp.Simple "OK"
+   && Store.exec ["GET"; "mvc"] = Resp.Bulk None
+   && Store.exec_conn c ["GET"; "mvc"] = Resp.Bulk (Some "cv")
+   && Store.exec_conn c ["MOVE"; "mvc"; "6"] = Resp.Int 1L
+   && Store.exec_conn c ["GET"; "mvc"] = Resp.Bulk None
+   && Store.exec_conn c ["SELECT"; "6"] = Resp.Simple "OK"
+   && Store.exec_conn c ["GET"; "mvc"] = Resp.Bulk (Some "cv")
+   && Store.exec_conn c ["DEL"; "mvc"] = Resp.Int 1L
+   && Store.exec_conn c ["SELECT"; "0"] = Resp.Simple "OK");
+check "move-flush-isolation"
+  (ignore (Store.exec ["SELECT"; "0"]);
+   ignore (Store.exec ["SET"; "mvkeep"; "keep"]);
+   ignore (Store.exec ["SET"; "mvfa"; "x"]);
+   Store.exec ["MOVE"; "mvfa"; "4"] = Resp.Int 1L
+   && Store.exec ["SELECT"; "3"] = Resp.Simple "OK"
+   && Store.exec ["FLUSHDB"] = Resp.Simple "OK"
+   && Store.exec ["SELECT"; "0"] = Resp.Simple "OK"
+   && Store.exec ["GET"; "mvkeep"] = Resp.Bulk (Some "keep")
+   && Store.exec ["FLUSHALL"] = Resp.Simple "OK"
+   && Store.exec ["SELECT"; "4"] = Resp.Simple "OK"
+   && Store.exec ["EXISTS"; "mvfa"] = Resp.Int 0L
+   && Store.exec ["SELECT"; "0"] = Resp.Simple "OK"
+   && Store.exec ["EXISTS"; "mvkeep"] = Resp.Int 0L);
+check "move-command-table"
+  (match Store.exec ["COMMAND"; "INFO"; "move"] with
+   | Resp.Array (Some [Resp.Array (Some [Resp.Bulk (Some "move");
+       Resp.Int 3L; Resp.Array (Some flags); Resp.Int 1L; Resp.Int 1L;
+       Resp.Int 1L; Resp.Array (Some cats); _; _; _])]) ->
+     List.mem (Resp.Bulk (Some "write")) flags
+     && List.mem (Resp.Bulk (Some "fast")) flags
+     && List.mem (Resp.Bulk (Some "@write")) cats
+     && List.mem (Resp.Bulk (Some "@fast")) cats
+   | _ -> false);
+check "move-acl-cat"
+  (let mem cat = match Store.exec ["ACL"; "CAT"; cat] with
+     | Resp.Array (Some xs) -> List.mem (Resp.Bulk (Some "move")) xs
+     | _ -> false in
+   mem "keyspace" && mem "write" && mem "fast" && not (mem "read"));
+check "bzpopmin-real" (ignore (Store.exec ["ZADD";"bzk";"1";"a";"2";"b"]); match Store.exec ["BZPOPMIN";"bzk";"0"] with Resp.Array (Some [Resp.Bulk (Some "bzk");Resp.Bulk (Some "a");_])->true|_->false);print_endline "redis tests OK"
