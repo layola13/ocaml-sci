@@ -2001,4 +2001,4 @@ check "acl-deluser-real" (ignore (Store.exec ["ACL";"SETUSER";"bob";"on"]); Stor
    && Store.exec ["acl"; "load"] = Store.exec ["ACL"; "LOAD"]
    && Store.exec ["ACL"; "LOAD"; "extra"] = Resp.Error "ERR syntax error"
    && Store.exec ["ACL"; "LIST"] = before);
-print_endline "redis tests OK"
+check "acl-save-real" (match Store.exec ["ACL";"SAVE"] with Resp.Error e->String.length e>20|_->false);print_endline "redis tests OK"

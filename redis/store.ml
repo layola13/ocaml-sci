@@ -1947,6 +1947,7 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
  | "ACL"::"SETUSER"::_, _::_::name::rules -> acl_setuser name rules
  | "ACL"::"DELUSER"::_, _::_::names -> if List.mem "default" names then Resp.Error "ERR The 'default' user cannot be removed" else Resp.Int (Int64.of_int (List.fold_left (fun a n->if Hashtbl.mem acl_users n then (Hashtbl.remove acl_users n;a+1) else a) 0 names))
  | "ACL"::"LOAD"::_, [_;_] -> Resp.Error "ERR This Redis instance is not configured to use an ACL file. You may want to specify users via the ACL SETUSER command and then issue a CONFIG REWRITE (if you have a Redis configuration file) in order to store users in the Redis configuration."
+ | "ACL"::"SAVE"::_, [_;_] -> Resp.Error "ERR This Redis instance is not configured to use an ACL file. You may want to specify users via the ACL SETUSER command and then issue a CONFIG REWRITE (if you have a Redis configuration file) in order to store users in the Redis configuration."
  | "ACL"::_, _ -> Resp.Error "ERR syntax error"
  | "SLOWLOG"::_, _ -> Resp.Array (Some [])
  | "CONFIG"::"GET"::_, _::_::pat::[] ->
