@@ -2221,40 +2221,55 @@ let classify_assignment ctx ln lhs rhs =
              end
            end
          in
+         (* unit 121: ca_scan parts are exactly split_top_level ','
+            + trim (same quote/escape/depth state, same ws set);
+            arity dispatch matches the list directly instead of
+            List.length/List.nth per operand.  Present operands
+            still evaluate in order before an arity trap. *)
          let arg_toks =
            if Util.trim arg_text = "" then []
-           else Util.map Util.trim (Util.split_top_level arg_text ',')
+           else ca_scan arg_text (String.length arg_text) 0 0 false false 0 []
          in
          let target_ty = Option.map (fun t -> parse_ty t ~file ~lineno) ty_opt in
-         let get idx =
-           if idx < List.length arg_toks then
-             Some (value_of_text ctx (List.nth arg_toks idx) ~file ~lineno)
-           else None
-         in
+         let eval tok = value_of_text ctx tok ~file ~lineno in
          if op_is_unary op then
-           (match get 0 with
-            | Some a ->
+           (match arg_toks with
+            | a :: _ ->
+                let a = eval a in
                 append_inst ctx ln (Op { dst; op; a; b = None; c = None; target_ty })
-            | None ->
+            | [] ->
                 trap_at Trap.Forbidden_syntax ~file ~lineno
                   ~msg:(Printf.sprintf "unary op '%s' needs an operand" first_word) ())
          else if op_is_ternary op then
-           (match (get 0, get 1, get 2) with
-            | Some a, Some b, Some c ->
+           (match arg_toks with
+            | a :: b :: c :: _ ->
+                let a = eval a in
+                let b = eval b in
+                let c = eval c in
                 append_inst ctx ln (Op { dst; op; a; b = Some b; c = Some c; target_ty })
-            | _ ->
+            | a :: b :: [] ->
+                ignore (eval a); ignore (eval b);
+                trap_at Trap.Forbidden_syntax ~file ~lineno
+                  ~msg:(Printf.sprintf "op '%s' needs three operands" first_word) ()
+            | a :: [] ->
+                ignore (eval a);
+                trap_at Trap.Forbidden_syntax ~file ~lineno
+                  ~msg:(Printf.sprintf "op '%s' needs three operands" first_word) ()
+            | [] ->
                 trap_at Trap.Forbidden_syntax ~file ~lineno
                   ~msg:(Printf.sprintf "op '%s' needs three operands" first_word) ())
          else
-           (match (get 0, get 1) with
-            | Some a, Some b ->
+           (match arg_toks with
+            | a :: b :: _ ->
+                let a = eval a in
+                let b = eval b in
                 append_inst ctx ln (Op { dst; op; a; b = Some b; c = None; target_ty })
-            | Some a, None ->
+            | a :: [] ->
                 (* unary-looking use of a binary op name: treat as assign-like op with zero *)
+                let a = eval a in
                 append_inst ctx ln
                   (Op { dst; op; a; b = Some (Imm 0L); c = None; target_ty })
-                 
-            | _ ->
+            | [] ->
                 trap_at Trap.Forbidden_syntax ~file ~lineno
                   ~msg:(Printf.sprintf "op '%s' needs operands" first_word) ())
      | _ ->
