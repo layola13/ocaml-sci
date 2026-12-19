@@ -2531,6 +2531,39 @@ let classify_direct ctx ln t =
   let rest_of kw =
     trim_span_sub t (String.length kw) (String.length t)
   in
+  (* unit 131: first-word kind dispatch by (length, first char);
+     the fw_eq chain cost up to ~11 closure calls per direct line.
+     Kinds are mutually exclusive (unique first word), so branch
+     selection is identical; !/^/? prefix lines and panic( forms
+     never match a kind and keep their original checks. *)
+  let kind =
+    if fw_len = 0 then 0
+    else
+      match (fw_len, t.[fw_start]) with
+      | 5, 's' -> if fw_eq "store" then 1 else 0
+      | 12, 'a' -> if fw_eq "atomic_store" then 2 else 0
+      | 3, 'j' -> if fw_eq "jmp" then 3 else 0
+      | 7, 'b' -> if fw_eq "br_null" then 4 else 0
+      | 2, 'b' -> if fw_eq "br" then 5 else 0
+      | 4, 'c' -> if fw_eq "call" then 6 else 0
+      | 13, 'c' -> if fw_eq "call_indirect" then 7 else 0
+      | 6, 'r' -> if fw_eq "return" then 8 else 0
+      | 3, 'r' -> if fw_eq "ret" then 8 else 0
+      | 5, 'p' -> if fw_eq "panic" then 9 else 0
+      | 9, 'p' -> if fw_eq "panic_msg" then 9 else 0
+      | 5, 'f' -> if fw_eq "fence" then 10 else 0
+      | 8, 't' -> if fw_eq "transfer" then 11 else 0
+      | 6, 'm' ->
+          if fw_eq "memcpy" then 12
+          else if fw_eq "memset" then 14 else 0
+      | 7, 'm' -> if fw_eq "memmove" then 13 else 0
+      | 4, 'w' -> if fw_eq "wipe" then 15 else 0
+      | 6, 'l' -> if fw_eq "lfence" then 16 else 0
+      | 4, 'v' -> if fw_eq "verw" then 16 else 0
+      | 8, 'v' -> if fw_eq "va_start" then 17 else 0
+      | 6, 'v' -> if fw_eq "va_end" then 17 else 0
+      | _ -> 0
+  in
   if Util.starts_with t "!" then begin
     let reg = trim_span_sub t 1 (String.length t) in
     if not (Util.is_ident reg) then
@@ -2543,13 +2576,13 @@ let classify_direct ctx ln t =
       trap_at Trap.Forbidden_syntax ~file ~lineno ~msg:"move requires a register: ^reg" ();
     append_inst ctx ln (Move_inst reg)
   end
-  else if fw_eq "store" then begin
+  else if kind = 1 then begin
     let (base, offset, value, ty) =
       parse_store_like ctx (rest_of "store") ~kind:"store" ~file ~lineno
     in
     append_inst ctx ln (Store { base; offset; value; ty })
   end
-  else if fw_eq "atomic_store" then begin
+  else if kind = 2 then begin
     let rest = rest_of "atomic_store" in
     let parts = Util.split_top_level rest ',' in
     if List.length parts < 2 then
@@ -2566,13 +2599,13 @@ let classify_direct ctx ln t =
     in
     append_inst ctx ln (Atomic_store { base; offset; value; ordering; ty })
   end
-  else if fw_eq "jmp" then begin
+  else if kind = 3 then begin
     let label = rest_of "jmp" in
     if not (Util.is_ident label) then
       trap_at Trap.Forbidden_syntax ~file ~lineno ~msg:"jmp requires a label" ();
     append_inst ctx ln (Jmp label)
   end
-  else if fw_eq "br_null" then begin
+  else if kind = 4 then begin
     let rest = rest_of "br_null" in
     match Util.split_once_outside_quotes rest '-' with
     | cond_text, Some arrow ->
@@ -2593,7 +2626,7 @@ let classify_direct ctx ln t =
         trap_at Trap.Forbidden_syntax ~file ~lineno
           ~msg:"br_null requires 'reg -> L_NULL, L_NOTNULL'" ();
   end
-  else if fw_eq "br" then begin
+  else if kind = 5 then begin
     let rest = rest_of "br" in
     match Util.split_once_outside_quotes rest '-' with
     | cond_text, Some arrow ->
@@ -2612,7 +2645,7 @@ let classify_direct ctx ln t =
     | _, None ->
         trap_at Trap.Forbidden_syntax ~file ~lineno ~msg:"br requires 'cond -> L1, L2'" ();
   end
-  else if fw_eq "call" || fw_eq "call_indirect" then begin
+  else if kind = 6 || kind = 7 then begin
     let (fnv, args, carried) = parse_call_rhs ~known_indirect:(fw_eq "call_indirect") ctx t ~file ~lineno in
     (match fnv with
      | Reg fname when fw_eq "call" ->
@@ -2627,7 +2660,7 @@ let classify_direct ctx ln t =
       trap_at Trap.Forbidden_syntax ~file ~lineno ~msg:"bare ? requires a register" ();
     append_inst ctx ln (Try_bare src)
   end
-  else if fw_eq "return" || fw_eq "ret" then begin
+  else if kind = 8 then begin
     let rest = rest_of (first_word ()) in
     if rest = "" then append_inst ctx ln (Return None)
     else begin
@@ -2638,7 +2671,7 @@ let classify_direct ctx ln t =
       append_inst ctx ln (Return (Some (value_of_text ctx tok ~file ~lineno)))
     end
   end
-  else if fw_eq "panic" || fw_eq "panic_msg" ||
+  else if kind = 9 ||
           Util.starts_with t "panic(" || Util.starts_with t "panic_msg(" then begin
     let is_msg = Util.starts_with t "panic_msg" in
     let rest = rest_of (if is_msg then "panic_msg" else "panic") in
@@ -2680,7 +2713,7 @@ let classify_direct ctx ln t =
       append_inst ctx ln (Panic_msg { code; msg; len })
     end
   end
-  else if fw_eq "fence" then begin
+  else if kind = 10 then begin
     let rest = rest_of "fence" in
     let ordering =
       if rest = "" then None
@@ -2692,7 +2725,7 @@ let classify_direct ctx ln t =
            ~msg:(Printf.sprintf "invalid fence ordering '%s'" rest) ();
      | _ -> append_inst ctx ln (Fence ordering))
   end
-  else if fw_eq "transfer" then begin
+  else if kind = 11 then begin
     let rest = rest_of "transfer" in
     let parts = Util.map Util.trim (Util.split_top_level rest ',') in
     (match parts with
@@ -2701,7 +2734,7 @@ let classify_direct ctx ln t =
          trap_at Trap.Forbidden_syntax ~file ~lineno
            ~msg:"transfer requires container, value" ());
   end
-  else if fw_eq "memcpy" || fw_eq "memmove" then begin
+  else if kind = 12 || kind = 13 then begin
     let rest = rest_of (first_word ()) in
     let parts = Util.map Util.trim (Util.split_top_level rest ',') in
     (match parts with
@@ -2717,7 +2750,7 @@ let classify_direct ctx ln t =
          trap_at Trap.Forbidden_syntax ~file ~lineno
            ~msg:(Printf.sprintf "%s requires dst, src, n" (first_word ())) ());
   end
-  else if fw_eq "memset" then begin
+  else if kind = 14 then begin
     let rest = rest_of "memset" in
     let parts = Util.map Util.trim (Util.split_top_level rest ',') in
     (match parts with
@@ -2728,7 +2761,7 @@ let classify_direct ctx ln t =
      | _ ->
          trap_at Trap.Forbidden_syntax ~file ~lineno ~msg:"memset requires dst, val, n" ());
   end
-  else if fw_eq "wipe" then begin
+  else if kind = 15 then begin
     let rest = rest_of "wipe" in
     let parts = Util.map Util.trim (Util.split_top_level rest ',') in
     (match parts with
@@ -2741,9 +2774,9 @@ let classify_direct ctx ln t =
      | _ ->
          trap_at Trap.Forbidden_syntax ~file ~lineno ~msg:"wipe requires ptr, len" ())
   end
-  else if fw_eq "lfence" || fw_eq "verw" then
+  else if kind = 16 then
     append_inst ctx ln (Fence (Some Seq_cst))
-  else if fw_eq "va_start" || fw_eq "va_end" then begin
+  else if kind = 17 then begin
     let rest = rest_of (first_word ()) in
     let inner =
       if Util.starts_with rest "(" && Util.ends_with rest ")" then
