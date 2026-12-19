@@ -308,9 +308,17 @@ type instruction = {
   expanded_line : int;
   upstream : upstream_loc option;
   origin_file : string;
-  raw_text : string;
+  (* unit 115: raw source text as a span into the file content
+     (no per-line String.sub copy); materialize on demand *)
+  raw_src : string;
+  raw_off : int;
+  raw_len : int;
   from_macro : bool;
 }
+
+let raw_text_string (i : instruction) =
+  if i.raw_off = 0 && i.raw_len = String.length i.raw_src then i.raw_src
+  else String.sub i.raw_src i.raw_off i.raw_len
 
 type const_kind = Utf8 | Hex | Repeat | VTable | Struct_
 

@@ -208,7 +208,7 @@ let do_check opts flags pos =
   if List.mem "dump-ir" flags then
     Array.iteri
       (fun i inst ->
-         Printf.printf "%d: %s [%s]\n%!" i inst.Syntax.raw_text inst.Syntax.origin_file)
+         Printf.printf "%d: %s [%s]\n%!" i (Syntax.raw_text_string inst) inst.Syntax.origin_file)
       m.Syntax.insts;
   let gas = Compile.verify m in
   let tt2 = timing_now () in

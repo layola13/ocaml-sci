@@ -149,9 +149,15 @@ type instruction = {
   expanded_line : int;
   upstream : upstream_loc option;
   origin_file : string;
-  raw_text : string;
+  (* unit 115: raw source text as a span into the file content
+     (no per-line String.sub copy); materialize on demand *)
+  raw_src : string;
+  raw_off : int;
+  raw_len : int;
   from_macro : bool;
 }
+
+val raw_text_string : instruction -> string
 
 type const_kind = Utf8 | Hex | Repeat | VTable | Struct_
 
