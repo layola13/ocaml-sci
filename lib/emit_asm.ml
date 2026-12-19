@@ -1628,15 +1628,22 @@ let emit_function ~link ~mode ~inline_plan ~constprop m fsig texts buf =
               emit ctx "    mov eax, 60";
               emit ctx "    syscall";
               emit ctx (Printf.sprintf "%s:" l_done))
-     | Load { dst; base; offset; ty; is_take = _ } ->
-         emit_load ctx dst ty base offset
-     | Store { base; offset; value; ty; move = _ } -> emit_store ctx base offset value ty
+     | Load { dst; base; offset; ty; is_take } ->
+         emit_load ctx dst ty base offset;
+         if is_take && not (Hashtbl.mem ctx.fallible_regs base) then begin
+           (* take empties the slot: clear it so a bypassed second
+              take/load reads null instead of aliasing the owner *)
+           load_op ctx "rax" (Reg base);
+           emit ctx (Printf.sprintf "    mov %s %s, 0" (width_suffix ty)
+                       (mem_ref "rax" offset))
+         end
+     | Store { base; offset; value; ty; _ } -> emit_store ctx base offset value ty
      | Atomic_load { dst; base; offset; ty; ordering = _ } ->
          (* plain mov is an acquire/seq_cst load on x86 TSO given
             seq_cst stores use xchg; release/acq_rel loads strengthen
             to seq_cst (emit_c load_order), same instruction *)
          emit_load ctx dst ty base offset
-     | Atomic_store { base; offset; value; ordering; ty } ->
+     | Atomic_store { base; offset; value; ordering; ty; _ } ->
          if ordering = Seq_cst || ordering = Acq_rel then begin
            (* x86 seq_cst store: xchg (implicit lock) drains the store
               buffer; plain mov is only release *)
@@ -2004,7 +2011,7 @@ sa_std_tui_resize sa_std_tui_size sa_std_tui_clear sa_std_tui_invalidate
 sa_std_tui_set_cell sa_std_tui_write_text sa_std_tui_render sa_std_tui_flush
 sa_std_tui_feed sa_std_tui_poll_event sa_std_tui_set_cursor
 sa_term_epoll_create sa_term_epoll_ctl sa_term_epoll_wait
-sa_term_epoll_close sa_std_compress_supported sa_std_compress_encode
+sa_term_epoll_close sa_term_restore_install sa_term_restore_set_active sa_unsetenv sa_std_compress_supported sa_std_compress_encode
 sa_std_compress_decode sa_std_compress_buffer_data
 sa_std_compress_buffer_len sa_std_compress_buffer_free
 sa_std_multipart_parse sa_std_multipart_free sa_std_multipart_count
@@ -5347,7 +5354,7 @@ let emit_builtins ~link ~mode m buf =
           then (gate_http_server_v2 := true; decr remaining_any);
           if not !gate_term && Util.starts_with n "sa_term_" then (gate_term := true; decr remaining_any);
           if not !gate_time && Util.starts_with n "sa_time_" then (gate_time := true; decr remaining_any);
-          if not !gate_env && Util.starts_with n "sa_env_" then (gate_env := true; decr remaining_any);
+          if not !gate_env && (Util.starts_with n "sa_env_" || n = "sa_unsetenv") then (gate_env := true; decr remaining_any);
           if not !gate_io && Util.starts_with n "sa_io_" then (gate_io := true; decr remaining_any);
           if not !gate_multipart && Util.starts_with n "sa_std_multipart"
           then (gate_multipart := true; decr remaining_any);
@@ -53300,6 +53307,148 @@ sa_setitimer sa_getitimer|}
     e "    pop r12";
     e "    ret"
   end;
+
+  if (declared "sa_term_restore_install" || declared "sa_term_restore_set_active")
+     && not (defined "sa_term_restore_install") then begin
+    (* state: +0 active +8 have_termios +16 termios(36) +56 installed
+       +64 owner pid +72 seq_len +80 seq[256].  Mirrors term_stubs.c:
+       install(seq,len) copies seq (cap 255), saves stdin termios if a
+       tty, records owner pid, covers HUP/INT/QUIT/ABRT/BUS/FPE/SEGV/TERM,
+       always returns 0; handler restores only when active and pid=owner,
+       then resets to SIG_DFL, unblocks and re-raises. *)
+    e {|.Lsa_term_restore_restorer:
+    mov eax, 15
+    syscall
+    ud2
+.Lsa_term_restore_handler:
+    mov r12d, edi
+    cmp qword ptr [rip + sa_term_restore_state], 0
+    je .Lsa_term_restore_reraise
+    mov eax, 39
+    syscall
+    cmp rax, [rip + sa_term_restore_state+64]
+    jne .Lsa_term_restore_reraise
+    mov qword ptr [rip + sa_term_restore_state], 0
+    mov edi, 1
+    lea rsi, [rip + sa_term_restore_state+80]
+    mov rdx, [rip + sa_term_restore_state+72]
+    mov eax, 1
+    syscall
+    cmp qword ptr [rip + sa_term_restore_state+8], 0
+    je .Lsa_term_restore_reraise
+    xor edi, edi
+    mov esi, 21506
+    lea rdx, [rip + sa_term_restore_state+16]
+    mov eax, 16
+    syscall
+.Lsa_term_restore_reraise:
+    sub rsp, 32
+    mov qword ptr [rsp], 0
+    mov qword ptr [rsp+8], 0
+    mov qword ptr [rsp+16], 0
+    mov qword ptr [rsp+24], 0
+    mov edi, r12d
+    mov rsi, rsp
+    xor edx, edx
+    mov r10d, 8
+    mov eax, 13
+    syscall
+    mov ecx, r12d
+    dec ecx
+    mov eax, 1
+    shl rax, cl
+    mov [rsp], rax
+    mov edi, 1
+    mov rsi, rsp
+    xor edx, edx
+    mov r10d, 8
+    mov eax, 14
+    syscall
+    add rsp, 32
+    mov eax, 39
+    syscall
+    mov rdi, rax
+    mov esi, r12d
+    mov eax, 62
+    syscall
+    mov edi, r12d
+    add edi, 128
+    mov eax, 231
+    syscall
+    ud2
+sa_term_restore_install:
+    push r12
+    push r13
+    push r14
+    mov r13, rdi
+    mov r14, rsi
+    cmp r14, 255
+    jbe .Lsa_term_restore_lenok
+    mov r14, 255
+.Lsa_term_restore_lenok:
+    test r13, r13
+    jnz .Lsa_term_restore_copy
+    xor r14, r14
+.Lsa_term_restore_copy:
+    mov [rip + sa_term_restore_state+72], r14
+    lea rdi, [rip + sa_term_restore_state+80]
+    mov rsi, r13
+    mov rcx, r14
+    cld
+    rep movsb
+    mov eax, 39
+    syscall
+    mov [rip + sa_term_restore_state+64], rax
+    xor edi, edi
+    mov esi, 21505
+    lea rdx, [rip + sa_term_restore_state+16]
+    mov eax, 16
+    syscall
+    test rax, rax
+    jnz .Lsa_term_restore_notty
+    mov qword ptr [rip + sa_term_restore_state+8], 1
+.Lsa_term_restore_notty:
+    mov qword ptr [rip + sa_term_restore_state+56], 1
+    lea r12, [rip + .Lsa_term_restore_sigs]
+.Lsa_term_restore_sigloop:
+    movzx edi, byte ptr [r12]
+    test edi, edi
+    jz .Lsa_term_restore_ok
+    inc r12
+    sub rsp, 32
+    lea rax, [rip + .Lsa_term_restore_handler]
+    mov [rsp], rax
+    mov qword ptr [rsp+8], 67108864
+    lea rax, [rip + .Lsa_term_restore_restorer]
+    mov [rsp+16], rax
+    mov qword ptr [rsp+24], 0
+    mov rsi, rsp
+    xor edx, edx
+    mov r10d, 8
+    mov eax, 13
+    syscall
+    add rsp, 32
+    jmp .Lsa_term_restore_sigloop
+.Lsa_term_restore_sigs:
+    .byte 1, 2, 3, 6, 7, 8, 11, 15, 0
+    .p2align 3
+.Lsa_term_restore_ok:
+    xor eax, eax
+    pop r14
+    pop r13
+    pop r12
+    ret
+sa_term_restore_set_active:
+    test rdi, rdi
+    jz .Lsa_term_restore_off
+    mov qword ptr [rip + sa_term_restore_state], 1
+    xor eax, eax
+    ret
+.Lsa_term_restore_off:
+    mov qword ptr [rip + sa_term_restore_state], 0
+    xor eax, eax
+    ret|}
+  end;
   if declared "sa_term_winsize" && not (defined "sa_term_winsize") then begin
     e "sa_term_winsize:";
     e "    push r12";
@@ -55701,7 +55850,7 @@ sa_setitimer sa_getitimer|}
     e "    mov eax, 3";
     e "    ret";
   end;
-  if (declared "sa_env_set_var" || declared "sa_env_remove_var") && not (defined "sa_env_set_var") && not (defined "sa_env_remove_var") then begin
+  if (declared "sa_env_set_var" || declared "sa_env_remove_var" || declared "sa_unsetenv") && not (defined "sa_env_set_var") && not (defined "sa_env_remove_var") then begin
     e "sa_env_set_var:";
     e "    push rbx";
     e "    push r12";
@@ -55897,6 +56046,10 @@ sa_setitimer sa_getitimer|}
     e "    pop r13";
     e "    pop r12";
     e "    pop rbx";
+    e "    ret";
+    e "sa_unsetenv:";
+    e "    call sa_env_remove_var";
+    e "    xor eax, eax";
     e "    ret";
   end;
   if (declared "sa_env_current_dir" || declared "sa_env_set_current_dir" || declared "sa_env_temp_dir" || declared "sa_env_current_exe" || declared "sa_env_home_dir" || declared "sa_env_argc") && not (defined "sa_env_current_dir") && not (defined "sa_env_set_current_dir") && not (defined "sa_env_temp_dir") && not (defined "sa_env_current_exe") && not (defined "sa_env_home_dir") && not (defined "sa_env_argc") then begin
@@ -145072,7 +145225,7 @@ sa_std_tls_shaped_negotiated_json sa_std_tls_shaped_peer_cert_chain_json|} then 
     e "    je .Lsw_ac_alert40";
     e "    mov rdi, [rbp+304]";
     e "    mov rsi, [rbp+312]";
-    e "    mov edx, 29";
+    e "    mov edx, 30";
     e "    call .Lsw_find16";
     e "    test eax, eax";
     e "    jz .Lsw_ac_alert40";
@@ -181336,6 +181489,7 @@ let emit_asm ?(link = Static) ?(mode = Whole) m =
     e "sa_term_sessions: .skip 1024";
     e "sa_term_epolls: .skip 256";
     e "sa_term_next: .skip 8";
+    e "sa_term_restore_state: .skip 512";
   if !tui_needed then begin
     e "sa_tui_slots: .skip 131072";
     e "sa_tui_next: .skip 8"

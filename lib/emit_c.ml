@@ -45978,7 +45978,7 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
         | Atomic_load { dst; base; offset; ty; ordering } ->
             Printf.sprintf "%s = %s;" (reg_name dst)
               (atomic_load_expr base offset ty ordering)
-        | Atomic_store { base; offset; value; ty; ordering } ->
+        | Atomic_store { base; offset; value; ty; ordering; _ } ->
             atomic_store_stmt base offset value ty ordering
         | Cmpxchg { dst; ok; base; offset; expected; new_value; ty;
                     succ_ordering; fail_ordering } ->

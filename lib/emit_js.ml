@@ -34744,7 +34744,7 @@ let inst_js ctx jump body =
          (reg_name dst) (reg_name base) offset
          (js_string (prim_type_name ty)),
        false)
-  | Atomic_store { base; offset; value; ordering = _; ty } ->
+  | Atomic_store { base; offset; value; ordering = _; ty; _ } ->
       let ty = match ty with Some t -> t | None -> I64 in
       (Printf.sprintf "__store(__chkptr(__num(%s) + %Ld), %s, %s);"
          (reg_name base) offset (js_string (prim_type_name ty))

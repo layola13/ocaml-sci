@@ -106,6 +106,11 @@ type state = {
   mutable locks : (int, int) Hashtbl.t;
   mutable atomics : ((int * int64), atomic_ordering) Hashtbl.t;
   mutable children : (int, int list) Hashtbl.t;
+  (* slots emptied by take: (canonical base id, offset).  A second
+     take/load of a taken slot aliases the moved-out value
+     (double-free); store/atomic_store refill clears it.  Joins take
+     the union: taken on any predecessor path is taken after. *)
+  mutable taken : ((int * int64), unit) Hashtbl.t;
 }
 
 let new_state () =
@@ -114,13 +119,15 @@ let new_state () =
     shared = false;
     locks = Hashtbl.create 16;
     atomics = Hashtbl.create 16;
-    children = Hashtbl.create 16 }
+    children = Hashtbl.create 16;
+    taken = Hashtbl.create 16 }
 
 let ensure_owned st =
   if st.shared then begin
     st.locks <- Hashtbl.copy st.locks;
     st.atomics <- Hashtbl.copy st.atomics;
     st.children <- Hashtbl.copy st.children;
+    st.taken <- Hashtbl.copy st.taken;
     st.shared <- false
   end
 
@@ -131,7 +138,8 @@ let clone_state_go st =
     shared = true;
     locks = st.locks;
     atomics = st.atomics;
-    children = st.children }
+    children = st.children;
+    taken = st.taken }
 
 let clone_state st =
   incr stat_clones;
@@ -266,11 +274,30 @@ let is_consumed_mask m = m = Cap.mask_consumed
 let is_live_mask m =
   m <> 0 && not (is_consumed_mask m) && m <> Cap.mask_untracked
 
+
+let canon_base_id st bid =
+  let r = row_or_zero st bid in
+  if r.okind = o_reg then r.oid else bid
+
+let taken_clear_base st id =
+  if Hashtbl.length st.taken > 0 then begin
+    let dead =
+      Hashtbl.fold
+        (fun ((b, _) as k) _ acc -> if b = id then k :: acc else acc)
+        st.taken []
+    in
+    if dead <> [] then begin
+      ensure_owned st;
+      List.iter (Hashtbl.remove st.taken) dead
+    end
+  end
+
 let bind st fctx inst id mask ?(okind = o_none) ?(oid = 0) ?(stack = false)
     ?(mut = false) ?(iparent = -1) ?(ephemeral = false) ?fallible_ty
     ?(alloc_root = false) ?(moved_in = false) ?(replace_alloc = false)
     ?(arena = false) ?(alias0 = false) () =
   let prev = row_or_zero st id in
+  taken_clear_base st id;
   (if is_live_mask prev.mask && prev.flags land f_ephemeral = 0 &&
       (* rebinding a borrow view: the view owns nothing *)
       prev.mask land Cap.mask_borrow_view = 0 &&
@@ -925,12 +952,24 @@ let process_inst st fctx idx =
            ~stack ~arena
            ~alloc_root:(not stack && not arena && not inst.from_macro)
            ~ephemeral:inst.from_macro ~fallible_ty:Ptr ())
-  | Load { dst; base; ty; is_take; _ } ->
+  | Load { dst; base; offset; ty; is_take } ->
       if is_take && is_const_name fctx base then
         fail fctx inst Trap.Const_mutation
           (Printf.sprintf "cannot take from @const '%s'" base) ~reg:base ();
       let bid = rid fctx inst base in
       read_check st fctx inst bid;
+      let tkey = (canon_base_id st bid, offset) in
+      if Hashtbl.mem st.taken tkey then
+        fail fctx inst Trap.Use_after_move
+          (Printf.sprintf
+             "slot '%s+%Ld' was already taken; the moved-out value cannot be read again"
+             base offset)
+          ~reg:base
+          ~hint:"store a fresh value into the slot before taking/loading it again" ();
+      if is_take then begin
+        ensure_owned st;
+        Hashtbl.replace st.taken tkey ()
+      end;
       let interior = ty = Ptr in
       let br = row_or_zero st bid in
       let parent =
@@ -958,55 +997,77 @@ let process_inst st fctx idx =
              ((is_scalar ty && not interior) ||
               (interior && br.flags land f_ephemeral <> 0) || ty = Ptr)
            ~fallible_ty:ty ())
-  | Store { base; value; move; _ } ->
+  | Store { base; offset; value; move; _ } ->
       if is_const_name fctx base then
         fail fctx inst Trap.Const_mutation
           (Printf.sprintf "cannot store into @const '%s'" base) ~reg:base
           ~hint:"@const values are read-only" ();
       let bid = rid fctx inst base in
       write_check st fctx inst bid;
+      (let tkey = (canon_base_id st bid, offset) in
+       if Hashtbl.mem st.taken tkey then begin
+         ensure_owned st;
+         Hashtbl.remove st.taken tkey
+       end);
       if mask_of st bid land Cap.mask_borrow_view <> 0 &&
          not (is_const_origin st bid)
       then upgrade_view_to_mut st fctx inst bid;
       check_value_read st fctx inst value;
-      (* only a ^-move store transfers ownership (GT referee): a
-         plain register store copies the bits and the register
-         stays live.  Merge reconciliation: an alloc root plain-
-         stored into a container slot (sla frontend vec/string/
-         map homes) is escaped into that container, so it is
-         exit-leak exempt like a borrowed-out root; the mask
-         stays active so a later Release still frees. *)
-      if not move then
-        (match value with
-         | Reg rname ->
-             (match Hashtbl.find_opt fctx.reg_id rname with
-              | Some vid
-                when has_flag st vid f_alloc_root &&
-                     mask_of st vid land Cap.mask_borrow_view = 0 ->
-                  set_flag st vid f_borrowed_out
-              | _ -> ())
-         | _ -> ());
-      if move then
-        (match value with
-         | Reg rname ->
-             (match Hashtbl.find_opt fctx.reg_id rname with
-              | Some vid
-                when mask_of st vid land Cap.mask_active <> 0 &&
-                     (mask_of st vid land Cap.mask_borrow_view = 0 ||
-                      (row_or_zero st vid).okind = o_none) ->
-                  set_mask st vid (Cap.mask_untracked)
-              | _ -> ())
-         | _ -> ())
+      (match value with
+       | Reg rname when move ->
+           (* store base+off, ^reg: ownership moves into memory;
+              src is consumed (stack_alloc src escapes -> trap) *)
+           if is_const_name fctx rname then
+             fail fctx inst Trap.Const_mutation
+               (Printf.sprintf "cannot move @const '%s'" rname) ~reg:rname ();
+           ignore
+             (move_check st fctx inst (rid fctx inst rname)
+                ~escape_stack:true)
+       | Reg rname ->
+           (match Hashtbl.find_opt fctx.reg_id rname with
+            | Some vid ->
+                let vr = row_or_zero st vid in
+                if vr.mask land Cap.mask_active <> 0 &&
+                   (vr.mask land Cap.mask_borrow_view = 0 ||
+                    vr.okind = o_none)
+                then set_mask st vid (Cap.mask_untracked)
+            | _ -> ())
+       | _ -> ())
   | Atomic_load { dst; base; ty; _ } ->
       let bid = rid fctx inst base in
       ignore (read_check st fctx inst bid);
       ignore
         (bind st fctx inst (rid fctx inst dst) Cap.mask_active
            ~ephemeral:(is_scalar ty) ())
-  | Atomic_store { base; value; _ } ->
+  | Atomic_store { base; offset; value; move; _ } ->
       let bid = rid fctx inst base in
       ignore (write_check st fctx inst bid);
-      check_value_read st fctx inst value
+      (let tkey = (canon_base_id st bid, offset) in
+       if Hashtbl.mem st.taken tkey then begin
+         ensure_owned st;
+         Hashtbl.remove st.taken tkey
+       end);
+      check_value_read st fctx inst value;
+      (* ownership transfer mirrors Store: plain value downgrades
+         to untracked, ^reg consumes the source *)
+      (match value with
+       | Reg rname when move ->
+           if is_const_name fctx rname then
+             fail fctx inst Trap.Const_mutation
+               (Printf.sprintf "cannot move @const '%s'" rname) ~reg:rname ();
+           ignore
+             (move_check st fctx inst (rid fctx inst rname)
+                ~escape_stack:true)
+       | Reg rname ->
+           (match Hashtbl.find_opt fctx.reg_id rname with
+            | Some vid ->
+                let vr = row_or_zero st vid in
+                if vr.mask land Cap.mask_active <> 0 &&
+                   (vr.mask land Cap.mask_borrow_view = 0 ||
+                    vr.okind = o_none)
+                then set_mask st vid (Cap.mask_untracked)
+            | _ -> ())
+       | _ -> ())
   | Cmpxchg { dst; ok; base; expected; new_value; ty = _; _ } ->
       let bid = rid fctx inst base in
       ignore (write_check st fctx inst bid);
@@ -1109,12 +1170,44 @@ let process_inst st fctx idx =
                    ~arena:(sflags land f_arena <> 0)
                    ~moved_in:true ~replace_alloc:true
                    ~alias0:(sflags land f_alias0 <> 0) ());
-              if sok = o_reg then
+              (* View Assign is a move, not a copy: the lock count
+                 transfers with the view (no locks++), and src is
+                 consumed so a second live alias cannot store
+                 through the same borrow.  Consume only after bind
+                 succeeds, so a redefinition error leaves src live.
+                 Derived children and taken-slot keys follow the
+                 view to dst.  Self-assign is a no-op. *)
+              if did <> sid then begin
                 ensure_owned st;
-                Hashtbl.replace st.locks soid
-                  ((match Hashtbl.find_opt st.locks soid with
-                    | Some n -> n
-                    | None -> 0) + 1)
+                (match Hashtbl.find_opt st.children sid with
+                 | Some kids ->
+                     Hashtbl.remove st.children sid;
+                     let cur =
+                       match Hashtbl.find_opt st.children did with
+                       | Some l -> l | None -> [] in
+                     Hashtbl.replace st.children did (kids @ cur);
+                     List.iter
+                       (fun kid ->
+                          let kr = row_or_zero st kid in
+                          if kr.iparent = sid then
+                            update_row st kid
+                              (fun r -> { r with iparent = did }))
+                       kids
+                 | None -> ());
+                if Hashtbl.length st.taken > 0 then begin
+                  let moved =
+                    Hashtbl.fold
+                      (fun ((b, off) as k) v acc ->
+                         if b = sid then (k, off, v) :: acc else acc)
+                      st.taken [] in
+                  List.iter
+                    (fun (k, off, v) ->
+                       Hashtbl.remove st.taken k;
+                       Hashtbl.replace st.taken (did, off) v)
+                    moved
+                end;
+                set_mask st sid Cap.mask_consumed
+              end
             end
             else begin
               ignore (move_check st fctx inst sid ~escape_stack:false);
@@ -1437,12 +1530,18 @@ let join_states_go a b =
      returning [a] is unobservable.  IntMap.equal allocates nothing,
      unlike merge, which rebuilds the whole tree even when both
      branches wrote the same masks into fresh row records. *)
-  if a.rows == b.rows ||
-     IntMap.equal (fun x y -> x == y || x = y) a.rows b.rows
+  let taken_new =
+    Hashtbl.fold
+      (fun k _ acc -> acc || not (Hashtbl.mem a.taken k))
+      b.taken false
+  in
+  if (not taken_new) &&
+     (a.rows == b.rows ||
+      IntMap.equal (fun x y -> x == y || x = y) a.rows b.rows)
   then begin incr stat_join_fast; Join_ok (a, false) end
   else begin
     let conflict = ref None in
-    let mask_changed = ref false in
+    let mask_changed = ref taken_new in
     let rows =
       IntMap.merge
         (fun i rao rbo ->
@@ -1539,6 +1638,12 @@ let join_states_go a b =
                 ensure_owned merged; Hashtbl.replace merged.atomics k v
               end)
            b.atomics;
+         Hashtbl.iter
+           (fun k () ->
+              if not (Hashtbl.mem merged.taken k) then begin
+                ensure_owned merged; Hashtbl.replace merged.taken k ()
+              end)
+           b.taken;
          Join_ok (merged, true))
   end
 

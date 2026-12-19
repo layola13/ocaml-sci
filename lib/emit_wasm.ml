@@ -1786,9 +1786,9 @@ let rename_body f lf = function
         Store { base = f base; offset; value = rename_value f value; ty; move }
     | Atomic_load { dst; base; offset; ty; ordering } ->
         Atomic_load { dst = f dst; base = f base; offset; ty; ordering }
-    | Atomic_store { base; offset; value; ordering; ty } ->
+    | Atomic_store { base; offset; value; ordering; ty; move } ->
         Atomic_store { base = f base; offset;
-                       value = rename_value f value; ordering; ty }
+                       value = rename_value f value; ordering; ty; move }
     | Cmpxchg { dst; ok; base; offset; expected; new_value; ty;
                 succ_ordering; fail_ordering } ->
         Cmpxchg { dst = f dst;
@@ -1919,7 +1919,7 @@ let rec emit_inst ctx b seg_idx is_last (inst : instruction) =
       emit_store ctx b base offset value (match ty with Some t -> t | None -> I64)
   | Atomic_load { dst; base; offset; ty; ordering = _ } ->
       emit_load ctx b dst base offset ty
-  | Atomic_store { base; offset; value; ordering = _; ty } ->
+  | Atomic_store { base; offset; value; ordering = _; ty; _ } ->
       emit_store ctx b base offset value (match ty with Some t -> t | None -> I64)
   | Cmpxchg { dst; ok; base; offset; expected; new_value; ty; _ } ->
       let ty = match ty with Some t -> t | None -> I64 in

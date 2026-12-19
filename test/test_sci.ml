@@ -310,6 +310,22 @@ let test_referee () =
   expect_trap "double free"
     ("@main() -> i32:\n    v = alloc 8\n    !v\n    !v\n    return 0\n")
     Trap.Use_after_move;
+  expect_trap "double take same slot"
+    ("@main() -> i32:\n    box = alloc 8\n    inner = alloc 8\n    store box+0, inner as ptr\n    a = take box+0 as ptr\n    b = take box+0 as ptr\n    !a\n    !b\n    !box\n    return 0\n")
+    Trap.Use_after_move;
+  expect_trap "take then load same slot"
+    ("@main() -> i32:\n    box = alloc 8\n    inner = alloc 8\n    store box+0, inner as ptr\n    a = take box+0 as ptr\n    b = load box+0 as ptr\n    !a\n    !box\n    return 0\n")
+    Trap.Use_after_move;
+  expect_trap "branch take then take after join"
+    ("@main() -> i32:\nL_E:\n    box = alloc 8\n    inner = alloc 8\n    store box+0, inner as ptr\n    c = eq 1, 1\n    br c -> L_T, L_S\nL_T:\n    a = take box+0 as ptr\n    !a\n    jmp L_J\nL_S:\n    jmp L_J\nL_J:\n    !c\n    b = take box+0 as ptr\n    !b\n    !box\n    return 0\n")
+    Trap.Use_after_move;
+  expect_trap "borrow alias double take"
+    ("@main() -> i32:\n    box = alloc 8\n    inner = alloc 8\n    store box+0, inner as ptr\n    w = &box\n    a = take w+0 as ptr\n    !w\n    b = take box+0 as ptr\n    !a\n    !b\n    !box\n    return 0\n")
+    Trap.Use_after_move;
+  expect_ok "take refill take"
+    ("@main() -> i32:\n    box = alloc 8\n    inner = alloc 8\n    store box+0, inner as ptr\n    a = take box+0 as ptr\n    inner2 = alloc 8\n    store box+0, inner2 as ptr\n    b = take box+0 as ptr\n    !a\n    !b\n    !box\n    return 0\n");
+  expect_ok "take different offsets"
+    ("@main() -> i32:\n    box = alloc 16\n    i1 = alloc 8\n    i2 = alloc 8\n    store box+0, i1 as ptr\n    store box+8, i2 as ptr\n    a = take box+0 as ptr\n    b = take box+8 as ptr\n    !a\n    !b\n    !box\n    return 0\n");
   expect_trap "memory leak"
     ("@main() -> i32:\n    v = alloc 8\n    return 0\n")
     Trap.Memory_leak;
@@ -322,6 +338,54 @@ let test_referee () =
   expect_trap "double mutable borrow"
     ("@main() -> i32:\n    b = alloc 8\n    w1 = &mut b\n    w2 = &mut b\n    return 0\n")
     Trap.Double_mutable_borrow;
+  (* view Assign is a move: src cannot store after transfer *)
+  expect_trap "mut view assign alias store src"
+    ("@main() -> i32:\n    b = alloc 8\n    w1 = &mut b\n    w2 = w1\n    store w2+0, 1 as i64\n    store w1+0, 2 as i64\n    !w2\n    !b\n    return 0\n")
+    Trap.Use_after_move;
+  expect_trap "mut view caret assign alias"
+    ("@main() -> i32:\n    b = alloc 8\n    w1 = &mut b\n    w2 = ^w1\n    x = load w1+0 as i64\n    !x\n    !w2\n    !b\n    return 0\n")
+    Trap.Use_after_move;
+  expect_trap "param view assign alias"
+    ("@f(&p: ptr) -> i32:\n    q = p\n    store q+0, 1 as i64\n    store p+0, 2 as i64\n    !q\n    return 0\n\
+      @main() -> i32:\n    b = alloc 8\n    r = call @f(&b)\n    !r\n    !b\n    return 0\n")
+    Trap.Use_after_move;
+  expect_trap "read view assign alias load src"
+    ("@main() -> i32:\n    b = alloc 8\n    w1 = &b\n    w2 = w1\n    x = load w1+0 as i64\n    !x\n    !w2\n    !b\n    return 0\n")
+    Trap.Use_after_move;
+  expect_ok "mut view assign transfer dst only"
+    ("@main() -> i32:\n    b = alloc 8\n    w1 = &mut b\n    w2 = w1\n    store w2+0, 1 as i64\n    x = load w2+0 as i64\n    !x\n    !w2\n    !b\n    return 0\n");
+  expect_ok "read view assign transfer then upgrade dst"
+    ("@main() -> i32:\n    b = alloc 8\n    w1 = &b\n    w2 = w1\n    store w2+0, 1 as i64\n    !w2\n    !b\n    return 0\n");
+  (* store base+off, ^reg moves ownership into memory (slanginx) *)
+  expect_ok "store move value transfers ownership"
+    ("@main() -> i32:\n    slot = alloc 64\n    tmp = alloc 32\n\
+      store slot+0, ^tmp\n    v = load slot+0 as i64\n    !v\n    !slot\n\
+      return 0\n");
+  expect_ok "store move value with type"
+    ("@main() -> i32:\n    slot = alloc 64\n    tmp = alloc 32\n\
+      store slot+8, ^tmp as ptr\n    !slot\n    return 0\n");
+  expect_trap "store move value use after move"
+    ("@main() -> i32:\n    slot = alloc 64\n    tmp = alloc 32\n\
+      store slot+0, ^tmp\n    x = load tmp+0 as i64\n    !x\n    !slot\n\
+      return 0\n")
+    Trap.Use_after_move;
+  expect_trap "store move stack escape"
+    ("@main() -> i32:\n    slot = alloc 64\n    tmp = stack_alloc 32\n\
+      store slot+0, ^tmp\n    !slot\n    return 0\n")
+    Trap.Stack_escape;
+  expect_ok "atomic store move value transfers ownership"
+    ("@main() -> i32:\n    slot = alloc 64\n    tmp = alloc 32\n\
+      atomic_store slot+0, ^tmp\n    !slot\n    return 0\n");
+  expect_ok "atomic store plain value transfers ownership"
+    ("@main() -> i32:\n    slot = alloc 64\n    tmp = alloc 32\n\
+      atomic_store slot+0, tmp\n    !slot\n    return 0\n");
+  expect_trap "atomic store move value use after move"
+    ("@main() -> i32:\n    slot = alloc 64\n    tmp = alloc 32\n\
+      atomic_store slot+0, ^tmp\n    x = load tmp+0 as i64\n    !x\n    !slot\n    return 0\n")
+    Trap.Use_after_move;
+  expect_ok "param view self assign"
+    ("@f(&p: ptr) -> i32:\n    p = p\n    store p+0, 1 as i64\n    !p\n    return 0\n\
+      @main() -> i32:\n    b = alloc 8\n    r = call @f(&b)\n    !r\n    !b\n    return 0\n");
   expect_trap "read write conflict"
     ("@main() -> i32:\n    b = alloc 8\n    w1 = &b\n    w2 = &mut b\n    return 0\n")
     Trap.Read_write_conflict;
@@ -65594,6 +65658,9 @@ L_N:
          @extern sa_term_epoll_ctl(epoll: u64, op: u32, target: u64, events: u32, data: u64) -> i32\n\
          @extern sa_term_epoll_wait(epoll: u64, &events: ptr, max_events: u64, timeout_ms: i32, &out_count: ptr) -> i32\n\
          @extern sa_term_epoll_close(epoll: u64) -> i32\n\
+         @extern sa_term_restore_install(&seq: ptr, seq_len: u64) -> i32\n\
+         @extern sa_term_restore_set_active(active: i64) -> i32\n\
+         @extern sa_unsetenv(&key: ptr, key_len: u64) -> i32\n\
          @chk(v: i64, want: i64) -> i64:\n\
          L_E:\n\
              ok = eq v, want\n\
@@ -65735,10 +65802,30 @@ L_N:
              cnt = add cnt, c\n\
              !st\n\
              !c\n\
+             st = call @sa_term_restore_install(&slot, 0)\n\
+             c = call @chk(st, 0)\n\
+             cnt = add cnt, c\n\
+             !st\n\
+             !c\n\
+             st = call @sa_term_restore_set_active(0)\n\
+             c = call @chk(st, 0)\n\
+             cnt = add cnt, c\n\
+             !st\n\
+             !c\n\
+             st = call @sa_term_restore_set_active(1)\n\
+             c = call @chk(st, 0)\n\
+             cnt = add cnt, c\n\
+             !st\n\
+             !c\n\
+             st = call @sa_unsetenv(&slot, 0)\n\
+             c = call @chk(st, 0)\n\
+             cnt = add cnt, c\n\
+             !st\n\
+             !c\n\
              !slot\n\
              !slot2\n\
              !evbuf\n\
-             ok = eq cnt, 22\n\
+             ok = eq cnt, 26\n\
              !cnt\n\
              br ok -> L_Y, L_N\n\
          L_Y:\n\
