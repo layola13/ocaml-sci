@@ -3973,7 +3973,13 @@ let materialize_target_native lines =
 let rec emit_lines ctx ~depth lines =
   let prev_depth = ctx.macro_depth in
   ctx.macro_depth <- depth;
-  ctx.expanded_lines <- ctx.expanded_lines + List.length lines;
+  (* unit 150: array first, budget count from its length (was a
+     List.length traversal plus Array.of_list traversal per
+     emit_lines call, incl. every macro expansion); budget trap
+     still precedes the depth trap *)
+  let arr = Array.of_list lines in
+  let n = Array.length arr in
+  ctx.expanded_lines <- ctx.expanded_lines + n;
   if ctx.expanded_lines > 10_000_000 then
     Trap.raise_report
       (Trap.make Trap.Macro_recursion_limit
@@ -3983,8 +3989,6 @@ let rec emit_lines ctx ~depth lines =
     Trap.raise_report
       (Trap.make Trap.Macro_recursion_limit
          ~message:"macro expansion depth exceeded 256" ());
-  let arr = Array.of_list lines in
-  let n = Array.length arr in
   let i = ref 0 in
   while !i < n do
     let ln = arr.(!i) in

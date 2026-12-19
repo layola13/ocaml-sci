@@ -7761,26 +7761,14 @@ let emit_wasm (m : module_) : string =
               many small functions, fresh usually skipped by the
               owning-empty guard), so site_count keeps the
               separate analyses; emit_function uses the fusion. *)
-           let segments =
-             let segs = ref [] and cur = ref [] in
-             List.iter
-               (fun inst ->
-                  match inst.body with
-                  | Label _ ->
-                      if !cur <> [] then begin
-                        segs := List.rev !cur :: !segs; cur := []
-                      end;
-                      cur := inst :: !cur
-                  | _ -> cur := inst :: !cur)
-               insts;
-             Array.of_list (List.rev (List.rev !cur :: !segs))
-           in
-           let fresh =
-             if not (Array.exists (fun o -> o) owning)
-             then Array.make (intern_size it) false
-             else fresh_regs_of it segments owning
-           in
-           let nr = ref nr and nf = ref nf in
+           (* unit 150: collect owning non-float release candidates
+              first; segments+fresh are only consulted to classify
+              them, so a function with none (incl. owning-empty)
+              skips the segment build (cons+rev per segment) and
+              fresh_regs_of entirely.  Candidate nonempty implies
+              owning nonempty, so fresh_regs_of sees the same
+              inputs as the old owning-empty guard path. *)
+           let cand = ref [] in
            List.iter
              (fun inst ->
                 match inst.body with
@@ -7789,10 +7777,33 @@ let emit_wasm (m : module_) : string =
                     if not (is_float (match reg_prim.(i) with
                                       | Some t -> t | None -> I64))
                        && owning.(i)
-                    then if fresh.(i) then incr nf else incr nr
+                    then cand := i :: !cand
                 | _ -> ())
              insts;
-           let (nr, nf) = (!nr, !nf) in
+           let (nr, nf) =
+             match !cand with
+             | [] -> (nr, nf)
+             | cand ->
+                 let segments =
+                   let segs = ref [] and cur = ref [] in
+                   List.iter
+                     (fun inst ->
+                        match inst.body with
+                        | Label _ ->
+                            if !cur <> [] then begin
+                              segs := List.rev !cur :: !segs; cur := []
+                            end;
+                            cur := inst :: !cur
+                        | _ -> cur := inst :: !cur)
+                     insts;
+                   Array.of_list (List.rev (List.rev !cur :: !segs))
+                 in
+                 let fresh = fresh_regs_of it segments owning in
+                 List.fold_left
+                   (fun (nr, nf) i ->
+                      if fresh.(i) then (nr, nf + 1) else (nr + 1, nf))
+                   (nr, nf) cand
+           in
            (na, nr, nf)
            end
          end)
