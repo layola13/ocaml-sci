@@ -477271,6 +477271,88 @@ L_N:
     call @sa_print_bytes(&ERR_MSG, 4)
     return 1
 |}) 0 "file v=7\nok\n";
+  run_case "sweep_combo_resweep26" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@extern fopen(&path: ptr, &mode: ptr) -> ptr
+@extern fclose(f: ptr) -> i32
+@extern fputs(&s: ptr, f: ptr) -> i32
+@extern fseek(f: ptr, offset: i64, whence: i32) -> i32
+@extern ftell(f: ptr) -> i64
+@extern feof(f: ptr) -> i32
+@extern fgetc(f: ptr) -> i32
+@extern printf(&fmt: ptr, ...) -> i32
+@const BIG = repeat:1048576 of 'S'
+@const S10 = repeat:10 of 'T'
+@const U = utf8:"U"
+@const PATH = utf8:"sa_combo26_tmp.txt"
+@const MWP = utf8:"w+"
+@const DIG = utf8:"0123456789"
+@const FMT = utf8:"pos c=%d t=%d e=%d\n"
+@main() -> i32:
+L_E:
+    bp = &BIG
+    b0 = load bp+0 as u8
+    bm = load bp+524288 as u8
+    bl = load bp+1048575 as u8
+    bn = load bp+1048576 as u8
+    sp = &S10
+    sb = load sp+9 as u8
+    up = &U
+    ub = load up+0 as u8
+    k1 = eq b0, 83
+    k2 = eq bm, 83
+    k3 = eq bl, 83
+    k4 = eq bn, 0
+    k5 = eq sb, 84
+    k6 = eq ub, 85
+    s1 = add k1, k2
+    s2 = add s1, k3
+    s3 = add s2, k4
+    s4 = add s3, k5
+    s = add s4, k6
+    ok = eq s, 6
+    !b0
+    !bm
+    !bl
+    !bn
+    !sb
+    !ub
+    !k1
+    !k2
+    !k3
+    !k4
+    !k5
+    !k6
+    !s1
+    !s2
+    !s3
+    !s4
+    !s
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    f = call @fopen(&PATH, &MWP)
+    r = call @fputs(&DIG, f)
+    !r
+    sk = call @fseek(f, 4, 0)
+    !sk
+    c = call @fgetc(f)
+    t = call @ftell(f)
+    e = call @feof(f)
+    q = call @printf(&FMT, c, t, e)
+    !q
+    !c
+    !t
+    !e
+    x = call @fclose(f)
+    !x
+    !f
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "pos c=52 t=5 e=0\nok\n";
   (* printf subset (printf-eval option A): interpreter printf/
      fflush/putchar/puts mirror libc; %n and unknown conversions
      fail loudly.  Expectations differential-checked vs glibc. *)
@@ -477613,6 +477695,341 @@ L_E:
            @const F = utf8:\"v=%d\\n\"\n\
            @main() -> i32:\nL_E:\n    r = call @fprintf(0, &F, 1)\n\
            \    !r\n    return 0\n");
+  (* stdio positioning family (file model A+): interpreter
+     fseek/ftell/rewind/feof/ferror/clearerr mirror glibc on
+     the unbuffered fd (fseek clears EOF not error, rewind and
+     clearerr clear both, bad whence/negative result -1 with
+     position unchanged and no error flag, append writes jump
+     to end); the six names join the emit_c libc direct set
+     (weak stubs conflicted with stdio.h, ferror is also a
+     generated-C helper call).  Also pins fgets n=1 returning
+     the empty string (glibc), previously NULL.  Expectations
+     differential-checked vs glibc. *)
+  run_case "file_pos" (prelude ^ {|@extern fopen(&path: ptr, &mode: ptr) -> ptr
+@extern fclose(stream: ptr) -> i32
+@extern fread(&buf: ptr, size: u64, n: u64, stream: ptr) -> u64
+@extern fgets(&buf: ptr, n: i32, stream: ptr) -> ptr
+@extern fputs(&s: ptr, stream: ptr) -> i32
+@extern fputc(c: i32, stream: ptr) -> i32
+@extern fgetc(stream: ptr) -> i32
+@extern fseek(stream: ptr, offset: i64, whence: i32) -> i32
+@extern ftell(stream: ptr) -> i64
+@extern rewind(stream: ptr) -> void
+@extern feof(stream: ptr) -> i32
+@extern ferror(stream: ptr) -> i32
+@extern clearerr(stream: ptr) -> void
+@extern printf(&fmt: ptr, ...) -> i32
+@const PATH = utf8:"/tmp/ocaml_sci_file_pos_probe.txt"
+@const MWP = utf8:"w+"
+@const MR = utf8:"r"
+@const MAP = utf8:"a+"
+@const DIG = utf8:"0123456789"
+@const F1 = utf8:"r=%d t=%d s=%d c=%d t2=%d s2=%d c2=%d s3=%d t3=%d t4=%d\n"
+@const F2 = utf8:"n=%d e=%d c=%d e2=%d s=%d e3=%d n2=%d e4=%d bad=%d neg=%d t=%d er=%d x=%d\n"
+@const F3 = utf8:"w=%d er=%d s=%d er2=%d er3=%d c=%d w2=%d er4=%d t=%d x=%d\n"
+@const F4 = utf8:"t0=%d w=%d t1=%d s=%d c=%d w2=%d t2=%d x=%d null=%d b0=%d t3=%d e=%d\n"
+@main() -> i32:
+L_E:
+    f = call @fopen(&PATH, &MWP)
+    buf = alloc 64
+    r = call @fputs(&DIG, f)
+    t = call @ftell(f)
+    s = call @fseek(f, 3, 0)
+    c = call @fgetc(f)
+    t2 = call @ftell(f)
+    s2 = call @fseek(f, 2, 1)
+    c2 = call @fgetc(f)
+    s3 = call @fseek(f, -2, 2)
+    t3 = call @ftell(f)
+    call @rewind(f)
+    t4 = call @ftell(f)
+    q = call @printf(&F1, r, t, s, c, t2, s2, c2, s3, t3, t4)
+    !q
+    !r
+    !t
+    !s
+    !c
+    !t2
+    !s2
+    !c2
+    !s3
+    !t3
+    !t4
+    n = call @fread(&buf, 1, 10, f)
+    e = call @feof(f)
+    c = call @fgetc(f)
+    e2 = call @feof(f)
+    s = call @fseek(f, 0, 0)
+    e3 = call @feof(f)
+    n2 = call @fread(&buf, 1, 64, f)
+    e4 = call @feof(f)
+    bad = call @fseek(f, 0, 99)
+    neg = call @fseek(f, -100, 0)
+    t = call @ftell(f)
+    er = call @ferror(f)
+    x = call @fclose(f)
+    !f
+    q = call @printf(&F2, n, e, c, e2, s, e3, n2, e4, bad, neg, t, er, x)
+    !q
+    !n
+    !e
+    !c
+    !e2
+    !s
+    !e3
+    !n2
+    !e4
+    !bad
+    !neg
+    !t
+    !er
+    !x
+    f = call @fopen(&PATH, &MR)
+    w = call @fputc(65, f)
+    er = call @ferror(f)
+    s = call @fseek(f, 0, 0)
+    er2 = call @ferror(f)
+    call @clearerr(f)
+    er3 = call @ferror(f)
+    c = call @fgetc(f)
+    w2 = call @fputc(65, f)
+    call @rewind(f)
+    er4 = call @ferror(f)
+    t = call @ftell(f)
+    x = call @fclose(f)
+    !f
+    q = call @printf(&F3, w, er, s, er2, er3, c, w2, er4, t, x)
+    !q
+    !w
+    !er
+    !s
+    !er2
+    !er3
+    !c
+    !w2
+    !er4
+    !t
+    !x
+    f = call @fopen(&PATH, &MAP)
+    t0 = call @ftell(f)
+    w = call @fputc(33, f)
+    t1 = call @ftell(f)
+    s = call @fseek(f, 0, 0)
+    c = call @fgetc(f)
+    w2 = call @fputc(63, f)
+    t2 = call @ftell(f)
+    x = call @fclose(f)
+    !f
+    f = call @fopen(&PATH, &MR)
+    p = call @fgets(&buf, 1, f)
+    null = eq p, 0
+    !p
+    b0 = load buf+0 as u8
+    t3 = call @ftell(f)
+    e = call @feof(f)
+    x3 = call @fclose(f)
+    !f
+    !x3
+    q = call @printf(&F4, t0, w, t1, s, c, w2, t2, x, null, b0, t3, e)
+    !q
+    !t0
+    !w
+    !t1
+    !s
+    !c
+    !w2
+    !t2
+    !x
+    !null
+    !b0
+    !t3
+    !e
+    !buf
+    return 0
+|}) 0
+    "r=1 t=10 s=0 c=51 t2=4 s2=0 c2=54 s3=0 t3=8 t4=0\n\
+     n=10 e=0 c=-1 e2=1 s=0 e3=0 n2=10 e4=1 bad=-1 neg=-1 t=10 er=0 x=0\n\
+     w=-1 er=1 s=0 er2=1 er3=0 c=48 w2=-1 er4=0 t=0 x=0\n\
+     t0=0 w=33 t1=11 s=0 c=48 w2=63 t2=12 x=0 null=0 b0=0 t3=0 e=0\n";
+  expect_run "interp file pos"
+    {|@extern fopen(&path: ptr, &mode: ptr) -> ptr
+@extern fclose(stream: ptr) -> i32
+@extern fread(&buf: ptr, size: u64, n: u64, stream: ptr) -> u64
+@extern fgets(&buf: ptr, n: i32, stream: ptr) -> ptr
+@extern fputs(&s: ptr, stream: ptr) -> i32
+@extern fputc(c: i32, stream: ptr) -> i32
+@extern fgetc(stream: ptr) -> i32
+@extern fseek(stream: ptr, offset: i64, whence: i32) -> i32
+@extern ftell(stream: ptr) -> i64
+@extern rewind(stream: ptr) -> void
+@extern feof(stream: ptr) -> i32
+@extern ferror(stream: ptr) -> i32
+@extern clearerr(stream: ptr) -> void
+@extern printf(&fmt: ptr, ...) -> i32
+@const PATH = utf8:"/tmp/ocaml_sci_file_pos_probe.txt"
+@const MWP = utf8:"w+"
+@const MR = utf8:"r"
+@const MAP = utf8:"a+"
+@const DIG = utf8:"0123456789"
+@const F1 = utf8:"r=%d t=%d s=%d c=%d t2=%d s2=%d c2=%d s3=%d t3=%d t4=%d\n"
+@const F2 = utf8:"n=%d e=%d c=%d e2=%d s=%d e3=%d n2=%d e4=%d bad=%d neg=%d t=%d er=%d x=%d\n"
+@const F3 = utf8:"w=%d er=%d s=%d er2=%d er3=%d c=%d w2=%d er4=%d t=%d x=%d\n"
+@const F4 = utf8:"t0=%d w=%d t1=%d s=%d c=%d w2=%d t2=%d x=%d null=%d b0=%d t3=%d e=%d\n"
+@main() -> i32:
+L_E:
+    f = call @fopen(&PATH, &MWP)
+    buf = alloc 64
+    r = call @fputs(&DIG, f)
+    t = call @ftell(f)
+    s = call @fseek(f, 3, 0)
+    c = call @fgetc(f)
+    t2 = call @ftell(f)
+    s2 = call @fseek(f, 2, 1)
+    c2 = call @fgetc(f)
+    s3 = call @fseek(f, -2, 2)
+    t3 = call @ftell(f)
+    call @rewind(f)
+    t4 = call @ftell(f)
+    q = call @printf(&F1, r, t, s, c, t2, s2, c2, s3, t3, t4)
+    !q
+    !r
+    !t
+    !s
+    !c
+    !t2
+    !s2
+    !c2
+    !s3
+    !t3
+    !t4
+    n = call @fread(&buf, 1, 10, f)
+    e = call @feof(f)
+    c = call @fgetc(f)
+    e2 = call @feof(f)
+    s = call @fseek(f, 0, 0)
+    e3 = call @feof(f)
+    n2 = call @fread(&buf, 1, 64, f)
+    e4 = call @feof(f)
+    bad = call @fseek(f, 0, 99)
+    neg = call @fseek(f, -100, 0)
+    t = call @ftell(f)
+    er = call @ferror(f)
+    x = call @fclose(f)
+    !f
+    q = call @printf(&F2, n, e, c, e2, s, e3, n2, e4, bad, neg, t, er, x)
+    !q
+    !n
+    !e
+    !c
+    !e2
+    !s
+    !e3
+    !n2
+    !e4
+    !bad
+    !neg
+    !t
+    !er
+    !x
+    f = call @fopen(&PATH, &MR)
+    w = call @fputc(65, f)
+    er = call @ferror(f)
+    s = call @fseek(f, 0, 0)
+    er2 = call @ferror(f)
+    call @clearerr(f)
+    er3 = call @ferror(f)
+    c = call @fgetc(f)
+    w2 = call @fputc(65, f)
+    call @rewind(f)
+    er4 = call @ferror(f)
+    t = call @ftell(f)
+    x = call @fclose(f)
+    !f
+    q = call @printf(&F3, w, er, s, er2, er3, c, w2, er4, t, x)
+    !q
+    !w
+    !er
+    !s
+    !er2
+    !er3
+    !c
+    !w2
+    !er4
+    !t
+    !x
+    f = call @fopen(&PATH, &MAP)
+    t0 = call @ftell(f)
+    w = call @fputc(33, f)
+    t1 = call @ftell(f)
+    s = call @fseek(f, 0, 0)
+    c = call @fgetc(f)
+    w2 = call @fputc(63, f)
+    t2 = call @ftell(f)
+    x = call @fclose(f)
+    !f
+    f = call @fopen(&PATH, &MR)
+    p = call @fgets(&buf, 1, f)
+    null = eq p, 0
+    !p
+    b0 = load buf+0 as u8
+    t3 = call @ftell(f)
+    e = call @feof(f)
+    x3 = call @fclose(f)
+    !f
+    !x3
+    q = call @printf(&F4, t0, w, t1, s, c, w2, t2, x, null, b0, t3, e)
+    !q
+    !t0
+    !w
+    !t1
+    !s
+    !c
+    !w2
+    !t2
+    !x
+    !null
+    !b0
+    !t3
+    !e
+    !buf
+    return 0
+|} 0
+    "r=1 t=10 s=0 c=51 t2=4 s2=0 c2=54 s3=0 t3=8 t4=0\n\
+     n=10 e=0 c=-1 e2=1 s=0 e3=0 n2=10 e4=1 bad=-1 neg=-1 t=10 er=0 x=0\n\
+     w=-1 er=1 s=0 er2=1 er3=0 c=48 w2=-1 er4=0 t=0 x=0\n\
+     t0=0 w=33 t1=11 s=0 c=48 w2=63 t2=12 x=0 null=0 b0=0 t3=0 e=0\n";
+  check "interp file pos loud"
+    (let loud src =
+       try
+         ignore (run_str src);
+         false
+       with Interp.Runtime_error _ -> true
+     in
+     loud
+       "@extern fseek(stream: ptr, offset: i64, whence: i32) -> i32\n\
+        @main() -> i32:\nL_E:\n    r = call @fseek(0, 0, 0)\n\
+        \    !r\n    return 0\n"
+     && loud
+          "@extern ftell(stream: ptr) -> i64\n\
+           @main() -> i32:\nL_E:\n    r = call @ftell(0)\n\
+           \    !r\n    return 0\n"
+     && loud
+          "@extern feof(stream: ptr) -> i32\n\
+           @main() -> i32:\nL_E:\n    r = call @feof(0)\n\
+           \    !r\n    return 0\n"
+     && loud
+          "@extern clearerr(stream: ptr) -> void\n\
+           @main() -> i32:\nL_E:\n    call @clearerr(0)\n\
+           \    return 0\n"
+     && loud
+          "@extern fopen(&path: ptr, &mode: ptr) -> ptr\n\
+           @extern fclose(stream: ptr) -> i32\n\
+           @extern ftell(stream: ptr) -> i64\n\
+           @const PATH = utf8:\"/tmp/ocaml_sci_file_pos_probe.txt\"\n\
+           @const MW = utf8:\"w\"\n\
+           @main() -> i32:\nL_E:\n    f = call @fopen(&PATH, &MW)\n\
+           \    r = call @fclose(f)\n    !r\n    t = call @ftell(f)\n\
+           \    !t\n    !f\n    return 0\n");
   (* fd/parse_float mirror (abort-sentinel eval found 4 names
      outside the ruled stub families): fd_open/fd_read/fd_close
      constant 3/3/0 ignoring args, sa_parse_float trim +
