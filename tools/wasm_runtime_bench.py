@@ -89,6 +89,14 @@ CASES = {
         + "@extern sa_num_add_checked(a: i64, b: i64) -> i64\n" + loop(
             "    h = call @sa_num_add_checked(i, 1)\n" + ACC,
             SUM_I + N),
+    "num_sub_checked": HEAD
+        + "@extern sa_num_sub_checked(a: i64, b: i64) -> i64\n" + loop(
+            "    h = call @sa_num_sub_checked(i, 1)\n" + ACC,
+            SUM_I - N),
+    "num_mul_checked": HEAD
+        + "@extern sa_num_mul_checked(a: i64, b: i64) -> i64\n" + loop(
+            "    h = call @sa_num_mul_checked(i, 2)\n" + ACC,
+            2 * SUM_I),
     # pure small-string scans (lazy pure host file)
     "str_is_ascii16": HEAD
         + "@extern sa_str_is_ascii(p: ptr, len: u64) -> i64\n" + loop(

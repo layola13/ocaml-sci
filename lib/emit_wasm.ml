@@ -181,6 +181,8 @@ type layout = {
   defined : func_sig list; (* reachable only (unit 28 dead elim) *)
   defined_all : func_sig list; (* pre-elim, for the audit line *)
   externs : func_sig list; (* reachable only (unit 17 trim) *)
+  intrinsics : func_sig list; (* unit 98e: externs emitted as
+     defined wasm bodies instead of env imports *)
   externs_all : func_sig list; (* pre-trim, for the audit line *)
   reachable : (string, bool) Hashtbl.t;
   inline_set : (string, bool) Hashtbl.t; (* unit 88d leaf inline *)
@@ -531,8 +533,82 @@ let build_layout (m : module_) : layout =
             is_variadic = false; ignored = false; should_panic = false } ]
     else externs
   in
+  (* unit 98e: pure externs with exact known signatures are
+     emitted as defined wasm bodies (see emit_intrinsic_body)
+     instead of env imports: the JS host body costs ~10ns/byte
+     on this class of machine vs ~0.7ns/byte for a wasm loop,
+     and the import entry bytes are saved too.  The host keeps
+     its implementations (gap audit unchanged); modules that
+     declare a different signature for the name keep the
+     import.  SA_WASM_INTRINSICS=0 disables for differentials. *)
+  let is_intrinsic_sig (s : func_sig) =
+    if s.return_fallible || s.is_variadic || s.should_panic then false
+    else
+      let ps = List.map (fun p -> p.pty) s.params in
+      match (s.fname, ps, s.return_ty) with
+      | "sa_host_is_bun", [], (I32 | I64) -> true
+      | ("sa_io_stdin" | "sa_io_stdout" | "sa_io_stderr"), [],
+        (I64 | U64) -> true
+      | "sa_str_is_ascii", [ Ptr; U64 ], (I32 | I64) -> true
+      | ("sa_string_starts_with" | "sa_string_ends_with"
+         | "sa_str_eq_ignore_ascii_case"),
+        [ Ptr; U64; Ptr; U64 ], (I32 | I64) -> true
+      | "sa_mfind_u8", [ Ptr; I64; Ptr; I64 ], I64 -> true
+      | "sa_fmt_i64_into", [ I64; (I64 | U32); Ptr; U64; Ptr ], I32 ->
+          true
+      | "sa_fmt_u64_into", [ U64; (I64 | U32); Ptr; U64; Ptr ], I32 ->
+          true
+      | ( "sa_num_add_checked" | "sa_num_sub_checked"
+        | "sa_num_mul_checked" ),
+        [ I64; I64 ], I64 -> true
+      | _ -> false
+  in
+  let (intrinsics, externs) =
+    if Sys.getenv_opt "SA_WASM_INTRINSICS" = Some "0" then ([], externs)
+    else List.partition is_intrinsic_sig externs
+  in
+  (* unit 99b: intrinsic checked arithmetic calls the host
+     panic sink on overflow (Panic 9001 preserved).  Synthesize
+     its import when the module did not declare it; a module
+     that defines the name itself, or declares it with a
+     different shape, keeps the plain host imports instead. *)
+  let is_num_checked s =
+    List.mem s.fname
+      [ "sa_num_add_checked"; "sa_num_sub_checked";
+        "sa_num_mul_checked" ]
+  in
+  let (intrinsics, externs) =
+    if not (List.exists is_num_checked intrinsics) then
+      (intrinsics, externs)
+    else
+      let panic = "sa_panic_arithmetic_overflow" in
+      let exact s =
+        s.params = [] && (s.return_ty = I64 || s.return_ty = U64)
+        && not s.return_fallible && not s.is_variadic
+        && not s.should_panic
+      in
+      if List.exists (fun s -> s.fname = panic) defined then
+        ( List.filter (fun s -> not (is_num_checked s)) intrinsics,
+          externs @ List.filter is_num_checked intrinsics )
+      else
+        match List.find_opt (fun s -> s.fname = panic) externs with
+        | Some s when exact s -> (intrinsics, externs)
+        | Some _ ->
+            ( List.filter (fun s -> not (is_num_checked s)) intrinsics,
+              externs @ List.filter is_num_checked intrinsics )
+        | None ->
+            ( intrinsics,
+              externs
+              @ [ { fid = -1; fname = panic; params = [];
+                    fkind = External; return_cap = None;
+                    return_ty = I64; return_nominal = None;
+                    return_fallible = false; entry = -1;
+                    is_variadic = false; ignored = false;
+                    should_panic = false } ] )
+  in
   let func_index = Hashtbl.create 64 in
-  List.iteri (fun i s -> Hashtbl.replace func_index s.fname i) (externs @ defined);
+  List.iteri (fun i s -> Hashtbl.replace func_index s.fname i)
+    (externs @ intrinsics @ defined);
   (* unit 26: the funcref table (table+element sections and the
      "table" export, ~22B/module) is only materialized when a
      reachable function call_indirects, a vtable const materializes
@@ -637,7 +713,7 @@ let build_layout (m : module_) : layout =
   end;
   { func_index; sig_of; const_addr; text_addr; texts = List.rev !texts;
     heap_base; memory_pages; has_table; defined; defined_all;
-    externs; externs_all; reachable; inline_set; devirt }
+    externs; intrinsics; externs_all; reachable; inline_set; devirt }
 
 (* ---------- per-function emission ---------- *)
 
@@ -5301,6 +5377,289 @@ let emit_fresh_helper m lay type_index_of sig_ : Buffer.t =
   ignore ctx;
   sized_body body
 
+
+(* unit 98e: hand-emitted bodies for pure extern intrinsics.
+   Semantics mirror the JS host implementations exactly,
+   including suI63 length truncation (asIntN(63) = (x<<1)>>1),
+   null/OOB span handling (false / raw-length returns), and
+   fmt_into tail order (full length stored first, copy
+   min(cap, len), OOB out traps before any partial write;
+   the host throws RangeError there instead). *)
+let emit_intrinsic_body (func_index : (string, int) Hashtbl.t)
+    (s : func_sig) : Buffer.t =
+  let b = Buffer.create 256 in
+  let op n = byte b n in
+  let get i = get_local b i in
+  let set i = set_local b i in
+  let tee i = op 0x22; uleb_int b i in
+  let k n = i64_const b (Int64.of_int n) in
+  let ret_const n = k n; op 0x0f (* return *) in
+  let ret_local i = get i; op 0x0f in
+  let if_ () = op 0x04; op 0x40 in
+  let else_ () = op 0x05 in
+  let end_ () = op 0x0b in
+  let block_ () = op 0x02; op 0x40 in
+  let loop_ () = op 0x03; op 0x40 in
+  let br n = op 0x0c; uleb_int b n in
+  let br_if n = op 0x0d; uleb_int b n in
+  (* dst = asIntN(63, src) *)
+  let as_i63 dst src =
+    get src; k 1; op 0x86 (* shl *); k 1; op 0x87 (* shr_s *);
+    set dst
+  in
+  let set_mem dst =
+    op 0x3f; op 0x00 (* memory.size *); op 0xad (* extend_i32_u *);
+    k 16; op 0x86; set dst
+  in
+  (* if n > 0 and (p = 0 or n > mem or p >u mem - n) then fail *)
+  let check_span p n mem fail =
+    get n; k 0; op 0x55 (* gt_s *); if_ ();
+    get p; op 0x50 (* eqz *); if_ (); fail (); end_ ();
+    get n; get mem; op 0x55; if_ (); fail (); end_ ();
+    get p; get mem; get n; op 0x7d (* sub *); op 0x56 (* gt_u *);
+    if_ (); fail (); end_ ();
+    end_ ()
+  in
+  (* n = max(n, 0): host span length of a negative len is 0 *)
+  let clamp0 n =
+    get n; k 0; op 0x53 (* lt_s *); if_ (); k 0; set n; end_ ()
+  in
+  (* byte at local base + local idx, as i64 *)
+  let load_byte base idx =
+    get base; get idx; op 0x7c (* add *); op 0xa7 (* wrap *);
+    op 0x2d (* load8_u *); uleb_int b 0; uleb_int b 0;
+    op 0xad (* extend_i32_u *)
+  in
+  let locals n =
+    if n = 0 then vec_len b 0
+    else begin
+      vec_len b 1; uleb_int b n; byte b (wty_byte WI64)
+    end
+  in
+  (match s.fname with
+   | "sa_host_is_bun" -> locals 0; k 0
+   | "sa_io_stdin" -> locals 0; k 1
+   | "sa_io_stdout" -> locals 0; k 2
+   | "sa_io_stderr" -> locals 0; k 3
+   | "sa_str_is_ascii" ->
+       (* params p=0 len=1; locals n=2 i=3 mem=4 *)
+       locals 3;
+       as_i63 2 1; set_mem 4;
+       get 2; k 0; op 0x57 (* le_s *); if_ (); ret_const 1; end_ ();
+       check_span 0 2 4 (fun () -> ret_const 0);
+       k 0; set 3;
+       block_ (); loop_ ();
+       get 3; get 2; op 0x59 (* ge_s *); br_if 1;
+       load_byte 0 3; k 127; op 0x56 (* gt_u *);
+       if_ (); ret_const 0; end_ ();
+       get 3; k 1; op 0x7c; set 3;
+       br 0; end_ (); end_ ();
+       k 1
+   | "sa_string_starts_with" | "sa_string_ends_with"
+   | "sa_str_eq_ignore_ascii_case" ->
+       (* params hp=0 hl=1 np=2 nl=3;
+          locals hn=4 nn=5 i=6 mem=7 base=8 a=9 c=10 *)
+       locals 7;
+       as_i63 4 1; as_i63 5 3; set_mem 7;
+       check_span 0 4 7 (fun () -> ret_const 0);
+       check_span 2 5 7 (fun () -> ret_const 0);
+       clamp0 4; clamp0 5;
+       if s.fname = "sa_str_eq_ignore_ascii_case" then begin
+         get 4; get 5; op 0x52 (* ne *); if_ (); ret_const 0; end_ ();
+         get 0; set 8
+       end else begin
+         get 5; get 4; op 0x55 (* gt_s *);
+         if_ (); ret_const 0; end_ ();
+         if s.fname = "sa_string_ends_with" then begin
+           get 0; get 4; op 0x7c; get 5; op 0x7d; set 8
+         end else begin get 0; set 8 end
+       end;
+       k 0; set 6;
+       block_ (); loop_ ();
+       get 6; get 5; op 0x59 (* ge_s *); br_if 1;
+       load_byte 8 6; set 9;
+       load_byte 2 6; set 10;
+       if s.fname = "sa_str_eq_ignore_ascii_case" then begin
+         let fold loc =
+           get loc; k 65; op 0x59 (* ge_s *);
+           get loc; k 90; op 0x57 (* le_s *);
+           op 0x71 (* i32.and *); if_ ();
+           get loc; k 32; op 0x7c; set loc; end_ ()
+         in
+         fold 9; fold 10
+       end;
+       get 9; get 10; op 0x52 (* ne *);
+       if_ (); ret_const 0; end_ ();
+       get 6; k 1; op 0x7c; set 6;
+       br 0; end_ (); end_ ();
+       k 1
+   | "sa_mfind_u8" ->
+       (* params hp=0 hl=1 np=2 nl=3;
+          locals hn=4 nn=5 i=6 j=7 mem=8 first=9 limit=10 *)
+       locals 7;
+       as_i63 4 1; set_mem 8;
+       check_span 0 4 8 (fun () -> ret_local 1);
+       clamp0 4;
+       as_i63 5 3;
+       get 5; k 0; op 0x57 (* le_s *); if_ (); ret_const 0; end_ ();
+       get 5; get 4; op 0x55 (* gt_s *);
+       if_ (); ret_local 4; end_ ();
+       get 2; op 0x50 (* eqz *); if_ (); ret_local 4; end_ ();
+       check_span 2 5 8 (fun () -> ret_local 1);
+       k 0; set 7; load_byte 2 7; set 9;
+       get 4; get 5; op 0x7d; set 10;
+       k 0; set 6;
+       block_ (); loop_ ();
+       get 6; get 10; op 0x55 (* gt_s *); br_if 1;
+       load_byte 0 6; get 9; op 0x51 (* eq *); if_ ();
+       k 1; set 7;
+       block_ (); loop_ ();
+       get 7; get 5; op 0x59 (* ge_s *);
+       if_ (); ret_local 6; end_ ();
+       get 0; get 6; op 0x7c; set 10 (* reuse limit as tmp base *);
+       load_byte 10 7;
+       load_byte 2 7;
+       op 0x52 (* ne *); br_if 1;
+       get 7; k 1; op 0x7c; set 7;
+       br 0; end_ (); end_ ();
+       get 4; get 5; op 0x7d; set 10 (* restore limit *);
+       end_ ();
+       get 6; k 1; op 0x7c; set 6;
+       br 0; end_ (); end_ ();
+       get 4
+   | "sa_fmt_i64_into" | "sa_fmt_u64_into" ->
+       (* params v=0 base=1 out=2 cap=3 lenp=4;
+          locals n=5 mag=6 tmp=7 i=8 tocopy=9 mem=10 neg=11
+                 total=12 div=13 d=14 capn=15 *)
+       let signed = s.fname = "sa_fmt_i64_into" in
+       locals 11;
+       set_mem 10;
+       k 0; set 11;
+       get 1; k 16; op 0x51 (* eq *); if_ ();
+       (* hex: mag = v bits, count nibbles *)
+       get 0; set 6;
+       k 1; set 5;
+       get 6; set 7;
+       block_ (); loop_ ();
+       get 7; k 16; op 0x54 (* lt_u *); br_if 1;
+       get 7; k 4; op 0x88 (* shr_u *); set 7;
+       get 5; k 1; op 0x7c; set 5;
+       br 0; end_ (); end_ ();
+       get 5; set 12;
+       else_ ();
+       (* decimal *)
+       if signed then begin
+         get 0; k 0; op 0x53 (* lt_s *); if_ ();
+         k 1; set 11; k 0; get 0; op 0x7d; set 6;
+         else_ (); get 0; set 6; end_ ()
+       end else begin get 0; set 6 end;
+       k 1; set 5;
+       get 6; set 7;
+       block_ (); loop_ ();
+       get 7; k 10; op 0x54 (* lt_u *); br_if 1;
+       get 7; k 10; op 0x80 (* div_u *); set 7;
+       get 5; k 1; op 0x7c; set 5;
+       br 0; end_ (); end_ ();
+       get 5; get 11; op 0x7c; set 12;
+       end_ ();
+       (* store full length first *)
+       get 4; op 0xa7 (* wrap *);
+       get 12;
+       op 0x37 (* i64.store *); uleb_int b 3; uleb_int b 0;
+       as_i63 15 3;
+       k 0; set 9;
+       get 15; k 0; op 0x55 (* gt_s *); if_ ();
+       get 15; get 12; op 0x53 (* lt_s *);
+       if_ (); get 15; set 9; else_ (); get 12; set 9; end_ ();
+       end_ ();
+       get 2; op 0x50 (* eqz *); if_ (); k 0; set 9; end_ ();
+       get 9; k 0; op 0x55; if_ ();
+       get 2; get 10; get 9; op 0x7d; op 0x56 (* gt_u *);
+       if_ (); op 0x00 (* unreachable *); end_ ();
+       end_ ();
+       (* divisor / shift for most-significant digit *)
+       get 1; k 16; op 0x51; if_ ();
+       get 5; k 1; op 0x7d; k 4; op 0x7e (* mul *); set 13;
+       else_ ();
+       k 1; set 13;
+       get 5; k 1; op 0x7d; set 7;
+       block_ (); loop_ ();
+       get 7; k 0; op 0x57 (* le_s *); br_if 1;
+       get 13; k 10; op 0x7e; set 13;
+       get 7; k 1; op 0x7d; set 7;
+       br 0; end_ (); end_ ();
+       end_ ();
+       k 0; set 8;
+       block_ (); loop_ ();
+       get 8; get 9; op 0x59 (* ge_s *); br_if 1;
+       get 11; k 1; op 0x51; get 8; op 0x50 (* eqz *);
+       op 0x71 (* i32.and *); if_ ();
+       k 45; set 14;
+       else_ ();
+       get 1; k 16; op 0x51; if_ ();
+       get 6; get 13; op 0x88 (* shr_u *); k 15; op 0x83 (* and *);
+       tee 14; k 10; op 0x54 (* lt_u *);
+       if_ (); get 14; k 48; op 0x7c; set 14;
+       else_ (); get 14; k 87; op 0x7c; set 14; end_ ();
+       get 13; k 4; op 0x7d; set 13;
+       else_ ();
+       get 6; get 13; op 0x80 (* div_u *); k 10; op 0x82 (* rem_u *);
+       k 48; op 0x7c; set 14;
+       get 13; k 10; op 0x80; set 13;
+       end_ ();
+       end_ ();
+       get 2; get 8; op 0x7c; op 0xa7 (* wrap *);
+       get 14; op 0xa7 (* wrap *);
+       op 0x3a (* store8 *); uleb_int b 0; uleb_int b 0;
+       get 8; k 1; op 0x7c; set 8;
+       br 0; end_ (); end_ ();
+       k 0
+   | "sa_num_add_checked" | "sa_num_sub_checked"
+   | "sa_num_mul_checked" ->
+       (* unit 99b: params a=0 b=1; local r=2.  Pure overflow
+          check; overflow calls the host panic sink (Panic
+          9001, stderr + exit 169, never returns). *)
+       locals 1;
+       let panic () =
+         op 0x10 (* call *);
+         uleb_int b
+           (Hashtbl.find func_index "sa_panic_arithmetic_overflow");
+         op 0x1a (* drop *)
+       in
+       (match s.fname with
+        | "sa_num_add_checked" ->
+            get 0; get 1; op 0x7c (* add *); tee 2; op 0x1a;
+            (* ((a^r) & (b^r)) < 0 *)
+            get 0; get 2; op 0x85 (* xor *);
+            get 1; get 2; op 0x85; op 0x83 (* and *);
+            k 0; op 0x53 (* lt_s *); if_ (); panic (); end_ ()
+        | "sa_num_sub_checked" ->
+            get 0; get 1; op 0x7d (* sub *); tee 2; op 0x1a;
+            (* ((a^b) & (a^r)) < 0 *)
+            get 0; get 1; op 0x85;
+            get 0; get 2; op 0x85; op 0x83;
+            k 0; op 0x53; if_ (); panic (); end_ ()
+        | _ ->
+            get 0; get 1; op 0x7e (* mul *); tee 2; op 0x1a;
+            get 0; op 0x50 (* eqz *); op 0x45 (* i32.eqz *);
+            if_ ();
+            (* a=-1, b=INT_MIN: r/a would trap, panic first *)
+            get 0; k (-1); op 0x51 (* eq *);
+            get 1; i64_const b Int64.min_int; op 0x51;
+            op 0x71 (* i32.and *); if_ (); panic (); end_ ();
+            get 2; get 0; op 0x7f (* div_s *);
+            get 1; op 0x52 (* ne *); if_ (); panic (); end_ ();
+            end_ ());
+       get 2
+   | _ -> error "wasm: no intrinsic body for %s" s.fname);
+  op 0x0b (* end function *);
+  let body = peephole_body (List.length s.params) (Buffer.contents b) in
+  let sized = Buffer.create (String.length body + 8) in
+  uleb_int sized (String.length body);
+  Buffer.add_string sized body;
+  sized
+
+
 (* ---------- module assembly ---------- *)
 
 let emit_wasm (m : module_) : string =
@@ -5331,7 +5690,7 @@ let emit_wasm (m : module_) : string =
     (fun s ->
        let (p, r) = sig_type s in
        ignore (register_type p r))
-    (lay.externs @ lay.defined);
+    (lay.externs @ lay.intrinsics @ lay.defined);
   (* unit 20: shared alloc/release helpers when a body would be
      inlined at >= 2 reachable sites (one site stays inline: the
      helper body plus call overhead would grow the module) *)
@@ -5417,7 +5776,9 @@ let emit_wasm (m : module_) : string =
       (0, 0, 0) lay.defined
   in
   profile_mark "site_count";
-  let helper_base = List.length lay.externs + List.length lay.defined in
+  let helper_base =
+    List.length lay.externs + List.length lay.intrinsics
+    + List.length lay.defined in
   let alloc_helper =
     if alloc_sites >= 2 then Some helper_base else None
   in
@@ -5530,12 +5891,13 @@ let emit_wasm (m : module_) : string =
   end;
   (* function section *)
   let sec = Buffer.create 256 in
-  vec_len sec (List.length lay.defined + n_helpers);
+  vec_len sec
+    (List.length lay.intrinsics + List.length lay.defined + n_helpers);
   List.iter
     (fun s ->
        let (p, r) = sig_type s in
        uleb_int sec (Hashtbl.find type_index_of (p, r)))
-    lay.defined;
+    (lay.intrinsics @ lay.defined);
   if alloc_helper <> None then
     uleb_int sec (Hashtbl.find type_index_of ([ WI64 ], [ WI64 ]));
   if release_helper <> None then
@@ -5550,7 +5912,8 @@ let emit_wasm (m : module_) : string =
     byte sec 0x70 (* funcref *);
     byte sec 0x00 (* limits: min only *);
     uleb_int sec
-      (List.length lay.externs + List.length lay.defined + n_helpers);
+      (List.length lay.externs + List.length lay.intrinsics
+       + List.length lay.defined + n_helpers);
     section out 4 sec
   end;
   (* memory section *)
@@ -5598,7 +5961,9 @@ let emit_wasm (m : module_) : string =
     uleb_int sec 0 (* active, table 0, offset expr *);
     byte sec 0x41;
     (* table index = function index: defined funcs sit after imports *)
-    sleb sec (Int64.of_int (List.length lay.externs));
+    sleb sec
+      (Int64.of_int
+         (List.length lay.externs + List.length lay.intrinsics));
     byte sec 0x0b;
     vec_len sec (List.length lay.defined);
     List.iter
@@ -5609,7 +5974,12 @@ let emit_wasm (m : module_) : string =
   profile_mark "sections_pre";
   (* code section *)
   let sec = Buffer.create 4096 in
-  vec_len sec (List.length lay.defined + n_helpers);
+  vec_len sec
+    (List.length lay.intrinsics + List.length lay.defined + n_helpers);
+  List.iter
+    (fun s ->
+       Buffer.add_buffer sec (emit_intrinsic_body lay.func_index s))
+    lay.intrinsics;
   List.iter
     (fun s -> Buffer.add_buffer sec
        (emit_function m lay type_index_of returns_owning

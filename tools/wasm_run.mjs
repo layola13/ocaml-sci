@@ -29,6 +29,16 @@ if (process.env.WASM_COMPILE_CACHE !== "0" &&
 // load lazily on first use; a hello-class program pays none of it.
 // require(esm) loads the .mjs net host synchronously at first net
 // call, which is the only point the wasm side can observe it.
+// Unit 100: env-gated startup phase timing (WASM_STARTUP_TIMING=1
+// prints phase ms to stderr; off = one env check + no-op calls).
+// t0 is process start; "boot+parse" therefore covers node本体
+// boot plus this file's parse/eval up to here.
+const TIMING = process.env.WASM_STARTUP_TIMING === "1";
+const tPhase = (label) => {
+  if (TIMING)
+    console.error(`[startup] ${label} ${(process.uptime() * 1000).toFixed(2)}ms`);
+};
+tPhase("boot+parse");
 const require = createRequire(import.meta.url);
 let zlib = null, osMod = null;
 const Z = () => (zlib ??= require("node:zlib"));
@@ -55,6 +65,7 @@ if (!path) {
   process.exit(2);
 }
 const bytes = readFileSync(path);
+tPhase("read-wasm");
 let memory = null;
 let heapGlobal = null;
 let table = null;
@@ -66,7 +77,7 @@ const hostAlloc = (buf) => {
   const needPages = Math.max(1, Math.ceil((buf.length + 16) / 65536));
   memory.grow(needPages);
   const ptr = oldPages * 65536 + 16;
-  new Uint8Array(memory.buffer).set(buf, ptr);
+  memU8().set(buf, ptr);
   const end = BigInt(ptr + buf.length + 16) & ~15n;
   if (heapGlobal && heapGlobal.value < end) heapGlobal.value = end;
   return BigInt(ptr);
@@ -105,6 +116,30 @@ const noteErrno = (e) => {
 const memBytes = (ptr, len) =>
   Buffer.from(new Uint8Array(memory.buffer, Number(ptr), Number(len)));
 const memStr = (ptr, len) => memBytes(ptr, len).toString("utf8");
+// unit 98c: zero-copy Buffer view over wasm memory for audited
+// read-only immediate consumers (pure suBytes string scans).
+// NOT a memBytes replacement: the view aliases live memory and
+// detaches on memory.grow, so retaining/mutating callers must
+// keep the copying memBytes. Out-of-bounds throws like the
+// Uint8Array constructor in memBytes.
+const memView = (ptr, len) =>
+  Buffer.from(memory.buffer, Number(ptr), Number(len));
+// unit 98c: cached whole-memory views, rebuilt only when
+// memory.grow swaps the buffer (identity check). Constructing
+// a Uint8Array/DataView per host call measured 55ns+ on this
+// machine, on top of the ~14ns wasm->JS boundary.
+let u8CacheBuf = null, u8Cache = null;
+const memU8 = () => {
+  const b = memory.buffer;
+  if (b !== u8CacheBuf) { u8CacheBuf = b; u8Cache = new Uint8Array(b); }
+  return u8Cache;
+};
+let dvCacheBuf = null, dvCache = null;
+const memDV = () => {
+  const b = memory.buffer;
+  if (b !== dvCacheBuf) { dvCacheBuf = b; dvCache = new DataView(b); }
+  return dvCache;
+};
 const sleepMs = (ms) => {
   if (ms > 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
   return 0n;
@@ -114,18 +149,18 @@ const sleepMs = (ms) => {
 let nextHandle = 1;
 const handles = new Map();      // id -> string (fmt/hash/ui/mp buffers)
 const storeU64 = (ptr, v) =>
-  new DataView(memory.buffer).setBigUint64(Number(ptr), BigInt(v), true);
+  memDV().setBigUint64(Number(ptr), BigInt(v), true);
 const storeU32 = (ptr, v) =>
-  new DataView(memory.buffer).setUint32(Number(ptr), Number(v) >>> 0, true);
+  memDV().setUint32(Number(ptr), Number(v) >>> 0, true);
 const loadU64 = (ptr) =>
-  new DataView(memory.buffer).getBigUint64(Number(ptr), true);
+  memDV().getBigUint64(Number(ptr), true);
 const loadU32 = (ptr) =>
-  new DataView(memory.buffer).getUint32(Number(ptr), true);
+  memDV().getUint32(Number(ptr), true);
 const writeOut = (value, out, cap, lenPtr) => {
   const buf = Buffer.isBuffer(value) ? value : Buffer.from(value, "utf8");
   storeU64(lenPtr, BigInt(buf.length));
   if (Number(cap) < buf.length) return 9n;
-  if (buf.length) new Uint8Array(memory.buffer).set(buf, Number(out));
+  if (buf.length) memU8().set(buf, Number(out));
   return 0n;
 };
 const callEntry = (idx, ...args) => {
@@ -153,11 +188,13 @@ const hostMalloc = (n) => {
 const modstate = new Map();
 const tlCells = new Map(); // unit 71d thread_local cells
 const tdScalars = []; // unit 87e test debug scalars
+const panicArithmeticOverflow = () => { // unit 99b: Panic 9001
+  FS().writeSync(2, "PANIC: code=9001 arithmetic overflow\n");
+  throw { __wasm_exit: 169 };
+};
 const numChecked = (r) => { // unit 83d checked i64 arithmetic
-  if (r > 9223372036854775807n || r < -9223372036854775808n) {
-    FS().writeSync(2, "PANIC: code=9001 arithmetic overflow\n");
-    throw { __wasm_exit: 169 };
-  }
+  if (r > 9223372036854775807n || r < -9223372036854775808n)
+    panicArithmeticOverflow();
   return r;
 };
 const envXdgHome = (key, subdir) => {
@@ -330,6 +367,12 @@ const envTarget = {
     },
     sa_num_mul_checked(a, b) {
       return numChecked(BigInt(a) * BigInt(b));
+    },
+    // unit 99b: overflow sink for the emitter-intrinsic
+    // checked arithmetic; never returns (stderr + exit 169,
+    // same Panic 9001 shape as the host implementations).
+    sa_panic_arithmetic_overflow() {
+      panicArithmeticOverflow();
     },
     sys_print(ptr, len) { process.stdout.write(memBytes(ptr, len)); },
     sa_std_println(ptr, len) {
@@ -527,7 +570,7 @@ const envTarget = {
         const n = FS().readSync(Number(BigInt.asIntN(63, BigInt(fd))),
           b, 0, b.length, null);
         if (n > 0 && BigInt(buf) !== 0n)
-          new Uint8Array(memory.buffer).set(b.subarray(0, n), Number(buf));
+          memU8().set(b.subarray(0, n), Number(buf));
         return BigInt(n);
       } catch (e) { noteErrno(e); return -1n; }
     },
@@ -575,7 +618,7 @@ const envTarget = {
       let n = 0;
       try { n = FS().readSync(0, buf, 0, buf.length, null); }
       catch { n = 0; }
-      if (n > 0) new Uint8Array(memory.buffer).set(buf.subarray(0, n), Number(ptr));
+      if (n > 0) memU8().set(buf.subarray(0, n), Number(ptr));
       if (out !== undefined) storeU64(out, BigInt(n));
       return 0n;
     },
@@ -592,7 +635,7 @@ const envTarget = {
         got += n;
       }
       if (total > 0)
-        new Uint8Array(memory.buffer).set(buf, Number(ptr));
+        memU8().set(buf, Number(ptr));
       return 0n;
     },
     sa_io_read_line(h, maxb, out) {
@@ -725,7 +768,7 @@ const envTarget = {
         throw new Error("sa_mem_copy null src");
       const data = memBytes(src, n);
       if (BigInt(dst) === 0n) return;
-      new Uint8Array(memory.buffer).set(data, Number(dst));
+      memU8().set(data, Number(dst));
     },
     sa_mem_copy_nonoverlapping(dst, src, count) {
       return envTarget.sa_mem_copy(dst, src, count);
@@ -833,8 +876,9 @@ const loadExt = () => {
   if (extLoaded) return;
   extLoaded = true;
   const { makeExtEnv } = require("./wasm_host_ext.mjs");
+  tPhase("load-ext");
   const H = {
-    memBytes, memStr, hostAlloc, storeU64, storeU32, loadU64, loadU32,
+    memBytes, memView, memU8, memStr, hostAlloc, storeU64, storeU32, loadU64, loadU32,
     writeOut, callEntry, sleepMs, fmtHandle, hostMalloc, handles,
     finishStd, noteErrno,
     allocHandle: () => nextHandle++, env, Z, OS, FS, fsFiles,
@@ -867,24 +911,30 @@ const probeEntry = (fam, h) => {
 };
 const probeDelete = (h) => probeBuffers.delete(Number(h));
 let pureLoaded = false;
+let pureEnv = null; // unit 100b: lazy family-chunk proxy
 let purePackSettings = null;
 const loadPure = () => {
   if (pureLoaded) return;
   pureLoaded = true;
   const { makePureEnv, packSettings } = require("./wasm_host_pure.mjs");
+  tPhase("load-pure");
   purePackSettings = packSettings;
-  Object.assign(envTarget, makePureEnv({
-    memBytes, memStr, hostAlloc, storeU32, storeU64,
+  // unit 100b: keep the lazy proxy separate; Object.assign would
+  // enumerate and compile every family chunk. env fallback below
+  // consults pureEnv after envTarget.
+  pureEnv = makePureEnv({
+    memBytes, memView, memU8, memStr, hostAlloc, storeU32, storeU64,
     probeAlloc, probeEntry, probeDelete,
     writeMem: (ptr, buf) =>
-      new Uint8Array(memory.buffer).set(buf, Number(ptr)),
-  }));
+      memU8().set(buf, Number(ptr)),
+  });
 };
 let netLoaded = false;
 const loadNet = () => {
   if (netLoaded) return;
   netLoaded = true;
   const { makeNetEnv } = require("./wasm_net_host.mjs");
+  tPhase("load-net");
   Object.assign(envTarget, makeNetEnv({
     memBytes, memStr, hostAlloc, storeU64, storeU32,
     loadU64,
@@ -895,9 +945,9 @@ const loadNet = () => {
     sleepMs,
     probeAlloc, probeEntry, probeDelete,
     packSettings: (json) => { loadPure(); return purePackSettings(json); },
-    dataView: () => new DataView(memory.buffer),
+    dataView: () => memDV(),
     writeMem: (ptr, buf) =>
-      new Uint8Array(memory.buffer).set(buf, Number(ptr)),
+      memU8().set(buf, Number(ptr)),
     stdoutWrite: (text) => process.stdout.write(text),
     fsFiles, FS,
   }));
@@ -927,13 +977,14 @@ const env = new Proxy(envTarget, {
       if (isPure) loadPure();
       else if (isNet) loadNet();
       else loadExt();
-      // unit 88c: ext names live in the lazy extEnv proxy; only
-      // consult it when ext was the routed file or after all load
+      // unit 88c/100b: ext/pure names live in lazy proxies; only
+      // consult the routed file's proxy, or both after all load
       let fn = envTarget[name] ??
-        (extEnv && !isPure && !isNet ? extEnv[name] : undefined);
+        (isPure ? pureEnv?.[name]
+         : !isNet ? extEnv?.[name] : undefined);
       if (typeof fn !== "function") {
         loadPure(); loadExt(); loadNet();
-        fn = envTarget[name] ?? extEnv?.[name];
+        fn = envTarget[name] ?? pureEnv?.[name] ?? extEnv?.[name];
       }
       if (typeof fn === "function") {
         resolved = fn;
@@ -944,6 +995,7 @@ const env = new Proxy(envTarget, {
   },
 });
 const mod = new WebAssembly.Module(bytes);
+tPhase("compile");
 // Unit 32: worker isolate boot (70-120ms) is the largest net
 // startup item and cannot shrink; start the bridge before main
 // runs when the module imports net names, so boot overlaps
@@ -961,6 +1013,7 @@ if (process.env.WASM_NET_EAGER !== "0" &&
       !(i.name in envTarget)))
   require("./wasm_net_bridge.mjs").startBridge();
 const instance = new WebAssembly.Instance(mod, { env });
+tPhase("instantiate");
 memory = instance.exports.memory;
 heapGlobal = instance.exports.heap ?? null;
 table = instance.exports.table ?? null;
@@ -971,7 +1024,9 @@ if (typeof fn !== "function") {
 }
 let rc;
 try {
+  tPhase("before-main");
   rc = fn();
+  tPhase("after-main");
 } catch (e) {
   if (e && typeof e === "object" && "__wasm_exit" in e) {
     process.exitCode = e.__wasm_exit;
