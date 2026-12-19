@@ -621,4 +621,92 @@ check "reply-off-push" (let c=Store.make_conn () in ignore (Store.exec_conn c ["
              (* KILL LADDR filters on the real laddr *)
              && Store.exec_conn b ["CLIENT";"KILL";"LADDR";"127.0.0.1:1"]=Resp.Int 0L
              && Store.exec_conn b ["CLIENT";"KILL";"LADDR";Printf.sprintf "127.0.0.1:%d" lport]=Resp.Int 1L in
-      Unix.close acc; Unix.close cli; Unix.close srv; ok));check "client-kill-real2" (match Store.exec ["CLIENT";"KILL";"ID";"999999"] with Resp.Int 0L->true|_->false);check "client-kill-user-real" (let a=Store.make_conn () and b=Store.make_conn () in ignore (Store.exec_conn b ["AUTH";"killuser67967";"pw"]); match Store.exec_conn b ["CLIENT";"ID"] with Resp.Int idb -> Store.exec_conn a ["CLIENT";"KILL";"ID";Int64.to_string idb;"USER";"default"]=Resp.Int 0L && Store.exec_conn b ["PING"]=Resp.Simple "PONG" && Store.exec_conn a ["CLIENT";"KILL";"ID";Int64.to_string idb;"USER";"killuser67967"]=Resp.Int 1L && (match Store.exec_conn b ["PING"] with Resp.Error _ -> true | _ -> false) | _ -> false);check "client-setinfo-real2" (let c=Store.make_conn () in ignore (Store.exec_conn c ["CLIENT";"SETINFO";"LIB-NAME";"kitlib"]); match Store.exec_conn c ["CLIENT";"INFO"] with Resp.Bulk (Some s)->(let rec f i= i+16<=String.length s && (String.sub s i 16="lib-name=kitlib " || f (i+1)) in f 0)|_->false);check "client-no-evict-real" (let has hay needle = let lh=String.length hay and ln=String.length needle in let rec go i = i+ln<=lh && (String.sub hay i ln=needle || go (i+1)) in go 0 in let c=Store.make_conn () and d=Store.make_conn () in Store.exec_conn c ["CLIENT";"NO-EVICT";"ON"]=Resp.Simple "OK" && (match Store.exec_conn c ["CLIENT";"INFO"] with Resp.Bulk (Some s)->has s "flags=Ne " |_->false) && (match Store.exec_conn d ["CLIENT";"INFO"] with Resp.Bulk (Some s)->has s "flags=N " |_->false) && Store.exec_conn c ["CLIENT";"NO-EVICT";"off"]=Resp.Simple "OK" && (match Store.exec_conn c ["CLIENT";"INFO"] with Resp.Bulk (Some s)->has s "flags=N " && not (has s "flags=Ne") |_->false));check "client-no-touch-real2" (let c=Store.make_conn () in ignore (Store.exec_conn c ["CLIENT";"NO-TOUCH";"ON"]); match Store.exec_conn c ["CLIENT";"INFO"] with Resp.Bulk (Some s)->(let rec f i= i+8<=String.length s && (String.sub s i 8="flags=NT" || f (i+1)) in f 0)|_->false);print_endline "redis tests OK"
+      Unix.close acc; Unix.close cli; Unix.close srv; ok));check "client-kill-real2" (match Store.exec ["CLIENT";"KILL";"ID";"999999"] with Resp.Int 0L->true|_->false);check "client-kill-user-real" (let a=Store.make_conn () and b=Store.make_conn () in ignore (Store.exec_conn b ["AUTH";"killuser67967";"pw"]); match Store.exec_conn b ["CLIENT";"ID"] with Resp.Int idb -> Store.exec_conn a ["CLIENT";"KILL";"ID";Int64.to_string idb;"USER";"default"]=Resp.Int 0L && Store.exec_conn b ["PING"]=Resp.Simple "PONG" && Store.exec_conn a ["CLIENT";"KILL";"ID";Int64.to_string idb;"USER";"killuser67967"]=Resp.Int 1L && (match Store.exec_conn b ["PING"] with Resp.Error _ -> true | _ -> false) | _ -> false);check "client-setinfo-real2" (let c=Store.make_conn () in ignore (Store.exec_conn c ["CLIENT";"SETINFO";"LIB-NAME";"kitlib"]); match Store.exec_conn c ["CLIENT";"INFO"] with Resp.Bulk (Some s)->(let rec f i= i+16<=String.length s && (String.sub s i 16="lib-name=kitlib " || f (i+1)) in f 0)|_->false);check "client-no-evict-real" (let has hay needle = let lh=String.length hay and ln=String.length needle in let rec go i = i+ln<=lh && (String.sub hay i ln=needle || go (i+1)) in go 0 in let c=Store.make_conn () and d=Store.make_conn () in Store.exec_conn c ["CLIENT";"NO-EVICT";"ON"]=Resp.Simple "OK" && (match Store.exec_conn c ["CLIENT";"INFO"] with Resp.Bulk (Some s)->has s "flags=Ne " |_->false) && (match Store.exec_conn d ["CLIENT";"INFO"] with Resp.Bulk (Some s)->has s "flags=N " |_->false) && Store.exec_conn c ["CLIENT";"NO-EVICT";"off"]=Resp.Simple "OK" && (match Store.exec_conn c ["CLIENT";"INFO"] with Resp.Bulk (Some s)->has s "flags=N " && not (has s "flags=Ne") |_->false));check "client-no-touch-real2" (let c=Store.make_conn () in ignore (Store.exec_conn c ["CLIENT";"NO-TOUCH";"ON"]); match Store.exec_conn c ["CLIENT";"INFO"] with Resp.Bulk (Some s)->(let rec f i= i+8<=String.length s && (String.sub s i 8="flags=NT" || f (i+1)) in f 0)|_->false);check "client-pause-tcp-real" (
+  (* Server-level CLIENT PAUSE over real TCP: a held client's command is
+     buffered (no reply, not executed) until UNPAUSE/expiry, the pausing
+     client stays exempt, WRITE mode lets reads through but holds writes.
+     Store-level pause semantics are covered by client-pause-* above; this
+     covers server.ml's buffering path, previously untested. *)
+  let port = 19000 + (Unix.getpid () mod 2000) in
+  match Unix.fork () with
+  | 0 -> (try Server.serve port with _ -> ()); exit 0
+  | pid ->
+    let fds = ref [] in
+    let cleanup () =
+      List.iter (fun fd -> try Unix.close fd with _ -> ()) !fds;
+      (try Unix.kill pid Sys.sigkill with _ -> ());
+      ignore (Unix.waitpid [] pid) in
+    let contains hay needle =
+      let rec find i =
+        i + String.length needle <= String.length hay
+        && (String.sub hay i (String.length needle) = needle || find (i + 1)) in
+      find 0 in
+    (try
+       let connect () =
+         let rec try_connect n =
+           let fd = Unix.socket Unix.PF_INET Unix.SOCK_STREAM 0 in
+           try
+             Unix.connect fd (Unix.ADDR_INET (Unix.inet_addr_loopback, port));
+             fds := fd :: !fds; fd
+           with Unix.Unix_error _ ->
+             Unix.close fd;
+             if n <= 0 then raise (Failure "pause server did not start");
+             Unix.sleepf 0.05; try_connect (n - 1) in
+         try_connect 40 in
+       let send_cmd fd args =
+         let payload =
+           Resp.encode (Resp.Array (Some (List.map (fun a -> Resp.Bulk (Some a)) args))) in
+         ignore (Unix.write fd (Bytes.of_string payload) 0 (String.length payload)) in
+       let recv_until fd needle =
+         let buf = Bytes.create 4096 and acc = ref "" in
+         let rec loop tries =
+           if contains !acc needle then !acc
+           else if tries <= 0 then !acc
+           else
+             let r, _, _ = Unix.select [fd] [] [] 0.1 in
+             if r = [] then loop (tries - 1)
+             else begin
+               let n = Unix.read fd buf 0 (Bytes.length buf) in
+               if n > 0 then acc := !acc ^ Bytes.sub_string buf 0 n;
+               loop (tries - 1)
+             end in
+         loop 50 in
+       let no_reply fd secs =
+         let r, _, _ = Unix.select [fd] [] [] secs in r = [] in
+       let a = connect () and b = connect () in
+       send_cmd a ["SET"; "pausepk"; "pausev"];
+       let ok = contains (recv_until a "+OK\r\n") "+OK\r\n" in
+       (* ALL: b's PING is held with no reply; owner a still runs *)
+       send_cmd a ["CLIENT"; "PAUSE"; "5000"];
+       let ok = ok && contains (recv_until a "+OK\r\n") "+OK\r\n" in
+       send_cmd b ["PING"];
+       let ok = ok && no_reply b 0.3 in
+       send_cmd a ["PING"];
+       let ok = ok && contains (recv_until a "+PONG\r\n") "+PONG\r\n" in
+       (* UNPAUSE releases the buffered command, it is not dropped *)
+       send_cmd a ["CLIENT"; "UNPAUSE"];
+       let ok = ok && contains (recv_until a "+OK\r\n") "+OK\r\n" in
+       let ok = ok && contains (recv_until b "+PONG\r\n") "+PONG\r\n" in
+       (* WRITE: b's GET passes, b's SET is held and not yet applied *)
+       send_cmd a ["CLIENT"; "PAUSE"; "5000"; "WRITE"];
+       let ok = ok && contains (recv_until a "+OK\r\n") "+OK\r\n" in
+       send_cmd b ["GET"; "pausepk"];
+       let ok = ok && contains (recv_until b "pausev") "pausev" in
+       send_cmd b ["SET"; "pausepk"; "v2"];
+       let ok = ok && no_reply b 0.3 in
+       send_cmd a ["GET"; "pausepk"];
+       let ok = ok && contains (recv_until a "pausev") "pausev" in
+       send_cmd a ["CLIENT"; "UNPAUSE"];
+       let ok = ok && contains (recv_until a "+OK\r\n") "+OK\r\n" in
+       let ok = ok && contains (recv_until b "+OK\r\n") "+OK\r\n" in
+       send_cmd b ["GET"; "pausepk"];
+       let ok = ok && contains (recv_until b "v2") "v2" in
+       (* expiry: short pause releases b's PING on its own, after a delay *)
+       send_cmd a ["CLIENT"; "PAUSE"; "300"];
+       let ok = ok && contains (recv_until a "+OK\r\n") "+OK\r\n" in
+       let t0 = Unix.gettimeofday () in
+       send_cmd b ["PING"];
+       let ok = ok && contains (recv_until b "+PONG\r\n") "+PONG\r\n"
+                && Unix.gettimeofday () -. t0 >= 0.15 in
+       cleanup (); ok
+     with _ -> cleanup (); false));print_endline "redis tests OK"
