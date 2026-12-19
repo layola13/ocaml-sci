@@ -69,6 +69,10 @@ let tm_assign_call = ref 0.0
 let tm_assign_op = ref 0.0
 let tm_assign_other = ref 0.0
 let tm_direct = ref 0.0
+(* unit 108: check_forbidden composition counters *)
+let cnt_fb_lines = ref 0
+let cnt_fb_skip = ref 0
+let cnt_fb_scan_bytes = ref 0
 
 let read_file_lines path =
   let t_io0 = if prof_on then Unix.gettimeofday () else 0.0 in
@@ -450,6 +454,11 @@ let check_forbidden line =
         && raw.[!i0] = '@' && raw.[!i0 + 1] = 'c' && raw.[!i0 + 2] = 'o'
         && raw.[!i0 + 3] = 'n' && raw.[!i0 + 4] = 's' && raw.[!i0 + 5] = 't')
   in
+  if prof_on then begin
+    incr cnt_fb_lines;
+    if skip then incr cnt_fb_skip
+    else cnt_fb_scan_bytes := !cnt_fb_scan_bytes + n
+  end;
   if skip then ()
   else begin
     let bad tok =
@@ -3238,7 +3247,9 @@ let flatten_lines ~extra_paths root_lines =
   let root_lines = materialize_target_native root_lines in
   delta "materialize" (Printf.sprintf " lines=%d" (List.length root_lines));
   List.iter (check_forbidden) root_lines;
-  delta "check_forbidden" "";
+  delta "check_forbidden"
+    (Printf.sprintf " lines=%d skip=%d scan_bytes=%d" !cnt_fb_lines
+       !cnt_fb_skip !cnt_fb_scan_bytes);
   let after_macros = collect_macros ctx root_lines in
   delta "collect_macros"
     (Printf.sprintf " lines=%d" (List.length after_macros));
