@@ -2745,6 +2745,113 @@ let collect_reg_ids it (sig_ : func_sig) (insts : instruction list) =
   let pairs = List.rev !order in
   (List.map fst pairs, List.map snd pairs)
 
+(* unit 118: collect_reg_ids + use_counts + defined_regs + has_*
+   flags in one insts scan (was three traversals in emit_function,
+   each re-hashing every register name).  Collect order is exactly
+   collect_reg_ids order; uses/defined semantics are use_counts /
+   the unit 94d scan verbatim.  has_inline_release depends on
+   owning/fresh/reg_prim, so release ids are collected for the
+   caller to judge.  Arrays are sized at scan-time intern_size;
+   consumers bounds-check (arr_mem / uses_of), and registers
+   interned later (dvi extra) never occur in insts. *)
+let collect_uses_defined it (sig_ : func_sig) (insts : instruction list) =
+  let n = intern_size it in
+  let seen = Array.make n false in
+  let uses = Array.make n 0 in
+  let defined = Array.make n false in
+  let order = ref [] in
+  let release_ids = ref [] in
+  let has_alloc = ref false in
+  let has_cmpxchg_ok = ref false in
+  let has_indirect = ref false in
+  let has_branch = ref false in
+  let add_id r i =
+    if not seen.(i) then begin
+      seen.(i) <- true;
+      order := (r, i) :: !order
+    end
+  in
+  let add r = add_id r (id_of it r) in
+  let use r =
+    let i = id_of it r in
+    add_id r i;
+    uses.(i) <- uses.(i) + 1
+  in
+  let def r =
+    let i = id_of it r in
+    add_id r i;
+    defined.(i) <- true
+  in
+  let use_value = function Reg r -> use r | _ -> () in
+  List.iter
+    (fun p ->
+       let i = id_of it p.pname in
+       add_id p.pname i;
+       defined.(i) <- true)
+    sig_.params;
+  List.iter
+    (fun inst ->
+       match inst.body with
+       | Alloc { dst; size; _ } ->
+           has_alloc := true; def dst; use_value size
+       | Load { dst; base; _ } -> def dst; use base
+       | Store { base; value; _ } -> use base; use_value value
+       | Atomic_load { dst; base; _ } -> def dst; use base
+       | Atomic_store { base; value; _ } -> use base; use_value value
+       | Cmpxchg { dst; ok; base; expected; new_value; _ } ->
+           def dst;
+           (match ok with
+            | Some r -> has_cmpxchg_ok := true; add r
+            | None -> ());
+           use base; use_value expected; use_value new_value
+       | Atomic_rmw { dst; base; value; _ } ->
+           def dst; use base; use_value value
+       | Borrow { dst; src; _ } -> def dst; use src
+       | Move_inst r -> add r
+       | Release r ->
+           let i = id_of it r in
+           add_id r i;
+           release_ids := i :: !release_ids
+       | Assign { dst; src } -> def dst; use_value src
+       | Op { dst; a; b; c; _ } ->
+           def dst; use_value a;
+           (match b with Some v -> use_value v | None -> ());
+           (match c with Some v -> use_value v | None -> ())
+       | Ptr_add { dst; base; off } -> def dst; use base; use_value off
+       | Br { cond; _ } -> has_branch := true; use cond
+       | Br_null { reg; _ } -> has_branch := true; use reg
+       | Jmp _ -> has_branch := true
+       | Call { dst; args; _ } ->
+           (match dst with Some r -> def r | None -> ());
+           List.iter (fun arg -> use_value arg.aval) args
+       | Call_indirect { dst; fn; args; _ } ->
+           has_indirect := true;
+           (match dst with Some r -> def r | None -> ());
+           use_value fn;
+           List.iter (fun arg -> use_value arg.aval) args
+       | Try_op { dst; src } -> def dst; use src
+       | Try_bare r -> use r
+       | Panic v -> use_value v
+       | Panic_msg { code; msg; len } ->
+           use_value code;
+           (match msg with Some v -> use_value v | None -> ());
+           (match len with Some v -> use_value v | None -> ())
+       | Return (Some v) -> use_value v
+       | Raw_cast { dst; src } | Assume_safe { dst; src } ->
+           def dst; use src
+       | Assume_borrow { dst; src; _ } -> def dst; use src
+       | Transfer { container; value_reg } -> use container; use value_reg
+       | Memcpy { dst; src; n } | Memmove { dst; src; n } ->
+           use_value dst; use_value src; use_value n
+       | Memset { dst; val_byte; n } ->
+           use_value dst; use_value val_byte; use_value n
+       | Rdtsc r -> def r
+       | _ -> ())
+    insts;
+  let pairs = List.rev !order in
+  (List.map fst pairs, List.map snd pairs, uses, defined,
+   !has_alloc, !has_cmpxchg_ok, !has_indirect, !has_branch,
+   !release_ids)
 
 let intern_ensure it (sig_ : func_sig) insts =
   (* unit 114: same register positions as collect_regs, but
@@ -5495,14 +5602,13 @@ let emit_function it m lay type_index_of returns_owning alloc_helper
   let prof_t0 = Sys.time () in
   if Sys.getenv_opt "SA_WASM_AUDIT" <> None then
     audit_loops segment_of_label segments;
-  let (regs, reg_ids) = collect_reg_ids it sig_ insts in
+  let (regs, reg_ids, uses, defined_regs, has_alloc, has_cmpxchg_ok,
+       has_indirect, has_branch, release_ids) =
+    collect_uses_defined it sig_ insts in
   (* unit 91c: shared __dvi_ locals for guard-branch leaf inline
      bodies (only in functions that call_indirect) *)
   let (regs, reg_ids) =
-    if not (List.exists
-              (fun inst -> match inst.body with
-                 | Call_indirect _ -> true | _ -> false)
-              insts)
+    if not has_indirect
     then (regs, reg_ids)
     else begin
       let extra = ref [] in
@@ -5543,55 +5649,21 @@ let emit_function it m lay type_index_of returns_owning alloc_helper
     owning_fresh_of it lay returns_owning sig_ segments insts in
   profile_since 13 prof_t0;
   let prof_t0 = Sys.time () in
-  let defined_regs = Array.make (intern_size it) false in
-  List.iter (fun p -> defined_regs.(id_of it p.pname) <- true) sig_.params;
-  (* unit 94d: one fused scan for defined_regs + has_* flags
-     (was six List.exists/iter passes; has_branch included) *)
-  let has_alloc = ref false in
-  let has_inline_release = ref false in
-  let has_cmpxchg_ok = ref false in
-  let has_indirect = ref false in
-  let has_branch = ref false in
-  List.iter
-    (fun inst ->
-       match inst.body with
-       | Alloc { dst; _ } ->
-           has_alloc := true;
-           defined_regs.(id_of it dst) <- true
-       | Load { dst; _ }
-       | Atomic_load { dst; _ } | Borrow { dst; _ } | Assign { dst; _ }
-       | Op { dst; _ } | Ptr_add { dst; _ } | Try_op { dst; _ }
-       | Raw_cast { dst; _ } | Assume_safe { dst; _ }
-       | Assume_borrow { dst; _ }
-       | Atomic_rmw { dst; _ } | Rdtsc dst ->
-           defined_regs.(id_of it dst) <- true
-       | Cmpxchg { dst; ok; _ } ->
-           if ok <> None then has_cmpxchg_ok := true;
-           defined_regs.(id_of it dst) <- true
-       | Call { dst = Some dst; _ } ->
-           defined_regs.(id_of it dst) <- true
-       | Call_indirect { dst; _ } ->
-           has_indirect := true;
-           (match dst with
-            | Some dst -> defined_regs.(id_of it dst) <- true
-            | None -> ())
-       | Release r ->
-           if not (is_float (match reg_prim.(id_of it r) with
-                             | Some t -> t | None -> I64))
-              && owning_regs.(id_of it r)
-              (* unit 36: a fresh release emits its inline fast
-                 path (aux blk local) even when the validated
-                 fallback is the shared helper *)
-              && (release_helper = None || fresh_regs.(id_of it r))
-           then has_inline_release := true
-       | Jmp _ | Br _ | Br_null _ -> has_branch := true
-       | _ -> ())
-    insts;
-  let has_alloc = !has_alloc in
-  let has_inline_release = !has_inline_release in
-  let has_cmpxchg_ok = !has_cmpxchg_ok in
-  let has_indirect = !has_indirect in
-  let has_branch = !has_branch in
+  (* unit 118: defined_regs + has_* came from the fused
+     collect_uses_defined scan; only has_inline_release (needs
+     owning/fresh/reg_prim) is judged here, over release ids *)
+  let has_inline_release =
+    List.exists
+      (fun i ->
+         not (is_float (match reg_prim.(i) with
+                        | Some t -> t | None -> I64))
+         && owning_regs.(i)
+         (* unit 36: a fresh release emits its inline fast
+            path (aux blk local) even when the validated
+            fallback is the shared helper *)
+         && (release_helper = None || fresh_regs.(i)))
+      release_ids
+  in
   let status_pairs =
     List.filter
       (fun (_, id) -> id < Array.length fallible_regs && fallible_regs.(id))
@@ -5659,7 +5731,7 @@ let emit_function it m lay type_index_of returns_owning alloc_helper
   profile_since 14 prof_t0;
   profile_since 2 prof_t0;
   let prof_t0 = Sys.time () in
-  let uses = use_counts it insts in
+  (* unit 118: uses came from the fused collect_uses_defined scan *)
   if Sys.getenv_opt "SA_WASM_AUDIT" <> None then begin
     audit_copies it segments uses reg_prim fallible_regs defined_regs insts;
     audit_perf it m lay segment_of_label segments uses owning_regs
