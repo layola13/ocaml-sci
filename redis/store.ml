@@ -2428,10 +2428,10 @@ type conn={mutable in_multi:bool;mutable queue:string list list;mutable watched:
   mutable track_prefixes:string list;mutable track_bcast:bool;
   mutable track_optin:bool;mutable track_optout:bool;
   mutable track_noloop:bool;mutable track_keys:string list;
-  mutable caching_next:bool option;
+  mutable caching_next:bool option;mutable in_exec:bool;
   mutable no_evict:bool;mutable no_touch:bool;mutable lib_name:string;mutable lib_ver:string;mutable reply_off:bool;mutable reply_skip_next:bool;mutable db:int;mutable resp:int;mutable user:string;mutable last_cmd:string;mutable last_argv_mem:int;mutable laddr:string;mutable fd:int}
 let conns : (int, conn) Hashtbl.t = Hashtbl.create 16
-let make_conn ()=let now=Unix.gettimeofday () in let c={in_multi=false;queue=[];watched=[];pc=make_pubsub_client ();cname=None;created=now;last=now;addr="127.0.0.1:0";killed=false;tracking=false;track_redirect=None;track_prefixes=[];track_bcast=false;track_optin=false;track_optout=false;track_noloop=false;track_keys=[];caching_next=None;no_evict=false;no_touch=false;lib_name="";lib_ver="";reply_off=false;reply_skip_next=false;db=0;resp=2;user="default";last_cmd="";last_argv_mem=0;laddr="127.0.0.1:0";fd=(-1)} in Hashtbl.replace conns c.pc.pc_id c; c
+let make_conn ()=let now=Unix.gettimeofday () in let c={in_multi=false;queue=[];watched=[];pc=make_pubsub_client ();cname=None;created=now;last=now;addr="127.0.0.1:0";killed=false;tracking=false;track_redirect=None;track_prefixes=[];track_bcast=false;track_optin=false;track_optout=false;track_noloop=false;track_keys=[];caching_next=None;in_exec=false;no_evict=false;no_touch=false;lib_name="";lib_ver="";reply_off=false;reply_skip_next=false;db=0;resp=2;user="default";last_cmd="";last_argv_mem=0;laddr="127.0.0.1:0";fd=(-1)} in Hashtbl.replace conns c.pc.pc_id c; c
 let set_conn_addr c addr = c.addr <- addr
 let set_conn_local c laddr fd = c.laddr <- laddr; c.fd <- fd
 (* Attach a real socket: addr from getpeername, laddr from getsockname,
@@ -2681,14 +2681,26 @@ let client_tracking c args =
 let client_caching c args =
   match args with
   | [v] ->
-    if not (c.tracking && (c.track_optin || c.track_optout)) then
+    if not c.tracking then
       Resp.Error
-        "ERR CLIENT CACHING can be used only when tracking is enabled with OPTIN or OPTOUT"
+        "ERR CLIENT CACHING can be called only when the client is in \
+         tracking mode with OPTIN or OPTOUT mode enabled"
     else (match String.uppercase_ascii v with
-          | "YES" -> c.caching_next <- Some true; Resp.Simple "OK"
-          | "NO" -> c.caching_next <- Some false; Resp.Simple "OK"
+          | "YES" ->
+            if c.track_optin then
+              (c.caching_next <- Some true; Resp.Simple "OK")
+            else Resp.Error
+              "ERR CLIENT CACHING YES is only valid when tracking is \
+               enabled in OPTIN mode."
+          | "NO" ->
+            if c.track_optout then
+              (c.caching_next <- Some false; Resp.Simple "OK")
+            else Resp.Error
+              "ERR CLIENT CACHING NO is only valid when tracking is \
+               enabled in OPTOUT mode."
           | _ -> Resp.Error "ERR syntax error")
-  | _ -> Resp.Error "ERR syntax error"
+  | _ -> Resp.Error
+      "ERR wrong number of arguments for 'client|caching' command"
 (* Record read keys for tracking before a non-write command runs;
    consumes a pending CLIENT CACHING decision. *)
 let tracking_record_read c args =
@@ -2707,7 +2719,7 @@ let tracking_record_read c args =
   end;
   (match List.map String.uppercase_ascii args with
    | "CLIENT" :: _ -> ()
-   | _ -> c.caching_next <- None)
+   | _ -> if not c.in_exec then c.caching_next <- None)
 
 let command_held_conn c args =
   let held = command_held ~self_id:(Some c.pc.pc_id) ~queued:c.queue args in
@@ -2727,15 +2739,15 @@ let rec exec_conn_inner c args=
  (match args with cmd::_ -> c.last_cmd <- String.lowercase_ascii cmd | [] -> ()); c.last_argv_mem <- argv_mem_of args;
  match List.map String.uppercase_ascii args with
  |"MULTI"::_ -> c.in_multi<-true;c.queue<-[];Resp.Simple "OK"
- |"DISCARD"::_ -> c.in_multi<-false;c.queue<-[];Resp.Simple "OK"
- |"WATCH"::_ -> (match args with _::ks->c.watched<-List.map (fun k->(k,Hashtbl.find_opt tbl k)) ks|_->());Resp.Simple "OK"
- |"UNWATCH"::_ -> c.watched<-[];Resp.Simple "OK"
- |"EXEC"::_ -> let q=List.rev c.queue in c.in_multi<-false;c.queue<-[];if List.exists (fun (k,v)->Hashtbl.find_opt tbl k<>v) c.watched then (c.watched<-[];Resp.Array None) else (c.watched<-[];Resp.Array (Some (List.map (exec_conn_inner c) q)))
+ |"DISCARD"::_ -> c.in_multi<-false;c.queue<-[];(if not c.in_exec then c.caching_next<-None);Resp.Simple "OK"
+ |"WATCH"::_ -> (if not c.in_exec then c.caching_next<-None);(match args with _::ks->c.watched<-List.map (fun k->(k,Hashtbl.find_opt tbl k)) ks|_->());Resp.Simple "OK"
+ |"UNWATCH"::_ -> c.watched<-[];(if not c.in_exec then c.caching_next<-None);Resp.Simple "OK"
+ |"EXEC"::_ -> let q=List.rev c.queue in c.in_multi<-false;c.queue<-[];let outer=not c.in_exec in if outer then c.in_exec<-true;let r=if List.exists (fun (k,v)->Hashtbl.find_opt tbl k<>v) c.watched then (c.watched<-[];Resp.Array None) else (c.watched<-[];Resp.Array (Some (List.map (exec_conn_inner c) q))) in if outer then (c.in_exec<-false;c.caching_next<-None);r
  |_ when c.in_multi -> c.queue<-args::c.queue;Resp.Simple "QUEUED"
  |cmd::_ when (c.pc.pc_subs<>[]||c.pc.pc_psubs<>[]) && not (List.mem cmd ["SUBSCRIBE";"PSUBSCRIBE";"UNSUBSCRIBE";"PUNSUBSCRIBE";"PING";"QUIT";"RESET";"CLIENT"]) -> Resp.Error "ERR subscribed mode: command not allowed"
- |"SELECT"::_ -> (match args with [_;n] -> (match int_of_string_opt n with Some i when i>=0 && i<16 -> c.db<-i; Resp.Simple "OK" | Some _ -> Resp.Error "ERR DB index is out of range" | None -> Resp.Error "ERR value is not an integer or out of range") | _ -> Resp.Error "ERR wrong number of arguments for 'select' command")
- |"AUTH"::_ -> (match args with [_;_] -> c.user<-"default"; Resp.Simple "OK" | [_;u;_] -> c.user<-u; Resp.Simple "OK" | _ -> Resp.Error "ERR wrong number of arguments for 'auth' command")
- |"HELLO"::_ -> (match args with _::v::_ when v="2"||v="3" -> c.resp<-int_of_string v; Resp.Array (Some [Resp.Bulk (Some "server");Resp.Bulk (Some "redis");Resp.Bulk (Some "version");Resp.Bulk (Some "7.0.0");Resp.Bulk (Some "proto");Resp.Int (Int64.of_string v);Resp.Bulk (Some "id");Resp.Int (Int64.of_int c.pc.pc_id);Resp.Bulk (Some "mode");Resp.Bulk (Some "standalone");Resp.Bulk (Some "role");Resp.Bulk (Some "master");Resp.Bulk (Some "modules");Resp.Array (Some [])]) | _ -> Resp.Error "ERR unsupported protocol version")
+ |"SELECT"::_ -> (if not c.in_exec then c.caching_next<-None);(match args with [_;n] -> (match int_of_string_opt n with Some i when i>=0 && i<16 -> c.db<-i; Resp.Simple "OK" | Some _ -> Resp.Error "ERR DB index is out of range" | None -> Resp.Error "ERR value is not an integer or out of range") | _ -> Resp.Error "ERR wrong number of arguments for 'select' command")
+ |"AUTH"::_ -> (if not c.in_exec then c.caching_next<-None);(match args with [_;_] -> c.user<-"default"; Resp.Simple "OK" | [_;u;_] -> c.user<-u; Resp.Simple "OK" | _ -> Resp.Error "ERR wrong number of arguments for 'auth' command")
+ |"HELLO"::_ -> (if not c.in_exec then c.caching_next<-None);(match args with _::v::_ when v="2"||v="3" -> c.resp<-int_of_string v; Resp.Array (Some [Resp.Bulk (Some "server");Resp.Bulk (Some "redis");Resp.Bulk (Some "version");Resp.Bulk (Some "7.0.0");Resp.Bulk (Some "proto");Resp.Int (Int64.of_string v);Resp.Bulk (Some "id");Resp.Int (Int64.of_int c.pc.pc_id);Resp.Bulk (Some "mode");Resp.Bulk (Some "standalone");Resp.Bulk (Some "role");Resp.Bulk (Some "master");Resp.Bulk (Some "modules");Resp.Array (Some [])]) | _ -> Resp.Error "ERR unsupported protocol version")
  |"CLIENT"::"SETNAME"::_ -> (match args with [_;_;n] when valid_client_name n -> c.cname<-Some n;Resp.Simple "OK" | _ -> Resp.Error "ERR syntax error")
  |"CLIENT"::"GETNAME"::_ -> (match args with [_;_] -> Resp.Bulk c.cname | _ -> Resp.Error "ERR syntax error")
  |"CLIENT"::"ID"::_ -> (match args with [_;_] -> Resp.Int (Int64.of_int c.pc.pc_id) | _ -> Resp.Error "ERR syntax error")
