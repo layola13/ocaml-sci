@@ -8,13 +8,18 @@ import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
 let cpMod = null;
 const CP = () => (cpMod ??= require("node:child_process"));
-export function makeExtEnv(H) {
-  const { memBytes, memU8, memStr, hostAlloc, storeU64, storeU32, loadU64,
-          loadU32, writeOut, callEntry, sleepMs, fmtHandle,
-          hostMalloc, handles, allocHandle, env, Z, OS, FS, fsFiles,
-          getMemory, procRpc, finishStd, noteErrno } = H;
+// Unit 100d startup: chunk builders are top-level functions
+// behind a lazy proxy with a direct name index (same pattern as
+// pure/net, units 100b/c). Before, makeExtEnv was one giant
+// function whose first call compiled the whole body, and
+// buildUntil built every chunk up to the requested name's.
+// Shared helpers/state pass through S (core chunk builds first);
+// a stale name index only loses speed (unknown names and
+// enumeration build all chunks).
+function extChunkCore(H, S) {
+  const { memBytes, memU8, memStr, hostAlloc, storeU64, storeU32, loadU64, loadU32, writeOut, callEntry, sleepMs, fmtHandle, hostMalloc, handles, allocHandle, env, Z, OS, FS, fsFiles, getMemory, procRpc, finishStd, noteErrno } = H;
   const memory = { get buffer() { return getMemory().buffer; } };
-  const allocSizes = new Map();   // ptr(BigInt) -> length
+  const { allocSizes } = S;   // ptr(BigInt) -> length
   const chans = new Map();        // id -> {q:[], cap, closed}
   const idmaps = new Map();       // unit 69: h -> Map(key -> Buffer)
   const idsets = new Map();       // unit 80: h -> Set(key)
@@ -225,7 +230,7 @@ export function makeExtEnv(H) {
     return W(W(W(totalDays * 86400n) * 1000n) + todNorm);
   };
   // hostMalloc in core records sizes via this hook for realloc
-  H.noteAllocSize = (p, len) => allocSizes.set(p, len);
+  // H.noteAllocSize set in makeExtEnv (unit 100d)
   // ---- fmt_f64 family (unit 68b; interp Printf "%.*f" and
   // f64_shortest_text). Exact decimal rounding, half-even on
   // the true binary value (JS toFixed/toExponential round
@@ -423,15 +428,12 @@ export function makeExtEnv(H) {
       return BigInt(h);
     } catch { return 0n; }
   };
-  // Unit 88c startup: the 462-method surface is built in five
-  // source-order chunks (main / fs / process / json / growvec)
-  // behind a lazy proxy: first call to a name builds chunks only
-  // up to its own (makeExtEnv full build measured ~5ms; a fmt/env
-  // program now builds chunk 0 only). Chunk name sets are
-  // disjoint (verified 170+172+56+64=462, no overrides), so
-  // stop-at-first-hit matches the old spread semantics.
-  // Enumeration (ownKeys) builds all chunks.
-  const chunkBuilders = [() => ({
+  Object.assign(S, { W, allocSizes, cbQueue, chans, civilParts, daysFromCivil, divFloor, f64Bits, f64Decomp, f64Dv, f64ExpDigits, f64ShortestText, finishParseIso, fmtDigits, fmtF64Text, fmtIntInto, fmtInto, fmtIntoBytes, gvI63, gvPanic, idmaps, idsets, isoFromMs, memory, modFloor, mpBndCounter, mutexes, padNum, parseIsoMs, roundHalfEvenDiv, stringPad, stringToCase, threadResults, timeSetField });
+}
+function extChunk0(H, S) {
+  const { memBytes, memU8, memStr, hostAlloc, storeU64, storeU32, loadU64, loadU32, writeOut, callEntry, sleepMs, fmtHandle, hostMalloc, handles, allocHandle, env, Z, OS, FS, fsFiles, getMemory, procRpc, finishStd, noteErrno } = H;
+  const { allocSizes, cbQueue, chans, civilParts, f64ShortestText, fmtF64Text, fmtIntInto, fmtInto, isoFromMs, memory, modFloor, mpBndCounter, mutexes, padNum, parseIsoMs, stringPad, stringToCase, threadResults, timeSetField } = S;
+  return {
     // fmt family (interp fmt_new handles). Handle i64 base
     // 16/8 is Printf %Lx/%Lo (unsigned two's-complement
     // digits, unit 76a fix; previously signed "-ff" form);
@@ -1446,7 +1448,12 @@ export function makeExtEnv(H) {
     // interp semantics: status codes 1 inval / 2 bad handle /
     // 3 not found / 4 permission / 5 nomem / 6 other; out-params
     // zeroed before the attempt where interp does so.
-  }), () => {
+  };
+}
+function extChunk1(H, S) {
+  const { memBytes, memU8, memStr, hostAlloc, storeU64, storeU32, loadU64, loadU32, writeOut, callEntry, sleepMs, fmtHandle, hostMalloc, handles, allocHandle, env, Z, OS, FS, fsFiles, getMemory, procRpc, finishStd, noteErrno } = H;
+  const { idmaps, idsets, memory } = S;
+
       const errCode = (e) => { noteErrno(e); return ({ ENOENT: 3n, EACCES: 4n, EPERM: 4n,
         EINVAL: 1n, EFAULT: 1n, EBADF: 2n, ENOMEM: 5n,
         EEXIST: 6n }[e?.code] ?? 6n); };
@@ -3270,15 +3277,11 @@ export function makeExtEnv(H) {
           } catch (e) { return errCode(e); }
         },
       };
-  },
-    // ---- unit 41: sa_std_process family, interp semantics.
-    // Real children live in the bridge worker (node spawn);
-    // status codes mirror fs_err_code (1 inval / 2 bad handle /
-    // 3 not found / 4 permission / 5 nomem / 6 other), out-params
-    // zeroed first where interp does so. Raw status = waitpid
-    // encoding (exit<<8 | signal); core-dump bit and stopped
-    // status are not observable via node and stay 0/-1.
-  () => {
+  }
+function extChunk2(H, S) {
+  const { memBytes, memU8, memStr, hostAlloc, storeU64, storeU32, loadU64, loadU32, writeOut, callEntry, sleepMs, fmtHandle, hostMalloc, handles, allocHandle, env, Z, OS, FS, fsFiles, getMemory, procRpc, finishStd, noteErrno } = H;
+  const { memory } = S;
+
       const errCode = (e) => { noteErrno(e); return ({ ENOENT: 3n, EACCES: 4n, EPERM: 4n,
         EINVAL: 1n, EFAULT: 1n, EBADF: 2n, ENOMEM: 5n }[e?.code] ?? 6n); };
       const procs = new Map();   // handle -> {wid,pid,pgid,pidfd,status}
@@ -3698,18 +3701,11 @@ export function makeExtEnv(H) {
         sa_std_process_spawn_stream_command_ext_groups(...a) { return commandExt("spawn_stream", "groups", a); },
         sa_std_process_spawn_stream_command_ext_chroot(...a) { return commandExt("spawn_stream", "chroot", a); },
       };
-  },
-    // ---- unit 44: sa_json_writer family + sa_json_buffer trio
-    // (adjacent: finish results are read back through them).
-    // Byte-exact mirror of interp jwriter (lib/interp.ml):
-    // separator/pending/count state machine, indent units for
-    // ws 0..6, escape table, escape_unicode UTF-8 validation,
-    // str_arr byte-array strings, nonportable nan/inf strings,
-    // plain-notation shortest f64. write_node/field_node land
-    // Codes: 0 ok, 1 invalid/incomplete, 2 bad handle.
-    // 44b: node registry + sa_json_parse/sa_json_free (adjacent,
-    // write_node needs a node source) + pretty node writing.
-  () => {
+  }
+function extChunk3(H, S) {
+  const { memBytes, memU8, memStr, hostAlloc, storeU64, storeU32, loadU64, loadU32, writeOut, callEntry, sleepMs, fmtHandle, hostMalloc, handles, allocHandle, env, Z, OS, FS, fsFiles, getMemory, procRpc, finishStd, noteErrno } = H;
+  const { memory } = S;
+
       const writers = new Map();  // handle -> writer state
       const buffers = new Map();  // handle -> Buffer
       const nodes = new Map();    // handle -> jval (unit 44b)
@@ -4740,7 +4736,11 @@ export function makeExtEnv(H) {
           return buffers.delete(Number(h)) ? 0n : 2n;
         },
       };
-  }, () => ({
+  }
+function extChunk4(H, S) {
+  const { memBytes, memU8, memStr, hostAlloc, storeU64, storeU32, loadU64, loadU32, writeOut, callEntry, sleepMs, fmtHandle, hostMalloc, handles, allocHandle, env, Z, OS, FS, fsFiles, getMemory, procRpc, finishStd, noteErrno } = H;
+  const { gvI63, gvPanic, memory } = S;
+  return {
     // unit 77a growvec new+len: max 0 defaults to
     // 1048576; overflow panics 1216 -- interp compares
     // eff_max against Int64.to_int(Int64.max_int/elem),
@@ -4858,24 +4858,47 @@ export function makeExtEnv(H) {
     },
     sa_growvec_free(gv) { return undefined; },
 
-  })];
+  };
+}
+export function makeExtEnv(H) {
+  const S = { allocSizes: new Map() };
+  H.noteAllocSize = (p, len) => S.allocSizes.set(p, len);
+  const chunks = [
+    [extChunk0, "sa_fmt_i64 sa_fmt_u64 sa_fmt_i64_into sa_fmt_u64_into sa_fmt_f64 sa_fmt_f64_shortest sa_fmt_f64_into sa_fmt_f64_shortest_into sa_fmt_bool sa_fmt_bytes sa_fmt_bool_into sa_fmt_bytes_into storeU64 sa_fmt_buffer_data sa_fmt_buffer_len sa_fmt_buffer_free sa_fmt_buffer_write_to sa_string_from_char_code sa_string_from_code_point sa_string_from_bytes sa_string_repeat sa_string_pad_start sa_string_pad_end sa_string_to_lower_ascii sa_string_to_upper_ascii sa_string_concat sa_string_replace sa_deno_btoa sa_deno_atob sa_deno_random_uuid sa_time_get_full_year sa_time_get_month sa_time_get_date sa_time_get_hours sa_time_get_minutes sa_time_get_seconds sa_time_get_milliseconds sa_time_get_day sa_time_set_field sa_time_iso_from_unix_ms sa_time_parse_iso sa_time_format_utc civilParts default sa_time_utc_now sa_time_buffer_data sa_time_buffer_len sa_time_buffer_free sa_time_cpu_ns malloc free sa_mem_free realloc memBytes sa_mem_realloc mmap munmap mprotect fd_open fd_read fd_close signal sqlite3_prepare sqlite3_step sqlite3_finalize dlopen dlsym dlclose npm_totalmem npm_parallelism npm_isabs npm_ns_isabs npm_iseq npm_ns_iseq ee_new ee_max_listeners ee_on ee_emit sa_js_make_callback sa_js_callback_poll sa_js_value_release os_user_info ui_username hash_new hash_update hash_digest buf_length pthread_spawn sa_pthread_join pthread_drop sa_thread_current_id sa_thread_yield_now sa_thread_as_pthread_t sa_thread_into_pthread_t sa_thread_raw_pthread_join storeU32 sa_task_spawn sa_task_spawn_supervised sa_task_join sa_task_detach sa_task_current sa_task_live_count sa_task_deadlock_guard_arm sa_task_trap_info sa_task_monitor closed sa_task_net_wait sa_task_yield sa_task_sleep_ms sa_task_sleep_ns sa_coop_run_main sa_coop_take_result sa_coop_finish sa_chan_make sa_chan_send sa_chan_recv sa_chan_len sa_chan_cap sa_chan_close sa_chan_destroy sa_chan_select loadU64 sa_sync_mutex_new sa_sync_mutex_lock sa_sync_mutex_unlock sa_sync_mutex_try_lock sa_sync_waitgroup_new sa_sync_waitgroup_add sa_sync_waitgroup_done sa_sync_waitgroup_wait sa_sync_rwlock_new sa_sync_rwlock_rlock sa_sync_rwlock_runlock sa_sync_rwlock_lock sa_sync_rwlock_unlock sa_sync_once_new sa_sync_once_do sa_sync_destroy sa_global_u64_add sa_global_u64_set sa_global_u64_set_once sa_global_u64_get sa_global_bytes_set sa_global_bytes_get sa_std_compress_supported sa_std_compress_encode sa_std_compress_decode sa_std_compress_buffer_data sa_std_compress_buffer_len sa_std_compress_buffer_free sa_std_multipart_parse name ct sa_std_multipart_free sa_std_multipart_count sa_std_multipart_part_name sa_std_multipart_part_filename sa_std_multipart_part_content_type sa_std_multipart_part_header sa_std_multipart_part_body sa_std_multipart_builder_new sa_std_multipart_builder_free sa_std_multipart_builder_add_field sa_std_multipart_builder_add_file sa_std_multipart_builder_boundary sa_std_multipart_builder_content_type sa_std_multipart_builder_finish sa_std_multipart_buffer_data sa_std_multipart_buffer_len sa_std_multipart_buffer_free"],
+    [extChunk1, "EINVAL EEXIST which Number data createdAtMs isFile modifiedAtMs changedAtMs mode dev blksize sa_fs_file_open sa_fs_file_create FS sa_fs_file_close procRpc sa_fs_file_read sa_fs_file_read_exact sa_fs_file_write sa_fs_file_write_all sa_fs_file_flush sa_fs_file_sync sa_fs_file_sync_data sa_fs_file_truncate sa_fs_file_seek sa_fs_watch_create sa_fs_watch_add sa_fs_watch_remove sa_fs_watch_poll sa_fs_watch_next sa_fs_watch_close sa_std_fs_open_read storeU64 sa_std_fs_open_write sa_std_fs_open_options sa_std_fs_open_create_excl sa_std_fs_file_from_raw_fd sa_std_fs_file_read sa_std_read sa_std_fs_file_read_at sa_std_fs_file_read_exact_at sa_std_fs_file_write writeAll sa_std_fs_file_write_at sa_std_fs_file_write_all_at sa_std_fs_file_seek sa_std_fs_remove rmTree sa_fs_remove_file sa_fs_remove_dir sa_fs_remove_dir_all sa_fs_remove_path sa_fs_create_dir sa_fs_create_dir_mode createDir mkdirP sa_fs_make_dir sa_fs_make_dir_mode makeDir sa_fs_read_file_base64 sa_fs_read_file_view sa_fs_set_permissions sa_fs_set_times_ms sa_fs_mkdir_p sa_fs_rename pathArg sa_fs_symlink sa_fs_hard_link sa_fs_copy_file sa_fs_write_file_base64 sa_fs_mkfifo sa_fs_chown BigInt ENOENT EFAULT sa_fs_chroot sa_fs_fchown sa_fs_lchown sa_if_nametoindex sa_ifaddrs_json OS address prefix_len scope_id sa_monotonic_ns sa_idmap_new sa_idmap_free sa_idmap_set sa_idmap_set_u64 sa_idmap_get sa_idmap_get_u64 sa_idmap_has sa_idmap_len sa_idmap_remove sa_idmap_clear sa_idset_new sa_idset_free sa_idset_add sa_idset_has sa_idset_remove sa_idset_clear sa_idset_len sa_pty_spawn loadU64 file argv cols rows sa_pty_pid storeU32 sa_pty_read cap sa_pty_write sa_pty_poll timeout_ms sa_pty_resize sa_pty_kill sig sa_pty_try_wait sa_pty_winsize sa_pty_winsize_get sa_pty_winsize_set sa_pty_ioctl_int sa_pty_ioctl_ptr_int sa_pty_pts_number sa_pty_close ptyRpc sa_term_raw_enter sa_term_raw_leave sa_term_winsize envInt sub collection key secret sa_keyring_available sa_keyring_available_c sa_keyring_set krBytes sa_keyring_set_c sa_keyring_get sa_keyring_get_c sa_keyring_remove sa_keyring_remove_c sa_std_fs_exists sa_std_fs_try_exists sa_std_fs_len sa_std_fs_read_file sa_std_fs_read_to_string sa_std_fs_read_file_base64 _stdReadFile sa_std_fs_read_dir_json sa_std_fs_read_dir_entries sa_std_fs_dir_entries_get sa_std_fs_metadata_json sa_std_fs_metadata sa_std_fs_metadata_free sa_fs_metadata sa_fs_metadata_json sa_fs_metadata_free sa_fs_metadata_is_file sa_fs_metadata_is_directory sa_fs_metadata_is_symlink sa_fs_metadata_is_block_device sa_fs_metadata_is_char_device sa_fs_metadata_is_fifo sa_fs_metadata_is_socket sa_fs_metadata_len sa_fs_metadata_st_size sa_fs_metadata_mode sa_fs_metadata_st_mode sa_fs_metadata_uid sa_fs_metadata_st_uid sa_fs_metadata_gid sa_fs_metadata_st_gid sa_fs_metadata_ino sa_fs_metadata_st_ino sa_fs_metadata_dev sa_fs_metadata_st_dev sa_fs_metadata_nlink sa_fs_metadata_st_nlink sa_fs_metadata_rdev sa_fs_metadata_st_rdev sa_fs_metadata_blksize sa_fs_metadata_st_blksize sa_fs_metadata_blocks sa_fs_metadata_st_blocks sa_fs_metadata_modified_ms sa_fs_metadata_created_ms sa_fs_metadata_accessed_ms sa_fs_metadata_changed_ms sa_fs_metadata_st_atime sa_fs_metadata_st_atime_nsec sa_fs_metadata_st_mtime sa_fs_metadata_st_mtime_nsec sa_fs_metadata_st_ctime sa_fs_metadata_st_ctime_nsec sa_fs_read_dir_json sa_fs_read_dir_entries sa_fs_dir_buffer_data sa_fs_dir_buffer_len sa_fs_dir_buffer_free sa_fs_dir_entries_len sa_fs_dir_entries_entry sa_fs_dir_entries_free sa_fs_dir_entries_bulk sa_fs_dir_entry_name_ptr sa_fs_dir_entry_file_name_ptr sa_fs_dir_entry_name_len sa_fs_dir_entry_file_name_len sa_fs_dir_entry_kind sa_fs_dir_entry_ino sa_fs_dir_entry_free sa_std_fs_canonicalize sa_std_fs_read_link"],
+    [extChunk2, "EINVAL arg0 setsid groups mode pidfd storeU64 waitRaw storeU32 rpc group max cwd pgid sa_std_process_run sa_std_process_spawn sa_std_process_run_cwd sa_std_process_spawn_cwd sa_std_process_child_id sa_std_process_wait sa_std_process_wait_raw sa_std_process_try_wait sa_std_process_try_wait_raw sa_std_process_kill sa_std_process_send_signal sa_std_process_send_process_group_signal sa_std_process_kill_process_group sa_std_process_exit_status_code sa_std_process_exit_status_signal sa_std_process_exit_status_core_dumped sa_std_process_exit_status_stopped_signal sa_std_process_exit_status_continued sa_std_process_read_stdout sa_std_process_read_stderr sa_std_process_close sa_std_process_abort sa_std_process_id sa_std_process_parent_id sa_std_process_user_id sa_std_process_group_id sa_std_process_spawn_stream sa_std_process_spawn_stream_cwd sa_std_process_spawn_bidi sa_std_process_spawn_bidi_cwd sa_std_process_exec_capture sa_std_process_exec_capture_cwd sa_std_process_exec_command_ext argv uid gid chroot sa_std_process_pidfd sa_std_process_into_pidfd sa_std_pidfd_kill sa_std_pidfd_send_signal sa_std_pidfd_wait sa_std_pidfd_wait_raw sa_std_pidfd_try_wait sa_std_pidfd_try_wait_raw sa_std_process_run_command_ext sa_std_process_run_command_ext_pidfd sa_std_process_run_command_ext_uid_gid sa_std_process_run_command_ext_groups sa_std_process_run_command_ext_chroot sa_std_process_spawn_command_ext sa_std_process_spawn_command_ext_pidfd sa_std_process_spawn_command_ext_uid_gid sa_std_process_spawn_command_ext_groups sa_std_process_spawn_command_ext_chroot sa_std_process_spawn_stream_command_ext sa_std_process_spawn_stream_command_ext_pidfd sa_std_process_spawn_stream_command_ext_uid_gid sa_std_process_spawn_stream_command_ext_groups sa_std_process_spawn_stream_command_ext_chroot"],
+    [extChunk3, "addUtf8 skipWs addU default append afterValue writeScalar storeU8 storeU64 storeF64 s a o clear sa_json_writer_new chunks nonportable stack pending sa_json_writer_begin_object sa_json_writer_begin_array sa_json_writer_end_object sa_json_writer_end_array sa_json_writer_write_bool sa_json_writer_write_i64 sa_json_writer_write_f64 sa_json_writer_write_string stringText sa_json_writer_write_null sa_json_writer_write_node sa_json_writer_object_field sa_json_writer_field_string sa_json_writer_field_bool sa_json_writer_field_i64 sa_json_writer_field_f64 sa_json_writer_field_null sa_json_writer_field_node sa_json_writer_finish sa_json_writer_finish_buffer sa_json_writer_free sa_json_parse sa_json_free sa_json_object_get sa_json_object_key_at sa_json_object_get_string sa_json_object_get_bool sa_json_object_get_i64 sa_json_object_get_f64 sa_json_object_set_string sa_json_object_set_i64 sa_json_object_set_f64 sa_json_object_set_bool sa_json_object_set_null sa_json_object_set_node sa_json_object_remove sa_json_kind sa_json_array_get sa_json_as_bool sa_json_as_i64 sa_json_as_f64 sa_json_array_push_string sa_json_array_push_i64 sa_json_array_push_f64 sa_json_array_push_bool sa_json_array_push_null sa_json_array_push_node sa_json_string_ptr sa_json_string_len sa_json_value_count sa_json_stringify sa_json_scanner_new text sa_json_scanner_feed sa_json_scanner_end_input sa_json_scanner_next storeU32 scanToken sa_json_scanner_free sa_json_stream_new ended sa_json_stream_next sa_json_stream_get_slice_ptr sa_json_stream_get_slice_len sa_json_stream_free sa_json_buffer_data sa_json_buffer_len sa_json_buffer_free"],
+    [extChunk4, "sa_growvec_new gvPanic storeU64 sa_growvec_len sa_growvec_data_ptr sa_growvec_push Number sa_growvec_capacity sa_growvec_reserved sa_growvec_extend_from_slice sa_growvec_is_empty sa_growvec_free"],
+  ];
   const built = {};
-  let nextChunk = 0;
-  const buildUntil = (name) => {
-    while (!(name in built) && nextChunk < chunkBuilders.length)
-      Object.assign(built, chunkBuilders[nextChunk++]());
+  const done = new Set();
+  let coreDone = false;
+  const build = (idx) => {
+    if (done.has(idx)) return;
+    done.add(idx);
+    if (!coreDone) { coreDone = true; extChunkCore(H, S); }
+    Object.assign(built, chunks[idx][0](H, S));
+  };
+  const buildFor = (name) => {
+    if (name in built) return built[name];
+    for (let i = 0; i < chunks.length; i++)
+      if (chunks[i][1].split(" ").includes(name)) {
+        build(i);
+        if (name in built) return built[name];
+        break;
+      }
+    for (let i = 0; i < chunks.length; i++) build(i);
     return built[name];
   };
-  const buildAll = () => {
-    while (nextChunk < chunkBuilders.length)
-      Object.assign(built, chunkBuilders[nextChunk++]());
-  };
   return new Proxy(built, {
-    get(t, name) { return name in t ? t[name] : buildUntil(name); },
-    has(t, name) { return name in t || buildUntil(name) !== undefined; },
-    ownKeys(t) { buildAll(); return Reflect.ownKeys(t); },
+    get(t, name) { return name in t ? t[name] : buildFor(name); },
+    has(t, name) { return name in t || buildFor(name) !== undefined; },
+    ownKeys(t) {
+      for (let i = 0; i < chunks.length; i++) build(i);
+      return Reflect.ownKeys(t);
+    },
     getOwnPropertyDescriptor(t, name) {
-      if (!(name in t)) buildUntil(name);
+      if (!(name in t)) buildFor(name);
       return Reflect.getOwnPropertyDescriptor(t, name);
     },
   });
