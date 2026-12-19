@@ -3054,4 +3054,39 @@ check "move-acl-cat"
      | Resp.Array (Some xs) -> List.mem (Resp.Bulk (Some "move")) xs
      | _ -> false in
    mem "keyspace" && mem "write" && mem "fast" && not (mem "read"));
-check "bzpopmin-real" (ignore (Store.exec ["ZADD";"bzk";"1";"a";"2";"b"]); match Store.exec ["BZPOPMIN";"bzk";"0"] with Resp.Array (Some [Resp.Bulk (Some "bzk");Resp.Bulk (Some "a");_])->true|_->false);print_endline "redis tests OK"
+check "bzpopmin-real" (ignore (Store.exec ["ZADD";"bzk";"1";"a";"2";"b"]); match Store.exec ["BZPOPMIN";"bzk";"0"] with Resp.Array (Some [Resp.Bulk (Some "bzk");Resp.Bulk (Some "a");_])->true|_->false);check "bzpopmin-timeout0-blocks-until-data"
+  (ignore (Store.exec ["DEL"; "bz0min"]);
+   let result = ref (Resp.Error "pending") in
+   let t0 = Unix.gettimeofday () in
+   let th = Thread.create (fun () -> result := Store.exec ["BZPOPMIN"; "bz0min"; "0"]) () in
+   Unix.sleepf 0.25;
+   let still_blocked = !result = Resp.Error "pending" in
+   ignore (Store.exec ["ZADD"; "bz0min"; "3"; "m3"]);
+   Thread.join th;
+   still_blocked && Unix.gettimeofday () -. t0 >= 0.2
+   && (match !result with
+       | Resp.Array (Some [Resp.Bulk (Some "bz0min"); Resp.Bulk (Some "m3"); _]) -> true
+       | _ -> false));
+check "bzpopmax-timeout0-blocks-until-data"
+  (ignore (Store.exec ["DEL"; "bz0max"]);
+   let result = ref (Resp.Error "pending") in
+   let th = Thread.create (fun () -> result := Store.exec ["BZPOPMAX"; "bz0max"; "0"]) () in
+   Unix.sleepf 0.25;
+   let still_blocked = !result = Resp.Error "pending" in
+   ignore (Store.exec ["ZADD"; "bz0max"; "9"; "m9"]);
+   Thread.join th;
+   still_blocked
+   && (match !result with
+       | Resp.Array (Some [Resp.Bulk (Some "bz0max"); Resp.Bulk (Some "m9"); _]) -> true
+       | _ -> false));
+check "bzpopmin-timeout-positive-expires"
+  (ignore (Store.exec ["DEL"; "bzexp"]);
+   let t0 = Unix.gettimeofday () in
+   let r = Store.exec ["BZPOPMIN"; "bzexp"; "0.2"] in
+   let elapsed = Unix.gettimeofday () -. t0 in
+   r = Resp.Array None && elapsed >= 0.15 && elapsed < 2.0);
+check "bzpopmin-timeout-invalid"
+  (match Store.exec ["BZPOPMIN"; "bzexp"; "abc"] with Resp.Error _ -> true | _ -> false);
+check "bzpopmax-timeout-negative"
+  (match Store.exec ["BZPOPMAX"; "bzexp"; "-1"] with Resp.Error _ -> true | _ -> false);
+print_endline "redis tests OK"
