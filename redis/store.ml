@@ -4025,13 +4025,45 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
  | "INCR"::_, _::k::_ ->
    if exists k && not (Hashtbl.mem tbl k) then Resp.Error wrong else (match (match Hashtbl.find_opt tbl k with None->Some 0L|Some v->Int64.of_string_opt v) with None->Resp.Error "ERR value is not an integer or out of range"|Some cur->if cur=Int64.max_int then Resp.Error "ERR increment or decrement would overflow" else let nv=Int64.add cur 1L in Hashtbl.replace tbl k (Int64.to_string nv); Resp.Int nv)
  | "TYPE"::_, _::k::_ -> Resp.Simple (if Hashtbl.mem tbl k || Hashtbl.mem hlls k then "string" else if Hashtbl.mem hashes k then "hash" else if Hashtbl.mem lists k then "list" else if Hashtbl.mem sets k then "set" else if Hashtbl.mem zsets k then "zset" else if Hashtbl.mem streams k then "stream" else "none")
- | "HSET"::_, _::k::rest -> let h = match Hashtbl.find_opt hashes k with Some h -> h | None -> let h = Hashtbl.create 16 in Hashtbl.replace hashes k h; h in let rec go n = function f::v::t -> let isnew = not (Hashtbl.mem h f) in Hashtbl.replace h f v; Hashtbl.remove hexpiry (k,f); go (n + if isnew then 1 else 0) t | _ -> n in Resp.Int (Int64.of_int (go 0 rest))
- | "HGET"::_, _::k::f::_ -> Resp.Bulk (match Hashtbl.find_opt hashes k with Some h->Hashtbl.find_opt h f|None->None)
- | "LPUSH"::_, _::k::vs -> let r=match Hashtbl.find_opt lists k with Some r->r|None->let r=ref[] in Hashtbl.replace lists k r;r in r:=List.rev vs @ !r; Resp.Int (Int64.of_int (List.length !r))
- | "RPUSH"::_, _::k::vs -> let r=match Hashtbl.find_opt lists k with Some r->r|None->let r=ref[] in Hashtbl.replace lists k r;r in r:=!r@vs; Resp.Int (Int64.of_int (List.length !r))
- | "LLEN"::_, _::k::_ -> Resp.Int (Int64.of_int (match Hashtbl.find_opt lists k with Some r->List.length !r|None->0))
- | "SADD"::_, _::k::vs -> if exists k && not (Hashtbl.mem sets k) then Resp.Error wrong else let h=match Hashtbl.find_opt sets k with Some h->h|None->let h=Hashtbl.create 16 in Hashtbl.replace sets k h;h in Resp.Int (Int64.of_int (List.fold_left (fun a v->if Hashtbl.mem h v then a else (Hashtbl.replace h v ();a+1)) 0 vs))
- | "SISMEMBER"::_, _::k::v::_ -> Resp.Int (match Hashtbl.find_opt sets k with Some h->if Hashtbl.mem h v then 1L else 0L|None->0L)
+ | "HSET"::_, _::k::rest ->
+   if rest = [] || List.length rest mod 2 = 1 then
+     Resp.Error "ERR wrong number of arguments for 'hset' command"
+   else if exists k && not (Hashtbl.mem hashes k) then Resp.Error wrong
+   else
+     let h = match Hashtbl.find_opt hashes k with
+       | Some h -> h
+       | None -> let h = Hashtbl.create 16 in Hashtbl.replace hashes k h; h in
+     let rec go n = function
+       | f::v::t ->
+         let isnew = not (Hashtbl.mem h f) in
+         Hashtbl.replace h f v; Hashtbl.remove hexpiry (k,f);
+         go (n + if isnew then 1 else 0) t
+       | _ -> n in
+     Resp.Int (Int64.of_int (go 0 rest))
+ | "HSET"::_, _ -> Resp.Error "ERR wrong number of arguments for 'hset' command"
+ | "HGET"::_, [_;k;f] ->
+   (match Hashtbl.find_opt hashes k with
+    | Some h -> Resp.Bulk (Hashtbl.find_opt h f)
+    | None -> if exists k then Resp.Error wrong else Resp.Bulk None)
+ | "HGET"::_, _ -> Resp.Error "ERR wrong number of arguments for 'hget' command"
+ | "LPUSH"::_, _::k::vs ->
+   if vs=[] then Resp.Error "ERR wrong number of arguments for 'lpush' command"
+   else if exists k && not (Hashtbl.mem lists k) then Resp.Error wrong
+   else let r=match Hashtbl.find_opt lists k with Some r->r|None->let r=ref[] in Hashtbl.replace lists k r;r in r:=List.rev vs @ !r; Resp.Int (Int64.of_int (List.length !r))
+ | "RPUSH"::_, _::k::vs ->
+   if vs=[] then Resp.Error "ERR wrong number of arguments for 'rpush' command"
+   else if exists k && not (Hashtbl.mem lists k) then Resp.Error wrong
+   else let r=match Hashtbl.find_opt lists k with Some r->r|None->let r=ref[] in Hashtbl.replace lists k r;r in r:=!r@vs; Resp.Int (Int64.of_int (List.length !r))
+ | "LLEN"::_, [_;k] ->
+   if exists k && not (Hashtbl.mem lists k) then Resp.Error wrong
+   else Resp.Int (Int64.of_int (match Hashtbl.find_opt lists k with Some r->List.length !r|None->0))
+ | "LPUSH"::_, _ -> Resp.Error "ERR wrong number of arguments for 'lpush' command"
+ | "RPUSH"::_, _ -> Resp.Error "ERR wrong number of arguments for 'rpush' command"
+ | "LLEN"::_, _ -> Resp.Error "ERR wrong number of arguments for 'llen' command"
+ | "SADD"::_, _::k::vs -> if vs=[] then Resp.Error "ERR wrong number of arguments for 'sadd' command" else if exists k && not (Hashtbl.mem sets k) then Resp.Error wrong else let h=match Hashtbl.find_opt sets k with Some h->h|None->let h=Hashtbl.create 16 in Hashtbl.replace sets k h;h in Resp.Int (Int64.of_int (List.fold_left (fun a v->if Hashtbl.mem h v then a else (Hashtbl.replace h v ();a+1)) 0 vs))
+ | "SISMEMBER"::_, [_;k;v] -> if exists k && not (Hashtbl.mem sets k) then Resp.Error wrong else Resp.Int (match Hashtbl.find_opt sets k with Some h->if Hashtbl.mem h v then 1L else 0L|None->0L)
+ | "SADD"::_, _ -> Resp.Error "ERR wrong number of arguments for 'sadd' command"
+ | "SISMEMBER"::_, _ -> Resp.Error "ERR wrong number of arguments for 'sismember' command"
  | "SMISMEMBER"::_, _::k::vs ->
    if vs=[] then Resp.Error "ERR wrong number of arguments for 'smismember' command"
    else (match Hashtbl.find_opt sets k with
@@ -4321,7 +4353,8 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
                         Resp.Array (Some (List.map (fun v -> Resp.Bulk (Some v)) popped))])))
            in go keys))
  | "LMPOP"::_, _ -> Resp.Error "ERR wrong number of arguments for 'lmpop' command"
- | "SREM"::_, _::k::vs -> Resp.Int (Int64.of_int (match Hashtbl.find_opt sets k with Some h->let n=List.fold_left (fun a v->if Hashtbl.mem h v then (Hashtbl.remove h v;a+1) else a) 0 vs in if Hashtbl.length h=0 then remove_all k; n|None->0))
+ | "SREM"::_, _::k::vs -> if vs=[] then Resp.Error "ERR wrong number of arguments for 'srem' command" else if exists k && not (Hashtbl.mem sets k) then Resp.Error wrong else Resp.Int (Int64.of_int (match Hashtbl.find_opt sets k with Some h->let n=List.fold_left (fun a v->if Hashtbl.mem h v then (Hashtbl.remove h v;a+1) else a) 0 vs in if Hashtbl.length h=0 then remove_all k; n|None->0))
+ | "SREM"::_, _ -> Resp.Error "ERR wrong number of arguments for 'srem' command"
  | "SMOVE"::_, [_; src; dst; member] ->
      ignore (expired dst);
      (match Hashtbl.find_opt sets src with
@@ -4387,7 +4420,8 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
  | "LINDEX"::_, _::k::i::_ -> (match int_of_string_opt i with None->Resp.Error "ERR value is not an integer or out of range"|Some iv->(match Hashtbl.find_opt lists k with None->if exists k then Resp.Error wrong else Resp.Bulk None|Some r->let n=List.length !r in let i=if iv<0 then n+iv else iv in Resp.Bulk (if i<0||i>=n then None else Some (List.nth !r i))))
  | "HKEYS"::_, _::k::_ -> (match Hashtbl.find_opt hashes k with None->if exists k then Resp.Error wrong else Resp.Array (Some []) | Some h->Resp.Array (Some (Hashtbl.fold (fun f _ a->Resp.Bulk (Some f)::a) h [])))
  | "HVALS"::_, _::k::_ -> (match Hashtbl.find_opt hashes k with None->if exists k then Resp.Error wrong else Resp.Array (Some []) | Some h->Resp.Array (Some (Hashtbl.fold (fun _ v a->Resp.Bulk (Some v)::a) h [])))
- | "HMGET"::_, _::k::fs -> (match Hashtbl.find_opt hashes k with None->if exists k then Resp.Error wrong else Resp.Array (Some (List.map (fun _->Resp.Bulk None) fs)) | Some h->Resp.Array (Some (List.map (fun f->Resp.Bulk (Hashtbl.find_opt h f)) fs)))
+ | "HMGET"::_, _::k::(_::_ as fs) -> (match Hashtbl.find_opt hashes k with None->if exists k then Resp.Error wrong else Resp.Array (Some (List.map (fun _->Resp.Bulk None) fs)) | Some h->Resp.Array (Some (List.map (fun f->Resp.Bulk (Hashtbl.find_opt h f)) fs)))
+ | "HMGET"::_, _ -> Resp.Error "ERR wrong number of arguments for 'hmget' command"
  | "LPUSHX"::_, _::k::vs -> (match Hashtbl.find_opt lists k with None->if exists k then Resp.Error wrong else Resp.Int 0L | Some r->r:=List.rev vs @ !r; Resp.Int (Int64.of_int (List.length !r)))
  | "RPUSHX"::_, _::k::vs -> (match Hashtbl.find_opt lists k with None->if exists k then Resp.Error wrong else Resp.Int 0L | Some r->r:=!r@vs; Resp.Int (Int64.of_int (List.length !r)))
  | "LSET"::_, _::k::i::v::_ -> (match int_of_string_opt i with None->Resp.Error "ERR value is not an integer or out of range"|Some iv->(match Hashtbl.find_opt lists k with None->if exists k then Resp.Error wrong else Resp.Error "ERR no such key" | Some r->let n=List.length !r in let i=if iv<0 then n+iv else iv in if i<0||i>=n then Resp.Error "ERR index out of range" else (r:=List.mapi (fun j x->if j=i then v else x) !r; Resp.Simple "OK")))
@@ -4444,7 +4478,8 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
      | None -> if exists k then Resp.Error wrong else Resp.Array (Some (List.map (fun _->Resp.Bulk None) ms)))
  | "SETNX"::_, _::k::v::_ -> if exists k then Resp.Int 0L else (Hashtbl.replace tbl k v; Resp.Int 1L)
  | "GETDEL"::_, _::k::_ -> if exists k && not (Hashtbl.mem tbl k) then Resp.Error wrong else (match Hashtbl.find_opt tbl k with Some v->remove_all k; Resp.Bulk (Some v)|None->Resp.Bulk None)
- | "HSETNX"::_, _::k::f::v::_ -> (match Hashtbl.find_opt hashes k with Some h->if Hashtbl.mem h f then Resp.Int 0L else (Hashtbl.replace h f v; Resp.Int 1L) | None->if exists k then Resp.Error wrong else let h=Hashtbl.create 16 in Hashtbl.replace h f v; Hashtbl.replace hashes k h; Resp.Int 1L)
+ | "HSETNX"::_, _::k::f::v::[] -> (match Hashtbl.find_opt hashes k with Some h->if Hashtbl.mem h f then Resp.Int 0L else (Hashtbl.replace h f v; Resp.Int 1L) | None->if exists k then Resp.Error wrong else let h=Hashtbl.create 16 in Hashtbl.replace h f v; Hashtbl.replace hashes k h; Resp.Int 1L)
+ | "HSETNX"::_, _ -> Resp.Error "ERR wrong number of arguments for 'hsetnx' command"
  | "HINCRBY"::_, _::k::f::d::_ -> (match Hashtbl.find_opt hashes k with None->if exists k then Resp.Error wrong else (match (try Some (Int64.of_string d) with _->None) with None->Resp.Error "ERR value is not an integer or out of range"|Some delta->let h=Hashtbl.create 16 in Hashtbl.replace h f (Int64.to_string delta); Hashtbl.replace hashes k h; Resp.Int delta) | Some h->(match (try Some (Int64.of_string d) with _->None), (match Hashtbl.find_opt h f with None->Some 0L|Some v->try Some (Int64.of_string v) with _->None) with Some delta, Some cur->if (delta>0L&&cur>Int64.sub Int64.max_int delta)||(delta<0L&&cur<Int64.sub Int64.min_int delta) then Resp.Error "ERR increment or decrement would overflow" else let nv=Int64.add cur delta in Hashtbl.replace h f (Int64.to_string nv); Resp.Int nv | _->Resp.Error "ERR hash value is not an integer"))
  | "ZINCRBY"::_, _::k::d::m::_ -> (match (try Some (float_of_string d) with _->None) with None->Resp.Error "ERR value is not a valid float"|Some delta->match Hashtbl.find_opt zsets k with None->if exists k then Resp.Error wrong else if classify_float delta=FP_infinite||classify_float delta=FP_nan then Resp.Error "ERR increment would produce NaN or Infinity" else let h=Hashtbl.create 16 in Hashtbl.replace h m delta; Hashtbl.replace zsets k h; Resp.Bulk (Some (Printf.sprintf "%g" delta)) | Some h->let nv=(match Hashtbl.find_opt h m with Some f->f|None->0.)+.delta in if classify_float nv=FP_infinite||classify_float nv=FP_nan then Resp.Error "ERR increment would produce NaN or Infinity" else (Hashtbl.replace h m nv; Resp.Bulk (Some (Printf.sprintf "%g" nv))))
  | "INCRBYFLOAT"::_, _::k::d::_ -> if exists k && not (Hashtbl.mem tbl k) then Resp.Error wrong else (match (try Some (float_of_string d) with _->None), (match Hashtbl.find_opt tbl k with None->Some 0.|Some v->try Some (float_of_string v) with _->None) with Some delta, Some cur->let nv=cur+.delta in if classify_float nv=FP_infinite||classify_float nv=FP_nan then Resp.Error "ERR increment would produce NaN or Infinity" else let s=Printf.sprintf "%g" nv in Hashtbl.replace tbl k s; Resp.Bulk (Some s) | _->Resp.Error "ERR value is not a valid float")
@@ -4742,7 +4777,7 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
     | _ -> Resp.Error "ERR syntax error")
  | "ZRANDMEMBER"::_, _::k::rest ->
    (match Hashtbl.find_opt zsets k with
-    | None -> if exists k then Resp.Error wrong else (match rest with [] -> Resp.Bulk None | _ -> Resp.Array (Some []))
+    | None -> if exists k then Resp.Error wrong else (match rest with [] -> Resp.Bulk None | [cs]|[cs;_] -> (match (try Some (int_of_string cs) with _->None) with None->Resp.Error "ERR value is not an integer or out of range"|Some _->if List.length rest=2 && String.uppercase_ascii (List.nth rest 1)<>"WITHSCORES" then Resp.Error "ERR syntax error" else Resp.Array (Some [])) | _ -> Resp.Error "ERR syntax error")
     | Some h ->
       let ms = Hashtbl.fold (fun m sc a -> (m,sc)::a) h [] in
       let n = List.length ms in
