@@ -101828,6 +101828,61 @@ L_E:
     return 0
 |}) 0
     "l=0 w=110 b=0 u=0 ms=42042 ene=1 elen=0 pos=1\nok\n";
+  (* resweep43 combo: modstate plain get/set + cpu_ns +
+     descriptor current_exe/current_dir + env_get hit bytes. *)
+  run_case "sweep_combo_resweep43" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@extern sa_modstate_set(key: u64, value: u64) -> i32
+@extern sa_modstate_get(key: u64) -> u64
+@extern sa_modstate_get_u64(key: u64) -> u64
+@extern sa_env_set_var(k: ptr, klen: u64, v: ptr, vlen: u64) -> i32
+@extern sa_env_get(k: ptr, klen: u64) -> ptr
+@extern sa_env_current_exe() -> ptr
+@extern sa_env_current_dir() -> ptr
+@extern sa_time_cpu_ns() -> i64
+@extern printf(&fmt: ptr, ...) -> i32
+@const KEY = utf8:"SA_SWEEP43_HIT"
+@const VAL = utf8:"hello43"
+@const FO = utf8:"ms=%d mu=%d miss=%d hlen=%d hb=%d exe=%d dir=%d pos=%d\n"
+@main() -> i32:
+L_E:
+    r = call @sa_modstate_set(43, 43043)
+    ms = call @sa_modstate_get(43)
+    mu = call @sa_modstate_get_u64(43)
+    miss = call @sa_modstate_get(999043)
+    r2 = call @sa_env_set_var(&KEY, 14, &VAL, 7)
+    h = call @sa_env_get(&KEY, 14)
+    hlen = load h+0 as i64
+    hb = load h+16 as u8
+    exe = call @sa_env_current_exe()
+    exelen = load exe+0 as i64
+    exep = slt 0, exelen
+    dir = call @sa_env_current_dir()
+    dirlen = load dir+0 as i64
+    dirp = slt 0, dirlen
+    cpu = call @sa_time_cpu_ns()
+    pos = slt 0, cpu
+    q = call @printf(&FO, ms, mu, miss, hlen, hb, exep, dirp, pos)
+    !q
+    !pos
+    !cpu
+    !dirp
+    !dirlen
+    !dir
+    !exep
+    !exelen
+    !exe
+    !hb
+    !hlen
+    !h
+    !r2
+    !miss
+    !mu
+    !ms
+    !r
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+|}) 0
+    "ms=43043 mu=43043 miss=0 hlen=7 hb=104 exe=1 dir=1 pos=1\nok\n";
   (* printf subset (printf-eval option A): interpreter printf/
      fflush/putchar/puts mirror libc; %n and unknown conversions
      fail loudly.  Expectations differential-checked vs glibc. *)
