@@ -148,50 +148,59 @@ let resolve_import ~from_file ~extra_paths path =
       Some (String.sub path 7 (String.length path - 7))
     else None
   in
-  let attempts =
-    Util.concat_map
-      (fun base -> match find_with_stripping base path with Some c -> [ c ] | None -> [])
-      bases
-    @ Util.concat_map
-        (fun b ->
-           let p1 =
-             match find_with_stripping b path with Some c -> [ c ] | None -> []
-           in
-           let p2 =
-             match stripped with
-             | Some r ->
-                 (match find_with_stripping (Filename.concat b "sa_std") r with
-                  | Some c -> [ c ]
-                  | None -> [])
-             | None -> []
-           in
-           p1 @ p2)
-        std_bases
-    @ (* last resort: one-level sibling search under each std root's
-         parent (plugin layout: sa_plugin_deno imports the bare
-         "sa_http_client.sai" shipped by sa_plugin_http_client) *)
-    Util.concat_map
-      (fun base ->
-         let parent = dirname base in
-         let try_dir d =
-           match find_with_stripping d path with Some c -> [ c ] | None -> []
-         in
-         let direct = try_dir parent in
-         let subs =
-           try
-             Array.to_list (Sys.readdir parent)
-             |> Util.concat_map
-                  (fun name ->
-                     let d = Filename.concat parent name in
-                     if Sys.is_directory d then try_dir d else [])
-           with _ -> []
-         in
-         direct @ subs)
-      (env_list "SA_STD_PATH" @ extra_paths @ env_list "SA_PATH")
+  (* unit 93b: same attempt order as the old eager list, but stop
+     at the first hit (the eager version probed every base and ran
+     the sibling readdir search on every import) *)
+  let first_hit f xs =
+    let rec go = function
+      | [] -> None
+      | x :: r -> (match f x with Some _ as hit -> hit | None -> go r)
+    in
+    go xs
   in
-  match attempts with
-  | c :: _ -> normalize_path c
-  | [] ->
+  let hit =
+    match first_hit (fun base -> find_with_stripping base path) bases with
+    | Some _ as h -> h
+    | None ->
+        (match
+           first_hit
+             (fun b ->
+                match find_with_stripping b path with
+                | Some _ as h -> h
+                | None ->
+                    (match stripped with
+                     | Some r ->
+                         find_with_stripping (Filename.concat b "sa_std") r
+                     | None -> None))
+             std_bases
+         with
+         | Some _ as h -> h
+         | None ->
+             (* last resort: one-level sibling search under each std
+                root's parent (plugin layout: sa_plugin_deno imports
+                the bare "sa_http_client.sai" shipped by
+                sa_plugin_http_client) *)
+             first_hit
+               (fun base ->
+                  let parent = dirname base in
+                  match find_with_stripping parent path with
+                  | Some _ as h -> h
+                  | None ->
+                      (try
+                         first_hit
+                           (fun name ->
+                              let d = Filename.concat parent name in
+                              if Sys.is_directory d then
+                                find_with_stripping d path
+                              else None)
+                           (Array.to_list (Sys.readdir parent))
+                       with _ -> None))
+               (env_list "SA_STD_PATH" @ extra_paths
+                @ env_list "SA_PATH"))
+  in
+  match hit with
+  | Some c -> normalize_path c
+  | None ->
       Trap.raise_report
         (Trap.make Trap.Import_resolution_failed
            ~message:(Printf.sprintf "cannot resolve import \"%s\"" path)
@@ -200,8 +209,17 @@ let resolve_import ~from_file ~extra_paths path =
            ())
 
 let is_import_line text =
-  let t = String.trim (Util.strip_comment text) in
-  Util.starts_with t "@import"
+  (* unit 93b fast path: only a leading '@' can start an import *)
+  let n = String.length text in
+  let i = ref 0 in
+  while !i < n && (text.[!i] = ' ' || text.[!i] = '\t' || text.[!i] = '\n'
+                   || text.[!i] = '\r' || text.[!i] = '\x0c') do
+    incr i
+  done;
+  if !i >= n || text.[!i] <> '@' then false
+  else
+    let t = String.trim (Util.strip_comment text) in
+    Util.starts_with t "@import"
 
 let parse_import_path text ~file ~lineno =
   let t = String.trim (Util.strip_comment text) in
@@ -277,43 +295,13 @@ let rec collect_file ctx ~sidecar path =
 
 let is_ident_char c = Util.is_ident_char c
 
-let find_word_masked masked word =
-  let wl = String.length word and n = String.length masked in
-  let rec go i =
-    if i + wl > n then None
-    else if String.sub masked i wl = word then begin
-      let before_ok = i = 0 || not (is_ident_char masked.[i - 1]) in
-      let after = i + wl in
-      let after_ok = after >= n || not (is_ident_char masked.[after]) in
-      if before_ok && after_ok then Some i else go (i + 1)
-    end
-    else go (i + 1)
-  in
-  go 0
-
-let find_property_chain masked =
-  let n = String.length masked in
-  let ident_end i =
-    let j = ref i in
-    while !j < n && is_ident_char masked.[!j] do incr j done;
-    !j
-  in
-  let rec go i =
-    if i >= n then None
-    else if Util.is_ident_start masked.[i] then begin
-      let j = ident_end i in
-      if j < n && masked.[j] = '.' && j + 1 < n && Util.is_ident_start masked.[j + 1] then begin
-        let k = ident_end (j + 1) in
-        if k < n && masked.[k] = '.' && k + 1 < n && Util.is_ident_start masked.[k + 1] then
-          Some i
-        else go (i + 1)
-      end
-      else go (i + 1)
-    end
-    else go (i + 1)
-  in
-  go 0
-
+(* unit 93b: single-pass equivalent of the old masked-string scan
+   (mask quotes to spaces, then brace / keyword / a.b.c searches).
+   Quoted regions act as spaces for boundary purposes; an ident span
+   is a maximal run of ident chars outside quotes, so keyword
+   word-boundaries and chain adjacency match the masked version.
+   Report priority unchanged: first brace, then if/else/while/for,
+   then property chain. *)
 let check_forbidden line =
   let raw = Util.strip_comment line.text in
   let t = String.trim raw in
@@ -323,46 +311,74 @@ let check_forbidden line =
   if skip then ()
   else begin
     let n = String.length raw in
-    let masked = Bytes.make n ' ' in
-    let in_q = ref false and esc = ref false in
-    for i = 0 to n - 1 do
-      let c = raw.[i] in
-      if !esc then begin esc := false; Bytes.set masked i ' ' end
-      else if c = '\\' && !in_q then begin esc := true; Bytes.set masked i ' ' end
-      else if c = '"' then begin in_q := not !in_q; Bytes.set masked i ' ' end
-      else if !in_q then Bytes.set masked i ' '
-      else Bytes.set masked i c
-    done;
-    let masked = Bytes.to_string masked in
-    let bad tok _col =
+    let bad tok =
       trap_at Trap.Forbidden_syntax ~file:line.file ~lineno:line.lineno
         ~msg:(Printf.sprintf "forbidden syntax '%s' in SA text" tok)
         ~hint:"SA is flat: use labels + jmp/br and #def offsets, no blocks or keywords" ()
     in
-    let brace =
-      let rec go i =
-        if i >= n then None
-        else if masked.[i] = '{' then Some ("{", i)
-        else if masked.[i] = '}' then Some ("}", i)
-        else go (i + 1)
-      in
-      go 0
-    in
-    match brace with
-    | Some (tok, _) -> bad tok 0
+    let brace = ref None in
+    let kw_if = ref false and kw_else = ref false in
+    let kw_while = ref false and kw_for = ref false in
+    let chain = ref false in
+    let in_q = ref false and esc = ref false in
+    let prev_ident = ref false in
+    let i = ref 0 in
+    while !i < n do
+      let c = raw.[!i] in
+      if !esc then begin esc := false; prev_ident := false; incr i end
+      else if c = '\\' && !in_q then begin
+        esc := true; prev_ident := false; incr i
+      end
+      else if c = '"' then begin
+        in_q := not !in_q; prev_ident := false; incr i
+      end
+      else if !in_q then begin prev_ident := false; incr i end
+      else if Util.is_ident_start c then begin
+        let start = !i in
+        while !i < n && is_ident_char raw.[!i] do incr i done;
+        let len = !i - start in
+        if not !prev_ident then begin
+          match len with
+          | 2 when raw.[start] = 'i' && raw.[start + 1] = 'f' ->
+              kw_if := true
+          | 4 when raw.[start] = 'e' && raw.[start + 1] = 'l'
+                   && raw.[start + 2] = 's' && raw.[start + 3] = 'e' ->
+              kw_else := true
+          | 5 when raw.[start] = 'w' && raw.[start + 1] = 'h'
+                   && raw.[start + 2] = 'i' && raw.[start + 3] = 'l'
+                   && raw.[start + 4] = 'e' ->
+              kw_while := true
+          | 3 when raw.[start] = 'f' && raw.[start + 1] = 'o'
+                   && raw.[start + 2] = 'r' ->
+              kw_for := true
+          | _ -> ()
+        end;
+        (* property chain: span '.' ident '.' ident, raw-adjacent *)
+        if not !chain && !i + 1 < n && raw.[!i] = '.'
+           && Util.is_ident_start raw.[!i + 1] then begin
+          let j = ref (!i + 1) in
+          while !j < n && is_ident_char raw.[!j] do incr j done;
+          if !j + 1 < n && raw.[!j] = '.'
+             && Util.is_ident_start raw.[!j + 1]
+          then chain := true
+        end;
+        prev_ident := true
+      end
+      else begin
+        if (c = '{' || c = '}') && !brace = None then
+          brace := Some (String.make 1 c);
+        prev_ident := is_ident_char c;
+        incr i
+      end
+    done;
+    match !brace with
+    | Some tok -> bad tok
     | None ->
-        let kw =
-          List.find_map
-            (fun w ->
-               match find_word_masked masked w with Some _ -> Some w | None -> None)
-            [ "if"; "else"; "while"; "for" ]
-        in
-        (match kw with
-         | Some w -> bad w 0
-         | None ->
-             (match find_property_chain masked with
-              | Some _ -> bad "a.b.c" 0
-              | None -> ()))
+        if !kw_if then bad "if"
+        else if !kw_else then bad "else"
+        else if !kw_while then bad "while"
+        else if !kw_for then bad "for"
+        else if !chain then bad "a.b.c"
   end
 
 (* ---------------- macros ---------------- *)
@@ -2141,6 +2157,16 @@ let eval_if_cond ctx tok ~file ~lineno =
    only the native segment is kept.  Markers may be bare lines or
    // comments. *)
 let target_marker_of text =
+  (* unit 93b fast path: markers start (after trim) with '@' or
+     "//"; anything else cannot be a marker, skip the trim alloc *)
+  let n = String.length text in
+  let i = ref 0 in
+  while !i < n && (text.[!i] = ' ' || text.[!i] = '\t' || text.[!i] = '\n'
+                   || text.[!i] = '\r' || text.[!i] = '\x0c') do
+    incr i
+  done;
+  if !i >= n || (text.[!i] <> '@' && text.[!i] <> '/') then None
+  else
   let t = String.trim text in
   let t =
     if Util.starts_with t "//" then String.trim (String.sub t 2 (String.length t - 2))
@@ -2685,7 +2711,11 @@ let parse_file ?(extra_paths = []) path =
       insts_rev = []; inst_count = 0; expanded_counter = 0; pending_upstream = None;
       macro_serial = 0; sig_counter = 0; include_stack = []; macro_depth = 0; expanded_lines = 0 }
   in
+  let t0 = if profile_enabled () then Unix.gettimeofday () else 0.0 in
   let lines = collect_file ctx0 ~sidecar:false path in
+  if profile_enabled () then
+    Printf.eprintf "[profile] collect_file %.3fs lines=%d\n%!"
+      (Unix.gettimeofday () -. t0) (List.length lines);
   flatten_lines ~extra_paths lines
 
 let parse_string ?(filename = "<string>") ?(extra_paths = []) source =
