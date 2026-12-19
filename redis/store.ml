@@ -1251,6 +1251,7 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
  | "SCAN"::_, _ -> Resp.Array (Some [Resp.Bulk (Some "0"); Resp.Array (Some (Hashtbl.fold (fun k _ a->Resp.Bulk (Some k)::a) tbl []))])
  | "ZSCAN"::_, _::k::_ -> Resp.Array (Some [Resp.Bulk (Some "0"); Resp.Array (Some (match Hashtbl.find_opt zsets k with Some h->Hashtbl.fold (fun m sc a->Resp.Bulk (Some (Printf.sprintf "%g" sc))::Resp.Bulk (Some m)::a) h []|None->[]))])
  | "OBJECT"::"IDLETIME"::_, _::_::k::[] -> if expired k || not (exists k) then Resp.Bulk None else Resp.Int (Int64.of_int (max 0 (int_of_float (Unix.gettimeofday () -. (match Hashtbl.find_opt key_access k with Some t -> t | None -> Unix.gettimeofday ())))))
+ | "OBJECT"::"REFCOUNT"::_, _::_::k::[] -> if expired k || not (exists k) then Resp.Bulk None else Resp.Int 1L
  | "OBJECT"::"ENCODING"::_, _::_::k::[] ->
    if expired k || not (exists k) then Resp.Bulk None
    else

@@ -1458,4 +1458,4 @@ check "object-encoding-strong" (
   && (match Store.exec ["OBJECT";"ENCODING"] with Resp.Error _ -> true | _ -> false)
   && (match Store.exec ["OBJECT";"ENCODING";"oe-int";"extra"] with Resp.Error _ -> true | _ -> false)
   && (match Store.exec ["OBJECT";"BOGUS";"oe-int"] with Resp.Error _ -> true | _ -> false));
-print_endline "redis tests OK"
+check "object-refcount-real" (ignore (Store.exec ["SET";"ork";"v"]); Store.exec ["OBJECT";"REFCOUNT";"ork"]=Resp.Int 1L && Store.exec ["OBJECT";"REFCOUNT";"nosuch123"]=Resp.Bulk None);print_endline "redis tests OK"
