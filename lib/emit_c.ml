@@ -46363,6 +46363,16 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
    | Some s ->
        emit "int main(int argc, char **argv) {";
        emit "  sa_argc_g = argc; sa_argv_g = argv;";
+       (* scanf-pushback A: unbuffered stdin when scanf/getchar
+          is declared, so mixing them with raw sa_io_read loses
+          only the pushback byte (the interpreter shape), not a
+          whole libc buffer window; no-main library form is not
+          covered (registered), a program setvbuf wins after *)
+       if
+         List.exists
+           (fun e -> e.fname = "scanf" || e.fname = "getchar")
+           externs
+       then emit "  setvbuf(stdin, NULL, _IONBF, 0);";
        if has_large_repeat then emit "  sa_const_fill();";
        if s.return_fallible then begin
          emit
