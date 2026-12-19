@@ -15797,11 +15797,6 @@ function __pty_b64(bytes) {
   return bytes.length === 0 ? "-"
     : Buffer.from(bytes).toString("base64");
 }
-function __pty_spawn_cwd(file, fileLen, argv, argvLen, cols, rows,
-                        cwd, cwdLen, out) {
-  return __pty_spawn(file, fileLen, argv, argvLen, cols, rows,
-    cwd, cwdLen, out);
-}
 function __pty_spawn(file, fileLen, argv, argvLen, cols, rows, cwd, cwdLen, out) {
   out = __truncn(out);
   if (out === 0) return 1;
@@ -31381,17 +31376,11 @@ let call_js ctx dst func args =
            assign
              (Printf.sprintf "__unix_execve(%s, %s, %s, %s, %s, %s)"
                 (arg 0) (arg 1) (arg 2) (arg 3) (arg 4) (arg 5))
-       | "sa_pty_spawn_cwd" ->
-           assign
-             (Printf.sprintf
-                "__pty_spawn_cwd(%s, %s, %s, %s, %s, %s, %s, %s, %s)"
-                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4) (arg 5)
-                (arg 6) (arg 7) (arg 8))
        (* No honest single-process JS shape; -38 (ENOSYS) lets
           the generated wrapper raise Unix_error. *)
        | "sa_unix_fork" | "sa_unix_waitpid" | "sa_unix_setsid"
        | "sa_unix_setpgid" | "sa_unix_lockf" | "sa_pipe"
-       | "sa_dup2" | "sa_fcntl" | "sa_pty_master_fd" ->
+       | "sa_dup2" | "sa_fcntl" ->
            assign "-38"
        | "sa_fd_write" ->
            assign
