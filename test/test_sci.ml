@@ -101407,6 +101407,84 @@ L_N:
     call @sa_print_bytes(&ERR_MSG, 4)
     return 1
 |}) 0 "mk fdpos=1 changed=1 len=31 c=104 rm=0\nok\n";
+  run_case "sweep_combo_resweep37" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@extern __errno_location() -> ptr
+@extern fopen(&path: ptr, &mode: ptr) -> ptr
+@extern strerror(code: i32) -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@const BIG = repeat:335544320 of 'e'
+@const S21 = repeat:21 of 'Z'
+@const U = utf8:"h"
+@const MISS = utf8:"/tmp/ocaml_sci_resweep37_missing.txt"
+@const MR = utf8:"r"
+@const FMT = utf8:"el init=%d null=%d e=%d s=%s\n"
+@main() -> i32:
+L_E:
+    bp = &BIG
+    b0 = load bp+0 as u8
+    bm = load bp+167772160 as u8
+    bl = load bp+335544319 as u8
+    bn = load bp+335544320 as u8
+    sp0 = &S21
+    sb = load sp0+20 as u8
+    up = &U
+    ub = load up+0 as u8
+    k1 = eq b0, 101
+    k2 = eq bm, 101
+    k3 = eq bl, 101
+    k4 = eq bn, 0
+    k5 = eq sb, 90
+    k6 = eq ub, 104
+    s1 = add k1, k2
+    s2 = add s1, k3
+    s3 = add s2, k4
+    s4 = add s3, k5
+    s = add s4, k6
+    ok = eq s, 6
+    !b0
+    !bm
+    !bl
+    !bn
+    !sb
+    !ub
+    !k1
+    !k2
+    !k3
+    !k4
+    !k5
+    !k6
+    !s1
+    !s2
+    !s3
+    !s4
+    !s
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    p = call @__errno_location()
+    v0 = load p+0 as i32
+    f = call @fopen(&MISS, &MR)
+    isnull = eq f, 0
+    v1 = load p+0 as i32
+    store p+0, 13 as i32
+    v2 = load p+0 as i32
+    es = call @strerror(v2)
+    q = call @printf(&FMT, v0, isnull, v1, es)
+    !q
+    !v0
+    !isnull
+    !v1
+    !v2
+    !es
+    !f
+    !p
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "el init=0 null=1 e=2 s=Permission denied\nok\n";
   (* printf subset (printf-eval option A): interpreter printf/
      fflush/putchar/puts mirror libc; %n and unknown conversions
      fail loudly.  Expectations differential-checked vs glibc. *)
