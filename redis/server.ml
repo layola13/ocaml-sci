@@ -11,7 +11,7 @@ let handle_client fd =
     | Some (Resp.Array (Some xs), used) ->
       pending:=String.sub !pending used (String.length !pending-used);
       let args=List.filter_map (function Resp.Bulk (Some a)->Some a|_->None) xs in
-      let out=Resp.encode (Store.exec_conn conn args) in
+      let out=Resp.encode (Store.exec_conn conn args) ^ String.concat "" (List.map Resp.encode (Store.drain_conn conn)) in
       ignore (Unix.write fd (Bytes.of_string out) 0 (String.length out));
       drain ()
     | _ -> () in

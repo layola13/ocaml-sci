@@ -385,4 +385,52 @@ check "xgroup-unknown-subcommand" (match Store.exec ["XGROUP";"BOGUS";"xg2";"g1"
 check "xgroup-help" (match Store.exec ["XGROUP";"HELP"] with Resp.Array (Some (_::_))->true|_->false);
 check "xgroup-destroy" (Store.exec ["XGROUP";"DESTROY";"xg2";"g1"]=Resp.Int 1L);
 check "xgroup-destroy-again" (Store.exec ["XGROUP";"DESTROY";"xg2";"g1"]=Resp.Int 0L);
-check "pubsub-numsub" (Store.exec ["PUBSUB";"NUMSUB";"chan1"]=Resp.Array (Some [Resp.Bulk (Some "chan1");Resp.Int 0L]));print_endline "redis tests OK"
+(* Pub/Sub true registry: per-connection subscription sets, global counts *)
+let ps1 = Store.make_conn () and ps2 = Store.make_conn () in
+let sub_reply kind name n = Resp.Array (Some [Resp.Bulk (Some kind); Resp.Bulk (Some name); Resp.Int n]) in
+check "pubsub-subscribe-multi" (Store.exec_conn ps1 ["SUBSCRIBE";"news";"sports"]
+  = Resp.Multi [sub_reply "subscribe" "news" 1L; sub_reply "subscribe" "sports" 2L]);
+check "pubsub-subscribe-dup-no-double" (Store.exec_conn ps1 ["SUBSCRIBE";"news"] = sub_reply "subscribe" "news" 2L);
+ignore (Store.exec_conn ps2 ["SUBSCRIBE";"news"]);
+check "pubsub-psubscribe" (Store.exec_conn ps2 ["PSUBSCRIBE";"n*"] = sub_reply "psubscribe" "n*" 2L);
+check "pubsub-numsub" (Store.exec ["PUBSUB";"NUMSUB";"news";"sports";"none"]
+  = Resp.Array (Some [Resp.Bulk (Some "news"); Resp.Int 2L; Resp.Bulk (Some "sports"); Resp.Int 1L;
+                      Resp.Bulk (Some "none"); Resp.Int 0L]));
+check "pubsub-numsub-empty" (Store.exec ["PUBSUB";"NUMSUB"] = Resp.Array (Some []));
+check "pubsub-numpat" (Store.exec ["PUBSUB";"NUMPAT"] = Resp.Int 1L);
+check "pubsub-channels" (Store.exec ["PUBSUB";"CHANNELS"]
+  = Resp.Array (Some [Resp.Bulk (Some "news"); Resp.Bulk (Some "sports")]));
+check "pubsub-channels-glob" (Store.exec ["PUBSUB";"CHANNELS";"sp*"]
+  = Resp.Array (Some [Resp.Bulk (Some "sports")]));
+check "pubsub-channels-glob-q" (Store.exec ["PUBSUB";"CHANNELS";"n?ws"]
+  = Resp.Array (Some [Resp.Bulk (Some "news")]));
+check "pubsub-publish-receivers" (Store.exec ["PUBLISH";"news";"hello"] = Resp.Int 3L);
+check "pubsub-delivery-channel" (Store.drain_conn ps1
+  = [Resp.Array (Some [Resp.Bulk (Some "message"); Resp.Bulk (Some "news"); Resp.Bulk (Some "hello")])]);
+check "pubsub-delivery-pattern" (Store.drain_conn ps2
+  = [Resp.Array (Some [Resp.Bulk (Some "message"); Resp.Bulk (Some "news"); Resp.Bulk (Some "hello")]);
+     Resp.Array (Some [Resp.Bulk (Some "pmessage"); Resp.Bulk (Some "n*"); Resp.Bulk (Some "news"); Resp.Bulk (Some "hello")])]);
+check "pubsub-publish-one" (Store.exec ["PUBLISH";"sports";"goal"] = Resp.Int 1L);
+ignore (Store.drain_conn ps1);
+check "pubsub-publish-none" (Store.exec ["PUBLISH";"zzz";"x"] = Resp.Int 0L);
+check "pubsub-unsubscribe-one" (Store.exec_conn ps1 ["UNSUBSCRIBE";"sports"] = sub_reply "unsubscribe" "sports" 1L);
+check "pubsub-numsub-after-unsub" (Store.exec ["PUBSUB";"NUMSUB";"sports"]
+  = Resp.Array (Some [Resp.Bulk (Some "sports"); Resp.Int 0L]));
+check "pubsub-channels-after-unsub" (Store.exec ["PUBSUB";"CHANNELS"]
+  = Resp.Array (Some [Resp.Bulk (Some "news")]));
+check "pubsub-punsubscribe" (Store.exec_conn ps2 ["PUNSUBSCRIBE";"n*"] = sub_reply "punsubscribe" "n*" 1L);
+check "pubsub-numpat-after" (Store.exec ["PUBSUB";"NUMPAT"] = Resp.Int 0L);
+check "pubsub-unsubscribe-all" (Store.exec_conn ps1 ["UNSUBSCRIBE"] = sub_reply "unsubscribe" "news" 0L);
+check "pubsub-unsubscribe-none" (Store.exec_conn ps1 ["UNSUBSCRIBE"]
+  = Resp.Array (Some [Resp.Bulk (Some "unsubscribe"); Resp.Bulk None; Resp.Int 0L]));
+ignore (Store.exec_conn ps1 ["SUBSCRIBE";"chan1"]);
+check "pubsub-channels-class" (Store.exec ["PUBSUB";"CHANNELS";"chan[0-9]"]
+  = Resp.Array (Some [Resp.Bulk (Some "chan1")]));
+check "pubsub-channels-neg-class" (Store.exec ["PUBSUB";"CHANNELS";"chan[^0-9]"] = Resp.Array (Some []));
+ignore (Store.exec_conn ps1 ["UNSUBSCRIBE"]);
+ignore (Store.exec_conn ps2 ["UNSUBSCRIBE"]);
+check "pubsub-subscribe-arity" (match Store.exec ["SUBSCRIBE"] with Resp.Error _ -> true | _ -> false);
+check "pubsub-publish-arity" (match Store.exec ["PUBLISH";"only"] with Resp.Error _ -> true | _ -> false);
+check "pubsub-unknown-sub" (match Store.exec ["PUBSUB";"BOGUS"] with Resp.Error _ -> true | _ -> false);
+check "pubsub-help" (match Store.exec ["PUBSUB";"HELP"] with Resp.Array (Some (_::_)) -> true | _ -> false);
+print_endline "redis tests OK"

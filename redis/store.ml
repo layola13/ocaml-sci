@@ -308,8 +308,146 @@ let xautoclaim k g consumer min_idle_s start_s rest =
        Resp.Array (Some [Resp.Bulk (Some cursor);
          Resp.Array (Some (List.rev !claimed));
          Resp.Array (Some (List.rev !deleted))]))
+(* Pub/Sub: a real subscription registry. Each connection (and the implicit
+   client behind [exec]) owns its channel/pattern subscription sets; the
+   global registry is what PUBSUB CHANNELS/NUMSUB/NUMPAT and PUBLISH count.
+   Published messages are queued per receiving client and drained by the
+   server after that client's next reply (the server loop is sequential, so
+   there is no cross-connection push yet). *)
+let glob_match pat s =
+  let lp = String.length pat and ls = String.length s in
+  let memo = Hashtbl.create 64 in
+  let rec go p i =
+    match Hashtbl.find_opt memo (p, i) with
+    | Some r -> r
+    | None ->
+      let r =
+        if p >= lp then i >= ls
+        else match pat.[p] with
+          | '*' ->
+            let rec skip q = if q < lp && pat.[q] = '*' then skip (q + 1) else q in
+            let p' = skip p in
+            let rec try_at j = j <= ls && (go p' j || try_at (j + 1)) in
+            try_at i
+          | '?' -> i < ls && go (p + 1) (i + 1)
+          | '[' when p + 1 < lp ->
+            let neg, start = if pat.[p + 1] = '^' then (true, p + 2) else (false, p + 1) in
+            let rec scan q acc =
+              if q >= lp then None
+              else if pat.[q] = ']' && q > start then Some (List.rev acc, q + 1)
+              else if pat.[q] = '\\' && q + 1 < lp then scan (q + 2) ((pat.[q + 1], pat.[q + 1]) :: acc)
+              else if q + 2 < lp && pat.[q + 1] = '-' && pat.[q + 2] <> ']' then scan (q + 3) ((pat.[q], pat.[q + 2]) :: acc)
+              else scan (q + 1) ((pat.[q], pat.[q]) :: acc) in
+            (match scan start [] with
+             | Some (ranges, p') ->
+               i < ls && (let c = s.[i] in List.exists (fun (a, b) -> c >= a && c <= b) ranges <> neg)
+               && go p' (i + 1)
+             | None -> i < ls && s.[i] = '[' && go (p + 1) (i + 1))
+          | '\\' when p + 1 < lp -> i < ls && s.[i] = pat.[p + 1] && go (p + 2) (i + 1)
+          | c -> i < ls && s.[i] = c && go (p + 1) (i + 1) in
+      Hashtbl.replace memo (p, i) r; r in
+  go 0 0
+type pubsub_client = { pc_id : int; mutable pc_subs : string list;
+                       mutable pc_psubs : string list; mutable pc_queue : Resp.value list }
+let pubsub_clients : (int, pubsub_client) Hashtbl.t = Hashtbl.create 16
+let pubsub_next_id = ref 1
+let make_pubsub_client () =
+  let c = { pc_id = !pubsub_next_id; pc_subs = []; pc_psubs = []; pc_queue = [] } in
+  incr pubsub_next_id; Hashtbl.replace pubsub_clients c.pc_id c; c
+let default_pubsub_client =
+  let c = { pc_id = 0; pc_subs = []; pc_psubs = []; pc_queue = [] } in
+  Hashtbl.replace pubsub_clients 0 c; c
+let pubsub_total c = List.length c.pc_subs + List.length c.pc_psubs
+let channel_sub_count ch =
+  Hashtbl.fold (fun _ c acc -> if List.mem ch c.pc_subs then acc + 1 else acc) pubsub_clients 0
+let pubsub_arity cmd = Resp.Error (Printf.sprintf "ERR wrong number of arguments for '%s' command" cmd)
+let pubsub_reply kind name c =
+  Resp.Array (Some [Resp.Bulk (Some kind);
+                    (match name with Some n -> Resp.Bulk (Some n) | None -> Resp.Bulk None);
+                    Resp.Int (Int64.of_int (pubsub_total c))])
+let pubsub_multi = function [x] -> x | xs -> Resp.Multi xs
+let pubsub_exec c args =
+  let bulk x = Resp.Bulk (Some x) in
+  match args with
+  | [] -> None
+  | cmd :: rest ->
+    (match String.uppercase_ascii cmd, rest with
+     | "SUBSCRIBE", [] -> Some (pubsub_arity "subscribe")
+     | "SUBSCRIBE", chans ->
+       Some (pubsub_multi (List.map (fun ch ->
+         if not (List.mem ch c.pc_subs) then c.pc_subs <- c.pc_subs @ [ch];
+         pubsub_reply "subscribe" (Some ch) c) chans))
+     | "PSUBSCRIBE", [] -> Some (pubsub_arity "psubscribe")
+     | "PSUBSCRIBE", pats ->
+       Some (pubsub_multi (List.map (fun pat ->
+         if not (List.mem pat c.pc_psubs) then c.pc_psubs <- c.pc_psubs @ [pat];
+         pubsub_reply "psubscribe" (Some pat) c) pats))
+     | "UNSUBSCRIBE", [] ->
+       if c.pc_subs = [] then Some (pubsub_reply "unsubscribe" None c)
+       else let chans = c.pc_subs in
+         Some (pubsub_multi (List.map (fun ch ->
+           c.pc_subs <- List.filter (fun x -> x <> ch) c.pc_subs;
+           pubsub_reply "unsubscribe" (Some ch) c) chans))
+     | "UNSUBSCRIBE", chans ->
+       Some (pubsub_multi (List.map (fun ch ->
+         c.pc_subs <- List.filter (fun x -> x <> ch) c.pc_subs;
+         pubsub_reply "unsubscribe" (Some ch) c) chans))
+     | "PUNSUBSCRIBE", [] ->
+       if c.pc_psubs = [] then Some (pubsub_reply "punsubscribe" None c)
+       else let pats = c.pc_psubs in
+         Some (pubsub_multi (List.map (fun pat ->
+           c.pc_psubs <- List.filter (fun x -> x <> pat) c.pc_psubs;
+           pubsub_reply "punsubscribe" (Some pat) c) pats))
+     | "PUNSUBSCRIBE", pats ->
+       Some (pubsub_multi (List.map (fun pat ->
+         c.pc_psubs <- List.filter (fun x -> x <> pat) c.pc_psubs;
+         pubsub_reply "punsubscribe" (Some pat) c) pats))
+     | "PUBLISH", [ch; msg] ->
+       let receivers = ref 0 in
+       Hashtbl.iter (fun _ cl ->
+         if List.mem ch cl.pc_subs then begin
+           incr receivers;
+           cl.pc_queue <- cl.pc_queue @ [Resp.Array (Some [bulk "message"; bulk ch; bulk msg])]
+         end;
+         List.iter (fun pat ->
+           if glob_match pat ch then begin
+             incr receivers;
+             cl.pc_queue <- cl.pc_queue @ [Resp.Array (Some [bulk "pmessage"; bulk pat; bulk ch; bulk msg])]
+           end) cl.pc_psubs) pubsub_clients;
+       Some (Resp.Int (Int64.of_int !receivers))
+     | "PUBLISH", _ -> Some (pubsub_arity "publish")
+     | "PUBSUB", [] -> Some (pubsub_arity "pubsub")
+     | "PUBSUB", sub :: srest ->
+       (match String.uppercase_ascii sub, srest with
+        | "CHANNELS", [] -> Some (Resp.Array (Some (List.map bulk
+            (List.sort compare (Hashtbl.fold (fun _ cl acc ->
+               List.fold_left (fun a ch -> if List.mem ch a then a else ch :: a) acc cl.pc_subs)
+               pubsub_clients [])))))
+        | "CHANNELS", [pat] -> Some (Resp.Array (Some (List.map bulk
+            (List.sort compare (Hashtbl.fold (fun _ cl acc ->
+               List.fold_left (fun a ch -> if glob_match pat ch && not (List.mem ch a) then ch :: a else a)
+                 acc cl.pc_subs) pubsub_clients [])))))
+        | "CHANNELS", _ -> Some (pubsub_arity "pubsub|channels")
+        | "NUMSUB", chans -> Some (Resp.Array (Some (List.concat_map (fun ch ->
+            [bulk ch; Resp.Int (Int64.of_int (channel_sub_count ch))]) chans)))
+        | "NUMPAT", [] -> Some (Resp.Int (Int64.of_int
+            (Hashtbl.fold (fun _ cl acc -> acc + List.length cl.pc_psubs) pubsub_clients 0)))
+        | "NUMPAT", _ -> Some (pubsub_arity "pubsub|numpat")
+        | "HELP", _ -> Some (Resp.Array (Some (List.map bulk [
+            "PUBSUB <subcommand> [<arg> [value] [opt] ...]. Subcommands are:";
+            "CHANNELS [<pattern>]";
+            "    Return the currently active channels matching a pattern (default: all).";
+            "NUMSUB [<channel> ...]";
+            "    Return the number of subscribers for the specified channels, excluding pattern subscribers.";
+            "NUMPAT";
+            "    Return the total number of pattern subscriptions.";
+            "HELP"])))
+        | _ -> Some (Resp.Error (Printf.sprintf
+            "ERR unknown subcommand or wrong number of arguments for '%s'. Try PUBSUB HELP."
+            (String.lowercase_ascii sub))))
+     | _ -> None)
 let xread args = match args with _::"STREAMS"::k::last::_ -> (match Hashtbl.find_opt streams k with Some r -> let entries=List.filter (fun ((ms,seq),_) -> Printf.sprintf "%Ld-%Ld" ms seq > last) !r in if entries=[] then Resp.Array None else Resp.Array (Some [Resp.Array (Some [Resp.Bulk (Some k);Resp.Array (Some (List.map (fun ((ms,seq),f)->Resp.Array (Some [Resp.Bulk (Some (Printf.sprintf "%Ld-%Ld" ms seq));Resp.Array (Some (List.map (fun x->Resp.Bulk (Some x)) f))])) entries))])]) | None -> Resp.Array None) | _ -> Resp.Array None
-let exec args = (match args with _::k::_ -> ignore (expired k); purge_hexpiry k | _ -> ()); match List.map String.uppercase_ascii args, args with
+let exec_main args = (match args with _::k::_ -> ignore (expired k); purge_hexpiry k | _ -> ()); match List.map String.uppercase_ascii args, args with
  | "PING"::_, _ -> Resp.Simple "PONG"
  | "ECHO"::_, _::v::_ -> Resp.Bulk (Some v)
  | "SET"::_, _::k::v::rest ->
@@ -1559,15 +1697,6 @@ let exec args = (match args with _::k::_ -> ignore (expired k); purge_hexpiry k 
             meta := (last_id, entries_added, max_deleted);
             Resp.Simple "OK"))
  | "XSETID"::_, _ -> Resp.Error "ERR wrong number of arguments for 'xsetid' command"
- | "PUBLISH"::_, _ -> Resp.Int 0L
- | "SUBSCRIBE"::_, _::ch::_ -> Resp.Array (Some [Resp.Bulk (Some "subscribe");Resp.Bulk (Some ch);Resp.Int 1L])
- | "UNSUBSCRIBE"::_, _ -> Resp.Array (Some [Resp.Bulk (Some "unsubscribe");Resp.Bulk None;Resp.Int 0L])
- | "PSUBSCRIBE"::_, _::pat::_ -> Resp.Array (Some [Resp.Bulk (Some "psubscribe");Resp.Bulk (Some pat);Resp.Int 1L])
- | "PUNSUBSCRIBE"::_, _ -> Resp.Array (Some [Resp.Bulk (Some "punsubscribe");Resp.Bulk None;Resp.Int 0L])
- | "PUBSUB"::"CHANNELS"::_, _ -> Resp.Array (Some [])
- | "PUBSUB"::"NUMSUB"::_, _::_::chans -> Resp.Array (Some (List.concat_map (fun c -> [Resp.Bulk (Some c);Resp.Int 0L]) chans))
- | "PUBSUB"::"NUMPAT"::_, _ -> Resp.Int 0L
- | "PUBSUB"::_, _ -> Resp.Array (Some [])
  | "MULTI"::_, _ -> Resp.Simple "OK"
  | "EXEC"::_, _ -> if List.exists (fun (k,v)->Hashtbl.find_opt tbl k<>v) !watched then (watched:=[];Resp.Array None) else (watched:=[];Resp.Array (Some []))
  | "DISCARD"::_, _ -> Resp.Simple "OK"
@@ -2003,8 +2132,10 @@ let exec args = (match args with _::k::_ -> ignore (expired k); purge_hexpiry k 
      | _ -> Resp.Error "ERR syntax error")
  | cmd::_, _ -> Resp.Error ("ERR unknown command '"^String.lowercase_ascii cmd^"'")
  | [], _ -> Resp.Error "ERR empty command"
-type conn={mutable in_multi:bool;mutable queue:string list list;mutable watched:((string*string option) list)}
-let make_conn ()={in_multi=false;queue=[];watched=[]}
+let exec args = match pubsub_exec default_pubsub_client args with Some r -> r | None -> exec_main args
+type conn={mutable in_multi:bool;mutable queue:string list list;mutable watched:((string*string option) list);pc:pubsub_client}
+let make_conn ()={in_multi=false;queue=[];watched=[];pc=make_pubsub_client ()}
+let drain_conn c = let q=c.pc.pc_queue in c.pc.pc_queue<-[]; q
 let exec_conn c args=match List.map String.uppercase_ascii args with
  |"MULTI"::_ -> c.in_multi<-true;c.queue<-[];Resp.Simple "OK"
  |"DISCARD"::_ -> c.in_multi<-false;c.queue<-[];Resp.Simple "OK"
@@ -2012,4 +2143,4 @@ let exec_conn c args=match List.map String.uppercase_ascii args with
  |"UNWATCH"::_ -> c.watched<-[];Resp.Simple "OK"
  |"EXEC"::_ -> let q=List.rev c.queue in c.in_multi<-false;c.queue<-[];if List.exists (fun (k,v)->Hashtbl.find_opt tbl k<>v) c.watched then (c.watched<-[];Resp.Array None) else (c.watched<-[];Resp.Array (Some (List.map exec q)))
  |_ when c.in_multi -> c.queue<-args::c.queue;Resp.Simple "QUEUED"
- |_ -> exec args
+ |_ -> (match pubsub_exec c.pc args with Some r -> r | None -> exec_main args)
