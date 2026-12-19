@@ -2110,3 +2110,22 @@ examples186 705,535B 哈希不变，大常数
 探针逐字节同。普查 1942/1942，test_wasm
 76/76，缺口 0。契约项仍等裁决。详见
 RESULT-WASM-UNIT120.md。
+
+## unit121 自选热点
+
+定价（绝对值仍约 1.85 倍，占比为准；121c
+时本机速度恢复）：si classify 50.1
+（assign_call 22.5）、963 collect_file
+40.8（macros 16.7、forbidden 14.0、
+read_split 13.9）、si_build code 72.0。
+落地：parse_call_args 单次 rev 构建、
+classify_assignment 无逗号 lhs 跳过单元素
+表、check_forbidden 类表 Bytes+Char.code
+改 int 数组 + fb_ident 布尔表，A/B
+963_check -3.6%、si_check -2.2%（前两项
+单独平坦噪声）；op 参数 split_top_level+
+map trim 改 ca_scan 预 trim + arity 直接
+匹配，A/B 噪声级披露。examples186
+705,535B 哈希不变。普查 1942/1942，
+test_wasm 76/76，缺口 0。契约项仍等
+裁决。详见 RESULT-WASM-UNIT121.md。
