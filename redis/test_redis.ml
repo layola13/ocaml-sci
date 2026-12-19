@@ -3114,4 +3114,4 @@ check "blmove-real" (ignore (Store.exec ["RPUSH";"blms";"a";"b"]); Store.exec ["
 check "blmpop-timeout-nil" (Store.exec ["BLMPOP";"0.05";"1";"blm-empty";"LEFT"]=Resp.Array None);
 check "blmpop-wrongtype" (ignore (Store.exec ["SET";"blm-str";"v"]); (match Store.exec ["BLMPOP";"0";"1";"blm-str";"LEFT"] with Resp.Error e->String.length e>=9 && String.sub e 0 9="WRONGTYPE"|_->false));
 check "blmpop-errors" ((match Store.exec ["BLMPOP";"0";"1";"blmk";"MIDDLE"] with Resp.Error _->true|_->false) && (match Store.exec ["BLMPOP";"0";"1";"blmk";"LEFT";"COUNT";"0"] with Resp.Error _->true|_->false) && (match Store.exec ["BLMPOP";"-1";"1";"blmk";"LEFT"] with Resp.Error _->true|_->false) && Store.exec ["LRANGE";"blmk";"0";"-1"]=Resp.Array (Some [Resp.Bulk (Some "c")]));
-print_endline "redis tests OK"
+check "bzmpop-real" (ignore (Store.exec ["ZADD";"bzmk";"1";"a";"2";"b"]); match Store.exec ["BZMPOP";"0";"1";"bzmk";"MIN";"COUNT";"1"] with Resp.Array (Some [Resp.Bulk (Some "bzmk");Resp.Array (Some [Resp.Array (Some [Resp.Bulk (Some "a");_])])])->true|_->false);print_endline "redis tests OK"
