@@ -101684,6 +101684,57 @@ L_N:
     return 1
 |}) 0
     "desc len=10 s=sweep-desc miss0=1 exe_pos=1 dir_pos=1 bl=10 bf=0\nok\n";
+  (* resweep40 combo: cpu_ns (GC hole) + descriptor env +
+     modstate plain/_u64 shared table in one program. *)
+  run_case "sweep_combo_resweep40" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@extern sa_time_cpu_ns() -> i64
+@extern sa_env_set_var(k: ptr, klen: u64, v: ptr, vlen: u64) -> i32
+@extern sa_env_get(k: ptr, klen: u64) -> ptr
+@extern sa_modstate_set(key: u64, value: u64) -> i32
+@extern sa_modstate_get_u64(key: u64) -> u64
+@extern printf(&fmt: ptr, ...) -> i32
+@const KEY = utf8:"SA_SWEEP40"
+@const VAL = utf8:"cpu-desc"
+@const FO = utf8:"pos=%d inc=%d len=%d s=%.*s ms=%d\n"
+@main() -> i32:
+L_E:
+    c0 = call @sa_time_cpu_ns()
+    pos = slt 0, c0
+    i = 0
+    acc = 0
+L_LOOP:
+    acc = add acc, i
+    i = add i, 1
+    done = eq i, 20000000
+    br done -> L_OUT, L_LOOP
+L_OUT:
+    !done
+    !i
+    c1 = call @sa_time_cpu_ns()
+    inc = slt c0, c1
+    r = call @sa_env_set_var(&KEY, 10, &VAL, 8)
+    d = call @sa_env_get(&KEY, 10)
+    len = load d+0 as i64
+    bp = add d, 16
+    r2 = call @sa_modstate_set(40, 7)
+    ms = call @sa_modstate_get_u64(40)
+    q = call @printf(&FO, pos, inc, len, len, bp, ms)
+    !q
+    !ms
+    !r2
+    !bp
+    !len
+    !d
+    !r
+    !inc
+    !c1
+    !acc
+    !pos
+    !c0
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+|}) 0
+    "pos=1 inc=1 len=8 s=cpu-desc ms=7\nok\n";
   (* printf subset (printf-eval option A): interpreter printf/
      fflush/putchar/puts mirror libc; %n and unknown conversions
      fail loudly.  Expectations differential-checked vs glibc. *)
