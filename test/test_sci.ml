@@ -103605,6 +103605,181 @@ L_OUT:
     "pos=1 inc=1 acc=1 sleep_lt=1 wall_ge=1\n";
   expect_run "interp cpu ns a" cpu_ns_src 0
     "pos=1 inc=1 acc=1 sleep_lt=1 wall_ge=1\n";
+  (* emit_asm mirror A (muse 68491, eval option A): plain
+     modstate names alias the _u64 pair sharing one table,
+     sa_time_cpu_ns clones instant_ns with clockid 2, and the
+     env descriptor shape (len @+0, bytes @+16, miss 0,
+     set-empty len=0 block) is pinned on the asm face.  Same
+     source through emit_asm + as/ld, exit 0 iff all three
+     faces hold; text pin: no loud-stub comment survives for
+     the plain/cpu names. *)
+  let asm_mirror_src =
+    {|@extern sa_modstate_get(key: u64) -> u64
+@extern sa_modstate_set(key: u64, value: u64) -> i32
+@extern sa_modstate_get_u64(key: u64) -> u64
+@extern sa_modstate_set_u64(key: u64, value: u64) -> i32
+@extern sa_time_cpu_ns() -> i64
+@extern sa_env_set_var(k: ptr, klen: u64, v: ptr, vlen: u64) -> i32
+@extern sa_env_get(k: ptr, klen: u64) -> ptr
+@extern sa_env_current_exe() -> ptr
+@extern sa_env_current_dir() -> ptr
+@const KEY = utf8:"SA_ASM_MIRROR"
+@const VAL = utf8:"hello-desc"
+@const KEY2 = utf8:"SA_ASM_MIRROR_E"
+@const MISS = utf8:"SA_ASM_MIRROR_X"
+@main() -> i32:
+L_E:
+    r = call @sa_modstate_set(7, 42)
+    a = call @sa_modstate_get_u64(7)
+    a_ok = eq a, 42
+    r2 = call @sa_modstate_set_u64(7, 9)
+    b = call @sa_modstate_get(7)
+    b_ok = eq b, 9
+    c = call @sa_modstate_get(999)
+    c_ok = eq c, 0
+    c0 = call @sa_time_cpu_ns()
+    pos = slt 0, c0
+    i = 0
+    acc = 0
+L_LOOP:
+    acc = add acc, i
+    i = add i, 1
+    done = eq i, 20000000
+    br done -> L_OUT, L_LOOP
+L_OUT:
+    c1 = call @sa_time_cpu_ns()
+    inc = slt c0, c1
+    acc_ok = eq acc, 199999990000000
+    s = call @sa_env_set_var(&KEY, 13, &VAL, 10)
+    d = call @sa_env_get(&KEY, 13)
+    len = load d+0 as i64
+    len_ok = eq len, 10
+    bp = add d, 16
+    b0 = load bp+0 as u8
+    b0_ok = eq b0, 104
+    miss = call @sa_env_get(&MISS, 15)
+    miss_ok = eq miss, 0
+    s2 = call @sa_env_set_var(&KEY2, 15, &VAL, 0)
+    e = call @sa_env_get(&KEY2, 15)
+    ene0 = eq e, 0
+    ene_ok = eq ene0, 0
+    elen = load e+0 as i64
+    elen_ok = eq elen, 0
+    exe = call @sa_env_current_exe()
+    xlen = load exe+0 as i64
+    exe_ok = slt 0, xlen
+    dir = call @sa_env_current_dir()
+    dlen = load dir+0 as i64
+    dir_ok = slt 0, dlen
+    ok = and a_ok, b_ok
+    ok = and ok, c_ok
+    ok = and ok, pos
+    ok = and ok, inc
+    ok = and ok, acc_ok
+    ok = and ok, len_ok
+    ok = and ok, b0_ok
+    ok = and ok, miss_ok
+    ok = and ok, ene_ok
+    ok = and ok, elen_ok
+    ok = and ok, exe_ok
+    ok = and ok, dir_ok
+    !r
+    !a
+    !a_ok
+    !r2
+    !b
+    !b_ok
+    !c
+    !c_ok
+    !c0
+    !pos
+    !i
+    !acc
+    !done
+    !c1
+    !inc
+    !acc_ok
+    !s
+    !d
+    !len
+    !len_ok
+    !bp
+    !b0
+    !b0_ok
+    !miss
+    !miss_ok
+    !s2
+    !e
+    !ene0
+    !ene_ok
+    !elen
+    !elen_ok
+    !exe
+    !xlen
+    !exe_ok
+    !dir
+    !dlen
+    !dir_ok
+    br ok -> L_OK, L_BAD
+L_OK:
+    !ok
+    return 0
+L_BAD:
+    !ok
+    return 7
+|}
+  in
+  (try
+     let m = Compile.load_source ~filename:"<asm-mirror>" asm_mirror_src in
+     ignore (Compile.verify m);
+     let asm = Emit_asm.emit_asm m in
+     let contains needle =
+       let n = String.length needle and h = String.length asm in
+       let rec find i =
+         i + n <= h && (String.sub asm i n = needle || find (i + 1))
+       in
+       find 0
+     in
+     check "asm mirror no stub plain/cpu"
+       (not (contains "stub for extern sa_modstate_get:")
+        && not (contains "stub for extern sa_modstate_set:")
+        && not (contains "stub for extern sa_time_cpu_ns:")
+        && contains "\nsa_modstate_get:\n"
+        && contains "\nsa_modstate_set:\n"
+        && contains "\nsa_time_cpu_ns:\n");
+     let dir =
+       let base = Filename.temp_file "ocaml_sci_asm_mirror_" "" in
+       (try Sys.remove base with _ -> ());
+       Unix.mkdir base 0o755;
+       base
+     in
+     let spath = Filename.concat dir "mirror.s" in
+     let opath = Filename.concat dir "mirror.o" in
+     let bpath = Filename.concat dir "mirror.bin" in
+     let oc = open_out spath in
+     output_string oc asm;
+     close_out oc;
+     let build =
+       Sys.command
+         (Printf.sprintf "as -o %s %s && ld -o %s %s" opath spath bpath opath)
+     in
+     if build <> 0 then
+       report "asm mirror plain/cpu/descriptor" false "as/ld failed"
+     else begin
+       let ic = Unix.open_process_in (bpath ^ " 2>/dev/null") in
+       let buf = Buffer.create 64 in
+       (try
+          while true do
+            Buffer.add_channel buf ic 128
+          done
+        with End_of_file -> ());
+       let status = Unix.close_process_in ic in
+       let code = match status with Unix.WEXITED c -> c | _ -> -1 in
+       report "asm mirror plain/cpu/descriptor" (code = 0)
+         (Printf.sprintf "code=%d out=[%s]" code (Buffer.contents buf))
+     end
+   with e ->
+     report "asm mirror plain/cpu/descriptor" false (Printexc.to_string e));
   (* fileno family (fileno-eval option A): fileno returns the
      stream fd, fdopen wraps an fd (bad fd and mode/access
      mismatch NULL like glibc, "w" does not truncate, "a"
