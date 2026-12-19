@@ -2550,7 +2550,7 @@ let client_kill self_id args =
              | Some "normal" -> not (is_pubsub c)
              | Some "pubsub" -> is_pubsub c
              | Some _ -> false)
-         && (match !user with None -> true | Some u -> u = "default")
+         && (match !user with None -> true | Some u -> c.user = u)
          && (match !addr with None -> true | Some a -> c.addr = a)
          && (match !laddr with None -> true | Some a -> a = c.laddr)
          && (match !maxage with
