@@ -469722,10 +469722,10 @@ L_E:
     cnt = add cnt, c
     !c
     r = call @sa_env_get(&KA, 14)
-    c = call @chk(r, 1)
+    c = call @chkne(r, 0)
     cnt = add cnt, c
     !c
-    h = 1
+    h = r
     c = call @chkne(h, 0)
     cnt = add cnt, c
     !c
@@ -469750,10 +469750,10 @@ L_E:
     cnt = add cnt, c
     !c
     r = call @sa_string_concat(&VA, 5, &VA, 5)
-    c = call @chk(r, 2)
+    c = call @chk(r, 1)
     cnt = add cnt, c
     !c
-    h = 2
+    h = 1
     c = call @chkne(h, 0)
     cnt = add cnt, c
     !c
@@ -469792,19 +469792,19 @@ L_E:
     c = call @chkp(d, 9, 97)
     cnt = add cnt, c
     !c
-    r = call @sa_env_buffer_free(2)
+    r = call @sa_env_buffer_free(1)
     c = call @chk(r, 0)
     cnt = add cnt, c
     !c
-    r = call @sa_fmt_buffer_len(2)
+    r = call @sa_fmt_buffer_len(1)
     c = call @chk(r, 0)
     cnt = add cnt, c
     !c
-    d = call @sa_fmt_buffer_data(2)
+    d = call @sa_fmt_buffer_data(1)
     c = call @chk(d, zp)
     cnt = add cnt, c
     !c
-    r = call @sa_env_buffer_free(2)
+    r = call @sa_env_buffer_free(1)
     c = call @chk(r, 0)
     cnt = add cnt, c
     !c
@@ -506325,6 +506325,173 @@ L_N:
     call @sa_print_bytes(&ERR_MSG, 4)
     return 1
 |}) 0 "el init=0 null=1 e=2 s=Permission denied\nok\n";
+  run_case "sweep_combo_resweep38" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@extern sa_modstate_get(key: u64) -> u64
+@extern sa_modstate_set(key: u64, value: u64) -> i32
+@extern sa_modstate_get_u64(key: u64) -> u64
+@extern sa_thr_tls_get() -> u64
+@extern sa_thr_tls_set(v: u64) -> i32
+@extern sa_fd_write(fd: i32, &buf: ptr, len: i64) -> i64
+@extern sa_last_errno() -> i64
+@extern sa_signal_pending() -> i64
+@extern printf(&fmt: ptr, ...) -> i32
+@const BIG = repeat:335544320 of 'e'
+@const S21 = repeat:21 of 'Z'
+@const U = utf8:"h"
+@const MSG = utf8:"fdw"
+@const FMT = utf8:"ms a=%d b=%d t=%d fw=%d bad=%d e=%d sig=%d\n"
+@main() -> i32:
+L_E:
+    bp = &BIG
+    b0 = load bp+0 as u8
+    bm = load bp+167772160 as u8
+    bl = load bp+335544319 as u8
+    bn = load bp+335544320 as u8
+    sp0 = &S21
+    sb = load sp0+20 as u8
+    up = &U
+    ub = load up+0 as u8
+    k1 = eq b0, 101
+    k2 = eq bm, 101
+    k3 = eq bl, 101
+    k4 = eq bn, 0
+    k5 = eq sb, 90
+    k6 = eq ub, 104
+    s1 = add k1, k2
+    s2 = add s1, k3
+    s3 = add s2, k4
+    s4 = add s3, k5
+    s = add s4, k6
+    ok = eq s, 6
+    !b0
+    !bm
+    !bl
+    !bn
+    !sb
+    !ub
+    !k1
+    !k2
+    !k3
+    !k4
+    !k5
+    !k6
+    !s1
+    !s2
+    !s3
+    !s4
+    !s
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    r = call @sa_modstate_set(7, 42)
+    a = call @sa_modstate_get_u64(7)
+    b = call @sa_modstate_get(999)
+    ts = call @sa_thr_tls_set(777)
+    t = call @sa_thr_tls_get()
+    fw = call @sa_fd_write(1, &MSG, 3)
+    bad = call @sa_fd_write(9999, &MSG, 3)
+    e = call @sa_last_errno()
+    sig = call @sa_signal_pending()
+    q = call @printf(&FMT, a, b, t, fw, bad, e, sig)
+    !q
+    !sig
+    !e
+    !bad
+    !fw
+    !t
+    !ts
+    !b
+    !a
+    !r
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "fdwms a=42 b=0 t=777 fw=3 bad=-1 e=9 sig=0\nok\n";
+  run_case "sweep_combo_resweep39" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@extern sa_env_set_var(k: ptr, klen: u64, v: ptr, vlen: u64) -> i32
+@extern sa_env_get(k: ptr, klen: u64) -> ptr
+@extern sa_env_current_exe() -> ptr
+@extern sa_env_current_dir() -> ptr
+@extern sa_env_buffer_len(h: ptr) -> u64
+@extern sa_env_buffer_free(h: ptr) -> i32
+@extern printf(&fmt: ptr, ...) -> i32
+@const KEY = utf8:"SA_DESC_SWEEP39"
+@const VAL = utf8:"sweep-desc"
+@const MISS = utf8:"SA_DESC_SWEEP39_MISSING"
+@const BIG = repeat:335544320 of 'e'
+@const S21 = repeat:21 of 'Z'
+@const FO = utf8:"desc len=%d s=%.*s miss0=%d exe_pos=%d dir_pos=%d bl=%d bf=%d\n"
+@main() -> i32:
+L_E:
+    bp0 = &BIG
+    b0 = load bp0+0 as u8
+    bl0 = load bp0+335544319 as u8
+    bn = load bp0+335544320 as u8
+    sp0 = &S21
+    sb = load sp0+20 as u8
+    k1 = eq b0, 101
+    k2 = eq bl0, 101
+    k3 = eq bn, 0
+    k4 = eq sb, 90
+    s1 = add k1, k2
+    s2 = add s1, k3
+    s = add s2, k4
+    ok = eq s, 4
+    !b0
+    !bl0
+    !bn
+    !sb
+    !k1
+    !k2
+    !k3
+    !k4
+    !s1
+    !s2
+    !s
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    r = call @sa_env_set_var(&KEY, 15, &VAL, 10)
+    d = call @sa_env_get(&KEY, 15)
+    len = load d+0 as i64
+    bp = add d, 16
+    miss = call @sa_env_get(&MISS, 23)
+    miss0 = eq miss, 0
+    exe = call @sa_env_current_exe()
+    xlen = load exe+0 as i64
+    exe_pos = slt 0, xlen
+    dir = call @sa_env_current_dir()
+    dlen = load dir+0 as i64
+    dir_pos = slt 0, dlen
+    bl = call @sa_env_buffer_len(d)
+    bf = call @sa_env_buffer_free(d)
+    q = call @printf(&FO, len, len, bp, miss0, exe_pos, dir_pos, bl, bf)
+    !q
+    !bf
+    !bl
+    !dir_pos
+    !dlen
+    !dir
+    !exe_pos
+    !xlen
+    !exe
+    !miss0
+    !miss
+    !bp
+    !len
+    !d
+    !r
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0
+    "desc len=10 s=sweep-desc miss0=1 exe_pos=1 dir_pos=1 bl=10 bf=0\nok\n";
   (* printf subset (printf-eval option A): interpreter printf/
      fflush/putchar/puts mirror libc; %n and unknown conversions
      fail loudly.  Expectations differential-checked vs glibc. *)
@@ -507965,6 +508132,86 @@ L_E:
      emit_c run_case above stays +110 *)
   expect_run "interp thr gaps a" thr_gaps_src 0
     "fdwt0=0 ts=0 t1=12345 l=0 w=-110 b=0 u=0 fw=3 bad=-1 e=9 sig=0\n";
+    "fdwt0=0 ts=0 t1=12345 l=0 w=-110 b=0 u=0 fw=3 bad=-1 e=9 sig=0\n";
+  (* descriptor shape (komodo 68020): sa_env_get /
+     sa_env_current_exe / sa_env_current_dir return a string
+     descriptor true pointer (len i64 @+0, bytes @+16, no
+     NUL required), borrowed from the implementation and
+     never freed by the caller; env_get absent is 0 while
+     set-empty is a len=0 descriptor; the env buffer
+     accessors stay compatible with descriptors. *)
+  let descriptor_src =
+    {|@extern sa_env_set_var(k: ptr, klen: u64, v: ptr, vlen: u64) -> i32
+@extern sa_env_get(k: ptr, klen: u64) -> ptr
+@extern sa_env_current_exe() -> ptr
+@extern sa_env_current_dir() -> ptr
+@extern sa_env_buffer_data(h: ptr) -> ptr
+@extern sa_env_buffer_len(h: ptr) -> u64
+@extern sa_env_buffer_free(h: ptr) -> i32
+@extern printf(&fmt: ptr, ...) -> i32
+@const KEY = utf8:"SA_DESC_PROBE"
+@const VAL = utf8:"hello-desc"
+@const KEY2 = utf8:"SA_DESC_EMPTY"
+@const MISS = utf8:"SA_DESC_MISSING_X"
+@const FO = utf8:"len=%d s=%.*s miss0=%d empty_ne=%d empty_len=%d exe_pos=%d dir_pos=%d bl=%d b0=%d bf=%d bl2=%d\n"
+@main() -> i32:
+L_E:
+    r = call @sa_env_set_var(&KEY, 13, &VAL, 10)
+    d = call @sa_env_get(&KEY, 13)
+    len = load d+0 as i64
+    bp = add d, 16
+    miss = call @sa_env_get(&MISS, 17)
+    miss0 = eq miss, 0
+    r2 = call @sa_env_set_var(&KEY2, 13, &VAL, 0)
+    e = call @sa_env_get(&KEY2, 13)
+    ene0 = eq e, 0
+    empty_ne = eq ene0, 0
+    elen = load e+0 as i64
+    exe = call @sa_env_current_exe()
+    xlen = load exe+0 as i64
+    exe_pos = slt 0, xlen
+    dir = call @sa_env_current_dir()
+    dlen = load dir+0 as i64
+    dir_pos = slt 0, dlen
+    bl = call @sa_env_buffer_len(d)
+    bd = call @sa_env_buffer_data(d)
+    b0 = load bd+0 as u8
+    bf = call @sa_env_buffer_free(d)
+    bl2 = call @sa_env_buffer_len(d)
+    q = call @printf(&FO, len, len, bp, miss0, empty_ne, elen, exe_pos, dir_pos, bl, b0, bf, bl2)
+    !q
+    !bl2
+    !bf
+    !b0
+    !bd
+    !bl
+    !dir_pos
+    !dlen
+    !dir
+    !exe_pos
+    !xlen
+    !exe
+    !elen
+    !empty_ne
+    !ene0
+    !e
+    !r2
+    !miss0
+    !miss
+    !bp
+    !len
+    !d
+    !r
+    return 0
+|}
+  in
+  run_case "descriptor_a" (prelude ^ descriptor_src) 0
+    "len=10 s=hello-desc miss0=1 empty_ne=1 empty_len=0 exe_pos=1 dir_pos=1 bl=10 b0=104 bf=0 bl2=10\n";
+  (* merge union: HEAD interp descriptor free releases the
+     block (bear trio), so bl2 reads 0; emit_c descriptor is
+     immortal above (bl2=10) -- disclosed divergence *)
+  expect_run "interp descriptor a" descriptor_src 0
+    "len=10 s=hello-desc miss0=1 empty_ne=1 empty_len=0 exe_pos=1 dir_pos=1 bl=10 b0=104 bf=0 bl2=0\n";
   (* fileno family (fileno-eval option A): fileno returns the
      stream fd, fdopen wraps an fd (bad fd and mode/access
      mismatch NULL like glibc, "w" does not truncate, "a"

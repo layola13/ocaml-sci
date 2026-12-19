@@ -11433,6 +11433,7 @@ type interp = {
   next_handle : int ref;
   next_block : int ref;
   next_fmt : int ref;
+  desc_blocks : (int, unit) Hashtbl.t;
   text_cache : (string, tvalue) Hashtbl.t;
   labels : (string, (string, int) Hashtbl.t) Hashtbl.t;
   argv : string list;
@@ -11598,6 +11599,7 @@ let create ~argv ~gas_limit ~stdout_cb ~stderr_cb m =
       next_handle = ref 100000;
       next_block = ref 1;
       next_fmt = ref 1;
+      desc_blocks = Hashtbl.create 8;
       text_cache = Hashtbl.create 8;
       labels = Hashtbl.create 16;
       argv;
