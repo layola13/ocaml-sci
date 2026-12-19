@@ -101645,24 +101645,30 @@ L_E:
 @main() -> i32:
 L_E:
     buf = alloc 128
-    r = call @sscanf(&IN1, &F1, buf, buf+8, buf+72, buf+80, buf+88)
+    p8 = ptr_add buf, 8
+    p72 = ptr_add buf, 72
+    p80 = ptr_add buf, 80
+    p88 = ptr_add buf, 88
+    r = call @sscanf(&IN1, &F1, buf, p8, p72, p80, p88)
     a = load buf+0 as i32
     d = load buf+72 as f64
     u = load buf+80 as u32
     n = load buf+88 as i32
-    q = call @printf(&FO1, r, a, buf+8, d, u, n)
+    q = call @printf(&FO1, r, a, p8, d, u, n)
     !q
     !r
     !a
     !d
     !u
     !n
-    r = call @sscanf(&IN2, &F2, buf, buf+4, buf+8, buf+16, buf+80)
+    p4 = ptr_add buf, 4
+    p16 = ptr_add buf, 16
+    r = call @sscanf(&IN2, &F2, buf, p4, p8, p16, p80)
     a = load buf+0 as i32
     b = load buf+4 as i32
     c = load buf+8 as i32
     e = load buf+80 as i32
-    q = call @printf(&FO2, r, a, b, c, buf+16, e)
+    q = call @printf(&FO2, r, a, b, c, p16, e)
     !q
     !r
     !a
@@ -101679,18 +101685,26 @@ L_E:
     !fail
     !supp
     !v
-    r = call @sscanf(&IN6, &F6, buf+16, buf+32)
+    p32 = ptr_add buf, 32
+    r = call @sscanf(&IN6, &F6, p16, p32)
     c1 = load buf+32 as u8
     c2 = load buf+33 as u8
     ro = call @sscanf(&IN7, &FD, buf)
     ovf = load buf+0 as i32
-    q = call @printf(&FO4, r, buf+16, c1, c2, ovf)
+    q = call @printf(&FO4, r, p16, c1, c2, ovf)
     !q
     !r
     !c1
     !c2
     !ro
     !ovf
+    !p8
+    !p72
+    !p80
+    !p88
+    !p4
+    !p16
+    !p32
     !buf
     return 0
 |}) 0
@@ -101720,24 +101734,30 @@ L_E:
 @main() -> i32:
 L_E:
     buf = alloc 128
-    r = call @sscanf(&IN1, &F1, buf, buf+8, buf+72, buf+80, buf+88)
+    p8 = ptr_add buf, 8
+    p72 = ptr_add buf, 72
+    p80 = ptr_add buf, 80
+    p88 = ptr_add buf, 88
+    r = call @sscanf(&IN1, &F1, buf, p8, p72, p80, p88)
     a = load buf+0 as i32
     d = load buf+72 as f64
     u = load buf+80 as u32
     n = load buf+88 as i32
-    q = call @printf(&FO1, r, a, buf+8, d, u, n)
+    q = call @printf(&FO1, r, a, p8, d, u, n)
     !q
     !r
     !a
     !d
     !u
     !n
-    r = call @sscanf(&IN2, &F2, buf, buf+4, buf+8, buf+16, buf+80)
+    p4 = ptr_add buf, 4
+    p16 = ptr_add buf, 16
+    r = call @sscanf(&IN2, &F2, buf, p4, p8, p16, p80)
     a = load buf+0 as i32
     b = load buf+4 as i32
     c = load buf+8 as i32
     e = load buf+80 as i32
-    q = call @printf(&FO2, r, a, b, c, buf+16, e)
+    q = call @printf(&FO2, r, a, b, c, p16, e)
     !q
     !r
     !a
@@ -101754,18 +101774,26 @@ L_E:
     !fail
     !supp
     !v
-    r = call @sscanf(&IN6, &F6, buf+16, buf+32)
+    p32 = ptr_add buf, 32
+    r = call @sscanf(&IN6, &F6, p16, p32)
     c1 = load buf+32 as u8
     c2 = load buf+33 as u8
     ro = call @sscanf(&IN7, &FD, buf)
     ovf = load buf+0 as i32
-    q = call @printf(&FO4, r, buf+16, c1, c2, ovf)
+    q = call @printf(&FO4, r, p16, c1, c2, ovf)
     !q
     !r
     !c1
     !c2
     !ro
     !ovf
+    !p8
+    !p72
+    !p80
+    !p88
+    !p4
+    !p16
+    !p32
     !buf
     return 0
 |} 0
