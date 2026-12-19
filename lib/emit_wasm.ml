@@ -585,6 +585,12 @@ let build_layout (m : module_) : layout =
       | ( "sa_str_utf8_char_at_byte" | "sa_str_utf8_lossy_next"
         | "sa_str_utf8_char_range_at" ),
         [ Ptr; U64; U64; Ptr; Ptr ], (I32 | I64) -> true
+      (* unit 105b: mem_copy pair + fmt_bool_into (host
+         229-338ns/iter in unit 105a) *)
+      | ( "sa_mem_copy" | "sa_mem_copy_nonoverlapping" ),
+        [ Ptr; Ptr; U64 ], Void -> true
+      | "sa_fmt_bool_into", [ I64; Ptr; U64; Ptr ], (I32 | I64) ->
+          true
       | _ -> false
   in
   let (intrinsics, externs) =
@@ -6142,6 +6148,60 @@ let emit_intrinsic_body (func_index : (string, int) Hashtbl.t)
        end else ret_const 1;
        end_ ();
        store_i64 3 9; store_i64 4 10;
+       k 0
+   | "sa_mem_copy" | "sa_mem_copy_nonoverlapping" ->
+       (* unit 105b: params dst=0 src=1 count=2; local n=3.
+          Mirrors host: count i63, <=0 no-op even null ptrs;
+          null src count>0 throws (trap here); null dst with
+          valid src silently drops; overlap acts as memmove
+          (memory.copy).  OOB traps (host RangeError). *)
+       locals 1;
+       as_i63 3 2;
+       get 3; k 0; op 0x55 (* gt_s *); if_ ();
+       get 1; op 0x50 (* eqz *); if_ ();
+       op 0x00 (* unreachable *); end_ ();
+       get 0; op 0x50; op 0x45 (* i32.eqz *); if_ ();
+       get 0; op 0xa7 (* wrap *);
+       get 1; op 0xa7;
+       get 3; op 0xa7;
+       op 0xfc; uleb_int b 10 (* memory.copy *);
+       op 0x00; op 0x00;
+       end_ (); end_ ()
+   | "sa_fmt_bool_into" ->
+       (* unit 105b: params v=0 out=1 cap=2 lenp=3;
+          locals total=4 tocopy=5 mem=6 capn=7 word=8 i=9.
+          Mirrors fmtInto: full length stored first, copy
+          min(cap, len), cap<=0/null out copies nothing,
+          OOB out traps before any partial write. *)
+       locals 6;
+       set_mem 6;
+       get 0; op 0x50 (* eqz *); if_ ();
+       k 5; set 4; k64 0x65736c6166L; set 8;
+       else_ ();
+       k 4; set 4; k64 0x65757274L; set 8;
+       end_ ();
+       get 3; op 0xa7 (* wrap *); get 4;
+       op 0x37 (* i64.store *); uleb_int b 3; uleb_int b 0;
+       as_i63 7 2;
+       k 0; set 5;
+       get 7; k 0; op 0x55 (* gt_s *); if_ ();
+       get 7; get 4; op 0x53 (* lt_s *);
+       if_ (); get 7; set 5; else_ (); get 4; set 5; end_ ();
+       end_ ();
+       get 1; op 0x50; if_ (); k 0; set 5; end_ ();
+       get 5; k 0; op 0x55; if_ ();
+       get 1; get 6; get 5; op 0x7d; op 0x56 (* gt_u *);
+       if_ (); op 0x00 (* unreachable *); end_ ();
+       end_ ();
+       k 0; set 9;
+       block_ (); loop_ ();
+       get 9; get 5; op 0x59 (* ge_s *); br_if 1;
+       get 1; get 9; op 0x7c; op 0xa7 (* wrap *);
+       get 8; get 9; k 3; op 0x86 (* shl *); op 0x88 (* shr_u *);
+       op 0xa7;
+       op 0x3a (* store8 *); uleb_int b 0; uleb_int b 0;
+       get 9; k 1; op 0x7c; set 9;
+       br 0; end_ (); end_ ();
        k 0
    | "sa_num_add_checked" | "sa_num_sub_checked"
    | "sa_num_mul_checked" ->
