@@ -1,0 +1,19 @@
+SAME head416
+SAME post404
+SAME r416bad
+SAME head412
+SAME e400cl
+SAME e301q
+SAME r206
+SAME head304
+SAME get304star
+DIFF e404ka
+    body gt_len=412 ours_len=412 gt='<html>\r\n<head><title>404 Not Found</title></head>\r\n<body>\r\n<center><h1>404 Not Found</h1></center>\r\n<hr><center>nginx/1.24.0 (Ubuntu)</center>\r\n</body>\r\n</html>\r\nHTTP/1.1 200 OK\r\nServer: nginx/1.24.0 ' ours='<html>\r\n<head><title>404 Not Found</title></head>\r\n<body>\r\n<center><h1>404 Not Found</h1></center>\r\n<hr><center>nginx/1.24.0 (Ubuntu)</center>\r\n</body>\r\n</html>\r\nHTTP/1.1 200 OK\r\nServer: nginx/1.24.0 '
+DIFF e405ka
+    body gt_len=416 ours_len=416 gt='<html>\r\n<head><title>405 Not Allowed</title></head>\r\n<body>\r\n<center><h1>405 Not Allowed</h1></center>\r\n<hr><center>nginx/1.24.0 (Ubuntu)</center>\r\n</body>\r\n</html>\r\nHTTP/1.1 200 OK\r\nServer: nginx/1.2' ours='<html>\r\n<head><title>405 Not Allowed</title></head>\r\n<body>\r\n<center><h1>405 Not Allowed</h1></center>\r\n<hr><center>nginx/1.24.0 (Ubuntu)</center>\r\n</body>\r\n</html>\r\nHTTP/1.1 200 OK\r\nServer: nginx/1.2'
+SAME e403file
+SAME e301deep
+SAME del404
+SAME opt405
+SAME e400te
+total 16 diffs 2

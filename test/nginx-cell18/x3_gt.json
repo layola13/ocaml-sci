@@ -1,0 +1,462 @@
+[
+ {
+  "name": "expect417",
+  "heads": [
+   {
+    "status": "HTTP/1.1 200 OK",
+    "headers": [
+     [
+      "Server",
+      "nginx/1.24.0 (Ubuntu)"
+     ],
+     [
+      "Date",
+      "Fri, 18 Dec 2026 21:29:01 GMT"
+     ],
+     [
+      "Content-Type",
+      "text/plain"
+     ],
+     [
+      "Content-Length",
+      "6"
+     ],
+     [
+      "Last-Modified",
+      "Fri, 18 Dec 2026 13:04:31 GMT"
+     ],
+     [
+      "Connection",
+      "keep-alive"
+     ],
+     [
+      "ETag",
+      "\"6b252f5f-6\""
+     ],
+     [
+      "Accept-Ranges",
+      "bytes"
+     ]
+    ]
+   }
+  ],
+  "body": "hello\n",
+  "body_len": 6,
+  "closed": false,
+  "timed": false,
+  "t0": 1797629341.9504805
+ },
+ {
+  "name": "expect100_10",
+  "heads": [
+   {
+    "status": "HTTP/1.1 200 OK",
+    "headers": [
+     [
+      "Server",
+      "nginx/1.24.0 (Ubuntu)"
+     ],
+     [
+      "Date",
+      "Fri, 18 Dec 2026 21:29:01 GMT"
+     ],
+     [
+      "Content-Type",
+      "text/plain"
+     ],
+     [
+      "Content-Length",
+      "6"
+     ],
+     [
+      "Last-Modified",
+      "Fri, 18 Dec 2026 13:04:31 GMT"
+     ],
+     [
+      "Connection",
+      "close"
+     ],
+     [
+      "ETag",
+      "\"6b252f5f-6\""
+     ],
+     [
+      "Accept-Ranges",
+      "bytes"
+     ]
+    ]
+   }
+  ],
+  "body": "hello\n",
+  "body_len": 6,
+  "closed": false,
+  "timed": false,
+  "t0": 1797629341.958193
+ },
+ {
+  "name": "expect100_case",
+  "heads": [
+   {
+    "status": "HTTP/1.1 100 Continue",
+    "headers": []
+   },
+   {
+    "status": "HTTP/1.1 200 OK",
+    "headers": [
+     [
+      "Server",
+      "nginx/1.24.0 (Ubuntu)"
+     ],
+     [
+      "Date",
+      "Fri, 18 Dec 2026 21:29:01 GMT"
+     ],
+     [
+      "Content-Type",
+      "text/plain"
+     ],
+     [
+      "Content-Length",
+      "6"
+     ],
+     [
+      "Last-Modified",
+      "Fri, 18 Dec 2026 13:04:31 GMT"
+     ],
+     [
+      "Connection",
+      "keep-alive"
+     ],
+     [
+      "ETag",
+      "\"6b252f5f-6\""
+     ],
+     [
+      "Accept-Ranges",
+      "bytes"
+     ]
+    ]
+   }
+  ],
+  "body": "HTTP/1.1 200 OK\r\nServer: nginx/1.24.0 (Ubuntu)\r\nDate: Fri, 18 Dec 2026 21:29:01 GMT\r\nContent-Type: text/plain\r\nContent-Length: 6\r\nLast-Modified: Fri, 18 Dec 2026 13:04:31 GMT\r\nConnection: keep-alive\r\nETag: \"6b252f5f-6\"\r\nAccept-Ranges: bytes\r\n\r\nhello\n",
+  "body_len": 250,
+  "closed": false,
+  "timed": false,
+  "t0": 1797629341.958686
+ },
+ {
+  "name": "expect100_sp",
+  "heads": [
+   {
+    "status": "HTTP/1.1 100 Continue",
+    "headers": []
+   },
+   {
+    "status": "HTTP/1.1 200 OK",
+    "headers": [
+     [
+      "Server",
+      "nginx/1.24.0 (Ubuntu)"
+     ],
+     [
+      "Date",
+      "Fri, 18 Dec 2026 21:29:01 GMT"
+     ],
+     [
+      "Content-Type",
+      "text/plain"
+     ],
+     [
+      "Content-Length",
+      "6"
+     ],
+     [
+      "Last-Modified",
+      "Fri, 18 Dec 2026 13:04:31 GMT"
+     ],
+     [
+      "Connection",
+      "keep-alive"
+     ],
+     [
+      "ETag",
+      "\"6b252f5f-6\""
+     ],
+     [
+      "Accept-Ranges",
+      "bytes"
+     ]
+    ]
+   }
+  ],
+  "body": "HTTP/1.1 200 OK\r\nServer: nginx/1.24.0 (Ubuntu)\r\nDate: Fri, 18 Dec 2026 21:29:01 GMT\r\nContent-Type: text/plain\r\nContent-Length: 6\r\nLast-Modified: Fri, 18 Dec 2026 13:04:31 GMT\r\nConnection: keep-alive\r\nETag: \"6b252f5f-6\"\r\nAccept-Ranges: bytes\r\n\r\nhello\n",
+  "body_len": 250,
+  "closed": false,
+  "timed": true,
+  "t0": 1797629341.9591472
+ },
+ {
+  "name": "expect100_chunked_full",
+  "heads": [
+   {
+    "status": "HTTP/1.1 405 Not Allowed",
+    "headers": [
+     [
+      "Server",
+      "nginx/1.24.0 (Ubuntu)"
+     ],
+     [
+      "Date",
+      "Fri, 18 Dec 2026 21:29:04 GMT"
+     ],
+     [
+      "Content-Type",
+      "text/html"
+     ],
+     [
+      "Content-Length",
+      "166"
+     ],
+     [
+      "Connection",
+      "keep-alive"
+     ]
+    ]
+   }
+  ],
+  "body": "<html>\r\n<head><title>405 Not Allowed</title></head>\r\n<body>\r\n<center><h1>405 Not Allowed</h1></center>\r\n<hr><center>nginx/1.24.0 (Ubuntu)</center>\r\n</body>\r\n</html>\r\n",
+  "body_len": 166,
+  "closed": false,
+  "timed": false,
+  "t0": 1797629344.962957
+ },
+ {
+  "name": "trace_body",
+  "heads": [
+   {
+    "status": "HTTP/1.1 405 Not Allowed",
+    "headers": [
+     [
+      "Server",
+      "nginx/1.24.0 (Ubuntu)"
+     ],
+     [
+      "Date",
+      "Fri, 18 Dec 2026 21:29:04 GMT"
+     ],
+     [
+      "Content-Type",
+      "text/html"
+     ],
+     [
+      "Content-Length",
+      "166"
+     ],
+     [
+      "Connection",
+      "close"
+     ]
+    ]
+   }
+  ],
+  "body": "<html>\r\n<head><title>405 Not Allowed</title></head>\r\n<body>\r\n<center><h1>405 Not Allowed</h1></center>\r\n<hr><center>nginx/1.24.0 (Ubuntu)</center>\r\n</body>\r\n</html>\r\n",
+  "body_len": 166,
+  "closed": false,
+  "timed": false,
+  "t0": 1797629344.9635785
+ },
+ {
+  "name": "chunked405_pipe",
+  "heads": [
+   {
+    "status": "HTTP/1.1 405 Not Allowed",
+    "headers": [
+     [
+      "Server",
+      "nginx/1.24.0 (Ubuntu)"
+     ],
+     [
+      "Date",
+      "Fri, 18 Dec 2026 21:29:04 GMT"
+     ],
+     [
+      "Content-Type",
+      "text/html"
+     ],
+     [
+      "Content-Length",
+      "166"
+     ],
+     [
+      "Connection",
+      "keep-alive"
+     ]
+    ]
+   }
+  ],
+  "body": "<html>\r\n<head><title>405 Not Allowed</title></head>\r\n<body>\r\n<center><h1>405 Not Allowed</h1></center>\r\n<hr><center>nginx/1.24.0 (Ubuntu)</center>\r\n</body>\r\n</html>\r\n",
+  "body_len": 166,
+  "closed": false,
+  "timed": false,
+  "t0": 1797629344.9641237
+ },
+ {
+  "name": "chunked_post405_pipe",
+  "heads": [
+   {
+    "status": "HTTP/1.1 405 Not Allowed",
+    "headers": [
+     [
+      "Server",
+      "nginx/1.24.0 (Ubuntu)"
+     ],
+     [
+      "Date",
+      "Fri, 18 Dec 2026 21:29:04 GMT"
+     ],
+     [
+      "Content-Type",
+      "text/html"
+     ],
+     [
+      "Content-Length",
+      "166"
+     ],
+     [
+      "Connection",
+      "keep-alive"
+     ]
+    ]
+   }
+  ],
+  "body": "<html>\r\n<head><title>405 Not Allowed</title></head>\r\n<body>\r\n<center><h1>405 Not Allowed</h1></center>\r\n<hr><center>nginx/1.24.0 (Ubuntu)</center>\r\n</body>\r\n</html>\r\n",
+  "body_len": 166,
+  "closed": false,
+  "timed": false,
+  "t0": 1797629344.9644399
+ },
+ {
+  "name": "expect100_post_delayed",
+  "heads": [
+   {
+    "status": "HTTP/1.1 405 Not Allowed",
+    "headers": [
+     [
+      "Server",
+      "nginx/1.24.0 (Ubuntu)"
+     ],
+     [
+      "Date",
+      "Fri, 18 Dec 2026 21:29:04 GMT"
+     ],
+     [
+      "Content-Type",
+      "text/html"
+     ],
+     [
+      "Content-Length",
+      "166"
+     ],
+     [
+      "Connection",
+      "keep-alive"
+     ]
+    ]
+   }
+  ],
+  "body": "<html>\r\n<head><title>405 Not Allowed</title></head>\r\n<body>\r\n<center><h1>405 Not Allowed</h1></center>\r\n<hr><center>nginx/1.24.0 (Ubuntu)</center>\r\n</body>\r\n</html>\r\n",
+  "body_len": 166,
+  "closed": false,
+  "timed": true,
+  "t0": 1797629344.9647145,
+  "interim": "HTTP/1.1 405 Not Allowed\r\nServer: nginx/1.24.0 (Ubuntu)\r\nDate: Fri, 18 Dec 2026 21:29:04 GMT\r\nContent-Type: text/html\r\nContent-Length: 166\r\nConnection: keep-alive\r\n\r\n<html>\r\n<head><title>405 Not Allowed</title></head>\r\n<body>\r\n<center><h1>405 Not Allowed</h1></center>\r\n<hr><center>nginx/1.24.0 (Ubuntu)</center>\r\n</body>\r\n</html>\r\n"
+ },
+ {
+  "name": "expect100_get_delayed",
+  "heads": [
+   {
+    "status": "HTTP/1.1 100 Continue",
+    "headers": []
+   },
+   {
+    "status": "HTTP/1.1 200 OK",
+    "headers": [
+     [
+      "Server",
+      "nginx/1.24.0 (Ubuntu)"
+     ],
+     [
+      "Date",
+      "Fri, 18 Dec 2026 21:29:08 GMT"
+     ],
+     [
+      "Content-Type",
+      "text/plain"
+     ],
+     [
+      "Content-Length",
+      "6"
+     ],
+     [
+      "Last-Modified",
+      "Fri, 18 Dec 2026 13:04:31 GMT"
+     ],
+     [
+      "Connection",
+      "keep-alive"
+     ],
+     [
+      "ETag",
+      "\"6b252f5f-6\""
+     ],
+     [
+      "Accept-Ranges",
+      "bytes"
+     ]
+    ]
+   }
+  ],
+  "body": "HTTP/1.1 200 OK\r\nServer: nginx/1.24.0 (Ubuntu)\r\nDate: Fri, 18 Dec 2026 21:29:08 GMT\r\nContent-Type: text/plain\r\nContent-Length: 6\r\nLast-Modified: Fri, 18 Dec 2026 13:04:31 GMT\r\nConnection: keep-alive\r\nETag: \"6b252f5f-6\"\r\nAccept-Ranges: bytes\r\n\r\nhello\n",
+  "body_len": 250,
+  "closed": false,
+  "timed": true,
+  "t0": 1797629348.5685968,
+  "interim": "HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 OK\r\nServer: nginx/1.24.0 (Ubuntu)\r\nDate: Fri, 18 Dec 2026 21:29:08 GMT\r\nContent-Type: text/plain\r\nContent-Length: 6\r\nLast-Modified: Fri, 18 Dec 2026 13:04:31 GMT\r\nConnection: keep-alive\r\nETag: \"6b252f5f-6\"\r\nAccept-Ranges: bytes\r\n\r\nhello\n"
+ },
+ {
+  "name": "expect100_chunked_delayed",
+  "heads": [
+   {
+    "status": "HTTP/1.1 405 Not Allowed",
+    "headers": [
+     [
+      "Server",
+      "nginx/1.24.0 (Ubuntu)"
+     ],
+     [
+      "Date",
+      "Fri, 18 Dec 2026 21:29:12 GMT"
+     ],
+     [
+      "Content-Type",
+      "text/html"
+     ],
+     [
+      "Content-Length",
+      "166"
+     ],
+     [
+      "Connection",
+      "keep-alive"
+     ]
+    ]
+   }
+  ],
+  "body": "<html>\r\n<head><title>405 Not Allowed</title></head>\r\n<body>\r\n<center><h1>405 Not Allowed</h1></center>\r\n<hr><center>nginx/1.24.0 (Ubuntu)</center>\r\n</body>\r\n</html>\r\n",
+  "body_len": 166,
+  "closed": false,
+  "timed": true,
+  "t0": 1797629352.1722639,
+  "interim": "HTTP/1.1 405 Not Allowed\r\nServer: nginx/1.24.0 (Ubuntu)\r\nDate: Fri, 18 Dec 2026 21:29:12 GMT\r\nContent-Type: text/html\r\nContent-Length: 166\r\nConnection: keep-alive\r\n\r\n<html>\r\n<head><title>405 Not Allowed</title></head>\r\n<body>\r\n<center><h1>405 Not Allowed</h1></center>\r\n<hr><center>nginx/1.24.0 (Ubuntu)</center>\r\n</body>\r\n</html>\r\n"
+ }
+]

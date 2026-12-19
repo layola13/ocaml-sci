@@ -1,0 +1,15 @@
+head_412_im HTTP/1.1 412 Precondition Failed cl= 182 body= 0 cr= None
+head_412_iums HTTP/1.1 412 Precondition Failed cl= 182 body= 0 cr= None
+head_404 HTTP/1.1 404 Not Found cl= 162 body= 0 cr= None
+get_412 HTTP/1.1 412 Precondition Failed cl= 182 body= 182 cr= None
+ifrange_etag_match HTTP/1.1 206 Partial Content cl= 3 body= 3 cr= bytes 0-2/6
+ifrange_etag_mismatch HTTP/1.1 200 OK cl= 6 body= 6 cr= None
+ifrange_weak HTTP/1.1 200 OK cl= 6 body= 6 cr= None
+ifrange_date_match HTTP/1.1 206 Partial Content cl= 3 body= 3 cr= bytes 0-2/6
+ifrange_date_old HTTP/1.1 200 OK cl= 6 body= 6 cr= None
+ifrange_unsat_mismatch HTTP/1.1 200 OK cl= 6 body= 6 cr= None
+ifrange_unsat_match HTTP/1.1 200 OK cl= 6 body= 6 cr= None
+ifrange_garbage HTTP/1.1 200 OK cl= 6 body= 6 cr= None
+ifrange_no_range HTTP/1.1 200 OK cl= 6 body= 6 cr= None
+head_range_ifrange_mismatch HTTP/1.1 200 OK cl= 6 body= 0 cr= None
+keepalive_head412 HTTP/1.1 412 Precondition Failed HTTP/1.1 200 OK 6

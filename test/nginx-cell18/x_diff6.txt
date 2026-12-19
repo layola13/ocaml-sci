@@ -1,0 +1,40 @@
+SAME get200
+SAME head200
+SAME get200empty
+SAME getindex
+SAME r206
+SAME r206suffix
+SAME r206multi
+SAME head206
+SAME r416
+SAME head416
+SAME e404
+SAME head404
+SAME e403dir
+SAME e301dir
+SAME e301q
+SAME head301
+SAME e405
+SAME post404
+SAME e400host
+SAME e400hdr
+SAME e414
+SAME e505
+SAME e431big
+SAME foo405
+SAME http10
+SAME http10ka
+SAME http11close
+SAME v09
+SAME c412
+SAME head412
+SAME inm_miss200
+SAME c304inm
+SAME head304
+SAME ifrange206
+SAME c304ims
+DIFF ka2
+    body gt_len=251 ours_len=251
+DIFF ka_err2
+    body gt_len=407 ours_len=407
+total 37 diffs 2

@@ -1,0 +1,280 @@
+{
+ "ims_imf_exact": {
+  "status": "HTTP/1.1 304 Not Modified",
+  "headers": {
+   "server": "nginx/1.24.0 (Ubuntu)",
+   "date": "Fri, 18 Dec 2026 23:40:32 GMT",
+   "last-modified": "Fri, 18 Dec 2026 13:04:31 GMT",
+   "connection": "close",
+   "etag": "\"6b252f5f-6\""
+  },
+  "body_len": 0
+ },
+ "ims_850_exact": {
+  "status": "HTTP/1.1 304 Not Modified",
+  "headers": {
+   "server": "nginx/1.24.0 (Ubuntu)",
+   "date": "Fri, 18 Dec 2026 23:40:32 GMT",
+   "last-modified": "Fri, 18 Dec 2026 13:04:31 GMT",
+   "connection": "close",
+   "etag": "\"6b252f5f-6\""
+  },
+  "body_len": 0
+ },
+ "ims_asc_exact": {
+  "status": "HTTP/1.1 304 Not Modified",
+  "headers": {
+   "server": "nginx/1.24.0 (Ubuntu)",
+   "date": "Fri, 18 Dec 2026 23:40:32 GMT",
+   "last-modified": "Fri, 18 Dec 2026 13:04:31 GMT",
+   "connection": "close",
+   "etag": "\"6b252f5f-6\""
+  },
+  "body_len": 0
+ },
+ "ims_850_past": {
+  "status": "HTTP/1.1 200 OK",
+  "headers": {
+   "server": "nginx/1.24.0 (Ubuntu)",
+   "date": "Fri, 18 Dec 2026 23:40:32 GMT",
+   "content-type": "text/plain",
+   "content-length": "6",
+   "last-modified": "Fri, 18 Dec 2026 13:04:31 GMT",
+   "connection": "close",
+   "etag": "\"6b252f5f-6\"",
+   "accept-ranges": "bytes"
+  },
+  "body_len": 6
+ },
+ "ims_asc_past": {
+  "status": "HTTP/1.1 200 OK",
+  "headers": {
+   "server": "nginx/1.24.0 (Ubuntu)",
+   "date": "Fri, 18 Dec 2026 23:40:32 GMT",
+   "content-type": "text/plain",
+   "content-length": "6",
+   "last-modified": "Fri, 18 Dec 2026 13:04:31 GMT",
+   "connection": "close",
+   "etag": "\"6b252f5f-6\"",
+   "accept-ranges": "bytes"
+  },
+  "body_len": 6
+ },
+ "ims_850_fut": {
+  "status": "HTTP/1.1 200 OK",
+  "headers": {
+   "server": "nginx/1.24.0 (Ubuntu)",
+   "date": "Fri, 18 Dec 2026 23:40:32 GMT",
+   "content-type": "text/plain",
+   "content-length": "6",
+   "last-modified": "Fri, 18 Dec 2026 13:04:31 GMT",
+   "connection": "close",
+   "etag": "\"6b252f5f-6\"",
+   "accept-ranges": "bytes"
+  },
+  "body_len": 6
+ },
+ "ims_asc_fut": {
+  "status": "HTTP/1.1 200 OK",
+  "headers": {
+   "server": "nginx/1.24.0 (Ubuntu)",
+   "date": "Fri, 18 Dec 2026 23:40:32 GMT",
+   "content-type": "text/plain",
+   "content-length": "6",
+   "last-modified": "Fri, 18 Dec 2026 13:04:31 GMT",
+   "connection": "close",
+   "etag": "\"6b252f5f-6\"",
+   "accept-ranges": "bytes"
+  },
+  "body_len": 6
+ },
+ "iums_850_past": {
+  "status": "HTTP/1.1 412 Precondition Failed",
+  "headers": {
+   "server": "nginx/1.24.0 (Ubuntu)",
+   "date": "Fri, 18 Dec 2026 23:40:32 GMT",
+   "content-type": "text/html",
+   "content-length": "182",
+   "connection": "close"
+  },
+  "body_len": 182
+ },
+ "iums_asc_past": {
+  "status": "HTTP/1.1 412 Precondition Failed",
+  "headers": {
+   "server": "nginx/1.24.0 (Ubuntu)",
+   "date": "Fri, 18 Dec 2026 23:40:32 GMT",
+   "content-type": "text/html",
+   "content-length": "182",
+   "connection": "close"
+  },
+  "body_len": 182
+ },
+ "iums_850_exact": {
+  "status": "HTTP/1.1 200 OK",
+  "headers": {
+   "server": "nginx/1.24.0 (Ubuntu)",
+   "date": "Fri, 18 Dec 2026 23:40:32 GMT",
+   "content-type": "text/plain",
+   "content-length": "6",
+   "last-modified": "Fri, 18 Dec 2026 13:04:31 GMT",
+   "connection": "close",
+   "etag": "\"6b252f5f-6\"",
+   "accept-ranges": "bytes"
+  },
+  "body_len": 6
+ },
+ "iums_asc_exact": {
+  "status": "HTTP/1.1 200 OK",
+  "headers": {
+   "server": "nginx/1.24.0 (Ubuntu)",
+   "date": "Fri, 18 Dec 2026 23:40:32 GMT",
+   "content-type": "text/plain",
+   "content-length": "6",
+   "last-modified": "Fri, 18 Dec 2026 13:04:31 GMT",
+   "connection": "close",
+   "etag": "\"6b252f5f-6\"",
+   "accept-ranges": "bytes"
+  },
+  "body_len": 6
+ },
+ "ifrange_850": {
+  "status": "HTTP/1.1 206 Partial Content",
+  "headers": {
+   "server": "nginx/1.24.0 (Ubuntu)",
+   "date": "Fri, 18 Dec 2026 23:40:32 GMT",
+   "content-type": "text/plain",
+   "content-length": "3",
+   "last-modified": "Fri, 18 Dec 2026 13:04:31 GMT",
+   "connection": "close",
+   "etag": "\"6b252f5f-6\"",
+   "content-range": "bytes 0-2/6"
+  },
+  "body_len": 3
+ },
+ "ifrange_asc": {
+  "status": "HTTP/1.1 206 Partial Content",
+  "headers": {
+   "server": "nginx/1.24.0 (Ubuntu)",
+   "date": "Fri, 18 Dec 2026 23:40:32 GMT",
+   "content-type": "text/plain",
+   "content-length": "3",
+   "last-modified": "Fri, 18 Dec 2026 13:04:31 GMT",
+   "connection": "close",
+   "etag": "\"6b252f5f-6\"",
+   "content-range": "bytes 0-2/6"
+  },
+  "body_len": 3
+ },
+ "ifrange_850_past": {
+  "status": "HTTP/1.1 200 OK",
+  "headers": {
+   "server": "nginx/1.24.0 (Ubuntu)",
+   "date": "Fri, 18 Dec 2026 23:40:32 GMT",
+   "content-type": "text/plain",
+   "content-length": "6",
+   "last-modified": "Fri, 18 Dec 2026 13:04:31 GMT",
+   "connection": "close",
+   "etag": "\"6b252f5f-6\"",
+   "accept-ranges": "bytes"
+  },
+  "body_len": 6
+ },
+ "ims_850_wrongday": {
+  "status": "HTTP/1.1 304 Not Modified",
+  "headers": {
+   "server": "nginx/1.24.0 (Ubuntu)",
+   "date": "Fri, 18 Dec 2026 23:40:32 GMT",
+   "last-modified": "Fri, 18 Dec 2026 13:04:31 GMT",
+   "connection": "close",
+   "etag": "\"6b252f5f-6\""
+  },
+  "body_len": 0
+ },
+ "ims_850_shortday": {
+  "status": "HTTP/1.1 304 Not Modified",
+  "headers": {
+   "server": "nginx/1.24.0 (Ubuntu)",
+   "date": "Fri, 18 Dec 2026 23:40:32 GMT",
+   "last-modified": "Fri, 18 Dec 2026 13:04:31 GMT",
+   "connection": "close",
+   "etag": "\"6b252f5f-6\""
+  },
+  "body_len": 0
+ },
+ "ims_asc_2sp": {
+  "status": "HTTP/1.1 304 Not Modified",
+  "headers": {
+   "server": "nginx/1.24.0 (Ubuntu)",
+   "date": "Fri, 18 Dec 2026 23:40:32 GMT",
+   "last-modified": "Fri, 18 Dec 2026 13:04:31 GMT",
+   "connection": "close",
+   "etag": "\"6b252f5f-6\""
+  },
+  "body_len": 0
+ },
+ "ims_850_99": {
+  "status": "HTTP/1.1 200 OK",
+  "headers": {
+   "server": "nginx/1.24.0 (Ubuntu)",
+   "date": "Fri, 18 Dec 2026 23:40:32 GMT",
+   "content-type": "text/plain",
+   "content-length": "6",
+   "last-modified": "Fri, 18 Dec 2026 13:04:31 GMT",
+   "connection": "close",
+   "etag": "\"6b252f5f-6\"",
+   "accept-ranges": "bytes"
+  },
+  "body_len": 6
+ },
+ "ims_850_70": {
+  "status": "HTTP/1.1 200 OK",
+  "headers": {
+   "server": "nginx/1.24.0 (Ubuntu)",
+   "date": "Fri, 18 Dec 2026 23:40:32 GMT",
+   "content-type": "text/plain",
+   "content-length": "6",
+   "last-modified": "Fri, 18 Dec 2026 13:04:31 GMT",
+   "connection": "close",
+   "etag": "\"6b252f5f-6\"",
+   "accept-ranges": "bytes"
+  },
+  "body_len": 6
+ },
+ "ims_850_nogmt": {
+  "status": "HTTP/1.1 304 Not Modified",
+  "headers": {
+   "server": "nginx/1.24.0 (Ubuntu)",
+   "date": "Fri, 18 Dec 2026 23:40:32 GMT",
+   "last-modified": "Fri, 18 Dec 2026 13:04:31 GMT",
+   "connection": "close",
+   "etag": "\"6b252f5f-6\""
+  },
+  "body_len": 0
+ },
+ "ims_asc_gmt": {
+  "status": "HTTP/1.1 304 Not Modified",
+  "headers": {
+   "server": "nginx/1.24.0 (Ubuntu)",
+   "date": "Fri, 18 Dec 2026 23:40:32 GMT",
+   "last-modified": "Fri, 18 Dec 2026 13:04:31 GMT",
+   "connection": "close",
+   "etag": "\"6b252f5f-6\""
+  },
+  "body_len": 0
+ },
+ "ims_imf_lower": {
+  "status": "HTTP/1.1 200 OK",
+  "headers": {
+   "server": "nginx/1.24.0 (Ubuntu)",
+   "date": "Fri, 18 Dec 2026 23:40:32 GMT",
+   "content-type": "text/plain",
+   "content-length": "6",
+   "last-modified": "Fri, 18 Dec 2026 13:04:31 GMT",
+   "connection": "close",
+   "etag": "\"6b252f5f-6\"",
+   "accept-ranges": "bytes"
+  },
+  "body_len": 6
+ }
+}

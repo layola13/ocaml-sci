@@ -1,0 +1,460 @@
+[
+ {
+  "name": "exp_get404_delayed",
+  "heads": [
+   {
+    "status": "HTTP/1.1 404 Not Found",
+    "headers": [
+     [
+      "Server",
+      "nginx/1.24.0 (Ubuntu)"
+     ],
+     [
+      "Date",
+      "Fri, 18 Dec 2026 22:57:37 GMT"
+     ],
+     [
+      "Content-Type",
+      "text/html"
+     ],
+     [
+      "Content-Length",
+      "162"
+     ],
+     [
+      "Connection",
+      "keep-alive"
+     ]
+    ]
+   }
+  ],
+  "body": "<html>\r\n<head><title>404 Not Found</title></head>\r\n<body>\r\n<center><h1>404 Not Found</h1></center>\r\n<hr><center>nginx/1.24.0 (Ubuntu)</center>\r\n</body>\r\n</html>\r\n",
+  "body_len": 162,
+  "closed": false,
+  "timed": true,
+  "t0": 1797634657.0233982,
+  "interim": "HTTP/1.1 404 Not Found\r\nServer: nginx/1.24.0 (Ubuntu)\r\nDate: Fri, 18 Dec 2026 22:57:37 GMT\r\nContent-Type: text/html\r\nContent-Length: 162\r\nConnection: keep-alive\r\n\r\n<html>\r\n<head><title>404 Not Found</title></head>\r\n<body>\r\n<center><h1>404 Not Found</h1></center>\r\n<hr><center>nginx/1.24.0 (Ubuntu)</center>\r\n</body>\r\n</html>\r\n"
+ },
+ {
+  "name": "exp_head_delayed",
+  "heads": [
+   {
+    "status": "HTTP/1.1 100 Continue",
+    "headers": []
+   },
+   {
+    "status": "HTTP/1.1 200 OK",
+    "headers": [
+     [
+      "Server",
+      "nginx/1.24.0 (Ubuntu)"
+     ],
+     [
+      "Date",
+      "Fri, 18 Dec 2026 22:57:40 GMT"
+     ],
+     [
+      "Content-Type",
+      "text/plain"
+     ],
+     [
+      "Content-Length",
+      "6"
+     ],
+     [
+      "Last-Modified",
+      "Fri, 18 Dec 2026 21:10:56 GMT"
+     ],
+     [
+      "Connection",
+      "keep-alive"
+     ],
+     [
+      "ETag",
+      "\"6b25a160-6\""
+     ],
+     [
+      "Accept-Ranges",
+      "bytes"
+     ]
+    ]
+   }
+  ],
+  "body": "HTTP/1.1 200 OK\r\nServer: nginx/1.24.0 (Ubuntu)\r\nDate: Fri, 18 Dec 2026 22:57:40 GMT\r\nContent-Type: text/plain\r\nContent-Length: 6\r\nLast-Modified: Fri, 18 Dec 2026 21:10:56 GMT\r\nConnection: keep-alive\r\nETag: \"6b25a160-6\"\r\nAccept-Ranges: bytes\r\n\r\n",
+  "body_len": 244,
+  "closed": false,
+  "timed": true,
+  "t0": 1797634660.6251087,
+  "interim": "HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 OK\r\nServer: nginx/1.24.0 (Ubuntu)\r\nDate: Fri, 18 Dec 2026 22:57:40 GMT\r\nContent-Type: text/plain\r\nContent-Length: 6\r\nLast-Modified: Fri, 18 Dec 2026 21:10:56 GMT\r\nConnection: keep-alive\r\nETag: \"6b25a160-6\"\r\nAccept-Ranges: bytes\r\n\r\n"
+ },
+ {
+  "name": "exp_get_cl_delayed",
+  "heads": [
+   {
+    "status": "HTTP/1.1 100 Continue",
+    "headers": []
+   },
+   {
+    "status": "HTTP/1.1 200 OK",
+    "headers": [
+     [
+      "Server",
+      "nginx/1.24.0 (Ubuntu)"
+     ],
+     [
+      "Date",
+      "Fri, 18 Dec 2026 22:57:44 GMT"
+     ],
+     [
+      "Content-Type",
+      "text/plain"
+     ],
+     [
+      "Content-Length",
+      "6"
+     ],
+     [
+      "Last-Modified",
+      "Fri, 18 Dec 2026 21:10:56 GMT"
+     ],
+     [
+      "Connection",
+      "keep-alive"
+     ],
+     [
+      "ETag",
+      "\"6b25a160-6\""
+     ],
+     [
+      "Accept-Ranges",
+      "bytes"
+     ]
+    ]
+   }
+  ],
+  "body": "HTTP/1.1 200 OK\r\nServer: nginx/1.24.0 (Ubuntu)\r\nDate: Fri, 18 Dec 2026 22:57:44 GMT\r\nContent-Type: text/plain\r\nContent-Length: 6\r\nLast-Modified: Fri, 18 Dec 2026 21:10:56 GMT\r\nConnection: keep-alive\r\nETag: \"6b25a160-6\"\r\nAccept-Ranges: bytes\r\n\r\nhello\n",
+  "body_len": 250,
+  "closed": false,
+  "timed": false,
+  "t0": 1797634664.227654,
+  "interim": "HTTP/1.1 100 Continue\r\n\r\n"
+ },
+ {
+  "name": "exp_post404_delayed",
+  "heads": [
+   {
+    "status": "HTTP/1.1 404 Not Found",
+    "headers": [
+     [
+      "Server",
+      "nginx/1.24.0 (Ubuntu)"
+     ],
+     [
+      "Date",
+      "Fri, 18 Dec 2026 22:57:44 GMT"
+     ],
+     [
+      "Content-Type",
+      "text/html"
+     ],
+     [
+      "Content-Length",
+      "162"
+     ],
+     [
+      "Connection",
+      "keep-alive"
+     ]
+    ]
+   }
+  ],
+  "body": "<html>\r\n<head><title>404 Not Found</title></head>\r\n<body>\r\n<center><h1>404 Not Found</h1></center>\r\n<hr><center>nginx/1.24.0 (Ubuntu)</center>\r\n</body>\r\n</html>\r\n",
+  "body_len": 162,
+  "closed": false,
+  "timed": true,
+  "t0": 1797634664.8286169,
+  "interim": "HTTP/1.1 404 Not Found\r\nServer: nginx/1.24.0 (Ubuntu)\r\nDate: Fri, 18 Dec 2026 22:57:44 GMT\r\nContent-Type: text/html\r\nContent-Length: 162\r\nConnection: keep-alive\r\n\r\n<html>\r\n<head><title>404 Not Found</title></head>\r\n<body>\r\n<center><h1>404 Not Found</h1></center>\r\n<hr><center>nginx/1.24.0 (Ubuntu)</center>\r\n</body>\r\n</html>\r\n"
+ },
+ {
+  "name": "exp_get301_delayed",
+  "heads": [
+   {
+    "status": "HTTP/1.1 301 Moved Permanently",
+    "headers": [
+     [
+      "Server",
+      "nginx/1.24.0 (Ubuntu)"
+     ],
+     [
+      "Date",
+      "Fri, 18 Dec 2026 22:57:48 GMT"
+     ],
+     [
+      "Content-Type",
+      "text/html"
+     ],
+     [
+      "Content-Length",
+      "178"
+     ],
+     [
+      "Location",
+      "http://127.0.0.1:18093/sub/"
+     ],
+     [
+      "Connection",
+      "keep-alive"
+     ]
+    ]
+   }
+  ],
+  "body": "<html>\r\n<head><title>301 Moved Permanently</title></head>\r\n<body>\r\n<center><h1>301 Moved Permanently</h1></center>\r\n<hr><center>nginx/1.24.0 (Ubuntu)</center>\r\n</body>\r\n</html>\r\n",
+  "body_len": 178,
+  "closed": false,
+  "timed": true,
+  "t0": 1797634668.4324584,
+  "interim": "HTTP/1.1 301 Moved Permanently\r\nServer: nginx/1.24.0 (Ubuntu)\r\nDate: Fri, 18 Dec 2026 22:57:48 GMT\r\nContent-Type: text/html\r\nContent-Length: 178\r\nLocation: http://127.0.0.1:18093/sub/\r\nConnection: keep-alive\r\n\r\n<html>\r\n<head><title>301 Moved Permanently</title></head>\r\n<body>\r\n<center><h1>301 Moved Permanently</h1></center>\r\n<hr><center>nginx/1.24.0 (Ubuntu)</center>\r\n</body>\r\n</html>\r\n"
+ },
+ {
+  "name": "exp_foo_delayed",
+  "heads": [
+   {
+    "status": "HTTP/1.1 405 Not Allowed",
+    "headers": [
+     [
+      "Server",
+      "nginx/1.24.0 (Ubuntu)"
+     ],
+     [
+      "Date",
+      "Fri, 18 Dec 2026 22:57:52 GMT"
+     ],
+     [
+      "Content-Type",
+      "text/html"
+     ],
+     [
+      "Content-Length",
+      "166"
+     ],
+     [
+      "Connection",
+      "keep-alive"
+     ]
+    ]
+   }
+  ],
+  "body": "<html>\r\n<head><title>405 Not Allowed</title></head>\r\n<body>\r\n<center><h1>405 Not Allowed</h1></center>\r\n<hr><center>nginx/1.24.0 (Ubuntu)</center>\r\n</body>\r\n</html>\r\n",
+  "body_len": 166,
+  "closed": false,
+  "timed": true,
+  "t0": 1797634672.036111,
+  "interim": "HTTP/1.1 405 Not Allowed\r\nServer: nginx/1.24.0 (Ubuntu)\r\nDate: Fri, 18 Dec 2026 22:57:52 GMT\r\nContent-Type: text/html\r\nContent-Length: 166\r\nConnection: keep-alive\r\n\r\n<html>\r\n<head><title>405 Not Allowed</title></head>\r\n<body>\r\n<center><h1>405 Not Allowed</h1></center>\r\n<hr><center>nginx/1.24.0 (Ubuntu)</center>\r\n</body>\r\n</html>\r\n"
+ },
+ {
+  "name": "exp_get_range_delayed",
+  "heads": [
+   {
+    "status": "HTTP/1.1 100 Continue",
+    "headers": []
+   },
+   {
+    "status": "HTTP/1.1 206 Partial Content",
+    "headers": [
+     [
+      "Server",
+      "nginx/1.24.0 (Ubuntu)"
+     ],
+     [
+      "Date",
+      "Fri, 18 Dec 2026 22:57:55 GMT"
+     ],
+     [
+      "Content-Type",
+      "text/plain"
+     ],
+     [
+      "Content-Length",
+      "3"
+     ],
+     [
+      "Last-Modified",
+      "Fri, 18 Dec 2026 21:10:56 GMT"
+     ],
+     [
+      "Connection",
+      "keep-alive"
+     ],
+     [
+      "ETag",
+      "\"6b25a160-6\""
+     ],
+     [
+      "Content-Range",
+      "bytes 0-2/6"
+     ]
+    ]
+   }
+  ],
+  "body": "HTTP/1.1 206 Partial Content\r\nServer: nginx/1.24.0 (Ubuntu)\r\nDate: Fri, 18 Dec 2026 22:57:55 GMT\r\nContent-Type: text/plain\r\nContent-Length: 3\r\nLast-Modified: Fri, 18 Dec 2026 21:10:56 GMT\r\nConnection: keep-alive\r\nETag: \"6b25a160-6\"\r\nContent-Range: bytes 0-2/6\r\n\r\nhel",
+  "body_len": 266,
+  "closed": false,
+  "timed": true,
+  "t0": 1797634675.6398113,
+  "interim": "HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 206 Partial Content\r\nServer: nginx/1.24.0 (Ubuntu)\r\nDate: Fri, 18 Dec 2026 22:57:55 GMT\r\nContent-Type: text/plain\r\nContent-Length: 3\r\nLast-Modified: Fri, 18 Dec 2026 21:10:56 GMT\r\nConnection: keep-alive\r\nETag: \"6b25a160-6\"\r\nContent-Range: bytes 0-2/6\r\n\r\nhel"
+ },
+ {
+  "name": "exp_get_chunked_delayed",
+  "heads": [
+   {
+    "status": "HTTP/1.1 100 Continue",
+    "headers": []
+   },
+   {
+    "status": "HTTP/1.1 200 OK",
+    "headers": [
+     [
+      "Server",
+      "nginx/1.24.0 (Ubuntu)"
+     ],
+     [
+      "Date",
+      "Fri, 18 Dec 2026 22:57:59 GMT"
+     ],
+     [
+      "Content-Type",
+      "text/plain"
+     ],
+     [
+      "Content-Length",
+      "6"
+     ],
+     [
+      "Last-Modified",
+      "Fri, 18 Dec 2026 21:10:56 GMT"
+     ],
+     [
+      "Connection",
+      "keep-alive"
+     ],
+     [
+      "ETag",
+      "\"6b25a160-6\""
+     ],
+     [
+      "Accept-Ranges",
+      "bytes"
+     ]
+    ]
+   }
+  ],
+  "body": "HTTP/1.1 200 OK\r\nServer: nginx/1.24.0 (Ubuntu)\r\nDate: Fri, 18 Dec 2026 22:57:59 GMT\r\nContent-Type: text/plain\r\nContent-Length: 6\r\nLast-Modified: Fri, 18 Dec 2026 21:10:56 GMT\r\nConnection: keep-alive\r\nETag: \"6b25a160-6\"\r\nAccept-Ranges: bytes\r\n\r\nhello\n",
+  "body_len": 250,
+  "closed": false,
+  "timed": false,
+  "t0": 1797634679.2426736,
+  "interim": "HTTP/1.1 100 Continue\r\n\r\n"
+ },
+ {
+  "name": "exp_get_cl_full",
+  "heads": [
+   {
+    "status": "HTTP/1.1 100 Continue",
+    "headers": []
+   },
+   {
+    "status": "HTTP/1.1 200 OK",
+    "headers": [
+     [
+      "Server",
+      "nginx/1.24.0 (Ubuntu)"
+     ],
+     [
+      "Date",
+      "Fri, 18 Dec 2026 22:57:59 GMT"
+     ],
+     [
+      "Content-Type",
+      "text/plain"
+     ],
+     [
+      "Content-Length",
+      "6"
+     ],
+     [
+      "Last-Modified",
+      "Fri, 18 Dec 2026 21:10:56 GMT"
+     ],
+     [
+      "Connection",
+      "keep-alive"
+     ],
+     [
+      "ETag",
+      "\"6b25a160-6\""
+     ],
+     [
+      "Accept-Ranges",
+      "bytes"
+     ]
+    ]
+   }
+  ],
+  "body": "HTTP/1.1 200 OK\r\nServer: nginx/1.24.0 (Ubuntu)\r\nDate: Fri, 18 Dec 2026 22:57:59 GMT\r\nContent-Type: text/plain\r\nContent-Length: 6\r\nLast-Modified: Fri, 18 Dec 2026 21:10:56 GMT\r\nConnection: keep-alive\r\nETag: \"6b25a160-6\"\r\nAccept-Ranges: bytes\r\n\r\nhello\n",
+  "body_len": 250,
+  "closed": false,
+  "timed": true,
+  "t0": 1797634679.843886
+ },
+ {
+  "name": "exp_head_full",
+  "heads": [
+   {
+    "status": "HTTP/1.1 100 Continue",
+    "headers": []
+   },
+   {
+    "status": "HTTP/1.1 200 OK",
+    "headers": [
+     [
+      "Server",
+      "nginx/1.24.0 (Ubuntu)"
+     ],
+     [
+      "Date",
+      "Fri, 18 Dec 2026 22:58:02 GMT"
+     ],
+     [
+      "Content-Type",
+      "text/plain"
+     ],
+     [
+      "Content-Length",
+      "6"
+     ],
+     [
+      "Last-Modified",
+      "Fri, 18 Dec 2026 21:10:56 GMT"
+     ],
+     [
+      "Connection",
+      "keep-alive"
+     ],
+     [
+      "ETag",
+      "\"6b25a160-6\""
+     ],
+     [
+      "Accept-Ranges",
+      "bytes"
+     ]
+    ]
+   }
+  ],
+  "body": "HTTP/1.1 200 OK\r\nServer: nginx/1.24.0 (Ubuntu)\r\nDate: Fri, 18 Dec 2026 22:58:02 GMT\r\nContent-Type: text/plain\r\nContent-Length: 6\r\nLast-Modified: Fri, 18 Dec 2026 21:10:56 GMT\r\nConnection: keep-alive\r\nETag: \"6b25a160-6\"\r\nAccept-Ranges: bytes\r\n\r\n",
+  "body_len": 244,
+  "closed": false,
+  "timed": true,
+  "t0": 1797634682.8448308
+ }
+]

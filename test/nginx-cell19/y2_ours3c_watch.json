@@ -1,0 +1,17 @@
+{
+ "ims_850_69": "HTTP/1.1 200 OK",
+ "ims_850_00": "HTTP/1.1 200 OK",
+ "iums_850_69": "HTTP/1.1 200 OK",
+ "ims_asc_day8": "HTTP/1.1 200 OK",
+ "ims_asc_day08": "HTTP/1.1 200 OK",
+ "ims_850_utc": "HTTP/1.1 304 Not Modified",
+ "ims_imf_nogmt": "HTTP/1.1 304 Not Modified",
+ "ims_imf_utc": "HTTP/1.1 304 Not Modified",
+ "ims_850_badmon": "HTTP/1.1 200 OK",
+ "ims_850_day32": "HTTP/1.1 200 OK",
+ "ims_asc_h24": "HTTP/1.1 200 OK",
+ "ims_850_1digday": "HTTP/1.1 200 OK",
+ "ims_850_lowerday": "HTTP/1.1 200 OK",
+ "ims_asc_lower": "HTTP/1.1 200 OK",
+ "ifrange_asc_past": "HTTP/1.1 200 OK"
+}
