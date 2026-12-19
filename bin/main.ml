@@ -83,9 +83,23 @@ let read_file path =
   close_in ic;
   s
 
+(* unit 93: SA_PROFILE=1 phase timing (stderr, CPU seconds) *)
+let profile_on = Sys.getenv_opt "SA_PROFILE" <> None
+let profile_last = ref (Sys.time ())
+let profile_mark name =
+  if profile_on then begin
+    let now = Sys.time () in
+    Printf.eprintf "PROFILE %-16s %8.1fms\n%!" name
+      ((now -. !profile_last) *. 1000.0);
+    profile_last := now
+  end
+
 let load_and_verify path =
+  profile_last := Sys.time ();
   let m = Compile.load_path path in
+  profile_mark "load";
   let gas = Compile.verify m in
+  profile_mark "verify";
   (m, gas)
 
 let replace_extension path ext =
@@ -467,6 +481,9 @@ let strip_fn_size_flag argv =
   argv
 
 let () =
+  if profile_on then
+    Printf.eprintf "PROFILE %-16s %8.1fms\n%!" "startup_cpu"
+      (Sys.time () *. 1000.0);
   let code =
     try run (strip_fn_size_flag (List.tl (Array.to_list Sys.argv))) with
     | Invalid_argument msg ->

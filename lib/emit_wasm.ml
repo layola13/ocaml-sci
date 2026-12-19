@@ -280,6 +280,18 @@ let inline_budget_env name default =
   | Some s -> (try int_of_string s with _ -> default)
   | None -> default
 
+(* unit 93: SA_PROFILE=1 phase timing (stderr, CPU seconds);
+   checked once at module init, off by default *)
+let profile_on = Sys.getenv_opt "SA_PROFILE" <> None
+let profile_last = ref 0.0
+let profile_mark name =
+  if profile_on then begin
+    let now = Sys.time () in
+    Printf.eprintf "PROFILE %-16s %8.1fms\n%!" name
+      ((now -. !profile_last) *. 1000.0);
+    profile_last := now
+  end
+
 (* leaf shape for inlining (unit 88d criteria, site budget aside);
    unit 91c reuses it for devirt guard-branch inline, where the
    candidate may have no direct call site at all *)
@@ -4968,9 +4980,12 @@ let emit_fresh_helper m lay type_index_of sig_ : Buffer.t =
 let emit_wasm (m : module_) : string =
   loop_audit := (0, 0, 0, 0, 0, 0, 0);
   copy_audit := (0, 0, 0, 0, 0, 0, 0, 0, 0);
+  profile_last := Sys.time ();
   let lay = build_layout m in
+  profile_mark "layout";
   let reachable = lay.reachable in
   let returns_owning = compute_returns_owning m lay in
+  profile_mark "returns_owning";
   (* collect function types *)
   let types = ref [] in
   let type_index_of = Hashtbl.create 16 in
@@ -5046,6 +5061,7 @@ let emit_wasm (m : module_) : string =
          end)
       (0, 0, 0) lay.defined
   in
+  profile_mark "site_count";
   let helper_base = List.length lay.externs + List.length lay.defined in
   let alloc_helper =
     if alloc_sites >= 2 then Some helper_base else None
@@ -5094,6 +5110,7 @@ let emit_wasm (m : module_) : string =
            insts
        end)
     lay.defined;
+  profile_mark "indirect_types";
   let types = Array.of_list (List.rev !types) in
   (* unit 17 audit: SA_WASM_AUDIT=1 prints one stderr line with the
      extern import census (total vs reachable-from-roots, entry
@@ -5234,6 +5251,7 @@ let emit_wasm (m : module_) : string =
       lay.defined;
     section out 9 sec
   end;
+  profile_mark "sections_pre";
   (* code section *)
   let sec = Buffer.create 4096 in
   vec_len sec (List.length lay.defined + n_helpers);
@@ -5252,6 +5270,7 @@ let emit_wasm (m : module_) : string =
          Buffer.add_buffer sec (emit_fresh_helper m lay type_index_of dummy)
    | [] -> ());
   section out 10 sec;
+  profile_mark "code";
   (* data section *)
   let data_segs =
     List.sort (fun (a, _) (b, _) -> compare a b)
@@ -5340,4 +5359,5 @@ let emit_wasm (m : module_) : string =
          perf_audit.(16) perf_audit.(17) perf_audit.(18) perf_audit.(19)
          perf_audit.(20) perf_audit.(21) perf_audit.(22) perf_audit.(23)
          perf_audit.(24) perf_audit.(25) perf_audit.(26) perf_audit.(27));
+  profile_mark "data";
   Buffer.contents out

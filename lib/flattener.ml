@@ -2656,7 +2656,13 @@ let flatten_lines ~extra_paths root_lines =
       sig_counter = 0; include_stack = []; macro_depth = 0; expanded_lines = 0 }
   in
   let root_lines = materialize_target_native root_lines in
+  if profile_enabled () then
+    Printf.eprintf "[profile] materialize %.3fs lines=%d\n%!"
+      (Unix.gettimeofday () -. t0) (List.length root_lines);
   List.iter (check_forbidden) root_lines;
+  if profile_enabled () then
+    Printf.eprintf "[profile] check_forbidden %.3fs\n%!"
+      (Unix.gettimeofday () -. t0);
   let after_macros = collect_macros ctx root_lines in
   if profile_enabled () then
     Printf.eprintf "[profile] collect_macros %.3fs lines=%d\n%!"
