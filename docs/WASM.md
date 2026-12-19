@@ -1816,3 +1816,24 @@ fmt_f64 精确格式化未做。探针内建 vs 宿主
 逐字节同。普查 1942/1942，test_wasm 76/76，
 缺口 0。契约项仍等裁决。详见
 RESULT-WASM-UNIT105.md。
+
+## unit106 编译速度（第三轮）
+
+定价：启动已非地板（瘦身聚合 1.8ms/进程）；
+si_build 瘦身 141.5 = load 49.2 + verify
+17.4 + wasm code 60.3 + site_count 10.4；
+963_check 瘦身 82.1 = collect_file 33.0 +
+forbidden 25.8 + macros 12.3 + collect_read
+11.5。106b per-function reg 表按 inst 数
+预尺寸（owning_scan 10.0 为主，64 桶
+rehash）；106c referee collect/labels 等
+预尺寸 + const_index 模块缓存（verify
+17.4→13.9）；106d collect_file 反向累加器
++ read_split memchr + check_forbidden
+while 循环；106e find_assignment 快路径
+（4.3→2.5）。交错 A/B 累计：si_build
+143.2→122.4、963_build 85.4→73.0（均
+-14.5%）、si_check 59.8→56.7。examples
+186 发射哈希不变。普查 1942/1942，
+test_wasm 76/76，缺口 0。契约项仍等
+裁决。详见 RESULT-WASM-UNIT106.md。
