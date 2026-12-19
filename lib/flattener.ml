@@ -64,6 +64,11 @@ let cnt_bytes = ref 0
 let tm_fold = ref 0.0
 let tm_find_assign = ref 0.0
 let tm_classify_body = ref 0.0
+(* unit 101: classify_body sub-attribution *)
+let tm_assign_call = ref 0.0
+let tm_assign_op = ref 0.0
+let tm_assign_other = ref 0.0
+let tm_direct = ref 0.0
 
 let read_file_lines path =
   let t_io0 = if prof_on then Unix.gettimeofday () else 0.0 in
@@ -974,7 +979,7 @@ let rec parse_value ctx tok ~file ~lineno =
   if tok = "" then
     trap_at Trap.Forbidden_syntax ~file ~lineno ~msg:"empty operand" ();
   if tok.[0] = '"' then Text_lit (decode_string_literal ~file ~lineno tok)
-  else if (Util.starts_with tok "&" || Util.starts_with tok "*")
+  else if (tok.[0] = '&' || tok.[0] = '*')
           && Util.is_ident (Util.trim (String.sub tok 1 (String.length tok - 1))) then begin
     let nm = Util.trim (String.sub tok 1 (String.length tok - 1)) in
     if Hashtbl.mem ctx.consts nm then Const_ref nm else Reg nm
@@ -1015,17 +1020,78 @@ and parse_value_atom ctx tok ~file ~lineno =
   if tok.[0] = '"' then Text_lit (decode_string_literal ~file ~lineno tok)
   else if Util.is_ident tok then
     if Hashtbl.mem ctx.consts tok then Const_ref tok else Reg tok
-  else if is_int_pattern tok then
-    (match parse_int_token tok with
-     | Some v -> Imm v
-     | None ->
-         trap_at Trap.Forbidden_syntax ~file ~lineno
-           ~msg:(Printf.sprintf "bad integer literal '%s'" tok) ())
-  else
-    (try Float_lit (float_of_string tok)
-     with _ ->
-       (* dotted/qualified names and other atoms become text operands *)
-       Text_lit tok)
+  else begin
+    (* unit 101: is_int_pattern + parse_int_token fused into one
+       scan. Pattern-true but parse-None (leading '_' after the
+       sign/0x, e.g. 0x_1) still traps, as before. *)
+    let s = Util.trim tok in
+    let n = String.length s in
+    let int_value =
+      if n = 0 then None
+      else begin
+        let (neg, start) =
+          if s.[0] = '-' then (true, 1)
+          else if s.[0] = '+' then (false, 1)
+          else (false, 0)
+        in
+        if start >= n then None
+        else begin
+          let hex =
+            start + 1 < n && s.[start] = '0'
+            && (s.[start + 1] = 'x' || s.[start + 1] = 'X')
+          in
+          let i0 = if hex then start + 2 else start in
+          if i0 >= n then None
+          else begin
+            let base = if hex then 16L else 10L in
+            let acc = ref 0L in
+            let ok = ref true in
+            let any_digit = ref false in
+            for i = i0 to n - 1 do
+              let c = s.[i] in
+              if c >= '0' && c <= '9' then begin
+                any_digit := true;
+                acc := Int64.add (Int64.mul !acc base)
+                         (Int64.of_int (Char.code c - Char.code '0'))
+              end
+              else if hex && c >= 'a' && c <= 'f' then begin
+                any_digit := true;
+                acc := Int64.add (Int64.mul !acc base)
+                         (Int64.of_int (10 + Char.code c - Char.code 'a'))
+              end
+              else if hex && c >= 'A' && c <= 'F' then begin
+                any_digit := true;
+                acc := Int64.add (Int64.mul !acc base)
+                         (Int64.of_int (10 + Char.code c - Char.code 'A'))
+              end
+              else if c = '_' then ()
+              else ok := false
+            done;
+            if !ok && !any_digit then
+              let c0 = s.[i0] in
+              let first_digit =
+                (c0 >= '0' && c0 <= '9')
+                || (hex && ((c0 >= 'a' && c0 <= 'f')
+                            || (c0 >= 'A' && c0 <= 'F')))
+              in
+              if first_digit then
+                Some (Imm (if neg then Int64.neg !acc else !acc))
+              else
+                trap_at Trap.Forbidden_syntax ~file ~lineno
+                  ~msg:(Printf.sprintf "bad integer literal '%s'" tok) ()
+            else None
+          end
+        end
+      end
+    in
+    match int_value with
+    | Some v -> v
+    | None ->
+        (try Float_lit (float_of_string tok)
+         with _ ->
+           (* dotted/qualified names and other atoms become text operands *)
+           Text_lit tok)
+  end
 
 let parse_base_offset tok ~file ~lineno =
   let tok = Util.trim tok in
@@ -1109,6 +1175,45 @@ let parse_call_args ctx args_text ~file ~lineno =
   let args_text = Util.trim args_text in
   if args_text = "" then []
   else
+    (* unit 101: with no quote/backslash, split_top_level+trim is a
+       plain depth-0 comma split; do it in one pass producing
+       pre-trimmed substrings (one copy per arg, not two). *)
+    let raw_args =
+      let n = String.length args_text in
+      let rec clean i =
+        i >= n
+        || (let c = args_text.[i] in c <> '"' && c <> '\\' && clean (i + 1))
+      in
+      if not (clean 0) then Util.split_top_level args_text ','
+      else begin
+        let is_ws = function
+          | ' ' | '\012' | '\n' | '\r' | '\t' -> true
+          | _ -> false
+        in
+        let parts = ref [] in
+        let depth = ref 0 in
+        let start = ref 0 in
+        let push stop =
+          let a = ref !start and b = ref (stop - 1) in
+          while !a <= !b && is_ws args_text.[!a] do incr a done;
+          while !b >= !a && is_ws args_text.[!b] do decr b done;
+          parts :=
+            (if !b < !a then "" else String.sub args_text !a (!b - !a + 1))
+            :: !parts
+        in
+        for i = 0 to n - 1 do
+          match args_text.[i] with
+          | '(' -> incr depth
+          | ')' -> decr depth
+          | ',' when !depth = 0 ->
+              push i;
+              start := i + 1
+          | _ -> ()
+        done;
+        push n;
+        List.rev !parts
+      end
+    in
     Util.map
       (fun raw ->
          let raw = Util.trim raw in
@@ -1130,7 +1235,7 @@ let parse_call_args ctx args_text ~file ~lineno =
            else parse_value ctx rest ~file ~lineno
          in
          { acap; aval })
-      (Util.split_top_level args_text ',')
+      raw_args
 
 let find_matching_paren s open_idx =
   let n = String.length s in
@@ -1647,9 +1752,41 @@ let classify_assignment ctx ln lhs rhs =
     (match parse_op_kind first_word with
      | Some op when List.length lhs_names = 1 && first_word <> "alloc" ->
          let rest = rest_of first_word in
-         let toks0 = Util.split_ws rest in
-         let (toks1, ty_opt) = split_as_type toks0 in
-         let arg_text = String.concat " " toks1 in
+         (* unit 101: when [rest] has no quote/tab/CR/double-space,
+            split_ws+concat is the identity, so find the trailing
+            [as ty]/[to ty] by index scan instead of allocating
+            the token list and re-joining it. *)
+         let (arg_text, ty_opt) =
+           let n = String.length rest in
+           let rec clean i =
+             i >= n
+             || (let c = rest.[i] in
+                 c <> '"' && c <> '\t' && c <> '\r'
+                 && not (c = ' ' && i + 1 < n && rest.[i + 1] = ' ')
+                 && clean (i + 1))
+           in
+           if not (clean 0) then begin
+             let toks0 = Util.split_ws rest in
+             let (toks1, ty_opt) = split_as_type toks0 in
+             (String.concat " " toks1, ty_opt)
+           end
+           else begin
+             let rec rskip i =
+               if i >= 0 && rest.[i] <> ' ' then rskip (i - 1) else i
+             in
+             let ty0 = rskip (n - 1) + 1 in
+             if ty0 = 0 then (rest, None)
+             else begin
+               let kw1 = ty0 - 1 in
+               let kw0 = rskip (kw1 - 1) + 1 in
+               let kw = String.sub rest kw0 (kw1 - kw0) in
+               if kw = "as" || kw = "to" then
+                 ((if kw0 = 0 then "" else String.sub rest 0 (kw0 - 1)),
+                  Some (String.sub rest ty0 (n - ty0)))
+               else (rest, None)
+             end
+           end
+         in
          let arg_toks =
            if Util.trim arg_text = "" then []
            else Util.map Util.trim (Util.split_top_level arg_text ',')
@@ -2240,9 +2377,21 @@ let rec classify_line_go ctx ln t =
     if prof_on then begin
       let t0 = Unix.gettimeofday () in
       (match found with
-       | Some (lhs, rhs) -> classify_assignment ctx folded_ln lhs rhs
-       | None -> classify_direct ctx folded_ln folded);
-      tm_classify_body := !tm_classify_body +. (Unix.gettimeofday () -. t0)
+       | Some (lhs, rhs) ->
+           classify_assignment ctx folded_ln lhs rhs;
+           let dt = Unix.gettimeofday () -. t0 in
+           tm_classify_body := !tm_classify_body +. dt;
+           let fw = Util.first_word (Util.trim rhs) in
+           if fw = "call" || fw = "call_indirect" then
+             tm_assign_call := !tm_assign_call +. dt
+           else if parse_op_kind fw <> None then
+             tm_assign_op := !tm_assign_op +. dt
+           else tm_assign_other := !tm_assign_other +. dt
+       | None ->
+           classify_direct ctx folded_ln folded;
+           let dt = Unix.gettimeofday () -. t0 in
+           tm_classify_body := !tm_classify_body +. dt;
+           tm_direct := !tm_direct +. dt)
     end
     else
       match found with
@@ -3005,11 +3154,12 @@ let flatten_lines ~extra_paths root_lines =
   emit_lines ctx ~depth:0 after_defs;
   if profile_enabled () then
     Printf.eprintf
-      "[profile] emit %.4fs insts~%d classify=%.4fs/%d collect_read=%.4fs resolve=%.4fs read_io=%.4fs read_split=%.4fs import_scan=%.4fs files=%d bytes=%d fold=%.4fs find_assign=%.4fs classify_body=%.4fs\n%!"
+      "[profile] emit %.4fs insts~%d classify=%.4fs/%d collect_read=%.4fs resolve=%.4fs read_io=%.4fs read_split=%.4fs import_scan=%.4fs files=%d bytes=%d fold=%.4fs find_assign=%.4fs classify_body=%.4fs assign_call=%.4fs assign_op=%.4fs assign_other=%.4fs direct=%.4fs\n%!"
       (Unix.gettimeofday () -. t1) (List.length ctx.insts_rev)
       !tm_classify !cnt_classify !tm_collect_read !tm_resolve
       !tm_read_io !tm_read_split !tm_import_scan !cnt_files !cnt_bytes
-      !tm_fold !tm_find_assign !tm_classify_body;
+      !tm_fold !tm_find_assign !tm_classify_body
+      !tm_assign_call !tm_assign_op !tm_assign_other !tm_direct;
   { sigs = List.rev_map (fun n -> Hashtbl.find ctx.sig_tbl n) ctx.sigs_rev;
     consts = List.rev ctx.consts_rev;
     insts = Array.of_list (List.rev ctx.insts_rev) }
