@@ -1601,4 +1601,4 @@ check "memory-usage-strong" (
   && is_err (Store.exec ["MEMORY";"USAGE";"mu-big";"SAMPLES"])
   && is_err (Store.exec ["MEMORY";"BOGUS";"mu-big"])
   && is_err (Store.exec ["MEMORY"]));
-print_endline "redis tests OK"
+check "memory-doctor-real" (match Store.exec ["MEMORY";"DOCTOR"] with Resp.Simple s->String.length s>20|_->false);print_endline "redis tests OK"

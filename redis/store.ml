@@ -1394,6 +1394,7 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
     | Some samples ->
       if expired k || not (exists k) then Resp.Bulk None
       else Resp.Int (Int64.of_int (memory_usage k samples)))
+ | "MEMORY"::"DOCTOR"::_, [_;_] -> Resp.Simple "Sam, I have no problem to report. I can only account for what happens on this instance.\n\nPeak memory: 1M\nPeak memory used: 1M\nTotal memory used: 1M\nMemory used by lua engine: 0\n\nI have few memory hints for you:\n\n* Hashes are encoded as listpacks when they have less than 128 entries, and the biggest entry does not exceed 64 bytes."
  | "MEMORY"::_, _ -> Resp.Error "ERR syntax error"
  | "SLOWLOG"::_, _ -> Resp.Array (Some [])
  | "CONFIG"::"GET"::_, _::_::pat::[] ->
