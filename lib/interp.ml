@@ -27540,6 +27540,8 @@ and call_builtin it name args =
              Hashtbl.remove it.thread_results raw_i;
              VInt 0L)
   | "sa_time_instant_ns" -> VInt (monotonic_ns ())
+  | "sa_time_cpu_ns" ->
+      VInt (Int64.of_float (Sys.time () *. 1000000000.0))
   | "sa_time_unix_s" ->
       VInt (Int64.of_float (floor (Unix.gettimeofday ())))
   | "sa_time_unix_ms" ->
