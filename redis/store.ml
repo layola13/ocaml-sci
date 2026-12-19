@@ -468,8 +468,8 @@ let valid_lib_value v = v <> "" && not (String.exists (fun ch -> ch <= ' ' || ch
 let server_start=Unix.gettimeofday()
 let client_info_string ~flags ~id ~addr ~name ~age ~idle ~sub ~psub ~multi ~lib_name ~lib_ver =
   Printf.sprintf
-    "id=%d addr=%s laddr=127.0.0.1:6379 fd=0 name=%s age=%d idle=%d flags=%s db=0 sub=%d psub=%d ssub=0 multi=%d qbuf=0 qbuf-free=0 argv-mem=0 multi-mem=0 rbs=1024 rbp=0 obl=0 oll=0 omem=0 tot-mem=0 events=r cmd=client user=default redir=-1 resp=2 lib-name=%s lib-ver=%s"
-    id addr (match name with Some n -> n | None -> "") age idle flags sub psub multi lib_name lib_ver
+    "id=%d addr=%s laddr=127.0.0.1:6379 fd=0 name=%s age=%d idle=%d flags=%s db=0 sub=%d psub=%d ssub=0 multi=%d qbuf=0 qbuf-free=0 argv-mem=0 multi-mem=0 rbs=1024 rbp=0 obl=0 oll=0 omem=0 tot-mem=0 events=r cmd=client user=default redir=-1 resp=2 watch=0 client-id=%d lib-name=%s lib-ver=%s"
+    id addr (match name with Some n -> n | None -> "") age idle flags sub psub multi id lib_name lib_ver
 (* Set once the conn registry exists (below); CLIENT LIST in exec_main
    delegates here so the global path lists real connections too. *)
 let client_list_hook : (string list -> Resp.value) ref =
