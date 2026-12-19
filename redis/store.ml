@@ -8,6 +8,19 @@ let zsets:(string,(string,float)Hashtbl.t)Hashtbl.t=Hashtbl.create 64
 let hlls:(string,(string,unit)Hashtbl.t)Hashtbl.t=Hashtbl.create 64
 (* Streams: entries in insertion order, id=(ms,seq), fields flat f/v list. *)
 let streams:(string,((int64*int64)*string list) list ref)Hashtbl.t=Hashtbl.create 64
+(* Stream metadata that can diverge from the entry list (XSETID/XDEL/XTRIM):
+   (last-generated-id, entries-added, max-deleted-entry-id). *)
+let stream_meta:(string,((int64*int64)*int64*(int64*int64)) ref)Hashtbl.t=Hashtbl.create 64
+let fmt_stream_id (ms,seq) = Printf.sprintf "%Ld-%Ld" ms seq
+let parse_stream_id s = match String.split_on_char '-' s with
+  | [ms] -> (match Int64.of_string_opt ms with Some ms when ms>=0L -> Some (ms,0L) | _ -> None)
+  | [ms;seq] -> (match Int64.of_string_opt ms, Int64.of_string_opt seq with Some ms,Some seq when ms>=0L && seq>=0L -> Some (ms,seq) | _ -> None)
+  | _ -> None
+let stream_meta_of k r = match Hashtbl.find_opt stream_meta k with
+  | Some m -> m
+  | None -> let last = match List.rev !r with (id,_)::_ -> id | [] -> (0L,0L) in
+            let m = ref (last, Int64.of_int (List.length !r), (0L,0L)) in
+            Hashtbl.replace stream_meta k m; m
 let groups:((string*string),string list ref)Hashtbl.t=Hashtbl.create 16
 let expiry:(string,float)Hashtbl.t=Hashtbl.create 64
 (* Per-hash-field expiry (HSETEX EX/PX/...): (key,field) -> deadline. *)
@@ -16,10 +29,10 @@ let clear_hexpiry k = Hashtbl.filter_map_inplace (fun (kk,_) t -> if kk=k then N
 let purge_hexpiry k = (match Hashtbl.find_opt hashes k with Some h -> let now=Unix.gettimeofday() in Hashtbl.filter_map_inplace (fun (kk,f) t -> if kk=k && t<=now then (Hashtbl.remove h f; None) else Some t) hexpiry; if Hashtbl.length h=0 then (Hashtbl.remove hashes k; clear_hexpiry k) | None -> ())
 let watched:((string*string option) list) ref=ref []
 let tbl : (string,string) Hashtbl.t = Hashtbl.create 1024
-let expired k = match Hashtbl.find_opt expiry k with Some t when t <= Unix.gettimeofday() -> Hashtbl.remove tbl k; Hashtbl.remove hashes k; Hashtbl.remove lists k; Hashtbl.remove sets k; Hashtbl.remove zsets k; Hashtbl.remove hlls k; Hashtbl.remove streams k; Hashtbl.remove expiry k; clear_hexpiry k; true | _ -> false
+let expired k = match Hashtbl.find_opt expiry k with Some t when t <= Unix.gettimeofday() -> Hashtbl.remove tbl k; Hashtbl.remove hashes k; Hashtbl.remove lists k; Hashtbl.remove sets k; Hashtbl.remove zsets k; Hashtbl.remove hlls k; Hashtbl.remove streams k; Hashtbl.remove stream_meta k; Hashtbl.remove expiry k; clear_hexpiry k; true | _ -> false
 let wrong="WRONGTYPE Operation against a key holding the wrong kind of value"
 let exists k = Hashtbl.mem tbl k || Hashtbl.mem hashes k || Hashtbl.mem lists k || Hashtbl.mem sets k || Hashtbl.mem zsets k || Hashtbl.mem hlls k || Hashtbl.mem streams k
-let remove_all k = Hashtbl.remove tbl k; Hashtbl.remove hashes k; Hashtbl.remove lists k; Hashtbl.remove sets k; Hashtbl.remove zsets k; Hashtbl.remove hlls k; Hashtbl.remove streams k; Hashtbl.remove expiry k; clear_hexpiry k
+let remove_all k = Hashtbl.remove tbl k; Hashtbl.remove hashes k; Hashtbl.remove lists k; Hashtbl.remove sets k; Hashtbl.remove zsets k; Hashtbl.remove hlls k; Hashtbl.remove streams k; Hashtbl.remove stream_meta k; Hashtbl.remove expiry k; clear_hexpiry k
 (* Redis GEO: members live in a zset whose score is the 52-bit geohash
    (26 bits longitude interleaved with 26 bits latitude). *)
 let geo_lat_min = -85.05112878
@@ -66,6 +79,7 @@ let copy_entry a b =
   (match Hashtbl.find_opt zsets a with Some h -> Hashtbl.replace zsets b (Hashtbl.copy h) | None -> ());
   (match Hashtbl.find_opt hlls a with Some h -> Hashtbl.replace hlls b (Hashtbl.copy h) | None -> ());
   (match Hashtbl.find_opt streams a with Some r -> Hashtbl.replace streams b (ref !r) | None -> ());
+  (match Hashtbl.find_opt stream_meta a with Some m -> Hashtbl.replace stream_meta b (ref !m) | None -> ());
   (match Hashtbl.find_opt expiry a with Some t -> Hashtbl.replace expiry b t | None -> ());
   Hashtbl.iter (fun (kk,f) t -> if kk=a then Hashtbl.replace hexpiry (b,f) t) hexpiry
 let xpending k g = let pel=(match Hashtbl.find_opt groups (k,g) with Some r -> !r | None -> []) in Resp.Array (Some [Resp.Int (Int64.of_int (List.length pel));Resp.Bulk (List.nth_opt pel 0);Resp.Bulk (List.nth_opt (List.rev pel) 0);Resp.Array (Some [])])
@@ -614,7 +628,7 @@ let exec args = (match args with _::k::_ -> ignore (expired k); purge_hexpiry k 
    let collect tbl a = Hashtbl.fold (fun k _ a -> k::a) tbl a in
    let all = collect tbl (collect hashes (collect lists (collect sets (collect zsets (collect hlls (collect streams [])))))) in
    (match all with [] -> Resp.Bulk None | _ -> Resp.Bulk (Some (List.nth all (Random.int (List.length all)))))
- | ("FLUSHDB"|"FLUSHALL")::_, _::rest -> (match List.map String.uppercase_ascii rest with []|["ASYNC"]|["SYNC"]->Hashtbl.clear tbl; Hashtbl.clear hashes; Hashtbl.clear lists; Hashtbl.clear sets; Hashtbl.clear zsets; Hashtbl.clear hlls; Hashtbl.clear streams; Hashtbl.clear expiry; Hashtbl.clear hexpiry; Resp.Simple "OK" | _->Resp.Error ("ERR syntax error"))
+ | ("FLUSHDB"|"FLUSHALL")::_, _::rest -> (match List.map String.uppercase_ascii rest with []|["ASYNC"]|["SYNC"]->Hashtbl.clear tbl; Hashtbl.clear hashes; Hashtbl.clear lists; Hashtbl.clear sets; Hashtbl.clear zsets; Hashtbl.clear hlls; Hashtbl.clear streams; Hashtbl.clear stream_meta; Hashtbl.clear expiry; Hashtbl.clear hexpiry; Resp.Simple "OK" | _->Resp.Error ("ERR syntax error"))
  | "UNLINK"::_, _::ks -> Resp.Int (Int64.of_int (List.fold_left (fun a k->if Hashtbl.mem tbl k then (Hashtbl.remove tbl k;a+1) else a) 0 ks))
  | "TOUCH"::_, _::ks -> Resp.Int (Int64.of_int (List.fold_left (fun a k->if Hashtbl.mem tbl k then a+1 else a) 0 ks))
  | "DUMP"::_, _::k::_ -> Resp.Bulk (Hashtbl.find_opt tbl k)
@@ -1106,8 +1120,12 @@ let exec args = (match args with _::k::_ -> ignore (expired k); purge_hexpiry k 
         if fields=[] || List.length fields mod 2=1 then Resp.Error "ERR wrong number of arguments for 'xadd' command"
         else if nomk && not (Hashtbl.mem streams k) then Resp.Bulk None
         else
+          let existed = Hashtbl.mem streams k in
           let r = match Hashtbl.find_opt streams k with Some r->r | None->let r=ref [] in Hashtbl.replace streams k r; r in
-          let last = match List.rev !r with ((ms,seq),_)::_ -> Some (ms,seq) | [] -> None in
+          let meta = stream_meta_of k r in
+          let (meta_last, entries_added, max_deleted) = !meta in
+          let top = match List.rev !r with (id,_)::_ -> Some id | [] -> None in
+          let last = match top with Some t when t>meta_last -> Some t | _ -> if meta_last=(0L,0L) then top else Some meta_last in
           let now_ms = Int64.of_float (Unix.gettimeofday() *. 1000.) in
           let parsed =
             if ids="*" then
@@ -1123,15 +1141,17 @@ let exec args = (match args with _::k::_ -> ignore (expired k); purge_hexpiry k 
               | [ms;seq] -> (match (try Some (Int64.of_string ms, Int64.of_string seq) with _->None) with Some (ms,seq) when ms>=0L && seq>=0L -> Some (ms,seq) | _ -> None)
               | _ -> None in
           (match parsed with
-           | None -> if !r=[] then Hashtbl.remove streams k; Resp.Error "ERR Invalid stream ID specified as stream command argument"
-           | Some (0L,0L) -> if !r=[] then Hashtbl.remove streams k; Resp.Error "ERR The ID specified in XADD must be greater than 0-0"
+           | None -> if not existed && !r=[] then (Hashtbl.remove streams k; Hashtbl.remove stream_meta k); Resp.Error "ERR Invalid stream ID specified as stream command argument"
+           | Some (0L,0L) -> if not existed && !r=[] then (Hashtbl.remove streams k; Hashtbl.remove stream_meta k); Resp.Error "ERR The ID specified in XADD must be greater than 0-0"
            | Some id when (match last with Some l -> id<=l | None -> false) ->
              Resp.Error "ERR The ID specified in XADD is equal or smaller than the target stream top item"
            | Some (ms,seq) ->
              r := !r @ [((ms,seq), fields)];
+             let max_deleted = ref max_deleted in
              (match maxlen with
-              | Some n -> while List.length !r > n do r := List.tl !r done
+              | Some n -> while List.length !r > n do (match !r with (id,_)::_ -> if id> !max_deleted then max_deleted:=id | [] -> ()); r := List.tl !r done
               | None -> ());
+             meta := ((ms,seq), Int64.succ entries_added, !max_deleted);
              Resp.Bulk (Some (Int64.to_string ms ^ "-" ^ Int64.to_string seq))))
  | "XADD"::_, _ -> Resp.Error "ERR wrong number of arguments for 'xadd' command"
  | "XLEN"::_, _::k::_ ->
@@ -1148,9 +1168,9 @@ let exec args = (match args with _::k::_ -> ignore (expired k); purge_hexpiry k 
    let entries=List.filteri (fun i _->i<cnt) entries in
    Resp.Array (Some (List.map (fun ((ms,seq),f)->Resp.Array (Some [Resp.Bulk (Some (Printf.sprintf "%Ld-%Ld" ms seq));Resp.Array (Some (List.map (fun x->Resp.Bulk (Some x)) f))])) entries))
  | "XREAD"::_, args -> xread args
- | "XTRIM"::_, _::k::rest -> (match Hashtbl.find_opt streams k,rest with Some r,["MAXLEN";n]|Some r,["MAXLEN";"=";n]|Some r,["MAXLEN";"~";n]->let keep=int_of_string n in let before=List.length !r in if before>keep then r:=List.filteri (fun i _->i>=before-keep) !r;Resp.Int (Int64.of_int (before-List.length !r))|_->Resp.Int 0L)
- | "XDEL"::_, _::k::ids -> (match Hashtbl.find_opt streams k with None->Resp.Int 0L|Some r->let before=List.length !r in r:=List.filter (fun ((ms,seq),_)->not (List.mem (Printf.sprintf "%Ld-%Ld" ms seq) ids)) !r;Resp.Int (Int64.of_int (before-List.length !r)))
- | "XINFO"::"STREAM"::_, _::_::k::_ -> (match Hashtbl.find_opt streams k with Some r -> Resp.Array (Some [Resp.Bulk (Some "length");Resp.Int (Int64.of_int (List.length !r));Resp.Bulk (Some "last-generated-id");Resp.Bulk (Some (match List.rev !r with ((ms,seq),_)::_ -> Printf.sprintf "%Ld-%Ld" ms seq | [] -> "0-0"))]) | None -> Resp.Error "ERR no such key")
+ | "XTRIM"::_, _::k::rest -> (match Hashtbl.find_opt streams k,rest with Some r,["MAXLEN";n]|Some r,["MAXLEN";"=";n]|Some r,["MAXLEN";"~";n]->let keep=int_of_string n in let before=List.length !r in if before>keep then (let dropped=List.filteri (fun i _->i<before-keep) !r in r:=List.filteri (fun i _->i>=before-keep) !r; let meta=stream_meta_of k r in let (l,ea,md)= !meta in let md=List.fold_left (fun acc (id,_)->max acc id) md dropped in meta:=(l,ea,md));Resp.Int (Int64.of_int (before-List.length !r))|_->Resp.Int 0L)
+ | "XDEL"::_, _::k::ids -> (match Hashtbl.find_opt streams k with None->Resp.Int 0L|Some r->let before=List.length !r in let dropped=List.filter (fun (id,_)->List.mem (fmt_stream_id id) ids) !r in r:=List.filter (fun (id,_)->not (List.mem (fmt_stream_id id) ids)) !r; let meta=stream_meta_of k r in let (l,ea,md)= !meta in let md=List.fold_left (fun acc (id,_)->max acc id) md dropped in meta:=(l,ea,md);Resp.Int (Int64.of_int (before-List.length !r)))
+ | "XINFO"::"STREAM"::_, _::_::k::_ -> (match Hashtbl.find_opt streams k with Some r -> let (last_id,entries_added,max_deleted)= !(stream_meta_of k r) in let entry_resp = function (id,f) -> Resp.Array (Some [Resp.Bulk (Some (fmt_stream_id id));Resp.Array (Some (List.map (fun x->Resp.Bulk (Some x)) f))]) in Resp.Array (Some [Resp.Bulk (Some "length");Resp.Int (Int64.of_int (List.length !r));Resp.Bulk (Some "last-generated-id");Resp.Bulk (Some (fmt_stream_id last_id));Resp.Bulk (Some "max-deleted-entry-id");Resp.Bulk (Some (fmt_stream_id max_deleted));Resp.Bulk (Some "entries-added");Resp.Int entries_added;Resp.Bulk (Some "first-entry");(match !r with e::_ -> entry_resp e | [] -> Resp.Bulk None);Resp.Bulk (Some "last-entry");(match List.rev !r with e::_ -> entry_resp e | [] -> Resp.Bulk None)]) | None -> Resp.Error "ERR no such key")
  | "XINFO"::_, _ -> Resp.Array (Some [])
  | "XGROUP"::"CREATE"::_, _::_::k::g::_ -> Hashtbl.replace groups (k,g) (ref []);Resp.Simple "OK"
  | "XGROUP"::"DESTROY"::_, _::_::k::g::_ -> Resp.Int (if Hashtbl.mem groups (k,g) then (Hashtbl.remove groups (k,g);1L) else 0L)
@@ -1159,7 +1179,42 @@ let exec args = (match args with _::k::_ -> ignore (expired k); purge_hexpiry k 
  | "XACK"::_, _::k::g::ids -> (match Hashtbl.find_opt groups (k,g) with None->Resp.Int 0L|Some r->let b=List.length !r in r:=List.filter (fun id->not (List.mem id ids)) !r;Resp.Int (Int64.of_int (b-List.length !r)))
  | "XAUTOCLAIM"::_, _ -> Resp.Array (Some [Resp.Bulk (Some "0-0");Resp.Array (Some []);Resp.Array (Some [])])
  | "XCLAIM"::_, _ -> Resp.Array (Some [])
- | "XSETID"::_, _::k::_::_ -> (match Hashtbl.find_opt streams k with Some _ -> Resp.Simple "OK" | None -> Resp.Error "ERR The XSETID command requires the key to exist")
+ | "XSETID"::_, _::k::ids::rest ->
+   if exists k && not (Hashtbl.mem streams k) then Resp.Error wrong
+   else (match Hashtbl.find_opt streams k with
+     | None -> Resp.Error "ERR The XSETID command requires the key to exist"
+     | Some r ->
+       let rec opts entries_added max_deleted = function
+         | [] -> Ok (entries_added, max_deleted)
+         | x::v::tl when String.uppercase_ascii x="ENTRIESADDED" ->
+           if entries_added<>None then Error "ERR syntax error"
+           else (match Int64.of_string_opt v with Some n when n>=0L -> opts (Some n) max_deleted tl | _ -> Error "ERR value is not an integer or out of range")
+         | x::v::tl when String.uppercase_ascii x="MAXDELETEDID" ->
+           if max_deleted<>None then Error "ERR syntax error"
+           else (match parse_stream_id v with Some id -> opts entries_added (Some id) tl | None -> Error "ERR Invalid stream ID specified as stream command argument")
+         | _ -> Error "ERR syntax error" in
+       (match parse_stream_id ids, opts None None rest with
+        | None, _ -> Resp.Error "ERR Invalid stream ID specified as stream command argument"
+        | _, Error e -> Resp.Error e
+        | Some last_id, Ok (entries_added_opt, max_deleted_opt) ->
+          let meta = stream_meta_of k r in
+          let (_, entries_added, max_deleted) = !meta in
+          let top = match List.rev !r with (id,_)::_ -> Some id | [] -> None in
+          if (match top with Some t -> last_id < t | None -> false) then
+            Resp.Error "ERR The ID specified in XSETID is smaller than the target stream top item"
+          else if (match entries_added_opt with Some n -> n < Int64.of_int (List.length !r) | None -> false) then
+            Resp.Error "ERR The ENTRIESADDED specified in XSETID is smaller than the target stream length"
+          else if (match max_deleted_opt with Some md -> md > last_id | None -> false) then
+            Resp.Error "ERR The MAXDELETEDID specified in XSETID is greater than the target stream last generated ID"
+          else
+            (* Omitted ENTRIESADDED leaves the counter unchanged; omitted
+               MAXDELETEDID leaves it unchanged but clamped to last_id so
+               XSETID 0-0 can reset an emptied stream. *)
+            let entries_added = match entries_added_opt with Some n -> n | None -> entries_added in
+            let max_deleted = match max_deleted_opt with Some md -> md | None -> min max_deleted last_id in
+            meta := (last_id, entries_added, max_deleted);
+            Resp.Simple "OK"))
+ | "XSETID"::_, _ -> Resp.Error "ERR wrong number of arguments for 'xsetid' command"
  | "PUBLISH"::_, _ -> Resp.Int 0L
  | "SUBSCRIBE"::_, _::ch::_ -> Resp.Array (Some [Resp.Bulk (Some "subscribe");Resp.Bulk (Some ch);Resp.Int 1L])
  | "UNSUBSCRIBE"::_, _ -> Resp.Array (Some [Resp.Bulk (Some "unsubscribe");Resp.Bulk None;Resp.Int 0L])
