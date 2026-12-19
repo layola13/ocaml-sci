@@ -2630,7 +2630,7 @@ let libc_externs =
     "fputs"; "fputc"; "putc"; "fgetc"; "getc";
     "fseek"; "ftell"; "rewind"; "feof"; "ferror"; "clearerr";
     "fgetpos"; "fsetpos"; "ungetc"; "setvbuf"; "setbuf";
-    "tmpfile"; "perror"; "fileno"; "fdopen"; "freopen";
+    "tmpfile"; "perror"; "remove"; "fileno"; "fdopen"; "freopen";
     "getline"; "getdelim";
     "atoi"; "strtod"; "fopen"; "fclose"; "fread"; "time";
     (* env/os helper calls: getenv/fgets/strchr/strncmp and the

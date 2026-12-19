@@ -14468,6 +14468,57 @@ let interp_perror it args =
   it.stderr_cb (line ^ "\n");
   VInt 0L
 
+(* remove/rename (remove-eval option A): glibc shape --
+   rename replaces the destination, failure sets the
+   modelled errno; remove unlinks, and on EISDIR falls
+   back to rmdir (empty dir succeeds with residual
+   EISDIR in errno, nonempty fails with the rmdir
+   error, ENOTEMPTY).  Success otherwise leaves errno
+   unchanged.  tmpnam stays registered (glibc itself
+   warns it is dangerous). *)
+let interp_remove it args =
+  let path = file_cstr it "remove" (List.hd args) in
+  match
+    (try Unix.unlink path; Ok ()
+     with
+     | Unix.Unix_error (Unix.EISDIR, _, _) -> Error `Isdir
+     | Unix.Unix_error (e, _, _) ->
+         Error (`Msg (Unix.error_message e))
+     | _ -> Error (`Msg "Input/output error"))
+  with
+  | Ok () -> VInt 0L
+  | Error (`Msg msg) ->
+      it.file_errno := msg;
+      VInt (-1L)
+  | Error `Isdir ->
+      (match
+         (try Unix.rmdir path; Ok ()
+          with
+          | Unix.Unix_error (e, _, _) ->
+              Error (Unix.error_message e)
+          | _ -> Error "Input/output error")
+       with
+       | Ok () ->
+           it.file_errno := "Is a directory";
+           VInt 0L
+       | Error msg ->
+           it.file_errno := msg;
+           VInt (-1L))
+
+let interp_rename it args =
+  let oldp = file_cstr it "rename" (List.nth args 0) in
+  let newp = file_cstr it "rename" (List.nth args 1) in
+  match
+    (try Unix.rename oldp newp; Ok ()
+     with
+     | Unix.Unix_error (e, _, _) -> Error (Unix.error_message e)
+     | _ -> Error "Input/output error")
+  with
+  | Ok () -> VInt 0L
+  | Error msg ->
+      it.file_errno := msg;
+      VInt (-1L)
+
 let interp_fileno it args =
   let (_, fd) = file_stream_h it "fileno" (List.hd args) in
   VInt (Int64.of_int (Obj.magic fd : int))
@@ -20607,6 +20658,12 @@ and call_builtin it name args =
   | "perror" ->
       ignore (need 0);
       interp_perror it args
+  | "remove" ->
+      ignore (need 0);
+      interp_remove it args
+  | "rename" ->
+      ignore (need 1);
+      interp_rename it args
   | "fileno" ->
       ignore (need 0);
       interp_fileno it args
