@@ -79516,6 +79516,490 @@ L_BAD:
     return 1
 |}
 
+let ptyfd_src =
+  prog
+    {|@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@const CAT = utf8:"/bin/cat"
+@const HI = utf8:"hi\n"
+@const YO = utf8:"yo\n"
+@extern sa_pty_spawn(&file: ptr, file_len: u64, &argv: ptr, argv_len: u64, cols: u16, rows: u16, &out_handle: ptr) -> i32
+@extern sa_pty_master_fd(handle: i64, &out_fd: ptr) -> i64
+@extern sa_pty_poll(handle: u64, timeout_ms: i32, &out_events: ptr) -> i32
+@extern sa_pty_close(^handle: u64) -> i32
+@extern sa_dup2(src: i32, dst: i32, flags: i32) -> i32
+@extern sa_fd_read(fd: i32, &buf: ptr, cap: i64) -> i64
+@extern sa_fd_write(fd: i32, &buf: ptr, len: i64) -> i64
+@extern sa_fd_close(fd: i32) -> i64
+@extern sa_fstat(fd: i32, &out: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@wait_readable(handle: u64) -> i64:
+L_E:
+    ev = alloc 8
+    rounds = 0 as i64
+    jmp L_H
+L_H:
+    rdone = uge rounds, 200
+    br rdone -> L_NO, L_POLL
+L_POLL:
+    !rdone
+    st = call @sa_pty_poll(handle, 50, &ev)
+    !st
+    e = load ev+0 as u32
+    r = and e, 1
+    !e
+    isr = eq r, 1
+    !r
+    br isr -> L_YES, L_NEXT
+L_NEXT:
+    !isr
+    rounds = add rounds, 1
+    jmp L_H
+L_YES:
+    !isr
+    !ev
+    !rounds
+    !handle
+    return 1
+L_NO:
+    !rdone
+    !ev
+    !rounds
+    !handle
+    return 0
+@ffi_wrapper main() -> i32:
+L_ENTRY:
+    cnt = 0
+    slot = alloc 16
+    argv = alloc 32
+    buf = alloc 64
+    st = alloc 144
+    store argv+0, &CAT as ptr
+    store argv+8, 8 as u64
+    r = call @sa_pty_spawn(&CAT, 8, &argv, 1, 80, 24, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    h = load slot+0 as u64
+    store slot+0, 777 as i64
+    r = call @sa_pty_master_fd(h, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    fd = load slot+0 as i32
+    pos = sgt fd, 2
+    c = call @chk(pos, 1)
+    cnt = add cnt, c
+    !c
+    !pos
+    store slot+0, 777 as i64
+    r = call @sa_pty_master_fd(9999, &slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as i32
+    c = call @chk(v, -1)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_fstat(fd, &st)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    mode = load st+24 as i32
+    ty = and mode, 61440
+    !mode
+    c = call @chk(ty, 8192)
+    cnt = add cnt, c
+    !c
+    !ty
+    r = call @sa_dup2(fd, 90, 0)
+    c = call @chk(r, 90)
+    cnt = add cnt, c
+    !c
+    !r
+    n = call @sa_fd_write(90, &HI, 3)
+    c = call @chk(n, 3)
+    cnt = add cnt, c
+    !c
+    !n
+    w = call @wait_readable(h)
+    c = call @chk(w, 1)
+    cnt = add cnt, c
+    !c
+    !w
+    n = call @sa_fd_read(90, &buf, 64)
+    pos = sgt n, 0
+    !n
+    c = call @chk(pos, 1)
+    cnt = add cnt, c
+    !c
+    !pos
+    b0 = load buf+0 as u8
+    c = call @chk(b0, 104)
+    cnt = add cnt, c
+    !c
+    !b0
+    b1 = load buf+1 as u8
+    c = call @chk(b1, 105)
+    cnt = add cnt, c
+    !c
+    !b1
+    r = call @sa_fd_close(90)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    n = call @sa_fd_write(fd, &YO, 3)
+    c = call @chk(n, 3)
+    cnt = add cnt, c
+    !c
+    !n
+    r = call @sa_fd_close(fd)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !fd
+    h2 = add h, 0
+    r = call @sa_pty_close(^h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_pty_master_fd(h2, &slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_pty_close(^h2)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    !slot
+    !argv
+    !buf
+    !st
+    done = eq cnt, 19
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !done
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}
+
+let bearcal_src =
+  prog
+    {|@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@const BC_PATH = utf8:"/tmp/sa_js_bearcal.txt"
+@const PY = utf8:"python3"
+@const DASHC = utf8:"-c"
+@const HOLDER = utf8:"import fcntl,time;f=open('/tmp/sa_js_bearcal.txt','r+');fcntl.lockf(f,fcntl.LOCK_EX);time.sleep(30)"
+@extern sa_pipe(&out: ptr, flags: i32) -> i32
+@extern sa_dup2(src: i32, dst: i32, flags: i32) -> i32
+@extern sa_fcntl(fd: i32, cmd: i32, arg: i64) -> i32
+@extern sa_unix_lockf(fd: i32, cmd: i32, len: i64) -> i32
+@extern sa_fd_close(fd: i32) -> i64
+@extern sa_std_fs_open_options(&path: ptr, path_len: u64, flags: u32, create_mode: u32, custom_flags: u32, &out_handle: ptr) -> i64
+@extern sa_std_fs_remove(&path: ptr, path_len: u64) -> i64
+@extern sa_std_process_spawn(&argv: ptr, argv_len: u64, &out_handle: ptr) -> i32
+@extern sa_std_process_wait(handle: u64, &out_code: ptr) -> i32
+@extern sa_std_process_kill(handle: u64) -> i32
+@extern sa_time_sleep_ms(ms: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@wait_locked(fd: i64) -> i64:
+L_E:
+    rounds = 0 as i64
+    jmp L_H
+L_H:
+    rdone = uge rounds, 200
+    br rdone -> L_NO, L_TRY
+L_TRY:
+    !rdone
+    r = call @sa_unix_lockf(fd, 3, 0)
+    is13 = eq r, -13
+    !r
+    br is13 -> L_YES, L_NEXT
+L_NEXT:
+    !is13
+    st = call @sa_time_sleep_ms(50)
+    !st
+    rounds = add rounds, 1
+    jmp L_H
+L_YES:
+    !is13
+    !rounds
+    !fd
+    return 1
+L_NO:
+    !rdone
+    !rounds
+    !fd
+    return 0
+@wait_unlocked(fd: i64) -> i64:
+L_E:
+    rounds = 0 as i64
+    jmp L_H
+L_H:
+    rdone = uge rounds, 200
+    br rdone -> L_NO, L_TRY
+L_TRY:
+    !rdone
+    r = call @sa_unix_lockf(fd, 2, 0)
+    is0 = eq r, 0
+    !r
+    br is0 -> L_YES, L_NEXT
+L_NEXT:
+    !is0
+    st = call @sa_time_sleep_ms(50)
+    !st
+    rounds = add rounds, 1
+    jmp L_H
+L_YES:
+    !is0
+    !rounds
+    !fd
+    return 1
+L_NO:
+    !rdone
+    !rounds
+    !fd
+    return 0
+@ffi_wrapper main() -> i32:
+L_ENTRY:
+    cnt = 0
+    slot = alloc 16
+    np = 0 as ptr
+    r = call @sa_pipe(&np, 0)
+    c = call @chk(r, -14)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 777 as i32
+    store slot+4, 777 as i32
+    r = call @sa_pipe(&slot, 1)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as i32
+    c = call @chk(v, -1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+4 as i32
+    c = call @chk(v, -1)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_pipe(&slot, 524288)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    pr = load slot+0 as i32
+    pw = load slot+4 as i32
+    r = call @sa_dup2(pr, pr, 524288)
+    c = eq r, pr
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_fcntl(pr, 1, 0)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_dup2(9999, 9999, 524288)
+    c = call @chk(r, -9)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_dup2(9999, 200, 1)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_dup2(pr, 201, 526336)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_fcntl(pr, 5, 0)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_fcntl(9999, 5, 0)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_fcntl(9999, 1, 0)
+    c = call @chk(r, -9)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_fcntl(pr, -1, 0)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    !r
+    fl = call @sa_fcntl(pr, 3, 0)
+    v = and fl, 524288
+    !fl
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 0 as i64
+    r = call @sa_std_fs_open_options(&BC_PATH, 22, 15, 420, 0, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    h = load slot+0 as i64
+    fd = sub h, 1000000
+    !h
+    fl = call @sa_fcntl(fd, 3, 0)
+    fla = or fl, 1024
+    !fl
+    r = call @sa_fcntl(fd, 4, fla)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !fla
+    fl = call @sa_fcntl(fd, 3, 0)
+    v = and fl, 1024
+    !fl
+    c = call @chk(v, 1024)
+    cnt = add cnt, c
+    !c
+    !v
+    argv = alloc 48
+    store argv+0, &PY as ptr
+    store argv+8, 7 as u64
+    store argv+16, &DASHC as ptr
+    store argv+24, 2 as u64
+    store argv+32, &HOLDER as ptr
+    store argv+40, 99 as u64
+    store slot+0, 0 as i64
+    r = call @sa_std_process_spawn(&argv, 3, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    ph = load slot+0 as i64
+    w = call @wait_locked(fd)
+    c = call @chk(w, 1)
+    cnt = add cnt, c
+    !c
+    !w
+    r = call @sa_unix_lockf(fd, 3, 0)
+    c = call @chk(r, -13)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_unix_lockf(fd, 2, 0)
+    c = call @chk(r, -13)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_unix_lockf(fd, 5, 0)
+    c = call @chk(r, -13)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_process_kill(ph)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 0 as i64
+    r = call @sa_std_process_wait(ph, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !ph
+    w = call @wait_unlocked(fd)
+    c = call @chk(w, 1)
+    cnt = add cnt, c
+    !c
+    !w
+    r = call @sa_unix_lockf(fd, 0, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_fd_close(fd)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !fd
+    r = call @sa_fd_close(pr)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_fd_close(pw)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !pr
+    !pw
+    r = call @sa_std_fs_remove(&BC_PATH, 22)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !slot
+    !np
+    !argv
+    done = eq cnt, 31
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !done
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}
+
 let fdstat_src =
   prog
     {|@extern sa_std_fs_open_options(&path: ptr, path_len: u64, flags: u32, create_mode: u32, custom_flags: u32, &out_handle: ptr) -> i64
@@ -89732,6 +90216,8 @@ L_N:\n\
         ("fdstat", fdstat_src);
         ("sigbatch", sigbatch_src);
         ("pipebatch", pipebatch_src);
+        ("ptyfd", ptyfd_src);
+        ("bearcal", bearcal_src);
         ("exit_code",
          prog "@main() -> i32:\nL_E:\n    return 7\n") ]
     in

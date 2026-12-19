@@ -157,6 +157,7 @@ external pty_winsize_get : Unix.file_descr -> int = "sa_pty_winsize_get"
 external pty_winsize_set : Unix.file_descr -> int -> int -> int
   = "sa_pty_winsize_set"
 external pty_poll_events : Unix.file_descr -> int -> int = "sa_pty_poll"
+external fcntl_setfl : Unix.file_descr -> int -> int = "sa_fcntl_setfl"
 external ifaddrs_json : unit -> string = "sa_ifaddrs_json"
 external if_nametoindex_c : string -> int = "sa_if_nametoindex"
 external monotonic_ns_c : unit -> int64 = "sa_monotonic_ns"
@@ -19984,10 +19985,9 @@ and call_builtin it name args =
   (* Whole-program extern batch (ocaml-sa generated runtime):
      signal dispositions, alarm, access/chmod/fchmod/fstat,
      kill, getpgid/getsid, term-restore.  0 or negated errno.
-     fork/pipe/dup2/fcntl/lockf/waitpid/setsid/setpgid/
-     pty_master_fd answer -38 (ENOSYS) here too, matching
-     emit_js, so the generated wrapper raises Unix_error
-     instead of faking success.  Signal watch only records the
+     fork answers -38 (ENOSYS) here too, matching emit_js,
+     so the generated wrapper raises Unix_error instead of
+     faking success.  Signal watch only records the
      disposition; pending stays 0 in the interpreter (no async
      delivery), the same disclosed shape as emit_js real-time
      signals. *)
@@ -20087,7 +20087,14 @@ and call_builtin it name args =
      for the rest), F_GETFL reads /proc fdinfo. *)
   | "sa_pipe" ->
       let flags = Int64.to_int (to_int64 (need 1)) in
-      if flags land lnot (524288 lor 2048) <> 0 then begin
+      if to_int64 (need 0) = 0L then begin
+        it.last_errno <- 14;
+        VInt (-14L)
+      end else if begin
+        mem_store it (need 0) I32 (VInt (-1L));
+        mem_store it (ptr_add (need 0) 4) I32 (VInt (-1L));
+        flags land lnot (524288 lor 2048) <> 0
+      end then begin
         it.last_errno <- 22;
         VInt (-22L)
       end else
@@ -20118,13 +20125,22 @@ and call_builtin it name args =
         Obj.magic (Int64.to_int (to_int64 (need 1)))
       in
       let flags = Int64.to_int (to_int64 (need 2)) in
-      if flags land lnot 524288 <> 0 then begin
+      if flags <> 0 && flags <> 524288 then begin
         it.last_errno <- 22;
         VInt (-22L)
-      end else if oldfd = newfd && flags land 524288 <> 0 then begin
-        it.last_errno <- 22;
-        VInt (-22L)
-      end else
+      end else if oldfd = newfd then
+        (* Bear caliber: validate fd, set FD_CLOEXEC when asked,
+           return newfd (not dup3 -EINVAL). *)
+        (try
+           ignore (Unix.fstat oldfd);
+           if flags land 524288 <> 0 then
+             Unix.set_close_on_exec oldfd;
+           VInt (Int64.of_int (Obj.magic newfd : int))
+         with Unix.Unix_error (e, _, _) ->
+           let en = errno_of_unix_error e in
+           it.last_errno <- en;
+           VInt (Int64.of_int (-en)))
+      else
         (try
            Unix.dup2 ~cloexec:(flags land 524288 <> 0) oldfd newfd;
            ignore (fs_alloc_file_rawfd it newfd "");
@@ -20139,6 +20155,11 @@ and call_builtin it name args =
       in
       let cmd = Int64.to_int (to_int64 (need 1)) in
       let arg = Int64.to_int (to_int64 (need 2)) in
+      if not (List.mem cmd [ 0; 1; 2; 3; 4; 1030 ]) then begin
+        (* Bear caliber: whitelist only, cmd before fd. *)
+        it.last_errno <- 22;
+        VInt (-22L)
+      end else
       (try
          ignore (Unix.fstat fd);
          (match cmd with
@@ -20212,19 +20233,17 @@ and call_builtin it name args =
               in
               let fl = rd () in
               close_in ic;
-              VInt (Int64.of_int fl)
+              (* fdinfo flags carry O_CLOEXEC; F_GETFL must not. *)
+              VInt (Int64.of_int (fl land lnot 524288))
           | 4 ->
-              if arg land 2048 <> 0 then Unix.set_nonblock fd
-              else Unix.clear_nonblock fd;
-              VInt 0L
+              let rc = fcntl_setfl fd arg in
+              if rc < 0 then begin
+                it.last_errno <- -rc;
+                VInt (Int64.of_int rc)
+              end else VInt 0L
           | _ ->
-              if cmd < 0 || cmd > 1031 then begin
-                it.last_errno <- 22;
-                VInt (-22L)
-              end else begin
-                it.last_errno <- 38;
-                VInt (-38L)
-              end)
+              it.last_errno <- 22;
+              VInt (-22L))
        with Unix.Unix_error (e, _, _) ->
          let en = errno_of_unix_error e in
          it.last_errno <- en;
@@ -20254,6 +20273,13 @@ and call_builtin it name args =
               VInt 0L
             with Unix.Unix_error (e, _, _) ->
               let en = errno_of_unix_error e in
+              (* NB contention stays -EACCES for now: ASM
+                 answers -EAGAIN; bear DM 70053 waits on
+                 frontend handling before unifying. *)
+              let en =
+                if (cmd = 2 || cmd = 5) && (en = 11 || en = 13)
+                then 13 else en
+              in
               it.last_errno <- en;
               VInt (Int64.of_int (-en)))
        | _ ->
@@ -20289,7 +20315,8 @@ and call_builtin it name args =
            it.last_errno <- en;
            VInt (Int64.of_int (-en)))
   | "sa_unix_fork" | "sa_unix_setsid" | "sa_unix_setpgid"
-  | "sa_pty_master_fd" | "sa_ioctl" | "sa_unix_execve" ->
+  | "sa_ioctl" | "sa_unix_execve" ->
+      it.last_errno <- 38;
       VInt (-38L)
   | "sa_last_errno" -> VInt (Int64.of_int it.last_errno)
   | "sa_std_fs_open_read" ->
@@ -31737,6 +31764,19 @@ and call_builtin it name args =
         | None -> VInt 2L
         | Some pty ->
             mem_store it (need 1) I32 (VInt (Int64.of_int pty.pt_pid));
+            VInt 0L
+      end
+  | "sa_pty_master_fd" ->
+      (* Bear's shape: status code + out slot, descriptor borrowed
+         (session owns it; generated unix.ml dups at once). *)
+      if to_int64 (need 1) = 0L then VInt 1L
+      else begin
+        mem_store it (need 1) I32 (VInt (-1L));
+        match pty_of it (need 0) with
+        | None -> VInt 2L
+        | Some pty ->
+            mem_store it (need 1) I32
+              (VInt (Int64.of_int (Obj.magic pty.pt_master : int)));
             VInt 0L
       end
   | "sa_pty_kill" ->

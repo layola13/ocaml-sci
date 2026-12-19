@@ -1799,8 +1799,9 @@ function __cpu_ns() {
    instead of faking success; setsid/setpgid answer the
    kernel error where that is determinable (EPERM for a
    group/session leader, ESRCH/ECHILD for strangers) and
-   -38 where the act itself cannot be performed on node,
-   and the pty master fd stays -38. */
+   -38 where the act itself cannot be performed on node.
+   The pty master fd is a real borrowed descriptor (node
+   opens /dev/ptmx, supervisor inherits it as fd 4). */
 const __sig_names = {
   1: "SIGHUP", 2: "SIGINT", 3: "SIGQUIT", 4: "SIGILL",
   5: "SIGTRAP", 6: "SIGABRT", 7: "SIGBUS", 8: "SIGFPE",
@@ -2122,6 +2123,9 @@ function __rawfd_register(fd, real, entry) {
 let __pipe_seq = 0;
 function __pipe(out, flags) {
   out = __truncn(__num(out)); flags = __truncn(__num(flags));
+  if (out === 0) { __last_errno = 14; return -14; }
+  __dv.setInt32(out, -1, true);
+  __dv.setInt32(out + 4, -1, true);
   if (flags & ~(524288 | 2048)) { __last_errno = 22; return -22; }
   const fs = __node_fs(), cp = __node_cp();
   if (!fs || !cp || !cp.spawnSync) { __last_errno = 38; return -38; }
@@ -2200,11 +2204,15 @@ function __pipe(out, flags) {
 function __dup2(oldfd, newfd, flags) {
   oldfd = __truncn(__num(oldfd)); newfd = __truncn(__num(newfd));
   flags = __truncn(__num(flags));
-  if (flags & ~524288) { __last_errno = 22; return -22; }
+  if (flags !== 0 && flags !== 524288) {
+    __last_errno = 22; return -22;
+  }
   if (newfd < 0 || newfd > 1048575) { __last_errno = 9; return -9; }
   if (!__fd_valid(oldfd)) { __last_errno = 9; return -9; }
   if (oldfd === newfd) {
-    if (flags & 524288) { __last_errno = 22; return -22; }
+    /* Bear caliber: not dup3; validate, set FD_CLOEXEC when
+       asked, return newfd. */
+    if (flags & 524288) __cloexec_fds.set(newfd, true);
     return newfd;
   }
   const fs = __node_fs();
@@ -2236,6 +2244,12 @@ function __dup2(oldfd, newfd, flags) {
 function __fcntl(fd, cmd, arg) {
   fd = __truncn(__num(fd)); cmd = __truncn(__num(cmd));
   arg = __truncn(__num(arg));
+  /* Bear caliber: whitelist 0/1/2/3/4/1030 only, every other
+     cmd -EINVAL (known cmds included), cmd before fd. */
+  if (cmd !== 0 && cmd !== 1 && cmd !== 2 && cmd !== 3
+      && cmd !== 4 && cmd !== 1030) {
+    __last_errno = 22; return -22;
+  }
   if (!__fd_valid(fd)) { __last_errno = 9; return -9; }
   const real = __fd_resolve(fd).fd;
   const fs = __node_fs(), cp = __node_cp();
@@ -2272,7 +2286,8 @@ function __fcntl(fd, cmd, arg) {
   if (cmd === 3) {
     const info = __fdinfo(real);
     if (!info) { __last_errno = 9; return -9; }
-    return info.flags;
+    /* fdinfo flags carry O_CLOEXEC; F_GETFL must not. */
+    return info.flags & ~524288;
   }
   if (cmd === 4) {
     if (!cp || !cp.spawnSync) { __last_errno = 38; return -38; }
@@ -2295,9 +2310,8 @@ function __fcntl(fd, cmd, arg) {
     }
     return 0;
   }
-  if (cmd < 0 || cmd > 1031) { __last_errno = 22; return -22; }
-  __last_errno = 38;
-  return -38;
+  __last_errno = 22;
+  return -22;
 }
 const __lock_sessions = new Map();
 const __LOCK_HELPER = [
@@ -2361,6 +2375,7 @@ function __lock_release(real) {
   if (fs) { try { fs.closeSync(sess.fd); } catch (e) {} }
   try { sess.child.kill(); } catch (e) {}
 }
+function __en38() { __last_errno = 38; return -38; }
 function __lockf(fd, cmd, len) {
   fd = __truncn(__num(fd)); cmd = __truncn(__num(cmd));
   len = __truncn(__num(len));
@@ -2429,6 +2444,9 @@ function __lockf(fd, cmd, len) {
   if (resp === "ok") { sess.held = true; return 0; }
   const m = resp ? /^err ([0-9]+)$/.exec(resp) : null;
   let en = m ? parseInt(m[1], 10) : 5;
+  /* NB contention stays -EACCES for now: ASM answers -EAGAIN,
+     interp -EACCES; bear DM 70053 waits on frontend handling
+     before unifying. F_TEST -EACCES above. */
   if ((cmd === 2 || cmd === 5) && (en === 11 || en === 13)) en = 13;
   __last_errno = en;
   return -en;
@@ -16030,8 +16048,11 @@ function __proc_status_stopped(raw) {
    mirroring the interpreter.  Node has no pty, no ioctl and
    no synchronous waitpid (the exit event needs the event
    loop the synchronous SA program never yields to), so each
-   session is a python3 supervisor process: it opens
-   /dev/ptmx, unlocks the slave, sets the window size,
+   session is a python3 supervisor process: node opens
+   /dev/ptmx itself (so sa_pty_master_fd hands out a real
+   borrowed descriptor, rawfd-refcounted against dup
+   aliases) and passes it as fd 4; the supervisor unlocks
+   the slave, sets the window size,
    forks the child onto the slave as controlling terminal
    (setsid + TIOCSCTTY, execvpe, failure exits 127 exactly
    as in the interpreter) and then serves read/write/poll/
@@ -16104,7 +16125,11 @@ const __PTY_HELPER = [
   "            cwd=unb64(parts[3]) if cmd=='spawncwd' else b''",
   "            file=unb64(parts[4] if cmd=='spawncwd' else parts[3])",
   "            argv=[unb64(x) for x in parts[(5 if cmd=='spawncwd' else 4):]]",
-  "            master=os.open('/dev/ptmx',os.O_RDWR|os.O_NOCTTY)",
+  "            master=4",
+  "            try:",
+  "                os.fstat(master)",
+  "            except OSError:",
+  "                master=os.open('/dev/ptmx',os.O_RDWR|os.O_NOCTTY)",
   "            num=struct.unpack('I',fcntl.ioctl(master,0x80045430,struct.pack('I',0)))[0]",
   "            fcntl.ioctl(master,0x40045431,struct.pack('i',0))",
   "            slave=os.open('/dev/pts/%d'%num,os.O_RDWR|os.O_NOCTTY)",
@@ -16291,26 +16316,43 @@ function __pty_spawn_impl(file, fileLen, argv, argvLen, cols, rows,
     argvB = entries.map(function (e) { return __bytes(e[0], e[1]); });
   } catch (e) { return 6; }
   const cp = __node_cp();
-  if (!cp || !cp.spawn || !__node_fs()) return 6;
+  const fs = __node_fs();
+  if (!cp || !cp.spawn || !fs) return 6;
+  /* Node opens the master itself so sa_pty_master_fd can hand
+     the program a real borrowed descriptor; the supervisor
+     inherits it as fd 4 and serves the session commands on
+     the same open file description. */
+  let masterFd;
+  try { masterFd = fs.openSync("/dev/ptmx", "r+"); }
+  catch (e) { return 6; }
   let child;
   try {
     child = cp.spawn("python3", ["-c", __PTY_HELPER],
-      { stdio: ["ignore", "ignore", "inherit", "pipe"] });
-  } catch (e) { return 6; }
+      { stdio: ["ignore", "ignore", "inherit", "pipe", masterFd] });
+  } catch (e) {
+    try { fs.closeSync(masterFd); } catch (e2) {}
+    return 6;
+  }
   child.on("error", function () {});
   const sock = child.stdio && child.stdio[3];
   const fd = sock && sock._handle && sock._handle.fd;
   if (typeof fd !== "number" || !__make_blocking(fd)) {
     try { child.kill(); } catch (e) {}
+    try { fs.closeSync(masterFd); } catch (e) {}
     return 6;
   }
   if (child.unref) child.unref();
   if (sock.unref) sock.unref();
-  const sess = { child: child, fd: fd, pid: 0, buf: "" };
+  const sess = { child: child, fd: fd, pid: 0, buf: "",
+                 masterFd: masterFd, shared: null };
   let cwdB = new Uint8Array(0);
   if (cwd !== null && __truncn(cwdLen) > 0) {
     try { cwdB = __bytes(cwd, cwdLen); }
-    catch (e) { try { child.kill(); } catch (e2) {} return 6; }
+    catch (e) {
+      try { child.kill(); } catch (e2) {}
+      try { fs.closeSync(masterFd); } catch (e2) {}
+      return 6;
+    }
   }
   const resp = __pty_cmd(sess,
     "spawncwd " + (__truncn(cols) & 0xFFFF) + " "
@@ -16319,9 +16361,17 @@ function __pty_spawn_impl(file, fileLen, argv, argvLen, cols, rows,
     + argvB.map(__pty_b64).join(" "));
   if (!resp || !resp.startsWith("ok ")) {
     try { child.kill(); } catch (e) {}
+    try { fs.closeSync(masterFd); } catch (e) {}
     return 6;
   }
   sess.pid = parseInt(resp.slice(3), 10);
+  /* Borrowed-descriptor accounting: refs cover the session
+     plus the program-visible number; dup2/fcntl aliases add
+     their own. Closing the borrowed number drops one ref,
+     pty_close drops the rest, the real fd closes at zero. */
+  sess.shared = __rawfd_register(masterFd, masterFd,
+    { fd: masterFd, path: "", pos: 0, append: false, raw: true });
+  sess.shared.refs = 2;
   const h = __pty_next++;
   __ptys.set(h, sess);
   __store(out, "u64", h);
@@ -16427,6 +16477,15 @@ function __pty_try_wait(h, outReady, outCode) {
   __store(outCode, "i32", parseInt(parts[2], 10));
   return 0;
 }
+function __pty_master_fd(h, out) {
+  out = __truncn(out);
+  if (out === 0) return 1;
+  __store(out, "i32", -1);
+  const sess = __ptys.get(__truncn(h));
+  if (!sess) return 2;
+  __store(out, "i32", sess.masterFd);
+  return 0;
+}
 function __pty_close(h) {
   h = __truncn(h);
   const sess = __ptys.get(h);
@@ -16436,6 +16495,27 @@ function __pty_close(h) {
   const fs = __node_fs();
   if (fs) { try { fs.closeSync(sess.fd); } catch (e) {} }
   try { sess.child.kill(); } catch (e) {}
+  if (sess.shared) {
+    /* Drop the session ref and, if the borrowed number is
+       still registered, that ref too; live dup aliases keep
+       the real fd open past the session, as in the kernel. */
+    if (__rawfd.get(sess.masterFd) === sess.shared) {
+      __rawfd.delete(sess.masterFd);
+      __cloexec_fds.delete(sess.masterFd);
+      sess.shared.refs -= 2;
+    } else {
+      sess.shared.refs -= 1;
+    }
+    if (sess.shared.refs <= 0 && fs) {
+      __lock_release(sess.masterFd);
+      try { fs.closeSync(sess.masterFd); } catch (e) {}
+      if (typeof __fs_files !== "undefined") {
+        const fe = __fs_files.get(sess.masterFd + 1000000);
+        if (fe && fe.fd === sess.masterFd)
+          __fs_files.delete(sess.masterFd + 1000000);
+      }
+    }
+  }
   return 0;
 }
 function __latin1(bytes) {
@@ -30658,10 +30738,14 @@ let call_js ctx dst func args =
        | "sa_unix_setpgid" ->
            assign
              (Printf.sprintf "__setpgid(%s, %s)" (arg 0) (arg 1))
+       | "sa_pty_master_fd" ->
+           assign
+             (Printf.sprintf "__pty_master_fd(%s, %s)" (arg 0)
+                (arg 1))
        (* No honest single-process JS shape; -38 (ENOSYS) lets
           the generated wrapper raise Unix_error. *)
-       | "sa_unix_fork" | "sa_pty_master_fd" ->
-           assign "-38"
+       | "sa_unix_fork" ->
+           assign "__en38()"
        | "sa_fd_write" ->
            assign
              (Printf.sprintf "__fd_write(%s, %s, %s)" (arg 0) (arg 1)

@@ -205,3 +205,14 @@ CAMLprim value sa_monotonic_ns(value unit) {
   int64_t ns = (int64_t)ts.tv_sec * 1000000000LL + ts.tv_nsec;
   CAMLreturn(caml_copy_int64(ns));
 }
+
+/* fcntl(F_SETFL) full-word: O_APPEND/O_NONBLOCK/O_ASYNC etc.
+   Unix only exposes set_nonblock/clear_nonblock. */
+#include <fcntl.h>
+CAMLprim value sa_fcntl_setfl(value fd, value flags)
+{
+  int rc = fcntl(Int_val(fd), F_SETFL, Int_val(flags));
+  if (rc < 0)
+    return Val_int(-errno);
+  return Val_int(0);
+}
