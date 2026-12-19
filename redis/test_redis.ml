@@ -1492,4 +1492,48 @@ check "object-refcount-strong" (
   && (match Store.exec ["OBJECT";"REFCOUNT";"or-str";"extra"] with Resp.Error _ -> true | _ -> false)
   && (match Store.exec ["OBJECT";"BOGUS";"or-str"] with Resp.Error _ -> true | _ -> false)
   && ignore (Store.exec ["DEL";"or-str"]) = () && rc "or-str"=Resp.Bulk None);
-check "object-idletime-strong" (let idle k=Store.exec ["OBJECT";"IDLETIME";k] in ignore (Store.exec ["SET";"oik";"v"]); Unix.sleepf 1.1; (match idle "oik" with Resp.Int n->n>=1L|_->false) && (match idle "oik" with Resp.Int n->n>=1L|_->false) && Store.exec ["GET";"oik"]=Resp.Bulk (Some "v") && idle "oik"=Resp.Int 0L && ignore (Store.exec ["HSET";"oih";"f";"v"]) = () && idle "oih"=Resp.Int 0L && ignore (Store.exec ["LPUSH";"oil";"x"]) = () && idle "oil"=Resp.Int 0L && ignore (Store.exec ["SADD";"ois";"x"]) = () && idle "ois"=Resp.Int 0L && ignore (Store.exec ["ZADD";"oiz";"1";"x"]) = () && idle "oiz"=Resp.Int 0L && ignore (Store.exec ["XADD";"oix";"*";"f";"v"]) = () && idle "oix"=Resp.Int 0L && ignore (Store.exec ["PFADD";"oip";"x"]) = () && idle "oip"=Resp.Int 0L && idle "oik-missing"=Resp.Bulk None && Store.exec ["object";"idletime";"oik"]=Resp.Int 0L && (match Store.exec ["OBJECT";"IDLETIME"] with Resp.Error _->true|_->false) && (match Store.exec ["OBJECT";"IDLETIME";"oik";"extra"] with Resp.Error _->true|_->false) && ignore (Store.exec ["SET";"oik-exp";"v";"PX";"30"]) = () && (Unix.sleepf 0.08; idle "oik-exp"=Resp.Bulk None) && ignore (Store.exec ["DEL";"oik"]) = () && idle "oik"=Resp.Bulk None);print_endline "redis tests OK"
+check "object-idletime-strong" (let idle k=Store.exec ["OBJECT";"IDLETIME";k] in ignore (Store.exec ["SET";"oik";"v"]); Unix.sleepf 1.1; (match idle "oik" with Resp.Int n->n>=1L|_->false) && (match idle "oik" with Resp.Int n->n>=1L|_->false) && Store.exec ["GET";"oik"]=Resp.Bulk (Some "v") && idle "oik"=Resp.Int 0L && ignore (Store.exec ["HSET";"oih";"f";"v"]) = () && idle "oih"=Resp.Int 0L && ignore (Store.exec ["LPUSH";"oil";"x"]) = () && idle "oil"=Resp.Int 0L && ignore (Store.exec ["SADD";"ois";"x"]) = () && idle "ois"=Resp.Int 0L && ignore (Store.exec ["ZADD";"oiz";"1";"x"]) = () && idle "oiz"=Resp.Int 0L && ignore (Store.exec ["XADD";"oix";"*";"f";"v"]) = () && idle "oix"=Resp.Int 0L && ignore (Store.exec ["PFADD";"oip";"x"]) = () && idle "oip"=Resp.Int 0L && idle "oik-missing"=Resp.Bulk None && Store.exec ["object";"idletime";"oik"]=Resp.Int 0L && (match Store.exec ["OBJECT";"IDLETIME"] with Resp.Error _->true|_->false) && (match Store.exec ["OBJECT";"IDLETIME";"oik";"extra"] with Resp.Error _->true|_->false) && ignore (Store.exec ["SET";"oik-exp";"v";"PX";"30"]) = () && (Unix.sleepf 0.08; idle "oik-exp"=Resp.Bulk None) && ignore (Store.exec ["DEL";"oik"]) = () && idle "oik"=Resp.Bulk None);check "object-freq-strong" (
+  let freq k = Store.exec ["OBJECT";"FREQ";k] in
+  let is_err = function Resp.Error _ -> true | _ -> false in
+  (* default noeviction: FREQ is an error, even for a missing key *)
+  ignore (Store.exec ["CONFIG";"SET";"maxmemory-policy";"noeviction"]);
+  ignore (Store.exec ["SET";"ofk";"v"]);
+  is_err (freq "ofk") && is_err (freq "ofk-missing")
+  (* invalid policy rejected; LFU policy enables tracking *)
+  && is_err (Store.exec ["CONFIG";"SET";"maxmemory-policy";"bogus"])
+  && Store.exec ["CONFIG";"SET";"maxmemory-policy";"allkeys-lfu"] = Resp.Simple "OK"
+  && Store.exec ["CONFIG";"GET";"maxmemory-policy"]
+     = Resp.Array (Some [Resp.Bulk (Some "maxmemory-policy");
+                         Resp.Bulk (Some "allkeys-lfu")])
+  (* key created before LFU: LFU_INIT_VAL; new key starts at 5, OBJECT
+     itself does not bump it *)
+  && freq "ofk" = Resp.Int 5L
+  && ignore (Store.exec ["SET";"ofk2";"v"]) = ()
+  && freq "ofk2" = Resp.Int 5L && freq "ofk2" = Resp.Int 5L
+  && freq "ofk-missing" = Resp.Bulk None
+  (* repeated access raises the Morris counter well past init, capped
+     at 255; collections are tracked too *)
+  && (for _ = 1 to 2000 do ignore (Store.exec ["GET";"ofk2"]) done;
+      match freq "ofk2" with Resp.Int n -> n > 10L && n <= 255L | _ -> false)
+  && ignore (Store.exec ["HSET";"ofh";"f";"v"]) = ()
+  && freq "ofh" = Resp.Int 5L
+  && ignore (Store.exec ["LPUSH";"ofl";"x"]) = ()
+  && freq "ofl" = Resp.Int 5L
+  (* lowercase, arity errors *)
+  && freq "ofk2" = Store.exec ["object";"freq";"ofk2"]
+  && is_err (Store.exec ["OBJECT";"FREQ"])
+  && is_err (Store.exec ["OBJECT";"FREQ";"ofk2";"extra"])
+  (* DEL / expiry drop the counter; recreation restarts at init *)
+  && ignore (Store.exec ["DEL";"ofk2"]) = ()
+  && freq "ofk2" = Resp.Bulk None
+  && ignore (Store.exec ["SET";"ofk2";"v2"]) = ()
+  && freq "ofk2" = Resp.Int 5L
+  && ignore (Store.exec ["SET";"ofk-exp";"v";"PX";"30"]) = ()
+  && (Unix.sleepf 0.08; freq "ofk-exp" = Resp.Bulk None)
+  (* volatile-lfu also tracks; switching back to LRU errors again *)
+  && Store.exec ["CONFIG";"SET";"maxmemory-policy";"volatile-lfu"] = Resp.Simple "OK"
+  && (match freq "ofk2" with Resp.Int _ -> true | _ -> false)
+  && Store.exec ["CONFIG";"SET";"maxmemory-policy";"allkeys-lru"] = Resp.Simple "OK"
+  && is_err (freq "ofk2")
+  && Store.exec ["CONFIG";"SET";"maxmemory-policy";"noeviction"] = Resp.Simple "OK");
+print_endline "redis tests OK"

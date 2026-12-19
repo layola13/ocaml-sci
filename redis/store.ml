@@ -62,10 +62,45 @@ let tbl : (string,string) Hashtbl.t = Hashtbl.create 1024
 (* Last access time per key, for OBJECT IDLETIME; CLIENT NO-TOUCH
    suppresses updates from that connection. *)
 let key_access:(string,float)Hashtbl.t=Hashtbl.create 64
-let expired k = match Hashtbl.find_opt expiry k with Some t when t <= Unix.gettimeofday() -> Hashtbl.remove tbl k; Hashtbl.remove hashes k; Hashtbl.remove lists k; Hashtbl.remove sets k; Hashtbl.remove zsets k; Hashtbl.remove hlls k; Hashtbl.remove streams k; Hashtbl.remove stream_meta k; clear_groups k; Hashtbl.remove expiry k; clear_hexpiry k; !tracking_notify_hook None (Some [k]); true | _ -> false
+(* LFU access-frequency tracking for OBJECT FREQ: only tracked while
+   maxmemory-policy is an LFU policy (allkeys-lfu / volatile-lfu), as
+   in Redis.  Counter is the 8-bit Morris (logarithmic) counter,
+   initialised to LFU_INIT_VAL=5 on creation, probabilistically
+   incremented on access, decayed by lfu-decay-time. *)
+let maxmemory_policy = ref "noeviction"
+let lfu_log_factor = ref 10
+let lfu_decay_time = ref 1 (* minutes; 0 disables decay *)
+let lfu_enabled () =
+  let pol = !maxmemory_policy in
+  String.length pol >= 4 && String.sub pol (String.length pol - 4) 4 = "-lfu"
+let key_freq:(string,int*float)Hashtbl.t=Hashtbl.create 64
+let lfu_decayed (counter,last) =
+  if !lfu_decay_time <= 0 || counter <= 0 then counter
+  else
+    let periods =
+      int_of_float ((Unix.gettimeofday () -. last) /. 60.)
+      / !lfu_decay_time in
+    max 0 (counter - periods)
+let lfu_touch k =
+  if lfu_enabled () then
+    let now = Unix.gettimeofday () in
+    match Hashtbl.find_opt key_freq k with
+    | None -> Hashtbl.replace key_freq k (5, now)
+    | Some entry ->
+      let counter = lfu_decayed entry in
+      (* Morris increment: p = 1/((counter-LFU_INIT_VAL)*log_factor+1)
+         for counter > LFU_INIT_VAL, else always increment. *)
+      let counter =
+        if counter >= 255 then 255
+        else if counter <= 5 then counter + 1
+        else
+          let p = 1. /. (float_of_int ((counter - 5) * !lfu_log_factor + 1)) in
+          if Random.float 1.0 < p then counter + 1 else counter in
+      Hashtbl.replace key_freq k (counter, now)
+let expired k = match Hashtbl.find_opt expiry k with Some t when t <= Unix.gettimeofday() -> Hashtbl.remove tbl k; Hashtbl.remove hashes k; Hashtbl.remove lists k; Hashtbl.remove sets k; Hashtbl.remove zsets k; Hashtbl.remove hlls k; Hashtbl.remove streams k; Hashtbl.remove stream_meta k; clear_groups k; Hashtbl.remove expiry k; clear_hexpiry k; Hashtbl.remove key_freq k; Hashtbl.remove key_access k; !tracking_notify_hook None (Some [k]); true | _ -> false
 let wrong="WRONGTYPE Operation against a key holding the wrong kind of value"
 let exists k = Hashtbl.mem tbl k || Hashtbl.mem hashes k || Hashtbl.mem lists k || Hashtbl.mem sets k || Hashtbl.mem zsets k || Hashtbl.mem hlls k || Hashtbl.mem streams k
-let remove_all k = Hashtbl.remove tbl k; Hashtbl.remove hashes k; Hashtbl.remove lists k; Hashtbl.remove sets k; Hashtbl.remove zsets k; Hashtbl.remove hlls k; Hashtbl.remove streams k; Hashtbl.remove stream_meta k; clear_groups k; Hashtbl.remove expiry k; clear_hexpiry k
+let remove_all k = Hashtbl.remove key_freq k; Hashtbl.remove key_access k; Hashtbl.remove tbl k; Hashtbl.remove hashes k; Hashtbl.remove lists k; Hashtbl.remove sets k; Hashtbl.remove zsets k; Hashtbl.remove hlls k; Hashtbl.remove streams k; Hashtbl.remove stream_meta k; clear_groups k; Hashtbl.remove expiry k; clear_hexpiry k
 (* Redis GEO: members live in a zset whose score is the 52-bit geohash
    (26 bits longitude interleaved with 26 bits latitude). *)
 let geo_lat_min = -85.05112878
@@ -551,11 +586,16 @@ let command_keys args =
      | _, [] -> Some [])
 let touch_command_keys args =
   match List.map String.uppercase_ascii args with
-  | "OBJECT" :: _ -> () (* IDLETIME must not reset what it reports *)
+  | "OBJECT" :: _ -> () (* IDLETIME/FREQ must not reset what they report *)
   | _ -> (match command_keys args with
-          | None -> Hashtbl.clear key_access (* flush *)
+          | None -> Hashtbl.clear key_access; Hashtbl.clear key_freq (* flush *)
           | Some ks -> let now = Unix.gettimeofday () in
-                       List.iter (fun k -> Hashtbl.replace key_access k now) ks)
+                       List.iter (fun k ->
+                         if exists k then
+                           (Hashtbl.replace key_access k now; lfu_touch k)
+                         else
+                           (Hashtbl.remove key_access k;
+                            Hashtbl.remove key_freq k)) ks)
 (* CLIENT PAUSE timeout [WRITE|ALL] / CLIENT UNPAUSE.
    Pausing holds other clients' commands until the deadline or an
    UNPAUSE; the issuing client (owner) is exempt so it can UNPAUSE.
@@ -1281,9 +1321,54 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
              | None -> (match Hashtbl.find_opt zsets k with
                | Some h -> if Hashtbl.length h <= 128 && Hashtbl.fold (fun m _ a -> a && String.length m <= 64) h true then "listpack" else "skiplist"
                | None -> if Hashtbl.mem streams k then "listpacks" else "raw")))))
+ | "OBJECT"::"FREQ"::_, _::_::k::[] ->
+   if not (lfu_enabled ()) then
+     Resp.Error "ERR An LFU maxmemory policy not selected, access frequency not tracked. Please note that when switching between policies at runtime LRU and LFU data will take some time to adjust."
+   else if expired k || not (exists k) then Resp.Bulk None
+   else Resp.Int (Int64.of_int (match Hashtbl.find_opt key_freq k with
+     | Some entry -> lfu_decayed entry
+     | None -> 5 (* created before LFU was selected: LFU_INIT_VAL *)))
  | "OBJECT"::_, _ -> Resp.Error "ERR syntax error"
  | "MEMORY"::_, _ -> Resp.Int 0L
  | "SLOWLOG"::_, _ -> Resp.Array (Some [])
+ | "CONFIG"::"GET"::_, _::_::pat::[] ->
+   let params = [ ("maxmemory-policy", !maxmemory_policy);
+                  ("lfu-log-factor", string_of_int !lfu_log_factor);
+                  ("lfu-decay-time", string_of_int !lfu_decay_time) ] in
+   let glob pat s =
+     (* only '*' wildcard, as used by CONFIG GET patterns here *)
+     let rec go pi si =
+       if pi = String.length pat then si = String.length s
+       else if pat.[pi] = '*' then
+         go (pi + 1) si || (si < String.length s && go pi (si + 1))
+       else si < String.length s && pat.[pi] = s.[si] && go (pi + 1) (si + 1) in
+     go 0 0 in
+   Resp.Array (Some (List.concat_map (fun (n, v) ->
+     if glob (String.lowercase_ascii pat) n
+     then [Resp.Bulk (Some n); Resp.Bulk (Some v)] else []) params))
+ | "CONFIG"::"SET"::_, _::_::rest ->
+   let rec pairs = function
+     | [] -> Resp.Simple "OK"
+     | name :: value :: r ->
+       (match String.lowercase_ascii name with
+        | "maxmemory-policy" ->
+          let v = String.lowercase_ascii value in
+          if List.mem v [ "noeviction"; "allkeys-lru"; "volatile-lru";
+                          "allkeys-random"; "volatile-random";
+                          "volatile-ttl"; "allkeys-lfu"; "volatile-lfu" ]
+          then (maxmemory_policy := v; pairs r)
+          else Resp.Error "ERR Invalid argument 'maxmemory-policy' for CONFIG SET"
+        | "lfu-log-factor" ->
+          (match int_of_string_opt value with
+           | Some n when n >= 0 -> lfu_log_factor := n; pairs r
+           | _ -> Resp.Error "ERR Invalid argument 'lfu-log-factor' for CONFIG SET")
+        | "lfu-decay-time" ->
+          (match int_of_string_opt value with
+           | Some n when n >= 0 -> lfu_decay_time := n; pairs r
+           | _ -> Resp.Error "ERR Invalid argument 'lfu-decay-time' for CONFIG SET")
+        | _ -> Resp.Error ("ERR Unsupported CONFIG parameter: " ^ name))
+     | [ _ ] -> Resp.Error "ERR syntax error" in
+   pairs rest
  | "CONFIG"::_, _ -> Resp.Array (Some [])
  | "LASTSAVE"::_, _ -> Resp.Int (Int64.of_float (Unix.gettimeofday()))
  | "BGSAVE"::_, _ -> Resp.Simple "Background saving started"
