@@ -64914,10 +64914,10 @@ L_E:
     cnt = add cnt, c
     !c
     r = call @sa_env_get(&KA, 14)
-    c = call @chk(r, 1)
+    c = call @chkne(r, 0)
     cnt = add cnt, c
     !c
-    h = 1
+    h = r
     c = call @chkne(h, 0)
     cnt = add cnt, c
     !c
@@ -64942,10 +64942,10 @@ L_E:
     cnt = add cnt, c
     !c
     r = call @sa_string_concat(&VA, 5, &VA, 5)
-    c = call @chk(r, 2)
+    c = call @chk(r, 1)
     cnt = add cnt, c
     !c
-    h = 2
+    h = 1
     c = call @chkne(h, 0)
     cnt = add cnt, c
     !c
@@ -64984,19 +64984,19 @@ L_E:
     c = call @chkp(d, 9, 97)
     cnt = add cnt, c
     !c
-    r = call @sa_env_buffer_free(2)
+    r = call @sa_env_buffer_free(1)
     c = call @chk(r, 0)
     cnt = add cnt, c
     !c
-    r = call @sa_fmt_buffer_len(2)
+    r = call @sa_fmt_buffer_len(1)
     c = call @chk(r, 0)
     cnt = add cnt, c
     !c
-    d = call @sa_fmt_buffer_data(2)
+    d = call @sa_fmt_buffer_data(1)
     c = call @chk(d, zp)
     cnt = add cnt, c
     !c
-    r = call @sa_env_buffer_free(2)
+    r = call @sa_env_buffer_free(1)
     c = call @chk(r, 0)
     cnt = add cnt, c
     !c
