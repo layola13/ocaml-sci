@@ -2576,6 +2576,28 @@ INSERT/UPDATE/DELETE/DROP TABLE 且本 db 有 FK
 时快照、出口 .Lsq_c96_finish 应用动作校验、失
 败恢复，open/close 清登记。旧语料三处把
 REFERENCES/FOREIGN KEY 当坏形的期望改坏动作形。
+单元97 持久化最小形（interp+ASM 同语义）：open 路径
+"" 或 ":memory:" 为内存库，其余路径（至多 1024B、至
+首个 NUL）为文件库：open 时 load、每条成功非 SELECT
+语句在无事务时 save（autocommit 与 COMMIT/最外层
+RELEASE 同路）、close 先回滚未提交事务再 save（save
+失败回 14、句柄仍释放）。不存在文件 open 时建空文件
+（空文件为合法空库，目录不存在/不可写 open 回
+SQLITE_CANTOPEN 14），损坏/截断/校验不符 open 回
+SQLITE_NOTADB 26 且 out 槽清零、文件不动，超长路径
+回 1，NULL out/负长/NULL 路径回 21。保存原子写
+path.tmp<pid>、fsync、rename 覆盖、0600（借 ococ
+duck-db DUCKDB2 的原子写/校验/损坏拒绝经验；本引擎
+界小，整文件重写成本有界，增量日志分期）。表/索引/
+视图/触发器/FK/默认值/CHECK 随库往返，prepare/step
+插入同路落盘。格式双侧不同（明记偏离/分期）：interp
+为逻辑编码 SCIDB97I + 显式二进制（表/索引/视图/触发
+器全登记）+ MD5 尾，ASM 为 raw 槽 SCIDB97A + u64
+长 + 四区域 94208B（db 槽/视图/触发器/FK 定义）+
+FNV-1a 尾；跨后端打开对方文件回 26，格式统一为后续
+单元。无锁：同路径双句柄/多进程 last-writer-wins
+（明记）；WAL/同 sqlite 文件格式互读未做。新增
+persist 双侧同语料 82 项检查（文件两端自删）。
 sys 文件内在函数与 sa_std_read.
 sa_std 声明 extern 已全覆盖；剩余工作为语料回归、边界加固与性能。
 

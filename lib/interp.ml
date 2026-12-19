@@ -1087,7 +1087,7 @@ type my_result = {
    SQLite, which has no such bound.  NUL bytes are
    ordinary bytes here, where SQLite's replace truncates
    its text views at NUL: documented deviation.
-   No persistence in this slice. *)
+   Persistence is unit 97 (see sq_persist_save). *)
 type sqlite_cell =
   | Sq_null
   | Sq_int of int64
@@ -1444,6 +1444,8 @@ type sqlite_db = {
      releasing the outermost savepoint commits *)
   mutable sq_sp : (string * sqlite_snapshot) list;
   mutable sq_sp_origin : bool;
+  (* unit 97: backing file path, None = in-memory *)
+  sq_path : string option;
 }
 
 
@@ -1462,6 +1464,904 @@ type sqlite_stmt = {
 exception Sq_error of int
 
 let sq_upper s = String.uppercase_ascii s
+
+(* unit 97 persistence (interp side): a file-backed db
+   (open path other than "" / ":memory:") loads on open
+   and saves after every successful non-SELECT statement
+   outside a transaction, on COMMIT / outermost RELEASE
+   (both fall out of that rule) and on close (an open
+   transaction rolls back first, as before).  Format:
+   magic "SCIDB97I", an explicit binary encoding of
+   tables / indexes / views / triggers (length-prefixed
+   strings, int64 little-endian scalars, tagged variants;
+   no Marshal), and a 16-byte MD5 trailer over the
+   payload.  Writes go to path.tmp<pid>, fsync, rename
+   over path, mode 0600, so a crash mid-save leaves the
+   previous file intact.  An absent file is created empty
+   at open (an empty file is a valid empty db); a
+   non-empty file that fails magic / digest / structural
+   checks makes open fail with SQLITE_NOTADB (26) and is
+   left untouched; IO failures are SQLITE_CANTOPEN (14).
+   The ASM side has its own raw-slot format with a
+   different magic: opening one backend's file with the
+   other is a 26, documented deviation, unification is a
+   later unit.  No locking: two handles or processes on
+   one path are last-writer-wins. *)
+let sq_persist_magic = "SCIDB97I"
+
+let sq_persist_encode db =
+  let buf = Buffer.create 4096 in
+  let w_i n =
+    let v = Int64.of_int n in
+    for k = 0 to 7 do
+      Buffer.add_char buf
+        (Char.chr
+           (Int64.to_int
+              (Int64.logand
+                 (Int64.shift_right_logical v (8 * k))
+                 255L)))
+    done
+  in
+  let w_i64 v =
+    for k = 0 to 7 do
+      Buffer.add_char buf
+        (Char.chr
+           (Int64.to_int
+              (Int64.logand
+                 (Int64.shift_right_logical v (8 * k))
+                 255L)))
+    done
+  in
+  let w_b b = w_i (if b then 1 else 0) in
+  let w_s s = w_i (String.length s); Buffer.add_string buf s in
+  let w_list f xs = w_i (List.length xs); List.iter f xs in
+  let w_opt f = function
+    | None -> w_i 0
+    | Some x -> w_i 1; f x
+  in
+  let w_cell = function
+    | Sq_null -> w_i 0
+    | Sq_int v -> w_i 1; w_i64 v
+    | Sq_real f -> w_i 2; w_i64 (Int64.bits_of_float f)
+    | Sq_text s -> w_i 3; w_s s
+    | Sq_blob s -> w_i 4; w_s s
+  in
+  let w_value = function
+    | Sq_lit c -> w_i 0; w_cell c
+    | Sq_param n -> w_i 1; w_i n
+    | Sq_default -> w_i 2
+  in
+  let w_op = function
+    | Sq_eq -> w_i 0 | Sq_ne -> w_i 1 | Sq_lt -> w_i 2
+    | Sq_le -> w_i 3 | Sq_gt -> w_i 4 | Sq_ge -> w_i 5
+  in
+  let w_colref (q, c) = w_opt w_s q; w_s c in
+  let rec w_expr = function
+    | Sq_expr_lit c -> w_i 0; w_cell c
+    | Sq_expr_param n -> w_i 1; w_i n
+    | Sq_expr_col r -> w_i 2; w_colref r
+    | Sq_expr_neg e -> w_i 3; w_expr e
+    | Sq_expr_bin (op, a, b) ->
+        w_i 4; w_i (Char.code op); w_expr a; w_expr b
+    | Sq_expr_func (fid, args) ->
+        w_i 5; w_i fid; w_list w_expr args
+    | Sq_expr_cast (aff, e) -> w_i 6; w_i aff; w_expr e
+    | Sq_expr_case (base, whens, els) ->
+        w_i 7; w_opt w_expr base;
+        w_list
+          (fun (when_, then_) ->
+             (match when_ with
+              | Sq_when_val e -> w_i 0; w_expr e
+              | Sq_when_pred p -> w_i 1; w_pred p);
+             w_expr then_)
+          whens;
+        w_opt w_expr els
+    | Sq_expr_scalar sc -> w_i 8; w_scalar sc
+  and w_pred = function
+    | Sq_pred_truthy e -> w_i 0; w_expr e
+    | Sq_pred_cmp (a, op, b) ->
+        w_i 1; w_expr a; w_op op; w_expr b
+    | Sq_pred_is (e, neg, v) ->
+        w_i 2; w_expr e; w_b neg; w_opt w_expr v
+    | Sq_pred_between (e, neg, lo, hi) ->
+        w_i 3; w_expr e; w_b neg; w_expr lo; w_expr hi
+    | Sq_pred_in (e, neg, vs) ->
+        w_i 4; w_expr e; w_b neg; w_list w_value vs
+    | Sq_pred_like (e, neg, v, esc) ->
+        w_i 5; w_expr e; w_b neg; w_value v;
+        w_opt (fun c -> w_i (Char.code c)) esc
+    | Sq_pred_glob (e, neg, v) ->
+        w_i 6; w_expr e; w_b neg; w_value v
+  and w_cond = function
+    | Sq_cond_expr (a, op, b) ->
+        w_i 0; w_expr a; w_op op; w_expr b
+    | Sq_cond_cmp (r, op, v) ->
+        w_i 1; w_colref r; w_op op; w_value v
+    | Sq_cond_null (e, isnull) -> w_i 2; w_expr e; w_b isnull
+    | Sq_cond_is (e, neg, v) ->
+        w_i 3; w_expr e; w_b neg; w_value v
+    | Sq_cond_between (e, neg, lo, hi) ->
+        w_i 4; w_expr e; w_b neg; w_value lo; w_value hi
+    | Sq_cond_in (e, neg, vs) ->
+        w_i 5; w_expr e; w_b neg; w_list w_value vs
+    | Sq_cond_in_sub (r, neg, sub) ->
+        w_i 6; w_colref r; w_b neg; w_sub sub
+    | Sq_cond_exists (neg, sub) -> w_i 7; w_b neg; w_sub sub
+    | Sq_cond_like (e, neg, v, esc) ->
+        w_i 8; w_expr e; w_b neg; w_value v;
+        w_opt (fun c -> w_i (Char.code c)) esc
+    | Sq_cond_glob (e, neg, v) ->
+        w_i 9; w_expr e; w_b neg; w_value v
+  and w_sub sub =
+    w_s sub.sq_sub_table; w_s sub.sq_sub_col;
+    w_where sub.sq_sub_where
+  and w_scalar sc =
+    w_s sc.sq_sc_table; w_expr sc.sq_sc_item;
+    w_where sc.sq_sc_where
+  and w_where (conds, conns, paren) =
+    w_list w_cond conds; w_list w_b conns; w_i paren
+  in
+  let w_agg = function
+    | Sq_count_star -> w_i 0
+    | Sq_count (e, raw, d) ->
+        w_i 1; w_expr e; w_s raw; w_b d
+    | Sq_sum (e, raw, d) -> w_i 2; w_expr e; w_s raw; w_b d
+    | Sq_min (e, raw, d) -> w_i 3; w_expr e; w_s raw; w_b d
+    | Sq_max (e, raw, d) -> w_i 4; w_expr e; w_s raw; w_b d
+    | Sq_avg (e, raw, d) -> w_i 5; w_expr e; w_s raw; w_b d
+  in
+  let w_item = function
+    | Sq_item_col (r, alias) ->
+        w_i 0; w_colref r; w_opt w_s alias
+    | Sq_item_agg (agg, alias) ->
+        w_i 1; w_agg agg; w_opt w_s alias
+    | Sq_item_expr (e, raw, alias) ->
+        w_i 2; w_expr e; w_s raw; w_opt w_s alias
+  in
+  let w_having = w_opt (fun (conds, conns) ->
+      w_list
+        (fun (agg, op, v) -> w_agg agg; w_op op; w_value v)
+        conds;
+      w_list w_b conns)
+  in
+  let w_order =
+    w_list (fun (key, desc) ->
+        (match key with
+         | Sq_order_col r -> w_i 0; w_colref r
+         | Sq_order_expr e -> w_i 1; w_expr e);
+        w_b desc)
+  in
+  let w_limit = w_opt w_value in
+  let w_upsert u =
+    w_opt (w_list w_s) u.sq_up_target;
+    w_opt
+      (w_list (fun (c, e) -> w_s c; w_opt w_expr e))
+      u.sq_up_sets;
+    w_where u.sq_up_where
+  in
+  let w_returning = w_opt (w_opt (w_list w_item)) in
+  let w_fk_stage (cols, parent, pcols, od, ou) =
+    w_list w_s cols; w_s parent; w_opt (w_list w_s) pcols;
+    w_i od; w_i ou
+  in
+  let w_checks =
+    w_list (fun (where, len) -> w_where where; w_i len)
+  in
+  let rec w_parsed = function
+    | Sq_create (ine, name, cols, nn, it, uniq, pkc, defs,
+                 checks, fks) ->
+        w_i 0; w_b ine; w_s name; w_list w_s cols;
+        w_list w_b nn; w_list w_b it;
+        w_list (fun (cs, k) -> w_list w_s cs; w_i k) uniq;
+        w_i pkc; w_list (w_opt w_expr) defs;
+        w_checks checks; w_list w_fk_stage fks
+    | Sq_insert (mode, name, cols, rows, up, ret, dv) ->
+        w_i 1; w_i mode; w_s name; w_opt (w_list w_s) cols;
+        w_list (w_list w_value) rows; w_opt w_upsert up;
+        w_returning ret; w_b dv
+    | Sq_insert_select (mode, name, cols, src, items, where,
+                        up, ret) ->
+        w_i 2; w_i mode; w_s name; w_opt (w_list w_s) cols;
+        w_s src; w_opt (w_list w_item) items; w_where where;
+        w_opt w_upsert up; w_returning ret
+    | Sq_select (distinct, name, join, items, where, group,
+                 having, order, limit, offset) ->
+        w_i 3; w_b distinct; w_s name;
+        w_opt
+          (fun (t, left, a, b) ->
+             w_s t; w_b left; w_colref a; w_colref b)
+          join;
+        w_opt (w_list w_item) items; w_where where;
+        w_list w_s group; w_having having; w_order order;
+        w_limit limit; w_limit offset
+    | Sq_union (all, a, b, order, limit, offset) ->
+        w_i 4; w_b all; w_parsed a; w_parsed b;
+        w_order order; w_limit limit; w_limit offset
+    | Sq_update (name, sets, where, ret) ->
+        w_i 5; w_s name;
+        w_list (fun (c, e) -> w_s c; w_opt w_expr e) sets;
+        w_where where; w_returning ret
+    | Sq_delete (name, where, ret) ->
+        w_i 6; w_s name; w_where where; w_returning ret
+    | Sq_drop (ie, name) -> w_i 7; w_b ie; w_s name
+    | Sq_txn (op, name) -> w_i 8; w_i op; w_s name
+    | Sq_create_index (uniq, ine, name, table, cols) ->
+        w_i 9; w_b uniq; w_b ine; w_s name; w_s table;
+        w_list w_s cols
+    | Sq_drop_index (ie, name) -> w_i 10; w_b ie; w_s name
+    | Sq_alter_add (table, col, nn, def, checks, pkuniq, fks) ->
+        w_i 11; w_s table; w_s col; w_b nn;
+        w_opt w_expr def; w_checks checks; w_b pkuniq;
+        w_list w_fk_stage fks
+    | Sq_alter_rename_table (a, b) -> w_i 12; w_s a; w_s b
+    | Sq_alter_rename_col (t, a, b) ->
+        w_i 13; w_s t; w_s a; w_s b
+    | Sq_alter_drop_col (t, c) -> w_i 14; w_s t; w_s c
+    | Sq_ctas (ine, name, cols, inner) ->
+        w_i 15; w_b ine; w_s name; w_opt (w_list w_s) cols;
+        w_parsed inner
+    | Sq_create_view (ine, name, cols, inner, text) ->
+        w_i 16; w_b ine; w_s name; w_opt (w_list w_s) cols;
+        w_parsed inner; w_s text
+    | Sq_drop_view (ie, name) -> w_i 17; w_b ie; w_s name
+    | Sq_create_trigger (ine, name, timing, event, table,
+                         when_, body) ->
+        w_i 18; w_b ine; w_s name; w_i timing; w_i event;
+        w_s table; w_opt w_s when_; w_list w_s body
+    | Sq_drop_trigger (ie, name) -> w_i 19; w_b ie; w_s name
+  in
+  let w_fk fk =
+    w_list w_i fk.sq_fk_cols; w_s fk.sq_fk_parent;
+    w_opt (w_list w_s) fk.sq_fk_pcols;
+    w_i fk.sq_fk_on_delete; w_i fk.sq_fk_on_update
+  in
+  let w_table t =
+    w_s t.sq_name; w_list w_s t.sq_cols;
+    w_list (w_list w_cell) t.sq_rows;
+    w_list w_b t.sq_notnull;
+    w_list (w_list w_i) t.sq_uniq;
+    w_opt w_i t.sq_rowid;
+    w_list (w_opt w_cell) t.sq_defaults;
+    w_checks t.sq_checks;
+    w_opt (w_list w_i) t.sq_pk;
+    w_list w_fk t.sq_fks
+  in
+  w_list w_table db.sq_tables;
+  w_list
+    (fun ix ->
+       w_s ix.sq_ix_name; w_s ix.sq_ix_table;
+       w_b ix.sq_ix_unique; w_list w_s ix.sq_ix_cols)
+    db.sq_indexes;
+  w_list
+    (fun v ->
+       w_s v.sq_v_name; w_opt (w_list w_s) v.sq_v_cols;
+       w_parsed v.sq_v_inner; w_s v.sq_v_text)
+    db.sq_views;
+  w_list
+    (fun tr ->
+       w_s tr.sq_tr_name; w_s tr.sq_tr_table;
+       w_i tr.sq_tr_timing; w_i tr.sq_tr_event;
+       w_opt w_s tr.sq_tr_when; w_list w_s tr.sq_tr_body)
+    db.sq_triggers;
+  Buffer.contents buf
+
+let sq_persist_decode payload =
+  let len = String.length payload in
+  let pos = ref 0 in
+  let depth = ref 0 in
+  let bad () = raise (Sq_error 26) in
+  let r_i64 () =
+    if !pos + 8 > len then bad ();
+    let v = ref 0L in
+    for k = 7 downto 0 do
+      v :=
+        Int64.logor (Int64.shift_left !v 8)
+          (Int64.of_int (Char.code payload.[!pos + k]))
+    done;
+    pos := !pos + 8;
+    !v
+  in
+  let r_i () =
+    let v = r_i64 () in
+    if v < -100000000L || v > 100000000L then bad ();
+    Int64.to_int v
+  in
+  let r_b () =
+    match r_i () with 0 -> false | 1 -> true | _ -> bad ()
+  in
+  let r_s () =
+    let n = r_i () in
+    if n < 0 || n > 1048576 || !pos + n > len then bad ();
+    let s = String.sub payload !pos n in
+    pos := !pos + n;
+    s
+  in
+  let r_list f =
+    let n = r_i () in
+    if n < 0 || n > 100000 then bad ();
+    let rec go acc k =
+      if k = 0 then List.rev acc else go (f () :: acc) (k - 1)
+    in
+    go [] n
+  in
+  let r_opt f =
+    match r_i () with
+    | 0 -> None
+    | 1 -> Some (f ())
+    | _ -> bad ()
+  in
+  let r_cell () =
+    match r_i () with
+    | 0 -> Sq_null
+    | 1 -> Sq_int (r_i64 ())
+    | 2 -> Sq_real (Int64.float_of_bits (r_i64 ()))
+    | 3 -> Sq_text (r_s ())
+    | 4 -> Sq_blob (r_s ())
+    | _ -> bad ()
+  in
+  let r_value () =
+    match r_i () with
+    | 0 -> Sq_lit (r_cell ())
+    | 1 -> Sq_param (r_i ())
+    | 2 -> Sq_default
+    | _ -> bad ()
+  in
+  let r_op () =
+    match r_i () with
+    | 0 -> Sq_eq | 1 -> Sq_ne | 2 -> Sq_lt
+    | 3 -> Sq_le | 4 -> Sq_gt | 5 -> Sq_ge
+    | _ -> bad ()
+  in
+  let r_colref () =
+    let q = r_opt r_s in
+    let c = r_s () in
+    (q, c)
+  in
+  let enter () =
+    incr depth;
+    if !depth > 512 then bad ()
+  in
+  let rec r_expr () =
+    enter ();
+    let e =
+      match r_i () with
+      | 0 -> Sq_expr_lit (r_cell ())
+      | 1 -> Sq_expr_param (r_i ())
+      | 2 -> Sq_expr_col (r_colref ())
+      | 3 -> Sq_expr_neg (r_expr ())
+      | 4 ->
+          let op = r_i () in
+          if op < 0 || op > 255 then bad ();
+          let a = r_expr () in
+          let b = r_expr () in
+          Sq_expr_bin (Char.chr op, a, b)
+      | 5 ->
+          let fid = r_i () in
+          Sq_expr_func (fid, r_list r_expr)
+      | 6 ->
+          let aff = r_i () in
+          Sq_expr_cast (aff, r_expr ())
+      | 7 ->
+          let base = r_opt r_expr in
+          let whens =
+            r_list (fun () ->
+                let when_ =
+                  match r_i () with
+                  | 0 -> Sq_when_val (r_expr ())
+                  | 1 -> Sq_when_pred (r_pred ())
+                  | _ -> bad ()
+                in
+                let then_ = r_expr () in
+                (when_, then_))
+          in
+          let els = r_opt r_expr in
+          Sq_expr_case (base, whens, els)
+      | 8 -> Sq_expr_scalar (r_scalar ())
+      | _ -> bad ()
+    in
+    decr depth;
+    e
+  and r_pred () =
+    enter ();
+    let p =
+      match r_i () with
+      | 0 -> Sq_pred_truthy (r_expr ())
+      | 1 ->
+          let a = r_expr () in
+          let op = r_op () in
+          let b = r_expr () in
+          Sq_pred_cmp (a, op, b)
+      | 2 ->
+          let e = r_expr () in
+          let neg = r_b () in
+          Sq_pred_is (e, neg, r_opt r_expr)
+      | 3 ->
+          let e = r_expr () in
+          let neg = r_b () in
+          let lo = r_expr () in
+          let hi = r_expr () in
+          Sq_pred_between (e, neg, lo, hi)
+      | 4 ->
+          let e = r_expr () in
+          let neg = r_b () in
+          Sq_pred_in (e, neg, r_list r_value)
+      | 5 ->
+          let e = r_expr () in
+          let neg = r_b () in
+          let v = r_value () in
+          let esc =
+            r_opt (fun () ->
+                let c = r_i () in
+                if c < 0 || c > 255 then bad ();
+                Char.chr c)
+          in
+          Sq_pred_like (e, neg, v, esc)
+      | 6 ->
+          let e = r_expr () in
+          let neg = r_b () in
+          Sq_pred_glob (e, neg, r_value ())
+      | _ -> bad ()
+    in
+    decr depth;
+    p
+  and r_cond () =
+    match r_i () with
+    | 0 ->
+        let a = r_expr () in
+        let op = r_op () in
+        let b = r_expr () in
+        Sq_cond_expr (a, op, b)
+    | 1 ->
+        let r = r_colref () in
+        let op = r_op () in
+        Sq_cond_cmp (r, op, r_value ())
+    | 2 ->
+        let e = r_expr () in
+        Sq_cond_null (e, r_b ())
+    | 3 ->
+        let e = r_expr () in
+        let neg = r_b () in
+        Sq_cond_is (e, neg, r_value ())
+    | 4 ->
+        let e = r_expr () in
+        let neg = r_b () in
+        let lo = r_value () in
+        let hi = r_value () in
+        Sq_cond_between (e, neg, lo, hi)
+    | 5 ->
+        let e = r_expr () in
+        let neg = r_b () in
+        Sq_cond_in (e, neg, r_list r_value)
+    | 6 ->
+        let r = r_colref () in
+        let neg = r_b () in
+        Sq_cond_in_sub (r, neg, r_sub ())
+    | 7 ->
+        let neg = r_b () in
+        Sq_cond_exists (neg, r_sub ())
+    | 8 ->
+        let e = r_expr () in
+        let neg = r_b () in
+        let v = r_value () in
+        let esc =
+          r_opt (fun () ->
+              let c = r_i () in
+              if c < 0 || c > 255 then bad ();
+              Char.chr c)
+        in
+        Sq_cond_like (e, neg, v, esc)
+    | 9 ->
+        let e = r_expr () in
+        let neg = r_b () in
+        Sq_cond_glob (e, neg, r_value ())
+    | _ -> bad ()
+  and r_sub () =
+    let table = r_s () in
+    let col = r_s () in
+    let where = r_where () in
+    { sq_sub_table = table; sq_sub_col = col;
+      sq_sub_where = where }
+  and r_scalar () =
+    let table = r_s () in
+    let item = r_expr () in
+    let where = r_where () in
+    { sq_sc_table = table; sq_sc_item = item;
+      sq_sc_where = where }
+  and r_where () =
+    let conds = r_list r_cond in
+    let conns = r_list r_b in
+    let paren = r_i () in
+    (conds, conns, paren)
+  in
+  let r_agg () =
+    match r_i () with
+    | 0 -> Sq_count_star
+    | 1 ->
+        let e = r_expr () in
+        let raw = r_s () in
+        Sq_count (e, raw, r_b ())
+    | 2 ->
+        let e = r_expr () in
+        let raw = r_s () in
+        Sq_sum (e, raw, r_b ())
+    | 3 ->
+        let e = r_expr () in
+        let raw = r_s () in
+        Sq_min (e, raw, r_b ())
+    | 4 ->
+        let e = r_expr () in
+        let raw = r_s () in
+        Sq_max (e, raw, r_b ())
+    | 5 ->
+        let e = r_expr () in
+        let raw = r_s () in
+        Sq_avg (e, raw, r_b ())
+    | _ -> bad ()
+  in
+  let r_item () =
+    match r_i () with
+    | 0 ->
+        let r = r_colref () in
+        Sq_item_col (r, r_opt r_s)
+    | 1 ->
+        let agg = r_agg () in
+        Sq_item_agg (agg, r_opt r_s)
+    | 2 ->
+        let e = r_expr () in
+        let raw = r_s () in
+        Sq_item_expr (e, raw, r_opt r_s)
+    | _ -> bad ()
+  in
+  let r_having () =
+    r_opt (fun () ->
+        let conds =
+          r_list (fun () ->
+              let agg = r_agg () in
+              let op = r_op () in
+              let v = r_value () in
+              (agg, op, v))
+        in
+        let conns = r_list r_b in
+        (conds, conns))
+  in
+  let r_order () =
+    r_list (fun () ->
+        let key =
+          match r_i () with
+          | 0 -> Sq_order_col (r_colref ())
+          | 1 -> Sq_order_expr (r_expr ())
+          | _ -> bad ()
+        in
+        let desc = r_b () in
+        (key, desc))
+  in
+  let r_limit () = r_opt r_value in
+  let r_upsert () =
+    let target = r_opt (fun () -> r_list r_s) in
+    let sets =
+      r_opt (fun () ->
+          r_list (fun () ->
+              let c = r_s () in
+              let e = r_opt r_expr in
+              (c, e)))
+    in
+    let where = r_where () in
+    { sq_up_target = target; sq_up_sets = sets;
+      sq_up_where = where }
+  in
+  let r_returning () =
+    r_opt (fun () -> r_opt (fun () -> r_list r_item))
+  in
+  let r_fk_stage () =
+    let cols = r_list r_s in
+    let parent = r_s () in
+    let pcols = r_opt (fun () -> r_list r_s) in
+    let od = r_i () in
+    let ou = r_i () in
+    (cols, parent, pcols, od, ou)
+  in
+  let r_checks () =
+    r_list (fun () ->
+        let where = r_where () in
+        let n = r_i () in
+        (where, n))
+  in
+  let rec r_parsed () =
+    enter ();
+    let p =
+      match r_i () with
+      | 0 ->
+          let ine = r_b () in
+          let name = r_s () in
+          let cols = r_list r_s in
+          let nn = r_list r_b in
+          let it = r_list r_b in
+          let uniq =
+            r_list (fun () ->
+                let cs = r_list r_s in
+                let k = r_i () in
+                (cs, k))
+          in
+          let pkc = r_i () in
+          let defs = r_list (fun () -> r_opt r_expr) in
+          let checks = r_checks () in
+          let fks = r_list r_fk_stage in
+          Sq_create (ine, name, cols, nn, it, uniq, pkc,
+                     defs, checks, fks)
+      | 1 ->
+          let mode = r_i () in
+          let name = r_s () in
+          let cols = r_opt (fun () -> r_list r_s) in
+          let rows = r_list (fun () -> r_list r_value) in
+          let up = r_opt r_upsert in
+          let ret = r_returning () in
+          let dv = r_b () in
+          Sq_insert (mode, name, cols, rows, up, ret, dv)
+      | 2 ->
+          let mode = r_i () in
+          let name = r_s () in
+          let cols = r_opt (fun () -> r_list r_s) in
+          let src = r_s () in
+          let items = r_opt (fun () -> r_list r_item) in
+          let where = r_where () in
+          let up = r_opt r_upsert in
+          let ret = r_returning () in
+          Sq_insert_select (mode, name, cols, src, items,
+                            where, up, ret)
+      | 3 ->
+          let distinct = r_b () in
+          let name = r_s () in
+          let join =
+            r_opt (fun () ->
+                let t = r_s () in
+                let left = r_b () in
+                let a = r_colref () in
+                let b = r_colref () in
+                (t, left, a, b))
+          in
+          let items = r_opt (fun () -> r_list r_item) in
+          let where = r_where () in
+          let group = r_list r_s in
+          let having = r_having () in
+          let order = r_order () in
+          let limit = r_limit () in
+          let offset = r_limit () in
+          Sq_select (distinct, name, join, items, where,
+                     group, having, order, limit, offset)
+      | 4 ->
+          let all = r_b () in
+          let a = r_parsed () in
+          let b = r_parsed () in
+          let order = r_order () in
+          let limit = r_limit () in
+          let offset = r_limit () in
+          Sq_union (all, a, b, order, limit, offset)
+      | 5 ->
+          let name = r_s () in
+          let sets =
+            r_list (fun () ->
+                let c = r_s () in
+                let e = r_opt r_expr in
+                (c, e))
+          in
+          let where = r_where () in
+          let ret = r_returning () in
+          Sq_update (name, sets, where, ret)
+      | 6 ->
+          let name = r_s () in
+          let where = r_where () in
+          let ret = r_returning () in
+          Sq_delete (name, where, ret)
+      | 7 ->
+          let ie = r_b () in
+          Sq_drop (ie, r_s ())
+      | 8 ->
+          let op = r_i () in
+          Sq_txn (op, r_s ())
+      | 9 ->
+          let uniq = r_b () in
+          let ine = r_b () in
+          let name = r_s () in
+          let table = r_s () in
+          let cols = r_list r_s in
+          Sq_create_index (uniq, ine, name, table, cols)
+      | 10 ->
+          let ie = r_b () in
+          Sq_drop_index (ie, r_s ())
+      | 11 ->
+          let table = r_s () in
+          let col = r_s () in
+          let nn = r_b () in
+          let def = r_opt r_expr in
+          let checks = r_checks () in
+          let pkuniq = r_b () in
+          let fks = r_list r_fk_stage in
+          Sq_alter_add (table, col, nn, def, checks, pkuniq,
+                        fks)
+      | 12 ->
+          let a = r_s () in
+          Sq_alter_rename_table (a, r_s ())
+      | 13 ->
+          let t = r_s () in
+          let a = r_s () in
+          Sq_alter_rename_col (t, a, r_s ())
+      | 14 ->
+          let t = r_s () in
+          Sq_alter_drop_col (t, r_s ())
+      | 15 ->
+          let ine = r_b () in
+          let name = r_s () in
+          let cols = r_opt (fun () -> r_list r_s) in
+          let inner = r_parsed () in
+          Sq_ctas (ine, name, cols, inner)
+      | 16 ->
+          let ine = r_b () in
+          let name = r_s () in
+          let cols = r_opt (fun () -> r_list r_s) in
+          let inner = r_parsed () in
+          let text = r_s () in
+          Sq_create_view (ine, name, cols, inner, text)
+      | 17 ->
+          let ie = r_b () in
+          Sq_drop_view (ie, r_s ())
+      | 18 ->
+          let ine = r_b () in
+          let name = r_s () in
+          let timing = r_i () in
+          let event = r_i () in
+          let table = r_s () in
+          let when_ = r_opt r_s in
+          let body = r_list r_s in
+          Sq_create_trigger (ine, name, timing, event,
+                             table, when_, body)
+      | 19 ->
+          let ie = r_b () in
+          Sq_drop_trigger (ie, r_s ())
+      | _ -> bad ()
+    in
+    decr depth;
+    p
+  in
+  let r_fk () =
+    let cols = r_list r_i in
+    let parent = r_s () in
+    let pcols = r_opt (fun () -> r_list r_s) in
+    let od = r_i () in
+    let ou = r_i () in
+    { sq_fk_cols = cols; sq_fk_parent = parent;
+      sq_fk_pcols = pcols; sq_fk_on_delete = od;
+      sq_fk_on_update = ou }
+  in
+  let r_table () =
+    let name = r_s () in
+    let cols = r_list r_s in
+    let rows = r_list (fun () -> r_list r_cell) in
+    let nn = r_list r_b in
+    let uniq = r_list (fun () -> r_list r_i) in
+    let rowid = r_opt r_i in
+    let defaults = r_list (fun () -> r_opt r_cell) in
+    let checks = r_checks () in
+    let pk = r_opt (fun () -> r_list r_i) in
+    let fks = r_list r_fk in
+    if List.length cols > 8 || List.length rows > 32
+       || List.length fks > 8
+    then bad ();
+    { sq_name = name; sq_cols = cols; sq_rows = rows;
+      sq_notnull = nn; sq_uniq = uniq; sq_rowid = rowid;
+      sq_defaults = defaults; sq_checks = checks;
+      sq_pk = pk; sq_fks = fks }
+  in
+  let tables = r_list r_table in
+  let indexes =
+    r_list (fun () ->
+        let name = r_s () in
+        let table = r_s () in
+        let unique = r_b () in
+        let cols = r_list r_s in
+        { sq_ix_name = name; sq_ix_table = table;
+          sq_ix_unique = unique; sq_ix_cols = cols })
+  in
+  let views =
+    r_list (fun () ->
+        let name = r_s () in
+        let cols = r_opt (fun () -> r_list r_s) in
+        let inner = r_parsed () in
+        let text = r_s () in
+        { sq_v_name = name; sq_v_cols = cols;
+          sq_v_inner = inner; sq_v_text = text })
+  in
+  let triggers =
+    r_list (fun () ->
+        let name = r_s () in
+        let table = r_s () in
+        let timing = r_i () in
+        let event = r_i () in
+        let when_ = r_opt r_s in
+        let body = r_list r_s in
+        { sq_tr_name = name; sq_tr_table = table;
+          sq_tr_timing = timing; sq_tr_event = event;
+          sq_tr_when = when_; sq_tr_body = body })
+  in
+  if !pos <> len then bad ();
+  if List.length tables > 4 || List.length indexes > 8
+     || List.length views > 4 || List.length triggers > 8
+  then bad ();
+  (tables, indexes, views, triggers)
+
+let sq_persist_save db =
+  match db.sq_path with
+  | None -> ()
+  | Some path ->
+      let payload = sq_persist_encode db in
+      let tmp =
+        path ^ ".tmp" ^ string_of_int (Unix.getpid ())
+      in
+      (try
+         let oc =
+           open_out_gen
+             [ Open_wronly; Open_creat; Open_trunc; Open_binary ]
+             0o600 tmp
+         in
+         (try
+            output_string oc sq_persist_magic;
+            output_string oc payload;
+            output_string oc (Digest.string payload);
+            flush oc;
+            Unix.fsync (Unix.descr_of_out_channel oc);
+            close_out oc
+          with e ->
+            (try close_out oc with _ -> ());
+            raise e);
+         Unix.rename tmp path
+       with _ ->
+         (try Unix.unlink tmp with _ -> ());
+         raise (Sq_error 14))
+
+(* Load a file-backed db's registries.  Absent file:
+   create it empty (open fails 14 when the directory is
+   missing or unwritable) and start empty. *)
+let sq_persist_load path =
+  if not (Sys.file_exists path) then begin
+    (try
+       let oc =
+         open_out_gen
+           [ Open_wronly; Open_creat; Open_append;
+             Open_binary ]
+           0o600 path
+       in
+       close_out oc
+     with _ -> raise (Sq_error 14));
+    ([], [], [], [])
+  end
+  else begin
+    let data =
+      try
+        let ic = open_in_bin path in
+        let n = in_channel_length ic in
+        if n > 4194304 then begin
+          close_in ic;
+          raise (Sq_error 26)
+        end;
+        let s = really_input_string ic n in
+        close_in ic;
+        s
+      with Sq_error _ as e -> raise e
+         | _ -> raise (Sq_error 14)
+    in
+    let n = String.length data in
+    if n = 0 then ([], [], [], [])
+    else begin
+      let m = String.length sq_persist_magic in
+      if n < m + 16
+         || String.sub data 0 m <> sq_persist_magic
+      then raise (Sq_error 26);
+      let payload = String.sub data m (n - m - 16) in
+      if Digest.string payload
+         <> String.sub data (n - 16) 16
+      then raise (Sq_error 26);
+      sq_persist_decode payload
+    end
+  end
 
 (* GLOB pattern validation: every [ must open a class
    [^]...] closed by a later ]; ] right after [ or [^
@@ -9669,6 +10569,22 @@ let rec sq_execute db binds stmt =
        with e ->
          restore ();
          raise e)
+
+(* unit 97: top-level statement execution with the
+   persistence hook: after a successful non-SELECT
+   statement that leaves no transaction open, a
+   file-backed db saves (autocommit and COMMIT /
+   outermost RELEASE alike).  Internal executions
+   (triggers, FK actions) call sq_execute directly and
+   never save mid-statement.  A save failure surfaces
+   as Sq_error 14 after the statement has applied. *)
+let sq_execute_top db binds stmt =
+  let result = sq_execute db binds stmt in
+  (match stmt with
+   | Sq_select _ | Sq_union _ -> ()
+   | _ ->
+       if db.sq_txn = None then sq_persist_save db);
+  result
 
 let sq_real_json f =
   if f <> f || f = infinity || f = neg_infinity then "null"
@@ -28348,7 +29264,7 @@ and call_builtin it name args =
                             end
                         | _ ->
                             (match
-                               sq_execute db stmt.sq_binds
+                               sq_execute_top db stmt.sq_binds
                                  stmt.sq_parsed
                              with
                              | Some ((_, rows) as result)
@@ -28381,36 +29297,80 @@ and call_builtin it name args =
         else VInt 21L
       end
   | "sa_node_plugin_sqlite_open" ->
-      (* open(path, path_len, &out_db) -> status (unit 2): the path
-         is accepted but not touched; every open yields a fresh
-         empty in-memory db (like ":memory:"); a NULL out slot is
-         SQLITE_MISUSE (21). *)
+      (* open(path, path_len, &out_db) -> status (units
+         2/97): "" and ":memory:" are fresh in-memory
+         dbs; any other path (at most 1024 bytes, up to
+         the first NUL) is file-backed: load on open,
+         save after autocommit statements and on close
+         (see sq_persist_save).  A NULL out slot is
+         SQLITE_MISUSE (21), an overlong path is
+         SQLITE_ERROR (1), a corrupt file is
+         SQLITE_NOTADB (26) with the out slot cleared,
+         an uncreatable file is SQLITE_CANTOPEN (14). *)
       if is_null (need 2) then VInt 21L
       else begin
-        let h = !(it.next_handle) in
-        incr it.next_handle;
-        Hashtbl.replace it.sqlite_dbs h
-          { sq_tables = []; sq_indexes = []; sq_views = [];
-            sq_triggers = []; sq_txn = None;
-            sq_sp = []; sq_sp_origin = false };
-        mem_store it (need 2) U64 (VInt (Int64.of_int h));
-        VInt 0L
+        mem_store it (need 2) U64 (VInt 0L);
+        let len = Int64.to_int (to_int64 (need 1)) in
+        if len < 0 || (len > 0 && is_null (need 0))
+        then VInt 21L
+        else if len > 1024 then VInt 1L
+        else begin
+          let raw =
+            if len = 0 then ""
+            else try bytes_of_ptr it (need 0) len with _ -> ""
+          in
+          let path =
+            match String.index_opt raw '\000' with
+            | Some i -> String.sub raw 0 i
+            | None -> raw
+          in
+          try
+            let (tables, indexes, views, triggers, sq_path) =
+              if path = "" || path = ":memory:" then
+                ([], [], [], [], None)
+              else
+                let (t, i, v, tr) = sq_persist_load path in
+                (t, i, v, tr, Some path)
+            in
+            let h = !(it.next_handle) in
+            incr it.next_handle;
+            Hashtbl.replace it.sqlite_dbs h
+              { sq_tables = tables; sq_indexes = indexes;
+                sq_views = views; sq_triggers = triggers;
+                sq_txn = None; sq_sp = [];
+                sq_sp_origin = false; sq_path };
+            mem_store it (need 2) U64 (VInt (Int64.of_int h));
+            VInt 0L
+          with Sq_error code -> VInt (Int64.of_int code)
+        end
       end
   | "sa_node_plugin_sqlite_close" ->
-      (* close(NULL) is SQLITE_OK; closing a live handle frees it
-         and discards its tables (unit 72: an open transaction
-         rolls back first, then the handle is invalid as usual;
-         unit 92: savepoints and a SAVEPOINT-started
-         transaction go with it, a reopened db is fresh);
-         double-close / unknown is misuse. *)
+      (* close(NULL) is SQLITE_OK; closing a live handle
+         frees it (unit 72: an open transaction rolls
+         back first; unit 97: a file-backed db then
+         saves, a save failure returns 14 but the handle
+         is still freed); double-close / unknown is
+         misuse. *)
       if is_null (need 0) then VInt 0L
       else begin
         let h = Int64.to_int (to_int64 (need 0)) in
-        if Hashtbl.mem it.sqlite_dbs h then begin
-          Hashtbl.remove it.sqlite_dbs h;
-          VInt 0L
-        end
-        else VInt 21L
+        match Hashtbl.find_opt it.sqlite_dbs h with
+        | None -> VInt 21L
+        | Some db ->
+            (match db.sq_txn with
+             | Some (tables, indexes, views, triggers) ->
+                 db.sq_tables <- tables;
+                 db.sq_indexes <- indexes;
+                 db.sq_views <- views;
+                 db.sq_triggers <- triggers;
+                 db.sq_txn <- None
+             | None -> ());
+            let code =
+              try sq_persist_save db; 0
+              with Sq_error code -> code
+            in
+            Hashtbl.remove it.sqlite_dbs h;
+            VInt (Int64.of_int code)
       end
   | "sa_node_plugin_sqlite_exec" ->
       (* exec(db, sql, sql_len) (engine units 5/6): parses and
@@ -28444,7 +29404,7 @@ and call_builtin it name args =
                   | _ ->
                       (* unit 86: RETURNING rows discarded *)
                       ignore
-                        (sq_execute db (Hashtbl.create 1)
+                        (sq_execute_top db (Hashtbl.create 1)
                            parsed));
                  VInt 0L
                with Sq_error code -> VInt (Int64.of_int code)
@@ -28487,7 +29447,7 @@ and call_builtin it name args =
                     | _ when sq_has_returning parsed ->
                         (* unit 86: execute, return rows *)
                         (match
-                           sq_execute db (Hashtbl.create 1)
+                           sq_execute_top db (Hashtbl.create 1)
                              parsed
                          with
                          | Some result -> result
@@ -28595,7 +29555,7 @@ and call_builtin it name args =
                                   stmt.sq_parsed)
                          | _ ->
                              (match
-                                sq_execute db stmt.sq_binds
+                                sq_execute_top db stmt.sq_binds
                                   stmt.sq_parsed
                               with
                               | Some result ->
