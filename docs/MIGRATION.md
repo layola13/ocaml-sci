@@ -1808,13 +1808,93 @@ WHERE 既有），绑定 NULL/NaN/text rowid 同逐行
 规则。坏形报错 1 且 out 槽清零、不改表：OR FAIL/
 ROLLBACK/未知词、INSERT IGNORE、OR INTO、INTO 后
 OR、未知表/列、列清单重复、元数不符、超 8 行
-VALUES、尾随垃圾（含 ON CONFLICT upsert、
-RETURNING，界外明记）。ASM 冲突模式存 scratch+640
-（init_state 清零），候选行 staging 于 ins_stage
-（scratch+36480，VALUES 冲突形亦然、普通形仍写
-表尾），.Lsq_c84_apply 以更新快照区 scratch+1573376
-为 32 行工作副本、候选行 scratch+1585664 逐行
-处理后整表行区回拷提交，既有布局不动，
+VALUES、尾随垃圾（含 RETURNING，界外明记；
+ON CONFLICT upsert 为单元 85）。ASM 冲突模式存
+scratch+640（init_state 清零），候选行 staging 于
+ins_stage（scratch+36480，VALUES 冲突形亦然、
+普通形仍写表尾），.Lsq_c84_apply 以更新快照区
+scratch+1573376 为 32 行工作副本、候选行
+scratch+1585664 逐行处理后整表行区回拷提交，
+既有布局不动，
+sqlite UPSERT（单元 85，interp 与 ASM 同语义，丑小鸭
+自定方向）：INSERT [INTO] t [(col, ...)] VALUES ...
+（至多 8 行）/ INSERT..SELECT（源快照同单元 28；
+同 python sqlite3 实测，SELECT 形须带源 WHERE 才
+可跟 ON CONFLICT、无 WHERE 报错 1）后跟 ON
+CONFLICT [(target 列, ...)] DO NOTHING 或 ON
+CONFLICT (target 列, ...) DO UPDATE SET col=expr
+[, ...] [WHERE 条件]；INTO 可省为既有口径。冲突
+目标列集（列序不敏感、大小写不敏感，同实测）须恰
+等于一个既有唯一集（列/表 PRIMARY KEY 与 UNIQUE
+约束集 + UNIQUE 索引，同列多集可匹配），未知列/
+重复列/空目标/不匹配（子集/超集/非唯一列）报错
+1，prepare 即校验、step 按当时状态重校验（索引
+已删则 step 报错）。无目标 ON CONFLICT DO NOTHING
+同批支持：任一唯一集冲突跳过该行、NOT NULL 仍
+报错（同实测）。excluded.col（大小写不敏感）指
+候选行（列清单缺省列为 NULL、rowid 别名已赋值，
+同实测），非限定列与 t.col 指旧行，表名恰为
+excluded 时 excluded.col 指旧行（同实测），其他
+限定/未知列报错 1；SET 表达式复用单元 75–79/83
+（算术/函数/CASE/拼接/CAST/标量子查询，语句开始
+快照物化），WHERE 复用 WHERE 条件套（至多 32
+条件、括号对、IS/BETWEEN/IN 含子查询/EXISTS/
+LIKE/GLOB/表达式比较，单列形左侧可 excluded.col
+或 t.col，子查询同单元 70/81/83 快照）；SET 赋值
+1–8 个（同 UPDATE 界），重复列允许、全部按旧行+
+excluded 求值后顺序应用（末次胜，同实测）；?
+按书写序绑定（VALUES 值 / SELECT 项与源 WHERE，
+再 SET，再 WHERE）。候选行（VALUES 行序或源序）
+逐行对演进表（现存行+本批已处理行）处理、工作
+副本提交，任一错误（1/13）整批原子、表不变、
+事务不结束不回滚（事务内效果随 ROLLBACK 全
+恢复、COMMIT 生效，同单元 72）。逐行序：先 rowid
+别名赋值/校验（NULL/NaN/缺省/未绑定按演进表
+最大值 +1、空表 1，显式整数值 real 转整数，
+text/blob/非整数 real/Inf 报错 1，即使该行将
+冲突跳过/更新，同实测；赋值越 int64 上限报错，
+既有偏离延续），再候选 NOT NULL（报错 1，即使
+目标冲突、DO NOTHING 或 DO UPDATE 的 WHERE 为
+假，同实测；本引擎无 DEFAULT），再目标集冲突
+判定（冲突口径同单元 73/74：任一目标列 NULL/
+NaN 不冲突、非 NULL 等值同既有 int/real 数值、
+text/blob 同类字节，无亲和转换既有口径延续）：
+有目标冲突时 DO NOTHING 跳过、DO UPDATE 在
+WHERE 真（或无 WHERE）时更新冲突行（位置不变；
+WHERE 假不更新且不查 SET 后果），更新后行须
+满足 NOT NULL、全部唯一集（对其他行）与 rowid
+域（SET 改 rowid 列：NULL/text/非整数 real 报错
+1、整数值 real 转整数），违例报错 1 整批原子，
+候选行在他集与他行的冲突不论（同实测）；无目标
+冲突时他集冲突报错 1、否则追加，32 行界在追加
+时判 FULL 13（冲突行跳过/更新不占位，满表可
+跳过/更新，非冲突行入满表报 13，FULL 在约束
+判定后，手工口径同单元 84）；无目标 DO NOTHING
+任一集冲突跳过、否则同追加。路径面：exec 成功
+0（全跳过/全不更新亦 0）；query_json 报错 1 且
+out 槽清零、不生效（非 SELECT 既有）；prepare
+（门面与 sqlite3_prepare）只校验形与引用（含
+目标匹配、SET/WHERE 列与子查询引用），冲突/
+NOT NULL/rowid/FULL 在 step/step_json 执行时
+判定，step 一次 DONE/ready=0，reset 后按当时
+状态与绑定重执行。坏形报错 1 且 out 槽清零、
+不改表：INSERT OR IGNORE/REPLACE/ABORT 与
+REPLACE 动词跟 ON CONFLICT（SQLite 合法、明记
+偏离）、无目标 DO UPDATE、部分索引目标 WHERE、
+多个 ON CONFLICT 子句、目标列 ASC/DESC/COLLATE/
+表达式/限定列、DO NOTHING 后 WHERE、未知表/列、
+列清单重复、元数不符、超 8 行 VALUES、SET 超
+8 个、尾随垃圾（含 RETURNING）。ASM upsert 头
+（标志/目标名与下标/SET 名/下标/根/WHERE 标志）
+存 scratch+3145728 新区（init_state 清零），
+excluded 列解析为下标 +8、求值行指针指旧行与
+候选行拼成的 16 格行（scratch+3146752），DO
+UPDATE 的 WHERE 先把源 WHERE 状态存入
+scratch+3149824 保留区、复用既有 WHERE 槽解析
+后存入 scratch+4198400、再恢复源状态，执行时
+装回槽位以通用折叠求值（.Lsq_c85_apply 以更新
+快照区 scratch+1573376 为工作副本逐行处理），
+scratch 扩至 6291456，既有符号偏移不动，
 sys 文件内在函数与 sa_std_read.
 sa_std 声明 extern 已全覆盖；剩余工作为语料回归、边界加固与性能。
 

@@ -594,6 +594,38 @@ type my_result = {
    bound on append (SQLITE_FULL; skipped rows and
    REPLACE deletions free space).  Plain INSERT keeps
    SQLITE_FULL judged first and whole-batch checking.
+   Unit 85 adds UPSERT: INSERT (VALUES or INSERT..
+   SELECT, the SELECT form needing a source WHERE as
+   in SQLite) followed by ON CONFLICT [(target)]
+   DO NOTHING or ON CONFLICT (target) DO UPDATE SET
+   col=expr, ... [WHERE ...].  The target column set
+   (order-insensitive) must match exactly one existing
+   uniqueness set (PRIMARY KEY / UNIQUE constraint set
+   or UNIQUE index); no-target DO NOTHING skips on
+   any uniqueness conflict but NOT NULL still errors.
+   excluded.col is the candidate row (omitted columns
+   NULL, rowid alias already assigned), unqualified
+   and t.col the old row (a table named excluded makes
+   excluded.col the old row); SET expressions and the
+   WHERE (the full condition set) reuse units 75-79
+   and 83, ? binding in written order.  Per candidate
+   against the evolving table on a working copy:
+   rowid assignment/validation, then candidate NOT
+   NULL (errors even on a target conflict, DO NOTHING
+   or a false WHERE), then the target conflict (DO
+   NOTHING skips; DO UPDATE updates the conflicting
+   row in place when the WHERE holds, the updated row
+   rechecked for NOT NULL, every uniqueness set and
+   the rowid domain; the candidate's other-set
+   conflicts are ignored), else other-set conflict
+   errors and the row appends under the 32-row bound
+   judged on append.  OR IGNORE / OR REPLACE / OR
+   ABORT and the REPLACE verb with ON CONFLICT, a
+   no-target DO UPDATE, a partial-index target WHERE,
+   multiple ON CONFLICT clauses and target ASC/DESC/
+   COLLATE/expression/qualified columns are
+   SQLITE_ERROR (SQLite allows them; documented
+   bound).
    IN is three-valued as an OR of
    equalities: a hit needs an equal value; with no equal
    value, a NULL/NaN cell or list value makes IN and
@@ -1170,6 +1202,15 @@ type sqlite_having_cond = sqlite_agg * sqlite_op * sqlite_value
 type sqlite_having =
   (sqlite_having_cond list * bool list) option
 
+(* Unit 85 UPSERT clause: conflict target columns
+   (None = no target, DO NOTHING only), SET assignments
+   (None = DO NOTHING), optional WHERE (empty = none) *)
+type sqlite_upsert = {
+  sq_up_target : string list option;
+  sq_up_sets : (string * sqlite_expr) list option;
+  sq_up_where : sqlite_where;
+}
+
 type sqlite_parsed =
   (* unit 74: if_not_exists, name, columns, NOT NULL
      flags, per-column exact-INTEGER type flags,
@@ -1179,12 +1220,15 @@ type sqlite_parsed =
   | Sq_create of bool * string * string list * bool list
                  * bool list * (string list * int) list * int
   (* unit 84: conflict mode 0 plain / OR ABORT, 1 OR
-     IGNORE, 2 OR REPLACE (REPLACE verb = 2) *)
+     IGNORE, 2 OR REPLACE (REPLACE verb = 2);
+     unit 85: optional UPSERT clause *)
   | Sq_insert of int * string * string list option
                  * sqlite_value list list
+                 * sqlite_upsert option
   | Sq_insert_select of int * string * string list option
                         * string * sqlite_item list option
                         * sqlite_where
+                        * sqlite_upsert option
   (* join: (second table, LEFT flag, ON left ref, ON right ref) *)
   | Sq_select of bool * string
                  * (string * bool * sqlite_colref
@@ -2269,15 +2313,73 @@ let sq_parse (sql : string) : sqlite_parsed =
          ABORT (= plain); OR FAIL / OR ROLLBACK and any
          other OR word are outside the slice.  The
          REPLACE verb is INSERT OR REPLACE, no OR clause
-         after it. *)
+         after it.  Unit 85: an ON CONFLICT clause is
+         accepted only on a plain INSERT (no OR clause,
+         not the REPLACE verb). *)
+      let plain = ref (kw = "INSERT") in
       let mode =
         if kw = "REPLACE" then 2
-        else if accept_kw "OR" then
+        else if accept_kw "OR" then begin
+          plain := false;
           if accept_kw "IGNORE" then 1
           else if accept_kw "REPLACE" then 2
           else if accept_kw "ABORT" then 0
           else err ()
-        else 0
+        end else 0
+      in
+      (* unit 85 UPSERT clause after VALUES rows or an
+         INSERT..SELECT (whose source WHERE must be
+         present, as in SQLite) *)
+      let opt_upsert src_where_present =
+        if not (accept_kw "ON") then None
+        else begin
+          if not !plain then err ();
+          if not src_where_present then err ();
+          expect_kw "CONFLICT";
+          let target =
+            if accept_char '(' then begin
+              let rec go acc =
+                let c = name () in
+                let acc = c :: acc in
+                if accept_char ',' then go acc
+                else begin expect_char ')'; List.rev acc end
+              in
+              let cs = go [] in
+              if List.length cs > 8 then err ();
+              let seen = Hashtbl.create 4 in
+              List.iter
+                (fun c ->
+                   let u = sq_upper c in
+                   if Hashtbl.mem seen u then err ();
+                   Hashtbl.replace seen u ())
+                cs;
+              Some cs
+            end else None
+          in
+          expect_kw "DO";
+          if accept_kw "NOTHING" then
+            Some { sq_up_target = target; sq_up_sets = None;
+                   sq_up_where = ([], [], 0) }
+          else begin
+            expect_kw "UPDATE";
+            if target = None then err ();
+            expect_kw "SET";
+            let rec assigns acc =
+              let col = name () in
+              expect_char '=';
+              let v = expr () in
+              let acc = (col, v) :: acc in
+              if accept_char ',' then assigns acc
+              else List.rev acc
+            in
+            let sets = assigns [] in
+            if List.length sets > 8 then err ();
+            let where = opt_where () in
+            Some { sq_up_target = target;
+                   sq_up_sets = Some sets;
+                   sq_up_where = where }
+          end
+        end
       in
       ignore (accept_kw "INTO");
       let tname = name () in
@@ -2324,7 +2426,11 @@ let sq_parse (sql : string) : sqlite_parsed =
         expect_kw "FROM";
         let src = name () in
         let where = opt_where () in
-        Sq_insert_select (mode, tname, cols, src, src_cols, where)
+        let upsert =
+          opt_upsert (let (conds, _, _) = where in conds <> [])
+        in
+        Sq_insert_select
+          (mode, tname, cols, src, src_cols, where, upsert)
       end else begin
       expect_kw "VALUES";
       let row () =
@@ -2344,7 +2450,9 @@ let sq_parse (sql : string) : sqlite_parsed =
         if List.length acc > 8 then err ();
         if accept_char ',' then rows acc else List.rev acc
       in
-      Sq_insert (mode, tname, cols, rows [])
+      let vals = rows [] in
+      let upsert = opt_upsert true in
+      Sq_insert (mode, tname, cols, vals, upsert)
       end
     end else if kw = "SELECT" then begin
       (* aggregate call after its function name w; '(' consumed *)
@@ -3802,10 +3910,22 @@ let sq_agg_scalars = function
   | Sq_avg (e, _, _) -> sq_expr_scalars e
 
 (* (ordinary scalars, aggregate-argument scalars) *)
+let sq_upsert_scalars = function
+  | None -> []
+  | Some up ->
+      (match up.sq_up_sets with
+       | None -> []
+       | Some sets ->
+           List.concat_map
+             (fun (_, e) -> sq_expr_scalars e) sets)
+      @ sq_where_scalars up.sq_up_where
+
 let rec sq_parsed_scalars = function
-  | Sq_create _ | Sq_insert _ | Sq_drop _ | Sq_txn _
+  | Sq_create _ | Sq_drop _ | Sq_txn _
   | Sq_create_index _ | Sq_drop_index _ -> ([], [])
-  | Sq_insert_select (_, _, _, _, src_cols, where) ->
+  | Sq_insert (_, _, _, _, upsert) ->
+      (sq_upsert_scalars upsert, [])
+  | Sq_insert_select (_, _, _, _, src_cols, where, upsert) ->
       let items =
         match src_cols with
         | None -> []
@@ -3817,7 +3937,8 @@ let rec sq_parsed_scalars = function
                 | Sq_item_col _ -> [])
               items
       in
-      (items @ sq_where_scalars where, [])
+      (items @ sq_where_scalars where
+       @ sq_upsert_scalars upsert, [])
   | Sq_select (_, _, _, cols, where, _, having, order,
                _, _) ->
       let items, agg_items =
@@ -3995,14 +4116,34 @@ let sq_item_materialize db binds = function
         (sq_expr_materialize db binds e, raw, alias)
   | it -> it
 
+let sq_upsert_materialize db binds = function
+  | None -> None
+  | Some up ->
+      Some
+        { up with
+          sq_up_sets =
+            Option.map
+              (List.map
+                 (fun (c, e) ->
+                    (c, sq_expr_materialize db binds e)))
+              up.sq_up_sets;
+          sq_up_where =
+            sq_where_materialize db binds up.sq_up_where }
+
 let rec sq_materialize db binds = function
-  | Sq_insert_select (mode, tname, cols, src, src_cols, where) ->
+  | Sq_insert (mode, tname, cols, rows, upsert) ->
+      Sq_insert
+        (mode, tname, cols, rows,
+         sq_upsert_materialize db binds upsert)
+  | Sq_insert_select (mode, tname, cols, src, src_cols, where,
+                      upsert) ->
       Sq_insert_select
         (mode, tname, cols, src,
          Option.map
            (List.map (sq_item_materialize db binds))
            src_cols,
-         sq_where_materialize db binds where)
+         sq_where_materialize db binds where,
+         sq_upsert_materialize db binds upsert)
   | Sq_select (distinct, tname, join, cols, where, group,
                having, order, limit, offset) ->
       Sq_select
@@ -4354,6 +4495,184 @@ let sq_insert_apply db t mode new_rows =
     new_rows;
   !cur
 
+(* Unit 85: a column reference in an UPSERT SET
+   expression or WHERE is the candidate row when
+   qualified excluded (unless the table itself is named
+   excluded), the old row when unqualified or qualified
+   with the table name; anything else errors. *)
+let sq_upsert_ref_is_excluded t = function
+  | (Some q, _) ->
+      sq_upper q = "EXCLUDED"
+      && sq_upper t.sq_name <> "EXCLUDED"
+  | (None, _) -> false
+
+let sq_validate_upsert_ref t (qual, c) =
+  (match qual with
+   | None -> ()
+   | Some q ->
+       if sq_upper q <> "EXCLUDED"
+          && sq_upper q <> sq_upper t.sq_name then
+         raise (Sq_error 1));
+  if sq_col_index t c = None then raise (Sq_error 1)
+
+(* Unit 85 UPSERT reference validation: target columns
+   exist and their set matches an existing uniqueness
+   set (order-insensitive), SET columns and every
+   SET/WHERE column reference resolve, subquery
+   references exist.  Runs at prepare and again at
+   execution, so a dropped index errors at step. *)
+let sq_validate_upsert db t = function
+  | None -> ()
+  | Some up ->
+      (match up.sq_up_target with
+       | None -> ()
+       | Some cols ->
+           let idxs =
+             List.map
+               (fun c ->
+                  match sq_col_index t c with
+                  | Some i -> i
+                  | None -> raise (Sq_error 1))
+               cols
+           in
+           let sorted = List.sort compare idxs in
+           if not
+                (List.exists
+                   (fun set -> List.sort compare set = sorted)
+                   (sq_unique_sets db t))
+           then raise (Sq_error 1));
+      (match up.sq_up_sets with
+       | None -> ()
+       | Some sets ->
+           List.iter
+             (fun (c, e) ->
+                if sq_col_index t c = None then
+                  raise (Sq_error 1);
+                List.iter (sq_validate_upsert_ref t)
+                  (sq_expr_cols e))
+             sets);
+      let (conds, _, _) = up.sq_up_where in
+      List.iter
+        (fun cond ->
+           List.iter (sq_validate_upsert_ref t)
+             (sq_cond_cols cond);
+           match cond with
+           | Sq_cond_in_sub (_, _, sub)
+           | Sq_cond_exists (_, sub) -> sq_validate_sub db sub
+           | _ -> ())
+        conds
+
+(* Unit 85 UPSERT apply: candidates one by one against
+   the evolving table on a working copy, so any error
+   leaves the table unchanged.  Per candidate: rowid
+   assignment/validation, candidate NOT NULL (errors
+   even on a target conflict or a false WHERE), then
+   the target-set conflict (DO NOTHING skips, DO
+   UPDATE updates the conflicting row in place when
+   the WHERE holds over old row + excluded candidate,
+   the updated row rechecked for NOT NULL, every
+   uniqueness set against the other rows and the
+   rowid domain; the candidate's other-set conflicts
+   are ignored), else other-set conflict errors and
+   the row appends under the 32-row bound.  A
+   no-target DO NOTHING skips on any set conflict.
+   Raises Sq_error 1 / 13. *)
+let sq_upsert_apply db binds t up new_rows =
+  let sets = sq_unique_sets db t in
+  let target_idxs =
+    Option.map
+      (List.map (fun c -> Option.get (sq_col_index t c)))
+      up.sq_up_target
+  in
+  let set_conflict idxs cand row =
+    List.for_all
+      (fun i ->
+         let a = List.nth cand i and b = List.nth row i in
+         not (sq_cell_is_null a)
+         && not (sq_cell_is_null b)
+         && sq_cell_cmp a b = Some 0)
+      idxs
+  in
+  let notnull_bad row =
+    List.exists2
+      (fun nn cell -> nn && sq_cell_is_null cell)
+      t.sq_notnull row
+  in
+  let cur = ref t.sq_rows in
+  List.iter
+    (fun cand0 ->
+       let cand =
+         match sq_rowid_insert { t with sq_rows = !cur }
+                 [ cand0 ] with
+         | [ r ] -> r
+         | _ -> assert false
+       in
+       if notnull_bad cand then raise (Sq_error 1);
+       let conflict =
+         let rec find i = function
+           | [] -> None
+           | row :: rest ->
+               let hit =
+                 match target_idxs with
+                 | Some idxs -> set_conflict idxs cand row
+                 | None -> sq_row_conflicts sets cand row
+               in
+               if hit then Some (i, row) else find (i + 1) rest
+         in
+         find 0 !cur
+       in
+       match conflict, up.sq_up_sets with
+       | Some _, None -> () (* DO NOTHING: skip *)
+       | Some (idx, old), Some assigns ->
+           let cell_of ((_, c) as ref) =
+             let row =
+               if sq_upsert_ref_is_excluded t ref then cand
+               else old
+             in
+             List.nth row (Option.get (sq_col_index t c))
+           in
+           if sq_where_matches db cell_of binds up.sq_up_where
+           then begin
+             let vals =
+               List.map
+                 (fun (col, e) ->
+                    (col, sq_expr_eval binds cell_of e))
+                 assigns
+             in
+             let new_old =
+               List.fold_left
+                 (fun row (col, v) ->
+                    sq_row_set row
+                      (Option.get (sq_col_index t col)) v)
+                 old vals
+             in
+             let new_old =
+               match t.sq_rowid with
+               | None -> new_old
+               | Some i ->
+                   sq_row_set new_old i
+                     (sq_rowid_cell (List.nth new_old i))
+             in
+             if notnull_bad new_old then raise (Sq_error 1);
+             List.iteri
+               (fun j row ->
+                  if j <> idx
+                     && sq_row_conflicts sets new_old row
+                  then raise (Sq_error 1))
+               !cur;
+             cur :=
+               List.mapi
+                 (fun j row -> if j = idx then new_old else row)
+                 !cur
+           end
+       | None, _ ->
+           if List.exists (sq_row_conflicts sets cand) !cur
+           then raise (Sq_error 1);
+           if List.length !cur >= 32 then raise (Sq_error 13);
+           cur := !cur @ [ cand ])
+    new_rows;
+  !cur
+
 (* Reference validation shared by prepare/exec/query/step:
    INSERT/SELECT/UPDATE/DELETE need the table (and columns/arity)
    to exist, including WHERE and SET columns. *)
@@ -4376,7 +4695,7 @@ let rec sq_validate_raw db = function
                   if sq_col_index t c = None then
                     raise (Sq_error 1))
                cols)
-  | Sq_insert (_, tname, cols, rows) ->
+  | Sq_insert (_, tname, cols, rows, upsert) ->
       (match sq_table_of db tname with
        | None -> raise (Sq_error 1)
        | Some t ->
@@ -4395,8 +4714,10 @@ let rec sq_validate_raw db = function
              (fun vals ->
                 if List.length vals <> arity then
                   raise (Sq_error 1))
-             rows)
-  | Sq_insert_select (_, tname, cols, src, src_cols, where) ->
+             rows;
+           sq_validate_upsert db t upsert)
+  | Sq_insert_select (_, tname, cols, src, src_cols, where,
+                      upsert) ->
       (match sq_table_of db tname, sq_table_of db src with
        | Some t, Some st ->
            let arity =
@@ -4432,7 +4753,8 @@ let rec sq_validate_raw db = function
                  List.length items
            in
            if arity <> src_arity then raise (Sq_error 1);
-           sq_validate_where db st where
+           sq_validate_where db st where;
+           sq_validate_upsert db t upsert
        | _ -> raise (Sq_error 1))
   | Sq_select (distinct, tname, join, cols, where, group,
                having, order, _, _) ->
@@ -4783,13 +5105,14 @@ let sq_execute_raw db binds = function
                (fun ix -> sq_upper ix.sq_ix_name <> sq_upper iname)
                db.sq_indexes
        | None -> if not if_exists then raise (Sq_error 1))
-  | Sq_insert (mode, tname, cols, rows) as stmt ->
+  | Sq_insert (mode, tname, cols, rows, upsert) as stmt ->
       sq_validate db stmt;
       let t = Option.get (sq_table_of db tname) in
       (* unit 84: plain / OR ABORT judges SQLITE_FULL
          first, as before; OR IGNORE / OR REPLACE judge
-         it per appended row inside sq_insert_apply *)
-      if mode = 0
+         it per appended row inside sq_insert_apply;
+         unit 85 UPSERT likewise in sq_upsert_apply *)
+      if mode = 0 && upsert = None
          && List.length t.sq_rows + List.length rows > 32 then
         raise (Sq_error 13);
       let idxs =
@@ -4812,13 +5135,18 @@ let sq_execute_raw db binds = function
          then unit 73/74 UNIQUE + NOT NULL check over
          existing + new rows, before appending, so a
          conflict inserts nothing *)
-      if mode = 0 then begin
-        let new_rows = sq_rowid_insert t new_rows in
-        sq_check_unique db t (t.sq_rows @ new_rows);
-        t.sq_rows <- t.sq_rows @ new_rows
-      end else
-        t.sq_rows <- sq_insert_apply db t mode new_rows
-  | Sq_insert_select (mode, tname, cols, src, src_cols, where)
+      (match upsert with
+       | Some up ->
+           t.sq_rows <- sq_upsert_apply db binds t up new_rows
+       | None ->
+           if mode = 0 then begin
+             let new_rows = sq_rowid_insert t new_rows in
+             sq_check_unique db t (t.sq_rows @ new_rows);
+             t.sq_rows <- t.sq_rows @ new_rows
+           end else
+             t.sq_rows <- sq_insert_apply db t mode new_rows)
+  | Sq_insert_select (mode, tname, cols, src, src_cols, where,
+                      upsert)
       as stmt ->
       sq_validate db stmt;
       let t = Option.get (sq_table_of db tname) in
@@ -4855,7 +5183,7 @@ let sq_execute_raw db binds = function
              else None)
           st.sq_rows
       in
-      if mode = 0
+      if mode = 0 && upsert = None
          && List.length t.sq_rows + List.length copied > 32 then
         raise (Sq_error 13);
       let new_rows =
@@ -4870,12 +5198,16 @@ let sq_execute_raw db binds = function
          then unit 73/74 UNIQUE + NOT NULL check over
          existing + new rows, before appending, so a
          conflict inserts nothing *)
-      if mode = 0 then begin
-        let new_rows = sq_rowid_insert t new_rows in
-        sq_check_unique db t (t.sq_rows @ new_rows);
-        t.sq_rows <- t.sq_rows @ new_rows
-      end else
-        t.sq_rows <- sq_insert_apply db t mode new_rows
+      (match upsert with
+       | Some up ->
+           t.sq_rows <- sq_upsert_apply db binds t up new_rows
+       | None ->
+           if mode = 0 then begin
+             let new_rows = sq_rowid_insert t new_rows in
+             sq_check_unique db t (t.sq_rows @ new_rows);
+             t.sq_rows <- t.sq_rows @ new_rows
+           end else
+             t.sq_rows <- sq_insert_apply db t mode new_rows)
   | Sq_update (tname, sets, where) as stmt ->
       sq_validate db stmt;
       let t = Option.get (sq_table_of db tname) in
