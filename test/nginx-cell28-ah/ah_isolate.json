@@ -1,0 +1,429 @@
+{
+ "cl300k": {
+  "pre_get": {
+   "heads": [
+    "HTTP/1.1 200 OK"
+   ],
+   "raw_len": 247,
+   "body_len": 9,
+   "body_md5": "04f3a91d55f9ec1eb6b8cac8314f4b94",
+   "body_head": "hello ah\n",
+   "upstream_echo": false,
+   "closed": true,
+   "sent_ok": true,
+   "sent": 66,
+   "wall": 0.0
+  },
+  "case": {
+   "heads": [
+    "HTTP/1.1 200 OK"
+   ],
+   "raw_len": 156,
+   "body_len": 0,
+   "body_md5": "d41d8cd98f00b204e9800998ecf8427e",
+   "body_head": "",
+   "upstream_echo": false,
+   "closed": false,
+   "sent_ok": true,
+   "sent": 307288,
+   "wall": 0.04
+  },
+  "alive_after_case": true,
+  "post_get": {
+   "heads": [
+    "HTTP/1.1 200 OK"
+   ],
+   "raw_len": 247,
+   "body_len": 9,
+   "body_md5": "04f3a91d55f9ec1eb6b8cac8314f4b94",
+   "body_head": "hello ah\n",
+   "upstream_echo": false,
+   "closed": true,
+   "sent_ok": true,
+   "sent": 66,
+   "wall": 0.0
+  },
+  "post_small": {
+   "heads": [
+    "HTTP/1.1 200 OK"
+   ],
+   "raw_len": 248,
+   "body_len": 96,
+   "body_md5": "0e15f3de59268fe5102b153ddd8dc07f",
+   "body_head": "HEAD:POST /p3/echo HTTP/1.0|Host: 127.0.0.1:18097|Connection: close|Content-Length: 5 BODY:xxxxx",
+   "upstream_echo": true,
+   "closed": true,
+   "sent_ok": true,
+   "sent": 107,
+   "wall": 0.0
+  },
+  "alive_final": true,
+  "rc": null
+ },
+ "cl2m": {
+  "pre_get": {
+   "heads": [
+    "HTTP/1.1 200 OK"
+   ],
+   "raw_len": 247,
+   "body_len": 9,
+   "body_md5": "04f3a91d55f9ec1eb6b8cac8314f4b94",
+   "body_head": "hello ah\n",
+   "upstream_echo": false,
+   "closed": true,
+   "sent_ok": true,
+   "sent": 66,
+   "wall": 0.0
+  },
+  "case": {
+   "heads": [
+    "HTTP/1.1 200 OK"
+   ],
+   "raw_len": 98460,
+   "body_len": 98304,
+   "body_md5": "bc413eb5ed50c17fa66529c86244ceb7",
+   "body_head": "HEAD:POST /p3/echo HTTP/1.0|Host: 127.0.0.1:18097|Connection: close|Content-Length: 260519 BODY:xxxx",
+   "upstream_echo": true,
+   "closed": true,
+   "sent_ok": false,
+   "sent": 2031616,
+   "wall": 0.01
+  },
+  "alive_after_case": true,
+  "post_get": {
+   "heads": [
+    "HTTP/1.1 200 OK"
+   ],
+   "raw_len": 247,
+   "body_len": 9,
+   "body_md5": "04f3a91d55f9ec1eb6b8cac8314f4b94",
+   "body_head": "hello ah\n",
+   "upstream_echo": false,
+   "closed": true,
+   "sent_ok": true,
+   "sent": 66,
+   "wall": 0.03
+  },
+  "post_small": {
+   "heads": [
+    "HTTP/1.1 200 OK"
+   ],
+   "raw_len": 248,
+   "body_len": 96,
+   "body_md5": "0e15f3de59268fe5102b153ddd8dc07f",
+   "body_head": "HEAD:POST /p3/echo HTTP/1.0|Host: 127.0.0.1:18097|Connection: close|Content-Length: 5 BODY:xxxxx",
+   "upstream_echo": true,
+   "closed": true,
+   "sent_ok": true,
+   "sent": 107,
+   "wall": 0.0
+  },
+  "alive_final": true,
+  "rc": null
+ },
+ "cl100k": {
+  "pre_get": {
+   "heads": [
+    "HTTP/1.1 200 OK"
+   ],
+   "raw_len": 247,
+   "body_len": 9,
+   "body_md5": "04f3a91d55f9ec1eb6b8cac8314f4b94",
+   "body_head": "hello ah\n",
+   "upstream_echo": false,
+   "closed": true,
+   "sent_ok": true,
+   "sent": 66,
+   "wall": 0.0
+  },
+  "case": {
+   "heads": [
+    "HTTP/1.1 200 OK"
+   ],
+   "raw_len": 102652,
+   "body_len": 102496,
+   "body_md5": "535880f6073916fe2ee7a28fb9eaf557",
+   "body_head": "HEAD:POST /p3/echo HTTP/1.0|Host: 127.0.0.1:18097|Connection: close|Content-Length: 102400 BODY:xxxx",
+   "upstream_echo": true,
+   "closed": true,
+   "sent_ok": true,
+   "sent": 102488,
+   "wall": 0.0
+  },
+  "alive_after_case": true,
+  "post_get": {
+   "heads": [
+    "HTTP/1.1 200 OK"
+   ],
+   "raw_len": 247,
+   "body_len": 9,
+   "body_md5": "04f3a91d55f9ec1eb6b8cac8314f4b94",
+   "body_head": "hello ah\n",
+   "upstream_echo": false,
+   "closed": true,
+   "sent_ok": true,
+   "sent": 66,
+   "wall": 0.0
+  },
+  "post_small": {
+   "heads": [
+    "HTTP/1.1 200 OK"
+   ],
+   "raw_len": 248,
+   "body_len": 96,
+   "body_md5": "0e15f3de59268fe5102b153ddd8dc07f",
+   "body_head": "HEAD:POST /p3/echo HTTP/1.0|Host: 127.0.0.1:18097|Connection: close|Content-Length: 5 BODY:xxxxx",
+   "upstream_echo": true,
+   "closed": true,
+   "sent_ok": true,
+   "sent": 107,
+   "wall": 0.0
+  },
+  "alive_final": true,
+  "rc": null
+ },
+ "cum300k_1k": {
+  "pre_get": {
+   "heads": [
+    "HTTP/1.1 200 OK"
+   ],
+   "raw_len": 247,
+   "body_len": 9,
+   "body_md5": "04f3a91d55f9ec1eb6b8cac8314f4b94",
+   "body_head": "hello ah\n",
+   "upstream_echo": false,
+   "closed": true,
+   "sent_ok": true,
+   "sent": 66,
+   "wall": 0.0
+  },
+  "case": {
+   "heads": [
+    "HTTP/1.1 400 Bad Request"
+   ],
+   "raw_len": 327,
+   "body_len": 166,
+   "body_md5": "2160b178f671d30b868cde2211115f73",
+   "body_head": "<html>\r\n<head><title>400 Bad Request</title></head>\r\n<body>\r\n<center><h1>400 Bad Request</h1></cente",
+   "upstream_echo": false,
+   "closed": false,
+   "sent_ok": true,
+   "sent": 309397,
+   "wall": 0.04
+  },
+  "alive_after_case": true,
+  "post_get": {
+   "heads": [
+    "HTTP/1.1 200 OK"
+   ],
+   "raw_len": 247,
+   "body_len": 9,
+   "body_md5": "04f3a91d55f9ec1eb6b8cac8314f4b94",
+   "body_head": "hello ah\n",
+   "upstream_echo": false,
+   "closed": true,
+   "sent_ok": true,
+   "sent": 66,
+   "wall": 0.0
+  },
+  "post_small": {
+   "heads": [
+    "HTTP/1.1 200 OK"
+   ],
+   "raw_len": 248,
+   "body_len": 96,
+   "body_md5": "0e15f3de59268fe5102b153ddd8dc07f",
+   "body_head": "HEAD:POST /p3/echo HTTP/1.0|Host: 127.0.0.1:18097|Connection: close|Content-Length: 5 BODY:xxxxx",
+   "upstream_echo": true,
+   "closed": true,
+   "sent_ok": true,
+   "sent": 107,
+   "wall": 0.0
+  },
+  "alive_final": true,
+  "rc": null
+ },
+ "cum300k_static": {
+  "pre_get": {
+   "heads": [
+    "HTTP/1.1 200 OK"
+   ],
+   "raw_len": 247,
+   "body_len": 9,
+   "body_md5": "04f3a91d55f9ec1eb6b8cac8314f4b94",
+   "body_head": "hello ah\n",
+   "upstream_echo": false,
+   "closed": true,
+   "sent_ok": true,
+   "sent": 66,
+   "wall": 0.0
+  },
+  "case": {
+   "heads": [
+    "HTTP/1.1 405 Not Allowed"
+   ],
+   "raw_len": 327,
+   "body_len": 166,
+   "body_md5": "d5ce8ba8dcf98117e9329c3419a8298a",
+   "body_head": "<html>\r\n<head><title>405 Not Allowed</title></head>\r\n<body>\r\n<center><h1>405 Not Allowed</h1></cente",
+   "upstream_echo": false,
+   "closed": true,
+   "sent_ok": false,
+   "sent": 262144,
+   "wall": 0.0
+  },
+  "alive_after_case": true,
+  "post_get": {
+   "heads": [
+    "HTTP/1.1 200 OK"
+   ],
+   "raw_len": 247,
+   "body_len": 9,
+   "body_md5": "04f3a91d55f9ec1eb6b8cac8314f4b94",
+   "body_head": "hello ah\n",
+   "upstream_echo": false,
+   "closed": true,
+   "sent_ok": true,
+   "sent": 66,
+   "wall": 0.0
+  },
+  "post_small": {
+   "heads": [
+    "HTTP/1.1 200 OK"
+   ],
+   "raw_len": 248,
+   "body_len": 96,
+   "body_md5": "0e15f3de59268fe5102b153ddd8dc07f",
+   "body_head": "HEAD:POST /p3/echo HTTP/1.0|Host: 127.0.0.1:18097|Connection: close|Content-Length: 5 BODY:xxxxx",
+   "upstream_echo": true,
+   "closed": true,
+   "sent_ok": true,
+   "sent": 107,
+   "wall": 0.0
+  },
+  "alive_final": true,
+  "rc": null
+ },
+ "cum2m_static": {
+  "pre_get": {
+   "heads": [
+    "HTTP/1.1 200 OK"
+   ],
+   "raw_len": 247,
+   "body_len": 9,
+   "body_md5": "04f3a91d55f9ec1eb6b8cac8314f4b94",
+   "body_head": "hello ah\n",
+   "upstream_echo": false,
+   "closed": true,
+   "sent_ok": true,
+   "sent": 66,
+   "wall": 0.0
+  },
+  "case": {
+   "heads": [
+    "HTTP/1.1 405 Not Allowed"
+   ],
+   "raw_len": 327,
+   "body_len": 166,
+   "body_md5": "d5ce8ba8dcf98117e9329c3419a8298a",
+   "body_head": "<html>\r\n<head><title>405 Not Allowed</title></head>\r\n<body>\r\n<center><h1>405 Not Allowed</h1></cente",
+   "upstream_echo": false,
+   "closed": true,
+   "sent_ok": false,
+   "sent": 262144,
+   "wall": 0.0
+  },
+  "alive_after_case": true,
+  "post_get": {
+   "heads": [
+    "HTTP/1.1 200 OK"
+   ],
+   "raw_len": 247,
+   "body_len": 9,
+   "body_md5": "04f3a91d55f9ec1eb6b8cac8314f4b94",
+   "body_head": "hello ah\n",
+   "upstream_echo": false,
+   "closed": true,
+   "sent_ok": true,
+   "sent": 66,
+   "wall": 0.0
+  },
+  "post_small": {
+   "heads": [
+    "HTTP/1.1 200 OK"
+   ],
+   "raw_len": 248,
+   "body_len": 96,
+   "body_md5": "0e15f3de59268fe5102b153ddd8dc07f",
+   "body_head": "HEAD:POST /p3/echo HTTP/1.0|Host: 127.0.0.1:18097|Connection: close|Content-Length: 5 BODY:xxxxx",
+   "upstream_echo": true,
+   "closed": true,
+   "sent_ok": true,
+   "sent": 107,
+   "wall": 0.04
+  },
+  "alive_final": true,
+  "rc": null
+ },
+ "cl300k_static": {
+  "pre_get": {
+   "heads": [
+    "HTTP/1.1 200 OK"
+   ],
+   "raw_len": 247,
+   "body_len": 9,
+   "body_md5": "04f3a91d55f9ec1eb6b8cac8314f4b94",
+   "body_head": "hello ah\n",
+   "upstream_echo": false,
+   "closed": true,
+   "sent_ok": true,
+   "sent": 66,
+   "wall": 0.0
+  },
+  "case": {
+   "heads": [
+    "HTTP/1.1 405 Not Allowed"
+   ],
+   "raw_len": 327,
+   "body_len": 166,
+   "body_md5": "d5ce8ba8dcf98117e9329c3419a8298a",
+   "body_head": "<html>\r\n<head><title>405 Not Allowed</title></head>\r\n<body>\r\n<center><h1>405 Not Allowed</h1></cente",
+   "upstream_echo": false,
+   "closed": false,
+   "sent_ok": true,
+   "sent": 307291,
+   "wall": 0.0
+  },
+  "alive_after_case": true,
+  "post_get": {
+   "heads": [
+    "HTTP/1.1 200 OK"
+   ],
+   "raw_len": 247,
+   "body_len": 9,
+   "body_md5": "04f3a91d55f9ec1eb6b8cac8314f4b94",
+   "body_head": "hello ah\n",
+   "upstream_echo": false,
+   "closed": true,
+   "sent_ok": true,
+   "sent": 66,
+   "wall": 0.0
+  },
+  "post_small": {
+   "heads": [
+    "HTTP/1.1 200 OK"
+   ],
+   "raw_len": 248,
+   "body_len": 96,
+   "body_md5": "0e15f3de59268fe5102b153ddd8dc07f",
+   "body_head": "HEAD:POST /p3/echo HTTP/1.0|Host: 127.0.0.1:18097|Connection: close|Content-Length: 5 BODY:xxxxx",
+   "upstream_echo": true,
+   "closed": true,
+   "sent_ok": true,
+   "sent": 107,
+   "wall": 0.0
+  },
+  "alive_final": true,
+  "rc": null
+ }
+}
