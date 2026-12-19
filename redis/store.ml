@@ -46,17 +46,23 @@ let clear_groups k =
   Hashtbl.filter_map_inplace (fun (kk,_) v -> if kk=k then None else Some v) group_last;
   Hashtbl.filter_map_inplace (fun (kk,_) v -> if kk=k then None else Some v) group_entries_read;
   Hashtbl.filter_map_inplace (fun (kk,_,_) v -> if kk=k then None else Some v) consumers
+(* CLIENT TRACKING invalidation hook: set once the conn registry exists
+   (below).  Defined early so lazy expiry (expired/purge_hexpiry) can
+   invalidate too.  Writer id (None = global/expiry) and written keys,
+   or None for a flush (invalidate everything). *)
+let tracking_notify_hook : (int option -> string list option -> unit) ref =
+  ref (fun _ _ -> ())
 let expiry:(string,float)Hashtbl.t=Hashtbl.create 64
 (* Per-hash-field expiry (HSETEX EX/PX/...): (key,field) -> deadline. *)
 let hexpiry:((string*string),float)Hashtbl.t=Hashtbl.create 64
 let clear_hexpiry k = Hashtbl.filter_map_inplace (fun (kk,_) t -> if kk=k then None else Some t) hexpiry
-let purge_hexpiry k = (match Hashtbl.find_opt hashes k with Some h -> let now=Unix.gettimeofday() in Hashtbl.filter_map_inplace (fun (kk,f) t -> if kk=k && t<=now then (Hashtbl.remove h f; None) else Some t) hexpiry; if Hashtbl.length h=0 then (Hashtbl.remove hashes k; clear_hexpiry k) | None -> ())
+let purge_hexpiry k = (match Hashtbl.find_opt hashes k with Some h -> let now=Unix.gettimeofday() and purged=ref false in Hashtbl.filter_map_inplace (fun (kk,f) t -> if kk=k && t<=now then (Hashtbl.remove h f; purged:=true; None) else Some t) hexpiry; if Hashtbl.length h=0 then (Hashtbl.remove hashes k; clear_hexpiry k); if !purged then !tracking_notify_hook None (Some [k]) | None -> ())
 let watched:((string*string option) list) ref=ref []
 let tbl : (string,string) Hashtbl.t = Hashtbl.create 1024
 (* Last access time per key, for OBJECT IDLETIME; CLIENT NO-TOUCH
    suppresses updates from that connection. *)
 let key_access:(string,float)Hashtbl.t=Hashtbl.create 64
-let expired k = match Hashtbl.find_opt expiry k with Some t when t <= Unix.gettimeofday() -> Hashtbl.remove tbl k; Hashtbl.remove hashes k; Hashtbl.remove lists k; Hashtbl.remove sets k; Hashtbl.remove zsets k; Hashtbl.remove hlls k; Hashtbl.remove streams k; Hashtbl.remove stream_meta k; clear_groups k; Hashtbl.remove expiry k; clear_hexpiry k; true | _ -> false
+let expired k = match Hashtbl.find_opt expiry k with Some t when t <= Unix.gettimeofday() -> Hashtbl.remove tbl k; Hashtbl.remove hashes k; Hashtbl.remove lists k; Hashtbl.remove sets k; Hashtbl.remove zsets k; Hashtbl.remove hlls k; Hashtbl.remove streams k; Hashtbl.remove stream_meta k; clear_groups k; Hashtbl.remove expiry k; clear_hexpiry k; !tracking_notify_hook None (Some [k]); true | _ -> false
 let wrong="WRONGTYPE Operation against a key holding the wrong kind of value"
 let exists k = Hashtbl.mem tbl k || Hashtbl.mem hashes k || Hashtbl.mem lists k || Hashtbl.mem sets k || Hashtbl.mem zsets k || Hashtbl.mem hlls k || Hashtbl.mem streams k
 let remove_all k = Hashtbl.remove tbl k; Hashtbl.remove hashes k; Hashtbl.remove lists k; Hashtbl.remove sets k; Hashtbl.remove zsets k; Hashtbl.remove hlls k; Hashtbl.remove streams k; Hashtbl.remove stream_meta k; clear_groups k; Hashtbl.remove expiry k; clear_hexpiry k
@@ -492,12 +498,8 @@ let client_list_hook : (string list -> Resp.value) ref =
   ref (fun _ -> Resp.Bulk (Some ""))
 let client_kill_hook : (int option -> string list -> Resp.value) ref =
   ref (fun _ _ -> Resp.Error "ERR syntax error")
-(* CLIENT TRACKING (per-connection, real implementation below once the
-   conn registry exists).  Writes anywhere (global exec, exec_conn,
-   EXEC) notify through this hook: writer id (None = global path) and
-   the written keys, or None for a flush (invalidate everything). *)
-let tracking_notify_hook : (int option -> string list option -> unit) ref =
-  ref (fun _ _ -> ())
+(* Writes anywhere (global exec, exec_conn, EXEC) and lazy expiry
+   notify through tracking_notify_hook (defined near [expiry] above). *)
 (* Keys a command reads/writes, for tracking.  None = all keys (flush).
    Best-effort key extraction following each command's arity shape. *)
 let command_keys args =
@@ -574,6 +576,8 @@ let is_write_command args =
   | [] -> false
   | cmd :: rest ->
     if cmd = "SORT" then List.mem "STORE" rest
+    else if cmd = "BITFIELD" then
+      List.mem "SET" rest || List.mem "INCRBY" rest
     else List.mem cmd
       [ "SET"; "SETNX"; "SETEX"; "PSETEX"; "MSET"; "MSETNX"; "GETSET";
         "GETDEL"; "GETEX"; "APPEND"; "SETRANGE"; "SETBIT"; "BITOP";
@@ -2575,9 +2579,10 @@ let () = client_kill_hook := client_kill
    Delivery: with REDIRECT, a RESP2 pub/sub message on
    __redis__:invalidate queued to the target connection; otherwise a
    RESP3 push frame queued to this connection (server drains queues).
-   A flush invalidates with a null key.  Known limits: lazy key
-   expiry does not invalidate, and a write command that turns out to
-   modify nothing (e.g. DEL of a missing key) still invalidates. *)
+   A flush invalidates with a null key.  Lazy key expiry and hash-field
+   expiry invalidate through the same hook.  Known limit: a write
+   command that turns out to modify nothing (e.g. DEL of a missing
+   key) still invalidates. *)
 let tracking_notify writer keys =
   let has_prefix p k =
     String.length k >= String.length p
@@ -2589,6 +2594,8 @@ let tracking_notify writer keys =
         | None ->
           if c.track_bcast || c.track_keys <> [] then [Resp.Bulk None] else []
         | Some ks ->
+          let ks = List.fold_right
+              (fun k acc -> if List.mem k acc then acc else k :: acc) ks [] in
           List.filter_map (fun k ->
             let hit =
               if c.track_bcast then
@@ -2753,7 +2760,7 @@ let rec exec_conn_inner c args=
  |"CLIENT"::"SETINFO"::_ -> (match args with [_;_;attr;v] -> (match String.uppercase_ascii attr with "LIB-NAME" when valid_lib_value v -> c.lib_name<-v; Resp.Simple "OK" | "LIB-VER" when valid_lib_value v -> c.lib_ver<-v; Resp.Simple "OK" | _ -> Resp.Error "ERR syntax error") | _ -> Resp.Error "ERR syntax error")
  |"CLIENT"::"UNBLOCK"::_ -> (match args with _::_::rest -> client_unblock rest | _ -> Resp.Error "ERR syntax error")
  |"CLIENT"::"REPLY"::_ -> (match args with [_;_;mode] -> (match String.uppercase_ascii mode with "ON" -> c.reply_off<-false;c.reply_skip_next<-false;Resp.Simple "OK" | "OFF" -> c.reply_off<-true;Resp.Simple "OK" | "SKIP" -> c.reply_skip_next<-true;Resp.Simple "OK" | _ -> Resp.Error "ERR syntax error") | _ -> Resp.Error "ERR syntax error")
- |"RESET"::_ -> c.db<-0;c.resp<-2;c.user<-"default";c.reply_off<-false;c.reply_skip_next<-false;c.lib_name<-"";c.lib_ver<-"";c.no_evict<-false;c.no_touch<-false;c.tracking<-false;c.track_keys<-[];c.caching_next<-None;c.cname<-None;c.in_multi<-false;c.queue<-[];c.watched<-[];Resp.Simple "RESET"
+ |"RESET"::_ -> c.db<-0;c.resp<-2;c.user<-"default";c.reply_off<-false;c.reply_skip_next<-false;c.lib_name<-"";c.lib_ver<-"";c.no_evict<-false;c.no_touch<-false;c.tracking<-false;c.track_redirect<-None;c.track_prefixes<-[];c.track_bcast<-false;c.track_optin<-false;c.track_optout<-false;c.track_noloop<-false;c.track_keys<-[];c.caching_next<-None;c.cname<-None;c.in_multi<-false;c.queue<-[];c.watched<-[];Resp.Simple "RESET"
  |_ ->
    tracking_record_read c args;
    let r = match pubsub_exec c.pc args with
