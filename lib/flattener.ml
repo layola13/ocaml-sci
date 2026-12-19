@@ -820,20 +820,20 @@ let strip_macro_param tok =
   done;
   String.sub tok 0 !n
 
-(* unit 101: first non-ws char of a line, or '\000' if blank *)
+(* unit 101: first non-ws char of a line, or '\000' if blank.
+   unit 139: ref-free scan (collect_defs calls it per line). *)
+let rec fnw_scan txt m j =
+  if j < m
+     && (match txt.[j] with
+         | ' ' | '\012' | '\n' | '\r' | '\t' -> true
+         | _ -> false)
+  then fnw_scan txt m (j + 1)
+  else j
+
 let first_non_ws ln =
-  let txt = ln.src in
   let m = ln.off + ln.len in
-  let j = ref ln.off in
-  while
-    !j < m
-    && (match txt.[!j] with
-        | ' ' | '\012' | '\n' | '\r' | '\t' -> true
-        | _ -> false)
-  do
-    incr j
-  done;
-  if !j < m then txt.[!j] else '\000'
+  let j = fnw_scan ln.src m ln.off in
+  if j < m then ln.src.[j] else '\000'
 
 (* unit 108: parse a [MACRO] opener line directly by spans.
    Equivalent to the old trim / sub / comma-to-space Buffer /
@@ -842,76 +842,84 @@ let first_non_ws ln =
    each param span is ws-trimmed, one leading '%' stripped,
    then trailing comma/space/tab stripped (strip_macro_param
    order).  Returns None when there is no name token. *)
+(* unit 139: opener scans at top level (was is_ws/skip_ws/
+   trim_end/is_sep/skip_sep/tok_end/strip_span+3/params
+   closures allocated per opener; 4725 openers on 963) *)
+let pmo_is_ws c =
+  c = ' ' || c = '\012' || c = '\n' || c = '\r' || c = '\t'
+
+let rec pmo_skip_ws txt n i =
+  if i < n && pmo_is_ws (String.unsafe_get txt i)
+  then pmo_skip_ws txt n (i + 1)
+  else i
+
+let rec pmo_trim_end txt j e =
+  if e > j + 7 && pmo_is_ws (String.unsafe_get txt (e - 1))
+  then pmo_trim_end txt j (e - 1)
+  else e
+
+let pmo_is_sep c = c = ' ' || c = '\t' || c = '\r' || c = ','
+
+let rec pmo_skip_sep txt e i =
+  if i < e && pmo_is_sep (String.unsafe_get txt i)
+  then pmo_skip_sep txt e (i + 1)
+  else i
+
+let rec pmo_tok_end txt e i =
+  if i < e && not (pmo_is_sep (String.unsafe_get txt i))
+  then pmo_tok_end txt e (i + 1)
+  else i
+
+let rec pmo_fwd txt b a =
+  if a < b && pmo_is_ws (String.unsafe_get txt a)
+  then pmo_fwd txt b (a + 1)
+  else a
+
+let rec pmo_back txt a b =
+  if b > a && pmo_is_ws (String.unsafe_get txt (b - 1))
+  then pmo_back txt a (b - 1)
+  else b
+
+let rec pmo_back2 txt a b =
+  if b > a then begin
+    let c = String.unsafe_get txt (b - 1) in
+    if c = ',' || c = ' ' || c = '\t' then pmo_back2 txt a (b - 1)
+    else b
+  end
+  else b
+
+(* strip_macro_param on span [a,b): ws-trim, one leading '%',
+   trailing comma/space/tab *)
+let pmo_strip_span txt a b =
+  let a = pmo_fwd txt b a in
+  let b = pmo_back txt a b in
+  let a =
+    if a < b && String.unsafe_get txt a = '%' then a + 1 else a
+  in
+  let b = pmo_back2 txt a b in
+  String.sub txt a (b - a)
+
+let rec pmo_params txt e i acc =
+  let i = pmo_skip_sep txt e i in
+  if i >= e then List.rev acc
+  else begin
+    let j = pmo_tok_end txt e i in
+    pmo_params txt e j (pmo_strip_span txt i j :: acc)
+  end
+
 let parse_macro_opener ln =
   (* unit 117: state-passing token scan (was refs + spans list +
      rev + strip closures per opener; 4725 openers on 963).
      Token/strip semantics transcribed exactly. *)
   let txt = ln.src in
   let n = ln.off + ln.len in
-  let is_ws c =
-    c = ' ' || c = '\012' || c = '\n' || c = '\r' || c = '\t'
-  in
-  let rec skip_ws i =
-    if i < n && is_ws (String.unsafe_get txt i) then skip_ws (i + 1)
-    else i
-  in
-  let j = skip_ws ln.off in
-  let rec trim_end e =
-    if e > j + 7 && is_ws (String.unsafe_get txt (e - 1)) then
-      trim_end (e - 1)
-    else e
-  in
-  let e = trim_end n in
-  let is_sep c = c = ' ' || c = '\t' || c = '\r' || c = ',' in
-  let rec skip_sep i =
-    if i < e && is_sep (String.unsafe_get txt i) then skip_sep (i + 1)
-    else i
-  in
-  let rec tok_end i =
-    if i < e && not (is_sep (String.unsafe_get txt i)) then
-      tok_end (i + 1)
-    else i
-  in
-  (* strip_macro_param on span [a,b): ws-trim, one leading '%',
-     trailing comma/space/tab *)
-  let strip_span a b =
-    let rec fwd a =
-      if a < b && is_ws (String.unsafe_get txt a) then fwd (a + 1)
-      else a
-    in
-    let a = fwd a in
-    let rec back b =
-      if b > a && is_ws (String.unsafe_get txt (b - 1)) then
-        back (b - 1)
-      else b
-    in
-    let b = back b in
-    let a =
-      if a < b && String.unsafe_get txt a = '%' then a + 1 else a
-    in
-    let rec back2 b =
-      if b > a then begin
-        let c = String.unsafe_get txt (b - 1) in
-        if c = ',' || c = ' ' || c = '\t' then back2 (b - 1) else b
-      end
-      else b
-    in
-    let b = back2 b in
-    String.sub txt a (b - a)
-  in
-  let rec params i acc =
-    let i = skip_sep i in
-    if i >= e then List.rev acc
-    else begin
-      let j = tok_end i in
-      params j (strip_span i j :: acc)
-    end
-  in
-  let i = skip_sep (j + 7) in
+  let j = pmo_skip_ws txt n ln.off in
+  let e = pmo_trim_end txt j n in
+  let i = pmo_skip_sep txt e (j + 7) in
   if i >= e then None
   else begin
-    let j = tok_end i in
-    Some (String.sub txt i (j - i), params j [])
+    let j = pmo_tok_end txt e i in
+    Some (String.sub txt i (j - i), pmo_params txt e j [])
   end
 
 (* unit 125: fused bracket-line classification for
