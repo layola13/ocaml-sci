@@ -99,27 +99,42 @@ exception Region_fail
 
 let byte b n = Buffer.add_char b (Char.chr (n land 0xff))
 
+(* unit 96f: small-value fast paths (local indices, counts and
+   small constants dominate emission) *)
 let rec uleb b (n : int64) =
-  let open Int64 in
-  let low = to_int (logand n 0x7fL) in
-  let rest = shift_right_logical n 7 in
-  if rest = 0L then byte b low
+  if n >= 0L && n < 128L then byte b (Int64.to_int n)
   else begin
-    byte b (low lor 0x80);
-    uleb b rest
+    let open Int64 in
+    let low = to_int (logand n 0x7fL) in
+    let rest = shift_right_logical n 7 in
+    if rest = 0L then byte b low
+    else begin
+      byte b (low lor 0x80);
+      uleb b rest
+    end
   end
 
-let uleb_int b n = uleb b (Int64.of_int n)
+let uleb_int b n =
+  if n >= 0 && n < 128 then byte b n
+  else if n >= 0 && n < 16384 then begin
+    byte b ((n land 0x7f) lor 0x80);
+    byte b (n lsr 7)
+  end
+  else uleb b (Int64.of_int n)
 
 let rec sleb b (n : int64) =
-  let open Int64 in
-  let low = to_int (logand n 0x7fL) in
-  let rest = shift_right n 7 in
-  let sign_bit = low land 0x40 <> 0 in
-  if (rest = 0L && not sign_bit) || (rest = -1L && sign_bit) then byte b low
+  if n >= -64L && n < 64L then byte b (Int64.to_int n land 0x7f)
   else begin
-    byte b (low lor 0x80);
-    sleb b rest
+    let open Int64 in
+    let low = to_int (logand n 0x7fL) in
+    let rest = shift_right n 7 in
+    let sign_bit = low land 0x40 <> 0 in
+    if (rest = 0L && not sign_bit) || (rest = -1L && sign_bit)
+    then byte b low
+    else begin
+      byte b (low lor 0x80);
+      sleb b rest
+    end
   end
 
 let name b s =
