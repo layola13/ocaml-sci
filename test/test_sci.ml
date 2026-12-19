@@ -100969,6 +100969,90 @@ L_N:
     call @sa_print_bytes(&ERR_MSG, 4)
     return 1
 |}) 0 "line n1=6 n2=6 n3=4 fe=1 s=[tail]\nok\n";
+  run_case "sweep_combo_resweep32" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@extern fopen(&path: ptr, &mode: ptr) -> ptr
+@extern fclose(stream: ptr) -> i32
+@extern fputs(&s: ptr, stream: ptr) -> i32
+@extern rewind(stream: ptr) -> void
+@extern fscanf(stream: ptr, &fmt: ptr, ...) -> i32
+@extern getc(stream: ptr) -> i32
+@extern ftell(stream: ptr) -> i64
+@extern printf(&fmt: ptr, ...) -> i32
+@const BIG = repeat:67108864 of 'Z'
+@const S16 = repeat:16 of 'W'
+@const U = utf8:"d"
+@const P1 = utf8:"/tmp/ocaml_sci_resweep32_probe1.txt"
+@const MWP = utf8:"w+"
+@const DATA = utf8:"abc def"
+@const SFMT = utf8:"%s"
+@const FMT = utf8:"scan r=%d s=%s c=%d t=%ld\n"
+@main() -> i32:
+L_E:
+    bp = &BIG
+    b0 = load bp+0 as u8
+    bm = load bp+33554432 as u8
+    bl = load bp+67108863 as u8
+    bn = load bp+67108864 as u8
+    sp0 = &S16
+    sb = load sp0+15 as u8
+    up = &U
+    ub = load up+0 as u8
+    k1 = eq b0, 90
+    k2 = eq bm, 90
+    k3 = eq bl, 90
+    k4 = eq bn, 0
+    k5 = eq sb, 87
+    k6 = eq ub, 100
+    s1 = add k1, k2
+    s2 = add s1, k3
+    s3 = add s2, k4
+    s4 = add s3, k5
+    s = add s4, k6
+    ok = eq s, 6
+    !b0
+    !bm
+    !bl
+    !bn
+    !sb
+    !ub
+    !k1
+    !k2
+    !k3
+    !k4
+    !k5
+    !k6
+    !s1
+    !s2
+    !s3
+    !s4
+    !s
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    buf = alloc 32
+    f = call @fopen(&P1, &MWP)
+    w = call @fputs(&DATA, f)
+    !w
+    call @rewind(f)
+    r = call @fscanf(f, &SFMT, buf)
+    c = call @getc(f)
+    t = call @ftell(f)
+    q = call @printf(&FMT, r, buf, c, t)
+    !q
+    !r
+    !c
+    !t
+    x = call @fclose(f)
+    !x
+    !f
+    !buf
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "scan r=1 s=abc c=32 t=4\nok\n";
   (* printf subset (printf-eval option A): interpreter printf/
      fflush/putchar/puts mirror libc; %n and unknown conversions
      fail loudly.  Expectations differential-checked vs glibc. *)
