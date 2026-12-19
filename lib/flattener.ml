@@ -761,24 +761,26 @@ let check_forbidden line =
 (* unit 95: no trim allocation; skip leading ws by index.  Equivalent
    to the old trim-then-compare: trailing ws after the word counts as
    end-of-text, matching trimmed length. *)
+(* unit 134: ref-free (was a ref allocation per call; emit_lines
+   called it 3x per line).  Semantics transcribed exactly. *)
 let starts_word text word =
   let n = String.length text and m = String.length word in
-  let i = ref 0 in
-  while
-    !i < n
-    && (match text.[!i] with
-        | ' ' | '\012' | '\n' | '\r' | '\t' -> true
-        | _ -> false)
-  do
-    incr i
-  done;
-  if n - !i < m then false
+  let rec skip i =
+    if i < n
+       && (match text.[i] with
+           | ' ' | '\012' | '\n' | '\r' | '\t' -> true
+           | _ -> false)
+    then skip (i + 1)
+    else i
+  in
+  let i = skip 0 in
+  if n - i < m then false
   else begin
-    let rec eq j = j >= m || (text.[!i + j] = word.[j] && eq (j + 1)) in
+    let rec eq j = j >= m || (text.[i + j] = word.[j] && eq (j + 1)) in
     if not (eq 0) then false
-    else if !i + m >= n then true
+    else if i + m >= n then true
     else begin
-      let c = text.[!i + m] in
+      let c = text.[i + m] in
       if c = ' ' || c = '\t' then true
       else begin
         let rec rest_ws j =
@@ -787,7 +789,7 @@ let starts_word text word =
               | ' ' | '\012' | '\n' | '\r' | '\t' -> rest_ws (j + 1)
               | _ -> false)
         in
-        rest_ws (!i + m)
+        rest_ws (i + m)
       end
     end
   end
@@ -3517,7 +3519,11 @@ let rec emit_lines ctx ~depth lines =
   while !i < n do
     let ln = arr.(!i) in
     let t = trimmed_text ln in
-    if starts_word t "[REP" then begin
+    (* unit 134: first-char gates -- [t] is trimmed (no leading
+       ws), so [REP/[IF require '[' and EXPAND requires 'E'
+       exactly as starts_word would find *)
+    let c0 = if t = "" then '\000' else t.[0] in
+    if c0 = '[' && starts_word t "[REP" then begin
       let rest = Util.trim (String.sub t 4 (String.length t - 4)) in
       let rest =
         if Util.ends_with rest "]" then
@@ -3580,7 +3586,7 @@ let rec emit_lines ctx ~depth lines =
            done;
            i := stop + 1)
     end
-    else if starts_word t "[IF" then begin
+    else if c0 = '[' && starts_word t "[IF" then begin
       let rest = Util.trim (String.sub t 3 (String.length t - 3)) in
       let rest =
         if Util.ends_with rest "]" then
@@ -3617,7 +3623,7 @@ let rec emit_lines ctx ~depth lines =
            emit_lines ctx ~depth:(depth + 1) (if cond then then_lines else else_lines);
            i := stop + 1)
     end
-    else if starts_word t "EXPAND" then begin
+    else if c0 = 'E' && starts_word t "EXPAND" then begin
       let rest = Util.trim (String.sub t 6 (String.length t - 6)) in
       let toks = Util.split_ws rest in
       (match toks with
