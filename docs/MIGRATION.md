@@ -3205,6 +3205,215 @@ SQLite 语法报错）。新增 userapp109 双侧
 98U/97A/97I 旧文件打开升级、生成列+
 扩展 102440B、COLLATE+扩展、五种坏形
 双侧回 26）。
+单元110 sqlite PRAGMA schema_version +
+只读常量面补齐（interp+ASM 同语义，口径先经
+python3 sqlite3 实测）：schema_version 做真
+状态：查询回一行（列名 schema_version），
+= 值/(值) 写形无回行、main. 前缀可，值归一
+同单元109（int32、超界归 0、'串'数字前缀、
+词归 0、小数截断）；默认 0，内存库重开归 0。
+成功改 schema 的 DDL（CREATE/DROP TABLE、
+CREATE/DROP INDEX/VIEW/TRIGGER、ALTER TABLE
+加列/改名/删列、CTAS）后 +1，int32 回绕
+（2147483647 后 DDL 得 -2147483648，实测）；
+DDL 失败与 IF EXISTS/IF NOT EXISTS 未实际
+变更不 +1（实测）；DML 不 +1。事务/保存点
+回滚、关库未提交回滚均撤销递增与写形
+（实测同 SQLite）；FK 强制失败的 DROP TABLE
+整句回滚含递增。只读常量面查询形（main.
+前缀可，列名同 pragma 名）：encoding=
+'UTF-8'、page_size=4096、page_count 合成值
+（无 schema 对象 0、否则 2）、freelist_count
+=0、auto_vacuum=0、synchronous=2、
+cache_size=-2000、temp_store=0、
+data_version=1、max_page_count=4294967294、
+integrity_check/quick_check='ok'、
+collation_list 三行 (0,RTRIM)(1,NOCASE)
+(2,BINARY)（列 seq,name）、foreign_key_check
+恒无行（列 table,rowid,parent,fkid；FK 恒
+强制、无违规行可存）。持久化：user_version/
+application_id/schema_version 任一非零写新
+魔数 SCDB110U，扩展区扩为 24B（三值 i64
+符号扩展 int32、不全零），载荷长 94232
+（带生成列 102424），COLLATE 可同乘；三值
+皆零保持 98U/104U/105U 逐字节旧格式（清零
+降级；注意普通 CREATE TABLE 已使
+schema_version 非零，故含表文件一般为
+110U，既有跨后端魔数期望随之更新）。读兼容
+110U 两长、109U 两长（schema_version 读 0
+——旧文件无此计数，DDL/写形后升级 110U）、
+105U/104U/98U/97A（interp 另迁 97I，三值
+读 0）；魔数/载荷长不一致、扩展值非 int32、
+扩展全零、截断均坏文件回 26 且文件不动。
+偏离明记：只读常量名带值形（=/()，含
+encoding='UTF-8'、synchronous=NORMAL、
+cache_size 可调、temp_store、auto_vacuum、
+max_page_count 写形回行、integrity_check(1)
+等 SQLite 接受形）一律报错 1，值不可调；
+page_count 为合成值（真 SQLite 随库增长，
+此处封顶 2）；integrity_check/quick_check
+不真查恒 'ok'；data_version 恒 1 不随他
+连接写递增；未知 pragma 名、非 main. 前缀、
+? 值仍报错 1（沿单元100/109）。新增
+schema110 双侧同语料 492 项检查与跨后端
+相位（interp↔ASM 110U 互读、三值清零降级
+98U、109U 旧文件打开读 0 后 DDL 升级、
+生成列+扩展 102448B、COLLATE+扩展、五种
+坏形双侧回 26）。既有语料随之调整：
+pragma101 中 foreign_key_check 原按未知名
+报错 1，现为合法空行改期望 0；persist98
+的 97A 构造改为剥 24B 扩展、修载荷长与
+校验和后翻魔数（真 97A 形）；97I 迁移后
+read 语料无 DDL、schema_version 仍 0，
+文件保持 98U 不升 110U。
+单元111 sqlite URI filename 只读打开 +
+PRAGMA query_only + 无变更不重写（interp+ASM
+同语义，口径先经 python3 sqlite3 3.45.1
+实测）：open 路径除普通路径/"" /":memory:"
+外认 file: URI 形 file:[//authority]path
+[?参数][#fragment]：authority 只认空与
+localhost（其它回 1，同实测），path 百分号
+解码（%XX 十六进制，裸 % 字面保留，解出
+NUL 回 1），# 后 fragment 忽略（# 在 ? 前
+则无查询串，同实测）。参数 mode=ro/rw/rwc/
+memory（其它值回 1、大小写敏感；mode=ro 后
+再 rw/rwc 回 3、同实测，rwc 后 ro 以 ro 为
+准）、immutable=<布尔>（1/true/yes/on 或正
+整数为真，其余假）；cache/nolock/vfs 与未知
+参数解析后忽略（nolock 仍走旁车锁、cache
+shared 不共享内存库，明记偏离）；参数名
+大小写敏感（MODE 忽略，同实测）。
+mode=memory、空 path、解码后 ":memory:" 为
+内存库（database_list file 为空串）；
+mode=ro/rw 文件不存在 open 回 14 不建文件，
+immutable（无 mode=ro/rw）不存在文件开空
+只读库且不建文件/锁文件（同实测），
+mode=ro+immutable 不存在回 14。只读句柄
+（mode=ro/immutable）load 不取旁车锁、不建
+.lock（只读目录可开；save 原子 rename，
+无锁读仍见完整旧/新文件），close 不写。
+写守卫（只读句柄与 PRAGMA query_only=on
+同路，回 SQLITE_READONLY 8）：DML
+（INSERT/INSERT..SELECT/UPDATE/DELETE，含
+REPLACE/UPSERT，0 行亦然，同实测）与改变
+状态的 DDL 回 8 且状态原样恢复；无变更
+DDL 放行（CREATE TABLE/INDEX/VIEW/TRIGGER
+IF NOT EXISTS 已存、DROP ... IF EXISTS 不
+存在，同实测）；user_version/
+application_id/schema_version 写形回 8
+（同值亦然）；SELECT、事务/保存点、
+busy_timeout/foreign_keys/journal_mode 写形
+与只读 pragma 照常；prepare 成功、step 回
+8。实现为快照试执行后恢复：名字解析错误
+先回 1（同实测），但约束/CHECK/FK 失败回
+其自身码 1 而非 8（SQLite 先判只读，明记
+偏离）。PRAGMA query_only（kind 27，main.
+前缀可）：查询回一行 query_only 0/1，写形
+无回行，值正数/ON/TRUE/YES/'串'同形为 1、
+其余（0/负数/其它词）为 0（同实测）；连接
+级不落盘、事务回滚不撤销（同实测），内存
+库同样可用，只读句柄上 query_only 查询回
+标志本身（默认 0）、关 query_only 不解除
+打开只读。无变更不重写：save 先编码算
+canonical state token，与 load/上次 save 的
+state token 相同则跳过取锁与重写——未变更
+句柄 close、无操作语句、净零 COMMIT、回滚
+后 close 均不碰文件；陈旧句柄（他句柄已写）
+未写时 close 回 0、无操作 UPDATE/CREATE IF
+NOT EXISTS/同值 user_version 写形回 0，真
+写仍回 BUSY 5 且不覆盖（单元99 口径不
+变）；空文件 open/close 保持 0 字节（同
+SQLite），旧格式文件只读打开/close 不再
+强制迁移、首次真变更 save 才升级（单元
+98/109/110「下一次 save 重写」口径收紧为
+下一次真变更 save）；编码失败（97I 迁移
+的超长名等）state token 为空、永不跳过。
+偏离明记：database_list file 回解码后路径
+原文不绝对化（沿单元101）；URI 相对路径
+同普通路径；file: 前缀大小写敏感（FILE:
+按普通路径）；immutable+mode=rwc 不存在
+文件不建（SQLite 建空文件后只读）。新增
+uri111 双侧同语料 273 项检查（URI 各形与
+错误码、只读守卫全形、prepare/step、
+query_only 值形、陈旧句柄无变更/真写、
+空文件不膨胀、只读开不建锁文件）。
+单元112 sqlite VACUUM / VACUUM INTO 最小形
+（interp+ASM 同语义，kind 17，口径先经
+python3 sqlite3 3.45.1 实测）：语法
+VACUUM [schema] [INTO filename]，schema 为
+普通标识符或引号名（'main'、"main"、`main`、
+[main]，同实测），只认 main（缺省同）与
+temp，未知 schema 名解析后在
+validate/execute 回 1（prepare 亦回 1，同
+EXPLAIN 实测），且先于事务检查。filename
+为 'string' 字面量（≤1024B，'' 转义；路径
+不是格、不受 31B 格界，SQL≤511B 实际封顶）、
+? 参数（bind_text 仍 ≤31B）、括号形，或
+非文本字面量（数字/NULL/TRUE/FALSE，执行
+回 1）；裸标识符解析回 1（SQLite no such
+column），表达式文件名（'a'||'b'、
+upper('x')、CAST）不在切片内、解析回 1
+（SQLite 可用，明记偏离），触发器体内
+VACUUM 同实测拒绝。VACUUM temp [INTO
+任意] 为 no-op 成功：事务内、只读/
+query_only 句柄上、文件名非文本或不可开
+均然，文件名不求值、不建文件（本引擎无
+temp 对象，同实测 temp INTO 不落文件）。
+VACUUM main 在事务内（含 SAVEPOINT 起的
+事务）回 1，先于只读检查；plain VACUUM
+在只读（mode=ro/immutable）或 query_only
+句柄回 8，否则 schema_version +1（int32
+回绕，内存库亦然，同实测）且文件库经
+既有 save 路径强制重写落盘——bump 必改
+canonical 编码，单元111 无变更跳过永不
+适用，陈旧句柄仍回 BUSY 5、旁车锁与
+busy_timeout 口径不变；数据/schema/
+user_version/application_id 全保留，
+changes 不变，无回行。VACUUM INTO：事务
+内回 1（先于文件名检查），文件名非文本
+（含未绑定 ?、bind int/blob/null）回 1；
+'' 与 ':memory:' 不写文件（query_only 仍
+回 8、只读句柄放行，同实测）；其余为字面
+文件路径（file: URI 不解释、按字面文件名
+落盘，SQLite 会解释 URI，明记偏离），
+首个 NUL 处截断（同实测），>1024B 回 14
+（同实测 ENAMETOOLONG，字面量/参数界下
+实际不可达），相对路径按 cwd。目标分类
+先于 query_only 检查（同实测顺序）：目录
+或不可开回 14；本引擎格式的有效库文件
+（信封校验：已知魔数 98U/97A/104U/105U/
+109U/110U、载荷长与魔数相符、尺寸精确、
+FNV 校验和）回 1（output file already
+exists，含 INTO 自身文件）；其余 ≥2B 文件
+回 NOTADB 26（真 SQLite 格式文件、旧 97I
+文件亦然，格式不同，明记偏离）；不存在/
+空文件/1B 文件可写（同实测），不存在时
+先建空文件（父目录缺失回 14），故
+query_only 回 8 时空文件已留下（同实测），
+只读句柄可 VACUUM INTO（同实测）。快照为
+canonical 编码、副本 schema_version +1
+（源句柄不变，同实测），user_version/
+application_id/表/索引/视图/触发器全随行，
+经 path.tmp<pid>+fsync+rename 原子写、
+模式 0600（SQLite 原地写、umask 模式、
+保 inode/硬链/符号链，rename 不保，明记
+偏离，同既有 save）；副本可被本引擎重开
+读回（双侧互读同格式），源句柄状态/
+token 不变，INTO 后 save 为单元111
+无变更跳过。query_json 形 VACUUM 回 1
+不执行；prepare 成功（未知 schema 除外）、
+step/step_json 执行一次回 DONE/ready=0，
+reset 后重执行（INTO 已存目标回 1）。
+新增 vacuum112 双侧同语料 359 项检查
+（内存/文件 VACUUM 与 schema_version
+递增回绕、引号 schema、未知 schema、
+事务/保存点、temp no-op 全形、INTO
+新/已存/空/1B/垃圾/目录/设备/缺父目录/相对/
+长路径/引号转义/括号形、非文本与坏形、
+query_only 与只读/immutable 顺序及空文件
+残留、bind 参数全类型、prepare/step/
+query_json、触发器体拒绝、陈旧句柄
+BUSY、空库 INTO 重开）。
 sys 文件内在函数与 sa_std_read.
 sa_std 声明 extern 已全覆盖；剩余工作为语料回归、边界加固与性能。
 
