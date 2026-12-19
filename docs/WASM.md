@@ -2538,3 +2538,24 @@ examples186 705,535B 哈希不变。普查
 1942/1942，test_wasm 76/76，缺口 0。
 契约项仍等裁决。详见
 RESULT-WASM-UNIT145.md。
+
+## unit146 自选热点
+
+定价：si classify 24.9（assign_call
+12.3 最大单项）、963 collect_file
+12.7（forbidden 6.9、read_split 6.6、
+macros 4.3）、materialize 6.1。
+落地：target_marker_of span 化 +
+首字节门（原每 '@'/'/' 行 trim
+拷贝）；materialize 单 segment
+walk（原双 marker 测试 + cons/rev
+全拷贝，末段共享 cons）；read
+split 扫描直喂 collect walk（原
+raw list cons+rev 后再 walk）。
+累计 A/B 963_check -6.3%/反序基线
+慢 6.9% 方向一致，si 方向不一致
+噪声披露。探针 48 例逐字同。
+examples186 705,535B 哈希不变。
+普查 1942/1942，test_wasm 76/76，
+缺口 0。契约项仍等裁决。详见
+RESULT-WASM-UNIT146.md。
