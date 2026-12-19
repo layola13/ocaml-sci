@@ -1620,7 +1620,23 @@ let parse_call_args ctx args_text ~file ~lineno =
        (was two index_opt pre-scans for quote/backslash, with a
        split_top_level fallback); parts identical either way. *)
     let raw_args =
-      ca_scan args_text (String.length args_text) 0 0 false false 0 []
+      (* unit 122: no quote/paren -> depth stays 0 and in_q stays
+         false in ca_scan, so splitting is plain comma memchr;
+         parts identical (ca_part trims same ws set) *)
+      if String.index_opt args_text '"' = None
+         && String.index_opt args_text '(' = None
+         && String.index_opt args_text ')' = None
+      then begin
+        let n = String.length args_text in
+        let rec split start acc =
+          match String.index_from_opt args_text start ',' with
+          | Some i -> split (i + 1) (ca_part args_text start i :: acc)
+          | None -> List.rev (ca_part args_text start n :: acc)
+        in
+        split 0 []
+      end
+      else
+        ca_scan args_text (String.length args_text) 0 0 false false 0 []
     in
     (* unit 121: single rev build (was Util.map = rev_map + rev) *)
     let rec build acc = function
@@ -1633,15 +1649,19 @@ let parse_call_args ctx args_text ~file ~lineno =
            String.length raw > 0 && raw.[0] = '&'
            && starts_word raw "&mut"
          in
+         (* unit 122: first-char dispatch (was three starts_with) *)
          let (acap, rest) =
            if mut_borrow then
              (Borrow, Util.trim (String.sub raw 4 (String.length raw - 4)))
-           else if Util.starts_with raw "&" then
-             (Borrow, Util.trim (String.sub raw 1 (String.length raw - 1)))
-           else if Util.starts_with raw "^" then
-             (Move, Util.trim (String.sub raw 1 (String.length raw - 1)))
-           else if Util.starts_with raw "*" then
-             (Raw, Util.trim (String.sub raw 1 (String.length raw - 1)))
+           else if String.length raw > 0 then
+             (match raw.[0] with
+              | '&' ->
+                  (Borrow, Util.trim (String.sub raw 1 (String.length raw - 1)))
+              | '^' ->
+                  (Move, Util.trim (String.sub raw 1 (String.length raw - 1)))
+              | '*' ->
+                  (Raw, Util.trim (String.sub raw 1 (String.length raw - 1)))
+              | _ -> (By_value, raw))
            else (By_value, raw)
          in
          let aval =
