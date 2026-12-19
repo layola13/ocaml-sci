@@ -151,6 +151,15 @@ let const_ref_label ctx n =
 let fresh_label ctx hint =
   ctx.tmp_counter <- ctx.tmp_counter + 1;
   ctx.label_prefix ^ hint ^ "_" ^ string_of_int ctx.tmp_counter
+
+(* fresh local label id: the label text (label_prefix ^ hint ^ "_"
+   ^ id) is written straight into buf by emit_fresh below, so no
+   label string is ever allocated.  Counter is per-function and
+   label_prefix carries the function name, preserving uniqueness. *)
+let fresh_id ctx =
+  ctx.tmp_counter <- ctx.tmp_counter + 1;
+  ctx.tmp_counter
+
 let emit ctx s = Buffer.add_string ctx.buf s; Buffer.add_char ctx.buf '\n'
 (* Piecewise emit helpers: write fragments straight into the output
    buffer instead of building an intermediate sprintf string per
@@ -174,24 +183,69 @@ let emit4 ctx a b c d =
 (* Write an int decimal straight into buf via the ctx scratch,
    avoiding a string_of_int allocation per immediate/offset.
    Negative accumulation handles min_int without overflow. *)
+let rec fill_digits b pos m =
+  if m = 0 then pos
+  else begin
+    Bytes.set b (pos - 1) (Char.chr (48 - (m mod 10)));
+    fill_digits b (pos - 1) (m / 10)
+  end
+
 let add_int ctx n =
   let b = ctx.scratch in
-  let pos = ref 24 in
-  let m = ref (if n > 0 then -n else n) in
-  if !m = 0 then begin decr pos; Bytes.set b !pos '0' end
-  else
-    while !m <> 0 do
-      decr pos;
-      Bytes.set b !pos (Char.chr (48 - (!m mod 10)));
-      m := !m / 10
-    done;
-  if n < 0 then begin decr pos; Bytes.set b !pos '-' end;
-  Buffer.add_subbytes ctx.buf b !pos (24 - !pos)
+  let pos =
+    if n = 0 then begin Bytes.set b 23 '0'; 23 end
+    else
+      let pos = fill_digits b 24 (if n > 0 then -n else n) in
+      if n < 0 then begin Bytes.set b (pos - 1) '-'; pos - 1 end
+      else pos
+  in
+  Buffer.add_subbytes ctx.buf b pos (24 - pos)
 
 let add_int64 ctx n =
   if n >= -4611686018427387904L && n <= 4611686018427387903L then
     add_int ctx (Int64.to_int n)
   else Buffer.add_string ctx.buf (Int64.to_string n)
+
+let emit_fresh ctx pre hint id post =
+  Buffer.add_string ctx.buf pre;
+  Buffer.add_string ctx.buf ctx.label_prefix;
+  Buffer.add_string ctx.buf hint;
+  Buffer.add_char ctx.buf '_';
+  add_int ctx id;
+  Buffer.add_string ctx.buf post;
+  Buffer.add_char ctx.buf '\n'
+
+(* imm direct-write emit: prefix fragments + decimal straight
+   into buf, no Int64.to_string / string_of_int allocation *)
+let emit_imm64 ctx prefix n =
+  Buffer.add_string ctx.buf prefix;
+  add_int64 ctx n;
+  Buffer.add_char ctx.buf '\n'
+
+let emit_imm ctx prefix n =
+  Buffer.add_string ctx.buf prefix;
+  add_int ctx n;
+  Buffer.add_char ctx.buf '\n'
+
+let emit_imm64_3 ctx a b c n =
+  Buffer.add_string ctx.buf a;
+  Buffer.add_string ctx.buf b;
+  Buffer.add_string ctx.buf c;
+  add_int64 ctx n;
+  Buffer.add_char ctx.buf '\n'
+
+let emit_imm_3 ctx a b c n =
+  Buffer.add_string ctx.buf a;
+  Buffer.add_string ctx.buf b;
+  Buffer.add_string ctx.buf c;
+  add_int ctx n;
+  Buffer.add_char ctx.buf '\n'
+
+let emit_imm_sfx ctx prefix n suffix =
+  Buffer.add_string ctx.buf prefix;
+  add_int ctx n;
+  Buffer.add_string ctx.buf suffix;
+  Buffer.add_char ctx.buf '\n'
 
 let slot_op ctx name =
   match Hashtbl.find_opt ctx.slot_strs name with
@@ -447,10 +501,10 @@ let emit_op ctx dst op a b c target_ty =
         (* AND r/m64,imm32 sign-extends: masks above 31 bits must go
            through a register (rcx is dead at this point) *)
         if prim_type_bits t >= 32 then begin
-          emit2 ctx "    mov rcx, " (Int64.to_string ((mask_imm t)));
+          emit_imm64 ctx "    mov rcx, " (mask_imm t);
           emit ctx "    and rax, rcx"
         end
-        else emit2 ctx "    and rax, " (Int64.to_string (mask_imm t))
+        else emit_imm64 ctx "    and rax, " (mask_imm t)
     | _ -> ()
   in
   let b_required () =
@@ -476,9 +530,9 @@ let emit_op ctx dst op a b c target_ty =
   let emit_and_mask reg k =
     let mask = Int64.sub (Int64.shift_left 1L k) 1L in
     if k < 32 then
-      emit4 ctx "    and " reg ", " (Int64.to_string mask)
+      emit_imm64_3 ctx "    and " reg ", " mask
     else begin
-      emit2 ctx "    mov rcx, " (Int64.to_string (mask));
+      emit_imm64 ctx "    mov rcx, " mask;
       emit3 ctx "    and " reg ", rcx"
     end
   in
@@ -494,15 +548,15 @@ let emit_op ctx dst op a b c target_ty =
         | Some n when op = Op_mul ->
             (match pow2_k n with
              | Some 0 -> ()
-             | Some k -> emit2 ctx "    shl rax, " (string_of_int k)
+             | Some k -> emit_imm ctx "    shl rax, " k
              | None ->
                  if n = 0L then emit ctx "    xor eax, eax"
                  else if n = 3L then emit ctx "    lea rax, [rax + rax*2]"
                  else if n = 5L then emit ctx "    lea rax, [rax + rax*4]"
                  else if n = 9L then emit ctx "    lea rax, [rax + rax*8]"
-                 else emit2 ctx "    imul rax, rax, " (Int64.to_string n))
+                 else emit_imm64 ctx "    imul rax, rax, " n)
         | Some n ->
-            emit4 ctx "    " mnemonic " rax, " (Int64.to_string n)
+            emit_imm64_3 ctx "    " mnemonic " rax, " n
         | None ->
             load_op ctx "rcx" (b_required ());
             emit3 ctx "    " mnemonic " rax, rcx");
@@ -522,7 +576,7 @@ let emit_op ctx dst op a b c target_ty =
             end
             else if use_unsigned then begin
               if is_rem then emit_and_mask "rax" k
-              else emit2 ctx "    shr rax, " (string_of_int k)
+              else emit_imm ctx "    shr rax, " k
             end
             else if is_rem then begin
               (* Truncating remainder by 2^k: low k bits, minus 2^k
@@ -538,25 +592,23 @@ let emit_op ctx dst op a b c target_ty =
               emit ctx "    sar rcx, 63";
               emit ctx "    not rcx";
               emit ctx "    and rdx, rcx";
-              emit2 ctx "    shl rdx, " (string_of_int k);
+              emit_imm ctx "    shl rdx, " k;
               emit ctx "    add rax, rdx"
             end
             else begin
               emit ctx "    mov rcx, rax";
               emit ctx "    sar rcx, 63";
               if k < 32 then
-                emit2 ctx "    and rcx, "
-                  (Int64.to_string
-                     (Int64.sub (Int64.shift_left 1L k) 1L))
+                emit_imm64 ctx "    and rcx, "
+                  (Int64.sub (Int64.shift_left 1L k) 1L)
               else begin
                 (* rcx is sign mask here; use rdx for the wide mask *)
-                emit2 ctx "    mov rdx, "
-                  (Int64.to_string
-                     (Int64.sub (Int64.shift_left 1L k) 1L));
+                emit_imm64 ctx "    mov rdx, "
+                  (Int64.sub (Int64.shift_left 1L k) 1L);
                 emit ctx "    and rcx, rdx"
               end;
               emit ctx "    add rax, rcx";
-              emit2 ctx "    sar rax, " (string_of_int (k))
+              emit_imm ctx "    sar rax, " k
             end
         | None ->
             load_op ctx "rcx" (b_required ());
@@ -646,7 +698,7 @@ let emit_op ctx dst op a b c target_ty =
        in
        (match shift_imm with
         | Some n ->
-            emit4 ctx "    " mnemonic " rax, " (string_of_int n)
+            emit_imm_3 ctx "    " mnemonic " rax, " n
         | None -> emit3 ctx "    " mnemonic " rax, cl");
        trunc ();
        store_op ctx "rax" dst
@@ -654,7 +706,7 @@ let emit_op ctx dst op a b c target_ty =
    | Op_ugt | Op_uge | Op_gt | Op_lt ->
        load_op ctx "rax" a;
        (match imm32_opt (b_required ()) with
-        | Some n -> emit2 ctx "    cmp rax, " (Int64.to_string n)
+        | Some n -> emit_imm64 ctx "    cmp rax, " n
         | None ->
             load_op ctx "rcx" (b_required ());
             emit ctx "    cmp rax, rcx");
@@ -715,7 +767,7 @@ let emit_op ctx dst op a b c target_ty =
        (match target_ty with
         | Some (I1 | I8 | I16 | I32) ->
             let bits = prim_type_bits (Option.get target_ty) in
-            emit2 ctx "    mov rcx, " (string_of_int ((64 - bits)));
+            emit_imm ctx "    mov rcx, " (64 - bits);
             emit ctx "    shl rax, cl";
             emit ctx "    sar rax, cl"
         | _ -> ());
@@ -725,10 +777,10 @@ let emit_op ctx dst op a b c target_ty =
        let src_bits = lhs_mask_bits "zext" in
        if src_bits < 64 then begin
          if src_bits >= 32 then begin
-           emit2 ctx "    mov rcx, " (Int64.to_string ((mask_imm_of_bits src_bits)));
+           emit_imm64 ctx "    mov rcx, " (mask_imm_of_bits src_bits);
            emit ctx "    and rax, rcx"
          end
-         else emit2 ctx "    and rax, " (Int64.to_string (mask_imm_of_bits src_bits))
+         else emit_imm64 ctx "    and rax, " (mask_imm_of_bits src_bits)
        end;
        store_op ctx "rax" dst
    | Op_sext ->
@@ -736,7 +788,7 @@ let emit_op ctx dst op a b c target_ty =
        (match target_ty with
         | Some t when prim_type_bits t < 64 ->
             let shift = 64 - prim_type_bits t in
-            emit2 ctx "    mov rcx, " (string_of_int (shift));
+            emit_imm ctx "    mov rcx, " shift;
             emit ctx "    shl rax, cl";
             emit ctx "    sar rax, cl"
         | _ -> ());
@@ -744,7 +796,25 @@ let emit_op ctx dst op a b c target_ty =
    | Op_fptosi ->
        load_op ctx "rax" a;
        emit ctx "    movq xmm0, rax";
-       emit ctx "    cvttsd2si rax, xmm0";
+       if target_ty = Some U64 then begin
+         (* f >= 2^63 (NaN unordered falls through): subtract 2^63,
+            convert, set sign bit.  +inf stays inf -> cvtt indefinite
+            min_int, matching interp. *)
+         let l_small = fresh_id ctx in
+         let l_done = fresh_id ctx in
+         emit ctx "    mov rax, 0x43e0000000000000";
+         emit ctx "    movq xmm1, rax";
+         emit ctx "    ucomisd xmm0, xmm1";
+         emit_fresh ctx "    jb " "fptosi_small" l_small "";
+         emit ctx "    subsd xmm0, xmm1";
+         emit ctx "    cvttsd2si rax, xmm0";
+         emit ctx "    bts rax, 63";
+         emit_fresh ctx "    jmp " "fptosi_done" l_done "";
+         emit_fresh ctx "" "fptosi_small" l_small ":";
+         emit ctx "    cvttsd2si rax, xmm0";
+         emit_fresh ctx "" "fptosi_done" l_done ":"
+       end else
+         emit ctx "    cvttsd2si rax, xmm0";
        trunc ();
        store_op ctx "rax" dst
    | Op_sitofp ->
@@ -758,11 +828,11 @@ let emit_op ctx dst op a b c target_ty =
        emit ctx "    movq rax, xmm0";
        store_op ctx "rax" dst
    | Op_uitofp ->
-       let l_ok = fresh_label ctx "uitofp_ok" in
-       let l_done = fresh_label ctx "uitofp_done" in
+       let l_ok = fresh_id ctx in
+       let l_done = fresh_id ctx in
        load_op ctx "rax" a;
        emit ctx "    test rax, rax";
-       emit2 ctx "    jns " (l_ok);
+       emit_fresh ctx "    jns " "uitofp_ok" l_ok "";
        emit ctx "    btc rax, 63";
        if target_ty = Some F32 then begin
          emit ctx "    cvtsi2ss xmm0, rax";
@@ -775,13 +845,13 @@ let emit_op ctx dst op a b c target_ty =
          emit ctx "    movq xmm1, rax";
          emit ctx "    addsd xmm0, xmm1"
        end;
-       emit2 ctx "    jmp " (l_done);
-       emit2 ctx l_ok ":";
+       emit_fresh ctx "    jmp " "uitofp_done" l_done "";
+       emit_fresh ctx "" "uitofp_ok" l_ok ":";
        if target_ty = Some F32 then
          emit ctx "    cvtsi2ss xmm0, rax"
        else
          emit ctx "    cvtsi2sd xmm0, rax";
-       emit2 ctx l_done ":";
+       emit_fresh ctx "" "uitofp_done" l_done ":";
        if target_ty = Some F32 then
          emit ctx "    cvtss2sd xmm0, xmm0";
        emit ctx "    movq rax, xmm0";
@@ -826,7 +896,7 @@ let emit_op ctx dst op a b c target_ty =
             (match t with
              | I1 | I8 | I16 | I32 ->
                  let bits = prim_type_bits t in
-                 emit2 ctx "    mov rcx, " (string_of_int ((64 - bits)));
+                 emit_imm ctx "    mov rcx, " (64 - bits);
                  emit ctx "    shl rax, cl";
                  emit ctx "    sar rax, cl"
              | _ -> ());
@@ -845,7 +915,7 @@ let emit_op ctx dst op a b c target_ty =
             (match target_ty with
              | Some (I1 | I8 | I16 | I32) when is_integer lhs_ty ->
                  let bits = prim_type_bits (Option.get target_ty) in
-                 emit2 ctx "    mov rcx, " (string_of_int ((64 - bits)));
+                 emit_imm ctx "    mov rcx, " (64 - bits);
                  emit ctx "    shl rax, cl";
                  emit ctx "    sar rax, cl"
              | _ -> ());
@@ -1112,6 +1182,9 @@ let emit_function ~link ~mode ~inline_plan ~constprop m fsig texts buf =
   let alloc_dsts = ref [] in
   let jump_targets : (string, unit) Hashtbl.t = Hashtbl.create 16 in
   List.iter (fun prm -> bump_def prm.pname) fsig.params;
+  let mark_target =
+    if Constprop_asm.enabled () then fun l -> Hashtbl.replace jump_targets l ()
+    else fun _ -> () in
   (* Per-function callee/const caches (compile perf): prescan type
      inference and the emit loop each resolved every call site
      through find_sig (module index match + hash probe) and
@@ -1208,8 +1281,8 @@ let emit_function ~link ~mode ~inline_plan ~constprop m fsig texts buf =
          use base; usev value
      | Br_null { reg; null_label; notnull_label } ->
          use reg;
-         Hashtbl.replace jump_targets null_label ();
-         Hashtbl.replace jump_targets notnull_label ()
+         mark_target null_label;
+         mark_target notnull_label
      | Try_bare src -> use src
      | Return (Some v) -> usev v
      | Panic v -> usev v
@@ -1222,9 +1295,9 @@ let emit_function ~link ~mode ~inline_plan ~constprop m fsig texts buf =
      | Va_op { operands; _ } -> List.iter use operands
      | Br { cond; then_label; else_label } ->
          bump br_uses cond;
-         Hashtbl.replace jump_targets then_label ();
-         Hashtbl.replace jump_targets else_label ()
-     | Jmp l -> Hashtbl.replace jump_targets l ()
+         mark_target then_label;
+         mark_target else_label
+     | Jmp l -> mark_target l
      | Release _ | Move_inst _ | Label _ | Fence _
      | Early_return | Return None | Native _ -> ());
   done;
@@ -1474,12 +1547,12 @@ let emit_function ~link ~mode ~inline_plan ~constprop m fsig texts buf =
   emit2 ctx label ":";
   emit ctx "    push rbp";
   emit ctx "    mov rbp, rsp";
-  emit2 ctx "    sub rsp, " (string_of_int (frame_size));
+  emit_imm ctx "    sub rsp, " frame_size;
   List.iteri
     (fun i p ->
        if i < 6 then store_op ctx arg_regs.(i) p.pname
        else begin
-         emit3 ctx "    mov rax, [rbp + " (string_of_int (16 + (i - 6) * 8)) "]";
+         emit_imm_sfx ctx "    mov rax, [rbp + " (16 + (i - 6) * 8) "]";
          store_op ctx "rax" p.pname
        end)
     fsig.params;
@@ -1552,7 +1625,7 @@ let emit_function ~link ~mode ~inline_plan ~constprop m fsig texts buf =
                in
                load_op ctx "rax" a;
                (match imm32_opt bv with
-                | Some n -> emit2 ctx "    cmp rax, " (Int64.to_string n)
+                | Some n -> emit_imm64 ctx "    cmp rax, " n
                 | None ->
                     load_op ctx "rcx" bv;
                     emit ctx "    cmp rax, rcx");
@@ -1569,15 +1642,15 @@ let emit_function ~link ~mode ~inline_plan ~constprop m fsig texts buf =
          load_op ctx "rdi" size;
          emit ctx (if ctx.object_mode then "    call sa_heap_alloc" else "    call .Lsa_heap_alloc");
          emit ctx "    test rax, rax";
-         let l_fail = fresh_label ctx "alloc_fail" in
-         emit2 ctx "    jz " (l_fail);
+         let l_fail = fresh_id ctx in
+         emit_fresh ctx "    jz " "alloc_fail" l_fail "";
          store_op ctx "rax" dst;
-         let l_done = fresh_label ctx "alloc_done" in
-         emit2 ctx "    jmp " (l_done);
-         emit2 ctx l_fail ":";
+         let l_done = fresh_id ctx in
+         emit_fresh ctx "    jmp " "alloc_done" l_done "";
+         emit_fresh ctx "" "alloc_fail" l_fail ":";
          emit ctx "    mov edi, 235";
          emit ctx (if ctx.object_mode then "    call sa_oom_die" else "    call .Lsa_oom_die");
-         emit2 ctx l_done ":"
+         emit_fresh ctx "" "alloc_done" l_done ":"
      | Alloc { dst; size; stack = true; arena = _ } ->
          (* size guard mirrors interpreter/C: outside [0, 1 GiB]
             panics 107 (exit 235).  Immediate sizes use the
@@ -1720,8 +1793,8 @@ let emit_function ~link ~mode ~inline_plan ~constprop m fsig texts buf =
                | I8 | I16 -> emit4 ctx "    movsx rax, " (width_suffix cty) " " addr
                | I1 | U8 | U16 -> emit4 ctx "    movzx rax, " (width_suffix cty) " " addr
                | _ -> emit2 ctx "    mov rax, " addr);
-              let l_loop = fresh_label ctx "rmw_cas" in
-              emit2 ctx l_loop ":";
+              let l_loop = fresh_id ctx in
+              emit_fresh ctx "" "rmw_cas" l_loop ":";
               emit_extend ctx "rax" cty;
               (match rmw_op with
                | Rmw_and -> emit ctx "    mov rdx, rax"; emit ctx "    and rdx, rcx"
@@ -1734,7 +1807,7 @@ let emit_function ~link ~mode ~inline_plan ~constprop m fsig texts buf =
                | _ -> ());
               emit ctx (Printf.sprintf "    lock cmpxchg %s %s, %s" (width_suffix cty)
                           addr (reg_low "rdx" cty));
-              emit2 ctx "    jne " (l_loop);
+              emit_fresh ctx "    jne " "rmw_cas" l_loop "";
               emit_extend ctx "rax" cty;
               store_op ctx "rax" dst)
      | Fence ordering ->
@@ -1770,8 +1843,8 @@ let emit_function ~link ~mode ~inline_plan ~constprop m fsig texts buf =
          (match imm32_opt src with
           | Some n ->
               if ctx.rax_cache = Some dst then ctx.rax_cache <- None;
-              emit4 ctx "    mov qword ptr " (slot_op ctx dst) ", "
-                (Int64.to_string n)
+              emit_imm64_3 ctx "    mov qword ptr " (slot_op ctx dst)
+                ", " n
           | None ->
               load_op ctx "rax" src;
               store_op ctx "rax" dst)
@@ -1781,7 +1854,12 @@ let emit_function ~link ~mode ~inline_plan ~constprop m fsig texts buf =
          load_op ctx "rax" (Reg base);
          (match imm32_opt off with
           | Some n ->
-              emit4 ctx "    lea rax, [rax" (if n >= 0L then "+" else "") (Int64.to_string n) "]"
+              begin
+                Buffer.add_string ctx.buf "    lea rax, [rax";
+                if n >= 0L then Buffer.add_char ctx.buf '+';
+                add_int64 ctx n;
+                Buffer.add_string ctx.buf "]\n"
+              end
           | None ->
               load_op ctx "rcx" off;
               emit ctx "    add rax, rcx");
@@ -1825,21 +1903,21 @@ let emit_function ~link ~mode ~inline_plan ~constprop m fsig texts buf =
          (* status slot of a bare-? register: reuse the Try_op shape
             with dst = src itself only for the status test; the value
             slot is left untouched *)
-         let l_ok = fresh_label ctx "trybare_ok" in
+         let l_ok = fresh_id ctx in
          emit3 ctx "    cmp qword ptr " (slot_op ctx (status_slot_name src)) ", 0";
-         emit2 ctx "    je " (l_ok);
+         emit_fresh ctx "    je " "trybare_ok" l_ok "";
          emit2 ctx "    mov rax, " ((slot_op ctx (status_slot_name src)));
          emit2 ctx "    mov rdx, " ((slot_op ctx src));
          emit2 ctx "    jmp " ((ret_label ctx));
-         emit2 ctx l_ok ":"
+         emit_fresh ctx "" "trybare_ok" l_ok ":"
      | Try_op { dst; src } ->
-         let l_ok = fresh_label ctx "try_ok" in
+         let l_ok = fresh_id ctx in
          emit3 ctx "    cmp qword ptr " (slot_op ctx (status_slot_name src)) ", 0";
-         emit2 ctx "    je " (l_ok);
+         emit_fresh ctx "    je " "try_ok" l_ok "";
          emit2 ctx "    mov rax, " ((slot_op ctx (status_slot_name src)));
          emit2 ctx "    mov rdx, " ((slot_op ctx src));
          emit2 ctx "    jmp " ((ret_label ctx));
-         emit2 ctx l_ok ":";
+         emit_fresh ctx "" "try_ok" l_ok ":";
          load_op ctx "rax" (Reg src);
          store_op ctx "rax" dst
      | Early_return -> emit2 ctx "    jmp " (ret_label ctx)
@@ -1899,24 +1977,24 @@ let emit_function ~link ~mode ~inline_plan ~constprop m fsig texts buf =
          load_op ctx "rdi" dst;
          load_op ctx "rsi" src;
          load_op ctx "rcx" n;
-         let l_fwd = fresh_label ctx "mem_fwd" in
-         let l_done = fresh_label ctx "mem_done" in
+         let l_fwd = fresh_id ctx in
+         let l_done = fresh_id ctx in
          emit ctx "    cmp rdi, rsi";
-         emit2 ctx "    jbe " (l_fwd);
+         emit_fresh ctx "    jbe " "mem_fwd" l_fwd "";
          ctx.rax_cache <- None;
          emit ctx "    lea rax, [rsi + rcx]";
          emit ctx "    cmp rdi, rax";
-         emit2 ctx "    jae " (l_fwd);
+         emit_fresh ctx "    jae " "mem_fwd" l_fwd "";
          emit ctx "    std";
          emit ctx "    lea rdi, [rdi + rcx - 1]";
          emit ctx "    lea rsi, [rsi + rcx - 1]";
          emit ctx "    rep movsb";
          emit ctx "    cld";
-         emit2 ctx "    jmp " (l_done);
-         emit2 ctx l_fwd ":";
+         emit_fresh ctx "    jmp " "mem_done" l_done "";
+         emit_fresh ctx "" "mem_fwd" l_fwd ":";
          emit ctx "    cld";
          emit ctx "    rep movsb";
-         emit2 ctx l_done ":"
+         emit_fresh ctx "" "mem_done" l_done ":"
      | Memset { dst; val_byte; n } ->
          load_op ctx "rdi" dst;
          load_op ctx "rax" val_byte;
@@ -2398,7 +2476,8 @@ sa_std_ws_client_ping sa_std_ws_client_recv sa_std_ws_client_close
 sa_std_ws_client_status_json sa_std_ws_client_buffer_data
 sa_std_ws_client_buffer_len sa_std_ws_client_buffer_free sa_bcrypt_hash
 sa_bcrypt_verify sa_keyring_available sa_keyring_set sa_keyring_get
-sa_keyring_remove sa_fs_dir_entries_bulk sa_x509_spki sa_x509_subject
+sa_keyring_remove sa_dlcodec_open sa_dlcodec_feed sa_dlcodec_finish
+sa_dlcodec_error sa_dlcodec_close sa_fs_dir_entries_bulk sa_x509_spki sa_x509_subject
 sa_x509_subject_cn sa_x509_public_key sa_x509_validity
 sa_ecdsa_signature_der_to_raw sa_ecdsa_signature_raw_to_der
 sa_ed25519_public_key sa_ed25519_sign sa_ed25519_verify sa_mlkem768_keygen
@@ -182669,6 +182748,10 @@ sa_ts_query_cursor_new sa_ts_query_cursor_free sa_ts_query_exec
 sa_ts_query_next_match sa_ts_query_match_capture sa_ts_tree_edit
 sa_ts_parse_incremental|}
   then Dyn_loader_asm.emit_ts_dynamic e;
+  if dynamic && exists_undef Dlcodec_asm.names
+  then Dlcodec_asm.emit_dynamic e;
+  if (not dynamic) && exists_undef Dlcodec_asm.names
+  then Dlcodec_asm.emit_static e;
   if exists_undef {|sa_bcrypt_hash sa_bcrypt_verify sa_std_ssh_auth_keyfile
 sa_keyring_available sa_keyring_set sa_keyring_get sa_keyring_remove|}
   then begin
@@ -192988,6 +193071,7 @@ let emit_asm ?(link = Static) ?(mode = Whole) m =
   if dynamic then e "sa_quic_state: .skip 1736";
   if dynamic then e "sa_quic_syms: .skip 488";
   if dynamic then e "sa_ts_state: .skip 384";
+  if dynamic then e "sa_dlcodec_state: .skip 128";
     e "sa_pg_conns: .skip 4096";
     e "sa_pg_fields: .skip 10240";
     e "sa_pg_cells: .skip 131072";
