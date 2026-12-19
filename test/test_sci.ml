@@ -403624,7 +403624,7 @@ let test_float_bit_pattern () =
       "@extern sa_math_sqrt(x: f64) -> f64\n\
        @main() -> i32:\n\
        L_E:\n\
-       \    slot = alloc 8\n\
+       \    slot = alloc 16\n\
        \    store slot+0, 4611686018427387904 as i64\n\
        \    x = load slot+0 as i64\n\
        \    y = fmul x, x\n\
@@ -403646,9 +403646,38 @@ let test_float_bit_pattern () =
        \    s = add s, e5\n\
        \    s = add s, e6\n\
        \    c4 = eq s, 1\n\
+       \    store slot+8, x as f32\n\
+       \    fv = load slot+8 as f32\n\
+       \    c5 = fcmp_eq fv, 2.0\n\
+       \    store slot+0, 3.141592653589793 as f64\n\
+       \    fw = load slot+0 as f32\n\
+       \    c6 = fcmp_ne fw, 3.141592653589793\n\
+       \    big = add 16777216, 1\n\
+       \    sf = sitofp big as f32\n\
+       \    c7 = fcmp_eq sf, 16777216.0\n\
+       \    uf = uitofp big as f32\n\
+       \    c8 = fcmp_eq uf, 16777216.0\n\
+       \    neg = sub 0, 2\n\
+       \    nf = sitofp neg as f32\n\
+       \    bz = bitcast nf as i64\n\
+       \    c9 = eq bz, 3221225472\n\
+       \    top = sub 0, 1\n\
+       \    tu = uitofp top as f32\n\
+       \    c10 = fcmp_eq tu, 18446744073709551616.0\n\
+       \    disc = add 1152921573326323712, 1\n\
+       \    df = sitofp disc as f32\n\
+       \    dz = bitcast df as i64\n\
+       \    c11 = eq dz, 1568669697\n\
        \    a1 = and c1, c2\n\
        \    a2 = and c3, c4\n\
-       \    all = and a1, a2\n\
+       \    a3 = and c5, c6\n\
+       \    a4 = and a1, a2\n\
+       \    a5 = and c7, c8\n\
+       \    a6 = and c9, c10\n\
+       \    a7 = and a5, a6\n\
+       \    a8 = and a4, a7\n\
+       \    a9 = and a8, c11\n\
+       \    all = and a9, a3\n\
        \    !slot\n\
        \    !x\n\
        \    !y\n\
@@ -403667,6 +403696,27 @@ let test_float_bit_pattern () =
        \    !s\n\
        \    !a1\n\
        \    !a2\n\
+       \    !big\n\
+       \    !sf\n\
+       \    !c7\n\
+       \    !uf\n\
+       \    !c8\n\
+       \    !neg\n\
+       \    !nf\n\
+       \    !bz\n\
+       \    !c9\n\
+       \    !top\n\
+       \    !tu\n\
+       \    !c10\n\
+       \    !a5\n\
+       \    !a6\n\
+       \    !a7\n\
+       \    !a8\n\
+       \    !disc\n\
+       \    !df\n\
+       \    !dz\n\
+       \    !c11\n\
+       \    !a9\n\
        \    br all -> L_OK, L_BAD\n\
        L_OK:\n\
        \    !all\n\

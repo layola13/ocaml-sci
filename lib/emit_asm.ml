@@ -112,6 +112,10 @@ type fnctx = {
      instruction (compile-time hot path) *)
   slot_strs : (string, string) Hashtbl.t;
   label_prefix : string;
+  ret_label_str : string;
+  (* digit scratch for add_int: filled and copied into buf
+     synchronously, never retained across calls *)
+  scratch : Bytes.t;
   (* per-function finished const-label cache (compile perf,
      lazily allocated): const_ref label strings are built once
      per distinct name instead of re-sanitizing per use *)
@@ -166,6 +170,29 @@ let emit4 ctx a b c d =
   Buffer.add_string ctx.buf c;
   Buffer.add_string ctx.buf d;
   Buffer.add_char ctx.buf '\n'
+
+(* Write an int decimal straight into buf via the ctx scratch,
+   avoiding a string_of_int allocation per immediate/offset.
+   Negative accumulation handles min_int without overflow. *)
+let add_int ctx n =
+  let b = ctx.scratch in
+  let pos = ref 24 in
+  let m = ref (if n > 0 then -n else n) in
+  if !m = 0 then begin decr pos; Bytes.set b !pos '0' end
+  else
+    while !m <> 0 do
+      decr pos;
+      Bytes.set b !pos (Char.chr (48 - (!m mod 10)));
+      m := !m / 10
+    done;
+  if n < 0 then begin decr pos; Bytes.set b !pos '-' end;
+  Buffer.add_subbytes ctx.buf b !pos (24 - !pos)
+
+let add_int64 ctx n =
+  if n >= -4611686018427387904L && n <= 4611686018427387903L then
+    add_int ctx (Int64.to_int n)
+  else Buffer.add_string ctx.buf (Int64.to_string n)
+
 let slot_op ctx name =
   match Hashtbl.find_opt ctx.slot_strs name with
   | Some s -> s
@@ -192,7 +219,7 @@ let emit_mov_imm ctx reg n =
   Buffer.add_string ctx.buf "    mov ";
   Buffer.add_string ctx.buf reg;
   Buffer.add_string ctx.buf ", ";
-  Buffer.add_string ctx.buf (Int64.to_string n);
+  add_int64 ctx n;
   Buffer.add_char ctx.buf '\n'
 let emit_lea ctx reg target =
   Buffer.add_string ctx.buf "    lea ";
@@ -261,7 +288,15 @@ let mask_imm_of_bits bits =
   Int64.sub (Int64.shift_left 1L bits) 1L
 let needs_truncation ty bits = prim_type_bits ty < bits
 let local_label ctx name = ctx.label_prefix ^ sanitize name
-let ret_label ctx = local_label ctx "ret"
+
+(* direct-write form: clean names sanitize to themselves, so a
+   jump/label line needs no concatenated label string *)
+let add_local_label ctx name =
+  Buffer.add_string ctx.buf ctx.label_prefix;
+  Buffer.add_string ctx.buf (sanitize name)
+
+let ret_label ctx = ctx.ret_label_str
+
 let width_suffix = function
   | I1 | I8 | U8 -> "byte ptr"
   | I16 | U16 -> "word ptr"
@@ -299,10 +334,10 @@ let add_mem_ref ctx addr_reg offset =
   Buffer.add_string ctx.buf addr_reg;
   if off > 0 then begin
     Buffer.add_string ctx.buf " + ";
-    Buffer.add_string ctx.buf (string_of_int off)
+    add_int ctx off
   end else if off < 0 then begin
     Buffer.add_string ctx.buf " - ";
-    Buffer.add_string ctx.buf (string_of_int (-off))
+    add_int ctx (-off)
   end;
   Buffer.add_char ctx.buf ']'
 let emit_load_mem ctx mnemonic ty offset =
@@ -714,7 +749,12 @@ let emit_op ctx dst op a b c target_ty =
        store_op ctx "rax" dst
    | Op_sitofp ->
        load_op ctx "rax" a;
-       emit ctx "    cvtsi2sd xmm0, rax";
+       if target_ty = Some F32 then begin
+         (* direct int64 -> f32 rounding, widened to internal f64 *)
+         emit ctx "    cvtsi2ss xmm0, rax";
+         emit ctx "    cvtss2sd xmm0, xmm0"
+       end else
+         emit ctx "    cvtsi2sd xmm0, rax";
        emit ctx "    movq rax, xmm0";
        store_op ctx "rax" dst
    | Op_uitofp ->
@@ -724,14 +764,26 @@ let emit_op ctx dst op a b c target_ty =
        emit ctx "    test rax, rax";
        emit2 ctx "    jns " (l_ok);
        emit ctx "    btc rax, 63";
-       emit ctx "    cvtsi2sd xmm0, rax";
-       emit ctx "    mov rax, 0x43e0000000000000";
-       emit ctx "    movq xmm1, rax";
-       emit ctx "    addsd xmm0, xmm1";
+       if target_ty = Some F32 then begin
+         emit ctx "    cvtsi2ss xmm0, rax";
+         emit ctx "    mov eax, 0x5f000000";
+         emit ctx "    movd xmm1, eax";
+         emit ctx "    addss xmm0, xmm1"
+       end else begin
+         emit ctx "    cvtsi2sd xmm0, rax";
+         emit ctx "    mov rax, 0x43e0000000000000";
+         emit ctx "    movq xmm1, rax";
+         emit ctx "    addsd xmm0, xmm1"
+       end;
        emit2 ctx "    jmp " (l_done);
        emit2 ctx l_ok ":";
-       emit ctx "    cvtsi2sd xmm0, rax";
+       if target_ty = Some F32 then
+         emit ctx "    cvtsi2ss xmm0, rax"
+       else
+         emit ctx "    cvtsi2sd xmm0, rax";
        emit2 ctx l_done ":";
+       if target_ty = Some F32 then
+         emit ctx "    cvtss2sd xmm0, xmm0";
        emit ctx "    movq rax, xmm0";
        store_op ctx "rax" dst
    | Op_fptrunc ->
@@ -961,15 +1013,18 @@ let collect_regs_in_inst add inst =
   | Va_op { operands; _ } -> List.iter add operands
   | Fence _ | Jmp _ | Early_return | Label _ | Native _ -> ()
 let emit_function ~link ~mode ~inline_plan ~constprop m fsig texts buf =
-  let (insts, ty_hints) =
+  (* range view: no per-function Array.sub copy of m.insts;
+     inline expansion / constprop materialise only on change *)
+  let (insts, lo, hi, ty_hints) =
     match inline_plan with
     | Some plan ->
-        let (a, h, _) = Inline_asm.expand_function plan fsig in (a, h)
+        let (a, lo, hi, h, _) = Inline_asm.expand_function plan fsig in
+        (a, lo, hi, h)
     | None ->
         let (lo, hi) = func_range m fsig in
-        (Array.sub m.insts lo (hi - lo), [])
+        (m.insts, lo, hi, [])
   in
-  let lo = 0 and hi = Array.length insts in
+  let n_insts = hi - lo in
   (* One fused prescan (compile perf): register collection with
      immediate slot allocation (discovery order is slot order),
      fallible status candidates, and reg_ty inference in original
@@ -978,7 +1033,7 @@ let emit_function ~link ~mode ~inline_plan ~constprop m fsig texts buf =
      register.  slot_strs doubles as the seen set; the old seen /
      regs / slots tables and two extra walks are gone. *)
   let slot_strs : (string, string) Hashtbl.t =
-    Hashtbl.create (max 64 (min 8192 hi))
+    Hashtbl.create (max 64 (min 8192 n_insts))
   in
   let next_slot = ref 0 in
   let alloc_slot name =
@@ -1042,9 +1097,9 @@ let emit_function ~link ~mode ~inline_plan ~constprop m fsig texts buf =
      so a second Br would read an uninitialized slot
      (string_of_int neg-flag bug, 2026-12-18). *)
   let defs : (string, int ref) Hashtbl.t =
-    Hashtbl.create (max 32 (min 8192 hi)) in
+    Hashtbl.create (max 32 (min 8192 n_insts)) in
   let value_uses : (string, int ref) Hashtbl.t =
-    Hashtbl.create (max 32 (min 8192 hi)) in
+    Hashtbl.create (max 32 (min 8192 n_insts)) in
   let br_uses : (string, int ref) Hashtbl.t = Hashtbl.create 32 in
   let bump tbl r =
     match Hashtbl.find_opt tbl r with
@@ -1360,10 +1415,10 @@ let emit_function ~link ~mode ~inline_plan ~constprop m fsig texts buf =
     in
     match tys with [ t ] -> t | _ -> I64
   in
-  let (insts, _cp_stats, removed_uses, removed_br_uses) =
+  let (insts, lo, hi, _cp_stats, removed_uses, removed_br_uses) =
     Constprop_asm.transform ~params:fsig.params
       ~return_fallible:fsig.return_fallible ~ty_of_reg
-      ~defs ~targets:jump_targets ~enabled:constprop insts
+      ~defs ~targets:jump_targets ~enabled:constprop insts lo hi
   in
   (* F4 Release provenance: reg defined exactly once, by heap Alloc,
      and not a param -> Release frees; borrow/scalar/stack/assign
@@ -1405,7 +1460,7 @@ let emit_function ~link ~mode ~inline_plan ~constprop m fsig texts buf =
         (fun r -> Hashtbl.mem alloc_roots r)
   in
   let ctx =
-    { buf; fsig; cur_tys = Hashtbl.create 16; texts; fallible_regs = Hashtbl.create 8; tmp_counter = 0; dynamic = link = Dynamic; object_mode = mode = Object; rax_cache = None; slot_strs; label_prefix = ".L" ^ sanitize fsig.fname ^ "_"; const_labels = ref None }
+    { buf; fsig; cur_tys = Hashtbl.create 16; texts; fallible_regs = Hashtbl.create 8; tmp_counter = 0; dynamic = link = Dynamic; object_mode = mode = Object; rax_cache = None; slot_strs; label_prefix = ".L" ^ sanitize fsig.fname ^ "_"; ret_label_str = ".L" ^ sanitize fsig.fname ^ "_ret"; scratch = Bytes.create 24; const_labels = ref None }
   in
   (* same value as fn_label fsig, reusing the sanitized name
      already computed for label_prefix *)
@@ -1448,14 +1503,21 @@ let emit_function ~link ~mode ~inline_plan ~constprop m fsig texts buf =
     go j
   in
   let emit_cond_jump cc then_label else_label after =
-    if next_label_mem after else_label then
-      emit4 ctx "    j" cc " " (local_label ctx then_label)
+    let jump cc label =
+      Buffer.add_string ctx.buf "    j";
+      Buffer.add_string ctx.buf cc;
+      Buffer.add_char ctx.buf ' ';
+      add_local_label ctx label;
+      Buffer.add_char ctx.buf '\n'
+    in
+    if next_label_mem after else_label then jump cc then_label
     else if next_label_mem after then_label then
-      emit4 ctx "    j" (invert_cc cc) " "
-                  (local_label ctx else_label)
+      jump (invert_cc cc) else_label
     else begin
-      emit4 ctx "    j" cc " " (local_label ctx then_label);
-      emit2 ctx "    jmp " ((local_label ctx else_label))
+      jump cc then_label;
+      Buffer.add_string ctx.buf "    jmp ";
+      add_local_label ctx else_label;
+      Buffer.add_char ctx.buf '\n'
     end
   in
   let i = ref lo in
@@ -1725,8 +1787,11 @@ let emit_function ~link ~mode ~inline_plan ~constprop m fsig texts buf =
               emit ctx "    add rax, rcx");
          store_op ctx "rax" dst
      | Jmp l ->
-         if not (next_label_mem (!i + 1) l) then
-           emit2 ctx "    jmp " ((local_label ctx l))
+         if not (next_label_mem (!i + 1) l) then begin
+           Buffer.add_string ctx.buf "    jmp ";
+           add_local_label ctx l;
+           Buffer.add_char ctx.buf '\n'
+         end
      | Br { cond; then_label; else_label } ->
          emit3 ctx "    cmp qword ptr " (slot_op ctx cond) ", 0";
          emit_cond_jump "ne" then_label else_label (!i + 1)
@@ -1866,7 +1931,8 @@ let emit_function ~link ~mode ~inline_plan ~constprop m fsig texts buf =
      | Va_op _ -> emit_error "va_* instructions are not supported by the asm emitter"
      | Label l ->
          ctx.rax_cache <- None;
-         emit3 ctx (local_label ctx l) ":" ""
+         add_local_label ctx l;
+         Buffer.add_string ctx.buf ":\n"
      | Native text ->
          (* LLVM-style inline asm escape: an empty template is a no-op;
             anything else cannot be translated to GNU as and must fail
