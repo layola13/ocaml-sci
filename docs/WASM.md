@@ -1950,3 +1950,24 @@ collect_macros/collect_defs 尾递归，10 例
 普查 1942/1942，test_wasm 76/76，缺口 0。
 契约项仍等裁决。详见
 RESULT-WASM-UNIT112.md。
+
+## unit113 编译速度
+
+定价（plain 墙中位21）：963_check 52.0、
+si_check 53.0、si_build 116.6、963_build
+55.0ms；阶段 si classify 29.6（body 15.9/
+assign_call 11.6）、si_build code 47.8
+（analyses 15.7/whole 15.6/peephole 9.1）、
+verify 14.4、site_count 7.7。113b
+parse_value 纯 ident 快路免 cast 扫描，
+22 例探针 0 diff。113c parse_call_args
+单扫描融合去 index_opt 预扫描，34 例探针
+0 diff。113d emit_function owning/escaped/
+fresh 三扫描融合一趟，code 49.2→46.6、
+owning 10.1→6.8ms；site_count 同融合反慢
+撤回披露。GC 试形不一致不落地。剩余弥散
+地板；read_split span 与寄存器 intern 两
+大重构定价报 Muse 未擅动。examples186
+705,535B 哈希不变。普查 1942/1942，
+test_wasm 76/76，缺口 0。契约项仍等裁决。
+详见 RESULT-WASM-UNIT113.md。
