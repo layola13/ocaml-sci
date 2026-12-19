@@ -1,0 +1,65 @@
+ok   tui pty asm
+ok   tui pty interp
+ok   shaped profile descriptor vectors
+ok   shaped connect unknown key pre-dial
+ok   shaped connect grease pre-dial
+ok   shaped connect bad session pre-dial
+ok   shaped connect whitespace profile
+ok   shaped connect cert pair unsupported
+ok   shaped connect valid session unsupported
+ok   shaped connect max_version 1.2 unsupported
+ok   shaped connect ca_pem garbage
+ok   shaped connect alpn string rejected
+ok   tree-sitter interp dlopen fake lib
+ok   tree-sitter interp absent after fixture
+ok   keyring interp dlopen fake libsecret
+ok   keyring interp absent after fixture
+ok   ssh core
+ok   ssh s0 asm
+ok   ssh s1 asm kex
+ok   ssh s2 encrypted keyfile parse (interp)
+ok   ssh s2 encrypted keyfile wrong passphrase
+ok   ssh s2 encrypted keyfile no passphrase
+ok   ssh s2 asm keyfile+exec
+ok   ssh s2b asm encrypted keyfile
+ok   ssh s3a asm sftp stat
+ok   ssh s3b asm sftp read/write
+ok   ssh client interp password exec sftp
+ok   ssh client interp keyfile exec
+ok   ssh loopback server child
+ok   ssh openssh client interop
+ok   ssh server interp password deny/accept client
+ok   ssh server openssh pubkey interop
+ok
+ok   ssh s4a asm server
+ok
+ok   ssh s4b asm auth
+ok
+ok   ssh s4c asm password exec client
+ok   ssh s4c asm openssh pubkey interop
+ok   ssh fallback negotiate pure
+ok   ssh fallback interp asymmetric
+ok   ssh fallback asm client asymmetric
+ok   ssh fallback openssh interp server
+ok
+ok   ssh fallback openssh asm server
+ok   dtls record encode
+ok   dtls record decode
+ok   dtls record truncated
+ok   dtls record bad version
+ok   dtls handshake roundtrip
+ok   dtls reassembly partial
+ok   dtls reassembly oob rejected
+ok   dtls reassembly overlap completes
+ok   dtls reassembly body
+ok   dtls hmac rfc4231
+ok   dtls hmac384 rfc4231
+ok   dtls master secret sha384 prf
+ok   dtls master secret len
+ok   dtls master secret deterministic
+ok   dtls key block shapes
+ok   dtls cookie verify
+ok   dtls cookie rejects other addr
+ok   dtls aead nonce
+ok   dtls aead aad
+ok   dtls server interp 
