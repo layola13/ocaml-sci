@@ -53,6 +53,9 @@ let clear_hexpiry k = Hashtbl.filter_map_inplace (fun (kk,_) t -> if kk=k then N
 let purge_hexpiry k = (match Hashtbl.find_opt hashes k with Some h -> let now=Unix.gettimeofday() in Hashtbl.filter_map_inplace (fun (kk,f) t -> if kk=k && t<=now then (Hashtbl.remove h f; None) else Some t) hexpiry; if Hashtbl.length h=0 then (Hashtbl.remove hashes k; clear_hexpiry k) | None -> ())
 let watched:((string*string option) list) ref=ref []
 let tbl : (string,string) Hashtbl.t = Hashtbl.create 1024
+(* Last access time per key, for OBJECT IDLETIME; CLIENT NO-TOUCH
+   suppresses updates from that connection. *)
+let key_access:(string,float)Hashtbl.t=Hashtbl.create 64
 let expired k = match Hashtbl.find_opt expiry k with Some t when t <= Unix.gettimeofday() -> Hashtbl.remove tbl k; Hashtbl.remove hashes k; Hashtbl.remove lists k; Hashtbl.remove sets k; Hashtbl.remove zsets k; Hashtbl.remove hlls k; Hashtbl.remove streams k; Hashtbl.remove stream_meta k; clear_groups k; Hashtbl.remove expiry k; clear_hexpiry k; true | _ -> false
 let wrong="WRONGTYPE Operation against a key holding the wrong kind of value"
 let exists k = Hashtbl.mem tbl k || Hashtbl.mem hashes k || Hashtbl.mem lists k || Hashtbl.mem sets k || Hashtbl.mem zsets k || Hashtbl.mem hlls k || Hashtbl.mem streams k
@@ -448,6 +451,8 @@ let pubsub_exec c args =
      | _ -> None)
 let xread args = match args with _::"STREAMS"::k::last::_ -> (match Hashtbl.find_opt streams k with Some r -> let entries=List.filter (fun ((ms,seq),_) -> Printf.sprintf "%Ld-%Ld" ms seq > last) !r in if entries=[] then Resp.Array None else Resp.Array (Some [Resp.Array (Some [Resp.Bulk (Some k);Resp.Array (Some (List.map (fun ((ms,seq),f)->Resp.Array (Some [Resp.Bulk (Some (Printf.sprintf "%Ld-%Ld" ms seq));Resp.Array (Some (List.map (fun x->Resp.Bulk (Some x)) f))])) entries))])]) | None -> Resp.Array None) | _ -> Resp.Array None
 let client_name=ref None
+let global_no_evict=ref false
+let global_no_touch=ref false
 let server_start=Unix.gettimeofday()
 let client_info_string ~flags ~id ~addr ~name ~age ~idle ~sub ~psub ~multi =
   Printf.sprintf
@@ -514,6 +519,13 @@ let command_keys args =
        Some (find_store opts)
      | _, k :: _ -> Some [k]
      | _, [] -> Some [])
+let touch_command_keys args =
+  match List.map String.uppercase_ascii args with
+  | "OBJECT" :: _ -> () (* IDLETIME must not reset what it reports *)
+  | _ -> (match command_keys args with
+          | None -> Hashtbl.clear key_access (* flush *)
+          | Some ks -> let now = Unix.gettimeofday () in
+                       List.iter (fun k -> Hashtbl.replace key_access k now) ks)
 (* CLIENT PAUSE timeout [WRITE|ALL] / CLIENT UNPAUSE.
    Pausing holds other clients' commands until the deadline or an
    UNPAUSE; the issuing client (owner) is exempt so it can UNPAUSE.
@@ -1123,7 +1135,7 @@ let exec_main args = (match args with _::k::_ -> ignore (expired k); purge_hexpi
  | "CLIENT"::"SETNAME"::_, _::_::n::_ -> client_name:=Some n;Resp.Simple "OK"
  | "CLIENT"::"GETNAME"::_, _ -> Resp.Bulk !client_name
  | "CLIENT"::"ID"::_, _ -> Resp.Int 1L
- | "CLIENT"::"INFO"::_, _ -> Resp.Bulk (Some (client_info_string ~flags:"N" ~id:1
+ | "CLIENT"::"INFO"::_, _ -> Resp.Bulk (Some (client_info_string ~flags:("N" ^ (if !global_no_evict then "e" else "") ^ (if !global_no_touch then "T" else "")) ~id:1
       ~addr:"127.0.0.1:0" ~name:!client_name
       ~age:(int_of_float (Unix.gettimeofday () -. server_start)) ~idle:0
       ~sub:(List.length default_pubsub_client.pc_subs)
@@ -1133,13 +1145,16 @@ let exec_main args = (match args with _::k::_ -> ignore (expired k); purge_hexpi
  | "CLIENT"::"PAUSE"::_, _:: _::rest -> client_pause None rest
  | "CLIENT"::"UNPAUSE"::_, _:: _::rest -> client_unpause rest
  | "CLIENT"::"TRACKING"::_, _::_::mode::_ -> if List.mem (String.uppercase_ascii mode) ["ON";"OFF"] then Resp.Simple "OK" else Resp.Error "ERR syntax error"
- | "CLIENT"::"NO-EVICT"::_, _::_::mode::_ -> if List.mem (String.uppercase_ascii mode) ["ON";"OFF"] then Resp.Simple "OK" else Resp.Error "ERR syntax error"
- | "CLIENT"::"NO-TOUCH"::_, _::_::mode::_ -> if List.mem (String.uppercase_ascii mode) ["ON";"OFF"] then Resp.Simple "OK" else Resp.Error "ERR syntax error"
+ | "CLIENT"::"NO-EVICT"::_, _::_::mode::[] -> (match String.uppercase_ascii mode with "ON" -> global_no_evict:=true; Resp.Simple "OK" | "OFF" -> global_no_evict:=false; Resp.Simple "OK" | _ -> Resp.Error "ERR syntax error")
+ | "CLIENT"::"NO-EVICT"::_, _ -> Resp.Error "ERR syntax error"
+ | "CLIENT"::"NO-TOUCH"::_, _::_::mode::[] -> (match String.uppercase_ascii mode with "ON" -> global_no_touch:=true; Resp.Simple "OK" | "OFF" -> global_no_touch:=false; Resp.Simple "OK" | _ -> Resp.Error "ERR syntax error")
+ | "CLIENT"::"NO-TOUCH"::_, _ -> Resp.Error "ERR syntax error"
  | "CLIENT"::_, _ -> Resp.Simple "OK"
  | "HSCAN"::_, _::k::_ -> Resp.Array (Some [Resp.Bulk (Some "0"); Resp.Array (Some (match Hashtbl.find_opt hashes k with Some h->Hashtbl.fold (fun f v a->Resp.Bulk (Some v)::Resp.Bulk (Some f)::a) h []|None->[]))])
  | "SSCAN"::_, _::k::_ -> Resp.Array (Some [Resp.Bulk (Some "0"); Resp.Array (Some (match Hashtbl.find_opt sets k with Some h->Hashtbl.fold (fun v _ a->Resp.Bulk (Some v)::a) h []|None->[]))])
  | "SCAN"::_, _ -> Resp.Array (Some [Resp.Bulk (Some "0"); Resp.Array (Some (Hashtbl.fold (fun k _ a->Resp.Bulk (Some k)::a) tbl []))])
  | "ZSCAN"::_, _::k::_ -> Resp.Array (Some [Resp.Bulk (Some "0"); Resp.Array (Some (match Hashtbl.find_opt zsets k with Some h->Hashtbl.fold (fun m sc a->Resp.Bulk (Some (Printf.sprintf "%g" sc))::Resp.Bulk (Some m)::a) h []|None->[]))])
+ | "OBJECT"::"IDLETIME"::_, _::_::k::[] -> if expired k || not (exists k) then Resp.Bulk None else Resp.Int (Int64.of_int (max 0 (int_of_float (Unix.gettimeofday () -. (match Hashtbl.find_opt key_access k with Some t -> t | None -> Unix.gettimeofday ())))))
  | "OBJECT"::_, _ -> Resp.Bulk (Some "raw")
  | "MEMORY"::_, _ -> Resp.Int 0L
  | "SLOWLOG"::_, _ -> Resp.Array (Some [])
@@ -2300,7 +2315,10 @@ let exec args =
     | Some r -> r | None -> exec_main args in
   (match r with
    | Resp.Error _ -> ()
-   | _ -> if is_write_command args
+   | _ -> if not !global_no_touch
+             || (match List.map String.uppercase_ascii args with "TOUCH"::_ -> true | _ -> false)
+          then touch_command_keys args;
+          if is_write_command args
           then !tracking_notify_hook None (command_keys args));
   r
 type conn={mutable in_multi:bool;mutable queue:string list list;mutable watched:((string*string option) list);pc:pubsub_client;mutable cname:string option;created:float;mutable last:float;mutable addr:string;mutable killed:bool;
@@ -2308,10 +2326,14 @@ type conn={mutable in_multi:bool;mutable queue:string list list;mutable watched:
   mutable track_prefixes:string list;mutable track_bcast:bool;
   mutable track_optin:bool;mutable track_optout:bool;
   mutable track_noloop:bool;mutable track_keys:string list;
-  mutable caching_next:bool option}
+  mutable caching_next:bool option;
+  mutable no_evict:bool;mutable no_touch:bool}
 let conns : (int, conn) Hashtbl.t = Hashtbl.create 16
-let make_conn ()=let now=Unix.gettimeofday () in let c={in_multi=false;queue=[];watched=[];pc=make_pubsub_client ();cname=None;created=now;last=now;addr="127.0.0.1:0";killed=false;tracking=false;track_redirect=None;track_prefixes=[];track_bcast=false;track_optin=false;track_optout=false;track_noloop=false;track_keys=[];caching_next=None} in Hashtbl.replace conns c.pc.pc_id c; c
+let make_conn ()=let now=Unix.gettimeofday () in let c={in_multi=false;queue=[];watched=[];pc=make_pubsub_client ();cname=None;created=now;last=now;addr="127.0.0.1:0";killed=false;tracking=false;track_redirect=None;track_prefixes=[];track_bcast=false;track_optin=false;track_optout=false;track_noloop=false;track_keys=[];caching_next=None;no_evict=false;no_touch=false} in Hashtbl.replace conns c.pc.pc_id c; c
 let set_conn_addr c addr = c.addr <- addr
+let conn_flags c = "N" ^ (if c.tracking then "t" else "")
+                   ^ (if c.no_evict then "e" else "")
+                   ^ (if c.no_touch then "T" else "")
 let conn_killed c = c.killed
 let client_list args =
   (* CLIENT LIST [TYPE normal|master|replica|pubsub] [ID id [id ...]] *)
@@ -2346,7 +2368,7 @@ let client_list args =
                       | Some "pubsub" -> c.pc.pc_subs <> [] || c.pc.pc_psubs <> []
                       | Some _ -> false)) in
     Resp.Bulk (Some (String.concat "" (List.map (fun c ->
-      client_info_string ~flags:(if c.tracking then "Nt" else "N")
+      client_info_string ~flags:(conn_flags c)
         ~id:c.pc.pc_id ~addr:c.addr ~name:c.cname
         ~age:(int_of_float (now -. c.created))
         ~idle:(int_of_float (now -. c.last))
@@ -2584,7 +2606,7 @@ let rec exec_conn c args=
  |"CLIENT"::"GETNAME"::_ -> Resp.Bulk c.cname
  |"CLIENT"::"ID"::_ -> Resp.Int (Int64.of_int c.pc.pc_id)
  |"CLIENT"::"INFO"::_ -> Resp.Bulk (Some (client_info_string
-      ~flags:(if c.tracking then "Nt" else "N") ~id:c.pc.pc_id
+      ~flags:(conn_flags c) ~id:c.pc.pc_id
       ~addr:c.addr ~name:c.cname ~age:(int_of_float (now -. c.created)) ~idle
       ~sub:(List.length c.pc.pc_subs) ~psub:(List.length c.pc.pc_psubs)
       ~multi:(if c.in_multi then List.length c.queue else -1)))
@@ -2594,12 +2616,18 @@ let rec exec_conn c args=
  |"CLIENT"::"UNPAUSE"::_ -> (match args with _::_::rest -> client_unpause rest | _ -> Resp.Error "ERR syntax error")
  |"CLIENT"::"TRACKING"::_ -> (match args with _::_::rest -> client_tracking c rest | _ -> Resp.Error "ERR syntax error")
  |"CLIENT"::"CACHING"::_ -> (match args with _::_::rest -> client_caching c rest | _ -> Resp.Error "ERR syntax error")
+ |"CLIENT"::"NO-EVICT"::_ -> (match args with [_;_;mode] -> (match String.uppercase_ascii mode with "ON" -> c.no_evict<-true; Resp.Simple "OK" | "OFF" -> c.no_evict<-false; Resp.Simple "OK" | _ -> Resp.Error "ERR syntax error") | _ -> Resp.Error "ERR syntax error")
+ |"CLIENT"::"NO-TOUCH"::_ -> (match args with [_;_;mode] -> (match String.uppercase_ascii mode with "ON" -> c.no_touch<-true; Resp.Simple "OK" | "OFF" -> c.no_touch<-false; Resp.Simple "OK" | _ -> Resp.Error "ERR syntax error") | _ -> Resp.Error "ERR syntax error")
+ |"RESET"::_ -> c.no_evict<-false;c.no_touch<-false;c.tracking<-false;c.track_keys<-[];c.caching_next<-None;c.cname<-None;c.in_multi<-false;c.queue<-[];c.watched<-[];Resp.Simple "RESET"
  |_ ->
    tracking_record_read c args;
    let r = match pubsub_exec c.pc args with
      | Some r -> r | None -> exec_main args in
    (match r with
     | Resp.Error _ -> ()
-    | _ -> if is_write_command args
+    | _ -> if not c.no_touch
+              || (match List.map String.uppercase_ascii args with "TOUCH"::_ -> true | _ -> false)
+           then touch_command_keys args;
+           if is_write_command args
            then tracking_notify (Some c.pc.pc_id) (command_keys args));
    r
