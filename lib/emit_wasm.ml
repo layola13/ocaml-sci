@@ -656,9 +656,44 @@ let build_layout (m : module_) : layout =
                     is_variadic = false; ignored = false;
                     should_panic = false } ] )
   in
+  (* unit 111b: alias intrinsics whose emitted bodies are
+     byte-identical to a base intrinsic (the _simd encoding
+     variants share the scalar body): when both names are
+     intrinsic with the same shape, emit one body and point
+     the alias name at the base index (priced 9,620B of
+     duplicate bodies across examples186 in unit 111a). *)
+  let intrinsic_aliases =
+    [ ("sa_b64dec_simd", "sa_b64dec");
+      ("sa_hexdec_simd", "sa_hexdec") ]
+  in
+  let same_shape a b =
+    List.map (fun p -> p.pty) a.params
+    = List.map (fun p -> p.pty) b.params
+    && a.return_ty = b.return_ty
+  in
+  let active_aliases =
+    List.filter
+      (fun (alias, base) ->
+         match
+           ( List.find_opt (fun s -> s.fname = alias) intrinsics,
+             List.find_opt (fun s -> s.fname = base) intrinsics )
+         with
+         | Some a, Some b -> same_shape a b
+         | _ -> false)
+      intrinsic_aliases
+  in
+  let intrinsics =
+    List.filter
+      (fun s -> not (List.mem_assoc s.fname active_aliases))
+      intrinsics
+  in
   let func_index = Hashtbl.create 64 in
   List.iteri (fun i s -> Hashtbl.replace func_index s.fname i)
     (externs @ intrinsics @ defined);
+  List.iter
+    (fun (alias, base) ->
+       Hashtbl.replace func_index alias (Hashtbl.find func_index base))
+    active_aliases;
   (* unit 26: the funcref table (table+element sections and the
      "table" export, ~22B/module) is only materialized when a
      reachable function call_indirects, a vtable const materializes
