@@ -105063,7 +105063,231 @@ L_EOF:
          run = 0 && read_all opath = errno_out
          && read_all epath = errno_err
        end
-     with _ -> false)
+     with _ -> false);
+  (* remove A (remove-eval option A): interp remove/rename
+     branches + remove in the emit_c libc direct set (rename
+     already direct).  glibc shape: rename replaces, missing
+     source -1 ENOENT, success leaves errno unchanged, remove
+     file 0, missing -1 ENOENT, empty dir 0 with residual
+     EISDIR (unlink fails EISDIR, rmdir succeeds), nonempty
+     dir -1 ENOTEMPTY; stderr captured separately like
+     errno A.  Expectations differential-checked vs glibc. *)
+  let remove_src = prelude ^ {|@extern fopen(&path: ptr, &mode: ptr) -> ptr
+@extern fclose(stream: ptr) -> i32
+@extern fputs(&s: ptr, stream: ptr) -> i32
+@extern fgets(&buf: ptr, n: i32, stream: ptr) -> ptr
+@extern remove(&path: ptr) -> i32
+@extern rename(&old: ptr, &new: ptr) -> i32
+@extern sa_fs_make_dir(p: ptr, plen: u64) -> i32
+@extern perror(&s: ptr) -> void
+@extern printf(&fmt: ptr, ...) -> i32
+@const PA = utf8:"/tmp/ocaml_sci_remove_a_a.txt"
+@const PB = utf8:"/tmp/ocaml_sci_remove_a_b.txt"
+@const PC = utf8:"/tmp/ocaml_sci_remove_a_c.txt"
+@const PD = utf8:"/tmp/ocaml_sci_remove_a_dir"
+@const PE = utf8:"/tmp/ocaml_sci_remove_a_dir2"
+@const PX = utf8:"/tmp/ocaml_sci_remove_a_dir2/x.txt"
+@const MR = utf8:"r"
+@const MW = utf8:"w"
+@const ABC = utf8:"abc"
+@const ZZ = utf8:"zz"
+@const XX = utf8:"x"
+@const PINIT = utf8:"init"
+@const PRNMISS = utf8:"rnmiss"
+@const PAFTER = utf8:"after"
+@const PRMMISS = utf8:"rmmiss"
+@const PRMDIR = utf8:"rmdir"
+@const PRMNE = utf8:"rmne"
+@const F1 = utf8:"rename ab=%d\n"
+@const F2 = utf8:"read b=%s null=%d\n"
+@const F3 = utf8:"rename miss=%d\n"
+@const F4 = utf8:"rename bc=%d\n"
+@const F5 = utf8:"read c=%s\n"
+@const F6 = utf8:"remove c=%d\n"
+@const F7 = utf8:"remove c2=%d\n"
+@const F8 = utf8:"mk=%d\n"
+@const F9 = utf8:"remove dir=%d\n"
+@const F10 = utf8:"mk2=%d\n"
+@const F11 = utf8:"remove nonempty=%d\n"
+@const F12 = utf8:"cleanup=%d %d\n"
+@main() -> i32:
+L_E:
+    buf = alloc 64
+    call @perror(&PINIT)
+    r = call @remove(&PA)
+    !r
+    r = call @remove(&PB)
+    !r
+    r = call @remove(&PC)
+    !r
+    r = call @remove(&PX)
+    !r
+    r = call @remove(&PD)
+    !r
+    r = call @remove(&PE)
+    !r
+    f = call @fopen(&PA, &MW)
+    w = call @fputs(&ABC, f)
+    !w
+    x = call @fclose(f)
+    !x
+    !f
+    r = call @rename(&PA, &PB)
+    q = call @printf(&F1, r)
+    !q
+    !r
+    f = call @fopen(&PB, &MR)
+    g = call @fgets(&buf, 64, f)
+    isnull = eq g, 0
+    q = call @printf(&F2, &buf, isnull)
+    !q
+    !isnull
+    !g
+    x = call @fclose(f)
+    !x
+    !f
+    r = call @rename(&PA, &PB)
+    q = call @printf(&F3, r)
+    !q
+    !r
+    call @perror(&PRNMISS)
+    f = call @fopen(&PC, &MW)
+    w = call @fputs(&ZZ, f)
+    !w
+    x = call @fclose(f)
+    !x
+    !f
+    r = call @rename(&PB, &PC)
+    q = call @printf(&F4, r)
+    !q
+    !r
+    call @perror(&PAFTER)
+    f = call @fopen(&PC, &MR)
+    g = call @fgets(&buf, 64, f)
+    q = call @printf(&F5, &buf)
+    !q
+    !g
+    x = call @fclose(f)
+    !x
+    !f
+    r = call @remove(&PC)
+    q = call @printf(&F6, r)
+    !q
+    !r
+    r = call @remove(&PC)
+    q = call @printf(&F7, r)
+    !q
+    !r
+    call @perror(&PRMMISS)
+    r = call @sa_fs_make_dir(&PD, 27)
+    q = call @printf(&F8, r)
+    !q
+    !r
+    r = call @remove(&PD)
+    q = call @printf(&F9, r)
+    !q
+    !r
+    call @perror(&PRMDIR)
+    r = call @sa_fs_make_dir(&PE, 28)
+    q = call @printf(&F10, r)
+    !q
+    !r
+    f = call @fopen(&PX, &MW)
+    w = call @fputs(&XX, f)
+    !w
+    x = call @fclose(f)
+    !x
+    !f
+    r = call @remove(&PE)
+    q = call @printf(&F11, r)
+    !q
+    !r
+    call @perror(&PRMNE)
+    r1 = call @remove(&PX)
+    r2 = call @remove(&PE)
+    q = call @printf(&F12, r1, r2)
+    !q
+    !r1
+    !r2
+    !buf
+    return 0
+|} in
+  let remove_out = "rename ab=0\nread b=abc null=0\nrename miss=-1\nrename bc=0\nread c=abc\nremove c=0\nremove c2=-1\nmk=0\nremove dir=0\nmk2=0\nremove nonempty=-1\ncleanup=0 0\n" in
+  let remove_err = "init: Success\nrnmiss: No such file or directory\nafter: No such file or directory\nrmmiss: No such file or directory\nrmdir: Is a directory\nrmne: Directory not empty\n" in
+  check "interp remove a"
+    (try
+       let m = Compile.load_source ~filename:"<remove-a>" remove_src in
+       ignore (Compile.verify m);
+       let out = Buffer.create 256 in
+       let err = Buffer.create 256 in
+       let code =
+         Interp.run_module m ~argv:[] ~gas_limit:None
+           ~stdout:(Buffer.add_string out)
+           ~stderr:(Buffer.add_string err)
+       in
+       code = 0 && Buffer.contents out = remove_out
+       && Buffer.contents err = remove_err
+     with _ -> false);
+  check "emit_c remove a"
+    (try
+       let m = Compile.load_source ~filename:"<remove-a>" remove_src in
+       ignore (Compile.verify m);
+       let cpath = Filename.concat dir "remove_a.c" in
+       let bpath = Filename.concat dir "remove_a.bin" in
+       let opath = Filename.concat dir "remove_a.out" in
+       let epath = Filename.concat dir "remove_a.err" in
+       let oc = open_out cpath in
+       output_string oc (Emit_c.emit_c m);
+       close_out oc;
+       let build =
+         Sys.command
+           (Printf.sprintf "cc -std=c99 -O1 -o %s %s -lm 2>%s.ccerr"
+              (Filename.quote bpath) (Filename.quote cpath)
+              (Filename.quote cpath))
+       in
+       if build <> 0 then false
+       else begin
+         let run =
+           Sys.command
+             (Printf.sprintf "%s >%s 2>%s" (Filename.quote bpath)
+                (Filename.quote opath) (Filename.quote epath))
+         in
+         let read_all p =
+           let ic = open_in p in
+           let b = Buffer.create 256 in
+           (try
+              while true do
+                Buffer.add_channel b ic 128
+              done
+            with End_of_file -> ());
+           close_in ic;
+           Buffer.contents b
+         in
+         run = 0 && read_all opath = remove_out
+         && read_all epath = remove_err
+       end
+     with _ -> false);
+  check "interp remove loud"
+    (let loud src =
+       try
+         ignore (run_str src);
+         false
+       with Interp.Runtime_error _ -> true
+     in
+     loud
+       "@extern remove(path: ptr) -> i32\n\
+        @main() -> i32:\nL_E:\n    r = call @remove(0)\n\
+        \    !r\n    return 0\n"
+     && loud
+       "@extern rename(old: ptr, new: ptr) -> i32\n\
+        @const P = utf8:\"/tmp/ocaml_sci_remove_a_a.txt\"\n\
+        @main() -> i32:\nL_E:\n    r = call @rename(0, &P)\n\
+        \    !r\n    return 0\n"
+     && loud
+       "@extern rename(old: ptr, new: ptr) -> i32\n\
+        @const P = utf8:\"/tmp/ocaml_sci_remove_a_a.txt\"\n\
+        @main() -> i32:\nL_E:\n    r = call @rename(&P, 0)\n\
+        \    !r\n    return 0\n")
 
 
 let () =
