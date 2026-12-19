@@ -4124,19 +4124,29 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
  | "EXPIRE"::_, _::k::sec::rest -> (match float_of_string_opt sec with None->Resp.Error "ERR value is not an integer or out of range"|Some sec->let deadline=Unix.gettimeofday()+.sec in let cond=match List.map String.uppercase_ascii rest with []->Some (fun _->true)|["NX"]->Some (fun cur->cur=None)|["XX"]->Some (fun cur->cur<>None)|["GT"]->Some (fun cur->match cur with Some t->deadline>t|None->false)|["LT"]->Some (fun cur->match cur with Some t->deadline<t|None->true)|_->None in (match cond with None->Resp.Error "ERR syntax error"|Some f->if exists k && f (Hashtbl.find_opt expiry k) then (if sec<=0. then remove_all k else Hashtbl.replace expiry k deadline; Resp.Int 1L) else Resp.Int 0L))
  | "TTL"::_, _::k::_ -> (match Hashtbl.find_opt expiry k with Some t when exists k->Resp.Int (Int64.of_float (max 0. (t -. Unix.gettimeofday())))|_->Resp.Int (if exists k then -1L else -2L))
  | "PERSIST"::_, _::k::_ -> if Hashtbl.mem expiry k then (Hashtbl.remove expiry k; Resp.Int 1L) else Resp.Int 0L
- | (("PEXPIRE"|"EXPIREAT"|"PEXPIREAT") as cmd)::_, _::k::v::_ ->
-   (match (try Some (float_of_string v) with _ -> None) with
+ | (("PEXPIRE"|"EXPIREAT"|"PEXPIREAT") as cmd)::_, _::k::v::rest ->
+   (match Int64.of_string_opt v with
     | None -> Resp.Error "ERR value is not an integer or out of range"
     | Some v ->
-      if not (exists k) then Resp.Int 0L
-      else
-        let deadline = match cmd with
-          | "PEXPIRE" -> Unix.gettimeofday() +. v /. 1000.
-          | "EXPIREAT" -> v
-          | _ -> v /. 1000. in
-        if deadline <= Unix.gettimeofday() then remove_all k
-        else Hashtbl.replace expiry k deadline;
-        Resp.Int 1L)
+      let now = Unix.gettimeofday() in
+      let fv = Int64.to_float v in
+      let deadline = match cmd with
+        | "PEXPIRE" -> now +. fv /. 1000.
+        | "EXPIREAT" -> fv
+        | _ -> fv /. 1000. in
+      let cond = match List.map String.uppercase_ascii rest with
+        | [] -> Some (fun _ -> true)
+        | ["NX"] -> Some (fun cur -> cur = None)
+        | ["XX"] -> Some (fun cur -> cur <> None)
+        | ["GT"] -> Some (fun cur -> match cur with Some t -> deadline > t | None -> false)
+        | ["LT"] -> Some (fun cur -> match cur with Some t -> deadline < t | None -> true)
+        | _ -> None in
+      (match cond with
+       | None -> Resp.Error "ERR syntax error"
+       | Some f ->
+         if exists k && f (Hashtbl.find_opt expiry k) then
+           (if deadline <= now then remove_all k else Hashtbl.replace expiry k deadline; Resp.Int 1L)
+         else Resp.Int 0L))
  | "PTTL"::_, _::k::_ -> (match Hashtbl.find_opt expiry k with Some t when exists k -> Resp.Int (Int64.of_float (max 0. ((t -. Unix.gettimeofday()) *. 1000.))) | _ -> Resp.Int (if exists k then -1L else -2L))
  | "EXPIRETIME"::_, _::k::_ -> (match Hashtbl.find_opt expiry k with Some t when exists k -> Resp.Int (Int64.of_float t) | _ -> Resp.Int (if exists k then -1L else -2L))
  | "PEXPIRETIME"::_, _::k::_ -> (match Hashtbl.find_opt expiry k with Some t when exists k -> Resp.Int (Int64.of_float (t *. 1000.)) | _ -> Resp.Int (if exists k then -1L else -2L))
