@@ -100354,6 +100354,84 @@ L_N:
     call @sa_print_bytes(&ERR_MSG, 4)
     return 1
 |}) 0 "v=5050 s=hi\nok\n";
+  run_case "sweep_combo_resweep25" (prelude ^ {|@extern fopen(&path: ptr, &mode: ptr) -> ptr
+@extern fclose(f: ptr) -> i32
+@extern fprintf(f: ptr, &fmt: ptr, ...) -> i32
+@extern fgets(buf: ptr, n: i32, f: ptr) -> ptr
+@extern puts(&s: ptr) -> i32
+@const BIG = repeat:524288 of 'S'
+@const S9 = repeat:9 of 'T'
+@const U = utf8:"U"
+@const PATH = utf8:"sa_combo25_tmp.txt"
+@const MW = utf8:"w"
+@const MR = utf8:"r"
+@const FMT = utf8:"file v=%d"
+@main() -> i32:
+L_E:
+    bp = &BIG
+    b0 = load bp+0 as u8
+    bm = load bp+262144 as u8
+    bl = load bp+524287 as u8
+    bn = load bp+524288 as u8
+    sp = &S9
+    sb = load sp+8 as u8
+    up = &U
+    ub = load up+0 as u8
+    k1 = eq b0, 83
+    k2 = eq bm, 83
+    k3 = eq bl, 83
+    k4 = eq bn, 0
+    k5 = eq sb, 84
+    k6 = eq ub, 85
+    s1 = add k1, k2
+    s2 = add s1, k3
+    s3 = add s2, k4
+    s4 = add s3, k5
+    s = add s4, k6
+    ok = eq s, 6
+    !b0
+    !bm
+    !bl
+    !bn
+    !sb
+    !ub
+    !k1
+    !k2
+    !k3
+    !k4
+    !k5
+    !k6
+    !s1
+    !s2
+    !s3
+    !s4
+    !s
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    fw = call @fopen(&PATH, &MW)
+    r = call @fprintf(fw, &FMT, 7)
+    !r
+    c1 = call @fclose(fw)
+    !c1
+    !fw
+    fr = call @fopen(&PATH, &MR)
+    buf = alloc 64
+    g = call @fgets(&buf, 64, fr)
+    !g
+    p = call @puts(&buf)
+    !p
+    !buf
+    c2 = call @fclose(fr)
+    !c2
+    !fr
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "file v=7\nok\n";
   (* printf subset (printf-eval option A): interpreter printf/
      fflush/putchar/puts mirror libc; %n and unknown conversions
      fail loudly.  Expectations differential-checked vs glibc. *)
