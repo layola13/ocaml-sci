@@ -1425,4 +1425,37 @@ check "client-kill-laddr-tcp-real" (
           cleanup (); ok)
      with _ -> cleanup (); false));
 
-check "object-encoding-real" (ignore (Store.exec ["SET";"oek";"v"]); Store.exec ["OBJECT";"ENCODING";"oek"]=Resp.Bulk (Some "embstr") && Store.exec ["OBJECT";"ENCODING";"nosuchkey123"]=Resp.Bulk None);print_endline "redis tests OK"
+check "object-encoding-strong" (
+  let enc k = Store.exec ["OBJECT";"ENCODING";k] in
+  let set k v = ignore (Store.exec ["SET";k;v]) in
+  set "oe-int" "12345"; set "oe-neg" "-9223372036854775808";
+  set "oe-plus" "+1"; set "oe-zero" "001"; set "oe-negzero" "-0";
+  set "oe-hex" "0x10"; set "oe-big" "9223372036854775808";
+  set "oe-empty" ""; set "oe-44" (String.make 44 'a');
+  set "oe-45" (String.make 45 'a');
+  ignore (Store.exec ["HSET";"oe-hash";"f";"v"]);
+  ignore (Store.exec ["HSET";"oe-hash-big";"f";String.make 65 'x']);
+  ignore (Store.exec ["RPUSH";"oe-list";"a";"b"]);
+  ignore (Store.exec ["SADD";"oe-intset";"1";"2";"-3"]);
+  ignore (Store.exec ["SADD";"oe-set";"1";"a"]);
+  ignore (Store.exec ["ZADD";"oe-zset";"1";"m"]);
+  ignore (Store.exec ["ZADD";"oe-zset-big";"1";String.make 65 'm']);
+  ignore (Store.exec ["XADD";"oe-stream";"*";"f";"v"]);
+  ignore (Store.exec ["PFADD";"oe-hll";"a"]);
+  set "oe-exp" "v"; ignore (Store.exec ["PEXPIRE";"oe-exp";"1"]); Unix.sleepf 0.01;
+  enc "oe-int"=Resp.Bulk (Some "int") && enc "oe-neg"=Resp.Bulk (Some "int")
+  && enc "oe-plus"=Resp.Bulk (Some "embstr") && enc "oe-zero"=Resp.Bulk (Some "embstr")
+  && enc "oe-negzero"=Resp.Bulk (Some "embstr") && enc "oe-hex"=Resp.Bulk (Some "embstr")
+  && enc "oe-big"=Resp.Bulk (Some "embstr") && enc "oe-empty"=Resp.Bulk (Some "embstr")
+  && enc "oe-44"=Resp.Bulk (Some "embstr") && enc "oe-45"=Resp.Bulk (Some "raw")
+  && enc "oe-hash"=Resp.Bulk (Some "listpack") && enc "oe-hash-big"=Resp.Bulk (Some "hashtable")
+  && enc "oe-list"=Resp.Bulk (Some "quicklist")
+  && enc "oe-intset"=Resp.Bulk (Some "intset") && enc "oe-set"=Resp.Bulk (Some "listpack")
+  && enc "oe-zset"=Resp.Bulk (Some "listpack") && enc "oe-zset-big"=Resp.Bulk (Some "skiplist")
+  && enc "oe-stream"=Resp.Bulk (Some "listpacks") && enc "oe-hll"=Resp.Bulk (Some "raw")
+  && enc "oe-missing-xyz"=Resp.Bulk None && enc "oe-exp"=Resp.Bulk None
+  && Store.exec ["object";"encoding";"oe-int"]=Resp.Bulk (Some "int")
+  && (match Store.exec ["OBJECT";"ENCODING"] with Resp.Error _ -> true | _ -> false)
+  && (match Store.exec ["OBJECT";"ENCODING";"oe-int";"extra"] with Resp.Error _ -> true | _ -> false)
+  && (match Store.exec ["OBJECT";"BOGUS";"oe-int"] with Resp.Error _ -> true | _ -> false));
+print_endline "redis tests OK"

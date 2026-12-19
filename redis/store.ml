@@ -1251,7 +1251,26 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
  | "SCAN"::_, _ -> Resp.Array (Some [Resp.Bulk (Some "0"); Resp.Array (Some (Hashtbl.fold (fun k _ a->Resp.Bulk (Some k)::a) tbl []))])
  | "ZSCAN"::_, _::k::_ -> Resp.Array (Some [Resp.Bulk (Some "0"); Resp.Array (Some (match Hashtbl.find_opt zsets k with Some h->Hashtbl.fold (fun m sc a->Resp.Bulk (Some (Printf.sprintf "%g" sc))::Resp.Bulk (Some m)::a) h []|None->[]))])
  | "OBJECT"::"IDLETIME"::_, _::_::k::[] -> if expired k || not (exists k) then Resp.Bulk None else Resp.Int (Int64.of_int (max 0 (int_of_float (Unix.gettimeofday () -. (match Hashtbl.find_opt key_access k with Some t -> t | None -> Unix.gettimeofday ())))))
- | "OBJECT"::"ENCODING"::_, _::_::k::[] -> if expired k || not (exists k) then Resp.Bulk None else Resp.Bulk (Some (match Hashtbl.find_opt tbl k with Some v -> (match int_of_string_opt v with Some _ -> "int" | None -> if String.length v <= 44 then "embstr" else "raw") | None -> if Hashtbl.mem hashes k then "listpack" else if Hashtbl.mem lists k then "quicklist" else if Hashtbl.mem sets k then "listpack" else if Hashtbl.mem zsets k then "listpack" else "raw"))
+ | "OBJECT"::"ENCODING"::_, _::_::k::[] ->
+   if expired k || not (exists k) then Resp.Bulk None
+   else
+     (* Redis encodings: canonical int64 strings are int, <=44B embstr,
+        longer raw; small hash/zset listpack (<=128 entries, <=64B
+        field/member/value) else hashtable/skiplist; all-int small set
+        intset else listpack; list quicklist; stream listpacks; HLL raw. *)
+     let canon_int v = match Int64.of_string_opt v with
+       | Some n -> Int64.to_string n = v | None -> false in
+     Resp.Bulk (Some (match Hashtbl.find_opt tbl k with
+       | Some v -> if canon_int v then "int"
+                   else if String.length v <= 44 then "embstr" else "raw"
+       | None -> (match Hashtbl.find_opt hashes k with
+         | Some h -> if Hashtbl.length h <= 128 && Hashtbl.fold (fun f v a -> a && String.length f <= 64 && String.length v <= 64) h true then "listpack" else "hashtable"
+         | None -> if Hashtbl.mem lists k then "quicklist"
+           else (match Hashtbl.find_opt sets k with
+             | Some h -> if Hashtbl.length h <= 512 && Hashtbl.fold (fun v () a -> a && canon_int v) h true then "intset" else "listpack"
+             | None -> (match Hashtbl.find_opt zsets k with
+               | Some h -> if Hashtbl.length h <= 128 && Hashtbl.fold (fun m _ a -> a && String.length m <= 64) h true then "listpack" else "skiplist"
+               | None -> if Hashtbl.mem streams k then "listpacks" else "raw")))))
  | "OBJECT"::_, _ -> Resp.Error "ERR syntax error"
  | "MEMORY"::_, _ -> Resp.Int 0L
  | "SLOWLOG"::_, _ -> Resp.Array (Some [])
