@@ -19863,39 +19863,33 @@ let interp_snprintf ~name ~cap it args =
   end;
   VInt (Int64.of_int len)
 
-(* sscanf subset (scanf-eval option A): interpreter mirror of
-   the libc sscanf direct-link name in emit_c.  Conversions
-   d/i/u/x/X/o/f/e/E/g/G/a/A/s/c/[/n/%% with suppression,
-   width (0 means none, glibc) and lengths hh/h/l/ll/z/j/t
-   (q=ll); %p, wide c/s, long double, positional parameters,
-   printf-style flags and unknown conversions fail loudly.
-   glibc differential-checked semantics: EOF (-1) only when
-   input failure precedes the first completed assignment or
-   suppressed conversion (%n and %% do not count), match
-   failure stops with the assignment count, %n writes the
-   consumed count uncounted, %i base detection and the 0x
-   prefix consumed even without hex digits, integer overflow
-   clamped at 64 bits then truncated to the length (negative
-   unsigned overflow is ULONG_MAX), float tokens in strtod
-   forms (inf/infinity/nan, hex float, dangling exponent
-   consumed).  Null input/format/destination and a write
-   domain past the destination block fail loudly (glibc
-   segfaults / heap-overflows; safe side, cf. snprintf).
-   scanf/fscanf/getline/getc family stays registered for
-   options B/C. *)
-let interp_sscanf it args =
-  let name = "sscanf" in
-  let input =
-    match printf_cstr it (List.nth args 0) with
-    | Some s -> s
-    | None -> raise (Runtime_error (name ^ ": null input"))
-  in
-  let fmt =
-    match printf_cstr it (List.nth args 1) with
-    | Some s -> s
-    | None -> raise (Runtime_error (name ^ ": null format"))
-  in
-  let idx = ref 2 in
+(* scanf scan core (scanf-eval options A+B): shared by sscanf
+   (string source) and fscanf/scanf (stream source below).
+   Conversions d/i/u/x/X/o/f/e/E/g/G/a/A/s/c/[/n/%% with
+   suppression, width (0 means none, glibc) and lengths
+   hh/h/l/ll/z/j/t (q=ll); %p, wide c/s, long double,
+   positional parameters, printf-style flags and unknown
+   conversions fail loudly.  glibc differential-checked
+   semantics: EOF (-1) only when input failure precedes the
+   first completed assignment (suppressed conversions, %n
+   and %% do not count), match failure stops with the
+   assignment count and consumes the partial token (sign,
+   inf/nan word prefix plus its mismatching byte, hex 0x
+   prefix, bare dot), %n writes this call's consumed count
+   uncounted, %i base detection and the 0x prefix consumed
+   even without hex digits, integer overflow clamped at 64
+   bits then truncated to the length (negative unsigned
+   overflow is ULONG_MAX), float tokens in strtod forms
+   (inf/infinity/nan word matching, hex float incl. 0x.
+   with no hex digit, dangling exponent consumed).  Null
+   format/destination and a write domain past the
+   destination block fail loudly (glibc segfaults /
+   heap-overflows; safe side, cf. snprintf).  Returns the
+   result value, the consumed count and whether the stop
+   was input failure, so the stream wrapper can push back
+   unconsumed lookahead. *)
+let interp_scan ~name ~fmt ~args ~arg0 ~get it =
+  let idx = ref arg0 in
   let next () =
     if !idx < List.length args then begin
       let v = List.nth args !idx in
@@ -19904,10 +19898,8 @@ let interp_sscanf it args =
     end
     else raise (Runtime_error (name ^ ": missing argument"))
   in
-  let ilen = String.length input in
   let pos = ref 0 in
   let count = ref 0 in
-  let done_conv = ref false in
   let stopped = ref false in
   let eof_stop = ref false in
   let is_ws c =
@@ -19915,7 +19907,12 @@ let interp_sscanf it args =
     || c = '\r'
   in
   let skip_ws () =
-    while !pos < ilen && is_ws input.[!pos] do incr pos done
+    let rec loop () =
+      match get !pos with
+      | Some c when is_ws c -> incr pos; loop ()
+      | _ -> ()
+    in
+    loop ()
   in
   let write_bytes v s =
     if is_null v then
@@ -19953,22 +19950,25 @@ let interp_sscanf it args =
     else if c >= 'A' && c <= 'F' then Char.code c - 55
     else 99
   in
-  (* integer item in the width window; None = match failure *)
+  (* integer item in the width window; Error n = match
+     failure consuming n bytes (the sign, glibc) *)
   let scan_int conv width =
     let limit =
-      match width with None -> ilen | Some w -> min ilen (!pos + w)
+      match width with None -> max_int | Some w -> !pos + w
     in
+    let at p = if p < limit then get p else None in
     let p = ref !pos in
     let neg = ref false in
-    if !p < limit && (input.[!p] = '+' || input.[!p] = '-') then begin
-      neg := input.[!p] = '-';
-      incr p
-    end;
+    (match at !p with
+     | Some ('+' | '-') ->
+         neg := (match at !p with Some '-' -> true | _ -> false);
+         incr p
+     | _ -> ());
     let base = ref 10 in
     let prefix = ref false in
     let has_0x () =
-      !p + 1 < limit && input.[!p] = '0'
-      && (input.[!p + 1] = 'x' || input.[!p + 1] = 'X')
+      at !p = Some '0'
+      && (at (!p + 1) = Some 'x' || at (!p + 1) = Some 'X')
     in
     (match conv with
      | 'd' | 'u' -> base := 10
@@ -19986,27 +19986,32 @@ let interp_sscanf it args =
            prefix := true;
            p := !p + 2
          end
-         else if !p < limit && input.[!p] = '0' then base := 8
+         else if at !p = Some '0' then base := 8
          else base := 10);
     let start_digits = !p in
     let acc = ref 0L in
     let overflow = ref false in
-    while !p < limit && digit_val input.[!p] < !base do
-      let dv = Int64.of_int (digit_val input.[!p]) in
-      if not !overflow then begin
-        let b = Int64.of_int !base in
-        if Int64.unsigned_compare !acc
-             (Int64.unsigned_div (Int64.sub (-1L) dv) b)
-           > 0
-        then begin
-          overflow := true;
-          acc := -1L
-        end
-        else acc := Int64.add (Int64.mul !acc b) dv
-      end;
-      incr p
-    done;
-    if !p = start_digits && not !prefix then None
+    let rec digits () =
+      match at !p with
+      | Some c when digit_val c < !base ->
+          let dv = Int64.of_int (digit_val c) in
+          if not !overflow then begin
+            let b = Int64.of_int !base in
+            if Int64.unsigned_compare !acc
+                 (Int64.unsigned_div (Int64.sub (-1L) dv) b)
+               > 0
+            then begin
+              overflow := true;
+              acc := -1L
+            end
+            else acc := Int64.add (Int64.mul !acc b) dv
+          end;
+          incr p;
+          digits ()
+      | _ -> ()
+    in
+    digits ();
+    if !p = start_digits && not !prefix then Error (!p - !pos)
     else begin
       let signed = conv = 'd' || conv = 'i' in
       let value =
@@ -20024,83 +20029,135 @@ let interp_sscanf it args =
         else if !neg then Int64.neg !acc
         else !acc
       in
-      Some (value, !p)
+      Ok (value, !p)
     end
   in
-  (* float item in the width window; None = match failure *)
+  (* float item in the width window; Error n = match failure
+     consuming n bytes (partial token, glibc) *)
   let scan_float width =
     let limit =
-      match width with None -> ilen | Some w -> min ilen (!pos + w)
+      match width with None -> max_int | Some w -> !pos + w
+    in
+    let at p = if p < limit then get p else None in
+    let lower = function
+      | Some c -> Some (Char.lowercase_ascii c)
+      | None -> None
     in
     let p = ref !pos in
-    if !p < limit && (input.[!p] = '+' || input.[!p] = '-') then
-      incr p;
-    let starts word =
-      let wl = String.length word in
-      !p + wl <= limit
-      && String.lowercase_ascii (String.sub input !p wl) = word
-    in
+    let neg = ref false in
+    (match at !p with
+     | Some ('+' | '-') ->
+         neg := (match at !p with Some '-' -> true | _ -> false);
+         incr p
+     | _ -> ());
     let is_digit c = c >= '0' && c <= '9' in
     let is_hex c = digit_val c < 16 in
+    (* word token inf/infinity/nan: matched prefix length and
+       whether a mismatching byte follows inside the window *)
+    let word_prefix word =
+      let wl = String.length word in
+      let k = ref 0 in
+      while !k < wl && lower (at (!p + !k)) = Some word.[!k] do
+        incr k
+      done;
+      (!k, at (!p + !k) <> None)
+    in
     let token_end = ref (-1) in
-    if starts "infinity" then token_end := !p + 8
-    else if starts "inf" then token_end := !p + 3
-    else if starts "nan" then token_end := !p + 3
-    else if !p + 1 < limit && input.[!p] = '0'
-            && (input.[!p + 1] = 'x' || input.[!p + 1] = 'X')
-    then begin
-      (* hex float: 0x hexdigits [. hexdigits] [p sign digits];
-         no hex digit at all is a match failure (glibc) *)
-      let q = ref (!p + 2) in
-      let digits = ref 0 in
-      while !q < limit && is_hex input.[!q] do
-        incr digits;
-        incr q
-      done;
-      if !q < limit && input.[!q] = '.' then begin
-        incr q;
-        while !q < limit && is_hex input.[!q] do
-          incr digits;
-          incr q
-        done
-      end;
-      if !digits > 0 then begin
-        if !q < limit && (input.[!q] = 'p' || input.[!q] = 'P') then begin
-          incr q;
-          if !q < limit && (input.[!q] = '+' || input.[!q] = '-')
-          then incr q;
-          while !q < limit && is_digit input.[!q] do incr q done
-        end;
-        token_end := !q
-      end
-    end
+    let fail_consumed = ref 0 in
+    (match lower (at !p) with
+     | Some 'i' ->
+         let (k, mismatch) = word_prefix "infinity" in
+         if k = 8 then token_end := !p + 8
+         else if k = 3 && not (lower (at (!p + 3)) = Some 'i') then
+           token_end := !p + 3
+         else
+           fail_consumed := (!p - !pos) + k + (if mismatch then 1 else 0)
+     | Some 'n' ->
+         let (k, mismatch) = word_prefix "nan" in
+         if k = 3 then token_end := !p + 3
+         else
+           fail_consumed := (!p - !pos) + k + (if mismatch then 1 else 0)
+     | _ ->
+         if at !p = Some '0'
+            && (at (!p + 1) = Some 'x' || at (!p + 1) = Some 'X')
+         then begin
+           (* hex float: 0x hexdigits [. hexdigits] [p sign
+              digits]; 0x. with no hex digit is a valid zero
+              (glibc), bare 0x a match failure consuming the
+              prefix *)
+           let q = ref (!p + 2) in
+           let digits = ref 0 in
+           let rec hexdigits () =
+             match at !q with
+             | Some c when is_hex c -> incr digits; incr q; hexdigits ()
+             | _ -> ()
+           in
+           hexdigits ();
+           let dot = ref false in
+           if at !q = Some '.' then begin
+             dot := true;
+             incr q;
+             hexdigits ()
+           end;
+           if !digits > 0 then begin
+             (match at !q with
+              | Some ('p' | 'P') ->
+                  incr q;
+                  (match at !q with
+                   | Some ('+' | '-') -> incr q
+                   | _ -> ());
+                  let rec expdigits () =
+                    match at !q with
+                    | Some c when is_digit c -> incr q; expdigits ()
+                    | _ -> ()
+                  in
+                  expdigits ()
+              | _ -> ());
+             token_end := !q
+           end
+           else if !dot then token_end := !q
+           else fail_consumed := (!p - !pos) + 2
+         end
+         else begin
+           let q = ref !p in
+           let digits = ref 0 in
+           let rec decdigits () =
+             match at !q with
+             | Some c when is_digit c -> incr digits; incr q; decdigits ()
+             | _ -> ()
+           in
+           decdigits ();
+           if at !q = Some '.' then begin
+             incr q;
+             decdigits ()
+           end;
+           if !digits > 0 then begin
+             (match at !q with
+              | Some ('e' | 'E') ->
+                  incr q;
+                  (match at !q with
+                   | Some ('+' | '-') -> incr q
+                   | _ -> ());
+                  let rec expdigits () =
+                    match at !q with
+                    | Some c when is_digit c -> incr q; expdigits ()
+                    | _ -> ()
+                  in
+                  expdigits ()
+              | _ -> ());
+             token_end := !q
+           end
+           else fail_consumed := !q - !pos
+         end);
+    if !token_end < 0 then Error !fail_consumed
     else begin
-      let q = ref !p in
-      let digits = ref 0 in
-      while !q < limit && is_digit input.[!q] do
-        incr digits;
-        incr q
+      let buf = Buffer.create (!token_end - !pos) in
+      for k = !pos to !token_end - 1 do
+        match get k with
+        | Some c -> Buffer.add_char buf c
+        | None -> ()
       done;
-      if !q < limit && input.[!q] = '.' then begin
-        incr q;
-        while !q < limit && is_digit input.[!q] do
-          incr digits;
-          incr q
-        done
-      end;
-      if !digits > 0 then begin
-        if !q < limit && (input.[!q] = 'e' || input.[!q] = 'E') then begin
-          incr q;
-          if !q < limit && (input.[!q] = '+' || input.[!q] = '-')
-          then incr q;
-          while !q < limit && is_digit input.[!q] do incr q done
-        end;
-        token_end := !q
-      end
-    end;
-    if !token_end < 0 then None
-    else begin
-      let raw = String.sub input !pos (!token_end - !pos) in
+      let raw = Buffer.contents buf in
       (* strip a dangling exponent for the parser; consumption
          still includes it (glibc) *)
       let m = ref (String.length raw) in
@@ -20112,7 +20169,11 @@ let interp_sscanf it args =
         decr m
       done;
       let tok = String.lowercase_ascii (String.sub raw 0 !m) in
-      Some (float_of_string tok, !token_end)
+      let value =
+        try float_of_string tok
+        with _ -> if !neg then -0.0 else 0.0
+      in
+      Ok (value, !token_end)
     end
   in
   let flen = String.length fmt in
@@ -20124,15 +20185,14 @@ let interp_sscanf it args =
       incr i
     end
     else if c <> '%' then begin
-      if !pos >= ilen then begin
-        eof_stop := true;
-        stopped := true
-      end
-      else if input.[!pos] = c then begin
-        incr pos;
-        incr i
-      end
-      else stopped := true
+      match get !pos with
+      | None ->
+          eof_stop := true;
+          stopped := true
+      | Some ch when ch = c ->
+          incr pos;
+          incr i
+      | Some _ -> stopped := true
     end
     else begin
       incr i;
@@ -20141,12 +20201,12 @@ let interp_sscanf it args =
       if fmt.[!i] = '%' then begin
         incr i;
         skip_ws ();
-        if !pos >= ilen then begin
-          eof_stop := true;
-          stopped := true
-        end
-        else if input.[!pos] = '%' then incr pos
-        else stopped := true
+        match get !pos with
+        | None ->
+            eof_stop := true;
+            stopped := true
+        | Some '%' -> incr pos
+        | Some _ -> stopped := true
       end
       else begin
         let suppress = ref false in
@@ -20205,21 +20265,20 @@ let interp_sscanf it args =
         let conv = fmt.[!i] in
         incr i;
         let dest () = if !suppress then None else Some (next ()) in
-        let assign () =
-          done_conv := true;
-          if not !suppress then incr count
-        in
+        let assign () = if not !suppress then incr count in
         (match conv with
          | 'd' | 'i' | 'u' | 'x' | 'X' | 'o' ->
              skip_ws ();
-             if !pos >= ilen then begin
+             if get !pos = None then begin
                eof_stop := true;
                stopped := true
              end
              else
                (match scan_int conv !width with
-                | None -> stopped := true
-                | Some (value, p) ->
+                | Error consumed ->
+                    pos := !pos + consumed;
+                    stopped := true
+                | Ok (value, p) ->
                     pos := p;
                     (match dest () with
                      | Some v -> write_int v !nbytes value
@@ -20231,14 +20290,16 @@ let interp_sscanf it args =
                  (Runtime_error
                     (name ^ ": unsupported float length"));
              skip_ws ();
-             if !pos >= ilen then begin
+             if get !pos = None then begin
                eof_stop := true;
                stopped := true
              end
              else
                (match scan_float !width with
-                | None -> stopped := true
-                | Some (value, p) ->
+                | Error consumed ->
+                    pos := !pos + consumed;
+                    stopped := true
+                | Ok (value, p) ->
                     pos := p;
                     (match dest () with
                      | Some v ->
@@ -20255,42 +20316,52 @@ let interp_sscanf it args =
              if !length = `Long || !length = `LongLong then
                raise (Runtime_error (name ^ ": wide string unsupported"));
              skip_ws ();
-             if !pos >= ilen then begin
+             if get !pos = None then begin
                eof_stop := true;
                stopped := true
              end
              else begin
                let limit =
-                 match !width with
-                 | None -> ilen
-                 | Some w -> min ilen (!pos + w)
+                 match !width with None -> max_int | Some w -> !pos + w
                in
-               let start = !pos in
-               while !pos < limit && not (is_ws input.[!pos]) do
-                 incr pos
-               done;
+               let buf = Buffer.create 32 in
+               let rec take () =
+                 if !pos < limit then
+                   match get !pos with
+                   | Some ch when not (is_ws ch) ->
+                       Buffer.add_char buf ch;
+                       incr pos;
+                       take ()
+                   | _ -> ()
+               in
+               take ();
                (match dest () with
-                | Some v ->
-                    write_bytes v
-                      (String.sub input start (!pos - start) ^ "\000")
+                | Some v -> write_bytes v (Buffer.contents buf ^ "\000")
                 | None -> ());
                assign ()
              end
          | 'c' ->
              if !length = `Long || !length = `LongLong then
                raise (Runtime_error (name ^ ": wide char unsupported"));
-             if !pos >= ilen then begin
+             if get !pos = None then begin
                eof_stop := true;
                stopped := true
              end
              else begin
                let want = match !width with None -> 1 | Some w -> w in
-               let take = min want (ilen - !pos) in
-               let start = !pos in
-               pos := !pos + take;
+               let buf = Buffer.create want in
+               let rec take n =
+                 if n > 0 then
+                   match get !pos with
+                   | Some ch ->
+                       Buffer.add_char buf ch;
+                       incr pos;
+                       take (n - 1)
+                   | None -> ()
+               in
+               take want;
                (match dest () with
-                | Some v ->
-                    write_bytes v (String.sub input start take)
+                | Some v -> write_bytes v (Buffer.contents buf)
                 | None -> ());
                assign ()
              end
@@ -20330,29 +20401,30 @@ let interp_sscanf it args =
              if not !closed then
                raise
                  (Runtime_error (name ^ ": unterminated scanset"));
-             if !pos >= ilen then begin
+             if get !pos = None then begin
                eof_stop := true;
                stopped := true
              end
              else begin
                let limit =
-                 match !width with
-                 | None -> ilen
-                 | Some w -> min ilen (!pos + w)
+                 match !width with None -> max_int | Some w -> !pos + w
                in
-               let start = !pos in
-               while !pos < limit
-                     && (set.(Char.code input.[!pos]) <> !negate)
-               do
-                 incr pos
-               done;
-               if !pos = start then stopped := true
+               let buf = Buffer.create 32 in
+               let rec take () =
+                 if !pos < limit then
+                   match get !pos with
+                   | Some ch
+                     when set.(Char.code ch) <> !negate ->
+                       Buffer.add_char buf ch;
+                       incr pos;
+                       take ()
+                   | _ -> ()
+               in
+               take ();
+               if Buffer.length buf = 0 then stopped := true
                else begin
                  (match dest () with
-                  | Some v ->
-                      write_bytes v
-                        (String.sub input start (!pos - start)
-                         ^ "\000")
+                  | Some v -> write_bytes v (Buffer.contents buf ^ "\000")
                   | None -> ());
                  assign ()
                end
@@ -20369,8 +20441,29 @@ let interp_sscanf it args =
       end
     end
   done;
-  if !eof_stop && !count = 0 && not !done_conv then VInt (-1L)
-  else VInt (Int64.of_int !count)
+  let result =
+    if !eof_stop && !count = 0 then VInt (-1L)
+    else VInt (Int64.of_int !count)
+  in
+  (result, !pos, !eof_stop)
+
+let interp_sscanf it args =
+  let input =
+    match printf_cstr it (List.nth args 0) with
+    | Some s -> s
+    | None -> raise (Runtime_error "sscanf: null input")
+  in
+  let fmt =
+    match printf_cstr it (List.nth args 1) with
+    | Some s -> s
+    | None -> raise (Runtime_error "sscanf: null format")
+  in
+  let ilen = String.length input in
+  let get i = if i < ilen then Some input.[i] else None in
+  let (result, _, _) =
+    interp_scan ~name:"sscanf" ~fmt ~args ~arg0:2 ~get it
+  in
+  result
 
 (* stdio file model (file-model-eval option A): fopen returns a
    VInt handle in the fs number segment (fs_files table, shared
@@ -20565,9 +20658,9 @@ let interp_fputs it args =
   if failed then (snd (file_flags it h)) := true;
   if failed then VInt (-1L) else VInt 1L
 
-let interp_fputc it args =
+let interp_fputc ~name it args =
   let b = Int64.to_int (Int64.logand (to_int64 (List.nth args 0)) 0xFFL) in
-  let (h, fd) = file_stream_h it "fputc" (List.nth args 1) in
+  let (h, fd) = file_stream_h it name (List.nth args 1) in
   file_discard_pushback it h;
   let (_, failed) =
     file_write_all fd (Bytes.make 1 (Char.chr b))
@@ -20575,8 +20668,8 @@ let interp_fputc it args =
   if failed then (snd (file_flags it h)) := true;
   if failed then VInt (-1L) else VInt (Int64.of_int b)
 
-let interp_fgetc it args =
-  let (h, fd) = file_stream_h it "fgetc" (List.hd args) in
+let interp_fgetc ~name it args =
+  let (h, fd) = file_stream_h it name (List.hd args) in
   let b = file_read_byte it h fd in
   if b < 0 then VInt (-1L) else VInt (Int64.of_int b)
 
@@ -20814,6 +20907,77 @@ let interp_perror it args =
   in
   it.stderr_cb (line ^ "\n");
   VInt 0L
+
+(* scanf B (scanf-eval option B): fscanf/scanf run the scan
+   core over a stream byte source -- bytes are buffered on
+   demand through file_read_byte (pushback first, EOF/error
+   indicators set like glibc, lookahead at end-of-file sets
+   feof), and unconsumed lookahead is pushed back at the
+   end, so ftell and the next read see exactly the bytes
+   glibc would leave.  scanf/getchar use fd 0 with a stdin
+   pushback slot (handle -1 in the file tables); the slot
+   is invisible to sa_std read(0), so mixing scanf with raw
+   stdin reads can lose pushed-back bytes (registered, cf.
+   scanf-eval).  A read error before the first assignment
+   returns EOF with the error indicator restored (glibc
+   fscanf on a write-only stream: -1, feof/ferror clear). *)
+let interp_scan_stream ~name ~h ~fd ~fmt ~args ~arg0 it =
+  let buf = Buffer.create 64 in
+  let eof = ref false in
+  let read_error = ref false in
+  let err_before = !(snd (file_flags it h)) in
+  let get i =
+    while Buffer.length buf <= i && not !eof do
+      let b = file_read_byte it h fd in
+      if b >= 0 then Buffer.add_char buf (Char.chr b)
+      else begin
+        eof := true;
+        if b = -2 then read_error := true
+      end
+    done;
+    if i < Buffer.length buf then Some (Buffer.nth buf i) else None
+  in
+  let finish consumed =
+    let rest = ref [] in
+    for k = Buffer.length buf - 1 downto consumed do
+      rest := Char.code (Buffer.nth buf k) :: !rest
+    done;
+    (file_pushback it h) := !rest @ !(file_pushback it h)
+  in
+  match
+    (try Ok (interp_scan ~name ~fmt ~args ~arg0 ~get it)
+     with exn -> Error exn)
+  with
+  | Error exn ->
+      finish 0;
+      raise exn
+  | Ok (result, consumed, eof_stop) ->
+      finish consumed;
+      if !read_error && eof_stop && result = VInt (-1L) then
+        (snd (file_flags it h)) := err_before;
+      result
+
+let interp_fscanf it args =
+  let (h, fd) = file_stream_h it "fscanf" (List.nth args 0) in
+  let fmt =
+    match printf_cstr it (List.nth args 1) with
+    | Some s -> s
+    | None -> raise (Runtime_error "fscanf: null format")
+  in
+  interp_scan_stream ~name:"fscanf" ~h ~fd ~fmt ~args ~arg0:2 it
+
+let interp_scanf it args =
+  let fmt =
+    match printf_cstr it (List.nth args 0) with
+    | Some s -> s
+    | None -> raise (Runtime_error "scanf: null format")
+  in
+  interp_scan_stream ~name:"scanf" ~h:(-1) ~fd:Unix.stdin ~fmt ~args
+    ~arg0:1 it
+
+let interp_getchar it =
+  let b = file_read_byte it (-1) Unix.stdin in
+  if b < 0 then VInt (-1L) else VInt (Int64.of_int b)
 
 let rec exec it fsig args =
   it.depth := !(it.depth) + 1;
@@ -27071,6 +27235,13 @@ and call_builtin it name args =
   | "sscanf" ->
       ignore (need 1);
       interp_sscanf it args
+  | "fscanf" ->
+      ignore (need 1);
+      interp_fscanf it args
+  | "scanf" ->
+      ignore (need 0);
+      interp_scanf it args
+  | "getchar" -> interp_getchar it
   | "fflush" ->
       let v = need 0 in
       if not (is_null v) then ignore (file_stream it "fflush" v);
@@ -27099,10 +27270,16 @@ and call_builtin it name args =
       interp_fputs it args
   | "fputc" ->
       ignore (need 1);
-      interp_fputc it args
+      interp_fputc ~name:"fputc" it args
+  | "putc" ->
+      ignore (need 1);
+      interp_fputc ~name:"putc" it args
   | "fgetc" ->
       ignore (need 0);
-      interp_fgetc it args
+      interp_fgetc ~name:"fgetc" it args
+  | "getc" ->
+      ignore (need 0);
+      interp_fgetc ~name:"getc" it args
   | "fgets" ->
       ignore (need 2);
       interp_fgets it args

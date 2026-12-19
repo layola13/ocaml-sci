@@ -481223,6 +481223,102 @@ L_N:
     call @sa_print_bytes(&ERR_MSG, 4)
     return 1
 |}) 0 "scan r=3 a=7 s=hi d=2.50 n=8\nok\n";
+  run_case "sweep_combo_resweep29" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@extern fopen(&path: ptr, &mode: ptr) -> ptr
+@extern fclose(stream: ptr) -> i32
+@extern fputs(&s: ptr, stream: ptr) -> i32
+@extern rewind(stream: ptr) -> void
+@extern ftell(stream: ptr) -> i64
+@extern fscanf(stream: ptr, &fmt: ptr, ...) -> i32
+@extern getc(stream: ptr) -> i32
+@extern printf(&fmt: ptr, ...) -> i32
+@const BIG = repeat:8388608 of 'Y'
+@const S13 = repeat:13 of 'Z'
+@const U = utf8:"a"
+@const PATH = utf8:"/tmp/ocaml_sci_resweep29_probe.txt"
+@const MWP = utf8:"w+"
+@const DATA = utf8:"9 yo 3.5"
+@const F = utf8:"%d %s %lf%n"
+@const FMT = utf8:"scan r=%d a=%d s=%s d=%.2f n=%d c=%d t=%ld\n"
+@main() -> i32:
+L_E:
+    bp = &BIG
+    b0 = load bp+0 as u8
+    bm = load bp+4194304 as u8
+    bl = load bp+8388607 as u8
+    bn = load bp+8388608 as u8
+    sp0 = &S13
+    sb = load sp0+12 as u8
+    up = &U
+    ub = load up+0 as u8
+    k1 = eq b0, 89
+    k2 = eq bm, 89
+    k3 = eq bl, 89
+    k4 = eq bn, 0
+    k5 = eq sb, 90
+    k6 = eq ub, 97
+    s1 = add k1, k2
+    s2 = add s1, k3
+    s3 = add s2, k4
+    s4 = add s3, k5
+    s = add s4, k6
+    ok = eq s, 6
+    !b0
+    !bm
+    !bl
+    !bn
+    !sb
+    !ub
+    !k1
+    !k2
+    !k3
+    !k4
+    !k5
+    !k6
+    !s1
+    !s2
+    !s3
+    !s4
+    !s
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    buf = alloc 128
+    p8 = ptr_add buf, 8
+    p72 = ptr_add buf, 72
+    p80 = ptr_add buf, 80
+    f = call @fopen(&PATH, &MWP)
+    w = call @fputs(&DATA, f)
+    !w
+    call @rewind(f)
+    r = call @fscanf(f, &F, buf, p8, p72, p80)
+    a = load buf+0 as i32
+    d = load buf+72 as f64
+    n = load buf+80 as i32
+    c = call @getc(f)
+    t = call @ftell(f)
+    q = call @printf(&FMT, r, a, p8, d, n, c, t)
+    !q
+    !r
+    !a
+    !d
+    !n
+    !c
+    !t
+    x = call @fclose(f)
+    !x
+    !f
+    !p8
+    !p72
+    !p80
+    !buf
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "scan r=3 a=9 s=yo d=3.50 n=8 c=-1 t=8\nok\n";
   (* printf subset (printf-eval option A): interpreter printf/
      fflush/putchar/puts mirror libc; %n and unknown conversions
      fail loudly.  Expectations differential-checked vs glibc. *)
@@ -482470,6 +482566,233 @@ L_E:
            @const F = utf8:\"%\"\n\
            @main() -> i32:\nL_E:\n    buf = alloc 16\n\
            \    r = call @sscanf(&IN, &F, buf)\n\
+           \    !r\n    !buf\n    return 0\n");
+  (* scanf B (scanf-eval option B): fscanf/scanf/getc/getchar/
+     putc on the sscanf scan core over a stream byte source
+     (unmatched lookahead pushed back, partial-token match
+     failure consumes the partial token, EOF -1 before the
+     first assignment completes even after a suppressed
+     conversion, %n counts this call's consumption); the five
+     names join the emit_c libc direct set (weak stubs
+     conflicted with stdio.h / shadowed libc).  Null/bad
+     streams and unknown conversions fail loudly.
+     Expectations differential-checked vs glibc. *)
+  run_case "scanf_b" (prelude ^ {|@extern fopen(&path: ptr, &mode: ptr) -> ptr
+@extern fclose(stream: ptr) -> i32
+@extern fputs(&s: ptr, stream: ptr) -> i32
+@extern rewind(stream: ptr) -> void
+@extern ftell(stream: ptr) -> i64
+@extern feof(stream: ptr) -> i32
+@extern fscanf(stream: ptr, &fmt: ptr, ...) -> i32
+@extern getc(stream: ptr) -> i32
+@extern putc(c: i32, stream: ptr) -> i32
+@extern printf(&fmt: ptr, ...) -> i32
+@const PATH = utf8:"/tmp/ocaml_sci_scanf_b_probe.txt"
+@const MWP = utf8:"w+"
+@const DATA = utf8:"42 hi 1.5 ff rest"
+@const F1 = utf8:"%d %s %lf%n"
+@const FX = utf8:"%x"
+@const FS = utf8:"%s"
+@const FD = utf8:"%d"
+@const F2 = utf8:"%*d%d"
+@const FO1 = utf8:"r=%d a=%d s=%s d=%.2f n=%d pos=%ld\n"
+@const FO2 = utf8:"r=%d u=%u c=%c s=%s eofr=%d fe=%d\n"
+@const XDATA = utf8:"x"
+@const SDATA = utf8:"7"
+@const FO3 = utf8:"fail=%d c=%c supp=%d\n"
+@main() -> i32:
+L_E:
+    buf = alloc 128
+    p8 = ptr_add buf, 8
+    p72 = ptr_add buf, 72
+    p80 = ptr_add buf, 80
+    p88 = ptr_add buf, 88
+    f = call @fopen(&PATH, &MWP)
+    w = call @fputs(&DATA, f)
+    !w
+    call @rewind(f)
+    r = call @fscanf(f, &F1, buf, p8, p72, p88)
+    a = load buf+0 as i32
+    d = load buf+72 as f64
+    n = load buf+88 as i32
+    pos = call @ftell(f)
+    q = call @printf(&FO1, r, a, p8, d, n, pos)
+    !q
+    !r
+    !a
+    !d
+    !n
+    !pos
+    r = call @fscanf(f, &FX, p80)
+    u = load buf+80 as u32
+    c = call @getc(f)
+    r2 = call @fscanf(f, &FS, p8)
+    !r2
+    eofr = call @fscanf(f, &FD, buf)
+    fe = call @feof(f)
+    q = call @printf(&FO2, r, u, c, p8, eofr, fe)
+    !q
+    !r
+    !u
+    !c
+    !eofr
+    !fe
+    x = call @fclose(f)
+    !x
+    !f
+    f = call @fopen(&PATH, &MWP)
+    w = call @fputs(&XDATA, f)
+    !w
+    call @rewind(f)
+    fail = call @fscanf(f, &FD, buf)
+    c = call @getc(f)
+    x = call @fclose(f)
+    !x
+    !f
+    f = call @fopen(&PATH, &MWP)
+    w = call @putc(55, f)
+    !w
+    call @rewind(f)
+    supp = call @fscanf(f, &F2, buf)
+    q = call @printf(&FO3, fail, c, supp)
+    !q
+    !fail
+    !c
+    !supp
+    x = call @fclose(f)
+    !x
+    !f
+    !p8
+    !p72
+    !p80
+    !p88
+    !buf
+    return 0
+|}) 0
+    "r=3 a=42 s=hi d=1.50 n=9 pos=9\n\
+     r=1 u=255 c=  s=rest eofr=-1 fe=1\n\
+     fail=0 c=x supp=-1\n";
+  expect_run "interp scanf b"
+    {|@extern fopen(&path: ptr, &mode: ptr) -> ptr
+@extern fclose(stream: ptr) -> i32
+@extern fputs(&s: ptr, stream: ptr) -> i32
+@extern rewind(stream: ptr) -> void
+@extern ftell(stream: ptr) -> i64
+@extern feof(stream: ptr) -> i32
+@extern fscanf(stream: ptr, &fmt: ptr, ...) -> i32
+@extern getc(stream: ptr) -> i32
+@extern putc(c: i32, stream: ptr) -> i32
+@extern printf(&fmt: ptr, ...) -> i32
+@const PATH = utf8:"/tmp/ocaml_sci_scanf_b_probe.txt"
+@const MWP = utf8:"w+"
+@const DATA = utf8:"42 hi 1.5 ff rest"
+@const F1 = utf8:"%d %s %lf%n"
+@const FX = utf8:"%x"
+@const FS = utf8:"%s"
+@const FD = utf8:"%d"
+@const F2 = utf8:"%*d%d"
+@const FO1 = utf8:"r=%d a=%d s=%s d=%.2f n=%d pos=%ld\n"
+@const FO2 = utf8:"r=%d u=%u c=%c s=%s eofr=%d fe=%d\n"
+@const XDATA = utf8:"x"
+@const SDATA = utf8:"7"
+@const FO3 = utf8:"fail=%d c=%c supp=%d\n"
+@main() -> i32:
+L_E:
+    buf = alloc 128
+    p8 = ptr_add buf, 8
+    p72 = ptr_add buf, 72
+    p80 = ptr_add buf, 80
+    p88 = ptr_add buf, 88
+    f = call @fopen(&PATH, &MWP)
+    w = call @fputs(&DATA, f)
+    !w
+    call @rewind(f)
+    r = call @fscanf(f, &F1, buf, p8, p72, p88)
+    a = load buf+0 as i32
+    d = load buf+72 as f64
+    n = load buf+88 as i32
+    pos = call @ftell(f)
+    q = call @printf(&FO1, r, a, p8, d, n, pos)
+    !q
+    !r
+    !a
+    !d
+    !n
+    !pos
+    r = call @fscanf(f, &FX, p80)
+    u = load buf+80 as u32
+    c = call @getc(f)
+    r2 = call @fscanf(f, &FS, p8)
+    !r2
+    eofr = call @fscanf(f, &FD, buf)
+    fe = call @feof(f)
+    q = call @printf(&FO2, r, u, c, p8, eofr, fe)
+    !q
+    !r
+    !u
+    !c
+    !eofr
+    !fe
+    x = call @fclose(f)
+    !x
+    !f
+    f = call @fopen(&PATH, &MWP)
+    w = call @fputs(&XDATA, f)
+    !w
+    call @rewind(f)
+    fail = call @fscanf(f, &FD, buf)
+    c = call @getc(f)
+    x = call @fclose(f)
+    !x
+    !f
+    f = call @fopen(&PATH, &MWP)
+    w = call @putc(55, f)
+    !w
+    call @rewind(f)
+    supp = call @fscanf(f, &F2, buf)
+    q = call @printf(&FO3, fail, c, supp)
+    !q
+    !fail
+    !c
+    !supp
+    x = call @fclose(f)
+    !x
+    !f
+    !p8
+    !p72
+    !p80
+    !p88
+    !buf
+    return 0
+|} 0
+    "r=3 a=42 s=hi d=1.50 n=9 pos=9\n\
+     r=1 u=255 c=  s=rest eofr=-1 fe=1\n\
+     fail=0 c=x supp=-1\n";
+  check "interp scanf b loud"
+    (let loud src =
+       try
+         ignore (run_str src);
+         false
+       with Interp.Runtime_error _ -> true
+     in
+     loud
+       "@extern fscanf(stream: ptr, &fmt: ptr, ...) -> i32\n\
+        @const F = utf8:\"%d\"\n\
+        @main() -> i32:\nL_E:\n    buf = alloc 16\n\
+        \    r = call @fscanf(0, &F, buf)\n\
+        \    !r\n    !buf\n    return 0\n"
+     && loud
+          "@extern getc(stream: ptr) -> i32\n\
+           @main() -> i32:\nL_E:\n    r = call @getc(0)\n\
+           \    !r\n    return 0\n"
+     && loud
+          "@extern putc(c: i32, stream: ptr) -> i32\n\
+           @main() -> i32:\nL_E:\n    r = call @putc(65, 0)\n\
+           \    !r\n    return 0\n"
+     && loud
+          "@extern scanf(fmt: ptr, ...) -> i32\n\
+           @main() -> i32:\nL_E:\n    buf = alloc 16\n\
+           \    r = call @scanf(0, buf)\n\
            \    !r\n    !buf\n    return 0\n");
   (* fd/parse_float mirror (abort-sentinel eval found 4 names
      outside the ruled stub families): fd_open/fd_read/fd_close
