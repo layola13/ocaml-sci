@@ -2443,3 +2443,24 @@ target_marker_of 改 tt_lo 去每行 ref。
 705,535B 哈希不变。普查 1942/1942，
 test_wasm 76/76，缺口 0。契约项仍
 等裁决。详见 RESULT-WASM-UNIT140.md。
+
+## unit141 自选热点
+
+定价：si classify 24.7（assign_call
+12.3）、963 collect_file 21.7
+（read_split 7.2、forbidden 7.0、
+macros 3.9、import_scan 2.6）。落地：
+数值操作数扫描状态传递（pit_scan/
+iip_scan/pva_scan，去每数值操作数
+3 ref + go 闭包）、fold_defs 状态
+传递 fd_scan（去每行 4 ref + emit_upto
+闭包）、decode_string_literal/
+decode_escape_bytes 尾扫描 dsl_scan/
+deb_scan。累计 A/B 963_check -3.2%/
+反序基线慢 2.5% 方向一致、si_build
+-1.4%、963_build -2.8%，si_check
+噪声披露。探针 34 例逐字同。
+examples186 705,535B 哈希不变。普查
+1942/1942，test_wasm 76/76，缺口 0。
+契约项仍等裁决。详见
+RESULT-WASM-UNIT141.md。
