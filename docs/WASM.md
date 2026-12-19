@@ -1894,3 +1894,25 @@ site_count 早退评估无用（si 10/10 全
 （703,075B）。普查 1942/1942，
 test_wasm 76/76，缺口 0。契约项仍等
 裁决。详见 RESULT-WASM-UNIT109.md。
+
+## unit110 运行时性能：base64 SWAR
+
+定价（中位11）：base64url_dec64 458、
+b64dec60 285、base64url_enc48 154
+ns/iter；宿主地板 md5/sha256/sha1
+2672-2887、parse_float+fmt_f64 2000；
+string_repeat/concat 1963-2997 但返回
+宿主 handle，内建需改契约不做。110b
+b64dec/base64url_decode SWAR 字环
+（8字→6B，掩码范围判定+精确等值掩码+
+折叠字母值+打包，256值×8位穷举验证，
+无效字落回标量精确停/坏组前缀）：
+285→153、458→212。110c
+base64url_encode SWAR（6B→8字，值打包+
+无分支字符映射，字载入越尾仅内存内）：
+154→118。探针扩长例内建 vs 宿主逐字节
+同。examples186 发射 703,075→716,631B
+（SWAR 体+探针，披露）。普查
+1942/1942，test_wasm 76/76，缺口 0。
+契约项仍等裁决。详见
+RESULT-WASM-UNIT110.md。
