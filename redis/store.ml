@@ -985,7 +985,7 @@ let acl_categories : (string * string list) list =
       "flushall"; "flushdb"; "keys"; "memory|usage"; "object|encoding";
       "object|freq"; "object|help"; "object|idletime"; "object|refcount";
       "persist"; "pexpire"; "pexpireat"; "pexpiretime"; "pttl";
-      "randomkey"; "rename"; "renamenx"; "restore"; "scan"; "sort";
+      "randomkey"; "rename"; "renamenx"; "restore"; "scan"; "sort"; "sort_ro";
       "touch"; "ttl"; "type"; "unlink"]);
     ("read",
      ["bitcount"; "bitfield_ro"; "bitpos"; "dbsize"; "dump"; "exists";
@@ -997,7 +997,7 @@ let acl_categories : (string * string list) list =
       "object|encoding"; "object|freq"; "object|idletime";
       "object|refcount"; "pfcount"; "pttl"; "randomkey"; "scan"; "scard";
       "sdiff"; "sinter"; "sintercard"; "sismember"; "smembers";
-      "smismember"; "sort"; "srandmember"; "sscan"; "strlen"; "sunion";
+      "smismember"; "sort"; "sort_ro"; "srandmember"; "sscan"; "strlen"; "sunion";
       "ttl"; "type"; "xinfo"; "xlen"; "xpending"; "xrange"; "xread";
       "xrevrange"; "zcard"; "zcount"; "zdiff"; "zinter"; "zintercard";
       "zlexcount"; "zmscore"; "zrandmember"; "zrange"; "zscan"; "zscore"]);
@@ -1076,7 +1076,7 @@ let acl_categories : (string * string list) list =
       "memory|doctor"; "memory|malloc-stats";
       "memory|purge"; "memory|stats"; "memory|usage"; "mget"; "mset";
       "pubsub|channels"; "scan"; "script|help"; "script|kill"; "sdiff"; "sinter"; "smembers";
-      "sort"; "sscan"; "sunion"; "xinfo"; "xrange"; "xread"; "xrevrange";
+      "sort"; "sort_ro"; "sscan"; "sunion"; "xinfo"; "xrange"; "xread"; "xrevrange";
       "zrange"; "zscan"; "zunion"]);
     ("blocking", ["brpoplpush"; "xread"; "xreadgroup"]);
     ("dangerous",
@@ -3547,6 +3547,7 @@ let command_table : command_info list = [
   { ci_name = "smismember"; ci_arity = -3; ci_flags = ["readonly"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "set"; ci_summary = "Returns the membership associated with the given elements for a set" };
   { ci_name = "smove"; ci_arity = 4; ci_flags = ["write"]; ci_first = 1; ci_last = 2; ci_step = 1; ci_group = "set"; ci_summary = "Move a member from one set to another" };
   { ci_name = "sort"; ci_arity = -2; ci_flags = ["readonly"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "generic"; ci_summary = "Sort the elements in a list, set or sorted set" };
+  { ci_name = "sort_ro"; ci_arity = -2; ci_flags = ["readonly"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "generic"; ci_summary = "Sort the elements in a list, set or sorted set. Read-only variant of SORT" };
   { ci_name = "spop"; ci_arity = -2; ci_flags = ["write"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "set"; ci_summary = "Remove and return one or multiple random members from a set" };
   { ci_name = "srandmember"; ci_arity = -2; ci_flags = ["write"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "set"; ci_summary = "Get one or multiple random members from a set" };
   { ci_name = "srem"; ci_arity = -3; ci_flags = ["write"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "set"; ci_summary = "Remove one or more members from a set" };
@@ -5412,9 +5413,11 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
         bt n m; Resp.Bulk (Some (Buffer.contents buf))
       end)
  | "LCS"::_, _ -> Resp.Error "ERR wrong number of arguments for 'lcs' command"
- | "SORT"::_, _::k::rest ->
+ | (("SORT"|"SORT_RO") as cmd)::_, _::k::rest ->
    (* SORT key [BY pattern] [LIMIT offset count] [GET pattern ...]
              [ASC|DESC] [ALPHA] [STORE destination]
+      SORT_RO is the read-only variant: same options minus STORE,
+      which it rejects with Redis's exact error.
       Source: list/set/zset; missing key -> empty; other type -> WRONGTYPE.
       BY nosort keeps source order; BY pattern looks up pattern with '*'
       replaced by the element (string key, or hash field via "key->field").
@@ -5457,7 +5460,9 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
      | x::r when String.uppercase_ascii x = "ALPHA" ->
        parse by limit gets desc true store r
      | x::dst::r when String.uppercase_ascii x = "STORE" ->
-       if store <> None then Error "ERR syntax error"
+       if cmd = "SORT_RO" then
+         Error "ERR SORT_RO does not support the STORE option"
+       else if store <> None then Error "ERR syntax error"
        else parse by limit gets desc alpha (Some dst) r
      | _ -> Error "ERR syntax error" in
    (match parse None None [] false false None rest with
@@ -5513,7 +5518,10 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
                    (ref (List.map (Option.value ~default:"") values));
                Resp.Int (Int64.of_int (List.length values))
              | None -> Resp.Array (Some (List.map (fun v -> Resp.Bulk v) values))))))
- | "SORT"::_, _ -> Resp.Error "ERR wrong number of arguments for 'sort' command"
+ | (("SORT"|"SORT_RO") as cmd)::_, _ ->
+   Resp.Error (Printf.sprintf
+     "ERR wrong number of arguments for '%s' command"
+     (String.lowercase_ascii cmd))
  | "HRANDFIELD"::_, _::k::rest -> (match Hashtbl.find_opt hashes k with Some h -> let fields=Hashtbl.fold (fun x v a->(x,v)::a) h [] in (match rest with [] -> (match fields with (f,_)::_ -> Resp.Bulk (Some f) | [] -> Resp.Bulk None) | cnt::_ -> let n=match int_of_string_opt cnt with Some x->x|None->0 in let picked=List.filteri (fun i _->i<abs n) fields in if List.mem "WITHVALUES" rest then Resp.Array (Some (List.concat_map (fun (f,v)->[Resp.Bulk (Some f);Resp.Bulk (Some v)]) picked)) else Resp.Array (Some (List.map (fun (f,_)->Resp.Bulk (Some f)) picked))) | None -> if Hashtbl.mem tbl k then Resp.Error "WRONGTYPE Operation against a key holding the wrong kind of value" else (match rest with []->Resp.Bulk None|_->Resp.Array (Some [])))
  | "HGETDEL"::_, _::k::"FIELDS"::_::rest -> (match Hashtbl.find_opt hashes k with Some h -> Resp.Array (Some (List.map (fun f -> let v=Hashtbl.find_opt h f in Hashtbl.remove h f; match v with Some x->Resp.Bulk (Some x)|None->Resp.Bulk None) rest)) | None -> Resp.Array (Some (List.map (fun _->Resp.Bulk None) rest)))
  | "HGETEX"::_, _::k::rest -> let fields=(let rec go=function "FIELDS"::_::fs->fs|_::tl->go tl|[]->[] in go rest) in (match Hashtbl.find_opt hashes k with Some h -> Resp.Array (Some (List.map (fun f -> match Hashtbl.find_opt h f with Some x->Resp.Bulk (Some x)|None->Resp.Bulk None) fields)) | None -> if Hashtbl.mem tbl k || Hashtbl.mem lists k || Hashtbl.mem sets k || Hashtbl.mem zsets k then Resp.Error "WRONGTYPE Operation against a key holding the wrong kind of value" else Resp.Array (Some (List.map (fun _->Resp.Bulk None) fields)))

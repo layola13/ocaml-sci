@@ -2925,4 +2925,46 @@ check "geohash-command-table"
      && List.mem (Resp.Bulk (Some "@read")) cats
      && List.mem (Resp.Bulk (Some "@slow")) cats
    | _ -> false);
+check "sort-ro-real"
+  (ignore (Store.exec ["DEL";"srol"]);
+   ignore (Store.exec ["RPUSH";"srol";"10";"2";"1"]);
+   Store.exec ["SORT_RO";"srol"]
+     = Resp.Array (Some [Resp.Bulk (Some "1"); Resp.Bulk (Some "2");
+                         Resp.Bulk (Some "10")])
+   && Store.exec ["SORT_RO";"srol";"DESC";"LIMIT";"0";"2"]
+      = Resp.Array (Some [Resp.Bulk (Some "10"); Resp.Bulk (Some "2")])
+   && Store.exec ["SORT_RO";"sro-missing"] = Resp.Array (Some [])
+   && (ignore (Store.exec ["SADD";"sros";"b";"a"]);
+       Store.exec ["SORT_RO";"sros";"ALPHA"]
+       = Resp.Array (Some [Resp.Bulk (Some "a"); Resp.Bulk (Some "b")]))
+   && (ignore (Store.exec ["SET";"srostr";"v"]);
+       match Store.exec ["SORT_RO";"srostr"] with
+       | Resp.Error e -> String.length e >= 9 && String.sub e 0 9 = "WRONGTYPE"
+       | _ -> false)
+   && (match Store.exec ["SORT_RO"] with Resp.Error _ -> true | _ -> false));
+check "sort-ro-store-rejected"
+  (ignore (Store.exec ["DEL";"srodst"]);
+   Store.exec ["SORT_RO";"srol";"STORE";"srodst"]
+     = Resp.Error "ERR SORT_RO does not support the STORE option"
+   && Store.exec ["EXISTS";"srodst"] = Resp.Int 0L
+   && Store.exec ["LRANGE";"srol";"0";"-1"]
+      = Resp.Array (Some [Resp.Bulk (Some "10"); Resp.Bulk (Some "2");
+                          Resp.Bulk (Some "1")]));
+check "sort-ro-command-table"
+  (match Store.exec ["COMMAND";"INFO";"sort_ro"] with
+   | Resp.Array (Some [Resp.Array (Some [Resp.Bulk (Some "sort_ro");
+       Resp.Int (-2L); Resp.Array (Some flags); Resp.Int 1L; Resp.Int 1L;
+       Resp.Int 1L; Resp.Array (Some cats); _; _; _])]) ->
+     List.mem (Resp.Bulk (Some "readonly")) flags
+     && List.mem (Resp.Bulk (Some "@read")) cats
+     && List.mem (Resp.Bulk (Some "@slow")) cats
+     && List.mem (Resp.Bulk (Some "@generic")) cats
+     && not (List.mem (Resp.Bulk (Some "@write")) cats)
+   | _ -> false);
+check "sort-ro-acl-cat"
+  (let mem cat = match Store.exec ["ACL";"CAT";cat] with
+     | Resp.Array (Some xs) -> List.mem (Resp.Bulk (Some "sort_ro")) xs
+     | _ -> false in
+   mem "read" && mem "keyspace" && mem "slow" && not (mem "dangerous")
+   && not (mem "write"));
 print_endline "redis tests OK"
