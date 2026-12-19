@@ -106,12 +106,14 @@ let read_file_lines path =
       :: !acc;
     incr lineno
   in
-  for i = 0 to n - 1 do
-    if content.[i] = '\n' then begin
-      push i;
-      start := i + 1
-    end
-  done;
+  (* unit 106d: C memchr scan for line ends (was a per-byte
+     OCaml loop over the whole file) *)
+  let rec scan () =
+    match String.index_from_opt content !start '\n' with
+    | Some i -> push i; start := i + 1; scan ()
+    | None -> ()
+  in
+  scan ();
   push n;
   let lines = List.rev !acc in
   if prof_on then
@@ -340,9 +342,15 @@ let stem_of path =
   if n > 3 && String.sub path (n - 3) 3 = ".sa" then String.sub path 0 (n - 3)
   else path
 
-let rec collect_file ctx ~sidecar path =
+(* unit 106d: thread a reversed accumulator through the import
+   walk; the old shape rev_append-copied every imported file's
+   lines at each nesting level and append-copied sidecars.  Order
+   preserved exactly: sidecars (.sai then .sal) before the file's
+   own lines, imports inline at the import point, seen/visiting
+   marking at the same points. *)
+let rec collect_file_into ctx acc ~sidecar path =
   let canon = normalize_path path in
-  if Hashtbl.mem ctx.seen canon then []
+  if Hashtbl.mem ctx.seen canon then ()
   else if Hashtbl.mem ctx.visiting canon then
     Trap.raise_report
       (Trap.make Trap.Forbidden_syntax
@@ -350,16 +358,13 @@ let rec collect_file ctx ~sidecar path =
          ~file:path ~hint:"remove the cyclic @import" ())
   else begin
     Hashtbl.replace ctx.visiting canon true;
-    let sidecar_lines =
-      if not sidecar && Util.ends_with path ".sa" then
-        Util.concat_map
-          (fun ext ->
-             let sib = stem_of canon ^ ext in
-             if Sys.file_exists sib then collect_file ctx ~sidecar:true sib
-             else [])
-          [ ".sai"; ".sal" ]
-      else []
-    in
+    if not sidecar && Util.ends_with path ".sa" then
+      List.iter
+        (fun ext ->
+           let sib = stem_of canon ^ ext in
+           if Sys.file_exists sib then
+             collect_file_into ctx acc ~sidecar:true sib)
+        [ ".sai"; ".sal" ];
     let raw =
       if prof_on then begin
         let t0 = Unix.gettimeofday () in
@@ -369,45 +374,44 @@ let rec collect_file ctx ~sidecar path =
       end
       else read_file_lines canon
     in
-    (* unit 95: rev-accumulator fold (was concat_map of singletons) *)
-    let lines =
-      let acc = ref [] in
-      List.iter
-        (fun ln ->
-           let is_imp =
+    List.iter
+      (fun ln ->
+         let is_imp =
+           if prof_on then begin
+             let t0 = Unix.gettimeofday () in
+             let r = is_import_line ln.text in
+             tm_import_scan := !tm_import_scan +. (Unix.gettimeofday () -. t0);
+             r
+           end
+           else is_import_line ln.text
+         in
+         if is_imp then begin
+           let p = parse_import_path ln.text ~file:ln.file ~lineno:ln.lineno in
+           let resolved =
              if prof_on then begin
                let t0 = Unix.gettimeofday () in
-               let r = is_import_line ln.text in
-               tm_import_scan := !tm_import_scan +. (Unix.gettimeofday () -. t0);
+               let r =
+                 resolve_import ~from_file:canon
+                   ~extra_paths:ctx.extra_paths p
+               in
+               tm_resolve := !tm_resolve +. (Unix.gettimeofday () -. t0);
                r
              end
-             else is_import_line ln.text
+             else
+               resolve_import ~from_file:canon ~extra_paths:ctx.extra_paths p
            in
-           if is_imp then begin
-             let p = parse_import_path ln.text ~file:ln.file ~lineno:ln.lineno in
-             let resolved =
-               if prof_on then begin
-                 let t0 = Unix.gettimeofday () in
-                 let r =
-                   resolve_import ~from_file:canon
-                     ~extra_paths:ctx.extra_paths p
-                 in
-                 tm_resolve := !tm_resolve +. (Unix.gettimeofday () -. t0);
-                 r
-               end
-               else
-                 resolve_import ~from_file:canon ~extra_paths:ctx.extra_paths p
-             in
-             acc := List.rev_append (collect_file ctx ~sidecar:false resolved) !acc
-           end
-           else acc := ln :: !acc)
-        raw;
-      List.rev !acc
-    in
+           collect_file_into ctx acc ~sidecar:false resolved
+         end
+         else acc := ln :: !acc)
+      raw;
     Hashtbl.remove ctx.visiting canon;
-    Hashtbl.replace ctx.seen canon true;
-    Util.append sidecar_lines lines
+    Hashtbl.replace ctx.seen canon true
   end
+
+let collect_file ctx ~sidecar path =
+  let acc = ref [] in
+  collect_file_into ctx acc ~sidecar path;
+  List.rev !acc
 
 (* ---------------- forbidden syntax ---------------- *)
 
@@ -458,69 +462,91 @@ let check_forbidden line =
        inside quotes), [sq]/[sesc] is strip_comment's (escape
        outside quotes) deciding where a [//] comment cuts; the two
        diverged historically and both are preserved exactly. *)
-    let rec go i q esc sq sesc prev_ident brace kw chain =
-      if i >= n then (brace, kw, chain)
+    (* unit 106d: while loop with local predicates (was 8-arg
+       recursion + cross-module Util.is_ident_* calls per char);
+       state transitions transcribed exactly *)
+    let ident_start c =
+      (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c = '_'
+    in
+    let ident_char c = ident_start c || (c >= '0' && c <= '9') in
+    let i = ref 0 in
+    let q = ref false and esc = ref false in
+    let sq = ref false and sesc = ref false in
+    let prev_ident = ref false in
+    let brace = ref 0 and kw = ref 0 and chain = ref false in
+    let stop = ref false in
+    while not !stop && !i < n do
+      let c = raw.[!i] in
+      if (not !sesc) && (not !sq) && c = '/' && !i + 1 < n
+         && raw.[!i + 1] = '/'
+      then stop := true
       else begin
-        let c = raw.[i] in
-        if (not sesc) && (not sq) && c = '/' && i + 1 < n && raw.[i + 1] = '/'
-        then (brace, kw, chain)
+        let (sq', sesc') =
+          if !sesc then (!sq, false)
+          else if c = '\\' && not !sq then (!sq, true)
+          else if c = '"' then (not !sq, false)
+          else (!sq, false)
+        in
+        sq := sq'; sesc := sesc';
+        if !esc then begin
+          esc := false; prev_ident := false; incr i
+        end
+        else if c = '\\' && !q then begin
+          esc := true; prev_ident := false; incr i
+        end
+        else if c = '"' then begin
+          q := not !q; prev_ident := false; incr i
+        end
+        else if !q then begin
+          prev_ident := false; incr i
+        end
+        else if ident_start c then begin
+          let start = !i in
+          let j = ref !i in
+          while !j < n && ident_char raw.[!j] do incr j done;
+          let len = !j - start in
+          if not !prev_ident then
+            kw :=
+              (match len with
+               | 2 when raw.[start] = 'i' && raw.[start + 1] = 'f' ->
+                   !kw lor 1
+               | 4
+                 when raw.[start] = 'e' && raw.[start + 1] = 'l'
+                      && raw.[start + 2] = 's' && raw.[start + 3] = 'e' ->
+                   !kw lor 2
+               | 5
+                 when raw.[start] = 'w' && raw.[start + 1] = 'h'
+                      && raw.[start + 2] = 'i' && raw.[start + 3] = 'l'
+                      && raw.[start + 4] = 'e' ->
+                   !kw lor 4
+               | 3
+                 when raw.[start] = 'f' && raw.[start + 1] = 'o'
+                      && raw.[start + 2] = 'r' ->
+                   !kw lor 8
+               | _ -> !kw);
+          if (not !chain) && !j + 1 < n && raw.[!j] = '.'
+             && ident_start raw.[!j + 1]
+          then begin
+            let k = ref (!j + 1) in
+            while !k < n && ident_char raw.[!k] do incr k done;
+            chain :=
+              !k + 1 < n && raw.[!k] = '.' && ident_start raw.[!k + 1]
+          end;
+          (* ident chars cannot change strip state; sesc was
+             consumed by the first char above *)
+          sesc := false;
+          prev_ident := true;
+          i := !j
+        end
+        else if c = '{' || c = '}' then begin
+          brace := Char.code c; stop := true
+        end
         else begin
-          let (sq, sesc) =
-            if sesc then (sq, false)
-            else if c = '\\' && not sq then (sq, true)
-            else if c = '"' then (not sq, false)
-            else (sq, false)
-          in
-          if esc then go (i + 1) q false sq sesc false brace kw chain
-          else if c = '\\' && q then go (i + 1) q true sq sesc false brace kw chain
-          else if c = '"' then go (i + 1) (not q) false sq sesc false brace kw chain
-          else if q then go (i + 1) q false sq sesc false brace kw chain
-          else if Util.is_ident_start c then begin
-            let start = i in
-            let j = ref i in
-            while !j < n && is_ident_char raw.[!j] do incr j done;
-            let len = !j - start in
-            let kw =
-              if prev_ident then kw
-              else
-                match len with
-                | 2 when raw.[start] = 'i' && raw.[start + 1] = 'f' -> kw lor 1
-                | 4
-                  when raw.[start] = 'e' && raw.[start + 1] = 'l'
-                       && raw.[start + 2] = 's' && raw.[start + 3] = 'e' ->
-                    kw lor 2
-                | 5
-                  when raw.[start] = 'w' && raw.[start + 1] = 'h'
-                       && raw.[start + 2] = 'i' && raw.[start + 3] = 'l'
-                       && raw.[start + 4] = 'e' ->
-                    kw lor 4
-                | 3
-                  when raw.[start] = 'f' && raw.[start + 1] = 'o'
-                       && raw.[start + 2] = 'r' ->
-                    kw lor 8
-                | _ -> kw
-            in
-            let chain =
-              if
-                (not chain) && !j + 1 < n && raw.[!j] = '.'
-                && Util.is_ident_start raw.[!j + 1]
-              then begin
-                let k = ref (!j + 1) in
-                while !k < n && is_ident_char raw.[!k] do incr k done;
-                !k + 1 < n && raw.[!k] = '.' && Util.is_ident_start raw.[!k + 1]
-              end
-              else chain
-            in
-            (* ident chars cannot change strip state; sesc was
-               consumed by the first char above *)
-            go !j q false sq false true brace kw chain
-          end
-          else if c = '{' || c = '}' then (Char.code c, kw, chain)
-          else go (i + 1) q false sq sesc (is_ident_char c) brace kw chain
+          prev_ident := ident_char c; incr i
         end
       end
-    in
-    let (brace, kw, chain) = go 0 false false false false false 0 0 false in
+    done;
+    let (brace, kw, chain) = (!brace, !kw, !chain) in
     if brace <> 0 then bad (String.make 1 (Char.chr brace))
     else if kw land 1 <> 0 then bad "if"
     else if kw land 2 <> 0 then bad "else"

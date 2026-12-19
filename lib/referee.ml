@@ -1726,10 +1726,11 @@ let verify module_ =
          total := !total + verify_func module_ fsig
        end)
     module_.sigs;
-  if Sys.getenv_opt "SA_PROFILE" <> None then
+  if Sys.getenv_opt "SA_PROFILE" <> None then begin
     Printf.eprintf "[profile] verify-body total %.4fs clones=%d joins=%d blocks=%d clone=%.4fs join=%.4fs process=%.4fs\n%!"
       (Unix.gettimeofday () -. t0) !stat_clones !stat_joins !stat_blocks
       !tm_clone !tm_join !tm_process;
     Printf.eprintf "[profile] verify-sub collect=%.4fs pre=%.4fs\n%!"
-      !tm_collect !tm_pre;
+      !tm_collect !tm_pre
+  end;
   !total
