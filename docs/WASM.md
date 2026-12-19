@@ -1856,3 +1856,22 @@ sha256 同）。试形撤回：check_forbidden
 内联均无收益。普查 1942/1942，
 test_wasm 76/76，缺口 0。契约项仍等
 裁决。详见 RESULT-WASM-UNIT107.md。
+
+## unit108 编译速度：963 forbidden 专项
+
+定价：963_check check_forbidden 23.1ms
+（49767 行、skip 17%、scan 2.07MB，
+11.2ns/字节；si 15.3、examples 聚合
+15.1ns/字节），触发字节行 <1%。108b
+干净段快速环（类表+unsafe_get，引号/
+反斜杠落回原双引号状态机）：963 阶段
+23.1→7.3ms、si 6.5→1.5、聚合
+32.7→9.2；1747 例差分 0 diff。108c
+collect_macros（4725 宏/32608 body 行）
+opener span 直解 + bracket 判定免 trim +
+list 直走：阶段 ~13.5→~10.3ms，29 例
+宏探针 0 diff。交错 A/B 963_check
+72.9→53.3ms。examples186 发射哈希不变
+（703,075B）。普查 1942/1942，
+test_wasm 76/76，缺口 0。契约项仍等
+裁决。详见 RESULT-WASM-UNIT108.md。
