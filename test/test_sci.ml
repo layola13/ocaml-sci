@@ -103066,6 +103066,38 @@ L_E:
                 (prelude
                  ^ "@main() -> i32:\nL_E:\n    return 0\n"))
              "setvbuf(stdin"));
+  (* modstate plain-name collision (ococ hello blocker): plain
+     sa_modstate_get/set must not collide with the emit_c
+     internal helper; they mirror as core aliases of the _u64
+     pair sharing one table on both ends. *)
+  let modstate_plain_src =
+    {|@extern sa_modstate_get(key: u64) -> u64
+@extern sa_modstate_set(key: u64, value: u64) -> i32
+@extern sa_modstate_get_u64(key: u64) -> u64
+@extern sa_modstate_set_u64(key: u64, value: u64) -> i32
+@extern printf(&fmt: ptr, ...) -> i32
+@const FO = utf8:"a=%d b=%d c=%d\n"
+@main() -> i32:
+L_E:
+    r = call @sa_modstate_set(7, 42)
+    a = call @sa_modstate_get_u64(7)
+    r2 = call @sa_modstate_set_u64(7, 9)
+    b = call @sa_modstate_get(7)
+    c = call @sa_modstate_get(999)
+    q = call @printf(&FO, a, b, c)
+    !q
+    !c
+    !b
+    !r2
+    !a
+    !r
+    return 0
+|}
+  in
+  run_case "modstate_plain_a" (prelude ^ modstate_plain_src) 0
+    "a=42 b=9 c=0\n";
+  expect_run "interp modstate plain a" modstate_plain_src 0
+    "a=42 b=9 c=0\n";
   (* fileno family (fileno-eval option A): fileno returns the
      stream fd, fdopen wraps an fd (bad fd and mode/access
      mismatch NULL like glibc, "w" does not truncate, "a"
