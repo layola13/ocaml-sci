@@ -58,7 +58,6 @@ let hexpiry:((string*string),float)Hashtbl.t=Hashtbl.create 64
 let clear_hexpiry k = Hashtbl.filter_map_inplace (fun (kk,_) t -> if kk=k then None else Some t) hexpiry
 let purge_hexpiry k = (match Hashtbl.find_opt hashes k with Some h -> let now=Unix.gettimeofday() and purged=ref false in Hashtbl.filter_map_inplace (fun (kk,f) t -> if kk=k && t<=now then (Hashtbl.remove h f; purged:=true; None) else Some t) hexpiry; if Hashtbl.length h=0 then (Hashtbl.remove hashes k; clear_hexpiry k); if !purged then !tracking_notify_hook None (Some [k]) | None -> ())
 let watched:((string*string option) list) ref=ref []
-let moved_dbs:((int*string),unit)Hashtbl.t=Hashtbl.create 64
 let tbl : (string,string) Hashtbl.t = Hashtbl.create 1024
 (* Last access time per key, for OBJECT IDLETIME; CLIENT NO-TOUCH
    suppresses updates from that connection. *)
@@ -632,6 +631,172 @@ let global_resp=ref 2
 let global_user=ref "default"
 let global_last_cmd=ref "client"
 let global_argv_mem=ref 0
+
+(* Multi-DB keyspaces: the tables above hold the currently materialised
+   DB ([active_db]); the other 15 DBs live as snapshots.  SELECT (global
+   pseudo-connection or a real connection) switches materialisation, so
+   each DB is an independent keyspace as in Redis.  MOVE deep-copies the
+   entry into the destination snapshot and removes it from the source;
+   it fails (0) when the destination already holds the key. *)
+type db_snapshot = {
+  s_tbl : (string, string) Hashtbl.t;
+  s_hashes : (string, (string, string) Hashtbl.t) Hashtbl.t;
+  s_lists : (string, string list ref) Hashtbl.t;
+  s_sets : (string, (string, unit) Hashtbl.t) Hashtbl.t;
+  s_zsets : (string, (string, float) Hashtbl.t) Hashtbl.t;
+  s_hlls : (string, (string, unit) Hashtbl.t) Hashtbl.t;
+  s_streams : (string, ((int64 * int64) * string list) list ref) Hashtbl.t;
+  s_stream_meta : (string, ((int64 * int64) * int64 * (int64 * int64)) ref) Hashtbl.t;
+  s_expiry : (string, float) Hashtbl.t;
+  s_hexpiry : ((string * string), float) Hashtbl.t;
+  s_groups : ((string * string), string list ref) Hashtbl.t;
+  s_pel_meta : ((string * string * string), (string * int64 * int64)) Hashtbl.t;
+  s_group_last : ((string * string), (int64 * int64)) Hashtbl.t;
+  s_group_entries_read : ((string * string), int64) Hashtbl.t;
+  s_consumers : ((string * string * string), (int64 * int64)) Hashtbl.t;
+  s_key_access : (string, float) Hashtbl.t;
+  s_key_freq : (string, int * float) Hashtbl.t;
+}
+let active_db = ref 0
+let db_snapshots : db_snapshot option array = Array.make 16 None
+let snapshot_current () = {
+  s_tbl = Hashtbl.copy tbl; s_hashes = Hashtbl.copy hashes;
+  s_lists = Hashtbl.copy lists; s_sets = Hashtbl.copy sets;
+  s_zsets = Hashtbl.copy zsets; s_hlls = Hashtbl.copy hlls;
+  s_streams = Hashtbl.copy streams;
+  s_stream_meta = Hashtbl.copy stream_meta;
+  s_expiry = Hashtbl.copy expiry; s_hexpiry = Hashtbl.copy hexpiry;
+  s_groups = Hashtbl.copy groups; s_pel_meta = Hashtbl.copy pel_meta;
+  s_group_last = Hashtbl.copy group_last;
+  s_group_entries_read = Hashtbl.copy group_entries_read;
+  s_consumers = Hashtbl.copy consumers;
+  s_key_access = Hashtbl.copy key_access;
+  s_key_freq = Hashtbl.copy key_freq;
+}
+let empty_snapshot () = {
+  s_tbl = Hashtbl.create 16; s_hashes = Hashtbl.create 16;
+  s_lists = Hashtbl.create 16; s_sets = Hashtbl.create 16;
+  s_zsets = Hashtbl.create 16; s_hlls = Hashtbl.create 16;
+  s_streams = Hashtbl.create 16; s_stream_meta = Hashtbl.create 16;
+  s_expiry = Hashtbl.create 16; s_hexpiry = Hashtbl.create 16;
+  s_groups = Hashtbl.create 16; s_pel_meta = Hashtbl.create 16;
+  s_group_last = Hashtbl.create 16;
+  s_group_entries_read = Hashtbl.create 16;
+  s_consumers = Hashtbl.create 16; s_key_access = Hashtbl.create 16;
+  s_key_freq = Hashtbl.create 16;
+}
+let clear_current () =
+  Hashtbl.clear tbl; Hashtbl.clear hashes; Hashtbl.clear lists;
+  Hashtbl.clear sets; Hashtbl.clear zsets; Hashtbl.clear hlls;
+  Hashtbl.clear streams; Hashtbl.clear stream_meta;
+  Hashtbl.clear expiry; Hashtbl.clear hexpiry; Hashtbl.clear groups;
+  Hashtbl.clear pel_meta; Hashtbl.clear group_last;
+  Hashtbl.clear group_entries_read; Hashtbl.clear consumers;
+  Hashtbl.clear key_access; Hashtbl.clear key_freq
+let restore_snapshot s =
+  clear_current ();
+  Hashtbl.iter (Hashtbl.replace tbl) s.s_tbl;
+  Hashtbl.iter (Hashtbl.replace hashes) s.s_hashes;
+  Hashtbl.iter (Hashtbl.replace lists) s.s_lists;
+  Hashtbl.iter (Hashtbl.replace sets) s.s_sets;
+  Hashtbl.iter (Hashtbl.replace zsets) s.s_zsets;
+  Hashtbl.iter (Hashtbl.replace hlls) s.s_hlls;
+  Hashtbl.iter (Hashtbl.replace streams) s.s_streams;
+  Hashtbl.iter (Hashtbl.replace stream_meta) s.s_stream_meta;
+  Hashtbl.iter (Hashtbl.replace expiry) s.s_expiry;
+  Hashtbl.iter (Hashtbl.replace hexpiry) s.s_hexpiry;
+  Hashtbl.iter (Hashtbl.replace groups) s.s_groups;
+  Hashtbl.iter (Hashtbl.replace pel_meta) s.s_pel_meta;
+  Hashtbl.iter (Hashtbl.replace group_last) s.s_group_last;
+  Hashtbl.iter (Hashtbl.replace group_entries_read) s.s_group_entries_read;
+  Hashtbl.iter (Hashtbl.replace consumers) s.s_consumers;
+  Hashtbl.iter (Hashtbl.replace key_access) s.s_key_access;
+  Hashtbl.iter (Hashtbl.replace key_freq) s.s_key_freq
+let switch_db n =
+  if n <> !active_db then begin
+    db_snapshots.(!active_db) <- Some (snapshot_current ());
+    active_db := n;
+    match db_snapshots.(n) with
+    | Some s -> restore_snapshot s
+    | None -> clear_current ()
+  end
+let snapshot_exists s k =
+  Hashtbl.mem s.s_tbl k || Hashtbl.mem s.s_hashes k
+  || Hashtbl.mem s.s_lists k || Hashtbl.mem s.s_sets k
+  || Hashtbl.mem s.s_zsets k || Hashtbl.mem s.s_hlls k
+  || Hashtbl.mem s.s_streams k
+let snapshot_purge s k =
+  Hashtbl.remove s.s_tbl k; Hashtbl.remove s.s_hashes k;
+  Hashtbl.remove s.s_lists k; Hashtbl.remove s.s_sets k;
+  Hashtbl.remove s.s_zsets k; Hashtbl.remove s.s_hlls k;
+  Hashtbl.remove s.s_streams k; Hashtbl.remove s.s_stream_meta k;
+  Hashtbl.remove s.s_expiry k;
+  Hashtbl.remove s.s_key_access k; Hashtbl.remove s.s_key_freq k;
+  Hashtbl.filter_map_inplace
+    (fun (kk, _) t -> if kk = k then None else Some t) s.s_hexpiry;
+  Hashtbl.filter_map_inplace
+    (fun (kk, _) v -> if kk = k then None else Some v) s.s_groups;
+  Hashtbl.filter_map_inplace
+    (fun (kk, _, _) v -> if kk = k then None else Some v) s.s_pel_meta;
+  Hashtbl.filter_map_inplace
+    (fun (kk, _) v -> if kk = k then None else Some v) s.s_group_last;
+  Hashtbl.filter_map_inplace
+    (fun (kk, _) v -> if kk = k then None else Some v)
+    s.s_group_entries_read;
+  Hashtbl.filter_map_inplace
+    (fun (kk, _, _) v -> if kk = k then None else Some v) s.s_consumers
+(* MOVE core: caller checked [k] exists in the active DB and
+   [dest <> active_db].  Returns false (source untouched) when the
+   destination DB already holds [k] (an expired destination entry
+   counts as absent and is purged). *)
+let move_key_to_db k dest =
+  let s = match db_snapshots.(dest) with
+    | Some s -> s
+    | None -> let s = empty_snapshot () in
+              db_snapshots.(dest) <- Some s; s in
+  (match Hashtbl.find_opt s.s_expiry k with
+   | Some t when t <= Unix.gettimeofday () -> snapshot_purge s k
+   | _ -> ());
+  if snapshot_exists s k then false
+  else begin
+    (match Hashtbl.find_opt tbl k with
+     | Some v -> Hashtbl.replace s.s_tbl k v | None -> ());
+    (match Hashtbl.find_opt hashes k with
+     | Some h -> Hashtbl.replace s.s_hashes k (Hashtbl.copy h) | None -> ());
+    (match Hashtbl.find_opt lists k with
+     | Some r -> Hashtbl.replace s.s_lists k (ref !r) | None -> ());
+    (match Hashtbl.find_opt sets k with
+     | Some h -> Hashtbl.replace s.s_sets k (Hashtbl.copy h) | None -> ());
+    (match Hashtbl.find_opt zsets k with
+     | Some h -> Hashtbl.replace s.s_zsets k (Hashtbl.copy h) | None -> ());
+    (match Hashtbl.find_opt hlls k with
+     | Some h -> Hashtbl.replace s.s_hlls k (Hashtbl.copy h) | None -> ());
+    (match Hashtbl.find_opt streams k with
+     | Some r -> Hashtbl.replace s.s_streams k (ref !r) | None -> ());
+    (match Hashtbl.find_opt stream_meta k with
+     | Some m -> Hashtbl.replace s.s_stream_meta k (ref !m) | None -> ());
+    (match Hashtbl.find_opt expiry k with
+     | Some t -> Hashtbl.replace s.s_expiry k t | None -> ());
+    (match Hashtbl.find_opt key_access k with
+     | Some t -> Hashtbl.replace s.s_key_access k t | None -> ());
+    (match Hashtbl.find_opt key_freq k with
+     | Some f -> Hashtbl.replace s.s_key_freq k f | None -> ());
+    Hashtbl.iter (fun (kk, f) t ->
+      if kk = k then Hashtbl.replace s.s_hexpiry (kk, f) t) hexpiry;
+    Hashtbl.iter (fun (kk, g) r ->
+      if kk = k then Hashtbl.replace s.s_groups (kk, g) (ref !r)) groups;
+    Hashtbl.iter (fun (kk, g, id) v ->
+      if kk = k then Hashtbl.replace s.s_pel_meta (kk, g, id) v) pel_meta;
+    Hashtbl.iter (fun (kk, g) v ->
+      if kk = k then Hashtbl.replace s.s_group_last (kk, g) v) group_last;
+    Hashtbl.iter (fun (kk, g) v ->
+      if kk = k then Hashtbl.replace s.s_group_entries_read (kk, g) v)
+      group_entries_read;
+    Hashtbl.iter (fun (kk, g, c) v ->
+      if kk = k then Hashtbl.replace s.s_consumers (kk, g, c) v) consumers;
+    remove_all k;
+    true
+  end
 (* CLIENT REPLY state for the global (exec) pseudo-connection; real
    connections carry their own flags in the conn record below. *)
 let global_reply_off=ref false
@@ -985,7 +1150,7 @@ let acl_categories : (string * string list) list =
      ["copy"; "del"; "dump"; "exists"; "expire"; "expireat"; "expiretime";
       "flushall"; "flushdb"; "keys"; "memory|usage"; "object|encoding";
       "object|freq"; "object|help"; "object|idletime"; "object|refcount";
-      "persist"; "pexpire"; "pexpireat"; "pexpiretime"; "pttl";
+      "move"; "persist"; "pexpire"; "pexpireat"; "pexpiretime"; "pttl";
       "randomkey"; "rename"; "renamenx"; "restore"; "scan"; "sort"; "sort_ro";
       "touch"; "ttl"; "type"; "unlink"]);
     ("read",
@@ -1009,7 +1174,7 @@ let acl_categories : (string * string list) list =
       "hincrby"; "hincrbyfloat"; "hpersist"; "hset"; "hsetex"; "hsetnx";
       "incr"; "incrby"; "incrbyfloat"; "decr"; "decrby"; "linsert";
       "lmove"; "lmpop"; "lpop"; "lpush"; "lpushx"; "lrem"; "lset";
-      "ltrim"; "mset"; "msetnx"; "persist"; "pexpire"; "pexpireat";
+      "ltrim"; "move"; "mset"; "msetnx"; "persist"; "pexpire"; "pexpireat";
       "pfadd"; "pfmerge"; "psetex"; "rename"; "renamenx"; "restore";
       "rpop"; "rpoplpush"; "rpush"; "rpushx"; "sadd"; "sdiffstore";
       "set"; "setbit"; "setex"; "setnx"; "setrange"; "sinterstore";
@@ -1064,7 +1229,7 @@ let acl_categories : (string * string list) list =
     ("fast",
      ["acl|whoami"; "auth"; "client|getname"; "client|id"; "client|setname"; "echo";
       "exists"; "get"; "getbit"; "hello"; "hexists"; "hget"; "hlen";
-      "incr"; "incrby"; "llen"; "ping"; "pttl"; "quit"; "reset";
+      "incr"; "incrby"; "llen"; "move"; "ping"; "pttl"; "quit"; "reset";
       "scard"; "select"; "setbit"; "sismember"; "strlen"; "ttl";
       "type"; "zcard"; "zscore"]);
     ("slow",
@@ -3499,6 +3664,7 @@ let command_table : command_info list = [
   { ci_name = "ltrim"; ci_arity = 4; ci_flags = ["write"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "list"; ci_summary = "Trim a list to the specified range" };
   { ci_name = "memory"; ci_arity = -2; ci_flags = ["readonly"]; ci_first = 2; ci_last = 2; ci_step = 1; ci_group = "server"; ci_summary = "A container for memory diagnostics commands" };
   { ci_name = "mget"; ci_arity = -2; ci_flags = ["readonly"]; ci_first = 1; ci_last = -1; ci_step = 1; ci_group = "string"; ci_summary = "Get the values of all the given keys" };
+  { ci_name = "move"; ci_arity = 3; ci_flags = ["write"; "fast"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "generic"; ci_summary = "Move a key to another database" };
   { ci_name = "mset"; ci_arity = -3; ci_flags = ["write"]; ci_first = 1; ci_last = -1; ci_step = 2; ci_group = "string"; ci_summary = "Set multiple keys to multiple values" };
   { ci_name = "msetnx"; ci_arity = -3; ci_flags = ["write"]; ci_first = 1; ci_last = -1; ci_step = 2; ci_group = "string"; ci_summary = "Set multiple keys to multiple values, only if none of the keys exist" };
   { ci_name = "multi"; ci_arity = 1; ci_flags = ["transaction"; "fast"]; ci_first = 0; ci_last = 0; ci_step = 0; ci_group = "transactions"; ci_summary = "Mark the start of a transaction block" };
@@ -4291,8 +4457,9 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
  | "ZCOUNT"::_, _::k::lo::hi::_ -> (match Hashtbl.find_opt zsets k with None->if exists k then Resp.Error wrong else Resp.Int 0L | Some h->let bound s=let excl=String.length s>0&&s.[0]='(' in let s=if excl then String.sub s 1 (String.length s-1) else s in let v=match String.lowercase_ascii s with "-inf"->neg_infinity|"+inf"|"inf"->infinity|_->(try float_of_string s with _->nan) in (v,excl) in let (lo,lo_excl)=bound lo and (hi,hi_excl)=bound hi in if classify_float lo=FP_nan||classify_float hi=FP_nan then Resp.Error "ERR min or max is not a float" else Resp.Int (Int64.of_int (Hashtbl.fold (fun _ sc a->if (if lo_excl then sc>lo else sc>=lo)&&(if hi_excl then sc<hi else sc<=hi) then a+1 else a) h 0)))
  | "INFO"::_, _ -> Resp.Bulk (Some "# Server\r\nredis_version:7.0.0-ocaml\r\n")
  | "COMMAND"::_, _ -> command_exec args
- | "MOVE"::_, [_;k;n] -> (match int_of_string_opt n with None->Resp.Error "ERR value is not an integer or out of range"|Some i when i<0||i>=16->Resp.Error "ERR DB index is out of range"|Some i when i = !global_db->Resp.Error "ERR source and destination objects are the same"|Some i->if not (exists k) then Resp.Int 0L else if Hashtbl.mem moved_dbs (i,k) then Resp.Int 0L else (Hashtbl.replace moved_dbs (i,k) (); remove_all k; Resp.Int 1L))
- | "SELECT"::_, [_;n] -> (match int_of_string_opt n with Some i when i>=0 && i<16 -> global_db:=i; Resp.Simple "OK" | Some _ -> Resp.Error "ERR DB index is out of range" | None -> Resp.Error "ERR value is not an integer or out of range")
+ | "MOVE"::_, [_;k;n] -> (match int_of_string_opt n with None->Resp.Error "ERR value is not an integer or out of range"|Some i when i<0||i>=16->Resp.Error "ERR DB index is out of range"|Some i when i = !active_db->Resp.Error "ERR source and destination objects are the same"|Some i->if not (exists k) then Resp.Int 0L else if move_key_to_db k i then Resp.Int 1L else Resp.Int 0L)
+ | "MOVE"::_, _ -> Resp.Error "ERR wrong number of arguments for 'move' command"
+ | "SELECT"::_, [_;n] -> (match int_of_string_opt n with Some i when i>=0 && i<16 -> switch_db i; global_db:=i; Resp.Simple "OK" | Some _ -> Resp.Error "ERR DB index is out of range" | None -> Resp.Error "ERR value is not an integer or out of range")
  | "SELECT"::_, _ -> Resp.Error "ERR wrong number of arguments for 'select' command"
  | "AUTH"::_, [_;pw] ->
    if acl_auth_ok ~username:"default" ~password:pw
@@ -4306,7 +4473,7 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
    else Resp.Error "WRONGPASS invalid username-password pair or user is disabled."
  | "AUTH"::_, _ -> Resp.Error "ERR wrong number of arguments for 'auth' command"
  | "QUIT"::_, _ -> Resp.Simple "OK"
- | "RESET"::_, _ -> global_reply_off:=false; global_reply_skip_next:=false; global_script_debug:="NO"; Resp.Simple "RESET"
+ | "RESET"::_, _ -> switch_db 0; global_db:=0; global_reply_off:=false; global_reply_skip_next:=false; global_script_debug:="NO"; Resp.Simple "RESET"
  | "HELLO"::_, _::v::_ -> if v="2"||v="3" then (global_resp:=int_of_string v; Resp.Array (Some [Resp.Bulk (Some "server");Resp.Bulk (Some "redis");Resp.Bulk (Some "version");Resp.Bulk (Some "7.0.0");Resp.Bulk (Some "proto");Resp.Int (Int64.of_string v);Resp.Bulk (Some "id");Resp.Int 1L;Resp.Bulk (Some "mode");Resp.Bulk (Some "standalone");Resp.Bulk (Some "role");Resp.Bulk (Some "master");Resp.Bulk (Some "modules");Resp.Array (Some [])])) else Resp.Error "ERR unsupported protocol version"
  | "CLIENT"::"SETNAME"::_, [_;_;n] when valid_client_name n -> client_name:=Some n;Resp.Simple "OK"
  | "CLIENT"::"SETNAME"::_, _ -> Resp.Error "ERR syntax error"
@@ -4492,7 +4659,7 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
    let collect tbl a = Hashtbl.fold (fun k _ a -> k::a) tbl a in
    let all = collect tbl (collect hashes (collect lists (collect sets (collect zsets (collect hlls (collect streams [])))))) in
    (match all with [] -> Resp.Bulk None | _ -> Resp.Bulk (Some (List.nth all (Random.int (List.length all)))))
- | ("FLUSHDB"|"FLUSHALL")::_, _::rest -> (match List.map String.uppercase_ascii rest with []|["ASYNC"]|["SYNC"]->Hashtbl.clear tbl; Hashtbl.clear hashes; Hashtbl.clear lists; Hashtbl.clear sets; Hashtbl.clear zsets; Hashtbl.clear hlls; Hashtbl.clear streams; Hashtbl.clear stream_meta; Hashtbl.clear groups; Hashtbl.clear pel_meta; Hashtbl.clear group_last; Hashtbl.clear expiry; Hashtbl.clear hexpiry; Resp.Simple "OK" | _->Resp.Error ("ERR syntax error"))
+ | (("FLUSHDB"|"FLUSHALL") as cmd)::_, _::rest -> (match List.map String.uppercase_ascii rest with []|["ASYNC"]|["SYNC"]->clear_current (); if cmd="FLUSHALL" then Array.fill db_snapshots 0 16 None; Resp.Simple "OK" | _->Resp.Error ("ERR syntax error"))
  | "UNLINK"::_, _::ks -> Resp.Int (Int64.of_int (List.fold_left (fun a k->if Hashtbl.mem tbl k then (Hashtbl.remove tbl k;a+1) else a) 0 ks))
  | "TOUCH"::_, _::ks -> Resp.Int (Int64.of_int (List.fold_left (fun a k->if Hashtbl.mem tbl k then a+1 else a) 0 ks))
  | "DUMP"::_, _::k::_ -> Resp.Bulk (Hashtbl.find_opt tbl k)
@@ -5651,6 +5818,7 @@ let exec args =
   (match List.map String.uppercase_ascii args with
    | "CLIENT" :: ("PAUSE" | "UNPAUSE" | "UNBLOCK") :: _ -> ()
    | _ -> ignore (wait_if_paused ~self_id:None ~queued:[] args));
+  switch_db !global_db;
   let r = match pubsub_exec default_pubsub_client args with
     | Some r -> r | None -> exec_main args in
   (match r with
@@ -5982,6 +6150,7 @@ let rec exec_conn_inner c args=
  let idle=int_of_float (now -. c.last) in
  c.last<-now;
  (match args with cmd::_ -> c.last_cmd <- String.lowercase_ascii cmd | [] -> ()); c.last_argv_mem <- argv_mem_of args;
+ switch_db c.db;
  match List.map String.uppercase_ascii args with
  |"MULTI"::_ -> c.in_multi<-true;c.queue<-[];Resp.Simple "OK"
  |"DISCARD"::_ -> c.in_multi<-false;c.queue<-[];(if not c.in_exec then c.caching_next<-None);Resp.Simple "OK"

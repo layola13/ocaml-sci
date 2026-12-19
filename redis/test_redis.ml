@@ -2840,7 +2840,7 @@ check "script-debug-real"
         "subscribe"; "command"; "config"; "slowlog"; "geoadd"; "geohash"; "pfadd"]);
   check "command-no-phantom"
     (List.for_all (fun n -> not (List.mem n names))
-       ["cluster"; "migrate"; "shutdown"; "bzpopmax"; "move"]);
+       ["cluster"; "migrate"; "shutdown"; "bzpopmax"]);
   check "command-entries-wellformed"
     (List.for_all (function
        | Resp.Array (Some [Resp.Bulk (Some _); Resp.Int arity;
@@ -2967,4 +2967,91 @@ check "sort-ro-acl-cat"
      | _ -> false in
    mem "read" && mem "keyspace" && mem "slow" && not (mem "dangerous")
    && not (mem "write"));
-check "move-real" (ignore (Store.exec ["SET";"mvk";"v"]); Store.exec ["MOVE";"mvk";"1"]=Resp.Int 1L && Store.exec ["EXISTS";"mvk"]=Resp.Int 0L && Store.exec ["MOVE";"nokey";"1"]=Resp.Int 0L);print_endline "redis tests OK"
+check "move-real"
+  (ignore (Store.exec ["SELECT"; "0"]);
+   ignore (Store.exec ["SET"; "mvk"; "v"]);
+   Store.exec ["EXPIRE"; "mvk"; "100"] = Resp.Int 1L
+   && Store.exec ["MOVE"; "mvk"; "1"] = Resp.Int 1L
+   && Store.exec ["EXISTS"; "mvk"] = Resp.Int 0L
+   && Store.exec ["GET"; "mvk"] = Resp.Bulk None
+   && Store.exec ["SELECT"; "1"] = Resp.Simple "OK"
+   && Store.exec ["GET"; "mvk"] = Resp.Bulk (Some "v")
+   && (match Store.exec ["TTL"; "mvk"] with
+       | Resp.Int t -> t > 0L && t <= 100L | _ -> false)
+   && Store.exec ["DEL"; "mvk"] = Resp.Int 1L
+   && Store.exec ["SELECT"; "0"] = Resp.Simple "OK");
+check "move-dest-exists"
+  (ignore (Store.exec ["SET"; "mvk2"; "src"]);
+   ignore (Store.exec ["SELECT"; "1"]);
+   ignore (Store.exec ["SET"; "mvk2"; "dst"]);
+   ignore (Store.exec ["SELECT"; "0"]);
+   Store.exec ["MOVE"; "mvk2"; "1"] = Resp.Int 0L
+   && Store.exec ["GET"; "mvk2"] = Resp.Bulk (Some "src")
+   && Store.exec ["SELECT"; "1"] = Resp.Simple "OK"
+   && Store.exec ["GET"; "mvk2"] = Resp.Bulk (Some "dst")
+   && Store.exec ["DEL"; "mvk2"] = Resp.Int 1L
+   && Store.exec ["SELECT"; "0"] = Resp.Simple "OK"
+   && Store.exec ["DEL"; "mvk2"] = Resp.Int 1L);
+check "move-hash-and-errors"
+  (ignore (Store.exec ["HSET"; "mvh"; "f"; "v"]);
+   Store.exec ["MOVE"; "mvh"; "2"] = Resp.Int 1L
+   && Store.exec ["TYPE"; "mvh"] = Resp.Simple "none"
+   && Store.exec ["SELECT"; "2"] = Resp.Simple "OK"
+   && Store.exec ["HGET"; "mvh"; "f"] = Resp.Bulk (Some "v")
+   && Store.exec ["DEL"; "mvh"] = Resp.Int 1L
+   && Store.exec ["SELECT"; "0"] = Resp.Simple "OK"
+   && Store.exec ["MOVE"; "mv-missing"; "1"] = Resp.Int 0L
+   && (match Store.exec ["MOVE"; "mv-missing"; "0"] with
+       | Resp.Error _ -> true | _ -> false)
+   && (match Store.exec ["MOVE"; "mv-missing"; "16"] with
+       | Resp.Error _ -> true | _ -> false)
+   && (match Store.exec ["MOVE"; "mv-missing"; "-1"] with
+       | Resp.Error _ -> true | _ -> false)
+   && (match Store.exec ["MOVE"; "mv-missing"; "x"] with
+       | Resp.Error _ -> true | _ -> false)
+   && (match Store.exec ["MOVE"; "onlykey"] with
+       | Resp.Error _ -> true | _ -> false)
+   && (match Store.exec ["MOVE"; "k"; "1"; "extra"] with
+       | Resp.Error _ -> true | _ -> false));
+check "move-conn-db-isolation"
+  (let c = Store.make_conn () in
+   Store.exec_conn c ["SELECT"; "5"] = Resp.Simple "OK"
+   && Store.exec_conn c ["SET"; "mvc"; "cv"] = Resp.Simple "OK"
+   && Store.exec ["GET"; "mvc"] = Resp.Bulk None
+   && Store.exec_conn c ["GET"; "mvc"] = Resp.Bulk (Some "cv")
+   && Store.exec_conn c ["MOVE"; "mvc"; "6"] = Resp.Int 1L
+   && Store.exec_conn c ["GET"; "mvc"] = Resp.Bulk None
+   && Store.exec_conn c ["SELECT"; "6"] = Resp.Simple "OK"
+   && Store.exec_conn c ["GET"; "mvc"] = Resp.Bulk (Some "cv")
+   && Store.exec_conn c ["DEL"; "mvc"] = Resp.Int 1L
+   && Store.exec_conn c ["SELECT"; "0"] = Resp.Simple "OK");
+check "move-flush-isolation"
+  (ignore (Store.exec ["SELECT"; "0"]);
+   ignore (Store.exec ["SET"; "mvkeep"; "keep"]);
+   ignore (Store.exec ["SET"; "mvfa"; "x"]);
+   Store.exec ["MOVE"; "mvfa"; "4"] = Resp.Int 1L
+   && Store.exec ["SELECT"; "3"] = Resp.Simple "OK"
+   && Store.exec ["FLUSHDB"] = Resp.Simple "OK"
+   && Store.exec ["SELECT"; "0"] = Resp.Simple "OK"
+   && Store.exec ["GET"; "mvkeep"] = Resp.Bulk (Some "keep")
+   && Store.exec ["FLUSHALL"] = Resp.Simple "OK"
+   && Store.exec ["SELECT"; "4"] = Resp.Simple "OK"
+   && Store.exec ["EXISTS"; "mvfa"] = Resp.Int 0L
+   && Store.exec ["SELECT"; "0"] = Resp.Simple "OK"
+   && Store.exec ["EXISTS"; "mvkeep"] = Resp.Int 0L);
+check "move-command-table"
+  (match Store.exec ["COMMAND"; "INFO"; "move"] with
+   | Resp.Array (Some [Resp.Array (Some [Resp.Bulk (Some "move");
+       Resp.Int 3L; Resp.Array (Some flags); Resp.Int 1L; Resp.Int 1L;
+       Resp.Int 1L; Resp.Array (Some cats); _; _; _])]) ->
+     List.mem (Resp.Bulk (Some "write")) flags
+     && List.mem (Resp.Bulk (Some "fast")) flags
+     && List.mem (Resp.Bulk (Some "@write")) cats
+     && List.mem (Resp.Bulk (Some "@fast")) cats
+   | _ -> false);
+check "move-acl-cat"
+  (let mem cat = match Store.exec ["ACL"; "CAT"; cat] with
+     | Resp.Array (Some xs) -> List.mem (Resp.Bulk (Some "move")) xs
+     | _ -> false in
+   mem "keyspace" && mem "write" && mem "fast" && not (mem "read"));
+print_endline "redis tests OK"
