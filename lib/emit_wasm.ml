@@ -3431,25 +3431,30 @@ let compute_returns_owning m lay intern_cache =
         Hashtbl.add insts_cache s.fname insts;
         insts
   in
+  (* unit 119d: callee lists built lazily -- round 1 evaluates
+     every function regardless (last < 0), so only functions
+     still unproven after their first evaluation need one *)
   let callees_of = Hashtbl.create 64 in
-  List.iter
-    (fun s ->
-       let cs = ref [] in
-       List.iter
-         (fun inst ->
-            let callee =
-              match inst.body with
-              | Call { func; _ } -> Some func
-              | Call_indirect { carried_sig = Some nm; _ } -> Some nm
-              | _ -> None
-            in
-            match callee with
-            | Some f -> if not (List.mem f !cs) then cs := f :: !cs
-            | None -> ())
-         (insts_of s);
-       Hashtbl.add callees_of s.fname !cs;
-       ignore (intern_of intern_cache s (insts_of s)))
-    lay.defined;
+  let callees s =
+    match Hashtbl.find_opt callees_of s.fname with
+    | Some cs -> cs
+    | None ->
+        let cs = ref [] in
+        List.iter
+          (fun inst ->
+             let callee =
+               match inst.body with
+               | Call { func; _ } -> Some func
+               | Call_indirect { carried_sig = Some nm; _ } -> Some nm
+               | _ -> None
+             in
+             match callee with
+             | Some f -> if not (List.mem f !cs) then cs := f :: !cs
+             | None -> ())
+          (insts_of s);
+        Hashtbl.add callees_of s.fname !cs;
+        !cs
+  in
   let tick = ref 0 in
   let proven_tick = Hashtbl.create 16 in
   let last_eval_tick = Hashtbl.create 64 in
@@ -3472,14 +3477,13 @@ let compute_returns_owning m lay intern_cache =
                      match Hashtbl.find_opt proven_tick f with
                      | Some t -> t > last
                      | None -> false)
-                  (match Hashtbl.find_opt callees_of s.fname with
-                   | Some cs -> cs | None -> [])
+                  (callees s)
            in
            if dirty then begin
              incr tick;
              Hashtbl.replace last_eval_tick s.fname !tick;
              let insts = insts_of s in
-             let it = Hashtbl.find intern_cache s.fname in
+             let it = intern_of intern_cache s insts in
              let owning = owning_regs_of it lay returns_owning s insts in
              if returns_owning_of it s insts owning then begin
                Hashtbl.add returns_owning s.fname true;
