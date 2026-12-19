@@ -1294,7 +1294,11 @@ let find_matching_paren s open_idx =
   in
   go open_idx
 
-(* Parse "[dst =] call ..."/"[dst =] call_indirect ..." RHS text. *)
+(* Parse "[dst =] call ..."/"[dst =] call_indirect ..." RHS text.
+   unit 107b: single scan over [rhs] (was open-paren scan +
+   find_matching_paren rescan + [rest] substring copy); trap
+   order/messages unchanged, args still parsed before callee
+   validation. *)
 let parse_call_rhs ctx rhs ~file ~lineno =
   let rhs = Util.trim rhs in
   let indirect = Util.starts_with rhs "call_indirect" in
@@ -1302,75 +1306,98 @@ let parse_call_rhs ctx rhs ~file ~lineno =
   if not (starts_word rhs kw) then
     trap_at Trap.Forbidden_syntax ~file ~lineno
       ~msg:(Printf.sprintf "expected '%s ...'" kw) ();
-  let rest = Util.trim (String.sub rhs (String.length kw) (String.length rhs - String.length kw)) in
-  let open_idx =
-    let n = String.length rest in
-    let rec go i in_q esc =
-      if i >= n then None
-      else
-        let c = rest.[i] in
-        if esc then go (i + 1) in_q false
-        else if c = '\\' && in_q then go (i + 1) in_q true
-        else if c = '"' then go (i + 1) (not in_q) false
-        else if c = '(' && not in_q then Some i
-        else go (i + 1) in_q false
-    in
-    go 0 false true
+  let n = String.length rhs in
+  (* scan: phase 0 = before '(' (quote-aware), phase 1 = depth *)
+  let rec scan i in_q esc depth open_idx =
+    if i >= n then (open_idx, None)
+    else
+      let c = rhs.[i] in
+      if esc then scan (i + 1) in_q false depth open_idx
+      else if c = '\\' && in_q then scan (i + 1) in_q true depth open_idx
+      else if c = '"' then scan (i + 1) (not in_q) false depth open_idx
+      else if in_q then scan (i + 1) in_q false depth open_idx
+      else if c = '(' then
+        if open_idx < 0 then scan (i + 1) false false 1 i
+        else scan (i + 1) false false (depth + 1) open_idx
+      else if c = ')' && open_idx >= 0 then
+        if depth = 1 then (open_idx, Some i)
+        else scan (i + 1) false false (depth - 1) open_idx
+      else scan (i + 1) false false depth open_idx
   in
-  match open_idx with
-  | None ->
-      trap_at Trap.Forbidden_syntax ~file ~lineno
-        ~msg:"call requires an argument list" ();
-  | Some oi ->
-      let close =
-        match find_matching_paren rest oi with
-        | Some c -> c
-        | None ->
-            trap_at Trap.Forbidden_syntax ~file ~lineno
-              ~msg:"unbalanced parentheses in call" ();
+  (* original open scan started with esc=true (first char of
+     [rest] treated as escaped); [rest] began after kw+trim, so
+     replicate by starting esc=true at the first non-ws index *)
+  let start =
+    let i = ref (String.length kw) in
+    while
+      !i < n
+      && (match rhs.[!i] with
+          | ' ' | '\012' | '\n' | '\r' | '\t' -> true
+          | _ -> false)
+    do
+      incr i
+    done;
+    !i
+  in
+  let (open_idx, close) = scan start false true 0 (-1) in
+  if open_idx < 0 then
+    trap_at Trap.Forbidden_syntax ~file ~lineno
+      ~msg:"call requires an argument list" ();
+  let close =
+    match close with
+    | Some c -> c
+    | None ->
+        trap_at Trap.Forbidden_syntax ~file ~lineno
+          ~msg:"unbalanced parentheses in call" ()
+  in
+  let callee_text =
+    Util.trim (String.sub rhs start (open_idx - start))
+  in
+  let args_text = String.sub rhs (open_idx + 1) (close - open_idx - 1) in
+  let carried_sig =
+    if indirect then begin
+      let tail =
+        Util.trim (String.sub rhs (close + 1) (n - close - 1))
       in
-      let callee_text = Util.trim (String.sub rest 0 oi) in
-      let args_text = String.sub rest (oi + 1) (close - oi - 1) in
-      let tail = Util.trim (String.sub rest (close + 1) (String.length rest - close - 1)) in
-      let carried_sig =
-        if indirect && tail <> "" then begin
-          let t =
-            if Util.starts_with tail ":" then Util.trim (String.sub tail 1 (String.length tail - 1))
-            else tail
-          in
-          let t =
-            if String.length t >= 2 && t.[0] = '(' && t.[String.length t - 1] = ')' then
-              String.sub t 1 (String.length t - 2)
-            else t
-          in
-          Some (Util.trim t)
-        end
-        else None
-      in
-      let args = parse_call_args ctx args_text ~file ~lineno in
-      if indirect then begin
-        let fn =
-          if Util.is_ident callee_text then
-            if Hashtbl.mem ctx.consts callee_text then Const_ref callee_text
-            else Reg callee_text
-          else parse_value ctx callee_text ~file ~lineno
-        in
-        (fn, args, carried_sig)
-      end
+      if tail = "" then None
       else begin
-        let fname =
-          let nm =
-            if Util.starts_with callee_text "@" then
-              String.sub callee_text 1 (String.length callee_text - 1)
-            else callee_text
-          in
-          nm
+        let t =
+          if Util.starts_with tail ":" then
+            Util.trim (String.sub tail 1 (String.length tail - 1))
+          else tail
         in
-        if not (Util.is_ident fname) && not (Util.starts_with fname "\"") then
-          trap_at Trap.Forbidden_syntax ~file ~lineno
-            ~msg:(Printf.sprintf "invalid callee '%s'" callee_text) ();
-        (Reg fname, args, carried_sig)
+        let t =
+          if String.length t >= 2 && t.[0] = '('
+             && t.[String.length t - 1] = ')'
+          then String.sub t 1 (String.length t - 2)
+          else t
+        in
+        Some (Util.trim t)
       end
+    end
+    else None
+  in
+  let args = parse_call_args ctx args_text ~file ~lineno in
+  if indirect then begin
+    let fn =
+      if Util.is_ident callee_text then
+        if Hashtbl.mem ctx.consts callee_text then Const_ref callee_text
+        else Reg callee_text
+      else parse_value ctx callee_text ~file ~lineno
+    in
+    (fn, args, carried_sig)
+  end
+  else begin
+    let fname =
+      if Util.starts_with callee_text "@" then
+        String.sub callee_text 1 (String.length callee_text - 1)
+      else callee_text
+    in
+    if not (Util.is_ident fname) && not (Util.starts_with fname "\"") then
+      trap_at Trap.Forbidden_syntax ~file ~lineno
+        ~msg:(Printf.sprintf "invalid callee '%s'" callee_text) ();
+    (Reg fname, args, carried_sig)
+  end
 
 let value_of_text ctx tok ~file ~lineno = parse_value ctx tok ~file ~lineno
 
