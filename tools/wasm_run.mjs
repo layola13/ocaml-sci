@@ -909,20 +909,36 @@ const PURE_NAME = /^(sa_std_url_parse$|sa_mfind_(u8|u32)$|sa_bcrypt_(hash|verify
 const env = new Proxy(envTarget, {
   get(target, name) {
     if (name in target) return target[name];
+    // unit 98b: the lazy-dispatch wrapper is what wasm binds as
+    // the import, so it stays on the hot path for the life of
+    // the instance. Resolve once (regex routing + host-file
+    // load + table lookup) and cache the real function in the
+    // closure; later calls are a null check + direct call.
+    // Before this, every pure/ext/net extern call re-ran the
+    // PURE_NAME/NET_NAME regexes (343-885ns/call measured on
+    // small-string pure shapes, unit 98a). No name is defined
+    // by two host files, so caching cannot shadow a later
+    // Object.assign.
+    let resolved = null;
     return (...args) => {
-      if (PURE_NAME.test(name)) loadPure();
-      else if (NET_NAME.test(name)) loadNet();
+      if (resolved !== null) return resolved(...args);
+      const isPure = PURE_NAME.test(name);
+      const isNet = !isPure && NET_NAME.test(name);
+      if (isPure) loadPure();
+      else if (isNet) loadNet();
       else loadExt();
       // unit 88c: ext names live in the lazy extEnv proxy; only
       // consult it when ext was the routed file or after all load
       let fn = envTarget[name] ??
-        (extEnv && !PURE_NAME.test(name) && !NET_NAME.test(name)
-          ? extEnv[name] : undefined);
+        (extEnv && !isPure && !isNet ? extEnv[name] : undefined);
       if (typeof fn !== "function") {
         loadPure(); loadExt(); loadNet();
         fn = envTarget[name] ?? extEnv?.[name];
       }
-      if (typeof fn === "function") return fn(...args);
+      if (typeof fn === "function") {
+        resolved = fn;
+        return fn(...args);
+      }
       throw new Error(`env.${String(name)} not provided by wasm_run host`);
     };
   },
