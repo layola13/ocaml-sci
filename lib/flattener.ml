@@ -1842,11 +1842,16 @@ let rec ca_build_list ctx acc raws ~file ~lineno =
 (* unit 124: span form -- call rhs passes [open+1, close) of the
    rhs string directly (was: args_text substring copy + trim);
    parts/build identical, presence scans bounded by [b] *)
-let parse_call_args_span ?(no_quote = false) ?(no_paren = false) ctx
-    args_text a0 b0 ~file ~lineno =
+let parse_call_args_span ?(no_quote = false) ?(no_paren = false)
+    ?(has_paren = false) ctx args_text a0 b0 ~file ~lineno =
   let a = ca_skip_ws args_text a0 (b0 - 1) in
   let b = ca_skip_ws_rev args_text a (b0 - 1) + 1 in
   if b <= a then []
+  (* unit 144: [has_paren] = caller already proved '(' inside the
+     span, so the presence scan outcome (ca_scan path) is known *)
+  else if has_paren then
+    ca_build_list ctx [] (ca_scan args_text b a 0 false false a [])
+      ~file ~lineno
   else if (no_quote || not (ca_present args_text a b '"'))
           && (no_paren || not (ca_present args_text a b '('))
           && (no_quote || not (ca_present args_text a b ')'))
@@ -1914,8 +1919,10 @@ let rec pcr_jump rhs i depth nested =
    find_matching_paren rescan + [rest] substring copy); trap
    order/messages unchanged, args still parsed before callee
    validation. *)
-let parse_call_rhs ?known_indirect ctx rhs ~file ~lineno =
-  let rhs = Util.trim rhs in
+let parse_call_rhs ?known_indirect ?(pretrimmed = false) ctx rhs
+    ~file ~lineno =
+  (* unit 144: assignment caller passes an already-trimmed rhs *)
+  let rhs = if pretrimmed then rhs else Util.trim rhs in
   (* unit 126: callers dispatching on first_word already know
      indirect-ness and the starts_word boundary holds there *)
   let indirect =
@@ -1964,11 +1971,14 @@ let parse_call_rhs ?known_indirect ctx rhs ~file ~lineno =
           ~msg:"unbalanced parentheses in call" ()
   in
   (* unit 124: span-trim then one sub (was sub + trim, two subs
-     when ws present) *)
-  let callee_text =
-    let a = ca_skip_ws rhs start (open_idx - 1) in
-    let b = ca_skip_ws_rev rhs a (open_idx - 1) + 1 in
-    if b <= a then "" else String.sub rhs a (b - a)
+     when ws present); unit 144: keep the span, the direct path
+     validates in place and subs once, callee_text materializes
+     only for indirect / trap paths *)
+  let callee_a = ca_skip_ws rhs start (open_idx - 1) in
+  let callee_b = ca_skip_ws_rev rhs callee_a (open_idx - 1) + 1 in
+  let callee_text () =
+    if callee_b <= callee_a then ""
+    else String.sub rhs callee_a (callee_b - callee_a)
   in
   let carried_sig =
     if indirect then begin
@@ -1994,10 +2004,12 @@ let parse_call_rhs ?known_indirect ctx rhs ~file ~lineno =
     else None
   in
   let args =
-    parse_call_args_span ~no_quote ~no_paren:(not nested) ctx rhs
+    parse_call_args_span ~no_quote ~no_paren:(not nested)
+      ~has_paren:(nested && no_quote) ctx rhs
       (open_idx + 1) close ~file ~lineno
   in
   if indirect then begin
+    let callee_text = callee_text () in
     let fn =
       if Util.is_ident callee_text then
         if const_mem ctx callee_text then Const_ref callee_text
@@ -2007,15 +2019,21 @@ let parse_call_rhs ?known_indirect ctx rhs ~file ~lineno =
     (fn, args, carried_sig)
   end
   else begin
-    let fname =
-      if Util.starts_with callee_text "@" then
-        String.sub callee_text 1 (String.length callee_text - 1)
-      else callee_text
+    (* unit 144: in-place equivalent of strip '@' then
+       is_ident fname || starts_with fname "\"" *)
+    let fa =
+      if callee_b > callee_a && rhs.[callee_a] = '@' then callee_a + 1
+      else callee_a
     in
-    if not (Util.is_ident fname) && not (Util.starts_with fname "\"") then
+    if not
+         (callee_b > fa
+          && (rhs.[fa] = '"'
+              || (Util.is_ident_start rhs.[fa]
+                  && ca_ident_rest rhs callee_b (fa + 1))))
+    then
       trap_at Trap.Forbidden_syntax ~file ~lineno
-        ~msg:(Printf.sprintf "invalid callee '%s'" callee_text) ();
-    (Reg fname, args, carried_sig)
+        ~msg:(Printf.sprintf "invalid callee '%s'" (callee_text ())) ();
+    (Reg (String.sub rhs fa (callee_b - fa)), args, carried_sig)
   end
 
 let value_of_text ctx tok ~file ~lineno = parse_value ctx tok ~file ~lineno
@@ -2418,7 +2436,7 @@ let classify_assignment ctx ln lhs rhs =
                   ~msg:(Printf.sprintf "op '%s' needs operands" (String.sub rhs 0 fw_len)) ())
   | _ ->
   if fw_eq_span rhs 0 fw_len "call" || fw_eq_span rhs 0 fw_len "call_indirect" then begin
-    let (fnv, args, carried) = parse_call_rhs ~known_indirect:(fw_eq_span rhs 0 fw_len "call_indirect") ctx rhs ~file ~lineno in
+    let (fnv, args, carried) = parse_call_rhs ~known_indirect:(fw_eq_span rhs 0 fw_len "call_indirect") ~pretrimmed:true ctx rhs ~file ~lineno in
     match fnv with
     | Reg fname ->
         let body =
