@@ -3178,4 +3178,4 @@ check "zadd-multi" (Store.exec ["ZADD";"zam";"1";"a";"2";"b";"3";"c"]=Resp.Int 3
    && (match Store.exec ["TTL";"sxv"] with Resp.Int t -> t > 0L && t <= 100L | _ -> false)
    && Store.exec ["PSETEX";"sxv";"100000";"newer"] = Resp.Simple "OK"
    && Store.exec ["GET";"sxv"] = Resp.Bulk (Some "newer"));
-print_endline "redis tests OK"
+check "setrange-cap" ((match Store.exec ["SETRANGE";"srcap";"536870912";"x"] with Resp.Error _->true|_->false) && Store.exec ["EXISTS";"srcap"]=Resp.Int 0L);print_endline "redis tests OK"
