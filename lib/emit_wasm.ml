@@ -280,6 +280,23 @@ let inline_budget_env name default =
   | Some s -> (try int_of_string s with _ -> default)
   | None -> default
 
+(* unit 93: SA_PROFILE=1 phase timing (stderr, CPU seconds);
+   checked once at module init, off by default *)
+let profile_on = Sys.getenv_opt "SA_PROFILE" <> None
+let profile_last = ref 0.0
+let profile_mark name =
+  if profile_on then begin
+    let now = Sys.time () in
+    Printf.eprintf "PROFILE %-16s %8.1fms\n%!" name
+      ((now -. !profile_last) *. 1000.0);
+    profile_last := now
+  end
+(* unit 93c: per-function phase accumulators (emit_function) *)
+let profile_acc = Array.make 8 0.0
+let profile_cnt = Array.make 4 0
+let profile_since idx t0 =
+  if profile_on then profile_acc.(idx) <- profile_acc.(idx) +. (Sys.time () -. t0)
+
 (* leaf shape for inlining (unit 88d criteria, site budget aside);
    unit 91c reuses it for devirt guard-branch inline, where the
    candidate may have no direct call site at all *)
@@ -2194,7 +2211,12 @@ and devirt_hit_emitter ctx b ~results ~n_args ~args_get fname _idx =
 (* register prim-type inference, iterated to a fixpoint *)
 let infer_reg_prims lay (sig_ : func_sig) (insts : instruction list) =
   let tbl = Hashtbl.create 64 in
-  let set r t = if not (Hashtbl.mem tbl r) then Hashtbl.add tbl r t in
+  let added = ref false in
+  let set r t =
+    if not (Hashtbl.mem tbl r) then begin
+      Hashtbl.add tbl r t; added := true
+    end
+  in
   List.iter (fun p -> set p.pname p.pty) sig_.params;
   let get r = match Hashtbl.find_opt tbl r with Some t -> t | None -> I64 in
   let value_t = function
@@ -2203,7 +2225,13 @@ let infer_reg_prims lay (sig_ : func_sig) (insts : instruction list) =
     | Float_lit _ -> F64
     | _ -> I64
   in
-  for _pass = 1 to 4 do
+  (* unit 93c: first-set-wins table; a pass that adds no key
+     leaves every [get] unchanged, so later passes are identical *)
+  let pass = ref 0 in
+  let continue = ref true in
+  while !continue && !pass < 4 do
+    incr pass;
+    added := false;
     List.iter
       (fun inst ->
          match inst.body with
@@ -2306,7 +2334,8 @@ let infer_reg_prims lay (sig_ : func_sig) (insts : instruction list) =
                          | None, None -> I64))
          | Try_op { dst; src } -> set dst (get src)
          | _ -> ())
-      insts
+      insts;
+    if not !added then continue := false
   done;
   tbl
 
@@ -2456,13 +2485,20 @@ let owning_regs_of lay returns_owning (sig_ : func_sig) insts =
   let params = Hashtbl.create 8 in
   List.iter (fun prm -> Hashtbl.replace params prm.pname true) sig_.params;
   let owning = Hashtbl.create 16 in
-  for _pass = 1 to 16 do
+  (* unit 93c: monotone fixpoint, stop when a pass adds nothing
+     (16-pass cap retained) *)
+  let pass = ref 0 in
+  let continue = ref true in
+  while !continue && !pass < 16 do
+    incr pass;
+    let added = ref false in
     Hashtbl.iter
       (fun r bodies ->
          if (not (Hashtbl.mem params r)) && not (Hashtbl.mem owning r)
             && List.for_all (def_owning lay returns_owning owning) bodies
-         then Hashtbl.add owning r true)
-      defs
+         then begin Hashtbl.add owning r true; added := true end)
+      defs;
+    if not !added then continue := false
   done;
   owning
 
@@ -2494,12 +2530,18 @@ let escaped_regs_of insts =
            aliases := (dst, src) :: !aliases
        | _ -> ())
     insts;
-  for _pass = 1 to 16 do
+  (* unit 93c: monotone fixpoint early exit, 16-pass cap retained *)
+  let pass = ref 0 in
+  let continue = ref true in
+  while !continue && !pass < 16 do
+    incr pass;
+    let before = Hashtbl.length escaped in
     List.iter
       (fun (a, b) ->
          if Hashtbl.mem escaped a then mark b;
          if Hashtbl.mem escaped b then mark a)
-      !aliases
+      !aliases;
+    if Hashtbl.length escaped = before then continue := false
   done;
   escaped
 
@@ -2597,6 +2639,45 @@ let returns_owning_of (sig_ : func_sig) insts owning =
 
 let compute_returns_owning m lay =
   let returns_owning = Hashtbl.create 16 in
+  (* unit 93c: same defined-order rounds and 16-round cap as the
+     old full rescan (additions visible later in the same round),
+     but a function is skipped when no direct callee / carried sig
+     was proven owning since its last evaluation -- its verdict
+     depends on returns_owning only through those callees, so it
+     cannot flip.  Insts lists are cached across rounds. *)
+  let insts_cache = Hashtbl.create 64 in
+  let insts_of s =
+    match Hashtbl.find_opt insts_cache s.fname with
+    | Some insts -> insts
+    | None ->
+        let (start, stop) = func_range m s in
+        let insts =
+          List.init (stop - start) (fun i -> m.insts.(start + i))
+        in
+        Hashtbl.add insts_cache s.fname insts;
+        insts
+  in
+  let callees_of = Hashtbl.create 64 in
+  List.iter
+    (fun s ->
+       let cs = ref [] in
+       List.iter
+         (fun inst ->
+            let callee =
+              match inst.body with
+              | Call { func; _ } -> Some func
+              | Call_indirect { carried_sig = Some nm; _ } -> Some nm
+              | _ -> None
+            in
+            match callee with
+            | Some f -> if not (List.mem f !cs) then cs := f :: !cs
+            | None -> ())
+         (insts_of s);
+       Hashtbl.add callees_of s.fname !cs)
+    lay.defined;
+  let tick = ref 0 in
+  let proven_tick = Hashtbl.create 16 in
+  let last_eval_tick = Hashtbl.create 64 in
   let changed = ref true in
   let rounds = ref 0 in
   while !changed && !rounds < 16 do
@@ -2605,14 +2686,31 @@ let compute_returns_owning m lay =
     List.iter
       (fun s ->
          if not (Hashtbl.mem returns_owning s.fname) then begin
-           let (start, stop) = func_range m s in
-           let insts =
-             List.init (stop - start) (fun i -> m.insts.(start + i))
+           let last =
+             match Hashtbl.find_opt last_eval_tick s.fname with
+             | Some t -> t | None -> -1
            in
-           let owning = owning_regs_of lay returns_owning s insts in
-           if returns_owning_of s insts owning then begin
-             Hashtbl.add returns_owning s.fname true;
-             changed := true
+           let dirty =
+             last < 0
+             || List.exists
+                  (fun f ->
+                     match Hashtbl.find_opt proven_tick f with
+                     | Some t -> t > last
+                     | None -> false)
+                  (match Hashtbl.find_opt callees_of s.fname with
+                   | Some cs -> cs | None -> [])
+           in
+           if dirty then begin
+             incr tick;
+             Hashtbl.replace last_eval_tick s.fname !tick;
+             let insts = insts_of s in
+             let owning = owning_regs_of lay returns_owning s insts in
+             if returns_owning_of s insts owning then begin
+               Hashtbl.add returns_owning s.fname true;
+               incr tick;
+               Hashtbl.add proven_tick s.fname !tick;
+               changed := true
+             end
            end
          end)
       lay.defined
@@ -3131,6 +3229,7 @@ let rewrite_copies lay returns_owning (sig_ : func_sig) insts =
     | _ -> None
   in
   let rec pass insts =
+    profile_cnt.(0) <- profile_cnt.(0) + 1;
     let uses = use_counts insts in
     let uses_of r =
       match Hashtbl.find_opt uses r with Some k -> k | None -> 0
@@ -4416,7 +4515,10 @@ let peephole_once (n_params : int) (s : string) : string =
    next adjacency (identity deletion joining extend;eqz, a
    set-only local becoming drop after a pure get) *)
 let peephole_body (n_params : int) (s : string) : string =
+  profile_cnt.(1) <- profile_cnt.(1) + 1;
+  profile_cnt.(2) <- profile_cnt.(2) + String.length s;
   let rec go fuel s =
+    profile_cnt.(3) <- profile_cnt.(3) + 1;
     let s' = peephole_once n_params s in
     if fuel <= 0 || s' = s then s' else go (fuel - 1) s'
   in
@@ -4501,12 +4603,15 @@ let expand_inline_calls m lay (insts : instruction list) =
 
 let emit_function m lay type_index_of returns_owning alloc_helper
     release_helper fresh_helper (sig_ : func_sig) : Buffer.t =
+  let prof_t0 = Sys.time () in
   let (start, stop) = func_range m sig_ in
   let insts =
     rewrite_copies lay returns_owning sig_
       (expand_inline_calls m lay
          (List.init (stop - start) (fun i -> m.insts.(start + i))))
   in
+  profile_since 0 prof_t0;
+  let prof_t0 = Sys.time () in
   (* fallible result registers: dst of fallible call, propagated
      through assign/borrow/raw_cast/assume (computed before the
      store-load rewrite, which must not forward fallible values;
@@ -4514,7 +4619,12 @@ let emit_function m lay type_index_of returns_owning alloc_helper
      values, so the set stays valid for the rewritten form) *)
   let fallible_regs = Hashtbl.create 8 in
   let mark r = Hashtbl.replace fallible_regs r true in
-  for _pass = 1 to 4 do
+  (* unit 93c: monotone fixpoint early exit, 4-pass cap retained *)
+  let fallible_pass = ref 0 in
+  let fallible_continue = ref true in
+  while !fallible_continue && !fallible_pass < 4 do
+    incr fallible_pass;
+    let fallible_before = Hashtbl.length fallible_regs in
     List.iter
       (fun inst ->
          match inst.body with
@@ -4532,9 +4642,13 @@ let emit_function m lay type_index_of returns_owning alloc_helper
          | Assume_safe { dst; src } | Assume_borrow { dst; src; _ } ->
              if Hashtbl.mem fallible_regs src then mark dst
          | _ -> ())
-      insts
+      insts;
+    if Hashtbl.length fallible_regs = fallible_before then
+      fallible_continue := false
   done;
   let insts = rewrite_store_load fallible_regs insts in
+  profile_since 1 prof_t0;
+  let prof_t0 = Sys.time () in
   (* split into label segments *)
   let segments = ref [] in
   let current = ref [] in
@@ -4720,6 +4834,8 @@ let emit_function m lay type_index_of returns_owning alloc_helper
          | _ -> false)
       insts
   in
+  profile_since 2 prof_t0;
+  let prof_t0 = Sys.time () in
   let uses = use_counts insts in
   if Sys.getenv_opt "SA_WASM_AUDIT" <> None then begin
     audit_copies segments uses reg_prim fallible_regs defined_regs insts;
@@ -4734,6 +4850,8 @@ let emit_function m lay type_index_of returns_owning alloc_helper
       (fun seg -> List.concat_map (branch_targets segment_of_label) seg)
       segments
   in
+  profile_since 3 prof_t0;
+  let prof_t0 = Sys.time () in
   let units =
     let acc = ref [] in
     let i = ref 0 in
@@ -4791,6 +4909,7 @@ let emit_function m lay type_index_of returns_owning alloc_helper
            (fun k (lo, hi, _) -> if s >= lo && s < hi then u := k)
            units;
          !u);
+  profile_since 4 prof_t0;
   ctx.nest := 0;
   ctx.handlers := [];
   let emit_unit u =
@@ -4806,6 +4925,7 @@ let emit_function m lay type_index_of returns_owning alloc_helper
   in
   (* whole-function structured trial: loops, forward joins and
      fallthrough only, no dispatch skeleton at all *)
+  let prof_t0 = Sys.time () in
   let whole =
     try
       ctx.unit_lo := 0;
@@ -4820,6 +4940,8 @@ let emit_function m lay type_index_of returns_owning alloc_helper
       Some scratch
     with Region_fail -> None
   in
+  profile_since 5 prof_t0;
+  let prof_t0 = Sys.time () in
   ctx.no_dispatch := false;
   ctx.nest := 0;
   ctx.handlers := [];
@@ -4881,7 +5003,10 @@ let emit_function m lay type_index_of returns_owning alloc_helper
        for _ = 1 to 4 do byte body 0 done
    | _ -> i64_const body 0L);
   byte body 0x0b (* end function *);
+  profile_since 6 prof_t0;
+  let prof_t0 = Sys.time () in
   let body = peephole_body n_params (Buffer.contents body) in
+  profile_since 7 prof_t0;
   let sized = Buffer.create (String.length body + 8) in
   uleb_int sized (String.length body);
   Buffer.add_string sized body;
@@ -4968,9 +5093,12 @@ let emit_fresh_helper m lay type_index_of sig_ : Buffer.t =
 let emit_wasm (m : module_) : string =
   loop_audit := (0, 0, 0, 0, 0, 0, 0);
   copy_audit := (0, 0, 0, 0, 0, 0, 0, 0, 0);
+  profile_last := Sys.time ();
   let lay = build_layout m in
+  profile_mark "layout";
   let reachable = lay.reachable in
   let returns_owning = compute_returns_owning m lay in
+  profile_mark "returns_owning";
   (* collect function types *)
   let types = ref [] in
   let type_index_of = Hashtbl.create 16 in
@@ -4994,6 +5122,17 @@ let emit_wasm (m : module_) : string =
   (* unit 20: shared alloc/release helpers when a body would be
      inlined at >= 2 reachable sites (one site stays inline: the
      helper body plus call overhead would grow the module) *)
+  (* unit 93c: raw-insts reg_prim shared by site_count and the
+     call_indirect type scan below (same insts, same table) *)
+  let raw_reg_prim = Hashtbl.create 64 in
+  let raw_reg_prim_of s insts =
+    match Hashtbl.find_opt raw_reg_prim s.fname with
+    | Some tbl -> tbl
+    | None ->
+        let tbl = infer_reg_prims lay s insts in
+        Hashtbl.add raw_reg_prim s.fname tbl;
+        tbl
+  in
   let (alloc_sites, release_sites, fresh_sites) =
     List.fold_left
       (fun (na, nr, nf) s ->
@@ -5007,7 +5146,7 @@ let emit_wasm (m : module_) : string =
                        (fun inst -> match inst.body with Alloc _ -> true | _ -> false)
                        insts)
            in
-           let reg_prim = infer_reg_prims lay s insts in
+           let reg_prim = raw_reg_prim_of s insts in
            let owning = owning_regs_of lay returns_owning s insts in
            Hashtbl.iter (fun r _ -> Hashtbl.remove owning r)
              (escaped_regs_of insts);
@@ -5046,6 +5185,7 @@ let emit_wasm (m : module_) : string =
          end)
       (0, 0, 0) lay.defined
   in
+  profile_mark "site_count";
   let helper_base = List.length lay.externs + List.length lay.defined in
   let alloc_helper =
     if alloc_sites >= 2 then Some helper_base else None
@@ -5077,7 +5217,7 @@ let emit_wasm (m : module_) : string =
        if Hashtbl.mem reachable s.fname then begin
          let (start, stop) = func_range m s in
          let insts = List.init (stop - start) (fun i -> m.insts.(start + i)) in
-         let reg_prim = infer_reg_prims lay s insts in
+         let reg_prim = raw_reg_prim_of s insts in
          List.iter
            (fun inst ->
               match inst.body with
@@ -5094,6 +5234,7 @@ let emit_wasm (m : module_) : string =
            insts
        end)
     lay.defined;
+  profile_mark "indirect_types";
   let types = Array.of_list (List.rev !types) in
   (* unit 17 audit: SA_WASM_AUDIT=1 prints one stderr line with the
      extern import census (total vs reachable-from-roots, entry
@@ -5234,6 +5375,7 @@ let emit_wasm (m : module_) : string =
       lay.defined;
     section out 9 sec
   end;
+  profile_mark "sections_pre";
   (* code section *)
   let sec = Buffer.create 4096 in
   vec_len sec (List.length lay.defined + n_helpers);
@@ -5252,6 +5394,7 @@ let emit_wasm (m : module_) : string =
          Buffer.add_buffer sec (emit_fresh_helper m lay type_index_of dummy)
    | [] -> ());
   section out 10 sec;
+  profile_mark "code";
   (* data section *)
   let data_segs =
     List.sort (fun (a, _) (b, _) -> compare a b)
@@ -5340,4 +5483,17 @@ let emit_wasm (m : module_) : string =
          perf_audit.(16) perf_audit.(17) perf_audit.(18) perf_audit.(19)
          perf_audit.(20) perf_audit.(21) perf_audit.(22) perf_audit.(23)
          perf_audit.(24) perf_audit.(25) perf_audit.(26) perf_audit.(27));
+  profile_mark "data";
+  if profile_on then
+    Printf.eprintf
+      "PROFILE fn_phases expand=%.1f fallible=%.1f analyses=%.1f \
+       uses=%.1f units=%.1f whole=%.1f emit=%.1f peephole=%.1f ms\n%!"
+      (profile_acc.(0) *. 1000.0) (profile_acc.(1) *. 1000.0)
+      (profile_acc.(2) *. 1000.0) (profile_acc.(3) *. 1000.0)
+      (profile_acc.(4) *. 1000.0) (profile_acc.(5) *. 1000.0)
+      (profile_acc.(6) *. 1000.0) (profile_acc.(7) *. 1000.0);
+    Printf.eprintf
+      "PROFILE counts rewrite_passes=%d peephole_bodies=%d \
+       peephole_bytes=%d peephole_once=%d\n%!"
+      profile_cnt.(0) profile_cnt.(1) profile_cnt.(2) profile_cnt.(3);
   Buffer.contents out

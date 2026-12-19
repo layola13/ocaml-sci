@@ -1496,3 +1496,34 @@ block；cfg_loop
 alloc 体）。契约项仍
 等裁决。详见
 RESULT-WASM-UNIT92.md。
+
+## unit93 发射编译速度
+
+定价：启动地板 ~15.8ms；
+语料样本 build 中位
+17.3ms、emit 中位 0.5ms，
+典型 demo 由启动+load
+主导；大 import 文件是
+热点（string_index build
+372.7ms、963_stringbuf
+435.7ms 几乎全 load）。
+93b load 路径：
+check_forbidden 单遍无
+分配扫描（329→36ms）、
+resolve_import 惰性搜索；
+963 build 435.7→126.8ms，
+语料样本 build 总和 -10%。
+93c emit 分析：不动点
+早退、returns_owning
+dirty-skip、site_count/
+indirect 共享 reg_prim
+缓存；string_index emit
+~199→114ms、build
+329.7→249.8ms。发射字节
+哈希对拍全程不变，普查
+1942/1942，test_wasm
+76/76，缺口 0。剩余
+analyses/expand/peephole
+转 unit94。契约项仍等
+裁决。详见
+RESULT-WASM-UNIT93.md。
