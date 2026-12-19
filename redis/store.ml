@@ -459,6 +459,81 @@ let client_list_hook : (string list -> Resp.value) ref =
   ref (fun _ -> Resp.Bulk (Some ""))
 let client_kill_hook : (int option -> string list -> Resp.value) ref =
   ref (fun _ _ -> Resp.Error "ERR syntax error")
+(* CLIENT PAUSE timeout [WRITE|ALL] / CLIENT UNPAUSE.
+   Pausing holds other clients' commands until the deadline or an
+   UNPAUSE; the issuing client (owner) is exempt so it can UNPAUSE.
+   WRITE mode holds only write commands, reads still run.  The global
+   exec path issues with owner=None and is exempt for PAUSE/UNPAUSE
+   itself (admin path); its other commands wait like any client. *)
+type pause_mode = Pause_all | Pause_write
+let clients_paused : (float * pause_mode * int option) option ref = ref None
+let pause_active () =
+  match !clients_paused with
+  | Some (until, mode, owner) ->
+    if Unix.gettimeofday () < until then Some (until, mode, owner)
+    else (clients_paused := None; None)
+  | None -> None
+let clients_paused_active () = pause_active () <> None
+let is_write_command args =
+  match List.map String.uppercase_ascii args with
+  | [] -> false
+  | cmd :: rest ->
+    if cmd = "SORT" then List.mem "STORE" rest
+    else List.mem cmd
+      [ "SET"; "SETNX"; "SETEX"; "PSETEX"; "MSET"; "MSETNX"; "GETSET";
+        "GETDEL"; "GETEX"; "APPEND"; "SETRANGE"; "SETBIT"; "BITOP";
+        "INCR"; "INCRBY"; "INCRBYFLOAT"; "DECR"; "DECRBY";
+        "DEL"; "UNLINK"; "EXPIRE"; "PEXPIRE"; "EXPIREAT"; "PEXPIREAT";
+        "PERSIST"; "RENAME"; "RENAMENX"; "COPY"; "RESTORE"; "MOVE";
+        "FLUSHALL"; "FLUSHDB"; "SWAPDB";
+        "HSET"; "HSETNX"; "HMSET"; "HDEL"; "HINCRBY"; "HINCRBYFLOAT";
+        "HSETEX"; "HGETDEL"; "HGETEX"; "HEXPIRE"; "HPEXPIRE"; "HPERSIST";
+        "LPUSH"; "LPUSHX"; "RPUSH"; "RPUSHX"; "LPOP"; "RPOP"; "LMPOP";
+        "BLPOP"; "BRPOP"; "BLMPOP"; "LSET"; "LINSERT"; "LREM"; "LTRIM";
+        "LMOVE"; "BLMOVE"; "RPOPLPUSH"; "BRPOPLPUSH";
+        "SADD"; "SREM"; "SPOP"; "SMOVE"; "SINTERSTORE"; "SUNIONSTORE";
+        "SDIFFSTORE";
+        "ZADD"; "ZREM"; "ZINCRBY"; "ZPOPMIN"; "ZPOPMAX"; "ZMPOP";
+        "BZMPOP"; "ZINTERSTORE"; "ZUNIONSTORE"; "ZDIFFSTORE";
+        "ZRANGESTORE";
+        "GEOADD"; "PFADD"; "PFMERGE";
+        "XADD"; "XDEL"; "XTRIM"; "XSETID"; "XGROUP"; "XREADGROUP";
+        "XACK"; "XCLAIM"; "XAUTOCLAIM";
+        "EVAL"; "EVALSHA"; "FCALL"; "BGSAVE"; "SAVE" ]
+let command_held ~self_id ~queued args =
+  match pause_active () with
+  | None -> false
+  | Some (_, mode, owner) ->
+    if owner = self_id then false
+    else (match mode with
+      | Pause_all -> true
+      | Pause_write ->
+        (match List.map String.uppercase_ascii args with
+         | "EXEC" :: _ -> List.exists is_write_command queued
+         | _ -> is_write_command args))
+let wait_if_paused ~self_id ~queued args =
+  while command_held ~self_id ~queued args do Unix.sleepf 0.002 done
+let client_pause owner args =
+  let set t mode =
+    match int_of_string_opt t with
+    | None -> Resp.Error "ERR value is not an integer or out of range"
+    | Some n when n < 0 -> Resp.Error "ERR timeout is negative"
+    | Some n ->
+      clients_paused :=
+        Some (Unix.gettimeofday () +. float_of_int n /. 1000., mode, owner);
+      Resp.Simple "OK" in
+  match args with
+  | [ t ] -> set t Pause_all
+  | [ t; m ] ->
+    (match String.uppercase_ascii m with
+     | "ALL" -> set t Pause_all
+     | "WRITE" -> set t Pause_write
+     | _ -> Resp.Error "ERR syntax error")
+  | _ -> Resp.Error "ERR syntax error"
+let client_unpause args =
+  match args with
+  | [] -> clients_paused := None; Resp.Simple "OK"
+  | _ -> Resp.Error "ERR syntax error"
 let exec_main args = (match args with _::k::_ -> ignore (expired k); purge_hexpiry k | _ -> ()); match List.map String.uppercase_ascii args, args with
  | "PING"::_, [_] -> Resp.Simple "PONG"
  | "PING"::_, [_; v] -> Resp.Bulk (Some v)
@@ -1000,6 +1075,8 @@ let exec_main args = (match args with _::k::_ -> ignore (expired k); purge_hexpi
       ~psub:(List.length default_pubsub_client.pc_psubs) ~multi:(-1)))
  | "CLIENT"::"LIST"::_, _:: _::rest -> !client_list_hook rest
  | "CLIENT"::"KILL"::_, _:: _::rest -> !client_kill_hook None rest
+ | "CLIENT"::"PAUSE"::_, _:: _::rest -> client_pause None rest
+ | "CLIENT"::"UNPAUSE"::_, _:: _::rest -> client_unpause rest
  | "CLIENT"::_, _ -> Resp.Simple "OK"
  | "HSCAN"::_, _::k::_ -> Resp.Array (Some [Resp.Bulk (Some "0"); Resp.Array (Some (match Hashtbl.find_opt hashes k with Some h->Hashtbl.fold (fun f v a->Resp.Bulk (Some v)::Resp.Bulk (Some f)::a) h []|None->[]))])
  | "SSCAN"::_, _::k::_ -> Resp.Array (Some [Resp.Bulk (Some "0"); Resp.Array (Some (match Hashtbl.find_opt sets k with Some h->Hashtbl.fold (fun v _ a->Resp.Bulk (Some v)::a) h []|None->[]))])
@@ -2157,7 +2234,12 @@ let exec_main args = (match args with _::k::_ -> ignore (expired k); purge_hexpi
      | _ -> Resp.Error "ERR syntax error")
  | cmd::_, _ -> Resp.Error ("ERR unknown command '"^String.lowercase_ascii cmd^"'")
  | [], _ -> Resp.Error "ERR empty command"
-let exec args = match pubsub_exec default_pubsub_client args with Some r -> r | None -> exec_main args
+let exec args =
+  (match List.map String.uppercase_ascii args with
+   | "CLIENT" :: ("PAUSE" | "UNPAUSE") :: _ -> ()
+   | _ -> wait_if_paused ~self_id:None ~queued:[] args);
+  match pubsub_exec default_pubsub_client args with
+  | Some r -> r | None -> exec_main args
 type conn={mutable in_multi:bool;mutable queue:string list list;mutable watched:((string*string option) list);pc:pubsub_client;mutable cname:string option;created:float;mutable last:float;mutable addr:string;mutable killed:bool}
 let conns : (int, conn) Hashtbl.t = Hashtbl.create 16
 let make_conn ()=let now=Unix.gettimeofday () in let c={in_multi=false;queue=[];watched=[];pc=make_pubsub_client ();cname=None;created=now;last=now;addr="127.0.0.1:0";killed=false} in Hashtbl.replace conns c.pc.pc_id c; c
@@ -2273,8 +2355,11 @@ let client_kill self_id args =
        Resp.Int (Int64.of_int (List.length victims)))
 let () = client_kill_hook := client_kill
 
+let command_held_conn c args =
+  command_held ~self_id:(Some c.pc.pc_id) ~queued:c.queue args
 let exec_conn c args=
  if c.killed then Resp.Error "ERR client killed" else
+ let () = wait_if_paused ~self_id:(Some c.pc.pc_id) ~queued:c.queue args in
  let now=Unix.gettimeofday () in
  let idle=int_of_float (now -. c.last) in
  c.last<-now;
@@ -2295,4 +2380,6 @@ let exec_conn c args=
       ~multi:(if c.in_multi then List.length c.queue else -1)))
  |"CLIENT"::"LIST"::_ -> (match args with _::_::rest -> client_list rest | _ -> client_list [])
  |"CLIENT"::"KILL"::_ -> (match args with _::_::rest -> client_kill (Some c.pc.pc_id) rest | _ -> Resp.Error "ERR syntax error")
+ |"CLIENT"::"PAUSE"::_ -> (match args with _::_::rest -> client_pause (Some c.pc.pc_id) rest | _ -> Resp.Error "ERR syntax error")
+ |"CLIENT"::"UNPAUSE"::_ -> (match args with _::_::rest -> client_unpause rest | _ -> Resp.Error "ERR syntax error")
  |_ -> (match pubsub_exec c.pc args with Some r -> r | None -> exec_main args)

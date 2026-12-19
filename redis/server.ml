@@ -51,18 +51,24 @@ let serve port =
       else if c.inbuf.[0] = '*' then
         match Resp.parse c.inbuf with
         | Some (Resp.Array (Some xs), used) ->
-            c.inbuf <- String.sub c.inbuf used (String.length c.inbuf - used);
             let args =
               List.filter_map
                 (function Resp.Bulk (Some a) -> Some a | _ -> None)
                 xs
             in
+            (* CLIENT PAUSE: leave a held client's command buffered
+               (not run, no reply) until expiry/UNPAUSE; the pausing
+               client is exempt, so its UNPAUSE still gets through. *)
+            if Store.command_held_conn c.conn args then ()
+            else begin
+            c.inbuf <- String.sub c.inbuf used (String.length c.inbuf - used);
             let reply = Store.exec_conn c.conn args in
             c.outbuf <- c.outbuf ^ Resp.encode reply;
             (* PUBLISH (or anything queueing messages) must reach subscribers
                on other connections now, not after their next command. *)
             drain_all ();
             drain ()
+            end
         | _ -> () (* incomplete RESP array: wait for more bytes *)
       else
         (* Inline command: one plain-text line, e.g. PING or
@@ -76,16 +82,22 @@ let serve port =
                 String.sub line 0 (String.length line - 1)
               else line
             in
-            c.inbuf <-
-              String.sub c.inbuf (j + 1) (String.length c.inbuf - j - 1);
             (match Resp.split_inline line with
-             | Ok [] -> () (* empty line: ignored, as in Redis *)
-             | Ok args ->
-                 let reply = Store.exec_conn c.conn args in
-                 c.outbuf <- c.outbuf ^ Resp.encode reply;
-                 drain_all ()
-             | Result.Error e -> c.outbuf <- c.outbuf ^ Resp.encode (Resp.Error e));
-            drain ()
+             | Ok args when Store.command_held_conn c.conn args ->
+                 () (* held by CLIENT PAUSE: keep line buffered *)
+             | _ ->
+                 c.inbuf <-
+                   String.sub c.inbuf (j + 1)
+                     (String.length c.inbuf - j - 1);
+                 (match Resp.split_inline line with
+                  | Ok [] -> () (* empty line: ignored, as in Redis *)
+                  | Ok args ->
+                      let reply = Store.exec_conn c.conn args in
+                      c.outbuf <- c.outbuf ^ Resp.encode reply;
+                      drain_all ()
+                  | Result.Error e ->
+                      c.outbuf <- c.outbuf ^ Resp.encode (Resp.Error e));
+                 drain ())
     in
     drain ()
   in
@@ -97,8 +109,12 @@ let serve port =
         (fun c -> if c.outbuf <> "" then Some c.fd else None)
         !clients
     in
+    let timeout =
+      if Store.clients_paused_active ()
+         && List.exists (fun c -> c.inbuf <> "") !clients
+      then 0.02 else -1.0 in
     let readable, _writable, _ =
-      try Unix.select read_fds write_fds [] (-1.0)
+      try Unix.select read_fds write_fds [] timeout
       with Unix.Unix_error (Unix.EINTR, _, _) -> ([], [], [])
     in
     if List.mem sock readable then begin
@@ -129,6 +145,9 @@ let serve port =
           | Unix.Unix_error (Unix.EWOULDBLOCK, _, _) ->
               ()
           | Unix.Unix_error _ -> close_client c)
+      !clients;
+    List.iter
+      (fun c -> if c.inbuf <> "" then run_commands c)
       !clients;
     (* Flush everyone: a publish may have queued output for clients that
        were not readable/writable at select time. *)
