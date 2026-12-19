@@ -1289,9 +1289,42 @@ let fd_emit_upto text buf pos =
       Buffer.add_substring b text 0 pos;
       Some b
 
+(* unit 147: byte tables + plain-run skip for fd_scan (was
+   per-byte recursion with cross-module is_ident_char on every
+   token byte and a buf match on every plain byte).  fd_tok is
+   ident_char-or-dot exactly; a plain byte (not ident_start,
+   quote, or backslash) changes no fd_scan state outside
+   quotes, and inside quotes only quote/backslash do, so runs
+   collapse with identical bytes/state. *)
+let fd_tok =
+  Array.init 256 (fun i ->
+      let c = Char.chr i in
+      (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c = '_'
+      || (c >= '0' && c <= '9') || c = '.')
+
+let fd_plain =
+  Array.init 256 (fun i ->
+      let c = Char.chr i in
+      not
+        ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c = '_'
+         || c = '"' || c = '\\'))
+
 let rec fd_tok_end text n j =
-  if j < n && (Util.is_ident_char text.[j] || text.[j] = '.')
+  if j < n
+     && Array.unsafe_get fd_tok (Char.code (String.unsafe_get text j))
   then fd_tok_end text n (j + 1)
+  else j
+
+let rec fd_run_end text n j =
+  if j < n
+     && Array.unsafe_get fd_plain (Char.code (String.unsafe_get text j))
+  then fd_run_end text n (j + 1)
+  else j
+
+let rec fd_qrun_end text n j =
+  if j < n then
+    let c = String.unsafe_get text j in
+    if c <> '"' && c <> '\\' then fd_qrun_end text n (j + 1) else j
   else j
 
 let rec fd_dot_end text start j =
@@ -1347,8 +1380,16 @@ let rec fd_scan ctx text n i in_q esc buf =
       fd_scan ctx text n (endpos + 1) in_q false buf
     end
     else begin
-      (match buf with Some b -> Buffer.add_char b c | None -> ());
-      fd_scan ctx text n (i + 1) in_q false buf
+      (* unit 147: plain-run skip (see fd_plain); a lone
+         backslash outside quotes is a one-byte run *)
+      let j =
+        if in_q then fd_qrun_end text n i else fd_run_end text n i
+      in
+      let j = if j = i then i + 1 else j in
+      (match buf with
+       | Some b -> Buffer.add_substring b text i (j - i)
+       | None -> ());
+      fd_scan ctx text n j in_q false buf
     end
 
 let fold_defs ctx text =
