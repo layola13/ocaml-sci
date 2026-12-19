@@ -1275,4 +1275,4 @@ check "client-kill-user-tcp-real" (
        cleanup (); ok
      with _ -> cleanup (); false));
 
-print_endline "redis tests OK"
+check "client-kill-laddr-real" (Store.exec ["CLIENT";"KILL";"LADDR";"127.0.0.1:99999"]=Resp.Int 0L);print_endline "redis tests OK"
