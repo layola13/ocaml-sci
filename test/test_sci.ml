@@ -103098,6 +103098,63 @@ L_E:
     "a=42 b=9 c=0\n";
   expect_run "interp modstate plain a" modstate_plain_src 0
     "a=42 b=9 c=0\n";
+  (* thr family + fd/errno/signal gaps (ococ hello blocker,
+     komodo 67800 signatures): TLS cell, futex-shaped
+     mutex/cond on zeroed 32-byte slots, cond_wait timeout
+     0 answers ETIMEDOUT 110 with the mutex re-held,
+     sa_fd_write writes raw and reports -1/EBADF through
+     sa_last_errno, sa_signal_pending drains an empty
+     mask to 0. *)
+  let thr_gaps_src =
+    {|@extern sa_thr_tls_get() -> u64
+@extern sa_thr_tls_set(v: u64) -> i32
+@extern sa_thr_mutex_lock(&m: ptr) -> i32
+@extern sa_thr_mutex_unlock(&m: ptr) -> i32
+@extern sa_thr_cond_wait(&c: ptr, &m: ptr, timeout_ms: i64) -> i32
+@extern sa_thr_cond_broadcast(&c: ptr) -> i32
+@extern sa_fd_write(fd: i32, &buf: ptr, len: i64) -> i64
+@extern sa_last_errno() -> i64
+@extern sa_signal_pending() -> i64
+@extern printf(&fmt: ptr, ...) -> i32
+@const MSG = utf8:"fdw"
+@const FO = utf8:"t0=%d ts=%d t1=%d l=%d w=%d b=%d u=%d fw=%d bad=%d e=%d sig=%d\n"
+@main() -> i32:
+L_E:
+    m = stack_alloc 32
+    c = stack_alloc 32
+    t0 = call @sa_thr_tls_get()
+    ts = call @sa_thr_tls_set(12345)
+    t1 = call @sa_thr_tls_get()
+    l = call @sa_thr_mutex_lock(&m)
+    w = call @sa_thr_cond_wait(&c, &m, 0)
+    b = call @sa_thr_cond_broadcast(&c)
+    u = call @sa_thr_mutex_unlock(&m)
+    fw = call @sa_fd_write(1, &MSG, 3)
+    bad = call @sa_fd_write(9999, &MSG, 3)
+    e = call @sa_last_errno()
+    sig = call @sa_signal_pending()
+    q = call @printf(&FO, t0, ts, t1, l, w, b, u, fw, bad, e, sig)
+    !q
+    !sig
+    !e
+    !bad
+    !fw
+    !u
+    !b
+    !w
+    !l
+    !t1
+    !ts
+    !t0
+    !c
+    !m
+    return 0
+|}
+  in
+  run_case "thr_gaps_a" (prelude ^ thr_gaps_src) 0
+    "fdwt0=0 ts=0 t1=12345 l=0 w=110 b=0 u=0 fw=3 bad=-1 e=9 sig=0\n";
+  expect_run "interp thr gaps a" thr_gaps_src 0
+    "fdwt0=0 ts=0 t1=12345 l=0 w=110 b=0 u=0 fw=3 bad=-1 e=9 sig=0\n";
   (* fileno family (fileno-eval option A): fileno returns the
      stream fd, fdopen wraps an fd (bad fd and mode/access
      mismatch NULL like glibc, "w" does not truncate, "a"
