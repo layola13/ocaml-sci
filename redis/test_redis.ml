@@ -1878,12 +1878,13 @@ check "acl-cat-strong" (
   && has "stream" "xadd" && has "pubsub" "publish"
   && has "blocking" "xread" && has "transaction" "multi"
   && has "admin" "acl|cat" && has "slow" "acl|cat"
-  (* FUNCTION registry subcommands are the @scripting members;
-     no Lua engine, so no fcall/eval *)
+  (* FUNCTION registry subcommands and FCALL/FCALL_RO are the
+     @scripting members; EVAL is not implemented *)
   && members "scripting"
-       = ["function|delete"; "function|dump"; "function|flush";
-          "function|help"; "function|kill"; "function|list";
-          "function|load"; "function|restore"; "function|stats"]
+       = ["fcall"; "fcall_ro"; "function|delete"; "function|dump";
+          "function|flush"; "function|help"; "function|kill";
+          "function|list"; "function|load"; "function|restore";
+          "function|stats"]
   (* unknown category: Redis-style error naming the category *)
   && (match Store.exec ["ACL"; "CAT"; "boguscat"] with
       | Resp.Error e ->
@@ -2326,4 +2327,87 @@ check "function-real"
        && List.mem "function|list" (members "slow")
        && List.mem "function|load" (members "dangerous")
        && not (List.mem "function|list" (members "dangerous"))));
+
+check "fcall-real"
+  (let bulk s = Resp.Bulk (Some s) in
+   let is_err = function Resp.Error _ -> true | _ -> false in
+   let code =
+     "#!lua name=fcalllib\n"
+     ^ "local function shout(s) return string.upper(s) .. '!' end\n"
+     ^ "redis.register_function('fc_echo', function(keys, args) return {keys[1], args[1], #keys, #args} end)\n"
+     ^ "redis.register_function('fc_setget', function(keys, args) redis.call('SET', keys[1], args[1]) return redis.call('GET', keys[1]) end)\n"
+     ^ "redis.register_function('fc_incrby', function(keys, args) local v = redis.call('INCRBY', keys[1], tonumber(args[1])) if v > 10 then return 'big:' .. v else return v end end)\n"
+     ^ "redis.register_function{function_name='fc_ro', callback=function(keys, args) return redis.call('GET', keys[1]) end, flags={'no-writes'}}\n"
+     ^ "redis.register_function{function_name='fc_ro_write', callback=function(keys, args) return redis.call('SET', keys[1], 'x') end, flags={'no-writes'}}\n"
+     ^ "redis.register_function('fc_types', function(keys, args) return {true, false, 3.9, 's', redis.status_reply('FINE'), {1, 2}} end)\n"
+     ^ "redis.register_function('fc_loop', function(keys, args) local sum = 0 for i = 1, tonumber(args[1]) do sum = sum + i end local t = {} for i, v in ipairs({'a','b'}) do t[i] = shout(v) end return {sum, t[1], t[2]} end)\n"
+     ^ "redis.register_function('fc_pcall', function(keys, args) local r = redis.pcall('INCR', keys[1]) if type(r) == 'table' and r['err'] then return 'caught' end return r end)\n"
+     ^ "redis.register_function('fc_missing', function(keys, args) local v = redis.call('GET', keys[1]) if v == false then return 'absent' end return v end)\n"
+     ^ "redis.register_function('fc_err', function(keys, args) return redis.error_reply('ERR custom boom') end)\n"
+     ^ "redis.register_function('fc_spin', function(keys, args) while true do end end)\n" in
+   Store.exec ["FUNCTION"; "FLUSH"] = Resp.Simple "OK"
+   && Store.exec ["FLUSHALL"] = Resp.Simple "OK"
+   && Store.exec ["FUNCTION"; "LOAD"; code] = bulk "fcalllib"
+   (* keys/args split by numkeys; array reply; lengths *)
+   && Store.exec ["FCALL"; "fc_echo"; "1"; "k1"; "a1"]
+        = Resp.Array (Some [bulk "k1"; bulk "a1"; Resp.Int 1L; Resp.Int 1L])
+   && Store.exec ["fcall"; "fc_echo"; "0"] 
+        = Resp.Array (Some [Resp.Bulk None; Resp.Bulk None;
+                            Resp.Int 0L; Resp.Int 0L])
+   (* redis.call writes and reads back through the store *)
+   && Store.exec ["FCALL"; "fc_setget"; "1"; "fk"; "fv"] = bulk "fv"
+   && Store.exec ["GET"; "fk"] = bulk "fv"
+   && Store.exec ["FCALL"; "fc_incrby"; "1"; "counter"; "7"] = Resp.Int 7L
+   && Store.exec ["FCALL"; "fc_incrby"; "1"; "counter"; "7"] = bulk "big:14"
+   (* no-writes function via FCALL and FCALL_RO; write attempt blocked
+      in both, and the blocked write does not land *)
+   && Store.exec ["FCALL"; "fc_ro"; "1"; "fk"] = bulk "fv"
+   && Store.exec ["FCALL_RO"; "fc_ro"; "1"; "fk"] = bulk "fv"
+   && is_err (Store.exec ["FCALL"; "fc_ro_write"; "1"; "fk"])
+   && is_err (Store.exec ["FCALL_RO"; "fc_ro_write"; "1"; "fk"])
+   && Store.exec ["GET"; "fk"] = bulk "fv"
+   (* FCALL_RO refuses a function without the no-writes flag *)
+   && is_err (Store.exec ["FCALL_RO"; "fc_echo"; "0"])
+   (* Lua->RESP conversion: true->1, false->nil, float truncates,
+      status_reply, nested array *)
+   && Store.exec ["FCALL"; "fc_types"; "0"]
+        = Resp.Array (Some [Resp.Int 1L; Resp.Bulk None; Resp.Int 3L;
+                            bulk "s"; Resp.Simple "FINE";
+                            Resp.Array (Some [Resp.Int 1L; Resp.Int 2L])])
+   (* numeric + generic for, top-level local helper, string lib *)
+   && Store.exec ["FCALL"; "fc_loop"; "0"; "5"]
+        = Resp.Array (Some [Resp.Int 15L; bulk "A!"; bulk "B!"])
+   (* redis.pcall catches a command error as an err table *)
+   && Store.exec ["SET"; "notnum"; "abc"] = Resp.Simple "OK"
+   && Store.exec ["FCALL"; "fc_pcall"; "1"; "notnum"] = bulk "caught"
+   && Store.exec ["FCALL"; "fc_pcall"; "1"; "pcounter"] = Resp.Int 1L
+   (* nil bulk arrives as Lua false; error_reply becomes an error *)
+   && Store.exec ["FCALL"; "fc_missing"; "1"; "nosuchkey"] = bulk "absent"
+   && Store.exec ["FCALL"; "fc_err"; "0"] = Resp.Error "ERR custom boom"
+   (* unknown function / bad numkeys / arity *)
+   && Store.exec ["FCALL"; "nosuchfn"; "0"]
+        = Resp.Error "ERR Function not found"
+   && is_err (Store.exec ["FCALL"; "fc_echo"; "x"])
+   && is_err (Store.exec ["FCALL"; "fc_echo"; "2"; "onlyone"])
+   && is_err (Store.exec ["FCALL"; "fc_echo"; "-1"])
+   && is_err (Store.exec ["FCALL"])
+   && is_err (Store.exec ["FCALL"; "fc_echo"])
+   && is_err (Store.exec ["FCALL_RO"])
+   (* runaway script hits the instruction budget, does not hang *)
+   && is_err (Store.exec ["FCALL"; "fc_spin"; "0"])
+   (* after FLUSH the function is gone again *)
+   && Store.exec ["FUNCTION"; "FLUSH"] = Resp.Simple "OK"
+   && Store.exec ["FCALL"; "fc_echo"; "0"]
+        = Resp.Error "ERR Function not found"
+   (* category membership: scripting + slow *)
+   && (let members cat = match Store.exec ["ACL"; "CAT"; cat] with
+         | Resp.Array (Some xs) ->
+           List.map (function Resp.Bulk (Some x) -> x | _ -> "?") xs
+         | _ -> [] in
+       List.mem "fcall" (members "scripting")
+       && List.mem "fcall_ro" (members "scripting")
+       && List.mem "fcall" (members "slow")
+       && List.mem "fcall_ro" (members "slow")
+       && List.mem "fcall_ro" (members "read")
+       && not (List.mem "fcall" (members "read"))));
 print_endline "redis tests OK"
