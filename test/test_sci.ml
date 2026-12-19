@@ -486184,6 +486184,99 @@ L_N:
     call @sa_print_bytes(&ERR_MSG, 4)
     return 1
 |}) 0 "file fdpos=1 same=1 fdsame=1 c=97 t=1\nok\n";
+  run_case "sweep_combo_resweep31" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@extern fopen(&path: ptr, &mode: ptr) -> ptr
+@extern fclose(stream: ptr) -> i32
+@extern fputs(&s: ptr, stream: ptr) -> i32
+@extern rewind(stream: ptr) -> void
+@extern feof(stream: ptr) -> i32
+@extern getline(lineptr: ptr, n: ptr, stream: ptr) -> i64
+@extern getdelim(lineptr: ptr, n: ptr, delim: i32, stream: ptr) -> i64
+@extern free(p: ptr) -> void
+@extern printf(&fmt: ptr, ...) -> i32
+@const BIG = repeat:33554432 of 'Y'
+@const S15 = repeat:15 of 'V'
+@const U = utf8:"c"
+@const P1 = utf8:"/tmp/ocaml_sci_resweep31_probe1.txt"
+@const MWP = utf8:"w+"
+@const DATA = utf8:"hello\nworld;tail"
+@const FMT = utf8:"line n1=%ld n2=%ld n3=%ld fe=%d s=[%s]\n"
+@main() -> i32:
+L_E:
+    bp = &BIG
+    b0 = load bp+0 as u8
+    bm = load bp+16777216 as u8
+    bl = load bp+33554431 as u8
+    bn = load bp+33554432 as u8
+    sp0 = &S15
+    sb = load sp0+14 as u8
+    up = &U
+    ub = load up+0 as u8
+    k1 = eq b0, 89
+    k2 = eq bm, 89
+    k3 = eq bl, 89
+    k4 = eq bn, 0
+    k5 = eq sb, 86
+    k6 = eq ub, 99
+    s1 = add k1, k2
+    s2 = add s1, k3
+    s3 = add s2, k4
+    s4 = add s3, k5
+    s = add s4, k6
+    ok = eq s, 6
+    !b0
+    !bm
+    !bl
+    !bn
+    !sb
+    !ub
+    !k1
+    !k2
+    !k3
+    !k4
+    !k5
+    !k6
+    !s1
+    !s2
+    !s3
+    !s4
+    !s
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    slot = alloc 16
+    p8 = ptr_add slot, 8
+    store slot+0, 0 as i64
+    store slot+8, 0 as i64
+    f = call @fopen(&P1, &MWP)
+    w = call @fputs(&DATA, f)
+    !w
+    call @rewind(f)
+    n1 = call @getline(slot, p8, f)
+    n2 = call @getdelim(slot, p8, 59, f)
+    n3 = call @getline(slot, p8, f)
+    fe = call @feof(f)
+    line = load slot+0 as ptr
+    q = call @printf(&FMT, n1, n2, n3, fe, line)
+    !q
+    !n1
+    !n2
+    !n3
+    !fe
+    call @free(line)
+    !line
+    x = call @fclose(f)
+    !x
+    !f
+    !p8
+    !slot
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "line n1=6 n2=6 n3=4 fe=1 s=[tail]\nok\n";
   (* printf subset (printf-eval option A): interpreter printf/
      fflush/putchar/puts mirror libc; %n and unknown conversions
      fail loudly.  Expectations differential-checked vs glibc. *)
@@ -488000,6 +488093,464 @@ L_E:
            @main() -> i32:\nL_E:\n    f = call @fopen(&PATH, &MW)\n\
            \    r = call @fclose(f)\n    !r\n    d = call @fileno(f)\n\
            \    !d\n    !f\n    return 0\n");
+  (* scanf C (scanf-eval option C): getline/getdelim with
+     ownership write-back (lineptr/n slots, malloc-model block,
+     free reclaims; cap grows to fit, exact cap value not
+     mirrored -- glibc starts at 120, registered), EOF -1
+     with ptr/cap/content unchanged but the initial buffer
+     still allocated, write-only stream -1 with error
+     indicator, ungetc pushback consumed, delim low byte,
+     embedded NUL counted; the two names join the emit_c
+     libc direct set with self-declared POSIX prototypes
+     (fileno-A form; weak stub was a diagnostic stub under
+     c99).  Null lineptr/n/stream and closed streams fail
+     loudly (glibc -1 EINVAL; safe side).  Expectations
+     differential-checked vs glibc. *)
+  run_case "scanf_c" (prelude ^ {|@extern fopen(&path: ptr, &mode: ptr) -> ptr
+@extern fclose(stream: ptr) -> i32
+@extern fputs(&s: ptr, stream: ptr) -> i32
+@extern fwrite(&buf: ptr, size: u64, count: u64, stream: ptr) -> u64
+@extern fgetc(stream: ptr) -> i32
+@extern rewind(stream: ptr) -> void
+@extern feof(stream: ptr) -> i32
+@extern ferror(stream: ptr) -> i32
+@extern ungetc(c: i32, stream: ptr) -> i32
+@extern getline(lineptr: ptr, n: ptr, stream: ptr) -> i64
+@extern getdelim(lineptr: ptr, n: ptr, delim: i32, stream: ptr) -> i64
+@extern malloc(n: u64) -> ptr
+@extern free(p: ptr) -> void
+@extern printf(&fmt: ptr, ...) -> i32
+@const P1 = utf8:"/tmp/ocaml_sci_scanf_c_probe1.txt"
+@const P2 = utf8:"/tmp/ocaml_sci_scanf_c_probe2.txt"
+@const MWP = utf8:"w+"
+@const MW = utf8:"w"
+@const DATA = utf8:"hello\n\nworld;tail"
+@const LONG = utf8:"0123456789abcdefghijklmnopqrstuvwxyz\nX"
+@const UG = utf8:"ab\ncd"
+@const F1 = utf8:"n1=%ld capok=%d fe=%d s=[%s]\n"
+@const F2 = utf8:"n2=%ld same=%d n3=%ld s=[%s]\n"
+@const F3 = utf8:"n4=%ld fe=%d s=[%s] n5=%ld same=%d cap_same=%d fe2=%d ferr=%d\n"
+@const F4 = utf8:"grow=%ld capok=%d s=[%s]"
+@const F4B = utf8:"last=%ld fe=%d s2=[%s]\n"
+@const F5 = utf8:"c=%d n=%ld s=[%s]"
+@const F5B = utf8:"d0=%ld fe=%d s2=[%s]\n"
+@const F6 = utf8:"wo=%ld ferr=%d fe=%d nonnull=%d nul=%ld s=[%s]\n"
+@main() -> i32:
+L_E:
+    slot = alloc 16
+    p8 = ptr_add slot, 8
+    buf = alloc 16
+    store slot+0, 0 as i64
+    store slot+8, 0 as i64
+    f = call @fopen(&P1, &MWP)
+    w = call @fputs(&DATA, f)
+    !w
+    call @rewind(f)
+    n1 = call @getline(slot, p8, f)
+    line = load slot+0 as ptr
+    cap = load slot+8 as i64
+    need = add n1, 1
+    capok = sge cap, need
+    fe = call @feof(f)
+    q = call @printf(&F1, n1, capok, fe, line)
+    !q
+    !n1
+    !cap
+    !need
+    !capok
+    !fe
+    n2 = call @getline(slot, p8, f)
+    line2 = load slot+0 as ptr
+    same = eq line2, line
+    n3 = call @getdelim(slot, p8, 59, f)
+    line3 = load slot+0 as ptr
+    q = call @printf(&F2, n2, same, n3, line3)
+    !q
+    !n2
+    !same
+    !n3
+    !line2
+    !line3
+    n4 = call @getline(slot, p8, f)
+    fe = call @feof(f)
+    line4 = load slot+0 as ptr
+    cap1 = load slot+8 as i64
+    n5 = call @getline(slot, p8, f)
+    line5 = load slot+0 as ptr
+    same = eq line5, line4
+    cap2 = load slot+8 as i64
+    cap_same = eq cap2, cap1
+    fe2 = call @feof(f)
+    ferr = call @ferror(f)
+    q = call @printf(&F3, n4, fe, line4, n5, same, cap_same, fe2, ferr)
+    !q
+    !n4
+    !fe
+    !line4
+    !cap1
+    !n5
+    !line5
+    !same
+    !cap2
+    !cap_same
+    !fe2
+    !ferr
+    call @free(line)
+    !line
+    x = call @fclose(f)
+    !x
+    !f
+    f = call @fopen(&P2, &MWP)
+    w = call @fputs(&LONG, f)
+    !w
+    call @rewind(f)
+    m = call @malloc(4)
+    store slot+0, m as i64
+    store slot+8, 4 as i64
+    !m
+    n1 = call @getline(slot, p8, f)
+    line = load slot+0 as ptr
+    cap = load slot+8 as i64
+    need = add n1, 1
+    capok = sge cap, need
+    q = call @printf(&F4, n1, capok, line)
+    !q
+    n2 = call @getline(slot, p8, f)
+    fe = call @feof(f)
+    line2 = load slot+0 as ptr
+    q = call @printf(&F4B, n2, fe, line2)
+    !q
+    !n1
+    !cap
+    !need
+    !capok
+    !n2
+    !fe
+    !line2
+    call @free(line)
+    !line
+    x = call @fclose(f)
+    !x
+    !f
+    f = call @fopen(&P1, &MWP)
+    w = call @fputs(&UG, f)
+    !w
+    call @rewind(f)
+    c = call @fgetc(f)
+    u = call @ungetc(90, f)
+    !u
+    store slot+0, 0 as i64
+    store slot+8, 0 as i64
+    n1 = call @getline(slot, p8, f)
+    line = load slot+0 as ptr
+    q = call @printf(&F5, c, n1, line)
+    !q
+    n2 = call @getdelim(slot, p8, 0, f)
+    fe = call @feof(f)
+    line2 = load slot+0 as ptr
+    q = call @printf(&F5B, n2, fe, line2)
+    !q
+    !c
+    !n1
+    !n2
+    !fe
+    !line2
+    call @free(line)
+    !line
+    x = call @fclose(f)
+    !x
+    !f
+    f = call @fopen(&P1, &MW)
+    store slot+0, 0 as i64
+    store slot+8, 0 as i64
+    n1 = call @getline(slot, p8, f)
+    ferr = call @ferror(f)
+    fe = call @feof(f)
+    line = load slot+0 as ptr
+    nonnull = ne line, 0
+    x = call @fclose(f)
+    !x
+    !f
+    f = call @fopen(&P2, &MWP)
+    store buf+0, 97 as i8
+    store buf+1, 0 as i8
+    store buf+2, 98 as i8
+    store buf+3, 10 as i8
+    wr = call @fwrite(&buf, 1, 4, f)
+    !wr
+    call @rewind(f)
+    n2 = call @getline(slot, p8, f)
+    line2 = load slot+0 as ptr
+    q = call @printf(&F6, n1, ferr, fe, nonnull, n2, line2)
+    !q
+    !n1
+    !ferr
+    !fe
+    !nonnull
+    !n2
+    !line2
+    call @free(line)
+    !line
+    x = call @fclose(f)
+    !x
+    !f
+    !p8
+    !buf
+    !slot
+    return 0
+|}) 0
+    "n1=6 capok=1 fe=0 s=[hello\n]\n\
+     n2=1 same=1 n3=6 s=[world;]\n\
+     n4=4 fe=1 s=[tail] n5=-1 same=1 cap_same=1 fe2=1 ferr=0\n\
+     grow=37 capok=1 s=[0123456789abcdefghijklmnopqrstuvwxyz\n]last=1 fe=1 s2=[X]\n\
+     c=97 n=3 s=[Zb\n]d0=2 fe=1 s2=[cd]\n\
+     wo=-1 ferr=1 fe=0 nonnull=1 nul=4 s=[a]\n";
+  expect_run "interp scanf c"
+    {|@extern fopen(&path: ptr, &mode: ptr) -> ptr
+@extern fclose(stream: ptr) -> i32
+@extern fputs(&s: ptr, stream: ptr) -> i32
+@extern fwrite(&buf: ptr, size: u64, count: u64, stream: ptr) -> u64
+@extern fgetc(stream: ptr) -> i32
+@extern rewind(stream: ptr) -> void
+@extern feof(stream: ptr) -> i32
+@extern ferror(stream: ptr) -> i32
+@extern ungetc(c: i32, stream: ptr) -> i32
+@extern getline(lineptr: ptr, n: ptr, stream: ptr) -> i64
+@extern getdelim(lineptr: ptr, n: ptr, delim: i32, stream: ptr) -> i64
+@extern malloc(n: u64) -> ptr
+@extern free(p: ptr) -> void
+@extern printf(&fmt: ptr, ...) -> i32
+@const P1 = utf8:"/tmp/ocaml_sci_scanf_c_probe1.txt"
+@const P2 = utf8:"/tmp/ocaml_sci_scanf_c_probe2.txt"
+@const MWP = utf8:"w+"
+@const MW = utf8:"w"
+@const DATA = utf8:"hello\n\nworld;tail"
+@const LONG = utf8:"0123456789abcdefghijklmnopqrstuvwxyz\nX"
+@const UG = utf8:"ab\ncd"
+@const F1 = utf8:"n1=%ld capok=%d fe=%d s=[%s]\n"
+@const F2 = utf8:"n2=%ld same=%d n3=%ld s=[%s]\n"
+@const F3 = utf8:"n4=%ld fe=%d s=[%s] n5=%ld same=%d cap_same=%d fe2=%d ferr=%d\n"
+@const F4 = utf8:"grow=%ld capok=%d s=[%s]"
+@const F4B = utf8:"last=%ld fe=%d s2=[%s]\n"
+@const F5 = utf8:"c=%d n=%ld s=[%s]"
+@const F5B = utf8:"d0=%ld fe=%d s2=[%s]\n"
+@const F6 = utf8:"wo=%ld ferr=%d fe=%d nonnull=%d nul=%ld s=[%s]\n"
+@main() -> i32:
+L_E:
+    slot = alloc 16
+    p8 = ptr_add slot, 8
+    buf = alloc 16
+    store slot+0, 0 as i64
+    store slot+8, 0 as i64
+    f = call @fopen(&P1, &MWP)
+    w = call @fputs(&DATA, f)
+    !w
+    call @rewind(f)
+    n1 = call @getline(slot, p8, f)
+    line = load slot+0 as ptr
+    cap = load slot+8 as i64
+    need = add n1, 1
+    capok = sge cap, need
+    fe = call @feof(f)
+    q = call @printf(&F1, n1, capok, fe, line)
+    !q
+    !n1
+    !cap
+    !need
+    !capok
+    !fe
+    n2 = call @getline(slot, p8, f)
+    line2 = load slot+0 as ptr
+    same = eq line2, line
+    n3 = call @getdelim(slot, p8, 59, f)
+    line3 = load slot+0 as ptr
+    q = call @printf(&F2, n2, same, n3, line3)
+    !q
+    !n2
+    !same
+    !n3
+    !line2
+    !line3
+    n4 = call @getline(slot, p8, f)
+    fe = call @feof(f)
+    line4 = load slot+0 as ptr
+    cap1 = load slot+8 as i64
+    n5 = call @getline(slot, p8, f)
+    line5 = load slot+0 as ptr
+    same = eq line5, line4
+    cap2 = load slot+8 as i64
+    cap_same = eq cap2, cap1
+    fe2 = call @feof(f)
+    ferr = call @ferror(f)
+    q = call @printf(&F3, n4, fe, line4, n5, same, cap_same, fe2, ferr)
+    !q
+    !n4
+    !fe
+    !line4
+    !cap1
+    !n5
+    !line5
+    !same
+    !cap2
+    !cap_same
+    !fe2
+    !ferr
+    call @free(line)
+    !line
+    x = call @fclose(f)
+    !x
+    !f
+    f = call @fopen(&P2, &MWP)
+    w = call @fputs(&LONG, f)
+    !w
+    call @rewind(f)
+    m = call @malloc(4)
+    store slot+0, m as i64
+    store slot+8, 4 as i64
+    !m
+    n1 = call @getline(slot, p8, f)
+    line = load slot+0 as ptr
+    cap = load slot+8 as i64
+    need = add n1, 1
+    capok = sge cap, need
+    q = call @printf(&F4, n1, capok, line)
+    !q
+    n2 = call @getline(slot, p8, f)
+    fe = call @feof(f)
+    line2 = load slot+0 as ptr
+    q = call @printf(&F4B, n2, fe, line2)
+    !q
+    !n1
+    !cap
+    !need
+    !capok
+    !n2
+    !fe
+    !line2
+    call @free(line)
+    !line
+    x = call @fclose(f)
+    !x
+    !f
+    f = call @fopen(&P1, &MWP)
+    w = call @fputs(&UG, f)
+    !w
+    call @rewind(f)
+    c = call @fgetc(f)
+    u = call @ungetc(90, f)
+    !u
+    store slot+0, 0 as i64
+    store slot+8, 0 as i64
+    n1 = call @getline(slot, p8, f)
+    line = load slot+0 as ptr
+    q = call @printf(&F5, c, n1, line)
+    !q
+    n2 = call @getdelim(slot, p8, 0, f)
+    fe = call @feof(f)
+    line2 = load slot+0 as ptr
+    q = call @printf(&F5B, n2, fe, line2)
+    !q
+    !c
+    !n1
+    !n2
+    !fe
+    !line2
+    call @free(line)
+    !line
+    x = call @fclose(f)
+    !x
+    !f
+    f = call @fopen(&P1, &MW)
+    store slot+0, 0 as i64
+    store slot+8, 0 as i64
+    n1 = call @getline(slot, p8, f)
+    ferr = call @ferror(f)
+    fe = call @feof(f)
+    line = load slot+0 as ptr
+    nonnull = ne line, 0
+    x = call @fclose(f)
+    !x
+    !f
+    f = call @fopen(&P2, &MWP)
+    store buf+0, 97 as i8
+    store buf+1, 0 as i8
+    store buf+2, 98 as i8
+    store buf+3, 10 as i8
+    wr = call @fwrite(&buf, 1, 4, f)
+    !wr
+    call @rewind(f)
+    n2 = call @getline(slot, p8, f)
+    line2 = load slot+0 as ptr
+    q = call @printf(&F6, n1, ferr, fe, nonnull, n2, line2)
+    !q
+    !n1
+    !ferr
+    !fe
+    !nonnull
+    !n2
+    !line2
+    call @free(line)
+    !line
+    x = call @fclose(f)
+    !x
+    !f
+    !p8
+    !buf
+    !slot
+    return 0
+|} 0
+    "n1=6 capok=1 fe=0 s=[hello\n]\n\
+     n2=1 same=1 n3=6 s=[world;]\n\
+     n4=4 fe=1 s=[tail] n5=-1 same=1 cap_same=1 fe2=1 ferr=0\n\
+     grow=37 capok=1 s=[0123456789abcdefghijklmnopqrstuvwxyz\n]last=1 fe=1 s2=[X]\n\
+     c=97 n=3 s=[Zb\n]d0=2 fe=1 s2=[cd]\n\
+     wo=-1 ferr=1 fe=0 nonnull=1 nul=4 s=[a]\n";
+  check "interp scanf c loud"
+    (let loud src =
+       try
+         ignore (run_str src);
+         false
+       with Interp.Runtime_error _ -> true
+     in
+     loud
+       "@extern fopen(&path: ptr, &mode: ptr) -> ptr\n\
+        @extern getline(lineptr: ptr, n: ptr, stream: ptr) -> i64\n\
+        @const PATH = utf8:\"/tmp/ocaml_sci_scanf_c_probe1.txt\"\n\
+        @const MW = utf8:\"w\"\n\
+        @main() -> i32:\nL_E:\n    slot = alloc 16\n\
+        \    f = call @fopen(&PATH, &MW)\n\
+        \    r = call @getline(0, slot, f)\n\
+        \    !r\n    !f\n    !slot\n    return 0\n"
+     && loud
+          "@extern fopen(&path: ptr, &mode: ptr) -> ptr\n\
+           @extern getline(lineptr: ptr, n: ptr, stream: ptr) -> i64\n\
+           @const PATH = utf8:\"/tmp/ocaml_sci_scanf_c_probe1.txt\"\n\
+           @const MW = utf8:\"w\"\n\
+           @main() -> i32:\nL_E:\n    slot = alloc 16\n\
+           \    f = call @fopen(&PATH, &MW)\n\
+           \    r = call @getline(slot, 0, f)\n\
+           \    !r\n    !f\n    !slot\n    return 0\n"
+     && loud
+          "@extern getline(lineptr: ptr, n: ptr, stream: ptr) -> i64\n\
+           @main() -> i32:\nL_E:\n    slot = alloc 16\n\
+           \    r = call @getline(slot, slot, 0)\n\
+           \    !r\n    !slot\n    return 0\n"
+     && loud
+          "@extern getdelim(lineptr: ptr, n: ptr, delim: i32, stream: ptr) -> i64\n\
+           @main() -> i32:\nL_E:\n    slot = alloc 16\n\
+           \    r = call @getdelim(slot, slot, 59, 0)\n\
+           \    !r\n    !slot\n    return 0\n"
+     && loud
+          "@extern fopen(&path: ptr, &mode: ptr) -> ptr\n\
+           @extern fclose(stream: ptr) -> i32\n\
+           @extern getline(lineptr: ptr, n: ptr, stream: ptr) -> i64\n\
+           @const PATH = utf8:\"/tmp/ocaml_sci_scanf_c_probe1.txt\"\n\
+           @const MW = utf8:\"w\"\n\
+           @main() -> i32:\nL_E:\n    slot = alloc 16\n\
+           \    f = call @fopen(&PATH, &MW)\n\
+           \    r = call @fclose(f)\n    !r\n\
+           \    n = call @getline(slot, slot, f)\n\
+           \    !n\n    !f\n    !slot\n    return 0\n");
   (* fd/parse_float mirror (abort-sentinel eval found 4 names
      outside the ruled stub families): fd_open/fd_read/fd_close
      constant 3/3/0 ignoring args, sa_parse_float trim +

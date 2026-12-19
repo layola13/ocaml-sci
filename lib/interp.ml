@@ -20931,7 +20931,18 @@ let interp_sscanf it args =
    number, EOF/pushback cleared; failure NULL with the
    stream closed, glibc).  Null path freopen (glibc reopens
    the same file), null/bad/closed streams and unknown mode
-   letters fail loudly. *)
+   letters fail loudly.
+   Scanf C: getline/getdelim with ownership write-back --
+   the line buffer is a malloc-model block (free reclaims,
+   growth keeps the block id like realloc), cap grows to
+   fit (exact cap not mirrored: glibc starts at 120 and
+   grows to the exact need, registered), EOF/error before
+   any byte returns -1 with ptr/cap/content unchanged when
+   a buffer already exists but still allocates the initial
+   buffer otherwise (glibc), a write-only stream returns
+   -1 with the error indicator, pushback is consumed,
+   delim is the low byte, embedded NULs count.  Null
+   lineptr/n slots fail loudly (glibc -1 EINVAL). *)
 let file_stream_h it name v =
   match v with
   | VInt h ->
@@ -21090,6 +21101,87 @@ let interp_fopen it args =
       Hashtbl.replace it.file_pushback h (ref []);
       Hashtbl.replace it.file_append h (access = 'a');
       VInt (Int64.of_int h)
+
+let interp_getdelim it name delim args stream_arg =
+  let (h, fd) = file_stream_h it name stream_arg in
+  let (lp_bytes, lp_start) = file_buf it name (List.nth args 0) 8 in
+  let (n_bytes, n_start) = file_buf it name (List.nth args 1) 8 in
+  let read64 bytes start =
+    let acc = ref 0L in
+    for i = 7 downto 0 do
+      acc :=
+        Int64.logor (Int64.shift_left !acc 8)
+          (Int64.of_int (Char.code (Bytes.get bytes (start + i))))
+    done;
+    !acc
+  in
+  let write64 bytes start v =
+    for i = 0 to 7 do
+      Bytes.set bytes (start + i)
+        (Char.chr
+           (Int64.to_int
+              (Int64.logand (Int64.shift_right_logical v (8 * i)) 0xffL)))
+    done
+  in
+  let line_enc = read64 lp_bytes lp_start in
+  let cap = read64 n_bytes n_start in
+  if Int64.compare cap 0L < 0
+     || Int64.compare cap (Int64.of_int (max_block_bytes ())) > 0
+  then raise (Runtime_error (name ^ ": bad capacity"));
+  let existing =
+    if line_enc = 0L then None
+    else
+      match decode_ptr it (VInt line_enc) with
+      | Some (b, 0L) -> Some b
+      | _ -> raise (Runtime_error (name ^ ": bad line buffer"))
+  in
+  let acc = Buffer.create 64 in
+  let stop = ref false in
+  while not !stop do
+    let b = file_read_byte it h fd in
+    if b < 0 then stop := true
+    else begin
+      Buffer.add_char acc (Char.chr b);
+      if b = delim then stop := true
+    end
+  done;
+  let len = Buffer.length acc in
+  let need = len + 1 in
+  if len = 0 && existing <> None && Int64.compare cap 1L >= 0 then
+    (* EOF/error with an existing buffer: glibc leaves ptr,
+       cap and content unchanged *)
+    VInt (-1L)
+  else begin
+    let cap_i = Int64.to_int cap in
+    let newcap =
+      if existing = None || need > cap_i then max 120 need else cap_i
+    in
+    let id =
+      match existing with
+      | Some b ->
+          let old = block_bytes it (b, 0L) in
+          if Bytes.length old < newcap then begin
+            let nb = Bytes.make newcap '\000' in
+            Bytes.blit old 0 nb 0 (Bytes.length old);
+            Hashtbl.replace it.blocks b nb
+          end;
+          b
+      | None ->
+          let id = !(it.next_block) in
+          incr it.next_block;
+          Hashtbl.replace it.blocks id (Bytes.make newcap '\000');
+          id
+    in
+    let bytes = block_bytes it (id, 0L) in
+    Buffer.blit acc 0 bytes 0 len;
+    Bytes.set bytes len '\000';
+    write64 lp_bytes lp_start (Int64.shift_left (Int64.of_int id) 40);
+    write64 n_bytes n_start (Int64.of_int newcap);
+    if len = 0 then VInt (-1L) else VInt (Int64.of_int len)
+  end
+
+let interp_getline it args =
+  interp_getdelim it "getline" (Char.code '\n') args (List.nth args 2)
 
 let interp_fclose it args =
   let v = List.hd args in
@@ -27889,6 +27981,14 @@ and call_builtin it name args =
   | "freopen" ->
       ignore (need 2);
       interp_freopen it args
+  | "getline" ->
+      ignore (need 2);
+      interp_getline it args
+  | "getdelim" ->
+      ignore (need 3);
+      interp_getdelim it "getdelim"
+        (Int64.to_int (Int64.logand (to_int64 (List.nth args 2)) 0xffL))
+        args (List.nth args 3)
   | "sa_math_floor" -> VFloat (floor (to_float (need 0)))
   | "sa_math_ceil" -> VFloat (ceil (to_float (need 0)))
   | "sa_math_sqrt" -> VFloat (sqrt (to_float (need 0)))
