@@ -102898,14 +102898,11 @@ L_E:
     !slot
     return 0
 |}) 0
-    "n1=6 capok=1 fe=0 s=[hello\n\n\
-     ]\n\n\
-     n2=1 same=1 n3=6 s=[world;]\n\n\
-     n4=4 fe=1 s=[tail] n5=-1 same=1 cap_same=1 fe2=1 ferr=0\n\n\
-     grow=37 capok=1 s=[0123456789abcdefghijklmnopqrstuvwxyz\n\n\
-     ]last=1 fe=1 s2=[X]\n\n\
-     c=97 n=3 s=[Zb\n\n\
-     ]d0=2 fe=1 s2=[cd]\n\n\
+    "n1=6 capok=1 fe=0 s=[hello\n]\n\
+     n2=1 same=1 n3=6 s=[world;]\n\
+     n4=4 fe=1 s=[tail] n5=-1 same=1 cap_same=1 fe2=1 ferr=0\n\
+     grow=37 capok=1 s=[0123456789abcdefghijklmnopqrstuvwxyz\n]last=1 fe=1 s2=[X]\n\
+     c=97 n=3 s=[Zb\n]d0=2 fe=1 s2=[cd]\n\
      wo=-1 ferr=1 fe=0 nonnull=1 nul=4 s=[a]\n";
   expect_run "interp scanf c"
     {|@extern fopen(&path: ptr, &mode: ptr) -> ptr
@@ -103101,14 +103098,11 @@ L_E:
     !slot
     return 0
 |} 0
-    "n1=6 capok=1 fe=0 s=[hello\n\n\
-     ]\n\n\
-     n2=1 same=1 n3=6 s=[world;]\n\n\
-     n4=4 fe=1 s=[tail] n5=-1 same=1 cap_same=1 fe2=1 ferr=0\n\n\
-     grow=37 capok=1 s=[0123456789abcdefghijklmnopqrstuvwxyz\n\n\
-     ]last=1 fe=1 s2=[X]\n\n\
-     c=97 n=3 s=[Zb\n\n\
-     ]d0=2 fe=1 s2=[cd]\n\n\
+    "n1=6 capok=1 fe=0 s=[hello\n]\n\
+     n2=1 same=1 n3=6 s=[world;]\n\
+     n4=4 fe=1 s=[tail] n5=-1 same=1 cap_same=1 fe2=1 ferr=0\n\
+     grow=37 capok=1 s=[0123456789abcdefghijklmnopqrstuvwxyz\n]last=1 fe=1 s2=[X]\n\
+     c=97 n=3 s=[Zb\n]d0=2 fe=1 s2=[cd]\n\
      wo=-1 ferr=1 fe=0 nonnull=1 nul=4 s=[a]\n";
   check "interp scanf c loud"
     (let loud src =
