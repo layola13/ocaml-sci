@@ -1993,4 +1993,4 @@ check "acl-setuser-real"
    && alice_line () = "user alice off nopass ~* &* +@all"
    && Store.exec ["ACL"; "SETUSER"; "alice"; "reset"] = Resp.Simple "OK"
    && alice_line () = "user alice off nopass -@all");
-check "acl-deluser-real" (ignore (Store.exec ["ACL";"SETUSER";"bob";"on"]); Store.exec ["ACL";"DELUSER";"bob"]=Resp.Int 1L && Store.exec ["ACL";"DELUSER";"bob"]=Resp.Int 0L);print_endline "redis tests OK"
+check "acl-deluser-real" (ignore (Store.exec ["ACL";"SETUSER";"bob";"on"]); Store.exec ["ACL";"DELUSER";"bob"]=Resp.Int 1L && Store.exec ["ACL";"DELUSER";"bob"]=Resp.Int 0L);check "acl-load-real" (match Store.exec ["ACL";"LOAD"] with Resp.Error e->String.length e>20|_->false);print_endline "redis tests OK"
