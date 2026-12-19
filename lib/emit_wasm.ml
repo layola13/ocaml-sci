@@ -292,7 +292,7 @@ let profile_mark name =
     profile_last := now
   end
 (* unit 93c: per-function phase accumulators (emit_function) *)
-let profile_acc = Array.make 8 0.0
+let profile_acc = Array.make 20 0.0
 let profile_cnt = Array.make 4 0
 let profile_since idx t0 =
   if profile_on then profile_acc.(idx) <- profile_acc.(idx) +. (Sys.time () -. t0)
@@ -2225,6 +2225,52 @@ let infer_reg_prims lay (sig_ : func_sig) (insts : instruction list) =
     | Float_lit _ -> F64
     | _ -> I64
   in
+  (* unit 94d: call_indirect usage types are static in insts;
+     compute once for all regs in one scan instead of rescanning
+     every inst per indirect call per pass.  Per reg the first
+     setter instruction wins; within a Call the last matching
+     argument position wins (pre-94d semantics). *)
+  let usage_tys =
+    lazy
+      (let usage = Hashtbl.create 16 in
+       let set_usage r t =
+         if not (Hashtbl.mem usage r) then Hashtbl.add usage r t
+       in
+       List.iter
+         (fun inst ->
+            match inst.body with
+            | Return (Some (Reg r)) ->
+                if sig_.return_ty <> Void then set_usage r sig_.return_ty
+            | Op { op; a; b; _ }
+              when (match op with
+                    | Op_fadd | Op_fsub | Op_fmul | Op_fdiv
+                    | Op_fneg | Op_fcmp_eq | Op_fcmp_ne
+                    | Op_fcmp_lt | Op_fcmp_le | Op_fcmp_gt
+                    | Op_fcmp_ge | Op_fptosi | Op_fptrunc -> true
+                    | _ -> false) ->
+                (match a with Reg r -> set_usage r F64 | _ -> ());
+                (match b with Some (Reg r) -> set_usage r F64 | _ -> ())
+            | Store { value = Reg r; ty = Some t; _ } -> set_usage r t
+            | Call { func; args; _ } ->
+                (match Hashtbl.find_opt lay.sig_of func with
+                 | Some cs ->
+                     let last = ref [] in
+                     List.iteri
+                       (fun i arg ->
+                          match arg.aval with
+                          | Reg r when i < List.length cs.params ->
+                              last :=
+                                (r, (List.nth cs.params i).pty)
+                                :: List.remove_assoc r !last
+                          | _ -> ())
+                       args;
+                     List.iter (fun (r, t) -> set_usage r t) !last
+                 | None -> ())
+            | Br { cond; _ } -> set_usage cond I1
+            | _ -> ())
+         insts;
+       usage)
+  in
   (* unit 93c: first-set-wins table; a pass that adds no key
      leaves every [get] unchanged, so later passes are identical *)
   let pass = ref 0 in
@@ -2270,68 +2316,40 @@ let infer_reg_prims lay (sig_ : func_sig) (insts : instruction list) =
              in
              set r t
          | Call_indirect { dst = Some r; args; carried_sig; _ } ->
-             let carried_ty =
-               match carried_sig with
-               | Some nm ->
-                   (match Hashtbl.find_opt lay.sig_of nm with
-                    | Some cs -> Some cs.return_ty
-                    | None -> None)
-               | None -> None
-             in
-             let usage_ty = ref None in
-             List.iter
-               (fun inst2 ->
-                  if !usage_ty = None then
-                    match inst2.body with
-                    | Return (Some (Reg r2)) when r2 = r ->
-                        if sig_.return_ty <> Void then
-                          usage_ty := Some sig_.return_ty
-                    | Op { op; a; b; _ }
-                      when (a = Reg r || b = Some (Reg r))
-                           && (match op with
-                               | Op_fadd | Op_fsub | Op_fmul | Op_fdiv
-                               | Op_fneg | Op_fcmp_eq | Op_fcmp_ne
-                               | Op_fcmp_lt | Op_fcmp_le | Op_fcmp_gt
-                               | Op_fcmp_ge | Op_fptosi | Op_fptrunc -> true
-                               | _ -> false) ->
-                        usage_ty := Some F64
-                    | Store { value = Reg r2; ty = Some t; _ } when r2 = r ->
-                        usage_ty := Some t
-                    | Call { func; args; _ } ->
-                        (match Hashtbl.find_opt lay.sig_of func with
-                         | Some cs ->
-                             List.iteri
-                               (fun i arg ->
-                                  if arg.aval = Reg r
-                                     && i < List.length cs.params then
-                                    usage_ty :=
-                                      Some (List.nth cs.params i).pty)
-                               args
-                         | None -> ())
-                    | Br { cond; _ } when cond = r -> usage_ty := Some I1
-                    | _ -> ())
-               insts;
-             let arg_float =
-               List.fold_left
-                 (fun acc arg ->
-                    match acc, arg.aval with
-                    | Some _, _ -> acc
-                    | None, Reg ar ->
-                        (match get ar with
-                         | (F32 | F64) as t -> Some t
-                         | _ -> None)
-                    | None, Float_lit _ -> Some F64
-                    | None, _ -> None)
-                 None args
-             in
-             set r (match carried_ty with
-                    | Some t when t <> Void -> t
-                    | _ ->
-                        (match !usage_ty, arg_float with
-                         | Some F64, Some F32 -> F32
-                         | Some t, _ -> t
-                         | None, Some t -> t
-                         | None, None -> I64))
+             if not (Hashtbl.mem tbl r) then begin
+               let carried_ty =
+                 match carried_sig with
+                 | Some nm ->
+                     (match Hashtbl.find_opt lay.sig_of nm with
+                      | Some cs -> Some cs.return_ty
+                      | None -> None)
+                 | None -> None
+               in
+               let usage_ty =
+                 Hashtbl.find_opt (Lazy.force usage_tys) r
+               in
+               let arg_float =
+                 List.fold_left
+                   (fun acc arg ->
+                      match acc, arg.aval with
+                      | Some _, _ -> acc
+                      | None, Reg ar ->
+                          (match get ar with
+                           | (F32 | F64) as t -> Some t
+                           | _ -> None)
+                      | None, Float_lit _ -> Some F64
+                      | None, _ -> None)
+                   None args
+               in
+               set r (match carried_ty with
+                      | Some t when t <> Void -> t
+                      | _ ->
+                          (match usage_ty, arg_float with
+                           | Some F64, Some F32 -> F32
+                           | Some t, _ -> t
+                           | None, Some t -> t
+                           | None, None -> I64))
+             end
          | Try_op { dst; src } -> set dst (get src)
          | _ -> ())
       insts;
@@ -2485,19 +2503,43 @@ let owning_regs_of lay returns_owning (sig_ : func_sig) insts =
   let params = Hashtbl.create 8 in
   List.iter (fun prm -> Hashtbl.replace params prm.pname true) sig_.params;
   let owning = Hashtbl.create 16 in
-  (* unit 93c: monotone fixpoint, stop when a pass adds nothing
-     (16-pass cap retained) *)
+  (* unit 94d: classify each candidate's defs once into
+     (static_ok, dep regs); passes then only test dep
+     membership.  Candidate order = defs iteration order and
+     within-pass additions stay visible, so the 16-pass cap
+     and early exit give the identical set. *)
+  let candidates = ref [] in
+  Hashtbl.iter
+    (fun r bodies ->
+       if not (Hashtbl.mem params r) then begin
+         let static_ok = ref true in
+         let deps = ref [] in
+         List.iter
+           (fun body ->
+              match body with
+              | Assign { src = Reg d; _ } -> deps := d :: !deps
+              | Try_op { src = d; _ } -> deps := d :: !deps
+              | Raw_cast { src = d; _ } | Assume_safe { src = d; _ } ->
+                  deps := d :: !deps
+              | _ ->
+                  if not (def_owning lay returns_owning owning body)
+                  then static_ok := false)
+           bodies;
+         if !static_ok then candidates := (r, !deps) :: !candidates
+       end)
+    defs;
+  let candidates = Array.of_list (List.rev !candidates) in
   let pass = ref 0 in
   let continue = ref true in
   while !continue && !pass < 16 do
     incr pass;
     let added = ref false in
-    Hashtbl.iter
-      (fun r bodies ->
-         if (not (Hashtbl.mem params r)) && not (Hashtbl.mem owning r)
-            && List.for_all (def_owning lay returns_owning owning) bodies
+    Array.iter
+      (fun (r, deps) ->
+         if not (Hashtbl.mem owning r)
+            && List.for_all (fun d -> Hashtbl.mem owning d) deps
          then begin Hashtbl.add owning r true; added := true end)
-      defs;
+      candidates;
     if not !added then continue := false
   done;
   owning
@@ -2530,17 +2572,20 @@ let escaped_regs_of insts =
            aliases := (dst, src) :: !aliases
        | _ -> ())
     insts;
-  (* unit 93c: monotone fixpoint early exit, 16-pass cap retained *)
+  (* unit 94d: same pass order / cap / early exit, but alias
+     pairs drop out once both sides are escaped *)
   let pass = ref 0 in
   let continue = ref true in
   while !continue && !pass < 16 do
     incr pass;
     let before = Hashtbl.length escaped in
-    List.iter
-      (fun (a, b) ->
-         if Hashtbl.mem escaped a then mark b;
-         if Hashtbl.mem escaped b then mark a)
-      !aliases;
+    aliases :=
+      List.filter
+        (fun (a, b) ->
+           if Hashtbl.mem escaped a then mark b;
+           if Hashtbl.mem escaped b then mark a;
+           not (Hashtbl.mem escaped a && Hashtbl.mem escaped b))
+        !aliases;
     if Hashtbl.length escaped = before then continue := false
   done;
   escaped
@@ -3234,9 +3279,11 @@ let rewrite_copies lay returns_owning (sig_ : func_sig) insts =
     let uses_of r =
       match Hashtbl.find_opt uses r with Some k -> k | None -> 0
     in
-    let reg_prim = infer_reg_prims lay sig_ insts in
+    (* unit 94b: reg_prim / owning are only consulted on copy
+       candidates; compute lazily on first need *)
+    let reg_prim = lazy (infer_reg_prims lay sig_ insts) in
     let wty r =
-      wty_of_prim (match Hashtbl.find_opt reg_prim r with
+      wty_of_prim (match Hashtbl.find_opt (Lazy.force reg_prim) r with
                    | Some t -> t | None -> I64)
     in
     let released = Hashtbl.create 8 in
@@ -3250,9 +3297,12 @@ let rewrite_copies lay returns_owning (sig_ : func_sig) insts =
        releasing a non-owning dst emits nothing, so it may sit
        between producer and copy; owning dst is invariant under
        the rename for assign/raw/assume_safe consumers *)
-    let owning = owning_regs_of lay returns_owning sig_ insts in
-    Hashtbl.iter (fun r _ -> Hashtbl.remove owning r)
-      (escaped_regs_of insts);
+    let owning =
+      lazy (let o = owning_regs_of lay returns_owning sig_ insts in
+            Hashtbl.iter (fun r _ -> Hashtbl.remove o r)
+              (escaped_regs_of insts);
+            o)
+    in
     let changed = ref false in
     let out = ref [] in
     List.iter
@@ -3273,7 +3323,9 @@ let rewrite_copies lay returns_owning (sig_ : func_sig) insts =
                      (match prev.body with
                       | Release { reg = x; _ }
                         when x <> r
-                             && (x <> dst || not (Hashtbl.mem owning dst)) ->
+                             && (x <> dst
+                                 || not (Hashtbl.mem (Lazy.force owning)
+                                           dst)) ->
                           find (prev :: skipped) rest
                       | Move_inst x when x <> dst && x <> r ->
                           find (prev :: skipped) rest
@@ -4116,87 +4168,91 @@ let rec emit_range ctx b uses segments targets lo hi =
    the decoded instruction stream, so a pair split by end/else
    never rewrites; unknown opcodes abort the whole pass for that
    body. *)
+(* unit 94c: parallel-array decode (no per-inst tuple/list),
+   in-place dead-code compaction, verbatim-run coalescing in
+   the emit loop, and physical-identity return when a pass
+   changes nothing.  Byte output identical to the pre-94c
+   implementation (examples hash + census verified). *)
 let peephole_once (n_params : int) (s : string) : string =
   let n = String.length s in
   let get i = Char.code s.[i] in
-  let read_uleb i =
-    let rec go i acc shift =
-      let b = get i in
-      let acc = acc lor ((b land 0x7f) lsl shift) in
-      if b land 0x80 = 0 then (acc, i + 1) else go (i + 1) acc (shift + 7)
-    in
-    go i 0 0
+  let i = ref 0 in
+  let uacc = ref 0 in
+  let read_uleb () =
+    uacc := 0;
+    let shift = ref 0 in
+    let cont = ref true in
+    while !cont do
+      let b = get !i in
+      incr i;
+      uacc := !uacc lor ((b land 0x7f) lsl !shift);
+      if b land 0x80 = 0 then cont := false else shift := !shift + 7
+    done;
+    !uacc
   in
-  let read_sleb i =
-    let rec go i acc shift =
-      let b = get i in
-      let acc = Int64.logor acc
-          (Int64.shift_left (Int64.of_int (b land 0x7f)) shift) in
-      if b land 0x80 = 0 then
-        let acc =
-          if b land 0x40 <> 0
-          then Int64.sub acc (Int64.shift_left 1L (shift + 7))
-          else acc
-        in
-        (acc, i + 1)
-      else go (i + 1) acc (shift + 7)
-    in
-    go i 0L 0
+  let sacc = ref 0L in
+  let read_sleb () =
+    sacc := 0L;
+    let shift = ref 0 in
+    let cont = ref true in
+    while !cont do
+      let b = get !i in
+      incr i;
+      sacc := Int64.logor !sacc
+          (Int64.shift_left (Int64.of_int (b land 0x7f)) !shift);
+      if b land 0x80 = 0 then begin
+        if b land 0x40 <> 0 then
+          sacc := Int64.sub !sacc (Int64.shift_left 1L (!shift + 7));
+        cont := false
+      end else shift := !shift + 7
+    done;
+    !sacc
   in
+  let peep_t0 = Sys.time () in
   try
     (* parse locals declaration into per-local type bytes *)
-    let (nruns, i) = read_uleb 0 in
-    let i = ref i in
+    let nruns = read_uleb () in
     let extra_tys = ref [] in
     for _ = 1 to nruns do
-      let (cnt, j) = read_uleb !i in
-      for _ = 1 to cnt do extra_tys := get j :: !extra_tys done;
-      i := j + 1
+      let cnt = read_uleb () in
+      let ty = get !i in
+      for _ = 1 to cnt do extra_tys := ty :: !extra_tys done;
+      incr i
     done;
     let extra_tys = Array.of_list (List.rev !extra_tys) in
     let locals_end = !i in
-    (* decode to (op, operand, start, stop) list *)
-    let insts = ref [] in
+    (* decode to parallel arrays *)
+    let cap = ref 256 in
+    let ops = ref (Array.make !cap 0) in
+    let operands = ref (Array.make !cap 0L) in
+    let starts = ref (Array.make !cap 0) in
+    let stops = ref (Array.make !cap 0) in
+    let ninst = ref 0 in
     while !i < n do
       let start = !i in
       let op = get !i in
       incr i;
       let operand = ref 0L in
       (match op with
-       | 0x02 | 0x03 | 0x04 ->
-           let (_, j) = read_sleb !i in i := j
+       | 0x02 | 0x03 | 0x04 -> ignore (read_sleb ())
        | 0x0c | 0x0d | 0x10 | 0x20 | 0x21 | 0x22 | 0x23 | 0x24
        | 0x25 | 0x26 ->
-           let (v, j) = read_uleb !i in
-           operand := Int64.of_int v; i := j
+           operand := Int64.of_int (read_uleb ())
        | 0x0e ->
-           let (cnt, j) = read_uleb !i in
-           i := j;
-           for _ = 1 to cnt + 1 do
-             let (_, j) = read_uleb !i in i := j
-           done
+           let cnt = read_uleb () in
+           for _ = 1 to cnt + 1 do ignore (read_uleb ()) done
        | 0x11 ->
-           let (_, j) = read_uleb !i in
-           let (_, j) = read_uleb j in i := j
+           ignore (read_uleb ()); ignore (read_uleb ())
        | _ when op >= 0x28 && op <= 0x3e ->
-           let (_, j) = read_uleb !i in
-           let (_, j) = read_uleb j in i := j
+           ignore (read_uleb ()); ignore (read_uleb ())
        | 0x3f | 0x40 -> incr i
-       | 0x41 ->
-           let (v, j) = read_sleb !i in
-           operand := v; i := j
-       | 0x42 ->
-           let (v, j) = read_sleb !i in
-           operand := v; i := j
+       | 0x41 | 0x42 -> operand := read_sleb ()
        | 0x43 -> i := !i + 4
        | 0x44 -> i := !i + 8
-       | 0xd0 ->
-           let (_, j) = read_sleb !i in i := j
-       | 0xd2 ->
-           let (_, j) = read_uleb !i in i := j
+       | 0xd0 -> ignore (read_sleb ())
+       | 0xd2 -> ignore (read_uleb ())
        | 0xfc ->
-           let (sub, j) = read_uleb !i in
-           i := j;
+           let sub = read_uleb () in
            (match sub with
             (* two index operands: memory.init/copy, table.init/copy.
                One: data.drop, memory.fill, elem.drop, table.grow/
@@ -4204,65 +4260,94 @@ let peephole_once (n_params : int) (s : string) : string =
                decode and the dead-code filter then deletes the
                rest of the body (unit 33 regression find) *)
             | 8 | 10 | 12 | 14 ->
-                let (_, j) = read_uleb !i in
-                let (_, j) = read_uleb j in i := j
-            | 9 | 11 | 13 | 15 | 16 | 17 ->
-                let (_, j) = read_uleb !i in i := j
+                ignore (read_uleb ()); ignore (read_uleb ())
+            | 9 | 11 | 13 | 15 | 16 | 17 -> ignore (read_uleb ())
             | _ -> ())
        | 0x00 | 0x01 | 0x05 | 0x0b | 0x0f | 0x1a | 0x1b -> ()
        | _ when op >= 0x45 && op <= 0xc4 -> ()
        | _ -> raise Exit);
-      insts := (op, !operand, start, !i) :: !insts
+      if !ninst = !cap then begin
+        let ncap = !cap * 2 in
+        let grow_int a =
+          let b = Array.make ncap 0 in
+          Array.blit a 0 b 0 !cap; b
+        in
+        ops := grow_int !ops;
+        starts := grow_int !starts;
+        stops := grow_int !stops;
+        let b = Array.make ncap 0L in
+        Array.blit !operands 0 b 0 !cap;
+        operands := b;
+        cap := ncap
+      end;
+      (!ops).(!ninst) <- op;
+      (!operands).(!ninst) <- !operand;
+      (!starts).(!ninst) <- start;
+      (!stops).(!ninst) <- !i;
+      incr ninst
     done;
-    let insts = Array.of_list (List.rev !insts) in
-    (* unit 31 dead-code elimination: instructions after an
-       unconditional terminator (br/br_table/return/unreachable)
-       up to the else/end closing the construct at the
-       terminator's depth are unreachable -- mostly the default
-       return-value tail after explicit returns.  The closing
-       else/end stays; nested constructs inside the dead region
-       drop whole.  Filtering before local classification lets
-       locals referenced only from dead code drop out too. *)
-    let insts =
+    let ops = !ops and operands = !operands
+    and starts = !starts and stops = !stops in
+    profile_since 15 peep_t0;
+    let peep_t0 = Sys.time () in
+    (* unit 31 dead-code elimination, in-place compaction:
+       instructions after an unconditional terminator
+       (br/br_table/return/unreachable) up to the else/end
+       closing the construct at the terminator's depth are
+       unreachable.  The closing else/end stays; nested
+       constructs inside the dead region drop whole. *)
+    let changed = ref false in
+    let m =
       let depth = ref 0 in
       let dead_depth = ref (-1) in
-      Array.of_list
-        (List.filter
-           (fun (op, _, _, _) ->
-              if !dead_depth >= 0 then
-                match op with
-                | 0x02 | 0x03 | 0x04 -> incr depth; false
-                | 0x0b when !depth = !dead_depth ->
-                    dead_depth := -1; decr depth; true
-                | 0x05 when !depth = !dead_depth ->
-                    dead_depth := -1; true
-                | 0x0b -> decr depth; false
-                | _ -> false
-              else begin
-                (match op with
-                 | 0x02 | 0x03 | 0x04 -> incr depth
-                 | 0x0b -> decr depth
-                 | 0x00 | 0x0c | 0x0e | 0x0f -> dead_depth := !depth
-                 | _ -> ());
-                true
-              end)
-           (Array.to_list insts))
+      let w = ref 0 in
+      for r = 0 to !ninst - 1 do
+        let op = ops.(r) in
+        let keep =
+          if !dead_depth >= 0 then
+            match op with
+            | 0x02 | 0x03 | 0x04 -> incr depth; false
+            | 0x0b when !depth = !dead_depth ->
+                dead_depth := -1; decr depth; true
+            | 0x05 when !depth = !dead_depth ->
+                dead_depth := -1; true
+            | 0x0b -> decr depth; false
+            | _ -> false
+          else begin
+            (match op with
+             | 0x02 | 0x03 | 0x04 -> incr depth
+             | 0x0b -> decr depth
+             | 0x00 | 0x0c | 0x0e | 0x0f -> dead_depth := !depth
+             | _ -> ());
+            true
+          end
+        in
+        if keep then begin
+          if !w <> r then begin
+            ops.(!w) <- op;
+            operands.(!w) <- operands.(r);
+            starts.(!w) <- starts.(r);
+            stops.(!w) <- stops.(r)
+          end;
+          incr w
+        end else changed := true
+      done;
+      !w
     in
     (* unit 28 local compaction: classify each extra local *)
     let n_extra = Array.length extra_tys in
     let gets = Array.make (n_params + n_extra) false in
     let sets = Array.make (n_params + n_extra) false in
     let tees = Array.make (n_params + n_extra) false in
-    Array.iter
-      (fun (op, operand, _, _) ->
-         let idx = Int64.to_int operand in
-         if idx < n_params + n_extra then
-           match op with
-           | 0x20 -> gets.(idx) <- true
-           | 0x21 -> sets.(idx) <- true
-           | 0x22 -> tees.(idx) <- true
-           | _ -> ())
-      insts;
+    for k = 0 to m - 1 do
+      let idx = Int64.to_int operands.(k) in
+      if idx < n_params + n_extra then
+        match ops.(k) with
+        | 0x20 -> gets.(idx) <- true
+        | 0x21 -> sets.(idx) <- true
+        | 0x22 -> tees.(idx) <- true
+        | _ -> ()
+    done;
     (* remap.(idx) = new index, or -1 when the local drops out;
        params always keep their index *)
     let remap = Array.make (n_params + n_extra) (-1) in
@@ -4284,6 +4369,7 @@ let peephole_once (n_params : int) (s : string) : string =
       end
     done;
     let kept_tys = List.rev !kept_tys in
+    if List.length kept_tys <> n_extra then changed := true;
     let out = Buffer.create n in
     if List.length kept_tys = n_extra then
       Buffer.add_substring out s 0 locals_end
@@ -4302,92 +4388,99 @@ let peephole_once (n_params : int) (s : string) : string =
         (fun (cnt, ty) -> uleb_int out cnt; byte out ty)
         runs
     end;
+    (* verbatim run coalescing: pending [run_start, run_stop)
+       slice of s not yet flushed to out *)
+    let run_start = ref (-1) in
+    let run_stop = ref (-1) in
+    let flush_run () =
+      if !run_start >= 0 then begin
+        Buffer.add_substring out s !run_start (!run_stop - !run_start);
+        run_start := -1
+      end
+    in
+    let verbatim k =
+      if !run_start >= 0 && !run_stop = starts.(k) then
+        run_stop := stops.(k)
+      else begin
+        flush_run ();
+        run_start := starts.(k);
+        run_stop := stops.(k)
+      end
+    in
     let emit_local_op op idx =
       (* idx is an original local index; dropped locals rewrite
          set -> drop and get -> const 0 (classification above) *)
       if remap.(idx) >= 0 then begin
+        flush_run ();
         byte out op;
         uleb_int out remap.(idx)
       end
-      else if op = 0x21 then byte out 0x1a (* drop *)
+      else if op = 0x21 then begin flush_run (); byte out 0x1a end
       else if op = 0x20 then begin
+        flush_run ();
         byte out (if extra_tys.(idx - n_params) = 0x7f then 0x41 else 0x42);
         byte out 0x00
       end
       else raise Exit (* tee of a dropped local: cannot happen *)
     in
     (* unit 34: innermost enclosing construct per instruction
-       (0 = function body), for br-0-to-end deletion: br to a
-       block/if whose end follows immediately is fallthrough,
-       br to a loop is the back edge and must stay *)
-    let innermost = Array.make (Array.length insts) 0 in
+       (0 = function body), for br-0-to-end deletion *)
+    let innermost = Array.make m 0 in
     let cstack = ref [] in
-    Array.iteri
-      (fun idx (op, _, _, _) ->
-         innermost.(idx) <-
-           (match !cstack with [] -> 0 | c :: _ -> c);
-         match op with
-         | 0x02 | 0x03 | 0x04 -> cstack := op :: !cstack
-         | 0x0b ->
-             (match !cstack with _ :: t -> cstack := t | [] -> ())
-         | _ -> ())
-      insts;
-    (* unit 37: const 0; local.set/tee x deletes when x is a
-       non-param local with no prior reference in the body and
-       the pair is not inside a loop construct -- wasm locals
-       are zero-initialized, the pair executes at most once
-       before any read/write of x, so x already holds 0 (the
-       alloc/release helpers' dst/prev initializers and entry
-       register zeroing).  Tee keeps the const value.  The
-       fixpoint iteration re-checks eligibility, so a second
-       const-0 set exposed by deleting the first also deletes
-       when nothing wrote x between them. *)
-    let const0_elig = Array.make (Array.length insts) false in
+    for k = 0 to m - 1 do
+      innermost.(k) <- (match !cstack with [] -> 0 | c :: _ -> c);
+      match ops.(k) with
+      | 0x02 | 0x03 | 0x04 -> cstack := ops.(k) :: !cstack
+      | 0x0b ->
+          (match !cstack with _ :: t -> cstack := t | [] -> ())
+      | _ -> ()
+    done;
+    (* unit 37: const 0; local.set/tee x eligibility (see
+       pre-94c comment): zero-init local, no prior reference,
+       not inside a loop *)
+    let const0_elig = Array.make m false in
     let seen_ref = Array.make (n_params + n_extra) false in
     let loop_depth = ref 0 in
     let cstack2 = ref [] in
-    Array.iteri
-      (fun idx (op, operand, _, _) ->
-         (if (op = 0x41 || op = 0x42) && operand = 0L
-             && !loop_depth = 0 && idx + 1 < Array.length insts then
-            let (op2, operand2, _, _) = insts.(idx + 1) in
-            let tgt = Int64.to_int operand2 in
-            if (op2 = 0x21 || op2 = 0x22)
-               && tgt >= n_params && tgt < n_params + n_extra
-               && not seen_ref.(tgt)
-            then const0_elig.(idx) <- true);
-         (match op with
-          | 0x20 | 0x21 | 0x22 ->
-              let idx2 = Int64.to_int operand in
-              if idx2 >= 0 && idx2 < n_params + n_extra then
-                seen_ref.(idx2) <- true
-          | _ -> ());
-         match op with
-         | 0x02 | 0x03 | 0x04 ->
-             cstack2 := op :: !cstack2;
-             if op = 0x03 then incr loop_depth
-         | 0x0b ->
-             (match !cstack2 with
-              | c :: t ->
-                  cstack2 := t;
-                  if c = 0x03 then decr loop_depth
-              | [] -> ())
-         | _ -> ())
-      insts;
+    for k = 0 to m - 1 do
+      let op = ops.(k) in
+      (if (op = 0x41 || op = 0x42) && operands.(k) = 0L
+          && !loop_depth = 0 && k + 1 < m then
+         let op2 = ops.(k + 1) in
+         let tgt = Int64.to_int operands.(k + 1) in
+         if (op2 = 0x21 || op2 = 0x22)
+            && tgt >= n_params && tgt < n_params + n_extra
+            && not seen_ref.(tgt)
+         then const0_elig.(k) <- true);
+      (match op with
+       | 0x20 | 0x21 | 0x22 ->
+           let idx2 = Int64.to_int operands.(k) in
+           if idx2 >= 0 && idx2 < n_params + n_extra then
+             seen_ref.(idx2) <- true
+       | _ -> ());
+      match op with
+      | 0x02 | 0x03 | 0x04 ->
+          cstack2 := op :: !cstack2;
+          if op = 0x03 then incr loop_depth
+      | 0x0b ->
+          (match !cstack2 with
+           | c :: t ->
+               cstack2 := t;
+               if c = 0x03 then decr loop_depth
+           | [] -> ())
+      | _ -> ()
+    done;
     (* unit 34: const;const;binop/cmp folding (no div/rem: trap
        semantics; shifts mask like the hardware) *)
     let const_fold k =
-      if k + 2 >= Array.length insts then None
+      if k + 2 >= m then None
       else
-        let (o1, a, _, _) = insts.(k) in
-        let (o2, b, _, _) = insts.(k + 1) in
-        let (o3, _, _, _) = insts.(k + 2) in
+        let o1 = ops.(k) and a = operands.(k) in
+        let o2 = ops.(k + 1) and b = operands.(k + 1) in
+        let o3 = ops.(k + 2) in
         if o1 <> o2 || (o1 <> 0x41 && o1 <> 0x42) then None
         else
           let bits = if o1 = 0x41 then 32 else 64 in
-          (* i32 operands arrive sign-extended; mask for the
-             unsigned/rotate/shift-logical ops, keep a/b signed
-             for signed compares and shr_s *)
           let mask = if bits = 32 then 0xffffffffL else -1L in
           let ua = Int64.logand a mask and ub = Int64.logand b mask in
           let sh = Int64.to_int b land (bits - 1) in
@@ -4432,83 +4525,139 @@ let peephole_once (n_params : int) (s : string) : string =
               Some (is_i32 || bits = 32, v)
           | None -> None
     in
+    profile_since 16 peep_t0;
+    let peep_t0 = Sys.time () in
+    let uleb_len v =
+      let rec go v acc = if v < 128 then acc else go (v lsr 7) (acc + 1) in
+      go v 1
+    in
     let k = ref 0 in
-    while !k < Array.length insts do
-      let (op, operand, start, stop) = insts.(!k) in
-      let next =
-        if !k + 1 < Array.length insts then Some insts.(!k + 1) else None
-      in
-      match (op, next) with
-      | 0x0f, Some (0x0b, _, _, _)
-        when !k = Array.length insts - 2 ->
-          (* unit 34: return before the function end is fallthrough *)
-          incr k
-      | 0x0c, Some (0x0b, _, _, _)
-        when operand = 0L
-             && (innermost.(!k) = 0x02 || innermost.(!k) = 0x04) ->
-          (* unit 34: br 0 to the immediately following end *)
-          incr k
-      | (0x41 | 0x42), Some (0x21, _, _, _)
-        when operand = 0L && const0_elig.(!k) ->
-          (* unit 37: const 0; set of a zero-init local deletes *)
-          k := !k + 2
-      | (0x41 | 0x42), Some (0x22, _, _, _)
-        when operand = 0L && const0_elig.(!k) ->
-          Buffer.add_substring out s start (stop - start);
-          k := !k + 2
-      | (0x41 | 0x42), _ when const_fold !k <> None ->
-          let (is_i32, v) = Option.get (const_fold !k) in
-          byte out (if is_i32 then 0x41 else 0x42);
-          sleb out v;
-          k := !k + 3
-      | 0x21, Some (0x20, operand2, _, _)
-        when operand = operand2 ->
-          (* tee target is kept by classification (get+set) *)
-          byte out 0x22 (* local.tee *);
-          uleb_int out remap.(Int64.to_int operand);
-          k := !k + 2
-      | 0x42, Some (0x51, _, _, _) when operand = 0L ->
-          byte out 0x50 (* i64.eqz *);
-          k := !k + 2
-      | 0x42, Some (0x52, _, _, _) when operand = 0L ->
-          byte out 0x50 (* i64.eqz *);
-          byte out 0x45 (* i32.eqz *);
-          k := !k + 2
-      | (0xac | 0xad), Some (0x50, _, _, _) ->
-          (* unit 31: extend_i32_{s,u}; i64.eqz -> i32.eqz *)
-          byte out 0x45 (* i32.eqz *);
-          k := !k + 2
-      | 0x42, Some (op2, _, _, _)
-        when (operand = 0L
-              && (op2 = 0x7c || op2 = 0x7d || op2 = 0x84 || op2 = 0x85
-                  || op2 = 0x86 || op2 = 0x87 || op2 = 0x88
-                  || op2 = 0x89 || op2 = 0x8a))
-             || (operand = 1L && op2 = 0x7e)
-             || (operand = -1L && op2 = 0x83) ->
-          (* unit 31: x+0 x-0 x|0 x^0 x<<0 x>>0 x*1 x&-1 identity *)
-          k := !k + 2
-      | 0x41, Some (op2, _, _, _)
-        when (operand = 0L
-              && (op2 = 0x6a || op2 = 0x6b || op2 = 0x72 || op2 = 0x73
-                  || op2 = 0x74 || op2 = 0x75 || op2 = 0x76
-                  || op2 = 0x77 || op2 = 0x78))
-             || (operand = 1L && op2 = 0x6c)
-             || (operand = -1L && op2 = 0x71) ->
-          k := !k + 2
-      | (0x41 | 0x42 | 0x43 | 0x44 | 0x20 | 0x23), Some (0x1a, _, _, _) ->
-          (* unit 31: pure producer; drop deletes both *)
-          k := !k + 2
-      | 0x45, Some (0x45, _, _, _) ->
-          (* unit 33: i32.eqz; i32.eqz cancels *)
-          k := !k + 2
-      | (0x20 | 0x21 | 0x22), _ ->
-          emit_local_op op (Int64.to_int operand);
-          incr k
-      | _ ->
-          Buffer.add_substring out s start (stop - start);
-          incr k
+    while !k < m do
+      let op = ops.(!k) in
+      let operand = operands.(!k) in
+      let has_next = !k + 1 < m in
+      let op2 = if has_next then ops.(!k + 1) else -1 in
+      let operand2 = if has_next then operands.(!k + 1) else 0L in
+      if op = 0x0f && op2 = 0x0b && !k = m - 2 then begin
+        (* unit 34: return before the function end is fallthrough *)
+        changed := true;
+        incr k
+      end
+      else if op = 0x0c && op2 = 0x0b && operand = 0L
+              && (innermost.(!k) = 0x02 || innermost.(!k) = 0x04) then begin
+        (* unit 34: br 0 to the immediately following end *)
+        changed := true;
+        incr k
+      end
+      else if (op = 0x41 || op = 0x42) && op2 = 0x21
+              && operand = 0L && const0_elig.(!k) then begin
+        (* unit 37: const 0; set of a zero-init local deletes *)
+        changed := true;
+        k := !k + 2
+      end
+      else if (op = 0x41 || op = 0x42) && op2 = 0x22
+              && operand = 0L && const0_elig.(!k) then begin
+        changed := true;
+        verbatim !k;
+        k := !k + 2
+      end
+      else if (op = 0x41 || op = 0x42) then
+        (match const_fold !k with
+         | Some (is_i32, v) ->
+             changed := true;
+             flush_run ();
+             byte out (if is_i32 then 0x41 else 0x42);
+             sleb out v;
+             k := !k + 3
+         | None ->
+             if op = 0x42 && op2 = 0x51 && operand = 0L then begin
+               changed := true;
+               flush_run ();
+               byte out 0x50 (* i64.eqz *);
+               k := !k + 2
+             end
+             else if op = 0x42 && op2 = 0x52 && operand = 0L then begin
+               changed := true;
+               flush_run ();
+               byte out 0x50 (* i64.eqz *);
+               byte out 0x45 (* i32.eqz *);
+               k := !k + 2
+             end
+             else if op = 0x42 && has_next
+                     && ((operand = 0L
+                          && (op2 = 0x7c || op2 = 0x7d || op2 = 0x84
+                              || op2 = 0x85 || op2 = 0x86 || op2 = 0x87
+                              || op2 = 0x88 || op2 = 0x89 || op2 = 0x8a))
+                         || (operand = 1L && op2 = 0x7e)
+                         || (operand = -1L && op2 = 0x83)) then begin
+               (* unit 31: x+0 x-0 x|0 x^0 x<<0 x>>0 x*1 x&-1 *)
+               changed := true;
+               k := !k + 2
+             end
+             else if op = 0x41 && has_next
+                     && ((operand = 0L
+                          && (op2 = 0x6a || op2 = 0x6b || op2 = 0x72
+                              || op2 = 0x73 || op2 = 0x74 || op2 = 0x75
+                              || op2 = 0x76 || op2 = 0x77 || op2 = 0x78))
+                         || (operand = 1L && op2 = 0x6c)
+                         || (operand = -1L && op2 = 0x71)) then begin
+               changed := true;
+               k := !k + 2
+             end
+             else if op2 = 0x1a then begin
+               (* unit 31: pure producer; drop deletes both *)
+               changed := true;
+               k := !k + 2
+             end
+             else begin
+               verbatim !k;
+               incr k
+             end)
+      else if op = 0x21 && op2 = 0x20 && operand = operand2 then begin
+        (* tee target is kept by classification (get+set) *)
+        changed := true;
+        flush_run ();
+        byte out 0x22 (* local.tee *);
+        uleb_int out remap.(Int64.to_int operand);
+        k := !k + 2
+      end
+      else if (op = 0xac || op = 0xad) && op2 = 0x50 then begin
+        (* unit 31: extend_i32_{s,u}; i64.eqz -> i32.eqz *)
+        changed := true;
+        flush_run ();
+        byte out 0x45 (* i32.eqz *);
+        k := !k + 2
+      end
+      else if (op = 0x43 || op = 0x44 || op = 0x20 || op = 0x23)
+              && op2 = 0x1a then begin
+        (* unit 31: pure producer; drop deletes both *)
+        changed := true;
+        k := !k + 2
+      end
+      else if op = 0x45 && op2 = 0x45 then begin
+        (* unit 33: i32.eqz; i32.eqz cancels *)
+        changed := true;
+        k := !k + 2
+      end
+      else if op = 0x20 || op = 0x21 || op = 0x22 then begin
+        let idx = Int64.to_int operand in
+        if remap.(idx) = idx
+           && stops.(!k) - starts.(!k) = 1 + uleb_len idx then
+          verbatim !k
+        else begin
+          changed := true;
+          emit_local_op op idx
+        end;
+        incr k
+      end
+      else begin
+        verbatim !k;
+        incr k
+      end
     done;
-    Buffer.contents out
+    flush_run ();
+    profile_since 17 peep_t0;
+    if !changed then Buffer.contents out else s
   with Exit | Invalid_argument _ -> s
 
 (* unit 31: iterate to a fixpoint -- one rewrite can expose the
@@ -4520,7 +4669,7 @@ let peephole_body (n_params : int) (s : string) : string =
   let rec go fuel s =
     profile_cnt.(3) <- profile_cnt.(3) + 1;
     let s' = peephole_once n_params s in
-    if fuel <= 0 || s' = s then s' else go (fuel - 1) s'
+    if fuel <= 0 || s' == s then s' else go (fuel - 1) s'
   in
   go 3 s
 
@@ -4605,11 +4754,14 @@ let emit_function m lay type_index_of returns_owning alloc_helper
     release_helper fresh_helper (sig_ : func_sig) : Buffer.t =
   let prof_t0 = Sys.time () in
   let (start, stop) = func_range m sig_ in
-  let insts =
-    rewrite_copies lay returns_owning sig_
-      (expand_inline_calls m lay
-         (List.init (stop - start) (fun i -> m.insts.(start + i))))
+  let expanded =
+    expand_inline_calls m lay
+      (List.init (stop - start) (fun i -> m.insts.(start + i)))
   in
+  profile_since 8 prof_t0;
+  let prof_t0 = Sys.time () in
+  let insts = rewrite_copies lay returns_owning sig_ expanded in
+  profile_since 9 prof_t0;
   profile_since 0 prof_t0;
   let prof_t0 = Sys.time () in
   (* fallible result registers: dst of fallible call, propagated
@@ -4676,9 +4828,13 @@ let emit_function m lay type_index_of returns_owning alloc_helper
   flush ();
   let segments = Array.of_list (List.rev !segments) in
   let n_segments = Array.length segments in
+  profile_since 10 prof_t0;
+  let prof_t0 = Sys.time () in
   if Sys.getenv_opt "SA_WASM_AUDIT" <> None then
     audit_loops segment_of_label segments;
   let reg_prim = infer_reg_prims lay sig_ insts in
+  profile_since 11 prof_t0;
+  let prof_t0 = Sys.time () in
   let regs = collect_regs sig_ insts in
   (* unit 91c: shared __dvi_ locals for guard-branch leaf inline
      bodies (only in functions that call_indirect) *)
@@ -4716,26 +4872,63 @@ let emit_function m lay type_index_of returns_owning alloc_helper
   in
   let local_index = Hashtbl.create 64 in
   List.iteri (fun i r -> Hashtbl.add local_index r i) regs;
+  profile_since 12 prof_t0;
+  let prof_t0 = Sys.time () in
   let owning_regs = owning_regs_of lay returns_owning sig_ insts in
   let escaped_regs = escaped_regs_of insts in
   Hashtbl.iter (fun r _ -> Hashtbl.remove owning_regs r) escaped_regs;
   let fresh_regs = fresh_regs_of segments owning_regs in
+  profile_since 13 prof_t0;
+  let prof_t0 = Sys.time () in
   let defined_regs = Hashtbl.create 64 in
   List.iter (fun p -> Hashtbl.replace defined_regs p.pname true) sig_.params;
+  (* unit 94d: one fused scan for defined_regs + has_* flags
+     (was six List.exists/iter passes; has_branch included) *)
+  let has_alloc = ref false in
+  let has_inline_release = ref false in
+  let has_cmpxchg_ok = ref false in
+  let has_indirect = ref false in
+  let has_branch = ref false in
   List.iter
     (fun inst ->
        match inst.body with
-       | Alloc { dst; _ } | Load { dst; _ }
+       | Alloc { dst; _ } ->
+           has_alloc := true;
+           Hashtbl.replace defined_regs dst true
+       | Load { dst; _ }
        | Atomic_load { dst; _ } | Borrow { dst; _ } | Assign { dst; _ }
        | Op { dst; _ } | Ptr_add { dst; _ } | Try_op { dst; _ }
        | Raw_cast { dst; _ } | Assume_safe { dst; _ }
-       | Assume_borrow { dst; _ } | Cmpxchg { dst; _ }
+       | Assume_borrow { dst; _ }
        | Atomic_rmw { dst; _ } | Rdtsc dst ->
            Hashtbl.replace defined_regs dst true
-       | Call { dst = Some dst; _ } | Call_indirect { dst = Some dst; _ } ->
+       | Cmpxchg { dst; ok; _ } ->
+           if ok <> None then has_cmpxchg_ok := true;
            Hashtbl.replace defined_regs dst true
+       | Call { dst = Some dst; _ } ->
+           Hashtbl.replace defined_regs dst true
+       | Call_indirect { dst; _ } ->
+           has_indirect := true;
+           (match dst with
+            | Some dst -> Hashtbl.replace defined_regs dst true
+            | None -> ())
+       | Release { reg = r; _ } ->
+           if not (is_float (match Hashtbl.find_opt reg_prim r with
+                             | Some t -> t | None -> I64))
+              && Hashtbl.mem owning_regs r
+              (* unit 36: a fresh release emits its inline fast
+                 path (aux blk local) even when the validated
+                 fallback is the shared helper *)
+              && (release_helper = None || Hashtbl.mem fresh_regs r)
+           then has_inline_release := true
+       | Jmp _ | Br _ | Br_null _ -> has_branch := true
        | _ -> ())
     insts;
+  let has_alloc = !has_alloc in
+  let has_inline_release = !has_inline_release in
+  let has_cmpxchg_ok = !has_cmpxchg_ok in
+  let has_indirect = !has_indirect in
+  let has_branch = !has_branch in
   let status_regs =
     List.filter (fun r -> Hashtbl.mem fallible_regs r) regs
   in
@@ -4745,38 +4938,8 @@ let emit_function m lay type_index_of returns_owning alloc_helper
   List.iteri (fun i r -> Hashtbl.add status_index r (status_base + i)) status_regs;
   (* scratch locals only when this function emits the inline bodies
      that use them (unit 20: helper call sites need none) *)
-  let has_alloc =
-    List.exists (fun inst -> match inst.body with Alloc _ -> true | _ -> false) insts
-  in
-  let has_inline_release =
-    List.exists
-      (fun inst ->
-         match inst.body with
-         | Release { reg = r; _ } ->
-             not (is_float (match Hashtbl.find_opt reg_prim r with
-                            | Some t -> t | None -> I64))
-             && Hashtbl.mem owning_regs r
-             (* unit 36: a fresh release emits its inline fast
-                path (aux blk local) even when the validated
-                fallback is the shared helper *)
-             && (release_helper = None || Hashtbl.mem fresh_regs r)
-         | _ -> false)
-      insts
-  in
-  let has_cmpxchg_ok =
-    List.exists
-      (fun inst ->
-         match inst.body with Cmpxchg { ok = Some _; _ } -> true | _ -> false)
-      insts
-  in
   let need_aux = has_alloc || has_inline_release in
   (* unit 91b: consumer-path guard spill uses tmp_local *)
-  let has_indirect =
-    List.exists
-      (fun inst -> match inst.body with
-         | Call_indirect _ -> true | _ -> false)
-      insts
-  in
   let need_tmp =
     (alloc_helper = None && has_alloc) || has_cmpxchg_ok || has_indirect
   in
@@ -4826,14 +4989,7 @@ let emit_function m lay type_index_of returns_owning alloc_helper
   (* unit 21: a single segment with no branches needs no dispatch
      loop at all; straight-line code, return exits, fallthrough
      reaches the epilogue *)
-  let has_branch =
-    List.exists
-      (fun inst ->
-         match inst.body with
-         | Jmp _ | Br _ | Br_null _ -> true
-         | _ -> false)
-      insts
-  in
+  profile_since 14 prof_t0;
   profile_since 2 prof_t0;
   let prof_t0 = Sys.time () in
   let uses = use_counts insts in
@@ -5484,16 +5640,28 @@ let emit_wasm (m : module_) : string =
          perf_audit.(20) perf_audit.(21) perf_audit.(22) perf_audit.(23)
          perf_audit.(24) perf_audit.(25) perf_audit.(26) perf_audit.(27));
   profile_mark "data";
-  if profile_on then
+  if profile_on then begin
     Printf.eprintf
       "PROFILE fn_phases expand=%.1f fallible=%.1f analyses=%.1f \
        uses=%.1f units=%.1f whole=%.1f emit=%.1f peephole=%.1f ms\n%!"
-      (profile_acc.(0) *. 1000.0) (profile_acc.(1) *. 1000.0)
-      (profile_acc.(2) *. 1000.0) (profile_acc.(3) *. 1000.0)
+      ((profile_acc.(8) +. profile_acc.(9)) *. 1000.0) (profile_acc.(1) *. 1000.0)
+      ((profile_acc.(10) +. profile_acc.(11) +. profile_acc.(12)
+        +. profile_acc.(13) +. profile_acc.(14)) *. 1000.0)
+      (profile_acc.(3) *. 1000.0)
       (profile_acc.(4) *. 1000.0) (profile_acc.(5) *. 1000.0)
       (profile_acc.(6) *. 1000.0) (profile_acc.(7) *. 1000.0);
     Printf.eprintf
+      "PROFILE sub expand_inline=%.1f rewrite_copies=%.1f seg=%.1f \
+       prims=%.1f collect=%.1f owning=%.1f defscan=%.1f \
+       peep_decode=%.1f peep_mid=%.1f peep_emit=%.1f ms\n%!"
+      (profile_acc.(8) *. 1000.0) (profile_acc.(9) *. 1000.0)
+      (profile_acc.(10) *. 1000.0) (profile_acc.(11) *. 1000.0)
+      (profile_acc.(12) *. 1000.0) (profile_acc.(13) *. 1000.0)
+      (profile_acc.(14) *. 1000.0) (profile_acc.(15) *. 1000.0)
+      (profile_acc.(16) *. 1000.0) (profile_acc.(17) *. 1000.0);
+    Printf.eprintf
       "PROFILE counts rewrite_passes=%d peephole_bodies=%d \
        peephole_bytes=%d peephole_once=%d\n%!"
-      profile_cnt.(0) profile_cnt.(1) profile_cnt.(2) profile_cnt.(3);
+      profile_cnt.(0) profile_cnt.(1) profile_cnt.(2) profile_cnt.(3)
+  end;
   Buffer.contents out
