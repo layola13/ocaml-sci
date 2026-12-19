@@ -1045,7 +1045,7 @@ let acl_categories : (string * string list) list =
       "pubsub|numpat"; "pubsub|numsub"; "punsubscribe"; "subscribe";
       "unsubscribe"]);
     ("admin",
-     ["acl|cat"; "acl|genpass"; "acl|help"; "acl|list"; "acl|log"; "acl|users"; "bgsave"; "client|kill"; "client|list"; "client|pause";
+     ["acl|cat"; "acl|genpass"; "acl|getuser"; "acl|help"; "acl|list"; "acl|log"; "acl|users"; "bgsave"; "client|kill"; "client|list"; "client|pause";
       "client|unblock"; "client|unpause"; "command"; "config|get";
       "config|help"; "config|set"; "dbsize"; "info"; "lastsave";
       "memory|doctor"; "memory|help"; "memory|malloc-stats";
@@ -1058,7 +1058,7 @@ let acl_categories : (string * string list) list =
       "scard"; "select"; "setbit"; "sismember"; "strlen"; "ttl";
       "type"; "zcard"; "zscore"]);
     ("slow",
-     ["acl|cat"; "acl|genpass"; "acl|help"; "acl|list"; "acl|log"; "acl|users"; "bgsave"; "bitcount"; "bitop"; "client|kill";
+     ["acl|cat"; "acl|genpass"; "acl|getuser"; "acl|help"; "acl|list"; "acl|log"; "acl|users"; "bgsave"; "bitcount"; "bitop"; "client|kill";
       "client|list"; "command"; "config|get"; "config|set"; "flushall";
       "flushdb"; "geosearch"; "hgetall"; "hkeys"; "hscan"; "hvals";
       "info"; "keys"; "lrange"; "memory|doctor"; "memory|malloc-stats";
@@ -1068,7 +1068,7 @@ let acl_categories : (string * string list) list =
       "zrange"; "zscan"; "zunion"]);
     ("blocking", ["brpoplpush"; "xread"; "xreadgroup"]);
     ("dangerous",
-     ["acl|cat"; "acl|genpass"; "acl|help"; "acl|list"; "acl|log"; "acl|users"; "bgsave"; "client|kill"; "config|get"; "config|set";
+     ["acl|cat"; "acl|genpass"; "acl|getuser"; "acl|help"; "acl|list"; "acl|log"; "acl|users"; "bgsave"; "client|kill"; "config|get"; "config|set";
       "flushall"; "flushdb"; "keys"; "slowlog|reset"; "sort"]);
     ("connection",
      ["auth"; "client|getname"; "client|help"; "client|id";
@@ -1138,27 +1138,35 @@ let acl_sorted_users () =
 let acl_list () =
   Resp.Array (Some (List.map (fun u -> Resp.Bulk (Some (acl_user_rule u)))
                       (acl_sorted_users ())))
-let acl_users_resp () =
-  (* ACL USERS: one flat field/value array per registered user, every
+let acl_describe_user u =
+  (* One flat field/value array describing a registered user, every
      field rendered from the registry (flags derived from the actual
-     patterns/rules, not hardcoded), default first. *)
+     patterns/rules, not hardcoded).  Shared by ACL USERS (all users)
+     and ACL GETUSER (one user). *)
   let bulk s = Resp.Bulk (Some s) in
-  let describe u =
-    let flags =
-      [ if u.au_enabled then "on" else "off" ]
-      @ (if u.au_channel_patterns = ["*"] then ["allchannels"] else [])
-      @ (if List.mem "+@all" u.au_command_rules then ["allcommands"] else [])
-      @ (if u.au_key_patterns = ["*"] then ["allkeys"] else []) in
-    Resp.Array (Some [
-      bulk "flags"; Resp.Array (Some (List.map bulk flags));
-      bulk "passwords"; Resp.Array (Some (List.map bulk u.au_password_hashes));
-      bulk "commands"; bulk (String.concat " " u.au_command_rules);
-      bulk "keys";
-      bulk (String.concat " " (List.map (fun p -> "~" ^ p) u.au_key_patterns));
-      bulk "channels";
-      bulk (String.concat " " (List.map (fun p -> "&" ^ p) u.au_channel_patterns));
-      bulk "selectors"; Resp.Array (Some (List.map bulk u.au_selectors)) ]) in
-  Resp.Array (Some (List.map describe (acl_sorted_users ())))
+  let flags =
+    [ if u.au_enabled then "on" else "off" ]
+    @ (if u.au_channel_patterns = ["*"] then ["allchannels"] else [])
+    @ (if List.mem "+@all" u.au_command_rules then ["allcommands"] else [])
+    @ (if u.au_key_patterns = ["*"] then ["allkeys"] else []) in
+  Resp.Array (Some [
+    bulk "flags"; Resp.Array (Some (List.map bulk flags));
+    bulk "passwords"; Resp.Array (Some (List.map bulk u.au_password_hashes));
+    bulk "commands"; bulk (String.concat " " u.au_command_rules);
+    bulk "keys";
+    bulk (String.concat " " (List.map (fun p -> "~" ^ p) u.au_key_patterns));
+    bulk "channels";
+    bulk (String.concat " " (List.map (fun p -> "&" ^ p) u.au_channel_patterns));
+    bulk "selectors"; Resp.Array (Some (List.map bulk u.au_selectors)) ])
+let acl_users_resp () =
+  Resp.Array (Some (List.map acl_describe_user (acl_sorted_users ())))
+let acl_getuser name =
+  (* ACL GETUSER username: the same description ACL USERS gives for
+     that user, or a null array when no such user is registered
+     (username lookup is case-sensitive, as in Redis). *)
+  match Hashtbl.find_opt acl_users name with
+  | Some u -> acl_describe_user u
+  | None -> Resp.Array None
 (* SHA-256 (FIPS 180-4), for ACL password hashes: Redis stores only
    the hex digest of a >password rule, rendered "#<digest>". *)
 let sha256_hex s =
@@ -2061,8 +2069,9 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
  | "ACL"::"LOAD"::_, [_;_] -> Resp.Error "ERR This Redis instance is not configured to use an ACL file. You may want to specify users via the ACL SETUSER command and then issue a CONFIG REWRITE (if you have a Redis configuration file) in order to store users in the Redis configuration."
  | "ACL"::"LOG"::_, _::_::rest -> acl_log rest
  | "ACL"::"GENPASS"::_, _::_::rest -> acl_genpass rest
+ | "ACL"::"GETUSER"::_, [_;_;name] -> acl_getuser name
  | "ACL"::"SAVE"::_, [_;_] -> Resp.Error "ERR This Redis instance is not configured to use an ACL file. You may want to specify users via the ACL SETUSER command and then issue a CONFIG REWRITE (if you have a Redis configuration file) in order to store users in the Redis configuration."
- | "ACL"::"HELP"::_, [_;_] -> Resp.Array (Some (List.map (fun s->Resp.Bulk (Some s)) ["ACL <subcommand> [<arg> ...]. Subcommands are:";"CAT [<category>]\n    Return a list of categories, or commands in a category.";"DELUSER <username> [<username> ...]\n    Delete a list of users.";"GENPASS [<bits>]\n    Generate a pseudorandom secure password to use for ACL users.";"HELP\n    Return this help.";"LIST\n    Return a list of all users and their rules.";"LOAD\n    Reload users from the configured ACL file.";"LOG [<count>|RESET]\n    Return a log of ACL security events.";"SAVE\n    Save users to the configured ACL file.";"SETUSER <username> [<rule> ...]\n    Create or modify a user.";"USERS\n    Return a list of all users.";"WHOAMI\n    Return the current user."]))
+ | "ACL"::"HELP"::_, [_;_] -> Resp.Array (Some (List.map (fun s->Resp.Bulk (Some s)) ["ACL <subcommand> [<arg> ...]. Subcommands are:";"CAT [<category>]\n    Return a list of categories, or commands in a category.";"DELUSER <username> [<username> ...]\n    Delete a list of users.";"GENPASS [<bits>]\n    Generate a pseudorandom secure password to use for ACL users.";"GETUSER <username>\n    Return the rules for a specific user.";"HELP\n    Return this help.";"LIST\n    Return a list of all users and their rules.";"LOAD\n    Reload users from the configured ACL file.";"LOG [<count>|RESET]\n    Return a log of ACL security events.";"SAVE\n    Save users to the configured ACL file.";"SETUSER <username> [<rule> ...]\n    Create or modify a user.";"USERS\n    Return a list of all users.";"WHOAMI\n    Return the current user."]))
  | "ACL"::_, _ -> Resp.Error "ERR syntax error"
  | "SLOWLOG"::_, _ -> Resp.Array (Some [])
  | "CONFIG"::"GET"::_, _::_::pat::[] ->

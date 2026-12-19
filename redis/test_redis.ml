@@ -2102,11 +2102,11 @@ check "acl-help-real"
        && String.sub l 0 (String.length pre) = pre) lines in
    (* header plus one entry per implemented ACL subcommand, in
       Redis's alphabetical order, each with a description line *)
-   List.length lines = 12
+   List.length lines = 13
    && List.hd lines = "ACL <subcommand> [<arg> ...]. Subcommands are:"
    && List.for_all has_prefix
         ["CAT [<category>]"; "DELUSER <username>"; "GENPASS [<bits>]";
-         "HELP"; "LIST";
+         "GETUSER <username>"; "HELP"; "LIST";
          "LOAD"; "LOG [<count>|RESET]"; "SAVE";
          "SETUSER <username>"; "USERS"; "WHOAMI"]
    && List.for_all (fun l ->
@@ -2172,4 +2172,54 @@ check "acl-genpass-real"
        List.mem "acl|genpass" (members "admin")
        && List.mem "acl|genpass" (members "slow")
        && List.mem "acl|genpass" (members "dangerous")));
+check "acl-getuser-real"
+  (let bulk s = Resp.Bulk (Some s) in
+   let secret_hash =
+     "2bb80d537b1da3e38bd30361aa855686bde0eacd7162fef6a25fe97bf527a25b" in
+   (* default user: same description ACL USERS gives it *)
+   Store.exec ["ACL"; "GETUSER"; "default"]
+     = Resp.Array (Some [
+         bulk "flags";
+         Resp.Array (Some [bulk "on"; bulk "allchannels";
+                           bulk "allcommands"; bulk "allkeys"]);
+         bulk "passwords"; Resp.Array (Some []);
+         bulk "commands"; bulk "+@all";
+         bulk "keys"; bulk "~*";
+         bulk "channels"; bulk "&*";
+         bulk "selectors"; Resp.Array (Some []) ])
+   (* unregistered user is a null array, not an error *)
+   && Store.exec ["ACL"; "GETUSER"; "nosuchuser"] = Resp.Array None
+   (* a registered user renders its actual rules: password hash only,
+      no all* flags for scoped patterns, -@all base kept *)
+   && Store.exec ["ACL"; "SETUSER"; "getuser1"; "on"; ">secret";
+                  "~cache:*"; "&news:*"; "+get"] = Resp.Simple "OK"
+   && Store.exec ["acl"; "getuser"; "getuser1"]
+        = Resp.Array (Some [
+            bulk "flags"; Resp.Array (Some [bulk "on"]);
+            bulk "passwords"; Resp.Array (Some [bulk secret_hash]);
+            bulk "commands"; bulk "-@all +get";
+            bulk "keys"; bulk "~cache:*";
+            bulk "channels"; bulk "&news:*";
+            bulk "selectors"; Resp.Array (Some []) ])
+   (* username lookup is case-sensitive *)
+   && Store.exec ["ACL"; "GETUSER"; "Getuser1"] = Resp.Array None
+   (* missing / extra argument is a syntax error *)
+   && Store.exec ["ACL"; "GETUSER"] = Resp.Error "ERR syntax error"
+   && Store.exec ["ACL"; "GETUSER"; "default"; "extra"]
+        = Resp.Error "ERR syntax error"
+   (* lookup does not mutate the registry *)
+   && (let before = Store.exec ["ACL"; "LIST"] in
+       ignore (Store.exec ["ACL"; "GETUSER"; "getuser1"]);
+       Store.exec ["ACL"; "LIST"] = before)
+   (* acl|getuser category membership: @admin/@slow/@dangerous *)
+   && (let members cat = match Store.exec ["ACL"; "CAT"; cat] with
+         | Resp.Array (Some xs) ->
+           List.map (function Resp.Bulk (Some x) -> x | _ -> "?") xs
+         | _ -> [] in
+       List.mem "acl|getuser" (members "admin")
+       && List.mem "acl|getuser" (members "slow")
+       && List.mem "acl|getuser" (members "dangerous"))
+   (* clean up the test user; afterwards it is gone again *)
+   && Store.exec ["ACL"; "DELUSER"; "getuser1"] = Resp.Int 1L
+   && Store.exec ["ACL"; "GETUSER"; "getuser1"] = Resp.Array None);
 print_endline "redis tests OK"
