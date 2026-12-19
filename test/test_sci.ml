@@ -101602,6 +101602,88 @@ L_N:
     call @sa_print_bytes(&ERR_MSG, 4)
     return 1
 |}) 0 "fdwms a=42 b=0 t=777 fw=3 bad=-1 e=9 sig=0\nok\n";
+  run_case "sweep_combo_resweep39" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@extern sa_env_set_var(k: ptr, klen: u64, v: ptr, vlen: u64) -> i32
+@extern sa_env_get(k: ptr, klen: u64) -> ptr
+@extern sa_env_current_exe() -> ptr
+@extern sa_env_current_dir() -> ptr
+@extern sa_env_buffer_len(h: ptr) -> u64
+@extern sa_env_buffer_free(h: ptr) -> i32
+@extern printf(&fmt: ptr, ...) -> i32
+@const KEY = utf8:"SA_DESC_SWEEP39"
+@const VAL = utf8:"sweep-desc"
+@const MISS = utf8:"SA_DESC_SWEEP39_MISSING"
+@const BIG = repeat:335544320 of 'e'
+@const S21 = repeat:21 of 'Z'
+@const FO = utf8:"desc len=%d s=%.*s miss0=%d exe_pos=%d dir_pos=%d bl=%d bf=%d\n"
+@main() -> i32:
+L_E:
+    bp0 = &BIG
+    b0 = load bp0+0 as u8
+    bl0 = load bp0+335544319 as u8
+    bn = load bp0+335544320 as u8
+    sp0 = &S21
+    sb = load sp0+20 as u8
+    k1 = eq b0, 101
+    k2 = eq bl0, 101
+    k3 = eq bn, 0
+    k4 = eq sb, 90
+    s1 = add k1, k2
+    s2 = add s1, k3
+    s = add s2, k4
+    ok = eq s, 4
+    !b0
+    !bl0
+    !bn
+    !sb
+    !k1
+    !k2
+    !k3
+    !k4
+    !s1
+    !s2
+    !s
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    r = call @sa_env_set_var(&KEY, 15, &VAL, 10)
+    d = call @sa_env_get(&KEY, 15)
+    len = load d+0 as i64
+    bp = add d, 16
+    miss = call @sa_env_get(&MISS, 23)
+    miss0 = eq miss, 0
+    exe = call @sa_env_current_exe()
+    xlen = load exe+0 as i64
+    exe_pos = slt 0, xlen
+    dir = call @sa_env_current_dir()
+    dlen = load dir+0 as i64
+    dir_pos = slt 0, dlen
+    bl = call @sa_env_buffer_len(d)
+    bf = call @sa_env_buffer_free(d)
+    q = call @printf(&FO, len, len, bp, miss0, exe_pos, dir_pos, bl, bf)
+    !q
+    !bf
+    !bl
+    !dir_pos
+    !dlen
+    !dir
+    !exe_pos
+    !xlen
+    !exe
+    !miss0
+    !miss
+    !bp
+    !len
+    !d
+    !r
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0
+    "desc len=10 s=sweep-desc miss0=1 exe_pos=1 dir_pos=1 bl=10 bf=0\nok\n";
   (* printf subset (printf-eval option A): interpreter printf/
      fflush/putchar/puts mirror libc; %n and unknown conversions
      fail loudly.  Expectations differential-checked vs glibc. *)
