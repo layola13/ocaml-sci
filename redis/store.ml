@@ -2141,8 +2141,8 @@ let exec_main args = (match args with _::k::_ -> ignore (expired k); purge_hexpi
  | cmd::_, _ -> Resp.Error ("ERR unknown command '"^String.lowercase_ascii cmd^"'")
  | [], _ -> Resp.Error "ERR empty command"
 let exec args = match pubsub_exec default_pubsub_client args with Some r -> r | None -> exec_main args
-type conn={mutable in_multi:bool;mutable queue:string list list;mutable watched:((string*string option) list);pc:pubsub_client}
-let make_conn ()={in_multi=false;queue=[];watched=[];pc=make_pubsub_client ()}
+type conn={mutable in_multi:bool;mutable queue:string list list;mutable watched:((string*string option) list);pc:pubsub_client;mutable cname:string option}
+let make_conn ()={in_multi=false;queue=[];watched=[];pc=make_pubsub_client ();cname=None}
 let drain_conn c = let q=c.pc.pc_queue in c.pc.pc_queue<-[]; q
 let close_conn c =
   c.pc.pc_subs<-[]; c.pc.pc_psubs<-[]; c.pc.pc_queue<-[];
@@ -2155,4 +2155,6 @@ let exec_conn c args=match List.map String.uppercase_ascii args with
  |"EXEC"::_ -> let q=List.rev c.queue in c.in_multi<-false;c.queue<-[];if List.exists (fun (k,v)->Hashtbl.find_opt tbl k<>v) c.watched then (c.watched<-[];Resp.Array None) else (c.watched<-[];Resp.Array (Some (List.map exec q)))
  |_ when c.in_multi -> c.queue<-args::c.queue;Resp.Simple "QUEUED"
  |cmd::_ when (c.pc.pc_subs<>[]||c.pc.pc_psubs<>[]) && not (List.mem cmd ["SUBSCRIBE";"PSUBSCRIBE";"UNSUBSCRIBE";"PUNSUBSCRIBE";"PING";"QUIT";"RESET"]) -> Resp.Error "ERR subscribed mode: command not allowed"
+ |"CLIENT"::"SETNAME"::_ -> (match args with _::_::n::_ -> c.cname<-Some n;Resp.Simple "OK" | _ -> Resp.Error "ERR syntax error")
+ |"CLIENT"::"GETNAME"::_ -> Resp.Bulk c.cname
  |_ -> (match pubsub_exec c.pc args with Some r -> r | None -> exec_main args)
