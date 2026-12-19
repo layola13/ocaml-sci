@@ -1,0 +1,86 @@
+{
+ "cl2m_static": {
+  "heads": [
+   "HTTP/1.1 405 Not Allowed"
+  ],
+  "head": "HTTP/1.1 405 Not Allowed\r\nServer: nginx/1.24.0 (Ubuntu)\r\nDate: Sat, 19 Dec 2026 06:30:03 GMT\r\nContent-Type: text/html\r\nContent-Length: 166\r\nConnection: close",
+  "body_len": 166,
+  "body_md5": "d5ce8ba8dcf98117e9329c3419a8298a",
+  "body_head": "<html>\r\n<head><title>405 Not Allowed</title></head>\r\n<body>\r\n<center><h1>405 Not Allowed</h1></center>\r\n<hr><center>ngin",
+  "upstream_echo": false,
+  "closed": true,
+  "sent_ok": false,
+  "sent": 1376256,
+  "wall": 0.0
+ },
+ "pipe_static_cum300k": {
+  "heads": [
+   "HTTP/1.1 405 Not Allowed"
+  ],
+  "head": "HTTP/1.1 405 Not Allowed\r\nServer: nginx/1.24.0 (Ubuntu)\r\nDate: Sat, 19 Dec 2026 06:30:03 GMT\r\nContent-Type: text/html\r\nContent-Length: 166\r\nConnection: keep-alive",
+  "body_len": 166,
+  "body_md5": "d5ce8ba8dcf98117e9329c3419a8298a",
+  "body_head": "<html>\r\n<head><title>405 Not Allowed</title></head>\r\n<body>\r\n<center><h1>405 Not Allowed</h1></center>\r\n<hr><center>ngin",
+  "upstream_echo": false,
+  "closed": false,
+  "sent_ok": true,
+  "sent": 309447,
+  "wall": 0.0
+ },
+ "pipe_proxy_cum300k": {
+  "heads": [
+   "HTTP/1.1 400 Bad Request"
+  ],
+  "head": "HTTP/1.1 400 Bad Request\r\nServer: nginx/1.24.0 (Ubuntu)\r\nDate: Sat, 19 Dec 2026 06:30:03 GMT\r\nContent-Type: text/html\r\nContent-Length: 166\r\nConnection: close",
+  "body_len": 166,
+  "body_md5": "2160b178f671d30b868cde2211115f73",
+  "body_head": "<html>\r\n<head><title>400 Bad Request</title></head>\r\n<body>\r\n<center><h1>400 Bad Request</h1></center>\r\n<hr><center>ngin",
+  "upstream_echo": false,
+  "closed": false,
+  "sent_ok": true,
+  "sent": 309444,
+  "wall": 0.0
+ },
+ "cl1m_exact": {
+  "heads": [
+   "HTTP/1.1 200 OK"
+  ],
+  "head": "HTTP/1.1 200 OK\r\nServer: nginx/1.24.0 (Ubuntu)\r\nDate: Sat, 19 Dec 2026 06:30:03 GMT\r\nContent-Type: text/plain\r\nContent-Length: 253959\r\nConnection: close",
+  "body_len": 253959,
+  "body_md5": "b59a8ce7e5ccc5ce8bc0aaed4dce1241",
+  "body_head": "HEAD:POST /p3/echo HTTP/1.0|Host: 127.0.0.1:18097|Connection: close|Content-Length: 253863 BODY:xxxxxxxxxxxxxxxxxxxxxxxx",
+  "upstream_echo": true,
+  "closed": false,
+  "sent_ok": true,
+  "sent": 1048665,
+  "wall": 0.01
+ },
+ "cum1m_exact_64k": {
+  "heads": [
+   "HTTP/1.1 400 Bad Request"
+  ],
+  "head": "HTTP/1.1 400 Bad Request\r\nServer: nginx/1.24.0 (Ubuntu)\r\nDate: Sat, 19 Dec 2026 06:30:03 GMT\r\nContent-Type: text/html\r\nContent-Length: 166\r\nConnection: close",
+  "body_len": 166,
+  "body_md5": "2160b178f671d30b868cde2211115f73",
+  "body_head": "<html>\r\n<head><title>400 Bad Request</title></head>\r\n<body>\r\n<center><h1>400 Bad Request</h1></center>\r\n<hr><center>ngin",
+  "upstream_echo": false,
+  "closed": true,
+  "sent_ok": false,
+  "sent": 917504,
+  "wall": 0.0
+ },
+ "cum1m_plus1_64k": {
+  "heads": [
+   "HTTP/1.1 400 Bad Request"
+  ],
+  "head": "HTTP/1.1 400 Bad Request\r\nServer: nginx/1.24.0 (Ubuntu)\r\nDate: Sat, 19 Dec 2026 06:30:03 GMT\r\nContent-Type: text/html\r\nContent-Length: 166\r\nConnection: close",
+  "body_len": 166,
+  "body_md5": "2160b178f671d30b868cde2211115f73",
+  "body_head": "<html>\r\n<head><title>400 Bad Request</title></head>\r\n<body>\r\n<center><h1>400 Bad Request</h1></center>\r\n<hr><center>ngin",
+  "upstream_echo": false,
+  "closed": true,
+  "sent_ok": false,
+  "sent": 589824,
+  "wall": 0.0
+ }
+}

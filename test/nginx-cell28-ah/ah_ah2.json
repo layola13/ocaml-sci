@@ -1,0 +1,357 @@
+{
+ "cum300k_1k": {
+  "heads": [
+   "HTTP/1.1 200 OK\r\nSe"
+  ],
+  "head": "HTTP/1.1 200 OK\r\nServer: nginx/1.24.0 (Ubuntu)\r\nDate: Sat, 19 Dec 2026 07:40:03 GMT\r\nContent-Type: text/plain\r\nContent-Length: 307296\r\nConnection: keep-alive",
+  "body_len": 307296,
+  "body_md5": "b0eb8c34f09fa8a0685b3c287f92b693",
+  "upstream_echo": true,
+  "closed": false,
+  "sent_ok": true,
+  "sent": 309378,
+  "wall": 4.04
+ },
+ "cum1100k_1k": {
+  "heads": [
+   "HTTP/1.1 413 Request Entity Too La"
+  ],
+  "head": "HTTP/1.1 413 Request Entity Too Large\r\nServer: nginx/1.24.0 (Ubuntu)\r\nDate: Sat, 19 Dec 2026 07:40:08 GMT\r\nContent-Type: text/html\r\nContent-Length: 192\r\nConnection: close",
+  "body_len": 192,
+  "body_md5": "2ab225e87e33dc7142feda76d9bbcd6b",
+  "upstream_echo": false,
+  "closed": true,
+  "sent_ok": true,
+  "sent": 1134178,
+  "wall": 0.03
+ },
+ "cum2m_64k": {
+  "heads": [
+   "HTTP/1.1 413 Request Entity Too La"
+  ],
+  "head": "HTTP/1.1 413 Request Entity Too Large\r\nServer: nginx/1.24.0 (Ubuntu)\r\nDate: Sat, 19 Dec 2026 07:40:08 GMT\r\nContent-Type: text/html\r\nContent-Length: 192\r\nConnection: close",
+  "body_len": 192,
+  "body_md5": "2ab225e87e33dc7142feda76d9bbcd6b",
+  "upstream_echo": false,
+  "closed": true,
+  "sent_ok": true,
+  "sent": 2097518,
+  "wall": 0.01
+ },
+ "single300k": {
+  "heads": [
+   "HTTP/1.1 200 OK\r\nSe"
+  ],
+  "head": "HTTP/1.1 200 OK\r\nServer: nginx/1.24.0 (Ubuntu)\r\nDate: Sat, 19 Dec 2026 07:40:08 GMT\r\nContent-Type: text/plain\r\nContent-Length: 307296\r\nConnection: keep-alive",
+  "body_len": 307296,
+  "body_md5": "b0eb8c34f09fa8a0685b3c287f92b693",
+  "upstream_echo": true,
+  "closed": false,
+  "sent_ok": true,
+  "sent": 307287,
+  "wall": 4.01
+ },
+ "single2m": {
+  "heads": [
+   "HTTP/1.1 413 Request Entity Too La"
+  ],
+  "head": "HTTP/1.1 413 Request Entity Too Large\r\nServer: nginx/1.24.0 (Ubuntu)\r\nDate: Sat, 19 Dec 2026 07:40:12 GMT\r\nContent-Type: text/html\r\nContent-Length: 192\r\nConnection: close",
+  "body_len": 192,
+  "body_md5": "2ab225e87e33dc7142feda76d9bbcd6b",
+  "upstream_echo": false,
+  "closed": true,
+  "sent_ok": true,
+  "sent": 2097240,
+  "wall": 0.0
+ },
+ "cl300k": {
+  "heads": [
+   "HTTP/1.1 200 OK\r\nSe"
+  ],
+  "head": "HTTP/1.1 200 OK\r\nServer: nginx/1.24.0 (Ubuntu)\r\nDate: Sat, 19 Dec 2026 07:40:12 GMT\r\nContent-Type: text/plain\r\nContent-Length: 307296\r\nConnection: keep-alive",
+  "body_len": 307296,
+  "body_md5": "b0eb8c34f09fa8a0685b3c287f92b693",
+  "upstream_echo": true,
+  "closed": false,
+  "sent_ok": true,
+  "sent": 307269,
+  "wall": 4.01
+ },
+ "cl250k": {
+  "heads": [
+   "HTTP/1.1 200 OK\r\nSe"
+  ],
+  "head": "HTTP/1.1 200 OK\r\nServer: nginx/1.24.0 (Ubuntu)\r\nDate: Sat, 19 Dec 2026 07:40:16 GMT\r\nContent-Type: text/plain\r\nContent-Length: 256096\r\nConnection: keep-alive",
+  "body_len": 256096,
+  "body_md5": "119731d8ce5093f9857ec4c2b69438a0",
+  "upstream_echo": true,
+  "closed": false,
+  "sent_ok": true,
+  "sent": 256069,
+  "wall": 4.04
+ },
+ "cl2m": {
+  "heads": [
+   "HTTP/1.1 413 Request Entity Too La"
+  ],
+  "head": "HTTP/1.1 413 Request Entity Too Large\r\nServer: nginx/1.24.0 (Ubuntu)\r\nDate: Sat, 19 Dec 2026 07:40:20 GMT\r\nContent-Type: text/html\r\nContent-Length: 192\r\nConnection: close",
+  "body_len": 192,
+  "body_md5": "2ab225e87e33dc7142feda76d9bbcd6b",
+  "upstream_echo": false,
+  "closed": true,
+  "sent_ok": false,
+  "sent": 1638400,
+  "wall": 0.0
+ },
+ "cl1m_exact": {
+  "heads": [
+   "HTTP/1.1 200 OK\r\nSe"
+  ],
+  "head": "HTTP/1.1 200 OK\r\nServer: nginx/1.24.0 (Ubuntu)\r\nDate: Sat, 19 Dec 2026 07:40:20 GMT\r\nContent-Type: text/plain\r\nContent-Length: 1048673\r\nConnection: keep-alive",
+  "body_len": 1048673,
+  "body_md5": "3938c851db654c2432d072928f4330fa",
+  "upstream_echo": true,
+  "closed": false,
+  "sent_ok": true,
+  "sent": 1048646,
+  "wall": 4.04
+ },
+ "cum1m_exact_1k": {
+  "heads": [
+   "HTTP/1.1 200 OK\r\nSe"
+  ],
+  "head": "HTTP/1.1 200 OK\r\nServer: nginx/1.24.0 (Ubuntu)\r\nDate: Sat, 19 Dec 2026 07:40:24 GMT\r\nContent-Type: text/plain\r\nContent-Length: 1048673\r\nConnection: keep-alive",
+  "body_len": 1048673,
+  "body_md5": "3938c851db654c2432d072928f4330fa",
+  "upstream_echo": true,
+  "closed": false,
+  "sent_ok": true,
+  "sent": 1055822,
+  "wall": 4.02
+ },
+ "cum1mp1_1k": {
+  "heads": [
+   "HTTP/1.1 413 Request Entity Too La"
+  ],
+  "head": "HTTP/1.1 413 Request Entity Too Large\r\nServer: nginx/1.24.0 (Ubuntu)\r\nDate: Sat, 19 Dec 2026 07:40:28 GMT\r\nContent-Type: text/html\r\nContent-Length: 192\r\nConnection: close",
+  "body_len": 192,
+  "body_md5": "2ab225e87e33dc7142feda76d9bbcd6b",
+  "upstream_echo": false,
+  "closed": true,
+  "sent_ok": true,
+  "sent": 1055828,
+  "wall": 0.0
+ },
+ "cum1m_1byte": {
+  "heads": [
+   "HTTP/1.1 200 OK\r\nSe"
+  ],
+  "head": "HTTP/1.1 200 OK\r\nServer: nginx/1.24.0 (Ubuntu)\r\nDate: Sat, 19 Dec 2026 07:40:28 GMT\r\nContent-Type: text/plain\r\nContent-Length: 1048673\r\nConnection: keep-alive",
+  "body_len": 1048673,
+  "body_md5": "3938c851db654c2432d072928f4330fa",
+  "upstream_echo": true,
+  "closed": false,
+  "sent_ok": true,
+  "sent": 6291534,
+  "wall": 4.07
+ },
+ "cum300k_static": {
+  "heads": [
+   "HTTP/1.1 405 Not Allowed\r\nSe"
+  ],
+  "head": "HTTP/1.1 405 Not Allowed\r\nServer: nginx/1.24.0 (Ubuntu)\r\nDate: Sat, 19 Dec 2026 07:40:32 GMT\r\nContent-Type: text/html\r\nContent-Length: 166\r\nConnection: keep-alive",
+  "body_len": 166,
+  "body_md5": "d5ce8ba8dcf98117e9329c3419a8298a",
+  "upstream_echo": false,
+  "closed": false,
+  "sent_ok": true,
+  "sent": 309381,
+  "wall": 4.04
+ },
+ "cum2m_static": {
+  "heads": [
+   "HTTP/1.1 405 Not Allowed\r\nSe"
+  ],
+  "head": "HTTP/1.1 405 Not Allowed\r\nServer: nginx/1.24.0 (Ubuntu)\r\nDate: Sat, 19 Dec 2026 07:40:36 GMT\r\nContent-Type: text/html\r\nContent-Length: 166\r\nConnection: keep-alive",
+  "body_len": 166,
+  "body_md5": "d5ce8ba8dcf98117e9329c3419a8298a",
+  "upstream_echo": false,
+  "closed": false,
+  "sent_ok": true,
+  "sent": 2097521,
+  "wall": 4.0
+ },
+ "cl300k_static": {
+  "heads": [
+   "HTTP/1.1 405 Not Allowed\r\nSe"
+  ],
+  "head": "HTTP/1.1 405 Not Allowed\r\nServer: nginx/1.24.0 (Ubuntu)\r\nDate: Sat, 19 Dec 2026 07:40:40 GMT\r\nContent-Type: text/html\r\nContent-Length: 166\r\nConnection: keep-alive",
+  "body_len": 166,
+  "body_md5": "d5ce8ba8dcf98117e9329c3419a8298a",
+  "upstream_echo": false,
+  "closed": false,
+  "sent_ok": true,
+  "sent": 307272,
+  "wall": 4.0
+ },
+ "cl2m_static": {
+  "heads": [
+   "HTTP/1.1 413 Request Entity Too La"
+  ],
+  "head": "HTTP/1.1 413 Request Entity Too Large\r\nServer: nginx/1.24.0 (Ubuntu)\r\nDate: Sat, 19 Dec 2026 07:40:44 GMT\r\nContent-Type: text/html\r\nContent-Length: 192\r\nConnection: close",
+  "body_len": 192,
+  "body_md5": "2ab225e87e33dc7142feda76d9bbcd6b",
+  "upstream_echo": false,
+  "closed": true,
+  "sent_ok": false,
+  "sent": 1703936,
+  "wall": 0.0
+ },
+ "cl2m_missing": {
+  "heads": [
+   "HTTP/1.1 413 Request Entity Too La"
+  ],
+  "head": "HTTP/1.1 413 Request Entity Too Large\r\nServer: nginx/1.24.0 (Ubuntu)\r\nDate: Sat, 19 Dec 2026 07:40:44 GMT\r\nContent-Type: text/html\r\nContent-Length: 192\r\nConnection: close",
+  "body_len": 192,
+  "body_md5": "2ab225e87e33dc7142feda76d9bbcd6b",
+  "upstream_echo": false,
+  "closed": true,
+  "sent_ok": true,
+  "sent": 2097224,
+  "wall": 0.0
+ },
+ "get_cl2m": {
+  "heads": [
+   "HTTP/1.1 413 Request Entity Too La"
+  ],
+  "head": "HTTP/1.1 413 Request Entity Too Large\r\nServer: nginx/1.24.0 (Ubuntu)\r\nDate: Sat, 19 Dec 2026 07:40:44 GMT\r\nContent-Type: text/html\r\nContent-Length: 192\r\nConnection: close",
+  "body_len": 192,
+  "body_md5": "2ab225e87e33dc7142feda76d9bbcd6b",
+  "upstream_echo": false,
+  "closed": true,
+  "sent_ok": false,
+  "sent": 1703936,
+  "wall": 0.0
+ },
+ "head_cl2m": {
+  "heads": [
+   "HTTP/1.1 413 Request Entity Too La"
+  ],
+  "head": "HTTP/1.1 413 Request Entity Too Large\r\nServer: nginx/1.24.0 (Ubuntu)\r\nDate: Sat, 19 Dec 2026 07:40:44 GMT\r\nContent-Type: text/html\r\nContent-Length: 192\r\nConnection: close",
+  "body_len": 0,
+  "body_md5": "d41d8cd98f00b204e9800998ecf8427e",
+  "upstream_echo": false,
+  "closed": true,
+  "sent_ok": true,
+  "sent": 2097225,
+  "wall": 0.0
+ },
+ "pipe_static_cum300k": {
+  "heads": [
+   "HTTP/1.1 405 Not Allowed\r\nSe",
+   "HTTP/1.1 200 OK\r\nSe"
+  ],
+  "head": "HTTP/1.1 405 Not Allowed\r\nServer: nginx/1.24.0 (Ubuntu)\r\nDate: Sat, 19 Dec 2026 07:40:44 GMT\r\nContent-Type: text/html\r\nContent-Length: 166\r\nConnection: keep-alive",
+  "body_len": 418,
+  "body_md5": "5ec8e644befe2156410435fd491025d3",
+  "upstream_echo": false,
+  "closed": false,
+  "sent_ok": true,
+  "sent": 309428,
+  "wall": 4.01
+ },
+ "pipe_proxy_cum300k": {
+  "heads": [
+   "HTTP/1.1 200 OK\r\nSe",
+   "HTTP/1.1 200 OK\r\nSe"
+  ],
+  "head": "HTTP/1.1 200 OK\r\nServer: nginx/1.24.0 (Ubuntu)\r\nDate: Sat, 19 Dec 2026 07:40:48 GMT\r\nContent-Type: text/plain\r\nContent-Length: 307296\r\nConnection: keep-alive",
+  "body_len": 307548,
+  "body_md5": "80c328f834a0b26aaf287a160d1d1acc",
+  "upstream_echo": true,
+  "closed": false,
+  "sent_ok": true,
+  "sent": 309425,
+  "wall": 4.04
+ },
+ "pipe_cl1m_get": {
+  "heads": [
+   "HTTP/1.1 200 OK\r\nSe",
+   "HTTP/1.1 200 OK\r\nSe"
+  ],
+  "head": "HTTP/1.1 200 OK\r\nServer: nginx/1.24.0 (Ubuntu)\r\nDate: Sat, 19 Dec 2026 07:40:52 GMT\r\nContent-Type: text/plain\r\nContent-Length: 1048673\r\nConnection: keep-alive",
+  "body_len": 1048925,
+  "body_md5": "29d43862778dfe4733d510e2289efe49",
+  "upstream_echo": true,
+  "closed": false,
+  "sent_ok": true,
+  "sent": 1048693,
+  "wall": 4.08
+ },
+ "pipe_cl2m_get": {
+  "heads": [
+   "HTTP/1.1 413 Request Entity Too La"
+  ],
+  "head": "HTTP/1.1 413 Request Entity Too Large\r\nServer: nginx/1.24.0 (Ubuntu)\r\nDate: Sat, 19 Dec 2026 07:40:56 GMT\r\nContent-Type: text/html\r\nContent-Length: 192\r\nConnection: close",
+  "body_len": 192,
+  "body_md5": "2ab225e87e33dc7142feda76d9bbcd6b",
+  "upstream_echo": false,
+  "closed": true,
+  "sent_ok": true,
+  "sent": 2097272,
+  "wall": 0.05
+ },
+ "expect_cl2m": {
+  "heads": [
+   "HTTP/1.1 413 Request Entity Too La"
+  ],
+  "head": "HTTP/1.1 413 Request Entity Too Large\r\nServer: nginx/1.24.0 (Ubuntu)\r\nDate: Sat, 19 Dec 2026 07:40:56 GMT\r\nContent-Type: text/html\r\nContent-Length: 192\r\nConnection: close",
+  "body_len": 192,
+  "body_md5": "2ab225e87e33dc7142feda76d9bbcd6b",
+  "upstream_echo": false,
+  "closed": true,
+  "sent_ok": false,
+  "sent": 1572864,
+  "wall": 0.0
+ },
+ "expect_cum300k": {
+  "heads": [
+   "HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 OK\r\nSe"
+  ],
+  "head": "HTTP/1.1 100 Continue",
+  "body_len": 307457,
+  "body_md5": "de3d659c725b93a584a333ab80643a37",
+  "upstream_echo": true,
+  "closed": false,
+  "sent_ok": true,
+  "sent": 309400,
+  "wall": 4.01
+ },
+ "cl2m_http10": {
+  "heads": [
+   "HTTP/1.1 413 Request Entity Too La"
+  ],
+  "head": "HTTP/1.1 413 Request Entity Too Large\r\nServer: nginx/1.24.0 (Ubuntu)\r\nDate: Sat, 19 Dec 2026 07:41:00 GMT\r\nContent-Type: text/html\r\nContent-Length: 192\r\nConnection: close",
+  "body_len": 192,
+  "body_md5": "2ab225e87e33dc7142feda76d9bbcd6b",
+  "upstream_echo": false,
+  "closed": true,
+  "sent_ok": true,
+  "sent": 2097225,
+  "wall": 0.03
+ },
+ "get_cl300k_pipe": {
+  "heads": [
+   "HTTP/1.1 200 OK\r\nSe",
+   "HTTP/1.1 200 OK\r\nSe"
+  ],
+  "head": "HTTP/1.1 200 OK\r\nServer: nginx/1.24.0 (Ubuntu)\r\nDate: Sat, 19 Dec 2026 07:41:00 GMT\r\nContent-Type: text/html\r\nContent-Length: 9\r\nLast-Modified: Sat, 19 Dec 2026 06:25:29 GMT\r\nConnection: keep-alive\r\nETag: \"6b262359-9\"\r\nAccept-Ranges: bytes",
+  "body_len": 261,
+  "body_md5": "2166b0169dcdf13b212ecbb47ec2a5ac",
+  "upstream_echo": false,
+  "closed": false,
+  "sent_ok": true,
+  "sent": 307318,
+  "wall": 4.01
+ }
+}
