@@ -1308,7 +1308,74 @@ let exec args = (match args with _::k::_ -> ignore (expired k) | _ -> ()); match
           if Hashtbl.length acc = 0 then Resp.Int 0L
           else (Hashtbl.replace zsets dst acc; Resp.Int (Int64.of_int (Hashtbl.length acc)))
       end)
- | "LCS"::_, _::k1::k2::rest -> (match Hashtbl.find_opt tbl k1,Hashtbl.find_opt tbl k2 with Some a,Some b -> let n=String.length a and m=String.length b in let dp=Array.make_matrix (n+1) (m+1) 0 in for i=1 to n do for j=1 to m do dp.(i).(j)<-if a.[i-1]=b.[j-1] then dp.(i-1).(j-1)+1 else max dp.(i-1).(j) dp.(i).(j-1) done done; let opts=List.map String.uppercase_ascii rest in if List.mem "IDX" opts then Resp.Array (Some [Resp.Bulk (Some "matches");Resp.Array (Some []);Resp.Bulk (Some "len");Resp.Int (Int64.of_int dp.(n).(m))]) else if List.mem "LEN" opts then Resp.Int (Int64.of_int dp.(n).(m)) else let buf=Buffer.create 16 in let rec bt i j=if i>0&&j>0 then if a.[i-1]=b.[j-1] then (bt (i-1) (j-1);Buffer.add_char buf a.[i-1]) else if dp.(i-1).(j)>=dp.(i).(j-1) then bt (i-1) j else bt i (j-1) in bt n m;Resp.Bulk (Some (Buffer.contents buf))|_->Resp.Bulk (Some ""))
+ | "LCS"::_, _::k1::k2::rest ->
+   ignore (expired k2);
+   let nonstring k = Hashtbl.mem hashes k || Hashtbl.mem lists k || Hashtbl.mem sets k || Hashtbl.mem zsets k || Hashtbl.mem streams k in
+   if nonstring k1 || nonstring k2 then Resp.Error wrong
+   else
+   let a = Option.value (Hashtbl.find_opt tbl k1) ~default:"" in
+   let b = Option.value (Hashtbl.find_opt tbl k2) ~default:"" in
+   (* options: [LEN] | [IDX [WITHMATCHLEN] [MINMATCHLEN n]] *)
+   let rec parse len idx withlen minlen = function
+     | [] -> Ok (len, idx, withlen, minlen)
+     | o::r ->
+       (match String.uppercase_ascii o with
+        | "LEN" -> if len then Error "ERR syntax error" else parse true idx withlen minlen r
+        | "IDX" -> if idx then Error "ERR syntax error" else parse len true withlen minlen r
+        | "WITHMATCHLEN" -> if withlen then Error "ERR syntax error" else parse len idx true minlen r
+        | "MINMATCHLEN" ->
+          (match r with
+           | v::r' -> (match int_of_string_opt v with
+               | Some n when n >= 0 && minlen = None -> parse len idx withlen (Some n) r'
+               | Some _ -> Error "ERR syntax error"
+               | None -> Error "ERR value is not an integer or out of range")
+           | [] -> Error "ERR syntax error")
+        | _ -> Error "ERR syntax error") in
+   (match parse false false false None rest with
+    | Error e -> Resp.Error e
+    | Ok (len, idx, withlen, minlen) ->
+      if len && idx then Resp.Error "ERR syntax error"
+      else if (withlen || minlen <> None) && not idx then Resp.Error "ERR syntax error"
+      else
+      let n = String.length a and m = String.length b in
+      let dp = Array.make_matrix (n+1) (m+1) 0 in
+      for i = 1 to n do for j = 1 to m do
+        dp.(i).(j) <- if a.[i-1] = b.[j-1] then dp.(i-1).(j-1)+1 else max dp.(i-1).(j) dp.(i).(j-1)
+      done done;
+      if len then Resp.Int (Int64.of_int dp.(n).(m))
+      else if idx then begin
+        let pos = ref [] in
+        let rec bt i j =
+          if i > 0 && j > 0 then
+            if a.[i-1] = b.[j-1] then (pos := (i-1, j-1) :: !pos; bt (i-1) (j-1))
+            else if dp.(i-1).(j) >= dp.(i).(j-1) then bt (i-1) j
+            else bt i (j-1) in
+        bt n m;
+        (* coalesce consecutive positions into ranges *)
+        let ranges = List.fold_left (fun acc (x, y) ->
+          match acc with
+          | (x1, x2, y1, y2)::tl when x = x2+1 && y = y2+1 -> (x1, x, y1, y)::tl
+          | _ -> (x, x, y, y)::acc) [] !pos |> List.rev in
+        let minlen = Option.value minlen ~default:0 in
+        let matches = ranges
+          |> List.filter (fun (x1, x2, _, _) -> x2 - x1 + 1 >= minlen)
+          |> List.map (fun (x1, x2, y1, y2) ->
+               let range = [Resp.Array (Some [Resp.Int (Int64.of_int x1); Resp.Int (Int64.of_int x2)]);
+                            Resp.Array (Some [Resp.Int (Int64.of_int y1); Resp.Int (Int64.of_int y2)])] in
+               Resp.Array (Some (if withlen then range @ [Resp.Int (Int64.of_int (x2 - x1 + 1))] else range))) in
+        Resp.Array (Some [Resp.Bulk (Some "matches"); Resp.Array (Some matches);
+                          Resp.Bulk (Some "len"); Resp.Int (Int64.of_int dp.(n).(m))])
+      end else begin
+        let buf = Buffer.create 16 in
+        let rec bt i j =
+          if i > 0 && j > 0 then
+            if a.[i-1] = b.[j-1] then (bt (i-1) (j-1); Buffer.add_char buf a.[i-1])
+            else if dp.(i-1).(j) >= dp.(i).(j-1) then bt (i-1) j
+            else bt i (j-1) in
+        bt n m; Resp.Bulk (Some (Buffer.contents buf))
+      end)
+ | "LCS"::_, _ -> Resp.Error "ERR wrong number of arguments for 'lcs' command"
+ | "SORT"::_, _::k::rest -> let items = (match Hashtbl.find_opt lists k with Some l -> ! l | None -> match Hashtbl.find_opt sets k with Some h -> Hashtbl.fold (fun x _ a -> x::a) h [] | None -> match Hashtbl.find_opt zsets k with Some h -> Hashtbl.fold (fun x _ a -> x::a) h [] | None -> []) in let sorted = if List.mem "BY" rest then items else if List.mem "ALPHA" rest then List.sort compare items else List.sort (fun x y -> compare (float_of_string_opt x) (float_of_string_opt y)) items in let sorted = if List.mem "DESC" rest then List.rev sorted else sorted in let sorted = (match rest with _::"LIMIT"::off::cnt::_ -> (match int_of_string_opt off,int_of_string_opt cnt with Some o,Some c -> List.filteri (fun i _ -> i>=o && (c<0 || i<o+c)) sorted | _ -> sorted) | "LIMIT"::off::cnt::_ -> (match int_of_string_opt off,int_of_string_opt cnt with Some o,Some c -> List.filteri (fun i _ -> i>=o && (c<0 || i<o+c)) sorted | _ -> sorted) | _ -> sorted) in (match List.rev rest with dst::"STORE"::_ -> Hashtbl.replace lists dst (ref sorted); Resp.Int (Int64.of_int (List.length sorted)) | _ -> Resp.Array (Some (List.map (fun x -> Resp.Bulk (Some x)) sorted)))
  | cmd::_, _ -> Resp.Error ("ERR unknown command '"^String.lowercase_ascii cmd^"'")
  | [], _ -> Resp.Error "ERR empty command"
 type conn={mutable in_multi:bool;mutable queue:string list list;mutable watched:((string*string option) list)}
