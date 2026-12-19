@@ -5475,6 +5475,16 @@ let emit_intrinsic_body (func_index : (string, int) Hashtbl.t)
     k 2; op 0x88 (* shr_u *);
     get loc; op 0x7c; set loc
   in
+  (* unit 104e: SWAR memchr mask: found = haszero(w ^ bc)
+     with 0x80 in each matching byte; bc is the broadcast
+     byte (b * 0x0101..).  First match byte index is
+     ctz(found) >> 3, last is 7 - (clz(found) >> 3). *)
+  let memchr_mask w bc x found =
+    get w; get bc; op 0x85 (* xor *); set x;
+    get x; k64 0x0101010101010101L; op 0x7d (* sub *);
+    get x; k (-1); op 0x85; op 0x83;
+    k64 0x8080808080808080L; op 0x83; set found
+  in
   let locals n =
     if n = 0 then vec_len b 0
     else begin
@@ -5635,8 +5645,9 @@ let emit_intrinsic_body (func_index : (string, int) Hashtbl.t)
        k 1
    | "sa_mfind_u8" ->
        (* params hp=0 hl=1 np=2 nl=3;
-          locals hn=4 nn=5 i=6 j=7 mem=8 first=9 limit=10 *)
-       locals 7;
+          locals hn=4 nn=5 i=6 j=7 mem=8 first=9 limit=10
+                 w=11 bc=12 x=13 mask=14 cand=15 tmp=16 *)
+       locals 13;
        as_i63 4 1; set_mem 8;
        check_span 0 4 8 (fun () -> ret_local 1);
        clamp0 4;
@@ -5647,23 +5658,43 @@ let emit_intrinsic_body (func_index : (string, int) Hashtbl.t)
        get 2; op 0x50 (* eqz *); if_ (); ret_local 4; end_ ();
        check_span 2 5 8 (fun () -> ret_local 1);
        k 0; set 7; load_byte 2 7; set 9;
+       get 9; k64 0x0101010101010101L; op 0x7e; set 12;
        get 4; get 5; op 0x7d; set 10;
        k 0; set 6;
+       (* unit 104e: SWAR memchr candidate skip *)
+       block_ (); loop_ ();
+       k (-1); set 15;
+       block_ (); loop_ ();
+       get 6; k 7; op 0x7c; get 10; op 0x55 (* gt_s *); br_if 1;
+       load_word 0 6; set 11;
+       memchr_mask 11 12 13 14;
+       get 14; op 0x50 (* eqz *); op 0x45; if_ ();
+       get 6; get 14; op 0x7a (* ctz *); k 3; op 0x88;
+       op 0x7c; set 15; br 2 (* exit candidate block *);
+       end_ ();
+       get 6; k 8; op 0x7c; set 6;
+       br 0; end_ (); end_ ();
+       get 15; k 0; op 0x53 (* lt_s *); if_ ();
        block_ (); loop_ ();
        get 6; get 10; op 0x55 (* gt_s *); br_if 1;
        load_byte 0 6; get 9; op 0x51 (* eq *); if_ ();
+       get 6; set 15; br 2 (* exit candidate block *);
+       end_ ();
+       get 6; k 1; op 0x7c; set 6;
+       br 0; end_ (); end_ ();
+       end_ ();
+       get 15; k 0; op 0x53 (* lt_s *); br_if 1;
+       get 15; set 6;
        k 1; set 7;
        block_ (); loop_ ();
        get 7; get 5; op 0x59 (* ge_s *);
        if_ (); ret_local 6; end_ ();
-       get 0; get 6; op 0x7c; set 10 (* reuse limit as tmp base *);
-       load_byte 10 7;
+       get 0; get 6; op 0x7c; set 16;
+       load_byte 16 7;
        load_byte 2 7;
        op 0x52 (* ne *); br_if 1;
        get 7; k 1; op 0x7c; set 7;
        br 0; end_ (); end_ ();
-       get 4; get 5; op 0x7d; set 10 (* restore limit *);
-       end_ ();
        get 6; k 1; op 0x7c; set 6;
        br 0; end_ (); end_ ();
        get 4
@@ -5767,7 +5798,7 @@ let emit_intrinsic_body (func_index : (string, int) Hashtbl.t)
           reading; fold ASCII A-Z both sides. *)
        let rel = s.fname = "sa_string_index_rel" in
        let last = s.fname = "sa_string_last_index_of" in
-       locals (18 - List.length s.params);
+       locals (24 - List.length s.params);
        as_i63 6 1; as_i63 7 3; as_i63 8 4; set_mem 12;
        if rel then begin
          get 8; get 6; op 0x55 (* gt_s *);
@@ -5813,9 +5844,56 @@ let emit_intrinsic_body (func_index : (string, int) Hashtbl.t)
        in
        (* scan with first-byte filter; n0=17 is the (folded)
           needle[0], nn >= 1 here.  Falls through on miss. *)
+       (* unit 104e: SWAR memchr candidate skip; locals
+          w=18 bc=19 bc2=20 x=21 mask=22 cand=23.  Fold
+          candidates are the lower/upper pair of needle[0]. *)
        let scan folding =
          k 0; set 11; load_byte 2 11; set 17;
          if folding then fold 17;
+         get 17; k64 0x0101010101010101L; op 0x7e; set 19;
+         if folding then begin
+           get 17; set 13;
+           get 17; k 97; op 0x59; get 17; k 122; op 0x57;
+           op 0x71; if_ ();
+           get 17; k 32; op 0x7d; set 13; end_ ();
+           get 13; k64 0x0101010101010101L; op 0x7e; set 20
+         end;
+         let mask_of () =
+           memchr_mask 18 19 21 22;
+           if folding then begin
+             get 22; set 13 (* save mask *);
+             memchr_mask 18 20 21 22;
+             get 22; get 13; op 0x84 (* i64.or *); set 22
+           end
+         in
+         block_ (); loop_ ();
+         k (-1); set 23;
+         if last then begin
+           block_ (); loop_ ();
+           get 10; k 7; op 0x53 (* lt_s *); br_if 1;
+           get 10; k 7; op 0x7d; set 18;
+           load_word 0 18; set 18;
+           mask_of ();
+           get 22; op 0x50 (* eqz *); op 0x45; if_ ();
+           get 10; k 7; op 0x7d;
+           k 7; get 22; op 0x79 (* clz *); k 3; op 0x88;
+           op 0x7d; op 0x7c; set 23; br 2 (* exit candidate block *);
+           end_ ();
+           get 10; k 8; op 0x7d; set 10;
+           br 0; end_ (); end_ ()
+         end else begin
+           block_ (); loop_ ();
+           get 10; k 7; op 0x7c; get 16; op 0x55; br_if 1;
+           load_word 0 10; set 18;
+           mask_of ();
+           get 22; op 0x50 (* eqz *); op 0x45; if_ ();
+           get 10; get 22; op 0x7a (* ctz *); k 3; op 0x88;
+           op 0x7c; set 23; br 2 (* exit candidate block *);
+           end_ ();
+           get 10; k 8; op 0x7c; set 10;
+           br 0; end_ (); end_ ()
+         end;
+         get 23; k 0; op 0x53 (* lt_s *); if_ ();
          block_ (); loop_ ();
          if last then begin
            get 10; k 0; op 0x53 (* lt_s *); br_if 1
@@ -5825,6 +5903,15 @@ let emit_intrinsic_body (func_index : (string, int) Hashtbl.t)
          load_byte 0 10; set 13;
          if folding then fold 13;
          get 13; get 17; op 0x51 (* eq *); if_ ();
+         get 10; set 23; br 2 (* exit candidate block *);
+         end_ ();
+         get 10; k 1;
+         if last then op 0x7d else op 0x7c;
+         set 10;
+         br 0; end_ (); end_ ();
+         end_ ();
+         get 23; k 0; op 0x53 (* lt_s *); br_if 1;
+         get 23; set 10;
          k 1; set 11;
          block_ (); loop_ ();
          get 11; get 7; op 0x59 (* ge_s *);
@@ -5839,7 +5926,6 @@ let emit_intrinsic_body (func_index : (string, int) Hashtbl.t)
          get 13; get 14; op 0x52 (* ne *); br_if 1;
          get 11; k 1; op 0x7c; set 11;
          br 0; end_ (); end_ ();
-         end_ ();
          get 10; k 1;
          if last then op 0x7d (* sub *) else op 0x7c (* add *);
          set 10;
@@ -5860,7 +5946,7 @@ let emit_intrinsic_body (func_index : (string, int) Hashtbl.t)
           end-exclusive bound min(from, hl), returns i.
           byte masked to low 8 bits; bad span -> -1. *)
        let last = s.fname = "sa_string_last_byte" in
-       locals 5;
+       locals 9;
        as_i63 4 1; as_i63 5 2; set_mem 7;
        if not last then begin
          get 5; get 4; op 0x55 (* gt_s *);
@@ -5869,14 +5955,40 @@ let emit_intrinsic_body (func_index : (string, int) Hashtbl.t)
        check_span 0 4 7 (fun () -> ret_const (-1));
        clamp0 4;
        get 3; k 255; op 0x83 (* and *); set 8;
+       (* broadcast byte for SWAR memchr: w=9 bc=10 x=11 mask=12 *)
+       get 8; k64 0x0101010101010101L; op 0x7e (* mul *); set 10;
        if last then begin
          (* i = min(fr, hn) - 1 *)
          get 5; get 4; get 5; get 4; op 0x53 (* lt_s *);
-         op 0x1b (* select *); k 1; op 0x7d; set 6
+         op 0x1b (* select *); k 1; op 0x7d; set 6;
+         (* word loop backward: word covers i-7..i *)
+         block_ (); loop_ ();
+         get 6; k 7; op 0x53 (* lt_s *); br_if 1;
+         get 6; k 7; op 0x7d; set 9 (* base idx in w *);
+         load_word 0 9; set 9;
+         memchr_mask 9 10 11 12;
+         get 12; op 0x50 (* eqz *); op 0x45; if_ ();
+         (* i = i - 7 + (7 - (clz(mask) >> 3)) *)
+         get 6; k 7; op 0x7d;
+         k 7; get 12; op 0x79 (* clz *); k 3; op 0x88; op 0x7d;
+         op 0x7c; op 0x0f (* return *);
+         end_ ();
+         get 6; k 8; op 0x7d; set 6;
+         br 0; end_ (); end_ ()
        end else begin
          get 5; k 0; op 0x53 (* lt_s *);
          if_ (); ret_const (-1); end_ ();
-         get 5; set 6
+         get 5; set 6;
+         block_ (); loop_ ();
+         get 6; k 8; op 0x7c; get 4; op 0x55 (* gt_s *); br_if 1;
+         load_word 0 6; set 9;
+         memchr_mask 9 10 11 12;
+         get 12; op 0x50 (* eqz *); op 0x45; if_ ();
+         get 6; get 12; op 0x7a (* ctz *); k 3; op 0x88;
+         op 0x7c; get 5; op 0x7d; op 0x0f;
+         end_ ();
+         get 6; k 8; op 0x7c; set 6;
+         br 0; end_ (); end_ ()
        end;
        block_ (); loop_ ();
        if last then begin
