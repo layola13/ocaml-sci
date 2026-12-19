@@ -842,4 +842,4 @@ check "client-kill-id-tcp-real" (
           let ok = ok && contains (recv_until c "+PONG\r\n") "+PONG\r\n" in
           cleanup (); ok)
      with _ -> cleanup (); false));
-print_endline "redis tests OK"
+check "client-kill-addr-real" (Store.exec ["CLIENT";"KILL";"ADDR";"127.0.0.1:99999"]=Resp.Int 0L);print_endline "redis tests OK"
