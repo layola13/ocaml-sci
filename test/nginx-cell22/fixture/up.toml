@@ -1,0 +1,11 @@
+[server]
+host = "127.0.0.1"
+port = 18097
+root = "www"
+index = "index.html"
+access_log = "logs/ours-access.log"
+max_file_bytes = 33554432
+workers = 4
+[shared_dict.0]
+name = "stats"
+capacity = 1024

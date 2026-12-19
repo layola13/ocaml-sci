@@ -1,0 +1,6 @@
+DIFF get_assets_root (404, 'HTTP/1.1 404 Not Found') (301, 'HTTP/1.1 301 Moved Permanently')
+DIFF head_assets_root (404, 'HTTP/1.1 404 Not Found') (301, 'HTTP/1.1 301 Moved Permanently')
+DIFF post_assets_root (404, 'HTTP/1.1 404 Not Found') (301, 'HTTP/1.1 301 Moved Permanently')
+Traceback (most recent call last):
+  File "<stdin>", line 6, in <module>
+KeyError: 'status_line'

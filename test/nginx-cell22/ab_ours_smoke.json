@@ -1,0 +1,58 @@
+{
+ "proxy_get": {
+  "status": "HTTP/1.1 200 OK",
+  "cl": null,
+  "ct": "text/plain",
+  "body_len": 16,
+  "md5": "8aea47faa8ff765544508726bbcd3b9d"
+ },
+ "proxy_post": {
+  "status": "HTTP/1.1 405 Not Allowed",
+  "cl": null,
+  "ct": "text/html",
+  "body_len": 177,
+  "md5": "48d2b5100e85413c812d943e752c7606"
+ },
+ "proxy_brew": {
+  "status": "HTTP/1.1 405 Not Allowed",
+  "cl": "166",
+  "ct": "text/html",
+  "body_len": 166,
+  "md5": "d5ce8ba8dcf98117e9329c3419a8298a"
+ },
+ "proxy_head": {
+  "status": "HTTP/1.1 200 OK",
+  "cl": "6",
+  "ct": "text/plain",
+  "body_len": 0,
+  "md5": "d41d8cd98f00b204e9800998ecf8427e"
+ },
+ "proxy_404": {
+  "status": "HTTP/1.1 404 Not Found",
+  "cl": null,
+  "ct": "text/html",
+  "body_len": 173,
+  "md5": "95d77644a100b643b82df21d66dd3a52"
+ },
+ "dead_get": {
+  "status": "HTTP/1.1 502 OK",
+  "cl": "166",
+  "ct": "text/html",
+  "body_len": 166,
+  "md5": "a870bc46599eebe66d9661181312bc82"
+ },
+ "dead_head": {
+  "status": "HTTP/1.1 502 OK",
+  "cl": "166",
+  "ct": "text/html",
+  "body_len": 0,
+  "md5": "d41d8cd98f00b204e9800998ecf8427e"
+ },
+ "dead_post": {
+  "status": "HTTP/1.1 502 OK",
+  "cl": "166",
+  "ct": "text/html",
+  "body_len": 166,
+  "md5": "a870bc46599eebe66d9661181312bc82"
+ }
+}
