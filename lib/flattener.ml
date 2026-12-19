@@ -1399,15 +1399,27 @@ let is_int_pattern s =
 
 (* unit 126: Util.trim (String.sub s a (b-a)) as one span-trimmed
    sub (same ws set); was two copies for prefixed operands *)
+(* unit 137: scan helpers at top level (was is_ws/lo/hi closures
+   allocated on every call; op/alloc/load rest paths per line) *)
+let rec tss_lo s b i =
+  if i < b
+     && (match s.[i] with
+         | ' ' | '\012' | '\n' | '\r' | '\t' -> true
+         | _ -> false)
+  then tss_lo s b (i + 1)
+  else i
+
+let rec tss_hi s a j =
+  if j > a
+     && (match s.[j - 1] with
+         | ' ' | '\012' | '\n' | '\r' | '\t' -> true
+         | _ -> false)
+  then tss_hi s a (j - 1)
+  else j
+
 let trim_span_sub s a b =
-  let is_ws = function
-    | ' ' | '\012' | '\n' | '\r' | '\t' -> true
-    | _ -> false
-  in
-  let rec lo i = if i < b && is_ws s.[i] then lo (i + 1) else i in
-  let rec hi j = if j > a && is_ws s.[j - 1] then hi (j - 1) else j in
-  let a = lo a in
-  let b = hi b in
+  let a = tss_lo s b a in
+  let b = tss_hi s a b in
   if b <= a then "" else String.sub s a (b - a)
 
 let rec parse_value ctx tok ~file ~lineno =
@@ -1774,6 +1786,38 @@ let find_matching_paren s open_idx =
   in
   go open_idx
 
+(* unit 137: paren scans at top level (was scan/jump closures
+   allocated on every call) *)
+let rec pcr_scan rhs n i in_q esc depth open_idx =
+  if i >= n then (open_idx, None)
+  else
+    let c = rhs.[i] in
+    if esc then pcr_scan rhs n (i + 1) in_q false depth open_idx
+    else if c = '\\' && in_q then
+      pcr_scan rhs n (i + 1) in_q true depth open_idx
+    else if c = '"' then pcr_scan rhs n (i + 1) (not in_q) false depth open_idx
+    else if in_q then pcr_scan rhs n (i + 1) in_q false depth open_idx
+    else if c = '(' then
+      if open_idx < 0 then pcr_scan rhs n (i + 1) false false 1 i
+      else pcr_scan rhs n (i + 1) false false (depth + 1) open_idx
+    else if c = ')' && open_idx >= 0 then
+      if depth = 1 then (open_idx, Some i)
+      else pcr_scan rhs n (i + 1) false false (depth - 1) open_idx
+    else pcr_scan rhs n (i + 1) false false depth open_idx
+
+let rec pcr_jump rhs i depth nested =
+  match String.index_from_opt rhs i '(',
+        String.index_from_opt rhs i ')' with
+  | None, None -> (None, nested)
+  | Some _, None -> (None, nested)
+  | None, Some c ->
+      if depth = 1 then (Some c, nested)
+      else pcr_jump rhs (c + 1) (depth - 1) nested
+  | Some o, Some c ->
+      if o < c then pcr_jump rhs (o + 1) (depth + 1) true
+      else if depth = 1 then (Some c, nested)
+      else pcr_jump rhs (c + 1) (depth - 1) nested
+
 (* Parse "[dst =] call ..."/"[dst =] call_indirect ..." RHS text.
    unit 107b: single scan over [rhs] (was open-paren scan +
    find_matching_paren rescan + [rest] substring copy); trap
@@ -1793,38 +1837,10 @@ let parse_call_rhs ?known_indirect ctx rhs ~file ~lineno =
     trap_at Trap.Forbidden_syntax ~file ~lineno
       ~msg:(Printf.sprintf "expected '%s ...'" kw) ();
   let n = String.length rhs in
-  (* scan: phase 0 = before '(' (quote-aware), phase 1 = depth *)
-  let rec scan i in_q esc depth open_idx =
-    if i >= n then (open_idx, None)
-    else
-      let c = rhs.[i] in
-      if esc then scan (i + 1) in_q false depth open_idx
-      else if c = '\\' && in_q then scan (i + 1) in_q true depth open_idx
-      else if c = '"' then scan (i + 1) (not in_q) false depth open_idx
-      else if in_q then scan (i + 1) in_q false depth open_idx
-      else if c = '(' then
-        if open_idx < 0 then scan (i + 1) false false 1 i
-        else scan (i + 1) false false (depth + 1) open_idx
-      else if c = ')' && open_idx >= 0 then
-        if depth = 1 then (open_idx, Some i)
-        else scan (i + 1) false false (depth - 1) open_idx
-      else scan (i + 1) false false depth open_idx
-  in
   (* original open scan started with esc=true (first char of
      [rest] treated as escaped); [rest] began after kw+trim, so
      replicate by starting esc=true at the first non-ws index *)
-  let start =
-    let i = ref (String.length kw) in
-    while
-      !i < n
-      && (match rhs.[!i] with
-          | ' ' | '\012' | '\n' | '\r' | '\t' -> true
-          | _ -> false)
-    do
-      incr i
-    done;
-    !i
-  in
+  let start = ca_skip_ws rhs (String.length kw) (n - 1) in
   let no_quote = String.index_opt rhs '"' = None in
   (* unit 133: [nested] = args span contains '(' (depth exceeded
      1 while matching; no-quote path only, where present '(' in
@@ -1839,24 +1855,11 @@ let parse_call_rhs ?known_indirect ctx rhs ~file ~lineno =
              else String.index_from_opt rhs (start + 1) '(') with
       | None -> (-1, None, false)
       | Some open_idx ->
-          let rec jump i depth nested =
-            match String.index_from_opt rhs i '(',
-                  String.index_from_opt rhs i ')' with
-            | None, None -> (None, nested)
-            | Some _, None -> (None, nested)
-            | None, Some c ->
-                if depth = 1 then (Some c, nested)
-                else jump (c + 1) (depth - 1) nested
-            | Some o, Some c ->
-                if o < c then jump (o + 1) (depth + 1) true
-                else if depth = 1 then (Some c, nested)
-                else jump (c + 1) (depth - 1) nested
-          in
-          let (close, nested) = jump (open_idx + 1) 1 false in
+          let (close, nested) = pcr_jump rhs (open_idx + 1) 1 false in
           (open_idx, close, nested)
     end
     else
-      let (open_idx, close) = scan start false true 0 (-1) in
+      let (open_idx, close) = pcr_scan rhs n start false true 0 (-1) in
       (open_idx, close, true)
   in
   if open_idx < 0 then
