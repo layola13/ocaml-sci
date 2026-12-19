@@ -721,6 +721,50 @@ let memory_stats () =
     int "rss-overhead.bytes" 0;
     str "fragmentation" "1.00";
     int "fragmentation.bytes" 0 ]))
+(* MEMORY MALLOC-STATS: Redis dumps jemalloc's internal report as a
+   bulk string.  There is no jemalloc here; the allocator is the
+   OCaml GC, so report its real counters (Gc.stat, word counts
+   converted to bytes) in the same spirit: heap size/chunks, live
+   vs free vs fragmented space, largest free block, collection and
+   compaction counts, allocation/promotion totals, stack size, plus
+   the accounted dataset bytes shared with DOCTOR/STATS.  No RSS or
+   jemalloc arena figures are fabricated. *)
+let memory_malloc_stats () =
+  let st = Gc.stat () in
+  let ws = Sys.word_size / 8 in
+  let bytes words = words * ws in
+  let (dataset, keys, _, _, _) = memory_dataset () in
+  Printf.sprintf
+    "___ Begin allocator statistics ___\n\
+     Allocator: OCaml GC (no jemalloc)\n\
+     Word size: %d\n\
+     Heap bytes: %d\n\
+     Heap chunks: %d\n\
+     Top heap bytes: %d\n\
+     Live bytes: %d\n\
+     Free bytes: %d\n\
+     Free blocks: %d\n\
+     Largest free block bytes: %d\n\
+     Fragment bytes: %d\n\
+     Minor collections: %d\n\
+     Major collections: %d\n\
+     Compactions: %d\n\
+     Minor allocated bytes: %.0f\n\
+     Promoted bytes: %.0f\n\
+     Major allocated bytes: %.0f\n\
+     Stack bytes: %d\n\
+     Dataset keys: %d\n\
+     Dataset accounted bytes: %d\n\
+     ___ End allocator statistics ___\n"
+    ws (bytes st.Gc.heap_words) st.Gc.heap_chunks
+    (bytes st.Gc.top_heap_words) (bytes st.Gc.live_words)
+    (bytes st.Gc.free_words) st.Gc.free_blocks
+    (bytes st.Gc.largest_free) (bytes st.Gc.fragments)
+    st.Gc.minor_collections st.Gc.major_collections st.Gc.compactions
+    (st.Gc.minor_words *. float_of_int ws)
+    (st.Gc.promoted_words *. float_of_int ws)
+    (st.Gc.major_words *. float_of_int ws)
+    (bytes st.Gc.stack_size) keys dataset
 let client_info_string ~flags ~id ~addr ~laddr ~fd ~name ~age ~idle ~sub ~psub ~multi ~watch ~lib_name ~lib_ver ~db ~resp ~user ~redir ~cmd ~argv_mem ~multi_mem ~omem ~oll =
   Printf.sprintf
     "id=%d addr=%s laddr=%s fd=%d name=%s age=%d idle=%d flags=%s db=%d sub=%d psub=%d ssub=0 multi=%d qbuf=0 qbuf-free=0 argv-mem=%d multi-mem=%d rbs=65536 rbp=0 obl=0 oll=%d omem=%d tot-mem=%d events=r cmd=%s user=%s redir=%d resp=%d watch=%d client-id=%d lib-name=%s lib-ver=%s"
@@ -1543,6 +1587,7 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
       else Resp.Int (Int64.of_int (memory_usage k samples)))
  | "MEMORY"::"DOCTOR"::_, [_;_] -> Resp.Simple (memory_doctor ())
  | "MEMORY"::"STATS"::_, [_;_] -> memory_stats ()
+ | "MEMORY"::"MALLOC-STATS"::_, [_;_] -> Resp.Bulk (Some (memory_malloc_stats ()))
  | "MEMORY"::"PURGE"::_, [_;_] ->
    (* Redis asks jemalloc to purge dirty pages back to the OS; the
       OCaml analogue is a full major collection plus heap compaction,

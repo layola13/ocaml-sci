@@ -1771,4 +1771,56 @@ check "memory-purge-strong" (
   (* purge on an empty db is also OK *)
   && Store.exec ["FLUSHALL"] = Resp.Simple "OK"
   && Store.exec ["MEMORY"; "PURGE"] = Resp.Simple "OK");
+check "memory-malloc-stats-strong" (
+  ignore (Store.exec ["FLUSHALL"]);
+  let stats () = match Store.exec ["MEMORY"; "MALLOC-STATS"] with
+    | Resp.Bulk (Some t) -> t | _ -> "" in
+  let field t name =
+    let prefix = name ^ ": " in
+    let lp = String.length prefix in
+    List.fold_left (fun acc line ->
+      if String.length line > lp && String.sub line 0 lp = prefix
+      then (match int_of_string_opt (String.sub line lp (String.length line - lp)) with
+            | Some n -> n | None -> acc)
+      else acc) (-1) (String.split_on_char '\n' t) in
+  let has t sub =
+    let lt = String.length t and ls = String.length sub in
+    let rec go i = i + ls <= lt && (String.sub t i ls = sub || go (i + 1)) in
+    ls = 0 || go 0 in
+  let empty = stats () in
+  (* real GC allocator report: labelled honestly, internally ordered *)
+  has empty "Allocator: OCaml GC"
+  && field empty "Heap bytes" > 0
+  && field empty "Live bytes" > 0
+  && field empty "Heap bytes" >= field empty "Live bytes"
+  && field empty "Free bytes" >= 0
+  && field empty "Heap chunks" >= 1
+  && field empty "Dataset keys" = 0
+  && field empty "Dataset accounted bytes" = 0
+  && (let big = String.make 200000 'm' in
+      ignore (Store.exec ["SET"; "mm-big"; big]);
+      ignore (Store.exec ["HSET"; "mm-hash"; "f"; "v"]);
+      let t = stats () in
+      let t2 = match Store.exec ["memory"; "malloc-stats"] with
+        | Resp.Bulk (Some t) -> t | _ -> "" in
+      (* dataset lines track the live keys and agree with MEMORY USAGE *)
+      field t "Dataset keys" = 2
+      && field t "Dataset accounted bytes"
+         = (match Store.exec ["MEMORY"; "USAGE"; "mm-big"; "SAMPLES"; "0"],
+                  Store.exec ["MEMORY"; "USAGE"; "mm-hash"; "SAMPLES"; "0"] with
+            | Resp.Int a, Resp.Int b -> Int64.to_int a + Int64.to_int b
+            | _ -> -1)
+      && field t "Live bytes" >= 200000
+      && field t "Heap bytes" >= field t "Live bytes"
+      (* collection counters never go backwards between calls *)
+      && field t2 "Major collections" >= field t "Major collections"
+      && field t2 "Minor collections" >= field t "Minor collections"
+      && field t2 "Compactions" >= field t "Compactions"
+      (* arity errors, and data survives the report *)
+      && (match Store.exec ["MEMORY"; "MALLOC-STATS"; "extra"] with
+          | Resp.Error _ -> true | _ -> false)
+      && Store.exec ["GET"; "mm-big"] = Resp.Bulk (Some big)
+      && Store.exec ["FLUSHALL"] = Resp.Simple "OK"
+      && field (stats ()) "Dataset keys" = 0));
+
 print_endline "redis tests OK"
