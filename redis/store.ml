@@ -5289,7 +5289,7 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
              meta := ((ms,seq), Int64.succ entries_added, !max_deleted);
              Resp.Bulk (Some (Int64.to_string ms ^ "-" ^ Int64.to_string seq))))
  | "XADD"::_, _ -> Resp.Error "ERR wrong number of arguments for 'xadd' command"
- | "XLEN"::_, _::k::_ ->
+ | "XLEN"::_, _::k::[] ->
    if exists k && not (Hashtbl.mem streams k) then Resp.Error wrong
    else Resp.Int (Int64.of_int (match Hashtbl.find_opt streams k with Some r->List.length !r | None->0))
  | "XLEN"::_, _ -> Resp.Error "ERR wrong number of arguments for 'xlen' command"
