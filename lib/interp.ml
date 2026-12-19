@@ -14591,6 +14591,69 @@ let interp_rename it args =
       it.file_errno := msg;
       VInt (-1L)
 
+(* mkstemp (tmpnam-eval option A): glibc shape -- the
+   template must end in XXXXXX, which is rewritten in
+   place with a random suffix; the file is created
+   atomically O_EXCL mode 600 and a real fd returned
+   (same fd space as read/write/close and fdopen).  A
+   template without the XXXXXX tail fails -1 EINVAL, a
+   missing directory -1 ENOENT, both setting the
+   modelled errno; success leaves errno unchanged and
+   only success rewrites the template (glibc may leave
+   a failed template modified, registered).  Null
+   template fails loudly.  tmpnam/tempnam stay
+   registered (glibc itself warns they are dangerous). *)
+let mkstemp_rand =
+  lazy
+    (Random.State.make
+       [| Unix.getpid ();
+          int_of_float (Unix.gettimeofday () *. 1e6) land max_int |])
+
+let interp_mkstemp it args =
+  let tmpl = file_cstr it "mkstemp" (List.hd args) in
+  let len = String.length tmpl in
+  if len < 6 || String.sub tmpl (len - 6) 6 <> "XXXXXX" then begin
+    it.file_errno := "Invalid argument";
+    VInt (-1L)
+  end else begin
+    let (bytes, start) = file_buf it "mkstemp" (List.hd args) len in
+    let charset =
+      "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+    in
+    let prefix = String.sub tmpl 0 (len - 6) in
+    let rec attempt n =
+      if n <= 0 then begin
+        it.file_errno := "File exists";
+        VInt (-1L)
+      end else begin
+        let suffix =
+          String.init 6 (fun _ ->
+              charset.[Random.State.int (Lazy.force mkstemp_rand) 62])
+        in
+        let path = prefix ^ suffix in
+        match
+          (try
+             Ok
+               (Unix.openfile path
+                  [ Unix.O_RDWR; Unix.O_CREAT; Unix.O_EXCL ] 0o600)
+           with
+           | Unix.Unix_error (Unix.EEXIST, _, _) -> Error `Exist
+           | Unix.Unix_error (e, _, _) ->
+               Error (`Msg (Unix.error_message e))
+           | _ -> Error (`Msg "Input/output error"))
+        with
+        | Ok fd ->
+            Bytes.blit_string suffix 0 bytes (start + len - 6) 6;
+            VInt (Int64.of_int (Obj.magic fd : int))
+        | Error `Exist -> attempt (n - 1)
+        | Error (`Msg msg) ->
+            it.file_errno := msg;
+            VInt (-1L)
+      end
+    in
+    attempt 1000
+  end
+
 let interp_fileno it args =
   let (_, fd) = file_stream_h it "fileno" (List.hd args) in
   VInt (Int64.of_int (Obj.magic fd : int))
@@ -20742,6 +20805,9 @@ and call_builtin it name args =
   | "fileno" ->
       ignore (need 0);
       interp_fileno it args
+  | "mkstemp" ->
+      ignore (need 0);
+      interp_mkstemp it args
   | "fdopen" ->
       ignore (need 1);
       interp_fdopen it args
