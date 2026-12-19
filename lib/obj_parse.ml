@@ -16,7 +16,8 @@
    boundaries, [rbp+0] needing disp8=0 and [rsp] needing SIB are
    encoder concerns; normalising here would lose them). *)
 
-type reg = { rname : string; rwidth : int (* bits; 128 = xmm *) }
+type reg = { rname : string; rwidth : int (* bits; 128 = xmm *);
+             rindex : int (* architectural index 0..15; st(i) = i *) }
 
 type mem = {
   mwidth : int; (* operand size bits from ptr qualifier, 0 = none *)
@@ -67,7 +68,10 @@ let fallback line text why = raise (Fallback { fb_line = line; fb_text = text; f
 let reg_table : (string, reg) Hashtbl.t =
   let t = Hashtbl.create 96 in
   let add width names =
-    List.iter (fun n -> Hashtbl.replace t n { rname = n; rwidth = width }) names
+    (* each width list is in architectural index order *)
+    List.iteri
+      (fun i n -> Hashtbl.replace t n { rname = n; rwidth = width; rindex = i })
+      names
   in
   add 64 [ "rax"; "rcx"; "rdx"; "rbx"; "rsp"; "rbp"; "rsi"; "rdi";
            "r8"; "r9"; "r10"; "r11"; "r12"; "r13"; "r14"; "r15" ];
@@ -268,7 +272,8 @@ let parse_operand ~line ~text s =
     fallback line text "ptr qualifier on non-mem operand"
   else if String.length s = 5 && String.sub s 0 3 = "st("
           && s.[3] >= '0' && s.[3] <= '7' && s.[4] = ')' then
-    Reg { rname = "st" ^ String.make 1 s.[3]; rwidth = 80 }
+    Reg { rname = "st" ^ String.make 1 s.[3]; rwidth = 80;
+          rindex = Char.code s.[3] - Char.code '0' }
   else
     match find_reg s with
     | Some r -> Reg r
@@ -359,7 +364,17 @@ let parse_directive ~line ~text s =
         | Some i -> trim (String.sub arg 0 i)
         | None -> arg
       in
-      if sec <> "" && sec.[0] = '.'
+      (* section flags/type args are not modelled: only the
+         no-arg form and the GNU-stack note form are accepted,
+         anything else falls back rather than silently using
+         fixed section properties *)
+      let args_ok =
+        arg = sec
+        || (sec = ".note.GNU-stack"
+            && (arg = ".note.GNU-stack,\"\",@progbits"
+                || arg = ".note.GNU-stack, \"\", @progbits"))
+      in
+      if args_ok && sec <> "" && sec.[0] = '.'
          && String.for_all (fun c -> is_ident c || c = '-') sec
       then D_section sec
       else fallback line text "bad .section"
@@ -380,8 +395,9 @@ let parse_directive ~line ~text s =
   | ".ascii" -> D_ascii (decode_ascii ~line ~text arg)
   | ".byte" ->
       (match parse_imm arg with
-       | Some v -> D_byte (Int64.to_int v land 0xff)
-       | None -> fallback line text "bad .byte")
+       | Some v when v >= -128L && v <= 255L ->
+           D_byte (Int64.to_int v land 0xff)
+       | _ -> fallback line text "bad .byte")
   | ".quad" ->
       (match parse_imm arg with
        | Some v -> D_quad_imm v
@@ -411,7 +427,8 @@ let parse_directive ~line ~text s =
       (match split_ops arg with
        | [ a; b; c ] ->
            (match (parse_imm a, parse_imm b, parse_imm c) with
-            | Some x, Some y, Some z ->
+            | Some x, Some y, Some z
+              when x >= 0L && x <= 16777216L && y >= 1L && y <= 8L ->
                 D_fill (Int64.to_int x, Int64.to_int y, Int64.to_int z)
             | _ -> fallback line text "bad .fill")
        | _ -> fallback line text "bad .fill")
@@ -775,7 +792,8 @@ let parse_operand_slice src lo0 hi0 : operand =
   else if hi - lo = 5 && src.[lo] = 's' && src.[lo + 1] = 't'
           && src.[lo + 2] = '(' && src.[lo + 3] >= '0'
           && src.[lo + 3] <= '7' && src.[lo + 4] = ')' then
-    Reg { rname = "st" ^ String.make 1 src.[lo + 3]; rwidth = 80 }
+    Reg { rname = "st" ^ String.make 1 src.[lo + 3]; rwidth = 80;
+          rindex = Char.code src.[lo + 3] - Char.code '0' }
   else
     match slice_table_find reg_slice_table src lo hi with
     | Some r -> Reg r

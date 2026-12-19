@@ -82,6 +82,78 @@ let () =
     (not (encodes (hdr ^ "    mov rax, [rbp + ]\n    ret\n")));
   check "bad mem term falls back"
     (not (encodes (hdr ^ "    mov rax, [rbp * 3]\n    ret\n")));
+  (* structured reject buckets: bounded keys, internal separate *)
+  let bucket src =
+    match Obj_encode.encode_string_classified src with
+    | Ok _ -> "ok"
+    | Error rj -> rj.Obj_encode.rj_bucket
+  in
+  check "reject bucket unknown mnemonic"
+    (bucket (hdr ^ "    vaddpd ymm0, ymm1, ymm2\n")
+     = "parse/unknown_mnemonic/vaddpd");
+  check "reject bucket unknown operand drops identifier"
+    (bucket (hdr ^ "    mov rax, [rbp + ]\n")
+     = "parse/unknown_operand"
+     || bucket (hdr ^ "    mov rax, [rbp + ]\n")
+        = "parse/empty_term_in_mem_operand");
+  check "reject bucket encode shape"
+    (bucket (hdr ^ "    mov rax, xmm0\n") = "encode/mov:r64,xmm");
+  check "reject bucket duplicate label"
+    (bucket (hdr ^ "f:\n    ret\n") = "encode/duplicate_label");
+  (* silent-misencode guards: forms as rejects or treats
+     differently must fall back, never direct-encode *)
+  check "pause with operand falls back"
+    (not (encodes (hdr ^ "    pause rax\n    ret\n")));
+  check "section flags fall back"
+    (not (encodes (hdr ^ "    ret\n    .section .rodata,\"aw\",@progbits\nmsg:\n    .byte 1\n")));
+  check "bss byte falls back"
+    (not (encodes (hdr ^ "    ret\n    .section .bss\nx:\n    .byte 1\n")));
+  check "bss quad imm falls back"
+    (not (encodes (hdr ^ "    ret\n    .section .bss\nx:\n    .quad 1\n")));
+  check "byte out of range falls back"
+    (not (encodes (hdr ^ "    ret\n    .section .rodata\nmsg:\n    .byte 256\n")));
+  check "alias to undefined falls back"
+    (bucket (hdr ^ "    call g\n    ret\n    .globl g\n    .set g, ext\n")
+     = "encode/alias_undefined");
+  check "type-only symbol falls back"
+    (bucket (hdr ^ "    ret\n    .type ghost, @function\n")
+     = "encode/type_only_symbol");
+  check "long unknown mnemonic bucket bounded"
+    (bucket (hdr ^ "    vaddpdxxxxxxxxxxxxxxxxxxxxxxxxxxxx ymm0\n")
+     = "parse/unknown_mnemonic/other");
+  (* movsx 32-bit source = movsxd encoding (komodo relay 66621:
+     Unix stat runtime block); movzx 32-bit and unsized movsx
+     are rejected by as and must fall back *)
+  let contains hay needle =
+    let hl = String.length hay and nl = String.length needle in
+    let rec go i = i + nl <= hl && (String.sub hay i nl = needle || go (i + 1)) in
+    go 0
+  in
+  let encoded_bytes src =
+    match Obj_encode.encode_string src with Ok b -> b | Error _ -> ""
+  in
+  check "movsx r64, dword ptr encodes as movsxd"
+    (contains
+       (encoded_bytes (hdr ^ "    movsx rax, dword ptr [rax+24]\n    ret\n"))
+       "\x48\x63\x40\x18");
+  check "movsx r32, dword ptr encodes as movsxd"
+    (contains
+       (encoded_bytes (hdr ^ "    movsx eax, dword ptr [rax+24]\n    ret\n"))
+       "\x63\x40\x18");
+  check "movsx r8, dword ptr [r9+24] rex bits"
+    (contains
+       (encoded_bytes (hdr ^ "    movsx r8, dword ptr [r9+24]\n    ret\n"))
+       "\x4d\x63\x41\x18");
+  check "movsx r64, r32 encodes as movsxd"
+    (contains
+       (encoded_bytes (hdr ^ "    movsx rax, eax\n    ret\n"))
+       "\x48\x63\xc0");
+  check "movzx 32-bit source falls back"
+    (not (encodes (hdr ^ "    movzx rax, dword ptr [rax+24]\n    ret\n")));
+  check "movsx unsized mem falls back"
+    (not (encodes (hdr ^ "    movsx rax, [rax+24]\n    ret\n")));
+  check "scale overflow falls back not crash"
+    (not (encodes (hdr ^ "    mov rax, [rbx + rcx*99999999999999999999] # x\n    ret\n")));
   if !failures > 0 then begin
     Printf.printf "%d failures\n%!" !failures;
     exit 1
