@@ -1322,6 +1322,11 @@ type sqlite_parsed =
   | Sq_alter_add of string * string * bool
                     * sqlite_expr option
                     * (sqlite_where * int) list * bool
+  (* unit 90: RENAME TO / RENAME [COLUMN] a TO b /
+     DROP [COLUMN] a *)
+  | Sq_alter_rename_table of string * string
+  | Sq_alter_rename_col of string * string * string
+  | Sq_alter_drop_col of string * string
 
 type sqlite_stmt = {
   sq_stmt_db : int;
@@ -3052,11 +3057,38 @@ let sq_parse (sql : string) : sqlite_parsed =
          NOT NULL / NULL / DEFAULT / CHECK /
          CONSTRAINT name CHECK); PRIMARY KEY and
          UNIQUE parse but error at execution, as
-         SQLite.  RENAME / DROP COLUMN / ADD
-         CONSTRAINT / IF NOT EXISTS / several columns
-         are outside the slice. *)
+         SQLite.  ADD CONSTRAINT / IF NOT EXISTS /
+         several columns are outside the slice.
+         Unit 90: RENAME TO u / RENAME [COLUMN] a
+         TO b / DROP [COLUMN] a; a new name may not
+         be a reserved word (TO / DROP also barred
+         for a new column, as SQLite), COLUMN and
+         RENAME themselves are allowed. *)
       expect_kw "TABLE";
       let tname = name () in
+      let new_name extra =
+        let w = name () in
+        (match sq_upper w with
+         | "PRIMARY" | "UNIQUE" | "CHECK" | "CONSTRAINT"
+         | "FOREIGN" | "DEFAULT" -> err ()
+         | u when List.mem u extra -> err ()
+         | _ -> ());
+        w
+      in
+      if accept_kw "RENAME" then begin
+        if accept_kw "TO" then
+          Sq_alter_rename_table (tname, new_name [])
+        else begin
+          ignore (accept_kw "COLUMN");
+          let old = name () in
+          expect_kw "TO";
+          Sq_alter_rename_col
+            (tname, old, new_name [ "TO"; "DROP" ])
+        end
+      end else if accept_kw "DROP" then begin
+        ignore (accept_kw "COLUMN");
+        Sq_alter_drop_col (tname, name ())
+      end else begin
       expect_kw "ADD";
       ignore (accept_kw "COLUMN");
       let w = ident () in
@@ -3115,6 +3147,7 @@ let sq_parse (sql : string) : sqlite_parsed =
       words ();
       Sq_alter_add (tname, w, !notnull, !col_default,
                     List.rev !checks_rev, !pk_uq)
+      end
     end else err ()
   in
   ignore (accept_char ';');
@@ -4488,7 +4521,9 @@ let sq_returning_scalars = function
 let rec sq_parsed_scalars = function
   | Sq_create _ | Sq_drop _ | Sq_txn _
   | Sq_create_index _ | Sq_drop_index _
-  | Sq_alter_add _ -> ([], [])
+  | Sq_alter_add _ | Sq_alter_rename_table _
+  | Sq_alter_rename_col _ | Sq_alter_drop_col _ ->
+      ([], [])
   | Sq_insert (_, _, _, _, upsert, returning, _) ->
       (sq_upsert_scalars upsert
        @ sq_returning_scalars returning, [])
@@ -5331,7 +5366,8 @@ let sq_validate_returning tname t = function
    to exist, including WHERE and SET columns. *)
 let rec sq_validate_raw db = function
   | Sq_create _ | Sq_drop _ | Sq_txn _ | Sq_drop_index _
-  | Sq_alter_add _ -> ()
+  | Sq_alter_add _ | Sq_alter_rename_table _
+  | Sq_alter_rename_col _ | Sq_alter_drop_col _ -> ()
   | Sq_create_index (_, if_not_exists, iname, tname, cols) ->
       (* unit 73 prepare reference validation: the ON
          table must exist; columns must exist unless
@@ -5705,6 +5741,179 @@ let sq_has_returning = function
   | Sq_delete (_, _, Some _) -> true
   | _ -> false
 
+(* Unit 90 CHECK reference rewriting on RENAME: a
+   table rename rewrites qualifier occurrences, a
+   column rename rewrites column occurrences (the
+   qualifier, function names, CAST type words and
+   string literals are not references, matching the
+   ASM text rewrite); the returned delta is the
+   trimmed-text length change, so the 240-byte /
+   1792-byte registry bounds judge the rewritten
+   text exactly as ASM does. *)
+let sq_rename_ref is_table old new_name (qual, c) =
+  if is_table then
+    match qual with
+    | Some q when sq_upper q = sq_upper old ->
+        ((Some new_name, c),
+         String.length new_name - String.length q)
+    | _ -> ((qual, c), 0)
+  else if sq_upper c = sq_upper old then
+    ((qual, new_name),
+     String.length new_name - String.length c)
+  else ((qual, c), 0)
+
+let rec sq_rename_expr is_table old new_name = function
+  | Sq_expr_lit _ | Sq_expr_param _ | Sq_expr_scalar _
+    as e -> (e, 0)
+  | Sq_expr_col r ->
+      let (r, d) = sq_rename_ref is_table old new_name r in
+      (Sq_expr_col r, d)
+  | Sq_expr_neg e ->
+      let (e, d) = sq_rename_expr is_table old new_name e in
+      (Sq_expr_neg e, d)
+  | Sq_expr_bin (op, a, b) ->
+      let (a, da) = sq_rename_expr is_table old new_name a in
+      let (b, db) = sq_rename_expr is_table old new_name b in
+      (Sq_expr_bin (op, a, b), da + db)
+  | Sq_expr_func (f, args) ->
+      let pairs =
+        List.map (sq_rename_expr is_table old new_name) args
+      in
+      (Sq_expr_func (f, List.map fst pairs),
+       List.fold_left (fun a (_, d) -> a + d) 0 pairs)
+  | Sq_expr_cast (k, e) ->
+      let (e, d) = sq_rename_expr is_table old new_name e in
+      (Sq_expr_cast (k, e), d)
+  | Sq_expr_case (base, whens, els) ->
+      let (base, d0) =
+        match base with
+        | None -> (None, 0)
+        | Some e ->
+            let (e, d) =
+              sq_rename_expr is_table old new_name e in
+            (Some e, d)
+      in
+      let pairs =
+        List.map
+          (fun (w, t) ->
+             let (w, dw) =
+               match w with
+               | Sq_when_val e ->
+                   let (e, d) =
+                     sq_rename_expr is_table old new_name e
+                   in
+                   (Sq_when_val e, d)
+               | Sq_when_pred p ->
+                   let (p, d) =
+                     sq_rename_pred is_table old new_name p
+                   in
+                   (Sq_when_pred p, d)
+             in
+             let (t, dt) =
+               sq_rename_expr is_table old new_name t in
+             ((w, t), dw + dt))
+          whens
+      in
+      let (els, d1) =
+        match els with
+        | None -> (None, 0)
+        | Some e ->
+            let (e, d) =
+              sq_rename_expr is_table old new_name e in
+            (Some e, d)
+      in
+      (Sq_expr_case (base, List.map fst pairs, els),
+       d0 + d1
+       + List.fold_left (fun a (_, d) -> a + d) 0 pairs)
+
+and sq_rename_pred is_table old new_name = function
+  | Sq_pred_truthy e ->
+      let (e, d) = sq_rename_expr is_table old new_name e in
+      (Sq_pred_truthy e, d)
+  | Sq_pred_cmp (a, op, b) ->
+      let (a, da) = sq_rename_expr is_table old new_name a in
+      let (b, db) = sq_rename_expr is_table old new_name b in
+      (Sq_pred_cmp (a, op, b), da + db)
+  | Sq_pred_is (a, neg, b) ->
+      let (a, da) = sq_rename_expr is_table old new_name a in
+      let (b, db) =
+        match b with
+        | None -> (None, 0)
+        | Some e ->
+            let (e, d) =
+              sq_rename_expr is_table old new_name e in
+            (Some e, d)
+      in
+      (Sq_pred_is (a, neg, b), da + db)
+  | Sq_pred_between (a, neg, lo, hi) ->
+      let (a, da) = sq_rename_expr is_table old new_name a in
+      let (lo, dl) =
+        sq_rename_expr is_table old new_name lo in
+      let (hi, dh) =
+        sq_rename_expr is_table old new_name hi in
+      (Sq_pred_between (a, neg, lo, hi), da + dl + dh)
+  | Sq_pred_in (a, neg, vals) ->
+      let (a, d) = sq_rename_expr is_table old new_name a in
+      (Sq_pred_in (a, neg, vals), d)
+  | Sq_pred_like (a, neg, pat, esc) ->
+      let (a, d) = sq_rename_expr is_table old new_name a in
+      (Sq_pred_like (a, neg, pat, esc), d)
+  | Sq_pred_glob (a, neg, pat) ->
+      let (a, d) = sq_rename_expr is_table old new_name a in
+      (Sq_pred_glob (a, neg, pat), d)
+
+let sq_rename_cond is_table old new_name = function
+  | Sq_cond_expr (a, op, b) ->
+      let (a, da) = sq_rename_expr is_table old new_name a in
+      let (b, db) = sq_rename_expr is_table old new_name b in
+      (Sq_cond_expr (a, op, b), da + db)
+  | Sq_cond_cmp (r, op, v) ->
+      let (r, d) = sq_rename_ref is_table old new_name r in
+      (Sq_cond_cmp (r, op, v), d)
+  | Sq_cond_null (r, b) ->
+      let (r, d) = sq_rename_ref is_table old new_name r in
+      (Sq_cond_null (r, b), d)
+  | Sq_cond_is (r, neg, v) ->
+      let (r, d) = sq_rename_ref is_table old new_name r in
+      (Sq_cond_is (r, neg, v), d)
+  | Sq_cond_between (r, neg, lo, hi) ->
+      let (r, d) = sq_rename_ref is_table old new_name r in
+      (Sq_cond_between (r, neg, lo, hi), d)
+  | Sq_cond_in (r, neg, vals) ->
+      let (r, d) = sq_rename_ref is_table old new_name r in
+      (Sq_cond_in (r, neg, vals), d)
+  | Sq_cond_in_sub (r, neg, sub) ->
+      let (r, d) = sq_rename_ref is_table old new_name r in
+      (Sq_cond_in_sub (r, neg, sub), d)
+  | Sq_cond_exists _ as c -> (c, 0)
+  | Sq_cond_like (r, neg, pat, esc) ->
+      let (r, d) = sq_rename_ref is_table old new_name r in
+      (Sq_cond_like (r, neg, pat, esc), d)
+  | Sq_cond_glob (r, neg, pat) ->
+      let (r, d) = sq_rename_ref is_table old new_name r in
+      (Sq_cond_glob (r, neg, pat), d)
+
+let sq_rename_checks is_table old new_name checks =
+  let checks =
+    List.map
+      (fun ((conds, conns, paren), len) ->
+         let pairs =
+           List.map (sq_rename_cond is_table old new_name)
+             conds
+         in
+         let len =
+           len + List.fold_left (fun a (_, d) -> a + d) 0 pairs
+         in
+         if len > 240 then raise (Sq_error 1);
+         ((List.map fst pairs, conns, paren), len))
+      checks
+  in
+  let total =
+    List.fold_left (fun a (_, len) -> a + 8 + len) 0 checks
+  in
+  if total > 1792 then raise (Sq_error 1);
+  checks
+
 (* Execute a non-SELECT statement; returns the
    RETURNING result (unit 86) or None, or raises
    Sq_error. *)
@@ -5920,6 +6129,150 @@ let sq_execute_raw db binds = function
           sq_checks = t.sq_checks @ checks }
       in
       List.iter (sq_check_row t') t'.sq_rows;
+      db.sq_tables <-
+        List.map
+          (fun x ->
+             if sq_upper x.sq_name = sq_upper tname
+             then t' else x)
+          db.sq_tables;
+      None
+  | Sq_alter_rename_table (tname, new_name) ->
+      (* unit 90: the new name may not collide with
+         any table (itself included, as SQLite) or
+         any index; indexes and CHECK qualifiers
+         follow the new name *)
+      let t =
+        match sq_table_of db tname with
+        | Some t -> t
+        | None -> raise (Sq_error 1)
+      in
+      if sq_table_of db new_name <> None then
+        raise (Sq_error 1);
+      if sq_index_of db new_name <> None then
+        raise (Sq_error 1);
+      let checks =
+        sq_rename_checks true t.sq_name new_name t.sq_checks
+      in
+      let t' = { t with sq_name = new_name; sq_checks = checks } in
+      db.sq_tables <-
+        List.map
+          (fun x ->
+             if sq_upper x.sq_name = sq_upper tname
+             then t' else x)
+          db.sq_tables;
+      db.sq_indexes <-
+        List.map
+          (fun ix ->
+             if sq_upper ix.sq_ix_table = sq_upper tname
+             then { ix with sq_ix_table = new_name }
+             else ix)
+          db.sq_indexes;
+      None
+  | Sq_alter_rename_col (tname, old, new_name) ->
+      (* unit 90: renaming to its own name (or a case
+         variant) is allowed, colliding with another
+         column is not; uniqueness sets, defaults,
+         NOT NULL and the rowid alias ride the column
+         index, CHECK references and index columns
+         follow the new name *)
+      let t =
+        match sq_table_of db tname with
+        | Some t -> t
+        | None -> raise (Sq_error 1)
+      in
+      let idx =
+        match sq_col_index t old with
+        | Some i -> i
+        | None -> raise (Sq_error 1)
+      in
+      List.iteri
+        (fun j c ->
+           if j <> idx && sq_upper c = sq_upper new_name
+           then raise (Sq_error 1))
+        t.sq_cols;
+      let checks =
+        sq_rename_checks false old new_name t.sq_checks
+      in
+      let t' =
+        { t with
+          sq_cols =
+            List.mapi
+              (fun j c -> if j = idx then new_name else c)
+              t.sq_cols;
+          sq_checks = checks }
+      in
+      db.sq_tables <-
+        List.map
+          (fun x ->
+             if sq_upper x.sq_name = sq_upper tname
+             then t' else x)
+          db.sq_tables;
+      db.sq_indexes <-
+        List.map
+          (fun ix ->
+             if sq_upper ix.sq_ix_table = sq_upper tname
+             then
+               { ix with
+                 sq_ix_cols =
+                   List.map
+                     (fun c ->
+                        if sq_upper c = sq_upper old
+                        then new_name else c)
+                     ix.sq_ix_cols }
+             else ix)
+          db.sq_indexes;
+      None
+  | Sq_alter_drop_col (tname, col) ->
+      (* unit 90: at least one column must remain; a
+         column in a PRIMARY KEY / UNIQUE set (the
+         rowid alias included), referenced by a CHECK
+         or by an index may not be dropped, as SQLite *)
+      let t =
+        match sq_table_of db tname with
+        | Some t -> t
+        | None -> raise (Sq_error 1)
+      in
+      let idx =
+        match sq_col_index t col with
+        | Some i -> i
+        | None -> raise (Sq_error 1)
+      in
+      if List.length t.sq_cols < 2 then raise (Sq_error 1);
+      if List.exists (List.mem idx) t.sq_uniq then
+        raise (Sq_error 1);
+      List.iter
+        (fun ix ->
+           if sq_upper ix.sq_ix_table = sq_upper tname
+              && List.exists
+                   (fun c -> sq_upper c = sq_upper col)
+                   ix.sq_ix_cols
+           then raise (Sq_error 1))
+        db.sq_indexes;
+      List.iter
+        (fun ((conds, _, _), _) ->
+           List.iter
+             (fun cond ->
+                List.iter
+                  (fun (_, c) ->
+                     if sq_upper c = sq_upper col then
+                       raise (Sq_error 1))
+                  (sq_cond_cols cond))
+             conds)
+        t.sq_checks;
+      let remove xs =
+        List.filteri (fun j _ -> j <> idx) xs
+      in
+      let shift j = if j > idx then j - 1 else j in
+      let t' =
+        { t with
+          sq_cols = remove t.sq_cols;
+          sq_rows = List.map remove t.sq_rows;
+          sq_notnull = remove t.sq_notnull;
+          sq_uniq =
+            List.map (List.map shift) t.sq_uniq;
+          sq_rowid = Option.map shift t.sq_rowid;
+          sq_defaults = remove t.sq_defaults }
+      in
       db.sq_tables <-
         List.map
           (fun x ->
