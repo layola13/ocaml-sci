@@ -66,7 +66,7 @@ const hostAlloc = (buf) => {
   const needPages = Math.max(1, Math.ceil((buf.length + 16) / 65536));
   memory.grow(needPages);
   const ptr = oldPages * 65536 + 16;
-  new Uint8Array(memory.buffer).set(buf, ptr);
+  memU8().set(buf, ptr);
   const end = BigInt(ptr + buf.length + 16) & ~15n;
   if (heapGlobal && heapGlobal.value < end) heapGlobal.value = end;
   return BigInt(ptr);
@@ -105,6 +105,30 @@ const noteErrno = (e) => {
 const memBytes = (ptr, len) =>
   Buffer.from(new Uint8Array(memory.buffer, Number(ptr), Number(len)));
 const memStr = (ptr, len) => memBytes(ptr, len).toString("utf8");
+// unit 98c: zero-copy Buffer view over wasm memory for audited
+// read-only immediate consumers (pure suBytes string scans).
+// NOT a memBytes replacement: the view aliases live memory and
+// detaches on memory.grow, so retaining/mutating callers must
+// keep the copying memBytes. Out-of-bounds throws like the
+// Uint8Array constructor in memBytes.
+const memView = (ptr, len) =>
+  Buffer.from(memory.buffer, Number(ptr), Number(len));
+// unit 98c: cached whole-memory views, rebuilt only when
+// memory.grow swaps the buffer (identity check). Constructing
+// a Uint8Array/DataView per host call measured 55ns+ on this
+// machine, on top of the ~14ns wasm->JS boundary.
+let u8CacheBuf = null, u8Cache = null;
+const memU8 = () => {
+  const b = memory.buffer;
+  if (b !== u8CacheBuf) { u8CacheBuf = b; u8Cache = new Uint8Array(b); }
+  return u8Cache;
+};
+let dvCacheBuf = null, dvCache = null;
+const memDV = () => {
+  const b = memory.buffer;
+  if (b !== dvCacheBuf) { dvCacheBuf = b; dvCache = new DataView(b); }
+  return dvCache;
+};
 const sleepMs = (ms) => {
   if (ms > 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
   return 0n;
@@ -114,18 +138,18 @@ const sleepMs = (ms) => {
 let nextHandle = 1;
 const handles = new Map();      // id -> string (fmt/hash/ui/mp buffers)
 const storeU64 = (ptr, v) =>
-  new DataView(memory.buffer).setBigUint64(Number(ptr), BigInt(v), true);
+  memDV().setBigUint64(Number(ptr), BigInt(v), true);
 const storeU32 = (ptr, v) =>
-  new DataView(memory.buffer).setUint32(Number(ptr), Number(v) >>> 0, true);
+  memDV().setUint32(Number(ptr), Number(v) >>> 0, true);
 const loadU64 = (ptr) =>
-  new DataView(memory.buffer).getBigUint64(Number(ptr), true);
+  memDV().getBigUint64(Number(ptr), true);
 const loadU32 = (ptr) =>
-  new DataView(memory.buffer).getUint32(Number(ptr), true);
+  memDV().getUint32(Number(ptr), true);
 const writeOut = (value, out, cap, lenPtr) => {
   const buf = Buffer.isBuffer(value) ? value : Buffer.from(value, "utf8");
   storeU64(lenPtr, BigInt(buf.length));
   if (Number(cap) < buf.length) return 9n;
-  if (buf.length) new Uint8Array(memory.buffer).set(buf, Number(out));
+  if (buf.length) memU8().set(buf, Number(out));
   return 0n;
 };
 const callEntry = (idx, ...args) => {
@@ -527,7 +551,7 @@ const envTarget = {
         const n = FS().readSync(Number(BigInt.asIntN(63, BigInt(fd))),
           b, 0, b.length, null);
         if (n > 0 && BigInt(buf) !== 0n)
-          new Uint8Array(memory.buffer).set(b.subarray(0, n), Number(buf));
+          memU8().set(b.subarray(0, n), Number(buf));
         return BigInt(n);
       } catch (e) { noteErrno(e); return -1n; }
     },
@@ -575,7 +599,7 @@ const envTarget = {
       let n = 0;
       try { n = FS().readSync(0, buf, 0, buf.length, null); }
       catch { n = 0; }
-      if (n > 0) new Uint8Array(memory.buffer).set(buf.subarray(0, n), Number(ptr));
+      if (n > 0) memU8().set(buf.subarray(0, n), Number(ptr));
       if (out !== undefined) storeU64(out, BigInt(n));
       return 0n;
     },
@@ -592,7 +616,7 @@ const envTarget = {
         got += n;
       }
       if (total > 0)
-        new Uint8Array(memory.buffer).set(buf, Number(ptr));
+        memU8().set(buf, Number(ptr));
       return 0n;
     },
     sa_io_read_line(h, maxb, out) {
@@ -725,7 +749,7 @@ const envTarget = {
         throw new Error("sa_mem_copy null src");
       const data = memBytes(src, n);
       if (BigInt(dst) === 0n) return;
-      new Uint8Array(memory.buffer).set(data, Number(dst));
+      memU8().set(data, Number(dst));
     },
     sa_mem_copy_nonoverlapping(dst, src, count) {
       return envTarget.sa_mem_copy(dst, src, count);
@@ -834,7 +858,7 @@ const loadExt = () => {
   extLoaded = true;
   const { makeExtEnv } = require("./wasm_host_ext.mjs");
   const H = {
-    memBytes, memStr, hostAlloc, storeU64, storeU32, loadU64, loadU32,
+    memBytes, memView, memU8, memStr, hostAlloc, storeU64, storeU32, loadU64, loadU32,
     writeOut, callEntry, sleepMs, fmtHandle, hostMalloc, handles,
     finishStd, noteErrno,
     allocHandle: () => nextHandle++, env, Z, OS, FS, fsFiles,
@@ -874,10 +898,10 @@ const loadPure = () => {
   const { makePureEnv, packSettings } = require("./wasm_host_pure.mjs");
   purePackSettings = packSettings;
   Object.assign(envTarget, makePureEnv({
-    memBytes, memStr, hostAlloc, storeU32, storeU64,
+    memBytes, memView, memU8, memStr, hostAlloc, storeU32, storeU64,
     probeAlloc, probeEntry, probeDelete,
     writeMem: (ptr, buf) =>
-      new Uint8Array(memory.buffer).set(buf, Number(ptr)),
+      memU8().set(buf, Number(ptr)),
   }));
 };
 let netLoaded = false;
@@ -895,9 +919,9 @@ const loadNet = () => {
     sleepMs,
     probeAlloc, probeEntry, probeDelete,
     packSettings: (json) => { loadPure(); return purePackSettings(json); },
-    dataView: () => new DataView(memory.buffer),
+    dataView: () => memDV(),
     writeMem: (ptr, buf) =>
-      new Uint8Array(memory.buffer).set(buf, Number(ptr)),
+      memU8().set(buf, Number(ptr)),
     stdoutWrite: (text) => process.stdout.write(text),
     fsFiles, FS,
   }));

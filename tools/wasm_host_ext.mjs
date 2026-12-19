@@ -9,7 +9,7 @@ const require = createRequire(import.meta.url);
 let cpMod = null;
 const CP = () => (cpMod ??= require("node:child_process"));
 export function makeExtEnv(H) {
-  const { memBytes, memStr, hostAlloc, storeU64, storeU32, loadU64,
+  const { memBytes, memU8, memStr, hostAlloc, storeU64, storeU32, loadU64,
           loadU32, writeOut, callEntry, sleepMs, fmtHandle,
           hostMalloc, handles, allocHandle, env, Z, OS, FS, fsFiles,
           getMemory, procRpc, finishStd, noteErrno } = H;
@@ -322,11 +322,13 @@ export function makeExtEnv(H) {
   // lenp or OOB out throws, mirroring interp's raise.
   const fmtIntoBytes = (buf, out, cap, lenp) => {
     storeU64(lenp, BigInt(buf.length));
-    const capN = Number(BigInt.asIntN(63, BigInt(cap)));
+    const capB = BigInt(cap);
+    const capN = capB > -4611686018427387904n &&
+        capB < 4611686018427387904n
+      ? Number(capB) : Number(BigInt.asIntN(63, capB));
     const toCopy = Math.min(capN, buf.length);
     if (toCopy > 0 && out !== 0n)
-      new Uint8Array(memory.buffer).set(
-        buf.subarray(0, toCopy), Number(out));
+      memU8().set(buf.subarray(0, toCopy), Number(out));
     return 0n;
   };
   const fmtInto = (text, out, cap, lenp) =>
