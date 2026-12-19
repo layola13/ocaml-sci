@@ -1677,3 +1677,22 @@ test_wasm 76/76，
 缺口 0。契约项仍等
 裁决。详见
 RESULT-WASM-UNIT97.md。
+
+## unit98 运行时热点（host extern 面）
+
+定价（tools/wasm_runtime_bench.py，5M-iter 环 process
+net）：extern_call=11845 是真面；平凡 getter +13ns
+（JS 边界地板），纯扫描 +340–712ns/iter，fmt_into
++885。根因 env Proxy 懒分发 wrapper 每次调用重跑
+PURE_NAME/NET_NAME 正则。98b wrapper 自缓存解析
+函数；98c memU8/memDV 按 buffer 身份缓存视图 +
+memView 零拷贝（只读即时消费者）；98d pure 热族
+suSpan 直读偏移环 + fmt 数字直写。98e 发射器内建
+纯 extern（host_is_bun/io_*/str_is_ascii/starts/
+ends/eq_ignore/mfind_u8/fmt_i64_into/u64_into，精确
+签名匹配，SA_WASM_INTRINSICS=0 可关）：is_ascii16
+343→13.6、starts 530→9.0、eq_ignore 570→38.1、
+mfind64 714→61.7、fmt_into 887→39.5 ns/iter；
+examples 体积 +0.25%。num_checked 内建等 panic
+路径裁决。普查 1942/1942，test_wasm 76/76，缺口 0。
+契约项仍等裁决。详见 RESULT-WASM-UNIT98.md。
