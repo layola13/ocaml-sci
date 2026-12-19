@@ -2001,4 +2001,12 @@ check "acl-deluser-real" (ignore (Store.exec ["ACL";"SETUSER";"bob";"on"]); Stor
    && Store.exec ["acl"; "load"] = Store.exec ["ACL"; "LOAD"]
    && Store.exec ["ACL"; "LOAD"; "extra"] = Resp.Error "ERR syntax error"
    && Store.exec ["ACL"; "LIST"] = before);
-check "acl-save-real" (match Store.exec ["ACL";"SAVE"] with Resp.Error e->String.length e>20|_->false);print_endline "redis tests OK"
+check "acl-save-real"
+  (let before = Store.exec ["ACL"; "LIST"] in
+   Store.exec ["ACL"; "SAVE"]
+   = Resp.Error
+       "ERR This Redis instance is not configured to use an ACL file. You may want to specify users via the ACL SETUSER command and then issue a CONFIG REWRITE (if you have a Redis configuration file) in order to store users in the Redis configuration."
+   && Store.exec ["acl"; "save"] = Store.exec ["ACL"; "SAVE"]
+   && Store.exec ["ACL"; "SAVE"; "extra"] = Resp.Error "ERR syntax error"
+   && Store.exec ["ACL"; "LIST"] = before);
+print_endline "redis tests OK"
