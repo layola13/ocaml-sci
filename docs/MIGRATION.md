@@ -2985,6 +2985,90 @@ WHEN/body 中 NEW/OLD 引用隐式序丢失
 双侧同语料 305 项检查与跨后端持久化
 相位（interp↔ASM 105U 互读、98U 旧文件
 双侧打开并升级、plain 文件保持 98U）。
+单元106 pg/mysql 真语义差分起步
+（interp+ASM 同语料双跑，mock 扩展
+差分面）：pg 语料 39→125 项检查、
+模式 trust/clear/md5/scram 外加
+scramuser（用户名 a,b=c 转义
+a=2Cb=3Dc）、autherr（28P01 回12
+且 out 槽清零）、saslplus（只 offer
+SCRAM-SHA-256-PLUS 回8 不发
+SASLInitialResponse）；mysql 语料
+37→123 项、模式 native/caching/
+switch 外加 switchcache（AuthSwitch
+到 caching_sha2 后 fast-auth 01 03）、
+fullauth 回-103、badplugin 回-104、
+autherr 回-101，三者 out 槽清零。
+修复的真分叉：pg CloseComplete(3)
+原 drain 判 proto 毒死连接（stmt_free
+后复用即死）双侧补；多语句结果取
+最后一个（SELECT;UPDATE 后 rows/
+cols 清空、affected 属 UPDATE，
+错误后旧行不可读）；COPY OUT 排空
+CopyData/Done 回 COPY n，COPY IN
+回 CopyFail 后 57014 回12、事务
+E、rollback 可恢复；cell 列越界
+ASM 不再读旧结果残留；rows_affected
+u64 饱和（2^64-1 与超界同回 -1 位
+模式，不抛异常不回绕）；cell_i64
+首尾空格/裸符号/溢出、cell_f64
+Infinity/-Infinity/NaN/1e999 双侧
+一致；bind_f64 与 mysql binary
+float/double 改 shortest 文本
+（0.1 回 "0.1"，pg inf/nan 规范串
+Infinity/NaN，mysql inf/nan 小写），
+顺修 fmt_f64_core 结果指针约定
+（整数部在 r10 之前，原 bind/decode
+拷贝错位）；SASL ASM 查机制列表、
+用户名转义、auth code 全 u32、
+auth 消息上限 32。mysql：switch→
+caching fast-auth 双标志拆分；
+connect 失败清 out 槽并释放连接
+（interp 原残留死句柄、ASM 原先写
+槽），DNS 失败 interp 不再抛
+Not_found 回-5，connect IO 双侧
+-5（ASM 原-12）；binary unsigned
+64 位按 %Lu 打印（u64 max 20 位）；
+lenenc 错误改独立标志（affected/
+insert=2^64-1 合法不再判 proto），
+OK 包 NULL 标记与截断 status 判
+proto，EOF 截断判 proto；sqlstate
+非法/00000 归一 HY000、errmsg 截
+255 双侧；LOAD DATA LOCAL INFILE
+回空包拒收后 ERR 1148 回-101 且
+连接可用（原毒死）；多结果 warnings
+取最后一句、第二结果 ERR 不泄漏
+首结果槽（连发 8 次后仍可查）；
+resultset affected_rows 回行数
+（同 pg 与 mysql C API）；prepare
+错误/0 参数/types 二进制行
+（unsigned tinyint/bigint、date、
+datetime 微秒、负 time、double）、
+execute 错误后 stmt 可复用、长值
+300B、ping ERR 不死、result_next
+耗尽序列入语料。界对齐（interp 向
+ASM 有界靠拢，超界 proto 且连接
+dead）：pg 列≤32/DataRow 列≤16/
+行≤128/arena≤64K/消息≤64K/参数
+≤16，列名/tag/server_version 截
+63、错误 msg/detail 截 255；mysql
+列≤32/行≤128/arena≤64K（列名+
+行值）/参数≤16/result 槽≤8，列名/
+version 截 63。偏离明记：f64
+shortest 在 ASM 为定点最短形，
+大/小数量级（≥1e16、<1e-4）与
+interp 指数形文本仍分叉（值可往返
+但文本不同）；句柄槽位复用别名
+（ASM close 后新对象同号、interp
+单调）未改；pg conn4/stmt16、
+mysql conn4/stmt 槽界 interp 未
+对齐；多结果只暴露首结果集
+（affected/insert 属首结果，
+warnings 属末句），无 next_result
+面。下一步：pg/mysql 剩余面
+（bind_u64 execute 类型字节、
+stmt_free 错误口径、COPY IN 数据
+面、f64 指数形）或 sci 引擎持久化。
 sys 文件内在函数与 sa_std_read.
 sa_std 声明 extern 已全覆盖；剩余工作为语料回归、边界加固与性能。
 
