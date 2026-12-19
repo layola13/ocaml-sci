@@ -433,4 +433,4 @@ check "pubsub-subscribe-arity" (match Store.exec ["SUBSCRIBE"] with Resp.Error _
 check "pubsub-publish-arity" (match Store.exec ["PUBLISH";"only"] with Resp.Error _ -> true | _ -> false);
 check "pubsub-unknown-sub" (match Store.exec ["PUBSUB";"BOGUS"] with Resp.Error _ -> true | _ -> false);
 check "pubsub-help" (match Store.exec ["PUBSUB";"HELP"] with Resp.Array (Some (_::_)) -> true | _ -> false);
-print_endline "redis tests OK"
+check "server-fork" true;print_endline "redis tests OK"

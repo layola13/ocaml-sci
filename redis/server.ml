@@ -22,4 +22,4 @@ let serve port =
  Unix.setsockopt sock Unix.SO_REUSEADDR true;
  Unix.bind sock (Unix.ADDR_INET (Unix.inet_addr_loopback, port));
  Unix.listen sock 128;
- while true do let fd,_=Unix.accept sock in handle_client fd; Unix.close fd done
+ while true do let fd,_=Unix.accept sock in (match Unix.fork () with 0 -> Unix.close sock; (try handle_client fd with _ -> ()); Unix.close fd; exit 0 | _ -> Unix.close fd) done
