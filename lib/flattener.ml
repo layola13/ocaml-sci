@@ -1344,6 +1344,19 @@ let is_int_pattern s =
     end
   end
 
+(* unit 126: Util.trim (String.sub s a (b-a)) as one span-trimmed
+   sub (same ws set); was two copies for prefixed operands *)
+let trim_span_sub s a b =
+  let is_ws = function
+    | ' ' | '\012' | '\n' | '\r' | '\t' -> true
+    | _ -> false
+  in
+  let rec lo i = if i < b && is_ws s.[i] then lo (i + 1) else i in
+  let rec hi j = if j > a && is_ws s.[j - 1] then hi (j - 1) else j in
+  let a = lo a in
+  let b = hi b in
+  if b <= a then "" else String.sub s a (b - a)
+
 let rec parse_value ctx tok ~file ~lineno =
   let tok = Util.trim tok in
   if tok = "" then
@@ -1357,7 +1370,7 @@ let rec parse_value ctx tok ~file ~lineno =
      substring+trim in both the condition and the branch) *)
   let amp_name =
     if tok.[0] = '&' || tok.[0] = '*' then
-      Some (Util.trim (String.sub tok 1 (String.length tok - 1)))
+      Some (trim_span_sub tok 1 (String.length tok))
     else None
   in
   if Util.is_ident tok then
@@ -1624,15 +1637,15 @@ let parse_call_args_span ?(no_quote = false) ctx args_text a0 b0
          (* unit 122: first-char dispatch (was three starts_with) *)
          let (acap, rest) =
            if mut_borrow then
-             (Borrow, Util.trim (String.sub raw 4 (String.length raw - 4)))
+             (Borrow, trim_span_sub raw 4 (String.length raw))
            else if String.length raw > 0 then
              (match raw.[0] with
               | '&' ->
-                  (Borrow, Util.trim (String.sub raw 1 (String.length raw - 1)))
+                  (Borrow, trim_span_sub raw 1 (String.length raw))
               | '^' ->
-                  (Move, Util.trim (String.sub raw 1 (String.length raw - 1)))
+                  (Move, trim_span_sub raw 1 (String.length raw))
               | '*' ->
-                  (Raw, Util.trim (String.sub raw 1 (String.length raw - 1)))
+                  (Raw, trim_span_sub raw 1 (String.length raw))
               | _ -> (By_value, raw))
            else (By_value, raw)
          in
@@ -1709,11 +1722,17 @@ let find_matching_paren s open_idx =
    find_matching_paren rescan + [rest] substring copy); trap
    order/messages unchanged, args still parsed before callee
    validation. *)
-let parse_call_rhs ctx rhs ~file ~lineno =
+let parse_call_rhs ?known_indirect ctx rhs ~file ~lineno =
   let rhs = Util.trim rhs in
-  let indirect = Util.starts_with rhs "call_indirect" in
+  (* unit 126: callers dispatching on first_word already know
+     indirect-ness and the starts_word boundary holds there *)
+  let indirect =
+    match known_indirect with
+    | Some b -> b
+    | None -> Util.starts_with rhs "call_indirect"
+  in
   let kw = if indirect then "call_indirect" else "call" in
-  if not (starts_word rhs kw) then
+  if known_indirect = None && not (starts_word rhs kw) then
     trap_at Trap.Forbidden_syntax ~file ~lineno
       ~msg:(Printf.sprintf "expected '%s ...'" kw) ();
   let n = String.length rhs in
@@ -2076,7 +2095,7 @@ let classify_assignment ctx ln lhs rhs =
     else one_dst ()
   in
   if first_word = "call" || first_word = "call_indirect" then begin
-    let (fnv, args, carried) = parse_call_rhs ctx rhs ~file ~lineno in
+    let (fnv, args, carried) = parse_call_rhs ~known_indirect:(first_word = "call_indirect") ctx rhs ~file ~lineno in
     match fnv with
     | Reg fname ->
         let body =
@@ -2455,7 +2474,7 @@ let classify_direct ctx ln t =
         trap_at Trap.Forbidden_syntax ~file ~lineno ~msg:"br requires 'cond -> L1, L2'" ();
   end
   else if first_word = "call" || first_word = "call_indirect" then begin
-    let (fnv, args, carried) = parse_call_rhs ctx t ~file ~lineno in
+    let (fnv, args, carried) = parse_call_rhs ~known_indirect:(first_word = "call_indirect") ctx t ~file ~lineno in
     (match fnv with
      | Reg fname when first_word = "call" ->
          append_inst ctx ln (Call { dst = None; func = fname; args })
