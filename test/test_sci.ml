@@ -489665,6 +489665,191 @@ L_N:
     call @sa_print_bytes(&ERR_MSG, 4)
     return 1
 |}) 0 "scan r=1 s=abc c=32 t=4\nok\n";
+  run_case "sweep_combo_resweep33" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@extern fopen(&path: ptr, &mode: ptr) -> ptr
+@extern fclose(stream: ptr) -> i32
+@extern fputs(&s: ptr, stream: ptr) -> i32
+@extern rewind(stream: ptr) -> void
+@extern fgetc(stream: ptr) -> i32
+@extern ftell(stream: ptr) -> i64
+@extern ferror(stream: ptr) -> i32
+@extern printf(&fmt: ptr, ...) -> i32
+@const BIG = repeat:134217728 of 'a'
+@const S17 = repeat:17 of 'V'
+@const U = utf8:"e"
+@const P1 = utf8:"/tmp/ocaml_sci_resweep33_probe1.txt"
+@const MISS = utf8:"/tmp/ocaml_sci_resweep33_missing_xyz.txt"
+@const MWP = utf8:"w+"
+@const MR = utf8:"r"
+@const MW = utf8:"w"
+@const DATA = utf8:"xy z"
+@const FMT = utf8:"err null=%d c=%d t=%ld ferr=%d\n"
+@main() -> i32:
+L_E:
+    bp = &BIG
+    b0 = load bp+0 as u8
+    bm = load bp+67108864 as u8
+    bl = load bp+134217727 as u8
+    bn = load bp+134217728 as u8
+    sp0 = &S17
+    sb = load sp0+16 as u8
+    up = &U
+    ub = load up+0 as u8
+    k1 = eq b0, 97
+    k2 = eq bm, 97
+    k3 = eq bl, 97
+    k4 = eq bn, 0
+    k5 = eq sb, 86
+    k6 = eq ub, 101
+    s1 = add k1, k2
+    s2 = add s1, k3
+    s3 = add s2, k4
+    s4 = add s3, k5
+    s = add s4, k6
+    ok = eq s, 6
+    !b0
+    !bm
+    !bl
+    !bn
+    !sb
+    !ub
+    !k1
+    !k2
+    !k3
+    !k4
+    !k5
+    !k6
+    !s1
+    !s2
+    !s3
+    !s4
+    !s
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    m = call @fopen(&MISS, &MR)
+    isnull = eq m, 0
+    f = call @fopen(&P1, &MWP)
+    w = call @fputs(&DATA, f)
+    !w
+    call @rewind(f)
+    c = call @fgetc(f)
+    t = call @ftell(f)
+    g = call @fopen(&P1, &MW)
+    d = call @fgetc(g)
+    !d
+    ferr = call @ferror(g)
+    q = call @printf(&FMT, isnull, c, t, ferr)
+    !q
+    !isnull
+    !m
+    !c
+    !t
+    !ferr
+    x = call @fclose(f)
+    !x
+    !f
+    y = call @fclose(g)
+    !y
+    !g
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "err null=1 c=120 t=1 ferr=1\nok\n";
+  run_case "sweep_combo_resweep34" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@extern fopen(&path: ptr, &mode: ptr) -> ptr
+@extern fclose(stream: ptr) -> i32
+@extern fputs(&s: ptr, stream: ptr) -> i32
+@extern fgetc(stream: ptr) -> i32
+@extern remove(&path: ptr) -> i32
+@extern rename(&old: ptr, &new: ptr) -> i32
+@extern printf(&fmt: ptr, ...) -> i32
+@const BIG = repeat:268435456 of 'b'
+@const S18 = repeat:18 of 'W'
+@const U = utf8:"f"
+@const PA = utf8:"/tmp/ocaml_sci_resweep34_probe1.txt"
+@const PB = utf8:"/tmp/ocaml_sci_resweep34_probe2.txt"
+@const MW = utf8:"w"
+@const MR = utf8:"r"
+@const DATA = utf8:"mn o"
+@const FMT = utf8:"rm rn=%d c=%d rm=%d rm2=%d\n"
+@main() -> i32:
+L_E:
+    bp = &BIG
+    b0 = load bp+0 as u8
+    bm = load bp+134217728 as u8
+    bl = load bp+268435455 as u8
+    bn = load bp+268435456 as u8
+    sp0 = &S18
+    sb = load sp0+17 as u8
+    up = &U
+    ub = load up+0 as u8
+    k1 = eq b0, 98
+    k2 = eq bm, 98
+    k3 = eq bl, 98
+    k4 = eq bn, 0
+    k5 = eq sb, 87
+    k6 = eq ub, 102
+    s1 = add k1, k2
+    s2 = add s1, k3
+    s3 = add s2, k4
+    s4 = add s3, k5
+    s = add s4, k6
+    ok = eq s, 6
+    !b0
+    !bm
+    !bl
+    !bn
+    !sb
+    !ub
+    !k1
+    !k2
+    !k3
+    !k4
+    !k5
+    !k6
+    !s1
+    !s2
+    !s3
+    !s4
+    !s
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    r = call @remove(&PA)
+    !r
+    r = call @remove(&PB)
+    !r
+    f = call @fopen(&PA, &MW)
+    w = call @fputs(&DATA, f)
+    !w
+    x = call @fclose(f)
+    !x
+    !f
+    rn = call @rename(&PA, &PB)
+    f = call @fopen(&PB, &MR)
+    c = call @fgetc(f)
+    x = call @fclose(f)
+    !x
+    !f
+    rm = call @remove(&PB)
+    rm2 = call @remove(&PB)
+    q = call @printf(&FMT, rn, c, rm, rm2)
+    !q
+    !rn
+    !c
+    !rm
+    !rm2
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "rm rn=0 c=109 rm=0 rm2=-1\nok\n";
   (* printf subset (printf-eval option A): interpreter printf/
      fflush/putchar/puts mirror libc; %n and unknown conversions
      fail loudly.  Expectations differential-checked vs glibc. *)
@@ -493361,7 +493546,452 @@ L_END:
         L_B:\n    !c\n    x = load p+0 as u64\n\
         \    i = add i, 1\n    jmp L_H\n\
         L_X:\n    !c\n    w = zext x as u64\n\
-        \    !x\n    !i\n    !p\n    !w\n    return 0\n")
+        \    !x\n    !i\n    !p\n    !w\n    return 0\n");
+  (* errno A (errno-eval option A): read/write/scanf failure
+     paths set the modelled errno message like glibc --
+     fread/fgetc/fgets/getline/fscanf on a write-only stream
+     and fputs/fputc/fwrite/fprintf on a read-only stream
+     report EBADF via perror, an EOF read leaves errno
+     unchanged; stderr captured separately on both ends
+     (the usual harnesses discard it).  Expectations
+     differential-checked vs glibc. *)
+  let errno_src = prelude ^ {|@extern fopen(&path: ptr, &mode: ptr) -> ptr
+@extern fclose(stream: ptr) -> i32
+@extern fputs(&s: ptr, stream: ptr) -> i32
+@extern fputc(c: i32, stream: ptr) -> i32
+@extern fwrite(&buf: ptr, size: u64, count: u64, stream: ptr) -> u64
+@extern fprintf(stream: ptr, &fmt: ptr, ...) -> i32
+@extern fread(&buf: ptr, size: u64, count: u64, stream: ptr) -> u64
+@extern fgetc(stream: ptr) -> i32
+@extern fgets(&buf: ptr, n: i32, stream: ptr) -> ptr
+@extern getline(lineptr: ptr, n: ptr, stream: ptr) -> i64
+@extern fscanf(stream: ptr, &fmt: ptr, ...) -> i32
+@extern rewind(stream: ptr) -> void
+@extern feof(stream: ptr) -> i32
+@extern ferror(stream: ptr) -> i32
+@extern free(p: ptr) -> void
+@extern perror(&s: ptr) -> void
+@extern printf(&fmt: ptr, ...) -> i32
+@const PATH = utf8:"/tmp/ocaml_sci_errno_a_probe.txt"
+@const MISS = utf8:"/tmp/ocaml_sci_errno_a_missing_xyz.txt"
+@const MR = utf8:"r"
+@const MW = utf8:"w"
+@const MWP = utf8:"w+"
+@const HI = utf8:"hi\n"
+@const ZZ = utf8:"zz"
+@const FMTD = utf8:"%d"
+@const PINIT = utf8:"init"
+@const POPEN = utf8:"open"
+@const PEOF = utf8:"eof"
+@const PREAD = utf8:"read"
+@const PGETC = utf8:"getc"
+@const PGETS = utf8:"gets"
+@const PGL = utf8:"getline"
+@const PSCAN = utf8:"fscanf"
+@const PPUTS = utf8:"fputs"
+@const PPUTC = utf8:"fputc"
+@const PWRITE = utf8:"fwrite"
+@const PPRINTF = utf8:"fprintf"
+@const F1 = utf8:"miss null=%d\n"
+@const F2 = utf8:"eof fe=%d ferr=%d\n"
+@const F3 = utf8:"fread n=%ld ferr=%d\n"
+@const F4 = utf8:"fgetc=%d\n"
+@const F5 = utf8:"fgets null=%d\n"
+@const F6 = utf8:"getline=%ld\n"
+@const F7 = utf8:"fscanf=%d fe=%d ferr=%d\n"
+@const F8 = utf8:"fputs=%d\n"
+@const F9 = utf8:"fputc=%d\n"
+@const F10 = utf8:"fwrite=%ld\n"
+@const F11 = utf8:"fprintf=%d\n"
+@main() -> i32:
+L_E:
+    slot = alloc 16
+    p8 = ptr_add slot, 8
+    buf = alloc 64
+    store slot+0, 0 as i64
+    store slot+8, 0 as i64
+    call @perror(&PINIT)
+    m = call @fopen(&MISS, &MR)
+    isnull = eq m, 0
+    q = call @printf(&F1, isnull)
+    !q
+    !isnull
+    !m
+    call @perror(&POPEN)
+    f = call @fopen(&PATH, &MWP)
+    w = call @fputs(&HI, f)
+    !w
+    call @rewind(f)
+    jmp L_RD
+L_RD:
+    c = call @fgetc(f)
+    more = sge c, 0
+    br more -> L_RD, L_EOF
+L_EOF:
+    !more
+    !c
+    fe = call @feof(f)
+    ferr = call @ferror(f)
+    q = call @printf(&F2, fe, ferr)
+    !q
+    !fe
+    !ferr
+    call @perror(&PEOF)
+    x = call @fclose(f)
+    !x
+    !f
+    f = call @fopen(&PATH, &MW)
+    n = call @fread(&buf, 1, 4, f)
+    ferr = call @ferror(f)
+    q = call @printf(&F3, n, ferr)
+    !q
+    !n
+    !ferr
+    call @perror(&PREAD)
+    c = call @fgetc(f)
+    q = call @printf(&F4, c)
+    !q
+    !c
+    call @perror(&PGETC)
+    g = call @fgets(&buf, 16, f)
+    isnull = eq g, 0
+    q = call @printf(&F5, isnull)
+    !q
+    !isnull
+    !g
+    call @perror(&PGETS)
+    store slot+0, 0 as i64
+    store slot+8, 0 as i64
+    gl = call @getline(slot, p8, f)
+    q = call @printf(&F6, gl)
+    !q
+    !gl
+    call @perror(&PGL)
+    line = load slot+0 as ptr
+    call @free(line)
+    !line
+    store buf+0, 0 as i64
+    r = call @fscanf(f, &FMTD, &buf)
+    fe = call @feof(f)
+    ferr = call @ferror(f)
+    q = call @printf(&F7, r, fe, ferr)
+    !q
+    !r
+    !fe
+    !ferr
+    call @perror(&PSCAN)
+    x = call @fclose(f)
+    !x
+    !f
+    f = call @fopen(&PATH, &MR)
+    r = call @fputs(&ZZ, f)
+    q = call @printf(&F8, r)
+    !q
+    !r
+    call @perror(&PPUTS)
+    r = call @fputc(65, f)
+    q = call @printf(&F9, r)
+    !q
+    !r
+    call @perror(&PPUTC)
+    n = call @fwrite(&ZZ, 1, 2, f)
+    q = call @printf(&F10, n)
+    !q
+    !n
+    call @perror(&PWRITE)
+    r = call @fprintf(f, &ZZ)
+    q = call @printf(&F11, r)
+    !q
+    !r
+    call @perror(&PPRINTF)
+    x = call @fclose(f)
+    !x
+    !f
+    !p8
+    !buf
+    !slot
+    return 0
+|} in
+  let errno_out = "miss null=1\neof fe=1 ferr=0\nfread n=0 ferr=1\nfgetc=-1\nfgets null=1\ngetline=-1\nfscanf=-1 fe=0 ferr=1\nfputs=-1\nfputc=-1\nfwrite=0\nfprintf=-1\n" in
+  let errno_err = "init: Success\nopen: No such file or directory\neof: No such file or directory\nread: Bad file descriptor\ngetc: Bad file descriptor\ngets: Bad file descriptor\ngetline: Bad file descriptor\nfscanf: Bad file descriptor\nfputs: Bad file descriptor\nfputc: Bad file descriptor\nfwrite: Bad file descriptor\nfprintf: Bad file descriptor\n" in
+  check "interp errno a"
+    (try
+       let m = Compile.load_source ~filename:"<errno-a>" errno_src in
+       ignore (Compile.verify m);
+       let out = Buffer.create 256 in
+       let err = Buffer.create 256 in
+       let code =
+         Interp.run_module m ~argv:[] ~gas_limit:None
+           ~stdout:(Buffer.add_string out)
+           ~stderr:(Buffer.add_string err)
+       in
+       code = 0 && Buffer.contents out = errno_out
+       && Buffer.contents err = errno_err
+     with _ -> false);
+  check "emit_c errno a"
+    (try
+       let m = Compile.load_source ~filename:"<errno-a>" errno_src in
+       ignore (Compile.verify m);
+       let cpath = Filename.concat dir "errno_a.c" in
+       let bpath = Filename.concat dir "errno_a.bin" in
+       let opath = Filename.concat dir "errno_a.out" in
+       let epath = Filename.concat dir "errno_a.err" in
+       let oc = open_out cpath in
+       output_string oc (Emit_c.emit_c m);
+       close_out oc;
+       let build =
+         Sys.command
+           (Printf.sprintf "cc -std=c99 -O1 -o %s %s -lm 2>%s.ccerr"
+              (Filename.quote bpath) (Filename.quote cpath)
+              (Filename.quote cpath))
+       in
+       if build <> 0 then false
+       else begin
+         let run =
+           Sys.command
+             (Printf.sprintf "%s >%s 2>%s" (Filename.quote bpath)
+                (Filename.quote opath) (Filename.quote epath))
+         in
+         let read_all p =
+           let ic = open_in p in
+           let b = Buffer.create 256 in
+           (try
+              while true do
+                Buffer.add_channel b ic 128
+              done
+            with End_of_file -> ());
+           close_in ic;
+           Buffer.contents b
+         in
+         run = 0 && read_all opath = errno_out
+         && read_all epath = errno_err
+       end
+     with _ -> false);
+  (* remove A (remove-eval option A): interp remove/rename
+     branches + remove in the emit_c libc direct set (rename
+     already direct).  glibc shape: rename replaces, missing
+     source -1 ENOENT, success leaves errno unchanged, remove
+     file 0, missing -1 ENOENT, empty dir 0 with residual
+     EISDIR (unlink fails EISDIR, rmdir succeeds), nonempty
+     dir -1 ENOTEMPTY; stderr captured separately like
+     errno A.  Expectations differential-checked vs glibc. *)
+  let remove_src = prelude ^ {|@extern fopen(&path: ptr, &mode: ptr) -> ptr
+@extern fclose(stream: ptr) -> i32
+@extern fputs(&s: ptr, stream: ptr) -> i32
+@extern fgets(&buf: ptr, n: i32, stream: ptr) -> ptr
+@extern remove(&path: ptr) -> i32
+@extern rename(&old: ptr, &new: ptr) -> i32
+@extern sa_fs_make_dir(p: ptr, plen: u64) -> i32
+@extern perror(&s: ptr) -> void
+@extern printf(&fmt: ptr, ...) -> i32
+@const PA = utf8:"/tmp/ocaml_sci_remove_a_a.txt"
+@const PB = utf8:"/tmp/ocaml_sci_remove_a_b.txt"
+@const PC = utf8:"/tmp/ocaml_sci_remove_a_c.txt"
+@const PD = utf8:"/tmp/ocaml_sci_remove_a_dir"
+@const PE = utf8:"/tmp/ocaml_sci_remove_a_dir2"
+@const PX = utf8:"/tmp/ocaml_sci_remove_a_dir2/x.txt"
+@const MR = utf8:"r"
+@const MW = utf8:"w"
+@const ABC = utf8:"abc"
+@const ZZ = utf8:"zz"
+@const XX = utf8:"x"
+@const PINIT = utf8:"init"
+@const PRNMISS = utf8:"rnmiss"
+@const PAFTER = utf8:"after"
+@const PRMMISS = utf8:"rmmiss"
+@const PRMDIR = utf8:"rmdir"
+@const PRMNE = utf8:"rmne"
+@const F1 = utf8:"rename ab=%d\n"
+@const F2 = utf8:"read b=%s null=%d\n"
+@const F3 = utf8:"rename miss=%d\n"
+@const F4 = utf8:"rename bc=%d\n"
+@const F5 = utf8:"read c=%s\n"
+@const F6 = utf8:"remove c=%d\n"
+@const F7 = utf8:"remove c2=%d\n"
+@const F8 = utf8:"mk=%d\n"
+@const F9 = utf8:"remove dir=%d\n"
+@const F10 = utf8:"mk2=%d\n"
+@const F11 = utf8:"remove nonempty=%d\n"
+@const F12 = utf8:"cleanup=%d %d\n"
+@main() -> i32:
+L_E:
+    buf = alloc 64
+    call @perror(&PINIT)
+    r = call @remove(&PA)
+    !r
+    r = call @remove(&PB)
+    !r
+    r = call @remove(&PC)
+    !r
+    r = call @remove(&PX)
+    !r
+    r = call @remove(&PD)
+    !r
+    r = call @remove(&PE)
+    !r
+    f = call @fopen(&PA, &MW)
+    w = call @fputs(&ABC, f)
+    !w
+    x = call @fclose(f)
+    !x
+    !f
+    r = call @rename(&PA, &PB)
+    q = call @printf(&F1, r)
+    !q
+    !r
+    f = call @fopen(&PB, &MR)
+    g = call @fgets(&buf, 64, f)
+    isnull = eq g, 0
+    q = call @printf(&F2, &buf, isnull)
+    !q
+    !isnull
+    !g
+    x = call @fclose(f)
+    !x
+    !f
+    r = call @rename(&PA, &PB)
+    q = call @printf(&F3, r)
+    !q
+    !r
+    call @perror(&PRNMISS)
+    f = call @fopen(&PC, &MW)
+    w = call @fputs(&ZZ, f)
+    !w
+    x = call @fclose(f)
+    !x
+    !f
+    r = call @rename(&PB, &PC)
+    q = call @printf(&F4, r)
+    !q
+    !r
+    call @perror(&PAFTER)
+    f = call @fopen(&PC, &MR)
+    g = call @fgets(&buf, 64, f)
+    q = call @printf(&F5, &buf)
+    !q
+    !g
+    x = call @fclose(f)
+    !x
+    !f
+    r = call @remove(&PC)
+    q = call @printf(&F6, r)
+    !q
+    !r
+    r = call @remove(&PC)
+    q = call @printf(&F7, r)
+    !q
+    !r
+    call @perror(&PRMMISS)
+    r = call @sa_fs_make_dir(&PD, 27)
+    q = call @printf(&F8, r)
+    !q
+    !r
+    r = call @remove(&PD)
+    q = call @printf(&F9, r)
+    !q
+    !r
+    call @perror(&PRMDIR)
+    r = call @sa_fs_make_dir(&PE, 28)
+    q = call @printf(&F10, r)
+    !q
+    !r
+    f = call @fopen(&PX, &MW)
+    w = call @fputs(&XX, f)
+    !w
+    x = call @fclose(f)
+    !x
+    !f
+    r = call @remove(&PE)
+    q = call @printf(&F11, r)
+    !q
+    !r
+    call @perror(&PRMNE)
+    r1 = call @remove(&PX)
+    r2 = call @remove(&PE)
+    q = call @printf(&F12, r1, r2)
+    !q
+    !r1
+    !r2
+    !buf
+    return 0
+|} in
+  let remove_out = "rename ab=0\nread b=abc null=0\nrename miss=-1\nrename bc=0\nread c=abc\nremove c=0\nremove c2=-1\nmk=0\nremove dir=0\nmk2=0\nremove nonempty=-1\ncleanup=0 0\n" in
+  let remove_err = "init: Success\nrnmiss: No such file or directory\nafter: No such file or directory\nrmmiss: No such file or directory\nrmdir: Is a directory\nrmne: Directory not empty\n" in
+  check "interp remove a"
+    (try
+       let m = Compile.load_source ~filename:"<remove-a>" remove_src in
+       ignore (Compile.verify m);
+       let out = Buffer.create 256 in
+       let err = Buffer.create 256 in
+       let code =
+         Interp.run_module m ~argv:[] ~gas_limit:None
+           ~stdout:(Buffer.add_string out)
+           ~stderr:(Buffer.add_string err)
+       in
+       code = 0 && Buffer.contents out = remove_out
+       && Buffer.contents err = remove_err
+     with _ -> false);
+  check "emit_c remove a"
+    (try
+       let m = Compile.load_source ~filename:"<remove-a>" remove_src in
+       ignore (Compile.verify m);
+       let cpath = Filename.concat dir "remove_a.c" in
+       let bpath = Filename.concat dir "remove_a.bin" in
+       let opath = Filename.concat dir "remove_a.out" in
+       let epath = Filename.concat dir "remove_a.err" in
+       let oc = open_out cpath in
+       output_string oc (Emit_c.emit_c m);
+       close_out oc;
+       let build =
+         Sys.command
+           (Printf.sprintf "cc -std=c99 -O1 -o %s %s -lm 2>%s.ccerr"
+              (Filename.quote bpath) (Filename.quote cpath)
+              (Filename.quote cpath))
+       in
+       if build <> 0 then false
+       else begin
+         let run =
+           Sys.command
+             (Printf.sprintf "%s >%s 2>%s" (Filename.quote bpath)
+                (Filename.quote opath) (Filename.quote epath))
+         in
+         let read_all p =
+           let ic = open_in p in
+           let b = Buffer.create 256 in
+           (try
+              while true do
+                Buffer.add_channel b ic 128
+              done
+            with End_of_file -> ());
+           close_in ic;
+           Buffer.contents b
+         in
+         run = 0 && read_all opath = remove_out
+         && read_all epath = remove_err
+       end
+     with _ -> false);
+  check "interp remove loud"
+    (let loud src =
+       try
+         ignore (run_str src);
+         false
+       with Interp.Runtime_error _ -> true
+     in
+     loud
+       "@extern remove(path: ptr) -> i32\n\
+        @main() -> i32:\nL_E:\n    r = call @remove(0)\n\
+        \    !r\n    return 0\n"
+     && loud
+       "@extern rename(old: ptr, new: ptr) -> i32\n\
+        @const P = utf8:\"/tmp/ocaml_sci_remove_a_a.txt\"\n\
+        @main() -> i32:\nL_E:\n    r = call @rename(0, &P)\n\
+        \    !r\n    return 0\n"
+     && loud
+       "@extern rename(old: ptr, new: ptr) -> i32\n\
+        @const P = utf8:\"/tmp/ocaml_sci_remove_a_a.txt\"\n\
+        @main() -> i32:\nL_E:\n    r = call @rename(&P, 0)\n\
+        \    !r\n    return 0\n")
+
 
 let test_atomic_lowering () =
   let src = prelude ^
