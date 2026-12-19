@@ -1308,6 +1308,7 @@ let exec args = (match args with _::k::_ -> ignore (expired k) | _ -> ()); match
           if Hashtbl.length acc = 0 then Resp.Int 0L
           else (Hashtbl.replace zsets dst acc; Resp.Int (Int64.of_int (Hashtbl.length acc)))
       end)
+ | "LCS"::_, _::k1::k2::rest -> (match Hashtbl.find_opt tbl k1,Hashtbl.find_opt tbl k2 with Some a,Some b -> let n=String.length a and m=String.length b in let dp=Array.make_matrix (n+1) (m+1) 0 in for i=1 to n do for j=1 to m do dp.(i).(j)<-if a.[i-1]=b.[j-1] then dp.(i-1).(j-1)+1 else max dp.(i-1).(j) dp.(i).(j-1) done done; if List.mem "LEN" rest then Resp.Int (Int64.of_int dp.(n).(m)) else let buf=Buffer.create 16 in let rec bt i j=if i>0&&j>0 then if a.[i-1]=b.[j-1] then (bt (i-1) (j-1);Buffer.add_char buf a.[i-1]) else if dp.(i-1).(j)>=dp.(i).(j-1) then bt (i-1) j else bt i (j-1) in bt n m;Resp.Bulk (Some (Buffer.contents buf))|_->Resp.Bulk (Some ""))
  | cmd::_, _ -> Resp.Error ("ERR unknown command '"^String.lowercase_ascii cmd^"'")
  | [], _ -> Resp.Error "ERR empty command"
 type conn={mutable in_multi:bool;mutable queue:string list list;mutable watched:((string*string option) list)}
