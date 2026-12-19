@@ -1761,3 +1761,19 @@ help 2.9ms，slim_wasm 2.99MB help 3.1ms、
 si_build 160→141ms，发射逐字节同。
 是否落地新二进制等 Muse 裁决。详见
 RESULT-WASM-UNIT102.md。
+
+## unit103 双瘦身命令落地
+
+Muse DM 67257 裁决：bin/sa_check（check 面）
++ bin/sa_wasm（check+build-wasm 面）落地，
+共享 bin/cli_common.ml（GC/--json/--fn-size-*/
+SA_PROFILE/退出码与 main.ml 对齐，不引用
+Interp/Emit_asm 防回链），full sa 不动。
+体积 sa_check 2,375,392B（-90.2%）、sa_wasm
+3,036,944B（-87.5%）；help 16.3→2.7ms，
+si_check 75.0→60.4，963 check 96.7→83.1，
+si_build 158.2→143.0，963 build 100.0→86.9。
+examples 180 check 输出与发射逐字节全同
+0 diff。普查 1942/1942，test_wasm 76/76，
+缺口 0。契约项仍等裁决。详见
+RESULT-WASM-UNIT103.md。
