@@ -987,7 +987,12 @@ let rec bk_rest_ws txt n k =
       | ' ' | '\012' | '\n' | '\r' | '\t' -> bk_rest_ws txt n (k + 1)
       | _ -> false)
 
-let bracket_kind ln =
+(* unit 147: gate fused into the kind scan (was cm_maybe_bracket
+   scanning the indent via tt_lo, then bracket_kind re-scanning
+   it via bk_skip -- two indent scans + three calls per line;
+   ws sets of tt_lo/bk_skip identical, kind outcomes identical:
+   first non-ws byte not '[' or all-ws -> 0) *)
+let cm_bracket_kind ln =
   if ln.len = 0 then 0
   else begin
     let txt = ln.src in
@@ -1016,26 +1021,10 @@ let bracket_kind ln =
     else 0
   end
 
-(* unit 130: first-char gate before bracket_kind (opener/end
-   lines start with '[' or ws; other lines are kind 0).
-   unit 137: collect_macros helpers at top level (was
-   maybe_bracket/find_first/take_rev/walk/scan/eq_body closures
-   allocated per file, maybe_bracket called per line) *)
-(* unit 144: fused gate -- first non-ws byte must be '['
-   (was: any ws-led line passed, then bracket_kind re-scanned
-   the indent and returned 0; ws set identical to bk_skip) *)
-let cm_maybe_bracket ln =
-  if ln.len = 0 then false
-  else begin
-    let n = ln.off + ln.len in
-    let i = tt_lo ln.src n ln.off in
-    i < n && String.unsafe_get ln.src i = '['
-  end
-
 let rec cm_find_first i = function
   | [] -> None
   | ln :: rest ->
-      if cm_maybe_bracket ln && bracket_kind ln = 1 then Some (i, ln :: rest)
+      if cm_bracket_kind ln = 1 then Some (i, ln :: rest)
       else cm_find_first (i + 1) rest
 
 let rec cm_take_rev i acc = function
@@ -1049,7 +1038,7 @@ let rec cm_scan_body ln body_rev = function
         ~msg:"unterminated [MACRO] (missing [END_MACRO])"
         ()
   | bl :: tl ->
-      let bk = if cm_maybe_bracket bl then bracket_kind bl else 0 in
+      let bk = cm_bracket_kind bl in
       if bk = 2 then (List.rev body_rev, tl)
       else if bk = 1 then
         trap_at Trap.Forbidden_syntax ~file:bl.file
@@ -1078,7 +1067,7 @@ let rec cm_eq_body a b =
 let rec cm_walk ctx acc = function
   | [] -> List.rev acc
   | ln :: rest ->
-      if cm_maybe_bracket ln && bracket_kind ln = 1 then begin
+      if cm_bracket_kind ln = 1 then begin
         if prof_on then incr cnt_cm_macros;
         match parse_macro_opener ln with
         | None ->
