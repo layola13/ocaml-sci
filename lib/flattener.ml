@@ -98,31 +98,30 @@ let read_file_lines path =
     cnt_bytes := !cnt_bytes + String.length content
   end;
   let t_sp0 = if prof_on then Unix.gettimeofday () else 0.0 in
-  (* unit 95: fused split+record build (was split list then mapi) *)
+  (* unit 95: fused split+record build (was split list then mapi);
+     unit 106d: C memchr scan for line ends; unit 109: tail-recursive
+     state threading instead of refs + closure *)
   let n = String.length content in
-  let acc = ref [] in
-  let start = ref 0 in
-  let lineno = ref 1 in
-  let push stop =
-    let len = stop - !start in
-    let len =
-      if len > 0 && content.[stop - 1] = '\r' then len - 1 else len
-    in
-    acc :=
-      { text = String.sub content !start len; file = path; lineno = !lineno }
-      :: !acc;
-    incr lineno
+  let rec scan start lineno acc =
+    match String.index_from_opt content start '\n' with
+    | Some i ->
+        let len = i - start in
+        let len =
+          if len > 0 && content.[i - 1] = '\r' then len - 1 else len
+        in
+        scan (i + 1) (lineno + 1)
+          ({ text = String.sub content start len; file = path; lineno }
+           :: acc)
+    | None ->
+        let len = n - start in
+        let len =
+          if len > 0 && content.[n - 1] = '\r' then len - 1 else len
+        in
+        List.rev
+          ({ text = String.sub content start len; file = path; lineno }
+           :: acc)
   in
-  (* unit 106d: C memchr scan for line ends (was a per-byte
-     OCaml loop over the whole file) *)
-  let rec scan () =
-    match String.index_from_opt content !start '\n' with
-    | Some i -> push i; start := i + 1; scan ()
-    | None -> ()
-  in
-  scan ();
-  push n;
-  let lines = List.rev !acc in
+  let lines = scan 0 1 [] in
   if prof_on then
     tm_read_split := !tm_read_split +. (Unix.gettimeofday () -. t_sp0);
   lines
