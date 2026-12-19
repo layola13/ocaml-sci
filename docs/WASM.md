@@ -2129,3 +2129,21 @@ map trim 改 ca_scan 预 trim + arity 直接
 705,535B 哈希不变。普查 1942/1942，
 test_wasm 76/76，缺口 0。契约项仍等
 裁决。详见 RESULT-WASM-UNIT121.md。
+
+## unit122 自选热点
+
+定价（本机速度恢复）：si classify 31.0
+（assign_call 13.4）、963 collect_file
+24.0（macros 10.3、read_split 7.4、
+forbidden 6.0）、si_build code 33.8。
+落地：fold_defs 首字符门（def_first 表，
+非候选 token 跳 substring+hash，发射逐字
+同）+ collect_macros bracket_led 门 +
+dup 正文 span 比较，A/B 963_check -2.2%、
+si 噪声翻转披露；parse_call_args 无
+引号/括号逗号 memchr 分割 + 参数前缀
+首字符分发，累计 A/B si_check -2.6%、
+963_check -3.3%。examples186 705,535B
+哈希不变。普查 1942/1942，test_wasm
+76/76，缺口 0。契约项仍等裁决。详见
+RESULT-WASM-UNIT122.md。
