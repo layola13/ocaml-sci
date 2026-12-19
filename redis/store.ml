@@ -154,7 +154,7 @@ let exec args = (match args with _::k::_ -> ignore (expired k) | _ -> ()); match
  | "INCR"::_, _::k::_ ->
    (match Hashtbl.find_opt tbl k with Some v when (try ignore (Int64.of_string v); false with _->true) -> Resp.Error "ERR value is not an integer or out of range" | _ -> let cur=match Hashtbl.find_opt tbl k with None->0L|Some v->Int64.of_string v in let nv=Int64.add cur 1L in Hashtbl.replace tbl k (Int64.to_string nv); Resp.Int nv)
  | "TYPE"::_, _::k::_ -> Resp.Simple (if Hashtbl.mem tbl k || Hashtbl.mem hlls k then "string" else if Hashtbl.mem hashes k then "hash" else if Hashtbl.mem lists k then "list" else if Hashtbl.mem sets k then "set" else if Hashtbl.mem zsets k then "zset" else if Hashtbl.mem streams k then "stream" else "none")
- | "HSET"::_, _::k::f::v::_ -> let h=match Hashtbl.find_opt hashes k with Some h->h|None->let h=Hashtbl.create 16 in Hashtbl.replace hashes k h;h in let isnew=not(Hashtbl.mem h f) in Hashtbl.replace h f v; Resp.Int (if isnew then 1L else 0L)
+ | "HSET"::_, _::k::rest -> let h = match Hashtbl.find_opt hashes k with Some h -> h | None -> let h = Hashtbl.create 16 in Hashtbl.replace hashes k h; h in let rec go n = function f::v::t -> let isnew = not (Hashtbl.mem h f) in Hashtbl.replace h f v; go (n + if isnew then 1 else 0) t | _ -> n in Resp.Int (Int64.of_int (go 0 rest))
  | "HGET"::_, _::k::f::_ -> Resp.Bulk (match Hashtbl.find_opt hashes k with Some h->Hashtbl.find_opt h f|None->None)
  | "LPUSH"::_, _::k::vs -> let r=match Hashtbl.find_opt lists k with Some r->r|None->let r=ref[] in Hashtbl.replace lists k r;r in r:=List.rev vs @ !r; Resp.Int (Int64.of_int (List.length !r))
  | "RPUSH"::_, _::k::vs -> let r=match Hashtbl.find_opt lists k with Some r->r|None->let r=ref[] in Hashtbl.replace lists k r;r in r:=!r@vs; Resp.Int (Int64.of_int (List.length !r))
@@ -1375,7 +1375,111 @@ let exec args = (match args with _::k::_ -> ignore (expired k) | _ -> ()); match
         bt n m; Resp.Bulk (Some (Buffer.contents buf))
       end)
  | "LCS"::_, _ -> Resp.Error "ERR wrong number of arguments for 'lcs' command"
- | "SORT"::_, _::k::rest -> let items = (match Hashtbl.find_opt lists k with Some l -> ! l | None -> match Hashtbl.find_opt sets k with Some h -> Hashtbl.fold (fun x _ a -> x::a) h [] | None -> match Hashtbl.find_opt zsets k with Some h -> Hashtbl.fold (fun x _ a -> x::a) h [] | None -> []) in let sorted = if List.mem "BY" rest then items else if List.mem "ALPHA" rest then List.sort compare items else List.sort (fun x y -> compare (float_of_string_opt x) (float_of_string_opt y)) items in let sorted = if List.mem "DESC" rest then List.rev sorted else sorted in let sorted = (match rest with _::"LIMIT"::off::cnt::_ -> (match int_of_string_opt off,int_of_string_opt cnt with Some o,Some c -> List.filteri (fun i _ -> i>=o && (c<0 || i<o+c)) sorted | _ -> sorted) | "LIMIT"::off::cnt::_ -> (match int_of_string_opt off,int_of_string_opt cnt with Some o,Some c -> List.filteri (fun i _ -> i>=o && (c<0 || i<o+c)) sorted | _ -> sorted) | _ -> sorted) in (match List.rev rest with dst::"STORE"::_ -> Hashtbl.replace lists dst (ref sorted); Resp.Int (Int64.of_int (List.length sorted)) | _ -> Resp.Array (Some (List.map (fun x -> Resp.Bulk (Some x)) sorted)))
+ | "SORT"::_, _::k::rest ->
+   (* SORT key [BY pattern] [LIMIT offset count] [GET pattern ...]
+             [ASC|DESC] [ALPHA] [STORE destination]
+      Source: list/set/zset; missing key -> empty; other type -> WRONGTYPE.
+      BY nosort keeps source order; BY pattern looks up pattern with '*'
+      replaced by the element (string key, or hash field via "key->field").
+      Default numeric sort on element (or BY value; missing BY value = 0,
+      non-numeric -> error); ALPHA sorts lexically (missing = "").
+      GET # is the element itself; other GET patterns look up like BY and
+      yield nil when missing. LIMIT applies after sorting, before GET.
+      STORE writes the (GET-expanded) result as a list, nil -> "",
+      deleting the destination when the result is empty. *)
+   let subst pat elem = String.concat elem (String.split_on_char '*' pat) in
+   let find_arrow s =
+     let n = String.length s in
+     let rec go i = if i + 2 > n then None
+       else if s.[i] = '-' && s.[i+1] = '>' then Some i else go (i+1) in
+     go 0 in
+   let lookup pat elem =
+     match find_arrow pat with
+     | Some i ->
+       let key = subst (String.sub pat 0 i) elem in
+       let field = subst (String.sub pat (i+2) (String.length pat - i - 2)) elem in
+       (match Hashtbl.find_opt hashes key with
+        | Some h -> Hashtbl.find_opt h field | None -> None)
+     | None -> Hashtbl.find_opt tbl (subst pat elem) in
+   let rec parse by limit gets desc alpha store = function
+     | [] -> Ok (by, limit, List.rev gets, desc, alpha, store)
+     | x::pat::r when String.uppercase_ascii x = "BY" ->
+       if by <> None then Error "ERR syntax error"
+       else parse (Some pat) limit gets desc alpha store r
+     | x::off::cnt::r when String.uppercase_ascii x = "LIMIT" ->
+       if limit <> None then Error "ERR syntax error"
+       else (match int_of_string_opt off, int_of_string_opt cnt with
+         | Some o, Some c -> parse by (Some (o, c)) gets desc alpha store r
+         | _ -> Error "ERR value is not an integer or out of range")
+     | x::pat::r when String.uppercase_ascii x = "GET" ->
+       parse by limit (pat::gets) desc alpha store r
+     | x::r when String.uppercase_ascii x = "ASC" ->
+       parse by limit gets false alpha store r
+     | x::r when String.uppercase_ascii x = "DESC" ->
+       parse by limit gets true alpha store r
+     | x::r when String.uppercase_ascii x = "ALPHA" ->
+       parse by limit gets desc true store r
+     | x::dst::r when String.uppercase_ascii x = "STORE" ->
+       if store <> None then Error "ERR syntax error"
+       else parse by limit gets desc alpha (Some dst) r
+     | _ -> Error "ERR syntax error" in
+   (match parse None None [] false false None rest with
+    | Error e -> Resp.Error e
+    | Ok (by, limit, gets, desc, alpha, store) ->
+      let source =
+        match Hashtbl.find_opt lists k with
+        | Some l -> Some !l
+        | None -> (match Hashtbl.find_opt sets k with
+          | Some h -> Some (Hashtbl.fold (fun x _ a -> x::a) h [])
+          | None -> (match Hashtbl.find_opt zsets k with
+            | Some h -> Some (Hashtbl.fold (fun x _ a -> x::a) h [])
+            | None -> if exists k then None else Some [])) in
+      (match source with
+       | None -> Resp.Error wrong
+       | Some items ->
+         let nosort = match by with
+           | Some pat -> String.lowercase_ascii pat = "nosort" | None -> false in
+         let keyval elem = match by with
+           | None -> Some elem | Some pat -> lookup pat elem in
+         let sorted =
+           if nosort then Ok items
+           else if alpha then
+             Ok (List.stable_sort
+                   (fun a b -> compare (Option.value (keyval a) ~default:"")
+                                       (Option.value (keyval b) ~default:"")) items)
+           else
+             let num elem = match keyval elem with
+               | None -> Some 0. | Some s -> float_of_string_opt s in
+             if List.exists (fun e -> num e = None) items then
+               Error "ERR One or more scores can't be converted into double"
+             else
+               Ok (List.stable_sort
+                     (fun a b -> compare (Option.get (num a)) (Option.get (num b))) items) in
+         (match sorted with
+          | Error e -> Resp.Error e
+          | Ok sorted ->
+            let sorted = if desc then List.rev sorted else sorted in
+            let sorted = match limit with
+              | None -> sorted
+              | Some (off, cnt) ->
+                let off = max 0 off in
+                List.filteri (fun i _ -> i >= off && (cnt < 0 || i < off + cnt)) sorted in
+            let values = List.concat_map (fun elem ->
+              if gets = [] then [Some elem]
+              else List.map (fun pat -> if pat = "#" then Some elem else lookup pat elem) gets)
+              sorted in
+            (match store with
+             | Some dst ->
+               remove_all dst;
+               if values <> [] then
+                 Hashtbl.replace lists dst
+                   (ref (List.map (Option.value ~default:"") values));
+               Resp.Int (Int64.of_int (List.length values))
+             | None -> Resp.Array (Some (List.map (fun v -> Resp.Bulk v) values))))))
+ | "SORT"::_, _ -> Resp.Error "ERR wrong number of arguments for 'sort' command"
+ | "HRANDFIELD"::_, _::k::rest -> (match Hashtbl.find_opt hashes k with Some h -> let fields=Hashtbl.fold (fun x v a->(x,v)::a) h [] in (match rest with [] -> (match fields with (f,_)::_ -> Resp.Bulk (Some f) | [] -> Resp.Bulk None) | cnt::_ -> let n=match int_of_string_opt cnt with Some x->x|None->0 in let picked=List.filteri (fun i _->i<abs n) fields in if List.mem "WITHVALUES" rest then Resp.Array (Some (List.concat_map (fun (f,v)->[Resp.Bulk (Some f);Resp.Bulk (Some v)]) picked)) else Resp.Array (Some (List.map (fun (f,_)->Resp.Bulk (Some f)) picked))) | None -> if Hashtbl.mem tbl k then Resp.Error "WRONGTYPE Operation against a key holding the wrong kind of value" else (match rest with []->Resp.Bulk None|_->Resp.Array (Some [])))
+ | "HGETDEL"::_, _::k::"FIELDS"::_::rest -> (match Hashtbl.find_opt hashes k with Some h -> Resp.Array (Some (List.map (fun f -> let v=Hashtbl.find_opt h f in Hashtbl.remove h f; match v with Some x->Resp.Bulk (Some x)|None->Resp.Bulk None) rest)) | None -> Resp.Array (Some (List.map (fun _->Resp.Bulk None) rest)))
+ | "HGETEX"::_, _::k::rest -> let fields=(let rec go=function "FIELDS"::_::fs->fs|_::tl->go tl|[]->[] in go rest) in (match Hashtbl.find_opt hashes k with Some h -> Resp.Array (Some (List.map (fun f -> match Hashtbl.find_opt h f with Some x->Resp.Bulk (Some x)|None->Resp.Bulk None) fields)) | None -> if Hashtbl.mem tbl k || Hashtbl.mem lists k || Hashtbl.mem sets k || Hashtbl.mem zsets k then Resp.Error "WRONGTYPE Operation against a key holding the wrong kind of value" else Resp.Array (Some (List.map (fun _->Resp.Bulk None) fields)))
  | cmd::_, _ -> Resp.Error ("ERR unknown command '"^String.lowercase_ascii cmd^"'")
  | [], _ -> Resp.Error "ERR empty command"
 type conn={mutable in_multi:bool;mutable queue:string list list;mutable watched:((string*string option) list)}
