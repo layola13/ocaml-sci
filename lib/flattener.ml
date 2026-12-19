@@ -36,13 +36,36 @@ let is_ws_c = function
   | ' ' | '\012' | '\n' | '\r' | '\t' -> true
   | _ -> false
 
+(* unit 140: trim bounds + comment-cut scan at top level (was
+   2-3 refs and a scan closure allocated per line; classify/emit
+   call these per line).  Bounds identical to the ref loops. *)
+let rec tt_lo src b a =
+  if a < b && is_ws_c src.[a] then tt_lo src b (a + 1) else a
+
+let rec tt_hi src a b =
+  if b > a && is_ws_c src.[b - 1] then tt_hi src a (b - 1) else b
+
+(* bounded scan: index_from_opt would memchr past the line
+   into the rest of the file content *)
+let rec tt_cut src stop i in_q esc =
+  if i >= stop then stop
+  else
+    let c = String.unsafe_get src i in
+    if esc then tt_cut src stop (i + 1) in_q false
+    else if c = '\\' && not in_q then tt_cut src stop (i + 1) in_q true
+    else if c = '"' then tt_cut src stop (i + 1) (not in_q) false
+    else if not in_q && c = '/' && i + 1 < stop
+            && String.unsafe_get src (i + 1) = '/'
+    then i
+    else tt_cut src stop (i + 1) in_q false
+
 (* [Util.trim (line_text ln)] with one substring copy *)
 let trim_text ln =
-  let a = ref ln.off and b = ref (ln.off + ln.len) in
-  while !a < !b && is_ws_c ln.src.[!a] do incr a done;
-  while !b > !a && is_ws_c ln.src.[!b - 1] do decr b done;
-  if !a = 0 && !b = String.length ln.src then ln.src
-  else String.sub ln.src !a (!b - !a)
+  let stop = ln.off + ln.len in
+  let a = tt_lo ln.src stop ln.off in
+  let b = tt_hi ln.src a stop in
+  if a = 0 && b = String.length ln.src then ln.src
+  else String.sub ln.src a (b - a)
 
 (* [Util.trim (Util.strip_comment (line_text ln))] with one
    substring copy: comment cut scan transcribed from
@@ -50,26 +73,11 @@ let trim_text ln =
 let trimmed_text ln =
   let src = ln.src in
   let stop = ln.off + ln.len in
-  (* bounded scan: index_from_opt would memchr past the line
-     into the rest of the file content *)
-  let rec scan i in_q esc =
-    if i >= stop then stop
-    else
-      let c = String.unsafe_get src i in
-      if esc then scan (i + 1) in_q false
-      else if c = '\\' && not in_q then scan (i + 1) in_q true
-      else if c = '"' then scan (i + 1) (not in_q) false
-      else if not in_q && c = '/' && i + 1 < stop
-              && String.unsafe_get src (i + 1) = '/'
-      then i
-      else scan (i + 1) in_q false
-  in
-  let cut = ref (scan ln.off false false) in
-  let a = ref ln.off and b = ref !cut in
-  while !a < !b && is_ws_c src.[!a] do incr a done;
-  while !b > !a && is_ws_c src.[!b - 1] do decr b done;
-  if !a = 0 && !b = String.length src then src
-  else String.sub src !a (!b - !a)
+  let cut = tt_cut src stop ln.off false false in
+  let a = tt_lo src cut ln.off in
+  let b = tt_hi src a cut in
+  if a = 0 && b = String.length src then src
+  else String.sub src a (b - a)
 
 type macro = { mparams : string list; mbody : line list }
 
