@@ -2161,3 +2161,17 @@ opener 恒等返回 + call 分支前置，累计
 不变。普查 1942/1942，test_wasm 76/76，
 缺口 0。契约项仍等裁决。详见
 RESULT-WASM-UNIT123.md。
+
+## unit124 自选热点
+
+定价：si assign_call 16.1 最大单项、963
+collect_macros 8.4/read_split 7.3/forbidden
+6.1。落地：parse_call_args span 版（免
+args_text 拷贝）+ callee span-trim，si_check
+A/B -2.2% 方向一致；materialize 无 marker
+恒等 + collect_macros 数组原地压实，
+963_check 方向一致、累计 963_build -1.8%。
+探针逐字同。examples186 705,535B 哈希
+不变。普查 1942/1942，test_wasm 76/76，
+缺口 0。契约项仍等裁决。详见
+RESULT-WASM-UNIT124.md。
