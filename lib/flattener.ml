@@ -433,6 +433,20 @@ let is_ident_char c = Util.is_ident_char c
    and trim); otherwise first brace wins, else if/else/while/for
    keyword (ident not preceded by ident char), else a.b.c chain;
    quoted regions count as spaces. *)
+(* unit 108: byte classes for the clean-segment fast loop:
+   1 ident_start, 2 digit, 3 quote/backslash (bail to the full
+   dual-quote machine), 4 brace, 5 slash, 0 other. *)
+let fb_class =
+  Bytes.init 256 (fun i ->
+      let c = Char.chr i in
+      if (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c = '_'
+      then '\001'
+      else if c >= '0' && c <= '9' then '\002'
+      else if c = '"' || c = '\\' then '\003'
+      else if c = '{' || c = '}' then '\004'
+      else if c = '/' then '\005'
+      else '\000')
+
 let check_forbidden line =
   (* unit 97: comment stripping fused into the scan (a [//] outside
      quotes ends the scan, exactly where strip_comment cut), and a
@@ -484,19 +498,117 @@ let check_forbidden line =
     let prev_ident = ref false in
     let brace = ref 0 and kw = ref 0 and chain = ref false in
     let stop = ref false in
+    (* unit 108: clean-segment fast loop.  While no quote or
+       backslash has been seen, both quote states are false and
+       the full machine below reduces to: ident runs (keyword +
+       chain lookahead), brace stop, [//] comment stop, and
+       prev_ident tracking.  On the first quote/backslash, bail
+       to the full machine at that byte with kw/chain/prev_ident
+       carried over; transitions are otherwise transcribed
+       exactly. *)
+    let clean = ref true in
+    while !clean && not !stop && !i < n do
+      let c = String.unsafe_get raw !i in
+      match Char.code (Bytes.unsafe_get fb_class (Char.code c)) with
+      | 1 ->
+          let start = !i in
+          let j = ref (!i + 1) in
+          while
+            !j < n
+            &&
+            (let cl =
+               Char.code
+                 (Bytes.unsafe_get fb_class
+                    (Char.code (String.unsafe_get raw !j)))
+             in
+             cl = 1 || cl = 2)
+          do
+            incr j
+          done;
+          let len = !j - start in
+          if not !prev_ident then
+            kw :=
+              (match len with
+               | 2
+                 when String.unsafe_get raw start = 'i'
+                      && String.unsafe_get raw (start + 1) = 'f' ->
+                   !kw lor 1
+               | 4
+                 when String.unsafe_get raw start = 'e'
+                      && String.unsafe_get raw (start + 1) = 'l'
+                      && String.unsafe_get raw (start + 2) = 's'
+                      && String.unsafe_get raw (start + 3) = 'e' ->
+                   !kw lor 2
+               | 5
+                 when String.unsafe_get raw start = 'w'
+                      && String.unsafe_get raw (start + 1) = 'h'
+                      && String.unsafe_get raw (start + 2) = 'i'
+                      && String.unsafe_get raw (start + 3) = 'l'
+                      && String.unsafe_get raw (start + 4) = 'e' ->
+                   !kw lor 4
+               | 3
+                 when String.unsafe_get raw start = 'f'
+                      && String.unsafe_get raw (start + 1) = 'o'
+                      && String.unsafe_get raw (start + 2) = 'r' ->
+                   !kw lor 8
+               | _ -> !kw);
+          if (not !chain) && !j + 1 < n
+             && String.unsafe_get raw !j = '.'
+             && Char.code
+                  (Bytes.unsafe_get fb_class
+                     (Char.code (String.unsafe_get raw (!j + 1))))
+                = 1
+          then begin
+            let k = ref (!j + 1) in
+            while
+              !k < n
+              &&
+              (let cl =
+                 Char.code
+                   (Bytes.unsafe_get fb_class
+                      (Char.code (String.unsafe_get raw !k)))
+               in
+               cl = 1 || cl = 2)
+            do
+              incr k
+            done;
+            chain :=
+              !k + 1 < n && String.unsafe_get raw !k = '.'
+              && Char.code
+                   (Bytes.unsafe_get fb_class
+                      (Char.code (String.unsafe_get raw (!k + 1))))
+                 = 1
+          end;
+          prev_ident := true;
+          i := !j
+      | 2 ->
+          prev_ident := true;
+          incr i
+      | 3 -> clean := false
+      | 4 ->
+          brace := Char.code c;
+          stop := true
+      | 5 ->
+          if !i + 1 < n && String.unsafe_get raw (!i + 1) = '/' then
+            stop := true
+          else begin
+            prev_ident := false;
+            incr i
+          end
+      | _ ->
+          prev_ident := false;
+          incr i
+    done;
     while not !stop && !i < n do
       let c = raw.[!i] in
       if (not !sesc) && (not !sq) && c = '/' && !i + 1 < n
          && raw.[!i + 1] = '/'
       then stop := true
       else begin
-        let (sq', sesc') =
-          if !sesc then (!sq, false)
-          else if c = '\\' && not !sq then (!sq, true)
-          else if c = '"' then (not !sq, false)
-          else (!sq, false)
-        in
-        sq := sq'; sesc := sesc';
+        (* unit 108: tuple-free form of the strip-state update *)
+        if !sesc then sesc := false
+        else if c = '\\' && not !sq then sesc := true
+        else if c = '"' then sq := not !sq;
         if !esc then begin
           esc := false; prev_ident := false; incr i
         end
