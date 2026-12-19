@@ -1,0 +1,8 @@
+{
+ "g_only": "HTTP/1.1 502 OK\r\ncontent-length: 166\r\ncontent-type: text/html\r\nconnection: close\r\n\r\n<html>\r\n<head><title>502 Bad Gateway</title></head>\r\n<body>\r\n<center><h1>502 Bad Gateway</h1></center>\r\n<hr><center>nginx/1.24.0 (Ubuntu)</center>\r\n</body>\r\n</html>\r\n",
+ "g_icy": "HTTP/1.1 502 OK\r\ncontent-length: 166\r\ncontent-type: text/html\r\nconnection: close\r\n\r\n<html>\r\n<head><title>502 Bad Gateway</title></head>\r\n<body>\r\n<center><h1>502 Bad Gateway</h1></center>\r\n<hr><center>nginx/1.24.0 (Ubuntu)</center>\r\n</body>\r\n</html>\r\n",
+ "g_abc": "HTTP/1.1 331 OK\r\ncontent-type: text/event-stream\r\ntransfer-encoding: chunked\r\nconnection: close\r\n\r\n1\r\nx\r\n0\r\n\r\n",
+ "g_99": "HTTP/1.1 502 OK\r\ncontent-length: 166\r\ncontent-type: text/html\r\nconnection: close\r\n\r\n<html>\r\n<head><title>502 Bad Gateway</title></head>\r\n<body>\r\n<center><h1>502 Bad Gateway</h1></center>\r\n<hr><center>nginx/1.24.0 (Ubuntu)</center>\r\n</body>\r\n</html>\r\n",
+ "g_head": "HTTP/1.1 502 OK\r\ncontent-length: 166\r\ncontent-type: text/html\r\nconnection: close\r\n\r\n",
+ "g_keepalive": "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ntransfer-encoding: chunked\r\nconnection: keep-alive\r\n\r\na\r\n0123456789\r\n0\r\n\r\nHTTP/1.1 200 OK\r\ncontent-length: 6\r\ncontent-type: text/plain\r\naccept-ranges: bytes\r\netag: \"6b2604ad-6\"\r\nlast-modified: Sat, 19 Dec 2026 04:14:37 GMT\r\nconnection: close\r\n\r\nhello\n"
+}

@@ -2397,7 +2397,7 @@ sa_std_process_read_stderr sa_std_process_read_stdout
 sa_std_process_send_process_group_signal sa_std_process_send_signal
 sa_std_process_try_wait sa_std_process_try_wait_raw sa_std_process_wait
 sa_node_plugin_sqlite_bind_blob sa_node_plugin_sqlite_bind_double sa_node_plugin_sqlite_bind_int sa_node_plugin_sqlite_bind_null sa_node_plugin_sqlite_bind_text sa_node_plugin_sqlite_clear_bindings sa_node_plugin_sqlite_close sa_node_plugin_sqlite_exec sa_node_plugin_sqlite_finalize sa_node_plugin_sqlite_open sa_node_plugin_sqlite_prepare sa_node_plugin_sqlite_query_json sa_node_plugin_sqlite_reset sa_node_plugin_sqlite_step_json
-sa_std_process_wait_raw sa_http_client_req_set_http10_v2 sa_http_server_req_get_header_at_v2|}
+sa_std_process_wait_raw sa_http_client_req_set_http10_v2 sa_http_server_req_get_header_at_v2 sa_http_client_resp_incomplete_v2 sa_http_server_resp_stream_abort_v2|}
 
 let builtin_extern_set : (string, unit) Hashtbl.t Lazy.t =
   lazy
@@ -57430,6 +57430,25 @@ sa_setitimer sa_getitimer|}
       e "    mov qword ptr [rsp+504], 1";
       e "    jmp .Lh_rh_common";
       e ".Lh_resp_headers:";
+      (* segment AF: status 0 is the raw relay mode (HTTP/0.9
+         upstream passthrough): no synthesized head, and the
+         connection closes after the raw bytes *)
+      e "    cmp qword ptr [rdi+8], 0";
+      e "    jne .Lh_rh_normal";
+      e "    mov qword ptr [rdi+16], 1";
+      e "    mov rax, rdi";
+      e "    lea rcx, [rip + sa_http_sresps]";
+      e "    sub rax, rcx";
+      e "    mov rcx, 96";
+      e "    xor edx, edx";
+      e "    div rcx";
+      e "    lea rcx, [rip + sa_hs_resp_req]";
+      e "    mov rcx, [rcx+rax*8]";
+      e "    lea rax, [rip + sa_hs_req_close412]";
+      e "    mov qword ptr [rax+rcx*8], 1";
+      e "    xor eax, eax";
+      e "    ret";
+      e ".Lh_rh_normal:";
       e "    push rbx";
       e "    push r12";
       e "    push r13";
@@ -58951,6 +58970,9 @@ sa_setitimer sa_getitimer|}
     e "    mov qword ptr [rsp+160], 0";
     e "    mov qword ptr [rsp+168], 0";
     e "    mov qword ptr [rsp+176], 0";
+    e "    mov qword ptr [rsp+184], 0";
+    e "    mov qword ptr [rsp+192], 0";
+    e "    mov qword ptr [rsp+200], 0";
     e "    mov rax, rdi";
     e "    dec rax";
     e "    and eax, 31";
@@ -59530,8 +59552,21 @@ sa_setitimer sa_getitimer|}
     e "    jne .Lh_recv_eof2";
     e "    mov qword ptr [rsp+176], 1";
     e ".Lh_recv_eof2:";
+    (* segment AF: a clean EOF (recv 0) differs from a
+       timeout/reset: nginx relays the buffered partial
+       body on premature close, discards it on error *)
+    e "    test rax, rax";
+    e "    jnz .Lh_recv_eof3";
+    e "    mov qword ptr [rsp+200], 1";
+    e ".Lh_recv_eof3:";
     e "    cmp qword ptr [rsp+40], -1";
+    e "    jne .Lh_recv_done";
+    (* segment AF: EOF with bytes but no complete head is
+       an HTTP/0.9-style raw response (nginx relays it
+       verbatim); only an empty response fails *)
+    e "    cmp qword ptr [rsp+32], 0";
     e "    je .Lh_send_failclose";
+    e "    mov qword ptr [rsp+40], 0";
     e "    jmp .Lh_recv_done";
     e ".Lh_recv_checkchunked:";
     e "    mov r8, [rsp+40]";
@@ -59599,6 +59634,26 @@ sa_setitimer sa_getitimer|}
     e "    call .Lh_atoi";
     e "    mov [rsp+48], rax";
     e ".Lh_status_done:";
+    (* segment AF: only an HTTP/ status line yields a numeric
+       status; anything else (ICY, garbage) is raw *)
+    e "    cmp qword ptr [rsp+32], 5";
+    e "    jb .Lh_status_raw";
+    e "    cmp dword ptr [r12], 0x50545448";
+    e "    jne .Lh_status_raw";
+    e "    cmp byte ptr [r12+4], 47";
+    e "    jne .Lh_status_raw";
+    e "    cmp qword ptr [rsp+48], 0";
+    e "    jne .Lh_status_ok";
+    e ".Lh_status_raw:";
+    (* segment AF: unparseable status line -> raw response:
+       body is the whole buffer, no headers *)
+    e "    mov qword ptr [rsp+48], 0";
+    e "    mov qword ptr [rsp+184], 1";
+    e "    mov qword ptr [rsp+192], 1";
+    e "    xor r13, r13";
+    e "    mov r14, [rsp+32]";
+    e "    jmp .Lh_body_store";
+    e ".Lh_status_ok:";
     e "    mov r13, [rsp+40]";
     e "    mov r14, [rsp+32]";
     e "    sub r14, r13";
@@ -59607,6 +59662,8 @@ sa_setitimer sa_getitimer|}
     e "    mov r8, r13";
     e "    mov r15, r13";
     e ".Lh_dec_loop:";
+    e "    cmp r8, [rsp+32]";
+    e "    jae .Lh_dec_fail";
     e "    mov r10, r8";
     e "    xor r9, r9";
     e ".Lh_dec_hex:";
@@ -59656,7 +59713,11 @@ sa_setitimer sa_getitimer|}
     e "    sub r14, r13";
     e "    jmp .Lh_body_store";
     e ".Lh_dec_fail:";
-    e "    mov r14, 0";
+    (* segment AF: keep the decoded prefix of an incomplete
+       chunked body and mark the response incomplete *)
+    e "    mov r14, r15";
+    e "    sub r14, r13";
+    e "    mov qword ptr [rsp+192], 1";
     e "    jmp .Lh_body_store";
     e ".Lh_body_cl:";
     e "    cmp qword ptr [rsp+56], -1";
@@ -59664,6 +59725,7 @@ sa_setitimer sa_getitimer|}
     e "    mov rax, [rsp+56]";
     e "    cmp rax, r14";
     e "    jbe .Lh_body_uselen";
+    e "    mov qword ptr [rsp+192], 1";
     e "    mov rax, r14";
     e ".Lh_body_uselen:";
     e "    mov r14, rax";
@@ -59687,7 +59749,19 @@ sa_setitimer sa_getitimer|}
     e "    mov [rax+24], r12";
     e "    mov rcx, [rsp+40]";
     e "    sub rcx, 4";
+    e "    cmp qword ptr [rsp+184], 0";
+    e "    je .Lh_body_headlen";
+    e "    xor ecx, ecx";
+    e ".Lh_body_headlen:";
     e "    mov [rax+32], rcx";
+    e "    mov rcx, [rsp+192]";
+    e "    cmp rcx, 0";
+    e "    je .Lh_body_incstore";
+    e "    cmp qword ptr [rsp+200], 0";
+    e "    je .Lh_body_incstore";
+    e "    mov rcx, 2";
+    e ".Lh_body_incstore:";
+    e "    mov [rax+40], rcx";
     e "    mov qword ptr [rax+56], 1";
     e "    mov rcx, [rsp+8]";
     e "    mov rax, [rsp+160]";
@@ -59745,6 +59819,20 @@ sa_setitimer sa_getitimer|}
     e "    ret";
     e ".Lh_rs_zero:";
     e "    xor eax, eax";
+    e "    ret";
+    (* segment AF: 1 when the upstream body ended before its
+       declared length (or mid-chunked), else 0 *)
+    e "sa_http_client_resp_incomplete_v2:";
+    e "    mov rcx, rdi";
+    e "    dec rcx";
+    e "    and ecx, 31";
+    e "    mov rax, rcx";
+    e "    shl rax, 6";
+    e "    lea rdx, [rip + sa_http_resps]";
+    e "    add rdx, rax";
+    e "    cmp qword ptr [rdx+56], 0";
+    e "    je .Lh_rs_zero";
+    e "    mov rax, [rdx+40]";
     e "    ret";
     e "sa_http_client_resp_body_ptr:";
     e "    mov rcx, rdi";
@@ -69229,6 +69317,10 @@ sa_setitimer sa_getitimer|}
       e "    mov qword ptr [rdx+88], 0";
       e "    lea rax, [rip + sa_hs_resp_declen]";
       e "    mov qword ptr [rax+r11*8], 0";
+      e "    lea rax, [rip + sa_hs_resp_written]";
+      e "    mov qword ptr [rax+r11*8], 0";
+      e "    lea rax, [rip + sa_hs_resp_abort]";
+      e "    mov qword ptr [rax+r11*8], 0";
       e "    mov rcx, r12";
       e "    dec rcx";
       e "    and ecx, 63";
@@ -69322,6 +69414,10 @@ sa_setitimer sa_getitimer|}
       e "    mov qword ptr [rdx+80], 0";
       e "    mov qword ptr [rdx+88], 0";
       e "    lea rax, [rip + sa_hs_resp_declen]";
+      e "    mov qword ptr [rax+r11*8], 0";
+      e "    lea rax, [rip + sa_hs_resp_written]";
+      e "    mov qword ptr [rax+r11*8], 0";
+      e "    lea rax, [rip + sa_hs_resp_abort]";
       e "    mov qword ptr [rax+r11*8], 0";
       e "    mov rcx, r12";
       e "    dec rcx";
@@ -69535,10 +69631,20 @@ sa_setitimer sa_getitimer|}
       e "    mov rdi, [rdx]";
       e "    mov rsi, [rdx+24]";
       e "    mov rdx, [rdx+32]";
+      e "    mov [rsp+24], rdx";
       e "    call .Lh_send_all_wait";
       e ".Lh_sf_sent:";
       e "    test eax, eax";
       e "    jnz .Lh_sf_failcode";
+      e "    cmp qword ptr [rsp+16], 0";
+      e "    je .Lh_sf_sent2";
+      e "    mov rcx, rbx";
+      e "    dec rcx";
+      e "    and ecx, 63";
+      e "    lea rax, [rip + sa_hs_resp_written]";
+      e "    mov r10, [rsp+24]";
+      e "    add [rax+rcx*8], r10";
+      e ".Lh_sf_sent2:";
       e "    mov rdx, [rsp]";
       e "    mov qword ptr [rdx+32], 0";
       e ".Lh_sf_ok:";
@@ -69640,6 +69746,21 @@ sa_setitimer sa_getitimer|}
       e "    jnz .Lh_se_failcode";
       e "    mov rdx, [rsp]";
       e ".Lh_se_final:";
+      (* segment AF: an aborted stream (incomplete upstream
+         chunked body) ends without the terminator and the
+         connection closes, matching nginx *)
+      e "    mov rcx, rbx";
+      e "    dec rcx";
+      e "    and ecx, 63";
+      e "    lea rax, [rip + sa_hs_resp_abort]";
+      e "    cmp qword ptr [rax+rcx*8], 0";
+      e "    je .Lh_se_final_go";
+      e "    lea rax, [rip + sa_hs_resp_req]";
+      e "    mov rcx, [rax+rcx*8]";
+      e "    lea rax, [rip + sa_hs_req_close412]";
+      e "    mov qword ptr [rax+rcx*8], 1";
+      e "    jmp .Lh_se_close";
+      e ".Lh_se_final_go:";
       e "    mov rdi, [rdx]";
       e "    lea rsi, [rip + sa_h_finalchunk]";
       e "    mov edx, 5";
@@ -69653,10 +69774,38 @@ sa_setitimer sa_getitimer|}
       e "    mov rdi, [rdx]";
       e "    mov rsi, [rdx+24]";
       e "    mov rdx, [rdx+32]";
+      e "    mov [rsp+24], rdx";
       e "    call .Lh_send_all_wait";
       e "    test eax, eax";
       e "    jnz .Lh_se_failcode";
+      e "    mov rcx, rbx";
+      e "    dec rcx";
+      e "    and ecx, 63";
+      e "    lea rax, [rip + sa_hs_resp_written]";
+      e "    mov r10, [rsp+24]";
+      e "    add [rax+rcx*8], r10";
       e ".Lh_se_close:";
+      (* segment AF: a declared length left unsatisfied (or an
+         abort) closes the connection after the head *)
+      e "    mov rcx, rbx";
+      e "    dec rcx";
+      e "    and ecx, 63";
+      e "    lea rax, [rip + sa_hs_resp_abort]";
+      e "    cmp qword ptr [rax+rcx*8], 0";
+      e "    jne .Lh_se_setclose";
+      e "    lea rax, [rip + sa_hs_resp_declen]";
+      e "    mov rax, [rax+rcx*8]";
+      e "    test rax, rax";
+      e "    jz .Lh_se_noclose";
+      e "    lea r10, [rip + sa_hs_resp_written]";
+      e "    cmp rax, [r10+rcx*8]";
+      e "    jbe .Lh_se_noclose";
+      e ".Lh_se_setclose:";
+      e "    lea rax, [rip + sa_hs_resp_req]";
+      e "    mov rcx, [rax+rcx*8]";
+      e "    lea rax, [rip + sa_hs_req_close412]";
+      e "    mov qword ptr [rax+rcx*8], 1";
+      e ".Lh_se_noclose:";
       e "    mov rdx, [rsp]";
       e "    mov qword ptr [rdx+40], 1";
       e "    call .Lh_mark_sent";
@@ -70233,8 +70382,11 @@ sa_setitimer sa_getitimer|}
     e "    test r13, r13";
     e "    jz .Lsv2_rn_invalid";
     e "    mov qword ptr [r13], 0";
+    e "    cmp r12, 0";
+    e "    je .Lsv2_rn_status_ok";
     e "    cmp r12, 100";
     e "    jb .Lsv2_rn_invalid";
+    e ".Lsv2_rn_status_ok:";
     e "    cmp r12, 599";
     e "    ja .Lsv2_rn_invalid";
     e "    mov rdi, rbx";
@@ -70719,8 +70871,11 @@ sa_setitimer sa_getitimer|}
       e "    test r13, r13";
       e "    jz .Lsv2_sn_invalid";
       e "    mov qword ptr [r13], 0";
+      e "    cmp r12, 0";
+      e "    je .Lsv2_sn_status_ok";
       e "    cmp r12, 100";
       e "    jb .Lsv2_sn_invalid";
+      e ".Lsv2_sn_status_ok:";
       e "    cmp r12, 599";
       e "    ja .Lsv2_sn_invalid";
       e "    mov rdi, rbx";
@@ -70761,6 +70916,8 @@ sa_setitimer sa_getitimer|}
       e "    and ecx, 63";
       e "    lea rax, [rip + sa_hs_resp_declen]";
       e "    mov [rax+rcx*8], rsi";
+      e "    lea rax, [rip + sa_hs_resp_written]";
+      e "    mov qword ptr [rax+rcx*8], 0";
       e "    xor eax, eax";
       e "    jmp .Lsv2_sl_out";
       e ".Lsv2_sl_closed:";
@@ -70769,6 +70926,32 @@ sa_setitimer sa_getitimer|}
       e ".Lsv2_sl_invalid:";
       e "    mov eax, 5";
       e ".Lsv2_sl_out:";
+      e "    pop rbx";
+      e "    ret";
+      (* segment AF: mark a streamed response aborted; its
+         end then skips the chunk terminator and closes *)
+      e "sa_http_server_resp_stream_abort_v2:";
+      e "    push rbx";
+      e "    mov rbx, rdi";
+      e "    mov rdi, rbx";
+      e "    call .Lsv2_resp_slot";
+      e "    test rax, rax";
+      e "    jz .Lsv2_ab_invalid";
+      e "    cmp qword ptr [rax+40], 0";
+      e "    jne .Lsv2_ab_closed";
+      e "    mov rcx, rbx";
+      e "    dec rcx";
+      e "    and ecx, 63";
+      e "    lea rax, [rip + sa_hs_resp_abort]";
+      e "    mov qword ptr [rax+rcx*8], 1";
+      e "    xor eax, eax";
+      e "    jmp .Lsv2_ab_out";
+      e ".Lsv2_ab_closed:";
+      e "    mov eax, 2";
+      e "    jmp .Lsv2_ab_out";
+      e ".Lsv2_ab_invalid:";
+      e "    mov eax, 5";
+      e ".Lsv2_ab_out:";
       e "    pop rbx";
       e "    ret";
       e "sa_http_server_resp_stream_write_v2:";
@@ -176251,6 +176434,8 @@ e "sa_hs_servers: .skip 512";
     e "sa_hs_resp_req: .skip 512";
     e "sa_hs_req_close412: .skip 512";
     e "sa_hs_resp_declen: .skip 512";
+    e "sa_hs_resp_written: .skip 512";
+    e "sa_hs_resp_abort: .skip 512";
     e "sa_hs_maxbody: .skip 256";
     e "sa_hs_stopped: .skip 8";
     e "sa_netx_initialized: .skip 8";
