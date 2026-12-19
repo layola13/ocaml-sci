@@ -61690,6 +61690,30 @@ L_N:\n\
     return 1\n\
 "
 
+(* relay 67702: pty argv staging must accept ordinary
+   parameter+environment payloads past the old ~7.9KB stack
+   staging: one 9000-byte argument and a 900-entry vector. *)
+let pty_big_src =
+  prog
+    ("@extern sa_pty_spawn(&file: ptr, file_len: u64, &argv: ptr, argv_len: u64, cols: u16, rows: u16, &out_handle: ptr) -> i32\n"
+     ^ "@extern sa_pty_poll(handle: u64, timeout_ms: i32, &out_events: ptr) -> i32\n"
+     ^ "@extern sa_pty_try_wait(handle: u64, &out_done: ptr, &out_status: ptr) -> i32\n"
+     ^ "@extern sa_pty_close(^handle: u64) -> i32\n"
+     ^ "@const TRUE = utf8:\"/bin/true\"\n"
+     ^ "@const BIG = utf8:\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"\n"
+     ^ "@chk(v: i64, want: i64) -> i64:\nL_E:\n    ok = eq v, want\n    !v\n    !want\n    br ok -> L_Y, L_N\nL_Y:\n    !ok\n    return 1\nL_N:\n    !ok\n    return 0\n"
+     ^ "@wait_done(handle: u64) -> i64:\nL_E:\n    slot = alloc 16\n    slot2 = alloc 16\n    ev = alloc 8\n    rounds = 0 as i64\n    jmp L_H\nL_H:\n    rdone = uge rounds, 600\n    br rdone -> L_TO, L_TRY\nL_TRY:\n    !rdone\n    st = call @sa_pty_try_wait(handle, &slot, &slot2)\n    !st\n    done = load slot+0 as u32\n    isd = eq done, 1\n    !done\n    br isd -> L_DONE, L_POLL\nL_POLL:\n    !isd\n    st = call @sa_pty_poll(handle, 50, &ev)\n    !st\n    rounds = add rounds, 1\n    jmp L_H\nL_DONE:\n    !isd\n    status = load slot2+0 as i32\n    !slot\n    !slot2\n    !ev\n    !rounds\n    !handle\n    return status\nL_TO:\n    !rdone\n    !slot\n    !slot2\n    !ev\n    !rounds\n    !handle\n    return -1\n"
+     ^ "@ffi_wrapper main() -> i32:\nL_E:\n    cnt = 0 as i64\n    slot = alloc 16\n    argv = alloc 14400\n"
+     ^ "    store argv+0, &TRUE as ptr\n    store argv+8, 9 as u64\n    store argv+16, &BIG as ptr\n    store argv+24, 9000 as u64\n"
+     ^ "    v = call @sa_pty_spawn(&TRUE, 9, &argv, 2, 80, 24, &slot)\n    c = call @chk(v, 0)\n    cnt = add cnt, c\n    !c\n    !v\n"
+     ^ "    h = load slot+0 as u64\n    v = call @wait_done(h)\n    c = call @chk(v, 0)\n    cnt = add cnt, c\n    !c\n    !v\n"
+     ^ "    v = call @sa_pty_close(^h)\n    c = call @chk(v, 0)\n    cnt = add cnt, c\n    !c\n    !v\n"
+     ^ "    i = 0 as i64\n    jmp L_FH\nL_FH:\n    fdone = uge i, 900\n    br fdone -> L_FD, L_FB\nL_FB:\n    !fdone\n    off = mul i, 16\n    q = ptr_add argv, off\n    !off\n    store q+0, &TRUE as ptr\n    store q+8, 9 as u64\n    !q\n    i = add i, 1\n    jmp L_FH\nL_FD:\n    !fdone\n    !i\n"
+     ^ "    v = call @sa_pty_spawn(&TRUE, 9, &argv, 900, 80, 24, &slot)\n    c = call @chk(v, 0)\n    cnt = add cnt, c\n    !c\n    !v\n"
+     ^ "    h2 = load slot+0 as u64\n    v = call @wait_done(h2)\n    c = call @chk(v, 0)\n    cnt = add cnt, c\n    !c\n    !v\n"
+     ^ "    v = call @sa_pty_close(^h2)\n    c = call @chk(v, 0)\n    cnt = add cnt, c\n    !c\n    !v\n"
+     ^ "    !slot\n    !argv\n    ok = eq cnt, 6\n    !cnt\n    br ok -> L_Y, L_N\nL_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\nL_N:\n    !ok\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n")
+
 (* url/ip/time P0: set_field minute keeps seconds; v6 scope inside brackets *)
 let iptime_src =
   prog
@@ -69066,6 +69090,7 @@ L_N:
         ("small", small_src, 0, "ok\n");
         ("overlay", overlay_src, 0, "ok\n");
         ("pty", pty_src, 0, "ok\n");
+        ("ptybig", pty_big_src, 0, "ok\n");
         ("procpath", procpath_src, 0, "ok\n");
         ("sysfile", sysfile_src, 0, "ok\n");
         ]
@@ -398348,13 +398373,13 @@ let test_interp_alloc_cap () =
   expect_run "interp malloc wrap panic 107" (mk "p = call @malloc(9223372036854775807)") 235 "";
   expect_run "interp realloc huge panic 1704"
     (mk "p = alloc 16\n    q = call @realloc(p, 1073741825)") 168 "";
-  expect_run "interp mmap huge null"
+  expect_run "interp mmap over-reserve null"
     (prog
        "@extern mmap(a: ptr, n: u64, p: i64, f: i64, fd: i64, o: i64) -> ptr\n\
         @ffi_wrapper main() -> i32:\n\
         L_ENTRY:\n\
         \    z = 0\n\
-        \    p = call @mmap(z, 1073741825, 3, 34, -1, 0)\n\
+        \    p = call @mmap(z, 274877906945, 3, 34, -1, 0)\n\
         \    n = eq p, 0\n\
         \    br n -> L_OK, L_BAD\n\
         L_OK:\n\
@@ -398389,6 +398414,92 @@ let test_interp_alloc_cap () =
         \    return 0\n")
     0 "ok\n";
   Unix.putenv "SA_INTERP_MAX_BYTES" "268435456"
+
+(* interp reserve + env descriptor (sunny 67738): a 2GiB prot=0
+   NORESERVE-style mmap reserve must succeed without materialising
+   (touching the committed low 8MiB works), and sa_env_get must
+   return a real descriptor ptr ([len][cap=0][bytes at +16]), not
+   an opaque fmt handle; env/fmt buffer trios recognise it. *)
+let test_interp_reserve_env_descriptor () =
+  Unix.putenv "BEAR_INTERP_PROBE" "hello";
+  expect_run "interp mmap reserve + env descriptor"
+    (prog
+       {|@extern mmap(a: ptr, n: u64, p: i64, f: i64, fd: i64, o: i64) -> ptr
+@extern mprotect(a: ptr, n: u64, p: i64) -> i32
+@extern sa_env_get(&key: ptr, klen: u64) -> ptr
+@extern sa_env_buffer_len(buf: ptr) -> u64
+@extern sa_env_buffer_data(buf: ptr) -> &ptr
+@extern sa_env_buffer_free(buf: ptr) -> i32
+@extern sa_fmt_buffer_len(buf: ptr) -> u64
+@const KEY = utf8:"BEAR_INTERP_PROBE"
+@const MISSING = utf8:"BEAR_INTERP_MISSING_XYZ"
+@ffi_wrapper main() -> i32:
+L_ENTRY:
+    z = 0
+    p = call @mmap(z, 2147483648, 0, 16418, -1, 0)
+    isnull = eq p, 0
+    br isnull -> L_BAD, L_M1
+L_M1:
+    !isnull
+    mp = call @mprotect(p, 8388608, 3)
+    store p+0, 42 as u64
+    q = add p, 8388600
+    store q+0, 43 as u64
+    v1 = load p+0 as u64
+    v2 = load q+0 as u64
+    e = call @sa_env_get(&KEY, 17)
+    enull = eq e, 0
+    br enull -> L_BAD, L_E1
+L_E1:
+    !enull
+    elen = load e+0 as u64
+    ecap = load e+8 as u64
+    b0 = load e+16 as u8
+    b4 = load e+20 as u8
+    blen = call @sa_env_buffer_len(e)
+    bdata = call @sa_env_buffer_data(e)
+    d0 = load bdata+0 as u8
+    flen = call @sa_fmt_buffer_len(e)
+    miss = call @sa_env_get(&MISSING, 22)
+    ok1 = eq v1, 42
+    ok2 = eq v2, 43
+    ok3 = eq elen, 5
+    ok4 = eq ecap, 0
+    ok5 = eq b0, 104
+    ok6 = eq b4, 111
+    ok7 = eq blen, 5
+    ok8 = eq d0, 104
+    ok9 = eq flen, 5
+    ok10 = eq miss, 0
+    f1 = call @sa_env_buffer_free(e)
+    f2 = call @sa_env_buffer_free(e)
+    ok11 = eq f1, 0
+    ok12 = eq f2, 0
+    a1 = and ok1, ok2
+    a2 = and ok3, ok4
+    a3 = and ok5, ok6
+    a4 = and ok7, ok8
+    a5 = and ok9, ok10
+    a6 = and ok11, ok12
+    a7 = and a1, a2
+    a8 = and a3, a4
+    a9 = and a5, a6
+    a10 = and a7, a8
+    all = and a10, a9
+    br all -> L_OK, L_BAD2
+L_OK:
+    !all
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+L_BAD2:
+    !all
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|})
+    0 "ok\n"
 
 (* growvec overflow threshold must stay in OCaml int (63-bit) domain:
    Int64.to_int (Int64.max_int / 1) truncates to -1, so elem_size=1
@@ -508656,7 +508767,15 @@ let test_unix_proc () =
        with _ -> ""
      in
      report "unix proc asm" (code = 0 && out = "ok\n")
-       (Printf.sprintf "code=%d out=[%s]" code out)
+       (Printf.sprintf "code=%d out=[%s]" code out);
+     (* atfork heap cover (komodo relay 67830): sa_unix_fork must
+        acquire the heap lock before fork (no other thread mid-alloc
+        with torn metadata in the child snapshot) and the parent
+        path must release it before any return. *)
+     report "unix fork heap atfork"
+       (Util.contains asm "sa_unix_fork:\n    call .Lsa_heap_lock_acq\n"
+        && Util.contains asm ".Lunix_fork_parent:\n    call .Lsa_heap_unlock\n")
+       "sa_unix_fork missing heap lock acquire/parent unlock"
    with e -> report "unix proc asm" false (Printexc.to_string e))
 
 
@@ -510217,6 +510336,7 @@ let () =
   test_cons_heap ();
   test_arena_alloc ();
   test_interp_alloc_cap ();
+  test_interp_reserve_env_descriptor ();
   test_growvec_elem1_interp ();
   test_stdlib_exits ();
   test_quic_loader ();

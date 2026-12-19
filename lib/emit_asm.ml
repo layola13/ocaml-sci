@@ -13406,7 +13406,15 @@ sa_setitimer sa_getitimer|}
     errno_write "rcx";
     e "    ret";
     if declared "sa_unix_fork" && not (defined "sa_unix_fork") then begin
+      (* atfork prepare for the backend heap (komodo relay 67830):
+         acquire the heap lock before fork so no other thread is
+         mid-alloc/free with torn heap metadata in the child's
+         snapshot.  Parent unlocks on every return path below;
+         the child's after-fork reset (sa_heap_lock := 0) is its
+         unlock.  The lock is only ever held for short alloc/free
+         critical sections, so this cannot wait on user code. *)
     e "sa_unix_fork:";
+    e "    call .Lsa_heap_lock_acq";
       if dynamic then begin
     e "    call fork@PLT";
     e "    test eax, eax";
@@ -13451,6 +13459,10 @@ sa_setitimer sa_getitimer|}
     e "    xor eax, eax";
     e "    ret";
     e ".Lunix_fork_parent:";
+      (* atfork parent: release the heap lock taken above; the
+         unlock helper clobbers no registers, so rax/eax (pid or
+         -errno) survives into the checks below. *)
+    e "    call .Lsa_heap_unlock";
       if dynamic then begin
     e "    cmp eax, 0";
     e "    jg .Lunix_fork_ok";
@@ -121722,8 +121734,11 @@ sa_net_unix_addr_abstract_len sa_net_unix_addr_free|}
      controlling terminal on 0/1/2, execvp, exit 127 on exec
      failure.  sci's saStdPolicyAllowsRun check has no
      equivalent in ocaml-sci process spawn, so none is applied.
-     Stack-bounded argv staging: >256 entries or >7936 bytes
-     per string reports ERR_NOMEM (5) instead of heap alloc. *)
+     Argv staging is an mmap sized from the actual vector (like
+     sa_unix_execve), freed by the parent after fork: up to 4096
+     entries, 1MiB per string, 4MiB total; beyond that reports
+     ERR_NOMEM (5).  A fixed ~7.9KB stack staging rejected
+     ordinary parameter+environment payloads (komodo 67702). *)
   if exists_undef {|sa_pty_spawn sa_pty_spawn_cwd sa_pty_read sa_pty_write sa_pty_poll
 sa_pty_resize sa_pty_winsize sa_pty_pid sa_pty_master_fd sa_pty_kill
 sa_pty_try_wait sa_pty_close|}
@@ -121866,8 +121881,8 @@ sa_pty_try_wait sa_pty_close|}
        192 cwd_len, 200 staged cwd ptr. *)
     if declared "sa_pty_spawn" && not (defined "sa_pty_spawn") then begin
     e "sa_pty_spawn:";
-    e "    sub rsp, 12288";
-    e "    mov rax, [rsp+12296]";
+    e "    sub rsp, 512";
+    e "    mov rax, [rsp+520]";
     e "    mov [rsp+48], rax";
     e "    mov qword ptr [rsp+184], 0";
     e "    mov qword ptr [rsp+192], 0";
@@ -121875,15 +121890,17 @@ sa_pty_try_wait sa_pty_close|}
     end;
     if declared "sa_pty_spawn_cwd" && not (defined "sa_pty_spawn_cwd") then begin
     e "sa_pty_spawn_cwd:";
-    e "    sub rsp, 12288";
-    e "    mov rax, [rsp+12312]";
+    e "    sub rsp, 512";
+    e "    mov rax, [rsp+536]";
     e "    mov [rsp+48], rax";
-    e "    mov rax, [rsp+12296]";
+    e "    mov rax, [rsp+520]";
     e "    mov [rsp+184], rax";
-    e "    mov rax, [rsp+12304]";
+    e "    mov rax, [rsp+528]";
     e "    mov [rsp+192], rax"
     end;
     e ".Lpty_sp_store:";
+    e "    mov qword ptr [rsp+216], 0";
+    e "    mov qword ptr [rsp+224], 0";
     e "    mov rax, [rsp+48]";
     e "    mov qword ptr [rsp+200], 0";
     e "    mov [rsp], rdi";
@@ -121909,9 +121926,24 @@ sa_pty_try_wait sa_pty_close|}
     e "    je .Lpty_sp_cwdok";
     e "    cmp qword ptr [rsp+184], 0";
     e "    je .Lpty_sp_bad1";
-    e "    cmp qword ptr [rsp+192], 7936";
+    e "    cmp qword ptr [rsp+192], 1048576";
     e "    ja .Lpty_sp_nomem";
     e ".Lpty_sp_cwdok:";
+    e "    cmp qword ptr [rsp+24], 4096";
+    e "    ja .Lpty_sp_nomem";
+    e "    cmp qword ptr [rsp+8], 1048576";
+    e "    ja .Lpty_sp_nomem";
+    e "    mov rax, [rsp+24]";
+    e "    inc rax";
+    e "    shl rax, 3";
+    e "    add rax, [rsp+8]";
+    e "    inc rax";
+    e "    cmp qword ptr [rsp+192], 0";
+    e "    je .Lpty_sp_total0";
+    e "    add rax, [rsp+192]";
+    e "    inc rax";
+    e ".Lpty_sp_total0:";
+    e "    mov [rsp+208], rax";
     e "    xor r8d, r8d";
     e ".Lpty_sp_vloop:";
     e "    cmp r8, [rsp+24]";
@@ -121921,21 +121953,42 @@ sa_pty_try_wait sa_pty_close|}
     e "    shl rcx, 4";
     e "    cmp qword ptr [rax+rcx], 0";
     e "    je .Lpty_sp_bad1";
+    e "    mov rdx, [rax+rcx+8]";
+    e "    cmp rdx, 1048576";
+    e "    ja .Lpty_sp_nomem";
+    e "    lea rdx, [rdx+1]";
+    e "    add [rsp+208], rdx";
+    e "    cmp qword ptr [rsp+208], 4194304";
+    e "    ja .Lpty_sp_nomem";
     e "    inc r8";
     e "    jmp .Lpty_sp_vloop";
     e ".Lpty_sp_vdone:";
-    e "    cmp qword ptr [rsp+24], 256";
-    e "    ja .Lpty_sp_nomem";
-    e "    cmp qword ptr [rsp+8], 7936";
-    e "    ja .Lpty_sp_nomem";
-    e "    lea rax, [rsp+256]";
+    e "    mov rsi, [rsp+208]";
+    e "    add rsi, 4095";
+    e "    and rsi, -4096";
+    e "    mov [rsp+224], rsi";
+    e "    xor edi, edi";
+    e "    mov edx, 3";
+    e "    mov r10d, 34";
+    e "    mov r8, -1";
+    e "    xor r9d, r9d";
+    e "    mov eax, 9";
+    e "    syscall";
+    e "    cmp rax, 0";
+    e "    jl .Lpty_sp_nomem";
+    e "    mov [rsp+216], rax";
+    e "    add rax, [rsp+208]";
+    e "    mov [rsp+232], rax";
+    e "    mov rax, [rsp+24]";
+    e "    inc rax";
+    e "    shl rax, 3";
+    e "    add rax, [rsp+216]";
     e "    mov [rsp+80], rax";
     e "    mov [rsp+88], rax";
     e "    mov rax, [rsp+80]";
     e "    add rax, [rsp+8]";
     e "    inc rax";
-    e "    lea rcx, [rsp+8192]";
-    e "    cmp rax, rcx";
+    e "    cmp rax, [rsp+232]";
     e "    ja .Lpty_sp_nomem";
     e "    mov rsi, [rsp]";
     e "    mov rdi, [rsp+80]";
@@ -121954,14 +122007,13 @@ sa_pty_try_wait sa_pty_close|}
     e "    shl rcx, 4";
     e "    mov rsi, [rax+rcx]";
     e "    mov rdx, [rax+rcx+8]";
-    e "    cmp rdx, 7936";
+    e "    cmp rdx, 1048576";
     e "    ja .Lpty_sp_nomem";
     e "    mov rax, [rsp+80]";
     e "    lea rcx, [rax+rdx+1]";
-    e "    lea r9, [rsp+8192]";
-    e "    cmp rcx, r9";
+    e "    cmp rcx, [rsp+232]";
     e "    ja .Lpty_sp_nomem";
-    e "    lea rax, [rsp+8192]";
+    e "    mov rax, [rsp+216]";
     e "    mov rcx, [rsp+80]";
     e "    mov [rax+r8*8], rcx";
     e "    mov rdi, rcx";
@@ -121974,7 +122026,7 @@ sa_pty_try_wait sa_pty_close|}
     e "    inc r8";
     e "    jmp .Lpty_sp_aloop";
     e ".Lpty_sp_adone:";
-    e "    lea rax, [rsp+8192]";
+    e "    mov rax, [rsp+216]";
     e "    mov rcx, [rsp+24]";
     e "    mov qword ptr [rax+rcx*8], 0";
     e "    cmp qword ptr [rsp+192], 0";
@@ -121983,8 +122035,7 @@ sa_pty_try_wait sa_pty_close|}
     e "    mov [rsp+200], rax";
     e "    add rax, [rsp+192]";
     e "    inc rax";
-    e "    lea rcx, [rsp+8192]";
-    e "    cmp rax, rcx";
+    e "    cmp rax, [rsp+232]";
     e "    ja .Lpty_sp_nomem";
     e "    mov rsi, [rsp+184]";
     e "    mov rdi, [rsp+200]";
@@ -122076,6 +122127,11 @@ sa_pty_try_wait sa_pty_close|}
     e "    mov rdi, [rsp+64]";
     e "    mov eax, 3";
     e "    syscall";
+    e "    mov rdi, [rsp+216]";
+    e "    mov rsi, [rsp+224]";
+    e "    mov eax, 11";
+    e "    syscall";
+    e "    mov qword ptr [rsp+216], 0";
     e "    xor r8d, r8d";
     e ".Lpty_sp_slot:";
     e "    cmp r8, 64";
@@ -122100,8 +122156,7 @@ sa_pty_try_wait sa_pty_close|}
     e "    mov rax, [rsp+48]";
     e "    mov [rax], rcx";
     e "    xor eax, eax";
-    e "    add rsp, 12288";
-    e "    ret";
+    e "    jmp .Lpty_sp_exit";
     e ".Lpty_sp_child:";
     emit_sigpipe_disposition 0;
     e "    mov rdi, [rsp+56]";
@@ -122141,7 +122196,7 @@ sa_pty_try_wait sa_pty_close|}
     e "    jl .Lpty_sp_child127";
     e ".Lpty_sp_exec:";
     e "    mov rdi, [rsp+88]";
-    e "    lea rsi, [rsp+8192]";
+    e "    mov rsi, [rsp+216]";
     e "    mov rdx, [rip + sa_envp]";
     e "    call .Lpty_execvp";
     e ".Lpty_sp_child127:";
@@ -122154,8 +122209,7 @@ sa_pty_try_wait sa_pty_close|}
     e "    mov eax, 3";
     e "    syscall";
     e "    mov eax, 5";
-    e "    add rsp, 12288";
-    e "    ret";
+    e "    jmp .Lpty_sp_exit";
     e ".Lpty_sp_io_close2:";
     e "    mov rdi, [rsp+64]";
     e "    mov eax, 3";
@@ -122166,15 +122220,23 @@ sa_pty_try_wait sa_pty_close|}
     e "    syscall";
     e ".Lpty_sp_io:";
     e "    mov eax, 6";
-    e "    add rsp, 12288";
-    e "    ret";
+    e "    jmp .Lpty_sp_exit";
     e ".Lpty_sp_nomem:";
     e "    mov eax, 5";
-    e "    add rsp, 12288";
-    e "    ret";
+    e "    jmp .Lpty_sp_exit";
     e ".Lpty_sp_bad1:";
     e "    mov eax, 1";
-    e "    add rsp, 12288";
+    e ".Lpty_sp_exit:";
+    e "    mov [rsp+240], rax";
+    e "    cmp qword ptr [rsp+216], 0";
+    e "    je .Lpty_sp_exit_done";
+    e "    mov rdi, [rsp+216]";
+    e "    mov rsi, [rsp+224]";
+    e "    mov eax, 11";
+    e "    syscall";
+    e ".Lpty_sp_exit_done:";
+    e "    mov rax, [rsp+240]";
+    e "    add rsp, 512";
     e "    ret";
   end;
   if declared "sa_pty_read" && not (defined "sa_pty_read") then begin

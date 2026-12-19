@@ -73,6 +73,10 @@ type ctx = {
   (* directories whose sidecar snapshot this ctx already
      mtime-validated (see sidecar_exists) *)
   sidecar_validated : (string, unit) Hashtbl.t;
+  (* per-load register/label intern (compile perf): slice-hash
+     buckets so repeated names share one string, no sub copy on hit *)
+  mutable intern_buckets : string list array;
+  mutable intern_count : int;
 }
 
 let trap_at (t : Trap.t) ~file ~lineno ~msg ?hint ?reg () =
@@ -2203,6 +2207,44 @@ let classify_direct ctx ln t =
    semantics are exactly the slow path's.  A token that could be
    a #def name (gate hit) also falls back, since fold_defs would
    rewrite it; with no defs the gate is all-clear. *)
+let intern_slice ctx t a b =
+  let len = b - a in
+  let h = ref 5381 in
+  for i = a to b - 1 do
+    h := (!h * 33) lxor Char.code t.[i]
+  done;
+  let buckets = ctx.intern_buckets in
+  let idx = !h land (Array.length buckets - 1) in
+  let rec find = function
+    | [] -> None
+    | x :: r ->
+        if String.length x = len
+           && (let rec eq j = j >= len || (x.[j] = t.[a + j] && eq (j + 1)) in
+               eq 0)
+        then Some x
+        else find r
+  in
+  match find buckets.(idx) with
+  | Some x -> x
+  | None ->
+      let x = String.sub t a len in
+      buckets.(idx) <- x :: buckets.(idx);
+      ctx.intern_count <- ctx.intern_count + 1;
+      if ctx.intern_count > 2 * Array.length buckets then begin
+        let bigger = Array.make (2 * Array.length buckets) [] in
+        let mask = Array.length bigger - 1 in
+        Array.iter
+          (List.iter
+             (fun y ->
+                let hh = ref 5381 in
+                String.iter (fun c -> hh := (!hh * 33) lxor Char.code c) y;
+                let j = !hh land mask in
+                bigger.(j) <- y :: bigger.(j)))
+          buckets;
+        ctx.intern_buckets <- bigger
+      end;
+      x
+
 let classify_fast ctx ln t =
   let n = String.length t in
   let gate =
@@ -2234,9 +2276,11 @@ let classify_fast ctx ln t =
     | Some j ->
         if gate_hit i j then None
         else
-          let name = String.sub t i (j - i) in
+          let name = intern_slice ctx t i j in
           Some
-            ( (if Hashtbl.mem ctx.consts name then Const_ref name
+            ( (if Hashtbl.length ctx.consts > 0
+                  && Hashtbl.mem ctx.consts name
+               then Const_ref name
                else Reg name),
               j )
     | None ->
@@ -2280,7 +2324,7 @@ let classify_fast ctx ln t =
     let i = skip_ws 1 in
     match ident_end i with
     | Some j when at_end j && not (gate_hit i j) ->
-        let reg = String.sub t i (j - i) in
+        let reg = intern_slice ctx t i j in
         append_inst ctx ln
           (if t.[0] = '!' then Release { reg; owned = true }
            else if t.[0] = '^' then Move_inst reg
@@ -2296,12 +2340,12 @@ let classify_fast ctx ln t =
         let i = skip_ws w1_end in
         if i < n && t.[i] = '=' && not (gate_hit 0 w1_end) then begin
           (* assignment: dst = ... *)
-          let dst = String.sub t 0 w1_end in
+          let dst = intern_slice ctx t 0 w1_end in
           let rhs = skip_ws (i + 1) in
           match ident_end rhs with
           | Some op_end ->
               let after_op = skip_ws op_end in
-              let op_name = String.sub t rhs (op_end - rhs) in
+              let op_name = intern_slice ctx t rhs op_end in
               (match parse_op_kind op_name with
                | Some op
                  when after_op > op_end && after_op < n
@@ -2332,8 +2376,8 @@ let classify_fast ctx ln t =
                                    when at_end ty_end
                                         && not (gate_hit ty_start ty_end) ->
                                      ( Some
-                                         (String.sub t ty_start
-                                            (ty_end - ty_start)),
+                                         (intern_slice ctx t ty_start
+                                            ty_end),
                                        true )
                                  | _ -> (None, false))
                             | _ -> (None, false)
@@ -2412,7 +2456,7 @@ let classify_fast ctx ln t =
         else if word_is 0 w1_end "jmp" then begin
           match ident_end i with
           | Some j when at_end j && not (gate_hit i j) ->
-              append_inst ctx ln (Jmp (String.sub t i (j - i))) t;
+              append_inst ctx ln (Jmp (intern_slice ctx t i j)) t;
               true
           | _ -> false
         end
@@ -2432,11 +2476,11 @@ let classify_fast ctx ln t =
                         when at_end b_end && not (gate_hit b_start b_end) ->
                           append_inst ctx ln
                             (Br
-                               { cond = String.sub t i (cond_end - i);
+                               { cond = intern_slice ctx t i cond_end;
                                  then_label =
-                                   String.sub t a_start (a_end - a_start);
+                                   intern_slice ctx t a_start a_end;
                                  else_label =
-                                   String.sub t b_start (b_end - b_start) })
+                                   intern_slice ctx t b_start b_end })
                             t;
                           true
                       | _ -> false
@@ -2745,7 +2789,7 @@ let rec classify_line ctx ln =
              ~msg:(Printf.sprintf "duplicate function definition '%s'" fsig.fname) ())
   end
   else if is_label_line t then begin
-    let label = String.sub t 0 (String.length t - 1) in
+    let label = intern_slice ctx t 0 (String.length t - 1) in
     append_inst ctx ln (Label label) ln.text
   end
   else if Util.starts_with t "$" then begin
@@ -3696,7 +3740,7 @@ let flatten_lines ?contents ~extra_paths root_lines =
       macro_serial = 0;
       sig_counter = 0; include_stack = []; macro_depth = 0; expanded_lines = 0; expand_count = 0; expand_builtin = 0; expand_body_lines = 0; expand_distinct = 0; expand_distinct_body_lines = 0; expand_seen = Hashtbl.create 8; rep_iters = 0; rep_body_lines = 0; tm_expand_subst = 0.0; tm_expand_hygiene = 0.0; expand_prof = profile_enabled ();
       contents = (match contents with Some c -> c | None -> Hashtbl.create 8);
-      sidecar_validated = Hashtbl.create 4 }
+      sidecar_validated = Hashtbl.create 4; intern_buckets = Array.make 1024 []; intern_count = 0 }
   in
   (* Profile segments are split honestly: collect_macros used to
      include materialize + check_forbidden.  Now prescan/materialize/
@@ -3775,7 +3819,7 @@ let parse_file ?(extra_paths = []) ?contents ?root_lines path =
       insts_rev = []; inst_count = 0; expanded_counter = 0; pending_upstream = None;
       macro_serial = 0; sig_counter = 0; include_stack = []; macro_depth = 0; expanded_lines = 0; expand_count = 0; expand_builtin = 0; expand_body_lines = 0; expand_distinct = 0; expand_distinct_body_lines = 0; expand_seen = Hashtbl.create 8; rep_iters = 0; rep_body_lines = 0; tm_expand_subst = 0.0; tm_expand_hygiene = 0.0; expand_prof = profile_enabled ();
       contents = (match contents with Some c -> c | None -> Hashtbl.create 8);
-      sidecar_validated = Hashtbl.create 4 }
+      sidecar_validated = Hashtbl.create 4; intern_buckets = Array.make 1024 []; intern_count = 0 }
   in
   let tc0 = if profile_enabled () then Unix.gettimeofday () else 0.0 in
   (* [root_lines] is the collect traversal dependency_manifest
@@ -3820,7 +3864,7 @@ let dependency_manifest ?(extra_paths = []) path =
       defs = Hashtbl.create 8; macros = Hashtbl.create 8;
       consts = Hashtbl.create 8; extra_paths; sigs_rev = []; sig_tbl = Hashtbl.create 64; consts_rev = []; const_count = 0;
       insts_rev = []; inst_count = 0; expanded_counter = 0; pending_upstream = None;
-      macro_serial = 0; sig_counter = 0; include_stack = []; macro_depth = 0; expanded_lines = 0; expand_count = 0; expand_builtin = 0; expand_body_lines = 0; expand_distinct = 0; expand_distinct_body_lines = 0; expand_seen = Hashtbl.create 8; rep_iters = 0; rep_body_lines = 0; tm_expand_subst = 0.0; tm_expand_hygiene = 0.0; expand_prof = profile_enabled (); contents = Hashtbl.create 8; sidecar_validated = Hashtbl.create 4 }
+      macro_serial = 0; sig_counter = 0; include_stack = []; macro_depth = 0; expanded_lines = 0; expand_count = 0; expand_builtin = 0; expand_body_lines = 0; expand_distinct = 0; expand_distinct_body_lines = 0; expand_seen = Hashtbl.create 8; rep_iters = 0; rep_body_lines = 0; tm_expand_subst = 0.0; tm_expand_hygiene = 0.0; expand_prof = profile_enabled (); contents = Hashtbl.create 8; sidecar_validated = Hashtbl.create 4; intern_buckets = Array.make 1024 []; intern_count = 0 }
   in
   let root_lines = collect_file ctx0 ~sidecar:false path in
   (* INCLUDE targets: same ancestor search as macro expansion
@@ -3982,7 +4026,7 @@ let parse_string ?(filename = "<string>") ?(extra_paths = []) source =
       defs = Hashtbl.create 8; macros = Hashtbl.create 8;
       consts = Hashtbl.create 8; extra_paths; sigs_rev = []; sig_tbl = Hashtbl.create 64; consts_rev = []; const_count = 0;
       insts_rev = []; inst_count = 0; expanded_counter = 0; pending_upstream = None;
-      macro_serial = 0; sig_counter = 0; include_stack = []; macro_depth = 0; expanded_lines = 0; expand_count = 0; expand_builtin = 0; expand_body_lines = 0; expand_distinct = 0; expand_distinct_body_lines = 0; expand_seen = Hashtbl.create 8; rep_iters = 0; rep_body_lines = 0; tm_expand_subst = 0.0; tm_expand_hygiene = 0.0; expand_prof = profile_enabled (); contents = Hashtbl.create 8; sidecar_validated = Hashtbl.create 4 }
+      macro_serial = 0; sig_counter = 0; include_stack = []; macro_depth = 0; expanded_lines = 0; expand_count = 0; expand_builtin = 0; expand_body_lines = 0; expand_distinct = 0; expand_distinct_body_lines = 0; expand_seen = Hashtbl.create 8; rep_iters = 0; rep_body_lines = 0; tm_expand_subst = 0.0; tm_expand_hygiene = 0.0; expand_prof = profile_enabled (); contents = Hashtbl.create 8; sidecar_validated = Hashtbl.create 4; intern_buckets = Array.make 1024 []; intern_count = 0 }
   in
   let buf = line_buf_create () in
   List.iter
@@ -4007,6 +4051,6 @@ let parse_call_args_text args_text =
       consts = Hashtbl.create 4; extra_paths = []; sigs_rev = []; sig_tbl = Hashtbl.create 64;
       consts_rev = []; const_count = 0; insts_rev = []; inst_count = 0; expanded_counter = 0;
       pending_upstream = None; macro_serial = 0; sig_counter = 0;
-      include_stack = []; macro_depth = 0; expanded_lines = 0; expand_count = 0; expand_builtin = 0; expand_body_lines = 0; expand_distinct = 0; expand_distinct_body_lines = 0; expand_seen = Hashtbl.create 8; rep_iters = 0; rep_body_lines = 0; tm_expand_subst = 0.0; tm_expand_hygiene = 0.0; expand_prof = profile_enabled (); contents = Hashtbl.create 8; sidecar_validated = Hashtbl.create 4 }
+      include_stack = []; macro_depth = 0; expanded_lines = 0; expand_count = 0; expand_builtin = 0; expand_body_lines = 0; expand_distinct = 0; expand_distinct_body_lines = 0; expand_seen = Hashtbl.create 8; rep_iters = 0; rep_body_lines = 0; tm_expand_subst = 0.0; tm_expand_hygiene = 0.0; expand_prof = profile_enabled (); contents = Hashtbl.create 8; sidecar_validated = Hashtbl.create 4; intern_buckets = Array.make 1024 []; intern_count = 0 }
   in
   parse_call_args ctx args_text ~file:"<sab>" ~lineno:0
