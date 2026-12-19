@@ -2630,7 +2630,7 @@ let libc_externs =
     "fputs"; "fputc"; "putc"; "fgetc"; "getc";
     "fseek"; "ftell"; "rewind"; "feof"; "ferror"; "clearerr";
     "fgetpos"; "fsetpos"; "ungetc"; "setvbuf"; "setbuf";
-    "tmpfile"; "perror";
+    "tmpfile"; "perror"; "fileno"; "fdopen"; "freopen";
     "atoi"; "strtod"; "fopen"; "fclose"; "fread"; "time";
     (* env/os helper calls: getenv/fgets/strchr/strncmp and the
        POSIX getlogin/readlink/getcwd/chdir (guarded includes);
@@ -2927,6 +2927,22 @@ let emit_c (m : module_) : string =
   emit "#if defined(_WIN32)";
   emit "#include <process.h>";
   emit "#endif";
+  (* fileno/fdopen are POSIX names with no ISO C declaration:
+     self-declare when the program uses them (a compatible
+     redeclaration where libc already declares them; freopen
+     is C89 and needs none) *)
+  if
+    List.exists
+      (fun s -> s.fname = "fileno" || s.fname = "fdopen")
+      externs
+  then begin
+    emit "#if !defined(_WIN32)";
+    if List.exists (fun s -> s.fname = "fileno") externs then
+      emit "extern int fileno(FILE *);";
+    if List.exists (fun s -> s.fname = "fdopen") externs then
+      emit "extern FILE *fdopen(int, const char *);";
+    emit "#endif"
+  end;
   let math_present =
     List.exists
       (fun s ->
