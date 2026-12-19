@@ -101,6 +101,20 @@ let split_ws s =
   done;
   List.rev !parts
 
+(* First space/tab/CR-delimited field, as [split_ws] head, without
+   splitting the rest (unit 97). *)
+let first_word s =
+  let n = String.length s in
+  let i = ref 0 in
+  while !i < n && (s.[!i] = ' ' || s.[!i] = '\t' || s.[!i] = '\r') do
+    incr i
+  done;
+  let start = !i in
+  while !i < n && s.[!i] <> ' ' && s.[!i] <> '\t' && s.[!i] <> '\r' do
+    incr i
+  done;
+  if start = 0 && !i = n then s else String.sub s start (!i - start)
+
 let contains s sub =
   let n = String.length s and m = String.length sub in
   let rec go i =

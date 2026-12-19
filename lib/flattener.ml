@@ -61,6 +61,9 @@ let tm_read_split = ref 0.0
 let tm_import_scan = ref 0.0
 let cnt_files = ref 0
 let cnt_bytes = ref 0
+let tm_fold = ref 0.0
+let tm_find_assign = ref 0.0
+let tm_classify_body = ref 0.0
 
 let read_file_lines path =
   let t_io0 = if prof_on then Unix.gettimeofday () else 0.0 in
@@ -922,11 +925,30 @@ let rec parse_value ctx tok ~file ~lineno =
     (* strip a trailing " as TYPE" cast suffix used by typed
        literals in assign/op/call/store positions: [0 as i64] *)
     let tok =
-      let toks = Util.split_ws tok in
-      match toks with
-      | [ v; "as"; _ty ] -> v
-      | [ v; "to"; _ty ] -> v
-      | _ -> tok
+      (* unit 97: same [v as ty]/[v to ty] 3-token check by index
+         scan, no split_ws allocation per operand *)
+      let n = String.length tok in
+      let is_sep c = c = ' ' || c = '\t' || c = '\r' in
+      let rec skip i = if i < n && is_sep tok.[i] then skip (i + 1) else i in
+      let rec take i = if i < n && not (is_sep tok.[i]) then take (i + 1) else i in
+      let a0 = skip 0 in
+      let a1 = take a0 in
+      let b0 = skip a1 in
+      if b0 >= n then tok
+      else begin
+        let b1 = take b0 in
+        let c0 = skip b1 in
+        if c0 >= n then tok
+        else begin
+          let c1 = take c0 in
+          if skip c1 < n then tok
+          else begin
+            let kw = String.sub tok b0 (b1 - b0) in
+            if kw = "as" || kw = "to" then String.sub tok a0 (a1 - a0)
+            else tok
+          end
+        end
+      end
     in
     parse_value_atom ctx tok ~file ~lineno
   end
@@ -1349,11 +1371,12 @@ let parse_store_like ctx rhs ~kind ~file ~lineno =
 
 let classify_assignment ctx ln lhs rhs =
   let file = ln.file and lineno = ln.lineno in
-  let lhs_names = Util.map Util.trim (Util.split_on_char ',' lhs) in
-  let rhs = Util.trim rhs in
-  let first_word =
-    match Util.split_ws rhs with w :: _ -> w | [] -> ""
+  let lhs_names =
+    if String.index_opt lhs ',' = None then [ Util.trim lhs ]
+    else Util.map Util.trim (Util.split_on_char ',' lhs)
   in
+  let rhs = Util.trim rhs in
+  let first_word = Util.first_word rhs in
   let rest_of kw =
     Util.trim (String.sub rhs (String.length kw) (String.length rhs - String.length kw))
   in
@@ -1612,9 +1635,7 @@ let classify_assignment ctx ln lhs rhs =
 
 let classify_direct ctx ln t =
   let file = ln.file and lineno = ln.lineno in
-  let first_word =
-    match Util.split_ws t with w :: _ -> w | [] -> ""
-  in
+  let first_word = Util.first_word t in
   let rest_of kw =
     Util.trim (String.sub t (String.length kw) (String.length t - String.length kw))
   in
@@ -2139,11 +2160,36 @@ let rec classify_line_go ctx ln t =
     append_inst ctx ln (Native (Util.trim inner)) ln.text
   end
   else begin
-    let folded = fold_defs ctx t in
+    let folded =
+      if prof_on then begin
+        let t0 = Unix.gettimeofday () in
+        let r = fold_defs ctx t in
+        tm_fold := !tm_fold +. (Unix.gettimeofday () -. t0);
+        r
+      end
+      else fold_defs ctx t
+    in
     let folded_ln = { ln with text = folded } in
-    match find_assignment folded with
-    | Some (lhs, rhs) -> classify_assignment ctx folded_ln lhs rhs
-    | None -> classify_direct ctx folded_ln folded
+    let found =
+      if prof_on then begin
+        let t0 = Unix.gettimeofday () in
+        let r = find_assignment folded in
+        tm_find_assign := !tm_find_assign +. (Unix.gettimeofday () -. t0);
+        r
+      end
+      else find_assignment folded
+    in
+    if prof_on then begin
+      let t0 = Unix.gettimeofday () in
+      (match found with
+       | Some (lhs, rhs) -> classify_assignment ctx folded_ln lhs rhs
+       | None -> classify_direct ctx folded_ln folded);
+      tm_classify_body := !tm_classify_body +. (Unix.gettimeofday () -. t0)
+    end
+    else
+      match found with
+      | Some (lhs, rhs) -> classify_assignment ctx folded_ln lhs rhs
+      | None -> classify_direct ctx folded_ln folded
   end
 
 and find_assignment t =
@@ -2901,10 +2947,11 @@ let flatten_lines ~extra_paths root_lines =
   emit_lines ctx ~depth:0 after_defs;
   if profile_enabled () then
     Printf.eprintf
-      "[profile] emit %.4fs insts~%d classify=%.4fs/%d collect_read=%.4fs resolve=%.4fs read_io=%.4fs read_split=%.4fs import_scan=%.4fs files=%d bytes=%d\n%!"
+      "[profile] emit %.4fs insts~%d classify=%.4fs/%d collect_read=%.4fs resolve=%.4fs read_io=%.4fs read_split=%.4fs import_scan=%.4fs files=%d bytes=%d fold=%.4fs find_assign=%.4fs classify_body=%.4fs\n%!"
       (Unix.gettimeofday () -. t1) (List.length ctx.insts_rev)
       !tm_classify !cnt_classify !tm_collect_read !tm_resolve
-      !tm_read_io !tm_read_split !tm_import_scan !cnt_files !cnt_bytes;
+      !tm_read_io !tm_read_split !tm_import_scan !cnt_files !cnt_bytes
+      !tm_fold !tm_find_assign !tm_classify_body;
   { sigs = List.rev_map (fun n -> Hashtbl.find ctx.sig_tbl n) ctx.sigs_rev;
     consts = List.rev ctx.consts_rev;
     insts = Array.of_list (List.rev ctx.insts_rev) }
