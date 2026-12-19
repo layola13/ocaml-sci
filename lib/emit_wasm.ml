@@ -2886,27 +2886,25 @@ let owning_regs_of_raw it lay returns_owning (sig_ : func_sig) insts =
   let params = Array.make n false in
   List.iter (fun prm -> params.(id_of it prm.pname) <- true) sig_.params;
   let owning = Array.make n false in
-  (* unit 114: defs as an id-indexed array of (static_ok, deps);
-     candidate order is intern order (see reg_intern note) *)
-  let defs = Array.make n None in
+  (* unit 114: defs id-indexed; candidate order is intern order
+     (see reg_intern note).  Unit 117: parallel arrays instead of
+     a (ref, ref) cell allocated per defined register. *)
+  let def_seen = Array.make n false in
+  let def_ok = Array.make n true in
+  let def_deps = Array.make n [] in
   let classify dst body =
     let i = id_of it dst in
-    let (static_ok, deps) =
-      match defs.(i) with
-      | Some cell -> cell
-      | None ->
-          let cell = (ref true, ref []) in
-          defs.(i) <- Some cell;
-          cell
-    in
+    def_seen.(i) <- true;
     match body with
-    | Assign { src = Reg d; _ } -> deps := id_of it d :: !deps
-    | Try_op { src = d; _ } -> deps := id_of it d :: !deps
+    | Assign { src = Reg d; _ } ->
+        def_deps.(i) <- id_of it d :: def_deps.(i)
+    | Try_op { src = d; _ } ->
+        def_deps.(i) <- id_of it d :: def_deps.(i)
     | Raw_cast { src = d; _ } | Assume_safe { src = d; _ } ->
-        deps := id_of it d :: !deps
+        def_deps.(i) <- id_of it d :: def_deps.(i)
     | _ ->
         if not (def_owning it lay returns_owning owning body)
-        then static_ok := false
+        then def_ok.(i) <- false
   in
   List.iter
     (fun inst ->
@@ -2929,13 +2927,10 @@ let owning_regs_of_raw it lay returns_owning (sig_ : func_sig) insts =
   let prof_t0 = Sys.time () in
   let candidates = ref [] in
   Array.iteri
-    (fun i cell ->
-       match cell with
-       | Some (static_ok, deps) ->
-           if !static_ok && not params.(i) then
-             candidates := (i, !deps) :: !candidates
-       | None -> ())
-    defs;
+    (fun i seen ->
+       if seen && def_ok.(i) && not params.(i) then
+         candidates := (i, def_deps.(i)) :: !candidates)
+    def_seen;
   let candidates = Array.of_list (List.rev !candidates) in
   let pass = ref 0 in
   let continue = ref true in
@@ -3124,27 +3119,25 @@ let owning_fresh_of it lay returns_owning (sig_ : func_sig) segments insts =
   let params = Array.make n false in
   List.iter (fun prm -> params.(id_of it prm.pname) <- true) sig_.params;
   let owning = Array.make n false in
-  let defs = Array.make n None in
   (* unit 117: thread intern ids through the fused scan; each
      register name was hashed 2-4x per instruction (classify +
-     note_def + aliases/taint/mark) *)
+     note_def + aliases/taint/mark).  Defs as parallel arrays
+     instead of a (ref, ref) cell per defined register. *)
+  let def_seen = Array.make n false in
+  let def_ok = Array.make n true in
+  let def_deps = Array.make n [] in
   let classify i body =
-    let (static_ok, deps) =
-      match defs.(i) with
-      | Some cell -> cell
-      | None ->
-          let cell = (ref true, ref []) in
-          defs.(i) <- Some cell;
-          cell
-    in
+    def_seen.(i) <- true;
     match body with
-    | Assign { src = Reg d; _ } -> deps := id_of it d :: !deps
-    | Try_op { src = d; _ } -> deps := id_of it d :: !deps
+    | Assign { src = Reg d; _ } ->
+        def_deps.(i) <- id_of it d :: def_deps.(i)
+    | Try_op { src = d; _ } ->
+        def_deps.(i) <- id_of it d :: def_deps.(i)
     | Raw_cast { src = d; _ } | Assume_safe { src = d; _ } ->
-        deps := id_of it d :: !deps
+        def_deps.(i) <- id_of it d :: def_deps.(i)
     | _ ->
         if not (def_owning it lay returns_owning owning body)
-        then static_ok := false
+        then def_ok.(i) <- false
   in
   let escaped = Array.make n false in
   let n_escaped = ref 0 in
@@ -3239,13 +3232,10 @@ let owning_fresh_of it lay returns_owning (sig_ : func_sig) segments insts =
   let prof_t0 = Sys.time () in
   let candidates = ref [] in
   Array.iteri
-    (fun i cell ->
-       match cell with
-       | Some (static_ok, deps) ->
-           if !static_ok && not params.(i) then
-             candidates := (i, !deps) :: !candidates
-       | None -> ())
-    defs;
+    (fun i seen ->
+       if seen && def_ok.(i) && not params.(i) then
+         candidates := (i, def_deps.(i)) :: !candidates)
+    def_seen;
   let candidates = Array.of_list (List.rev !candidates) in
   let pass = ref 0 in
   let continue = ref true in
@@ -7580,15 +7570,17 @@ let emit_wasm (m : module_) : string =
               function with no Release site cannot contribute to
               nr/nf, so skip the owning/escaped/fresh analyses
               (and the raw reg_prim inference) for it entirely *)
-           let (na, n_release) =
-             List.fold_left
-               (fun (na, nrel) inst ->
-                  match inst.body with
-                  | Alloc _ -> (na + 1, nrel)
-                  | Release _ -> (na, nrel + 1)
-                  | _ -> (na, nrel))
-               (na, 0) insts
-           in
+           (* unit 117: ref counters (was a tuple allocated per
+              instruction by fold_left) *)
+           let na = ref na and n_release = ref 0 in
+           List.iter
+             (fun inst ->
+                match inst.body with
+                | Alloc _ -> incr na
+                | Release _ -> incr n_release
+                | _ -> ())
+             insts;
+           let (na, n_release) = (!na, !n_release) in
            if n_release = 0 then (na, nr, nf)
            else begin
            let it = intern_of intern_cache s insts in
@@ -7624,19 +7616,19 @@ let emit_wasm (m : module_) : string =
              then Array.make (intern_size it) false
              else fresh_regs_of it segments owning
            in
-           let (nr, nf) =
-             List.fold_left
-               (fun (nr, nf) inst ->
-                  match inst.body with
-                  | Release r
-                    when not (is_float (match reg_prim.(id_of it r) with
-                                        | Some t -> t | None -> I64))
-                         && owning.(id_of it r) ->
-                      if fresh.(id_of it r) then (nr, nf + 1)
-                      else (nr + 1, nf)
-                  | _ -> (nr, nf))
-               (nr, nf) insts
-           in
+           let nr = ref nr and nf = ref nf in
+           List.iter
+             (fun inst ->
+                match inst.body with
+                | Release r ->
+                    let i = id_of it r in
+                    if not (is_float (match reg_prim.(i) with
+                                      | Some t -> t | None -> I64))
+                       && owning.(i)
+                    then if fresh.(i) then incr nf else incr nr
+                | _ -> ())
+             insts;
+           let (nr, nf) = (!nr, !nf) in
            (na, nr, nf)
            end
          end)
