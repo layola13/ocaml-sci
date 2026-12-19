@@ -1159,7 +1159,7 @@ let exec args = (match args with _::k::_ -> ignore (expired k); purge_hexpiry k 
  | "XACK"::_, _::k::g::ids -> (match Hashtbl.find_opt groups (k,g) with None->Resp.Int 0L|Some r->let b=List.length !r in r:=List.filter (fun id->not (List.mem id ids)) !r;Resp.Int (Int64.of_int (b-List.length !r)))
  | "XAUTOCLAIM"::_, _ -> Resp.Array (Some [Resp.Bulk (Some "0-0");Resp.Array (Some []);Resp.Array (Some [])])
  | "XCLAIM"::_, _ -> Resp.Array (Some [])
- | "XSETID"::_, _ -> Resp.Simple "OK"
+ | "XSETID"::_, _::k::_::_ -> (match Hashtbl.find_opt streams k with Some _ -> Resp.Simple "OK" | None -> Resp.Error "ERR The XSETID command requires the key to exist")
  | "PUBLISH"::_, _ -> Resp.Int 0L
  | "SUBSCRIBE"::_, _::ch::_ -> Resp.Array (Some [Resp.Bulk (Some "subscribe");Resp.Bulk (Some ch);Resp.Int 1L])
  | "UNSUBSCRIBE"::_, _ -> Resp.Array (Some [Resp.Bulk (Some "unsubscribe");Resp.Bulk None;Resp.Int 0L])
