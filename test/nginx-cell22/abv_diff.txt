@@ -1,0 +1,8 @@
+proxy_get MATCH 
+proxy_post MATCH 
+proxy_brew MATCH 
+proxy_head MATCH 
+proxy_404 MATCH 
+dead_get MATCH 
+dead_head MATCH 
+dead_post MATCH 

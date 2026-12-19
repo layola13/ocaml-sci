@@ -1,0 +1,22 @@
+plain200 HTTP/1.1 200 OK
+r_404 HTTP/1.1 404 Not Found
+r_a_b HTTP/1.1 206 Partial Content
+r_a_gt_b HTTP/1.1 416 Requested Range Not Satisfiable
+r_a_open HTTP/1.1 206 Partial Content
+r_bigfile HTTP/1.1 404 Not Found
+r_bin HTTP/1.1 404 Not Found
+r_dir301 HTTP/1.1 403 Forbidden
+r_empty_both HTTP/1.1 416 Requested Range Not Satisfiable
+r_exact_end HTTP/1.1 206 Partial Content
+r_head HTTP/1.1 206 Partial Content
+r_head_unsat HTTP/1.1 416 Requested Range Not Satisfiable
+r_keepalive {'first': 'HTTP/1.1 206 Partial Content', 'second': 'HTTP/1.1 200 OK', 'second_len': 6}
+r_multi HTTP/1.1 206 Partial Content
+r_nondigit HTTP/1.1 416 Requested Range Not Satisfiable
+r_start_eq_len HTTP/1.1 416 Requested Range Not Satisfiable
+r_suffix HTTP/1.1 206 Partial Content
+r_suffix0 HTTP/1.1 416 Requested Range Not Satisfiable
+r_suffix_big HTTP/1.1 206 Partial Content
+r_unit_case HTTP/1.1 206 Partial Content
+r_unsat HTTP/1.1 416 Requested Range Not Satisfiable
+r_wrongunit HTTP/1.1 200 OK

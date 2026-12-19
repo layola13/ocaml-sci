@@ -1,0 +1,13 @@
+AB_BUILD start 01:55:00 memavail_kb=75636
+Warning:
+Your build request is being forwarded to a running Dune instance (pid:
+33958). Note that certain command line arguments may be ignored.
+Error: Server returned error: 
+Build requests require a watch-mode server. (error kind: Invalid_request)
+dune rc=1
+843bffd9c166462dd4be1ff9913240c4  /home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell22/slanginx-AB.sa
+build-asm rc=0
+as rc=0
+ld rc=0
+2d2589c57d52f86f81e814252f7af14e  /home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell22/slanginx-AB
+AB_BUILD DONE 01:55:05

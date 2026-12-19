@@ -1,0 +1,272 @@
+[
+ {
+  "case": "ver_09explicit",
+  "code": 400,
+  "status_line": "HTTP/1.1 400 Bad Request",
+  "body_len": 166,
+  "body_head": "<html>\r\n<head><title>400 Bad Request</title></head>\r\n<body>\r",
+  "closed": false,
+  "timeout": false,
+  "resp_bytes": 327
+ },
+ {
+  "case": "ver_009",
+  "code": 400,
+  "status_line": "HTTP/1.1 400 Bad Request",
+  "body_len": 166,
+  "body_head": "<html>\r\n<head><title>400 Bad Request</title></head>\r\n<body>\r",
+  "closed": false,
+  "timeout": false,
+  "resp_bytes": 327
+ },
+ {
+  "case": "ver_1_00",
+  "code": 200,
+  "status_line": "HTTP/1.1 200 OK",
+  "body_len": 6,
+  "body_head": "hello\n",
+  "closed": false,
+  "timeout": false,
+  "resp_bytes": 245
+ },
+ {
+  "case": "ver_19",
+  "code": 200,
+  "status_line": "HTTP/1.1 200 OK",
+  "body_len": 6,
+  "body_head": "hello\n",
+  "closed": false,
+  "timeout": false,
+  "resp_bytes": 245
+ },
+ {
+  "case": "ver_19_nohost",
+  "code": 400,
+  "status_line": "HTTP/1.1 400 Bad Request",
+  "body_len": 166,
+  "body_head": "<html>\r\n<head><title>400 Bad Request</title></head>\r\n<body>\r",
+  "closed": false,
+  "timeout": false,
+  "resp_bytes": 327
+ },
+ {
+  "case": "ver_0_10",
+  "code": 400,
+  "status_line": "HTTP/1.1 400 Bad Request",
+  "body_len": 166,
+  "body_head": "<html>\r\n<head><title>400 Bad Request</title></head>\r\n<body>\r",
+  "closed": false,
+  "timeout": false,
+  "resp_bytes": 327
+ },
+ {
+  "case": "abs_badport",
+  "code": 400,
+  "status_line": "HTTP/1.1 400 Bad Request",
+  "body_len": 166,
+  "body_head": "<html>\r\n<head><title>400 Bad Request</title></head>\r\n<body>\r",
+  "closed": false,
+  "timeout": false,
+  "resp_bytes": 327
+ },
+ {
+  "case": "abs_bigport",
+  "code": 200,
+  "status_line": "HTTP/1.1 200 OK",
+  "body_len": 6,
+  "body_head": "hello\n",
+  "closed": false,
+  "timeout": false,
+  "resp_bytes": 250
+ },
+ {
+  "case": "abs_empty_auth",
+  "code": 400,
+  "status_line": "HTTP/1.1 400 Bad Request",
+  "body_len": 166,
+  "body_head": "<html>\r\n<head><title>400 Bad Request</title></head>\r\n<body>\r",
+  "closed": false,
+  "timeout": false,
+  "resp_bytes": 327
+ },
+ {
+  "case": "abs_scheme_digit",
+  "code": 400,
+  "status_line": "HTTP/1.1 400 Bad Request",
+  "body_len": 166,
+  "body_head": "<html>\r\n<head><title>400 Bad Request</title></head>\r\n<body>\r",
+  "closed": false,
+  "timeout": false,
+  "resp_bytes": 327
+ },
+ {
+  "case": "abs_ipv6",
+  "code": 200,
+  "status_line": "HTTP/1.1 200 OK",
+  "body_len": 6,
+  "body_head": "hello\n",
+  "closed": false,
+  "timeout": false,
+  "resp_bytes": 250
+ },
+ {
+  "case": "total_33780",
+  "code": 400,
+  "status_line": "HTTP/1.1 400 Bad Request",
+  "body_len": 242,
+  "body_head": "<html>\r\n<head><title>400 Request Header Or Cookie Too Large<",
+  "closed": false,
+  "timeout": false,
+  "resp_bytes": 403
+ },
+ {
+  "case": "total_33792",
+  "code": 400,
+  "status_line": "HTTP/1.1 400 Bad Request",
+  "body_len": 242,
+  "body_head": "<html>\r\n<head><title>400 Request Header Or Cookie Too Large<",
+  "closed": false,
+  "timeout": false,
+  "resp_bytes": 403
+ },
+ {
+  "case": "total_33794",
+  "code": 400,
+  "status_line": "HTTP/1.1 400 Bad Request",
+  "body_len": 242,
+  "body_head": "<html>\r\n<head><title>400 Request Header Or Cookie Too Large<",
+  "closed": false,
+  "timeout": false,
+  "resp_bytes": 403
+ },
+ {
+  "case": "total_33800",
+  "code": 400,
+  "status_line": "HTTP/1.1 400 Bad Request",
+  "body_len": 242,
+  "body_head": "<html>\r\n<head><title>400 Request Header Or Cookie Too Large<",
+  "closed": false,
+  "timeout": false,
+  "resp_bytes": 403
+ },
+ {
+  "case": "total_34000",
+  "code": 400,
+  "status_line": "HTTP/1.1 400 Bad Request",
+  "body_len": 242,
+  "body_head": "<html>\r\n<head><title>400 Request Header Or Cookie Too Large<",
+  "closed": false,
+  "timeout": false,
+  "resp_bytes": 403
+ },
+ {
+  "case": "total_35000",
+  "code": 400,
+  "status_line": "HTTP/1.1 400 Bad Request",
+  "body_len": 242,
+  "body_head": "<html>\r\n<head><title>400 Request Header Or Cookie Too Large<",
+  "closed": false,
+  "timeout": false,
+  "resp_bytes": 403
+ },
+ {
+  "case": "te_gzip",
+  "code": 501,
+  "status_line": "HTTP/1.1 501 Not Implemented",
+  "body_len": 174,
+  "body_head": "<html>\r\n<head><title>501 Not Implemented</title></head>\r\n<bo",
+  "closed": false,
+  "timeout": false,
+  "resp_bytes": 339
+ },
+ {
+  "case": "host_value_ctrl",
+  "code": 400,
+  "status_line": "HTTP/1.1 400 Bad Request",
+  "body_len": 166,
+  "body_head": "<html>\r\n<head><title>400 Bad Request</title></head>\r\n<body>\r",
+  "closed": false,
+  "timeout": false,
+  "resp_bytes": 327
+ },
+ {
+  "case": "host_value_space",
+  "code": 400,
+  "status_line": "HTTP/1.1 400 Bad Request",
+  "body_len": 166,
+  "body_head": "<html>\r\n<head><title>400 Bad Request</title></head>\r\n<body>\r",
+  "closed": false,
+  "timeout": false,
+  "resp_bytes": 327
+ },
+ {
+  "case": "line_8193",
+  "code": 414,
+  "status_line": "HTTP/1.1 414 Request-URI Too Large",
+  "body_len": 186,
+  "body_head": "<html>\r\n<head><title>414 Request-URI Too Large</title></head",
+  "closed": false,
+  "timeout": false,
+  "resp_bytes": 357
+ },
+ {
+  "case": "hline_8193",
+  "code": 400,
+  "status_line": "HTTP/1.1 400 Bad Request",
+  "body_len": 242,
+  "body_head": "<html>\r\n<head><title>400 Request Header Or Cookie Too Large<",
+  "closed": false,
+  "timeout": false,
+  "resp_bytes": 403
+ },
+ {
+  "case": "cl_19digits",
+  "code": 400,
+  "status_line": "HTTP/1.1 400 Bad Request",
+  "body_len": 166,
+  "body_head": "<html>\r\n<head><title>400 Bad Request</title></head>\r\n<body>\r",
+  "closed": false,
+  "timeout": false,
+  "resp_bytes": 327
+ },
+ {
+  "case": "get09_abs",
+  "code": null,
+  "status_line": "hello\n",
+  "body_len": 0,
+  "body_head": "",
+  "closed": true,
+  "timeout": false,
+  "resp_bytes": 6
+ },
+ {
+  "case": "head09_file",
+  "code": null,
+  "status_line": "<html>",
+  "body_len": 0,
+  "body_head": "",
+  "closed": true,
+  "timeout": false,
+  "resp_bytes": 166
+ },
+ {
+  "case": "options09",
+  "code": null,
+  "status_line": "<html>",
+  "body_len": 0,
+  "body_head": "",
+  "closed": true,
+  "timeout": false,
+  "resp_bytes": 166
+ },
+ {
+  "case": "get09_query",
+  "code": null,
+  "status_line": "hello\n",
+  "body_len": 0,
+  "body_head": "",
+  "closed": true,
+  "timeout": false,
+  "resp_bytes": 6
+ }
+]

@@ -1,0 +1,58 @@
+{
+ "proxy_get": {
+  "status": "HTTP/1.1 200 OK",
+  "cl": "6",
+  "ct": "text/plain",
+  "body_len": 6,
+  "md5": "b1946ac92492d2347c6235b4d2611184"
+ },
+ "proxy_post": {
+  "status": "HTTP/1.1 405 Not Allowed",
+  "cl": "166",
+  "ct": "text/html",
+  "body_len": 166,
+  "md5": "d5ce8ba8dcf98117e9329c3419a8298a"
+ },
+ "proxy_brew": {
+  "status": "HTTP/1.1 405 Not Allowed",
+  "cl": "166",
+  "ct": "text/html",
+  "body_len": 166,
+  "md5": "d5ce8ba8dcf98117e9329c3419a8298a"
+ },
+ "proxy_head": {
+  "status": "HTTP/1.1 200 OK",
+  "cl": "6",
+  "ct": "text/plain",
+  "body_len": 0,
+  "md5": "d41d8cd98f00b204e9800998ecf8427e"
+ },
+ "proxy_404": {
+  "status": "HTTP/1.1 404 Not Found",
+  "cl": "162",
+  "ct": "text/html",
+  "body_len": 162,
+  "md5": "37d5c3a24983196361e6ce9b1a499464"
+ },
+ "dead_get": {
+  "status": "HTTP/1.1 502 Bad Gateway",
+  "cl": "166",
+  "ct": "text/html",
+  "body_len": 166,
+  "md5": "a870bc46599eebe66d9661181312bc82"
+ },
+ "dead_head": {
+  "status": "HTTP/1.1 502 Bad Gateway",
+  "cl": "166",
+  "ct": "text/html",
+  "body_len": 0,
+  "md5": "d41d8cd98f00b204e9800998ecf8427e"
+ },
+ "dead_post": {
+  "status": "HTTP/1.1 502 Bad Gateway",
+  "cl": "166",
+  "ct": "text/html",
+  "body_len": 166,
+  "md5": "a870bc46599eebe66d9661181312bc82"
+ }
+}

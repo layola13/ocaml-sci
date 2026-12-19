@@ -1,0 +1,14 @@
+plain_get HTTP/1.1 200 OK {'etag': '"6b2502fa-6"', 'last-modified': 'Fri, 18 Dec 2026 09:55:06 GMT', 'content-length': '6', 'date': 'Sat, 19 Dec 2026 02:00:30 GMT'} body 6
+ims_future HTTP/1.1 200 OK {'etag': '"6b2502fa-6"', 'last-modified': 'Fri, 18 Dec 2026 09:55:06 GMT', 'content-length': '6', 'date': 'Sat, 19 Dec 2026 02:00:30 GMT'} body 6
+ims_past HTTP/1.1 200 OK {'etag': '"6b2502fa-6"', 'last-modified': 'Fri, 18 Dec 2026 09:55:06 GMT', 'content-length': '6', 'date': 'Sat, 19 Dec 2026 02:00:30 GMT'} body 6
+ims_exact HTTP/1.1 304 Not Modified {'etag': '"6b2502fa-6"', 'last-modified': 'Fri, 18 Dec 2026 09:55:06 GMT', 'date': 'Sat, 19 Dec 2026 02:00:30 GMT'} body 0
+ims_invalid HTTP/1.1 200 OK {'etag': '"6b2502fa-6"', 'last-modified': 'Fri, 18 Dec 2026 09:55:06 GMT', 'content-length': '6', 'date': 'Sat, 19 Dec 2026 02:00:30 GMT'} body 6
+inm_star HTTP/1.1 304 Not Modified {'etag': '"6b2502fa-6"', 'last-modified': 'Fri, 18 Dec 2026 09:55:06 GMT', 'date': 'Sat, 19 Dec 2026 02:00:30 GMT'} body 0
+inm_match HTTP/1.1 304 Not Modified {'etag': '"6b2502fa-6"', 'last-modified': 'Fri, 18 Dec 2026 09:55:06 GMT', 'date': 'Sat, 19 Dec 2026 02:00:30 GMT'} body 0
+inm_weak HTTP/1.1 304 Not Modified {'etag': '"6b2502fa-6"', 'last-modified': 'Fri, 18 Dec 2026 09:55:06 GMT', 'date': 'Sat, 19 Dec 2026 02:00:30 GMT'} body 0
+inm_nomatch HTTP/1.1 200 OK {'etag': '"6b2502fa-6"', 'last-modified': 'Fri, 18 Dec 2026 09:55:06 GMT', 'content-length': '6', 'date': 'Sat, 19 Dec 2026 02:00:30 GMT'} body 6
+head_ims_future HTTP/1.1 200 OK {'etag': '"6b2502fa-6"', 'last-modified': 'Fri, 18 Dec 2026 09:55:06 GMT', 'content-length': '6', 'date': 'Sat, 19 Dec 2026 02:00:30 GMT'} body 0
+iums_past HTTP/1.1 412 Precondition Failed {'content-length': '182', 'date': 'Sat, 19 Dec 2026 02:00:30 GMT'} body 182
+im_nomatch HTTP/1.1 412 Precondition Failed {'content-length': '182', 'date': 'Sat, 19 Dec 2026 02:00:30 GMT'} body 182
+inm_missing_file HTTP/1.1 404 Not Found {'content-length': '162', 'date': 'Sat, 19 Dec 2026 02:00:30 GMT'} body 162
+ims_missing_file HTTP/1.1 404 Not Found {'content-length': '162', 'date': 'Sat, 19 Dec 2026 02:00:30 GMT'} body 162
