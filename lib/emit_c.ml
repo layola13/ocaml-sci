@@ -709,6 +709,7 @@ let core_externs =
     "sa_io_writev_all";
     "sa_io_writev_pairs";
     "sa_time_instant_ns";
+    "sa_time_cpu_ns";
     "sa_time_unix_s";
     "sa_time_unix_ms";
     "sa_time_unix_ns";
@@ -1871,6 +1872,7 @@ let io_time_externs =
     "sa_io_writev_all";
     "sa_io_writev_pairs";
     "sa_time_instant_ns";
+    "sa_time_cpu_ns";
     "sa_time_unix_s";
     "sa_time_unix_ms";
     "sa_time_unix_ns";
@@ -26023,6 +26025,11 @@ static SA_UNUSED int32_t sa_cx_ui_username(uint64_t h, void *buf, int64_t cap,
 #define SA_CX_TS struct timespec
 #define SA_CX_CLOCK_MONO CLOCK_MONOTONIC
 #define SA_CX_CLOCK_REAL CLOCK_REALTIME
+#if defined(CLOCK_PROCESS_CPUTIME_ID)
+#define SA_CX_CLOCK_CPU CLOCK_PROCESS_CPUTIME_ID
+#else
+#define SA_CX_CLOCK_CPU CLOCK_MONOTONIC
+#endif
 #elif defined(__linux__) || defined(__APPLE__) || \
     defined(__FreeBSD__) || defined(__NetBSD__) || \
     defined(__OpenBSD__)
@@ -26038,15 +26045,20 @@ int nanosleep(const struct sa_cx_timespec *,
 #define SA_CX_CLOCK_REAL 0
 #if defined(__APPLE__)
 #define SA_CX_CLOCK_MONO 6
+#define SA_CX_CLOCK_CPU 12
 #elif defined(__FreeBSD__)
 #define SA_CX_CLOCK_MONO 4
+#define SA_CX_CLOCK_CPU 4
 #elif defined(__NetBSD__) || defined(__OpenBSD__)
 #define SA_CX_CLOCK_MONO 3
+#define SA_CX_CLOCK_CPU 3
 #else
 #define SA_CX_CLOCK_MONO 1
+#define SA_CX_CLOCK_CPU 2
 #endif
 #else
 #define SA_CX_HAVE_CLOCK 0
+#define SA_CX_CLOCK_CPU 0
 #endif
 static int64_t sa_cx_std_last_error SA_UNUSED;
 static SA_UNUSED int32_t sa_cx_finish_std(int32_t code) {
@@ -26194,7 +26206,8 @@ static SA_UNUSED int32_t sa_cx_io_writev_pairs(int64_t h, void *base,
 static SA_UNUSED int64_t sa_cx_time_now_ns(int mono) {
 #if SA_CX_HAVE_CLOCK
   SA_CX_TS ts;
-  if (clock_gettime(mono ? SA_CX_CLOCK_MONO : SA_CX_CLOCK_REAL,
+  if (clock_gettime(mono == 2 ? SA_CX_CLOCK_CPU
+                    : mono ? SA_CX_CLOCK_MONO : SA_CX_CLOCK_REAL,
                     &ts) == 0)
     return (int64_t)ts.tv_sec * 1000000000LL + (int64_t)ts.tv_nsec;
 #endif
@@ -26621,6 +26634,11 @@ static SA_UNUSED int64_t sa_cx_js_test_debug(const void *name, int64_t nlen,
 #define SA_CX_TS struct timespec
 #define SA_CX_CLOCK_MONO CLOCK_MONOTONIC
 #define SA_CX_CLOCK_REAL CLOCK_REALTIME
+#if defined(CLOCK_PROCESS_CPUTIME_ID)
+#define SA_CX_CLOCK_CPU CLOCK_PROCESS_CPUTIME_ID
+#else
+#define SA_CX_CLOCK_CPU CLOCK_MONOTONIC
+#endif
 #elif defined(__linux__) || defined(__APPLE__) || \
     defined(__FreeBSD__) || defined(__NetBSD__) || \
     defined(__OpenBSD__)
@@ -26636,15 +26654,20 @@ int nanosleep(const struct sa_cx_timespec *,
 #define SA_CX_CLOCK_REAL 0
 #if defined(__APPLE__)
 #define SA_CX_CLOCK_MONO 6
+#define SA_CX_CLOCK_CPU 12
 #elif defined(__FreeBSD__)
 #define SA_CX_CLOCK_MONO 4
+#define SA_CX_CLOCK_CPU 4
 #elif defined(__NetBSD__) || defined(__OpenBSD__)
 #define SA_CX_CLOCK_MONO 3
+#define SA_CX_CLOCK_CPU 3
 #else
 #define SA_CX_CLOCK_MONO 1
+#define SA_CX_CLOCK_CPU 2
 #endif
 #else
 #define SA_CX_HAVE_CLOCK 0
+#define SA_CX_CLOCK_CPU 0
 #endif
 typedef uint64_t (*sa_cx_tk_entry)(uint64_t);
 static SA_UNUSED int64_t sa_cx_tk_i63(int64_t v) {
@@ -41611,6 +41634,8 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
                 (int_p 0) (ptr_p 1) (int_p 2) (ptr_p 3) (int_p 4) )
       | "sa_time_instant_ns" when n >= 0 ->
           Some ([], "sa_cx_time_now_ns(1)")
+      | "sa_time_cpu_ns" when n >= 0 ->
+          Some ([], "sa_cx_time_now_ns(2)")
       | "sa_time_unix_s" when n >= 0 ->
           Some ([], "(sa_cx_time_now_ns(0) / 1000000000LL)")
       | "sa_time_unix_ms" when n >= 0 ->

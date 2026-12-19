@@ -508457,6 +508457,96 @@ L_N:
     return 1
 |}) 0
     "desc len=10 s=sweep-desc miss0=1 exe_pos=1 dir_pos=1 bl=10 bf=0\nok\n";
+  (* resweep40 combo: cpu_ns (GC hole) + descriptor env +
+     modstate plain/_u64 shared table in one program. *)
+  run_case "sweep_combo_resweep40" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@extern sa_time_cpu_ns() -> i64
+@extern sa_env_set_var(k: ptr, klen: u64, v: ptr, vlen: u64) -> i32
+@extern sa_env_get(k: ptr, klen: u64) -> ptr
+@extern sa_modstate_set(key: u64, value: u64) -> i32
+@extern sa_modstate_get_u64(key: u64) -> u64
+@extern printf(&fmt: ptr, ...) -> i32
+@const KEY = utf8:"SA_SWEEP40"
+@const VAL = utf8:"cpu-desc"
+@const FO = utf8:"pos=%d inc=%d len=%d s=%.*s ms=%d\n"
+@main() -> i32:
+L_E:
+    c0 = call @sa_time_cpu_ns()
+    pos = slt 0, c0
+    i = 0
+    acc = 0
+L_LOOP:
+    acc = add acc, i
+    i = add i, 1
+    done = eq i, 20000000
+    br done -> L_OUT, L_LOOP
+L_OUT:
+    !done
+    !i
+    c1 = call @sa_time_cpu_ns()
+    inc = slt c0, c1
+    r = call @sa_env_set_var(&KEY, 10, &VAL, 8)
+    d = call @sa_env_get(&KEY, 10)
+    len = load d+0 as i64
+    bp = add d, 16
+    r2 = call @sa_modstate_set(40, 7)
+    ms = call @sa_modstate_get_u64(40)
+    q = call @printf(&FO, pos, inc, len, len, bp, ms)
+    !q
+    !ms
+    !r2
+    !bp
+    !len
+    !d
+    !r
+    !inc
+    !c1
+    !acc
+    !pos
+    !c0
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+|}) 0
+    "pos=1 inc=1 len=8 s=cpu-desc ms=7\nok\n";
+  (* resweep41 combo: thr tls + fd_write/last_errno/
+     signal_pending + descriptor miss in one program. *)
+  run_case "sweep_combo_resweep41" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@extern sa_thr_tls_get() -> u64
+@extern sa_thr_tls_set(v: u64) -> i32
+@extern sa_fd_write(fd: i32, &buf: ptr, len: i64) -> i64
+@extern sa_last_errno() -> i64
+@extern sa_signal_pending() -> i64
+@extern sa_env_get(k: ptr, klen: u64) -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@const MSG = utf8:"fdw"
+@const KEY = utf8:"SA_SWEEP41_ABSENT"
+@const FO = utf8:"t0=%d ts=%d t1=%d fw=%d bad=%d e=%d sig=%d miss=%d\n"
+@main() -> i32:
+L_E:
+    t0 = call @sa_thr_tls_get()
+    ts = call @sa_thr_tls_set(41041)
+    t1 = call @sa_thr_tls_get()
+    fw = call @sa_fd_write(1, &MSG, 3)
+    bad = call @sa_fd_write(9999, &MSG, 3)
+    e = call @sa_last_errno()
+    sig = call @sa_signal_pending()
+    d = call @sa_env_get(&KEY, 17)
+    miss = eq d, 0
+    q = call @printf(&FO, t0, ts, t1, fw, bad, e, sig, miss)
+    !q
+    !miss
+    !d
+    !sig
+    !e
+    !bad
+    !fw
+    !t1
+    !ts
+    !t0
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+|}) 0
+    "fdwt0=0 ts=0 t1=41041 fw=3 bad=-1 e=9 sig=0 miss=1\nok\n";
   (* printf subset (printf-eval option A): interpreter printf/
      fflush/putchar/puts mirror libc; %n and unknown conversions
      fail loudly.  Expectations differential-checked vs glibc. *)
@@ -510177,6 +510267,69 @@ L_E:
      descriptor is immortal above (bl2=10) -- disclosed
      divergence, interp shape loads before free all ran *)
   expect_run "interp descriptor a" descriptor_src 233 "";
+  (* sa_time_cpu_ns (komodo 68258 GC hole, bear 68268):
+     process CPU ns, clock_gettime CLOCK_PROCESS_CPUTIME_ID
+     (clockid 2) like emit_asm sa_std, interp Sys.time()*1e9.
+     GC collect calls it unconditionally, so a weak stub
+     kills any program that really collects.  Checks: cpu
+     positive, advances across a busy loop, and advances
+     less than wall across a 30ms sleep. *)
+  let cpu_ns_src =
+    {|@extern sa_time_cpu_ns() -> i64
+@extern sa_time_instant_ns() -> i64
+@extern sa_time_sleep_ms(ms: u64) -> i32
+@extern printf(&fmt: ptr, ...) -> i32
+@const FO = utf8:"pos=%d inc=%d acc=%d sleep_lt=%d wall_ge=%d\n"
+@main() -> i32:
+L_E:
+    c0 = call @sa_time_cpu_ns()
+    pos = slt 0, c0
+    i = 0
+    acc = 0
+L_LOOP:
+    acc = add acc, i
+    i = add i, 1
+    done = eq i, 20000000
+    br done -> L_OUT, L_LOOP
+L_OUT:
+    !done
+    !i
+    c1 = call @sa_time_cpu_ns()
+    inc = slt c0, c1
+    acc_eq = eq acc, 199999990000000
+    w0 = call @sa_time_instant_ns()
+    s0 = call @sa_time_cpu_ns()
+    r = call @sa_time_sleep_ms(30)
+    s1 = call @sa_time_cpu_ns()
+    w1 = call @sa_time_instant_ns()
+    cpu_d = sub s1, s0
+    wall_d = sub w1, w0
+    sleep_lt = slt cpu_d, wall_d
+    wall_ge = slt 19999999, wall_d
+    q = call @printf(&FO, pos, inc, acc_eq, sleep_lt, wall_ge)
+    !q
+    !wall_ge
+    !sleep_lt
+    !wall_d
+    !cpu_d
+    !w1
+    !s1
+    !r
+    !s0
+    !w0
+    !acc_eq
+    !inc
+    !c1
+    !acc
+    !pos
+    !c0
+    return 0
+|}
+  in
+  run_case "cpu_ns_a" (prelude ^ cpu_ns_src) 0
+    "pos=1 inc=1 acc=1 sleep_lt=1 wall_ge=1\n";
+  expect_run "interp cpu ns a" cpu_ns_src 0
+    "pos=1 inc=1 acc=1 sleep_lt=1 wall_ge=1\n";
   (* fileno family (fileno-eval option A): fileno returns the
      stream fd, fdopen wraps an fd (bad fd and mode/access
      mismatch NULL like glibc, "w" does not truncate, "a"
