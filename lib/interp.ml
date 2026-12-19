@@ -851,8 +851,18 @@ type my_result = {
    statement is SQLITE_ERROR (non-SELECT, as usual);
    prepare only validates the shape, step executes
    (DONE / ready=0, state errors at step).  ? params,
-   trailing junk, BEGIN DEFERRED/IMMEDIATE/EXCLUSIVE,
-   SAVEPOINT/RELEASE/ROLLBACK TO are SQLITE_ERROR.
+   trailing junk and BEGIN DEFERRED/IMMEDIATE/
+   EXCLUSIVE are SQLITE_ERROR.  Unit 92 adds
+   SAVEPOINT name / RELEASE [SAVEPOINT] name /
+   ROLLBACK [TRANSACTION] TO [SAVEPOINT] name:
+   SAVEPOINT outside a transaction starts one
+   (releasing the outermost commits), at most 8
+   savepoints per db, same-name nesting hits the
+   nearest, ROLLBACK TO keeps its savepoint,
+   unknown names error with the state unchanged;
+   names are the plain <= 15-byte identifier bound
+   minus the words SQLite refuses there, no
+   quoted identifiers (documented deviations).
    Unit 73 adds indexes: CREATE [UNIQUE] INDEX
    [IF NOT EXISTS] name ON t(col, ...) and DROP INDEX
    [IF EXISTS] name, at most 8 indexes per db, 1-8
@@ -1199,8 +1209,19 @@ type sqlite_db = {
   mutable sq_tables : sqlite_table list;
   mutable sq_indexes : sqlite_index list;
   (* unit 72: BEGIN snapshot of sq_tables (unit 73:
-     and sq_indexes), None = no transaction open *)
+     and sq_indexes), None = no transaction open;
+     unit 92: a SAVEPOINT outside a transaction also
+     fills it (the pre-savepoint state a full
+     ROLLBACK returns to) *)
   mutable sq_txn : (sqlite_table list * sqlite_index list) option;
+  (* unit 92: savepoint stack, most recent first, at
+     most 8 entries (name as written, full snapshot);
+     sq_sp_origin is true when the open transaction
+     was started by SAVEPOINT rather than BEGIN, so
+     releasing the outermost savepoint commits *)
+  mutable sq_sp :
+    (string * (sqlite_table list * sqlite_index list)) list;
+  mutable sq_sp_origin : bool;
 }
 
 
@@ -1311,8 +1332,10 @@ type sqlite_parsed =
                  * sqlite_returning
   | Sq_delete of string * sqlite_where * sqlite_returning
   | Sq_drop of bool * string
-  (* unit 72: 0 BEGIN, 1 COMMIT/END, 2 ROLLBACK *)
-  | Sq_txn of int
+  (* unit 72: 0 BEGIN, 1 COMMIT/END, 2 ROLLBACK;
+     unit 92: 3 SAVEPOINT, 4 RELEASE, 5 ROLLBACK TO,
+     with the savepoint name ("" for ops 0-2) *)
+  | Sq_txn of int * string
   (* unit 73: unique, if_not_exists, name, table, cols *)
   | Sq_create_index of bool * bool * string * string * string list
   | Sq_drop_index of bool * string
@@ -1459,6 +1482,35 @@ let sq_parse (sql : string) : sqlite_parsed =
   let name () =
     let w = ident () in
     if String.length w > 15 then err ();
+    w
+  in
+  (* unit 92 savepoint name: the plain name() bound
+     (<= 15 bytes, no quoted identifiers, as
+     everywhere in this engine), minus the words
+     SQLite itself refuses in this position
+     (python3 sqlite3 measured; BEGIN / END /
+     RELEASE / ROLLBACK / SAVEPOINT are allowed
+     names there and here) *)
+  let sp_name () =
+    let w = name () in
+    (match sq_upper w with
+     | "ADD" | "ALL" | "ALTER" | "AND" | "AS"
+     | "AUTOINCREMENT" | "BETWEEN" | "CASE" | "CAST"
+     | "CHECK" | "COLLATE" | "COLUMN" | "COMMIT"
+     | "CONFLICT" | "CONSTRAINT" | "CREATE" | "CROSS"
+     | "DEFAULT" | "DEFERRABLE" | "DELETE" | "DISTINCT"
+     | "DROP" | "ELSE" | "EXCEPT" | "FOREIGN" | "FROM"
+     | "GENERATED" | "GLOB" | "GROUP" | "HAVING" | "IN"
+     | "INDEX" | "INDEXED" | "INNER" | "INSERT"
+     | "INTERSECT" | "INTO" | "IS" | "ISNULL" | "JOIN"
+     | "LEFT" | "LIKE" | "LIMIT" | "NATURAL" | "NOT"
+     | "NOTNULL" | "NULL" | "ON" | "OR" | "ORDER"
+     | "OUTER" | "PRIMARY" | "REFERENCES" | "RETURNING"
+     | "RIGHT" | "SELECT" | "SET" | "TABLE" | "THEN"
+     | "TO" | "TRANSACTION" | "UNION" | "UNIQUE"
+     | "UPDATE" | "USING" | "VALUES" | "VIRTUAL"
+     | "WHEN" | "WHERE" -> err ()
+     | _ -> ());
     w
   in
   let colref () =
@@ -3096,10 +3148,32 @@ let sq_parse (sql : string) : sqlite_parsed =
         Sq_drop (if_exists, name ())
       end
     end else if kw = "BEGIN" || kw = "COMMIT" || kw = "END"
-                || kw = "ROLLBACK" then begin
-      ignore (accept_kw "TRANSACTION");
-      Sq_txn (if kw = "BEGIN" then 0
-              else if kw = "ROLLBACK" then 2 else 1)
+                || kw = "ROLLBACK" || kw = "SAVEPOINT"
+                || kw = "RELEASE" then begin
+      (* unit 72 BEGIN/COMMIT/END/ROLLBACK
+         [TRANSACTION]; unit 92 SAVEPOINT name,
+         RELEASE [SAVEPOINT] name and ROLLBACK
+         [TRANSACTION] TO [SAVEPOINT] name.  The
+         optional SAVEPOINT keyword is consumed
+         first, so a bare RELEASE SAVEPOINT /
+         ROLLBACK TO SAVEPOINT is an incomplete
+         shape, as in SQLite, while SAVEPOINT
+         SAVEPOINT names a savepoint "savepoint"
+         that RELEASE SAVEPOINT SAVEPOINT frees. *)
+      if kw = "SAVEPOINT" then Sq_txn (3, sp_name ())
+      else if kw = "RELEASE" then begin
+        ignore (accept_kw "SAVEPOINT");
+        Sq_txn (4, sp_name ())
+      end else begin
+        ignore (accept_kw "TRANSACTION");
+        if kw = "ROLLBACK" && accept_kw "TO" then begin
+          ignore (accept_kw "SAVEPOINT");
+          Sq_txn (5, sp_name ())
+        end else
+          Sq_txn
+            ((if kw = "BEGIN" then 0
+              else if kw = "ROLLBACK" then 2 else 1), "")
+      end
     end else if kw = "ALTER" then begin
       (* unit 89: ALTER TABLE t ADD [COLUMN] coldef;
          the column definition mirrors CREATE TABLE
@@ -6577,27 +6651,93 @@ let sq_execute_raw db binds = function
              if matched then None else Some row)
           pairs;
       result
-  | Sq_txn op ->
+  | Sq_txn (op, spname) ->
+      (* unit 72 transactions, unit 92 savepoints.
+         Every snapshot is the whole db (tables deep-
+         copied, unit 73 index registry list-copied;
+         entries are immutable), so DDL, DML, index
+         and constraint registration all roll back
+         together.  Restoring installs a fresh copy,
+         never the snapshot itself, so a savepoint
+         kept by ROLLBACK TO can be rolled back to
+         again after further writes. *)
+      let copy_tables tables =
+        List.map
+          (fun t ->
+             { t with
+               sq_rows =
+                 List.map (List.map (fun c -> c)) t.sq_rows })
+          tables
+      in
+      let snapshot () =
+        (copy_tables db.sq_tables,
+         List.map (fun ix -> ix) db.sq_indexes)
+      in
+      let restore (snap_tables, snap_indexes) =
+        db.sq_tables <- copy_tables snap_tables;
+        db.sq_indexes <- List.map (fun ix -> ix) snap_indexes
+      in
+      let clear_txn () =
+        db.sq_txn <- None;
+        db.sq_sp <- [];
+        db.sq_sp_origin <- false
+      in
+      (* nearest same-name savepoint (case-insensitive):
+         the stack from that entry on, or None *)
+      let rec find_sp = function
+        | [] -> None
+        | ((n, _) :: _) as stack
+          when sq_upper n = sq_upper spname -> Some stack
+        | _ :: rest -> find_sp rest
+      in
       (match op, db.sq_txn with
        | 0, None ->
-           db.sq_txn <-
-             Some
-               (List.map
-                  (fun t ->
-                     { t with
-                       sq_rows =
-                         List.map (List.map (fun c -> c))
-                           t.sq_rows })
-                  db.sq_tables,
-                (* unit 73: index registry in the snapshot;
-                   entries are immutable, a list copy is deep *)
-                List.map (fun ix -> ix) db.sq_indexes)
+           db.sq_txn <- Some (snapshot ());
+           db.sq_sp <- [];
+           db.sq_sp_origin <- false
        | 0, Some _ -> raise (Sq_error 1)
-       | 1, Some _ -> db.sq_txn <- None
-       | 2, Some (snap_tables, snap_indexes) ->
-           db.sq_tables <- snap_tables;
-           db.sq_indexes <- snap_indexes;
-           db.sq_txn <- None
+       | 1, Some _ -> clear_txn ()
+       | 2, Some snap ->
+           restore snap;
+           clear_txn ()
+       | 3, _ ->
+           (* SAVEPOINT: at most 8 per db (the 9th
+              errors with the state unchanged);
+              outside a transaction it starts one,
+              exactly like BEGIN plus the savepoint *)
+           if List.length db.sq_sp >= 8 then
+             raise (Sq_error 1);
+           let snap = snapshot () in
+           (match db.sq_txn with
+            | None ->
+                db.sq_txn <- Some snap;
+                db.sq_sp <- [];
+                db.sq_sp_origin <- true
+            | Some _ -> ());
+           db.sq_sp <- (spname, snap) :: db.sq_sp
+       | 4, Some _ ->
+           (* RELEASE: drop the named savepoint and
+              every later one; dropping the outermost
+              of a SAVEPOINT-started transaction
+              commits and ends it, a BEGIN-started
+              transaction stays open *)
+           (match find_sp db.sq_sp with
+            | None -> raise (Sq_error 1)
+            | Some (_ :: older) ->
+                db.sq_sp <- older;
+                if older = [] && db.sq_sp_origin then
+                  clear_txn ()
+            | Some [] -> raise (Sq_error 1))
+       | 5, Some _ ->
+           (* ROLLBACK TO: restore the named snapshot,
+              keep that savepoint, drop later ones,
+              stay in the transaction *)
+           (match find_sp db.sq_sp with
+            | None -> raise (Sq_error 1)
+            | Some (((_, snap) :: _) as stack) ->
+                restore snap;
+                db.sq_sp <- stack
+            | Some [] -> raise (Sq_error 1))
        | _ -> raise (Sq_error 1));
       None
   | Sq_select _ | Sq_union _ | Sq_ctas _ ->
@@ -25966,14 +26106,17 @@ and call_builtin it name args =
         let h = !(it.next_handle) in
         incr it.next_handle;
         Hashtbl.replace it.sqlite_dbs h
-          { sq_tables = []; sq_indexes = []; sq_txn = None };
+          { sq_tables = []; sq_indexes = []; sq_txn = None;
+            sq_sp = []; sq_sp_origin = false };
         mem_store it (need 2) U64 (VInt (Int64.of_int h));
         VInt 0L
       end
   | "sa_node_plugin_sqlite_close" ->
       (* close(NULL) is SQLITE_OK; closing a live handle frees it
          and discards its tables (unit 72: an open transaction
-         rolls back first, then the handle is invalid as usual);
+         rolls back first, then the handle is invalid as usual;
+         unit 92: savepoints and a SAVEPOINT-started
+         transaction go with it, a reopened db is fresh);
          double-close / unknown is misuse. *)
       if is_null (need 0) then VInt 0L
       else begin

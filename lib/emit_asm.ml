@@ -11688,11 +11688,26 @@ let emit_builtins m buf =
      neither rolls back nor ends it, close rolls back
      then closes; prepare (mode 0) only validates the
      shape, step/exec execute, query_json errors;
-     BEGIN DEFERRED etc. and SAVEPOINT error
-     (semantics in interp.ml).  Snapshot storage
+     BEGIN DEFERRED etc. error (semantics in
+     interp.ml).  Snapshot storage
      sa_sqlite_txn_snap 16 x 65536 plus
      sa_sqlite_txn_active 16 qwords, appended after
      the JSON buffer so other offsets keep baseline.
+     Unit 92 adds SAVEPOINT name / RELEASE
+     [SAVEPOINT] name / ROLLBACK [TRANSACTION] TO
+     [SAVEPOINT] name (kind 7 ops 3/4/5, name at
+     scratch+128, reserved names error as SQLite):
+     at most 8 savepoints per db, each a whole-slot
+     snapshot in sa_sqlite_sp_snap (16 db x 8 x
+     65536) with depth/origin/names in
+     sa_sqlite_sp_meta (16 x 256), both appended
+     after sa_sqlite_txn_active; SAVEPOINT outside
+     a transaction starts one (origin flag set, the
+     txn snapshot holds the pre-savepoint state),
+     RELEASE of the outermost savepoint then
+     commits, ROLLBACK TO restores and keeps the
+     savepoint, open/close clear the meta record
+     (semantics in interp.ml).
      query_json yields a JSON array of row
      objects; step_json one row object per step (ready=1)
      until exhausted (ready=0); sqlite3_step is ROW (100)
@@ -12065,6 +12080,10 @@ let emit_builtins m buf =
     "# unit 72: kind 7 transaction, op at scratch+72 (0 begin,";
     "# 1 commit/end, 2 rollback); snapshot sa_sqlite_txn_snap";
     "# 16x65536 + sa_sqlite_txn_active 16 qwords after json buf.";
+    "# unit 92: ops 3 savepoint, 4 release, 5 rollback to, name";
+    "# at scratch+128; sa_sqlite_sp_snap 16x8x65536 +";
+    "# sa_sqlite_sp_meta 16x256 (depth+0 origin+8 names+16)";
+    "# appended after sa_sqlite_txn_active.";
     "# unit 71: union area at 1048576 (second/all/ncols/row_n,";
     "# names+32, order_idx+160, order_desc+416, temps+672,";
     "# rows[64] stride 384 at +1024, sort_idx+25600).";
@@ -12327,6 +12346,52 @@ let emit_builtins m buf =
     "    ret";
     ".Lsq_cmp16_no:";
     "    xor eax, eax";
+    "    ret";
+    "# unit 92: -> eax 1 if the savepoint name at";
+    "# scratch+128 is a word SQLite refuses in that";
+    "# position (same list as interp sp_name);";
+    "# preserves rbx, r12-r15";
+    ".Lsq_sp_reserved:";
+    "    push rbx";
+    "    push r12";
+    "    push r13";
+    "    lea rbx, [rip + sa_sqlite_scratch+128]";
+    "    xor r12d, r12d";
+    ".Lsq_sp_res_len:";
+    "    cmp byte ptr [rbx+r12], 0";
+    "    je .Lsq_sp_res_scan";
+    "    inc r12";
+    "    jmp .Lsq_sp_res_len";
+    ".Lsq_sp_res_scan:";
+    "    lea r13, [rip + .Lsq_sp_reserved_names]";
+    ".Lsq_sp_res_loop:";
+    "    cmp byte ptr [r13], 0";
+    "    je .Lsq_sp_res_no";
+    "    mov rdi, rbx";
+    "    mov rsi, r12";
+    "    mov rdx, r13";
+    "    call .Lsq_kw_eq";
+    "    test eax, eax";
+    "    jnz .Lsq_sp_res_yes";
+    ".Lsq_sp_res_adv:";
+    "    cmp byte ptr [r13], 0";
+    "    je .Lsq_sp_res_next";
+    "    inc r13";
+    "    jmp .Lsq_sp_res_adv";
+    ".Lsq_sp_res_next:";
+    "    inc r13";
+    "    jmp .Lsq_sp_res_loop";
+    ".Lsq_sp_res_yes:";
+    "    mov eax, 1";
+    "    pop r13";
+    "    pop r12";
+    "    pop rbx";
+    "    ret";
+    ".Lsq_sp_res_no:";
+    "    xor eax, eax";
+    "    pop r13";
+    "    pop r12";
+    "    pop rbx";
     "    ret";
     "# rdi name16 -> rax col idx or -1 (db from scratch)";
     ".Lsq_find_col:";
@@ -29367,6 +29432,18 @@ let emit_builtins m buf =
     "    jnz .Lsq_run_txn_rollback";
     "    mov rdi, [rsp+8]";
     "    mov rsi, [rsp]";
+    "    lea rdx, [rip + .Lsq_kw_savepoint]";
+    "    call .Lsq_kw_eq";
+    "    test eax, eax";
+    "    jnz .Lsq_run_sp_savepoint";
+    "    mov rdi, [rsp+8]";
+    "    mov rsi, [rsp]";
+    "    lea rdx, [rip + .Lsq_kw_release]";
+    "    call .Lsq_kw_eq";
+    "    test eax, eax";
+    "    jnz .Lsq_run_sp_release";
+    "    mov rdi, [rsp+8]";
+    "    mov rsi, [rsp]";
     "    lea rdx, [rip + .Lsq_kw_alter]";
     "    call .Lsq_kw_eq";
     "    test eax, eax";
@@ -29380,12 +29457,53 @@ let emit_builtins m buf =
     ".Lsq_run_txn_rollback:";
     "    lea rax, [rip + sa_sqlite_scratch]";
     "    mov qword ptr [rax+72], 2";
+    "    add rsp, 16";
+    "    lea rax, [rip + sa_sqlite_scratch]";
+    "    mov qword ptr [rax+64], 7";
+    "    lea rdi, [rip + .Lsq_kw_transaction]";
+    "    call .Lsq_accept_kw";
+    "# unit 92: ROLLBACK [TRANSACTION] TO [SAVEPOINT] name";
+    "    lea rdi, [rip + .Lsq_kw_to]";
+    "    call .Lsq_accept_kw";
+    "    test eax, eax";
+    "    jz .Lsq_run_trailing";
+    "    lea rax, [rip + sa_sqlite_scratch]";
+    "    mov qword ptr [rax+72], 5";
+    "    lea rdi, [rip + .Lsq_kw_savepoint]";
+    "    call .Lsq_accept_kw";
+    "    jmp .Lsq_run_sp_name";
     ".Lsq_run_txn:";
     "    add rsp, 16";
     "    lea rax, [rip + sa_sqlite_scratch]";
     "    mov qword ptr [rax+64], 7";
     "    lea rdi, [rip + .Lsq_kw_transaction]";
     "    call .Lsq_accept_kw";
+    "    jmp .Lsq_run_trailing";
+    "# unit 92: SAVEPOINT name (op 3), RELEASE";
+    "# [SAVEPOINT] name (op 4); the optional keyword";
+    "# is consumed first, so a bare RELEASE";
+    "# SAVEPOINT is incomplete, as in SQLite";
+    ".Lsq_run_sp_savepoint:";
+    "    add rsp, 16";
+    "    lea rax, [rip + sa_sqlite_scratch]";
+    "    mov qword ptr [rax+64], 7";
+    "    mov qword ptr [rax+72], 3";
+    "    jmp .Lsq_run_sp_name";
+    ".Lsq_run_sp_release:";
+    "    add rsp, 16";
+    "    lea rax, [rip + sa_sqlite_scratch]";
+    "    mov qword ptr [rax+64], 7";
+    "    mov qword ptr [rax+72], 4";
+    "    lea rdi, [rip + .Lsq_kw_savepoint]";
+    "    call .Lsq_accept_kw";
+    ".Lsq_run_sp_name:";
+    "    lea rdi, [rip + sa_sqlite_scratch+128]";
+    "    call .Lsq_name";
+    "    test eax, eax";
+    "    jnz .Lsq_run_err";
+    "    call .Lsq_sp_reserved";
+    "    test eax, eax";
+    "    jnz .Lsq_run_err";
     "    jmp .Lsq_run_trailing";
     ".Lsq_run_create:";
     "    add rsp, 16";
@@ -34622,9 +34740,14 @@ let emit_builtins m buf =
     "    mov esi, 128";
     "    call .Lsq_zero";
     "    jmp .Lsq_run_ok";
-    "# unit 72 transaction act: mode 0 validate only, mode 2";
-    "# query_json errors, modes 1/3 execute against the";
-    "# per-db snapshot slot (db index from scratch+13432)";
+    "# unit 72 transaction act, unit 92 savepoints:";
+    "# mode 0 validate only, mode 2 query_json errors,";
+    "# modes 1/3 execute.  rbx db index, r12 db slot,";
+    "# r13 txn_active ptr, r14 txn snapshot, r15";
+    "# savepoint meta (depth+0 origin+8 names+16);";
+    "# savepoint snapshots sa_sqlite_sp_snap indexed";
+    "# (db*8+depth)*65536, whole-slot copies so DDL/";
+    "# DML/index/constraint state rolls back together";
     ".Lsq_act_txn:";
     "    lea rcx, [rip + sa_sqlite_scratch]";
     "    cmp qword ptr [rcx+24], 2";
@@ -34636,8 +34759,13 @@ let emit_builtins m buf =
     "    lea rcx, [rip + sa_sqlite_dbs]";
     "    sub rax, rcx";
     "    shr rax, 16";
+    "    mov rbx, rax";
     "    lea r13, [rip + sa_sqlite_txn_active]";
     "    lea r13, [r13+rax*8]";
+    "    lea r15, [rip + sa_sqlite_sp_meta]";
+    "    mov rcx, rax";
+    "    shl rcx, 8";
+    "    add r15, rcx";
     "    shl rax, 16";
     "    lea r14, [rip + sa_sqlite_txn_snap]";
     "    add r14, rax";
@@ -34646,6 +34774,13 @@ let emit_builtins m buf =
     "    je .Lsq_act_txn_begin";
     "    cmp qword ptr [rcx+72], 1";
     "    je .Lsq_act_txn_commit";
+    "    cmp qword ptr [rcx+72], 3";
+    "    je .Lsq_act_sp_savepoint";
+    "    cmp qword ptr [rcx+72], 4";
+    "    je .Lsq_act_sp_find";
+    "    cmp qword ptr [rcx+72], 5";
+    "    je .Lsq_act_sp_find";
+    "# op 2: full rollback, savepoint stack cleared";
     "    cmp qword ptr [r13], 0";
     "    je .Lsq_run_err";
     "    mov rdi, r12";
@@ -34653,6 +34788,8 @@ let emit_builtins m buf =
     "    mov edx, 65536";
     "    call .Lsq_copy";
     "    mov qword ptr [r13], 0";
+    "    mov qword ptr [r15], 0";
+    "    mov qword ptr [r15+8], 0";
     "    jmp .Lsq_run_ok";
     ".Lsq_act_txn_begin:";
     "    cmp qword ptr [r13], 0";
@@ -34662,11 +34799,97 @@ let emit_builtins m buf =
     "    mov edx, 65536";
     "    call .Lsq_copy";
     "    mov qword ptr [r13], 1";
+    "    mov qword ptr [r15], 0";
+    "    mov qword ptr [r15+8], 0";
     "    jmp .Lsq_run_ok";
     ".Lsq_act_txn_commit:";
     "    cmp qword ptr [r13], 0";
     "    je .Lsq_run_err";
     "    mov qword ptr [r13], 0";
+    "    mov qword ptr [r15], 0";
+    "    mov qword ptr [r15+8], 0";
+    "    jmp .Lsq_run_ok";
+    "# op 3: SAVEPOINT; bound 8 checked before any";
+    "# state change; outside a transaction it starts";
+    "# one (txn snapshot = pre-savepoint state,";
+    "# origin=1 so releasing the outermost commits)";
+    ".Lsq_act_sp_savepoint:";
+    "    cmp qword ptr [r15], 8";
+    "    jae .Lsq_run_err";
+    "    cmp qword ptr [r13], 0";
+    "    jne .Lsq_act_sp_push";
+    "    mov rdi, r14";
+    "    mov rsi, r12";
+    "    mov edx, 65536";
+    "    call .Lsq_copy";
+    "    mov qword ptr [r13], 1";
+    "    mov qword ptr [r15], 0";
+    "    mov qword ptr [r15+8], 1";
+    ".Lsq_act_sp_push:";
+    "    mov rax, rbx";
+    "    shl rax, 3";
+    "    add rax, [r15]";
+    "    shl rax, 16";
+    "    lea rdi, [rip + sa_sqlite_sp_snap]";
+    "    add rdi, rax";
+    "    mov rsi, r12";
+    "    mov edx, 65536";
+    "    call .Lsq_copy";
+    "    mov rax, [r15]";
+    "    shl rax, 4";
+    "    lea rdi, [r15+rax+16]";
+    "    lea rsi, [rip + sa_sqlite_scratch+128]";
+    "    mov edx, 16";
+    "    call .Lsq_copy";
+    "    inc qword ptr [r15]";
+    "    jmp .Lsq_run_ok";
+    "# ops 4/5: nearest same-name savepoint (rcx =";
+    "# its index); unknown name errors unchanged";
+    ".Lsq_act_sp_find:";
+    "    mov rcx, [r15]";
+    ".Lsq_act_sp_find_loop:";
+    "    test rcx, rcx";
+    "    jz .Lsq_run_err";
+    "    dec rcx";
+    "    push rcx";
+    "    mov rax, rcx";
+    "    shl rax, 4";
+    "    lea rdi, [r15+rax+16]";
+    "    lea rsi, [rip + sa_sqlite_scratch+128]";
+    "    call .Lsq_cmp16";
+    "    pop rcx";
+    "    test eax, eax";
+    "    jz .Lsq_act_sp_find_loop";
+    "    lea rax, [rip + sa_sqlite_scratch]";
+    "    cmp qword ptr [rax+72], 4";
+    "    je .Lsq_act_sp_release";
+    "# op 5: ROLLBACK TO restores the snapshot,";
+    "# keeps that savepoint, drops later ones";
+    "    push rcx";
+    "    mov rax, rbx";
+    "    shl rax, 3";
+    "    add rax, rcx";
+    "    shl rax, 16";
+    "    lea rsi, [rip + sa_sqlite_sp_snap]";
+    "    add rsi, rax";
+    "    mov rdi, r12";
+    "    mov edx, 65536";
+    "    call .Lsq_copy";
+    "    pop rcx";
+    "    inc rcx";
+    "    mov [r15], rcx";
+    "    jmp .Lsq_run_ok";
+    "# op 4: RELEASE drops it and later ones;";
+    "# outermost of a SAVEPOINT-started transaction";
+    "# commits and ends it, BEGIN-started stays open";
+    ".Lsq_act_sp_release:";
+    "    mov [r15], rcx";
+    "    test rcx, rcx";
+    "    jnz .Lsq_run_ok";
+    "    cmp qword ptr [r15+8], 0";
+    "    je .Lsq_run_ok";
+    "    mov qword ptr [r13], 0";
+    "    mov qword ptr [r15+8], 0";
     "    jmp .Lsq_run_ok";
     "# unit 88 CHECK constraints.  Registry in the table";
     "# slot tail +14568: count, total, then packed entries";
@@ -42228,6 +42451,81 @@ let emit_builtins m buf =
     ".Lsq_kw_endtxn: .asciz \"END\"";
     ".Lsq_kw_rollback: .asciz \"ROLLBACK\"";
     ".Lsq_kw_transaction: .asciz \"TRANSACTION\"";
+    ".Lsq_kw_savepoint: .asciz \"SAVEPOINT\"";
+    ".Lsq_kw_release: .asciz \"RELEASE\"";
+    "# unit 92: savepoint names SQLite refuses,";
+    "# asciz sequence ended by an empty string";
+    ".Lsq_sp_reserved_names:";
+    "    .asciz \"ADD\"";
+    "    .asciz \"ALL\"";
+    "    .asciz \"ALTER\"";
+    "    .asciz \"AND\"";
+    "    .asciz \"AS\"";
+    "    .asciz \"AUTOINCREMENT\"";
+    "    .asciz \"BETWEEN\"";
+    "    .asciz \"CASE\"";
+    "    .asciz \"CAST\"";
+    "    .asciz \"CHECK\"";
+    "    .asciz \"COLLATE\"";
+    "    .asciz \"COLUMN\"";
+    "    .asciz \"COMMIT\"";
+    "    .asciz \"CONFLICT\"";
+    "    .asciz \"CONSTRAINT\"";
+    "    .asciz \"CREATE\"";
+    "    .asciz \"CROSS\"";
+    "    .asciz \"DEFAULT\"";
+    "    .asciz \"DEFERRABLE\"";
+    "    .asciz \"DELETE\"";
+    "    .asciz \"DISTINCT\"";
+    "    .asciz \"DROP\"";
+    "    .asciz \"ELSE\"";
+    "    .asciz \"EXCEPT\"";
+    "    .asciz \"FOREIGN\"";
+    "    .asciz \"FROM\"";
+    "    .asciz \"GENERATED\"";
+    "    .asciz \"GLOB\"";
+    "    .asciz \"GROUP\"";
+    "    .asciz \"HAVING\"";
+    "    .asciz \"IN\"";
+    "    .asciz \"INDEX\"";
+    "    .asciz \"INDEXED\"";
+    "    .asciz \"INNER\"";
+    "    .asciz \"INSERT\"";
+    "    .asciz \"INTERSECT\"";
+    "    .asciz \"INTO\"";
+    "    .asciz \"IS\"";
+    "    .asciz \"ISNULL\"";
+    "    .asciz \"JOIN\"";
+    "    .asciz \"LEFT\"";
+    "    .asciz \"LIKE\"";
+    "    .asciz \"LIMIT\"";
+    "    .asciz \"NATURAL\"";
+    "    .asciz \"NOT\"";
+    "    .asciz \"NOTNULL\"";
+    "    .asciz \"NULL\"";
+    "    .asciz \"ON\"";
+    "    .asciz \"OR\"";
+    "    .asciz \"ORDER\"";
+    "    .asciz \"OUTER\"";
+    "    .asciz \"PRIMARY\"";
+    "    .asciz \"REFERENCES\"";
+    "    .asciz \"RETURNING\"";
+    "    .asciz \"RIGHT\"";
+    "    .asciz \"SELECT\"";
+    "    .asciz \"SET\"";
+    "    .asciz \"TABLE\"";
+    "    .asciz \"THEN\"";
+    "    .asciz \"TO\"";
+    "    .asciz \"TRANSACTION\"";
+    "    .asciz \"UNION\"";
+    "    .asciz \"UNIQUE\"";
+    "    .asciz \"UPDATE\"";
+    "    .asciz \"USING\"";
+    "    .asciz \"VALUES\"";
+    "    .asciz \"VIRTUAL\"";
+    "    .asciz \"WHEN\"";
+    "    .asciz \"WHERE\"";
+    "    .asciz \"\"";
     ".Lsq_kw_alter: .asciz \"ALTER\"";
     ".Lsq_kw_add: .asciz \"ADD\"";
     ".Lsq_kw_column: .asciz \"COLUMN\"";
@@ -42473,6 +42771,13 @@ let emit_builtins m buf =
     "    mov qword ptr [rax+rcx], 1";
     "    lea rax, [rip + sa_sqlite_txn_active]";
     "    mov qword ptr [rax+r12*8], 0";
+    "# unit 92: clear savepoint depth/origin/names";
+    "    lea rdi, [rip + sa_sqlite_sp_meta]";
+    "    mov rcx, r12";
+    "    shl rcx, 8";
+    "    add rdi, rcx";
+    "    mov esi, 256";
+    "    call .Lsq_zero";
     "    lea rax, [r12+800101]";
     "    mov [rbx], rax";
     "    xor eax, eax";
@@ -42510,6 +42815,16 @@ let emit_builtins m buf =
     "    shr rax, 16";
     "    lea rcx, [rip + sa_sqlite_txn_active]";
     "    mov qword ptr [rcx+rax*8], 0";
+    "# unit 92: clear savepoint depth/origin/names";
+    "# (uncommitted savepoint state rolls back with";
+    "# the slot zeroing above; snapshots are only";
+    "# read under a live depth, so none can leak";
+    "# into a reused slot)";
+    "    lea rdi, [rip + sa_sqlite_sp_meta]";
+    "    shl rax, 8";
+    "    add rdi, rax";
+    "    mov esi, 256";
+    "    call .Lsq_zero";
     ".Lsq_close_ok:";
     "    xor eax, eax";
     "    ret";
@@ -160296,4 +160611,11 @@ let emit_asm m =
      of .bss so every existing symbol keeps its offset *)
   e "sa_sqlite_txn_snap: .skip 1048576";
   e "sa_sqlite_txn_active: .skip 128";
+  (* unit 92: savepoint snapshots (16 db x 8 x
+     65536) and meta (16 x 256: depth, origin,
+     names[8][16]), appended after the transaction
+     storage so every existing symbol keeps its
+     offset *)
+  e "sa_sqlite_sp_snap: .skip 8388608";
+  e "sa_sqlite_sp_meta: .skip 4096";
   Buffer.contents buf

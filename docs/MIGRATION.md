@@ -1137,8 +1137,8 @@ DONE/ready=0，状态错误报错 1 且槽清零），reset 后
 再 step 按当时事务状态重执行。多 db 独立：各自
 快照与状态互不影响。界外形报错 1 且槽清零：事务
 语句带 ? 参数或尾随垃圾、BEGIN DEFERRED/
-IMMEDIATE/EXCLUSIVE、SAVEPOINT/RELEASE/
-ROLLBACK TO（SQLite 合法而本引擎界外，明记偏离）。
+IMMEDIATE/EXCLUSIVE。SAVEPOINT/RELEASE/
+ROLLBACK TO 于单元 92 补齐（见该条目）。
 ASM 快照新区 sa_sqlite_txn_snap 16 槽 x 65536
 （每 db 整槽拷贝）+ sa_sqlite_txn_active 16 qword，
 追加于 .bss 末尾（json buf 之后），既有符号偏移
@@ -2243,6 +2243,59 @@ TEMP/TEMPORARY、WITHOUT ROWID、RETURNING、
 JOIN、UNION）窗口处捕获列名与行格至暂存区，
 全校验（界/清单个数/改名后列名长）后才落槽，
 既有符号偏移不动，
+sqlite SAVEPOINT/RELEASE/ROLLBACK TO（单元 92，
+interp 与 ASM 同语义，丑小鸭自定方向）：
+SAVEPOINT name、RELEASE [SAVEPOINT] name、
+ROLLBACK [TRANSACTION] TO [SAVEPOINT] name
+（大小写不敏感、尾分号/空白同既有）。事务外
+SAVEPOINT 起事务（等价 BEGIN 加保存点）：
+RELEASE 最外层保存点即提交结束事务，
+COMMIT/END 提交、ROLLBACK 全回滚到
+SAVEPOINT 前，SAVEPOINT 后 BEGIN 报错 1 状态
+不变。事务内 SAVEPOINT 压栈，同名可重复压、
+RELEASE/ROLLBACK TO 命中最近同名；RELEASE
+弹掉该保存点及其后全部（BEGIN 起的事务弹到
+最外层仍在事务内、其后 COMMIT/ROLLBACK
+照常），ROLLBACK TO 恢复该保存点快照、保留
+该保存点可重复回滚、弹掉其后保存点、事务
+继续；未知 RELEASE/ROLLBACK TO 报错 1 状态
+不变。BEGIN 后保存点随 COMMIT/END/ROLLBACK
+全量结束一并清栈。快照为整 db（interp 深拷贝
+表加索引登记，ASM 整槽 65536 拷贝），DDL/
+DML/建删索引/约束登记/ALTER 均随回滚。
+可选 SAVEPOINT 关键字先消费：RELEASE
+SAVEPOINT 与 ROLLBACK TO SAVEPOINT 单独为
+不完整形报错 1（同 SQLite），SAVEPOINT 本身
+可作名（SAVEPOINT SAVEPOINT 合法，须 RELEASE
+SAVEPOINT SAVEPOINT 释放）；BEGIN/END/
+RELEASE/ROLLBACK 亦可作名，SQLite 在该位置
+拒绝的保留词（TRANSACTION/TO/COMMIT/SELECT/
+TABLE/WHERE 等，python3 sqlite3 实测全表）
+报错 1。界（明记偏离）：每 db 至多 8 个保存
+点（恰界可达、第 9 个报错 1 状态不变，SQLite
+无此界）、名 ≤15B（恰 15B 可达、16B 报错，
+沿既有标识符口径）、无引号标识符（单引号/
+双引号/方括号/反引号名报错 1，SQLite 合法而
+本引擎界外，沿既有 name 口径不新开面）。路径
+面同事务语句：exec 生效；query_json 报错 1
+槽清零不生效；prepare（门面与 sqlite3）只
+校验形不查状态，step/step_json 生效（DONE/
+ready=0，状态错误报错 1 槽清零），reset 重
+执行按当时状态。多 db 独立栈；close 未提交
+（含 SAVEPOINT 起的事务）回滚后关闭、槽复用
+无残留。坏形报错 1：缺名、? 参数、尾随垃圾、
+双分号、保留词名、超 15B 名、引号名。旧语料
+同步：单元 72 语料 S11/S12（savepoint s/
+release s）改期望为成功（起事务又提交、净无
+事务，S13 rollback to s 仍未知报错），计数
+不变；单元 72 条目界外一句改指本条。ASM
+kind 7 扩 op 3/4/5（名 scratch+128）：保存点
+快照新区 sa_sqlite_sp_snap 16 db x 8 x 65536
+加 sa_sqlite_sp_meta 16 x 256（深度、事务
+来源标志、名字栈 8 x 16B），追加于 .bss 末尾
+（sa_sqlite_txn_active 之后），既有符号偏移
+不动；open/close 清 meta，快照只在活深度下
+读、槽复用无残留，
 sys 文件内在函数与 sa_std_read.
 sa_std 声明 extern 已全覆盖；剩余工作为语料回归、边界加固与性能。
 
