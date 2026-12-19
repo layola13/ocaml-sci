@@ -407891,6 +407891,7 @@ L_E:\n\
          @extern sa_env_xdg_config_dirs() -> u64\n\
          @extern sa_env_buffer_data(h: u64) -> &ptr\n\
          @extern sa_env_buffer_len(h: u64) -> u64\n\
+          @extern sa_env_current_dir() -> i64\n\
          @extern sa_env_buffer_free(h: u64) -> i32\n\
          @const KA = utf8:\"SA_JS_ENV_A\"\n\
          @const KB = utf8:\"SA_JS_ENV_B\"\n\
@@ -421637,6 +421638,176 @@ L_N:\n\
          report "js diff fs6" false ("runtime: " ^ msg)
      | Interp.Panic_exn (c, m) ->
          report "js diff fs6" false (Printf.sprintf "panic %d %s" c m));
+    (* sparse/reserve memory (ocaml-sa generated runtime shape):
+       a 2 GiB PROT_NONE mmap reserve plus a 32 MiB shadow stack
+       must not materialize in the JS linear memory; stores at the
+       reserve base/tail and ordinary allocs after it work, the
+       sa_thr_* single-thread surface answers, and sa_env_get
+       returns the descriptor layout {len@0, bytes@16} while
+       sa_env_buffer_len still reads it.  Node-only: the
+       interpreter materializes mmap blocks and has no sa_thr_*
+       surface, so there is no interp side to diff against. *)
+    (try
+       Unix.putenv "SA_JS_RESERVE_TEST" "hello-desc";
+       let src =
+         "@extern mmap(addr: i64, len: u64, prot: i64, flags: i64, fd: i64, off: i64) -> i64\n\
+          @extern mprotect(addr: i64, len: u64, prot: i64) -> i64\n\
+          @extern sa_thr_tls_get() -> u64\n\
+          @extern sa_thr_tls_set(v: u64) -> i32\n\
+          @extern sa_thr_mutex_lock(&m: ptr) -> i32\n\
+          @extern sa_thr_mutex_unlock(&m: ptr) -> i32\n\
+          @extern sa_thr_cond_broadcast(&c: ptr) -> i32\n\
+          @extern sa_env_get(&name: ptr, nlen: u64) -> i64\n\
+          @extern sa_env_buffer_len(h: u64) -> u64\n\
+          @extern sa_env_current_dir() -> i64\n\
+          @const RK = utf8:\"SA_JS_RESERVE_TEST\"\n"
+         ^ prog
+             "@chk(v: i64, want: i64) -> i64:\n\
+          L_E:\n\
+          \    ok = eq v, want\n\
+          \    !v\n\
+          \    !want\n\
+          \    br ok -> L_Y, L_N\n\
+          L_Y:\n\
+          \    !ok\n\
+          \    return 1\n\
+          L_N:\n\
+          \    !ok\n\
+          \    return 0\n\
+          @main() -> i32:\n\
+          L_E:\n\
+          \    cnt = 0 as i64\n\
+          \    base = call @mmap(0, 2147483648, 0, 34, -1, 0)\n\
+          \    pos = sgt base, 0\n\
+          \    c = call @chk(pos, 1)\n\
+          \    cnt = add cnt, c\n\
+          \    !c\n\
+          \    r = call @mprotect(base, 4096, 3)\n\
+          \    c = call @chk(r, 0)\n\
+          \    cnt = add cnt, c\n\
+          \    !c\n\
+          \    store base+0, 111 as i64\n\
+          \    tail = add base, 2147483640\n\
+          \    store tail+0, 222 as i64\n\
+          \    v = load base+0 as i64\n\
+          \    c = call @chk(v, 111)\n\
+          \    cnt = add cnt, c\n\
+          \    !c\n\
+          \    v = load tail+0 as i64\n\
+          \    c = call @chk(v, 222)\n\
+          \    cnt = add cnt, c\n\
+          \    !c\n\
+          \    shadow = call @mmap(0, 33554432, 3, 34, -1, 0)\n\
+          \    pos2 = sgt shadow, base\n\
+          \    c = call @chk(pos2, 1)\n\
+          \    cnt = add cnt, c\n\
+          \    !c\n\
+          \    stop = add shadow, 33554424\n\
+          \    store stop+0, 333 as i64\n\
+          \    v = load stop+0 as i64\n\
+          \    c = call @chk(v, 333)\n\
+          \    cnt = add cnt, c\n\
+          \    !c\n\
+          \    slot = alloc 64\n\
+          \    store slot+0, 444 as i64\n\
+          \    v = load slot+0 as i64\n\
+          \    c = call @chk(v, 444)\n\
+          \    cnt = add cnt, c\n\
+          \    !c\n\
+          \    r = call @sa_thr_tls_set(4242)\n\
+          \    c = call @chk(r, 0)\n\
+          \    cnt = add cnt, c\n\
+          \    !c\n\
+          \    v = call @sa_thr_tls_get()\n\
+          \    c = call @chk(v, 4242)\n\
+          \    cnt = add cnt, c\n\
+          \    !c\n\
+          \    m = alloc 32\n\
+          \    r = call @sa_thr_mutex_lock(&m)\n\
+          \    c = call @chk(r, 0)\n\
+          \    cnt = add cnt, c\n\
+          \    !c\n\
+          \    r = call @sa_thr_mutex_unlock(&m)\n\
+          \    c = call @chk(r, 0)\n\
+          \    cnt = add cnt, c\n\
+          \    !c\n\
+          \    r = call @sa_thr_cond_broadcast(&m)\n\
+          \    c = call @chk(r, 0)\n\
+          \    cnt = add cnt, c\n\
+          \    !c\n\
+          \    d = call @sa_env_get(&RK, 18)\n\
+          \    pos3 = sgt d, 0\n\
+          \    c = call @chk(pos3, 1)\n\
+          \    cnt = add cnt, c\n\
+          \    !c\n\
+          \    v = load d+0 as i64\n\
+          \    c = call @chk(v, 10)\n\
+          \    cnt = add cnt, c\n\
+          \    !c\n\
+          \    bp = add d, 16\n\
+          \    b = load bp+0 as u8\n\
+          \    c = call @chk(b, 104)\n\
+          \    cnt = add cnt, c\n\
+          \    !c\n\
+          \    bp = add d, 25\n\
+          \    b = load bp+0 as u8\n\
+          \    c = call @chk(b, 99)\n\
+          \    cnt = add cnt, c\n\
+          \    !c\n\
+          \    v = call @sa_env_buffer_len(d)\n\
+          \    c = call @chk(v, 10)\n\
+          \    cnt = add cnt, c\n\
+          \    !c\n\          \    v = load d+8 as i64\n\
+          \    c = call @chk(v, 0)\n\
+          \    cnt = add cnt, c\n\
+          \    !c\n\
+          \    d2 = call @sa_env_current_dir()\n\
+          \    v = load d2+0 as i64\n\
+          \    pos4 = sgt v, 0\n\
+          \    c = call @chk(pos4, 1)\n\
+          \    cnt = add cnt, c\n\
+          \    !c\n\
+          \    bp2 = add d2, 16\n\
+          \    b2 = load bp2+0 as u8\n\
+          \    c = call @chk(b2, 47)\n\
+          \    cnt = add cnt, c\n\
+          \    !c\n\
+          \    !base\n\
+          \    !tail\n\
+          \    !shadow\n\
+          \    !stop\n\
+          \    !slot\n\
+          \    !m\n\
+          \    !d\n\
+          \    !d2\n\
+          \    !bp\n\
+          \    !bp2\n\
+          \    !pos\n\
+          \    !pos2\n\
+          \    !pos3\n\
+          \    !pos4\n\
+          \    ok = eq cnt, 20\n\
+          \    !cnt\n\
+          \    br ok -> L_Y, L_N\n\
+          L_Y:\n\
+          \    !ok\n\
+          \    call @sa_print_bytes(&OK_MSG, 3)\n\
+          \    return 0\n\
+          L_N:\n\
+          \    !ok\n\
+          \    call @sa_print_bytes(&ERR_MSG, 4)\n\
+          \    return 1\n"
+       in
+       let (ncode, nout) = run_node "reserve" src `Esm in
+       Unix.putenv "SA_JS_RESERVE_TEST" "";
+       report "js reserve sparse mmap"
+         (ncode = 0 && nout = "ok\n")
+         (Printf.sprintf "code=%d out=[%s]" ncode nout)
+     with
+     | Emit_js.Emit_error msg ->
+         report "js reserve sparse mmap" false ("emit: " ^ msg)
+     | Trap.Trap_exn r ->
+         report "js reserve sparse mmap" false ("trap " ^ Trap.name r.Trap.trap));
     (* handle-1 write goes to stdout, mirroring the interpreter *)
     (try
        let src =
