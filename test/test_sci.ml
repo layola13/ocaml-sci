@@ -101945,7 +101945,7 @@ L_E:
   run_case "scanf_b" (prelude ^ {|@extern fopen(&path: ptr, &mode: ptr) -> ptr
 @extern fclose(stream: ptr) -> i32
 @extern fputs(&s: ptr, stream: ptr) -> i32
-@extern rewind(stream: ptr) -> i32
+@extern rewind(stream: ptr) -> void
 @extern ftell(stream: ptr) -> i64
 @extern feof(stream: ptr) -> i32
 @extern fscanf(stream: ptr, &fmt: ptr, ...) -> i32
@@ -101975,8 +101975,7 @@ L_E:
     f = call @fopen(&PATH, &MWP)
     w = call @fputs(&DATA, f)
     !w
-    rw = call @rewind(f)
-    !rw
+    call @rewind(f)
     r = call @fscanf(f, &F1, buf, p8, p72, p88)
     a = load buf+0 as i32
     d = load buf+72 as f64
@@ -102009,8 +102008,7 @@ L_E:
     f = call @fopen(&PATH, &MWP)
     w = call @fputs(&XDATA, f)
     !w
-    rw = call @rewind(f)
-    !rw
+    call @rewind(f)
     fail = call @fscanf(f, &FD, buf)
     c = call @getc(f)
     x = call @fclose(f)
@@ -102019,8 +102017,7 @@ L_E:
     f = call @fopen(&PATH, &MWP)
     w = call @putc(55, f)
     !w
-    rw = call @rewind(f)
-    !rw
+    call @rewind(f)
     supp = call @fscanf(f, &F2, buf)
     q = call @printf(&FO3, fail, c, supp)
     !q
@@ -102044,7 +102041,7 @@ L_E:
     {|@extern fopen(&path: ptr, &mode: ptr) -> ptr
 @extern fclose(stream: ptr) -> i32
 @extern fputs(&s: ptr, stream: ptr) -> i32
-@extern rewind(stream: ptr) -> i32
+@extern rewind(stream: ptr) -> void
 @extern ftell(stream: ptr) -> i64
 @extern feof(stream: ptr) -> i32
 @extern fscanf(stream: ptr, &fmt: ptr, ...) -> i32
@@ -102074,8 +102071,7 @@ L_E:
     f = call @fopen(&PATH, &MWP)
     w = call @fputs(&DATA, f)
     !w
-    rw = call @rewind(f)
-    !rw
+    call @rewind(f)
     r = call @fscanf(f, &F1, buf, p8, p72, p88)
     a = load buf+0 as i32
     d = load buf+72 as f64
@@ -102108,8 +102104,7 @@ L_E:
     f = call @fopen(&PATH, &MWP)
     w = call @fputs(&XDATA, f)
     !w
-    rw = call @rewind(f)
-    !rw
+    call @rewind(f)
     fail = call @fscanf(f, &FD, buf)
     c = call @getc(f)
     x = call @fclose(f)
@@ -102118,8 +102113,7 @@ L_E:
     f = call @fopen(&PATH, &MWP)
     w = call @putc(55, f)
     !w
-    rw = call @rewind(f)
-    !rw
+    call @rewind(f)
     supp = call @fscanf(f, &F2, buf)
     q = call @printf(&FO3, fail, c, supp)
     !q
