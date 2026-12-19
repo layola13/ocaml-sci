@@ -1918,4 +1918,31 @@ check "acl-whoami-real" (Store.exec ["ACL";"WHOAMI"]=Resp.Bulk (Some "default"))
       && List.mem "acl|list" (members "slow")
       && List.mem "acl|list" (members "dangerous")
       && List.mem "acl|whoami" (members "fast")));
-check "acl-users-real" (match Store.exec ["ACL";"USERS"] with Resp.Array (Some [_])->true|_->false);print_endline "redis tests OK"
+check "acl-users-real"
+  (let bulk s = Resp.Bulk (Some s) in
+   let expected =
+     Resp.Array (Some [Resp.Array (Some [
+       bulk "flags";
+       Resp.Array (Some [bulk "on"; bulk "allchannels"; bulk "allcommands";
+                         bulk "allkeys"]);
+       bulk "passwords"; Resp.Array (Some []);
+       bulk "commands"; bulk "+@all";
+       bulk "keys"; bulk "~*";
+       bulk "channels"; bulk "&*";
+       bulk "selectors"; Resp.Array (Some []) ])]) in
+   Store.exec ["ACL"; "USERS"] = expected
+   && Store.exec ["acl"; "users"] = expected
+   && Store.exec ["ACL"; "USERS"; "extra"] = Resp.Error "ERR syntax error"
+   (* AUTH does not register a user: still only default described *)
+   && Store.exec ["AUTH"; "alice"; "secret"] = Resp.Simple "OK"
+   && Store.exec ["ACL"; "USERS"] = expected
+   && Store.exec ["AUTH"; "secret"] = Resp.Simple "OK"
+   (* acl|users is in @admin/@slow/@dangerous, like acl|list *)
+   && (let members cat = match Store.exec ["ACL"; "CAT"; cat] with
+         | Resp.Array (Some xs) ->
+           List.map (function Resp.Bulk (Some x) -> x | _ -> "?") xs
+         | _ -> [] in
+       List.mem "acl|users" (members "admin")
+       && List.mem "acl|users" (members "slow")
+       && List.mem "acl|users" (members "dangerous")));
+print_endline "redis tests OK"

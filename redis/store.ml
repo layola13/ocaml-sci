@@ -1045,7 +1045,7 @@ let acl_categories : (string * string list) list =
       "pubsub|numpat"; "pubsub|numsub"; "punsubscribe"; "subscribe";
       "unsubscribe"]);
     ("admin",
-     ["acl|cat"; "acl|list"; "bgsave"; "client|kill"; "client|list"; "client|pause";
+     ["acl|cat"; "acl|list"; "acl|users"; "bgsave"; "client|kill"; "client|list"; "client|pause";
       "client|unblock"; "client|unpause"; "command"; "config|get";
       "config|help"; "config|set"; "dbsize"; "info"; "lastsave";
       "memory|doctor"; "memory|help"; "memory|malloc-stats";
@@ -1058,7 +1058,7 @@ let acl_categories : (string * string list) list =
       "scard"; "select"; "setbit"; "sismember"; "strlen"; "ttl";
       "type"; "zcard"; "zscore"]);
     ("slow",
-     ["acl|cat"; "acl|list"; "bgsave"; "bitcount"; "bitop"; "client|kill";
+     ["acl|cat"; "acl|list"; "acl|users"; "bgsave"; "bitcount"; "bitop"; "client|kill";
       "client|list"; "command"; "config|get"; "config|set"; "flushall";
       "flushdb"; "geosearch"; "hgetall"; "hkeys"; "hscan"; "hvals";
       "info"; "keys"; "lrange"; "memory|doctor"; "memory|malloc-stats";
@@ -1068,7 +1068,7 @@ let acl_categories : (string * string list) list =
       "zrange"; "zscan"; "zunion"]);
     ("blocking", ["brpoplpush"; "xread"; "xreadgroup"]);
     ("dangerous",
-     ["acl|cat"; "acl|list"; "bgsave"; "client|kill"; "config|get"; "config|set";
+     ["acl|cat"; "acl|list"; "acl|users"; "bgsave"; "client|kill"; "config|get"; "config|set";
       "flushall"; "flushdb"; "keys"; "slowlog|reset"; "sort"]);
     ("connection",
      ["auth"; "client|getname"; "client|help"; "client|id";
@@ -1127,16 +1127,38 @@ let acl_user_rule u =
     @ u.au_command_rules
     @ u.au_selectors in
   String.concat " " parts
-let acl_list () =
+let acl_sorted_users () =
   (* default first (as in Redis), remaining users sorted by name *)
   let users = Hashtbl.fold (fun _ u acc -> u :: acc) acl_users [] in
-  let users =
-    List.sort (fun a b ->
-      match a.au_name = "default", b.au_name = "default" with
-      | true, false -> -1
-      | false, true -> 1
-      | _ -> String.compare a.au_name b.au_name) users in
-  Resp.Array (Some (List.map (fun u -> Resp.Bulk (Some (acl_user_rule u))) users))
+  List.sort (fun a b ->
+    match a.au_name = "default", b.au_name = "default" with
+    | true, false -> -1
+    | false, true -> 1
+    | _ -> String.compare a.au_name b.au_name) users
+let acl_list () =
+  Resp.Array (Some (List.map (fun u -> Resp.Bulk (Some (acl_user_rule u)))
+                      (acl_sorted_users ())))
+let acl_users_resp () =
+  (* ACL USERS: one flat field/value array per registered user, every
+     field rendered from the registry (flags derived from the actual
+     patterns/rules, not hardcoded), default first. *)
+  let bulk s = Resp.Bulk (Some s) in
+  let describe u =
+    let flags =
+      [ if u.au_enabled then "on" else "off" ]
+      @ (if u.au_channel_patterns = ["*"] then ["allchannels"] else [])
+      @ (if List.mem "+@all" u.au_command_rules then ["allcommands"] else [])
+      @ (if u.au_key_patterns = ["*"] then ["allkeys"] else []) in
+    Resp.Array (Some [
+      bulk "flags"; Resp.Array (Some (List.map bulk flags));
+      bulk "passwords"; Resp.Array (Some (List.map bulk u.au_password_hashes));
+      bulk "commands"; bulk (String.concat " " u.au_command_rules);
+      bulk "keys";
+      bulk (String.concat " " (List.map (fun p -> "~" ^ p) u.au_key_patterns));
+      bulk "channels";
+      bulk (String.concat " " (List.map (fun p -> "&" ^ p) u.au_channel_patterns));
+      bulk "selectors"; Resp.Array (Some (List.map bulk u.au_selectors)) ]) in
+  Resp.Array (Some (List.map describe (acl_sorted_users ())))
 let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k::_ -> ignore (expired k); purge_hexpiry k | _ -> ()); match List.map String.uppercase_ascii args, args with
  | "PING"::_, [_] -> Resp.Simple "PONG"
  | "PING"::_, [_; v] -> Resp.Bulk (Some v)
@@ -1774,7 +1796,7 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
  | "ACL"::"CAT"::_, _::_::rest -> acl_cat rest
  | "ACL"::"WHOAMI"::_, [_;_] -> Resp.Bulk (Some !global_user)
  | "ACL"::"LIST"::_, [_;_] -> acl_list ()
- | "ACL"::"USERS"::_, [_;_] -> Resp.Array (Some (Hashtbl.fold (fun _ u acc -> Resp.Array (Some [Resp.Bulk (Some "flags");Resp.Array (Some [Resp.Bulk (Some (if u.au_enabled then "on" else "off"));Resp.Bulk (Some "allchannels");Resp.Bulk (Some "allcommands");Resp.Bulk (Some "allkeys")]);Resp.Bulk (Some "passwords");Resp.Array (Some (List.map (fun h->Resp.Bulk (Some h)) u.au_password_hashes));Resp.Bulk (Some "commands");Resp.Bulk (Some "+@all");Resp.Bulk (Some "keys");Resp.Bulk (Some "~*");Resp.Bulk (Some "channels");Resp.Bulk (Some "&*");Resp.Bulk (Some "selectors");Resp.Array (Some [])])::acc) acl_users []))
+ | "ACL"::"USERS"::_, [_;_] -> acl_users_resp ()
  | "ACL"::_, _ -> Resp.Error "ERR syntax error"
  | "SLOWLOG"::_, _ -> Resp.Array (Some [])
  | "CONFIG"::"GET"::_, _::_::pat::[] ->
