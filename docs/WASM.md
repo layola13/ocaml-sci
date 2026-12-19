@@ -1638,3 +1638,42 @@ test_wasm 76/76，
 缺口 0。契约项仍等
 裁决。详见
 RESULT-WASM-UNIT96.md。
+
+## unit97 load 编译速度
+
+97a 定价（423 输入
+3 次中位聚合）：
+load 550 = emit 256
+（classify 223）+
+collect_file 167
+（read_io 65/split
+28/import_scan 10/
+resolve 7）+
+check_forbidden 78 +
+collect_macros 36。
+97b classify：
+first_word 扫描、
+parse_value cast
+检查免 split_ws、
+lhs 单名快路径，
+string_index check
+81.8→77.5ms。
+97c check_forbidden
+融合 strip_comment
+（双引号状态保历史
+esc 语义）+ brace
+早退，normalize
+快路径，env/cwd
+缓存。
+97d read_file_lines
+Unix 直读；startup
+14.6ms/进程为 24MB
+二进制 page-in 界，
+release/strip 无
+收益披露。
+发射字节哈希全程
+不变，普查 1942/1942，
+test_wasm 76/76，
+缺口 0。契约项仍等
+裁决。详见
+RESULT-WASM-UNIT97.md。
