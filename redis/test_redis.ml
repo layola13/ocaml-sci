@@ -2629,4 +2629,49 @@ check "function-kill-real"
    && Store.exec ["FCALL"; "kill_stats"; "0"]
         = bulk "kill_stats|FCALL|kill_stats|number"
    && Store.exec ["FUNCTION"; "FLUSH"] = Resp.Simple "OK");
-check "function-stats-real" (match Store.exec ["FUNCTION";"STATS"] with Resp.Array (Some l)->List.length l>=2|_->false);print_endline "redis tests OK"
+check "function-stats-real" (match Store.exec ["FUNCTION";"STATS"] with Resp.Array (Some l)->List.length l>=2|_->false);
+check "function-help-real"
+  (let bulk s = Resp.Bulk (Some s) in
+   let expected =
+     Resp.Array (Some (List.map bulk
+       ["FUNCTION <subcommand> [<arg> ...]. Subcommands are:";
+        "DELETE <library-name>\n    Delete the library and all its functions.";
+        "DUMP\n    Return a serialized payload representing the loaded libraries. The payload can be used with FUNCTION RESTORE.";
+        "FLUSH [ASYNC|SYNC]\n    Delete all libraries.";
+        "HELP\n    Print this help.";
+        "KILL\n    Kill the currently executing function.";
+        "LIST [LIBRARYNAME <library-name-pattern>] [WITHCODE]\n    Return information about all libraries.";
+        "LOAD [REPLACE] <function-code>\n    Create a library with the given code. Note that the library name is extracted from the code and not provided as an argument.";
+        "RESTORE <payload> [FLUSH|APPEND|REPLACE]\n    Restore libraries from the given payload.";
+        "STATS\n    Return information about the currently running function and available engines."])) in
+   Store.exec ["FUNCTION"; "FLUSH"] = Resp.Simple "OK"
+   && Store.exec ["FUNCTION"; "HELP"] = expected
+   && Store.exec ["function"; "help"] = expected
+   && Store.exec ["FuNcTiOn"; "HeLp"] = expected
+   && Store.exec ["FUNCTION"; "HELP"; "extra"]
+        = Resp.Error "ERR syntax error"
+   && Store.exec ["FUNCTION"; "HELP"; "x"; "y"]
+        = Resp.Error "ERR syntax error"
+   (* help does not mutate the library registry *)
+   && Store.exec ["FUNCTION"; "LOAD";
+                  "#!lua name=helplib\nredis.register_function('help_fn', function() return 'alive' end)\n"]
+        = bulk "helplib"
+   && (let before = Store.exec ["FUNCTION"; "LIST"] in
+       Store.exec ["FUNCTION"; "HELP"] = expected
+       && Store.exec ["FUNCTION"; "LIST"] = before)
+   && Store.exec ["FCALL"; "help_fn"; "0"] = bulk "alive"
+   (* same reply on a connection *)
+   && (let c = Store.make_conn () in
+       Store.exec_conn c ["function"; "help"] = expected
+       && Store.exec_conn c ["FUNCTION"; "HELP"; "extra"]
+            = Resp.Error "ERR syntax error")
+   (* function|help ACL categories: @slow/@scripting, not @dangerous *)
+   && (let members cat = match Store.exec ["ACL"; "CAT"; cat] with
+         | Resp.Array (Some xs) ->
+           List.map (function Resp.Bulk (Some x) -> x | _ -> "?") xs
+         | _ -> [] in
+       List.mem "function|help" (members "slow")
+       && List.mem "function|help" (members "scripting")
+       && not (List.mem "function|help" (members "dangerous")))
+   && Store.exec ["FUNCTION"; "FLUSH"] = Resp.Simple "OK");
+print_endline "redis tests OK"

@@ -1757,15 +1757,15 @@ let function_command args =
      | "HELP", [] ->
        Resp.Array (Some (List.map (fun s -> Resp.Bulk (Some s)) [
          "FUNCTION <subcommand> [<arg> ...]. Subcommands are:";
-         "DELETE <library-name>\n    Delete a library.";
-         "DUMP\n    Return a serialized payload of all libraries.";
+         "DELETE <library-name>\n    Delete the library and all its functions.";
+         "DUMP\n    Return a serialized payload representing the loaded libraries. The payload can be used with FUNCTION RESTORE.";
          "FLUSH [ASYNC|SYNC]\n    Delete all libraries.";
-         "HELP\n    Return this help.";
+         "HELP\n    Print this help.";
          "KILL\n    Kill the currently executing function.";
          "LIST [LIBRARYNAME <library-name-pattern>] [WITHCODE]\n    Return information about all libraries.";
-         "LOAD [REPLACE] <function-code>\n    Create a library with the given code.";
-         "RESTORE <payload> [FLUSH|APPEND|REPLACE]\n    Restore libraries from a DUMP payload.";
-         "STATS\n    Return information about the function engines." ]))
+         "LOAD [REPLACE] <function-code>\n    Create a library with the given code. Note that the library name is extracted from the code and not provided as an argument.";
+         "RESTORE <payload> [FLUSH|APPEND|REPLACE]\n    Restore libraries from the given payload.";
+         "STATS\n    Return information about the currently running function and available engines." ]))
      | _ -> Resp.Error "ERR syntax error")
   | [] -> Resp.Error "ERR syntax error"
 (* FCALL / FCALL_RO: execute a registered function.  There is no
