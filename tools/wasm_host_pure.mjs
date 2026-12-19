@@ -8251,7 +8251,8 @@ export function makePureEnv(H) {
     for (let i = 0; i < chunks.length; i++)
       if (chunks[i][2].split(" ").includes(name)) {
         build(i);
-        return built[name];
+        if (name in built) return built[name];
+        break;
       }
     for (let i = 0; i < chunks.length; i++) build(i);
     return built[name];

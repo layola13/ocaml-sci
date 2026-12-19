@@ -23,6 +23,18 @@
 
 let version_string = "ocaml-sci 0.1.0"
 
+(* Compile-speed (unit 101b): the flattener/emitters are allocation
+   heavy; a 1M-word minor heap measured string_index check -5%,
+   963 check -6%, string_index build-wasm -10% vs the 256K default,
+   small inputs flat (tools/wasm_compile_pricing.py). 4M words
+   regressed (page-in/cache), so stay at 1M. An explicit
+   OCAMLRUNPARAM always wins. *)
+let () =
+  match Sys.getenv_opt "OCAMLRUNPARAM" with
+  | Some _ -> ()
+  | None ->
+      Gc.set { (Gc.get ()) with Gc.minor_heap_size = 1_048_576 }
+
 let usage =
   "usage: sa <command> [options]\n\
   \n\

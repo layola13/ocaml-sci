@@ -26,12 +26,16 @@ const fsErrCodeRaw = (code) =>
   : code === "EINVAL" || code === "EFAULT" ? 1
   : code === "EBADF" ? 2 : code === "ENOMEM" ? 5 : 6;
 
-export function makeNetEnv(H) {
-  // H: { memBytes, memStr, hostAlloc, storeU64, storeU32, loadU64,
-  //      allocHandle, callEntry, sleepMs }
-  const { memBytes, memStr, hostAlloc, storeU64, storeU32, loadU64,
-          allocHandle, callEntry, sleepMs, probeAlloc, probeEntry,
-          probeDelete, packSettings, fsFiles, FS, noteErrno } = H;
+// Unit 100c startup: family sections are top-level chunk
+// functions behind a lazy proxy (same pattern as pure, unit
+// 100b); first net call compiles only its family instead of the
+// whole makeNetEnv body (~11ms measured, unit 100a). Shared
+// helpers/state pass through S (deps build first); env is the
+// proxy itself, so env.sa_* self-calls build their chunk on
+// demand. Chunk key sets are disjoint; a stale name index only
+// loses speed (unknown names / enumeration build all chunks).
+function netChunk0(H, S, env, builtEnv) {
+  const { memBytes, memStr, hostAlloc, storeU64, storeU32, loadU64, allocHandle, callEntry, sleepMs, probeAlloc, probeEntry, probeDelete, packSettings, fsFiles, FS, noteErrno } = H;
   const fsErrCode = (code) => {
     noteErrno?.({ code });
     return fsErrCodeRaw(code);
@@ -284,6 +288,11 @@ export function makeNetEnv(H) {
     return h;
   };
 
+  Object.assign(S, { asyncOps, clients, closeConn, fsErrCode, headerList, httpDo, httpDoOnce, intern, lookupHeader, newReq, profileOk, proxyOk, readBody, readExact, readMore, readUntilHeaders, readerOf, readersH, reason, reqs, resps, sendReq, servers, sreqs, sresps, sseH, storePtrLen, streamWriteAll, wsH });
+}
+function netChunk1(H, S, env, builtEnv) {
+  const { memBytes, memStr, hostAlloc, storeU64, storeU32, loadU64, allocHandle, callEntry, sleepMs, probeAlloc, probeEntry, probeDelete, packSettings, fsFiles, FS, noteErrno } = H;
+  const { asyncOps, clients, closeConn, headerList, httpDo, httpDoOnce, intern, lookupHeader, newReq, profileOk, proxyOk, readBody, readExact, readUntilHeaders, readerOf, readersH, reason, reqs, resps, sendReq, servers, sreqs, sresps, sseH, storePtrLen, streamWriteAll, tlsGlobalCaFiles, tlsReadFile, wsH } = S;
   // ---- websocket framing (interp client/server read/write) ----
   const wsWriteFrame = (id, opcode, payload, masked) => {
     const plen = payload.length;
@@ -414,7 +423,7 @@ export function makeNetEnv(H) {
     return 0n;
   };
 
-  const env = {
+  Object.assign(builtEnv, {
     // ---- http client ----
     sa_http_client_new(useTls, out) {
       if (out === 0n) return 2n;
@@ -1324,7 +1333,7 @@ export function makeNetEnv(H) {
       closeConn(ws.id);
       return 0n;
     },
-  };
+  });
 
   function serverStart(srv, hostPtr, hostLen, port, v2) {
     const s = servers.get(Number(srv));
@@ -1542,6 +1551,10 @@ export function makeNetEnv(H) {
     } catch { return v2 ? 6n : 2n; }
   }
 
+}
+function netChunk2(H, S, env, builtEnv) {
+  const { memBytes, memStr, hostAlloc, storeU64, storeU32, loadU64, allocHandle, callEntry, sleepMs, probeAlloc, probeEntry, probeDelete, packSettings, fsFiles, FS, noteErrno } = H;
+  const { httpDo, storePtrLen } = S;
   // ---- sse turn (LLM streaming; interp parser mirrored) ----
   const sseTurn = (ex, a) => {
     const [urlPtr, urlLen, bPtr, bLen, kPtr, kLen, apiMode,
@@ -1678,6 +1691,10 @@ export function makeNetEnv(H) {
   env.sa_http_client_sse_turn = (...a) => sseTurn(false, a);
   env.sa_http_client_sse_turn_ex = (...a) => sseTurn(true, a);
 
+}
+function netChunk3(H, S, env, builtEnv) {
+  const { memBytes, memStr, hostAlloc, storeU64, storeU32, loadU64, allocHandle, callEntry, sleepMs, probeAlloc, probeEntry, probeDelete, packSettings, fsFiles, FS, noteErrno } = H;
+  const { closeConn, fsErrCode, intern, readExact, readMore, readerOf, streamWriteAll } = S;
   // ---- net tcp/udp/addr ----
   const streams = new Map();   // h -> {id, opts:{}}
   const listeners = new Map(); // h -> {id, local}
@@ -1780,7 +1797,7 @@ export function makeNetEnv(H) {
     storeU64(outLen, BigInt(buf.length));
     return 1n;
   };
-  Object.assign(env, {
+  Object.assign(builtEnv, {
     sa_net_tcp_connect(hostPtr, hostLen, port) {
       const host = memStr(hostPtr, hostLen);
       const r = rpc({ op: "connect", host, port: Number(port) });
@@ -2198,7 +2215,7 @@ export function makeNetEnv(H) {
       return 0n;
     } catch { return 6n; }
   };
-  Object.assign(env, {
+  Object.assign(builtEnv, {
     sa_std_last_error: () => H.getStdLastError(),
     sa_std_net_error_code_from_status: (s) => BigInt(errFromStatus(Number(s))),
     sa_std_net_error_code_from_posix_errno: (e) => BigInt(errFromPosix(Number(e))),
@@ -2355,6 +2372,36 @@ export function makeNetEnv(H) {
     if (e.kind === "unix-dgram") rpc({ op: "udgram_close", id: e.id }, 5000);
     else if (e.id !== undefined) closeConn(e.id);
   }
+  function streamOpt(sh, key, v) {
+    const s = streams.get(Number(sh));
+    if (!s) return 2n;
+    s.opts[key] = v;
+    return 0n;
+  }
+  function udpRecv(sh, buf, cap, peek, outAddr) {
+    const u = udps.get(Number(sh));
+    if (!u) return -2n;
+    const r = rpc({ op: "udp_recv", id: u.id, max: Number(cap), peek },
+                  BLOCK_CAP_MS);
+    if (r.error || r.timeout) return -6n;
+    const data = Buffer.from(r.data, "base64");
+    if (data.length > 0) H.writeMem(buf, data);
+    if (outAddr !== null && outAddr !== undefined && outAddr !== 0n)
+      storeU64(outAddr, BigInt(allocAddr(
+        { address: r.address, port: r.port, family: r.family })));
+    return BigInt(data.length);
+  }
+  function udpOpt(sh, key, v) {
+    const u = udps.get(Number(sh));
+    if (!u) return 2n;
+    u.opts[key] = v;
+    return 0n;
+  }
+  Object.assign(S, { addrs, allocAddr, closeEntry, listeners, optGet, optSet, resolveHost, sockoptBytes, storeOut, storeOut32, streamOpt, streams, udpOpt, udpRecv, udps, unixAddrs });
+}
+function netChunk4(H, S, env, builtEnv) {
+  const { memBytes, memStr, hostAlloc, storeU64, storeU32, loadU64, allocHandle, callEntry, sleepMs, probeAlloc, probeEntry, probeDelete, packSettings, fsFiles, FS, noteErrno } = H;
+  const { addrs, allocAddr, fsErrCode, listeners, optGet, optSet, readMore, readerOf, resolveHost, sockoptBytes, storeOut, storeOut32, streamOpt, streamWriteAll, streams, udpOpt, udpRecv, udps, unixAddrs } = S;
   // ---- 9b: tcp core ----
   const connectAddr = (a, timeoutMs) => {
     const host = a.scope ? `${a.address}%${a.scope}` : a.address;
@@ -2388,7 +2435,7 @@ export function makeNetEnv(H) {
     }
     return out;
   };
-  Object.assign(env, {
+  Object.assign(builtEnv, {
     sa_std_net_tcp_connect(hostPtr, hostLen, port, outHandle) {
       storeOut(outHandle, 0);
       const a = resolveHost(memStr(hostPtr, hostLen), Number(port));
@@ -2673,7 +2720,7 @@ export function makeNetEnv(H) {
       return got;
     } catch { return -1; }
   };
-  Object.assign(env, {
+  Object.assign(builtEnv, {
     sa_term_epoll_create(flags, out) {
       if (BigInt(out) === 0n) return 1n;
       storeU64(out, 0n);
@@ -2842,7 +2889,7 @@ export function makeNetEnv(H) {
           "sa_std_net_tcp_listener_ttl", "ttl");
   optPair("sa_std_net_tcp_listener_set_only_v6",
           "sa_std_net_tcp_listener_only_v6", "onlyv6");
-  Object.assign(env, {
+  Object.assign(builtEnv, {
     sa_std_net_tcp_stream_set_linger(h, enabled, timeoutNs) {
       optSet(h, "linger_on", enabled);
       optSet(h, "linger_ns", timeoutNs);
@@ -3019,7 +3066,7 @@ export function makeNetEnv(H) {
           "sa_std_net_udp_multicast_hops_v6", "mhops6");
   optPair("sa_std_net_udp_set_only_v6",
           "sa_std_net_udp_only_v6", "onlyv6");
-  Object.assign(env, {
+  Object.assign(builtEnv, {
     sa_std_net_udp_bind(hostPtr, hostLen, port, outHandle) {
       storeOut(outHandle, 0);
       const host = memStr(hostPtr, hostLen);
@@ -3395,7 +3442,7 @@ export function makeNetEnv(H) {
     storeOut(outGid, process.getgid ? process.getgid() : 0);
     return 0n;
   };
-  Object.assign(env, {
+  Object.assign(builtEnv, {
     sa_std_net_unix_listen(pathPtr, pathLen, outHandle) {
       storeOut(outHandle, 0);
       const path = memBytes(pathPtr, pathLen).toString("latin1");
@@ -3670,31 +3717,16 @@ export function makeNetEnv(H) {
       return peerCred(outPid, outUid, outGid);
     },
   });
-  function streamOpt(sh, key, v) {
-    const s = streams.get(Number(sh));
-    if (!s) return 2n;
-    s.opts[key] = v;
-    return 0n;
-  }
-  function udpOpt(sh, key, v) {
-    const u = udps.get(Number(sh));
-    if (!u) return 2n;
-    u.opts[key] = v;
-    return 0n;
-  }
-  function udpRecv(sh, buf, cap, peek, outAddr) {
-    const u = udps.get(Number(sh));
-    if (!u) return -2n;
-    const r = rpc({ op: "udp_recv", id: u.id, max: Number(cap), peek },
-                  BLOCK_CAP_MS);
-    if (r.error || r.timeout) return -6n;
-    const data = Buffer.from(r.data, "base64");
-    if (data.length > 0) H.writeMem(buf, data);
-    if (outAddr !== null && outAddr !== undefined && outAddr !== 0n)
-      storeU64(outAddr, BigInt(allocAddr(
-        { address: r.address, port: r.port, family: r.family })));
-    return BigInt(data.length);
-  }
+  // streamOpt moved to netChunk3 (unit 100c)
+
+  // udpOpt moved to netChunk3 (unit 100c)
+
+  // udpRecv moved to netChunk3 (unit 100c)
+
+}
+function netChunk5(H, S, env, builtEnv) {
+  const { memBytes, memStr, hostAlloc, storeU64, storeU32, loadU64, allocHandle, callEntry, sleepMs, probeAlloc, probeEntry, probeDelete, packSettings, fsFiles, FS, noteErrno } = H;
+  const { closeConn, readMore, readerOf, streamWriteAll } = S;
   // ---- http2 h2c client (unit 10c; interp client_request) ----
   const HUFF = [[0x1ff8,13],[0x7fffd8,23],[0xfffffe2,28],[0xfffffe3,28],[0xfffffe4,28],[0xfffffe5,28],[0xfffffe6,28],[0xfffffe7,28],[0xfffffe8,28],[0xffffea,24],[0x3ffffffc,30],[0xfffffe9,28],[0xfffffea,28],[0x3ffffffd,30],[0xfffffeb,28],[0xfffffec,28],[0xfffffed,28],[0xfffffee,28],[0xfffffef,28],[0xffffff0,28],[0xffffff1,28],[0xffffff2,28],[0x3ffffffe,30],[0xffffff3,28],[0xffffff4,28],[0xffffff5,28],[0xffffff6,28],[0xffffff7,28],[0xffffff8,28],[0xffffff9,28],[0xffffffa,28],[0xffffffb,28],[0x14,6],[0x3f8,10],[0x3f9,10],[0xffa,12],[0x1ff9,13],[0x15,6],[0xf8,8],[0x7fa,11],[0x3fa,10],[0x3fb,10],[0xf9,8],[0x7fb,11],[0xfa,8],[0x16,6],[0x17,6],[0x18,6],[0x0,5],[0x1,5],[0x2,5],[0x19,6],[0x1a,6],[0x1b,6],[0x1c,6],[0x1d,6],[0x1e,6],[0x1f,6],[0x5c,7],[0xfb,8],[0x7ffc,15],[0x20,6],[0xffb,12],[0x3fc,10],[0x1ffa,13],[0x21,6],[0x5d,7],[0x5e,7],[0x5f,7],[0x60,7],[0x61,7],[0x62,7],[0x63,7],[0x64,7],[0x65,7],[0x66,7],[0x67,7],[0x68,7],[0x69,7],[0x6a,7],[0x6b,7],[0x6c,7],[0x6d,7],[0x6e,7],[0x6f,7],[0x70,7],[0x71,7],[0x72,7],[0xfc,8],[0x73,7],[0xfd,8],[0x1ffb,13],[0x7fff0,19],[0x1ffc,13],[0x3ffc,14],[0x22,6],[0x7ffd,15],[0x3,5],[0x23,6],[0x4,5],[0x24,6],[0x5,5],[0x25,6],[0x26,6],[0x27,6],[0x6,5],[0x74,7],[0x75,7],[0x28,6],[0x29,6],[0x2a,6],[0x7,5],[0x2b,6],[0x76,7],[0x2c,6],[0x8,5],[0x9,5],[0x2d,6],[0x77,7],[0x78,7],[0x79,7],[0x7a,7],[0x7b,7],[0x7ffe,15],[0x7fc,11],[0x3ffd,14],[0x1ffd,13],[0xffffffc,28],[0xfffe6,20],[0x3fffd2,22],[0xfffe7,20],[0xfffe8,20],[0x3fffd3,22],[0x3fffd4,22],[0x3fffd5,22],[0x7fffd9,23],[0x3fffd6,22],[0x7fffda,23],[0x7fffdb,23],[0x7fffdc,23],[0x7fffdd,23],[0x7fffde,23],[0xffffeb,24],[0x7fffdf,23],[0xffffec,24],[0xffffed,24],[0x3fffd7,22],[0x7fffe0,23],[0xffffee,24],[0x7fffe1,23],[0x7fffe2,23],[0x7fffe3,23],[0x7fffe4,23],[0x1fffdc,21],[0x3fffd8,22],[0x7fffe5,23],[0x3fffd9,22],[0x7fffe6,23],[0x7fffe7,23],[0xffffef,24],[0x3fffda,22],[0x1fffdd,21],[0xfffe9,20],[0x3fffdb,22],[0x3fffdc,22],[0x7fffe8,23],[0x7fffe9,23],[0x1fffde,21],[0x7fffea,23],[0x3fffdd,22],[0x3fffde,22],[0xfffff0,24],[0x1fffdf,21],[0x3fffdf,22],[0x7fffeb,23],[0x7fffec,23],[0x1fffe0,21],[0x1fffe1,21],[0x3fffe0,22],[0x1fffe2,21],[0x7fffed,23],[0x3fffe1,22],[0x7fffee,23],[0x7fffef,23],[0xfffea,20],[0x3fffe2,22],[0x3fffe3,22],[0x3fffe4,22],[0x7ffff0,23],[0x3fffe5,22],[0x3fffe6,22],[0x7ffff1,23],[0x3ffffe0,26],[0x3ffffe1,26],[0xfffeb,20],[0x7fff1,19],[0x3fffe7,22],[0x7ffff2,23],[0x3fffe8,22],[0x1ffffec,25],[0x3ffffe2,26],[0x3ffffe3,26],[0x3ffffe4,26],[0x7ffffde,27],[0x7ffffdf,27],[0x3ffffe5,26],[0xfffff1,24],[0x1ffffed,25],[0x7fff2,19],[0x1fffe3,21],[0x3ffffe6,26],[0x7ffffe0,27],[0x7ffffe1,27],[0x3ffffe7,26],[0x7ffffe2,27],[0xfffff2,24],[0x1fffe4,21],[0x1fffe5,21],[0x3ffffe8,26],[0x3ffffe9,26],[0xffffffd,28],[0x7ffffe3,27],[0x7ffffe4,27],[0x7ffffe5,27],[0xfffec,20],[0xfffff3,24],[0xfffed,20],[0x1fffe6,21],[0x3fffe9,22],[0x1fffe7,21],[0x1fffe8,21],[0x7ffff3,23],[0x3fffea,22],[0x3fffeb,22],[0x1ffffee,25],[0x1ffffef,25],[0xfffff4,24],[0xfffff5,24],[0x3ffffea,26],[0x7ffff4,23],[0x3ffffeb,26],[0x7ffffe6,27],[0x3ffffec,26],[0x3ffffed,26],[0x7ffffe7,27],[0x7ffffe8,27],[0x7ffffe9,27],[0x7ffffea,27],[0x7ffffeb,27],[0xffffffe,28],[0x7ffffec,27],[0x7ffffed,27],[0x7ffffee,27],[0x7ffffef,27],[0x7fffff0,27],[0x3ffffee,26],[0x3fffffff,30]];
   const huffMap = new Map(HUFF.map(([c, l], i) => [`${l}:${c}`, i]));
@@ -4040,11 +4072,11 @@ export function makeNetEnv(H) {
       return -22n;
     }
   };
-  Object.assign(env, {
+  Object.assign(builtEnv, {
     sa_std_http2_client_request: h2ClientRequest(false),
     sa_std_http2_client_request_with_settings: h2ClientRequest(true),
   });
-  Object.assign(env, {
+  Object.assign(builtEnv, {
     sa_netx_init(cap, reactors) {
       const r = Number(reactors);
       if (cap === 0n || r === 0 || netx.init || cap > 4294967295n || cap < 0n)
@@ -4184,6 +4216,10 @@ export function makeNetEnv(H) {
     return bad ? 2n : 0n;
   }
 
+}
+function netChunk6(H, S, env, builtEnv) {
+  const { memBytes, memStr, hostAlloc, storeU64, storeU32, loadU64, allocHandle, callEntry, sleepMs, probeAlloc, probeEntry, probeDelete, packSettings, fsFiles, FS, noteErrno } = H;
+  const { closeEntry, listeners, streams, tlsGlobalCaFiles, tlsReadFile, udps } = S;
   // ---- unit 42: sa_std_tls family (client/server/shaped) ----
   // Semantics mirror interp tls dispatch: status 0 / -1 unsupported
   // / -5 io / -22 invalid / -100 verify; out slots zeroed first
@@ -4202,9 +4238,7 @@ export function makeNetEnv(H) {
     "UNABLE_TO_DECRYPT_CERT_SIGNATURE", "UNABLE_TO_DECODE_ISSUER_PUBLIC_KEY",
     "PATH_LENGTH_EXCEEDED", "HOSTNAME_MISMATCH"]);
   const tlsErrCode = (code) => TLS_VERIFY_CODES.has(code) ? -100n : -5n;
-  const tlsReadFile = (path) => {
-    try { return FS().readFileSync(path, "utf8"); } catch { return null; }
-  };
+  // tlsReadFile moved to makeNetEnv prelude (unit 100c)
   const pemCertCount = (pem) =>
     (pem.match(/-----BEGIN CERTIFICATE-----/g) || []).length;
   // interp tls_pem_validate: at least one CERTIFICATE block with
@@ -4297,7 +4331,7 @@ export function makeNetEnv(H) {
   const rawFds = new Map(); // into_raw handle -> stream entry
   const rawFiles = new Map(); // into_raw handle -> fs file entry
   const tlsCfgs = new Map();
-  const tlsGlobalCaFiles = [];
+  // tlsGlobalCaFiles lives in prelude S (unit 100c)
   const tlsConns = new Map(); // h -> {id, dead, protocol, cipher, alpn, certs, hello}
   // interp tls_effective_cfg: returns {req} or {code}
   const tlsClientReq = (host, cfg) => {
@@ -4408,7 +4442,7 @@ export function makeNetEnv(H) {
     rpc({ op: "tls_close", id: s.id }, 5000);
     return 0n;
   };
-  Object.assign(env, {
+  Object.assign(builtEnv, {
     sa_std_tls_client_supported: tlsSupported,
     sa_std_tls_client_status_json: tlsStatusJson("client",
       '{"module":"tls_client","backend":"std.crypto.tls",' +
@@ -4695,7 +4729,7 @@ export function makeNetEnv(H) {
     storeU64(out, BigInt(h));
     return 0n;
   };
-  Object.assign(env, {
+  Object.assign(builtEnv, {
     sa_std_tls_server_supported: tlsSupported,
     sa_std_tls_server_status_json: tlsStatusJson("server",
       '{"module":"tls_server","backend":"native-ocaml",' +
@@ -4818,6 +4852,11 @@ export function makeNetEnv(H) {
     },
   });
 
+  Object.assign(S, { negotiatedJson, peerChainJson, pemCertCount, rawFds, tlsBufferData, tlsBufferFree, tlsBufferLen, tlsCloseConn, tlsConns, tlsCtxCreate, tlsDial, tlsReadWrite, tlsSupported });
+}
+function netChunk7(H, S, env, builtEnv) {
+  const { memBytes, memStr, hostAlloc, storeU64, storeU32, loadU64, allocHandle, callEntry, sleepMs, probeAlloc, probeEntry, probeDelete, packSettings, fsFiles, FS, noteErrno } = H;
+  const { negotiatedJson, peerChainJson, pemCertCount, rawFds, streams, tlsBufferData, tlsBufferFree, tlsBufferLen, tlsCloseConn, tlsConns, tlsCtxCreate, tlsDial, tlsGlobalCaFiles, tlsReadFile, tlsReadWrite, tlsSupported, udps } = S;
   // ---- unit 50: sa_std_dtls family (server only) ----
   // Semantics mirror interp dtls dispatch + lib/dtls.ml session:
   // status 0 / -5 io+handshake / -22 invalid; out slots zeroed
@@ -4828,7 +4867,7 @@ export function makeNetEnv(H) {
   // worker (tools/wasm_dtls_bridge.cjs), node has no DTLS stack.
   const dtlsCtxs = new Map();
   const dtlsSessions = new Map();
-  Object.assign(env, {
+  Object.assign(builtEnv, {
     sa_std_dtls_supported: tlsSupported,
     sa_std_dtls_status_json(out) {
       if (out === 0n) return -22n;
@@ -5256,7 +5295,7 @@ export function makeNetEnv(H) {
     H.writeMem(buf, bytes.subarray(0, capN));
     return capN < bytes.length ? 9n : 0n;
   };
-  Object.assign(env, {
+  Object.assign(builtEnv, {
     sa_std_tls_shaped_supported: tlsSupported,
     sa_std_tls_shaped_buffer_data: tlsBufferData("shaped"),
     sa_std_tls_shaped_buffer_len: tlsBufferLen("shaped"),
@@ -5274,6 +5313,10 @@ export function makeNetEnv(H) {
     sa_std_tls_shaped_hello_ja4: tlsShapedHello("ja4"),
   });
 
+}
+function netChunk8(H, S, env, builtEnv) {
+  const { memBytes, memStr, hostAlloc, storeU64, storeU32, loadU64, allocHandle, callEntry, sleepMs, probeAlloc, probeEntry, probeDelete, packSettings, fsFiles, FS, noteErrno } = H;
+  const { closeConn, myFmtG17, readMore, readerOf, storePtrLen, streamWriteAll } = S;
   // ---- unit 51: sa_mysql family (wire protocol v10 client) ----
   // Semantics mirror interp mysql dispatch: status 0 ok, -1
   // unsupported (local infile), -5 io, -22 invalid, -101 server
@@ -5379,7 +5422,7 @@ export function makeNetEnv(H) {
     const mask = digest("sha256", [s2, salt]);
     return Buffer.from(s1.map((x, i) => x ^ mask[i]));
   };
-  Object.assign(env, {
+  Object.assign(builtEnv, {
     sa_mysql_supported(out) {
       if (out === 0n) return -22n;
       storeU32(out, 1);
@@ -5644,27 +5687,7 @@ export function makeNetEnv(H) {
     return [name, p[pos + 6], p.readUInt16LE(pos + 7)];
   };
   // OCaml Printf "%.17g"
-  const myFmtG17 = (f) => {
-    if (Number.isNaN(f)) return "nan";
-    if (!Number.isFinite(f)) return f > 0 ? "inf" : "-inf";
-    if (f === 0) return Object.is(f, -0) ? "-0" : "0";
-    const sign = f < 0 ? "-" : "";
-    const [mant, expS] = Math.abs(f).toExponential(16).split("e");
-    const exp = Number(expS);
-    let digits = mant.replace(".", "").replace(/0+$/, "");
-    if (digits === "") digits = "0";
-    if (exp < -4 || exp >= 17) {
-      const frac = digits.length > 1 ? "." + digits.slice(1) : "";
-      const es = (exp < 0 ? "-" : "+") +
-        String(Math.abs(exp)).padStart(2, "0");
-      return `${sign}${digits[0]}${frac}e${es}`;
-    }
-    if (exp >= digits.length - 1)
-      return sign + digits + "0".repeat(exp - digits.length + 1);
-    if (exp >= 0)
-      return `${sign}${digits.slice(0, exp + 1)}.${digits.slice(exp + 1)}`;
-    return `${sign}0.${"0".repeat(-exp - 1)}${digits}`;
-  };
+  // myFmtG17 moved to makeNetEnv prelude (unit 100c)
   const myDecodeBinary = (col, p, pos) => {
     const [, typeCode, flags] = col;
     const unsigned = (flags & 0x20) !== 0;
@@ -5858,7 +5881,7 @@ export function makeNetEnv(H) {
     c.dead = true;
     return e === MY_PROTO ? -102n : -5n;
   };
-  Object.assign(env, {
+  Object.assign(builtEnv, {
     sa_mysql_query(h, sptr, slen, out) {
       if (out === 0n) return -22n;
       storeU64(out, 0n);
@@ -5960,7 +5983,7 @@ export function makeNetEnv(H) {
     st.binds[i] = binding;
     return 0n;
   };
-  Object.assign(env, {
+  Object.assign(builtEnv, {
     sa_mysql_prepare(h, sptr, slen, out) {
       if (out === 0n) return -22n;
       storeU64(out, 0n);
@@ -6083,6 +6106,9 @@ export function makeNetEnv(H) {
     },
   });
 
+}
+function netChunk9(H, S, env, builtEnv) {
+  const { memBytes, memStr, hostAlloc, storeU64, storeU32, loadU64, allocHandle, callEntry, sleepMs, probeAlloc, probeEntry, probeDelete, packSettings, fsFiles, FS, noteErrno } = H;
   // ---- unit 43: sa_std_ssh family (client/sftp/server) ----
   // Semantics mirror interp ssh dispatch: status 0 ok, 1 invalid,
   // 2 bad handle, 3 not found, 4 access denied, 6 io, 7 net,
@@ -6114,7 +6140,7 @@ export function makeNetEnv(H) {
     return Buffer.concat(parts);
   };
   const sshRegisterBuffer = (buf) => BigInt(probeAlloc("ssh", buf));
-  Object.assign(env, {
+  Object.assign(builtEnv, {
     sa_std_ssh_supported(out) {
       if (out === 0n) return 1n;
       storeU32(out, 3);
@@ -6392,6 +6418,10 @@ export function makeNetEnv(H) {
       return 0n;
     },
   });
+}
+function netChunk10(H, S, env, builtEnv) {
+  const { memBytes, memStr, hostAlloc, storeU64, storeU32, loadU64, allocHandle, callEntry, sleepMs, probeAlloc, probeEntry, probeDelete, packSettings, fsFiles, FS, noteErrno } = H;
+  const { closeConn, myFmtG17, readMore, readerOf, streamWriteAll } = S;
   // ---- unit 54: sa_pg family (PostgreSQL wire v3 client) ----
   // Semantics mirror interp pg dispatch: status 0 ok, 1 invalid,
   // 2 unknown handle, 3 no result/no error/null cell, 6 io (exec/
@@ -6675,7 +6705,7 @@ export function makeNetEnv(H) {
       } else return 8;
     }
   };
-  Object.assign(env, {
+  Object.assign(builtEnv, {
     sa_pg_connect(hptr, hlen, portV, uptr, ulen, pptr, plen,
                   dptr, dlen, timeoutV, sslModeV, out) {
       if (out === 0n) return 1n;
@@ -6947,7 +6977,7 @@ export function makeNetEnv(H) {
     st.binds[index - 1] = value;
     return 0n;
   };
-  Object.assign(env, {
+  Object.assign(builtEnv, {
     sa_pg_prepare(h, sptr, slen, out) {
       if (out === 0n) return 1n;
       storeU64(out, 0n);
@@ -7057,5 +7087,83 @@ export function makeNetEnv(H) {
       }
     },
   });
-  return env;
+}
+export function makeNetEnv(H) {
+  const { FS } = H;
+  const S = { tlsGlobalCaFiles: [] };
+  const tlsReadFile = (path) => {
+    try { return FS().readFileSync(path, "utf8"); } catch { return null; }
+  };
+  const myFmtG17 = (f) => {
+    if (Number.isNaN(f)) return "nan";
+    if (!Number.isFinite(f)) return f > 0 ? "inf" : "-inf";
+    if (f === 0) return Object.is(f, -0) ? "-0" : "0";
+    const sign = f < 0 ? "-" : "";
+    const [mant, expS] = Math.abs(f).toExponential(16).split("e");
+    const exp = Number(expS);
+    let digits = mant.replace(".", "").replace(/0+$/, "");
+    if (digits === "") digits = "0";
+    if (exp < -4 || exp >= 17) {
+      const frac = digits.length > 1 ? "." + digits.slice(1) : "";
+      const es = (exp < 0 ? "-" : "+") +
+        String(Math.abs(exp)).padStart(2, "0");
+      return `${sign}${digits[0]}${frac}e${es}`;
+    }
+    if (exp >= digits.length - 1)
+      return sign + digits + "0".repeat(exp - digits.length + 1);
+    if (exp >= 0)
+      return `${sign}${digits.slice(0, exp + 1)}.${digits.slice(exp + 1)}`;
+    return `${sign}0.${"0".repeat(-exp - 1)}${digits}`;
+  };
+  Object.assign(S, { tlsReadFile, myFmtG17 });
+  const chunks = [
+    [netChunk0, [], ""],
+    [netChunk1, [0], "sa_http_client_new sa_http_client_new_v2 sa_http_client_new_with_profile sa_http_client_new_with_proxy sa_http_client_new_with_profile_proxy sa_http_client_req_new sa_http_client_req_new_v2 sa_http_client_req_new_joined sa_http_client_req_add_header sa_http_client_req_add_header_v2 sa_http_client_req_add_openai_auth sa_http_client_req_set_body sa_http_client_req_set_body_v2 sa_http_client_req_set_timeout_v2 sa_http_client_req_set_max_response_bytes_v2 sa_http_client_req_send sa_http_client_req_send_v2 sa_http_client_req_send_async sa_http_client_req_send_async_v2 sa_http_client_async_poll sa_http_client_async_poll_v2 sa_http_client_async_take_response sa_http_client_async_take_response_v2 sa_http_client_async_cancel_v2 sa_http_client_async_free sa_http_client_async_free_v2 sa_http_client_resp_status sa_http_client_resp_body_len sa_http_client_resp_body_ptr sa_http_client_resp_body_slice sa_http_client_resp_body_reader sa_http_client_resp_read_chunk sa_http_client_resp_get_header sa_http_client_resp_header_count sa_http_client_resp_header_at sa_http_fetch_bytes sa_http_client_resp_free sa_http_client_body_reader_free sa_http_client_req_free sa_http_client_free sa_http_client_sse_post sa_http_client_sse_read sa_http_client_sse_poll sa_http_client_sse_status sa_http_client_sse_free sa_http_client_sse_turn_free sa_http_client_sse_turn_free_all sa_http_client_websocket_connect sa_http_client_websocket_connect_v2 sa_http_client_websocket_connect_unix_v2 sa_http_client_req_websocket_connect_v2 sa_http_client_req_websocket_connect_unix_v2 sa_http_websocket_write sa_http_websocket_write_v2 sa_http_websocket_read sa_http_websocket_read_v2 sa_http_websocket_poll_v2 sa_http_websocket_close_v2 sa_http_websocket_free sa_http_websocket_free_v2 sa_std_ws_client_connect sa_std_ws_client_add_ca_file sa_std_ws_client_send_text sa_std_ws_client_send_binary sa_std_ws_client_ping sa_std_ws_client_recv sa_std_ws_client_close sa_http_server_new sa_http_server_new_v2 sa_http_server_start sa_http_server_start_v2 sa_http_server_accept sa_http_server_accept_v2 sa_http_server_try_ready_v2 sa_http_server_req_get_method sa_http_server_req_get_path sa_http_server_req_get_target_v2 sa_http_server_req_get_query_v2 sa_http_server_req_get_header sa_http_server_req_get_body sa_http_server_req_peer_addr_v2 sa_http_server_req_free sa_http_server_req_free_v2 sa_http_server_resp_stream_new sa_http_server_resp_stream_new_v2 sa_http_server_resp_new sa_http_server_resp_new_v2 sa_http_server_resp_add_header_v2 sa_http_server_resp_stream_add_header_v2 sa_http_server_resp_set_content_type sa_http_server_resp_send_head_v2 sa_http_server_resp_stream_write sa_http_server_resp_stream_write_v2 sa_http_server_resp_stream_flush sa_http_server_resp_stream_flush_v2 sa_http_server_resp_stream_end sa_http_server_resp_stream_end_v2 sa_http_server_resp_send sa_http_server_resp_send_v2 sa_http_server_resp_send_file_v2 sa_http_server_resp_stream_free sa_http_server_resp_stream_free_v2 sa_http_server_resp_free sa_http_server_resp_free_v2 sa_http_server_hist_v2 sa_http_server_hist_reset_v2 sa_http_server_free sa_http_server_free_v2 sa_http_server_set_max_body_bytes sa_http_server_stop_serving sa_http_server_serve_threaded sa_http_server_websocket_upgrade sa_http_server_websocket_upgrade_v2 sa_http_server_websocket_read sa_http_server_websocket_read_v2 sa_http_server_websocket_write sa_http_server_websocket_write_v2 sa_http_server_websocket_poll_v2 sa_http_server_websocket_close_v2 sa_http_server_websocket_free sa_http_server_websocket_free_v2"],
+    [netChunk2, [0], "sa_http_client_sse_turn sa_http_client_sse_turn_ex"],
+    [netChunk3, [0], "sa_net_tcp_connect sa_net_tcp_listener_bind sa_net_tcp_listener_accept sa_net_tcp_listener_local_addr sa_net_tcp_listener_close sa_net_tcp_stream_read sa_net_tcp_stream_read_exact sa_net_tcp_stream_write_all sa_net_tcp_stream_write sa_net_tcp_stream_peek sa_net_tcp_stream_flush sa_net_tcp_stream_shutdown sa_net_tcp_stream_close sa_net_tcp_stream_peer_addr sa_net_tcp_stream_set_read_timeout sa_net_tcp_stream_set_write_timeout sa_net_tcp_stream_set_ttl sa_net_tcp_stream_set_nodelay sa_net_tcp_stream_set_nonblocking sa_net_udp_bind sa_net_udp_connect sa_net_udp_local_addr sa_net_udp_send sa_net_udp_send_to sa_net_udp_recv sa_net_udp_peek sa_net_udp_recv_from sa_net_udp_peek_from sa_net_udp_set_read_timeout sa_net_udp_set_write_timeout sa_net_udp_set_broadcast sa_net_udp_set_ttl sa_net_udp_set_nonblocking sa_net_udp_join_multicast_v4 sa_net_udp_leave_multicast_v4 sa_net_udp_join_multicast_v6 sa_net_udp_leave_multicast_v6 sa_net_udp_set_multicast_loop_v4 sa_net_udp_set_multicast_ttl_v4 sa_net_udp_close sa_net_addr_host sa_net_addr_host_len sa_net_addr_port sa_net_addr_family sa_net_addr_scope_id sa_net_addr_free sa_net_unix_addr_kind sa_net_unix_addr_is_unnamed sa_net_unix_addr_path_ptr sa_net_unix_addr_path_len sa_net_unix_addr_abstract_ptr sa_net_unix_addr_abstract_len sa_net_unix_addr_free sa_net_ipv4_parse_ascii sa_net_ipv6_parse_ascii sa_net_socket_addr_v4_parse_ascii sa_net_socket_addr_v6_parse_ascii sa_net_ipv4_format_ascii sa_net_ipv6_format_ascii sa_net_socket_addr_v4_format_ascii sa_net_socket_addr_v6_format_ascii sa_std_last_error sa_std_net_error_code_from_status sa_std_net_error_code_from_posix_errno sa_std_net_error_code_from_wsa_error sa_std_net_error_code_from_native_error sa_std_net_error_platform sa_std_net_error_code_name sa_std_net_sha256_hex sa_std_net_ja3_hash sa_std_net_ja4_hash12 sa_std_net_hostname sa_std_net_interface_addresses_json sa_std_net_to_socket_addr_first sa_std_net_to_socket_addr_list sa_std_net_addr_list_next sa_std_net_addr_list_remaining sa_std_net_addr_list_reset sa_std_net_addr_list_free sa_std_net_addr_format sa_std_net_addr_reverse_lookup sa_std_close"],
+    [netChunk4, [0, 3], "sa_std_net_tcp_connect sa_std_net_tcp_connect_timeout sa_std_net_tcp_connect_timeout_all sa_std_net_tcp_connect_timeout_addr sa_std_net_tcp_listen sa_std_net_tcp_accept sa_std_net_tcp_accept_addr sa_std_net_tcp_listener_local_addr sa_std_net_tcp_stream_read sa_std_net_tcp_stream_peek sa_std_net_tcp_stream_write sa_std_net_tcp_stream_read_vectored sa_std_net_tcp_stream_write_vectored sa_std_net_tcp_stream_local_addr sa_std_net_tcp_stream_peer_addr sa_std_net_poll_wait sa_term_epoll_create sa_term_epoll_ctl sa_term_epoll_wait sa_term_epoll_close sa_std_net_tcp_stream_set_linger sa_std_net_tcp_stream_linger sa_std_net_tcp_stream_set_keepalive_params sa_std_net_tcp_listener_set_reuseaddr sa_std_net_tcp_listener_set_reuseport sa_std_net_tcp_stream_set_nonblocking sa_std_net_tcp_listener_set_nonblocking sa_std_net_tcp_stream_take_error sa_std_net_tcp_listener_take_error sa_std_net_tcp_stream_try_clone sa_std_net_tcp_listener_try_clone sa_std_net_tcp_stream_from_raw_fd sa_std_net_tcp_listener_from_raw_fd sa_std_net_tcp_stream_send_file sa_std_net_udp_bind sa_std_net_udp_connect sa_std_net_udp_connect_addr sa_std_net_udp_send sa_std_net_udp_send_to sa_std_net_udp_send_to_addr sa_std_net_udp_recv sa_std_net_udp_peek sa_std_net_udp_recv_from sa_std_net_udp_peek_from sa_std_net_udp_send_vectored sa_std_net_udp_send_to_vectored sa_std_net_udp_recv_from_vectored sa_std_net_udp_local_addr sa_std_net_udp_peer_addr sa_std_net_udp_set_nonblocking sa_std_net_udp_take_error sa_std_net_udp_try_clone sa_std_net_udp_from_raw_fd sa_std_net_udp_join_multicast_v4 sa_std_net_udp_leave_multicast_v4 sa_std_net_udp_join_multicast_v6 sa_std_net_udp_leave_multicast_v6 sa_std_net_udp_set_multicast_if_v4 sa_std_net_udp_multicast_if_v4 sa_std_net_udp_set_multicast_if_v6 sa_std_net_udp_multicast_if_v6 sa_std_net_udp_recv_msg sa_std_net_udp_recv_multi sa_std_net_socket_setsockopt sa_std_net_socket_getsockopt sa_std_net_socket_setsockopt_int sa_std_net_socket_getsockopt_int sa_std_net_raw_socket sa_std_net_unix_listen sa_std_net_unix_listen_addr sa_std_net_unix_accept sa_std_net_unix_accept_addr sa_std_net_unix_connect sa_std_net_unix_connect_addr sa_std_net_unix_pair sa_std_net_unix_addr_from_abstract_name sa_std_net_unix_addr_from_pathname sa_std_net_unix_listener_local_addr sa_std_net_unix_stream_local_addr sa_std_net_unix_stream_peer_addr sa_std_net_unix_listener_try_clone sa_std_net_unix_stream_try_clone sa_std_net_unix_listener_from_raw_fd sa_std_net_unix_stream_from_raw_fd sa_std_net_unix_stream_set_passcred sa_std_net_unix_stream_passcred sa_std_net_unix_stream_set_mark sa_std_net_unix_stream_peer_cred sa_std_net_unix_datagram_unbound sa_std_net_unix_datagram_bind sa_std_net_unix_datagram_bind_addr sa_std_net_unix_datagram_pair sa_std_net_unix_datagram_connect sa_std_net_unix_datagram_connect_addr sa_std_net_unix_datagram_try_clone sa_std_net_unix_datagram_from_raw_fd sa_std_net_unix_datagram_local_addr sa_std_net_unix_datagram_peer_addr sa_std_net_unix_datagram_set_passcred sa_std_net_unix_datagram_passcred sa_std_net_unix_datagram_set_mark sa_std_net_unix_datagram_shutdown sa_std_net_unix_datagram_send_to sa_std_net_unix_datagram_send_to_addr sa_std_net_unix_datagram_recv_from sa_std_net_unix_datagram_peek_from sa_std_net_unix_datagram_peer_cred sa_std_net_tcp_stream_set_read_timeout sa_std_net_tcp_stream_read_timeout sa_std_net_tcp_stream_set_write_timeout sa_std_net_tcp_stream_write_timeout sa_std_net_tcp_stream_set_nodelay sa_std_net_tcp_stream_nodelay sa_std_net_tcp_stream_set_ttl sa_std_net_tcp_stream_ttl sa_std_net_tcp_stream_set_recv_buffer_size sa_std_net_tcp_stream_recv_buffer_size sa_std_net_tcp_stream_set_send_buffer_size sa_std_net_tcp_stream_send_buffer_size sa_std_net_tcp_stream_set_quickack sa_std_net_tcp_stream_quickack sa_std_net_tcp_stream_set_deferaccept sa_std_net_tcp_stream_deferaccept sa_std_net_tcp_stream_set_keepalive sa_std_net_tcp_stream_keepalive sa_std_net_tcp_listener_set_ttl sa_std_net_tcp_listener_ttl sa_std_net_tcp_listener_set_only_v6 sa_std_net_tcp_listener_only_v6 sa_std_net_udp_set_read_timeout sa_std_net_udp_read_timeout sa_std_net_udp_set_write_timeout sa_std_net_udp_write_timeout sa_std_net_udp_set_broadcast sa_std_net_udp_broadcast sa_std_net_udp_set_ttl sa_std_net_udp_ttl sa_std_net_udp_set_recv_buffer_size sa_std_net_udp_recv_buffer_size sa_std_net_udp_set_send_buffer_size sa_std_net_udp_send_buffer_size sa_std_net_udp_set_multicast_loop_v4 sa_std_net_udp_multicast_loop_v4 sa_std_net_udp_set_multicast_ttl_v4 sa_std_net_udp_multicast_ttl_v4 sa_std_net_udp_set_multicast_loop_v6 sa_std_net_udp_multicast_loop_v6 sa_std_net_udp_set_multicast_hops_v6 sa_std_net_udp_multicast_hops_v6 sa_std_net_udp_set_only_v6 sa_std_net_udp_only_v6"],
+    [netChunk5, [0], "sa_std_http2_client_request sa_std_http2_client_request_with_settings sa_netx_init sa_netx_listen sa_netx_recv_ticket sa_netx_push_outbound sa_netx_broadcast sa_netx_close_slot sa_netx_shutdown"],
+    [netChunk6, [3], "sa_std_tls_client_supported sa_std_tls_client_status_json sa_std_tls_client_buffer_data sa_std_tls_client_buffer_len sa_std_tls_client_buffer_free sa_std_tls_client_config_new sa_std_tls_client_config_free sa_std_tls_client_config_set_server_name sa_std_tls_client_config_add_ca_file sa_std_tls_client_config_add_ca_memory sa_std_tls_client_config_set_insecure_no_verification sa_std_tls_client_config_set_verify_self_signed sa_std_tls_client_add_ca_file sa_std_tls_client_connect sa_std_tls_client_connect_config sa_std_tls_client_start_tls sa_std_tls_client_read sa_std_tls_client_write sa_std_tls_client_close sa_std_fd_into_raw sa_std_fd_as_raw sa_std_fd_from_raw sa_std_fd_dup sa_std_fd_dup_raw sa_std_fd_close_raw sa_std_fd_is_terminal sa_std_tls_client_peer_cert_json sa_std_tls_server_supported sa_std_tls_server_status_json sa_std_tls_server_buffer_data sa_std_tls_server_buffer_len sa_std_tls_server_buffer_free sa_std_tls_server_ctx_create sa_std_tls_server_ctx_create_memory sa_std_tls_server_ctx_free sa_std_tls_server_ctx_set_alpn sa_std_tls_server_ctx_require_client_cert sa_std_tls_server_ctx_set_version_bounds sa_std_tls_server_accept sa_std_tls_server_read sa_std_tls_server_write sa_std_tls_server_close sa_std_tls_server_negotiated_json sa_std_tls_server_peer_cert_chain_json sa_std_tls_server_session_verify_result"],
+    [netChunk7, [3, 6], "sa_std_dtls_supported sa_std_dtls_status_json sa_std_dtls_buffer_data sa_std_dtls_buffer_len sa_std_dtls_buffer_free sa_std_dtls_server_ctx_create sa_std_dtls_server_ctx_free sa_std_dtls_server_accept sa_std_dtls_server_read sa_std_dtls_server_write sa_std_dtls_server_close sa_std_tls_shaped_supported sa_std_tls_shaped_buffer_data sa_std_tls_shaped_buffer_len sa_std_tls_shaped_buffer_free sa_std_tls_shaped_connect sa_std_tls_shaped_start_tls sa_std_tls_shaped_read sa_std_tls_shaped_write sa_std_tls_shaped_close sa_std_tls_shaped_negotiated_json sa_std_tls_shaped_peer_cert_chain_json sa_std_tls_shaped_session_blob sa_std_tls_shaped_hello_ja3 sa_std_tls_shaped_hello_ja3_string sa_std_tls_shaped_hello_ja4"],
+    [netChunk8, [0], "sa_mysql_supported sa_mysql_connect sa_mysql_close sa_mysql_ping sa_mysql_errno sa_mysql_sqlstate sa_mysql_error_message sa_mysql_server_version sa_mysql_connection_id sa_mysql_query sa_mysql_result_free sa_mysql_result_has_result_set sa_mysql_result_column_count sa_mysql_result_column_name sa_mysql_result_column_type sa_mysql_result_row_count sa_mysql_result_next sa_mysql_result_value sa_mysql_affected_rows sa_mysql_last_insert_id sa_mysql_result_warnings sa_mysql_prepare sa_mysql_stmt_bind_null sa_mysql_stmt_bind_i64 sa_mysql_stmt_bind_u64 sa_mysql_stmt_bind_f64 sa_mysql_stmt_bind_bytes sa_mysql_stmt_param_count sa_mysql_stmt_execute sa_mysql_stmt_close"],
+    [netChunk9, [], "sa_std_ssh_supported sa_std_ssh_buffer_data sa_std_ssh_buffer_len sa_std_ssh_buffer_free sa_std_ssh_client_connect sa_std_ssh_hostkey_fingerprint sa_std_ssh_auth_password sa_std_ssh_auth_keyfile sa_std_ssh_exec sa_std_ssh_sftp_read sa_std_ssh_sftp_write sa_std_ssh_sftp_stat sa_std_ssh_session_close sa_std_ssh_server_listen sa_std_ssh_server_bind_close sa_std_ssh_server_accept sa_std_ssh_server_auth_next sa_std_ssh_server_auth_accept sa_std_ssh_server_auth_deny sa_std_ssh_server_channel_accept sa_std_ssh_server_channel_exec sa_std_ssh_channel_write sa_std_ssh_channel_read sa_std_ssh_channel_send_exit sa_std_ssh_channel_close sa_std_ssh_server_session_close"],
+    [netChunk10, [0], "sa_pg_connect sa_pg_close sa_pg_server_version sa_pg_txn_status sa_pg_last_sqlstate sa_pg_last_error sa_pg_last_error_detail sa_pg_exec sa_pg_result_rows sa_pg_result_cols sa_pg_col_name sa_pg_col_type_oid sa_pg_cell_is_null sa_pg_cell_len sa_pg_cell_copy sa_pg_cell_i64 sa_pg_cell_f64 sa_pg_cell_bool sa_pg_rows_affected sa_pg_prepare sa_pg_stmt_param_count sa_pg_stmt_free sa_pg_bind_null sa_pg_bind_text sa_pg_bind_i64 sa_pg_bind_f64 sa_pg_bind_bool sa_pg_execute sa_std_pg sa_pg_"],
+  ];
+  const built = {};
+  const done = new Set();
+  let envProxy;
+  const build = (idx) => {
+    if (done.has(idx)) return;
+    done.add(idx);
+    const [fn, deps] = chunks[idx];
+    for (const d of deps) build(d);
+    fn(H, S, envProxy, built);
+  };
+  const buildFor = (name) => {
+    if (name in built) return built[name];
+    for (let i = 0; i < chunks.length; i++)
+      if (chunks[i][2].split(" ").includes(name)) {
+        build(i);
+        if (name in built) return built[name];
+        break;
+      }
+    for (let i = 0; i < chunks.length; i++) build(i);
+    return built[name];
+  };
+  envProxy = new Proxy(built, {
+    get(t, name) { return name in t ? t[name] : buildFor(name); },
+    // direct write: chunk env.sa_* assignments must not run the
+    // descriptor trap (would build-all mid-chunk)
+    set(t, name, value) { t[name] = value; return true; },
+    has(t, name) { return name in t || buildFor(name) !== undefined; },
+    ownKeys(t) {
+      for (let i = 0; i < chunks.length; i++) build(i);
+      return Reflect.ownKeys(t);
+    },
+    getOwnPropertyDescriptor(t, name) {
+      if (!(name in t)) buildFor(name);
+      return Reflect.getOwnPropertyDescriptor(t, name);
+    },
+  });
+  return envProxy;
 }

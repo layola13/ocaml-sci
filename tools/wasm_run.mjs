@@ -930,12 +930,15 @@ const loadPure = () => {
   });
 };
 let netLoaded = false;
+let netEnv = null; // unit 100c: lazy family-chunk proxy
 const loadNet = () => {
   if (netLoaded) return;
   netLoaded = true;
   const { makeNetEnv } = require("./wasm_net_host.mjs");
   tPhase("load-net");
-  Object.assign(envTarget, makeNetEnv({
+  // unit 100c: keep the lazy proxy separate (Object.assign would
+  // enumerate and compile every family chunk)
+  netEnv = makeNetEnv({
     memBytes, memStr, hostAlloc, storeU64, storeU32,
     loadU64,
     allocHandle: () => nextHandle++,
@@ -950,7 +953,7 @@ const loadNet = () => {
       memU8().set(buf, Number(ptr)),
     stdoutWrite: (text) => process.stdout.write(text),
     fsFiles, FS,
-  }));
+  });
 };
 const NET_NAME = /^(sa_http_|sa_net_|sa_netx_|sa_mysql_|sa_pg_|sa_std_(?!compress_|multipart_|process_))/;
 // Pure names (unit 29): http2 pure + quic/http3 missing-library
@@ -981,10 +984,11 @@ const env = new Proxy(envTarget, {
       // consult the routed file's proxy, or both after all load
       let fn = envTarget[name] ??
         (isPure ? pureEnv?.[name]
-         : !isNet ? extEnv?.[name] : undefined);
+         : isNet ? netEnv?.[name] : extEnv?.[name]);
       if (typeof fn !== "function") {
         loadPure(); loadExt(); loadNet();
-        fn = envTarget[name] ?? pureEnv?.[name] ?? extEnv?.[name];
+        fn = envTarget[name] ?? pureEnv?.[name] ?? extEnv?.[name]
+          ?? netEnv?.[name];
       }
       if (typeof fn === "function") {
         resolved = fn;
@@ -1000,17 +1004,31 @@ tPhase("compile");
 // startup item and cannot shrink; start the bridge before main
 // runs when the module imports net names, so boot overlaps
 // program execution up to the first rpc. The bridge module is
-// small (net host parse stays lazy); worker is unref'd, so a
-// program that never rpcs still exits promptly.
-// WASM_NET_EAGER=0 restores lazy start (A/B measurement).
-if (process.env.WASM_NET_EAGER !== "0" &&
-    WebAssembly.Module.imports(mod).some((i) =>
-      (NET_NAME.test(i.name) || i.name.startsWith("sa_std_process_")) &&
-      !PURE_NAME.test(i.name) &&
-      // unit 35: core names matching the net pattern (today only
-      // sa_std_println) never rpc; spawning for them cost a
-      // host_text-class program ~15ms of worker boot + exit delay
-      !(i.name in envTarget)))
+// small (net host parse stays lazy); worker is unref'd.
+// WASM_NET_EAGER=0 restores lazy start (A/B measurement);
+// WASM_NET_EAGER=1 forces the pre-unit-100 spawn-on-any-net-name.
+// Unit 100e: default spawns only when an import can rpc from
+// cold state. Net-local names (error codes, addr parse/format,
+// hostname, supported/status/buffer queries, fd/epoll tables)
+// never rpc without a handle an initiator created, and spawning
+// for them cost a net_probe-class program ~33ms of worker boot
+// + exit wait (unit 100a). to_socket_addr/reverse_lookup DO rpc
+// (resolve/reverse) and stay initiators. pty_spawn/keyring ride
+// the same bridge via ext procRpc and now also spawn eager.
+const NET_LOCAL = /^(sa_std_last_error|sa_std_close|sa_std_net_error_|sa_std_net_(hostname|interface_addresses_json|sha256_hex|ja3_hash|ja4_hash12|addr_format|addr_list_)|sa_net_(addr_|ipv4_|ipv6_|socket_addr_)|sa_std_net_unix_addr_|sa_std_(tls|dtls|ssh)_(client_|server_|shaped_)?(supported|status_json|buffer_)|sa_std_tls_shaped_(hello_|session_blob|negotiated_json)|sa_mysql_supported|sa_pg_last_error|sa_std_fd_|sa_term_epoll_)/;
+const rpcInitiator = (name) =>
+  name.startsWith("sa_std_process_") ||
+  name === "sa_pty_spawn" ||
+  /^sa_keyring_(set|get|remove)/.test(name) ||
+  (NET_NAME.test(name) && !PURE_NAME.test(name) &&
+   !NET_LOCAL.test(name) &&
+   // unit 35: core names matching the net pattern (today only
+   // sa_std_println) never rpc
+   !(name in envTarget));
+if (process.env.WASM_NET_EAGER === "1" ||
+    (process.env.WASM_NET_EAGER !== "0" &&
+     WebAssembly.Module.imports(mod).some((i) =>
+       rpcInitiator(i.name))))
   require("./wasm_net_bridge.mjs").startBridge();
 const instance = new WebAssembly.Instance(mod, { env });
 tPhase("instantiate");
