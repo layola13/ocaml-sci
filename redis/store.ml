@@ -4109,8 +4109,8 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
  | "ZADD"::_, _::k::rest ->
    let rec opts nx xx ch incr gt lt = function []->(nx,xx,ch,incr,gt,lt,[])|x::r->(match String.uppercase_ascii x with "NX"->opts true xx ch incr gt lt r|"XX"->opts nx true ch incr gt lt r|"CH"->opts nx xx true incr gt lt r|"INCR"->opts nx xx ch true gt lt r|"GT"->opts nx xx ch incr true lt r|"LT"->opts nx xx ch incr gt true r|_->(nx,xx,ch,incr,gt,lt,x::r)) in
    let nx,xx,ch,incr,gt,lt,pairs=opts false false false false false false rest in
-   if pairs=[]||List.length pairs mod 2=1||(incr&&List.length pairs<>2)||(nx&&xx) then Resp.Error "ERR syntax error" else
-   let parsed=let rec p=function []->Some []|sc::m::r->(match float_of_string_opt sc,p r with Some f,Some t->Some ((f,m)::t)|_->None)|_->None in p pairs in
+   if pairs=[]||List.length pairs mod 2=1||(incr&&List.length pairs<>2)||(nx&&xx)||(gt&&lt)||(nx&&gt)||(nx&&lt) then Resp.Error "ERR syntax error" else
+   let parsed=let rec p=function []->Some []|sc::m::r->(match float_of_string_opt sc,p r with Some f,Some t when f=f->Some ((f,m)::t)|_->None)|_->None in p pairs in
    (match parsed with None->Resp.Error "ERR value is not a valid float"|Some items->
    if exists k&&not (Hashtbl.mem zsets k) then Resp.Error wrong else
    let h=match Hashtbl.find_opt zsets k with Some h->h|None->let h=Hashtbl.create 16 in Hashtbl.replace zsets k h;h in
