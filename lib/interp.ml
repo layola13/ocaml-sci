@@ -158,6 +158,7 @@ external pty_winsize_set : Unix.file_descr -> int -> int -> int
   = "sa_pty_winsize_set"
 external pty_poll_events : Unix.file_descr -> int -> int = "sa_pty_poll"
 external fcntl_setfl : Unix.file_descr -> int -> int = "sa_fcntl_setfl"
+external setpgid_self_c : int -> int = "sa_setpgid_self"
 external ifaddrs_json : unit -> string = "sa_ifaddrs_json"
 external if_nametoindex_c : string -> int = "sa_if_nametoindex"
 external monotonic_ns_c : unit -> int64 = "sa_monotonic_ns"
@@ -20314,6 +20315,162 @@ and call_builtin it name args =
            let en = errno_of_unix_error e in
            it.last_errno <- en;
            VInt (Int64.of_int (-en)))
+  | "sa_unix_spawn" ->
+      (* Proposal shape (komodo interface not yet pinned,
+         relay 70128): fork+exec as one extern, since JS
+         cannot fork a continuation.  argv/env are arrays
+         of (ptr,len) pairs truncated at the first NUL;
+         env_len -1 inherits, >= 0 replaces.  stdio fds
+         -1 inherit, else dup2 onto 0/1/2; the close list
+         (i32 array) is closed in the child after the
+         dup2s; cwd_len 0 inherits.  flags bit0 setsid,
+         bit1 setpgid(pgid).  Pre-fork validation answers
+         -errno; any child setup/exec failure is the
+         fork+exec _exit(127) the generated code expects,
+         so waitpid sees 127 and spawn itself succeeds
+         with the pid. *)
+      let argv_len = Int64.to_int (to_int64 (need 1)) in
+      let env_len = Int64.to_int (to_int64 (need 3)) in
+      let stdio =
+        [ Int64.to_int (to_int64 (need 4));
+          Int64.to_int (to_int64 (need 5));
+          Int64.to_int (to_int64 (need 6)) ]
+      in
+      let close_len = Int64.to_int (to_int64 (need 8)) in
+      let cwd_len = Int64.to_int (to_int64 (need 10)) in
+      let flags = Int64.to_int (to_int64 (need 11)) in
+      let pgid = Int64.to_int (to_int64 (need 12)) in
+      let neg en =
+        it.last_errno <- en;
+        VInt (Int64.of_int (-en))
+      in
+      let cstr s =
+        match String.index_opt s '\000' with
+        | Some i -> String.sub s 0 i
+        | None -> s
+      in
+      let parse_pairs ptr_v count =
+        (* None on a null entry pointer with positive
+           length or a negative length. *)
+        let rec go i acc =
+          if i >= count then Some (List.rev acc)
+          else
+            let base =
+              match decode_ptr it ptr_v with
+              | Some (b, o) ->
+                  VPtr (b, Int64.add o (Int64.of_int (i * 16)))
+              | None -> null_ptr
+            in
+            let sp = mem_load it base Ptr in
+            let base2 =
+              match decode_ptr it ptr_v with
+              | Some (b, o) ->
+                  VPtr (b, Int64.add o (Int64.of_int (i * 16 + 8)))
+              | None -> null_ptr
+            in
+            let slen =
+              Int64.to_int (to_int64 (mem_load it base2 U64))
+            in
+            if slen < 0 then None
+            else if slen > 0 && to_int64 sp = 0L then None
+            else
+              go (i + 1)
+                (cstr (bytes_of_ptr it sp slen) :: acc)
+        in
+        go 0 []
+      in
+      if flags land lnot 3 <> 0 || flags = 3 then neg 22
+      else if argv_len <= 0 || argv_len > 4096 then neg 22
+      else if env_len < -1 || env_len > 4096 then neg 22
+      else if close_len < 0 || close_len > 4096 then neg 22
+      else if cwd_len < 0 then neg 22
+      else if flags land 2 <> 0 && pgid < 0 then neg 22
+      else if to_int64 (need 0) = 0L then neg 14
+      else if env_len > 0 && to_int64 (need 2) = 0L then neg 14
+      else if close_len > 0 && to_int64 (need 7) = 0L then neg 14
+      else if cwd_len > 0 && to_int64 (need 9) = 0L then neg 14
+      else
+        let fd_ok fd =
+          fd = -1
+          || (try
+                ignore (Unix.fstat (Obj.magic fd : Unix.file_descr));
+                true
+              with _ -> false)
+        in
+        if not (List.for_all fd_ok stdio) then neg 9
+        else
+          (match
+             ( parse_pairs (need 0) argv_len,
+               if env_len < 0 then Some []
+               else parse_pairs (need 2) env_len )
+           with
+           | None, _ | _, None -> neg 14
+           | Some argv, Some env ->
+               let close_fds =
+                 let rec go i acc =
+                   if i >= close_len then List.rev acc
+                   else
+                     let base =
+                       match decode_ptr it (need 7) with
+                       | Some (b, o) ->
+                           VPtr
+                             ( b,
+                               Int64.add o (Int64.of_int (i * 4)) )
+                       | None -> null_ptr
+                     in
+                     go (i + 1)
+                       (Int64.to_int
+                          (to_int64 (mem_load it base I32))
+                        :: acc)
+                 in
+                 go 0 []
+               in
+               let cwd =
+                 if cwd_len = 0 then None
+                 else Some (cstr (bytes_of_ptr it (need 9) cwd_len))
+               in
+               (try
+                  match Unix.fork () with
+                  | 0 ->
+                      (try
+                         List.iteri
+                           (fun i fd ->
+                             if fd >= 0 then
+                               Unix.dup2
+                                 (Obj.magic fd : Unix.file_descr)
+                                 (Obj.magic i : Unix.file_descr))
+                           stdio;
+                         List.iter
+                           (fun fd ->
+                             try
+                               Unix.close
+                                 (Obj.magic fd : Unix.file_descr)
+                             with _ -> ())
+                           close_fds;
+                         if flags land 1 <> 0 then
+                           ignore (Unix.setsid ())
+                         else if flags land 2 <> 0 then begin
+                           let rc = setpgid_self_c pgid in
+                           if rc < 0 then
+                             raise
+                               (Unix.Unix_error
+                                  (Unix.EPERM, "setpgid", ""))
+                         end;
+                         (match cwd with
+                          | Some c -> Unix.chdir c
+                          | None -> ());
+                         let prog = List.hd argv in
+                         if prog = "" then
+                           raise
+                             (Unix.Unix_error
+                                (Unix.ENOENT, "execvpe", ""));
+                         Unix.execvpe prog (Array.of_list argv)
+                           (if env_len < 0 then Unix.environment ()
+                            else Array.of_list env)
+                       with _ -> Unix._exit 127)
+                  | pid -> VInt (Int64.of_int pid)
+                with Unix.Unix_error (e, _, _) ->
+                  neg (errno_of_unix_error e)))
   | "sa_unix_fork" | "sa_unix_setsid" | "sa_unix_setpgid"
   | "sa_ioctl" | "sa_unix_execve" ->
       it.last_errno <- 38;

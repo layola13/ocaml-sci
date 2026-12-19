@@ -79707,6 +79707,522 @@ L_BAD:
     return 1
 |}
 
+let spawnbatch_src =
+  prog
+    {|@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@const ECHO = utf8:"/bin/echo"
+@const HELLO = utf8:"hello-spawn"
+@const CAT = utf8:"/bin/cat"
+@const PING = utf8:"ping"
+@const PY = utf8:"python3"
+@const DASHC = utf8:"-c"
+@const ENVSCRIPT = utf8:"import os,sys;sys.stdout.write(os.environ.get('SA_SPAWN_X','-')+'/'+os.environ.get('PATH','-'))"
+@const ENVX = utf8:"SA_SPAWN_X=zz"
+@const ENVPATH = utf8:"PATH=/usr/bin"
+@const INHSCRIPT = utf8:"import os,sys;sys.stdout.write(os.environ.get('SA_JS_ENV_A','-'))"
+@const PWDSCRIPT = utf8:"import os,sys;sys.stdout.write(os.getcwd())"
+@const TMPD = utf8:"/tmp"
+@const BADCWD = utf8:"/nonexistent-sa-spawn"
+@const BADBIN = utf8:"/nonexistent/sa-spawn-bin"
+@const SIDSCRIPT = utf8:"import os,sys;sys.stdout.write(str(os.getsid(0)==os.getpid())+'/'+str(os.getpgid(0)==os.getpid()))"
+@const ECHO2 = utf8:"echo"
+@const PATHOK = utf8:"path-ok"
+@extern sa_unix_spawn(&argv: ptr, argv_len: i64, &env: ptr, env_len: i64, fd0: i32, fd1: i32, fd2: i32, &close: ptr, close_len: i64, &cwd: ptr, cwd_len: i64, flags: i32, pgid: i32) -> i32
+@extern sa_pipe(&out: ptr, flags: i32) -> i32
+@extern sa_fd_read(fd: i32, &buf: ptr, cap: i64) -> i64
+@extern sa_fd_write(fd: i32, &buf: ptr, len: i64) -> i64
+@extern sa_fd_close(fd: i32) -> i64
+@extern sa_unix_waitpid(pid: i32, &out: ptr, options: i32) -> i32
+@extern sa_last_errno() -> i64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@waitraw(pid: i64, &slot: ptr) -> i64:
+L_E:
+    wp = call @sa_unix_waitpid(pid, &slot, 0)
+    same = eq wp, pid
+    !wp
+    br same -> L_OK, L_BAD
+L_OK:
+    !same
+    raw = load slot+0 as i32
+    return raw
+L_BAD:
+    !same
+    return -999
+@ffi_wrapper main() -> i32:
+L_ENTRY:
+    cnt = 0
+    slot = alloc 16
+    slot2 = alloc 16
+    buf = alloc 64
+    argv = alloc 64
+    env = alloc 64
+    clos = alloc 16
+    np = 0 as ptr
+    store argv+0, &ECHO as ptr
+    store argv+8, 9 as u64
+    store argv+16, &HELLO as ptr
+    store argv+24, 11 as u64
+    r = call @sa_unix_spawn(&argv, 2, &env, -1, -1, -1, -1, &clos, 0, &np, 0, 3, 0)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_last_errno()
+    c = call @chk(r, 22)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_unix_spawn(&argv, 2, &env, -1, -1, -1, -1, &clos, 0, &np, 0, 4, 0)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_unix_spawn(&argv, 0, &env, -1, -1, -1, -1, &clos, 0, &np, 0, 0, 0)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_unix_spawn(&np, 2, &np, -1, -1, -1, -1, &np, 0, &np, 0, 0, 0)
+    c = call @chk(r, -14)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_unix_spawn(&argv, 2, &env, -2, -1, -1, -1, &clos, 0, &np, 0, 0, 0)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_unix_spawn(&argv, 2, &env, -1, -1, 9999, -1, &clos, 0, &np, 0, 0, 0)
+    c = call @chk(r, -9)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_unix_spawn(&argv, 2, &env, -1, -1, -1, -1, &clos, -1, &np, 0, 0, 0)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_unix_spawn(&argv, 2, &env, -1, -1, -1, -1, &clos, 0, &np, 3, 0, 0)
+    c = call @chk(r, -14)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_pipe(&slot, 524288)
+    !r
+    pr = load slot+0 as i32
+    pw = load slot+4 as i32
+    store clos+0, pr as i32
+    pid = call @sa_unix_spawn(&argv, 2, &env, -1, -1, pw, -1, &clos, 1, &np, 0, 0, 0)
+    pos = sgt pid, 0
+    c = call @chk(pos, 1)
+    cnt = add cnt, c
+    !c
+    !pos
+    r = call @sa_fd_close(pw)
+    !r
+    !pw
+    raw = call @waitraw(pid, &slot)
+    c = call @chk(raw, 0)
+    cnt = add cnt, c
+    !c
+    !raw
+    !pid
+    n = call @sa_fd_read(pr, &buf, 64)
+    c = call @chk(n, 12)
+    cnt = add cnt, c
+    !c
+    !n
+    b = load buf+0 as u8
+    c = call @chk(b, 104)
+    cnt = add cnt, c
+    !c
+    !b
+    b = load buf+11 as u8
+    c = call @chk(b, 10)
+    cnt = add cnt, c
+    !c
+    !b
+    n = call @sa_fd_read(pr, &buf, 64)
+    c = call @chk(n, 0)
+    cnt = add cnt, c
+    !c
+    !n
+    r = call @sa_fd_close(pr)
+    !r
+    !pr
+    store argv+0, &CAT as ptr
+    store argv+8, 8 as u64
+    r = call @sa_pipe(&slot, 524288)
+    !r
+    pr1 = load slot+0 as i32
+    pw1 = load slot+4 as i32
+    r = call @sa_pipe(&slot2, 524288)
+    !r
+    pr2 = load slot2+0 as i32
+    pw2 = load slot2+4 as i32
+    store clos+0, pw1 as i32
+    store clos+4, pr2 as i32
+    pid = call @sa_unix_spawn(&argv, 1, &env, -1, pr1, pw2, -1, &clos, 2, &np, 0, 0, 0)
+    pos = sgt pid, 0
+    c = call @chk(pos, 1)
+    cnt = add cnt, c
+    !c
+    !pos
+    r = call @sa_fd_close(pr1)
+    !r
+    !pr1
+    r = call @sa_fd_close(pw2)
+    !r
+    !pw2
+    n = call @sa_fd_write(pw1, &PING, 4)
+    c = call @chk(n, 4)
+    cnt = add cnt, c
+    !c
+    !n
+    r = call @sa_fd_close(pw1)
+    !r
+    !pw1
+    raw = call @waitraw(pid, &slot)
+    c = call @chk(raw, 0)
+    cnt = add cnt, c
+    !c
+    !raw
+    !pid
+    n = call @sa_fd_read(pr2, &buf, 64)
+    c = call @chk(n, 4)
+    cnt = add cnt, c
+    !c
+    !n
+    b = load buf+0 as u8
+    c = call @chk(b, 112)
+    cnt = add cnt, c
+    !c
+    !b
+    n = call @sa_fd_read(pr2, &buf, 64)
+    c = call @chk(n, 0)
+    cnt = add cnt, c
+    !c
+    !n
+    r = call @sa_fd_close(pr2)
+    !r
+    !pr2
+    store argv+0, &PY as ptr
+    store argv+8, 7 as u64
+    store argv+16, &DASHC as ptr
+    store argv+24, 2 as u64
+    store argv+32, &ENVSCRIPT as ptr
+    store argv+40, 95 as u64
+    store env+0, &ENVX as ptr
+    store env+8, 13 as u64
+    store env+16, &ENVPATH as ptr
+    store env+24, 13 as u64
+    r = call @sa_pipe(&slot, 524288)
+    !r
+    pr = load slot+0 as i32
+    pw = load slot+4 as i32
+    store clos+0, pr as i32
+    pid = call @sa_unix_spawn(&argv, 3, &env, 2, -1, pw, -1, &clos, 1, &np, 0, 0, 0)
+    pos = sgt pid, 0
+    c = call @chk(pos, 1)
+    cnt = add cnt, c
+    !c
+    !pos
+    r = call @sa_fd_close(pw)
+    !r
+    !pw
+    raw = call @waitraw(pid, &slot)
+    c = call @chk(raw, 0)
+    cnt = add cnt, c
+    !c
+    !raw
+    !pid
+    n = call @sa_fd_read(pr, &buf, 64)
+    c = call @chk(n, 11)
+    cnt = add cnt, c
+    !c
+    !n
+    b = load buf+0 as u8
+    c = call @chk(b, 122)
+    cnt = add cnt, c
+    !c
+    !b
+    b = load buf+2 as u8
+    c = call @chk(b, 47)
+    cnt = add cnt, c
+    !c
+    !b
+    n = call @sa_fd_read(pr, &buf, 64)
+    c = call @chk(n, 0)
+    cnt = add cnt, c
+    !c
+    !n
+    r = call @sa_fd_close(pr)
+    !r
+    !pr
+    store argv+32, &INHSCRIPT as ptr
+    store argv+40, 65 as u64
+    r = call @sa_pipe(&slot, 524288)
+    !r
+    pr = load slot+0 as i32
+    pw = load slot+4 as i32
+    store clos+0, pr as i32
+    pid = call @sa_unix_spawn(&argv, 3, &env, -1, -1, pw, -1, &clos, 1, &np, 0, 0, 0)
+    pos = sgt pid, 0
+    c = call @chk(pos, 1)
+    cnt = add cnt, c
+    !c
+    !pos
+    r = call @sa_fd_close(pw)
+    !r
+    !pw
+    raw = call @waitraw(pid, &slot)
+    c = call @chk(raw, 0)
+    cnt = add cnt, c
+    !c
+    !raw
+    !pid
+    n = call @sa_fd_read(pr, &buf, 64)
+    c = call @chk(n, 9)
+    cnt = add cnt, c
+    !c
+    !n
+    b = load buf+0 as u8
+    c = call @chk(b, 104)
+    cnt = add cnt, c
+    !c
+    !b
+    r = call @sa_fd_close(pr)
+    !r
+    !pr
+    store argv+32, &PWDSCRIPT as ptr
+    store argv+40, 43 as u64
+    r = call @sa_pipe(&slot, 524288)
+    !r
+    pr = load slot+0 as i32
+    pw = load slot+4 as i32
+    store clos+0, pr as i32
+    pid = call @sa_unix_spawn(&argv, 3, &env, -1, -1, pw, -1, &clos, 1, &TMPD, 4, 0, 0)
+    pos = sgt pid, 0
+    c = call @chk(pos, 1)
+    cnt = add cnt, c
+    !c
+    !pos
+    r = call @sa_fd_close(pw)
+    !r
+    !pw
+    raw = call @waitraw(pid, &slot)
+    c = call @chk(raw, 0)
+    cnt = add cnt, c
+    !c
+    !raw
+    !pid
+    n = call @sa_fd_read(pr, &buf, 64)
+    c = call @chk(n, 4)
+    cnt = add cnt, c
+    !c
+    !n
+    b = load buf+0 as u8
+    c = call @chk(b, 47)
+    cnt = add cnt, c
+    !c
+    !b
+    b = load buf+1 as u8
+    c = call @chk(b, 116)
+    cnt = add cnt, c
+    !c
+    !b
+    r = call @sa_fd_close(pr)
+    !r
+    !pr
+    store argv+0, &ECHO as ptr
+    store argv+8, 9 as u64
+    store argv+16, &HELLO as ptr
+    store argv+24, 11 as u64
+    r = call @sa_pipe(&slot, 524288)
+    !r
+    pr = load slot+0 as i32
+    pw = load slot+4 as i32
+    store clos+0, pr as i32
+    pid = call @sa_unix_spawn(&argv, 2, &env, -1, -1, pw, -1, &clos, 1, &BADCWD, 21, 0, 0)
+    pos = sgt pid, 0
+    c = call @chk(pos, 1)
+    cnt = add cnt, c
+    !c
+    !pos
+    r = call @sa_fd_close(pw)
+    !r
+    !pw
+    raw = call @waitraw(pid, &slot)
+    c = call @chk(raw, 32512)
+    cnt = add cnt, c
+    !c
+    !raw
+    !pid
+    n = call @sa_fd_read(pr, &buf, 64)
+    c = call @chk(n, 0)
+    cnt = add cnt, c
+    !c
+    !n
+    r = call @sa_fd_close(pr)
+    !r
+    !pr
+    store argv+0, &BADBIN as ptr
+    store argv+8, 25 as u64
+    r = call @sa_pipe(&slot, 524288)
+    !r
+    pr = load slot+0 as i32
+    pw = load slot+4 as i32
+    store clos+0, pr as i32
+    pid = call @sa_unix_spawn(&argv, 1, &env, -1, -1, pw, -1, &clos, 1, &np, 0, 0, 0)
+    pos = sgt pid, 0
+    c = call @chk(pos, 1)
+    cnt = add cnt, c
+    !c
+    !pos
+    r = call @sa_fd_close(pw)
+    !r
+    !pw
+    raw = call @waitraw(pid, &slot)
+    c = call @chk(raw, 32512)
+    cnt = add cnt, c
+    !c
+    !raw
+    !pid
+    r = call @sa_fd_close(pr)
+    !r
+    !pr
+    store argv+0, &PY as ptr
+    store argv+8, 7 as u64
+    store argv+16, &DASHC as ptr
+    store argv+24, 2 as u64
+    store argv+32, &SIDSCRIPT as ptr
+    store argv+40, 98 as u64
+    r = call @sa_pipe(&slot, 524288)
+    !r
+    pr = load slot+0 as i32
+    pw = load slot+4 as i32
+    store clos+0, pr as i32
+    pid = call @sa_unix_spawn(&argv, 3, &env, -1, -1, pw, -1, &clos, 1, &np, 0, 1, 0)
+    pos = sgt pid, 0
+    c = call @chk(pos, 1)
+    cnt = add cnt, c
+    !c
+    !pos
+    r = call @sa_fd_close(pw)
+    !r
+    !pw
+    raw = call @waitraw(pid, &slot)
+    c = call @chk(raw, 0)
+    cnt = add cnt, c
+    !c
+    !raw
+    !pid
+    n = call @sa_fd_read(pr, &buf, 64)
+    c = call @chk(n, 9)
+    cnt = add cnt, c
+    !c
+    !n
+    b = load buf+0 as u8
+    c = call @chk(b, 84)
+    cnt = add cnt, c
+    !c
+    !b
+    r = call @sa_fd_close(pr)
+    !r
+    !pr
+    r = call @sa_pipe(&slot, 524288)
+    !r
+    pr = load slot+0 as i32
+    pw = load slot+4 as i32
+    store clos+0, pr as i32
+    pid = call @sa_unix_spawn(&argv, 3, &env, -1, -1, pw, -1, &clos, 1, &np, 0, 2, 0)
+    pos = sgt pid, 0
+    c = call @chk(pos, 1)
+    cnt = add cnt, c
+    !c
+    !pos
+    r = call @sa_fd_close(pw)
+    !r
+    !pw
+    raw = call @waitraw(pid, &slot)
+    c = call @chk(raw, 0)
+    cnt = add cnt, c
+    !c
+    !raw
+    !pid
+    n = call @sa_fd_read(pr, &buf, 64)
+    c = call @chk(n, 10)
+    cnt = add cnt, c
+    !c
+    !n
+    b = load buf+0 as u8
+    c = call @chk(b, 70)
+    cnt = add cnt, c
+    !c
+    !b
+    r = call @sa_fd_close(pr)
+    !r
+    !pr
+    store argv+0, &ECHO2 as ptr
+    store argv+8, 4 as u64
+    store argv+16, &PATHOK as ptr
+    store argv+24, 7 as u64
+    r = call @sa_pipe(&slot, 524288)
+    !r
+    pr = load slot+0 as i32
+    pw = load slot+4 as i32
+    store clos+0, pr as i32
+    pid = call @sa_unix_spawn(&argv, 2, &env, -1, -1, pw, -1, &clos, 1, &np, 0, 0, 0)
+    pos = sgt pid, 0
+    c = call @chk(pos, 1)
+    cnt = add cnt, c
+    !c
+    !pos
+    r = call @sa_fd_close(pw)
+    !r
+    !pw
+    raw = call @waitraw(pid, &slot)
+    c = call @chk(raw, 0)
+    cnt = add cnt, c
+    !c
+    !raw
+    !pid
+    n = call @sa_fd_read(pr, &buf, 64)
+    c = call @chk(n, 8)
+    cnt = add cnt, c
+    !c
+    !n
+    r = call @sa_fd_close(pr)
+    !r
+    !pr
+    r = call @sa_unix_waitpid(999999, &slot, 0)
+    c = call @chk(r, -10)
+    cnt = add cnt, c
+    !c
+    !r
+    ok = eq cnt, 53
+    !cnt
+    br ok -> L_OK, L_ERR
+L_OK:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 0
+|}
+
 let bearcal_src =
   prog
     {|@const OK_MSG = utf8:"ok\n"
@@ -90218,6 +90734,7 @@ L_N:\n\
         ("pipebatch", pipebatch_src);
         ("ptyfd", ptyfd_src);
         ("bearcal", bearcal_src);
+        ("spawnbatch", spawnbatch_src);
         ("exit_code",
          prog "@main() -> i32:\nL_E:\n    return 7\n") ]
     in

@@ -216,3 +216,14 @@ CAMLprim value sa_fcntl_setfl(value fd, value flags)
     return Val_int(-errno);
   return Val_int(0);
 }
+
+/* setpgid(0, pgid) for sa_unix_spawn: OCaml 4.14 Unix has no
+   setpgid binding.  0 on success, -errno on failure. */
+#include <unistd.h>
+CAMLprim value sa_setpgid_self(value pgid)
+{
+  int rc = setpgid(0, (pid_t)Int_val(pgid));
+  if (rc < 0)
+    return Val_int(-errno);
+  return Val_int(0);
+}
