@@ -1157,16 +1157,19 @@ and sqlite_pred =
 and sqlite_cond =
   | Sq_cond_expr of sqlite_expr * sqlite_op * sqlite_expr
   | Sq_cond_cmp of sqlite_colref * sqlite_op * sqlite_value
-  | Sq_cond_null of sqlite_colref * bool
-  | Sq_cond_is of sqlite_colref * bool * sqlite_value
-  | Sq_cond_between of sqlite_colref * bool * sqlite_value * sqlite_value
-  | Sq_cond_in of sqlite_colref * bool * sqlite_value list
+  (* unit 95: the left side of IS/BETWEEN/IN/LIKE/
+     GLOB is a general expression (a single column
+     is Sq_expr_col), as SQLite *)
+  | Sq_cond_null of sqlite_expr * bool
+  | Sq_cond_is of sqlite_expr * bool * sqlite_value
+  | Sq_cond_between of sqlite_expr * bool * sqlite_value * sqlite_value
+  | Sq_cond_in of sqlite_expr * bool * sqlite_value list
   | Sq_cond_in_sub of sqlite_colref * bool * sqlite_sub
   (* unit 81: [NOT] EXISTS subquery; sq_sub_col is ""
      for the * and constant-1 item forms *)
   | Sq_cond_exists of bool * sqlite_sub
-  | Sq_cond_like of sqlite_colref * bool * sqlite_value * char option
-  | Sq_cond_glob of sqlite_colref * bool * sqlite_value
+  | Sq_cond_like of sqlite_expr * bool * sqlite_value * char option
+  | Sq_cond_glob of sqlite_expr * bool * sqlite_value
 
 (* IN subquery (unit 70): SELECT col FROM table
    [WHERE ...], single unqualified column, no
@@ -1352,6 +1355,16 @@ type sqlite_parsed =
   | Sq_create_view of bool * string * string list option
                       * sqlite_parsed * string
   | Sq_drop_view of bool * string
+  (* unit 95: CREATE TRIGGER [IF NOT EXISTS] name
+     {BEFORE|AFTER} {INSERT|UPDATE|DELETE} ON table
+     [WHEN conds] BEGIN stmt;... END (timing 0
+     BEFORE / 1 AFTER, event 0 INSERT / 1 UPDATE /
+     2 DELETE; the WHEN condition text and the body
+     statement texts as written, trimmed) and DROP
+     TRIGGER [IF EXISTS] name *)
+  | Sq_create_trigger of bool * string * int * int * string
+                         * string option * string list
+  | Sq_drop_trigger of bool * string
 
 (* unit 93 view registry entry: name as written,
    optional column-name list, the inner SELECT
@@ -1366,14 +1379,31 @@ type sqlite_view = {
 }
 
 
+(* unit 95 trigger registry entry: name and target
+   table as written, timing/event as in
+   Sq_create_trigger, WHEN text (None = no WHEN)
+   and body statement texts in written order *)
+type sqlite_trigger = {
+  sq_tr_name : string;
+  sq_tr_table : string;
+  sq_tr_timing : int;
+  sq_tr_event : int;
+  sq_tr_when : string option;
+  sq_tr_body : string list;
+}
+
 type sqlite_snapshot =
   sqlite_table list * sqlite_index list * sqlite_view list
+  * sqlite_trigger list
 
 type sqlite_db = {
   mutable sq_tables : sqlite_table list;
   mutable sq_indexes : sqlite_index list;
   (* unit 93: view registry, at most 4 per db *)
   mutable sq_views : sqlite_view list;
+  (* unit 95: trigger registry, at most 8 per db,
+     in creation order *)
+  mutable sq_triggers : sqlite_trigger list;
   (* unit 72: BEGIN snapshot of sq_tables (unit 73:
      and sq_indexes, unit 93: and sq_views), None =
      no transaction open; unit 92: a SAVEPOINT
@@ -1468,16 +1498,126 @@ and sq_pred_cols = function
 let sq_cond_cols = function
   | Sq_cond_expr (a, _, b) -> sq_expr_cols a @ sq_expr_cols b
   | Sq_cond_cmp (c, _, _) -> [ c ]
-  | Sq_cond_null (c, _) -> [ c ]
-  | Sq_cond_is (c, _, _) -> [ c ]
-  | Sq_cond_between (c, _, _, _) -> [ c ]
-  | Sq_cond_in (c, _, _) -> [ c ]
+  | Sq_cond_null (e, _) -> sq_expr_cols e
+  | Sq_cond_is (e, _, _) -> sq_expr_cols e
+  | Sq_cond_between (e, _, _, _) -> sq_expr_cols e
+  | Sq_cond_in (e, _, _) -> sq_expr_cols e
   | Sq_cond_in_sub (c, _, _) -> [ c ]
   | Sq_cond_exists _ -> []
-  | Sq_cond_like (c, _, _, _) -> [ c ]
-  | Sq_cond_glob (c, _, _) -> [ c ]
+  | Sq_cond_like (e, _, _, _) -> sq_expr_cols e
+  | Sq_cond_glob (e, _, _) -> sq_expr_cols e
 
-let sq_parse (sql : string) : sqlite_parsed =
+(* Unit 95 trigger text scanning, shared semantics
+   with the ASM engine: NEW.col / OLD.col references
+   (case-insensitive side, whitespace allowed around
+   the dot, string literals skipped; a side word
+   right after a '.' qualifier dot is a column name,
+   not a reference) are found in WHEN/body text and
+   substituted by ? bind positions at fire time, so
+   cell values pass exactly (real/blob/text/int64).
+   A bare ? outside a string literal is reported. *)
+type sq_trig_ref = {
+  sq_ref_side : int; (* 0 NEW, 1 OLD *)
+  sq_ref_col : string;
+  sq_ref_start : int;
+  sq_ref_stop : int;
+}
+
+let sq_trig_scan text =
+  let n = String.length text in
+  let is_start c =
+    (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
+    || c = '_'
+  in
+  let is_ident c =
+    is_start c || (c >= '0' && c <= '9')
+  in
+  let is_ws c =
+    c = ' ' || c = '\t' || c = '\n' || c = '\r'
+  in
+  let refs = ref [] in
+  let has_param = ref false in
+  let prev = ref '\000' in
+  let i = ref 0 in
+  while !i < n do
+    let c = text.[!i] in
+    if c = '\'' then begin
+      incr i;
+      let rec go () =
+        if !i >= n then raise (Sq_error 1);
+        if text.[!i] = '\'' then begin
+          if !i + 1 < n && text.[!i + 1] = '\'' then begin
+            i := !i + 2; go ()
+          end else incr i
+        end else begin incr i; go () end
+      in
+      go ();
+      prev := '\''
+    end else if is_start c then begin
+      let start = !i in
+      while !i < n && is_ident text.[!i] do incr i done;
+      let word = String.sub text start (!i - start) in
+      let upper = sq_upper word in
+      let side =
+        if upper = "NEW" then Some 0
+        else if upper = "OLD" then Some 1
+        else None
+      in
+      (match side with
+       | Some side when !prev <> '.' ->
+           let j = ref !i in
+           while !j < n && is_ws text.[!j] do incr j done;
+           if !j < n && text.[!j] = '.' then begin
+             incr j;
+             while !j < n && is_ws text.[!j] do incr j done;
+             if !j < n && is_start text.[!j] then begin
+               let cstart = !j in
+               while !j < n && is_ident text.[!j] do
+                 incr j
+               done;
+               refs :=
+                 { sq_ref_side = side;
+                   sq_ref_col =
+                     String.sub text cstart (!j - cstart);
+                   sq_ref_start = start;
+                   sq_ref_stop = !j }
+                 :: !refs;
+               i := !j
+             end
+           end
+       | _ -> ());
+      prev := 'a'
+    end else begin
+      if c = '?' then has_param := true;
+      if not (is_ws c) then prev := c;
+      incr i
+    end
+  done;
+  (List.rev !refs, !has_param)
+
+(* Substitute every NEW/OLD reference by ?, resolving
+   each to a cell in written order; a bare ? in the
+   text or more than 64 references errors. *)
+let sq_trig_substitute text resolve =
+  let (refs, has_param) = sq_trig_scan text in
+  if has_param then raise (Sq_error 1);
+  if List.length refs > 64 then raise (Sq_error 1);
+  let buf = Buffer.create (String.length text + 8) in
+  let cells = ref [] in
+  let last = ref 0 in
+  List.iter
+    (fun r ->
+       Buffer.add_substring buf text !last
+         (r.sq_ref_start - !last);
+       Buffer.add_char buf '?';
+       cells := resolve r :: !cells;
+       last := r.sq_ref_stop)
+    refs;
+  Buffer.add_substring buf text !last
+    (String.length text - !last);
+  (Buffer.contents buf, List.rev !cells)
+
+let rec sq_parse (sql : string) : sqlite_parsed =
   let n = String.length sql in
   let pos = ref 0 in
   let params = ref 0 in
@@ -2204,10 +2344,9 @@ let sq_parse (sql : string) : sqlite_parsed =
         match lhs with Sq_expr_col _ -> true | _ -> false
       in
       if accept_kw "IS" then begin
-        if not single_col then err ();
         let neg = accept_kw "NOT" in
-        if accept_kw "NULL" then Sq_cond_null (col, not neg)
-        else Sq_cond_is (col, neg, value ())
+        if accept_kw "NULL" then Sq_cond_null (lhs, not neg)
+        else Sq_cond_is (lhs, neg, value ())
       end else begin
         let form =
           if accept_kw "NOT" then begin
@@ -2222,16 +2361,18 @@ let sq_parse (sql : string) : sqlite_parsed =
           else None
         in
         match form with
-        | Some _ when not single_col -> err ()
         | Some (neg, 0) ->
             let lo = value () in
             expect_kw "AND";
             let hi = value () in
-            Sq_cond_between (col, neg, lo, hi)
+            Sq_cond_between (lhs, neg, lo, hi)
         | Some (neg, 1) ->
             expect_char '(';
-            if accept_char ')' then Sq_cond_in (col, neg, [])
+            if accept_char ')' then Sq_cond_in (lhs, neg, [])
             else if accept_kw "SELECT" then begin
+              (* unit 95: an expression left side with an
+                 IN subquery stays outside the slice *)
+              if not single_col then err ();
               (* unit 70 subquery: SELECT col FROM u
                  [WHERE ...]; a nested IN subquery
                  (allow_sub false inside) is an error,
@@ -2260,7 +2401,7 @@ let sq_parse (sql : string) : sqlite_parsed =
                 if accept_char ',' then go acc
                 else begin expect_char ')'; List.rev acc end
               in
-              Sq_cond_in (col, neg, go [])
+              Sq_cond_in (lhs, neg, go [])
             end
         | Some (neg, 2) ->
             let pat = value () in
@@ -2287,7 +2428,7 @@ let sq_parse (sql : string) : sqlite_parsed =
                  in
                  if dangling 0 then err ()
              | _ -> ());
-            Sq_cond_like (col, neg, pat, esc)
+            Sq_cond_like (lhs, neg, pat, esc)
         | Some (neg, _) ->
             let pat = value () in
             (* A literal pattern with an unclosed or empty
@@ -2298,7 +2439,7 @@ let sq_parse (sql : string) : sqlite_parsed =
              | Sq_lit (Sq_text t) | Sq_lit (Sq_blob t) ->
                  sq_glob_validate t
              | _ -> ());
-            Sq_cond_glob (col, neg, pat)
+            Sq_cond_glob (lhs, neg, pat)
         | None ->
             let op = where_op () in
             let rhs = expr () in
@@ -2795,6 +2936,178 @@ let sq_parse (sql : string) : sqlite_parsed =
         let text = String.trim raw in
         Sq_create_view (if_not_exists, vname, cols, inner,
                         text)
+      end else if accept_kw "TRIGGER" then begin
+        (* unit 95 CREATE TRIGGER [IF NOT EXISTS] name
+           {BEFORE|AFTER} {INSERT|UPDATE|DELETE} ON t
+           [WHEN conds] BEGIN stmt;... END.  INSTEAD OF,
+           UPDATE OF, TEMP and FOR EACH ROW are outside
+           the slice and error here.  The WHEN is the
+           WHERE condition set over NEW/OLD references
+           only (no subquery, no bare truthy form, no
+           ?); the body is 1-4 INSERT/UPDATE/DELETE
+           statements without RETURNING, each ending
+           in ;.  References (table/column/side) are
+           not validated here, as SQLite: they error
+           at fire time.  A column named end in the
+           body ends the body scan early and errors. *)
+        let if_not_exists =
+          if accept_kw "IF" then begin
+            expect_kw "NOT"; expect_kw "EXISTS"; true
+          end else false
+        in
+        let trname = name () in
+        let timing =
+          if accept_kw "BEFORE" then 0
+          else if accept_kw "AFTER" then 1
+          else err ()
+        in
+        let event =
+          if accept_kw "INSERT" then 0
+          else if accept_kw "UPDATE" then 1
+          else if accept_kw "DELETE" then 2
+          else err ()
+        in
+        expect_kw "ON";
+        let tname = name () in
+        let when_text =
+          if accept_kw "WHEN" then begin
+            skip ();
+            let start = !pos in
+            let params0 = !params in
+            let scalars0 = !scalar_count in
+            let (conds, _, _) = cond_list_gen false in
+            let stop = !pos in
+            if !params <> params0 then err ();
+            if !scalar_count <> scalars0 then err ();
+            List.iter
+              (fun cond ->
+                 List.iter
+                   (function
+                     | (Some q, _)
+                       when sq_upper q = "NEW"
+                            || sq_upper q = "OLD" -> ()
+                     | _ -> err ())
+                   (sq_cond_cols cond))
+              conds;
+            let text =
+              String.trim (String.sub sql start (stop - start))
+            in
+            if String.length text > 255 then err ();
+            let (refs, has_param) = sq_trig_scan text in
+            if has_param || List.length refs > 64 then
+              err ();
+            Some text
+          end else None
+        in
+        expect_kw "BEGIN";
+        skip ();
+        let body_start = !pos in
+        (* scan for the matching END (CASE depth),
+           skipping string literals *)
+        let is_start c =
+          (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
+          || c = '_'
+        in
+        let is_ident c =
+          is_start c || (c >= '0' && c <= '9')
+        in
+        let depth = ref 0 in
+        let body_stop = ref (-1) in
+        let i = ref body_start in
+        while !body_stop < 0 do
+          if !i >= n then err ();
+          let c = sql.[!i] in
+          if c = '\'' then begin
+            incr i;
+            let rec go () =
+              if !i >= n then err ();
+              if sql.[!i] = '\'' then begin
+                if !i + 1 < n && sql.[!i + 1] = '\'' then begin
+                  i := !i + 2; go ()
+                end else incr i
+              end else begin incr i; go () end
+            in
+            go ()
+          end else if is_start c then begin
+            let start = !i in
+            while !i < n && is_ident sql.[!i] do
+              incr i
+            done;
+            let word =
+              sq_upper (String.sub sql start (!i - start))
+            in
+            if word = "CASE" then incr depth
+            else if word = "END" then begin
+              if !depth > 0 then decr depth
+              else body_stop := start
+            end
+          end else incr i
+        done;
+        let body_raw =
+          String.sub sql body_start (!body_stop - body_start)
+        in
+        pos := !body_stop + 3;
+        (* split on ; outside string literals; the
+           last segment must be blank (every statement
+           ends in ;) and no segment may be empty *)
+        let segments =
+          let m = String.length body_raw in
+          let segs = ref [] in
+          let start = ref 0 in
+          let j = ref 0 in
+          while !j < m do
+            let c = body_raw.[!j] in
+            if c = '\'' then begin
+              incr j;
+              let rec go () =
+                if !j >= m then err ();
+                if body_raw.[!j] = '\'' then begin
+                  if !j + 1 < m && body_raw.[!j + 1] = '\''
+                  then begin j := !j + 2; go () end
+                  else incr j
+                end else begin incr j; go () end
+              in
+              go ()
+            end else if c = ';' then begin
+              segs :=
+                String.sub body_raw !start (!j - !start)
+                :: !segs;
+              incr j;
+              start := !j
+            end else incr j
+          done;
+          if String.trim
+               (String.sub body_raw !start (m - !start))
+             <> ""
+          then err ();
+          List.rev !segs
+        in
+        let body =
+          List.map
+            (fun seg ->
+               let seg = String.trim seg in
+               if seg = "" then err ();
+               seg)
+            segments
+        in
+        if body = [] || List.length body > 4 then err ();
+        if String.length (String.concat ";" body) > 639
+        then err ();
+        List.iter
+          (fun seg ->
+             let (sub, _) =
+               sq_trig_substitute seg (fun _ -> Sq_null)
+             in
+             match sq_parse sub with
+             | Sq_insert (_, _, _, _, _, None, _)
+             | Sq_insert_select (_, _, _, _, _, _, _, None)
+             | Sq_update (_, _, _, None)
+             | Sq_delete (_, _, None) -> ()
+             | _ -> err ())
+          body;
+        Sq_create_trigger
+          (if_not_exists, trname, timing, event, tname,
+           when_text, body)
       end else begin
       expect_kw "TABLE";
       let if_not_exists =
@@ -3205,6 +3518,12 @@ let sq_parse (sql : string) : sqlite_parsed =
           else false
         in
         Sq_drop_view (if_exists, name ())
+      end else if accept_kw "TRIGGER" then begin
+        let if_exists =
+          if accept_kw "IF" then begin expect_kw "EXISTS"; true end
+          else false
+        in
+        Sq_drop_trigger (if_exists, name ())
       end else begin
         expect_kw "TABLE";
         let if_exists =
@@ -4311,10 +4630,12 @@ and sq_where_matches db cell_of binds (conds, conns, paren) =
         (match sq_cell_cmp (cell_of col) (sq_resolve binds v) with
          | None -> false
          | Some cmp -> sq_op_matches op cmp)
-    | Sq_cond_null (col, is_null) ->
-        sq_cell_is_null (cell_of col) = is_null
-    | Sq_cond_is (col, neg, v) ->
-        let cell = cell_of col in
+    | Sq_cond_null (lhs, is_null) ->
+        sq_cell_is_null
+          (sq_expr_eval (Some db) binds cell_of lhs)
+        = is_null
+    | Sq_cond_is (lhs, neg, v) ->
+        let cell = sq_expr_eval (Some db) binds cell_of lhs in
         let other = sq_resolve binds v in
         (* IS equality: NULL/NaN is a value here, equal
            only to NULL/NaN; otherwise ordinary equality
@@ -4327,8 +4648,8 @@ and sq_where_matches db cell_of binds (conds, conns, paren) =
           | false, false -> sq_cell_cmp cell other = Some 0
         in
         equal <> neg
-    | Sq_cond_between (col, neg, lo, hi) ->
-        let cell = cell_of col in
+    | Sq_cond_between (lhs, neg, lo, hi) ->
+        let cell = sq_expr_eval (Some db) binds cell_of lhs in
         (* Three-valued, as col >= lo AND col <= hi: a
            definitively false side makes BETWEEN false and
            NOT BETWEEN true even when the other bound is
@@ -4345,8 +4666,9 @@ and sq_where_matches db cell_of binds (conds, conns, paren) =
          | Some false, _ | _, Some false -> neg
          | Some true, Some true -> not neg
          | _ -> false)
-    | Sq_cond_in (col, neg, vals) ->
-        sq_in_matches (cell_of col) neg
+    | Sq_cond_in (lhs, neg, vals) ->
+        sq_in_matches
+          (sq_expr_eval (Some db) binds cell_of lhs) neg
           (List.map (sq_resolve binds) vals)
     | Sq_cond_in_sub (col, neg, sub) ->
         (* unit 70: evaluate the subquery on the current
@@ -4398,17 +4720,23 @@ and sq_where_matches db cell_of binds (conds, conns, paren) =
             st.sq_rows
         in
         found <> neg
-    | Sq_cond_like (col, neg, pat, esc) ->
+    | Sq_cond_like (lhs, neg, pat, esc) ->
         (* Only text/blob bytes take part; an int/real/
            NULL/NaN cell or pattern never matches, either
            form. *)
-        (match cell_of col, sq_resolve binds pat with
+        (match
+           sq_expr_eval (Some db) binds cell_of lhs,
+           sq_resolve binds pat
+         with
          | (Sq_text s | Sq_blob s), (Sq_text p | Sq_blob p) ->
              sq_like_matches s p esc <> neg
          | _ -> false)
-    | Sq_cond_glob (col, neg, pat) ->
+    | Sq_cond_glob (lhs, neg, pat) ->
         (* Same participation rule as LIKE. *)
-        (match cell_of col, sq_resolve binds pat with
+        (match
+           sq_expr_eval (Some db) binds cell_of lhs,
+           sq_resolve binds pat
+         with
          | (Sq_text s | Sq_blob s), (Sq_text p | Sq_blob p) ->
              sq_glob_matches s p <> neg
          | _ -> false)
@@ -4522,10 +4850,13 @@ let sq_check_row t row =
             (sq_expr_eval None binds cell_of b)
       | Sq_cond_cmp (col, op, v) ->
           tri_cmp (cell_of col) op (sq_resolve binds v)
-      | Sq_cond_null (col, is_null) ->
-          Some (sq_cell_is_null (cell_of col) = is_null)
-      | Sq_cond_is (col, neg, v) ->
-          let cell = cell_of col in
+      | Sq_cond_null (lhs, is_null) ->
+          Some
+            (sq_cell_is_null
+               (sq_expr_eval None binds cell_of lhs)
+             = is_null)
+      | Sq_cond_is (lhs, neg, v) ->
+          let cell = sq_expr_eval None binds cell_of lhs in
           let other = sq_resolve binds v in
           let equal =
             match sq_cell_is_null cell,
@@ -4535,8 +4866,8 @@ let sq_check_row t row =
             | false, false -> sq_cell_cmp cell other = Some 0
           in
           Some (equal <> neg)
-      | Sq_cond_between (col, neg, lo, hi) ->
-          let cell = cell_of col in
+      | Sq_cond_between (lhs, neg, lo, hi) ->
+          let cell = sq_expr_eval None binds cell_of lhs in
           let ge =
             Option.map (fun c -> c >= 0)
               (sq_cell_cmp cell (sq_resolve binds lo))
@@ -4554,8 +4885,8 @@ let sq_check_row t row =
           (match inside with
            | Some b -> Some (b <> neg)
            | None -> None)
-      | Sq_cond_in (col, neg, vals) ->
-          let cell = cell_of col in
+      | Sq_cond_in (lhs, neg, vals) ->
+          let cell = sq_expr_eval None binds cell_of lhs in
           let rec go saw_null = function
             | [] -> if saw_null then None else Some neg
             | v :: rest ->
@@ -4567,15 +4898,21 @@ let sq_check_row t row =
           go false vals
       | Sq_cond_in_sub _ | Sq_cond_exists _ ->
           raise (Sq_error 1)
-      | Sq_cond_like (col, neg, pat, esc) ->
-          (match cell_of col, sq_resolve binds pat with
+      | Sq_cond_like (lhs, neg, pat, esc) ->
+          (match
+             sq_expr_eval None binds cell_of lhs,
+             sq_resolve binds pat
+           with
            | (Sq_text s | Sq_blob s), (Sq_text p | Sq_blob p) ->
                Some (sq_like_matches s p esc <> neg)
            | a, b ->
                if sq_cell_is_null a || sq_cell_is_null b
                then None else Some false)
-      | Sq_cond_glob (col, neg, pat) ->
-          (match cell_of col, sq_resolve binds pat with
+      | Sq_cond_glob (lhs, neg, pat) ->
+          (match
+             sq_expr_eval None binds cell_of lhs,
+             sq_resolve binds pat
+           with
            | (Sq_text s | Sq_blob s), (Sq_text p | Sq_blob p) ->
                Some (sq_glob_matches s p <> neg)
            | a, b ->
@@ -4642,14 +4979,17 @@ let sq_check_bad t row =
 let sq_cond_col = function
   | Sq_cond_expr _ -> (None, "")
   | Sq_cond_cmp (c, _, _) -> c
-  | Sq_cond_null (c, _) -> c
-  | Sq_cond_is (c, _, _) -> c
-  | Sq_cond_between (c, _, _, _) -> c
-  | Sq_cond_in (c, _, _) -> c
+  | Sq_cond_null (Sq_expr_col c, _)
+  | Sq_cond_is (Sq_expr_col c, _, _)
+  | Sq_cond_between (Sq_expr_col c, _, _, _)
+  | Sq_cond_in (Sq_expr_col c, _, _)
+  | Sq_cond_like (Sq_expr_col c, _, _, _)
+  | Sq_cond_glob (Sq_expr_col c, _, _) -> c
+  | Sq_cond_null _ | Sq_cond_is _ | Sq_cond_between _
+  | Sq_cond_in _ | Sq_cond_like _ | Sq_cond_glob _ ->
+      (None, "")
   | Sq_cond_in_sub (c, _, _) -> c
   | Sq_cond_exists _ -> (None, "")
-  | Sq_cond_like (c, _, _, _) -> c
-  | Sq_cond_glob (c, _, _) -> c
 
 (* Unit 70/94 subquery reference validation: the inner
    table and column and every inner WHERE column must
@@ -4740,6 +5080,10 @@ and sq_pred_scalars = function
 let sq_cond_scalars = function
   | Sq_cond_expr (a, _, b) ->
       sq_expr_scalars a @ sq_expr_scalars b
+  | Sq_cond_null (e, _) | Sq_cond_is (e, _, _)
+  | Sq_cond_between (e, _, _, _) | Sq_cond_in (e, _, _)
+  | Sq_cond_like (e, _, _, _) | Sq_cond_glob (e, _, _) ->
+      sq_expr_scalars e
   | _ -> []
 
 let sq_where_scalars (conds, _, _) =
@@ -4781,7 +5125,8 @@ let rec sq_parsed_scalars = function
   | Sq_alter_rename_col _ | Sq_alter_drop_col _
   (* unit 93: inner scalar subqueries evaluate at
      view materialization, not at CREATE VIEW *)
-  | Sq_create_view _ | Sq_drop_view _ ->
+  | Sq_create_view _ | Sq_drop_view _
+  | Sq_create_trigger _ | Sq_drop_trigger _ ->
       ([], [])
   | Sq_insert (_, _, _, _, upsert, returning, _) ->
       (List.map (fun sc -> (sc, None))
@@ -4992,6 +5337,20 @@ let sq_where_materialize db binds (conds, conns, paren) =
            Sq_cond_expr
              (sq_expr_materialize db binds a, op,
               sq_expr_materialize db binds b)
+       | Sq_cond_null (e, b) ->
+           Sq_cond_null (sq_expr_materialize db binds e, b)
+       | Sq_cond_is (e, neg, v) ->
+           Sq_cond_is (sq_expr_materialize db binds e, neg, v)
+       | Sq_cond_between (e, neg, lo, hi) ->
+           Sq_cond_between
+             (sq_expr_materialize db binds e, neg, lo, hi)
+       | Sq_cond_in (e, neg, vals) ->
+           Sq_cond_in (sq_expr_materialize db binds e, neg, vals)
+       | Sq_cond_like (e, neg, pat, esc) ->
+           Sq_cond_like
+             (sq_expr_materialize db binds e, neg, pat, esc)
+       | Sq_cond_glob (e, neg, pat) ->
+           Sq_cond_glob (sq_expr_materialize db binds e, neg, pat)
        | c -> c)
      conds,
    conns, paren)
@@ -5665,7 +6024,11 @@ let rec sq_validate_raw db = function
   (* unit 93: CREATE/DROP VIEW validate shape only;
      name conflicts and the inner SELECT are
      step/exec state, as CREATE/DROP TABLE *)
-  | Sq_create_view _ | Sq_drop_view _ -> ()
+  | Sq_create_view _ | Sq_drop_view _
+  (* unit 95: CREATE/DROP TRIGGER validate shape
+     only; the target table and name state are
+     step/exec state, as CREATE/DROP VIEW *)
+  | Sq_create_trigger _ | Sq_drop_trigger _ -> ()
   | Sq_create_index (_, if_not_exists, iname, tname, cols) ->
       (* unit 73 prepare reference validation: the ON
          table must exist; columns must exist unless
@@ -6183,26 +6546,26 @@ let sq_rename_cond is_table old new_name = function
       let (r, d) = sq_rename_ref is_table old new_name r in
       (Sq_cond_cmp (r, op, v), d)
   | Sq_cond_null (r, b) ->
-      let (r, d) = sq_rename_ref is_table old new_name r in
+      let (r, d) = sq_rename_expr is_table old new_name r in
       (Sq_cond_null (r, b), d)
   | Sq_cond_is (r, neg, v) ->
-      let (r, d) = sq_rename_ref is_table old new_name r in
+      let (r, d) = sq_rename_expr is_table old new_name r in
       (Sq_cond_is (r, neg, v), d)
   | Sq_cond_between (r, neg, lo, hi) ->
-      let (r, d) = sq_rename_ref is_table old new_name r in
+      let (r, d) = sq_rename_expr is_table old new_name r in
       (Sq_cond_between (r, neg, lo, hi), d)
   | Sq_cond_in (r, neg, vals) ->
-      let (r, d) = sq_rename_ref is_table old new_name r in
+      let (r, d) = sq_rename_expr is_table old new_name r in
       (Sq_cond_in (r, neg, vals), d)
   | Sq_cond_in_sub (r, neg, sub) ->
       let (r, d) = sq_rename_ref is_table old new_name r in
       (Sq_cond_in_sub (r, neg, sub), d)
   | Sq_cond_exists _ as c -> (c, 0)
   | Sq_cond_like (r, neg, pat, esc) ->
-      let (r, d) = sq_rename_ref is_table old new_name r in
+      let (r, d) = sq_rename_expr is_table old new_name r in
       (Sq_cond_like (r, neg, pat, esc), d)
   | Sq_cond_glob (r, neg, pat) ->
-      let (r, d) = sq_rename_ref is_table old new_name r in
+      let (r, d) = sq_rename_expr is_table old new_name r in
       (Sq_cond_glob (r, neg, pat), d)
 
 let sq_rename_checks is_table old new_name checks =
@@ -6429,6 +6792,102 @@ let sq_view_trial_ref :
 (* Execute a non-SELECT statement; returns the
    RETURNING result (unit 86) or None, or raises
    Sq_error. *)
+(* Unit 95 trigger definition rewriting on ALTER:
+   a table rename follows in the registry table
+   field and in body table references (after INTO /
+   FROM / JOIN / UPDATE or before a qualifier dot;
+   NEW/OLD side words are not table references); a
+   column rename follows in NEW.old / OLD.old
+   references of triggers on that table (bare or
+   table-qualified body column references do not
+   follow, documented).  Rewritten WHEN/body texts
+   over the 255/639-byte bounds error before
+   anything is installed. *)
+let sq_triggers_rewritten db rewrite =
+  List.map
+    (fun tr ->
+       let tr = rewrite tr in
+       (match tr.sq_tr_when with
+        | Some w when String.length w > 255 ->
+            raise (Sq_error 1)
+        | _ -> ());
+       if String.length (String.concat ";" tr.sq_tr_body)
+          > 639
+       then raise (Sq_error 1);
+       tr)
+    db.sq_triggers
+
+let sq_trig_rename_table db tname new_name =
+  sq_triggers_rewritten db (fun tr ->
+    let body =
+      List.map
+        (fun seg ->
+           sq_def_rewrite seg
+             (fun toks i ->
+                sq_def_token_is toks.(i) tname
+                && not
+                     ((sq_def_token_is toks.(i) "NEW"
+                       || sq_def_token_is toks.(i) "OLD")
+                      && i + 1 < Array.length toks
+                      && toks.(i + 1).sq_dt_char = Some '.')
+                && not
+                     (i > 0
+                      && toks.(i - 1).sq_dt_char = Some '.')
+                && ((i > 0
+                     && (sq_def_token_is toks.(i - 1) "INTO"
+                         || sq_def_token_is toks.(i - 1)
+                              "FROM"
+                         || sq_def_token_is toks.(i - 1)
+                              "JOIN"
+                         || sq_def_token_is toks.(i - 1)
+                              "UPDATE"))
+                    || (i + 1 < Array.length toks
+                        && toks.(i + 1).sq_dt_char
+                           = Some '.')))
+             new_name)
+        tr.sq_tr_body
+    in
+    { tr with
+      sq_tr_table =
+        (if sq_upper tr.sq_tr_table = sq_upper tname
+         then new_name else tr.sq_tr_table);
+      sq_tr_body = body })
+
+let sq_trig_rename_col db tname old new_name =
+  let rewrite_text text =
+    sq_def_rewrite text
+      (fun toks i ->
+         sq_def_token_is toks.(i) old
+         && i > 1
+         && toks.(i - 1).sq_dt_char = Some '.'
+         && (sq_def_token_is toks.(i - 2) "NEW"
+             || sq_def_token_is toks.(i - 2) "OLD"))
+      new_name
+  in
+  sq_triggers_rewritten db (fun tr ->
+    if sq_upper tr.sq_tr_table <> sq_upper tname then tr
+    else
+      { tr with
+        sq_tr_when = Option.map rewrite_text tr.sq_tr_when;
+        sq_tr_body = List.map rewrite_text tr.sq_tr_body })
+
+let sq_trig_refs_col db tname col =
+  List.exists
+    (fun tr ->
+       sq_upper tr.sq_tr_table = sq_upper tname
+       && List.exists
+            (fun text ->
+               let (refs, _) = sq_trig_scan text in
+               List.exists
+                 (fun r ->
+                    sq_upper r.sq_ref_col = sq_upper col)
+                 refs)
+            ((match tr.sq_tr_when with
+              | Some w -> [ w ]
+              | None -> [])
+             @ tr.sq_tr_body))
+    db.sq_triggers
+
 let sq_execute_raw db binds = function
   | Sq_create (if_not_exists, tname, cols, notnull,
                int_type, sets, pk_count, defaults, checks) ->
@@ -6534,7 +6993,13 @@ let sq_execute_raw db binds = function
              List.filter
                (fun ix ->
                   sq_upper ix.sq_ix_table <> sq_upper tname)
-               db.sq_indexes
+               db.sq_indexes;
+           (* unit 95: and its triggers *)
+           db.sq_triggers <-
+             List.filter
+               (fun tr ->
+                  sq_upper tr.sq_tr_table <> sq_upper tname)
+               db.sq_triggers
        | None -> if not if_exists then raise (Sq_error 1));
       None
   | Sq_create_index (unique, if_not_exists, iname, tname, cols) ->
@@ -6640,6 +7105,49 @@ let sq_execute_raw db binds = function
            if sq_table_of db vname <> None then
              raise (Sq_error 1);
            if not if_exists then raise (Sq_error 1));
+      None
+  | Sq_create_trigger (if_not_exists, trname, timing,
+                       event, tname, when_text, body) ->
+      (* unit 95: the target must be an existing table
+         (a view or unknown name errors, even under
+         IF NOT EXISTS, as SQLite measured); a taken
+         trigger name then skips silently under
+         IF NOT EXISTS, else errors; the name may
+         equal a table/view/index name (separate
+         namespace, measured); at most 8 triggers *)
+      (match sq_table_of db tname with
+       | None -> raise (Sq_error 1)
+       | Some t ->
+           if List.exists
+                (fun tr ->
+                   sq_upper tr.sq_tr_name = sq_upper trname)
+                db.sq_triggers
+           then begin
+             if not if_not_exists then raise (Sq_error 1)
+           end else begin
+             if List.length db.sq_triggers >= 8 then
+               raise (Sq_error 1);
+             db.sq_triggers <-
+               db.sq_triggers
+               @ [ { sq_tr_name = trname;
+                     sq_tr_table = t.sq_name;
+                     sq_tr_timing = timing;
+                     sq_tr_event = event;
+                     sq_tr_when = when_text;
+                     sq_tr_body = body } ]
+           end);
+      None
+  | Sq_drop_trigger (if_exists, trname) ->
+      if List.exists
+           (fun tr -> sq_upper tr.sq_tr_name = sq_upper trname)
+           db.sq_triggers
+      then
+        db.sq_triggers <-
+          List.filter
+            (fun tr ->
+               sq_upper tr.sq_tr_name <> sq_upper trname)
+            db.sq_triggers
+      else if not if_exists then raise (Sq_error 1);
       None
   | Sq_alter_add (tname, col, notnull, default, checks,
                   pk_uq) ->
@@ -6748,6 +7256,9 @@ let sq_execute_raw db binds = function
       let checks =
         sq_rename_checks true t.sq_name new_name t.sq_checks
       in
+      let triggers =
+        sq_trig_rename_table db t.sq_name new_name
+      in
       let t' = { t with sq_name = new_name; sq_checks = checks } in
       db.sq_tables <-
         List.map
@@ -6763,6 +7274,7 @@ let sq_execute_raw db binds = function
              else ix)
           db.sq_indexes;
       db.sq_views <- views;
+      db.sq_triggers <- triggers;
       None
   | Sq_alter_rename_col (tname, old, new_name) ->
       (* unit 90: renaming to its own name (or a case
@@ -6800,6 +7312,9 @@ let sq_execute_raw db binds = function
       let checks =
         sq_rename_checks false old new_name t.sq_checks
       in
+      let triggers =
+        sq_trig_rename_col db t.sq_name old new_name
+      in
       let t' =
         { t with
           sq_cols =
@@ -6829,6 +7344,7 @@ let sq_execute_raw db binds = function
              else ix)
           db.sq_indexes;
       db.sq_views <- views;
+      db.sq_triggers <- triggers;
       None
   | Sq_alter_drop_col (tname, col) ->
       (* unit 90: at least one column must remain; a
@@ -6875,6 +7391,10 @@ let sq_execute_raw db binds = function
            if sq_def_refs_col v.sq_v_text t.sq_name col
            then raise (Sq_error 1))
         db.sq_views;
+      (* unit 95: nor a column a trigger on this
+         table references as NEW.col / OLD.col *)
+      if sq_trig_refs_col db t.sq_name col then
+        raise (Sq_error 1);
       let remove xs =
         List.filteri (fun j _ -> j <> idx) xs
       in
@@ -7138,12 +7658,17 @@ let sq_execute_raw db binds = function
       let snapshot () =
         (copy_tables db.sq_tables,
          List.map (fun ix -> ix) db.sq_indexes,
-         List.map (fun v -> v) db.sq_views)
+         List.map (fun v -> v) db.sq_views,
+         List.map (fun tr -> tr) db.sq_triggers)
       in
-      let restore (snap_tables, snap_indexes, snap_views) =
+      let restore
+          (snap_tables, snap_indexes, snap_views,
+           snap_triggers) =
         db.sq_tables <- copy_tables snap_tables;
         db.sq_indexes <- List.map (fun ix -> ix) snap_indexes;
-        db.sq_views <- List.map (fun v -> v) snap_views
+        db.sq_views <- List.map (fun v -> v) snap_views;
+        db.sq_triggers <-
+          List.map (fun tr -> tr) snap_triggers
       in
       let clear_txn () =
         db.sq_txn <- None;
@@ -7955,7 +8480,7 @@ let sq_select db binds stmt =
    the inner SELECT may read views (materialized
    temporaries ride the expanded db; the four-table
    bound judges real tables only). *)
-let sq_execute db binds stmt =
+let sq_execute_core db binds stmt =
   match stmt with
   | Sq_ctas (if_not_exists, tname, _, _)
     when sq_table_of db tname <> None
@@ -7969,7 +8494,8 @@ let sq_execute db binds stmt =
   | Sq_create_index _ | Sq_drop_index _
   | Sq_alter_add _ | Sq_alter_rename_table _
   | Sq_alter_rename_col _ | Sq_alter_drop_col _
-  | Sq_create_view _ | Sq_drop_view _ ->
+  | Sq_create_view _ | Sq_drop_view _
+  | Sq_create_trigger _ | Sq_drop_trigger _ ->
       (* DDL with no read references executes on the
          real db (view registry included) *)
       sq_validate db stmt;
@@ -8012,6 +8538,293 @@ let sq_execute db binds stmt =
           db'.sq_tables;
       db.sq_indexes <- db'.sq_indexes;
       result
+
+(* Unit 95 trigger firing.  Events are judged by
+   batch diffing the target table before/after the
+   statement (documented deviation from SQLite's
+   per-row interleaving): UPDATE pairs rows by
+   index and fires on changed rows only (a no-change
+   UPDATE does not fire); INSERT/REPLACE/UPSERT and
+   DELETE use multiset difference (REPLACE deleted
+   rows fire DELETE, UPSERT DO UPDATE changed rows
+   fire UPDATE and inserted rows INSERT, skipped
+   rows fire nothing, BEFORE included).  BEFORE
+   bodies run whole before the statement (trial
+   execution judges the events, then the statement
+   re-executes), AFTER bodies whole after it;
+   group order BEFORE = INSERT, DELETE, UPDATE and
+   AFTER = DELETE, INSERT, UPDATE, rows in table
+   order, triggers in creation order.  Body
+   statements re-enter sq_execute, so they fire
+   further triggers (recursive_triggers=ON style)
+   to depth 8; a statement at depth 8 that would
+   fire errors 1.  Any failure restores the
+   pre-statement tables/indexes: the whole batch
+   is atomic.  NEW/OLD cells substitute as ?
+   binds; an unavailable side (OLD on INSERT, NEW
+   on DELETE) or unknown column errors at fire
+   time. *)
+let sq_trig_depth = ref 0
+
+let rec sq_execute db binds stmt =
+  let target =
+    match sq_write_target stmt with
+    | Some tname
+      when List.exists
+             (fun tr ->
+                sq_upper tr.sq_tr_table = sq_upper tname)
+             db.sq_triggers ->
+        Some tname
+    | _ -> None
+  in
+  match target with
+  | None -> sq_execute_core db binds stmt
+  | Some tname ->
+      let copy_tables tables =
+        List.map (fun t -> { t with sq_rows = t.sq_rows })
+          tables
+      in
+      let snap_tables = copy_tables db.sq_tables in
+      let snap_indexes = db.sq_indexes in
+      let restore () =
+        db.sq_tables <- copy_tables snap_tables;
+        db.sq_indexes <- snap_indexes
+      in
+      let rows_of tables =
+        match
+          List.find_opt
+            (fun t -> sq_upper t.sq_name = sq_upper tname)
+            tables
+        with
+        | Some t -> t.sq_rows
+        | None -> []
+      in
+      let cell_eq a b =
+        match a, b with
+        | Sq_null, Sq_null -> true
+        | Sq_int x, Sq_int y -> x = y
+        | Sq_real x, Sq_real y ->
+            x = y || (x <> x && y <> y)
+        | Sq_text x, Sq_text y -> x = y
+        | Sq_blob x, Sq_blob y -> x = y
+        | _ -> false
+      in
+      let row_eq a b =
+        List.length a = List.length b
+        && List.for_all2 cell_eq a b
+      in
+      (* multiset difference, order of [rows] kept *)
+      let diff rows others =
+        let pool = ref others in
+        List.filter
+          (fun row ->
+             let rec take acc = function
+               | [] -> None
+               | r :: rest ->
+                   if row_eq r row then
+                     Some (List.rev acc @ rest)
+                   else take (r :: acc) rest
+             in
+             match take [] !pool with
+             | Some rest -> pool := rest; false
+             | None -> true)
+          rows
+      in
+      let is_upsert_update =
+        match stmt with
+        | Sq_insert (_, _, _, _, Some up, _, _)
+        | Sq_insert_select (_, _, _, _, _, _, Some up, _) ->
+            up.sq_up_sets <> None
+        | _ -> false
+      in
+      (* events as (event, old row option, new row
+         option) in group order for [timing] *)
+      let events timing old_rows new_rows =
+        let ins = ref [] in
+        let upd = ref [] in
+        let del = ref [] in
+        (match stmt with
+         | Sq_update _ ->
+             List.iter2
+               (fun o n ->
+                  if not (row_eq o n) then
+                    upd := (o, n) :: !upd)
+               old_rows new_rows
+         | Sq_delete _ ->
+             List.iter
+               (fun o -> del := o :: !del)
+               (diff old_rows new_rows)
+         | _ ->
+             if is_upsert_update then begin
+               let n_old = List.length old_rows in
+               let rec pairs i olds news =
+                 match olds, news with
+                 | o :: orest, n :: nrest when i < n_old ->
+                     if not (row_eq o n) then
+                       upd := (o, n) :: !upd;
+                     pairs (i + 1) orest nrest
+                 | _ -> ()
+               in
+               pairs 0 old_rows new_rows;
+               (* appended rows sit past the old count *)
+               let rec suffix i = function
+                 | [] -> []
+                 | r :: rest ->
+                     if i >= n_old then r :: suffix (i + 1) rest
+                     else suffix (i + 1) rest
+               in
+               List.iter (fun n -> ins := n :: !ins)
+                 (suffix 0 new_rows)
+             end else begin
+               List.iter
+                 (fun n -> ins := n :: !ins)
+                 (diff new_rows old_rows);
+               List.iter
+                 (fun o -> del := o :: !del)
+                 (diff old_rows new_rows)
+             end);
+        let ins =
+          List.rev_map (fun n -> (0, None, Some n)) !ins
+        in
+        let del =
+          List.rev_map (fun o -> (2, Some o, None)) !del
+        in
+        let upd =
+          List.rev_map
+            (fun (o, n) -> (1, Some o, Some n)) !upd
+        in
+        if timing = 0 then ins @ del @ upd
+        else del @ ins @ upd
+      in
+      let has_timing timing =
+        List.exists
+          (fun tr ->
+             sq_upper tr.sq_tr_table = sq_upper tname
+             && tr.sq_tr_timing = timing)
+          db.sq_triggers
+      in
+      let fire timing evs =
+        let cols =
+          match sq_table_of db tname with
+          | Some t -> t.sq_cols
+          | None -> raise (Sq_error 1)
+        in
+        List.iter
+          (fun (event, old_row, new_row) ->
+             List.iter
+               (fun tr ->
+                  if sq_upper tr.sq_tr_table
+                     = sq_upper tname
+                     && tr.sq_tr_timing = timing
+                     && tr.sq_tr_event = event
+                  then begin
+                    let resolve r =
+                      let row =
+                        match r.sq_ref_side, old_row, new_row
+                        with
+                        | 0, _, Some row -> row
+                        | 1, Some row, _ -> row
+                        | _ -> raise (Sq_error 1)
+                      in
+                      let rec find i = function
+                        | [] -> raise (Sq_error 1)
+                        | c :: rest ->
+                            if sq_upper c
+                               = sq_upper r.sq_ref_col
+                            then List.nth row i
+                            else find (i + 1) rest
+                      in
+                      find 0 cols
+                    in
+                    let when_ok =
+                      match tr.sq_tr_when with
+                      | None -> true
+                      | Some text ->
+                          let (sub, cells) =
+                            sq_trig_substitute text resolve
+                          in
+                          let binds = Hashtbl.create 4 in
+                          List.iteri
+                            (fun i c ->
+                               Hashtbl.replace binds (i + 1) c)
+                            cells;
+                          let parsed =
+                            sq_parse
+                              ("delete from " ^ tname
+                               ^ " where " ^ sub)
+                          in
+                          (match parsed with
+                           | Sq_delete (_, where, _) ->
+                               sq_where_matches db
+                                 (fun _ ->
+                                    raise (Sq_error 1))
+                                 binds where
+                           | _ -> raise (Sq_error 1))
+                    in
+                    if when_ok then
+                      List.iter
+                        (fun seg ->
+                           let (sub, cells) =
+                             sq_trig_substitute seg resolve
+                           in
+                           let binds = Hashtbl.create 4 in
+                           List.iteri
+                             (fun i c ->
+                                Hashtbl.replace binds
+                                  (i + 1) c)
+                             cells;
+                           ignore
+                             (sq_execute db binds
+                                (sq_parse sub)))
+                        tr.sq_tr_body
+                  end)
+               db.sq_triggers)
+          evs
+      in
+      (try
+         let old_rows = rows_of db.sq_tables in
+         let result = sq_execute_core db binds stmt in
+         let new_rows = rows_of db.sq_tables in
+         let before_evs = events 0 old_rows new_rows in
+         let after_evs = events 1 old_rows new_rows in
+         if (before_evs <> [] || after_evs <> [])
+            && !sq_trig_depth >= 8
+         then raise (Sq_error 1);
+         if before_evs <> [] && has_timing 0 then begin
+           restore ();
+           incr sq_trig_depth;
+           (try fire 0 before_evs
+            with e ->
+              decr sq_trig_depth;
+              raise e);
+           decr sq_trig_depth;
+           let old_rows2 = rows_of db.sq_tables in
+           let result = sq_execute_core db binds stmt in
+           let new_rows2 = rows_of db.sq_tables in
+           let after_evs = events 1 old_rows2 new_rows2 in
+           if after_evs <> [] && has_timing 1 then begin
+             incr sq_trig_depth;
+             (try fire 1 after_evs
+              with e ->
+                decr sq_trig_depth;
+                raise e);
+             decr sq_trig_depth
+           end;
+           result
+         end else begin
+           if after_evs <> [] && has_timing 1 then begin
+             incr sq_trig_depth;
+             (try fire 1 after_evs
+              with e ->
+                decr sq_trig_depth;
+                raise e);
+             decr sq_trig_depth
+           end;
+           result
+         end
+       with e ->
+         restore ();
+         raise e)
 
 let sq_real_json f =
   if f <> f || f = infinity || f = neg_infinity then "null"
@@ -26734,7 +27547,7 @@ and call_builtin it name args =
         incr it.next_handle;
         Hashtbl.replace it.sqlite_dbs h
           { sq_tables = []; sq_indexes = []; sq_views = [];
-            sq_txn = None;
+            sq_triggers = []; sq_txn = None;
             sq_sp = []; sq_sp_origin = false };
         mem_store it (need 2) U64 (VInt (Int64.of_int h));
         VInt 0L

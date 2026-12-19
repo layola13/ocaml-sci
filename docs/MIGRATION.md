@@ -2415,6 +2415,93 @@ WHEN 内 EXISTS 维持既有界；其余界（内层条件 32、
 scratch+9048576 [mode][desc]，cond 求值与标量求
 值时按外层行重物化（保存恢复外层条件 vals/atoms
 与表达式 temps），既有布局不动，
+sqlite CREATE TRIGGER/DROP TRIGGER（单元 95，interp
+与 ASM 同语义）：CREATE TRIGGER [IF NOT EXISTS] 名
+{BEFORE|AFTER} {INSERT|UPDATE|DELETE} ON t [WHEN 条件]
+BEGIN 语句;... END、DROP TRIGGER [IF EXISTS] 名。
+WHEN 与触发语句存文本，触发时 NEW.col/OLD.col 代入
+为 ? 绑定位后重解析执行（real/inf/nan/blob/text/
+int64 极值精确）；INSERT 无 OLD、DELETE 无 NEW，
+错侧与未知列创建时不校验、触发时报错 1 整批原子
+（同 sqlite3 实测），体引用不存在表同。事件按语句
+批差分判定（明记偏离，见下）：UPDATE 按下标配对行
+值变化者、DELETE 旧-新多重集差、INSERT（含
+REPLACE/INSERT..SELECT/OR IGNORE）新-旧差为 INSERT
+事件且旧-新差为 DELETE 事件（REPLACE 删行）、
+UPSERT DO UPDATE 下标配对变化行为 UPDATE 事件加
+追加后缀行为 INSERT 事件、DO NOTHING 仅 INSERT 差
+分；cell 相等 NaN=NaN、-0.0=0.0、int 与 real 异、
+text 与 blob 异。触发顺序：BEFORE 整批在主语句应用
+前（试执行差分、恢复、跑 BEFORE 体、重执行）、
+AFTER 整批在后；组序 BEFORE=[INSERT,DELETE,UPDATE]、
+AFTER=[DELETE,INSERT,UPDATE]（与 REPLACE 实测
+bi,bd,ad,ai 对齐），组内行序、每行触发器按创建序
+（SQLite 未规定同 timing/event 顺序）。递归为
+recursive_triggers=ON 式加深度界 8（明记偏离
+SQLite 默认 off）：主语句深度 0、体语句逐层加深，
+深度 8 的语句仍产生事件则报错 1 整批原子；同表
+自触发与互触发同此界。BEFORE/AFTER 体失败、约束
+失败整批原子不改表（含日志）；RETURNING 主语句
+（exec/query_json/step 三路径）结果取正式执行、
+体结果丢弃，step 缓存命中不重复触发、reset 重
+执行再触发。WHEN 子集为 WHERE 条件形（比较/IS/
+BETWEEN/IN/LIKE/GLOB、AND/OR、括号分组沿既有界），
+不支持子查询与裸真值表达式（SQLite 合法，明记
+偏离），WHEN 中除 NEW/OLD 外列引用创建期报错
+（SQLite 延迟到触发时，明记偏离）；配套 WHERE 左
+值表达式化：IS/BETWEEN/IN/LIKE/GLOB 左值可为一般
+表达式（where x+1 is null 同 SQLite，CHECK 内亦然），
+表达式左值加 IN 子查询报错。体子集 1-4 条
+INSERT/UPDATE/DELETE 单表语句（可含既有支持面
+VALUES/SELECT/DEFAULT VALUES、OR IGNORE/REPLACE、
+UPSERT、WHERE 子查询等；INSERT VALUES 项仍只许
+字面量/整项 NEW.col/OLD.col，VALUES 表达式中的
+NEW/OLD 创建期报错，表达式改走 INSERT..SELECT
+或 UPDATE SET，明记），每条须以 ; 结尾、空语句
+报错；体内 RETURNING、SELECT（含 RAISE）、DDL、
+CREATE TRIGGER 创建期报错（SQLite 部分合法，明记
+偏离）；new.rowid 无 rowid 别名列时触发报错（别名
+列用其列名）。触发器名独立命名空间：与表/视图/
+索引同名可创建（同实测），仅触发器重名报错，
+IF NOT EXISTS 已存在跳过但仍校验形与目标表存在；
+目标表不存在或为视图创建报错（prepare 只校验形、
+step 时判）；INSTEAD OF、UPDATE OF 列、TEMP
+TRIGGER、FOR EACH ROW、schema 限定名、引号标识符
+报错 1（SQLite 多合法，明记偏离）；? 在 WHEN/体中
+创建期报错（同 VIEW 口径，字符串字面量内 ? 不算）。
+界（明记）：每 db 至多 8 个触发器、名/表名至多
+15B、WHEN 文本至多 255B、体文本（各段修剪后以 ;
+连接计）至多 639B、每触发器体语句至多 4、单条体
+语句/WHEN 中 NEW/OLD 出现至多 64、递归深度至多
+8，超界报错 1。批差分固有偏离（明记）：多行交错与
+部分可见性不同（BEFORE 全在主语句前、AFTER 全在
+后，体读目标表看到全前/全后状态）、无变化 UPDATE
+不触发（SQLite 触发）、OR IGNORE/UPSERT DO NOTHING
+跳过行 BEFORE 也不触发（SQLite BEFORE 触发）、
+UPSERT DO UPDATE 不触发 BEFORE INSERT 且改成同值
+不触发 UPDATE、同批 UPSERT 先插入后更新同一行只
+按最终行触发一次 INSERT。事务/保存点回滚含触发
+器登记，DROP TABLE 连带删触发器，RENAME TABLE
+触发器与体中表引用（INTO/FROM/JOIN/UPDATE 后及
+t. 限定）跟随，RENAME COLUMN 重写 WHEN/体中
+NEW.old/OLD.old（体中裸列/目标表限定列引用不重写，
+明记），DROP COLUMN 被触发器以 NEW/OLD 显式引用
+时报错 1 不删，ADD COLUMN 无特殊处理；改名重写
+超界报错 1 不改表；列名 end 在体内使 END 扫描提前
+结束报错、表名 new 的 new.a 会误替（明记）。路径面
+沿 DDL：query_json 对 CREATE/DROP TRIGGER 报错 1
+不生效，exec/step 生效，prepare 只校验形。旧语料
+无把 TRIGGER 当坏形的期望。ASM kind 14/15：
+触发器登记新区 sa_sqlite_trig_defs 16 db x 8 x
+1024（live/seq/timing/event/名/表/WHEN/体文本）加
+事务/保存点快照区与按深度帧区（meta/snap/orig/
+events/returning/json/代入缓冲，9 深度），追加于
+.bss 末尾，既有符号偏移不动；.Lsq_run 改包装器
+（预扫描 DML 目标表、无触发器直通内层、试执行
+差分、BEFORE 恢复重执行、AFTER 前后保存恢复
+json 与 RETURNING 区），WHEN 以 select 1 from t
+where 代入式求值（空表临时 dummy 行），体代入后
+递归走包装器；open/close 清登记。
 sys 文件内在函数与 sa_std_read.
 sa_std 声明 extern 已全覆盖；剩余工作为语料回归、边界加固与性能。
 
