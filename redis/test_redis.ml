@@ -2410,4 +2410,4 @@ check "fcall-real"
        && List.mem "fcall_ro" (members "slow")
        && List.mem "fcall_ro" (members "read")
        && not (List.mem "fcall" (members "read"))));
-print_endline "redis tests OK"
+check "eval-real" (Store.exec ["EVAL";"return ARGV[1]";"0";"hi"]=Resp.Bulk (Some "hi"));print_endline "redis tests OK"

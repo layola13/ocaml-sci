@@ -3133,6 +3133,48 @@ let fcall_command ~readonly args =
     Resp.Error (Printf.sprintf
                   "ERR wrong number of arguments for '%s' command"
                   cmd_name)
+
+let script_cache : (string,string) Hashtbl.t = Hashtbl.create 16
+let sha1_hex s =
+  let ml = String.length s in
+  let padded = Bytes.make (((ml + 9 + 63) / 64) * 64) '\x00' in
+  Bytes.blit_string s 0 padded 0 ml; Bytes.set padded ml '\x80';
+  let bits = Int64.mul (Int64.of_int ml) 8L in
+  for i=0 to 7 do Bytes.set padded (Bytes.length padded-1-i) (Char.chr (Int64.to_int (Int64.logand (Int64.shift_right_logical bits (i*8)) 0xffL))) done;
+  let h = Array.of_list [0x67452301l;0xEFCDAB89l;0x98BADCFEl;0x10325476l;0xC3D2E1F0l] in
+  let rol x n = Int32.logor (Int32.shift_left x n) (Int32.shift_right_logical x (32-n)) in
+  for chunk=0 to Bytes.length padded/64-1 do
+    let w = Array.make 80 0l in
+    for i=0 to 15 do let o=chunk*64+i*4 in w.(i)<-Int32.of_int ((Char.code (Bytes.get padded o) lsl 24) lor (Char.code (Bytes.get padded (o+1)) lsl 16) lor (Char.code (Bytes.get padded (o+2)) lsl 8) lor Char.code (Bytes.get padded (o+3))) done;
+    for i=16 to 79 do w.(i)<-rol (Int32.logxor (Int32.logxor w.(i-3) w.(i-8)) (Int32.logxor w.(i-14) w.(i-16))) 1 done;
+    let a=ref h.(0) and b=ref h.(1) and c=ref h.(2) and d=ref h.(3) and e=ref h.(4) in
+    for i=0 to 79 do
+      let (f,k)=if i<20 then (Int32.logor (Int32.logand !b !c) (Int32.logand (Int32.lognot !b) !d),0x5A827999l) else if i<40 then (Int32.logxor (Int32.logxor !b !c) !d,0x6ED9EBA1l) else if i<60 then (Int32.logor (Int32.logor (Int32.logand !b !c) (Int32.logand !b !d)) (Int32.logand !c !d),0x8F1BBCDCl) else (Int32.logxor (Int32.logxor !b !c) !d,0xCA62C1D6l) in
+      let tmp=Int32.add (Int32.add (Int32.add (Int32.add (rol !a 5) f) !e) k) w.(i) in
+      e:=!d; d:=!c; c:=rol !b 30; b:=!a; a:=tmp
+    done;
+    h.(0)<-Int32.add h.(0) !a; h.(1)<-Int32.add h.(1) !b; h.(2)<-Int32.add h.(2) !c; h.(3)<-Int32.add h.(3) !d; h.(4)<-Int32.add h.(4) !e
+  done;
+  String.concat "" (Array.to_list (Array.map (Printf.sprintf "%08lx") h))
+let eval_script script keys argv =
+  Hashtbl.replace script_cache (sha1_hex script) script;
+  try
+    let env = lua_base_env (fun _ -> ()) in
+    (* KEYS/ARGV as globals via env head table *)
+    (match env with (_,r)::_ -> (match !r with VTable t -> t.lt_fields <- (VStr "KEYS", lua_array_of_list (List.map (fun k->VStr k) keys)) :: (VStr "ARGV", lua_array_of_list (List.map (fun a->VStr a) argv)) :: t.lt_fields | _ -> ()) | [] -> ());
+    let body = lua_parse (lua_lex script) in
+    (try lua_exec_block env body; Resp.Bulk None with Lua_return vs -> (match vs with v::_ -> lua_val_to_resp v | [] -> Resp.Bulk None))
+  with Lua_error e -> Resp.Error e | Stack_overflow -> Resp.Error "ERR script exceeded the instruction budget"
+let eval_command ~sha args =
+  match args with
+  | script :: numkeys_s :: rest ->
+    (match int_of_string_opt numkeys_s with None -> Resp.Error "ERR value is not an integer or out of range" | Some numkeys ->
+      if numkeys < 0 || numkeys > List.length rest then Resp.Error "ERR Number of keys can't be greater than number of args"
+      else let rec split n acc = function xs when n<=0 -> (List.rev acc, xs) | x::r -> split (n-1) (x::acc) r | [] -> (List.rev acc, []) in
+      let (keys, argv) = split numkeys [] rest in
+      if sha then (match Hashtbl.find_opt script_cache (String.lowercase_ascii script) with None -> Resp.Error "NOSCRIPT No matching script. Please use EVAL." | Some s -> eval_script s keys argv)
+      else eval_script script keys argv)
+  | _ -> Resp.Error "ERR wrong number of arguments for 'eval' command"
 let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k::_ -> ignore (expired k); purge_hexpiry k | _ -> ()); match List.map String.uppercase_ascii args, args with
  | "PING"::_, [_] -> Resp.Simple "PONG"
  | "PING"::_, [_; v] -> Resp.Bulk (Some v)
@@ -3790,6 +3832,8 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
  | "ACL"::"DRYRUN"::_, _::_::user::cmd::_ -> (match Hashtbl.find_opt acl_users user with None->Resp.Error (Printf.sprintf "ERR User '%s' not found" user)|Some u->if not u.au_enabled then Resp.Bulk (Some "This user is disabled") else if List.mem "+@all" u.au_command_rules || List.mem ("+"^String.lowercase_ascii cmd) u.au_command_rules then Resp.Bulk (Some "OK") else Resp.Bulk (Some (Printf.sprintf "This user has no permissions to run the '%s' command" (String.lowercase_ascii cmd))))
  | "ACL"::_, _ -> Resp.Error "ERR syntax error"
  | "FUNCTION"::_, _::rest -> function_command rest
+ | "EVAL"::_, _::rest -> eval_command ~sha:false rest
+ | "EVALSHA"::_, _::rest -> eval_command ~sha:true rest
  | "FCALL"::_, _::rest -> fcall_command ~readonly:false rest
  | "FCALL_RO"::_, _::rest -> fcall_command ~readonly:true rest
  | "SLOWLOG"::_, _ -> Resp.Array (Some [])
