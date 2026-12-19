@@ -459,6 +459,7 @@ let global_db=ref 0
 let global_resp=ref 2
 let global_user=ref "default"
 let global_last_cmd=ref "client"
+let global_argv_mem=ref 0
 (* CLIENT REPLY state for the global (exec) pseudo-connection; real
    connections carry their own flags in the conn record below. *)
 let global_reply_off=ref false
@@ -471,10 +472,20 @@ let client_reply_mode args =
 let valid_lib_value v = v <> "" && not (String.exists (fun ch -> ch <= ' ' || ch = '\127') v)
 let valid_client_name v = not (String.exists (fun ch -> ch <= ' ' || ch = '\127') v)
 let server_start=Unix.gettimeofday()
-let client_info_string ~flags ~id ~addr ~name ~age ~idle ~sub ~psub ~multi ~watch ~lib_name ~lib_ver ~db ~resp ~user ~redir ~cmd =
+(* Memory accounting for CLIENT INFO/LIST, from live connection state:
+   argv-mem = bytes of the current/last command's arguments,
+   multi-mem = argument bytes of commands queued in MULTI,
+   omem = RESP-encoded bytes waiting in the output (pub/sub) queue,
+   oll = number of queued output replies.  There is no static output
+   buffer or pending input buffer at this layer, so obl/qbuf stay 0;
+   rbs is the server's real 64KiB read buffer. *)
+let argv_mem_of args = List.fold_left (fun a x -> a + String.length x) 0 args
+let multi_mem_of queue = List.fold_left (fun a cmd -> a + argv_mem_of cmd) 0 queue
+let omem_of queue = List.fold_left (fun a v -> a + String.length (Resp.encode v)) 0 queue
+let client_info_string ~flags ~id ~addr ~name ~age ~idle ~sub ~psub ~multi ~watch ~lib_name ~lib_ver ~db ~resp ~user ~redir ~cmd ~argv_mem ~multi_mem ~omem ~oll =
   Printf.sprintf
-    "id=%d addr=%s laddr=127.0.0.1:6379 fd=0 name=%s age=%d idle=%d flags=%s db=%d sub=%d psub=%d ssub=0 multi=%d qbuf=0 qbuf-free=0 argv-mem=0 multi-mem=0 rbs=1024 rbp=0 obl=0 oll=0 omem=0 tot-mem=0 events=r cmd=%s user=%s redir=%d resp=%d watch=%d client-id=%d lib-name=%s lib-ver=%s"
-    id addr (match name with Some n -> n | None -> "") age idle flags db sub psub multi cmd user redir resp watch id lib_name lib_ver
+    "id=%d addr=%s laddr=127.0.0.1:6379 fd=0 name=%s age=%d idle=%d flags=%s db=%d sub=%d psub=%d ssub=0 multi=%d qbuf=0 qbuf-free=0 argv-mem=%d multi-mem=%d rbs=65536 rbp=0 obl=0 oll=%d omem=%d tot-mem=%d events=r cmd=%s user=%s redir=%d resp=%d watch=%d client-id=%d lib-name=%s lib-ver=%s"
+    id addr (match name with Some n -> n | None -> "") age idle flags db sub psub multi argv_mem multi_mem oll omem (argv_mem + multi_mem + omem) cmd user redir resp watch id lib_name lib_ver
 (* Set once the conn registry exists (below); CLIENT LIST in exec_main
    delegates here so the global path lists real connections too. *)
 let client_list_hook : (string list -> Resp.value) ref =
@@ -664,7 +675,7 @@ let client_unpause args =
   match args with
   | [] -> clients_paused := None; Resp.Simple "OK"
   | _ -> Resp.Error "ERR syntax error"
-let exec_main args = (match args with _::k::_ -> ignore (expired k); purge_hexpiry k | _ -> ()); match List.map String.uppercase_ascii args, args with
+let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k::_ -> ignore (expired k); purge_hexpiry k | _ -> ()); match List.map String.uppercase_ascii args, args with
  | "PING"::_, [_] -> Resp.Simple "PONG"
  | "PING"::_, [_; v] -> Resp.Bulk (Some v)
  | "PING"::_, _ -> Resp.Error "ERR wrong number of arguments for 'ping' command"
@@ -1209,7 +1220,7 @@ let exec_main args = (match args with _::k::_ -> ignore (expired k); purge_hexpi
       ~age:(int_of_float (Unix.gettimeofday () -. server_start)) ~idle:0
       ~sub:(List.length default_pubsub_client.pc_subs)
       ~psub:(List.length default_pubsub_client.pc_psubs) ~multi:(-1) ~watch:(List.length !watched) ~lib_name:!global_lib_name ~lib_ver:!global_lib_ver
-      ~db:!global_db ~resp:!global_resp ~user:!global_user ~redir:(-1) ~cmd:"client"))
+      ~db:!global_db ~resp:!global_resp ~user:!global_user ~redir:(-1) ~cmd:"client" ~argv_mem:!global_argv_mem ~multi_mem:0 ~omem:(omem_of default_pubsub_client.pc_queue) ~oll:(List.length default_pubsub_client.pc_queue)))
  | "CLIENT"::"INFO"::_, _ -> Resp.Error "ERR syntax error"
  | "CLIENT"::"LIST"::_, _:: _::rest -> !client_list_hook rest
  | "CLIENT"::"KILL"::_, _:: _::rest -> !client_kill_hook None rest
@@ -2414,9 +2425,9 @@ type conn={mutable in_multi:bool;mutable queue:string list list;mutable watched:
   mutable track_optin:bool;mutable track_optout:bool;
   mutable track_noloop:bool;mutable track_keys:string list;
   mutable caching_next:bool option;
-  mutable no_evict:bool;mutable no_touch:bool;mutable lib_name:string;mutable lib_ver:string;mutable reply_off:bool;mutable reply_skip_next:bool;mutable db:int;mutable resp:int;mutable user:string;mutable last_cmd:string}
+  mutable no_evict:bool;mutable no_touch:bool;mutable lib_name:string;mutable lib_ver:string;mutable reply_off:bool;mutable reply_skip_next:bool;mutable db:int;mutable resp:int;mutable user:string;mutable last_cmd:string;mutable last_argv_mem:int}
 let conns : (int, conn) Hashtbl.t = Hashtbl.create 16
-let make_conn ()=let now=Unix.gettimeofday () in let c={in_multi=false;queue=[];watched=[];pc=make_pubsub_client ();cname=None;created=now;last=now;addr="127.0.0.1:0";killed=false;tracking=false;track_redirect=None;track_prefixes=[];track_bcast=false;track_optin=false;track_optout=false;track_noloop=false;track_keys=[];caching_next=None;no_evict=false;no_touch=false;lib_name="";lib_ver="";reply_off=false;reply_skip_next=false;db=0;resp=2;user="default";last_cmd=""} in Hashtbl.replace conns c.pc.pc_id c; c
+let make_conn ()=let now=Unix.gettimeofday () in let c={in_multi=false;queue=[];watched=[];pc=make_pubsub_client ();cname=None;created=now;last=now;addr="127.0.0.1:0";killed=false;tracking=false;track_redirect=None;track_prefixes=[];track_bcast=false;track_optin=false;track_optout=false;track_noloop=false;track_keys=[];caching_next=None;no_evict=false;no_touch=false;lib_name="";lib_ver="";reply_off=false;reply_skip_next=false;db=0;resp=2;user="default";last_cmd="";last_argv_mem=0} in Hashtbl.replace conns c.pc.pc_id c; c
 let set_conn_addr c addr = c.addr <- addr
 let conn_flags c = "N" ^ (if Hashtbl.mem blocked_ids c.pc.pc_id then "b" else "")
                    ^ (if c.tracking then "t" else "")
@@ -2462,7 +2473,8 @@ let client_list args =
         ~idle:(int_of_float (now -. c.last))
         ~sub:(List.length c.pc.pc_subs) ~psub:(List.length c.pc.pc_psubs)
         ~multi:(if c.in_multi then List.length c.queue else -1) ~watch:(List.length c.watched) ~lib_name:c.lib_name ~lib_ver:c.lib_ver
-        ~db:c.db ~resp:c.resp ~user:c.user ~redir:(match c.track_redirect with Some i -> i | None -> -1) ~cmd:c.last_cmd ^ "\n") cs)))
+        ~db:c.db ~resp:c.resp ~user:c.user ~redir:(match c.track_redirect with Some i -> i | None -> -1) ~cmd:c.last_cmd
+        ~argv_mem:c.last_argv_mem ~multi_mem:(multi_mem_of c.queue) ~omem:(omem_of c.pc.pc_queue) ~oll:(List.length c.pc.pc_queue) ^ "\n") cs)))
 let () = client_list_hook := client_list
 let drain_conn c = let q=c.pc.pc_queue in c.pc.pc_queue<-[]; if c.reply_off then [] else q
 let close_conn c =
@@ -2692,7 +2704,7 @@ let rec exec_conn_inner c args=
  let now=Unix.gettimeofday () in
  let idle=int_of_float (now -. c.last) in
  c.last<-now;
- (match args with cmd::_ -> c.last_cmd <- String.lowercase_ascii cmd | [] -> ());
+ (match args with cmd::_ -> c.last_cmd <- String.lowercase_ascii cmd | [] -> ()); c.last_argv_mem <- argv_mem_of args;
  match List.map String.uppercase_ascii args with
  |"MULTI"::_ -> c.in_multi<-true;c.queue<-[];Resp.Simple "OK"
  |"DISCARD"::_ -> c.in_multi<-false;c.queue<-[];Resp.Simple "OK"
@@ -2714,7 +2726,8 @@ let rec exec_conn_inner c args=
       ~multi:(if c.in_multi then List.length c.queue else -1) ~watch:(List.length c.watched)
       ~lib_name:c.lib_name ~lib_ver:c.lib_ver
       ~db:c.db ~resp:c.resp ~user:c.user
-      ~redir:(match c.track_redirect with Some i -> i | None -> -1) ~cmd:c.last_cmd))
+      ~redir:(match c.track_redirect with Some i -> i | None -> -1) ~cmd:c.last_cmd
+      ~argv_mem:c.last_argv_mem ~multi_mem:(multi_mem_of c.queue) ~omem:(omem_of c.pc.pc_queue) ~oll:(List.length c.pc.pc_queue)))
       | _ -> Resp.Error "ERR syntax error")
  |"CLIENT"::"LIST"::_ -> (match args with _::_::rest -> client_list rest | _ -> client_list [])
  |"CLIENT"::"KILL"::_ -> (match args with _::_::rest -> client_kill (Some c.pc.pc_id) rest | _ -> Resp.Error "ERR syntax error")
