@@ -235,6 +235,60 @@ let xclaim k g consumer min_idle_s rest =
               | Some (id,fields) -> Resp.Array (Some [Resp.Bulk (Some id);
                   Resp.Array (Some (List.map (fun x -> Resp.Bulk (Some x)) fields))])
               | None -> Resp.Array None) results))))
+(* XAUTOCLAIM key group consumer min-idle-time start [COUNT count] [JUSTID]
+   Scans up to [count] (default 100) PEL entries at/after [start], claiming
+   those idle at least min-idle-time: ownership moves to [consumer],
+   delivery time resets to now, delivery count bumps unless JUSTID.
+   PEL entries whose stream entry vanished are dropped and reported in
+   the third array. Reply: [next-cursor; claimed; deleted-ids], where
+   next-cursor is the first unscanned PEL id, or 0-0 at end of PEL. *)
+let xautoclaim k g consumer min_idle_s start_s rest =
+  if exists k && not (Hashtbl.mem streams k) then Resp.Error wrong
+  else match Hashtbl.find_opt streams k, Hashtbl.find_opt groups (k,g) with
+  | _, None -> nogroup k g "XAUTOCLAIM"
+  | None, Some _ -> nogroup k g "XAUTOCLAIM"
+  | Some stream, Some pel ->
+    let rec opts count justid = function
+      | [] -> Ok (count, justid)
+      | x::v::tl when String.uppercase_ascii x="COUNT" ->
+        (match Int64.of_string_opt v with
+         | Some n when n>0L -> opts n justid tl
+         | _ -> Error "ERR COUNT must be > 0")
+      | x::tl when String.uppercase_ascii x="JUSTID" -> opts count true tl
+      | _ -> Error "ERR syntax error" in
+    (match Int64.of_string_opt min_idle_s, parse_stream_id start_s, opts 100L false rest with
+     | None, _, _ -> Resp.Error "ERR value is not an integer or out of range"
+     | Some n, _, _ when n<0L -> Resp.Error "ERR min-idle-time must be non-negative"
+     | _, None, _ -> Resp.Error "ERR Invalid stream ID specified as stream command argument"
+     | _, _, Error e -> Resp.Error e
+     | Some min_idle, Some start, Ok (count, justid) ->
+       let now = now_ms () in
+       let ids = List.filter (fun id -> match parse_stream_id id with Some pid -> pid>=start | None -> false) !pel in
+       let scanned = List.filteri (fun i _ -> Int64.of_int i < count) ids in
+       let cursor = match List.nth_opt ids (Int64.to_int count) with
+         | Some id when List.length ids > Int64.to_int count -> id
+         | _ -> "0-0" in
+       let claimed = ref [] and deleted = ref [] in
+       List.iter (fun id ->
+         let pid = match parse_stream_id id with Some p -> p | None -> (0L,0L) in
+         match List.find_opt (fun (eid,_) -> eid=pid) !stream with
+         | None ->
+           pel := List.filter (fun x -> x<>id) !pel;
+           Hashtbl.remove pel_meta (k,g,id);
+           deleted := Resp.Bulk (Some id) :: !deleted
+         | Some (_,fields) ->
+           let (_,delivered,retry) = match pel_entry k g id with
+             | Some m -> m | None -> ("", now, 1L) in
+           if Int64.sub now delivered >= min_idle then begin
+             Hashtbl.replace pel_meta (k,g,id)
+               (consumer, now, if justid then retry else Int64.succ retry);
+             claimed := (if justid then Resp.Bulk (Some id)
+               else Resp.Array (Some [Resp.Bulk (Some id);
+                 Resp.Array (Some (List.map (fun x -> Resp.Bulk (Some x)) fields))])) :: !claimed
+           end) scanned;
+       Resp.Array (Some [Resp.Bulk (Some cursor);
+         Resp.Array (Some (List.rev !claimed));
+         Resp.Array (Some (List.rev !deleted))]))
 let xread args = match args with _::"STREAMS"::k::last::_ -> (match Hashtbl.find_opt streams k with Some r -> let entries=List.filter (fun ((ms,seq),_) -> Printf.sprintf "%Ld-%Ld" ms seq > last) !r in if entries=[] then Resp.Array None else Resp.Array (Some [Resp.Array (Some [Resp.Bulk (Some k);Resp.Array (Some (List.map (fun ((ms,seq),f)->Resp.Array (Some [Resp.Bulk (Some (Printf.sprintf "%Ld-%Ld" ms seq));Resp.Array (Some (List.map (fun x->Resp.Bulk (Some x)) f))])) entries))])]) | None -> Resp.Array None) | _ -> Resp.Array None
 let exec args = (match args with _::k::_ -> ignore (expired k); purge_hexpiry k | _ -> ()); match List.map String.uppercase_ascii args, args with
  | "PING"::_, _ -> Resp.Simple "PONG"
@@ -1354,7 +1408,8 @@ let exec args = (match args with _::k::_ -> ignore (expired k); purge_hexpiry k 
  | "XPENDING"::_, _::k::g::rest -> xpending k g rest
  | "XPENDING"::_, _ -> Resp.Error "ERR wrong number of arguments for 'xpending' command"
  | "XACK"::_, _::k::g::ids -> (match Hashtbl.find_opt groups (k,g) with None->Resp.Int 0L|Some r->let acked=List.filter (fun id->List.mem id ids) !r in r:=List.filter (fun id->not (List.mem id ids)) !r; List.iter (fun id->Hashtbl.remove pel_meta (k,g,id)) acked; Resp.Int (Int64.of_int (List.length acked)))
- | "XAUTOCLAIM"::_, _::k::g::_::_::start::_ -> (match Hashtbl.find_opt groups (k,g) with Some pel -> Resp.Array (Some [Resp.Bulk (Some start);Resp.Array (Some (List.map (fun id -> Resp.Bulk (Some id)) !pel));Resp.Array (Some [])]) | None -> Resp.Error "NOGROUP No such key or consumer group")
+ | "XAUTOCLAIM"::_, _::k::g::consumer::min_idle::start::rest -> xautoclaim k g consumer min_idle start rest
+ | "XAUTOCLAIM"::_, _ -> Resp.Error "ERR wrong number of arguments for 'xautoclaim' command"
  | "XCLAIM"::_, _::k::g::consumer::min_idle::rest -> xclaim k g consumer min_idle rest
  | "XCLAIM"::_, _ -> Resp.Error "ERR wrong number of arguments for 'xclaim' command"
  | "XSETID"::_, _::k::ids::rest ->

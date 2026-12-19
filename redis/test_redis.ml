@@ -302,4 +302,39 @@ check "xclaim-negative-minidle" (match Store.exec ["XCLAIM";"xc";"g1";"c";"-1";"
 check "xclaim-bad-opt-value" (match Store.exec ["XCLAIM";"xc";"g1";"c";"0";"1000-0";"IDLE"] with Resp.Error _->true|_->false);
 check "xclaim-bad-retrycount" (match Store.exec ["XCLAIM";"xc";"g1";"c";"0";"1000-0";"RETRYCOUNT";"-2"] with Resp.Error _->true|_->false);
 check "xpending-nogroup" (match Store.exec ["XPENDING";"xc";"nope"] with Resp.Error e->String.length e>=7&&String.sub e 0 7="NOGROUP"|_->false);
-check "xautoclaim" (match Store.exec ["XAUTOCLAIM";"xc";"g1";"c1";"0";"0-0"] with Resp.Array (Some _)->true|_->false);print_endline "redis tests OK"
+(* XAUTOCLAIM true semantics: min-idle gate, COUNT cursor scan, JUSTID
+   (no retry bump), ownership transfer, deleted-entry reporting, errors. *)
+ignore (Store.exec ["XADD";"xa";"2000-0";"f";"a"]);
+ignore (Store.exec ["XADD";"xa";"2001-0";"f";"b"]);
+ignore (Store.exec ["XADD";"xa";"2002-0";"f";"c"]);
+ignore (Store.exec ["XGROUP";"CREATE";"xa";"g1";"0"]);
+ignore (Store.exec ["XREADGROUP";"GROUP";"g1";"alice";"STREAMS";"xa";">"]);
+check "xautoclaim-minidle-blocks" (Store.exec ["XAUTOCLAIM";"xa";"g1";"bob";"3600000";"0-0"]=
+  Resp.Array (Some [Resp.Bulk (Some "0-0");Resp.Array (Some []);Resp.Array (Some [])]));
+check "xautoclaim-minidle-owner-kept" (match Store.exec ["XPENDING";"xa";"g1";"-";"+";"1"] with
+  Resp.Array (Some [Resp.Array (Some [_;Resp.Bulk (Some "alice");_;Resp.Int 1L])])->true|_->false);
+check "xautoclaim-count-cursor" (Store.exec ["XAUTOCLAIM";"xa";"g1";"bob";"0";"0-0";"COUNT";"1"]=
+  Resp.Array (Some [Resp.Bulk (Some "2001-0");
+    Resp.Array (Some [Resp.Array (Some [Resp.Bulk (Some "2000-0");Resp.Array (Some [Resp.Bulk (Some "f");Resp.Bulk (Some "a")])])]);
+    Resp.Array (Some [])]));
+check "xautoclaim-transfer-retry" (match Store.exec ["XPENDING";"xa";"g1";"-";"+";"10";"bob"] with
+  Resp.Array (Some [Resp.Array (Some [Resp.Bulk (Some "2000-0");Resp.Bulk (Some "bob");_;Resp.Int 2L])])->true|_->false);
+check "xautoclaim-justid-from-cursor" (Store.exec ["XAUTOCLAIM";"xa";"g1";"carol";"0";"2001-0";"JUSTID"]=
+  Resp.Array (Some [Resp.Bulk (Some "0-0");
+    Resp.Array (Some [Resp.Bulk (Some "2001-0");Resp.Bulk (Some "2002-0")]);
+    Resp.Array (Some [])]));
+check "xautoclaim-justid-retry-kept" (match Store.exec ["XPENDING";"xa";"g1";"-";"+";"10";"carol"] with
+  Resp.Array (Some [Resp.Array (Some [_;_;_;Resp.Int 1L]);Resp.Array (Some [_;_;_;Resp.Int 1L])])->true|_->false);
+ignore (Store.exec ["XDEL";"xa";"2002-0"]);
+check "xautoclaim-deleted-reported" (match Store.exec ["XAUTOCLAIM";"xa";"g1";"dave";"0";"0"] with
+  Resp.Array (Some [Resp.Bulk (Some "0-0");Resp.Array (Some [_;_]);
+    Resp.Array (Some [Resp.Bulk (Some "2002-0")])])->true|_->false);
+check "xautoclaim-deleted-dropped" (match Store.exec ["XPENDING";"xa";"g1"] with
+  Resp.Array (Some (Resp.Int 2L::_))->true|_->false);
+check "xautoclaim-nogroup" (match Store.exec ["XAUTOCLAIM";"xa";"nope";"c";"0";"0-0"] with Resp.Error e->String.length e>=7&&String.sub e 0 7="NOGROUP"|_->false);
+check "xautoclaim-wrongtype" (match Store.exec ["XAUTOCLAIM";"xc-str";"g1";"c";"0";"0-0"] with Resp.Error e->String.length e>=9&&String.sub e 0 9="WRONGTYPE"|_->false);
+check "xautoclaim-bad-count" (match Store.exec ["XAUTOCLAIM";"xa";"g1";"c";"0";"0-0";"COUNT";"0"] with Resp.Error _->true|_->false);
+check "xautoclaim-bad-start" (match Store.exec ["XAUTOCLAIM";"xa";"g1";"c";"0";"abc"] with Resp.Error _->true|_->false);
+check "xautoclaim-negative-minidle" (match Store.exec ["XAUTOCLAIM";"xa";"g1";"c";"-1";"0-0"] with Resp.Error _->true|_->false);
+check "xautoclaim-syntax" (match Store.exec ["XAUTOCLAIM";"xa";"g1";"c";"0";"0-0";"BOGUS"] with Resp.Error _->true|_->false);
+print_endline "redis tests OK"
