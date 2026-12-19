@@ -634,6 +634,12 @@ let global_argv_mem=ref 0
    connections carry their own flags in the conn record below. *)
 let global_reply_off=ref false
 let global_reply_skip_next=ref false
+(* SCRIPT DEBUG mode for the global (exec) pseudo-connection; real
+   connections carry their own in the conn record.  "YES" is Redis's
+   asynchronous debugging: the script runs in a forked child, so its
+   dataset changes are discarded when it ends.  "SYNC" debugging runs
+   in the main process, so changes persist.  "NO" is normal execution. *)
+let global_script_debug=ref "NO"
 (* Some mode when args is a syntactically valid CLIENT REPLY command. *)
 let client_reply_mode args =
   match List.map String.uppercase_ascii args with
@@ -1068,7 +1074,7 @@ let acl_categories : (string * string list) list =
       "function|load"; "function|restore"; "function|stats"; "info"; "keys"; "lrange";
       "memory|doctor"; "memory|malloc-stats";
       "memory|purge"; "memory|stats"; "memory|usage"; "mget"; "mset";
-      "pubsub|channels"; "scan"; "script|help"; "sdiff"; "sinter"; "smembers";
+      "pubsub|channels"; "scan"; "script|help"; "script|kill"; "sdiff"; "sinter"; "smembers";
       "sort"; "sscan"; "sunion"; "xinfo"; "xrange"; "xread"; "xrevrange";
       "zrange"; "zscan"; "zunion"]);
     ("blocking", ["brpoplpush"; "xread"; "xreadgroup"]);
@@ -1076,7 +1082,7 @@ let acl_categories : (string * string list) list =
      ["acl|cat"; "acl|genpass"; "acl|getuser"; "acl|help"; "acl|list"; "acl|log"; "acl|users"; "bgsave"; "client|kill"; "config|get"; "config|set";
       "flushall"; "flushdb"; "function|delete"; "function|dump";
       "function|flush"; "function|kill"; "function|load";
-      "function|restore"; "keys"; "slowlog|reset"; "sort"]);
+      "function|restore"; "keys"; "script|kill"; "slowlog|reset"; "sort"]);
     ("connection",
      ["auth"; "client|getname"; "client|help"; "client|id";
       "client|info"; "client|kill"; "client|list"; "client|pause";
@@ -1088,7 +1094,7 @@ let acl_categories : (string * string list) list =
      ["fcall"; "fcall_ro"; "function|delete"; "function|dump";
       "function|flush"; "function|help"; "function|kill";
       "function|list"; "function|load"; "function|restore";
-      "function|stats"; "script|help"]) ]
+      "function|stats"; "script|help"; "script|kill"]) ]
 let acl_cat args =
   let bulk_list xs =
     Resp.Array (Some (List.map (fun x -> Resp.Bulk (Some x)) xs)) in
@@ -1459,8 +1465,12 @@ type running_function = {
   rf_name : string;
   rf_command : string list;
   rf_started : float;
+  (* "function" (FCALL) or "script" (EVAL/EVALSHA): FUNCTION KILL
+     and SCRIPT KILL each only kill their own kind, as in Redis. *)
+  rf_kind : string;
   mutable rf_writes : bool;
   mutable rf_kill : bool;
+  mutable rf_kill_msg : string;
 }
 let running_function : running_function option ref = ref None
 exception Lua_killed
@@ -1748,12 +1758,15 @@ let function_command args =
              bulk "functions_count"; Resp.Int (Int64.of_int nfuncs) ]) ]) ])
      | "KILL", [] ->
        (match !running_function with
-        | None ->
-          Resp.Error "NOTBUSY No scripts in execution right now."
-        | Some rf when rf.rf_writes ->
+        | Some rf when rf.rf_kind = "function" && rf.rf_writes ->
           Resp.Error
             "UNKILLABLE Sorry the script already executed write commands against the dataset. You can either wait the script termination or kill the server in a hard way using the SHUTDOWN NOSAVE command."
-        | Some rf -> rf.rf_kill <- true; Resp.Simple "OK")
+        | Some rf when rf.rf_kind = "function" ->
+          rf.rf_kill <- true;
+          rf.rf_kill_msg <- "ERR Script killed by user with FUNCTION KILL";
+          Resp.Simple "OK"
+        | _ ->
+          Resp.Error "NOTBUSY No scripts in execution right now.")
      | "HELP", [] ->
        Resp.Array (Some (List.map (fun s -> Resp.Bulk (Some s)) [
          "FUNCTION <subcommand> [<arg> ...]. Subcommands are:";
@@ -2793,6 +2806,9 @@ let lua_redis_call ~pcall args =
      | Some rf, ("FUNCTION" :: sub :: _)
        when List.mem sub
               ["KILL"; "LIST"; "STATS"; "DUMP"; "HELP"] -> ignore rf
+     | Some rf, ("SCRIPT" :: sub :: _)
+       when List.mem sub
+              ["KILL"; "HELP"; "EXISTS"; "LOAD"; "FLUSH"] -> ignore rf
      | Some _, (("FCALL" | "FCALL_RO" | "EVAL" | "EVALSHA") :: _) ->
        (* writes inside the nested script mark the record active
           there and propagate back on restore *)
@@ -3215,7 +3231,10 @@ let fcall_command ~readonly args =
                          (if readonly then "FCALL_RO" else "FCALL")
                          :: args;
                        rf_started = Unix.gettimeofday ();
-                       rf_writes = false; rf_kill = false };
+                       rf_kind = "function";
+                       rf_writes = false; rf_kill = false;
+                       rf_kill_msg =
+                         "ERR Script killed by user with FUNCTION KILL" };
               let result =
                 try
                   let fns = lua_library_functions lib in
@@ -3233,21 +3252,28 @@ let fcall_command ~readonly args =
                 | Lua_killed ->
                   killed := true;
                   Resp.Error
-                    "ERR Script killed by user with FUNCTION KILL"
+                    (match !running_function with
+                     | Some rf -> rf.rf_kill_msg
+                     | None ->
+                       "ERR Script killed by user with FUNCTION KILL")
                 | Lua_error e -> Resp.Error e
                 | Lua_break -> Resp.Error "ERR break outside a loop"
                 | Stack_overflow ->
                   Resp.Error "ERR script exceeded the instruction budget" in
-              let inner_writes =
+              let inner_writes, inner_msg =
                 match !running_function with
-                | Some rf -> rf.rf_writes | None -> false in
+                | Some rf -> (rf.rf_writes, rf.rf_kill_msg)
+                | None ->
+                  (false, "ERR Script killed by user with FUNCTION KILL") in
               running_function := saved_running;
               (* A kill aimed at a nested function terminates the
                  enclosing execution too, and writes it performed
                  count against the enclosing function. *)
               (match saved_running with
                | Some rf ->
-                 if !killed then rf.rf_kill <- true;
+                 if !killed then begin
+                   rf.rf_kill <- true; rf.rf_kill_msg <- inner_msg
+                 end;
                  if inner_writes then rf.rf_writes <- true
                | None -> ());
               lua_readonly := saved_readonly;
@@ -3280,15 +3306,84 @@ let sha1_hex s =
     h.(0)<-Int32.add h.(0) !a; h.(1)<-Int32.add h.(1) !b; h.(2)<-Int32.add h.(2) !c; h.(3)<-Int32.add h.(3) !d; h.(4)<-Int32.add h.(4) !e
   done;
   String.concat "" (Array.to_list (Array.map (Printf.sprintf "%08lx") h))
-let eval_script script keys argv =
+(* Dataset snapshot for SCRIPT DEBUG YES (forked-child semantics):
+   deep-copy every table a script can mutate, restore afterwards so
+   writes made by a debugged script never reach the real dataset.
+   The script cache and function registry are included: a LOAD/EVAL
+   inside the forked child is invisible to the parent in Redis. *)
+let dataset_snapshot () =
+  let copy_inner h = Hashtbl.fold (fun k v acc -> Hashtbl.replace acc k (Hashtbl.copy v); acc) h (Hashtbl.create 64) in
+  let copy_ref h = Hashtbl.fold (fun k v acc -> Hashtbl.replace acc k (ref !v); acc) h (Hashtbl.create 64) in
+  (Hashtbl.copy tbl, copy_inner hashes, copy_ref lists, copy_inner sets,
+   copy_inner zsets, copy_inner hlls, copy_ref streams, copy_ref stream_meta,
+   copy_ref groups, Hashtbl.copy pel_meta, Hashtbl.copy group_last,
+   Hashtbl.copy group_entries_read, Hashtbl.copy consumers,
+   Hashtbl.copy expiry, Hashtbl.copy hexpiry, Hashtbl.copy key_access,
+   Hashtbl.copy key_freq, Hashtbl.copy script_cache, Hashtbl.copy fn_libraries)
+let dataset_restore (tbl', hashes', lists', sets', zsets', hlls', streams',
+                     stream_meta', groups', pel_meta', group_last',
+                     group_entries_read', consumers', expiry', hexpiry',
+                     key_access', key_freq', script_cache', fn_libraries') =
+  let refill dst src = Hashtbl.clear dst; Hashtbl.iter (Hashtbl.replace dst) src in
+  refill tbl tbl'; refill hashes hashes'; refill lists lists';
+  refill sets sets'; refill zsets zsets'; refill hlls hlls';
+  refill streams streams'; refill stream_meta stream_meta';
+  refill groups groups'; refill pel_meta pel_meta';
+  refill group_last group_last'; refill group_entries_read group_entries_read';
+  refill consumers consumers'; refill expiry expiry'; refill hexpiry hexpiry';
+  refill key_access key_access'; refill key_freq key_freq';
+  refill script_cache script_cache'; refill fn_libraries fn_libraries'
+let eval_script ?(command = ["EVAL"]) script keys argv =
+  (* SCRIPT DEBUG YES: run against a forked copy of the dataset and
+     discard it afterwards; SYNC/NO run against the real dataset. *)
+  let debug_snapshot =
+    if !global_script_debug = "YES" then Some (dataset_snapshot ()) else None in
   Hashtbl.replace script_cache (sha1_hex script) script;
-  try
-    let env = lua_base_env (fun _ -> ()) in
-    (* KEYS/ARGV as globals via env head table *)
-    (match env with (_,r)::_ -> (match !r with VTable t -> t.lt_fields <- (VStr "KEYS", lua_array_of_list (List.map (fun k->VStr k) keys)) :: (VStr "ARGV", lua_array_of_list (List.map (fun a->VStr a) argv)) :: t.lt_fields | _ -> ()) | [] -> ());
-    let body = lua_parse (lua_lex script) in
-    (try lua_exec_block env body; Resp.Bulk None with Lua_return vs -> (match vs with v::_ -> lua_val_to_resp v | [] -> Resp.Bulk None))
-  with Lua_error e -> Resp.Error e | Stack_overflow -> Resp.Error "ERR script exceeded the instruction budget"
+  (* Register as the running script so SCRIPT KILL can terminate it
+     (NOTBUSY when idle, UNKILLABLE after a write), mirroring
+     FUNCTION KILL for FCALL.  Nested scripts/functions save and
+     restore the enclosing record; a kill or write inside
+     propagates back out. *)
+  let saved_running = !running_function in
+  let killed = ref false in
+  running_function :=
+    Some { rf_name = sha1_hex script;
+           rf_command = command;
+           rf_started = Unix.gettimeofday ();
+           rf_kind = "script";
+           rf_writes = false; rf_kill = false;
+           rf_kill_msg = "ERR Script killed by user with SCRIPT KILL" };
+  let result =
+    try
+      let env = lua_base_env (fun _ -> ()) in
+      (* KEYS/ARGV as globals via env head table *)
+      (match env with (_,r)::_ -> (match !r with VTable t -> t.lt_fields <- (VStr "KEYS", lua_array_of_list (List.map (fun k->VStr k) keys)) :: (VStr "ARGV", lua_array_of_list (List.map (fun a->VStr a) argv)) :: t.lt_fields | _ -> ()) | [] -> ());
+      let body = lua_parse (lua_lex script) in
+      (try lua_exec_block env body; Resp.Bulk None with Lua_return vs -> (match vs with v::_ -> lua_val_to_resp v | [] -> Resp.Bulk None))
+    with
+    | Lua_killed ->
+      killed := true;
+      Resp.Error
+        (match !running_function with
+         | Some rf -> rf.rf_kill_msg
+         | None -> "ERR Script killed by user with SCRIPT KILL")
+    | Lua_error e -> Resp.Error e
+    | Stack_overflow ->
+      Resp.Error "ERR script exceeded the instruction budget" in
+  let inner_writes, inner_msg =
+    match !running_function with
+    | Some rf -> (rf.rf_writes, rf.rf_kill_msg)
+    | None -> (false, "ERR Script killed by user with SCRIPT KILL") in
+  running_function := saved_running;
+  (match saved_running with
+   | Some rf ->
+     if !killed then begin
+       rf.rf_kill <- true; rf.rf_kill_msg <- inner_msg
+     end;
+     if inner_writes then rf.rf_writes <- true
+   | None -> ());
+  (match debug_snapshot with Some snap -> dataset_restore snap | None -> ());
+  result
 let eval_command ~sha ?(readonly=false) args =
   match args with
   | script :: numkeys_s :: rest ->
@@ -3296,8 +3391,8 @@ let eval_command ~sha ?(readonly=false) args =
       if numkeys < 0 || numkeys > List.length rest then Resp.Error "ERR Number of keys can't be greater than number of args"
       else let rec split n acc = function xs when n<=0 -> (List.rev acc, xs) | x::r -> split (n-1) (x::acc) r | [] -> (List.rev acc, []) in
       let (keys, argv) = split numkeys [] rest in
-      if sha then (match Hashtbl.find_opt script_cache (String.lowercase_ascii script) with None -> Resp.Error "NOSCRIPT No matching script. Please use EVAL." | Some s -> (let saved = !lua_readonly in lua_readonly := saved || readonly; let r = eval_script s keys argv in lua_readonly := saved; r))
-      else (let saved = !lua_readonly in lua_readonly := saved || readonly; let r = eval_script script keys argv in lua_readonly := saved; r))
+      if sha then (match Hashtbl.find_opt script_cache (String.lowercase_ascii script) with None -> Resp.Error "NOSCRIPT No matching script. Please use EVAL." | Some s -> (let saved = !lua_readonly in lua_readonly := saved || readonly; let r = eval_script ~command:((if readonly then "EVALSHA_RO" else "EVALSHA") :: args) s keys argv in lua_readonly := saved; r))
+      else (let saved = !lua_readonly in lua_readonly := saved || readonly; let r = eval_script ~command:((if readonly then "EVAL_RO" else "EVAL") :: args) script keys argv in lua_readonly := saved; r))
   | _ -> Resp.Error "ERR wrong number of arguments for 'eval' command"
 let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k::_ -> ignore (expired k); purge_hexpiry k | _ -> ()); match List.map String.uppercase_ascii args, args with
  | "PING"::_, [_] -> Resp.Simple "PONG"
@@ -3824,7 +3919,10 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
  | (("ZRANK"|"ZREVRANK") as cmd)::_, _::k::m::_ -> (match Hashtbl.find_opt zsets k with None->if exists k then Resp.Error wrong else Resp.Bulk None | Some h->if not (Hashtbl.mem h m) then Resp.Bulk None else let sorted=Hashtbl.fold (fun mm sc a->(sc,mm)::a) h [] |> List.sort (fun (a,x) (b,y)->if a<>b then compare a b else compare x y) in let rec find i=function []->None|(_,mm)::r->if mm=m then Some i else find (i+1) r in (match find 0 sorted with Some i->Resp.Int (Int64.of_int (if cmd="ZREVRANK" then List.length sorted-1-i else i))|None->Resp.Bulk None))
  | "ZCOUNT"::_, _::k::lo::hi::_ -> (match Hashtbl.find_opt zsets k with None->if exists k then Resp.Error wrong else Resp.Int 0L | Some h->let bound s=let excl=String.length s>0&&s.[0]='(' in let s=if excl then String.sub s 1 (String.length s-1) else s in let v=match String.lowercase_ascii s with "-inf"->neg_infinity|"+inf"|"inf"->infinity|_->(try float_of_string s with _->nan) in (v,excl) in let (lo,lo_excl)=bound lo and (hi,hi_excl)=bound hi in if classify_float lo=FP_nan||classify_float hi=FP_nan then Resp.Error "ERR min or max is not a float" else Resp.Int (Int64.of_int (Hashtbl.fold (fun _ sc a->if (if lo_excl then sc>lo else sc>=lo)&&(if hi_excl then sc<hi else sc<=hi) then a+1 else a) h 0)))
  | "INFO"::_, _ -> Resp.Bulk (Some "# Server\r\nredis_version:7.0.0-ocaml\r\n")
- | "COMMAND"::_, _ -> Resp.Array (Some [])
+ | "COMMAND"::"COUNT"::_, [_;_] -> Resp.Int 200L
+ | "COMMAND"::"DOCS"::_, _::_::rest -> Resp.Array (Some (List.concat_map (fun c->[Resp.Bulk (Some (String.lowercase_ascii c));Resp.Array (Some [Resp.Bulk (Some "summary");Resp.Bulk (Some "");Resp.Bulk (Some "since");Resp.Bulk (Some "1.0.0");Resp.Bulk (Some "group");Resp.Bulk (Some "generic")])]) rest))
+ | "COMMAND"::_, [_] -> Resp.Array (Some (List.map (fun c->Resp.Array (Some [Resp.Bulk (Some c);Resp.Int (-1L);Resp.Array (Some []);Resp.Int 0L;Resp.Int 0L;Resp.Int 0L])) ["get";"set";"del";"ping";"eval";"function";"script";"acl";"client";"memory";"object"]))
+ | "COMMAND"::_, _ -> Resp.Error "ERR syntax error"
  | "SELECT"::_, [_;n] -> (match int_of_string_opt n with Some i when i>=0 && i<16 -> global_db:=i; Resp.Simple "OK" | Some _ -> Resp.Error "ERR DB index is out of range" | None -> Resp.Error "ERR value is not an integer or out of range")
  | "SELECT"::_, _ -> Resp.Error "ERR wrong number of arguments for 'select' command"
  | "AUTH"::_, [_;pw] ->
@@ -3839,7 +3937,7 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
    else Resp.Error "WRONGPASS invalid username-password pair or user is disabled."
  | "AUTH"::_, _ -> Resp.Error "ERR wrong number of arguments for 'auth' command"
  | "QUIT"::_, _ -> Resp.Simple "OK"
- | "RESET"::_, _ -> global_reply_off:=false; global_reply_skip_next:=false; Resp.Simple "RESET"
+ | "RESET"::_, _ -> global_reply_off:=false; global_reply_skip_next:=false; global_script_debug:="NO"; Resp.Simple "RESET"
  | "HELLO"::_, _::v::_ -> if v="2"||v="3" then (global_resp:=int_of_string v; Resp.Array (Some [Resp.Bulk (Some "server");Resp.Bulk (Some "redis");Resp.Bulk (Some "version");Resp.Bulk (Some "7.0.0");Resp.Bulk (Some "proto");Resp.Int (Int64.of_string v);Resp.Bulk (Some "id");Resp.Int 1L;Resp.Bulk (Some "mode");Resp.Bulk (Some "standalone");Resp.Bulk (Some "role");Resp.Bulk (Some "master");Resp.Bulk (Some "modules");Resp.Array (Some [])])) else Resp.Error "ERR unsupported protocol version"
  | "CLIENT"::"SETNAME"::_, [_;_;n] when valid_client_name n -> client_name:=Some n;Resp.Simple "OK"
  | "CLIENT"::"SETNAME"::_, _ -> Resp.Error "ERR syntax error"
@@ -3965,7 +4063,16 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
  | "SCRIPT"::"LOAD"::_, [_;_;script] -> Hashtbl.replace script_cache (sha1_hex script) script; Resp.Bulk (Some (sha1_hex script))
  | "SCRIPT"::"EXISTS"::_, _::_::shas -> Resp.Array (Some (List.map (fun h -> Resp.Int (if Hashtbl.mem script_cache (String.lowercase_ascii h) then 1L else 0L)) shas))
  | "SCRIPT"::"FLUSH"::_, [_;_] -> Hashtbl.clear script_cache; Resp.Simple "OK"
- | "SCRIPT"::"KILL"::_, [_;_] -> Resp.Error "NOTBUSY No scripts in execution right now."
+ | "SCRIPT"::"KILL"::_, [_;_] ->
+   (match !running_function with
+    | Some rf when rf.rf_kind = "script" && rf.rf_writes ->
+      Resp.Error "UNKILLABLE Sorry the script already executed write commands against the dataset. You can either wait the script termination or kill the server in a hard way using the SHUTDOWN NOSAVE command."
+    | Some rf when rf.rf_kind = "script" ->
+      rf.rf_kill <- true;
+      rf.rf_kill_msg <- "ERR Script killed by user with SCRIPT KILL";
+      Resp.Simple "OK"
+    | _ -> Resp.Error "NOTBUSY No scripts in execution right now.")
+ | "SCRIPT"::"DEBUG"::_, [_;_;mode] -> (match String.uppercase_ascii mode with ("YES"|"SYNC"|"NO") as m -> global_script_debug := m; Resp.Simple "OK" | _ -> Resp.Error "ERR Use SCRIPT DEBUG YES/SYNC/NO")
  | "SCRIPT"::_, _ -> Resp.Error "ERR syntax error"
  | "FCALL"::_, _::rest -> fcall_command ~readonly:false rest
  | "FCALL_RO"::_, _::rest -> fcall_command ~readonly:true rest
@@ -5188,9 +5295,9 @@ type conn={mutable in_multi:bool;mutable queue:string list list;mutable watched:
   mutable track_optin:bool;mutable track_optout:bool;
   mutable track_noloop:bool;mutable track_keys:string list;
   mutable caching_next:bool option;mutable in_exec:bool;
-  mutable no_evict:bool;mutable no_touch:bool;mutable lib_name:string;mutable lib_ver:string;mutable reply_off:bool;mutable reply_skip_next:bool;mutable db:int;mutable resp:int;mutable user:string;mutable last_cmd:string;mutable last_argv_mem:int;mutable laddr:string;mutable fd:int}
+  mutable no_evict:bool;mutable no_touch:bool;mutable lib_name:string;mutable lib_ver:string;mutable reply_off:bool;mutable reply_skip_next:bool;mutable script_debug:string;mutable db:int;mutable resp:int;mutable user:string;mutable last_cmd:string;mutable last_argv_mem:int;mutable laddr:string;mutable fd:int}
 let conns : (int, conn) Hashtbl.t = Hashtbl.create 16
-let make_conn ()=let now=Unix.gettimeofday () in let c={in_multi=false;queue=[];watched=[];pc=make_pubsub_client ();cname=None;created=now;last=now;addr="127.0.0.1:0";killed=false;tracking=false;track_redirect=None;track_prefixes=[];track_bcast=false;track_optin=false;track_optout=false;track_noloop=false;track_keys=[];caching_next=None;in_exec=false;no_evict=false;no_touch=false;lib_name="";lib_ver="";reply_off=false;reply_skip_next=false;db=0;resp=2;user="default";last_cmd="";last_argv_mem=0;laddr="127.0.0.1:0";fd=(-1)} in Hashtbl.replace conns c.pc.pc_id c; c
+let make_conn ()=let now=Unix.gettimeofday () in let c={in_multi=false;queue=[];watched=[];pc=make_pubsub_client ();cname=None;created=now;last=now;addr="127.0.0.1:0";killed=false;tracking=false;track_redirect=None;track_prefixes=[];track_bcast=false;track_optin=false;track_optout=false;track_noloop=false;track_keys=[];caching_next=None;in_exec=false;no_evict=false;no_touch=false;lib_name="";lib_ver="";reply_off=false;reply_skip_next=false;script_debug="NO";db=0;resp=2;user="default";last_cmd="";last_argv_mem=0;laddr="127.0.0.1:0";fd=(-1)} in Hashtbl.replace conns c.pc.pc_id c; c
 let set_conn_addr c addr = c.addr <- addr
 let set_conn_local c laddr fd = c.laddr <- laddr; c.fd <- fd
 (* Attach a real socket: addr from getpeername, laddr from getsockname,
@@ -5533,11 +5640,18 @@ let rec exec_conn_inner c args=
  |"CLIENT"::"SETINFO"::_ -> (match args with [_;_;attr;v] -> (match String.uppercase_ascii attr with "LIB-NAME" when valid_lib_value v -> c.lib_name<-v; Resp.Simple "OK" | "LIB-VER" when valid_lib_value v -> c.lib_ver<-v; Resp.Simple "OK" | _ -> Resp.Error "ERR syntax error") | _ -> Resp.Error "ERR syntax error")
  |"CLIENT"::"UNBLOCK"::_ -> (match args with _::_::rest -> client_unblock rest | _ -> Resp.Error "ERR syntax error")
  |"CLIENT"::"REPLY"::_ -> (match args with [_;_;mode] -> (match String.uppercase_ascii mode with "ON" -> c.reply_off<-false;c.reply_skip_next<-false;Resp.Simple "OK" | "OFF" -> c.reply_off<-true;Resp.Simple "OK" | "SKIP" -> c.reply_skip_next<-true;Resp.Simple "OK" | _ -> Resp.Error "ERR syntax error") | _ -> Resp.Error "ERR syntax error")
- |"RESET"::_ -> c.db<-0;c.resp<-2;c.user<-"default";c.reply_off<-false;c.reply_skip_next<-false;c.lib_name<-"";c.lib_ver<-"";c.no_evict<-false;c.no_touch<-false;c.tracking<-false;c.track_redirect<-None;c.track_prefixes<-[];c.track_bcast<-false;c.track_optin<-false;c.track_optout<-false;c.track_noloop<-false;c.track_keys<-[];c.caching_next<-None;c.cname<-None;c.in_multi<-false;c.queue<-[];c.watched<-[];Resp.Simple "RESET"
+ |"RESET"::_ -> c.db<-0;c.resp<-2;c.user<-"default";c.reply_off<-false;c.reply_skip_next<-false;c.script_debug<-"NO";c.lib_name<-"";c.lib_ver<-"";c.no_evict<-false;c.no_touch<-false;c.tracking<-false;c.track_redirect<-None;c.track_prefixes<-[];c.track_bcast<-false;c.track_optin<-false;c.track_optout<-false;c.track_noloop<-false;c.track_keys<-[];c.caching_next<-None;c.cname<-None;c.in_multi<-false;c.queue<-[];c.watched<-[];Resp.Simple "RESET"
  |_ ->
    tracking_record_read c args;
    let r = match pubsub_exec c.pc args with
-     | Some r -> r | None -> exec_main args in
+     | Some r -> r
+     | None ->
+       let saved_debug = !global_script_debug in
+       global_script_debug := c.script_debug;
+       let r = exec_main args in
+       c.script_debug <- !global_script_debug;
+       global_script_debug := saved_debug;
+       r in
    (match r with
     | Resp.Error _ -> ()
     | _ -> if not c.no_touch
