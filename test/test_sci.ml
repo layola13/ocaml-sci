@@ -100216,14 +100216,14 @@ L_N:
      the interpreter ignores the argument but glibc fflush on a
      non-FILE* is UB and segfaults in the C build. *)
   run_case "printf_fflush_null" (prelude ^ {|@extern printf(&fmt: ptr, ...) -> i32
-@extern fflush(&f: ptr) -> i32
+@extern fflush(f: ptr) -> i32
 @const FMT = utf8:"v=%d s=%s\n"
 @const STR = utf8:"hi"
 @main() -> i32:
 L_E:
     r = call @printf(&FMT, 5050, &STR)
     !r
-    r = call @fflush(&STR)
+    r = call @fflush(0)
     !r
     call @sa_print_bytes(&OK_MSG, 3)
     return 0
@@ -100233,7 +100233,7 @@ L_E:
      fail loudly.  Expectations differential-checked vs glibc. *)
   expect_run "interp printf subset"
     {|@extern printf(&fmt: ptr, ...) -> i32
-@extern fflush(&f: ptr) -> i32
+@extern fflush(f: ptr) -> i32
 @extern putchar(c: i32) -> i32
 @extern puts(&s: ptr) -> i32
 @const F1 = utf8:"v=%d s=%s c=%c x=%x f=%.2f %%\n"
@@ -100263,7 +100263,7 @@ L_E:
     !r
     r = call @puts(&STR)
     !r
-    r = call @fflush(&STR)
+    r = call @fflush(0)
     !r
     return 0
 |} 0
