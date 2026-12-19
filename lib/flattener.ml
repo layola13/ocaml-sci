@@ -795,53 +795,82 @@ let collect_macros ctx ?known lines =
 (* ---------------- #def dictionary ---------------- *)
 
 (* Integer literal with wrapping (mod 2^64) semantics so literals
-   like 18446744073709551615 parse to their u64 bit pattern. *)
-let parse_int_token s =
-  let s = String.trim s in
-  let n = String.length s in
-  if n = 0 then None
+   like 18446744073709551615 parse to their u64 bit pattern.
+   Slice form: classify_fast calls this per immediate operand, so
+   no String.sub/trim, no refs, native-int accumulation until the
+   value nears max_int, then Int64 continuation in place.  Helpers
+   are top-level with explicit args: a capturing local recursion
+   allocates a closure per call and loses the win.  Semantics match
+   the old token parser exactly, including the quirk that a leading
+   underscore (after sign/0x) is rejected even if digits follow. *)
+let parse_int_digit hex c =
+  if c >= '0' && c <= '9' then Char.code c - Char.code '0'
+  else if hex && c >= 'a' && c <= 'f' then 10 + Char.code c - Char.code 'a'
+  else if hex && c >= 'A' && c <= 'F' then 10 + Char.code c - Char.code 'A'
+  else -1
+
+let rec parse_int_go64 s i n hex acc =
+  if i >= n then Some acc
   else begin
-    let (neg, start) =
-      if s.[0] = '-' then (true, 1) else if s.[0] = '+' then (false, 1) else (false, 0)
-    in
-    let hex =
-      start + 1 < n && s.[start] = '0' && (s.[start + 1] = 'x' || s.[start + 1] = 'X')
-    in
-    let base = if hex then 16L else 10L in
-    let i0 = if hex then start + 2 else start in
-    if i0 >= n then None
+    let c = s.[i] in
+    if c = '_' then parse_int_go64 s (i + 1) n hex acc
     else begin
-      let acc = ref 0L in
-      let ok = ref true in
-      let i = ref i0 in
-      while !i < n && !ok do
-        let c = s.[!i] in
-        if c = '_' then ()
-        else begin
-          let digit =
-            if c >= '0' && c <= '9' then Some (Char.code c - Char.code '0')
-            else if hex && c >= 'a' && c <= 'f' then Some (10 + Char.code c - Char.code 'a')
-            else if hex && c >= 'A' && c <= 'F' then Some (10 + Char.code c - Char.code 'A')
-            else None
-          in
-          (match digit with
-           | Some d ->
-               acc := Int64.add (Int64.mul !acc base) (Int64.of_int d)
-           | None -> ok := false)
-        end;
-        incr i
-      done;
-      (* require at least one digit *)
-      let has_digit =
-        let go j =
-          j < n && (let c = s.[j] in (c >= '0' && c <= '9') || (hex && ((c>='a'&&c<='f')||(c>='A'&&c<='F'))))
-        in
-        go i0
-      in
-      if !ok && has_digit then Some (if neg then Int64.neg !acc else !acc)
-      else None
+      let d = parse_int_digit hex c in
+      if d < 0 then None
+      else
+        parse_int_go64 s (i + 1) n hex
+          (Int64.add (Int64.mul acc (if hex then 16L else 10L))
+             (Int64.of_int d))
     end
   end
+
+let rec parse_int_go s i n hex limit acc =
+  if i >= n then Some (Int64.of_int acc)
+  else begin
+    let c = s.[i] in
+    if c = '_' then parse_int_go s (i + 1) n hex limit acc
+    else begin
+      let d = parse_int_digit hex c in
+      if d < 0 then None
+      else if acc > limit then
+        parse_int_go64 s i n hex (Int64.of_int acc)
+      else
+        parse_int_go s (i + 1) n hex limit
+          (acc * (if hex then 16 else 10) + d)
+    end
+  end
+
+(* Exact token in [lo, hi): no surrounding whitespace. *)
+let parse_int_slice_exact s lo hi =
+  if lo >= hi then None
+  else begin
+    let (neg, start) =
+      if s.[lo] = '-' then (true, lo + 1)
+      else if s.[lo] = '+' then (false, lo + 1)
+      else (false, lo)
+    in
+    let hex =
+      start + 1 < hi && s.[start] = '0'
+      && (s.[start + 1] = 'x' || s.[start + 1] = 'X')
+    in
+    let i0 = if hex then start + 2 else start in
+    if i0 >= hi || parse_int_digit hex s.[i0] < 0 then None
+    else begin
+      let limit = (max_int - 15) / (if hex then 16 else 10) in
+      match parse_int_go s i0 hi hex limit 0 with
+      | Some v -> Some (if neg then Int64.neg v else v)
+      | None -> None
+    end
+  end
+
+(* Trim-in-place (String.trim character set), then exact. *)
+let parse_int_slice s lo hi =
+  let is_ws c = c = ' ' || c = '\t' || c = '\n' || c = '\r' || c = '\012' in
+  let rec lo' i = if i < hi && is_ws s.[i] then lo' (i + 1) else i in
+  let rec hi' i = if i > lo && is_ws s.[i - 1] then hi' (i - 1) else i in
+  parse_int_slice_exact s (lo' lo) (hi' hi)
+
+let parse_int_token s = parse_int_slice s 0 (String.length s)
 
 let eval_def_expr ~file ~lineno defs s =
   let n = String.length s in
@@ -1256,6 +1285,21 @@ let parse_ty tok ~file ~lineno =
   | Error _ ->
       trap_at Trap.Unsupported_type ~file ~lineno
         ~msg:(Printf.sprintf "unsupported type '%s'" (String.trim tok)) ()
+
+(* sci atomic.zig isAtomicValueType: integer and ptr only.  Float,
+   void, blob_handle and v128 atomics are UnsupportedType, not a
+   width-coerced integer access. *)
+let check_atomic_ty ty ~file ~lineno =
+  match ty with
+  | I1 | I8 | I16 | I32 | I64 | U8 | U16 | U32 | U64 | Ptr -> ty
+  | Void | F32 | F64 | Blob_handle | V128 ->
+      trap_at Trap.Unsupported_type ~file ~lineno
+        ~msg:(Printf.sprintf
+                "atomic value type '%s' is not supported (integer or ptr only)"
+                (prim_type_name ty)) ()
+
+let parse_atomic_ty tok ~file ~lineno =
+  check_atomic_ty (parse_ty tok ~file ~lineno) ~file ~lineno
 
 (* Split trailing "as TYPE" from an operand token sequence. *)
 let split_as_type toks =
@@ -1714,7 +1758,7 @@ let classify_assignment ctx ln lhs rhs =
     let (toks1, ords1) = split_ordering_suffix toks0 in
     let (btoks, ty_opt) = split_as_type toks1 in
     let (base, offset) = parse_base_offset (String.concat " " btoks) ~file ~lineno in
-    let ty = match ty_opt with Some t -> parse_ty t ~file ~lineno | None -> U64 in
+    let ty = match ty_opt with Some t -> parse_atomic_ty t ~file ~lineno | None -> U64 in
     let ordering =
       match ords1 with
       | [ o ] -> (match parse_ordering o with Some x -> x | None -> Seq_cst)
@@ -1744,7 +1788,7 @@ let classify_assignment ctx ln lhs rhs =
     let ordering =
       match ords with [ o ] -> (match parse_ordering o with Some x -> x | None -> Seq_cst) | _ -> Seq_cst
     in
-    let ty = Option.map (fun t -> parse_ty t ~file ~lineno) ty_opt in
+    let ty = Option.map (fun t -> parse_atomic_ty t ~file ~lineno) ty_opt in
     append_inst ctx ln (Atomic_rmw { dst; base; offset; value; rmw_op; ordering; ty }) ln.text
   end
   else if first_word = "cmpxchg" then begin
@@ -1775,7 +1819,7 @@ let classify_assignment ctx ln lhs rhs =
       | [ a ] -> (parse_ordering a, None)
       | _ -> (None, None)
     in
-    let ty = Option.map (fun t -> parse_ty t ~file ~lineno) ty_opt in
+    let ty = Option.map (fun t -> parse_atomic_ty t ~file ~lineno) ty_opt in
     (* sci atomic.zig cmpxchgFailureAllowed, with its defaults:
        no ordering -> (seq_cst, acquire); one ordering X ->
        (X, acquire); two -> (success, failure) as written *)
@@ -2006,7 +2050,7 @@ let classify_direct ctx ln t =
     let toks0 = Util.split_ws rest2 in
     let (toks1, ords) = split_ordering_suffix toks0 in
     let (vtoks, ty_opt) = split_as_type toks1 in
-    let ty = Option.map (fun t -> parse_ty t ~file ~lineno) ty_opt in
+    let ty = Option.map (fun t -> parse_atomic_ty t ~file ~lineno) ty_opt in
     let (move, value) =
       parse_move_value ctx (String.concat " " vtoks) ~file ~lineno
     in
@@ -2273,18 +2317,22 @@ let classify_fast ctx ln t =
     | Some g -> def_gate_hit g t a (b - a)
   in
   let is_ws c = c = ' ' || c = '\t' || c = '\r' in
-  let skip_ws i =
-    let j = ref i in
-    while !j < n && is_ws t.[!j] do incr j done;
-    !j
+  (* slice scanners: tail-recursive, no ref cell per call *)
+  let rec skip_ws i =
+    if i < n && is_ws t.[i] then skip_ws (i + 1) else i
   in
   let ident_end i =
     if i < n && Util.is_ident_start t.[i] then begin
-      let j = ref (i + 1) in
-      while !j < n && Util.is_ident_char t.[!j] do incr j done;
-      Some !j
+      let rec go j =
+        if j < n && Util.is_ident_char t.[j] then go (j + 1) else j
+      in
+      Some (go (i + 1))
     end
     else None
+  in
+  let is_mut_at i =
+    i + 4 <= n && t.[i] = '&' && t.[i + 1] = 'm' && t.[i + 2] = 'u'
+    && t.[i + 3] = 't' && (i + 4 = n || is_ws t.[i + 4])
   in
   (* operand value at [i]: ident or integer literal; returns
      (value, next index).  Integer overflow/bad forms fall back. *)
@@ -2301,33 +2349,28 @@ let classify_fast ctx ln t =
                else Reg name),
               j )
     | None ->
-        let j = ref i in
-        if !j < n && (t.[!j] = '-' || t.[!j] = '+') then incr j;
-        let digits = ref 0 in
-        if !j + 1 < n && t.[!j] = '0'
-           && (t.[!j + 1] = 'x' || t.[!j + 1] = 'X')
-        then begin
-          j := !j + 2;
-          while !j < n
-                && (let c = t.[!j] in
-                    (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')
-                    || (c >= 'A' && c <= 'F') || c = '_')
-          do
-            if t.[!j] <> '_' then incr digits;
-            incr j
-          done
-        end
+        let i0 =
+          if i < n && (t.[i] = '-' || t.[i] = '+') then i + 1 else i
+        in
+        let hex =
+          i0 + 1 < n && t.[i0] = '0'
+          && (t.[i0 + 1] = 'x' || t.[i0 + 1] = 'X')
+        in
+        let rec scan j digits =
+          if j < n
+             && (let c = t.[j] in
+                 c = '_' || (c >= '0' && c <= '9')
+                 || (hex
+                     && ((c >= 'a' && c <= 'f')
+                         || (c >= 'A' && c <= 'F'))))
+          then scan (j + 1) (if t.[j] = '_' then digits else digits + 1)
+          else (j, digits)
+        in
+        let (j, digits) = scan (if hex then i0 + 2 else i0) 0 in
+        if digits = 0 then None
         else
-          while !j < n
-                && ((t.[!j] >= '0' && t.[!j] <= '9') || t.[!j] = '_')
-          do
-            if t.[!j] <> '_' then incr digits;
-            incr j
-          done;
-        if !digits = 0 then None
-        else
-          match parse_int_token (String.sub t i (!j - i)) with
-          | Some v -> Some (Imm v, !j)
+          match parse_int_slice_exact t i j with
+          | Some v -> Some (Imm v, j)
           | None -> None
   in
   let at_end i = skip_ws i >= n in
@@ -2344,25 +2387,25 @@ let classify_fast ctx ln t =
           if k < n && (t.[k] = '+' || t.[k] = '-') then begin
             let sign = if t.[k] = '-' then -1L else 1L in
             let d0 = skip_ws (k + 1) in
-            let d = ref d0 in
-            if !d + 1 < n && t.[!d] = '0'
-               && (t.[!d + 1] = 'x' || t.[!d + 1] = 'X')
-            then begin
-              d := !d + 2;
-              while !d < n
-                    && (let c = t.[!d] in
-                        (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')
-                        || (c >= 'A' && c <= 'F') || c = '_')
-              do incr d done
-            end
+            let hex =
+              d0 + 1 < n && t.[d0] = '0'
+              && (t.[d0 + 1] = 'x' || t.[d0 + 1] = 'X')
+            in
+            let rec scan d =
+              if d < n
+                 && (let c = t.[d] in
+                     c = '_' || (c >= '0' && c <= '9')
+                     || (hex
+                         && ((c >= 'a' && c <= 'f')
+                             || (c >= 'A' && c <= 'F'))))
+              then scan (d + 1)
+              else d
+            in
+            let d = scan (if hex then d0 + 2 else d0) in
+            if d = d0 then None
             else
-              while !d < n
-                    && ((t.[!d] >= '0' && t.[!d] <= '9') || t.[!d] = '_')
-              do incr d done;
-            if !d = d0 then None
-            else
-              match parse_int_token (String.sub t d0 (!d - d0)) with
-              | Some v -> Some (base, Int64.mul sign v, !d)
+              match parse_int_slice_exact t d0 d with
+              | Some v -> Some (base, Int64.mul sign v, d)
               | None -> None
           end
           else Some (base, 0L, j)
@@ -2374,7 +2417,9 @@ let classify_fast ctx ln t =
     else
       match ident_end j with
       | Some k
-        when (let w = String.sub t j (k - j) in w = "as" || w = "to")
+        when k - j = 2
+             && ((t.[j] = 'a' && t.[j + 1] = 's')
+                 || (t.[j] = 't' && t.[j + 1] = 'o'))
              && skip_ws k > k ->
           let ts = skip_ws k in
           (match ident_end ts with
@@ -2391,8 +2436,7 @@ let classify_fast ctx ln t =
       if i < n && t.[i] = ')' then Some (List.rev acc, i + 1)
       else
         let (acap, i) =
-          if i + 4 <= n && String.sub t i 4 = "&mut"
-             && (i + 4 = n || is_ws t.[i + 4])
+          if is_mut_at i
           then (Borrow, skip_ws (i + 4))
           else if i < n && t.[i] = '&' then (Borrow, skip_ws (i + 1))
           else if i < n && t.[i] = '^' then (Move, skip_ws (i + 1))
@@ -2633,8 +2677,7 @@ let classify_fast ctx ln t =
                     true
                 | _ -> false
               in
-              if rhs + 4 <= n && String.sub t rhs 4 = "&mut"
-                 && (rhs + 4 = n || is_ws t.[rhs + 4])
+              if is_mut_at rhs
               then borrow true (skip_ws (rhs + 4))
               else if rhs < n && t.[rhs] = '&'
                       && not (rhs + 1 < n && t.[rhs + 1] = '@')

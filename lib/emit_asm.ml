@@ -90,6 +90,23 @@ let escape_ascii s =
        else Buffer.add_string b (Printf.sprintf "\\%03o" code))
     s;
   Buffer.contents b
+
+(* One fused per-register record (compile perf): slot string,
+   inferred type, definition / value-use / Br-cond counts and the
+   inline type-hint flag used to live in five parallel hash tables
+   (slot_strs, reg_ty, defs, value_uses, br_uses, hinted), each
+   prescan occurrence paying a probe per table.  [slot] is the
+   empty string until the register is collected (type hints create
+   the record before the body without occupying a slot). *)
+type reg_info = {
+  mutable slot : string;
+  mutable ty : prim_type;
+  mutable defs : int;
+  mutable uses : int;
+  mutable br_uses : int;
+  mutable hinted : bool;
+}
+
 type fnctx = {
   buf : Buffer.t;
   fsig : func_sig;
@@ -97,6 +114,7 @@ type fnctx = {
      flow-sensitive may-set per register (merge A, mirroring
      emit_c); set from env_in before each instruction *)
   mutable cur_tys : (string, prim_type list) Hashtbl.t;
+  reg_info : (string, reg_info) Hashtbl.t;
   texts : (string, string) Hashtbl.t;
   mutable fallible_regs : (string, bool) Hashtbl.t;
   mutable tmp_counter : int;
@@ -110,7 +128,6 @@ type fnctx = {
   (* precomputed "[rbp<off>]" per slot and sanitized label prefix:
      slot/label strings are built once per function instead of per
      instruction (compile-time hot path) *)
-  slot_strs : (string, string) Hashtbl.t;
   label_prefix : string;
   ret_label_str : string;
   (* digit scratch for add_int: filled and copied into buf
@@ -248,9 +265,9 @@ let emit_imm_sfx ctx prefix n suffix =
   Buffer.add_char ctx.buf '\n'
 
 let slot_op ctx name =
-  match Hashtbl.find_opt ctx.slot_strs name with
-  | Some s -> s
-  | None ->
+  match Hashtbl.find_opt ctx.reg_info name with
+  | Some info when info.slot <> "" -> info.slot
+  | _ ->
       (* should not happen after the collection pass *)
       emit2 ctx "    # WARNING: unallocated slot for " (name);
       "[rbp0]"
@@ -1100,17 +1117,28 @@ let emit_function ~link ~mode ~inline_plan ~constprop m fsig texts buf =
      fallible status candidates, and reg_ty inference in original
      instruction order.  Status slots are allocated after the pass,
      in candidate order, so they still follow every ordinary
-     register.  slot_strs doubles as the seen set; the old seen /
+     register.  reg_info doubles as the seen set; the old seen /
      regs / slots tables and two extra walks are gone. *)
-  let slot_strs : (string, string) Hashtbl.t =
+  let reg_info : (string, reg_info) Hashtbl.t =
     Hashtbl.create (max 64 (min 8192 n_insts))
+  in
+  let info_of name =
+    match Hashtbl.find_opt reg_info name with
+    | Some info -> info
+    | None ->
+        let info =
+          { slot = ""; ty = I64; defs = 0; uses = 0; br_uses = 0;
+            hinted = false }
+        in
+        Hashtbl.replace reg_info name info;
+        info
   in
   let next_slot = ref 0 in
   let alloc_slot name =
-    if not (Hashtbl.mem slot_strs name) then begin
+    let info = info_of name in
+    if info.slot = "" then begin
       next_slot := !next_slot + 8;
-      Hashtbl.replace slot_strs name
-        ("[rbp" ^ string_of_int (- !next_slot) ^ "]")
+      info.slot <- "[rbp" ^ string_of_int (- !next_slot) ^ "]"
     end
   in
   List.iter (fun p -> alloc_slot p.pname) fsig.params;
@@ -1155,36 +1183,55 @@ let emit_function ~link ~mode ~inline_plan ~constprop m fsig texts buf =
     let raw = !next_slot in
     max 16 (((raw + 15) / 16) * 16)
   in
+  (* lazy: most functions have no fallible call *)
+  let fallible_payload : (string, prim_type) Hashtbl.t option ref = ref None in
+  let fallible_payload_tbl () =
+    match !fallible_payload with
+    | Some t -> t
+    | None -> let t = Hashtbl.create 8 in fallible_payload := Some t; t
+  in
+  let set_ty n t = (info_of n).ty <- t in
+  let ty_of_reg n =
+    match Hashtbl.find_opt reg_info n with
+    | Some info -> info.ty | None -> I64
+  in
+  let value_ty_of = function
+    | Reg r -> ty_of_reg r
+    | Const_ref _ | Text_lit _ -> Ptr
+    | Float_lit _ -> F64
+    | Imm _ | Imm_u _ -> I64
+  in
   (* Definition counts, value-use counts, Br-cond use counts,
      alloc candidates and jump targets are collected in the same
      fused prescan (compile perf): previously a second walk after
      constprop plus constprop's own defs/targets walk.  Counts are
-     int ref cells (one hash lookup per bump).  Uses are counted
+     fields of the fused reg_info record.  Uses are counted
      on the pre-constprop body; constprop reports the uses it
      removed and they are decremented below, so the peephole
      sets are exactly the post-constprop ones.  A Br cond counts
      only via br_uses: cmp+br fusion leaves the slot unwritten,
      so a second Br would read an uninitialized slot
      (string_of_int neg-flag bug, 2026-12-18). *)
-  let defs : (string, int ref) Hashtbl.t =
-    Hashtbl.create (max 32 (min 8192 n_insts)) in
-  let value_uses : (string, int ref) Hashtbl.t =
-    Hashtbl.create (max 32 (min 8192 n_insts)) in
-  let br_uses : (string, int ref) Hashtbl.t = Hashtbl.create 32 in
-  let bump tbl r =
-    match Hashtbl.find_opt tbl r with
-    | Some c -> incr c
-    | None -> Hashtbl.replace tbl r (ref 1)
-  in
-  let bump_def r = bump defs r in
-  let use r = bump value_uses r in
+  let bump_def r = let i = info_of r in i.defs <- i.defs + 1 in
+  let use r = let i = info_of r in i.uses <- i.uses + 1 in
   let usev = function Reg r -> use r | _ -> () in
+  let bump_br r = let i = info_of r in i.br_uses <- i.br_uses + 1 in
   let alloc_dsts = ref [] in
   let jump_targets : (string, unit) Hashtbl.t = Hashtbl.create 16 in
   List.iter (fun prm -> bump_def prm.pname) fsig.params;
   let mark_target =
     if Constprop_asm.enabled () then fun l -> Hashtbl.replace jump_targets l ()
     else fun _ -> () in
+  List.iter
+    (fun prm -> alloc_slot prm.pname; set_ty prm.pname prm.pty;
+       bump_def prm.pname)
+    fsig.params;
+  (* only inline-expanded callers carry type hints; the record is
+     created without a slot, collection allocates it in body order *)
+  List.iter
+    (fun (n, ty) -> let i = info_of n in i.ty <- ty; i.hinted <- true)
+    ty_hints;
+  let status_cands = ref [] in
   (* Per-function callee/const caches (compile perf): prescan type
      inference and the emit loop each resolved every call site
      through find_sig (module index match + hash probe) and
@@ -1294,13 +1341,69 @@ let emit_function ~link ~mode ~inline_plan ~constprop m fsig texts buf =
      | Memset { dst; val_byte; n; _ } -> usev dst; usev val_byte; usev n
      | Va_op { operands; _ } -> List.iter use operands
      | Br { cond; then_label; else_label } ->
-         bump br_uses cond;
+         bump_br cond;
          mark_target then_label;
          mark_target else_label
      | Jmp l -> mark_target l
      | Release _ | Move_inst _ | Label _ | Fence _
      | Early_return | Return None | Native _ -> ());
+    (* bear reg_info type inference (fused prescan): info.ty is the
+       textual-last-definition type; HEAD env_in may-analysis above
+       remains the signedness authority in emit_op *)
+    (match inst.body with
+     | Alloc { dst; _ } -> set_ty dst Ptr
+     | Load { dst; ty; _ } -> set_ty dst ty
+     | Atomic_load { dst; ty; _ } -> set_ty dst ty
+     | Cmpxchg { dst; ok; ty; _ } ->
+         set_ty dst (match ty with Some t -> t | None -> U64);
+         (match ok with Some o -> set_ty o I1 | None -> ())
+     | Atomic_rmw { dst; ty; _ } ->
+         set_ty dst (match ty with Some t -> t | None -> U64)
+     | Borrow { dst; src; _ } ->
+         set_ty dst (if const_label_opt src <> None then Ptr else ty_of_reg src)
+     | Assign { dst; src } ->
+         if not (info_of dst).hinted
+         then set_ty dst (value_ty_of src)
+     | Op { dst; op; a; target_ty; _ } ->
+         let rt =
+           if op_is_float op && not (op_is_compare op) then
+             (match op with
+              | Op_fptrunc -> F32
+              | Op_fpext -> F64
+              | Op_sitofp | Op_uitofp ->
+                  (match target_ty with Some t -> t | None -> F64)
+              | Op_fptosi -> I64
+              | Op_bitcast -> (match target_ty with Some t -> t | None -> value_ty_of a)
+              | _ -> F64)
+           else if op_is_compare op then I1
+           else if op_is_conversion op then
+             (match target_ty with Some t -> t | None -> value_ty_of a)
+           else value_ty_of a
+         in
+         set_ty dst rt
+     | Ptr_add { dst; _ } -> set_ty dst Ptr
+     | Call { dst = Some d; func; _ } ->
+         let (fallible, ret_ty, _label) = callee_info func in
+         set_ty d ret_ty;
+         if fallible then begin
+           Hashtbl.replace (fallible_payload_tbl ()) d ret_ty;
+           status_cands := d :: !status_cands
+         end
+     | Call_indirect { dst = Some d; _ } -> set_ty d I64
+     | Try_op { dst; src; _ } ->
+         set_ty dst
+           (match !fallible_payload with
+            | Some t ->
+                (match Hashtbl.find_opt t src with
+                 | Some t -> t | None -> I64)
+            | None -> I64)
+     | Raw_cast { dst; _ } | Assume_safe { dst; _ } | Assume_borrow { dst; _ } ->
+         set_ty dst Ptr
+     | _ -> ());
   done;
+  List.iter
+    (fun d -> alloc_slot (status_slot_name d))
+    (List.rev !status_cands);
   (* per-register tracked types for alias-op signedness (div/rem/
      gt/lt/shr follow the lhs type, as in sci's interpreter),
      zext/shr source width and variadic extra classification;
@@ -1491,7 +1594,10 @@ let emit_function ~link ~mode ~inline_plan ~constprop m fsig texts buf =
   let (insts, lo, hi, _cp_stats, removed_uses, removed_br_uses) =
     Constprop_asm.transform ~params:fsig.params
       ~return_fallible:fsig.return_fallible ~ty_of_reg
-      ~defs ~targets:jump_targets ~enabled:constprop insts lo hi
+      ~single:(fun r ->
+        match Hashtbl.find_opt reg_info r with
+        | Some i -> i.defs = 1 | None -> false)
+      ~targets:jump_targets ~enabled:constprop insts lo hi
   in
   (* F4 Release provenance: reg defined exactly once, by heap Alloc,
      and not a param -> Release frees; borrow/scalar/stack/assign
@@ -1505,13 +1611,16 @@ let emit_function ~link ~mode ~inline_plan ~constprop m fsig texts buf =
      Constprop preserves Alloc/Load/Store shapes and never
      substitutes a pointer register, so the post-constprop body
      is the right input here. *)
-  let decr tbl r =
-    match Hashtbl.find_opt tbl r with
-    | Some c -> decr c
-    | None -> ()
-  in
-  List.iter (decr value_uses) removed_uses;
-  List.iter (decr br_uses) removed_br_uses;
+  List.iter
+    (fun r ->
+       match Hashtbl.find_opt reg_info r with
+       | Some i -> i.uses <- i.uses - 1 | None -> ())
+    removed_uses;
+  List.iter
+    (fun r ->
+       match Hashtbl.find_opt reg_info r with
+       | Some i -> i.br_uses <- i.br_uses - 1 | None -> ())
+    removed_br_uses;
   (* lazy: functions without heap alloc never build the set *)
   let is_alloc_root =
     match !alloc_dsts with
@@ -1520,20 +1629,21 @@ let emit_function ~link ~mode ~inline_plan ~constprop m fsig texts buf =
         let alloc_roots : (string, unit) Hashtbl.t = Hashtbl.create 16 in
         List.iter
           (fun dst ->
-             match Hashtbl.find_opt defs dst with
-             | Some c when !c = 1 -> Hashtbl.replace alloc_roots dst ()
+             match Hashtbl.find_opt reg_info dst with
+             | Some i when i.defs = 1 ->
+                 Hashtbl.replace alloc_roots dst ()
              | _ -> ())
           dsts;
         Release_prov.extend
           ~single:(fun r ->
-            match Hashtbl.find_opt defs r with
-            | Some c -> !c = 1
+            match Hashtbl.find_opt reg_info r with
+            | Some i -> i.defs = 1
             | None -> false)
           ~roots:alloc_roots insts lo hi;
         (fun r -> Hashtbl.mem alloc_roots r)
   in
   let ctx =
-    { buf; fsig; cur_tys = Hashtbl.create 16; texts; fallible_regs = Hashtbl.create 8; tmp_counter = 0; dynamic = link = Dynamic; object_mode = mode = Object; rax_cache = None; slot_strs; label_prefix = ".L" ^ sanitize fsig.fname ^ "_"; ret_label_str = ".L" ^ sanitize fsig.fname ^ "_ret"; scratch = Bytes.create 24; const_labels = ref None }
+    { buf; fsig; cur_tys = Hashtbl.create 16; reg_info; texts; fallible_regs = Hashtbl.create 8; tmp_counter = 0; dynamic = link = Dynamic; object_mode = mode = Object; rax_cache = None; label_prefix = ".L" ^ sanitize fsig.fname ^ "_"; ret_label_str = ".L" ^ sanitize fsig.fname ^ "_ret"; scratch = Bytes.create 24; const_labels = ref None }
   in
   (* same value as fn_label fsig, reusing the sanitized name
      already computed for label_prefix *)
@@ -1601,10 +1711,9 @@ let emit_function ~link ~mode ~inline_plan ~constprop m fsig texts buf =
       match inst.body with
       | Op { dst; op; a; b = Some bv; _ }
         when is_int_compare op
-             && (match Hashtbl.find_opt value_uses dst with
-                 | Some c -> !c = 0 | None -> true)
-             && (match Hashtbl.find_opt br_uses dst with
-                 | Some c -> !c = 1 | None -> false) ->
+             && (match Hashtbl.find_opt reg_info dst with
+                 | Some i -> i.uses = 0 && i.br_uses = 1
+                 | None -> false) ->
           let rec scan j =
             if j < hi then
               match insts.(j).body with
@@ -6409,24 +6518,136 @@ sa_thr_cond_signal sa_thr_cond_broadcast sa_unix_fork|}
     e "    ret"
   end;
   if declared "sa_math_pow" && not (defined "sa_math_pow") then begin
-    e "sa_math_pow:";
-    e "    sub rsp, 16";
-    e "    movq [rsp], rdi";
-    e "    movq [rsp+8], rsi";
-    e "    fldln2";
-    e "    fld qword ptr [rsp]";
-    e "    fyl2x";
-    e "    fld qword ptr [rsp+8]";
-    e "    fmulp";
-    e "    fldln2";
-    e "    fdivrp";
-    e "    f2xm1";
-    e "    fld1";
-    e "    faddp";
-    e "    fstp qword ptr [rsp]";
-    e "    movq xmm0, [rsp]";
-    e "    add rsp, 16";
-    e "    ret"
+    (* C pow semantics (sci std.math.pow, interp float power): exp=0 or
+       base=1 yields 1 even for NaN; negative base needs an integral
+       exponent (sign from parity); magnitude via 2^(exp*log2|base|)
+       with int/frac split for f2xm1/fscale.  The old form fed the
+       whole exponent to f2xm1 (valid only for |x|<=1) and fyl2x a
+       possibly negative base, so even pow(2,10) was inexact. *)
+    e {|sa_math_pow:
+    sub rsp, 32
+    movq [rsp], rdi
+    movq [rsp+8], rsi
+    xor r8d, r8d
+    mov rax, rsi
+    mov rcx, 0x7fffffffffffffff
+    and rax, rcx
+    jz .Lpow_one
+    mov rax, 0x3ff0000000000000
+    cmp rdi, rax
+    je .Lpow_one
+    mov rax, rsi
+    and rax, rcx
+    mov rdx, 0x7ff0000000000000
+    cmp rax, rdx
+    ja .Lpow_nan
+    mov rax, rdi
+    and rax, rcx
+    cmp rax, rdx
+    ja .Lpow_nan
+    xor r9d, r9d
+    xor r10d, r10d
+    mov rax, rsi
+    and rax, rcx
+    mov rdx, 0x43e0000000000000
+    cmp rax, rdx
+    jae .Lpow_integral
+    movq xmm1, rsi
+    cvttsd2si rax, xmm1
+    cvtsi2sd xmm2, rax
+    ucomisd xmm2, xmm1
+    jne .Lpow_sign
+    mov r10, rax
+    and r10d, 1
+.Lpow_integral:
+    mov r9d, 1
+.Lpow_sign:
+    test rdi, rdi
+    jns .Lpow_zero
+    mov rax, rdi
+    and rax, rcx
+    jz .Lpow_negzero
+    test r9d, r9d
+    jz .Lpow_nan_neg
+    mov r8d, r10d
+    jmp .Lpow_zero
+.Lpow_negzero:
+    mov r8d, r10d
+.Lpow_zero:
+    mov rax, rdi
+    and rax, rcx
+    jnz .Lpow_mag
+    test rsi, rsi
+    js .Lpow_inf
+    xorpd xmm0, xmm0
+    jmp .Lpow_apply
+.Lpow_inf:
+    mov rax, 0x7ff0000000000000
+    movq xmm0, rax
+    jmp .Lpow_apply
+.Lpow_mag:
+    mov rax, rdi
+    and rax, rcx
+    movq [rsp+16], rax
+    mov rdx, 0x3ff0000000000000
+    cmp rax, rdx
+    je .Lpow_absone
+    fld qword ptr [rsp+8]
+    fld qword ptr [rsp+16]
+    fyl2x
+    fld st(0)
+    fstp qword ptr [rsp+24]
+    mov rax, [rsp+24]
+    and rax, rcx
+    mov rdx, 0x7ff0000000000000
+    cmp rax, rdx
+    je .Lpow_tinf
+    fld st(0)
+    frndint
+    fxch
+    fsub st(0), st(1)
+    f2xm1
+    fld1
+    faddp
+    fscale
+    fstp st(1)
+    fstp qword ptr [rsp+24]
+    movq xmm0, [rsp+24]
+    jmp .Lpow_apply
+.Lpow_absone:
+    mov rax, 0x3ff0000000000000
+    movq xmm0, rax
+    jmp .Lpow_apply
+.Lpow_tinf:
+    fstp st(0)
+    mov rax, [rsp+24]
+    test rax, rax
+    js .Lpow_tneginf
+    jmp .Lpow_inf
+.Lpow_tneginf:
+    xorpd xmm0, xmm0
+    jmp .Lpow_apply
+.Lpow_one:
+    mov rax, 0x3ff0000000000000
+    movq xmm0, rax
+    jmp .Lpow_done
+.Lpow_nan:
+    mov rax, 0x7ff8000000000000
+    movq xmm0, rax
+    jmp .Lpow_done
+.Lpow_nan_neg:
+    mov rax, 0xfff8000000000000
+    movq xmm0, rax
+    jmp .Lpow_done
+.Lpow_apply:
+    test r8d, r8d
+    jz .Lpow_done
+    mov rax, 0x8000000000000000
+    movq xmm1, rax
+    xorpd xmm0, xmm1
+.Lpow_done:
+    add rsp, 32
+    ret|}
   end;
   (* Transcendental math family (x87).  Args arrive as f64 bits in
      rdi/rsi, result in xmm0, mirroring sa_math_sin/cos/pow above and
