@@ -1296,6 +1296,13 @@ type sqlite_table = {
      implicit REFERENCES parent), FOREIGN KEYs *)
   sq_pk : int list option;
   sq_fks : sqlite_fk list;
+  (* unit 104: per-column GENERATED definition
+     (expression, STORED flag, trimmed expression
+     text <= 240 bytes); None = ordinary column.
+     Generated values are materialized into the row
+     cells on every write, VIRTUAL and STORED alike,
+     so reads need no special path. *)
+  sq_gen : (sqlite_expr * bool * string) option list;
 }
 
 (* unit 73 index registry entry: canonical table and
@@ -1385,6 +1392,9 @@ type sqlite_parsed =
                  * (sqlite_where * int) list
                  (* unit 88 CHECKs with text lengths *)
                  * sqlite_fk_stage list (* unit 96 *)
+                 (* unit 104: per-column GENERATED
+                    definitions, as in sqlite_table *)
+                 * (sqlite_expr * bool * string) option list
   (* unit 84: conflict mode 0 plain / OR ABORT, 1 OR
      IGNORE, 2 OR REPLACE (REPLACE verb = 2);
      unit 85: optional UPSERT clause *)
@@ -1429,6 +1439,8 @@ type sqlite_parsed =
                     * sqlite_expr option
                     * (sqlite_where * int) list * bool
                     * sqlite_fk_stage list (* unit 96 *)
+                    (* unit 104: GENERATED definition *)
+                    * (sqlite_expr * bool * string) option
   (* unit 90: RENAME TO / RENAME [COLUMN] a TO b /
      DROP [COLUMN] a *)
   | Sq_alter_rename_table of string * string
@@ -1462,7 +1474,9 @@ type sqlite_parsed =
      only Some 1 survives parse, journal_mode only
      Some 0 = DELETE).  Unit 101 introspection:
      kind 3 table_info / 4 index_list /
-     5 foreign_key_list with the object name in
+     5 foreign_key_list, unit 102: 7 index_info /
+     8 index_xinfo / 9 table_xinfo, with the
+     object name in
      the third field (None = no argument, Some ""
      = a numeric argument, which matches nothing,
      as SQLite), kind 6 database_list (argument
@@ -1548,6 +1562,13 @@ type sqlite_stmt = {
 exception Sq_error of int
 
 let sq_upper s = String.uppercase_ascii s
+
+(* unit 103: the read-only catalog table, under
+   either of its SQLite names *)
+let sq_catalog_name s =
+  match sq_upper s with
+  | "SQLITE_MASTER" | "SQLITE_SCHEMA" -> true
+  | _ -> false
 
 (* unit 97 persistence (interp side): a file-backed db
    (open path other than "" / ":memory:") loads on open
@@ -1924,7 +1945,8 @@ let sq_persist_decode payload =
           let checks = r_checks () in
           let fks = r_list r_fk_stage in
           Sq_create (ine, name, cols, nn, it, uniq, pkc,
-                     defs, checks, fks)
+                     defs, checks, fks,
+                     List.map (fun _ -> None) cols)
       | 1 ->
           let mode = r_i () in
           let name = r_s () in
@@ -2014,7 +2036,7 @@ let sq_persist_decode payload =
           let pkuniq = r_b () in
           let fks = r_list r_fk_stage in
           Sq_alter_add (table, col, nn, def, checks, pkuniq,
-                        fks)
+                        fks, None)
       | 12 ->
           let a = r_s () in
           Sq_alter_rename_table (a, r_s ())
@@ -2086,7 +2108,8 @@ let sq_persist_decode payload =
     { sq_name = name; sq_cols = cols; sq_rows = rows;
       sq_notnull = nn; sq_uniq = uniq; sq_rowid = rowid;
       sq_defaults = defaults; sq_checks = checks;
-      sq_pk = pk; sq_fks = fks }
+      sq_pk = pk; sq_fks = fks;
+      sq_gen = List.map (fun _ -> None) cols }
   in
   let tables = r_list r_table in
   let indexes =
@@ -3221,6 +3244,40 @@ let rec sq_parse (sql : string) : sqlite_parsed =
     if !scalar_count <> scalars0 then err ();
     (w, !stop - !lo)
   in
+  (* Unit 104 GENERATED column expression: AS (expr)
+     with the trimmed inner text at most 240 bytes
+     (the registry entry bound, as CHECK); the outer
+     parentheses count one depth level, as DEFAULT.
+     A ? parameter, a scalar subquery or a qualified
+     column reference inside errors at parse (SQLite:
+     non-deterministic / prohibited; the parse-time
+     rejection under IF NOT EXISTS is the documented
+     bound, as DEFAULT).  Aggregates and unknown or
+     non-deterministic functions error in expression
+     position already.  Returns the expression and
+     its trimmed text. *)
+  let gen_value () =
+    expect_char '(';
+    let start = !pos in
+    let params0 = !params in
+    let scalars0 = !scalar_count in
+    let pool0 = !expr_pool in
+    let e = expr_add 1 in
+    let stop = ref !pos in
+    expect_char ')';
+    let lo = ref start in
+    let is_ws c = c = ' ' || c = '\t' || c = '\n' || c = '\r' in
+    while !lo < !stop && is_ws sql.[!lo] do incr lo done;
+    while !stop > !lo && is_ws sql.[!stop - 1] do decr stop done;
+    if !stop - !lo > 240 then err ();
+    if !expr_pool - pool0 > 32 then err ();
+    if !params <> params0 then err ();
+    if !scalar_count <> scalars0 then err ();
+    List.iter
+      (function (Some _, _) -> err () | (None, _) -> ())
+      (sq_expr_cols e);
+    (e, String.sub sql !lo (!stop - !lo))
+  in
   (* Unit 96: REFERENCES parent [(pcols)]
      [ON DELETE action] [ON UPDATE action] (either
      order, a repeated clause keeps the last, as
@@ -3903,6 +3960,7 @@ let rec sq_parse (sql : string) : sqlite_parsed =
       let notnull_rev = ref [] in
       let inttype_rev = ref [] in
       let defaults_rev = ref [] in
+      let gens_rev = ref [] in
       let checks_rev = ref [] in
       let checks_total = ref 0 in
       let add_check () =
@@ -3989,6 +4047,7 @@ let rec sq_parse (sql : string) : sqlite_parsed =
           let col_pk = ref false in
           let col_uq = ref false in
           let col_default = ref None in
+          let col_gen = ref None in
           let rec words () =
             match peek () with
             | Some (',' | ')') -> ()
@@ -4022,8 +4081,45 @@ let rec sq_parse (sql : string) : sqlite_parsed =
                         bound); the value is a literal or
                         parenthesised constant expression *)
                      if !col_default <> None then err ();
+                     if !col_gen <> None then err ();
                      constr_seen := true;
                      col_default := Some (default_value ())
+                 | "GENERATED" | "ALWAYS" | "AS" ->
+                     (* unit 104 GENERATED [ALWAYS] AS
+                        (expr) [VIRTUAL|STORED], the
+                        GENERATED ALWAYS words each
+                        optional (SQLite accepts any
+                        prefix of the three); a second
+                        generated clause or a DEFAULT
+                        alongside errors, as SQLite *)
+                     if !col_gen <> None then err ();
+                     if !col_default <> None then err ();
+                     (match sq_upper tw with
+                      | "GENERATED" ->
+                          ignore (accept_kw "ALWAYS");
+                          expect_kw "AS"
+                      | "ALWAYS" -> expect_kw "AS"
+                      | _ -> ());
+                     constr_seen := true;
+                     let (e, text) = gen_value () in
+                     let stored =
+                       if accept_kw "STORED" then true
+                       else begin
+                         ignore (accept_kw "VIRTUAL");
+                         false
+                       end
+                     in
+                     col_gen := Some (e, stored, text)
+                 | "VIRTUAL" | "STORED" ->
+                     (* unit 104: the kind word after the
+                        generated clause was consumed
+                        there; a second one errors, as
+                        SQLite; before any generated
+                        clause it is a type word *)
+                     if !col_gen <> None then err ();
+                     if !constr_seen then err ();
+                     incr type_count;
+                     int_type := false
                  | "CHECK" ->
                      (* unit 88 column CHECK *)
                      constr_seen := true;
@@ -4040,7 +4136,7 @@ let rec sq_parse (sql : string) : sqlite_parsed =
                      (* unit 96 column REFERENCES *)
                      constr_seen := true;
                      add_fk (fk_references [ w ])
-                 | "COLLATE" | "GENERATED"
+                 | "COLLATE"
                  | "FOREIGN" | "AUTOINCREMENT" | "ON" -> err ()
                  | _ ->
                      if !constr_seen then err ();
@@ -4054,7 +4150,8 @@ let rec sq_parse (sql : string) : sqlite_parsed =
           cols_rev := w :: !cols_rev;
           notnull_rev := !notnull :: !notnull_rev;
           inttype_rev := !int_type :: !inttype_rev;
-          defaults_rev := !col_default :: !defaults_rev
+          defaults_rev := !col_default :: !defaults_rev;
+          gens_rev := !col_gen :: !gens_rev
         end;
         if accept_char ',' then entry ()
         else expect_char ')'
@@ -4073,7 +4170,8 @@ let rec sq_parse (sql : string) : sqlite_parsed =
                  List.rev !sets_rev, !pk_count,
                  List.rev !defaults_rev,
                  List.rev !checks_rev,
-                 List.rev !fks_rev)
+                 List.rev !fks_rev,
+                 List.rev !gens_rev)
       end
       end
     end else if kw = "INSERT" || kw = "REPLACE" then begin
@@ -4372,6 +4470,7 @@ let rec sq_parse (sql : string) : sqlite_parsed =
       let notnull = ref false in
       let constr_seen = ref false in
       let col_default = ref None in
+      let col_gen = ref None in
       let pk_uq = ref false in
       let checks_rev = ref [] in
       let fks_rev = ref [] in
@@ -4401,8 +4500,32 @@ let rec sq_parse (sql : string) : sqlite_parsed =
              | "NULL" -> constr_seen := true
              | "DEFAULT" ->
                  if !col_default <> None then err ();
+                 if !col_gen <> None then err ();
                  constr_seen := true;
                  col_default := Some (default_value ())
+             | "GENERATED" | "ALWAYS" | "AS" ->
+                 (* unit 104, as in CREATE TABLE *)
+                 if !col_gen <> None then err ();
+                 if !col_default <> None then err ();
+                 (match sq_upper tw with
+                  | "GENERATED" ->
+                      ignore (accept_kw "ALWAYS");
+                      expect_kw "AS"
+                  | "ALWAYS" -> expect_kw "AS"
+                  | _ -> ());
+                 constr_seen := true;
+                 let (e, text) = gen_value () in
+                 let stored =
+                   if accept_kw "STORED" then true
+                   else begin
+                     ignore (accept_kw "VIRTUAL");
+                     false
+                   end
+                 in
+                 col_gen := Some (e, stored, text)
+             | "VIRTUAL" | "STORED" ->
+                 if !col_gen <> None then err ();
+                 if !constr_seen then err ()
              | "CHECK" ->
                  constr_seen := true;
                  add_check ()
@@ -4420,7 +4543,7 @@ let rec sq_parse (sql : string) : sqlite_parsed =
                  constr_seen := true;
                  if List.length !fks_rev >= 8 then err ();
                  fks_rev := fk_references [ w ] :: !fks_rev
-             | "COLLATE" | "GENERATED"
+             | "COLLATE"
              | "FOREIGN" | "AUTOINCREMENT" | "ON" -> err ()
              | _ -> if !constr_seen then err ());
             words ()
@@ -4429,14 +4552,16 @@ let rec sq_parse (sql : string) : sqlite_parsed =
       words ();
       Sq_alter_add (tname, w, !notnull, !col_default,
                     List.rev !checks_rev, !pk_uq,
-                    List.rev !fks_rev)
+                    List.rev !fks_rev, !col_gen)
       end
     end else if kw = "PRAGMA" then begin
       (* unit 100 PRAGMA subset: [main.]busy_timeout /
          foreign_keys / journal_mode, query or
          = value / (value); unit 101 adds the
          read-only introspection names table_info /
-         index_list / foreign_key_list (the value
+         index_list / foreign_key_list and unit 102
+         index_info / index_xinfo / table_xinfo
+         (the value
          is the object name: a word or 'string', a
          number matches nothing, no value answers
          no rows, all as SQLite) and database_list
@@ -4466,6 +4591,9 @@ let rec sq_parse (sql : string) : sqlite_parsed =
         | "INDEX_LIST" -> 4
         | "FOREIGN_KEY_LIST" -> 5
         | "DATABASE_LIST" -> 6
+        | "INDEX_INFO" -> 7
+        | "INDEX_XINFO" -> 8
+        | "TABLE_XINFO" -> 9
         | _ -> err ()
       in
       let parse_value () =
@@ -4555,8 +4683,9 @@ let rec sq_parse (sql : string) : sqlite_parsed =
       in
       match kind, raw with
       | 6, _ -> Sq_pragma (6, None, None)
-      | (3 | 4 | 5), None -> Sq_pragma (kind, None, None)
-      | (3 | 4 | 5), Some v ->
+      | (3 | 4 | 5 | 7 | 8 | 9), None ->
+          Sq_pragma (kind, None, None)
+      | (3 | 4 | 5 | 7 | 8 | 9), Some v ->
           let arg =
             match v with
             | `Word w -> w
@@ -4624,7 +4753,20 @@ let rec sq_parse (sql : string) : sqlite_parsed =
    make save fail with 14 rather than truncate. *)
 let sq_persist_magic98 = "SCIDB98U"
 let sq_persist_magic97a = "SCIDB97A"
+(* unit 104: a db holding any GENERATED column
+   writes magic SCDB104U with an 8192-byte
+   generated-definition region appended after the
+   FOREIGN KEY region (4 tables x 8 columns x 256:
+   kind 0 none / 2 VIRTUAL / 3 STORED, text length,
+   trimmed expression text <= 240); a db without
+   generated columns keeps writing SCIDB98U
+   byte-for-byte, and both magics (plus the unit-97
+   forms) load, old files decoding with no
+   generated columns.  Generated values ride the
+   row cells as materialized, VIRTUAL included. *)
+let sq_persist_magic104 = "SCDB104U"
 let sq_persist_payload_len = 94208
+let sq_persist_payload_len104 = 102400
 
 let sq_fnv1a (s : string) : int64 =
   let h = ref (-3750763034362895579L) in
@@ -4850,8 +4992,60 @@ let sq_render_check (where : sqlite_where) : string =
   cond_list conds conns paren;
   Buffer.contents buf
 
+(* Validate a generated-definition list against a
+   column-name list: references must name columns of
+   the table, generated columns may reference each
+   other (earlier or later, as SQLite) but not form
+   a loop, and at least one column must be ordinary.
+   Raises Sq_error 1. *)
+let sq_gen_validate cols gens =
+  let idx_of c =
+    let rec go i = function
+      | [] -> raise (Sq_error 1)
+      | x :: rest ->
+          if sq_upper x = sq_upper c then i
+          else go (i + 1) rest
+    in
+    go 0 cols
+  in
+  if List.for_all (fun g -> g <> None) gens then
+    raise (Sq_error 1);
+  let deps =
+    List.map
+      (function
+        | None -> []
+        | Some (e, _, _) ->
+            List.map (fun (_, c) -> idx_of c)
+              (sq_expr_cols e))
+      gens
+  in
+  let state = Array.make (List.length cols) 0 in
+  let rec visit i =
+    if state.(i) = 1 then raise (Sq_error 1);
+    if state.(i) = 0 then begin
+      state.(i) <- 1;
+      List.iter
+        (fun j ->
+           if List.nth gens j <> None then visit j)
+        (List.nth deps i);
+      state.(i) <- 2
+    end
+  in
+  List.iteri
+    (fun i g -> if g <> None then visit i) gens
+
 let sq_persist_encode_raw db : string =
-  let out = Bytes.make sq_persist_payload_len '\000' in
+  let has_gen =
+    List.exists
+      (fun t -> List.exists (fun g -> g <> None) t.sq_gen)
+      db.sq_tables
+  in
+  let out =
+    Bytes.make
+      (if has_gen then sq_persist_payload_len104
+       else sq_persist_payload_len)
+      '\000'
+  in
   let fail () = raise (Sq_error 14) in
   let put_i64 off v =
     for k = 0 to 7 do
@@ -5032,7 +5226,24 @@ let sq_persist_encode_raw db : string =
                    (fun ci c ->
                       put_name (rec_ + 112 + ci * 16) c)
                    cols))
-         t.sq_fks)
+         t.sq_fks;
+       (* unit 104 generated definitions *)
+       if has_gen then
+         List.iteri
+           (fun ci g ->
+              match g with
+              | None -> ()
+              | Some (_, stored, text) ->
+                  if String.length text > 240 then fail ();
+                  let rec_ =
+                    sq_persist_payload_len + ti * 2048
+                    + ci * 256
+                  in
+                  put_i rec_ (if stored then 3 else 2);
+                  put_i (rec_ + 8) (String.length text);
+                  Bytes.blit_string text 0 out (rec_ + 16)
+                    (String.length text))
+           t.sq_gen)
     db.sq_tables;
   (* views *)
   if List.length db.sq_views > 4 then fail ();
@@ -5081,8 +5292,14 @@ let sq_persist_encode_raw db : string =
 
 let sq_persist_decode_raw (payload : string) =
   let bad () = raise (Sq_error 26) in
-  if String.length payload <> sq_persist_payload_len
-  then bad ();
+  let has_gen =
+    if String.length payload = sq_persist_payload_len
+    then false
+    else if String.length payload
+            = sq_persist_payload_len104
+    then true
+    else bad ()
+  in
   let get_i64 off =
     let v = ref 0L in
     for k = 7 downto 0 do
@@ -5219,7 +5436,7 @@ let sq_persist_decode_raw (payload : string) =
             match sq_parse
                     ("create table sq98chk(x check("
                      ^ text ^ "))") with
-            | Sq_create (_, _, _, _, _, _, _, _, cs, _) ->
+            | Sq_create (_, _, _, _, _, _, _, _, cs, _, _) ->
                 (match cs with
                  | [ (w, _) ] -> w
                  | _ -> bad ())
@@ -5264,6 +5481,66 @@ let sq_persist_decode_raw (payload : string) =
               sq_fk_pcols = pcols; sq_fk_on_delete = od;
               sq_fk_on_update = ou })
       in
+      (* unit 104 generated definitions: kind and
+         text validate structurally, the expression
+         reparses through the CREATE TABLE parser
+         (bad shapes, ? parameters, subqueries and
+         qualified references are corruption), and
+         references / loops / PRIMARY KEY membership
+         / a DEFAULT alongside / all-generated are
+         corruption too *)
+      let gens =
+        if not has_gen then
+          List.map (fun _ -> None) cols
+        else
+          List.init ncols (fun ci ->
+              let rec_ =
+                sq_persist_payload_len + ti * 2048
+                + ci * 256
+              in
+              match get_i rec_ with
+              | 0 ->
+                  if get_i (rec_ + 8) <> 0 then bad ();
+                  None
+              | (2 | 3) as kind ->
+                  let len = get_i (rec_ + 8) in
+                  range 1 240 len;
+                  let text =
+                    String.sub payload (rec_ + 16) len
+                  in
+                  let e =
+                    try
+                      match
+                        sq_parse
+                          ("create table sq104g(x as ("
+                           ^ text ^ "))")
+                      with
+                      | Sq_create (_, _, _, _, _, _, _, _,
+                                   _, _, [ Some (e, _, _) ]) ->
+                          e
+                      | _ -> bad ()
+                    with Sq_error _ -> bad ()
+                  in
+                  Some (e, kind = 3, text)
+              | _ -> bad ())
+      in
+      if has_gen then begin
+        (try sq_gen_validate cols gens
+         with Sq_error _ -> bad ());
+        (match !pk with
+         | Some idxs ->
+             List.iter
+               (fun i ->
+                  if List.nth gens i <> None then bad ())
+               idxs
+         | None -> ());
+        List.iteri
+          (fun ci g ->
+             if g <> None
+                && List.nth defaults ci <> None
+             then bad ())
+          gens
+      end;
       tables :=
         !tables
         @ [ { sq_name = name; sq_cols = cols;
@@ -5276,7 +5553,7 @@ let sq_persist_decode_raw (payload : string) =
                 (if rowid = -1 then None else Some rowid);
               sq_defaults = defaults;
               sq_checks = !checks; sq_pk = !pk;
-              sq_fks = fks } ]
+              sq_fks = fks; sq_gen = gens } ]
     end
   done;
   if List.length !indexes > 8 then bad ();
@@ -5481,12 +5758,11 @@ let sq_persist_save db =
            path ^ ".tmp" ^ string_of_int (Unix.getpid ())
          in
          (try
+            let plen = String.length payload in
             let lenb = Bytes.make 8 '\000' in
             for k = 0 to 7 do
               Bytes.set lenb k
-                (Char.chr
-                   ((sq_persist_payload_len lsr (8 * k))
-                    land 255))
+                (Char.chr ((plen lsr (8 * k)) land 255))
             done;
             let sum = sq_fnv1a payload in
             let sumb = Bytes.make 8 '\000' in
@@ -5500,7 +5776,10 @@ let sq_persist_save db =
                          255L)))
             done;
             let content =
-              sq_persist_magic98 ^ Bytes.to_string lenb
+              (if plen = sq_persist_payload_len104
+               then sq_persist_magic104
+               else sq_persist_magic98)
+              ^ Bytes.to_string lenb
               ^ payload ^ Bytes.to_string sumb
             in
             let oc =
@@ -5573,28 +5852,37 @@ let sq_persist_load_locked path =
     else if n >= 8
             && (String.sub data 0 8 = sq_persist_magic98
                 || String.sub data 0 8
-                   = sq_persist_magic97a)
+                   = sq_persist_magic97a
+                || String.sub data 0 8
+                   = sq_persist_magic104)
     then begin
-      if n <> 16 + sq_persist_payload_len + 8
-      then raise (Sq_error 26);
       let plen = ref 0L in
       for k = 7 downto 0 do
         plen :=
           Int64.logor (Int64.shift_left !plen 8)
             (Int64.of_int (Char.code data.[8 + k]))
       done;
-      if !plen <> Int64.of_int sq_persist_payload_len
-      then raise (Sq_error 26);
-      let payload =
-        String.sub data 16 sq_persist_payload_len
+      let plen =
+        if !plen = Int64.of_int sq_persist_payload_len
+        then sq_persist_payload_len
+        else if !plen
+                = Int64.of_int sq_persist_payload_len104
+        then sq_persist_payload_len104
+        else raise (Sq_error 26)
       in
+      (* unit 104: the magic and the payload length
+         must agree (104U carries the generated
+         region, 98U/97A never do) *)
+      if (String.sub data 0 8 = sq_persist_magic104)
+         <> (plen = sq_persist_payload_len104)
+      then raise (Sq_error 26);
+      if n <> 16 + plen + 8 then raise (Sq_error 26);
+      let payload = String.sub data 16 plen in
       let stored = ref 0L in
       for k = 7 downto 0 do
         stored :=
           Int64.logor (Int64.shift_left !stored 8)
-            (Int64.of_int
-               (Char.code
-                  data.[16 + sq_persist_payload_len + k]))
+            (Int64.of_int (Char.code data.[16 + plen + k]))
       done;
       if sq_fnv1a payload <> !stored
       then raise (Sq_error 26);
@@ -6937,6 +7225,75 @@ let sq_check_row t row =
       t.sq_checks
   end
 
+(* Unit 104 GENERATED columns.  Values materialize
+   into row cells: sq_gen_row recomputes every
+   generated cell of a candidate row (dependency
+   chains settle within eight passes, the column
+   bound; expressions are total, so intermediate
+   passes cannot error), truncating text/blob
+   results to the 31-byte cell bound.  No column
+   affinity is applied, as everywhere in this
+   engine (SQLite would convert by the declared
+   type). *)
+let sq_gen_is t i = List.nth t.sq_gen i <> None
+
+let sq_gen_any t = List.exists (fun g -> g <> None) t.sq_gen
+
+let sq_gen_row t row =
+  if not (sq_gen_any t) then row
+  else begin
+    let arr = Array.of_list row in
+    let binds = Hashtbl.create 1 in
+    for _ = 1 to 8 do
+      List.iteri
+        (fun i g ->
+           match g with
+           | None -> ()
+           | Some (e, _, _) ->
+               let cell =
+                 sq_expr_eval None binds
+                   (fun (_, c) ->
+                      arr.(Option.get (sq_col_index t c)))
+                   e
+               in
+               arr.(i) <-
+                 (match cell with
+                  | Sq_text x -> Sq_text (sq_trunc31 x)
+                  | Sq_blob x -> Sq_blob (sq_trunc31 x)
+                  | c -> c))
+        t.sq_gen
+    done;
+    Array.to_list arr
+  end
+
+(* Does SET column [name] affect column [i] of [t],
+   directly or through generated dependencies?
+   (Unit 96 UPDATE scope with generated columns.) *)
+let sq_gen_affects t name i =
+  let target =
+    match sq_col_index t name with
+    | Some j -> j
+    | None -> -1
+  in
+  let seen = Array.make (List.length t.sq_cols) false in
+  let rec go j =
+    if j = target then true
+    else if seen.(j) then false
+    else begin
+      seen.(j) <- true;
+      match List.nth t.sq_gen j with
+      | None -> false
+      | Some (e, _, _) ->
+          List.exists
+            (fun (_, c) ->
+               match sq_col_index t c with
+               | Some k -> go k
+               | None -> false)
+            (sq_expr_cols e)
+    end
+  in
+  target >= 0 && go i
+
 let sq_check_bad t row =
   try sq_check_row t row; false
   with Sq_error _ -> true
@@ -7451,6 +7808,12 @@ let sq_select_tables db tname join =
        | Some (uname, left, lref, rref) ->
            if sq_upper uname = sq_upper tname then
              raise (Sq_error 1);
+           (* unit 103: the two catalog names are one
+              table; joining them is a self-join
+              (SQLite: ambiguous columns) *)
+           if sq_catalog_name tname
+              && sq_catalog_name uname then
+             raise (Sq_error 1);
            (match sq_table_of db uname with
             | None -> raise (Sq_error 1)
             | Some u ->
@@ -7729,6 +8092,10 @@ let sq_insert_apply db t mode new_rows =
          | [ r ] -> r
          | _ -> assert false
        in
+       (* unit 104: generated cells compute after the
+          rowid assignment, before NOT NULL / CHECK /
+          uniqueness judge the candidate *)
+       let row = sq_gen_row t row in
        let notnull_bad =
          List.exists2
            (fun nn cell -> nn && sq_cell_is_null cell)
@@ -7812,8 +8179,13 @@ let sq_validate_upsert db t = function
        | Some sets ->
            List.iter
              (fun (c, e) ->
-                if sq_col_index t c = None then
-                  raise (Sq_error 1);
+                (match sq_col_index t c with
+                 | None -> raise (Sq_error 1)
+                 | Some i ->
+                     (* unit 104: DO UPDATE may not assign
+                        a generated column, as SQLite *)
+                     if sq_gen_is t i then
+                       raise (Sq_error 1));
                 match e with
                 | Some e ->
                     List.iter (sq_validate_upsert_ref t)
@@ -7880,6 +8252,9 @@ let sq_upsert_apply db binds t up new_rows =
          | [ r ] -> r
          | _ -> assert false
        in
+       (* unit 104: excluded.<generated> reads the
+          computed candidate value, as SQLite *)
+       let cand = sq_gen_row t cand in
        if notnull_bad cand then raise (Sq_error 1);
        (* unit 88: candidate CHECK before the conflict
           decision, even DO NOTHING / false WHERE *)
@@ -7934,6 +8309,7 @@ let sq_upsert_apply db binds t up new_rows =
                    sq_row_set new_old i
                      (sq_rowid_cell (List.nth new_old i))
              in
+             let new_old = sq_gen_row t new_old in
              if notnull_bad new_old then raise (Sq_error 1);
              sq_check_row t new_old;
              List.iteri
@@ -8020,12 +8396,22 @@ let rec sq_validate_raw db = function
        | Some t ->
            let arity =
              match cols with
-             | None -> List.length t.sq_cols
+             | None ->
+                 (* unit 104: an unnamed INSERT supplies
+                    the ordinary columns only *)
+                 List.length
+                   (List.filter (fun g -> g = None)
+                      t.sq_gen)
              | Some cs ->
                  List.iter
                    (fun c ->
-                      if sq_col_index t c = None then
-                        raise (Sq_error 1))
+                      match sq_col_index t c with
+                      | None -> raise (Sq_error 1)
+                      | Some i ->
+                          (* unit 104: a generated column
+                             may not be assigned *)
+                          if sq_gen_is t i then
+                            raise (Sq_error 1))
                    cs;
                  List.length cs
            in
@@ -8043,12 +8429,18 @@ let rec sq_validate_raw db = function
        | Some t, Some st ->
            let arity =
              match cols with
-             | None -> List.length t.sq_cols
+             | None ->
+                 List.length
+                   (List.filter (fun g -> g = None)
+                      t.sq_gen)
              | Some cs ->
                  List.iter
                    (fun c ->
-                      if sq_col_index t c = None then
-                        raise (Sq_error 1))
+                      match sq_col_index t c with
+                      | None -> raise (Sq_error 1)
+                      | Some i ->
+                          if sq_gen_is t i then
+                            raise (Sq_error 1))
                    cs;
                  List.length cs
            in
@@ -8262,7 +8654,13 @@ let rec sq_validate_raw db = function
        | Some t ->
            List.iter
              (fun (c, e) ->
-                if sq_col_index t c = None then raise (Sq_error 1);
+                (match sq_col_index t c with
+                 | None -> raise (Sq_error 1)
+                 | Some i ->
+                     (* unit 104: UPDATE may not assign a
+                        generated column, as SQLite *)
+                     if sq_gen_is t i then
+                       raise (Sq_error 1));
                 match e with
                 | Some e ->
                     List.iter
@@ -8857,7 +9255,9 @@ let sq_trig_refs_col db tname col =
 
 (* Unit 101 PRAGMA introspection rows (read-only;
    kinds 3 table_info, 4 index_list,
-   5 foreign_key_list, 6 database_list), answered
+   5 foreign_key_list, 6 database_list; unit 102
+   adds 7 index_info, 8 index_xinfo,
+   9 table_xinfo), answered
    from the registries exactly as registered:
    column types are not registered (only the
    rowid alias implies the exact type INTEGER),
@@ -8876,7 +9276,22 @@ let sq_trig_refs_col db tname col =
    Row order follows SQLite: table_info in column
    order, index_list in reverse creation order,
    foreign_key_list in reverse declaration order
-   with id counting from 0 in that order. *)
+   with id counting from 0 in that order.
+   Unit 102: table_xinfo is table_info plus
+   hidden (unit 104: generated columns are
+   omitted from table_info and carry hidden
+   2 VIRTUAL / 3 STORED in table_xinfo);
+   index_info answers seqno/cid/name
+   per registered index column in index order;
+   index_xinfo adds desc 0 / coll "BINARY" /
+   key 1 (no DESC/COLLATE/expression index
+   columns are registered) plus the trailing
+   rowid row seqno=n, cid=-1, name NULL, key 0,
+   as SQLite.  A table, view or missing name
+   answers no index rows, as SQLite.  Unit 103:
+   table_info / table_xinfo on the catalog
+   (sqlite_master / sqlite_schema) answer its
+   five columns with their SQLite types. *)
 let sq_pragma101_rows db kind arg =
   let int i = Sq_int (Int64.of_int i) in
   let text t = Sq_text t in
@@ -8950,19 +9365,40 @@ let sq_pragma101_rows db kind arg =
         Buffer.contents buf
   in
   match kind with
-  | 3 ->
+  | 3 | 9 ->
       let names =
         [ "cid"; "name"; "type"; "notnull";
           "dflt_value"; "pk" ]
+        @ (if kind = 9 then [ "hidden" ] else [])
       in
       let rows =
         match arg with
         | None | Some "" -> []
+        | Some obj when sq_catalog_name obj
+                        && sq_table_of db obj = None
+                        && sq_view_of db obj = None ->
+            List.mapi
+              (fun ci (cname, ctype) ->
+                 [ int ci; text cname; text ctype;
+                   int 0; Sq_null; int 0 ]
+                 @ (if kind = 9 then [ int 0 ] else []))
+              [ ("type", "TEXT"); ("name", "TEXT");
+                ("tbl_name", "TEXT");
+                ("rootpage", "INT"); ("sql", "TEXT") ]
         | Some obj ->
             (match sq_table_of db obj with
              | Some t ->
-                 List.mapi
-                   (fun ci cname ->
+                 List.filter_map
+                   (fun (ci, cname) ->
+                      (* unit 104: table_info omits
+                         generated columns (cid keeps
+                         the declared position),
+                         table_xinfo reports them with
+                         hidden 2 VIRTUAL / 3 STORED,
+                         as SQLite *)
+                      let gen = List.nth t.sq_gen ci in
+                      if kind = 3 && gen <> None then None
+                      else
                       let pk =
                         match t.sq_pk with
                         | None -> 0
@@ -8975,7 +9411,8 @@ let sq_pragma101_rows db kind arg =
                             in
                             find 1 cols
                       in
-                      [ int ci; text cname;
+                      Some
+                        ([ int ci; text cname;
                         text
                           (if t.sq_rowid = Some ci
                            then "INTEGER" else "");
@@ -8986,8 +9423,17 @@ let sq_pragma101_rows db kind arg =
                          | None -> Sq_null
                          | Some cell ->
                              text (default_text cell));
-                        int pk ])
-                   t.sq_cols
+                        int pk ]
+                      @ (if kind = 9
+                         then
+                           [ int
+                               (match gen with
+                                | None -> 0
+                                | Some (_, true, _) -> 3
+                                | Some (_, false, _) -> 2) ]
+                         else [])))
+                   (List.mapi (fun ci c -> (ci, c))
+                      t.sq_cols)
              | None ->
                  (match sq_view_of db obj with
                   | None -> []
@@ -9005,7 +9451,9 @@ let sq_pragma101_rows db kind arg =
                              (fun ci cname ->
                                 [ int ci; text cname;
                                   text ""; int 0; Sq_null;
-                                  int 0 ])
+                                  int 0 ]
+                                @ (if kind = 9
+                                   then [ int 0 ] else []))
                              cols
                        | _ -> raise (Sq_error 1))))
       in
@@ -9077,6 +9525,46 @@ let sq_pragma101_rows db kind arg =
                       (List.rev t.sq_fks)))
       in
       (names, rows)
+  | 7 | 8 ->
+      let names =
+        if kind = 7 then [ "seqno"; "cid"; "name" ]
+        else [ "seqno"; "cid"; "name"; "desc";
+               "coll"; "key" ]
+      in
+      let rows =
+        match arg with
+        | None | Some "" -> []
+        | Some obj ->
+            (match sq_index_of db obj with
+             | None -> []
+             | Some ix ->
+                 (match sq_table_of db ix.sq_ix_table with
+                  | None -> []
+                  | Some t ->
+                      let cols =
+                        List.mapi
+                          (fun seqno cname ->
+                             let cid =
+                               match sq_col_index t cname with
+                               | Some i -> i
+                               | None -> -2
+                             in
+                             [ int seqno; int cid;
+                               text cname ]
+                             @ (if kind = 8
+                                then [ int 0; text "BINARY";
+                                       int 1 ]
+                                else []))
+                          ix.sq_ix_cols
+                      in
+                      if kind = 8 then
+                        cols
+                        @ [ [ int (List.length cols);
+                              int (-1); Sq_null; int 0;
+                              text "BINARY"; int 0 ] ]
+                      else cols))
+      in
+      (names, rows)
   | _ ->
       ([ "seq"; "name"; "file" ],
        [ [ int 0; text "main";
@@ -9085,7 +9573,10 @@ let sq_pragma101_rows db kind arg =
 let sq_execute_raw db binds = function
   | Sq_create (if_not_exists, tname, cols, notnull,
                int_type, sets, pk_count, defaults, checks,
-               fk_stages) ->
+               fk_stages, gens) ->
+      (* unit 103: the catalog names are reserved,
+         IF NOT EXISTS does not exempt, as SQLite *)
+      if sq_catalog_name tname then raise (Sq_error 1);
       (match sq_table_of db tname with
        | Some _ ->
            if not if_not_exists then raise (Sq_error 1)
@@ -9179,6 +9670,23 @@ let sq_execute_raw db binds = function
                  Some (List.map col_index names)
              | _ -> None
            in
+           (* unit 104: generated references must
+              resolve, loops error, at least one
+              ordinary column must remain, and a
+              generated column may not join the
+              PRIMARY KEY (so it is never the rowid
+              alias), all as SQLite; UNIQUE, NOT NULL,
+              CHECK and FOREIGN KEY references to a
+              generated column are ordinary *)
+           sq_gen_validate cols gens;
+           (match pk with
+            | Some idxs ->
+                List.iter
+                  (fun i ->
+                     if List.nth gens i <> None then
+                       raise (Sq_error 1))
+                  idxs
+            | None -> ());
            (* unit 73: a table may not take an index name *)
            if sq_index_of db tname <> None then
              raise (Sq_error 1);
@@ -9201,13 +9709,16 @@ let sq_execute_raw db binds = function
                    sq_rowid = rowid;
                    sq_defaults = defaults;
                    sq_checks = checks;
-                   sq_pk = pk; sq_fks = fks } ]
+                   sq_pk = pk; sq_fks = fks;
+                   sq_gen = gens } ]
            end);
       None
   | Sq_drop (if_exists, tname) ->
       (* unit 93: DROP TABLE on a view errors, even
-         under IF EXISTS, as SQLite *)
-      if sq_view_of db tname <> None then
+         under IF EXISTS, as SQLite; unit 103: the
+         catalog may not be dropped either *)
+      if sq_view_of db tname <> None
+         || sq_catalog_name tname then
         raise (Sq_error 1);
       (match sq_table_of db tname with
        | Some _ ->
@@ -9238,6 +9749,7 @@ let sq_execute_raw db binds = function
          then columns, the 8-index bound, and existing
          duplicates for UNIQUE (nothing registers on
          error). *)
+      if sq_catalog_name iname then raise (Sq_error 1);
       let t =
         match sq_table_of db tname with
         | Some t -> t
@@ -9298,6 +9810,7 @@ let sq_execute_raw db binds = function
          (documented deviation from SQLite, which
          defers the arity check to query time);
          the 32-row bound is query-time only. *)
+      if sq_catalog_name vname then raise (Sq_error 1);
       if sq_table_of db vname <> None
          || sq_view_of db vname <> None
       then begin
@@ -9320,7 +9833,9 @@ let sq_execute_raw db binds = function
   | Sq_drop_view (if_exists, vname) ->
       (* unit 93: DROP VIEW on a table errors, even
          under IF EXISTS, as SQLite; an index name
-         or unknown name is no such view *)
+         or unknown name is no such view; unit 103:
+         the catalog may not be dropped *)
+      if sq_catalog_name vname then raise (Sq_error 1);
       (match sq_view_of db vname with
        | Some _ ->
            db.sq_views <-
@@ -9341,7 +9856,11 @@ let sq_execute_raw db binds = function
          trigger name then skips silently under
          IF NOT EXISTS, else errors; the name may
          equal a table/view/index name (separate
-         namespace, measured); at most 8 triggers *)
+         namespace, measured); at most 8 triggers;
+         unit 103: the catalog names are reserved
+         here too, and ON the catalog finds no
+         real table *)
+      if sq_catalog_name trname then raise (Sq_error 1);
       (match sq_table_of db tname with
        | None -> raise (Sq_error 1)
        | Some t ->
@@ -9377,7 +9896,7 @@ let sq_execute_raw db binds = function
       else if not if_exists then raise (Sq_error 1);
       None
   | Sq_alter_add (tname, col, notnull, default, checks,
-                  pk_uq, fk_stages) ->
+                  pk_uq, fk_stages, gen) ->
       (* unit 89: validate everything against the
          would-be table before installing it, so any
          error leaves the table unchanged *)
@@ -9438,14 +9957,26 @@ let sq_execute_raw db binds = function
         | Some cell -> cell
         | None -> Sq_null
       in
-      if notnull && t.sq_rows <> []
+      (* unit 104: a STORED generated column may not
+         be added to a non-empty table, as SQLite;
+         VIRTUAL backfills computed values.  The
+         expression validates against the would-be
+         columns (it may reference existing generated
+         columns, never itself).  NOT NULL judges
+         the computed backfill below, not a default. *)
+      (match gen with
+       | Some (_, true, _) when t.sq_rows <> [] ->
+           raise (Sq_error 1)
+       | _ -> ());
+      sq_gen_validate cols (t.sq_gen @ [ gen ]);
+      if gen = None && notnull && t.sq_rows <> []
          && sq_cell_is_null fill
       then raise (Sq_error 1);
       (* unit 96: a REFERENCES column with a non-NULL
          default may not be added to a non-empty table
          (SQLite, even when the default would satisfy
          the reference); an empty table allows it *)
-      if fk_stages <> [] && t.sq_rows <> []
+      if gen = None && fk_stages <> [] && t.sq_rows <> []
          && not (sq_cell_is_null fill)
       then raise (Sq_error 1);
       let t' =
@@ -9456,6 +9987,7 @@ let sq_execute_raw db binds = function
           sq_notnull = t.sq_notnull @ [ notnull ];
           sq_defaults = t.sq_defaults @ [ default_cell ];
           sq_checks = t.sq_checks @ checks;
+          sq_gen = t.sq_gen @ [ gen ];
           sq_fks =
             t.sq_fks
             @ List.map
@@ -9467,6 +9999,17 @@ let sq_execute_raw db binds = function
                      sq_fk_on_update = on_upd })
                 fk_stages }
       in
+      let t' =
+        { t' with
+          sq_rows = List.map (sq_gen_row t') t'.sq_rows }
+      in
+      if notnull
+         && List.exists
+              (fun row ->
+                 sq_cell_is_null
+                   (List.nth row (List.length t.sq_cols)))
+              t'.sq_rows
+      then raise (Sq_error 1);
       List.iter (sq_check_row t') t'.sq_rows;
       db.sq_tables <-
         List.map
@@ -9490,8 +10033,10 @@ let sq_execute_raw db binds = function
       if sq_index_of db new_name <> None then
         raise (Sq_error 1);
       (* unit 93: nor a view name; view definitions
-         referencing the table follow the new name *)
-      if sq_view_of db new_name <> None then
+         referencing the table follow the new name;
+         unit 103: nor a catalog name *)
+      if sq_view_of db new_name <> None
+         || sq_catalog_name new_name then
         raise (Sq_error 1);
       let views =
         sq_views_rewritten db (fun text ->
@@ -9581,13 +10126,36 @@ let sq_execute_raw db binds = function
       let triggers =
         sq_trig_rename_col db t.sq_name old new_name
       in
+      (* unit 104: generated expressions follow the
+         rename (the renamed column may be a base or
+         a generated column); a rewritten text over
+         the 240-byte bound errors atomically *)
+      let gens =
+        List.map
+          (function
+            | None -> None
+            | Some (e, stored, text) ->
+                let (e, _delta) =
+                  sq_rename_expr false old new_name e
+                in
+                let text =
+                  sq_def_rewrite text
+                    (fun toks i ->
+                       sq_def_col_ref toks i t.sq_name old)
+                    new_name
+                in
+                if String.length text > 240 then
+                  raise (Sq_error 1);
+                Some (e, stored, text))
+          t.sq_gen
+      in
       let t' =
         { t with
           sq_cols =
             List.mapi
               (fun j c -> if j = idx then new_name else c)
               t.sq_cols;
-          sq_checks = checks }
+          sq_checks = checks; sq_gen = gens }
       in
       db.sq_tables <-
         List.map
@@ -9683,6 +10251,26 @@ let sq_execute_raw db binds = function
          table references as NEW.col / OLD.col *)
       if sq_trig_refs_col db t.sq_name col then
         raise (Sq_error 1);
+      (* unit 104: a column a generated expression
+         references may not be dropped, and the
+         remaining columns may not all be generated,
+         as SQLite *)
+      List.iteri
+        (fun j g ->
+           if j <> idx then
+             match g with
+             | None -> ()
+             | Some (e, _, _) ->
+                 List.iter
+                   (fun (_, c) ->
+                      if sq_upper c = sq_upper col then
+                        raise (Sq_error 1))
+                   (sq_expr_cols e))
+        t.sq_gen;
+      if List.for_all
+           (fun (j, g) -> j = idx || g <> None)
+           (List.mapi (fun j g -> (j, g)) t.sq_gen)
+      then raise (Sq_error 1);
       let remove xs =
         List.filteri (fun j _ -> j <> idx) xs
       in
@@ -9696,6 +10284,7 @@ let sq_execute_raw db binds = function
             List.map (List.map shift) t.sq_uniq;
           sq_rowid = Option.map shift t.sq_rowid;
           sq_defaults = remove t.sq_defaults;
+          sq_gen = remove t.sq_gen;
           sq_pk = Option.map (List.map shift) t.sq_pk;
           (* unit 96: dropping a child column drops
              every FOREIGN KEY using it (as SQLite);
@@ -9732,7 +10321,12 @@ let sq_execute_raw db binds = function
         raise (Sq_error 13);
       let idxs =
         match cols with
-        | None -> List.mapi (fun i _ -> i) t.sq_cols
+        | None ->
+            (* unit 104: unnamed values land on the
+               ordinary columns in declared order *)
+            List.filter_map
+              (fun (i, g) -> if g = None then Some i else None)
+              (List.mapi (fun i g -> (i, g)) t.sq_gen)
         | Some cs ->
             List.map (fun c -> Option.get (sq_col_index t c)) cs
       in
@@ -9763,6 +10357,7 @@ let sq_execute_raw db binds = function
         | None ->
             if mode = 0 then begin
               let new_rows = sq_rowid_insert t new_rows in
+              let new_rows = List.map (sq_gen_row t) new_rows in
               List.iter (sq_check_row t) new_rows;
               sq_check_unique db t (t.sq_rows @ new_rows);
               (t.sq_rows @ new_rows, new_rows)
@@ -9781,7 +10376,10 @@ let sq_execute_raw db binds = function
       let st = Option.get (sq_table_of db src) in
       let idxs =
         match cols with
-        | None -> List.mapi (fun i _ -> i) t.sq_cols
+        | None ->
+            List.filter_map
+              (fun (i, g) -> if g = None then Some i else None)
+              (List.mapi (fun i g -> (i, g)) t.sq_gen)
         | Some cs ->
             List.map (fun c -> Option.get (sq_col_index t c)) cs
       in
@@ -9832,6 +10430,7 @@ let sq_execute_raw db binds = function
         | None ->
             if mode = 0 then begin
               let new_rows = sq_rowid_insert t new_rows in
+              let new_rows = List.map (sq_gen_row t) new_rows in
               List.iter (sq_check_row t) new_rows;
               sq_check_unique db t (t.sq_rows @ new_rows);
               (t.sq_rows @ new_rows, new_rows)
@@ -9888,6 +10487,14 @@ let sq_execute_raw db binds = function
          UNIQUE + NOT NULL check, before assignment *)
       let new_rows =
         sq_rowid_update t (List.map fst pairs)
+      in
+      (* unit 104: matched rows recompute their
+         generated cells after the rowid conversion *)
+      let new_rows =
+        List.map2
+          (fun row (_, matched) ->
+             if matched then sq_gen_row t row else row)
+          new_rows pairs
       in
       (* unit 88: CHECK on matched rows, after rowid
          conversion *)
@@ -10691,6 +11298,83 @@ let sq_select_expanded db binds stmt =
   sq_validate db stmt;
   sq_select_raw db binds (sq_materialize db binds stmt)
 
+(* Unit 103 catalog table (sqlite_master /
+   sqlite_schema), materialized from the registries
+   like a view: columns type/name/tbl_name/
+   rootpage/sql, one row per table, index, view
+   and trigger (at most 4+8+4+8=24), grouped in
+   that order and name-sorted within a group (the
+   registries hold no cross-kind creation order).
+   The original CREATE text is not registered, so
+   sql is NULL for every row (SQLite answers the
+   CREATE text, NULL only for autoindexes, which
+   are not registered here either); no page
+   numbers exist, so rootpage is 0 for every row
+   (SQLite: 0 for views/triggers, a page number
+   for tables/indexes).  Both deviations are
+   documented in docs/MIGRATION.md. *)
+let sq_catalog_table db written =
+  let by_name rows =
+    let name_of row =
+      match List.nth row 1 with
+      | Sq_text s -> sq_upper s
+      | _ -> ""
+    in
+    List.sort
+      (fun a b -> String.compare (name_of a) (name_of b))
+      rows
+  in
+  let row ty name tbl =
+    [ Sq_text ty; Sq_text name; Sq_text tbl;
+      Sq_int 0L; Sq_null ]
+  in
+  let rows =
+    by_name
+      (List.map
+         (fun t -> row "table" t.sq_name t.sq_name)
+         db.sq_tables)
+    @ by_name
+        (List.map
+           (fun ix ->
+              row "index" ix.sq_ix_name ix.sq_ix_table)
+           db.sq_indexes)
+    @ by_name
+        (List.map
+           (fun v -> row "view" v.sq_v_name v.sq_v_name)
+           db.sq_views)
+    @ by_name
+        (List.map
+           (fun tr ->
+              row "trigger" tr.sq_tr_name tr.sq_tr_table)
+           db.sq_triggers)
+  in
+  let cols =
+    [ "type"; "name"; "tbl_name"; "rootpage"; "sql" ]
+  in
+  { sq_name = written; sq_cols = cols; sq_rows = rows;
+    sq_notnull = List.map (fun _ -> false) cols;
+    sq_uniq = []; sq_rowid = None;
+    sq_defaults = List.map (fun _ -> None) cols;
+    sq_checks = []; sq_pk = None; sq_fks = [];
+    sq_gen = List.map (fun _ -> None) cols }
+
+(* catalog temporaries for the catalog names a
+   statement reads (none when a legacy real table
+   or view already holds the name) *)
+let sq_catalog_temps db refs =
+  let seen = ref [] in
+  List.filter_map
+    (fun r ->
+       if sq_catalog_name r
+          && sq_table_of db r = None
+          && sq_view_of db r = None
+          && not (List.mem (sq_upper r) !seen)
+       then begin
+         seen := sq_upper r :: !seen;
+         Some (sq_catalog_table db r)
+       end else None)
+    refs
+
 let sq_expand_db db stmt =
   let temps = ref [] in
   let rec materialize visiting v =
@@ -10713,7 +11397,10 @@ let sq_expand_db db stmt =
         (sq_read_refs db v.sq_v_inner);
       let db' =
         { db with
-          sq_tables = db.sq_tables @ !temps;
+          sq_tables =
+            db.sq_tables @ !temps
+            @ sq_catalog_temps db
+                (sq_read_refs db v.sq_v_inner);
           sq_views = [] }
       in
       let (names, rows) =
@@ -10729,7 +11416,8 @@ let sq_expand_db db stmt =
               sq_notnull = List.map (fun _ -> false) cols;
               sq_uniq = []; sq_rowid = None;
               sq_defaults = List.map (fun _ -> None) cols;
-              sq_checks = []; sq_pk = None; sq_fks = [] } ]
+              sq_checks = []; sq_pk = None; sq_fks = [];
+              sq_gen = List.map (fun _ -> None) cols } ]
     end
   in
   List.iter
@@ -10739,9 +11427,14 @@ let sq_expand_db db stmt =
            materialize [] v
        | _ -> ())
     (sq_read_refs db stmt);
+  let catalog =
+    sq_catalog_temps db (sq_read_refs db stmt)
+  in
   ({ db with
-     sq_tables = db.sq_tables @ !temps; sq_views = [] },
-   List.map (fun t -> sq_upper t.sq_name) !temps)
+     sq_tables = db.sq_tables @ !temps @ catalog;
+     sq_views = [] },
+   List.map (fun t -> sq_upper t.sq_name)
+     (!temps @ catalog))
 
 (* CREATE VIEW trial (see sq_view_trial_ref): the
    inner SELECT over the expanded db, or None when
@@ -10770,7 +11463,14 @@ let sq_write_target = function
    only; writing a view errors here *)
 let sq_validate_prepare db stmt =
   (match sq_write_target stmt with
-   | Some tname when sq_view_of db tname <> None ->
+   | Some tname
+     when sq_view_of db tname <> None
+          || sq_catalog_name tname ->
+       raise (Sq_error 1)
+   | _ -> ());
+  (match stmt with
+   | Sq_ctas (_, tname, _, _)
+     when sq_catalog_name tname ->
        raise (Sq_error 1)
    | _ -> ());
   match stmt with
@@ -10997,7 +11697,13 @@ let sq_fk_enforce db binds stmt before_tables before_indexes =
           let col_idx =
             match cols with
             | None ->
-                List.mapi (fun i _ -> i) parent.sq_cols
+                (* unit 104: unnamed values land on the
+                   ordinary columns *)
+                List.filter_map
+                  (fun (i, g) ->
+                     if g = None then Some i else None)
+                  (List.mapi (fun i g -> (i, g))
+                     parent.sq_gen)
             | Some names ->
                 List.map
                   (fun c ->
@@ -11026,6 +11732,7 @@ let sq_fk_enforce db binds stmt before_tables before_indexes =
                       | Sq_default -> row)
                  row col_idx vals)
             vals
+          |> List.map (sq_gen_row parent)
       | Sq_insert_select _ ->
           let before = before_rows_of target in
           List.filter
@@ -11082,9 +11789,6 @@ let sq_fk_enforce db binds stmt before_tables before_indexes =
                  let is_parent =
                    sq_upper fk.sq_fk_parent = target_u
                  in
-                 let child_col_names =
-                   List.map (List.nth child.sq_cols) fk.sq_fk_cols
-                 in
                  let parent_col_names () =
                    match fk.sq_fk_pcols with
                    | Some names -> names
@@ -11105,6 +11809,37 @@ let sq_fk_enforce db binds stmt before_tables before_indexes =
                           (fun n -> sq_upper n = sq_upper c)
                           names)
                      set_cols
+                 in
+                 (* unit 104: a SET base column also
+                    reaches generated child / parent
+                    columns that depend on it *)
+                 let child_affected set_cols =
+                   List.exists
+                     (fun c ->
+                        List.exists
+                          (sq_gen_affects child c)
+                          fk.sq_fk_cols)
+                     set_cols
+                 in
+                 let parent_affected set_cols =
+                   match table_in before_tables target with
+                   | None -> false
+                   | Some pt ->
+                       let pidx =
+                         match fk.sq_fk_pcols with
+                         | Some names ->
+                             List.filter_map
+                               (sq_col_index pt) names
+                         | None ->
+                             (match pt.sq_pk with
+                              | Some idxs -> idxs
+                              | None -> [])
+                       in
+                       List.exists
+                         (fun c ->
+                            List.exists
+                              (sq_gen_affects pt c) pidx)
+                         set_cols
                  in
                  (match cls with
                   | `Insert (replace, upupd) ->
@@ -11158,15 +11893,15 @@ let sq_fk_enforce db binds stmt before_tables before_indexes =
                         mark child.sq_name idx
                       end
                   | `Update set_cols ->
-                      if is_child
-                         && intersects set_cols child_col_names
+                      if is_child && child_affected set_cols
                       then begin
                         ignore (resolve_now fk);
                         mark child.sq_name idx
                       end;
                       if is_parent
-                         && intersects set_cols
-                              (parent_col_names ())
+                         && (intersects set_cols
+                               (parent_col_names ())
+                             || parent_affected set_cols)
                       then begin
                         let (parent, pidx) = resolve_now fk in
                         List.iter
@@ -11302,6 +12037,15 @@ let sq_fk_enforce db binds stmt before_tables before_indexes =
                      fk.sq_fk_cols
              in
              if referencing <> [] then begin
+               (* unit 104: an action that would write
+                  a generated child column errors, as
+                  SQLite (cannot UPDATE generated
+                  column); CASCADE DELETE above stays
+                  legal *)
+               List.iter
+                 (fun i ->
+                    if sq_gen_is child i then err ())
+                 fk.sq_fk_cols;
                let pairs =
                  List.map
                    (fun row ->
@@ -11320,7 +12064,11 @@ let sq_fk_enforce db binds stmt before_tables before_indexes =
                                    (List.nth new_row ri))
                           | _ -> new_row
                         in
-                        (row, new_row, true)
+                        (* unit 104: generated cells of
+                           the child follow the action
+                           write before CHECK / UNIQUE /
+                           propagation judge the row *)
+                        (row, sq_gen_row child new_row, true)
                       end else (row, row, false))
                    child.sq_rows
                in
@@ -11376,6 +12124,9 @@ let sq_fk_enforce db binds stmt before_tables before_indexes =
 
 let sq_execute_core_raw db binds stmt =
   match stmt with
+  | Sq_ctas (_, tname, _, _)
+    when sq_catalog_name tname ->
+      raise (Sq_error 1)
   | Sq_ctas (if_not_exists, tname, _, _)
     when sq_table_of db tname <> None
          || sq_view_of db tname <> None ->
@@ -11399,7 +12150,9 @@ let sq_execute_core_raw db binds stmt =
       sq_execute_raw db binds stmt
   | _ ->
       (match sq_write_target stmt with
-       | Some tname when sq_view_of db tname <> None ->
+       | Some tname
+         when sq_view_of db tname <> None
+              || sq_catalog_name tname ->
            raise (Sq_error 1)
        | _ -> ());
       let (db', temps) = sq_expand_db db stmt in
@@ -11425,7 +12178,9 @@ let sq_execute_core_raw db binds stmt =
                     sq_defaults =
                       List.map (fun _ -> None) cols;
                     sq_checks = []; sq_pk = None;
-                    sq_fks = [] } ];
+                    sq_fks = [];
+                    sq_gen =
+                      List.map (fun _ -> None) cols } ];
             None
         | stmt -> sq_execute_raw db' binds stmt
       in

@@ -2720,6 +2720,197 @@ index_info 等未做 introspection，不假装
 四种 pragma、空表、不存在表、视图/破视图、
 大小写、main. 前缀、坏形、事务、step/reset、
 文件库 database_list 路径与重开登记）。
+单元102 PRAGMA index_info / index_xinfo /
+table_xinfo 只读子集（interp+ASM 同语义，口径
+先经 python3 sqlite3 实测；单元101条目中三名
+列为未做坏形，自本单元起为已做）：参数形、
+大小写、main. 前缀、无参/数字参数回空行、
+'串'≤31B、超 15B 名匹配不到回空行、坏形
+报错 1（parse 期，prepare/exec/query 一致：
+空括号、逗号多参、? 参数、非 main. 前缀含
+temp.（SQLite 回空行，偏离明记）、尾随垃圾、
+未知 pragma 名）均沿单元101框架。列形同
+实测：table_xinfo 回 cid/name/type/notnull/
+dflt_value/pk/hidden，index_info 回
+seqno/cid/name，index_xinfo 回 seqno/cid/
+name/desc/coll/key。table_xinfo 行同
+table_info（列序、视图物化列、破视图报错 1、
+不存在/索引名回空行）加 hidden 恒 0（本引擎
+无生成列/隐藏列登记，GENERATED 在 CREATE
+即拒；SQLite 生成列 hidden 为 2/3，偏离
+明记）；type/dflt_value 偏离沿单元101（类型
+未登记恒空串、rowid 别名 INTEGER、默认值回
+求值后渲染）。index_info 按索引列序回
+seqno（自 0）/cid（表内列号）/name；
+index_xinfo 每列 desc 恒 0、coll 恒 "BINARY"、
+key 恒 1（本引擎索引登记无 DESC/COLLATE/
+表达式列，CREATE INDEX 拒之；SQLite 表达式
+列 cid=-2/name NULL、DESC desc=1、COLLATE
+回其名，偏离明记），尾加 rowid 行
+seqno=n/cid=-1/name NULL/desc 0/coll
+"BINARY"/key 0（同实测，含索引列为 rowid
+别名列时亦然）；无 WITHOUT ROWID，尾行不
+回 PK 列。对象不存在、表名、视图名、无参、
+数字参数一律回空行（同实测）；PK/UNIQUE
+约束集不是索引登记，index_info/
+index_xinfo(sqlite_autoindex_*) 回空行
+（SQLite 回其列，偏离沿单元101 autoindex
+不登记口径）。只读：不触发 save、不改
+busy_timeout、事务内可查且见未提交
+表/索引、回滚后随之消失；exec 丢弃行
+（破视图仍报错），query_json 回全行，
+prepare 只验形（破视图 prepare 成功、step
+报错），step_json/sqlite3_step 逐行回、每
+step 按当前登记重算（双侧同）。新增
+pragma102 双侧同语料 195 项检查（多列/
+唯一/rowid 别名索引三形、视图/破视图、
+不存在/表名/视图名/autoindex 名、大小写、
+main. 前缀、= 形、坏形、事务、step/reset、
+sqlite3_step、删索引、文件库重开登记）；
+pragma101 语料原以 table_xinfo/index_info
+作未知坏形的两条改用 module_list/
+foreign_key_check（仍未知、报错口径不变）。
+单元103 sqlite_master / sqlite_schema 目录表
+只读查询最小形（interp+ASM 同语义，口径先经
+python3 sqlite3 实测）：目录表以物化临时表
+（interp）/每 db 一个目录槽（ASM，每语句重建）
+接入普通读路径，列形 type/name/tbl_name/
+rootpage/sql 同实测；SELECT（含 WHERE/ORDER
+BY/GROUP BY/聚合/DISTINCT/表达式）、JOIN、
+UNION、IN/EXISTS/标量子查询、INSERT..SELECT
+源、CTAS 源、CREATE VIEW 定义、触发器体均可
+读，exec 丢弃行、query_json 回全行、prepare
+只验形、step_json/sqlite3_step 逐行（每 step
+按当前登记重算，同 pragma101/102），事务内
+见未提交 DDL、回滚随之消失，文件库重开登记
+照常列出。行一对象一行：表、显式索引、视图
+（含破视图）、触发器，至多 4+8+4+8=24 行；
+行序按表/索引/视图/触发器分组、组内按名
+（大小写不敏感）排序——登记无跨类创建序，
+与 SQLite 的创建序不同，偏离明记。登记没有
+的信息不编造：原始 CREATE 文本未登记，sql
+恒 NULL（SQLite 回 CREATE 文本、仅 autoindex
+为 NULL；本引擎 PK/UNIQUE 约束集不是索引
+登记，目录亦不回 sqlite_autoindex 行，沿
+单元101 口径）；无页号，rootpage 恒 0
+（SQLite 视图/触发器为 0、表/索引为页号）。
+目录自身不在行内（同实测）。只读与保留名：
+INSERT/UPDATE/DELETE 目录报错 1（prepare 期
+即拒）；CREATE TABLE/VIEW/INDEX/TRIGGER/CTAS
+以目录名为名报错 1（IF NOT EXISTS 不豁免，
+同实测），ALTER 改名到目录名报错，DROP
+TABLE/VIEW、ALTER 目录报错（IF EXISTS 不
+豁免，同实测），CREATE INDEX ON 目录、CREATE
+TRIGGER ON 目录报错；DROP INDEX/TRIGGER
+IF EXISTS 目录名无此对象、静默成功（同
+实测）。仅 sqlite_master/sqlite_schema 两名
+保留，其余 sqlite_ 前缀仍可作对象名（SQLite
+全前缀保留，偏离沿单元74 口径）；无
+main. 前缀表名形（全引擎无 schema 限定表名，
+main.sqlite_master 报错）、无 rowid 列
+（select rowid 报错）、两目录名 JOIN 报错
+（SQLite 报列歧义），FK REFERENCES 目录在
+DML 时按父表缺失报错。PRAGMA table_info/
+table_xinfo(sqlite_master/sqlite_schema) 回
+五列及 SQLite 类型 TEXT/TEXT/TEXT/INT/TEXT
+（单元101 条目中目录表不存在、回空行的
+口径自本单元起改此）；index_list/
+foreign_key_list(目录) 回空行（同实测）。
+新增 catalog103 双侧同语料 192 项检查（空库、
+四类对象全行、WHERE/ORDER/GROUP/JOIN/子查询/
+UNION、pragma 四形、step/sqlite3_step、写与
+DDL 保留名 22 形、INSERT..SELECT/CTAS/视图
+读目录、事务、破视图、删索引/触发器/视图、
+busy_timeout 不变、文件库重开登记）。
+单元104 sqlite GENERATED 列
+最小形（interp+ASM 同语义，口径先经 python3
+sqlite3 3.45.1 实测）：CREATE TABLE 列级
+[GENERATED [ALWAYS]] AS (表达式)
+[VIRTUAL|STORED] 与 ALWAYS AS 形，缺省
+VIRTUAL，约束可居生成子句前后（UNIQUE/NOT
+NULL/CHECK/REFERENCES 同实测）；表达式引用
+同表任意列（含在后基列与在先/在后生成列、
+VIRTUAL/STORED 混链），自引用与依赖环、
+未知列、rowid 引用、限定引用 t.a、子查询、
+聚合、random()/未知函数、? 参数、DEFAULT
+并存、生成列入 PRIMARY KEY（列级/表级，
+永不 rowid 别名）、全列生成（须至少一普通
+列）均报错 1（坏形在 parse 期、未知/环/PK/
+全生成在执行期，IF NOT EXISTS 命中已存表
+跳过后者，同 CHECK/FK 口径）。界沿既有：
+表 ≤8 列（生成列至多 7）、表达式文本
+≤240B、节点 ≤32、深度 ≤16（外层括号计
+一层，同 DEFAULT），超界报错 1 原子恢复。
+语义物化：VIRTUAL 与 STORED 同面，生成值
+恒算入普通行格（SELECT */WHERE/ORDER BY/
+GROUP BY/聚合/JOIN/UNION/视图/触发器
+NEW.g/RETURNING/索引/UNIQUE/CHECK/FK
+引用均走既有路径），仅登记 kind 与 ALTER
+ADD 限制相异（见下）；文本/blob 结果截
+31B（格界，SQLite 不截，偏离明记），无列
+亲和转换（全引擎无亲和，SQLite 对生成值
+施加亲和，偏离沿既有）。表达式文法沿既有
+算术/函数/CASE/CAST/拼接子集：顶层比较/
+IS/IN/BETWEEN/NOT/AND 生成表达式报错 1
+（SQLite 允许，偏离明记；CASE WHEN 谓词
+照常）。COLLATE、UNIQUE ON CONFLICT、
+CONSTRAINT 名 + 生成子句报错（沿既有
+CREATE 限制，SQLite 允许，偏离明记）；
+类型登记仍仅 rowid 别名 INTEGER（沿单元
+101/102），UNIQUE 生成列不回 autoindex
+行（沿单元101）。直写禁：INSERT 显式列
+表（含 INSERT..SELECT 目标表）点名生成列、
+UPDATE/UPSERT DO UPDATE SET 生成列均
+prepare 期报错 1；无列表 INSERT/
+INSERT..SELECT 只供普通列（生成列在先亦
+然，源 SELECT * 元数含源生成列）；省略
+自动计算，UPDATE 基列（SET 表达式读更新
+前行）后重算，rowid 别名先赋值/转换再算
+（DEFAULT VALUES 亦然）；INSERT OR
+IGNORE 跳过生成 UNIQUE 冲突、REPLACE
+照常、UPSERT excluded.g 为候选计算值。
+PRAGMA table_info 不回生成列（cid 保原
+位），table_xinfo 回全列 hidden VIRTUAL=2/
+STORED=3（同实测）。ALTER ADD COLUMN
+生成列：VIRTUAL 非空表可加并回填计算，
+STORED 非空表报错（空表可），引用已有
+生成列可、未知列报错且表不变，ADD
+UNIQUE/PK/DEFAULT 报错，NOT NULL/CHECK
+回填不合报错回滚，REFERENCES 非空表可
+加不验存量行（同实测与既有 FK ALTER
+口径）；RENAME 基列/生成列改写生成表达
+式文本（改写后 >240B 报错原子），RENAME
+TABLE 不动（引用无限定）；DROP 被生成
+表达式引用的列、DROP 后只剩生成列均
+报错，DROP 无引用生成列/基列照常。FK：
+生成子列与 UNIQUE 生成父列均强制，
+ON DELETE CASCADE 照常，ON UPDATE
+CASCADE/SET NULL/SET DEFAULT 写生成子
+列报错 1（有引用行时），FK 动作写基列后
+重算再验 CHECK/UNIQUE/传播；UPDATE
+范围经生成依赖扩张（SET 基列影响生成
+FK 子列/父键均纳入）。CTAS 源生成列落
+普通列可直写（同实测）。事务/保存点/
+语句级 FK 快照均含生成登记，回滚原子。
+持久化格式扩槽：登记区 8192B（4 表 ×8
+列 ×256：kind、文本长、文本 ≤240）追加
+于 FK 区后，有生成列时写魔数 SCDB104U、
+载荷 102400B，无生成列仍写 SCIDB98U/
+94208B 与旧格式逐字节同；读兼容 104U/
+98U/97A（interp 另迁 97I），魔数与载荷长
+须相符，旧文件生成登记全空照常打开、
+加生成列后升级 104U；载入验 kind/长/
+引用/环/PK/DEFAULT 并存/全生成，坏文件
+26，行格物化值信任不重算（同 CHECK
+口径）；VIRTUAL 值亦物化入文件行格。
+新增 generated104 双侧同语料 290 项检查
+（两形与混链、插入/更新/查询/RETURNING、
+直写报错、唯一/索引/CHECK/NOT NULL、
+FK 子/父/cascade、ALTER/RENAME/DROP、
+事务/保存点回滚、坏形 18 形、视图/CTAS/
+触发器、文件库重开）与跨后端持久化相位
+（interp↔ASM 104U 互读、98U 旧文件双侧
+打开并升级）。
 sys 文件内在函数与 sa_std_read.
 sa_std 声明 extern 已全覆盖；剩余工作为语料回归、边界加固与性能。
 
