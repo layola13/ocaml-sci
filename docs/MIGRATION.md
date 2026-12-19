@@ -2012,6 +2012,69 @@ scratch+1610400 区（init_state 清理），候选行
 再逐列覆盖，表达式解析以 in-default 标志拒
 列/?/子查询（CASE 谓词内 ? 以参数计数不变
 校验），既有符号偏移不动，
+sqlite CHECK 约束（单元 88，interp 与 ASM 同语义，
+丑小鸭自定方向）：CREATE TABLE 列级
+[CONSTRAINT 名] CHECK(条件) 与表级（至少一列后、
+列定义之前）[CONSTRAINT 名] CHECK(条件)，约束名
+不存、重名许（同 SQLite 实测）；CONSTRAINT 名在
+其他约束前界外报错 1（SQLite 合法、明记）。条件
+复用 WHERE 条件套：1–32 条件、AND/OR（AND 紧于
+OR）、单层括号对分组相邻两条件（3–32 条件时），
+形为表达式比较（算术/函数/CASE/拼接/CAST，节点
+32/深度 16/池 512 沿既有）、单列 IS [NOT]
+NULL/值、单列 [NOT] BETWEEN/IN（至多 8 值）/
+LIKE [ESCAPE]/GLOB；裸真值 CHECK(a)/CHECK(1)、
+NOT(条件)、COLLATE、表级 CHECK 后 ON CONFLICT
+界外报错 1（SQLite 合法、明记）。每表至多 8 个
+CHECK、每 CHECK 括号内条件文本（修剪两端空白）
+至多 240B（表槽尾登记容量），超界解析期报错 1。引用列须存在（可
+引用后声明列、限定须为本表名，rowid 伪列界外、
+rowid 别名列可），未知列/限定同约束集口径：
+prepare 不校验、step/exec 校验、IF NOT EXISTS
+已存在表跳过；? 参数、子查询（IN/EXISTS/标量）、
+聚合与未知函数解析期报错 1 且 IF NOT EXISTS
+不豁免（SQLite 未知函数 CREATE 即报错同向，但
+已存在表跳过语义校验、? 延迟到绑定，明记偏离，
+同单元 87 DEFAULT 口径）。NULL 三值语义同
+SQLite：条件求值 TRUE 或 NULL/未知通过、只有
+FALSE 拒绝，AND/OR/BETWEEN/IN 三值组合；LIKE/
+GLOB 任一侧 NULL/NaN 为未知通过，数值侧不参与
+为 FALSE（两形皆然，沿既有 LIKE/GLOB 不转文本
+偏离）。逐行序：rowid 别名赋值/校验、NOT NULL、
+CHECK、唯一性、32 行 FULL（plain INSERT 的
+FULL 先判与整批校验沿既有）；INSERT 多行/
+INSERT..SELECT/DEFAULT 填值后（含 DEFAULT
+VALUES、VALUES DEFAULT）逐候选校验，任一错误
+整批原子。冲突形同 python sqlite3 实测（纠正
+「OR IGNORE 不忽略 CHECK」的预设）：INSERT OR
+IGNORE 对 CHECK 失败跳过该行（同 UNIQUE/NOT
+NULL，RETURNING 不返该行），OR REPLACE/REPLACE
+动词/OR ABORT/plain 报错 1 且不删冲突行（原子）；
+UPDATE（无 OR 冲突形、沿既有）只校验命中行、
+rowid 转换后校验、整批原子恢复。UPSERT 候选行
+在目标冲突判定前校验（DO NOTHING 冲突跳过、
+DO UPDATE 的 WHERE 为假亦报错，同实测），DO
+UPDATE 更新后行再校验（WHERE 假不更新不校验
+SET 后果），无目标 DO NOTHING 同。RETURNING
+失败不返回行、跳过行不返回。事务快照含 CHECK
+登记（ROLLBACK 恢复旧定义、COMMIT 生效），
+DROP TABLE 连带清除、同名重建为新定义。路径面
+沿既有（query_json 无 RETURNING 报错清零不生效、
+带 RETURNING 执行、prepare 只校验形、step/reset
+按当时状态重执行、CHECK 不占 ? 绑定位）。坏形
+报错 1 且 out 槽清零、不建表不改表：CHECK 无
+括号/空、超 8 个/240B/32 条件、未知列/限定
+（step 期）、?/子查询/聚合/未知函数、列名
+check、表级 CHECK 在首列前或列定义之后、类型
+词在 CHECK 后。旧语料把 CHECK 当坏形的两处
+（单元 74）改为未知列/参数形。ASM CHECK 登记
+在表槽尾 +14568（个数、合计、紧凑条目于
++14584：长度+条件文本，create/drop 清零区
+扩至整槽尾、事务快照整槽拷贝自动覆盖），CREATE
+staging 于 scratch+6324224；求值时保存 WHERE
+状态与表达式节点池、重解析条件文本以三值折叠
+求值后恢复，scratch 扩至 10518528，既有符号
+偏移不动，
 sys 文件内在函数与 sa_std_read.
 sa_std 声明 extern 已全覆盖；剩余工作为语料回归、边界加固与性能。
 

@@ -688,7 +688,40 @@ type my_result = {
    writes the stored default under the usual rowid
    domain check.  The default registry rides the
    table registration (transaction snapshot, DROP
-   TABLE clears it).
+   TABLE clears it).  Unit 88 adds CHECK constraints:
+   column-level and table-level [CONSTRAINT name]
+   CHECK (conds) in CREATE TABLE (the name is not
+   stored, duplicates allowed; CONSTRAINT before other
+   constraints is outside the slice), at most 8 per
+   table, each condition text (trimmed) at most 240
+   bytes (the ASM table-slot tail registry).  Conds are the WHERE condition set (1-32,
+   AND/OR with AND tighter, one parenthesis pair):
+   expression comparisons and single-column IS /
+   BETWEEN / IN / LIKE / GLOB; a bare truthy
+   CHECK(a), NOT (...), COLLATE and a table-level
+   ON CONFLICT clause are outside the slice.  Columns
+   must exist (a qualifier must name the table; the
+   rowid pseudo-column is outside the slice), checked
+   at step/exec and skipped by IF NOT EXISTS on an
+   existing table as for constraint sets; a ?
+   parameter, subquery, aggregate or unknown function
+   errors at parse even then (documented bound, as
+   unit 87).  Evaluation is three-valued as SQLite:
+   TRUE or NULL/unknown passes, only FALSE rejects
+   (LIKE/GLOB with a numeric side is FALSE in both
+   forms, the existing no-conversion bound).  Per
+   candidate the order is rowid assignment/validation,
+   NOT NULL, CHECK, uniqueness, the 32-row bound on
+   append (plain INSERT keeps FULL first): plain /
+   OR ABORT / OR REPLACE / REPLACE error atomically,
+   OR IGNORE skips the row (python sqlite3 measured),
+   UPDATE checks matched rows after rowid conversion,
+   UPSERT checks the candidate before the conflict
+   decision (even DO NOTHING / a false DO UPDATE
+   WHERE) and the updated row when the update happens.
+   Defaults feed CHECK as explicit values; the CHECK
+   registry rides the table registration (transaction
+   snapshot, DROP TABLE clears it).
    IN is three-valued as an OR of
    equalities: a hit needs an equal value; with no equal
    value, a NULL/NaN cell or list value makes IN and
@@ -1093,38 +1126,6 @@ type sqlite_cell =
   | Sq_text of string
   | Sq_blob of string
 
-type sqlite_table = {
-  sq_name : string;
-  sq_cols : string list;
-  mutable sq_rows : sqlite_cell list list;
-  (* unit 74 constraints: per-column NOT NULL flags,
-     uniqueness sets as column-index lists (PRIMARY KEY
-     and UNIQUE, at most 8), rowid-alias column *)
-  sq_notnull : bool list;
-  sq_uniq : int list list;
-  sq_rowid : int option;
-  (* unit 87: per-column DEFAULT cell, None = none
-     declared (omitted columns then take NULL) *)
-  sq_defaults : sqlite_cell option list;
-}
-
-(* unit 73 index registry entry: canonical table and
-   column names as spelled in the table *)
-type sqlite_index = {
-  sq_ix_name : string;
-  sq_ix_table : string;
-  sq_ix_unique : bool;
-  sq_ix_cols : string list;
-}
-
-type sqlite_db = {
-  mutable sq_tables : sqlite_table list;
-  mutable sq_indexes : sqlite_index list;
-  (* unit 72: BEGIN snapshot of sq_tables (unit 73:
-     and sq_indexes), None = no transaction open *)
-  mutable sq_txn : (sqlite_table list * sqlite_index list) option;
-}
-
 (* Sq_default is the VALUES DEFAULT keyword (unit 87),
    only produced in INSERT VALUES rows *)
 type sqlite_value =
@@ -1220,6 +1221,42 @@ and sqlite_scalar = {
   sq_sc_where : sqlite_where;
 }
 
+type sqlite_table = {
+  sq_name : string;
+  sq_cols : string list;
+  mutable sq_rows : sqlite_cell list list;
+  (* unit 74 constraints: per-column NOT NULL flags,
+     uniqueness sets as column-index lists (PRIMARY KEY
+     and UNIQUE, at most 8), rowid-alias column *)
+  sq_notnull : bool list;
+  sq_uniq : int list list;
+  sq_rowid : int option;
+  (* unit 87: per-column DEFAULT cell, None = none
+     declared (omitted columns then take NULL) *)
+  sq_defaults : sqlite_cell option list;
+  (* unit 88: CHECK constraints as condition lists
+     (at most 8, written order) *)
+  sq_checks : sqlite_where list;
+}
+
+(* unit 73 index registry entry: canonical table and
+   column names as spelled in the table *)
+type sqlite_index = {
+  sq_ix_name : string;
+  sq_ix_table : string;
+  sq_ix_unique : bool;
+  sq_ix_cols : string list;
+}
+
+type sqlite_db = {
+  mutable sq_tables : sqlite_table list;
+  mutable sq_indexes : sqlite_index list;
+  (* unit 72: BEGIN snapshot of sq_tables (unit 73:
+     and sq_indexes), None = no transaction open *)
+  mutable sq_txn : (sqlite_table list * sqlite_index list) option;
+}
+
+
 (* 0 to 32 conditions in written order, the connectors
    between them (true = OR, false = AND), and the
    parenthesis position: 0 = no pair (mixed AND/OR then
@@ -1295,6 +1332,8 @@ type sqlite_parsed =
   | Sq_create of bool * string * string list * bool list
                  * bool list * (string list * int) list * int
                  * sqlite_expr option list
+                 * (sqlite_where * int) list
+                 (* unit 88 CHECKs with text lengths *)
   (* unit 84: conflict mode 0 plain / OR ABORT, 1 OR
      IGNORE, 2 OR REPLACE (REPLACE verb = 2);
      unit 85: optional UPSERT clause *)
@@ -2070,7 +2109,7 @@ let sq_parse (sql : string) : sqlite_parsed =
     Sq_expr_scalar
       { sq_sc_table = stable; sq_sc_item = item;
         sq_sc_where = swhere }
-  and opt_where_gen allow_sub =
+  and cond_list_gen allow_sub =
     (* Unit 81 EXISTS lookahead: committed only on
        [NOT] EXISTS ( SELECT, so a column named exists
        or not still parses as a column otherwise. *)
@@ -2255,7 +2294,7 @@ let sq_parse (sql : string) : sqlite_parsed =
     let conn_req () =
       match conn () with Some c -> c | None -> err ()
     in
-    if accept_kw "WHERE" then begin
+    begin
       (* At most 32 conditions, with at most one
          parenthesis pair grouping two adjacent
          conditions (any position) of a three- to
@@ -2298,9 +2337,35 @@ let sq_parse (sql : string) : sqlite_parsed =
       more ();
       if !paren <> 0 && List.length !conds < 3 then err ();
       (List.rev !conds, List.rev !conns, !paren)
-    end else ([], [], 0)
+    end
+  and opt_where_gen allow_sub =
+    if accept_kw "WHERE" then cond_list_gen allow_sub
+    else ([], [], 0)
   in
   let opt_where () = opt_where_gen true in
+  (* Unit 88 CHECK (conds): the WHERE condition set
+     without subqueries; a ? parameter or scalar
+     subquery inside moves its counter and errors, as
+     do aggregates / unknown functions in expression
+     position.  The trimmed condition text is at most
+     240 bytes (the ASM table-slot tail bound). *)
+  let check_conds () =
+    expect_char '(';
+    let start = !pos in
+    let params0 = !params in
+    let scalars0 = !scalar_count in
+    let w = cond_list_gen false in
+    let stop = ref !pos in
+    expect_char ')';
+    let lo = ref start in
+    let is_ws c = c = ' ' || c = '\t' || c = '\n' || c = '\r' in
+    while !lo < !stop && is_ws sql.[!lo] do incr lo done;
+    while !stop > !lo && is_ws sql.[!stop - 1] do decr stop done;
+    if !stop - !lo > 240 then err ();
+    if !params <> params0 then err ();
+    if !scalar_count <> scalars0 then err ();
+    (w, !stop - !lo)
+  in
   let limit_value () =
     skip ();
     if !pos >= n then err ();
@@ -2464,6 +2529,15 @@ let sq_parse (sql : string) : sqlite_parsed =
       let notnull_rev = ref [] in
       let inttype_rev = ref [] in
       let defaults_rev = ref [] in
+      let checks_rev = ref [] in
+      let checks_total = ref 0 in
+      let add_check () =
+        if List.length !checks_rev >= 8 then err ();
+        let (w, len) = check_conds () in
+        checks_total := !checks_total + 8 + len;
+        if !checks_total > 1792 then err ();
+        checks_rev := (w, len) :: !checks_rev
+      in
       let sets_rev = ref [] in
       let pk_count = ref 0 in
       let seen_table_constr = ref false in
@@ -2493,8 +2567,18 @@ let sq_parse (sql : string) : sqlite_parsed =
             else begin expect_char ')'; List.rev acc end
           in
           add_set (names []) kind
-        end else if uw = "CHECK" || uw = "FOREIGN"
-                    || uw = "CONSTRAINT" || uw = "DEFAULT"
+        end else if uw = "CHECK" || uw = "CONSTRAINT" then begin
+          (* unit 88 table CHECK, optionally named
+             (CONSTRAINT name CHECK; the name is not
+             stored); only after >= 1 column *)
+          if !cols_rev = [] then err ();
+          seen_table_constr := true;
+          if uw = "CONSTRAINT" then begin
+            ignore (name ());
+            expect_kw "CHECK"
+          end;
+          add_check ()
+        end else if uw = "FOREIGN" || uw = "DEFAULT"
         then err ()
         else begin
           if !seen_table_constr then err ();
@@ -2542,8 +2626,17 @@ let sq_parse (sql : string) : sqlite_parsed =
                      if !col_default <> None then err ();
                      constr_seen := true;
                      col_default := Some (default_value ())
-                 | "CHECK" | "REFERENCES"
-                 | "COLLATE" | "GENERATED" | "CONSTRAINT"
+                 | "CHECK" ->
+                     (* unit 88 column CHECK *)
+                     constr_seen := true;
+                     add_check ()
+                 | "CONSTRAINT" ->
+                     constr_seen := true;
+                     ignore (name ());
+                     expect_kw "CHECK";
+                     add_check ()
+                 | "REFERENCES"
+                 | "COLLATE" | "GENERATED"
                  | "FOREIGN" | "AUTOINCREMENT" | "ON" -> err ()
                  | _ ->
                      if !constr_seen then err ();
@@ -2574,7 +2667,8 @@ let sq_parse (sql : string) : sqlite_parsed =
       Sq_create (if_not_exists, tname, cs,
                  List.rev !notnull_rev, List.rev !inttype_rev,
                  List.rev !sets_rev, !pk_count,
-                 List.rev !defaults_rev)
+                 List.rev !defaults_rev,
+                 List.rev !checks_rev)
       end
     end else if kw = "INSERT" || kw = "REPLACE" then begin
       (* unit 84: INSERT OR IGNORE / OR REPLACE / OR
@@ -4112,6 +4206,147 @@ let rec sq_where_matches db cell_of binds (conds, conns, paren) =
   | [], _ -> true
   | a :: rest, ks -> groups false a (rest, ks)
 
+(* Unit 88 CHECK evaluation: three-valued, TRUE or
+   unknown (None) passes, only FALSE (Some false)
+   rejects.  Condition forms mirror sq_where_matches;
+   LIKE/GLOB with a NULL/NaN side is unknown, with a
+   numeric side FALSE in both forms (the existing
+   no-conversion bound).  Values are literals only
+   (no ? in a CHECK), so binds stay empty. *)
+let sq_check_row t row =
+  if t.sq_checks = [] then ()
+  else begin
+    let binds = Hashtbl.create 1 in
+    let cell_of (_, c) =
+      List.nth row (Option.get (sq_col_index t c))
+    in
+    let tri_cmp a op b =
+      match sq_cell_cmp a b with
+      | None -> None
+      | Some cmp -> Some (sq_op_matches op cmp)
+    in
+    let one = function
+      | Sq_cond_expr (a, op, b) ->
+          tri_cmp (sq_expr_eval binds cell_of a) op
+            (sq_expr_eval binds cell_of b)
+      | Sq_cond_cmp (col, op, v) ->
+          tri_cmp (cell_of col) op (sq_resolve binds v)
+      | Sq_cond_null (col, is_null) ->
+          Some (sq_cell_is_null (cell_of col) = is_null)
+      | Sq_cond_is (col, neg, v) ->
+          let cell = cell_of col in
+          let other = sq_resolve binds v in
+          let equal =
+            match sq_cell_is_null cell,
+                  sq_cell_is_null other with
+            | true, true -> true
+            | true, false | false, true -> false
+            | false, false -> sq_cell_cmp cell other = Some 0
+          in
+          Some (equal <> neg)
+      | Sq_cond_between (col, neg, lo, hi) ->
+          let cell = cell_of col in
+          let ge =
+            Option.map (fun c -> c >= 0)
+              (sq_cell_cmp cell (sq_resolve binds lo))
+          in
+          let le =
+            Option.map (fun c -> c <= 0)
+              (sq_cell_cmp cell (sq_resolve binds hi))
+          in
+          let inside =
+            match ge, le with
+            | Some false, _ | _, Some false -> Some false
+            | Some true, Some true -> Some true
+            | _ -> None
+          in
+          (match inside with
+           | Some b -> Some (b <> neg)
+           | None -> None)
+      | Sq_cond_in (col, neg, vals) ->
+          let cell = cell_of col in
+          let rec go saw_null = function
+            | [] -> if saw_null then None else Some neg
+            | v :: rest ->
+                (match sq_cell_cmp cell (sq_resolve binds v) with
+                 | Some 0 -> Some (not neg)
+                 | Some _ -> go saw_null rest
+                 | None -> go true rest)
+          in
+          go false vals
+      | Sq_cond_in_sub _ | Sq_cond_exists _ ->
+          raise (Sq_error 1)
+      | Sq_cond_like (col, neg, pat, esc) ->
+          (match cell_of col, sq_resolve binds pat with
+           | (Sq_text s | Sq_blob s), (Sq_text p | Sq_blob p) ->
+               Some (sq_like_matches s p esc <> neg)
+           | a, b ->
+               if sq_cell_is_null a || sq_cell_is_null b
+               then None else Some false)
+      | Sq_cond_glob (col, neg, pat) ->
+          (match cell_of col, sq_resolve binds pat with
+           | (Sq_text s | Sq_blob s), (Sq_text p | Sq_blob p) ->
+               Some (sq_glob_matches s p <> neg)
+           | a, b ->
+               if sq_cell_is_null a || sq_cell_is_null b
+               then None else Some false)
+    in
+    let tri_and a b =
+      match a, b with
+      | Some false, _ | _, Some false -> Some false
+      | Some true, Some true -> Some true
+      | _ -> None
+    in
+    let tri_or a b =
+      match a, b with
+      | Some true, _ | _, Some true -> Some true
+      | Some false, Some false -> Some false
+      | _ -> None
+    in
+    let eval (conds, conns, paren) =
+      let rec take n = function
+        | [] -> []
+        | x :: rest -> if n <= 0 then [] else x :: take (n - 1) rest
+      in
+      let rec drop n = function
+        | [] -> []
+        | _ :: rest as l -> if n <= 0 then l else drop (n - 1) rest
+      in
+      let vals = List.map one conds in
+      let atoms, atom_conns =
+        if paren = 0 then (vals, conns)
+        else begin
+          let before = take (paren - 1) vals in
+          let group =
+            match drop (paren - 1) vals, drop (paren - 1) conns with
+            | a :: b :: _, k :: _ ->
+                if k then tri_or a b else tri_and a b
+            | _ -> Some false
+          in
+          (before @ group :: drop (paren + 1) vals,
+           take (paren - 1) conns @ drop paren conns)
+        end
+      in
+      let rec groups result group = function
+        | [], [] -> tri_or result group
+        | v :: vs, k :: ks ->
+            if k then groups (tri_or result group) v (vs, ks)
+            else groups result (tri_and group v) (vs, ks)
+        | _ -> Some false
+      in
+      match atoms, atom_conns with
+      | [], _ -> Some true
+      | a :: rest, ks -> groups (Some false) a (rest, ks)
+    in
+    List.iter
+      (fun w -> if eval w = Some false then raise (Sq_error 1))
+      t.sq_checks
+  end
+
+let sq_check_bad t row =
+  try sq_check_row t row; false
+  with Sq_error _ -> true
+
 let sq_cond_col = function
   | Sq_cond_expr _ -> (None, "")
   | Sq_cond_cmp (c, _, _) -> c
@@ -4825,6 +5060,10 @@ let sq_insert_apply db t mode new_rows =
        if notnull_bad then begin
          if mode = 2 then raise (Sq_error 1)
          (* mode 1: skip the row *)
+       end else if sq_check_bad t row then begin
+         (* unit 88: OR IGNORE skips a CHECK failure
+            (python sqlite3 measured), OR REPLACE errors *)
+         if mode = 2 then raise (Sq_error 1)
        end else begin
          let conflicts =
            List.filter (sq_row_conflicts sets row) !cur
@@ -4963,6 +5202,9 @@ let sq_upsert_apply db binds t up new_rows =
          | _ -> assert false
        in
        if notnull_bad cand then raise (Sq_error 1);
+       (* unit 88: candidate CHECK before the conflict
+          decision, even DO NOTHING / false WHERE *)
+       sq_check_row t cand;
        let conflict =
          let rec find i = function
            | [] -> None
@@ -5014,6 +5256,7 @@ let sq_upsert_apply db binds t up new_rows =
                      (sq_rowid_cell (List.nth new_old i))
              in
              if notnull_bad new_old then raise (Sq_error 1);
+             sq_check_row t new_old;
              List.iteri
                (fun j row ->
                   if j <> idx
@@ -5441,7 +5684,7 @@ let sq_has_returning = function
    Sq_error. *)
 let sq_execute_raw db binds = function
   | Sq_create (if_not_exists, tname, cols, notnull,
-               int_type, sets, pk_count, defaults) ->
+               int_type, sets, pk_count, defaults, checks) ->
       (match sq_table_of db tname with
        | Some _ ->
            if not if_not_exists then raise (Sq_error 1)
@@ -5454,6 +5697,28 @@ let sq_execute_raw db binds = function
               table-constraint columns must exist *)
            if pk_count > 1 then raise (Sq_error 1);
            if List.length sets > 8 then raise (Sq_error 1);
+           (* unit 88: CHECK columns must exist, a
+              qualifier must name this table *)
+           List.iter
+             (fun ((conds, _, _), _) ->
+                List.iter
+                  (fun cond ->
+                     List.iter
+                       (fun (qual, c) ->
+                          (match qual with
+                           | None -> ()
+                           | Some q ->
+                               if sq_upper q <> sq_upper tname
+                               then raise (Sq_error 1));
+                          if not
+                               (List.exists
+                                  (fun x ->
+                                     sq_upper x = sq_upper c)
+                                  cols)
+                          then raise (Sq_error 1))
+                       (sq_cond_cols cond))
+                  conds)
+             checks;
            let col_index c =
              let rec go i = function
                | [] -> raise (Sq_error 1)
@@ -5497,7 +5762,8 @@ let sq_execute_raw db binds = function
              @ [ { sq_name = tname; sq_cols = cols; sq_rows = [];
                    sq_notnull = notnull; sq_uniq = uniq;
                    sq_rowid = rowid;
-                   sq_defaults = defaults } ]);
+                   sq_defaults = defaults;
+                   sq_checks = List.map fst checks } ]);
       None
   | Sq_drop (if_exists, tname) ->
       (match sq_table_of db tname with
@@ -5608,6 +5874,7 @@ let sq_execute_raw db binds = function
         | None ->
             if mode = 0 then begin
               let new_rows = sq_rowid_insert t new_rows in
+              List.iter (sq_check_row t) new_rows;
               sq_check_unique db t (t.sq_rows @ new_rows);
               (t.sq_rows @ new_rows, new_rows)
             end else sq_insert_apply db t mode new_rows
@@ -5676,6 +5943,7 @@ let sq_execute_raw db binds = function
         | None ->
             if mode = 0 then begin
               let new_rows = sq_rowid_insert t new_rows in
+              List.iter (sq_check_row t) new_rows;
               sq_check_unique db t (t.sq_rows @ new_rows);
               (t.sq_rows @ new_rows, new_rows)
             end else sq_insert_apply db t mode new_rows
@@ -5732,6 +6000,12 @@ let sq_execute_raw db binds = function
       let new_rows =
         sq_rowid_update t (List.map fst pairs)
       in
+      (* unit 88: CHECK on matched rows, after rowid
+         conversion *)
+      List.iter2
+        (fun row (_, matched) ->
+           if matched then sq_check_row t row)
+        new_rows pairs;
       sq_check_unique db t new_rows;
       (* unit 86: matched rows after conversion *)
       let ret_rows =
