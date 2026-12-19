@@ -1748,3 +1748,16 @@ as/to 尾、parse_value_atom 整数单扫描
 哈希不变。普查 1942/1942，test_wasm 76/76，
 缺口 0。契约项仍等裁决。详见
 RESULT-WASM-UNIT101.md。
+
+## unit102 二进制瘦身定价试形
+
+full sa 24.2MB：.data 8.69MB（frametable
+5.97MB，Emit_asm 占 4.48MB）/ .rela.dyn
+5.05MB / .text 4.74MB；emit_asm.o 21MB、
+interp.o 3.77MB。strip 只减体积不减启动。
+ocamlopt 按引用链接 sci.cmxa，瘦身形只需
+加 executable stanza：slim_check 2.33MB
+help 2.9ms，slim_wasm 2.99MB help 3.1ms、
+si_build 160→141ms，发射逐字节同。
+是否落地新二进制等 Muse 裁决。详见
+RESULT-WASM-UNIT102.md。
