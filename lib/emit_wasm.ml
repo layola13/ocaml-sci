@@ -5313,12 +5313,21 @@ let emit_wasm (m : module_) : string =
            end;
            let (start, stop) = func_range m s in
            let insts = List.init (stop - start) (fun i -> m.insts.(start + i)) in
-           let na =
-             na + List.length
-                    (List.filter
-                       (fun inst -> match inst.body with Alloc _ -> true | _ -> false)
-                       insts)
+           (* unit 96b: one scan for alloc/release counts; a
+              function with no Release site cannot contribute to
+              nr/nf, so skip the owning/escaped/fresh analyses
+              (and the raw reg_prim inference) for it entirely *)
+           let (na, n_release) =
+             List.fold_left
+               (fun (na, nrel) inst ->
+                  match inst.body with
+                  | Alloc _ -> (na + 1, nrel)
+                  | Release _ -> (na, nrel + 1)
+                  | _ -> (na, nrel))
+               (na, 0) insts
            in
+           if n_release = 0 then (na, nr, nf)
+           else begin
            let reg_prim = raw_reg_prim_of s insts in
            let owning = owning_regs_of lay returns_owning s insts in
            Hashtbl.iter (fun r _ -> Hashtbl.remove owning r)
@@ -5340,7 +5349,10 @@ let emit_wasm (m : module_) : string =
                insts;
              Array.of_list (List.rev (List.rev !cur :: !segs))
            in
-           let fresh = fresh_regs_of segments owning in
+           let fresh =
+             if Hashtbl.length owning = 0 then Hashtbl.create 1
+             else fresh_regs_of segments owning
+           in
            let (nr, nf) =
              List.fold_left
                (fun (nr, nf) inst ->
@@ -5355,6 +5367,7 @@ let emit_wasm (m : module_) : string =
                (nr, nf) insts
            in
            (na, nr, nf)
+           end
          end)
       (0, 0, 0) lay.defined
   in
