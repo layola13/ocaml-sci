@@ -105589,6 +105589,167 @@ L_E:
          run = 0 && read_all opath = strerror_out
          && read_all epath = strerror_err
        end
+     with _ -> false);
+  (* mkstemp A (tmpnam-eval option A): glibc shape -- the
+     XXXXXX tail is rewritten in place, the file is created
+     O_EXCL mode 600 and a real fd returned (fdopen "r+"
+     wraps it, write/read round-trip, remove by the
+     rewritten name); a template without the XXXXXX tail
+     fails -1 EINVAL and a missing directory -1 ENOENT,
+     both setting the modelled errno (perror).  Concrete
+     names are random: the probe checks fd >= 0, the tail
+     changed, length preserved, never the name itself.
+     tmpnam/tempnam stay registered (glibc warns). *)
+  let mkstemp_src = prelude ^ {|@extern mkstemp(&tmpl: ptr) -> i32
+@extern fdopen(fd: i32, &mode: ptr) -> ptr
+@extern fputs(&s: ptr, stream: ptr) -> i32
+@extern fgetc(stream: ptr) -> i32
+@extern rewind(stream: ptr) -> void
+@extern fclose(stream: ptr) -> i32
+@extern remove(&path: ptr) -> i32
+@extern strlen(&s: ptr) -> u64
+@extern perror(&s: ptr) -> void
+@extern printf(&fmt: ptr, ...) -> i32
+@const TMPL = utf8:"/tmp/ocaml_sci_mkstemp_a_XXXXXX"
+@const BAD = utf8:"/tmp/ocaml_sci_mkstemp_a_nox"
+@const NODIR = utf8:"/tmp/ocaml_sci_no_dir_xyz/t_XXXXXX"
+@const MRP = utf8:"r+"
+@const HI = utf8:"hi"
+@const PBAD = utf8:"bad"
+@const PNODIR = utf8:"nodir"
+@const F1 = utf8:"fdpos=%d changed=%d len=%d c=%d c2=%d rm=%d\n"
+@const F2 = utf8:"badfd=%d nodirfd=%d\n"
+@main() -> i32:
+L_E:
+    buf = alloc 64
+    memcpy buf, &TMPL, 32
+    fd = call @mkstemp(&buf)
+    fdpos = sge fd, 0
+    b25 = load buf+25 as u8
+    n25 = ne b25, 88
+    !b25
+    b26 = load buf+26 as u8
+    n26 = ne b26, 88
+    !b26
+    b27 = load buf+27 as u8
+    n27 = ne b27, 88
+    !b27
+    b28 = load buf+28 as u8
+    n28 = ne b28, 88
+    !b28
+    b29 = load buf+29 as u8
+    n29 = ne b29, 88
+    !b29
+    b30 = load buf+30 as u8
+    n30 = ne b30, 88
+    !b30
+    ch1 = or n25, n26
+    !n25
+    !n26
+    ch2 = or n27, n28
+    !n27
+    !n28
+    ch3 = or n29, n30
+    !n29
+    !n30
+    ch4 = or ch1, ch2
+    !ch1
+    !ch2
+    changed = or ch4, ch3
+    !ch4
+    !ch3
+    len = call @strlen(&buf)
+    f = call @fdopen(fd, &MRP)
+    w = call @fputs(&HI, f)
+    !w
+    call @rewind(f)
+    c = call @fgetc(f)
+    c2 = call @fgetc(f)
+    x = call @fclose(f)
+    !x
+    !f
+    !fd
+    rm = call @remove(&buf)
+    q = call @printf(&F1, fdpos, changed, len, c, c2, rm)
+    !q
+    !fdpos
+    !changed
+    !len
+    !c
+    !c2
+    !rm
+    memcpy buf, &BAD, 29
+    badfd = call @mkstemp(&buf)
+    call @perror(&PBAD)
+    memcpy buf, &NODIR, 35
+    nodirfd = call @mkstemp(&buf)
+    call @perror(&PNODIR)
+    q = call @printf(&F2, badfd, nodirfd)
+    !q
+    !badfd
+    !nodirfd
+    !buf
+    return 0
+|} in
+  let mkstemp_out =
+    "fdpos=1 changed=1 len=31 c=104 c2=105 rm=0\n\
+     badfd=-1 nodirfd=-1\n"
+  in
+  let mkstemp_err =
+    "bad: Invalid argument\nnodir: No such file or directory\n"
+  in
+  check "interp mkstemp a"
+    (try
+       let m = Compile.load_source ~filename:"<mkstemp-a>" mkstemp_src in
+       ignore (Compile.verify m);
+       let out = Buffer.create 256 in
+       let err = Buffer.create 256 in
+       let code =
+         Interp.run_module m ~argv:[] ~gas_limit:None
+           ~stdout:(Buffer.add_string out)
+           ~stderr:(Buffer.add_string err)
+       in
+       code = 0 && Buffer.contents out = mkstemp_out
+       && Buffer.contents err = mkstemp_err
+     with _ -> false);
+  check "emit_c mkstemp a"
+    (try
+       let m = Compile.load_source ~filename:"<mkstemp-a>" mkstemp_src in
+       ignore (Compile.verify m);
+       let cpath = Filename.concat dir "mkstemp_a.c" in
+       let bpath = Filename.concat dir "mkstemp_a.bin" in
+       let opath = Filename.concat dir "mkstemp_a.out" in
+       let epath = Filename.concat dir "mkstemp_a.err" in
+       let oc = open_out cpath in
+       output_string oc (Emit_c.emit_c m);
+       close_out oc;
+       let build =
+         Sys.command
+           (Printf.sprintf "cc -std=c99 -O1 -o %s %s -lm 2>%s.ccerr"
+              (Filename.quote bpath) (Filename.quote cpath)
+              (Filename.quote cpath))
+       in
+       if build <> 0 then false
+       else begin
+         let run =
+           Sys.command
+             (Printf.sprintf "%s >%s 2>%s" (Filename.quote bpath)
+                (Filename.quote opath) (Filename.quote epath))
+         in
+         let read_all p =
+           let ic = open_in p in
+           let b = Buffer.create 256 in
+           (try
+              while true do
+                Buffer.add_channel b ic 128
+              done
+            with End_of_file -> ());
+           close_in ic;
+           Buffer.contents b
+         in
+         run = 0 && read_all opath = mkstemp_out
+         && read_all epath = mkstemp_err
+       end
      with _ -> false)
 
 
