@@ -2314,3 +2314,19 @@ examples186 705,535B 哈希不变。
 普查 1942/1942，test_wasm
 76/76，缺口 0。契约项仍等
 裁决。详见 RESULT-WASM-UNIT133.md。
+
+## unit134 自选热点
+
+定价：si classify 25.9（assign_call
+9.8、direct 4.6）、963 collect_macros
+8.1/read_split 6.5/forbidden 6.3。
+落地：starts_word 去 ref + emit_lines
+[REP/[IF/EXPAND 首字符门；
+check_forbidden 状态改共享可复用
+记录（原每行 ~12 ref + bad 闭包）。
+累计 A/B 963_check -0.9%、si_check
+-2.7%（噪声披露）。探针 33 例逐字
+同。examples186 705,535B 哈希不变。
+普查 1942/1942，test_wasm 76/76，
+缺口 0。契约项仍等裁决。详见
+RESULT-WASM-UNIT134.md。
