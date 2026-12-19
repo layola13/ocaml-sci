@@ -2426,3 +2426,20 @@ examples186 705,535B 哈希不变。普查
 1942/1942，test_wasm 76/76，缺口 0。
 契约项仍等裁决。详见
 RESULT-WASM-UNIT139.md。
+
+## unit140 自选热点
+
+定价：si classify 25.2（assign_call
+6.8）、963 collect_file 21.9
+（read_split 7.3、forbidden 7.0、
+macros 4.0、import_scan 2.4）。落地：
+trim_text/trimmed_text 顶层扫描
+（tt_lo/tt_hi/tt_cut，去每行 2-3 ref +
+scan 闭包）、is_import_line 与
+target_marker_of 改 tt_lo 去每行 ref。
+140b A/B si_check -3.1%/963_check
+-1.6% 方向一致；累计方向不一致噪声
+披露。探针 27 例逐字同。examples186
+705,535B 哈希不变。普查 1942/1942，
+test_wasm 76/76，缺口 0。契约项仍
+等裁决。详见 RESULT-WASM-UNIT140.md。
