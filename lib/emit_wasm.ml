@@ -7457,6 +7457,43 @@ let emit_wasm (m : module_) : string =
       [] data_segs
     |> List.rev
   in
+  (* unit 111c: memory is zero-initialized, so long zero runs
+     inside a segment need no bytes: trim leading/trailing
+     zeros and split at interior runs longer than the segment
+     header they cost (priced 1,649B of >=8B runs in 111a). *)
+  let data_segs =
+    let split_seg (addr, bytes) =
+      let n = String.length bytes in
+      let chunks = ref [] in
+      let start = ref 0 in
+      let i = ref 0 in
+      while !i < n do
+        if bytes.[!i] = '\x00' then begin
+          let j = ref !i in
+          while !j < n && bytes.[!j] = '\x00' do incr j done;
+          let run = !j - !i in
+          let header =
+            3 + sleb_len (addr + !j) + uleb_len (n - !j)
+          in
+          if run > header then begin
+            if !i > !start then
+              chunks :=
+                (addr + !start,
+                 String.sub bytes !start (!i - !start))
+                :: !chunks;
+            start := !j
+          end;
+          i := !j
+        end else incr i
+      done;
+      if n > !start then
+        chunks :=
+          (addr + !start, String.sub bytes !start (n - !start))
+          :: !chunks;
+      List.rev !chunks
+    in
+    List.concat_map split_seg data_segs
+  in
   if data_segs <> [] then begin
     let sec = Buffer.create 1024 in
     vec_len sec (List.length data_segs);
