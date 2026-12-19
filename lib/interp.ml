@@ -13898,8 +13898,12 @@ let interp_sscanf it args =
    clears EOF, EOF argument fails), setvbuf/setbuf (no-op on
    the unbuffered fd, bad mode -1), tmpfile (anonymous temp
    file, unlinked at once), perror (last modelled errno
-   message -- fopen/tmpfile/positioning failures -- to stderr;
-   other failures leave it unchanged, registered).
+   message to stderr).  Errno A (errno-eval option A): the
+   modelled errno is set by fopen/tmpfile/freopen/fdopen and
+   positioning failures and by read/write/close/scanf stream
+   failures (EBADF on a wrong-mode stream, glibc; an EOF
+   read leaves it unchanged); strerror/__errno_location
+   remain absent (options B/C).
    Fileno family (fileno-eval option A): fileno returns the
    stream fd; fdopen wraps an fd (bad fd NULL, mode/access
    mismatch NULL via /proc/self/fdinfo flags where available,
@@ -13951,7 +13955,9 @@ let file_pushback it h =
 let file_discard_pushback it h = (file_pushback it h) := []
 
 (* one input byte: >= 0 byte (pushback first), -1 EOF,
-   -2 read error; sets the EOF/error indicators like glibc *)
+   -2 read error; sets the EOF/error indicators like glibc,
+   and the modelled errno on a read error (an EOF read
+   leaves errno unchanged, glibc) *)
 let file_read_byte it h fd =
   match !(file_pushback it h) with
   | b :: rest ->
@@ -13959,7 +13965,15 @@ let file_read_byte it h fd =
       b
   | [] ->
       let buf = Bytes.create 1 in
-      let n = try Unix.read fd buf 0 1 with _ -> -1 in
+      let n =
+        try Unix.read fd buf 0 1 with
+        | Unix.Unix_error (e, _, _) ->
+            it.file_errno := Unix.error_message e;
+            -1
+        | _ ->
+            it.file_errno := "Input/output error";
+            -1
+      in
       if n = 0 then begin
         (fst (file_flags it h)) := true;
         -1
@@ -13983,12 +13997,20 @@ let file_cstr it name v =
   | Some s -> s
   | None -> raise (Runtime_error (name ^ ": null string"))
 
-let file_write_all fd bytes =
+let file_write_all it fd bytes =
   let len = Bytes.length bytes in
   let sent = ref 0 in
   let failed = ref false in
   while !sent < len && not !failed do
-    let n = try Unix.write fd bytes !sent (len - !sent) with _ -> -1 in
+    let n =
+      try Unix.write fd bytes !sent (len - !sent) with
+      | Unix.Unix_error (e, _, _) ->
+          it.file_errno := Unix.error_message e;
+          -1
+      | _ ->
+          it.file_errno := "Input/output error";
+          -1
+    in
     if n <= 0 then failed := true else sent := !sent + n
   done;
   (!sent, !failed)
@@ -14000,7 +14022,7 @@ let file_write_stream it h fd bytes =
   file_discard_pushback it h;
   if Hashtbl.find_opt it.file_append h = Some true then
     ignore (try Unix.LargeFile.lseek fd 0L Unix.SEEK_END with _ -> 0L);
-  file_write_all fd bytes
+  file_write_all it fd bytes
 
 let file_buf it name v need =
   if is_null v then raise (Runtime_error (name ^ ": null buffer"));
@@ -14169,7 +14191,13 @@ let interp_fclose it args =
   Hashtbl.remove it.file_flags h;
   Hashtbl.remove it.file_pushback h;
   Hashtbl.remove it.file_append h;
-  (try Unix.close fd; VInt 0L with _ -> VInt (-1L))
+  (try Unix.close fd; VInt 0L with
+   | Unix.Unix_error (e, _, _) ->
+       it.file_errno := Unix.error_message e;
+       VInt (-1L)
+   | _ ->
+       it.file_errno := "Input/output error";
+       VInt (-1L))
 
 let interp_fprintf it args =
   let (h, fd) = file_stream_h it "fprintf" (List.hd args) in
@@ -14253,8 +14281,13 @@ let interp_fread it args =
           incr got
       | [] ->
           let n =
-            try Unix.read fd bytes (start + !got) (total - !got)
-            with _ -> -1
+            try Unix.read fd bytes (start + !got) (total - !got) with
+            | Unix.Unix_error (e, _, _) ->
+                it.file_errno := Unix.error_message e;
+                -1
+            | _ ->
+                it.file_errno := "Input/output error";
+                -1
           in
           if n = 0 then begin
             (fst (file_flags it h)) := true;
