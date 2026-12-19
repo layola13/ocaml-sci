@@ -1171,6 +1171,26 @@ let exec args = (match args with _::k::_ -> ignore (expired k) | _ -> ()); match
  | "MSETNX"::_, _::rest -> let rec pairs=function k::v::t->(k,v)::pairs t|_->[] in let ps=pairs rest in if List.exists (fun (k,_)->exists k) ps then Resp.Int 0L else (List.iter (fun (k,v)->Hashtbl.replace tbl k v) ps;Resp.Int 1L)
  | "ZMPOP"::_, _::nk::rest -> (match int_of_string_opt nk with Some n when n>0 && List.length rest>=n+1 -> let keys=List.filteri (fun i _->i<n) rest in let dir=List.nth rest n in let cnt=match List.filteri (fun i _->i>n) rest with ["COUNT";c]->int_of_string c|_->1 in let rec go=function []->Resp.Array None|k::t->(match Hashtbl.find_opt zsets k with Some h when Hashtbl.length h>0 -> let sorted=List.sort (fun (x,a)(y,b)->if a<>b then (if dir="MIN" then compare a b else compare b a) else compare x y) (Hashtbl.fold (fun m sc acc->(m,sc)::acc) h []) in let take=List.filteri (fun i _->i<cnt) sorted in List.iter (fun (m,_)->Hashtbl.remove h m) take;Resp.Array (Some [Resp.Bulk (Some k);Resp.Array (Some (List.map (fun (m,sc)->Resp.Array (Some [Resp.Bulk (Some m);Resp.Bulk (Some (Printf.sprintf "%g" sc))])) take))])|_->go t) in go keys|_->Resp.Error "ERR syntax error")
  | "ZRANGESTORE"::_, _::dst::src::a::b::_ -> (match Hashtbl.find_opt zsets src with None->Hashtbl.remove zsets dst;Resp.Int 0L|Some h->let sorted=List.sort (fun (x,s1)(y,s2)->if s1<>s2 then compare s1 s2 else compare x y) (Hashtbl.fold (fun m sc acc->(m,sc)::acc) h []) in let n=List.length sorted in let lo=max 0 (let i=int_of_string a in if i<0 then n+i else i) in let hi=min (n-1) (let i=int_of_string b in if i<0 then n+i else i) in let take=List.filteri (fun i _->i>=lo&&i<=hi) sorted in let nh=Hashtbl.create 16 in List.iter (fun (m,sc)->Hashtbl.replace nh m sc) take;Hashtbl.replace zsets dst nh;Resp.Int (Int64.of_int (List.length take)))
+ | "ZDIFF"::_, _::nk::rest ->
+   (match int_of_string_opt nk with
+    | None -> Resp.Error "ERR value is not an integer or out of range"
+    | Some n when n <= 0 -> Resp.Error "ERR at least 1 input key is needed for 'zdiff' command"
+    | Some n ->
+      let keys = List.filteri (fun i _ -> i < n) rest in
+      let opts = List.filteri (fun i _ -> i >= n) rest in
+      let withscores = match opts with [] -> Some false | [o] when String.uppercase_ascii o = "WITHSCORES" -> Some true | _ -> None in
+      (match withscores with
+       | None -> Resp.Error "ERR syntax error"
+       | Some _ when List.length keys < n -> Resp.Error "ERR syntax error"
+       | Some ws ->
+         List.iter (fun k -> ignore (expired k)) keys;
+         if List.exists (fun k -> exists k && not (Hashtbl.mem zsets k)) keys then Resp.Error wrong
+         else
+           let first = match keys with k::_ -> (match Hashtbl.find_opt zsets k with Some h -> Hashtbl.fold (fun m sc acc -> (m,sc)::acc) h [] | None -> []) | [] -> [] in
+           let others = match keys with _::t -> t | [] -> [] in
+           let excluded m = List.exists (fun k -> match Hashtbl.find_opt zsets k with Some h -> Hashtbl.mem h m | None -> false) others in
+           let diff = List.sort (fun (x,a) (y,b) -> if a <> b then compare a b else compare x y) (List.filter (fun (m,_) -> not (excluded m)) first) in
+           Resp.Array (Some (List.concat_map (fun (m,sc) -> if ws then [Resp.Bulk (Some m); Resp.Bulk (Some (Printf.sprintf "%g" sc))] else [Resp.Bulk (Some m)]) diff))))
  | "ZINTERCARD"::_, _::nk::rest -> (match int_of_string_opt nk with Some n when n>0 -> let keys=List.filteri (fun i _->i<n) rest in let limit=match List.filteri (fun i _->i>=n) rest with ["LIMIT";l]->int_of_string l|_->max_int in let sets=List.map (fun k->match Hashtbl.find_opt zsets k with Some h->Hashtbl.fold (fun m _ acc->m::acc) h []|None->[]) keys in let inter=match sets with []->[]|first::others->List.filter (fun m->List.for_all (List.mem m) others) first in Resp.Int (Int64.of_int (min limit (List.length inter)))|_->Resp.Error "ERR syntax error")
  | cmd::_, _ -> Resp.Error ("ERR unknown command '"^String.lowercase_ascii cmd^"'")
  | [], _ -> Resp.Error "ERR empty command"
