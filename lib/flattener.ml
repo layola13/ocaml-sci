@@ -1644,8 +1644,8 @@ let rec ca_scan s n i depth in_q esc start parts =
 (* unit 124: span form -- call rhs passes [open+1, close) of the
    rhs string directly (was: args_text substring copy + trim);
    parts/build identical, presence scans bounded by [b] *)
-let parse_call_args_span ?(no_quote = false) ctx args_text a0 b0
-    ~file ~lineno =
+let parse_call_args_span ?(no_quote = false) ?(no_paren = false) ctx
+    args_text a0 b0 ~file ~lineno =
   let a = ca_skip_ws args_text a0 (b0 - 1) in
   let b = ca_skip_ws_rev args_text a (b0 - 1) + 1 in
   if b <= a then []
@@ -1719,7 +1719,7 @@ let parse_call_args_span ?(no_quote = false) ctx args_text a0 b0
       | None -> false
     in
     if (no_quote || not (present '"'))
-       && not (present '(')
+       && (no_paren || not (present '('))
        && (no_quote || not (present ')'))
     then begin
       let rec split start acc =
@@ -1815,7 +1815,10 @@ let parse_call_rhs ?known_indirect ctx rhs ~file ~lineno =
     !i
   in
   let no_quote = String.index_opt rhs '"' = None in
-  let (open_idx, close) =
+  (* unit 133: [nested] = args span contains '(' (depth exceeded
+     1 while matching; no-quote path only, where present '(' in
+     parse_call_args_span is exactly that) -> skip its rescan *)
+  let (open_idx, close, nested) =
     (* unit 123: no quote anywhere -> in_q never set, esc only
        swallows the char at [start]; paren matching is memchr
        jumps between '(' / ')' (depth semantics identical,
@@ -1823,23 +1826,27 @@ let parse_call_rhs ?known_indirect ctx rhs ~file ~lineno =
     if no_quote then begin
       match (if start + 1 > n then None
              else String.index_from_opt rhs (start + 1) '(') with
-      | None -> (-1, None)
+      | None -> (-1, None, false)
       | Some open_idx ->
-          let rec jump i depth =
+          let rec jump i depth nested =
             match String.index_from_opt rhs i '(',
                   String.index_from_opt rhs i ')' with
-            | None, None -> None
-            | Some _, None -> None
+            | None, None -> (None, nested)
+            | Some _, None -> (None, nested)
             | None, Some c ->
-                if depth = 1 then Some c else jump (c + 1) (depth - 1)
+                if depth = 1 then (Some c, nested)
+                else jump (c + 1) (depth - 1) nested
             | Some o, Some c ->
-                if o < c then jump (o + 1) (depth + 1)
-                else if depth = 1 then Some c
-                else jump (c + 1) (depth - 1)
+                if o < c then jump (o + 1) (depth + 1) true
+                else if depth = 1 then (Some c, nested)
+                else jump (c + 1) (depth - 1) nested
           in
-          (open_idx, jump (open_idx + 1) 1)
+          let (close, nested) = jump (open_idx + 1) 1 false in
+          (open_idx, close, nested)
     end
-    else scan start false true 0 (-1)
+    else
+      let (open_idx, close) = scan start false true 0 (-1) in
+      (open_idx, close, true)
   in
   if open_idx < 0 then
     trap_at Trap.Forbidden_syntax ~file ~lineno
@@ -1882,8 +1889,8 @@ let parse_call_rhs ?known_indirect ctx rhs ~file ~lineno =
     else None
   in
   let args =
-    parse_call_args_span ~no_quote ctx rhs (open_idx + 1) close
-      ~file ~lineno
+    parse_call_args_span ~no_quote ~no_paren:(not nested) ctx rhs
+      (open_idx + 1) close ~file ~lineno
   in
   if indirect then begin
     let fn =
