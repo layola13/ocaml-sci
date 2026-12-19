@@ -536536,6 +536536,474 @@ L_E:
     return 0
 |}) 0
     "t1=69 t2=69069 ms=69069 mu=69069 hlen=8 tb=122 pos=1 sig=0\nok\n";
+  run_case "sweep_combo_resweep70" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@extern sa_thr_tls_get() -> u64
+@extern sa_thr_tls_set(v: u64) -> i32
+@extern sa_modstate_set(key: u64, value: u64) -> i32
+@extern sa_modstate_get(key: u64) -> u64
+@extern sa_modstate_get_u64(key: u64) -> u64
+@extern sa_env_set_var(k: ptr, klen: u64, v: ptr, vlen: u64) -> i32
+@extern sa_env_get(k: ptr, klen: u64) -> ptr
+@extern sa_time_cpu_ns() -> i64
+@extern sa_signal_pending() -> i64
+@extern printf(&fmt: ptr, ...) -> i32
+@const KEY = utf8:"SA_SWEEP70_HIT"
+@const VAL = utf8:"sweep70z"
+@const FO = utf8:"t1=%d t2=%d ms=%d mu=%d hlen=%d tb=%d pos=%d sig=%d\n"
+@main() -> i32:
+L_E:
+    ts1 = call @sa_thr_tls_set(70)
+    t1 = call @sa_thr_tls_get()
+    ts2 = call @sa_thr_tls_set(70070)
+    t2 = call @sa_thr_tls_get()
+    r1 = call @sa_modstate_set(70, 70)
+    r2 = call @sa_modstate_set(70, 70070)
+    ms = call @sa_modstate_get(70)
+    mu = call @sa_modstate_get_u64(70)
+    r3 = call @sa_env_set_var(&KEY, 14, &VAL, 8)
+    h = call @sa_env_get(&KEY, 14)
+    hlen = load h+0 as i64
+    tb = load h+23 as u8
+    cpu = call @sa_time_cpu_ns()
+    pos = slt 0, cpu
+    sig = call @sa_signal_pending()
+    q = call @printf(&FO, t1, t2, ms, mu, hlen, tb, pos, sig)
+    !q
+    !sig
+    !pos
+    !cpu
+    !tb
+    !hlen
+    !h
+    !r3
+    !mu
+    !ms
+    !r2
+    !r1
+    !t2
+    !ts2
+    !t1
+    !ts1
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+|}) 0
+    "t1=70 t2=70070 ms=70070 mu=70070 hlen=8 tb=122 pos=1 sig=0\nok\n";
+  run_case "sweep_combo_resweep71" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@extern sa_thr_tls_get() -> u64
+@extern sa_thr_tls_set(v: u64) -> i32
+@extern sa_modstate_set(key: u64, value: u64) -> i32
+@extern sa_modstate_get(key: u64) -> u64
+@extern sa_modstate_get_u64(key: u64) -> u64
+@extern sa_env_set_var(k: ptr, klen: u64, v: ptr, vlen: u64) -> i32
+@extern sa_env_get(k: ptr, klen: u64) -> ptr
+@extern sa_time_cpu_ns() -> i64
+@extern sa_signal_pending() -> i64
+@extern printf(&fmt: ptr, ...) -> i32
+@const KEY = utf8:"SA_SWEEP71_HIT"
+@const VAL = utf8:"sweep71z"
+@const FO = utf8:"t1=%d t2=%d ms=%d mu=%d hlen=%d tb=%d pos=%d sig=%d\n"
+@main() -> i32:
+L_E:
+    ts1 = call @sa_thr_tls_set(71)
+    t1 = call @sa_thr_tls_get()
+    ts2 = call @sa_thr_tls_set(71071)
+    t2 = call @sa_thr_tls_get()
+    r1 = call @sa_modstate_set(71, 71)
+    r2 = call @sa_modstate_set(71, 71071)
+    ms = call @sa_modstate_get(71)
+    mu = call @sa_modstate_get_u64(71)
+    r3 = call @sa_env_set_var(&KEY, 14, &VAL, 8)
+    h = call @sa_env_get(&KEY, 14)
+    hlen = load h+0 as i64
+    tb = load h+23 as u8
+    cpu = call @sa_time_cpu_ns()
+    pos = slt 0, cpu
+    sig = call @sa_signal_pending()
+    q = call @printf(&FO, t1, t2, ms, mu, hlen, tb, pos, sig)
+    !q
+    !sig
+    !pos
+    !cpu
+    !tb
+    !hlen
+    !h
+    !r3
+    !mu
+    !ms
+    !r2
+    !r1
+    !t2
+    !ts2
+    !t1
+    !ts1
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+|}) 0
+    "t1=71 t2=71071 ms=71071 mu=71071 hlen=8 tb=122 pos=1 sig=0\nok\n";
+  run_case "sweep_combo_resweep72" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@extern sa_thr_tls_get() -> u64
+@extern sa_thr_tls_set(v: u64) -> i32
+@extern sa_modstate_set(key: u64, value: u64) -> i32
+@extern sa_modstate_get(key: u64) -> u64
+@extern sa_modstate_get_u64(key: u64) -> u64
+@extern sa_env_set_var(k: ptr, klen: u64, v: ptr, vlen: u64) -> i32
+@extern sa_env_get(k: ptr, klen: u64) -> ptr
+@extern sa_time_cpu_ns() -> i64
+@extern sa_signal_pending() -> i64
+@extern printf(&fmt: ptr, ...) -> i32
+@const KEY = utf8:"SA_SWEEP72_HIT"
+@const VAL = utf8:"sweep72z"
+@const FO = utf8:"t1=%d t2=%d ms=%d mu=%d hlen=%d tb=%d pos=%d sig=%d\n"
+@main() -> i32:
+L_E:
+    ts1 = call @sa_thr_tls_set(72)
+    t1 = call @sa_thr_tls_get()
+    ts2 = call @sa_thr_tls_set(72072)
+    t2 = call @sa_thr_tls_get()
+    r1 = call @sa_modstate_set(72, 72)
+    r2 = call @sa_modstate_set(72, 72072)
+    ms = call @sa_modstate_get(72)
+    mu = call @sa_modstate_get_u64(72)
+    r3 = call @sa_env_set_var(&KEY, 14, &VAL, 8)
+    h = call @sa_env_get(&KEY, 14)
+    hlen = load h+0 as i64
+    tb = load h+23 as u8
+    cpu = call @sa_time_cpu_ns()
+    pos = slt 0, cpu
+    sig = call @sa_signal_pending()
+    q = call @printf(&FO, t1, t2, ms, mu, hlen, tb, pos, sig)
+    !q
+    !sig
+    !pos
+    !cpu
+    !tb
+    !hlen
+    !h
+    !r3
+    !mu
+    !ms
+    !r2
+    !r1
+    !t2
+    !ts2
+    !t1
+    !ts1
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+|}) 0
+    "t1=72 t2=72072 ms=72072 mu=72072 hlen=8 tb=122 pos=1 sig=0\nok\n";
+  run_case "sweep_combo_resweep73" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@extern sa_thr_tls_get() -> u64
+@extern sa_thr_tls_set(v: u64) -> i32
+@extern sa_modstate_set(key: u64, value: u64) -> i32
+@extern sa_modstate_get(key: u64) -> u64
+@extern sa_modstate_get_u64(key: u64) -> u64
+@extern sa_env_set_var(k: ptr, klen: u64, v: ptr, vlen: u64) -> i32
+@extern sa_env_get(k: ptr, klen: u64) -> ptr
+@extern sa_time_cpu_ns() -> i64
+@extern sa_signal_pending() -> i64
+@extern printf(&fmt: ptr, ...) -> i32
+@const KEY = utf8:"SA_SWEEP73_HIT"
+@const VAL = utf8:"sweep73z"
+@const FO = utf8:"t1=%d t2=%d ms=%d mu=%d hlen=%d tb=%d pos=%d sig=%d\n"
+@main() -> i32:
+L_E:
+    ts1 = call @sa_thr_tls_set(73)
+    t1 = call @sa_thr_tls_get()
+    ts2 = call @sa_thr_tls_set(73073)
+    t2 = call @sa_thr_tls_get()
+    r1 = call @sa_modstate_set(73, 73)
+    r2 = call @sa_modstate_set(73, 73073)
+    ms = call @sa_modstate_get(73)
+    mu = call @sa_modstate_get_u64(73)
+    r3 = call @sa_env_set_var(&KEY, 14, &VAL, 8)
+    h = call @sa_env_get(&KEY, 14)
+    hlen = load h+0 as i64
+    tb = load h+23 as u8
+    cpu = call @sa_time_cpu_ns()
+    pos = slt 0, cpu
+    sig = call @sa_signal_pending()
+    q = call @printf(&FO, t1, t2, ms, mu, hlen, tb, pos, sig)
+    !q
+    !sig
+    !pos
+    !cpu
+    !tb
+    !hlen
+    !h
+    !r3
+    !mu
+    !ms
+    !r2
+    !r1
+    !t2
+    !ts2
+    !t1
+    !ts1
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+|}) 0
+    "t1=73 t2=73073 ms=73073 mu=73073 hlen=8 tb=122 pos=1 sig=0\nok\n";
+  run_case "sweep_combo_resweep74" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@extern sa_thr_tls_get() -> u64
+@extern sa_thr_tls_set(v: u64) -> i32
+@extern sa_modstate_set(key: u64, value: u64) -> i32
+@extern sa_modstate_get(key: u64) -> u64
+@extern sa_modstate_get_u64(key: u64) -> u64
+@extern sa_env_set_var(k: ptr, klen: u64, v: ptr, vlen: u64) -> i32
+@extern sa_env_get(k: ptr, klen: u64) -> ptr
+@extern sa_time_cpu_ns() -> i64
+@extern sa_signal_pending() -> i64
+@extern printf(&fmt: ptr, ...) -> i32
+@const KEY = utf8:"SA_SWEEP74_HIT"
+@const VAL = utf8:"sweep74z"
+@const FO = utf8:"t1=%d t2=%d ms=%d mu=%d hlen=%d tb=%d pos=%d sig=%d\n"
+@main() -> i32:
+L_E:
+    ts1 = call @sa_thr_tls_set(74)
+    t1 = call @sa_thr_tls_get()
+    ts2 = call @sa_thr_tls_set(74074)
+    t2 = call @sa_thr_tls_get()
+    r1 = call @sa_modstate_set(74, 74)
+    r2 = call @sa_modstate_set(74, 74074)
+    ms = call @sa_modstate_get(74)
+    mu = call @sa_modstate_get_u64(74)
+    r3 = call @sa_env_set_var(&KEY, 14, &VAL, 8)
+    h = call @sa_env_get(&KEY, 14)
+    hlen = load h+0 as i64
+    tb = load h+23 as u8
+    cpu = call @sa_time_cpu_ns()
+    pos = slt 0, cpu
+    sig = call @sa_signal_pending()
+    q = call @printf(&FO, t1, t2, ms, mu, hlen, tb, pos, sig)
+    !q
+    !sig
+    !pos
+    !cpu
+    !tb
+    !hlen
+    !h
+    !r3
+    !mu
+    !ms
+    !r2
+    !r1
+    !t2
+    !ts2
+    !t1
+    !ts1
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+|}) 0
+    "t1=74 t2=74074 ms=74074 mu=74074 hlen=8 tb=122 pos=1 sig=0\nok\n";
+  run_case "sweep_combo_resweep75" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@extern sa_thr_tls_get() -> u64
+@extern sa_thr_tls_set(v: u64) -> i32
+@extern sa_modstate_set(key: u64, value: u64) -> i32
+@extern sa_modstate_get(key: u64) -> u64
+@extern sa_modstate_get_u64(key: u64) -> u64
+@extern sa_env_set_var(k: ptr, klen: u64, v: ptr, vlen: u64) -> i32
+@extern sa_env_get(k: ptr, klen: u64) -> ptr
+@extern sa_time_cpu_ns() -> i64
+@extern sa_signal_pending() -> i64
+@extern printf(&fmt: ptr, ...) -> i32
+@const KEY = utf8:"SA_SWEEP75_HIT"
+@const VAL = utf8:"sweep75z"
+@const FO = utf8:"t1=%d t2=%d ms=%d mu=%d hlen=%d tb=%d pos=%d sig=%d\n"
+@main() -> i32:
+L_E:
+    ts1 = call @sa_thr_tls_set(75)
+    t1 = call @sa_thr_tls_get()
+    ts2 = call @sa_thr_tls_set(75075)
+    t2 = call @sa_thr_tls_get()
+    r1 = call @sa_modstate_set(75, 75)
+    r2 = call @sa_modstate_set(75, 75075)
+    ms = call @sa_modstate_get(75)
+    mu = call @sa_modstate_get_u64(75)
+    r3 = call @sa_env_set_var(&KEY, 14, &VAL, 8)
+    h = call @sa_env_get(&KEY, 14)
+    hlen = load h+0 as i64
+    tb = load h+23 as u8
+    cpu = call @sa_time_cpu_ns()
+    pos = slt 0, cpu
+    sig = call @sa_signal_pending()
+    q = call @printf(&FO, t1, t2, ms, mu, hlen, tb, pos, sig)
+    !q
+    !sig
+    !pos
+    !cpu
+    !tb
+    !hlen
+    !h
+    !r3
+    !mu
+    !ms
+    !r2
+    !r1
+    !t2
+    !ts2
+    !t1
+    !ts1
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+|}) 0
+    "t1=75 t2=75075 ms=75075 mu=75075 hlen=8 tb=122 pos=1 sig=0\nok\n";
+  run_case "sweep_combo_resweep76" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@extern sa_thr_tls_get() -> u64
+@extern sa_thr_tls_set(v: u64) -> i32
+@extern sa_modstate_set(key: u64, value: u64) -> i32
+@extern sa_modstate_get(key: u64) -> u64
+@extern sa_modstate_get_u64(key: u64) -> u64
+@extern sa_env_set_var(k: ptr, klen: u64, v: ptr, vlen: u64) -> i32
+@extern sa_env_get(k: ptr, klen: u64) -> ptr
+@extern sa_time_cpu_ns() -> i64
+@extern sa_signal_pending() -> i64
+@extern printf(&fmt: ptr, ...) -> i32
+@const KEY = utf8:"SA_SWEEP76_HIT"
+@const VAL = utf8:"sweep76z"
+@const FO = utf8:"t1=%d t2=%d ms=%d mu=%d hlen=%d tb=%d pos=%d sig=%d\n"
+@main() -> i32:
+L_E:
+    ts1 = call @sa_thr_tls_set(76)
+    t1 = call @sa_thr_tls_get()
+    ts2 = call @sa_thr_tls_set(76076)
+    t2 = call @sa_thr_tls_get()
+    r1 = call @sa_modstate_set(76, 76)
+    r2 = call @sa_modstate_set(76, 76076)
+    ms = call @sa_modstate_get(76)
+    mu = call @sa_modstate_get_u64(76)
+    r3 = call @sa_env_set_var(&KEY, 14, &VAL, 8)
+    h = call @sa_env_get(&KEY, 14)
+    hlen = load h+0 as i64
+    tb = load h+23 as u8
+    cpu = call @sa_time_cpu_ns()
+    pos = slt 0, cpu
+    sig = call @sa_signal_pending()
+    q = call @printf(&FO, t1, t2, ms, mu, hlen, tb, pos, sig)
+    !q
+    !sig
+    !pos
+    !cpu
+    !tb
+    !hlen
+    !h
+    !r3
+    !mu
+    !ms
+    !r2
+    !r1
+    !t2
+    !ts2
+    !t1
+    !ts1
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+|}) 0
+    "t1=76 t2=76076 ms=76076 mu=76076 hlen=8 tb=122 pos=1 sig=0\nok\n";
+  run_case "sweep_combo_resweep77" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@extern sa_thr_tls_get() -> u64
+@extern sa_thr_tls_set(v: u64) -> i32
+@extern sa_modstate_set(key: u64, value: u64) -> i32
+@extern sa_modstate_get(key: u64) -> u64
+@extern sa_modstate_get_u64(key: u64) -> u64
+@extern sa_env_set_var(k: ptr, klen: u64, v: ptr, vlen: u64) -> i32
+@extern sa_env_get(k: ptr, klen: u64) -> ptr
+@extern sa_time_cpu_ns() -> i64
+@extern sa_signal_pending() -> i64
+@extern printf(&fmt: ptr, ...) -> i32
+@const KEY = utf8:"SA_SWEEP77_HIT"
+@const VAL = utf8:"sweep77z"
+@const FO = utf8:"t1=%d t2=%d ms=%d mu=%d hlen=%d tb=%d pos=%d sig=%d\n"
+@main() -> i32:
+L_E:
+    ts1 = call @sa_thr_tls_set(77)
+    t1 = call @sa_thr_tls_get()
+    ts2 = call @sa_thr_tls_set(77077)
+    t2 = call @sa_thr_tls_get()
+    r1 = call @sa_modstate_set(77, 77)
+    r2 = call @sa_modstate_set(77, 77077)
+    ms = call @sa_modstate_get(77)
+    mu = call @sa_modstate_get_u64(77)
+    r3 = call @sa_env_set_var(&KEY, 14, &VAL, 8)
+    h = call @sa_env_get(&KEY, 14)
+    hlen = load h+0 as i64
+    tb = load h+23 as u8
+    cpu = call @sa_time_cpu_ns()
+    pos = slt 0, cpu
+    sig = call @sa_signal_pending()
+    q = call @printf(&FO, t1, t2, ms, mu, hlen, tb, pos, sig)
+    !q
+    !sig
+    !pos
+    !cpu
+    !tb
+    !hlen
+    !h
+    !r3
+    !mu
+    !ms
+    !r2
+    !r1
+    !t2
+    !ts2
+    !t1
+    !ts1
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+|}) 0
+    "t1=77 t2=77077 ms=77077 mu=77077 hlen=8 tb=122 pos=1 sig=0\nok\n";
+  run_case "sweep_combo_resweep78" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@extern sa_thr_tls_get() -> u64
+@extern sa_thr_tls_set(v: u64) -> i32
+@extern sa_modstate_set(key: u64, value: u64) -> i32
+@extern sa_modstate_get(key: u64) -> u64
+@extern sa_modstate_get_u64(key: u64) -> u64
+@extern sa_env_set_var(k: ptr, klen: u64, v: ptr, vlen: u64) -> i32
+@extern sa_env_get(k: ptr, klen: u64) -> ptr
+@extern sa_time_cpu_ns() -> i64
+@extern sa_signal_pending() -> i64
+@extern printf(&fmt: ptr, ...) -> i32
+@const KEY = utf8:"SA_SWEEP78_HIT"
+@const VAL = utf8:"sweep78z"
+@const FO = utf8:"t1=%d t2=%d ms=%d mu=%d hlen=%d tb=%d pos=%d sig=%d\n"
+@main() -> i32:
+L_E:
+    ts1 = call @sa_thr_tls_set(78)
+    t1 = call @sa_thr_tls_get()
+    ts2 = call @sa_thr_tls_set(78078)
+    t2 = call @sa_thr_tls_get()
+    r1 = call @sa_modstate_set(78, 78)
+    r2 = call @sa_modstate_set(78, 78078)
+    ms = call @sa_modstate_get(78)
+    mu = call @sa_modstate_get_u64(78)
+    r3 = call @sa_env_set_var(&KEY, 14, &VAL, 8)
+    h = call @sa_env_get(&KEY, 14)
+    hlen = load h+0 as i64
+    tb = load h+23 as u8
+    cpu = call @sa_time_cpu_ns()
+    pos = slt 0, cpu
+    sig = call @sa_signal_pending()
+    q = call @printf(&FO, t1, t2, ms, mu, hlen, tb, pos, sig)
+    !q
+    !sig
+    !pos
+    !cpu
+    !tb
+    !hlen
+    !h
+    !r3
+    !mu
+    !ms
+    !r2
+    !r1
+    !t2
+    !ts2
+    !t1
+    !ts1
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+|}) 0
+    "t1=78 t2=78078 ms=78078 mu=78078 hlen=8 tb=122 pos=1 sig=0\nok\n";
   (* printf subset (printf-eval option A): interpreter printf/
      fflush/putchar/puts mirror libc; %n and unknown conversions
      fail loudly.  Expectations differential-checked vs glibc. *)
