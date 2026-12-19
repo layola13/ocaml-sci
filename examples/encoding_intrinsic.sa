@@ -28,6 +28,12 @@
 @const H6 = utf8:"0123456789abcdef0123456789abcdef0123456789abcdef012345678"
 @const E2 = utf8:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa<b>cccccccccccccccccc&dddddddddd"
 @const E3 = utf8:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+@const B6 = utf8:"AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCkqKywt"
+@const B7 = utf8:"AQIDBAUGBwgJCgsMDQ4P!BESExQVFhcYGRobHB0eHyAhIiMkJSYnKCkqKywt"
+@const B8 = utf8:"AQIDBAUG=wgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCkqKywt"
+@const U6 = utf8:"yMnKy8zNzs_Q0dLT1NXW19jZ2tvc3d7f4OHi4-Tl5ufo6err7O3u7_Dx8vP0"
+@const U7 = utf8:"yMnKy8zNzs_Q0dLT1!XW19jZ2tvc3d7f4OHi4-Tl5ufo6err7O3u7_Dx8vP0"
+@const U8 = utf8:"yMnKy8zNzs_Q0dLT1NXW19jZ2tvc3d7f4OHi4-Tl5ufo6err7O3u7_Dx8vP0QQ"
 @const NL = utf8:"\n"
 @const SP = utf8:" "
 @show(v: i64, &buf: ptr, lenp: ptr) -> i64:
@@ -192,5 +198,43 @@ L_ENTRY:
     r = call @show(v, &buf, lenp)
     !r
     !v
+    v = call @sa_b64dec(&B6, 60, out)
+    call @sa_print_bytes(&out, v)
+    r = call @show(v, &buf, lenp)
+    !r
+    !v
+    v = call @sa_b64dec_simd(&B7, 60, out)
+    call @sa_print_bytes(&out, v)
+    r = call @show(v, &buf, lenp)
+    !r
+    !v
+    v = call @sa_b64dec(&B8, 60, out)
+    call @sa_print_bytes(&out, v)
+    r = call @show(v, &buf, lenp)
+    !r
+    !v
+    st = call @sa_base64url_decode(&U6, 60, out, 128, lenp)
+    n = load lenp+0 as i64
+    call @sa_print_bytes(&out, n)
+    !n
+    r = call @show(st, &buf, lenp)
+    !r
+    !st
+    st = call @sa_base64url_decode(&U7, 60, out, 128, lenp)
+    n = load lenp+0 as i64
+    call @sa_print_bytes(&out, 12)
+    r = call @show(st, &buf, lenp)
+    !r
+    r = call @show(n, &buf, lenp)
+    !r
+    !n
+    !st
+    st = call @sa_base64url_decode(&U8, 62, out, 128, lenp)
+    n = load lenp+0 as i64
+    call @sa_print_bytes(&out, n)
+    !n
+    r = call @show(st, &buf, lenp)
+    !r
+    !st
     call @sa_print_bytes(&NL, 1)
     return 0
