@@ -1466,3 +1466,33 @@ guard+else 的 TF 地板
 中位不变。契约项仍
 等裁决。详见
 RESULT-WASM-UNIT91.md。
+
+## unit92 热路径定价轮2
+
+定价（进程内/进程级净
+ns/iter）：alloc+release
+2.75/4.63，byte/word/
+store 环 0.71-0.75，
+guard 双候选 2.10，
+divmod 1.54/9.47。
+两异常修复：(1) bump
+grow 只补足所需页致
+V8 逐页拷贝二次，
+改几何倍增
+delta=max(needed,
+当前页)封顶 65536；
+alloc_keep 213.6→
+49.4ns/iter（0.23x）。
+(2) 环内 if/else 菱形
+join 未 claim 全区回退
+dispatch，emit_range
+加 join 闭包外层
+block；cfg_loop
+2.33→0.56ns/iter
+（0.24x）。体积样本
+130339→132152B
+（+1.39%，中位 495
+不变；grow +38B/
+alloc 体）。契约项仍
+等裁决。详见
+RESULT-WASM-UNIT92.md。

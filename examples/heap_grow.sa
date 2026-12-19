@@ -1,0 +1,83 @@
+// unit 92 geometric heap growth probe: bump-allocate many blocks
+// without releasing (forces repeated memory.grow), verify first
+// and last block contents survive growth, then release/realloc
+// churn on top of the grown heap.  Must agree with interpreter.
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+
+@main() -> i32:
+L_ENTRY:
+    first = alloc 64
+    store first+0, 111 as i64
+    store first+56, 222 as i64
+    i = 0
+    acc = 0
+    jmp L_LOOP
+L_LOOP:
+    done = sge i, 200000
+    br done -> L_CHECK, L_BODY
+L_BODY:
+    !done
+    buf = alloc 64
+    store buf+0, i as i64
+    v = load buf+0 as i64
+    acc2 = add acc, v
+    !acc
+    !v
+    acc = acc2
+    i2 = add i, 1
+    !i
+    i = i2
+    jmp L_LOOP
+L_CHECK:
+    !done
+    !i
+    a = load first+0 as i64
+    b = load first+56 as i64
+    c1 = eq a, 111
+    c2 = eq b, 222
+    c3 = eq acc, 19999900000
+    !a
+    !b
+    !acc
+    !first
+    j = 0
+    sum = 0
+    jmp L_CHURN
+L_CHURN:
+    d2 = sge j, 100000
+    br d2 -> L_DONE, L_CBODY
+L_CBODY:
+    !d2
+    t = alloc 128
+    store t+120, j as i64
+    w = load t+120 as i64
+    sum2 = add sum, w
+    !sum
+    !w
+    sum = sum2
+    !t
+    j2 = add j, 1
+    !j
+    j = j2
+    jmp L_CHURN
+L_DONE:
+    !d2
+    !j
+    c4 = eq sum, 4999950000
+    !sum
+    ok12 = and c1, c2
+    ok34 = and c3, c4
+    ok = and ok12, ok34
+    br ok -> L_OK, L_ERR
+
+L_OK:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+
+L_ERR:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
