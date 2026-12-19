@@ -101735,6 +101735,45 @@ L_OUT:
     return 0
 |}) 0
     "pos=1 inc=1 len=8 s=cpu-desc ms=7\nok\n";
+  (* resweep41 combo: thr tls + fd_write/last_errno/
+     signal_pending + descriptor miss in one program. *)
+  run_case "sweep_combo_resweep41" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@extern sa_thr_tls_get() -> u64
+@extern sa_thr_tls_set(v: u64) -> i32
+@extern sa_fd_write(fd: i32, &buf: ptr, len: i64) -> i64
+@extern sa_last_errno() -> i64
+@extern sa_signal_pending() -> i64
+@extern sa_env_get(k: ptr, klen: u64) -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@const MSG = utf8:"fdw"
+@const KEY = utf8:"SA_SWEEP41_ABSENT"
+@const FO = utf8:"t0=%d ts=%d t1=%d fw=%d bad=%d e=%d sig=%d miss=%d\n"
+@main() -> i32:
+L_E:
+    t0 = call @sa_thr_tls_get()
+    ts = call @sa_thr_tls_set(41041)
+    t1 = call @sa_thr_tls_get()
+    fw = call @sa_fd_write(1, &MSG, 3)
+    bad = call @sa_fd_write(9999, &MSG, 3)
+    e = call @sa_last_errno()
+    sig = call @sa_signal_pending()
+    d = call @sa_env_get(&KEY, 17)
+    miss = eq d, 0
+    q = call @printf(&FO, t0, ts, t1, fw, bad, e, sig, miss)
+    !q
+    !miss
+    !d
+    !sig
+    !e
+    !bad
+    !fw
+    !t1
+    !ts
+    !t0
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+|}) 0
+    "fdwt0=0 ts=0 t1=41041 fw=3 bad=-1 e=9 sig=0 miss=1\nok\n";
   (* printf subset (printf-eval option A): interpreter printf/
      fflush/putchar/puts mirror libc; %n and unknown conversions
      fail loudly.  Expectations differential-checked vs glibc. *)
