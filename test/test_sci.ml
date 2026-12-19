@@ -102255,6 +102255,347 @@ L_E:
            @main() -> i32:\nL_E:\n    buf = alloc 16\n\
            \    r = call @scanf(0, buf)\n\
            \    !r\n    !buf\n    return 0\n");
+  (* fileno family (fileno-eval option A): fileno returns the
+     stream fd, fdopen wraps an fd (bad fd and mode/access
+     mismatch NULL like glibc, "w" does not truncate, "a"
+     appends despite a seek, fclose closes the fd), freopen
+     reopens in place (same stream, same fd number, EOF/
+     pushback cleared; failure NULL with the stream closed);
+     the three names join the emit_c libc direct set with
+     self-declared POSIX prototypes for fileno/fdopen (weak
+     stub conflicted with stdio.h / c99 has no declaration).
+     Null path freopen, null/bad/closed streams and unknown
+     mode letters fail loudly.  Expectations differential-
+     checked vs glibc. *)
+  run_case "fileno_family" (prelude ^ {|@extern fopen(&path: ptr, &mode: ptr) -> ptr
+@extern fclose(stream: ptr) -> i32
+@extern fputs(&s: ptr, stream: ptr) -> i32
+@extern fgetc(stream: ptr) -> i32
+@extern fgets(&buf: ptr, n: i32, stream: ptr) -> ptr
+@extern fseek(stream: ptr, offset: i64, whence: i32) -> i32
+@extern rewind(stream: ptr) -> void
+@extern ftell(stream: ptr) -> i64
+@extern feof(stream: ptr) -> i32
+@extern ungetc(c: i32, stream: ptr) -> i32
+@extern fileno(stream: ptr) -> i32
+@extern fdopen(fd: i32, &mode: ptr) -> ptr
+@extern freopen(&path: ptr, &mode: ptr, stream: ptr) -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@const P1 = utf8:"/tmp/ocaml_sci_fileno_probe1.txt"
+@const P2 = utf8:"/tmp/ocaml_sci_fileno_probe2.txt"
+@const MISS = utf8:"/tmp/ocaml_sci_fileno_missing_xyz.txt"
+@const MWP = utf8:"w+"
+@const MRP = utf8:"r+"
+@const MR = utf8:"r"
+@const MW = utf8:"w"
+@const MA = utf8:"a"
+@const DIG = utf8:"0123456789"
+@const ABC = utf8:"abc"
+@const QQ = utf8:"Q"
+@const F1 = utf8:"fdpos=%d c=%d same=%d fdsame=%d c2=%d pos=%d\n"
+@const F2 = utf8:"miss=%d bad=%d gnull=%d c3=%d pos2=%d x=%d\n"
+@const F3 = utf8:"apnull=%d content=%s mism=%d\n"
+@const F4 = utf8:"eof1=%d eof2=%d c5=%d pos3=%d\n"
+@main() -> i32:
+L_E:
+    buf = alloc 64
+    f = call @fopen(&P1, &MWP)
+    fd1 = call @fileno(f)
+    fdpos = sge fd1, 0
+    w = call @fputs(&DIG, f)
+    !w
+    call @rewind(f)
+    c = call @fgetc(f)
+    r = call @freopen(&P2, &MWP, f)
+    same = eq r, f
+    fd2 = call @fileno(f)
+    fdsame = eq fd1, fd2
+    w = call @fputs(&ABC, f)
+    !w
+    call @rewind(f)
+    c2 = call @fgetc(f)
+    pos = call @ftell(f)
+    q = call @printf(&F1, fdpos, c, same, fdsame, c2, pos)
+    !q
+    !fd1
+    !fdpos
+    !c
+    !same
+    !fd2
+    !fdsame
+    !c2
+    !pos
+    r = call @freopen(&MISS, &MR, f)
+    miss = eq r, 0
+    !r
+    !f
+    b = call @fdopen(9999, &MR)
+    bad = eq b, 0
+    !b
+    g0 = call @fopen(&P1, &MRP)
+    fd = call @fileno(g0)
+    g = call @fdopen(fd, &MRP)
+    gnull = eq g, 0
+    c3 = call @fgetc(g)
+    pos2 = call @ftell(g)
+    x = call @fclose(g)
+    !g
+    !g0
+    !fd
+    q = call @printf(&F2, miss, bad, gnull, c3, pos2, x)
+    !q
+    !miss
+    !bad
+    !gnull
+    !c3
+    !pos2
+    !x
+    h0 = call @fopen(&P2, &MRP)
+    fd = call @fileno(h0)
+    ap = call @fdopen(fd, &MA)
+    apnull = eq ap, 0
+    s = call @fseek(ap, 0, 0)
+    !s
+    w = call @fputs(&QQ, ap)
+    !w
+    x = call @fclose(ap)
+    !x
+    !ap
+    !h0
+    !fd
+    v = call @fopen(&P2, &MR)
+    g2 = call @fgets(&buf, 16, v)
+    !g2
+    x = call @fclose(v)
+    !x
+    !v
+    ro = call @fopen(&P1, &MR)
+    fd = call @fileno(ro)
+    b = call @fdopen(fd, &MW)
+    mism = eq b, 0
+    !b
+    x = call @fclose(ro)
+    !x
+    !ro
+    !fd
+    q = call @printf(&F3, apnull, buf, mism)
+    !q
+    !apnull
+    !mism
+    e = call @fopen(&P2, &MR)
+    s = call @fseek(e, 0, 2)
+    !s
+    ce = call @fgetc(e)
+    !ce
+    eof1 = call @feof(e)
+    u = call @ungetc(88, e)
+    !u
+    r = call @freopen(&P2, &MR, e)
+    !r
+    eof2 = call @feof(e)
+    c5 = call @fgetc(e)
+    pos3 = call @ftell(e)
+    q = call @printf(&F4, eof1, eof2, c5, pos3)
+    !q
+    !eof1
+    !eof2
+    !c5
+    !pos3
+    x = call @fclose(e)
+    !x
+    !e
+    !buf
+    return 0
+|}) 0
+    "fdpos=1 c=48 same=1 fdsame=1 c2=97 pos=1\n\
+     miss=1 bad=1 gnull=0 c3=48 pos2=1 x=0\n\
+     apnull=0 content=abcQ mism=1\n\
+     eof1=1 eof2=0 c5=97 pos3=1\n";
+  expect_run "interp fileno family"
+    {|@extern fopen(&path: ptr, &mode: ptr) -> ptr
+@extern fclose(stream: ptr) -> i32
+@extern fputs(&s: ptr, stream: ptr) -> i32
+@extern fgetc(stream: ptr) -> i32
+@extern fgets(&buf: ptr, n: i32, stream: ptr) -> ptr
+@extern fseek(stream: ptr, offset: i64, whence: i32) -> i32
+@extern rewind(stream: ptr) -> void
+@extern ftell(stream: ptr) -> i64
+@extern feof(stream: ptr) -> i32
+@extern ungetc(c: i32, stream: ptr) -> i32
+@extern fileno(stream: ptr) -> i32
+@extern fdopen(fd: i32, &mode: ptr) -> ptr
+@extern freopen(&path: ptr, &mode: ptr, stream: ptr) -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@const P1 = utf8:"/tmp/ocaml_sci_fileno_probe1.txt"
+@const P2 = utf8:"/tmp/ocaml_sci_fileno_probe2.txt"
+@const MISS = utf8:"/tmp/ocaml_sci_fileno_missing_xyz.txt"
+@const MWP = utf8:"w+"
+@const MRP = utf8:"r+"
+@const MR = utf8:"r"
+@const MW = utf8:"w"
+@const MA = utf8:"a"
+@const DIG = utf8:"0123456789"
+@const ABC = utf8:"abc"
+@const QQ = utf8:"Q"
+@const F1 = utf8:"fdpos=%d c=%d same=%d fdsame=%d c2=%d pos=%d\n"
+@const F2 = utf8:"miss=%d bad=%d gnull=%d c3=%d pos2=%d x=%d\n"
+@const F3 = utf8:"apnull=%d content=%s mism=%d\n"
+@const F4 = utf8:"eof1=%d eof2=%d c5=%d pos3=%d\n"
+@main() -> i32:
+L_E:
+    buf = alloc 64
+    f = call @fopen(&P1, &MWP)
+    fd1 = call @fileno(f)
+    fdpos = sge fd1, 0
+    w = call @fputs(&DIG, f)
+    !w
+    call @rewind(f)
+    c = call @fgetc(f)
+    r = call @freopen(&P2, &MWP, f)
+    same = eq r, f
+    fd2 = call @fileno(f)
+    fdsame = eq fd1, fd2
+    w = call @fputs(&ABC, f)
+    !w
+    call @rewind(f)
+    c2 = call @fgetc(f)
+    pos = call @ftell(f)
+    q = call @printf(&F1, fdpos, c, same, fdsame, c2, pos)
+    !q
+    !fd1
+    !fdpos
+    !c
+    !same
+    !fd2
+    !fdsame
+    !c2
+    !pos
+    r = call @freopen(&MISS, &MR, f)
+    miss = eq r, 0
+    !r
+    !f
+    b = call @fdopen(9999, &MR)
+    bad = eq b, 0
+    !b
+    g0 = call @fopen(&P1, &MRP)
+    fd = call @fileno(g0)
+    g = call @fdopen(fd, &MRP)
+    gnull = eq g, 0
+    c3 = call @fgetc(g)
+    pos2 = call @ftell(g)
+    x = call @fclose(g)
+    !g
+    !g0
+    !fd
+    q = call @printf(&F2, miss, bad, gnull, c3, pos2, x)
+    !q
+    !miss
+    !bad
+    !gnull
+    !c3
+    !pos2
+    !x
+    h0 = call @fopen(&P2, &MRP)
+    fd = call @fileno(h0)
+    ap = call @fdopen(fd, &MA)
+    apnull = eq ap, 0
+    s = call @fseek(ap, 0, 0)
+    !s
+    w = call @fputs(&QQ, ap)
+    !w
+    x = call @fclose(ap)
+    !x
+    !ap
+    !h0
+    !fd
+    v = call @fopen(&P2, &MR)
+    g2 = call @fgets(&buf, 16, v)
+    !g2
+    x = call @fclose(v)
+    !x
+    !v
+    ro = call @fopen(&P1, &MR)
+    fd = call @fileno(ro)
+    b = call @fdopen(fd, &MW)
+    mism = eq b, 0
+    !b
+    x = call @fclose(ro)
+    !x
+    !ro
+    !fd
+    q = call @printf(&F3, apnull, buf, mism)
+    !q
+    !apnull
+    !mism
+    e = call @fopen(&P2, &MR)
+    s = call @fseek(e, 0, 2)
+    !s
+    ce = call @fgetc(e)
+    !ce
+    eof1 = call @feof(e)
+    u = call @ungetc(88, e)
+    !u
+    r = call @freopen(&P2, &MR, e)
+    !r
+    eof2 = call @feof(e)
+    c5 = call @fgetc(e)
+    pos3 = call @ftell(e)
+    q = call @printf(&F4, eof1, eof2, c5, pos3)
+    !q
+    !eof1
+    !eof2
+    !c5
+    !pos3
+    x = call @fclose(e)
+    !x
+    !e
+    !buf
+    return 0
+|} 0
+    "fdpos=1 c=48 same=1 fdsame=1 c2=97 pos=1\n\
+     miss=1 bad=1 gnull=0 c3=48 pos2=1 x=0\n\
+     apnull=0 content=abcQ mism=1\n\
+     eof1=1 eof2=0 c5=97 pos3=1\n";
+  check "interp fileno loud"
+    (let loud src =
+       try
+         ignore (run_str src);
+         false
+       with Interp.Runtime_error _ -> true
+     in
+     loud
+       "@extern fileno(stream: ptr) -> i32\n\
+        @main() -> i32:\nL_E:\n    r = call @fileno(0)\n\
+        \    !r\n    return 0\n"
+     && loud
+          "@extern freopen(path: ptr, &mode: ptr, stream: ptr) -> ptr\n\
+           @extern fopen(&path: ptr, &mode: ptr) -> ptr\n\
+           @const PATH = utf8:\"/tmp/ocaml_sci_fileno_probe1.txt\"\n\
+           @const MW = utf8:\"w\"\n\
+           @const MR = utf8:\"r\"\n\
+           @main() -> i32:\nL_E:\n    f = call @fopen(&PATH, &MW)\n\
+           \    r = call @freopen(0, &MR, f)\n\
+           \    !r\n    !f\n    return 0\n"
+     && loud
+          "@extern freopen(&path: ptr, &mode: ptr, stream: ptr) -> ptr\n\
+           @const PATH = utf8:\"/tmp/ocaml_sci_fileno_probe1.txt\"\n\
+           @const MR = utf8:\"r\"\n\
+           @main() -> i32:\nL_E:\n    r = call @freopen(&PATH, &MR, 0)\n\
+           \    !r\n    return 0\n"
+     && loud
+          "@extern fdopen(fd: i32, &mode: ptr) -> ptr\n\
+           @const MQ = utf8:\"q\"\n\
+           @main() -> i32:\nL_E:\n    r = call @fdopen(1, &MQ)\n\
+           \    !r\n    return 0\n"
+     && loud
+          "@extern fopen(&path: ptr, &mode: ptr) -> ptr\n\
+           @extern fclose(stream: ptr) -> i32\n\
+           @extern fileno(stream: ptr) -> i32\n\
+           @const PATH = utf8:\"/tmp/ocaml_sci_fileno_probe1.txt\"\n\
+           @const MW = utf8:\"w\"\n\
+           @main() -> i32:\nL_E:\n    f = call @fopen(&PATH, &MW)\n\
+           \    r = call @fclose(f)\n    !r\n    d = call @fileno(f)\n\
+           \    !d\n    !f\n    return 0\n");
   (* fd/parse_float mirror (abort-sentinel eval found 4 names
      outside the ruled stub families): fd_open/fd_read/fd_close
      constant 3/3/0 ignoring args, sa_parse_float trim +
