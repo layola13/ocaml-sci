@@ -23,10 +23,10 @@ open Syntax
 open Sa_types
 module Cap = Capability
 
-module IntMap = Map.Make (struct
-  type t = int
-  let compare = compare
-end)
+(* unit 95: register rows live in a dense array indexed by the
+   per-function interned reg id (was an IntMap: every mask/flag
+   update allocated a tree path).  Clone is Array.copy; join and
+   leak scans iterate ids ascending, same order IntMap gave. *)
 
 let prof_on () = Sys.getenv_opt "SA_PROFILE" <> None
 let tm_clone = ref 0.0
@@ -63,20 +63,20 @@ let zero_row () =
   { mask = 0; flags = 0; okind = o_none; oid = 0; iparent = -1; fty = -1 }
 
 type state = {
-  mutable rows : row IntMap.t;
+  mutable rows : row option array;
   locks : (int, int) Hashtbl.t;
   atomics : ((int * int64), atomic_ordering) Hashtbl.t;
   children : (int, int list) Hashtbl.t;
 }
 
-let new_state () =
-  { rows = IntMap.empty;
+let new_state nregs =
+  { rows = Array.make nregs None;
     locks = Hashtbl.create 16;
     atomics = Hashtbl.create 16;
     children = Hashtbl.create 16 }
 
 let clone_state_go st =
-  { rows = st.rows;
+  { rows = Array.copy st.rows;
     locks = Hashtbl.copy st.locks;
     atomics = Hashtbl.copy st.atomics;
     children = Hashtbl.copy st.children }
@@ -91,23 +91,37 @@ let clone_state st =
   end
   else clone_state_go st
 
-let row_opt st id = IntMap.find_opt id st.rows
+let row_opt st id =
+  if id < 0 || id >= Array.length st.rows then None else st.rows.(id)
+
+let ensure_row st id =
+  if id >= Array.length st.rows then begin
+    let bigger = Array.make (max (id + 1) (2 * Array.length st.rows + 1)) None in
+    Array.blit st.rows 0 bigger 0 (Array.length st.rows);
+    st.rows <- bigger
+  end
+
+let set_row st id r =
+  if id >= 0 then begin
+    ensure_row st id;
+    st.rows.(id) <- Some r
+  end
 
 let row_of st id =
-  match IntMap.find_opt id st.rows with
+  match row_opt st id with
   | Some r -> r
   | None ->
       let r = zero_row () in
-      st.rows <- IntMap.add id r st.rows;
+      set_row st id r;
       r
 
 let set_mask st id v =
   let r =
-    match IntMap.find_opt id st.rows with
+    match row_opt st id with
     | Some r -> { r with mask = v }
     | None -> { (zero_row ()) with mask = v }
   in
-  st.rows <- IntMap.add id r st.rows
+  set_row st id r
 
 let mask_of st id =
   match row_opt st id with Some r -> r.mask | None -> 0
@@ -131,16 +145,15 @@ let has_flag st id bit = flags_of st id land bit <> 0
 
 let set_flag st id bit =
   let r =
-    match IntMap.find_opt id st.rows with
+    match row_opt st id with
     | Some r -> { r with flags = r.flags lor bit }
     | None -> { (zero_row ()) with flags = bit }
   in
-  st.rows <- IntMap.add id r st.rows
+  set_row st id r
 
 let clear_flag st id bit =
-  (match IntMap.find_opt id st.rows with
-   | Some r ->
-       st.rows <- IntMap.add id { r with flags = r.flags land lnot bit } st.rows
+  (match row_opt st id with
+   | Some r -> set_row st id { r with flags = r.flags land lnot bit }
    | None -> ())
 
 type fctx = {
@@ -195,8 +208,7 @@ let bind st fctx inst id mask ?(okind = o_none) ?(oid = 0) ?(stack = false)
        (Printf.sprintf "register '%s' is still live" fctx.reg_names.(id))
        ~reg:fctx.reg_names.(id)
        ~hint:"release (!r) or move (^r) it first, or use a fresh name" ());
-  st.rows <-
-    IntMap.add id
+  set_row st id
     { mask;
       flags =
         (if ephemeral then f_ephemeral else 0) lor
@@ -206,8 +218,7 @@ let bind st fctx inst id mask ?(okind = o_none) ?(oid = 0) ?(stack = false)
         (if moved_in then f_moved else 0) lor
         (if arena then f_arena else 0);
       okind; oid; iparent;
-      fty = (match fallible_ty with Some t -> prim_type_tag t | None -> -1) }
-    st.rows;
+      fty = (match fallible_ty with Some t -> prim_type_tag t | None -> -1) };
   (if iparent >= 0 then begin
      let cur =
        match Hashtbl.find_opt st.children iparent with Some l -> l | None -> []
@@ -323,12 +334,10 @@ let unlock_view st view_id =
             (fun kid ->
                if iparent_of st kid = view_id then begin
                  let r = row_of st kid in
-                 st.rows <-
-                   IntMap.add kid
-                     { r with
-                       mask = r.mask land lnot Cap.mask_interior_ptr;
-                       iparent = -1 }
-                     st.rows;
+                 set_row st kid
+                   { r with
+                     mask = r.mask land lnot Cap.mask_interior_ptr;
+                     iparent = -1 };
                  set_flag st kid f_ephemeral
                end)
             kids;
@@ -379,8 +388,11 @@ let leak_check st fctx inst ~trap ~returned_id =
   if fctx.sig_.fkind <> Test_func then begin
     let leaked = ref [] in
     let leak_ids =
-      List.sort compare
-        (IntMap.fold (fun k _ acc -> k :: acc) st.rows [])
+      let acc = ref [] in
+      Array.iteri
+        (fun k row -> match row with Some _ -> acc := k :: !acc | None -> ())
+        st.rows;
+      List.rev !acc
     in
     List.iter
       (fun id ->
@@ -656,11 +668,14 @@ let do_call st fctx inst ~dst ~func ~args =
 let early_leak_check st fctx inst src_id =
   if fctx.sig_.return_fallible && fctx.sig_.fkind <> Test_func then begin
     let roots = ref [] in
-    IntMap.iter
-      (fun id _row ->
-         if id <> src_id && has_flag st id f_alloc_root &&
-            is_live_mask (mask_of st id) && not fctx.released_anywhere.(id)
-         then roots := fctx.reg_names.(id) :: !roots)
+    Array.iteri
+      (fun id row ->
+         match row with
+         | None -> ()
+         | Some _ ->
+             if id <> src_id && has_flag st id f_alloc_root &&
+                is_live_mask (mask_of st id) && not fctx.released_anywhere.(id)
+             then roots := fctx.reg_names.(id) :: !roots)
       st.rows;
     (match !roots with
      | [] -> ()
@@ -1054,65 +1069,66 @@ let join_states_go a b =
   else begin
     let conflict = ref None in
     let mask_changed = ref false in
-    let rows =
-      IntMap.merge
-        (fun i rao rbo ->
-           match (rao, rbo) with
-           | Some ra, Some rb ->
-               let ma = ra.mask and mb = rb.mask in
-               if ma = mb then Some ra
-               else if ma = 0 then begin
-                 if mb <> 0 then mask_changed := true;
-                 Some rb
-               end
-               else if mb = 0 then Some ra
-               else if (ra.flags land f_ephemeral <> 0) ||
-                       (rb.flags land f_ephemeral <> 0) then begin
-                 let nm = if ma = Cap.mask_consumed then mb else ma in
-                 if nm <> ma then mask_changed := true;
-                 Some { ra with mask = nm; flags = ra.flags lor f_ephemeral }
-               end
-               else if ma = Cap.mask_untracked || mb = Cap.mask_untracked then begin
-                 if Cap.mask_untracked <> ma then mask_changed := true;
-                 Some { ra with mask = Cap.mask_untracked }
-               end
-               else if ma land Cap.mask_borrow_view <> 0 &&
-                       mb land Cap.mask_borrow_view <> 0 &&
-                       ma land Cap.mask_active <> 0 &&
-                       mb land Cap.mask_active <> 0 then
-                 begin
-                   if (ma land mb) <> ma then mask_changed := true;
-                   Some { ra with mask = ma land mb }
-                 end
-               else if (ma land lnot Cap.mask_immutable) = Cap.mask_active &&
-                       (mb land (Cap.mask_locked_read lor Cap.mask_locked_mut)) <> 0 &&
-                       (mb land Cap.mask_active) = 0 then begin
-                 if mb <> ma then mask_changed := true;
-                 Some rb
-               end
-               else if (mb land lnot Cap.mask_immutable) = Cap.mask_active &&
-                       (ma land (Cap.mask_locked_read lor Cap.mask_locked_mut)) <> 0 &&
-                       (ma land Cap.mask_active) = 0 then begin
-                 if ma <> mb then mask_changed := true;
-                 Some ra
-               end
-               else if (ra.flags land f_moved <> 0) ||
-                       (rb.flags land f_moved <> 0) then begin
-                 let nm = if ma = Cap.mask_consumed then mb else ma in
-                 if nm <> ma then mask_changed := true;
-                 Some { ra with mask = nm }
-               end
-               else begin
-                 if !conflict = None then conflict := Some (i, ma, mb);
-                 Some ra
-               end
-           | Some ra, None -> Some ra
-           | None, Some rb ->
-               if rb.mask <> 0 then mask_changed := true;
+    let n = max (Array.length a.rows) (Array.length b.rows) in
+    let rows = Array.make n None in
+    let get arr i = if i < Array.length arr then arr.(i) else None in
+    for i = 0 to n - 1 do
+      rows.(i) <-
+        (match (get a.rows i, get b.rows i) with
+         | Some ra, Some rb ->
+             let ma = ra.mask and mb = rb.mask in
+             if ma = mb then Some ra
+             else if ma = 0 then begin
+               if mb <> 0 then mask_changed := true;
                Some rb
-           | None, None -> None)
-        a.rows b.rows
-    in
+             end
+             else if mb = 0 then Some ra
+             else if (ra.flags land f_ephemeral <> 0) ||
+                     (rb.flags land f_ephemeral <> 0) then begin
+               let nm = if ma = Cap.mask_consumed then mb else ma in
+               if nm <> ma then mask_changed := true;
+               Some { ra with mask = nm; flags = ra.flags lor f_ephemeral }
+             end
+             else if ma = Cap.mask_untracked || mb = Cap.mask_untracked then begin
+               if Cap.mask_untracked <> ma then mask_changed := true;
+               Some { ra with mask = Cap.mask_untracked }
+             end
+             else if ma land Cap.mask_borrow_view <> 0 &&
+                     mb land Cap.mask_borrow_view <> 0 &&
+                     ma land Cap.mask_active <> 0 &&
+                     mb land Cap.mask_active <> 0 then
+               begin
+                 if (ma land mb) <> ma then mask_changed := true;
+                 Some { ra with mask = ma land mb }
+               end
+             else if (ma land lnot Cap.mask_immutable) = Cap.mask_active &&
+                     (mb land (Cap.mask_locked_read lor Cap.mask_locked_mut)) <> 0 &&
+                     (mb land Cap.mask_active) = 0 then begin
+               if mb <> ma then mask_changed := true;
+               Some rb
+             end
+             else if (mb land lnot Cap.mask_immutable) = Cap.mask_active &&
+                     (ma land (Cap.mask_locked_read lor Cap.mask_locked_mut)) <> 0 &&
+                     (ma land Cap.mask_active) = 0 then begin
+               if ma <> mb then mask_changed := true;
+               Some ra
+             end
+             else if (ra.flags land f_moved <> 0) ||
+                     (rb.flags land f_moved <> 0) then begin
+               let nm = if ma = Cap.mask_consumed then mb else ma in
+               if nm <> ma then mask_changed := true;
+               Some { ra with mask = nm }
+             end
+             else begin
+               if !conflict = None then conflict := Some (i, ma, mb);
+               Some ra
+             end
+         | Some ra, None -> Some ra
+         | None, Some rb ->
+             if rb.mask <> 0 then mask_changed := true;
+             Some rb
+         | None, None -> None)
+    done;
     let merged = clone_state a in
     merged.rows <- rows;
     Hashtbl.iter
@@ -1384,7 +1400,7 @@ let verify_func module_ fsig =
     go 0
   in
   (* entry state from params *)
-  let entry_state = new_state () in
+  let entry_state = new_state nregs in
   List.iter
     (fun p ->
        let id = Hashtbl.find reg_id p.pname in
@@ -1399,12 +1415,10 @@ let verify_func module_ fsig =
               o_param, id)
          | Raw -> (Cap.mask_untracked, o_none, 0)
        in
-       entry_state.rows <-
-         IntMap.add id
+       set_row entry_state id
          { mask;
            flags = (if is_scalar p.pty || p.pcap = Borrow then f_ephemeral else 0);
-           okind; oid; iparent = -1; fty = -1 }
-         entry_state.rows)
+           okind; oid; iparent = -1; fty = -1 })
     fsig.params;
   let in_states : state option array = Array.make nblocks None in
   if nblocks > 0 then in_states.(0) <- Some entry_state;
