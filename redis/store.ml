@@ -453,11 +453,14 @@ let xread args = match args with _::"STREAMS"::k::last::_ -> (match Hashtbl.find
 let client_name=ref None
 let global_no_evict=ref false
 let global_no_touch=ref false
+let global_lib_name=ref ""
+let global_lib_ver=ref ""
+let valid_lib_value v = v <> "" && not (String.exists (fun ch -> ch <= ' ' || ch = '\127') v)
 let server_start=Unix.gettimeofday()
-let client_info_string ~flags ~id ~addr ~name ~age ~idle ~sub ~psub ~multi =
+let client_info_string ~flags ~id ~addr ~name ~age ~idle ~sub ~psub ~multi ~lib_name ~lib_ver =
   Printf.sprintf
-    "id=%d addr=%s laddr=127.0.0.1:6379 fd=0 name=%s age=%d idle=%d flags=%s db=0 sub=%d psub=%d ssub=0 multi=%d qbuf=0 qbuf-free=0 argv-mem=0 multi-mem=0 rbs=1024 rbp=0 obl=0 oll=0 omem=0 tot-mem=0 events=r cmd=client user=default redir=-1 resp=2 lib-name= lib-ver="
-    id addr (match name with Some n -> n | None -> "") age idle flags sub psub multi
+    "id=%d addr=%s laddr=127.0.0.1:6379 fd=0 name=%s age=%d idle=%d flags=%s db=0 sub=%d psub=%d ssub=0 multi=%d qbuf=0 qbuf-free=0 argv-mem=0 multi-mem=0 rbs=1024 rbp=0 obl=0 oll=0 omem=0 tot-mem=0 events=r cmd=client user=default redir=-1 resp=2 lib-name=%s lib-ver=%s"
+    id addr (match name with Some n -> n | None -> "") age idle flags sub psub multi lib_name lib_ver
 (* Set once the conn registry exists (below); CLIENT LIST in exec_main
    delegates here so the global path lists real connections too. *)
 let client_list_hook : (string list -> Resp.value) ref =
@@ -1139,7 +1142,7 @@ let exec_main args = (match args with _::k::_ -> ignore (expired k); purge_hexpi
       ~addr:"127.0.0.1:0" ~name:!client_name
       ~age:(int_of_float (Unix.gettimeofday () -. server_start)) ~idle:0
       ~sub:(List.length default_pubsub_client.pc_subs)
-      ~psub:(List.length default_pubsub_client.pc_psubs) ~multi:(-1)))
+      ~psub:(List.length default_pubsub_client.pc_psubs) ~multi:(-1) ~lib_name:!global_lib_name ~lib_ver:!global_lib_ver))
  | "CLIENT"::"LIST"::_, _:: _::rest -> !client_list_hook rest
  | "CLIENT"::"KILL"::_, _:: _::rest -> !client_kill_hook None rest
  | "CLIENT"::"PAUSE"::_, _:: _::rest -> client_pause None rest
@@ -1149,7 +1152,8 @@ let exec_main args = (match args with _::k::_ -> ignore (expired k); purge_hexpi
  | "CLIENT"::"NO-EVICT"::_, _ -> Resp.Error "ERR syntax error"
  | "CLIENT"::"NO-TOUCH"::_, _::_::mode::[] -> (match String.uppercase_ascii mode with "ON" -> global_no_touch:=true; Resp.Simple "OK" | "OFF" -> global_no_touch:=false; Resp.Simple "OK" | _ -> Resp.Error "ERR syntax error")
  | "CLIENT"::"NO-TOUCH"::_, _ -> Resp.Error "ERR syntax error"
- | "CLIENT"::"SETINFO"::_, _::_::attr::_::_v::_ -> if List.mem (String.uppercase_ascii attr) ["LIB-NAME";"LIB-VER"] then Resp.Simple "OK" else Resp.Error "ERR syntax error"
+ | "CLIENT"::"SETINFO"::_, _::_::attr::v::[] -> (match String.uppercase_ascii attr with "LIB-NAME" when valid_lib_value v -> global_lib_name:=v; Resp.Simple "OK" | "LIB-VER" when valid_lib_value v -> global_lib_ver:=v; Resp.Simple "OK" | _ -> Resp.Error "ERR syntax error")
+ | "CLIENT"::"SETINFO"::_, _ -> Resp.Error "ERR syntax error"
  | "CLIENT"::_, _ -> Resp.Simple "OK"
  | "HSCAN"::_, _::k::_ -> Resp.Array (Some [Resp.Bulk (Some "0"); Resp.Array (Some (match Hashtbl.find_opt hashes k with Some h->Hashtbl.fold (fun f v a->Resp.Bulk (Some v)::Resp.Bulk (Some f)::a) h []|None->[]))])
  | "SSCAN"::_, _::k::_ -> Resp.Array (Some [Resp.Bulk (Some "0"); Resp.Array (Some (match Hashtbl.find_opt sets k with Some h->Hashtbl.fold (fun v _ a->Resp.Bulk (Some v)::a) h []|None->[]))])
@@ -2328,9 +2332,9 @@ type conn={mutable in_multi:bool;mutable queue:string list list;mutable watched:
   mutable track_optin:bool;mutable track_optout:bool;
   mutable track_noloop:bool;mutable track_keys:string list;
   mutable caching_next:bool option;
-  mutable no_evict:bool;mutable no_touch:bool}
+  mutable no_evict:bool;mutable no_touch:bool;mutable lib_name:string;mutable lib_ver:string}
 let conns : (int, conn) Hashtbl.t = Hashtbl.create 16
-let make_conn ()=let now=Unix.gettimeofday () in let c={in_multi=false;queue=[];watched=[];pc=make_pubsub_client ();cname=None;created=now;last=now;addr="127.0.0.1:0";killed=false;tracking=false;track_redirect=None;track_prefixes=[];track_bcast=false;track_optin=false;track_optout=false;track_noloop=false;track_keys=[];caching_next=None;no_evict=false;no_touch=false} in Hashtbl.replace conns c.pc.pc_id c; c
+let make_conn ()=let now=Unix.gettimeofday () in let c={in_multi=false;queue=[];watched=[];pc=make_pubsub_client ();cname=None;created=now;last=now;addr="127.0.0.1:0";killed=false;tracking=false;track_redirect=None;track_prefixes=[];track_bcast=false;track_optin=false;track_optout=false;track_noloop=false;track_keys=[];caching_next=None;no_evict=false;no_touch=false;lib_name="";lib_ver=""} in Hashtbl.replace conns c.pc.pc_id c; c
 let set_conn_addr c addr = c.addr <- addr
 let conn_flags c = "N" ^ (if c.tracking then "t" else "")
                    ^ (if c.no_evict then "e" else "")
@@ -2374,7 +2378,7 @@ let client_list args =
         ~age:(int_of_float (now -. c.created))
         ~idle:(int_of_float (now -. c.last))
         ~sub:(List.length c.pc.pc_subs) ~psub:(List.length c.pc.pc_psubs)
-        ~multi:(if c.in_multi then List.length c.queue else -1) ^ "\n") cs)))
+        ~multi:(if c.in_multi then List.length c.queue else -1) ~lib_name:c.lib_name ~lib_ver:c.lib_ver ^ "\n") cs)))
 let () = client_list_hook := client_list
 let drain_conn c = let q=c.pc.pc_queue in c.pc.pc_queue<-[]; q
 let close_conn c =
@@ -2610,7 +2614,8 @@ let rec exec_conn c args=
       ~flags:(conn_flags c) ~id:c.pc.pc_id
       ~addr:c.addr ~name:c.cname ~age:(int_of_float (now -. c.created)) ~idle
       ~sub:(List.length c.pc.pc_subs) ~psub:(List.length c.pc.pc_psubs)
-      ~multi:(if c.in_multi then List.length c.queue else -1)))
+      ~multi:(if c.in_multi then List.length c.queue else -1)
+      ~lib_name:c.lib_name ~lib_ver:c.lib_ver))
  |"CLIENT"::"LIST"::_ -> (match args with _::_::rest -> client_list rest | _ -> client_list [])
  |"CLIENT"::"KILL"::_ -> (match args with _::_::rest -> client_kill (Some c.pc.pc_id) rest | _ -> Resp.Error "ERR syntax error")
  |"CLIENT"::"PAUSE"::_ -> (match args with _::_::rest -> client_pause (Some c.pc.pc_id) rest | _ -> Resp.Error "ERR syntax error")
@@ -2619,7 +2624,8 @@ let rec exec_conn c args=
  |"CLIENT"::"CACHING"::_ -> (match args with _::_::rest -> client_caching c rest | _ -> Resp.Error "ERR syntax error")
  |"CLIENT"::"NO-EVICT"::_ -> (match args with [_;_;mode] -> (match String.uppercase_ascii mode with "ON" -> c.no_evict<-true; Resp.Simple "OK" | "OFF" -> c.no_evict<-false; Resp.Simple "OK" | _ -> Resp.Error "ERR syntax error") | _ -> Resp.Error "ERR syntax error")
  |"CLIENT"::"NO-TOUCH"::_ -> (match args with [_;_;mode] -> (match String.uppercase_ascii mode with "ON" -> c.no_touch<-true; Resp.Simple "OK" | "OFF" -> c.no_touch<-false; Resp.Simple "OK" | _ -> Resp.Error "ERR syntax error") | _ -> Resp.Error "ERR syntax error")
- |"RESET"::_ -> c.no_evict<-false;c.no_touch<-false;c.tracking<-false;c.track_keys<-[];c.caching_next<-None;c.cname<-None;c.in_multi<-false;c.queue<-[];c.watched<-[];Resp.Simple "RESET"
+ |"CLIENT"::"SETINFO"::_ -> (match args with [_;_;attr;v] -> (match String.uppercase_ascii attr with "LIB-NAME" when valid_lib_value v -> c.lib_name<-v; Resp.Simple "OK" | "LIB-VER" when valid_lib_value v -> c.lib_ver<-v; Resp.Simple "OK" | _ -> Resp.Error "ERR syntax error") | _ -> Resp.Error "ERR syntax error")
+ |"RESET"::_ -> c.lib_name<-"";c.lib_ver<-"";c.no_evict<-false;c.no_touch<-false;c.tracking<-false;c.track_keys<-[];c.caching_next<-None;c.cname<-None;c.in_multi<-false;c.queue<-[];c.watched<-[];Resp.Simple "RESET"
  |_ ->
    tracking_record_read c args;
    let r = match pubsub_exec c.pc args with
