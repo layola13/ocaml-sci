@@ -534388,7 +534388,7 @@ let test_unix_spawn () =
     \    store cfg+4, 9999 as i32\n    store cfg+32, 0 as i32\n\
     \    pid = call @sa_unix_spawn(&TRUEP, 9, &argv, 1, &np, 0, &cfg)\n\
     \    c = call @chk(pid, -9)\n    cnt = add cnt, c\n    !c\n    !pid\n\
-    \    store cfg+4, -1 as i32\n    store cfg+12, 16 as u32\n\
+    \    store cfg+4, -1 as i32\n    store cfg+12, 32 as u32\n\
     \    pid = call @sa_unix_spawn(&TRUEP, 9, &argv, 1, &np, 0, &cfg)\n\
     \    c = call @chk(pid, -22)\n    cnt = add cnt, c\n    !c\n    !pid\n\
     \    store cfg+12, 1 as u32\n    store cfg+32, 5 as i32\n\
