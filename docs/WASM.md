@@ -1593,3 +1593,48 @@ test_wasm 76/76，
 缺口 0。契约项仍等
 裁决。详见
 RESULT-WASM-UNIT95.md。
+
+## unit96 emit code 热点
+
+96a 定价：code 471
+（423 输入聚合 ms）
+= peephole 154
+（decode 102）+
+analyses 121 + whole
+86（失败 34 次，
+即真实发射）；
+code 外 site_count
+88、returns_owning
+33。owning 全局
+2619 次 67ms；
+site_count 阈值
+从未提前达成，
+早退无收益。
+96b site_count 单
+扫描，无 Release
+函数跳 owning/fresh，
+88→62。
+96c owning_regs_of
+融合扫描去 body
+列表，owning 总耗时
+57→35。
+96d peephole decode
+单字节 LEB 快路径+
+skip_leb+数组预
+尺寸，decode
+101→79。
+96e infer_reg_prims
+单 pass（first-set-
+wins 证明），prims
+18→11。
+96f uleb/sleb 小值
+快路径，code
+434→424。
+总账 code 471→424、
+site_count 88→49。
+发射字节哈希全程
+不变，普查 1942/1942，
+test_wasm 76/76，
+缺口 0。契约项仍等
+裁决。详见
+RESULT-WASM-UNIT96.md。
