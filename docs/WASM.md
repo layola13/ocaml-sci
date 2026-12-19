@@ -1555,3 +1555,41 @@ code ~68ms。发射字节
 76/76，缺口 0。契约项
 仍等裁决。详见
 RESULT-WASM-UNIT94.md。
+
+## unit95 load flatten 与 verify
+
+定价：string_index
+load 74（classify
+50/15892 行）+ verify
+35（process ~30）；
+963 load 106
+（check_forbidden 37 /
+collect_macros 23-28 /
+collect_file 30）。
+95b classify 热路径：
+emit_lines 预计算 t
+去双 strip+trim、
+starts_word/starts_
+with/split_ws/trim
+免分配、fold_defs
+惰性 Buffer，classify
+50→30、load 74→51。
+95c check_forbidden
+无分配重写、collect_
+macros/defs 首字符
+快路径、read 融合、
+collect_file fold，
+963 load 91→85。
+95d referee rows
+IntMap→稠密数组，
+verify 35→16（963
+小函数 2.3→3.8 披露）。
+examples check 总和
+3713→3275ms，963
+build 128→108ms。
+发射字节哈希全程
+不变，普查 1942/1942，
+test_wasm 76/76，
+缺口 0。契约项仍等
+裁决。详见
+RESULT-WASM-UNIT95.md。
