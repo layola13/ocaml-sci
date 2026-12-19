@@ -67,23 +67,18 @@ let tm_classify_body = ref 0.0
 
 let read_file_lines path =
   let t_io0 = if prof_on then Unix.gettimeofday () else 0.0 in
-  let ic =
-    try open_in_bin path with
-    | Sys_error _ ->
+  let content =
+    try Util.read_path_capped path with
+    | Unix.Unix_error _ ->
         Trap.raise_report
           (Trap.make Trap.Import_resolution_failed
              ~message:(Printf.sprintf "cannot open '%s'" path)
              ~file:path ~hint:"check the @import path or SA_PATH" ())
-  in
-  let content =
-    try Util.read_channel_capped ic path with
     | Sys_error msg ->
-        (try close_in ic with _ -> ());
         Trap.raise_report
           (Trap.make Trap.Import_resolution_failed ~message:msg ~file:path
              ~hint:"split the file or raise SA_MAX_SOURCE_BYTES" ())
   in
-  close_in ic;
   if prof_on then begin
     let now = Unix.gettimeofday () in
     tm_read_io := !tm_read_io +. (now -. t_io0);
