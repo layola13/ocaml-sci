@@ -795,7 +795,7 @@ let command_keys args =
        | "MULTI" | "EXEC" | "DISCARD" | "UNWATCH" | "SUBSCRIBE"
        | "PSUBSCRIBE" | "UNSUBSCRIBE" | "PUNSUBSCRIBE" | "PUBLISH"
        | "PUBSUB" | "SLOWLOG" | "CONFIG" | "KEYS" | "SCAN" | "LASTSAVE"
-       | "BGSAVE" | "SAVE" | "FUNCTION" | "SCRIPT"), _ -> Some []
+       | "BGSAVE" | "SAVE" | "FUNCTION" | "SCRIPT" | "ACL"), _ -> Some []
      | ("MGET" | "DEL" | "UNLINK" | "EXISTS" | "TOUCH" | "WATCH"
        | "SINTER" | "SUNION" | "SDIFF" | "PFCOUNT" | "PFMERGE"
        | "SINTERSTORE" | "SUNIONSTORE" | "SDIFFSTORE"), ks -> Some ks
@@ -960,6 +960,136 @@ let client_pause owner args =
 let client_unpause args =
   match args with
   | [] -> clients_paused := None; Resp.Simple "OK"
+  | _ -> Resp.Error "ERR syntax error"
+(* ACL CAT: Redis ACL categories for the command set this
+   implementation actually executes.  Category names and membership
+   follow Redis (e.g. GET is @read/@string/@fast, SET is
+   @write/@string, FLUSHALL is @keyspace/@write/@slow/@dangerous);
+   commands with subcommands are listed as "cmd|sub" as in Redis.
+   Commands this server does not implement are not listed, so e.g.
+   @scripting is a known category with no members (no scripting
+   engine here).  Member lists are returned sorted. *)
+let acl_categories : (string * string list) list =
+  let sort = List.sort String.compare in
+  List.map (fun (c, ms) -> (c, sort ms))
+  [ ("keyspace",
+     ["copy"; "del"; "dump"; "exists"; "expire"; "expireat"; "expiretime";
+      "flushall"; "flushdb"; "keys"; "memory|usage"; "object|encoding";
+      "object|freq"; "object|help"; "object|idletime"; "object|refcount";
+      "persist"; "pexpire"; "pexpireat"; "pexpiretime"; "pttl";
+      "randomkey"; "rename"; "renamenx"; "restore"; "scan"; "sort";
+      "touch"; "ttl"; "type"; "unlink"]);
+    ("read",
+     ["bitcount"; "bitfield_ro"; "bitpos"; "dbsize"; "dump"; "exists";
+      "geodist"; "geopos"; "geosearch"; "get"; "getbit"; "getrange";
+      "hexists"; "hexpiretime"; "hget"; "hgetall"; "hkeys"; "hlen";
+      "hmget"; "hpttl"; "hrandfield"; "hscan"; "httl"; "hvals"; "keys";
+      "lcs"; "lindex"; "llen"; "lpos"; "lrange"; "memory|usage"; "mget";
+      "object|encoding"; "object|freq"; "object|idletime";
+      "object|refcount"; "pfcount"; "pttl"; "randomkey"; "scan"; "scard";
+      "sdiff"; "sinter"; "sintercard"; "sismember"; "smembers";
+      "smismember"; "sort"; "srandmember"; "sscan"; "strlen"; "sunion";
+      "ttl"; "type"; "xinfo"; "xlen"; "xpending"; "xrange"; "xread";
+      "xrevrange"; "zcard"; "zcount"; "zdiff"; "zinter"; "zintercard";
+      "zlexcount"; "zmscore"; "zrandmember"; "zrange"; "zscan"; "zscore"]);
+    ("write",
+     ["append"; "bitfield"; "bitop"; "copy"; "del"; "expire"; "expireat";
+      "flushall"; "flushdb"; "geoadd"; "geosearchstore"; "getdel";
+      "getex"; "getset"; "hdel"; "hexpire"; "hgetdel"; "hgetex";
+      "hincrby"; "hincrbyfloat"; "hpersist"; "hset"; "hsetex"; "hsetnx";
+      "incr"; "incrby"; "incrbyfloat"; "decr"; "decrby"; "linsert";
+      "lmove"; "lmpop"; "lpop"; "lpush"; "lpushx"; "lrem"; "lset";
+      "ltrim"; "mset"; "msetnx"; "persist"; "pexpire"; "pexpireat";
+      "pfadd"; "pfmerge"; "psetex"; "rename"; "renamenx"; "restore";
+      "rpop"; "rpoplpush"; "rpush"; "rpushx"; "sadd"; "sdiffstore";
+      "set"; "setbit"; "setex"; "setnx"; "setrange"; "sinterstore";
+      "smove"; "spop"; "srem"; "sunionstore"; "unlink"; "xack"; "xadd";
+      "xautoclaim"; "xclaim"; "xdel"; "xgroup"; "xreadgroup"; "xsetid";
+      "xtrim"; "zadd"; "zincrby"; "zinterstore"; "zmpop"; "zpopmax";
+      "zpopmin"; "zrangestore"; "zrem"; "zunionstore"; "brpoplpush"]);
+    ("set",
+     ["sadd"; "scard"; "sdiff"; "sdiffstore"; "sinter"; "sintercard";
+      "sinterstore"; "sismember"; "smembers"; "smismember"; "smove";
+      "spop"; "srandmember"; "srem"; "sscan"; "sunion"; "sunionstore"]);
+    ("sortedset",
+     ["zadd"; "zcard"; "zcount"; "zdiff"; "zdiffstore"; "zincrby";
+      "zinter"; "zintercard"; "zinterstore"; "zlexcount"; "zmpop";
+      "zmscore"; "zpopmax"; "zpopmin"; "zrandmember"; "zrange";
+      "zrangestore"; "zrem"; "zrevrange"; "zscan"; "zscore"; "zunion";
+      "zunionstore"]);
+    ("list",
+     ["brpoplpush"; "lindex"; "linsert"; "llen"; "lmove"; "lmpop";
+      "lpop"; "lpos"; "lpush"; "lpushx"; "lrange"; "lrem"; "lset";
+      "ltrim"; "rpop"; "rpoplpush"; "rpush"; "rpushx"]);
+    ("hash",
+     ["hdel"; "hexists"; "hexpire"; "hexpiretime"; "hget"; "hgetall";
+      "hgetdel"; "hgetex"; "hincrby"; "hincrbyfloat"; "hkeys"; "hlen";
+      "hmget"; "hpersist"; "hpttl"; "hrandfield"; "hscan"; "hset";
+      "hsetex"; "hsetnx"; "httl"; "hvals"]);
+    ("string",
+     ["append"; "decr"; "decrby"; "get"; "getdel"; "getex"; "getrange";
+      "getset"; "incr"; "incrby"; "incrbyfloat"; "lcs"; "mget"; "mset";
+      "msetnx"; "psetex"; "set"; "setex"; "setnx"; "setrange"; "strlen"]);
+    ("bitmap",
+     ["bitcount"; "bitfield"; "bitfield_ro"; "bitop"; "bitpos";
+      "getbit"; "setbit"]);
+    ("hyperloglog", ["pfadd"; "pfcount"; "pfmerge"]);
+    ("geo",
+     ["geoadd"; "geodist"; "geopos"; "geosearch"; "geosearchstore"]);
+    ("stream",
+     ["xack"; "xadd"; "xautoclaim"; "xclaim"; "xdel"; "xgroup";
+      "xinfo"; "xlen"; "xpending"; "xrange"; "xread"; "xreadgroup";
+      "xrevrange"; "xsetid"; "xtrim"]);
+    ("pubsub",
+     ["psubscribe"; "publish"; "pubsub|channels"; "pubsub|help";
+      "pubsub|numpat"; "pubsub|numsub"; "punsubscribe"; "subscribe";
+      "unsubscribe"]);
+    ("admin",
+     ["acl|cat"; "bgsave"; "client|kill"; "client|list"; "client|pause";
+      "client|unblock"; "client|unpause"; "command"; "config|get";
+      "config|help"; "config|set"; "dbsize"; "info"; "lastsave";
+      "memory|doctor"; "memory|help"; "memory|malloc-stats";
+      "memory|purge"; "memory|stats"; "slowlog|get"; "slowlog|help";
+      "slowlog|len"; "slowlog|reset"; "time"]);
+    ("fast",
+     ["auth"; "client|getname"; "client|id"; "client|setname"; "echo";
+      "exists"; "get"; "getbit"; "hello"; "hexists"; "hget"; "hlen";
+      "incr"; "incrby"; "llen"; "ping"; "pttl"; "quit"; "reset";
+      "scard"; "select"; "setbit"; "sismember"; "strlen"; "ttl";
+      "type"; "zcard"; "zscore"]);
+    ("slow",
+     ["acl|cat"; "bgsave"; "bitcount"; "bitop"; "client|kill";
+      "client|list"; "command"; "config|get"; "config|set"; "flushall";
+      "flushdb"; "geosearch"; "hgetall"; "hkeys"; "hscan"; "hvals";
+      "info"; "keys"; "lrange"; "memory|doctor"; "memory|malloc-stats";
+      "memory|purge"; "memory|stats"; "memory|usage"; "mget"; "mset";
+      "pubsub|channels"; "scan"; "sdiff"; "sinter"; "smembers";
+      "sort"; "sscan"; "sunion"; "xinfo"; "xrange"; "xread"; "xrevrange";
+      "zrange"; "zscan"; "zunion"]);
+    ("blocking", ["brpoplpush"; "xread"; "xreadgroup"]);
+    ("dangerous",
+     ["acl|cat"; "bgsave"; "client|kill"; "config|get"; "config|set";
+      "flushall"; "flushdb"; "keys"; "slowlog|reset"; "sort"]);
+    ("connection",
+     ["auth"; "client|getname"; "client|help"; "client|id";
+      "client|info"; "client|kill"; "client|list"; "client|pause";
+      "client|reply"; "client|setinfo"; "client|setname";
+      "client|tracking"; "client|unblock"; "client|unpause"; "echo";
+      "hello"; "ping"; "quit"; "reset"; "select"]);
+    ("transaction", ["discard"; "exec"; "multi"; "unwatch"; "watch"]);
+    ("scripting", []) ]
+let acl_cat args =
+  let bulk_list xs =
+    Resp.Array (Some (List.map (fun x -> Resp.Bulk (Some x)) xs)) in
+  match args with
+  | [] -> bulk_list (List.map fst acl_categories)
+  | [cat] ->
+    (match List.assoc_opt (String.lowercase_ascii cat) acl_categories with
+     | Some members -> bulk_list members
+     | None ->
+       Resp.Error (Printf.sprintf
+         "ERR Unknown category '%s'. Try ACL CAT without arguments to list all the available categories"
+         cat))
   | _ -> Resp.Error "ERR syntax error"
 let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k::_ -> ignore (expired k); purge_hexpiry k | _ -> ()); match List.map String.uppercase_ascii args, args with
  | "PING"::_, [_] -> Resp.Simple "PONG"
@@ -1595,6 +1725,8 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
    Gc.compact (); Resp.Simple "OK"
  | "MEMORY"::"HELP"::_, [_;_] -> Resp.Array (Some (List.map (fun s->Resp.Bulk (Some s)) ["MEMORY <subcommand> [<arg> ...]. Subcommands are:";"DOCTOR\n    Return a memory problems report.";"HELP\n    Return this help.";"MALLOC-STATS\n    Return allocator internal stats.";"PURGE\n    Ask the allocator to release free memory.";"STATS\n    Return memory usage details.";"USAGE <key> [SAMPLES <count>]\n    Return the memory usage in bytes of a key."]))
  | "MEMORY"::_, _ -> Resp.Error "ERR syntax error"
+ | "ACL"::"CAT"::_, _::_::rest -> acl_cat rest
+ | "ACL"::_, _ -> Resp.Error "ERR syntax error"
  | "SLOWLOG"::_, _ -> Resp.Array (Some [])
  | "CONFIG"::"GET"::_, _::_::pat::[] ->
    let params = [ ("maxmemory-policy", !maxmemory_policy);

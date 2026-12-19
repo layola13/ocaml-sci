@@ -1840,4 +1840,58 @@ check "memory-help-strong" (
   && (match Store.exec ["MEMORY"; "HELP"; "x"; "y"] with Resp.Error _ -> true | _ -> false)
   && (match Store.exec ["MEMORY"] with Resp.Error _ -> true | _ -> false)
   && (match Store.exec ["MEMORY"; "BOGUS"] with Resp.Error _ -> true | _ -> false));
+check "acl-cat-strong" (
+  let cats = match Store.exec ["ACL"; "CAT"] with
+    | Resp.Array (Some xs) ->
+      List.map (function Resp.Bulk (Some x) -> x | _ -> "?") xs
+    | _ -> [] in
+  let members cat = match Store.exec ["ACL"; "CAT"; cat] with
+    | Resp.Array (Some xs) ->
+      List.map (function Resp.Bulk (Some x) -> x | _ -> "?") xs
+    | _ -> ["<error>"] in
+  let has cat cmd = List.mem cmd (members cat) in
+  let sorted xs = xs = List.sort String.compare xs in
+  let no_dups xs =
+    List.length xs = List.length (List.sort_uniq String.compare xs) in
+  (* the 21 Redis categories, in Redis order, case-insensitive *)
+  cats = ["keyspace"; "read"; "write"; "set"; "sortedset"; "list";
+          "hash"; "string"; "bitmap"; "hyperloglog"; "geo"; "stream";
+          "pubsub"; "admin"; "fast"; "slow"; "blocking"; "dangerous";
+          "connection"; "transaction"; "scripting"]
+  && Store.exec ["acl"; "cat"] = Store.exec ["ACL"; "CAT"]
+  && members "STRING" = members "string"
+  && members "String" = members "string"
+  (* every listed category resolves; members sorted, unique, lowercase *)
+  && List.for_all (fun c ->
+       let ms = members c in
+       ms <> ["<error>"] && sorted ms && no_dups ms
+       && List.for_all (fun m -> m = String.lowercase_ascii m) ms) cats
+  (* known Redis memberships, and read/write are disjoint on samples *)
+  && has "string" "get" && has "string" "set" && has "read" "get"
+  && not (has "read" "set") && has "write" "set" && not (has "write" "get")
+  && has "fast" "ping" && has "connection" "ping"
+  && has "dangerous" "flushall" && has "dangerous" "keys"
+  && has "keyspace" "flushall" && has "slow" "flushall"
+  && has "hash" "hset" && has "list" "lpush" && has "set" "sadd"
+  && has "sortedset" "zadd" && has "bitmap" "bitcount"
+  && has "hyperloglog" "pfadd" && has "geo" "geoadd"
+  && has "stream" "xadd" && has "pubsub" "publish"
+  && has "blocking" "xread" && has "transaction" "multi"
+  && has "admin" "acl|cat" && has "slow" "acl|cat"
+  (* no scripting engine here: category known but empty, not an error *)
+  && members "scripting" = []
+  (* unknown category: Redis-style error naming the category *)
+  && (match Store.exec ["ACL"; "CAT"; "boguscat"] with
+      | Resp.Error e ->
+        let sub = "Unknown category 'boguscat'" in
+        let rec go i =
+          i + String.length sub <= String.length e
+          && (String.sub e i (String.length sub) = sub || go (i + 1)) in
+        go 0
+      | _ -> false)
+  (* arity / unknown subcommand errors *)
+  && (match Store.exec ["ACL"; "CAT"; "string"; "extra"] with
+      | Resp.Error _ -> true | _ -> false)
+  && (match Store.exec ["ACL"] with Resp.Error _ -> true | _ -> false)
+  && (match Store.exec ["ACL"; "BOGUS"] with Resp.Error _ -> true | _ -> false));
 print_endline "redis tests OK"
