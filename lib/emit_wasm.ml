@@ -2680,6 +2680,72 @@ let collect_regs (sig_ : func_sig) (insts : instruction list) =
     insts;
   List.rev !order
 
+(* unit 114d: collect_regs order plus intern ids, seen as a
+   bool array over ids (names already interned) *)
+let collect_reg_ids it (sig_ : func_sig) (insts : instruction list) =
+  let seen = Array.make (intern_size it) false in
+  let order = ref [] in
+  let add r =
+    let i = id_of it r in
+    if not seen.(i) then begin
+      seen.(i) <- true;
+      order := (r, i) :: !order
+    end
+  in
+  List.iter (fun p -> add p.pname) sig_.params;
+  let add_value = function Reg r -> add r | _ -> () in
+  List.iter
+    (fun inst ->
+       match inst.body with
+       | Alloc { dst; size; _ } -> add dst; add_value size
+       | Load { dst; base; _ } -> add dst; add base
+       | Store { base; value; _ } -> add base; add_value value
+       | Atomic_load { dst; base; _ } -> add dst; add base
+       | Atomic_store { base; value; _ } -> add base; add_value value
+       | Cmpxchg { dst; ok; base; expected; new_value; _ } ->
+           add dst;
+           (match ok with Some r -> add r | None -> ());
+           add base; add_value expected; add_value new_value
+       | Atomic_rmw { dst; base; value; _ } -> add dst; add base; add_value value
+       | Borrow { dst; src; _ } -> add dst; add src
+       | Move_inst r | Release r -> add r
+       | Assign { dst; src } -> add dst; add_value src
+       | Op { dst; a; b; c; _ } ->
+           add dst; add_value a;
+           (match b with Some v -> add_value v | None -> ());
+           (match c with Some v -> add_value v | None -> ())
+       | Ptr_add { dst; base; off } -> add dst; add base; add_value off
+       | Br { cond; _ } -> add cond
+       | Br_null { reg; _ } -> add reg
+       | Call { dst; args; _ } ->
+           (match dst with Some r -> add r | None -> ());
+           List.iter (fun arg -> add_value arg.aval) args
+       | Call_indirect { dst; fn; args; _ } ->
+           (match dst with Some r -> add r | None -> ());
+           add_value fn;
+           List.iter (fun arg -> add_value arg.aval) args
+       | Try_op { dst; src } -> add dst; add src
+       | Try_bare r -> add r
+       | Panic v -> add_value v
+       | Panic_msg { code; msg; len } ->
+           add_value code;
+           (match msg with Some v -> add_value v | None -> ());
+           (match len with Some v -> add_value v | None -> ())
+       | Return (Some v) -> add_value v
+       | Raw_cast { dst; src } | Assume_safe { dst; src } -> add dst; add src
+       | Assume_borrow { dst; src; _ } -> add dst; add src
+       | Transfer { container; value_reg } -> add container; add value_reg
+       | Memcpy { dst; src; n } | Memmove { dst; src; n } ->
+           add_value dst; add_value src; add_value n
+       | Memset { dst; val_byte; n } ->
+           add_value dst; add_value val_byte; add_value n
+       | Rdtsc r -> add r
+       | _ -> ())
+    insts;
+  let pairs = List.rev !order in
+  (List.map fst pairs, List.map snd pairs)
+
+
 let intern_ensure it (sig_ : func_sig) insts =
   (* unit 114: same register positions as collect_regs, but
      intern directly (no order list / seen table allocation) *)
@@ -3940,7 +4006,7 @@ let rewrite_copies it lay returns_owning (sig_ : func_sig) insts =
    escaped by the store itself, so the assign alias is escaped
    too and dst's release stays a no-op, exactly as for the
    load it replaces. *)
-let rewrite_store_load fallible_regs insts =
+let rewrite_store_load it fallible_regs insts =
   let last_store = ref None in
   let clear () = last_store := None in
   List.map
@@ -3950,12 +4016,12 @@ let rewrite_store_load fallible_regs insts =
          | Load { dst; base; offset; ty; is_take = false }
            when ty = I64 (* U64 load: assign would lose the
                             unsigned prim (census 388/389) *)
-                && not (Hashtbl.mem fallible_regs base) ->
+                && not fallible_regs.(id_of it base) ->
              (match !last_store with
               | Some (b, o, value)
                 when b = base && o = offset
                      && (match value with
-                         | Reg r -> not (Hashtbl.mem fallible_regs r)
+                         | Reg r -> not fallible_regs.(id_of it r)
                          | Imm _ | Imm_u _ -> true
                          | _ -> false) ->
                   if dst = base
@@ -5352,14 +5418,20 @@ let emit_function it m lay type_index_of returns_owning alloc_helper
      store-load rewrite, which must not forward fallible values;
      the rewrite only turns loads into assigns of non-fallible
      values, so the set stays valid for the rewritten form) *)
-  let fallible_regs = Hashtbl.create 8 in
-  let mark r = Hashtbl.replace fallible_regs r true in
+  let fallible_regs = Array.make (intern_size it) false in
+  let n_fallible = ref 0 in
+  let mark r =
+    let i = id_of it r in
+    if not fallible_regs.(i) then begin
+      fallible_regs.(i) <- true; incr n_fallible
+    end
+  in
   (* unit 93c: monotone fixpoint early exit, 4-pass cap retained *)
   let fallible_pass = ref 0 in
   let fallible_continue = ref true in
   while !fallible_continue && !fallible_pass < 4 do
     incr fallible_pass;
-    let fallible_before = Hashtbl.length fallible_regs in
+    let fallible_before = !n_fallible in
     List.iter
       (fun inst ->
          match inst.body with
@@ -5372,16 +5444,16 @@ let emit_function it m lay type_index_of returns_owning alloc_helper
               | Some cs when cs.return_fallible -> mark r
               | _ -> ())
          | Assign { dst; src = Reg r } ->
-             if Hashtbl.mem fallible_regs r then mark dst
+             if fallible_regs.(id_of it r) then mark dst
          | Borrow { dst; src; _ } | Raw_cast { dst; src }
          | Assume_safe { dst; src } | Assume_borrow { dst; src; _ } ->
-             if Hashtbl.mem fallible_regs src then mark dst
+             if fallible_regs.(id_of it src) then mark dst
          | _ -> ())
       insts;
-    if Hashtbl.length fallible_regs = fallible_before then
+    if !n_fallible = fallible_before then
       fallible_continue := false
   done;
-  let insts = rewrite_store_load fallible_regs insts in
+  let insts = rewrite_store_load it fallible_regs insts in
   profile_since 1 prof_t0;
   let prof_t0 = Sys.time () in
   (* split into label segments *)
@@ -5415,15 +5487,15 @@ let emit_function it m lay type_index_of returns_owning alloc_helper
   let prof_t0 = Sys.time () in
   if Sys.getenv_opt "SA_WASM_AUDIT" <> None then
     audit_loops segment_of_label segments;
-  let regs = collect_regs sig_ insts in
+  let (regs, reg_ids) = collect_reg_ids it sig_ insts in
   (* unit 91c: shared __dvi_ locals for guard-branch leaf inline
      bodies (only in functions that call_indirect) *)
-  let regs =
+  let (regs, reg_ids) =
     if not (List.exists
               (fun inst -> match inst.body with
                  | Call_indirect _ -> true | _ -> false)
               insts)
-    then regs
+    then (regs, reg_ids)
     else begin
       let extra = ref [] in
       Hashtbl.iter
@@ -5447,12 +5519,13 @@ let emit_function it m lay type_index_of returns_owning alloc_helper
                 | _ -> ())
              cands)
         lay.devirt;
-      regs @ List.rev !extra
+      let extra = List.rev !extra in
+      intern_add_regs it extra;
+      (regs @ extra, reg_ids @ List.map (id_of it) extra)
     end
   in
-  intern_add_regs it regs;
   let local_index = Array.make (intern_size it) (-1) in
-  List.iteri (fun i r -> local_index.(id_of it r) <- i) regs;
+  List.iteri (fun i id -> local_index.(id) <- i) reg_ids;
   profile_since 12 prof_t0;
   let prof_t0 = Sys.time () in
   let reg_prim = infer_reg_prims it lay sig_ insts in
@@ -5460,12 +5533,6 @@ let emit_function it m lay type_index_of returns_owning alloc_helper
   let prof_t0 = Sys.time () in
   let (owning_regs, fresh_regs) =
     owning_fresh_of it lay returns_owning sig_ segments insts in
-  (* unit 114c: fallible set (string table for the store-load
-     rewrite above) as an id array for fctx *)
-  let fallible_arr = Array.make (intern_size it) false in
-  Hashtbl.iter
-    (fun r _ -> fallible_arr.(id_of it r) <- true) fallible_regs;
-  let fallible_regs = fallible_arr in
   profile_since 13 prof_t0;
   let prof_t0 = Sys.time () in
   let defined_regs = Array.make (intern_size it) false in
@@ -5517,14 +5584,17 @@ let emit_function it m lay type_index_of returns_owning alloc_helper
   let has_cmpxchg_ok = !has_cmpxchg_ok in
   let has_indirect = !has_indirect in
   let has_branch = !has_branch in
-  let status_regs =
-    List.filter (fun r -> arr_mem it fallible_regs r) regs
+  let status_pairs =
+    List.filter
+      (fun (_, id) -> id < Array.length fallible_regs && fallible_regs.(id))
+      (List.combine regs reg_ids)
   in
+  let status_regs = List.map fst status_pairs in
   let n_params = List.length sig_.params in
   let status_base = List.length regs in
   let status_index = Array.make (intern_size it) (-1) in
   List.iteri
-    (fun i r -> status_index.(id_of it r) <- status_base + i) status_regs;
+    (fun i (_, id) -> status_index.(id) <- status_base + i) status_pairs;
   (* scratch locals only when this function emits the inline bodies
      that use them (unit 20: helper call sites need none) *)
   let need_aux = has_alloc || has_inline_release in
