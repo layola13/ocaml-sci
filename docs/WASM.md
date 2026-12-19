@@ -2518,3 +2518,23 @@ A/B si_check -1.5%/-1.0%、si_build
 哈希不变。普查 1942/1942，
 test_wasm 76/76，缺口 0。契约项仍等
 裁决。详见 RESULT-WASM-UNIT144.md。
+
+## unit145 自选热点
+
+定价：si classify 28.4（assign_call
+15.5 最大单项）、963 collect_file
+14.4（read_split 7.6、forbidden 7.0、
+macros 4.5）。落地：ca_scan 与 arg
+build 融合（ca_scan_build，嵌套/引号
+args 原地 span build；定价例无此形态，
+平坦披露）；int 操作数 span 快路径
+（int_span_value，call 参免 sub+
+parse_value 全程，parse_value 内覆盖
+op 路径；cast/float/text fallthrough）。
+累计 A/B si_check -3.0%/反序基线慢
+3.2% 方向一致、si_build -2.6%、
+963_check -2.0%。探针 47 例逐字同。
+examples186 705,535B 哈希不变。普查
+1942/1942，test_wasm 76/76，缺口 0。
+契约项仍等裁决。详见
+RESULT-WASM-UNIT145.md。
