@@ -10,12 +10,16 @@ let hlls:(string,(string,unit)Hashtbl.t)Hashtbl.t=Hashtbl.create 64
 let streams:(string,((int64*int64)*string list) list ref)Hashtbl.t=Hashtbl.create 64
 let groups:((string*string),string list ref)Hashtbl.t=Hashtbl.create 16
 let expiry:(string,float)Hashtbl.t=Hashtbl.create 64
+(* Per-hash-field expiry (HSETEX EX/PX/...): (key,field) -> deadline. *)
+let hexpiry:((string*string),float)Hashtbl.t=Hashtbl.create 64
+let clear_hexpiry k = Hashtbl.filter_map_inplace (fun (kk,_) t -> if kk=k then None else Some t) hexpiry
+let purge_hexpiry k = (match Hashtbl.find_opt hashes k with Some h -> let now=Unix.gettimeofday() in Hashtbl.filter_map_inplace (fun (kk,f) t -> if kk=k && t<=now then (Hashtbl.remove h f; None) else Some t) hexpiry; if Hashtbl.length h=0 then (Hashtbl.remove hashes k; clear_hexpiry k) | None -> ())
 let watched:((string*string option) list) ref=ref []
 let tbl : (string,string) Hashtbl.t = Hashtbl.create 1024
-let expired k = match Hashtbl.find_opt expiry k with Some t when t <= Unix.gettimeofday() -> Hashtbl.remove tbl k; Hashtbl.remove hashes k; Hashtbl.remove lists k; Hashtbl.remove sets k; Hashtbl.remove zsets k; Hashtbl.remove hlls k; Hashtbl.remove streams k; Hashtbl.remove expiry k; true | _ -> false
+let expired k = match Hashtbl.find_opt expiry k with Some t when t <= Unix.gettimeofday() -> Hashtbl.remove tbl k; Hashtbl.remove hashes k; Hashtbl.remove lists k; Hashtbl.remove sets k; Hashtbl.remove zsets k; Hashtbl.remove hlls k; Hashtbl.remove streams k; Hashtbl.remove expiry k; clear_hexpiry k; true | _ -> false
 let wrong="WRONGTYPE Operation against a key holding the wrong kind of value"
 let exists k = Hashtbl.mem tbl k || Hashtbl.mem hashes k || Hashtbl.mem lists k || Hashtbl.mem sets k || Hashtbl.mem zsets k || Hashtbl.mem hlls k || Hashtbl.mem streams k
-let remove_all k = Hashtbl.remove tbl k; Hashtbl.remove hashes k; Hashtbl.remove lists k; Hashtbl.remove sets k; Hashtbl.remove zsets k; Hashtbl.remove hlls k; Hashtbl.remove streams k; Hashtbl.remove expiry k
+let remove_all k = Hashtbl.remove tbl k; Hashtbl.remove hashes k; Hashtbl.remove lists k; Hashtbl.remove sets k; Hashtbl.remove zsets k; Hashtbl.remove hlls k; Hashtbl.remove streams k; Hashtbl.remove expiry k; clear_hexpiry k
 (* Redis GEO: members live in a zset whose score is the 52-bit geohash
    (26 bits longitude interleaved with 26 bits latitude). *)
 let geo_lat_min = -85.05112878
@@ -62,10 +66,11 @@ let copy_entry a b =
   (match Hashtbl.find_opt zsets a with Some h -> Hashtbl.replace zsets b (Hashtbl.copy h) | None -> ());
   (match Hashtbl.find_opt hlls a with Some h -> Hashtbl.replace hlls b (Hashtbl.copy h) | None -> ());
   (match Hashtbl.find_opt streams a with Some r -> Hashtbl.replace streams b (ref !r) | None -> ());
-  (match Hashtbl.find_opt expiry a with Some t -> Hashtbl.replace expiry b t | None -> ())
+  (match Hashtbl.find_opt expiry a with Some t -> Hashtbl.replace expiry b t | None -> ());
+  Hashtbl.iter (fun (kk,f) t -> if kk=a then Hashtbl.replace hexpiry (b,f) t) hexpiry
 let xpending k g = let pel=(match Hashtbl.find_opt groups (k,g) with Some r -> !r | None -> []) in Resp.Array (Some [Resp.Int (Int64.of_int (List.length pel));Resp.Bulk (List.nth_opt pel 0);Resp.Bulk (List.nth_opt (List.rev pel) 0);Resp.Array (Some [])])
 let xread args = match args with _::"STREAMS"::k::last::_ -> (match Hashtbl.find_opt streams k with Some r -> let entries=List.filter (fun ((ms,seq),_) -> Printf.sprintf "%Ld-%Ld" ms seq > last) !r in if entries=[] then Resp.Array None else Resp.Array (Some [Resp.Array (Some [Resp.Bulk (Some k);Resp.Array (Some (List.map (fun ((ms,seq),f)->Resp.Array (Some [Resp.Bulk (Some (Printf.sprintf "%Ld-%Ld" ms seq));Resp.Array (Some (List.map (fun x->Resp.Bulk (Some x)) f))])) entries))])]) | None -> Resp.Array None) | _ -> Resp.Array None
-let exec args = (match args with _::k::_ -> ignore (expired k) | _ -> ()); match List.map String.uppercase_ascii args, args with
+let exec args = (match args with _::k::_ -> ignore (expired k); purge_hexpiry k | _ -> ()); match List.map String.uppercase_ascii args, args with
  | "PING"::_, _ -> Resp.Simple "PONG"
  | "ECHO"::_, _::v::_ -> Resp.Bulk (Some v)
  | "SET"::_, _::k::v::rest ->
@@ -154,7 +159,7 @@ let exec args = (match args with _::k::_ -> ignore (expired k) | _ -> ()); match
  | "INCR"::_, _::k::_ ->
    (match Hashtbl.find_opt tbl k with Some v when (try ignore (Int64.of_string v); false with _->true) -> Resp.Error "ERR value is not an integer or out of range" | _ -> let cur=match Hashtbl.find_opt tbl k with None->0L|Some v->Int64.of_string v in let nv=Int64.add cur 1L in Hashtbl.replace tbl k (Int64.to_string nv); Resp.Int nv)
  | "TYPE"::_, _::k::_ -> Resp.Simple (if Hashtbl.mem tbl k || Hashtbl.mem hlls k then "string" else if Hashtbl.mem hashes k then "hash" else if Hashtbl.mem lists k then "list" else if Hashtbl.mem sets k then "set" else if Hashtbl.mem zsets k then "zset" else if Hashtbl.mem streams k then "stream" else "none")
- | "HSET"::_, _::k::rest -> let h = match Hashtbl.find_opt hashes k with Some h -> h | None -> let h = Hashtbl.create 16 in Hashtbl.replace hashes k h; h in let rec go n = function f::v::t -> let isnew = not (Hashtbl.mem h f) in Hashtbl.replace h f v; go (n + if isnew then 1 else 0) t | _ -> n in Resp.Int (Int64.of_int (go 0 rest))
+ | "HSET"::_, _::k::rest -> let h = match Hashtbl.find_opt hashes k with Some h -> h | None -> let h = Hashtbl.create 16 in Hashtbl.replace hashes k h; h in let rec go n = function f::v::t -> let isnew = not (Hashtbl.mem h f) in Hashtbl.replace h f v; Hashtbl.remove hexpiry (k,f); go (n + if isnew then 1 else 0) t | _ -> n in Resp.Int (Int64.of_int (go 0 rest))
  | "HGET"::_, _::k::f::_ -> Resp.Bulk (match Hashtbl.find_opt hashes k with Some h->Hashtbl.find_opt h f|None->None)
  | "LPUSH"::_, _::k::vs -> let r=match Hashtbl.find_opt lists k with Some r->r|None->let r=ref[] in Hashtbl.replace lists k r;r in r:=List.rev vs @ !r; Resp.Int (Int64.of_int (List.length !r))
  | "RPUSH"::_, _::k::vs -> let r=match Hashtbl.find_opt lists k with Some r->r|None->let r=ref[] in Hashtbl.replace lists k r;r in r:=!r@vs; Resp.Int (Int64.of_int (List.length !r))
@@ -258,7 +263,7 @@ let exec args = (match args with _::k::_ -> ignore (expired k) | _ -> ()); match
  | "PTTL"::_, _::k::_ -> (match Hashtbl.find_opt expiry k with Some t when exists k -> Resp.Int (Int64.of_float (max 0. ((t -. Unix.gettimeofday()) *. 1000.))) | _ -> Resp.Int (if exists k then -1L else -2L))
  | "EXPIRETIME"::_, _::k::_ -> (match Hashtbl.find_opt expiry k with Some t when exists k -> Resp.Int (Int64.of_float t) | _ -> Resp.Int (if exists k then -1L else -2L))
  | "PEXPIRETIME"::_, _::k::_ -> (match Hashtbl.find_opt expiry k with Some t when exists k -> Resp.Int (Int64.of_float (t *. 1000.)) | _ -> Resp.Int (if exists k then -1L else -2L))
- | "HDEL"::_, _::k::fs -> Resp.Int (Int64.of_int (match Hashtbl.find_opt hashes k with Some h->let n=List.fold_left (fun a f->if Hashtbl.mem h f then (Hashtbl.remove h f;a+1) else a) 0 fs in if Hashtbl.length h=0 then remove_all k; n|None->0))
+ | "HDEL"::_, _::k::fs -> Resp.Int (Int64.of_int (match Hashtbl.find_opt hashes k with Some h->let n=List.fold_left (fun a f->if Hashtbl.mem h f then (Hashtbl.remove h f;Hashtbl.remove hexpiry (k,f);a+1) else a) 0 fs in if Hashtbl.length h=0 then remove_all k; n|None->0))
  | (("LPOP"|"RPOP") as cmd)::_, _::k::rest ->
    (* LPOP/RPOP key [count]: no count -> bulk/nil; count -> array in pop
       order (nil array for a missing key), count 0 -> empty array. *)
@@ -609,7 +614,7 @@ let exec args = (match args with _::k::_ -> ignore (expired k) | _ -> ()); match
    let collect tbl a = Hashtbl.fold (fun k _ a -> k::a) tbl a in
    let all = collect tbl (collect hashes (collect lists (collect sets (collect zsets (collect hlls (collect streams [])))))) in
    (match all with [] -> Resp.Bulk None | _ -> Resp.Bulk (Some (List.nth all (Random.int (List.length all)))))
- | ("FLUSHDB"|"FLUSHALL")::_, _::rest -> (match List.map String.uppercase_ascii rest with []|["ASYNC"]|["SYNC"]->Hashtbl.clear tbl; Hashtbl.clear hashes; Hashtbl.clear lists; Hashtbl.clear sets; Hashtbl.clear zsets; Hashtbl.clear hlls; Hashtbl.clear streams; Hashtbl.clear expiry; Resp.Simple "OK" | _->Resp.Error ("ERR syntax error"))
+ | ("FLUSHDB"|"FLUSHALL")::_, _::rest -> (match List.map String.uppercase_ascii rest with []|["ASYNC"]|["SYNC"]->Hashtbl.clear tbl; Hashtbl.clear hashes; Hashtbl.clear lists; Hashtbl.clear sets; Hashtbl.clear zsets; Hashtbl.clear hlls; Hashtbl.clear streams; Hashtbl.clear expiry; Hashtbl.clear hexpiry; Resp.Simple "OK" | _->Resp.Error ("ERR syntax error"))
  | "UNLINK"::_, _::ks -> Resp.Int (Int64.of_int (List.fold_left (fun a k->if Hashtbl.mem tbl k then (Hashtbl.remove tbl k;a+1) else a) 0 ks))
  | "TOUCH"::_, _::ks -> Resp.Int (Int64.of_int (List.fold_left (fun a k->if Hashtbl.mem tbl k then a+1 else a) 0 ks))
  | "DUMP"::_, _::k::_ -> Resp.Bulk (Hashtbl.find_opt tbl k)
@@ -1480,7 +1485,77 @@ let exec args = (match args with _::k::_ -> ignore (expired k) | _ -> ()); match
  | "HRANDFIELD"::_, _::k::rest -> (match Hashtbl.find_opt hashes k with Some h -> let fields=Hashtbl.fold (fun x v a->(x,v)::a) h [] in (match rest with [] -> (match fields with (f,_)::_ -> Resp.Bulk (Some f) | [] -> Resp.Bulk None) | cnt::_ -> let n=match int_of_string_opt cnt with Some x->x|None->0 in let picked=List.filteri (fun i _->i<abs n) fields in if List.mem "WITHVALUES" rest then Resp.Array (Some (List.concat_map (fun (f,v)->[Resp.Bulk (Some f);Resp.Bulk (Some v)]) picked)) else Resp.Array (Some (List.map (fun (f,_)->Resp.Bulk (Some f)) picked))) | None -> if Hashtbl.mem tbl k then Resp.Error "WRONGTYPE Operation against a key holding the wrong kind of value" else (match rest with []->Resp.Bulk None|_->Resp.Array (Some [])))
  | "HGETDEL"::_, _::k::"FIELDS"::_::rest -> (match Hashtbl.find_opt hashes k with Some h -> Resp.Array (Some (List.map (fun f -> let v=Hashtbl.find_opt h f in Hashtbl.remove h f; match v with Some x->Resp.Bulk (Some x)|None->Resp.Bulk None) rest)) | None -> Resp.Array (Some (List.map (fun _->Resp.Bulk None) rest)))
  | "HGETEX"::_, _::k::rest -> let fields=(let rec go=function "FIELDS"::_::fs->fs|_::tl->go tl|[]->[] in go rest) in (match Hashtbl.find_opt hashes k with Some h -> Resp.Array (Some (List.map (fun f -> match Hashtbl.find_opt h f with Some x->Resp.Bulk (Some x)|None->Resp.Bulk None) fields)) | None -> if Hashtbl.mem tbl k || Hashtbl.mem lists k || Hashtbl.mem sets k || Hashtbl.mem zsets k then Resp.Error "WRONGTYPE Operation against a key holding the wrong kind of value" else Resp.Array (Some (List.map (fun _->Resp.Bulk None) fields)))
- | "HSETEX"::_, _::k::rest -> if Hashtbl.mem tbl k then Resp.Error "WRONGTYPE Operation against a key holding the wrong kind of value" else let rec find_fields = function "FIELDS"::_::t -> t | _::t -> find_fields t | [] -> [] in let pairs = let rec go = function f::v::t -> (f,v)::go t | _ -> [] in go (find_fields rest) in let h = match Hashtbl.find_opt hashes k with Some h -> h | None -> let h = Hashtbl.create 16 in Hashtbl.replace hashes k h; h in let fnx = List.mem "FNX" rest and fxx = List.mem "FXX" rest in if (fnx && List.exists (fun (f,_) -> Hashtbl.mem h f) pairs) || (fxx && List.exists (fun (f,_) -> not (Hashtbl.mem h f)) pairs) then Resp.Int 0L else (List.iter (fun (f,v) -> Hashtbl.replace h f v) pairs; Resp.Int 1L)
+ | "HSETEX"::_, _::k::rest ->
+   if Hashtbl.mem tbl k || Hashtbl.mem lists k || Hashtbl.mem sets k || Hashtbl.mem zsets k || Hashtbl.mem hlls k || Hashtbl.mem streams k then Resp.Error wrong
+   else
+     let rec parse cond expire = function
+       | x::r when String.uppercase_ascii x = "FNX" -> if cond <> None then `Syntax else parse (Some `Fnx) expire r
+       | x::r when String.uppercase_ascii x = "FXX" -> if cond <> None then `Syntax else parse (Some `Fxx) expire r
+       | x::r when String.uppercase_ascii x = "KEEPTTL" -> if expire <> None then `Syntax else parse cond (Some `Keep) r
+       | x::v::r when String.uppercase_ascii x = "EX" -> if expire <> None then `Syntax else (match float_of_string_opt v with Some sec when sec > 0. -> parse cond (Some (`At (Unix.gettimeofday() +. sec))) r | _ -> `BadExpire)
+       | x::v::r when String.uppercase_ascii x = "PX" -> if expire <> None then `Syntax else (match float_of_string_opt v with Some ms when ms > 0. -> parse cond (Some (`At (Unix.gettimeofday() +. ms /. 1000.))) r | _ -> `BadExpire)
+       | x::v::r when String.uppercase_ascii x = "EXAT" -> if expire <> None then `Syntax else (match float_of_string_opt v with Some ts -> parse cond (Some (`At ts)) r | None -> `BadExpire)
+       | x::v::r when String.uppercase_ascii x = "PXAT" -> if expire <> None then `Syntax else (match float_of_string_opt v with Some ts -> parse cond (Some (`At (ts /. 1000.))) r | None -> `BadExpire)
+       | x::n::r when String.uppercase_ascii x = "FIELDS" ->
+         (match int_of_string_opt n with
+          | Some cnt when cnt > 0 ->
+            let rec pairs acc = function f::v::t -> pairs ((f,v)::acc) t | [] -> Some (List.rev acc) | [_] -> None in
+            (match pairs [] r with Some ps when List.length ps = cnt -> `Ok (cond, expire, ps) | _ -> `Syntax)
+          | _ -> `Syntax)
+       | _ -> `Syntax
+     in (match parse None None rest with
+         | `Syntax -> Resp.Error "ERR syntax error"
+         | `BadExpire -> Resp.Error "ERR invalid expire time in 'hsetex' command"
+         | `Ok (cond, expire, pairs) ->
+           let existing = Hashtbl.find_opt hashes k in
+           let mem f = match existing with Some h -> Hashtbl.mem h f | None -> false in
+           if (cond = Some `Fnx && List.exists (fun (f,_) -> mem f) pairs)
+              || (cond = Some `Fxx && List.exists (fun (f,_) -> not (mem f)) pairs)
+           then Resp.Int 0L
+           else
+             let h = match existing with Some h -> h | None -> let h = Hashtbl.create 16 in Hashtbl.replace hashes k h; h in
+             List.iter (fun (f,v) -> Hashtbl.replace h f v;
+               match expire with
+               | Some (`At t) -> Hashtbl.replace hexpiry (k,f) t
+               | Some `Keep -> ()
+               | None -> Hashtbl.remove hexpiry (k,f)) pairs;
+             purge_hexpiry k;
+             Resp.Int 1L)
+ | (("HEXPIRE"|"HPEXPIRE"|"HEXPIREAT"|"HPEXPIREAT") as cmd)::_, _::k::tstr::rest ->
+   (* HEXPIRE/HPEXPIRE/HEXPIREAT/HPEXPIREAT key time [NX|XX|GT|LT] FIELDS n f...
+      Per field: 1 expiry set, 2 field deleted (deadline in past),
+      0 condition not met, -2 field/key missing. No-expiry counts as
+      infinite for GT (fails) / LT (passes). *)
+   if Hashtbl.mem tbl k || Hashtbl.mem lists k || Hashtbl.mem sets k || Hashtbl.mem zsets k || Hashtbl.mem hlls k || Hashtbl.mem streams k then Resp.Error wrong
+   else (match float_of_string_opt tstr with
+     | None -> Resp.Error "ERR value is not an integer or out of range"
+     | Some t ->
+       let now = Unix.gettimeofday () in
+       let deadline = match cmd with "HEXPIRE" -> now +. t | "HPEXPIRE" -> now +. t /. 1000. | "HEXPIREAT" -> t | _ -> t /. 1000. in
+       let cond, rest = match rest with x::r when List.mem (String.uppercase_ascii x) ["NX";"XX";"GT";"LT"] -> (Some (String.uppercase_ascii x), r) | _ -> (None, rest) in
+       (match rest with
+        | x::n::fields when String.uppercase_ascii x = "FIELDS" ->
+          (match int_of_string_opt n with
+           | Some cnt when cnt > 0 && List.length fields = cnt ->
+             let h = Hashtbl.find_opt hashes k in
+             let res = List.map (fun f ->
+               match h with
+               | Some h when Hashtbl.mem h f ->
+                 let cur = Hashtbl.find_opt hexpiry (k,f) in
+                 let ok = match cond with
+                   | None -> true
+                   | Some "NX" -> cur = None
+                   | Some "XX" -> cur <> None
+                   | Some "GT" -> (match cur with Some c -> deadline > c | None -> false)
+                   | _ -> (match cur with Some c -> deadline < c | None -> true) in
+                 if not ok then Resp.Int 0L
+                 else if deadline <= now then (Hashtbl.remove h f; Hashtbl.remove hexpiry (k,f); Resp.Int 2L)
+                 else (Hashtbl.replace hexpiry (k,f) deadline; Resp.Int 1L)
+               | _ -> Resp.Int (-2L)) fields in
+             (match h with Some h when Hashtbl.length h = 0 -> Hashtbl.remove hashes k; clear_hexpiry k | _ -> ());
+             Resp.Array (Some res)
+           | _ -> Resp.Error "ERR syntax error")
+        | _ -> Resp.Error "ERR syntax error"))
  | cmd::_, _ -> Resp.Error ("ERR unknown command '"^String.lowercase_ascii cmd^"'")
  | [], _ -> Resp.Error "ERR empty command"
 type conn={mutable in_multi:bool;mutable queue:string list list;mutable watched:((string*string option) list)}
