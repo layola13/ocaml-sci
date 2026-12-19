@@ -2203,3 +2203,19 @@ Array.of_list，963_check 累计 -0.7% 噪声级。
 不变。普查 1942/1942，test_wasm 76/76，
 缺口 0。契约项仍等裁决。详见
 RESULT-WASM-UNIT126.md。
+
+## unit127 自选热点
+
+定价：si assign_call 7.2/assign_op 5.7、963
+collect_macros 9.0/read_split 6.3/forbidden
+6.0/import_scan 3.4。落地：is_import_line
+span 检查免 @ 行 trimmed_text 物化 +
+classify rest_of/前缀 trim_span_sub 单
+拷贝，963_check A/B -1.0% 噪声披露；
+assign_op 内联提前分发（op 名与特殊
+关键字不交叠），profile assign_op
+5.7→2.7ms、墙噪声披露。探针逐字同。
+examples186 705,535B 哈希不变。普查
+1942/1942，test_wasm 76/76，缺口 0。
+契约项仍等裁决。详见
+RESULT-WASM-UNIT127.md。
