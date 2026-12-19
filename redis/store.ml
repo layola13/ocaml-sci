@@ -4127,6 +4127,12 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
  | "EXPIRETIME"::_, _::k::_ -> (match Hashtbl.find_opt expiry k with Some t when exists k -> Resp.Int (Int64.of_float t) | _ -> Resp.Int (if exists k then -1L else -2L))
  | "PEXPIRETIME"::_, _::k::_ -> (match Hashtbl.find_opt expiry k with Some t when exists k -> Resp.Int (Int64.of_float (t *. 1000.)) | _ -> Resp.Int (if exists k then -1L else -2L))
  | "HDEL"::_, _::k::fs -> Resp.Int (Int64.of_int (match Hashtbl.find_opt hashes k with Some h->let n=List.fold_left (fun a f->if Hashtbl.mem h f then (Hashtbl.remove h f;Hashtbl.remove hexpiry (k,f);a+1) else a) 0 fs in if Hashtbl.length h=0 then remove_all k; n|None->0))
+ | (("BLPOP"|"BRPOP") as cmd)::_, _::ks ->
+   let ks,timeout_s=match List.rev ks with t::r->List.rev r,t|[]->[],"0" in
+   if ks=[] then Resp.Error "ERR wrong number of arguments for 'blpop' command" else
+   (match float_of_string_opt timeout_s with None->Resp.Error "ERR timeout is not a float or out of range"|Some t when t<0.->Resp.Error "ERR timeout is negative"|Some t->
+   let deadline=if t=0. then infinity else Unix.gettimeofday()+.t in
+   let rec go () = let rec scan=function []->None|k::rest->(match Hashtbl.find_opt lists k with Some r when !r<>[]->let v=if cmd="BLPOP" then List.hd !r else List.hd (List.rev !r) in r:=(if cmd="BLPOP" then List.tl !r else List.rev (List.tl (List.rev !r))); if !r=[] then remove_all k; Some (Resp.Array (Some [Resp.Bulk (Some k);Resp.Bulk (Some v)]))|_->scan rest) in match scan ks with Some x->x|None->if Unix.gettimeofday()>=deadline then Resp.Array None else (Unix.sleepf 0.01; go ()) in go ())
  | (("LPOP"|"RPOP") as cmd)::_, _::k::rest ->
    (* LPOP/RPOP key [count]: no count -> bulk/nil; count -> array in pop
       order (nil array for a missing key), count 0 -> empty array. *)

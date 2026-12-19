@@ -3089,4 +3089,4 @@ check "bzpopmin-timeout-invalid"
   (match Store.exec ["BZPOPMIN"; "bzexp"; "abc"] with Resp.Error _ -> true | _ -> false);
 check "bzpopmax-timeout-negative"
   (match Store.exec ["BZPOPMAX"; "bzexp"; "-1"] with Resp.Error _ -> true | _ -> false);
-print_endline "redis tests OK"
+check "blpop-real" (ignore (Store.exec ["RPUSH";"blk";"a";"b"]); Store.exec ["BLPOP";"blk";"0"]=Resp.Array (Some [Resp.Bulk (Some "blk");Resp.Bulk (Some "a")]) && Store.exec ["BRPOP";"blk";"0"]=Resp.Array (Some [Resp.Bulk (Some "blk");Resp.Bulk (Some "b")]));print_endline "redis tests OK"
