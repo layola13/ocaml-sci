@@ -2782,16 +2782,35 @@ let fresh_regs_of segments owning_regs =
   let tainted = Hashtbl.create (reg_tbl_size (Array.length segments * 16)) in
   let taint r = Hashtbl.replace tainted r true in
   let taint_value = function Reg r -> taint r | _ -> () in
+  (* unit 107c: defs as state table (1 = all defs so far are
+     non-arena Alloc, 2 = some other def) instead of body lists;
+     def_dsts list allocation inlined for the common shapes *)
+  let note_def dst body =
+    let ok =
+      match body with Alloc { arena; _ } -> not arena | _ -> false
+    in
+    match Hashtbl.find_opt defs dst with
+    | Some 1 -> if not ok then Hashtbl.replace defs dst 2
+    | Some _ -> ()
+    | None -> Hashtbl.add defs dst (if ok then 1 else 2)
+  in
   Array.iter
     (List.iter (fun inst ->
-         List.iter
-           (fun dst ->
-              let prev =
-                match Hashtbl.find_opt defs dst with
-                | Some bs -> bs | None -> []
-              in
-              Hashtbl.replace defs dst (inst.body :: prev))
-           (def_dsts inst.body);
+         (match inst.body with
+          | Alloc { dst; _ } | Load { dst; _ } | Atomic_load { dst; _ }
+          | Borrow { dst; _ } | Assign { dst; _ } | Op { dst; _ }
+          | Ptr_add { dst; _ } | Try_op { dst; _ } | Raw_cast { dst; _ }
+          | Assume_safe { dst; _ } | Assume_borrow { dst; _ }
+          | Atomic_rmw { dst; _ } | Rdtsc dst -> note_def dst inst.body
+          | Cmpxchg { dst; ok; _ } ->
+              note_def dst inst.body;
+              (match ok with
+               | Some r -> note_def r inst.body
+               | None -> ())
+          | Call { dst = Some dst; _ }
+          | Call_indirect { dst = Some dst; _ } ->
+              note_def dst inst.body
+          | _ -> ());
          match inst.body with
          | Release r ->
              Hashtbl.replace releases r
@@ -2827,12 +2846,7 @@ let fresh_regs_of segments owning_regs =
                    && (match Hashtbl.find_opt releases r with
                        | Some 1 -> true | _ -> false)
                    && (match Hashtbl.find_opt defs r with
-                       | Some ((_ :: _) as bs) ->
-                           List.for_all
-                             (function
-                               | Alloc { arena; _ } -> not arena
-                               | _ -> false)
-                             bs
+                       | Some 1 -> true
                        | _ -> false) ->
                 Hashtbl.replace fresh r true
             | _ -> ())
