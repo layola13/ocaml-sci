@@ -63772,92 +63772,124 @@ sa_setitimer sa_getitimer|}
   if (declared "sa_modstate_get_u64" || declared "sa_modstate_get")
      && not (defined "sa_modstate_get_u64")
      && not (defined "sa_modstate_get") then begin
-    e "sa_modstate_get_u64:";
-    e "sa_modstate_get:";
-    e "    lea rdx, [rip + sa_modstate_tab]";
-    e "    xor ecx, ecx";
-    e ".Lmod_get_loop:";
-    e "    cmp rcx, [rip + sa_modstate_count]";
-    e "    jae .Lmod_get_miss";
-    e "    mov rax, rcx";
-    e "    shl rax, 4";
-    e "    cmp [rdx+rax], rdi";
-    e "    je .Lmod_get_hit";
-    e "    inc rcx";
-    e "    jmp .Lmod_get_loop";
-    e ".Lmod_get_hit:";
-    e "    mov rax, [rdx+rax+8]";
-    e "    ret";
-    e ".Lmod_get_miss:";
-    e "    xor eax, eax";
-    e "    ret";
+    (* 256-slot open addressing, Fibonacci hash, linear probe.
+       Occupancy is a separate byte table so key 0 is legal;
+       no rehash/move, so slot pointers stay stable.  Distinct
+       key cap stays 64, miss returns 0. *)
+    e {|sa_modstate_get_u64:
+sa_modstate_get:
+    mov rax, rdi
+    movabs rcx, 0x9E3779B97F4A7C15
+    imul rax, rcx
+    shr rax, 56
+    mov rcx, rax
+    lea rdx, [rip + sa_modstate_tab]
+    lea r8, [rip + sa_modstate_occ]
+    mov r10d, 256
+.Lmod_get_loop:
+    cmp byte ptr [r8+rcx], 0
+    je .Lmod_get_miss
+    mov rax, rcx
+    shl rax, 4
+    cmp [rdx+rax], rdi
+    je .Lmod_get_hit
+    inc rcx
+    and ecx, 255
+    dec r10d
+    jnz .Lmod_get_loop
+.Lmod_get_miss:
+    xor eax, eax
+    ret
+.Lmod_get_hit:
+    mov rax, [rdx+rax+8]
+    ret|};
   end;
   if (declared "sa_modstate_set_u64" || declared "sa_modstate_set")
      && not (defined "sa_modstate_set_u64")
      && not (defined "sa_modstate_set") then begin
-    e "sa_modstate_set_u64:";
-    e "sa_modstate_set:";
-    e "    lea rdx, [rip + sa_modstate_tab]";
-    e "    xor ecx, ecx";
-    e ".Lmod_set_loop:";
-    e "    cmp rcx, [rip + sa_modstate_count]";
-    e "    jae .Lmod_set_new";
-    e "    mov rax, rcx";
-    e "    shl rax, 4";
-    e "    cmp [rdx+rax], rdi";
-    e "    je .Lmod_set_hit";
-    e "    inc rcx";
-    e "    jmp .Lmod_set_loop";
-    e ".Lmod_set_hit:";
-    e "    mov [rdx+rax+8], rsi";
-    e "    xor eax, eax";
-    e "    ret";
-    e ".Lmod_set_new:";
-    e "    cmp rcx, 64";
-    e "    jae .Lmod_set_full";
-    e "    mov rax, rcx";
-    e "    shl rax, 4";
-    e "    mov [rdx+rax], rdi";
-    e "    mov [rdx+rax+8], rsi";
-    e "    inc qword ptr [rip + sa_modstate_count]";
-    e "    xor eax, eax";
-    e "    ret";
-    e ".Lmod_set_full:";
-    e "    mov eax, 5";
-    e "    ret";
+    e {|sa_modstate_set_u64:
+sa_modstate_set:
+    mov rax, rdi
+    movabs rcx, 0x9E3779B97F4A7C15
+    imul rax, rcx
+    shr rax, 56
+    mov rcx, rax
+    lea rdx, [rip + sa_modstate_tab]
+    lea r8, [rip + sa_modstate_occ]
+    mov r10d, 256
+.Lmod_set_loop:
+    cmp byte ptr [r8+rcx], 0
+    je .Lmod_set_new
+    mov rax, rcx
+    shl rax, 4
+    cmp [rdx+rax], rdi
+    je .Lmod_set_hit
+    inc rcx
+    and ecx, 255
+    dec r10d
+    jnz .Lmod_set_loop
+    jmp .Lmod_set_full
+.Lmod_set_hit:
+    mov [rdx+rax+8], rsi
+    xor eax, eax
+    ret
+.Lmod_set_new:
+    cmp qword ptr [rip + sa_modstate_count], 64
+    jae .Lmod_set_full
+    mov rax, rcx
+    shl rax, 4
+    mov [rdx+rax], rdi
+    mov [rdx+rax+8], rsi
+    mov byte ptr [r8+rcx], 1
+    inc qword ptr [rip + sa_modstate_count]
+    xor eax, eax
+    ret
+.Lmod_set_full:
+    mov eax, 5
+    ret|};
   end;
   if declared "sa_modstate_slot" && not (defined "sa_modstate_slot") then begin
     (* returns pointer to the value cell: stable for process life
        (static table, append-only), new cell is 0, full (64) -> 0.
        Caller caches the pointer and load/stores directly. *)
-    e "sa_modstate_slot:";
-    e "    lea rdx, [rip + sa_modstate_tab]";
-    e "    xor ecx, ecx";
-    e ".Lmod_slot_loop:";
-    e "    cmp rcx, [rip + sa_modstate_count]";
-    e "    jae .Lmod_slot_new";
-    e "    mov rax, rcx";
-    e "    shl rax, 4";
-    e "    cmp [rdx+rax], rdi";
-    e "    je .Lmod_slot_hit";
-    e "    inc rcx";
-    e "    jmp .Lmod_slot_loop";
-    e ".Lmod_slot_hit:";
-    e "    lea rax, [rdx+rax+8]";
-    e "    ret";
-    e ".Lmod_slot_new:";
-    e "    cmp rcx, 64";
-    e "    jae .Lmod_slot_full";
-    e "    mov rax, rcx";
-    e "    shl rax, 4";
-    e "    mov [rdx+rax], rdi";
-    e "    mov qword ptr [rdx+rax+8], 0";
-    e "    inc qword ptr [rip + sa_modstate_count]";
-    e "    lea rax, [rdx+rax+8]";
-    e "    ret";
-    e ".Lmod_slot_full:";
-    e "    xor eax, eax";
-    e "    ret";
+    e {|sa_modstate_slot:
+    mov rax, rdi
+    movabs rcx, 0x9E3779B97F4A7C15
+    imul rax, rcx
+    shr rax, 56
+    mov rcx, rax
+    lea rdx, [rip + sa_modstate_tab]
+    lea r8, [rip + sa_modstate_occ]
+    mov r10d, 256
+.Lmod_slot_loop:
+    cmp byte ptr [r8+rcx], 0
+    je .Lmod_slot_new
+    mov rax, rcx
+    shl rax, 4
+    cmp [rdx+rax], rdi
+    je .Lmod_slot_hit
+    inc rcx
+    and ecx, 255
+    dec r10d
+    jnz .Lmod_slot_loop
+    jmp .Lmod_slot_full
+.Lmod_slot_hit:
+    lea rax, [rdx+rax+8]
+    ret
+.Lmod_slot_new:
+    cmp qword ptr [rip + sa_modstate_count], 64
+    jae .Lmod_slot_full
+    mov rax, rcx
+    shl rax, 4
+    mov [rdx+rax], rdi
+    mov qword ptr [rdx+rax+8], 0
+    mov byte ptr [r8+rcx], 1
+    inc qword ptr [rip + sa_modstate_count]
+    lea rax, [rdx+rax+8]
+    ret
+.Lmod_slot_full:
+    xor eax, eax
+    ret|};
   end;
   if (declared "sa_deno_btoa" || declared "sa_deno_atob" || declared "sa_b64dec_simd") then begin
     e ".Lb64_val:";
@@ -195779,7 +195811,9 @@ let emit_asm ?(link = Static) ?(mode = Whole) m =
     e "sa_chan_closed: .skip 512";
     e "sa_rwlock_state: .skip 512";
     e "sa_once_state: .skip 512";
-    e "sa_modstate_tab: .skip 1024";
+    e ".p2align 4";
+    e "sa_modstate_tab: .skip 4096";
+    e "sa_modstate_occ: .skip 256";
     e "sa_modstate_count: .skip 8";
     e "sa_task_tab: .skip 4096";
     e "sa_task_monchan: .skip 512";
