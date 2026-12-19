@@ -4019,7 +4019,8 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
              else Hashtbl.replace expiry k deadline);
           Resp.Bulk (Some v)))
  | "GETEX"::_, _ -> Resp.Error "ERR wrong number of arguments for 'getex' command"
- | "GET"::_, _::k::_ -> if Hashtbl.mem hashes k||Hashtbl.mem lists k||Hashtbl.mem sets k||Hashtbl.mem zsets k||Hashtbl.mem hlls k||Hashtbl.mem streams k then Resp.Error wrong else Resp.Bulk (Hashtbl.find_opt tbl k)
+ | "GET"::_, _::k::[] -> if Hashtbl.mem hashes k||Hashtbl.mem lists k||Hashtbl.mem sets k||Hashtbl.mem zsets k||Hashtbl.mem hlls k||Hashtbl.mem streams k then Resp.Error wrong else Resp.Bulk (Hashtbl.find_opt tbl k)
+ | "GET"::_, _ -> Resp.Error "ERR wrong number of arguments for 'get' command"
  | "DEL"::_, _::ks -> Resp.Int (Int64.of_int (List.fold_left (fun a k -> ignore (expired k); if exists k then (remove_all k; a+1) else a) 0 ks))
  | "EXISTS"::_, _::ks -> Resp.Int (Int64.of_int (List.fold_left (fun a k -> ignore (expired k); if exists k then a+1 else a) 0 ks))
  | "INCR"::_, _::k::_ ->
