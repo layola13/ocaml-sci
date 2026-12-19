@@ -2142,6 +2142,37 @@ let fw_starts_span s len kw =
       in
       eq 0)
 
+(* unit 136: first-word length scan at top level (was a [go]
+   closure per assignment line) *)
+let rec fw_len_scan rhs n i =
+  if i < n && rhs.[i] <> ' ' && rhs.[i] <> '\t' && rhs.[i] <> '\r'
+  then fw_len_scan rhs n (i + 1) else i
+
+(* unit 136: special-keyword test gated by first char (was 16
+   fw_eq_span/fw_starts_span calls per assignment line; a keyword
+   whose first char differs can never match, so the result is
+   identical) *)
+let is_special_fw rhs fw_len =
+  match rhs.[0] with
+  | 'c' ->
+      fw_eq_span rhs 0 fw_len "call"
+      || fw_eq_span rhs 0 fw_len "call_indirect"
+      || fw_eq_span rhs 0 fw_len "cmpxchg"
+  | 'a' ->
+      fw_eq_span rhs 0 fw_len "alloc"
+      || fw_eq_span rhs 0 fw_len "arena_alloc"
+      || fw_eq_span rhs 0 fw_len "atomic_load"
+      || fw_starts_span rhs fw_len "atomic_rmw_"
+      || fw_eq_span rhs 0 fw_len "assume_safe"
+      || fw_eq_span rhs 0 fw_len "assume_borrow"
+  | 's' -> fw_eq_span rhs 0 fw_len "stack_alloc"
+  | 'l' -> fw_eq_span rhs 0 fw_len "load"
+  | 't' -> fw_eq_span rhs 0 fw_len "take"
+  | 'p' -> fw_eq_span rhs 0 fw_len "ptr_add"
+  | 'r' -> fw_eq_span rhs 0 fw_len "rdtsc"
+  | 'v' -> fw_eq_span rhs 0 fw_len "va_arg"
+  | _ -> false
+
 let classify_assignment ctx ln lhs rhs =
   let file = ln.file and lineno = ln.lineno in
   (* unit 121: no-comma lhs (the common case) skips the
@@ -2161,14 +2192,7 @@ let classify_assignment ctx ln lhs rhs =
      materialized only for op dispatch / trap messages.
      Special keywords are disjoint from op names (58 ops, max
      length 12), so special-shape lines skip the op hash. *)
-  let fw_len =
-    let n = String.length rhs in
-    let rec go i =
-      if i < n && rhs.[i] <> ' ' && rhs.[i] <> '\t' && rhs.[i] <> '\r'
-      then go (i + 1) else i
-    in
-    go 0
-  in
+  let fw_len = fw_len_scan rhs (String.length rhs) 0 in
   let dst =
     if fw_eq_span rhs 0 fw_len "cmpxchg" then
       (match lhs_single with
@@ -2200,12 +2224,7 @@ let classify_assignment ctx ln lhs rhs =
   match
     (if fw_len > 12 || fw_len = 0
         || not (Util.is_ident_start rhs.[0])
-        || fw_eq_span rhs 0 fw_len "call" || fw_eq_span rhs 0 fw_len "call_indirect" || fw_eq_span rhs 0 fw_len "alloc"
-        || fw_eq_span rhs 0 fw_len "arena_alloc" || fw_eq_span rhs 0 fw_len "stack_alloc"
-        || fw_eq_span rhs 0 fw_len "load" || fw_eq_span rhs 0 fw_len "take" || fw_eq_span rhs 0 fw_len "atomic_load"
-        || fw_starts_span rhs fw_len "atomic_rmw_" || fw_eq_span rhs 0 fw_len "cmpxchg"
-        || fw_eq_span rhs 0 fw_len "ptr_add" || fw_eq_span rhs 0 fw_len "assume_safe"
-        || fw_eq_span rhs 0 fw_len "assume_borrow" || fw_eq_span rhs 0 fw_len "rdtsc" || fw_eq_span rhs 0 fw_len "va_arg"
+        || is_special_fw rhs fw_len
      then None
      else parse_op_kind (String.sub rhs 0 fw_len))
   with
