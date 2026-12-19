@@ -1419,6 +1419,16 @@ let trim_span_sub s a b =
   let b = tss_hi s a b in
   if b <= a then "" else String.sub s a (b - a)
 
+(* unit 138: parse_value cast-suffix token scans at top level
+   (was is_sep/skip/take closures on every non-ident operand) *)
+let rec pv_skip_sep tok n i =
+  if i < n && (tok.[i] = ' ' || tok.[i] = '\t' || tok.[i] = '\r')
+  then pv_skip_sep tok n (i + 1) else i
+
+let rec pv_take_tok tok n i =
+  if i < n && tok.[i] <> ' ' && tok.[i] <> '\t' && tok.[i] <> '\r'
+  then pv_take_tok tok n (i + 1) else i
+
 let rec parse_value ctx tok ~file ~lineno =
   let tok = Util.trim tok in
   if tok = "" then
@@ -1451,20 +1461,17 @@ let rec parse_value ctx tok ~file ~lineno =
       (* unit 97: same [v as ty]/[v to ty] 3-token check by index
          scan, no split_ws allocation per operand *)
       let n = String.length tok in
-      let is_sep c = c = ' ' || c = '\t' || c = '\r' in
-      let rec skip i = if i < n && is_sep tok.[i] then skip (i + 1) else i in
-      let rec take i = if i < n && not (is_sep tok.[i]) then take (i + 1) else i in
-      let a0 = skip 0 in
-      let a1 = take a0 in
-      let b0 = skip a1 in
+      let a0 = pv_skip_sep tok n 0 in
+      let a1 = pv_take_tok tok n a0 in
+      let b0 = pv_skip_sep tok n a1 in
       if b0 >= n then tok
       else begin
-        let b1 = take b0 in
-        let c0 = skip b1 in
+        let b1 = pv_take_tok tok n b0 in
+        let c0 = pv_skip_sep tok n b1 in
         if c0 >= n then tok
         else begin
-          let c1 = take c0 in
-          if skip c1 < n then tok
+          let c1 = pv_take_tok tok n c0 in
+          if pv_skip_sep tok n c1 < n then tok
           else begin
             let kw = String.sub tok b0 (b1 - b0) in
             if kw = "as" || kw = "to" then String.sub tok a0 (a1 - a0)
@@ -1553,27 +1560,33 @@ and parse_value_atom ctx tok ~file ~lineno =
            Text_lit tok)
   end
 
+(* unit 138: base ident-end scan at top level (was a [go]
+   closure + idx ref on every load/store line) *)
+let rec pbo_ident_end tok n i =
+  if i < n && Util.is_ident_char tok.[i] then pbo_ident_end tok n (i + 1)
+  else i
+
+let rec pbo_skip_blank tok n i =
+  if i < n && (tok.[i] = ' ' || tok.[i] = '\t')
+  then pbo_skip_blank tok n (i + 1) else i
+
 let parse_base_offset tok ~file ~lineno =
   let tok = Util.trim tok in
   (* find + or - that follows an identifier *)
   let n = String.length tok in
-  let base_end =
-    let rec go i = if i < n && Util.is_ident_char tok.[i] then go (i + 1) else i in
-    go 0
-  in
+  let base_end = pbo_ident_end tok n 0 in
   if base_end = 0 || not (Util.is_ident_start tok.[0]) then
     trap_at Trap.Forbidden_syntax ~file ~lineno
       ~msg:(Printf.sprintf "invalid base operand '%s'" tok) ();
   let base = String.sub tok 0 base_end in
-  let idx = ref base_end in
-  while !idx < n && (tok.[!idx] = ' ' || tok.[!idx] = '\t') do incr idx done;
-  if !idx >= n then (base, 0L)
+  let idx = pbo_skip_blank tok n base_end in
+  if idx >= n then (base, 0L)
   else begin
-    let c = tok.[!idx] in
+    let c = tok.[idx] in
     if c <> '+' && c <> '-' then
       trap_at Trap.Forbidden_syntax ~file ~lineno
         ~msg:(Printf.sprintf "invalid base+offset '%s'" tok) ();
-    let offs = Util.trim (String.sub tok (!idx + 1) (n - !idx - 1)) in
+    let offs = Util.trim (String.sub tok (idx + 1) (n - idx - 1)) in
     match parse_int_token ((if c = '-' then "-" else "") ^ offs) with
     | Some v -> (base, v)
     | None ->
@@ -1603,33 +1616,33 @@ let parse_ty tok ~file ~lineno =
       trap_at Trap.Unsupported_type ~file ~lineno
         ~msg:(Printf.sprintf "unsupported type '%s'" (Util.trim tok)) ()
 
-(* Split trailing "as TYPE" from an operand token sequence. *)
+(* Split trailing "as TYPE" from an operand token sequence.
+   unit 138: scans at top level (was find_rev/drop_last2/go
+   closures on every store/op line) *)
+let rec sat_find_rev = function
+  | [] -> None
+  | [ "as"; ty ] -> Some ty
+  | [ "to"; ty ] -> Some ty
+  | _ :: r -> sat_find_rev r
+
+let rec sat_drop_last2 = function
+  | [] -> []
+  | [ _; _ ] -> []
+  | x :: r -> x :: sat_drop_last2 r
+
 let split_as_type toks =
-  let rec find_rev = function
-    | [] -> None
-    | [ "as"; ty ] -> Some ty
-    | [ "to"; ty ] -> Some ty
-    | _ :: r -> find_rev r
-  in
-  match find_rev toks with
-  | Some ty ->
-      let rec drop_last2 = function
-        | [] -> []
-        | [ _; _ ] -> []
-        | x :: r -> x :: drop_last2 r
-      in
-      (drop_last2 toks, Some ty)
+  match sat_find_rev toks with
+  | Some ty -> (sat_drop_last2 toks, Some ty)
   | None -> (toks, None)
 
-let split_ordering_suffix toks =
-  let rec go acc = function
-    | [] -> (List.rev acc, [])
-    | x :: r ->
-        (match parse_ordering x with
-         | Some _ -> (List.rev acc, x :: r)
-         | None -> go (x :: acc) r)
-  in
-  go [] toks
+let rec sos_go acc = function
+  | [] -> (List.rev acc, [])
+  | x :: r ->
+      (match parse_ordering x with
+       | Some _ -> (List.rev acc, x :: r)
+       | None -> sos_go (x :: acc) r)
+
+let split_ordering_suffix toks = sos_go [] toks
 
 (* unit 116: parse_call_args scan as state-passing tail recursion
    (was ref loop + push closure).  Split semantics identical to
@@ -1764,24 +1777,24 @@ let parse_call_args ctx args_text ~file ~lineno =
   parse_call_args_span ctx args_text 0 (String.length args_text)
     ~file ~lineno
 
+(* unit 138: state-passing scan at top level (was depth/in_q/
+   esc refs + go closure on every header/call paren match);
+   branch order and state transitions identical *)
+let rec fmp_scan s n i depth in_q esc =
+  if i >= n then None
+  else
+    let c = s.[i] in
+    if esc then fmp_scan s n (i + 1) depth in_q false
+    else if c = '\\' && not in_q then fmp_scan s n (i + 1) depth in_q true
+    else if c = '"' then fmp_scan s n (i + 1) depth (not in_q) esc
+    else if not in_q && c = '(' then fmp_scan s n (i + 1) (depth + 1) in_q esc
+    else if not in_q && c = ')' then
+      if depth - 1 = 0 then Some i
+      else fmp_scan s n (i + 1) (depth - 1) in_q esc
+    else fmp_scan s n (i + 1) depth in_q esc
+
 let find_matching_paren s open_idx =
-  let n = String.length s in
-  let depth = ref 0 and in_q = ref false and esc = ref false in
-  let rec go i =
-    if i >= n then None
-    else
-      let c = s.[i] in
-      if !esc then begin esc := false; go (i + 1) end
-      else if c = '\\' && !in_q then begin esc := true; go (i + 1) end
-      else if c = '"' then begin in_q := not !in_q; go (i + 1) end
-      else if not !in_q && c = '(' then begin incr depth; go (i + 1) end
-      else if not !in_q && c = ')' then begin
-        decr depth;
-        if !depth = 0 then Some i else go (i + 1)
-      end
-      else go (i + 1)
-  in
-  go open_idx
+  fmp_scan s (String.length s) open_idx 0 false false
 
 (* unit 137: paren scans at top level (was scan/jump closures
    allocated on every call) *)
