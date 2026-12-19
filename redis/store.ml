@@ -150,6 +150,57 @@ let copy_entry a b =
   (match Hashtbl.find_opt stream_meta a with Some m -> Hashtbl.replace stream_meta b (ref !m) | None -> ());
   (match Hashtbl.find_opt expiry a with Some t -> Hashtbl.replace expiry b t | None -> ());
   Hashtbl.iter (fun (kk,f) t -> if kk=a then Hashtbl.replace hexpiry (b,f) t) hexpiry
+(* MEMORY USAGE accounting model, mirroring Redis objectComputeSize:
+   dict entry + key SDS + robj (+ expires dict entry when a TTL is set),
+   plus the value object.  Canonical-integer strings store the value in
+   the robj pointer (shared pool included), embstr/raw pay for their SDS;
+   collections pay a container overhead plus per-entry cost that grows
+   when they leave their compact encoding; HLL is the dense 12K register
+   array.  SAMPLES n (default 5, 0 = all) estimates a collection from
+   the average of the first n entries, as Redis does. *)
+let memory_usage k samples =
+  let sds_size n = n + (if n < 32 then 2 else if n < 256 then 4 else 6) in
+  let canon_int v = match Int64.of_string_opt v with
+    | Some n -> Int64.to_string n = v | None -> false in
+  let sampled sizes =
+    let n = List.length sizes in
+    if samples <= 0 || n <= samples then List.fold_left (+) 0 sizes
+    else
+      let rec take i acc = function
+        | [] -> acc | x :: r -> if i <= 0 then acc else take (i-1) (acc+x) r in
+      take samples 0 sizes * n / samples in
+  let base = 24 + sds_size (String.length k) + 16
+             + (if Hashtbl.mem expiry k then 24 else 0) in
+  let value =
+    match Hashtbl.find_opt tbl k with
+    | Some v -> if canon_int v then 0 else sds_size (String.length v) + 2
+    | None -> (match Hashtbl.find_opt hashes k with
+      | Some h ->
+        let compact = Hashtbl.length h <= 128 &&
+          Hashtbl.fold (fun f v a -> a && String.length f <= 64 && String.length v <= 64) h true in
+        (if compact then 32 else 128) +
+        sampled (Hashtbl.fold (fun f v a ->
+          (String.length f + String.length v + (if compact then 4 else 48)) :: a) h [])
+      | None -> (match Hashtbl.find_opt lists k with
+        | Some r -> 64 + sampled (List.map (fun e -> String.length e + 4) !r)
+        | None -> (match Hashtbl.find_opt sets k with
+          | Some h ->
+            if Hashtbl.length h <= 512 &&
+               Hashtbl.fold (fun v () a -> a && canon_int v) h true
+            then 16 + Hashtbl.length h * 8
+            else 64 + sampled (Hashtbl.fold (fun v () a -> (String.length v + 16) :: a) h [])
+          | None -> (match Hashtbl.find_opt zsets k with
+            | Some h ->
+              let compact = Hashtbl.length h <= 128 &&
+                Hashtbl.fold (fun m _ a -> a && String.length m <= 64) h true in
+              (if compact then 32 else 128) +
+              sampled (Hashtbl.fold (fun m _ a ->
+                (String.length m + 8 + (if compact then 4 else 64)) :: a) h [])
+            | None -> (match Hashtbl.find_opt streams k with
+              | Some r -> 64 + sampled (List.map (fun (_, fields) ->
+                  32 + List.fold_left (fun a f -> a + String.length f + 2) 0 fields) !r)
+              | None -> if Hashtbl.mem hlls k then 12320 else 0))))) in
+  base + value
 let nogroup k g cmd = Resp.Error (Printf.sprintf "NOGROUP No such key '%s' or consumer group '%s' in %s command" k g cmd)
 let pel_entry k g id = Hashtbl.find_opt pel_meta (k,g,id)
 let xpending k g rest =
@@ -1329,7 +1380,21 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
      | Some entry -> lfu_decayed entry
      | None -> 5 (* created before LFU was selected: LFU_INIT_VAL *)))
  | "OBJECT"::_, _ -> Resp.Error "ERR syntax error"
- | "MEMORY"::_, _ -> Resp.Int 0L
+ | "MEMORY"::"USAGE"::_, _::_::k::rest ->
+   let samples = match rest with
+     | [] -> Some 5
+     | [opt; n] when String.uppercase_ascii opt = "SAMPLES" ->
+       (match int_of_string_opt n with Some n when n >= 0 -> Some n | _ -> None)
+     | _ -> None in
+   (match samples with
+    | None -> (match rest with
+        | [opt; _] when String.uppercase_ascii opt = "SAMPLES" ->
+          Resp.Error "ERR value is not an integer or out of range"
+        | _ -> Resp.Error "ERR syntax error")
+    | Some samples ->
+      if expired k || not (exists k) then Resp.Bulk None
+      else Resp.Int (Int64.of_int (memory_usage k samples)))
+ | "MEMORY"::_, _ -> Resp.Error "ERR syntax error"
  | "SLOWLOG"::_, _ -> Resp.Array (Some [])
  | "CONFIG"::"GET"::_, _::_::pat::[] ->
    let params = [ ("maxmemory-policy", !maxmemory_policy);

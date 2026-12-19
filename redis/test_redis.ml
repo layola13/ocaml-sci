@@ -1536,4 +1536,69 @@ check "object-idletime-strong" (let idle k=Store.exec ["OBJECT";"IDLETIME";k] in
   && Store.exec ["CONFIG";"SET";"maxmemory-policy";"allkeys-lru"] = Resp.Simple "OK"
   && is_err (freq "ofk2")
   && Store.exec ["CONFIG";"SET";"maxmemory-policy";"noeviction"] = Resp.Simple "OK");
+check "memory-usage-strong" (
+  let usage k = Store.exec ["MEMORY";"USAGE";k] in
+  let bytes = function Resp.Int n -> Int64.to_int n | _ -> -1 in
+  let is_err = function Resp.Error _ -> true | _ -> false in
+  ignore (Store.exec ["SET";"mu-small";"v"]);
+  ignore (Store.exec ["SET";"mu-big";String.make 1000 'a']);
+  ignore (Store.exec ["SET";"mu-int";"10000"]);
+  ignore (Store.exec ["SET";"mu-emb";"hello"]);
+  ignore (Store.exec ["SET";"mu-shared";"100"]);
+  ignore (Store.exec ["SET";"mu-k";"v"]);
+  ignore (Store.exec ["SET";"mu-longer-key-name";"v"]);
+  ignore (Store.exec ["SET";"mu-ttl";"v";"PX";"100000"]);
+  ignore (Store.exec ["HSET";"mu-hash";"f";"v"]);
+  ignore (Store.exec ["RPUSH";"mu-list";"a"]);
+  ignore (Store.exec ["SADD";"mu-set";"a"]);
+  ignore (Store.exec ["ZADD";"mu-zset";"1";"a"]);
+  ignore (Store.exec ["XADD";"mu-stream";"*";"f";"v"]);
+  ignore (Store.exec ["PFADD";"mu-hll";"a"]);
+  (* uniform hash: sampled estimate must match the full count *)
+  for i = 0 to 99 do
+    ignore (Store.exec ["HSET";"mu-uniform";Printf.sprintf "f%03d" i;"vvvv"])
+  done;
+  let small = bytes (usage "mu-small") in
+  let hash_before = bytes (usage "mu-hash") in
+  for i = 0 to 49 do
+    ignore (Store.exec ["HSET";"mu-hash";Printf.sprintf "field%d" i;String.make 20 'x'])
+  done;
+  let hash_after = bytes (usage "mu-hash") in
+  ignore (Store.exec ["HDEL";"mu-hash";"field0";"field1";"field2";"field3";"field4"]);
+  let hash_shrunk = bytes (usage "mu-hash") in
+  ignore (Store.exec ["SET";"mu-over";String.make 500 'b']);
+  let over_big = bytes (usage "mu-over") in
+  ignore (Store.exec ["SET";"mu-over";"v"]);
+  small > 0 && bytes (usage "mu-big") > small + 900
+  && bytes (usage "mu-int") < bytes (usage "mu-emb")
+  && bytes (usage "mu-shared") <= bytes (usage "mu-emb")
+  && bytes (usage "mu-longer-key-name") > bytes (usage "mu-k")
+  && bytes (usage "mu-ttl") > bytes (usage "mu-k")
+  && hash_before > small && hash_after > hash_before + 500
+  && hash_shrunk < hash_after
+  && bytes (usage "mu-list") > small && bytes (usage "mu-set") > small
+  && bytes (usage "mu-zset") > small && bytes (usage "mu-stream") > small
+  && bytes (usage "mu-hll") > 10000
+  && over_big > bytes (usage "mu-over") + 400
+  (* SAMPLES: 0 = all, default and SAMPLES 1 agree on uniform entries,
+     SAMPLES is a no-op for plain strings *)
+  && usage "mu-uniform" = Store.exec ["MEMORY";"USAGE";"mu-uniform";"SAMPLES";"0"]
+  && usage "mu-uniform" = Store.exec ["memory";"usage";"mu-uniform";"samples";"1"]
+  && usage "mu-big" = Store.exec ["MEMORY";"USAGE";"mu-big";"SAMPLES";"0"]
+  && usage "mu-small" = Store.exec ["memory";"usage";"mu-small"]
+  (* missing / expired / deleted keys are nil *)
+  && usage "mu-missing-xyz" = Resp.Bulk None
+  && ignore (Store.exec ["SET";"mu-exp";"v";"PX";"30"]) = ()
+  && (Unix.sleepf 0.08; usage "mu-exp" = Resp.Bulk None)
+  && ignore (Store.exec ["DEL";"mu-small"]) = ()
+  && usage "mu-small" = Resp.Bulk None
+  (* arity / option errors *)
+  && is_err (Store.exec ["MEMORY";"USAGE"])
+  && is_err (Store.exec ["MEMORY";"USAGE";"mu-big";"extra"])
+  && is_err (Store.exec ["MEMORY";"USAGE";"mu-big";"BOGUS";"1"])
+  && is_err (Store.exec ["MEMORY";"USAGE";"mu-big";"SAMPLES";"x"])
+  && is_err (Store.exec ["MEMORY";"USAGE";"mu-big";"SAMPLES";"-1"])
+  && is_err (Store.exec ["MEMORY";"USAGE";"mu-big";"SAMPLES"])
+  && is_err (Store.exec ["MEMORY";"BOGUS";"mu-big"])
+  && is_err (Store.exec ["MEMORY"]));
 print_endline "redis tests OK"
