@@ -984,8 +984,10 @@ let command_keys args =
      | ("ZINTERSTORE" | "ZUNIONSTORE" | "ZDIFFSTORE"), dest :: n :: ks ->
        Some (dest :: (match int_of_string_opt n with
                       | Some cnt -> take cnt ks | None -> []))
-     | ("ZINTER" | "ZUNION" | "ZDIFF" | "LMPOP" | "ZMPOP"
-       | "BLMPOP" | "BZMPOP"), n :: ks ->
+     | ("ZINTER" | "ZUNION" | "ZDIFF" | "LMPOP" | "ZMPOP"), n :: ks ->
+       Some (match int_of_string_opt n with
+             | Some cnt -> take cnt ks | None -> [])
+     | ("BLMPOP" | "BZMPOP"), _timeout :: n :: ks ->
        Some (match int_of_string_opt n with
              | Some cnt -> take cnt ks | None -> [])
      | ("EVAL" | "EVALSHA" | "FCALL" | "FCALL_RO"), _ :: n :: ks ->
@@ -1180,14 +1182,14 @@ let acl_categories : (string * string list) list =
       "set"; "setbit"; "setex"; "setnx"; "setrange"; "sinterstore";
       "smove"; "spop"; "srem"; "sunionstore"; "unlink"; "xack"; "xadd";
       "xautoclaim"; "xclaim"; "xdel"; "xgroup"; "xreadgroup"; "xsetid";
-      "xtrim"; "zadd"; "zincrby"; "zinterstore"; "zmpop"; "zpopmax";
+      "xtrim"; "zadd"; "zincrby"; "zinterstore"; "zmpop"; "zpopmax"; "bzmpop";
       "zpopmin"; "zrangestore"; "zrem"; "zunionstore"; "brpoplpush"]);
     ("set",
      ["sadd"; "scard"; "sdiff"; "sdiffstore"; "sinter"; "sintercard";
       "sinterstore"; "sismember"; "smembers"; "smismember"; "smove";
       "spop"; "srandmember"; "srem"; "sscan"; "sunion"; "sunionstore"]);
     ("sortedset",
-     ["zadd"; "zcard"; "zcount"; "zdiff"; "zdiffstore"; "zincrby";
+     ["bzmpop"; "zadd"; "zcard"; "zcount"; "zdiff"; "zdiffstore"; "zincrby";
       "zinter"; "zintercard"; "zinterstore"; "zlexcount"; "zmpop";
       "zmscore"; "zpopmax"; "zpopmin"; "zrandmember"; "zrange";
       "zrangestore"; "zrem"; "zrevrange"; "zscan"; "zscore"; "zunion";
@@ -1243,8 +1245,8 @@ let acl_categories : (string * string list) list =
       "memory|purge"; "memory|stats"; "memory|usage"; "mget"; "mset";
       "pubsub|channels"; "scan"; "script|help"; "script|kill"; "sdiff"; "sinter"; "smembers";
       "sort"; "sort_ro"; "sscan"; "sunion"; "xinfo"; "xrange"; "xread"; "xrevrange";
-      "zrange"; "zscan"; "zunion"]);
-    ("blocking", ["brpoplpush"; "xread"; "xreadgroup"]);
+      "zrange"; "zscan"; "zunion"; "bzmpop"]);
+    ("blocking", ["brpoplpush"; "bzmpop"; "xread"; "xreadgroup"]);
     ("dangerous",
      ["acl|cat"; "acl|genpass"; "acl|getuser"; "acl|help"; "acl|list"; "acl|log"; "acl|users"; "bgsave"; "client|kill"; "config|get"; "config|set";
       "flushall"; "flushdb"; "function|delete"; "function|dump";
@@ -3579,6 +3581,7 @@ let command_table : command_info list = [
   { ci_name = "bitfield_ro"; ci_arity = -2; ci_flags = ["readonly"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "bitmap"; ci_summary = "Perform arbitrary bitfield integer read operations on strings" };
   { ci_name = "bitop"; ci_arity = -4; ci_flags = ["write"]; ci_first = 2; ci_last = -1; ci_step = 1; ci_group = "bitmap"; ci_summary = "Perform bitwise operations between strings" };
   { ci_name = "bitpos"; ci_arity = -3; ci_flags = ["readonly"]; ci_first = 1; ci_last = 1; ci_step = 1; ci_group = "bitmap"; ci_summary = "Find first bit set or clear in a string" };
+  { ci_name = "bzmpop"; ci_arity = -5; ci_flags = ["write"]; ci_first = 0; ci_last = 0; ci_step = 0; ci_group = "sorted-set"; ci_summary = "Remove and return members with scores in a sorted set, or block until one is available" };
   { ci_name = "client"; ci_arity = -2; ci_flags = ["admin"]; ci_first = 0; ci_last = 0; ci_step = 0; ci_group = "connection"; ci_summary = "A container for client connection commands" };
   { ci_name = "command"; ci_arity = -1; ci_flags = ["readonly"]; ci_first = 0; ci_last = 0; ci_step = 0; ci_group = "server"; ci_summary = "A container for server command details commands" };
   { ci_name = "config"; ci_arity = -2; ci_flags = ["admin"]; ci_first = 0; ci_last = 0; ci_step = 0; ci_group = "server"; ci_summary = "A container for server configuration commands" };
@@ -5405,7 +5408,7 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
  | "SETEX"::_, _::k::sec::v::_ -> remove_all k;Hashtbl.replace tbl k v;Hashtbl.replace expiry k (Unix.gettimeofday()+.float_of_string sec);Resp.Simple "OK"
  | "PSETEX"::_, _::k::ms::v::_ -> remove_all k;Hashtbl.replace tbl k v;Hashtbl.replace expiry k (Unix.gettimeofday()+.float_of_string ms/.1000.);Resp.Simple "OK"
  | "MSETNX"::_, _::rest -> let rec pairs=function k::v::t->(k,v)::pairs t|_->[] in let ps=pairs rest in if List.exists (fun (k,_)->exists k) ps then Resp.Int 0L else (List.iter (fun (k,v)->Hashtbl.replace tbl k v) ps;Resp.Int 1L)
- | "BZMPOP"::_, _::timeout_s::nk::rest -> (match float_of_string_opt timeout_s,int_of_string_opt nk with Some t,Some n when t>=0.&&n>0&&List.length rest>=n+1->let keys=List.filteri (fun i _->i<n) rest in let dir=String.uppercase_ascii (List.nth rest n) in let cnt=match List.filteri (fun i _->i>n) rest with [c;x] when String.uppercase_ascii c="COUNT"->(match int_of_string_opt x with Some v->v|None->0)|[]->1|_->0 in if not (List.mem dir ["MIN";"MAX"])||cnt<=0 then Resp.Error "ERR syntax error" else let deadline=if t=0. then infinity else Unix.gettimeofday()+.t in let rec go () = let rec scan=function []->None|k::ks->(match Hashtbl.find_opt zsets k with Some h when Hashtbl.length h>0->let sorted=List.sort (fun (x,a)(y,b)->if a<>b then (if dir="MIN" then compare a b else compare b a) else compare x y) (Hashtbl.fold (fun m sc acc->(m,sc)::acc) h []) in let take=List.filteri (fun i _->i<cnt) sorted in List.iter (fun (m,_)->Hashtbl.remove h m) take; if Hashtbl.length h=0 then remove_all k; Some (Resp.Array (Some [Resp.Bulk (Some k);Resp.Array (Some (List.map (fun (m,sc)->Resp.Array (Some [Resp.Bulk (Some m);Resp.Bulk (Some (Printf.sprintf "%.17g" sc))])) take))]))|_->scan ks) in match scan keys with Some x->x|None->if Unix.gettimeofday()>=deadline then Resp.Array None else (Unix.sleepf 0.01;go ()) in go ()|_->Resp.Error "ERR syntax error")
+ | "BZMPOP"::_, _::timeout_s::nk::rest -> (match float_of_string_opt timeout_s,int_of_string_opt nk with Some t,Some n when t>=0.&&n>0&&List.length rest>=n+1->let keys=List.filteri (fun i _->i<n) rest in let dir=String.uppercase_ascii (List.nth rest n) in let cnt=match List.filteri (fun i _->i>n) rest with [c;x] when String.uppercase_ascii c="COUNT"->(match int_of_string_opt x with Some v->v|None->0)|[]->1|_->0 in if not (List.mem dir ["MIN";"MAX"])||cnt<=0 then Resp.Error "ERR syntax error" else let deadline=if t=0. then infinity else Unix.gettimeofday()+.t in let rec go () = let rec scan=function []->None|k::ks->(ignore (expired k); if exists k && not (Hashtbl.mem zsets k) then Some (Resp.Error wrong) else match Hashtbl.find_opt zsets k with Some h when Hashtbl.length h>0->let sorted=List.sort (fun (x,a)(y,b)->if a<>b then (if dir="MIN" then compare a b else compare b a) else compare x y) (Hashtbl.fold (fun m sc acc->(m,sc)::acc) h []) in let take=List.filteri (fun i _->i<cnt) sorted in List.iter (fun (m,_)->Hashtbl.remove h m) take; if Hashtbl.length h=0 then remove_all k; Some (Resp.Array (Some [Resp.Bulk (Some k);Resp.Array (Some (List.map (fun (m,sc)->Resp.Array (Some [Resp.Bulk (Some m);Resp.Bulk (Some (Printf.sprintf "%.17g" sc))])) take))]))|_->scan ks) in match scan keys with Some x->x|None->if Unix.gettimeofday()>=deadline then Resp.Array None else (Unix.sleepf 0.01;go ()) in go ()|_->Resp.Error "ERR syntax error")
  | "ZMPOP"::_, _::nk::rest -> (match int_of_string_opt nk with Some n when n>0 && List.length rest>=n+1 -> let keys=List.filteri (fun i _->i<n) rest in let dir=List.nth rest n in let cnt=match List.filteri (fun i _->i>n) rest with ["COUNT";c]->int_of_string c|_->1 in let rec go=function []->Resp.Array None|k::t->(match Hashtbl.find_opt zsets k with Some h when Hashtbl.length h>0 -> let sorted=List.sort (fun (x,a)(y,b)->if a<>b then (if dir="MIN" then compare a b else compare b a) else compare x y) (Hashtbl.fold (fun m sc acc->(m,sc)::acc) h []) in let take=List.filteri (fun i _->i<cnt) sorted in List.iter (fun (m,_)->Hashtbl.remove h m) take;Resp.Array (Some [Resp.Bulk (Some k);Resp.Array (Some (List.map (fun (m,sc)->Resp.Array (Some [Resp.Bulk (Some m);Resp.Bulk (Some (Printf.sprintf "%g" sc))])) take))])|_->go t) in go keys|_->Resp.Error "ERR syntax error")
  | "ZRANGESTORE"::_, _::dst::src::a::b::_ -> (match Hashtbl.find_opt zsets src with None->Hashtbl.remove zsets dst;Resp.Int 0L|Some h->let sorted=List.sort (fun (x,s1)(y,s2)->if s1<>s2 then compare s1 s2 else compare x y) (Hashtbl.fold (fun m sc acc->(m,sc)::acc) h []) in let n=List.length sorted in let lo=max 0 (let i=int_of_string a in if i<0 then n+i else i) in let hi=min (n-1) (let i=int_of_string b in if i<0 then n+i else i) in let take=List.filteri (fun i _->i>=lo&&i<=hi) sorted in let nh=Hashtbl.create 16 in List.iter (fun (m,sc)->Hashtbl.replace nh m sc) take;Hashtbl.replace zsets dst nh;Resp.Int (Int64.of_int (List.length take)))
  | "ZDIFF"::_, _::nk::rest ->

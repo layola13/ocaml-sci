@@ -3114,4 +3114,50 @@ check "blmove-real" (ignore (Store.exec ["RPUSH";"blms";"a";"b"]); Store.exec ["
 check "blmpop-timeout-nil" (Store.exec ["BLMPOP";"0.05";"1";"blm-empty";"LEFT"]=Resp.Array None);
 check "blmpop-wrongtype" (ignore (Store.exec ["SET";"blm-str";"v"]); (match Store.exec ["BLMPOP";"0";"1";"blm-str";"LEFT"] with Resp.Error e->String.length e>=9 && String.sub e 0 9="WRONGTYPE"|_->false));
 check "blmpop-errors" ((match Store.exec ["BLMPOP";"0";"1";"blmk";"MIDDLE"] with Resp.Error _->true|_->false) && (match Store.exec ["BLMPOP";"0";"1";"blmk";"LEFT";"COUNT";"0"] with Resp.Error _->true|_->false) && (match Store.exec ["BLMPOP";"-1";"1";"blmk";"LEFT"] with Resp.Error _->true|_->false) && Store.exec ["LRANGE";"blmk";"0";"-1"]=Resp.Array (Some [Resp.Bulk (Some "c")]));
-check "bzmpop-real" (ignore (Store.exec ["ZADD";"bzmk";"1";"a";"2";"b"]); match Store.exec ["BZMPOP";"0";"1";"bzmk";"MIN";"COUNT";"1"] with Resp.Array (Some [Resp.Bulk (Some "bzmk");Resp.Array (Some [Resp.Array (Some [Resp.Bulk (Some "a");_])])])->true|_->false);print_endline "redis tests OK"
+check "bzmpop-real" (ignore (Store.exec ["ZADD";"bzmk";"1";"a";"2";"b"]); match Store.exec ["BZMPOP";"0";"1";"bzmk";"MIN";"COUNT";"1"] with Resp.Array (Some [Resp.Bulk (Some "bzmk");Resp.Array (Some [Resp.Array (Some [Resp.Bulk (Some "a");_])])])->true|_->false);
+check "bzmpop-values-max" (ignore (Store.exec ["ZADD";"bzmk";"2";"b"]) = ()
+  && Store.exec ["ZRANGE";"bzmk";"0";"-1"] = Resp.Array (Some [Resp.Bulk (Some "b")])
+  && ignore (Store.exec ["ZADD";"bzmk2";"3";"x"]) = ()
+  && ignore (Store.exec ["ZADD";"bzmk2";"1";"y"]) = ()
+  && ignore (Store.exec ["ZADD";"bzmk2";"2";"z"]) = ()
+  && Store.exec ["BZMPOP";"0";"2";"bzm-missing";"bzmk2";"MAX";"COUNT";"2"]
+     = Resp.Array (Some [Resp.Bulk (Some "bzmk2");
+         Resp.Array (Some [Resp.Array (Some [Resp.Bulk (Some "x"); Resp.Bulk (Some "3")]);
+                           Resp.Array (Some [Resp.Bulk (Some "z"); Resp.Bulk (Some "2")])])]));
+check "bzmpop-values-drain" (Store.exec ["ZRANGE";"bzmk2";"0";"-1"] = Resp.Array (Some [Resp.Bulk (Some "y")])
+  && Store.exec ["BZMPOP";"0";"1";"bzmk2";"MIN"]
+     = Resp.Array (Some [Resp.Bulk (Some "bzmk2");
+         Resp.Array (Some [Resp.Array (Some [Resp.Bulk (Some "y"); Resp.Bulk (Some "1")])])])
+  && Store.exec ["EXISTS";"bzmk2"] = Resp.Int 0L);
+check "bzmpop-timeout-nil" (Store.exec ["BZMPOP";"0.05";"1";"bzm-empty";"MIN"] = Resp.Array None);
+check "bzmpop-wrongtype" (ignore (Store.exec ["SET";"bzm-str";"v"]);
+  (match Store.exec ["BZMPOP";"0";"1";"bzm-str";"MIN"] with
+   | Resp.Error e -> String.length e >= 9 && String.sub e 0 9 = "WRONGTYPE" | _ -> false)
+  && (match Store.exec ["BZMPOP";"0";"2";"bzm-missing";"bzm-str";"MAX"] with
+      | Resp.Error e -> String.length e >= 9 && String.sub e 0 9 = "WRONGTYPE" | _ -> false)
+  && Store.exec ["GET";"bzm-str"] = Resp.Bulk (Some "v"));
+check "bzmpop-errors" ((match Store.exec ["BZMPOP";"0";"1";"bzmk";"MIDDLE"] with Resp.Error _ -> true | _ -> false)
+  && (match Store.exec ["BZMPOP";"0";"1";"bzmk";"MIN";"COUNT";"0"] with Resp.Error _ -> true | _ -> false)
+  && (match Store.exec ["BZMPOP";"-1";"1";"bzmk";"MIN"] with Resp.Error _ -> true | _ -> false)
+  && (match Store.exec ["BZMPOP";"0";"0";"MIN"] with Resp.Error _ -> true | _ -> false)
+  && Store.exec ["ZRANGE";"bzmk";"0";"-1"] = Resp.Array (Some [Resp.Bulk (Some "b")]));
+check "bzmpop-command-table"
+  ((match Store.exec ["COMMAND";"INFO";"bzmpop"] with
+    | Resp.Array (Some [Resp.Array (Some [Resp.Bulk (Some "bzmpop");
+        Resp.Int (-5L); Resp.Array (Some flags); Resp.Int 0L; Resp.Int 0L;
+        Resp.Int 0L; Resp.Array (Some cats); _; _; _])]) ->
+      List.mem (Resp.Bulk (Some "write")) flags
+      && List.mem (Resp.Bulk (Some "@write")) cats
+      && List.mem (Resp.Bulk (Some "@slow")) cats
+      && List.mem (Resp.Bulk (Some "@sorted-set")) cats
+    | _ -> false)
+   && Store.exec ["COMMAND";"GETKEYS";"BZMPOP";"0";"2";"k1";"k2";"MIN"]
+      = Resp.Array (Some [Resp.Bulk (Some "k1"); Resp.Bulk (Some "k2")])
+   && (let members cat = match Store.exec ["ACL";"CAT";cat] with
+         | Resp.Array (Some l) ->
+           List.filter_map (function Resp.Bulk (Some x) -> Some x | _ -> None) l
+         | _ -> [] in
+       List.for_all (fun cat -> List.mem "bzmpop" (members cat))
+         ["write"; "sortedset"; "blocking"; "slow"]
+       && not (List.mem "bzmpop" (members "read"))));
+print_endline "redis tests OK"
