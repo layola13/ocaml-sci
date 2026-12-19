@@ -1,0 +1,14 @@
+{
+ "echo_post": {
+  "status": "HTTP/1.1 200 OK",
+  "body": "POST /p2/echo HTTP/1.0\nconnection: close\ncontent-length: 9\ncontent-type: text/x-test\nhost: 127.0.0.1:18098\n"
+ },
+ "echo_hop": {
+  "status": "HTTP/1.1 200 OK",
+  "body": "GET /p2/echo HTTP/1.0\nconnection: close\nhost: 127.0.0.1:18098\nx-custom: v1\n"
+ },
+ "echo_dup": {
+  "status": "HTTP/1.1 200 OK",
+  "body": "GET /p2/echo HTTP/1.0\nconnection: close\nhost: 127.0.0.1:18098\nx-dup: one\nx-dup: two\n"
+ }
+}

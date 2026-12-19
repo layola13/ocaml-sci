@@ -1,0 +1,72 @@
+{
+ "echo_plain": {
+  "status": "HTTP/1.1 200 OK",
+  "cl": "152",
+  "te": null,
+  "loc": null,
+  "body_len": 152,
+  "md5": "ef999297f77ab3b95a7b4852ec27dbce",
+  "body": "GET /p2/echo HTTP/1.1\nconnection: close\ncontent-length: 0\nhost: 127.0.0.1:18098\nx-forwarded-for: 127.0.0.1\nx-forwarded-proto: http\nx-real-ip: 127.0.0.1\n",
+  "wall": 0.0
+ },
+ "echo_custom": {
+  "status": "HTTP/1.1 200 OK",
+  "cl": "174",
+  "te": null,
+  "loc": null,
+  "body_len": 174,
+  "md5": "94d03face84d3c0ac8a92b21011e0715",
+  "body": "GET /p2/echo HTTP/1.1\nconnection: close\ncontent-length: 0\nhost: 127.0.0.1:18098\nuser-agent: probe/1.0\nx-forwarded-for: 127.0.0.1\nx-forwarded-proto: http\nx-real-ip: 127.0.0.1\n",
+  "wall": 0.0
+ },
+ "echo_xff": {
+  "status": "HTTP/1.1 200 OK",
+  "cl": "165",
+  "te": null,
+  "loc": null,
+  "body_len": 165,
+  "md5": "a4ace810c230790a87e92b4e8f073ca0",
+  "body": "GET /p2/echo HTTP/1.1\nconnection: close\ncontent-length: 0\nhost: 127.0.0.1:18098\nx-forwarded-for: 203.0.113.9, 127.0.0.1\nx-forwarded-proto: http\nx-real-ip: 127.0.0.1\n",
+  "wall": 0.0
+ },
+ "chunked": {
+  "status": "HTTP/1.1 200 OK",
+  "cl": null,
+  "te": "chunked",
+  "loc": null,
+  "body_len": 23,
+  "md5": "6b3877405ba2b7f2cec356dbe00e6492",
+  "body": "chunked-body-0123456789",
+  "wall": 0.0
+ },
+ "chunkedbig": {
+  "status": "HTTP/1.1 200 OK",
+  "cl": null,
+  "te": "chunked",
+  "loc": null,
+  "body_len": 200000,
+  "md5": "4b98146705d4b0b98b758a78ff6fb73f",
+  "body": "",
+  "wall": 0.0
+ },
+ "redir": {
+  "status": "HTTP/1.1 301 Moved Permanently",
+  "cl": "0",
+  "te": null,
+  "loc": "http://example.com/target",
+  "body_len": 0,
+  "md5": "d41d8cd98f00b204e9800998ecf8427e",
+  "body": "",
+  "wall": 0.0
+ },
+ "slow": {
+  "status": "HTTP/1.1 200 OK",
+  "cl": "7",
+  "te": null,
+  "loc": null,
+  "body_len": 7,
+  "md5": "ddc12c989fb5b6183e20a1e7d64a6680",
+  "body": "slow-ok",
+  "wall": 8.0
+ }
+}
