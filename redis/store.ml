@@ -3165,15 +3165,15 @@ let eval_script script keys argv =
     let body = lua_parse (lua_lex script) in
     (try lua_exec_block env body; Resp.Bulk None with Lua_return vs -> (match vs with v::_ -> lua_val_to_resp v | [] -> Resp.Bulk None))
   with Lua_error e -> Resp.Error e | Stack_overflow -> Resp.Error "ERR script exceeded the instruction budget"
-let eval_command ~sha args =
+let eval_command ~sha ?(readonly=false) args =
   match args with
   | script :: numkeys_s :: rest ->
     (match int_of_string_opt numkeys_s with None -> Resp.Error "ERR value is not an integer or out of range" | Some numkeys ->
       if numkeys < 0 || numkeys > List.length rest then Resp.Error "ERR Number of keys can't be greater than number of args"
       else let rec split n acc = function xs when n<=0 -> (List.rev acc, xs) | x::r -> split (n-1) (x::acc) r | [] -> (List.rev acc, []) in
       let (keys, argv) = split numkeys [] rest in
-      if sha then (match Hashtbl.find_opt script_cache (String.lowercase_ascii script) with None -> Resp.Error "NOSCRIPT No matching script. Please use EVAL." | Some s -> eval_script s keys argv)
-      else eval_script script keys argv)
+      if sha then (match Hashtbl.find_opt script_cache (String.lowercase_ascii script) with None -> Resp.Error "NOSCRIPT No matching script. Please use EVAL." | Some s -> (let saved = !lua_readonly in lua_readonly := saved || readonly; let r = eval_script s keys argv in lua_readonly := saved; r))
+      else (let saved = !lua_readonly in lua_readonly := saved || readonly; let r = eval_script script keys argv in lua_readonly := saved; r))
   | _ -> Resp.Error "ERR wrong number of arguments for 'eval' command"
 let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k::_ -> ignore (expired k); purge_hexpiry k | _ -> ()); match List.map String.uppercase_ascii args, args with
  | "PING"::_, [_] -> Resp.Simple "PONG"
@@ -3834,6 +3834,12 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
  | "FUNCTION"::_, _::rest -> function_command rest
  | "EVAL"::_, _::rest -> eval_command ~sha:false rest
  | "EVALSHA"::_, _::rest -> eval_command ~sha:true rest
+ | "EVAL_RO"::_, _::rest -> eval_command ~sha:false ~readonly:true rest
+ | "EVALSHA_RO"::_, _::rest -> eval_command ~sha:true ~readonly:true rest
+ | "SCRIPT"::"LOAD"::_, [_;_;script] -> Hashtbl.replace script_cache (sha1_hex script) script; Resp.Bulk (Some (sha1_hex script))
+ | "SCRIPT"::"EXISTS"::_, _::_::shas -> Resp.Array (Some (List.map (fun h -> Resp.Int (if Hashtbl.mem script_cache (String.lowercase_ascii h) then 1L else 0L)) shas))
+ | "SCRIPT"::"FLUSH"::_, [_;_] -> Hashtbl.clear script_cache; Resp.Simple "OK"
+ | "SCRIPT"::_, _ -> Resp.Error "ERR syntax error"
  | "FCALL"::_, _::rest -> fcall_command ~readonly:false rest
  | "FCALL_RO"::_, _::rest -> fcall_command ~readonly:true rest
  | "SLOWLOG"::_, _ -> Resp.Array (Some [])

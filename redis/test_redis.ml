@@ -2410,4 +2410,4 @@ check "fcall-real"
        && List.mem "fcall_ro" (members "slow")
        && List.mem "fcall_ro" (members "read")
        && not (List.mem "fcall" (members "read"))));
-check "eval-real" (Store.exec ["EVAL";"return ARGV[1]";"0";"hi"]=Resp.Bulk (Some "hi"));print_endline "redis tests OK"
+check "eval-real" (Store.exec ["EVAL";"return ARGV[1]";"0";"hi"]=Resp.Bulk (Some "hi"));check "script-real" (match Store.exec ["SCRIPT";"LOAD";"return 1"] with Resp.Bulk (Some h)->String.length h=40 && Store.exec ["SCRIPT";"EXISTS";h]=Resp.Array (Some [Resp.Int 1L]) && Store.exec ["EVALSHA";h;"0"]=Resp.Int 1L && Store.exec ["SCRIPT";"FLUSH"]=Resp.Simple "OK" && Store.exec ["SCRIPT";"EXISTS";h]=Resp.Array (Some [Resp.Int 0L])|_->false);print_endline "redis tests OK"
