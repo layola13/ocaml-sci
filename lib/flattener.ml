@@ -560,6 +560,19 @@ let fb_state =
     fb_brace = 0; fb_kw = 0; fb_chain = false; fb_stop = false;
     fb_clean = true }
 
+(* unit 135: top-level predicates/scan (was is_ws/ident_start/
+   ident_char closures + j/k refs allocated per line / ident run;
+   fb_class=1 is ident_start, fb_ident is ident_char, exactly) *)
+let fb_is_ws = function
+  | ' ' | '\012' | '\n' | '\r' | '\t' -> true
+  | _ -> false
+
+let rec fb_ident_end raw n j =
+  if j < n
+     && Array.unsafe_get fb_ident (Char.code (String.unsafe_get raw j))
+  then fb_ident_end raw n (j + 1)
+  else j
+
 let fb_bad line tok =
   trap_at Trap.Forbidden_syntax ~file:line.file ~lineno:line.lineno
     ~msg:(Printf.sprintf "forbidden syntax '%s' in SA text" tok)
@@ -572,13 +585,9 @@ let check_forbidden line =
      finding, first brace wins). *)
   let raw = line.src in
   let n = line.off + line.len in
-  let is_ws = function
-    | ' ' | '\012' | '\n' | '\r' | '\t' -> true
-    | _ -> false
-  in
   let st = fb_state in
   st.fb_i0 <- line.off;
-  while st.fb_i0 < n && is_ws raw.[st.fb_i0] do st.fb_i0 <- st.fb_i0 + 1 done;
+  while st.fb_i0 < n && fb_is_ws raw.[st.fb_i0] do st.fb_i0 <- st.fb_i0 + 1 done;
   let skip =
     st.fb_i0 >= n
     || (raw.[st.fb_i0] = '/' && st.fb_i0 + 1 < n && raw.[st.fb_i0 + 1] = '/')
@@ -602,10 +611,6 @@ let check_forbidden line =
     (* unit 106d: while loop with local predicates (was 8-arg
        recursion + cross-module Util.is_ident_* calls per char);
        state transitions transcribed exactly *)
-    let ident_start c =
-      (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c = '_'
-    in
-    let ident_char c = ident_start c || (c >= '0' && c <= '9') in
     st.fb_i <- line.off;
     st.fb_q <- false; st.fb_esc <- false;
     st.fb_sq <- false; st.fb_sesc <- false;
@@ -626,16 +631,8 @@ let check_forbidden line =
       match Array.unsafe_get fb_class (Char.code c) with
       | 1 ->
           let start = st.fb_i in
-          let j = ref (st.fb_i + 1) in
-          while
-            !j < n
-            &&
-            Array.unsafe_get fb_ident
-              (Char.code (String.unsafe_get raw !j))
-          do
-            incr j
-          done;
-          let len = !j - start in
+          let j = fb_ident_end raw n (st.fb_i + 1) in
+          let len = j - start in
           if not st.fb_prev_ident then
             st.fb_kw <-
               (match len with
@@ -662,27 +659,19 @@ let check_forbidden line =
                       && String.unsafe_get raw (start + 2) = 'r' ->
                    st.fb_kw lor 8
                | _ -> st.fb_kw);
-          if (not st.fb_chain) && !j + 1 < n
-             && String.unsafe_get raw !j = '.'
-             && Array.unsafe_get fb_class (Char.code (String.unsafe_get raw (!j + 1)))
+          if (not st.fb_chain) && j + 1 < n
+             && String.unsafe_get raw j = '.'
+             && Array.unsafe_get fb_class (Char.code (String.unsafe_get raw (j + 1)))
                 = 1
           then begin
-            let k = ref (!j + 1) in
-            while
-              !k < n
-              &&
-              Array.unsafe_get fb_ident
-                (Char.code (String.unsafe_get raw !k))
-            do
-              incr k
-            done;
+            let k = fb_ident_end raw n (j + 1) in
             st.fb_chain <-
-              !k + 1 < n && String.unsafe_get raw !k = '.'
-              && Array.unsafe_get fb_class (Char.code (String.unsafe_get raw (!k + 1)))
+              k + 1 < n && String.unsafe_get raw k = '.'
+              && Array.unsafe_get fb_class (Char.code (String.unsafe_get raw (k + 1)))
                  = 1
           end;
           st.fb_prev_ident <- true;
-          st.fb_i <- !j
+          st.fb_i <- j
       | 2 ->
           st.fb_prev_ident <- true;
           st.fb_i <- st.fb_i + 1
@@ -723,11 +712,10 @@ let check_forbidden line =
         else if st.fb_q then begin
           st.fb_prev_ident <- false; st.fb_i <- st.fb_i + 1
         end
-        else if ident_start c then begin
+        else if Array.unsafe_get fb_class (Char.code c) = 1 then begin
           let start = st.fb_i in
-          let j = ref st.fb_i in
-          while !j < n && ident_char raw.[!j] do incr j done;
-          let len = !j - start in
+          let j = fb_ident_end raw n st.fb_i in
+          let len = j - start in
           if not st.fb_prev_ident then
             st.fb_kw <-
               (match len with
@@ -747,25 +735,27 @@ let check_forbidden line =
                       && raw.[start + 2] = 'r' ->
                    st.fb_kw lor 8
                | _ -> st.fb_kw);
-          if (not st.fb_chain) && !j + 1 < n && raw.[!j] = '.'
-             && ident_start raw.[!j + 1]
+          if (not st.fb_chain) && j + 1 < n && raw.[j] = '.'
+             && Array.unsafe_get fb_class (Char.code raw.[j + 1]) = 1
           then begin
-            let k = ref (!j + 1) in
-            while !k < n && ident_char raw.[!k] do incr k done;
+            let k = fb_ident_end raw n (j + 1) in
             st.fb_chain <-
-              !k + 1 < n && raw.[!k] = '.' && ident_start raw.[!k + 1]
+              k + 1 < n && raw.[k] = '.'
+              && Array.unsafe_get fb_class (Char.code raw.[k + 1]) = 1
           end;
           (* ident chars cannot change strip state; sesc was
              consumed by the first char above *)
           st.fb_sesc <- false;
           st.fb_prev_ident <- true;
-          st.fb_i <- !j
+          st.fb_i <- j
         end
         else if c = '{' || c = '}' then begin
           st.fb_brace <- Char.code c; st.fb_stop <- true
         end
         else begin
-          st.fb_prev_ident <- ident_char c; st.fb_i <- st.fb_i + 1
+          st.fb_prev_ident <-
+            Array.unsafe_get fb_ident (Char.code c);
+          st.fb_i <- st.fb_i + 1
         end
       end
     done;
