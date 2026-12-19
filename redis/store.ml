@@ -1238,7 +1238,48 @@ let exec args = (match args with _::k::_ -> ignore (expired k) | _ -> ()); match
              Resp.Array (Some (List.concat_map (fun (m,sc) -> if ws then [Resp.Bulk (Some m); Resp.Bulk (Some (Printf.sprintf "%g" sc))] else [Resp.Bulk (Some m)]) sorted))))
  | "ZINTERCARD"::_, _::nk::rest -> (match int_of_string_opt nk with Some n when n>0 -> let keys=List.filteri (fun i _->i<n) rest in let limit=match List.filteri (fun i _->i>=n) rest with ["LIMIT";l]->int_of_string l|_->max_int in let sets=List.map (fun k->match Hashtbl.find_opt zsets k with Some h->Hashtbl.fold (fun m _ acc->m::acc) h []|None->[]) keys in let inter=match sets with []->[]|first::others->List.filter (fun m->List.for_all (List.mem m) others) first in Resp.Int (Int64.of_int (min limit (List.length inter)))|_->Resp.Error "ERR syntax error")
  | "ZUNION"::_, _::nk::rest -> (match int_of_string_opt nk with Some n when n>0 -> let keys=List.filteri (fun i _->i<n) rest in let withscores=List.mem "WITHSCORES" rest in let acc=Hashtbl.create 16 in List.iter (fun k->match Hashtbl.find_opt zsets k with Some h->Hashtbl.iter (fun m sc->Hashtbl.replace acc m (sc+.(match Hashtbl.find_opt acc m with Some x->x|None->0.))) h|None->()) keys; let sorted=List.sort (fun (x,a)(y,b)->if a<>b then compare a b else compare x y) (Hashtbl.fold (fun m sc a->(m,sc)::a) acc []) in Resp.Array (Some (List.concat_map (fun (m,sc)->if withscores then [Resp.Bulk (Some m);Resp.Bulk (Some (Printf.sprintf "%g" sc))] else [Resp.Bulk (Some m)]) sorted))|_->Resp.Error "ERR syntax error")
- | "ZUNIONSTORE"::_, _::dst::nk::rest -> (match int_of_string_opt nk with Some n when n>0 -> let keys=List.filteri (fun i _->i<n) rest in let acc=Hashtbl.create 16 in List.iter (fun k->match Hashtbl.find_opt zsets k with Some h->Hashtbl.iter (fun m sc->Hashtbl.replace acc m (sc+.(match Hashtbl.find_opt acc m with Some x->x|None->0.))) h|None->()) keys; if Hashtbl.length acc=0 then (Hashtbl.remove zsets dst;Resp.Int 0L) else (Hashtbl.replace zsets dst acc;Resp.Int (Int64.of_int (Hashtbl.length acc)))|_->Resp.Error "ERR syntax error")
+ | "ZUNIONSTORE"::_, _::dst::nk::rest ->
+   (match int_of_string_opt nk with
+    | None -> Resp.Error "ERR value is not an integer or out of range"
+    | Some n when n <= 0 -> Resp.Error "ERR at least 1 input key is needed for 'zunionstore' command"
+    | Some n ->
+      let keys = List.filteri (fun i _ -> i < n) rest in
+      let opts = List.filteri (fun i _ -> i >= n) rest in
+      let rec parse_opts ws agg = function
+        | [] -> Some (ws, agg)
+        | o::t when String.uppercase_ascii o = "WEIGHTS" ->
+          let wargs = List.filteri (fun i _ -> i < n) t in
+          let rest' = List.filteri (fun i _ -> i >= n) t in
+          if List.length wargs < n then None
+          else (match List.fold_right (fun w acc -> match acc, float_of_string_opt w with Some l, Some f -> Some (f::l) | _ -> None) wargs (Some []) with
+                | Some wf -> parse_opts (Some wf) agg rest'
+                | None -> None)
+        | o::a::t when String.uppercase_ascii o = "AGGREGATE" ->
+          (match String.uppercase_ascii a with
+           | ("SUM"|"MIN"|"MAX") as m -> parse_opts ws m t
+           | _ -> None)
+        | _ -> None in
+      (match parse_opts None "SUM" opts with
+       | None -> Resp.Error "ERR syntax error"
+       | Some _ when List.length keys < n -> Resp.Error "ERR syntax error"
+       | Some (weights, agg) ->
+         List.iter (fun k -> ignore (expired k)) keys;
+         if List.exists (fun k -> exists k && not (Hashtbl.mem zsets k)) keys then Resp.Error wrong
+         else
+           let weights = match weights with Some w -> w | None -> List.init n (fun _ -> 1.) in
+           let combine cur sc = match agg with "MIN" -> min cur sc | "MAX" -> max cur sc | _ -> cur +. sc in
+           let acc = Hashtbl.create 16 in
+           List.iter2 (fun k w ->
+             match Hashtbl.find_opt zsets k with
+             | None -> ()
+             | Some h -> Hashtbl.iter (fun m sc ->
+                 let v = sc *. w in
+                 match Hashtbl.find_opt acc m with
+                 | Some cur -> Hashtbl.replace acc m (combine cur v)
+                 | None -> Hashtbl.replace acc m v) h) keys weights;
+           remove_all dst;
+           if Hashtbl.length acc = 0 then Resp.Int 0L
+           else (Hashtbl.replace zsets dst acc; Resp.Int (Int64.of_int (Hashtbl.length acc)))))
  | "ZINTERSTORE"::_, _::dst::nk::rest -> (match int_of_string_opt nk with Some n when n>0 -> let keys=List.filteri (fun i _->i<n) rest in let acc=Hashtbl.create 16 in (match keys with []->()|first::others->(match Hashtbl.find_opt zsets first with Some h->Hashtbl.iter (fun m sc->if List.for_all (fun k->match Hashtbl.find_opt zsets k with Some hh->Hashtbl.mem hh m|None->false) others then Hashtbl.replace acc m (List.fold_left (fun a k->a+.(match Hashtbl.find_opt zsets k with Some hh->(match Hashtbl.find_opt hh m with Some x->x|None->0.)|None->0.)) sc others)) h|None->())); if Hashtbl.length acc=0 then (Hashtbl.remove zsets dst;Resp.Int 0L) else (Hashtbl.replace zsets dst acc;Resp.Int (Int64.of_int (Hashtbl.length acc)))|_->Resp.Error "ERR syntax error")
  | "ZDIFFSTORE"::_, _::dst::nk::rest ->
    (match int_of_string_opt nk with
