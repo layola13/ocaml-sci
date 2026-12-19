@@ -22413,6 +22413,186 @@ L_BAD:
     return 1
 |}
 
+let dbhandle1_src = {|@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@const SQL = utf8:"select 1"
+@extern sa_pg_close(handle: u64) -> i32
+@extern sa_pg_stmt_free(stmt: u64) -> i32
+@extern sa_pg_exec(handle: u64, &sql: ptr, sql_len: u64) -> i32
+@extern sa_pg_prepare(handle: u64, &sql: ptr, sql_len: u64, &out_stmt: ptr) -> i32
+@extern sa_mysql_close(conn: u64) -> i32
+@extern sa_mysql_ping(conn: u64) -> i32
+@extern sa_mysql_stmt_close(stmt: u64) -> i32
+@extern sa_mysql_result_free(result: u64) -> i32
+@extern sa_mysql_query(conn: u64, &sql: ptr, sql_len: u64, &out_result: ptr) -> i32
+@extern sa_std_last_error() -> i32
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_ENTRY:
+    cnt = 0
+    slot = alloc 8
+    le0 = call @sa_std_last_error()
+    v1 = call @sa_pg_close(8070450532247928832)
+    c1 = call @chk(v1, 2)
+    cnt = add cnt, c1
+    !c1
+    !v1
+    v2 = call @sa_pg_close(8070450532247929091)
+    c2 = call @chk(v2, 2)
+    cnt = add cnt, c2
+    !c2
+    !v2
+    v3 = call @sa_pg_close(8070450532247928836)
+    c3 = call @chk(v3, 2)
+    cnt = add cnt, c3
+    !c3
+    !v3
+    v4 = call @sa_pg_close(8142508126285856768)
+    c4 = call @chk(v4, 2)
+    cnt = add cnt, c4
+    !c4
+    !v4
+    v5 = call @sa_pg_close(8214565720323784704)
+    c5 = call @chk(v5, 2)
+    cnt = add cnt, c5
+    !c5
+    !v5
+    v6 = call @sa_pg_stmt_free(8142508126285856768)
+    c6 = call @chk(v6, 2)
+    cnt = add cnt, c6
+    !c6
+    !v6
+    v7 = call @sa_pg_stmt_free(8142508126285858575)
+    c7 = call @chk(v7, 2)
+    cnt = add cnt, c7
+    !c7
+    !v7
+    v8 = call @sa_pg_stmt_free(8070450532247928832)
+    c8 = call @chk(v8, 2)
+    cnt = add cnt, c8
+    !c8
+    !v8
+    v9 = call @sa_pg_exec(8070450532247928832, &SQL, 8)
+    c9 = call @chk(v9, 2)
+    cnt = add cnt, c9
+    !c9
+    !v9
+    v10 = call @sa_pg_close(100000)
+    c10 = call @chk(v10, 2)
+    cnt = add cnt, c10
+    !c10
+    !v10
+    v11 = call @sa_pg_close(0)
+    c11 = call @chk(v11, 2)
+    cnt = add cnt, c11
+    !c11
+    !v11
+    v12 = call @sa_mysql_close(8214565720323784704)
+    c12 = call @chk(v12, -22)
+    cnt = add cnt, c12
+    !c12
+    !v12
+    v13 = call @sa_mysql_close(8214565720323785219)
+    c13 = call @chk(v13, -22)
+    cnt = add cnt, c13
+    !c13
+    !v13
+    v14 = call @sa_mysql_ping(8214565720323784704)
+    c14 = call @chk(v14, -22)
+    cnt = add cnt, c14
+    !c14
+    !v14
+    v15 = call @sa_mysql_close(8358680908399640576)
+    c15 = call @chk(v15, -22)
+    cnt = add cnt, c15
+    !c15
+    !v15
+    v16 = call @sa_mysql_close(8070450532247928832)
+    c16 = call @chk(v16, -22)
+    cnt = add cnt, c16
+    !c16
+    !v16
+    v17 = call @sa_mysql_stmt_close(8358680908399640576)
+    c17 = call @chk(v17, -22)
+    cnt = add cnt, c17
+    !c17
+    !v17
+    v18 = call @sa_mysql_stmt_close(8286623314361712640)
+    c18 = call @chk(v18, -22)
+    cnt = add cnt, c18
+    !c18
+    !v18
+    v19 = call @sa_mysql_result_free(8286623314361712640)
+    c19 = call @chk(v19, -22)
+    cnt = add cnt, c19
+    !c19
+    !v19
+    v20 = call @sa_mysql_result_free(8286623314361713415)
+    c20 = call @chk(v20, -22)
+    cnt = add cnt, c20
+    !c20
+    !v20
+    v21 = call @sa_mysql_result_free(8358680908399640576)
+    c21 = call @chk(v21, -22)
+    cnt = add cnt, c21
+    !c21
+    !v21
+    v22 = call @sa_mysql_query(8214565720323784704, &SQL, 8, &slot)
+    c22 = call @chk(v22, -22)
+    cnt = add cnt, c22
+    !c22
+    !v22
+    v23 = call @sa_mysql_close(100000)
+    c23 = call @chk(v23, -22)
+    cnt = add cnt, c23
+    !c23
+    !v23
+    v24 = call @sa_mysql_close(0)
+    c24 = call @chk(v24, -22)
+    cnt = add cnt, c24
+    !c24
+    !v24
+    store slot+0, 77 as i64
+    v25 = call @sa_pg_prepare(8070450532247928832, &SQL, 8, &slot)
+    c25 = call @chk(v25, 2)
+    cnt = add cnt, c25
+    !c25
+    !v25
+    v26 = load slot+0 as i64
+    c26 = call @chk(v26, 0)
+    cnt = add cnt, c26
+    !c26
+    !v26
+    le1 = call @sa_std_last_error()
+    d = sub le1, le0
+    c27 = call @chk(d, 0)
+    cnt = add cnt, c27
+    !c27
+    !d
+    !le0
+    !le1
+    !slot
+    done = eq cnt, 27
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !done
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1|}
 let mysql1_src = {|@const OK_MSG = utf8:"ok\n"
 @const ERR_MSG = utf8:"err\n"
 @const PYB = utf8:"python3"
@@ -91365,6 +91545,17 @@ L_N:\n\
            excluded (the interpreter crashes List.nth_opt
            there, JS returns 1); exact, 284 checks *)
         ("pg1", pg1_src);
+        (* db handle generation-form rejection: forged
+           ASM tag<<56|gen<<8|slot handles (pg conn
+           0x70/stmt 0x71, mysql conn 0x72/result
+           0x73/stmt 0x74, incl. gen>0, slot at cap,
+           cross-class tags) plus sequential
+           unallocated 100000 and 0 all take the same
+           handle-error codes as unknown sequential
+           handles (pg 2, mysql -22), pg_prepare
+           zeroes its out slot, last_error untouched;
+           exact, 27 checks *)
+        ("dbhandle1", dbhandle1_src);
         (* tree-sitter probe surface (sa_ts_* 34 names,
            no core on this machine): available 0,
            constructors/set_language/parse/query_new 8,

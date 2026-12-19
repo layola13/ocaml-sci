@@ -24906,7 +24906,16 @@ function __ws_client_close(h, code, reasonPtr, reasonLen) {
    result_next/result_value/affected_rows/last_insert_id/
    result_warnings), mirroring the interpreter's wire
    protocol v10 client: conn/stmt/result handles from
-   the shared __next_handle counter (100000), supported
+   the shared __next_handle counter (100000) -- the
+   ASM backend instead encodes tag<<56|gen<<8|slot
+   (db unit 107: pg conn 0x70/stmt 0x71, mysql conn
+   0x72/result 0x73/stmt 0x74, gen from 0 bumped on
+   free); JS/interp deliberately keep sequential
+   numbering because the interpreter GT and the test
+   corpus assert it, and the observable semantics
+   match (per-class tables reject stale, cross-class
+   and forged handles alike; dbhandle1 differential),
+   supported
    storing 1 (null out -22), connect zeroing the out
    slot first (null out -22), slice failures (negative
    length, null pointer with positive length), an empty

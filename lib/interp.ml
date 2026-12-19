@@ -14100,6 +14100,14 @@ and call_builtin it name args =
     end
   in
   (* ---- sa_pg: PostgreSQL wire v3 client (interp) ---- *)
+  (* pg/mysql handles here and in emit_js are sequential
+     [next_handle] values from 100000, allocated per the
+     db GT; the ASM backend encodes tag<<56|gen<<8|slot
+     instead (db unit 107).  Not mirrored: this
+     interpreter is the differential GT and the corpus
+     asserts sequential values; stale/cross-class/forged
+     rejection is equivalent via the per-class tables
+     (dbhandle1 js-diff). *)
   let pg_u16 s i = (Char.code s.[i] lsl 8) lor Char.code s.[i + 1] in
   let pg_u32 s i =
     Int32.logor
