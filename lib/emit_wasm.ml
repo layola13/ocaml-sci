@@ -3458,6 +3458,12 @@ let compute_returns_owning m lay intern_cache =
   let tick = ref 0 in
   let proven_tick = Hashtbl.create 16 in
   let last_eval_tick = Hashtbl.create 64 in
+  (* unit 120: last owning array per function, for site_count
+     reuse below when no callee was proven after that
+     evaluation (owning depends on returns_owning only through
+     callees, so the cached array then equals a fresh scan
+     under the final returns_owning) *)
+  let owning_cache = Hashtbl.create 64 in
   let changed = ref true in
   let rounds = ref 0 in
   while !changed && !rounds < 16 do
@@ -3485,6 +3491,7 @@ let compute_returns_owning m lay intern_cache =
              let insts = insts_of s in
              let it = intern_of intern_cache s insts in
              let owning = owning_regs_of it lay returns_owning s insts in
+             Hashtbl.replace owning_cache s.fname owning;
              if returns_owning_of it s insts owning then begin
                Hashtbl.add returns_owning s.fname true;
                incr tick;
@@ -3495,7 +3502,22 @@ let compute_returns_owning m lay intern_cache =
          end)
       lay.defined
   done;
-  returns_owning
+  (* unit 120: drop cached owning arrays a later callee proof
+     could have grown *)
+  List.iter
+    (fun s ->
+       match Hashtbl.find_opt last_eval_tick s.fname with
+       | None -> ()
+       | Some last ->
+           if List.exists
+                (fun f ->
+                   match Hashtbl.find_opt proven_tick f with
+                   | Some t -> t > last
+                   | None -> false)
+                (callees s)
+           then Hashtbl.remove owning_cache s.fname)
+    lay.defined;
+  (returns_owning, owning_cache)
 
 (* operand use counts over a function, excluding release/move
    (no-ops for the interior registers peephole fusion drops);
@@ -7646,7 +7668,8 @@ let emit_wasm (m : module_) : string =
   profile_mark "layout";
   let reachable = lay.reachable in
   let intern_cache = Hashtbl.create 64 in
-  let returns_owning = compute_returns_owning m lay intern_cache in
+  let (returns_owning, owning_cache) =
+    compute_returns_owning m lay intern_cache in
   profile_mark "returns_owning";
   (* collect function types *)
   let types = ref [] in
@@ -7714,7 +7737,15 @@ let emit_wasm (m : module_) : string =
            else begin
            let it = intern_of intern_cache s insts in
            let reg_prim = raw_reg_prim_of s insts in
-           let owning = owning_regs_of it lay returns_owning s insts in
+           (* unit 120: reuse compute_returns_owning's owning
+              array when still exact (copy: escaped clearing
+              below mutates) *)
+           let owning =
+             match Hashtbl.find_opt owning_cache s.fname with
+             | Some cached when Array.length cached = intern_size it ->
+                 Array.copy cached
+             | _ -> owning_regs_of it lay returns_owning s insts
+           in
            Array.iteri
              (fun i e -> if e then owning.(i) <- false)
              (escaped_regs_of it insts);
