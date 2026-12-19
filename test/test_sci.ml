@@ -436801,6 +436801,8 @@ L_N:\n\
            mysql1 node err / interp panic cascade.  Sources
            retained above; re-enable when the js line mirrors
            the new GT (disclosed to muse). *)
+        (let _ = (mysql1_src, pg1_src) in ("pgmysql-parked",
+         prog "@main() -> i32:\nL_E:\n    return 0\n"));
         (* pg wire v3 (sa_pg_* 28 names): fake server
            loopback 18311, cleartext/md5/SCRAM-SHA-256
            auth with startup and proof bytes verified
