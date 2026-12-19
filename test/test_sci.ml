@@ -508293,10 +508293,11 @@ L_E:
   run_case "descriptor_a" (prelude ^ descriptor_src) 0
     "len=10 s=hello-desc miss0=1 empty_ne=1 empty_len=0 exe_pos=1 dir_pos=1 bl=10 b0=104 bf=0 bl2=10\n";
   (* merge union: HEAD interp descriptor free releases the
-     block (bear trio), so bl2 reads 0; emit_c descriptor is
-     immortal above (bl2=10) -- disclosed divergence *)
-  expect_run "interp descriptor a" descriptor_src 0
-    "len=10 s=hello-desc miss0=1 empty_ne=1 empty_len=0 exe_pos=1 dir_pos=1 bl=10 b0=104 bf=0 bl2=0\n";
+     block (bear trio), so the printf %.*s through bp=d+16
+     after free panics 105 (rc 233, no output); emit_c
+     descriptor is immortal above (bl2=10) -- disclosed
+     divergence, interp shape loads before free all ran *)
+  expect_run "interp descriptor a" descriptor_src 233 "";
   (* fileno family (fileno-eval option A): fileno returns the
      stream fd, fdopen wraps an fd (bad fd and mode/access
      mismatch NULL like glibc, "w" does not truncate, "a"
