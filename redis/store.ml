@@ -318,6 +318,67 @@ let exec args = (match args with _::k::_ -> ignore (expired k) | _ -> ()); match
           if kept = [] then remove_all k else r := kept;
           Resp.Int (Int64.of_int removed)))
  | "LREM"::_, _ -> Resp.Error "ERR wrong number of arguments for 'lrem' command"
+ | "LMPOP"::_, _::numkeys_s::rest ->
+   (* LMPOP numkeys key [key ...] LEFT|RIGHT [COUNT count]: pop up to
+      count (default 1) from the first non-empty list; nil if all empty. *)
+   (match (try Some (int_of_string numkeys_s) with _ -> None) with
+    | None -> Resp.Error "ERR value is not an integer or out of range"
+    | Some numkeys when numkeys <= 0 ->
+      Resp.Error "ERR numkeys should be greater than 0"
+    | Some numkeys ->
+      if List.length rest < numkeys + 1 then
+        Resp.Error "ERR wrong number of arguments for 'lmpop' command"
+      else
+        let keys = List.mapi (fun i k -> (i, k)) rest
+                   |> List.filter (fun (i, _) -> i < numkeys)
+                   |> List.map snd in
+        let tail = List.mapi (fun i k -> (i, k)) rest
+                   |> List.filter (fun (i, _) -> i >= numkeys)
+                   |> List.map snd in
+        let parsed = match tail with
+          | [side] -> Some (String.uppercase_ascii side, 1)
+          | [side; c; n] when String.uppercase_ascii c = "COUNT" ->
+            (match (try Some (int_of_string n) with _ -> None) with
+             | Some cnt -> Some (String.uppercase_ascii side, cnt)
+             | None -> None)
+          | _ -> None in
+        (match parsed with
+         | None -> Resp.Error "ERR syntax error"
+         | Some (side, _) when side <> "LEFT" && side <> "RIGHT" ->
+           Resp.Error "ERR syntax error"
+         | Some (_, count) when count <= 0 ->
+           Resp.Error "ERR count should be greater than 0"
+         | Some (side, count) ->
+           let rec go = function
+             | [] -> Resp.Array None
+             | k :: ks ->
+               ignore (expired k);
+               if exists k && not (Hashtbl.mem lists k) then Resp.Error wrong
+               else (match Hashtbl.find_opt lists k with
+                 | None -> go ks
+                 | Some r ->
+                   (match !r with
+                    | [] -> remove_all k; go ks
+                    | xs ->
+                      let n = min count (List.length xs) in
+                      let popped, remaining =
+                        if side = "LEFT" then
+                          (List.mapi (fun i x -> (i, x)) xs
+                           |> List.filter (fun (i, _) -> i < n) |> List.map snd,
+                           List.mapi (fun i x -> (i, x)) xs
+                           |> List.filter (fun (i, _) -> i >= n) |> List.map snd)
+                        else
+                          let rev = List.rev xs in
+                          (List.mapi (fun i x -> (i, x)) rev
+                           |> List.filter (fun (i, _) -> i < n) |> List.map snd,
+                           List.rev (List.mapi (fun i x -> (i, x)) rev
+                                     |> List.filter (fun (i, _) -> i >= n)
+                                     |> List.map snd)) in
+                      if remaining = [] then remove_all k else r := remaining;
+                      Resp.Array (Some [Resp.Bulk (Some k);
+                        Resp.Array (Some (List.map (fun v -> Resp.Bulk (Some v)) popped))])))
+           in go keys))
+ | "LMPOP"::_, _ -> Resp.Error "ERR wrong number of arguments for 'lmpop' command"
  | "SREM"::_, _::k::vs -> Resp.Int (Int64.of_int (match Hashtbl.find_opt sets k with Some h->let n=List.fold_left (fun a v->if Hashtbl.mem h v then (Hashtbl.remove h v;a+1) else a) 0 vs in if Hashtbl.length h=0 then remove_all k; n|None->0))
  | "KEYS"::_, _::pat::_ -> let all=Hashtbl.fold (fun k _ a->k::a) tbl (Hashtbl.fold (fun k _ a->k::a) hashes []) in Resp.Array (Some (List.map (fun k->Resp.Bulk (Some k)) (if pat="*" then all else List.filter (fun k->k=pat) all)))
  | "DBSIZE"::_, _ -> Resp.Int (Int64.of_int (Hashtbl.length tbl+Hashtbl.length hashes+Hashtbl.length lists+Hashtbl.length sets+Hashtbl.length zsets+Hashtbl.length hlls+Hashtbl.length streams))
