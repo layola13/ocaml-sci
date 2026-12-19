@@ -2576,24 +2576,29 @@ function __setpgid(pid, pgid) {
   __last_errno = 10;
   return -10;
 }
-/* sa_unix_spawn (proposal shape, komodo interface not yet
-   pinned -- relay 70128): fork+exec as one extern, since
-   synchronous JS cannot fork a continuation.  argv/env
-   are (ptr,len) pair arrays truncated at the first NUL;
-   env_len -1 inherits, >= 0 replaces.  stdio fds -1
-   inherit, else dup2 onto 0/1/2 (rawfd aliases
-   resolved); the close list (i32 array) is closed in
-   the child after the dup2s; cwd_len 0 inherits.
-   flags bit0 setsid, bit1 setpgid(pgid).  Pre-fork
-   validation answers -errno with __last_errno recorded;
-   child setup/exec failure is the fork+exec _exit(127)
-   (waitpid sees 127, spawn returns the pid), served by
-   the process supervisor holding the child so
-   sa_unix_waitpid delegates as for process spawns.
-   Non-stdio fds outside the close list are not passed
-   to the supervisor, so they do not leak into the
-   child (close-on-exec default); without python3 the
-   answer is -38. */
+/* sa_unix_spawn (pinned shape, komodo relay 70159;
+   prerr generic text accepted muse 70164, no err_msg):
+   fork+exec as one extern, since synchronous JS cannot
+   fork a continuation.  path and argv[0] are separate;
+   argv/envp are (ptr,len) pair arrays truncated at the
+   first NUL; has_env 0 inherits, 1 uses envp (empty
+   env is real); has_cwd likewise.  stdio fds -1
+   inherit, -2 close that standard fd, >= 0 dup2 source
+   (the supervisor positions stage the sources, so a
+   source landing on 0/1/2 cannot clobber another
+   route).  The close list (i32 array) is closed after
+   the dup2s, skipping 0/1/2.  flags bit0 setsid,
+   bit1 setpgid(pgid), bit2 PATH lookup (execvp;
+   otherwise execve on path).  Pre-fork validation
+   answers -errno with __last_errno recorded; child
+   setup/exec failure writes the generic prerr line to
+   fd 2 and _exit(127), served by the process
+   supervisor holding the child so sa_unix_waitpid
+   delegates as for process spawns; kill/getpgid reach
+   the real child pid directly.  Non-stdio fds outside
+   the close list are not passed to the supervisor, so
+   they do not leak into the child (close-on-exec
+   default); without python3 the answer is -38. */
 function __spawn_pairs(ptr, count) {
   const out = [];
   for (let i = 0; i < count; i++) {
@@ -2605,49 +2610,59 @@ function __spawn_pairs(ptr, count) {
   }
   return out;
 }
-function __unix_spawn(argv, argvLen, env, envLen, fd0, fd1, fd2,
-                      closePtr, closeLen, cwdPtr, cwdLen,
-                      flags, pgid) {
+function __unix_spawn(pathPtr, pathLen, argv, argvLen, env, envLen,
+                      hasEnv, fd0, fd1, fd2, closePtr, closeLen,
+                      cwdPtr, cwdLen, hasCwd, flags, pgid) {
+  pathPtr = __truncn(__num(pathPtr));
+  pathLen = __truncn(__num(pathLen));
   argv = __truncn(__num(argv)); argvLen = __truncn(__num(argvLen));
   env = __truncn(__num(env)); envLen = __truncn(__num(envLen));
+  hasEnv = __truncn(__num(hasEnv));
   const stdio = [__truncn(__num(fd0)), __truncn(__num(fd1)),
                  __truncn(__num(fd2))];
   closePtr = __truncn(__num(closePtr));
   closeLen = __truncn(__num(closeLen));
   cwdPtr = __truncn(__num(cwdPtr)); cwdLen = __truncn(__num(cwdLen));
+  hasCwd = __truncn(__num(hasCwd));
   flags = __truncn(__num(flags)); pgid = __truncn(__num(pgid));
   const neg = function (en) { __last_errno = en; return -en; };
-  if ((flags & ~3) !== 0 || flags === 3) return neg(22);
+  if ((flags & ~7) !== 0 || (flags & 3) === 3) return neg(22);
+  if (pathLen < 0) return neg(22);
   if (argvLen <= 0 || argvLen > 4096) return neg(22);
-  if (envLen < -1 || envLen > 4096) return neg(22);
+  if (envLen < 0 || envLen > 4096) return neg(22);
   if (closeLen < 0 || closeLen > 4096) return neg(22);
   if (cwdLen < 0) return neg(22);
   if ((flags & 2) !== 0 && pgid < 0) return neg(22);
+  if (pathLen > 0 && pathPtr === 0) return neg(14);
   if (argv === 0) return neg(14);
-  if (envLen > 0 && env === 0) return neg(14);
+  if (hasEnv !== 0 && envLen > 0 && env === 0) return neg(14);
   if (closeLen > 0 && closePtr === 0) return neg(14);
-  if (cwdLen > 0 && cwdPtr === 0) return neg(14);
+  if (hasCwd !== 0 && cwdLen > 0 && cwdPtr === 0) return neg(14);
   for (const fd of stdio)
-    if (fd !== -1 && !__fd_valid(fd)) return neg(9);
-  let argvB, envB = null, cwdB = null;
+    if (fd !== -1 && fd !== -2 && !__fd_valid(fd)) return neg(9);
+  let pathB, argvB, envB = null, cwdB = null;
   try {
+    pathB = __proc_cstr(__bytes(pathPtr, pathLen));
     argvB = __spawn_pairs(argv, argvLen);
-    if (envLen >= 0) envB = __spawn_pairs(env, envLen);
-    if (cwdLen > 0)
+    if (hasEnv !== 0) envB = __spawn_pairs(env, envLen);
+    if (hasCwd !== 0)
       cwdB = __proc_cstr(__bytes(cwdPtr, cwdLen));
   } catch (e) { return neg(14); }
-  if (!argvB || (envLen >= 0 && !envB)) return neg(14);
+  if (!argvB || (hasEnv !== 0 && !envB)) return neg(14);
   const closeFds = [];
   for (let i = 0; i < closeLen; i++)
     closeFds.push(__dv.getInt32(closePtr + i * 4, true));
   const cp = __node_cp();
   if (!cp || !cp.spawn || !__node_fs()) return neg(38);
   const srcReal = stdio.map(function (fd) {
-    return fd === -1 ? -1 : __fd_resolve(fd).fd;
+    return fd >= 0 ? __fd_resolve(fd).fd : -1;
   });
   let closemask = 0;
+  stdio.forEach(function (fd, i) {
+    if (fd === -2) closemask |= (1 << i);
+  });
   const closeReal = closeFds.map(function (fd) {
-    if (fd >= 0 && fd <= 2) closemask |= (1 << fd);
+    if (fd <= 2) return -1;
     return __fd_valid(fd) ? __fd_resolve(fd).fd : -1;
   });
   const stdioArr = [__stdio_fd(0), __stdio_fd(1), __stdio_fd(2),
@@ -2684,6 +2699,7 @@ function __unix_spawn(argv, argvLen, env, envLen, fd0, fd1, fd2,
     "uspawn " + flags + " " + pgid + " "
     + (cwdB === null ? "-"
        : cwdB.length === 0 ? "+" : __proc_b64(cwdB)) + " "
+    + __proc_b64(pathB) + " "
     + srcPos.join(",") + " " + closemask + " "
     + closeFds.length + " " + argvB.length + " "
     + argvB.map(__proc_b64).join(" ") + " "
@@ -15527,12 +15543,13 @@ const __PROC_HELPER = [
   "            flags=int(parts[1])",
   "            pgid=int(parts[2])",
   "            cwd=None if parts[3]=='-' else (b'' if parts[3]=='+' else unb64(parts[3]))",
-  "            srcs=[int(x) for x in parts[4].split(',')]",
-  "            closemask=int(parts[5])",
-  "            nclose=int(parts[6])",
-  "            nargv=int(parts[7])",
-  "            argv=[unb64(x) for x in parts[8:8+nargv]]",
-  "            rest=parts[8+nargv:]",
+  "            path=unb64(parts[4])",
+  "            srcs=[int(x) for x in parts[5].split(',')]",
+  "            closemask=int(parts[6])",
+  "            nclose=int(parts[7])",
+  "            nargv=int(parts[8])",
+  "            argv=[unb64(x) for x in parts[9:9+nargv]]",
+  "            rest=parts[9+nargv:]",
   "            nenv=int(rest[0])",
   "            env=None if nenv<0 else [unb64(x) for x in rest[1:1+nenv]]",
   "            pid=os.fork()",
@@ -15566,23 +15583,30 @@ const __PROC_HELPER = [
   "                        if cwd==b'':",
   "                            raise OSError(2,'empty cwd')",
   "                        os.chdir(cwd)",
-  "                    if argv[0]==b'':",
-  "                        raise OSError(2,'empty argv0')",
-  "                    if env is None:",
-  "                        try:",
-  "                            os.execvpe(argv[0],argv,os.environ)",
-  "                        except ValueError:",
-  "                            execvpe_ct(argv[0],argv)",
+  "                    if path==b'':",
+  "                        raise OSError(2,'empty path')",
+  "                    if env is None and all(argv):",
+  "                        if flags&4:",
+  "                            os.execvpe(path,argv,os.environ)",
+  "                        else:",
+  "                            os.execve(path,argv,os.environ)",
   "                    else:",
   "                        import ctypes",
   "                        libc=ctypes.CDLL(None,use_errno=True)",
   "                        cargv=(ctypes.c_char_p*(len(argv)+1))(*argv,None)",
-  "                        cenvp=(ctypes.c_char_p*(len(env)+1))(*env,None)",
-  "                        libc.execvpe(argv[0],cargv,cenvp)",
+  "                        envb=env if env is not None else [k+b'='+v for k,v in os.environb.items()]",
+  "                        cenvp=(ctypes.c_char_p*(len(envb)+1))(*envb,None)",
+  "                        if flags&4:",
+  "                            libc.execvpe(path,cargv,cenvp)",
+  "                        else:",
+  "                            libc.execve(path,cargv,cenvp)",
   "                        eno=ctypes.get_errno()",
   "                        raise OSError(eno,os.strerror(eno))",
   "                except BaseException:",
-  "                    pass",
+  "                    try:",
+  "                        os.write(2,b'sa_unix_spawn: exec failed\\n')",
+  "                    except OSError:",
+  "                        pass",
   "                os._exit(127)",
   "            for fd in (4,5,6)+tuple(range(7,7+nclose)):",
   "                try:",
@@ -30945,10 +30969,11 @@ let call_js ctx dst func args =
        | "sa_unix_spawn" ->
            assign
              (Printf.sprintf
-                "__unix_spawn(%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
+                "__unix_spawn(%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
                 (arg 0) (arg 1) (arg 2) (arg 3) (arg 4) (arg 5)
                 (arg 6) (arg 7) (arg 8) (arg 9) (arg 10)
-                (arg 11) (arg 12))
+                (arg 11) (arg 12) (arg 13) (arg 14) (arg 15)
+                (arg 16))
        | "sa_unix_fork" ->
            assign "__en38()"
        | "sa_fd_write" ->
