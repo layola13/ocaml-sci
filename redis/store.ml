@@ -634,6 +634,12 @@ let global_argv_mem=ref 0
    connections carry their own flags in the conn record below. *)
 let global_reply_off=ref false
 let global_reply_skip_next=ref false
+(* SCRIPT DEBUG mode for the global (exec) pseudo-connection; real
+   connections carry their own in the conn record.  "YES" is Redis's
+   asynchronous debugging: the script runs in a forked child, so its
+   dataset changes are discarded when it ends.  "SYNC" debugging runs
+   in the main process, so changes persist.  "NO" is normal execution. *)
+let global_script_debug=ref "NO"
 (* Some mode when args is a syntactically valid CLIENT REPLY command. *)
 let client_reply_mode args =
   match List.map String.uppercase_ascii args with
@@ -3300,7 +3306,38 @@ let sha1_hex s =
     h.(0)<-Int32.add h.(0) !a; h.(1)<-Int32.add h.(1) !b; h.(2)<-Int32.add h.(2) !c; h.(3)<-Int32.add h.(3) !d; h.(4)<-Int32.add h.(4) !e
   done;
   String.concat "" (Array.to_list (Array.map (Printf.sprintf "%08lx") h))
+(* Dataset snapshot for SCRIPT DEBUG YES (forked-child semantics):
+   deep-copy every table a script can mutate, restore afterwards so
+   writes made by a debugged script never reach the real dataset.
+   The script cache and function registry are included: a LOAD/EVAL
+   inside the forked child is invisible to the parent in Redis. *)
+let dataset_snapshot () =
+  let copy_inner h = Hashtbl.fold (fun k v acc -> Hashtbl.replace acc k (Hashtbl.copy v); acc) h (Hashtbl.create 64) in
+  let copy_ref h = Hashtbl.fold (fun k v acc -> Hashtbl.replace acc k (ref !v); acc) h (Hashtbl.create 64) in
+  (Hashtbl.copy tbl, copy_inner hashes, copy_ref lists, copy_inner sets,
+   copy_inner zsets, copy_inner hlls, copy_ref streams, copy_ref stream_meta,
+   copy_ref groups, Hashtbl.copy pel_meta, Hashtbl.copy group_last,
+   Hashtbl.copy group_entries_read, Hashtbl.copy consumers,
+   Hashtbl.copy expiry, Hashtbl.copy hexpiry, Hashtbl.copy key_access,
+   Hashtbl.copy key_freq, Hashtbl.copy script_cache, Hashtbl.copy fn_libraries)
+let dataset_restore (tbl', hashes', lists', sets', zsets', hlls', streams',
+                     stream_meta', groups', pel_meta', group_last',
+                     group_entries_read', consumers', expiry', hexpiry',
+                     key_access', key_freq', script_cache', fn_libraries') =
+  let refill dst src = Hashtbl.clear dst; Hashtbl.iter (Hashtbl.replace dst) src in
+  refill tbl tbl'; refill hashes hashes'; refill lists lists';
+  refill sets sets'; refill zsets zsets'; refill hlls hlls';
+  refill streams streams'; refill stream_meta stream_meta';
+  refill groups groups'; refill pel_meta pel_meta';
+  refill group_last group_last'; refill group_entries_read group_entries_read';
+  refill consumers consumers'; refill expiry expiry'; refill hexpiry hexpiry';
+  refill key_access key_access'; refill key_freq key_freq';
+  refill script_cache script_cache'; refill fn_libraries fn_libraries'
 let eval_script ?(command = ["EVAL"]) script keys argv =
+  (* SCRIPT DEBUG YES: run against a forked copy of the dataset and
+     discard it afterwards; SYNC/NO run against the real dataset. *)
+  let debug_snapshot =
+    if !global_script_debug = "YES" then Some (dataset_snapshot ()) else None in
   Hashtbl.replace script_cache (sha1_hex script) script;
   (* Register as the running script so SCRIPT KILL can terminate it
      (NOTBUSY when idle, UNKILLABLE after a write), mirroring
@@ -3345,6 +3382,7 @@ let eval_script ?(command = ["EVAL"]) script keys argv =
      end;
      if inner_writes then rf.rf_writes <- true
    | None -> ());
+  (match debug_snapshot with Some snap -> dataset_restore snap | None -> ());
   result
 let eval_command ~sha ?(readonly=false) args =
   match args with
@@ -3896,7 +3934,7 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
    else Resp.Error "WRONGPASS invalid username-password pair or user is disabled."
  | "AUTH"::_, _ -> Resp.Error "ERR wrong number of arguments for 'auth' command"
  | "QUIT"::_, _ -> Resp.Simple "OK"
- | "RESET"::_, _ -> global_reply_off:=false; global_reply_skip_next:=false; Resp.Simple "RESET"
+ | "RESET"::_, _ -> global_reply_off:=false; global_reply_skip_next:=false; global_script_debug:="NO"; Resp.Simple "RESET"
  | "HELLO"::_, _::v::_ -> if v="2"||v="3" then (global_resp:=int_of_string v; Resp.Array (Some [Resp.Bulk (Some "server");Resp.Bulk (Some "redis");Resp.Bulk (Some "version");Resp.Bulk (Some "7.0.0");Resp.Bulk (Some "proto");Resp.Int (Int64.of_string v);Resp.Bulk (Some "id");Resp.Int 1L;Resp.Bulk (Some "mode");Resp.Bulk (Some "standalone");Resp.Bulk (Some "role");Resp.Bulk (Some "master");Resp.Bulk (Some "modules");Resp.Array (Some [])])) else Resp.Error "ERR unsupported protocol version"
  | "CLIENT"::"SETNAME"::_, [_;_;n] when valid_client_name n -> client_name:=Some n;Resp.Simple "OK"
  | "CLIENT"::"SETNAME"::_, _ -> Resp.Error "ERR syntax error"
@@ -4031,7 +4069,7 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
       rf.rf_kill_msg <- "ERR Script killed by user with SCRIPT KILL";
       Resp.Simple "OK"
     | _ -> Resp.Error "NOTBUSY No scripts in execution right now.")
- | "SCRIPT"::"DEBUG"::_, [_;_;mode] -> (match String.uppercase_ascii mode with "YES"|"SYNC"|"NO" -> Resp.Simple "OK" | _ -> Resp.Error "ERR Use SCRIPT DEBUG YES/SYNC/NO")
+ | "SCRIPT"::"DEBUG"::_, [_;_;mode] -> (match String.uppercase_ascii mode with ("YES"|"SYNC"|"NO") as m -> global_script_debug := m; Resp.Simple "OK" | _ -> Resp.Error "ERR Use SCRIPT DEBUG YES/SYNC/NO")
  | "SCRIPT"::_, _ -> Resp.Error "ERR syntax error"
  | "FCALL"::_, _::rest -> fcall_command ~readonly:false rest
  | "FCALL_RO"::_, _::rest -> fcall_command ~readonly:true rest
@@ -5254,9 +5292,9 @@ type conn={mutable in_multi:bool;mutable queue:string list list;mutable watched:
   mutable track_optin:bool;mutable track_optout:bool;
   mutable track_noloop:bool;mutable track_keys:string list;
   mutable caching_next:bool option;mutable in_exec:bool;
-  mutable no_evict:bool;mutable no_touch:bool;mutable lib_name:string;mutable lib_ver:string;mutable reply_off:bool;mutable reply_skip_next:bool;mutable db:int;mutable resp:int;mutable user:string;mutable last_cmd:string;mutable last_argv_mem:int;mutable laddr:string;mutable fd:int}
+  mutable no_evict:bool;mutable no_touch:bool;mutable lib_name:string;mutable lib_ver:string;mutable reply_off:bool;mutable reply_skip_next:bool;mutable script_debug:string;mutable db:int;mutable resp:int;mutable user:string;mutable last_cmd:string;mutable last_argv_mem:int;mutable laddr:string;mutable fd:int}
 let conns : (int, conn) Hashtbl.t = Hashtbl.create 16
-let make_conn ()=let now=Unix.gettimeofday () in let c={in_multi=false;queue=[];watched=[];pc=make_pubsub_client ();cname=None;created=now;last=now;addr="127.0.0.1:0";killed=false;tracking=false;track_redirect=None;track_prefixes=[];track_bcast=false;track_optin=false;track_optout=false;track_noloop=false;track_keys=[];caching_next=None;in_exec=false;no_evict=false;no_touch=false;lib_name="";lib_ver="";reply_off=false;reply_skip_next=false;db=0;resp=2;user="default";last_cmd="";last_argv_mem=0;laddr="127.0.0.1:0";fd=(-1)} in Hashtbl.replace conns c.pc.pc_id c; c
+let make_conn ()=let now=Unix.gettimeofday () in let c={in_multi=false;queue=[];watched=[];pc=make_pubsub_client ();cname=None;created=now;last=now;addr="127.0.0.1:0";killed=false;tracking=false;track_redirect=None;track_prefixes=[];track_bcast=false;track_optin=false;track_optout=false;track_noloop=false;track_keys=[];caching_next=None;in_exec=false;no_evict=false;no_touch=false;lib_name="";lib_ver="";reply_off=false;reply_skip_next=false;script_debug="NO";db=0;resp=2;user="default";last_cmd="";last_argv_mem=0;laddr="127.0.0.1:0";fd=(-1)} in Hashtbl.replace conns c.pc.pc_id c; c
 let set_conn_addr c addr = c.addr <- addr
 let set_conn_local c laddr fd = c.laddr <- laddr; c.fd <- fd
 (* Attach a real socket: addr from getpeername, laddr from getsockname,
@@ -5599,11 +5637,18 @@ let rec exec_conn_inner c args=
  |"CLIENT"::"SETINFO"::_ -> (match args with [_;_;attr;v] -> (match String.uppercase_ascii attr with "LIB-NAME" when valid_lib_value v -> c.lib_name<-v; Resp.Simple "OK" | "LIB-VER" when valid_lib_value v -> c.lib_ver<-v; Resp.Simple "OK" | _ -> Resp.Error "ERR syntax error") | _ -> Resp.Error "ERR syntax error")
  |"CLIENT"::"UNBLOCK"::_ -> (match args with _::_::rest -> client_unblock rest | _ -> Resp.Error "ERR syntax error")
  |"CLIENT"::"REPLY"::_ -> (match args with [_;_;mode] -> (match String.uppercase_ascii mode with "ON" -> c.reply_off<-false;c.reply_skip_next<-false;Resp.Simple "OK" | "OFF" -> c.reply_off<-true;Resp.Simple "OK" | "SKIP" -> c.reply_skip_next<-true;Resp.Simple "OK" | _ -> Resp.Error "ERR syntax error") | _ -> Resp.Error "ERR syntax error")
- |"RESET"::_ -> c.db<-0;c.resp<-2;c.user<-"default";c.reply_off<-false;c.reply_skip_next<-false;c.lib_name<-"";c.lib_ver<-"";c.no_evict<-false;c.no_touch<-false;c.tracking<-false;c.track_redirect<-None;c.track_prefixes<-[];c.track_bcast<-false;c.track_optin<-false;c.track_optout<-false;c.track_noloop<-false;c.track_keys<-[];c.caching_next<-None;c.cname<-None;c.in_multi<-false;c.queue<-[];c.watched<-[];Resp.Simple "RESET"
+ |"RESET"::_ -> c.db<-0;c.resp<-2;c.user<-"default";c.reply_off<-false;c.reply_skip_next<-false;c.script_debug<-"NO";c.lib_name<-"";c.lib_ver<-"";c.no_evict<-false;c.no_touch<-false;c.tracking<-false;c.track_redirect<-None;c.track_prefixes<-[];c.track_bcast<-false;c.track_optin<-false;c.track_optout<-false;c.track_noloop<-false;c.track_keys<-[];c.caching_next<-None;c.cname<-None;c.in_multi<-false;c.queue<-[];c.watched<-[];Resp.Simple "RESET"
  |_ ->
    tracking_record_read c args;
    let r = match pubsub_exec c.pc args with
-     | Some r -> r | None -> exec_main args in
+     | Some r -> r
+     | None ->
+       let saved_debug = !global_script_debug in
+       global_script_debug := c.script_debug;
+       let r = exec_main args in
+       c.script_debug <- !global_script_debug;
+       global_script_debug := saved_debug;
+       r in
    (match r with
     | Resp.Error _ -> ()
     | _ -> if not c.no_touch

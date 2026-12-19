@@ -2765,4 +2765,63 @@ check "script-kill-real"
        | Resp.Array (Some ms) ->
          List.mem (bulk "script|kill") ms
        | _ -> false));
-check "script-debug-real" (Store.exec ["SCRIPT";"DEBUG";"YES"]=Resp.Simple "OK" && Store.exec ["SCRIPT";"DEBUG";"NO"]=Resp.Simple "OK");print_endline "redis tests OK"
+check "script-debug-real"
+  (let bulk x = Resp.Bulk (Some x) in
+   let ok = Resp.Simple "OK" in
+   let syntax = Resp.Error "ERR syntax error" in
+   let badmode = Resp.Error "ERR Use SCRIPT DEBUG YES/SYNC/NO" in
+   ignore (Store.exec ["SET"; "sdbg"; "orig"]);
+   ignore (Store.exec ["HSET"; "sdbgh"; "f"; "orig"]);
+   (* arity / mode validation, exact Redis errors *)
+   Store.exec ["SCRIPT"; "DEBUG"] = syntax
+   && Store.exec ["SCRIPT"; "DEBUG"; "YES"; "extra"] = syntax
+   && Store.exec ["SCRIPT"; "DEBUG"; "MAYBE"] = badmode
+   (* YES: forked-child semantics -- script sees its own writes and
+      returns normally, but nothing reaches the real dataset *)
+   && Store.exec ["SCRIPT"; "DEBUG"; "yes"] = ok
+   && Store.exec ["SCRIPT"; "DEBUG"; "MAYBE"] = badmode
+   (* invalid mode above must not clear YES *)
+   && Store.exec ["EVAL";
+        "redis.call('SET', 'sdbg', 'changed') redis.call('SET', 'sdbgnew', 'x') redis.call('HSET', 'sdbgh', 'f', 'changed') redis.call('LPUSH', 'sdbgl', 'x') return redis.call('GET', 'sdbgnew')";
+        "0"] = bulk "x"
+   && Store.exec ["GET"; "sdbg"] = bulk "orig"
+   && Store.exec ["GET"; "sdbgnew"] = Resp.Bulk None
+   && Store.exec ["HGET"; "sdbgh"; "f"] = bulk "orig"
+   && Store.exec ["TYPE"; "sdbgl"] = Resp.Simple "none"
+   (* a script LOADed inside the forked child is invisible afterwards *)
+   && (match Store.exec ["EVAL";
+           "return redis.call('SCRIPT', 'LOAD', 'return 4242')"; "0"] with
+       | Resp.Bulk (Some sha) ->
+         Store.exec ["SCRIPT"; "EXISTS"; sha] = Resp.Array (Some [Resp.Int 0L])
+       | _ -> false)
+   (* writes before a script error are discarded too *)
+   && (match Store.exec ["EVAL";
+           "redis.call('SET', 'sdbg', 'changed') error('boom')"; "0"] with
+       | Resp.Error _ -> Store.exec ["GET"; "sdbg"] = bulk "orig"
+       | _ -> false)
+   (* SYNC: synchronous debugging, writes persist *)
+   && Store.exec ["SCRIPT"; "DEBUG"; "SYNC"] = ok
+   && Store.exec ["EVAL"; "redis.call('SET', 'sdbg', 'sync') return 'done'"; "0"]
+      = bulk "done"
+   && Store.exec ["GET"; "sdbg"] = bulk "sync"
+   (* NO: normal execution, writes persist *)
+   && Store.exec ["SCRIPT"; "DEBUG"; "NO"] = ok
+   && Store.exec ["EVAL"; "redis.call('SET', 'sdbg', 'plain') return 'done'"; "0"]
+      = bulk "done"
+   && Store.exec ["GET"; "sdbg"] = bulk "plain"
+   (* per-connection: YES on one conn does not affect another, and
+      RESET clears it *)
+   && (let ca = Store.make_conn () and cb = Store.make_conn () in
+       Store.exec_conn ca ["SCRIPT"; "DEBUG"; "YES"] = ok
+       && Store.exec_conn cb ["EVAL";
+            "redis.call('SET', 'sdbg', 'from-b') return 'done'"; "0"] = bulk "done"
+       && Store.exec ["GET"; "sdbg"] = bulk "from-b"
+       && Store.exec_conn ca ["EVAL";
+            "redis.call('SET', 'sdbg', 'from-a') return 'done'"; "0"] = bulk "done"
+       && Store.exec ["GET"; "sdbg"] = bulk "from-b"
+       && Store.exec_conn ca ["RESET"] = Resp.Simple "RESET"
+       && Store.exec_conn ca ["EVAL";
+            "redis.call('SET', 'sdbg', 'after-reset') return 'done'"; "0"]
+          = bulk "done"
+       && Store.exec ["GET"; "sdbg"] = bulk "after-reset"));
+print_endline "redis tests OK"
