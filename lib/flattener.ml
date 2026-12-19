@@ -2089,6 +2089,104 @@ let classify_assignment ctx ln lhs rhs =
            (match lhs_names with [ d ] | d :: _ -> d | [] -> one_dst ()))
     else one_dst ()
   in
+  (* unit 127: op dispatch first -- op names are disjoint from
+     every special keyword below (call/alloc/load/atomic_*/
+     cmpxchg/ptr_add/assume_*/rdtsc/va_arg) and from the
+     &/*/^/? prefix shapes, so this is the same branch the
+     long else-if chain reached last, minus ~20 string
+     compares per op line (inline, no closure).  Multi-dst
+     op lines already trap
+     in [dst] above, as before. *)
+  match parse_op_kind first_word with
+  | Some op when lhs_single <> None || List.length lhs_names = 1 ->
+         let rest = rest_of first_word in
+         (* unit 101: when [rest] has no quote/tab/CR/double-space,
+            split_ws+concat is the identity, so find the trailing
+            [as ty]/[to ty] by index scan instead of allocating
+            the token list and re-joining it. *)
+         let (arg_text, ty_opt) =
+           let n = String.length rest in
+           let rec clean i =
+             i >= n
+             || (let c = rest.[i] in
+                 c <> '"' && c <> '\t' && c <> '\r'
+                 && not (c = ' ' && i + 1 < n && rest.[i + 1] = ' ')
+                 && clean (i + 1))
+           in
+           if not (clean 0) then begin
+             let toks0 = Util.split_ws rest in
+             let (toks1, ty_opt) = split_as_type toks0 in
+             (String.concat " " toks1, ty_opt)
+           end
+           else begin
+             let rec rskip i =
+               if i >= 0 && rest.[i] <> ' ' then rskip (i - 1) else i
+             in
+             let ty0 = rskip (n - 1) + 1 in
+             if ty0 = 0 then (rest, None)
+             else begin
+               let kw1 = ty0 - 1 in
+               let kw0 = rskip (kw1 - 1) + 1 in
+               let kw = String.sub rest kw0 (kw1 - kw0) in
+               if kw = "as" || kw = "to" then
+                 ((if kw0 = 0 then "" else String.sub rest 0 (kw0 - 1)),
+                  Some (String.sub rest ty0 (n - ty0)))
+               else (rest, None)
+             end
+           end
+         in
+         (* unit 121: ca_scan parts are exactly split_top_level ','
+            + trim (same quote/escape/depth state, same ws set);
+            arity dispatch matches the list directly instead of
+            List.length/List.nth per operand.  Present operands
+            still evaluate in order before an arity trap. *)
+         let arg_toks =
+           if Util.trim arg_text = "" then []
+           else ca_scan arg_text (String.length arg_text) 0 0 false false 0 []
+         in
+         let target_ty = Option.map (fun t -> parse_ty t ~file ~lineno) ty_opt in
+         let eval tok = value_of_text ctx tok ~file ~lineno in
+         if op_is_unary op then
+           (match arg_toks with
+            | a :: _ ->
+                let a = eval a in
+                append_inst ctx ln (Op { dst; op; a; b = None; c = None; target_ty })
+            | [] ->
+                trap_at Trap.Forbidden_syntax ~file ~lineno
+                  ~msg:(Printf.sprintf "unary op '%s' needs an operand" first_word) ())
+         else if op_is_ternary op then
+           (match arg_toks with
+            | a :: b :: c :: _ ->
+                let a = eval a in
+                let b = eval b in
+                let c = eval c in
+                append_inst ctx ln (Op { dst; op; a; b = Some b; c = Some c; target_ty })
+            | a :: b :: [] ->
+                ignore (eval a); ignore (eval b);
+                trap_at Trap.Forbidden_syntax ~file ~lineno
+                  ~msg:(Printf.sprintf "op '%s' needs three operands" first_word) ()
+            | a :: [] ->
+                ignore (eval a);
+                trap_at Trap.Forbidden_syntax ~file ~lineno
+                  ~msg:(Printf.sprintf "op '%s' needs three operands" first_word) ()
+            | [] ->
+                trap_at Trap.Forbidden_syntax ~file ~lineno
+                  ~msg:(Printf.sprintf "op '%s' needs three operands" first_word) ())
+         else
+           (match arg_toks with
+            | a :: b :: _ ->
+                let a = eval a in
+                let b = eval b in
+                append_inst ctx ln (Op { dst; op; a; b = Some b; c = None; target_ty })
+            | a :: [] ->
+                (* unary-looking use of a binary op name: treat as assign-like op with zero *)
+                let a = eval a in
+                append_inst ctx ln
+                  (Op { dst; op; a; b = Some (Imm 0L); c = None; target_ty })
+            | [] ->
+                trap_at Trap.Forbidden_syntax ~file ~lineno
+                  ~msg:(Printf.sprintf "op '%s' needs operands" first_word) ())
+  | _ ->
   if first_word = "call" || first_word = "call_indirect" then begin
     let (fnv, args, carried) = parse_call_rhs ~known_indirect:(first_word = "call_indirect") ctx rhs ~file ~lineno in
     match fnv with
@@ -2285,101 +2383,11 @@ let classify_assignment ctx ln lhs rhs =
     let operands = Util.map Util.trim (Util.split_top_level inner ',') in
     append_inst ctx ln (Va_op { what = "va_arg"; operands })
   end
-  else
-    (match parse_op_kind first_word with
-     | Some op when (lhs_single <> None || List.length lhs_names = 1)
-                    && first_word <> "alloc" ->
-         let rest = rest_of first_word in
-         (* unit 101: when [rest] has no quote/tab/CR/double-space,
-            split_ws+concat is the identity, so find the trailing
-            [as ty]/[to ty] by index scan instead of allocating
-            the token list and re-joining it. *)
-         let (arg_text, ty_opt) =
-           let n = String.length rest in
-           let rec clean i =
-             i >= n
-             || (let c = rest.[i] in
-                 c <> '"' && c <> '\t' && c <> '\r'
-                 && not (c = ' ' && i + 1 < n && rest.[i + 1] = ' ')
-                 && clean (i + 1))
-           in
-           if not (clean 0) then begin
-             let toks0 = Util.split_ws rest in
-             let (toks1, ty_opt) = split_as_type toks0 in
-             (String.concat " " toks1, ty_opt)
-           end
-           else begin
-             let rec rskip i =
-               if i >= 0 && rest.[i] <> ' ' then rskip (i - 1) else i
-             in
-             let ty0 = rskip (n - 1) + 1 in
-             if ty0 = 0 then (rest, None)
-             else begin
-               let kw1 = ty0 - 1 in
-               let kw0 = rskip (kw1 - 1) + 1 in
-               let kw = String.sub rest kw0 (kw1 - kw0) in
-               if kw = "as" || kw = "to" then
-                 ((if kw0 = 0 then "" else String.sub rest 0 (kw0 - 1)),
-                  Some (String.sub rest ty0 (n - ty0)))
-               else (rest, None)
-             end
-           end
-         in
-         (* unit 121: ca_scan parts are exactly split_top_level ','
-            + trim (same quote/escape/depth state, same ws set);
-            arity dispatch matches the list directly instead of
-            List.length/List.nth per operand.  Present operands
-            still evaluate in order before an arity trap. *)
-         let arg_toks =
-           if Util.trim arg_text = "" then []
-           else ca_scan arg_text (String.length arg_text) 0 0 false false 0 []
-         in
-         let target_ty = Option.map (fun t -> parse_ty t ~file ~lineno) ty_opt in
-         let eval tok = value_of_text ctx tok ~file ~lineno in
-         if op_is_unary op then
-           (match arg_toks with
-            | a :: _ ->
-                let a = eval a in
-                append_inst ctx ln (Op { dst; op; a; b = None; c = None; target_ty })
-            | [] ->
-                trap_at Trap.Forbidden_syntax ~file ~lineno
-                  ~msg:(Printf.sprintf "unary op '%s' needs an operand" first_word) ())
-         else if op_is_ternary op then
-           (match arg_toks with
-            | a :: b :: c :: _ ->
-                let a = eval a in
-                let b = eval b in
-                let c = eval c in
-                append_inst ctx ln (Op { dst; op; a; b = Some b; c = Some c; target_ty })
-            | a :: b :: [] ->
-                ignore (eval a); ignore (eval b);
-                trap_at Trap.Forbidden_syntax ~file ~lineno
-                  ~msg:(Printf.sprintf "op '%s' needs three operands" first_word) ()
-            | a :: [] ->
-                ignore (eval a);
-                trap_at Trap.Forbidden_syntax ~file ~lineno
-                  ~msg:(Printf.sprintf "op '%s' needs three operands" first_word) ()
-            | [] ->
-                trap_at Trap.Forbidden_syntax ~file ~lineno
-                  ~msg:(Printf.sprintf "op '%s' needs three operands" first_word) ())
-         else
-           (match arg_toks with
-            | a :: b :: _ ->
-                let a = eval a in
-                let b = eval b in
-                append_inst ctx ln (Op { dst; op; a; b = Some b; c = None; target_ty })
-            | a :: [] ->
-                (* unary-looking use of a binary op name: treat as assign-like op with zero *)
-                let a = eval a in
-                append_inst ctx ln
-                  (Op { dst; op; a; b = Some (Imm 0L); c = None; target_ty })
-            | [] ->
-                trap_at Trap.Forbidden_syntax ~file ~lineno
-                  ~msg:(Printf.sprintf "op '%s' needs operands" first_word) ())
-     | _ ->
-         (* plain assign: dst = value *)
-         let src = value_of_text ctx rhs ~file ~lineno in
-         append_inst ctx ln (Assign { dst; src }))
+  else begin
+    (* plain assign: dst = value (op names dispatched above) *)
+    let src = value_of_text ctx rhs ~file ~lineno in
+    append_inst ctx ln (Assign { dst; src })
+  end
 
 let classify_direct ctx ln t =
   let file = ln.file and lineno = ln.lineno in
