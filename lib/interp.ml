@@ -948,13 +948,15 @@ type my_result = {
    execution (prepare validates shape only; step
    executes), and CREATE TABLE IF NOT EXISTS on an
    existing table skips constraint validation, as
-   SQLite.  CHECK, FOREIGN KEY, REFERENCES,
-   COLLATE, GENERATED, CONSTRAINT names, ON CONFLICT,
+   SQLite.  COLLATE, GENERATED, ON CONFLICT,
    AUTOINCREMENT, a type word after a column
    constraint, PRIMARY without KEY, NOT without NULL,
    and a table constraint before/among columns are
    SQLITE_ERROR at parse time (IF NOT EXISTS does not
-   exempt bad shapes).
+   exempt bad shapes); CHECK arrived in unit 88 and
+   FOREIGN KEY / REFERENCES in unit 96 (always
+   enforced, no PRAGMA foreign_keys; see
+   docs/MIGRATION.md).
    (semantics in interp.ml).  Unit 75 adds arithmetic
    expression columns: SELECT items, WHERE comparison
    sides, ORDER BY keys (or item aliases), UNION branch
@@ -1191,6 +1193,24 @@ and sqlite_scalar = {
   sq_sc_where : sqlite_where;
 }
 
+(* unit 96 FOREIGN KEY: child column indexes, parent
+   table name as written, parent column names (None =
+   the parent PRIMARY KEY), ON DELETE / ON UPDATE
+   actions (0 NO ACTION, 1 RESTRICT, 2 CASCADE,
+   3 SET NULL, 4 SET DEFAULT); at most 8 per table *)
+type sqlite_fk = {
+  sq_fk_cols : int list;
+  sq_fk_parent : string;
+  sq_fk_pcols : string list option;
+  sq_fk_on_delete : int;
+  sq_fk_on_update : int;
+}
+
+(* unit 96 staged FK at parse: child column names,
+   parent, parent columns, actions *)
+type sqlite_fk_stage =
+  string list * string * string list option * int * int
+
 type sqlite_table = {
   sq_name : string;
   sq_cols : string list;
@@ -1208,6 +1228,10 @@ type sqlite_table = {
      with trimmed text lengths (at most 8, written
      order; unit 89 ADD COLUMN totals them) *)
   sq_checks : (sqlite_where * int) list;
+  (* unit 96: PRIMARY KEY column indexes (for an
+     implicit REFERENCES parent), FOREIGN KEYs *)
+  sq_pk : int list option;
+  sq_fks : sqlite_fk list;
 }
 
 (* unit 73 index registry entry: canonical table and
@@ -1296,6 +1320,7 @@ type sqlite_parsed =
                  * sqlite_expr option list
                  * (sqlite_where * int) list
                  (* unit 88 CHECKs with text lengths *)
+                 * sqlite_fk_stage list (* unit 96 *)
   (* unit 84: conflict mode 0 plain / OR ABORT, 1 OR
      IGNORE, 2 OR REPLACE (REPLACE verb = 2);
      unit 85: optional UPSERT clause *)
@@ -1339,6 +1364,7 @@ type sqlite_parsed =
   | Sq_alter_add of string * string * bool
                     * sqlite_expr option
                     * (sqlite_where * int) list * bool
+                    * sqlite_fk_stage list (* unit 96 *)
   (* unit 90: RENAME TO / RENAME [COLUMN] a TO b /
      DROP [COLUMN] a *)
   | Sq_alter_rename_table of string * string
@@ -2533,6 +2559,50 @@ let rec sq_parse (sql : string) : sqlite_parsed =
     if !scalar_count <> scalars0 then err ();
     (w, !stop - !lo)
   in
+  (* Unit 96: REFERENCES parent [(pcols)]
+     [ON DELETE action] [ON UPDATE action] (either
+     order, a repeated clause keeps the last, as
+     SQLite); action NO ACTION / RESTRICT / CASCADE /
+     SET NULL / SET DEFAULT.  MATCH / DEFERRABLE /
+     ON INSERT and friends are outside the slice. *)
+  let fk_references child_names =
+    let parent = name () in
+    let pcols =
+      if accept_char '(' then begin
+        let rec go acc =
+          let c = name () in
+          let acc = c :: acc in
+          if List.length acc > 8 then err ();
+          if accept_char ',' then go acc
+          else begin expect_char ')'; List.rev acc end
+        in
+        Some (go [])
+      end else None
+    in
+    let on_delete = ref 0 in
+    let on_update = ref 0 in
+    let action () =
+      if accept_kw "NO" then begin
+        expect_kw "ACTION"; 0
+      end else if accept_kw "RESTRICT" then 1
+      else if accept_kw "CASCADE" then 2
+      else if accept_kw "SET" then begin
+        if accept_kw "NULL" then 3
+        else begin expect_kw "DEFAULT"; 4 end
+      end else err ()
+    in
+    let rec clauses () =
+      if accept_kw "ON" then begin
+        if accept_kw "DELETE" then on_delete := action ()
+        else begin
+          expect_kw "UPDATE"; on_update := action ()
+        end;
+        clauses ()
+      end
+    in
+    clauses ();
+    (child_names, parent, pcols, !on_delete, !on_update)
+  in
   let limit_value () =
     skip ();
     if !pos >= n then err ();
@@ -3181,6 +3251,11 @@ let rec sq_parse (sql : string) : sqlite_parsed =
         checks_rev := (w, len) :: !checks_rev
       in
       let sets_rev = ref [] in
+      let fks_rev = ref [] in
+      let add_fk stage =
+        if List.length !fks_rev >= 8 then err ();
+        fks_rev := stage :: !fks_rev
+      in
       let pk_count = ref 0 in
       let seen_table_constr = ref false in
       let add_set names kind =
@@ -3209,19 +3284,38 @@ let rec sq_parse (sql : string) : sqlite_parsed =
             else begin expect_char ')'; List.rev acc end
           in
           add_set (names []) kind
-        end else if uw = "CHECK" || uw = "CONSTRAINT" then begin
+        end else if uw = "CHECK" || uw = "CONSTRAINT"
+                    || uw = "FOREIGN" then begin
           (* unit 88 table CHECK, optionally named
              (CONSTRAINT name CHECK; the name is not
-             stored); only after >= 1 column *)
+             stored); unit 96 table FOREIGN KEY (cols)
+             REFERENCES ..., optionally named; only
+             after >= 1 column *)
           if !cols_rev = [] then err ();
           seen_table_constr := true;
-          if uw = "CONSTRAINT" then begin
-            ignore (name ());
-            expect_kw "CHECK"
-          end;
-          add_check ()
-        end else if uw = "FOREIGN" || uw = "DEFAULT"
-        then err ()
+          let is_fk =
+            if uw = "FOREIGN" then true
+            else if uw = "CONSTRAINT" then begin
+              ignore (name ());
+              if accept_kw "FOREIGN" then true
+              else begin expect_kw "CHECK"; false end
+            end else false
+          in
+          if is_fk then begin
+            expect_kw "KEY";
+            expect_char '(';
+            let rec names acc =
+              let c = name () in
+              let acc = c :: acc in
+              if List.length acc > 8 then err ();
+              if accept_char ',' then names acc
+              else begin expect_char ')'; List.rev acc end
+            in
+            let child = names [] in
+            expect_kw "REFERENCES";
+            add_fk (fk_references child)
+          end else add_check ()
+        end else if uw = "DEFAULT" then err ()
         else begin
           if !seen_table_constr then err ();
           if String.length w > 15 then err ();
@@ -3275,9 +3369,15 @@ let rec sq_parse (sql : string) : sqlite_parsed =
                  | "CONSTRAINT" ->
                      constr_seen := true;
                      ignore (name ());
-                     expect_kw "CHECK";
-                     add_check ()
-                 | "REFERENCES"
+                     if accept_kw "REFERENCES" then
+                       add_fk (fk_references [ w ])
+                     else begin
+                       expect_kw "CHECK"; add_check ()
+                     end
+                 | "REFERENCES" ->
+                     (* unit 96 column REFERENCES *)
+                     constr_seen := true;
+                     add_fk (fk_references [ w ])
                  | "COLLATE" | "GENERATED"
                  | "FOREIGN" | "AUTOINCREMENT" | "ON" -> err ()
                  | _ ->
@@ -3310,7 +3410,8 @@ let rec sq_parse (sql : string) : sqlite_parsed =
                  List.rev !notnull_rev, List.rev !inttype_rev,
                  List.rev !sets_rev, !pk_count,
                  List.rev !defaults_rev,
-                 List.rev !checks_rev)
+                 List.rev !checks_rev,
+                 List.rev !fks_rev)
       end
       end
     end else if kw = "INSERT" || kw = "REPLACE" then begin
@@ -3611,6 +3712,7 @@ let rec sq_parse (sql : string) : sqlite_parsed =
       let col_default = ref None in
       let pk_uq = ref false in
       let checks_rev = ref [] in
+      let fks_rev = ref [] in
       let checks_total = ref 0 in
       let add_check () =
         if List.length !checks_rev >= 8 then err ();
@@ -3645,9 +3747,18 @@ let rec sq_parse (sql : string) : sqlite_parsed =
              | "CONSTRAINT" ->
                  constr_seen := true;
                  ignore (name ());
-                 expect_kw "CHECK";
-                 add_check ()
-             | "REFERENCES" | "COLLATE" | "GENERATED"
+                 if accept_kw "REFERENCES" then begin
+                   if List.length !fks_rev >= 8 then err ();
+                   fks_rev :=
+                     fk_references [ w ] :: !fks_rev
+                 end else begin
+                   expect_kw "CHECK"; add_check ()
+                 end
+             | "REFERENCES" ->
+                 constr_seen := true;
+                 if List.length !fks_rev >= 8 then err ();
+                 fks_rev := fk_references [ w ] :: !fks_rev
+             | "COLLATE" | "GENERATED"
              | "FOREIGN" | "AUTOINCREMENT" | "ON" -> err ()
              | _ -> if !constr_seen then err ());
             words ()
@@ -3655,7 +3766,8 @@ let rec sq_parse (sql : string) : sqlite_parsed =
       in
       words ();
       Sq_alter_add (tname, w, !notnull, !col_default,
-                    List.rev !checks_rev, !pk_uq)
+                    List.rev !checks_rev, !pk_uq,
+                    List.rev !fks_rev)
       end
     end else err ()
   in
@@ -6890,7 +7002,8 @@ let sq_trig_refs_col db tname col =
 
 let sq_execute_raw db binds = function
   | Sq_create (if_not_exists, tname, cols, notnull,
-               int_type, sets, pk_count, defaults, checks) ->
+               int_type, sets, pk_count, defaults, checks,
+               fk_stages) ->
       (match sq_table_of db tname with
        | Some _ ->
            if not if_not_exists then raise (Sq_error 1)
@@ -6953,6 +7066,37 @@ let sq_execute_raw db binds = function
                  if List.nth int_type i then Some i else None
              | _ -> None
            in
+           (* unit 96: FOREIGN KEY child columns must
+              exist and an explicit parent column list
+              must match the child count (both as
+              SQLite at CREATE); the parent table /
+              columns / uniqueness are NOT judged here
+              (a missing or mismatched parent errors at
+              DML time, as SQLite) *)
+           let fks =
+             List.map
+               (fun (child, parent, pcols, on_del, on_upd) ->
+                  (match pcols with
+                   | Some ps
+                     when List.length ps
+                          <> List.length child ->
+                       raise (Sq_error 1)
+                   | _ -> ());
+                  { sq_fk_cols = List.map col_index child;
+                    sq_fk_parent = parent;
+                    sq_fk_pcols = pcols;
+                    sq_fk_on_delete = on_del;
+                    sq_fk_on_update = on_upd })
+               fk_stages
+           in
+           let pk =
+             match
+               List.filter (fun (_, kind) -> kind <> 0) sets
+             with
+             | [ (names, _) ] ->
+                 Some (List.map col_index names)
+             | _ -> None
+           in
            (* unit 73: a table may not take an index name *)
            if sq_index_of db tname <> None then
              raise (Sq_error 1);
@@ -6974,7 +7118,8 @@ let sq_execute_raw db binds = function
                    sq_notnull = notnull; sq_uniq = uniq;
                    sq_rowid = rowid;
                    sq_defaults = defaults;
-                   sq_checks = checks } ]
+                   sq_checks = checks;
+                   sq_pk = pk; sq_fks = fks } ]
            end);
       None
   | Sq_drop (if_exists, tname) ->
@@ -7150,7 +7295,7 @@ let sq_execute_raw db binds = function
       else if not if_exists then raise (Sq_error 1);
       None
   | Sq_alter_add (tname, col, notnull, default, checks,
-                  pk_uq) ->
+                  pk_uq, fk_stages) ->
       (* unit 89: validate everything against the
          would-be table before installing it, so any
          error leaves the table unchanged *)
@@ -7164,6 +7309,16 @@ let sq_execute_raw db binds = function
       if sq_col_index t col <> None then raise (Sq_error 1);
       if List.length t.sq_checks + List.length checks > 8
       then raise (Sq_error 1);
+      (* unit 96: at most 8 FOREIGN KEYs per table *)
+      if List.length t.sq_fks + List.length fk_stages > 8
+      then raise (Sq_error 1);
+      List.iter
+        (fun (_, _, pcols, _, _) ->
+           match pcols with
+           | Some ps when List.length ps <> 1 ->
+               raise (Sq_error 1)
+           | _ -> ())
+        fk_stages;
       let total =
         List.fold_left (fun a (_, len) -> a + 8 + len) 0
           (t.sq_checks @ checks)
@@ -7204,6 +7359,13 @@ let sq_execute_raw db binds = function
       if notnull && t.sq_rows <> []
          && sq_cell_is_null fill
       then raise (Sq_error 1);
+      (* unit 96: a REFERENCES column with a non-NULL
+         default may not be added to a non-empty table
+         (SQLite, even when the default would satisfy
+         the reference); an empty table allows it *)
+      if fk_stages <> [] && t.sq_rows <> []
+         && not (sq_cell_is_null fill)
+      then raise (Sq_error 1);
       let t' =
         { t with
           sq_cols = cols;
@@ -7211,7 +7373,17 @@ let sq_execute_raw db binds = function
             List.map (fun row -> row @ [ fill ]) t.sq_rows;
           sq_notnull = t.sq_notnull @ [ notnull ];
           sq_defaults = t.sq_defaults @ [ default_cell ];
-          sq_checks = t.sq_checks @ checks }
+          sq_checks = t.sq_checks @ checks;
+          sq_fks =
+            t.sq_fks
+            @ List.map
+                (fun (_, parent, pcols, on_del, on_upd) ->
+                   { sq_fk_cols = [ List.length t.sq_cols ];
+                     sq_fk_parent = parent;
+                     sq_fk_pcols = pcols;
+                     sq_fk_on_delete = on_del;
+                     sq_fk_on_update = on_upd })
+                fk_stages }
       in
       List.iter (sq_check_row t') t'.sq_rows;
       db.sq_tables <-
@@ -7263,8 +7435,20 @@ let sq_execute_raw db binds = function
       db.sq_tables <-
         List.map
           (fun x ->
-             if sq_upper x.sq_name = sq_upper tname
-             then t' else x)
+             let x =
+               if sq_upper x.sq_name = sq_upper tname
+               then t' else x
+             in
+             (* unit 96: REFERENCES parent names follow *)
+             { x with
+               sq_fks =
+                 List.map
+                   (fun fk ->
+                      if sq_upper fk.sq_fk_parent
+                         = sq_upper tname
+                      then { fk with sq_fk_parent = new_name }
+                      else fk)
+                   x.sq_fks })
           db.sq_tables;
       db.sq_indexes <-
         List.map
@@ -7326,8 +7510,30 @@ let sq_execute_raw db binds = function
       db.sq_tables <-
         List.map
           (fun x ->
-             if sq_upper x.sq_name = sq_upper tname
-             then t' else x)
+             let x =
+               if sq_upper x.sq_name = sq_upper tname
+               then t' else x
+             in
+             (* unit 96: REFERENCES parent column names
+                follow a rename of the parent column *)
+             { x with
+               sq_fks =
+                 List.map
+                   (fun fk ->
+                      if sq_upper fk.sq_fk_parent
+                         = sq_upper tname
+                      then
+                        { fk with
+                          sq_fk_pcols =
+                            Option.map
+                              (List.map
+                                 (fun c ->
+                                    if sq_upper c
+                                       = sq_upper old
+                                    then new_name else c))
+                              fk.sq_fk_pcols }
+                      else fk)
+                   x.sq_fks })
           db.sq_tables;
       db.sq_indexes <-
         List.map
@@ -7407,7 +7613,21 @@ let sq_execute_raw db binds = function
           sq_uniq =
             List.map (List.map shift) t.sq_uniq;
           sq_rowid = Option.map shift t.sq_rowid;
-          sq_defaults = remove t.sq_defaults }
+          sq_defaults = remove t.sq_defaults;
+          sq_pk = Option.map (List.map shift) t.sq_pk;
+          (* unit 96: dropping a child column drops
+             every FOREIGN KEY using it (as SQLite);
+             later child indexes shift *)
+          sq_fks =
+            List.filter_map
+              (fun fk ->
+                 if List.mem idx fk.sq_fk_cols then None
+                 else
+                   Some
+                     { fk with
+                       sq_fk_cols =
+                         List.map shift fk.sq_fk_cols })
+              t.sq_fks }
       in
       db.sq_tables <-
         List.map
@@ -8402,7 +8622,7 @@ let sq_expand_db db stmt =
               sq_notnull = List.map (fun _ -> false) cols;
               sq_uniq = []; sq_rowid = None;
               sq_defaults = List.map (fun _ -> None) cols;
-              sq_checks = [] } ]
+              sq_checks = []; sq_pk = None; sq_fks = [] } ]
     end
   in
   List.iter
@@ -8480,7 +8700,573 @@ let sq_select db binds stmt =
    the inner SELECT may read views (materialized
    temporaries ride the expanded db; the four-table
    bound judges real tables only). *)
-let sq_execute_core db binds stmt =
+(* Unit 96 FOREIGN KEY enforcement, always on (no
+   PRAGMA foreign_keys in this engine; SQLite defaults
+   it off -- documented deviation, pinned by tests).
+   Batch form, like unit 95 triggers: the statement
+   executes, then parent-key delete/update events
+   (multiset difference / index pairing against the
+   pre-statement snapshot) apply their ON DELETE /
+   ON UPDATE actions to referencing child rows,
+   cascading through further references as an event
+   queue, and every in-scope FOREIGN KEY validates
+   its child rows against the parent.  Any failure
+   restores the pre-statement tables/indexes/
+   triggers/views, so the statement is atomic.
+   Scope follows SQLite's per-operation checks
+   (python3 sqlite3 measured): INSERT checks the
+   target's own FOREIGN KEYs (parent missing /
+   mismatched errors even for NULL rows and empty
+   INSERT..SELECT) and, for REPLACE / UPSERT DO
+   UPDATE, FOREIGN KEYs referencing the target;
+   UPDATE checks own FOREIGN KEYs whose child
+   columns are SET and referencing FOREIGN KEYs
+   whose parent columns are SET; DELETE checks own
+   FOREIGN KEYs resolve and referencing ones act;
+   DROP TABLE acts like deleting every parent row
+   (only when a referencing child table has rows).
+   A child row with any NULL/NaN foreign-key column
+   is exempt.  Equality is the ordinary cell
+   equality (no column affinity, as everywhere in
+   this engine). *)
+let sq_fk_enforce db binds stmt before_tables before_indexes =
+  let err () = raise (Sq_error 1) in
+  let (cls, target) =
+    match stmt with
+    | Sq_insert (mode, tname, _, _, upsert, _, _)
+    | Sq_insert_select (mode, tname, _, _, _, _, upsert, _) ->
+        let upupd =
+          match upsert with
+          | Some up -> up.sq_up_sets <> None
+          | None -> false
+        in
+        (`Insert (mode = 2, upupd), tname)
+    | Sq_update (tname, sets, _, _) ->
+        (`Update (List.map fst sets), tname)
+    | Sq_delete (tname, _, _) -> (`Delete, tname)
+    | Sq_drop (_, tname) -> (`Drop, tname)
+    | _ -> err ()
+  in
+  let target_u = sq_upper target in
+  let table_in tables name =
+    List.find_opt
+      (fun t -> sq_upper t.sq_name = sq_upper name) tables
+  in
+  (* resolve a FOREIGN KEY against a table list:
+     parent table and parent column indexes, or
+     Sq_error 1 when the parent is missing, a parent
+     column is missing, the counts differ, or the
+     parent columns are not exactly a PRIMARY KEY /
+     UNIQUE set (SQLite "foreign key mismatch") *)
+  let resolve tables indexes fk =
+    let parent =
+      match table_in tables fk.sq_fk_parent with
+      | Some t -> t
+      | None -> err ()
+    in
+    let pidx =
+      match fk.sq_fk_pcols with
+      | Some names ->
+          List.map
+            (fun c ->
+               match sq_col_index parent c with
+               | Some i -> i
+               | None -> err ())
+            names
+      | None ->
+          (match parent.sq_pk with
+           | Some idxs -> idxs
+           | None -> err ())
+    in
+    if List.length pidx <> List.length fk.sq_fk_cols
+    then err ();
+    let sorted = List.sort compare pidx in
+    let rec dup = function
+      | a :: (b :: _ as rest) -> a = b || dup rest
+      | _ -> false
+    in
+    if dup sorted then err ();
+    let sets =
+      List.filter_map
+        (fun ix ->
+           if ix.sq_ix_unique
+              && sq_upper ix.sq_ix_table
+                 = sq_upper parent.sq_name
+           then
+             Some
+               (List.map
+                  (fun c ->
+                     match sq_col_index parent c with
+                     | Some i -> i
+                     | None -> err ())
+                  ix.sq_ix_cols)
+           else None)
+        indexes
+      @ parent.sq_uniq
+    in
+    if not
+         (List.exists
+            (fun st -> List.sort compare st = sorted) sets)
+    then err ();
+    (parent, pidx)
+  in
+  let resolve_now fk = resolve db.sq_tables db.sq_indexes fk in
+  let key_of row idxs = List.map (List.nth row) idxs in
+  let key_nullish key = List.exists sq_cell_is_null key in
+  let key_eq a b =
+    List.length a = List.length b
+    && List.for_all2 (fun x y -> sq_cell_cmp x y = Some 0) a b
+  in
+  let references fk row key =
+    (not (key_nullish key))
+    && List.for_all2
+         (fun i k ->
+            let c = List.nth row i in
+            not (sq_cell_is_null c) && sq_cell_cmp c k = Some 0)
+         fk.sq_fk_cols key
+  in
+  let validate_marks = ref [] in
+  let mark child_name idx =
+    let m = (sq_upper child_name, idx) in
+    if not (List.mem m !validate_marks) then
+      validate_marks := m :: !validate_marks
+  in
+  (* event: child name, fk index, is_delete, old key,
+     new key (update only) *)
+  let queue = ref [] in
+  let enqueue ev =
+    if List.length !queue >= 128 then err ();
+    queue := !queue @ [ ev ]
+  in
+  let deleted_keys before_rows after_rows pidx =
+    let pool = ref (List.map (fun r -> key_of r pidx) after_rows) in
+    List.filter_map
+      (fun row ->
+         let k = key_of row pidx in
+         if key_nullish k then None
+         else begin
+           let rec take acc = function
+             | [] -> None
+             | x :: rest ->
+                 if key_eq x k then Some (List.rev acc @ rest)
+                 else take (x :: acc) rest
+           in
+           match take [] !pool with
+           | Some rest -> pool := rest; None
+           | None -> Some k
+         end)
+      before_rows
+  in
+  let update_keys before_rows after_rows pidx =
+    let rec go acc bs as_ =
+      match bs, as_ with
+      | b :: brest, a :: arest ->
+          let ok = key_of b pidx and nk = key_of a pidx in
+          let acc =
+            if key_nullish ok || key_eq ok nk then acc
+            else (ok, nk) :: acc
+          in
+          go acc brest arest
+      | _ -> List.rev acc
+    in
+    go [] before_rows after_rows
+  in
+  let before_rows_of name =
+    match table_in before_tables name with
+    | Some t -> t.sq_rows
+    | None -> []
+  in
+  (* REPLACE candidate parent keys: a replaced row
+     fires ON DELETE even when the new row carries
+     the same key (SQLite), which the before/after
+     difference cannot see.  VALUES candidates are
+     rebuilt from the statement; INSERT..SELECT
+     candidates are the after rows absent before. *)
+  let replace_candidate_keys parent pidx =
+    let rows =
+      match stmt with
+      | Sq_insert (_, _, cols, vals, _, _, _) ->
+          let col_idx =
+            match cols with
+            | None ->
+                List.mapi (fun i _ -> i) parent.sq_cols
+            | Some names ->
+                List.map
+                  (fun c ->
+                     match sq_col_index parent c with
+                     | Some i -> i
+                     | None -> -1)
+                  names
+          in
+          List.map
+            (fun vals ->
+               let row =
+                 List.mapi
+                   (fun i _ -> sq_default_cell parent i)
+                   parent.sq_cols
+               in
+               List.fold_left2
+                 (fun row i v ->
+                    if i < 0 then row
+                    else
+                      match v with
+                      | Sq_lit cell -> sq_row_set row i cell
+                      | Sq_param k ->
+                          (match Hashtbl.find_opt binds k with
+                           | Some cell -> sq_row_set row i cell
+                           | None -> row)
+                      | Sq_default -> row)
+                 row col_idx vals)
+            vals
+      | Sq_insert_select _ ->
+          let before = before_rows_of target in
+          List.filter
+            (fun row ->
+               not
+                 (List.exists
+                    (fun brow ->
+                       List.length brow = List.length row
+                       && List.for_all2
+                            (fun x y ->
+                               sq_cell_cmp x y = Some 0)
+                            brow row)
+                    before))
+            parent.sq_rows
+      | _ -> []
+    in
+    List.map (fun row -> key_of row pidx) rows
+  in
+  (* initial scope *)
+  (match cls with
+   | `Drop ->
+       List.iter
+         (fun child ->
+            if sq_upper child.sq_name <> target_u then
+              List.iteri
+                (fun idx fk ->
+                   if sq_upper fk.sq_fk_parent = target_u then
+                     match table_in db.sq_tables child.sq_name with
+                     | Some cur when cur.sq_rows <> [] ->
+                         let (_, pidx) =
+                           resolve before_tables before_indexes fk
+                         in
+                         List.iter
+                           (fun k ->
+                              if not (key_nullish k) then
+                                enqueue
+                                  (child.sq_name, idx, true, k,
+                                   None))
+                           (List.map
+                              (fun r -> key_of r pidx)
+                              (before_rows_of target));
+                         mark child.sq_name idx
+                     | _ -> ())
+                child.sq_fks)
+         before_tables
+   | _ ->
+       List.iter
+         (fun child ->
+            List.iteri
+              (fun idx fk ->
+                 let is_child =
+                   sq_upper child.sq_name = target_u
+                 in
+                 let is_parent =
+                   sq_upper fk.sq_fk_parent = target_u
+                 in
+                 let child_col_names =
+                   List.map (List.nth child.sq_cols) fk.sq_fk_cols
+                 in
+                 let parent_col_names () =
+                   match fk.sq_fk_pcols with
+                   | Some names -> names
+                   | None ->
+                       (match table_in before_tables target with
+                        | Some pt ->
+                            (match pt.sq_pk with
+                             | Some idxs ->
+                                 List.map (List.nth pt.sq_cols)
+                                   idxs
+                             | None -> [ "" ])
+                        | None -> [ "" ])
+                 in
+                 let intersects set_cols names =
+                   List.exists
+                     (fun c ->
+                        List.exists
+                          (fun n -> sq_upper n = sq_upper c)
+                          names)
+                     set_cols
+                 in
+                 (match cls with
+                  | `Insert (replace, upupd) ->
+                      if is_child then begin
+                        ignore (resolve_now fk);
+                        mark child.sq_name idx
+                      end;
+                      if is_parent && (replace || upupd) then begin
+                        let (parent, pidx) = resolve_now fk in
+                        if replace then begin
+                          let diff =
+                            deleted_keys
+                              (before_rows_of target)
+                              parent.sq_rows pidx
+                          in
+                          List.iter
+                            (fun k ->
+                               enqueue
+                                 (child.sq_name, idx, true, k,
+                                  None))
+                            diff;
+                          let seen = ref diff in
+                          List.iter
+                            (fun k ->
+                               if not (key_nullish k)
+                                  && List.exists
+                                       (fun row ->
+                                          key_eq
+                                            (key_of row pidx) k)
+                                       (before_rows_of target)
+                                  && not
+                                       (List.exists
+                                          (key_eq k) !seen)
+                               then begin
+                                 seen := k :: !seen;
+                                 enqueue
+                                   (child.sq_name, idx, true,
+                                    k, None)
+                               end)
+                            (replace_candidate_keys parent pidx)
+                        end;
+                        if upupd then
+                          List.iter
+                            (fun (ok, nk) ->
+                               enqueue
+                                 (child.sq_name, idx, false, ok,
+                                  Some nk))
+                            (update_keys
+                               (before_rows_of target)
+                               parent.sq_rows pidx);
+                        mark child.sq_name idx
+                      end
+                  | `Update set_cols ->
+                      if is_child
+                         && intersects set_cols child_col_names
+                      then begin
+                        ignore (resolve_now fk);
+                        mark child.sq_name idx
+                      end;
+                      if is_parent
+                         && intersects set_cols
+                              (parent_col_names ())
+                      then begin
+                        let (parent, pidx) = resolve_now fk in
+                        List.iter
+                          (fun (ok, nk) ->
+                             enqueue
+                               (child.sq_name, idx, false, ok,
+                                Some nk))
+                          (update_keys
+                             (before_rows_of target)
+                             parent.sq_rows pidx);
+                        mark child.sq_name idx
+                      end
+                  | `Delete ->
+                      if is_child then
+                        ignore (resolve_now fk);
+                      if is_parent then begin
+                        let (parent, pidx) = resolve_now fk in
+                        List.iter
+                          (fun k ->
+                             enqueue
+                               (child.sq_name, idx, true, k,
+                                None))
+                          (deleted_keys
+                             (before_rows_of target)
+                             parent.sq_rows pidx);
+                        mark child.sq_name idx
+                      end
+                  | `Drop -> ()))
+              child.sq_fks)
+         db.sq_tables);
+  (* events generated when rows of [table] are deleted
+     or their key columns change under an action *)
+  let propagate table_name old_row new_row_opt =
+    List.iter
+      (fun child2 ->
+         List.iteri
+           (fun idx2 fk2 ->
+              if sq_upper fk2.sq_fk_parent
+                 = sq_upper table_name
+              then begin
+                let (_, pidx) = resolve_now fk2 in
+                let ok = key_of old_row pidx in
+                if not (key_nullish ok) then
+                  match new_row_opt with
+                  | None ->
+                      enqueue (child2.sq_name, idx2, true, ok,
+                               None);
+                      mark child2.sq_name idx2
+                  | Some new_row ->
+                      let nk = key_of new_row pidx in
+                      if not (key_eq ok nk) then begin
+                        enqueue
+                          (child2.sq_name, idx2, false, ok,
+                           Some nk);
+                        mark child2.sq_name idx2
+                      end
+              end)
+           child2.sq_fks)
+      db.sq_tables
+  in
+  let applications = ref 0 in
+  let rec process () =
+    match !queue with
+    | [] -> ()
+    | (child_name, idx, is_delete, old_key, new_key) :: rest ->
+        queue := rest;
+        incr applications;
+        if !applications > 512 then err ();
+        let child =
+          match table_in db.sq_tables child_name with
+          | Some t -> t
+          | None -> err ()
+        in
+        let fk = List.nth child.sq_fks idx in
+        let action =
+          if is_delete then fk.sq_fk_on_delete
+          else fk.sq_fk_on_update
+        in
+        let referencing =
+          List.filter
+            (fun row -> references fk row old_key) child.sq_rows
+        in
+        (match action with
+         | 1 ->
+             (* RESTRICT: immediate, even when the
+                referencing rows are themselves deleted
+                or updated by the statement (as SQLite:
+                a self-referencing table deleted whole
+                fails unless a row references only
+                itself) *)
+             if referencing <> [] then err ();
+             (match cls with
+              | `Delete | `Update _
+                when sq_upper child_name = target_u ->
+                  let (_, pidx) =
+                    resolve before_tables before_indexes fk
+                  in
+                  let parent_idx =
+                    let rec find i = function
+                      | [] -> -1
+                      | row :: rest ->
+                          if key_eq (key_of row pidx) old_key
+                          then i else find (i + 1) rest
+                    in
+                    find 0 (before_rows_of target)
+                  in
+                  List.iteri
+                    (fun i row ->
+                       if i <> parent_idx
+                          && references fk row old_key
+                       then err ())
+                    (before_rows_of child_name)
+              | _ -> ())
+         | 2 when is_delete ->
+             child.sq_rows <-
+               List.filter
+                 (fun row -> not (references fk row old_key))
+                 child.sq_rows;
+             List.iter
+               (fun row -> propagate child.sq_name row None)
+               referencing
+         | 2 | 3 | 4 ->
+             let fill =
+               match action with
+               | 2 ->
+                   (match new_key with
+                    | Some nk -> nk
+                    | None -> err ())
+               | 3 -> List.map (fun _ -> Sq_null) fk.sq_fk_cols
+               | _ ->
+                   List.map
+                     (fun i -> sq_default_cell child i)
+                     fk.sq_fk_cols
+             in
+             if referencing <> [] then begin
+               let pairs =
+                 List.map
+                   (fun row ->
+                      if references fk row old_key then begin
+                        let new_row =
+                          List.fold_left2
+                            (fun r i v -> sq_row_set r i v)
+                            row fk.sq_fk_cols fill
+                        in
+                        let new_row =
+                          match child.sq_rowid with
+                          | Some ri
+                            when List.mem ri fk.sq_fk_cols ->
+                              sq_row_set new_row ri
+                                (sq_rowid_cell
+                                   (List.nth new_row ri))
+                          | _ -> new_row
+                        in
+                        (row, new_row, true)
+                      end else (row, row, false))
+                   child.sq_rows
+               in
+               let new_rows = List.map (fun (_, n, _) -> n) pairs in
+               List.iter
+                 (fun (_, n, changed) ->
+                    if changed then sq_check_row child n)
+                 pairs;
+               sq_check_unique db child new_rows;
+               child.sq_rows <- new_rows;
+               List.iter
+                 (fun (o, n, changed) ->
+                    if changed then
+                      propagate child.sq_name o (Some n))
+                 pairs
+             end
+         | _ -> ());
+        mark child_name idx;
+        process ()
+  in
+  process ();
+  (* final validation of every in-scope FOREIGN KEY *)
+  List.iter
+    (fun (child_u, idx) ->
+       let child =
+         match
+           List.find_opt
+             (fun t -> sq_upper t.sq_name = child_u)
+             db.sq_tables
+         with
+         | Some t -> t
+         | None -> err ()
+       in
+       let fk = List.nth child.sq_fks idx in
+       let parent_rows =
+         if cls = `Drop
+            && sq_upper fk.sq_fk_parent = target_u
+         then []
+         else begin
+           let (parent, pidx) = resolve_now fk in
+           List.map (fun r -> key_of r pidx) parent.sq_rows
+         end
+       in
+       List.iter
+         (fun row ->
+            let cells = key_of row fk.sq_fk_cols in
+            if not (key_nullish cells)
+               && not
+                    (List.exists (key_eq cells) parent_rows)
+            then err ())
+         child.sq_rows)
+    !validate_marks
+
+let sq_execute_core_raw db binds stmt =
   match stmt with
   | Sq_ctas (if_not_exists, tname, _, _)
     when sq_table_of db tname <> None
@@ -8527,7 +9313,8 @@ let sq_execute_core db binds stmt =
                     sq_uniq = []; sq_rowid = None;
                     sq_defaults =
                       List.map (fun _ -> None) cols;
-                    sq_checks = [] } ];
+                    sq_checks = []; sq_pk = None;
+                    sq_fks = [] } ];
             None
         | stmt -> sq_execute_raw db' binds stmt
       in
@@ -8538,6 +9325,47 @@ let sq_execute_core db binds stmt =
           db'.sq_tables;
       db.sq_indexes <- db'.sq_indexes;
       result
+
+(* Unit 96: wrap DML / DROP TABLE execution with
+   FOREIGN KEY enforcement (snapshot, execute,
+   enforce, restore on any failure).  Statements on
+   a db with no FOREIGN KEYs run unwrapped. *)
+let sq_fk_trial_skip = ref false
+
+let sq_execute_core db binds stmt =
+  let relevant =
+    match stmt with
+    | Sq_insert _ | Sq_insert_select _ | Sq_update _
+    | Sq_delete _ | Sq_drop _ -> true
+    | _ -> false
+  in
+  if not relevant || !sq_fk_trial_skip
+     || List.for_all (fun t -> t.sq_fks = []) db.sq_tables
+  then sq_execute_core_raw db binds stmt
+  else begin
+    let before_tables =
+      List.map (fun t -> { t with sq_rows = t.sq_rows })
+        db.sq_tables
+    in
+    let saved_rows =
+      List.map (fun t -> (t, t.sq_rows)) db.sq_tables
+    in
+    let saved_tables = db.sq_tables in
+    let saved_indexes = db.sq_indexes in
+    let saved_views = db.sq_views in
+    let saved_triggers = db.sq_triggers in
+    try
+      let result = sq_execute_core_raw db binds stmt in
+      sq_fk_enforce db binds stmt before_tables saved_indexes;
+      result
+    with e ->
+      List.iter (fun (t, rows) -> t.sq_rows <- rows) saved_rows;
+      db.sq_tables <- saved_tables;
+      db.sq_indexes <- saved_indexes;
+      db.sq_views <- saved_views;
+      db.sq_triggers <- saved_triggers;
+      raise e
+  end
 
 (* Unit 95 trigger firing.  Events are judged by
    batch diffing the target table before/after the
@@ -8783,7 +9611,20 @@ let rec sq_execute db binds stmt =
       in
       (try
          let old_rows = rows_of db.sq_tables in
-         let result = sq_execute_core db binds stmt in
+         (* unit 96: the trial execution skips FOREIGN
+            KEY enforcement when BEFORE triggers may
+            satisfy it; the re-execution enforces, or
+            the deferred check below when no BEFORE
+            body runs *)
+         let fk_skip = has_timing 0 in
+         if fk_skip then sq_fk_trial_skip := true;
+         let result =
+           try sq_execute_core db binds stmt
+           with e ->
+             sq_fk_trial_skip := false;
+             raise e
+         in
+         sq_fk_trial_skip := false;
          let new_rows = rows_of db.sq_tables in
          let before_evs = events 0 old_rows new_rows in
          let after_evs = events 1 old_rows new_rows in
@@ -8812,6 +9653,9 @@ let rec sq_execute db binds stmt =
            end;
            result
          end else begin
+           if fk_skip then
+             sq_fk_enforce db binds stmt snap_tables
+               snap_indexes;
            if after_evs <> [] && has_timing 1 then begin
              incr sq_trig_depth;
              (try fire 1 after_evs

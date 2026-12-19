@@ -2502,6 +2502,80 @@ events/returning/json/代入缓冲，9 深度），追加于
 json 与 RETURNING 区），WHEN 以 select 1 from t
 where 代入式求值（空表临时 dummy 行），体代入后
 递归走包装器；open/close 清登记。
+单元96 FOREIGN KEY（interp+ASM 同语义）：CREATE
+TABLE 列级 col REFERENCES parent[(pcol)] 与表级
+[CONSTRAINT 名] FOREIGN KEY (cols) REFERENCES
+parent[(pcols)]，各可带 [ON DELETE 动作] [ON
+UPDATE 动作]（两序皆可、重复子句后者胜），动作
+NO ACTION/RESTRICT/CASCADE/SET NULL/SET DEFAULT
+全支持；同列多个 REFERENCES 合法，复合 FK 子列
+1-8、重名允许，显式父列数须与子列数一致、子列
+未知 CREATE 期报错 1（IF NOT EXISTS 已存表跳过
+校验沿既有口径），父表/父列不存在、父列非
+PK/UNIQUE（含 UNIQUE 索引集）CREATE 成功、DML
+期报错 1（sqlite foreign key mismatch 口径，
+python3 sqlite3 实测对照）；隐式 REFERENCES
+parent 取父 PK，父无 PK 或列数不符 DML mismatch，
+REFERENCES p(rowid) mismatch。恒强制（明记偏离：
+sqlite 默认 foreign_keys OFF，本引擎无 PRAGMA
+foreign_keys，pragma 形报错 1，测试钉住）。子行
+任一 FK 列 NULL/NaN 豁免检查（父表缺失/mismatch
+时 INSERT NULL 子行与空 INSERT..SELECT 仍报错，
+同实测）；等值用既有 cell 等值、无列亲和（明记
+偏离：sqlite text '1' 可匹配 int 1，本引擎不等，
+int/real 数值等）。作用域按实测逐操作：INSERT
+查本表 FK，REPLACE/UPSERT DO UPDATE 另查引用本表
+FK 并触发 ON DELETE/ON UPDATE 动作，OR IGNORE
+FK 失败仍报错；UPDATE 查 SET 命中子列的本表 FK
+与 SET 命中父列的引用 FK（0 命中行亦判 mismatch，
+非命中列不判）；DELETE 本表 FK 只判 resolve、引
+用 FK 触发动作（0 行亦判）；INSERT 父表不判引用
+方。动作：CASCADE 删/改子行并经引用链传播，
+SET NULL/SET DEFAULT 改子行（撞 NOT NULL/CHECK/
+唯一或 DEFAULT 指向不存在父行整句原子失败，
+rowid 别名列做域转换），RESTRICT 立即判（自引用
+整表 DELETE、UPDATE 同时改键与子列均失败，同实
+测），NO ACTION 语句末判。批式语义（明记偏离，
+同单元95触发器批差分）：语句先执行、再按前后快
+照生成父键删除（多重集差）/更新（下标配对）事
+件应用动作并校验，失败整句原子恢复表/索引/视
+图/触发器登记；AFTER 触发器补插父行不能救主语
+句（sqlite 可）、BEFORE 触发器先插父行可满足、
+FK cascade 改子表不触发子表触发器（sqlite 触发，
+除目标表差分外），REPLACE 同键行触发 ON DELETE
+（VALUES 候选键判定；INSERT..SELECT 同值整行
+替换不触发，明记），均明记。DROP TABLE 父表：引
+用子表有行时按全父键删除事件处理（NO ACTION/
+RESTRICT 失败、CASCADE/SET NULL/SET DEFAULT 动
+作后成功），子表空时不判 resolve 直接成功（同
+实测）。ALTER ADD COLUMN 带 REFERENCES（CONSTRAINT
+名亦可）：默认 NULL/无默认回填 NULL，非空表加非
+NULL 默认 REFERENCES 列报错（即使默认满足引用，
+同实测），空表可加；RENAME TABLE/COLUMN 父表名
+与父列名跟随、子列改名 FK 跟随；DROP COLUMN 子
+FK 列连 FK 一起删（同实测），被引用父列删后
+mismatch（唯一父列本被既有唯一集规则挡）。CTAS
+新表无 FK，视图作父表 mismatch。事务/保存点回
+滚含 FK 登记与数据。界（明记）：每表至多 8 个
+FK（CREATE/ALTER 超界报错 1），父表/列名至多
+15B 沿既有，事件队列至多 128 待处理、单句动作
+应用至多 512，超界报错 1 原子恢复。MATCH/
+DEFERRABLE/ON INSERT/动作拼错等坏形报错 1
+（sqlite 部分合法，明记偏离）；CONSTRAINT 名只
+在 CHECK/FOREIGN KEY/REFERENCES 前（PRIMARY/
+UNIQUE/NOT NULL 前仍报错，沿既有偏离）；prepare
+只校验形、step 才判 FK，query_json RETURNING
+FK 失败报错 1 不返行，step 缓存命中不重判。ASM：
+FK 登记新区 sa_sqlite_fk_defs 16 db x 16384
+（每表槽 4096：count 加 8 条目 x 256，ncols/
+on_delete/on_update/父名/子列下标/父列名），加
+事务/保存点快照区、语句快照帧（db 槽加登记）
+与强制工作区（事件队列/校验位图），追加于 .bss
+末尾；解析暂存 scratch+9600000，分发处对
+INSERT/UPDATE/DELETE/DROP TABLE 且本 db 有 FK
+时快照、出口 .Lsq_c96_finish 应用动作校验、失
+败恢复，open/close 清登记。旧语料三处把
+REFERENCES/FOREIGN KEY 当坏形的期望改坏动作形。
 sys 文件内在函数与 sa_std_read.
 sa_std 声明 extern 已全覆盖；剩余工作为语料回归、边界加固与性能。
 
