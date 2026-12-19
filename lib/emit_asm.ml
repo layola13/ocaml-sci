@@ -2310,7 +2310,7 @@ sa_pty_close sa_md5 sa_sha1 sa_sha256 sa_sha384 sa_sha512 sa_hmac_sha1
 sa_hmac_sha256 sa_hmac_sha512 sa_hmac_sha1_hex sa_hmac_sha256_hex
 sa_pbkdf2_hmac_sha256 sa_hkdf_sha256 sa_base64url_encode sa_base64url_decode
 sa_b64dec_simd sa_deno_btoa sa_deno_atob sa_modstate_get_u64
-sa_modstate_set_u64 sa_modstate_slot sa_std_println sa_sys_exit
+sa_modstate_set_u64 sa_modstate_get sa_modstate_set sa_modstate_slot sa_std_println sa_sys_exit
 sa_bytes_buffer_new sa_regex_compile sa_regex_match sa_regex_group_ptr
 sa_regex_group_len sa_regex_group_start sa_regex_group_count sa_regex_free
 sa_regex_match_free sa_regex_match_all sa_regex_match_list_count
@@ -58547,8 +58547,11 @@ sa_setitimer sa_getitimer|}
     e "    xor edx, edx";
     e "    ret";
   end;
-  if declared "sa_modstate_get_u64" && not (defined "sa_modstate_get_u64") then begin
+  if (declared "sa_modstate_get_u64" || declared "sa_modstate_get")
+     && not (defined "sa_modstate_get_u64")
+     && not (defined "sa_modstate_get") then begin
     e "sa_modstate_get_u64:";
+    e "sa_modstate_get:";
     e "    lea rdx, [rip + sa_modstate_tab]";
     e "    xor ecx, ecx";
     e ".Lmod_get_loop:";
@@ -58567,8 +58570,11 @@ sa_setitimer sa_getitimer|}
     e "    xor eax, eax";
     e "    ret";
   end;
-  if declared "sa_modstate_set_u64" && not (defined "sa_modstate_set_u64") then begin
+  if (declared "sa_modstate_set_u64" || declared "sa_modstate_set")
+     && not (defined "sa_modstate_set_u64")
+     && not (defined "sa_modstate_set") then begin
     e "sa_modstate_set_u64:";
+    e "sa_modstate_set:";
     e "    lea rdx, [rip + sa_modstate_tab]";
     e "    xor ecx, ecx";
     e ".Lmod_set_loop:";

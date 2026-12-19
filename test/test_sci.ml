@@ -510058,6 +510058,115 @@ L_E:
     return 0
 |}) 0
     "fdwt0=0 ts=0 t1=41041 fw=3 bad=-1 e=9 sig=0 miss=1\nok\n";
+  (* resweep42 combo: thr mutex/cond + modstate plain/_u64 +
+     descriptor set-empty + cpu_ns positive in one program. *)
+  run_case "sweep_combo_resweep42" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@extern sa_thr_mutex_lock(&m: ptr) -> i32
+@extern sa_thr_mutex_unlock(&m: ptr) -> i32
+@extern sa_thr_cond_wait(&c: ptr, &m: ptr, timeout_ms: i64) -> i32
+@extern sa_thr_cond_broadcast(&c: ptr) -> i32
+@extern sa_modstate_set(key: u64, value: u64) -> i32
+@extern sa_modstate_get_u64(key: u64) -> u64
+@extern sa_env_set_var(k: ptr, klen: u64, v: ptr, vlen: u64) -> i32
+@extern sa_env_get(k: ptr, klen: u64) -> ptr
+@extern sa_time_cpu_ns() -> i64
+@extern printf(&fmt: ptr, ...) -> i32
+@const KEY = utf8:"SA_SWEEP42_EMPTY"
+@const VAL = utf8:"x"
+@const FO = utf8:"l=%d w=%d b=%d u=%d ms=%d ene=%d elen=%d pos=%d\n"
+@main() -> i32:
+L_E:
+    m = stack_alloc 32
+    c = stack_alloc 32
+    l = call @sa_thr_mutex_lock(&m)
+    w = call @sa_thr_cond_wait(&c, &m, 0)
+    b = call @sa_thr_cond_broadcast(&c)
+    u = call @sa_thr_mutex_unlock(&m)
+    r = call @sa_modstate_set(42, 42042)
+    ms = call @sa_modstate_get_u64(42)
+    r2 = call @sa_env_set_var(&KEY, 16, &VAL, 0)
+    e = call @sa_env_get(&KEY, 16)
+    e0 = eq e, 0
+    ene = eq e0, 0
+    elen = load e+0 as i64
+    cpu = call @sa_time_cpu_ns()
+    pos = slt 0, cpu
+    q = call @printf(&FO, l, w, b, u, ms, ene, elen, pos)
+    !q
+    !pos
+    !cpu
+    !elen
+    !ene
+    !e0
+    !e
+    !r2
+    !ms
+    !r
+    !u
+    !b
+    !w
+    !l
+    !c
+    !m
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+|}) 0
+    "l=0 w=110 b=0 u=0 ms=42042 ene=1 elen=0 pos=1\nok\n";
+  (* resweep43 combo: modstate plain get/set + cpu_ns +
+     descriptor current_exe/current_dir + env_get hit bytes. *)
+  run_case "sweep_combo_resweep43" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@extern sa_modstate_set(key: u64, value: u64) -> i32
+@extern sa_modstate_get(key: u64) -> u64
+@extern sa_modstate_get_u64(key: u64) -> u64
+@extern sa_env_set_var(k: ptr, klen: u64, v: ptr, vlen: u64) -> i32
+@extern sa_env_get(k: ptr, klen: u64) -> ptr
+@extern sa_env_current_exe() -> ptr
+@extern sa_env_current_dir() -> ptr
+@extern sa_time_cpu_ns() -> i64
+@extern printf(&fmt: ptr, ...) -> i32
+@const KEY = utf8:"SA_SWEEP43_HIT"
+@const VAL = utf8:"hello43"
+@const FO = utf8:"ms=%d mu=%d miss=%d hlen=%d hb=%d exe=%d dir=%d pos=%d\n"
+@main() -> i32:
+L_E:
+    r = call @sa_modstate_set(43, 43043)
+    ms = call @sa_modstate_get(43)
+    mu = call @sa_modstate_get_u64(43)
+    miss = call @sa_modstate_get(999043)
+    r2 = call @sa_env_set_var(&KEY, 14, &VAL, 7)
+    h = call @sa_env_get(&KEY, 14)
+    hlen = load h+0 as i64
+    hb = load h+16 as u8
+    exe = call @sa_env_current_exe()
+    exelen = load exe+0 as i64
+    exep = slt 0, exelen
+    dir = call @sa_env_current_dir()
+    dirlen = load dir+0 as i64
+    dirp = slt 0, dirlen
+    cpu = call @sa_time_cpu_ns()
+    pos = slt 0, cpu
+    q = call @printf(&FO, ms, mu, miss, hlen, hb, exep, dirp, pos)
+    !q
+    !pos
+    !cpu
+    !dirp
+    !dirlen
+    !dir
+    !exep
+    !exelen
+    !exe
+    !hb
+    !hlen
+    !h
+    !r2
+    !miss
+    !mu
+    !ms
+    !r
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+|}) 0
+    "ms=43043 mu=43043 miss=0 hlen=7 hb=104 exe=1 dir=1 pos=1\nok\n";
   (* printf subset (printf-eval option A): interpreter printf/
      fflush/putchar/puts mirror libc; %n and unknown conversions
      fail loudly.  Expectations differential-checked vs glibc. *)
@@ -511841,6 +511950,181 @@ L_OUT:
     "pos=1 inc=1 acc=1 sleep_lt=1 wall_ge=1\n";
   expect_run "interp cpu ns a" cpu_ns_src 0
     "pos=1 inc=1 acc=1 sleep_lt=1 wall_ge=1\n";
+  (* emit_asm mirror A (muse 68491, eval option A): plain
+     modstate names alias the _u64 pair sharing one table,
+     sa_time_cpu_ns clones instant_ns with clockid 2, and the
+     env descriptor shape (len @+0, bytes @+16, miss 0,
+     set-empty len=0 block) is pinned on the asm face.  Same
+     source through emit_asm + as/ld, exit 0 iff all three
+     faces hold; text pin: no loud-stub comment survives for
+     the plain/cpu names. *)
+  let asm_mirror_src =
+    {|@extern sa_modstate_get(key: u64) -> u64
+@extern sa_modstate_set(key: u64, value: u64) -> i32
+@extern sa_modstate_get_u64(key: u64) -> u64
+@extern sa_modstate_set_u64(key: u64, value: u64) -> i32
+@extern sa_time_cpu_ns() -> i64
+@extern sa_env_set_var(k: ptr, klen: u64, v: ptr, vlen: u64) -> i32
+@extern sa_env_get(k: ptr, klen: u64) -> ptr
+@extern sa_env_current_exe() -> ptr
+@extern sa_env_current_dir() -> ptr
+@const KEY = utf8:"SA_ASM_MIRROR"
+@const VAL = utf8:"hello-desc"
+@const KEY2 = utf8:"SA_ASM_MIRROR_E"
+@const MISS = utf8:"SA_ASM_MIRROR_X"
+@main() -> i32:
+L_E:
+    r = call @sa_modstate_set(7, 42)
+    a = call @sa_modstate_get_u64(7)
+    a_ok = eq a, 42
+    r2 = call @sa_modstate_set_u64(7, 9)
+    b = call @sa_modstate_get(7)
+    b_ok = eq b, 9
+    c = call @sa_modstate_get(999)
+    c_ok = eq c, 0
+    c0 = call @sa_time_cpu_ns()
+    pos = slt 0, c0
+    i = 0
+    acc = 0
+L_LOOP:
+    acc = add acc, i
+    i = add i, 1
+    done = eq i, 20000000
+    br done -> L_OUT, L_LOOP
+L_OUT:
+    c1 = call @sa_time_cpu_ns()
+    inc = slt c0, c1
+    acc_ok = eq acc, 199999990000000
+    s = call @sa_env_set_var(&KEY, 13, &VAL, 10)
+    d = call @sa_env_get(&KEY, 13)
+    len = load d+0 as i64
+    len_ok = eq len, 10
+    bp = add d, 16
+    b0 = load bp+0 as u8
+    b0_ok = eq b0, 104
+    miss = call @sa_env_get(&MISS, 15)
+    miss_ok = eq miss, 0
+    s2 = call @sa_env_set_var(&KEY2, 15, &VAL, 0)
+    e = call @sa_env_get(&KEY2, 15)
+    ene0 = eq e, 0
+    ene_ok = eq ene0, 0
+    elen = load e+0 as i64
+    elen_ok = eq elen, 0
+    exe = call @sa_env_current_exe()
+    xlen = load exe+0 as i64
+    exe_ok = slt 0, xlen
+    dir = call @sa_env_current_dir()
+    dlen = load dir+0 as i64
+    dir_ok = slt 0, dlen
+    ok = and a_ok, b_ok
+    ok = and ok, c_ok
+    ok = and ok, pos
+    ok = and ok, inc
+    ok = and ok, acc_ok
+    ok = and ok, len_ok
+    ok = and ok, b0_ok
+    ok = and ok, miss_ok
+    ok = and ok, ene_ok
+    ok = and ok, elen_ok
+    ok = and ok, exe_ok
+    ok = and ok, dir_ok
+    !r
+    !a
+    !a_ok
+    !r2
+    !b
+    !b_ok
+    !c
+    !c_ok
+    !c0
+    !pos
+    !i
+    !acc
+    !done
+    !c1
+    !inc
+    !acc_ok
+    !s
+    !d
+    !len
+    !len_ok
+    !bp
+    !b0
+    !b0_ok
+    !miss
+    !miss_ok
+    !s2
+    !e
+    !ene0
+    !ene_ok
+    !elen
+    !elen_ok
+    !exe
+    !xlen
+    !exe_ok
+    !dir
+    !dlen
+    !dir_ok
+    br ok -> L_OK, L_BAD
+L_OK:
+    !ok
+    return 0
+L_BAD:
+    !ok
+    return 7
+|}
+  in
+  (try
+     let m = Compile.load_source ~filename:"<asm-mirror>" asm_mirror_src in
+     ignore (Compile.verify m);
+     let asm = Emit_asm.emit_asm m in
+     let contains needle =
+       let n = String.length needle and h = String.length asm in
+       let rec find i =
+         i + n <= h && (String.sub asm i n = needle || find (i + 1))
+       in
+       find 0
+     in
+     check "asm mirror no stub plain/cpu"
+       (not (contains "stub for extern sa_modstate_get:")
+        && not (contains "stub for extern sa_modstate_set:")
+        && not (contains "stub for extern sa_time_cpu_ns:")
+        && contains "\nsa_modstate_get:\n"
+        && contains "\nsa_modstate_set:\n"
+        && contains "\nsa_time_cpu_ns:\n");
+     let dir =
+       let base = Filename.temp_file "ocaml_sci_asm_mirror_" "" in
+       (try Sys.remove base with _ -> ());
+       Unix.mkdir base 0o755;
+       base
+     in
+     let spath = Filename.concat dir "mirror.s" in
+     let opath = Filename.concat dir "mirror.o" in
+     let bpath = Filename.concat dir "mirror.bin" in
+     let oc = open_out spath in
+     output_string oc asm;
+     close_out oc;
+     let build =
+       Sys.command
+         (Printf.sprintf "as -o %s %s && ld -o %s %s" opath spath bpath opath)
+     in
+     if build <> 0 then
+       report "asm mirror plain/cpu/descriptor" false "as/ld failed"
+     else begin
+       let ic = Unix.open_process_in (bpath ^ " 2>/dev/null") in
+       let buf = Buffer.create 64 in
+       (try
+          while true do
+            Buffer.add_channel buf ic 128
+          done
+        with End_of_file -> ());
+       let status = Unix.close_process_in ic in
+       let code = match status with Unix.WEXITED c -> c | _ -> -1 in
+       report "asm mirror plain/cpu/descriptor" (code = 0)
+         (Printf.sprintf "code=%d out=[%s]" code (Buffer.contents buf))
+     end
+   with e ->
+     report "asm mirror plain/cpu/descriptor" false (Printexc.to_string e));
   (* fileno family (fileno-eval option A): fileno returns the
      stream fd, fdopen wraps an fd (bad fd and mode/access
      mismatch NULL like glibc, "w" does not truncate, "a"
