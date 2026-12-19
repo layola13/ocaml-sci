@@ -596,6 +596,24 @@ let rec fb_ident_end raw n j =
   then fb_ident_end raw n (j + 1)
   else j
 
+(* unit 143: clean-loop run skips -- a class-0 byte only clears
+   prev_ident, a digit only sets it; neither touches kw/chain/
+   brace/comment state, so runs collapse to one scan with the
+   same end state (digit scan stops at the first non-digit, so
+   a following ident run still takes the class-1 branch with
+   prev_ident=true, exactly as byte-at-a-time did) *)
+let rec fb_skip_other raw n j =
+  if j < n
+     && Array.unsafe_get fb_class (Char.code (String.unsafe_get raw j)) = 0
+  then fb_skip_other raw n (j + 1)
+  else j
+
+let rec fb_digit_end raw n j =
+  if j < n
+     && Array.unsafe_get fb_class (Char.code (String.unsafe_get raw j)) = 2
+  then fb_digit_end raw n (j + 1)
+  else j
+
 let fb_bad line tok =
   trap_at Trap.Forbidden_syntax ~file:line.file ~lineno:line.lineno
     ~msg:(Printf.sprintf "forbidden syntax '%s' in SA text" tok)
@@ -697,7 +715,7 @@ let check_forbidden line =
           st.fb_i <- j
       | 2 ->
           st.fb_prev_ident <- true;
-          st.fb_i <- st.fb_i + 1
+          st.fb_i <- fb_digit_end raw n (st.fb_i + 1)
       | 3 -> st.fb_clean <- false
       | 4 ->
           st.fb_brace <- Char.code c;
@@ -707,11 +725,11 @@ let check_forbidden line =
             st.fb_stop <- true
           else begin
             st.fb_prev_ident <- false;
-            st.fb_i <- st.fb_i + 1
+            st.fb_i <- fb_skip_other raw n (st.fb_i + 1)
           end
       | _ ->
           st.fb_prev_ident <- false;
-          st.fb_i <- st.fb_i + 1
+          st.fb_i <- fb_skip_other raw n (st.fb_i + 1)
     done;
     while not st.fb_stop && st.fb_i < n do
       let c = raw.[st.fb_i] in
