@@ -36246,9 +36246,79 @@ and call_builtin it name args =
                                   Unix.environment ()
                                 else Array.of_list env
                               in
-                              if flags land 8 <> 0 then
-                                Unix.execvpe path
-                                  (Array.of_list argv) env_arr
+                              if flags land 8 <> 0
+                                 && not (String.contains path '/')
+                              then begin
+                                (* execvpe would search the
+                                   caller's PATH, not envp's;
+                                   walk envp PATH manually
+                                   (HEAD candidate form) *)
+                                let path_env =
+                                  let rec find = function
+                                    | [] -> None
+                                    | e :: rest ->
+                                        if String.length e >= 5
+                                           && String.sub e 0 5
+                                              = "PATH="
+                                        then
+                                          Some
+                                            (String.sub e 5
+                                               (String.length e
+                                                - 5))
+                                        else find rest
+                                  in
+                                  find (Array.to_list env_arr)
+                                in
+                                let dirs =
+                                  String.split_on_char ':'
+                                    (match path_env with
+                                     | Some v -> v
+                                     | None -> "/bin:/usr/bin")
+                                in
+                                let best = ref None in
+                                let rec try_exec = function
+                                  | [] ->
+                                      raise
+                                        (Unix.Unix_error
+                                           ((match !best with
+                                             | Some c -> c
+                                             | None ->
+                                                 Unix.ENOENT),
+                                            "spawn", ""))
+                                  | d :: rest ->
+                                      let cand =
+                                        if d = "" then "./" ^ path
+                                        else d ^ "/" ^ path
+                                      in
+                                      (try
+                                         Unix.execve cand
+                                           (Array.of_list argv)
+                                           env_arr
+                                       with
+                                       | Unix.Unix_error
+                                           (code, _, _) ->
+                                           let prio =
+                                             function
+                                             | Unix.EACCES -> 3
+                                             | Unix.ENOEXEC -> 2
+                                             | _ -> 0
+                                           in
+                                           (match !best with
+                                            | Some b
+                                              when prio b
+                                                   >= prio code ->
+                                                ()
+                                            | _ when prio code > 0 ->
+                                                best := Some code
+                                            | _ -> ());
+                                           try_exec rest)
+                                in
+                                try_exec
+                                  (List.filter
+                                     (fun d ->
+                                        String.length d <= 4000)
+                                     dirs)
+                              end
                               else
                                 Unix.execve path
                                   (Array.of_list argv) env_arr
