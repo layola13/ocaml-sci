@@ -7610,7 +7610,7 @@ let emit_wasm (m : module_) : string =
              List.fold_left
                (fun (nr, nf) inst ->
                   match inst.body with
-                  | Release r
+                  | Release { reg = r; _ }
                     when not (is_float (match reg_prim.(id_of it r) with
                                         | Some t -> t | None -> I64))
                          && owning.(id_of it r) ->
