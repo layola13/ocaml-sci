@@ -508218,7 +508218,6 @@ L_E:
      emit_c run_case above stays +110 *)
   expect_run "interp thr gaps a" thr_gaps_src 0
     "fdwt0=0 ts=0 t1=12345 l=0 w=-110 b=0 u=0 fw=3 bad=-1 e=9 sig=0\n";
-    "fdwt0=0 ts=0 t1=12345 l=0 w=-110 b=0 u=0 fw=3 bad=-1 e=9 sig=0\n";
   (* descriptor shape (komodo 68020): sa_env_get /
      sa_env_current_exe / sa_env_current_dir return a string
      descriptor true pointer (len i64 @+0, bytes @+16, no
