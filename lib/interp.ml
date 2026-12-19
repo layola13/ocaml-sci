@@ -1449,7 +1449,10 @@ type sqlite_parsed =
      Some 0 = DELETE).  Unit 101 introspection:
      kind 3 table_info / 4 index_list /
      5 foreign_key_list, unit 102: 7 index_info /
-     8 index_xinfo / 9 table_xinfo, with the
+     8 index_xinfo / 9 table_xinfo, unit 109:
+     10 user_version / 11 application_id (value
+     normalized to signed 32-bit, out of range
+     becomes 0, as SQLite), with the
      object name in
      the third field (None = no argument, Some ""
      = a numeric argument, which matches nothing,
@@ -1485,7 +1488,7 @@ type sqlite_trigger = {
 
 type sqlite_snapshot =
   sqlite_table list * sqlite_index list * sqlite_view list
-  * sqlite_trigger list
+  * sqlite_trigger list * (int * int)
 
 type sqlite_db = {
   mutable sq_tables : sqlite_table list;
@@ -1518,6 +1521,12 @@ type sqlite_db = {
   (* unit 100: per-connection busy_timeout ms,
      default 1000, never persisted *)
   mutable sq_busy : int;
+  (* unit 109: PRAGMA user_version / application_id,
+     signed 32-bit, default 0, persisted in the
+     SCDB109U extension region when either is
+     nonzero, transactional (snapshot above) *)
+  mutable sq_user : int;
+  mutable sq_app : int;
 }
 
 
@@ -4600,7 +4609,8 @@ let rec sq_parse (sql : string) : sqlite_parsed =
       end
     end else if kw = "PRAGMA" then begin
       (* unit 100 PRAGMA subset: [main.]busy_timeout /
-         foreign_keys / journal_mode, query or
+         foreign_keys / journal_mode, unit 109
+         user_version / application_id, query or
          = value / (value); unit 101 adds the
          read-only introspection names table_info /
          index_list / foreign_key_list and unit 102
@@ -4638,6 +4648,8 @@ let rec sq_parse (sql : string) : sqlite_parsed =
         | "INDEX_INFO" -> 7
         | "INDEX_XINFO" -> 8
         | "TABLE_XINFO" -> 9
+        | "USER_VERSION" -> 10
+        | "APPLICATION_ID" -> 11
         | _ -> err ()
       in
       let parse_value () =
@@ -4675,14 +4687,16 @@ let rec sq_parse (sql : string) : sqlite_parsed =
           let mag = ref 0 in
           while !pos < n && sql.[!pos] >= '0'
                 && sql.[!pos] <= '9' do
-            if !mag <= 100000 then
+            (* unit 109: cap above the int32 range so
+               user_version/application_id judge the
+               exact bound; busy_timeout clamps and
+               foreign_keys only tests the sign *)
+            if !mag <= 1000000000 then
               mag := !mag * 10 + (Char.code sql.[!pos] - 48);
             incr pos
           done;
-          if !pos + 1 < n && sql.[!pos] = '.'
-             && sql.[!pos + 1] >= '0'
-             && sql.[!pos + 1] <= '9' then begin
-            pos := !pos + 2;
+          if !pos < n && sql.[!pos] = '.' then begin
+            incr pos;
             while !pos < n && sql.[!pos] >= '0'
                   && sql.[!pos] <= '9' do incr pos done
           end;
@@ -4717,7 +4731,7 @@ let rec sq_parse (sql : string) : sqlite_parsed =
           while !i < m do
             let ch = t.[!i] in
             if ch >= '0' && ch <= '9' then begin
-              if !mag <= 100000 then
+              if !mag <= 1000000000 then
                 mag := !mag * 10 + (Char.code ch - 48)
             end else ok := false;
             incr i
@@ -4760,6 +4774,45 @@ let rec sq_parse (sql : string) : sqlite_parsed =
                     | Some x -> x > 0 | None -> false)
           in
           if on then Sq_pragma (1, Some 1, None) else err ()
+      | (10 | 11), Some v ->
+          (* unit 109: SQLite converts the value to a
+             signed 32-bit integer; anything outside
+             that range, a non-numeric word, or a
+             string with no digit prefix becomes 0.
+             A string parses its signed digit prefix
+             ('42x' is 42, as measured). *)
+          let norm x =
+            if x < -2147483648 || x > 2147483647
+            then 0 else x
+          in
+          let str_prefix t =
+            let m = String.length t in
+            let i = ref 0 in
+            let sign = ref 1 in
+            if m > 0 && (t.[0] = '-' || t.[0] = '+')
+            then begin
+              if t.[0] = '-' then sign := -1;
+              incr i
+            end;
+            let mag = ref 0 in
+            let any = ref false in
+            while !i < m && t.[!i] >= '0'
+                  && t.[!i] <= '9' do
+              any := true;
+              if !mag <= 1000000000 then
+                mag := !mag * 10
+                       + (Char.code t.[!i] - 48);
+              incr i
+            done;
+            if !any then norm (!sign * !mag) else 0
+          in
+          let x =
+            match v with
+            | `Num x -> norm x
+            | `Word _ -> 0
+            | `Str t -> str_prefix t
+          in
+          Sq_pragma (kind, Some x, None)
       | _, Some v ->
           let delete =
             match v with
@@ -4822,6 +4875,21 @@ let sq_persist_magic104 = "SCDB104U"
    105U loads at either payload length, older magics
    must carry zero collation bits. *)
 let sq_persist_magic105 = "SCDB105U"
+(* unit 109: a db with a nonzero user_version or
+   application_id writes magic SCDB109U and a
+   16-byte extension region after the generated
+   region (or after the FK region when there is
+   none): user_version i64, application_id i64,
+   each a sign-extended signed 32-bit value, not
+   both zero.  Payload length is 94224, or 102416
+   with generated columns; collation bits may ride
+   along as in 105U.  Both values zero keeps the
+   98U/104U/105U file byte-for-byte.  Load accepts
+   109U at either length plus every older magic
+   (values then 0); a magic/length disagreement,
+   a non-int32 extension value, or a both-zero
+   extension is corruption (26). *)
+let sq_persist_magic109 = "SCDB109U"
 let sq_persist_payload_len = 94208
 let sq_persist_payload_len104 = 102400
 
@@ -5122,10 +5190,12 @@ let sq_persist_encode_raw db : string * string =
       (fun t -> List.exists (fun g -> g <> None) t.sq_gen)
       db.sq_tables
   in
+  let has_ext = db.sq_user <> 0 || db.sq_app <> 0 in
   let out =
     Bytes.make
-      (if has_gen then sq_persist_payload_len104
-       else sq_persist_payload_len)
+      ((if has_gen then sq_persist_payload_len104
+        else sq_persist_payload_len)
+       + if has_ext then 16 else 0)
       '\000'
   in
   let fail () = raise (Sq_error 14) in
@@ -5397,20 +5467,26 @@ let sq_persist_encode_raw db : string * string =
        Bytes.blit_string body 0 out (rec_ + 336)
          (String.length body))
     db.sq_triggers;
-  ((if sq_persist_has_coll db then sq_persist_magic105
+  if has_ext then begin
+    let base = Bytes.length out - 16 in
+    put_i base db.sq_user;
+    put_i (base + 8) db.sq_app
+  end;
+  ((if has_ext then sq_persist_magic109
+    else if sq_persist_has_coll db then sq_persist_magic105
     else if has_gen then sq_persist_magic104
     else sq_persist_magic98),
    Bytes.to_string out)
 
 let sq_persist_decode_raw allow_coll (payload : string) =
   let bad () = raise (Sq_error 26) in
-  let has_gen =
-    if String.length payload = sq_persist_payload_len
-    then false
-    else if String.length payload
-            = sq_persist_payload_len104
-    then true
-    else bad ()
+  let (has_gen, has_ext) =
+    match String.length payload with
+    | 94208 -> (false, false)
+    | 102400 -> (true, false)
+    | 94224 -> (false, true)
+    | 102416 -> (true, true)
+    | _ -> bad ()
   in
   let get_i64 off =
     let v = ref 0L in
@@ -5816,7 +5892,21 @@ let sq_persist_decode_raw allow_coll (payload : string) =
     |> List.sort (fun (a, _) (b, _) -> compare a b)
     |> List.map snd
   in
-  (!tables, indexes, !views, triggers)
+  (* unit 109 extension region (see magic109) *)
+  let (user, app) =
+    if not has_ext then (0, 0)
+    else begin
+      let base = String.length payload - 16 in
+      let u = get_i64 base in
+      let a = get_i64 (base + 8) in
+      if u < -2147483648L || u > 2147483647L
+         || a < -2147483648L || a > 2147483647L
+         || (u = 0L && a = 0L)
+      then bad ();
+      (Int64.to_int u, Int64.to_int a)
+    end
+  in
+  (!tables, indexes, !views, triggers, user, app)
 
 (* unit 99: file lock + content token.  The token is
    FNV-1a over the whole file mixed with its length;
@@ -5969,7 +6059,7 @@ let sq_persist_load_locked path =
        in
        close_out oc
      with _ -> raise (Sq_error 14));
-    ([], [], [], [], sq_persist_token "")
+    ([], [], [], [], 0, 0, sq_persist_token "")
   end
   else begin
     let data =
@@ -5987,7 +6077,7 @@ let sq_persist_load_locked path =
          | _ -> raise (Sq_error 14)
     in
     let n = String.length data in
-    if n = 0 then ([], [], [], [], sq_persist_token data)
+    if n = 0 then ([], [], [], [], 0, 0, sq_persist_token data)
     else if n >= 8
             && (String.sub data 0 8 = sq_persist_magic98
                 || String.sub data 0 8
@@ -5995,7 +6085,9 @@ let sq_persist_load_locked path =
                 || String.sub data 0 8
                    = sq_persist_magic104
                 || String.sub data 0 8
-                   = sq_persist_magic105)
+                   = sq_persist_magic105
+                || String.sub data 0 8
+                   = sq_persist_magic109)
     then begin
       let plen = ref 0L in
       for k = 7 downto 0 do
@@ -6004,20 +6096,29 @@ let sq_persist_load_locked path =
             (Int64.of_int (Char.code data.[8 + k]))
       done;
       let plen =
-        if !plen = Int64.of_int sq_persist_payload_len
-        then sq_persist_payload_len
-        else if !plen
-                = Int64.of_int sq_persist_payload_len104
-        then sq_persist_payload_len104
-        else raise (Sq_error 26)
+        match !plen with
+        | 94208L -> 94208
+        | 102400L -> 102400
+        | 94224L -> 94224
+        | 102416L -> 102416
+        | _ -> raise (Sq_error 26)
       in
-      (* unit 104: the magic and the payload length
-         must agree (104U carries the generated
-         region, 98U/97A never do; unit 105: 105U
-         carries collation bits at either length) *)
-      if String.sub data 0 8 <> sq_persist_magic105
-         && (String.sub data 0 8 = sq_persist_magic104)
-            <> (plen = sq_persist_payload_len104)
+      (* the magic and the payload length must agree:
+         unit 104 104U carries the generated region,
+         98U/97A never do; unit 105 105U carries
+         collation bits at either base length;
+         unit 109 109U alone carries the 16-byte
+         user/application extension (94224 plain,
+         102416 with generated columns) and may
+         also carry collation bits *)
+      let magic = String.sub data 0 8 in
+      let has_gen = plen = 102400 || plen = 102416 in
+      let has_ext = plen = 94224 || plen = 102416 in
+      if (magic = sq_persist_magic109) <> has_ext
+         || (magic = sq_persist_magic104 && not has_gen)
+         || ((magic = sq_persist_magic98
+              || magic = sq_persist_magic97a)
+             && has_gen)
       then raise (Sq_error 26);
       if n <> 16 + plen + 8 then raise (Sq_error 26);
       let payload = String.sub data 16 plen in
@@ -6029,12 +6130,13 @@ let sq_persist_load_locked path =
       done;
       if sq_fnv1a payload <> !stored
       then raise (Sq_error 26);
-      let (t, i, v, tr) =
+      let (t, i, v, tr, user, app) =
         sq_persist_decode_raw
-          (String.sub data 0 8 = sq_persist_magic105)
+          (magic = sq_persist_magic105
+           || magic = sq_persist_magic109)
           payload
       in
-      (t, i, v, tr, sq_persist_token data)
+      (t, i, v, tr, user, app, sq_persist_token data)
     end
     else begin
       let m = String.length sq_persist_magic in
@@ -6046,7 +6148,7 @@ let sq_persist_load_locked path =
          <> String.sub data (n - 16) 16
       then raise (Sq_error 26);
       let (t, i, v, tr) = sq_persist_decode payload in
-      (t, i, v, tr, sq_persist_token data)
+      (t, i, v, tr, 0, 0, sq_persist_token data)
     end
   end
 
@@ -11106,16 +11208,22 @@ let sq_execute_raw db binds = function
         (copy_tables db.sq_tables,
          List.map (fun ix -> ix) db.sq_indexes,
          List.map (fun v -> v) db.sq_views,
-         List.map (fun tr -> tr) db.sq_triggers)
+         List.map (fun tr -> tr) db.sq_triggers,
+         (* unit 109: user_version/application_id
+            roll back with the transaction, as
+            SQLite (busy_timeout does not) *)
+         (db.sq_user, db.sq_app))
       in
       let restore
           (snap_tables, snap_indexes, snap_views,
-           snap_triggers) =
+           snap_triggers, (snap_user, snap_app)) =
         db.sq_tables <- copy_tables snap_tables;
         db.sq_indexes <- List.map (fun ix -> ix) snap_indexes;
         db.sq_views <- List.map (fun v -> v) snap_views;
         db.sq_triggers <-
-          List.map (fun tr -> tr) snap_triggers
+          List.map (fun tr -> tr) snap_triggers;
+        db.sq_user <- snap_user;
+        db.sq_app <- snap_app
       in
       let clear_txn () =
         db.sq_txn <- None;
@@ -11181,21 +11289,26 @@ let sq_execute_raw db binds = function
        | _ -> raise (Sq_error 1));
       None
   | Sq_pragma (kind, value, arg) ->
-      (* unit 100: connection-level only, never
-         persisted; busy_timeout set/query and
+      (* unit 100: busy_timeout is connection-level
+         only, never persisted; its set/query and
          journal_mode answer one row, foreign_keys
          query answers 1 (always enforced) and its
          accepted set form answers no row, as
          SQLite (python3 sqlite3 measured).
          Unit 101 introspection kinds answer their
-         registry rows and mutate nothing (no save,
-         busy_timeout untouched; sq_execute_top
-         already skips the save for PRAGMA). *)
+         registry rows and mutate nothing.
+         Unit 109: user_version/application_id are
+         database state -- query answers one row,
+         set answers no row (as SQLite) and
+         sq_execute_top saves it outside a
+         transaction. *)
       (match kind, value with
        | 0, Some ms -> db.sq_busy <- ms
+       | 10, Some x -> db.sq_user <- x
+       | 11, Some x -> db.sq_app <- x
        | _ -> ());
       (match kind, value with
-       | 1, Some _ -> None
+       | (1 | 10 | 11), Some _ -> None
        | 0, _ ->
            Some ([ "timeout" ],
                  [ [ Sq_int (Int64.of_int db.sq_busy) ] ])
@@ -11204,6 +11317,12 @@ let sq_execute_raw db binds = function
        | 2, _ ->
            Some ([ "journal_mode" ],
                  [ [ Sq_text "delete" ] ])
+       | 10, None ->
+           Some ([ "user_version" ],
+                 [ [ Sq_int (Int64.of_int db.sq_user) ] ])
+       | 11, None ->
+           Some ([ "application_id" ],
+                 [ [ Sq_int (Int64.of_int db.sq_app) ] ])
        | _ -> Some (sq_pragma101_rows db kind arg))
   | Sq_select _ | Sq_union _ | Sq_ctas _ ->
       raise (Sq_error 1)
@@ -13299,7 +13418,14 @@ let rec sq_execute db binds stmt =
 let sq_execute_top db binds stmt =
   let result = sq_execute db binds stmt in
   (match stmt with
-   | Sq_select _ | Sq_union _ | Sq_pragma _ -> ()
+   | Sq_select _ | Sq_union _ -> ()
+   (* unit 109: only a user_version/application_id
+      set is database state worth saving; every
+      other PRAGMA stays connection-level (unit 100)
+      or read-only (unit 101) *)
+   | Sq_pragma ((10 | 11), Some _, _) ->
+       if db.sq_txn = None then sq_persist_save db
+   | Sq_pragma _ -> ()
    | _ ->
        if db.sq_txn = None then sq_persist_save db);
   result
@@ -32141,7 +32267,7 @@ and call_builtin it name args =
                    | None ->
                        (match stmt.sq_parsed with
                         | Sq_pragma (kind, _, _)
-                          when kind >= 3 ->
+                          when kind >= 3 && kind <= 9 ->
                             (* unit 101: read-only rows
                                recompute per step, as
                                ASM (no RETURNING cache) *)
@@ -32243,13 +32369,14 @@ and call_builtin it name args =
           in
           try
             let (tables, indexes, views, triggers,
-                 sq_path, sq_token) =
+                 sq_user, sq_app, sq_path, sq_token) =
               if path = "" || path = ":memory:" then
-                ([], [], [], [], None, None)
+                ([], [], [], [], 0, 0, None, None)
               else
-                let (t, i, v, tr, tok) =
+                let (t, i, v, tr, user, app, tok) =
                   sq_persist_load path in
-                (t, i, v, tr, Some path, Some tok)
+                (t, i, v, tr, user, app,
+                 Some path, Some tok)
             in
             let h = !(it.next_handle) in
             incr it.next_handle;
@@ -32258,7 +32385,7 @@ and call_builtin it name args =
                 sq_views = views; sq_triggers = triggers;
                 sq_txn = None; sq_sp = [];
                 sq_sp_origin = false; sq_path;
-                sq_busy = 1000;
+                sq_busy = 1000; sq_user; sq_app;
                 sq_token };
             mem_store it (need 2) U64 (VInt (Int64.of_int h));
             VInt 0L
@@ -32280,11 +32407,14 @@ and call_builtin it name args =
         | None -> VInt 21L
         | Some db ->
             (match db.sq_txn with
-             | Some (tables, indexes, views, triggers) ->
+             | Some (tables, indexes, views, triggers,
+                     (user, app)) ->
                  db.sq_tables <- tables;
                  db.sq_indexes <- indexes;
                  db.sq_views <- views;
                  db.sq_triggers <- triggers;
+                 db.sq_user <- user;
+                 db.sq_app <- app;
                  db.sq_txn <- None
              | None -> ());
             let code =
@@ -32482,7 +32612,7 @@ and call_builtin it name args =
                     | None ->
                         (match stmt.sq_parsed with
                          | Sq_pragma (kind, _, _)
-                           when kind >= 3 ->
+                           when kind >= 3 && kind <= 9 ->
                              (* unit 101: recompute per
                                 step, as ASM *)
                              emit
