@@ -2631,6 +2631,7 @@ let libc_externs =
     "fseek"; "ftell"; "rewind"; "feof"; "ferror"; "clearerr";
     "fgetpos"; "fsetpos"; "ungetc"; "setvbuf"; "setbuf";
     "tmpfile"; "perror"; "fileno"; "fdopen"; "freopen";
+    "getline"; "getdelim";
     "atoi"; "strtod"; "fopen"; "fclose"; "fread"; "time";
     (* env/os helper calls: getenv/fgets/strchr/strncmp and the
        POSIX getlogin/readlink/getcwd/chdir (guarded includes);
@@ -2927,13 +2928,15 @@ let emit_c (m : module_) : string =
   emit "#if defined(_WIN32)";
   emit "#include <process.h>";
   emit "#endif";
-  (* fileno/fdopen are POSIX names with no ISO C declaration:
-     self-declare when the program uses them (a compatible
-     redeclaration where libc already declares them; freopen
-     is C89 and needs none) *)
+  (* fileno/fdopen/getline/getdelim are POSIX names with no
+     ISO C declaration: self-declare when the program uses
+     them (a compatible redeclaration where libc already
+     declares them; freopen is C89 and needs none) *)
   if
     List.exists
-      (fun s -> s.fname = "fileno" || s.fname = "fdopen")
+      (fun s ->
+         s.fname = "fileno" || s.fname = "fdopen"
+         || s.fname = "getline" || s.fname = "getdelim")
       externs
   then begin
     emit "#if !defined(_WIN32)";
@@ -2941,6 +2944,10 @@ let emit_c (m : module_) : string =
       emit "extern int fileno(FILE *);";
     if List.exists (fun s -> s.fname = "fdopen") externs then
       emit "extern FILE *fdopen(int, const char *);";
+    if List.exists (fun s -> s.fname = "getline") externs then
+      emit "extern long getline(char **, unsigned long *, FILE *);";
+    if List.exists (fun s -> s.fname = "getdelim") externs then
+      emit "extern long getdelim(char **, unsigned long *, int, FILE *);";
     emit "#endif"
   end;
   let math_present =
