@@ -2033,3 +2033,80 @@ examples186 705,535B 哈希不变。普查
 1942/1942，test_wasm 76/76，缺口 0。
 契约项仍等裁决。详见
 RESULT-WASM-UNIT116.md。
+
+## unit117 自选热点
+
+定价（本机重启后绝对值约 1.85 倍，相对占比
+为准）：963_check collect_macros 15.6 +
+check_forbidden 13.4ms（墙 31%）；si_build
+code 91.3（analyses 23.1）、verify 28.3、
+returns_owning 11.5、site_count 10.2。
+落地：collect_macros 表预尺寸 1024 + opener
+状态扫描 + bracket_led 首字快路（阶段
+16.7→16.0ms）；owning_fresh_of id 线程化
+（owning_scan 16.0→14.0）；defs 平行数组 +
+site_count ref 计数。累计 si_build 墙 A/B
+中位21 -5.9%。check_forbidden 全状态传递
+试形变慢（13.5→21.8ms）撤回披露。探针
+宏 22 例逐字同，examples186 705,535B 哈希
+不变。普查 1942/1942，test_wasm 76/76，
+缺口 0。契约项仍等裁决。详见
+RESULT-WASM-UNIT117.md。
+
+## unit118 自选热点
+
+定价（绝对值仍约 1.85 倍，占比为准）：
+si_build code 86.0（whole 29.0/analyses
+22.6/peephole 17.3/owning_scan 13.1）、
+classify 48.8、verify 28.3、returns_owning
+11.4；963_check collect_file 38.7。落地：
+collect+uses+defined+has_* 三遍扫描融合
+一遍（analyses 22.7→18.7ms，si_build 墙
+-1.9%）；uses_rdtsc 并入 compute_reachable
+扫描（layout 5.0→4.7ms）。试形撤回披露：
+peep_decode 类别表+状态传递 decode
+11.9→15.2ms 变慢；owning_fresh_of src
+双哈希线程化持平。examples186 705,535B
+哈希不变。普查 1942/1942，test_wasm
+76/76，缺口 0。契约项仍等裁决。详见
+RESULT-WASM-UNIT118.md。
+
+## unit119 自选热点
+
+定价（绝对值仍约 1.85 倍，占比为准）：
+si_build code 84.0、classify 49.0、verify
+28.7、returns_owning 11.5。口径更正：
+fn_phases expand = expand_inline +
+rewrite_copies 双计，真 expand_inline
+1.5ms、rewrite_copies 10.4ms，expand
+站点 si/963 均为 0（counts 新增
+expand_fns/sites/callee_insts）。落地：
+无站点恒等快路跳 concat_map；released
+并入 use_counts 一遍 + 未变跳 rev +
+候选 id 算一次；returns_owning callee
+表懒建（si -0.5%/963 -2.0% A/B，噪声
+披露）。试形撤回：Array.sub+to_list
+替 List.init +1.6%；insts lay 共享缓存
++1.4%/+2.4%。examples186 705,535B
+哈希不变，探针逐字同。普查 1942/1942，
+test_wasm 76/76，缺口 0。契约项仍等
+裁决。详见 RESULT-WASM-UNIT119.md。
+
+## unit120 自选热点
+
+定价（绝对值仍约 1.85 倍，占比为准）：
+si_build code 80.8（peephole 22.6 其中
+peep_decode 17.7）、classify 49.1、verify
+28.5。落地：peephole operands int64 装箱
+数组改 int 数组（超 (-2^62,2^62) 的 i64
+常数 min_int 哨兵+旁表，压缩重映射，
+const_fold 查表）+ decode 四数组 scratch
+跨轮复用，peep_decode 17.7→2.7ms、
+si_build A/B -7.2%；site_count 复用
+compute_returns_owning 的 owning 数组
+（无 callee 后证成时精确），owning_calls
+30→20、si_build A/B 再 -1.7%~-5.0%。
+examples186 705,535B 哈希不变，大常数
+探针逐字节同。普查 1942/1942，test_wasm
+76/76，缺口 0。契约项仍等裁决。详见
+RESULT-WASM-UNIT120.md。
