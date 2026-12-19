@@ -4416,7 +4416,8 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
            Resp.Array (Some (List.concat_map (fun (sc,m)->if withscores then [Resp.Bulk (Some m);Resp.Bulk (Some (Printf.sprintf "%g" sc))] else [Resp.Bulk (Some m)]) sorted))))
  | "HLEN"::_, _::k::[] -> (match Hashtbl.find_opt hashes k with Some h->Resp.Int (Int64.of_int (Hashtbl.length h))|None->if exists k then Resp.Error wrong else Resp.Int 0L)
  | "HLEN"::_, _ -> Resp.Error "ERR wrong number of arguments for 'hlen' command"
- | "SCARD"::_, _::k::_ -> (match Hashtbl.find_opt sets k with Some h->Resp.Int (Int64.of_int (Hashtbl.length h))|None->if exists k then Resp.Error wrong else Resp.Int 0L)
+ | "SCARD"::_, _::k::[] -> (match Hashtbl.find_opt sets k with Some h->Resp.Int (Int64.of_int (Hashtbl.length h))|None->if exists k then Resp.Error wrong else Resp.Int 0L)
+ | "SCARD"::_, _ -> Resp.Error "ERR wrong number of arguments for 'scard' command"
  | "ZCARD"::_, _::k::_ -> (match Hashtbl.find_opt zsets k with Some h->Resp.Int (Int64.of_int (Hashtbl.length h))|None->if exists k then Resp.Error wrong else Resp.Int 0L)
  | "HEXISTS"::_, _::k::f::[] -> (match Hashtbl.find_opt hashes k with Some h->Resp.Int (if Hashtbl.mem h f then 1L else 0L)|None->if exists k then Resp.Error wrong else Resp.Int 0L)
  | "HEXISTS"::_, _ -> Resp.Error "ERR wrong number of arguments for 'hexists' command"
