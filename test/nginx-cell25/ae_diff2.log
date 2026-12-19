@@ -1,0 +1,9 @@
+probe rc=0
+EQUAL echo_plain
+EQUAL echo_custom
+EQUAL echo_xff
+EQUAL chunked
+EQUAL chunkedbig
+EQUAL redir
+EQUAL slow
+total 7 diffs 0

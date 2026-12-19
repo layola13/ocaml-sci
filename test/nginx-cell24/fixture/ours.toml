@@ -15,3 +15,5 @@ servers = "127.0.0.1:18098"
 [route.0]
 prefix = "/p2/"
 upstream = "echo"
+uri = "/"
+timeout_ms = 2000

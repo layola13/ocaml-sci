@@ -1,0 +1,155 @@
+RERUN start 03:56:49
+LISTEN 0      0          127.0.0.1:18093      0.0.0.0:*    users:(("slanginx-AE",pid=63273,fd=5))
+LISTEN 0      0          127.0.0.1:18093      0.0.0.0:*    users:(("slanginx-AE",pid=63273,fd=4))
+probe_t rc=0
+probe_t2 rc=0
+probe_t3 rc=0
+probe_t4 rc=0
+probe_t5 rc=0
+KeyError: 'name'
+KeyError: 'name'
+KeyError: 'name'
+KeyError: 'name'
+KeyError: 'name'
+range rc=1
+                               ~~~~~~~~^^^
+IndexError: list index out of range
+cond rc=0
+cond2 rc=0
+sfix rc=0
+churn1 rc=0
+SAMPLES [{'i': 199, 'fds': 6, 'rss_kb': 20936}, {'i': 399, 'fds': 6, 'rss_kb': 20996}, {'i': 599, 'fds': 6, 'rss_kb': 21052}, {'i': 799, 'fds': 6, 'rss_kb': 21108}, {'i': 999, 'fds': 6, 'rss_kb': 21164}, {'i': 1199, 'fds': 6, 'rss_kb': 21220}, {'i': 1399, 'fds': 6, 'rss_kb': 21280}, {'i': 1599, 'fds': 6, 'rss_kb': 21336}, {'i': 1799, 'fds': 6, 'rss_kb': 21392}, {'i': 1999, 'fds': 6, 'rss_kb': 21448}, {'i': 2199, 'fds': 6, 'rss_kb': 21504}, {'i': 2399, 'fds': 6, 'rss_kb': 21560}, {'i': 2599, 'fds': 6, 'rss_kb': 21616}, {'i': 2799, 'fds': 6, 'rss_kb': 21672}, {'i': 2999, 'fds': 6, 'rss_kb': 21728}, {'i': 3199, 'fds': 6, 'rss_kb': 21784}, {'i': 3399, 'fds': 6, 'rss_kb': 21840}, {'i': 3599, 'fds': 6, 'rss_kb': 21896}, {'i': 3799, 'fds': 6, 'rss_kb': 21952}, {'i': 3999, 'fds': 6, 'rss_kb': 22008}]
+churn2 rc=0
+SAMPLES [{'i': 199, 'fds': 6, 'rss_kb': 22064}, {'i': 399, 'fds': 6, 'rss_kb': 22120}, {'i': 599, 'fds': 6, 'rss_kb': 22180}, {'i': 799, 'fds': 6, 'rss_kb': 22236}, {'i': 999, 'fds': 6, 'rss_kb': 22292}, {'i': 1199, 'fds': 6, 'rss_kb': 22348}, {'i': 1399, 'fds': 6, 'rss_kb': 22404}, {'i': 1599, 'fds': 6, 'rss_kb': 22460}, {'i': 1799, 'fds': 6, 'rss_kb': 22516}, {'i': 1999, 'fds': 6, 'rss_kb': 22572}, {'i': 2199, 'fds': 6, 'rss_kb': 22628}, {'i': 2399, 'fds': 6, 'rss_kb': 22684}, {'i': 2599, 'fds': 6, 'rss_kb': 22740}, {'i': 2799, 'fds': 6, 'rss_kb': 22796}, {'i': 2999, 'fds': 6, 'rss_kb': 22852}, {'i': 3199, 'fds': 6, 'rss_kb': 22908}, {'i': 3399, 'fds': 6, 'rss_kb': 22964}, {'i': 3599, 'fds': 6, 'rss_kb': 23020}, {'i': 3799, 'fds': 6, 'rss_kb': 23080}, {'i': 3999, 'fds': 6, 'rss_kb': 23136}]
+slowhead rc=0
+{
+ "slow": [
+  {
+   "idx": 1,
+   "outcome": "eof",
+   "secs": 1.01
+  },
+  {
+   "idx": 0,
+   "outcome": "eof",
+   "secs": 1.01
+  },
+  {
+   "idx": 3,
+   "outcome": "eof",
+   "secs": 1.01
+  },
+  {
+   "idx": 2,
+   "outcome": "eof",
+   "secs": 1.01
+  },
+  {
+   "idx": 5,
+   "outcome": "eof",
+   "secs": 1.05
+  },
+  {
+   "idx": 4,
+   "outcome": "eof",
+   "secs": 1.11
+  }
+ ],
+ "normal": [
+  {
+   "ms": 1,
+   "ok": true
+  },
+  {
+   "ms": 203,
+   "ok": true
+  },
+  {
+   "ms": 1,
+   "ok": true
+  },
+  {
+   "ms": 1,
+   "ok": true
+  },
+  {
+   "ms": 1,
+   "ok": true
+  },
+  {
+   "ms": 1,
+   "ok": true
+  },
+  {
+   "ms": 1,
+   "ok": true
+  },
+  {
+   "ms": 1,
+   "ok": true
+  },
+  {
+   "ms": 1,
+   "ok": true
+  },
+  {
+   "ms": 1,
+   "ok": true
+  },
+  {
+   "ms": 1,
+   "ok": true
+  },
+  {
+   "ms": 1,
+   "ok": true
+  },
+  {
+   "ms": 1,
+   "ok": true
+  },
+  {
+   "ms": 1,
+   "ok": true
+  },
+  {
+   "ms": 1,
+   "ok": true
+  },
+  {
+   "ms": 1,
+   "ok": true
+  },
+  {
+   "ms": 1,
+   "ok": true
+  },
+  {
+   "ms": 1,
+   "ok": true
+  },
+  {
+   "ms": 1,
+   "ok": true
+  },
+  {
+   "ms": 1,
+   "ok": true
+  }
+ ],
+ "summary": {
+  "normal_n": 20,
+  "normal_ok": 20,
+  "max_ms": 203,
+  "slow_outcomes": [
+   "eof",
+   "eof",
+   "eof",
+   "eof",
+   "eof",
+   "eof"
+  ]
+ }
+}acceptance rc=0
+48
+RERUN DONE 03:57:46

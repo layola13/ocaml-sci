@@ -1,0 +1,16 @@
+HTTP/1.1 301 Moved Permanently
+Server: nginx/1.24.0 (Ubuntu)
+Date: Sat, 19 Dec 2026 03:44:28 GMT
+Content-Type: text/html
+Content-Length: 178
+Location: http://example.org:18093/p2/
+Connection: close
+---
+HTTP/1.1 301 Moved Permanently
+Server: nginx/1.24.0 (Ubuntu)
+Date: Sat, 19 Dec 2026 03:44:28 GMT
+Content-Type: text/html
+Content-Length: 178
+Location: http://example.org:18093/p2/?x=1
+Connection: close
+---

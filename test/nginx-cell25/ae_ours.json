@@ -1,0 +1,52 @@
+{
+ "closebody": {
+  "status": "HTTP/1.1 200 OK",
+  "cl": null,
+  "te": "chunked",
+  "body_len": 20,
+  "md5": "c92ac3f74f23509202bc6c7d888f87a5",
+  "body": "close-delimited-body",
+  "closed": false,
+  "wall": 0.0
+ },
+ "midstall": {
+  "status": "HTTP/1.1 200 OK",
+  "cl": "100",
+  "te": null,
+  "body_len": 10,
+  "md5": "781e5e245d69b566979b86e28d23f2c7",
+  "body": "0123456789",
+  "closed": true,
+  "wall": 3.0
+ },
+ "garbage": {
+  "status": "",
+  "cl": null,
+  "te": null,
+  "body_len": 0,
+  "md5": "d41d8cd98f00b204e9800998ecf8427e",
+  "body": "",
+  "closed": true,
+  "wall": 0.0
+ },
+ "midreset": {
+  "status": "HTTP/1.1 200 OK",
+  "cl": "100",
+  "te": null,
+  "body_len": 10,
+  "md5": "781e5e245d69b566979b86e28d23f2c7",
+  "body": "0123456789",
+  "closed": true,
+  "wall": 0.0
+ },
+ "chunkstall": {
+  "status": "HTTP/1.1 200 OK",
+  "cl": null,
+  "te": "chunked",
+  "body_len": 0,
+  "md5": "d41d8cd98f00b204e9800998ecf8427e",
+  "body": "",
+  "closed": false,
+  "wall": 3.0
+ }
+}
