@@ -79006,6 +79006,136 @@ L_BAD:
     return 1
 |}
 
+(* fd/stat raw exits (komodo ocaml-sa channel layer): open_options
+   handle is raw fd + 1000000, channels read/write/close through
+   sa_fd_* on the bare fd, sa_stat/sa_lstat fill the 144-byte
+   kernel struct stat (size at +48, mode at +24). *)
+let fdstat_src =
+  prog
+    {|@extern sa_std_fs_open_options(&path: ptr, path_len: u64, flags: u32, create_mode: u32, custom_flags: u32, &out_handle: ptr) -> i64
+@extern sa_fd_read(fd: i32, &buf: ptr, cap: i64) -> i64
+@extern sa_fd_write(fd: i32, &buf: ptr, len: i64) -> i64
+@extern sa_fd_close(fd: i32) -> i64
+@extern sa_stat(&path: ptr, path_len: u64, &out: ptr) -> i32
+@extern sa_lstat(&path: ptr, path_len: u64, &out: ptr) -> i32
+@extern sa_std_fs_remove(&path: ptr, path_len: u64) -> i64
+@extern sa_last_errno() -> i64
+@const FD_PATH = utf8:"/tmp/sa_js_fdstat.txt"
+@const FD_DATA = utf8:"hello fd"
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_ENTRY:
+    cnt = 0
+    slot = alloc 8
+    store slot+0, 0 as i64
+    r = call @sa_std_fs_open_options(&FD_PATH, 21, 14, 420, 0, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    fd = sub h, 1000000
+    pos = sgt fd, 2
+    c = call @chk(pos, 1)
+    cnt = add cnt, c
+    !c
+    !pos
+    n = call @sa_fd_write(fd, &FD_DATA, 8)
+    c = call @chk(n, 8)
+    cnt = add cnt, c
+    !c
+    !n
+    r = call @sa_fd_close(fd)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    st = alloc 144
+    r = call @sa_stat(&FD_PATH, 21, &st)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    size = load st+48 as i64
+    c = call @chk(size, 8)
+    cnt = add cnt, c
+    !c
+    !size
+    mode = load st+24 as i32
+    kind = and mode, 61440
+    c = call @chk(kind, 32768)
+    cnt = add cnt, c
+    !c
+    !mode
+    !kind
+    r = call @sa_lstat(&FD_PATH, 21, &st)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 0 as i64
+    r = call @sa_std_fs_open_options(&FD_PATH, 21, 1, 420, 0, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h2 = load slot+0 as i64
+    fd2 = sub h2, 1000000
+    buf = alloc 16
+    n = call @sa_fd_read(fd2, &buf, 16)
+    c = call @chk(n, 8)
+    cnt = add cnt, c
+    !c
+    !n
+    b0 = load buf+0 as u8
+    c = call @chk(b0, 104)
+    cnt = add cnt, c
+    !c
+    !b0
+    r = call @sa_fd_close(fd2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_stat(&FD_PATH, 21, &st)
+    bad = call @sa_fd_read(fd2, &buf, 16)
+    c = call @chk(bad, -1)
+    cnt = add cnt, c
+    !c
+    !bad
+    e = call @sa_last_errno()
+    c = call @chk(e, 9)
+    cnt = add cnt, c
+    !c
+    !e
+    r = call @sa_std_fs_remove(&FD_PATH, 21)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !h
+    !fd
+    !h2
+    !fd2
+    !slot
+    !st
+    !buf
+    done = eq cnt, 15
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !done
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}
+
 let test_js_e2e () =
   let have_node =
     Sys.command "command -v node >/dev/null 2>&1" = 0
@@ -89065,6 +89195,7 @@ L_N:\n\
         ("procfd", procfd_src);
         ("corpus3", corpus3_src);
         ("wide1", wide1_src);
+        ("fdstat", fdstat_src);
         ("exit_code",
          prog "@main() -> i32:\nL_E:\n    return 7\n") ]
     in

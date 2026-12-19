@@ -1500,17 +1500,95 @@ function __thr_cond_wait(timeoutMs) {
   return 0;
 }
 let __last_errno = 0;
+/* komodo ocaml-sa channels store the sa_std_fs_open_options out
+   word as a bare fd and read/write/close through sa_fd_*; in
+   emit_js that out word is a __fs_files handle, so resolve
+   handle -> raw fd here (a value that is not a live handle is a
+   raw fd: 0/1/2 and Unix.openfile descriptors). Entry pos is
+   kept in sync so mixed handle/raw access stays coherent. */
+function __fd_resolve(fd) {
+  if (typeof __fs_files === "undefined") return { fd: fd, entry: null };
+  const e = __fs_files.get(fd + 1000000) || __fs_files.get(fd);
+  return e ? { fd: e.fd, entry: e, key: e.fd + 1000000 }
+           : { fd: fd, entry: null, key: fd };
+}
 function __fd_write(fd, buf, len) {
   fd = __truncn(__num(fd)); buf = __truncn(__num(buf));
   len = __truncn(__num(len));
   if (len < 0) { __last_errno = 22; return -1; }
   const fs = __node_fs();
   if (!fs) { __last_errno = 38; return -1; }
+  const r = __fd_resolve(fd);
   try {
-    return fs.writeSync(fd, Buffer.from(__mem.subarray(buf, buf + len)));
+    const n = fs.writeSync(r.fd, Buffer.from(__mem.subarray(buf, buf + len)));
+    if (r.entry) r.entry.pos = r.entry.append
+      ? fs.fstatSync(r.fd).size : r.entry.pos + n;
+    return n;
   } catch (e) {
     __last_errno = (e && e.errno) ? Math.abs(e.errno) : 5;
     return -1;
+  }
+}
+function __fd_read(fd, buf, cap) {
+  fd = __truncn(__num(fd)); buf = __truncn(__num(buf));
+  cap = __truncn(__num(cap));
+  if (cap < 0) { __last_errno = 22; return -1; }
+  const fs = __node_fs();
+  if (!fs) { __last_errno = 38; return -1; }
+  const r = __fd_resolve(fd);
+  try {
+    const n = fs.readSync(r.fd, __mem, buf, cap, null);
+    if (r.entry) r.entry.pos += n;
+    return n;
+  } catch (e) {
+    __last_errno = (e && e.errno) ? Math.abs(e.errno) : 5;
+    return -1;
+  }
+}
+function __fd_close(fd) {
+  fd = __truncn(__num(fd));
+  const fs = __node_fs();
+  if (!fs) { __last_errno = 38; return -1; }
+  const r = __fd_resolve(fd);
+  try {
+    fs.closeSync(r.fd);
+    if (r.entry) __fs_files.delete(r.key);
+    return 0;
+  } catch (e) {
+    __last_errno = (e && e.errno) ? Math.abs(e.errno) : 5;
+    return -1;
+  }
+}
+/* sa_stat/sa_lstat (komodo ocaml-sa Unix stat family): fill the
+   raw 144-byte x86-64 kernel struct stat at out, return 0 or
+   -errno. Field offsets: dev 0, ino 8, nlink 16, mode 24 (i32),
+   uid 28, gid 32, rdev 40, size 48, blksize 56, blocks 64,
+   atime 72, atime_nsec 80, mtime 88, mtime_nsec 96, ctime 104,
+   ctime_nsec 112. */
+function __stat_fill(pathPtr, pathLen, out, follow) {
+  pathPtr = __truncn(__num(pathPtr)); pathLen = __truncn(__num(pathLen));
+  out = __truncn(__num(out));
+  const fs = __node_fs();
+  if (!fs) { __last_errno = 38; return -38; }
+  try {
+    const path = __latin1(__mem.subarray(pathPtr, pathPtr + pathLen));
+    const st = follow
+      ? fs.statSync(path, { bigint: true })
+      : fs.lstatSync(path, { bigint: true });
+    const w64 = (off, v) => __dv.setBigInt64(out + off, BigInt(v), true);
+    const w32 = (off, v) => __dv.setInt32(out + off, Number(v) | 0, true);
+    for (let i = 0; i < 144; i += 8) w64(i, 0n);
+    w64(0, st.dev); w64(8, st.ino); w64(16, st.nlink);
+    w32(24, st.mode); w32(28, st.uid); w32(32, st.gid);
+    w64(40, st.rdev); w64(48, st.size); w64(56, st.blksize);
+    w64(64, st.blocks);
+    w64(72, st.atimeNs / 1000000000n); w64(80, st.atimeNs % 1000000000n);
+    w64(88, st.mtimeNs / 1000000000n); w64(96, st.mtimeNs % 1000000000n);
+    w64(104, st.ctimeNs / 1000000000n); w64(112, st.ctimeNs % 1000000000n);
+    return 0;
+  } catch (e) {
+    __last_errno = (e && e.errno) ? Math.abs(e.errno) : 5;
+    return -__last_errno;
   }
 }
 function __cpu_ns() {
@@ -2759,6 +2837,13 @@ function __exit_code(v) {
     : typeof v === "number" ? v : 0;
 }
 const __fs_files = new Map();
+/* File entry by handle, or by raw fd (komodo channels pass the
+   bare fd to sa_std_fs_file_seek; bear ASM .Lsa_fs_fd accepts
+   both, handle = fd + 1000000). */
+function __fs_entry(h) {
+  h = __truncn(h);
+  return __fs_files.get(h) || __fs_files.get(h + 1000000);
+}
 const __fs_metas = new Map();
 const __fs_entries = new Map();
 let __fs_next = 1000000;
@@ -3551,7 +3636,7 @@ function __std_fs_open(ptr, len, flags, cmode, custom, out) {
       }
     }
     const fd = fs.openSync(path, fl, __truncn(cmode) & 0o7777);
-    const h = __fs_next++;
+    const h = 1000000 + fd; /* bear ASM: handle = raw fd + 1000000 */
     __fs_files.set(h, { fd: fd, path: path, pos: 0, append: append });
     __store(out, "u64", h);
     return 0;
@@ -3563,7 +3648,7 @@ function __std_fs_open_read(ptr, len, out) {
   try {
     const path = __fs_path(ptr, len);
     const fd = fs.openSync(path, fs.constants.O_RDONLY, 0);
-    const h = __fs_next++;
+    const h = 1000000 + fd;
     __fs_files.set(h, { fd: fd, path: path, pos: 0, append: false });
     __store(out, "u64", h);
     return 0;
@@ -3578,7 +3663,7 @@ function __std_fs_open_write(ptr, len, trunc, out) {
   try {
     const path = __fs_path(ptr, len);
     const fd = fs.openSync(path, fl, 0o666);
-    const h = __fs_next++;
+    const h = 1000000 + fd;
     __fs_files.set(h, { fd: fd, path: path, pos: 0, append: false });
     __store(out, "u64", h);
     return 0;
@@ -3588,7 +3673,7 @@ function __std_fs_file_from_raw_fd(fdnum, out) {
   __store(out, "u64", 0);
   fdnum = __truncn(fdnum);
   if (fdnum < 0) return 1;
-  const h = __fs_next++;
+  const h = __net_synth.has(fdnum) ? __fs_next++ : 1000000 + fdnum;
   if (__net_synth.has(fdnum)) {
     __fs_files.set(h, { fd: fdnum, netId: __net_synth.get(fdnum),
                         path: "", pos: 0, append: false });
@@ -3599,7 +3684,7 @@ function __std_fs_file_from_raw_fd(fdnum, out) {
   return 0;
 }
 function __std_fs_file_read(h, ptr, cap, out) {
-  const e = __fs_files.get(__truncn(h));
+  const e = __fs_entry(h);
   if (!e) return 2;
   if (e.proc) return __proc_stream_read(e, ptr, cap, out, true);
   if (e.netId !== undefined) {
@@ -3667,7 +3752,7 @@ function __std_fs_file_read_exact_at(h, ptr, len, offset) {
   } catch (err) { return 6; }
 }
 function __std_fs_file_write(h, ptr, len, out) {
-  const e = __fs_files.get(__truncn(h));
+  const e = __fs_entry(h);
   if (!e) return 2;
   if (e.proc) return __proc_stream_write(e, ptr, len, out, true);
   if (e.netId !== undefined) {
@@ -3733,7 +3818,7 @@ function __std_fs_file_write_all_at(h, ptr, len, offset) {
   } catch (err) { e.pos = offset + sent; return 6; }
 }
 function __std_fs_file_seek(h, whence, offset, out) {
-  const e = __fs_files.get(__truncn(h));
+  const e = __fs_entry(h);
   if (!e) return 2;
   if (e.proc || e.netId !== undefined) {
     whence = __truncn(whence);
@@ -28881,7 +28966,12 @@ let op_js ctx dst op a b c target_ty =
     | Op_fptrunc ->
         if target_ty = Some F32 then
           Printf.sprintf "Math.fround(__f64v(%s))" a
-        else a
+        else
+          (* No F32 target tracked: the interpreter keeps the
+             f64 value, so yield the Number value, not the
+             bit-pattern word (a later f32 store must round the
+             value, not take the low 32 bits of the word). *)
+          Printf.sprintf "__f64v(%s)" a
     | Op_bitcast ->
         (* reinterpret, mirroring the interpreter: float<->int
            goes through the bit pattern (400/402), int->int masks
@@ -29436,6 +29526,20 @@ let call_js ctx dst func args =
            assign
              (Printf.sprintf "__fd_write(%s, %s, %s)" (arg 0) (arg 1)
                 (arg 2))
+       | "sa_fd_read" ->
+           assign
+             (Printf.sprintf "__fd_read(%s, %s, %s)" (arg 0) (arg 1)
+                (arg 2))
+       | "sa_fd_close" ->
+           assign (Printf.sprintf "__fd_close(%s)" (arg 0))
+       | "sa_stat" ->
+           assign
+             (Printf.sprintf "__stat_fill(%s, %s, %s, true)" (arg 0)
+                (arg 1) (arg 2))
+       | "sa_lstat" ->
+           assign
+             (Printf.sprintf "__stat_fill(%s, %s, %s, false)" (arg 0)
+                (arg 1) (arg 2))
        | "sa_last_errno" -> assign "__last_errno"
        | "sa_time_cpu_ns" -> assign "__cpu_ns()"
        | "sa_io_read" ->
