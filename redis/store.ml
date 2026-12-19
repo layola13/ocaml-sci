@@ -466,10 +466,10 @@ let client_reply_mode args =
   | _ -> None
 let valid_lib_value v = v <> "" && not (String.exists (fun ch -> ch <= ' ' || ch = '\127') v)
 let server_start=Unix.gettimeofday()
-let client_info_string ~flags ~id ~addr ~name ~age ~idle ~sub ~psub ~multi ~lib_name ~lib_ver =
+let client_info_string ~flags ~id ~addr ~name ~age ~idle ~sub ~psub ~multi ~watch ~lib_name ~lib_ver =
   Printf.sprintf
-    "id=%d addr=%s laddr=127.0.0.1:6379 fd=0 name=%s age=%d idle=%d flags=%s db=0 sub=%d psub=%d ssub=0 multi=%d qbuf=0 qbuf-free=0 argv-mem=0 multi-mem=0 rbs=1024 rbp=0 obl=0 oll=0 omem=0 tot-mem=0 events=r cmd=client user=default redir=-1 resp=2 watch=0 client-id=%d lib-name=%s lib-ver=%s"
-    id addr (match name with Some n -> n | None -> "") age idle flags sub psub multi id lib_name lib_ver
+    "id=%d addr=%s laddr=127.0.0.1:6379 fd=0 name=%s age=%d idle=%d flags=%s db=0 sub=%d psub=%d ssub=0 multi=%d qbuf=0 qbuf-free=0 argv-mem=0 multi-mem=0 rbs=1024 rbp=0 obl=0 oll=0 omem=0 tot-mem=0 events=r cmd=client user=default redir=-1 resp=2 watch=%d client-id=%d lib-name=%s lib-ver=%s"
+    id addr (match name with Some n -> n | None -> "") age idle flags sub psub multi watch id lib_name lib_ver
 (* Set once the conn registry exists (below); CLIENT LIST in exec_main
    delegates here so the global path lists real connections too. *)
 let client_list_hook : (string list -> Resp.value) ref =
@@ -1197,7 +1197,7 @@ let exec_main args = (match args with _::k::_ -> ignore (expired k); purge_hexpi
       ~addr:"127.0.0.1:0" ~name:!client_name
       ~age:(int_of_float (Unix.gettimeofday () -. server_start)) ~idle:0
       ~sub:(List.length default_pubsub_client.pc_subs)
-      ~psub:(List.length default_pubsub_client.pc_psubs) ~multi:(-1) ~lib_name:!global_lib_name ~lib_ver:!global_lib_ver))
+      ~psub:(List.length default_pubsub_client.pc_psubs) ~multi:(-1) ~watch:(List.length !watched) ~lib_name:!global_lib_name ~lib_ver:!global_lib_ver))
  | "CLIENT"::"LIST"::_, _:: _::rest -> !client_list_hook rest
  | "CLIENT"::"KILL"::_, _:: _::rest -> !client_kill_hook None rest
  | "CLIENT"::"PAUSE"::_, _:: _::rest -> client_pause None rest
@@ -2448,7 +2448,7 @@ let client_list args =
         ~age:(int_of_float (now -. c.created))
         ~idle:(int_of_float (now -. c.last))
         ~sub:(List.length c.pc.pc_subs) ~psub:(List.length c.pc.pc_psubs)
-        ~multi:(if c.in_multi then List.length c.queue else -1) ~lib_name:c.lib_name ~lib_ver:c.lib_ver ^ "\n") cs)))
+        ~multi:(if c.in_multi then List.length c.queue else -1) ~watch:(List.length c.watched) ~lib_name:c.lib_name ~lib_ver:c.lib_ver ^ "\n") cs)))
 let () = client_list_hook := client_list
 let drain_conn c = let q=c.pc.pc_queue in c.pc.pc_queue<-[]; if c.reply_off then [] else q
 let close_conn c =
@@ -2693,7 +2693,7 @@ let rec exec_conn_inner c args=
       ~flags:(conn_flags c) ~id:c.pc.pc_id
       ~addr:c.addr ~name:c.cname ~age:(int_of_float (now -. c.created)) ~idle
       ~sub:(List.length c.pc.pc_subs) ~psub:(List.length c.pc.pc_psubs)
-      ~multi:(if c.in_multi then List.length c.queue else -1)
+      ~multi:(if c.in_multi then List.length c.queue else -1) ~watch:(List.length c.watched)
       ~lib_name:c.lib_name ~lib_ver:c.lib_ver))
  |"CLIENT"::"LIST"::_ -> (match args with _::_::rest -> client_list rest | _ -> client_list [])
  |"CLIENT"::"KILL"::_ -> (match args with _::_::rest -> client_kill (Some c.pc.pc_id) rest | _ -> Resp.Error "ERR syntax error")
