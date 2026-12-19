@@ -100876,6 +100876,99 @@ L_N:
     call @sa_print_bytes(&ERR_MSG, 4)
     return 1
 |}) 0 "file fdpos=1 same=1 fdsame=1 c=97 t=1\nok\n";
+  run_case "sweep_combo_resweep31" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@extern fopen(&path: ptr, &mode: ptr) -> ptr
+@extern fclose(stream: ptr) -> i32
+@extern fputs(&s: ptr, stream: ptr) -> i32
+@extern rewind(stream: ptr) -> void
+@extern feof(stream: ptr) -> i32
+@extern getline(lineptr: ptr, n: ptr, stream: ptr) -> i64
+@extern getdelim(lineptr: ptr, n: ptr, delim: i32, stream: ptr) -> i64
+@extern free(p: ptr) -> void
+@extern printf(&fmt: ptr, ...) -> i32
+@const BIG = repeat:33554432 of 'Y'
+@const S15 = repeat:15 of 'V'
+@const U = utf8:"c"
+@const P1 = utf8:"/tmp/ocaml_sci_resweep31_probe1.txt"
+@const MWP = utf8:"w+"
+@const DATA = utf8:"hello\nworld;tail"
+@const FMT = utf8:"line n1=%ld n2=%ld n3=%ld fe=%d s=[%s]\n"
+@main() -> i32:
+L_E:
+    bp = &BIG
+    b0 = load bp+0 as u8
+    bm = load bp+16777216 as u8
+    bl = load bp+33554431 as u8
+    bn = load bp+33554432 as u8
+    sp0 = &S15
+    sb = load sp0+14 as u8
+    up = &U
+    ub = load up+0 as u8
+    k1 = eq b0, 89
+    k2 = eq bm, 89
+    k3 = eq bl, 89
+    k4 = eq bn, 0
+    k5 = eq sb, 86
+    k6 = eq ub, 99
+    s1 = add k1, k2
+    s2 = add s1, k3
+    s3 = add s2, k4
+    s4 = add s3, k5
+    s = add s4, k6
+    ok = eq s, 6
+    !b0
+    !bm
+    !bl
+    !bn
+    !sb
+    !ub
+    !k1
+    !k2
+    !k3
+    !k4
+    !k5
+    !k6
+    !s1
+    !s2
+    !s3
+    !s4
+    !s
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    slot = alloc 16
+    p8 = ptr_add slot, 8
+    store slot+0, 0 as i64
+    store slot+8, 0 as i64
+    f = call @fopen(&P1, &MWP)
+    w = call @fputs(&DATA, f)
+    !w
+    call @rewind(f)
+    n1 = call @getline(slot, p8, f)
+    n2 = call @getdelim(slot, p8, 59, f)
+    n3 = call @getline(slot, p8, f)
+    fe = call @feof(f)
+    line = load slot+0 as ptr
+    q = call @printf(&FMT, n1, n2, n3, fe, line)
+    !q
+    !n1
+    !n2
+    !n3
+    !fe
+    call @free(line)
+    !line
+    x = call @fclose(f)
+    !x
+    !f
+    !p8
+    !slot
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "line n1=6 n2=6 n3=4 fe=1 s=[tail]\nok\n";
   (* printf subset (printf-eval option A): interpreter printf/
      fflush/putchar/puts mirror libc; %n and unknown conversions
      fail loudly.  Expectations differential-checked vs glibc. *)
