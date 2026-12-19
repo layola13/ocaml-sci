@@ -472825,12 +472825,155 @@ L_N:
     call @sa_print_bytes(&ERR_MSG, 4)
     return 1
 |}) 0 "v=5050 s=hi\nok\n";
+  (* fflush shape (resweep22): fflush takes a FILE*; the probe
+     must pass NULL (flush all streams), not a fake pointer --
+     the interpreter ignores the argument but glibc fflush on a
+     non-FILE* is UB and segfaults in the C build. *)
+  run_case "printf_fflush_null" (prelude ^ {|@extern printf(&fmt: ptr, ...) -> i32
+@extern fflush(f: ptr) -> i32
+@const FMT = utf8:"v=%d s=%s\n"
+@const STR = utf8:"hi"
+@main() -> i32:
+L_E:
+    r = call @printf(&FMT, 5050, &STR)
+    !r
+    r = call @fflush(0)
+    !r
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+|}) 0 "v=5050 s=hi\nok\n";
+  run_case "sweep_combo_resweep23" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@extern printf(&fmt: ptr, ...) -> i32
+@extern fflush(f: ptr) -> i32
+@const BIG = repeat:131072 of 'M'
+@const S7 = repeat:7 of 'N'
+@const U = utf8:"O"
+@const FMT = utf8:"v=%d s=%s\n"
+@const STR = utf8:"hi"
+@main() -> i32:
+L_E:
+    bp = &BIG
+    b0 = load bp+0 as u8
+    bm = load bp+65536 as u8
+    bl = load bp+131071 as u8
+    bn = load bp+131072 as u8
+    sp = &S7
+    sb = load sp+6 as u8
+    up = &U
+    ub = load up+0 as u8
+    k1 = eq b0, 77
+    k2 = eq bm, 77
+    k3 = eq bl, 77
+    k4 = eq bn, 0
+    k5 = eq sb, 78
+    k6 = eq ub, 79
+    s1 = add k1, k2
+    s2 = add s1, k3
+    s3 = add s2, k4
+    s4 = add s3, k5
+    s = add s4, k6
+    ok = eq s, 6
+    !b0
+    !bm
+    !bl
+    !bn
+    !sb
+    !ub
+    !k1
+    !k2
+    !k3
+    !k4
+    !k5
+    !k6
+    !s1
+    !s2
+    !s3
+    !s4
+    !s
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    r = call @printf(&FMT, 5050, &STR)
+    !r
+    r = call @fflush(0)
+    !r
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "v=5050 s=hi\nok\n";
+  run_case "sweep_combo_resweep24" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@extern snprintf(buf: ptr, n: u64, &fmt: ptr, ...) -> i32
+@extern puts(&s: ptr) -> i32
+@const BIG = repeat:262144 of 'P'
+@const S8 = repeat:8 of 'Q'
+@const U = utf8:"R"
+@const FMT = utf8:"v=%d s=%s"
+@const STR = utf8:"hi"
+@main() -> i32:
+L_E:
+    bp = &BIG
+    b0 = load bp+0 as u8
+    bm = load bp+131072 as u8
+    bl = load bp+262143 as u8
+    bn = load bp+262144 as u8
+    sp = &S8
+    sb = load sp+7 as u8
+    up = &U
+    ub = load up+0 as u8
+    k1 = eq b0, 80
+    k2 = eq bm, 80
+    k3 = eq bl, 80
+    k4 = eq bn, 0
+    k5 = eq sb, 81
+    k6 = eq ub, 82
+    s1 = add k1, k2
+    s2 = add s1, k3
+    s3 = add s2, k4
+    s4 = add s3, k5
+    s = add s4, k6
+    ok = eq s, 6
+    !b0
+    !bm
+    !bl
+    !bn
+    !sb
+    !ub
+    !k1
+    !k2
+    !k3
+    !k4
+    !k5
+    !k6
+    !s1
+    !s2
+    !s3
+    !s4
+    !s
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    buf = alloc 64
+    r = call @snprintf(&buf, 64, &FMT, 5050, &STR)
+    !r
+    p = call @puts(&buf)
+    !p
+    !buf
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "v=5050 s=hi\nok\n";
   (* printf subset (printf-eval option A): interpreter printf/
      fflush/putchar/puts mirror libc; %n and unknown conversions
      fail loudly.  Expectations differential-checked vs glibc. *)
   expect_run "interp printf subset"
     {|@extern printf(&fmt: ptr, ...) -> i32
-@extern fflush(&f: ptr) -> i32
+@extern fflush(f: ptr) -> i32
 @extern putchar(c: i32) -> i32
 @extern puts(&s: ptr) -> i32
 @const F1 = utf8:"v=%d s=%s c=%c x=%x f=%.2f %%\n"
@@ -472860,7 +473003,7 @@ L_E:
     !r
     r = call @puts(&STR)
     !r
-    r = call @fflush(&STR)
+    r = call @fflush(0)
     !r
     return 0
 |} 0
@@ -472884,6 +473027,89 @@ L_E:
           "@extern printf(&fmt: ptr, ...) -> i32\n\
            @const F = utf8:\"%q\\n\"\n\
            @main() -> i32:\nL_E:\n    r = call @printf(&F, 1)\n    !r\n    return 0\n");
+  (* snprintf/sprintf subset (fprintf-eval options A+A+):
+     interpreter snprintf/sprintf mirror libc via the printf
+     formatting core; truncation, would-be return, n=0 null
+     buf, embedded NUL via %c; null buf with n>0, %n and
+     write past the destination block fail loudly.
+     Expectations differential-checked vs glibc. *)
+  expect_run "interp snprintf subset"
+    {|@extern snprintf(buf: ptr, n: u64, &fmt: ptr, ...) -> i32
+@extern sprintf(buf: ptr, &fmt: ptr, ...) -> i32
+@extern printf(&fmt: ptr, ...) -> i32
+@extern puts(&s: ptr) -> i32
+@const F1 = utf8:"v=%d s=%s f=%.2f"
+@const F2 = utf8:"sp=%d %s"
+@const F3 = utf8:"a%cb"
+@const FR = utf8:"r=%d\n"
+@const FB = utf8:"b2=%d r=%d\n"
+@const STR = utf8:"hi"
+@main() -> i32:
+L_E:
+    buf = alloc 64
+    r = call @snprintf(&buf, 64, &F1, 5050, &STR, 1.5)
+    p = call @puts(&buf)
+    !p
+    q = call @printf(&FR, r)
+    !q
+    !r
+    r = call @snprintf(&buf, 6, &F1, 5050, &STR, 1.5)
+    p = call @puts(&buf)
+    !p
+    q = call @printf(&FR, r)
+    !q
+    !r
+    r = call @snprintf(&buf, 1, &F1, 5050, &STR, 1.5)
+    p = call @puts(&buf)
+    !p
+    q = call @printf(&FR, r)
+    !q
+    !r
+    r = call @snprintf(0, 0, &F1, 5050, &STR, 1.5)
+    q = call @printf(&FR, r)
+    !q
+    !r
+    r = call @sprintf(&buf, &F2, 42, &STR)
+    p = call @puts(&buf)
+    !p
+    q = call @printf(&FR, r)
+    !q
+    !r
+    r = call @snprintf(&buf, 64, &F3, 0)
+    b2 = load buf+2 as u8
+    q = call @printf(&FB, b2, r)
+    !q
+    !b2
+    !r
+    !buf
+    return 0
+|} 0
+    "v=5050 s=hi f=1.50\nr=18\nv=505\nr=18\n\nr=18\nr=18\n\
+     sp=42 hi\nr=8\nb2=98 r=3\n";
+  check "interp snprintf loud"
+    (let loud src =
+       try
+         ignore (run_str src);
+         false
+       with Interp.Runtime_error _ -> true
+     in
+     loud
+       "@extern snprintf(buf: ptr, n: u64, &fmt: ptr, ...) -> i32\n\
+        @const F = utf8:\"v=%d\"\n\
+        @main() -> i32:\nL_E:\n    r = call @snprintf(0, 8, &F, 1)\n    !r\n    return 0\n"
+     && loud
+          "@extern snprintf(buf: ptr, n: u64, &fmt: ptr, ...) -> i32\n\
+           @const F = utf8:\"%n\"\n\
+           @main() -> i32:\nL_E:\n    buf = alloc 16\n    r = call @snprintf(&buf, 16, &F, 0)\n    !r\n    !buf\n    return 0\n"
+     && loud
+          "@extern sprintf(buf: ptr, &fmt: ptr, ...) -> i32\n\
+           @const F = utf8:\"%n\"\n\
+           @main() -> i32:\nL_E:\n    buf = alloc 16\n    r = call @sprintf(&buf, &F, 0)\n    !r\n    !buf\n    return 0\n"
+     && loud
+          "@extern snprintf(buf: ptr, n: u64, &fmt: ptr, ...) -> i32\n\
+           @const F = utf8:\"v=%d s=%s f=%.2f\"\n\
+           @const STR = utf8:\"hi\"\n\
+           @main() -> i32:\nL_E:\n    buf = alloc 4\n    r = call @snprintf(&buf, 64, &F, 5050, &STR, 1.5)\n    !r\n    !buf\n    return 0\n");
   (* fd/parse_float mirror (abort-sentinel eval found 4 names
      outside the ruled stub families): fd_open/fd_read/fd_close
      constant 3/3/0 ignoring args, sa_parse_float trim +
