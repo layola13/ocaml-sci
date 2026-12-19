@@ -79287,6 +79287,34 @@ L_ENTRY:
     cnt = add cnt, c
     !c
     !r
+    store slot+0, 0 as i64
+    r = call @sa_std_fs_open_options(&FD_PATH, 21, 1, 420, 0, &slot)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    !r
+    e = call @sa_last_errno()
+    c = call @chk(e, 2)
+    cnt = add cnt, c
+    !c
+    !e
+    store slot+0, 0 as i64
+    r = call @sa_std_fs_open_options(&FD_PATH, 21, 2, 384, 524352, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    h3 = load slot+0 as i64
+    fd3 = sub h3, 1000000
+    r = call @sa_fd_close(fd3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !h3
+    !fd3
+    r = call @sa_std_fs_remove(&FD_PATH, 21)
+    !r
     !h
     !fd
     !h2
@@ -79294,7 +79322,7 @@ L_ENTRY:
     !slot
     !st
     !buf
-    done = eq cnt, 15
+    done = eq cnt, 19
     !cnt
     br done -> L_OK, L_BAD
 L_OK:

@@ -3282,6 +3282,12 @@ function __fs_need() {
   return fs;
 }
 function __fs_err(e) {
+  /* Generated OCaml channel layer reads the raw errno back via
+     sa_last_errno after a nonzero status (ocaml_raw_open), so
+     record it here alongside the mapped status code; without
+     this a failed open of a missing file read back errno 0/5
+     and surfaced as success or EIO instead of ENOENT. */
+  __last_errno = (e && e.errno) ? Math.abs(e.errno) : 5;
   switch (e && e.code) {
     case "ENOENT": return 3;
     case "EACCES": case "EPERM": return 4;
@@ -4050,6 +4056,19 @@ function __std_fs_open(ptr, len, flags, cmode, custom, out) {
   if (flags & 8) fl |= c.O_TRUNC;
   if (append) fl |= c.O_APPEND;
   if (custom & 128) fl |= c.O_EXCL;
+  /* The generated Unix layer encodes O_CREAT/O_TRUNC/O_APPEND/
+     O_NONBLOCK/O_DSYNC/O_SYNC as their Linux values in custom
+     (bear ASM ORs custom & ~3 straight into the open syscall
+     flags); honor them here or Unix.openfile O_CREAT silently
+     drops creation and a missing database file stays ENOENT.
+     O_NOCTTY (256) and O_CLOEXEC (524288) have no node shape
+     and are no-ops, as in the interpreter. */
+  if (custom & 64) fl |= c.O_CREAT;
+  if (custom & 512) fl |= c.O_TRUNC;
+  if (custom & 1024) fl |= c.O_APPEND;
+  if (custom & 2048) fl |= c.O_NONBLOCK;
+  if (custom & 4096) fl |= c.O_DSYNC;
+  if (custom & 1052672) fl |= c.O_SYNC;
   try {
     const path = __fs_path(ptr, len);
     if (custom & 131072) {
@@ -4066,7 +4085,7 @@ function __std_fs_open(ptr, len, flags, cmode, custom, out) {
     }
     const fd = fs.openSync(path, fl, __truncn(cmode) & 0o7777);
     const h = 1000000 + fd; /* bear ASM: handle = raw fd + 1000000 */
-    __fs_files.set(h, { fd: fd, path: path, pos: 0, append: append });
+    __fs_files.set(h, { fd: fd, path: path, pos: 0, append: append || (custom & 1024) !== 0 });
     __store(out, "u64", h);
     return 0;
   } catch (e) { return __fs_err(e); }
