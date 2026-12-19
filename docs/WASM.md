@@ -2033,3 +2033,22 @@ examples186 705,535B 哈希不变。普查
 1942/1942，test_wasm 76/76，缺口 0。
 契约项仍等裁决。详见
 RESULT-WASM-UNIT116.md。
+
+## unit117 自选热点
+
+定价（本机重启后绝对值约 1.85 倍，相对占比
+为准）：963_check collect_macros 15.6 +
+check_forbidden 13.4ms（墙 31%）；si_build
+code 91.3（analyses 23.1）、verify 28.3、
+returns_owning 11.5、site_count 10.2。
+落地：collect_macros 表预尺寸 1024 + opener
+状态扫描 + bracket_led 首字快路（阶段
+16.7→16.0ms）；owning_fresh_of id 线程化
+（owning_scan 16.0→14.0）；defs 平行数组 +
+site_count ref 计数。累计 si_build 墙 A/B
+中位21 -5.9%。check_forbidden 全状态传递
+试形变慢（13.5→21.8ms）撤回披露。探针
+宏 22 例逐字同，examples186 705,535B 哈希
+不变。普查 1942/1942，test_wasm 76/76，
+缺口 0。契约项仍等裁决。详见
+RESULT-WASM-UNIT117.md。
