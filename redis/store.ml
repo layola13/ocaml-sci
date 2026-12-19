@@ -259,8 +259,34 @@ let exec args = (match args with _::k::_ -> ignore (expired k) | _ -> ()); match
  | "EXPIRETIME"::_, _::k::_ -> (match Hashtbl.find_opt expiry k with Some t when exists k -> Resp.Int (Int64.of_float t) | _ -> Resp.Int (if exists k then -1L else -2L))
  | "PEXPIRETIME"::_, _::k::_ -> (match Hashtbl.find_opt expiry k with Some t when exists k -> Resp.Int (Int64.of_float (t *. 1000.)) | _ -> Resp.Int (if exists k then -1L else -2L))
  | "HDEL"::_, _::k::fs -> Resp.Int (Int64.of_int (match Hashtbl.find_opt hashes k with Some h->let n=List.fold_left (fun a f->if Hashtbl.mem h f then (Hashtbl.remove h f;a+1) else a) 0 fs in if Hashtbl.length h=0 then remove_all k; n|None->0))
- | "LPOP"::_, _::k::_ -> Resp.Bulk (match Hashtbl.find_opt lists k with Some r->(match !r with x::xs->r:=xs; if xs=[] then remove_all k; Some x|[]->remove_all k;None)|None->None)
- | "RPOP"::_, _::k::_ -> Resp.Bulk (match Hashtbl.find_opt lists k with Some r->(match List.rev !r with x::xs->r:=List.rev xs; if xs=[] then remove_all k; Some x|[]->remove_all k;None)|None->None)
+ | (("LPOP"|"RPOP") as cmd)::_, _::k::rest ->
+   (* LPOP/RPOP key [count]: no count -> bulk/nil; count -> array in pop
+      order (nil array for a missing key), count 0 -> empty array. *)
+   let count = match rest with
+     | [] -> Some None
+     | [c] -> (match (try Some (int_of_string c) with _ -> None) with
+         | Some n when n >= 0 -> Some (Some n) | _ -> None)
+     | _ -> None in
+   (match count with
+    | None when List.length rest > 1 ->
+      Resp.Error ("ERR wrong number of arguments for '" ^ String.lowercase_ascii cmd ^ "' command")
+    | None -> Resp.Error "ERR value is not an integer or out of range"
+    | Some count ->
+      if exists k && not (Hashtbl.mem lists k) then Resp.Error wrong
+      else (match Hashtbl.find_opt lists k with
+        | None -> (match count with None -> Resp.Bulk None | Some _ -> Resp.Array None)
+        | Some r ->
+          let xs = if cmd = "LPOP" then !r else List.rev !r in
+          let n = match count with None -> 1 | Some n -> min n (List.length xs) in
+          let popped = List.filteri (fun i _ -> i < n) xs in
+          let remaining = List.filteri (fun i _ -> i >= n) xs in
+          if remaining = [] && n > 0 then remove_all k
+          else r := (if cmd = "LPOP" then remaining else List.rev remaining);
+          (match count with
+           | None -> Resp.Bulk (match popped with x::_ -> Some x | [] -> None)
+           | Some _ -> Resp.Array (Some (List.map (fun x -> Resp.Bulk (Some x)) popped)))))
+ | (("LPOP"|"RPOP") as cmd)::_, _ ->
+   Resp.Error ("ERR wrong number of arguments for '" ^ String.lowercase_ascii cmd ^ "' command")
  | (("LMOVE"|"RPOPLPUSH") as cmd)::_, _::src::dst::rest ->
    (* LMOVE source destination LEFT|RIGHT LEFT|RIGHT; RPOPLPUSH is the
       legacy RIGHT->LEFT form. Atomically pop one end, push the other. *)
