@@ -1,0 +1,11 @@
+CELL keepalive3 PASS [b'HTTP/1.1 200 OK', b'HTTP/1.1 200 OK', b'HTTP/1.1 404 Not Found']
+CELL pipeline2 PASS r1=b'HTTP/1.1 200 OK' r2=b'HTTP/1.1 200 OK'
+CELL longrun200 PASS bad=0
+CELL keepalive30 PASS ok=30/30
+CELL shapes PASS [('http10', b'HTTP/1.1 200 OK'), ('missing', b'HTTP/1.1 404 Not Found'), ('traversal', b'HTTP/1.1 400 Bad Request'), ('big', b'HTTP/1.1 200 OK')]
+CELL pipeline3 PASS [b'HTTP/1.1 200 OK', b'HTTP/1.1 404 Not Found', b'HTTP/1.1 200 OK']
+CELL pipeline_post PASS r1=b'HTTP/1.1 405 Not Allowed' r2=b'HTTP/1.1 200 OK'
+CELL pipeline_chunked PASS r1=b'HTTP/1.1 405 Not Allowed' r2=b'HTTP/1.1 200 OK'
+CELL pipeline_split PASS r1=b'HTTP/1.1 200 OK' r2=b'HTTP/1.1 200 OK'
+GTDIFF ALLPASS
+GTDIFF8_RC 0

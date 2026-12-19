@@ -1,0 +1,639 @@
+ok   tui pty asm
+ok   tui pty interp
+ok   shaped profile descriptor vectors
+ok   shaped connect unknown key pre-dial
+ok   shaped connect grease pre-dial
+ok   shaped connect bad session pre-dial
+ok   shaped connect whitespace profile
+ok   shaped connect cert pair unsupported
+ok   shaped connect valid session unsupported
+ok   shaped connect max_version 1.2 unsupported
+ok   shaped connect ca_pem garbage
+ok   shaped connect alpn string rejected
+ok   tree-sitter interp dlopen fake lib
+ok   tree-sitter interp absent after fixture
+ok   keyring interp dlopen fake libsecret
+ok   keyring interp absent after fixture
+ok   ssh core
+ok   ssh s0 asm
+ok   ssh s1 asm kex
+ok   ssh s2 encrypted keyfile parse (interp)
+ok   ssh s2 encrypted keyfile wrong passphrase
+ok   ssh s2 encrypted keyfile no passphrase
+ok   ssh s2 asm keyfile+exec
+ok   ssh s2b asm encrypted keyfile
+ok   ssh s3a asm sftp stat
+ok   ssh s3b asm sftp read/write
+ok   ssh client interp password exec sftp
+ok   ssh client interp keyfile exec
+ok   ssh loopback server child
+ok   ssh openssh client interop
+ok   ssh server interp password deny/accept client
+ok   ssh server openssh pubkey interop
+ok
+ok   ssh s4a asm server
+ok
+ok   ssh s4b asm auth
+ok
+ok   ssh s4c asm password exec client
+ok   ssh s4c asm openssh pubkey interop
+ok   ssh fallback negotiate pure
+ok   ssh fallback interp asymmetric
+ok   ssh fallback asm client asymmetric
+ok   ssh fallback openssh interp server
+ok
+ok   ssh fallback openssh asm server
+ok   dtls record encode
+ok   dtls record decode
+ok   dtls record truncated
+ok   dtls record bad version
+ok   dtls handshake roundtrip
+ok   dtls reassembly partial
+ok   dtls reassembly oob rejected
+ok   dtls reassembly overlap completes
+ok   dtls reassembly body
+ok   dtls hmac rfc4231
+ok   dtls hmac384 rfc4231
+ok   dtls master secret sha384 prf
+ok   dtls master secret len
+ok   dtls master secret deterministic
+ok   dtls key block shapes
+ok   dtls cookie verify
+ok   dtls cookie rejects other addr
+ok   dtls aead nonce
+ok   dtls aead aad
+ok   dtls server interp 
+Can't use SSL_get_servername
+CONNECTION ESTABLISHED
+Protocol version: DTLSv1.2
+Ciphersuite: ECDHE-RSA-AES128-GCM-SHA256
+Peer certificate: CN = localhost
+Hash used: SHA256
+Signature type: RSA
+Verification: OK
+Verified peername: localhost
+Supported Elliptic Curve Point Formats: uncompressed
+Server Temp Key: ECDH, prime256v1, 256 bits
+hello-dtls
+ok   dtls server openssl client 
+ok   dtls server interp ECDHE-RSA-AES256-GCM-SHA384
+Can't use SSL_get_servername
+CONNECTION ESTABLISHED
+Protocol version: DTLSv1.2
+Ciphersuite: ECDHE-RSA-AES256-GCM-SHA384
+Peer certificate: CN = localhost
+Hash used: SHA256
+Signature type: RSA
+Verification: OK
+Verified peername: localhost
+Supported Elliptic Curve Point Formats: uncompressed
+Server Temp Key: ECDH, prime256v1, 256 bits
+hello-dtls
+ok   dtls server openssl client ECDHE-RSA-AES256-GCM-SHA384
+ok   dtls server asm build 
+Can't use SSL_get_servername
+CONNECTION ESTABLISHED
+Protocol version: DTLSv1.2
+Ciphersuite: ECDHE-RSA-AES128-GCM-SHA256
+Peer certificate: CN = localhost
+Hash used: SHA256
+Signature type: RSA
+Verification: OK
+Verified peername: localhost
+Supported Elliptic Curve Point Formats: uncompressed
+Server Temp Key: ECDH, prime256v1, 256 bits
+hello-dtls
+server 0 b'ok\n' b''
+ok   dtls server asm openssl 
+ok   dtls server asm build ECDHE-RSA-AES256-GCM-SHA384
+Can't use SSL_get_servername
+CONNECTION ESTABLISHED
+Protocol version: DTLSv1.2
+Ciphersuite: ECDHE-RSA-AES256-GCM-SHA384
+Peer certificate: CN = localhost
+Hash used: SHA256
+Signature type: RSA
+Verification: OK
+Verified peername: localhost
+Supported Elliptic Curve Point Formats: uncompressed
+Server Temp Key: ECDH, prime256v1, 256 bits
+hello-dtls
+server 0 b'ok\n' b''
+ok   dtls server asm openssl ECDHE-RSA-AES256-GCM-SHA384
+ok   dtls server interp ECDHE-ECDSA-AES256-GCM-SHA384
+Can't use SSL_get_servername
+CONNECTION ESTABLISHED
+Protocol version: DTLSv1.2
+Ciphersuite: ECDHE-ECDSA-AES256-GCM-SHA384
+Peer certificate: CN = localhost
+Hash used: SHA384
+Signature type: ECDSA
+Verification: OK
+Verified peername: localhost
+Supported Elliptic Curve Point Formats: uncompressed
+Server Temp Key: ECDH, prime256v1, 256 bits
+hello-dtls
+ok   dtls server openssl client ECDHE-ECDSA-AES256-GCM-SHA384
+ok   dtls server asm build ECDHE-ECDSA-AES256-GCM-SHA384
+Can't use SSL_get_servername
+CONNECTION ESTABLISHED
+Protocol version: DTLSv1.2
+Ciphersuite: ECDHE-ECDSA-AES256-GCM-SHA384
+Peer certificate: CN = localhost
+Hash used: SHA384
+Signature type: ECDSA
+Verification: OK
+Verified peername: localhost
+Supported Elliptic Curve Point Formats: uncompressed
+Server Temp Key: ECDH, prime256v1, 256 bits
+hello-dtls
+server 0 b'ok\n' b''
+ok   dtls server asm openssl ECDHE-ECDSA-AES256-GCM-SHA384
+ok   dtls server interp ECDHE-ECDSA-AES128-GCM-SHA256 ed25519
+Can't use SSL_get_servername
+CONNECTION ESTABLISHED
+Protocol version: DTLSv1.2
+Ciphersuite: ECDHE-ECDSA-AES128-GCM-SHA256
+Peer certificate: CN = localhost
+Hash used: UNDEF
+Signature type: Ed25519
+Verification: OK
+Verified peername: localhost
+Supported Elliptic Curve Point Formats: uncompressed
+Server Temp Key: ECDH, prime256v1, 256 bits
+hello-dtls
+ok   dtls server openssl client ECDHE-ECDSA-AES128-GCM-SHA256 ed25519
+ok   dtls server asm build ECDHE-ECDSA-AES128-GCM-SHA256 ed25519
+Can't use SSL_get_servername
+CONNECTION ESTABLISHED
+Protocol version: DTLSv1.2
+Ciphersuite: ECDHE-ECDSA-AES128-GCM-SHA256
+Peer certificate: CN = localhost
+Hash used: UNDEF
+Signature type: Ed25519
+Verification: OK
+Verified peername: localhost
+Supported Elliptic Curve Point Formats: uncompressed
+Server Temp Key: ECDH, prime256v1, 256 bits
+hello-dtls
+server 0 b'ok\n' b''
+ok   dtls server asm openssl ECDHE-ECDSA-AES128-GCM-SHA256 ed25519
+ok   dtls server interp ECDHE-RSA-AES128-GCM-SHA256 rsapss
+Can't use SSL_get_servername
+CONNECTION ESTABLISHED
+Protocol version: DTLSv1.2
+Ciphersuite: ECDHE-RSA-AES128-GCM-SHA256
+Peer certificate: CN = localhost
+Hash used: SHA256
+Signature type: RSA-PSS
+Verification: OK
+Verified peername: localhost
+Supported Elliptic Curve Point Formats: uncompressed
+Server Temp Key: ECDH, prime256v1, 256 bits
+hello-dtls
+ok   dtls server openssl client ECDHE-RSA-AES128-GCM-SHA256 rsapss
+ok   dtls server asm build ECDHE-RSA-AES128-GCM-SHA256 rsapss
+Can't use SSL_get_servername
+CONNECTION ESTABLISHED
+Protocol version: DTLSv1.2
+Ciphersuite: ECDHE-RSA-AES128-GCM-SHA256
+Peer certificate: CN = localhost
+Hash used: SHA256
+Signature type: RSA-PSS
+Verification: OK
+Verified peername: localhost
+Supported Elliptic Curve Point Formats: uncompressed
+Server Temp Key: ECDH, prime256v1, 256 bits
+hello-dtls
+server 0 b'ok\n' b''
+ok   dtls server asm openssl ECDHE-RSA-AES128-GCM-SHA256 rsapss
+ok   dtls server interp  rsa_pkcs1_sha384
+Can't use SSL_get_servername
+CONNECTION ESTABLISHED
+Protocol version: DTLSv1.2
+Ciphersuite: ECDHE-RSA-AES128-GCM-SHA256
+Peer certificate: CN = localhost
+Hash used: SHA384
+Signature type: RSA
+Verification: OK
+Verified peername: localhost
+Supported Elliptic Curve Point Formats: uncompressed
+Server Temp Key: ECDH, prime256v1, 256 bits
+hello-dtls
+ok   dtls server openssl client  rsa_pkcs1_sha384
+ok   dtls server asm build  rsa_pkcs1_sha384
+Can't use SSL_get_servername
+CONNECTION ESTABLISHED
+Protocol version: DTLSv1.2
+Ciphersuite: ECDHE-RSA-AES128-GCM-SHA256
+Peer certificate: CN = localhost
+Hash used: SHA384
+Signature type: RSA
+Verification: OK
+Verified peername: localhost
+Supported Elliptic Curve Point Formats: uncompressed
+Server Temp Key: ECDH, prime256v1, 256 bits
+hello-dtls
+server 0 b'ok\n' b''
+ok   dtls server asm openssl  rsa_pkcs1_sha384
+ok   dtls server interp  rsa_pkcs1_sha512
+Can't use SSL_get_servername
+CONNECTION ESTABLISHED
+Protocol version: DTLSv1.2
+Ciphersuite: ECDHE-RSA-AES128-GCM-SHA256
+Peer certificate: CN = localhost
+Hash used: SHA512
+Signature type: RSA
+Verification: OK
+Verified peername: localhost
+Supported Elliptic Curve Point Formats: uncompressed
+Server Temp Key: ECDH, prime256v1, 256 bits
+hello-dtls
+ok   dtls server openssl client  rsa_pkcs1_sha512
+ok   dtls server asm build  rsa_pkcs1_sha512
+Can't use SSL_get_servername
+CONNECTION ESTABLISHED
+Protocol version: DTLSv1.2
+Ciphersuite: ECDHE-RSA-AES128-GCM-SHA256
+Peer certificate: CN = localhost
+Hash used: SHA512
+Signature type: RSA
+Verification: OK
+Verified peername: localhost
+Supported Elliptic Curve Point Formats: uncompressed
+Server Temp Key: ECDH, prime256v1, 256 bits
+hello-dtls
+server 0 b'ok\n' b''
+ok   dtls server asm openssl  rsa_pkcs1_sha512
+ok   prim i32 tag
+ok   prim ptr tag
+ok   prim v128 tag
+ok   prim string alias
+ok   prim bool alias
+ok   prim nominal Fd(i32)
+ok   prim nominal bad
+ok   scalar i64
+ok   scalar ptr false
+ok   inst kinds count
+ok   trap count
+ok   trap codes contiguous 1001..1063
+ok   code ForbiddenSyntax
+ok   code UseAfterMove
+ok   code MemoryLeak
+ok   code FnSize
+ok   code ImportResolution
+ok   trap of_name roundtrip
+ok   truth table rows
+ok   truth alloc
+ok   truth read_write_conflict
+ok   truth ffi assume_borrow mask
+ok   mask_name active
+ok   mask_name composite
+ok   native empty template is asm no-op
+ok   native non-empty template fails loudly in asm
+ok   native empty template is interp no-op
+ok   fallible main payload is interp exit
+ok   pthread join does not write out cell in interp
+ok   va op fails loudly in asm
+ok   asm panic masks code to 7 bits
+ok   REP expansion budget
+ok   panic expression code rejected
+ok   interp block growth cap traps 101
+ok   interp slack growth under cap still works
+ok   void main exits zero in asm
+ok   canon root: symlink escape denied (interp)
+ok   canon root: inside allowed (interp)
+ok   canon root: root itself allowed (interp)
+ok   canon root: missing is not-found (interp)
+ok   canon root: unset keeps legacy (interp)
+ok   canon root: symlink escape denied (asm)
+ok   canon root: inside allowed (asm)
+ok   canon root: root itself allowed (asm)
+ok   canon root: missing is not-found (asm)
+ok   canon root: unset keeps legacy (asm)
+ok   canon root: multi-root second matches (asm)
+ok   source cap: oversized .sa rejected
+ok   source cap: raised cap admits file
+ok   hello const print
+ok   typed literal assign
+ok   panic direct form
+ok   ret synonym
+ok   bare ? form parses
+ok   forbidden if
+ok   forbidden brace
+ok   forbidden property chain
+ok   macro param-constructed export
+ok   REP unroll
+ok   macro recursion limit
+ok   undefined macro
+ok   target native selection
+ok   invalid cmpxchg ordering (acquire/seq_cst)
+ok   cmpxchg ordering seq_cst/acquire ok
+ok   variadic extern
+ok   nominal param
+ok   def arithmetic
+ok   duplicate def different value
+ok   duplicate def same value tolerated
+ok   use after move
+ok   double free
+ok   memory leak
+ok   memory leak after borrow
+ok   borrow conflict (move while mut borrowed)
+ok   double mutable borrow
+ok   read write conflict
+ok   phi conflict
+ok   early return leak
+ok   illegal unsafe context
+ok   ffi ownership violation
+ok   const mutation release
+ok   const mutation store
+ok   stack escape move
+ok   stack escape return
+ok   unknown register
+ok   duplicate label
+ok   fallthrough body end
+ok   fallthrough after terminator
+ok   capability mismatch prefix
+ok   fallible contract
+ok   register redefinition
+ok   atomic rmw ordering mismatch
+ok   ephemeral rebind ok
+ok   borrow upgrade via store
+ok   try unpack then release holder
+ok   sys intrinsic needs no declaration
+ok   loop-carried alloc shell
+ok   hello print
+ok   fib recursion
+ok   unsigned compare
+ok   sdiv by zero panics 100
+ok   fallible try success
+ok   vtable call_indirect
+ok   trunc sign extend
+ok   memcpy inst + memset
+ok   gas limit is GasExceeded trap
+ok   sa_toml read layer
+ok   sa_toml write layer
+ok   sa_yaml read layer
+ok   sa_yaml write layer
+ok   x509/ecdsa der layer
+ok   ed25519 der import
+ok   ecdsa p256 spki
+ok   ecdsa p256 verify
+ok   ecdsa p256 sign
+ok   ed25519 sign
+ok   aes gcm
+ok   rsa jwk spki
+ok   rsa pkcs1 verify
+ok   rsa pkcs1 sign
+ok   rsa oaep decrypt
+ok   rsa generate keypair
+ok   http fetch/header enum
+ok   http joined/openai auth
+ok   http async v1
+ok   http websocket v1
+ok   http client variants
+ok   http client v2
+ok   http websocket v2
+ok   http websocket unix v2
+ok   http sse
+ok   http server v2
+ok   http server resp v2
+ok   http server peer file
+ok   http server websocket
+ok   http sse turn
+ok   http server serve threaded
+ok   net legacy tcp udp
+ok   ws client
+ok   http2 settings
+ok   netx
+ok   wslen
+ok   unicode normalize
+ok   dtls quic http3 probe
+ok   tls probe
+ok   tls server ctx
+ok   tls server/shaped only
+ok   bcrypt
+ok   net interface addresses
+ok   ssh probe
+ok   tree-sitter probe
+ok   sa_regex interp
+ok   sa_json stream/scanner interp
+ok   malformed negative table interp
+ok   toml scalar hardening interp
+ok   multipart interp
+ok   ip/time p0 interp
+ok   url parse p0 interp
+ok   time p1 civil/iso interp
+ok   ip p1 parse/format interp
+ok   ip scope/host interp
+ok   ip/time null interp
+ok   bogus handle/last_error interp
+ok   time sleep/format interp
+ok   ip format trunc interp
+ok   asm gating multicast interp
+ok   base64url order interp
+ok   http2 pure order interp
+ok   tui core interp
+ok   sa_std_tls config interp
+ok   peer helpers interp
+ok   probe surface interp
+ok   bcrypt keyring bulk interp
+ok   interp overlay f32 bits
+ok   layout total
+ok   layout align
+ok   layout offsets
+ok   layout render SIZE
+ok   layout render field
+ok   sab encode deferred
+ok   asm e2e hello
+ok   asm e2e fallible_main
+ok   asm e2e native_empty
+ok   asm e2e loop
+ok   asm e2e math
+ok   asm e2e math2
+ok   asm e2e timebuf
+ok   asm e2e json
+ok   asm e2e numglob
+ok   asm e2e idmap
+ok   asm e2e jsonwriter
+ok   asm e2e syncchan
+ok   asm e2e modstate
+ok   asm e2e taskx
+ok   asm e2e netlegacy
+ok   asm e2e selfrule
+ok   asm e2e term
+ok   asm e2e hash
+ok   asm e2e chanuuidpem
+ok   asm e2e cookie
+ok   asm e2e cookie_jar
+ok   asm e2e toml
+ok   asm e2e toml2
+ok   asm e2e yaml
+ok   asm e2e yaml2
+ok   asm e2e x509
+ok   asm e2e edimp
+ok   asm e2e p256
+ok   asm e2e ecverify
+ok   asm e2e ecsign
+ok   asm e2e edsign
+ok   asm e2e aesgcm
+ok   asm e2e rsajwk
+ok   asm e2e rsaverify
+ok   asm e2e rsasign
+ok   asm e2e rsaoaep
+ok   asm e2e rsakeygen
+ok   asm e2e httpfetch
+ok   asm e2e httpjoined
+ok   asm e2e httpasync
+ok   asm e2e httpws
+ok   asm e2e httpclientvar
+ok   asm e2e httpv2
+ok   asm e2e httpwsv2
+ok   asm e2e httpwsunix
+ok   asm e2e httpsse
+ok   asm e2e httpsrv2
+ok   asm e2e httpsrvresp2
+ok   asm e2e httpsrvpeer
+ok   asm e2e httpsrvws
+ok   asm e2e httpsseturn
+ok   asm e2e httpsrvserve
+ok   asm e2e netlegacy2
+ok   asm e2e http2settings
+ok   asm e2e netx
+ok   asm e2e wslen
+ok   asm e2e unicode
+ok   asm e2e probe2
+ok   asm e2e probe3
+ok   asm e2e tlssrvctx
+ok   asm e2e tls_only
+ok   asm e2e bcrypt
+ok   asm e2e netif
+ok   asm e2e probe4
+ok   asm e2e probe5
+ok   asm e2e regex
+ok   asm e2e jsonstream
+ok   asm e2e malformed
+ok   asm e2e tomlscalar
+ok   asm e2e multipart
+ok   asm e2e iptime
+ok   asm e2e urlparse
+ok   asm e2e timep1
+ok   asm e2e ipp1
+ok   asm e2e ipscope
+ok   asm e2e ipnull
+ok   asm e2e bogus
+ok   asm e2e timep2
+ok   asm e2e iptrunc
+ok   asm e2e gate
+ok   asm e2e b64url
+ok   asm e2e h2pure
+ok   asm e2e tui
+ok   asm e2e tls
+ok   asm e2e peer
+ok   asm e2e probe
+ok   asm e2e small
+ok   asm e2e overlay
+ok   asm e2e pty
+ok   asm e2e procpath
+ok   asm e2e sysfile
+ok   pg interp trust
+ok   pg asm trust
+ok   pg interp clear
+ok   pg asm clear
+ok   pg interp md5
+ok   pg asm md5
+ok   pg interp scram
+ok   pg asm scram
+ok   mysql interp native
+ok   mysql asm native
+ok   mysql interp caching
+ok   mysql asm caching
+ok   mysql interp switch
+ok   mysql asm switch
+ok   ws frag interp
+ok   ws frag asm
+ok   http2 client interp
+ok   http2 client asm
+ok   http retry interp
+ok   http retry counts
+ok   http retry asm
+ok   http retry asm counts
+ok   tls client interp
+ok   tls client asm
+ok   tls client p384 chain interp
+ok   tls client p384 chain asm
+ok   dns asm hosts
+ok   dns asm env fail
+ok   tls client cross chain interp
+ok   tls client cross chain asm
+ok   tls client 1302 interp
+ok   tls client 1302 asm
+ok   chacha20poly1305 rfc8439
+ok   tls client 1303 interp
+ok   tls client 1303 asm
+ok   tls hrr interp
+ok   tls hrr asm
+ok   tls hrr bun interp
+ok   tls hrr bun asm
+ok   wss client interp
+ok   wss client asm
+ok   wss v2 interp
+ok   wss v2 asm
+ok   wss verify interp
+ok   wss verify asm
+ok   wss bad101 interp
+ok   wss bad101 asm
+ok   tls server interp
+ok   tls server python client
+ok   tls server asm rsa
+ok   tls server asm rsa python client
+ok   tls server asm ec256
+ok   tls server asm ec256 python client
+ok   tls server asm ec384
+ok   tls server asm ec384 python client
+ok   tls server asm ed25519
+ok   tls server asm ed25519 python client
+ok   tls server asm 1302 openssl
+FAIL tls server asm 1302 mtls openssl  (server out=[err
+] client failed)
+ok   tls server interp 1303 openssl
+ok   tls server interp 1303 openssl client
+ok   tls server asm 1303 openssl
+ok   tls server sigalg interp 0805
+ok   tls server sigalg interp 0805 openssl client
+ok   tls server sigalg asm 0805
+ok   tls server sigalg asm 0806
+ok   tls server hrr interp
+ok   tls server hrr interp openssl client
+ok   tls server hrr asm
+ok   dtls ctx interp
+ok   dtls ctx asm
+ok   ctx match interp
+ok   ctx match asm
+ok   tls mtls asm pin
+ok   tls mtls pin python client
+ok   tls mtls asm nocert
+ok   tls mtls nocert python client
+ok   tls mtls asm rogue
+ok   tls mtls rogue python client
+ok   tls mtls interp pin
+ok   tls mtls pin python client
+ok   tls mtls asm pin384
+ok   tls mtls pin384 python client
+ok   tls mtls interp pin384
+ok   tls mtls pin384 python client
+ok   tls mtls asm ca384
+ok   tls mtls ca384 python client
+ok   tls mtls interp ca384
+ok   tls mtls ca384 python client
+ok   mlkem768 vectors + roundtrip
+ok   mlkem768 section7 checks
+ok   tls shaped bun mlkem interp
+ok   tls shaped bun mlkem asm
+ok   tls shaped interp
+ok   tls shaped asm
+ok   tls shaped bun interp
+ok   tls shaped bun asm
+
+455 passed; 1 failed; 0 skipped
+RERUN_DONE

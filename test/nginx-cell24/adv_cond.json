@@ -1,0 +1,130 @@
+{
+ "plain_get": {
+  "status": "HTTP/1.1 200 OK",
+  "headers": {
+   "etag": "\"6b2502fa-6\"",
+   "last-modified": "Fri, 18 Dec 2026 09:55:06 GMT",
+   "content-length": "6",
+   "date": "Sat, 19 Dec 2026 03:03:49 GMT"
+  },
+  "body_len": 6
+ },
+ "ims_future": {
+  "status": "HTTP/1.1 200 OK",
+  "headers": {
+   "etag": "\"6b2502fa-6\"",
+   "last-modified": "Fri, 18 Dec 2026 09:55:06 GMT",
+   "content-length": "6",
+   "date": "Sat, 19 Dec 2026 03:03:49 GMT"
+  },
+  "body_len": 6
+ },
+ "ims_past": {
+  "status": "HTTP/1.1 200 OK",
+  "headers": {
+   "etag": "\"6b2502fa-6\"",
+   "last-modified": "Fri, 18 Dec 2026 09:55:06 GMT",
+   "content-length": "6",
+   "date": "Sat, 19 Dec 2026 03:03:49 GMT"
+  },
+  "body_len": 6
+ },
+ "ims_exact": {
+  "status": "HTTP/1.1 304 Not Modified",
+  "headers": {
+   "etag": "\"6b2502fa-6\"",
+   "last-modified": "Fri, 18 Dec 2026 09:55:06 GMT",
+   "date": "Sat, 19 Dec 2026 03:03:49 GMT"
+  },
+  "body_len": 0
+ },
+ "ims_invalid": {
+  "status": "HTTP/1.1 200 OK",
+  "headers": {
+   "etag": "\"6b2502fa-6\"",
+   "last-modified": "Fri, 18 Dec 2026 09:55:06 GMT",
+   "content-length": "6",
+   "date": "Sat, 19 Dec 2026 03:03:49 GMT"
+  },
+  "body_len": 6
+ },
+ "inm_star": {
+  "status": "HTTP/1.1 304 Not Modified",
+  "headers": {
+   "etag": "\"6b2502fa-6\"",
+   "last-modified": "Fri, 18 Dec 2026 09:55:06 GMT",
+   "date": "Sat, 19 Dec 2026 03:03:49 GMT"
+  },
+  "body_len": 0
+ },
+ "inm_match": {
+  "status": "HTTP/1.1 304 Not Modified",
+  "headers": {
+   "etag": "\"6b2502fa-6\"",
+   "last-modified": "Fri, 18 Dec 2026 09:55:06 GMT",
+   "date": "Sat, 19 Dec 2026 03:03:49 GMT"
+  },
+  "body_len": 0
+ },
+ "inm_weak": {
+  "status": "HTTP/1.1 304 Not Modified",
+  "headers": {
+   "etag": "\"6b2502fa-6\"",
+   "last-modified": "Fri, 18 Dec 2026 09:55:06 GMT",
+   "date": "Sat, 19 Dec 2026 03:03:49 GMT"
+  },
+  "body_len": 0
+ },
+ "inm_nomatch": {
+  "status": "HTTP/1.1 200 OK",
+  "headers": {
+   "etag": "\"6b2502fa-6\"",
+   "last-modified": "Fri, 18 Dec 2026 09:55:06 GMT",
+   "content-length": "6",
+   "date": "Sat, 19 Dec 2026 03:03:49 GMT"
+  },
+  "body_len": 6
+ },
+ "head_ims_future": {
+  "status": "HTTP/1.1 200 OK",
+  "headers": {
+   "etag": "\"6b2502fa-6\"",
+   "last-modified": "Fri, 18 Dec 2026 09:55:06 GMT",
+   "content-length": "6",
+   "date": "Sat, 19 Dec 2026 03:03:49 GMT"
+  },
+  "body_len": 0
+ },
+ "iums_past": {
+  "status": "HTTP/1.1 412 Precondition Failed",
+  "headers": {
+   "content-length": "182",
+   "date": "Sat, 19 Dec 2026 03:03:49 GMT"
+  },
+  "body_len": 182
+ },
+ "im_nomatch": {
+  "status": "HTTP/1.1 412 Precondition Failed",
+  "headers": {
+   "content-length": "182",
+   "date": "Sat, 19 Dec 2026 03:03:49 GMT"
+  },
+  "body_len": 182
+ },
+ "inm_missing_file": {
+  "status": "HTTP/1.1 404 Not Found",
+  "headers": {
+   "content-length": "162",
+   "date": "Sat, 19 Dec 2026 03:03:49 GMT"
+  },
+  "body_len": 162
+ },
+ "ims_missing_file": {
+  "status": "HTTP/1.1 404 Not Found",
+  "headers": {
+   "content-length": "162",
+   "date": "Sat, 19 Dec 2026 03:03:49 GMT"
+  },
+  "body_len": 162
+ }
+}
