@@ -2147,3 +2147,17 @@ si 噪声翻转披露；parse_call_args 无
 哈希不变。普查 1942/1942，test_wasm
 76/76，缺口 0。契约项仍等裁决。详见
 RESULT-WASM-UNIT122.md。
+
+## unit123 自选热点
+
+定价：si classify 31.4（assign_call
+18.3 最大单项）、963 collect_file 23.8
+（macros 9.8、read_split 7.3、forbidden
+6.0）。落地：parse_call_rhs 无引号括号
+memchr 跳转（esc 怪癖保留，探针逐字同），
+A/B 噪声翻转披露；collect_macros 无
+opener 恒等返回 + call 分支前置，累计
+墙平坦披露。examples186 705,535B 哈希
+不变。普查 1942/1942，test_wasm 76/76，
+缺口 0。契约项仍等裁决。详见
+RESULT-WASM-UNIT123.md。
