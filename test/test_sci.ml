@@ -100354,7 +100354,8 @@ L_N:
     call @sa_print_bytes(&ERR_MSG, 4)
     return 1
 |}) 0 "v=5050 s=hi\nok\n";
-  run_case "sweep_combo_resweep25" (prelude ^ {|@extern fopen(&path: ptr, &mode: ptr) -> ptr
+  run_case "sweep_combo_resweep25" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@extern fopen(&path: ptr, &mode: ptr) -> ptr
 @extern fclose(f: ptr) -> i32
 @extern fprintf(f: ptr, &fmt: ptr, ...) -> i32
 @extern fgets(buf: ptr, n: i32, f: ptr) -> ptr
