@@ -610,6 +610,32 @@ let rec fb_digit_end raw n j =
   then fb_digit_end raw n (j + 1)
   else j
 
+(* unit 148: full-machine (post-quote/backslash) run skips.
+   In-quote run (bytes other than quote/backslash/slash):
+   strip state only consumes sesc, sq/q/esc unchanged,
+   prev_ident cleared, comment check cannot fire (no slash).
+   Out-of-quote plain run (class 0/2, slash is class 5):
+   same strip effect, prev_ident ends as fb_ident of the
+   last byte (digit true, class 0 false), kw/chain/brace
+   untouched.  End states identical to byte-at-a-time. *)
+let rec fb_skip_qrun raw n j =
+  if j < n then begin
+    let c = String.unsafe_get raw j in
+    if c <> '"' && c <> '\\' && c <> '/'
+    then fb_skip_qrun raw n (j + 1)
+    else j
+  end
+  else j
+
+let rec fb_skip_plain raw n j =
+  if j < n then begin
+    let cl =
+      Array.unsafe_get fb_class (Char.code (String.unsafe_get raw j))
+    in
+    if cl = 0 || cl = 2 then fb_skip_plain raw n (j + 1) else j
+  end
+  else j
+
 let fb_bad line tok =
   trap_at Trap.Forbidden_syntax ~file:line.file ~lineno:line.lineno
     ~msg:(Printf.sprintf "forbidden syntax '%s' in SA text" tok)
@@ -732,6 +758,27 @@ let check_forbidden line =
       if (not st.fb_sesc) && (not st.fb_sq) && c = '/' && st.fb_i + 1 < n
          && raw.[st.fb_i + 1] = '/'
       then st.fb_stop <- true
+      else if st.fb_q && not st.fb_esc && c <> '"' && c <> '\\'
+              && c <> '/'
+      then begin
+        st.fb_sesc <- false;
+        st.fb_prev_ident <- false;
+        st.fb_i <- fb_skip_qrun raw n (st.fb_i + 1)
+      end
+      else if (not st.fb_q) && not st.fb_esc
+              && (let cl =
+                    Array.unsafe_get fb_class (Char.code c)
+                  in
+                  cl = 0 || cl = 2)
+      then begin
+        let j = fb_skip_plain raw n (st.fb_i + 1) in
+        st.fb_sesc <- false;
+        st.fb_prev_ident <-
+          Array.unsafe_get fb_class
+            (Char.code (String.unsafe_get raw (j - 1)))
+          = 2;
+        st.fb_i <- j
+      end
       else begin
         (* unit 108: tuple-free form of the strip-state update *)
         if st.fb_sesc then st.fb_sesc <- false
