@@ -406,6 +406,30 @@ let exec args = (match args with _::k::_ -> ignore (expired k) | _ -> ()); match
            in go keys))
  | "LMPOP"::_, _ -> Resp.Error "ERR wrong number of arguments for 'lmpop' command"
  | "SREM"::_, _::k::vs -> Resp.Int (Int64.of_int (match Hashtbl.find_opt sets k with Some h->let n=List.fold_left (fun a v->if Hashtbl.mem h v then (Hashtbl.remove h v;a+1) else a) 0 vs in if Hashtbl.length h=0 then remove_all k; n|None->0))
+ | "SMOVE"::_, [_; src; dst; member] ->
+     ignore (expired dst);
+     (match Hashtbl.find_opt sets src with
+      | None -> if exists src then Resp.Error wrong else Resp.Int 0L
+      | Some s ->
+          if not (Hashtbl.mem s member) then Resp.Int 0L
+          else if src = dst then Resp.Int 1L
+          else
+            (match Hashtbl.find_opt sets dst with
+             | None when exists dst -> Resp.Error wrong
+             | dst_opt ->
+                 let d =
+                   match dst_opt with
+                   | Some d -> d
+                   | None ->
+                       let d = Hashtbl.create 16 in
+                       Hashtbl.replace sets dst d;
+                       d
+                 in
+                 Hashtbl.remove s member;
+                 if Hashtbl.length s = 0 then remove_all src;
+                 Hashtbl.replace d member ();
+                 Resp.Int 1L))
+ | "SMOVE"::_, _ -> Resp.Error "ERR wrong number of arguments for 'smove' command"
  | "KEYS"::_, _::pat::_ -> let all=Hashtbl.fold (fun k _ a->k::a) tbl (Hashtbl.fold (fun k _ a->k::a) hashes []) in Resp.Array (Some (List.map (fun k->Resp.Bulk (Some k)) (if pat="*" then all else List.filter (fun k->k=pat) all)))
  | "DBSIZE"::_, _ -> Resp.Int (Int64.of_int (Hashtbl.length tbl+Hashtbl.length hashes+Hashtbl.length lists+Hashtbl.length sets+Hashtbl.length zsets+Hashtbl.length hlls+Hashtbl.length streams))
  | "MSET"::_, _::kvs -> let rec go=function k::v::r->Hashtbl.replace tbl k v;go r|_->() in go kvs; Resp.Simple "OK"
