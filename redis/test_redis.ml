@@ -2824,4 +2824,82 @@ check "script-debug-real"
             "redis.call('SET', 'sdbg', 'after-reset') return 'done'"; "0"]
           = bulk "done"
        && Store.exec ["GET"; "sdbg"] = bulk "after-reset"));
-check "command-real" (match Store.exec ["COMMAND"] with Resp.Array (Some l)->List.length l>5|_->false);print_endline "redis tests OK"
+(* COMMAND: real table, COUNT/LIST/INFO/DOCS mutually consistent *)
+ (let arr = function Resp.Array (Some l) -> l | _ -> [] in
+  let bulks l = List.filter_map (function Resp.Bulk (Some s) -> Some s | _ -> None) l in
+  let all = arr (Store.exec ["COMMAND"]) in
+  let count = match Store.exec ["COMMAND"; "COUNT"] with Resp.Int n -> Int64.to_int n | _ -> -1 in
+  let names = bulks (arr (Store.exec ["COMMAND"; "LIST"])) in
+  check "command-count-eq" (count = List.length all && count = List.length names && count >= 200);
+  check "command-names-unique"
+    (List.length (List.sort_uniq compare names) = List.length names);
+  check "command-names-cover"
+    (List.for_all (fun n -> List.mem n names)
+       ["get"; "set"; "del"; "ping"; "eval"; "fcall"; "function"; "script";
+        "acl"; "client"; "memory"; "object"; "xadd"; "zadd"; "hset";
+        "subscribe"; "command"; "config"; "slowlog"; "geoadd"; "pfadd"]);
+  check "command-no-phantom"
+    (List.for_all (fun n -> not (List.mem n names))
+       ["cluster"; "migrate"; "shutdown"; "geohash"; "bzpopmax"; "move"]);
+  check "command-entries-wellformed"
+    (List.for_all (function
+       | Resp.Array (Some [Resp.Bulk (Some _); Resp.Int arity;
+           Resp.Array (Some flags); Resp.Int _; Resp.Int _; Resp.Int _;
+           Resp.Array (Some cats); Resp.Array (Some _);
+           Resp.Array (Some _); Resp.Array (Some _)]) ->
+         arity <> 0L && flags <> [] && cats <> []
+       | _ -> false) all);
+  let info1 n = match arr (Store.exec ["COMMAND"; "INFO"; n]) with [x] -> x | _ -> Resp.Array None in
+  check "command-info-get"
+    (match info1 "get" with
+     | Resp.Array (Some [Resp.Bulk (Some "get"); Resp.Int 2L;
+         Resp.Array (Some flags); Resp.Int 1L; Resp.Int 1L; Resp.Int 1L;
+         _; _; _; _]) -> List.mem (Resp.Bulk (Some "readonly")) flags
+     | _ -> false);
+  check "command-info-set-write"
+    (match info1 "SET" with
+     | Resp.Array (Some [Resp.Bulk (Some "set"); Resp.Int (-3L);
+         Resp.Array (Some flags); _; _; _; _; _; _; _]) ->
+       List.mem (Resp.Bulk (Some "write")) flags
+     | _ -> false);
+  check "command-info-unknown" (info1 "nosuchcmd" = Resp.Array None);
+  check "command-info-all"
+    (List.length (arr (Store.exec ["COMMAND"; "INFO"])) = count);
+  let docs = arr (Store.exec ["COMMAND"; "DOCS"; "get"; "set"]) in
+  check "command-docs"
+    (match docs with
+     | [Resp.Bulk (Some "get"); Resp.Array (Some fields); Resp.Bulk (Some "set"); _] ->
+       (match fields with
+        | Resp.Bulk (Some "summary") :: Resp.Bulk (Some s) :: _ ->
+          String.length s > 10
+        | _ -> false)
+       && List.mem (Resp.Bulk (Some "string")) fields
+     | _ -> false);
+  check "command-docs-all"
+    (List.length (arr (Store.exec ["COMMAND"; "DOCS"])) = 2 * count);
+  let read_names = bulks (arr (Store.exec
+    ["COMMAND"; "LIST"; "FILTERBY"; "ACLCAT"; "read"])) in
+  check "command-list-aclcat"
+    (List.mem "get" read_names && not (List.mem "set" read_names));
+  let g_names = bulks (arr (Store.exec
+    ["COMMAND"; "LIST"; "FILTERBY"; "PATTERN"; "g*"])) in
+  check "command-list-pattern"
+    (List.mem "get" g_names && List.mem "geoadd" g_names
+     && not (List.mem "set" g_names));
+  check "command-list-module-empty"
+    (Store.exec ["COMMAND"; "LIST"; "FILTERBY"; "MODULE"; "x"]
+     = Resp.Array (Some []));
+  check "command-getkeys"
+    (Store.exec ["COMMAND"; "GETKEYS"; "SET"; "k1"; "v"]
+     = Resp.Array (Some [Resp.Bulk (Some "k1")])
+     && Store.exec ["COMMAND"; "GETKEYS"; "DEL"; "a"; "b"]
+        = Resp.Array (Some [Resp.Bulk (Some "a"); Resp.Bulk (Some "b")]));
+  check "command-getkeysandflags"
+    (Store.exec ["COMMAND"; "GETKEYSANDFLAGS"; "GET"; "k1"]
+     = Resp.Array (Some [Resp.Array (Some [Resp.Bulk (Some "k1");
+         Resp.Array (Some [Resp.Bulk (Some "RO")])])]));
+  check "command-help"
+    (List.length (arr (Store.exec ["COMMAND"; "HELP"])) >= 10);
+  check "command-unknown-sub"
+    (match Store.exec ["COMMAND"; "NOSUCH"] with Resp.Error _ -> true | _ -> false));
+print_endline "redis tests OK"
