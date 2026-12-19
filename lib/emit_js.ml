@@ -34316,8 +34316,6 @@ let call_js ctx dst func args =
        | "sa_pty_pid" ->
            assign
              (Printf.sprintf "__pty_pid(%s, %s)" (arg 0) (arg 1))
-       | "sa_pty_master_fd" ->
-           assign (Printf.sprintf "__pty_master_fd(%s, %s)" (arg 0) (arg 1))
        | "sa_pty_kill" ->
            assign
              (Printf.sprintf "__pty_kill(%s, %s)" (arg 0) (arg 1))
