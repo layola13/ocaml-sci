@@ -2090,6 +2090,24 @@ let parse_call_args ctx args_text ~file ~lineno =
 (* unit 138: state-passing scan at top level (was depth/in_q/
    esc refs + go closure on every header/call paren match);
    branch order and state transitions identical *)
+(* unit 149: plain-run skips -- outside quotes only
+   quote/backslash/paren bytes change fmp state, inside only
+   the quote byte does (backslash does not escape in-quote
+   here, unlike ca_scan); run end state identical *)
+let rec fmp_skip_plain s n j =
+  if j < n then begin
+    let c = String.unsafe_get s j in
+    if c <> '"' && c <> '\\' && c <> '(' && c <> ')'
+    then fmp_skip_plain s n (j + 1)
+    else j
+  end
+  else j
+
+let rec fmp_skip_qrun s n j =
+  if j < n && String.unsafe_get s j <> '"' then
+    fmp_skip_qrun s n (j + 1)
+  else j
+
 let rec fmp_scan s n i depth in_q esc =
   if i >= n then None
   else
@@ -2097,17 +2115,31 @@ let rec fmp_scan s n i depth in_q esc =
     if esc then fmp_scan s n (i + 1) depth in_q false
     else if c = '\\' && not in_q then fmp_scan s n (i + 1) depth in_q true
     else if c = '"' then fmp_scan s n (i + 1) depth (not in_q) esc
-    else if not in_q && c = '(' then fmp_scan s n (i + 1) (depth + 1) in_q esc
-    else if not in_q && c = ')' then
+    else if in_q then
+      fmp_scan s n (fmp_skip_qrun s n (i + 1)) depth in_q esc
+    else if c = '(' then fmp_scan s n (i + 1) (depth + 1) in_q esc
+    else if c = ')' then
       if depth - 1 = 0 then Some i
       else fmp_scan s n (i + 1) (depth - 1) in_q esc
-    else fmp_scan s n (i + 1) depth in_q esc
+    else fmp_scan s n (fmp_skip_plain s n (i + 1)) depth in_q esc
 
 let find_matching_paren s open_idx =
   fmp_scan s (String.length s) open_idx 0 false false
 
 (* unit 137: paren scans at top level (was scan/jump closures
    allocated on every call) *)
+(* unit 149: plain-run skips -- outside quotes only
+   quote/paren bytes change pcr state (backslash plain),
+   inside only quote/backslash do; run end state identical *)
+let rec pcr_skip_plain s n j =
+  if j < n then begin
+    let c = String.unsafe_get s j in
+    if c <> '"' && c <> '(' && c <> ')' then
+      pcr_skip_plain s n (j + 1)
+    else j
+  end
+  else j
+
 let rec pcr_scan rhs n i in_q esc depth open_idx =
   if i >= n then (open_idx, None)
   else
@@ -2116,14 +2148,18 @@ let rec pcr_scan rhs n i in_q esc depth open_idx =
     else if c = '\\' && in_q then
       pcr_scan rhs n (i + 1) in_q true depth open_idx
     else if c = '"' then pcr_scan rhs n (i + 1) (not in_q) false depth open_idx
-    else if in_q then pcr_scan rhs n (i + 1) in_q false depth open_idx
+    else if in_q then
+      pcr_scan rhs n (ca_skip_qrun rhs n (i + 1)) in_q false depth
+        open_idx
     else if c = '(' then
       if open_idx < 0 then pcr_scan rhs n (i + 1) false false 1 i
       else pcr_scan rhs n (i + 1) false false (depth + 1) open_idx
     else if c = ')' && open_idx >= 0 then
       if depth = 1 then (open_idx, Some i)
       else pcr_scan rhs n (i + 1) false false (depth - 1) open_idx
-    else pcr_scan rhs n (i + 1) false false depth open_idx
+    else
+      pcr_scan rhs n (pcr_skip_plain rhs n (i + 1)) false false depth
+        open_idx
 
 let rec pcr_jump rhs i depth nested =
   match String.index_from_opt rhs i '(',
