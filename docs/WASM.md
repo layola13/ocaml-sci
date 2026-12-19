@@ -2464,3 +2464,98 @@ examples186 705,535B 哈希不变。普查
 1942/1942，test_wasm 76/76，缺口 0。
 契约项仍等裁决。详见
 RESULT-WASM-UNIT141.md。
+
+## unit142 自选热点
+
+定价：si classify 26.1（assign_op 8.8、
+assign_call 7.1）、963 collect_file 21.0
+（forbidden 7.1、read_split 6.4、
+macros 3.9、import_scan 2.6）。落地：
+util 分割扫描状态传递（sw_loop/soc_loop/
+stl_loop，去每调用 2-5 ref）、
+split_once_outside_quotes/strip_comment
+状态传递 soq_loop/sc_loop、contains
+ct_go/ct_eq、list 遍历 *_loop 顶层。
+累计 A/B 方向不一致噪声披露（si_check
+-2.1%/反序基线快 1.3%）。探针 28 例
+逐字同。examples186 705,535B 哈希不变。
+普查 1942/1942，test_wasm 76/76，缺口 0。
+契约项仍等裁决。详见
+RESULT-WASM-UNIT142.md。
+
+## unit143 自选热点
+
+定价：si classify 24.4（assign_call
+12.0）、963 collect_file 21.7
+（read_split 7.3、forbidden 7.0、
+macros 3.8、import_scan 2.6）。落地：
+trimmed_text 的 tt_cut plain-run 跳过
+（tt_plain/tt_skip_plain，非 /、引号、
+反斜杠字节整段一扫）、check_forbidden
+clean 段 class0/数字 run-skip
+（fb_skip_other/fb_digit_end）。累计
+A/B 963_check -6.1%/反序基线慢 1.1%
+方向一致、si_check -2.3%、si_build
+-1.7%。探针 30 例逐字同。examples186
+705,535B 哈希不变。普查 1942/1942，
+test_wasm 76/76，缺口 0。契约项仍等
+裁决。详见 RESULT-WASM-UNIT143.md。
+
+## unit144 自选热点
+
+定价：si classify 25.0（assign_call
+12.3 最大单项）、963 collect_file
+20.6（read_split 6.4、forbidden 6.8、
+macros 3.9、import_scan 2.6）。落地：
+parse_call_rhs 赋值路径免 trim
+（pretrimmed）、callee span 原地 ident
+校验、nested has_paren 免重扫；
+collect_file/collect_macros 融合缩进门
+（首个非 ws 字节 '@'/'[' 才进）。
+A/B si_check -1.5%/-1.0%、si_build
+-2.2%，963 方向不一致噪声披露。探针
+38 例逐字同。examples186 705,535B
+哈希不变。普查 1942/1942，
+test_wasm 76/76，缺口 0。契约项仍等
+裁决。详见 RESULT-WASM-UNIT144.md。
+
+## unit145 自选热点
+
+定价：si classify 28.4（assign_call
+15.5 最大单项）、963 collect_file
+14.4（read_split 7.6、forbidden 7.0、
+macros 4.5）。落地：ca_scan 与 arg
+build 融合（ca_scan_build，嵌套/引号
+args 原地 span build；定价例无此形态，
+平坦披露）；int 操作数 span 快路径
+（int_span_value，call 参免 sub+
+parse_value 全程，parse_value 内覆盖
+op 路径；cast/float/text fallthrough）。
+累计 A/B si_check -3.0%/反序基线慢
+3.2% 方向一致、si_build -2.6%、
+963_check -2.0%。探针 47 例逐字同。
+examples186 705,535B 哈希不变。普查
+1942/1942，test_wasm 76/76，缺口 0。
+契约项仍等裁决。详见
+RESULT-WASM-UNIT145.md。
+
+## unit146 自选热点
+
+定价：si classify 24.9（assign_call
+12.3 最大单项）、963 collect_file
+12.7（forbidden 6.9、read_split 6.6、
+macros 4.3）、materialize 6.1。
+落地：target_marker_of span 化 +
+首字节门（原每 '@'/'/' 行 trim
+拷贝）；materialize 单 segment
+walk（原双 marker 测试 + cons/rev
+全拷贝，末段共享 cons）；read
+split 扫描直喂 collect walk（原
+raw list cons+rev 后再 walk）。
+累计 A/B 963_check -6.3%/反序基线
+慢 6.9% 方向一致，si 方向不一致
+噪声披露。探针 48 例逐字同。
+examples186 705,535B 哈希不变。
+普查 1942/1942，test_wasm 76/76，
+缺口 0。契约项仍等裁决。详见
+RESULT-WASM-UNIT146.md。
