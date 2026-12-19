@@ -2199,7 +2199,9 @@ let parse_call_rhs ?known_indirect ?(pretrimmed = false) ctx rhs
      [rest] treated as escaped); [rest] began after kw+trim, so
      replicate by starting esc=true at the first non-ws index *)
   let start = ca_skip_ws rhs (String.length kw) (n - 1) in
-  let no_quote = String.index_opt rhs '"' = None in
+  (* unit 150: no quote can sit in [0, start) -- the keyword
+     matched at 0 and only ws follows it up to [start] *)
+  let no_quote = String.index_from_opt rhs start '"' = None in
   (* unit 133: [nested] = args span contains '(' (depth exceeded
      1 while matching; no-quote path only, where present '(' in
      parse_call_args_span is exactly that) -> skip its rescan *)
@@ -2526,11 +2528,12 @@ let rec fw_len_scan rhs n i =
    fw_eq_span/fw_starts_span calls per assignment line; a keyword
    whose first char differs can never match, so the result is
    identical) *)
-let is_special_fw rhs fw_len =
+(* unit 150: caller already computed is_call/is_indirect for the
+   call branch below; reuse instead of re-comparing spans *)
+let is_special_fw rhs fw_len is_call is_indirect =
   match rhs.[0] with
   | 'c' ->
-      fw_eq_span rhs 0 fw_len "call"
-      || fw_eq_span rhs 0 fw_len "call_indirect"
+      is_call || is_indirect
       || fw_eq_span rhs 0 fw_len "cmpxchg"
   | 'a' ->
       fw_eq_span rhs 0 fw_len "alloc"
@@ -2564,21 +2567,30 @@ let classify_assignment ctx ln lhs rhs =
   (* unit 121: no-comma lhs (the common case) skips the
      one-element list; [lhs_names] is [] then and only the
      comma paths (cmpxchg multi-dst, op arity) consult it *)
+  (* unit 150: find_assignment's fa_bounds already trimmed both
+     spans (same ws set as Util.trim), so the per-line re-trims
+     only rescanned both ends and returned the same strings *)
   let lhs_single =
-    if String.index_opt lhs ',' = None then Some (Util.trim lhs) else None
+    if String.index_opt lhs ',' = None then Some lhs else None
   in
   let lhs_names =
     match lhs_single with
     | Some _ -> []
     | None -> Util.map Util.trim (Util.split_on_char ',' lhs)
   in
-  let rhs = Util.trim rhs in
   (* unit 128: first word as a span of the trimmed rhs (was a
      substring copy per assignment line); the string is
      materialized only for op dispatch / trap messages.
      Special keywords are disjoint from op names (58 ops, max
      length 12), so special-shape lines skip the op hash. *)
   let fw_len = fw_len_scan rhs (String.length rhs) 0 in
+  (* unit 150: call-shape tests computed once (was fw_eq_span
+     "call"/"call_indirect" in is_special_fw, again in the call
+     branch condition, again for known_indirect, and again for
+     the body constructor); fw_eq_span is length-gated, so
+     non-call lines pay only the length compares *)
+  let is_call = fw_eq_span rhs 0 fw_len "call" in
+  let is_indirect = fw_eq_span rhs 0 fw_len "call_indirect" in
   let dst =
     if fw_eq_span rhs 0 fw_len "cmpxchg" then
       (match lhs_single with
@@ -2610,7 +2622,7 @@ let classify_assignment ctx ln lhs rhs =
   match
     (if fw_len > 12 || fw_len = 0
         || not (Util.is_ident_start rhs.[0])
-        || is_special_fw rhs fw_len
+        || is_special_fw rhs fw_len is_call is_indirect
      then None
      else parse_op_kind (String.sub rhs 0 fw_len))
   with
@@ -2695,12 +2707,12 @@ let classify_assignment ctx ln lhs rhs =
                 trap_at Trap.Forbidden_syntax ~file ~lineno
                   ~msg:(Printf.sprintf "op '%s' needs operands" (String.sub rhs 0 fw_len)) ())
   | _ ->
-  if fw_eq_span rhs 0 fw_len "call" || fw_eq_span rhs 0 fw_len "call_indirect" then begin
-    let (fnv, args, carried) = parse_call_rhs ~known_indirect:(fw_eq_span rhs 0 fw_len "call_indirect") ~pretrimmed:true ctx rhs ~file ~lineno in
+  if is_call || is_indirect then begin
+    let (fnv, args, carried) = parse_call_rhs ~known_indirect:is_indirect ~pretrimmed:true ctx rhs ~file ~lineno in
     match fnv with
     | Reg fname ->
         let body =
-          if fw_eq_span rhs 0 fw_len "call_indirect" then
+          if is_indirect then
             Call_indirect { dst = Some dst; fn = Reg fname; args; carried_sig = carried }
           else Call { dst = Some dst; func = fname; args }
         in
