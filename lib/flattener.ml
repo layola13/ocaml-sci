@@ -1088,6 +1088,30 @@ let collect_macros ctx lines =
 
 (* Integer literal with wrapping (mod 2^64) semantics so literals
    like 18446744073709551615 parse to their u64 bit pattern. *)
+(* unit 141: state-passing scan (was acc/ok/i refs + a [go]
+   closure per call; numeric operands on assign/op/call lines).
+   [pit_scan] returns None on the first non-digit (the ref loop
+   stopped there too); the caller still requires s.[i0] itself
+   to be a digit, exactly as the old has_digit check did. *)
+let rec pit_scan s n hex base i acc =
+  if i >= n then Some acc
+  else
+    let c = s.[i] in
+    if c = '_' then pit_scan s n hex base (i + 1) acc
+    else if c >= '0' && c <= '9' then
+      pit_scan s n hex base (i + 1)
+        (Int64.add (Int64.mul acc base)
+           (Int64.of_int (Char.code c - Char.code '0')))
+    else if hex && c >= 'a' && c <= 'f' then
+      pit_scan s n hex base (i + 1)
+        (Int64.add (Int64.mul acc base)
+           (Int64.of_int (10 + Char.code c - Char.code 'a')))
+    else if hex && c >= 'A' && c <= 'F' then
+      pit_scan s n hex base (i + 1)
+        (Int64.add (Int64.mul acc base)
+           (Int64.of_int (10 + Char.code c - Char.code 'A')))
+    else None
+
 let parse_int_token s =
   let s = Util.trim s in
   let n = String.length s in
@@ -1103,35 +1127,17 @@ let parse_int_token s =
     let i0 = if hex then start + 2 else start in
     if i0 >= n then None
     else begin
-      let acc = ref 0L in
-      let ok = ref true in
-      let i = ref i0 in
-      while !i < n && !ok do
-        let c = s.[!i] in
-        if c = '_' then ()
-        else begin
-          let digit =
-            if c >= '0' && c <= '9' then Some (Char.code c - Char.code '0')
-            else if hex && c >= 'a' && c <= 'f' then Some (10 + Char.code c - Char.code 'a')
-            else if hex && c >= 'A' && c <= 'F' then Some (10 + Char.code c - Char.code 'A')
-            else None
-          in
-          (match digit with
-           | Some d ->
-               acc := Int64.add (Int64.mul !acc base) (Int64.of_int d)
-           | None -> ok := false)
-        end;
-        incr i
-      done;
-      (* require at least one digit *)
+      (* require at least one digit, at i0 itself *)
+      let c0 = s.[i0] in
       let has_digit =
-        let go j =
-          j < n && (let c = s.[j] in (c >= '0' && c <= '9') || (hex && ((c>='a'&&c<='f')||(c>='A'&&c<='F'))))
-        in
-        go i0
+        (c0 >= '0' && c0 <= '9')
+        || (hex && ((c0 >= 'a' && c0 <= 'f') || (c0 >= 'A' && c0 <= 'F')))
       in
-      if !ok && has_digit then Some (if neg then Int64.neg !acc else !acc)
-      else None
+      if not has_digit then None
+      else
+        match pit_scan s n hex base i0 0L with
+        | Some acc -> Some (if neg then Int64.neg acc else acc)
+        | None -> None
     end
   end
 
@@ -1376,6 +1382,19 @@ let decode_escape_bytes ~file ~lineno s =
   done;
   Buffer.contents b
 
+(* unit 141: state-passing scan (was ok/any_digit refs per
+   call).  A bad char settles false at once (ok stayed false
+   in the ref loop); otherwise the result is any_digit. *)
+let rec iip_scan s n hex i any_digit =
+  if i >= n then any_digit
+  else
+    let c = s.[i] in
+    if c >= '0' && c <= '9' then iip_scan s n hex (i + 1) true
+    else if hex && ((c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) then
+      iip_scan s n hex (i + 1) true
+    else if c = '_' then iip_scan s n hex (i + 1) any_digit
+    else false
+
 let is_int_pattern s =
   let s = Util.trim s in
   let n = String.length s in
@@ -1390,19 +1409,7 @@ let is_int_pattern s =
       in
       let i0 = if hex then start + 2 else start in
       if i0 >= n then false
-      else begin
-        let ok = ref true in
-        let any_digit = ref false in
-        for i = i0 to n - 1 do
-          let c = s.[i] in
-          if c >= '0' && c <= '9' then any_digit := true
-          else if hex && ((c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) then
-            any_digit := true
-          else if c = '_' then ()
-          else ok := false
-        done;
-        !ok && !any_digit
-      end
+      else iip_scan s n hex i0 false
     end
   end
 
@@ -1440,6 +1447,29 @@ let rec pv_skip_sep tok n i =
 let rec pv_take_tok tok n i =
   if i < n && tok.[i] <> ' ' && tok.[i] <> '\t' && tok.[i] <> '\r'
   then pv_take_tok tok n (i + 1) else i
+
+(* unit 141: state-passing scan for the fused int-pattern
+   check in parse_value_atom (was acc/ok/any_digit refs per
+   numeric operand).  (None, _) = a bad char was seen (the
+   ref loop's ok=false); (Some acc, any) = clean scan. *)
+let rec pva_scan s n hex base i acc any_digit =
+  if i >= n then (Some acc, any_digit)
+  else
+    let c = s.[i] in
+    if c >= '0' && c <= '9' then
+      pva_scan s n hex base (i + 1)
+        (Int64.add (Int64.mul acc base)
+           (Int64.of_int (Char.code c - Char.code '0'))) true
+    else if hex && c >= 'a' && c <= 'f' then
+      pva_scan s n hex base (i + 1)
+        (Int64.add (Int64.mul acc base)
+           (Int64.of_int (10 + Char.code c - Char.code 'a'))) true
+    else if hex && c >= 'A' && c <= 'F' then
+      pva_scan s n hex base (i + 1)
+        (Int64.add (Int64.mul acc base)
+           (Int64.of_int (10 + Char.code c - Char.code 'A'))) true
+    else if c = '_' then pva_scan s n hex base (i + 1) acc any_digit
+    else (None, any_digit)
 
 let rec parse_value ctx tok ~file ~lineno =
   let tok = Util.trim tok in
@@ -1523,42 +1553,20 @@ and parse_value_atom ctx tok ~file ~lineno =
           if i0 >= n then None
           else begin
             let base = if hex then 16L else 10L in
-            let acc = ref 0L in
-            let ok = ref true in
-            let any_digit = ref false in
-            for i = i0 to n - 1 do
-              let c = s.[i] in
-              if c >= '0' && c <= '9' then begin
-                any_digit := true;
-                acc := Int64.add (Int64.mul !acc base)
-                         (Int64.of_int (Char.code c - Char.code '0'))
-              end
-              else if hex && c >= 'a' && c <= 'f' then begin
-                any_digit := true;
-                acc := Int64.add (Int64.mul !acc base)
-                         (Int64.of_int (10 + Char.code c - Char.code 'a'))
-              end
-              else if hex && c >= 'A' && c <= 'F' then begin
-                any_digit := true;
-                acc := Int64.add (Int64.mul !acc base)
-                         (Int64.of_int (10 + Char.code c - Char.code 'A'))
-              end
-              else if c = '_' then ()
-              else ok := false
-            done;
-            if !ok && !any_digit then
-              let c0 = s.[i0] in
-              let first_digit =
-                (c0 >= '0' && c0 <= '9')
-                || (hex && ((c0 >= 'a' && c0 <= 'f')
-                            || (c0 >= 'A' && c0 <= 'F')))
-              in
-              if first_digit then
-                Some (Imm (if neg then Int64.neg !acc else !acc))
-              else
-                trap_at Trap.Forbidden_syntax ~file ~lineno
-                  ~msg:(Printf.sprintf "bad integer literal '%s'" tok) ()
-            else None
+            (match pva_scan s n hex base i0 0L false with
+             | (Some acc, true) ->
+                 let c0 = s.[i0] in
+                 let first_digit =
+                   (c0 >= '0' && c0 <= '9')
+                   || (hex && ((c0 >= 'a' && c0 <= 'f')
+                               || (c0 >= 'A' && c0 <= 'F')))
+                 in
+                 if first_digit then
+                   Some (Imm (if neg then Int64.neg acc else acc))
+                 else
+                   trap_at Trap.Forbidden_syntax ~file ~lineno
+                     ~msg:(Printf.sprintf "bad integer literal '%s'" tok) ()
+             | _ -> None)
           end
         end
       end
