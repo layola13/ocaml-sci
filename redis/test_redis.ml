@@ -224,4 +224,82 @@ check "xsetid-omit-xadd-next" (Store.exec ["XADD";"xs3";"2000-1";"f";"c"]=Resp.B
 ignore(Store.exec ["XADD";"xs4";"1000-0";"f";"a"]);ignore(Store.exec ["XADD";"xs4";"1001-0";"f";"b"]);ignore(Store.exec ["XADD";"xs4";"1002-0";"f";"c"]);
 ignore(Store.exec ["XTRIM";"xs4";"MAXLEN";"1"]);
 check "xtrim-maxdeleted" (match Store.exec ["XINFO";"STREAM";"xs4"] with Resp.Array (Some [_;Resp.Int 1L;_;Resp.Bulk (Some "1002-0");_;Resp.Bulk (Some "1001-0");_;Resp.Int 3L;_;_;_;_])->true|_->false);
-check "xclaim" (match Store.exec ["XCLAIM";"xr";"g1";"c1";"0";"0-1"] with Resp.Array (Some _)->true|_->false);check "xclaim-justid" (match Store.exec ["XCLAIM";"xr";"g1";"c1";"0";"JUSTID"] with Resp.Array (Some _)->true|_->false);print_endline "redis tests OK"
+
+(* XCLAIM true semantics: PEL ownership, min-idle, FORCE/JUSTID/IDLE/TIME/
+   RETRYCOUNT/LASTID, vanished entries, NOGROUP/WRONGTYPE/syntax. *)
+ignore (Store.exec ["XADD";"xc";"1000-0";"f";"a"]);
+ignore (Store.exec ["XADD";"xc";"1001-0";"f";"b"]);
+ignore (Store.exec ["XADD";"xc";"1002-0";"f";"c"]);
+check "xgroup-create" (Store.exec ["XGROUP";"CREATE";"xc";"g1";"0"]=Resp.Simple "OK");
+check "xgroup-busygroup" (match Store.exec ["XGROUP";"CREATE";"xc";"g1";"0"] with Resp.Error e->String.length e>=9&&String.sub e 0 9="BUSYGROUP"|_->false);
+ignore (Store.exec ["XREADGROUP";"GROUP";"g1";"alice";"STREAMS";"xc";">"]);
+check "xpending-summary-consumers" (Store.exec ["XPENDING";"xc";"g1"]=
+  Resp.Array (Some [Resp.Int 3L;Resp.Bulk (Some "1000-0");Resp.Bulk (Some "1002-0");
+    Resp.Array (Some [Resp.Array (Some [Resp.Bulk (Some "alice");Resp.Int 3L])])]));
+check "xpending-extended" (match Store.exec ["XPENDING";"xc";"g1";"-";"+";"10"] with
+  Resp.Array (Some [Resp.Array (Some [Resp.Bulk (Some "1000-0");Resp.Bulk (Some "alice");Resp.Int idle;Resp.Int 1L]);_;_])->idle>=0L&&idle<60000L|_->false);
+check "xpending-extended-consumer-filter" (Store.exec ["XPENDING";"xc";"g1";"-";"+";"10";"bob"]=Resp.Array (Some []));
+check "xpending-range-count" (match Store.exec ["XPENDING";"xc";"g1";"1001-0";"+";"1"] with
+  Resp.Array (Some [Resp.Array (Some [Resp.Bulk (Some "1001-0");_;_;_])])->true|_->false);
+(* min-idle not met: nil element, ownership unchanged *)
+check "xclaim-minidle-blocks" (Store.exec ["XCLAIM";"xc";"g1";"bob";"3600000";"1000-0"]=Resp.Array (Some [Resp.Array None]));
+check "xclaim-minidle-owner-kept" (match Store.exec ["XPENDING";"xc";"g1";"-";"+";"1"] with
+  Resp.Array (Some [Resp.Array (Some [_;Resp.Bulk (Some "alice");_;Resp.Int 1L])])->true|_->false);
+(* successful claim transfers ownership, returns entry, bumps delivery count *)
+check "xclaim-transfer" (Store.exec ["XCLAIM";"xc";"g1";"bob";"0";"1000-0"]=
+  Resp.Array (Some [Resp.Array (Some [Resp.Bulk (Some "1000-0");Resp.Array (Some [Resp.Bulk (Some "f");Resp.Bulk (Some "a")])])]));
+check "xclaim-transfer-pending" (match Store.exec ["XPENDING";"xc";"g1";"-";"+";"10";"bob"] with
+  Resp.Array (Some [Resp.Array (Some [Resp.Bulk (Some "1000-0");Resp.Bulk (Some "bob");_;Resp.Int 2L])])->true|_->false);
+(* JUSTID: ids only, delivery count NOT bumped *)
+check "xclaim-justid" (Store.exec ["XCLAIM";"xc";"g1";"carol";"0";"1000-0";"JUSTID"]=
+  Resp.Array (Some [Resp.Bulk (Some "1000-0")]));
+check "xclaim-justid-retry-kept" (match Store.exec ["XPENDING";"xc";"g1";"-";"+";"10";"carol"] with
+  Resp.Array (Some [Resp.Array (Some [_;_;_;Resp.Int 2L])])->true|_->false);
+check "xclaim-justid-minidle-omits" (Store.exec ["XCLAIM";"xc";"g1";"dave";"3600000";"1000-0";"JUSTID"]=Resp.Array (Some []));
+(* IDLE backdates delivery so a later min-idle claim succeeds; idle is visible *)
+ignore (Store.exec ["XCLAIM";"xc";"g1";"carol";"0";"1000-0";"IDLE";"5000";"JUSTID"]);
+check "xclaim-idle-visible" (match Store.exec ["XPENDING";"xc";"g1";"IDLE";"4000";"-";"+";"10"] with
+  Resp.Array (Some [Resp.Array (Some [Resp.Bulk (Some "1000-0");_;Resp.Int idle;_])])->idle>=5000L|_->false);
+check "xclaim-after-idle" (Store.exec ["XCLAIM";"xc";"g1";"dave";"4000";"1000-0";"JUSTID"]=
+  Resp.Array (Some [Resp.Bulk (Some "1000-0")]));
+(* TIME sets absolute delivery time; RETRYCOUNT sets delivery count *)
+ignore (Store.exec ["XCLAIM";"xc";"g1";"dave";"0";"1000-0";"TIME";"1000";"RETRYCOUNT";"7";"JUSTID"]);
+check "xclaim-time-retrycount" (match Store.exec ["XPENDING";"xc";"g1";"-";"+";"1"] with
+  Resp.Array (Some [Resp.Array (Some [_;Resp.Bulk (Some "dave");Resp.Int idle;Resp.Int 7L])])->idle>1000000000L|_->false);
+(* non-pending entry: no claim without FORCE, claim with FORCE creates PEL *)
+check "xack-before-force" (Store.exec ["XACK";"xc";"g1";"1001-0"]=Resp.Int 1L);
+check "xclaim-nonpending-nil" (Store.exec ["XCLAIM";"xc";"g1";"erin";"0";"1001-0"]=Resp.Array (Some [Resp.Array None]));
+check "xclaim-force" (Store.exec ["XCLAIM";"xc";"g1";"erin";"0";"1001-0";"FORCE";"JUSTID"]=
+  Resp.Array (Some [Resp.Bulk (Some "1001-0")]));
+check "xclaim-force-pending" (match Store.exec ["XPENDING";"xc";"g1";"-";"+";"10";"erin"] with
+  Resp.Array (Some [Resp.Array (Some [_;_;_;Resp.Int 0L])])->true|_->false);
+(* FORCE on a non-existent entry creates nothing *)
+check "xclaim-force-missing" (Store.exec ["XCLAIM";"xc";"g1";"erin";"0";"9999-0";"FORCE";"JUSTID"]=Resp.Array (Some []));
+(* vanished (deleted) pending entry: nil + dropped from PEL *)
+ignore (Store.exec ["XDEL";"xc";"1002-0"]);
+check "xclaim-vanished-nil" (Store.exec ["XCLAIM";"xc";"g1";"erin";"0";"1002-0"]=Resp.Array (Some [Resp.Array None]));
+check "xclaim-vanished-dropped" (match Store.exec ["XPENDING";"xc";"g1"] with
+  Resp.Array (Some (Resp.Int 2L::_))->true|_->false);
+(* LASTID advances group last-delivered-id (visible via XINFO GROUPS), never rewinds *)
+ignore (Store.exec ["XCLAIM";"xc";"g1";"erin";"0";"1001-0";"JUSTID";"LASTID";"5000-0"]);
+check "xclaim-lastid" (match Store.exec ["XINFO";"GROUPS";"xc"] with
+  Resp.Array (Some [Resp.Array (Some [_;_;_;_;_;_;_;Resp.Bulk (Some "5000-0");_;_;_;_])])->true|_->false);
+ignore (Store.exec ["XCLAIM";"xc";"g1";"erin";"0";"1001-0";"JUSTID";"LASTID";"4000-0"]);
+check "xclaim-lastid-no-rewind" (match Store.exec ["XINFO";"GROUPS";"xc"] with
+  Resp.Array (Some [Resp.Array (Some [_;_;_;_;_;_;_;Resp.Bulk (Some "5000-0");_;_;_;_])])->true|_->false);
+(* multi-id claim preserves order with nil holes *)
+check "xclaim-multi" (Store.exec ["xclaim";"xc";"g1";"frank";"0";"1001-0";"9999-0";"1000-0";"justid"]=
+  Resp.Array (Some [Resp.Bulk (Some "1001-0");Resp.Bulk (Some "1000-0")]));
+(* errors *)
+check "xclaim-nogroup" (match Store.exec ["XCLAIM";"xc";"nope";"c";"0";"1000-0"] with Resp.Error e->String.length e>=7&&String.sub e 0 7="NOGROUP"|_->false);
+check "xclaim-nokey" (match Store.exec ["XCLAIM";"xc-nope";"g1";"c";"0";"1000-0"] with Resp.Error e->String.length e>=7&&String.sub e 0 7="NOGROUP"|_->false);
+ignore (Store.exec ["SET";"xc-str";"v"]);
+check "xclaim-wrongtype" (match Store.exec ["XCLAIM";"xc-str";"g1";"c";"0";"1000-0"] with Resp.Error e->String.length e>=9&&String.sub e 0 9="WRONGTYPE"|_->false);
+check "xclaim-no-ids-syntax" (match Store.exec ["XCLAIM";"xc";"g1";"c";"0";"JUSTID"] with Resp.Error _->true|_->false);
+check "xclaim-bad-id" (match Store.exec ["XCLAIM";"xc";"g1";"c";"0";"abc"] with Resp.Error _->true|_->false);
+check "xclaim-bad-minidle" (match Store.exec ["XCLAIM";"xc";"g1";"c";"x";"1000-0"] with Resp.Error _->true|_->false);
+check "xclaim-negative-minidle" (match Store.exec ["XCLAIM";"xc";"g1";"c";"-1";"1000-0"] with Resp.Error _->true|_->false);
+check "xclaim-bad-opt-value" (match Store.exec ["XCLAIM";"xc";"g1";"c";"0";"1000-0";"IDLE"] with Resp.Error _->true|_->false);
+check "xclaim-bad-retrycount" (match Store.exec ["XCLAIM";"xc";"g1";"c";"0";"1000-0";"RETRYCOUNT";"-2"] with Resp.Error _->true|_->false);
+check "xpending-nogroup" (match Store.exec ["XPENDING";"xc";"nope"] with Resp.Error e->String.length e>=7&&String.sub e 0 7="NOGROUP"|_->false);
+print_endline "redis tests OK"

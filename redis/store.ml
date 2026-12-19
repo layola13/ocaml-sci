@@ -22,6 +22,16 @@ let stream_meta_of k r = match Hashtbl.find_opt stream_meta k with
             let m = ref (last, Int64.of_int (List.length !r), (0L,0L)) in
             Hashtbl.replace stream_meta k m; m
 let groups:((string*string),string list ref)Hashtbl.t=Hashtbl.create 16
+(* PEL metadata per (key,group,id): (consumer, delivery-time-ms, delivery-count).
+   [groups] holds the ordered pending-id list; this holds ownership/idle/retry. *)
+let pel_meta:((string*string*string),(string*int64*int64))Hashtbl.t=Hashtbl.create 64
+(* Consumer-group last-delivered-id (XGROUP CREATE / XREADGROUP / XCLAIM LASTID). *)
+let group_last:((string*string),(int64*int64))Hashtbl.t=Hashtbl.create 16
+let now_ms () = Int64.of_float (Unix.gettimeofday () *. 1000.)
+let clear_groups k =
+  Hashtbl.filter_map_inplace (fun (kk,_) v -> if kk=k then None else Some v) groups;
+  Hashtbl.filter_map_inplace (fun (kk,_,_) v -> if kk=k then None else Some v) pel_meta;
+  Hashtbl.filter_map_inplace (fun (kk,_) v -> if kk=k then None else Some v) group_last
 let expiry:(string,float)Hashtbl.t=Hashtbl.create 64
 (* Per-hash-field expiry (HSETEX EX/PX/...): (key,field) -> deadline. *)
 let hexpiry:((string*string),float)Hashtbl.t=Hashtbl.create 64
@@ -29,10 +39,10 @@ let clear_hexpiry k = Hashtbl.filter_map_inplace (fun (kk,_) t -> if kk=k then N
 let purge_hexpiry k = (match Hashtbl.find_opt hashes k with Some h -> let now=Unix.gettimeofday() in Hashtbl.filter_map_inplace (fun (kk,f) t -> if kk=k && t<=now then (Hashtbl.remove h f; None) else Some t) hexpiry; if Hashtbl.length h=0 then (Hashtbl.remove hashes k; clear_hexpiry k) | None -> ())
 let watched:((string*string option) list) ref=ref []
 let tbl : (string,string) Hashtbl.t = Hashtbl.create 1024
-let expired k = match Hashtbl.find_opt expiry k with Some t when t <= Unix.gettimeofday() -> Hashtbl.remove tbl k; Hashtbl.remove hashes k; Hashtbl.remove lists k; Hashtbl.remove sets k; Hashtbl.remove zsets k; Hashtbl.remove hlls k; Hashtbl.remove streams k; Hashtbl.remove stream_meta k; Hashtbl.remove expiry k; clear_hexpiry k; true | _ -> false
+let expired k = match Hashtbl.find_opt expiry k with Some t when t <= Unix.gettimeofday() -> Hashtbl.remove tbl k; Hashtbl.remove hashes k; Hashtbl.remove lists k; Hashtbl.remove sets k; Hashtbl.remove zsets k; Hashtbl.remove hlls k; Hashtbl.remove streams k; Hashtbl.remove stream_meta k; clear_groups k; Hashtbl.remove expiry k; clear_hexpiry k; true | _ -> false
 let wrong="WRONGTYPE Operation against a key holding the wrong kind of value"
 let exists k = Hashtbl.mem tbl k || Hashtbl.mem hashes k || Hashtbl.mem lists k || Hashtbl.mem sets k || Hashtbl.mem zsets k || Hashtbl.mem hlls k || Hashtbl.mem streams k
-let remove_all k = Hashtbl.remove tbl k; Hashtbl.remove hashes k; Hashtbl.remove lists k; Hashtbl.remove sets k; Hashtbl.remove zsets k; Hashtbl.remove hlls k; Hashtbl.remove streams k; Hashtbl.remove stream_meta k; Hashtbl.remove expiry k; clear_hexpiry k
+let remove_all k = Hashtbl.remove tbl k; Hashtbl.remove hashes k; Hashtbl.remove lists k; Hashtbl.remove sets k; Hashtbl.remove zsets k; Hashtbl.remove hlls k; Hashtbl.remove streams k; Hashtbl.remove stream_meta k; clear_groups k; Hashtbl.remove expiry k; clear_hexpiry k
 (* Redis GEO: members live in a zset whose score is the 52-bit geohash
    (26 bits longitude interleaved with 26 bits latitude). *)
 let geo_lat_min = -85.05112878
@@ -82,7 +92,149 @@ let copy_entry a b =
   (match Hashtbl.find_opt stream_meta a with Some m -> Hashtbl.replace stream_meta b (ref !m) | None -> ());
   (match Hashtbl.find_opt expiry a with Some t -> Hashtbl.replace expiry b t | None -> ());
   Hashtbl.iter (fun (kk,f) t -> if kk=a then Hashtbl.replace hexpiry (b,f) t) hexpiry
-let xpending k g = let pel=(match Hashtbl.find_opt groups (k,g) with Some r -> !r | None -> []) in Resp.Array (Some [Resp.Int (Int64.of_int (List.length pel));Resp.Bulk (List.nth_opt pel 0);Resp.Bulk (List.nth_opt (List.rev pel) 0);Resp.Array (Some [])])
+let nogroup k g cmd = Resp.Error (Printf.sprintf "NOGROUP No such key '%s' or consumer group '%s' in %s command" k g cmd)
+let pel_entry k g id = Hashtbl.find_opt pel_meta (k,g,id)
+let xpending k g rest =
+  if exists k && not (Hashtbl.mem streams k) then Resp.Error wrong
+  else match Hashtbl.find_opt groups (k,g) with
+  | None -> nogroup k g "XPENDING"
+  | Some pel ->
+    let now = now_ms () in
+    let meta id = match pel_entry k g id with Some m -> m | None -> ("", now, 1L) in
+    (match rest with
+     | [] ->
+       let counts = Hashtbl.create 8 in
+       List.iter (fun id -> let (c,_,_) = meta id in
+         Hashtbl.replace counts c (1 + (match Hashtbl.find_opt counts c with Some n -> n | None -> 0))) !pel;
+       let consumers = Hashtbl.fold (fun c n acc -> (c,n)::acc) counts [] |> List.sort compare in
+       Resp.Array (Some [Resp.Int (Int64.of_int (List.length !pel));
+         Resp.Bulk (List.nth_opt !pel 0);
+         Resp.Bulk (List.nth_opt (List.rev !pel) 0);
+         Resp.Array (Some (List.map (fun (c,n) -> Resp.Array (Some [Resp.Bulk (Some c); Resp.Int (Int64.of_int n)])) consumers))])
+     | _ ->
+       (* XPENDING key group [IDLE min-idle] start end count [consumer] *)
+       let idle_min, rest = match rest with
+         | x::v::tl when String.uppercase_ascii x="IDLE" ->
+           (match Int64.of_string_opt v with Some n when n>=0L -> (Some n, tl) | _ -> (Some (-1L), tl))
+         | _ -> (None, rest) in
+       (match idle_min, rest with
+        | Some (-1L), _ -> Resp.Error "ERR value is not an integer or out of range"
+        | _, start::finish::count::extra ->
+          let parse_bound excl s =
+            if s="-" then Some ((0L,0L), false)
+            else if s="+" then Some ((Int64.max_int,Int64.max_int), false)
+            else if String.length s>1 && s.[0]='(' then
+              (match parse_stream_id (String.sub s 1 (String.length s-1)) with Some id -> Some (id, true) | None -> None)
+            else (match parse_stream_id s with Some id -> Some (id, excl) | None -> None) in
+          (match parse_bound false start, parse_bound false finish, Int64.of_string_opt count, extra with
+           | Some (lo,lo_ex), Some (hi,hi_ex), Some cnt, ([]|[_]) when cnt>=0L ->
+             let consumer = match extra with [c] -> Some c | _ -> None in
+             let rows = List.filter_map (fun id ->
+               match parse_stream_id id with
+               | None -> None
+               | Some pid ->
+                 if (if lo_ex then pid>lo else pid>=lo) && (if hi_ex then pid<hi else pid<=hi) then
+                   let (c,delivered,retry) = meta id in
+                   let idle = max 0L (Int64.sub now delivered) in
+                   if (match idle_min with Some m -> idle>=m | None -> true)
+                      && (match consumer with Some cc -> cc=c | None -> true)
+                   then Some (Resp.Array (Some [Resp.Bulk (Some id); Resp.Bulk (Some c); Resp.Int idle; Resp.Int retry]))
+                   else None
+                 else None) !pel in
+             Resp.Array (Some (List.filteri (fun i _ -> Int64.of_int i < cnt) rows))
+           | _ -> Resp.Error "ERR syntax error")
+        | _ -> Resp.Error "ERR syntax error"))
+(* XCLAIM key group consumer min-idle-time id [id ...]
+     [IDLE ms] [TIME unix-ms] [RETRYCOUNT count] [FORCE] [JUSTID] [LASTID lastid]
+   Transfers PEL ownership only when the entry has been idle at least
+   min-idle-time; FORCE creates a PEL entry for an existing stream entry
+   that is not pending. JUSTID returns ids only and does not bump the
+   delivery count. Entries that vanished from the stream are dropped
+   from the PEL and reported as nil (omitted under JUSTID). *)
+let xclaim k g consumer min_idle_s rest =
+  if exists k && not (Hashtbl.mem streams k) then Resp.Error wrong
+  else match Hashtbl.find_opt streams k, Hashtbl.find_opt groups (k,g) with
+  | _, None -> nogroup k g "XCLAIM"
+  | None, Some _ -> nogroup k g "XCLAIM"
+  | Some stream, Some pel ->
+    (match Int64.of_string_opt min_idle_s with
+     | None -> Resp.Error "ERR value is not an integer or out of range"
+     | Some min_idle when min_idle < 0L -> Resp.Error "ERR min-idle-time must be non-negative"
+     | Some min_idle ->
+       let rec parse ids idle time retry force justid lastid = function
+         | [] -> Ok (List.rev ids, idle, time, retry, force, justid, lastid)
+         | x::v::tl when String.uppercase_ascii x="IDLE" ->
+           (match Int64.of_string_opt v with
+            | Some n when n>=0L -> parse ids (Some n) None retry force justid lastid tl
+            | Some _ -> Error "ERR IDLE time must be non-negative"
+            | None -> Error "ERR value is not an integer or out of range")
+         | x::v::tl when String.uppercase_ascii x="TIME" ->
+           (match Int64.of_string_opt v with
+            | Some n when n>=0L -> parse ids None (Some n) retry force justid lastid tl
+            | Some _ -> Error "ERR TIME must be non-negative"
+            | None -> Error "ERR value is not an integer or out of range")
+         | x::v::tl when String.uppercase_ascii x="RETRYCOUNT" ->
+           (match Int64.of_string_opt v with
+            | Some n when n>=0L -> parse ids idle time (Some n) force justid lastid tl
+            | Some _ -> Error "ERR RETRYCOUNT must be non-negative"
+            | None -> Error "ERR value is not an integer or out of range")
+         | x::v::tl when String.uppercase_ascii x="LASTID" ->
+           (match parse_stream_id v with
+            | Some id -> parse ids idle time retry force justid (Some id) tl
+            | None -> Error "ERR Invalid stream ID specified as stream command argument")
+         | x::tl when String.uppercase_ascii x="FORCE" -> parse ids idle time retry true justid lastid tl
+         | x::tl when String.uppercase_ascii x="JUSTID" -> parse ids idle time retry force true lastid tl
+         | x::_ when List.mem (String.uppercase_ascii x) ["IDLE";"TIME";"RETRYCOUNT";"LASTID"] ->
+           Error "ERR syntax error"
+         | x::tl ->
+           (match parse_stream_id x with
+            | Some pid -> parse ((x,pid)::ids) idle time retry force justid lastid tl
+            | None -> Error "ERR Invalid stream ID specified as stream command argument") in
+       (match parse [] None None None false false None rest with
+        | Error e -> Resp.Error e
+        | Ok ([], _, _, _, _, _, _) -> Resp.Error "ERR syntax error"
+        | Ok (ids, idle_opt, time_opt, retry_opt, force, justid, lastid_opt) ->
+          (match lastid_opt with
+           | Some lid ->
+             let cur = match Hashtbl.find_opt group_last (k,g) with Some c -> c | None -> (0L,0L) in
+             if lid > cur then Hashtbl.replace group_last (k,g) lid
+           | None -> ());
+          let now = now_ms () in
+          let delivery = match time_opt, idle_opt with
+            | Some t, _ -> t
+            | None, Some idle -> Int64.sub now idle
+            | None, None -> now in
+          let results = List.map (fun (_raw,pid) ->
+            let id = fmt_stream_id pid in
+            let entry = List.find_opt (fun (eid,_) -> eid=pid) !stream in
+            match pel_entry k g id with
+            | None when not force -> None
+            | Some (_,delivered,_) when Int64.sub now delivered < min_idle -> None
+            | pel_opt ->
+              (match entry with
+               | None ->
+                 (* Vanished entry: drop from PEL, report nil. *)
+                 pel := List.filter (fun x -> x<>id) !pel;
+                 Hashtbl.remove pel_meta (k,g,id);
+                 None
+               | Some (_,fields) ->
+                 let retry = match retry_opt, pel_opt with
+                   | Some n, _ -> n
+                   | None, Some (_,_,old) -> if justid then old else Int64.succ old
+                   | None, None -> if justid then 0L else 1L in
+                 if not (List.mem id !pel) then
+                   pel := List.sort (fun a b ->
+                     match parse_stream_id a, parse_stream_id b with
+                     | Some x, Some y -> compare x y | _ -> compare a b) (id :: !pel);
+                 Hashtbl.replace pel_meta (k,g,id) (consumer, delivery, retry);
+                 Some (id, fields))) ids in
+          if justid then
+            Resp.Array (Some (List.filter_map (function Some (id,_) -> Some (Resp.Bulk (Some id)) | None -> None) results))
+          else
+            Resp.Array (Some (List.map (function
+              | Some (id,fields) -> Resp.Array (Some [Resp.Bulk (Some id);
+                  Resp.Array (Some (List.map (fun x -> Resp.Bulk (Some x)) fields))])
+              | None -> Resp.Array None) results))))
 let xread args = match args with _::"STREAMS"::k::last::_ -> (match Hashtbl.find_opt streams k with Some r -> let entries=List.filter (fun ((ms,seq),_) -> Printf.sprintf "%Ld-%Ld" ms seq > last) !r in if entries=[] then Resp.Array None else Resp.Array (Some [Resp.Array (Some [Resp.Bulk (Some k);Resp.Array (Some (List.map (fun ((ms,seq),f)->Resp.Array (Some [Resp.Bulk (Some (Printf.sprintf "%Ld-%Ld" ms seq));Resp.Array (Some (List.map (fun x->Resp.Bulk (Some x)) f))])) entries))])]) | None -> Resp.Array None) | _ -> Resp.Array None
 let exec args = (match args with _::k::_ -> ignore (expired k); purge_hexpiry k | _ -> ()); match List.map String.uppercase_ascii args, args with
  | "PING"::_, _ -> Resp.Simple "PONG"
@@ -628,7 +780,7 @@ let exec args = (match args with _::k::_ -> ignore (expired k); purge_hexpiry k 
    let collect tbl a = Hashtbl.fold (fun k _ a -> k::a) tbl a in
    let all = collect tbl (collect hashes (collect lists (collect sets (collect zsets (collect hlls (collect streams [])))))) in
    (match all with [] -> Resp.Bulk None | _ -> Resp.Bulk (Some (List.nth all (Random.int (List.length all)))))
- | ("FLUSHDB"|"FLUSHALL")::_, _::rest -> (match List.map String.uppercase_ascii rest with []|["ASYNC"]|["SYNC"]->Hashtbl.clear tbl; Hashtbl.clear hashes; Hashtbl.clear lists; Hashtbl.clear sets; Hashtbl.clear zsets; Hashtbl.clear hlls; Hashtbl.clear streams; Hashtbl.clear stream_meta; Hashtbl.clear expiry; Hashtbl.clear hexpiry; Resp.Simple "OK" | _->Resp.Error ("ERR syntax error"))
+ | ("FLUSHDB"|"FLUSHALL")::_, _::rest -> (match List.map String.uppercase_ascii rest with []|["ASYNC"]|["SYNC"]->Hashtbl.clear tbl; Hashtbl.clear hashes; Hashtbl.clear lists; Hashtbl.clear sets; Hashtbl.clear zsets; Hashtbl.clear hlls; Hashtbl.clear streams; Hashtbl.clear stream_meta; Hashtbl.clear groups; Hashtbl.clear pel_meta; Hashtbl.clear group_last; Hashtbl.clear expiry; Hashtbl.clear hexpiry; Resp.Simple "OK" | _->Resp.Error ("ERR syntax error"))
  | "UNLINK"::_, _::ks -> Resp.Int (Int64.of_int (List.fold_left (fun a k->if Hashtbl.mem tbl k then (Hashtbl.remove tbl k;a+1) else a) 0 ks))
  | "TOUCH"::_, _::ks -> Resp.Int (Int64.of_int (List.fold_left (fun a k->if Hashtbl.mem tbl k then a+1 else a) 0 ks))
  | "DUMP"::_, _::k::_ -> Resp.Bulk (Hashtbl.find_opt tbl k)
@@ -1171,14 +1323,40 @@ let exec args = (match args with _::k::_ -> ignore (expired k); purge_hexpiry k 
  | "XTRIM"::_, _::k::rest -> (match Hashtbl.find_opt streams k,rest with Some r,["MAXLEN";n]|Some r,["MAXLEN";"=";n]|Some r,["MAXLEN";"~";n]->let keep=int_of_string n in let before=List.length !r in if before>keep then (let dropped=List.filteri (fun i _->i<before-keep) !r in r:=List.filteri (fun i _->i>=before-keep) !r; let meta=stream_meta_of k r in let (l,ea,md)= !meta in let md=List.fold_left (fun acc (id,_)->max acc id) md dropped in meta:=(l,ea,md));Resp.Int (Int64.of_int (before-List.length !r))|_->Resp.Int 0L)
  | "XDEL"::_, _::k::ids -> (match Hashtbl.find_opt streams k with None->Resp.Int 0L|Some r->let before=List.length !r in let dropped=List.filter (fun (id,_)->List.mem (fmt_stream_id id) ids) !r in r:=List.filter (fun (id,_)->not (List.mem (fmt_stream_id id) ids)) !r; let meta=stream_meta_of k r in let (l,ea,md)= !meta in let md=List.fold_left (fun acc (id,_)->max acc id) md dropped in meta:=(l,ea,md);Resp.Int (Int64.of_int (before-List.length !r)))
  | "XINFO"::"STREAM"::_, _::_::k::_ -> (match Hashtbl.find_opt streams k with Some r -> let (last_id,entries_added,max_deleted)= !(stream_meta_of k r) in let entry_resp = function (id,f) -> Resp.Array (Some [Resp.Bulk (Some (fmt_stream_id id));Resp.Array (Some (List.map (fun x->Resp.Bulk (Some x)) f))]) in Resp.Array (Some [Resp.Bulk (Some "length");Resp.Int (Int64.of_int (List.length !r));Resp.Bulk (Some "last-generated-id");Resp.Bulk (Some (fmt_stream_id last_id));Resp.Bulk (Some "max-deleted-entry-id");Resp.Bulk (Some (fmt_stream_id max_deleted));Resp.Bulk (Some "entries-added");Resp.Int entries_added;Resp.Bulk (Some "first-entry");(match !r with e::_ -> entry_resp e | [] -> Resp.Bulk None);Resp.Bulk (Some "last-entry");(match List.rev !r with e::_ -> entry_resp e | [] -> Resp.Bulk None)]) | None -> Resp.Error "ERR no such key")
+ | "XINFO"::"GROUPS"::_, _::_::k::_ ->
+   if exists k && not (Hashtbl.mem streams k) then Resp.Error wrong
+   else if not (Hashtbl.mem streams k) then Resp.Error "ERR no such key"
+   else let gs = Hashtbl.fold (fun (kk,g) pel acc -> if kk=k then (g,pel)::acc else acc) groups [] |> List.sort compare in
+     Resp.Array (Some (List.map (fun (g,pel) ->
+       let consumers = Hashtbl.create 4 in
+       List.iter (fun id -> match pel_entry k g id with Some (c,_,_) -> Hashtbl.replace consumers c () | None -> ()) !pel;
+       Resp.Array (Some [Resp.Bulk (Some "name"); Resp.Bulk (Some g);
+         Resp.Bulk (Some "consumers"); Resp.Int (Int64.of_int (Hashtbl.length consumers));
+         Resp.Bulk (Some "pending"); Resp.Int (Int64.of_int (List.length !pel));
+         Resp.Bulk (Some "last-delivered-id");
+         Resp.Bulk (Some (fmt_stream_id (match Hashtbl.find_opt group_last (k,g) with Some id -> id | None -> (0L,0L))));
+         Resp.Bulk (Some "entries-read"); Resp.Bulk None;
+         Resp.Bulk (Some "lag"); Resp.Bulk None])) gs))
  | "XINFO"::_, _ -> Resp.Array (Some [])
- | "XGROUP"::"CREATE"::_, _::_::k::g::_ -> Hashtbl.replace groups (k,g) (ref []);Resp.Simple "OK"
- | "XGROUP"::"DESTROY"::_, _::_::k::g::_ -> Resp.Int (if Hashtbl.mem groups (k,g) then (Hashtbl.remove groups (k,g);1L) else 0L)
+ | "XGROUP"::"CREATE"::_, _::_::k::g::id::rest ->
+   if exists k && not (Hashtbl.mem streams k) then Resp.Error wrong
+   else if Hashtbl.mem groups (k,g) then Resp.Error "BUSYGROUP Consumer Group name already exists"
+   else if not (Hashtbl.mem streams k) && not (List.exists (fun x -> String.uppercase_ascii x="MKSTREAM") rest)
+     then Resp.Error "ERR The XGROUP subcommand requires the key to exist. Note that for CREATE you may want to use the MKSTREAM option to create an empty stream automatically."
+   else (if not (Hashtbl.mem streams k) then (Hashtbl.replace streams k (ref []); ignore (stream_meta_of k (Hashtbl.find streams k)));
+     let last = if id="$" then (match Hashtbl.find_opt streams k with Some r -> (match List.rev !r with (eid,_)::_ -> eid | [] -> (0L,0L)) | None -> (0L,0L))
+       else match parse_stream_id id with Some pid -> pid | None -> (0L,0L) in
+     Hashtbl.replace groups (k,g) (ref []);
+     Hashtbl.replace group_last (k,g) last;
+     Resp.Simple "OK")
+ | "XGROUP"::"DESTROY"::_, _::_::k::g::_ -> Resp.Int (if Hashtbl.mem groups (k,g) then (Hashtbl.remove groups (k,g); Hashtbl.remove group_last (k,g); Hashtbl.filter_map_inplace (fun (kk,gg,_) v -> if kk=k && gg=g then None else Some v) pel_meta;1L) else 0L)
  | "XGROUP"::_, _ -> Resp.Simple "OK"
- | "XPENDING"::_, _::k::g::_ -> xpending k g
- | "XACK"::_, _::k::g::ids -> (match Hashtbl.find_opt groups (k,g) with None->Resp.Int 0L|Some r->let b=List.length !r in r:=List.filter (fun id->not (List.mem id ids)) !r;Resp.Int (Int64.of_int (b-List.length !r)))
+ | "XPENDING"::_, _::k::g::rest -> xpending k g rest
+ | "XPENDING"::_, _ -> Resp.Error "ERR wrong number of arguments for 'xpending' command"
+ | "XACK"::_, _::k::g::ids -> (match Hashtbl.find_opt groups (k,g) with None->Resp.Int 0L|Some r->let acked=List.filter (fun id->List.mem id ids) !r in r:=List.filter (fun id->not (List.mem id ids)) !r; List.iter (fun id->Hashtbl.remove pel_meta (k,g,id)) acked; Resp.Int (Int64.of_int (List.length acked)))
  | "XAUTOCLAIM"::_, _ -> Resp.Array (Some [Resp.Bulk (Some "0-0");Resp.Array (Some []);Resp.Array (Some [])])
- | "XCLAIM"::_, _::k::g::_::_::ids -> (match Hashtbl.find_opt streams k,Hashtbl.find_opt groups (k,g) with Some r,Some _ -> if List.mem "JUSTID" ids then Resp.Array (Some (List.map (fun id -> Resp.Bulk (Some id)) (List.filter (fun id -> List.exists (fun ((ms,seq),_) -> Printf.sprintf "%Ld-%Ld" ms seq = id) !r) ids))) else Resp.Array (Some (List.filter_map (fun id -> match List.find_opt (fun ((ms,seq),_) -> Printf.sprintf "%Ld-%Ld" ms seq = id) !r with Some ((ms,seq),f) -> Some (Resp.Array (Some [Resp.Bulk (Some (Printf.sprintf "%Ld-%Ld" ms seq));Resp.Array (Some (List.map (fun x -> Resp.Bulk (Some x)) f))])) | None -> None) ids)) | _ -> Resp.Array (Some []))
+ | "XCLAIM"::_, _::k::g::consumer::min_idle::rest -> xclaim k g consumer min_idle rest
+ | "XCLAIM"::_, _ -> Resp.Error "ERR wrong number of arguments for 'xclaim' command"
  | "XSETID"::_, _::k::ids::rest ->
    if exists k && not (Hashtbl.mem streams k) then Resp.Error wrong
    else (match Hashtbl.find_opt streams k with
@@ -1226,7 +1404,7 @@ let exec args = (match args with _::k::_ -> ignore (expired k); purge_hexpiry k 
  | "DISCARD"::_, _ -> Resp.Simple "OK"
  | "WATCH"::_, _::ks -> watched:=List.map (fun k->(k,Hashtbl.find_opt tbl k)) ks;Resp.Simple "OK"
  | "UNWATCH"::_, _ -> watched:=[];Resp.Simple "OK"
- | "XREADGROUP"::_, args -> (match args with _::"GROUP"::g::_::"STREAMS"::k::">"::_ -> (match Hashtbl.find_opt streams k,Hashtbl.find_opt groups (k,g) with Some r,Some pel->let ids=List.map (fun ((ms,seq),_)->Printf.sprintf "%Ld-%Ld" ms seq) !r in pel:=ids;Resp.Array (Some [Resp.Array (Some [Resp.Bulk (Some k);Resp.Array (Some (List.map (fun ((ms,seq),f)->Resp.Array (Some [Resp.Bulk (Some (Printf.sprintf "%Ld-%Ld" ms seq));Resp.Array (Some (List.map (fun x->Resp.Bulk (Some x)) f))])) !r))])])|_->Resp.Array None)|_->Resp.Array None)
+ | "XREADGROUP"::_, args -> (match args with _::"GROUP"::g::consumer::"STREAMS"::k::">"::_ -> (match Hashtbl.find_opt streams k,Hashtbl.find_opt groups (k,g) with Some r,Some pel->let last=match Hashtbl.find_opt group_last (k,g) with Some id->id|None->(0L,0L) in let fresh=List.filter (fun (eid,_)->eid>last) !r in let now=now_ms () in List.iter (fun (eid,_)->let id=fmt_stream_id eid in if not (List.mem id !pel) then pel:=!pel@[id]; Hashtbl.replace pel_meta (k,g,id) (consumer,now,1L)) fresh; (match List.rev fresh with (eid,_)::_ -> Hashtbl.replace group_last (k,g) eid | [] -> ()); let r=ref fresh in Resp.Array (Some [Resp.Array (Some [Resp.Bulk (Some k);Resp.Array (Some (List.map (fun ((ms,seq),f)->Resp.Array (Some [Resp.Bulk (Some (Printf.sprintf "%Ld-%Ld" ms seq));Resp.Array (Some (List.map (fun x->Resp.Bulk (Some x)) f))])) !r))])])|_->Resp.Array None)|_->Resp.Array None)
  | "SETEX"::_, _::k::sec::v::_ -> remove_all k;Hashtbl.replace tbl k v;Hashtbl.replace expiry k (Unix.gettimeofday()+.float_of_string sec);Resp.Simple "OK"
  | "PSETEX"::_, _::k::ms::v::_ -> remove_all k;Hashtbl.replace tbl k v;Hashtbl.replace expiry k (Unix.gettimeofday()+.float_of_string ms/.1000.);Resp.Simple "OK"
  | "MSETNX"::_, _::rest -> let rec pairs=function k::v::t->(k,v)::pairs t|_->[] in let ps=pairs rest in if List.exists (fun (k,_)->exists k) ps then Resp.Int 0L else (List.iter (fun (k,v)->Hashtbl.replace tbl k v) ps;Resp.Int 1L)
