@@ -453,6 +453,10 @@ let client_info_string ~id ~name ~age ~idle ~sub ~psub ~multi =
   Printf.sprintf
     "id=%d addr=127.0.0.1:0 laddr=127.0.0.1:6379 fd=0 name=%s age=%d idle=%d flags=N db=0 sub=%d psub=%d ssub=0 multi=%d qbuf=0 qbuf-free=0 argv-mem=0 multi-mem=0 rbs=1024 rbp=0 obl=0 oll=0 omem=0 tot-mem=0 events=r cmd=client user=default redir=-1 resp=2 lib-name= lib-ver="
     id (match name with Some n -> n | None -> "") age idle sub psub multi
+(* Set once the conn registry exists (below); CLIENT LIST in exec_main
+   delegates here so the global path lists real connections too. *)
+let client_list_hook : (string list -> Resp.value) ref =
+  ref (fun _ -> Resp.Bulk (Some ""))
 let exec_main args = (match args with _::k::_ -> ignore (expired k); purge_hexpiry k | _ -> ()); match List.map String.uppercase_ascii args, args with
  | "PING"::_, [_] -> Resp.Simple "PONG"
  | "PING"::_, [_; v] -> Resp.Bulk (Some v)
@@ -992,6 +996,7 @@ let exec_main args = (match args with _::k::_ -> ignore (expired k); purge_hexpi
       ~age:(int_of_float (Unix.gettimeofday () -. server_start)) ~idle:0
       ~sub:(List.length default_pubsub_client.pc_subs)
       ~psub:(List.length default_pubsub_client.pc_psubs) ~multi:(-1)))
+ | "CLIENT"::"LIST"::_, _:: _::rest -> !client_list_hook rest
  | "CLIENT"::_, _ -> Resp.Simple "OK"
  | "HSCAN"::_, _::k::_ -> Resp.Array (Some [Resp.Bulk (Some "0"); Resp.Array (Some (match Hashtbl.find_opt hashes k with Some h->Hashtbl.fold (fun f v a->Resp.Bulk (Some v)::Resp.Bulk (Some f)::a) h []|None->[]))])
  | "SSCAN"::_, _::k::_ -> Resp.Array (Some [Resp.Bulk (Some "0"); Resp.Array (Some (match Hashtbl.find_opt sets k with Some h->Hashtbl.fold (fun v _ a->Resp.Bulk (Some v)::a) h []|None->[]))])
@@ -2151,11 +2156,51 @@ let exec_main args = (match args with _::k::_ -> ignore (expired k); purge_hexpi
  | [], _ -> Resp.Error "ERR empty command"
 let exec args = match pubsub_exec default_pubsub_client args with Some r -> r | None -> exec_main args
 type conn={mutable in_multi:bool;mutable queue:string list list;mutable watched:((string*string option) list);pc:pubsub_client;mutable cname:string option;created:float;mutable last:float}
-let make_conn ()=let now=Unix.gettimeofday () in {in_multi=false;queue=[];watched=[];pc=make_pubsub_client ();cname=None;created=now;last=now}
+let conns : (int, conn) Hashtbl.t = Hashtbl.create 16
+let make_conn ()=let now=Unix.gettimeofday () in let c={in_multi=false;queue=[];watched=[];pc=make_pubsub_client ();cname=None;created=now;last=now} in Hashtbl.replace conns c.pc.pc_id c; c
+let client_list args =
+  (* CLIENT LIST [TYPE normal|master|replica|pubsub] [ID id [id ...]] *)
+  let rec parse ty ids = function
+    | [] -> Ok (ty, ids)
+    | x :: v :: rest when String.uppercase_ascii x = "TYPE" ->
+      (match String.lowercase_ascii v with
+       | ("normal" | "master" | "replica" | "pubsub") as t -> parse (Some t) ids rest
+       | _ -> Error "ERR syntax error")
+    | x :: rest when String.uppercase_ascii x = "ID" ->
+      let rec take_ids acc = function
+        | [] -> Ok (List.rev acc, [])
+        | (y :: _) as l when String.uppercase_ascii y = "TYPE" -> Ok (List.rev acc, l)
+        | y :: r -> (match int_of_string_opt y with
+                     | Some i -> take_ids (i :: acc) r
+                     | None -> Error "ERR syntax error") in
+      (match take_ids [] rest with
+       | Ok (new_ids, rest') -> parse ty (ids @ new_ids) rest'
+       | Error e -> Error e)
+    | _ -> Error "ERR syntax error" in
+  match parse None [] args with
+  | Error e -> Resp.Error e
+  | Ok (ty, ids) ->
+    let now = Unix.gettimeofday () in
+    let cs = Hashtbl.fold (fun _ c acc -> c :: acc) conns []
+             |> List.sort (fun a b -> compare a.pc.pc_id b.pc.pc_id)
+             |> List.filter (fun c ->
+                  (ids = [] || List.mem c.pc.pc_id ids)
+                  && (match ty with
+                      | None | Some "normal" -> true
+                      | Some "pubsub" -> c.pc.pc_subs <> [] || c.pc.pc_psubs <> []
+                      | Some _ -> false)) in
+    Resp.Bulk (Some (String.concat "" (List.map (fun c ->
+      client_info_string ~id:c.pc.pc_id ~name:c.cname
+        ~age:(int_of_float (now -. c.created))
+        ~idle:(int_of_float (now -. c.last))
+        ~sub:(List.length c.pc.pc_subs) ~psub:(List.length c.pc.pc_psubs)
+        ~multi:(if c.in_multi then List.length c.queue else -1) ^ "\n") cs)))
+let () = client_list_hook := client_list
 let drain_conn c = let q=c.pc.pc_queue in c.pc.pc_queue<-[]; q
 let close_conn c =
   c.pc.pc_subs<-[]; c.pc.pc_psubs<-[]; c.pc.pc_queue<-[];
-  Hashtbl.remove pubsub_clients c.pc.pc_id
+  Hashtbl.remove pubsub_clients c.pc.pc_id;
+  Hashtbl.remove conns c.pc.pc_id
 let exec_conn c args=
  let now=Unix.gettimeofday () in
  let idle=int_of_float (now -. c.last) in
@@ -2175,4 +2220,5 @@ let exec_conn c args=
       ~name:c.cname ~age:(int_of_float (now -. c.created)) ~idle
       ~sub:(List.length c.pc.pc_subs) ~psub:(List.length c.pc.pc_psubs)
       ~multi:(if c.in_multi then List.length c.queue else -1)))
+ |"CLIENT"::"LIST"::_ -> (match args with _::_::rest -> client_list rest | _ -> client_list [])
  |_ -> (match pubsub_exec c.pc args with Some r -> r | None -> exec_main args)
