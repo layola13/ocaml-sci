@@ -2625,7 +2625,7 @@ let core2_externs =
 let libc_externs =
   [ "malloc"; "realloc"; "free"; "memcpy"; "memmove"; "memset";
     "memcmp"; "strlen"; "printf"; "exit"; "_exit"; "_Exit"; "abort";
-    "calloc"; "putchar"; "fprintf"; "fwrite"; "fflush"; "snprintf";
+    "calloc"; "putchar"; "puts"; "fprintf"; "fwrite"; "fflush"; "snprintf";
     "atoi"; "strtod"; "fopen"; "fclose"; "fread"; "time";
     (* env/os helper calls: getenv/fgets/strchr/strncmp and the
        POSIX getlogin/readlink/getcwd/chdir (guarded includes);
@@ -2877,6 +2877,20 @@ let emit_c (m : module_) : string =
      form; a natural narrow C definition leaves the high 32\n\
      bits undefined.  Builtin externs are static and\n\
      cannot be overridden. */";
+  (* const backing (residual-close eval 2+3): large repeat
+     consts live in writable BSS filled once, unlike small
+     consts in .rodata; and without @main on a non-GNU
+     compiler nothing fills them before the first SA call,
+     so raw reads see zeros.  Spell both in the header. *)
+  emit
+    "/* const backing: a large repeat @const lives in\n\
+     writable BSS filled once at startup (small consts are\n\
+     .rodata); the backing is writable, but a raw write is\n\
+     undefined -- checked accesses go through the const\n\
+     shadow.  With no @main on a non-GNU compiler there is\n\
+     no constructor fill: make an SA call (registry path)\n\
+     before any raw read of a large const, or it reads as\n\
+     zero. */";
   let declared_core =
     List.filter
       (fun s ->

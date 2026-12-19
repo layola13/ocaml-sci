@@ -470043,6 +470043,292 @@ L_N:
     call @sa_print_bytes(&ERR_MSG, 4)
     return 1
 |}) 0 "ok\n";
+  (* resweep19 combo: large repeat BSS fill readback
+     (repeat:8192 first/mid/last byte + trailing NUL,
+     small repeat:4 byte; 5 checks, expectations verified
+     both ends ok). *)
+  run_case "sweep_combo_resweep19" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@const BIG = repeat:8192 of 'C'
+@const S4 = repeat:4 of 'B'
+@main() -> i32:
+L_E:
+    bp = &BIG
+    b0 = load bp+0 as u8
+    bm = load bp+4096 as u8
+    bl = load bp+8191 as u8
+    bn = load bp+8192 as u8
+    sp = &S4
+    sb = load sp+3 as u8
+    k1 = eq b0, 67
+    k2 = eq bm, 67
+    k3 = eq bl, 67
+    k4 = eq bn, 0
+    k5 = eq sb, 66
+    s1 = add k1, k2
+    s2 = add s1, k3
+    s3 = add s2, k4
+    s = add s3, k5
+    ok = eq s, 5
+    !b0
+    !bm
+    !bl
+    !bn
+    !sb
+    !k1
+    !k2
+    !k3
+    !k4
+    !k5
+    !s1
+    !s2
+    !s3
+    !s
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+  (* resweep20 combo: const backing header-note segment
+     changed emit text only; large repeat:16384 BSS fill
+     readback (first/mid/last byte + trailing NUL), small
+     repeat:3 and utf8 const bytes; 6 checks, expectations
+     verified both ends ok). *)
+  run_case "sweep_combo_resweep20" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@const BIG = repeat:16384 of 'D'
+@const S3 = repeat:3 of 'E'
+@const U = utf8:"F"
+@main() -> i32:
+L_E:
+    bp = &BIG
+    b0 = load bp+0 as u8
+    bm = load bp+8192 as u8
+    bl = load bp+16383 as u8
+    bn = load bp+16384 as u8
+    sp = &S3
+    sb = load sp+2 as u8
+    up = &U
+    ub = load up+0 as u8
+    k1 = eq b0, 68
+    k2 = eq bm, 68
+    k3 = eq bl, 68
+    k4 = eq bn, 0
+    k5 = eq sb, 69
+    k6 = eq ub, 70
+    s1 = add k1, k2
+    s2 = add s1, k3
+    s3 = add s2, k4
+    s4 = add s3, k5
+    s = add s4, k6
+    ok = eq s, 6
+    !b0
+    !bm
+    !bl
+    !bn
+    !sb
+    !ub
+    !k1
+    !k2
+    !k3
+    !k4
+    !k5
+    !k6
+    !s1
+    !s2
+    !s3
+    !s4
+    !s
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+  (* resweep21 combo: inventory/demos-eval segments changed
+     no code; large repeat:32768 BSS fill readback
+     (first/mid/last byte + trailing NUL), small repeat:5
+     and utf8 const bytes; 6 checks, expectations verified
+     both ends ok). *)
+  run_case "sweep_combo_resweep21" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@const BIG = repeat:32768 of 'G'
+@const S5 = repeat:5 of 'H'
+@const U = utf8:"I"
+@main() -> i32:
+L_E:
+    bp = &BIG
+    b0 = load bp+0 as u8
+    bm = load bp+16384 as u8
+    bl = load bp+32767 as u8
+    bn = load bp+32768 as u8
+    sp = &S5
+    sb = load sp+4 as u8
+    up = &U
+    ub = load up+0 as u8
+    k1 = eq b0, 71
+    k2 = eq bm, 71
+    k3 = eq bl, 71
+    k4 = eq bn, 0
+    k5 = eq sb, 72
+    k6 = eq ub, 73
+    s1 = add k1, k2
+    s2 = add s1, k3
+    s3 = add s2, k4
+    s4 = add s3, k5
+    s = add s4, k6
+    ok = eq s, 6
+    !b0
+    !bm
+    !bl
+    !bn
+    !sb
+    !ub
+    !k1
+    !k2
+    !k3
+    !k4
+    !k5
+    !k6
+    !s1
+    !s2
+    !s3
+    !s4
+    !s
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+  run_case "sweep_combo_resweep22" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@extern printf(&fmt: ptr, ...) -> i32
+@const BIG = repeat:65536 of 'J'
+@const S6 = repeat:6 of 'K'
+@const U = utf8:"L"
+@const FMT = utf8:"v=%d s=%s\n"
+@const STR = utf8:"hi"
+@main() -> i32:
+L_E:
+    bp = &BIG
+    b0 = load bp+0 as u8
+    bm = load bp+32768 as u8
+    bl = load bp+65535 as u8
+    bn = load bp+65536 as u8
+    sp = &S6
+    sb = load sp+5 as u8
+    up = &U
+    ub = load up+0 as u8
+    k1 = eq b0, 74
+    k2 = eq bm, 74
+    k3 = eq bl, 74
+    k4 = eq bn, 0
+    k5 = eq sb, 75
+    k6 = eq ub, 76
+    s1 = add k1, k2
+    s2 = add s1, k3
+    s3 = add s2, k4
+    s4 = add s3, k5
+    s = add s4, k6
+    ok = eq s, 6
+    !b0
+    !bm
+    !bl
+    !bn
+    !sb
+    !ub
+    !k1
+    !k2
+    !k3
+    !k4
+    !k5
+    !k6
+    !s1
+    !s2
+    !s3
+    !s4
+    !s
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    r = call @printf(&FMT, 5050, &STR)
+    !r
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "v=5050 s=hi\nok\n";
+  (* printf subset (printf-eval option A): interpreter printf/
+     fflush/putchar/puts mirror libc; %n and unknown conversions
+     fail loudly.  Expectations differential-checked vs glibc. *)
+  expect_run "interp printf subset"
+    {|@extern printf(&fmt: ptr, ...) -> i32
+@extern fflush(&f: ptr) -> i32
+@extern putchar(c: i32) -> i32
+@extern puts(&s: ptr) -> i32
+@const F1 = utf8:"v=%d s=%s c=%c x=%x f=%.2f %%\n"
+@const F2 = utf8:"[%5d][%-5d|][%05d][%+d][% d][%u][%o][%#x][%#o]\n"
+@const F3 = utf8:"hd=%hd hhd=%hhd d=%d ld=%ld lld=%lld\n"
+@const F4 = utf8:"[%.2s][%*d][%.*f][%e][%g][%a]\n"
+@const F5 = utf8:"ret=%d\n"
+@const STR = utf8:"hi"
+@const HELLO = utf8:"hello"
+@main() -> i32:
+L_E:
+    r = call @printf(&F1, 5050, &STR, 65, 255, 1.5)
+    !r
+    n = sub 0, 42
+    r = call @printf(&F2, 42, 42, n, 42, 42, 4294967295, 8, 255, 8)
+    !r
+    !n
+    r = call @printf(&F3, 70000, 300, 4294967295, 5000000000, 5000000000)
+    !r
+    r = call @printf(&F4, &HELLO, 6, 42, 2, 1.5, 12345.678, 0.00001234, 1.5)
+    !r
+    r = call @printf(&F1, 5050, &STR, 65, 255, 1.5)
+    q = call @printf(&F5, r)
+    !q
+    !r
+    r = call @putchar(65)
+    !r
+    r = call @puts(&STR)
+    !r
+    r = call @fflush(&STR)
+    !r
+    return 0
+|} 0
+    "v=5050 s=hi c=A x=ff f=1.50 %\n\
+     [   42][42   |][-0042][+42][ 42][4294967295][10][0xff][010]\n\
+     hd=4464 hhd=44 d=-1 ld=5000000000 lld=5000000000\n\
+     [he][    42][1.50][1.234568e+04][1.234e-05][0x1.8p+0]\n\
+     v=5050 s=hi c=A x=ff f=1.50 %\nret=30\nAhi\n";
+  check "interp printf %n/unknown loud"
+    (let loud src =
+       try
+         ignore (run_str src);
+         false
+       with Interp.Runtime_error _ -> true
+     in
+     loud
+       "@extern printf(&fmt: ptr, ...) -> i32\n\
+        @const F = utf8:\"%n\\n\"\n\
+        @main() -> i32:\nL_E:\n    r = call @printf(&F, 0)\n    !r\n    return 0\n"
+     && loud
+          "@extern printf(&fmt: ptr, ...) -> i32\n\
+           @const F = utf8:\"%q\\n\"\n\
+           @main() -> i32:\nL_E:\n    r = call @printf(&F, 1)\n    !r\n    return 0\n");
   (* fd/parse_float mirror (abort-sentinel eval found 4 names
      outside the ruled stub families): fd_open/fd_read/fd_close
      constant 3/3/0 ignoring args, sa_parse_float trim +
@@ -471424,6 +471710,18 @@ L_END:
           "uint64_t sa_fmt_buffer_len(uint64_t sa_p0);"
      && contains narrow_core_c
           "uint64_t sa_fmt_buffer_free(uint64_t sa_p0);");
+  (* residual-close eval 2+3: header notes large-repeat BSS
+     backing is writable (raw libc write undefined) and a
+     no-main non-GNU TU must reach SA/registry before raw
+     reads of large consts *)
+  check "emit_c const backing header note"
+    (contains pure_c "large repeat"
+     && contains pure_c "backing is writable"
+     && contains pure_c "raw write is"
+     && contains pure_c "undefined -- checked"
+     && contains pure_c "no @main"
+     && contains pure_c "non-GNU"
+     && contains pure_c "before any raw read");
   check "emit_c merge zext diff bits fails loudly"
     (emit_fails
        "@f(c: i64) -> i64:\nL_E:\n    p = alloc 8\n\

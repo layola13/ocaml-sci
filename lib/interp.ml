@@ -18051,6 +18051,379 @@ let tls_pem_validate pem =
   loop 0 0
 
 
+(* printf subset (printf-eval option A): interpreter mirror of the
+   libc printf/fflush/putchar/puts direct-link set in emit_c, so
+   printf programs keep the interpreter as referee.  Conversions
+   d/i/u/x/X/o/c/s/p/f/F/e/E/g/G/a/A/%% with flags -+ #0',
+   width/precision (literal or star), lengths hh/h/l/ll/z/j/t (q=ll).
+   %n, positional parameters, long double, wide c/s and unknown
+   conversions fail loudly; width/precision/total output are
+   capped.  %s/%p null mirror glibc "(null)"/"(nil)"; %p prints
+   the interpreter's encoded pointer, so addresses are not
+   comparable across backends. *)
+let printf_cstr it v =
+  if is_null v then None
+  else
+    match decode_ptr it v with
+    | None -> raise (Runtime_error "printf: expected string pointer")
+    | Some (b, off) ->
+        let bytes = block_bytes it (b, off) in
+        if Int64.compare off 0L < 0
+           || Int64.compare off (Int64.of_int (max_block_bytes ())) > 0
+        then raise (Runtime_error "printf: string pointer out of bounds");
+        (* interpreter slack model: bytes past a live block read as
+           zero, so a string running to the block end is terminated
+           there (@const blocks carry no trailing NUL) *)
+        let start = Int64.to_int off in
+        if start >= Bytes.length bytes then Some ""
+        else begin
+          let limit = min (Bytes.length bytes) (start + 1048576) in
+          let i = ref start in
+          while !i < limit && Bytes.get bytes !i <> '\000' do incr i done;
+          if !i >= limit && limit < Bytes.length bytes then
+            raise (Runtime_error "printf: unterminated string");
+          Some (Bytes.sub_string bytes start (!i - start))
+        end
+
+let printf_pad ~width ~left ~zero ~prefix body =
+  let len = String.length body in
+  if len >= width then body
+  else if left then body ^ String.make (width - len) ' '
+  else if zero then
+    String.sub body 0 prefix
+    ^ String.make (width - len) '0'
+    ^ String.sub body prefix (len - prefix)
+  else String.make (width - len) ' ' ^ body
+
+let interp_printf it args =
+  let idx = ref 1 in
+  let next () =
+    if !idx < List.length args then begin
+      let v = List.nth args !idx in
+      incr idx;
+      v
+    end
+    else raise (Runtime_error "printf: missing argument")
+  in
+  let fmt =
+    match printf_cstr it (List.hd args) with
+    | Some s -> s
+    | None -> raise (Runtime_error "printf: null format")
+  in
+  let out = Buffer.create 256 in
+  let emit s =
+    Buffer.add_string out s;
+    if Buffer.length out > 16777216 then
+      raise (Runtime_error "printf: output too large")
+  in
+  let cap_check what n =
+    if n > 1000000 then
+      raise (Runtime_error ("printf: " ^ what ^ " too large"))
+  in
+  let n = String.length fmt in
+  let i = ref 0 in
+  while !i < n do
+    let c = fmt.[!i] in
+    if c <> '%' then begin
+      Buffer.add_char out c;
+      incr i
+    end
+    else begin
+      incr i;
+      if !i >= n then
+        raise (Runtime_error "printf: trailing % in format");
+      let flag_left = ref false in
+      let flag_plus = ref false in
+      let flag_space = ref false in
+      let flag_alt = ref false in
+      let flag_zero = ref false in
+      let scanning = ref true in
+      while !scanning && !i < n do
+        (match fmt.[!i] with
+         | '-' -> flag_left := true; incr i
+         | '+' -> flag_plus := true; incr i
+         | ' ' -> flag_space := true; incr i
+         | '#' -> flag_alt := true; incr i
+         | '0' -> flag_zero := true; incr i
+         | '\'' -> incr i (* grouping: C locale is a no-op *)
+         | 'I' ->
+             raise (Runtime_error "printf: unsupported flag 'I'")
+         | _ -> scanning := false)
+      done;
+      let width = ref 0 in
+      if !i < n && fmt.[!i] = '*' then begin
+        incr i;
+        let w = Int64.to_int (Int64.logand (to_int64 (next ())) 0xFFFFFFFFL) in
+        let w = if w >= 0x80000000 then w - 0x100000000 else w in
+        if w < 0 then begin
+          flag_left := true;
+          width := -w
+        end
+        else width := w;
+        cap_check "width" !width
+      end
+      else begin
+        let w = ref 0 in
+        while !i < n && fmt.[!i] >= '0' && fmt.[!i] <= '9' do
+          w := (!w * 10) + (Char.code fmt.[!i] - 48);
+          cap_check "width" !w;
+          incr i
+        done;
+        width := !w
+      end;
+      if !i < n && fmt.[!i] = '$' then
+        raise (Runtime_error "printf: positional parameters unsupported");
+      let prec = ref None in
+      if !i < n && fmt.[!i] = '.' then begin
+        incr i;
+        if !i < n && fmt.[!i] = '*' then begin
+          incr i;
+          let p = Int64.to_int (Int64.logand (to_int64 (next ())) 0xFFFFFFFFL) in
+          let p = if p >= 0x80000000 then p - 0x100000000 else p in
+          if p >= 0 then begin
+            cap_check "precision" p;
+            prec := Some p
+          end
+        end
+        else begin
+          let p = ref 0 in
+          while !i < n && fmt.[!i] >= '0' && fmt.[!i] <= '9' do
+            p := (!p * 10) + (Char.code fmt.[!i] - 48);
+            cap_check "precision" !p;
+            incr i
+          done;
+          prec := Some !p
+        end
+      end;
+      let length = ref `Int in
+      if !i < n then begin
+        match fmt.[!i] with
+        | 'h' ->
+            incr i;
+            if !i < n && fmt.[!i] = 'h' then begin
+              incr i;
+              length := `Char
+            end
+            else length := `Short
+        | 'l' ->
+            incr i;
+            if !i < n && fmt.[!i] = 'l' then begin
+              incr i;
+              length := `LongLong
+            end
+            else length := `Long
+        | 'z' | 'j' | 't' -> incr i; length := `LongLong
+        | 'q' -> incr i; length := `LongLong
+        | 'L' ->
+            raise (Runtime_error "printf: long double unsupported")
+        | _ -> ()
+      end;
+      if !i >= n then
+        raise (Runtime_error "printf: trailing % in format");
+      let conv = fmt.[!i] in
+      incr i;
+      let bits =
+        match !length with
+        | `Char -> 8
+        | `Short -> 16
+        | `Int -> 32
+        | `Long | `LongLong -> 64
+      in
+      (match conv with
+       | '%' -> emit "%" (* glibc ignores width/flags for %% *)
+       | 'n' ->
+           raise (Runtime_error "printf: %n unsupported")
+       | 'd' | 'i' | 'u' | 'x' | 'X' | 'o' ->
+           let signed = conv = 'd' || conv = 'i' in
+           let base =
+             match conv with 'x' | 'X' -> 16 | 'o' -> 8 | _ -> 10
+           in
+           let raw = to_int64 (next ()) in
+           let masked = mask_for_bits bits raw in
+           let negative =
+             signed
+             && Int64.logand masked (Int64.shift_left 1L (bits - 1)) <> 0L
+           in
+           let magnitude =
+             if negative then
+               if bits = 64 then Int64.neg masked
+               else Int64.sub (Int64.shift_left 1L bits) masked
+             else masked
+           in
+           let digits =
+             if magnitude = 0L then
+               (match !prec with Some 0 -> "" | _ -> "0")
+             else begin
+               let buf = Buffer.create 24 in
+               let v = ref magnitude in
+               while !v <> 0L do
+                 let d =
+                   Int64.to_int
+                     (Int64.unsigned_rem !v (Int64.of_int base))
+                 in
+                 Buffer.add_char buf
+                   (if d < 10 then Char.chr (48 + d)
+                    else Char.chr ((if conv = 'X' then 55 else 87) + d));
+                 v := Int64.unsigned_div !v (Int64.of_int base)
+               done;
+               let s = Buffer.contents buf in
+               let rev = Bytes.create (String.length s) in
+               for k = 0 to String.length s - 1 do
+                 Bytes.set rev k s.[String.length s - 1 - k]
+               done;
+               Bytes.to_string rev
+             end
+           in
+           let digits =
+             match !prec with
+             | Some p when String.length digits < p ->
+                 String.make (p - String.length digits) '0' ^ digits
+             | _ -> digits
+           in
+           let prefix =
+             if !flag_alt && (conv = 'x' || conv = 'X')
+                && magnitude <> 0L
+             then if conv = 'X' then "0X" else "0x"
+             else if !flag_alt && conv = 'o'
+                     && (digits = ""
+                         || digits.[0] <> '0')
+             then "0"
+             else ""
+           in
+           let sign =
+             if negative then "-"
+             else if signed && !flag_plus then "+"
+             else if signed && !flag_space then " "
+             else ""
+           in
+           let body = sign ^ prefix ^ digits in
+           emit
+             (printf_pad ~width:!width ~left:!flag_left
+                ~zero:(!flag_zero && !prec = None)
+                ~prefix:(String.length sign + String.length prefix)
+                body)
+       | 'c' ->
+           if !length <> `Int then
+             raise (Runtime_error "printf: wide %lc unsupported");
+           let byte =
+             Char.chr (Int64.to_int (Int64.logand (to_int64 (next ())) 0xFFL))
+           in
+           emit (printf_pad ~width:!width ~left:!flag_left ~zero:false
+                   ~prefix:0 (String.make 1 byte))
+       | 's' ->
+           if !length <> `Int then
+             raise (Runtime_error "printf: wide %ls unsupported");
+           let s =
+             match printf_cstr it (next ()) with
+             | Some s -> s
+             | None ->
+                 (match !prec with
+                  | Some p when p < 6 -> ""
+                  | _ -> "(null)")
+           in
+           let s =
+             match !prec with
+             | Some p when String.length s > p -> String.sub s 0 p
+             | _ -> s
+           in
+           emit (printf_pad ~width:!width ~left:!flag_left ~zero:false
+                   ~prefix:0 s)
+       | 'p' ->
+           let v = next () in
+           let (body, prefix) =
+             if is_null v then ("(nil)", 0)
+             else begin
+               let raw = to_int64 v in
+               let digits = Printf.sprintf "%Lx" raw in
+               let digits =
+                 match !prec with
+                 | Some p when String.length digits < p ->
+                     String.make (p - String.length digits) '0' ^ digits
+                 | _ -> digits
+               in
+               let sign =
+                 if !flag_plus then "+"
+                 else if !flag_space then " "
+                 else ""
+               in
+               (sign ^ "0x" ^ digits, String.length sign + 2)
+             end
+           in
+           emit (printf_pad ~width:!width ~left:!flag_left
+                   ~zero:(!flag_zero && !prec = None && body <> "(nil)")
+                   ~prefix body)
+       | 'f' | 'F' | 'e' | 'E' | 'g' | 'G' | 'a' | 'A' ->
+           if !length <> `Int && !length <> `Long then
+             raise (Runtime_error "printf: bad length for float");
+           let f = to_float (next ()) in
+           let upper = conv = 'F' || conv = 'E' || conv = 'G' || conv = 'A' in
+           let body =
+             if not (Float.is_finite f) then begin
+               let word =
+                 if Float.is_nan f then if upper then "NAN" else "nan"
+                 else if upper then "INF" else "inf"
+               in
+               let sign =
+                 if Float.sign_bit f then "-"
+                 else if !flag_plus then "+"
+                 else if !flag_space then " "
+                 else ""
+               in
+               sign ^ word
+             end
+             else begin
+               let ocaml_conv =
+                 match conv with 'a' -> 'h' | 'A' -> 'H' | c -> c
+               in
+               let spec =
+                 "%"
+                 ^ (if !flag_alt then "#" else "")
+                 ^ (match !prec with
+                    | Some p -> "." ^ string_of_int p
+                    | None -> "")
+                 ^ String.make 1 ocaml_conv
+               in
+               let body0 =
+                 Printf.sprintf (Scanf.format_from_string spec "%f") f
+               in
+               let body0 =
+                 if !flag_alt && not (String.contains body0 '.') then begin
+                   let cut = ref (String.length body0) in
+                   String.iteri
+                     (fun k ch ->
+                        if (ch = 'e' || ch = 'E' || ch = 'p' || ch = 'P')
+                           && k < !cut
+                        then cut := k)
+                     body0;
+                   String.sub body0 0 !cut ^ "."
+                   ^ String.sub body0 !cut (String.length body0 - !cut)
+                 end
+                 else body0
+               in
+               if String.length body0 > 0 && body0.[0] = '-' then body0
+               else if !flag_plus then "+" ^ body0
+               else if !flag_space then " " ^ body0
+               else body0
+             end
+           in
+           let sign_len =
+             if String.length body > 0
+                && (body.[0] = '-' || body.[0] = '+' || body.[0] = ' ')
+             then 1 else 0
+           in
+           emit (printf_pad ~width:!width ~left:!flag_left
+                   ~zero:(!flag_zero && Float.is_finite f)
+                   ~prefix:sign_len body)
+       | _ ->
+           raise
+             (Runtime_error
+                (Printf.sprintf "printf: unsupported conversion '%%%c'"
+                   conv)))
+    end
+  done;
+  it.stdout_cb (Buffer.contents out);
+  VInt (Int64.of_int (Buffer.length out))
+
 let rec exec it fsig args =
   it.depth := !(it.depth) + 1;
   if !(it.depth) > 1024 then begin
@@ -24292,6 +24665,22 @@ and call_builtin it name args =
            done;
            VInt (Int64.of_int (!i - start))
        | _ -> raise (Runtime_error "strlen expects a pointer"))
+  | "printf" ->
+      ignore (need 0);
+      interp_printf it args
+  | "fflush" ->
+      ignore (need 0);
+      VInt 0L
+  | "putchar" ->
+      let b = Int64.to_int (Int64.logand (to_int64 (need 0)) 0xFFL) in
+      it.stdout_cb (String.make 1 (Char.chr b));
+      VInt (Int64.of_int b)
+  | "puts" ->
+      (match printf_cstr it (need 0) with
+       | Some s ->
+           it.stdout_cb (s ^ "\n");
+           VInt (Int64.of_int (String.length s + 1))
+       | None -> raise (Runtime_error "puts: null string"))
   | "sa_math_floor" -> VFloat (floor (to_float (need 0)))
   | "sa_math_ceil" -> VFloat (ceil (to_float (need 0)))
   | "sa_math_sqrt" -> VFloat (sqrt (to_float (need 0)))
