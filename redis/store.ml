@@ -1068,7 +1068,7 @@ let acl_categories : (string * string list) list =
       "function|load"; "function|restore"; "function|stats"; "info"; "keys"; "lrange";
       "memory|doctor"; "memory|malloc-stats";
       "memory|purge"; "memory|stats"; "memory|usage"; "mget"; "mset";
-      "pubsub|channels"; "scan"; "sdiff"; "sinter"; "smembers";
+      "pubsub|channels"; "scan"; "script|help"; "sdiff"; "sinter"; "smembers";
       "sort"; "sscan"; "sunion"; "xinfo"; "xrange"; "xread"; "xrevrange";
       "zrange"; "zscan"; "zunion"]);
     ("blocking", ["brpoplpush"; "xread"; "xreadgroup"]);
@@ -1088,7 +1088,7 @@ let acl_categories : (string * string list) list =
      ["fcall"; "fcall_ro"; "function|delete"; "function|dump";
       "function|flush"; "function|help"; "function|kill";
       "function|list"; "function|load"; "function|restore";
-      "function|stats"]) ]
+      "function|stats"; "script|help"]) ]
 let acl_cat args =
   let bulk_list xs =
     Resp.Array (Some (List.map (fun x -> Resp.Bulk (Some x)) xs)) in
@@ -1437,8 +1437,8 @@ let acl_log args =
    registry; DUMP serializes every library's code into one payload
    that RESTORE parses back (FLUSH/APPEND/REPLACE modes).  FCALL
    executes the registered callbacks with the Lua interpreter
-   below; KILL reports NOTBUSY, as Redis does when nothing is
-   running (scripts here run to completion synchronously). *)
+   below; KILL terminates the running function (NOTBUSY when none
+   is running, UNKILLABLE once it has written). *)
 type fn_library = {
   fl_name : string;
   fl_engine : string;
@@ -1446,6 +1446,24 @@ type fn_library = {
   fl_functions : (string * string list * string option) list;
 }
 let fn_libraries : (string, fn_library) Hashtbl.t = Hashtbl.create 8
+(* The function currently executing (FCALL/FCALL_RO), if any.
+   FUNCTION KILL and FUNCTION STATS read this; the Lua step tick
+   raises Lua_killed once a kill has been requested, so execution
+   stops at the next statement/loop iteration even inside pcall
+   (which only catches Lua_error).  rs_writes records whether the
+   running function has issued a write command: Redis refuses to
+   kill such a function (UNKILLABLE).  Nested FCALLs save/restore
+   the enclosing record; a kill of the inner function also marks
+   the enclosing one, so redis.pcall cannot resurrect execution. *)
+type running_function = {
+  rf_name : string;
+  rf_command : string list;
+  rf_started : float;
+  mutable rf_writes : bool;
+  mutable rf_kill : bool;
+}
+let running_function : running_function option ref = ref None
+exception Lua_killed
 let fn_find_sub s sub from =
   let n = String.length s and m = String.length sub in
   let rec go i =
@@ -1708,8 +1726,20 @@ let function_command args =
        let nfuncs =
          Hashtbl.fold (fun _ lib acc ->
            acc + List.length lib.fl_functions) fn_libraries 0 in
+       let running =
+         match !running_function with
+         | None -> Resp.Bulk None
+         | Some rf ->
+           Resp.Array (Some [
+             bulk "name"; bulk rf.rf_name;
+             bulk "command";
+             Resp.Array (Some (List.map bulk rf.rf_command));
+             bulk "duration_ms";
+             Resp.Int (Int64.of_float
+                         ((Unix.gettimeofday () -. rf.rf_started)
+                          *. 1000.)) ]) in
        Resp.Array (Some [
-         bulk "running_script"; Resp.Bulk None;
+         bulk "running_script"; running;
          bulk "engines";
          Resp.Array (Some [
            bulk "lua";
@@ -1717,19 +1747,25 @@ let function_command args =
              bulk "libraries_count"; Resp.Int (Int64.of_int nlibs);
              bulk "functions_count"; Resp.Int (Int64.of_int nfuncs) ]) ]) ])
      | "KILL", [] ->
-       Resp.Error "NOTBUSY No scripts in execution right now."
+       (match !running_function with
+        | None ->
+          Resp.Error "NOTBUSY No scripts in execution right now."
+        | Some rf when rf.rf_writes ->
+          Resp.Error
+            "UNKILLABLE Sorry the script already executed write commands against the dataset. You can either wait the script termination or kill the server in a hard way using the SHUTDOWN NOSAVE command."
+        | Some rf -> rf.rf_kill <- true; Resp.Simple "OK")
      | "HELP", [] ->
        Resp.Array (Some (List.map (fun s -> Resp.Bulk (Some s)) [
          "FUNCTION <subcommand> [<arg> ...]. Subcommands are:";
-         "DELETE <library-name>\n    Delete a library.";
-         "DUMP\n    Return a serialized payload of all libraries.";
+         "DELETE <library-name>\n    Delete the library and all its functions.";
+         "DUMP\n    Return a serialized payload representing the loaded libraries. The payload can be used with FUNCTION RESTORE.";
          "FLUSH [ASYNC|SYNC]\n    Delete all libraries.";
-         "HELP\n    Return this help.";
+         "HELP\n    Print this help.";
          "KILL\n    Kill the currently executing function.";
          "LIST [LIBRARYNAME <library-name-pattern>] [WITHCODE]\n    Return information about all libraries.";
-         "LOAD [REPLACE] <function-code>\n    Create a library with the given code.";
-         "RESTORE <payload> [FLUSH|APPEND|REPLACE]\n    Restore libraries from a DUMP payload.";
-         "STATS\n    Return information about the function engines." ]))
+         "LOAD [REPLACE] <function-code>\n    Create a library with the given code. Note that the library name is extracted from the code and not provided as an argument.";
+         "RESTORE <payload> [FLUSH|APPEND|REPLACE]\n    Restore libraries from the given payload.";
+         "STATS\n    Return information about the currently running function and available engines." ]))
      | _ -> Resp.Error "ERR syntax error")
   | [] -> Resp.Error "ERR syntax error"
 (* FCALL / FCALL_RO: execute a registered function.  There is no
@@ -2230,6 +2266,9 @@ and lua_val =
 exception Lua_return of lua_val list
 exception Lua_break
 let lua_tick () =
+  (match !running_function with
+   | Some rf when rf.rf_kill -> raise Lua_killed
+   | _ -> ());
   incr lua_steps;
   if !lua_steps > 2_000_000 then
     raise (Lua_error
@@ -2747,6 +2786,19 @@ let lua_redis_call ~pcall args =
     if !lua_readonly && is_write_command argv then
       raise (Lua_error
                "ERR Write commands are not allowed from read-only scripts");
+    (* Record writes for FUNCTION KILL's UNKILLABLE rule.  KILL
+       itself (and the read-only FUNCTION subcommands) must not
+       count, or a function could never be killed. *)
+    (match !running_function, List.map String.uppercase_ascii argv with
+     | Some rf, ("FUNCTION" :: sub :: _)
+       when List.mem sub
+              ["KILL"; "LIST"; "STATS"; "DUMP"; "HELP"] -> ignore rf
+     | Some _, (("FCALL" | "FCALL_RO" | "EVAL" | "EVALSHA") :: _) ->
+       (* writes inside the nested script mark the record active
+          there and propagate back on restore *)
+       ()
+     | Some rf, _ when is_write_command argv -> rf.rf_writes <- true
+     | _ -> ());
     (match !script_exec_hook argv with
      | Resp.Error e ->
        if pcall then [lua_resp_to_val (Resp.Error e)]
@@ -3155,6 +3207,15 @@ let fcall_command ~readonly args =
               let saved_steps = !lua_steps in
               if saved_steps = 0 then lua_steps := 0;
               lua_readonly := saved_readonly || readonly || no_writes;
+              let saved_running = !running_function in
+              let killed = ref false in
+              running_function :=
+                Some { rf_name = fname;
+                       rf_command =
+                         (if readonly then "FCALL_RO" else "FCALL")
+                         :: args;
+                       rf_started = Unix.gettimeofday ();
+                       rf_writes = false; rf_kill = false };
               let result =
                 try
                   let fns = lua_library_functions lib in
@@ -3169,10 +3230,26 @@ let fcall_command ~readonly args =
                       | [] -> Resp.Bulk None)
                    | _ -> Resp.Error "ERR Function not found")
                 with
+                | Lua_killed ->
+                  killed := true;
+                  Resp.Error
+                    "ERR Script killed by user with FUNCTION KILL"
                 | Lua_error e -> Resp.Error e
                 | Lua_break -> Resp.Error "ERR break outside a loop"
                 | Stack_overflow ->
                   Resp.Error "ERR script exceeded the instruction budget" in
+              let inner_writes =
+                match !running_function with
+                | Some rf -> rf.rf_writes | None -> false in
+              running_function := saved_running;
+              (* A kill aimed at a nested function terminates the
+                 enclosing execution too, and writes it performed
+                 count against the enclosing function. *)
+              (match saved_running with
+               | Some rf ->
+                 if !killed then rf.rf_kill <- true;
+                 if inner_writes then rf.rf_writes <- true
+               | None -> ());
               lua_readonly := saved_readonly;
               if saved_steps = 0 then lua_steps := 0;
               result))
@@ -3883,9 +3960,12 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
  | "EVALSHA"::_, _::rest -> eval_command ~sha:true rest
  | "EVAL_RO"::_, _::rest -> eval_command ~sha:false ~readonly:true rest
  | "EVALSHA_RO"::_, _::rest -> eval_command ~sha:true ~readonly:true rest
+ | "SCRIPT"::"HELP"::_, [_;_] -> Resp.Array (Some (List.map (fun s -> Resp.Bulk (Some s)) ["SCRIPT <subcommand> [<arg> ...]. Subcommands are:";"DEBUG <YES|SYNC|NO>\n    Set the debug mode for executed scripts.";"EXISTS <sha1> [<sha1> ...]\n    Check existence of scripts in the script cache.";"FLUSH [ASYNC|SYNC]\n    Flush the Lua scripts cache.";"HELP\n    Print this help.";"KILL\n    Kill the currently executing script.";"LOAD <script>\n    Load a script into the scripts cache without executing it."]))
+ | "SCRIPT"::"HELP"::_, _ -> Resp.Error "ERR syntax error"
  | "SCRIPT"::"LOAD"::_, [_;_;script] -> Hashtbl.replace script_cache (sha1_hex script) script; Resp.Bulk (Some (sha1_hex script))
  | "SCRIPT"::"EXISTS"::_, _::_::shas -> Resp.Array (Some (List.map (fun h -> Resp.Int (if Hashtbl.mem script_cache (String.lowercase_ascii h) then 1L else 0L)) shas))
  | "SCRIPT"::"FLUSH"::_, [_;_] -> Hashtbl.clear script_cache; Resp.Simple "OK"
+ | "SCRIPT"::"KILL"::_, [_;_] -> Resp.Error "NOTBUSY No scripts in execution right now."
  | "SCRIPT"::_, _ -> Resp.Error "ERR syntax error"
  | "FCALL"::_, _::rest -> fcall_command ~readonly:false rest
  | "FCALL_RO"::_, _::rest -> fcall_command ~readonly:true rest

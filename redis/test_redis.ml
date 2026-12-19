@@ -1884,7 +1884,7 @@ check "acl-cat-strong" (
        = ["fcall"; "fcall_ro"; "function|delete"; "function|dump";
           "function|flush"; "function|help"; "function|kill";
           "function|list"; "function|load"; "function|restore";
-          "function|stats"]
+          "function|stats"; "script|help"]
   (* unknown category: Redis-style error naming the category *)
   && (match Store.exec ["ACL"; "CAT"; "boguscat"] with
       | Resp.Error e ->
@@ -2573,4 +2573,145 @@ check "function-dump-restore-strong"
          && Store.exec ["FUNCTION"; "LIST"] = Resp.Array (Some [])
          && is_err (Store.exec ["FCALL"; "drf"; "0"; "x"])
        | _ -> false));
-check "function-stats-real" (match Store.exec ["FUNCTION";"STATS"] with Resp.Array (Some l)->List.length l>=2|_->false);print_endline "redis tests OK"
+check "function-kill-real"
+  (let bulk s = Resp.Bulk (Some s) in
+   let is_err = function Resp.Error _ -> true | _ -> false in
+   let notbusy =
+     Resp.Error "NOTBUSY No scripts in execution right now." in
+   let killed =
+     Resp.Error "ERR Script killed by user with FUNCTION KILL" in
+   let unkillable = bulk
+     "UNKILLABLE Sorry the script already executed write commands against the dataset. You can either wait the script termination or kill the server in a hard way using the SHUTDOWN NOSAVE command." in
+   let code =
+     "#!lua name=killlib\n"
+     ^ "redis.register_function('kill_self', function(keys, args) local r = redis.call('FUNCTION', 'KILL') redis.call('SET', 'killkey', 'x') return 'alive' end)\n"
+     ^ "redis.register_function('kill_pcall', function(keys, args) local ok, e = pcall(function() redis.call('FUNCTION', 'KILL') while true do end end) return 'alive' end)\n"
+     ^ "redis.register_function('kill_after_write', function(keys, args) redis.call('SET', 'killw', '1') local r = redis.pcall('FUNCTION', 'KILL') return r['err'] end)\n"
+     ^ "redis.register_function('kill_stats', function(keys, args) local s = redis.call('FUNCTION', 'STATS') return s[2][2] .. '|' .. s[2][4][1] .. '|' .. s[2][4][2] .. '|' .. type(s[2][6]) end)\n"
+     ^ "redis.register_function('kill_inner', function(keys, args) redis.call('FUNCTION', 'KILL') return 'inner-alive' end)\n"
+     ^ "redis.register_function('kill_outer', function(keys, args) local r = redis.pcall('FCALL', 'kill_inner', '0') redis.call('SET', 'killouter', 'x') return 'outer-alive' end)\n"
+     ^ "redis.register_function('kill_writer', function(keys, args) redis.call('SET', 'killnw', '1') return 'wrote' end)\n"
+     ^ "redis.register_function('kill_after_nested_read', function(keys, args) local v = redis.call('FCALL', 'kill_stats', '0') redis.call('FUNCTION', 'KILL') return 'alive' end)\n"
+     ^ "redis.register_function('kill_after_nested_write', function(keys, args) redis.call('FCALL', 'kill_writer', '0') local r = redis.pcall('FUNCTION', 'KILL') return r['err'] end)\n" in
+   ignore (Store.exec ["FUNCTION"; "FLUSH"]);
+   ignore (Store.exec ["DEL"; "killkey"; "killw"; "killouter"; "killnw"]);
+   (* idle: NOTBUSY (either case), arity error *)
+   Store.exec ["FUNCTION"; "KILL"] = notbusy
+   && Store.exec ["function"; "kill"] = notbusy
+   && is_err (Store.exec ["FUNCTION"; "KILL"; "extra"])
+   && Store.exec ["FUNCTION"; "LOAD"; code] = bulk "killlib"
+   && Store.exec ["FUNCTION"; "KILL"] = notbusy
+   (* STATS sees the running function: name, command, duration *)
+   && Store.exec ["FCALL"; "kill_stats"; "0"]
+        = bulk "kill_stats|FCALL|kill_stats|number"
+   (* kill before any write: execution stops, later SET never runs *)
+   && Store.exec ["FCALL"; "kill_self"; "0"] = killed
+   && Store.exec ["GET"; "killkey"] = Resp.Bulk None
+   (* Lua pcall cannot swallow a kill *)
+   && Store.exec ["FCALL"; "kill_pcall"; "0"] = killed
+   (* kill after a write: UNKILLABLE, function runs to completion *)
+   && Store.exec ["FCALL"; "kill_after_write"; "0"] = unkillable
+   && Store.exec ["GET"; "killw"] = bulk "1"
+   (* killing a nested function terminates the enclosing one too,
+      even through redis.pcall *)
+   && Store.exec ["FCALL"; "kill_outer"; "0"] = killed
+   && Store.exec ["GET"; "killouter"] = Resp.Bulk None
+   (* a nested read-only FCALL does not make the caller unkillable *)
+   && Store.exec ["FCALL"; "kill_after_nested_read"; "0"] = killed
+   (* writes by a nested function count against the caller *)
+   && Store.exec ["FCALL"; "kill_after_nested_write"; "0"] = unkillable
+   && Store.exec ["GET"; "killnw"] = bulk "1"
+   (* state cleared afterwards: idle again, registry intact *)
+   && Store.exec ["FUNCTION"; "KILL"] = notbusy
+   && (match Store.exec ["FUNCTION"; "STATS"] with
+       | Resp.Array (Some [_; Resp.Bulk None; _; _]) -> true
+       | _ -> false)
+   && Store.exec ["FCALL"; "kill_stats"; "0"]
+        = bulk "kill_stats|FCALL|kill_stats|number"
+   && Store.exec ["FUNCTION"; "FLUSH"] = Resp.Simple "OK");
+check "function-stats-real" (match Store.exec ["FUNCTION";"STATS"] with Resp.Array (Some l)->List.length l>=2|_->false);
+check "function-help-real"
+  (let bulk s = Resp.Bulk (Some s) in
+   let expected =
+     Resp.Array (Some (List.map bulk
+       ["FUNCTION <subcommand> [<arg> ...]. Subcommands are:";
+        "DELETE <library-name>\n    Delete the library and all its functions.";
+        "DUMP\n    Return a serialized payload representing the loaded libraries. The payload can be used with FUNCTION RESTORE.";
+        "FLUSH [ASYNC|SYNC]\n    Delete all libraries.";
+        "HELP\n    Print this help.";
+        "KILL\n    Kill the currently executing function.";
+        "LIST [LIBRARYNAME <library-name-pattern>] [WITHCODE]\n    Return information about all libraries.";
+        "LOAD [REPLACE] <function-code>\n    Create a library with the given code. Note that the library name is extracted from the code and not provided as an argument.";
+        "RESTORE <payload> [FLUSH|APPEND|REPLACE]\n    Restore libraries from the given payload.";
+        "STATS\n    Return information about the currently running function and available engines."])) in
+   Store.exec ["FUNCTION"; "FLUSH"] = Resp.Simple "OK"
+   && Store.exec ["FUNCTION"; "HELP"] = expected
+   && Store.exec ["function"; "help"] = expected
+   && Store.exec ["FuNcTiOn"; "HeLp"] = expected
+   && Store.exec ["FUNCTION"; "HELP"; "extra"]
+        = Resp.Error "ERR syntax error"
+   && Store.exec ["FUNCTION"; "HELP"; "x"; "y"]
+        = Resp.Error "ERR syntax error"
+   (* help does not mutate the library registry *)
+   && Store.exec ["FUNCTION"; "LOAD";
+                  "#!lua name=helplib\nredis.register_function('help_fn', function() return 'alive' end)\n"]
+        = bulk "helplib"
+   && (let before = Store.exec ["FUNCTION"; "LIST"] in
+       Store.exec ["FUNCTION"; "HELP"] = expected
+       && Store.exec ["FUNCTION"; "LIST"] = before)
+   && Store.exec ["FCALL"; "help_fn"; "0"] = bulk "alive"
+   (* same reply on a connection *)
+   && (let c = Store.make_conn () in
+       Store.exec_conn c ["function"; "help"] = expected
+       && Store.exec_conn c ["FUNCTION"; "HELP"; "extra"]
+            = Resp.Error "ERR syntax error")
+   (* function|help ACL categories: @slow/@scripting, not @dangerous *)
+   && (let members cat = match Store.exec ["ACL"; "CAT"; cat] with
+         | Resp.Array (Some xs) ->
+           List.map (function Resp.Bulk (Some x) -> x | _ -> "?") xs
+         | _ -> [] in
+       List.mem "function|help" (members "slow")
+       && List.mem "function|help" (members "scripting")
+       && not (List.mem "function|help" (members "dangerous")))
+   && Store.exec ["FUNCTION"; "FLUSH"] = Resp.Simple "OK");
+check "script-help-real"
+  (let bulk s = Resp.Bulk (Some s) in
+   let expected =
+     Resp.Array (Some (List.map bulk
+       ["SCRIPT <subcommand> [<arg> ...]. Subcommands are:";
+        "DEBUG <YES|SYNC|NO>\n    Set the debug mode for executed scripts.";
+        "EXISTS <sha1> [<sha1> ...]\n    Check existence of scripts in the script cache.";
+        "FLUSH [ASYNC|SYNC]\n    Flush the Lua scripts cache.";
+        "HELP\n    Print this help.";
+        "KILL\n    Kill the currently executing script.";
+        "LOAD <script>\n    Load a script into the scripts cache without executing it."])) in
+   Store.exec ["SCRIPT"; "HELP"] = expected
+   && Store.exec ["script"; "help"] = expected
+   && Store.exec ["ScRiPt"; "HeLp"] = expected
+   && Store.exec ["SCRIPT"; "HELP"; "extra"]
+        = Resp.Error "ERR syntax error"
+   && Store.exec ["SCRIPT"; "HELP"; "x"; "y"]
+        = Resp.Error "ERR syntax error"
+   (* help does not mutate the script cache *)
+   && (match Store.exec ["SCRIPT"; "LOAD"; "return 7"] with
+       | Resp.Bulk (Some h) ->
+         Store.exec ["SCRIPT"; "HELP"] = expected
+         && Store.exec ["SCRIPT"; "EXISTS"; h]
+              = Resp.Array (Some [Resp.Int 1L])
+         && Store.exec ["EVALSHA"; h; "0"] = Resp.Int 7L
+       | _ -> false)
+   (* same reply on a connection *)
+   && (let c = Store.make_conn () in
+       Store.exec_conn c ["script"; "help"] = expected
+       && Store.exec_conn c ["SCRIPT"; "HELP"; "extra"]
+            = Resp.Error "ERR syntax error")
+   (* script|help ACL categories: @slow/@scripting, not @dangerous *)
+   && (let members cat = match Store.exec ["ACL"; "CAT"; cat] with
+         | Resp.Array (Some xs) ->
+           List.map (function Resp.Bulk (Some x) -> x | _ -> "?") xs
+         | _ -> [] in
+       List.mem "script|help" (members "slow")
+       && List.mem "script|help" (members "scripting")
+       && not (List.mem "script|help" (members "dangerous")))
+   && Store.exec ["SCRIPT"; "FLUSH"] = Resp.Simple "OK");
+check "script-kill-real" (match Store.exec ["SCRIPT";"KILL"] with Resp.Error e->String.length e>10|_->false);print_endline "redis tests OK"
