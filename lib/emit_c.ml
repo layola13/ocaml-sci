@@ -2628,6 +2628,8 @@ let libc_externs =
     "calloc"; "putchar"; "puts"; "fprintf"; "fwrite"; "fflush"; "snprintf";
     "sprintf"; "fputs"; "fputc"; "fgetc";
     "fseek"; "ftell"; "rewind"; "feof"; "ferror"; "clearerr";
+    "fgetpos"; "fsetpos"; "ungetc"; "setvbuf"; "setbuf";
+    "tmpfile"; "perror";
     "atoi"; "strtod"; "fopen"; "fclose"; "fread"; "time";
     (* env/os helper calls: getenv/fgets/strchr/strncmp and the
        POSIX getlogin/readlink/getcwd/chdir (guarded includes);
