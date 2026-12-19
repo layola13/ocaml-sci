@@ -2665,6 +2665,61 @@ exec/query_json/prepare+step_json/sqlite3_step
 检查与锁等待多进程阶段 5 项（busy_timeout=0
 立即 BUSY 双侧+interp 计时、=5000 等过 2.2s
 持锁双侧，信号文件同步 holder）。
+单元101 PRAGMA introspection 只读子集（interp+ASM
+同语义，口径先经 python3 sqlite3 实测）：新增
+PRAGMA [main.]table_info / index_list /
+foreign_key_list（参数可为 (名) / ='名' / =名
+三形，名大小写不敏感；无参回空行、数字参数回
+空行，均同实测；'串'≤31B、超 15B 的名匹配
+不到任何对象回空行）与 database_list（参数
+解析但忽略，同实测；只回一行 seq=0/name=main/
+file=打开路径，内存库 file 为空串，同实测；
+无 temp 行）。列形同实测：table_info 回
+cid/name/type/notnull/dflt_value/pk，index_list
+回 seq/name/unique/origin/partial，
+foreign_key_list 回 id/seq/table/from/to/
+on_update/on_delete/match。行序同实测：
+table_info 按列序，index_list 按索引逆创建序
+（seq 自 0；为此索引记录尾 +104 存创建序号，
+interp 写全局表位、ASM 写 max+1，旧文件全零
+序号按槽序稳定恢复，序号超 100 万后 interp
+读文件回 26，明记），foreign_key_list 按 FK
+逆声明序（id 自 0，复合 FK 内 seq 按列序，
+to 为登记的父列名、隐式 REFERENCES 父表时
+为 NULL，match 恒 NONE，均同实测）。不存在
+对象、索引名、无参一律回空行（同实测）；
+table_info(视图) 回物化列（notnull=0、
+dflt NULL、pk=0），破视图报错 1（同实测），
+index_list/foreign_key_list(视图) 回空行。
+登记没有的信息不编造（偏离明记）：列类型
+未登记，type 恒为空串，唯 rowid 别名列回
+INTEGER（其登记即蕴含类型恰为 INTEGER）；
+dflt_value 回求值后默认值 cell 渲染的 SQL
+文本（整数十进制、实数按引擎实数渲染、文本
+单引号包裹且 '' 转义、blob 为 X'小写hex'、
+DEFAULT NULL 为 "NULL"、无默认 NULL），声明
+表达式原文不保留（如 DEFAULT (1.0+2) 回
+"3.0"，SQLite 回 "1.0+2"）；PK/UNIQUE 约束集
+不是索引登记，index_list 不回
+sqlite_autoindex 行（origin 恒 "c"、partial
+恒 0，本引擎无部分索引）；无 sqlite_master
+等目录表，table_info(sqlite_master) 回空行。
+只读：不触发 save、不改 busy_timeout、事务
+内可查且见未提交 DDL、回滚后随之消失；
+exec 丢弃行（破视图仍报错），query_json 回
+全行，prepare 只验形（破视图 prepare 成功、
+step 报错），step_json/sqlite3_step 逐行回、
+每 step 按当前登记重算（双侧同）。坏形报错
+1（parse 期，prepare/exec/query 一致）：
+空括号、逗号多参、? 参数、非 main. 前缀
+（含 temp.，SQLite 回空行，偏离明记）、尾随
+垃圾、未知 pragma 名（含 table_xinfo/
+index_info 等未做 introspection，不假装
+接受）。新增 pragma101 双侧同语料 217 项
+检查（PK/UNIQUE/NOT NULL/DEFAULT/FK/索引后
+四种 pragma、空表、不存在表、视图/破视图、
+大小写、main. 前缀、坏形、事务、step/reset、
+文件库 database_list 路径与重开登记）。
 sys 文件内在函数与 sa_std_read.
 sa_std 声明 extern 已全覆盖；剩余工作为语料回归、边界加固与性能。
 
