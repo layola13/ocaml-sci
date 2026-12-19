@@ -3337,6 +3337,83 @@ uri111 双侧同语料 273 项检查（URI 各形与
 错误码、只读守卫全形、prepare/step、
 query_only 值形、陈旧句柄无变更/真写、
 空文件不膨胀、只读开不建锁文件）。
+单元112 sqlite VACUUM / VACUUM INTO 最小形
+（interp+ASM 同语义，kind 17，口径先经
+python3 sqlite3 3.45.1 实测）：语法
+VACUUM [schema] [INTO filename]，schema 为
+普通标识符或引号名（'main'、"main"、`main`、
+[main]，同实测），只认 main（缺省同）与
+temp，未知 schema 名解析后在
+validate/execute 回 1（prepare 亦回 1，同
+EXPLAIN 实测），且先于事务检查。filename
+为 'string' 字面量（≤1024B，'' 转义；路径
+不是格、不受 31B 格界，SQL≤511B 实际封顶）、
+? 参数（bind_text 仍 ≤31B）、括号形，或
+非文本字面量（数字/NULL/TRUE/FALSE，执行
+回 1）；裸标识符解析回 1（SQLite no such
+column），表达式文件名（'a'||'b'、
+upper('x')、CAST）不在切片内、解析回 1
+（SQLite 可用，明记偏离），触发器体内
+VACUUM 同实测拒绝。VACUUM temp [INTO
+任意] 为 no-op 成功：事务内、只读/
+query_only 句柄上、文件名非文本或不可开
+均然，文件名不求值、不建文件（本引擎无
+temp 对象，同实测 temp INTO 不落文件）。
+VACUUM main 在事务内（含 SAVEPOINT 起的
+事务）回 1，先于只读检查；plain VACUUM
+在只读（mode=ro/immutable）或 query_only
+句柄回 8，否则 schema_version +1（int32
+回绕，内存库亦然，同实测）且文件库经
+既有 save 路径强制重写落盘——bump 必改
+canonical 编码，单元111 无变更跳过永不
+适用，陈旧句柄仍回 BUSY 5、旁车锁与
+busy_timeout 口径不变；数据/schema/
+user_version/application_id 全保留，
+changes 不变，无回行。VACUUM INTO：事务
+内回 1（先于文件名检查），文件名非文本
+（含未绑定 ?、bind int/blob/null）回 1；
+'' 与 ':memory:' 不写文件（query_only 仍
+回 8、只读句柄放行，同实测）；其余为字面
+文件路径（file: URI 不解释、按字面文件名
+落盘，SQLite 会解释 URI，明记偏离），
+首个 NUL 处截断（同实测），>1024B 回 14
+（同实测 ENAMETOOLONG，字面量/参数界下
+实际不可达），相对路径按 cwd。目标分类
+先于 query_only 检查（同实测顺序）：目录
+或不可开回 14；本引擎格式的有效库文件
+（信封校验：已知魔数 98U/97A/104U/105U/
+109U/110U、载荷长与魔数相符、尺寸精确、
+FNV 校验和）回 1（output file already
+exists，含 INTO 自身文件）；其余 ≥2B 文件
+回 NOTADB 26（真 SQLite 格式文件、旧 97I
+文件亦然，格式不同，明记偏离）；不存在/
+空文件/1B 文件可写（同实测），不存在时
+先建空文件（父目录缺失回 14），故
+query_only 回 8 时空文件已留下（同实测），
+只读句柄可 VACUUM INTO（同实测）。快照为
+canonical 编码、副本 schema_version +1
+（源句柄不变，同实测），user_version/
+application_id/表/索引/视图/触发器全随行，
+经 path.tmp<pid>+fsync+rename 原子写、
+模式 0600（SQLite 原地写、umask 模式、
+保 inode/硬链/符号链，rename 不保，明记
+偏离，同既有 save）；副本可被本引擎重开
+读回（双侧互读同格式），源句柄状态/
+token 不变，INTO 后 save 为单元111
+无变更跳过。query_json 形 VACUUM 回 1
+不执行；prepare 成功（未知 schema 除外）、
+step/step_json 执行一次回 DONE/ready=0，
+reset 后重执行（INTO 已存目标回 1）。
+新增 vacuum112 双侧同语料 359 项检查
+（内存/文件 VACUUM 与 schema_version
+递增回绕、引号 schema、未知 schema、
+事务/保存点、temp no-op 全形、INTO
+新/已存/空/1B/垃圾/目录/设备/缺父目录/相对/
+长路径/引号转义/括号形、非文本与坏形、
+query_only 与只读/immutable 顺序及空文件
+残留、bind 参数全类型、prepare/step/
+query_json、触发器体拒绝、陈旧句柄
+BUSY、空库 INTO 重开）。
 sys 文件内在函数与 sa_std_read.
 sa_std 声明 extern 已全覆盖；剩余工作为语料回归、边界加固与性能。
 

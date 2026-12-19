@@ -1468,6 +1468,17 @@ type sqlite_parsed =
      as SQLite), kind 6 database_list (argument
      parsed but ignored, as SQLite) *)
   | Sq_pragma of int * int option * string option
+  (* unit 112: VACUUM [schema] [INTO filename];
+     schema 0 main (also absent) / 1 temp / 2 any
+     other name (unknown-database error 1 at
+     validate/execute, before the transaction
+     check, as SQLite); filename None = plain
+     VACUUM, Some value = INTO (a text literal of
+     at most 1024 bytes -- longer than the 31-byte
+     cell bound, a path is not a cell -- a ?
+     parameter, or a non-text literal that errors
+     1 at execution, as SQLite) *)
+  | Sq_vacuum of int * sqlite_value option
 
 (* unit 93 view registry entry: name as written,
    optional column-name list, the inner SELECT
@@ -4639,6 +4650,135 @@ let rec sq_parse (sql : string) : sqlite_parsed =
                     List.rev !fks_rev, !col_gen,
                     !col_coll)
       end
+    end else if kw = "VACUUM" then begin
+      (* unit 112 VACUUM subset (python3 sqlite3
+         3.45.1 measured): VACUUM [schema]
+         [INTO filename].  The schema is a plain
+         identifier or a quoted name ('main',
+         "main", `main`, [main], as SQLite);
+         main/absent and temp are the only known
+         schemas (no ATTACH in this engine), any
+         other name parses and errors 1 at
+         validate/execute.  The filename is a
+         'string' literal of at most 1024 bytes
+         ('' escapes a quote), a ? parameter, a
+         parenthesized filename, or a non-text
+         literal (number / NULL / TRUE / FALSE,
+         error 1 at execution); a bare identifier
+         errors here (SQLite: no such column), and
+         expression filenames ('a' || 'b',
+         upper('x'), CAST) are outside the slice
+         and error here -- documented deviation. *)
+      let quoted_name () =
+        skip ();
+        if !pos >= n then None
+        else
+          let c = sql.[!pos] in
+          if c = '\'' || c = '"' || c = '`'
+             || c = '['
+          then begin
+            let close = if c = '[' then ']' else c in
+            incr pos;
+            let buf = Buffer.create 16 in
+            let rec go () =
+              if !pos >= n then err ();
+              if sql.[!pos] = close then begin
+                if c = '\''
+                   && !pos + 1 < n
+                   && sql.[!pos + 1] = '\''
+                then begin
+                  Buffer.add_char buf '\'';
+                  pos := !pos + 2; go ()
+                end else incr pos
+              end else begin
+                Buffer.add_char buf sql.[!pos];
+                incr pos; go ()
+              end
+            in
+            go ();
+            Some (Buffer.contents buf)
+          end else None
+      in
+      let schema =
+        match quoted_name () with
+        | Some w ->
+            (match sq_upper w with
+             | "MAIN" -> 0
+             | "TEMP" -> 1
+             | _ -> 2)
+        | None ->
+            let save = !pos in
+            skip ();
+            if !pos < n && is_ident_start sql.[!pos]
+            then begin
+              let w = ident () in
+              match sq_upper w with
+              | "MAIN" -> 0
+              | "TEMP" -> 1
+              | "INTO" -> pos := save; 0
+              | _ -> 2
+            end else 0
+      in
+      let rec filename () =
+        skip ();
+        if !pos >= n then err ();
+        let c = sql.[!pos] in
+        if c = '(' then begin
+          incr pos;
+          let v = filename () in
+          expect_char ')';
+          v
+        end else if c = '?' then begin
+          incr pos; incr params; Sq_param !params
+        end else if c = '\'' then begin
+          incr pos;
+          let buf = Buffer.create 64 in
+          let rec go () =
+            if !pos >= n then err ();
+            if sql.[!pos] = '\'' then begin
+              if !pos + 1 < n && sql.[!pos + 1] = '\''
+              then begin
+                Buffer.add_char buf '\'';
+                pos := !pos + 2; go ()
+              end else incr pos
+            end else begin
+              Buffer.add_char buf sql.[!pos];
+              incr pos; go ()
+            end
+          in
+          go ();
+          let t = Buffer.contents buf in
+          if String.length t > 1024 then err ();
+          Sq_lit (Sq_text t)
+        end else if (c >= '0' && c <= '9')
+                    || (c = '-' && !pos + 1 < n
+                        && sql.[!pos + 1] >= '0'
+                        && sql.[!pos + 1] <= '9')
+                    || (c = '+' && !pos + 1 < n
+                        && sql.[!pos + 1] >= '0'
+                        && sql.[!pos + 1] <= '9')
+        then begin
+          (* a numeric filename: parse it as a value
+             (non-text, execution error 1); a leading
+             + is not part of value() *)
+          if c = '+' then incr pos;
+          match value () with
+          | Sq_lit (Sq_int x) when c = '+' ->
+              Sq_lit (Sq_int x)
+          | v -> v
+        end else begin
+          let w = sq_upper (ident ()) in
+          if w = "NULL" then Sq_lit Sq_null
+          else if w = "TRUE" then Sq_lit (Sq_int 1L)
+          else if w = "FALSE" then Sq_lit (Sq_int 0L)
+          else err ()
+        end
+      in
+      let into =
+        if accept_kw "INTO" then Some (filename ())
+        else None
+      in
+      Sq_vacuum (schema, into)
     end else if kw = "PRAGMA" then begin
       (* unit 100 PRAGMA subset: [main.]busy_timeout /
          foreign_keys / journal_mode, unit 109
@@ -8290,7 +8430,7 @@ let rec sq_parsed_scalars = function
      view materialization, not at CREATE VIEW *)
   | Sq_create_view _ | Sq_drop_view _
   | Sq_create_trigger _ | Sq_drop_trigger _
-  | Sq_pragma _ ->
+  | Sq_pragma _ | Sq_vacuum _ ->
       ([], [])
   | Sq_insert (_, _, _, _, upsert, returning, _) ->
       (List.map (fun sc -> (sc, None))
@@ -9267,6 +9407,8 @@ let rec sq_validate_raw db = function
      step/exec state, as CREATE/DROP VIEW *)
   | Sq_create_trigger _ | Sq_drop_trigger _
   | Sq_pragma _ -> ()
+  | Sq_vacuum (2, _) -> raise (Sq_error 1)
+  | Sq_vacuum _ -> ()
   | Sq_create_index (_, if_not_exists, iname, tname, cols) ->
       (* unit 73 prepare reference validation: the ON
          table must exist; columns must exist unless
@@ -10517,6 +10659,209 @@ let sq_schema_bump db =
     (if db.sq_schema = 2147483647 then -2147483648
      else db.sq_schema + 1)
 
+(* unit 112 VACUUM execution (python3 sqlite3
+   3.45.1 measured).  VACUUM temp [INTO anything]
+   is a no-op success -- even inside a
+   transaction, on a read-only / query_only
+   handle, and with a non-text or unopenable
+   filename, which is never evaluated (this
+   engine has no temp schema objects).  An
+   unknown schema already errored 1 in
+   sq_validate_raw.  VACUUM main inside a
+   transaction (a savepoint-started one
+   included) errors 1, before the read-only
+   check; plain VACUUM then errors 8 on a
+   read-only or query_only handle, else bumps
+   schema_version by one (int32 wrap) and
+   sq_execute_top's save rewrites the file --
+   the bump always changes the canonical
+   encoding, so the unit-111 no-change skip
+   never applies and a stale handle still
+   fails BUSY 5.  VACUUM INTO resolves the
+   filename (non-text, an unbound ? included,
+   errors 1 after the transaction check);
+   "" and ":memory:" write nothing (query_only
+   still errors 8, a read-only handle is
+   allowed, as SQLite); any other path is a
+   literal file path (a file: URI is NOT
+   interpreted here, unlike SQLite --
+   documented deviation), truncated at the
+   first NUL, at most 1024 bytes (longer is
+   CANTOPEN 14, as SQLite's ENAMETOOLONG).
+   An existing target is classified before the
+   query_only check, as SQLite: a directory or
+   an unopenable path is 14, a valid database
+   file in this engine's format (envelope:
+   known magic, payload length agreeing with
+   the magic, exact size, FNV checksum) is 1
+   (output file already exists), any other
+   file of 2+ bytes is NOTADB 26 (a real
+   SQLite-format file included -- the formats
+   differ), and an absent, empty, or 1-byte
+   target may be written.  An absent target
+   is created empty first (a missing parent
+   directory is 14), so a query_only failure
+   (8) leaves the empty file behind, exactly
+   as SQLite; a read-only handle may VACUUM
+   INTO.  The snapshot is the canonical
+   encoding with schema_version bumped by one
+   in the copy only (user_version /
+   application_id and all registries ride
+   along), written atomically via
+   path.tmp<pid> + fsync + rename at mode
+   0600 (SQLite writes in place at the umask
+   mode, preserving inode/hardlinks/symlinks;
+   the rename does not -- documented
+   deviation, the same as every save here).
+   The source handle's state, tokens, and
+   schema_version are untouched, so the
+   sq_execute_top save after INTO is the
+   unit-111 no-change skip. *)
+let sq_vacuum_target_valid path size =
+  if size > 102448 then false
+  else
+    try
+      let ic = open_in_bin path in
+      let data =
+        really_input_string ic (in_channel_length ic)
+      in
+      close_in ic;
+      let n = String.length data in
+      if n < 24 then false
+      else begin
+        let magic = String.sub data 0 8 in
+        let plen = ref 0L in
+        for k = 7 downto 0 do
+          plen :=
+            Int64.logor (Int64.shift_left !plen 8)
+              (Int64.of_int (Char.code data.[8 + k]))
+        done;
+        let plen_ok =
+          match magic, !plen with
+          | ("SCIDB98U" | "SCIDB97A"), 94208L -> true
+          | "SCDB104U", 102400L -> true
+          | "SCDB105U", (94208L | 102400L) -> true
+          | "SCDB109U", (94224L | 102416L) -> true
+          | "SCDB110U", (94232L | 102424L) -> true
+          | _ -> false
+        in
+        plen_ok
+        && n = 16 + Int64.to_int !plen + 8
+        && begin
+             let plen = Int64.to_int !plen in
+             let stored = ref 0L in
+             for k = 7 downto 0 do
+               stored :=
+                 Int64.logor (Int64.shift_left !stored 8)
+                   (Int64.of_int
+                      (Char.code data.[16 + plen + k]))
+             done;
+             sq_fnv1a (String.sub data 16 plen)
+             = !stored
+           end
+      end
+    with _ -> false
+
+let sq_vacuum_into db path =
+  if String.length path > 1024 then raise (Sq_error 14);
+  let existing =
+    try Some (Unix.stat path)
+    with
+    | Unix.Unix_error (Unix.ENOENT, _, _) -> None
+    | _ -> raise (Sq_error 14)
+  in
+  (match existing with
+   | Some st when st.Unix.st_kind <> Unix.S_REG ->
+       raise (Sq_error 14)
+   | Some st when st.Unix.st_size >= 2 ->
+       raise
+         (Sq_error
+            (if sq_vacuum_target_valid path
+                  st.Unix.st_size
+             then 1 else 26))
+   | Some _ -> ()
+   | None ->
+       (try
+          let fd =
+            Unix.openfile path
+              [ Unix.O_WRONLY; Unix.O_CREAT;
+                Unix.O_EXCL ]
+              0o600
+          in
+          Unix.close fd
+        with
+        | Unix.Unix_error (Unix.EEXIST, _, _) ->
+            (* a dangling symlink: creating through
+               it makes the target file, as SQLite *)
+            (try
+               let fd =
+                 Unix.openfile path
+                   [ Unix.O_WRONLY; Unix.O_CREAT;
+                     Unix.O_APPEND ]
+                   0o600
+               in
+               Unix.close fd
+             with _ -> raise (Sq_error 14))
+        | _ -> raise (Sq_error 14)));
+  if db.sq_query_only then raise (Sq_error 8);
+  let saved = db.sq_schema in
+  db.sq_schema <-
+    (if saved = 2147483647 then -2147483648
+     else saved + 1);
+  let content =
+    try sq_persist_content db
+    with e -> db.sq_schema <- saved; raise e
+  in
+  db.sq_schema <- saved;
+  let tmp =
+    path ^ ".tmp" ^ string_of_int (Unix.getpid ())
+  in
+  (try
+     let oc =
+       open_out_gen
+         [ Open_wronly; Open_creat; Open_trunc;
+           Open_binary ]
+         0o600 tmp
+     in
+     (try
+        output_string oc content;
+        flush oc;
+        Unix.fsync (Unix.descr_of_out_channel oc);
+        close_out oc
+      with e ->
+        (try close_out oc with _ -> ());
+        raise e);
+     Unix.rename tmp path
+   with _ ->
+     (try Unix.unlink tmp with _ -> ());
+     raise (Sq_error 14))
+
+let sq_vacuum_execute db binds schema into =
+  match schema with
+  | 1 -> None (* temp: no-op, filename unevaluated *)
+  | 2 -> raise (Sq_error 1) (* validate already did *)
+  | _ ->
+      if db.sq_txn <> None then raise (Sq_error 1);
+      (match into with
+       | None ->
+           if db.sq_readonly || db.sq_query_only
+           then raise (Sq_error 8);
+           sq_schema_bump db
+       | Some value ->
+           (match sq_resolve binds value with
+            | Sq_text raw ->
+                let path =
+                  match String.index_opt raw '\000' with
+                  | Some i -> String.sub raw 0 i
+                  | None -> raw
+                in
+                if path = "" || path = ":memory:" then begin
+                  if db.sq_query_only
+                  then raise (Sq_error 8)
+                end else sq_vacuum_into db path
+            | _ -> raise (Sq_error 1)));
+      None
+
 let sq_execute_raw db binds = function
   | Sq_create (if_not_exists, tname, cols, notnull,
                int_type, sets, pk_count, defaults, checks,
@@ -11727,6 +12072,8 @@ let sq_execute_raw db binds = function
            Some ([ "table"; "rowid"; "parent"; "fkid" ],
                  [])
        | _ -> Some (sq_pragma101_rows db kind arg))
+  | Sq_vacuum (schema, into) ->
+      sq_vacuum_execute db binds schema into
   | Sq_select _ | Sq_union _ | Sq_ctas _ ->
       raise (Sq_error 1)
 
@@ -13410,7 +13757,7 @@ let sq_execute_core_raw db binds stmt =
   | Sq_alter_rename_col _ | Sq_alter_drop_col _
   | Sq_create_view _ | Sq_drop_view _
   | Sq_create_trigger _ | Sq_drop_trigger _
-  | Sq_pragma _ ->
+  | Sq_pragma _ | Sq_vacuum _ ->
       (* DDL with no read references executes on the
          real db (view registry included; unit 100
          PRAGMA mutates the handle's busy_timeout,
