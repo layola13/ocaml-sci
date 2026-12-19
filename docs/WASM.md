@@ -2052,3 +2052,21 @@ site_count ref 计数。累计 si_build 墙 A/B
 不变。普查 1942/1942，test_wasm 76/76，
 缺口 0。契约项仍等裁决。详见
 RESULT-WASM-UNIT117.md。
+
+## unit118 自选热点
+
+定价（绝对值仍约 1.85 倍，占比为准）：
+si_build code 86.0（whole 29.0/analyses
+22.6/peephole 17.3/owning_scan 13.1）、
+classify 48.8、verify 28.3、returns_owning
+11.4；963_check collect_file 38.7。落地：
+collect+uses+defined+has_* 三遍扫描融合
+一遍（analyses 22.7→18.7ms，si_build 墙
+-1.9%）；uses_rdtsc 并入 compute_reachable
+扫描（layout 5.0→4.7ms）。试形撤回披露：
+peep_decode 类别表+状态传递 decode
+11.9→15.2ms 变慢；owning_fresh_of src
+双哈希线程化持平。examples186 705,535B
+哈希不变。普查 1942/1942，test_wasm
+76/76，缺口 0。契约项仍等裁决。详见
+RESULT-WASM-UNIT118.md。
