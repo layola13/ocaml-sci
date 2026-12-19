@@ -26225,10 +26225,10 @@ function __ws_client_close(h, code, reasonPtr, reasonLen) {
 const __my_conns = new Map();
 const __my_stmts = new Map();
 const __my_results = new Map();
-function __my_slice(ptr, len) {
+function __my_slice(cap, ptr, len) {
   ptr = __truncn(ptr);
   len = __truncn(len);
-  if (len < 0 || (len > 0 && ptr === 0)) return null;
+  if (len < 0 || len > cap || (len > 0 && ptr === 0)) return null;
   try { return __bytes(ptr, len); } catch (e) { return null; }
 }
 function __my_out_str(bytes, ptr, lenPtr) {
@@ -26300,11 +26300,11 @@ function __my_record_error(c, p) {
     const st = __latin1(p.subarray(4, 9));
     const valid = st !== "00000" && /^[0-9A-Z]{5}$/.test(st);
     c.sqlstate = valid ? st : "HY000";
-    c.errmsg = p.subarray(9);
+    c.errmsg = p.subarray(9, 9 + 255);
   } else {
     c.sqlstate = "HY000";
     c.errmsg = (p.length > 3 && p[3] === 35)
-      ? new Uint8Array(0) : p.subarray(3);
+      ? new Uint8Array(0) : p.subarray(3, 3 + 255);
   }
 }
 function __my_clear_error(c) {
@@ -26354,9 +26354,13 @@ function __my_is_eof(p) { return p.length >= 1 && p[0] === 0xFE && p.length < 9;
 function __my_parse_ok(p) {
   if (p.length === 0 || p[0] !== 0) throw __my_err(-102);
   let r = __my_lenenc(p, 1);
+  if (r[2]) throw __my_err(-102);
   const affected = r[0];
   r = __my_lenenc(p, r[1]);
+  if (r[2]) throw __my_err(-102);
   const insert = r[0];
+  if (p.length - r[1] > 0 && p.length - r[1] < 4)
+    throw __my_err(-102);
   let status = 0, warnings = 0;
   if (p.length - r[1] >= 4) {
     status = p[r[1]] | (p[r[1] + 1] << 8);
@@ -26372,33 +26376,7 @@ function __my_parse_column(p) {
   pos = __my_lenenc_bytes(p, nr[1])[1];
   pos = __my_lenenc(p, pos)[1];
   if (pos + 12 > p.length) throw __my_err(-102);
-  return [name, p[pos + 6], p[pos + 7] | (p[pos + 8] << 8)];
-}
-function __my_g17(f) {
-  if (Number.isNaN(f)) return "nan";
-  if (f === Infinity) return "inf";
-  if (f === -Infinity) return "-inf";
-  if (f === 0) return Object.is(f, -0) ? "-0" : "0";
-  const neg = f < 0;
-  const s = Math.abs(f).toExponential(16);
-  const epos = s.indexOf("e");
-  let digits = s.slice(0, epos).replace(".", "");
-  const exp = parseInt(s.slice(epos + 1), 10);
-  while (digits.length > 1 && digits.endsWith("0"))
-    digits = digits.slice(0, -1);
-  let body;
-  if (exp < -4 || exp >= 17) {
-    body = digits[0] + (digits.length > 1 ? "." + digits.slice(1) : "")
-      + "e" + (exp < 0 ? "-" : "+")
-      + (Math.abs(exp) < 10 ? "0" : "") + Math.abs(exp);
-  } else if (exp >= digits.length - 1) {
-    body = digits + "0".repeat(exp - (digits.length - 1));
-  } else if (exp >= 0) {
-    body = digits.slice(0, exp + 1) + "." + digits.slice(exp + 1);
-  } else {
-    body = "0." + "0".repeat(-exp - 1) + digits;
-  }
-  return (neg ? "-" : "") + body;
+  return [name.subarray(0, 63), p[pos + 6], p[pos + 7] | (p[pos + 8] << 8)];
 }
 function __my_decode_binary(col, p, pos) {
   const type = col[1];
@@ -26435,12 +26413,12 @@ function __my_decode_binary(col, p, pos) {
     case 4: {
       const b = take(4);
       const dv = new DataView(b.buffer, b.byteOffset, 4);
-      return [__encoder.encode(__my_g17(dv.getFloat32(0, true))), pos + 4];
+      return [__encoder.encode(__fmt_f64_shortest(dv.getFloat32(0, true))), pos + 4];
     }
     case 5: {
       const b = take(8);
       const dv = new DataView(b.buffer, b.byteOffset, 8);
-      return [__encoder.encode(__my_g17(dv.getFloat64(0, true))), pos + 8];
+      return [__encoder.encode(__fmt_f64_shortest(dv.getFloat64(0, true))), pos + 8];
     }
     case 10: {
       if (pos >= p.length) throw __my_err(-102);
@@ -26503,13 +26481,21 @@ function __my_read_result(c, first, binaryRows) {
     return r;
   }
   if (first[0] === 0xFB) {
+    /* LOAD DATA LOCAL INFILE: decline with an empty packet;
+       the server answers ERR and the connection stays usable. */
+    __my_write_packet(c, new Uint8Array(0));
+    const pkt = __my_read_packet(c);
+    if (pkt.length > 0 && pkt[0] === 0xFF) {
+      __my_record_error(c, pkt);
+      throw __my_err(-101);
+    }
     c.dead = true;
-    throw __my_err(-1);
+    throw __my_err(-102);
   }
   const lr = __my_lenenc(first, 0);
   if (lr[2]) throw __my_err(-102);
   const colCount = Number(lr[0]);
-  if (!(colCount >= 0) || colCount > 4096) throw __my_err(-102);
+  if (!(colCount >= 0) || colCount > 32) throw __my_err(-102);
   r.hasSet = true;
   for (let i = 0; i < colCount; i++) {
     const pkt = __my_read_packet(c);
@@ -26524,7 +26510,10 @@ function __my_read_result(c, first, binaryRows) {
     __my_record_error(c, pkt);
     throw __my_err(-101);
   }
-  if (!__my_is_eof(pkt)) throw __my_err(-102);
+  if (!__my_is_eof(pkt) || pkt.length < 5) throw __my_err(-102);
+  let arena = 0;
+  for (const col of r.cols) arena += col[0].length;
+  if (arena > 65536) throw __my_err(-102);
   for (;;) {
     pkt = __my_read_packet(c);
     if (pkt.length === 0) throw __my_err(-102);
@@ -26533,11 +26522,10 @@ function __my_read_result(c, first, binaryRows) {
       throw __my_err(-101);
     }
     if (__my_is_eof(pkt)) {
-      if (pkt.length >= 5) {
-        r.warnings = pkt[1] | (pkt[2] << 8);
-        r.status = pkt[3] | (pkt[4] << 8);
-        c.status = r.status;
-      }
+      if (pkt.length < 5) throw __my_err(-102);
+      r.warnings = pkt[1] | (pkt[2] << 8);
+      r.status = pkt[3] | (pkt[4] << 8);
+      c.status = r.status;
       break;
     }
     let row;
@@ -26570,8 +26558,16 @@ function __my_read_result(c, first, binaryRows) {
         }
       }
     }
+    if (r.rows.length >= 128) throw __my_err(-102);
+    for (const v of row) {
+      if (v !== null) {
+        arena += v.length;
+        if (arena > 65536) throw __my_err(-102);
+      }
+    }
     r.rows.push(row);
   }
+  r.affected = BigInt(r.rows.length);
   return r;
 }
 function __my_run_command(c, connHandle, payload, binaryRows) {
@@ -26579,11 +26575,13 @@ function __my_run_command(c, connHandle, payload, binaryRows) {
   c.seq = 0;
   __my_write_packet(c, payload);
   const first = __my_read_packet(c);
+  if (__my_results.size >= 8) throw __my_err(-102);
   const r = __my_read_result(c, first, binaryRows);
   r.conn = connHandle;
   while ((r.status & 0x0008) !== 0) {
     const extra = __my_read_result(c, __my_read_packet(c), binaryRows);
     r.status = extra.status;
+    r.warnings = extra.warnings;
   }
   const h = __next_handle++;
   __my_results.set(h, r);
@@ -26624,10 +26622,10 @@ function __my_connect(hostPtr, hostLen, port, userPtr, userLen,
   if (out === 0) return -22;
   __store(out, "u64", 0);
   port = __truncn(port);
-  const host = __my_slice(hostPtr, hostLen);
-  const user = __my_slice(userPtr, userLen);
-  const password = __my_slice(pwPtr, pwLen);
-  const database = __my_slice(dbPtr, dbLen);
+  const host = __my_slice(4096, hostPtr, hostLen);
+  const user = __my_slice(4096, userPtr, userLen);
+  const password = __my_slice(4096, pwPtr, pwLen);
+  const database = __my_slice(4096, dbPtr, dbLen);
   if (host === null || user === null || password === null
       || database === null)
     return -22;
@@ -26635,12 +26633,19 @@ function __my_connect(hostPtr, hostLen, port, userPtr, userLen,
       || host.includes(0) || user.includes(0) || database.includes(0)
       || port <= 0 || port > 65535)
     return -22;
+  if (__my_conns.size >= 4) return -12;
   const c = { id: null, dead: true, seq: 0, buf: new Uint8Array(0),
               version: new Uint8Array(0), connId: 0, status: 0,
               errno: 0, sqlstate: "00000", errmsg: new Uint8Array(0) };
   const h = __next_handle++;
   __my_conns.set(h, c);
   __store(out, "u64", h);
+  function fail(rc) {
+    if (c.id !== null) __net_cmd("close " + c.id);
+    __my_conns.delete(h);
+    __store(out, "u64", 0);
+    return rc;
+  }
   try {
     const hostText = __latin1(host);
     let ipText = null;
@@ -26662,12 +26667,12 @@ function __my_connect(hostPtr, hostLen, port, userPtr, userLen,
     if (hs.length > 0 && hs[0] === 0xFF) {
       __my_record_error(c, hs);
       c.dead = true;
-      return -101;
+      return fail(-101);
     }
     let pos = 1;
     let verEnd = hs.indexOf(0, pos);
     if (verEnd < 0) throw __my_err(-102);
-    c.version = hs.subarray(pos, verEnd);
+    c.version = hs.subarray(pos, Math.min(verEnd, pos + 63));
     pos = verEnd + 1;
     if (pos + 31 > hs.length) throw __my_err(-102);
     c.connId = (hs[pos] | (hs[pos + 1] << 8) | (hs[pos + 2] << 16)
@@ -26701,7 +26706,7 @@ function __my_connect(hostPtr, hostLen, port, userPtr, userLen,
     if (plugin !== "mysql_native_password"
         && plugin !== "caching_sha2_password") {
       c.dead = true;
-      return -104;
+      return fail(-104);
     }
     const baseCaps = (0x1 | 0x4 | 0x200 | 0x2000 | 0x8000 | 0x80000)
       & caps;
@@ -26735,7 +26740,7 @@ function __my_connect(hostPtr, hostLen, port, userPtr, userLen,
       if (b0 === 0) return 0;
       if (b0 === 0xFF) {
         __my_record_error(c, respPkt);
-        return -101;
+        return fail(-101);
       }
       if (b0 === 0xFE) {
         if (switched) throw __my_err(-102);
@@ -26746,7 +26751,7 @@ function __my_connect(hostPtr, hostLen, port, userPtr, userLen,
         if (name !== "mysql_native_password"
             && name !== "caching_sha2_password") {
           c.dead = true;
-          return -104;
+          return fail(-104);
         }
         plugin = name;
         let ns = respPkt.subarray(nameEnd + 1);
@@ -26767,7 +26772,7 @@ function __my_connect(hostPtr, hostLen, port, userPtr, userLen,
         }
         if (respPkt[1] === 0x04) {
           c.dead = true;
-          return -103;
+          return fail(-103);
         }
         throw __my_err(-102);
       }
@@ -26775,7 +26780,7 @@ function __my_connect(hostPtr, hostLen, port, userPtr, userLen,
     }
   } catch (e) {
     c.dead = true;
-    return e && e.my ? e.my : -5;
+    return fail(e && e.my ? e.my : -5);
   }
 }
 function __my_close(h) {
@@ -26825,7 +26830,7 @@ function __my_query(h, sqlPtr, sqlLen, out) {
   const c = __my_conns.get(h);
   if (!c) return -22;
   if (c.dead) return -102;
-  const sql = __my_slice(sqlPtr, sqlLen);
+  const sql = __my_slice(60000, sqlPtr, sqlLen);
   if (sql === null || sql.length === 0 || sql.includes(0)) return -22;
   const payload = new Uint8Array(1 + sql.length);
   payload[0] = 0x03;
@@ -26836,7 +26841,6 @@ function __my_query(h, sqlPtr, sqlLen, out) {
     return 0;
   } catch (e) {
     if (e && e.my === -101) return -101;
-    if (e && e.my === -1) return -1;
     c.dead = true;
     return e && e.my ? e.my : -5;
   }
@@ -26849,8 +26853,9 @@ function __my_prepare(h, sqlPtr, sqlLen, out) {
   const c = __my_conns.get(h);
   if (!c) return -22;
   if (c.dead) return -102;
-  const sql = __my_slice(sqlPtr, sqlLen);
+  const sql = __my_slice(60000, sqlPtr, sqlLen);
   if (sql === null || sql.length === 0) return -22;
+  if (__my_stmts.size >= 16) return -12;
   try {
     __my_clear_error(c);
     c.seq = 0;
@@ -26869,6 +26874,7 @@ function __my_prepare(h, sqlPtr, sqlLen, out) {
       | (first[4] << 24)) >>> 0;
     const numColumns = first[5] | (first[6] << 8);
     const numParams = first[7] | (first[8] << 8);
+    if (numParams > 16) { c.dead = true; throw __my_err(-102); }
     for (let i = 0; i < numParams; i++) {
       const pkt = __my_read_packet(c);
       if (pkt.length > 0 && pkt[0] === 0xFF) {
@@ -26911,7 +26917,7 @@ function __my_stmt_bind(h, idx, kind, v, ptr, len) {
     binding = { k: 2, v: BigInt.asUintN(64, __i64(v)) };
   else if (kind === 3) binding = { k: 3, v: v };
   else {
-    const s = __my_slice(ptr, len);
+    const s = __my_slice(255, ptr, len);
     if (s === null) return -22;
     binding = { k: 4, v: s };
   }
@@ -26966,7 +26972,6 @@ function __my_stmt_execute(h, out) {
     return 0;
   } catch (e) {
     if (e && e.my === -101) return -101;
-    if (e && e.my === -1) return -1;
     c.dead = true;
     return e && e.my ? e.my : -5;
   }
@@ -27165,7 +27170,7 @@ function __pg_send(c, kind, body) {
 function __pg_read_msg(c) {
   const head = __pg_read_exact(c, 5);
   const len = __pg_u32(head, 1);
-  if (len < 4 || len > (1 << 30)) {
+  if (len < 4 || len - 4 > 65536) {
     c.dead = true;
     throw __pg_err(7);
   }
@@ -27192,37 +27197,43 @@ function __pg_parse_error(body) {
       else if (kind === 68) det = r[0];
     }
   } catch (e) { if (!e || e.pg !== 7) throw e; }
-  return { sev: sev, code: code, msg: msg, det: det };
+  return { sev: sev.substring(0, 63), code: code.substring(0, 63),
+           msg: msg.subarray(0, 255), det: det.subarray(0, 255) };
 }
 function __pg_param_status(c, body) {
   try {
     const r = __pg_cstr(body, 0);
     const v = __pg_cstr(body, r[1]);
-    if (__latin1(r[0]) === "server_version") c.version = v[0];
+    if (__latin1(r[0]) === "server_version") c.version = v[0].subarray(0, 63);
   } catch (e) { if (!e || e.pg !== 7) throw e; }
 }
-function __pg_drain(c, collect) {
-  let sawError = false;
+function __pg_drain(c, collect, sync) {
+  let sawError = c.copySawError;
+  let arena = 0;
   for (;;) {
     const m = __pg_read_msg(c);
     const kind = m[0], body = m[1];
     if (kind === 90) {
       if (body.length === 1) c.txn = body[0];
+      c.copyIn = false;
+      c.copySawError = false;
       return sawError ? 12 : 0;
     } else if (kind === 84) {
       if (collect) {
         if (body.length < 2) throw __pg_err(7);
         const count = __pg_u16(body, 0);
+        if (count > 32) throw __pg_err(7);
         let i = 2;
         const fields = [];
         for (let k = 0; k < count; k++) {
           const r = __pg_cstr(body, i);
           i = r[1];
           if (i + 18 > body.length) throw __pg_err(7);
-          fields.push([r[0], __pg_u32(body, i + 6)]);
+          fields.push([r[0].subarray(0, 63), __pg_u32(body, i + 6)]);
           i += 18;
         }
         c.fields = fields;
+        arena = 0;
         c.rows = [];
         c.tag = "";
         c.hasResult = true;
@@ -27231,6 +27242,7 @@ function __pg_drain(c, collect) {
       if (collect) {
         if (body.length < 2) throw __pg_err(7);
         const count = __pg_u16(body, 0);
+        if (count > 16 || c.rows.length >= 128) throw __pg_err(7);
         let i = 2;
         const row = [];
         for (let k = 0; k < count; k++) {
@@ -27239,7 +27251,12 @@ function __pg_drain(c, collect) {
           i += 4;
           if (len === -1) row.push(null);
           else if (len < 0 || i + len > body.length) throw __pg_err(7);
-          else { row.push(body.subarray(i, i + len)); i += len; }
+          else {
+            arena += len;
+            if (arena > 65536) throw __pg_err(7);
+            row.push(body.subarray(i, i + len));
+            i += len;
+          }
         }
         c.rows.push(row);
       }
@@ -27248,12 +27265,19 @@ function __pg_drain(c, collect) {
         let tag = body;
         if (tag.length > 0 && tag[tag.length - 1] === 0)
           tag = tag.subarray(0, tag.length - 1);
-        c.tag = __latin1(tag);
+        if (c.tag !== "") { c.fields = []; c.rows = []; }
+        c.tag = __latin1(tag.subarray(0, 63));
         c.hasResult = true;
       }
     } else if (kind === 69) {
       c.err = __pg_parse_error(body);
       sawError = true;
+      if (collect) {
+        c.fields = [];
+        c.rows = [];
+        c.tag = "";
+        c.hasResult = true;
+      }
     } else if (kind === 73) {
       if (collect) {
         c.fields = [];
@@ -27261,9 +27285,20 @@ function __pg_drain(c, collect) {
         c.tag = "";
         c.hasResult = true;
       }
+    } else if (kind === 71) {
+      /* COPY IN data plane: suspend the drain and report 13;
+         copy_in_data sends CopyData frames, done/fail resume
+         this drain with the saved collect/sawError state. */
+      c.copyIn = true;
+      c.copyCollect = collect;
+      c.copySync = sync;
+      c.copySawError = sawError;
+      return 13;
+    } else if (kind === 72 || kind === 87 || kind === 100
+               || kind === 99) {
     } else if (kind === 110 || kind === 116 || kind === 49
-               || kind === 50 || kind === 115 || kind === 78
-               || kind === 65 || kind === 75) {
+               || kind === 50 || kind === 51 || kind === 115
+               || kind === 78 || kind === 65 || kind === 75) {
     } else if (kind === 83) {
       __pg_param_status(c, body);
     } else {
@@ -27439,10 +27474,10 @@ function __pg_connect(hostPtr, hostLen, port, userPtr, userLen,
   __store(out, "u64", 0);
   port = __truncn(port);
   if (__truncn(sslMode) !== 0) return 8;
-  const host = __my_slice(hostPtr, hostLen);
-  const user = __my_slice(userPtr, userLen);
-  const password = __my_slice(pwPtr, pwLen);
-  const database = __my_slice(dbPtr, dbLen);
+  const host = __my_slice(4096, hostPtr, hostLen);
+  const user = __my_slice(4096, userPtr, userLen);
+  const password = __my_slice(4096, pwPtr, pwLen);
+  const database = __my_slice(4096, dbPtr, dbLen);
   if (host === null || user === null || password === null
       || database === null)
     return 1;
@@ -27450,13 +27485,15 @@ function __pg_connect(hostPtr, hostLen, port, userPtr, userLen,
       || host.includes(0) || user.includes(0) || password.includes(0)
       || database.includes(0) || port < 0 || port > 65535)
     return 1;
+  if (__pg_conns.size >= 4) return 5;
   const effPort = port === 0 ? 5432 : port;
   const t = __truncn(timeoutMs);
   const effTimeout = t === 0 ? 10000 : t;
   const c = { id: null, dead: false, buf: new Uint8Array(0),
               txn: 73, version: new Uint8Array(0), fields: [],
               rows: [], tag: "", hasResult: false, err: null,
-              stmtCounter: 0 };
+              stmtCounter: 0, copyIn: false, copyCollect: false,
+              copySync: false, copySawError: false };
   try {
     const hostText = __latin1(host);
     let ipText = null;
@@ -27568,16 +27605,58 @@ function __pg_exec(h, sqlPtr, sqlLen) {
   const c = __pg_conns.get(__truncn(h));
   if (!c) return 2;
   if (c.dead) return 7;
-  const sql = __my_slice(sqlPtr, sqlLen);
+  if (c.copyIn) return 13;
+  const sql = __my_slice(60000, sqlPtr, sqlLen);
   if (sql === null || sql.length === 0 || sql.includes(0)) return 1;
   __pg_clear_result(c);
   try {
     const pkt = new Uint8Array(sql.length + 1);
     pkt.set(sql, 0);
     __pg_send(c, 81, pkt);
-    return __pg_drain(c, true);
+    return __pg_drain(c, true, false);
   } catch (e) {
     c.dead = true;
+    c.copyIn = false;
+    return e && e.pg === 6 ? 6 : 7;
+  }
+}
+function __pg_copy_in_data(h, ptr, len) {
+  const c = __pg_conns.get(__truncn(h));
+  if (!c) return 2;
+  if (!c.copyIn) return 3;
+  const data = __my_slice(1048576, ptr, len);
+  if (data === null) return 1;
+  try {
+    for (let off = 0; off < data.length; off += 60000)
+      __pg_send(c, 100, data.subarray(off, off + 60000));
+    return 0;
+  } catch (e) {
+    c.dead = true;
+    c.copyIn = false;
+    return 6;
+  }
+}
+function __pg_copy_in_end(h, fail, ptr, len) {
+  const c = __pg_conns.get(__truncn(h));
+  if (!c) return 2;
+  if (!c.copyIn) return 3;
+  let msg = new Uint8Array(0);
+  if (fail) {
+    msg = __my_slice(255, ptr, len);
+    if (msg === null || msg.includes(0)) return 1;
+  }
+  try {
+    if (fail) {
+      const pkt = new Uint8Array(msg.length + 1);
+      pkt.set(msg, 0);
+      __pg_send(c, 102, pkt);
+    } else __pg_send(c, 99, new Uint8Array(0));
+    if (c.copySync) __pg_send(c, 83, new Uint8Array(0));
+    c.copyIn = false;
+    return __pg_drain(c, c.copyCollect, c.copySync);
+  } catch (e) {
+    c.dead = true;
+    c.copyIn = false;
     return e && e.pg === 6 ? 6 : 7;
   }
 }
@@ -27589,8 +27668,10 @@ function __pg_prepare(h, sqlPtr, sqlLen, out) {
   const c = __pg_conns.get(h);
   if (!c) return 2;
   if (c.dead) return 7;
-  const sql = __my_slice(sqlPtr, sqlLen);
+  if (c.copyIn) return 13;
+  const sql = __my_slice(60000, sqlPtr, sqlLen);
   if (sql === null || sql.length === 0 || sql.includes(0)) return 1;
+  if (__pg_stmts.size >= 16) return 5;
   c.err = null;
   c.stmtCounter++;
   const sname = "sa_pg_" + c.stmtCounter;
@@ -27628,6 +27709,7 @@ function __pg_prepare(h, sqlPtr, sqlLen, out) {
         throw __pg_err(7);
       }
     }
+    if (params > 16) { c.dead = true; return 7; }
     if (sawError) return 12;
     const sid = __next_handle++;
     const binds = [];
@@ -27654,7 +27736,7 @@ function __pg_stmt_free(stmt) {
   if (!st) return 2;
   __pg_stmts.delete(stmt);
   const c = __pg_conns.get(st.conn);
-  if (c && !c.dead) {
+  if (c && !c.dead && !c.copyIn) {
     try {
       const nameB = __encoder.encode(st.name);
       const pkt = new Uint8Array(1 + nameB.length + 1);
@@ -27662,7 +27744,7 @@ function __pg_stmt_free(stmt) {
       pkt.set(nameB, 1);
       __pg_send(c, 67, pkt);
       __pg_send(c, 83, new Uint8Array(0));
-      __pg_drain(c, false);
+      __pg_drain(c, false, true);
     } catch (e) { c.dead = true; }
   }
   return 0;
@@ -27675,12 +27757,15 @@ function __pg_bind(stmt, index, kind, v, ptr, len) {
   let value;
   if (kind === 0) value = null;
   else if (kind === 1) {
-    const s = __my_slice(ptr, len);
+    const s = __my_slice(255, ptr, len);
     if (s === null) return 1;
     value = s;
   } else if (kind === 2)
     value = __encoder.encode(__i64(v).toString());
-  else if (kind === 3) value = __encoder.encode(__my_g17(v));
+  else if (kind === 3)
+    value = __encoder.encode(Number.isNaN(v) ? "NaN"
+      : v === Infinity ? "Infinity"
+      : v === -Infinity ? "-Infinity" : __fmt_f64_shortest(v));
   else value = __encoder.encode(__truncn(v) !== 0 ? "t" : "f");
   st.binds[index - 1] = value;
   return 0;
@@ -27693,6 +27778,7 @@ function __pg_execute(h, stmt) {
   if (!st) return 2;
   if (st.conn !== h) return 1;
   if (c.dead) return 7;
+  if (c.copyIn) return 13;
   __pg_clear_result(c);
   try {
     const nameB = __encoder.encode(st.name);
@@ -27721,9 +27807,10 @@ function __pg_execute(h, stmt) {
     __pg_send(c, 68, new Uint8Array([80, 0]));
     __pg_send(c, 69, new Uint8Array([0, 0, 0, 0, 0]));
     __pg_send(c, 83, new Uint8Array(0));
-    return __pg_drain(c, true);
+    return __pg_drain(c, true, true);
   } catch (e) {
     c.dead = true;
+    c.copyIn = false;
     return e && e.pg === 6 ? 6 : 7;
   }
 }
@@ -27856,7 +27943,9 @@ function __pg_rows_affected(h, out) {
   let i = n;
   while (i > 0 && tag[i - 1] >= "0" && tag[i - 1] <= "9") i--;
   if (i === n || (i > 0 && tag[i - 1] !== " ")) return 3;
-  __store(out, "u64", Number(tag.substring(i)));
+  let v = BigInt(tag.substring(i));
+  if (v > 18446744073709551615n) v = 18446744073709551615n;
+  __store(out, "u64", v);
   return 0;
 }
 
@@ -35147,6 +35236,12 @@ let call_js ctx dst func args =
            assign (Printf.sprintf "__pg_cell_typed(%s, %s, %s, 2, %s)" (arg 0) (arg 1) (arg 2) (arg 3))
        | "sa_pg_rows_affected" ->
            assign (Printf.sprintf "__pg_rows_affected(%s, %s)" (arg 0) (arg 1))
+       | "sa_pg_copy_in_data" ->
+           assign (Printf.sprintf "__pg_copy_in_data(%s, %s, %s)" (arg 0) (arg 1) (arg 2))
+       | "sa_pg_copy_in_done" ->
+           assign (Printf.sprintf "__pg_copy_in_end(%s, false, 0, 0)" (arg 0))
+       | "sa_pg_copy_in_fail" ->
+           assign (Printf.sprintf "__pg_copy_in_end(%s, true, %s, %s)" (arg 0) (arg 1) (arg 2))
        | "sa_std_net_interface_addresses_json" ->
            assign (Printf.sprintf "__net_ifaddrs_json(%s)" (arg 0))
        | "sa_std_net_sha256_hex" ->

@@ -32899,6 +32899,8 @@ and call_builtin it name args =
             else
               match my_slice 60000 (need 1) (need 2) with
               | Some sql when sql <> "" && not (String.contains sql '\000') ->
+                  if Hashtbl.length it.my_stmts >= 16 then VInt (-12L)
+                  else
                   (try
                      let h =
                        my_run_command c
