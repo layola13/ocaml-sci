@@ -1145,6 +1145,7 @@ let exec args = (match args with _::k::_ -> ignore (expired k) | _ -> ()); match
  | "XREAD"::_, args -> xread args
  | "XTRIM"::_, _::k::rest -> (match Hashtbl.find_opt streams k,rest with Some r,["MAXLEN";n]|Some r,["MAXLEN";"=";n]|Some r,["MAXLEN";"~";n]->let keep=int_of_string n in let before=List.length !r in if before>keep then r:=List.filteri (fun i _->i>=before-keep) !r;Resp.Int (Int64.of_int (before-List.length !r))|_->Resp.Int 0L)
  | "XDEL"::_, _::k::ids -> (match Hashtbl.find_opt streams k with None->Resp.Int 0L|Some r->let before=List.length !r in r:=List.filter (fun ((ms,seq),_)->not (List.mem (Printf.sprintf "%Ld-%Ld" ms seq) ids)) !r;Resp.Int (Int64.of_int (before-List.length !r)))
+ | "XINFO"::"STREAM"::_, _::_::k::_ -> (match Hashtbl.find_opt streams k with Some r -> Resp.Array (Some [Resp.Bulk (Some "length");Resp.Int (Int64.of_int (List.length !r));Resp.Bulk (Some "last-generated-id");Resp.Bulk (Some (match List.rev !r with ((ms,seq),_)::_ -> Printf.sprintf "%Ld-%Ld" ms seq | [] -> "0-0"))]) | None -> Resp.Error "ERR no such key")
  | "XINFO"::_, _ -> Resp.Array (Some [])
  | "XGROUP"::"CREATE"::_, _::_::k::g::_ -> Hashtbl.replace groups (k,g) (ref []);Resp.Simple "OK"
  | "XGROUP"::"DESTROY"::_, _::_::k::g::_ -> Resp.Int (if Hashtbl.mem groups (k,g) then (Hashtbl.remove groups (k,g);1L) else 0L)
@@ -1238,8 +1239,76 @@ let exec args = (match args with _::k::_ -> ignore (expired k) | _ -> ()); match
              Resp.Array (Some (List.concat_map (fun (m,sc) -> if ws then [Resp.Bulk (Some m); Resp.Bulk (Some (Printf.sprintf "%g" sc))] else [Resp.Bulk (Some m)]) sorted))))
  | "ZINTERCARD"::_, _::nk::rest -> (match int_of_string_opt nk with Some n when n>0 -> let keys=List.filteri (fun i _->i<n) rest in let limit=match List.filteri (fun i _->i>=n) rest with ["LIMIT";l]->int_of_string l|_->max_int in let sets=List.map (fun k->match Hashtbl.find_opt zsets k with Some h->Hashtbl.fold (fun m _ acc->m::acc) h []|None->[]) keys in let inter=match sets with []->[]|first::others->List.filter (fun m->List.for_all (List.mem m) others) first in Resp.Int (Int64.of_int (min limit (List.length inter)))|_->Resp.Error "ERR syntax error")
  | "ZUNION"::_, _::nk::rest -> (match int_of_string_opt nk with Some n when n>0 -> let keys=List.filteri (fun i _->i<n) rest in let withscores=List.mem "WITHSCORES" rest in let acc=Hashtbl.create 16 in List.iter (fun k->match Hashtbl.find_opt zsets k with Some h->Hashtbl.iter (fun m sc->Hashtbl.replace acc m (sc+.(match Hashtbl.find_opt acc m with Some x->x|None->0.))) h|None->()) keys; let sorted=List.sort (fun (x,a)(y,b)->if a<>b then compare a b else compare x y) (Hashtbl.fold (fun m sc a->(m,sc)::a) acc []) in Resp.Array (Some (List.concat_map (fun (m,sc)->if withscores then [Resp.Bulk (Some m);Resp.Bulk (Some (Printf.sprintf "%g" sc))] else [Resp.Bulk (Some m)]) sorted))|_->Resp.Error "ERR syntax error")
- | "ZUNIONSTORE"::_, _::dst::nk::rest -> (match int_of_string_opt nk with Some n when n>0 -> let keys=List.filteri (fun i _->i<n) rest in let acc=Hashtbl.create 16 in List.iter (fun k->match Hashtbl.find_opt zsets k with Some h->Hashtbl.iter (fun m sc->Hashtbl.replace acc m (sc+.(match Hashtbl.find_opt acc m with Some x->x|None->0.))) h|None->()) keys; if Hashtbl.length acc=0 then (Hashtbl.remove zsets dst;Resp.Int 0L) else (Hashtbl.replace zsets dst acc;Resp.Int (Int64.of_int (Hashtbl.length acc)))|_->Resp.Error "ERR syntax error")
+ | "ZUNIONSTORE"::_, _::dst::nk::rest ->
+   (match int_of_string_opt nk with
+    | None -> Resp.Error "ERR value is not an integer or out of range"
+    | Some n when n <= 0 -> Resp.Error "ERR at least 1 input key is needed for 'zunionstore' command"
+    | Some n ->
+      let keys = List.filteri (fun i _ -> i < n) rest in
+      let opts = List.filteri (fun i _ -> i >= n) rest in
+      let rec parse_opts ws agg = function
+        | [] -> Some (ws, agg)
+        | o::t when String.uppercase_ascii o = "WEIGHTS" ->
+          let wargs = List.filteri (fun i _ -> i < n) t in
+          let rest' = List.filteri (fun i _ -> i >= n) t in
+          if List.length wargs < n then None
+          else (match List.fold_right (fun w acc -> match acc, float_of_string_opt w with Some l, Some f -> Some (f::l) | _ -> None) wargs (Some []) with
+                | Some wf -> parse_opts (Some wf) agg rest'
+                | None -> None)
+        | o::a::t when String.uppercase_ascii o = "AGGREGATE" ->
+          (match String.uppercase_ascii a with
+           | ("SUM"|"MIN"|"MAX") as m -> parse_opts ws m t
+           | _ -> None)
+        | _ -> None in
+      (match parse_opts None "SUM" opts with
+       | None -> Resp.Error "ERR syntax error"
+       | Some _ when List.length keys < n -> Resp.Error "ERR syntax error"
+       | Some (weights, agg) ->
+         List.iter (fun k -> ignore (expired k)) keys;
+         if List.exists (fun k -> exists k && not (Hashtbl.mem zsets k)) keys then Resp.Error wrong
+         else
+           let weights = match weights with Some w -> w | None -> List.init n (fun _ -> 1.) in
+           let combine cur sc = match agg with "MIN" -> min cur sc | "MAX" -> max cur sc | _ -> cur +. sc in
+           let acc = Hashtbl.create 16 in
+           List.iter2 (fun k w ->
+             match Hashtbl.find_opt zsets k with
+             | None -> ()
+             | Some h -> Hashtbl.iter (fun m sc ->
+                 let v = sc *. w in
+                 match Hashtbl.find_opt acc m with
+                 | Some cur -> Hashtbl.replace acc m (combine cur v)
+                 | None -> Hashtbl.replace acc m v) h) keys weights;
+           remove_all dst;
+           if Hashtbl.length acc = 0 then Resp.Int 0L
+           else (Hashtbl.replace zsets dst acc; Resp.Int (Int64.of_int (Hashtbl.length acc)))))
  | "ZINTERSTORE"::_, _::dst::nk::rest -> (match int_of_string_opt nk with Some n when n>0 -> let keys=List.filteri (fun i _->i<n) rest in let acc=Hashtbl.create 16 in (match keys with []->()|first::others->(match Hashtbl.find_opt zsets first with Some h->Hashtbl.iter (fun m sc->if List.for_all (fun k->match Hashtbl.find_opt zsets k with Some hh->Hashtbl.mem hh m|None->false) others then Hashtbl.replace acc m (List.fold_left (fun a k->a+.(match Hashtbl.find_opt zsets k with Some hh->(match Hashtbl.find_opt hh m with Some x->x|None->0.)|None->0.)) sc others)) h|None->())); if Hashtbl.length acc=0 then (Hashtbl.remove zsets dst;Resp.Int 0L) else (Hashtbl.replace zsets dst acc;Resp.Int (Int64.of_int (Hashtbl.length acc)))|_->Resp.Error "ERR syntax error")
+ | "ZDIFFSTORE"::_, _::dst::nk::rest ->
+   (match int_of_string_opt nk with
+    | None -> Resp.Error "ERR value is not an integer or out of range"
+    | Some n when n <= 0 -> Resp.Error "ERR at least 1 input key is needed for 'zdiffstore' command"
+    | Some n ->
+      let keys = List.filteri (fun i _ -> i < n) rest in
+      let opts = List.filteri (fun i _ -> i >= n) rest in
+      if List.length keys < n || opts <> [] then Resp.Error "ERR syntax error"
+      else begin
+        List.iter (fun k -> ignore (expired k)) keys;
+        if List.exists (fun k -> exists k && not (Hashtbl.mem zsets k)) keys then Resp.Error wrong
+        else
+          let acc = Hashtbl.create 16 in
+          (match keys with
+           | [] -> ()
+           | first::others ->
+             (match Hashtbl.find_opt zsets first with
+              | None -> ()
+              | Some h ->
+                Hashtbl.iter (fun m sc ->
+                  if not (List.exists (fun k -> match Hashtbl.find_opt zsets k with Some hh -> Hashtbl.mem hh m | None -> false) others)
+                  then Hashtbl.replace acc m sc) h));
+          remove_all dst;
+          if Hashtbl.length acc = 0 then Resp.Int 0L
+          else (Hashtbl.replace zsets dst acc; Resp.Int (Int64.of_int (Hashtbl.length acc)))
+      end)
+ | "LCS"::_, _::k1::k2::rest -> (match Hashtbl.find_opt tbl k1,Hashtbl.find_opt tbl k2 with Some a,Some b -> let n=String.length a and m=String.length b in let dp=Array.make_matrix (n+1) (m+1) 0 in for i=1 to n do for j=1 to m do dp.(i).(j)<-if a.[i-1]=b.[j-1] then dp.(i-1).(j-1)+1 else max dp.(i-1).(j) dp.(i).(j-1) done done; let opts=List.map String.uppercase_ascii rest in if List.mem "IDX" opts then Resp.Array (Some [Resp.Bulk (Some "matches");Resp.Array (Some []);Resp.Bulk (Some "len");Resp.Int (Int64.of_int dp.(n).(m))]) else if List.mem "LEN" opts then Resp.Int (Int64.of_int dp.(n).(m)) else let buf=Buffer.create 16 in let rec bt i j=if i>0&&j>0 then if a.[i-1]=b.[j-1] then (bt (i-1) (j-1);Buffer.add_char buf a.[i-1]) else if dp.(i-1).(j)>=dp.(i).(j-1) then bt (i-1) j else bt i (j-1) in bt n m;Resp.Bulk (Some (Buffer.contents buf))|_->Resp.Bulk (Some ""))
  | cmd::_, _ -> Resp.Error ("ERR unknown command '"^String.lowercase_ascii cmd^"'")
  | [], _ -> Resp.Error "ERR empty command"
 type conn={mutable in_multi:bool;mutable queue:string list list;mutable watched:((string*string option) list)}
