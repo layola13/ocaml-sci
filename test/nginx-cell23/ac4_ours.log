@@ -1,0 +1,8 @@
+esc_root_file {'status': 'HTTP/1.1 400 Bad Request', 'cl': '166', 'body_len': 166, 'md5': '2160b178f671d30b868cde2211115f73'}
+esc_assets2 {'status': 'HTTP/1.1 400 Bad Request', 'cl': '166', 'body_len': 166, 'md5': '2160b178f671d30b868cde2211115f73'}
+esc_enc {'status': 'HTTP/1.1 400 Bad Request', 'cl': '166', 'body_len': 166, 'md5': '2160b178f671d30b868cde2211115f73'}
+esc_sub2 {'status': 'HTTP/1.1 400 Bad Request', 'cl': '166', 'body_len': 166, 'md5': '2160b178f671d30b868cde2211115f73'}
+esc_assets_dotdot2 {'status': 'HTTP/1.1 400 Bad Request', 'cl': '166', 'body_len': 166, 'md5': '2160b178f671d30b868cde2211115f73'}
+esc_mixed {'status': 'HTTP/1.1 400 Bad Request', 'cl': '166', 'body_len': 166, 'md5': '2160b178f671d30b868cde2211115f73'}
+esc_deep_ok {'status': 'HTTP/1.1 200 OK', 'cl': '6', 'body_len': 6, 'md5': 'b1946ac92492d2347c6235b4d2611184'}
+esc_assets_ok {'status': 'HTTP/1.1 200 OK', 'cl': '6', 'body_len': 6, 'md5': 'b1946ac92492d2347c6235b4d2611184'}
