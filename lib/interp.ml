@@ -462,6 +462,7 @@ type interp = {
   netx_next_slot : int ref;
   env_overrides : (string, string option) Hashtbl.t;
   fs_files : (int, (Unix.file_descr * string)) Hashtbl.t;
+  file_flags : (int, (bool ref * bool ref)) Hashtbl.t;
   fs_metas : (int, fs_meta) Hashtbl.t;
   fs_entries : (int, (string * int * int64) list) Hashtbl.t;
   fs_next : int ref;
@@ -577,6 +578,7 @@ let create ~argv ~gas_limit ~stdout_cb ~stderr_cb m =
       netx_next_slot = ref 1;
       env_overrides = Hashtbl.create 16;
       fs_files = Hashtbl.create 16;
+      file_flags = Hashtbl.create 16;
       fs_metas = Hashtbl.create 16;
       fs_entries = Hashtbl.create 16;
       fs_next = ref 1000000;
@@ -13271,14 +13273,32 @@ let interp_snprintf ~name ~cap it args =
    mirroring glibc; errno is not modelled.  Unknown mode
    letters, null/bad/closed streams and buffer domains past the
    destination block fail loudly (glibc NULL/UB; safe side, cf.
-   printf %n).  fputs returns 1 on success (glibc). *)
-let file_stream it name v =
+   printf %n).  fputs returns 1 on success (glibc).
+   Positioning family (A+): fseek/ftell/rewind/feof/ferror/
+   clearerr on the same fd, with per-handle EOF/error indicator
+   flags in file_flags (glibc differential-checked: a read
+   hitting end-of-file sets EOF, a failed read/write sets error,
+   fseek success clears EOF but not error, rewind/clearerr clear
+   both, bad whence or a negative resulting position returns -1
+   with the position unchanged and no error flag, append writes
+   jump to end).  feof/ferror return 1/0 (glibc). *)
+let file_stream_h it name v =
   match v with
   | VInt h ->
       (match Hashtbl.find_opt it.fs_files (Int64.to_int h) with
-       | Some (fd, _) -> fd
+       | Some (fd, _) -> (Int64.to_int h, fd)
        | None -> raise (Runtime_error (name ^ ": bad stream")))
   | _ -> raise (Runtime_error (name ^ ": bad stream"))
+
+let file_stream it name v = snd (file_stream_h it name v)
+
+let file_flags it h =
+  match Hashtbl.find_opt it.file_flags h with
+  | Some flags -> flags
+  | None ->
+      let flags = (ref false, ref false) in
+      Hashtbl.replace it.file_flags h flags;
+      flags
 
 let file_cstr it name v =
   match printf_cstr it v with
@@ -13351,58 +13371,79 @@ let interp_fopen it args =
   let flags = if !excl then Unix.O_EXCL :: flags else flags in
   match (try Some (Unix.openfile path flags 0o666) with _ -> None) with
   | None -> VInt 0L
-  | Some fd -> VInt (Int64.of_int (fs_alloc_file it fd path))
+  | Some fd ->
+      let h = fs_alloc_file it fd path in
+      Hashtbl.replace it.file_flags h (ref false, ref false);
+      VInt (Int64.of_int h)
 
 let interp_fclose it args =
   let v = List.hd args in
-  let fd = file_stream it "fclose" v in
-  (match v with
-   | VInt h -> Hashtbl.remove it.fs_files (Int64.to_int h)
-   | _ -> ());
+  let (h, fd) = file_stream_h it "fclose" v in
+  Hashtbl.remove it.fs_files h;
+  Hashtbl.remove it.file_flags h;
   (try Unix.close fd; VInt 0L with _ -> VInt (-1L))
 
 let interp_fprintf it args =
-  let fd = file_stream it "fprintf" (List.hd args) in
+  let (h, fd) = file_stream_h it "fprintf" (List.hd args) in
   let s = interp_format ~name:"fprintf" ~fmt_idx:1 it args in
   let (sent, failed) = file_write_all fd (Bytes.of_string s) in
+  if failed then (snd (file_flags it h)) := true;
   if failed && sent = 0 then VInt (-1L)
   else VInt (Int64.of_int sent)
 
 let interp_fputs it args =
   let s = file_cstr it "fputs" (List.nth args 0) in
-  let fd = file_stream it "fputs" (List.nth args 1) in
+  let (h, fd) = file_stream_h it "fputs" (List.nth args 1) in
   let (_, failed) = file_write_all fd (Bytes.of_string s) in
+  if failed then (snd (file_flags it h)) := true;
   if failed then VInt (-1L) else VInt 1L
 
 let interp_fputc it args =
   let b = Int64.to_int (Int64.logand (to_int64 (List.nth args 0)) 0xFFL) in
-  let fd = file_stream it "fputc" (List.nth args 1) in
+  let (h, fd) = file_stream_h it "fputc" (List.nth args 1) in
   let (_, failed) =
     file_write_all fd (Bytes.make 1 (Char.chr b))
   in
+  if failed then (snd (file_flags it h)) := true;
   if failed then VInt (-1L) else VInt (Int64.of_int b)
 
 let interp_fgetc it args =
-  let fd = file_stream it "fgetc" (List.hd args) in
+  let (h, fd) = file_stream_h it "fgetc" (List.hd args) in
   let buf = Bytes.create 1 in
   let n = try Unix.read fd buf 0 1 with _ -> -1 in
-  if n <= 0 then VInt (-1L)
-  else VInt (Int64.of_int (Char.code (Bytes.get buf 0)))
+  if n = 0 then begin
+    (fst (file_flags it h)) := true;
+    VInt (-1L)
+  end else if n < 0 then begin
+    (snd (file_flags it h)) := true;
+    VInt (-1L)
+  end else VInt (Int64.of_int (Char.code (Bytes.get buf 0)))
 
 let interp_fgets it args =
   let bufv = List.nth args 0 in
   let n = to_int64 (List.nth args 1) in
-  let fd = file_stream it "fgets" (List.nth args 2) in
+  let (h, fd) = file_stream_h it "fgets" (List.nth args 2) in
   if n <= 0L then VInt 0L
-  else begin
+  else if n = 1L then begin
+    (* glibc: fgets(buf, 1, f) stores just the NUL and returns
+       buf without reading (no EOF indicator) *)
+    let (bytes, start) = file_buf it "fgets" bufv 1 in
+    Bytes.set bytes start '\000';
+    bufv
+  end else begin
     let cap = Int64.to_int (min n 0x40000000L) in
     let acc = Buffer.create 64 in
     let one = Bytes.create 1 in
     let stop = ref false in
     while Buffer.length acc < cap - 1 && not !stop do
       let r = try Unix.read fd one 0 1 with _ -> -1 in
-      if r <= 0 then stop := true
-      else begin
+      if r = 0 then begin
+        (fst (file_flags it h)) := true;
+        stop := true
+      end else if r < 0 then begin
+        (snd (file_flags it h)) := true;
+        stop := true
+      end else begin
         Buffer.add_char acc (Bytes.get one 0);
         if Bytes.get one 0 = '\n' then stop := true
       end
@@ -13422,7 +13463,7 @@ let interp_fgets it args =
 let interp_fread it args =
   let size = to_int64 (List.nth args 1) in
   let count = to_int64 (List.nth args 2) in
-  let fd = file_stream it "fread" (List.nth args 3) in
+  let (h, fd) = file_stream_h it "fread" (List.nth args 3) in
   if size <= 0L || count <= 0L then VInt 0L
   else begin
     let total = file_total "fread" size count in
@@ -13434,7 +13475,13 @@ let interp_fread it args =
         try Unix.read fd bytes (start + !got) (total - !got)
         with _ -> -1
       in
-      if n <= 0 then stop := true else got := !got + n
+      if n = 0 then begin
+        (fst (file_flags it h)) := true;
+        stop := true
+      end else if n < 0 then begin
+        (snd (file_flags it h)) := true;
+        stop := true
+      end else got := !got + n
     done;
     VInt (Int64.div (Int64.of_int !got) size)
   end
@@ -13442,16 +13489,70 @@ let interp_fread it args =
 let interp_fwrite it args =
   let size = to_int64 (List.nth args 1) in
   let count = to_int64 (List.nth args 2) in
-  let fd = file_stream it "fwrite" (List.nth args 3) in
+  let (h, fd) = file_stream_h it "fwrite" (List.nth args 3) in
   if size <= 0L || count <= 0L then VInt 0L
   else begin
     let total = file_total "fwrite" size count in
     let (bytes, start) = file_buf it "fwrite" (List.nth args 0) total in
-    let (sent, _) =
+    let (sent, failed) =
       file_write_all fd (Bytes.sub bytes start total)
     in
+    if failed then (snd (file_flags it h)) := true;
     VInt (Int64.div (Int64.of_int sent) size)
   end
+
+let interp_fseek it args =
+  let (h, fd) = file_stream_h it "fseek" (List.nth args 0) in
+  let offset = to_int64 (List.nth args 1) in
+  let whence =
+    match to_int64 (List.nth args 2) with
+    | 0L -> Some Unix.SEEK_SET
+    | 1L -> Some Unix.SEEK_CUR
+    | 2L -> Some Unix.SEEK_END
+    | _ -> None
+  in
+  match whence with
+  | None -> VInt (-1L)
+  | Some cmd ->
+      (match
+         (try Some (Unix.LargeFile.lseek fd offset cmd) with _ -> None)
+       with
+       | None -> VInt (-1L)
+       | Some _ ->
+           (fst (file_flags it h)) := false;
+           VInt 0L)
+
+let interp_ftell it args =
+  let (_, fd) = file_stream_h it "ftell" (List.hd args) in
+  match
+    (try Some (Unix.LargeFile.lseek fd 0L Unix.SEEK_CUR) with _ -> None)
+  with
+  | None -> VInt (-1L)
+  | Some pos -> VInt pos
+
+let interp_rewind it args =
+  let (h, fd) = file_stream_h it "rewind" (List.hd args) in
+  ignore
+    (try Some (Unix.LargeFile.lseek fd 0L Unix.SEEK_SET) with _ -> None);
+  let (eof, err) = file_flags it h in
+  eof := false;
+  err := false;
+  VInt 0L
+
+let interp_feof it args =
+  let (h, _) = file_stream_h it "feof" (List.hd args) in
+  if !(fst (file_flags it h)) then VInt 1L else VInt 0L
+
+let interp_ferror it args =
+  let (h, _) = file_stream_h it "ferror" (List.hd args) in
+  if !(snd (file_flags it h)) then VInt 1L else VInt 0L
+
+let interp_clearerr it args =
+  let (h, _) = file_stream_h it "clearerr" (List.hd args) in
+  let (eof, err) = file_flags it h in
+  eof := false;
+  err := false;
+  VInt 0L
 
 let rec exec it fsig args =
   it.depth := !(it.depth) + 1;
@@ -19370,6 +19471,24 @@ and call_builtin it name args =
   | "fwrite" ->
       ignore (need 3);
       interp_fwrite it args
+  | "fseek" ->
+      ignore (need 2);
+      interp_fseek it args
+  | "ftell" ->
+      ignore (need 0);
+      interp_ftell it args
+  | "rewind" ->
+      ignore (need 0);
+      interp_rewind it args
+  | "feof" ->
+      ignore (need 0);
+      interp_feof it args
+  | "ferror" ->
+      ignore (need 0);
+      interp_ferror it args
+  | "clearerr" ->
+      ignore (need 0);
+      interp_clearerr it args
   | "sa_math_floor" -> VFloat (floor (to_float (need 0)))
   | "sa_math_ceil" -> VFloat (ceil (to_float (need 0)))
   | "sa_math_sqrt" -> VFloat (sqrt (to_float (need 0)))
