@@ -6537,6 +6537,7 @@ type interp = {
   fs_files : (int, (Unix.file_descr * string)) Hashtbl.t;
   file_flags : (int, (bool ref * bool ref)) Hashtbl.t;
   file_pushback : (int, int list ref) Hashtbl.t;
+  file_append : (int, bool) Hashtbl.t;
   file_errno : string ref;
   fs_metas : (int, fs_meta) Hashtbl.t;
   fs_entries : (int, (string * int * int64) list) Hashtbl.t;
@@ -6696,6 +6697,7 @@ let create ~argv ~gas_limit ~stdout_cb ~stderr_cb m =
       fs_files = Hashtbl.create 16;
       file_flags = Hashtbl.create 16;
       file_pushback = Hashtbl.create 16;
+      file_append = Hashtbl.create 16;
       file_errno = ref "Success";
       fs_metas = Hashtbl.create 16;
       fs_entries = Hashtbl.create 16;
@@ -20492,7 +20494,18 @@ let interp_sscanf it args =
    the unbuffered fd, bad mode -1), tmpfile (anonymous temp
    file, unlinked at once), perror (last modelled errno
    message -- fopen/tmpfile/positioning failures -- to stderr;
-   other failures leave it unchanged, registered). *)
+   other failures leave it unchanged, registered).
+   Fileno family (fileno-eval option A): fileno returns the
+   stream fd; fdopen wraps an fd (bad fd NULL, mode/access
+   mismatch NULL via /proc/self/fdinfo flags where available,
+   "w" does not truncate, "a" appends -- emulated by seeking
+   to end before writes since OCaml Unix has no fcntl to set
+   O_APPEND, fclose closes the fd); freopen closes the old
+   fd and reopens in place under the same handle (same fd
+   number, EOF/pushback cleared; failure NULL with the
+   stream closed, glibc).  Null path freopen (glibc reopens
+   the same file), null/bad/closed streams and unknown mode
+   letters fail loudly. *)
 let file_stream_h it name v =
   match v with
   | VInt h ->
@@ -20564,6 +20577,15 @@ let file_write_all fd bytes =
   done;
   (!sent, !failed)
 
+(* stream write: discard pushback, append streams seek to end
+   first (fdopen "a" emulation; fopen "a" also carries
+   O_APPEND on the fd, the seek is then a no-op) *)
+let file_write_stream it h fd bytes =
+  file_discard_pushback it h;
+  if Hashtbl.find_opt it.file_append h = Some true then
+    ignore (try Unix.LargeFile.lseek fd 0L Unix.SEEK_END with _ -> 0L);
+  file_write_all fd bytes
+
 let file_buf it name v need =
   if is_null v then raise (Runtime_error (name ^ ": null buffer"));
   match decode_ptr it v with
@@ -20585,11 +20607,11 @@ let file_total name size count =
   then raise (Runtime_error (name ^ ": buffer too small"));
   Int64.to_int (Int64.mul size count)
 
-let interp_fopen it args =
-  let path = file_cstr it "fopen" (List.nth args 0) in
-  let mode = file_cstr it "fopen" (List.nth args 1) in
+(* stdio mode parse shared by fopen/fdopen/freopen:
+   (access 'r'/'w'/'a', plus, excl); unknown letters loud *)
+let file_mode name mode =
   if String.length mode = 0 then
-    raise (Runtime_error "fopen: empty mode");
+    raise (Runtime_error (name ^ ": empty mode"));
   let plus = ref false and excl = ref false in
   String.iteri
     (fun i ch ->
@@ -20601,25 +20623,34 @@ let interp_fopen it args =
          | _ ->
              raise
                (Runtime_error
-                  (Printf.sprintf "fopen: unsupported mode %S" mode)))
+                  (Printf.sprintf "%s: unsupported mode %S" name mode)))
     mode;
+  match mode.[0] with
+  | 'r' | 'w' | 'a' as access -> (access, !plus, !excl)
+  | _ ->
+      raise
+        (Runtime_error
+           (Printf.sprintf "%s: unsupported mode %S" name mode))
+
+let file_open_flags access plus excl =
   let flags =
-    match mode.[0] with
-    | 'r' -> [ (if !plus then Unix.O_RDWR else Unix.O_RDONLY) ]
+    match access with
+    | 'r' -> [ (if plus then Unix.O_RDWR else Unix.O_RDONLY) ]
     | 'w' ->
-        [ (if !plus then Unix.O_RDWR else Unix.O_WRONLY);
+        [ (if plus then Unix.O_RDWR else Unix.O_WRONLY);
           Unix.O_CREAT; Unix.O_TRUNC ]
-    | 'a' ->
-        [ (if !plus then Unix.O_RDWR else Unix.O_WRONLY);
-          Unix.O_CREAT; Unix.O_APPEND ]
     | _ ->
-        raise
-          (Runtime_error
-             (Printf.sprintf "fopen: unsupported mode %S" mode))
+        [ (if plus then Unix.O_RDWR else Unix.O_WRONLY);
+          Unix.O_CREAT; Unix.O_APPEND ]
   in
-  let flags = if !excl then Unix.O_EXCL :: flags else flags in
+  if excl then Unix.O_EXCL :: flags else flags
+
+let interp_fopen it args =
+  let path = file_cstr it "fopen" (List.nth args 0) in
+  let mode = file_cstr it "fopen" (List.nth args 1) in
+  let (access, plus, excl) = file_mode "fopen" mode in
   match
-    (try Ok (Unix.openfile path flags 0o666)
+    (try Ok (Unix.openfile path (file_open_flags access plus excl) 0o666)
      with
      | Unix.Unix_error (e, _, _) -> Error (Unix.error_message e)
      | _ -> Error "Input/output error")
@@ -20631,6 +20662,7 @@ let interp_fopen it args =
       let h = fs_alloc_file it fd path in
       Hashtbl.replace it.file_flags h (ref false, ref false);
       Hashtbl.replace it.file_pushback h (ref []);
+      Hashtbl.replace it.file_append h (access = 'a');
       VInt (Int64.of_int h)
 
 let interp_fclose it args =
@@ -20639,13 +20671,13 @@ let interp_fclose it args =
   Hashtbl.remove it.fs_files h;
   Hashtbl.remove it.file_flags h;
   Hashtbl.remove it.file_pushback h;
+  Hashtbl.remove it.file_append h;
   (try Unix.close fd; VInt 0L with _ -> VInt (-1L))
 
 let interp_fprintf it args =
   let (h, fd) = file_stream_h it "fprintf" (List.hd args) in
   let s = interp_format ~name:"fprintf" ~fmt_idx:1 it args in
-  file_discard_pushback it h;
-  let (sent, failed) = file_write_all fd (Bytes.of_string s) in
+  let (sent, failed) = file_write_stream it h fd (Bytes.of_string s) in
   if failed then (snd (file_flags it h)) := true;
   if failed && sent = 0 then VInt (-1L)
   else VInt (Int64.of_int sent)
@@ -20653,17 +20685,15 @@ let interp_fprintf it args =
 let interp_fputs it args =
   let s = file_cstr it "fputs" (List.nth args 0) in
   let (h, fd) = file_stream_h it "fputs" (List.nth args 1) in
-  file_discard_pushback it h;
-  let (_, failed) = file_write_all fd (Bytes.of_string s) in
+  let (_, failed) = file_write_stream it h fd (Bytes.of_string s) in
   if failed then (snd (file_flags it h)) := true;
   if failed then VInt (-1L) else VInt 1L
 
 let interp_fputc ~name it args =
   let b = Int64.to_int (Int64.logand (to_int64 (List.nth args 0)) 0xFFL) in
   let (h, fd) = file_stream_h it name (List.nth args 1) in
-  file_discard_pushback it h;
   let (_, failed) =
-    file_write_all fd (Bytes.make 1 (Char.chr b))
+    file_write_stream it h fd (Bytes.make 1 (Char.chr b))
   in
   if failed then (snd (file_flags it h)) := true;
   if failed then VInt (-1L) else VInt (Int64.of_int b)
@@ -20748,9 +20778,8 @@ let interp_fwrite it args =
   else begin
     let total = file_total "fwrite" size count in
     let (bytes, start) = file_buf it "fwrite" (List.nth args 0) total in
-    file_discard_pushback it h;
     let (sent, failed) =
-      file_write_all fd (Bytes.sub bytes start total)
+      file_write_stream it h fd (Bytes.sub bytes start total)
     in
     if failed then (snd (file_flags it h)) := true;
     VInt (Int64.div (Int64.of_int sent) size)
@@ -20896,6 +20925,7 @@ let interp_tmpfile it =
       let h = fs_alloc_file it fd path in
       Hashtbl.replace it.file_flags h (ref false, ref false);
       Hashtbl.replace it.file_pushback h (ref []);
+      Hashtbl.replace it.file_append h false;
       VInt (Int64.of_int h)
 
 let interp_perror it args =
@@ -20907,6 +20937,104 @@ let interp_perror it args =
   in
   it.stderr_cb (line ^ "\n");
   VInt 0L
+
+let interp_fileno it args =
+  let (_, fd) = file_stream_h it "fileno" (List.hd args) in
+  VInt (Int64.of_int (Obj.magic fd : int))
+
+(* fd status flags from /proc/self/fdinfo (OCaml Unix has no
+   fcntl F_GETFL); None where /proc is unavailable, the
+   fdopen mode/access check then falls back to unverified *)
+let file_fd_flags fdnum =
+  try
+    let ic =
+      open_in (Printf.sprintf "/proc/self/fdinfo/%d" fdnum)
+    in
+    let rec go () =
+      match input_line ic with
+      | line ->
+          if String.length line > 7
+             && String.sub line 0 6 = "flags:"
+          then begin
+            close_in ic;
+            Some (int_of_string ("0o" ^ String.trim
+                      (String.sub line 6 (String.length line - 6))))
+          end else go ()
+      | exception End_of_file ->
+          close_in ic;
+          None
+    in
+    go ()
+  with _ -> None
+
+let interp_fdopen it args =
+  let fdnum = Int64.to_int (to_int64 (List.nth args 0)) in
+  let mode = file_cstr it "fdopen" (List.nth args 1) in
+  let (access, plus, _) = file_mode "fdopen" mode in
+  let fd : Unix.file_descr = Obj.magic fdnum in
+  match (try ignore (Unix.fstat fd); true with _ -> false) with
+  | false ->
+      it.file_errno := "Bad file descriptor";
+      VInt 0L
+  | true ->
+      let flags = file_fd_flags fdnum in
+      let mismatch =
+        match flags with
+        | None -> false
+        | Some fl ->
+            let acc = fl land 3 in
+            let need_read = access = 'r' || plus in
+            let need_write = access <> 'r' || plus in
+            (need_read && acc = 1) || (need_write && acc = 0)
+      in
+      if mismatch then begin
+        it.file_errno := "Invalid argument";
+        VInt 0L
+      end else begin
+        let append =
+          access = 'a'
+          || (match flags with
+              | Some fl -> fl land 0o2000 <> 0
+              | None -> false)
+        in
+        let h = fs_alloc_file it fd "" in
+        Hashtbl.replace it.file_flags h (ref false, ref false);
+        Hashtbl.replace it.file_pushback h (ref []);
+        Hashtbl.replace it.file_append h append;
+        VInt (Int64.of_int h)
+      end
+
+let interp_freopen it args =
+  let path =
+    match printf_cstr it (List.nth args 0) with
+    | Some s -> s
+    | None -> raise (Runtime_error "freopen: null path")
+  in
+  let mode = file_cstr it "freopen" (List.nth args 1) in
+  let (h, oldfd) = file_stream_h it "freopen" (List.nth args 2) in
+  let (access, plus, excl) = file_mode "freopen" mode in
+  (* glibc closes the old stream first: the new fd reuses the
+     same number, and on failure the stream stays closed *)
+  (try Unix.close oldfd with _ -> ());
+  match
+    (try Ok (Unix.openfile path (file_open_flags access plus excl) 0o666)
+     with
+     | Unix.Unix_error (e, _, _) -> Error (Unix.error_message e)
+     | _ -> Error "Input/output error")
+  with
+  | Error msg ->
+      Hashtbl.remove it.fs_files h;
+      Hashtbl.remove it.file_flags h;
+      Hashtbl.remove it.file_pushback h;
+      Hashtbl.remove it.file_append h;
+      it.file_errno := msg;
+      VInt 0L
+  | Ok fd ->
+      Hashtbl.replace it.fs_files h (fd, path);
+      Hashtbl.replace it.file_flags h (ref false, ref false);
+      Hashtbl.replace it.file_pushback h (ref []);
+      Hashtbl.replace it.file_append h (access = 'a');
+      VInt (Int64.of_int h)
 
 (* scanf B (scanf-eval option B): fscanf/scanf run the scan
    core over a stream byte source -- bytes are buffered on
@@ -27326,6 +27454,15 @@ and call_builtin it name args =
   | "perror" ->
       ignore (need 0);
       interp_perror it args
+  | "fileno" ->
+      ignore (need 0);
+      interp_fileno it args
+  | "fdopen" ->
+      ignore (need 1);
+      interp_fdopen it args
+  | "freopen" ->
+      ignore (need 2);
+      interp_freopen it args
   | "sa_math_floor" -> VFloat (floor (to_float (need 0)))
   | "sa_math_ceil" -> VFloat (ceil (to_float (need 0)))
   | "sa_math_sqrt" -> VFloat (sqrt (to_float (need 0)))
