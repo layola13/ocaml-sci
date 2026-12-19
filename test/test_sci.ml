@@ -504653,8 +504653,10 @@ L_E:
   in
   run_case "thr_gaps_a" (prelude ^ thr_gaps_src) 0
     "fdwt0=0 ts=0 t1=12345 l=0 w=110 b=0 u=0 fw=3 bad=-1 e=9 sig=0\n";
+  (* merge union: interp cond_wait GT is -110 (sa_thr s2),
+     emit_c run_case above stays +110 *)
   expect_run "interp thr gaps a" thr_gaps_src 0
-    "fdwt0=0 ts=0 t1=12345 l=0 w=110 b=0 u=0 fw=3 bad=-1 e=9 sig=0\n";
+    "fdwt0=0 ts=0 t1=12345 l=0 w=-110 b=0 u=0 fw=3 bad=-1 e=9 sig=0\n";
   (* fileno family (fileno-eval option A): fileno returns the
      stream fd, fdopen wraps an fd (bad fd and mode/access
      mismatch NULL like glibc, "w" does not truncate, "a"
