@@ -475324,6 +475324,206 @@ L_E:
            @const F = utf8:\"v=%d s=%s f=%.2f\"\n\
            @const STR = utf8:\"hi\"\n\
            @main() -> i32:\nL_E:\n    buf = alloc 4\n    r = call @snprintf(&buf, 64, &F, 5050, &STR, 1.5)\n    !r\n    !buf\n    return 0\n");
+  (* stdio file model (file-model-eval option A): interpreter
+     fopen/fclose/fprintf/fwrite/fread/fgets/fputs/fputc/fgetc
+     mirror libc on an unbuffered fd (FILE* is a VInt handle in
+     the fs number segment); fputs/fputc/fgetc join the emit_c
+     libc direct set (weak stubs conflicted with stdio.h).
+     Write/read/append roundtrip, missing file NULL, EOF -1;
+     double fclose, unknown mode letter and null stream fail
+     loudly.  Expectations differential-checked vs glibc
+     (fputs returns 1). *)
+  run_case "file_model" (prelude ^ {|@extern fopen(&path: ptr, &mode: ptr) -> ptr
+@extern fclose(stream: ptr) -> i32
+@extern fprintf(stream: ptr, &fmt: ptr, ...) -> i32
+@extern fwrite(&p: ptr, size: u64, n: u64, stream: ptr) -> u64
+@extern fread(&buf: ptr, size: u64, n: u64, stream: ptr) -> u64
+@extern fgets(&buf: ptr, n: i32, stream: ptr) -> ptr
+@extern fputs(&s: ptr, stream: ptr) -> i32
+@extern fputc(c: i32, stream: ptr) -> i32
+@extern fgetc(stream: ptr) -> i32
+@extern printf(&fmt: ptr, ...) -> i32
+@extern puts(&s: ptr) -> i32
+@const PATH = utf8:"/tmp/ocaml_sci_file_model_probe.txt"
+@const MISS = utf8:"/tmp/ocaml_sci_file_model_missing_xyz.txt"
+@const MW = utf8:"w"
+@const MR = utf8:"r"
+@const MA = utf8:"a"
+@const FMT = utf8:"file v=%d\n"
+@const RAW = utf8:"raw!"
+@const TAIL = utf8:"tail"
+@const F1 = utf8:"r=%d w=%d s=%d c=%d x=%d\n"
+@const F2 = utf8:"n=%d ch=%d eof=%d miss=%d tot=%d\n"
+@main() -> i32:
+L_E:
+    f = call @fopen(&PATH, &MW)
+    r = call @fprintf(f, &FMT, 7)
+    w = call @fwrite(&RAW, 1, 4, f)
+    s = call @fputs(&TAIL, f)
+    c = call @fputc(33, f)
+    x = call @fclose(f)
+    !f
+    q = call @printf(&F1, r, w, s, c, x)
+    !q
+    !r
+    !w
+    !s
+    !c
+    !x
+    g = call @fopen(&PATH, &MR)
+    buf = alloc 64
+    p = call @fgets(&buf, 64, g)
+    !p
+    q = call @puts(&buf)
+    !q
+    n = call @fread(&buf, 1, 4, g)
+    store buf+4, 0 as u8
+    q = call @puts(&buf)
+    !q
+    ch = call @fgetc(g)
+    p = call @fgets(&buf, 64, g)
+    !p
+    q = call @puts(&buf)
+    !q
+    eof = call @fgetc(g)
+    x = call @fclose(g)
+    !g
+    !x
+    m = call @fopen(&MISS, &MR)
+    miss = eq m, 0
+    !m
+    a = call @fopen(&PATH, &MA)
+    c = call @fputc(63, a)
+    !c
+    x = call @fclose(a)
+    !a
+    !x
+    g = call @fopen(&PATH, &MR)
+    tot = call @fread(&buf, 1, 64, g)
+    x = call @fclose(g)
+    !g
+    !x
+    !buf
+    q = call @printf(&F2, n, ch, eof, miss, tot)
+    !q
+    !n
+    !ch
+    !eof
+    !miss
+    !tot
+    return 0
+|}) 0
+    "r=9 w=4 s=1 c=33 x=0\nfile v=7\n\nraw!\nail!\n\
+     n=4 ch=116 eof=-1 miss=1 tot=19\n";
+  expect_run "interp file model"
+    {|@extern fopen(&path: ptr, &mode: ptr) -> ptr
+@extern fclose(stream: ptr) -> i32
+@extern fprintf(stream: ptr, &fmt: ptr, ...) -> i32
+@extern fwrite(&p: ptr, size: u64, n: u64, stream: ptr) -> u64
+@extern fread(&buf: ptr, size: u64, n: u64, stream: ptr) -> u64
+@extern fgets(&buf: ptr, n: i32, stream: ptr) -> ptr
+@extern fputs(&s: ptr, stream: ptr) -> i32
+@extern fputc(c: i32, stream: ptr) -> i32
+@extern fgetc(stream: ptr) -> i32
+@extern printf(&fmt: ptr, ...) -> i32
+@extern puts(&s: ptr) -> i32
+@const PATH = utf8:"/tmp/ocaml_sci_file_model_probe.txt"
+@const MISS = utf8:"/tmp/ocaml_sci_file_model_missing_xyz.txt"
+@const MW = utf8:"w"
+@const MR = utf8:"r"
+@const MA = utf8:"a"
+@const FMT = utf8:"file v=%d\n"
+@const RAW = utf8:"raw!"
+@const TAIL = utf8:"tail"
+@const F1 = utf8:"r=%d w=%d s=%d c=%d x=%d\n"
+@const F2 = utf8:"n=%d ch=%d eof=%d miss=%d tot=%d\n"
+@main() -> i32:
+L_E:
+    f = call @fopen(&PATH, &MW)
+    r = call @fprintf(f, &FMT, 7)
+    w = call @fwrite(&RAW, 1, 4, f)
+    s = call @fputs(&TAIL, f)
+    c = call @fputc(33, f)
+    x = call @fclose(f)
+    !f
+    q = call @printf(&F1, r, w, s, c, x)
+    !q
+    !r
+    !w
+    !s
+    !c
+    !x
+    g = call @fopen(&PATH, &MR)
+    buf = alloc 64
+    p = call @fgets(&buf, 64, g)
+    !p
+    q = call @puts(&buf)
+    !q
+    n = call @fread(&buf, 1, 4, g)
+    store buf+4, 0 as u8
+    q = call @puts(&buf)
+    !q
+    ch = call @fgetc(g)
+    p = call @fgets(&buf, 64, g)
+    !p
+    q = call @puts(&buf)
+    !q
+    eof = call @fgetc(g)
+    x = call @fclose(g)
+    !g
+    !x
+    m = call @fopen(&MISS, &MR)
+    miss = eq m, 0
+    !m
+    a = call @fopen(&PATH, &MA)
+    c = call @fputc(63, a)
+    !c
+    x = call @fclose(a)
+    !a
+    !x
+    g = call @fopen(&PATH, &MR)
+    tot = call @fread(&buf, 1, 64, g)
+    x = call @fclose(g)
+    !g
+    !x
+    !buf
+    q = call @printf(&F2, n, ch, eof, miss, tot)
+    !q
+    !n
+    !ch
+    !eof
+    !miss
+    !tot
+    return 0
+|} 0
+    "r=9 w=4 s=1 c=33 x=0\nfile v=7\n\nraw!\nail!\n\
+     n=4 ch=116 eof=-1 miss=1 tot=19\n";
+  check "interp file model loud"
+    (let loud src =
+       try
+         ignore (run_str src);
+         false
+       with Interp.Runtime_error _ -> true
+     in
+     loud
+       "@extern fopen(&path: ptr, &mode: ptr) -> ptr\n\
+        @extern fclose(stream: ptr) -> i32\n\
+        @const PATH = utf8:\"/tmp/ocaml_sci_file_model_probe.txt\"\n\
+        @const MW = utf8:\"w\"\n\
+        @main() -> i32:\nL_E:\n    f = call @fopen(&PATH, &MW)\n\
+        \    r = call @fclose(f)\n    !r\n    r = call @fclose(f)\n\
+        \    !r\n    !f\n    return 0\n"
+     && loud
+          "@extern fopen(&path: ptr, &mode: ptr) -> ptr\n\
+           @const PATH = utf8:\"/tmp/ocaml_sci_file_model_probe.txt\"\n\
+           @const MQ = utf8:\"q\"\n\
+           @main() -> i32:\nL_E:\n    f = call @fopen(&PATH, &MQ)\n\
+           \    !f\n    return 0\n"
+     && loud
+          "@extern fprintf(stream: ptr, &fmt: ptr, ...) -> i32\n\
+           @const F = utf8:\"v=%d\\n\"\n\
+           @main() -> i32:\nL_E:\n    r = call @fprintf(0, &F, 1)\n\
+           \    !r\n    return 0\n");
   (* fd/parse_float mirror (abort-sentinel eval found 4 names
      outside the ruled stub families): fd_open/fd_read/fd_close
      constant 3/3/0 ignoring args, sa_parse_float trim +
