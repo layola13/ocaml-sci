@@ -977,6 +977,11 @@ let exec_main args = (match args with _::k::_ -> ignore (expired k); purge_hexpi
  | "AUTH"::_, _ -> Resp.Simple "OK"
  | "QUIT"::_, _ -> Resp.Simple "OK"
  | "RESET"::_, _ -> Resp.Simple "RESET"
+ | "HELLO"::_, _::v::_ -> if v="2"||v="3" then Resp.Array (Some [Resp.Bulk (Some "server");Resp.Bulk (Some "redis");Resp.Bulk (Some "version");Resp.Bulk (Some "7.0.0");Resp.Bulk (Some "proto");Resp.Int (Int64.of_string v);Resp.Bulk (Some "id");Resp.Int 1L;Resp.Bulk (Some "mode");Resp.Bulk (Some "standalone");Resp.Bulk (Some "role");Resp.Bulk (Some "master");Resp.Bulk (Some "modules");Resp.Array (Some [])]) else Resp.Error "ERR unsupported protocol version"
+ | "CLIENT"::"SETNAME"::_, _ -> Resp.Simple "OK"
+ | "CLIENT"::"GETNAME"::_, _ -> Resp.Bulk None
+ | "CLIENT"::"ID"::_, _ -> Resp.Int 1L
+ | "CLIENT"::"INFO"::_, _ -> Resp.Bulk (Some "id=1 addr=127.0.0.1:0")
  | "CLIENT"::_, _ -> Resp.Simple "OK"
  | "HSCAN"::_, _::k::_ -> Resp.Array (Some [Resp.Bulk (Some "0"); Resp.Array (Some (match Hashtbl.find_opt hashes k with Some h->Hashtbl.fold (fun f v a->Resp.Bulk (Some v)::Resp.Bulk (Some f)::a) h []|None->[]))])
  | "SSCAN"::_, _::k::_ -> Resp.Array (Some [Resp.Bulk (Some "0"); Resp.Array (Some (match Hashtbl.find_opt sets k with Some h->Hashtbl.fold (fun v _ a->Resp.Bulk (Some v)::a) h []|None->[]))])
