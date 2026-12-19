@@ -2482,3 +2482,21 @@ ct_go/ct_eq、list 遍历 *_loop 顶层。
 普查 1942/1942，test_wasm 76/76，缺口 0。
 契约项仍等裁决。详见
 RESULT-WASM-UNIT142.md。
+
+## unit143 自选热点
+
+定价：si classify 24.4（assign_call
+12.0）、963 collect_file 21.7
+（read_split 7.3、forbidden 7.0、
+macros 3.8、import_scan 2.6）。落地：
+trimmed_text 的 tt_cut plain-run 跳过
+（tt_plain/tt_skip_plain，非 /、引号、
+反斜杠字节整段一扫）、check_forbidden
+clean 段 class0/数字 run-skip
+（fb_skip_other/fb_digit_end）。累计
+A/B 963_check -6.1%/反序基线慢 1.1%
+方向一致、si_check -2.3%、si_build
+-1.7%。探针 30 例逐字同。examples186
+705,535B 哈希不变。普查 1942/1942，
+test_wasm 76/76，缺口 0。契约项仍等
+裁决。详见 RESULT-WASM-UNIT143.md。
