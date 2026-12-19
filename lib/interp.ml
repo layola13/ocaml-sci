@@ -407,6 +407,10 @@ type pg_conn = {
   mutable pg_has_result : bool;
   mutable pg_err : (string * string * string * string) option;
   mutable pg_stmt_counter : int;
+  mutable pg_copy_in : bool;
+  mutable pg_copy_collect : bool;
+  mutable pg_copy_sync : bool;
+  mutable pg_copy_saw_error : bool;
 }
 
 type pg_stmt = {
@@ -29665,13 +29669,13 @@ and call_builtin it name args =
                st
         in
         c.my_sqlstate <- (if valid then st else "HY000");
-        c.my_errmsg <- String.sub p 9 (String.length p - 9)
+        c.my_errmsg <- String.sub p 9 (min 255 (String.length p - 9))
       end
       else begin
         c.my_sqlstate <- "HY000";
         c.my_errmsg <-
           (if String.length p > 3 && p.[3] = '#' then ""
-           else String.sub p 3 (String.length p - 3))
+           else String.sub p 3 (min 255 (String.length p - 3)))
       end
     end
   in
@@ -29746,8 +29750,12 @@ and call_builtin it name args =
   let my_is_eof p = String.length p >= 1 && p.[0] = '\xFE' && String.length p < 9 in
   let my_parse_ok p =
     if String.length p = 0 || p.[0] <> '\000' then raise My_proto;
-    let (affected, pos, _) = my_lenenc p 1 in
-    let (insert_id, pos, _) = my_lenenc p pos in
+    let (affected, pos, null1) = my_lenenc p 1 in
+    if null1 then raise My_proto;
+    let (insert_id, pos, null2) = my_lenenc p pos in
+    if null2 then raise My_proto;
+    if String.length p - pos > 0 && String.length p - pos < 4 then
+      raise My_proto;
     let (status, warnings) =
       if String.length p - pos >= 4 then
         ( Char.code p.[pos] lor (Char.code p.[pos + 1] lsl 8),
@@ -29771,7 +29779,7 @@ and call_builtin it name args =
     if !pos + 12 > String.length p then raise My_proto;
     let type_code = Char.code p.[!pos + 6] in
     let flags = Char.code p.[!pos + 7] lor (Char.code p.[!pos + 8] lsl 8) in
-    (name, type_code, flags)
+    (String.sub name 0 (min 63 (String.length name)), type_code, flags)
   in
   let my_decode_binary (col : string * int * int) p pos =
     let (_, type_code, flags) = col in
@@ -29795,7 +29803,9 @@ and call_builtin it name args =
     let fmt_int bits =
       let v = le (bits / 8) in
       let v = if unsigned then v else sign_extend bits v in
-      (Int64.to_string v, pos + bits / 8)
+      ( (if unsigned && bits = 64 then Printf.sprintf "%Lu" v
+         else Int64.to_string v),
+        pos + bits / 8 )
     in
     let frac_trim micros =
       if micros = 0 then ""
@@ -29816,10 +29826,10 @@ and call_builtin it name args =
     | 4 ->
         let v = le 4 in
         let f = Int32.float_of_bits (Int32.of_int (Int64.to_int v)) in
-        (Printf.sprintf "%.17g" f, pos + 4)
+        (f64_shortest_text f, pos + 4)
     | 5 ->
         let v = le 8 in
-        (Printf.sprintf "%.17g" (Int64.float_of_bits v), pos + 8)
+        (f64_shortest_text (Int64.float_of_bits v), pos + 8)
     | 10 ->
         if pos >= String.length p then raise My_proto;
         let n = Char.code p.[pos] in
@@ -29908,14 +29918,22 @@ and call_builtin it name args =
       r
     end
     else if first.[0] = '\xFB' then begin
+      (* LOAD DATA LOCAL INFILE: decline with an empty packet;
+         the server answers ERR and the connection stays usable. *)
+      my_write_packet c "";
+      let pkt = my_read_packet c in
+      if String.length pkt > 0 && pkt.[0] = '\xFF' then begin
+        my_record_error c pkt;
+        raise My_server
+      end;
       c.my_dead <- true;
-      raise My_unsupported
+      raise My_proto
     end
     else begin
       let (col_count, _, is_null) = my_lenenc first 0 in
       if is_null then raise My_proto;
       let col_count = Int64.to_int col_count in
-      if col_count < 0 || col_count > 4096 then raise My_proto;
+      if col_count < 0 || col_count > 32 then raise My_proto;
       r.my_res_has_set <- true;
       let cols = ref [] in
       for _ = 1 to col_count do
@@ -29932,7 +29950,15 @@ and call_builtin it name args =
         my_record_error c pkt;
         raise My_server
       end;
-      if not (my_is_eof pkt) then raise My_proto;
+      if not (my_is_eof pkt) || String.length pkt < 5 then
+        raise My_proto;
+      let arena =
+        ref
+          (List.fold_left
+             (fun acc (n, _, _) -> acc + String.length n)
+             0 r.my_res_cols)
+      in
+      if !arena > 65536 then raise My_proto;
       let rows = ref [] in
       let rec loop () =
         let pkt = my_read_packet c in
@@ -29942,13 +29968,12 @@ and call_builtin it name args =
           raise My_server
         end;
         if my_is_eof pkt then begin
-          if String.length pkt >= 5 then begin
-            r.my_res_warnings <-
-              Char.code pkt.[1] lor (Char.code pkt.[2] lsl 8);
-            r.my_res_status <-
-              Char.code pkt.[3] lor (Char.code pkt.[4] lsl 8);
-            c.my_status <- r.my_res_status
-          end
+          if String.length pkt < 5 then raise My_proto;
+          r.my_res_warnings <-
+            Char.code pkt.[1] lor (Char.code pkt.[2] lsl 8);
+          r.my_res_status <-
+            Char.code pkt.[3] lor (Char.code pkt.[4] lsl 8);
+          c.my_status <- r.my_res_status
         end
         else begin
           let row =
@@ -29988,12 +30013,21 @@ and call_builtin it name args =
                   end)
             end
           in
+          if List.length !rows >= 128 then raise My_proto;
+          List.iter
+            (function
+              | Some v ->
+                  arena := !arena + String.length v;
+                  if !arena > 65536 then raise My_proto
+              | None -> ())
+            row;
           rows := row :: !rows;
           loop ()
         end
       in
       loop ();
       r.my_res_rows <- List.rev !rows;
+      r.my_res_affected <- Int64.of_int (List.length r.my_res_rows);
       r
     end
   in
@@ -30002,6 +30036,7 @@ and call_builtin it name args =
     c.my_seq <- 0;
     my_write_packet c payload;
     let first = my_read_packet c in
+    if Hashtbl.length it.my_results >= 8 then raise My_proto;
     let r = my_read_result c first binary_rows in
     r.my_res_conn <- conn_handle;
     let rec drain_more () =
@@ -30009,6 +30044,7 @@ and call_builtin it name args =
         let first = my_read_packet c in
         let extra = my_read_result c first binary_rows in
         r.my_res_status <- extra.my_res_status;
+        r.my_res_warnings <- extra.my_res_warnings;
         drain_more ()
       end
     in
@@ -30086,7 +30122,7 @@ and call_builtin it name args =
   let pg_read_msg (c : pg_conn) =
     let head = pg_read_exact c.pg_fd 5 in
     let len = Int32.to_int (pg_u32 head 1) in
-    if len < 4 || len > (1 lsl 30) then begin
+    if len < 4 || len - 4 > 65536 then begin
       c.pg_dead <- true;
       raise Pg_proto
     end;
@@ -30116,29 +30152,38 @@ and call_builtin it name args =
      with Pg_proto -> ());
     (!sev, !code, !msg, !det)
   in
-  let pg_set_error c body = c.pg_err <- Some (pg_parse_error body) in
+  let pg_set_error c body =
+    let (sev, code, msg, det) = pg_parse_error body in
+    let trunc n s = String.sub s 0 (min n (String.length s)) in
+    c.pg_err <- Some (trunc 63 sev, trunc 63 code, trunc 255 msg, trunc 255 det)
+  in
   let pg_param_status c body =
     try
       let (name, i) = pg_cstr_at body 0 in
       let (value, _) = pg_cstr_at body i in
-      if name = "server_version" then c.pg_version <- value
+      if name = "server_version" then
+        c.pg_version <- String.sub value 0 (min 63 (String.length value))
     with Pg_proto -> ()
   in
   (* Drain until ReadyForQuery. collect fills the result set.
      Returns 0, or 12 when an ErrorResponse was seen.
      Raises Pg_proto / Unix errors on surprises (caller poisons). *)
-  let pg_drain (c : pg_conn) collect =
-    let saw_error = ref false in
+  let pg_drain (c : pg_conn) collect sync =
+    let saw_error = ref c.pg_copy_saw_error in
+    let arena = ref 0 in
     let rec loop () =
       let (kind, body) = pg_read_msg c in
       match kind with
       | 'Z' ->
           if String.length body = 1 then c.pg_txn <- body.[0];
+          c.pg_copy_in <- false;
+          c.pg_copy_saw_error <- false;
           if !saw_error then 12 else 0
       | 'T' ->
           if collect then begin
             if String.length body < 2 then raise Pg_proto;
             let count = pg_u16 body 0 in
+            if count > 32 then raise Pg_proto;
             let i = ref 2 in
             let fields = ref [] in
             for _ = 1 to count do
@@ -30147,9 +30192,12 @@ and call_builtin it name args =
               if !i + 18 > String.length body then raise Pg_proto;
               let oid = Int32.to_int (pg_u32 body (!i + 6)) in
               i := !i + 18;
-              fields := (name, oid) :: !fields
+              fields :=
+                (String.sub name 0 (min 63 (String.length name)), oid)
+                :: !fields
             done;
             c.pg_fields <- List.rev !fields;
+            arena := 0;
             c.pg_rows <- [];
             c.pg_tag <- "";
             c.pg_has_result <- true
@@ -30159,6 +30207,8 @@ and call_builtin it name args =
           if collect then begin
             if String.length body < 2 then raise Pg_proto;
             let count = pg_u16 body 0 in
+            if count > 16 || List.length c.pg_rows >= 128 then
+              raise Pg_proto;
             let i = ref 2 in
             let row = ref [] in
             for _ = 1 to count do
@@ -30169,6 +30219,8 @@ and call_builtin it name args =
               else if len < 0 || !i + len > String.length body then
                 raise Pg_proto
               else begin
+                arena := !arena + len;
+                if !arena > 65536 then raise Pg_proto;
                 row := Some (String.sub body !i len) :: !row;
                 i := !i + len
               end
@@ -30184,13 +30236,23 @@ and call_builtin it name args =
               then String.sub body 0 (String.length body - 1)
               else body
             in
-            c.pg_tag <- tag;
+            if c.pg_tag <> "" then begin
+              c.pg_fields <- [];
+              c.pg_rows <- []
+            end;
+            c.pg_tag <- String.sub tag 0 (min 63 (String.length tag));
             c.pg_has_result <- true
           end;
           loop ()
       | 'E' ->
           pg_set_error c body;
           saw_error := true;
+          if collect then begin
+            c.pg_fields <- [];
+            c.pg_rows <- [];
+            c.pg_tag <- "";
+            c.pg_has_result <- true
+          end;
           loop ()
       | 'I' ->
           if collect then begin
@@ -30200,7 +30262,18 @@ and call_builtin it name args =
             c.pg_has_result <- true
           end;
           loop ()
-      | 'n' | 't' | '1' | '2' | 's' | 'N' | 'A' | 'K' -> loop ()
+      | 'G' ->
+          (* unit 108: COPY IN data plane.  Suspend the drain and
+             report 13 (copy-in pending); sa_pg_copy_in_data sends
+             CopyData frames, done/fail resume this drain with the
+             saved collect/saw_error state. *)
+          c.pg_copy_in <- true;
+          c.pg_copy_collect <- collect;
+          c.pg_copy_sync <- sync;
+          c.pg_copy_saw_error <- !saw_error;
+          13
+      | 'H' | 'W' | 'd' | 'c' -> loop ()
+      | 'n' | 't' | '1' | '2' | '3' | 's' | 'N' | 'A' | 'K' -> loop ()
       | 'S' ->
           pg_param_status c body;
           loop ()
@@ -32386,6 +32459,7 @@ and call_builtin it name args =
                || String.contains database '\000'
                || port64 <= 0L || port64 > 65535L
             then VInt (-22L)
+            else if Hashtbl.length it.my_conns >= 4 then VInt (-12L)
             else begin
               let c =
                 { my_fd = Unix.stdin; my_dead = true; my_seq = 0;
@@ -32396,7 +32470,7 @@ and call_builtin it name args =
               incr it.next_handle;
               Hashtbl.replace it.my_conns h c;
               mem_store it (need 9) U64 (VInt (Int64.of_int h));
-              try
+              let rc = try
                 let addr =
                   try Unix.inet_addr_of_string host
                   with _ -> (Unix.gethostbyname host).Unix.h_addr_list.(0)
@@ -32422,7 +32496,8 @@ and call_builtin it name args =
                     | Some i -> i
                     | None -> raise My_proto
                   in
-                  c.my_version <- String.sub hs_pkt !pos (ver_end - !pos);
+                  c.my_version <-
+                    String.sub hs_pkt !pos (min 63 (ver_end - !pos));
                   pos := ver_end + 1;
                   if !pos + 31 > String.length hs_pkt then raise My_proto;
                   c.my_conn_id <-
@@ -32580,9 +32655,17 @@ and call_builtin it name args =
               | My_proto ->
                   c.my_dead <- true;
                   VInt (-102L)
-              | Unix.Unix_error _ | End_of_file ->
+              | Unix.Unix_error _ | End_of_file | Not_found ->
                   c.my_dead <- true;
                   VInt (-5L)
+              in
+              if rc <> VInt 0L then begin
+                if c.my_fd <> Unix.stdin then
+                  (try Unix.close c.my_fd with _ -> ());
+                Hashtbl.remove it.my_conns h;
+                mem_store it (need 9) U64 (VInt 0L)
+              end;
+              rc
             end
         | _ -> VInt (-22L)
       end
@@ -32671,6 +32754,8 @@ and call_builtin it name args =
             else
               match my_slice 60000 (need 1) (need 2) with
               | Some sql when sql <> "" && not (String.contains sql '\000') ->
+                  if Hashtbl.length it.my_stmts >= 16 then VInt (-12L)
+                  else
                   (try
                      my_clear_error c;
                      c.my_seq <- 0;
@@ -32695,6 +32780,10 @@ and call_builtin it name args =
                      let num_params =
                        Char.code first.[7] lor (Char.code first.[8] lsl 8)
                      in
+                     if num_params > 16 then begin
+                       c.my_dead <- true;
+                       raise My_proto
+                     end;
                      for _ = 1 to num_params do
                        let pkt = my_read_packet c in
                        if String.length pkt > 0 && pkt.[0] = '\xFF' then begin
@@ -33018,6 +33107,7 @@ and call_builtin it name args =
                  || to_int64 (need 9) < 0L
                  || to_int64 (need 9) > 4294967295L
               then VInt 1L
+              else if Hashtbl.length it.pg_conns >= 4 then VInt 5L
               else begin
                 let eff_port = if port = 0 then 5432 else port in
                 let timeout_ms =
@@ -33044,7 +33134,10 @@ and call_builtin it name args =
                        { pg_fd = fd; pg_dead = false; pg_txn = 'I';
                          pg_version = ""; pg_fields = []; pg_rows = [];
                          pg_tag = ""; pg_has_result = false;
-                         pg_err = None; pg_stmt_counter = 0 }
+                         pg_err = None; pg_stmt_counter = 0;
+                         pg_copy_in = false; pg_copy_collect = false;
+                         pg_copy_sync = false;
+                         pg_copy_saw_error = false }
                      in
                      let buf = Buffer.create 128 in
                      pg_put_u32 buf 196608;
@@ -33170,6 +33263,7 @@ and call_builtin it name args =
        | None -> VInt 2L
        | Some c ->
            if c.pg_dead then VInt 7L
+           else if c.pg_copy_in then VInt 13L
            else
              (match pg_slice 60000 (need 1) (need 2) with
               | None -> VInt 1L
@@ -33183,15 +33277,77 @@ and call_builtin it name args =
                     c.pg_has_result <- false;
                     try
                       pg_send c.pg_fd (Some 'Q') (sql ^ "\000");
-                      VInt (Int64.of_int (pg_drain c true))
+                      VInt (Int64.of_int (pg_drain c true false))
                     with
                     | Pg_proto ->
                         c.pg_dead <- true;
+                        c.pg_copy_in <- false;
                         VInt 7L
                     | Unix.Unix_error _ | End_of_file ->
                         c.pg_dead <- true;
+                        c.pg_copy_in <- false;
                         VInt 6L
                   end))
+  | "sa_pg_copy_in_data" ->
+      (match pg_conn_of 0 with
+       | None -> VInt 2L
+       | Some c ->
+           if not c.pg_copy_in then VInt 3L
+           else
+             (match pg_slice 1048576 (need 1) (need 2) with
+              | None -> VInt 1L
+              | Some data ->
+                  (try
+                     let rec send_chunks off =
+                       if off < String.length data then begin
+                         let n = min 60000 (String.length data - off) in
+                         pg_send c.pg_fd (Some 'd')
+                           (String.sub data off n);
+                         send_chunks (off + n)
+                       end
+                     in
+                     send_chunks 0;
+                     VInt 0L
+                   with Unix.Unix_error _ | End_of_file ->
+                     c.pg_dead <- true;
+                     c.pg_copy_in <- false;
+                     VInt 6L)))
+  | "sa_pg_copy_in_done" | "sa_pg_copy_in_fail" ->
+      (match pg_conn_of 0 with
+       | None -> VInt 2L
+       | Some c ->
+           if not c.pg_copy_in then VInt 3L
+           else
+             let msg =
+               if name = "sa_pg_copy_in_done" then Some ""
+               else
+                 match pg_slice 255 (need 1) (need 2) with
+                 | Some m when not (pg_has_nul m) -> Some m
+                 | _ -> None
+             in
+             (match msg with
+              | None -> VInt 1L
+              | Some m ->
+                  (try
+                     if name = "sa_pg_copy_in_done" then
+                       pg_send c.pg_fd (Some 'c') ""
+                     else
+                       pg_send c.pg_fd (Some 'f') (m ^ "\000");
+                     if c.pg_copy_sync then
+                       pg_send c.pg_fd (Some 'S') "";
+                     c.pg_copy_in <- false;
+                     VInt
+                       (Int64.of_int
+                          (pg_drain c c.pg_copy_collect c.pg_copy_sync))
+                   with
+                   | Pg_proto ->
+                       c.pg_dead <- true;
+                       c.pg_copy_in <- false;
+                       VInt 7L
+                   | Unix.Unix_error _ | End_of_file ->
+                       c.pg_dead <- true;
+                       c.pg_copy_in <- false;
+                       VInt 6L)))
   | "sa_pg_prepare" ->
       if to_int64 (need 3) = 0L then VInt 1L
       else begin
@@ -33200,11 +33356,13 @@ and call_builtin it name args =
         | None -> VInt 2L
         | Some c ->
             if c.pg_dead then VInt 7L
+            else if c.pg_copy_in then VInt 13L
             else
               (match pg_slice 60000 (need 1) (need 2) with
                | None -> VInt 1L
                | Some sql ->
                    if sql = "" || pg_has_nul sql then VInt 1L
+                   else if Hashtbl.length it.pg_stmts >= 16 then VInt 5L
                    else begin
                      let h =
                        match db_handle 0 with Some h -> h | None -> -1
@@ -33246,7 +33404,11 @@ and call_builtin it name args =
                              raise Pg_proto
                        in
                        loop ();
-                       if !saw_error then VInt 12L
+                       if !params > 16 then begin
+                         c.pg_dead <- true;
+                         VInt 7L
+                       end
+                       else if !saw_error then VInt 12L
                        else begin
                          let sid = !(it.next_handle) in
                          incr it.next_handle;
@@ -33286,12 +33448,12 @@ and call_builtin it name args =
        | Some st ->
            Hashtbl.remove it.pg_stmts sid;
            (match Hashtbl.find_opt it.pg_conns st.pg_stmt_conn with
-            | Some c when not c.pg_dead ->
+            | Some c when not c.pg_dead && not c.pg_copy_in ->
                 (try
                    pg_send c.pg_fd (Some 'C')
                      ("S" ^ st.pg_stmt_name ^ "\000");
                    pg_send c.pg_fd (Some 'S') "";
-                   ignore (pg_drain c false)
+                   ignore (pg_drain c false true)
                  with _ -> c.pg_dead <- true)
             | _ -> ());
            VInt 0L)
@@ -33317,9 +33479,13 @@ and call_builtin it name args =
                | "sa_pg_bind_i64" ->
                    Some (Some (Int64.to_string (to_int64 (need 2))))
                | "sa_pg_bind_f64" ->
+                   let v = to_float (need 2) in
                    Some
                      (Some
-                        (Printf.sprintf "%.17g" (to_float (need 2))))
+                        (if v <> v then "NaN"
+                         else if v = infinity then "Infinity"
+                         else if v = neg_infinity then "-Infinity"
+                         else f64_shortest_text v))
                | _ ->
                    Some
                      (Some
@@ -33341,6 +33507,7 @@ and call_builtin it name args =
                 if Int64.of_int st.pg_stmt_conn <> to_int64 (need 0)
                 then VInt 1L
                 else if c.pg_dead then VInt 7L
+                else if c.pg_copy_in then VInt 13L
                 else begin
                   c.pg_err <- None;
                   c.pg_fields <- [];
@@ -33370,13 +33537,15 @@ and call_builtin it name args =
                     pg_put_u32 ebuf 0;
                     pg_send c.pg_fd (Some 'E') (Buffer.contents ebuf);
                     pg_send c.pg_fd (Some 'S') "";
-                    VInt (Int64.of_int (pg_drain c true))
+                    VInt (Int64.of_int (pg_drain c true true))
                   with
                   | Pg_proto ->
                       c.pg_dead <- true;
+                      c.pg_copy_in <- false;
                       VInt 7L
                   | Unix.Unix_error _ | End_of_file ->
                       c.pg_dead <- true;
+                      c.pg_copy_in <- false;
                       VInt 6L
                 end))
   | "sa_pg_result_rows" | "sa_pg_result_cols" ->
@@ -33519,9 +33688,17 @@ and call_builtin it name args =
              if !i = n || (!i > 0 && tag.[!i - 1] <> ' ') then
                VInt 3L
              else begin
-               mem_store it (need 1) U64
-                 (VInt
-                    (Int64.of_string (String.sub tag !i (n - !i))));
+               let v = ref 0L in
+               for k = !i to n - 1 do
+                 let d = Int64.of_int (Char.code tag.[k] - 48) in
+                 v :=
+                   if Int64.unsigned_compare !v
+                      (Int64.unsigned_div (Int64.sub (-1L) d) 10L)
+                   > 0
+                 then -1L
+                   else Int64.add (Int64.mul !v 10L) d
+               done;
+               mem_store it (need 1) U64 (VInt !v);
                VInt 0L
              end
            end)
