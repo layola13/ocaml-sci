@@ -424098,7 +424098,10 @@ L_BAD:
    ENOSYS (bear-confirmed JS caliber); running them in-process
    would fork the test runner and dup stdout onto stderr,
    poisoning every later differential.  JS -38 coverage lives
-   in the ococ harness / whole-program smoke.
+   in the ococ harness / whole-program smoke.  The trailing
+   signal_default batch undoes term_restore_install's handlers
+   (SIGTERM handler would make a later fork+kill child exit
+   143 instead of dying by signal).
    fd/stat raw exits (komodo ocaml-sa channel layer): open_options
    handle is raw fd + 1000000, channels read/write/close through
    sa_fd_* on the bare fd, sa_stat/sa_lstat fill the 144-byte
@@ -424246,6 +424249,38 @@ L_ENTRY:
     c = call @chk(r, 0)
     cnt = add cnt, c
     !c
+    r = call @sa_signal_default(1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_signal_default(2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_signal_default(3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_signal_default(6)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_signal_default(7)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_signal_default(8)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_signal_default(11)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_signal_default(15)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
     r = call @sa_std_fs_remove(&SB_PATH, 23)
     c = call @chk(r, 0)
     cnt = add cnt, c
@@ -424255,7 +424290,7 @@ L_ENTRY:
     !fd
     !slot
     !st
-    done = eq cnt, 22
+    done = eq cnt, 30
     !cnt
     br done -> L_OK, L_BAD
 L_OK:
