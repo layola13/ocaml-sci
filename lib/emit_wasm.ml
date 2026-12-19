@@ -4606,12 +4606,17 @@ let emit_segment ctx b seg_idx uses seg =
   let i = ref 0 in
   while !i < n do
     let inst = arr.(!i) in
+    (* unit 131: producer dst + its use count once per inst
+       (was producer_dst twice and uses_of -- a string hash --
+       up to three times: dead check, consumer scan, br fuse) *)
+    let dst_opt = producer_dst inst.body in
+    let dst_uses = match dst_opt with Some d -> uses_of d | None -> 0 in
     (* unit 27 dead pure producer: no operand uses, not owning
        (no release reads the local), no status side effect *)
     let dead =
-      match producer_dst inst.body with
+      match dst_opt with
       | Some dst
-        when uses_of dst = 0
+        when dst_uses = 0
              && not (reg_mem ctx ctx.owning_regs dst)
              && not ((status_of ctx dst <> None))
              && not (producer_traps inst)
@@ -4625,10 +4630,9 @@ let emit_segment ctx b seg_idx uses seg =
     else begin
       (* consumer index: next inst, skipping release/move of
          unrelated registers when the producer cannot trap *)
-      let dst_opt = producer_dst inst.body in
       let j = ref (!i + 1) in
       (match dst_opt with
-       | Some dst when uses_of dst = 1 ->
+       | Some dst when dst_uses = 1 ->
            (* unit 30: a release that emits no code (float /
               non-owning) may be skipped even for a trapping
               producer -- evaluation order is unchanged; an
@@ -4655,7 +4659,7 @@ let emit_segment ctx b seg_idx uses seg =
         match inst.body, next with
         | Op { dst; op; a; b = Some bop; _ },
           Some { body = Br { cond; then_label; else_label }; _ }
-          when cond = dst && uses_of dst = 1 ->
+          when cond = dst && dst_uses = 1 ->
             (match cmp_opcode ctx op a with
              | Some (opcode, is_float) ->
                  emit_intervening ();
