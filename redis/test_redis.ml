@@ -717,4 +717,129 @@ check "reply-off-push" (let c=Store.make_conn () in ignore (Store.exec_conn c ["
        cleanup (); ok
      with _ -> cleanup (); false));check "client-unpause-real" (let a=Store.make_conn () and b=Store.make_conn () in ignore (Store.exec_conn a ["SET";"upk";"upv"]); Store.exec_conn a ["CLIENT";"UNPAUSE"]=Resp.Simple "OK" && Store.exec ["client";"unpause"]=Resp.Simple "OK" && Store.exec_conn a ["CLIENT";"PAUSE";"5000"]=Resp.Simple "OK" && Store.command_held_conn b ["GET";"upk"] && (match Store.exec_conn a ["CLIENT";"UNPAUSE";"extra"] with Resp.Error _ -> true | _ -> false) && Store.command_held_conn b ["GET";"upk"] && (let result=ref (Resp.Error "pending") in let t0=Unix.gettimeofday () in let th=Thread.create (fun () -> result:=Store.exec_conn b ["GET";"upk"]) () in Unix.sleepf 0.15; let released=Store.exec_conn a ["client";"unpause"] in Thread.join th; released=Resp.Simple "OK" && !result=Resp.Bulk (Some "upv") && Unix.gettimeofday ()-.t0<3.0) && not (Store.command_held_conn b ["GET";"upk"]) && Store.exec_conn a ["CLIENT";"UNPAUSE"]=Resp.Simple "OK" && Store.exec_conn a ["CLIENT";"PAUSE";"5000";"WRITE"]=Resp.Simple "OK" && Store.command_held_conn b ["SET";"upk";"x"] && not (Store.command_held_conn b ["GET";"upk"]) && Store.exec_conn a ["CLIENT";"UNPAUSE"]=Resp.Simple "OK" && (let t0=Unix.gettimeofday () in Store.exec_conn b ["SET";"upk";"upv2"]=Resp.Simple "OK" && Unix.gettimeofday ()-.t0<0.5) && Store.exec_conn b ["GET";"upk"]=Resp.Bulk (Some "upv2") && Store.exec_conn a ["CLIENT";"PAUSE";"300"]=Resp.Simple "OK" && (let t0=Unix.gettimeofday () in Store.exec_conn b ["PING"]=Resp.Simple "PONG" && Unix.gettimeofday ()-.t0>=0.1) && Store.exec_conn a ["CLIENT";"UNPAUSE"]=Resp.Simple "OK");check "client-caching-mode-errors" (let err r=match r with Resp.Error _->true|_->false in let a=Store.make_conn () and b=Store.make_conn () and c=Store.make_conn () and d=Store.make_conn () in err (Store.exec_conn a ["CLIENT";"CACHING";"YES"]) && Store.exec_conn a ["CLIENT";"TRACKING";"ON"]=Resp.Simple "OK" && err (Store.exec_conn a ["CLIENT";"CACHING";"YES"]) && err (Store.exec_conn a ["CLIENT";"CACHING";"NO"]) && Store.exec_conn b ["CLIENT";"TRACKING";"ON";"OPTIN"]=Resp.Simple "OK" && err (Store.exec_conn b ["CLIENT";"CACHING";"NO"]) && err (Store.exec_conn b ["CLIENT";"CACHING";"MAYBE"]) && err (Store.exec_conn b ["CLIENT";"CACHING";"YES";"extra"]) && err (Store.exec_conn b ["CLIENT";"CACHING"]) && Store.exec_conn b ["client";"caching";"yes"]=Resp.Simple "OK" && Store.exec_conn c ["CLIENT";"TRACKING";"ON";"OPTOUT"]=Resp.Simple "OK" && err (Store.exec_conn c ["CLIENT";"CACHING";"YES"]) && Store.exec_conn c ["client";"caching";"no"]=Resp.Simple "OK" && ignore (Store.exec ["SET";"ckf1";"1"]) = () && Store.exec_conn d ["CLIENT";"TRACKING";"ON";"OPTIN"]=Resp.Simple "OK" && Store.exec_conn d ["CLIENT";"CACHING";"YES"]=Resp.Simple "OK" && err (Store.exec_conn d ["CLIENT";"CACHING";"NO"]) && Store.exec_conn d ["GET";"ckf1"]=Resp.Bulk (Some "1") && ignore (Store.exec ["SET";"ckf1";"2"]) = () && Store.drain_conn d=[Resp.Push [Resp.Bulk (Some "invalidate");Resp.Array (Some [Resp.Bulk (Some "ckf1")])]] && ignore (Store.exec ["SET";"ckf2";"1"]) = () && Store.exec_conn c ["PING"]=Resp.Simple "PONG" && Store.exec_conn c ["GET";"ckf2"]=Resp.Bulk (Some "1") && ignore (Store.exec ["SET";"ckf2";"2"]) = () && Store.drain_conn c=[Resp.Push [Resp.Bulk (Some "invalidate");Resp.Array (Some [Resp.Bulk (Some "ckf2")])]]);
 check "client-caching-consume" (let a=Store.make_conn () and c=Store.make_conn () in ignore (Store.exec ["MSET";"cks1";"1";"cks2";"1"]) = () && Store.exec_conn a ["CLIENT";"TRACKING";"ON";"OPTIN"]=Resp.Simple "OK" && Store.exec_conn a ["CLIENT";"CACHING";"YES"]=Resp.Simple "OK" && Store.exec_conn a ["SELECT";"0"]=Resp.Simple "OK" && Store.exec_conn a ["GET";"cks1"]=Resp.Bulk (Some "1") && ignore (Store.exec ["SET";"cks1";"2"]) = () && Store.drain_conn a=[] && Store.exec_conn a ["CLIENT";"CACHING";"YES"]=Resp.Simple "OK" && Store.exec_conn a ["PING"]=Resp.Simple "PONG" && Store.exec_conn a ["GET";"cks1"]=Resp.Bulk (Some "2") && ignore (Store.exec ["SET";"cks1";"3"]) = () && Store.drain_conn a=[] && Store.exec_conn a ["CLIENT";"CACHING";"YES"]=Resp.Simple "OK" && (match Store.exec_conn a ["CLIENT";"INFO"] with Resp.Bulk (Some _)->true|_->false) && Store.exec_conn a ["GET";"cks1"]=Resp.Bulk (Some "3") && ignore (Store.exec ["SET";"cks1";"4"]) = () && Store.drain_conn a=[Resp.Push [Resp.Bulk (Some "invalidate");Resp.Array (Some [Resp.Bulk (Some "cks1")])]] && Store.exec_conn c ["CLIENT";"TRACKING";"ON";"OPTOUT"]=Resp.Simple "OK" && Store.exec_conn c ["CLIENT";"CACHING";"NO"]=Resp.Simple "OK" && Store.exec_conn c ["SELECT";"0"]=Resp.Simple "OK" && Store.exec_conn c ["GET";"cks2"]=Resp.Bulk (Some "1") && ignore (Store.exec ["SET";"cks2";"2"]) = () && Store.drain_conn c=[Resp.Push [Resp.Bulk (Some "invalidate");Resp.Array (Some [Resp.Bulk (Some "cks2")])]]);
-check "client-caching-multi" (let a=Store.make_conn () and c=Store.make_conn () in ignore (Store.exec ["MSET";"ckm1";"1";"ckm2";"1";"ckm3";"1";"ckm4";"1";"ckm5";"1";"ckm6";"1"]) = () && Store.exec_conn a ["CLIENT";"TRACKING";"ON";"OPTIN"]=Resp.Simple "OK" && Store.exec_conn a ["CLIENT";"CACHING";"YES"]=Resp.Simple "OK" && Store.exec_conn a ["MULTI"]=Resp.Simple "OK" && Store.exec_conn a ["GET";"ckm1"]=Resp.Simple "QUEUED" && Store.exec_conn a ["GET";"ckm2"]=Resp.Simple "QUEUED" && Store.exec_conn a ["EXEC"]=Resp.Array (Some [Resp.Bulk (Some "1");Resp.Bulk (Some "1")]) && ignore (Store.exec ["SET";"ckm1";"2"]) = () && ignore (Store.exec ["SET";"ckm2";"2"]) = () && Store.drain_conn a=[Resp.Push [Resp.Bulk (Some "invalidate");Resp.Array (Some [Resp.Bulk (Some "ckm1")])];Resp.Push [Resp.Bulk (Some "invalidate");Resp.Array (Some [Resp.Bulk (Some "ckm2")])]] && Store.exec_conn a ["GET";"ckm1"]=Resp.Bulk (Some "2") && ignore (Store.exec ["SET";"ckm1";"3"]) = () && Store.drain_conn a=[] && Store.exec_conn a ["MULTI"]=Resp.Simple "OK" && Store.exec_conn a ["CLIENT";"CACHING";"YES"]=Resp.Simple "QUEUED" && Store.exec_conn a ["GET";"ckm3"]=Resp.Simple "QUEUED" && Store.exec_conn a ["GET";"ckm4"]=Resp.Simple "QUEUED" && Store.exec_conn a ["EXEC"]=Resp.Array (Some [Resp.Simple "OK";Resp.Bulk (Some "1");Resp.Bulk (Some "1")]) && ignore (Store.exec ["SET";"ckm3";"2"]) = () && ignore (Store.exec ["SET";"ckm4";"2"]) = () && Store.drain_conn a=[Resp.Push [Resp.Bulk (Some "invalidate");Resp.Array (Some [Resp.Bulk (Some "ckm3")])];Resp.Push [Resp.Bulk (Some "invalidate");Resp.Array (Some [Resp.Bulk (Some "ckm4")])]] && Store.exec_conn c ["CLIENT";"TRACKING";"ON";"OPTOUT"]=Resp.Simple "OK" && Store.exec_conn c ["CLIENT";"CACHING";"NO"]=Resp.Simple "OK" && Store.exec_conn c ["MULTI"]=Resp.Simple "OK" && Store.exec_conn c ["GET";"ckm5"]=Resp.Simple "QUEUED" && Store.exec_conn c ["GET";"ckm6"]=Resp.Simple "QUEUED" && Store.exec_conn c ["EXEC"]=Resp.Array (Some [Resp.Bulk (Some "1");Resp.Bulk (Some "1")]) && ignore (Store.exec ["SET";"ckm5";"2"]) = () && ignore (Store.exec ["SET";"ckm6";"2"]) = () && Store.drain_conn c=[] && Store.exec_conn c ["GET";"ckm5"]=Resp.Bulk (Some "2") && ignore (Store.exec ["SET";"ckm5";"3"]) = () && Store.drain_conn c=[Resp.Push [Resp.Bulk (Some "invalidate");Resp.Array (Some [Resp.Bulk (Some "ckm5")])]]);check "client-getredir-real" (let c=Store.make_conn () in Store.exec_conn c ["CLIENT";"GETREDIR"]=Resp.Int (-1L));check "client-getredir-strong" (let a=Store.make_conn () and b=Store.make_conn () and d=Store.make_conn () in let bid=match Store.exec_conn b ["CLIENT";"ID"] with Resp.Int n->Int64.to_string n|_->"" in Store.exec_conn a ["client";"getredir"]=Resp.Int (-1L) && Store.exec_conn a ["CLIENT";"TRACKING";"ON";"REDIRECT";bid]=Resp.Simple "OK" && Store.exec_conn a ["CLIENT";"GETREDIR"]=Resp.Int (Int64.of_string bid) && Store.exec_conn d ["CLIENT";"GETREDIR"]=Resp.Int (-1L) && (match Store.exec_conn a ["CLIENT";"GETREDIR";"extra"] with Resp.Error _->true|_->false) && Store.exec_conn a ["CLIENT";"GETREDIR"]=Resp.Int (Int64.of_string bid) && Store.exec ["CLIENT";"GETREDIR"]=Resp.Int (-1L) && (match Store.exec ["CLIENT";"GETREDIR";"extra"] with Resp.Error _->true|_->false) && Store.exec_conn a ["RESET"]=Resp.Simple "RESET" && Store.exec_conn a ["CLIENT";"GETREDIR"]=Resp.Int (-1L) && ignore (Store.exec_conn a ["CLIENT";"TRACKING";"ON";"REDIRECT";bid]) = () && Store.exec_conn a ["CLIENT";"GETREDIR"]=Resp.Int (Int64.of_string bid) && (ignore (Store.exec_conn a ["CLIENT";"TRACKING";"OFF"]); Store.exec_conn a ["CLIENT";"GETREDIR"]=Resp.Int (-1L)));check "client-help-real" (match Store.exec ["CLIENT";"HELP"] with Resp.Array (Some l)->List.length l>10|_->false);check "client-help-strong" (let strs r=match r with Resp.Array (Some l)->List.filter_map (function Resp.Bulk (Some s)->Some s|_->None) l|_->[] in let has sub l=List.exists (fun s->let n=String.length s and m=String.length sub in let rec go i=i+m<=n&&(String.sub s i m=sub||go (i+1)) in go 0) l in let g=strs (Store.exec ["CLIENT";"HELP"]) in let c=Store.make_conn () in let pc=strs (Store.exec_conn c ["client";"help"]) in List.length g=18 && g=pc && List.hd g="CLIENT <subcommand> [<arg> ...]. Subcommands are:" && List.for_all (fun k->has k g) ["ID";"INFO";"LIST";"KILL";"SETNAME";"GETNAME";"GETREDIR";"SETINFO";"NO-EVICT";"NO-TOUCH";"PAUSE";"UNPAUSE";"TRACKING";"CACHING";"REPLY";"UNBLOCK";"HELP"] && (match Store.exec ["CLIENT";"HELP";"extra"] with Resp.Error _->true|_->false) && (match Store.exec_conn c ["CLIENT";"HELP";"extra"] with Resp.Error _->true|_->false) && strs (Store.exec_conn c ["CLIENT";"HELP"])=g);check "client-list-type-strong" (let has hay needle = let lh=String.length hay and ln=String.length needle in let rec go i = i+ln<=lh && (String.sub hay i ln=needle || go (i+1)) in go 0 in let bulk = function Resp.Bulk (Some s)->s|_->"" in let err = function Resp.Error _->true|_->false in let a=Store.make_conn () and b=Store.make_conn () in ignore (Store.exec_conn a ["CLIENT";"SETNAME";"cltnorm1"]); ignore (Store.exec_conn b ["CLIENT";"SETNAME";"cltpub1"]); ignore (Store.exec_conn b ["SUBSCRIBE";"cltchan"]); let normal=bulk (Store.exec ["CLIENT";"LIST";"TYPE";"normal"]) in let pubsub=bulk (Store.exec ["CLIENT";"LIST";"TYPE";"pubsub"]) in has normal "name=cltnorm1" && not (has normal "name=cltpub1") && has pubsub "name=cltpub1" && not (has pubsub "name=cltnorm1") && Store.exec ["CLIENT";"LIST";"TYPE";"master"]=Resp.Bulk (Some "") && Store.exec ["CLIENT";"LIST";"TYPE";"replica"]=Resp.Bulk (Some "") && has (bulk (Store.exec ["client";"list";"type";"NORMAL"])) "name=cltnorm1" && has (bulk (Store.exec_conn a ["CLIENT";"LIST";"TYPE";"pubsub"])) "name=cltpub1" && err (Store.exec ["CLIENT";"LIST";"TYPE";"bogus"]) && err (Store.exec ["CLIENT";"LIST";"TYPE"]) && err (Store.exec ["CLIENT";"LIST";"junk"]) && (ignore (Store.exec_conn b ["UNSUBSCRIBE";"cltchan"]); let normal2=bulk (Store.exec ["CLIENT";"LIST";"TYPE";"normal"]) in let pubsub2=bulk (Store.exec ["CLIENT";"LIST";"TYPE";"pubsub"]) in has normal2 "name=cltpub1" && not (has pubsub2 "name=cltpub1")));print_endline "redis tests OK"
+check "client-caching-multi" (let a=Store.make_conn () and c=Store.make_conn () in ignore (Store.exec ["MSET";"ckm1";"1";"ckm2";"1";"ckm3";"1";"ckm4";"1";"ckm5";"1";"ckm6";"1"]) = () && Store.exec_conn a ["CLIENT";"TRACKING";"ON";"OPTIN"]=Resp.Simple "OK" && Store.exec_conn a ["CLIENT";"CACHING";"YES"]=Resp.Simple "OK" && Store.exec_conn a ["MULTI"]=Resp.Simple "OK" && Store.exec_conn a ["GET";"ckm1"]=Resp.Simple "QUEUED" && Store.exec_conn a ["GET";"ckm2"]=Resp.Simple "QUEUED" && Store.exec_conn a ["EXEC"]=Resp.Array (Some [Resp.Bulk (Some "1");Resp.Bulk (Some "1")]) && ignore (Store.exec ["SET";"ckm1";"2"]) = () && ignore (Store.exec ["SET";"ckm2";"2"]) = () && Store.drain_conn a=[Resp.Push [Resp.Bulk (Some "invalidate");Resp.Array (Some [Resp.Bulk (Some "ckm1")])];Resp.Push [Resp.Bulk (Some "invalidate");Resp.Array (Some [Resp.Bulk (Some "ckm2")])]] && Store.exec_conn a ["GET";"ckm1"]=Resp.Bulk (Some "2") && ignore (Store.exec ["SET";"ckm1";"3"]) = () && Store.drain_conn a=[] && Store.exec_conn a ["MULTI"]=Resp.Simple "OK" && Store.exec_conn a ["CLIENT";"CACHING";"YES"]=Resp.Simple "QUEUED" && Store.exec_conn a ["GET";"ckm3"]=Resp.Simple "QUEUED" && Store.exec_conn a ["GET";"ckm4"]=Resp.Simple "QUEUED" && Store.exec_conn a ["EXEC"]=Resp.Array (Some [Resp.Simple "OK";Resp.Bulk (Some "1");Resp.Bulk (Some "1")]) && ignore (Store.exec ["SET";"ckm3";"2"]) = () && ignore (Store.exec ["SET";"ckm4";"2"]) = () && Store.drain_conn a=[Resp.Push [Resp.Bulk (Some "invalidate");Resp.Array (Some [Resp.Bulk (Some "ckm3")])];Resp.Push [Resp.Bulk (Some "invalidate");Resp.Array (Some [Resp.Bulk (Some "ckm4")])]] && Store.exec_conn c ["CLIENT";"TRACKING";"ON";"OPTOUT"]=Resp.Simple "OK" && Store.exec_conn c ["CLIENT";"CACHING";"NO"]=Resp.Simple "OK" && Store.exec_conn c ["MULTI"]=Resp.Simple "OK" && Store.exec_conn c ["GET";"ckm5"]=Resp.Simple "QUEUED" && Store.exec_conn c ["GET";"ckm6"]=Resp.Simple "QUEUED" && Store.exec_conn c ["EXEC"]=Resp.Array (Some [Resp.Bulk (Some "1");Resp.Bulk (Some "1")]) && ignore (Store.exec ["SET";"ckm5";"2"]) = () && ignore (Store.exec ["SET";"ckm6";"2"]) = () && Store.drain_conn c=[] && Store.exec_conn c ["GET";"ckm5"]=Resp.Bulk (Some "2") && ignore (Store.exec ["SET";"ckm5";"3"]) = () && Store.drain_conn c=[Resp.Push [Resp.Bulk (Some "invalidate");Resp.Array (Some [Resp.Bulk (Some "ckm5")])]]);check "client-getredir-real" (let c=Store.make_conn () in Store.exec_conn c ["CLIENT";"GETREDIR"]=Resp.Int (-1L));check "client-getredir-strong" (let a=Store.make_conn () and b=Store.make_conn () and d=Store.make_conn () in let bid=match Store.exec_conn b ["CLIENT";"ID"] with Resp.Int n->Int64.to_string n|_->"" in Store.exec_conn a ["client";"getredir"]=Resp.Int (-1L) && Store.exec_conn a ["CLIENT";"TRACKING";"ON";"REDIRECT";bid]=Resp.Simple "OK" && Store.exec_conn a ["CLIENT";"GETREDIR"]=Resp.Int (Int64.of_string bid) && Store.exec_conn d ["CLIENT";"GETREDIR"]=Resp.Int (-1L) && (match Store.exec_conn a ["CLIENT";"GETREDIR";"extra"] with Resp.Error _->true|_->false) && Store.exec_conn a ["CLIENT";"GETREDIR"]=Resp.Int (Int64.of_string bid) && Store.exec ["CLIENT";"GETREDIR"]=Resp.Int (-1L) && (match Store.exec ["CLIENT";"GETREDIR";"extra"] with Resp.Error _->true|_->false) && Store.exec_conn a ["RESET"]=Resp.Simple "RESET" && Store.exec_conn a ["CLIENT";"GETREDIR"]=Resp.Int (-1L) && ignore (Store.exec_conn a ["CLIENT";"TRACKING";"ON";"REDIRECT";bid]) = () && Store.exec_conn a ["CLIENT";"GETREDIR"]=Resp.Int (Int64.of_string bid) && (ignore (Store.exec_conn a ["CLIENT";"TRACKING";"OFF"]); Store.exec_conn a ["CLIENT";"GETREDIR"]=Resp.Int (-1L)));check "client-help-real" (match Store.exec ["CLIENT";"HELP"] with Resp.Array (Some l)->List.length l>10|_->false);check "client-help-strong" (let strs r=match r with Resp.Array (Some l)->List.filter_map (function Resp.Bulk (Some s)->Some s|_->None) l|_->[] in let has sub l=List.exists (fun s->let n=String.length s and m=String.length sub in let rec go i=i+m<=n&&(String.sub s i m=sub||go (i+1)) in go 0) l in let g=strs (Store.exec ["CLIENT";"HELP"]) in let c=Store.make_conn () in let pc=strs (Store.exec_conn c ["client";"help"]) in List.length g=18 && g=pc && List.hd g="CLIENT <subcommand> [<arg> ...]. Subcommands are:" && List.for_all (fun k->has k g) ["ID";"INFO";"LIST";"KILL";"SETNAME";"GETNAME";"GETREDIR";"SETINFO";"NO-EVICT";"NO-TOUCH";"PAUSE";"UNPAUSE";"TRACKING";"CACHING";"REPLY";"UNBLOCK";"HELP"] && (match Store.exec ["CLIENT";"HELP";"extra"] with Resp.Error _->true|_->false) && (match Store.exec_conn c ["CLIENT";"HELP";"extra"] with Resp.Error _->true|_->false) && strs (Store.exec_conn c ["CLIENT";"HELP"])=g);check "client-list-type-strong" (let has hay needle = let lh=String.length hay and ln=String.length needle in let rec go i = i+ln<=lh && (String.sub hay i ln=needle || go (i+1)) in go 0 in let bulk = function Resp.Bulk (Some s)->s|_->"" in let err = function Resp.Error _->true|_->false in let a=Store.make_conn () and b=Store.make_conn () in ignore (Store.exec_conn a ["CLIENT";"SETNAME";"cltnorm1"]); ignore (Store.exec_conn b ["CLIENT";"SETNAME";"cltpub1"]); ignore (Store.exec_conn b ["SUBSCRIBE";"cltchan"]); let normal=bulk (Store.exec ["CLIENT";"LIST";"TYPE";"normal"]) in let pubsub=bulk (Store.exec ["CLIENT";"LIST";"TYPE";"pubsub"]) in has normal "name=cltnorm1" && not (has normal "name=cltpub1") && has pubsub "name=cltpub1" && not (has pubsub "name=cltnorm1") && Store.exec ["CLIENT";"LIST";"TYPE";"master"]=Resp.Bulk (Some "") && Store.exec ["CLIENT";"LIST";"TYPE";"replica"]=Resp.Bulk (Some "") && has (bulk (Store.exec ["client";"list";"type";"NORMAL"])) "name=cltnorm1" && has (bulk (Store.exec_conn a ["CLIENT";"LIST";"TYPE";"pubsub"])) "name=cltpub1" && err (Store.exec ["CLIENT";"LIST";"TYPE";"bogus"]) && err (Store.exec ["CLIENT";"LIST";"TYPE"]) && err (Store.exec ["CLIENT";"LIST";"junk"]) && (ignore (Store.exec_conn b ["UNSUBSCRIBE";"cltchan"]); let normal2=bulk (Store.exec ["CLIENT";"LIST";"TYPE";"normal"]) in let pubsub2=bulk (Store.exec ["CLIENT";"LIST";"TYPE";"pubsub"]) in has normal2 "name=cltpub1" && not (has pubsub2 "name=cltpub1")));check "client-kill-id-strong" (
+  (* CLIENT KILL ID: exact-id kill only. Case-insensitive command/filter,
+     subscribed victim's subscriptions are cleaned up (PUBLISH then has no
+     receivers on its channel), repeat/nonexistent/zero/negative ids kill
+     nobody, malformed forms are syntax errors that kill nobody, and an
+     unrelated connection keeps working throughout. *)
+  let has hay needle =
+    let lh = String.length hay and ln = String.length needle in
+    let rec go i = i + ln <= lh && (String.sub hay i ln = needle || go (i + 1)) in
+    go 0 in
+  let err = function Resp.Error _ -> true | _ -> false in
+  let a = Store.make_conn () and b = Store.make_conn () and c = Store.make_conn () in
+  ignore (Store.exec_conn b ["CLIENT"; "SETNAME"; "killidvictim"]);
+  ignore (Store.exec_conn b ["SUBSCRIBE"; "killidchan"]);
+  ignore (Store.exec_conn c ["CLIENT"; "SETNAME"; "killidsurvivor"]);
+  match Store.exec_conn b ["CLIENT"; "ID"] with
+  | Resp.Int idb ->
+    let idbs = Int64.to_string idb in
+    (* malformed / no-match forms first: nobody dies *)
+    err (Store.exec_conn a ["CLIENT"; "KILL"; "ID"])
+    && err (Store.exec_conn a ["CLIENT"; "KILL"; "ID"; "1.5"])
+    && err (Store.exec_conn a ["CLIENT"; "KILL"; "ID"; idbs; "junk"])
+    && err (Store.exec_conn a ["CLIENT"; "KILL"; "ID"; idbs; "SKIPME"; "maybe"])
+    && Store.exec_conn a ["CLIENT"; "KILL"; "ID"; "0"] = Resp.Int 0L
+    && Store.exec_conn a ["CLIENT"; "KILL"; "ID"; "-5"] = Resp.Int 0L
+    && Store.exec_conn a ["CLIENT"; "KILL"; "ID"; "999999"] = Resp.Int 0L
+    && Store.exec_conn b ["PING"] = Resp.Simple "PONG"
+    (* the real kill, all-lowercase *)
+    && Store.exec_conn a ["client"; "kill"; "id"; idbs] = Resp.Int 1L
+    && err (Store.exec_conn b ["PING"])
+    && Store.exec_conn a ["PUBLISH"; "killidchan"; "hello"] = Resp.Int 0L
+    && (match Store.exec_conn a ["CLIENT"; "LIST"] with
+        | Resp.Bulk (Some s) ->
+          not (has s "name=killidvictim ") && has s "name=killidsurvivor "
+        | _ -> false)
+    (* repeat kill of the same id, and survivor unaffected *)
+    && Store.exec_conn a ["CLIENT"; "KILL"; "ID"; idbs] = Resp.Int 0L
+    && Store.exec_conn c ["PING"] = Resp.Simple "PONG"
+    && Store.exec_conn a ["PING"] = Resp.Simple "PONG"
+  | _ -> false);
+check "client-kill-id-tcp-real" (
+  (* Server-level CLIENT KILL ID over real TCP: the victim's socket is
+     actually closed by the server (EOF on read), the killer gets :1,
+     a repeat kill gets :0, self-kill is skipped by default (SKIPME yes),
+     and a third connection is unaffected. Store-level semantics are
+     covered by client-kill-* above; this covers server.ml's
+     close-killed-connections path for the ID form. *)
+  let port = 21000 + (Unix.getpid () mod 2000) in
+  match Unix.fork () with
+  | 0 -> (try Server.serve port with _ -> ()); exit 0
+  | pid ->
+    let fds = ref [] in
+    let cleanup () =
+      List.iter (fun fd -> try Unix.close fd with _ -> ()) !fds;
+      (try Unix.kill pid Sys.sigkill with _ -> ());
+      ignore (Unix.waitpid [] pid) in
+    let contains hay needle =
+      let rec find i =
+        i + String.length needle <= String.length hay
+        && (String.sub hay i (String.length needle) = needle || find (i + 1)) in
+      find 0 in
+    (try
+       let connect () =
+         let rec try_connect n =
+           let fd = Unix.socket Unix.PF_INET Unix.SOCK_STREAM 0 in
+           try
+             Unix.connect fd (Unix.ADDR_INET (Unix.inet_addr_loopback, port));
+             fds := fd :: !fds; fd
+           with Unix.Unix_error _ ->
+             Unix.close fd;
+             if n <= 0 then raise (Failure "kill server did not start");
+             Unix.sleepf 0.05; try_connect (n - 1) in
+         try_connect 40 in
+       let send_cmd fd args =
+         let payload =
+           Resp.encode (Resp.Array (Some (List.map (fun a -> Resp.Bulk (Some a)) args))) in
+         ignore (Unix.write fd (Bytes.of_string payload) 0 (String.length payload)) in
+       let recv_until fd needle =
+         let buf = Bytes.create 4096 and acc = ref "" in
+         let rec loop tries =
+           if contains !acc needle then !acc
+           else if tries <= 0 then !acc
+           else
+             let r, _, _ = Unix.select [fd] [] [] 0.1 in
+             if r = [] then loop (tries - 1)
+             else begin
+               let n = Unix.read fd buf 0 (Bytes.length buf) in
+               if n > 0 then acc := !acc ^ Bytes.sub_string buf 0 n;
+               loop (tries - 1)
+             end in
+         loop 50 in
+       let eof fd =
+         let buf = Bytes.create 4096 in
+         let rec loop tries =
+           if tries <= 0 then false
+           else
+             let r, _, _ = Unix.select [fd] [] [] 0.1 in
+             if r = [] then loop (tries - 1)
+             else Unix.read fd buf 0 (Bytes.length buf) = 0 in
+         loop 50 in
+       let a = connect () and b = connect () and c = connect () in
+       send_cmd b ["CLIENT"; "ID"];
+       let id_reply = recv_until b "\r\n" in
+       let idb =
+         let digits = String.sub id_reply 1 (String.length id_reply - 3) in
+         int_of_string_opt digits in
+       (match idb with
+        | None -> cleanup (); false
+        | Some idb ->
+          send_cmd a ["CLIENT"; "KILL"; "ID"; string_of_int idb];
+          let ok = contains (recv_until a ":1\r\n") ":1\r\n" in
+          let ok = ok && eof b in
+          send_cmd a ["CLIENT"; "KILL"; "ID"; string_of_int idb];
+          let ok = ok && contains (recv_until a ":0\r\n") ":0\r\n" in
+          send_cmd a ["CLIENT"; "ID"];
+          let ida_reply = recv_until a "\r\n" in
+          let ida = String.sub ida_reply 1 (String.length ida_reply - 3) in
+          send_cmd a ["CLIENT"; "KILL"; "ID"; ida];
+          let ok = ok && contains (recv_until a ":0\r\n") ":0\r\n" in
+          send_cmd a ["PING"];
+          let ok = ok && contains (recv_until a "+PONG\r\n") "+PONG\r\n" in
+          send_cmd c ["PING"];
+          let ok = ok && contains (recv_until c "+PONG\r\n") "+PONG\r\n" in
+          cleanup (); ok)
+     with _ -> cleanup (); false));
+print_endline "redis tests OK"
