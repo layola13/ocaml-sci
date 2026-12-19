@@ -101823,7 +101823,7 @@ L_E:
            \    r = call @sscanf(&IN, &F, buf)\n\
            \    !r\n    !buf\n    return 0\n"
      && loud
-          "@extern sscanf(&str: ptr, &fmt: ptr, ...) -> i32\n\
+          "@extern sscanf(str: ptr, &fmt: ptr, ...) -> i32\n\
            @const F = utf8:\"%d\"\n\
            @main() -> i32:\nL_E:\n    buf = alloc 16\n\
            \    r = call @sscanf(0, &F, buf)\n\
@@ -101844,7 +101844,7 @@ L_E:
      && loud
           "@extern sscanf(&str: ptr, &fmt: ptr, ...) -> i32\n\
            @const IN = utf8:\"42\"\n\
-           @const F = utf8:\"%q\"\n\
+           @const F = utf8:\"%y\"\n\
            @main() -> i32:\nL_E:\n    buf = alloc 16\n\
            \    r = call @sscanf(&IN, &F, buf)\n\
            \    !r\n    !buf\n    return 0\n"
