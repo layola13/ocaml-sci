@@ -558,11 +558,53 @@ let build_layout (m : module_) : layout =
           true
       | "sa_fmt_u64_into", [ U64; (I64 | U32); Ptr; U64; Ptr ], I32 ->
           true
+      | ( "sa_num_add_checked" | "sa_num_sub_checked"
+        | "sa_num_mul_checked" ),
+        [ I64; I64 ], I64 -> true
       | _ -> false
   in
   let (intrinsics, externs) =
     if Sys.getenv_opt "SA_WASM_INTRINSICS" = Some "0" then ([], externs)
     else List.partition is_intrinsic_sig externs
+  in
+  (* unit 99b: intrinsic checked arithmetic calls the host
+     panic sink on overflow (Panic 9001 preserved).  Synthesize
+     its import when the module did not declare it; a module
+     that defines the name itself, or declares it with a
+     different shape, keeps the plain host imports instead. *)
+  let is_num_checked s =
+    List.mem s.fname
+      [ "sa_num_add_checked"; "sa_num_sub_checked";
+        "sa_num_mul_checked" ]
+  in
+  let (intrinsics, externs) =
+    if not (List.exists is_num_checked intrinsics) then
+      (intrinsics, externs)
+    else
+      let panic = "sa_panic_arithmetic_overflow" in
+      let exact s =
+        s.params = [] && (s.return_ty = I64 || s.return_ty = U64)
+        && not s.return_fallible && not s.is_variadic
+        && not s.should_panic
+      in
+      if List.exists (fun s -> s.fname = panic) defined then
+        ( List.filter (fun s -> not (is_num_checked s)) intrinsics,
+          externs @ List.filter is_num_checked intrinsics )
+      else
+        match List.find_opt (fun s -> s.fname = panic) externs with
+        | Some s when exact s -> (intrinsics, externs)
+        | Some _ ->
+            ( List.filter (fun s -> not (is_num_checked s)) intrinsics,
+              externs @ List.filter is_num_checked intrinsics )
+        | None ->
+            ( intrinsics,
+              externs
+              @ [ { fid = -1; fname = panic; params = [];
+                    fkind = External; return_cap = None;
+                    return_ty = I64; return_nominal = None;
+                    return_fallible = false; entry = -1;
+                    is_variadic = false; ignored = false;
+                    should_panic = false } ] )
   in
   let func_index = Hashtbl.create 64 in
   List.iteri (fun i s -> Hashtbl.replace func_index s.fname i)
@@ -5343,7 +5385,8 @@ let emit_fresh_helper m lay type_index_of sig_ : Buffer.t =
    fmt_into tail order (full length stored first, copy
    min(cap, len), OOB out traps before any partial write;
    the host throws RangeError there instead). *)
-let emit_intrinsic_body (s : func_sig) : Buffer.t =
+let emit_intrinsic_body (func_index : (string, int) Hashtbl.t)
+    (s : func_sig) : Buffer.t =
   let b = Buffer.create 256 in
   let op n = byte b n in
   let get i = get_local b i in
@@ -5571,6 +5614,43 @@ let emit_intrinsic_body (s : func_sig) : Buffer.t =
        get 8; k 1; op 0x7c; set 8;
        br 0; end_ (); end_ ();
        k 0
+   | "sa_num_add_checked" | "sa_num_sub_checked"
+   | "sa_num_mul_checked" ->
+       (* unit 99b: params a=0 b=1; local r=2.  Pure overflow
+          check; overflow calls the host panic sink (Panic
+          9001, stderr + exit 169, never returns). *)
+       locals 1;
+       let panic () =
+         op 0x10 (* call *);
+         uleb_int b
+           (Hashtbl.find func_index "sa_panic_arithmetic_overflow");
+         op 0x1a (* drop *)
+       in
+       (match s.fname with
+        | "sa_num_add_checked" ->
+            get 0; get 1; op 0x7c (* add *); tee 2; op 0x1a;
+            (* ((a^r) & (b^r)) < 0 *)
+            get 0; get 2; op 0x85 (* xor *);
+            get 1; get 2; op 0x85; op 0x83 (* and *);
+            k 0; op 0x53 (* lt_s *); if_ (); panic (); end_ ()
+        | "sa_num_sub_checked" ->
+            get 0; get 1; op 0x7d (* sub *); tee 2; op 0x1a;
+            (* ((a^b) & (a^r)) < 0 *)
+            get 0; get 1; op 0x85;
+            get 0; get 2; op 0x85; op 0x83;
+            k 0; op 0x53; if_ (); panic (); end_ ()
+        | _ ->
+            get 0; get 1; op 0x7e (* mul *); tee 2; op 0x1a;
+            get 0; op 0x50 (* eqz *); op 0x45 (* i32.eqz *);
+            if_ ();
+            (* a=-1, b=INT_MIN: r/a would trap, panic first *)
+            get 0; k (-1); op 0x51 (* eq *);
+            get 1; i64_const b Int64.min_int; op 0x51;
+            op 0x71 (* i32.and *); if_ (); panic (); end_ ();
+            get 2; get 0; op 0x7f (* div_s *);
+            get 1; op 0x52 (* ne *); if_ (); panic (); end_ ();
+            end_ ());
+       get 2
    | _ -> error "wasm: no intrinsic body for %s" s.fname);
   op 0x0b (* end function *);
   let body = peephole_body (List.length s.params) (Buffer.contents b) in
@@ -5897,7 +5977,8 @@ let emit_wasm (m : module_) : string =
   vec_len sec
     (List.length lay.intrinsics + List.length lay.defined + n_helpers);
   List.iter
-    (fun s -> Buffer.add_buffer sec (emit_intrinsic_body s))
+    (fun s ->
+       Buffer.add_buffer sec (emit_intrinsic_body lay.func_index s))
     lay.intrinsics;
   List.iter
     (fun s -> Buffer.add_buffer sec

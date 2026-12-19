@@ -177,11 +177,13 @@ const hostMalloc = (n) => {
 const modstate = new Map();
 const tlCells = new Map(); // unit 71d thread_local cells
 const tdScalars = []; // unit 87e test debug scalars
+const panicArithmeticOverflow = () => { // unit 99b: Panic 9001
+  FS().writeSync(2, "PANIC: code=9001 arithmetic overflow\n");
+  throw { __wasm_exit: 169 };
+};
 const numChecked = (r) => { // unit 83d checked i64 arithmetic
-  if (r > 9223372036854775807n || r < -9223372036854775808n) {
-    FS().writeSync(2, "PANIC: code=9001 arithmetic overflow\n");
-    throw { __wasm_exit: 169 };
-  }
+  if (r > 9223372036854775807n || r < -9223372036854775808n)
+    panicArithmeticOverflow();
   return r;
 };
 const envXdgHome = (key, subdir) => {
@@ -354,6 +356,12 @@ const envTarget = {
     },
     sa_num_mul_checked(a, b) {
       return numChecked(BigInt(a) * BigInt(b));
+    },
+    // unit 99b: overflow sink for the emitter-intrinsic
+    // checked arithmetic; never returns (stderr + exit 169,
+    // same Panic 9001 shape as the host implementations).
+    sa_panic_arithmetic_overflow() {
+      panicArithmeticOverflow();
     },
     sys_print(ptr, len) { process.stdout.write(memBytes(ptr, len)); },
     sa_std_println(ptr, len) {
