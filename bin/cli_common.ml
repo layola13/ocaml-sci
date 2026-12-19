@@ -115,7 +115,7 @@ let do_check usage opts flags pos =
   if List.mem "dump-ir" flags then
     Array.iteri
       (fun i inst ->
-         Printf.printf "%d: %s [%s]\n%!" i inst.Syntax.raw_text inst.Syntax.origin_file)
+         Printf.printf "%d: %s [%s]\n%!" i (Syntax.raw_text_string inst) inst.Syntax.origin_file)
       m.Syntax.insts;
   let gas = Compile.verify m in
   (match opt_value opts "emit-sab" with

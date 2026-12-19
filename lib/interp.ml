@@ -13196,7 +13196,7 @@ and exec_body it fsig args =
     step_gas it;
     let inst = m.insts.(!pc) in
     if trace then
-      Printf.eprintf "[trace] %s: %d: %s\n%!" fsig.fname !pc inst.raw_text;
+      Printf.eprintf "[trace] %s: %d: %s\n%!" fsig.fname !pc (Syntax.raw_text_string inst);
     (match inst.body with
      | Alloc { dst; size; stack = _; arena = _ } ->
          let n64 = to_int64 (eval_value it frame size) in

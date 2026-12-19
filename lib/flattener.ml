@@ -19,9 +19,59 @@
 open Syntax
 open Sa_types
 
-type line = { text : string; file : string; lineno : int }
+(* unit 115: a line is a span into its file content (or a whole
+   synthetic string with off=0); read_split no longer copies every
+   line with String.sub.  Consumers scan the span in place and
+   materialize only where a string is required. *)
+type line = { src : string; off : int; len : int; file : string; lineno : int }
 
-type macro = { mparams : string list; mbody : string list }
+let line_text ln =
+  if ln.off = 0 && ln.len = String.length ln.src then ln.src
+  else String.sub ln.src ln.off ln.len
+
+let line_of_text ln text =
+  { ln with src = text; off = 0; len = String.length text }
+
+let is_ws_c = function
+  | ' ' | '\012' | '\n' | '\r' | '\t' -> true
+  | _ -> false
+
+(* [Util.trim (line_text ln)] with one substring copy *)
+let trim_text ln =
+  let a = ref ln.off and b = ref (ln.off + ln.len) in
+  while !a < !b && is_ws_c ln.src.[!a] do incr a done;
+  while !b > !a && is_ws_c ln.src.[!b - 1] do decr b done;
+  if !a = 0 && !b = String.length ln.src then ln.src
+  else String.sub ln.src !a (!b - !a)
+
+(* [Util.trim (Util.strip_comment (line_text ln))] with one
+   substring copy: comment cut scan transcribed from
+   Util.strip_comment (escape outside quotes), then trim bounds *)
+let trimmed_text ln =
+  let src = ln.src in
+  let stop = ln.off + ln.len in
+  (* bounded scan: index_from_opt would memchr past the line
+     into the rest of the file content *)
+  let rec scan i in_q esc =
+    if i >= stop then stop
+    else
+      let c = String.unsafe_get src i in
+      if esc then scan (i + 1) in_q false
+      else if c = '\\' && not in_q then scan (i + 1) in_q true
+      else if c = '"' then scan (i + 1) (not in_q) false
+      else if not in_q && c = '/' && i + 1 < stop
+              && String.unsafe_get src (i + 1) = '/'
+      then i
+      else scan (i + 1) in_q false
+  in
+  let cut = ref (scan ln.off false false) in
+  let a = ref ln.off and b = ref !cut in
+  while !a < !b && is_ws_c src.[!a] do incr a done;
+  while !b > !a && is_ws_c src.[!b - 1] do decr b done;
+  if !a = 0 && !b = String.length src then src
+  else String.sub src !a (!b - !a)
+
+type macro = { mparams : string list; mbody : line list }
 
 type ctx = {
   seen : (string, bool) Hashtbl.t;
@@ -110,7 +160,7 @@ let read_file_lines path =
           if len > 0 && content.[i - 1] = '\r' then len - 1 else len
         in
         scan (i + 1) (lineno + 1)
-          ({ text = String.sub content start len; file = path; lineno }
+          ({ src = content; off = start; len; file = path; lineno }
            :: acc)
     | None ->
         let len = n - start in
@@ -118,7 +168,7 @@ let read_file_lines path =
           if len > 0 && content.[n - 1] = '\r' then len - 1 else len
         in
         List.rev
-          ({ text = String.sub content start len; file = path; lineno }
+          ({ src = content; off = start; len; file = path; lineno }
            :: acc)
   in
   let lines = scan 0 1 [] in
@@ -302,17 +352,19 @@ let resolve_import ~from_file ~extra_paths path =
            ~hint:"searched relative to the importing file (with segment stripping), SA_PATH and sa_std"
            ())
 
-let is_import_line text =
-  (* unit 93b fast path: only a leading '@' can start an import *)
-  let n = String.length text in
-  let i = ref 0 in
+let is_import_line ln =
+  (* unit 93b fast path: only a leading '@' can start an import;
+     unit 115: scan the span, materialize only for '@' lines *)
+  let text = ln.src in
+  let n = ln.off + ln.len in
+  let i = ref ln.off in
   while !i < n && (text.[!i] = ' ' || text.[!i] = '\t' || text.[!i] = '\n'
                    || text.[!i] = '\r' || text.[!i] = '\x0c') do
     incr i
   done;
   if !i >= n || text.[!i] <> '@' then false
   else
-    let t = Util.trim (Util.strip_comment text) in
+    let t = trimmed_text ln in
     Util.starts_with t "@import"
 
 let parse_import_path text ~file ~lineno =
@@ -385,14 +437,14 @@ let rec collect_file_into ctx acc ~sidecar path =
          let is_imp =
            if prof_on then begin
              let t0 = Unix.gettimeofday () in
-             let r = is_import_line ln.text in
+             let r = is_import_line ln in
              tm_import_scan := !tm_import_scan +. (Unix.gettimeofday () -. t0);
              r
            end
-           else is_import_line ln.text
+           else is_import_line ln
          in
          if is_imp then begin
-           let p = parse_import_path ln.text ~file:ln.file ~lineno:ln.lineno in
+           let p = parse_import_path (line_text ln) ~file:ln.file ~lineno:ln.lineno in
            let resolved =
              if prof_on then begin
                let t0 = Unix.gettimeofday () in
@@ -454,13 +506,13 @@ let check_forbidden line =
      quotes ends the scan, exactly where strip_comment cut), and a
      found brace returns at once (brace outranks every other
      finding, first brace wins). *)
-  let raw = line.text in
-  let n = String.length raw in
+  let raw = line.src in
+  let n = line.off + line.len in
   let is_ws = function
     | ' ' | '\012' | '\n' | '\r' | '\t' -> true
     | _ -> false
   in
-  let i0 = ref 0 in
+  let i0 = ref line.off in
   while !i0 < n && is_ws raw.[!i0] do incr i0 done;
   let skip =
     !i0 >= n
@@ -473,7 +525,7 @@ let check_forbidden line =
   if prof_on then begin
     incr cnt_fb_lines;
     if skip then incr cnt_fb_skip
-    else cnt_fb_scan_bytes := !cnt_fb_scan_bytes + n
+    else cnt_fb_scan_bytes := !cnt_fb_scan_bytes + line.len
   end;
   if skip then ()
   else begin
@@ -494,7 +546,7 @@ let check_forbidden line =
       (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c = '_'
     in
     let ident_char c = ident_start c || (c >= '0' && c <= '9') in
-    let i = ref 0 in
+    let i = ref line.off in
     let q = ref false and esc = ref false in
     let sq = ref false and sesc = ref false in
     let prev_ident = ref false in
@@ -729,9 +781,10 @@ let strip_macro_param tok =
   String.sub tok 0 !n
 
 (* unit 101: first non-ws char of a line, or '\000' if blank *)
-let first_non_ws txt =
-  let m = String.length txt in
-  let j = ref 0 in
+let first_non_ws ln =
+  let txt = ln.src in
+  let m = ln.off + ln.len in
+  let j = ref ln.off in
   while
     !j < m
     && (match txt.[!j] with
@@ -746,9 +799,10 @@ let first_non_ws txt =
    allocation; [word] is "[MACRO]".  Boundary rule transcribed
    from starts_word: after the word, end-of-text, a space/tab,
    or an all-whitespace rest. *)
-let bracket_starts_word txt word =
-  let n = String.length txt and m = String.length word in
-  let j = ref 0 in
+let bracket_starts_word ln word =
+  let txt = ln.src in
+  let n = ln.off + ln.len and m = String.length word in
+  let j = ref ln.off in
   while
     !j < n
     && (match String.unsafe_get txt !j with
@@ -782,9 +836,10 @@ let bracket_starts_word txt word =
   end
 
 (* unit 108: [Util.trim txt = word] without the trim allocation *)
-let trimmed_eq txt word =
-  let n = String.length txt and m = String.length word in
-  let j = ref 0 in
+let trimmed_eq ln word =
+  let txt = ln.src in
+  let n = ln.off + ln.len and m = String.length word in
+  let j = ref ln.off in
   while
     !j < n
     && (match String.unsafe_get txt !j with
@@ -818,12 +873,13 @@ let trimmed_eq txt word =
    each param span is ws-trimmed, one leading '%' stripped,
    then trailing comma/space/tab stripped (strip_macro_param
    order).  Returns None when there is no name token. *)
-let parse_macro_opener txt =
-  let n = String.length txt in
+let parse_macro_opener ln =
+  let txt = ln.src in
+  let n = ln.off + ln.len in
   let is_ws c =
     c = ' ' || c = '\012' || c = '\n' || c = '\r' || c = '\t'
   in
-  let j = ref 0 in
+  let j = ref ln.off in
   while !j < n && is_ws (String.unsafe_get txt !j) do incr j done;
   let e = ref n in
   while !e > !j + 7 && is_ws (String.unsafe_get txt (!e - 1)) do
@@ -867,7 +923,7 @@ let parse_macro_opener txt =
 let collect_macros ctx lines =
   (* unit 101: no '['-led line -> no macro can open; return the
      list itself instead of Array.of_list + cons + rev copies *)
-  if not (List.exists (fun ln -> first_non_ws ln.text = '[') lines) then
+  if not (List.exists (fun ln -> first_non_ws ln = '[') lines) then
     lines
   else begin
   (* unit 108: walk the list directly (no Array.of_list) and
@@ -882,26 +938,26 @@ let collect_macros ctx lines =
     | bl :: rest ->
         (* unit 108: only '['-led body lines can close or
            nest; skip both word tests otherwise *)
-        if first_non_ws bl.text <> '[' then begin
+        if first_non_ws bl <> '[' then begin
           if prof_on then incr cnt_cm_body;
-          collect_body ln (bl.text :: acc) rest
+          collect_body ln (bl :: acc) rest
         end
-        else if trimmed_eq bl.text "[END_MACRO]" then
+        else if trimmed_eq bl "[END_MACRO]" then
           (List.rev acc, rest)
-        else if bracket_starts_word bl.text "[MACRO]" then
+        else if bracket_starts_word bl "[MACRO]" then
           trap_at Trap.Forbidden_syntax ~file:bl.file ~lineno:bl.lineno
             ~msg:"nested [MACRO] definition" ()
         else begin
           if prof_on then incr cnt_cm_body;
-          collect_body ln (bl.text :: acc) rest
+          collect_body ln (bl :: acc) rest
         end
   in
   let rec walk out = function
     | [] -> List.rev out
     | ln :: rest ->
-        if bracket_starts_word ln.text "[MACRO]" then begin
+        if bracket_starts_word ln "[MACRO]" then begin
           if prof_on then incr cnt_cm_macros;
-          match parse_macro_opener ln.text with
+          match parse_macro_opener ln with
           | None ->
               trap_at Trap.Forbidden_syntax ~file:ln.file ~lineno:ln.lineno
                 ~msg:"[MACRO] requires a name" ()
@@ -911,7 +967,8 @@ let collect_macros ctx lines =
               (match Hashtbl.find_opt ctx.macros name with
                | Some old_mac
                  when old_mac.mparams = new_mac.mparams &&
-                      old_mac.mbody = new_mac.mbody ->
+                      Util.map line_text old_mac.mbody
+                      = Util.map line_text new_mac.mbody ->
                    if prof_on then incr cnt_cm_dup
                | Some _ ->
                    trap_at Trap.Duplicate_def ~file:ln.file
@@ -1058,15 +1115,15 @@ let register_def ctx ln t =
 
 let collect_defs ctx lines =
   (* unit 101: no '#'-led line -> no #def; identity fast path *)
-  if not (List.exists (fun ln -> first_non_ws ln.text = '#') lines) then
+  if not (List.exists (fun ln -> first_non_ws ln = '#') lines) then
     lines
   else begin
     (* unit 112: tail-recursive walk *)
     let rec walk out = function
       | [] -> List.rev out
       | ln :: rest ->
-          if first_non_ws ln.text = '#' then begin
-            let t = Util.trim ln.text in
+          if first_non_ws ln = '#' then begin
+            let t = trim_text ln in
             if starts_word t "#def" then begin
               register_def ctx ln t;
               walk out rest
@@ -1390,7 +1447,7 @@ let parse_base_offset tok ~file ~lineno =
           ~msg:(Printf.sprintf "offset '%s' is not a constant (#def or integer expected; use ptr_add for register offsets)" offs) ()
   end
 
-let append_inst ctx ln body raw =
+let append_inst ctx ln body =
   ctx.expanded_counter <- ctx.expanded_counter + 1;
   let inst =
     { body;
@@ -1398,7 +1455,7 @@ let append_inst ctx ln body raw =
       expanded_line = ctx.expanded_counter;
       upstream = ctx.pending_upstream;
       origin_file = ln.file;
-      raw_text = raw;
+      raw_src = ln.src; raw_off = ln.off; raw_len = ln.len;
       from_macro = ctx.macro_depth > 0 }
   in
   ctx.pending_upstream <- None;
@@ -1666,7 +1723,7 @@ let header_kind_of_prefix t =
   else None
 
 let parse_header ctx ln ~entry =
-  let t = Util.trim ln.text in
+  let t = trim_text ln in
   let (kind, prefix) =
     match header_kind_of_prefix t with
     | Some x -> x
@@ -1852,16 +1909,16 @@ let classify_assignment ctx ln lhs rhs =
     else one_dst ()
   in
   if starts_word rhs "alloc" && first_word = "alloc" then
-    append_inst ctx ln (Alloc { dst; size = value_of_text ctx (rest_of "alloc") ~file ~lineno; stack = false; arena = false }) ln.text
+    append_inst ctx ln (Alloc { dst; size = value_of_text ctx (rest_of "alloc") ~file ~lineno; stack = false; arena = false })
   else if first_word = "arena_alloc" then
     (* arena_alloc N: ownership transfers to the arena/GC at birth.
        Referee never demands !p (no MemoryLeak) and no backend ever
        recycles the block on !p; reclaimed whole-arena only.  This is
        the sanctioned escape shape for GC-heap allocators (komodo
        59991): derived pointers may outlive the root register. *)
-    append_inst ctx ln (Alloc { dst; size = value_of_text ctx (rest_of "arena_alloc") ~file ~lineno; stack = false; arena = true }) ln.text
+    append_inst ctx ln (Alloc { dst; size = value_of_text ctx (rest_of "arena_alloc") ~file ~lineno; stack = false; arena = true })
   else if first_word = "stack_alloc" then
-    append_inst ctx ln (Alloc { dst; size = value_of_text ctx (rest_of "stack_alloc") ~file ~lineno; stack = true; arena = false }) ln.text
+    append_inst ctx ln (Alloc { dst; size = value_of_text ctx (rest_of "stack_alloc") ~file ~lineno; stack = true; arena = false })
   else if first_word = "load" || first_word = "take" then begin
     let is_take = first_word = "take" in
     let rest = rest_of first_word in
@@ -1872,7 +1929,7 @@ let classify_assignment ctx ln lhs rhs =
     let ty =
       match ty_opt with Some t -> parse_ty t ~file ~lineno | None -> I64
     in
-    append_inst ctx ln (Load { dst; base; offset; ty; is_take }) ln.text
+    append_inst ctx ln (Load { dst; base; offset; ty; is_take })
   end
   else if first_word = "call" || first_word = "call_indirect" then begin
     let (fnv, args, carried) = parse_call_rhs ctx rhs ~file ~lineno in
@@ -1883,11 +1940,11 @@ let classify_assignment ctx ln lhs rhs =
             Call_indirect { dst = Some dst; fn = Reg fname; args; carried_sig = carried }
           else Call { dst = Some dst; func = fname; args }
         in
-        append_inst ctx ln body ln.text
+        append_inst ctx ln body
     | other ->
         append_inst ctx ln
           (Call_indirect { dst = Some dst; fn = other; args; carried_sig = carried })
-          ln.text
+         
   end
   else if first_word = "atomic_load" then begin
     let rest = rest_of "atomic_load" in
@@ -1901,7 +1958,7 @@ let classify_assignment ctx ln lhs rhs =
       | [ o ] -> (match parse_ordering o with Some x -> x | None -> Seq_cst)
       | _ -> Seq_cst
     in
-    append_inst ctx ln (Atomic_load { dst; base; offset; ty; ordering }) ln.text
+    append_inst ctx ln (Atomic_load { dst; base; offset; ty; ordering })
   end
   else if Util.starts_with first_word "atomic_rmw_" && first_word <> "atomic_rmw" then begin
     let opname = String.sub first_word 11 (String.length first_word - 11) in
@@ -1926,7 +1983,7 @@ let classify_assignment ctx ln lhs rhs =
       match ords with [ o ] -> (match parse_ordering o with Some x -> x | None -> Seq_cst) | _ -> Seq_cst
     in
     let ty = Option.map (fun t -> parse_ty t ~file ~lineno) ty_opt in
-    append_inst ctx ln (Atomic_rmw { dst; base; offset; value; rmw_op; ordering; ty }) ln.text
+    append_inst ctx ln (Atomic_rmw { dst; base; offset; value; rmw_op; ordering; ty })
   end
   else if first_word = "cmpxchg" then begin
     let (dst', ok') =
@@ -1981,7 +2038,7 @@ let classify_assignment ctx ln lhs rhs =
     append_inst ctx ln
       (Cmpxchg { dst = dst'; ok = ok'; base; offset; expected; new_value; ty;
                  succ_ordering = succ; fail_ordering = fail })
-      ln.text
+     
   end
   else if first_word = "ptr_add" then begin
     let rest = rest_of "ptr_add" in
@@ -1992,47 +2049,47 @@ let classify_assignment ctx ln lhs rhs =
     if not (Util.is_ident base) then
       trap_at Trap.Forbidden_syntax ~file ~lineno ~msg:"ptr_add base must be a register" ();
     let off = value_of_text ctx (Util.trim (List.nth parts 1)) ~file ~lineno in
-    append_inst ctx ln (Ptr_add { dst; base; off }) ln.text
+    append_inst ctx ln (Ptr_add { dst; base; off })
   end
   else if Util.starts_with rhs "&mut" && (String.length rhs = 4 || rhs.[4] = ' ' || rhs.[4] = '\t') then begin
     let src = Util.trim (String.sub rhs 4 (String.length rhs - 4)) in
     if not (Util.is_ident src) && not (Hashtbl.mem ctx.consts src) then
       trap_at Trap.Forbidden_syntax ~file ~lineno ~msg:"borrow source must be a register or @const" ();
-    append_inst ctx ln (Borrow { dst; src; mut = true }) ln.text
+    append_inst ctx ln (Borrow { dst; src; mut = true })
   end
   else if Util.starts_with rhs "&" && not (Util.starts_with rhs "&@") then begin
     let src = Util.trim (String.sub rhs 1 (String.length rhs - 1)) in
     if not (Util.is_ident src) then
       trap_at Trap.Forbidden_syntax ~file ~lineno ~msg:"borrow source must be a register" ();
-    append_inst ctx ln (Borrow { dst; src; mut = false }) ln.text
+    append_inst ctx ln (Borrow { dst; src; mut = false })
   end
   else if Util.starts_with rhs "*" && Util.is_ident (Util.trim (String.sub rhs 1 (String.length rhs - 1))) then begin
     let src = Util.trim (String.sub rhs 1 (String.length rhs - 1)) in
-    append_inst ctx ln (Raw_cast { dst; src }) ln.text
+    append_inst ctx ln (Raw_cast { dst; src })
   end
   else if Util.starts_with rhs "^" then begin
     let srcv = value_of_text ctx (Util.trim (String.sub rhs 1 (String.length rhs - 1))) ~file ~lineno in
-    append_inst ctx ln (Assign { dst; src = srcv }) ln.text
+    append_inst ctx ln (Assign { dst; src = srcv })
   end
   else if Util.starts_with rhs "?" then begin
     let src = Util.trim (String.sub rhs 1 (String.length rhs - 1)) in
     if not (Util.is_ident src) then
       trap_at Trap.Forbidden_syntax ~file ~lineno ~msg:"? source must be a register" ();
-    append_inst ctx ln (Try_op { dst; src }) ln.text
+    append_inst ctx ln (Try_op { dst; src })
   end
   else if first_word = "assume_safe" then begin
     let src = Util.trim (rest_of "assume_safe") in
-    append_inst ctx ln (Assume_safe { dst; src }) ln.text
+    append_inst ctx ln (Assume_safe { dst; src })
   end
   else if first_word = "assume_borrow" then begin
     let rest = rest_of "assume_borrow" in
     let parts = Util.split_top_level rest ',' in
     let src = Util.trim (List.nth parts 0) in
     let mut = List.length parts > 1 && Util.trim (List.nth parts 1) = "mut" in
-    append_inst ctx ln (Assume_borrow { dst; src; mut }) ln.text
+    append_inst ctx ln (Assume_borrow { dst; src; mut })
   end
   else if first_word = "rdtsc" then
-    append_inst ctx ln (Rdtsc dst) ln.text
+    append_inst ctx ln (Rdtsc dst)
   else if first_word = "va_arg" then begin
     let rest = rest_of "va_arg" in
     let inner =
@@ -2042,7 +2099,7 @@ let classify_assignment ctx ln lhs rhs =
       else r
     in
     let operands = Util.map Util.trim (Util.split_top_level inner ',') in
-    append_inst ctx ln (Va_op { what = "va_arg"; operands }) ln.text
+    append_inst ctx ln (Va_op { what = "va_arg"; operands })
   end
   else
     (match parse_op_kind first_word with
@@ -2096,33 +2153,33 @@ let classify_assignment ctx ln lhs rhs =
          if op_is_unary op then
            (match get 0 with
             | Some a ->
-                append_inst ctx ln (Op { dst; op; a; b = None; c = None; target_ty }) ln.text
+                append_inst ctx ln (Op { dst; op; a; b = None; c = None; target_ty })
             | None ->
                 trap_at Trap.Forbidden_syntax ~file ~lineno
                   ~msg:(Printf.sprintf "unary op '%s' needs an operand" first_word) ())
          else if op_is_ternary op then
            (match (get 0, get 1, get 2) with
             | Some a, Some b, Some c ->
-                append_inst ctx ln (Op { dst; op; a; b = Some b; c = Some c; target_ty }) ln.text
+                append_inst ctx ln (Op { dst; op; a; b = Some b; c = Some c; target_ty })
             | _ ->
                 trap_at Trap.Forbidden_syntax ~file ~lineno
                   ~msg:(Printf.sprintf "op '%s' needs three operands" first_word) ())
          else
            (match (get 0, get 1) with
             | Some a, Some b ->
-                append_inst ctx ln (Op { dst; op; a; b = Some b; c = None; target_ty }) ln.text
+                append_inst ctx ln (Op { dst; op; a; b = Some b; c = None; target_ty })
             | Some a, None ->
                 (* unary-looking use of a binary op name: treat as assign-like op with zero *)
                 append_inst ctx ln
                   (Op { dst; op; a; b = Some (Imm 0L); c = None; target_ty })
-                  ln.text
+                 
             | _ ->
                 trap_at Trap.Forbidden_syntax ~file ~lineno
                   ~msg:(Printf.sprintf "op '%s' needs operands" first_word) ())
      | _ ->
          (* plain assign: dst = value *)
          let src = value_of_text ctx rhs ~file ~lineno in
-         append_inst ctx ln (Assign { dst; src }) ln.text)
+         append_inst ctx ln (Assign { dst; src }))
 
 let classify_direct ctx ln t =
   let file = ln.file and lineno = ln.lineno in
@@ -2134,19 +2191,19 @@ let classify_direct ctx ln t =
     let reg = Util.trim (String.sub t 1 (String.length t - 1)) in
     if not (Util.is_ident reg) then
       trap_at Trap.Forbidden_syntax ~file ~lineno ~msg:"release requires a register: !reg" ();
-    append_inst ctx ln (Release reg) ln.text
+    append_inst ctx ln (Release reg)
   end
   else if Util.starts_with t "^" then begin
     let reg = Util.trim (String.sub t 1 (String.length t - 1)) in
     if not (Util.is_ident reg) then
       trap_at Trap.Forbidden_syntax ~file ~lineno ~msg:"move requires a register: ^reg" ();
-    append_inst ctx ln (Move_inst reg) ln.text
+    append_inst ctx ln (Move_inst reg)
   end
   else if first_word = "store" then begin
     let (base, offset, value, ty) =
       parse_store_like ctx (rest_of "store") ~kind:"store" ~file ~lineno
     in
-    append_inst ctx ln (Store { base; offset; value; ty }) ln.text
+    append_inst ctx ln (Store { base; offset; value; ty })
   end
   else if first_word = "atomic_store" then begin
     let rest = rest_of "atomic_store" in
@@ -2163,13 +2220,13 @@ let classify_direct ctx ln t =
     let ordering =
       match ords with [ o ] -> (match parse_ordering o with Some x -> x | None -> Seq_cst) | _ -> Seq_cst
     in
-    append_inst ctx ln (Atomic_store { base; offset; value; ordering; ty }) ln.text
+    append_inst ctx ln (Atomic_store { base; offset; value; ordering; ty })
   end
   else if first_word = "jmp" then begin
     let label = rest_of "jmp" in
     if not (Util.is_ident label) then
       trap_at Trap.Forbidden_syntax ~file ~lineno ~msg:"jmp requires a label" ();
-    append_inst ctx ln (Jmp label) ln.text
+    append_inst ctx ln (Jmp label)
   end
   else if first_word = "br_null" then begin
     let rest = rest_of "br_null" in
@@ -2184,7 +2241,7 @@ let classify_direct ctx ln t =
          | [ a; b ] ->
              append_inst ctx ln
                (Br_null { reg = Util.trim cond_text; null_label = a; notnull_label = b })
-               ln.text
+              
          | _ ->
              trap_at Trap.Forbidden_syntax ~file ~lineno
                ~msg:"br_null requires two labels" ());
@@ -2205,7 +2262,7 @@ let classify_direct ctx ln t =
          | [ a; b ] ->
              append_inst ctx ln
                (Br { cond = Util.trim cond_text; then_label = a; else_label = b })
-               ln.text
+              
          | _ ->
              trap_at Trap.Forbidden_syntax ~file ~lineno ~msg:"br requires two labels" ());
     | _, None ->
@@ -2215,27 +2272,26 @@ let classify_direct ctx ln t =
     let (fnv, args, carried) = parse_call_rhs ctx t ~file ~lineno in
     (match fnv with
      | Reg fname when first_word = "call" ->
-         append_inst ctx ln (Call { dst = None; func = fname; args }) ln.text
+         append_inst ctx ln (Call { dst = None; func = fname; args })
      | other ->
          append_inst ctx ln
-           (Call_indirect { dst = None; fn = other; args; carried_sig = carried })
-           ln.text)
+           (Call_indirect { dst = None; fn = other; args; carried_sig = carried }))
   end
   else if Util.starts_with t "?" then begin
     let src = Util.trim (String.sub t 1 (String.length t - 1)) in
     if not (Util.is_ident src) then
       trap_at Trap.Forbidden_syntax ~file ~lineno ~msg:"bare ? requires a register" ();
-    append_inst ctx ln (Try_bare src) ln.text
+    append_inst ctx ln (Try_bare src)
   end
   else if first_word = "return" || first_word = "ret" then begin
     let rest = rest_of first_word in
-    if rest = "" then append_inst ctx ln (Return None) ln.text
+    if rest = "" then append_inst ctx ln (Return None)
     else begin
       let tok =
         if Util.starts_with rest "^" then String.sub rest 1 (String.length rest - 1)
         else rest
       in
-      append_inst ctx ln (Return (Some (value_of_text ctx tok ~file ~lineno))) ln.text
+      append_inst ctx ln (Return (Some (value_of_text ctx tok ~file ~lineno)))
     end
   end
   else if first_word = "panic" || first_word = "panic_msg" ||
@@ -2263,7 +2319,7 @@ let classify_direct ctx ln t =
             trap_at Trap.Forbidden_syntax ~file ~lineno
               ~msg:"panic requires one code argument" ()
       in
-      append_inst ctx ln (Panic code) ln.text
+      append_inst ctx ln (Panic code)
     end
     else begin
       let (code, msg, len) =
@@ -2277,7 +2333,7 @@ let classify_direct ctx ln t =
             trap_at Trap.Forbidden_syntax ~file ~lineno
               ~msg:"panic_msg requires (code, ptr, len)" ()
       in
-      append_inst ctx ln (Panic_msg { code; msg; len }) ln.text
+      append_inst ctx ln (Panic_msg { code; msg; len })
     end
   end
   else if first_word = "fence" then begin
@@ -2290,13 +2346,13 @@ let classify_direct ctx ln t =
      | None when rest <> "" ->
          trap_at Trap.Invalid_atomic_ordering ~file ~lineno
            ~msg:(Printf.sprintf "invalid fence ordering '%s'" rest) ();
-     | _ -> append_inst ctx ln (Fence ordering) ln.text)
+     | _ -> append_inst ctx ln (Fence ordering))
   end
   else if first_word = "transfer" then begin
     let rest = rest_of "transfer" in
     let parts = Util.map Util.trim (Util.split_top_level rest ',') in
     (match parts with
-     | [ c; v ] -> append_inst ctx ln (Transfer { container = c; value_reg = v }) ln.text
+     | [ c; v ] -> append_inst ctx ln (Transfer { container = c; value_reg = v })
      | _ ->
          trap_at Trap.Forbidden_syntax ~file ~lineno
            ~msg:"transfer requires container, value" ());
@@ -2312,7 +2368,7 @@ let classify_direct ctx ln t =
            else
              Memmove { dst = value_of_text ctx d ~file ~lineno; src = value_of_text ctx s ~file ~lineno; n = value_of_text ctx n ~file ~lineno }
          in
-         append_inst ctx ln body ln.text
+         append_inst ctx ln body
      | _ ->
          trap_at Trap.Forbidden_syntax ~file ~lineno
            ~msg:(Printf.sprintf "%s requires dst, src, n" first_word) ());
@@ -2324,7 +2380,7 @@ let classify_direct ctx ln t =
      | [ d; v; n ] ->
          append_inst ctx ln
            (Memset { dst = value_of_text ctx d ~file ~lineno; val_byte = value_of_text ctx v ~file ~lineno; n = value_of_text ctx n ~file ~lineno })
-           ln.text
+          
      | _ ->
          trap_at Trap.Forbidden_syntax ~file ~lineno ~msg:"memset requires dst, val, n" ());
   end
@@ -2337,12 +2393,12 @@ let classify_direct ctx ln t =
            (Memset { dst = value_of_text ctx pv ~file ~lineno;
                      val_byte = Imm 0L;
                      n = value_of_text ctx nv ~file ~lineno })
-           ln.text
+          
      | _ ->
          trap_at Trap.Forbidden_syntax ~file ~lineno ~msg:"wipe requires ptr, len" ())
   end
   else if first_word = "lfence" || first_word = "verw" then
-    append_inst ctx ln (Fence (Some Seq_cst)) ln.text
+    append_inst ctx ln (Fence (Some Seq_cst))
   else if first_word = "va_start" || first_word = "va_end" then begin
     let rest = rest_of first_word in
     let inner =
@@ -2351,10 +2407,10 @@ let classify_direct ctx ln t =
       else rest
     in
     let operands = Util.map Util.trim (Util.split_top_level inner ',') in
-    append_inst ctx ln (Va_op { what = first_word; operands }) ln.text
+    append_inst ctx ln (Va_op { what = first_word; operands })
   end
   else if t = "early_return" then
-    append_inst ctx ln Early_return ln.text
+    append_inst ctx ln Early_return
   else if Util.starts_with t "#version" || Util.starts_with t "#npm_bind" then
     ()
   else if Util.starts_with t "@target-" then
@@ -2641,14 +2697,14 @@ let rec classify_line_go ctx ln t =
   end
   else if is_label_line t then begin
     let label = String.sub t 0 (String.length t - 1) in
-    append_inst ctx ln (Label label) ln.text
+    append_inst ctx ln (Label label)
   end
   else if Util.starts_with t "$" then begin
     if not (Util.ends_with t "$" && String.length t >= 2) then
       trap_at Trap.Forbidden_syntax ~file:ln.file ~lineno:ln.lineno
         ~msg:"unterminated native escape ($ ... $)" ();
     let inner = String.sub t 1 (String.length t - 2) in
-    append_inst ctx ln (Native (Util.trim inner)) ln.text
+    append_inst ctx ln (Native (Util.trim inner))
   end
   else begin
     let folded =
@@ -2660,7 +2716,7 @@ let rec classify_line_go ctx ln t =
       end
       else fold_defs ctx t
     in
-    let folded_ln = { ln with text = folded } in
+    let folded_ln = line_of_text ln folded in
     let found =
       if prof_on then begin
         let t0 = Unix.gettimeofday () in
@@ -2794,7 +2850,7 @@ let classify_line_t ctx ln t =
   else classify_line_go ctx ln t
 
 let classify_line ctx ln =
-  classify_line_t ctx ln (Util.trim (Util.strip_comment ln.text))
+  classify_line_t ctx ln (trimmed_text ln)
 
 (* ---------------- macro expansion emission ---------------- *)
 
@@ -2929,7 +2985,7 @@ let find_block_end arr start opener closer =
   let i = ref (start + 1) in
   let found = ref None in
   while !i < Array.length arr && !found = None do
-    let t = Util.trim (Util.strip_comment arr.(!i).text) in
+    let t = trimmed_text arr.(!i) in
     if starts_word t opener then incr depth
     else if t = closer then begin
       decr depth;
@@ -2964,18 +3020,20 @@ let eval_if_cond ctx tok ~file ~lineno =
    blocks (sci decl_materialize): ocaml-sci targets [native], so
    only the native segment is kept.  Markers may be bare lines or
    // comments. *)
-let target_marker_of text =
+let target_marker_of ln =
   (* unit 93b fast path: markers start (after trim) with '@' or
-     "//"; anything else cannot be a marker, skip the trim alloc *)
-  let n = String.length text in
-  let i = ref 0 in
+     "//"; anything else cannot be a marker, skip the trim alloc.
+     unit 115: scan the span, materialize only for candidates *)
+  let text = ln.src in
+  let n = ln.off + ln.len in
+  let i = ref ln.off in
   while !i < n && (text.[!i] = ' ' || text.[!i] = '\t' || text.[!i] = '\n'
                    || text.[!i] = '\r' || text.[!i] = '\x0c') do
     incr i
   done;
   if !i >= n || (text.[!i] <> '@' && text.[!i] <> '/') then None
   else
-  let t = Util.trim text in
+  let t = trim_text ln in
   let t =
     if Util.starts_with t "//" then Util.trim (String.sub t 2 (String.length t - 2))
     else t
@@ -2999,7 +3057,7 @@ let materialize_target_native lines =
   let block_line = ref None in
   List.iter
     (fun ln ->
-       match target_marker_of ln.text with
+       match target_marker_of ln with
        | Some `Begin ->
            if !depth = 0 then begin
              depth := 1; current := false; saw_variant := false; selected := false;
@@ -3055,7 +3113,7 @@ let rec emit_lines ctx ~depth lines =
   let i = ref 0 in
   while !i < n do
     let ln = arr.(!i) in
-    let t = Util.trim (Util.strip_comment ln.text) in
+    let t = trimmed_text ln in
     if starts_word t "[REP" then begin
       let rest = Util.trim (String.sub t 4 (String.length t - 4)) in
       let rest =
@@ -3087,12 +3145,12 @@ let rec emit_lines ctx ~depth lines =
              let subst_lines =
                Util.map
                  (fun bl ->
-                    { bl with text = subst_params_map bl.text [ ("i", string_of_int iter) ] })
+                    line_of_text bl (subst_params_map (line_text bl) [ ("i", string_of_int iter) ]))
                  body
              in
              let renamed =
                Util.map
-                 (fun bl -> { bl with text = bl.text })
+                 (fun bl -> bl)
                  subst_lines
              in
              let renamed_texts =
@@ -3100,7 +3158,7 @@ let rec emit_lines ctx ~depth lines =
                  ~exclude:
                    (Util.concat_map
                       (fun bl ->
-                         let t = Util.trim (Util.strip_comment bl.text) in
+                         let t = trimmed_text bl in
                          let lhs_list = raw_lhs_names t
                          in
                          Util.filter_map
@@ -3110,10 +3168,10 @@ let rec emit_lines ctx ~depth lines =
                               else None)
                            lhs_list)
                       renamed)
-                 (Util.map (fun bl -> bl.text) renamed)
+                 (Util.map line_text renamed)
              in
              let renamed_lines =
-               Util.map2 (fun bl tx -> { bl with text = tx }) subst_lines renamed_texts
+               Util.map2 line_of_text subst_lines renamed_texts
              in
              emit_lines ctx ~depth:(depth + 1) renamed_lines
            done;
@@ -3131,7 +3189,7 @@ let rec emit_lines ctx ~depth lines =
       let else_pos = ref None and end_pos = ref None in
       let d = ref 1 and j = ref (!i + 1) in
       while !j < n && !end_pos = None do
-        let bt = Util.trim (Util.strip_comment arr.(!j).text) in
+        let bt = trimmed_text arr.(!j) in
         if starts_word bt "[IF" then incr d
         else if bt = "[END_IF]" then begin
           decr d;
@@ -3177,7 +3235,7 @@ let rec emit_lines ctx ~depth lines =
            ignore arg_toks;
            let effective_name = if name = "CFG!" then "CFG" else name in
            let emit_synth text =
-             classify_line ctx { ln with text }
+             classify_line ctx (line_of_text ln text)
            in
            let unquote_arg (txt : string) =
              let txt = Util.trim txt in
@@ -3423,7 +3481,7 @@ let rec emit_lines ctx ~depth lines =
                     mac.mparams
                 in
                 let subst_texts =
-                  Util.map (fun b -> subst_params_sorted b bindings sorted_names) mac.mbody
+                  Util.map (fun b -> subst_params_sorted (line_text b) bindings sorted_names) mac.mbody
                 in
                 let exclude =
                   Util.filter_map
@@ -3437,7 +3495,7 @@ let rec emit_lines ctx ~depth lines =
                      exports by design and must not be renamed *)
                   Util.concat_map
                     (fun raw ->
-                       let t = Util.trim (Util.strip_comment raw) in
+                       let t = trimmed_text raw in
                        let lhs_list = raw_lhs_names t
                        in
                        Util.filter_map
@@ -3450,7 +3508,7 @@ let rec emit_lines ctx ~depth lines =
                 in
                 let renamed = hygiene_rename ctx ~exclude subst_texts in
                 let new_lines =
-                  Util.map (fun tx -> { ln with text = tx }) renamed
+                  Util.map (line_of_text ln) renamed
                 in
                 emit_lines ctx ~depth:(depth + 1) new_lines;
                 incr i) end);
@@ -3540,16 +3598,29 @@ let parse_file ?(extra_paths = []) path =
   flatten_lines ~extra_paths lines
 
 let parse_string ?(filename = "<string>") ?(extra_paths = []) source =
-  let raw_lines = Util.split_on_char '\n' source in
+  (* unit 115: span scan, same lines as split_on_char + CR strip *)
   let lines =
-    Util.mapi
-      (fun i s ->
-         let s =
-           let n = String.length s in
-           if n > 0 && s.[n - 1] = '\r' then String.sub s 0 (n - 1) else s
-         in
-         { text = s; file = filename; lineno = i + 1 })
-      raw_lines
+    let n = String.length source in
+    let rec scan start lineno acc =
+      match String.index_from_opt source start '\n' with
+      | Some i ->
+          let len = i - start in
+          let len =
+            if len > 0 && source.[i - 1] = '\r' then len - 1 else len
+          in
+          scan (i + 1) (lineno + 1)
+            ({ src = source; off = start; len; file = filename; lineno }
+             :: acc)
+      | None ->
+          let len = n - start in
+          let len =
+            if len > 0 && source.[n - 1] = '\r' then len - 1 else len
+          in
+          List.rev
+            ({ src = source; off = start; len; file = filename; lineno }
+             :: acc)
+    in
+    scan 0 1 []
   in
   (* @import inside a string resolves relative to the virtual file's
      directory (usually the current directory for "<string>"). *)
@@ -3563,8 +3634,8 @@ let parse_string ?(filename = "<string>") ?(extra_paths = []) source =
   let expanded =
     Util.concat_map
       (fun ln ->
-         if is_import_line ln.text then begin
-           let p = parse_import_path ln.text ~file:ln.file ~lineno:ln.lineno in
+         if is_import_line ln then begin
+           let p = parse_import_path (line_text ln) ~file:ln.file ~lineno:ln.lineno in
            let resolved =
              resolve_import ~from_file:filename ~extra_paths p
            in
