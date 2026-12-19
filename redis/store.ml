@@ -2146,4 +2146,5 @@ let exec_conn c args=match List.map String.uppercase_ascii args with
  |"UNWATCH"::_ -> c.watched<-[];Resp.Simple "OK"
  |"EXEC"::_ -> let q=List.rev c.queue in c.in_multi<-false;c.queue<-[];if List.exists (fun (k,v)->Hashtbl.find_opt tbl k<>v) c.watched then (c.watched<-[];Resp.Array None) else (c.watched<-[];Resp.Array (Some (List.map exec q)))
  |_ when c.in_multi -> c.queue<-args::c.queue;Resp.Simple "QUEUED"
+ |cmd::_ when (c.pc.pc_subs<>[]||c.pc.pc_psubs<>[]) && not (List.mem cmd ["SUBSCRIBE";"PSUBSCRIBE";"UNSUBSCRIBE";"PUNSUBSCRIBE";"PING";"QUIT";"RESET"]) -> Resp.Error "ERR subscribed mode: command not allowed"
  |_ -> (match pubsub_exec c.pc args with Some r -> r | None -> exec_main args)

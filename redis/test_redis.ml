@@ -530,4 +530,4 @@ let xport = 16000 + (Unix.getpid () mod 2000) in
    Unix.close pub;
    Unix.kill xpid Sys.sigkill;
    ignore (Unix.waitpid [] xpid));
-print_endline "redis tests OK"
+check "subscribed-limit" (let c=Store.make_conn () in ignore (Store.exec_conn c ["SUBSCRIBE";"ch"]); match Store.exec_conn c ["GET";"k"] with Resp.Error _->true|_->false);print_endline "redis tests OK"
