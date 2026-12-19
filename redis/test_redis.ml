@@ -1945,4 +1945,52 @@ check "acl-users-real"
        List.mem "acl|users" (members "admin")
        && List.mem "acl|users" (members "slow")
        && List.mem "acl|users" (members "dangerous")));
-check "acl-setuser-real" (Store.exec ["ACL";"SETUSER";"alice";"on";"nopass";"~*";"+get"]=Resp.Simple "OK");print_endline "redis tests OK"
+check "acl-setuser-real"
+  (let alice_line () =
+     match Store.exec ["ACL"; "LIST"] with
+     | Resp.Array (Some xs) ->
+       let lines = List.map (function Resp.Bulk (Some x) -> x | _ -> "") xs in
+       (match List.find_opt (fun l ->
+          String.length l > 11 && String.sub l 0 11 = "user alice ") lines with
+        | Some l -> l | None -> "")
+     | _ -> "" in
+   let secret_hash =
+     "2bb80d537b1da3e38bd30361aa855686bde0eacd7162fef6a25fe97bf527a25b" in
+   (* create + rules land in the registry ACL LIST renders, new user
+      starts from -@all as in Redis *)
+   Store.exec ["ACL"; "SETUSER"; "alice"; "on"; "nopass"; "~cache:*";
+               "&news:*"; "+get"; "+@read"; "-set"] = Resp.Simple "OK"
+   && alice_line ()
+      = "user alice on nopass ~cache:* &news:* -@all +get +@read -set"
+   (* >password stores only the SHA-256 digest, rendered #<digest> *)
+   && Store.exec ["ACL"; "SETUSER"; "alice"; ">secret"] = Resp.Simple "OK"
+   && alice_line ()
+      = "user alice on #" ^ secret_hash
+        ^ " ~cache:* &news:* -@all +get +@read -set"
+   (* <password removes it again; off disables *)
+   && Store.exec ["ACL"; "SETUSER"; "alice"; "<secret"; "off"]
+      = Resp.Simple "OK"
+   && alice_line ()
+      = "user alice off nopass ~cache:* &news:* -@all +get +@read -set"
+   (* a bad modifier errors and neither creates nor mutates a user *)
+   && Store.exec ["ACL"; "SETUSER"; "bob"; "on"; "bogusrule"]
+      = Resp.Error "ERR Error in ACL SETUSER modifier 'bogusrule': Syntax error"
+   && (match Store.exec ["ACL"; "LIST"] with
+       | Resp.Array (Some xs) ->
+         not (List.exists (function
+           | Resp.Bulk (Some l) ->
+             String.length l > 9 && String.sub l 0 9 = "user bob "
+           | _ -> false) xs)
+       | _ -> false)
+   && Store.exec ["ACL"; "SETUSER"; "alice"; "+@nosuchcat"]
+      = Resp.Error
+          "ERR Error in ACL SETUSER modifier '+@nosuchcat': Syntax error"
+   && alice_line ()
+      = "user alice off nopass ~cache:* &news:* -@all +get +@read -set"
+   (* allkeys/allchannels/allcommands, then reset back to bare -@all *)
+   && Store.exec ["ACL"; "SETUSER"; "alice"; "allkeys"; "allchannels";
+                  "allcommands"] = Resp.Simple "OK"
+   && alice_line () = "user alice off nopass ~* &* +@all"
+   && Store.exec ["ACL"; "SETUSER"; "alice"; "reset"] = Resp.Simple "OK"
+   && alice_line () = "user alice off nopass -@all");
+print_endline "redis tests OK"

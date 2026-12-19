@@ -1159,6 +1159,153 @@ let acl_users_resp () =
       bulk (String.concat " " (List.map (fun p -> "&" ^ p) u.au_channel_patterns));
       bulk "selectors"; Resp.Array (Some (List.map bulk u.au_selectors)) ]) in
   Resp.Array (Some (List.map describe (acl_sorted_users ())))
+(* SHA-256 (FIPS 180-4), for ACL password hashes: Redis stores only
+   the hex digest of a >password rule, rendered "#<digest>". *)
+let sha256_hex s =
+  let k = [|
+    0x428a2f98l;0x71374491l;0xb5c0fbcfl;0xe9b5dba5l;0x3956c25bl;0x59f111f1l;
+    0x923f82a4l;0xab1c5ed5l;0xd807aa98l;0x12835b01l;0x243185bel;0x550c7dc3l;
+    0x72be5d74l;0x80deb1fel;0x9bdc06a7l;0xc19bf174l;0xe49b69c1l;0xefbe4786l;
+    0x0fc19dc6l;0x240ca1ccl;0x2de92c6fl;0x4a7484aal;0x5cb0a9dcl;0x76f988dal;
+    0x983e5152l;0xa831c66dl;0xb00327c8l;0xbf597fc7l;0xc6e00bf3l;0xd5a79147l;
+    0x06ca6351l;0x14292967l;0x27b70a85l;0x2e1b2138l;0x4d2c6dfcl;0x53380d13l;
+    0x650a7354l;0x766a0abbl;0x81c2c92el;0x92722c85l;0xa2bfe8a1l;0xa81a664bl;
+    0xc24b8b70l;0xc76c51a3l;0xd192e819l;0xd6990624l;0xf40e3585l;0x106aa070l;
+    0x19a4c116l;0x1e376c08l;0x2748774cl;0x34b0bcb5l;0x391c0cb3l;0x4ed8aa4al;
+    0x5b9cca4fl;0x682e6ff3l;0x748f82eel;0x78a5636fl;0x84c87814l;0x8cc70208l;
+    0x90befffal;0xa4506cebl;0xbef9a3f7l;0xc67178f2l |] in
+  let h = [| 0x6a09e667l;0xbb67ae85l;0x3c6ef372l;0xa54ff53al;
+             0x510e527fl;0x9b05688cl;0x1f83d9abl;0x5be0cd19l |] in
+  let ( +: ) = Int32.add and ( ^: ) = Int32.logxor
+  and ( &: ) = Int32.logand in
+  let rotr x n =
+    Int32.logor (Int32.shift_right_logical x n) (Int32.shift_left x (32 - n)) in
+  let len = String.length s in
+  let padded_len = ((len + 9 + 63) / 64) * 64 in
+  let msg = Bytes.make padded_len '\x00' in
+  Bytes.blit_string s 0 msg 0 len;
+  Bytes.set msg len '\x80';
+  let bits = Int64.mul (Int64.of_int len) 8L in
+  for i = 0 to 7 do
+    Bytes.set msg (padded_len - 1 - i)
+      (Char.chr (Int64.to_int (Int64.logand (Int64.shift_right_logical bits (8 * i)) 0xffL)))
+  done;
+  let w = Array.make 64 0l in
+  for block = 0 to padded_len / 64 - 1 do
+    for i = 0 to 15 do
+      let o = block * 64 + i * 4 in
+      w.(i) <- Int32.logor
+        (Int32.shift_left (Int32.of_int (Char.code (Bytes.get msg o))) 24)
+        (Int32.logor
+          (Int32.shift_left (Int32.of_int (Char.code (Bytes.get msg (o + 1)))) 16)
+          (Int32.logor
+            (Int32.shift_left (Int32.of_int (Char.code (Bytes.get msg (o + 2)))) 8)
+            (Int32.of_int (Char.code (Bytes.get msg (o + 3))))))
+    done;
+    for i = 16 to 63 do
+      let s0 = rotr w.(i - 15) 7 ^: rotr w.(i - 15) 18
+               ^: Int32.shift_right_logical w.(i - 15) 3 in
+      let s1 = rotr w.(i - 2) 17 ^: rotr w.(i - 2) 19
+               ^: Int32.shift_right_logical w.(i - 2) 10 in
+      w.(i) <- w.(i - 16) +: s0 +: w.(i - 7) +: s1
+    done;
+    let a = ref h.(0) and b = ref h.(1) and c = ref h.(2) and d = ref h.(3)
+    and e = ref h.(4) and f = ref h.(5) and g = ref h.(6) and hh = ref h.(7) in
+    for i = 0 to 63 do
+      let s1 = rotr !e 6 ^: rotr !e 11 ^: rotr !e 25 in
+      let ch = (!e &: !f) ^: (Int32.lognot !e &: !g) in
+      let t1 = !hh +: s1 +: ch +: k.(i) +: w.(i) in
+      let s0 = rotr !a 2 ^: rotr !a 13 ^: rotr !a 22 in
+      let maj = (!a &: !b) ^: (!a &: !c) ^: (!b &: !c) in
+      let t2 = s0 +: maj in
+      hh := !g; g := !f; f := !e; e := !d +: t1;
+      d := !c; c := !b; b := !a; a := t1 +: t2
+    done;
+    h.(0) <- h.(0) +: !a; h.(1) <- h.(1) +: !b;
+    h.(2) <- h.(2) +: !c; h.(3) <- h.(3) +: !d;
+    h.(4) <- h.(4) +: !e; h.(5) <- h.(5) +: !f;
+    h.(6) <- h.(6) +: !g; h.(7) <- h.(7) +: !hh
+  done;
+  String.concat "" (Array.to_list (Array.map (Printf.sprintf "%08lx") h))
+(* ACL SETUSER username [rule ...]: creates the user (off, -@all) if
+   absent, then applies rules in order to the registry ACL LIST/USERS
+   render.  All rules are validated first, so a bad modifier errors
+   without creating or half-mutating the user, as in Redis. *)
+let acl_setuser name rules =
+  let is_hex64 s =
+    String.length s = 64 &&
+    String.for_all (fun c -> (c >= '0' && c <= '9')
+                             || (c >= 'a' && c <= 'f')
+                             || (c >= 'A' && c <= 'F')) s in
+  let valid_rule r =
+    match String.lowercase_ascii r with
+    | "on" | "off" | "reset" | "resetpass" | "nopass" | "allkeys"
+    | "resetkeys" | "allchannels" | "resetchannels" | "allcommands"
+    | "nocommands" | "clearselectors" -> true
+    | _ when String.length r > 1 ->
+      (match r.[0] with
+       | '~' | '&' | '>' | '<' -> true
+       | '#' | '!' -> is_hex64 (String.sub r 1 (String.length r - 1))
+       | '+' | '-' ->
+         let cmd = String.sub r 1 (String.length r - 1) in
+         if String.length cmd > 1 && cmd.[0] = '@' then
+           List.mem_assoc (String.lowercase_ascii
+                             (String.sub cmd 1 (String.length cmd - 1)))
+             acl_categories
+         else cmd <> "" && cmd.[0] <> '@'
+       | '(' -> r.[String.length r - 1] = ')'
+       | _ -> false)
+    | _ -> false in
+  match List.find_opt (fun r -> not (valid_rule r)) rules with
+  | Some r ->
+    Resp.Error (Printf.sprintf
+      "ERR Error in ACL SETUSER modifier '%s': Syntax error" r)
+  | None ->
+    let u = match Hashtbl.find_opt acl_users name with
+      | Some u -> u
+      | None ->
+        let u = { au_name = name; au_enabled = false;
+                  au_password_hashes = []; au_key_patterns = [];
+                  au_channel_patterns = []; au_command_rules = ["-@all"];
+                  au_selectors = [] } in
+        Hashtbl.replace acl_users name u; u in
+    let add_unique xs x = if List.mem x xs then xs else xs @ [x] in
+    List.iter (fun r ->
+      match String.lowercase_ascii r with
+      | "on" -> u.au_enabled <- true
+      | "off" -> u.au_enabled <- false
+      | "reset" ->
+        u.au_enabled <- false; u.au_password_hashes <- [];
+        u.au_key_patterns <- []; u.au_channel_patterns <- [];
+        u.au_command_rules <- ["-@all"]; u.au_selectors <- []
+      | "resetpass" | "nopass" -> u.au_password_hashes <- []
+      | "allkeys" -> u.au_key_patterns <- ["*"]
+      | "resetkeys" -> u.au_key_patterns <- []
+      | "allchannels" -> u.au_channel_patterns <- ["*"]
+      | "resetchannels" -> u.au_channel_patterns <- []
+      | "allcommands" -> u.au_command_rules <- ["+@all"]
+      | "nocommands" -> u.au_command_rules <- ["-@all"]
+      | "clearselectors" -> u.au_selectors <- []
+      | _ ->
+        let rest = String.sub r 1 (String.length r - 1) in
+        (match r.[0] with
+         | '~' -> u.au_key_patterns <- add_unique u.au_key_patterns rest
+         | '&' -> u.au_channel_patterns <- add_unique u.au_channel_patterns rest
+         | '>' -> u.au_password_hashes <-
+             add_unique u.au_password_hashes (sha256_hex rest)
+         | '<' -> u.au_password_hashes <-
+             List.filter (fun h -> h <> sha256_hex rest) u.au_password_hashes
+         | '#' -> u.au_password_hashes <-
+             add_unique u.au_password_hashes (String.lowercase_ascii rest)
+         | '!' -> u.au_password_hashes <-
+             List.filter (fun h -> h <> String.lowercase_ascii rest)
+               u.au_password_hashes
+         | '+' | '-' -> u.au_command_rules <-
+             add_unique u.au_command_rules
+               (String.make 1 r.[0] ^ String.lowercase_ascii rest)
+         | '(' -> u.au_selectors <- add_unique u.au_selectors r
+         | _ -> ())) rules;
+    Resp.Simple "OK"
 let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k::_ -> ignore (expired k); purge_hexpiry k | _ -> ()); match List.map String.uppercase_ascii args, args with
  | "PING"::_, [_] -> Resp.Simple "PONG"
  | "PING"::_, [_; v] -> Resp.Bulk (Some v)
@@ -1797,7 +1944,7 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
  | "ACL"::"WHOAMI"::_, [_;_] -> Resp.Bulk (Some !global_user)
  | "ACL"::"LIST"::_, [_;_] -> acl_list ()
  | "ACL"::"USERS"::_, [_;_] -> acl_users_resp ()
- | "ACL"::"SETUSER"::_, _::_::name::rules -> let u=match Hashtbl.find_opt acl_users name with Some u->u|None->let u={au_name=name;au_enabled=false;au_password_hashes=[];au_key_patterns=[];au_channel_patterns=[];au_command_rules=[];au_selectors=[]} in Hashtbl.replace acl_users name u;u in List.iter (fun r->match String.lowercase_ascii r with "on"->u.au_enabled<-true|"off"->u.au_enabled<-false|"nopass"->u.au_password_hashes<-[]|"reset"->u.au_enabled<-false;u.au_password_hashes<-[];u.au_key_patterns<-[];u.au_channel_patterns<-[];u.au_command_rules<-[];u.au_selectors<-[]|_->if String.length r>1 && r.[0]='~' then u.au_key_patterns<-u.au_key_patterns@[String.sub r 1 (String.length r-1)] else if String.length r>1 && r.[0]='&' then u.au_channel_patterns<-u.au_channel_patterns@[String.sub r 1 (String.length r-1)] else if String.length r>1 && (r.[0]='+'||r.[0]='-') then u.au_command_rules<-u.au_command_rules@[r] else if String.length r>1 && r.[0]='>' then u.au_password_hashes<-u.au_password_hashes@[String.sub r 1 (String.length r-1)]) rules; Resp.Simple "OK"
+ | "ACL"::"SETUSER"::_, _::_::name::rules -> acl_setuser name rules
  | "ACL"::_, _ -> Resp.Error "ERR syntax error"
  | "SLOWLOG"::_, _ -> Resp.Array (Some [])
  | "CONFIG"::"GET"::_, _::_::pat::[] ->
