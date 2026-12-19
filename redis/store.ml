@@ -4419,7 +4419,8 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
  | "HLEN"::_, _ -> Resp.Error "ERR wrong number of arguments for 'hlen' command"
  | "SCARD"::_, _::k::[] -> (match Hashtbl.find_opt sets k with Some h->Resp.Int (Int64.of_int (Hashtbl.length h))|None->if exists k then Resp.Error wrong else Resp.Int 0L)
  | "SCARD"::_, _ -> Resp.Error "ERR wrong number of arguments for 'scard' command"
- | "ZCARD"::_, _::k::_ -> (match Hashtbl.find_opt zsets k with Some h->Resp.Int (Int64.of_int (Hashtbl.length h))|None->if exists k then Resp.Error wrong else Resp.Int 0L)
+ | "ZCARD"::_, _::k::[] -> (match Hashtbl.find_opt zsets k with Some h->Resp.Int (Int64.of_int (Hashtbl.length h))|None->if exists k then Resp.Error wrong else Resp.Int 0L)
+ | "ZCARD"::_, _ -> Resp.Error "ERR wrong number of arguments for 'zcard' command"
  | "HEXISTS"::_, _::k::f::[] -> (match Hashtbl.find_opt hashes k with Some h->Resp.Int (if Hashtbl.mem h f then 1L else 0L)|None->if exists k then Resp.Error wrong else Resp.Int 0L)
  | "HEXISTS"::_, _ -> Resp.Error "ERR wrong number of arguments for 'hexists' command"
  | (("INCRBY"|"DECRBY") as cmd)::_, _::k::d::_ -> if exists k && not (Hashtbl.mem tbl k) then Resp.Error wrong else (match (try Some (Int64.of_string d) with _->None), (match Hashtbl.find_opt tbl k with None->Some 0L|Some v->try Some (Int64.of_string v) with _->None) with Some delta, Some cur->if cmd="DECRBY"&&delta=Int64.min_int then Resp.Error "ERR increment or decrement would overflow" else let delta=if cmd="DECRBY" then Int64.neg delta else delta in if (delta>0L&&cur>Int64.sub Int64.max_int delta)||(delta<0L&&cur<Int64.sub Int64.min_int delta) then Resp.Error "ERR increment or decrement would overflow" else let nv=Int64.add cur delta in Hashtbl.replace tbl k (Int64.to_string nv); Resp.Int nv | _->Resp.Error "ERR value is not an integer or out of range")
