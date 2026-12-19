@@ -62,10 +62,45 @@ let tbl : (string,string) Hashtbl.t = Hashtbl.create 1024
 (* Last access time per key, for OBJECT IDLETIME; CLIENT NO-TOUCH
    suppresses updates from that connection. *)
 let key_access:(string,float)Hashtbl.t=Hashtbl.create 64
-let expired k = match Hashtbl.find_opt expiry k with Some t when t <= Unix.gettimeofday() -> Hashtbl.remove tbl k; Hashtbl.remove hashes k; Hashtbl.remove lists k; Hashtbl.remove sets k; Hashtbl.remove zsets k; Hashtbl.remove hlls k; Hashtbl.remove streams k; Hashtbl.remove stream_meta k; clear_groups k; Hashtbl.remove expiry k; clear_hexpiry k; !tracking_notify_hook None (Some [k]); true | _ -> false
+(* LFU access-frequency tracking for OBJECT FREQ: only tracked while
+   maxmemory-policy is an LFU policy (allkeys-lfu / volatile-lfu), as
+   in Redis.  Counter is the 8-bit Morris (logarithmic) counter,
+   initialised to LFU_INIT_VAL=5 on creation, probabilistically
+   incremented on access, decayed by lfu-decay-time. *)
+let maxmemory_policy = ref "noeviction"
+let lfu_log_factor = ref 10
+let lfu_decay_time = ref 1 (* minutes; 0 disables decay *)
+let lfu_enabled () =
+  let pol = !maxmemory_policy in
+  String.length pol >= 4 && String.sub pol (String.length pol - 4) 4 = "-lfu"
+let key_freq:(string,int*float)Hashtbl.t=Hashtbl.create 64
+let lfu_decayed (counter,last) =
+  if !lfu_decay_time <= 0 || counter <= 0 then counter
+  else
+    let periods =
+      int_of_float ((Unix.gettimeofday () -. last) /. 60.)
+      / !lfu_decay_time in
+    max 0 (counter - periods)
+let lfu_touch k =
+  if lfu_enabled () then
+    let now = Unix.gettimeofday () in
+    match Hashtbl.find_opt key_freq k with
+    | None -> Hashtbl.replace key_freq k (5, now)
+    | Some entry ->
+      let counter = lfu_decayed entry in
+      (* Morris increment: p = 1/((counter-LFU_INIT_VAL)*log_factor+1)
+         for counter > LFU_INIT_VAL, else always increment. *)
+      let counter =
+        if counter >= 255 then 255
+        else if counter <= 5 then counter + 1
+        else
+          let p = 1. /. (float_of_int ((counter - 5) * !lfu_log_factor + 1)) in
+          if Random.float 1.0 < p then counter + 1 else counter in
+      Hashtbl.replace key_freq k (counter, now)
+let expired k = match Hashtbl.find_opt expiry k with Some t when t <= Unix.gettimeofday() -> Hashtbl.remove tbl k; Hashtbl.remove hashes k; Hashtbl.remove lists k; Hashtbl.remove sets k; Hashtbl.remove zsets k; Hashtbl.remove hlls k; Hashtbl.remove streams k; Hashtbl.remove stream_meta k; clear_groups k; Hashtbl.remove expiry k; clear_hexpiry k; Hashtbl.remove key_freq k; Hashtbl.remove key_access k; !tracking_notify_hook None (Some [k]); true | _ -> false
 let wrong="WRONGTYPE Operation against a key holding the wrong kind of value"
 let exists k = Hashtbl.mem tbl k || Hashtbl.mem hashes k || Hashtbl.mem lists k || Hashtbl.mem sets k || Hashtbl.mem zsets k || Hashtbl.mem hlls k || Hashtbl.mem streams k
-let remove_all k = Hashtbl.remove tbl k; Hashtbl.remove hashes k; Hashtbl.remove lists k; Hashtbl.remove sets k; Hashtbl.remove zsets k; Hashtbl.remove hlls k; Hashtbl.remove streams k; Hashtbl.remove stream_meta k; clear_groups k; Hashtbl.remove expiry k; clear_hexpiry k
+let remove_all k = Hashtbl.remove key_freq k; Hashtbl.remove key_access k; Hashtbl.remove tbl k; Hashtbl.remove hashes k; Hashtbl.remove lists k; Hashtbl.remove sets k; Hashtbl.remove zsets k; Hashtbl.remove hlls k; Hashtbl.remove streams k; Hashtbl.remove stream_meta k; clear_groups k; Hashtbl.remove expiry k; clear_hexpiry k
 (* Redis GEO: members live in a zset whose score is the 52-bit geohash
    (26 bits longitude interleaved with 26 bits latitude). *)
 let geo_lat_min = -85.05112878
@@ -115,6 +150,135 @@ let copy_entry a b =
   (match Hashtbl.find_opt stream_meta a with Some m -> Hashtbl.replace stream_meta b (ref !m) | None -> ());
   (match Hashtbl.find_opt expiry a with Some t -> Hashtbl.replace expiry b t | None -> ());
   Hashtbl.iter (fun (kk,f) t -> if kk=a then Hashtbl.replace hexpiry (b,f) t) hexpiry
+(* MEMORY USAGE accounting model, mirroring Redis objectComputeSize:
+   dict entry + key SDS + robj (+ expires dict entry when a TTL is set),
+   plus the value object.  Canonical-integer strings store the value in
+   the robj pointer (shared pool included), embstr/raw pay for their SDS;
+   collections pay a container overhead plus per-entry cost that grows
+   when they leave their compact encoding; HLL is the dense 12K register
+   array.  SAMPLES n (default 5, 0 = all) estimates a collection from
+   the average of the first n entries, as Redis does. *)
+let memory_usage k samples =
+  let sds_size n = n + (if n < 32 then 2 else if n < 256 then 4 else 6) in
+  let canon_int v = match Int64.of_string_opt v with
+    | Some n -> Int64.to_string n = v | None -> false in
+  let sampled sizes =
+    let n = List.length sizes in
+    if samples <= 0 || n <= samples then List.fold_left (+) 0 sizes
+    else
+      let rec take i acc = function
+        | [] -> acc | x :: r -> if i <= 0 then acc else take (i-1) (acc+x) r in
+      take samples 0 sizes * n / samples in
+  let base = 24 + sds_size (String.length k) + 16
+             + (if Hashtbl.mem expiry k then 24 else 0) in
+  let value =
+    match Hashtbl.find_opt tbl k with
+    | Some v -> if canon_int v then 0 else sds_size (String.length v) + 2
+    | None -> (match Hashtbl.find_opt hashes k with
+      | Some h ->
+        let compact = Hashtbl.length h <= 128 &&
+          Hashtbl.fold (fun f v a -> a && String.length f <= 64 && String.length v <= 64) h true in
+        (if compact then 32 else 128) +
+        sampled (Hashtbl.fold (fun f v a ->
+          (String.length f + String.length v + (if compact then 4 else 48)) :: a) h [])
+      | None -> (match Hashtbl.find_opt lists k with
+        | Some r -> 64 + sampled (List.map (fun e -> String.length e + 4) !r)
+        | None -> (match Hashtbl.find_opt sets k with
+          | Some h ->
+            if Hashtbl.length h <= 512 &&
+               Hashtbl.fold (fun v () a -> a && canon_int v) h true
+            then 16 + Hashtbl.length h * 8
+            else 64 + sampled (Hashtbl.fold (fun v () a -> (String.length v + 16) :: a) h [])
+          | None -> (match Hashtbl.find_opt zsets k with
+            | Some h ->
+              let compact = Hashtbl.length h <= 128 &&
+                Hashtbl.fold (fun m _ a -> a && String.length m <= 64) h true in
+              (if compact then 32 else 128) +
+              sampled (Hashtbl.fold (fun m _ a ->
+                (String.length m + 8 + (if compact then 4 else 64)) :: a) h [])
+            | None -> (match Hashtbl.find_opt streams k with
+              | Some r -> 64 + sampled (List.map (fun (_, fields) ->
+                  32 + List.fold_left (fun a f -> a + String.length f + 2) 0 fields) !r)
+              | None -> if Hashtbl.mem hlls k then 12320 else 0))))) in
+  base + value
+(* MEMORY DOCTOR: report derived from the same accounting as MEMORY
+   USAGE, summed over every live key.  Peak is the largest total this
+   accounting has observed at a DOCTOR call (monotonic, survives
+   FLUSHALL, as in Redis).  Sizes use Redis bytesToHuman formatting.
+   Warnings: a single key holding at least half of all accounted
+   memory (and >= 1MiB), and a peak at least twice the current total.
+   There is no Lua engine, so its line is a true 0. *)
+let memory_peak = ref 0
+let bytes_to_human n =
+  if n < 1024 then Printf.sprintf "%dB" n
+  else if n < 1024 * 1024 then Printf.sprintf "%.2fK" (float_of_int n /. 1024.)
+  else if n < 1024 * 1024 * 1024 then
+    Printf.sprintf "%.2fM" (float_of_int n /. 1048576.)
+  else Printf.sprintf "%.2fG" (float_of_int n /. 1073741824.)
+(* Sum of MEMORY USAGE over every live key (expired keys purged),
+   with the live-key count, the count carrying a TTL, and the
+   biggest key.  Shared by MEMORY DOCTOR and MEMORY STATS so both
+   report the same dataset. *)
+let memory_dataset () =
+  let seen = Hashtbl.create 64 in
+  let collect tbl =
+    Hashtbl.iter (fun k _ -> Hashtbl.replace seen k ()) tbl in
+  collect tbl; collect hashes; collect lists; collect sets;
+  collect zsets; collect hlls; collect streams;
+  let total = ref 0 and keys = ref 0 and expires = ref 0 in
+  let biggest_key = ref "" and biggest = ref 0 in
+  Hashtbl.iter (fun k () ->
+    if not (expired k) then begin
+      let u = memory_usage k 0 in
+      total := !total + u;
+      incr keys;
+      if Hashtbl.mem expiry k then incr expires;
+      if u > !biggest then (biggest := u; biggest_key := k)
+    end) seen;
+  (!total, !keys, !expires, !biggest_key, !biggest)
+let memory_doctor () =
+  let (total_v, _, _, biggest_key_v, biggest_v) = memory_dataset () in
+  let total = ref total_v and biggest_key = ref biggest_key_v in
+  let biggest = ref biggest_v in
+  if !total > !memory_peak then memory_peak := !total;
+  let warnings = ref [] in
+  if !biggest >= 1024 * 1024 && !biggest * 2 > !total then
+    warnings := Printf.sprintf
+      "* Warning: the biggest key '%s' accounts for %s of the %s total \
+       memory used. Consider splitting it or using a more compact encoding."
+      !biggest_key (bytes_to_human !biggest) (bytes_to_human !total)
+      :: !warnings;
+  if !memory_peak >= 2 * !total && !memory_peak - !total >= 65536 then
+    warnings := Printf.sprintf
+      "* Warning: peak memory (%s) is much larger than the memory \
+       currently used (%s); the instance once held far more data than \
+       it does now."
+      (bytes_to_human !memory_peak) (bytes_to_human !total)
+      :: !warnings;
+  let warnings = List.rev !warnings in
+  let head =
+    if warnings = [] then
+      "Sam, I have no problem to report. I can only account for what \
+       happens on this instance."
+    else
+      "Sam, I have a few problems to report. I can only account for \
+       what happens on this instance." in
+  Printf.sprintf
+    "%s\n\nPeak memory: %s\nPeak memory used: %s\nTotal memory used: %s\n\
+     Memory used by lua engine: 0\n%s\nI have few memory hints for you:\n\n\
+     * Hashes are encoded as listpacks when they have less than 128 \
+     entries, and the biggest entry does not exceed 64 bytes.\n\
+     * Sets are encoded as intsets when they have less than 512 entries, \
+     and the biggest entry is not greater than 64. Note that 64 is the \
+     biggest integer in the set, not the biggest string.\n\
+     * Sorted sets are encoded as listpacks when they have less than 128 \
+     entries and the biggest entry does not exceed 64 bytes.\n\
+     * Lists are encoded as listpacks when the biggest entry does not \
+     exceed 64 bytes.\n"
+    head (bytes_to_human !memory_peak) (bytes_to_human !memory_peak)
+    (bytes_to_human !total)
+    (if warnings = [] then ""
+     else "\n" ^ String.concat "\n" warnings ^ "\n")
 let nogroup k g cmd = Resp.Error (Printf.sprintf "NOGROUP No such key '%s' or consumer group '%s' in %s command" k g cmd)
 let pel_entry k g id = Hashtbl.find_opt pel_meta (k,g,id)
 let xpending k g rest =
@@ -488,6 +652,119 @@ let server_start=Unix.gettimeofday()
 let argv_mem_of args = List.fold_left (fun a x -> a + String.length x) 0 args
 let multi_mem_of queue = List.fold_left (fun a cmd -> a + argv_mem_of cmd) 0 queue
 let omem_of queue = List.fold_left (fun a v -> a + String.length (Resp.encode v)) 0 queue
+(* MEMORY STATS, derived from the same accounting as MEMORY USAGE /
+   DOCTOR: dataset.bytes is the summed per-key usage, the hashtable
+   overheads are the bucket arrays (smallest power-of-two capacity
+   holding the entries, minimum 4, 8 bytes per bucket; the expires
+   table only exists while some key carries a TTL, and db.0 is only
+   reported for a non-empty db, as in Redis), clients.normal is the
+   current command's argv bytes plus RESP bytes queued for clients,
+   and overhead.total / total.allocated / keys.bytes-per-key /
+   dataset.percentage / peak.percentage follow Redis's definitions.
+   There is no replication backlog, replica, AOF buffer or Lua
+   engine, so those lines are true 0s; startup.allocated is not
+   separately accounted in this model (0).  No separate allocator
+   is tracked, so allocator.* mirrors total.allocated and the
+   fragmentation / RSS ratios are 1.00 with 0 excess bytes.  Peak
+   is the shared monotonic peak (see MEMORY DOCTOR), raised to
+   total.allocated when this call observes a new maximum. *)
+let memory_stats () =
+  let (dataset, keys, expires, _, _) = memory_dataset () in
+  let buckets n =
+    if n <= 0 then 0
+    else
+      let rec cap c = if c >= n then c else cap (c * 2) in
+      cap 4 * 8 in
+  let main_oh = buckets keys and expires_oh = buckets expires in
+  let clients_normal =
+    !global_argv_mem
+    + Hashtbl.fold (fun _ c a -> a + omem_of c.pc_queue) pubsub_clients 0 in
+  let overhead = main_oh + expires_oh + clients_normal in
+  let total = dataset + overhead in
+  if total > !memory_peak then memory_peak := total;
+  let peak = !memory_peak in
+  let pct num den =
+    if den <= 0 then "0.00%"
+    else Printf.sprintf "%.2f%%"
+           (float_of_int num *. 100. /. float_of_int den) in
+  let bulk name = Resp.Bulk (Some name) in
+  let int name v = [bulk name; Resp.Int (Int64.of_int v)] in
+  let str name v = [bulk name; Resp.Bulk (Some v)] in
+  Resp.Array (Some (List.concat [
+    int "peak.allocated" peak;
+    int "total.allocated" total;
+    int "startup.allocated" 0;
+    int "replication.backlog" 0;
+    int "clients.slaves" 0;
+    int "clients.normal" clients_normal;
+    int "aof.buffer" 0;
+    int "lua.caches" 0;
+    (if keys = 0 then []
+     else [bulk "db.0";
+           Resp.Array (Some (List.concat [
+             int "overhead.hashtable.main" main_oh;
+             int "overhead.hashtable.expires" expires_oh ]))]);
+    int "overhead.total" overhead;
+    int "keys.count" keys;
+    int "keys.bytes-per-key" (if keys = 0 then 0 else dataset / keys);
+    int "dataset.bytes" dataset;
+    str "dataset.percentage" (pct dataset total);
+    str "peak.percentage" (pct total peak);
+    int "allocator.allocated" total;
+    int "allocator.active" total;
+    int "allocator.resident" total;
+    str "allocator-fragmentation.ratio" "1.00";
+    int "allocator-fragmentation.bytes" 0;
+    str "allocator-rss.ratio" "1.00";
+    int "allocator-rss.bytes" 0;
+    str "rss-overhead.ratio" "1.00";
+    int "rss-overhead.bytes" 0;
+    str "fragmentation" "1.00";
+    int "fragmentation.bytes" 0 ]))
+(* MEMORY MALLOC-STATS: Redis dumps jemalloc's internal report as a
+   bulk string.  There is no jemalloc here; the allocator is the
+   OCaml GC, so report its real counters (Gc.stat, word counts
+   converted to bytes) in the same spirit: heap size/chunks, live
+   vs free vs fragmented space, largest free block, collection and
+   compaction counts, allocation/promotion totals, stack size, plus
+   the accounted dataset bytes shared with DOCTOR/STATS.  No RSS or
+   jemalloc arena figures are fabricated. *)
+let memory_malloc_stats () =
+  let st = Gc.stat () in
+  let ws = Sys.word_size / 8 in
+  let bytes words = words * ws in
+  let (dataset, keys, _, _, _) = memory_dataset () in
+  Printf.sprintf
+    "___ Begin allocator statistics ___\n\
+     Allocator: OCaml GC (no jemalloc)\n\
+     Word size: %d\n\
+     Heap bytes: %d\n\
+     Heap chunks: %d\n\
+     Top heap bytes: %d\n\
+     Live bytes: %d\n\
+     Free bytes: %d\n\
+     Free blocks: %d\n\
+     Largest free block bytes: %d\n\
+     Fragment bytes: %d\n\
+     Minor collections: %d\n\
+     Major collections: %d\n\
+     Compactions: %d\n\
+     Minor allocated bytes: %.0f\n\
+     Promoted bytes: %.0f\n\
+     Major allocated bytes: %.0f\n\
+     Stack bytes: %d\n\
+     Dataset keys: %d\n\
+     Dataset accounted bytes: %d\n\
+     ___ End allocator statistics ___\n"
+    ws (bytes st.Gc.heap_words) st.Gc.heap_chunks
+    (bytes st.Gc.top_heap_words) (bytes st.Gc.live_words)
+    (bytes st.Gc.free_words) st.Gc.free_blocks
+    (bytes st.Gc.largest_free) (bytes st.Gc.fragments)
+    st.Gc.minor_collections st.Gc.major_collections st.Gc.compactions
+    (st.Gc.minor_words *. float_of_int ws)
+    (st.Gc.promoted_words *. float_of_int ws)
+    (st.Gc.major_words *. float_of_int ws)
+    (bytes st.Gc.stack_size) keys dataset
 let client_info_string ~flags ~id ~addr ~laddr ~fd ~name ~age ~idle ~sub ~psub ~multi ~watch ~lib_name ~lib_ver ~db ~resp ~user ~redir ~cmd ~argv_mem ~multi_mem ~omem ~oll =
   Printf.sprintf
     "id=%d addr=%s laddr=%s fd=%d name=%s age=%d idle=%d flags=%s db=%d sub=%d psub=%d ssub=0 multi=%d qbuf=0 qbuf-free=0 argv-mem=%d multi-mem=%d rbs=65536 rbp=0 obl=0 oll=%d omem=%d tot-mem=%d events=r cmd=%s user=%s redir=%d resp=%d watch=%d client-id=%d lib-name=%s lib-ver=%s"
@@ -551,11 +828,16 @@ let command_keys args =
      | _, [] -> Some [])
 let touch_command_keys args =
   match List.map String.uppercase_ascii args with
-  | "OBJECT" :: _ -> () (* IDLETIME must not reset what it reports *)
+  | "OBJECT" :: _ -> () (* IDLETIME/FREQ must not reset what they report *)
   | _ -> (match command_keys args with
-          | None -> Hashtbl.clear key_access (* flush *)
+          | None -> Hashtbl.clear key_access; Hashtbl.clear key_freq (* flush *)
           | Some ks -> let now = Unix.gettimeofday () in
-                       List.iter (fun k -> Hashtbl.replace key_access k now) ks)
+                       List.iter (fun k ->
+                         if exists k then
+                           (Hashtbl.replace key_access k now; lfu_touch k)
+                         else
+                           (Hashtbl.remove key_access k;
+                            Hashtbl.remove key_freq k)) ks)
 (* CLIENT PAUSE timeout [WRITE|ALL] / CLIENT UNPAUSE.
    Pausing holds other clients' commands until the deadline or an
    UNPAUSE; the issuing client (owner) is exempt so it can UNPAUSE.
@@ -1251,9 +1533,107 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
  | "SCAN"::_, _ -> Resp.Array (Some [Resp.Bulk (Some "0"); Resp.Array (Some (Hashtbl.fold (fun k _ a->Resp.Bulk (Some k)::a) tbl []))])
  | "ZSCAN"::_, _::k::_ -> Resp.Array (Some [Resp.Bulk (Some "0"); Resp.Array (Some (match Hashtbl.find_opt zsets k with Some h->Hashtbl.fold (fun m sc a->Resp.Bulk (Some (Printf.sprintf "%g" sc))::Resp.Bulk (Some m)::a) h []|None->[]))])
  | "OBJECT"::"IDLETIME"::_, _::_::k::[] -> if expired k || not (exists k) then Resp.Bulk None else Resp.Int (Int64.of_int (max 0 (int_of_float (Unix.gettimeofday () -. (match Hashtbl.find_opt key_access k with Some t -> t | None -> Unix.gettimeofday ())))))
- | "OBJECT"::_, _ -> Resp.Bulk (Some "raw")
- | "MEMORY"::_, _ -> Resp.Int 0L
+ | "OBJECT"::"REFCOUNT"::_, _::_::k::[] ->
+   if expired k || not (exists k) then Resp.Bulk None
+   else Resp.Int (match Hashtbl.find_opt tbl k with
+     (* Redis shared-integer pool: canonical 0..9999 string values are
+        shared objects with refcount INT_MAX; every other value object
+        (non-shared int, embstr/raw, collections, stream, HLL) is 1. *)
+     | Some v -> (match Int64.of_string_opt v with
+         | Some n when Int64.to_string n = v && n >= 0L && n <= 9999L -> 2147483647L
+         | _ -> 1L)
+     | None -> 1L)
+ | "OBJECT"::"ENCODING"::_, _::_::k::[] ->
+   if expired k || not (exists k) then Resp.Bulk None
+   else
+     (* Redis encodings: canonical int64 strings are int, <=44B embstr,
+        longer raw; small hash/zset listpack (<=128 entries, <=64B
+        field/member/value) else hashtable/skiplist; all-int small set
+        intset else listpack; list quicklist; stream listpacks; HLL raw. *)
+     let canon_int v = match Int64.of_string_opt v with
+       | Some n -> Int64.to_string n = v | None -> false in
+     Resp.Bulk (Some (match Hashtbl.find_opt tbl k with
+       | Some v -> if canon_int v then "int"
+                   else if String.length v <= 44 then "embstr" else "raw"
+       | None -> (match Hashtbl.find_opt hashes k with
+         | Some h -> if Hashtbl.length h <= 128 && Hashtbl.fold (fun f v a -> a && String.length f <= 64 && String.length v <= 64) h true then "listpack" else "hashtable"
+         | None -> if Hashtbl.mem lists k then "quicklist"
+           else (match Hashtbl.find_opt sets k with
+             | Some h -> if Hashtbl.length h <= 512 && Hashtbl.fold (fun v () a -> a && canon_int v) h true then "intset" else "listpack"
+             | None -> (match Hashtbl.find_opt zsets k with
+               | Some h -> if Hashtbl.length h <= 128 && Hashtbl.fold (fun m _ a -> a && String.length m <= 64) h true then "listpack" else "skiplist"
+               | None -> if Hashtbl.mem streams k then "listpacks" else "raw")))))
+ | "OBJECT"::"FREQ"::_, _::_::k::[] ->
+   if not (lfu_enabled ()) then
+     Resp.Error "ERR An LFU maxmemory policy not selected, access frequency not tracked. Please note that when switching between policies at runtime LRU and LFU data will take some time to adjust."
+   else if expired k || not (exists k) then Resp.Bulk None
+   else Resp.Int (Int64.of_int (match Hashtbl.find_opt key_freq k with
+     | Some entry -> lfu_decayed entry
+     | None -> 5 (* created before LFU was selected: LFU_INIT_VAL *)))
+ | "OBJECT"::_, _ -> Resp.Error "ERR syntax error"
+ | "MEMORY"::"USAGE"::_, _::_::k::rest ->
+   let samples = match rest with
+     | [] -> Some 5
+     | [opt; n] when String.uppercase_ascii opt = "SAMPLES" ->
+       (match int_of_string_opt n with Some n when n >= 0 -> Some n | _ -> None)
+     | _ -> None in
+   (match samples with
+    | None -> (match rest with
+        | [opt; _] when String.uppercase_ascii opt = "SAMPLES" ->
+          Resp.Error "ERR value is not an integer or out of range"
+        | _ -> Resp.Error "ERR syntax error")
+    | Some samples ->
+      if expired k || not (exists k) then Resp.Bulk None
+      else Resp.Int (Int64.of_int (memory_usage k samples)))
+ | "MEMORY"::"DOCTOR"::_, [_;_] -> Resp.Simple (memory_doctor ())
+ | "MEMORY"::"STATS"::_, [_;_] -> memory_stats ()
+ | "MEMORY"::"MALLOC-STATS"::_, [_;_] -> Resp.Bulk (Some (memory_malloc_stats ()))
+ | "MEMORY"::"PURGE"::_, [_;_] ->
+   (* Redis asks jemalloc to purge dirty pages back to the OS; the
+      OCaml analogue is a full major collection plus heap compaction,
+      which releases free heap chunks.  Live data is untouched. *)
+   Gc.compact (); Resp.Simple "OK"
+ | "MEMORY"::"HELP"::_, [_;_] -> Resp.Array (Some (List.map (fun s->Resp.Bulk (Some s)) ["MEMORY <subcommand> [<arg> ...]. Subcommands are:";"DOCTOR";"HELP";"MALLOC-STATS";"PURGE";"STATS";"USAGE <key> [SAMPLES <count>]"]))
+ | "MEMORY"::_, _ -> Resp.Error "ERR syntax error"
  | "SLOWLOG"::_, _ -> Resp.Array (Some [])
+ | "CONFIG"::"GET"::_, _::_::pat::[] ->
+   let params = [ ("maxmemory-policy", !maxmemory_policy);
+                  ("lfu-log-factor", string_of_int !lfu_log_factor);
+                  ("lfu-decay-time", string_of_int !lfu_decay_time) ] in
+   let glob pat s =
+     (* only '*' wildcard, as used by CONFIG GET patterns here *)
+     let rec go pi si =
+       if pi = String.length pat then si = String.length s
+       else if pat.[pi] = '*' then
+         go (pi + 1) si || (si < String.length s && go pi (si + 1))
+       else si < String.length s && pat.[pi] = s.[si] && go (pi + 1) (si + 1) in
+     go 0 0 in
+   Resp.Array (Some (List.concat_map (fun (n, v) ->
+     if glob (String.lowercase_ascii pat) n
+     then [Resp.Bulk (Some n); Resp.Bulk (Some v)] else []) params))
+ | "CONFIG"::"SET"::_, _::_::rest ->
+   let rec pairs = function
+     | [] -> Resp.Simple "OK"
+     | name :: value :: r ->
+       (match String.lowercase_ascii name with
+        | "maxmemory-policy" ->
+          let v = String.lowercase_ascii value in
+          if List.mem v [ "noeviction"; "allkeys-lru"; "volatile-lru";
+                          "allkeys-random"; "volatile-random";
+                          "volatile-ttl"; "allkeys-lfu"; "volatile-lfu" ]
+          then (maxmemory_policy := v; pairs r)
+          else Resp.Error "ERR Invalid argument 'maxmemory-policy' for CONFIG SET"
+        | "lfu-log-factor" ->
+          (match int_of_string_opt value with
+           | Some n when n >= 0 -> lfu_log_factor := n; pairs r
+           | _ -> Resp.Error "ERR Invalid argument 'lfu-log-factor' for CONFIG SET")
+        | "lfu-decay-time" ->
+          (match int_of_string_opt value with
+           | Some n when n >= 0 -> lfu_decay_time := n; pairs r
+           | _ -> Resp.Error "ERR Invalid argument 'lfu-decay-time' for CONFIG SET")
+        | _ -> Resp.Error ("ERR Unsupported CONFIG parameter: " ^ name))
+     | [ _ ] -> Resp.Error "ERR syntax error" in
+   pairs rest
  | "CONFIG"::_, _ -> Resp.Array (Some [])
  | "LASTSAVE"::_, _ -> Resp.Int (Int64.of_float (Unix.gettimeofday()))
  | "BGSAVE"::_, _ -> Resp.Simple "Background saving started"

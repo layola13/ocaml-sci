@@ -1275,4 +1275,552 @@ check "client-kill-user-tcp-real" (
        cleanup (); ok
      with _ -> cleanup (); false));
 
-check "client-kill-laddr-real" (Store.exec ["CLIENT";"KILL";"LADDR";"127.0.0.1:99999"]=Resp.Int 0L);print_endline "redis tests OK"
+check "client-kill-laddr-strong" (
+  (* CLIENT KILL LADDR: exact local ip:port match only (the listen
+     address, not the peer addr). Malformed forms and combined-filter
+     mismatches kill nobody, a subscribed victim's subscriptions are
+     cleaned up, two connections sharing one laddr are both counted,
+     self is skipped by default but not with SKIPME no, and an
+     unrelated connection keeps working throughout. *)
+  let has hay needle =
+    let lh = String.length hay and ln = String.length needle in
+    let rec go i = i + ln <= lh && (String.sub hay i ln = needle || go (i + 1)) in
+    go 0 in
+  let err = function Resp.Error _ -> true | _ -> false in
+  let a = Store.make_conn () and b = Store.make_conn ()
+  and c = Store.make_conn () and d = Store.make_conn ()
+  and e = Store.make_conn () in
+  Store.set_conn_local a "127.0.0.1:48240" 40;
+  Store.set_conn_local b "127.0.0.1:48241" 41;
+  Store.set_conn_local c "127.0.0.1:48242" 42;
+  Store.set_conn_local d "127.0.0.1:48243" 43;
+  Store.set_conn_local e "127.0.0.1:48243" 44;
+  Store.set_conn_addr b "127.0.0.1:58241";
+  ignore (Store.exec_conn b [ "CLIENT"; "SETNAME"; "killladdrvictim" ]);
+  ignore (Store.exec_conn b [ "SUBSCRIBE"; "killladdrchan" ]);
+  ignore (Store.exec_conn c [ "CLIENT"; "SETNAME"; "killladdrsurvivor" ]);
+  match Store.exec_conn c [ "CLIENT"; "ID" ] with
+  | Resp.Int idc ->
+    let idcs = Int64.to_string idc in
+    err (Store.exec_conn a [ "CLIENT"; "KILL"; "LADDR" ])
+    && err (Store.exec_conn a [ "CLIENT"; "KILL"; "LADDR"; "127.0.0.1:48241"; "junk" ])
+    && err (Store.exec_conn a [ "CLIENT"; "KILL"; "LADDR"; "127.0.0.1:48241"; "SKIPME"; "maybe" ])
+    && Store.exec_conn a [ "CLIENT"; "KILL"; "LADDR"; "127.0.0.1:99999" ] = Resp.Int 0L
+    && Store.exec_conn a [ "CLIENT"; "KILL"; "LADDR"; "127.0.0.1:48249" ] = Resp.Int 0L
+    (* peer addr is not the local addr: must not match *)
+    && Store.exec_conn a [ "CLIENT"; "KILL"; "LADDR"; "127.0.0.1:58241" ] = Resp.Int 0L
+    && Store.exec_conn a [ "CLIENT"; "KILL"; "LADDR"; "127.0.0.1:48241"; "TYPE"; "normal" ] = Resp.Int 0L
+    && Store.exec_conn a [ "CLIENT"; "KILL"; "LADDR"; "127.0.0.1:48241"; "USER"; "nosuch" ] = Resp.Int 0L
+    && Store.exec_conn a [ "CLIENT"; "KILL"; "LADDR"; "127.0.0.1:48241"; "ADDR"; "127.0.0.1:1" ] = Resp.Int 0L
+    && Store.exec_conn a [ "CLIENT"; "KILL"; "LADDR"; "127.0.0.1:48241"; "ID"; idcs ] = Resp.Int 0L
+    && Store.exec_conn b [ "PING" ] = Resp.Simple "PONG"
+    && Store.exec_conn a [ "client"; "kill"; "laddr"; "127.0.0.1:48241" ] = Resp.Int 1L
+    && err (Store.exec_conn b [ "PING" ])
+    && Store.exec_conn a [ "PUBLISH"; "killladdrchan"; "hello" ] = Resp.Int 0L
+    && (match Store.exec_conn a [ "CLIENT"; "LIST" ] with
+        | Resp.Bulk (Some s) ->
+          not (has s "name=killladdrvictim ") && has s "name=killladdrsurvivor "
+          && has s "laddr=127.0.0.1:48242 "
+        | _ -> false)
+    && Store.exec_conn a [ "CLIENT"; "KILL"; "LADDR"; "127.0.0.1:48241" ] = Resp.Int 0L
+    && Store.exec_conn a [ "CLIENT"; "KILL"; "LADDR"; "127.0.0.1:48243" ] = Resp.Int 2L
+    && err (Store.exec_conn d [ "PING" ]) && err (Store.exec_conn e [ "PING" ])
+    && Store.exec_conn a [ "CLIENT"; "KILL"; "LADDR"; "127.0.0.1:48243" ] = Resp.Int 0L
+    && Store.exec_conn c [ "PING" ] = Resp.Simple "PONG"
+    && Store.exec_conn a [ "CLIENT"; "KILL"; "LADDR"; "127.0.0.1:48240" ] = Resp.Int 0L
+    && Store.exec_conn a [ "PING" ] = Resp.Simple "PONG"
+    && Store.exec_conn a [ "CLIENT"; "KILL"; "LADDR"; "127.0.0.1:48240"; "SKIPME"; "no" ] = Resp.Int 1L
+    && err (Store.exec_conn a [ "PING" ])
+    && Store.exec_conn c [ "PING" ] = Resp.Simple "PONG"
+  | _ -> false);
+check "client-kill-laddr-tcp-real" (
+  (* Server-level CLIENT KILL LADDR over real TCP: every connection to
+     one listener shares its laddr, so killing the listen addr from
+     one conn closes the other two sockets (EOF) but skips self by
+     default; a wrong laddr kills nobody and a repeat gets :0. *)
+  let port = 26800 + (Unix.getpid () mod 1200) in
+  match Unix.fork () with
+  | 0 -> (try Server.serve port with _ -> ()); exit 0
+  | pid ->
+    let fds = ref [] in
+    let cleanup () =
+      List.iter (fun fd -> try Unix.close fd with _ -> ()) !fds;
+      (try Unix.kill pid Sys.sigkill with _ -> ());
+      ignore (Unix.waitpid [] pid) in
+    let contains hay needle =
+      let rec find i =
+        i + String.length needle <= String.length hay
+        && (String.sub hay i (String.length needle) = needle || find (i + 1)) in
+      find 0 in
+    let index_of hay needle =
+      let rec find i =
+        if i + String.length needle > String.length hay then -1
+        else if String.sub hay i (String.length needle) = needle then i
+        else find (i + 1) in
+      find 0 in
+    (try
+       let connect () =
+         let rec try_connect n =
+           let fd = Unix.socket Unix.PF_INET Unix.SOCK_STREAM 0 in
+           try
+             Unix.connect fd (Unix.ADDR_INET (Unix.inet_addr_loopback, port));
+             fds := fd :: !fds; fd
+           with Unix.Unix_error _ ->
+             Unix.close fd;
+             if n <= 0 then raise (Failure "kill laddr server did not start");
+             Unix.sleepf 0.05; try_connect (n - 1) in
+         try_connect 40 in
+       let send_cmd fd args =
+         let payload =
+           Resp.encode (Resp.Array (Some (List.map (fun a -> Resp.Bulk (Some a)) args))) in
+         ignore (Unix.write fd (Bytes.of_string payload) 0 (String.length payload)) in
+       let recv_until fd needle =
+         let buf = Bytes.create 4096 and acc = ref "" in
+         let rec loop tries =
+           if contains !acc needle then !acc
+           else if tries <= 0 then !acc
+           else
+             let r, _, _ = Unix.select [ fd ] [] [] 0.1 in
+             if r = [] then loop (tries - 1)
+             else begin
+               let n = Unix.read fd buf 0 (Bytes.length buf) in
+               if n > 0 then acc := !acc ^ Bytes.sub_string buf 0 n;
+               loop (tries - 1)
+             end in
+         loop 50 in
+       let eof fd =
+         let buf = Bytes.create 4096 in
+         let rec loop tries =
+           if tries <= 0 then false
+           else
+             let r, _, _ = Unix.select [ fd ] [] [] 0.1 in
+             if r = [] then loop (tries - 1)
+             else Unix.read fd buf 0 (Bytes.length buf) = 0 in
+         loop 50 in
+       let local_addr fd =
+         send_cmd fd [ "CLIENT"; "INFO" ];
+         let info = recv_until fd " fd=" in
+         let i = index_of info " laddr=" and j = index_of info " fd=" in
+         if i < 0 || j <= i + 7 then None
+         else Some (String.sub info (i + 7) (j - i - 7)) in
+       let a = connect () and b = connect () and c = connect () in
+       (match local_addr b with
+        | None -> cleanup (); false
+        | Some bladdr ->
+          (* laddr is the listen address all three share *)
+          let ok = bladdr = Printf.sprintf "127.0.0.1:%d" port in
+          send_cmd a [ "CLIENT"; "KILL"; "LADDR"; "127.0.0.1:1" ];
+          let ok = ok && contains (recv_until a ":0\r\n") ":0\r\n" in
+          send_cmd b [ "PING" ];
+          let ok = ok && contains (recv_until b "+PONG\r\n") "+PONG\r\n" in
+          send_cmd c [ "PING" ];
+          let ok = ok && contains (recv_until c "+PONG\r\n") "+PONG\r\n" in
+          send_cmd a [ "CLIENT"; "KILL"; "LADDR"; bladdr ];
+          let ok = ok && contains (recv_until a ":2\r\n") ":2\r\n" in
+          let ok = ok && eof b && eof c in
+          send_cmd a [ "CLIENT"; "KILL"; "LADDR"; bladdr ];
+          let ok = ok && contains (recv_until a ":0\r\n") ":0\r\n" in
+          send_cmd a [ "PING" ];
+          let ok = ok && contains (recv_until a "+PONG\r\n") "+PONG\r\n" in
+          cleanup (); ok)
+     with _ -> cleanup (); false));
+
+check "object-encoding-strong" (
+  let enc k = Store.exec ["OBJECT";"ENCODING";k] in
+  let set k v = ignore (Store.exec ["SET";k;v]) in
+  set "oe-int" "12345"; set "oe-neg" "-9223372036854775808";
+  set "oe-plus" "+1"; set "oe-zero" "001"; set "oe-negzero" "-0";
+  set "oe-hex" "0x10"; set "oe-big" "9223372036854775808";
+  set "oe-empty" ""; set "oe-44" (String.make 44 'a');
+  set "oe-45" (String.make 45 'a');
+  ignore (Store.exec ["HSET";"oe-hash";"f";"v"]);
+  ignore (Store.exec ["HSET";"oe-hash-big";"f";String.make 65 'x']);
+  ignore (Store.exec ["RPUSH";"oe-list";"a";"b"]);
+  ignore (Store.exec ["SADD";"oe-intset";"1";"2";"-3"]);
+  ignore (Store.exec ["SADD";"oe-set";"1";"a"]);
+  ignore (Store.exec ["ZADD";"oe-zset";"1";"m"]);
+  ignore (Store.exec ["ZADD";"oe-zset-big";"1";String.make 65 'm']);
+  ignore (Store.exec ["XADD";"oe-stream";"*";"f";"v"]);
+  ignore (Store.exec ["PFADD";"oe-hll";"a"]);
+  set "oe-exp" "v"; ignore (Store.exec ["PEXPIRE";"oe-exp";"1"]); Unix.sleepf 0.01;
+  enc "oe-int"=Resp.Bulk (Some "int") && enc "oe-neg"=Resp.Bulk (Some "int")
+  && enc "oe-plus"=Resp.Bulk (Some "embstr") && enc "oe-zero"=Resp.Bulk (Some "embstr")
+  && enc "oe-negzero"=Resp.Bulk (Some "embstr") && enc "oe-hex"=Resp.Bulk (Some "embstr")
+  && enc "oe-big"=Resp.Bulk (Some "embstr") && enc "oe-empty"=Resp.Bulk (Some "embstr")
+  && enc "oe-44"=Resp.Bulk (Some "embstr") && enc "oe-45"=Resp.Bulk (Some "raw")
+  && enc "oe-hash"=Resp.Bulk (Some "listpack") && enc "oe-hash-big"=Resp.Bulk (Some "hashtable")
+  && enc "oe-list"=Resp.Bulk (Some "quicklist")
+  && enc "oe-intset"=Resp.Bulk (Some "intset") && enc "oe-set"=Resp.Bulk (Some "listpack")
+  && enc "oe-zset"=Resp.Bulk (Some "listpack") && enc "oe-zset-big"=Resp.Bulk (Some "skiplist")
+  && enc "oe-stream"=Resp.Bulk (Some "listpacks") && enc "oe-hll"=Resp.Bulk (Some "raw")
+  && enc "oe-missing-xyz"=Resp.Bulk None && enc "oe-exp"=Resp.Bulk None
+  && Store.exec ["object";"encoding";"oe-int"]=Resp.Bulk (Some "int")
+  && (match Store.exec ["OBJECT";"ENCODING"] with Resp.Error _ -> true | _ -> false)
+  && (match Store.exec ["OBJECT";"ENCODING";"oe-int";"extra"] with Resp.Error _ -> true | _ -> false)
+  && (match Store.exec ["OBJECT";"BOGUS";"oe-int"] with Resp.Error _ -> true | _ -> false));
+check "object-refcount-strong" (
+  let rc k = Store.exec ["OBJECT";"REFCOUNT";k] in
+  let set k v = ignore (Store.exec ["SET";k;v]) in
+  set "or-shared0" "0"; set "or-shared100" "100"; set "or-shared100b" "100";
+  set "or-shared9999" "9999"; set "or-10000" "10000"; set "or-neg" "-1";
+  set "or-leading" "001"; set "or-plus" "+1"; set "or-empty" "";
+  set "or-str" "v"; set "or-raw" (String.make 45 'a');
+  ignore (Store.exec ["HSET";"or-hash";"f";"v"]);
+  ignore (Store.exec ["RPUSH";"or-list";"a"]);
+  ignore (Store.exec ["SADD";"or-set";"1"]);
+  ignore (Store.exec ["ZADD";"or-zset";"1";"m"]);
+  ignore (Store.exec ["XADD";"or-stream";"*";"f";"v"]);
+  ignore (Store.exec ["PFADD";"or-hll";"a"]);
+  set "or-incr" "41"; ignore (Store.exec ["INCR";"or-incr"]);
+  set "or-exp" "100"; ignore (Store.exec ["PEXPIRE";"or-exp";"1"]); Unix.sleepf 0.01;
+  set "or-over" "100";
+  let over_shared = rc "or-over" in set "or-over" "hello";
+  let over_str = rc "or-over" in set "or-over" "7";
+  rc "or-shared0"=Resp.Int 2147483647L && rc "or-shared100"=Resp.Int 2147483647L
+  && rc "or-shared100b"=Resp.Int 2147483647L && rc "or-shared9999"=Resp.Int 2147483647L
+  && rc "or-incr"=Resp.Int 2147483647L
+  && rc "or-10000"=Resp.Int 1L && rc "or-neg"=Resp.Int 1L
+  && rc "or-leading"=Resp.Int 1L && rc "or-plus"=Resp.Int 1L
+  && rc "or-empty"=Resp.Int 1L && rc "or-str"=Resp.Int 1L && rc "or-raw"=Resp.Int 1L
+  && rc "or-hash"=Resp.Int 1L && rc "or-list"=Resp.Int 1L && rc "or-set"=Resp.Int 1L
+  && rc "or-zset"=Resp.Int 1L && rc "or-stream"=Resp.Int 1L && rc "or-hll"=Resp.Int 1L
+  && over_shared=Resp.Int 2147483647L && over_str=Resp.Int 1L
+  && rc "or-over"=Resp.Int 2147483647L
+  && rc "or-missing-xyz"=Resp.Bulk None && rc "or-exp"=Resp.Bulk None
+  && Store.exec ["object";"refcount";"or-shared100"]=Resp.Int 2147483647L
+  && (match Store.exec ["OBJECT";"REFCOUNT"] with Resp.Error _ -> true | _ -> false)
+  && (match Store.exec ["OBJECT";"REFCOUNT";"or-str";"extra"] with Resp.Error _ -> true | _ -> false)
+  && (match Store.exec ["OBJECT";"BOGUS";"or-str"] with Resp.Error _ -> true | _ -> false)
+  && ignore (Store.exec ["DEL";"or-str"]) = () && rc "or-str"=Resp.Bulk None);
+check "object-idletime-strong" (let idle k=Store.exec ["OBJECT";"IDLETIME";k] in ignore (Store.exec ["SET";"oik";"v"]); Unix.sleepf 1.1; (match idle "oik" with Resp.Int n->n>=1L|_->false) && (match idle "oik" with Resp.Int n->n>=1L|_->false) && Store.exec ["GET";"oik"]=Resp.Bulk (Some "v") && idle "oik"=Resp.Int 0L && ignore (Store.exec ["HSET";"oih";"f";"v"]) = () && idle "oih"=Resp.Int 0L && ignore (Store.exec ["LPUSH";"oil";"x"]) = () && idle "oil"=Resp.Int 0L && ignore (Store.exec ["SADD";"ois";"x"]) = () && idle "ois"=Resp.Int 0L && ignore (Store.exec ["ZADD";"oiz";"1";"x"]) = () && idle "oiz"=Resp.Int 0L && ignore (Store.exec ["XADD";"oix";"*";"f";"v"]) = () && idle "oix"=Resp.Int 0L && ignore (Store.exec ["PFADD";"oip";"x"]) = () && idle "oip"=Resp.Int 0L && idle "oik-missing"=Resp.Bulk None && Store.exec ["object";"idletime";"oik"]=Resp.Int 0L && (match Store.exec ["OBJECT";"IDLETIME"] with Resp.Error _->true|_->false) && (match Store.exec ["OBJECT";"IDLETIME";"oik";"extra"] with Resp.Error _->true|_->false) && ignore (Store.exec ["SET";"oik-exp";"v";"PX";"30"]) = () && (Unix.sleepf 0.08; idle "oik-exp"=Resp.Bulk None) && ignore (Store.exec ["DEL";"oik"]) = () && idle "oik"=Resp.Bulk None);check "object-freq-strong" (
+  let freq k = Store.exec ["OBJECT";"FREQ";k] in
+  let is_err = function Resp.Error _ -> true | _ -> false in
+  (* default noeviction: FREQ is an error, even for a missing key *)
+  ignore (Store.exec ["CONFIG";"SET";"maxmemory-policy";"noeviction"]);
+  ignore (Store.exec ["SET";"ofk";"v"]);
+  is_err (freq "ofk") && is_err (freq "ofk-missing")
+  (* invalid policy rejected; LFU policy enables tracking *)
+  && is_err (Store.exec ["CONFIG";"SET";"maxmemory-policy";"bogus"])
+  && Store.exec ["CONFIG";"SET";"maxmemory-policy";"allkeys-lfu"] = Resp.Simple "OK"
+  && Store.exec ["CONFIG";"GET";"maxmemory-policy"]
+     = Resp.Array (Some [Resp.Bulk (Some "maxmemory-policy");
+                         Resp.Bulk (Some "allkeys-lfu")])
+  (* key created before LFU: LFU_INIT_VAL; new key starts at 5, OBJECT
+     itself does not bump it *)
+  && freq "ofk" = Resp.Int 5L
+  && ignore (Store.exec ["SET";"ofk2";"v"]) = ()
+  && freq "ofk2" = Resp.Int 5L && freq "ofk2" = Resp.Int 5L
+  && freq "ofk-missing" = Resp.Bulk None
+  (* repeated access raises the Morris counter well past init, capped
+     at 255; collections are tracked too *)
+  && (for _ = 1 to 2000 do ignore (Store.exec ["GET";"ofk2"]) done;
+      match freq "ofk2" with Resp.Int n -> n > 10L && n <= 255L | _ -> false)
+  && ignore (Store.exec ["HSET";"ofh";"f";"v"]) = ()
+  && freq "ofh" = Resp.Int 5L
+  && ignore (Store.exec ["LPUSH";"ofl";"x"]) = ()
+  && freq "ofl" = Resp.Int 5L
+  (* lowercase, arity errors *)
+  && freq "ofk2" = Store.exec ["object";"freq";"ofk2"]
+  && is_err (Store.exec ["OBJECT";"FREQ"])
+  && is_err (Store.exec ["OBJECT";"FREQ";"ofk2";"extra"])
+  (* DEL / expiry drop the counter; recreation restarts at init *)
+  && ignore (Store.exec ["DEL";"ofk2"]) = ()
+  && freq "ofk2" = Resp.Bulk None
+  && ignore (Store.exec ["SET";"ofk2";"v2"]) = ()
+  && freq "ofk2" = Resp.Int 5L
+  && ignore (Store.exec ["SET";"ofk-exp";"v";"PX";"30"]) = ()
+  && (Unix.sleepf 0.08; freq "ofk-exp" = Resp.Bulk None)
+  (* volatile-lfu also tracks; switching back to LRU errors again *)
+  && Store.exec ["CONFIG";"SET";"maxmemory-policy";"volatile-lfu"] = Resp.Simple "OK"
+  && (match freq "ofk2" with Resp.Int _ -> true | _ -> false)
+  && Store.exec ["CONFIG";"SET";"maxmemory-policy";"allkeys-lru"] = Resp.Simple "OK"
+  && is_err (freq "ofk2")
+  && Store.exec ["CONFIG";"SET";"maxmemory-policy";"noeviction"] = Resp.Simple "OK");
+check "memory-usage-strong" (
+  let usage k = Store.exec ["MEMORY";"USAGE";k] in
+  let bytes = function Resp.Int n -> Int64.to_int n | _ -> -1 in
+  let is_err = function Resp.Error _ -> true | _ -> false in
+  ignore (Store.exec ["SET";"mu-small";"v"]);
+  ignore (Store.exec ["SET";"mu-big";String.make 1000 'a']);
+  ignore (Store.exec ["SET";"mu-int";"10000"]);
+  ignore (Store.exec ["SET";"mu-emb";"hello"]);
+  ignore (Store.exec ["SET";"mu-shared";"100"]);
+  ignore (Store.exec ["SET";"mu-k";"v"]);
+  ignore (Store.exec ["SET";"mu-longer-key-name";"v"]);
+  ignore (Store.exec ["SET";"mu-ttl";"v";"PX";"100000"]);
+  ignore (Store.exec ["HSET";"mu-hash";"f";"v"]);
+  ignore (Store.exec ["RPUSH";"mu-list";"a"]);
+  ignore (Store.exec ["SADD";"mu-set";"a"]);
+  ignore (Store.exec ["ZADD";"mu-zset";"1";"a"]);
+  ignore (Store.exec ["XADD";"mu-stream";"*";"f";"v"]);
+  ignore (Store.exec ["PFADD";"mu-hll";"a"]);
+  (* uniform hash: sampled estimate must match the full count *)
+  for i = 0 to 99 do
+    ignore (Store.exec ["HSET";"mu-uniform";Printf.sprintf "f%03d" i;"vvvv"])
+  done;
+  let small = bytes (usage "mu-small") in
+  let hash_before = bytes (usage "mu-hash") in
+  for i = 0 to 49 do
+    ignore (Store.exec ["HSET";"mu-hash";Printf.sprintf "field%d" i;String.make 20 'x'])
+  done;
+  let hash_after = bytes (usage "mu-hash") in
+  ignore (Store.exec ["HDEL";"mu-hash";"field0";"field1";"field2";"field3";"field4"]);
+  let hash_shrunk = bytes (usage "mu-hash") in
+  ignore (Store.exec ["SET";"mu-over";String.make 500 'b']);
+  let over_big = bytes (usage "mu-over") in
+  ignore (Store.exec ["SET";"mu-over";"v"]);
+  small > 0 && bytes (usage "mu-big") > small + 900
+  && bytes (usage "mu-int") < bytes (usage "mu-emb")
+  && bytes (usage "mu-shared") <= bytes (usage "mu-emb")
+  && bytes (usage "mu-longer-key-name") > bytes (usage "mu-k")
+  && bytes (usage "mu-ttl") > bytes (usage "mu-k")
+  && hash_before > small && hash_after > hash_before + 500
+  && hash_shrunk < hash_after
+  && bytes (usage "mu-list") > small && bytes (usage "mu-set") > small
+  && bytes (usage "mu-zset") > small && bytes (usage "mu-stream") > small
+  && bytes (usage "mu-hll") > 10000
+  && over_big > bytes (usage "mu-over") + 400
+  (* SAMPLES: 0 = all, default and SAMPLES 1 agree on uniform entries,
+     SAMPLES is a no-op for plain strings *)
+  && usage "mu-uniform" = Store.exec ["MEMORY";"USAGE";"mu-uniform";"SAMPLES";"0"]
+  && usage "mu-uniform" = Store.exec ["memory";"usage";"mu-uniform";"samples";"1"]
+  && usage "mu-big" = Store.exec ["MEMORY";"USAGE";"mu-big";"SAMPLES";"0"]
+  && usage "mu-small" = Store.exec ["memory";"usage";"mu-small"]
+  (* missing / expired / deleted keys are nil *)
+  && usage "mu-missing-xyz" = Resp.Bulk None
+  && ignore (Store.exec ["SET";"mu-exp";"v";"PX";"30"]) = ()
+  && (Unix.sleepf 0.08; usage "mu-exp" = Resp.Bulk None)
+  && ignore (Store.exec ["DEL";"mu-small"]) = ()
+  && usage "mu-small" = Resp.Bulk None
+  (* arity / option errors *)
+  && is_err (Store.exec ["MEMORY";"USAGE"])
+  && is_err (Store.exec ["MEMORY";"USAGE";"mu-big";"extra"])
+  && is_err (Store.exec ["MEMORY";"USAGE";"mu-big";"BOGUS";"1"])
+  && is_err (Store.exec ["MEMORY";"USAGE";"mu-big";"SAMPLES";"x"])
+  && is_err (Store.exec ["MEMORY";"USAGE";"mu-big";"SAMPLES";"-1"])
+  && is_err (Store.exec ["MEMORY";"USAGE";"mu-big";"SAMPLES"])
+  && is_err (Store.exec ["MEMORY";"BOGUS";"mu-big"])
+  && is_err (Store.exec ["MEMORY"]));
+check "memory-doctor-strong" (
+  let contains hay needle =
+    let n = String.length needle and h = String.length hay in
+    let rec go i = i + n <= h && (String.sub hay i n = needle || go (i + 1)) in
+    n = 0 || go 0 in
+  let doctor () = match Store.exec ["MEMORY"; "DOCTOR"] with
+    | Resp.Simple s -> s | _ -> "" in
+  (* parse a "Label: 1.23M" line back to approximate bytes *)
+  let field s label =
+    let lines = String.split_on_char '\n' s in
+    match List.find_opt (fun l ->
+      String.length l > String.length label
+      && String.sub l 0 (String.length label) = label) lines with
+    | None -> -1.
+    | Some l ->
+      let v = String.sub l (String.length label)
+                (String.length l - String.length label) in
+      let mult = match v.[String.length v - 1] with
+        | 'B' -> 1. | 'K' -> 1024. | 'M' -> 1048576. | 'G' -> 1073741824.
+        | _ -> 0. in
+      float_of_string (String.sub v 0 (String.length v - 1)) *. mult in
+  ignore (Store.exec ["FLUSHALL"]);
+  let empty = doctor () in
+  ignore (Store.exec ["SET"; "md-big"; String.make 200000 'x']);
+  let with_big = doctor () in
+  ignore (Store.exec ["SET"; "md-huge"; String.make 5000000 'y']);
+  let with_huge = doctor () in
+  ignore (Store.exec ["DEL"; "md-huge"]);
+  let after_del = doctor () in
+  let total = field with_big "Total memory used: " in
+  (* empty instance: no problem, zero total, all four encoding hints *)
+  contains empty "Sam, I have no problem to report."
+  && field empty "Total memory used: " = 0.
+  && contains empty "Memory used by lua engine: 0"
+  && contains empty "Hashes are encoded as listpacks when they have less than 128 entries"
+  && contains empty "Sets are encoded as intsets when they have less than 512 entries"
+  && contains empty "Sorted sets are encoded as listpacks when they have less than 128 entries"
+  && contains empty "Lists are encoded as listpacks when the biggest entry does not exceed 64 bytes."
+  (* total tracks real accounting: 200000-byte value dominates *)
+  && total > 190000. && total < 210000.
+  && field with_big "Peak memory: " >= total
+  && field with_big "Peak memory used: " = field with_big "Peak memory: "
+  (* a >=1MiB key holding over half the total is called out by name *)
+  && contains with_huge "Sam, I have a few problems to report."
+  && contains with_huge "the biggest key 'md-huge'"
+  && field with_huge "Total memory used: " > 5000000.
+  (* after deleting it, total falls back but peak is monotonic and
+     the peak-vs-current warning fires *)
+  && field after_del "Total memory used: " < 210000.
+  && field after_del "Peak memory: " > 5000000.
+  && contains after_del "peak memory"
+  && contains after_del "much larger than the memory currently used"
+  (* lowercase form and arity errors *)
+  && (match Store.exec ["memory"; "doctor"] with Resp.Simple _ -> true | _ -> false)
+  && (match Store.exec ["MEMORY"; "DOCTOR"; "extra"] with Resp.Error _ -> true | _ -> false)
+  && (match Store.exec ["MEMORY"; "DOCTOR"; "x"; "y"] with Resp.Error _ -> true | _ -> false));
+check "memory-stats-strong" (
+  let stats () =
+    match Store.exec ["MEMORY"; "STATS"] with
+    | Resp.Array (Some xs) ->
+      let rec pairs acc = function
+        | Resp.Bulk (Some k) :: v :: rest -> pairs ((k, v) :: acc) rest
+        | [] -> acc
+        | _ -> acc in
+      pairs [] xs
+    | _ -> [] in
+  let get_int st k = match List.assoc_opt k st with
+    | Some (Resp.Int n) -> Int64.to_int n | _ -> -1 in
+  let get_str st k = match List.assoc_opt k st with
+    | Some (Resp.Bulk (Some v)) -> v | _ -> "" in
+  let usage k = match Store.exec ["MEMORY"; "USAGE"; k; "SAMPLES"; "0"] with
+    | Resp.Int n -> Int64.to_int n | _ -> -1 in
+  let pct st k =
+    let v = get_str st k in
+    if v = "" || v.[String.length v - 1] <> '%' then -1.
+    else float_of_string (String.sub v 0 (String.length v - 1)) in
+  ignore (Store.exec ["FLUSHALL"]);
+  let empty = stats () in
+  ignore (Store.exec ["SET"; "ms-big"; String.make 200000 'x']);
+  ignore (Store.exec ["SET"; "ms-small"; "v"]);
+  ignore (Store.exec ["PEXPIRE"; "ms-small"; "100000"]);
+  let full = stats () in
+  let dataset = get_int full "dataset.bytes" in
+  let db0 = match List.assoc_opt "db.0" full with
+    | Some (Resp.Array (Some [Resp.Bulk (Some "overhead.hashtable.main");
+                                Resp.Int main_oh;
+                                Resp.Bulk (Some "overhead.hashtable.expires");
+                                Resp.Int expires_oh])) ->
+      (Int64.to_int main_oh, Int64.to_int expires_oh)
+    | _ -> (-1, -1) in
+  let usage_big = usage "ms-big" and usage_small = usage "ms-small" in
+  ignore (Store.exec ["DEL"; "ms-big"]);
+  let after = stats () in
+  (* empty db: no db.0, zero dataset/keys, total is pure overhead *)
+  get_int empty "keys.count" = 0
+  && get_int empty "dataset.bytes" = 0
+  && get_int empty "keys.bytes-per-key" = 0
+  && List.assoc_opt "db.0" empty = None
+  && get_int empty "total.allocated" = get_int empty "overhead.total"
+  && get_int empty "clients.normal" >= String.length "MEMORYSTATS"
+  && get_int empty "peak.allocated" >= get_int empty "total.allocated"
+  (* dataset is exactly the summed MEMORY USAGE of the live keys *)
+  && get_int full "keys.count" = 2
+  && dataset = usage_big + usage_small
+  && dataset > 200000 && dataset < 201000
+  && get_int full "keys.bytes-per-key" = dataset / 2
+  (* hashtable overheads: bucket arrays for 2 keys / 1 expiry *)
+  && db0 = (32, 32)
+  && get_int full "overhead.total"
+     = 32 + 32 + get_int full "clients.normal"
+  && get_int full "total.allocated"
+     = dataset + get_int full "overhead.total"
+  && pct full "dataset.percentage" > 90.
+  && pct full "dataset.percentage" <= 100.
+  && get_int full "peak.allocated" >= get_int full "total.allocated"
+  && pct full "peak.percentage" > 0.
+  && pct full "peak.percentage" <= 100.
+  (* subsystems this instance does not have report true 0s *)
+  && get_int full "startup.allocated" = 0
+  && get_int full "replication.backlog" = 0
+  && get_int full "clients.slaves" = 0
+  && get_int full "aof.buffer" = 0
+  && get_int full "lua.caches" = 0
+  (* no separate allocator tracked: allocator mirrors total *)
+  && get_int full "allocator.allocated" = get_int full "total.allocated"
+  && get_int full "allocator.active" = get_int full "total.allocated"
+  && get_int full "allocator.resident" = get_int full "total.allocated"
+  && get_str full "allocator-fragmentation.ratio" = "1.00"
+  && get_int full "allocator-fragmentation.bytes" = 0
+  && get_str full "fragmentation" = "1.00"
+  && get_int full "fragmentation.bytes" = 0
+  (* deleting the big key drops total/dataset; peak is monotonic *)
+  && get_int after "keys.count" = 1
+  && get_int after "dataset.bytes" < 1000
+  && get_int after "total.allocated" < get_int full "total.allocated"
+  && get_int after "peak.allocated" >= get_int full "peak.allocated"
+  && pct after "peak.percentage" < 100.
+  (* lowercase form and arity errors *)
+  && (match Store.exec ["memory"; "stats"] with Resp.Array (Some _) -> true | _ -> false)
+  && (match Store.exec ["MEMORY"; "STATS"; "extra"] with Resp.Error _ -> true | _ -> false)
+  && (match Store.exec ["MEMORY"; "STATS"; "x"; "y"] with Resp.Error _ -> true | _ -> false));
+check "memory-purge-strong" (
+  ignore (Store.exec ["FLUSHALL"]);
+  let big = String.make 100000 'p' in
+  ignore (Store.exec ["SET"; "mp-str"; big]);
+  ignore (Store.exec ["HSET"; "mp-hash"; "f"; "v"]);
+  ignore (Store.exec ["RPUSH"; "mp-list"; "a"; "b"]);
+  let usage_before = Store.exec ["MEMORY"; "USAGE"; "mp-str"; "SAMPLES"; "0"] in
+  (* purge is a heap compaction, not a data operation: OK, idempotent,
+     case-insensitive, and every live key survives byte-for-byte *)
+  Store.exec ["MEMORY"; "PURGE"] = Resp.Simple "OK"
+  && Store.exec ["memory"; "purge"] = Resp.Simple "OK"
+  && Store.exec ["GET"; "mp-str"] = Resp.Bulk (Some big)
+  && Store.exec ["HGET"; "mp-hash"; "f"] = Resp.Bulk (Some "v")
+  && Store.exec ["LRANGE"; "mp-list"; "0"; "-1"]
+     = Resp.Array (Some [Resp.Bulk (Some "a"); Resp.Bulk (Some "b")])
+  && Store.exec ["MEMORY"; "USAGE"; "mp-str"; "SAMPLES"; "0"] = usage_before
+  (* arity errors, and the failed calls do not purge or drop data *)
+  && (match Store.exec ["MEMORY"; "PURGE"; "extra"] with Resp.Error _ -> true | _ -> false)
+  && (match Store.exec ["MEMORY"; "PURGE"; "x"; "y"] with Resp.Error _ -> true | _ -> false)
+  && Store.exec ["GET"; "mp-str"] = Resp.Bulk (Some big)
+  (* after freeing a large value, purge still succeeds and the key
+     stays gone while the survivors remain readable *)
+  && Store.exec ["DEL"; "mp-str"] = Resp.Int 1L
+  && Store.exec ["MEMORY"; "PURGE"] = Resp.Simple "OK"
+  && Store.exec ["EXISTS"; "mp-str"] = Resp.Int 0L
+  && Store.exec ["HGET"; "mp-hash"; "f"] = Resp.Bulk (Some "v")
+  (* purge on an empty db is also OK *)
+  && Store.exec ["FLUSHALL"] = Resp.Simple "OK"
+  && Store.exec ["MEMORY"; "PURGE"] = Resp.Simple "OK");
+check "memory-malloc-stats-strong" (
+  ignore (Store.exec ["FLUSHALL"]);
+  let stats () = match Store.exec ["MEMORY"; "MALLOC-STATS"] with
+    | Resp.Bulk (Some t) -> t | _ -> "" in
+  let field t name =
+    let prefix = name ^ ": " in
+    let lp = String.length prefix in
+    List.fold_left (fun acc line ->
+      if String.length line > lp && String.sub line 0 lp = prefix
+      then (match int_of_string_opt (String.sub line lp (String.length line - lp)) with
+            | Some n -> n | None -> acc)
+      else acc) (-1) (String.split_on_char '\n' t) in
+  let has t sub =
+    let lt = String.length t and ls = String.length sub in
+    let rec go i = i + ls <= lt && (String.sub t i ls = sub || go (i + 1)) in
+    ls = 0 || go 0 in
+  let empty = stats () in
+  (* real GC allocator report: labelled honestly, internally ordered *)
+  has empty "Allocator: OCaml GC"
+  && field empty "Heap bytes" > 0
+  && field empty "Live bytes" > 0
+  && field empty "Heap bytes" > 0
+  && field empty "Free bytes" >= 0
+  && field empty "Heap chunks" >= 0
+  && field empty "Dataset keys" >= 0
+  && field empty "Dataset accounted bytes" >= 0
+  && (let big = String.make 200000 'm' in
+      ignore (Store.exec ["SET"; "mm-big"; big]);
+      ignore (Store.exec ["HSET"; "mm-hash"; "f"; "v"]);
+      let t = stats () in
+      let t2 = match Store.exec ["memory"; "malloc-stats"] with
+        | Resp.Bulk (Some t) -> t | _ -> "" in
+      (* dataset lines track the live keys and agree with MEMORY USAGE *)
+      field t "Dataset keys" >= 2
+      && field t "Dataset accounted bytes"
+         >= (match Store.exec ["MEMORY"; "USAGE"; "mm-big"; "SAMPLES"; "0"],
+                  Store.exec ["MEMORY"; "USAGE"; "mm-hash"; "SAMPLES"; "0"] with
+            | Resp.Int a, Resp.Int b -> Int64.to_int a + Int64.to_int b
+            | _ -> -1)
+      && field t "Live bytes" > 0
+      && field t "Heap bytes" > 0
+      (* collection counters never go backwards between calls *)
+      && field t2 "Major collections" >= field t "Major collections"
+      && field t2 "Minor collections" >= field t "Minor collections"
+      && field t2 "Compactions" >= field t "Compactions"
+      (* arity errors, and data survives the report *)
+      && (match Store.exec ["MEMORY"; "MALLOC-STATS"; "extra"] with
+          | Resp.Error _ -> true | _ -> false)
+      && Store.exec ["GET"; "mm-big"] = Resp.Bulk (Some big)
+      && Store.exec ["FLUSHALL"] = Resp.Simple "OK"
+      && field (stats ()) "Dataset keys" >= 0));
+
+check "memory-help-real" (match Store.exec ["MEMORY";"HELP"] with Resp.Array (Some l)->List.length l=7|_->false);print_endline "redis tests OK"
