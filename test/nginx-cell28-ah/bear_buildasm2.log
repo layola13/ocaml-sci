@@ -1,0 +1,3 @@
+error[MemoryLeak]: live register(s) at exit: tmp_4, tmp_7, tmp_11, tmp_13, tmp_15, tmp_17, tmp_22, tmp_25, tmp_31, tmp_34, tmp_40, tmp_43, tmp_46
+  register: tmp_46
+  hint: release every owned register with !r before returning (SA has no implicit drops)

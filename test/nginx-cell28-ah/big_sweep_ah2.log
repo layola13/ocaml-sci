@@ -1,0 +1,8 @@
+1048576 HTTP/1.1 200 OK body 1048576 md5ok True wall 0.02
+2097152 HTTP/1.1 200 OK body 2097152 md5ok True wall 0.04
+4194304 HTTP/1.1 200 OK body 4194304 md5ok True wall 0.08
+8388608 HTTP/1.1 200 OK body 8388608 md5ok True wall 0.15
+16777216 HTTP/1.1 200 OK body 16777216 md5ok True wall 0.35
+20971520 HTTP/1.1 502 Bad Gateway body 166 md5ok False wall 0.25
+33554432 HTTP/1.1 502 Bad Gateway body 166 md5ok False wall 0.33
+SWEEP DONE

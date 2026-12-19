@@ -21928,9 +21928,10 @@ let emit_builtins m buf =
       e "    push r13";
       e "    push r14";
       e "    push r15";
-      e "    sub rsp, 96";
+      e "    sub rsp, 144";
       e "    mov rbx, rdi";
       e "    mov r15d, esi";
+      e "    mov [rsp+112], r15";
       e "    mov rax, rbx";
       e "    lea rcx, [rip + sa_http_sreqs]";
       e "    sub rax, rcx";
@@ -21957,9 +21958,65 @@ let emit_builtins m buf =
       e "    mov rax, [rax+r12*8]";
       e "    mov [rsp+16], rax";
       e "    mov [rsp+56], rax";
+      e "    mov [rsp+88], rax";
+      (* segment AH: resume a mode-2 pending partial
+         consumption (bphase >= 4 marks pending, low
+         bits the chunked phase; carry_off holds pos,
+         brem the remaining count). A fetched body
+         (bphase 0) re-consumes from headend as
+         before. *)
+      e "    mov qword ptr [rsp+120], 0";
+      e "    mov qword ptr [rsp+128], 0";
+      e "    lea rax, [rip + sa_hs_req_bphase]";
+      e "    mov rax, [rax+r12*8]";
+      e "    cmp rax, 4";
+      e "    jb .Lh_cb_nocarry";
+      e "    sub rax, 4";
+      e "    mov [rsp+128], rax";
+      e "    lea rax, [rip + sa_hs_carry_off]";
+      e "    mov rax, [rax+r12*8]";
+      e "    mov [rsp+16], rax";
+      e "    lea rax, [rip + sa_hs_req_brem]";
+      e "    mov rax, [rax+r12*8]";
+      e "    mov [rsp+48], rax";
+      e "    mov qword ptr [rsp+120], 1";
+      e ".Lh_cb_nocarry:";
+      (* segment AH: the discard deadline is a per-read
+         idle bound: 60s at the handler discard point
+         (nginx client_body_timeout), 5s idle with a
+         30s total on the post-response req_free drain
+         (nginx lingering close; a stalled static body
+         closed at 5s, not 60s) *)
       e "    call .Lh_now_ms";
+      e "    cmp r15d, 2";
+      e "    je .Lh_cb_nowait";
+      e "    test r15d, r15d";
+      e "    jz .Lh_cb_linger";
+      e "    mov qword ptr [rsp+96], 60000";
+      e "    mov rcx, rax";
+      e "    add rcx, 86400000";
+      e "    mov [rsp+104], rcx";
       e "    add rax, 60000";
       e "    mov [rsp+32], rax";
+      e "    jmp .Lh_cb_dl_done";
+      e ".Lh_cb_linger:";
+      e "    mov qword ptr [rsp+96], 5000";
+      e "    mov rcx, rax";
+      e "    add rcx, 30000";
+      e "    mov [rsp+104], rcx";
+      e "    add rax, 5000";
+      e "    mov [rsp+32], rax";
+      e "    jmp .Lh_cb_dl_done";
+      e ".Lh_cb_nowait:";
+      (* segment AH: mode 2 (handler discard point)
+         consumes only what is already buffered, like
+         nginx's non-blocking discard_request_body: the
+         response proceeds and req_free drains the rest
+         on the lingering bound *)
+      e "    mov qword ptr [rsp+96], 0";
+      e "    mov [rsp+104], rax";
+      e "    mov [rsp+32], rax";
+      e ".Lh_cb_dl_done:";
       e "    test r15d, r15d";
       e "    jz .Lh_cb_no100";
       e "    lea rax, [rip + sa_hs_req_p100]";
@@ -21974,6 +22031,8 @@ let emit_builtins m buf =
       e "    lea rax, [rip + sa_hs_req_bstate]";
       e "    cmp qword ptr [rax+r12*8], 2";
       e "    je .Lh_cb_chunked";
+      e "    cmp qword ptr [rsp+120], 0";
+      e "    jne .Lh_cb_clloop";
       e "    lea rax, [rip + sa_hs_req_bcl]";
       e "    mov rax, [rax+r12*8]";
       e "    mov [rsp+48], rax";
@@ -21991,14 +22050,27 @@ let emit_builtins m buf =
       e "    sub [rsp+48], rax";
       e "    jmp .Lh_cb_clloop";
       e ".Lh_cb_clrecv:";
+      e "    mov rax, [rsp+16]";
+      e "    mov [rsp+88], rax";
       e "    lea r10, [rsp]";
       e "    call .Lh_cb_fill";
+      e "    cmp rax, 2";
+      e "    je .Lh_cb_fail_incomplete";
       e "    test rax, rax";
       e "    jnz .Lh_cb_fail";
       e "    jmp .Lh_cb_clloop";
       e ".Lh_cb_chunked:";
+      e "    cmp qword ptr [rsp+128], 1";
+      e "    je .Lh_cb_dataloop";
+      e "    cmp qword ptr [rsp+128], 2";
+      e "    je .Lh_cb_datacrlf";
+      e "    cmp qword ptr [rsp+128], 3";
+      e "    je .Lh_cb_trailers";
       e ".Lh_cb_ckloop:";
+      e "    mov qword ptr [rsp+128], 0";
       e "    call .Lh_cb_scanline";
+      e "    cmp rax, 2";
+      e "    je .Lh_cb_fail_incomplete";
       e "    test rax, rax";
       e "    jnz .Lh_cb_fail";
       e "    mov r13, [rsp+64]";
@@ -22063,6 +22135,7 @@ let emit_builtins m buf =
       e "    test r9, r9";
       e "    jz .Lh_cb_trailers";
       e "    mov [rsp+48], r9";
+      e "    mov qword ptr [rsp+128], 1";
       e ".Lh_cb_dataloop:";
       e "    cmp qword ptr [rsp+48], 0";
       e "    jle .Lh_cb_datacrlf";
@@ -22077,14 +22150,21 @@ let emit_builtins m buf =
       e "    sub [rsp+48], rax";
       e "    jmp .Lh_cb_dataloop";
       e ".Lh_cb_datafill:";
+      e "    mov rax, [rsp+16]";
+      e "    mov [rsp+88], rax";
       e "    lea r10, [rsp]";
       e "    call .Lh_cb_fill";
+      e "    cmp rax, 2";
+      e "    je .Lh_cb_fail_incomplete";
       e "    test rax, rax";
       e "    jnz .Lh_cb_fail";
       e "    jmp .Lh_cb_dataloop";
       e ".Lh_cb_datacrlf:";
+      e "    mov qword ptr [rsp+128], 2";
       e "    mov qword ptr [rsp+80], 1";
       e "    call .Lh_cb_ensure";
+      e "    cmp rax, 2";
+      e "    je .Lh_cb_fail_incomplete";
       e "    test rax, rax";
       e "    jnz .Lh_cb_fail";
       e "    mov rax, [rsp]";
@@ -22095,6 +22175,8 @@ let emit_builtins m buf =
       e "    jne .Lh_cb_fail";
       e "    mov qword ptr [rsp+80], 2";
       e "    call .Lh_cb_ensure";
+      e "    cmp rax, 2";
+      e "    je .Lh_cb_fail_incomplete";
       e "    test rax, rax";
       e "    jnz .Lh_cb_fail";
       e "    mov rax, [rsp]";
@@ -22107,7 +22189,10 @@ let emit_builtins m buf =
       e "    inc qword ptr [rsp+16]";
       e "    jmp .Lh_cb_ckloop";
       e ".Lh_cb_trailers:";
+      e "    mov qword ptr [rsp+128], 3";
       e "    call .Lh_cb_scanline";
+      e "    cmp rax, 2";
+      e "    je .Lh_cb_fail_incomplete";
       e "    test rax, rax";
       e "    jnz .Lh_cb_fail";
       e "    mov rax, [rsp+64]";
@@ -22139,7 +22224,7 @@ let emit_builtins m buf =
       e "    push r13";
       e "    push r14";
       e "    push r15";
-      e "    sub rsp, 96";
+      e "    sub rsp, 128";
       e "    mov rbx, rdi";
       e "    mov rax, rbx";
       e "    lea rcx, [rip + sa_http_sreqs]";
@@ -22168,6 +22253,9 @@ let emit_builtins m buf =
       e "    mov [rsp+16], rax";
       e "    mov [rsp+56], rax";
       e "    mov [rsp+80], rax";
+      e "    mov qword ptr [rsp+96], 0";
+      e "    mov qword ptr [rsp+104], 0";
+      e "    mov [rsp+112], rax";
       e "    call .Lh_now_ms";
       e "    add rax, 60000";
       e "    mov [rsp+32], rax";
@@ -22198,29 +22286,96 @@ let emit_builtins m buf =
       e "    mov [rsp+48], rax";
       e "    cmp rax, 1048576";
       e "    ja .Lh_fb_fail413";
-      e ".Lh_fb_clloop:";
+      (* segment AH: a CL body that fits the window
+         stays in place; past the window the buffered
+         prefix copies to a spill buffer and the rest
+         recvs straight into it, capped at the declared
+         length so pipelined bytes are never over-read.
+         The window-only loop failed every CL body past
+         ~256KB. *)
       e "    mov rax, [rsp+8]";
       e "    sub rax, [rsp+56]";
       e "    cmp rax, [rsp+48]";
-      e "    jae .Lh_fb_cldone";
-      e "    lea r10, [rsp]";
-      e "    call .Lh_fb_fill";
-      e "    test rax, rax";
-      e "    jnz .Lh_fb_fail";
-      e "    jmp .Lh_fb_clloop";
-      e ".Lh_fb_cldone:";
+      e "    jb .Lh_fb_clspill_alloc";
       e "    mov rax, [rsp+56]";
       e "    add rax, [rsp+48]";
       e "    mov [rsp+16], rax";
-      e "    mov rax, [rsp+48]";
       e "    mov [rsp+80], rax";
-      e "    add qword ptr [rsp+80], 0";
-      e "    mov rax, [rsp+56]";
-      e "    add [rsp+80], rax";
       e "    jmp .Lh_fb_done";
+      e ".Lh_fb_clspill_alloc:";
+      e "    mov r8, [rsp+48]";
+      e "    add r8, 64";
+      e "    call .Lh_alloc_raw";
+      e "    test rax, rax";
+      e "    jz .Lh_fb_fail";
+      e "    mov [rsp+96], rax";
+      e "    mov rcx, [rsp+8]";
+      e "    sub rcx, [rsp+56]";
+      e "    mov [rsp+104], rcx";
+      e "    mov rsi, [rsp]";
+      e "    add rsi, [rsp+56]";
+      e "    mov rdi, rax";
+      e "    cld";
+      e "    rep movsb";
+      e "    mov rax, [rsp+8]";
+      e "    mov [rsp+16], rax";
+      e ".Lh_fb_clspill:";
+      e "    mov rax, [rsp+104]";
+      e "    cmp rax, [rsp+48]";
+      e "    jae .Lh_fb_done";
+      e "    call .Lh_now_ms";
+      e "    cmp rax, [rsp+32]";
+      e "    ja .Lh_fb_fail_incomplete";
+      e "    mov rax, [rsp+24]";
+      e "    mov [rsp+120], eax";
+      e "    mov word ptr [rsp+124], 1";
+      e "    mov word ptr [rsp+126], 0";
+      e "    lea rdi, [rsp+120]";
+      e "    mov esi, 1";
+      e "    mov edx, 50";
+      e "    mov eax, 7";
+      e "    syscall";
+      e "    test rax, rax";
+      e "    js .Lh_fb_clspill";
+      e "    jz .Lh_fb_clspill";
+      e "    movzx eax, word ptr [rsp+126]";
+      e "    test eax, 1";
+      e "    jz .Lh_fb_clspill";
+      e "    mov rdi, [rsp+24]";
+      e "    mov rsi, [rsp+96]";
+      e "    add rsi, [rsp+104]";
+      e "    mov rdx, [rsp+48]";
+      e "    sub rdx, [rsp+104]";
+      e "    cmp rdx, 65536";
+      e "    jbe .Lh_fb_clspill_sz";
+      e "    mov rdx, 65536";
+      e ".Lh_fb_clspill_sz:";
+      e "    xor r10d, r10d";
+      e "    xor r8d, r8d";
+      e "    xor r9d, r9d";
+      e "    mov eax, 45";
+      e "    syscall";
+      e "    test rax, rax";
+      e "    jle .Lh_fb_fail_incomplete";
+      e "    add [rsp+104], rax";
+      e "    call .Lh_now_ms";
+      e "    add rax, 60000";
+      e "    mov [rsp+32], rax";
+      e "    jmp .Lh_fb_clspill";
       e ".Lh_fb_chunked:";
+      (* segment AH: dechunk into a 1m spill buffer with
+         a cumulative counter; the in-window dechunk
+         exhausted the 256KB window on framing overhead
+         and had no cumulative 413 *)
+      e "    mov r8, 1048640";
+      e "    call .Lh_alloc_raw";
+      e "    test rax, rax";
+      e "    jz .Lh_fb_fail";
+      e "    mov [rsp+96], rax";
       e ".Lh_fb_ckloop:";
       e "    call .Lh_fb_scanline";
+      e "    cmp rax, 2";
+      e "    je .Lh_fb_fail_incomplete";
       e "    test rax, rax";
       e "    jnz .Lh_fb_fail";
       e "    mov r13, [rsp+64]";
@@ -22288,6 +22443,13 @@ let emit_builtins m buf =
       e "    jz .Lh_fb_fail";
       e "    test r9, r9";
       e "    jz .Lh_fb_trailers";
+      (* segment AH: cumulative dechunked size past the
+         1m limit is a 413 (only the per-chunk declared
+         size was checked before) *)
+      e "    mov rax, [rsp+104]";
+      e "    add rax, r9";
+      e "    cmp rax, 1048576";
+      e "    ja .Lh_fb_fail413";
       e "    mov [rsp+48], r9";
       e ".Lh_fb_dataloop:";
       e "    cmp qword ptr [rsp+48], 0";
@@ -22301,18 +22463,22 @@ let emit_builtins m buf =
       e ".Lh_fb_datatake:";
       e "    mov rsi, [rsp]";
       e "    add rsi, [rsp+16]";
-      e "    mov rdi, [rsp]";
-      e "    add rdi, [rsp+80]";
+      e "    mov rdi, [rsp+96]";
+      e "    add rdi, [rsp+104]";
       e "    mov rcx, rax";
       e "    cld";
       e "    rep movsb";
       e "    add [rsp+16], rax";
-      e "    add [rsp+80], rax";
+      e "    add [rsp+104], rax";
       e "    sub [rsp+48], rax";
       e "    jmp .Lh_fb_dataloop";
       e ".Lh_fb_datafill:";
+      e "    mov rax, [rsp+16]";
+      e "    mov [rsp+112], rax";
       e "    lea r10, [rsp]";
       e "    call .Lh_fb_fill";
+      e "    cmp rax, 2";
+      e "    je .Lh_fb_fail_incomplete";
       e "    test rax, rax";
       e "    jnz .Lh_fb_fail";
       e "    jmp .Lh_fb_dataloop";
@@ -22322,6 +22488,8 @@ let emit_builtins m buf =
          framing, rejects anything else with 400) *)
       e "    mov qword ptr [rsp+88], 1";
       e "    call .Lh_fb_ensure";
+      e "    cmp rax, 2";
+      e "    je .Lh_fb_fail_incomplete";
       e "    test rax, rax";
       e "    jnz .Lh_fb_fail";
       e "    mov rax, [rsp]";
@@ -22332,6 +22500,8 @@ let emit_builtins m buf =
       e "    jne .Lh_fb_fail";
       e "    mov qword ptr [rsp+88], 2";
       e "    call .Lh_fb_ensure";
+      e "    cmp rax, 2";
+      e "    je .Lh_fb_fail_incomplete";
       e "    test rax, rax";
       e "    jnz .Lh_fb_fail";
       e "    mov rax, [rsp]";
@@ -22345,6 +22515,8 @@ let emit_builtins m buf =
       e "    jmp .Lh_fb_ckloop";
       e ".Lh_fb_trailers:";
       e "    call .Lh_fb_scanline";
+      e "    cmp rax, 2";
+      e "    je .Lh_fb_fail_incomplete";
       e "    test rax, rax";
       e "    jnz .Lh_fb_fail";
       e "    mov rax, [rsp+64]";
@@ -22352,12 +22524,29 @@ let emit_builtins m buf =
       e "    je .Lh_fb_done";
       e "    jmp .Lh_fb_trailers";
       e ".Lh_fb_done:";
+      e "    cmp qword ptr [rsp+96], 0";
+      e "    je .Lh_fb_done_win";
+      e "    mov rax, [rsp+96]";
+      e "    mov [rbx+56], rax";
+      e "    mov rax, [rsp+104]";
+      e "    mov [rbx+64], rax";
+      (* segment AH: the spill buffer outlives the fetch
+         (the handler reads the body through it); hand
+         ownership to the req slot table for req_free *)
+      e "    mov rax, [rsp+40]";
+      e "    lea rcx, [rip + sa_hs_req_spill]";
+      e "    mov rdx, [rsp+96]";
+      e "    mov [rcx+rax*8], rdx";
+      e "    mov qword ptr [rsp+96], 0";
+      e "    jmp .Lh_fb_done_carry";
+      e ".Lh_fb_done_win:";
       e "    mov rax, [rsp]";
       e "    add rax, [rsp+56]";
       e "    mov [rbx+56], rax";
       e "    mov rax, [rsp+80]";
       e "    sub rax, [rsp+56]";
       e "    mov [rbx+64], rax";
+      e ".Lh_fb_done_carry:";
       e "    mov rax, [rsp+40]";
       e "    lea rcx, [rip + sa_hs_carry_off]";
       e "    mov rdx, [rsp+16]";
@@ -22377,6 +22566,11 @@ let emit_builtins m buf =
       (* segment AG: bstate 4 = bad body framing (the
          handler answers 400 and req_free closes),
          bstate 5 = body past the 1m limit (413) *)
+      e "    mov rdi, [rsp+96]";
+      e "    test rdi, rdi";
+      e "    jz .Lh_fb_fail_nospill";
+      e "    call .Lsa_free";
+      e ".Lh_fb_fail_nospill:";
       e "    mov rax, [rsp+40]";
       e "    lea rcx, [rip + sa_hs_req_bstate]";
       e "    mov qword ptr [rcx+rax*8], 4";
@@ -22384,13 +22578,34 @@ let emit_builtins m buf =
       e "    mov eax, 1";
       e "    jmp .Lh_fb_out";
       e ".Lh_fb_fail413:";
+      e "    mov rdi, [rsp+96]";
+      e "    test rdi, rdi";
+      e "    jz .Lh_fb_fail413_nospill";
+      e "    call .Lsa_free";
+      e ".Lh_fb_fail413_nospill:";
       e "    mov rax, [rsp+40]";
       e "    lea rcx, [rip + sa_hs_req_bstate]";
       e "    mov qword ptr [rcx+rax*8], 5";
       e "    mov qword ptr [rbx+64], 0";
       e "    mov eax, 2";
+      e "    jmp .Lh_fb_out";
+      e ".Lh_fb_fail_incomplete:";
+      (* segment AH: bstate 6 = body incomplete (idle
+         deadline or EOF/reset mid-body); real nginx
+         closes with no response, so the handler must
+         not answer 400 *)
+      e "    mov rdi, [rsp+96]";
+      e "    test rdi, rdi";
+      e "    jz .Lh_fb_failinc_nospill";
+      e "    call .Lsa_free";
+      e ".Lh_fb_failinc_nospill:";
+      e "    mov rax, [rsp+40]";
+      e "    lea rcx, [rip + sa_hs_req_bstate]";
+      e "    mov qword ptr [rcx+rax*8], 6";
+      e "    mov qword ptr [rbx+64], 0";
+      e "    mov eax, 3";
       e ".Lh_fb_out:";
-      e "    add rsp, 96";
+      e "    add rsp, 128";
       e "    pop r15";
       e "    pop r14";
       e "    pop r13";
@@ -22411,9 +22626,44 @@ let emit_builtins m buf =
       e ".Lh_fb_fill_poll:";
       e "    call .Lh_now_ms";
       e "    cmp rax, [rbx+32]";
-      e "    ja .Lh_fb_fill_fail";
+      e "    ja .Lh_fb_fill_incomplete";
       e "    cmp qword ptr [rbx+8], 262144";
-      e "    jae .Lh_fb_fill_fail";
+      e "    jb .Lh_fb_fill_recv";
+      (* segment AH: compact the window: shift the
+         unconsumed tail [keepfrom..buflen) down to the
+         body start so framing overhead never exhausts
+         the 256KB window. keepfrom (frame+112) is the
+         oldest byte the caller still needs: the scan
+         line start during scanline, the read pos
+         otherwise. Line offsets at or past keepfrom
+         shift with the bytes. *)
+      e "    mov rax, [rbx+112]";
+      e "    cmp rax, [rbx+56]";
+      e "    jbe .Lh_fb_fill_fail";
+      e "    mov rcx, [rbx+8]";
+      e "    sub rcx, rax";
+      e "    mov rsi, [rbx]";
+      e "    add rsi, rax";
+      e "    mov rdi, [rbx]";
+      e "    add rdi, [rbx+56]";
+      e "    cld";
+      e "    rep movsb";
+      e "    mov rdx, [rbx+112]";
+      e "    sub rdx, [rbx+56]";
+      e "    sub [rbx+8], rdx";
+      e "    sub [rbx+16], rdx";
+      e "    mov rax, [rbx+112]";
+      e "    cmp qword ptr [rbx+64], rax";
+      e "    jb .Lh_fb_fill_nadj64";
+      e "    sub [rbx+64], rdx";
+      e ".Lh_fb_fill_nadj64:";
+      e "    cmp qword ptr [rbx+72], rax";
+      e "    jb .Lh_fb_fill_nadj72";
+      e "    sub [rbx+72], rdx";
+      e ".Lh_fb_fill_nadj72:";
+      e "    mov rax, [rbx+56]";
+      e "    mov [rbx+112], rax";
+      e ".Lh_fb_fill_recv:";
       e "    mov rax, [rbx+24]";
       e "    mov [rsp], eax";
       e "    mov word ptr [rsp+4], 1";
@@ -22444,9 +22694,24 @@ let emit_builtins m buf =
       e "    mov eax, 45";
       e "    syscall";
       e "    test rax, rax";
-      e "    jle .Lh_fb_fill_fail";
+      e "    jle .Lh_fb_fill_incomplete";
       e "    add [rbx+8], rax";
+      (* segment AH: the body deadline is a per-read
+         idle bound (nginx client_body_timeout), not a
+         total: refresh it on every successful recv so
+         a slow-drip body inside the idle bound
+         completes *)
+      e "    call .Lh_now_ms";
+      e "    add rax, 60000";
+      e "    mov [rbx+32], rax";
       e "    xor eax, eax";
+      e "    jmp .Lh_fb_fill_out";
+      e ".Lh_fb_fill_incomplete:";
+      (* segment AH: deadline expiry or EOF/reset
+         mid-body is the incomplete class (real nginx
+         closes with no response), distinct from bad
+         framing (400) *)
+      e "    mov eax, 2";
       e "    jmp .Lh_fb_fill_out";
       e ".Lh_fb_fill_fail:";
       e "    mov eax, 1";
@@ -22465,6 +22730,8 @@ let emit_builtins m buf =
       e "    sub rax, [rsp+24]";
       e "    cmp rax, [rsp+96]";
       e "    jae .Lh_fb_ensure_ok";
+      e "    mov rax, [rsp+24]";
+      e "    mov [rsp+120], rax";
       e "    lea r10, [rsp+8]";
       e "    call .Lh_fb_fill";
       e "    test rax, rax";
@@ -22474,7 +22741,6 @@ let emit_builtins m buf =
       e "    xor eax, eax";
       e "    ret";
       e ".Lh_fb_ensure_fail:";
-      e "    mov eax, 1";
       e "    ret";
       (* fetch scanline: find CRLF from pos; sets
          [rsp+64]=line start, [rsp+72]=line end (CR pos),
@@ -22497,6 +22763,8 @@ let emit_builtins m buf =
       e "    jmp .Lh_fb_scan_inner";
       e ".Lh_fb_scan_fill:";
       e "    mov [rbx+16], r12";
+      e "    mov rax, [rbx+64]";
+      e "    mov [rbx+112], rax";
       e "    mov r10, rbx";
       e "    call .Lh_fb_fill";
       e "    test rax, rax";
@@ -22517,7 +22785,6 @@ let emit_builtins m buf =
       e "    xor eax, eax";
       e "    jmp .Lh_fb_scan_out";
       e ".Lh_fb_scan_fail:";
-      e "    mov eax, 1";
       e ".Lh_fb_scan_out:";
       e "    pop r12";
       e "    pop rbx";
@@ -22527,8 +22794,41 @@ let emit_builtins m buf =
       e "    lea rcx, [rip + sa_hs_req_bstate]";
       e "    mov qword ptr [rcx+rax*8], 3";
       e "    mov eax, 1";
+      e "    jmp .Lh_cb_out";
+      e ".Lh_cb_fail_incomplete:";
+      (* segment AH: bstate 6 = body incomplete (idle
+         deadline or EOF/reset mid-body); real nginx
+         closes with no response. Mode 2 instead parks
+         the partial consumption (bstate 1, carry=pos)
+         for the req_free drain and returns 3 *)
+      e "    cmp qword ptr [rsp+112], 2";
+      e "    je .Lh_cb_pending";
+      e "    mov rax, [rsp+40]";
+      e "    lea rcx, [rip + sa_hs_req_bstate]";
+      e "    mov qword ptr [rcx+rax*8], 6";
+      e "    mov eax, 2";
+      e "    jmp .Lh_cb_out";
+      e ".Lh_cb_pending:";
+      e "    mov rax, [rsp+40]";
+      e "    lea rcx, [rip + sa_hs_req_buflen]";
+      e "    mov rdx, [rsp+8]";
+      e "    mov [rcx+rax*8], rdx";
+      e "    lea rcx, [rip + sa_hs_carry_off]";
+      e "    mov rdx, [rsp+16]";
+      e "    mov [rcx+rax*8], rdx";
+      e "    lea rcx, [rip + sa_hs_carry_tot]";
+      e "    mov rdx, [rsp+8]";
+      e "    mov [rcx+rax*8], rdx";
+      e "    lea rcx, [rip + sa_hs_req_brem]";
+      e "    mov rdx, [rsp+48]";
+      e "    mov [rcx+rax*8], rdx";
+      e "    lea rcx, [rip + sa_hs_req_bphase]";
+      e "    mov rdx, [rsp+128]";
+      e "    add rdx, 4";
+      e "    mov [rcx+rax*8], rdx";
+      e "    mov eax, 3";
       e ".Lh_cb_out:";
-      e "    add rsp, 96";
+      e "    add rsp, 144";
       e "    pop r15";
       e "    pop r14";
       e "    pop r13";
@@ -22553,11 +22853,24 @@ let emit_builtins m buf =
       e ".Lh_cb_fill_poll:";
       e "    call .Lh_now_ms";
       e "    cmp rax, [rbx+32]";
-      e "    ja .Lh_cb_fill_fail";
+      e "    ja .Lh_cb_fill_incomplete";
       e "    mov rax, [rbx+8]";
       e "    cmp rax, 262144";
       e "    jb .Lh_cb_fill_recv";
-      e "    mov rax, [rbx+16]";
+      (* segment AH: mode 2 never compacts (its pending
+         resume state is buffer-position based); a full
+         window pends to the req_free drain *)
+      e "    cmp qword ptr [rbx+112], 2";
+      e "    je .Lh_cb_fill_incomplete";
+      (* segment AH: compact from keepfrom (frame+88,
+         the oldest byte still needed: scan line start
+         during scanline, read pos otherwise), shifting
+         line offsets with the bytes. The old shift from
+         pos dropped a partial size line at the window
+         edge and the scanline reset line_start to the
+         body start even without compaction, so chunked
+         discards past the window closed early. *)
+      e "    mov rax, [rbx+88]";
       e "    cmp rax, [rbx+56]";
       e "    jbe .Lh_cb_fill_fail";
       e "    mov rcx, [rbx+8]";
@@ -22568,11 +22881,21 @@ let emit_builtins m buf =
       e "    add rdi, [rbx+56]";
       e "    cld";
       e "    rep movsb";
-      e "    mov rax, [rbx+16]";
-      e "    sub rax, [rbx+56]";
-      e "    sub [rbx+8], rax";
+      e "    mov rdx, [rbx+88]";
+      e "    sub rdx, [rbx+56]";
+      e "    sub [rbx+8], rdx";
+      e "    sub [rbx+16], rdx";
+      e "    mov rax, [rbx+88]";
+      e "    cmp qword ptr [rbx+64], rax";
+      e "    jb .Lh_cb_fill_nadj64";
+      e "    sub [rbx+64], rdx";
+      e ".Lh_cb_fill_nadj64:";
+      e "    cmp qword ptr [rbx+72], rax";
+      e "    jb .Lh_cb_fill_nadj72";
+      e "    sub [rbx+72], rdx";
+      e ".Lh_cb_fill_nadj72:";
       e "    mov rax, [rbx+56]";
-      e "    mov [rbx+16], rax";
+      e "    mov [rbx+88], rax";
       e ".Lh_cb_fill_recv:";
       e "    mov rax, [rbx+24]";
       e "    mov [rsp], eax";
@@ -22604,9 +22927,21 @@ let emit_builtins m buf =
       e "    mov eax, 45";
       e "    syscall";
       e "    test rax, rax";
-      e "    jle .Lh_cb_fill_fail";
+      e "    jle .Lh_cb_fill_incomplete";
       e "    add [rbx+8], rax";
+      (* segment AH: refresh the idle deadline on
+         progress, capped by the total bound *)
+      e "    call .Lh_now_ms";
+      e "    add rax, [rbx+96]";
+      e "    cmp rax, [rbx+104]";
+      e "    jbe .Lh_cb_fill_dlset";
+      e "    mov rax, [rbx+104]";
+      e ".Lh_cb_fill_dlset:";
+      e "    mov [rbx+32], rax";
       e "    xor eax, eax";
+      e "    jmp .Lh_cb_fill_out";
+      e ".Lh_cb_fill_incomplete:";
+      e "    mov eax, 2";
       e "    jmp .Lh_cb_fill_out";
       e ".Lh_cb_fill_fail:";
       e "    mov eax, 1";
@@ -22625,6 +22960,8 @@ let emit_builtins m buf =
       e "    sub rax, [rbx+16]";
       e "    cmp rax, [rbx+80]";
       e "    jae .Lh_cb_ensure_ok";
+      e "    mov rax, [rbx+16]";
+      e "    mov [rbx+88], rax";
       e "    mov r10, rbx";
       e "    call .Lh_cb_fill";
       e "    test rax, rax";
@@ -22635,7 +22972,6 @@ let emit_builtins m buf =
       e "    pop rbx";
       e "    ret";
       e ".Lh_cb_ensure_fail:";
-      e "    mov eax, 1";
       e "    pop rbx";
       e "    ret";
       (* scanline: find CRLF from pos; sets frame+64=line
@@ -22658,15 +22994,12 @@ let emit_builtins m buf =
       e "    jmp .Lh_cb_scan_inner";
       e ".Lh_cb_scan_fill:";
       e "    mov [rbx+16], r12";
+      e "    mov rax, [rbx+64]";
+      e "    mov [rbx+88], rax";
       e "    mov r10, rbx";
       e "    call .Lh_cb_fill";
       e "    test rax, rax";
       e "    jnz .Lh_cb_scan_fail";
-      e "    mov rax, [rbx+64]";
-      e "    cmp rax, [rbx+16]";
-      e "    je .Lh_cb_scan_loop";
-      e "    mov rax, [rbx+56]";
-      e "    mov [rbx+64], rax";
       e "    jmp .Lh_cb_scan_loop";
       e ".Lh_cb_scan_found:";
       e "    mov rax, r12";
@@ -22685,7 +23018,6 @@ let emit_builtins m buf =
       e "    pop rbx";
       e "    ret";
       e ".Lh_cb_scan_fail:";
-      e "    mov eax, 1";
       e "    pop r12";
       e "    pop rbx";
       e "    ret";
@@ -22702,7 +23034,11 @@ let emit_builtins m buf =
       e "    lea rdx, [rip + sa_http_sreqs]";
       e "    add rdx, rax";
       e "    mov rdi, rdx";
-      e "    mov esi, 1";
+      (* segment AH: handler discard is non-blocking
+         (mode 2): buffered bytes consume now, the
+         rest drains at req_free on the lingering
+         bound, matching nginx discard_request_body *)
+      e "    mov esi, 2";
       e "    call .Lh_req_consume_body";
       e "    pop rbx";
       e "    ret";
@@ -23791,6 +24127,10 @@ let emit_builtins m buf =
       e "    .ascii \"HTTP/1.1 505 HTTP Version Not Supported\\r\\nContent-Type: text/html\\r\\nContent-Length: 196\\r\\nConnection: close\\r\\n\\r\\n<html>\\r\\n<head><title>505 HTTP Version Not Supported</title></head>\\r\\n<body>\\r\\n<center><h1>505 HTTP Version Not Supported</h1></center>\\r\\n<hr><center>nginx/1.24.0 (Ubuntu)</center>\\r\\n</body>\\r\\n</html>\\r\\n\"";
       e "sa_hs_e501:";
       e "    .ascii \"HTTP/1.1 501 Not Implemented\\r\\nContent-Type: text/html\\r\\nContent-Length: 174\\r\\nConnection: close\\r\\n\\r\\n<html>\\r\\n<head><title>501 Not Implemented</title></head>\\r\\n<body>\\r\\n<center><h1>501 Not Implemented</h1></center>\\r\\n<hr><center>nginx/1.24.0 (Ubuntu)</center>\\r\\n</body>\\r\\n</html>\\r\\n\"";
+      e "sa_hs_e413:";
+      e "    .ascii \"HTTP/1.1 413 Request Entity Too Large\\r\\nContent-Type: text/html\\r\\nContent-Length: 192\\r\\nConnection: close\\r\\n\\r\\n<html>\\r\\n<head><title>413 Request Entity Too Large</title></head>\\r\\n<body>\\r\\n<center><h1>413 Request Entity Too Large</h1></center>\\r\\n<hr><center>nginx/1.24.0 (Ubuntu)</center>\\r\\n</body>\\r\\n</html>\\r\\n\"";
+      e "sa_hs_e413head:";
+      e "    .ascii \"HTTP/1.1 413 Request Entity Too Large\\r\\nContent-Type: text/html\\r\\nContent-Length: 192\\r\\nConnection: close\\r\\n\\r\\n\"";
       e "sa_hs_badreq:";
       e "    .ascii \"bad request\\n\"";
       e "sa_hs_chunked7:";
@@ -24683,6 +25023,7 @@ let emit_builtins m buf =
       e "    sub rsp, 320";
       e "    mov qword ptr [rsp+128], 0";
       e "    mov qword ptr [rsp+24], 0";
+      e "    mov qword ptr [rsp+224], 0";
       e "    mov [rsp+8], rsi";
       e "    mov qword ptr [rsp+16], -1";
       e "    mov qword ptr [rsp+160], 0";
@@ -24905,7 +25246,26 @@ let emit_builtins m buf =
       e "    mov eax, 54";
       e "    syscall";
       e ".Lh_send_notimeout:";
-      e "    mov r8, 32768";
+      (* segment AH: size the send buffer to the whole
+         request (head + forwarded headers + body); the
+         fixed 32KB alloc overflowed on proxied bodies
+         past ~32KB and crashed the server at ~250KB *)
+      e "    mov rax, [rsp]";
+      e "    shl rax, 6";
+      e "    lea r10, [rip + sa_http_reqs]";
+      e "    add rax, r10";
+      e "    mov r8, [rax+32]";
+      e "    add r8, [rax+48]";
+      e "    add r8, [rsp+104]";
+      e "    add r8, [rsp+120]";
+      e "    mov rax, [rsp+168]";
+      e "    add rax, 2";
+      e "    xor edx, edx";
+      e "    mov rcx, 3";
+      e "    div rcx";
+      e "    shl rax, 2";
+      e "    add r8, rax";
+      e "    add r8, 1024";
       e "    call .Lh_alloc_raw";
       e "    test rax, rax";
       e "    jz .Lh_send_failclose";
@@ -25201,13 +25561,95 @@ let emit_builtins m buf =
       e "    mov qword ptr [rsp+40], -1";
       e "    mov qword ptr [rsp+56], -1";
       e "    mov qword ptr [rsp+64], 0";
+      e "    mov qword ptr [rsp+208], 262144";
+      e "    mov qword ptr [rsp+224], 0";
       e ".Lh_recv_loop:";
       e "    mov rax, [rsp+32]";
-      e "    cmp rax, 253952";
+      e "    mov rcx, [rsp+208]";
+      e "    sub rcx, 8192";
+      e "    cmp rax, rcx";
+      e "    jb .Lh_recv_room";
+      (* segment AH: grow the response buffer while the
+         response is incomplete (double, cap 32MB; a
+         known Content-Length sizes the block in one
+         step). Past the cap the AF incomplete-class
+         handling at .Lh_recv_done applies. Blocks past
+         1MB come from mmap: the heap free list recycles
+         large blocks by exact size, so repeated
+         doubling exhausts the 64MB arena bump cursor
+         before 32MB is reached (a 20MB upstream body
+         truncated to head-only). [rsp+224] tracks the
+         mmap size of the current buffer (0 = heap). *)
+      e "    cmp qword ptr [rsp+208], 33554432";
       e "    jae .Lh_recv_done";
+      e "    mov r8, [rsp+208]";
+      e "    shl r8, 1";
+      e "    cmp qword ptr [rsp+56], -1";
+      e "    je .Lh_recv_growcap";
+      e "    cmp qword ptr [rsp+40], -1";
+      e "    je .Lh_recv_growcap";
+      e "    mov rax, [rsp+40]";
+      e "    add rax, [rsp+56]";
+      e "    add rax, 8192";
+      e "    cmp rax, r8";
+      e "    jbe .Lh_recv_growcap";
+      e "    mov r8, rax";
+      e ".Lh_recv_growcap:";
+      e "    cmp r8, 33554432";
+      e "    jbe .Lh_recv_growgo";
+      e "    mov r8, 33554432";
+      e ".Lh_recv_growgo:";
+      e "    mov [rsp+232], r8";
+      e "    cmp r8, 1048576";
+      e "    ja .Lh_recv_growmmap";
+      e "    call .Lh_alloc_raw";
+      e "    test rax, rax";
+      e "    jz .Lh_recv_done";
+      e "    mov [rsp+216], rax";
+      e "    mov qword ptr [rsp+240], 0";
+      e "    jmp .Lh_recv_growcopy";
+      e ".Lh_recv_growmmap:";
+      e "    xor edi, edi";
+      e "    mov rsi, r8";
+      e "    mov edx, 3";
+      e "    mov r10d, 34";
+      e "    mov r8, -1";
+      e "    xor r9d, r9d";
+      e "    mov eax, 9";
+      e "    syscall";
+      e "    cmp rax, -4095";
+      e "    jae .Lh_recv_done";
+      e "    mov [rsp+216], rax";
+      e "    mov rax, [rsp+232]";
+      e "    mov [rsp+240], rax";
+      e ".Lh_recv_growcopy:";
+      e "    mov rdi, [rsp+216]";
+      e "    mov rsi, r12";
+      e "    mov rcx, [rsp+32]";
+      e "    cld";
+      e "    rep movsb";
+      e "    cmp qword ptr [rsp+224], 0";
+      e "    jne .Lh_recv_growmunmap";
+      e "    mov rdi, [rsp+24]";
+      e "    call .Lsa_free";
+      e "    jmp .Lh_recv_growdone";
+      e ".Lh_recv_growmunmap:";
+      e "    mov rdi, [rsp+24]";
+      e "    mov rsi, [rsp+224]";
+      e "    mov eax, 11";
+      e "    syscall";
+      e ".Lh_recv_growdone:";
+      e "    mov r12, [rsp+216]";
+      e "    mov [rsp+24], r12";
+      e "    mov rax, [rsp+232]";
+      e "    mov [rsp+208], rax";
+      e "    mov rax, [rsp+240]";
+      e "    mov [rsp+224], rax";
+      e ".Lh_recv_room:";
+      e "    mov rax, [rsp+32]";
       e "    mov rdi, [rsp+16]";
       e "    lea rsi, [r12+rax]";
-      e "    mov rdx, 262144";
+      e "    mov rdx, [rsp+208]";
       e "    sub rdx, rax";
       e "    cmp rdx, 8192";
       e "    jbe .Lh_recv_go";
@@ -25491,6 +25933,14 @@ let emit_builtins m buf =
       e "    mov rcx, 2";
       e ".Lh_body_incstore:";
       e "    mov [rax+40], rcx";
+      (* segment AH: publish the resp buffer mmap size
+         (0 = heap block) for resp_free *)
+      e "    mov rcx, [rsp+160]";
+      e "    dec rcx";
+      e "    and ecx, 31";
+      e "    lea r10, [rip + sa_hc_resp_mmapsz]";
+      e "    mov rdx, [rsp+224]";
+      e "    mov [r10+rcx*8], rdx";
       e "    mov qword ptr [rax+56], 1";
       e "    mov rcx, [rsp+8]";
       e "    mov rax, [rsp+160]";
@@ -25512,8 +25962,17 @@ let emit_builtins m buf =
       e ".Lh_send_failclose:";
       e "    mov rdi, [rsp+128]";
       e "    call .Lsa_free";
+      e "    cmp qword ptr [rsp+224], 0";
+      e "    jne .Lh_send_failmunmap";
       e "    mov rdi, [rsp+24]";
       e "    call .Lsa_free";
+      e "    jmp .Lh_send_failfd";
+      e ".Lh_send_failmunmap:";
+      e "    mov rdi, [rsp+24]";
+      e "    mov rsi, [rsp+224]";
+      e "    mov eax, 11";
+      e "    syscall";
+      e ".Lh_send_failfd:";
       e "    mov rdi, [rsp+16]";
       e "    cmp rdi, 0";
       e "    jl .Lh_send_fail2";
@@ -25591,8 +26050,21 @@ let emit_builtins m buf =
       e "    shl rax, 6";
       e "    lea rdx, [rip + sa_http_resps]";
       e "    add rdx, rax";
+      (* segment AH: mmap-grown resp buffers (past 1MB)
+         release with munmap, heap buffers with Lsa_free *)
+      e "    lea r10, [rip + sa_hc_resp_mmapsz]";
+      e "    cmp qword ptr [r10+rcx*8], 0";
+      e "    jne .Lh_crf_munmap";
       e "    mov rdi, [rdx+24]";
       e "    call .Lsa_free";
+      e "    jmp .Lh_crf_done";
+      e ".Lh_crf_munmap:";
+      e "    mov rdi, [rdx+24]";
+      e "    mov rsi, [r10+rcx*8]";
+      e "    mov qword ptr [r10+rcx*8], 0";
+      e "    mov eax, 11";
+      e "    syscall";
+      e ".Lh_crf_done:";
       e "    mov qword ptr [rdx+24], 0";
       e "    mov qword ptr [rdx+56], 0";
       e "    xor eax, eax";
@@ -31015,7 +31487,7 @@ e ".Lws2c_utf8_valid:";
       e "    call .Lws2c_consume";
       e "    jmp .Lws2c_r_loop";
       e ".Lws2c_r_close:";
-      e "    cmp qword ptr [rsp+56], 1";
+      e "    cmp qword ptr [rsp+128], 1";
       e "    je .Lws2c_r_badframe";
       e "    cmp qword ptr [rsp+56], 0";
       e "    je .Lws2c_r_close_echo";
@@ -33774,22 +34246,75 @@ e ".Lws2c_utf8_valid:";
       e "    call .Lh_send_canned";
       e "    jmp .Lh_acc_errdrain";
       e ".Lh_acc_errdrain:";
-      e "    mov qword ptr [rsp+424], 64";
+      (* segment AH: lingering close on the canned-error
+         path too: half-close the write side and drain
+         within a bounded budget (real nginx), so a
+         client still sending its body sees FIN after
+         the error page instead of a reset *)
+      e "    mov rdi, [rsp+16]";
+      e "    mov esi, 1";
+      e "    mov eax, 48";
+      e "    syscall";
+      e "    mov qword ptr [rsp+424], 25";
+      e "    mov r14, 268435456";
       e ".Lh_acc_drainloop:";
       e "    mov rdi, [rsp+16]";
       e "    mov rsi, r12";
-      e "    mov edx, 8192";
+      e "    mov edx, 65536";
       e "    mov r10d, 64";
       e "    xor r8d, r8d";
       e "    xor r9d, r9d";
       e "    mov eax, 45";
       e "    syscall";
       e "    test rax, rax";
-      e "    jle .Lh_acc_failclose";
+      e "    jz .Lh_acc_failclose";
+      e "    jg .Lh_acc_draingot";
+      e "    cmp rax, -4";
+      e "    je .Lh_acc_drainloop";
+      e "    cmp rax, -11";
+      e "    jne .Lh_acc_failclose";
       e "    dec qword ptr [rsp+424]";
-      e "    jnz .Lh_acc_drainloop";
-      e "    jmp .Lh_acc_failclose";
+      e "    jz .Lh_acc_failclose";
+      e "    mov rax, [rsp+16]";
+      e "    mov [rsp+304], eax";
+      e "    mov word ptr [rsp+308], 1";
+      e "    mov word ptr [rsp+310], 0";
+      e "    lea rdi, [rsp+304]";
+      e "    mov esi, 1";
+      e "    mov edx, 20";
+      e "    mov eax, 7";
+      e "    syscall";
+      e "    jmp .Lh_acc_drainloop";
+      e ".Lh_acc_draingot:";
+      e "    sub r14, rax";
+      e "    jle .Lh_acc_failclose";
+      e "    jmp .Lh_acc_drainloop";
       e ".Lh_acc_havehdr:";
+      (* segment AH: a declared Content-Length past the
+         1m body limit answers 413 at head time on every
+         handler (priced against real nginx: 413 +
+         Connection: close before lookup, HEAD head-only,
+         no 100 for Expect, pipelined second unanswered) *)
+      e "    cmp qword ptr [rsp+64], 0";
+      e "    jne .Lh_acc_413done";
+      e "    cmp qword ptr [rsp+56], 1048576";
+      e "    jle .Lh_acc_413done";
+      e "    cmp qword ptr [rsp+160], 4";
+      e "    jne .Lh_acc_e413";
+      e "    cmp dword ptr [r12], 0x44414548";
+      e "    jne .Lh_acc_e413";
+      e "    mov rdi, [rsp+16]";
+      e "    lea rsi, [rip + sa_hs_e413head]";
+      e "    mov edx, 106";
+      e "    call .Lh_send_canned";
+      e "    jmp .Lh_acc_errdrain";
+      e ".Lh_acc_e413:";
+      e "    mov rdi, [rsp+16]";
+      e "    lea rsi, [rip + sa_hs_e413]";
+      e "    mov edx, 298";
+      e "    call .Lh_send_canned";
+      e "    jmp .Lh_acc_errdrain";
+      e ".Lh_acc_413done:";
       e "    cmp qword ptr [rsp+464], 0";
       e "    jne .Lh_acc_no100";
       e "    cmp qword ptr [rsp+192], 11";
@@ -34061,6 +34586,12 @@ e ".Lws2c_utf8_valid:";
       e "    mov r10, r8";
       e "    xor r9, r9";
       e ".Lh_acc_dec_hex:";
+      (* segment AH: bound the in-window dechunk walk;
+         an incomplete chunked body at the window edge
+         defers to the handler fetch/discard paths
+         instead of reading past the buffered bytes *)
+      e "    cmp r10, [rsp+32]";
+      e "    jae .Lh_acc_dec_defer";
       e "    movzx eax, byte ptr [r12+r10]";
       e "    cmp al, 13";
       e "    je .Lh_acc_dec_sizedone";
@@ -34089,6 +34620,12 @@ e ".Lws2c_utf8_valid:";
       e ".Lh_acc_dec_sizedone:";
       e "    test r9, r9";
       e "    jz .Lh_acc_dec_done";
+      e "    mov rax, r10";
+      e "    add rax, 2";
+      e "    add rax, r9";
+      e "    add rax, 2";
+      e "    cmp rax, [rsp+32]";
+      e "    ja .Lh_acc_dec_defer";
       e "    lea rsi, [r12+r10]";
       e "    add rsi, 2";
       e "    lea rdi, [r12+r15]";
@@ -34106,9 +34643,24 @@ e ".Lws2c_utf8_valid:";
       e "    mov [rsp+296], r10";
       e "    mov r14, r15";
       e "    sub r14, r13";
+      (* segment AH: the trailer block must also be
+         complete in the window; otherwise defer *)
+      e "    lea rsi, [r12+r10]";
+      e "    mov rcx, [rsp+32]";
+      e "    sub rcx, r10";
+      e "    lea rdx, [rip + sa_h_crlfcrlf]";
+      e "    mov r8, 4";
+      e "    call .Lh_find_sub";
+      e "    cmp rax, -1";
+      e "    je .Lh_acc_dec_defer";
       e "    jmp .Lh_acc_store";
       e ".Lh_acc_dec_fail:";
-      e "    mov r14, 0";
+      (* segment AH: bad framing defers to the handler
+         fetch/discard validation (400 class) instead
+         of delivering an empty body *)
+      e ".Lh_acc_dec_defer:";
+      e "    mov qword ptr [rsp+472], 1";
+      e "    xor r14, r14";
       e "    jmp .Lh_acc_store";
       e ".Lh_acc_body_cl:";
       e "    cmp qword ptr [rsp+56], -1";
@@ -34116,7 +34668,13 @@ e ".Lws2c_utf8_valid:";
       e "    mov rax, [rsp+56]";
       e "    cmp rax, r14";
       e "    jbe .Lh_acc_body_uselen";
-      e "    mov rax, r14";
+      (* segment AH: the window filled before the CL
+         body completed: defer to the handler fetch /
+         discard paths (spill + sliding drain) instead
+         of delivering a truncated body as complete *)
+      e "    mov qword ptr [rsp+472], 1";
+      e "    xor r14, r14";
+      e "    jmp .Lh_acc_store";
       e ".Lh_acc_body_uselen:";
       e "    mov r14, rax";
       e "    jmp .Lh_acc_store";
@@ -34500,6 +35058,8 @@ e ".Lws2c_utf8_valid:";
       e ".Lh_gb_fetchfail:";
       e "    cmp rax, 2";
       e "    je .Lh_gb_413";
+      e "    cmp rax, 3";
+      e "    je .Lh_gb_incomplete";
       e "    mov eax, 2";
       e "    add rsp, 16";
       e "    pop r15";
@@ -34510,6 +35070,17 @@ e ".Lws2c_utf8_valid:";
       e "    ret";
       e ".Lh_gb_413:";
       e "    mov eax, 3";
+      e "    add rsp, 16";
+      e "    pop r15";
+      e "    pop r14";
+      e "    pop r13";
+      e "    pop r12";
+      e "    pop rbx";
+      e "    ret";
+      e ".Lh_gb_incomplete:";
+      (* segment AH: get_body 4 = body incomplete
+         (timeout/EOF); the handler closes silently *)
+      e "    mov eax, 4";
       e "    add rsp, 16";
       e "    pop r15";
       e "    pop r14";
@@ -34764,6 +35335,14 @@ e ".Lws2c_utf8_valid:";
       e "    je .Lh_rf_invalid";
       e "    mov r13, [rdx]";
       e "    mov rbx, rdx";
+      (* segment AH: release the fetch spill buffer *)
+      e "    lea rax, [rip + sa_hs_req_spill]";
+      e "    mov rdi, [rax+r12*8]";
+      e "    test rdi, rdi";
+      e "    jz .Lh_rf_nospill";
+      e "    mov qword ptr [rax+r12*8], 0";
+      e "    call .Lsa_free";
+      e ".Lh_rf_nospill:";
       (* recycle decision reads the req-local sent flag
          (sa_hs_req_sent[idx], set by .Lh_mark_sent):
          scanning resp slots raced with resp_free + slot
@@ -34798,6 +35377,8 @@ e ".Lws2c_utf8_valid:";
       e "    cmp qword ptr [rax+r12*8], 4";
       e "    je .Lh_rf_close";
       e "    cmp qword ptr [rax+r12*8], 5";
+      e "    je .Lh_rf_close";
+      e "    cmp qword ptr [rax+r12*8], 6";
       e "    je .Lh_rf_close";
       (* segment X round 3: a deferred body the handler
          never discarded is consumed silently here (no
@@ -34920,6 +35501,52 @@ e ".Lws2c_utf8_valid:";
       e "    inc r11";
       e "    jmp .Lh_rf_parkscan";
       e ".Lh_rf_close:";
+      (* segment AH: lingering close (real nginx):
+         half-close the write side, then drain unread
+         client bytes within a bounded budget so the
+         peer sees FIN, not RST, after an error
+         response sent while body bytes were still in
+         flight (the 413 close reset the connection) *)
+      e "    mov rdi, r13";
+      e "    mov esi, 1";
+      e "    mov eax, 48";
+      e "    syscall";
+      e "    mov qword ptr [rsp+24], 25";
+      e "    mov qword ptr [rsp+16], 268435456";
+      e ".Lh_rf_drain:";
+      e "    mov rsi, [rbx+8]";
+      e "    test rsi, rsi";
+      e "    jz .Lh_rf_drain_done";
+      e "    mov rdi, r13";
+      e "    mov edx, 65536";
+      e "    mov r10d, 64";
+      e "    xor r8d, r8d";
+      e "    xor r9d, r9d";
+      e "    mov eax, 45";
+      e "    syscall";
+      e "    test rax, rax";
+      e "    jz .Lh_rf_drain_done";
+      e "    jg .Lh_rf_drain_got";
+      e "    cmp rax, -4";
+      e "    je .Lh_rf_drain";
+      e "    cmp rax, -11";
+      e "    jne .Lh_rf_drain_done";
+      e "    dec qword ptr [rsp+24]";
+      e "    jz .Lh_rf_drain_done";
+      e "    mov [rsp], r13d";
+      e "    mov word ptr [rsp+4], 1";
+      e "    mov word ptr [rsp+6], 0";
+      e "    lea rdi, [rsp]";
+      e "    mov esi, 1";
+      e "    mov edx, 20";
+      e "    mov eax, 7";
+      e "    syscall";
+      e "    jmp .Lh_rf_drain";
+      e ".Lh_rf_drain_got:";
+      e "    sub [rsp+16], rax";
+      e "    jle .Lh_rf_drain_done";
+      e "    jmp .Lh_rf_drain";
+      e ".Lh_rf_drain_done:";
       e "    mov rdi, r13";
       e "    mov eax, 3";
       e "    syscall";
@@ -34962,6 +35589,10 @@ e ".Lws2c_utf8_valid:";
       e ".Lh_rf_clear:";
       e "    lea rax, [rip + sa_hs_carry_off]";
       e "    mov qword ptr [rax+r12*8], -1";
+      e "    lea rax, [rip + sa_hs_req_bphase]";
+      e "    mov qword ptr [rax+r12*8], 0";
+      e "    lea rax, [rip + sa_hs_req_brem]";
+      e "    mov qword ptr [rax+r12*8], 0";
       e "    mov qword ptr [rbx+72], 0";
       e "    xor eax, eax";
       e "    jmp .Lh_rf_out";
@@ -66140,7 +66771,7 @@ end;
     e ".Lck_pd_done:";
     e "    cmp qword ptr [rsp+24], 0";
     e "    je .Lck_pd_fail";
-    e "    cmp qword ptr [rsp+56], 1";
+    e "    cmp qword ptr [rsp+128], 1";
     e "    jb .Lck_pd_fail";
     e "    cmp qword ptr [rsp+56], 31";
     e "    ja .Lck_pd_fail";
@@ -91731,7 +92362,7 @@ end;
     e ".Lpv_body_done:";
     e "    cmp qword ptr [rsp+72], 0";
     e "    jne .Lpv_invalid";
-    e "    cmp qword ptr [rsp+56], 2";
+    e "    cmp qword ptr [rsp+128], 2";
     e "    ja .Lpv_invalid";
     e "    mov rax, [rsp+64]";
     e "    mov rcx, rax";
@@ -137097,6 +137728,7 @@ let emit_asm m =
   e "sa_hc_next: .quad 0";
   e "sa_hrq_next: .quad 0";
   e "sa_hp_next: .quad 0";
+  e "sa_hc_resp_mmapsz: .skip 256";
   e "sa_hrd_next: .quad 0";
   e "sa_ha_next: .quad 0";
   e "sa_hws_next: .quad 0";
@@ -137261,8 +137893,11 @@ let emit_asm m =
   e "sa_hs_req_bstate: .skip 512";
   e "sa_hs_req_bcl: .skip 512";
   e "sa_hs_req_buflen: .skip 512";
+  e "sa_hs_req_spill: .skip 512";
   e "sa_hs_req_headend: .skip 512";
   e "sa_hs_carry_off: .skip 512";
+  e "sa_hs_req_bphase: .skip 512";
+  e "sa_hs_req_brem: .skip 512";
   e "sa_hs_carry_tot: .skip 512";
   (* W1 recovery segment C (muse 61815): per-server scan
      token (0 free / 1 held), futex-waited by herd workers *)

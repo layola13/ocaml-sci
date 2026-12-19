@@ -1,0 +1,32 @@
+{
+ "fin_cl_proxy": {
+  "head": "",
+  "closed": true,
+  "wall": 0.0,
+  "len": 0
+ },
+ "fin_chunked_proxy": {
+  "head": "",
+  "closed": true,
+  "wall": 0.1,
+  "len": 0
+ },
+ "stall_chunked_static": {
+  "head": "HTTP/1.1 405 Not Allowed\r\nServer: nginx/1.24.0 (Ubuntu)\r\nDate: Sat, 19 Dec 2026 07:41:12 GMT\r\nContent-Type: text/html\r\nC",
+  "closed": true,
+  "wall": 5.0,
+  "len": 332
+ },
+ "stall_chunked_proxy": {
+  "head": "",
+  "closed": true,
+  "wall": 59.9,
+  "len": 0
+ },
+ "stall_cl_proxy": {
+  "head": "",
+  "closed": true,
+  "wall": 60.0,
+  "len": 0
+ }
+}
