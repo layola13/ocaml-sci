@@ -880,7 +880,7 @@ let is_write_command args =
         "GEOADD"; "PFADD"; "PFMERGE";
         "XADD"; "XDEL"; "XTRIM"; "XSETID"; "XGROUP"; "XREADGROUP";
         "XACK"; "XCLAIM"; "XAUTOCLAIM";
-        "EVAL"; "EVALSHA"; "FCALL"; "BGSAVE"; "SAVE" ]
+        "EVAL"; "EVALSHA"; "FCALL"; "FUNCTION"; "BGSAVE"; "SAVE" ]
 (* CLIENT UNBLOCK <id> [TIMEOUT|ERROR]: releases one client currently
    blocked (held by CLIENT PAUSE, either waiting in exec_conn or with
    its command buffered by the server).  TIMEOUT (default) lets the
@@ -966,9 +966,10 @@ let client_unpause args =
    follow Redis (e.g. GET is @read/@string/@fast, SET is
    @write/@string, FLUSHALL is @keyspace/@write/@slow/@dangerous);
    commands with subcommands are listed as "cmd|sub" as in Redis.
-   Commands this server does not implement are not listed, so e.g.
-   @scripting is a known category with no members (no scripting
-   engine here).  Member lists are returned sorted. *)
+   Commands this server does not implement are not listed; the
+   FUNCTION library-registry subcommands are @scripting members,
+   but there is no Lua engine, so FCALL/EVAL are not listed.
+   Member lists are returned sorted. *)
 let acl_categories : (string * string list) list =
   let sort = List.sort String.compare in
   List.map (fun (c, ms) -> (c, sort ms))
@@ -1061,7 +1062,10 @@ let acl_categories : (string * string list) list =
      ["acl|cat"; "acl|genpass"; "acl|getuser"; "acl|help"; "acl|list"; "acl|log"; "acl|users"; "bgsave"; "bitcount"; "bitop"; "client|kill";
       "client|list"; "command"; "config|get"; "config|set"; "flushall";
       "flushdb"; "geosearch"; "hgetall"; "hkeys"; "hscan"; "hvals";
-      "info"; "keys"; "lrange"; "memory|doctor"; "memory|malloc-stats";
+      "function|delete"; "function|dump"; "function|flush"; "function|help";
+      "function|kill"; "function|list"; "function|load";
+      "function|restore"; "function|stats"; "info"; "keys"; "lrange";
+      "memory|doctor"; "memory|malloc-stats";
       "memory|purge"; "memory|stats"; "memory|usage"; "mget"; "mset";
       "pubsub|channels"; "scan"; "sdiff"; "sinter"; "smembers";
       "sort"; "sscan"; "sunion"; "xinfo"; "xrange"; "xread"; "xrevrange";
@@ -1069,7 +1073,9 @@ let acl_categories : (string * string list) list =
     ("blocking", ["brpoplpush"; "xread"; "xreadgroup"]);
     ("dangerous",
      ["acl|cat"; "acl|genpass"; "acl|getuser"; "acl|help"; "acl|list"; "acl|log"; "acl|users"; "bgsave"; "client|kill"; "config|get"; "config|set";
-      "flushall"; "flushdb"; "keys"; "slowlog|reset"; "sort"]);
+      "flushall"; "flushdb"; "function|delete"; "function|dump";
+      "function|flush"; "function|kill"; "function|load";
+      "function|restore"; "keys"; "slowlog|reset"; "sort"]);
     ("connection",
      ["auth"; "client|getname"; "client|help"; "client|id";
       "client|info"; "client|kill"; "client|list"; "client|pause";
@@ -1077,7 +1083,10 @@ let acl_categories : (string * string list) list =
       "client|tracking"; "client|unblock"; "client|unpause"; "echo";
       "hello"; "ping"; "quit"; "reset"; "select"]);
     ("transaction", ["discard"; "exec"; "multi"; "unwatch"; "watch"]);
-    ("scripting", []) ]
+    ("scripting",
+     ["function|delete"; "function|dump"; "function|flush";
+      "function|help"; "function|kill"; "function|list";
+      "function|load"; "function|restore"; "function|stats"]) ]
 let acl_cat args =
   let bulk_list xs =
     Resp.Array (Some (List.map (fun x -> Resp.Bulk (Some x)) xs)) in
@@ -1418,6 +1427,263 @@ let acl_log args =
      | Some n when n >= 0 -> render n
      | _ -> Resp.Error "ERR syntax error")
   | _ -> Resp.Error "ERR syntax error"
+(* FUNCTION: real library registry.  FUNCTION LOAD parses the
+   "#!lua name=<lib>" metadata line and the redis.register_function
+   calls in the payload (both the positional form and the
+   {function_name=..., flags={...}} table form), and stores the
+   library code verbatim.  LIST/DELETE/FLUSH/STATS render from the
+   registry; DUMP serializes every library's code into one payload
+   that RESTORE parses back (FLUSH/APPEND/REPLACE modes).  There is
+   no Lua engine here, so functions are registered and listed but
+   not executed (FCALL stays unimplemented); KILL therefore always
+   reports NOTBUSY, as Redis does when nothing is running. *)
+type fn_library = {
+  fl_name : string;
+  fl_engine : string;
+  fl_code : string;
+  fl_functions : (string * string list) list;
+}
+let fn_libraries : (string, fn_library) Hashtbl.t = Hashtbl.create 8
+let fn_find_sub s sub from =
+  let n = String.length s and m = String.length sub in
+  let rec go i =
+    if i + m > n then None
+    else if String.sub s i m = sub then Some i
+    else go (i + 1) in
+  go (max 0 from)
+let fn_parse_library code =
+  let first_line =
+    match String.index_opt code '\n' with
+    | Some i -> String.trim (String.sub code 0 i)
+    | None -> String.trim code in
+  let tokens =
+    String.split_on_char ' ' first_line
+    |> List.map String.trim |> List.filter (fun t -> t <> "") in
+  match tokens with
+  | shebang :: rest when String.length shebang > 2
+                         && String.sub shebang 0 2 = "#!" ->
+    let engine = String.sub shebang 2 (String.length shebang - 2) in
+    if String.lowercase_ascii engine <> "lua" then
+      Error (Printf.sprintf "ERR Engine '%s' not found" engine)
+    else
+      let name =
+        List.find_map (fun t ->
+          if String.length t > 5 && String.sub t 0 5 = "name="
+          then Some (String.sub t 5 (String.length t - 5)) else None)
+          rest in
+      (match name with
+       | None | Some "" ->
+         Error "ERR Library metadata is missing or not in the correct format"
+       | Some name ->
+         let valid c =
+           (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+           || (c >= '0' && c <= '9') || c = '_' in
+         if not (String.for_all valid name) then
+           Error "ERR Library name can only contain letters, numbers, or underscores"
+         else
+           (* collect register_function names and flags *)
+           let quoted_after pos limit =
+             let rec go i =
+               if i >= limit || i >= String.length code then None
+               else if code.[i] = '\'' || code.[i] = '"' then
+                 let q = code.[i] in
+                 (match String.index_from_opt code (i + 1) q with
+                  | Some j -> Some (String.sub code (i + 1) (j - i - 1), j + 1)
+                  | None -> None)
+               else go (i + 1) in
+             go pos in
+           let flags_after pos =
+             (* only this registration's flags: stop at the next
+                register_function so a later table form cannot leak
+                its flags into an earlier positional registration *)
+             let limit =
+               match fn_find_sub code "register_function" pos with
+               | Some nxt -> min (pos + 400) nxt
+               | None -> pos + 400 in
+             match fn_find_sub code "flags" pos with
+             | Some fi when fi < limit ->
+               (match String.index_from_opt code fi '{' with
+                | Some ob when ob < fi + 20 ->
+                  let close =
+                    match String.index_from_opt code ob '}' with
+                    | Some c -> c | None -> String.length code in
+                  let rec collect p acc =
+                    match quoted_after p close with
+                    | Some (f, next) -> collect next (f :: acc)
+                    | None -> List.rev acc in
+                  collect (ob + 1) []
+                | _ -> [])
+             | _ -> [] in
+           let rec scan pos acc =
+             match fn_find_sub code "register_function" pos with
+             | None -> List.rev acc
+             | Some i ->
+               let after = i + String.length "register_function" in
+               let name_pos =
+                 match fn_find_sub code "function_name" after with
+                 | Some fi when fi < after + 60 -> fi + 13
+                 | _ -> after in
+               (match quoted_after name_pos (after + 200) with
+                | Some (fname, next) ->
+                  scan next ((fname, flags_after after) :: acc)
+                | None -> scan after acc) in
+           Ok { fl_name = name; fl_engine = "LUA"; fl_code = code;
+                fl_functions = scan 0 [] })
+  | _ -> Error "ERR Library metadata is missing or not in the correct format"
+let fn_load ~replace code =
+  match fn_parse_library code with
+  | Error e -> Resp.Error e
+  | Ok lib ->
+    if Hashtbl.mem fn_libraries lib.fl_name && not replace then
+      Resp.Error (Printf.sprintf "ERR Library '%s' already exists"
+                    lib.fl_name)
+    else
+      let clash =
+        List.find_opt (fun (fname, _) ->
+          Hashtbl.fold (fun lname other acc ->
+            acc || (lname <> lib.fl_name
+                    && List.exists (fun (f, _) -> f = fname)
+                         other.fl_functions))
+            fn_libraries false)
+          lib.fl_functions in
+      (match clash with
+       | Some (fname, _) ->
+         Resp.Error (Printf.sprintf "ERR Function '%s' already exists" fname)
+       | None ->
+         Hashtbl.replace fn_libraries lib.fl_name lib;
+         Resp.Bulk (Some lib.fl_name))
+let fn_list args =
+  let rec parse name withcode = function
+    | [] -> Some (name, withcode)
+    | a :: b :: rest when String.uppercase_ascii a = "LIBRARYNAME" ->
+      parse (Some b) withcode rest
+    | a :: rest when String.uppercase_ascii a = "WITHCODE" ->
+      parse name true rest
+    | _ -> None in
+  match parse None false args with
+  | None -> Resp.Error "ERR syntax error"
+  | Some (name, withcode) ->
+    let libs =
+      Hashtbl.fold (fun _ lib acc -> lib :: acc) fn_libraries []
+      |> List.filter (fun lib ->
+           match name with None -> true | Some n -> lib.fl_name = n)
+      |> List.sort (fun a b -> String.compare a.fl_name b.fl_name) in
+    let bulk s = Resp.Bulk (Some s) in
+    Resp.Array (Some (List.map (fun lib ->
+      Resp.Array (Some ([
+        bulk "library_name"; bulk lib.fl_name;
+        bulk "engine"; bulk lib.fl_engine;
+        bulk "functions";
+        Resp.Array (Some (List.map (fun (fname, flags) ->
+          Resp.Array (Some [
+            bulk "name"; bulk fname;
+            bulk "description"; Resp.Bulk None;
+            bulk "flags";
+            Resp.Array (Some (List.map bulk flags)) ]))
+          lib.fl_functions)) ]
+        @ (if withcode then [bulk "library_code"; bulk lib.fl_code]
+           else [])))) libs))
+let fn_dump () =
+  let libs =
+    Hashtbl.fold (fun _ lib acc -> lib :: acc) fn_libraries []
+    |> List.sort (fun a b -> String.compare a.fl_name b.fl_name) in
+  let buf = Buffer.create 256 in
+  Buffer.add_string buf "OCAMLFN1\n";
+  List.iter (fun lib ->
+    Buffer.add_string buf
+      (Printf.sprintf "%d\n" (String.length lib.fl_code));
+    Buffer.add_string buf lib.fl_code;
+    Buffer.add_char buf '\n') libs;
+  Resp.Bulk (Some (Buffer.contents buf))
+let fn_restore payload mode =
+  let prefix = "OCAMLFN1\n" in
+  if String.length payload < String.length prefix
+     || String.sub payload 0 (String.length prefix) <> prefix then
+    Resp.Error "ERR DUMP payload version or checksum are wrong"
+  else
+    let rec parse pos acc =
+      if pos >= String.length payload then Ok (List.rev acc)
+      else
+        match String.index_from_opt payload pos '\n' with
+        | None -> Error ()
+        | Some nl ->
+          (match int_of_string_opt (String.sub payload pos (nl - pos)) with
+           | Some len when len >= 0
+                           && nl + 1 + len < String.length payload
+                           && payload.[nl + 1 + len] = '\n' ->
+             let code = String.sub payload (nl + 1) len in
+             (match fn_parse_library code with
+              | Ok lib -> parse (nl + 1 + len + 1) (lib :: acc)
+              | Error _ -> Error ())
+           | _ -> Error ()) in
+    match parse (String.length prefix) [] with
+    | Error () ->
+      Resp.Error "ERR DUMP payload version or checksum are wrong"
+    | Ok libs ->
+      let dup =
+        mode = "APPEND"
+        && List.exists (fun lib -> Hashtbl.mem fn_libraries lib.fl_name)
+             libs in
+      if dup then
+        Resp.Error "ERR Library already exists, please use the REPLACE or FLUSH options"
+      else begin
+        if mode = "FLUSH" then Hashtbl.clear fn_libraries;
+        List.iter (fun lib ->
+          Hashtbl.replace fn_libraries lib.fl_name lib) libs;
+        Resp.Simple "OK"
+      end
+let function_command args =
+  match args with
+  | sub :: rest ->
+    (match String.uppercase_ascii sub, rest with
+     | "LOAD", [code] -> fn_load ~replace:false code
+     | "LOAD", [opt; code] when String.uppercase_ascii opt = "REPLACE" ->
+       fn_load ~replace:true code
+     | "LIST", _ -> fn_list rest
+     | "DELETE", [name] ->
+       if Hashtbl.mem fn_libraries name then
+         (Hashtbl.remove fn_libraries name; Resp.Simple "OK")
+       else Resp.Error "ERR Library not found"
+     | "FLUSH", [] -> Hashtbl.clear fn_libraries; Resp.Simple "OK"
+     | "FLUSH", [opt]
+       when List.mem (String.uppercase_ascii opt) ["ASYNC"; "SYNC"] ->
+       Hashtbl.clear fn_libraries; Resp.Simple "OK"
+     | "DUMP", [] -> fn_dump ()
+     | "RESTORE", [payload] -> fn_restore payload "APPEND"
+     | "RESTORE", [payload; opt]
+       when List.mem (String.uppercase_ascii opt)
+              ["FLUSH"; "APPEND"; "REPLACE"] ->
+       fn_restore payload (String.uppercase_ascii opt)
+     | "STATS", [] ->
+       let bulk s = Resp.Bulk (Some s) in
+       let nlibs = Hashtbl.length fn_libraries in
+       let nfuncs =
+         Hashtbl.fold (fun _ lib acc ->
+           acc + List.length lib.fl_functions) fn_libraries 0 in
+       Resp.Array (Some [
+         bulk "running_script"; Resp.Bulk None;
+         bulk "engines";
+         Resp.Array (Some [
+           bulk "lua";
+           Resp.Array (Some [
+             bulk "libraries_count"; Resp.Int (Int64.of_int nlibs);
+             bulk "functions_count"; Resp.Int (Int64.of_int nfuncs) ]) ]) ])
+     | "KILL", [] ->
+       Resp.Error "NOTBUSY No scripts in execution right now."
+     | "HELP", [] ->
+       Resp.Array (Some (List.map (fun s -> Resp.Bulk (Some s)) [
+         "FUNCTION <subcommand> [<arg> ...]. Subcommands are:";
+         "DELETE <library-name>\n    Delete a library.";
+         "DUMP\n    Return a serialized payload of all libraries.";
+         "FLUSH [ASYNC|SYNC]\n    Delete all libraries.";
+         "HELP\n    Return this help.";
+         "KILL\n    Kill the currently executing function.";
+         "LIST [LIBRARYNAME <library-name>] [WITHCODE]\n    Return information about all libraries.";
+         "LOAD [REPLACE] <function-code>\n    Create a library with the given code.";
+         "RESTORE <payload> [FLUSH|APPEND|REPLACE]\n    Restore libraries from a DUMP payload.";
+         "STATS\n    Return information about the function engines." ]))
+     | _ -> Resp.Error "ERR syntax error")
+  | [] -> Resp.Error "ERR syntax error"
 let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k::_ -> ignore (expired k); purge_hexpiry k | _ -> ()); match List.map String.uppercase_ascii args, args with
  | "PING"::_, [_] -> Resp.Simple "PONG"
  | "PING"::_, [_; v] -> Resp.Bulk (Some v)
@@ -2074,6 +2340,7 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
  | "ACL"::"HELP"::_, [_;_] -> Resp.Array (Some (List.map (fun s->Resp.Bulk (Some s)) ["ACL <subcommand> [<arg> ...]. Subcommands are:";"CAT [<category>]\n    Return a list of categories, or commands in a category.";"DELUSER <username> [<username> ...]\n    Delete a list of users.";"GENPASS [<bits>]\n    Generate a pseudorandom secure password to use for ACL users.";"GETUSER <username>\n    Return the rules for a specific user.";"HELP\n    Return this help.";"LIST\n    Return a list of all users and their rules.";"LOAD\n    Reload users from the configured ACL file.";"LOG [<count>|RESET]\n    Return a log of ACL security events.";"SAVE\n    Save users to the configured ACL file.";"SETUSER <username> [<rule> ...]\n    Create or modify a user.";"USERS\n    Return a list of all users.";"WHOAMI\n    Return the current user."]))
  | "ACL"::"DRYRUN"::_, _::_::user::cmd::_ -> (match Hashtbl.find_opt acl_users user with None->Resp.Error (Printf.sprintf "ERR User '%s' not found" user)|Some u->if not u.au_enabled then Resp.Bulk (Some "This user is disabled") else if List.mem "+@all" u.au_command_rules || List.mem ("+"^String.lowercase_ascii cmd) u.au_command_rules then Resp.Bulk (Some "OK") else Resp.Bulk (Some (Printf.sprintf "This user has no permissions to run the '%s' command" (String.lowercase_ascii cmd))))
  | "ACL"::_, _ -> Resp.Error "ERR syntax error"
+ | "FUNCTION"::_, _::rest -> function_command rest
  | "SLOWLOG"::_, _ -> Resp.Array (Some [])
  | "CONFIG"::"GET"::_, _::_::pat::[] ->
    let params = [ ("maxmemory-policy", !maxmemory_policy);

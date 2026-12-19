@@ -1878,8 +1878,12 @@ check "acl-cat-strong" (
   && has "stream" "xadd" && has "pubsub" "publish"
   && has "blocking" "xread" && has "transaction" "multi"
   && has "admin" "acl|cat" && has "slow" "acl|cat"
-  (* no scripting engine here: category known but empty, not an error *)
-  && members "scripting" = []
+  (* FUNCTION registry subcommands are the @scripting members;
+     no Lua engine, so no fcall/eval *)
+  && members "scripting"
+       = ["function|delete"; "function|dump"; "function|flush";
+          "function|help"; "function|kill"; "function|list";
+          "function|load"; "function|restore"; "function|stats"]
   (* unknown category: Redis-style error naming the category *)
   && (match Store.exec ["ACL"; "CAT"; "boguscat"] with
       | Resp.Error e ->
@@ -2222,4 +2226,104 @@ check "acl-getuser-real"
    (* clean up the test user; afterwards it is gone again *)
    && Store.exec ["ACL"; "DELUSER"; "getuser1"] = Resp.Int 1L
    && Store.exec ["ACL"; "GETUSER"; "getuser1"] = Resp.Array None);
-check "acl-dryrun-real" (Store.exec ["ACL";"DRYRUN";"default";"GET";"k"]=Resp.Bulk (Some "OK"));print_endline "redis tests OK"
+check "acl-dryrun-real" (Store.exec ["ACL";"DRYRUN";"default";"GET";"k"]=Resp.Bulk (Some "OK"));
+check "function-real"
+  (let bulk s = Resp.Bulk (Some s) in
+   let is_err = function Resp.Error _ -> true | _ -> false in
+   let code1 = "#!lua name=mylib1\nredis.register_function('myfunc1', function(keys, args) return 1 end)\nredis.register_function{function_name='myfunc2', callback=function(keys, args) return 2 end, flags={'no-writes'}}\n" in
+   let code2 = "#!lua name=mylib2\nredis.register_function(\"otherfunc\", function(keys, args) return 3 end)\n" in
+   Store.exec ["FUNCTION"; "FLUSH"] = Resp.Simple "OK"
+   && Store.exec ["FUNCTION"; "LIST"] = Resp.Array (Some [])
+   (* LOAD parses metadata + both register_function forms *)
+   && Store.exec ["FUNCTION"; "LOAD"; code1] = bulk "mylib1"
+   && Store.exec ["function"; "load"; code2] = bulk "mylib2"
+   (* duplicate library / duplicate function / bad metadata rejected *)
+   && is_err (Store.exec ["FUNCTION"; "LOAD"; code1])
+   && is_err (Store.exec ["FUNCTION"; "LOAD";
+                "#!lua name=mylib3\nredis.register_function('myfunc1', function() end)\n"])
+   && is_err (Store.exec ["FUNCTION"; "LOAD"; "redis.register_function('x', function() end)"])
+   && is_err (Store.exec ["FUNCTION"; "LOAD"; "#!lua\nredis.register_function('x', function() end)"])
+   && is_err (Store.exec ["FUNCTION"; "LOAD"; "#!python name=pylib\npass"])
+   && is_err (Store.exec ["FUNCTION"; "LOAD"; "#!lua name=bad-name\nredis.register_function('x', function() end)"])
+   (* LIST renders registry; LIBRARYNAME filter; WITHCODE adds code *)
+   && Store.exec ["FUNCTION"; "LIST"; "LIBRARYNAME"; "mylib1"]
+        = Resp.Array (Some [Resp.Array (Some [
+            bulk "library_name"; bulk "mylib1";
+            bulk "engine"; bulk "LUA";
+            bulk "functions";
+            Resp.Array (Some [
+              Resp.Array (Some [bulk "name"; bulk "myfunc1";
+                                bulk "description"; Resp.Bulk None;
+                                bulk "flags"; Resp.Array (Some [])]);
+              Resp.Array (Some [bulk "name"; bulk "myfunc2";
+                                bulk "description"; Resp.Bulk None;
+                                bulk "flags";
+                                Resp.Array (Some [bulk "no-writes"])]) ]) ])])
+   && (match Store.exec ["FUNCTION"; "LIST"] with
+       | Resp.Array (Some libs) -> List.length libs = 2 | _ -> false)
+   && (match Store.exec ["FUNCTION"; "LIST"; "LIBRARYNAME"; "nosuch"] with
+       | Resp.Array (Some []) -> true | _ -> false)
+   && (match Store.exec ["FUNCTION"; "LIST"; "WITHCODE";
+                          "LIBRARYNAME"; "mylib2"] with
+       | Resp.Array (Some [Resp.Array (Some fields)]) ->
+         List.mem (bulk "library_code") fields
+         && List.mem (bulk code2) fields
+       | _ -> false)
+   && is_err (Store.exec ["FUNCTION"; "LIST"; "BOGUS"])
+   (* STATS counts libraries and functions *)
+   && Store.exec ["FUNCTION"; "STATS"]
+        = Resp.Array (Some [
+            bulk "running_script"; Resp.Bulk None;
+            bulk "engines";
+            Resp.Array (Some [bulk "lua";
+              Resp.Array (Some [bulk "libraries_count"; Resp.Int 2L;
+                                bulk "functions_count"; Resp.Int 3L])]) ])
+   (* DUMP/RESTORE round-trip: APPEND dup errors, REPLACE overwrites,
+      FLUSH clears first, garbage payload rejected *)
+   && (let payload = match Store.exec ["FUNCTION"; "DUMP"] with
+         | Resp.Bulk (Some p) -> p | _ -> "" in
+       payload <> ""
+       && is_err (Store.exec ["FUNCTION"; "RESTORE"; payload])
+       && Store.exec ["FUNCTION"; "RESTORE"; payload; "REPLACE"]
+            = Resp.Simple "OK"
+       && Store.exec ["FUNCTION"; "DELETE"; "mylib1"] = Resp.Simple "OK"
+       && Store.exec ["FUNCTION"; "DELETE"; "mylib2"] = Resp.Simple "OK"
+       && Store.exec ["FUNCTION"; "RESTORE"; payload; "APPEND"]
+            = Resp.Simple "OK"
+       && (match Store.exec ["FUNCTION"; "LIST"] with
+           | Resp.Array (Some libs) -> List.length libs = 2 | _ -> false)
+       && Store.exec ["FUNCTION"; "RESTORE"; payload; "FLUSH"]
+            = Resp.Simple "OK"
+       && is_err (Store.exec ["FUNCTION"; "RESTORE"; "garbage"])
+       && is_err (Store.exec ["FUNCTION"; "RESTORE"; payload; "BOGUS"]))
+   (* REPLACE swaps code under the same library name *)
+   && Store.exec ["FUNCTION"; "LOAD"; "REPLACE";
+                  "#!lua name=mylib1\nredis.register_function('newfunc', function() end)\n"]
+        = bulk "mylib1"
+   && (match Store.exec ["FUNCTION"; "STATS"] with
+       | Resp.Array (Some [_; _; _;
+           Resp.Array (Some [_; Resp.Array (Some
+             [_; Resp.Int 2L; _; Resp.Int 2L])])]) -> true
+       | _ -> false)
+   (* DELETE missing errors; KILL is NOTBUSY; HELP lists subcommands *)
+   && is_err (Store.exec ["FUNCTION"; "DELETE"; "nosuchlib"])
+   && Store.exec ["FUNCTION"; "KILL"]
+        = Resp.Error "NOTBUSY No scripts in execution right now."
+   && (match Store.exec ["FUNCTION"; "HELP"] with
+       | Resp.Array (Some lines) -> List.length lines = 10 | _ -> false)
+   && is_err (Store.exec ["FUNCTION"])
+   && is_err (Store.exec ["FUNCTION"; "BOGUS"])
+   && is_err (Store.exec ["FUNCTION"; "FLUSH"; "BOGUS"])
+   (* FLUSH [ASYNC] empties the registry *)
+   && Store.exec ["FUNCTION"; "FLUSH"; "ASYNC"] = Resp.Simple "OK"
+   && Store.exec ["FUNCTION"; "LIST"] = Resp.Array (Some [])
+   (* category membership: scripting + slow, load also dangerous *)
+   && (let members cat = match Store.exec ["ACL"; "CAT"; cat] with
+         | Resp.Array (Some xs) ->
+           List.map (function Resp.Bulk (Some x) -> x | _ -> "?") xs
+         | _ -> [] in
+       List.mem "function|load" (members "scripting")
+       && List.mem "function|list" (members "slow")
+       && List.mem "function|load" (members "dangerous")
+       && not (List.mem "function|list" (members "dangerous"))));
+print_endline "redis tests OK"
