@@ -2357,6 +2357,66 @@ let exists_names f raw =
   in
   scan 0
 
+(* Slice-probe name set for the emit_builtins gates (compile
+   perf): the 75 gates scan ~4887 name occurrences per module,
+   and exists_names allocated a substring plus a hash probe for
+   every one, even when the declared-but-undefined set is tiny
+   (the common small-chunk case).  A slice_set stores the member
+   names in buckets keyed by a byte hash computed over the raw
+   gate string in place, so probing a gate allocates nothing;
+   scan order and short-circuit match exists_names exactly. *)
+type slice_set = { ss_buckets : string list array; ss_mask : int }
+
+let slice_hash_at raw i len =
+  let h = ref 5381 in
+  for k = i to i + len - 1 do
+    h := (!h * 33) lxor Char.code raw.[k]
+  done;
+  !h
+
+let slice_set_create hint =
+  let rec pow2 n = if n >= hint * 2 then n else pow2 (n * 2) in
+  let n = pow2 16 in
+  { ss_buckets = Array.make n []; ss_mask = n - 1 }
+
+let slice_set_add set name =
+  let b =
+    slice_hash_at name 0 (String.length name) land set.ss_mask
+  in
+  if not (List.mem name set.ss_buckets.(b)) then
+    set.ss_buckets.(b) <- name :: set.ss_buckets.(b)
+
+let slice_set_mem_at set raw i len =
+  let b = slice_hash_at raw i len land set.ss_mask in
+  let rec go = function
+    | [] -> false
+    | name :: rest ->
+        (String.length name = len
+         &&
+         let rec eq k =
+           k >= len || (name.[k] = raw.[i + k] && eq (k + 1))
+         in
+         eq 0)
+        || go rest
+  in
+  go set.ss_buckets.(b)
+
+let exists_names_slice set raw =
+  let n = String.length raw in
+  let is_sep c = c = ' ' || c = '\n' in
+  let rec scan i =
+    if i >= n then false
+    else if is_sep raw.[i] then scan (i + 1)
+    else begin
+      let rec stop j =
+        if j < n && not (is_sep raw.[j]) then stop (j + 1) else j
+      in
+      let j = stop i in
+      slice_set_mem_at set raw i (j - i) || scan j
+    end
+  in
+  scan 0
+
 (* Tuple tables as raw strings, one tuple per line, space
    separated fields (names [a-z0-9_], non-negative ints, bool
    0/1, extra [a-z]: no field needs escaping).  The four tables
@@ -5081,8 +5141,10 @@ let emit_builtins ~link ~mode m buf =
      thousands of times by builtin gating, and linear scans over
      sigs/insts made emit quadratic in program size (compile
      perf, komodo 64049) *)
-  let declared_set = Hashtbl.create 1024 in
-  let defined_set = Hashtbl.create 1024 in
+  let nsigs = List.length m.sigs in
+  let set_hint = max 16 (min 8192 nsigs) in
+  let declared_set = Hashtbl.create set_hint in
+  let defined_set = Hashtbl.create set_hint in
   List.iter
     (fun s ->
        Hashtbl.replace declared_set s.fname ();
@@ -5093,7 +5155,7 @@ let emit_builtins ~link ~mode m buf =
      skip the O(insts) scan *)
   let called_set =
     lazy
-      (let t = Hashtbl.create 1024 in
+      (let t = Hashtbl.create set_hint in
        Array.iter
          (fun inst ->
             match inst.body with
@@ -5111,18 +5173,26 @@ let emit_builtins ~link ~mode m buf =
   in
   let declared name = Hashtbl.mem declared_set name in
   let called name = Hashtbl.mem (Lazy.force called_set) name in
-  (* declared-but-not-defined names: the 65 exists_names gates with
-     this predicate short-circuit to false when the set is empty,
-     and probe this set directly otherwise *)
-  let need_set = Hashtbl.create 256 in
+  (* declared / declared-but-not-defined slice sets: the ~74
+     exists_undef / exists_declared gates probe these in place
+     over their raw name strings, allocating no substring per
+     gate name (compile perf).  The undef gates still
+     short-circuit to false when the need set is empty. *)
+  let declared_slice = slice_set_create (Hashtbl.length declared_set) in
+  let need_slice = slice_set_create (Hashtbl.length declared_set) in
+  let need_count = ref 0 in
   Hashtbl.iter
     (fun name () ->
-       if not (defined name) then Hashtbl.replace need_set name ())
+       slice_set_add declared_slice name;
+       if not (defined name) then begin
+         incr need_count;
+         slice_set_add need_slice name
+       end)
     declared_set;
   let exists_undef raw =
-    Hashtbl.length need_set > 0
-    && exists_names (fun n -> Hashtbl.mem need_set n) raw
+    !need_count > 0 && exists_names_slice need_slice raw
   in
+  let exists_declared raw = exists_names_slice declared_slice raw in
   (* one pass over sigs for every prefix gate that used to rescan
      the whole table (34 List.exists scans, the http_server v2
      predicate alone repeated 19 times).  Prefix strings and the
@@ -5227,7 +5297,11 @@ let emit_builtins ~link ~mode m buf =
     m.sigs;
   let has_main = !gate_has_main in
   let thr_mode =
-    List.exists declared [ "sa_thr_create"; "sa_thr_join"; "sa_thr_detach"; "sa_thr_exit"; "sa_thr_self_id"; "sa_thr_yield"; "sa_thr_tls_get"; "sa_thr_tls_set"; "sa_thr_after_fork_child"; "sa_thr_mutex_init"; "sa_thr_mutex_lock"; "sa_thr_mutex_try_lock"; "sa_thr_mutex_unlock"; "sa_thr_mutex_owner"; "sa_thr_cond_init"; "sa_thr_cond_wait"; "sa_thr_cond_signal"; "sa_thr_cond_broadcast"; "sa_unix_fork" ]
+    exists_declared {|sa_thr_create sa_thr_join sa_thr_detach sa_thr_exit sa_thr_self_id
+sa_thr_yield sa_thr_tls_get sa_thr_tls_set sa_thr_after_fork_child
+sa_thr_mutex_init sa_thr_mutex_lock sa_thr_mutex_try_lock
+sa_thr_mutex_unlock sa_thr_mutex_owner sa_thr_cond_init sa_thr_cond_wait
+sa_thr_cond_signal sa_thr_cond_broadcast sa_unix_fork|}
   in
   let b = buf in
   (* Static template runs below are merged into single raw-string
@@ -5819,156 +5893,156 @@ let emit_builtins ~link ~mode m buf =
   (* ---- wide copy core: 8/16/32B tiers with overlapping tail,
      32B loop above, rep only for large memmove overlap.
      Clobbers rax rcx r8 r9 xmm0 xmm1; returns dst in rax. ---- *)
-  if List.exists declared [ "memcpy"; "memmove"; "memset"; "sa_mem_copy"; "sa_mem_copy_nonoverlapping"; "sa_mem_set" ] then begin
-    e ".Lwide_memcpy:";
-    e "    mov rax, rdi";
-    e "    cmp rdx, 32";
-    e "    jae .Lwcp_big";
-    e "    cmp rdx, 16";
-    e "    jae .Lwcp_16";
-    e "    cmp rdx, 8";
-    e "    jae .Lwcp_8";
-    e "    cmp rdx, 4";
-    e "    jae .Lwcp_4";
-    e "    test rdx, rdx";
-    e "    jz .Lwcp_done";
-    e "    movzx r8d, byte ptr [rsi]";
-    e "    movzx r9d, byte ptr [rsi+rdx-1]";
-    e "    cmp rdx, 3";
-    e "    jne .Lwcp_small_store";
-    e "    movzx ecx, byte ptr [rsi+1]";
-    e "    mov byte ptr [rdi+1], cl";
-    e ".Lwcp_small_store:";
-    e "    mov byte ptr [rdi], r8b";
-    e "    mov byte ptr [rdi+rdx-1], r9b";
-    e ".Lwcp_done:";
-    e "    ret";
-    e ".Lwcp_4:";
-    e "    mov r8d, dword ptr [rsi]";
-    e "    mov r9d, dword ptr [rsi+rdx-4]";
-    e "    mov dword ptr [rdi], r8d";
-    e "    mov dword ptr [rdi+rdx-4], r9d";
-    e "    ret";
-    e ".Lwcp_8:";
-    e "    mov r8, qword ptr [rsi]";
-    e "    mov r9, qword ptr [rsi+rdx-8]";
-    e "    mov qword ptr [rdi], r8";
-    e "    mov qword ptr [rdi+rdx-8], r9";
-    e "    ret";
-    e ".Lwcp_16:";
-    e "    movups xmm0, [rsi]";
-    e "    movups xmm1, [rsi+rdx-16]";
-    e "    movups [rdi], xmm0";
-    e "    movups [rdi+rdx-16], xmm1";
-    e "    ret";
-    e ".Lwcp_big:";
-    e "    lea r8, [rdx-32]";
-    e "    xor ecx, ecx";
-    e ".Lwcp_loop:";
-    e "    movups xmm0, [rsi+rcx]";
-    e "    movups xmm1, [rsi+rcx+16]";
-    e "    movups [rdi+rcx], xmm0";
-    e "    movups [rdi+rcx+16], xmm1";
-    e "    add rcx, 32";
-    e "    cmp rcx, r8";
-    e "    jb .Lwcp_loop";
-    e "    movups xmm0, [rsi+rdx-32]";
-    e "    movups xmm1, [rsi+rdx-16]";
-    e "    movups [rdi+rdx-32], xmm0";
-    e "    movups [rdi+rdx-16], xmm1";
-    e "    ret";
-    e ".Lwide_memset:";
-    e "    mov r9, rdi";
-    e "    movzx eax, sil";
-    e "    movabs rcx, 0x0101010101010101";
-    e "    imul rax, rcx";
-    e "    cmp rdx, 32";
-    e "    jae .Lwset_big";
-    e "    cmp rdx, 16";
-    e "    jae .Lwset_16";
-    e "    cmp rdx, 8";
-    e "    jae .Lwset_8";
-    e "    cmp rdx, 4";
-    e "    jae .Lwset_4";
-    e "    test rdx, rdx";
-    e "    jz .Lwset_done";
-    e "    mov byte ptr [rdi], al";
-    e "    cmp rdx, 3";
-    e "    jne .Lwset_tail1";
-    e "    mov byte ptr [rdi+1], al";
-    e ".Lwset_tail1:";
-    e "    mov byte ptr [rdi+rdx-1], al";
-    e ".Lwset_done:";
-    e "    mov rax, r9";
-    e "    ret";
-    e ".Lwset_4:";
-    e "    mov dword ptr [rdi], eax";
-    e "    mov dword ptr [rdi+rdx-4], eax";
-    e "    mov rax, r9";
-    e "    ret";
-    e ".Lwset_8:";
-    e "    mov qword ptr [rdi], rax";
-    e "    mov qword ptr [rdi+rdx-8], rax";
-    e "    mov rax, r9";
-    e "    ret";
-    e ".Lwset_16:";
-    e "    mov qword ptr [rdi], rax";
-    e "    mov qword ptr [rdi+8], rax";
-    e "    mov qword ptr [rdi+rdx-16], rax";
-    e "    mov qword ptr [rdi+rdx-8], rax";
-    e "    mov rax, r9";
-    e "    ret";
-    e ".Lwset_big:";
-    e "    lea r8, [rdx-32]";
-    e "    xor ecx, ecx";
-    e ".Lwset_loop:";
-    e "    mov qword ptr [rdi+rcx], rax";
-    e "    mov qword ptr [rdi+rcx+8], rax";
-    e "    mov qword ptr [rdi+rcx+16], rax";
-    e "    mov qword ptr [rdi+rcx+24], rax";
-    e "    add rcx, 32";
-    e "    cmp rcx, r8";
-    e "    jb .Lwset_loop";
-    e "    mov qword ptr [rdi+rdx-32], rax";
-    e "    mov qword ptr [rdi+rdx-24], rax";
-    e "    mov qword ptr [rdi+rdx-16], rax";
-    e "    mov qword ptr [rdi+rdx-8], rax";
-    e "    mov rax, r9";
-    e "    ret";
-    e ".Lwide_memmove:";
-    e "    cmp rdi, rsi";
-    e "    je .Lwmove_same";
-    e "    jb .Lwmove_fwd_check";
-    e "    lea r8, [rsi+rdx]";
-    e "    cmp rdi, r8";
-    e "    jae .Lwide_memcpy";
-    e "    jmp .Lwmove_overlap";
-    e ".Lwmove_fwd_check:";
-    e "    lea r8, [rdi+rdx]";
-    e "    cmp rsi, r8";
-    e "    jae .Lwide_memcpy";
-    e ".Lwmove_overlap:";
-    e "    cmp rdx, 32";
-    e "    ja .Lwmove_rep";
-    e "    jmp .Lwide_memcpy";
-    e ".Lwmove_rep:";
-    e "    mov rax, rdi";
-    e "    mov rcx, rdx";
-    e "    cmp rdi, rsi";
-    e "    jb .Lwmove_rep_fwd";
-    e "    std";
-    e "    lea rdi, [rdi+rcx-1]";
-    e "    lea rsi, [rsi+rcx-1]";
-    e "    rep movsb";
-    e "    cld";
-    e "    ret";
-    e ".Lwmove_rep_fwd:";
-    e "    cld";
-    e "    rep movsb";
-    e "    ret";
-    e ".Lwmove_same:";
-    e "    mov rax, rdi";
-    e "    ret";
+  if exists_declared {|memcpy memmove memset sa_mem_copy sa_mem_copy_nonoverlapping sa_mem_set|} then begin
+    e {|.Lwide_memcpy:
+    mov rax, rdi
+    cmp rdx, 32
+    jae .Lwcp_big
+    cmp rdx, 16
+    jae .Lwcp_16
+    cmp rdx, 8
+    jae .Lwcp_8
+    cmp rdx, 4
+    jae .Lwcp_4
+    test rdx, rdx
+    jz .Lwcp_done
+    movzx r8d, byte ptr [rsi]
+    movzx r9d, byte ptr [rsi+rdx-1]
+    cmp rdx, 3
+    jne .Lwcp_small_store
+    movzx ecx, byte ptr [rsi+1]
+    mov byte ptr [rdi+1], cl
+.Lwcp_small_store:
+    mov byte ptr [rdi], r8b
+    mov byte ptr [rdi+rdx-1], r9b
+.Lwcp_done:
+    ret
+.Lwcp_4:
+    mov r8d, dword ptr [rsi]
+    mov r9d, dword ptr [rsi+rdx-4]
+    mov dword ptr [rdi], r8d
+    mov dword ptr [rdi+rdx-4], r9d
+    ret
+.Lwcp_8:
+    mov r8, qword ptr [rsi]
+    mov r9, qword ptr [rsi+rdx-8]
+    mov qword ptr [rdi], r8
+    mov qword ptr [rdi+rdx-8], r9
+    ret
+.Lwcp_16:
+    movups xmm0, [rsi]
+    movups xmm1, [rsi+rdx-16]
+    movups [rdi], xmm0
+    movups [rdi+rdx-16], xmm1
+    ret
+.Lwcp_big:
+    lea r8, [rdx-32]
+    xor ecx, ecx
+.Lwcp_loop:
+    movups xmm0, [rsi+rcx]
+    movups xmm1, [rsi+rcx+16]
+    movups [rdi+rcx], xmm0
+    movups [rdi+rcx+16], xmm1
+    add rcx, 32
+    cmp rcx, r8
+    jb .Lwcp_loop
+    movups xmm0, [rsi+rdx-32]
+    movups xmm1, [rsi+rdx-16]
+    movups [rdi+rdx-32], xmm0
+    movups [rdi+rdx-16], xmm1
+    ret
+.Lwide_memset:
+    mov r9, rdi
+    movzx eax, sil
+    movabs rcx, 0x0101010101010101
+    imul rax, rcx
+    cmp rdx, 32
+    jae .Lwset_big
+    cmp rdx, 16
+    jae .Lwset_16
+    cmp rdx, 8
+    jae .Lwset_8
+    cmp rdx, 4
+    jae .Lwset_4
+    test rdx, rdx
+    jz .Lwset_done
+    mov byte ptr [rdi], al
+    cmp rdx, 3
+    jne .Lwset_tail1
+    mov byte ptr [rdi+1], al
+.Lwset_tail1:
+    mov byte ptr [rdi+rdx-1], al
+.Lwset_done:
+    mov rax, r9
+    ret
+.Lwset_4:
+    mov dword ptr [rdi], eax
+    mov dword ptr [rdi+rdx-4], eax
+    mov rax, r9
+    ret
+.Lwset_8:
+    mov qword ptr [rdi], rax
+    mov qword ptr [rdi+rdx-8], rax
+    mov rax, r9
+    ret
+.Lwset_16:
+    mov qword ptr [rdi], rax
+    mov qword ptr [rdi+8], rax
+    mov qword ptr [rdi+rdx-16], rax
+    mov qword ptr [rdi+rdx-8], rax
+    mov rax, r9
+    ret
+.Lwset_big:
+    lea r8, [rdx-32]
+    xor ecx, ecx
+.Lwset_loop:
+    mov qword ptr [rdi+rcx], rax
+    mov qword ptr [rdi+rcx+8], rax
+    mov qword ptr [rdi+rcx+16], rax
+    mov qword ptr [rdi+rcx+24], rax
+    add rcx, 32
+    cmp rcx, r8
+    jb .Lwset_loop
+    mov qword ptr [rdi+rdx-32], rax
+    mov qword ptr [rdi+rdx-24], rax
+    mov qword ptr [rdi+rdx-16], rax
+    mov qword ptr [rdi+rdx-8], rax
+    mov rax, r9
+    ret
+.Lwide_memmove:
+    cmp rdi, rsi
+    je .Lwmove_same
+    jb .Lwmove_fwd_check
+    lea r8, [rsi+rdx]
+    cmp rdi, r8
+    jae .Lwide_memcpy
+    jmp .Lwmove_overlap
+.Lwmove_fwd_check:
+    lea r8, [rdi+rdx]
+    cmp rsi, r8
+    jae .Lwide_memcpy
+.Lwmove_overlap:
+    cmp rdx, 32
+    ja .Lwmove_rep
+    jmp .Lwide_memcpy
+.Lwmove_rep:
+    mov rax, rdi
+    mov rcx, rdx
+    cmp rdi, rsi
+    jb .Lwmove_rep_fwd
+    std
+    lea rdi, [rdi+rcx-1]
+    lea rsi, [rsi+rcx-1]
+    rep movsb
+    cld
+    ret
+.Lwmove_rep_fwd:
+    cld
+    rep movsb
+    ret
+.Lwmove_same:
+    mov rax, rdi
+    ret|};
   end;
   if not dynamic && declared "memcpy" && not (defined "memcpy") then begin
     e "memcpy:";
@@ -6176,7 +6250,7 @@ let emit_builtins ~link ~mode m buf =
     e "    sqrtsd xmm0, xmm0";
     e "    ret"
   end;
-  if List.exists declared [ "sa_math_exp"; "sa_math_sinh"; "sa_math_cosh"; "sa_math_tanh"; "sa_math_expm1" ]
+  if exists_declared {|sa_math_exp sa_math_sinh sa_math_cosh sa_math_tanh sa_math_expm1|}
   then begin
     (* e^x = 2^(x*log2 e); split exponent into int+frac for f2xm1/fscale *)
     e ".Lsa_math_exp_core:";
@@ -7106,7 +7180,7 @@ let emit_builtins ~link ~mode m buf =
     emit_table ".Luni_compat_pool" Unicode_data.uni_compat_pool;
     emit_table ".Luni_compose_tab_data" Unicode_data.uni_compose_entries
   end;
-  if exists_names (fun n -> declared n) {|sa_std_http2_get_packed_settings sa_std_http2_client_request
+  if exists_declared {|sa_std_http2_get_packed_settings sa_std_http2_client_request
 sa_std_http2_client_request_with_settings
 sa_std_http2_perform_server_handshake sa_http_client_sse_turn
 sa_http_client_sse_turn_ex sa_json_parse sa_json_kind sa_json_object_get
@@ -9956,7 +10030,7 @@ sa_json_writer_finish_buffer sa_json_writer_free|} then begin
     e "    ret";
     end;
   end;
-  if exists_names (fun n -> declared n) {|sa_json_writer_new sa_json_writer_begin_object
+  if exists_declared {|sa_json_writer_new sa_json_writer_begin_object
 sa_json_writer_begin_array sa_json_writer_end_object
 sa_json_writer_end_array sa_json_writer_object_field
 sa_json_writer_field_string sa_json_writer_field_bool
@@ -69824,7 +69898,7 @@ sa_setitimer sa_getitimer|}
      declared "sa_fmt_f64_shortest" || declared "sa_fmt_f64_shortest_into" ||
      declared "sa_http_client_sse_turn" || declared "sa_http_client_sse_turn_ex" ||
      (declared "sa_std_http2_get_packed_settings" || declared "sa_std_http2_client_request" || declared "sa_std_http2_client_request_with_settings") || declared "sa_std_http2_perform_server_handshake" ||
-     ((exists_names (fun n -> declared n) {|sa_json_parse sa_json_kind sa_json_object_get sa_json_array_get
+     ((exists_declared {|sa_json_parse sa_json_kind sa_json_object_get sa_json_array_get
 sa_json_object_key_at sa_json_object_get_string sa_json_object_get_bool
 sa_json_as_bool sa_json_object_get_i64 sa_json_as_i64
 sa_json_object_get_f64 sa_json_as_f64 sa_json_object_set_string
@@ -69843,7 +69917,7 @@ sa_json_writer_field_null sa_json_writer_field_node
 sa_json_writer_write_bool sa_json_writer_write_i64
 sa_json_writer_write_f64 sa_json_writer_write_string
 sa_json_writer_write_null sa_json_writer_write_node
-sa_json_writer_finish sa_json_writer_finish_buffer sa_json_writer_free|}) || (exists_names (fun n -> declared n) {|sa_toml_parse sa_toml_free sa_toml_last_error sa_toml_kind
+sa_json_writer_finish sa_json_writer_finish_buffer sa_json_writer_free|}) || (exists_declared {|sa_toml_parse sa_toml_free sa_toml_last_error sa_toml_kind
 sa_toml_get_string sa_toml_get_datetime sa_toml_get_i64 sa_toml_get_f64
 sa_toml_get_bool sa_toml_array_len sa_toml_table_len
 sa_toml_array_get_string sa_toml_array_get_i64 sa_toml_new
@@ -69942,7 +70016,7 @@ sa_toml_array_push_table sa_toml_stringify|}) || declared "sa_yaml_stringify" ||
     e "    add rsp, 128";
     e "    ret"
   end;
-  if declared "sa_fmt_f64_shortest" || declared "sa_fmt_f64_shortest_into" || (declared "sa_std_http2_get_packed_settings" || declared "sa_std_http2_client_request" || declared "sa_std_http2_client_request_with_settings") || declared "sa_std_http2_perform_server_handshake" || declared "sa_http_client_sse_turn" || declared "sa_http_client_sse_turn_ex" || ((exists_names (fun n -> declared n) {|sa_json_parse sa_json_kind sa_json_object_get sa_json_array_get
+  if declared "sa_fmt_f64_shortest" || declared "sa_fmt_f64_shortest_into" || (declared "sa_std_http2_get_packed_settings" || declared "sa_std_http2_client_request" || declared "sa_std_http2_client_request_with_settings") || declared "sa_std_http2_perform_server_handshake" || declared "sa_http_client_sse_turn" || declared "sa_http_client_sse_turn_ex" || ((exists_declared {|sa_json_parse sa_json_kind sa_json_object_get sa_json_array_get
 sa_json_object_key_at sa_json_object_get_string sa_json_object_get_bool
 sa_json_as_bool sa_json_object_get_i64 sa_json_as_i64
 sa_json_object_get_f64 sa_json_as_f64 sa_json_object_set_string
@@ -69961,7 +70035,7 @@ sa_json_writer_field_null sa_json_writer_field_node
 sa_json_writer_write_bool sa_json_writer_write_i64
 sa_json_writer_write_f64 sa_json_writer_write_string
 sa_json_writer_write_null sa_json_writer_write_node
-sa_json_writer_finish sa_json_writer_finish_buffer sa_json_writer_free|}) || (exists_names (fun n -> declared n) {|sa_toml_parse sa_toml_free sa_toml_last_error sa_toml_kind
+sa_json_writer_finish sa_json_writer_finish_buffer sa_json_writer_free|}) || (exists_declared {|sa_toml_parse sa_toml_free sa_toml_last_error sa_toml_kind
 sa_toml_get_string sa_toml_get_datetime sa_toml_get_i64 sa_toml_get_f64
 sa_toml_get_bool sa_toml_array_len sa_toml_table_len
 sa_toml_array_get_string sa_toml_array_get_i64 sa_toml_new
