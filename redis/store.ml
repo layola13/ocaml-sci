@@ -4025,8 +4025,27 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
  | "INCR"::_, _::k::_ ->
    if exists k && not (Hashtbl.mem tbl k) then Resp.Error wrong else (match (match Hashtbl.find_opt tbl k with None->Some 0L|Some v->Int64.of_string_opt v) with None->Resp.Error "ERR value is not an integer or out of range"|Some cur->if cur=Int64.max_int then Resp.Error "ERR increment or decrement would overflow" else let nv=Int64.add cur 1L in Hashtbl.replace tbl k (Int64.to_string nv); Resp.Int nv)
  | "TYPE"::_, _::k::_ -> Resp.Simple (if Hashtbl.mem tbl k || Hashtbl.mem hlls k then "string" else if Hashtbl.mem hashes k then "hash" else if Hashtbl.mem lists k then "list" else if Hashtbl.mem sets k then "set" else if Hashtbl.mem zsets k then "zset" else if Hashtbl.mem streams k then "stream" else "none")
- | "HSET"::_, _::k::rest -> let h = match Hashtbl.find_opt hashes k with Some h -> h | None -> let h = Hashtbl.create 16 in Hashtbl.replace hashes k h; h in let rec go n = function f::v::t -> let isnew = not (Hashtbl.mem h f) in Hashtbl.replace h f v; Hashtbl.remove hexpiry (k,f); go (n + if isnew then 1 else 0) t | _ -> n in Resp.Int (Int64.of_int (go 0 rest))
- | "HGET"::_, _::k::f::_ -> Resp.Bulk (match Hashtbl.find_opt hashes k with Some h->Hashtbl.find_opt h f|None->None)
+ | "HSET"::_, _::k::rest ->
+   if rest = [] || List.length rest mod 2 = 1 then
+     Resp.Error "ERR wrong number of arguments for 'hset' command"
+   else if exists k && not (Hashtbl.mem hashes k) then Resp.Error wrong
+   else
+     let h = match Hashtbl.find_opt hashes k with
+       | Some h -> h
+       | None -> let h = Hashtbl.create 16 in Hashtbl.replace hashes k h; h in
+     let rec go n = function
+       | f::v::t ->
+         let isnew = not (Hashtbl.mem h f) in
+         Hashtbl.replace h f v; Hashtbl.remove hexpiry (k,f);
+         go (n + if isnew then 1 else 0) t
+       | _ -> n in
+     Resp.Int (Int64.of_int (go 0 rest))
+ | "HSET"::_, _ -> Resp.Error "ERR wrong number of arguments for 'hset' command"
+ | "HGET"::_, [_;k;f] ->
+   (match Hashtbl.find_opt hashes k with
+    | Some h -> Resp.Bulk (Hashtbl.find_opt h f)
+    | None -> if exists k then Resp.Error wrong else Resp.Bulk None)
+ | "HGET"::_, _ -> Resp.Error "ERR wrong number of arguments for 'hget' command"
  | "LPUSH"::_, _::k::vs ->
    if vs=[] then Resp.Error "ERR wrong number of arguments for 'lpush' command"
    else if exists k && not (Hashtbl.mem lists k) then Resp.Error wrong
