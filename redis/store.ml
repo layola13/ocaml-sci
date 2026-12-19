@@ -4106,7 +4106,18 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
             if Hashtbl.length h=0 then remove_all k;
             Resp.Array (Some (List.map (fun v->Resp.Bulk (Some v)) popped))))
     | _ -> Resp.Error "ERR syntax error")
- | "ZADD"::_, _::k::sc::m::_ -> let h=match Hashtbl.find_opt zsets k with Some h->h|None->let h=Hashtbl.create 16 in Hashtbl.replace zsets k h;h in let isnew=not(Hashtbl.mem h m) in Hashtbl.replace h m (float_of_string sc); Resp.Int (if isnew then 1L else 0L)
+ | "ZADD"::_, _::k::rest ->
+   let rec opts nx xx ch incr gt lt = function []->(nx,xx,ch,incr,gt,lt,[])|x::r->(match String.uppercase_ascii x with "NX"->opts true xx ch incr gt lt r|"XX"->opts nx true ch incr gt lt r|"CH"->opts nx xx true incr gt lt r|"INCR"->opts nx xx ch true gt lt r|"GT"->opts nx xx ch incr true lt r|"LT"->opts nx xx ch incr gt true r|_->(nx,xx,ch,incr,gt,lt,x::r)) in
+   let nx,xx,ch,incr,gt,lt,pairs=opts false false false false false false rest in
+   if pairs=[]||List.length pairs mod 2=1||(incr&&List.length pairs<>2)||(nx&&xx) then Resp.Error "ERR syntax error" else
+   let parsed=let rec p=function []->Some []|sc::m::r->(match float_of_string_opt sc,p r with Some f,Some t->Some ((f,m)::t)|_->None)|_->None in p pairs in
+   (match parsed with None->Resp.Error "ERR value is not a valid float"|Some items->
+   if exists k&&not (Hashtbl.mem zsets k) then Resp.Error wrong else
+   let h=match Hashtbl.find_opt zsets k with Some h->h|None->let h=Hashtbl.create 16 in Hashtbl.replace zsets k h;h in
+   let added=ref 0 and changed=ref 0 and incr_res=ref None in
+   List.iter (fun (sc,m)->let old=Hashtbl.find_opt h m in let nv=if incr then (match old with Some o->o+.sc|None->sc) else sc in let ok=match old with None->not xx|Some o->not nx&& (not gt||nv>o)&&(not lt||nv<o) in if ok then (Hashtbl.replace h m nv; incr_res:=Some nv; if old=None then (added:=!added+1;changed:=!changed+1) else if old<>Some nv then changed:=!changed+1)) items;
+   if Hashtbl.length h=0 then remove_all k;
+   if incr then (match !incr_res with Some v->Resp.Bulk (Some (Printf.sprintf "%.17g" v))|None->Resp.Bulk None) else Resp.Int (Int64.of_int (if ch then !changed else !added)))
  | "ZSCORE"::_, _::k::m::_ -> Resp.Bulk (match Hashtbl.find_opt zsets k with Some h->(match Hashtbl.find_opt h m with Some f->Some (Printf.sprintf "%g" f)|None->None)|None->None)
  | "ZREM"::_, _::k::ms -> Resp.Int (Int64.of_int (match Hashtbl.find_opt zsets k with Some h->let n=List.fold_left (fun a m->if Hashtbl.mem h m then (Hashtbl.remove h m;a+1) else a) 0 ms in if Hashtbl.length h=0 then remove_all k; n|None->0))
  | "DECR"::_, _::k::_ -> let cur=match Hashtbl.find_opt tbl k with None->0L|Some v->(try Int64.of_string v with _->0L) in let nv=Int64.sub cur 1L in Hashtbl.replace tbl k (Int64.to_string nv); Resp.Int nv

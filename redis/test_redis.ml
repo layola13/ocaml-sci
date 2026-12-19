@@ -3160,4 +3160,4 @@ check "bzmpop-command-table"
        List.for_all (fun cat -> List.mem "bzmpop" (members cat))
          ["write"; "sortedset"; "blocking"; "slow"]
        && not (List.mem "bzmpop" (members "read"))));
-print_endline "redis tests OK"
+check "zadd-multi" (Store.exec ["ZADD";"zam";"1";"a";"2";"b";"3";"c"]=Resp.Int 3L && Store.exec ["ZCARD";"zam"]=Resp.Int 3L && Store.exec ["ZADD";"zam";"NX";"9";"a";"4";"d"]=Resp.Int 1L && Store.exec ["ZSCORE";"zam";"a"]=Resp.Bulk (Some "1"));print_endline "redis tests OK"
