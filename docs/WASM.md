@@ -2014,3 +2014,22 @@ memchr 试形（扫过行尾）637ms 撤回
 705,535B 哈希不变。普查 1942/1942，
 test_wasm 76/76，缺口 0。契约项
 仍等裁决。详见 RESULT-WASM-UNIT115.md。
+
+## unit116 classify 热点
+
+定价 si_check 墙 52.3ms，classify
+31.4ms/15,892 行（profile 口径）：body
+12.7（assign_call 8.3、assign_op 3.1、
+direct 1.3）、find_assign 4.3、fold
+1.0，余约 13ms 多为 profile 每行 4 次
+gettimeofday 膨胀。落地：classify_line_go
+首字分派（si -1.3%）、assign/call 微
+门控、find_assignment 辅助顶层化去
+闭包+ref（vs 前节 -1.9%）、parse_call_args
+状态传递扫描（-0.3%）。累计交错 A/B
+中位21 si_check 约 -3.4%（含噪声
+披露）。探针 dump-ir/报错逐字同，
+examples186 705,535B 哈希不变。普查
+1942/1942，test_wasm 76/76，缺口 0。
+契约项仍等裁决。详见
+RESULT-WASM-UNIT116.md。
