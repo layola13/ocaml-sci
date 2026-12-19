@@ -1593,7 +1593,7 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
       OCaml analogue is a full major collection plus heap compaction,
       which releases free heap chunks.  Live data is untouched. *)
    Gc.compact (); Resp.Simple "OK"
- | "MEMORY"::"HELP"::_, [_;_] -> Resp.Array (Some (List.map (fun s->Resp.Bulk (Some s)) ["MEMORY <subcommand> [<arg> ...]. Subcommands are:";"DOCTOR";"HELP";"MALLOC-STATS";"PURGE";"STATS";"USAGE <key> [SAMPLES <count>]"]))
+ | "MEMORY"::"HELP"::_, [_;_] -> Resp.Array (Some (List.map (fun s->Resp.Bulk (Some s)) ["MEMORY <subcommand> [<arg> ...]. Subcommands are:";"DOCTOR\n    Return a memory problems report.";"HELP\n    Return this help.";"MALLOC-STATS\n    Return allocator internal stats.";"PURGE\n    Ask the allocator to release free memory.";"STATS\n    Return memory usage details.";"USAGE <key> [SAMPLES <count>]\n    Return the memory usage in bytes of a key."]))
  | "MEMORY"::_, _ -> Resp.Error "ERR syntax error"
  | "SLOWLOG"::_, _ -> Resp.Array (Some [])
  | "CONFIG"::"GET"::_, _::_::pat::[] ->
