@@ -1739,7 +1739,32 @@ let parse_call_rhs ctx rhs ~file ~lineno =
     done;
     !i
   in
-  let (open_idx, close) = scan start false true 0 (-1) in
+  let (open_idx, close) =
+    (* unit 123: no quote anywhere -> in_q never set, esc only
+       swallows the char at [start]; paren matching is memchr
+       jumps between '(' / ')' (depth semantics identical,
+       ')' before open ignored as in scan) *)
+    if String.index_opt rhs '"' = None then begin
+      match (if start + 1 > n then None
+             else String.index_from_opt rhs (start + 1) '(') with
+      | None -> (-1, None)
+      | Some open_idx ->
+          let rec jump i depth =
+            match String.index_from_opt rhs i '(',
+                  String.index_from_opt rhs i ')' with
+            | None, None -> None
+            | Some _, None -> None
+            | None, Some c ->
+                if depth = 1 then Some c else jump (c + 1) (depth - 1)
+            | Some o, Some c ->
+                if o < c then jump (o + 1) (depth + 1)
+                else if depth = 1 then Some c
+                else jump (c + 1) (depth - 1)
+          in
+          (open_idx, jump (open_idx + 1) 1)
+    end
+    else scan start false true 0 (-1)
+  in
   if open_idx < 0 then
     trap_at Trap.Forbidden_syntax ~file ~lineno
       ~msg:"call requires an argument list" ();
