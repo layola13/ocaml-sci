@@ -450,10 +450,21 @@ let rec collect_file_into ctx acc ~sidecar path =
       end
       else read_file_lines canon
     in
-    List.iter
-      (fun ln ->
+    (* unit 130: tail walk + first-char gate (was List.iter
+       closure + is_import_line call per line; a line whose
+       first byte is neither ws nor '@' cannot be an import,
+       exactly is_import_line's fast path).  Profile timing
+       now covers only gated lines. *)
+    let rec walk_lines = function
+      | [] -> ()
+      | ln :: rest_lines ->
          let is_imp =
-           if prof_on then begin
+           if ln.len > 0
+              && (match String.unsafe_get ln.src ln.off with
+                  | ' ' | '\t' | '\n' | '\r' | '\012' | '@' -> false
+                  | _ -> true)
+           then false
+           else if prof_on then begin
              let t0 = Unix.gettimeofday () in
              let r = is_import_line ln in
              tm_import_scan := !tm_import_scan +. (Unix.gettimeofday () -. t0);
@@ -478,8 +489,10 @@ let rec collect_file_into ctx acc ~sidecar path =
            in
            collect_file_into ctx acc ~sidecar:false resolved
          end
-         else acc := ln :: !acc)
-      raw;
+         else acc := ln :: !acc;
+         walk_lines rest_lines
+    in
+    walk_lines raw;
     Hashtbl.remove ctx.visiting canon;
     Hashtbl.replace ctx.seen canon true
   end
@@ -952,7 +965,17 @@ let collect_macros ctx lines =
   (* unit 123: no actual [MACRO] opener -> identity (was:
      bracket-led pre-scan, then cons+rev walk of the whole
      file even when no opener exists) *)
-  if not (List.exists (fun ln -> bracket_kind ln = 1) lines) then
+  (* unit 130: first-char gate before bracket_kind (opener/end
+     lines start with '[' or ws; other lines are kind 0) *)
+  let maybe_bracket ln =
+    ln.len > 0
+    && (match String.unsafe_get ln.src ln.off with
+        | '[' | ' ' | '\012' | '\n' | '\r' | '\t' -> true
+        | _ -> false)
+  in
+  if not (List.exists
+            (fun ln -> maybe_bracket ln && bracket_kind ln = 1)
+            lines) then
     lines
   else begin
   (* unit 126: list walk (was unit 124 array in-place
@@ -963,7 +986,7 @@ let collect_macros ctx lines =
   let rec walk acc = function
     | [] -> List.rev acc
     | ln :: rest ->
-        if bracket_kind ln = 1 then begin
+        if maybe_bracket ln && bracket_kind ln = 1 then begin
           if prof_on then incr cnt_cm_macros;
           match parse_macro_opener ln with
           | None ->
@@ -978,7 +1001,9 @@ let collect_macros ctx lines =
                       ~msg:"unterminated [MACRO] (missing [END_MACRO])"
                       ()
                 | bl :: tl ->
-                    let bk = bracket_kind bl in
+                    let bk =
+                      if maybe_bracket bl then bracket_kind bl else 0
+                    in
                     if bk = 2 then (List.rev body_rev, tl)
                     else if bk = 1 then
                       trap_at Trap.Forbidden_syntax ~file:bl.file
