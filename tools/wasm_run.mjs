@@ -930,12 +930,15 @@ const loadPure = () => {
   });
 };
 let netLoaded = false;
+let netEnv = null; // unit 100c: lazy family-chunk proxy
 const loadNet = () => {
   if (netLoaded) return;
   netLoaded = true;
   const { makeNetEnv } = require("./wasm_net_host.mjs");
   tPhase("load-net");
-  Object.assign(envTarget, makeNetEnv({
+  // unit 100c: keep the lazy proxy separate (Object.assign would
+  // enumerate and compile every family chunk)
+  netEnv = makeNetEnv({
     memBytes, memStr, hostAlloc, storeU64, storeU32,
     loadU64,
     allocHandle: () => nextHandle++,
@@ -950,7 +953,7 @@ const loadNet = () => {
       memU8().set(buf, Number(ptr)),
     stdoutWrite: (text) => process.stdout.write(text),
     fsFiles, FS,
-  }));
+  });
 };
 const NET_NAME = /^(sa_http_|sa_net_|sa_netx_|sa_mysql_|sa_pg_|sa_std_(?!compress_|multipart_|process_))/;
 // Pure names (unit 29): http2 pure + quic/http3 missing-library
@@ -981,10 +984,11 @@ const env = new Proxy(envTarget, {
       // consult the routed file's proxy, or both after all load
       let fn = envTarget[name] ??
         (isPure ? pureEnv?.[name]
-         : !isNet ? extEnv?.[name] : undefined);
+         : isNet ? netEnv?.[name] : extEnv?.[name]);
       if (typeof fn !== "function") {
         loadPure(); loadExt(); loadNet();
-        fn = envTarget[name] ?? pureEnv?.[name] ?? extEnv?.[name];
+        fn = envTarget[name] ?? pureEnv?.[name] ?? extEnv?.[name]
+          ?? netEnv?.[name];
       }
       if (typeof fn === "function") {
         resolved = fn;
