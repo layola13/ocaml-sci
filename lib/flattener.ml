@@ -2686,6 +2686,58 @@ let rec classify_line_go ctx ln t =
 
 and find_assignment t =
   let n = String.length t in
+  (* unit 112: span validation -- trimmed bounds + ident checks
+     in place, one substring copy per side (was sub+trim = two
+     copies per side).  Validation identical to the old
+     trim/is_ident/split_on_char form, incl. exactly-one-comma
+     pair lhs. *)
+  let is_ws = function
+    | ' ' | '\012' | '\n' | '\r' | '\t' -> true
+    | _ -> false
+  in
+  let bounds a b =
+    let a = ref a and b = ref b in
+    while !a < !b && is_ws t.[!a] do incr a done;
+    while !b > !a && is_ws t.[!b - 1] do decr b done;
+    (!a, !b)
+  in
+  let span_ident a b =
+    b > a && Util.is_ident_start t.[a]
+    && (let rec go j =
+          j >= b || (Util.is_ident_char t.[j] && go (j + 1))
+        in
+        go (a + 1))
+  in
+  let validate i =
+    let (la, lb) = bounds 0 i in
+    let (ra, rb) = bounds (i + 1) n in
+    if la >= lb || ra >= rb then None
+    else if span_ident la lb then
+      Some (String.sub t la (lb - la), String.sub t ra (rb - ra))
+    else begin
+      (* pair lhs: exactly one comma, both sides ident *)
+      let rec find_comma j =
+        if j >= lb then -1
+        else if t.[j] = ',' then j
+        else find_comma (j + 1)
+      in
+      let k = find_comma la in
+      if k < 0 then None
+      else begin
+        let rec second_comma j =
+          j < lb && (t.[j] = ',' || second_comma (j + 1))
+        in
+        if second_comma (k + 1) then None
+        else begin
+          let (a1, b1) = bounds la k in
+          let (a2, b2) = bounds (k + 1) lb in
+          if span_ident a1 b1 && span_ident a2 b2 then
+            Some (String.sub t la (lb - la), String.sub t ra (rb - ra))
+          else None
+        end
+      end
+    end
+  in
   (* unit 106e: fast path -- first '=' with no quote/backslash/
      paren before it is exactly the candidate the full scan finds
      (depth 0, outside quotes); validation identical.  Avoids
@@ -2699,18 +2751,7 @@ and find_assignment t =
           || (let c = t.[j] in
               c <> '"' && c <> '\\' && c <> '(' && c <> ')' && clean (j + 1))
         in
-        if not (clean 0) then None
-        else begin
-          let lhs = Util.trim (String.sub t 0 i) in
-          let rhs = Util.trim (String.sub t (i + 1) (n - i - 1)) in
-          if lhs <> "" && rhs <> "" &&
-             (Util.is_ident lhs ||
-              (match Util.split_on_char ',' lhs with
-               | [ a; b ] -> Util.is_ident (Util.trim a) && Util.is_ident (Util.trim b)
-               | _ -> false))
-          then Some (Some (lhs, rhs))
-          else Some None
-        end
+        if not (clean 0) then None else Some (validate i)
   in
   match fast with
   | Some r -> r
@@ -2725,17 +2766,7 @@ and find_assignment t =
       else if c = '"' then begin in_q := not !in_q; go (i + 1) end
       else if not !in_q && c = '(' then begin incr depth; go (i + 1) end
       else if not !in_q && c = ')' then begin decr depth; go (i + 1) end
-      else if not !in_q && !depth = 0 && c = '=' then begin
-        let lhs = Util.trim (String.sub t 0 i) in
-        let rhs = Util.trim (String.sub t (i + 1) (n - i - 1)) in
-        if lhs <> "" && rhs <> "" &&
-           (Util.is_ident lhs ||
-            (match Util.split_on_char ',' lhs with
-             | [ a; b ] -> Util.is_ident (Util.trim a) && Util.is_ident (Util.trim b)
-             | _ -> false))
-        then Some (lhs, rhs)
-        else None
-      end
+      else if not !in_q && !depth = 0 && c = '=' then validate i
       else go (i + 1)
   in
   go 0

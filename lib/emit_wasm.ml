@@ -2389,9 +2389,9 @@ let infer_reg_prims lay (sig_ : func_sig) (insts : instruction list) =
   let tbl = Hashtbl.create (reg_tbl_size (List.length insts)) in
   let added = ref false in
   let set r t =
-    if not (Hashtbl.mem tbl r) then begin
-      Hashtbl.add tbl r t; added := true
-    end
+    match Hashtbl.find_opt tbl r with
+    | Some _ -> ()
+    | None -> Hashtbl.add tbl r t; added := true
   in
   List.iter (fun p -> set p.pname p.pty) sig_.params;
   let get r = match Hashtbl.find_opt tbl r with Some t -> t | None -> I64 in
@@ -2410,7 +2410,9 @@ let infer_reg_prims lay (sig_ : func_sig) (insts : instruction list) =
     lazy
       (let usage = Hashtbl.create 16 in
        let set_usage r t =
-         if not (Hashtbl.mem usage r) then Hashtbl.add usage r t
+         match Hashtbl.find_opt usage r with
+         | Some _ -> ()
+         | None -> Hashtbl.add usage r t
        in
        List.iter
          (fun inst ->
@@ -2541,10 +2543,12 @@ let collect_regs (sig_ : func_sig) (insts : instruction list) =
   let seen = Hashtbl.create (reg_tbl_size (List.length insts)) in
   let order = ref [] in
   let add r =
-    if not (Hashtbl.mem seen r) then begin
-      Hashtbl.add seen r ();
-      order := r :: !order
-    end
+    (* unit 112: single lookup (was mem + add) *)
+    match Hashtbl.find_opt seen r with
+    | Some () -> ()
+    | None ->
+        Hashtbl.add seen r ();
+        order := r :: !order
   in
   List.iter (fun p -> add p.pname) sig_.params;
   let add_value = function Reg r -> add r | _ -> () in
@@ -2988,9 +2992,11 @@ let compute_returns_owning m lay =
    (no-ops for the interior registers peephole fusion drops) *)
 let use_counts (insts : instruction list) =
   let tbl = Hashtbl.create (reg_tbl_size (List.length insts)) in
+  (* unit 112: count cells (one lookup per use; was find+replace) *)
   let add r =
-    Hashtbl.replace tbl r
-      ((match Hashtbl.find_opt tbl r with Some n -> n | None -> 0) + 1)
+    match Hashtbl.find_opt tbl r with
+    | Some c -> incr c
+    | None -> Hashtbl.add tbl r (ref 1)
   in
   let add_value = function Reg r -> add r | _ -> () in
   List.iter
@@ -3133,7 +3139,7 @@ let producer_dst = function
    excluded from use counts but still read the local). *)
 let audit_copies segments uses reg_prim fallible_regs defined_regs insts =
   let uses_of r =
-    match Hashtbl.find_opt uses r with Some k -> k | None -> 0
+    match Hashtbl.find_opt uses r with Some c -> !c | None -> 0
   in
   let wty r =
     wty_of_prim (match Hashtbl.find_opt reg_prim r with
@@ -3237,7 +3243,7 @@ let rename_producer body new_dst =
    unit 36 adds fresh-release / call-shape / const-op counters *)
 let audit_perf m lay segment_of_label segments uses owning_regs =
   let uses_of r =
-    match Hashtbl.find_opt uses r with Some k -> k | None -> 0
+    match Hashtbl.find_opt uses r with Some c -> !c | None -> 0
   in
   let operand_regs inst =
     let acc = ref [] in
@@ -3499,7 +3505,7 @@ let rewrite_copies lay returns_owning (sig_ : func_sig) insts =
     profile_cnt.(0) <- profile_cnt.(0) + 1;
     let uses = use_counts insts in
     let uses_of r =
-      match Hashtbl.find_opt uses r with Some k -> k | None -> 0
+      match Hashtbl.find_opt uses r with Some c -> !c | None -> 0
     in
     (* unit 94b: reg_prim / owning are only consulted on copy
        candidates; compute lazily on first need *)
@@ -4058,7 +4064,7 @@ let emit_segment ctx b seg_idx uses seg =
   let arr = Array.of_list seg in
   let n = Array.length arr in
   let uses_of r =
-    match Hashtbl.find_opt uses r with Some k -> k | None -> 0
+    match Hashtbl.find_opt uses r with Some c -> !c | None -> 0
   in
   let i = ref 0 in
   while !i < n do
