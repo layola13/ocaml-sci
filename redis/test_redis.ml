@@ -709,4 +709,4 @@ check "reply-off-push" (let c=Store.make_conn () in ignore (Store.exec_conn c ["
        let ok = ok && contains (recv_until b "+PONG\r\n") "+PONG\r\n"
                 && Unix.gettimeofday () -. t0 >= 0.15 in
        cleanup (); ok
-     with _ -> cleanup (); false));print_endline "redis tests OK"
+     with _ -> cleanup (); false));check "client-unpause-real" (Store.exec ["CLIENT";"UNPAUSE"]=Resp.Simple "OK");print_endline "redis tests OK"
