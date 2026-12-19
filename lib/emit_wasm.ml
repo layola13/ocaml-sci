@@ -2225,6 +2225,52 @@ let infer_reg_prims lay (sig_ : func_sig) (insts : instruction list) =
     | Float_lit _ -> F64
     | _ -> I64
   in
+  (* unit 94d: call_indirect usage types are static in insts;
+     compute once for all regs in one scan instead of rescanning
+     every inst per indirect call per pass.  Per reg the first
+     setter instruction wins; within a Call the last matching
+     argument position wins (pre-94d semantics). *)
+  let usage_tys =
+    lazy
+      (let usage = Hashtbl.create 16 in
+       let set_usage r t =
+         if not (Hashtbl.mem usage r) then Hashtbl.add usage r t
+       in
+       List.iter
+         (fun inst ->
+            match inst.body with
+            | Return (Some (Reg r)) ->
+                if sig_.return_ty <> Void then set_usage r sig_.return_ty
+            | Op { op; a; b; _ }
+              when (match op with
+                    | Op_fadd | Op_fsub | Op_fmul | Op_fdiv
+                    | Op_fneg | Op_fcmp_eq | Op_fcmp_ne
+                    | Op_fcmp_lt | Op_fcmp_le | Op_fcmp_gt
+                    | Op_fcmp_ge | Op_fptosi | Op_fptrunc -> true
+                    | _ -> false) ->
+                (match a with Reg r -> set_usage r F64 | _ -> ());
+                (match b with Some (Reg r) -> set_usage r F64 | _ -> ())
+            | Store { value = Reg r; ty = Some t; _ } -> set_usage r t
+            | Call { func; args; _ } ->
+                (match Hashtbl.find_opt lay.sig_of func with
+                 | Some cs ->
+                     let last = ref [] in
+                     List.iteri
+                       (fun i arg ->
+                          match arg.aval with
+                          | Reg r when i < List.length cs.params ->
+                              last :=
+                                (r, (List.nth cs.params i).pty)
+                                :: List.remove_assoc r !last
+                          | _ -> ())
+                       args;
+                     List.iter (fun (r, t) -> set_usage r t) !last
+                 | None -> ())
+            | Br { cond; _ } -> set_usage cond I1
+            | _ -> ())
+         insts;
+       usage)
+  in
   (* unit 93c: first-set-wins table; a pass that adds no key
      leaves every [get] unchanged, so later passes are identical *)
   let pass = ref 0 in
@@ -2270,68 +2316,40 @@ let infer_reg_prims lay (sig_ : func_sig) (insts : instruction list) =
              in
              set r t
          | Call_indirect { dst = Some r; args; carried_sig; _ } ->
-             let carried_ty =
-               match carried_sig with
-               | Some nm ->
-                   (match Hashtbl.find_opt lay.sig_of nm with
-                    | Some cs -> Some cs.return_ty
-                    | None -> None)
-               | None -> None
-             in
-             let usage_ty = ref None in
-             List.iter
-               (fun inst2 ->
-                  if !usage_ty = None then
-                    match inst2.body with
-                    | Return (Some (Reg r2)) when r2 = r ->
-                        if sig_.return_ty <> Void then
-                          usage_ty := Some sig_.return_ty
-                    | Op { op; a; b; _ }
-                      when (a = Reg r || b = Some (Reg r))
-                           && (match op with
-                               | Op_fadd | Op_fsub | Op_fmul | Op_fdiv
-                               | Op_fneg | Op_fcmp_eq | Op_fcmp_ne
-                               | Op_fcmp_lt | Op_fcmp_le | Op_fcmp_gt
-                               | Op_fcmp_ge | Op_fptosi | Op_fptrunc -> true
-                               | _ -> false) ->
-                        usage_ty := Some F64
-                    | Store { value = Reg r2; ty = Some t; _ } when r2 = r ->
-                        usage_ty := Some t
-                    | Call { func; args; _ } ->
-                        (match Hashtbl.find_opt lay.sig_of func with
-                         | Some cs ->
-                             List.iteri
-                               (fun i arg ->
-                                  if arg.aval = Reg r
-                                     && i < List.length cs.params then
-                                    usage_ty :=
-                                      Some (List.nth cs.params i).pty)
-                               args
-                         | None -> ())
-                    | Br { cond; _ } when cond = r -> usage_ty := Some I1
-                    | _ -> ())
-               insts;
-             let arg_float =
-               List.fold_left
-                 (fun acc arg ->
-                    match acc, arg.aval with
-                    | Some _, _ -> acc
-                    | None, Reg ar ->
-                        (match get ar with
-                         | (F32 | F64) as t -> Some t
-                         | _ -> None)
-                    | None, Float_lit _ -> Some F64
-                    | None, _ -> None)
-                 None args
-             in
-             set r (match carried_ty with
-                    | Some t when t <> Void -> t
-                    | _ ->
-                        (match !usage_ty, arg_float with
-                         | Some F64, Some F32 -> F32
-                         | Some t, _ -> t
-                         | None, Some t -> t
-                         | None, None -> I64))
+             if not (Hashtbl.mem tbl r) then begin
+               let carried_ty =
+                 match carried_sig with
+                 | Some nm ->
+                     (match Hashtbl.find_opt lay.sig_of nm with
+                      | Some cs -> Some cs.return_ty
+                      | None -> None)
+                 | None -> None
+               in
+               let usage_ty =
+                 Hashtbl.find_opt (Lazy.force usage_tys) r
+               in
+               let arg_float =
+                 List.fold_left
+                   (fun acc arg ->
+                      match acc, arg.aval with
+                      | Some _, _ -> acc
+                      | None, Reg ar ->
+                          (match get ar with
+                           | (F32 | F64) as t -> Some t
+                           | _ -> None)
+                      | None, Float_lit _ -> Some F64
+                      | None, _ -> None)
+                   None args
+               in
+               set r (match carried_ty with
+                      | Some t when t <> Void -> t
+                      | _ ->
+                          (match usage_ty, arg_float with
+                           | Some F64, Some F32 -> F32
+                           | Some t, _ -> t
+                           | None, Some t -> t
+                           | None, None -> I64))
+             end
          | Try_op { dst; src } -> set dst (get src)
          | _ -> ())
       insts;
@@ -2485,19 +2503,43 @@ let owning_regs_of lay returns_owning (sig_ : func_sig) insts =
   let params = Hashtbl.create 8 in
   List.iter (fun prm -> Hashtbl.replace params prm.pname true) sig_.params;
   let owning = Hashtbl.create 16 in
-  (* unit 93c: monotone fixpoint, stop when a pass adds nothing
-     (16-pass cap retained) *)
+  (* unit 94d: classify each candidate's defs once into
+     (static_ok, dep regs); passes then only test dep
+     membership.  Candidate order = defs iteration order and
+     within-pass additions stay visible, so the 16-pass cap
+     and early exit give the identical set. *)
+  let candidates = ref [] in
+  Hashtbl.iter
+    (fun r bodies ->
+       if not (Hashtbl.mem params r) then begin
+         let static_ok = ref true in
+         let deps = ref [] in
+         List.iter
+           (fun body ->
+              match body with
+              | Assign { src = Reg d; _ } -> deps := d :: !deps
+              | Try_op { src = d; _ } -> deps := d :: !deps
+              | Raw_cast { src = d; _ } | Assume_safe { src = d; _ } ->
+                  deps := d :: !deps
+              | _ ->
+                  if not (def_owning lay returns_owning owning body)
+                  then static_ok := false)
+           bodies;
+         if !static_ok then candidates := (r, !deps) :: !candidates
+       end)
+    defs;
+  let candidates = Array.of_list (List.rev !candidates) in
   let pass = ref 0 in
   let continue = ref true in
   while !continue && !pass < 16 do
     incr pass;
     let added = ref false in
-    Hashtbl.iter
-      (fun r bodies ->
-         if (not (Hashtbl.mem params r)) && not (Hashtbl.mem owning r)
-            && List.for_all (def_owning lay returns_owning owning) bodies
+    Array.iter
+      (fun (r, deps) ->
+         if not (Hashtbl.mem owning r)
+            && List.for_all (fun d -> Hashtbl.mem owning d) deps
          then begin Hashtbl.add owning r true; added := true end)
-      defs;
+      candidates;
     if not !added then continue := false
   done;
   owning
@@ -2530,17 +2572,20 @@ let escaped_regs_of insts =
            aliases := (dst, src) :: !aliases
        | _ -> ())
     insts;
-  (* unit 93c: monotone fixpoint early exit, 16-pass cap retained *)
+  (* unit 94d: same pass order / cap / early exit, but alias
+     pairs drop out once both sides are escaped *)
   let pass = ref 0 in
   let continue = ref true in
   while !continue && !pass < 16 do
     incr pass;
     let before = Hashtbl.length escaped in
-    List.iter
-      (fun (a, b) ->
-         if Hashtbl.mem escaped a then mark b;
-         if Hashtbl.mem escaped b then mark a)
-      !aliases;
+    aliases :=
+      List.filter
+        (fun (a, b) ->
+           if Hashtbl.mem escaped a then mark b;
+           if Hashtbl.mem escaped b then mark a;
+           not (Hashtbl.mem escaped a && Hashtbl.mem escaped b))
+        !aliases;
     if Hashtbl.length escaped = before then continue := false
   done;
   escaped
@@ -4837,20 +4882,53 @@ let emit_function m lay type_index_of returns_owning alloc_helper
   let prof_t0 = Sys.time () in
   let defined_regs = Hashtbl.create 64 in
   List.iter (fun p -> Hashtbl.replace defined_regs p.pname true) sig_.params;
+  (* unit 94d: one fused scan for defined_regs + has_* flags
+     (was six List.exists/iter passes; has_branch included) *)
+  let has_alloc = ref false in
+  let has_inline_release = ref false in
+  let has_cmpxchg_ok = ref false in
+  let has_indirect = ref false in
+  let has_branch = ref false in
   List.iter
     (fun inst ->
        match inst.body with
-       | Alloc { dst; _ } | Load { dst; _ }
+       | Alloc { dst; _ } ->
+           has_alloc := true;
+           Hashtbl.replace defined_regs dst true
+       | Load { dst; _ }
        | Atomic_load { dst; _ } | Borrow { dst; _ } | Assign { dst; _ }
        | Op { dst; _ } | Ptr_add { dst; _ } | Try_op { dst; _ }
        | Raw_cast { dst; _ } | Assume_safe { dst; _ }
-       | Assume_borrow { dst; _ } | Cmpxchg { dst; _ }
+       | Assume_borrow { dst; _ }
        | Atomic_rmw { dst; _ } | Rdtsc dst ->
            Hashtbl.replace defined_regs dst true
-       | Call { dst = Some dst; _ } | Call_indirect { dst = Some dst; _ } ->
+       | Cmpxchg { dst; ok; _ } ->
+           if ok <> None then has_cmpxchg_ok := true;
            Hashtbl.replace defined_regs dst true
+       | Call { dst = Some dst; _ } ->
+           Hashtbl.replace defined_regs dst true
+       | Call_indirect { dst; _ } ->
+           has_indirect := true;
+           (match dst with
+            | Some dst -> Hashtbl.replace defined_regs dst true
+            | None -> ())
+       | Release r ->
+           if not (is_float (match Hashtbl.find_opt reg_prim r with
+                             | Some t -> t | None -> I64))
+              && Hashtbl.mem owning_regs r
+              (* unit 36: a fresh release emits its inline fast
+                 path (aux blk local) even when the validated
+                 fallback is the shared helper *)
+              && (release_helper = None || Hashtbl.mem fresh_regs r)
+           then has_inline_release := true
+       | Jmp _ | Br _ | Br_null _ -> has_branch := true
        | _ -> ())
     insts;
+  let has_alloc = !has_alloc in
+  let has_inline_release = !has_inline_release in
+  let has_cmpxchg_ok = !has_cmpxchg_ok in
+  let has_indirect = !has_indirect in
+  let has_branch = !has_branch in
   let status_regs =
     List.filter (fun r -> Hashtbl.mem fallible_regs r) regs
   in
@@ -4860,38 +4938,8 @@ let emit_function m lay type_index_of returns_owning alloc_helper
   List.iteri (fun i r -> Hashtbl.add status_index r (status_base + i)) status_regs;
   (* scratch locals only when this function emits the inline bodies
      that use them (unit 20: helper call sites need none) *)
-  let has_alloc =
-    List.exists (fun inst -> match inst.body with Alloc _ -> true | _ -> false) insts
-  in
-  let has_inline_release =
-    List.exists
-      (fun inst ->
-         match inst.body with
-         | Release r ->
-             not (is_float (match Hashtbl.find_opt reg_prim r with
-                            | Some t -> t | None -> I64))
-             && Hashtbl.mem owning_regs r
-             (* unit 36: a fresh release emits its inline fast
-                path (aux blk local) even when the validated
-                fallback is the shared helper *)
-             && (release_helper = None || Hashtbl.mem fresh_regs r)
-         | _ -> false)
-      insts
-  in
-  let has_cmpxchg_ok =
-    List.exists
-      (fun inst ->
-         match inst.body with Cmpxchg { ok = Some _; _ } -> true | _ -> false)
-      insts
-  in
   let need_aux = has_alloc || has_inline_release in
   (* unit 91b: consumer-path guard spill uses tmp_local *)
-  let has_indirect =
-    List.exists
-      (fun inst -> match inst.body with
-         | Call_indirect _ -> true | _ -> false)
-      insts
-  in
   let need_tmp =
     (alloc_helper = None && has_alloc) || has_cmpxchg_ok || has_indirect
   in
@@ -4941,14 +4989,6 @@ let emit_function m lay type_index_of returns_owning alloc_helper
   (* unit 21: a single segment with no branches needs no dispatch
      loop at all; straight-line code, return exits, fallthrough
      reaches the epilogue *)
-  let has_branch =
-    List.exists
-      (fun inst ->
-         match inst.body with
-         | Jmp _ | Br _ | Br_null _ -> true
-         | _ -> false)
-      insts
-  in
   profile_since 14 prof_t0;
   profile_since 2 prof_t0;
   let prof_t0 = Sys.time () in
