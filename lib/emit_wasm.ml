@@ -280,6 +280,67 @@ let inline_budget_env name default =
   | Some s -> (try int_of_string s with _ -> default)
   | None -> default
 
+(* leaf shape for inlining (unit 88d criteria, site budget aside);
+   unit 91c reuses it for devirt guard-branch inline, where the
+   candidate may have no direct call site at all *)
+let leaf_shape_ok m s max_inst =
+  if s.fkind = External || s.return_fallible || s.is_variadic
+     || s.should_panic || is_float s.return_ty
+     || s.return_cap = Some Borrow
+     || not (List.for_all
+               (fun p -> not (is_float p.pty) && p.pcap <> Borrow)
+               s.params)
+  then false
+  else begin
+    let (start, stop) = func_range m s in
+    if stop - start > max_inst then false
+    else begin
+      let ok = ref true in
+      for i = start to stop - 1 do
+        match m.insts.(i).body with
+        | Call _ | Call_indirect _ | Alloc _ | Transfer _
+        | Try_op _ | Try_bare _ | Early_return | Va_op _
+        | Native _ -> ok := false
+        | _ -> ()
+      done;
+      !ok
+    end
+  end
+
+(* unit 91c: straight-line leaf for emission-level guard-branch
+   inline: no branches/labels (segment machinery), no release/move
+   (renamed regs are not in owning analysis), no float ops/lits
+   (renamed locals are i64), at most a trailing Return *)
+let leaf_straightline_ok m s =
+  if not (leaf_shape_ok m s 24) then false
+  else begin
+    let (start, stop) = func_range m s in
+    let ok = ref true in
+    for i = start to stop - 1 do
+      match m.insts.(i).body with
+      | Jmp _ | Br _ | Br_null _
+      | Try_op _ | Try_bare _ | Early_return -> ok := false
+      (* Release/Move_inst allowed: a leaf body has no owning
+         regs (params never owning, no alloc/call), so they are
+         no-ops in the callee and stay no-ops renamed *)
+      | Label _ when i <> start -> ok := false
+      | Return _ when i <> stop - 1 -> ok := false
+      | Op { op; a; b; _ } ->
+          (match op with
+           | Op_fadd | Op_fsub | Op_fmul | Op_fdiv | Op_fneg
+           | Op_fcmp_eq | Op_fcmp_ne | Op_fcmp_lt | Op_fcmp_le
+           | Op_fcmp_gt | Op_fcmp_ge | Op_fptosi | Op_sitofp
+           | Op_uitofp | Op_fptrunc | Op_fpext | Op_bitcast ->
+               ok := false
+           | _ -> ());
+          (match a, b with
+           | Float_lit _, _ | _, Some (Float_lit _) -> ok := false
+           | _ -> ())
+      | _ -> ()
+    done;
+    !ok
+  end
+
 let inline_candidates (m : module_) defined =
   (* call-site budget: inlining a 16-inst leaf at hundreds of
      sa_std sites grew examples 644KB -> 1.39MB; cap total
@@ -1538,58 +1599,82 @@ let cmp_opcode_neg = function
   | 0x56 -> 0x58 | 0x58 -> 0x56
   | op -> op
 
-(* unit 91b guarded devirtualization: call_indirect dispatch
-   costs ~4.8ns/iter over a direct call in-process (91a pricing;
-   indirect_big ~= indirect).  When address-taken candidates of
-   this exact wasm type exist, compare fn against each candidate
-   index and direct-call on a hit (TurboFan can then inline a
-   leaf); any other fn value takes the original call_indirect,
-   so semantics (incl. traps on bad index/type) are unchanged.
-   emit_fn/emit_args must be re-emittable with no side effects
-   (regs/consts, or a spilled tmp local in the consumer path). *)
-let emit_indirect_guarded ctx b ~params:_ ~results ~tidx ~candidates
-    ~emit_fn ~emit_args =
-  let emit_indirect () =
-    emit_args ();
-    emit_fn WI32;
-    byte b 0x11 (* call_indirect *);
-    uleb_int b tidx;
-    uleb_int b 0
-  in
-  match candidates with
-  | [] -> emit_indirect ()
-  | _ ->
-      let blocktype () =
-        match results with
-        | [] -> byte b 0x40
-        | [ w ] -> byte b (wty_byte w)
-        | _ ->
-            (match Hashtbl.find_opt ctx.type_index_of ([], results) with
-             | Some i -> sleb b (Int64.of_int i)
-             | None ->
-                 error "wasm: devirt block type not registered in @%s"
-                   ctx.sig_.fname)
-      in
-      let rec guard = function
-        | [] -> emit_indirect ()
-        | (_fname, idx) :: rest ->
-            emit_fn WI64;
-            i64_const b (Int64.of_int idx);
-            byte b 0x51 (* i64.eq *);
-            byte b 0x04 (* if *); blocktype ();
-            emit_args ();
-            byte b 0x10 (* call *); uleb_int b idx;
-            byte b 0x05 (* else *);
-            guard rest;
-            byte b 0x0b (* end *)
-      in
-      guard candidates
+let rename_value f = function
+    | Reg r -> Reg (f r)
+    | v -> v
 
-let devirt_candidates ctx params results =
-  match Hashtbl.find_opt ctx.lay.devirt (params, results) with
-  | Some l -> l | None -> []
+let rename_body f lf = function
+    | Alloc { dst; size; stack; arena } ->
+        Alloc { dst = f dst; size = rename_value f size; stack; arena }
+    | Load { dst; base; offset; ty; is_take } ->
+        Load { dst = f dst; base = f base; offset; ty; is_take }
+    | Store { base; offset; value; ty; move } ->
+        Store { base = f base; offset; value = rename_value f value; ty; move }
+    | Atomic_load { dst; base; offset; ty; ordering } ->
+        Atomic_load { dst = f dst; base = f base; offset; ty; ordering }
+    | Atomic_store { base; offset; value; ordering; ty } ->
+        Atomic_store { base = f base; offset;
+                       value = rename_value f value; ordering; ty }
+    | Cmpxchg { dst; ok; base; offset; expected; new_value; ty;
+                succ_ordering; fail_ordering } ->
+        Cmpxchg { dst = f dst;
+                  ok = (match ok with Some r -> Some (f r) | None -> None);
+                  base = f base; offset;
+                  expected = rename_value f expected;
+                  new_value = rename_value f new_value; ty;
+                  succ_ordering; fail_ordering }
+    | Atomic_rmw { dst; base; offset; value; rmw_op; ordering; ty } ->
+        Atomic_rmw { dst = f dst; base = f base; offset;
+                     value = rename_value f value; rmw_op; ordering; ty }
+    | Fence o -> Fence o
+    | Borrow { dst; src; mut } -> Borrow { dst = f dst; src = f src; mut }
+    | Move_inst r -> Move_inst (f r)
+    | Release { reg; owned } -> Release { reg = f reg; owned }
+    | Assign { dst; src } -> Assign { dst = f dst; src = rename_value f src }
+    | Op { dst; op; a; b; c; target_ty } ->
+        Op { dst = f dst; op; a = rename_value f a;
+             b = (match b with Some v -> Some (rename_value f v) | None -> None);
+             c = (match c with Some v -> Some (rename_value f v) | None -> None);
+             target_ty }
+    | Ptr_add { dst; base; off } ->
+        Ptr_add { dst = f dst; base = f base; off = rename_value f off }
+    | Jmp l -> Jmp (lf l)
+    | Br { cond; then_label; else_label } ->
+        Br { cond = f cond; then_label = lf then_label;
+             else_label = lf else_label }
+    | Br_null { reg; null_label; notnull_label } ->
+        Br_null { reg = f reg; null_label = lf null_label;
+                  notnull_label = lf notnull_label }
+    | Call _ | Call_indirect _ | Try_op _ | Try_bare _ | Early_return
+    | Va_op _ | Native _ | Transfer _ as b -> b
+    | Panic v -> Panic (rename_value f v)
+    | Panic_msg { code; msg; len } ->
+        Panic_msg { code = rename_value f code;
+                    msg = (match msg with
+                           | Some v -> Some (rename_value f v) | None -> None);
+                    len = (match len with
+                           | Some v -> Some (rename_value f v) | None -> None) }
+    | Return v ->
+        Return (match v with Some v -> Some (rename_value f v) | None -> None)
+    | Raw_cast { dst; src } -> Raw_cast { dst = f dst; src = f src }
+    | Assume_safe { dst; src } -> Assume_safe { dst = f dst; src = f src }
+    | Assume_borrow { dst; src; mut } ->
+        Assume_borrow { dst = f dst; src = f src; mut }
+    | Memcpy { dst; src; n } ->
+        Memcpy { dst = rename_value f dst; src = rename_value f src;
+                 n = rename_value f n }
+    | Memset { dst; val_byte; n } ->
+        Memset { dst = rename_value f dst;
+                 val_byte = rename_value f val_byte;
+                 n = rename_value f n }
+    | Memmove { dst; src; n } ->
+        Memmove { dst = rename_value f dst; src = rename_value f src;
+                  n = rename_value f n }
+    | Rdtsc r -> Rdtsc (f r)
+    | Label l -> Label (lf l)
 
-let emit_inst ctx b seg_idx is_last (inst : instruction) =
+
+let rec emit_inst ctx b seg_idx is_last (inst : instruction) =
   match inst.body with
   | Alloc { dst; size; stack = _; arena = _ } ->
       (match ctx.alloc_helper with
@@ -1831,7 +1916,11 @@ let emit_inst ctx b seg_idx is_last (inst : instruction) =
         ~emit_fn:(fun w -> emit_value_as ctx b fn w)
         ~emit_args:(fun () ->
           List.iter2
-            (fun arg w -> emit_value_as ctx b arg.aval w) args params);
+            (fun arg w -> emit_value_as ctx b arg.aval w) args params)
+        ~emit_hit:(devirt_hit_emitter ctx b ~results
+                     ~n_args:(List.length args)
+                     ~args_get:(fun i w ->
+                       emit_value_as ctx b (List.nth args i).aval w));
       if fallible then
         (match dst with
          | Some r ->
@@ -1980,6 +2069,103 @@ let emit_inst ctx b seg_idx is_last (inst : instruction) =
       else
         error "wasm: native escape with non-empty inline asm not supported \
                in @%s: %s" ctx.sig_.fname trimmed
+
+(* unit 91b guarded devirtualization: call_indirect dispatch
+   costs ~4.8ns/iter over a direct call in-process (91a pricing;
+   indirect_big ~= indirect).  When address-taken candidates of
+   this exact wasm type exist, compare fn against each candidate
+   index and direct-call on a hit (TurboFan can then inline a
+   leaf); any other fn value takes the original call_indirect,
+   so semantics (incl. traps on bad index/type) are unchanged.
+   emit_fn/emit_args must be re-emittable with no side effects
+   (regs/consts, or a spilled tmp local in the consumer path). *)
+and emit_indirect_guarded ctx b ~params:_ ~results ~tidx ~candidates
+    ~emit_fn ~emit_args ~emit_hit =
+  let emit_indirect () =
+    emit_args ();
+    emit_fn WI32;
+    byte b 0x11 (* call_indirect *);
+    uleb_int b tidx;
+    uleb_int b 0
+  in
+  match candidates with
+  | [] -> emit_indirect ()
+  | _ ->
+      let blocktype () =
+        match results with
+        | [] -> byte b 0x40
+        | [ w ] -> byte b (wty_byte w)
+        | _ ->
+            (match Hashtbl.find_opt ctx.type_index_of ([], results) with
+             | Some i -> sleb b (Int64.of_int i)
+             | None ->
+                 error "wasm: devirt block type not registered in @%s"
+                   ctx.sig_.fname)
+      in
+      let rec guard = function
+        | [] -> emit_indirect ()
+        | (fname, idx) :: rest ->
+            emit_fn WI64;
+            i64_const b (Int64.of_int idx);
+            byte b 0x51 (* i64.eq *);
+            byte b 0x04 (* if *); blocktype ();
+            if not (emit_hit fname idx) then begin
+              emit_args ();
+              byte b 0x10 (* call *); uleb_int b idx
+            end;
+            byte b 0x05 (* else *);
+            guard rest;
+            byte b 0x0b (* end *)
+      in
+      guard candidates
+
+and devirt_candidates' lay params results =
+  match Hashtbl.find_opt lay.devirt (params, results) with
+  | Some l -> l | None -> []
+
+and devirt_candidates ctx params results =
+  devirt_candidates' ctx.lay params results
+
+(* unit 91c: guard-hit emitter -- inline a straight-line leaf
+   candidate body in the guard branch instead of direct-calling
+   it (TurboFan does not inline an address-taken callee through
+   the guard; Liftoff pays the call).  Renamed regs share one
+   __dvi_ local set per caller (body has no calls, so reuse is
+   safe); emit_function pre-registers them.  Returns false when
+   the candidate is not inlineable, caller direct-calls. *)
+and devirt_hit_emitter ctx b ~results ~n_args ~args_get fname _idx =
+  match Hashtbl.find_opt ctx.lay.sig_of fname with
+  | Some cs
+    when List.length cs.params = n_args
+         && leaf_straightline_ok ctx.m cs ->
+      let f r = "__dvi_" ^ r in
+      List.iteri
+        (fun i prm ->
+           args_get i WI64;
+           match Hashtbl.find_opt ctx.local_index (f prm.pname) with
+           | Some li -> set_local b li
+           | None -> byte b 0x1a (* drop: unregistered, cannot happen *))
+        cs.params;
+      let (start, stop) = func_range ctx.m cs in
+      for i = start to stop - 1 do
+        let ci = ctx.m.insts.(i) in
+        match ci.body with
+        | Label _ -> ()
+        | Return v ->
+            (match results, v with
+             | [ w ], Some v -> emit_value_as ctx b (rename_value f v) w
+             | [ w ], None -> emit_value_as ctx b (Imm 0L) w
+             | [], Some v ->
+                 emit_value_as ctx b (rename_value f v) WI64;
+                 byte b 0x1a (* drop *)
+             | _ -> ())
+        | _ ->
+            emit_inst ctx b 0 false
+              { ci with body = rename_body f f ci.body }
+      done;
+      true
+  | _ -> false
+
 
 (* register prim-type inference, iterated to a fixpoint *)
 let infer_reg_prims lay (sig_ : func_sig) (insts : instruction list) =
@@ -3182,6 +3368,10 @@ let emit_producer_stack ctx b (inst : instruction) =
         ~emit_args:(fun () ->
           List.iter2
             (fun arg w -> emit_value_as ctx b arg.aval w) args params)
+        ~emit_hit:(devirt_hit_emitter ctx b ~results
+                     ~n_args:(List.length args)
+                     ~args_get:(fun i w ->
+                       emit_value_as ctx b (List.nth args i).aval w))
   | Alloc { size; _ } ->
       (match ctx.alloc_helper with
        | Some idx ->
@@ -3349,6 +3539,13 @@ let emit_consumer_slot ctx b seg_idx is_last consumer dst slot keep_stack =
                    if spilled && arg.aval = Reg dst then from_tmp w
                    else emit_value_as ctx b arg.aval w)
                 args params)
+            ~emit_hit:(devirt_hit_emitter ctx b ~results
+                         ~n_args:(List.length args)
+                         ~args_get:(fun i w ->
+                           let arg = List.nth args i in
+                           if spilled && arg.aval = Reg dst
+                           then from_tmp w
+                           else emit_value_as ctx b arg.aval w))
         end;
         if fallible then
           (match c with
@@ -4167,80 +4364,6 @@ let peephole_body (n_params : int) (s : string) : string =
    in candidate selection, so every renamed local is i64. *)
 let expand_inline_calls m lay (insts : instruction list) =
   let counter = ref 0 in
-  let rename_value f = function
-    | Reg r -> Reg (f r)
-    | v -> v
-  in
-  let rename_body f lf = function
-    | Alloc { dst; size; stack; arena } ->
-        Alloc { dst = f dst; size = rename_value f size; stack; arena }
-    | Load { dst; base; offset; ty; is_take } ->
-        Load { dst = f dst; base = f base; offset; ty; is_take }
-    | Store { base; offset; value; ty; move } ->
-        Store { base = f base; offset; value = rename_value f value; ty; move }
-    | Atomic_load { dst; base; offset; ty; ordering } ->
-        Atomic_load { dst = f dst; base = f base; offset; ty; ordering }
-    | Atomic_store { base; offset; value; ordering; ty } ->
-        Atomic_store { base = f base; offset;
-                       value = rename_value f value; ordering; ty }
-    | Cmpxchg { dst; ok; base; offset; expected; new_value; ty;
-                succ_ordering; fail_ordering } ->
-        Cmpxchg { dst = f dst;
-                  ok = (match ok with Some r -> Some (f r) | None -> None);
-                  base = f base; offset;
-                  expected = rename_value f expected;
-                  new_value = rename_value f new_value; ty;
-                  succ_ordering; fail_ordering }
-    | Atomic_rmw { dst; base; offset; value; rmw_op; ordering; ty } ->
-        Atomic_rmw { dst = f dst; base = f base; offset;
-                     value = rename_value f value; rmw_op; ordering; ty }
-    | Fence o -> Fence o
-    | Borrow { dst; src; mut } -> Borrow { dst = f dst; src = f src; mut }
-    | Move_inst r -> Move_inst (f r)
-    | Release { reg; owned } -> Release { reg = f reg; owned }
-    | Assign { dst; src } -> Assign { dst = f dst; src = rename_value f src }
-    | Op { dst; op; a; b; c; target_ty } ->
-        Op { dst = f dst; op; a = rename_value f a;
-             b = (match b with Some v -> Some (rename_value f v) | None -> None);
-             c = (match c with Some v -> Some (rename_value f v) | None -> None);
-             target_ty }
-    | Ptr_add { dst; base; off } ->
-        Ptr_add { dst = f dst; base = f base; off = rename_value f off }
-    | Jmp l -> Jmp (lf l)
-    | Br { cond; then_label; else_label } ->
-        Br { cond = f cond; then_label = lf then_label;
-             else_label = lf else_label }
-    | Br_null { reg; null_label; notnull_label } ->
-        Br_null { reg = f reg; null_label = lf null_label;
-                  notnull_label = lf notnull_label }
-    | Call _ | Call_indirect _ | Try_op _ | Try_bare _ | Early_return
-    | Va_op _ | Native _ | Transfer _ as b -> b
-    | Panic v -> Panic (rename_value f v)
-    | Panic_msg { code; msg; len } ->
-        Panic_msg { code = rename_value f code;
-                    msg = (match msg with
-                           | Some v -> Some (rename_value f v) | None -> None);
-                    len = (match len with
-                           | Some v -> Some (rename_value f v) | None -> None) }
-    | Return v ->
-        Return (match v with Some v -> Some (rename_value f v) | None -> None)
-    | Raw_cast { dst; src } -> Raw_cast { dst = f dst; src = f src }
-    | Assume_safe { dst; src } -> Assume_safe { dst = f dst; src = f src }
-    | Assume_borrow { dst; src; mut } ->
-        Assume_borrow { dst = f dst; src = f src; mut }
-    | Memcpy { dst; src; n } ->
-        Memcpy { dst = rename_value f dst; src = rename_value f src;
-                 n = rename_value f n }
-    | Memset { dst; val_byte; n } ->
-        Memset { dst = rename_value f dst;
-                 val_byte = rename_value f val_byte;
-                 n = rename_value f n }
-    | Memmove { dst; src; n } ->
-        Memmove { dst = rename_value f dst; src = rename_value f src;
-                  n = rename_value f n }
-    | Rdtsc r -> Rdtsc (f r)
-    | Label l -> Label (lf l)
-  in
   let expand inst =
     match inst.body with
     | Call { dst; func; args }
@@ -4376,6 +4499,40 @@ let emit_function m lay type_index_of returns_owning alloc_helper
     audit_loops segment_of_label segments;
   let reg_prim = infer_reg_prims lay sig_ insts in
   let regs = collect_regs sig_ insts in
+  (* unit 91c: shared __dvi_ locals for guard-branch leaf inline
+     bodies (only in functions that call_indirect) *)
+  let regs =
+    if not (List.exists
+              (fun inst -> match inst.body with
+                 | Call_indirect _ -> true | _ -> false)
+              insts)
+    then regs
+    else begin
+      let extra = ref [] in
+      Hashtbl.iter
+        (fun _key cands ->
+           List.iter
+             (fun (fname, _idx) ->
+                match Hashtbl.find_opt lay.sig_of fname with
+                | Some cs when leaf_straightline_ok m cs ->
+                    let (cs_start, cs_stop) = func_range m cs in
+                    let callee =
+                      List.init (cs_stop - cs_start)
+                        (fun i -> m.insts.(cs_start + i))
+                    in
+                    List.iter
+                      (fun r ->
+                         let rn = "__dvi_" ^ r in
+                         if not (List.mem rn regs)
+                            && not (List.mem rn !extra)
+                         then extra := rn :: !extra)
+                      (collect_regs cs callee)
+                | _ -> ())
+             cands)
+        lay.devirt;
+      regs @ List.rev !extra
+    end
+  in
   let local_index = Hashtbl.create 64 in
   List.iteri (fun i r -> Hashtbl.add local_index r i) regs;
   let owning_regs = owning_regs_of lay returns_owning sig_ insts in
@@ -4432,7 +4589,16 @@ let emit_function m lay type_index_of returns_owning alloc_helper
       insts
   in
   let need_aux = has_alloc || has_inline_release in
-  let need_tmp = (alloc_helper = None && has_alloc) || has_cmpxchg_ok in
+  (* unit 91b: consumer-path guard spill uses tmp_local *)
+  let has_indirect =
+    List.exists
+      (fun inst -> match inst.body with
+         | Call_indirect _ -> true | _ -> false)
+      insts
+  in
+  let need_tmp =
+    (alloc_helper = None && has_alloc) || has_cmpxchg_ok || has_indirect
+  in
   let need_tmp32 = has_cmpxchg_ok in
   let pc_local = status_base + List.length status_regs in
   let tmp_local = pc_local + 1 in
