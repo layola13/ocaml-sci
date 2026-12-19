@@ -1511,7 +1511,20 @@ let fail_at_label module_ fsig idx t msg reg ?expected ?actual ?func_name ?is_ff
        ?is_ffi_wrapper:is_ffi ?expected_mask:expected ?actual_mask:actual
        ?upstream_file:up_file ~upstream_line:up_line ~upstream_col:up_col ())
 
-let collect_reg_names m fsig lo hi =
+(* One fused setup pass (compile perf): register collection
+   (discovery order is reg_id order), released-anywhere name set,
+   label table + duplicate check, loop-region inputs, leaders,
+   and the first fallthrough trap candidate.  Previously register
+   collection and setup were two full walks.  Trap order is
+   preserved exactly: a duplicate label anywhere traps during
+   this pass, before the recorded fallthrough / unknown-label
+   candidate is raised after it; fallthrough vs unknown keeps
+   the old per-index order, fallthrough first at the same index;
+   the end-of-body terminator check still runs after both.
+   Released names are resolved through reg_id by the caller, so
+   names that are not registers (e.g. consts) are ignored exactly
+   as before. *)
+let collect_setup m fsig lo hi =
   let seen = Hashtbl.create 64 in
   let order = ref [] in
   let add name =
@@ -1524,9 +1537,62 @@ let collect_reg_names m fsig lo hi =
   let add_base name =
     if find_const m name = None then add name
   in
+  let released_names : (string, unit) Hashtbl.t = Hashtbl.create 16 in
+  let set_released name = Hashtbl.replace released_names name () in
+  let labels = Hashtbl.create 16 in
+  let leaders = Array.make (max 0 (hi - lo)) false in
+  if hi > lo then leaders.(0) <- true;
+  let jump_targets = ref [] in
+  let alloc_sites = ref [] in
+  let first_fallthrough : int option ref = ref None in
   List.iter (fun p -> add p.pname) fsig.params;
   for i = lo to hi - 1 do
-    match m.insts.(i).body with
+    let body = m.insts.(i).body in
+    (match body with
+     | Release { reg = r; _ } -> set_released r
+     | Move_inst r -> set_released r
+     | Return (Some (Reg r)) -> set_released r
+     | Assign { src = Reg r; _ } -> set_released r
+     | Transfer { value_reg; _ } -> set_released value_reg
+     | Call { args; _ } | Call_indirect { args; _ } ->
+         List.iter
+           (fun a ->
+              if a.acap = Move then
+                (match a.aval with Reg r -> set_released r | _ -> ()))
+           args
+     | _ -> ());
+    (match body with
+     | Label name ->
+         leaders.(i - lo) <- true;
+         if Hashtbl.mem labels name then
+           fail_at_label m fsig i Trap.Duplicate_label
+             (Printf.sprintf "duplicate label '%s'" name) name ();
+         Hashtbl.replace labels name i
+     | Alloc { dst; _ } | Assign { dst; _ } -> alloc_sites := (i, dst) :: !alloc_sites
+     | Jmp l -> jump_targets := (i, l) :: !jump_targets
+     | Br { then_label; else_label; _ } ->
+         jump_targets := (i, else_label) :: (i, then_label) :: !jump_targets
+     | Br_null { null_label; notnull_label; _ } ->
+         jump_targets := (i, notnull_label) :: (i, null_label) :: !jump_targets
+     | _ -> ());
+    if is_terminator body && i + 1 < hi then leaders.(i + 1 - lo) <- true;
+    (* fallthrough candidate (panic-exempt); falling through into
+       a label is legal.  Unknown-label candidates are recorded
+       after the pass, when the label table is complete, in the
+       original jump order; merging the two candidate streams by
+       index (fallthrough first at equal index) is done by the
+       caller. *)
+    (match body with
+     | Label _ -> ()
+     | _ ->
+         if i > lo && is_terminator m.insts.(i - 1).body &&
+            (match m.insts.(i - 1).body with
+             | Panic _ | Panic_msg _ -> false
+             | _ -> true)
+         then
+           if !first_fallthrough = None then
+             first_fallthrough := Some i);
+    match body with
     | Alloc { dst; size; stack = _; arena = _ } -> add dst; add_value size
     | Load { dst; base; _ } -> add dst; add_base base
     | Store { base; value; _ } -> add_base base; add_value value
@@ -1576,84 +1642,28 @@ let collect_reg_names m fsig lo hi =
   let names = Array.of_list (List.rev !order) in
   let ids = Hashtbl.create 64 in
   Array.iteri (fun i n -> Hashtbl.replace ids n i) names;
-  (names, ids)
+  (names, ids, released_names, labels, leaders, !jump_targets,
+   !alloc_sites, !first_fallthrough)
 
 let verify_func module_ const_index callees fsig =
   let (lo, hi) = func_range module_ fsig in
-  let (reg_names, reg_id) = collect_reg_names module_ fsig lo hi in
+  let (reg_names, reg_id, released_names, labels, leaders,
+       jump_targets, alloc_sites, first_fallthrough) =
+    collect_setup module_ fsig lo hi
+  in
   let nregs = Array.length reg_names in
   let released_anywhere = Array.make nregs false in
-  let set_released name =
-    match Hashtbl.find_opt reg_id name with
-    | Some id -> released_anywhere.(id) <- true
-    | None -> ()
-  in
+  Hashtbl.iter
+    (fun name () ->
+       match Hashtbl.find_opt reg_id name with
+       | Some id -> released_anywhere.(id) <- true
+       | None -> ())
+    released_names;
   let loop_locals = Array.make nregs false in
   let fctx =
     { module_; sig_ = fsig; lo; hi; reg_names; reg_id; const_index;
       released_anywhere; loop_locals; callees }
   in
-  (* One fused setup pass (compile perf): released-anywhere set,
-     label table + duplicate check, loop-region inputs, leaders,
-     and the first fallthrough/unknown-label trap candidate.
-     Trap order is preserved exactly: a duplicate label anywhere
-     traps during this pass, before the recorded fallthrough /
-     unknown candidate is raised after it (the old code completed
-     the whole label pass first); fallthrough vs unknown keeps
-     the old per-index order, fallthrough first at the same index;
-     the end-of-body terminator check still runs after both. *)
-  let labels = Hashtbl.create 16 in
-  let leaders = Array.make (max 0 (hi - lo)) false in
-  if hi > lo then leaders.(0) <- true;
-  let jump_targets = ref [] in
-  let alloc_sites = ref [] in
-  let first_fallthrough : int option ref = ref None in
-  for i = lo to hi - 1 do
-    let body = module_.insts.(i).body in
-    (match body with
-     | Release { reg = r; _ } -> set_released r
-     | Move_inst r -> set_released r
-     | Return (Some (Reg r)) -> set_released r
-     | Assign { src = Reg r; _ } -> set_released r
-     | Transfer { value_reg; _ } -> set_released value_reg
-     | Call { args; _ } | Call_indirect { args; _ } ->
-         List.iter
-           (fun a ->
-              if a.acap = Move then
-                (match a.aval with Reg r -> set_released r | _ -> ()))
-           args
-     | _ -> ());
-    (match body with
-     | Label name ->
-         leaders.(i - lo) <- true;
-         if Hashtbl.mem labels name then
-           fail_at_label module_ fsig i Trap.Duplicate_label
-             (Printf.sprintf "duplicate label '%s'" name) name ();
-         Hashtbl.replace labels name i
-     | Alloc { dst; _ } | Assign { dst; _ } -> alloc_sites := (i, dst) :: !alloc_sites
-     | Jmp l -> jump_targets := (i, l) :: !jump_targets
-     | Br { then_label; else_label; _ } ->
-         jump_targets := (i, else_label) :: (i, then_label) :: !jump_targets
-     | Br_null { null_label; notnull_label; _ } ->
-         jump_targets := (i, notnull_label) :: (i, null_label) :: !jump_targets
-     | _ -> ());
-    if is_terminator body && i + 1 < hi then leaders.(i + 1 - lo) <- true;
-    (* fallthrough candidate (panic-exempt); falling through into
-       a label is legal.  Unknown-label candidates are recorded
-       after the pass, when the label table is complete, in the
-       original jump order; merging the two candidate streams by
-       index (fallthrough first at equal index) is done below. *)
-    (match body with
-     | Label _ -> ()
-     | _ ->
-         if i > lo && is_terminator module_.insts.(i - 1).body &&
-            (match module_.insts.(i - 1).body with
-             | Panic _ | Panic_msg _ -> false
-             | _ -> true)
-         then
-           if !first_fallthrough = None then
-             first_fallthrough := Some i)
-  done;
   (* loop-local allocation regions (leak-check exemption) via a
      difference array over region intervals: the old per-alloc
      List.exists over regions was O(allocs * regions) *)
@@ -1669,8 +1679,8 @@ let verify_func module_ const_index callees fsig =
             in
             Hashtbl.replace max_back name cur
         | _ -> ())
-     !jump_targets;
-   if Hashtbl.length max_back > 0 && !alloc_sites <> [] then begin
+     jump_targets;
+   if Hashtbl.length max_back > 0 && alloc_sites <> [] then begin
      let diff = Array.make (hi - lo + 1) 0 in
      Hashtbl.iter
        (fun name b ->
@@ -1693,7 +1703,7 @@ let verify_func module_ const_index callees fsig =
             (match Hashtbl.find_opt reg_id dst with
              | Some id -> loop_locals.(id) <- true
              | None -> ()))
-       !alloc_sites
+       alloc_sites
    end);
   (* unknown-label candidates in original order, merged with the
      fallthrough candidate by index *)
@@ -1704,9 +1714,9 @@ let verify_func module_ const_index callees fsig =
           if Hashtbl.mem labels l then go rest
           else Some (i, l)
     in
-    go (List.rev !jump_targets)
+    go (List.rev jump_targets)
   in
-  (match (!first_fallthrough, unknown_trap) with
+  (match (first_fallthrough, unknown_trap) with
    | Some fi, Some (ui, ul) ->
        if fi <= ui then
          fail_at_label module_ fsig fi Trap.Fallthrough_forbidden
@@ -1780,19 +1790,35 @@ let verify_func module_ const_index callees fsig =
   let pred_counts = Array.make nblocks 0 in
   let preds : int list array = Array.make nblocks [] in
   let succs_of : int list array = Array.make nblocks [] in
+  (* Rich successor cache (compile perf): (block, target idx,
+     label) per edge, built once here; the worklist loop used to
+     recompute successors + label lookup + block_of_idx on every
+     block visit (join blocks are visited repeatedly).  Edge order
+     is identical: jump successors in successors order, then the
+     fallthrough edge. *)
+  let succs_rich : (int * int * string) list array =
+    Array.make nblocks [] in
   for b = 0 to nblocks - 1 do
     let start = block_starts.(b) and stop = block_end b in
-    let succ_blocks =
+    let rich =
       (if stop > start then
          Util.map
-           (fun lname -> block_of_idx (Hashtbl.find labels lname))
+           (fun lname ->
+              let target_idx = Hashtbl.find labels lname in
+              (block_of_idx target_idx, target_idx, lname))
            (successors fctx (stop - 1))
        else [])
       @ (if stop > start && stop < hi &&
             not (is_terminator module_.insts.(stop - 1).body)
-         then [ block_of_idx stop ]
+         then
+           let lname =
+             match module_.insts.(stop).body with Label n -> n | _ -> ""
+           in
+           [ (block_of_idx stop, stop, lname) ]
          else [])
     in
+    succs_rich.(b) <- rich;
+    let succ_blocks = Util.map (fun (sb, _, _) -> sb) rich in
     succs_of.(b) <- succ_blocks;
     List.iter
       (fun sb ->
@@ -1929,28 +1955,7 @@ let verify_func module_ const_index callees fsig =
                       enqueue sb
                     end)
          in
-         let succ_labels =
-           if stop > start then successors fctx (stop - 1) else []
-         in
-         let fallthrough =
-           if stop > start && stop < hi &&
-              not (is_terminator module_.insts.(stop - 1).body)
-           then begin
-             let lname =
-               match module_.insts.(stop).body with Label n -> n | _ -> ""
-             in
-             [ (block_of_idx stop, stop, lname) ]
-           end
-           else []
-         in
-         let succs =
-           Util.map
-             (fun lname ->
-                let target_idx = Hashtbl.find labels lname in
-                (block_of_idx target_idx, target_idx, lname))
-             succ_labels
-           @ fallthrough
-         in
+         let succs = succs_rich.(b) in
          let single = List.length succs = 1 in
          let last_idx = List.length succs - 1 in
          List.iteri
