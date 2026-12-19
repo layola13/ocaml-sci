@@ -2613,6 +2613,58 @@ WHEN 超 255B/body 超 639B 时 save 回 14 不截断。
 ASM load 恢复触发器 seq 计数器至已载入最大值，
 新触发器不插队。新增 persist98 跨后端阶段 12 项
 （双向互读、97I 迁移、97A 双侧读）。
+单元99 文件锁/多进程并发最小形（interp+ASM 同语义）：
+load 与 save 在旁车锁文件 path.lock（0600、关闭后
+保留）上持 fcntl 写锁（interp lockf 与 ASM fcntl
+同机制，跨进程互斥），100 次×10ms 重试约一秒，
+超时回 SQLITE_BUSY 5（open 时 out 槽清零），锁文件
+不可建回 14（只读目录下文件库 open 因此回 14，明记）。
+save 在锁内校验磁盘内容 token（全文件 FNV-1a 混
+长度）与本句柄上次 load/save 的 token：不一致
+（同路径另一句柄或另一进程已写、文件被删/换）回
+BUSY 5 且不覆盖，语句已在本句柄内存生效但不落盘，
+该句柄此后 save/close 持续 BUSY 直至重开；内容逐
+字节相同则 token 相同、照常 save。双句柄各自读自
+己快照（SELECT 不重载，明记偏离 sqlite），写互斥
+靠锁+token，不再 last-writer-wins。事务内不持锁，
+COMMIT/最外层 RELEASE 的 save 才校验，冲突回 5 且
+事务已在本句柄提交。内存库无锁。新增 lock99 双侧
+同语料 48 项检查（双句柄 exec/commit/step/close
+BUSY 与未落盘核对）与多进程阶段 3 项（子进程持锁
+open 超时 BUSY 双侧、短持锁等待成功 interp）。
+单元100 busy_timeout/PRAGMA 最小形（interp+ASM
+同语义，口径先经 python3 sqlite3 实测）：只认
+PRAGMA [main.]busy_timeout / foreign_keys /
+journal_mode 三名，查询形、= 值、(值) 三形；
+值可为带符号数（小数截断）、词、'串'（≤31B），
+? 参数报错（同 SQLite），十六进制报错（偏离）。
+busy_timeout 查询/写形均回一行一列 timeout
+（如 SQLite），默认 1000ms（与单元99 锁重试
+一致；偏离 SQLite 默认 0，python3 连接默认
+5000 亦不同，明记）；写形真按设定等待
+save/close 的旁车锁（10ms 步进，0 只试一次
+立即 BUSY），负数归 0、非数词/串归 0、纯整数
+串按值（均同实测），超 60000 钳制 60000
+（SQLite 不钳，明记）。open 时 load 锁等待用
+默认 1000（pragma 尚未可设，明记）。连接级
+设置不落盘（SCIDB98U 格式不变）、不触发
+save，事务内可改且回滚不撤销（同 SQLite）。
+foreign_keys 查询恒回 1（恒强制），=ON/TRUE/
+YES/正数接受且无回行（如 SQLite），=OFF/0/
+负数/其它词报错 1（不支持关闭，不假装接受；
+SQLite 静默关闭，偏离明记）。journal_mode
+查询/=DELETE 回一行 journal_mode=delete
+（内存库亦 delete，SQLite 内存回 memory，
+偏离明记），=WAL/OFF 等其它值报错 1。
+未知 pragma 名与非 main. 前缀报错 1（SQLite
+未知 pragma 静默无行，偏离明记，诚实优先）；
+以上错误均在 parse 期（prepare/exec/query
+一致），prepare 不生效、step 才生效。
+exec/query_json/prepare+step_json/sqlite3_step
+同语义。新增 pragma100 双侧同语料 153 项
+检查与锁等待多进程阶段 5 项（busy_timeout=0
+立即 BUSY 双侧+interp 计时、=5000 等过 2.2s
+持锁双侧，信号文件同步 holder）。
 sys 文件内在函数与 sa_std_read.
 sa_std 声明 extern 已全覆盖；剩余工作为语料回归、边界加固与性能。
 
