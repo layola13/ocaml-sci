@@ -16314,11 +16314,11 @@ and call_builtin it name args =
       let len = Int64.to_int (to_int64 (need 1)) in
       it.stdout_cb (bytes_of_ptr it (need 0) len ^ "\n");
       VInt 0L
-  | "sa_modstate_get_u64" ->
+  | "sa_modstate_get_u64" | "sa_modstate_get" ->
       (match Hashtbl.find_opt it.modstate (to_int64 (need 0)) with
        | Some v -> VInt v
        | None -> VInt 0L)
-  | "sa_modstate_set_u64" ->
+  | "sa_modstate_set_u64" | "sa_modstate_set" ->
       Hashtbl.replace it.modstate (to_int64 (need 0)) (to_int64 (need 1));
       VInt 0L
   | "sa_deno_btoa" ->

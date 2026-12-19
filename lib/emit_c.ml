@@ -231,6 +231,7 @@ let intrinsic_sigs =
    signature; an unexpected arity falls back to a weak stub. *)
 let core_externs =
   [ "sa_std_println"; "sa_modstate_get_u64"; "sa_modstate_set_u64";
+    "sa_modstate_get"; "sa_modstate_set";
     "sa_fmt_i64"; "sa_fmt_u64"; "sa_fmt_f64"; "sa_fmt_f64_shortest";
     "sa_fmt_bool"; "sa_fmt_bytes"; "sa_fmt_buffer_data";
     "sa_fmt_buffer_len"; "sa_fmt_buffer_free"; "sa_fmt_i64_into";
@@ -4877,12 +4878,12 @@ static SA_UNUSED int sa_fmt_shortest(char *buf, size_t cap, double v) {
 static uint64_t *sa_mod_keys SA_UNUSED;
 static uint64_t *sa_mod_vals SA_UNUSED;
 static uint64_t sa_mod_n SA_UNUSED;
-static SA_UNUSED uint64_t sa_modstate_get(uint64_t key) {
+static SA_UNUSED uint64_t sa_cx_modstate_get(uint64_t key) {
   for (uint64_t i = 0; i < sa_mod_n; i++)
     if (sa_mod_keys[i] == key) return sa_mod_vals[i];
   return 0;
 }
-static SA_UNUSED int32_t sa_modstate_set(uint64_t key, uint64_t val) {
+static SA_UNUSED int32_t sa_cx_modstate_set(uint64_t key, uint64_t val) {
   for (uint64_t i = 0; i < sa_mod_n; i++)
     if (sa_mod_keys[i] == key) { sa_mod_vals[i] = val; return 0; }
   sa_mod_keys = realloc(sa_mod_keys, (sa_mod_n + 1) * sizeof(uint64_t));
@@ -39316,12 +39317,12 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
                   "fwrite(%s, 1, (int64_t)%s > 0 ? (size_t)%s : 0, stdout); putchar('\\n'); fflush(stdout);"
                   (p 0) (p 1) (p 1) ],
               "0" )
-      | "sa_modstate_get_u64" when n >= 1 ->
-          Some ([], Printf.sprintf "sa_modstate_get((uint64_t)%s)" (p 0))
-      | "sa_modstate_set_u64" when n >= 2 ->
+      | ("sa_modstate_get_u64" | "sa_modstate_get") when n >= 1 ->
+          Some ([], Printf.sprintf "sa_cx_modstate_get((uint64_t)%s)" (p 0))
+      | ("sa_modstate_set_u64" | "sa_modstate_set") when n >= 2 ->
           Some
             ( [],
-              Printf.sprintf "sa_modstate_set((uint64_t)%s, (uint64_t)%s)"
+              Printf.sprintf "sa_cx_modstate_set((uint64_t)%s, (uint64_t)%s)"
                 (p 0) (p 1) )
       | "sa_fmt_f64" when n >= 1 ->
           let prec = if n >= 2 then p 1 else "6" in
@@ -45072,8 +45073,8 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
            "sa_fmt_valid"; "sa_fmt_data"; "sa_fmt_len"; "sa_fmt_free";
            "sa_fmt_into"; "sa_fmt_f64_text"; "sa_fmt_f64_handle";
            "sa_fmt_f64_into_cap"; "sa_fmt_shortest"; "sa_mod_keys";
-           "sa_mod_vals"; "sa_mod_n"; "sa_modstate_get";
-           "sa_modstate_set" ]
+           "sa_mod_vals"; "sa_mod_n"; "sa_cx_modstate_get";
+           "sa_cx_modstate_set" ]
        else [])
     @ List.filter_map
         (fun (s : func_sig) ->
