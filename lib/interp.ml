@@ -12891,30 +12891,30 @@ let printf_pad ~width ~left ~zero ~prefix body =
     ^ String.sub body prefix (len - prefix)
   else String.make (width - len) ' ' ^ body
 
-let interp_printf it args =
-  let idx = ref 1 in
+let interp_format ~name ~fmt_idx it args =
+  let idx = ref (fmt_idx + 1) in
   let next () =
     if !idx < List.length args then begin
       let v = List.nth args !idx in
       incr idx;
       v
     end
-    else raise (Runtime_error "printf: missing argument")
+    else raise (Runtime_error (name ^ ": missing argument"))
   in
   let fmt =
-    match printf_cstr it (List.hd args) with
+    match printf_cstr it (List.nth args fmt_idx) with
     | Some s -> s
-    | None -> raise (Runtime_error "printf: null format")
+    | None -> raise (Runtime_error (name ^ ": null format"))
   in
   let out = Buffer.create 256 in
   let emit s =
     Buffer.add_string out s;
     if Buffer.length out > 16777216 then
-      raise (Runtime_error "printf: output too large")
+      raise (Runtime_error (name ^ ": output too large"))
   in
   let cap_check what n =
     if n > 1000000 then
-      raise (Runtime_error ("printf: " ^ what ^ " too large"))
+      raise (Runtime_error (name ^ ": " ^ what ^ " too large"))
   in
   let n = String.length fmt in
   let i = ref 0 in
@@ -12927,7 +12927,7 @@ let interp_printf it args =
     else begin
       incr i;
       if !i >= n then
-        raise (Runtime_error "printf: trailing % in format");
+        raise (Runtime_error (name ^ ": trailing % in format"));
       let flag_left = ref false in
       let flag_plus = ref false in
       let flag_space = ref false in
@@ -12943,7 +12943,7 @@ let interp_printf it args =
          | '0' -> flag_zero := true; incr i
          | '\'' -> incr i (* grouping: C locale is a no-op *)
          | 'I' ->
-             raise (Runtime_error "printf: unsupported flag 'I'")
+             raise (Runtime_error (name ^ ": unsupported flag 'I'"))
          | _ -> scanning := false)
       done;
       let width = ref 0 in
@@ -12968,7 +12968,7 @@ let interp_printf it args =
         width := !w
       end;
       if !i < n && fmt.[!i] = '$' then
-        raise (Runtime_error "printf: positional parameters unsupported");
+        raise (Runtime_error (name ^ ": positional parameters unsupported"));
       let prec = ref None in
       if !i < n && fmt.[!i] = '.' then begin
         incr i;
@@ -13011,11 +13011,11 @@ let interp_printf it args =
         | 'z' | 'j' | 't' -> incr i; length := `LongLong
         | 'q' -> incr i; length := `LongLong
         | 'L' ->
-            raise (Runtime_error "printf: long double unsupported")
+            raise (Runtime_error (name ^ ": long double unsupported"))
         | _ -> ()
       end;
       if !i >= n then
-        raise (Runtime_error "printf: trailing % in format");
+        raise (Runtime_error (name ^ ": trailing % in format"));
       let conv = fmt.[!i] in
       incr i;
       let bits =
@@ -13028,7 +13028,7 @@ let interp_printf it args =
       (match conv with
        | '%' -> emit "%" (* glibc ignores width/flags for %% *)
        | 'n' ->
-           raise (Runtime_error "printf: %n unsupported")
+           raise (Runtime_error (name ^ ": %n unsupported"))
        | 'd' | 'i' | 'u' | 'x' | 'X' | 'o' ->
            let signed = conv = 'd' || conv = 'i' in
            let base =
@@ -13100,7 +13100,7 @@ let interp_printf it args =
                 body)
        | 'c' ->
            if !length <> `Int then
-             raise (Runtime_error "printf: wide %lc unsupported");
+             raise (Runtime_error (name ^ ": wide %lc unsupported"));
            let byte =
              Char.chr (Int64.to_int (Int64.logand (to_int64 (next ())) 0xFFL))
            in
@@ -13108,7 +13108,7 @@ let interp_printf it args =
                    ~prefix:0 (String.make 1 byte))
        | 's' ->
            if !length <> `Int then
-             raise (Runtime_error "printf: wide %ls unsupported");
+             raise (Runtime_error (name ^ ": wide %ls unsupported"));
            let s =
              match printf_cstr it (next ()) with
              | Some s -> s
@@ -13150,7 +13150,7 @@ let interp_printf it args =
                    ~prefix body)
        | 'f' | 'F' | 'e' | 'E' | 'g' | 'G' | 'a' | 'A' ->
            if !length <> `Int && !length <> `Long then
-             raise (Runtime_error "printf: bad length for float");
+             raise (Runtime_error (name ^ ": bad length for float"));
            let f = to_float (next ()) in
            let upper = conv = 'F' || conv = 'E' || conv = 'G' || conv = 'A' in
            let body =
@@ -13213,12 +13213,54 @@ let interp_printf it args =
        | _ ->
            raise
              (Runtime_error
-                (Printf.sprintf "printf: unsupported conversion '%%%c'"
-                   conv)))
+                (Printf.sprintf "%s: unsupported conversion '%%%c'" name conv)))
     end
   done;
-  it.stdout_cb (Buffer.contents out);
-  VInt (Int64.of_int (Buffer.length out))
+  Buffer.contents out
+
+(* snprintf/sprintf (fprintf-eval options A+A+): same formatting
+   core, formatted fully before write-back so fmt/%s aliasing the
+   buffer is safe (glibc leaves it UB).  snprintf truncates to
+   n-1 plus a trailing NUL and returns the would-be length;
+   n=0 writes nothing and buf may be null (glibc); a negative n
+   is a huge size_t, i.e. untruncated.  Null buf with a write
+   pending, and a write domain past the destination block, fail
+   loudly (glibc segfaults / heap-overflows; safe side, cf. puts
+   null).  fprintf stays registered: FILE* has no legal source
+   without a file model. *)
+let interp_snprintf ~name ~cap it args =
+  let fmt_idx = match cap with Some _ -> 2 | None -> 1 in
+  let s = interp_format ~name ~fmt_idx it args in
+  let len = String.length s in
+  let write_len =
+    match cap with
+    | None -> len
+    | Some n ->
+        if n = 0L then -1
+        else if n < 0L || Int64.compare n (Int64.of_int (len + 1)) > 0
+        then len
+        else Int64.to_int n - 1
+  in
+  if write_len >= 0 then begin
+    let buf = List.hd args in
+    if is_null buf then
+      raise (Runtime_error (name ^ ": null buffer"));
+    match decode_ptr it buf with
+    | None ->
+        raise (Runtime_error (name ^ ": expected buffer pointer"))
+    | Some (b, off) ->
+        let bytes = block_bytes it (b, off) in
+        if Int64.compare off 0L < 0
+           || Int64.compare off (Int64.of_int (max_block_bytes ())) > 0
+        then
+          raise (Runtime_error (name ^ ": buffer pointer out of bounds"));
+        let start = Int64.to_int off in
+        if start + write_len + 1 > Bytes.length bytes then
+          raise (Runtime_error (name ^ ": buffer too small"));
+        Bytes.blit_string s 0 bytes start write_len;
+        Bytes.set bytes (start + write_len) '\000'
+  end;
+  VInt (Int64.of_int len)
 
 let rec exec it fsig args =
   it.depth := !(it.depth) + 1;
@@ -19086,7 +19128,16 @@ and call_builtin it name args =
        | _ -> raise (Runtime_error "strlen expects a pointer"))
   | "printf" ->
       ignore (need 0);
-      interp_printf it args
+      let s = interp_format ~name:"printf" ~fmt_idx:0 it args in
+      it.stdout_cb s;
+      VInt (Int64.of_int (String.length s))
+  | "snprintf" ->
+      ignore (need 2);
+      interp_snprintf ~name:"snprintf"
+        ~cap:(Some (to_int64 (need 1))) it args
+  | "sprintf" ->
+      ignore (need 1);
+      interp_snprintf ~name:"sprintf" ~cap:None it args
   | "fflush" ->
       ignore (need 0);
       VInt 0L
