@@ -6326,7 +6326,7 @@ let emit_intrinsic_body (func_index : (string, int) Hashtbl.t)
           pairs until invalid nibble or odd tail; any span
           fault -> 0 with nothing written.  Single-pass
           when out holds n/2 bytes. *)
-       locals 9;
+       locals 14;
        as_i63 3 1; set_mem 8;
        get 3; k 0; op 0x57 (* le_s *); if_ (); ret_const 0; end_ ();
        get 0; op 0x50; if_ (); ret_const 0; end_ ();
@@ -6338,8 +6338,51 @@ let emit_intrinsic_body (func_index : (string, int) Hashtbl.t)
          range_if c 97 102 (fun () -> get c; k 87; op 0x7d; set dst);
          range_if c 65 70 (fun () -> get c; k 55; op 0x7d; set dst)
        in
+       (* unit 107d: SWAR word loop, 8 chars -> 4 bytes.
+          locals word=12 tmp=13 md=14 ma=15 fold=16.
+          Range masks use masked adds (no cross-byte carry);
+          an invalid word falls into the scalar pair loop,
+          which stops at the exact invalid pair. *)
+       let range_mask src lo hi dst =
+         get src; k64 0x7f7f7f7f7f7f7f7fL; op 0x83; set 13;
+         get 13; k64 (Int64.mul (Int64.of_int (0x80 - lo))
+                        0x0101010101010101L); op 0x7c;
+         k64 0x8080808080808080L; op 0x83;
+         get 13; k64 (Int64.mul (Int64.of_int (0x7f - hi))
+                        0x0101010101010101L); op 0x7c;
+         k64 0x8080808080808080L; op 0x83; k (-1); op 0x85;
+         op 0x83; set dst
+       in
        let pair_loop write =
          k 0; set 4; k 0; set 5;
+         block_ (); loop_ ();
+         get 4; k 8; op 0x7c; get 3; op 0x55 (* gt_s *); br_if 1;
+         load_word 0 4; set 12;
+         get 12; k64 0x2020202020202020L; op 0x84; set 16;
+         range_mask 12 0x30 0x39 14;
+         range_mask 16 0x61 0x66 15;
+         get 14; get 15; op 0x84;
+         get 12; k (-1); op 0x85; op 0x83;
+         k64 0x8080808080808080L; op 0x83; set 13;
+         get 13; k64 0x8080808080808080L; op 0x52 (* ne *); br_if 1;
+         if write then begin
+           get 12; k64 0x0f0f0f0f0f0f0f0fL; op 0x83;
+           get 15; k 7; op 0x88; k 9; op 0x7e; op 0x7c; set 13;
+           get 13; k64 0x0f0f0f0f0f0f0f0fL; op 0x83; k 4; op 0x86;
+           get 13; k 8; op 0x88;
+           k64 0x0f0f0f0f0f0f0f0fL; op 0x83; op 0x84;
+           k64 0x00ff00ff00ff00ffL; op 0x83; set 13;
+           get 13; get 13; k 8; op 0x88; op 0x84;
+           k64 0x0000ffff0000ffffL; op 0x83; set 13;
+           get 13; get 13; k 16; op 0x88; op 0x84;
+           set 13;
+           get 2; get 5; op 0x7c; op 0xa7 (* wrap *);
+           get 13; op 0xa7;
+           op 0x36 (* i32.store *); uleb_int b 2; uleb_int b 0
+         end;
+         get 5; k 4; op 0x7c; set 5;
+         get 4; k 8; op 0x7c; set 4;
+         br 0; end_ (); end_ ();
          block_ (); loop_ ();
          get 4; k 2; op 0x7c; get 3; op 0x55 (* gt_s *); br_if 1;
          load_byte 0 4; set 9; nib 9 6;
@@ -6375,12 +6418,27 @@ let emit_intrinsic_body (func_index : (string, int) Hashtbl.t)
           Try shape like hexdec; escapes five chars as
           &lt; &gt; &amp; &quot; &#39;.  Single-pass when
           out holds 6n bytes. *)
-       locals 11;
+       locals 13;
        as_i63 3 1; set_mem 8;
        get 3; k 0; op 0x57; if_ (); ret_const 0; end_ ();
        get 0; op 0x50; if_ (); ret_const 0; end_ ();
        get 2; op 0x50; if_ (); ret_const 0; end_ ();
        check_span 0 3 8 (fun () -> ret_const 0);
+       (* unit 107d: SWAR clean-word check (locals x=14
+          found=15): found <> 0 iff word 10 holds a special *)
+       let special_mask () =
+         k 0; set 15;
+         List.iter
+           (fun c ->
+              get 10;
+              k64 (Int64.mul (Int64.of_int c) 0x0101010101010101L);
+              op 0x85 (* xor *); set 14;
+              get 14; k64 0x0101010101010101L; op 0x7d;
+              get 14; k (-1); op 0x85; op 0x83;
+              k64 0x8080808080808080L; op 0x83;
+              get 15; op 0x84; set 15)
+           [ 60; 62; 38; 34; 39 ]
+       in
        let esc c =
          k 0; set 11;
          get c; k 60; op 0x51; if_ ();
@@ -6398,6 +6456,18 @@ let emit_intrinsic_body (func_index : (string, int) Hashtbl.t)
          k 0; set 4; k 0; set 6;
          block_ (); loop_ ();
          get 4; get 3; op 0x59; br_if 1;
+         get 4; k 8; op 0x7c; get 3; op 0x57 (* le_s *); if_ ();
+         load_word 0 4; set 10;
+         special_mask ();
+         get 15; op 0x50; if_ ();
+         get 2; get 6; op 0x7c; op 0xa7 (* wrap *);
+         get 10;
+         op 0x37 (* i64.store *); uleb_int b 3; uleb_int b 0;
+         get 6; k 8; op 0x7c; set 6;
+         get 4; k 8; op 0x7c; set 4;
+         br 2;
+         end_ ();
+         end_ ();
          load_byte 0 4; set 7; esc 7;
          get 11; op 0x50; if_ ();
          store_byte 2 6 7;

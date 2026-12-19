@@ -23,6 +23,11 @@
 @const U3 = utf8:"aGVsbG8"
 @const U4 = utf8:"aGVs!G8"
 @const U5 = utf8:"abcde"
+@const H4 = utf8:"0123456789abcdefABCDEF0123456789abcdef0123456789abcdef01234567"
+@const H5 = utf8:"0123456789abcdef0123456789abcdef0123zz456789abcdef"
+@const H6 = utf8:"0123456789abcdef0123456789abcdef0123456789abcdef012345678"
+@const E2 = utf8:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa<b>cccccccccccccccccc&dddddddddd"
+@const E3 = utf8:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 @const NL = utf8:"\n"
 @const SP = utf8:" "
 @show(v: i64, &buf: ptr, lenp: ptr) -> i64:
@@ -162,5 +167,30 @@ L_ENTRY:
     !r
     !n
     !st
+    v = call @sa_hexdec(&H4, 62, out)
+    call @sa_print_bytes(&out, v)
+    r = call @show(v, &buf, lenp)
+    !r
+    !v
+    v = call @sa_hexdec(&H5, 50, out)
+    call @sa_print_bytes(&out, v)
+    r = call @show(v, &buf, lenp)
+    !r
+    !v
+    v = call @sa_hexdec_simd(&H6, 57, out)
+    call @sa_print_bytes(&out, v)
+    r = call @show(v, &buf, lenp)
+    !r
+    !v
+    v = call @sa_esc_html(&E2, 62, out)
+    call @sa_print_bytes(&out, v)
+    r = call @show(v, &buf, lenp)
+    !r
+    !v
+    v = call @sa_esc_html(&E3, 64, out)
+    call @sa_print_bytes(&out, v)
+    r = call @show(v, &buf, lenp)
+    !r
+    !v
     call @sa_print_bytes(&NL, 1)
     return 0
