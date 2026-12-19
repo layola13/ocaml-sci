@@ -225,12 +225,12 @@ let is_import_line text =
   done;
   if !i >= n || text.[!i] <> '@' then false
   else
-    let t = String.trim (Util.strip_comment text) in
+    let t = Util.trim (Util.strip_comment text) in
     Util.starts_with t "@import"
 
 let parse_import_path text ~file ~lineno =
-  let t = String.trim (Util.strip_comment text) in
-  let rest = String.trim (String.sub t 7 (String.length t - 7)) in
+  let t = Util.trim (Util.strip_comment text) in
+  let rest = Util.trim (String.sub t 7 (String.length t - 7)) in
   if rest = "" || rest.[0] <> '"' then
     trap_at Trap.Forbidden_syntax ~file ~lineno
       ~msg:"@import requires a quoted path"
@@ -250,7 +250,7 @@ let parse_import_path text ~file ~lineno =
       trap_at Trap.Forbidden_syntax ~file ~lineno
         ~msg:"unterminated @import path" ();
   | Some i ->
-      let trailing = String.trim (String.sub rest (i + 1) (String.length rest - i - 1)) in
+      let trailing = Util.trim (String.sub rest (i + 1) (String.length rest - i - 1)) in
       if trailing <> "" && not (Util.starts_with trailing "//") then
         trap_at Trap.Forbidden_syntax ~file ~lineno
           ~msg:"unexpected text after @import path" ();
@@ -327,7 +327,7 @@ let is_ident_char c = Util.is_ident_char c
    then property chain. *)
 let check_forbidden line =
   let raw = Util.strip_comment line.text in
-  let t = String.trim raw in
+  let t = Util.trim raw in
   let skip =
     t = "" || Util.starts_with t "$" || Util.starts_with t "@const"
   in
@@ -406,14 +406,42 @@ let check_forbidden line =
 
 (* ---------------- macros ---------------- *)
 
+(* unit 95: no trim allocation; skip leading ws by index.  Equivalent
+   to the old trim-then-compare: trailing ws after the word counts as
+   end-of-text, matching trimmed length. *)
 let starts_word text word =
-  let t = String.trim text in
-  let n = String.length word in
-  String.length t >= n && String.sub t 0 n = word &&
-  (String.length t = n || t.[n] = ' ' || t.[n] = '\t')
+  let n = String.length text and m = String.length word in
+  let i = ref 0 in
+  while
+    !i < n
+    && (match text.[!i] with
+        | ' ' | '\012' | '\n' | '\r' | '\t' -> true
+        | _ -> false)
+  do
+    incr i
+  done;
+  if n - !i < m then false
+  else begin
+    let rec eq j = j >= m || (text.[!i + j] = word.[j] && eq (j + 1)) in
+    if not (eq 0) then false
+    else if !i + m >= n then true
+    else begin
+      let c = text.[!i + m] in
+      if c = ' ' || c = '\t' then true
+      else begin
+        let rec rest_ws j =
+          j >= n
+          || (match text.[j] with
+              | ' ' | '\012' | '\n' | '\r' | '\t' -> rest_ws (j + 1)
+              | _ -> false)
+        in
+        rest_ws (!i + m)
+      end
+    end
+  end
 
 let strip_macro_param tok =
-  let tok = String.trim tok in
+  let tok = Util.trim tok in
   let tok =
     if Util.starts_with tok "%" then
       String.sub tok 1 (String.length tok - 1)
@@ -433,9 +461,9 @@ let collect_macros ctx lines =
   let n = Array.length arr in
   while !i < n do
     let ln = arr.(!i) in
-    let t = String.trim ln.text in
+    let t = Util.trim ln.text in
     if starts_word t "[MACRO]" then begin
-      let rest = String.trim (String.sub t 7 (String.length t - 7)) in
+      let rest = Util.trim (String.sub t 7 (String.length t - 7)) in
       let rest =
         let b = Buffer.create (String.length rest) in
         String.iter (fun c -> Buffer.add_char b (if c = ',' then ' ' else c)) rest;
@@ -453,7 +481,7 @@ let collect_macros ctx lines =
            incr i;
            while !i < n && not !closed do
              let bl = arr.(!i) in
-             let bt = String.trim bl.text in
+             let bt = Util.trim bl.text in
              if bt = "[END_MACRO]" then closed := true
              else if starts_word bt "[MACRO]" then
                trap_at Trap.Forbidden_syntax ~file:bl.file ~lineno:bl.lineno
@@ -486,7 +514,7 @@ let collect_macros ctx lines =
 (* Integer literal with wrapping (mod 2^64) semantics so literals
    like 18446744073709551615 parse to their u64 bit pattern. *)
 let parse_int_token s =
-  let s = String.trim s in
+  let s = Util.trim s in
   let n = String.length s in
   if n = 0 then None
   else begin
@@ -595,14 +623,14 @@ let eval_def_expr ~file ~lineno defs s =
    | Some c -> fail (Printf.sprintf "unexpected character '%c'" c))
 
 let register_def ctx ln t =
-  let rest = String.trim (String.sub t 4 (String.length t - 4)) in
+  let rest = Util.trim (String.sub t 4 (String.length t - 4)) in
   match Util.split_once_outside_quotes rest '=' with
   | name, Some expr ->
-      let name = String.trim name in
+      let name = Util.trim name in
       if not (Util.is_ident name) then
         trap_at Trap.Forbidden_syntax ~file:ln.file ~lineno:ln.lineno
           ~msg:(Printf.sprintf "invalid #def name '%s'" name) ();
-      let v = eval_def_expr ~file:ln.file ~lineno:ln.lineno ctx.defs (String.trim expr) in
+      let v = eval_def_expr ~file:ln.file ~lineno:ln.lineno ctx.defs (Util.trim expr) in
       (match Hashtbl.find_opt ctx.defs name with
        | Some old when old <> v ->
            trap_at Trap.Duplicate_def ~file:ln.file ~lineno:ln.lineno
@@ -616,42 +644,78 @@ let collect_defs ctx lines =
   let out = ref [] in
   List.iter
     (fun ln ->
-       let t = String.trim ln.text in
+       let t = Util.trim ln.text in
        if starts_word t "#def" then register_def ctx ln t
        else out := ln :: !out)
     lines;
   List.rev !out
 
+(* unit 95: lazy buffer -- most lines fold nothing and now return
+   [text] itself with no allocation.  Scan semantics unchanged,
+   including the trailing-dot token rule and the separator char
+   emitted after each token (space at end of text). *)
 let fold_defs ctx text =
-  let n = String.length text in
-  let b = Buffer.create n in
-  let in_q = ref false and esc = ref false in
-  let i = ref 0 in
-  while !i < n do
-    let c = text.[!i] in
-    if !esc then begin Buffer.add_char b c; esc := false; incr i end
-    else if c = '\\' && !in_q then begin Buffer.add_char b c; esc := true; incr i end
-    else if c = '"' then begin
-      Buffer.add_char b c; in_q := not !in_q; incr i
-    end
-    else if not !in_q && Util.is_ident_start c then begin
-      let start = !i in
-      let j = ref !i in
-      while !j < n && (Util.is_ident_char text.[!j] || text.[!j] = '.') do incr j done;
-      (* trailing dot belongs to following syntax, not the token *)
-      let endpos = ref !j in
-      while !endpos > start && text.[!endpos - 1] = '.' do decr endpos done;
-      let tok = String.sub text start (!endpos - start) in
-      (match Hashtbl.find_opt ctx.defs tok with
-       | Some v -> Buffer.add_string b (Int64.to_string v)
-       | None -> Buffer.add_string b tok);
-      Buffer.add_char b (if !endpos < n then text.[!endpos] else ' ');
-      i := !endpos + 1;
-      if !endpos >= n then i := n
-    end
-    else begin Buffer.add_char b c; incr i end
-  done;
-  Buffer.contents b
+  if Hashtbl.length ctx.defs = 0 then text
+  else begin
+    let n = String.length text in
+    let buf = ref None in
+    let emit_upto pos =
+      match !buf with
+      | Some _ -> ()
+      | None ->
+          let b = Buffer.create n in
+          Buffer.add_substring b text 0 pos;
+          buf := Some b
+    in
+    let in_q = ref false and esc = ref false in
+    let i = ref 0 in
+    while !i < n do
+      let c = text.[!i] in
+      if !esc then begin
+        (match !buf with Some b -> Buffer.add_char b c | None -> ());
+        esc := false; incr i
+      end
+      else if c = '\\' && !in_q then begin
+        (match !buf with Some b -> Buffer.add_char b c | None -> ());
+        esc := true; incr i
+      end
+      else if c = '"' then begin
+        (match !buf with Some b -> Buffer.add_char b c | None -> ());
+        in_q := not !in_q; incr i
+      end
+      else if not !in_q && Util.is_ident_start c then begin
+        let start = !i in
+        let j = ref !i in
+        while !j < n && (Util.is_ident_char text.[!j] || text.[!j] = '.') do
+          incr j
+        done;
+        let endpos = ref !j in
+        while !endpos > start && text.[!endpos - 1] = '.' do decr endpos done;
+        let tok = String.sub text start (!endpos - start) in
+        (match Hashtbl.find_opt ctx.defs tok with
+         | Some v ->
+             emit_upto start;
+             (match !buf with
+              | Some b -> Buffer.add_string b (Int64.to_string v)
+              | None -> ())
+         | None ->
+             (match !buf with
+              | Some b -> Buffer.add_string b tok
+              | None -> ()));
+        (match !buf with
+         | Some b ->
+             Buffer.add_char b (if !endpos < n then text.[!endpos] else ' ')
+         | None -> ());
+        i := !endpos + 1;
+        if !endpos >= n then i := n
+      end
+      else begin
+        (match !buf with Some b -> Buffer.add_char b c | None -> ());
+        incr i
+      end
+    done;
+    match !buf with None -> text | Some b -> Buffer.contents b
+  end
 
 (* ---------------- value / operand parsing ---------------- *)
 
@@ -715,7 +779,7 @@ let decode_escape_bytes ~file ~lineno s =
   Buffer.contents b
 
 let is_int_pattern s =
-  let s = String.trim s in
+  let s = Util.trim s in
   let n = String.length s in
   if n = 0 then false
   else begin
@@ -745,13 +809,13 @@ let is_int_pattern s =
   end
 
 let rec parse_value ctx tok ~file ~lineno =
-  let tok = String.trim tok in
+  let tok = Util.trim tok in
   if tok = "" then
     trap_at Trap.Forbidden_syntax ~file ~lineno ~msg:"empty operand" ();
   if tok.[0] = '"' then Text_lit (decode_string_literal ~file ~lineno tok)
   else if (Util.starts_with tok "&" || Util.starts_with tok "*")
-          && Util.is_ident (String.trim (String.sub tok 1 (String.length tok - 1))) then begin
-    let nm = String.trim (String.sub tok 1 (String.length tok - 1)) in
+          && Util.is_ident (Util.trim (String.sub tok 1 (String.length tok - 1))) then begin
+    let nm = Util.trim (String.sub tok 1 (String.length tok - 1)) in
     if Hashtbl.mem ctx.consts nm then Const_ref nm else Reg nm
   end
   else begin
@@ -784,7 +848,7 @@ and parse_value_atom ctx tok ~file ~lineno =
        Text_lit tok)
 
 let parse_base_offset tok ~file ~lineno =
-  let tok = String.trim tok in
+  let tok = Util.trim tok in
   (* find + or - that follows an identifier *)
   let n = String.length tok in
   let base_end =
@@ -803,7 +867,7 @@ let parse_base_offset tok ~file ~lineno =
     if c <> '+' && c <> '-' then
       trap_at Trap.Forbidden_syntax ~file ~lineno
         ~msg:(Printf.sprintf "invalid base+offset '%s'" tok) ();
-    let offs = String.trim (String.sub tok (!idx + 1) (n - !idx - 1)) in
+    let offs = Util.trim (String.sub tok (!idx + 1) (n - !idx - 1)) in
     match parse_int_token ((if c = '-' then "-" else "") ^ offs) with
     | Some v -> (base, v)
     | None ->
@@ -831,7 +895,7 @@ let parse_ty tok ~file ~lineno =
   | Ok (ty, _) -> ty
   | Error _ ->
       trap_at Trap.Unsupported_type ~file ~lineno
-        ~msg:(Printf.sprintf "unsupported type '%s'" (String.trim tok)) ()
+        ~msg:(Printf.sprintf "unsupported type '%s'" (Util.trim tok)) ()
 
 (* Split trailing "as TYPE" from an operand token sequence. *)
 let split_as_type toks =
@@ -862,22 +926,22 @@ let split_ordering_suffix toks =
   go [] toks
 
 let parse_call_args ctx args_text ~file ~lineno =
-  let args_text = String.trim args_text in
+  let args_text = Util.trim args_text in
   if args_text = "" then []
   else
     Util.map
       (fun raw ->
-         let raw = String.trim raw in
+         let raw = Util.trim raw in
          let mut_borrow = starts_word raw "&mut" in
          let (acap, rest) =
            if mut_borrow then
-             (Borrow, String.trim (String.sub raw 4 (String.length raw - 4)))
+             (Borrow, Util.trim (String.sub raw 4 (String.length raw - 4)))
            else if Util.starts_with raw "&" then
-             (Borrow, String.trim (String.sub raw 1 (String.length raw - 1)))
+             (Borrow, Util.trim (String.sub raw 1 (String.length raw - 1)))
            else if Util.starts_with raw "^" then
-             (Move, String.trim (String.sub raw 1 (String.length raw - 1)))
+             (Move, Util.trim (String.sub raw 1 (String.length raw - 1)))
            else if Util.starts_with raw "*" then
-             (Raw, String.trim (String.sub raw 1 (String.length raw - 1)))
+             (Raw, Util.trim (String.sub raw 1 (String.length raw - 1)))
            else (By_value, raw)
          in
          let aval =
@@ -909,13 +973,13 @@ let find_matching_paren s open_idx =
 
 (* Parse "[dst =] call ..."/"[dst =] call_indirect ..." RHS text. *)
 let parse_call_rhs ctx rhs ~file ~lineno =
-  let rhs = String.trim rhs in
+  let rhs = Util.trim rhs in
   let indirect = Util.starts_with rhs "call_indirect" in
   let kw = if indirect then "call_indirect" else "call" in
   if not (starts_word rhs kw) then
     trap_at Trap.Forbidden_syntax ~file ~lineno
       ~msg:(Printf.sprintf "expected '%s ...'" kw) ();
-  let rest = String.trim (String.sub rhs (String.length kw) (String.length rhs - String.length kw)) in
+  let rest = Util.trim (String.sub rhs (String.length kw) (String.length rhs - String.length kw)) in
   let open_idx =
     let n = String.length rest in
     let rec go i in_q esc =
@@ -942,13 +1006,13 @@ let parse_call_rhs ctx rhs ~file ~lineno =
             trap_at Trap.Forbidden_syntax ~file ~lineno
               ~msg:"unbalanced parentheses in call" ();
       in
-      let callee_text = String.trim (String.sub rest 0 oi) in
+      let callee_text = Util.trim (String.sub rest 0 oi) in
       let args_text = String.sub rest (oi + 1) (close - oi - 1) in
-      let tail = String.trim (String.sub rest (close + 1) (String.length rest - close - 1)) in
+      let tail = Util.trim (String.sub rest (close + 1) (String.length rest - close - 1)) in
       let carried_sig =
         if indirect && tail <> "" then begin
           let t =
-            if Util.starts_with tail ":" then String.trim (String.sub tail 1 (String.length tail - 1))
+            if Util.starts_with tail ":" then Util.trim (String.sub tail 1 (String.length tail - 1))
             else tail
           in
           let t =
@@ -956,7 +1020,7 @@ let parse_call_rhs ctx rhs ~file ~lineno =
               String.sub t 1 (String.length t - 2)
             else t
           in
-          Some (String.trim t)
+          Some (Util.trim t)
         end
         else None
       in
@@ -990,7 +1054,7 @@ let value_of_text ctx tok ~file ~lineno = parse_value ctx tok ~file ~lineno
 (* ---------------- function headers ---------------- *)
 
 let parse_param _ctx frag ~file ~lineno =
-  let frag = String.trim frag in
+  let frag = Util.trim frag in
   if frag = "" then
     trap_at Trap.Forbidden_syntax ~file ~lineno ~msg:"empty parameter" ();
   let (pcap, rest) = parse_cap_prefix frag in
@@ -999,11 +1063,11 @@ let parse_param _ctx frag ~file ~lineno =
       trap_at Trap.Forbidden_syntax ~file ~lineno
         ~msg:"parameter requires ': type'" ();
   | (nm, Some ty_text) ->
-      let nm = String.trim nm in
+      let nm = Util.trim nm in
       if not (Util.is_ident nm) then
         trap_at Trap.Forbidden_syntax ~file ~lineno
           ~msg:(Printf.sprintf "invalid parameter name '%s'" nm) ();
-      let ty_text = String.trim ty_text in
+      let ty_text = Util.trim ty_text in
       (match parse_nominal_type ty_text with
        | Ok (ty, nominal) -> { pname = nm; pty = ty; pcap; pnominal = nominal }
        | Error _ ->
@@ -1021,7 +1085,7 @@ let header_kind_of_prefix t =
   else None
 
 let parse_header ctx ln ~entry =
-  let t = String.trim ln.text in
+  let t = Util.trim ln.text in
   let (kind, prefix) =
     match header_kind_of_prefix t with
     | Some x -> x
@@ -1037,21 +1101,21 @@ let parse_header ctx ln ~entry =
   in
   let body =
     let b = String.sub t (String.length prefix) (String.length t - String.length prefix) in
-    let b = String.trim b in
+    let b = Util.trim b in
     if require_colon then begin
       let n = String.length b in
       if n = 0 || b.[n - 1] <> ':' then
         trap_at Trap.Forbidden_syntax ~file:ln.file ~lineno:ln.lineno
           ~msg:"function definition header must end with ':'" ();
-      String.trim (String.sub b 0 (n - 1))
+      Util.trim (String.sub b 0 (n - 1))
     end
     else if Util.ends_with b ":" then
-      String.trim (String.sub b 0 (String.length b - 1))
+      Util.trim (String.sub b 0 (String.length b - 1))
     else b
   in
   let (body, ignored, should_panic) =
     if kind = Test_func then begin
-      let rest = ref (String.trim body) in
+      let rest = ref (Util.trim body) in
       let ign = ref false and sp = ref false in
       let changed = ref true in
       while !changed do
@@ -1060,10 +1124,10 @@ let parse_header ctx ln ~entry =
         (match toks with
          | "ignored" :: _ when not !ign ->
              ign := true; changed := true;
-             rest := String.trim (String.sub !rest 7 (String.length !rest - 7))
+             rest := Util.trim (String.sub !rest 7 (String.length !rest - 7))
          | "should_panic" :: _ when not !sp ->
              sp := true; changed := true;
-             rest := String.trim (String.sub !rest 12 (String.length !rest - 12))
+             rest := Util.trim (String.sub !rest 12 (String.length !rest - 12))
          | _ -> ())
       done;
       (!rest, !ign, !sp)
@@ -1079,7 +1143,7 @@ let parse_header ctx ln ~entry =
         let rec find i = if body.[i] = '(' then i else find (i + 1) in
         find 0
   in
-  let name_text = String.trim (String.sub body 0 open_idx) in
+  let name_text = Util.trim (String.sub body 0 open_idx) in
   if kind <> Test_func && not (Util.is_ident name_text) then
     trap_at Trap.Forbidden_syntax ~file:ln.file ~lineno:ln.lineno
       ~msg:(Printf.sprintf "invalid function name '%s'" name_text) ();
@@ -1093,26 +1157,26 @@ let parse_header ctx ln ~entry =
         trap_at Trap.Forbidden_syntax ~file:ln.file ~lineno:ln.lineno
           ~msg:"unbalanced '(' in function header" ()
   in
-  let params_text = String.trim (String.sub body (open_idx + 1) (close - open_idx - 1)) in
-  let tail = String.trim (String.sub body (close + 1) (String.length body - close - 1)) in
+  let params_text = Util.trim (String.sub body (open_idx + 1) (close - open_idx - 1)) in
+  let tail = Util.trim (String.sub body (close + 1) (String.length body - close - 1)) in
   let (return_cap, return_ty, return_nominal, return_fallible) =
     if tail = "" then (None, Void, None, false)
     else if not (Util.starts_with tail "->") then
       trap_at Trap.Forbidden_syntax ~file:ln.file ~lineno:ln.lineno
         ~msg:"expected '-> type' in function header" ()
     else begin
-      let rt = String.trim (String.sub tail 2 (String.length tail - 2)) in
+      let rt = Util.trim (String.sub tail 2 (String.length tail - 2)) in
       let (fallible, rt) =
         let n = String.length rt in
         if n > 0 && rt.[n - 1] = '!' then
-          (true, String.trim (String.sub rt 0 (n - 1)))
+          (true, Util.trim (String.sub rt 0 (n - 1)))
         else (false, rt)
       in
       let (rcap_opt, rest) =
         let (c, r) = parse_cap_prefix rt in
         if c = By_value then (None, r) else (Some c, r)
       in
-      let rest = String.trim rest in
+      let rest = Util.trim rest in
       if rest <> "" && (rest.[0] = '*' || rest.[0] = '&' || rest.[0] = '^') then
         (rcap_opt, Ptr, None, fallible)
       else
@@ -1130,7 +1194,7 @@ let parse_header ctx ln ~entry =
       let params = ref [] and variadic = ref false in
       List.iteri
         (fun idx frag ->
-           let frag = String.trim frag in
+           let frag = Util.trim frag in
            if frag = "..." then begin
              if idx <> List.length frags - 1 || !params = [] then
                trap_at Trap.Forbidden_syntax ~file:ln.file ~lineno:ln.lineno
@@ -1159,7 +1223,7 @@ let parse_header ctx ln ~entry =
 (* ---------------- line classification ---------------- *)
 
 let is_label_line t =
-  let t = String.trim t in
+  let t = Util.trim t in
   let n = String.length t in
   n >= 2 && t.[n - 1] = ':' &&
   Util.is_ident (String.sub t 0 (n - 1))
@@ -1171,7 +1235,7 @@ let parse_store_like ctx rhs ~kind ~file ~lineno =
   (if List.length parts < 2 then
      trap_at Trap.Forbidden_syntax ~file ~lineno
        ~msg:"store requires: store base+off, value [as type]" ());
-  let base_tok = String.trim (List.nth parts 0) in
+  let base_tok = Util.trim (List.nth parts 0) in
   let (base, offset) = parse_base_offset base_tok ~file ~lineno in
   let rest =
     String.concat ", " (Util.drop 1 parts)
@@ -1185,13 +1249,13 @@ let parse_store_like ctx rhs ~kind ~file ~lineno =
 
 let classify_assignment ctx ln lhs rhs =
   let file = ln.file and lineno = ln.lineno in
-  let lhs_names = Util.map String.trim (Util.split_on_char ',' lhs) in
-  let rhs = String.trim rhs in
+  let lhs_names = Util.map Util.trim (Util.split_on_char ',' lhs) in
+  let rhs = Util.trim rhs in
   let first_word =
     match Util.split_ws rhs with w :: _ -> w | [] -> ""
   in
   let rest_of kw =
-    String.trim (String.sub rhs (String.length kw) (String.length rhs - String.length kw))
+    Util.trim (String.sub rhs (String.length kw) (String.length rhs - String.length kw))
   in
   let one_dst () =
     match lhs_names with
@@ -1270,8 +1334,8 @@ let classify_assignment ctx ln lhs rhs =
     let parts = Util.split_top_level rest ',' in
     if List.length parts < 2 then
       trap_at Trap.Forbidden_syntax ~file ~lineno ~msg:"atomic_rmw requires base+off, value" ();
-    let (base, offset) = parse_base_offset (String.trim (List.nth parts 0)) ~file ~lineno in
-    let rest2 = String.trim (List.nth parts 1) in
+    let (base, offset) = parse_base_offset (Util.trim (List.nth parts 0)) ~file ~lineno in
+    let rest2 = Util.trim (List.nth parts 1) in
     let toks0 = Util.split_ws rest2 in
     let (toks1, ords) = split_ordering_suffix toks0 in
     let (vtoks, ty_opt) = split_as_type toks1 in
@@ -1296,9 +1360,9 @@ let classify_assignment ctx ln lhs rhs =
     if List.length parts < 3 then
       trap_at Trap.Forbidden_syntax ~file ~lineno
         ~msg:"cmpxchg requires base+off, expected, new" ();
-    let (base, offset) = parse_base_offset (String.trim (List.nth parts 0)) ~file ~lineno in
-    let expected = value_of_text ctx (String.trim (List.nth parts 1)) ~file ~lineno in
-    let third = String.trim (List.nth parts 2) in
+    let (base, offset) = parse_base_offset (Util.trim (List.nth parts 0)) ~file ~lineno in
+    let expected = value_of_text ctx (Util.trim (List.nth parts 1)) ~file ~lineno in
+    let third = Util.trim (List.nth parts 2) in
     let toks0 = Util.split_ws third in
     let (toks1, ords) = split_ordering_suffix toks0 in
     let (vtoks, ty_opt) = split_as_type toks1 in
@@ -1342,47 +1406,47 @@ let classify_assignment ctx ln lhs rhs =
     let parts = Util.split_top_level rest ',' in
     if List.length parts <> 2 then
       trap_at Trap.Forbidden_syntax ~file ~lineno ~msg:"ptr_add requires base, offset" ();
-    let base = String.trim (List.nth parts 0) in
+    let base = Util.trim (List.nth parts 0) in
     if not (Util.is_ident base) then
       trap_at Trap.Forbidden_syntax ~file ~lineno ~msg:"ptr_add base must be a register" ();
-    let off = value_of_text ctx (String.trim (List.nth parts 1)) ~file ~lineno in
+    let off = value_of_text ctx (Util.trim (List.nth parts 1)) ~file ~lineno in
     append_inst ctx ln (Ptr_add { dst; base; off }) ln.text
   end
   else if Util.starts_with rhs "&mut" && (String.length rhs = 4 || rhs.[4] = ' ' || rhs.[4] = '\t') then begin
-    let src = String.trim (String.sub rhs 4 (String.length rhs - 4)) in
+    let src = Util.trim (String.sub rhs 4 (String.length rhs - 4)) in
     if not (Util.is_ident src) && not (Hashtbl.mem ctx.consts src) then
       trap_at Trap.Forbidden_syntax ~file ~lineno ~msg:"borrow source must be a register or @const" ();
     append_inst ctx ln (Borrow { dst; src; mut = true }) ln.text
   end
   else if Util.starts_with rhs "&" && not (Util.starts_with rhs "&@") then begin
-    let src = String.trim (String.sub rhs 1 (String.length rhs - 1)) in
+    let src = Util.trim (String.sub rhs 1 (String.length rhs - 1)) in
     if not (Util.is_ident src) then
       trap_at Trap.Forbidden_syntax ~file ~lineno ~msg:"borrow source must be a register" ();
     append_inst ctx ln (Borrow { dst; src; mut = false }) ln.text
   end
-  else if Util.starts_with rhs "*" && Util.is_ident (String.trim (String.sub rhs 1 (String.length rhs - 1))) then begin
-    let src = String.trim (String.sub rhs 1 (String.length rhs - 1)) in
+  else if Util.starts_with rhs "*" && Util.is_ident (Util.trim (String.sub rhs 1 (String.length rhs - 1))) then begin
+    let src = Util.trim (String.sub rhs 1 (String.length rhs - 1)) in
     append_inst ctx ln (Raw_cast { dst; src }) ln.text
   end
   else if Util.starts_with rhs "^" then begin
-    let srcv = value_of_text ctx (String.trim (String.sub rhs 1 (String.length rhs - 1))) ~file ~lineno in
+    let srcv = value_of_text ctx (Util.trim (String.sub rhs 1 (String.length rhs - 1))) ~file ~lineno in
     append_inst ctx ln (Assign { dst; src = srcv }) ln.text
   end
   else if Util.starts_with rhs "?" then begin
-    let src = String.trim (String.sub rhs 1 (String.length rhs - 1)) in
+    let src = Util.trim (String.sub rhs 1 (String.length rhs - 1)) in
     if not (Util.is_ident src) then
       trap_at Trap.Forbidden_syntax ~file ~lineno ~msg:"? source must be a register" ();
     append_inst ctx ln (Try_op { dst; src }) ln.text
   end
   else if first_word = "assume_safe" then begin
-    let src = String.trim (rest_of "assume_safe") in
+    let src = Util.trim (rest_of "assume_safe") in
     append_inst ctx ln (Assume_safe { dst; src }) ln.text
   end
   else if first_word = "assume_borrow" then begin
     let rest = rest_of "assume_borrow" in
     let parts = Util.split_top_level rest ',' in
-    let src = String.trim (List.nth parts 0) in
-    let mut = List.length parts > 1 && String.trim (List.nth parts 1) = "mut" in
+    let src = Util.trim (List.nth parts 0) in
+    let mut = List.length parts > 1 && Util.trim (List.nth parts 1) = "mut" in
     append_inst ctx ln (Assume_borrow { dst; src; mut }) ln.text
   end
   else if first_word = "rdtsc" then
@@ -1390,12 +1454,12 @@ let classify_assignment ctx ln lhs rhs =
   else if first_word = "va_arg" then begin
     let rest = rest_of "va_arg" in
     let inner =
-      let r = String.trim rest in
+      let r = Util.trim rest in
       if Util.starts_with r "(" && Util.ends_with r ")" then
         String.sub r 1 (String.length r - 2)
       else r
     in
-    let operands = Util.map String.trim (Util.split_top_level inner ',') in
+    let operands = Util.map Util.trim (Util.split_top_level inner ',') in
     append_inst ctx ln (Va_op { what = "va_arg"; operands }) ln.text
   end
   else
@@ -1406,8 +1470,8 @@ let classify_assignment ctx ln lhs rhs =
          let (toks1, ty_opt) = split_as_type toks0 in
          let arg_text = String.concat " " toks1 in
          let arg_toks =
-           if String.trim arg_text = "" then []
-           else Util.map String.trim (Util.split_top_level arg_text ',')
+           if Util.trim arg_text = "" then []
+           else Util.map Util.trim (Util.split_top_level arg_text ',')
          in
          let target_ty = Option.map (fun t -> parse_ty t ~file ~lineno) ty_opt in
          let get idx =
@@ -1452,16 +1516,16 @@ let classify_direct ctx ln t =
     match Util.split_ws t with w :: _ -> w | [] -> ""
   in
   let rest_of kw =
-    String.trim (String.sub t (String.length kw) (String.length t - String.length kw))
+    Util.trim (String.sub t (String.length kw) (String.length t - String.length kw))
   in
   if Util.starts_with t "!" then begin
-    let reg = String.trim (String.sub t 1 (String.length t - 1)) in
+    let reg = Util.trim (String.sub t 1 (String.length t - 1)) in
     if not (Util.is_ident reg) then
       trap_at Trap.Forbidden_syntax ~file ~lineno ~msg:"release requires a register: !reg" ();
     append_inst ctx ln (Release reg) ln.text
   end
   else if Util.starts_with t "^" then begin
-    let reg = String.trim (String.sub t 1 (String.length t - 1)) in
+    let reg = Util.trim (String.sub t 1 (String.length t - 1)) in
     if not (Util.is_ident reg) then
       trap_at Trap.Forbidden_syntax ~file ~lineno ~msg:"move requires a register: ^reg" ();
     append_inst ctx ln (Move_inst reg) ln.text
@@ -1477,7 +1541,7 @@ let classify_direct ctx ln t =
     let parts = Util.split_top_level rest ',' in
     if List.length parts < 2 then
       trap_at Trap.Forbidden_syntax ~file ~lineno ~msg:"atomic_store requires base+off, value" ();
-    let (base, offset) = parse_base_offset (String.trim (List.nth parts 0)) ~file ~lineno in
+    let (base, offset) = parse_base_offset (Util.trim (List.nth parts 0)) ~file ~lineno in
     let rest2 = String.concat ", " (Util.drop 1 parts) in
     let toks0 = Util.split_ws rest2 in
     let (toks1, ords) = split_ordering_suffix toks0 in
@@ -1499,15 +1563,15 @@ let classify_direct ctx ln t =
     let rest = rest_of "br_null" in
     match Util.split_once_outside_quotes rest '-' with
     | cond_text, Some arrow ->
-        let arrow_rest = String.trim arrow in
+        let arrow_rest = Util.trim arrow in
         if not (Util.starts_with arrow_rest ">") then
           trap_at Trap.Forbidden_syntax ~file ~lineno ~msg:"br_null requires 'reg -> L_NULL, L_NOTNULL'" ();
-        let labels_text = String.trim (String.sub arrow_rest 1 (String.length arrow_rest - 1)) in
-        let labels = Util.map String.trim (Util.split_top_level labels_text ',') in
+        let labels_text = Util.trim (String.sub arrow_rest 1 (String.length arrow_rest - 1)) in
+        let labels = Util.map Util.trim (Util.split_top_level labels_text ',') in
         (match labels with
          | [ a; b ] ->
              append_inst ctx ln
-               (Br_null { reg = String.trim cond_text; null_label = a; notnull_label = b })
+               (Br_null { reg = Util.trim cond_text; null_label = a; notnull_label = b })
                ln.text
          | _ ->
              trap_at Trap.Forbidden_syntax ~file ~lineno
@@ -1520,15 +1584,15 @@ let classify_direct ctx ln t =
     let rest = rest_of "br" in
     match Util.split_once_outside_quotes rest '-' with
     | cond_text, Some arrow ->
-        let arrow_rest = String.trim arrow in
+        let arrow_rest = Util.trim arrow in
         if not (Util.starts_with arrow_rest ">") then
           trap_at Trap.Forbidden_syntax ~file ~lineno ~msg:"br requires 'cond -> L1, L2'" ();
-        let labels_text = String.trim (String.sub arrow_rest 1 (String.length arrow_rest - 1)) in
-        let labels = Util.map String.trim (Util.split_top_level labels_text ',') in
+        let labels_text = Util.trim (String.sub arrow_rest 1 (String.length arrow_rest - 1)) in
+        let labels = Util.map Util.trim (Util.split_top_level labels_text ',') in
         (match labels with
          | [ a; b ] ->
              append_inst ctx ln
-               (Br { cond = String.trim cond_text; then_label = a; else_label = b })
+               (Br { cond = Util.trim cond_text; then_label = a; else_label = b })
                ln.text
          | _ ->
              trap_at Trap.Forbidden_syntax ~file ~lineno ~msg:"br requires two labels" ());
@@ -1546,7 +1610,7 @@ let classify_direct ctx ln t =
            ln.text)
   end
   else if Util.starts_with t "?" then begin
-    let src = String.trim (String.sub t 1 (String.length t - 1)) in
+    let src = Util.trim (String.sub t 1 (String.length t - 1)) in
     if not (Util.is_ident src) then
       trap_at Trap.Forbidden_syntax ~file ~lineno ~msg:"bare ? requires a register" ();
     append_inst ctx ln (Try_bare src) ln.text
@@ -1571,7 +1635,7 @@ let classify_direct ctx ln t =
         String.sub rest 1 (String.length rest - 2)
       else rest
     in
-    let parts = Util.map String.trim (Util.split_top_level inner ',') in
+    let parts = Util.map Util.trim (Util.split_top_level inner ',') in
     let panic_code tok =
       match value_of_text ctx tok ~file ~lineno with
       | (Reg _ | Const_ref _ | Imm _ | Imm_u _) as v -> v
@@ -1608,7 +1672,7 @@ let classify_direct ctx ln t =
     let rest = rest_of "fence" in
     let ordering =
       if rest = "" then None
-      else parse_ordering (String.trim rest)
+      else parse_ordering (Util.trim rest)
     in
     (match ordering with
      | None when rest <> "" ->
@@ -1618,7 +1682,7 @@ let classify_direct ctx ln t =
   end
   else if first_word = "transfer" then begin
     let rest = rest_of "transfer" in
-    let parts = Util.map String.trim (Util.split_top_level rest ',') in
+    let parts = Util.map Util.trim (Util.split_top_level rest ',') in
     (match parts with
      | [ c; v ] -> append_inst ctx ln (Transfer { container = c; value_reg = v }) ln.text
      | _ ->
@@ -1627,7 +1691,7 @@ let classify_direct ctx ln t =
   end
   else if first_word = "memcpy" || first_word = "memmove" then begin
     let rest = rest_of first_word in
-    let parts = Util.map String.trim (Util.split_top_level rest ',') in
+    let parts = Util.map Util.trim (Util.split_top_level rest ',') in
     (match parts with
      | [ d; s; n ] ->
          let body =
@@ -1643,7 +1707,7 @@ let classify_direct ctx ln t =
   end
   else if first_word = "memset" then begin
     let rest = rest_of "memset" in
-    let parts = Util.map String.trim (Util.split_top_level rest ',') in
+    let parts = Util.map Util.trim (Util.split_top_level rest ',') in
     (match parts with
      | [ d; v; n ] ->
          append_inst ctx ln
@@ -1654,7 +1718,7 @@ let classify_direct ctx ln t =
   end
   else if first_word = "wipe" then begin
     let rest = rest_of "wipe" in
-    let parts = Util.map String.trim (Util.split_top_level rest ',') in
+    let parts = Util.map Util.trim (Util.split_top_level rest ',') in
     (match parts with
      | [ pv; nv ] ->
          append_inst ctx ln
@@ -1674,7 +1738,7 @@ let classify_direct ctx ln t =
         String.sub rest 1 (String.length rest - 2)
       else rest
     in
-    let operands = Util.map String.trim (Util.split_top_level inner ',') in
+    let operands = Util.map Util.trim (Util.split_top_level inner ',') in
     append_inst ctx ln (Va_op { what = first_word; operands }) ln.text
   end
   else if t = "early_return" then
@@ -1688,12 +1752,10 @@ let classify_direct ctx ln t =
       ~msg:(Printf.sprintf "unrecognized line '%s'" t)
       ~hint:"see docs/llm_cheat_sheet.md for the SA line forms" ()
 
-let rec classify_line_go ctx ln =
-  let raw = Util.strip_comment ln.text in
-  let t = String.trim raw in
+let rec classify_line_go ctx ln t =
   if t = "" then ()
   else if Util.starts_with t "#loc" then begin
-    let rest = String.trim (String.sub t 4 (String.length t - 4)) in
+    let rest = Util.trim (String.sub t 4 (String.length t - 4)) in
     (* form: "file":line:col *)
     let rec find_colon i in_q esc =
       if i >= String.length rest then None
@@ -1708,8 +1770,8 @@ let rec classify_line_go ctx ln =
          trap_at Trap.Forbidden_syntax ~file:ln.file ~lineno:ln.lineno
            ~msg:"#loc requires \"file\":line:col" ();
      | Some c1 ->
-         let file_part = String.trim (String.sub rest 0 c1) in
-         let rest2 = String.trim (String.sub rest (c1 + 1) (String.length rest - c1 - 1)) in
+         let file_part = Util.trim (String.sub rest 0 c1) in
+         let rest2 = Util.trim (String.sub rest (c1 + 1) (String.length rest - c1 - 1)) in
          (match Util.split_once_outside_quotes rest2 ':' with
           | (ls, Some cs) ->
               let fname =
@@ -1717,28 +1779,28 @@ let rec classify_line_go ctx ln =
                   decode_string_literal ~file:ln.file ~lineno:ln.lineno file_part
                 else file_part
               in
-              let uline = try int_of_string (String.trim ls) with _ -> 0 in
-              let ucol = try int_of_string (String.trim cs) with _ -> 0 in
+              let uline = try int_of_string (Util.trim ls) with _ -> 0 in
+              let ucol = try int_of_string (Util.trim cs) with _ -> 0 in
               ctx.pending_upstream <- Some { ufile = fname; uline; ucol }
           | _ ->
               trap_at Trap.Forbidden_syntax ~file:ln.file ~lineno:ln.lineno
                 ~msg:"#loc requires \"file\":line:col" ()));
   end
   else if starts_word t "@const" then begin
-    let rest = String.trim (String.sub t 6 (String.length t - 6)) in
+    let rest = Util.trim (String.sub t 6 (String.length t - 6)) in
     match Util.split_once_outside_quotes rest '=' with
     | _, None ->
         trap_at Trap.Forbidden_syntax ~file:ln.file ~lineno:ln.lineno
           ~msg:"@const requires NAME = literal" ();
     | (nm, Some lit) ->
-        let nm = String.trim nm in
-        let lit = String.trim lit in
+        let nm = Util.trim nm in
+        let lit = Util.trim lit in
         if not (Util.is_ident nm) then
           trap_at Trap.Forbidden_syntax ~file:ln.file ~lineno:ln.lineno
             ~msg:(Printf.sprintf "invalid @const name '%s'" nm) ();
         let duplicate_const = Hashtbl.mem ctx.consts nm in
         let decode_hex_literal lit =
-          let inner = String.trim (String.sub lit 4 (String.length lit - 4)) in
+          let inner = Util.trim (String.sub lit 4 (String.length lit - 4)) in
           if Util.starts_with inner "\"" then
             decode_string_literal ~file:ln.file ~lineno:ln.lineno inner
           else
@@ -1748,27 +1810,27 @@ let rec classify_line_go ctx ln =
         let (ckind, bytes, vtable_slots) =
           if Util.starts_with lit "utf8:" then begin
             (Utf8, decode_string_literal ~file:ln.file ~lineno:ln.lineno
-              (String.trim (String.sub lit 5 (String.length lit - 5))), [])
+              (Util.trim (String.sub lit 5 (String.length lit - 5))), [])
           end
           else if Util.starts_with lit "hex:" then begin
             (Hex, decode_hex_literal lit, [])
           end
           else if Util.starts_with lit "repeat:" then begin
-            let body = String.trim (String.sub lit 7 (String.length lit - 7)) in
+            let body = Util.trim (String.sub lit 7 (String.length lit - 7)) in
             match Util.split_once_outside_quotes body ' ' with
             | _, None ->
                 trap_at Trap.Forbidden_syntax ~file:ln.file ~lineno:ln.lineno
                   ~msg:"repeat literal requires <count> of <byte>" ()
             | (count_text, Some rest) ->
-                let rest = String.trim rest in
+                let rest = Util.trim rest in
                 if not (Util.starts_with rest "of ") && not (Util.starts_with rest "of\t") then
                   trap_at Trap.Forbidden_syntax ~file:ln.file ~lineno:ln.lineno
                     ~msg:"repeat literal requires <count> of <byte>" ();
                 let byte_text =
-                  String.trim (String.sub rest 3 (String.length rest - 3))
+                  Util.trim (String.sub rest 3 (String.length rest - 3))
                 in
                 let count =
-                  match parse_int_token (String.trim count_text) with
+                  match parse_int_token (Util.trim count_text) with
                   | Some v -> Int64.to_int v
                   | None ->
                       trap_at Trap.Forbidden_syntax ~file:ln.file ~lineno:ln.lineno
@@ -1821,13 +1883,13 @@ let rec classify_line_go ctx ln =
             let slots =
               Util.filter_map
                 (fun part ->
-                   let part = String.trim part in
+                   let part = Util.trim part in
                    if part = "" then None
                    else
                      (match Util.split_once_outside_quotes part '=' with
                       | (sname, Some ftext) ->
-                          let sname = String.trim sname in
-                          let ftext = String.trim ftext in
+                          let sname = Util.trim sname in
+                          let ftext = Util.trim ftext in
                           let fname =
                             if Util.starts_with ftext "@" then
                               String.sub ftext 1 (String.length ftext - 1)
@@ -1862,12 +1924,12 @@ let rec classify_line_go ctx ln =
             let ob = Buffer.create 64 in
             List.iter
               (fun part ->
-                 let part = String.trim part in
+                 let part = Util.trim part in
                  if part <> "" then begin
                    (* name: size = literal *)
                    let (lhs, lit_text) =
                      match Util.split_once_outside_quotes part '=' with
-                     | (l, Some rhs) -> (String.trim l, String.trim rhs)
+                     | (l, Some rhs) -> (Util.trim l, Util.trim rhs)
                      | _ ->
                          trap_at Trap.Forbidden_syntax ~file:ln.file ~lineno:ln.lineno
                            ~msg:"struct field requires name: size = literal" ()
@@ -1875,7 +1937,7 @@ let rec classify_line_go ctx ln =
                    let size =
                      match Util.split_once_outside_quotes lhs ':' with
                      | (_, Some sz) ->
-                         (match parse_int_token (String.trim sz) with
+                         (match parse_int_token (Util.trim sz) with
                           | Some v -> Int64.to_int v
                           | None ->
                               trap_at Trap.Forbidden_syntax ~file:ln.file ~lineno:ln.lineno
@@ -1889,7 +1951,7 @@ let rec classify_line_go ctx ln =
                        decode_hex_literal lit_text
                      else if Util.starts_with lit_text "utf8:" then
                        decode_string_literal ~file:ln.file ~lineno:ln.lineno
-                         (String.trim (String.sub lit_text 5 (String.length lit_text - 5)))
+                         (Util.trim (String.sub lit_text 5 (String.length lit_text - 5)))
                      else
                        trap_at Trap.Unsupported_type ~file:ln.file ~lineno:ln.lineno
                          ~msg:(Printf.sprintf "unsupported struct field literal '%s'" lit_text) ()
@@ -1974,7 +2036,7 @@ let rec classify_line_go ctx ln =
       trap_at Trap.Forbidden_syntax ~file:ln.file ~lineno:ln.lineno
         ~msg:"unterminated native escape ($ ... $)" ();
     let inner = String.sub t 1 (String.length t - 2) in
-    append_inst ctx ln (Native (String.trim inner)) ln.text
+    append_inst ctx ln (Native (Util.trim inner)) ln.text
   end
   else begin
     let folded = fold_defs ctx t in
@@ -1997,12 +2059,12 @@ and find_assignment t =
       else if not !in_q && c = '(' then begin incr depth; go (i + 1) end
       else if not !in_q && c = ')' then begin decr depth; go (i + 1) end
       else if not !in_q && !depth = 0 && c = '=' then begin
-        let lhs = String.trim (String.sub t 0 i) in
-        let rhs = String.trim (String.sub t (i + 1) (n - i - 1)) in
+        let lhs = Util.trim (String.sub t 0 i) in
+        let rhs = Util.trim (String.sub t (i + 1) (n - i - 1)) in
         if lhs <> "" && rhs <> "" &&
            (Util.is_ident lhs ||
             (match Util.split_on_char ',' lhs with
-             | [ a; b ] -> Util.is_ident (String.trim a) && Util.is_ident (String.trim b)
+             | [ a; b ] -> Util.is_ident (Util.trim a) && Util.is_ident (Util.trim b)
              | _ -> false))
         then Some (lhs, rhs)
         else None
@@ -2011,14 +2073,19 @@ and find_assignment t =
   in
   go 0
 
-let classify_line ctx ln =
+(* [t] is trim (strip_comment ln.text), precomputed by emit_lines so
+   the per-line strip+trim happens once, not twice (unit 95). *)
+let classify_line_t ctx ln t =
   if prof_on then begin
     let t0 = Unix.gettimeofday () in
-    classify_line_go ctx ln;
+    classify_line_go ctx ln t;
     tm_classify := !tm_classify +. (Unix.gettimeofday () -. t0);
     incr cnt_classify
   end
-  else classify_line_go ctx ln
+  else classify_line_go ctx ln t
+
+let classify_line ctx ln =
+  classify_line_t ctx ln (Util.trim (Util.strip_comment ln.text))
 
 (* ---------------- macro expansion emission ---------------- *)
 
@@ -2088,7 +2155,7 @@ let raw_lhs_names t =
   else
     match String.index_opt t '=' with
     | Some i ->
-        Util.map String.trim
+        Util.map Util.trim
           (Util.split_on_char ',' (String.sub t 0 i))
     | None -> []
 
@@ -2107,12 +2174,12 @@ let hygiene_rename ctx ?(exclude = []) body_lines =
   in
   List.iter
     (fun raw ->
-       let t = String.trim (Util.strip_comment raw) in
+       let t = Util.trim (Util.strip_comment raw) in
        if is_label_line t then add_def (String.sub t 0 (String.length t - 1))
        else
          (match find_assignment t with
           | Some (lhs, _) ->
-              List.iter (fun nm -> add_def (String.trim nm))
+              List.iter (fun nm -> add_def (Util.trim nm))
                 (Util.split_on_char ',' lhs)
           | None -> ()))
     body_lines;
@@ -2153,7 +2220,7 @@ let find_block_end arr start opener closer =
   let i = ref (start + 1) in
   let found = ref None in
   while !i < Array.length arr && !found = None do
-    let t = String.trim (Util.strip_comment arr.(!i).text) in
+    let t = Util.trim (Util.strip_comment arr.(!i).text) in
     if starts_word t opener then incr depth
     else if t = closer then begin
       decr depth;
@@ -2164,12 +2231,12 @@ let find_block_end arr start opener closer =
   !found
 
 let eval_if_cond ctx tok ~file ~lineno =
-  let tok = String.trim tok in
+  let tok = Util.trim tok in
   if tok = "true" then true
   else if tok = "false" then false
   else if Util.starts_with tok "defined(" && Util.ends_with tok ")" then begin
     let nm =
-      String.trim
+      Util.trim
         (String.sub tok 8 (String.length tok - 9))
     in
     Hashtbl.mem ctx.defs nm
@@ -2199,15 +2266,15 @@ let target_marker_of text =
   done;
   if !i >= n || (text.[!i] <> '@' && text.[!i] <> '/') then None
   else
-  let t = String.trim text in
+  let t = Util.trim text in
   let t =
-    if Util.starts_with t "//" then String.trim (String.sub t 2 (String.length t - 2))
+    if Util.starts_with t "//" then Util.trim (String.sub t 2 (String.length t - 2))
     else t
   in
   if starts_word t "@target-begin" then Some `Begin
   else if starts_word t "@target-end" then Some `End
   else if starts_word t "@target" then begin
-    let rest = String.trim (String.sub t 7 (String.length t - 7)) in
+    let rest = Util.trim (String.sub t 7 (String.length t - 7)) in
     match Util.split_ws rest with
     | name :: _ -> Some (`Variant name)
     | [] -> Some (`Variant "")
@@ -2279,12 +2346,12 @@ let rec emit_lines ctx ~depth lines =
   let i = ref 0 in
   while !i < n do
     let ln = arr.(!i) in
-    let t = String.trim (Util.strip_comment ln.text) in
+    let t = Util.trim (Util.strip_comment ln.text) in
     if starts_word t "[REP" then begin
-      let rest = String.trim (String.sub t 4 (String.length t - 4)) in
+      let rest = Util.trim (String.sub t 4 (String.length t - 4)) in
       let rest =
         if Util.ends_with rest "]" then
-          String.trim (String.sub rest 0 (String.length rest - 1))
+          Util.trim (String.sub rest 0 (String.length rest - 1))
         else rest
       in
       let count =
@@ -2324,7 +2391,7 @@ let rec emit_lines ctx ~depth lines =
                  ~exclude:
                    (Util.concat_map
                       (fun bl ->
-                         let t = String.trim (Util.strip_comment bl.text) in
+                         let t = Util.trim (Util.strip_comment bl.text) in
                          let lhs_list = raw_lhs_names t
                          in
                          Util.filter_map
@@ -2344,10 +2411,10 @@ let rec emit_lines ctx ~depth lines =
            i := stop + 1)
     end
     else if starts_word t "[IF" then begin
-      let rest = String.trim (String.sub t 3 (String.length t - 3)) in
+      let rest = Util.trim (String.sub t 3 (String.length t - 3)) in
       let rest =
         if Util.ends_with rest "]" then
-          String.trim (String.sub rest 0 (String.length rest - 1))
+          Util.trim (String.sub rest 0 (String.length rest - 1))
         else rest
       in
       let cond = eval_if_cond ctx rest ~file:ln.file ~lineno:ln.lineno in
@@ -2355,7 +2422,7 @@ let rec emit_lines ctx ~depth lines =
       let else_pos = ref None and end_pos = ref None in
       let d = ref 1 and j = ref (!i + 1) in
       while !j < n && !end_pos = None do
-        let bt = String.trim (Util.strip_comment arr.(!j).text) in
+        let bt = Util.trim (Util.strip_comment arr.(!j).text) in
         if starts_word bt "[IF" then incr d
         else if bt = "[END_IF]" then begin
           decr d;
@@ -2381,7 +2448,7 @@ let rec emit_lines ctx ~depth lines =
            i := stop + 1)
     end
     else if starts_word t "EXPAND" then begin
-      let rest = String.trim (String.sub t 6 (String.length t - 6)) in
+      let rest = Util.trim (String.sub t 6 (String.length t - 6)) in
       let toks = Util.split_ws rest in
       (match toks with
        | [] ->
@@ -2392,11 +2459,11 @@ let rec emit_lines ctx ~depth lines =
              let raw =
                String.sub rest (String.length name) (String.length rest - String.length name)
              in
-             String.trim raw
+             Util.trim raw
            in
            let args =
              if arg_text = "" then []
-             else Util.map String.trim (Util.split_top_level arg_text ',')
+             else Util.map Util.trim (Util.split_top_level arg_text ',')
            in
            ignore arg_toks;
            let effective_name = if name = "CFG!" then "CFG" else name in
@@ -2404,7 +2471,7 @@ let rec emit_lines ctx ~depth lines =
              classify_line ctx { ln with text }
            in
            let unquote_arg (txt : string) =
-             let txt = String.trim txt in
+             let txt = Util.trim txt in
              if Util.starts_with txt "\"" then
                decode_string_literal ~file:ln.file ~lineno:ln.lineno txt
              else txt
@@ -2652,7 +2719,7 @@ let rec emit_lines ctx ~depth lines =
                 let exclude =
                   Util.filter_map
                     (fun (_p, v) ->
-                       let v = String.trim v in
+                       let v = Util.trim v in
                        if Util.is_ident v then Some v else None)
                     bindings
                   @
@@ -2661,7 +2728,7 @@ let rec emit_lines ctx ~depth lines =
                      exports by design and must not be renamed *)
                   Util.concat_map
                     (fun raw ->
-                       let t = String.trim (Util.strip_comment raw) in
+                       let t = Util.trim (Util.strip_comment raw) in
                        let lhs_list = raw_lhs_names t
                        in
                        Util.filter_map
@@ -2683,7 +2750,7 @@ let rec emit_lines ctx ~depth lines =
       trap_at Trap.Forbidden_syntax ~file:ln.file ~lineno:ln.lineno
         ~msg:(Printf.sprintf "unmatched '%s'" t) ()
     else begin
-      classify_line ctx ln;
+      classify_line_t ctx ln t;
       incr i
     end
   done;

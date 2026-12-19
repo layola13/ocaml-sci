@@ -49,13 +49,23 @@ let append xs ys = List.rev_append (List.rev xs) ys
 
 let concat xss = concat_map (fun xs -> xs) xss
 
+(* unit 95: allocation-free prefix/suffix/contains (was String.sub) *)
 let starts_with s prefix =
   let n = String.length prefix in
-  String.length s >= n && String.sub s 0 n = prefix
+  if String.length s < n then false
+  else begin
+    let rec go i = i >= n || (s.[i] = prefix.[i] && go (i + 1)) in
+    go 0
+  end
 
 let ends_with s suffix =
   let n = String.length s and m = String.length suffix in
-  n >= m && String.sub s (n - m) m = suffix
+  if n < m then false
+  else begin
+    let off = n - m in
+    let rec go i = i >= m || (s.[off + i] = suffix.[i] && go (i + 1)) in
+    go 0
+  end
 
 let split_on_char sep s =
   let n = String.length s in
@@ -69,36 +79,36 @@ let split_on_char sep s =
   done;
   List.rev (String.sub s !start (n - !start) :: !parts)
 
-(* Split on runs of space/tab, dropping empty fields. *)
+(* Split on runs of space/tab, dropping empty fields.
+   unit 95: index-based (was per-char list building). *)
 let split_ws s =
   let n = String.length s in
   let parts = ref [] in
   let i = ref 0 in
-  let cur = ref [] in
-  let flush () =
-    if !cur <> [] then begin
-      let chars = List.rev !cur in
-      let len = List.length chars in
-      let buf = Bytes.create len in
-      List.iteri (fun idx c -> Bytes.set buf idx c) chars;
-      parts := Bytes.to_string buf :: !parts;
-      cur := []
-    end
-  in
   while !i < n do
-    let c = s.[!i] in
-    if c = ' ' || c = '\t' || c = '\r' then flush () else cur := c :: !cur;
-    incr i
+    while !i < n && (s.[!i] = ' ' || s.[!i] = '\t' || s.[!i] = '\r') do
+      incr i
+    done;
+    if !i < n then begin
+      let start = !i in
+      while
+        !i < n && s.[!i] <> ' ' && s.[!i] <> '\t' && s.[!i] <> '\r'
+      do
+        incr i
+      done;
+      parts := String.sub s start (!i - start) :: !parts
+    end
   done;
-  flush ();
   List.rev !parts
 
 let contains s sub =
   let n = String.length s and m = String.length sub in
   let rec go i =
     if i + m > n then false
-    else if String.sub s i m = sub then true
-    else go (i + 1)
+    else begin
+      let rec eq j = j >= m || (s.[i + j] = sub.[j] && eq (j + 1)) in
+      if eq 0 then true else go (i + 1)
+    end
   in
   if m = 0 then true else go 0
 
@@ -144,6 +154,8 @@ let split_top_level s sep =
   List.rev (String.sub s !start (n - !start) :: !parts)
 
 let strip_comment line =
+  if String.index_opt line '/' = None then line
+  else
   (* [#def] values and string literals may contain //; scan aware of quotes. *)
   let n = String.length line in
   let in_q = ref false and esc = ref false in
@@ -160,7 +172,19 @@ let strip_comment line =
   in
   go 0
 
-let trim = String.trim
+(* String.trim semantics, but returns [s] itself when nothing to trim
+   (the common case for already-trimmed pipeline text). *)
+let trim s =
+  let n = String.length s in
+  let is_ws = function ' ' | '\012' | '\n' | '\r' | '\t' -> true | _ -> false in
+  let i = ref 0 in
+  while !i < n && is_ws s.[!i] do incr i done;
+  if !i = n then if n = 0 then s else ""
+  else begin
+    let j = ref (n - 1) in
+    while !j > !i && is_ws s.[!j] do decr j done;
+    if !i = 0 && !j = n - 1 then s else String.sub s !i (!j - !i + 1)
+  end
 
 let drop n xs =
   let rec go n xs = if n <= 0 then xs else match xs with [] -> [] | _ :: r -> go (n - 1) r in
