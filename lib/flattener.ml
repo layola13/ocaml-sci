@@ -96,7 +96,23 @@ let trimmed_text ln =
   if a = 0 && b = String.length src then src
   else String.sub src a (b - a)
 
-type macro = { mparams : string list; mbody : line list }
+(* unit 149: body stored reversed as scanned; forward list
+   materialized lazily on first expansion and memoized (most
+   registered macros are never expanded, and the old eager
+   List.rev paid a full copy per macro at collect time) *)
+type macro = {
+  mparams : string list;
+  mbody_rev : line list;
+  mutable mbody_fwd : line list option;
+}
+
+let macro_body mac =
+  match mac.mbody_fwd with
+  | Some body -> body
+  | None ->
+      let body = List.rev mac.mbody_rev in
+      mac.mbody_fwd <- Some body;
+      body
 
 type ctx = {
   seen : (string, bool) Hashtbl.t;
@@ -1068,10 +1084,20 @@ let cm_bracket_kind ln =
     else 0
   end
 
+(* unit 149: inline first-byte gate at the three scan sites --
+   a line whose first byte is neither '[' nor ws has kind 0
+   (cm_bracket_kind's own fast path), so most lines skip the
+   call entirely *)
+let cm_maybe ln =
+  ln.len > 0
+  && (match String.unsafe_get ln.src ln.off with
+      | '[' | ' ' | '\012' | '\n' | '\r' | '\t' -> true
+      | _ -> false)
+
 let rec cm_find_first i = function
   | [] -> None
   | ln :: rest ->
-      if cm_bracket_kind ln = 1 then Some (i, ln :: rest)
+      if cm_maybe ln && cm_bracket_kind ln = 1 then Some (i, ln :: rest)
       else cm_find_first (i + 1) rest
 
 let rec cm_take_rev i acc = function
@@ -1085,8 +1111,8 @@ let rec cm_scan_body ln body_rev = function
         ~msg:"unterminated [MACRO] (missing [END_MACRO])"
         ()
   | bl :: tl ->
-      let bk = cm_bracket_kind bl in
-      if bk = 2 then (List.rev body_rev, tl)
+      let bk = if cm_maybe bl then cm_bracket_kind bl else 0 in
+      if bk = 2 then (body_rev, tl)
       else if bk = 1 then
         trap_at Trap.Forbidden_syntax ~file:bl.file
           ~lineno:bl.lineno
@@ -1114,7 +1140,7 @@ let rec cm_eq_body a b =
 let rec cm_walk ctx acc = function
   | [] -> List.rev acc
   | ln :: rest ->
-      if cm_bracket_kind ln = 1 then begin
+      if cm_maybe ln && cm_bracket_kind ln = 1 then begin
         if prof_on then incr cnt_cm_macros;
         match parse_macro_opener ln with
         | None ->
@@ -1125,11 +1151,13 @@ let rec cm_walk ctx acc = function
             let (body, after) = cm_scan_body ln [] rest in
             if prof_on then
               cnt_cm_body := !cnt_cm_body + List.length body;
-            let new_mac = { mparams = params; mbody = body } in
+            let new_mac =
+              { mparams = params; mbody_rev = body; mbody_fwd = None }
+            in
             (match Hashtbl.find_opt ctx.macros name with
              | Some old_mac
                when old_mac.mparams = new_mac.mparams
-                    && cm_eq_body old_mac.mbody new_mac.mbody ->
+                    && cm_eq_body old_mac.mbody_rev new_mac.mbody_rev ->
                  if prof_on then incr cnt_cm_dup
              | Some _ ->
                  trap_at Trap.Duplicate_def ~file:ln.file
@@ -4284,7 +4312,7 @@ let rec emit_lines ctx ~depth lines =
                     mac.mparams
                 in
                 let subst_texts =
-                  Util.map (fun b -> subst_params_sorted (line_text b) bindings sorted_names) mac.mbody
+                  Util.map (fun b -> subst_params_sorted (line_text b) bindings sorted_names) (macro_body mac)
                 in
                 let exclude =
                   Util.filter_map
@@ -4307,7 +4335,7 @@ let rec emit_lines ctx ~depth lines =
                               Some (subst_params_map nm bindings)
                             else None)
                          lhs_list)
-                    mac.mbody
+                    (macro_body mac)
                 in
                 let renamed = hygiene_rename ctx ~exclude subst_texts in
                 let new_lines =
