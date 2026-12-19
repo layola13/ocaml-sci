@@ -1235,8 +1235,9 @@ type sqlite_table = {
      declared (omitted columns then take NULL) *)
   sq_defaults : sqlite_cell option list;
   (* unit 88: CHECK constraints as condition lists
-     (at most 8, written order) *)
-  sq_checks : sqlite_where list;
+     with trimmed text lengths (at most 8, written
+     order; unit 89 ADD COLUMN totals them) *)
+  sq_checks : (sqlite_where * int) list;
 }
 
 (* unit 73 index registry entry: canonical table and
@@ -1369,6 +1370,12 @@ type sqlite_parsed =
   (* unit 73: unique, if_not_exists, name, table, cols *)
   | Sq_create_index of bool * bool * string * string * string list
   | Sq_drop_index of bool * string
+  (* unit 89: table, column, NOT NULL flag, DEFAULT
+     expression, CHECKs with text lengths, PRIMARY
+     KEY / UNIQUE present (execution error) *)
+  | Sq_alter_add of string * string * bool
+                    * sqlite_expr option
+                    * (sqlite_where * int) list * bool
 
 type sqlite_stmt = {
   sq_stmt_db : int;
@@ -3092,6 +3099,76 @@ let sq_parse (sql : string) : sqlite_parsed =
       ignore (accept_kw "TRANSACTION");
       Sq_txn (if kw = "BEGIN" then 0
               else if kw = "ROLLBACK" then 2 else 1)
+    end else if kw = "ALTER" then begin
+      (* unit 89: ALTER TABLE t ADD [COLUMN] coldef;
+         the column definition mirrors CREATE TABLE
+         (type words, then PRIMARY KEY / UNIQUE /
+         NOT NULL / NULL / DEFAULT / CHECK /
+         CONSTRAINT name CHECK); PRIMARY KEY and
+         UNIQUE parse but error at execution, as
+         SQLite.  RENAME / DROP COLUMN / ADD
+         CONSTRAINT / IF NOT EXISTS / several columns
+         are outside the slice. *)
+      expect_kw "TABLE";
+      let tname = name () in
+      expect_kw "ADD";
+      ignore (accept_kw "COLUMN");
+      let w = ident () in
+      (match sq_upper w with
+       | "PRIMARY" | "UNIQUE" | "CHECK" | "CONSTRAINT"
+       | "FOREIGN" | "DEFAULT" -> err ()
+       | _ -> ());
+      if String.length w > 15 then err ();
+      let notnull = ref false in
+      let constr_seen = ref false in
+      let col_default = ref None in
+      let pk_uq = ref false in
+      let checks_rev = ref [] in
+      let checks_total = ref 0 in
+      let add_check () =
+        if List.length !checks_rev >= 8 then err ();
+        let (cw, len) = check_conds () in
+        checks_total := !checks_total + 8 + len;
+        if !checks_total > 1792 then err ();
+        checks_rev := (cw, len) :: !checks_rev
+      in
+      let rec words () =
+        match peek () with
+        | None | Some ';' -> ()
+        | Some c when is_ident_start c ->
+            let tw = ident () in
+            (match sq_upper tw with
+             | "PRIMARY" ->
+                 expect_kw "KEY";
+                 ignore (accept_kw "DESC" || accept_kw "ASC");
+                 constr_seen := true; pk_uq := true
+             | "UNIQUE" ->
+                 constr_seen := true; pk_uq := true
+             | "NOT" ->
+                 expect_kw "NULL";
+                 constr_seen := true; notnull := true
+             | "NULL" -> constr_seen := true
+             | "DEFAULT" ->
+                 if !col_default <> None then err ();
+                 constr_seen := true;
+                 col_default := Some (default_value ())
+             | "CHECK" ->
+                 constr_seen := true;
+                 add_check ()
+             | "CONSTRAINT" ->
+                 constr_seen := true;
+                 ignore (name ());
+                 expect_kw "CHECK";
+                 add_check ()
+             | "REFERENCES" | "COLLATE" | "GENERATED"
+             | "FOREIGN" | "AUTOINCREMENT" | "ON" -> err ()
+             | _ -> if !constr_seen then err ());
+            words ()
+        | _ -> err ()
+      in
+      words ();
+      Sq_alter_add (tname, w, !notnull, !col_default,
+                    List.rev !checks_rev, !pk_uq)
     end else err ()
   in
   ignore (accept_char ';');
@@ -4339,7 +4416,8 @@ let sq_check_row t row =
       | a :: rest, ks -> groups (Some false) a (rest, ks)
     in
     List.iter
-      (fun w -> if eval w = Some false then raise (Sq_error 1))
+      (fun (w, _) ->
+         if eval w = Some false then raise (Sq_error 1))
       t.sq_checks
   end
 
@@ -4463,7 +4541,8 @@ let sq_returning_scalars = function
 
 let rec sq_parsed_scalars = function
   | Sq_create _ | Sq_drop _ | Sq_txn _
-  | Sq_create_index _ | Sq_drop_index _ -> ([], [])
+  | Sq_create_index _ | Sq_drop_index _
+  | Sq_alter_add _ -> ([], [])
   | Sq_insert (_, _, _, _, upsert, returning, _) ->
       (sq_upsert_scalars upsert
        @ sq_returning_scalars returning, [])
@@ -5305,7 +5384,8 @@ let sq_validate_returning tname t = function
    INSERT/SELECT/UPDATE/DELETE need the table (and columns/arity)
    to exist, including WHERE and SET columns. *)
 let rec sq_validate_raw db = function
-  | Sq_create _ | Sq_drop _ | Sq_txn _ | Sq_drop_index _ -> ()
+  | Sq_create _ | Sq_drop _ | Sq_txn _ | Sq_drop_index _
+  | Sq_alter_add _ -> ()
   | Sq_create_index (_, if_not_exists, iname, tname, cols) ->
       (* unit 73 prepare reference validation: the ON
          table must exist; columns must exist unless
@@ -5763,7 +5843,7 @@ let sq_execute_raw db binds = function
                    sq_notnull = notnull; sq_uniq = uniq;
                    sq_rowid = rowid;
                    sq_defaults = defaults;
-                   sq_checks = List.map fst checks } ]);
+                   sq_checks = checks } ]);
       None
   | Sq_drop (if_exists, tname) ->
       (match sq_table_of db tname with
@@ -5828,6 +5908,78 @@ let sq_execute_raw db binds = function
                (fun ix -> sq_upper ix.sq_ix_name <> sq_upper iname)
                db.sq_indexes
        | None -> if not if_exists then raise (Sq_error 1));
+      None
+  | Sq_alter_add (tname, col, notnull, default, checks,
+                  pk_uq) ->
+      (* unit 89: validate everything against the
+         would-be table before installing it, so any
+         error leaves the table unchanged *)
+      let t =
+        match sq_table_of db tname with
+        | Some t -> t
+        | None -> raise (Sq_error 1)
+      in
+      if pk_uq then raise (Sq_error 1);
+      if List.length t.sq_cols >= 8 then raise (Sq_error 1);
+      if sq_col_index t col <> None then raise (Sq_error 1);
+      if List.length t.sq_checks + List.length checks > 8
+      then raise (Sq_error 1);
+      let total =
+        List.fold_left (fun a (_, len) -> a + 8 + len) 0
+          (t.sq_checks @ checks)
+      in
+      if total > 1792 then raise (Sq_error 1);
+      let cols = t.sq_cols @ [ col ] in
+      List.iter
+        (fun ((conds, _, _), _) ->
+           List.iter
+             (fun cond ->
+                List.iter
+                  (fun (qual, c) ->
+                     (match qual with
+                      | None -> ()
+                      | Some q ->
+                          if sq_upper q <> sq_upper tname
+                          then raise (Sq_error 1));
+                     if not
+                          (List.exists
+                             (fun x -> sq_upper x = sq_upper c)
+                             cols)
+                     then raise (Sq_error 1))
+                  (sq_cond_cols cond))
+             conds)
+        checks;
+      let default_cell =
+        Option.map
+          (fun e ->
+             sq_expr_eval (Hashtbl.create 1)
+               (fun _ -> raise (Sq_error 1)) e)
+          default
+      in
+      let fill =
+        match default_cell with
+        | Some cell -> cell
+        | None -> Sq_null
+      in
+      if notnull && t.sq_rows <> []
+         && sq_cell_is_null fill
+      then raise (Sq_error 1);
+      let t' =
+        { t with
+          sq_cols = cols;
+          sq_rows =
+            List.map (fun row -> row @ [ fill ]) t.sq_rows;
+          sq_notnull = t.sq_notnull @ [ notnull ];
+          sq_defaults = t.sq_defaults @ [ default_cell ];
+          sq_checks = t.sq_checks @ checks }
+      in
+      List.iter (sq_check_row t') t'.sq_rows;
+      db.sq_tables <-
+        List.map
+          (fun x ->
+             if sq_upper x.sq_name = sq_upper tname
+             then t' else x)
+          db.sq_tables;
       None
   | Sq_insert (mode, tname, cols, rows, upsert, returning,
                dv)

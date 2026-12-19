@@ -2075,6 +2075,68 @@ staging 于 scratch+6324224；求值时保存 WHERE
 状态与表达式节点池、重解析条件文本以三值折叠
 求值后恢复，scratch 扩至 10518528，既有符号
 偏移不动，
+sqlite ALTER TABLE ADD COLUMN（单元 89，interp 与
+ASM 同语义，丑小鸭自定方向）：ALTER TABLE t ADD
+[COLUMN] 列定义（COLUMN 可省，同 SQLite 实测；
+ADD column int 按 COLUMN 关键字加列名 int 解，
+同实测），列定义沿 CREATE 列口径：列名至多 15B
+（primary/unique/check/constraint/foreign/default
+作列名解析期报错，同 SQLite 实测，column 作列名
+许），类型词（varchar(10) 括号长报错，沿 CREATE
+偏离），列约束任意序、重复合并：PRIMARY KEY
+[ASC|DESC]、UNIQUE、NOT NULL、NULL、DEFAULT、
+CHECK、[CONSTRAINT 名] CHECK（约束名只许在
+CHECK 前，沿单元 88 偏离；SQLite 亦许在 NOT
+NULL 等前）。DEFAULT 字面量/括号恒定表达式沿
+单元 87（CREATE 时求值一次存格）：SQLite 实测
+ADD COLUMN 只许恒定字面量、括号表达式 (1+2)
+与 CURRENT_TIME/DATE/TIMESTAMP 报 non-constant
+default，本引擎许括号恒定表达式（明记偏离）、
+CURRENT_* 解析期报错（同向）、blob 字面量报错
+（SQLite 许，明记，沿单元 87）、重复 DEFAULT
+报错（SQLite 后者胜，明记）。CHECK 沿单元 88
+（条件套、三值、每表至多 8 个合计、每条修剪后
+至多 240B、登记总量至多 1792B，超界报错）。
+执行期校验（prepare 只校验形、step/exec 才报，
+含表不存在/重名，SQLite prepare 即报、明记
+偏离）：表须存在、新列名不与既有列重名（大小
+写不敏感）、列数已达 8 再加报错（本引擎列界，
+SQLite 无此界，明记）、PRIMARY KEY/UNIQUE 列
+报错（同 SQLite 实测 Cannot add a PRIMARY KEY/
+UNIQUE column，空表亦然）、NOT NULL 且表非空
+时须有非 NULL 默认值（无 DEFAULT/DEFAULT NULL/
+恒定表达式求值 NULL 均报错；空表许 NOT NULL
+无默认，同实测）、CHECK 引用列须存在（可引用
+新列与既有列、限定须为本表名）。既有行新列
+回填默认值（无 DEFAULT 填 NULL），回填后逐行
+校验 CHECK（含引用既有列的 CHECK 对既有行
+成立），任一失败整表不改（原子，列定义/默认/
+NOT NULL/CHECK 登记/既有行全不变）。加列后
+新列在尾：SELECT * 列序、INSERT 省列填默认值/
+显式列、WHERE/ORDER BY/聚合引用新列、既有索引
+不受影响、新列可建索引（含 UNIQUE 索引对回填
+值判重）、rowid 别名表加列别名不变、事务内
+ADD COLUMN 回滚恢复旧结构（快照含列定义/
+默认值/CHECK 登记，interp 表记录与 ASM 整槽
+拷贝均覆盖）、DROP TABLE 连带清除。路径面沿
+既有 DDL（query_json 报错 1 且 out 槽清零不
+生效、prepare 只校验形、step 生效、reset 后
+重执行再加同名列报错，ADD COLUMN 内 ? 解析期
+报错不占绑定位）。界外形解析期报错 1 不改表：
+ALTER TABLE RENAME/DROP COLUMN/RENAME COLUMN
+（SQLite 合法，留下一单元，明记）、ADD
+CONSTRAINT（SQLite 语法错同向）、ADD COLUMN
+IF NOT EXISTS（SQLite 语法错同向）、一次多列、
+GENERATED/REFERENCES/FOREIGN KEY/COLLATE/
+AUTOINCREMENT/ON CONFLICT（GENERATED/REFERENCES/
+COLLATE SQLite 合法，明记，沿 CREATE 口径）。
+ASM kind 10：列定义复用 CREATE 列词解析与
+DEFAULT/CHECK staging（新列暂存于第 0 列位、
+alter 标志 scratch+8488960），执行时先全校验
+（CHECK 引用以既有列加新列的伪表头验）再改
+槽（列名/ncols/notnull 位/default 格/CHECK
+登记追加/既有行回填），CHECK 逐行失败回退
+结构登记，既有符号偏移不动，
 sys 文件内在函数与 sa_std_read.
 sa_std 声明 extern 已全覆盖；剩余工作为语料回归、边界加固与性能。
 
