@@ -2911,6 +2911,80 @@ FK 子/父/cascade、ALTER/RENAME/DROP、
 触发器、文件库重开）与跨后端持久化相位
 （interp↔ASM 104U 互读、98U 旧文件双侧
 打开并升级）。
+单元105 sqlite COLLATE 最小形
+（interp+ASM 同语义，口径先经 python3
+sqlite3 3.45.1 实测）：仅内置三序 BINARY
+（字节序）/NOCASE（仅 ASCII A-Z 折叠，
+非 ASCII 不折）/RTRIM（忽略尾随空格
+0x20，tab/NBSP 不忽略）；blob/数值/NULL
+不受 collation 影响，LIKE/GLOB 不受
+影响。列级 COLLATE（CREATE TABLE 与
+ALTER ADD COLUMN，类型词/约束任意交错、
+重复后者胜、GENERATED 列子句前后均可）
+登记列序；表达式显式 COLLATE 后缀
+（重复外层胜）覆盖 WHERE 比较/CASE/
+SELECT item/ORDER BY 表达式/聚合参数/
+CHECK/DEFAULT/GENERATED/UPDATE SET/
+RETURNING/UPSERT SET/INSERT..SELECT
+item/标量子查询 item 等表达式位置，
+值不变只影响比较/排序/去重。另收
+CREATE INDEX 列、表约束 PK/UNIQUE 列、
+UPSERT 目标列、GROUP BY 列、JOIN ON
+两侧、HAVING 聚合后/值后、ORDER BY
+列/别名（含 compound UNION order）、
+IN 子查询左单列的显式 COLLATE。
+优先级同实测：显式 > 列隐式，两侧同
+强左胜（含 JOIN ON、BINARY 列亦胜
+无序侧）；显式在任意子表达式中传播
+（CASE/拼接/CAST/coalesce 内均然），
+标量子查询结果不传播；列隐式仅当表
+达式恰为列（或 CAST 链到列）时传播，
+拼接/函数/CASE 包裹不继承。语义面：
+WHERE（比较/IS/BETWEEN/IN）、CHECK、
+CASE 简单/搜索形、JOIN ON、ORDER BY
+（列/表达式/别名/group 列/compound）、
+GROUP BY、DISTINCT、UNION 去重+排序
+（左分支序胜，左无序时右生效）、聚合
+MIN/MAX 与 DISTINCT 去重、HAVING、
+唯一性（PK/UNIQUE 集与唯一索引，显式
+或列序；OR IGNORE/REPLACE/UPSERT 冲突
+同路；UPSERT 目标带 COLLATE 须与集
+有效序精确相等、不带可匹配任意）、
+FK（父列序恒胜，子列序不参与；backing
+唯一集有效序与父列序不一致报 mismatch）、
+IN 子查询（左胜、左无序用子查询列）、
+PRAGMA index_xinfo coll 回实际序名、
+CTAS 丢序（新表 BINARY）、VIEW 保序
+（item 显式序亦保）、事务/保存点快照
+含登记、ALTER RENAME 保、DROP COLUMN
+移位、ADD 设位。持久化：有非 BINARY
+列/约束集有效序或任一索引显式 COLLATE
+（含 BINARY）时写魔数 SCDB105U（载荷
+长随有无生成列 94208/102400），否则
+保持 98U/104U 逐字节旧格式；读兼容
+105U 两长/104U/98U/97A（interp 另迁
+97I），非 105U 文件序位非零、2bit 值 3、
+超列数位非零均坏文件回 26。偏离明记：
+未知 collation 名 parse 期即报错 1
+（SQLite 无比较时不报，如单独
+select 'a' collate bogus）；IS/BETWEEN/IN
+右侧值显式 COLLATE 不收（右为字面量/
+参数，报错 1，SQLite 允许；经表达式形
+a='A' collate binary 可达）；INSERT VALUES
+显式 COLLATE 报错 1（VALUES 只收字面量/
+?，SQLite 允许）；index_xinfo coll 名大写
+规范化 BINARY/NOCASE/RTRIM（SQLite 保
+书写大小写）；聚合 item 后缀 COLLATE
+（min(a) collate nocase）不收（参数内
+collate 支持，SQLite 允许后缀）；触发器
+WHEN/body 中 NEW/OLD 引用隐式序丢失
+（? 替换），显式 COLLATE 仍有效。既有界
+照旧：agg ORDER BY 一般表达式报错
+（order by a collate x 已支持）、IN 子
+查询左非单列报错等。新增 collate105
+双侧同语料 305 项检查与跨后端持久化
+相位（interp↔ASM 105U 互读、98U 旧文件
+双侧打开并升级、plain 文件保持 98U）。
 sys 文件内在函数与 sa_std_read.
 sa_std 声明 extern 已全覆盖；剩余工作为语料回归、边界加固与性能。
 
