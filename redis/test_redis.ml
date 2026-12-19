@@ -337,4 +337,52 @@ check "xautoclaim-bad-count" (match Store.exec ["XAUTOCLAIM";"xa";"g1";"c";"0";"
 check "xautoclaim-bad-start" (match Store.exec ["XAUTOCLAIM";"xa";"g1";"c";"0";"abc"] with Resp.Error _->true|_->false);
 check "xautoclaim-negative-minidle" (match Store.exec ["XAUTOCLAIM";"xa";"g1";"c";"-1";"0-0"] with Resp.Error _->true|_->false);
 check "xautoclaim-syntax" (match Store.exec ["XAUTOCLAIM";"xa";"g1";"c";"0";"0-0";"BOGUS"] with Resp.Error _->true|_->false);
+(* XGROUP SETID/CREATECONSUMER/DELCONSUMER true semantics (was: OK stub):
+   consumer registry independent of PEL, SETID rewind + ENTRIESREAD/lag,
+   DELCONSUMER drops that consumer's pending, error paths. *)
+ignore (Store.exec ["XADD";"xg2";"3000-0";"f";"a"]);
+ignore (Store.exec ["XADD";"xg2";"3001-0";"f";"b"]);
+ignore (Store.exec ["XADD";"xg2";"3002-0";"f";"c"]);
+check "xgroup-create-entriesread" (Store.exec ["XGROUP";"CREATE";"xg2";"g1";"0";"ENTRIESREAD";"0"]=Resp.Simple "OK");
+check "xgroup-create-bad-id" (match Store.exec ["XGROUP";"CREATE";"xg2";"g2";"abc"] with Resp.Error _->true|_->false);
+check "xgroup-create-bad-opt" (match Store.exec ["XGROUP";"CREATE";"xg2";"g2";"0";"BOGUS"] with Resp.Error _->true|_->false);
+(* CREATECONSUMER: 1 first time, 0 if exists; visible in XINFO GROUPS
+   consumers count even with no pending entries *)
+check "xgroup-createconsumer" (Store.exec ["XGROUP";"CREATECONSUMER";"xg2";"g1";"alice"]=Resp.Int 1L);
+check "xgroup-createconsumer-again" (Store.exec ["XGROUP";"CREATECONSUMER";"xg2";"g1";"alice"]=Resp.Int 0L);
+check "xgroup-createconsumer-nogroup" (match Store.exec ["XGROUP";"CREATECONSUMER";"xg2";"nope";"x"] with Resp.Error e->String.length e>=7&&String.sub e 0 7="NOGROUP"|_->false);
+check "xinfo-groups-consumers-registry" (match Store.exec ["XINFO";"GROUPS";"xg2"] with
+  Resp.Array (Some [Resp.Array (Some [_;_;_;Resp.Int 1L;_;Resp.Int 0L;_;Resp.Bulk (Some "0-0");_;Resp.Int 0L;_;Resp.Int 3L])])->true|_->false);
+ignore (Store.exec ["XREADGROUP";"GROUP";"g1";"alice";"STREAMS";"xg2";">"]);
+ignore (Store.exec ["XADD";"xg2";"3003-0";"f";"d"]);
+(* entries-read advanced by delivery (3), lag = entries-added(4) - 3 *)
+check "xinfo-groups-lag-after-read" (match Store.exec ["XINFO";"GROUPS";"xg2"] with
+  Resp.Array (Some [Resp.Array (Some [_;_;_;_;_;Resp.Int 3L;_;Resp.Bulk (Some "3002-0");_;Resp.Int 3L;_;Resp.Int 1L])])->true|_->false);
+(* SETID $ jumps to top: next XREADGROUP delivers nothing new *)
+check "xgroup-setid-dollar" (Store.exec ["XGROUP";"SETID";"xg2";"g1";"$"]=Resp.Simple "OK");
+check "xgroup-setid-dollar-nothing-new" (match Store.exec ["XREADGROUP";"GROUP";"g1";"alice";"STREAMS";"xg2";">"] with
+  Resp.Array (Some [Resp.Array (Some [_;Resp.Array (Some [])])])->true|_->false);
+(* SETID rewind redelivers; ENTRIESREAD sets counter + lag *)
+check "xgroup-setid-rewind" (Store.exec ["XGROUP";"SETID";"xg2";"g1";"3000-0";"ENTRIESREAD";"1"]=Resp.Simple "OK");
+check "xinfo-groups-setid-entriesread" (match Store.exec ["XINFO";"GROUPS";"xg2"] with
+  Resp.Array (Some [Resp.Array (Some [_;_;_;_;_;_;_;Resp.Bulk (Some "3000-0");_;Resp.Int 1L;_;Resp.Int 3L])])->true|_->false);
+ignore (Store.exec ["XREADGROUP";"GROUP";"g1";"bob";"STREAMS";"xg2";">"]);
+(* redelivery moves 3001/3002 ownership to bob and adds 3003: total 4 *)
+check "xpending-after-rewind" (match Store.exec ["XPENDING";"xg2";"g1"] with
+  Resp.Array (Some (Resp.Int 4L::_))->true|_->false);
+check "xgroup-setid-nogroup" (match Store.exec ["XGROUP";"SETID";"xg2";"nope";"0"] with Resp.Error e->String.length e>=7&&String.sub e 0 7="NOGROUP"|_->false);
+check "xgroup-setid-bad-id" (match Store.exec ["XGROUP";"SETID";"xg2";"g1";"abc"] with Resp.Error _->true|_->false);
+check "xgroup-setid-bad-entriesread" (match Store.exec ["XGROUP";"SETID";"xg2";"g1";"0";"ENTRIESREAD";"-1"] with Resp.Error _->true|_->false);
+check "xgroup-setid-wrongtype" (match Store.exec ["XGROUP";"SETID";"xc-str";"g1";"0"] with Resp.Error e->String.length e>=9&&String.sub e 0 9="WRONGTYPE"|_->false);
+(* DELCONSUMER returns pending count and drops only that consumer's PEL *)
+check "xgroup-delconsumer-count" (Store.exec ["XGROUP";"DELCONSUMER";"xg2";"g1";"bob"]=Resp.Int 3L);
+check "xpending-after-delconsumer" (match Store.exec ["XPENDING";"xg2";"g1"] with
+  Resp.Array (Some [Resp.Int 1L;_;_;Resp.Array (Some [Resp.Array (Some [Resp.Bulk (Some "alice");Resp.Int 1L])])])->true|_->false);
+check "xgroup-delconsumer-again-zero" (Store.exec ["XGROUP";"DELCONSUMER";"xg2";"g1";"bob"]=Resp.Int 0L);
+check "xgroup-createconsumer-after-del" (Store.exec ["XGROUP";"CREATECONSUMER";"xg2";"g1";"bob"]=Resp.Int 1L);
+check "xgroup-delconsumer-nogroup" (match Store.exec ["XGROUP";"DELCONSUMER";"xg2";"nope";"bob"] with Resp.Error e->String.length e>=7&&String.sub e 0 7="NOGROUP"|_->false);
+check "xgroup-unknown-subcommand" (match Store.exec ["XGROUP";"BOGUS";"xg2";"g1"] with Resp.Error _->true|_->false);
+check "xgroup-help" (match Store.exec ["XGROUP";"HELP"] with Resp.Array (Some (_::_))->true|_->false);
+check "xgroup-destroy" (Store.exec ["XGROUP";"DESTROY";"xg2";"g1"]=Resp.Int 1L);
+check "xgroup-destroy-again" (Store.exec ["XGROUP";"DESTROY";"xg2";"g1"]=Resp.Int 0L);
 print_endline "redis tests OK"
