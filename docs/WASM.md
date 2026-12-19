@@ -1993,3 +1993,24 @@ dump-ir/报错探针逐字同。普查
 1942/1942，test_wasm 76/76，缺口 0。
 read_split span 与契约项仍等裁决。
 详见 RESULT-WASM-UNIT114.md。
+
+## unit115 read_split span
+
+定价 963_check 墙 52.2ms，read_split
+14.5（49,794 行/2.18MB，墙 28%）、
+collect_file 26.0、import_scan 3.4；
+si read_split 2.1，classify 主导。
+line 改 src+off+len span，read_split
+免 String.sub（profile 14.5→6.7ms）；
+forbidden/macros（宏体 span 行列）/
+defs/import/target 原地扫描，emit
+trimmed_text 一次 sub，instruction
+raw_src/off/len 按需物化。无界
+memchr 试形（扫过行尾）637ms 撤回
+披露。交错 A/B 中位31：963_check
+52.9→51.1、si_build 111.9→111.1ms，
+收益被记录变宽/内容保活抵消部分，
+披露。探针 16 例逐字同，examples186
+705,535B 哈希不变。普查 1942/1942，
+test_wasm 76/76，缺口 0。契约项
+仍等裁决。详见 RESULT-WASM-UNIT115.md。
