@@ -22265,6 +22265,24 @@ let emit_builtins m buf =
       e "    mov edx, 25";
       e "    call .Lh_send_all";
       e ".Lh_rh_p100out:";
+      (* segment Z: nginx closes the connection after a
+         412 precondition failure (GET and HEAD, pipelined
+         requests unanswered), while the head still carries
+         Connection: keep-alive. Mark the req so req_free
+         closes instead of parking. *)
+      e "    cmp qword ptr [r12+8], 412";
+      e "    jne .Lh_rh_zout";
+      e "    mov rax, r12";
+      e "    lea rcx, [rip + sa_http_sresps]";
+      e "    sub rax, rcx";
+      e "    mov rcx, 96";
+      e "    xor edx, edx";
+      e "    div rcx";
+      e "    lea rcx, [rip + sa_hs_resp_req]";
+      e "    mov rcx, [rcx+rax*8]";
+      e "    lea rax, [rip + sa_hs_req_close412]";
+      e "    mov qword ptr [rax+rcx*8], 1";
+      e ".Lh_rh_zout:";
       e "    pop rdx";
       e "    pop rsi";
       e "    pop rdi";
@@ -32975,6 +32993,8 @@ e ".Lws2c_utf8_valid:";
       e "    mov [rdx+rax+56], rcx";
       e "    mov [rdx+rax+64], r14";
       e "    mov qword ptr [rdx+rax+72], 1";
+      e "    lea rcx, [rip + sa_hs_req_close412]";
+      e "    mov qword ptr [rcx+r11*8], 0";
       e "    lea rcx, [rip + sa_hs_req_v09]";
       e "    mov qword ptr [rcx+r11*8], 0";
       e "    cmp qword ptr [rsp+192], 9";
@@ -33414,6 +33434,11 @@ e ".Lws2c_utf8_valid:";
       e "    call .Lh_keep_alive";
       e "    test rax, rax";
       e "    jz .Lh_rf_close";
+      (* segment Z: a 412 response closes the connection
+         (nginx precondition-failure finalization) *)
+      e "    lea rax, [rip + sa_hs_req_close412]";
+      e "    cmp qword ptr [rax+r12*8], 0";
+      e "    jne .Lh_rf_close";
       (* segment X round 3: a deferred body the handler
          never discarded is consumed silently here (no
          100 on error paths, nginx parity) before the
@@ -135661,6 +135686,7 @@ let emit_asm m =
   e "sa_hs_bufcache_lock: .skip 8";
   e "sa_hs_req_server: .skip 512";
   e "sa_hs_req_sent: .skip 512";
+  e "sa_hs_req_close412: .skip 512";
       e "sa_hs_req_v09: .skip 512";
       e "sa_hs_req_abshost_ptr: .skip 512";
       e "sa_hs_req_abshost_len: .skip 512";
