@@ -3205,6 +3205,67 @@ SQLite 语法报错）。新增 userapp109 双侧
 98U/97A/97I 旧文件打开升级、生成列+
 扩展 102440B、COLLATE+扩展、五种坏形
 双侧回 26）。
+单元110 sqlite PRAGMA schema_version +
+只读常量面补齐（interp+ASM 同语义，口径先经
+python3 sqlite3 实测）：schema_version 做真
+状态：查询回一行（列名 schema_version），
+= 值/(值) 写形无回行、main. 前缀可，值归一
+同单元109（int32、超界归 0、'串'数字前缀、
+词归 0、小数截断）；默认 0，内存库重开归 0。
+成功改 schema 的 DDL（CREATE/DROP TABLE、
+CREATE/DROP INDEX/VIEW/TRIGGER、ALTER TABLE
+加列/改名/删列、CTAS）后 +1，int32 回绕
+（2147483647 后 DDL 得 -2147483648，实测）；
+DDL 失败与 IF EXISTS/IF NOT EXISTS 未实际
+变更不 +1（实测）；DML 不 +1。事务/保存点
+回滚、关库未提交回滚均撤销递增与写形
+（实测同 SQLite）；FK 强制失败的 DROP TABLE
+整句回滚含递增。只读常量面查询形（main.
+前缀可，列名同 pragma 名）：encoding=
+'UTF-8'、page_size=4096、page_count 合成值
+（无 schema 对象 0、否则 2）、freelist_count
+=0、auto_vacuum=0、synchronous=2、
+cache_size=-2000、temp_store=0、
+data_version=1、max_page_count=4294967294、
+integrity_check/quick_check='ok'、
+collation_list 三行 (0,RTRIM)(1,NOCASE)
+(2,BINARY)（列 seq,name）、foreign_key_check
+恒无行（列 table,rowid,parent,fkid；FK 恒
+强制、无违规行可存）。持久化：user_version/
+application_id/schema_version 任一非零写新
+魔数 SCDB110U，扩展区扩为 24B（三值 i64
+符号扩展 int32、不全零），载荷长 94232
+（带生成列 102424），COLLATE 可同乘；三值
+皆零保持 98U/104U/105U 逐字节旧格式（清零
+降级；注意普通 CREATE TABLE 已使
+schema_version 非零，故含表文件一般为
+110U，既有跨后端魔数期望随之更新）。读兼容
+110U 两长、109U 两长（schema_version 读 0
+——旧文件无此计数，DDL/写形后升级 110U）、
+105U/104U/98U/97A（interp 另迁 97I，三值
+读 0）；魔数/载荷长不一致、扩展值非 int32、
+扩展全零、截断均坏文件回 26 且文件不动。
+偏离明记：只读常量名带值形（=/()，含
+encoding='UTF-8'、synchronous=NORMAL、
+cache_size 可调、temp_store、auto_vacuum、
+max_page_count 写形回行、integrity_check(1)
+等 SQLite 接受形）一律报错 1，值不可调；
+page_count 为合成值（真 SQLite 随库增长，
+此处封顶 2）；integrity_check/quick_check
+不真查恒 'ok'；data_version 恒 1 不随他
+连接写递增；未知 pragma 名、非 main. 前缀、
+? 值仍报错 1（沿单元100/109）。新增
+schema110 双侧同语料 492 项检查与跨后端
+相位（interp↔ASM 110U 互读、三值清零降级
+98U、109U 旧文件打开读 0 后 DDL 升级、
+生成列+扩展 102448B、COLLATE+扩展、五种
+坏形双侧回 26）。既有语料随之调整：
+pragma101 中 foreign_key_check 原按未知名
+报错 1，现为合法空行改期望 0；persist98
+的 97A 构造改为剥 24B 扩展、修载荷长与
+校验和后翻魔数（真 97A 形）；97I 迁移后
+read 语料无 DDL、schema_version 仍 0，
+文件保持 98U 不升 110U。
 sys 文件内在函数与 sa_std_read.
 sa_std 声明 extern 已全覆盖；剩余工作为语料回归、边界加固与性能。
 

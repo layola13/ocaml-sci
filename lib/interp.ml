@@ -1450,10 +1450,18 @@ type sqlite_parsed =
      kind 3 table_info / 4 index_list /
      5 foreign_key_list, unit 102: 7 index_info /
      8 index_xinfo / 9 table_xinfo, unit 109:
-     10 user_version / 11 application_id (value
-     normalized to signed 32-bit, out of range
-     becomes 0, as SQLite), with the
-     object name in
+     10 user_version / 11 application_id /
+     12 schema_version (value normalized to
+     signed 32-bit, out of range becomes 0, as
+     SQLite), unit 110 read-only constants
+     13 encoding / 14 page_size / 15 page_count /
+     16 freelist_count / 17 auto_vacuum /
+     18 synchronous / 19 cache_size /
+     20 temp_store / 21 data_version /
+     22 max_page_count / 23 integrity_check /
+     24 quick_check / 25 collation_list /
+     26 foreign_key_check (a value form errors),
+     with the object name in
      the third field (None = no argument, Some ""
      = a numeric argument, which matches nothing,
      as SQLite), kind 6 database_list (argument
@@ -1488,7 +1496,7 @@ type sqlite_trigger = {
 
 type sqlite_snapshot =
   sqlite_table list * sqlite_index list * sqlite_view list
-  * sqlite_trigger list * (int * int)
+  * sqlite_trigger list * (int * int * int)
 
 type sqlite_db = {
   mutable sq_tables : sqlite_table list;
@@ -1527,6 +1535,12 @@ type sqlite_db = {
      nonzero, transactional (snapshot above) *)
   mutable sq_user : int;
   mutable sq_app : int;
+  (* unit 110: PRAGMA schema_version, signed
+     32-bit, default 0, bumped (int32 wrap) by
+     every successful schema-changing DDL,
+     persisted in the SCDB110U extension region,
+     transactional (snapshot above) *)
+  mutable sq_schema : int;
 }
 
 
@@ -4650,6 +4664,21 @@ let rec sq_parse (sql : string) : sqlite_parsed =
         | "TABLE_XINFO" -> 9
         | "USER_VERSION" -> 10
         | "APPLICATION_ID" -> 11
+        | "SCHEMA_VERSION" -> 12
+        | "ENCODING" -> 13
+        | "PAGE_SIZE" -> 14
+        | "PAGE_COUNT" -> 15
+        | "FREELIST_COUNT" -> 16
+        | "AUTO_VACUUM" -> 17
+        | "SYNCHRONOUS" -> 18
+        | "CACHE_SIZE" -> 19
+        | "TEMP_STORE" -> 20
+        | "DATA_VERSION" -> 21
+        | "MAX_PAGE_COUNT" -> 22
+        | "INTEGRITY_CHECK" -> 23
+        | "QUICK_CHECK" -> 24
+        | "COLLATION_LIST" -> 25
+        | "FOREIGN_KEY_CHECK" -> 26
         | _ -> err ()
       in
       let parse_value () =
@@ -4774,7 +4803,7 @@ let rec sq_parse (sql : string) : sqlite_parsed =
                     | Some x -> x > 0 | None -> false)
           in
           if on then Sq_pragma (1, Some 1, None) else err ()
-      | (10 | 11), Some v ->
+      | (10 | 11 | 12), Some v ->
           (* unit 109: SQLite converts the value to a
              signed 32-bit integer; anything outside
              that range, a non-numeric word, or a
@@ -4813,6 +4842,7 @@ let rec sq_parse (sql : string) : sqlite_parsed =
             | `Str t -> str_prefix t
           in
           Sq_pragma (kind, Some x, None)
+      | kind, Some _ when kind >= 13 -> err ()
       | _, Some v ->
           let delete =
             match v with
@@ -4890,6 +4920,22 @@ let sq_persist_magic105 = "SCDB105U"
    a non-int32 extension value, or a both-zero
    extension is corruption (26). *)
 let sq_persist_magic109 = "SCDB109U"
+(* unit 110: a db with any of user_version /
+   application_id / schema_version nonzero writes
+   magic SCDB110U and a 24-byte extension region
+   (the three values as sign-extended int32 i64,
+   not all zero; payload 94232, or 102424 with
+   generated columns; collation bits may ride
+   along).  All three zero keeps the
+   98U/104U/105U file byte-for-byte (zeroing all
+   three downgrades).  Load accepts 110U at
+   either length, 109U (schema_version then 0 --
+   pre-110 files carry no schema counter), and
+   every older magic (all three 0); a
+   magic/length disagreement, a non-int32
+   extension value, or an all-zero extension is
+   corruption (26). *)
+let sq_persist_magic110 = "SCDB110U"
 let sq_persist_payload_len = 94208
 let sq_persist_payload_len104 = 102400
 
@@ -5190,12 +5236,14 @@ let sq_persist_encode_raw db : string * string =
       (fun t -> List.exists (fun g -> g <> None) t.sq_gen)
       db.sq_tables
   in
-  let has_ext = db.sq_user <> 0 || db.sq_app <> 0 in
+  let has_ext =
+    db.sq_user <> 0 || db.sq_app <> 0
+    || db.sq_schema <> 0 in
   let out =
     Bytes.make
       ((if has_gen then sq_persist_payload_len104
         else sq_persist_payload_len)
-       + if has_ext then 16 else 0)
+       + if has_ext then 24 else 0)
       '\000'
   in
   let fail () = raise (Sq_error 14) in
@@ -5468,11 +5516,12 @@ let sq_persist_encode_raw db : string * string =
          (String.length body))
     db.sq_triggers;
   if has_ext then begin
-    let base = Bytes.length out - 16 in
+    let base = Bytes.length out - 24 in
     put_i base db.sq_user;
-    put_i (base + 8) db.sq_app
+    put_i (base + 8) db.sq_app;
+    put_i (base + 16) db.sq_schema
   end;
-  ((if has_ext then sq_persist_magic109
+  ((if has_ext then sq_persist_magic110
     else if sq_persist_has_coll db then sq_persist_magic105
     else if has_gen then sq_persist_magic104
     else sq_persist_magic98),
@@ -5480,12 +5529,16 @@ let sq_persist_encode_raw db : string * string =
 
 let sq_persist_decode_raw allow_coll (payload : string) =
   let bad () = raise (Sq_error 26) in
-  let (has_gen, has_ext) =
+  (* ext: 0 none, 1 unit-109 16-byte, 2 unit-110
+     24-byte *)
+  let (has_gen, ext) =
     match String.length payload with
-    | 94208 -> (false, false)
-    | 102400 -> (true, false)
-    | 94224 -> (false, true)
-    | 102416 -> (true, true)
+    | 94208 -> (false, 0)
+    | 102400 -> (true, 0)
+    | 94224 -> (false, 1)
+    | 102416 -> (true, 1)
+    | 94232 -> (false, 2)
+    | 102424 -> (true, 2)
     | _ -> bad ()
   in
   let get_i64 off =
@@ -5892,21 +5945,28 @@ let sq_persist_decode_raw allow_coll (payload : string) =
     |> List.sort (fun (a, _) (b, _) -> compare a b)
     |> List.map snd
   in
-  (* unit 109 extension region (see magic109) *)
-  let (user, app) =
-    if not has_ext then (0, 0)
+  (* unit 109/110 extension region (see
+     magic110) *)
+  let (user, app, schema) =
+    if ext = 0 then (0, 0, 0)
     else begin
-      let base = String.length payload - 16 in
+      let base =
+        String.length payload - (if ext = 1 then 16 else 24)
+      in
       let u = get_i64 base in
       let a = get_i64 (base + 8) in
+      let v =
+        if ext = 1 then 0L else get_i64 (base + 16)
+      in
       if u < -2147483648L || u > 2147483647L
          || a < -2147483648L || a > 2147483647L
-         || (u = 0L && a = 0L)
+         || v < -2147483648L || v > 2147483647L
+         || (u = 0L && a = 0L && v = 0L)
       then bad ();
-      (Int64.to_int u, Int64.to_int a)
+      (Int64.to_int u, Int64.to_int a, Int64.to_int v)
     end
   in
-  (!tables, indexes, !views, triggers, user, app)
+  (!tables, indexes, !views, triggers, user, app, schema)
 
 (* unit 99: file lock + content token.  The token is
    FNV-1a over the whole file mixed with its length;
@@ -6059,7 +6119,7 @@ let sq_persist_load_locked path =
        in
        close_out oc
      with _ -> raise (Sq_error 14));
-    ([], [], [], [], 0, 0, sq_persist_token "")
+    ([], [], [], [], 0, 0, 0, sq_persist_token "")
   end
   else begin
     let data =
@@ -6077,7 +6137,8 @@ let sq_persist_load_locked path =
          | _ -> raise (Sq_error 14)
     in
     let n = String.length data in
-    if n = 0 then ([], [], [], [], 0, 0, sq_persist_token data)
+    if n = 0 then
+      ([], [], [], [], 0, 0, 0, sq_persist_token data)
     else if n >= 8
             && (String.sub data 0 8 = sq_persist_magic98
                 || String.sub data 0 8
@@ -6087,7 +6148,9 @@ let sq_persist_load_locked path =
                 || String.sub data 0 8
                    = sq_persist_magic105
                 || String.sub data 0 8
-                   = sq_persist_magic109)
+                   = sq_persist_magic109
+                || String.sub data 0 8
+                   = sq_persist_magic110)
     then begin
       let plen = ref 0L in
       for k = 7 downto 0 do
@@ -6101,6 +6164,8 @@ let sq_persist_load_locked path =
         | 102400L -> 102400
         | 94224L -> 94224
         | 102416L -> 102416
+        | 94232L -> 94232
+        | 102424L -> 102424
         | _ -> raise (Sq_error 26)
       in
       (* the magic and the payload length must agree:
@@ -6112,9 +6177,16 @@ let sq_persist_load_locked path =
          102416 with generated columns) and may
          also carry collation bits *)
       let magic = String.sub data 0 8 in
-      let has_gen = plen = 102400 || plen = 102416 in
-      let has_ext = plen = 94224 || plen = 102416 in
-      if (magic = sq_persist_magic109) <> has_ext
+      let has_gen =
+        plen = 102400 || plen = 102416 || plen = 102424
+      in
+      let ext =
+        if plen = 94224 || plen = 102416 then 1
+        else if plen = 94232 || plen = 102424 then 2
+        else 0
+      in
+      if (magic = sq_persist_magic109) <> (ext = 1)
+         || (magic = sq_persist_magic110) <> (ext = 2)
          || (magic = sq_persist_magic104 && not has_gen)
          || ((magic = sq_persist_magic98
               || magic = sq_persist_magic97a)
@@ -6130,13 +6202,15 @@ let sq_persist_load_locked path =
       done;
       if sq_fnv1a payload <> !stored
       then raise (Sq_error 26);
-      let (t, i, v, tr, user, app) =
+      let (t, i, v, tr, user, app, schema) =
         sq_persist_decode_raw
           (magic = sq_persist_magic105
-           || magic = sq_persist_magic109)
+           || magic = sq_persist_magic109
+           || magic = sq_persist_magic110)
           payload
       in
-      (t, i, v, tr, user, app, sq_persist_token data)
+      (t, i, v, tr, user, app, schema,
+       sq_persist_token data)
     end
     else begin
       let m = String.length sq_persist_magic in
@@ -6148,7 +6222,7 @@ let sq_persist_load_locked path =
          <> String.sub data (n - 16) 16
       then raise (Sq_error 26);
       let (t, i, v, tr) = sq_persist_decode payload in
-      (t, i, v, tr, 0, 0, sq_persist_token data)
+      (t, i, v, tr, 0, 0, 0, sq_persist_token data)
     end
   end
 
@@ -10184,6 +10258,16 @@ let sq_pragma101_rows db kind arg =
        [ [ int 0; text "main";
            text (Option.value db.sq_path ~default:"") ] ])
 
+(* unit 110: a successful schema-changing DDL
+   bumps schema_version by one, signed 32-bit
+   wrap (2147483647 -> -2147483648, measured);
+   a failed DDL and an IF EXISTS / IF NOT EXISTS
+   no-op do not (measured) *)
+let sq_schema_bump db =
+  db.sq_schema <-
+    (if db.sq_schema = 2147483647 then -2147483648
+     else db.sq_schema + 1)
+
 let sq_execute_raw db binds = function
   | Sq_create (if_not_exists, tname, cols, notnull,
                int_type, sets, pk_count, defaults, checks,
@@ -10335,7 +10419,8 @@ let sq_execute_raw db binds = function
                    sq_defaults = defaults;
                    sq_checks = checks;
                    sq_pk = pk; sq_fks = fks;
-                   sq_gen = gens } ]
+                   sq_gen = gens } ];
+           sq_schema_bump db
            end);
       None
   | Sq_drop (if_exists, tname) ->
@@ -10362,7 +10447,8 @@ let sq_execute_raw db binds = function
              List.filter
                (fun tr ->
                   sq_upper tr.sq_tr_table <> sq_upper tname)
-               db.sq_triggers
+               db.sq_triggers;
+           sq_schema_bump db
        | None -> if not if_exists then raise (Sq_error 1));
       None
   | Sq_create_index (unique, if_not_exists, iname, tname, cols) ->
@@ -10415,7 +10501,8 @@ let sq_execute_raw db binds = function
         db.sq_indexes <-
           db.sq_indexes
           @ [ { sq_ix_name = iname; sq_ix_table = t.sq_name;
-                sq_ix_unique = unique; sq_ix_cols = canon } ]
+                sq_ix_unique = unique; sq_ix_cols = canon } ];
+        sq_schema_bump db
       end;
       None
   | Sq_drop_index (if_exists, iname) ->
@@ -10424,7 +10511,8 @@ let sq_execute_raw db binds = function
            db.sq_indexes <-
              List.filter
                (fun ix -> sq_upper ix.sq_ix_name <> sq_upper iname)
-               db.sq_indexes
+               db.sq_indexes;
+           sq_schema_bump db
        | None -> if not if_exists then raise (Sq_error 1));
       None
   | Sq_create_view (if_not_exists, vname, cols, inner,
@@ -10459,7 +10547,8 @@ let sq_execute_raw db binds = function
         db.sq_views <-
           db.sq_views
           @ [ { sq_v_name = vname; sq_v_cols = cols;
-                sq_v_inner = inner; sq_v_text = text } ]
+                sq_v_inner = inner; sq_v_text = text } ];
+        sq_schema_bump db
       end;
       None
   | Sq_drop_view (if_exists, vname) ->
@@ -10474,7 +10563,8 @@ let sq_execute_raw db binds = function
              List.filter
                (fun v ->
                   sq_upper v.sq_v_name <> sq_upper vname)
-               db.sq_views
+               db.sq_views;
+           sq_schema_bump db
        | None ->
            if sq_table_of db vname <> None then
              raise (Sq_error 1);
@@ -10512,19 +10602,22 @@ let sq_execute_raw db binds = function
                      sq_tr_timing = timing;
                      sq_tr_event = event;
                      sq_tr_when = when_text;
-                     sq_tr_body = body } ]
+                     sq_tr_body = body } ];
+             sq_schema_bump db
            end);
       None
   | Sq_drop_trigger (if_exists, trname) ->
       if List.exists
            (fun tr -> sq_upper tr.sq_tr_name = sq_upper trname)
            db.sq_triggers
-      then
+      then begin
         db.sq_triggers <-
           List.filter
             (fun tr ->
                sq_upper tr.sq_tr_name <> sq_upper trname)
-            db.sq_triggers
+            db.sq_triggers;
+        sq_schema_bump db
+      end
       else if not if_exists then raise (Sq_error 1);
       None
   | Sq_alter_add (tname, col, notnull, default, checks,
@@ -10650,6 +10743,7 @@ let sq_execute_raw db binds = function
              if sq_upper x.sq_name = sq_upper tname
              then t' else x)
           db.sq_tables;
+      sq_schema_bump db;
       None
   | Sq_alter_rename_table (tname, new_name) ->
       (* unit 90: the new name may not collide with
@@ -10719,6 +10813,7 @@ let sq_execute_raw db binds = function
           db.sq_indexes;
       db.sq_views <- views;
       db.sq_triggers <- triggers;
+      sq_schema_bump db;
       None
   | Sq_alter_rename_col (tname, old, new_name) ->
       (* unit 90: renaming to its own name (or a case
@@ -10834,6 +10929,7 @@ let sq_execute_raw db binds = function
           db.sq_indexes;
       db.sq_views <- views;
       db.sq_triggers <- triggers;
+      sq_schema_bump db;
       None
   | Sq_alter_drop_col (tname, col) ->
       (* unit 90: at least one column must remain; a
@@ -10943,6 +11039,7 @@ let sq_execute_raw db binds = function
              if sq_upper x.sq_name = sq_upper tname
              then t' else x)
           db.sq_tables;
+      sq_schema_bump db;
       None
   | Sq_insert (mode, tname, cols, rows, upsert, returning,
                dv)
@@ -11212,18 +11309,19 @@ let sq_execute_raw db binds = function
          (* unit 109: user_version/application_id
             roll back with the transaction, as
             SQLite (busy_timeout does not) *)
-         (db.sq_user, db.sq_app))
+         (db.sq_user, db.sq_app, db.sq_schema))
       in
       let restore
           (snap_tables, snap_indexes, snap_views,
-           snap_triggers, (snap_user, snap_app)) =
+           snap_triggers, (snap_user, snap_app, snap_schema)) =
         db.sq_tables <- copy_tables snap_tables;
         db.sq_indexes <- List.map (fun ix -> ix) snap_indexes;
         db.sq_views <- List.map (fun v -> v) snap_views;
         db.sq_triggers <-
           List.map (fun tr -> tr) snap_triggers;
         db.sq_user <- snap_user;
-        db.sq_app <- snap_app
+        db.sq_app <- snap_app;
+        db.sq_schema <- snap_schema
       in
       let clear_txn () =
         db.sq_txn <- None;
@@ -11306,9 +11404,10 @@ let sq_execute_raw db binds = function
        | 0, Some ms -> db.sq_busy <- ms
        | 10, Some x -> db.sq_user <- x
        | 11, Some x -> db.sq_app <- x
+       | 12, Some x -> db.sq_schema <- x
        | _ -> ());
       (match kind, value with
-       | (1 | 10 | 11), Some _ -> None
+       | (1 | 10 | 11 | 12), Some _ -> None
        | 0, _ ->
            Some ([ "timeout" ],
                  [ [ Sq_int (Int64.of_int db.sq_busy) ] ])
@@ -11323,6 +11422,55 @@ let sq_execute_raw db binds = function
        | 11, None ->
            Some ([ "application_id" ],
                  [ [ Sq_int (Int64.of_int db.sq_app) ] ])
+       | 12, None ->
+           Some ([ "schema_version" ],
+                 [ [ Sq_int (Int64.of_int db.sq_schema) ] ])
+       | 13, None ->
+           Some ([ "encoding" ], [ [ Sq_text "UTF-8" ] ])
+       | 14, None ->
+           Some ([ "page_size" ], [ [ Sq_int 4096L ] ])
+       | 15, None ->
+           (* unit 110: synthetic page_count -- 0
+              with no schema object, else 2 (the
+              SQLite empty / one-table shape); no
+              pages exist here, see MIGRATION *)
+           Some ([ "page_count" ],
+                 [ [ Sq_int
+                       (if db.sq_tables = []
+                           && db.sq_indexes = []
+                           && db.sq_views = []
+                           && db.sq_triggers = []
+                        then 0L else 2L) ] ])
+       | 16, None ->
+           Some ([ "freelist_count" ], [ [ Sq_int 0L ] ])
+       | 17, None ->
+           Some ([ "auto_vacuum" ], [ [ Sq_int 0L ] ])
+       | 18, None ->
+           Some ([ "synchronous" ], [ [ Sq_int 2L ] ])
+       | 19, None ->
+           Some ([ "cache_size" ], [ [ Sq_int (-2000L) ] ])
+       | 20, None ->
+           Some ([ "temp_store" ], [ [ Sq_int 0L ] ])
+       | 21, None ->
+           Some ([ "data_version" ], [ [ Sq_int 1L ] ])
+       | 22, None ->
+           Some ([ "max_page_count" ],
+                 [ [ Sq_int 4294967294L ] ])
+       | 23, None ->
+           Some ([ "integrity_check" ],
+                 [ [ Sq_text "ok" ] ])
+       | 24, None ->
+           Some ([ "quick_check" ], [ [ Sq_text "ok" ] ])
+       | 25, None ->
+           Some ([ "seq"; "name" ],
+                 [ [ Sq_int 0L; Sq_text "RTRIM" ];
+                   [ Sq_int 1L; Sq_text "NOCASE" ];
+                   [ Sq_int 2L; Sq_text "BINARY" ] ])
+       | 26, None ->
+           (* FOREIGN KEYs are always enforced, so
+              no violation row can exist *)
+           Some ([ "table"; "rowid"; "parent"; "fkid" ],
+                 [])
        | _ -> Some (sq_pragma101_rows db kind arg))
   | Sq_select _ | Sq_union _ | Sq_ctas _ ->
       raise (Sq_error 1)
@@ -13050,6 +13198,7 @@ let sq_execute_core_raw db binds stmt =
                     sq_fks = [];
                     sq_gen =
                       List.map (fun _ -> None) cols } ];
+            sq_schema_bump db;
             None
         | stmt -> sq_execute_raw db' binds stmt
       in
@@ -13089,6 +13238,7 @@ let sq_execute_core db binds stmt =
     let saved_indexes = db.sq_indexes in
     let saved_views = db.sq_views in
     let saved_triggers = db.sq_triggers in
+    let saved_schema = db.sq_schema in
     try
       let result = sq_execute_core_raw db binds stmt in
       sq_fk_enforce db binds stmt before_tables saved_indexes;
@@ -13099,6 +13249,7 @@ let sq_execute_core db binds stmt =
       db.sq_indexes <- saved_indexes;
       db.sq_views <- saved_views;
       db.sq_triggers <- saved_triggers;
+      db.sq_schema <- saved_schema;
       raise e
   end
 
@@ -13423,7 +13574,7 @@ let sq_execute_top db binds stmt =
       set is database state worth saving; every
       other PRAGMA stays connection-level (unit 100)
       or read-only (unit 101) *)
-   | Sq_pragma ((10 | 11), Some _, _) ->
+   | Sq_pragma ((10 | 11 | 12), Some _, _) ->
        if db.sq_txn = None then sq_persist_save db
    | Sq_pragma _ -> ()
    | _ ->
@@ -32267,7 +32418,8 @@ and call_builtin it name args =
                    | None ->
                        (match stmt.sq_parsed with
                         | Sq_pragma (kind, _, _)
-                          when kind >= 3 && kind <= 9 ->
+                          when (kind >= 3 && kind <= 9)
+                              || kind = 25 || kind = 26 ->
                             (* unit 101: read-only rows
                                recompute per step, as
                                ASM (no RETURNING cache) *)
@@ -32369,13 +32521,15 @@ and call_builtin it name args =
           in
           try
             let (tables, indexes, views, triggers,
-                 sq_user, sq_app, sq_path, sq_token) =
+                 sq_user, sq_app, sq_schema,
+                 sq_path, sq_token) =
               if path = "" || path = ":memory:" then
-                ([], [], [], [], 0, 0, None, None)
+                ([], [], [], [], 0, 0, 0, None, None)
               else
-                let (t, i, v, tr, user, app, tok) =
+                let (t, i, v, tr, user, app, schema,
+                     tok) =
                   sq_persist_load path in
-                (t, i, v, tr, user, app,
+                (t, i, v, tr, user, app, schema,
                  Some path, Some tok)
             in
             let h = !(it.next_handle) in
@@ -32386,6 +32540,7 @@ and call_builtin it name args =
                 sq_txn = None; sq_sp = [];
                 sq_sp_origin = false; sq_path;
                 sq_busy = 1000; sq_user; sq_app;
+                sq_schema;
                 sq_token };
             mem_store it (need 2) U64 (VInt (Int64.of_int h));
             VInt 0L
@@ -32408,13 +32563,14 @@ and call_builtin it name args =
         | Some db ->
             (match db.sq_txn with
              | Some (tables, indexes, views, triggers,
-                     (user, app)) ->
+                     (user, app, schema)) ->
                  db.sq_tables <- tables;
                  db.sq_indexes <- indexes;
                  db.sq_views <- views;
                  db.sq_triggers <- triggers;
                  db.sq_user <- user;
                  db.sq_app <- app;
+                 db.sq_schema <- schema;
                  db.sq_txn <- None
              | None -> ());
             let code =
@@ -32612,7 +32768,8 @@ and call_builtin it name args =
                     | None ->
                         (match stmt.sq_parsed with
                          | Sq_pragma (kind, _, _)
-                           when kind >= 3 && kind <= 9 ->
+                           when (kind >= 3 && kind <= 9)
+                              || kind = 25 || kind = 26 ->
                              (* unit 101: recompute per
                                 step, as ASM *)
                              emit
