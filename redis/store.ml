@@ -4025,7 +4025,8 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
  | "EXISTS"::_, _::ks -> Resp.Int (Int64.of_int (List.fold_left (fun a k -> ignore (expired k); if exists k then a+1 else a) 0 ks))
  | "INCR"::_, _::k::_ ->
    if exists k && not (Hashtbl.mem tbl k) then Resp.Error wrong else (match (match Hashtbl.find_opt tbl k with None->Some 0L|Some v->Int64.of_string_opt v) with None->Resp.Error "ERR value is not an integer or out of range"|Some cur->if cur=Int64.max_int then Resp.Error "ERR increment or decrement would overflow" else let nv=Int64.add cur 1L in Hashtbl.replace tbl k (Int64.to_string nv); Resp.Int nv)
- | "TYPE"::_, _::k::_ -> Resp.Simple (if Hashtbl.mem tbl k || Hashtbl.mem hlls k then "string" else if Hashtbl.mem hashes k then "hash" else if Hashtbl.mem lists k then "list" else if Hashtbl.mem sets k then "set" else if Hashtbl.mem zsets k then "zset" else if Hashtbl.mem streams k then "stream" else "none")
+ | "TYPE"::_, _::k::[] -> Resp.Simple (if Hashtbl.mem tbl k || Hashtbl.mem hlls k then "string" else if Hashtbl.mem hashes k then "hash" else if Hashtbl.mem lists k then "list" else if Hashtbl.mem sets k then "set" else if Hashtbl.mem zsets k then "zset" else if Hashtbl.mem streams k then "stream" else "none")
+ | "TYPE"::_, _ -> Resp.Error "ERR wrong number of arguments for 'type' command"
  | "HSET"::_, _::k::rest ->
    if rest = [] || List.length rest mod 2 = 1 then
      Resp.Error "ERR wrong number of arguments for 'hset' command"
