@@ -482,10 +482,10 @@ let server_start=Unix.gettimeofday()
 let argv_mem_of args = List.fold_left (fun a x -> a + String.length x) 0 args
 let multi_mem_of queue = List.fold_left (fun a cmd -> a + argv_mem_of cmd) 0 queue
 let omem_of queue = List.fold_left (fun a v -> a + String.length (Resp.encode v)) 0 queue
-let client_info_string ~flags ~id ~addr ~name ~age ~idle ~sub ~psub ~multi ~watch ~lib_name ~lib_ver ~db ~resp ~user ~redir ~cmd ~argv_mem ~multi_mem ~omem ~oll =
+let client_info_string ~flags ~id ~addr ~laddr ~fd ~name ~age ~idle ~sub ~psub ~multi ~watch ~lib_name ~lib_ver ~db ~resp ~user ~redir ~cmd ~argv_mem ~multi_mem ~omem ~oll =
   Printf.sprintf
-    "id=%d addr=%s laddr=127.0.0.1:6379 fd=0 name=%s age=%d idle=%d flags=%s db=%d sub=%d psub=%d ssub=0 multi=%d qbuf=0 qbuf-free=0 argv-mem=%d multi-mem=%d rbs=65536 rbp=0 obl=0 oll=%d omem=%d tot-mem=%d events=r cmd=%s user=%s redir=%d resp=%d watch=%d client-id=%d lib-name=%s lib-ver=%s"
-    id addr (match name with Some n -> n | None -> "") age idle flags db sub psub multi argv_mem multi_mem oll omem (argv_mem + multi_mem + omem) cmd user redir resp watch id lib_name lib_ver
+    "id=%d addr=%s laddr=%s fd=%d name=%s age=%d idle=%d flags=%s db=%d sub=%d psub=%d ssub=0 multi=%d qbuf=0 qbuf-free=0 argv-mem=%d multi-mem=%d rbs=65536 rbp=0 obl=0 oll=%d omem=%d tot-mem=%d events=r cmd=%s user=%s redir=%d resp=%d watch=%d client-id=%d lib-name=%s lib-ver=%s"
+    id addr laddr fd (match name with Some n -> n | None -> "") age idle flags db sub psub multi argv_mem multi_mem oll omem (argv_mem + multi_mem + omem) cmd user redir resp watch id lib_name lib_ver
 (* Set once the conn registry exists (below); CLIENT LIST in exec_main
    delegates here so the global path lists real connections too. *)
 let client_list_hook : (string list -> Resp.value) ref =
@@ -1216,7 +1216,7 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
  | "CLIENT"::"ID"::_, [_;_] -> Resp.Int 1L
  | "CLIENT"::"ID"::_, _ -> Resp.Error "ERR syntax error"
  | "CLIENT"::"INFO"::_, [_;_] -> Resp.Bulk (Some (client_info_string ~flags:("N" ^ (if !global_no_evict then "e" else "") ^ (if !global_no_touch then "T" else "")) ~id:1
-      ~addr:"127.0.0.1:0" ~name:!client_name
+      ~addr:"127.0.0.1:0" ~laddr:"127.0.0.1:0" ~fd:(-1) ~name:!client_name
       ~age:(int_of_float (Unix.gettimeofday () -. server_start)) ~idle:0
       ~sub:(List.length default_pubsub_client.pc_subs)
       ~psub:(List.length default_pubsub_client.pc_psubs) ~multi:(-1) ~watch:(List.length !watched) ~lib_name:!global_lib_name ~lib_ver:!global_lib_ver
@@ -2425,10 +2425,23 @@ type conn={mutable in_multi:bool;mutable queue:string list list;mutable watched:
   mutable track_optin:bool;mutable track_optout:bool;
   mutable track_noloop:bool;mutable track_keys:string list;
   mutable caching_next:bool option;
-  mutable no_evict:bool;mutable no_touch:bool;mutable lib_name:string;mutable lib_ver:string;mutable reply_off:bool;mutable reply_skip_next:bool;mutable db:int;mutable resp:int;mutable user:string;mutable last_cmd:string;mutable last_argv_mem:int}
+  mutable no_evict:bool;mutable no_touch:bool;mutable lib_name:string;mutable lib_ver:string;mutable reply_off:bool;mutable reply_skip_next:bool;mutable db:int;mutable resp:int;mutable user:string;mutable last_cmd:string;mutable last_argv_mem:int;mutable laddr:string;mutable fd:int}
 let conns : (int, conn) Hashtbl.t = Hashtbl.create 16
-let make_conn ()=let now=Unix.gettimeofday () in let c={in_multi=false;queue=[];watched=[];pc=make_pubsub_client ();cname=None;created=now;last=now;addr="127.0.0.1:0";killed=false;tracking=false;track_redirect=None;track_prefixes=[];track_bcast=false;track_optin=false;track_optout=false;track_noloop=false;track_keys=[];caching_next=None;no_evict=false;no_touch=false;lib_name="";lib_ver="";reply_off=false;reply_skip_next=false;db=0;resp=2;user="default";last_cmd="";last_argv_mem=0} in Hashtbl.replace conns c.pc.pc_id c; c
+let make_conn ()=let now=Unix.gettimeofday () in let c={in_multi=false;queue=[];watched=[];pc=make_pubsub_client ();cname=None;created=now;last=now;addr="127.0.0.1:0";killed=false;tracking=false;track_redirect=None;track_prefixes=[];track_bcast=false;track_optin=false;track_optout=false;track_noloop=false;track_keys=[];caching_next=None;no_evict=false;no_touch=false;lib_name="";lib_ver="";reply_off=false;reply_skip_next=false;db=0;resp=2;user="default";last_cmd="";last_argv_mem=0;laddr="127.0.0.1:0";fd=(-1)} in Hashtbl.replace conns c.pc.pc_id c; c
 let set_conn_addr c addr = c.addr <- addr
+let set_conn_local c laddr fd = c.laddr <- laddr; c.fd <- fd
+(* Attach a real socket: addr from getpeername, laddr from getsockname,
+   fd the OS descriptor number (on Unix, file_descr is an int).
+   In-process connections never attached keep laddr=127.0.0.1:0 fd=-1,
+   like the global pseudo-connection: no socket, no fake numbers. *)
+let sockaddr_string = function
+  | Unix.ADDR_INET (ip, port) ->
+      Unix.string_of_inet_addr ip ^ ":" ^ string_of_int port
+  | Unix.ADDR_UNIX path -> path
+let set_conn_socket c fd =
+  (try c.addr <- sockaddr_string (Unix.getpeername fd) with _ -> ());
+  (try c.laddr <- sockaddr_string (Unix.getsockname fd) with _ -> ());
+  c.fd <- (Obj.magic fd : int)
 let conn_flags c = "N" ^ (if Hashtbl.mem blocked_ids c.pc.pc_id then "b" else "")
                    ^ (if c.tracking then "t" else "")
                    ^ (if c.no_evict then "e" else "")
@@ -2468,7 +2481,7 @@ let client_list args =
                       | Some _ -> false)) in
     Resp.Bulk (Some (String.concat "" (List.map (fun c ->
       client_info_string ~flags:(conn_flags c)
-        ~id:c.pc.pc_id ~addr:c.addr ~name:c.cname
+        ~id:c.pc.pc_id ~addr:c.addr ~laddr:c.laddr ~fd:c.fd ~name:c.cname
         ~age:(int_of_float (now -. c.created))
         ~idle:(int_of_float (now -. c.last))
         ~sub:(List.length c.pc.pc_subs) ~psub:(List.length c.pc.pc_psubs)
@@ -2539,7 +2552,7 @@ let client_kill self_id args =
              | Some _ -> false)
          && (match !user with None -> true | Some u -> u = "default")
          && (match !addr with None -> true | Some a -> c.addr = a)
-         && (match !laddr with None -> true | Some a -> a = "127.0.0.1:6379")
+         && (match !laddr with None -> true | Some a -> a = c.laddr)
          && (match !maxage with
              | None -> true
              | Some m -> now -. c.created > float_of_int m)
@@ -2721,7 +2734,7 @@ let rec exec_conn_inner c args=
  |"CLIENT"::"ID"::_ -> (match args with [_;_] -> Resp.Int (Int64.of_int c.pc.pc_id) | _ -> Resp.Error "ERR syntax error")
  |"CLIENT"::"INFO"::_ -> (match args with [_;_] -> Resp.Bulk (Some (client_info_string
       ~flags:(conn_flags c) ~id:c.pc.pc_id
-      ~addr:c.addr ~name:c.cname ~age:(int_of_float (now -. c.created)) ~idle
+      ~addr:c.addr ~laddr:c.laddr ~fd:c.fd ~name:c.cname ~age:(int_of_float (now -. c.created)) ~idle
       ~sub:(List.length c.pc.pc_subs) ~psub:(List.length c.pc.pc_psubs)
       ~multi:(if c.in_multi then List.length c.queue else -1) ~watch:(List.length c.watched)
       ~lib_name:c.lib_name ~lib_ver:c.lib_ver
