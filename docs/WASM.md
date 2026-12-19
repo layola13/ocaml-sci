@@ -2250,3 +2250,18 @@ examples186 705,535B 哈希不变。普查
 1942/1942，test_wasm 76/76，缺口 0。
 契约项仍等裁决。详见
 RESULT-WASM-UNIT129.md。
+
+## unit130 自选热点
+
+定价：si assign_call 12.8、963
+collect_macros 7.7/read_split 7.1/
+forbidden 6.2/import_scan 3.3。落地：
+call 实参改 span 构建免 ca_part 拷贝 +
+&/^/* 二次 trim 拷贝；collect import/
+macros 首字符门免逐行函数调用。A/B
+收益在噪声内披露（拷贝/调用消除为
+结构性收益）。探针逐字同。
+examples186 705,535B 哈希不变。普查
+1942/1942，test_wasm 76/76，缺口 0。
+契约项仍等裁决。详见
+RESULT-WASM-UNIT130.md。
