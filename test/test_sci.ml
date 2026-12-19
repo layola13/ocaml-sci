@@ -101053,6 +101053,100 @@ L_N:
     call @sa_print_bytes(&ERR_MSG, 4)
     return 1
 |}) 0 "scan r=1 s=abc c=32 t=4\nok\n";
+  run_case "sweep_combo_resweep33" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@extern fopen(&path: ptr, &mode: ptr) -> ptr
+@extern fclose(stream: ptr) -> i32
+@extern fputs(&s: ptr, stream: ptr) -> i32
+@extern rewind(stream: ptr) -> void
+@extern fgetc(stream: ptr) -> i32
+@extern ftell(stream: ptr) -> i64
+@extern ferror(stream: ptr) -> i32
+@extern printf(&fmt: ptr, ...) -> i32
+@const BIG = repeat:134217728 of 'a'
+@const S17 = repeat:17 of 'V'
+@const U = utf8:"e"
+@const P1 = utf8:"/tmp/ocaml_sci_resweep33_probe1.txt"
+@const MISS = utf8:"/tmp/ocaml_sci_resweep33_missing_xyz.txt"
+@const MWP = utf8:"w+"
+@const MR = utf8:"r"
+@const MW = utf8:"w"
+@const DATA = utf8:"xy z"
+@const FMT = utf8:"err null=%d c=%d t=%ld ferr=%d\n"
+@main() -> i32:
+L_E:
+    bp = &BIG
+    b0 = load bp+0 as u8
+    bm = load bp+67108864 as u8
+    bl = load bp+134217727 as u8
+    bn = load bp+134217728 as u8
+    sp0 = &S17
+    sb = load sp0+16 as u8
+    up = &U
+    ub = load up+0 as u8
+    k1 = eq b0, 97
+    k2 = eq bm, 97
+    k3 = eq bl, 97
+    k4 = eq bn, 0
+    k5 = eq sb, 86
+    k6 = eq ub, 101
+    s1 = add k1, k2
+    s2 = add s1, k3
+    s3 = add s2, k4
+    s4 = add s3, k5
+    s = add s4, k6
+    ok = eq s, 6
+    !b0
+    !bm
+    !bl
+    !bn
+    !sb
+    !ub
+    !k1
+    !k2
+    !k3
+    !k4
+    !k5
+    !k6
+    !s1
+    !s2
+    !s3
+    !s4
+    !s
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    m = call @fopen(&MISS, &MR)
+    isnull = eq m, 0
+    f = call @fopen(&P1, &MWP)
+    w = call @fputs(&DATA, f)
+    !w
+    call @rewind(f)
+    c = call @fgetc(f)
+    t = call @ftell(f)
+    g = call @fopen(&P1, &MW)
+    d = call @fgetc(g)
+    !d
+    ferr = call @ferror(g)
+    q = call @printf(&FMT, isnull, c, t, ferr)
+    !q
+    !isnull
+    !m
+    !c
+    !t
+    !ferr
+    x = call @fclose(f)
+    !x
+    !f
+    y = call @fclose(g)
+    !y
+    !g
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "err null=1 c=120 t=1 ferr=1\nok\n";
   (* printf subset (printf-eval option A): interpreter printf/
      fflush/putchar/puts mirror libc; %n and unknown conversions
      fail loudly.  Expectations differential-checked vs glibc. *)
