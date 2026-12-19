@@ -5755,6 +5755,49 @@ let emit_intrinsic_body (func_index : (string, int) Hashtbl.t)
     get dst; k 32; op 0x88; op 0xa7;
     op 0x3b (* i32.store16 *); uleb_int b 1; uleb_int b 0
   in
+
+  (* unit 110c: SWAR base64url encode word: 6 input bytes
+     in low 48 bits of wl -> 8 alphabet chars in dst.
+     Value pack + branchless char map (base v+65, +6 past
+     'Z', -75 past 'z', -13 at 62, +36 at 63); verified
+     exhaustively per value/position + random words. *)
+  let b64url_swar_encode wl vword m1 m2 m62 m63 tmp sel dst =
+    k 0; set vword;
+    let term dir amt mask =
+      get wl; k amt; op dir;
+      k64 mask; op 0x83;
+      get vword; op 0x84; set vword
+    in
+    term 0x88 2 0x000000000000003fL;
+    term 0x86 12 0x0000000000003000L;
+    term 0x88 4 0x0000000000000f00L;
+    term 0x86 10 0x00000000003c0000L;
+    term 0x88 6 0x0000000000030000L;
+    term 0x86 8 0x000000003f000000L;
+    term 0x86 6 0x0000003f00000000L;
+    term 0x86 20 0x0000300000000000L;
+    term 0x86 4 0x00000f0000000000L;
+    term 0x86 18 0x003c000000000000L;
+    term 0x86 2 0x0003000000000000L;
+    term 0x86 16 0x3f00000000000000L;
+    range_mask_w vword 26 63 m1 tmp;
+    range_mask_w vword 52 63 m2 tmp;
+    range_mask_w vword 62 63 m62 tmp;
+    eq_mask_w vword 63 m63 tmp;
+    get m62; get m63; k (-1); op 0x85; op 0x83; set m62;
+    get vword; k64 0x4141414141414141L; op 0x7c; set dst;
+    let adj mask c add =
+      get mask; k 7; op 0x88 (* shr_u *);
+      k64 0x0101010101010101L; op 0x83; set sel;
+      get sel; k c; op 0x7e (* mul *); set tmp;
+      get dst; get tmp; op (if add then 0x7c else 0x7d);
+      set dst
+    in
+    adj m1 6 true;
+    adj m2 75 false;
+    adj m62 13 false;
+    adj m63 36 true
+  in
   (* if len > 0 and out span exceeds memory then fail *)
   let check_out out len mem fail =
     get len; k 0; op 0x55 (* gt_s *); if_ ();
@@ -6631,8 +6674,11 @@ let emit_intrinsic_body (func_index : (string, int) Hashtbl.t)
           Order mirrors host: n<0/null data -> 1, outlen
           null -> 1, data span fault -> 1 (outlen
           untouched), store enc, enc >u cap -> 9, out
-          null -> 1, out span fault -> 1. *)
-       locals 11;
+          null -> 1, out span fault -> 1.  unit 110c SWAR
+          word loop (locals wl=16 vword=17 m1=18 m2=19
+          m62=20 m63=21 tmp2=22 sel=23 dst=24); word load
+          needs i+8<=n, tail stays scalar. *)
+       locals 20;
        as_i63 5 1; set_mem 12;
        get 5; k 0; op 0x53 (* lt_s *); if_ (); ret_const 1; end_ ();
        get 5; k 0; op 0x55; get 0; op 0x50; op 0x71;
@@ -6651,6 +6697,21 @@ let emit_intrinsic_body (func_index : (string, int) Hashtbl.t)
        get 2; op 0x50; if_ (); ret_const 1; end_ ();
        check_out 2 7 12 (fun () -> ret_const 1);
        k 0; set 6; k 0; set 14;
+       block_ (); loop_ ();
+       get 6; k 6; op 0x7c; get 5; op 0x55 (* gt_s *);
+       br_if 1;
+       (* word load reads 2 bytes past the 6 used; only
+          when they stay inside memory (values unused) *)
+       get 0; get 6; op 0x7c; k 8; op 0x7c;
+       get 12; op 0x56 (* gt_u *); br_if 1;
+       load_word 0 6; set 16;
+       b64url_swar_encode 16 17 18 19 20 21 22 23 24;
+       get 2; get 14; op 0x7c; op 0xa7 (* wrap *);
+       get 24;
+       op 0x37 (* i64.store *); uleb_int b 3; uleb_int b 0;
+       get 14; k 8; op 0x7c; set 14;
+       get 6; k 6; op 0x7c; set 6;
+       br 0; end_ (); end_ ();
        block_ (); loop_ ();
        get 6; get 5; op 0x59; br_if 1;
        get 5; get 6; op 0x7d; set 8;
