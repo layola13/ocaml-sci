@@ -3234,9 +3234,11 @@ let rewrite_copies lay returns_owning (sig_ : func_sig) insts =
     let uses_of r =
       match Hashtbl.find_opt uses r with Some k -> k | None -> 0
     in
-    let reg_prim = infer_reg_prims lay sig_ insts in
+    (* unit 94b: reg_prim / owning are only consulted on copy
+       candidates; compute lazily on first need *)
+    let reg_prim = lazy (infer_reg_prims lay sig_ insts) in
     let wty r =
-      wty_of_prim (match Hashtbl.find_opt reg_prim r with
+      wty_of_prim (match Hashtbl.find_opt (Lazy.force reg_prim) r with
                    | Some t -> t | None -> I64)
     in
     let released = Hashtbl.create 8 in
@@ -3250,9 +3252,12 @@ let rewrite_copies lay returns_owning (sig_ : func_sig) insts =
        releasing a non-owning dst emits nothing, so it may sit
        between producer and copy; owning dst is invariant under
        the rename for assign/raw/assume_safe consumers *)
-    let owning = owning_regs_of lay returns_owning sig_ insts in
-    Hashtbl.iter (fun r _ -> Hashtbl.remove owning r)
-      (escaped_regs_of insts);
+    let owning =
+      lazy (let o = owning_regs_of lay returns_owning sig_ insts in
+            Hashtbl.iter (fun r _ -> Hashtbl.remove o r)
+              (escaped_regs_of insts);
+            o)
+    in
     let changed = ref false in
     let out = ref [] in
     List.iter
@@ -3273,7 +3278,9 @@ let rewrite_copies lay returns_owning (sig_ : func_sig) insts =
                      (match prev.body with
                       | Release x
                         when x <> r
-                             && (x <> dst || not (Hashtbl.mem owning dst)) ->
+                             && (x <> dst
+                                 || not (Hashtbl.mem (Lazy.force owning)
+                                           dst)) ->
                           find (prev :: skipped) rest
                       | Move_inst x when x <> dst && x <> r ->
                           find (prev :: skipped) rest
