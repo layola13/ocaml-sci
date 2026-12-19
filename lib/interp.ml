@@ -1490,8 +1490,9 @@ type sqlite_parsed =
      name of at most 15 bytes (empty quoted name
      allowed, as SQLite).  Execution is on the
      connection (main) db: the attached db is a
-     full sqlite_db of its own, at most two per
-     connection, and schema-qualified statements
+     full sqlite_db of its own, at most ten per
+     connection (unit 114, the SQLite bound), and
+     schema-qualified statements
      route to it whole (see sq_route) *)
   | Sq_attach of sqlite_value * string
   | Sq_detach of string
@@ -1588,7 +1589,8 @@ type sqlite_db = {
   mutable sq_state_token : int64 option;
   (* unit 113: attached databases in attach order
      (name as written, the attached db; its own
-     sq_attached stays empty), at most two;
+     sq_attached stays empty), at most ten
+     (unit 114);
      sq_txn_dirty marks a write to this db inside
      the open transaction, which makes DETACH of
      it fail 1 (database is locked, as SQLite) *)
@@ -1598,13 +1600,21 @@ type sqlite_db = {
 
 
 
+(* unit 114: where a routed statement runs: main,
+   one attached schema whole (unit 113), or a
+   cross-schema SELECT over the referenced
+   (schema, table) pairs (schema None = main),
+   executed read-only on a merged view of just
+   those tables; re-resolved at every step, so
+   stepping after DETACH errors 1, as SQLite *)
+type sq_route_target =
+  | Sq_route_main
+  | Sq_route_schema of string
+  | Sq_route_cross of (string option * string) list
+
 type sqlite_stmt = {
   sq_stmt_db : int;
-  (* unit 113: schema the statement routed to at
-     prepare (None = main); re-resolved at every
-     step, so stepping after DETACH errors 1, as
-     SQLite *)
-  sq_stmt_schema : string option;
+  sq_stmt_schema : sq_route_target;
   sq_parsed : sqlite_parsed;
   sq_binds : (int, sqlite_cell) Hashtbl.t;
   mutable sq_cursor : int;
@@ -11097,8 +11107,9 @@ let sq_vacuum_execute db binds schema into =
    goes through sq_parse_open_path, so mode=ro /
    immutable attached files are read-only and a
    missing mode=ro/rw file is 14, as SQLite).
-   At most two attached per connection (SQLite
-   allows ten; the bound is explicit, error 1).
+   At most ten attached per connection (unit
+   114; the SQLite SQLITE_MAX_ATTACHED bound,
+   the eleventh errors 1, as measured).
    A name already in use -- main, temp, or an
    attached name, case-insensitive -- errors 1
    before the file is touched, as SQLite; a
@@ -11154,7 +11165,7 @@ let sq_attach_execute db binds file name =
   if uname = "MAIN" || uname = "TEMP"
      || sq_attach_find db name <> None
   then raise (Sq_error 1);
-  if List.length db.sq_attached >= 2
+  if List.length db.sq_attached >= 10
   then raise (Sq_error 1);
   let path =
     match sq_resolve binds file with
@@ -14658,34 +14669,48 @@ let sq_execute_top db binds stmt =
        if db.sq_txn = None then sq_persist_save db);
   result
 
-(* unit 113 schema routing.  A statement runs
-   whole against one schema: main, or one
-   attached db named by a schema qualifier in a
-   table position (after FROM / JOIN / INTO /
-   TABLE / VIEW / TRIGGER / INDEX / UPDATE /
-   PRAGMA / VACUUM, a trigger's ON, or a
-   three-part schema.table.column reference).
-   sq_route scans the SQL text (string literals
-   and quoted identifiers skipped), blanks each
-   qualifier of the target schema to spaces --
-   the rewritten text parses with the existing
-   grammar and stored view/trigger definitions
-   keep the unqualified form -- and returns the
-   target schema name (None = main).  Honest
-   bounds, all error 1 and documented in
-   MIGRATION: a qualifier naming a different
-   schema in the same statement (cross-schema
-   join / insert-select / view / trigger / FK),
-   an unknown schema in a table position, any
-   temp. qualifier (no temp objects), a
+(* unit 113 schema routing, unit 114 cross-schema
+   SELECT.  A non-SELECT statement runs whole
+   against one schema: main, or one attached db
+   named by a schema qualifier in a table
+   position (after FROM / JOIN / INTO / TABLE /
+   VIEW / TRIGGER / INDEX / UPDATE / PRAGMA /
+   VACUUM, a trigger's ON, or a three-part
+   schema.table.column reference).  A SELECT
+   instead collects its referenced (schema,
+   table) pairs -- FROM / JOIN tables qualified
+   or not, three-part references, subquery and
+   UNION tables ride the same scan -- and runs
+   read-only on a merged view of just those
+   tables when they span schemas (cross-schema
+   JOIN / UNION / subquery, as SQLite), or whole
+   on the one schema they all name.  Unqualified
+   SELECT table names resolve by SQLite's search
+   order main, then attached in attach order
+   (no temp objects exist, so temp never wins);
+   unqualified names in other statements still
+   resolve in the target schema only (documented
+   deviation).  sq_route scans the SQL text
+   (string literals and quoted identifiers
+   skipped), blanks each schema qualifier to
+   spaces -- the rewritten text parses with the
+   existing grammar and stored view/trigger
+   definitions keep the unqualified form -- and
+   returns the route target.  Honest bounds, all
+   error 1 and documented in MIGRATION: a
+   cross-schema qualifier in a non-SELECT
+   statement (insert-select / view / trigger /
+   FK / CTAS), more than four distinct referenced
+   tables in a cross-schema SELECT (the ASM
+   merged slot holds four), a same-name table
+   from two schemas in one JOIN (the existing
+   self-join refusal; SQLite allows it with
+   three-part references), an unknown schema in
+   a table position, any temp. qualifier, a
    qualified REFERENCES parent or index ON table
    (SQLite syntax errors there too), and a
    quoted schema qualifier ("aux".t; the plain
-   form only).  Unqualified names resolve in the
-   target schema only, never by SQLite's
-   temp/main/attached search order, so an
-   unqualified statement never sees attached
-   tables.  Connection-level pragmas
+   form only).  Connection-level pragmas
    (database_list, busy_timeout, foreign_keys,
    journal_mode, query_only, collation_list)
    always run on main whatever qualifier they
@@ -14771,10 +14796,41 @@ let sq_route db sql =
   | Some ("ATTACH" | "DETACH" | "BEGIN" | "COMMIT"
          | "END" | "ROLLBACK" | "SAVEPOINT"
          | "RELEASE") ->
-      (None, sql)
+      (Sq_route_main, sql)
   | _ ->
       let target = ref None in
       let target_set = ref false in
+      (* unit 114 SELECT reference collection *)
+      let select_mode = first = Some "SELECT" in
+      let refs = ref [] in
+      let add_ref schema table =
+        let key =
+          (Option.map sq_upper schema, sq_upper table)
+        in
+        if not
+             (List.exists
+                (fun (sc, t) ->
+                   (Option.map sq_upper sc, sq_upper t)
+                   = key)
+                !refs)
+        then refs := !refs @ [ (schema, table) ]
+      in
+      let has_table src name =
+        sq_table_of src name <> None
+        || sq_view_of src name <> None
+        || sq_catalog_name name
+      in
+      let resolve_unqualified name =
+        if has_table db name then None
+        else
+          match
+            List.find_opt
+              (fun (_, attached) -> has_table attached name)
+              db.sq_attached
+          with
+          | Some (schema, _) -> Some schema
+          | None -> None
+      in
       let set_target schema =
         (* schema: None = main, Some name *)
         if not !target_set then begin
@@ -14834,6 +14890,15 @@ let sq_route db sql =
                   blank start stop
               | None -> ()
             end;
+            (* unit 114: an unqualified SELECT table
+               name (FROM / JOIN, not schema.table)
+               resolves by search order *)
+            if select_mode
+               && (prev = Some "FROM" || prev = Some "JOIN")
+               && (match ident_at (k + 1) with
+                   | Some (_, _, ".") -> false
+                   | _ -> true)
+            then add_ref (resolve_unqualified w) w;
             (match ident_at (k + 1), ident_at (k + 2) with
              | Some (_, dstop, "."), Some (_, _, w2) ->
                  let three_part =
@@ -14849,11 +14914,23 @@ let sq_route db sql =
                  if prev = Some "REFERENCES"
                     || (prev = Some "ON" && create_index)
                  then raise (Sq_error 1)
+                 else if select_mode && prev = Some "ON"
+                         && not three_part
+                 then
+                   (* unit 114: a JOIN ON table.column
+                      qualifier names a table, never a
+                      schema *)
+                   ()
                  else if in_table_pos || three_part
                          || prev = Some "ON"
                  then begin
                    if w = "MAIN" then begin
-                     if not (prev = Some "PRAGMA"
+                     if select_mode then begin
+                       if prev = Some "FROM"
+                          || prev = Some "JOIN"
+                          || three_part
+                       then add_ref None w2
+                     end else if not (prev = Some "PRAGMA"
                              && conn_pragma w2)
                      then set_target None;
                      blank start dstop
@@ -14862,7 +14939,12 @@ let sq_route db sql =
                    else
                      match sq_attach_find db w with
                      | Some (name, _) ->
-                         if not (prev = Some "PRAGMA"
+                         if select_mode then begin
+                           if prev = Some "FROM"
+                              || prev = Some "JOIN"
+                              || three_part
+                           then add_ref (Some name) w2
+                         end else if not (prev = Some "PRAGMA"
                                  && conn_pragma w2)
                          then set_target (Some name);
                          blank start dstop
@@ -14914,21 +14996,96 @@ let sq_route db sql =
        in
        if unqualified_vt && !target <> None
        then raise (Sq_error 1));
-      (!target, Bytes.to_string buf)
+      let route_target =
+        if select_mode && !refs <> [] then begin
+          let schemas =
+            List.fold_left
+              (fun acc (schema, _) ->
+                 let key = Option.map sq_upper schema in
+                 if List.mem key acc then acc
+                 else acc @ [ key ])
+              [] !refs
+          in
+          match schemas with
+          | [ None ] -> Sq_route_main
+          | [ Some _ ] ->
+              (match List.hd !refs with
+               | (Some name, _) -> Sq_route_schema name
+               | (None, _) -> Sq_route_main)
+          | _ ->
+              (* unit 114: the ASM merged slot holds
+                 four table slots; mirror the bound.
+                 A same-name table from two schemas
+                 would resolve to the first merged
+                 copy, so refuse it instead of
+                 answering with the wrong schema *)
+              if List.length !refs > 4
+              then raise (Sq_error 1);
+              List.iter
+                (fun (schema, table) ->
+                   List.iter
+                     (fun (schema2, table2) ->
+                        if sq_upper table = sq_upper table2
+                           && Option.map sq_upper schema
+                              <> Option.map sq_upper schema2
+                        then raise (Sq_error 1))
+                     !refs)
+                !refs;
+              Sq_route_cross !refs
+        end else
+          match !target with
+          | None -> Sq_route_main
+          | Some name -> Sq_route_schema name
+      in
+      (route_target, Bytes.to_string buf)
 
 (* unit 113: resolve a routed schema name to its
    db, syncing the connection-level query_only
    and busy_timeout onto an attached target (its
-   own read-only open flag is untouched) *)
-let sq_schema_db db = function
-  | None -> db
-  | Some name ->
-      (match sq_attach_find db name with
-       | None -> raise (Sq_error 1)
-       | Some (_, attached) ->
-           attached.sq_query_only <- db.sq_query_only;
-           attached.sq_busy <- db.sq_busy;
-           attached)
+   own read-only open flag is untouched).  Unit
+   114: a cross-schema SELECT resolves to a
+   merged read-only db holding just the
+   referenced tables (views materialized in
+   their own schema, the catalog of the named
+   schema), in reference order; a referenced
+   table missing from its schema, or a schema
+   detached since prepare, errors 1 *)
+let sq_route_db db target _stmt =
+  let attached_db name =
+    match sq_attach_find db name with
+    | None -> raise (Sq_error 1)
+    | Some (_, attached) ->
+        attached.sq_query_only <- db.sq_query_only;
+        attached.sq_busy <- db.sq_busy;
+        attached
+  in
+  match target with
+  | Sq_route_main -> db
+  | Sq_route_schema name -> attached_db name
+  | Sq_route_cross refs ->
+      let tables =
+        List.map
+          (fun (schema, table) ->
+             let src =
+               match schema with
+               | None -> db
+               | Some name -> attached_db name
+             in
+             let dummy =
+               Sq_select (false, table, None, None,
+                          ([], [], 0), [], None, [],
+                          None, None)
+             in
+             let (expanded, _) = sq_expand_db src dummy in
+             match sq_table_of expanded table with
+             | Some t -> t
+             | None -> raise (Sq_error 1))
+          refs
+      in
+      { db with
+        sq_tables = tables; sq_indexes = [];
+        sq_views = []; sq_triggers = [];
+        sq_attached = [] }
 
 (* unit 113 connection-level execution: ATTACH /
    DETACH and transaction statements run on main
@@ -14973,10 +15130,10 @@ let sq_execute_conn db binds schema stmt =
       result
   | Sq_attach _ | Sq_detach _ ->
       sq_execute_top db binds stmt
-  | _ -> sq_execute_top (sq_schema_db db schema) binds stmt
+  | _ -> sq_execute_top (sq_route_db db schema stmt) binds stmt
 
 let sq_select_conn db binds schema stmt =
-  sq_select (sq_schema_db db schema) binds stmt
+  sq_select (sq_route_db db schema stmt) binds stmt
 
 let sq_real_json f =
   if f <> f || f = infinity || f = neg_infinity then "null"
@@ -33773,7 +33930,7 @@ and call_builtin it name args =
                   let (schema, sql) = sq_route db sql in
                   let parsed = sq_parse sql in
                   sq_validate_prepare
-                    (sq_schema_db db schema) parsed;
+                    (sq_route_db db schema parsed) parsed;
                   let h = !(it.next_handle) in
                   incr it.next_handle;
                   let stmt =
