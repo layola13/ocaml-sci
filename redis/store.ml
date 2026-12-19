@@ -1564,6 +1564,9 @@ let exec args = (match args with _::k::_ -> ignore (expired k); purge_hexpiry k 
  | "UNSUBSCRIBE"::_, _ -> Resp.Array (Some [Resp.Bulk (Some "unsubscribe");Resp.Bulk None;Resp.Int 0L])
  | "PSUBSCRIBE"::_, _::pat::_ -> Resp.Array (Some [Resp.Bulk (Some "psubscribe");Resp.Bulk (Some pat);Resp.Int 1L])
  | "PUNSUBSCRIBE"::_, _ -> Resp.Array (Some [Resp.Bulk (Some "punsubscribe");Resp.Bulk None;Resp.Int 0L])
+ | "PUBSUB"::"CHANNELS"::_, _ -> Resp.Array (Some [])
+ | "PUBSUB"::"NUMSUB"::_, _::_::chans -> Resp.Array (Some (List.concat_map (fun c -> [Resp.Bulk (Some c);Resp.Int 0L]) chans))
+ | "PUBSUB"::"NUMPAT"::_, _ -> Resp.Int 0L
  | "PUBSUB"::_, _ -> Resp.Array (Some [])
  | "MULTI"::_, _ -> Resp.Simple "OK"
  | "EXEC"::_, _ -> if List.exists (fun (k,v)->Hashtbl.find_opt tbl k<>v) !watched then (watched:=[];Resp.Array None) else (watched:=[];Resp.Array (Some []))

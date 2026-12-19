@@ -385,4 +385,4 @@ check "xgroup-unknown-subcommand" (match Store.exec ["XGROUP";"BOGUS";"xg2";"g1"
 check "xgroup-help" (match Store.exec ["XGROUP";"HELP"] with Resp.Array (Some (_::_))->true|_->false);
 check "xgroup-destroy" (Store.exec ["XGROUP";"DESTROY";"xg2";"g1"]=Resp.Int 1L);
 check "xgroup-destroy-again" (Store.exec ["XGROUP";"DESTROY";"xg2";"g1"]=Resp.Int 0L);
-print_endline "redis tests OK"
+check "pubsub-numsub" (Store.exec ["PUBSUB";"NUMSUB";"chan1"]=Resp.Array (Some [Resp.Bulk (Some "chan1");Resp.Int 0L]));print_endline "redis tests OK"
