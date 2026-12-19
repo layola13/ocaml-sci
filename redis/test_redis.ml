@@ -2508,4 +2508,4 @@ check "eval-real" (Store.exec ["EVAL";"return ARGV[1]";"0";"hi"]=Resp.Bulk (Some
    && Store.exec ["FUNCTION"; "LOAD"; code_alpha] = bulk "alpha"
    && Store.exec ["FCALL"; "a1"; "0"] = bulk "A1"
    && Store.exec ["FUNCTION"; "FLUSH"] = Resp.Simple "OK");
-print_endline "redis tests OK"
+check "function-dump-restore" (ignore (Store.exec ["FUNCTION";"FLUSH"]); ignore (Store.exec ["FUNCTION";"LOAD";"#!lua name=dr\nredis.register_function('drf', function(keys,args) return args[1] end)"]); match Store.exec ["FUNCTION";"DUMP"] with Resp.Bulk (Some p)->ignore (Store.exec ["FUNCTION";"FLUSH"]); Store.exec ["FUNCTION";"RESTORE";p]=Resp.Simple "OK" && Store.exec ["FCALL";"drf";"0";"x"]=Resp.Bulk (Some "x")|_->false);print_endline "redis tests OK"
