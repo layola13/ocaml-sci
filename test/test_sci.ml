@@ -101308,6 +101308,105 @@ L_N:
     call @sa_print_bytes(&ERR_MSG, 4)
     return 1
 |}) 0 "se s=No such file or directory z=Success null=1\nok\n";
+  run_case "sweep_combo_resweep36" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@extern mkstemp(&tmpl: ptr) -> i32
+@extern fdopen(fd: i32, &mode: ptr) -> ptr
+@extern fputs(&s: ptr, stream: ptr) -> i32
+@extern fgetc(stream: ptr) -> i32
+@extern rewind(stream: ptr) -> void
+@extern fclose(stream: ptr) -> i32
+@extern remove(&path: ptr) -> i32
+@extern strlen(&s: ptr) -> u64
+@extern printf(&fmt: ptr, ...) -> i32
+@const BIG = repeat:402653184 of 'd'
+@const S20 = repeat:20 of 'Y'
+@const U = utf8:"h"
+@const TMPL = utf8:"/tmp/ocaml_sci_resweep36_XXXXXX"
+@const MRP = utf8:"r+"
+@const HI = utf8:"hi"
+@const FMT = utf8:"mk fdpos=%d changed=%d len=%d c=%d rm=%d\n"
+@main() -> i32:
+L_E:
+    bp = &BIG
+    b0 = load bp+0 as u8
+    bm = load bp+201326592 as u8
+    bl = load bp+402653183 as u8
+    bn = load bp+402653184 as u8
+    sp0 = &S20
+    sb = load sp0+19 as u8
+    up = &U
+    ub = load up+0 as u8
+    k1 = eq b0, 100
+    k2 = eq bm, 100
+    k3 = eq bl, 100
+    k4 = eq bn, 0
+    k5 = eq sb, 89
+    k6 = eq ub, 104
+    s1 = add k1, k2
+    s2 = add s1, k3
+    s3 = add s2, k4
+    s4 = add s3, k5
+    s = add s4, k6
+    ok = eq s, 6
+    !b0
+    !bm
+    !bl
+    !bn
+    !sb
+    !ub
+    !k1
+    !k2
+    !k3
+    !k4
+    !k5
+    !k6
+    !s1
+    !s2
+    !s3
+    !s4
+    !s
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    buf = alloc 64
+    memcpy buf, &TMPL, 32
+    fd = call @mkstemp(&buf)
+    fdpos = sge fd, 0
+    b25 = load buf+25 as u8
+    n25 = ne b25, 88
+    !b25
+    b30 = load buf+30 as u8
+    n30 = ne b30, 88
+    !b30
+    changed = or n25, n30
+    !n25
+    !n30
+    len = call @strlen(&buf)
+    f = call @fdopen(fd, &MRP)
+    w = call @fputs(&HI, f)
+    !w
+    call @rewind(f)
+    c = call @fgetc(f)
+    x = call @fclose(f)
+    !x
+    !f
+    !fd
+    rm = call @remove(&buf)
+    q = call @printf(&FMT, fdpos, changed, len, c, rm)
+    !q
+    !fdpos
+    !changed
+    !len
+    !c
+    !rm
+    !buf
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "mk fdpos=1 changed=1 len=31 c=104 rm=0\nok\n";
   (* printf subset (printf-eval option A): interpreter printf/
      fflush/putchar/puts mirror libc; %n and unknown conversions
      fail loudly.  Expectations differential-checked vs glibc. *)
