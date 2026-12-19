@@ -1,0 +1,23 @@
+base HTTP/1.1 200 OK lm Fri, 18 Dec 2026 21:10:56 GMT etag "6b25a160-6"
+ims_imf_exact HTTP/1.1 304 Not Modified
+ims_850_exact HTTP/1.1 304 Not Modified
+ims_asc_exact HTTP/1.1 304 Not Modified
+ims_850_past HTTP/1.1 200 OK
+ims_asc_past HTTP/1.1 200 OK
+ims_850_fut HTTP/1.1 200 OK
+ims_asc_fut HTTP/1.1 200 OK
+iums_850_past HTTP/1.1 412 Precondition Failed
+iums_asc_past HTTP/1.1 412 Precondition Failed
+iums_850_exact HTTP/1.1 200 OK
+iums_asc_exact HTTP/1.1 200 OK
+ifrange_850 HTTP/1.1 206 Partial Content
+ifrange_asc HTTP/1.1 206 Partial Content
+ifrange_850_past HTTP/1.1 200 OK
+ims_850_wrongday HTTP/1.1 304 Not Modified
+ims_850_shortday HTTP/1.1 304 Not Modified
+ims_asc_2sp HTTP/1.1 304 Not Modified
+ims_850_99 HTTP/1.1 200 OK
+ims_850_70 HTTP/1.1 200 OK
+ims_850_nogmt HTTP/1.1 304 Not Modified
+ims_asc_gmt HTTP/1.1 304 Not Modified
+ims_imf_lower HTTP/1.1 200 OK

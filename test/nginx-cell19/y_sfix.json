@@ -1,0 +1,96 @@
+{
+ "base": [
+  "HTTP/1.1 200 OK",
+  "\"6b2502fa-6\"",
+  "Fri, 18 Dec 2026 09:55:06 GMT"
+ ],
+ "head_412_im": [
+  "HTTP/1.1 412 Precondition Failed",
+  "182",
+  0,
+  null
+ ],
+ "head_412_iums": [
+  "HTTP/1.1 412 Precondition Failed",
+  "182",
+  0,
+  null
+ ],
+ "head_404": [
+  "HTTP/1.1 404 Not Found",
+  "162",
+  0,
+  null
+ ],
+ "get_412": [
+  "HTTP/1.1 412 Precondition Failed",
+  "182",
+  182,
+  null
+ ],
+ "ifrange_etag_match": [
+  "HTTP/1.1 206 Partial Content",
+  "3",
+  3,
+  "bytes 0-2/6"
+ ],
+ "ifrange_etag_mismatch": [
+  "HTTP/1.1 200 OK",
+  "6",
+  6,
+  null
+ ],
+ "ifrange_weak": [
+  "HTTP/1.1 200 OK",
+  "6",
+  6,
+  null
+ ],
+ "ifrange_date_match": [
+  "HTTP/1.1 206 Partial Content",
+  "3",
+  3,
+  "bytes 0-2/6"
+ ],
+ "ifrange_date_old": [
+  "HTTP/1.1 200 OK",
+  "6",
+  6,
+  null
+ ],
+ "ifrange_unsat_mismatch": [
+  "HTTP/1.1 200 OK",
+  "6",
+  6,
+  null
+ ],
+ "ifrange_unsat_match": [
+  "HTTP/1.1 200 OK",
+  "6",
+  6,
+  null
+ ],
+ "ifrange_garbage": [
+  "HTTP/1.1 200 OK",
+  "6",
+  6,
+  null
+ ],
+ "ifrange_no_range": [
+  "HTTP/1.1 200 OK",
+  "6",
+  6,
+  null
+ ],
+ "head_range_ifrange_mismatch": [
+  "HTTP/1.1 200 OK",
+  "6",
+  0,
+  null
+ ],
+ "keepalive_head412": [
+  "HTTP/1.1 412 Precondition Failed",
+  "HTTP/1.1 200 OK",
+  6
+ ]
+}

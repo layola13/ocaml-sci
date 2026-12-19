@@ -1,0 +1,5 @@
+acceptance_rc=98
+28
+churn_rc=0
+SAMPLES [{'i': 199, 'fds': 3, 'rss_kb': 1980}, {'i': 399, 'fds': 3, 'rss_kb': 1980}, {'i': 599, 'fds': 3, 'rss_kb': 1980}, {'i': 799, 'fds': 3, 'rss_kb': 1980}, {'i': 999, 'fds': 3, 'rss_kb': 1980}, {'i': 1199, 'fds': 3, 'rss_kb': 1980}, {'i': 1399, 'fds': 3, 'rss_kb': 1980}, {'i': 1599, 'fds': 3, 'rss_kb': 1980}, {'i': 1799, 'fds': 3, 'rss_kb': 1980}, {'i': 1999, 'fds': 3, 'rss_kb': 1980}, {'i': 2199, 'fds': 3, 'rss_kb': 1980}, {'i': 2399, 'fds': 3, 'rss_kb': 1980}, {'i': 2599, 'fds': 3, 'rss_kb': 1980}, {'i': 2799, 'fds': 3, 'rss_kb': 1980}, {'i': 2999, 'fds': 3, 'rss_kb': 1980}, {'i': 3199, 'fds': 3, 'rss_kb': 1980}, {'i': 3399, 'fds': 3, 'rss_kb': 1980}, {'i': 3599, 'fds': 3, 'rss_kb': 1980}, {'i': 3799, 'fds': 3, 'rss_kb': 1980}, {'i': 3999, 'fds': 3, 'rss_kb': 1980}]
+Y_VERIFY_DONE
