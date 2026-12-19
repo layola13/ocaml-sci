@@ -1540,10 +1540,63 @@ let rec pva_scan s n hex base i acc any_digit =
     else if c = '_' then pva_scan s n hex base (i + 1) acc any_digit
     else (None, any_digit)
 
+(* unit 145: pure-int span fast path.  [Some (Imm _)] iff the
+   span is exactly an int pattern with a leading digit (the
+   value parse_value_atom's fused scan returns); traps exactly
+   where it traps (pattern-true but '_' first after sign/0x);
+   [None] otherwise (cast suffixes, floats, text atoms and
+   digit-less patterns fall through to the full path).  The
+   caller gates on a digit/sign first char, which is never an
+   ident/quote/&/* start, so no earlier branch is skipped. *)
+let int_span_value s ra rb ~file ~lineno =
+  let (neg, start) =
+    if s.[ra] = '-' then (true, ra + 1)
+    else if s.[ra] = '+' then (false, ra + 1)
+    else (false, ra)
+  in
+  if start >= rb then None
+  else begin
+    let hex =
+      start + 1 < rb && s.[start] = '0'
+      && (s.[start + 1] = 'x' || s.[start + 1] = 'X')
+    in
+    let i0 = if hex then start + 2 else start in
+    if i0 >= rb then None
+    else begin
+      let base = if hex then 16L else 10L in
+      match pva_scan s rb hex base i0 0L false with
+      | (Some acc, true) ->
+          let c0 = s.[i0] in
+          let first_digit =
+            (c0 >= '0' && c0 <= '9')
+            || (hex && ((c0 >= 'a' && c0 <= 'f')
+                        || (c0 >= 'A' && c0 <= 'F')))
+          in
+          if first_digit then
+            Some (Imm (if neg then Int64.neg acc else acc))
+          else
+            trap_at Trap.Forbidden_syntax ~file ~lineno
+              ~msg:(Printf.sprintf "bad integer literal '%s'"
+                      (String.sub s ra (rb - ra))) ()
+      | _ -> None
+    end
+  end
+
 let rec parse_value ctx tok ~file ~lineno =
   let tok = Util.trim tok in
   if tok = "" then
     trap_at Trap.Forbidden_syntax ~file ~lineno ~msg:"empty operand" ();
+  (* unit 145: digit/sign-led pure int skips the cast-suffix
+     scan and parse_value_atom's rechecks (see int_span_value) *)
+  let int_fast =
+    match tok.[0] with
+    | '0' .. '9' | '+' | '-' ->
+        int_span_value tok 0 (String.length tok) ~file ~lineno
+    | _ -> None
+  in
+  match int_fast with
+  | Some v -> v
+  | None ->
   (* unit 113: pure-ident fast path -- the common operand shape;
      an ident cannot be a string/&/*/cast form, so this is exactly
      what parse_value_atom would return, minus the cast-suffix
@@ -1815,6 +1868,18 @@ let ca_build_one_span ctx s start stop ~file ~lineno =
       then begin
         let name = String.sub s ra (rb - ra) in
         if const_mem ctx name then Const_ref name else Reg name
+      end
+      else if rb > ra
+              && (match s.[ra] with
+                  | '0' .. '9' | '+' | '-' -> true
+                  | _ -> false)
+      then begin
+        (* unit 145: pure-int arg built from the span (was a
+           substring copy + full parse_value per int arg) *)
+        match int_span_value s ra rb ~file ~lineno with
+        | Some v -> v
+        | None ->
+            parse_value ctx (String.sub s ra (rb - ra)) ~file ~lineno
       end
       else
         parse_value ctx (String.sub s ra (rb - ra)) ~file ~lineno
