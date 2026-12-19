@@ -1149,6 +1149,7 @@ let exec_main args = (match args with _::k::_ -> ignore (expired k); purge_hexpi
  | "CLIENT"::"NO-EVICT"::_, _ -> Resp.Error "ERR syntax error"
  | "CLIENT"::"NO-TOUCH"::_, _::_::mode::[] -> (match String.uppercase_ascii mode with "ON" -> global_no_touch:=true; Resp.Simple "OK" | "OFF" -> global_no_touch:=false; Resp.Simple "OK" | _ -> Resp.Error "ERR syntax error")
  | "CLIENT"::"NO-TOUCH"::_, _ -> Resp.Error "ERR syntax error"
+ | "CLIENT"::"SETINFO"::_, _::_::attr::_::_v::_ -> if List.mem (String.uppercase_ascii attr) ["LIB-NAME";"LIB-VER"] then Resp.Simple "OK" else Resp.Error "ERR syntax error"
  | "CLIENT"::_, _ -> Resp.Simple "OK"
  | "HSCAN"::_, _::k::_ -> Resp.Array (Some [Resp.Bulk (Some "0"); Resp.Array (Some (match Hashtbl.find_opt hashes k with Some h->Hashtbl.fold (fun f v a->Resp.Bulk (Some v)::Resp.Bulk (Some f)::a) h []|None->[]))])
  | "SSCAN"::_, _::k::_ -> Resp.Array (Some [Resp.Bulk (Some "0"); Resp.Array (Some (match Hashtbl.find_opt sets k with Some h->Hashtbl.fold (fun v _ a->Resp.Bulk (Some v)::a) h []|None->[]))])
