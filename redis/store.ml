@@ -2450,7 +2450,7 @@ let client_list args =
         ~sub:(List.length c.pc.pc_subs) ~psub:(List.length c.pc.pc_psubs)
         ~multi:(if c.in_multi then List.length c.queue else -1) ~lib_name:c.lib_name ~lib_ver:c.lib_ver ^ "\n") cs)))
 let () = client_list_hook := client_list
-let drain_conn c = let q=c.pc.pc_queue in c.pc.pc_queue<-[]; q
+let drain_conn c = let q=c.pc.pc_queue in c.pc.pc_queue<-[]; if c.reply_off then [] else q
 let close_conn c =
   Hashtbl.remove blocked_ids c.pc.pc_id;
   Hashtbl.remove unblocked_ids c.pc.pc_id;
@@ -2685,7 +2685,7 @@ let rec exec_conn_inner c args=
  |"UNWATCH"::_ -> c.watched<-[];Resp.Simple "OK"
  |"EXEC"::_ -> let q=List.rev c.queue in c.in_multi<-false;c.queue<-[];if List.exists (fun (k,v)->Hashtbl.find_opt tbl k<>v) c.watched then (c.watched<-[];Resp.Array None) else (c.watched<-[];Resp.Array (Some (List.map (exec_conn_inner c) q)))
  |_ when c.in_multi -> c.queue<-args::c.queue;Resp.Simple "QUEUED"
- |cmd::_ when (c.pc.pc_subs<>[]||c.pc.pc_psubs<>[]) && not (List.mem cmd ["SUBSCRIBE";"PSUBSCRIBE";"UNSUBSCRIBE";"PUNSUBSCRIBE";"PING";"QUIT";"RESET"]) -> Resp.Error "ERR subscribed mode: command not allowed"
+ |cmd::_ when (c.pc.pc_subs<>[]||c.pc.pc_psubs<>[]) && not (List.mem cmd ["SUBSCRIBE";"PSUBSCRIBE";"UNSUBSCRIBE";"PUNSUBSCRIBE";"PING";"QUIT";"RESET";"CLIENT"]) -> Resp.Error "ERR subscribed mode: command not allowed"
  |"CLIENT"::"SETNAME"::_ -> (match args with _::_::n::_ -> c.cname<-Some n;Resp.Simple "OK" | _ -> Resp.Error "ERR syntax error")
  |"CLIENT"::"GETNAME"::_ -> Resp.Bulk c.cname
  |"CLIENT"::"ID"::_ -> Resp.Int (Int64.of_int c.pc.pc_id)
