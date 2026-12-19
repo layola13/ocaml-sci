@@ -2822,6 +2822,95 @@ UNION、pragma 四形、step/sqlite3_step、写与
 DDL 保留名 22 形、INSERT..SELECT/CTAS/视图
 读目录、事务、破视图、删索引/触发器/视图、
 busy_timeout 不变、文件库重开登记）。
+单元104 sqlite GENERATED 列
+最小形（interp+ASM 同语义，口径先经 python3
+sqlite3 3.45.1 实测）：CREATE TABLE 列级
+[GENERATED [ALWAYS]] AS (表达式)
+[VIRTUAL|STORED] 与 ALWAYS AS 形，缺省
+VIRTUAL，约束可居生成子句前后（UNIQUE/NOT
+NULL/CHECK/REFERENCES 同实测）；表达式引用
+同表任意列（含在后基列与在先/在后生成列、
+VIRTUAL/STORED 混链），自引用与依赖环、
+未知列、rowid 引用、限定引用 t.a、子查询、
+聚合、random()/未知函数、? 参数、DEFAULT
+并存、生成列入 PRIMARY KEY（列级/表级，
+永不 rowid 别名）、全列生成（须至少一普通
+列）均报错 1（坏形在 parse 期、未知/环/PK/
+全生成在执行期，IF NOT EXISTS 命中已存表
+跳过后者，同 CHECK/FK 口径）。界沿既有：
+表 ≤8 列（生成列至多 7）、表达式文本
+≤240B、节点 ≤32、深度 ≤16（外层括号计
+一层，同 DEFAULT），超界报错 1 原子恢复。
+语义物化：VIRTUAL 与 STORED 同面，生成值
+恒算入普通行格（SELECT */WHERE/ORDER BY/
+GROUP BY/聚合/JOIN/UNION/视图/触发器
+NEW.g/RETURNING/索引/UNIQUE/CHECK/FK
+引用均走既有路径），仅登记 kind 与 ALTER
+ADD 限制相异（见下）；文本/blob 结果截
+31B（格界，SQLite 不截，偏离明记），无列
+亲和转换（全引擎无亲和，SQLite 对生成值
+施加亲和，偏离沿既有）。表达式文法沿既有
+算术/函数/CASE/CAST/拼接子集：顶层比较/
+IS/IN/BETWEEN/NOT/AND 生成表达式报错 1
+（SQLite 允许，偏离明记；CASE WHEN 谓词
+照常）。COLLATE、UNIQUE ON CONFLICT、
+CONSTRAINT 名 + 生成子句报错（沿既有
+CREATE 限制，SQLite 允许，偏离明记）；
+类型登记仍仅 rowid 别名 INTEGER（沿单元
+101/102），UNIQUE 生成列不回 autoindex
+行（沿单元101）。直写禁：INSERT 显式列
+表（含 INSERT..SELECT 目标表）点名生成列、
+UPDATE/UPSERT DO UPDATE SET 生成列均
+prepare 期报错 1；无列表 INSERT/
+INSERT..SELECT 只供普通列（生成列在先亦
+然，源 SELECT * 元数含源生成列）；省略
+自动计算，UPDATE 基列（SET 表达式读更新
+前行）后重算，rowid 别名先赋值/转换再算
+（DEFAULT VALUES 亦然）；INSERT OR
+IGNORE 跳过生成 UNIQUE 冲突、REPLACE
+照常、UPSERT excluded.g 为候选计算值。
+PRAGMA table_info 不回生成列（cid 保原
+位），table_xinfo 回全列 hidden VIRTUAL=2/
+STORED=3（同实测）。ALTER ADD COLUMN
+生成列：VIRTUAL 非空表可加并回填计算，
+STORED 非空表报错（空表可），引用已有
+生成列可、未知列报错且表不变，ADD
+UNIQUE/PK/DEFAULT 报错，NOT NULL/CHECK
+回填不合报错回滚，REFERENCES 非空表可
+加不验存量行（同实测与既有 FK ALTER
+口径）；RENAME 基列/生成列改写生成表达
+式文本（改写后 >240B 报错原子），RENAME
+TABLE 不动（引用无限定）；DROP 被生成
+表达式引用的列、DROP 后只剩生成列均
+报错，DROP 无引用生成列/基列照常。FK：
+生成子列与 UNIQUE 生成父列均强制，
+ON DELETE CASCADE 照常，ON UPDATE
+CASCADE/SET NULL/SET DEFAULT 写生成子
+列报错 1（有引用行时），FK 动作写基列后
+重算再验 CHECK/UNIQUE/传播；UPDATE
+范围经生成依赖扩张（SET 基列影响生成
+FK 子列/父键均纳入）。CTAS 源生成列落
+普通列可直写（同实测）。事务/保存点/
+语句级 FK 快照均含生成登记，回滚原子。
+持久化格式扩槽：登记区 8192B（4 表 ×8
+列 ×256：kind、文本长、文本 ≤240）追加
+于 FK 区后，有生成列时写魔数 SCDB104U、
+载荷 102400B，无生成列仍写 SCIDB98U/
+94208B 与旧格式逐字节同；读兼容 104U/
+98U/97A（interp 另迁 97I），魔数与载荷长
+须相符，旧文件生成登记全空照常打开、
+加生成列后升级 104U；载入验 kind/长/
+引用/环/PK/DEFAULT 并存/全生成，坏文件
+26，行格物化值信任不重算（同 CHECK
+口径）；VIRTUAL 值亦物化入文件行格。
+新增 generated104 双侧同语料 290 项检查
+（两形与混链、插入/更新/查询/RETURNING、
+直写报错、唯一/索引/CHECK/NOT NULL、
+FK 子/父/cascade、ALTER/RENAME/DROP、
+事务/保存点回滚、坏形 18 形、视图/CTAS/
+触发器、文件库重开）与跨后端持久化相位
+（interp↔ASM 104U 互读、98U 旧文件双侧
+打开并升级）。
 sys 文件内在函数与 sa_std_read.
 sa_std 声明 extern 已全覆盖；剩余工作为语料回归、边界加固与性能。
 
