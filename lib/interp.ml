@@ -11410,6 +11410,7 @@ type interp = {
   fs_metas : (int, fs_meta) Hashtbl.t;
   fs_entries : (int, (string * int * int64) list) Hashtbl.t;
   fs_next : int ref;
+  mutable last_errno : int;
   net_addrs : (int, net_addr) Hashtbl.t;
   net_addr_lists : (int, net_addr_list) Hashtbl.t;
   net_listeners : (int, Unix.file_descr) Hashtbl.t;
@@ -11576,6 +11577,7 @@ let create ~argv ~gas_limit ~stdout_cb ~stderr_cb m =
       fs_metas = Hashtbl.create 16;
       fs_entries = Hashtbl.create 16;
       fs_next = ref 1000000;
+      last_errno = 0;
       net_addrs = Hashtbl.create 16;
       net_addr_lists = Hashtbl.create 16;
       net_listeners = Hashtbl.create 16;
@@ -18726,6 +18728,15 @@ let fs_alloc_file it fd path =
   Hashtbl.replace it.fs_files h (fd, path);
   h
 
+(* sa_std_fs_open* / from_raw_fd: bear ASM contract is
+   handle = raw fd + 1000000 (komodo channel layer recovers the
+   bare fd as handle - 1000000). Legacy sa_fs_file_open keeps
+   the sequential handle above. *)
+let fs_alloc_file_rawfd it fd path =
+  let h = 1000000 + (Obj.magic fd : int) in
+  Hashtbl.replace it.fs_files h (fd, path);
+  h
+
 let fs_blksize_blocks path =
   try
     let cmd =
@@ -21883,7 +21894,10 @@ let ws_connect_handle it ~v2 url headers unix_path =
   end
 
 let fs_get_file it h =
-  Hashtbl.find_opt it.fs_files (Int64.to_int h)
+  let hi = Int64.to_int h in
+  match Hashtbl.find_opt it.fs_files hi with
+  | Some _ as r -> r
+  | None -> Hashtbl.find_opt it.fs_files (hi + 1000000)
 
 let net_fd_of_handle it h =
   let hi = Int64.to_int h in
@@ -21904,7 +21918,7 @@ let term_fd_of_handle it h =
   | 3 -> Some Unix.stderr
   | _ -> net_fd_of_handle it h
 
-let fs_do_open it path flags create_mode custom =
+let fs_do_open_gen rawfd it path flags create_mode custom =
   let (fl, mode) = fs_open_flags flags create_mode custom in
   if custom land 131072 <> 0 then begin
     let st = Unix.lstat path in
@@ -21917,8 +21931,17 @@ let fs_do_open it path flags create_mode custom =
       raise (Unix.Unix_error (Unix.ENOTDIR, "open", path))
   end;
   let fd = Unix.openfile path fl mode in
-  let h = fs_alloc_file it fd path in
+  let h =
+    if rawfd then fs_alloc_file_rawfd it fd path
+    else fs_alloc_file it fd path
+  in
   h
+
+let fs_do_open it path flags create_mode custom =
+  fs_do_open_gen false it path flags create_mode custom
+
+let fs_do_open_rawfd it path flags create_mode custom =
+  fs_do_open_gen true it path flags create_mode custom
 
 let fs_mkdir_p path mode =
   let parts = String.split_on_char '/' path in
@@ -34981,13 +35004,125 @@ and call_builtin it name args =
               VInt 0L
             with Unix.Unix_error _ as e -> VInt (Int64.of_int (fs_err_code e))
                  | _ -> VInt 6L))
+  | "sa_fd_read" ->
+      let fdnum = Int64.to_int (to_int64 (need 0)) in
+      let cap = Int64.to_int (to_int64 (need 2)) in
+      if cap < 0 then begin
+        it.last_errno <- 22;
+        VInt (-1L)
+      end
+      else
+        (try
+           let fd =
+             match fs_get_file it (Int64.of_int fdnum) with
+             | Some (fd, _) -> fd
+             | None -> (Obj.magic fdnum : Unix.file_descr)
+           in
+           let n = fs_read_into it fd (need 1) cap in
+           VInt (Int64.of_int n)
+         with Unix.Unix_error (e, _, _) ->
+           it.last_errno <- errno_of_unix_error e;
+           VInt (-1L))
+  | "sa_fd_write" ->
+      let fdnum = Int64.to_int (to_int64 (need 0)) in
+      let len = Int64.to_int (to_int64 (need 2)) in
+      if len < 0 then begin
+        it.last_errno <- 22;
+        VInt (-1L)
+      end
+      else
+        (try
+           let fd =
+             match fs_get_file it (Int64.of_int fdnum) with
+             | Some (fd, _) -> fd
+             | None -> (Obj.magic fdnum : Unix.file_descr)
+           in
+           let data = bytes_of_ptr it (need 1) len in
+           let n = Unix.write_substring fd data 0 len in
+           VInt (Int64.of_int n)
+         with Unix.Unix_error (e, _, _) ->
+           it.last_errno <- errno_of_unix_error e;
+           VInt (-1L))
+  | "sa_fd_close" ->
+      let fdnum = Int64.to_int (to_int64 (need 0)) in
+      (try
+         let fd =
+           match fs_get_file it (Int64.of_int fdnum) with
+           | Some (fd, _) ->
+               Hashtbl.remove it.fs_files (1000000 + (Obj.magic fd : int));
+               fd
+           | None -> (Obj.magic fdnum : Unix.file_descr)
+         in
+         Unix.close fd;
+         VInt 0L
+       with Unix.Unix_error (e, _, _) ->
+         it.last_errno <- errno_of_unix_error e;
+         VInt (-1L))
+  | "sa_stat" | "sa_lstat" ->
+      let plen = Int64.to_int (to_int64 (need 1)) in
+      (try
+         let path = bytes_of_ptr it (need 0) plen in
+         let st =
+           if name = "sa_stat" then Unix.stat path else Unix.lstat path
+         in
+         let (b, o) =
+           match decode_ptr it (need 2) with
+           | Some p -> p
+           | None -> raise (Runtime_error "sa_stat out is not a pointer")
+         in
+         let w64 off v =
+           mem_store it (VPtr (b, Int64.add o (Int64.of_int off))) I64
+             (VInt v)
+         in
+         let w32 off v =
+           mem_store it (VPtr (b, Int64.add o (Int64.of_int off))) I32
+             (VInt (Int64.of_int v))
+         in
+         for i = 0 to 17 do
+           w64 (i * 8) 0L
+         done;
+         w64 0 (Int64.of_int st.Unix.st_dev);
+         w64 8 (Int64.of_int st.Unix.st_ino);
+         w64 16 (Int64.of_int st.Unix.st_nlink);
+         let kind_bits =
+           match st.Unix.st_kind with
+           | Unix.S_REG -> 0o100000
+           | Unix.S_DIR -> 0o040000
+           | Unix.S_CHR -> 0o020000
+           | Unix.S_BLK -> 0o060000
+           | Unix.S_LNK -> 0o120000
+           | Unix.S_FIFO -> 0o010000
+           | Unix.S_SOCK -> 0o140000
+         in
+         w32 24 (kind_bits lor st.Unix.st_perm);
+         w32 28 st.Unix.st_uid;
+         w32 32 st.Unix.st_gid;
+         w64 40 (Int64.of_int st.Unix.st_rdev);
+         w64 48 (Int64.of_int st.Unix.st_size);
+         let (blksize, blocks) = fs_blksize_blocks path in
+         w64 56 blksize;
+         w64 64 blocks;
+         let ts off t =
+           let sec = floor t in
+           w64 off (Int64.of_float sec);
+           w64 (off + 8) (Int64.of_float ((t -. sec) *. 1e9))
+         in
+         ts 72 st.Unix.st_atime;
+         ts 88 st.Unix.st_mtime;
+         ts 104 st.Unix.st_ctime;
+         VInt 0L
+       with Unix.Unix_error (e, _, _) ->
+         let en = errno_of_unix_error e in
+         it.last_errno <- en;
+         VInt (Int64.of_int (-en)))
+  | "sa_last_errno" -> VInt (Int64.of_int it.last_errno)
   | "sa_std_fs_open_read" ->
       let plen = Int64.to_int (to_int64 (need 1)) in
       mem_store it (need 2) U64 (VInt 0L);
       (try
          let path = bytes_of_ptr it (need 0) plen in
          let fd = Unix.openfile path [Unix.O_RDONLY] 0 in
-         let h = fs_alloc_file it fd path in
+         let h = fs_alloc_file_rawfd it fd path in
          mem_store it (need 2) U64 (VInt (Int64.of_int h));
          VInt 0L
        with Unix.Unix_error _ as e -> VInt (Int64.of_int (fs_err_code e))
@@ -35001,7 +35136,7 @@ and call_builtin it name args =
          let fl = ref [Unix.O_RDWR; Unix.O_CREAT] in
          if trunc then fl := Unix.O_TRUNC :: !fl;
          let fd = Unix.openfile path !fl 0o666 in
-         let h = fs_alloc_file it fd path in
+         let h = fs_alloc_file_rawfd it fd path in
          mem_store it (need 3) U64 (VInt (Int64.of_int h));
          VInt 0L
        with Unix.Unix_error _ as e -> VInt (Int64.of_int (fs_err_code e))
@@ -35014,7 +35149,7 @@ and call_builtin it name args =
       mem_store it (need 5) U64 (VInt 0L);
       (try
          let path = bytes_of_ptr it (need 0) plen in
-         let h = fs_do_open it path flags cmode custom in
+         let h = fs_do_open_rawfd it path flags cmode custom in
          mem_store it (need 5) U64 (VInt (Int64.of_int h));
          VInt 0L
        with Unix.Unix_error _ as e -> VInt (Int64.of_int (fs_err_code e))
@@ -35024,7 +35159,7 @@ and call_builtin it name args =
       mem_store it (need 2) U64 (VInt 0L);
       (try
          let path = bytes_of_ptr it (need 0) plen in
-         let h = fs_do_open it path (1 lor 2 lor 4) 0o666 128 in
+         let h = fs_do_open_rawfd it path (1 lor 2 lor 4) 0o666 128 in
          mem_store it (need 2) U64 (VInt (Int64.of_int h));
          VInt 0L
        with Unix.Unix_error _ as e -> VInt (Int64.of_int (fs_err_code e))
