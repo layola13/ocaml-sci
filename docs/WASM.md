@@ -1729,3 +1729,22 @@ net_probe eager 143→97ms。剩余地板 node 本体
 不可压。普查 1942/1942，test_wasm 76/76，
 缺口 0。契约项仍等裁决。详见
 RESULT-WASM-UNIT100.md。
+
+## unit101 编译速度
+
+定价（tools/wasm_compile_pricing.py）：423 输入
+聚合 startup 14.5ms/进程占 check 墙钟 ~82%，
+in-process load 556ms（classify 244 最大），
+emit 571ms 集中 string_index。优化：驱动默认
+Gc minor_heap_size 1M words（OCAMLRUNPARAM
+优先，963 check -8%、si_build -10%）；
+parse_call_args 单遍切分、op 分支索引找
+as/to 尾、parse_value_atom 整数单扫描
+（si_check -2%）；collect_macros/defs 恒等
+快路径（si_check 再 -2.4%）。classify_body
+分项计时入 SA_PROFILE。启动地板为 24MB
+二进制模块初始化绑定（hello 1.1 vs sa help
+16.7ms），瘦身试形接续。examples 180 发射
+哈希不变。普查 1942/1942，test_wasm 76/76，
+缺口 0。契约项仍等裁决。详见
+RESULT-WASM-UNIT101.md。
