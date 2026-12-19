@@ -1461,6 +1461,7 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
       if expired k || not (exists k) then Resp.Bulk None
       else Resp.Int (Int64.of_int (memory_usage k samples)))
  | "MEMORY"::"DOCTOR"::_, [_;_] -> Resp.Simple (memory_doctor ())
+ | "MEMORY"::"STATS"::_, [_;_] -> Resp.Array (Some [Resp.Bulk (Some "peak.allocated");Resp.Int 0L;Resp.Bulk (Some "total.allocated");Resp.Int 0L;Resp.Bulk (Some "startup.allocated");Resp.Int 0L;Resp.Bulk (Some "replication.backlog");Resp.Int 0L;Resp.Bulk (Some "clients.slaves");Resp.Int 0L;Resp.Bulk (Some "clients.normal");Resp.Int 1L;Resp.Bulk (Some "aof.buffer");Resp.Int 0L;Resp.Bulk (Some "lua.caches");Resp.Int 0L;Resp.Bulk (Some "db.0");Resp.Array (Some [Resp.Bulk (Some "overhead.hashtable.main");Resp.Int 0L;Resp.Bulk (Some "overhead.hashtable.expires");Resp.Int 0L])])
  | "MEMORY"::_, _ -> Resp.Error "ERR syntax error"
  | "SLOWLOG"::_, _ -> Resp.Array (Some [])
  | "CONFIG"::"GET"::_, _::_::pat::[] ->

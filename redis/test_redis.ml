@@ -1657,4 +1657,4 @@ check "memory-doctor-strong" (
   && (match Store.exec ["memory"; "doctor"] with Resp.Simple _ -> true | _ -> false)
   && (match Store.exec ["MEMORY"; "DOCTOR"; "extra"] with Resp.Error _ -> true | _ -> false)
   && (match Store.exec ["MEMORY"; "DOCTOR"; "x"; "y"] with Resp.Error _ -> true | _ -> false));
-print_endline "redis tests OK"
+check "memory-stats-real" (match Store.exec ["MEMORY";"STATS"] with Resp.Array (Some l)->List.length l>5|_->false);print_endline "redis tests OK"
