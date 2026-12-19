@@ -1438,3 +1438,31 @@ net import；再提前
 契约项仍等裁决。
 详见
 RESULT-WASM-UNIT90.md。
+
+## unit91 call 边定价/去虚化
+
+定价（20M iter，
+进程内/进程级净
+ns/iter）：裸环
+0.54/1.78，leaf 直呼
+0.61/3.70，indirect
+5.44/6.81（派发本身
+~4.8ns 主导），
+host import 14.2/15.1，
+args8 0.72/7.81。
+单态 guard 去虚化：
+address-taken 候选
+（每点 ≤2，
+SA_WASM_DEVIRT_MAX）
+fn==索引直呼/内联
+直行 leaf 体、否则原
+call_indirect 兜底。
+indirect 进程内
+108.9→32.4ms（0.30x，
+guard+else 的 TF 地板
+~1.6ns/iter），进程级
+净 136→~85-98ms。
+体积样本 +0.71%
+中位不变。契约项仍
+等裁决。详见
+RESULT-WASM-UNIT91.md。
