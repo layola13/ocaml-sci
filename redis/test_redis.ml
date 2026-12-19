@@ -2091,4 +2091,45 @@ check "acl-log-real"
    && Store.exec ["acl"; "log"; "reset"] = Resp.Simple "OK"
    && Store.exec ["ACL"; "LOG"] = Resp.Array (Some [])
    && Store.exec ["ACL"; "DELUSER"; "loguser"] = Resp.Int 1L);
+check "acl-help-real"
+  (let lines = match Store.exec ["ACL"; "HELP"] with
+     | Resp.Array (Some xs) ->
+       List.map (function Resp.Bulk (Some x) -> x | _ -> "?") xs
+     | _ -> [] in
+   let has_prefix pre =
+     List.exists (fun l ->
+       String.length l >= String.length pre
+       && String.sub l 0 (String.length pre) = pre) lines in
+   (* header plus one entry per implemented ACL subcommand, in
+      Redis's alphabetical order, each with a description line *)
+   List.length lines = 11
+   && List.hd lines = "ACL <subcommand> [<arg> ...]. Subcommands are:"
+   && List.for_all has_prefix
+        ["CAT [<category>]"; "DELUSER <username>"; "HELP"; "LIST";
+         "LOAD"; "LOG [<count>|RESET]"; "SAVE";
+         "SETUSER <username>"; "USERS"; "WHOAMI"]
+   && List.for_all (fun l ->
+        l = List.hd lines
+        || (let rec has_nl i =
+              i + 5 < String.length l
+              && (String.sub l i 5 = "\n    " || has_nl (i + 1)) in
+            has_nl 0))
+        lines
+   (* case-insensitive, extra args are a syntax error, help does
+      not mutate the user registry *)
+   && Store.exec ["acl"; "help"] = Store.exec ["ACL"; "HELP"]
+   && Store.exec ["Acl"; "Help"] = Store.exec ["ACL"; "HELP"]
+   && Store.exec ["ACL"; "HELP"; "extra"]
+      = Resp.Error "ERR syntax error"
+   && (let before = Store.exec ["ACL"; "LIST"] in
+       ignore (Store.exec ["ACL"; "HELP"]);
+       Store.exec ["ACL"; "LIST"] = before)
+   (* acl|help category membership: @admin/@slow/@dangerous *)
+   && (let members cat = match Store.exec ["ACL"; "CAT"; cat] with
+         | Resp.Array (Some xs) ->
+           List.map (function Resp.Bulk (Some x) -> x | _ -> "?") xs
+         | _ -> [] in
+       List.mem "acl|help" (members "admin")
+       && List.mem "acl|help" (members "slow")
+       && List.mem "acl|help" (members "dangerous")));
 print_endline "redis tests OK"

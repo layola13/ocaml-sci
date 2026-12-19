@@ -1045,7 +1045,7 @@ let acl_categories : (string * string list) list =
       "pubsub|numpat"; "pubsub|numsub"; "punsubscribe"; "subscribe";
       "unsubscribe"]);
     ("admin",
-     ["acl|cat"; "acl|list"; "acl|log"; "acl|users"; "bgsave"; "client|kill"; "client|list"; "client|pause";
+     ["acl|cat"; "acl|help"; "acl|list"; "acl|log"; "acl|users"; "bgsave"; "client|kill"; "client|list"; "client|pause";
       "client|unblock"; "client|unpause"; "command"; "config|get";
       "config|help"; "config|set"; "dbsize"; "info"; "lastsave";
       "memory|doctor"; "memory|help"; "memory|malloc-stats";
@@ -1058,7 +1058,7 @@ let acl_categories : (string * string list) list =
       "scard"; "select"; "setbit"; "sismember"; "strlen"; "ttl";
       "type"; "zcard"; "zscore"]);
     ("slow",
-     ["acl|cat"; "acl|list"; "acl|log"; "acl|users"; "bgsave"; "bitcount"; "bitop"; "client|kill";
+     ["acl|cat"; "acl|help"; "acl|list"; "acl|log"; "acl|users"; "bgsave"; "bitcount"; "bitop"; "client|kill";
       "client|list"; "command"; "config|get"; "config|set"; "flushall";
       "flushdb"; "geosearch"; "hgetall"; "hkeys"; "hscan"; "hvals";
       "info"; "keys"; "lrange"; "memory|doctor"; "memory|malloc-stats";
@@ -1068,7 +1068,7 @@ let acl_categories : (string * string list) list =
       "zrange"; "zscan"; "zunion"]);
     ("blocking", ["brpoplpush"; "xread"; "xreadgroup"]);
     ("dangerous",
-     ["acl|cat"; "acl|list"; "acl|log"; "acl|users"; "bgsave"; "client|kill"; "config|get"; "config|set";
+     ["acl|cat"; "acl|help"; "acl|list"; "acl|log"; "acl|users"; "bgsave"; "client|kill"; "config|get"; "config|set";
       "flushall"; "flushdb"; "keys"; "slowlog|reset"; "sort"]);
     ("connection",
      ["auth"; "client|getname"; "client|help"; "client|id";
@@ -2032,6 +2032,7 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
  | "ACL"::"LOAD"::_, [_;_] -> Resp.Error "ERR This Redis instance is not configured to use an ACL file. You may want to specify users via the ACL SETUSER command and then issue a CONFIG REWRITE (if you have a Redis configuration file) in order to store users in the Redis configuration."
  | "ACL"::"LOG"::_, _::_::rest -> acl_log rest
  | "ACL"::"SAVE"::_, [_;_] -> Resp.Error "ERR This Redis instance is not configured to use an ACL file. You may want to specify users via the ACL SETUSER command and then issue a CONFIG REWRITE (if you have a Redis configuration file) in order to store users in the Redis configuration."
+ | "ACL"::"HELP"::_, [_;_] -> Resp.Array (Some (List.map (fun s->Resp.Bulk (Some s)) ["ACL <subcommand> [<arg> ...]. Subcommands are:";"CAT [<category>]\n    Return a list of categories, or commands in a category.";"DELUSER <username> [<username> ...]\n    Delete a list of users.";"HELP\n    Return this help.";"LIST\n    Return a list of all users and their rules.";"LOAD\n    Reload users from the configured ACL file.";"LOG [<count>|RESET]\n    Return a log of ACL security events.";"SAVE\n    Save users to the configured ACL file.";"SETUSER <username> [<rule> ...]\n    Create or modify a user.";"USERS\n    Return a list of all users.";"WHOAMI\n    Return the current user."]))
  | "ACL"::_, _ -> Resp.Error "ERR syntax error"
  | "SLOWLOG"::_, _ -> Resp.Array (Some [])
  | "CONFIG"::"GET"::_, _::_::pat::[] ->
