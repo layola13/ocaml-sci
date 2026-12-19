@@ -479000,6 +479000,175 @@ L_N:
     call @sa_print_bytes(&ERR_MSG, 4)
     return 1
 |}) 0 "pos c=52 t=5 e=0\nok\n";
+  run_case "sweep_combo_resweep27" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@extern fopen(&path: ptr, &mode: ptr) -> ptr
+@extern fclose(f: ptr) -> i32
+@extern fputs(&s: ptr, f: ptr) -> i32
+@extern fseek(f: ptr, offset: i64, whence: i32) -> i32
+@extern fgetc(f: ptr) -> i32
+@extern fgetpos(f: ptr, &pos: ptr) -> i32
+@extern fsetpos(f: ptr, &pos: ptr) -> i32
+@extern ungetc(c: i32, f: ptr) -> i32
+@extern ftell(f: ptr) -> i64
+@extern printf(&fmt: ptr, ...) -> i32
+@const BIG = repeat:2097152 of 'V'
+@const S11 = repeat:11 of 'W'
+@const U = utf8:"X"
+@const PATH = utf8:"sa_combo27_tmp.txt"
+@const MWP = utf8:"w+"
+@const DIG = utf8:"0123456789"
+@const FMT = utf8:"rest gp=%d c=%d sp=%d u=%d c2=%d t=%d\n"
+@main() -> i32:
+L_E:
+    bp = &BIG
+    b0 = load bp+0 as u8
+    bm = load bp+1048576 as u8
+    bl = load bp+2097151 as u8
+    bn = load bp+2097152 as u8
+    sp0 = &S11
+    sb = load sp0+10 as u8
+    up = &U
+    ub = load up+0 as u8
+    k1 = eq b0, 86
+    k2 = eq bm, 86
+    k3 = eq bl, 86
+    k4 = eq bn, 0
+    k5 = eq sb, 87
+    k6 = eq ub, 88
+    s1 = add k1, k2
+    s2 = add s1, k3
+    s3 = add s2, k4
+    s4 = add s3, k5
+    s = add s4, k6
+    ok = eq s, 6
+    !b0
+    !bm
+    !bl
+    !bn
+    !sb
+    !ub
+    !k1
+    !k2
+    !k3
+    !k4
+    !k5
+    !k6
+    !s1
+    !s2
+    !s3
+    !s4
+    !s
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    f = call @fopen(&PATH, &MWP)
+    buf = alloc 64
+    r = call @fputs(&DIG, f)
+    !r
+    sk = call @fseek(f, 3, 0)
+    !sk
+    gp = call @fgetpos(f, &buf)
+    c = call @fgetc(f)
+    sp = call @fsetpos(f, &buf)
+    u = call @ungetc(88, f)
+    c2 = call @fgetc(f)
+    t = call @ftell(f)
+    q = call @printf(&FMT, gp, c, sp, u, c2, t)
+    !q
+    !gp
+    !c
+    !sp
+    !u
+    !c2
+    !t
+    x = call @fclose(f)
+    !x
+    !f
+    !buf
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "rest gp=0 c=51 sp=0 u=88 c2=88 t=3\nok\n";
+  run_case "sweep_combo_resweep28" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@extern sscanf(&str: ptr, &fmt: ptr, ...) -> i32
+@extern printf(&fmt: ptr, ...) -> i32
+@const BIG = repeat:4194304 of 'Y'
+@const S12 = repeat:12 of 'Z'
+@const U = utf8:"a"
+@const IN = utf8:"7 hi 2.5"
+@const F = utf8:"%d %s %lf%n"
+@const FMT = utf8:"scan r=%d a=%d s=%s d=%.2f n=%d\n"
+@main() -> i32:
+L_E:
+    bp = &BIG
+    b0 = load bp+0 as u8
+    bm = load bp+2097152 as u8
+    bl = load bp+4194303 as u8
+    bn = load bp+4194304 as u8
+    sp0 = &S12
+    sb = load sp0+11 as u8
+    up = &U
+    ub = load up+0 as u8
+    k1 = eq b0, 89
+    k2 = eq bm, 89
+    k3 = eq bl, 89
+    k4 = eq bn, 0
+    k5 = eq sb, 90
+    k6 = eq ub, 97
+    s1 = add k1, k2
+    s2 = add s1, k3
+    s3 = add s2, k4
+    s4 = add s3, k5
+    s = add s4, k6
+    ok = eq s, 6
+    !b0
+    !bm
+    !bl
+    !bn
+    !sb
+    !ub
+    !k1
+    !k2
+    !k3
+    !k4
+    !k5
+    !k6
+    !s1
+    !s2
+    !s3
+    !s4
+    !s
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    buf = alloc 128
+    p8 = ptr_add buf, 8
+    p72 = ptr_add buf, 72
+    p80 = ptr_add buf, 80
+    r = call @sscanf(&IN, &F, buf, p8, p72, p80)
+    a = load buf+0 as i32
+    d = load buf+72 as f64
+    n = load buf+80 as i32
+    q = call @printf(&FMT, r, a, p8, d, n)
+    !q
+    !r
+    !a
+    !d
+    !n
+    !p8
+    !p72
+    !p80
+    !buf
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "scan r=3 a=7 s=hi d=2.50 n=8\nok\n";
   (* printf subset (printf-eval option A): interpreter printf/
      fflush/putchar/puts mirror libc; %n and unknown conversions
      fail loudly.  Expectations differential-checked vs glibc. *)
@@ -479677,6 +479846,577 @@ L_E:
            @main() -> i32:\nL_E:\n    f = call @fopen(&PATH, &MW)\n\
            \    r = call @fclose(f)\n    !r\n    t = call @ftell(f)\n\
            \    !t\n    !f\n    return 0\n");
+  (* stdio rest family: interpreter fgetpos/fsetpos/ungetc/
+     setvbuf/setbuf/tmpfile/perror mirror glibc (pushback stack
+     consumed by fgetc/fgets/fread, ftell/fgetpos adjusted by
+     pushback depth and -1 at position 0, fseek/fsetpos/write
+     discard pushback even on seek failure, ungetc clears EOF,
+     setvbuf bad mode -1, perror prints the last modelled errno
+     message to stderr); the seven names join the emit_c libc
+     direct set (weak stubs conflicted with stdio.h).
+     Expectations differential-checked vs glibc. *)
+  run_case "file_rest" (prelude ^ {|@extern fopen(&path: ptr, &mode: ptr) -> ptr
+@extern fclose(stream: ptr) -> i32
+@extern fputs(&s: ptr, stream: ptr) -> i32
+@extern fgetc(stream: ptr) -> i32
+@extern fread(&buf: ptr, size: u64, n: u64, stream: ptr) -> u64
+@extern fseek(stream: ptr, offset: i64, whence: i32) -> i32
+@extern ftell(stream: ptr) -> i64
+@extern feof(stream: ptr) -> i32
+@extern fgetpos(stream: ptr, &pos: ptr) -> i32
+@extern fsetpos(stream: ptr, &pos: ptr) -> i32
+@extern ungetc(c: i32, stream: ptr) -> i32
+@extern setvbuf(stream: ptr, buf: ptr, mode: i32, size: u64) -> i32
+@extern setbuf(stream: ptr, buf: ptr) -> void
+@extern tmpfile() -> ptr
+@extern perror(&s: ptr) -> void
+@extern printf(&fmt: ptr, ...) -> i32
+@const PATH = utf8:"/tmp/ocaml_sci_stdio_rest_probe.txt"
+@const MISS = utf8:"/tmp/ocaml_sci_stdio_rest_missing_xyz.txt"
+@const MWP = utf8:"w+"
+@const MR = utf8:"r"
+@const DIG = utf8:"0123456789"
+@const PE = utf8:"probe-perror"
+@const F1 = utf8:"gp=%d c=%d sp=%d c2=%d u=%d t=%d c3=%d t2=%d\n"
+@const F2 = utf8:"d1=%d d2=%d d3=%d t3=%d ce=%d e1=%d u2=%d e2=%d t4=%d c4=%d\n"
+@const F3 = utf8:"u3=%d t5=%d gp2=%d c5=%d t6=%d n=%d t7=%d b0=%d b1=%d\n"
+@const F4 = utf8:"sv0=%d sv1=%d sv2=%d svb=%d tfn=%d tr=%d tc=%d tx=%d miss=%d x=%d\n"
+@main() -> i32:
+L_E:
+    f = call @fopen(&PATH, &MWP)
+    buf = alloc 64
+    r = call @fputs(&DIG, f)
+    !r
+    s = call @fseek(f, 3, 0)
+    !s
+    gp = call @fgetpos(f, &buf)
+    c = call @fgetc(f)
+    sp = call @fsetpos(f, &buf)
+    c2 = call @fgetc(f)
+    u = call @ungetc(88, f)
+    t = call @ftell(f)
+    c3 = call @fgetc(f)
+    t2 = call @ftell(f)
+    q = call @printf(&F1, gp, c, sp, c2, u, t, c3, t2)
+    !q
+    !gp
+    !c
+    !sp
+    !c2
+    !u
+    !t
+    !c3
+    !t2
+    s = call @fseek(f, 5, 0)
+    !s
+    ua = call @ungetc(65, f)
+    !ua
+    ub = call @ungetc(66, f)
+    !ub
+    d1 = call @fgetc(f)
+    d2 = call @fgetc(f)
+    d3 = call @fgetc(f)
+    t3 = call @ftell(f)
+    s = call @fseek(f, 0, 2)
+    !s
+    ce = call @fgetc(f)
+    e1 = call @feof(f)
+    u2 = call @ungetc(90, f)
+    e2 = call @feof(f)
+    t4 = call @ftell(f)
+    c4 = call @fgetc(f)
+    q = call @printf(&F2, d1, d2, d3, t3, ce, e1, u2, e2, t4, c4)
+    !q
+    !d1
+    !d2
+    !d3
+    !t3
+    !ce
+    !e1
+    !u2
+    !e2
+    !t4
+    !c4
+    s = call @fseek(f, 0, 0)
+    !s
+    u3 = call @ungetc(89, f)
+    t5 = call @ftell(f)
+    gp2 = call @fgetpos(f, &buf)
+    c5 = call @fgetc(f)
+    t6 = call @ftell(f)
+    u4 = call @ungetc(89, f)
+    !u4
+    n = call @fread(&buf, 1, 4, f)
+    t7 = call @ftell(f)
+    b0 = load buf+0 as u8
+    b1 = load buf+1 as u8
+    q = call @printf(&F3, u3, t5, gp2, c5, t6, n, t7, b0, b1)
+    !q
+    !u3
+    !t5
+    !gp2
+    !c5
+    !t6
+    !n
+    !t7
+    !b0
+    !b1
+    sv0 = call @setvbuf(f, 0, 0, 0)
+    sv1 = call @setvbuf(f, buf, 1, 64)
+    sv2 = call @setvbuf(f, 0, 2, 0)
+    svb = call @setvbuf(f, 0, 99, 0)
+    call @setbuf(f, buf)
+    call @setbuf(f, 0)
+    tf = call @tmpfile()
+    tfn = eq tf, 0
+    tr = call @fputs(&DIG, tf)
+    s = call @fseek(tf, 0, 0)
+    !s
+    tc = call @fgetc(tf)
+    tx = call @fclose(tf)
+    !tf
+    m = call @fopen(&MISS, &MR)
+    miss = eq m, 0
+    !m
+    call @perror(&PE)
+    x = call @fclose(f)
+    !f
+    q = call @printf(&F4, sv0, sv1, sv2, svb, tfn, tr, tc, tx, miss, x)
+    !q
+    !sv0
+    !sv1
+    !sv2
+    !svb
+    !tfn
+    !tr
+    !tc
+    !tx
+    !miss
+    !x
+    !buf
+    return 0
+|}) 0
+    "gp=0 c=51 sp=0 c2=51 u=88 t=3 c3=88 t2=4\n\
+     d1=66 d2=65 d3=53 t3=6 ce=-1 e1=1 u2=90 e2=0 t4=9 c4=90\n\
+     u3=89 t5=-1 gp2=-1 c5=89 t6=0 n=4 t7=3 b0=89 b1=48\n\
+     sv0=0 sv1=0 sv2=0 svb=-1 tfn=0 tr=1 tc=48 tx=0 miss=1 x=0\n";
+  expect_run "interp file rest"
+    {|@extern fopen(&path: ptr, &mode: ptr) -> ptr
+@extern fclose(stream: ptr) -> i32
+@extern fputs(&s: ptr, stream: ptr) -> i32
+@extern fgetc(stream: ptr) -> i32
+@extern fread(&buf: ptr, size: u64, n: u64, stream: ptr) -> u64
+@extern fseek(stream: ptr, offset: i64, whence: i32) -> i32
+@extern ftell(stream: ptr) -> i64
+@extern feof(stream: ptr) -> i32
+@extern fgetpos(stream: ptr, &pos: ptr) -> i32
+@extern fsetpos(stream: ptr, &pos: ptr) -> i32
+@extern ungetc(c: i32, stream: ptr) -> i32
+@extern setvbuf(stream: ptr, buf: ptr, mode: i32, size: u64) -> i32
+@extern setbuf(stream: ptr, buf: ptr) -> void
+@extern tmpfile() -> ptr
+@extern perror(&s: ptr) -> void
+@extern printf(&fmt: ptr, ...) -> i32
+@const PATH = utf8:"/tmp/ocaml_sci_stdio_rest_probe.txt"
+@const MISS = utf8:"/tmp/ocaml_sci_stdio_rest_missing_xyz.txt"
+@const MWP = utf8:"w+"
+@const MR = utf8:"r"
+@const DIG = utf8:"0123456789"
+@const PE = utf8:"probe-perror"
+@const F1 = utf8:"gp=%d c=%d sp=%d c2=%d u=%d t=%d c3=%d t2=%d\n"
+@const F2 = utf8:"d1=%d d2=%d d3=%d t3=%d ce=%d e1=%d u2=%d e2=%d t4=%d c4=%d\n"
+@const F3 = utf8:"u3=%d t5=%d gp2=%d c5=%d t6=%d n=%d t7=%d b0=%d b1=%d\n"
+@const F4 = utf8:"sv0=%d sv1=%d sv2=%d svb=%d tfn=%d tr=%d tc=%d tx=%d miss=%d x=%d\n"
+@main() -> i32:
+L_E:
+    f = call @fopen(&PATH, &MWP)
+    buf = alloc 64
+    r = call @fputs(&DIG, f)
+    !r
+    s = call @fseek(f, 3, 0)
+    !s
+    gp = call @fgetpos(f, &buf)
+    c = call @fgetc(f)
+    sp = call @fsetpos(f, &buf)
+    c2 = call @fgetc(f)
+    u = call @ungetc(88, f)
+    t = call @ftell(f)
+    c3 = call @fgetc(f)
+    t2 = call @ftell(f)
+    q = call @printf(&F1, gp, c, sp, c2, u, t, c3, t2)
+    !q
+    !gp
+    !c
+    !sp
+    !c2
+    !u
+    !t
+    !c3
+    !t2
+    s = call @fseek(f, 5, 0)
+    !s
+    ua = call @ungetc(65, f)
+    !ua
+    ub = call @ungetc(66, f)
+    !ub
+    d1 = call @fgetc(f)
+    d2 = call @fgetc(f)
+    d3 = call @fgetc(f)
+    t3 = call @ftell(f)
+    s = call @fseek(f, 0, 2)
+    !s
+    ce = call @fgetc(f)
+    e1 = call @feof(f)
+    u2 = call @ungetc(90, f)
+    e2 = call @feof(f)
+    t4 = call @ftell(f)
+    c4 = call @fgetc(f)
+    q = call @printf(&F2, d1, d2, d3, t3, ce, e1, u2, e2, t4, c4)
+    !q
+    !d1
+    !d2
+    !d3
+    !t3
+    !ce
+    !e1
+    !u2
+    !e2
+    !t4
+    !c4
+    s = call @fseek(f, 0, 0)
+    !s
+    u3 = call @ungetc(89, f)
+    t5 = call @ftell(f)
+    gp2 = call @fgetpos(f, &buf)
+    c5 = call @fgetc(f)
+    t6 = call @ftell(f)
+    u4 = call @ungetc(89, f)
+    !u4
+    n = call @fread(&buf, 1, 4, f)
+    t7 = call @ftell(f)
+    b0 = load buf+0 as u8
+    b1 = load buf+1 as u8
+    q = call @printf(&F3, u3, t5, gp2, c5, t6, n, t7, b0, b1)
+    !q
+    !u3
+    !t5
+    !gp2
+    !c5
+    !t6
+    !n
+    !t7
+    !b0
+    !b1
+    sv0 = call @setvbuf(f, 0, 0, 0)
+    sv1 = call @setvbuf(f, buf, 1, 64)
+    sv2 = call @setvbuf(f, 0, 2, 0)
+    svb = call @setvbuf(f, 0, 99, 0)
+    call @setbuf(f, buf)
+    call @setbuf(f, 0)
+    tf = call @tmpfile()
+    tfn = eq tf, 0
+    tr = call @fputs(&DIG, tf)
+    s = call @fseek(tf, 0, 0)
+    !s
+    tc = call @fgetc(tf)
+    tx = call @fclose(tf)
+    !tf
+    m = call @fopen(&MISS, &MR)
+    miss = eq m, 0
+    !m
+    call @perror(&PE)
+    x = call @fclose(f)
+    !f
+    q = call @printf(&F4, sv0, sv1, sv2, svb, tfn, tr, tc, tx, miss, x)
+    !q
+    !sv0
+    !sv1
+    !sv2
+    !svb
+    !tfn
+    !tr
+    !tc
+    !tx
+    !miss
+    !x
+    !buf
+    return 0
+|} 0
+    "gp=0 c=51 sp=0 c2=51 u=88 t=3 c3=88 t2=4\n\
+     d1=66 d2=65 d3=53 t3=6 ce=-1 e1=1 u2=90 e2=0 t4=9 c4=90\n\
+     u3=89 t5=-1 gp2=-1 c5=89 t6=0 n=4 t7=3 b0=89 b1=48\n\
+     sv0=0 sv1=0 sv2=0 svb=-1 tfn=0 tr=1 tc=48 tx=0 miss=1 x=0\n";
+  check "interp file rest loud"
+    (let loud src =
+       try
+         ignore (run_str src);
+         false
+       with Interp.Runtime_error _ -> true
+     in
+     loud
+       "@extern ungetc(c: i32, stream: ptr) -> i32\n\
+        @main() -> i32:\nL_E:\n    r = call @ungetc(65, 0)\n\
+        \    !r\n    return 0\n"
+     && loud
+          "@extern fgetpos(stream: ptr, &pos: ptr) -> i32\n\
+           @main() -> i32:\nL_E:\n    buf = alloc 64\n\
+           \    r = call @fgetpos(0, &buf)\n\
+           \    !r\n    !buf\n    return 0\n"
+     && loud
+          "@extern setvbuf(stream: ptr, buf: ptr, mode: i32, size: u64) -> i32\n\
+           @main() -> i32:\nL_E:\n    r = call @setvbuf(0, 0, 0, 0)\n\
+           \    !r\n    return 0\n"
+     && loud
+          "@extern fopen(&path: ptr, &mode: ptr) -> ptr\n\
+           @extern fclose(stream: ptr) -> i32\n\
+           @extern ungetc(c: i32, stream: ptr) -> i32\n\
+           @const PATH = utf8:\"/tmp/ocaml_sci_stdio_rest_probe.txt\"\n\
+           @const MW = utf8:\"w\"\n\
+           @main() -> i32:\nL_E:\n    f = call @fopen(&PATH, &MW)\n\
+           \    r = call @fclose(f)\n    !r\n    u = call @ungetc(65, f)\n\
+           \    !u\n    !f\n    return 0\n");
+  (* sscanf subset (scanf-eval option A): interpreter sscanf
+     mirrors glibc (EOF -1 before the first conversion completes,
+     match failure stops with the assignment count, %n not
+     counted, suppression, width, scanset, %i base detection,
+     0x prefix consumed without hex digits, overflow clamped
+     at 64 bits then truncated to the length, float tokens via
+     strtod forms); sscanf joins the emit_c libc direct set
+     (weak stub conflicted with stdio.h).  %p, wide c/s, null
+     input/destination, write past the destination block and
+     unknown conversions fail loudly.  Expectations
+     differential-checked vs glibc. *)
+  run_case "sscanf_subset" (prelude ^ {|@extern sscanf(&str: ptr, &fmt: ptr, ...) -> i32
+@extern printf(&fmt: ptr, ...) -> i32
+@const IN1 = utf8:"42 hi 1.5 ff"
+@const F1 = utf8:"%d %s %lf %x%n"
+@const IN2 = utf8:"  -17 0x1f 017 abc123"
+@const F2 = utf8:"%d %i %i %[a-z]%d"
+@const IN3 = utf8:""
+@const IN4 = utf8:"x"
+@const FD = utf8:"%d"
+@const IN5 = utf8:"5 6 7"
+@const F5 = utf8:"%*d %d"
+@const IN6 = utf8:"abcdef"
+@const F6 = utf8:"%3s %2c"
+@const IN7 = utf8:"99999999999999999999"
+@const FO1 = utf8:"r=%d a=%d s=%s d=%.2f u=%u n=%d\n"
+@const FO2 = utf8:"r=%d a=%d b=%d c=%d s=%s e=%d\n"
+@const FO3 = utf8:"eof=%d fail=%d supp=%d v=%d\n"
+@const FO4 = utf8:"r=%d s=%s c=%c%c ovf=%d\n"
+@main() -> i32:
+L_E:
+    buf = alloc 128
+    p8 = ptr_add buf, 8
+    p72 = ptr_add buf, 72
+    p80 = ptr_add buf, 80
+    p88 = ptr_add buf, 88
+    r = call @sscanf(&IN1, &F1, buf, p8, p72, p80, p88)
+    a = load buf+0 as i32
+    d = load buf+72 as f64
+    u = load buf+80 as u32
+    n = load buf+88 as i32
+    q = call @printf(&FO1, r, a, p8, d, u, n)
+    !q
+    !r
+    !a
+    !d
+    !u
+    !n
+    p4 = ptr_add buf, 4
+    p16 = ptr_add buf, 16
+    r = call @sscanf(&IN2, &F2, buf, p4, p8, p16, p80)
+    a = load buf+0 as i32
+    b = load buf+4 as i32
+    c = load buf+8 as i32
+    e = load buf+80 as i32
+    q = call @printf(&FO2, r, a, b, c, p16, e)
+    !q
+    !r
+    !a
+    !b
+    !c
+    !e
+    eof = call @sscanf(&IN3, &FD, buf)
+    fail = call @sscanf(&IN4, &FD, buf)
+    supp = call @sscanf(&IN5, &F5, buf)
+    v = load buf+0 as i32
+    q = call @printf(&FO3, eof, fail, supp, v)
+    !q
+    !eof
+    !fail
+    !supp
+    !v
+    p32 = ptr_add buf, 32
+    r = call @sscanf(&IN6, &F6, p16, p32)
+    c1 = load buf+32 as u8
+    c2 = load buf+33 as u8
+    ro = call @sscanf(&IN7, &FD, buf)
+    ovf = load buf+0 as i32
+    q = call @printf(&FO4, r, p16, c1, c2, ovf)
+    !q
+    !r
+    !c1
+    !c2
+    !ro
+    !ovf
+    !p8
+    !p72
+    !p80
+    !p88
+    !p4
+    !p16
+    !p32
+    !buf
+    return 0
+|}) 0
+    "r=4 a=42 s=hi d=1.50 u=255 n=12\n\
+     r=5 a=-17 b=31 c=15 s=abc e=123\n\
+     eof=-1 fail=0 supp=1 v=6\n\
+     r=2 s=abc c=de ovf=-1\n";
+  expect_run "interp sscanf subset"
+    {|@extern sscanf(&str: ptr, &fmt: ptr, ...) -> i32
+@extern printf(&fmt: ptr, ...) -> i32
+@const IN1 = utf8:"42 hi 1.5 ff"
+@const F1 = utf8:"%d %s %lf %x%n"
+@const IN2 = utf8:"  -17 0x1f 017 abc123"
+@const F2 = utf8:"%d %i %i %[a-z]%d"
+@const IN3 = utf8:""
+@const IN4 = utf8:"x"
+@const FD = utf8:"%d"
+@const IN5 = utf8:"5 6 7"
+@const F5 = utf8:"%*d %d"
+@const IN6 = utf8:"abcdef"
+@const F6 = utf8:"%3s %2c"
+@const IN7 = utf8:"99999999999999999999"
+@const FO1 = utf8:"r=%d a=%d s=%s d=%.2f u=%u n=%d\n"
+@const FO2 = utf8:"r=%d a=%d b=%d c=%d s=%s e=%d\n"
+@const FO3 = utf8:"eof=%d fail=%d supp=%d v=%d\n"
+@const FO4 = utf8:"r=%d s=%s c=%c%c ovf=%d\n"
+@main() -> i32:
+L_E:
+    buf = alloc 128
+    p8 = ptr_add buf, 8
+    p72 = ptr_add buf, 72
+    p80 = ptr_add buf, 80
+    p88 = ptr_add buf, 88
+    r = call @sscanf(&IN1, &F1, buf, p8, p72, p80, p88)
+    a = load buf+0 as i32
+    d = load buf+72 as f64
+    u = load buf+80 as u32
+    n = load buf+88 as i32
+    q = call @printf(&FO1, r, a, p8, d, u, n)
+    !q
+    !r
+    !a
+    !d
+    !u
+    !n
+    p4 = ptr_add buf, 4
+    p16 = ptr_add buf, 16
+    r = call @sscanf(&IN2, &F2, buf, p4, p8, p16, p80)
+    a = load buf+0 as i32
+    b = load buf+4 as i32
+    c = load buf+8 as i32
+    e = load buf+80 as i32
+    q = call @printf(&FO2, r, a, b, c, p16, e)
+    !q
+    !r
+    !a
+    !b
+    !c
+    !e
+    eof = call @sscanf(&IN3, &FD, buf)
+    fail = call @sscanf(&IN4, &FD, buf)
+    supp = call @sscanf(&IN5, &F5, buf)
+    v = load buf+0 as i32
+    q = call @printf(&FO3, eof, fail, supp, v)
+    !q
+    !eof
+    !fail
+    !supp
+    !v
+    p32 = ptr_add buf, 32
+    r = call @sscanf(&IN6, &F6, p16, p32)
+    c1 = load buf+32 as u8
+    c2 = load buf+33 as u8
+    ro = call @sscanf(&IN7, &FD, buf)
+    ovf = load buf+0 as i32
+    q = call @printf(&FO4, r, p16, c1, c2, ovf)
+    !q
+    !r
+    !c1
+    !c2
+    !ro
+    !ovf
+    !p8
+    !p72
+    !p80
+    !p88
+    !p4
+    !p16
+    !p32
+    !buf
+    return 0
+|} 0
+    "r=4 a=42 s=hi d=1.50 u=255 n=12\n\
+     r=5 a=-17 b=31 c=15 s=abc e=123\n\
+     eof=-1 fail=0 supp=1 v=6\n\
+     r=2 s=abc c=de ovf=-1\n";
+  check "interp sscanf loud"
+    (let loud src =
+       try
+         ignore (run_str src);
+         false
+       with Interp.Runtime_error _ -> true
+     in
+     loud
+       "@extern sscanf(&str: ptr, &fmt: ptr, ...) -> i32\n\
+        @const IN = utf8:\"42\"\n\
+        @const F = utf8:\"%p\"\n\
+        @main() -> i32:\nL_E:\n    buf = alloc 16\n\
+        \    r = call @sscanf(&IN, &F, buf)\n\
+        \    !r\n    !buf\n    return 0\n"
+     && loud
+          "@extern sscanf(&str: ptr, &fmt: ptr, ...) -> i32\n\
+           @const IN = utf8:\"42\"\n\
+           @const F = utf8:\"%lc\"\n\
+           @main() -> i32:\nL_E:\n    buf = alloc 16\n\
+           \    r = call @sscanf(&IN, &F, buf)\n\
+           \    !r\n    !buf\n    return 0\n"
+     && loud
+          "@extern sscanf(str: ptr, &fmt: ptr, ...) -> i32\n\
+           @const F = utf8:\"%d\"\n\
+           @main() -> i32:\nL_E:\n    buf = alloc 16\n\
+           \    r = call @sscanf(0, &F, buf)\n\
+           \    !r\n    !buf\n    return 0\n"
+     && loud
+          "@extern sscanf(&str: ptr, &fmt: ptr, ...) -> i32\n\
+           @const IN = utf8:\"42\"\n\
+           @const F = utf8:\"%d\"\n\
+           @main() -> i32:\nL_E:\n    r = call @sscanf(&IN, &F, 0)\n\
+           \    !r\n    return 0\n"
+     && loud
+          "@extern sscanf(&str: ptr, &fmt: ptr, ...) -> i32\n\
+           @const IN = utf8:\"abcdef\"\n\
+           @const F = utf8:\"%s\"\n\
+           @main() -> i32:\nL_E:\n    buf = alloc 4\n\
+           \    r = call @sscanf(&IN, &F, buf)\n\
+           \    !r\n    !buf\n    return 0\n"
+     && loud
+          "@extern sscanf(&str: ptr, &fmt: ptr, ...) -> i32\n\
+           @const IN = utf8:\"42\"\n\
+           @const F = utf8:\"%y\"\n\
+           @main() -> i32:\nL_E:\n    buf = alloc 16\n\
+           \    r = call @sscanf(&IN, &F, buf)\n\
+           \    !r\n    !buf\n    return 0\n"
+     && loud
+          "@extern sscanf(&str: ptr, &fmt: ptr, ...) -> i32\n\
+           @const IN = utf8:\"42\"\n\
+           @const F = utf8:\"%\"\n\
+           @main() -> i32:\nL_E:\n    buf = alloc 16\n\
+           \    r = call @sscanf(&IN, &F, buf)\n\
+           \    !r\n    !buf\n    return 0\n");
   (* fd/parse_float mirror (abort-sentinel eval found 4 names
      outside the ruled stub families): fd_open/fd_read/fd_close
      constant 3/3/0 ignoring args, sa_parse_float trim +
