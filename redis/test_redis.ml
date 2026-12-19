@@ -3054,4 +3054,110 @@ check "move-acl-cat"
      | Resp.Array (Some xs) -> List.mem (Resp.Bulk (Some "move")) xs
      | _ -> false in
    mem "keyspace" && mem "write" && mem "fast" && not (mem "read"));
-check "bzpopmin-real" (ignore (Store.exec ["ZADD";"bzk";"1";"a";"2";"b"]); match Store.exec ["BZPOPMIN";"bzk";"0"] with Resp.Array (Some [Resp.Bulk (Some "bzk");Resp.Bulk (Some "a");_])->true|_->false);print_endline "redis tests OK"
+check "bzpopmin-real" (ignore (Store.exec ["ZADD";"bzk";"1";"a";"2";"b"]); match Store.exec ["BZPOPMIN";"bzk";"0"] with Resp.Array (Some [Resp.Bulk (Some "bzk");Resp.Bulk (Some "a");_])->true|_->false);check "bzpopmin-timeout0-blocks-until-data"
+  (ignore (Store.exec ["DEL"; "bz0min"]);
+   let result = ref (Resp.Error "pending") in
+   let t0 = Unix.gettimeofday () in
+   let th = Thread.create (fun () -> result := Store.exec ["BZPOPMIN"; "bz0min"; "0"]) () in
+   Unix.sleepf 0.25;
+   let still_blocked = !result = Resp.Error "pending" in
+   ignore (Store.exec ["ZADD"; "bz0min"; "3"; "m3"]);
+   Thread.join th;
+   still_blocked && Unix.gettimeofday () -. t0 >= 0.2
+   && (match !result with
+       | Resp.Array (Some [Resp.Bulk (Some "bz0min"); Resp.Bulk (Some "m3"); _]) -> true
+       | _ -> false));
+check "bzpopmax-timeout0-blocks-until-data"
+  (ignore (Store.exec ["DEL"; "bz0max"]);
+   let result = ref (Resp.Error "pending") in
+   let th = Thread.create (fun () -> result := Store.exec ["BZPOPMAX"; "bz0max"; "0"]) () in
+   Unix.sleepf 0.25;
+   let still_blocked = !result = Resp.Error "pending" in
+   ignore (Store.exec ["ZADD"; "bz0max"; "9"; "m9"]);
+   Thread.join th;
+   still_blocked
+   && (match !result with
+       | Resp.Array (Some [Resp.Bulk (Some "bz0max"); Resp.Bulk (Some "m9"); _]) -> true
+       | _ -> false));
+check "bzpopmin-timeout-positive-expires"
+  (ignore (Store.exec ["DEL"; "bzexp"]);
+   let t0 = Unix.gettimeofday () in
+   let r = Store.exec ["BZPOPMIN"; "bzexp"; "0.2"] in
+   let elapsed = Unix.gettimeofday () -. t0 in
+   r = Resp.Array None && elapsed >= 0.15 && elapsed < 2.0);
+check "bzpopmin-timeout-invalid"
+  (match Store.exec ["BZPOPMIN"; "bzexp"; "abc"] with Resp.Error _ -> true | _ -> false);
+check "bzpopmax-timeout-negative"
+  (match Store.exec ["BZPOPMAX"; "bzexp"; "-1"] with Resp.Error _ -> true | _ -> false);
+check "blpop-real" (ignore (Store.exec ["RPUSH";"blk";"a";"b"]); Store.exec ["BLPOP";"blk";"0"]=Resp.Array (Some [Resp.Bulk (Some "blk");Resp.Bulk (Some "a")]) && Store.exec ["BRPOP";"blk";"0"]=Resp.Array (Some [Resp.Bulk (Some "blk");Resp.Bulk (Some "b")]) && Store.exec ["EXISTS";"blk"]=Resp.Int 0L);
+check "blpop-multikey-order" (ignore (Store.exec ["DEL";"blk1";"blk2"]); ignore (Store.exec ["RPUSH";"blk2";"x"]); ignore (Store.exec ["RPUSH";"blk1";"y"]); Store.exec ["BLPOP";"blk1";"blk2";"0"]=Resp.Array (Some [Resp.Bulk (Some "blk1");Resp.Bulk (Some "y")]) && Store.exec ["BRPOP";"blk-missing";"blk2";"0"]=Resp.Array (Some [Resp.Bulk (Some "blk2");Resp.Bulk (Some "x")]));
+check "blpop-timeout0-blocks-until-data"
+  (ignore (Store.exec ["DEL"; "blk0"]);
+   let result = ref (Resp.Error "pending") in
+   let th = Thread.create (fun () -> result := Store.exec ["BLPOP"; "blk0"; "0"]) () in
+   Unix.sleepf 0.25;
+   let still_blocked = !result = Resp.Error "pending" in
+   ignore (Store.exec ["RPUSH"; "blk0"; "v0"]);
+   Thread.join th;
+   still_blocked && !result = Resp.Array (Some [Resp.Bulk (Some "blk0"); Resp.Bulk (Some "v0")]));
+check "brpop-timeout-positive-expires"
+  (ignore (Store.exec ["DEL"; "blkexp"]);
+   let t0 = Unix.gettimeofday () in
+   let r = Store.exec ["BRPOP"; "blkexp"; "0.2"] in
+   let elapsed = Unix.gettimeofday () -. t0 in
+   r = Resp.Array None && elapsed >= 0.15 && elapsed < 2.0);
+check "blpop-wrongtype" (ignore (Store.exec ["SET";"blkstr";"v"]); (match Store.exec ["BLPOP";"blkstr";"0"] with Resp.Error e -> String.length e >= 9 && String.sub e 0 9 = "WRONGTYPE" | _ -> false) && (match Store.exec ["BRPOP";"blk-missing2";"blkstr";"0"] with Resp.Error e -> String.length e >= 9 && String.sub e 0 9 = "WRONGTYPE" | _ -> false));
+check "blpop-timeout-invalid" (match Store.exec ["BLPOP";"blkexp";"abc"] with Resp.Error _ -> true | _ -> false);
+check "brpop-timeout-negative" (match Store.exec ["BRPOP";"blkexp";"-1"] with Resp.Error _ -> true | _ -> false);
+check "blpop-arity" (match Store.exec ["BLPOP";"0"] with Resp.Error _ -> true | _ -> false);
+check "blmove-real" (ignore (Store.exec ["RPUSH";"blms";"a";"b"]); Store.exec ["BLMOVE";"blms";"blmd";"LEFT";"RIGHT";"0"]=Resp.Bulk (Some "a") && Store.exec ["LRANGE";"blmd";"0";"-1"]=Resp.Array (Some [Resp.Bulk (Some "a")]));check "brpoplpush-real" (ignore (Store.exec ["RPUSH";"brs";"a";"b"]); Store.exec ["BRPOPLPUSH";"brs";"brd";"0"]=Resp.Bulk (Some "b"));check "blmpop-real" (ignore (Store.exec ["RPUSH";"blmk";"a";"b";"c"]); match Store.exec ["BLMPOP";"0";"1";"blmk";"LEFT";"COUNT";"2"] with Resp.Array (Some [Resp.Bulk (Some "blmk");Resp.Array (Some [_;_])])->true|_->false);check "blmpop-values" (Store.exec ["LRANGE";"blmk";"0";"-1"]=Resp.Array (Some [Resp.Bulk (Some "c")]) && ignore (Store.exec ["RPUSH";"blmk2";"x";"y";"z"]) = () && Store.exec ["BLMPOP";"0";"2";"blm-missing";"blmk2";"RIGHT";"COUNT";"2"]=Resp.Array (Some [Resp.Bulk (Some "blmk2");Resp.Array (Some [Resp.Bulk (Some "z");Resp.Bulk (Some "y")])]) && Store.exec ["LRANGE";"blmk2";"0";"-1"]=Resp.Array (Some [Resp.Bulk (Some "x")]));
+check "blmpop-timeout-nil" (Store.exec ["BLMPOP";"0.05";"1";"blm-empty";"LEFT"]=Resp.Array None);
+check "blmpop-wrongtype" (ignore (Store.exec ["SET";"blm-str";"v"]); (match Store.exec ["BLMPOP";"0";"1";"blm-str";"LEFT"] with Resp.Error e->String.length e>=9 && String.sub e 0 9="WRONGTYPE"|_->false));
+check "blmpop-errors" ((match Store.exec ["BLMPOP";"0";"1";"blmk";"MIDDLE"] with Resp.Error _->true|_->false) && (match Store.exec ["BLMPOP";"0";"1";"blmk";"LEFT";"COUNT";"0"] with Resp.Error _->true|_->false) && (match Store.exec ["BLMPOP";"-1";"1";"blmk";"LEFT"] with Resp.Error _->true|_->false) && Store.exec ["LRANGE";"blmk";"0";"-1"]=Resp.Array (Some [Resp.Bulk (Some "c")]));
+check "bzmpop-real" (ignore (Store.exec ["ZADD";"bzmk";"1";"a";"2";"b"]); match Store.exec ["BZMPOP";"0";"1";"bzmk";"MIN";"COUNT";"1"] with Resp.Array (Some [Resp.Bulk (Some "bzmk");Resp.Array (Some [Resp.Array (Some [Resp.Bulk (Some "a");_])])])->true|_->false);
+check "bzmpop-values-max" (ignore (Store.exec ["ZADD";"bzmk";"2";"b"]) = ()
+  && Store.exec ["ZRANGE";"bzmk";"0";"-1"] = Resp.Array (Some [Resp.Bulk (Some "b")])
+  && ignore (Store.exec ["ZADD";"bzmk2";"3";"x"]) = ()
+  && ignore (Store.exec ["ZADD";"bzmk2";"1";"y"]) = ()
+  && ignore (Store.exec ["ZADD";"bzmk2";"2";"z"]) = ()
+  && Store.exec ["BZMPOP";"0";"2";"bzm-missing";"bzmk2";"MAX";"COUNT";"2"]
+     = Resp.Array (Some [Resp.Bulk (Some "bzmk2");
+         Resp.Array (Some [Resp.Array (Some [Resp.Bulk (Some "x"); Resp.Bulk (Some "3")]);
+                           Resp.Array (Some [Resp.Bulk (Some "z"); Resp.Bulk (Some "2")])])]));
+check "bzmpop-values-drain" (Store.exec ["ZRANGE";"bzmk2";"0";"-1"] = Resp.Array (Some [Resp.Bulk (Some "y")])
+  && Store.exec ["BZMPOP";"0";"1";"bzmk2";"MIN"]
+     = Resp.Array (Some [Resp.Bulk (Some "bzmk2");
+         Resp.Array (Some [Resp.Array (Some [Resp.Bulk (Some "y"); Resp.Bulk (Some "1")])])])
+  && Store.exec ["EXISTS";"bzmk2"] = Resp.Int 0L);
+check "bzmpop-timeout-nil" (Store.exec ["BZMPOP";"0.05";"1";"bzm-empty";"MIN"] = Resp.Array None);
+check "bzmpop-wrongtype" (ignore (Store.exec ["SET";"bzm-str";"v"]);
+  (match Store.exec ["BZMPOP";"0";"1";"bzm-str";"MIN"] with
+   | Resp.Error e -> String.length e >= 9 && String.sub e 0 9 = "WRONGTYPE" | _ -> false)
+  && (match Store.exec ["BZMPOP";"0";"2";"bzm-missing";"bzm-str";"MAX"] with
+      | Resp.Error e -> String.length e >= 9 && String.sub e 0 9 = "WRONGTYPE" | _ -> false)
+  && Store.exec ["GET";"bzm-str"] = Resp.Bulk (Some "v"));
+check "bzmpop-errors" ((match Store.exec ["BZMPOP";"0";"1";"bzmk";"MIDDLE"] with Resp.Error _ -> true | _ -> false)
+  && (match Store.exec ["BZMPOP";"0";"1";"bzmk";"MIN";"COUNT";"0"] with Resp.Error _ -> true | _ -> false)
+  && (match Store.exec ["BZMPOP";"-1";"1";"bzmk";"MIN"] with Resp.Error _ -> true | _ -> false)
+  && (match Store.exec ["BZMPOP";"0";"0";"MIN"] with Resp.Error _ -> true | _ -> false)
+  && Store.exec ["ZRANGE";"bzmk";"0";"-1"] = Resp.Array (Some [Resp.Bulk (Some "b")]));
+check "bzmpop-command-table"
+  ((match Store.exec ["COMMAND";"INFO";"bzmpop"] with
+    | Resp.Array (Some [Resp.Array (Some [Resp.Bulk (Some "bzmpop");
+        Resp.Int (-5L); Resp.Array (Some flags); Resp.Int 0L; Resp.Int 0L;
+        Resp.Int 0L; Resp.Array (Some cats); _; _; _])]) ->
+      List.mem (Resp.Bulk (Some "write")) flags
+      && List.mem (Resp.Bulk (Some "@write")) cats
+      && List.mem (Resp.Bulk (Some "@slow")) cats
+      && List.mem (Resp.Bulk (Some "@sorted-set")) cats
+    | _ -> false)
+   && Store.exec ["COMMAND";"GETKEYS";"BZMPOP";"0";"2";"k1";"k2";"MIN"]
+      = Resp.Array (Some [Resp.Bulk (Some "k1"); Resp.Bulk (Some "k2")])
+   && (let members cat = match Store.exec ["ACL";"CAT";cat] with
+         | Resp.Array (Some l) ->
+           List.filter_map (function Resp.Bulk (Some x) -> Some x | _ -> None) l
+         | _ -> [] in
+       List.for_all (fun cat -> List.mem "bzmpop" (members cat))
+         ["write"; "sortedset"; "blocking"; "slow"]
+       && not (List.mem "bzmpop" (members "read"))));
+check "zadd-multi" (Store.exec ["ZADD";"zam";"1";"a";"2";"b";"3";"c"]=Resp.Int 3L && Store.exec ["ZCARD";"zam"]=Resp.Int 3L && Store.exec ["ZADD";"zam";"NX";"9";"a";"4";"d"]=Resp.Int 1L && Store.exec ["ZSCORE";"zam";"a"]=Resp.Bulk (Some "1"));print_endline "redis tests OK"
