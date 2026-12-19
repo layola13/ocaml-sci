@@ -591,6 +591,13 @@ let build_layout (m : module_) : layout =
         [ Ptr; Ptr; U64 ], Void -> true
       | "sa_fmt_bool_into", [ I64; Ptr; U64; Ptr ], (I32 | I64) ->
           true
+      (* unit 105c: encoding pure loops (host 644-1796
+         ns/iter at 48-64B in unit 105a) *)
+      | ( "sa_b64dec" | "sa_b64dec_simd" | "sa_hexdec"
+        | "sa_hexdec_simd" | "sa_esc_html" ),
+        [ Ptr; U64; Ptr ], (I32 | I64) -> true
+      | ( "sa_base64url_encode" | "sa_base64url_decode" ),
+        [ Ptr; U64; Ptr; U64; Ptr ], (I32 | I64) -> true
       | _ -> false
   in
   let (intrinsics, externs) =
@@ -5572,6 +5579,50 @@ let emit_intrinsic_body (func_index : (string, int) Hashtbl.t)
     get ptr_loc; op 0xa7; k 0;
     op 0x37; uleb_int b 3; uleb_int b 0
   in
+  (* unit 105c helpers *)
+  let store_byte base idx val_loc =
+    get base; get idx; op 0x7c; op 0xa7 (* wrap *);
+    get val_loc; op 0xa7;
+    op 0x3a (* store8 *); uleb_int b 0; uleb_int b 0
+  in
+  let range_if c lo hi body =
+    get c; k lo; op 0x59 (* ge_s *);
+    get c; k hi; op 0x57 (* le_s *);
+    op 0x71 (* i32.and *); if_ (); body (); end_ ()
+  in
+  (* dst = base64 value of byte c, or -1; url selects the
+     -_ alphabet instead of +/ *)
+  let b64_val c dst url =
+    k (-1); set dst;
+    range_if c 65 90 (fun () -> get c; k 65; op 0x7d; set dst);
+    range_if c 97 122 (fun () -> get c; k 71; op 0x7d; set dst);
+    range_if c 48 57 (fun () -> get c; k 4; op 0x7c; set dst);
+    if url then begin
+      get c; k 45; op 0x51; if_ (); k 62; set dst; end_ ();
+      get c; k 95; op 0x51; if_ (); k 63; set dst; end_ ()
+    end else begin
+      get c; k 43; op 0x51; if_ (); k 62; set dst; end_ ();
+      get c; k 47; op 0x51; if_ (); k 63; set dst; end_ ()
+    end
+  in
+  (* dst = base64url table char for value v in 0..63 *)
+  let b64url_char v dst =
+    k 95; set dst;
+    get v; k 62; op 0x51; if_ (); k 45; set dst; end_ ();
+    get v; k 62; op 0x53 (* lt_s *); if_ ();
+    get v; k 4; op 0x7d; set dst; end_ ();
+    get v; k 52; op 0x53; if_ ();
+    get v; k 71; op 0x7c; set dst; end_ ();
+    get v; k 26; op 0x53; if_ ();
+    get v; k 65; op 0x7c; set dst; end_ ()
+  in
+  (* if len > 0 and out span exceeds memory then fail *)
+  let check_out out len mem fail =
+    get len; k 0; op 0x55 (* gt_s *); if_ ();
+    get out; get mem; get len; op 0x7d; op 0x56 (* gt_u *);
+    if_ (); fail (); end_ ();
+    end_ ()
+  in
   (match s.fname with
    | "sa_host_is_bun" -> locals 0; k 0
    | "sa_io_stdin" -> locals 0; k 1
@@ -6149,6 +6200,359 @@ let emit_intrinsic_body (func_index : (string, int) Hashtbl.t)
        end_ ();
        store_i64 3 9; store_i64 4 10;
        k 0
+   | "sa_b64dec" | "sa_b64dec_simd" ->
+       (* unit 105c: params data=0 len=1 out=2;
+          locals n=3 i=4 acc=5 nch=6 count=7 v=8 c=9 mem=10
+                 stop=11 w=12 tmp=13 fits=14.
+          Mirrors host: stops at first non-alphabet incl
+          '=', partial group 2->1B 3->2B 1->0B; null out
+          count only; len<=0 empty; null/bad data ptr
+          len>0 throws (trap); OOB out traps, no partial.
+          Single-pass write when out holds the max output;
+          exact two-pass otherwise. *)
+       locals 12;
+       as_i63 3 1; set_mem 10;
+       get 3; k 0; op 0x57 (* le_s *); if_ (); ret_const 0; end_ ();
+       get 0; op 0x50 (* eqz *); if_ ();
+       op 0x00 (* unreachable *); end_ ();
+       check_span 0 3 10 (fun () -> op 0x00);
+       let decode_write () =
+         k 0; set 4; k 0; set 5; k 0; set 6; k 0; set 12;
+         block_ (); loop_ ();
+         get 4; get 11; op 0x59 (* ge_s *); br_if 1;
+         load_byte 0 4; set 9;
+         b64_val 9 8 false;
+         get 8; k 0; op 0x53 (* lt_s *); br_if 1;
+         get 5; k 6; op 0x86 (* shl *); get 8; op 0x84; set 5;
+         get 6; k 1; op 0x7c; set 6;
+         get 6; k 4; op 0x51; if_ ();
+         get 5; k 16; op 0x88 (* shr_u *); set 13;
+         store_byte 2 12 13;
+         get 12; k 1; op 0x7c; set 12;
+         get 5; k 8; op 0x88; set 13;
+         store_byte 2 12 13;
+         get 12; k 1; op 0x7c; set 12;
+         store_byte 2 12 5;
+         get 12; k 1; op 0x7c; set 12;
+         k 0; set 5; k 0; set 6; end_ ();
+         get 4; k 1; op 0x7c; set 4;
+         br 0; end_ (); end_ ();
+         get 12; set 7;
+         get 6; k 2; op 0x51; if_ ();
+         get 5; k 4; op 0x88; set 13;
+         store_byte 2 12 13;
+         get 7; k 1; op 0x7c; set 7; end_ ();
+         get 6; k 3; op 0x51; if_ ();
+         get 5; k 10; op 0x88; set 13;
+         store_byte 2 12 13;
+         get 12; k 1; op 0x7c; set 12;
+         get 5; k 2; op 0x88; set 13;
+         store_byte 2 12 13;
+         get 7; k 2; op 0x7c; set 7; end_ ()
+       in
+       (* fits = out <> 0 and out + 3*ceil(n/4) <= mem *)
+       k 0; set 14;
+       get 2; op 0x50; op 0x45 (* i32.eqz *); if_ ();
+       get 3; k 3; op 0x7c; k 4; op 0x80 (* div_u *);
+       k 3; op 0x7e; set 13;
+       get 13; get 10; op 0x58 (* le_u *); if_ ();
+       get 2; get 10; get 13; op 0x7d; op 0x58; if_ ();
+       k 1; set 14; end_ (); end_ (); end_ ();
+       get 14; op 0x50; op 0x45 (* i32.eqz *); if_ ();
+       get 3; set 11;
+       decode_write ();
+       ret_local 7;
+       end_ ();
+       k 0; set 4; k 0; set 6; k 0; set 7; get 3; set 11;
+       block_ (); loop_ ();
+       get 4; get 3; op 0x59; br_if 1;
+       load_byte 0 4; set 9;
+       b64_val 9 8 false;
+       get 8; k 0; op 0x53; if_ ();
+       get 4; set 11; br 2; end_ ();
+       get 6; k 1; op 0x7c; set 6;
+       get 6; k 4; op 0x51; if_ ();
+       get 7; k 3; op 0x7c; set 7; k 0; set 6; end_ ();
+       get 4; k 1; op 0x7c; set 4;
+       br 0; end_ (); end_ ();
+       get 6; k 2; op 0x51; if_ ();
+       get 7; k 1; op 0x7c; set 7; end_ ();
+       get 6; k 3; op 0x51; if_ ();
+       get 7; k 2; op 0x7c; set 7; end_ ();
+       get 2; op 0x50; if_ (); ret_local 7; end_ ();
+       check_out 2 7 10 (fun () -> op 0x00);
+       decode_write ();
+       get 7
+   | "sa_hexdec" | "sa_hexdec_simd" ->
+       (* unit 105c: params data=0 len=1 out=2;
+          locals n=3 i=4 count=5 hi=6 lo=7 mem=8 c=9 w=10
+                 fits=11.
+          Try shape: len<=0 -> 0; len>0 null data/out -> 0;
+          pairs until invalid nibble or odd tail; any span
+          fault -> 0 with nothing written.  Single-pass
+          when out holds n/2 bytes. *)
+       locals 9;
+       as_i63 3 1; set_mem 8;
+       get 3; k 0; op 0x57 (* le_s *); if_ (); ret_const 0; end_ ();
+       get 0; op 0x50; if_ (); ret_const 0; end_ ();
+       get 2; op 0x50; if_ (); ret_const 0; end_ ();
+       check_span 0 3 8 (fun () -> ret_const 0);
+       let nib c dst =
+         k (-1); set dst;
+         range_if c 48 57 (fun () -> get c; k 48; op 0x7d; set dst);
+         range_if c 97 102 (fun () -> get c; k 87; op 0x7d; set dst);
+         range_if c 65 70 (fun () -> get c; k 55; op 0x7d; set dst)
+       in
+       let pair_loop write =
+         k 0; set 4; k 0; set 5;
+         block_ (); loop_ ();
+         get 4; k 2; op 0x7c; get 3; op 0x55 (* gt_s *); br_if 1;
+         load_byte 0 4; set 9; nib 9 6;
+         get 4; k 1; op 0x7c; set 10;
+         load_byte 0 10; set 9; nib 9 7;
+         get 6; k 0; op 0x53; get 7; k 0; op 0x53;
+         op 0x72 (* i32.or *); br_if 1;
+         if write then begin
+           get 6; k 4; op 0x86; get 7; op 0x84; set 6;
+           store_byte 2 5 6
+         end;
+         get 5; k 1; op 0x7c; set 5;
+         get 4; k 2; op 0x7c; set 4;
+         br 0; end_ (); end_ ()
+       in
+       k 0; set 11;
+       get 3; k 2; op 0x80 (* div_u *); set 10;
+       get 10; get 8; op 0x58 (* le_u *); if_ ();
+       get 2; get 8; get 10; op 0x7d; op 0x58; if_ ();
+       k 1; set 11; end_ (); end_ ();
+       get 11; op 0x50; op 0x45 (* i32.eqz *); if_ ();
+       pair_loop true;
+       ret_local 5;
+       end_ ();
+       pair_loop false;
+       check_out 2 5 8 (fun () -> ret_const 0);
+       pair_loop true;
+       get 5
+   | "sa_esc_html" ->
+       (* unit 105c: params data=0 len=1 out=2;
+          locals n=3 i=4 olen=5 w=6 c=7 mem=8 k=9 word=10
+                 elen=11 tmp=12 fits=13.
+          Try shape like hexdec; escapes five chars as
+          &lt; &gt; &amp; &quot; &#39;.  Single-pass when
+          out holds 6n bytes. *)
+       locals 11;
+       as_i63 3 1; set_mem 8;
+       get 3; k 0; op 0x57; if_ (); ret_const 0; end_ ();
+       get 0; op 0x50; if_ (); ret_const 0; end_ ();
+       get 2; op 0x50; if_ (); ret_const 0; end_ ();
+       check_span 0 3 8 (fun () -> ret_const 0);
+       let esc c =
+         k 0; set 11;
+         get c; k 60; op 0x51; if_ ();
+         k64 0x3b746c26L; set 10; k 4; set 11; end_ ();
+         get c; k 62; op 0x51; if_ ();
+         k64 0x3b746726L; set 10; k 4; set 11; end_ ();
+         get c; k 38; op 0x51; if_ ();
+         k64 0x3b706d6126L; set 10; k 5; set 11; end_ ();
+         get c; k 34; op 0x51; if_ ();
+         k64 0x3b746f757126L; set 10; k 6; set 11; end_ ();
+         get c; k 39; op 0x51; if_ ();
+         k64 0x3b39332326L; set 10; k 5; set 11; end_ ()
+       in
+       let write_loop () =
+         k 0; set 4; k 0; set 6;
+         block_ (); loop_ ();
+         get 4; get 3; op 0x59; br_if 1;
+         load_byte 0 4; set 7; esc 7;
+         get 11; op 0x50; if_ ();
+         store_byte 2 6 7;
+         get 6; k 1; op 0x7c; set 6;
+         else_ ();
+         k 0; set 9;
+         block_ (); loop_ ();
+         get 9; get 11; op 0x59; br_if 1;
+         get 10; get 9; k 3; op 0x86; op 0x88; set 12;
+         store_byte 2 6 12;
+         get 6; k 1; op 0x7c; set 6;
+         get 9; k 1; op 0x7c; set 9;
+         br 0; end_ (); end_ ();
+         end_ ();
+         get 4; k 1; op 0x7c; set 4;
+         br 0; end_ (); end_ ()
+       in
+       k 0; set 13;
+       get 3; k 6; op 0x7e; set 12;
+       get 12; get 8; op 0x58 (* le_u *); if_ ();
+       get 2; get 8; get 12; op 0x7d; op 0x58; if_ ();
+       k 1; set 13; end_ (); end_ ();
+       get 13; op 0x50; op 0x45 (* i32.eqz *); if_ ();
+       write_loop ();
+       ret_local 6;
+       end_ ();
+       k 0; set 4; k 0; set 5;
+       block_ (); loop_ ();
+       get 4; get 3; op 0x59; br_if 1;
+       load_byte 0 4; set 7; esc 7;
+       get 11; op 0x50; if_ ();
+       get 5; k 1; op 0x7c; set 5;
+       else_ (); get 5; get 11; op 0x7c; set 5; end_ ();
+       get 4; k 1; op 0x7c; set 4;
+       br 0; end_ (); end_ ();
+       check_out 2 5 8 (fun () -> ret_const 0);
+       write_loop ();
+       get 5
+   | "sa_base64url_encode" ->
+       (* unit 105c: params data=0 dlen=1 out=2 cap=3
+          outlen=4; locals n=5 i=6 enc=7 rem=8 b0=9 b1=10
+          b2=11 mem=12 v=13 w=14 tmp=15.
+          Order mirrors host: n<0/null data -> 1, outlen
+          null -> 1, data span fault -> 1 (outlen
+          untouched), store enc, enc >u cap -> 9, out
+          null -> 1, out span fault -> 1. *)
+       locals 11;
+       as_i63 5 1; set_mem 12;
+       get 5; k 0; op 0x53 (* lt_s *); if_ (); ret_const 1; end_ ();
+       get 5; k 0; op 0x55; get 0; op 0x50; op 0x71;
+       if_ (); ret_const 1; end_ ();
+       get 4; op 0x50; if_ (); ret_const 1; end_ ();
+       check_span 0 5 12 (fun () -> ret_const 1);
+       get 5; k 3; op 0x80 (* div_u *); k 4; op 0x7e; set 7;
+       get 5; k 3; op 0x82 (* rem_u *); set 8;
+       get 8; k 1; op 0x51; if_ ();
+       get 7; k 2; op 0x7c; set 7; end_ ();
+       get 8; k 2; op 0x51; if_ ();
+       get 7; k 3; op 0x7c; set 7; end_ ();
+       get 4; op 0xa7; get 7;
+       op 0x37; uleb_int b 3; uleb_int b 0;
+       get 7; get 3; op 0x56 (* gt_u *); if_ (); ret_const 9; end_ ();
+       get 2; op 0x50; if_ (); ret_const 1; end_ ();
+       check_out 2 7 12 (fun () -> ret_const 1);
+       k 0; set 6; k 0; set 14;
+       block_ (); loop_ ();
+       get 6; get 5; op 0x59; br_if 1;
+       get 5; get 6; op 0x7d; set 8;
+       load_byte 0 6; set 9;
+       k 0; set 10; k 0; set 11;
+       get 8; k 1; op 0x55; if_ ();
+       get 6; k 1; op 0x7c; set 15;
+       load_byte 0 15; set 10; end_ ();
+       get 8; k 2; op 0x55; if_ ();
+       get 6; k 2; op 0x7c; set 15;
+       load_byte 0 15; set 11; end_ ();
+       get 9; k 2; op 0x88; set 13; b64url_char 13 15;
+       store_byte 2 14 15;
+       get 14; k 1; op 0x7c; set 14;
+       get 9; k 3; op 0x83; k 4; op 0x86;
+       get 10; k 4; op 0x88; op 0x84; set 13; b64url_char 13 15;
+       store_byte 2 14 15;
+       get 14; k 1; op 0x7c; set 14;
+       get 8; k 1; op 0x55; if_ ();
+       get 10; k 15; op 0x83; k 2; op 0x86;
+       get 11; k 6; op 0x88; op 0x84; set 13; b64url_char 13 15;
+       store_byte 2 14 15;
+       get 14; k 1; op 0x7c; set 14; end_ ();
+       get 8; k 2; op 0x55; if_ ();
+       get 11; k 63; op 0x83; set 13; b64url_char 13 15;
+       store_byte 2 14 15;
+       get 14; k 1; op 0x7c; set 14; end_ ();
+       get 6; k 3; op 0x7c; set 6;
+       br 0; end_ (); end_ ();
+       k 0
+   | "sa_base64url_decode" ->
+       (* unit 105c: params data=0 dlen=1 out=2 cap=3
+          outlen=4; locals n=5 end_=6 need=7 i=8 bad=9
+          prefix=10 mem=11 v0=12 v1=13 v2=14 v3=15 take=16
+          w=17 c=18 tmp=19.
+          Order mirrors host: n<0/null data -> 1, span
+          fault -> 1, strip trailing '=', outlen null ->
+          1, len%4=1 -> 1 (outlen untouched), store need,
+          need >u cap -> 9, out null -> 1, bad group ->
+          valid prefix written then 1; out span fault ->
+          1 with nothing written. *)
+       locals 15;
+       as_i63 5 1; set_mem 11;
+       get 5; k 0; op 0x53; if_ (); ret_const 1; end_ ();
+       get 5; k 0; op 0x55; get 0; op 0x50; op 0x71;
+       if_ (); ret_const 1; end_ ();
+       check_span 0 5 11 (fun () -> ret_const 1);
+       get 5; set 6;
+       block_ (); loop_ ();
+       get 6; k 0; op 0x57 (* le_s *); br_if 1;
+       get 6; k 1; op 0x7d; set 19;
+       load_byte 0 19; set 18;
+       get 18; k 61; op 0x52 (* ne *); br_if 1;
+       get 6; k 1; op 0x7d; set 6;
+       br 0; end_ (); end_ ();
+       get 4; op 0x50; if_ (); ret_const 1; end_ ();
+       get 6; k 4; op 0x82 (* rem_u *); k 1; op 0x51;
+       if_ (); ret_const 1; end_ ();
+       get 6; k 4; op 0x80; k 3; op 0x7e; set 7;
+       get 6; k 4; op 0x82; k 2; op 0x51; if_ ();
+       get 7; k 1; op 0x7c; set 7; end_ ();
+       get 6; k 4; op 0x82; k 3; op 0x51; if_ ();
+       get 7; k 2; op 0x7c; set 7; end_ ();
+       get 4; op 0xa7; get 7;
+       op 0x37; uleb_int b 3; uleb_int b 0;
+       get 7; get 3; op 0x56; if_ (); ret_const 9; end_ ();
+       get 2; op 0x50; if_ (); ret_const 1; end_ ();
+       (* pass 1: find bad group, prefix = bytes before it *)
+       k 0; set 8; k 0; set 9; get 7; set 10;
+       block_ (); loop_ ();
+       get 8; get 6; op 0x59; br_if 1;
+       get 6; get 8; op 0x7d; set 16;
+       get 16; k 4; op 0x55; if_ (); k 4; set 16; end_ ();
+       load_byte 0 8; set 18; b64_val 18 12 true;
+       get 8; k 1; op 0x7c; set 19;
+       load_byte 0 19; set 18; b64_val 18 13 true;
+       k 0; set 14; k 0; set 15;
+       get 16; k 2; op 0x55; if_ ();
+       get 8; k 2; op 0x7c; set 19;
+       load_byte 0 19; set 18; b64_val 18 14 true; end_ ();
+       get 16; k 3; op 0x55; if_ ();
+       get 8; k 3; op 0x7c; set 19;
+       load_byte 0 19; set 18; b64_val 18 15 true; end_ ();
+       get 12; k 0; op 0x53; get 13; k 0; op 0x53; op 0x72;
+       get 16; k 2; op 0x55; get 14; k 0; op 0x53; op 0x71;
+       op 0x72;
+       get 16; k 3; op 0x55; get 15; k 0; op 0x53; op 0x71;
+       op 0x72;
+       if_ ();
+       k 1; set 9;
+       get 8; k 4; op 0x80; k 3; op 0x7e; set 10;
+       br 2; end_ ();
+       get 8; k 4; op 0x7c; set 8;
+       br 0; end_ (); end_ ();
+       check_out 2 10 11 (fun () -> ret_const 1);
+       (* pass 2: write prefix groups *)
+       k 0; set 8; k 0; set 17;
+       block_ (); loop_ ();
+       get 17; get 10; op 0x59; br_if 1;
+       load_byte 0 8; set 18; b64_val 18 12 true;
+       get 8; k 1; op 0x7c; set 19;
+       load_byte 0 19; set 18; b64_val 18 13 true;
+       k 0; set 14; k 0; set 15;
+       get 6; get 8; op 0x7d; set 16;
+       get 16; k 2; op 0x55; if_ ();
+       get 8; k 2; op 0x7c; set 19;
+       load_byte 0 19; set 18; b64_val 18 14 true; end_ ();
+       get 16; k 3; op 0x55; if_ ();
+       get 8; k 3; op 0x7c; set 19;
+       load_byte 0 19; set 18; b64_val 18 15 true; end_ ();
+       get 12; k 2; op 0x86; get 13; k 4; op 0x88; op 0x84;
+       set 19; store_byte 2 17 19;
+       get 17; k 1; op 0x7c; set 17;
+       get 17; get 10; op 0x53 (* lt_s *); if_ ();
+       get 13; k 15; op 0x83; k 4; op 0x86;
+       get 14; k 2; op 0x88; op 0x84; set 19;
+       store_byte 2 17 19;
+       get 17; k 1; op 0x7c; set 17; end_ ();
+       get 17; get 10; op 0x53; if_ ();
+       get 14; k 3; op 0x83; k 6; op 0x86; get 15; op 0x84;
+       set 19; store_byte 2 17 19;
+       get 17; k 1; op 0x7c; set 17; end_ ();
+       get 8; k 4; op 0x7c; set 8;
+       br 0; end_ (); end_ ();
+       get 9
    | "sa_mem_copy" | "sa_mem_copy_nonoverlapping" ->
        (* unit 105b: params dst=0 src=1 count=2; local n=3.
           Mirrors host: count i63, <=0 no-op even null ptrs;
