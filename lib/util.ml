@@ -7,43 +7,42 @@
    These preserve element order and left-to-right evaluation. *)
 let map f xs = List.rev (List.rev_map f xs)
 
-let mapi f xs =
-  let rec go i acc = function
-    | [] -> List.rev acc
-    | x :: r -> go (i + 1) (f i x :: acc) r
-  in
-  go 0 [] xs
+(* unit 142: traversals at top level (was a [go] closure
+   capturing [f]/[p] allocated on every call) *)
+let rec mapi_loop f i acc = function
+  | [] -> List.rev acc
+  | x :: r -> mapi_loop f (i + 1) (f i x :: acc) r
 
-let filter p xs =
-  let rec go acc = function
-    | [] -> List.rev acc
-    | x :: r -> go (if p x then x :: acc else acc) r
-  in
-  go [] xs
+let mapi f xs = mapi_loop f 0 [] xs
 
-let filter_map f xs =
-  let rec go acc = function
-    | [] -> List.rev acc
-    | x :: r ->
-        (match f x with Some y -> go (y :: acc) r | None -> go acc r)
-  in
-  go [] xs
+let rec filter_loop p acc = function
+  | [] -> List.rev acc
+  | x :: r -> filter_loop p (if p x then x :: acc else acc) r
 
-let concat_map f xs =
-  let rec go acc = function
-    | [] -> List.rev acc
-    | x :: r -> go (List.rev_append (f x) acc) r
-  in
-  go [] xs
+let filter p xs = filter_loop p [] xs
 
-let map2 f xs ys =
-  let rec go acc xs ys =
-    match (xs, ys) with
-    | [], [] -> List.rev acc
-    | x :: xr, y :: yr -> go (f x y :: acc) xr yr
-    | _ -> invalid_arg "Util.map2"
-  in
-  go [] xs ys
+let rec filter_map_loop f acc = function
+  | [] -> List.rev acc
+  | x :: r ->
+      (match f x with
+       | Some y -> filter_map_loop f (y :: acc) r
+       | None -> filter_map_loop f acc r)
+
+let filter_map f xs = filter_map_loop f [] xs
+
+let rec concat_map_loop f acc = function
+  | [] -> List.rev acc
+  | x :: r -> concat_map_loop f (List.rev_append (f x) acc) r
+
+let concat_map f xs = concat_map_loop f [] xs
+
+let rec map2_loop f acc xs ys =
+  match (xs, ys) with
+  | [], [] -> List.rev acc
+  | x :: xr, y :: yr -> map2_loop f (f x y :: acc) xr yr
+  | _ -> invalid_arg "Util.map2"
+
+let map2 f xs ys = map2_loop f [] xs ys
 
 let append xs ys = List.rev_append (List.rev xs) ys
 
@@ -104,34 +103,38 @@ let rec sw_loop s n i acc =
 
 let split_ws s = sw_loop s (String.length s) 0 []
 
+(* unit 142: top-level scans (was nested go/eq closures
+   allocated on every call) *)
+let rec ct_eq s sub i m j =
+  j >= m || (s.[i + j] = sub.[j] && ct_eq s sub i m (j + 1))
+
+let rec ct_go s sub n m i =
+  if i + m > n then false
+  else if ct_eq s sub i m 0 then true
+  else ct_go s sub n m (i + 1)
+
 let contains s sub =
   let n = String.length s and m = String.length sub in
-  let rec go i =
-    if i + m > n then false
-    else begin
-      let rec eq j = j >= m || (s.[i + j] = sub.[j] && eq (j + 1)) in
-      if eq 0 then true else go (i + 1)
-    end
-  in
-  if m = 0 then true else go 0
+  if m = 0 then true else ct_go s sub n m 0
 
 (* Split [s] at the first occurrence of [sep] (a single char that is
    not inside double quotes); returns (before, Some after) or (s, None). *)
+(* unit 142: state-passing scan (was two refs + a go closure
+   per call; branch order verbatim) *)
+let rec soq_loop s sep n i in_q esc =
+  if i >= n then (s, None)
+  else begin
+    let c = s.[i] in
+    if esc then soq_loop s sep n (i + 1) in_q false
+    else if c = '\\' && in_q then soq_loop s sep n (i + 1) in_q true
+    else if c = '"' then soq_loop s sep n (i + 1) (not in_q) esc
+    else if c = sep && not in_q then
+      (String.sub s 0 i, Some (String.sub s (i + 1) (n - i - 1)))
+    else soq_loop s sep n (i + 1) in_q esc
+  end
+
 let split_once_outside_quotes s sep =
-  let n = String.length s in
-  let in_q = ref false and esc = ref false in
-  let rec go i =
-    if i >= n then (s, None)
-    else
-      let c = s.[i] in
-      if !esc then begin esc := false; go (i + 1) end
-      else if c = '\\' && !in_q then begin esc := true; go (i + 1) end
-      else if c = '"' then begin in_q := not !in_q; go (i + 1) end
-      else if c = sep && not !in_q then
-        (String.sub s 0 i, Some (String.sub s (i + 1) (n - i - 1)))
-      else go (i + 1)
-  in
-  go 0
+  soq_loop s sep (String.length s) 0 false false
 
 (* Split on [sep] at paren depth 0 and outside quotes (for call args
    and parameter lists; nominal types contain parens). *)
@@ -160,24 +163,25 @@ let rec stl_loop s sep n start i depth in_q esc acc =
 let split_top_level s sep =
   stl_loop s sep (String.length s) 0 0 0 false false []
 
+(* unit 142: state-passing scan (was two refs + a go closure
+   per gated call; branch order verbatim) *)
+let rec sc_loop line n i in_q esc =
+  if i >= n then line
+  else begin
+    let c = line.[i] in
+    if esc then sc_loop line n (i + 1) in_q false
+    else if c = '\\' && in_q then sc_loop line n (i + 1) in_q true
+    else if c = '"' then sc_loop line n (i + 1) (not in_q) esc
+    else if not in_q && c = '/' && i + 1 < n && line.[i + 1] = '/' then
+      String.sub line 0 i
+    else sc_loop line n (i + 1) in_q esc
+  end
+
 let strip_comment line =
   if String.index_opt line '/' = None then line
   else
   (* [#def] values and string literals may contain //; scan aware of quotes. *)
-  let n = String.length line in
-  let in_q = ref false and esc = ref false in
-  let rec go i =
-    if i >= n then line
-    else
-      let c = line.[i] in
-      if !esc then begin esc := false; go (i + 1) end
-      else if c = '\\' && !in_q then begin esc := true; go (i + 1) end
-      else if c = '"' then begin in_q := not !in_q; go (i + 1) end
-      else if not !in_q && c = '/' && i + 1 < n && line.[i + 1] = '/' then
-        String.sub line 0 i
-      else go (i + 1)
-  in
-  go 0
+  sc_loop line (String.length line) 0 false false
 
 (* String.trim semantics, but returns [s] itself when nothing to trim
    (the common case for already-trimmed pipeline text).
@@ -203,16 +207,20 @@ let trim s =
     if i = 0 && j = n - 1 then s else String.sub s i (j - i + 1)
   end
 
-let drop n xs =
-  let rec go n xs = if n <= 0 then xs else match xs with [] -> [] | _ :: r -> go (n - 1) r in
-  go n xs
+(* unit 142: top-level scans (was a go closure per call) *)
+let rec drop_loop n xs =
+  if n <= 0 then xs
+  else match xs with [] -> [] | _ :: r -> drop_loop (n - 1) r
 
-let take n xs =
-  let rec go n acc xs =
-    if n <= 0 then List.rev acc
-    else match xs with [] -> List.rev acc | x :: r -> go (n - 1) (x :: acc) r
-  in
-  go n [] xs
+let drop n xs = drop_loop n xs
+
+let rec take_loop n acc xs =
+  if n <= 0 then List.rev acc
+  else match xs with
+    | [] -> List.rev acc
+    | x :: r -> take_loop (n - 1) (x :: acc) r
+
+let take n xs = take_loop n [] xs
 
 let is_ident_start c =
   (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c = '_'
