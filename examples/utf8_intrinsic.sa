@@ -1,0 +1,189 @@
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_fmt_i64_into(v: i64, base: i64, out: ptr, cap: u64, lenp: ptr) -> i32
+@extern sa_str_utf8_validate(p: ptr, len: u64) -> i32
+@extern sa_str_utf8_char_count(p: ptr, len: u64) -> u64
+@extern sa_str_utf8_char_at(p: ptr, len: u64, cidx: u64, out: ptr) -> i32
+@extern sa_str_utf8_char_at_byte(p: ptr, len: u64, bidx: u64, out_cp: ptr, out_w: ptr) -> i32
+@extern sa_str_utf8_lossy_next(p: ptr, len: u64, bidx: u64, out_cp: ptr, out_w: ptr) -> i32
+@extern sa_str_utf8_char_range_at(p: ptr, len: u64, cidx: u64, out_start: ptr, out_w: ptr) -> i32
+@const NL = utf8:"\n"
+@const SP = utf8:" "
+@show(v: i64, &buf: ptr, lenp: ptr) -> i64:
+L_ENTRY:
+    st = call @sa_fmt_i64_into(v, 10, buf, 32, lenp)
+    !st
+    n = load lenp+0 as i64
+    call @sa_print_bytes(&buf, n)
+    !n
+    call @sa_print_bytes(&SP, 1)
+    return 0
+@main() -> i32:
+L_ENTRY:
+    buf = alloc 64
+    lenp = alloc 8
+    s = alloc 64
+    out = alloc 8
+    outw = alloc 8
+    neg1 = sub 0, 1
+    nullp = 0 as ptr
+    store s+0, 97 as u8
+    store s+1, 195 as u8
+    store s+2, 169 as u8
+    store s+3, 228 as u8
+    store s+4, 184 as u8
+    store s+5, 173 as u8
+    store s+6, 240 as u8
+    store s+7, 159 as u8
+    store s+8, 152 as u8
+    store s+9, 128 as u8
+    v = call @sa_str_utf8_validate(s, 10)
+    r = call @show(v, &buf, lenp)
+    !r
+    !v
+    v = call @sa_str_utf8_char_count(s, 10)
+    r = call @show(v, &buf, lenp)
+    !r
+    !v
+    v = call @sa_str_utf8_char_at(s, 10, 2, out)
+    r = call @show(v, &buf, lenp)
+    !r
+    !v
+    v = load out+0 as i64
+    r = call @show(v, &buf, lenp)
+    !r
+    !v
+    v = call @sa_str_utf8_char_at(s, 10, 4, out)
+    r = call @show(v, &buf, lenp)
+    !r
+    !v
+    v = call @sa_str_utf8_char_at(s, 10, neg1, out)
+    r = call @show(v, &buf, lenp)
+    !r
+    !v
+    v = call @sa_str_utf8_char_range_at(s, 10, 3, out, outw)
+    r = call @show(v, &buf, lenp)
+    !r
+    !v
+    v = load out+0 as i64
+    r = call @show(v, &buf, lenp)
+    !r
+    !v
+    v = load outw+0 as i64
+    r = call @show(v, &buf, lenp)
+    !r
+    !v
+    v = call @sa_str_utf8_char_at_byte(s, 10, 3, out, outw)
+    r = call @show(v, &buf, lenp)
+    !r
+    !v
+    v = load out+0 as i64
+    r = call @show(v, &buf, lenp)
+    !r
+    !v
+    v = load outw+0 as i64
+    r = call @show(v, &buf, lenp)
+    !r
+    !v
+    v = call @sa_str_utf8_char_at_byte(s, 10, 10, out, outw)
+    r = call @show(v, &buf, lenp)
+    !r
+    !v
+    v = call @sa_str_utf8_char_at_byte(s, 10, neg1, out, outw)
+    r = call @show(v, &buf, lenp)
+    !r
+    !v
+    store s+0, 192 as u8
+    store s+1, 128 as u8
+    v = call @sa_str_utf8_validate(s, 2)
+    r = call @show(v, &buf, lenp)
+    !r
+    !v
+    v = call @sa_str_utf8_char_count(s, 2)
+    r = call @show(v, &buf, lenp)
+    !r
+    !v
+    v = call @sa_str_utf8_lossy_next(s, 2, 0, out, outw)
+    r = call @show(v, &buf, lenp)
+    !r
+    !v
+    v = load out+0 as i64
+    r = call @show(v, &buf, lenp)
+    !r
+    !v
+    v = load outw+0 as i64
+    r = call @show(v, &buf, lenp)
+    !r
+    !v
+    store s+0, 237 as u8
+    store s+1, 160 as u8
+    store s+2, 128 as u8
+    v = call @sa_str_utf8_validate(s, 3)
+    r = call @show(v, &buf, lenp)
+    !r
+    !v
+    v = call @sa_str_utf8_lossy_next(s, 3, 0, out, outw)
+    r = call @show(v, &buf, lenp)
+    !r
+    !v
+    v = load outw+0 as i64
+    r = call @show(v, &buf, lenp)
+    !r
+    !v
+    store s+0, 244 as u8
+    store s+1, 144 as u8
+    store s+2, 128 as u8
+    store s+3, 128 as u8
+    v = call @sa_str_utf8_validate(s, 4)
+    r = call @show(v, &buf, lenp)
+    !r
+    !v
+    store s+0, 224 as u8
+    store s+1, 128 as u8
+    store s+2, 128 as u8
+    v = call @sa_str_utf8_validate(s, 3)
+    r = call @show(v, &buf, lenp)
+    !r
+    !v
+    store s+0, 240 as u8
+    store s+1, 159 as u8
+    v = call @sa_str_utf8_validate(s, 2)
+    r = call @show(v, &buf, lenp)
+    !r
+    !v
+    v = call @sa_str_utf8_lossy_next(s, 2, 0, out, outw)
+    r = call @show(v, &buf, lenp)
+    !r
+    !v
+    v = load outw+0 as i64
+    r = call @show(v, &buf, lenp)
+    !r
+    !v
+    store s+0, 128 as u8
+    v = call @sa_str_utf8_char_at_byte(s, 1, 0, out, outw)
+    r = call @show(v, &buf, lenp)
+    !r
+    !v
+    v = call @sa_str_utf8_lossy_next(s, 1, 1, out, outw)
+    r = call @show(v, &buf, lenp)
+    !r
+    !v
+    v = call @sa_str_utf8_lossy_next(s, 1, neg1, out, outw)
+    r = call @show(v, &buf, lenp)
+    !r
+    !v
+    store s+0, 195 as u8
+    store s+1, 40 as u8
+    v = call @sa_str_utf8_validate(s, 2)
+    r = call @show(v, &buf, lenp)
+    !r
+    !v
+    v = call @sa_str_utf8_validate(nullp, 5)
+    r = call @show(v, &buf, lenp)
+    !r
+    !v
+    v = call @sa_str_utf8_char_count(nullp, 5)
+    r = call @show(v, &buf, lenp)
+    !r
+    !v
+    call @sa_print_bytes(&NL, 1)
+    return 0

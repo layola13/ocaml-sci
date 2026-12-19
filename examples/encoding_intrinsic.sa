@@ -1,0 +1,166 @@
+// unit 105c probe: encoding intrinsics vs host
+// (SA_WASM_INTRINSICS=0) byte-identical output.
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_fmt_i64_into(v: i64, base: i64, out: ptr, cap: u64, lenp: ptr) -> i32
+@extern sa_b64dec(data: ptr, len: u64, out: ptr) -> i64
+@extern sa_b64dec_simd(data: ptr, len: u64, out: ptr) -> i64
+@extern sa_hexdec(data: ptr, len: u64, out: ptr) -> i64
+@extern sa_hexdec_simd(data: ptr, len: u64, out: ptr) -> i64
+@extern sa_esc_html(data: ptr, len: u64, out: ptr) -> i64
+@extern sa_base64url_encode(data: ptr, len: u64, out: ptr, cap: u64, out_len: ptr) -> i64
+@extern sa_base64url_decode(data: ptr, len: u64, out: ptr, cap: u64, out_len: ptr) -> i64
+@const B1 = utf8:"QUJDRA=="
+@const B2 = utf8:"QQ"
+@const B3 = utf8:"QUE"
+@const B4 = utf8:"Q"
+@const B5 = utf8:"QUJD!REVG"
+@const H1 = utf8:"48656c6c6f"
+@const H2 = utf8:"48zz65"
+@const H3 = utf8:"486"
+@const E1 = utf8:"<a href=\"x\">&'</a>"
+@const U1 = utf8:"hello?"
+@const U2 = utf8:"aGVsbG8_"
+@const U3 = utf8:"aGVsbG8"
+@const U4 = utf8:"aGVs!G8"
+@const U5 = utf8:"abcde"
+@const NL = utf8:"\n"
+@const SP = utf8:" "
+@show(v: i64, &buf: ptr, lenp: ptr) -> i64:
+L_ENTRY:
+    st = call @sa_fmt_i64_into(v, 10, buf, 32, lenp)
+    !st
+    n = load lenp+0 as i64
+    call @sa_print_bytes(&buf, n)
+    !n
+    call @sa_print_bytes(&SP, 1)
+    return 0
+@main() -> i32:
+L_ENTRY:
+    buf = alloc 128
+    lenp = alloc 8
+    out = alloc 128
+    neg1 = sub 0, 1
+    nullp = 0 as ptr
+    v = call @sa_b64dec(&B1, 8, out)
+    call @sa_print_bytes(&out, v)
+    r = call @show(v, &buf, lenp)
+    !r
+    !v
+    v = call @sa_b64dec_simd(&B2, 2, out)
+    call @sa_print_bytes(&out, v)
+    r = call @show(v, &buf, lenp)
+    !r
+    !v
+    v = call @sa_b64dec(&B3, 3, out)
+    call @sa_print_bytes(&out, v)
+    r = call @show(v, &buf, lenp)
+    !r
+    !v
+    v = call @sa_b64dec(&B4, 1, out)
+    r = call @show(v, &buf, lenp)
+    !r
+    !v
+    v = call @sa_b64dec(&B5, 9, out)
+    call @sa_print_bytes(&out, v)
+    r = call @show(v, &buf, lenp)
+    !r
+    !v
+    v = call @sa_b64dec(&B1, 8, nullp)
+    r = call @show(v, &buf, lenp)
+    !r
+    !v
+    v = call @sa_b64dec(&B1, neg1, out)
+    r = call @show(v, &buf, lenp)
+    !r
+    !v
+    call @sa_print_bytes(&NL, 1)
+    v = call @sa_hexdec(&H1, 10, out)
+    call @sa_print_bytes(&out, v)
+    r = call @show(v, &buf, lenp)
+    !r
+    !v
+    v = call @sa_hexdec_simd(&H2, 6, out)
+    call @sa_print_bytes(&out, v)
+    r = call @show(v, &buf, lenp)
+    !r
+    !v
+    v = call @sa_hexdec(&H3, 3, out)
+    call @sa_print_bytes(&out, v)
+    r = call @show(v, &buf, lenp)
+    !r
+    !v
+    v = call @sa_hexdec(nullp, 4, out)
+    r = call @show(v, &buf, lenp)
+    !r
+    !v
+    v = call @sa_hexdec(&H1, 10, nullp)
+    r = call @show(v, &buf, lenp)
+    !r
+    !v
+    call @sa_print_bytes(&NL, 1)
+    v = call @sa_esc_html(&E1, 18, out)
+    call @sa_print_bytes(&out, v)
+    r = call @show(v, &buf, lenp)
+    !r
+    !v
+    v = call @sa_esc_html(nullp, 4, out)
+    r = call @show(v, &buf, lenp)
+    !r
+    !v
+    call @sa_print_bytes(&NL, 1)
+    st = call @sa_base64url_encode(&U1, 6, out, 128, lenp)
+    n = load lenp+0 as i64
+    call @sa_print_bytes(&out, n)
+    !n
+    r = call @show(st, &buf, lenp)
+    !r
+    !st
+    st = call @sa_base64url_encode(&U1, 6, out, 4, lenp)
+    n = load lenp+0 as i64
+    r = call @show(st, &buf, lenp)
+    !r
+    r = call @show(n, &buf, lenp)
+    !r
+    !n
+    !st
+    st = call @sa_base64url_encode(&U1, neg1, out, 128, lenp)
+    r = call @show(st, &buf, lenp)
+    !r
+    !st
+    st = call @sa_base64url_decode(&U2, 8, out, 128, lenp)
+    n = load lenp+0 as i64
+    call @sa_print_bytes(&out, n)
+    !n
+    r = call @show(st, &buf, lenp)
+    !r
+    !st
+    st = call @sa_base64url_decode(&U3, 7, out, 128, lenp)
+    n = load lenp+0 as i64
+    call @sa_print_bytes(&out, n)
+    !n
+    r = call @show(st, &buf, lenp)
+    !r
+    !st
+    st = call @sa_base64url_decode(&U4, 7, out, 128, lenp)
+    n = load lenp+0 as i64
+    call @sa_print_bytes(&out, 3)
+    r = call @show(st, &buf, lenp)
+    !r
+    r = call @show(n, &buf, lenp)
+    !r
+    !n
+    !st
+    st = call @sa_base64url_decode(&U5, 5, out, 128, lenp)
+    r = call @show(st, &buf, lenp)
+    !r
+    !st
+    st = call @sa_base64url_decode(&U2, 8, out, 2, lenp)
+    n = load lenp+0 as i64
+    r = call @show(st, &buf, lenp)
+    !r
+    r = call @show(n, &buf, lenp)
+    !r
+    !n
+    !st
+    call @sa_print_bytes(&NL, 1)
+    return 0

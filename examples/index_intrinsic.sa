@@ -1,0 +1,127 @@
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_fmt_i64_into(v: i64, base: i64, out: ptr, cap: u64, lenp: ptr) -> i32
+@extern sa_string_index_of(h: ptr, hlen: u64, n: ptr, nlen: u64, from: u64) -> i64
+@extern sa_string_index_of_fold(h: ptr, hlen: u64, n: ptr, nlen: u64, from: u64) -> i64
+@extern sa_string_index_rel(h: ptr, hlen: u64, n: ptr, nlen: u64, from: u64, fold: u64) -> i64
+@extern sa_string_index_byte(h: ptr, hlen: u64, from: u64, byte: u64) -> i64
+@extern sa_string_last_index_of(h: ptr, hlen: u64, n: ptr, nlen: u64, from: u64) -> i64
+@extern sa_string_last_byte(h: ptr, hlen: u64, from: u64, byte: u64) -> i64
+@extern sa_str_trim_ascii_start_index(p: ptr, len: u64) -> i64
+@extern sa_str_trim_ascii_end_len(p: ptr, len: u64) -> i64
+@const HAY = utf8:"hello world hello"
+@const NDL = utf8:"hello"
+@const NDLU = utf8:"HELLO"
+@const EMPTY = utf8:""
+@const WS = utf8:"  hi  "
+@const NL = utf8:"\n"
+@const SP = utf8:" "
+@show(v: i64, &buf: ptr, lenp: ptr) -> i64:
+L_ENTRY:
+    st = call @sa_fmt_i64_into(v, 10, buf, 32, lenp)
+    !st
+    n = load lenp+0 as i64
+    call @sa_print_bytes(&buf, n)
+    !n
+    call @sa_print_bytes(&SP, 1)
+    return 0
+@main() -> i32:
+L_ENTRY:
+    buf = alloc 64
+    lenp = alloc 8
+    neg1 = sub 0, 1
+    neg5 = sub 0, 5
+    nullp = 0 as ptr
+    v = call @sa_string_index_of(&HAY, 17, &NDL, 5, 0)
+    r = call @show(v, &buf, lenp)
+    !r
+    !v
+    v = call @sa_string_index_of(&HAY, 17, &NDL, 5, 1)
+    r = call @show(v, &buf, lenp)
+    !r
+    !v
+    v = call @sa_string_index_of(&HAY, 17, &EMPTY, 0, 3)
+    r = call @show(v, &buf, lenp)
+    !r
+    !v
+    v = call @sa_string_index_of(&HAY, 17, &EMPTY, 0, neg5)
+    r = call @show(v, &buf, lenp)
+    !r
+    !v
+    v = call @sa_string_index_of(&HAY, 17, &NDL, 5, neg1)
+    r = call @show(v, &buf, lenp)
+    !r
+    !v
+    v = call @sa_string_index_of(&HAY, 17, &NDL, 5, 99)
+    r = call @show(v, &buf, lenp)
+    !r
+    !v
+    v = call @sa_string_index_of(nullp, 5, &NDL, 5, 0)
+    r = call @show(v, &buf, lenp)
+    !r
+    !v
+    v = call @sa_string_index_of_fold(&HAY, 17, &NDLU, 5, 1)
+    r = call @show(v, &buf, lenp)
+    !r
+    !v
+    v = call @sa_string_index_rel(&HAY, 17, &NDL, 5, 1, 0)
+    r = call @show(v, &buf, lenp)
+    !r
+    !v
+    v = call @sa_string_index_rel(&HAY, 17, &NDLU, 5, 1, 1)
+    r = call @show(v, &buf, lenp)
+    !r
+    !v
+    v = call @sa_string_index_rel(&HAY, 17, &NDL, 5, 99, 0)
+    r = call @show(v, &buf, lenp)
+    !r
+    !v
+    v = call @sa_string_index_rel(&HAY, 17, &EMPTY, 0, neg5, 0)
+    r = call @show(v, &buf, lenp)
+    !r
+    !v
+    v = call @sa_string_index_byte(&HAY, 17, 0, 119)
+    r = call @show(v, &buf, lenp)
+    !r
+    !v
+    v = call @sa_string_index_byte(&HAY, 17, 7, 119)
+    r = call @show(v, &buf, lenp)
+    !r
+    !v
+    v = call @sa_string_index_byte(&HAY, 17, neg1, 119)
+    r = call @show(v, &buf, lenp)
+    !r
+    !v
+    v = call @sa_string_index_byte(&HAY, 17, 99, 119)
+    r = call @show(v, &buf, lenp)
+    !r
+    !v
+    v = call @sa_string_last_index_of(&HAY, 17, &NDL, 5, 17)
+    r = call @show(v, &buf, lenp)
+    !r
+    !v
+    v = call @sa_string_last_index_of(&HAY, 17, &EMPTY, 0, neg5)
+    r = call @show(v, &buf, lenp)
+    !r
+    !v
+    v = call @sa_string_last_byte(&HAY, 17, 17, 111)
+    r = call @show(v, &buf, lenp)
+    !r
+    !v
+    v = call @sa_string_last_byte(&HAY, 17, 5, 111)
+    r = call @show(v, &buf, lenp)
+    !r
+    !v
+    v = call @sa_str_trim_ascii_start_index(&WS, 6)
+    r = call @show(v, &buf, lenp)
+    !r
+    !v
+    v = call @sa_str_trim_ascii_end_len(&WS, 6)
+    r = call @show(v, &buf, lenp)
+    !r
+    !v
+    v = call @sa_str_trim_ascii_start_index(nullp, 6)
+    r = call @show(v, &buf, lenp)
+    !r
+    !v
+    call @sa_print_bytes(&NL, 1)
+    return 0

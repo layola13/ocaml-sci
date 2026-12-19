@@ -1,0 +1,112 @@
+// unit 105d probe: timing_safe_equal + mfind_u32
+// intrinsics vs host (SA_WASM_INTRINSICS=0) identical.
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_fmt_i64_into(v: i64, base: i64, out: ptr, cap: u64, lenp: ptr) -> i32
+@extern sa_crypto_timing_safe_equal(a: ptr, alen: u64, b: ptr, blen: u64, out: ptr) -> i32
+@extern sa_mfind_u32(ptr: ptr, cnt: i64, needle: i64) -> i64
+@const A = utf8:"abcdefghij"
+@const B = utf8:"abcdefghij"
+@const C = utf8:"abcxefghij"
+@const W = utf8:"aaaabbbbccccdddd"
+@const NL = utf8:"\n"
+@const SP = utf8:" "
+@show(v: i64, &buf: ptr, lenp: ptr) -> i64:
+L_ENTRY:
+    st = call @sa_fmt_i64_into(v, 10, buf, 32, lenp)
+    !st
+    n = load lenp+0 as i64
+    call @sa_print_bytes(&buf, n)
+    !n
+    call @sa_print_bytes(&SP, 1)
+    return 0
+@main() -> i32:
+L_ENTRY:
+    buf = alloc 64
+    lenp = alloc 8
+    out = alloc 8
+    neg1 = sub 0, 1
+    neg2 = sub 0, 2
+    nullp = 0 as ptr
+    st = call @sa_crypto_timing_safe_equal(&A, 10, &B, 10, out)
+    v = load out+0 as u32
+    r = call @show(st, &buf, lenp)
+    !r
+    !st
+    r = call @show(v, &buf, lenp)
+    !r
+    !v
+    st = call @sa_crypto_timing_safe_equal(&A, 10, &C, 10, out)
+    v = load out+0 as u32
+    r = call @show(st, &buf, lenp)
+    !r
+    !st
+    r = call @show(v, &buf, lenp)
+    !r
+    !v
+    st = call @sa_crypto_timing_safe_equal(&A, 10, &B, 9, out)
+    v = load out+0 as u32
+    r = call @show(st, &buf, lenp)
+    !r
+    !st
+    r = call @show(v, &buf, lenp)
+    !r
+    !v
+    st = call @sa_crypto_timing_safe_equal(&A, neg1, &B, neg1, out)
+    v = load out+0 as u32
+    r = call @show(st, &buf, lenp)
+    !r
+    !st
+    r = call @show(v, &buf, lenp)
+    !r
+    !v
+    st = call @sa_crypto_timing_safe_equal(&A, neg1, &B, neg2, out)
+    v = load out+0 as u32
+    r = call @show(st, &buf, lenp)
+    !r
+    !st
+    r = call @show(v, &buf, lenp)
+    !r
+    !v
+    st = call @sa_crypto_timing_safe_equal(nullp, 4, &B, 4, out)
+    v = load out+0 as u32
+    r = call @show(st, &buf, lenp)
+    !r
+    !st
+    r = call @show(v, &buf, lenp)
+    !r
+    !v
+    st = call @sa_crypto_timing_safe_equal(&A, 4, &B, 4, nullp)
+    r = call @show(st, &buf, lenp)
+    !r
+    !st
+    call @sa_print_bytes(&NL, 1)
+    v = call @sa_mfind_u32(&W, 4, 1633771873)
+    r = call @show(v, &buf, lenp)
+    !r
+    !v
+    v = call @sa_mfind_u32(&W, 4, 1684300900)
+    r = call @show(v, &buf, lenp)
+    !r
+    !v
+    v = call @sa_mfind_u32(&W, 4, 999)
+    r = call @show(v, &buf, lenp)
+    !r
+    !v
+    v = call @sa_mfind_u32(&W, 0, 999)
+    r = call @show(v, &buf, lenp)
+    !r
+    !v
+    v = call @sa_mfind_u32(&W, neg2, 999)
+    r = call @show(v, &buf, lenp)
+    !r
+    !v
+    v = call @sa_mfind_u32(nullp, 4, 999)
+    r = call @show(v, &buf, lenp)
+    !r
+    !v
+    v = call @sa_mfind_u32(&W, 3, 1684300900)
+    r = call @show(v, &buf, lenp)
+    !r
+    !v
+    call @sa_print_bytes(&NL, 1)
+    return 0

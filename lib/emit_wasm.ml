@@ -561,6 +561,48 @@ let build_layout (m : module_) : layout =
       | ( "sa_num_add_checked" | "sa_num_sub_checked"
         | "sa_num_mul_checked" ),
         [ I64; I64 ], I64 -> true
+      (* unit 104b: string_index / string_last / str_trim pure
+         scans (host JS byte loops priced 200-915ns/iter at
+         16-64B in unit 104a) *)
+      | ( "sa_string_index_of" | "sa_string_index_of_fold"
+        | "sa_string_last_index_of" ),
+        [ Ptr; U64; Ptr; U64; U64 ], (I32 | I64) -> true
+      | "sa_string_index_rel",
+        [ Ptr; U64; Ptr; U64; U64; (I1 | U64 | I64) ],
+        (I32 | I64) -> true
+      | ( "sa_string_index_byte" | "sa_string_last_byte" ),
+        [ Ptr; U64; U64; U64 ], (I32 | I64) -> true
+      | ( "sa_str_trim_ascii_start_index"
+        | "sa_str_trim_ascii_end_len" ),
+        [ Ptr; U64 ], (I32 | I64 | U64) -> true
+      (* unit 104c: str_utf8 pure scans (host 959-1142ns/iter
+         at 64B in unit 104a) *)
+      | "sa_str_utf8_char_count", [ Ptr; U64 ],
+        (I32 | I64 | U64) -> true
+      | "sa_str_utf8_validate", [ Ptr; U64 ], (I32 | I64) -> true
+      | "sa_str_utf8_char_at", [ Ptr; U64; U64; Ptr ],
+        (I32 | I64) -> true
+      | ( "sa_str_utf8_char_at_byte" | "sa_str_utf8_lossy_next"
+        | "sa_str_utf8_char_range_at" ),
+        [ Ptr; U64; U64; Ptr; Ptr ], (I32 | I64) -> true
+      (* unit 105b: mem_copy pair + fmt_bool_into (host
+         229-338ns/iter in unit 105a) *)
+      | ( "sa_mem_copy" | "sa_mem_copy_nonoverlapping" ),
+        [ Ptr; Ptr; U64 ], Void -> true
+      | "sa_fmt_bool_into", [ I64; Ptr; U64; Ptr ], (I32 | I64) ->
+          true
+      (* unit 105c: encoding pure loops (host 644-1796
+         ns/iter at 48-64B in unit 105a) *)
+      | ( "sa_b64dec" | "sa_b64dec_simd" | "sa_hexdec"
+        | "sa_hexdec_simd" | "sa_esc_html" ),
+        [ Ptr; U64; Ptr ], (I32 | I64) -> true
+      | ( "sa_base64url_encode" | "sa_base64url_decode" ),
+        [ Ptr; U64; Ptr; U64; Ptr ], (I32 | I64) -> true
+      (* unit 105d: timing_safe_equal + mfind_u32 (host
+         617/387 ns/iter in unit 105a) *)
+      | "sa_crypto_timing_safe_equal",
+        [ Ptr; U64; Ptr; U64; Ptr ], (I32 | I64) -> true
+      | "sa_mfind_u32", [ Ptr; I64; I64 ], I64 -> true
       | _ -> false
   in
   let (intrinsics, externs) =
@@ -5430,11 +5472,161 @@ let emit_intrinsic_body (func_index : (string, int) Hashtbl.t)
     op 0x2d (* load8_u *); uleb_int b 0; uleb_int b 0;
     op 0xad (* extend_i32_u *)
   in
+  (* unit 104d: word at local base + local idx (caller
+     guarantees 8 bytes inside the validated span) *)
+  let load_word base idx =
+    get base; get idx; op 0x7c; op 0xa7 (* wrap *);
+    op 0x29 (* i64.load *); uleb_int b 0; uleb_int b 0
+  in
+  let k64 v = i64_const b v in
+  (* SWAR ASCII fold in place: A-Z -> a-z per byte, other
+     bytes (incl. >= 0x80) unchanged.  Masked adds avoid
+     cross-byte carry; ~x clears high-bit bytes. *)
+  let fold_word loc =
+    get loc; k64 0x7f7f7f7f7f7f7f7fL; op 0x83;
+    k64 0x3f3f3f3f3f3f3f3fL; op 0x7c;
+    get loc; k64 0x7f7f7f7f7f7f7f7fL; op 0x83;
+    k64 0x2525252525252525L; op 0x7c; k (-1); op 0x85 (* xor *);
+    op 0x83;
+    get loc; k (-1); op 0x85; op 0x83;
+    k64 0x8080808080808080L; op 0x83;
+    k 2; op 0x88 (* shr_u *);
+    get loc; op 0x7c; set loc
+  in
+  (* unit 104e: SWAR memchr mask: found = haszero(w ^ bc)
+     with 0x80 in each matching byte; bc is the broadcast
+     byte (b * 0x0101..).  First match byte index is
+     ctz(found) >> 3, last is 7 - (clz(found) >> 3). *)
+  let memchr_mask w bc x found =
+    get w; get bc; op 0x85 (* xor *); set x;
+    get x; k64 0x0101010101010101L; op 0x7d (* sub *);
+    get x; k (-1); op 0x85; op 0x83;
+    k64 0x8080808080808080L; op 0x83; set found
+  in
   let locals n =
     if n = 0 then vec_len b 0
     else begin
       vec_len b 1; uleb_int b n; byte b (wty_byte WI64)
     end
+  in
+  (* unit 104c: strict UTF-8 scalar decode mirroring host
+     suScalar.  Caller guarantees 0 <= i < n and span valid.
+     Sets ok (1/0), cp, w; b0..b3 scratch (b0 always set). *)
+  let decode_utf8 p n i ok cp w b0 b1 b2 b3 =
+    let range loc lo hi =
+      get loc; k lo; op 0x59 (* ge_s *);
+      get loc; k hi; op 0x57 (* le_s *);
+      op 0x71 (* i32.and *)
+    in
+    let cont_bad loc =
+      get loc; k 0x80; op 0x53 (* lt_s *);
+      get loc; k 0xbf; op 0x55 (* gt_s *);
+      op 0x72 (* i32.or *)
+    in
+    let byte_at off dst =
+      get i; k off; op 0x7c; set dst (* idx scratch *);
+      load_byte p dst; set dst
+    in
+    k 1; set ok;
+    load_byte p i; set b0;
+    block_ ();
+    get b0; k 0x80; op 0x53 (* lt_s *); if_ ();
+    get b0; set cp; k 1; set w; br 1; end_ ();
+    k 0; set w;
+    range b0 0xc2 0xdf; if_ (); k 2; set w; end_ ();
+    range b0 0xe0 0xef; if_ (); k 3; set w; end_ ();
+    range b0 0xf0 0xf4; if_ (); k 4; set w; end_ ();
+    get w; op 0x50 (* eqz *); if_ ();
+    k 0; set ok; br 1; end_ ();
+    get i; get w; op 0x7c; get n; op 0x55 (* gt_s *); if_ ();
+    k 0; set ok; br 1; end_ ();
+    byte_at 1 b1;
+    cont_bad b1; if_ (); k 0; set ok; br 1; end_ ();
+    get w; k 2; op 0x51 (* eq *); if_ ();
+    get b0; k 0x1f; op 0x83; k 6; op 0x86 (* shl *);
+    get b1; k 0x3f; op 0x83; op 0x84 (* i64.or *); set cp;
+    br 1; end_ ();
+    byte_at 2 b2;
+    cont_bad b2; if_ (); k 0; set ok; br 1; end_ ();
+    get w; k 3; op 0x51 (* eq *); if_ ();
+    get b0; k 0xe0; op 0x51; get b1; k 0xa0; op 0x53;
+    op 0x71;
+    get b0; k 0xed; op 0x51; get b1; k 0xa0; op 0x59;
+    op 0x71; op 0x72 (* i32.or *); if_ ();
+    k 0; set ok;
+    else_ ();
+    get b0; k 0x0f; op 0x83; k 12; op 0x86;
+    get b1; k 0x3f; op 0x83; k 6; op 0x86; op 0x84;
+    get b2; k 0x3f; op 0x83; op 0x84; set cp;
+    end_ ();
+    br 1; end_ ();
+    byte_at 3 b3;
+    cont_bad b3; if_ (); k 0; set ok; br 1; end_ ();
+    get b0; k 0xf0; op 0x51; get b1; k 0x90; op 0x53;
+    op 0x71;
+    get b0; k 0xf4; op 0x51; get b1; k 0x90; op 0x59;
+    op 0x71; op 0x72; if_ ();
+    k 0; set ok;
+    else_ ();
+    get b0; k 0x07; op 0x83; k 18; op 0x86;
+    get b1; k 0x3f; op 0x83; k 12; op 0x86; op 0x84;
+    get b2; k 0x3f; op 0x83; k 6; op 0x86; op 0x84;
+    get b3; k 0x3f; op 0x83; op 0x84; set cp;
+    end_ ();
+    end_ ()
+  in
+  let store_i64 ptr_loc val_loc =
+    get ptr_loc; op 0xa7 (* wrap *);
+    get val_loc;
+    op 0x37 (* i64.store *); uleb_int b 3; uleb_int b 0
+  in
+  let store_zero ptr_loc =
+    get ptr_loc; op 0xa7; k 0;
+    op 0x37; uleb_int b 3; uleb_int b 0
+  in
+  (* unit 105c helpers *)
+  let store_byte base idx val_loc =
+    get base; get idx; op 0x7c; op 0xa7 (* wrap *);
+    get val_loc; op 0xa7;
+    op 0x3a (* store8 *); uleb_int b 0; uleb_int b 0
+  in
+  let range_if c lo hi body =
+    get c; k lo; op 0x59 (* ge_s *);
+    get c; k hi; op 0x57 (* le_s *);
+    op 0x71 (* i32.and *); if_ (); body (); end_ ()
+  in
+  (* dst = base64 value of byte c, or -1; url selects the
+     -_ alphabet instead of +/ *)
+  let b64_val c dst url =
+    k (-1); set dst;
+    range_if c 65 90 (fun () -> get c; k 65; op 0x7d; set dst);
+    range_if c 97 122 (fun () -> get c; k 71; op 0x7d; set dst);
+    range_if c 48 57 (fun () -> get c; k 4; op 0x7c; set dst);
+    if url then begin
+      get c; k 45; op 0x51; if_ (); k 62; set dst; end_ ();
+      get c; k 95; op 0x51; if_ (); k 63; set dst; end_ ()
+    end else begin
+      get c; k 43; op 0x51; if_ (); k 62; set dst; end_ ();
+      get c; k 47; op 0x51; if_ (); k 63; set dst; end_ ()
+    end
+  in
+  (* dst = base64url table char for value v in 0..63 *)
+  let b64url_char v dst =
+    k 95; set dst;
+    get v; k 62; op 0x51; if_ (); k 45; set dst; end_ ();
+    get v; k 62; op 0x53 (* lt_s *); if_ ();
+    get v; k 4; op 0x7d; set dst; end_ ();
+    get v; k 52; op 0x53; if_ ();
+    get v; k 71; op 0x7c; set dst; end_ ();
+    get v; k 26; op 0x53; if_ ();
+    get v; k 65; op 0x7c; set dst; end_ ()
+  in
+  (* if len > 0 and out span exceeds memory then fail *)
+  let check_out out len mem fail =
+    get len; k 0; op 0x55 (* gt_s *); if_ ();
+    get out; get mem; get len; op 0x7d; op 0x56 (* gt_u *);
+    if_ (); fail (); end_ ();
+    end_ ()
   in
   (match s.fname with
    | "sa_host_is_bun" -> locals 0; k 0
@@ -5442,12 +5634,20 @@ let emit_intrinsic_body (func_index : (string, int) Hashtbl.t)
    | "sa_io_stdout" -> locals 0; k 2
    | "sa_io_stderr" -> locals 0; k 3
    | "sa_str_is_ascii" ->
-       (* params p=0 len=1; locals n=2 i=3 mem=4 *)
-       locals 3;
+       (* params p=0 len=1; locals n=2 i=3 mem=4 w=5 *)
+       locals 4;
        as_i63 2 1; set_mem 4;
        get 2; k 0; op 0x57 (* le_s *); if_ (); ret_const 1; end_ ();
        check_span 0 2 4 (fun () -> ret_const 0);
        k 0; set 3;
+       block_ (); loop_ ();
+       get 3; k 8; op 0x7c; get 2; op 0x55 (* gt_s *); br_if 1;
+       load_word 0 3; set 5;
+       get 5; k64 0x8080808080808080L; op 0x83;
+       op 0x50 (* eqz *); op 0x45 (* i32.eqz *); if_ ();
+       ret_const 0; end_ ();
+       get 3; k 8; op 0x7c; set 3;
+       br 0; end_ (); end_ ();
        block_ (); loop_ ();
        get 3; get 2; op 0x59 (* ge_s *); br_if 1;
        load_byte 0 3; k 127; op 0x56 (* gt_u *);
@@ -5458,8 +5658,8 @@ let emit_intrinsic_body (func_index : (string, int) Hashtbl.t)
    | "sa_string_starts_with" | "sa_string_ends_with"
    | "sa_str_eq_ignore_ascii_case" ->
        (* params hp=0 hl=1 np=2 nl=3;
-          locals hn=4 nn=5 i=6 mem=7 base=8 a=9 c=10 *)
-       locals 7;
+          locals hn=4 nn=5 i=6 mem=7 base=8 a=9 c=10 wa=11 wb=12 *)
+       locals 9;
        as_i63 4 1; as_i63 5 3; set_mem 7;
        check_span 0 4 7 (fun () -> ret_const 0);
        check_span 2 5 7 (fun () -> ret_const 0);
@@ -5475,6 +5675,18 @@ let emit_intrinsic_body (func_index : (string, int) Hashtbl.t)
          end else begin get 0; set 8 end
        end;
        k 0; set 6;
+       (* unit 104d word loop *)
+       block_ (); loop_ ();
+       get 6; k 8; op 0x7c; get 5; op 0x55 (* gt_s *); br_if 1;
+       load_word 8 6; set 11;
+       load_word 2 6; set 12;
+       if s.fname = "sa_str_eq_ignore_ascii_case" then begin
+         fold_word 11; fold_word 12
+       end;
+       get 11; get 12; op 0x52 (* ne *);
+       if_ (); ret_const 0; end_ ();
+       get 6; k 8; op 0x7c; set 6;
+       br 0; end_ (); end_ ();
        block_ (); loop_ ();
        get 6; get 5; op 0x59 (* ge_s *); br_if 1;
        load_byte 8 6; set 9;
@@ -5495,8 +5707,9 @@ let emit_intrinsic_body (func_index : (string, int) Hashtbl.t)
        k 1
    | "sa_mfind_u8" ->
        (* params hp=0 hl=1 np=2 nl=3;
-          locals hn=4 nn=5 i=6 j=7 mem=8 first=9 limit=10 *)
-       locals 7;
+          locals hn=4 nn=5 i=6 j=7 mem=8 first=9 limit=10
+                 w=11 bc=12 x=13 mask=14 cand=15 tmp=16 *)
+       locals 13;
        as_i63 4 1; set_mem 8;
        check_span 0 4 8 (fun () -> ret_local 1);
        clamp0 4;
@@ -5507,23 +5720,43 @@ let emit_intrinsic_body (func_index : (string, int) Hashtbl.t)
        get 2; op 0x50 (* eqz *); if_ (); ret_local 4; end_ ();
        check_span 2 5 8 (fun () -> ret_local 1);
        k 0; set 7; load_byte 2 7; set 9;
+       get 9; k64 0x0101010101010101L; op 0x7e; set 12;
        get 4; get 5; op 0x7d; set 10;
        k 0; set 6;
+       (* unit 104e: SWAR memchr candidate skip *)
+       block_ (); loop_ ();
+       k (-1); set 15;
+       block_ (); loop_ ();
+       get 6; k 7; op 0x7c; get 10; op 0x55 (* gt_s *); br_if 1;
+       load_word 0 6; set 11;
+       memchr_mask 11 12 13 14;
+       get 14; op 0x50 (* eqz *); op 0x45; if_ ();
+       get 6; get 14; op 0x7a (* ctz *); k 3; op 0x88;
+       op 0x7c; set 15; br 2 (* exit candidate block *);
+       end_ ();
+       get 6; k 8; op 0x7c; set 6;
+       br 0; end_ (); end_ ();
+       get 15; k 0; op 0x53 (* lt_s *); if_ ();
        block_ (); loop_ ();
        get 6; get 10; op 0x55 (* gt_s *); br_if 1;
        load_byte 0 6; get 9; op 0x51 (* eq *); if_ ();
+       get 6; set 15; br 2 (* exit candidate block *);
+       end_ ();
+       get 6; k 1; op 0x7c; set 6;
+       br 0; end_ (); end_ ();
+       end_ ();
+       get 15; k 0; op 0x53 (* lt_s *); br_if 1;
+       get 15; set 6;
        k 1; set 7;
        block_ (); loop_ ();
        get 7; get 5; op 0x59 (* ge_s *);
        if_ (); ret_local 6; end_ ();
-       get 0; get 6; op 0x7c; set 10 (* reuse limit as tmp base *);
-       load_byte 10 7;
+       get 0; get 6; op 0x7c; set 16;
+       load_byte 16 7;
        load_byte 2 7;
        op 0x52 (* ne *); br_if 1;
        get 7; k 1; op 0x7c; set 7;
        br 0; end_ (); end_ ();
-       get 4; get 5; op 0x7d; set 10 (* restore limit *);
-       end_ ();
        get 6; k 1; op 0x7c; set 6;
        br 0; end_ (); end_ ();
        get 4
@@ -5612,6 +5845,851 @@ let emit_intrinsic_body (func_index : (string, int) Hashtbl.t)
        get 14; op 0xa7 (* wrap *);
        op 0x3a (* store8 *); uleb_int b 0; uleb_int b 0;
        get 8; k 1; op 0x7c; set 8;
+       br 0; end_ (); end_ ();
+       k 0
+   | "sa_string_index_of" | "sa_string_index_of_fold"
+   | "sa_string_index_rel" | "sa_string_last_index_of" ->
+       (* unit 104b.  Params hp=0 hl=1 np=2 nl=3 from=4
+          (rel fold=5); locals hn=6 nn=7 fr=8 start=9 i=10
+          j=11 mem=12 a=13 c=14 foldf=15 limit=16.
+          Mirrors host siIndexOf / last_index_of: bad span
+          -> -1; empty needle -> min(from, hl) (rel: minus
+          from); needle longer than hay -> -1; index_*
+          negative from with non-empty needle -> -1 (host
+          throw caught); rel from > suI63(hlen) -> -1 before
+          reading; fold ASCII A-Z both sides. *)
+       let rel = s.fname = "sa_string_index_rel" in
+       let last = s.fname = "sa_string_last_index_of" in
+       locals (24 - List.length s.params);
+       as_i63 6 1; as_i63 7 3; as_i63 8 4; set_mem 12;
+       if rel then begin
+         get 8; get 6; op 0x55 (* gt_s *);
+         if_ (); ret_const (-1); end_ ();
+         get 5; op 0x50 (* eqz *); op 0x45 (* i32.eqz *);
+         op 0xad (* extend_i32_u *); set 15
+       end;
+       check_span 0 6 12 (fun () -> ret_const (-1));
+       check_span 2 7 12 (fun () -> ret_const (-1));
+       clamp0 6; clamp0 7;
+       (* start = min(fr, hn) *)
+       get 8; get 6; get 8; get 6; op 0x53 (* lt_s *);
+       op 0x1b (* select *); set 9;
+       get 7; op 0x50 (* eqz *); if_ ();
+       if rel then begin
+         (* host: r = start; r < 0 -> -1 else r - from *)
+         get 9; k 0; op 0x53 (* lt_s *);
+         if_ (); ret_const (-1); end_ ();
+         get 9; get 8; op 0x7d; op 0x0f
+       end
+       else ret_local 9;
+       end_ ();
+       get 7; get 6; op 0x55 (* gt_s *);
+       if_ (); ret_const (-1); end_ ();
+       (* limit = hn - nn *)
+       get 6; get 7; op 0x7d; set 16;
+       if last then begin
+         (* i = min(start, limit) *)
+         get 9; get 16; get 9; get 16; op 0x53;
+         op 0x1b; set 10
+       end else begin
+         get 8; k 0; op 0x53 (* lt_s *);
+         if_ (); ret_const (-1); end_ ();
+         get 9; get 16; op 0x55 (* gt_s *);
+         if_ (); ret_const (-1); end_ ();
+         get 9; set 10
+       end;
+       let fold loc =
+         get loc; k 65; op 0x59 (* ge_s *);
+         get loc; k 90; op 0x57 (* le_s *);
+         op 0x71 (* i32.and *); if_ ();
+         get loc; k 32; op 0x7c; set loc; end_ ()
+       in
+       (* scan with first-byte filter; n0=17 is the (folded)
+          needle[0], nn >= 1 here.  Falls through on miss. *)
+       (* unit 104e: SWAR memchr candidate skip; locals
+          w=18 bc=19 bc2=20 x=21 mask=22 cand=23.  Fold
+          candidates are the lower/upper pair of needle[0]. *)
+       let scan folding =
+         k 0; set 11; load_byte 2 11; set 17;
+         if folding then fold 17;
+         get 17; k64 0x0101010101010101L; op 0x7e; set 19;
+         if folding then begin
+           get 17; set 13;
+           get 17; k 97; op 0x59; get 17; k 122; op 0x57;
+           op 0x71; if_ ();
+           get 17; k 32; op 0x7d; set 13; end_ ();
+           get 13; k64 0x0101010101010101L; op 0x7e; set 20
+         end;
+         let mask_of () =
+           memchr_mask 18 19 21 22;
+           if folding then begin
+             get 22; set 13 (* save mask *);
+             memchr_mask 18 20 21 22;
+             get 22; get 13; op 0x84 (* i64.or *); set 22
+           end
+         in
+         block_ (); loop_ ();
+         k (-1); set 23;
+         if last then begin
+           block_ (); loop_ ();
+           get 10; k 7; op 0x53 (* lt_s *); br_if 1;
+           get 10; k 7; op 0x7d; set 18;
+           load_word 0 18; set 18;
+           mask_of ();
+           get 22; op 0x50 (* eqz *); op 0x45; if_ ();
+           get 10; k 7; op 0x7d;
+           k 7; get 22; op 0x79 (* clz *); k 3; op 0x88;
+           op 0x7d; op 0x7c; set 23; br 2 (* exit candidate block *);
+           end_ ();
+           get 10; k 8; op 0x7d; set 10;
+           br 0; end_ (); end_ ()
+         end else begin
+           block_ (); loop_ ();
+           get 10; k 7; op 0x7c; get 16; op 0x55; br_if 1;
+           load_word 0 10; set 18;
+           mask_of ();
+           get 22; op 0x50 (* eqz *); op 0x45; if_ ();
+           get 10; get 22; op 0x7a (* ctz *); k 3; op 0x88;
+           op 0x7c; set 23; br 2 (* exit candidate block *);
+           end_ ();
+           get 10; k 8; op 0x7c; set 10;
+           br 0; end_ (); end_ ()
+         end;
+         get 23; k 0; op 0x53 (* lt_s *); if_ ();
+         block_ (); loop_ ();
+         if last then begin
+           get 10; k 0; op 0x53 (* lt_s *); br_if 1
+         end else begin
+           get 10; get 16; op 0x55 (* gt_s *); br_if 1
+         end;
+         load_byte 0 10; set 13;
+         if folding then fold 13;
+         get 13; get 17; op 0x51 (* eq *); if_ ();
+         get 10; set 23; br 2 (* exit candidate block *);
+         end_ ();
+         get 10; k 1;
+         if last then op 0x7d else op 0x7c;
+         set 10;
+         br 0; end_ (); end_ ();
+         end_ ();
+         get 23; k 0; op 0x53 (* lt_s *); br_if 1;
+         get 23; set 10;
+         k 1; set 11;
+         block_ (); loop_ ();
+         get 11; get 7; op 0x59 (* ge_s *);
+         if_ ();
+         if rel then begin get 10; get 8; op 0x7d; op 0x0f end
+         else ret_local 10;
+         end_ ();
+         get 0; get 10; op 0x7c; set 13 (* tmp base in a *);
+         load_byte 13 11; set 13;
+         load_byte 2 11; set 14;
+         if folding then begin fold 13; fold 14 end;
+         get 13; get 14; op 0x52 (* ne *); br_if 1;
+         get 11; k 1; op 0x7c; set 11;
+         br 0; end_ (); end_ ();
+         get 10; k 1;
+         if last then op 0x7d (* sub *) else op 0x7c (* add *);
+         set 10;
+         br 0; end_ (); end_ ()
+       in
+       (match s.fname with
+        | "sa_string_index_of_fold" -> scan true
+        | "sa_string_index_rel" ->
+            get 15; op 0x50 (* eqz *); op 0x45 (* i32.eqz *);
+            if_ (); scan true; else_ (); scan false; end_ ()
+        | _ -> scan false);
+       k (-1)
+   | "sa_string_index_byte" | "sa_string_last_byte" ->
+       (* unit 104b.  Params hp=0 hl=1 from=2 byte=3;
+          locals hn=4 fr=5 i=6 mem=7 b=8.  index_byte:
+          from > suI63(hlen) -> -1, negative from -> -1,
+          returns i - from.  last_byte: from is an
+          end-exclusive bound min(from, hl), returns i.
+          byte masked to low 8 bits; bad span -> -1. *)
+       let last = s.fname = "sa_string_last_byte" in
+       locals 9;
+       as_i63 4 1; as_i63 5 2; set_mem 7;
+       if not last then begin
+         get 5; get 4; op 0x55 (* gt_s *);
+         if_ (); ret_const (-1); end_ ()
+       end;
+       check_span 0 4 7 (fun () -> ret_const (-1));
+       clamp0 4;
+       get 3; k 255; op 0x83 (* and *); set 8;
+       (* broadcast byte for SWAR memchr: w=9 bc=10 x=11 mask=12 *)
+       get 8; k64 0x0101010101010101L; op 0x7e (* mul *); set 10;
+       if last then begin
+         (* i = min(fr, hn) - 1 *)
+         get 5; get 4; get 5; get 4; op 0x53 (* lt_s *);
+         op 0x1b (* select *); k 1; op 0x7d; set 6;
+         (* word loop backward: word covers i-7..i *)
+         block_ (); loop_ ();
+         get 6; k 7; op 0x53 (* lt_s *); br_if 1;
+         get 6; k 7; op 0x7d; set 9 (* base idx in w *);
+         load_word 0 9; set 9;
+         memchr_mask 9 10 11 12;
+         get 12; op 0x50 (* eqz *); op 0x45; if_ ();
+         (* i = i - 7 + (7 - (clz(mask) >> 3)) *)
+         get 6; k 7; op 0x7d;
+         k 7; get 12; op 0x79 (* clz *); k 3; op 0x88; op 0x7d;
+         op 0x7c; op 0x0f (* return *);
+         end_ ();
+         get 6; k 8; op 0x7d; set 6;
+         br 0; end_ (); end_ ()
+       end else begin
+         get 5; k 0; op 0x53 (* lt_s *);
+         if_ (); ret_const (-1); end_ ();
+         get 5; set 6;
+         block_ (); loop_ ();
+         get 6; k 8; op 0x7c; get 4; op 0x55 (* gt_s *); br_if 1;
+         load_word 0 6; set 9;
+         memchr_mask 9 10 11 12;
+         get 12; op 0x50 (* eqz *); op 0x45; if_ ();
+         get 6; get 12; op 0x7a (* ctz *); k 3; op 0x88;
+         op 0x7c; get 5; op 0x7d; op 0x0f;
+         end_ ();
+         get 6; k 8; op 0x7c; set 6;
+         br 0; end_ (); end_ ()
+       end;
+       block_ (); loop_ ();
+       if last then begin
+         get 6; k 0; op 0x53 (* lt_s *); br_if 1
+       end else begin
+         get 6; get 4; op 0x59 (* ge_s *); br_if 1
+       end;
+       load_byte 0 6; get 8; op 0x51 (* eq *); if_ ();
+       if last then ret_local 6
+       else begin get 6; get 5; op 0x7d; op 0x0f end;
+       end_ ();
+       get 6; k 1;
+       if last then op 0x7d else op 0x7c;
+       set 6;
+       br 0; end_ (); end_ ();
+       k (-1)
+   | "sa_str_trim_ascii_start_index" | "sa_str_trim_ascii_end_len" ->
+       (* unit 104b.  Params p=0 len=1; locals n=2 i=3 mem=4
+          a=5.  ws = space or \t..\r (9..13).  len <= 0 or
+          bad span -> 0 (host catch-all). *)
+       let start = s.fname = "sa_str_trim_ascii_start_index" in
+       locals 4;
+       as_i63 2 1; set_mem 4;
+       get 2; k 0; op 0x57 (* le_s *); if_ (); ret_const 0; end_ ();
+       check_span 0 2 4 (fun () -> ret_const 0);
+       let ws () =
+         (* leaves i32: a is ws *)
+         get 5; k 32; op 0x51 (* eq *);
+         get 5; k 9; op 0x7d; k 4; op 0x58 (* le_u *);
+         op 0x72 (* i32.or *)
+       in
+       if start then begin
+         k 0; set 3;
+         block_ (); loop_ ();
+         get 3; get 2; op 0x59 (* ge_s *); br_if 1;
+         load_byte 0 3; set 5;
+         ws (); op 0x45 (* i32.eqz *); br_if 1;
+         get 3; k 1; op 0x7c; set 3;
+         br 0; end_ (); end_ ()
+       end else begin
+         get 2; set 3;
+         block_ (); loop_ ();
+         get 3; k 0; op 0x57 (* le_s *); br_if 1;
+         get 3; k 1; op 0x7d; set 5 (* idx in a *);
+         load_byte 0 5; set 5;
+         ws (); op 0x45 (* i32.eqz *); br_if 1;
+         get 3; k 1; op 0x7d; set 3;
+         br 0; end_ (); end_ ()
+       end;
+       get 3
+   | "sa_str_utf8_validate" | "sa_str_utf8_char_count" ->
+       (* unit 104c.  Params p=0 len=1; locals n=2 i=3 mem=4
+          acc=5 ok=6 cp=7 w=8 b0=9 b1=10 b2=11 b3=12.
+          Bad span: validate -> 1, count -> 0. *)
+       let validate = s.fname = "sa_str_utf8_validate" in
+       locals 12;
+       as_i63 2 1; set_mem 4;
+       check_span 0 2 4
+         (fun () -> ret_const (if validate then 1 else 0));
+       clamp0 2;
+       k 0; set 3; k 0; set 5;
+       block_ (); loop_ ();
+       get 3; get 2; op 0x59 (* ge_s *); br_if 1;
+       (* unit 104d: all-ASCII word skip *)
+       get 3; k 8; op 0x7c; get 2; op 0x57 (* le_s *); if_ ();
+       load_word 0 3; set 13;
+       get 13; k64 0x8080808080808080L; op 0x83;
+       op 0x50 (* eqz *); if_ ();
+       get 3; k 8; op 0x7c; set 3;
+       get 5; k 8; op 0x7c; set 5;
+       br 2 (* continue loop *); end_ ();
+       end_ ();
+       decode_utf8 0 2 3 6 7 8 9 10 11 12;
+       get 6; op 0x50 (* eqz *); if_ ();
+       ret_const (if validate then 1 else 0); end_ ();
+       get 3; get 8; op 0x7c; set 3;
+       get 5; k 1; op 0x7c; set 5;
+       br 0; end_ (); end_ ();
+       if validate then k 0 else get 5
+   | "sa_str_utf8_char_at" | "sa_str_utf8_char_range_at" ->
+       (* unit 104c.  Params p=0 len=1 cidx=2 out=3
+          (range outW=4); locals n=5 i=6 mem=7 cur=8 want=9
+          ok=10 cp=11 w=12 b0=13 b1=14 b2=15 b3=16.
+          Outs zeroed first (host order; bad out traps here,
+          host throws).  Bad span / invalid / past end -> 3. *)
+       let range = s.fname = "sa_str_utf8_char_range_at" in
+       locals (17 - List.length s.params);
+       store_zero 3;
+       if range then store_zero 4;
+       as_i63 5 1; as_i63 9 2; set_mem 7;
+       check_span 0 5 7 (fun () -> ret_const 3);
+       clamp0 5;
+       k 0; set 6; k 0; set 8;
+       block_ (); loop_ ();
+       get 6; get 5; op 0x59 (* ge_s *); br_if 1;
+       decode_utf8 0 5 6 10 11 12 13 14 15 16;
+       get 10; op 0x50 (* eqz *); if_ ();
+       ret_const 3; end_ ();
+       get 8; get 9; op 0x51 (* eq *); if_ ();
+       if range then begin
+         store_i64 3 6; store_i64 4 12
+       end else store_i64 3 11;
+       ret_const 0; end_ ();
+       get 6; get 12; op 0x7c; set 6;
+       get 8; k 1; op 0x7c; set 8;
+       br 0; end_ (); end_ ();
+       k 3
+   | "sa_str_utf8_char_at_byte" | "sa_str_utf8_lossy_next" ->
+       (* unit 104c.  Params p=0 len=1 bidx=2 outCp=3 outW=4;
+          locals n=5 at=6 mem=7 ok=8 cp=9 w=10 b0=11 b1=12
+          b2=13 b3=14 lw=15 exp=16.
+          Outs zeroed first.  char_at_byte: bad span /
+          at<0 / at>=n -> 3, invalid -> 1.  lossy_next:
+          bad span / at<0 / at>=n -> 1, invalid -> U+FFFD
+          with host suLossyWidth. *)
+       let lossy = s.fname = "sa_str_utf8_lossy_next" in
+       locals 12;
+       store_zero 3; store_zero 4;
+       as_i63 5 1; as_i63 6 2; set_mem 7;
+       check_span 0 5 7
+         (fun () -> ret_const (if lossy then 1 else 3));
+       clamp0 5;
+       get 6; k 0; op 0x53 (* lt_s *); if_ ();
+       ret_const (if lossy then 1 else 3); end_ ();
+       get 6; get 5; op 0x59 (* ge_s *); if_ ();
+       ret_const (if lossy then 1 else 3); end_ ();
+       decode_utf8 0 5 6 8 9 10 11 12 13 14;
+       get 8; op 0x50 (* eqz *); if_ ();
+       if lossy then begin
+         (* exp from b0 (decode set it), lw = lossy width *)
+         k 1; set 16;
+         get 11; k 0xc2; op 0x59; get 11; k 0xdf; op 0x57;
+         op 0x71; if_ (); k 2; set 16; end_ ();
+         get 11; k 0xe0; op 0x59; get 11; k 0xef; op 0x57;
+         op 0x71; if_ (); k 3; set 16; end_ ();
+         get 11; k 0xf0; op 0x59; get 11; k 0xf4; op 0x57;
+         op 0x71; if_ (); k 4; set 16; end_ ();
+         k 1; set 15;
+         block_ (); loop_ ();
+         get 15; get 16; op 0x59 (* ge_s *); br_if 1;
+         get 6; get 15; op 0x7c; get 5; op 0x59; br_if 1;
+         get 6; get 15; op 0x7c; set 12 (* idx scratch *);
+         load_byte 0 12; set 12;
+         get 12; k 0x80; op 0x53; br_if 1;
+         get 12; k 0xbf; op 0x55; br_if 1;
+         get 15; k 1; op 0x7c; set 15;
+         br 0; end_ (); end_ ();
+         k 65533; set 9;
+         store_i64 3 9; store_i64 4 15;
+         ret_const 0
+       end else ret_const 1;
+       end_ ();
+       store_i64 3 9; store_i64 4 10;
+       k 0
+   | "sa_b64dec" | "sa_b64dec_simd" ->
+       (* unit 105c: params data=0 len=1 out=2;
+          locals n=3 i=4 acc=5 nch=6 count=7 v=8 c=9 mem=10
+                 stop=11 w=12 tmp=13 fits=14.
+          Mirrors host: stops at first non-alphabet incl
+          '=', partial group 2->1B 3->2B 1->0B; null out
+          count only; len<=0 empty; null/bad data ptr
+          len>0 throws (trap); OOB out traps, no partial.
+          Single-pass write when out holds the max output;
+          exact two-pass otherwise. *)
+       locals 12;
+       as_i63 3 1; set_mem 10;
+       get 3; k 0; op 0x57 (* le_s *); if_ (); ret_const 0; end_ ();
+       get 0; op 0x50 (* eqz *); if_ ();
+       op 0x00 (* unreachable *); end_ ();
+       check_span 0 3 10 (fun () -> op 0x00);
+       let decode_write () =
+         k 0; set 4; k 0; set 5; k 0; set 6; k 0; set 12;
+         block_ (); loop_ ();
+         get 4; get 11; op 0x59 (* ge_s *); br_if 1;
+         load_byte 0 4; set 9;
+         b64_val 9 8 false;
+         get 8; k 0; op 0x53 (* lt_s *); br_if 1;
+         get 5; k 6; op 0x86 (* shl *); get 8; op 0x84; set 5;
+         get 6; k 1; op 0x7c; set 6;
+         get 6; k 4; op 0x51; if_ ();
+         get 5; k 16; op 0x88 (* shr_u *); set 13;
+         store_byte 2 12 13;
+         get 12; k 1; op 0x7c; set 12;
+         get 5; k 8; op 0x88; set 13;
+         store_byte 2 12 13;
+         get 12; k 1; op 0x7c; set 12;
+         store_byte 2 12 5;
+         get 12; k 1; op 0x7c; set 12;
+         k 0; set 5; k 0; set 6; end_ ();
+         get 4; k 1; op 0x7c; set 4;
+         br 0; end_ (); end_ ();
+         get 12; set 7;
+         get 6; k 2; op 0x51; if_ ();
+         get 5; k 4; op 0x88; set 13;
+         store_byte 2 12 13;
+         get 7; k 1; op 0x7c; set 7; end_ ();
+         get 6; k 3; op 0x51; if_ ();
+         get 5; k 10; op 0x88; set 13;
+         store_byte 2 12 13;
+         get 12; k 1; op 0x7c; set 12;
+         get 5; k 2; op 0x88; set 13;
+         store_byte 2 12 13;
+         get 7; k 2; op 0x7c; set 7; end_ ()
+       in
+       (* fits = out <> 0 and out + 3*ceil(n/4) <= mem *)
+       k 0; set 14;
+       get 2; op 0x50; op 0x45 (* i32.eqz *); if_ ();
+       get 3; k 3; op 0x7c; k 4; op 0x80 (* div_u *);
+       k 3; op 0x7e; set 13;
+       get 13; get 10; op 0x58 (* le_u *); if_ ();
+       get 2; get 10; get 13; op 0x7d; op 0x58; if_ ();
+       k 1; set 14; end_ (); end_ (); end_ ();
+       get 14; op 0x50; op 0x45 (* i32.eqz *); if_ ();
+       get 3; set 11;
+       decode_write ();
+       ret_local 7;
+       end_ ();
+       k 0; set 4; k 0; set 6; k 0; set 7; get 3; set 11;
+       block_ (); loop_ ();
+       get 4; get 3; op 0x59; br_if 1;
+       load_byte 0 4; set 9;
+       b64_val 9 8 false;
+       get 8; k 0; op 0x53; if_ ();
+       get 4; set 11; br 2; end_ ();
+       get 6; k 1; op 0x7c; set 6;
+       get 6; k 4; op 0x51; if_ ();
+       get 7; k 3; op 0x7c; set 7; k 0; set 6; end_ ();
+       get 4; k 1; op 0x7c; set 4;
+       br 0; end_ (); end_ ();
+       get 6; k 2; op 0x51; if_ ();
+       get 7; k 1; op 0x7c; set 7; end_ ();
+       get 6; k 3; op 0x51; if_ ();
+       get 7; k 2; op 0x7c; set 7; end_ ();
+       get 2; op 0x50; if_ (); ret_local 7; end_ ();
+       check_out 2 7 10 (fun () -> op 0x00);
+       decode_write ();
+       get 7
+   | "sa_hexdec" | "sa_hexdec_simd" ->
+       (* unit 105c: params data=0 len=1 out=2;
+          locals n=3 i=4 count=5 hi=6 lo=7 mem=8 c=9 w=10
+                 fits=11.
+          Try shape: len<=0 -> 0; len>0 null data/out -> 0;
+          pairs until invalid nibble or odd tail; any span
+          fault -> 0 with nothing written.  Single-pass
+          when out holds n/2 bytes. *)
+       locals 9;
+       as_i63 3 1; set_mem 8;
+       get 3; k 0; op 0x57 (* le_s *); if_ (); ret_const 0; end_ ();
+       get 0; op 0x50; if_ (); ret_const 0; end_ ();
+       get 2; op 0x50; if_ (); ret_const 0; end_ ();
+       check_span 0 3 8 (fun () -> ret_const 0);
+       let nib c dst =
+         k (-1); set dst;
+         range_if c 48 57 (fun () -> get c; k 48; op 0x7d; set dst);
+         range_if c 97 102 (fun () -> get c; k 87; op 0x7d; set dst);
+         range_if c 65 70 (fun () -> get c; k 55; op 0x7d; set dst)
+       in
+       let pair_loop write =
+         k 0; set 4; k 0; set 5;
+         block_ (); loop_ ();
+         get 4; k 2; op 0x7c; get 3; op 0x55 (* gt_s *); br_if 1;
+         load_byte 0 4; set 9; nib 9 6;
+         get 4; k 1; op 0x7c; set 10;
+         load_byte 0 10; set 9; nib 9 7;
+         get 6; k 0; op 0x53; get 7; k 0; op 0x53;
+         op 0x72 (* i32.or *); br_if 1;
+         if write then begin
+           get 6; k 4; op 0x86; get 7; op 0x84; set 6;
+           store_byte 2 5 6
+         end;
+         get 5; k 1; op 0x7c; set 5;
+         get 4; k 2; op 0x7c; set 4;
+         br 0; end_ (); end_ ()
+       in
+       k 0; set 11;
+       get 3; k 2; op 0x80 (* div_u *); set 10;
+       get 10; get 8; op 0x58 (* le_u *); if_ ();
+       get 2; get 8; get 10; op 0x7d; op 0x58; if_ ();
+       k 1; set 11; end_ (); end_ ();
+       get 11; op 0x50; op 0x45 (* i32.eqz *); if_ ();
+       pair_loop true;
+       ret_local 5;
+       end_ ();
+       pair_loop false;
+       check_out 2 5 8 (fun () -> ret_const 0);
+       pair_loop true;
+       get 5
+   | "sa_esc_html" ->
+       (* unit 105c: params data=0 len=1 out=2;
+          locals n=3 i=4 olen=5 w=6 c=7 mem=8 k=9 word=10
+                 elen=11 tmp=12 fits=13.
+          Try shape like hexdec; escapes five chars as
+          &lt; &gt; &amp; &quot; &#39;.  Single-pass when
+          out holds 6n bytes. *)
+       locals 11;
+       as_i63 3 1; set_mem 8;
+       get 3; k 0; op 0x57; if_ (); ret_const 0; end_ ();
+       get 0; op 0x50; if_ (); ret_const 0; end_ ();
+       get 2; op 0x50; if_ (); ret_const 0; end_ ();
+       check_span 0 3 8 (fun () -> ret_const 0);
+       let esc c =
+         k 0; set 11;
+         get c; k 60; op 0x51; if_ ();
+         k64 0x3b746c26L; set 10; k 4; set 11; end_ ();
+         get c; k 62; op 0x51; if_ ();
+         k64 0x3b746726L; set 10; k 4; set 11; end_ ();
+         get c; k 38; op 0x51; if_ ();
+         k64 0x3b706d6126L; set 10; k 5; set 11; end_ ();
+         get c; k 34; op 0x51; if_ ();
+         k64 0x3b746f757126L; set 10; k 6; set 11; end_ ();
+         get c; k 39; op 0x51; if_ ();
+         k64 0x3b39332326L; set 10; k 5; set 11; end_ ()
+       in
+       let write_loop () =
+         k 0; set 4; k 0; set 6;
+         block_ (); loop_ ();
+         get 4; get 3; op 0x59; br_if 1;
+         load_byte 0 4; set 7; esc 7;
+         get 11; op 0x50; if_ ();
+         store_byte 2 6 7;
+         get 6; k 1; op 0x7c; set 6;
+         else_ ();
+         k 0; set 9;
+         block_ (); loop_ ();
+         get 9; get 11; op 0x59; br_if 1;
+         get 10; get 9; k 3; op 0x86; op 0x88; set 12;
+         store_byte 2 6 12;
+         get 6; k 1; op 0x7c; set 6;
+         get 9; k 1; op 0x7c; set 9;
+         br 0; end_ (); end_ ();
+         end_ ();
+         get 4; k 1; op 0x7c; set 4;
+         br 0; end_ (); end_ ()
+       in
+       k 0; set 13;
+       get 3; k 6; op 0x7e; set 12;
+       get 12; get 8; op 0x58 (* le_u *); if_ ();
+       get 2; get 8; get 12; op 0x7d; op 0x58; if_ ();
+       k 1; set 13; end_ (); end_ ();
+       get 13; op 0x50; op 0x45 (* i32.eqz *); if_ ();
+       write_loop ();
+       ret_local 6;
+       end_ ();
+       k 0; set 4; k 0; set 5;
+       block_ (); loop_ ();
+       get 4; get 3; op 0x59; br_if 1;
+       load_byte 0 4; set 7; esc 7;
+       get 11; op 0x50; if_ ();
+       get 5; k 1; op 0x7c; set 5;
+       else_ (); get 5; get 11; op 0x7c; set 5; end_ ();
+       get 4; k 1; op 0x7c; set 4;
+       br 0; end_ (); end_ ();
+       check_out 2 5 8 (fun () -> ret_const 0);
+       write_loop ();
+       get 5
+   | "sa_base64url_encode" ->
+       (* unit 105c: params data=0 dlen=1 out=2 cap=3
+          outlen=4; locals n=5 i=6 enc=7 rem=8 b0=9 b1=10
+          b2=11 mem=12 v=13 w=14 tmp=15.
+          Order mirrors host: n<0/null data -> 1, outlen
+          null -> 1, data span fault -> 1 (outlen
+          untouched), store enc, enc >u cap -> 9, out
+          null -> 1, out span fault -> 1. *)
+       locals 11;
+       as_i63 5 1; set_mem 12;
+       get 5; k 0; op 0x53 (* lt_s *); if_ (); ret_const 1; end_ ();
+       get 5; k 0; op 0x55; get 0; op 0x50; op 0x71;
+       if_ (); ret_const 1; end_ ();
+       get 4; op 0x50; if_ (); ret_const 1; end_ ();
+       check_span 0 5 12 (fun () -> ret_const 1);
+       get 5; k 3; op 0x80 (* div_u *); k 4; op 0x7e; set 7;
+       get 5; k 3; op 0x82 (* rem_u *); set 8;
+       get 8; k 1; op 0x51; if_ ();
+       get 7; k 2; op 0x7c; set 7; end_ ();
+       get 8; k 2; op 0x51; if_ ();
+       get 7; k 3; op 0x7c; set 7; end_ ();
+       get 4; op 0xa7; get 7;
+       op 0x37; uleb_int b 3; uleb_int b 0;
+       get 7; get 3; op 0x56 (* gt_u *); if_ (); ret_const 9; end_ ();
+       get 2; op 0x50; if_ (); ret_const 1; end_ ();
+       check_out 2 7 12 (fun () -> ret_const 1);
+       k 0; set 6; k 0; set 14;
+       block_ (); loop_ ();
+       get 6; get 5; op 0x59; br_if 1;
+       get 5; get 6; op 0x7d; set 8;
+       load_byte 0 6; set 9;
+       k 0; set 10; k 0; set 11;
+       get 8; k 1; op 0x55; if_ ();
+       get 6; k 1; op 0x7c; set 15;
+       load_byte 0 15; set 10; end_ ();
+       get 8; k 2; op 0x55; if_ ();
+       get 6; k 2; op 0x7c; set 15;
+       load_byte 0 15; set 11; end_ ();
+       get 9; k 2; op 0x88; set 13; b64url_char 13 15;
+       store_byte 2 14 15;
+       get 14; k 1; op 0x7c; set 14;
+       get 9; k 3; op 0x83; k 4; op 0x86;
+       get 10; k 4; op 0x88; op 0x84; set 13; b64url_char 13 15;
+       store_byte 2 14 15;
+       get 14; k 1; op 0x7c; set 14;
+       get 8; k 1; op 0x55; if_ ();
+       get 10; k 15; op 0x83; k 2; op 0x86;
+       get 11; k 6; op 0x88; op 0x84; set 13; b64url_char 13 15;
+       store_byte 2 14 15;
+       get 14; k 1; op 0x7c; set 14; end_ ();
+       get 8; k 2; op 0x55; if_ ();
+       get 11; k 63; op 0x83; set 13; b64url_char 13 15;
+       store_byte 2 14 15;
+       get 14; k 1; op 0x7c; set 14; end_ ();
+       get 6; k 3; op 0x7c; set 6;
+       br 0; end_ (); end_ ();
+       k 0
+   | "sa_base64url_decode" ->
+       (* unit 105c: params data=0 dlen=1 out=2 cap=3
+          outlen=4; locals n=5 end_=6 need=7 i=8 bad=9
+          prefix=10 mem=11 v0=12 v1=13 v2=14 v3=15 take=16
+          w=17 c=18 tmp=19.
+          Order mirrors host: n<0/null data -> 1, span
+          fault -> 1, strip trailing '=', outlen null ->
+          1, len%4=1 -> 1 (outlen untouched), store need,
+          need >u cap -> 9, out null -> 1, bad group ->
+          valid prefix written then 1; out span fault ->
+          1 with nothing written. *)
+       locals 15;
+       as_i63 5 1; set_mem 11;
+       get 5; k 0; op 0x53; if_ (); ret_const 1; end_ ();
+       get 5; k 0; op 0x55; get 0; op 0x50; op 0x71;
+       if_ (); ret_const 1; end_ ();
+       check_span 0 5 11 (fun () -> ret_const 1);
+       get 5; set 6;
+       block_ (); loop_ ();
+       get 6; k 0; op 0x57 (* le_s *); br_if 1;
+       get 6; k 1; op 0x7d; set 19;
+       load_byte 0 19; set 18;
+       get 18; k 61; op 0x52 (* ne *); br_if 1;
+       get 6; k 1; op 0x7d; set 6;
+       br 0; end_ (); end_ ();
+       get 4; op 0x50; if_ (); ret_const 1; end_ ();
+       get 6; k 4; op 0x82 (* rem_u *); k 1; op 0x51;
+       if_ (); ret_const 1; end_ ();
+       get 6; k 4; op 0x80; k 3; op 0x7e; set 7;
+       get 6; k 4; op 0x82; k 2; op 0x51; if_ ();
+       get 7; k 1; op 0x7c; set 7; end_ ();
+       get 6; k 4; op 0x82; k 3; op 0x51; if_ ();
+       get 7; k 2; op 0x7c; set 7; end_ ();
+       get 4; op 0xa7; get 7;
+       op 0x37; uleb_int b 3; uleb_int b 0;
+       get 7; get 3; op 0x56; if_ (); ret_const 9; end_ ();
+       get 2; op 0x50; if_ (); ret_const 1; end_ ();
+       (* pass 1: find bad group, prefix = bytes before it *)
+       k 0; set 8; k 0; set 9; get 7; set 10;
+       block_ (); loop_ ();
+       get 8; get 6; op 0x59; br_if 1;
+       get 6; get 8; op 0x7d; set 16;
+       get 16; k 4; op 0x55; if_ (); k 4; set 16; end_ ();
+       load_byte 0 8; set 18; b64_val 18 12 true;
+       get 8; k 1; op 0x7c; set 19;
+       load_byte 0 19; set 18; b64_val 18 13 true;
+       k 0; set 14; k 0; set 15;
+       get 16; k 2; op 0x55; if_ ();
+       get 8; k 2; op 0x7c; set 19;
+       load_byte 0 19; set 18; b64_val 18 14 true; end_ ();
+       get 16; k 3; op 0x55; if_ ();
+       get 8; k 3; op 0x7c; set 19;
+       load_byte 0 19; set 18; b64_val 18 15 true; end_ ();
+       get 12; k 0; op 0x53; get 13; k 0; op 0x53; op 0x72;
+       get 16; k 2; op 0x55; get 14; k 0; op 0x53; op 0x71;
+       op 0x72;
+       get 16; k 3; op 0x55; get 15; k 0; op 0x53; op 0x71;
+       op 0x72;
+       if_ ();
+       k 1; set 9;
+       get 8; k 4; op 0x80; k 3; op 0x7e; set 10;
+       br 2; end_ ();
+       get 8; k 4; op 0x7c; set 8;
+       br 0; end_ (); end_ ();
+       check_out 2 10 11 (fun () -> ret_const 1);
+       (* pass 2: write prefix groups *)
+       k 0; set 8; k 0; set 17;
+       block_ (); loop_ ();
+       get 17; get 10; op 0x59; br_if 1;
+       load_byte 0 8; set 18; b64_val 18 12 true;
+       get 8; k 1; op 0x7c; set 19;
+       load_byte 0 19; set 18; b64_val 18 13 true;
+       k 0; set 14; k 0; set 15;
+       get 6; get 8; op 0x7d; set 16;
+       get 16; k 2; op 0x55; if_ ();
+       get 8; k 2; op 0x7c; set 19;
+       load_byte 0 19; set 18; b64_val 18 14 true; end_ ();
+       get 16; k 3; op 0x55; if_ ();
+       get 8; k 3; op 0x7c; set 19;
+       load_byte 0 19; set 18; b64_val 18 15 true; end_ ();
+       get 12; k 2; op 0x86; get 13; k 4; op 0x88; op 0x84;
+       set 19; store_byte 2 17 19;
+       get 17; k 1; op 0x7c; set 17;
+       get 17; get 10; op 0x53 (* lt_s *); if_ ();
+       get 13; k 15; op 0x83; k 4; op 0x86;
+       get 14; k 2; op 0x88; op 0x84; set 19;
+       store_byte 2 17 19;
+       get 17; k 1; op 0x7c; set 17; end_ ();
+       get 17; get 10; op 0x53; if_ ();
+       get 14; k 3; op 0x83; k 6; op 0x86; get 15; op 0x84;
+       set 19; store_byte 2 17 19;
+       get 17; k 1; op 0x7c; set 17; end_ ();
+       get 8; k 4; op 0x7c; set 8;
+       br 0; end_ (); end_ ();
+       get 9
+   | "sa_crypto_timing_safe_equal" ->
+       (* unit 105d: params a=0 alen=1 b=2 blen=3 out=4;
+          locals al=5 bl=6 i=7 mem=8 wa=9 wb=10.
+          Mirrors host: out null -> 1; out u32 zeroed first
+          (bad out traps, crash mirror); len<=0 reads
+          empty; null ptr with len>0 -> 1; span fault -> 1
+          with out left 0; equal iff raw lens equal and
+          bytes equal. *)
+       locals 6;
+       get 4; op 0x50 (* eqz *); if_ (); ret_const 1; end_ ();
+       get 4; op 0xa7 (* wrap *); k 0; op 0xa7;
+       op 0x36 (* i32.store *); uleb_int b 2; uleb_int b 0;
+       as_i63 5 1; as_i63 6 3; set_mem 8;
+       get 5; k 0; op 0x55 (* gt_s *); get 0; op 0x50;
+       op 0x71 (* i32.and *); if_ (); ret_const 1; end_ ();
+       get 6; k 0; op 0x55; get 2; op 0x50; op 0x71;
+       if_ (); ret_const 1; end_ ();
+       check_span 0 5 8 (fun () -> ret_const 1);
+       check_span 2 6 8 (fun () -> ret_const 1);
+       get 5; get 6; op 0x52 (* ne *); if_ (); ret_const 0; end_ ();
+       get 5; k 0; op 0x57 (* le_s *); if_ ();
+       get 4; op 0xa7; k 1; op 0xa7;
+       op 0x36; uleb_int b 2; uleb_int b 0;
+       ret_const 0; end_ ();
+       k 0; set 7;
+       block_ (); loop_ ();
+       get 7; k 8; op 0x7c; get 5; op 0x55; br_if 1;
+       load_word 0 7; set 9;
+       load_word 2 7; set 10;
+       get 9; get 10; op 0x52; if_ (); ret_const 0; end_ ();
+       get 7; k 8; op 0x7c; set 7;
+       br 0; end_ (); end_ ();
+       block_ (); loop_ ();
+       get 7; get 5; op 0x59 (* ge_s *); br_if 1;
+       load_byte 0 7; load_byte 2 7;
+       op 0x52; if_ (); ret_const 0; end_ ();
+       get 7; k 1; op 0x7c; set 7;
+       br 0; end_ (); end_ ();
+       get 4; op 0xa7; k 1; op 0xa7;
+       op 0x36; uleb_int b 2; uleb_int b 0;
+       k 0
+   | "sa_mfind_u32" ->
+       (* unit 105d: params ptr=0 cnt=1 needle=2;
+          locals c=3 i=4 mem=5 bc=6 w=7 x=8 bytes=9.
+          Try shape: cnt i63; cnt<=0 -> cnt; null ptr
+          cnt>0 -> cnt; span fault -> raw cnt arg; needle
+          masked u32; LE words; not found -> cnt. *)
+       locals 7;
+       as_i63 3 1; set_mem 5;
+       get 3; k 0; op 0x57 (* le_s *); if_ (); ret_local 3; end_ ();
+       get 0; op 0x50; if_ (); ret_local 3; end_ ();
+       get 3; get 5; k 2; op 0x88 (* shr_u *); op 0x56 (* gt_u *);
+       if_ (); ret_local 1; end_ ();
+       get 3; k 4; op 0x7e; set 9;
+       check_span 0 9 5 (fun () -> ret_local 1);
+       get 2; k64 0xffffffffL; op 0x83;
+       get 2; k 32; op 0x86 (* shl *); op 0x84; set 6;
+       k 0; set 4;
+       block_ (); loop_ ();
+       get 4; k 2; op 0x7c; get 3; op 0x55 (* gt_s *); br_if 1;
+       get 4; k 4; op 0x7e; set 9;
+       load_word 0 9; set 7;
+       get 7; get 6; op 0x85 (* xor *); set 8;
+       get 8; k64 0xffffffffL; op 0x83; op 0x50 (* eqz *);
+       if_ (); ret_local 4; end_ ();
+       get 8; k 32; op 0x88; op 0x50;
+       if_ (); get 4; k 1; op 0x7c; op 0x0f; end_ ();
+       get 4; k 2; op 0x7c; set 4;
+       br 0; end_ (); end_ ();
+       block_ (); loop_ ();
+       get 4; get 3; op 0x59 (* ge_s *); br_if 1;
+       get 4; k 4; op 0x7e; set 9;
+       get 0; get 9; op 0x7c; op 0xa7 (* wrap *);
+       op 0x28 (* i32.load *); uleb_int b 2; uleb_int b 0;
+       op 0xad (* extend_i32_u *);
+       get 2; k64 0xffffffffL; op 0x83;
+       op 0x51 (* eq *); if_ (); ret_local 4; end_ ();
+       get 4; k 1; op 0x7c; set 4;
+       br 0; end_ (); end_ ();
+       get 3
+   | "sa_mem_copy" | "sa_mem_copy_nonoverlapping" ->
+       (* unit 105b: params dst=0 src=1 count=2; local n=3.
+          Mirrors host: count i63, <=0 no-op even null ptrs;
+          null src count>0 throws (trap here); null dst with
+          valid src silently drops; overlap acts as memmove
+          (memory.copy).  OOB traps (host RangeError). *)
+       locals 1;
+       as_i63 3 2;
+       get 3; k 0; op 0x55 (* gt_s *); if_ ();
+       get 1; op 0x50 (* eqz *); if_ ();
+       op 0x00 (* unreachable *); end_ ();
+       get 0; op 0x50; op 0x45 (* i32.eqz *); if_ ();
+       get 0; op 0xa7 (* wrap *);
+       get 1; op 0xa7;
+       get 3; op 0xa7;
+       op 0xfc; uleb_int b 10 (* memory.copy *);
+       op 0x00; op 0x00;
+       end_ (); end_ ()
+   | "sa_fmt_bool_into" ->
+       (* unit 105b: params v=0 out=1 cap=2 lenp=3;
+          locals total=4 tocopy=5 mem=6 capn=7 word=8 i=9.
+          Mirrors fmtInto: full length stored first, copy
+          min(cap, len), cap<=0/null out copies nothing,
+          OOB out traps before any partial write. *)
+       locals 6;
+       set_mem 6;
+       get 0; op 0x50 (* eqz *); if_ ();
+       k 5; set 4; k64 0x65736c6166L; set 8;
+       else_ ();
+       k 4; set 4; k64 0x65757274L; set 8;
+       end_ ();
+       get 3; op 0xa7 (* wrap *); get 4;
+       op 0x37 (* i64.store *); uleb_int b 3; uleb_int b 0;
+       as_i63 7 2;
+       k 0; set 5;
+       get 7; k 0; op 0x55 (* gt_s *); if_ ();
+       get 7; get 4; op 0x53 (* lt_s *);
+       if_ (); get 7; set 5; else_ (); get 4; set 5; end_ ();
+       end_ ();
+       get 1; op 0x50; if_ (); k 0; set 5; end_ ();
+       get 5; k 0; op 0x55; if_ ();
+       get 1; get 6; get 5; op 0x7d; op 0x56 (* gt_u *);
+       if_ (); op 0x00 (* unreachable *); end_ ();
+       end_ ();
+       k 0; set 9;
+       block_ (); loop_ ();
+       get 9; get 5; op 0x59 (* ge_s *); br_if 1;
+       get 1; get 9; op 0x7c; op 0xa7 (* wrap *);
+       get 8; get 9; k 3; op 0x86 (* shl *); op 0x88 (* shr_u *);
+       op 0xa7;
+       op 0x3a (* store8 *); uleb_int b 0; uleb_int b 0;
+       get 9; k 1; op 0x7c; set 9;
        br 0; end_ (); end_ ();
        k 0
    | "sa_num_add_checked" | "sa_num_sub_checked"

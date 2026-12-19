@@ -1777,3 +1777,42 @@ examples 180 check 输出与发射逐字节全同
 0 diff。普查 1942/1942，test_wasm 76/76，
 缺口 0。契约项仍等裁决。详见
 RESULT-WASM-UNIT103.md。
+
+## unit104 运行时性能（纯扫描族内建 + SWAR）
+
+定价：unit98e/99 后剩余宿主纯族 JS 字节环
+200–1142ns/iter（utf8/index/last/trim）。
+104b index/last/trim 八名内建，104c str_utf8
+六名内建（严格标量解码镜像 suScalar），
+104d is_ascii/starts/ends/eq_ignore SWAR
+字环 + utf8 ASCII 字跳，104e mfind/index/
+index_byte/last_byte SWAR memchr 候选跳字
+（fold 双广播）。代表数 ns/iter：
+index_of64 896→15.9、index_of_fold64
+873→22.7、utf8_validate64 984→9.9、
+utf8_count64 1142→14.4、is_ascii256
+148.7→22.4、eq_ignore64 136→29.7、
+mfind_u8_256 250.6→44.1、trim 203/217→
+8.9/9.9；last_index_of64 10.0→16.7 披露。
+examples 原 180 +1.09% 体积。普查
+1942/1942，test_wasm 76/76，缺口 0。
+契约项仍等裁决。详见
+RESULT-WASM-UNIT104.md。
+
+## unit105 运行时下一热点（mem/encoding/timing 内建）
+
+定价：sha256_64 2809、parse+fmt_f64 2040、
+esc_html64 1796、base64url_enc48 1616、
+b64dec60 1311、hexdec64 644、timing_safe64
+617、mfind_u32 387、fmt_bool 338、mem_copy
+237 ns/iter。105b mem_copy 对 + fmt_bool_into
+内建（237→16、338→10.5）；105c b64dec/
+hexdec/esc_html/base64url 内建（1311→283、
+644→235、1796→219、1616→157，out 容纳上界
+单遍写、否则精确两遍）；105d timing_safe_
+equal + mfind_u32 内建（617→11.2、387→9.8）。
+sha256 内建试形 31KB 体仅 1.5x，撤回不落地；
+fmt_f64 精确格式化未做。探针内建 vs 宿主
+逐字节同。普查 1942/1942，test_wasm 76/76，
+缺口 0。契约项仍等裁决。详见
+RESULT-WASM-UNIT105.md。

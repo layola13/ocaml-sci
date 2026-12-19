@@ -1,0 +1,78 @@
+// unit 105b probe: mem_copy pair + fmt_bool_into intrinsics
+// vs host (SA_WASM_INTRINSICS=0) byte-identical output.
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_fmt_i64_into(v: i64, base: i64, out: ptr, cap: u64, lenp: ptr) -> i32
+@extern sa_mem_copy(dst: ptr, src: ptr, count: u64) -> void
+@extern sa_mem_copy_nonoverlapping(dst: ptr, src: ptr, count: u64) -> void
+@extern sa_fmt_bool_into(v: i64, out: ptr, cap: u64, lenp: ptr) -> i32
+@const SRC = utf8:"abcdefghij"
+@const NL = utf8:"\n"
+@const SP = utf8:" "
+@show(v: i64, &buf: ptr, lenp: ptr) -> i64:
+L_ENTRY:
+    st = call @sa_fmt_i64_into(v, 10, buf, 32, lenp)
+    !st
+    n = load lenp+0 as i64
+    call @sa_print_bytes(&buf, n)
+    !n
+    call @sa_print_bytes(&SP, 1)
+    return 0
+@main() -> i32:
+L_ENTRY:
+    buf = alloc 64
+    lenp = alloc 8
+    dst = alloc 32
+    neg5 = sub 0, 5
+    nullp = 0 as ptr
+    call @sa_mem_copy(dst, &SRC, 10)
+    call @sa_print_bytes(&dst, 10)
+    call @sa_print_bytes(&SP, 1)
+    call @sa_mem_copy_nonoverlapping(dst, &SRC, 4)
+    call @sa_print_bytes(&dst, 10)
+    call @sa_print_bytes(&SP, 1)
+    call @sa_mem_copy(nullp, nullp, 0)
+    call @sa_mem_copy(nullp, nullp, neg5)
+    call @sa_mem_copy(nullp, &SRC, 4)
+    call @sa_mem_copy(dst, dst, 10)
+    call @sa_print_bytes(&dst, 10)
+    call @sa_print_bytes(&SP, 1)
+    p2 = add dst, 2
+    call @sa_mem_copy(p2, dst, 6)
+    !p2
+    call @sa_print_bytes(&dst, 10)
+    call @sa_print_bytes(&NL, 1)
+    st = call @sa_fmt_bool_into(1, buf, 64, lenp)
+    n = load lenp+0 as i64
+    call @sa_print_bytes(&buf, n)
+    !n
+    r = call @show(st, &buf, lenp)
+    !r
+    !st
+    st = call @sa_fmt_bool_into(0, buf, 64, lenp)
+    n = load lenp+0 as i64
+    call @sa_print_bytes(&buf, n)
+    !n
+    r = call @show(st, &buf, lenp)
+    !r
+    !st
+    st = call @sa_fmt_bool_into(42, buf, 2, lenp)
+    n = load lenp+0 as i64
+    call @sa_print_bytes(&buf, 2)
+    r = call @show(n, &buf, lenp)
+    !r
+    !n
+    !st
+    st = call @sa_fmt_bool_into(0, buf, 0, lenp)
+    n = load lenp+0 as i64
+    r = call @show(n, &buf, lenp)
+    !r
+    !n
+    !st
+    st = call @sa_fmt_bool_into(1, nullp, 64, lenp)
+    n = load lenp+0 as i64
+    r = call @show(n, &buf, lenp)
+    !r
+    !n
+    !st
+    call @sa_print_bytes(&NL, 1)
+    return 0
