@@ -66,10 +66,18 @@ export const packSettings = (json) => {
   boolean("enableConnectProtocol", 8);
   return bad ? null : Buffer.from(out);
 };
-export function makePureEnv(H) {
-  const { memBytes, memView, memU8, memStr, hostAlloc, storeU32, storeU64,
-          probeAlloc, probeEntry, probeDelete, writeMem } = H;
-  const env = {};
+// Unit 100b startup: family sections of the pure surface are
+// top-level chunk functions; makePureEnv registers them behind a
+// lazy proxy so a program's first pure call compiles only its
+// own family. Before, makePureEnv was one 8150-line function
+// whose first call compiled the whole body (~10.5ms measured,
+// unit 100a) even for a one-name program. Chunk key sets are
+// disjoint (305 keys); deps build first (der/sha256 helpers from
+// the ecdsa_p256 chunk); su*/tmF64Text live in the prelude.
+// A stale name index only loses speed: unknown names and
+// enumeration build every remaining chunk.
+function pureChunk0(H, S, env) {
+  const { memBytes, memView, memU8, memStr, hostAlloc, storeU32, storeU64, probeAlloc, probeEntry, probeDelete, writeMem } = H;
   // ---- http2 pure surface (unit 10b; interp sa_std_http2_*) ----
   // Probe buffers mirror interp probe_buffers: family-tagged byte
   // strings behind u64 handles; buffer_data interns a fresh copy.
@@ -556,6 +564,9 @@ export function makePureEnv(H) {
       return 0n;
     } catch { return 1n; }
   };
+}
+function pureChunk1(H, S, env) {
+  const { memBytes, memView, memU8, memStr, hostAlloc, storeU32, storeU64, probeAlloc, probeEntry, probeDelete, writeMem } = H;
   // ---- cookie value layer (unit 47a; interp sa_cookie_*, RFC 6265) ----
   // Byte strings ride as latin1 so non-ASCII path bytes survive 1:1.
   // Codes: 0 ok, 1 bad arg, 2 bad handle, 3 absent (out zeroed),
@@ -1399,6 +1410,9 @@ export function makePureEnv(H) {
                           BigInt(Math.floor(Date.now() / 1000)), scratch);
     },
   });
+}
+function pureChunk2(H, S, env) {
+  const { memBytes, memView, memU8, memStr, hostAlloc, storeU32, storeU64, probeAlloc, probeEntry, probeDelete, writeMem } = H;
   // ---- tui surface (unit 46; interp sa_std_tui_*, lib/tui.ml) ----
   // Cell-buffer sessions with diff rendering; codes 0 ok, 1 bad
   // arg, 2 bad handle, 3 out of range, 5 capacity, 6 io, 8 not a
@@ -1815,6 +1829,9 @@ export function makePureEnv(H) {
       return BigInt(rc);
     },
   });
+}
+function pureChunk3(H, S, env) {
+  const { memBytes, memView, memU8, memStr, hostAlloc, storeU32, storeU64, probeAlloc, probeEntry, probeDelete, writeMem } = H;
   // ---- tree-sitter core parse/node (unit 48a; interp sa_ts_*) ----
   // interp dlopens libtree-sitter + grammar .so files (lib/ts.ml);
   // the node host has no dlopen/FFI path, so this is the
@@ -1933,6 +1950,10 @@ export function makePureEnv(H) {
       return 8n;
     },
   });
+}
+function pureChunk4(H, S, env) {
+  const { memBytes, memView, memU8, memStr, hostAlloc, storeU32, storeU64, probeAlloc, probeEntry, probeDelete, writeMem } = H;
+  const { tmF64Text } = S;
   // ---- toml parse + read layer (unit 52a; interp sa_toml_*) ----
   // TOML v1.0 document model mirroring lib/interp.ml toml_*:
   // kinds 1 string 2 int 3 float 4 bool 5 datetime(raw) 6 array
@@ -2864,30 +2885,8 @@ export function makePureEnv(H) {
   };
   // interp json_f64_text: shortest round-trip digits, plain
   // notation; non-finite handled by caller
-  const tmF64Text = (v) => {
-    if (!Number.isFinite(v)) return null;
-    const neg = Object.is(v, -0) || v < 0;
-    const av = Math.abs(v);
-    let etxt = null;
-    for (let ndig = 1; ndig <= 17; ndig++) {
-      const txt = av.toExponential(ndig - 1);
-      if (Number(txt) === av) { etxt = txt; break; }
-    }
-    if (etxt === null) etxt = av.toExponential(16);
-    const [mant, expS] = etxt.split("e");
-    const exp10 = parseInt(expS, 10);
-    let digits = mant.replace(".", "");
-    while (digits.length > 1 && digits.endsWith("0"))
-      digits = digits.slice(0, -1);
-    const n = digits.length;
-    let body;
-    if (exp10 >= n - 1) body = digits + "0".repeat(exp10 - (n - 1));
-    else if (exp10 >= 0)
-      body = digits.slice(0, exp10 + 1) + "."
-        + digits.slice(exp10 + 1);
-    else body = "0." + "0".repeat(-exp10 - 1) + digits;
-    return (neg ? "-" : "") + body;
-  };
+  // const tmF64Text moved to makePureEnv prelude (unit 100b)
+
   const tmWriteFloat = (out, v) => {
     if (Number.isNaN(v)) { out.push("nan"); return; }
     if (v === Infinity) { out.push("inf"); return; }
@@ -3067,6 +3066,10 @@ export function makePureEnv(H) {
       return 0n;
     },
   });
+}
+function pureChunk5(H, S, env) {
+  const { memBytes, memView, memU8, memStr, hostAlloc, storeU32, storeU64, probeAlloc, probeEntry, probeDelete, writeMem } = H;
+  const { tmF64Text } = S;
   // ---- yaml parse + read layer (unit 53a; interp sa_yaml_*) ----
   // Configuration-grade YAML 1.2 subset mirroring lib/interp.ml
   // y_*/yaml_*: kinds 1 null 2 bool 3 int 4 float 5 string
@@ -4856,6 +4859,9 @@ export function makePureEnv(H) {
       }
     },
   });
+}
+function pureChunk6(H, S, env) {
+  const { memBytes, memView, memU8, memStr, hostAlloc, storeU32, storeU64, probeAlloc, probeEntry, probeDelete, writeMem } = H;
   // ---- regex engine + match layer (unit 56a; interp sa_regex_*) ----
   // Byte-for-byte port of lib/interp.ml rx_* (self-written
   // backtracking engine, BRE/ERE by cflags bit0, icase bit1,
@@ -5647,6 +5653,10 @@ export function makePureEnv(H) {
       return bbBufs.delete(bbKey(h)) ? 0n : 2n;
     },
   });
+}
+function pureChunk7(H, S, env) {
+  const { memBytes, memView, memU8, memStr, hostAlloc, storeU32, storeU64, probeAlloc, probeEntry, probeDelete, writeMem } = H;
+  const { suI63, suBytes, suSpan } = S;
   // ---- str_utf8 family (unit 61a; interp sa_str_utf8_*) ----
   // Strict scalar decoder mirroring interp utf8_scalar_at (no
   // TextDecoder): leads C2-DF/E0-EF/F0-F4 only, second-byte range
@@ -5664,35 +5674,21 @@ export function makePureEnv(H) {
   // unit 98c: asIntN(63) is identity inside [-2^62, 2^62), so
   // Number(v) there is exact-equal (incl. >2^53 rounding, which
   // the old path also applied); measured 47ns/call for asIntN.
-  const suI63 = (v) => {
-    const b = BigInt(v);
-    return b > -4611686018427387904n && b < 4611686018427387904n
-      ? Number(b) : Number(BigInt.asIntN(63, b));
-  };
+  // const suI63 moved to makePureEnv prelude (unit 100b)
+
   // unit 98c: zero-copy view; all 29 callers are read-only
   // immediate string scans (index/last/starts/ends/trim/utf8/
   // ascii/eq_ignore/mfind/url/parse_float), none mutate or
   // retain. Copying memBytes measured 148ns/call.
-  const suBytes = (ptr, len) => {
-    const n = suI63(len);
-    if (n <= 0) return Buffer.alloc(0);
-    if (BigInt(ptr) === 0n) throw new Error("null ptr");
-    return memView(ptr, n);
-  };
+  // const suBytes moved to makePureEnv prelude (unit 100b)
+
   // unit 98d: validated [u8, off, n] span over the cached
   // whole-memory view for the hottest scan families; even a
   // zero-copy Buffer view construction measured ~40ns/call.
   // Validation mirrors suBytes/memView throws: len <= 0 reads
   // empty (null u8), null/bad/OOB ptr with len > 0 throws.
-  const suSpan = (ptr, len) => {
-    const n = suI63(len);
-    if (n <= 0) return [null, 0, 0];
-    if (BigInt(ptr) === 0n) throw new Error("null ptr");
-    const u = memU8();
-    const off = Number(ptr);
-    if (off < 0 || off + n > u.length) throw new Error("oob ptr");
-    return [u, off, n];
-  };
+  // const suSpan moved to makePureEnv prelude (unit 100b)
+
   const suScalar = (s, i) => {
     const n = s.length;
     if (i < 0) throw new Error("negative index");
@@ -6111,6 +6107,10 @@ export function makePureEnv(H) {
       } catch { return -1n; }
     },
   });
+}
+function pureChunk8(H, S, env) {
+  const { memBytes, memView, memU8, memStr, hostAlloc, storeU32, storeU64, probeAlloc, probeEntry, probeDelete, writeMem } = H;
+  const { suI63 } = S;
   // ---- ecdsa_p256 family (unit 62a; interp sa_ecdsa_p256_*) ----
   // Deterministic RFC 6979 HMAC-SHA256 signing exactly as interp
   // (no low-s normalization), raw r||s signatures, raw x||y public
@@ -6348,6 +6348,11 @@ export function makePureEnv(H) {
     },
   });
   
+  Object.assign(S, { derRead, derChildren, sha256 });
+}
+function pureChunk9(H, S, env) {
+  const { memBytes, memView, memU8, memStr, hostAlloc, storeU32, storeU64, probeAlloc, probeEntry, probeDelete, writeMem } = H;
+  const { suI63 } = S;
   // ---- aes_gcm family (unit 65a; interp sa_aes_gcm_*) ----
   // (key,klen,nonce,aad,alen,data,dlen,out,cap,out_len); nonce
   // always 12 bytes, tag 16 appended (encrypt) / trailing
@@ -6404,6 +6409,10 @@ export function makePureEnv(H) {
     sa_aes_gcm_decrypt: aesGcm(false),
   });
   
+}
+function pureChunk10(H, S, env) {
+  const { memBytes, memView, memU8, memStr, hostAlloc, storeU32, storeU64, probeAlloc, probeEntry, probeDelete, writeMem } = H;
+  const { suI63, derRead, derChildren } = S;
   // ---- ecdsa_signature family (unit 65c; interp
   // sa_ecdsa_signature_*) ----
   // DER <-> raw r||s (32+32). der_to_raw mirrors interp
@@ -6702,6 +6711,10 @@ export function makePureEnv(H) {
       } catch { return 1n; }
     },
   });
+}
+function pureChunk11(H, S, env) {
+  const { memBytes, memView, memU8, memStr, hostAlloc, storeU32, storeU64, probeAlloc, probeEntry, probeDelete, writeMem } = H;
+  const { suI63 } = S;
   // ---- bcrypt hash/verify (unit 86a; interp Bcrypt
   // EksBlowfish port, lib/bcrypt.ml) ----
   // hash(pw,pwlen,cost,out,cap,out_len): out_len null
@@ -7026,6 +7039,10 @@ export function makePureEnv(H) {
       return 0n;
     },
   });
+}
+function pureChunk12(H, S, env) {
+  const { memBytes, memView, memU8, memStr, hostAlloc, storeU32, storeU64, probeAlloc, probeEntry, probeDelete, writeMem } = H;
+  const { suI63, sha256 } = S;
   // ---- hmac_sha1 family (unit 66a; interp sa_hmac_sha1*) ----
   // (key,klen,msg,mlen,out) raw 20B; _hex (...,out,cap,out_len)
   // 40B lower hex. len<=0 reads empty (interp bytes_of_ptr);
@@ -7174,6 +7191,10 @@ export function makePureEnv(H) {
       } catch { return 1n; }
     },
   });
+}
+function pureChunk13(H, S, env) {
+  const { memBytes, memView, memU8, memStr, hostAlloc, storeU32, storeU64, probeAlloc, probeEntry, probeDelete, writeMem } = H;
+  const { suI63, derRead, derChildren, sha256 } = S;
   // ---- rsa_pkcs1 family (unit 66c; interp sa_rsa_pkcs1_*) ----
   // verify (key,klen,hash_alg,digest,dlen,sig,slen,out_valid),
   // sign (key,klen,hash_alg,digest,dlen,out,cap,out_len).
@@ -7802,6 +7823,10 @@ export function makePureEnv(H) {
       } catch { return 5n; }
     },
   });
+}
+function pureChunk14(H, S, env) {
+  const { memBytes, memView, memU8, memStr, hostAlloc, storeU32, storeU64, probeAlloc, probeEntry, probeDelete, writeMem } = H;
+  const { suI63, suBytes, suSpan } = S;
   // ---- b64 decode pair (unit 79a; interp stops at first
   // non-alphabet char incl '=', partial group 2->1B 3->2B
   // 1->0B; null out writes nothing, count still returned;
@@ -8146,5 +8171,101 @@ export function makePureEnv(H) {
       } catch { return 1n; }
     },
   });
-  return env;
+}
+export function makePureEnv(H) {
+  const { memView, memU8 } = H;
+  const S = {};
+  const suI63 = (v) => {
+    const b = BigInt(v);
+    return b > -4611686018427387904n && b < 4611686018427387904n
+      ? Number(b) : Number(BigInt.asIntN(63, b));
+  };
+  const suBytes = (ptr, len) => {
+    const n = suI63(len);
+    if (n <= 0) return Buffer.alloc(0);
+    if (BigInt(ptr) === 0n) throw new Error("null ptr");
+    return memView(ptr, n);
+  };
+  const suSpan = (ptr, len) => {
+    const n = suI63(len);
+    if (n <= 0) return [null, 0, 0];
+    if (BigInt(ptr) === 0n) throw new Error("null ptr");
+    const u = memU8();
+    const off = Number(ptr);
+    if (off < 0 || off + n > u.length) throw new Error("oob ptr");
+    return [u, off, n];
+  };
+  const tmF64Text = (v) => {
+    if (!Number.isFinite(v)) return null;
+    const neg = Object.is(v, -0) || v < 0;
+    const av = Math.abs(v);
+    let etxt = null;
+    for (let ndig = 1; ndig <= 17; ndig++) {
+      const txt = av.toExponential(ndig - 1);
+      if (Number(txt) === av) { etxt = txt; break; }
+    }
+    if (etxt === null) etxt = av.toExponential(16);
+    const [mant, expS] = etxt.split("e");
+    const exp10 = parseInt(expS, 10);
+    let digits = mant.replace(".", "");
+    while (digits.length > 1 && digits.endsWith("0"))
+      digits = digits.slice(0, -1);
+    const n = digits.length;
+    let body;
+    if (exp10 >= n - 1) body = digits + "0".repeat(exp10 - (n - 1));
+    else if (exp10 >= 0)
+      body = digits.slice(0, exp10 + 1) + "."
+        + digits.slice(exp10 + 1);
+    else body = "0." + "0".repeat(-exp10 - 1) + digits;
+    return (neg ? "-" : "") + body;
+  };
+  Object.assign(S, { suI63, suBytes, suSpan, tmF64Text });
+  const chunks = [
+    [pureChunk0, [], "sa_std_http2_supported sa_std_http2_status_json sa_std_http2_constants_json sa_std_http2_get_default_settings_json sa_std_http2_sensitive_headers sa_std_http2_nghttp2_version_json sa_std_http2_buffer_data sa_std_http2_buffer_len sa_std_http2_buffer_free sa_std_http2_get_packed_settings sa_std_http2_get_unpacked_settings_json sa_std_http2_perform_server_handshake sa_std_quic_supported sa_std_http3_supported sa_std_quic_capabilities_json sa_std_quic_constants_json sa_std_http3_constants_json sa_std_quic_buffer_data sa_std_quic_buffer_len sa_std_quic_buffer_free sa_std_quic_endpoint_create sa_std_http3_session_create sa_std_quic_endpoint_destroy sa_std_quic_conn_close sa_std_http3_session_destroy sa_std_quic_client_connect sa_std_quic_server_listen sa_std_quic_server_poll sa_std_quic_conn_poll sa_std_quic_server_accept sa_std_quic_conn_handshake_completed sa_std_quic_stream_open sa_std_quic_stream_write sa_std_quic_stream_read sa_std_http3_stream_read sa_std_http3_session_bind sa_std_http3_submit_request sa_std_http3_server_next_request sa_std_http3_request_field sa_std_http3_submit_response sa_std_http3_response_status sa_std_ws_accept_key sa_std_ws_frame_parse sa_std_ws_unmask sa_std_ws_frame_build sa_std_ws_frame_build_unmasked sa_std_ws_client_supported sa_std_ws_client_status_json sa_std_ws_client_buffer_data sa_std_ws_client_buffer_len sa_std_ws_client_buffer_free"],
+    [pureChunk1, [], "sa_cookie_last_error sa_cookie_parse_set_cookie sa_cookie_new sa_cookie_free sa_cookie_name sa_cookie_value sa_cookie_domain sa_cookie_path sa_cookie_serialize sa_cookie_serialize_pair sa_cookie_expires sa_cookie_max_age sa_cookie_flags sa_cookie_same_site sa_cookie_is_host_only sa_cookie_set_domain sa_cookie_set_path sa_cookie_set_expires sa_cookie_set_max_age sa_cookie_clear_expiry sa_cookie_set_secure sa_cookie_set_http_only sa_cookie_set_partitioned sa_cookie_set_same_site sa_cookie_is_expired sa_cookie_domain_match sa_cookie_path_match sa_cookie_header_pair_count sa_cookie_header_pair_at sa_cookie_jar_new sa_cookie_jar_free sa_cookie_jar_set_policy sa_cookie_jar_policy sa_cookie_jar_store sa_cookie_jar_header sa_cookie_jar_count sa_cookie_jar_at sa_cookie_jar_clear sa_cookie_jar_evict_expired sa_cookie_jar_save sa_cookie_jar_load sa_cookie_jar_request_header sa_cookie_jar_store_response"],
+    [pureChunk2, [], "sa_std_tui_supported sa_std_tui_create sa_std_tui_destroy sa_std_tui_resize sa_std_tui_size sa_std_tui_clear sa_std_tui_invalidate sa_std_tui_set_cell sa_std_tui_write_text sa_std_tui_render sa_std_tui_feed sa_std_tui_enter sa_std_tui_leave sa_std_tui_flush sa_std_tui_poll_event"],
+    [pureChunk3, [], "sa_ts_available sa_ts_parser_new sa_ts_parser_free sa_ts_parser_set_language sa_ts_parse sa_ts_tree_free sa_ts_tree_root sa_ts_tree_sexp sa_ts_node_free sa_ts_node_type sa_ts_node_text sa_ts_node_byte_range sa_ts_node_child_count sa_ts_node_named_child_count sa_ts_node_child sa_ts_node_child_by_field sa_ts_node_parent sa_ts_node_is_named sa_ts_node_is_missing sa_ts_node_has_error sa_ts_node_start_point sa_ts_node_end_point sa_ts_query_new sa_ts_query_free sa_ts_query_pattern_count sa_ts_query_capture_count sa_ts_query_capture_name sa_ts_query_cursor_new sa_ts_query_cursor_free sa_ts_query_exec sa_ts_query_next_match sa_ts_query_match_capture sa_ts_tree_edit sa_ts_parse_incremental"],
+    [pureChunk4, [], "sa_toml_parse sa_toml_new sa_toml_free sa_toml_last_error sa_toml_kind sa_toml_get_string sa_toml_get_datetime sa_toml_get_i64 sa_toml_get_f64 sa_toml_get_bool sa_toml_array_len sa_toml_table_len sa_toml_array_get_string sa_toml_array_get_i64 sa_toml_table_key_at sa_toml_set_string sa_toml_set_datetime sa_toml_array_push_string sa_toml_array_push_datetime sa_toml_set_i64 sa_toml_set_f64 sa_toml_set_bool sa_toml_array_push_i64 sa_toml_array_push_f64 sa_toml_array_push_bool sa_toml_set_table sa_toml_array_push_table sa_toml_remove sa_toml_stringify"],
+    [pureChunk5, [], "sa_yaml_parse sa_yaml_parse_at sa_yaml_count_documents sa_yaml_free sa_yaml_last_error sa_yaml_kind sa_yaml_get_string sa_yaml_get_i64 sa_yaml_get_f64 sa_yaml_get_bool sa_yaml_array_len sa_yaml_table_len sa_yaml_array_get_string sa_yaml_array_get_i64 sa_yaml_table_key_at sa_yaml_new sa_yaml_set_string sa_yaml_array_push_string sa_yaml_set_i64 sa_yaml_set_f64 sa_yaml_set_bool sa_yaml_array_push_i64 sa_yaml_array_push_f64 sa_yaml_array_push_bool sa_yaml_set_null sa_yaml_set_table sa_yaml_array_push_null sa_yaml_array_push_table sa_yaml_remove sa_yaml_stringify sa_yaml_to_json"],
+    [pureChunk6, [], "sa_regex_compile sa_regex_match sa_regex_group_ptr sa_regex_group_len sa_regex_group_start sa_regex_group_count sa_regex_free sa_regex_match_free sa_regex_match_all sa_regex_match_list_count sa_regex_match_list_at sa_regex_match_list_free sa_regex_replace sa_regex_replace_all sa_regex_buffer_data sa_regex_buffer_len sa_regex_buffer_free sa_regex_split sa_regex_split_count sa_regex_split_ptr sa_regex_split_len sa_regex_split_free sa_bytes_buffer_new sa_bytes_buffer_append sa_bytes_buffer_append_byte sa_bytes_buffer_data sa_bytes_buffer_len sa_bytes_buffer_clear sa_bytes_buffer_free"],
+    [pureChunk7, [], "sa_str_utf8_char_count sa_str_utf8_validate sa_str_utf8_char_at sa_str_utf8_char_at_byte sa_str_utf8_lossy_next sa_str_utf8_char_range_at sa_string_index_stat sa_string_index_of sa_string_index_of_fold sa_string_index_rel sa_string_index_byte sa_str_trim_ascii_start_index sa_str_trim_ascii_end_len sa_str_is_ascii sa_parse_float sa_str_eq_ignore_ascii_case sa_string_last_index_of sa_string_last_byte sa_string_starts_with sa_string_ends_with sa_string_code_point_at"],
+    [pureChunk8, [], "sa_ecdsa_p256_verify sa_ecdsa_p256_verify_prehashed sa_ecdsa_p256_sign sa_ecdsa_p256_public_key_from_spki"],
+    [pureChunk9, [], "sa_aes_gcm_encrypt sa_aes_gcm_decrypt"],
+    [pureChunk10, [8], "sa_ecdsa_signature_der_to_raw sa_ecdsa_signature_raw_to_der sa_ed25519_public_key sa_ed25519_public_key_from_spki sa_ed25519_sign sa_ed25519_verify sa_ed25519_seed_from_pkcs8 sa_crypto_random_bytes sa_crypto_timing_safe_equal"],
+    [pureChunk11, [], "sa_bcrypt_hash sa_bcrypt_verify"],
+    [pureChunk12, [8], "sa_hmac_sha1 sa_hmac_sha1_hex sa_hmac_sha256 sa_hmac_sha256_hex sa_sha1 sa_sha256 sa_sha384 sa_sha512 sa_md5 sa_hmac_sha512 sa_hkdf_sha256 sa_pbkdf2_hmac_sha256"],
+    [pureChunk13, [8], "sa_rsa_pkcs1_verify sa_rsa_pkcs1_sign sa_x509_subject sa_x509_subject_cn sa_x509_spki sa_x509_public_key sa_x509_validity sa_unicode_normalize sa_rsa_jwk_to_spki sa_rsa_spki_to_jwk sa_rsa_oaep_sha256_decrypt sa_rsa_generate_keypair"],
+    [pureChunk14, [], "sa_b64dec sa_b64dec_simd sa_hexdec sa_hexdec_simd sa_base64url_encode sa_base64url_decode sa_esc_html sa_pem_decode sa_mfind_u8 sa_mfind_u32 sa_std_url_parse"],
+  ];
+  const built = {};
+  const done = new Set();
+  const build = (idx) => {
+    if (done.has(idx)) return;
+    done.add(idx);
+    const [fn, deps] = chunks[idx];
+    for (const d of deps) build(d);
+    fn(H, S, built);
+  };
+  const buildFor = (name) => {
+    if (name in built) return built[name];
+    for (let i = 0; i < chunks.length; i++)
+      if (chunks[i][2].split(" ").includes(name)) {
+        build(i);
+        return built[name];
+      }
+    for (let i = 0; i < chunks.length; i++) build(i);
+    return built[name];
+  };
+  return new Proxy(built, {
+    get(t, name) { return name in t ? t[name] : buildFor(name); },
+    has(t, name) { return name in t || buildFor(name) !== undefined; },
+    ownKeys(t) {
+      for (let i = 0; i < chunks.length; i++) build(i);
+      return Reflect.ownKeys(t);
+    },
+    getOwnPropertyDescriptor(t, name) {
+      if (!(name in t)) buildFor(name);
+      return Reflect.getOwnPropertyDescriptor(t, name);
+    },
+  });
 }

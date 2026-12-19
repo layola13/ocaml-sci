@@ -911,6 +911,7 @@ const probeEntry = (fam, h) => {
 };
 const probeDelete = (h) => probeBuffers.delete(Number(h));
 let pureLoaded = false;
+let pureEnv = null; // unit 100b: lazy family-chunk proxy
 let purePackSettings = null;
 const loadPure = () => {
   if (pureLoaded) return;
@@ -918,12 +919,15 @@ const loadPure = () => {
   const { makePureEnv, packSettings } = require("./wasm_host_pure.mjs");
   tPhase("load-pure");
   purePackSettings = packSettings;
-  Object.assign(envTarget, makePureEnv({
+  // unit 100b: keep the lazy proxy separate; Object.assign would
+  // enumerate and compile every family chunk. env fallback below
+  // consults pureEnv after envTarget.
+  pureEnv = makePureEnv({
     memBytes, memView, memU8, memStr, hostAlloc, storeU32, storeU64,
     probeAlloc, probeEntry, probeDelete,
     writeMem: (ptr, buf) =>
       memU8().set(buf, Number(ptr)),
-  }));
+  });
 };
 let netLoaded = false;
 const loadNet = () => {
@@ -973,13 +977,14 @@ const env = new Proxy(envTarget, {
       if (isPure) loadPure();
       else if (isNet) loadNet();
       else loadExt();
-      // unit 88c: ext names live in the lazy extEnv proxy; only
-      // consult it when ext was the routed file or after all load
+      // unit 88c/100b: ext/pure names live in lazy proxies; only
+      // consult the routed file's proxy, or both after all load
       let fn = envTarget[name] ??
-        (extEnv && !isPure && !isNet ? extEnv[name] : undefined);
+        (isPure ? pureEnv?.[name]
+         : !isNet ? extEnv?.[name] : undefined);
       if (typeof fn !== "function") {
         loadPure(); loadExt(); loadNet();
-        fn = envTarget[name] ?? extEnv?.[name];
+        fn = envTarget[name] ?? pureEnv?.[name] ?? extEnv?.[name];
       }
       if (typeof fn === "function") {
         resolved = fn;
