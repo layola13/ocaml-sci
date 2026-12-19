@@ -1837,15 +1837,45 @@ let rec ca_split_build ctx args_text b start acc ~file ~lineno =
       List.rev
         (ca_build_one_span ctx args_text start b ~file ~lineno :: acc)
 
-(* unit 121: single rev build (was Util.map = rev_map + rev) *)
-let rec ca_build_list ctx acc raws ~file ~lineno =
-  match raws with
-  | [] -> List.rev acc
-  | raw :: rest_args ->
-      ca_build_list ctx
-        (ca_build_one_span ctx raw 0 (String.length raw) ~file ~lineno
-         :: acc)
-        rest_args ~file ~lineno
+(* unit 145: ca_scan fused with arg build -- the scan state
+   machine is ca_scan's exactly (depth-0 commas, quote/escape),
+   but each part is built in place from its span at the comma
+   instead of materializing the trimmed part string, consing
+   it, reversing, and re-trimming it in ca_build_one_span.
+   ca_part trimmed [start, stop) and ca_build_one_span trims
+   the same span, so the built arg is identical (empty part
+   included); the scan itself never traps, and args still
+   build left-to-right, so trap order is unchanged. *)
+let rec ca_scan_build ctx s n i depth in_q esc start acc ~file ~lineno =
+  if i >= n then
+    List.rev (ca_build_one_span ctx s start n ~file ~lineno :: acc)
+  else
+    let c = s.[i] in
+    if esc then
+      ca_scan_build ctx s n (i + 1) depth in_q false start acc
+        ~file ~lineno
+    else if c = '\\' && in_q then
+      ca_scan_build ctx s n (i + 1) depth in_q true start acc
+        ~file ~lineno
+    else if c = '"' then
+      ca_scan_build ctx s n (i + 1) depth (not in_q) false start acc
+        ~file ~lineno
+    else if in_q then
+      ca_scan_build ctx s n (i + 1) depth in_q false start acc
+        ~file ~lineno
+    else if c = '(' then
+      ca_scan_build ctx s n (i + 1) (depth + 1) in_q false start acc
+        ~file ~lineno
+    else if c = ')' then
+      ca_scan_build ctx s n (i + 1) (depth - 1) in_q false start acc
+        ~file ~lineno
+    else if c = ',' && depth = 0 then
+      ca_scan_build ctx s n (i + 1) depth in_q false (i + 1)
+        (ca_build_one_span ctx s start i ~file ~lineno :: acc)
+        ~file ~lineno
+    else
+      ca_scan_build ctx s n (i + 1) depth in_q false start acc
+        ~file ~lineno
 
 (* unit 124: span form -- call rhs passes [open+1, close) of the
    rhs string directly (was: args_text substring copy + trim);
@@ -1858,14 +1888,12 @@ let parse_call_args_span ?(no_quote = false) ?(no_paren = false)
   (* unit 144: [has_paren] = caller already proved '(' inside the
      span, so the presence scan outcome (ca_scan path) is known *)
   else if has_paren then
-    ca_build_list ctx [] (ca_scan args_text b a 0 false false a [])
-      ~file ~lineno
+    ca_scan_build ctx args_text b a 0 false false a [] ~file ~lineno
   else if (no_quote || not (ca_present args_text a b '"'))
           && (no_paren || not (ca_present args_text a b '('))
           && (no_quote || not (ca_present args_text a b ')'))
   then ca_split_build ctx args_text b a [] ~file ~lineno
-  else ca_build_list ctx [] (ca_scan args_text b a 0 false false a [])
-         ~file ~lineno
+  else ca_scan_build ctx args_text b a 0 false false a [] ~file ~lineno
 
 let parse_call_args ctx args_text ~file ~lineno =
   parse_call_args_span ctx args_text 0 (String.length args_text)
