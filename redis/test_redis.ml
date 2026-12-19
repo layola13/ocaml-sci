@@ -1425,4 +1425,4 @@ check "client-kill-laddr-tcp-real" (
           cleanup (); ok)
      with _ -> cleanup (); false));
 
-print_endline "redis tests OK"
+check "object-encoding-real" (ignore (Store.exec ["SET";"oek";"v"]); Store.exec ["OBJECT";"ENCODING";"oek"]=Resp.Bulk (Some "embstr") || Store.exec ["OBJECT";"ENCODING";"oek"]=Resp.Bulk (Some "raw"));print_endline "redis tests OK"
