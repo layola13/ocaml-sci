@@ -2219,3 +2219,18 @@ examples186 705,535B 哈希不变。普查
 1942/1942，test_wasm 76/76，缺口 0。
 契约项仍等裁决。详见
 RESULT-WASM-UNIT127.md。
+
+## unit128 自选热点
+
+定价：si assign_call 11.0、963
+collect_macros 9.4/read_split 7.4/forbidden
+6.2。落地：const 首字符门免操作数
+Hashtbl.mem 哈希 + build_one ident 快
+路径，si_build A/B -1.3% 噪声披露；
+classify first_word 改 rhs span 分发免
+每赋值行拷贝、特殊形跳 op 哈希，累计
+si_check -1.4% 噪声披露。探针逐字同。
+examples186 705,535B 哈希不变。普查
+1942/1942，test_wasm 76/76，缺口 0。
+契约项仍等裁决。详见
+RESULT-WASM-UNIT128.md。
