@@ -375,12 +375,10 @@ let is_import_line ln =
      unit 115: scan the span, materialize only for '@' lines *)
   let text = ln.src in
   let n = ln.off + ln.len in
-  let i = ref ln.off in
-  while !i < n && (text.[!i] = ' ' || text.[!i] = '\t' || text.[!i] = '\n'
-                   || text.[!i] = '\r' || text.[!i] = '\x0c') do
-    incr i
-  done;
-  if !i >= n || text.[!i] <> '@' then false
+  (* unit 140: tt_lo scan (was a ref per gated line; ws set
+     identical: space/tab/LF/CR/FF) *)
+  let i = tt_lo text n ln.off in
+  if i >= n || text.[i] <> '@' then false
   else
     (* unit 127: span check for "@import" -- trimmed_text
        materialized every '@' line (@const/@extern/@export);
@@ -388,10 +386,10 @@ let is_import_line ln =
        "@import" iff the next 6 span chars are "import"
        (a comment cut inside the word breaks the match in
        both shapes) *)
-    !i + 7 <= n
-    && text.[!i + 1] = 'i' && text.[!i + 2] = 'm'
-    && text.[!i + 3] = 'p' && text.[!i + 4] = 'o'
-    && text.[!i + 5] = 'r' && text.[!i + 6] = 't'
+    i + 7 <= n
+    && text.[i + 1] = 'i' && text.[i + 2] = 'm'
+    && text.[i + 3] = 'p' && text.[i + 4] = 'o'
+    && text.[i + 5] = 'r' && text.[i + 6] = 't'
 
 let parse_import_path text ~file ~lineno =
   let t = Util.trim (Util.strip_comment text) in
@@ -3464,12 +3462,10 @@ let target_marker_of ln =
      unit 115: scan the span, materialize only for candidates *)
   let text = ln.src in
   let n = ln.off + ln.len in
-  let i = ref ln.off in
-  while !i < n && (text.[!i] = ' ' || text.[!i] = '\t' || text.[!i] = '\n'
-                   || text.[!i] = '\r' || text.[!i] = '\x0c') do
-    incr i
-  done;
-  if !i >= n || (text.[!i] <> '@' && text.[!i] <> '/') then None
+  (* unit 140: tt_lo scan (was a ref per line; materialize
+     tests every line) *)
+  let i = tt_lo text n ln.off in
+  if i >= n || (text.[i] <> '@' && text.[i] <> '/') then None
   else
   let t = trim_text ln in
   let t =
