@@ -2508,4 +2508,69 @@ check "eval-real" (Store.exec ["EVAL";"return ARGV[1]";"0";"hi"]=Resp.Bulk (Some
    && Store.exec ["FUNCTION"; "LOAD"; code_alpha] = bulk "alpha"
    && Store.exec ["FCALL"; "a1"; "0"] = bulk "A1"
    && Store.exec ["FUNCTION"; "FLUSH"] = Resp.Simple "OK");
-check "function-dump-restore" (ignore (Store.exec ["FUNCTION";"FLUSH"]); ignore (Store.exec ["FUNCTION";"LOAD";"#!lua name=dr\nredis.register_function('drf', function(keys,args) return args[1] end)"]); match Store.exec ["FUNCTION";"DUMP"] with Resp.Bulk (Some p)->ignore (Store.exec ["FUNCTION";"FLUSH"]); Store.exec ["FUNCTION";"RESTORE";p]=Resp.Simple "OK" && Store.exec ["FCALL";"drf";"0";"x"]=Resp.Bulk (Some "x")|_->false);print_endline "redis tests OK"
+check "function-dump-restore-strong"
+  (let bulk s = Resp.Bulk (Some s) in
+   let is_err = function Resp.Error _ -> true | _ -> false in
+   let lib_names = function
+     | Resp.Array (Some libs) ->
+       List.map (function
+         | Resp.Array (Some (_ :: Resp.Bulk (Some n) :: _)) -> n
+         | _ -> "?") libs
+     | _ -> ["<not-array>"] in
+   let code_dr =
+     "#!lua name=dr\nredis.register_function('drf', function(keys, args) return args[1] end)\n" in
+   let code_dr2 =
+     "#!lua name=dr2\nredis.register_function('drg', function(keys, args) return 'G' end)\n" in
+   ignore (Store.exec ["FUNCTION"; "FLUSH"]);
+   Store.exec ["FUNCTION"; "LOAD"; code_dr] = bulk "dr"
+   && Store.exec ["FUNCTION"; "LOAD"; code_dr2] = bulk "dr2"
+   && (match Store.exec ["FUNCTION"; "DUMP"] with
+       | Resp.Bulk (Some p) ->
+         (* default APPEND onto existing libraries errors, registry intact *)
+         is_err (Store.exec ["FUNCTION"; "RESTORE"; p])
+         && is_err (Store.exec ["function"; "restore"; p; "append"])
+         && lib_names (Store.exec ["FUNCTION"; "LIST"]) = ["dr"; "dr2"]
+         && Store.exec ["FCALL"; "drf"; "0"; "x"] = bulk "x"
+         (* bad payload / bad mode / arity errors, registry intact *)
+         && is_err (Store.exec ["FUNCTION"; "RESTORE"; "garbage"])
+         && is_err (Store.exec ["FUNCTION"; "RESTORE"; p ^ "junk"])
+         && is_err (Store.exec ["FUNCTION"; "RESTORE"; p; "BOGUS"])
+         && is_err (Store.exec ["FUNCTION"; "RESTORE"; p; "APPEND"; "extra"])
+         && is_err (Store.exec ["FUNCTION"; "RESTORE"])
+         && is_err (Store.exec ["FUNCTION"; "DUMP"; "extra"])
+         && lib_names (Store.exec ["FUNCTION"; "LIST"]) = ["dr"; "dr2"]
+         (* APPEND is atomic: dr deleted but dr2 remains -> error, dr not back *)
+         && Store.exec ["FUNCTION"; "DELETE"; "dr"] = Resp.Simple "OK"
+         && is_err (Store.exec ["FUNCTION"; "RESTORE"; p; "APPEND"])
+         && lib_names (Store.exec ["FUNCTION"; "LIST"]) = ["dr2"]
+         (* REPLACE restores both libraries *)
+         && Store.exec ["FUNCTION"; "RESTORE"; p; "replace"] = Resp.Simple "OK"
+         && lib_names (Store.exec ["FUNCTION"; "LIST"]) = ["dr"; "dr2"]
+         && Store.exec ["FCALL"; "drf"; "0"; "y"] = bulk "y"
+         && Store.exec ["FCALL"; "drg"; "0"] = bulk "G"
+         (* function-name clash with a surviving library: APPEND/REPLACE
+            both error atomically, FLUSH clears the holder and succeeds *)
+         && Store.exec ["FUNCTION"; "FLUSH"] = Resp.Simple "OK"
+         && Store.exec ["FUNCTION"; "LOAD";
+              "#!lua name=holder\nredis.register_function('drf', function(keys, args) return 'H' end)\n"]
+              = bulk "holder"
+         && is_err (Store.exec ["FUNCTION"; "RESTORE"; p; "APPEND"])
+         && is_err (Store.exec ["FUNCTION"; "RESTORE"; p; "REPLACE"])
+         && lib_names (Store.exec ["FUNCTION"; "LIST"]) = ["holder"]
+         && Store.exec ["FCALL"; "drf"; "0"] = bulk "H"
+         && Store.exec ["function"; "restore"; p; "flush"] = Resp.Simple "OK"
+         && lib_names (Store.exec ["FUNCTION"; "LIST"]) = ["dr"; "dr2"]
+         && Store.exec ["FCALL"; "drf"; "0"; "z"] = bulk "z"
+       | _ -> false)
+   (* empty-registry dump: APPEND is a no-op, FLUSH empties *)
+   && Store.exec ["FUNCTION"; "FLUSH"] = Resp.Simple "OK"
+   && (match Store.exec ["FUNCTION"; "DUMP"] with
+       | Resp.Bulk (Some p0) ->
+         Store.exec ["FUNCTION"; "LOAD"; code_dr] = bulk "dr"
+         && Store.exec ["FUNCTION"; "RESTORE"; p0; "APPEND"] = Resp.Simple "OK"
+         && lib_names (Store.exec ["FUNCTION"; "LIST"]) = ["dr"]
+         && Store.exec ["FUNCTION"; "RESTORE"; p0; "FLUSH"] = Resp.Simple "OK"
+         && Store.exec ["FUNCTION"; "LIST"] = Resp.Array (Some [])
+         && is_err (Store.exec ["FCALL"; "drf"; "0"; "x"])
+       | _ -> false));
+print_endline "redis tests OK"

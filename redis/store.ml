@@ -1643,8 +1643,37 @@ let fn_restore payload mode =
         mode = "APPEND"
         && List.exists (fun lib -> Hashtbl.mem fn_libraries lib.fl_name)
              libs in
-      if dup then
+      (* duplicate library names inside the payload itself *)
+      let intra_dup =
+        let seen = Hashtbl.create 8 in
+        List.exists (fun lib ->
+          if Hashtbl.mem seen lib.fl_name then true
+          else (Hashtbl.add seen lib.fl_name (); false)) libs in
+      (* function-name clash with a library that survives the restore
+         (FLUSH removes all; REPLACE removes same-named ones) or with
+         another library inside the payload *)
+      let clash =
+        List.find_opt (fun lib ->
+          List.exists (fun (fname, _, _) ->
+            List.exists (fun other ->
+              other.fl_name <> lib.fl_name
+              && List.exists (fun (f, _, _) -> f = fname)
+                   other.fl_functions) libs
+            || (mode <> "FLUSH"
+                && Hashtbl.fold (fun lname other acc ->
+                     acc || (lname <> lib.fl_name
+                             && not (mode = "REPLACE"
+                                     && List.exists
+                                          (fun l -> l.fl_name = lname)
+                                          libs)
+                             && List.exists (fun (f, _, _) -> f = fname)
+                                  other.fl_functions))
+                     fn_libraries false))
+            lib.fl_functions) libs in
+      if dup || intra_dup then
         Resp.Error "ERR Library already exists, please use the REPLACE or FLUSH options"
+      else if clash <> None then
+        Resp.Error "ERR Function already exists, please use the REPLACE or FLUSH options"
       else begin
         if mode = "FLUSH" then Hashtbl.clear fn_libraries;
         List.iter (fun lib ->
