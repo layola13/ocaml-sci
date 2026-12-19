@@ -3951,7 +3951,50 @@ let rec emit_range ctx b uses segments targets lo hi =
                 byte b 0x0b (* end block *);
                 emit_range ctx b uses segments targets t hi
           in
-          wrap hi (List.rev fwds)
+          (* unit 92: if/else diamond -- segments skipped by the
+             forward branch may themselves branch past the join
+             target to a further join j (BODY br ODD / EVEN jmp
+             NEXT / ODD jmp NEXT).  Without an outer block
+             claiming j that jmp is unclaimed inside the region
+             and the whole region fell back to dispatch.  Compute
+             the join closure over (lo, cur) and claim it. *)
+          let join =
+            let cur = ref (List.fold_left max lo fwds) in
+            let grew = ref true in
+            while !grew do
+              grew := false;
+              for i = lo + 1 to !cur - 1 do
+                List.iter
+                  (fun t ->
+                     if t > !cur && t <= hi then begin
+                       cur := t; grew := true
+                     end)
+                  targets.(i)
+              done
+            done;
+            if !cur > List.fold_left max lo fwds
+               && claim_depth ctx !cur = None
+            then Some !cur else None
+          in
+          (match join with
+           | None -> wrap hi (List.rev fwds)
+           | Some j ->
+               Array.iteri
+                 (fun i ts ->
+                    if i < lo || i >= j then
+                      List.iter
+                        (fun u ->
+                           if u > lo && u < j then raise Region_fail)
+                        ts)
+                 targets;
+               byte b 0x02; byte b 0x40; (* block diamond join *)
+               incr ctx.nest;
+               ctx.handlers := (j, !(ctx.nest) - 1) :: !(ctx.handlers);
+               wrap j (List.rev fwds);
+               ctx.handlers := List.tl !(ctx.handlers);
+               decr ctx.nest;
+               byte b 0x0b (* end block *);
+               emit_range ctx b uses segments targets j hi)
     end
   end
 
