@@ -406,6 +406,30 @@ let exec args = (match args with _::k::_ -> ignore (expired k) | _ -> ()); match
            in go keys))
  | "LMPOP"::_, _ -> Resp.Error "ERR wrong number of arguments for 'lmpop' command"
  | "SREM"::_, _::k::vs -> Resp.Int (Int64.of_int (match Hashtbl.find_opt sets k with Some h->let n=List.fold_left (fun a v->if Hashtbl.mem h v then (Hashtbl.remove h v;a+1) else a) 0 vs in if Hashtbl.length h=0 then remove_all k; n|None->0))
+ | "SMOVE"::_, [_; src; dst; member] ->
+     ignore (expired dst);
+     (match Hashtbl.find_opt sets src with
+      | None -> if exists src then Resp.Error wrong else Resp.Int 0L
+      | Some s ->
+          if not (Hashtbl.mem s member) then Resp.Int 0L
+          else if src = dst then Resp.Int 1L
+          else
+            (match Hashtbl.find_opt sets dst with
+             | None when exists dst -> Resp.Error wrong
+             | dst_opt ->
+                 let d =
+                   match dst_opt with
+                   | Some d -> d
+                   | None ->
+                       let d = Hashtbl.create 16 in
+                       Hashtbl.replace sets dst d;
+                       d
+                 in
+                 Hashtbl.remove s member;
+                 if Hashtbl.length s = 0 then remove_all src;
+                 Hashtbl.replace d member ();
+                 Resp.Int 1L))
+ | "SMOVE"::_, _ -> Resp.Error "ERR wrong number of arguments for 'smove' command"
  | "KEYS"::_, _::pat::_ -> let all=Hashtbl.fold (fun k _ a->k::a) tbl (Hashtbl.fold (fun k _ a->k::a) hashes []) in Resp.Array (Some (List.map (fun k->Resp.Bulk (Some k)) (if pat="*" then all else List.filter (fun k->k=pat) all)))
  | "DBSIZE"::_, _ -> Resp.Int (Int64.of_int (Hashtbl.length tbl+Hashtbl.length hashes+Hashtbl.length lists+Hashtbl.length sets+Hashtbl.length zsets+Hashtbl.length hlls+Hashtbl.length streams))
  | "MSET"::_, _::kvs -> let rec go=function k::v::r->Hashtbl.replace tbl k v;go r|_->() in go kvs; Resp.Simple "OK"
@@ -1146,6 +1170,7 @@ let exec args = (match args with _::k::_ -> ignore (expired k) | _ -> ()); match
  | "PSETEX"::_, _::k::ms::v::_ -> remove_all k;Hashtbl.replace tbl k v;Hashtbl.replace expiry k (Unix.gettimeofday()+.float_of_string ms/.1000.);Resp.Simple "OK"
  | "MSETNX"::_, _::rest -> let rec pairs=function k::v::t->(k,v)::pairs t|_->[] in let ps=pairs rest in if List.exists (fun (k,_)->exists k) ps then Resp.Int 0L else (List.iter (fun (k,v)->Hashtbl.replace tbl k v) ps;Resp.Int 1L)
  | "ZMPOP"::_, _::nk::rest -> (match int_of_string_opt nk with Some n when n>0 && List.length rest>=n+1 -> let keys=List.filteri (fun i _->i<n) rest in let dir=List.nth rest n in let cnt=match List.filteri (fun i _->i>n) rest with ["COUNT";c]->int_of_string c|_->1 in let rec go=function []->Resp.Array None|k::t->(match Hashtbl.find_opt zsets k with Some h when Hashtbl.length h>0 -> let sorted=List.sort (fun (x,a)(y,b)->if a<>b then (if dir="MIN" then compare a b else compare b a) else compare x y) (Hashtbl.fold (fun m sc acc->(m,sc)::acc) h []) in let take=List.filteri (fun i _->i<cnt) sorted in List.iter (fun (m,_)->Hashtbl.remove h m) take;Resp.Array (Some [Resp.Bulk (Some k);Resp.Array (Some (List.map (fun (m,sc)->Resp.Array (Some [Resp.Bulk (Some m);Resp.Bulk (Some (Printf.sprintf "%g" sc))])) take))])|_->go t) in go keys|_->Resp.Error "ERR syntax error")
+ | "ZRANGESTORE"::_, _::dst::src::a::b::_ -> (match Hashtbl.find_opt zsets src with None->Hashtbl.remove zsets dst;Resp.Int 0L|Some h->let sorted=List.sort (fun (x,s1)(y,s2)->if s1<>s2 then compare s1 s2 else compare x y) (Hashtbl.fold (fun m sc acc->(m,sc)::acc) h []) in let n=List.length sorted in let lo=max 0 (let i=int_of_string a in if i<0 then n+i else i) in let hi=min (n-1) (let i=int_of_string b in if i<0 then n+i else i) in let take=List.filteri (fun i _->i>=lo&&i<=hi) sorted in let nh=Hashtbl.create 16 in List.iter (fun (m,sc)->Hashtbl.replace nh m sc) take;Hashtbl.replace zsets dst nh;Resp.Int (Int64.of_int (List.length take)))
  | cmd::_, _ -> Resp.Error ("ERR unknown command '"^String.lowercase_ascii cmd^"'")
  | [], _ -> Resp.Error "ERR empty command"
 type conn={mutable in_multi:bool;mutable queue:string list list;mutable watched:((string*string option) list)}
