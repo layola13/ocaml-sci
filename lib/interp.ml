@@ -1461,6 +1461,7 @@ type sqlite_parsed =
      22 max_page_count / 23 integrity_check /
      24 quick_check / 25 collation_list /
      26 foreign_key_check (a value form errors),
+     unit 111: 27 query_only (connection flag),
      with the object name in
      the third field (None = no argument, Some ""
      = a numeric argument, which matches nothing,
@@ -1541,6 +1542,23 @@ type sqlite_db = {
      persisted in the SCDB110U extension region,
      transactional (snapshot above) *)
   mutable sq_schema : int;
+  (* unit 111: opened read-only through a URI
+     filename (mode=ro or immutable=1); writes
+     fail SQLITE_READONLY (8), see sq_execute_top.
+     sq_query_only is the PRAGMA query_only
+     connection flag (kind 27), same write guard,
+     never persisted, rollback does not undo it *)
+  sq_readonly : bool;
+  mutable sq_query_only : bool;
+  (* unit 111: content token of the canonical
+     encoding of the state as last loaded / saved;
+     a save whose encoding still matches is skipped
+     entirely (no lock, no rewrite), so an unchanged
+     or stale-but-unwritten handle closes cleanly.
+     None when the state cannot be encoded (an
+     oversize name from a migrated 97I file), which
+     keeps the old always-save path *)
+  mutable sq_state_token : int64 option;
 }
 
 
@@ -4679,6 +4697,7 @@ let rec sq_parse (sql : string) : sqlite_parsed =
         | "QUICK_CHECK" -> 24
         | "COLLATION_LIST" -> 25
         | "FOREIGN_KEY_CHECK" -> 26
+        | "QUERY_ONLY" -> 27
         | _ -> err ()
       in
       let parse_value () =
@@ -4842,6 +4861,22 @@ let rec sq_parse (sql : string) : sqlite_parsed =
             | `Str t -> str_prefix t
           in
           Sq_pragma (kind, Some x, None)
+      | 27, Some v ->
+          (* unit 111 query_only boolean, as SQLite:
+             a positive number, ON/TRUE/YES, or a
+             string of either is 1; anything else
+             (0, negative, other words) is 0 *)
+          let on =
+            match v with
+            | `Num x -> x > 0
+            | `Word w -> w = "ON" || w = "TRUE" || w = "YES"
+            | `Str t ->
+                let u = sq_upper t in
+                u = "ON" || u = "TRUE" || u = "YES"
+                || (match str_int t with
+                    | Some x -> x > 0 | None -> false)
+          in
+          Sq_pragma (27, Some (if on then 1 else 0), None)
       | kind, Some _ when kind >= 13 -> err ()
       | _, Some v ->
           let delete =
@@ -6034,69 +6069,108 @@ let sq_persist_disk_token path =
     end
   with _ -> None
 
+(* unit 111: the canonical file content for the
+   current state, and its token.  Encoding can fail
+   (14) on an oversize name/check/trigger text from
+   a migrated 97I file; the token is then None and
+   no save is ever skipped for that handle. *)
+let sq_persist_content db =
+  let (magic, payload) = sq_persist_encode_raw db in
+  let plen = String.length payload in
+  let lenb = Bytes.make 8 '\000' in
+  for k = 0 to 7 do
+    Bytes.set lenb k
+      (Char.chr ((plen lsr (8 * k)) land 255))
+  done;
+  let sum = sq_fnv1a payload in
+  let sumb = Bytes.make 8 '\000' in
+  for k = 0 to 7 do
+    Bytes.set sumb k
+      (Char.chr
+         (Int64.to_int
+            (Int64.logand
+               (Int64.shift_right_logical sum (8 * k))
+               255L)))
+  done;
+  magic ^ Bytes.to_string lenb ^ payload
+  ^ Bytes.to_string sumb
+
+let sq_persist_state_token db =
+  try Some (sq_persist_token (sq_persist_content db))
+  with Sq_error _ -> None
+
 let sq_persist_save db =
   match db.sq_path with
   | None -> ()
   | Some path ->
-      let lock = sq_persist_lock path db.sq_busy in
-      (try
-         (* unit 99: refuse to clobber a file another
-            handle/process wrote since this handle
-            loaded or last saved *)
-         if sq_persist_disk_token path <> db.sq_token
-         then raise (Sq_error 5);
-         let (magic, payload) = sq_persist_encode_raw db in
-         let tmp =
-           path ^ ".tmp" ^ string_of_int (Unix.getpid ())
-         in
-         (try
-            let plen = String.length payload in
-            let lenb = Bytes.make 8 '\000' in
-            for k = 0 to 7 do
-              Bytes.set lenb k
-                (Char.chr ((plen lsr (8 * k)) land 255))
-            done;
-            let sum = sq_fnv1a payload in
-            let sumb = Bytes.make 8 '\000' in
-            for k = 0 to 7 do
-              Bytes.set sumb k
-                (Char.chr
-                   (Int64.to_int
-                      (Int64.logand
-                         (Int64.shift_right_logical sum
-                            (8 * k))
-                         255L)))
-            done;
-            let content =
-              magic ^ Bytes.to_string lenb
-              ^ payload ^ Bytes.to_string sumb
-            in
-            let oc =
-              open_out_gen
-                [ Open_wronly; Open_creat; Open_trunc;
-                  Open_binary ]
-                0o600 tmp
-            in
-            (try
-               output_string oc content;
-               flush oc;
-               Unix.fsync (Unix.descr_of_out_channel oc);
-               close_out oc
-             with e ->
-               (try close_out oc with _ -> ());
-               raise e);
-            Unix.rename tmp path;
-            db.sq_token <- Some (sq_persist_token content)
-          with Sq_error _ as e ->
-            (try Unix.unlink tmp with _ -> ());
-            raise e
-          | _ ->
-            (try Unix.unlink tmp with _ -> ());
-            raise (Sq_error 14))
-       with e ->
-         sq_persist_unlock lock;
-         raise e);
-      sq_persist_unlock lock
+      (* unit 111: encode first; a state whose
+         canonical encoding matches the loaded /
+         last-saved state needs no write at all, so
+         skip the lock and the rewrite (an unchanged
+         handle, a no-op statement, a net-zero
+         COMMIT, a rolled-back close).  A read-only
+         handle whose state somehow changed is 8. *)
+      let encoded =
+        try Ok (sq_persist_content db)
+        with Sq_error code -> Error code
+      in
+      let unchanged =
+        match encoded, db.sq_state_token with
+        | Ok content, Some tok ->
+            sq_persist_token content = tok
+        | _ -> false
+      in
+      if unchanged then ()
+      else if db.sq_readonly then raise (Sq_error 8)
+      else begin
+        let lock = sq_persist_lock path db.sq_busy in
+        (try
+           (* unit 99: refuse to clobber a file another
+              handle/process wrote since this handle
+              loaded or last saved *)
+           if sq_persist_disk_token path <> db.sq_token
+           then raise (Sq_error 5);
+           let content =
+             match encoded with
+             | Ok content -> content
+             | Error code -> raise (Sq_error code)
+           in
+           let tmp =
+             path ^ ".tmp"
+             ^ string_of_int (Unix.getpid ())
+           in
+           (try
+              let oc =
+                open_out_gen
+                  [ Open_wronly; Open_creat; Open_trunc;
+                    Open_binary ]
+                  0o600 tmp
+              in
+              (try
+                 output_string oc content;
+                 flush oc;
+                 Unix.fsync
+                   (Unix.descr_of_out_channel oc);
+                 close_out oc
+               with e ->
+                 (try close_out oc with _ -> ());
+                 raise e);
+              Unix.rename tmp path;
+              db.sq_token <-
+                Some (sq_persist_token content);
+              db.sq_state_token <-
+                Some (sq_persist_token content)
+            with Sq_error _ as e ->
+              (try Unix.unlink tmp with _ -> ());
+              raise e
+            | _ ->
+              (try Unix.unlink tmp with _ -> ());
+              raise (Sq_error 14))
+         with e ->
+           sq_persist_unlock lock;
+           raise e);
+        sq_persist_unlock lock
+      end
 
 (* Load a file-backed db's registries.  Absent file:
    create it empty (open fails 14 when the directory is
@@ -6107,19 +6181,31 @@ let sq_persist_save db =
    checksum / structural failure, is 26 and the file
    is left untouched.  Unit 99: the whole load runs
    under the sidecar lock (timeout 5, uncreatable
-   lock file 14) and returns the content token. *)
-let sq_persist_load_locked path =
+   lock file 14) and returns the content token.
+   Unit 111: [create] false (URI mode=ro/rw) makes
+   an absent file SQLITE_CANTOPEN (14) instead of
+   creating it; [absent_empty] (immutable=1 with no
+   mode=ro/rw) opens an absent file as an empty
+   read-only db and creates nothing, as SQLite.
+   The returned token is None only there. *)
+let sq_persist_load_locked path create absent_empty =
   if not (Sys.file_exists path) then begin
-    (try
-       let oc =
-         open_out_gen
-           [ Open_wronly; Open_creat; Open_append;
-             Open_binary ]
-           0o600 path
-       in
-       close_out oc
-     with _ -> raise (Sq_error 14));
-    ([], [], [], [], 0, 0, 0, sq_persist_token "")
+    if absent_empty then
+      ([], [], [], [], 0, 0, 0, None)
+    else if not create then raise (Sq_error 14)
+    else begin
+      (try
+         let oc =
+           open_out_gen
+             [ Open_wronly; Open_creat; Open_append;
+               Open_binary ]
+             0o600 path
+         in
+         close_out oc
+       with _ -> raise (Sq_error 14));
+      ([], [], [], [], 0, 0, 0,
+       Some (sq_persist_token ""))
+    end
   end
   else begin
     let data =
@@ -6138,7 +6224,8 @@ let sq_persist_load_locked path =
     in
     let n = String.length data in
     if n = 0 then
-      ([], [], [], [], 0, 0, 0, sq_persist_token data)
+      ([], [], [], [], 0, 0, 0,
+       Some (sq_persist_token data))
     else if n >= 8
             && (String.sub data 0 8 = sq_persist_magic98
                 || String.sub data 0 8
@@ -6210,7 +6297,7 @@ let sq_persist_load_locked path =
           payload
       in
       (t, i, v, tr, user, app, schema,
-       sq_persist_token data)
+       Some (sq_persist_token data))
     end
     else begin
       let m = String.length sq_persist_magic in
@@ -6222,23 +6309,185 @@ let sq_persist_load_locked path =
          <> String.sub data (n - 16) 16
       then raise (Sq_error 26);
       let (t, i, v, tr) = sq_persist_decode payload in
-      (t, i, v, tr, 0, 0, 0, sq_persist_token data)
+      (t, i, v, tr, 0, 0, 0,
+       Some (sq_persist_token data))
     end
   end
 
-let sq_persist_load path =
-  (* unit 100: open load waits the 1000ms default;
-     busy_timeout is per-connection and cannot be
-     set before open returns *)
-  let lock = sq_persist_lock path 1000 in
-  (try
-     let r = sq_persist_load_locked path in
-     sq_persist_unlock lock;
-     r
-   with e ->
-     sq_persist_unlock lock;
-     raise e)
+let sq_persist_load path readonly create absent_empty =
+  if not create && not absent_empty
+     && not (Sys.file_exists path)
+  then raise (Sq_error 14)
+  else if readonly then
+    (* unit 111: a read-only open takes no sidecar
+       lock and creates no lock file, so it works in
+       a read-only directory; saves rename
+       atomically, so the unlocked read still sees a
+       whole old or new file *)
+    sq_persist_load_locked path create absent_empty
+  else begin
+    (* unit 100: open load waits the 1000ms default;
+       busy_timeout is per-connection and cannot be
+       set before open returns *)
+    let lock = sq_persist_lock path 1000 in
+    (try
+       let r =
+         sq_persist_load_locked path create
+           absent_empty in
+       sq_persist_unlock lock;
+       r
+     with e ->
+       sq_persist_unlock lock;
+       raise e)
+  end
 
+
+(* unit 111: open-path classification.  A plain
+   path keeps the unit-97 meaning ("" and
+   ":memory:" in-memory, anything else a file
+   created when absent).  A "file:" URI filename
+   (SQLite URI form, python3 sqlite3 measured):
+   file:[//authority]path[?params][#fragment],
+   authority only "" or "localhost" (else 1), the
+   path percent-decoded (%XX hex, a bare % stays
+   literal), fragment ignored (a # before the ?
+   means no query at all).  Parameters: mode=ro /
+   rw / rwc / memory (any other value is 1; a
+   later rw/rwc after mode=ro is 3, as SQLite),
+   immutable=<boolean> (1/true/yes/on or a
+   positive number; anything else false); cache /
+   nolock / vfs and unknown parameters are parsed
+   and ignored.  mode=memory, an empty path, or a
+   decoded ":memory:" is an in-memory db.
+   Returns (path option, readonly, create,
+   absent_empty): readonly is mode=ro or
+   immutable; create is false for mode=ro/rw (an
+   absent file is then 14); absent_empty is
+   immutable without mode=ro/rw (an absent file
+   opens empty and nothing is created). *)
+let sq_parse_open_path path =
+  let starts prefix s =
+    let m = String.length prefix in
+    String.length s >= m && String.sub s 0 m = prefix
+  in
+  if path = "" || path = ":memory:" then
+    (None, false, true, false)
+  else if not (starts "file:" path) then
+    (Some path, false, true, false)
+  else begin
+    let rest =
+      String.sub path 5 (String.length path - 5)
+    in
+    let rest =
+      match String.index_opt rest '#' with
+      | Some i -> String.sub rest 0 i
+      | None -> rest
+    in
+    let rest =
+      if starts "//" rest then begin
+        let after =
+          String.sub rest 2 (String.length rest - 2)
+        in
+        let stop =
+          let rec go i =
+            if i >= String.length after then i
+            else if after.[i] = '/' || after.[i] = '?'
+            then i
+            else go (i + 1)
+          in
+          go 0
+        in
+        let authority = String.sub after 0 stop in
+        if authority <> "" && authority <> "localhost"
+        then raise (Sq_error 1);
+        String.sub after stop
+          (String.length after - stop)
+      end else rest
+    in
+    let (raw_path, query) =
+      match String.index_opt rest '?' with
+      | Some i ->
+          (String.sub rest 0 i,
+           String.sub rest (i + 1)
+             (String.length rest - i - 1))
+      | None -> (rest, "")
+    in
+    let decoded =
+      let buf = Buffer.create (String.length raw_path) in
+      let hex c =
+        if c >= '0' && c <= '9' then Char.code c - 48
+        else if c >= 'a' && c <= 'f'
+        then Char.code c - 87
+        else if c >= 'A' && c <= 'F'
+        then Char.code c - 55
+        else -1
+      in
+      let rec go i =
+        if i < String.length raw_path then begin
+          if raw_path.[i] = '%'
+             && i + 2 < String.length raw_path
+             && hex raw_path.[i + 1] >= 0
+             && hex raw_path.[i + 2] >= 0
+          then begin
+            Buffer.add_char buf
+              (Char.chr
+                 (hex raw_path.[i + 1] * 16
+                  + hex raw_path.[i + 2]));
+            go (i + 3)
+          end else begin
+            Buffer.add_char buf raw_path.[i];
+            go (i + 1)
+          end
+        end
+      in
+      go 0;
+      Buffer.contents buf
+    in
+    let mode = ref None in
+    let immutable = ref false in
+    let uri_bool v =
+      v = "1" || v = "true" || v = "yes" || v = "on"
+      || (try int_of_string v > 0 with _ -> false)
+    in
+    if query <> "" then
+      List.iter
+        (fun param ->
+           if param <> "" then begin
+             let (name, value) =
+               match String.index_opt param '=' with
+               | Some i ->
+                   (String.sub param 0 i,
+                    String.sub param (i + 1)
+                      (String.length param - i - 1))
+               | None -> (param, "")
+             in
+             if name = "mode" then begin
+               (match value with
+                | "ro" | "rw" | "rwc" | "memory" -> ()
+                | _ -> raise (Sq_error 1));
+               (match !mode, value with
+                | Some "ro", ("rw" | "rwc") ->
+                    raise (Sq_error 3)
+                | _ -> ());
+               mode := Some value
+             end else if name = "immutable" then
+               immutable := uri_bool value
+           end)
+        (String.split_on_char '&' query);
+    if String.contains decoded '\000'
+    then raise (Sq_error 1);
+    let readonly =
+      !mode = Some "ro" || !immutable
+    in
+    if !mode = Some "memory" || decoded = ""
+       || decoded = ":memory:"
+    then (None, readonly, true, false)
+    else
+      (Some decoded, readonly,
+       !mode <> Some "ro" && !mode <> Some "rw",
+       !immutable && !mode <> Some "ro"
+       && !mode <> Some "rw")
+  end
 
 let sq_table_of db tname =
   List.find_opt
@@ -11405,9 +11654,15 @@ let sq_execute_raw db binds = function
        | 10, Some x -> db.sq_user <- x
        | 11, Some x -> db.sq_app <- x
        | 12, Some x -> db.sq_schema <- x
+       | 27, Some x -> db.sq_query_only <- x <> 0
        | _ -> ());
       (match kind, value with
-       | (1 | 10 | 11 | 12), Some _ -> None
+       | (1 | 10 | 11 | 12 | 27), Some _ -> None
+       | 27, None ->
+           Some ([ "query_only" ],
+                 [ [ Sq_int
+                       (if db.sq_query_only then 1L
+                        else 0L) ] ])
        | 0, _ ->
            Some ([ "timeout" ],
                  [ [ Sq_int (Int64.of_int db.sq_busy) ] ])
@@ -13567,7 +13822,88 @@ let rec sq_execute db binds stmt =
    another writer since load) after the statement
    has applied in memory. *)
 let sq_execute_top db binds stmt =
-  let result = sq_execute db binds stmt in
+  (* unit 111 read-only guard (URI mode=ro /
+     immutable open, or PRAGMA query_only): a DML
+     statement runs against a snapshot and then
+     fails SQLITE_READONLY (8) with the state
+     restored -- name-resolution errors still
+     surface as 1 first, as SQLite, while a
+     constraint failure the trial execution hits
+     also surfaces as its own code instead of 8
+     (SQLite checks read-only before constraints;
+     documented deviation).  A DDL statement is
+     allowed exactly when it changes nothing
+     (CREATE ... IF NOT EXISTS on an existing
+     object, DROP ... IF EXISTS on a missing one,
+     as SQLite); a changing DDL restores and
+     fails 8.  A user_version / application_id /
+     schema_version set fails 8 even to the same
+     value.  SELECT, transactions, savepoints and
+     the other pragmas run normally. *)
+  let result =
+    if not (db.sq_readonly || db.sq_query_only)
+    then sq_execute db binds stmt
+    else
+      match stmt with
+      | Sq_pragma ((10 | 11 | 12), Some _, _) ->
+          raise (Sq_error 8)
+      | Sq_insert _ | Sq_insert_select _
+      | Sq_update _ | Sq_delete _
+      | Sq_create _ | Sq_drop _
+      | Sq_create_index _ | Sq_drop_index _
+      | Sq_alter_add _ | Sq_alter_rename_table _
+      | Sq_alter_rename_col _ | Sq_alter_drop_col _
+      | Sq_ctas _ | Sq_create_view _ | Sq_drop_view _
+      | Sq_create_trigger _ | Sq_drop_trigger _ ->
+          let dml =
+            match stmt with
+            | Sq_insert _ | Sq_insert_select _
+            | Sq_update _ | Sq_delete _ -> true
+            | _ -> false
+          in
+          let snap_tables =
+            List.map
+              (fun t -> { t with sq_rows = t.sq_rows })
+              db.sq_tables
+          in
+          let snap =
+            (snap_tables, db.sq_indexes, db.sq_views,
+             db.sq_triggers, db.sq_user, db.sq_app,
+             db.sq_schema)
+          in
+          let restore () =
+            let (t, i, v, tr, user, app, schema) =
+              snap in
+            db.sq_tables <-
+              List.map
+                (fun t -> { t with sq_rows = t.sq_rows })
+                t;
+            db.sq_indexes <- i;
+            db.sq_views <- v;
+            db.sq_triggers <- tr;
+            db.sq_user <- user;
+            db.sq_app <- app;
+            db.sq_schema <- schema
+          in
+          let pre_token = sq_persist_state_token db in
+          (match
+             try Ok (sq_execute db binds stmt)
+             with Sq_error code -> Error code
+           with
+           | Error code ->
+               restore ();
+               raise (Sq_error code)
+           | Ok result ->
+               let changed =
+                 dml
+                 || sq_persist_state_token db
+                    <> pre_token
+               in
+               restore ();
+               if changed then raise (Sq_error 8)
+               else result)
+      | _ -> sq_execute db binds stmt
+  in
   (match stmt with
    | Sq_select _ | Sq_union _ -> ()
    (* unit 109: only a user_version/application_id
@@ -32520,28 +32856,39 @@ and call_builtin it name args =
             | None -> raw
           in
           try
+            (* unit 111: plain path or file: URI
+               (mode/immutable), see
+               sq_parse_open_path *)
+            let (sq_path, sq_readonly, create,
+                 absent_empty) =
+              sq_parse_open_path path in
             let (tables, indexes, views, triggers,
                  sq_user, sq_app, sq_schema,
-                 sq_path, sq_token) =
-              if path = "" || path = ":memory:" then
-                ([], [], [], [], 0, 0, 0, None, None)
-              else
-                let (t, i, v, tr, user, app, schema,
-                     tok) =
-                  sq_persist_load path in
-                (t, i, v, tr, user, app, schema,
-                 Some path, Some tok)
+                 sq_token) =
+              match sq_path with
+              | None -> ([], [], [], [], 0, 0, 0, None)
+              | Some file ->
+                  sq_persist_load file sq_readonly
+                    create absent_empty
             in
             let h = !(it.next_handle) in
             incr it.next_handle;
-            Hashtbl.replace it.sqlite_dbs h
+            let db =
               { sq_tables = tables; sq_indexes = indexes;
                 sq_views = views; sq_triggers = triggers;
                 sq_txn = None; sq_sp = [];
                 sq_sp_origin = false; sq_path;
                 sq_busy = 1000; sq_user; sq_app;
                 sq_schema;
-                sq_token };
+                sq_token; sq_readonly;
+                sq_query_only = false;
+                sq_state_token = None }
+            in
+            db.sq_state_token <-
+              (match sq_path with
+               | None -> None
+               | Some _ -> sq_persist_state_token db);
+            Hashtbl.replace it.sqlite_dbs h db;
             mem_store it (need 2) U64 (VInt (Int64.of_int h));
             VInt 0L
           with Sq_error code -> VInt (Int64.of_int code)

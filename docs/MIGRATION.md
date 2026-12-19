@@ -3266,6 +3266,77 @@ pragma101 中 foreign_key_check 原按未知名
 校验和后翻魔数（真 97A 形）；97I 迁移后
 read 语料无 DDL、schema_version 仍 0，
 文件保持 98U 不升 110U。
+单元111 sqlite URI filename 只读打开 +
+PRAGMA query_only + 无变更不重写（interp+ASM
+同语义，口径先经 python3 sqlite3 3.45.1
+实测）：open 路径除普通路径/"" /":memory:"
+外认 file: URI 形 file:[//authority]path
+[?参数][#fragment]：authority 只认空与
+localhost（其它回 1，同实测），path 百分号
+解码（%XX 十六进制，裸 % 字面保留，解出
+NUL 回 1），# 后 fragment 忽略（# 在 ? 前
+则无查询串，同实测）。参数 mode=ro/rw/rwc/
+memory（其它值回 1、大小写敏感；mode=ro 后
+再 rw/rwc 回 3、同实测，rwc 后 ro 以 ro 为
+准）、immutable=<布尔>（1/true/yes/on 或正
+整数为真，其余假）；cache/nolock/vfs 与未知
+参数解析后忽略（nolock 仍走旁车锁、cache
+shared 不共享内存库，明记偏离）；参数名
+大小写敏感（MODE 忽略，同实测）。
+mode=memory、空 path、解码后 ":memory:" 为
+内存库（database_list file 为空串）；
+mode=ro/rw 文件不存在 open 回 14 不建文件，
+immutable（无 mode=ro/rw）不存在文件开空
+只读库且不建文件/锁文件（同实测），
+mode=ro+immutable 不存在回 14。只读句柄
+（mode=ro/immutable）load 不取旁车锁、不建
+.lock（只读目录可开；save 原子 rename，
+无锁读仍见完整旧/新文件），close 不写。
+写守卫（只读句柄与 PRAGMA query_only=on
+同路，回 SQLITE_READONLY 8）：DML
+（INSERT/INSERT..SELECT/UPDATE/DELETE，含
+REPLACE/UPSERT，0 行亦然，同实测）与改变
+状态的 DDL 回 8 且状态原样恢复；无变更
+DDL 放行（CREATE TABLE/INDEX/VIEW/TRIGGER
+IF NOT EXISTS 已存、DROP ... IF EXISTS 不
+存在，同实测）；user_version/
+application_id/schema_version 写形回 8
+（同值亦然）；SELECT、事务/保存点、
+busy_timeout/foreign_keys/journal_mode 写形
+与只读 pragma 照常；prepare 成功、step 回
+8。实现为快照试执行后恢复：名字解析错误
+先回 1（同实测），但约束/CHECK/FK 失败回
+其自身码 1 而非 8（SQLite 先判只读，明记
+偏离）。PRAGMA query_only（kind 27，main.
+前缀可）：查询回一行 query_only 0/1，写形
+无回行，值正数/ON/TRUE/YES/'串'同形为 1、
+其余（0/负数/其它词）为 0（同实测）；连接
+级不落盘、事务回滚不撤销（同实测），内存
+库同样可用，只读句柄上 query_only 查询回
+标志本身（默认 0）、关 query_only 不解除
+打开只读。无变更不重写：save 先编码算
+canonical state token，与 load/上次 save 的
+state token 相同则跳过取锁与重写——未变更
+句柄 close、无操作语句、净零 COMMIT、回滚
+后 close 均不碰文件；陈旧句柄（他句柄已写）
+未写时 close 回 0、无操作 UPDATE/CREATE IF
+NOT EXISTS/同值 user_version 写形回 0，真
+写仍回 BUSY 5 且不覆盖（单元99 口径不
+变）；空文件 open/close 保持 0 字节（同
+SQLite），旧格式文件只读打开/close 不再
+强制迁移、首次真变更 save 才升级（单元
+98/109/110「下一次 save 重写」口径收紧为
+下一次真变更 save）；编码失败（97I 迁移
+的超长名等）state token 为空、永不跳过。
+偏离明记：database_list file 回解码后路径
+原文不绝对化（沿单元101）；URI 相对路径
+同普通路径；file: 前缀大小写敏感（FILE:
+按普通路径）；immutable+mode=rwc 不存在
+文件不建（SQLite 建空文件后只读）。新增
+uri111 双侧同语料 273 项检查（URI 各形与
+错误码、只读守卫全形、prepare/step、
+query_only 值形、陈旧句柄无变更/真写、
+空文件不膨胀、只读开不建锁文件）。
 sys 文件内在函数与 sa_std_read.
 sa_std 声明 extern 已全覆盖；剩余工作为语料回归、边界加固与性能。
 
