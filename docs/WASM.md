@@ -1555,3 +1555,86 @@ code ~68ms。发射字节
 76/76，缺口 0。契约项
 仍等裁决。详见
 RESULT-WASM-UNIT94.md。
+
+## unit95 load flatten 与 verify
+
+定价：string_index
+load 74（classify
+50/15892 行）+ verify
+35（process ~30）；
+963 load 106
+（check_forbidden 37 /
+collect_macros 23-28 /
+collect_file 30）。
+95b classify 热路径：
+emit_lines 预计算 t
+去双 strip+trim、
+starts_word/starts_
+with/split_ws/trim
+免分配、fold_defs
+惰性 Buffer，classify
+50→30、load 74→51。
+95c check_forbidden
+无分配重写、collect_
+macros/defs 首字符
+快路径、read 融合、
+collect_file fold，
+963 load 91→85。
+95d referee rows
+IntMap→稠密数组，
+verify 35→16（963
+小函数 2.3→3.8 披露）。
+examples check 总和
+3713→3275ms，963
+build 128→108ms。
+发射字节哈希全程
+不变，普查 1942/1942，
+test_wasm 76/76，
+缺口 0。契约项仍等
+裁决。详见
+RESULT-WASM-UNIT95.md。
+
+## unit96 emit code 热点
+
+96a 定价：code 471
+（423 输入聚合 ms）
+= peephole 154
+（decode 102）+
+analyses 121 + whole
+86（失败 34 次，
+即真实发射）；
+code 外 site_count
+88、returns_owning
+33。owning 全局
+2619 次 67ms；
+site_count 阈值
+从未提前达成，
+早退无收益。
+96b site_count 单
+扫描，无 Release
+函数跳 owning/fresh，
+88→62。
+96c owning_regs_of
+融合扫描去 body
+列表，owning 总耗时
+57→35。
+96d peephole decode
+单字节 LEB 快路径+
+skip_leb+数组预
+尺寸，decode
+101→79。
+96e infer_reg_prims
+单 pass（first-set-
+wins 证明），prims
+18→11。
+96f uleb/sleb 小值
+快路径，code
+434→424。
+总账 code 471→424、
+site_count 88→49。
+发射字节哈希全程
+不变，普查 1942/1942，
+test_wasm 76/76，
+缺口 0。契约项仍等
+裁决。详见
+RESULT-WASM-UNIT96.md。

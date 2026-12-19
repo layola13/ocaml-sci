@@ -99,27 +99,42 @@ exception Region_fail
 
 let byte b n = Buffer.add_char b (Char.chr (n land 0xff))
 
+(* unit 96f: small-value fast paths (local indices, counts and
+   small constants dominate emission) *)
 let rec uleb b (n : int64) =
-  let open Int64 in
-  let low = to_int (logand n 0x7fL) in
-  let rest = shift_right_logical n 7 in
-  if rest = 0L then byte b low
+  if n >= 0L && n < 128L then byte b (Int64.to_int n)
   else begin
-    byte b (low lor 0x80);
-    uleb b rest
+    let open Int64 in
+    let low = to_int (logand n 0x7fL) in
+    let rest = shift_right_logical n 7 in
+    if rest = 0L then byte b low
+    else begin
+      byte b (low lor 0x80);
+      uleb b rest
+    end
   end
 
-let uleb_int b n = uleb b (Int64.of_int n)
+let uleb_int b n =
+  if n >= 0 && n < 128 then byte b n
+  else if n >= 0 && n < 16384 then begin
+    byte b ((n land 0x7f) lor 0x80);
+    byte b (n lsr 7)
+  end
+  else uleb b (Int64.of_int n)
 
 let rec sleb b (n : int64) =
-  let open Int64 in
-  let low = to_int (logand n 0x7fL) in
-  let rest = shift_right n 7 in
-  let sign_bit = low land 0x40 <> 0 in
-  if (rest = 0L && not sign_bit) || (rest = -1L && sign_bit) then byte b low
+  if n >= -64L && n < 64L then byte b (Int64.to_int n land 0x7f)
   else begin
-    byte b (low lor 0x80);
-    sleb b rest
+    let open Int64 in
+    let low = to_int (logand n 0x7fL) in
+    let rest = shift_right n 7 in
+    let sign_bit = low land 0x40 <> 0 in
+    if (rest = 0L && not sign_bit) || (rest = -1L && sign_bit)
+    then byte b low
+    else begin
+      byte b (low lor 0x80);
+      sleb b rest
+    end
   end
 
 let name b s =
@@ -293,7 +308,7 @@ let profile_mark name =
   end
 (* unit 93c: per-function phase accumulators (emit_function) *)
 let profile_acc = Array.make 20 0.0
-let profile_cnt = Array.make 4 0
+let profile_cnt = Array.make 8 0
 let profile_since idx t0 =
   if profile_on then profile_acc.(idx) <- profile_acc.(idx) +. (Sys.time () -. t0)
 
@@ -2271,11 +2286,15 @@ let infer_reg_prims lay (sig_ : func_sig) (insts : instruction list) =
          insts;
        usage)
   in
-  (* unit 93c: first-set-wins table; a pass that adds no key
-     leaves every [get] unchanged, so later passes are identical *)
+  (* unit 96e: one pass suffices.  First-set-wins (93c) and
+     every pattern below sets its dst unconditionally, so after
+     pass 1 every settable reg is in the table; a second pass
+     could only re-attempt sets that all no-op (its [added]
+     stays false and the old loop exited).  Forward-reference
+     [get] defaults therefore freeze exactly as before. *)
   let pass = ref 0 in
   let continue = ref true in
-  while !continue && !pass < 4 do
+  while !continue && !pass < 1 do
     incr pass;
     added := false;
     List.iter
@@ -2486,47 +2505,57 @@ let def_owning lay returns_owning owning = function
       indirect_result_owning lay returns_owning carried_sig
   | _ -> false
 
-let owning_regs_of lay returns_owning (sig_ : func_sig) insts =
-  let defs = Hashtbl.create 64 in
-  List.iter
-    (fun inst ->
-       List.iter
-         (fun dst ->
-            let prev =
-              match Hashtbl.find_opt defs dst with
-              | Some bodies -> bodies
-              | None -> []
-            in
-            Hashtbl.replace defs dst (inst.body :: prev))
-         (def_dsts inst.body))
-    insts;
+let owning_regs_of_raw lay returns_owning (sig_ : func_sig) insts =
   let params = Hashtbl.create 8 in
   List.iter (fun prm -> Hashtbl.replace params prm.pname true) sig_.params;
   let owning = Hashtbl.create 16 in
-  (* unit 94d: classify each candidate's defs once into
-     (static_ok, dep regs); passes then only test dep
-     membership.  Candidate order = defs iteration order and
-     within-pass additions stay visible, so the 16-pass cap
-     and early exit give the identical set. *)
+  (* unit 96c: classify defs in the same single scan that builds
+     the def table (was: body lists per reg, then a second
+     classify walk).  Same key set / insertion sequence / table
+     size, so candidate order (= defs iteration order) and the
+     16-pass cap semantics of unit 94d are unchanged; def_owning
+     still sees the empty owning table, as before. *)
+  let defs = Hashtbl.create 64 in
+  let classify dst body =
+    let (static_ok, deps) =
+      match Hashtbl.find_opt defs dst with
+      | Some cell -> cell
+      | None ->
+          let cell = (ref true, ref []) in
+          Hashtbl.add defs dst cell;
+          cell
+    in
+    match body with
+    | Assign { src = Reg d; _ } -> deps := d :: !deps
+    | Try_op { src = d; _ } -> deps := d :: !deps
+    | Raw_cast { src = d; _ } | Assume_safe { src = d; _ } ->
+        deps := d :: !deps
+    | _ ->
+        if not (def_owning lay returns_owning owning body)
+        then static_ok := false
+  in
+  List.iter
+    (fun inst ->
+       match inst.body with
+       | Alloc { dst; _ } | Load { dst; _ } | Atomic_load { dst; _ }
+       | Borrow { dst; _ } | Assign { dst; _ } | Op { dst; _ }
+       | Ptr_add { dst; _ } | Try_op { dst; _ } | Raw_cast { dst; _ }
+       | Assume_safe { dst; _ } | Assume_borrow { dst; _ }
+       | Atomic_rmw { dst; _ } | Rdtsc dst -> classify dst inst.body
+       | Cmpxchg { dst; ok; _ } ->
+           classify dst inst.body;
+           (match ok with
+            | Some r -> classify r inst.body
+            | None -> ())
+       | Call { dst = Some dst; _ }
+       | Call_indirect { dst = Some dst; _ } -> classify dst inst.body
+       | _ -> ())
+    insts;
   let candidates = ref [] in
   Hashtbl.iter
-    (fun r bodies ->
-       if not (Hashtbl.mem params r) then begin
-         let static_ok = ref true in
-         let deps = ref [] in
-         List.iter
-           (fun body ->
-              match body with
-              | Assign { src = Reg d; _ } -> deps := d :: !deps
-              | Try_op { src = d; _ } -> deps := d :: !deps
-              | Raw_cast { src = d; _ } | Assume_safe { src = d; _ } ->
-                  deps := d :: !deps
-              | _ ->
-                  if not (def_owning lay returns_owning owning body)
-                  then static_ok := false)
-           bodies;
-         if !static_ok then candidates := (r, !deps) :: !candidates
-       end)
+    (fun r (static_ok, deps) ->
+       if !static_ok && not (Hashtbl.mem params r) then
+         candidates := (r, !deps) :: !candidates)
     defs;
   let candidates = Array.of_list (List.rev !candidates) in
   let pass = ref 0 in
@@ -2543,6 +2572,16 @@ let owning_regs_of lay returns_owning (sig_ : func_sig) insts =
     if not !added then continue := false
   done;
   owning
+
+(* unit 96a: owning analysis total time / call count *)
+let owning_regs_of lay returns_owning sig_ insts =
+  if profile_on then begin
+    profile_cnt.(4) <- profile_cnt.(4) + 1;
+    let t0 = Sys.time () in
+    let r = owning_regs_of_raw lay returns_owning sig_ insts in
+    profile_acc.(18) <- profile_acc.(18) +. (Sys.time () -. t0);
+    r
+  end else owning_regs_of_raw lay returns_owning sig_ insts
 
 let escaped_regs_of insts =
   let escaped = Hashtbl.create 16 in
@@ -4177,36 +4216,52 @@ let peephole_once (n_params : int) (s : string) : string =
   let n = String.length s in
   let get i = Char.code s.[i] in
   let i = ref 0 in
-  let uacc = ref 0 in
+  (* unit 96d: single-byte fast paths (most operands) and
+     skip variants for ignored operands (no accumulator) *)
   let read_uleb () =
-    uacc := 0;
-    let shift = ref 0 in
-    let cont = ref true in
-    while !cont do
-      let b = get !i in
-      incr i;
-      uacc := !uacc lor ((b land 0x7f) lsl !shift);
-      if b land 0x80 = 0 then cont := false else shift := !shift + 7
-    done;
-    !uacc
+    let b = get !i in
+    incr i;
+    if b < 0x80 then b
+    else begin
+      let acc = ref (b land 0x7f) in
+      let shift = ref 7 in
+      let cont = ref true in
+      while !cont do
+        let b = get !i in
+        incr i;
+        acc := !acc lor ((b land 0x7f) lsl !shift);
+        if b land 0x80 = 0 then cont := false else shift := !shift + 7
+      done;
+      !acc
+    end
   in
-  let sacc = ref 0L in
+  let skip_leb () =
+    while get !i >= 0x80 do incr i done;
+    incr i
+  in
   let read_sleb () =
-    sacc := 0L;
-    let shift = ref 0 in
-    let cont = ref true in
-    while !cont do
-      let b = get !i in
-      incr i;
-      sacc := Int64.logor !sacc
-          (Int64.shift_left (Int64.of_int (b land 0x7f)) !shift);
-      if b land 0x80 = 0 then begin
-        if b land 0x40 <> 0 then
-          sacc := Int64.sub !sacc (Int64.shift_left 1L (!shift + 7));
-        cont := false
-      end else shift := !shift + 7
-    done;
-    !sacc
+    let b = get !i in
+    incr i;
+    if b < 0x80 then
+      if b land 0x40 <> 0 then Int64.of_int (b - 0x80)
+      else Int64.of_int b
+    else begin
+      let acc = ref (Int64.of_int (b land 0x7f)) in
+      let shift = ref 7 in
+      let cont = ref true in
+      while !cont do
+        let b = get !i in
+        incr i;
+        acc := Int64.logor !acc
+            (Int64.shift_left (Int64.of_int (b land 0x7f)) !shift);
+        if b land 0x80 = 0 then begin
+          if b land 0x40 <> 0 then
+            acc := Int64.sub !acc (Int64.shift_left 1L (!shift + 7));
+          cont := false
+        end else shift := !shift + 7
+      done;
+      !acc
+    end
   in
   let peep_t0 = Sys.time () in
   try
@@ -4222,7 +4277,7 @@ let peephole_once (n_params : int) (s : string) : string =
     let extra_tys = Array.of_list (List.rev !extra_tys) in
     let locals_end = !i in
     (* decode to parallel arrays *)
-    let cap = ref 256 in
+    let cap = ref (max 256 (min 16384 (n / 2 + 16))) in
     let ops = ref (Array.make !cap 0) in
     let operands = ref (Array.make !cap 0L) in
     let starts = ref (Array.make !cap 0) in
@@ -4234,23 +4289,23 @@ let peephole_once (n_params : int) (s : string) : string =
       incr i;
       let operand = ref 0L in
       (match op with
-       | 0x02 | 0x03 | 0x04 -> ignore (read_sleb ())
+       | 0x02 | 0x03 | 0x04 -> skip_leb ()
        | 0x0c | 0x0d | 0x10 | 0x20 | 0x21 | 0x22 | 0x23 | 0x24
        | 0x25 | 0x26 ->
            operand := Int64.of_int (read_uleb ())
        | 0x0e ->
            let cnt = read_uleb () in
-           for _ = 1 to cnt + 1 do ignore (read_uleb ()) done
+           for _ = 1 to cnt + 1 do skip_leb () done
        | 0x11 ->
-           ignore (read_uleb ()); ignore (read_uleb ())
+           skip_leb (); skip_leb ()
        | _ when op >= 0x28 && op <= 0x3e ->
-           ignore (read_uleb ()); ignore (read_uleb ())
+           skip_leb (); skip_leb ()
        | 0x3f | 0x40 -> incr i
        | 0x41 | 0x42 -> operand := read_sleb ()
        | 0x43 -> i := !i + 4
        | 0x44 -> i := !i + 8
-       | 0xd0 -> ignore (read_sleb ())
-       | 0xd2 -> ignore (read_uleb ())
+       | 0xd0 -> skip_leb ()
+       | 0xd2 -> skip_leb ()
        | 0xfc ->
            let sub = read_uleb () in
            (match sub with
@@ -4260,8 +4315,8 @@ let peephole_once (n_params : int) (s : string) : string =
                decode and the dead-code filter then deletes the
                rest of the body (unit 33 regression find) *)
             | 8 | 10 | 12 | 14 ->
-                ignore (read_uleb ()); ignore (read_uleb ())
-            | 9 | 11 | 13 | 15 | 16 | 17 -> ignore (read_uleb ())
+                skip_leb (); skip_leb ()
+            | 9 | 11 | 13 | 15 | 16 | 17 -> skip_leb ()
             | _ -> ())
        | 0x00 | 0x01 | 0x05 | 0x0b | 0x0f | 0x1a | 0x1b -> ()
        | _ when op >= 0x45 && op <= 0xc4 -> ()
@@ -5094,7 +5149,9 @@ let emit_function m lay type_index_of returns_owning alloc_helper
       let scratch = Buffer.create 1024 in
       emit_range ctx scratch uses segments targets 0 n_segments;
       Some scratch
-    with Region_fail -> None
+    with Region_fail ->
+      if profile_on then profile_cnt.(5) <- profile_cnt.(5) + 1;
+      None
   in
   profile_since 5 prof_t0;
   let prof_t0 = Sys.time () in
@@ -5294,14 +5351,28 @@ let emit_wasm (m : module_) : string =
       (fun (na, nr, nf) s ->
          if not (Hashtbl.mem reachable s.fname) then (na, nr, nf)
          else begin
+           if profile_on then begin
+             profile_cnt.(6) <- profile_cnt.(6) + 1;
+             if na < 2 || nr < 2 || nf < 1 then
+               profile_cnt.(7) <- profile_cnt.(7) + 1
+           end;
            let (start, stop) = func_range m s in
            let insts = List.init (stop - start) (fun i -> m.insts.(start + i)) in
-           let na =
-             na + List.length
-                    (List.filter
-                       (fun inst -> match inst.body with Alloc _ -> true | _ -> false)
-                       insts)
+           (* unit 96b: one scan for alloc/release counts; a
+              function with no Release site cannot contribute to
+              nr/nf, so skip the owning/escaped/fresh analyses
+              (and the raw reg_prim inference) for it entirely *)
+           let (na, n_release) =
+             List.fold_left
+               (fun (na, nrel) inst ->
+                  match inst.body with
+                  | Alloc _ -> (na + 1, nrel)
+                  | Release _ -> (na, nrel + 1)
+                  | _ -> (na, nrel))
+               (na, 0) insts
            in
+           if n_release = 0 then (na, nr, nf)
+           else begin
            let reg_prim = raw_reg_prim_of s insts in
            let owning = owning_regs_of lay returns_owning s insts in
            Hashtbl.iter (fun r _ -> Hashtbl.remove owning r)
@@ -5323,7 +5394,10 @@ let emit_wasm (m : module_) : string =
                insts;
              Array.of_list (List.rev (List.rev !cur :: !segs))
            in
-           let fresh = fresh_regs_of segments owning in
+           let fresh =
+             if Hashtbl.length owning = 0 then Hashtbl.create 1
+             else fresh_regs_of segments owning
+           in
            let (nr, nf) =
              List.fold_left
                (fun (nr, nf) inst ->
@@ -5338,6 +5412,7 @@ let emit_wasm (m : module_) : string =
                (nr, nf) insts
            in
            (na, nr, nf)
+           end
          end)
       (0, 0, 0) lay.defined
   in
@@ -5661,7 +5736,10 @@ let emit_wasm (m : module_) : string =
       (profile_acc.(16) *. 1000.0) (profile_acc.(17) *. 1000.0);
     Printf.eprintf
       "PROFILE counts rewrite_passes=%d peephole_bodies=%d \
-       peephole_bytes=%d peephole_once=%d\n%!"
+       peephole_bytes=%d peephole_once=%d owning_calls=%d \
+       owning_ms=%.1f whole_fail=%d site_fns=%d site_needed=%d\n%!"
       profile_cnt.(0) profile_cnt.(1) profile_cnt.(2) profile_cnt.(3)
+      profile_cnt.(4) (profile_acc.(18) *. 1000.0) profile_cnt.(5)
+      profile_cnt.(6) profile_cnt.(7)
   end;
   Buffer.contents out
