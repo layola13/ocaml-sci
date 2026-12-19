@@ -4161,6 +4161,12 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
            | Some _ -> Resp.Array (Some (List.map (fun x -> Resp.Bulk (Some x)) popped)))))
  | (("LPOP"|"RPOP") as cmd)::_, _ ->
    Resp.Error ("ERR wrong number of arguments for '" ^ String.lowercase_ascii cmd ^ "' command")
+ | "BLMOVE"::_, _::src::dst::a::b::[timeout_s] ->
+   let a=String.uppercase_ascii a and b=String.uppercase_ascii b in
+   if not (List.mem a ["LEFT";"RIGHT"] && List.mem b ["LEFT";"RIGHT"]) then Resp.Error "ERR syntax error" else
+   (match float_of_string_opt timeout_s with None->Resp.Error "ERR timeout is not a float or out of range"|Some t when t<0.->Resp.Error "ERR timeout is negative"|Some t->
+   let deadline=if t=0. then infinity else Unix.gettimeofday()+.t in
+   let rec go () = match Hashtbl.find_opt lists src with Some r when !r<>[]->let v=if a="LEFT" then List.hd !r else List.hd (List.rev !r) in r:=(if a="LEFT" then List.tl !r else List.rev (List.tl (List.rev !r))); if !r=[] then Hashtbl.remove lists src; let d=match Hashtbl.find_opt lists dst with Some x->x|None->let x=ref [] in Hashtbl.replace lists dst x;x in d:=(if b="LEFT" then v::!d else !d@[v]); Resp.Bulk (Some v)|_->if exists src then Resp.Error wrong else if Unix.gettimeofday()>=deadline then Resp.Bulk None else (Unix.sleepf 0.01; go ()) in go ())
  | (("LMOVE"|"RPOPLPUSH") as cmd)::_, _::src::dst::rest ->
    (* LMOVE source destination LEFT|RIGHT LEFT|RIGHT; RPOPLPUSH is the
       legacy RIGHT->LEFT form. Atomically pop one end, push the other. *)

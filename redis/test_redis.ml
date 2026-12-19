@@ -3110,4 +3110,4 @@ check "blpop-wrongtype" (ignore (Store.exec ["SET";"blkstr";"v"]); (match Store.
 check "blpop-timeout-invalid" (match Store.exec ["BLPOP";"blkexp";"abc"] with Resp.Error _ -> true | _ -> false);
 check "brpop-timeout-negative" (match Store.exec ["BRPOP";"blkexp";"-1"] with Resp.Error _ -> true | _ -> false);
 check "blpop-arity" (match Store.exec ["BLPOP";"0"] with Resp.Error _ -> true | _ -> false);
-print_endline "redis tests OK"
+check "blmove-real" (ignore (Store.exec ["RPUSH";"blms";"a";"b"]); Store.exec ["BLMOVE";"blms";"blmd";"LEFT";"RIGHT";"0"]=Resp.Bulk (Some "a") && Store.exec ["LRANGE";"blmd";"0";"-1"]=Resp.Array (Some [Resp.Bulk (Some "a")]));print_endline "redis tests OK"
