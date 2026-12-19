@@ -67,7 +67,7 @@ export const packSettings = (json) => {
   return bad ? null : Buffer.from(out);
 };
 export function makePureEnv(H) {
-  const { memBytes, memView, memStr, hostAlloc, storeU32, storeU64,
+  const { memBytes, memView, memU8, memStr, hostAlloc, storeU32, storeU64,
           probeAlloc, probeEntry, probeDelete, writeMem } = H;
   const env = {};
   // ---- http2 pure surface (unit 10b; interp sa_std_http2_*) ----
@@ -5679,6 +5679,20 @@ export function makePureEnv(H) {
     if (BigInt(ptr) === 0n) throw new Error("null ptr");
     return memView(ptr, n);
   };
+  // unit 98d: validated [u8, off, n] span over the cached
+  // whole-memory view for the hottest scan families; even a
+  // zero-copy Buffer view construction measured ~40ns/call.
+  // Validation mirrors suBytes/memView throws: len <= 0 reads
+  // empty (null u8), null/bad/OOB ptr with len > 0 throws.
+  const suSpan = (ptr, len) => {
+    const n = suI63(len);
+    if (n <= 0) return [null, 0, 0];
+    if (BigInt(ptr) === 0n) throw new Error("null ptr");
+    const u = memU8();
+    const off = Number(ptr);
+    if (off < 0 || off + n > u.length) throw new Error("oob ptr");
+    return [u, off, n];
+  };
   const suScalar = (s, i) => {
     const n = s.length;
     if (i < 0) throw new Error("negative index");
@@ -5910,9 +5924,9 @@ export function makePureEnv(H) {
   Object.assign(env, {
     sa_str_is_ascii(ptr, len) {
       try {
-        const s = suBytes(ptr, len);
-        for (let i = 0; i < s.length; i++)
-          if (s[i] > 0x7F) return 0n;
+        const [u, off, n] = suSpan(ptr, len);
+        for (let i = 0; i < n; i++)
+          if (u[off + i] > 0x7F) return 0n;
         return 1n;
       } catch { return 0n; }
     },
@@ -6006,11 +6020,11 @@ export function makePureEnv(H) {
     // len > 0 on either side -> 0 (interp catch-all).
     sa_str_eq_ignore_ascii_case(aptr, alen, bptr, blen) {
       try {
-        const a = suBytes(aptr, alen);
-        const b = suBytes(bptr, blen);
-        if (a.length !== b.length) return 0n;
-        for (let i = 0; i < a.length; i++) {
-          let x = a[i], y = b[i];
+        const [u, ao, an] = suSpan(aptr, alen);
+        const [, bo, bn] = suSpan(bptr, blen);
+        if (an !== bn) return 0n;
+        for (let i = 0; i < an; i++) {
+          let x = u[ao + i], y = u[bo + i];
           if (x >= 65 && x <= 90) x += 32;
           if (y >= 65 && y <= 90) y += 32;
           if (x !== y) return 0n;
@@ -6069,22 +6083,22 @@ export function makePureEnv(H) {
   Object.assign(env, {
     sa_string_starts_with(hptr, hlen, nptr, nlen) {
       try {
-        const hay = suBytes(hptr, hlen);
-        const ndl = suBytes(nptr, nlen);
-        if (ndl.length > hay.length) return 0n;
-        for (let i = 0; i < ndl.length; i++)
-          if (hay[i] !== ndl[i]) return 0n;
+        const [u, ho, hn] = suSpan(hptr, hlen);
+        const [, no, nn] = suSpan(nptr, nlen);
+        if (nn > hn) return 0n;
+        for (let i = 0; i < nn; i++)
+          if (u[ho + i] !== u[no + i]) return 0n;
         return 1n;
       } catch { return 0n; }
     },
     sa_string_ends_with(hptr, hlen, nptr, nlen) {
       try {
-        const hay = suBytes(hptr, hlen);
-        const ndl = suBytes(nptr, nlen);
-        if (ndl.length > hay.length) return 0n;
-        const off = hay.length - ndl.length;
-        for (let i = 0; i < ndl.length; i++)
-          if (hay[off + i] !== ndl[i]) return 0n;
+        const [u, ho, hn] = suSpan(hptr, hlen);
+        const [, no, nn] = suSpan(nptr, nlen);
+        if (nn > hn) return 0n;
+        const off = ho + hn - nn;
+        for (let i = 0; i < nn; i++)
+          if (u[off + i] !== u[no + i]) return 0n;
         return 1n;
       } catch { return 0n; }
     },
@@ -8003,14 +8017,22 @@ export function makePureEnv(H) {
   Object.assign(env, {
     sa_mfind_u8: (hay, hlen, ndl, nlen) => {
       try {
-        const h = suBytes(hay, hlen);
+        const [u, ho, hn] = suSpan(hay, hlen);
         const nl = suI63(nlen);
-        if (nl === 0) return 0n;
-        if (nl > h.length) return BigInt(h.length);
-        if (nl > 0 && BigInt(ndl) === 0n) return BigInt(h.length);
-        const n = suBytes(ndl, nlen);
-        const idx = h.indexOf(n);
-        return BigInt(idx < 0 ? h.length : idx);
+        if (nl <= 0) return 0n; // empty needle reads empty -> 0
+        if (nl > hn) return BigInt(hn);
+        if (nl > 0 && BigInt(ndl) === 0n) return BigInt(hn);
+        const [, no] = suSpan(ndl, nlen);
+        // naive scan (interp engine shape); first-byte skip
+        const first = u[no];
+        for (let i = 0; i + nl <= hn; i++) {
+          if (u[ho + i] !== first) continue;
+          let ok = true;
+          for (let j = 1; j < nl; j++)
+            if (u[ho + i + j] !== u[no + j]) { ok = false; break; }
+          if (ok) return BigInt(i);
+        }
+        return BigInt(hn);
       } catch { return BigInt(hlen); }
     },
     // unit 87b: u32 word search, same try shape: null ptr

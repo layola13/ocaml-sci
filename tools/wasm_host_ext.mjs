@@ -333,6 +333,52 @@ export function makeExtEnv(H) {
   };
   const fmtInto = (text, out, cap, lenp) =>
     fmtIntoBytes(Buffer.from(text, "utf8"), out, cap, lenp);
+  // unit 98d: fmt i64/u64 *_into digit-direct path. The text
+  // path paid BigInt toString (~64ns) + Buffer.from(text)
+  // (~122ns) per call; digits are generated into a reused
+  // scratch array and written straight into cached memU8.
+  // Tail semantics identical to fmtIntoBytes: full length
+  // stored first, copy min(cap, len), cap <= 0 / null out
+  // copies nothing, OOB out throws (range pre-validated so
+  // no partial write, matching Uint8Array.set).
+  const fmtDigits = new Array(24);
+  const fmtIntInto = (v, base, out, cap, lenp, signed) => {
+    let n = 0; // digits written reversed into fmtDigits
+    if (base === 16n) {
+      let u = BigInt.asUintN(64, v);
+      if (u <= 4294967295n) {
+        let x = Number(u);
+        do { const d = x & 15; fmtDigits[n++] = d < 10 ? 48 + d : 87 + d; x >>>= 4; } while (x > 0);
+      } else {
+        do { const d = Number(u & 15n); fmtDigits[n++] = d < 10 ? 48 + d : 87 + d; u >>= 4n; } while (u > 0n);
+      }
+    } else {
+      let mag = signed && v < 0n ? -v : BigInt.asUintN(64, v);
+      if (!signed) { /* mag already unsigned */ }
+      else if (v >= 0n) mag = v;
+      if (mag < 9007199254740992n) {
+        let x = Number(mag);
+        do { fmtDigits[n++] = 48 + (x % 10); x = Math.floor(x / 10); } while (x > 0);
+      } else {
+        do { fmtDigits[n++] = 48 + Number(mag % 10n); mag /= 10n; } while (mag > 0n);
+      }
+      if (signed && v < 0n) fmtDigits[n++] = 45; // '-'
+    }
+    storeU64(lenp, BigInt(n));
+    const capB = BigInt(cap);
+    const capN = capB > -4611686018427387904n &&
+        capB < 4611686018427387904n
+      ? Number(capB) : Number(BigInt.asIntN(63, capB));
+    const toCopy = Math.min(capN, n);
+    if (toCopy > 0 && out !== 0n) {
+      const u = memU8();
+      const off = Number(out);
+      if (off < 0 || off + toCopy > u.length)
+        throw new RangeError("fmt into out of bounds");
+      for (let i = 0; i < toCopy; i++) u[off + i] = fmtDigits[n - 1 - i];
+    }
+    return 0n;
+  };
   // unit 70c string_pad helper (see sa_string_pad_* below).
   const stringPad = (ptr, len, target, pptr, plen, atStart) => {
     const i63 = (v) => Number(BigInt.asIntN(63, BigInt(v)));
@@ -403,14 +449,10 @@ export function makeExtEnv(H) {
     // both; i64 other bases (incl. 8) signed decimal, u64
     // other bases unsigned decimal. Tail is fmtInto.
     sa_fmt_i64_into(v, base, out, cap, lenp) {
-      const text = base === 16n
-        ? BigInt.asUintN(64, v).toString(16) : v.toString(10);
-      return fmtInto(text, out, cap, lenp);
+      return fmtIntInto(v, base, out, cap, lenp, true);
     },
     sa_fmt_u64_into(v, base, out, cap, lenp) {
-      const u = BigInt.asUintN(64, v);
-      return fmtInto(base === 16n ? u.toString(16) : u.toString(10),
-                     out, cap, lenp);
+      return fmtIntInto(v, base, out, cap, lenp, false);
     },
     // unit 68b: handle forms share the exact text helpers
     // with the *_into forms below (previously toFixed/String,
