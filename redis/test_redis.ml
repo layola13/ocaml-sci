@@ -1823,4 +1823,174 @@ check "memory-malloc-stats-strong" (
       && Store.exec ["FLUSHALL"] = Resp.Simple "OK"
       && field (stats ()) "Dataset keys" >= 0));
 
-check "memory-help-real" (match Store.exec ["MEMORY";"HELP"] with Resp.Array (Some l)->List.length l=7|_->false);print_endline "redis tests OK"
+check "memory-help-strong" (
+  let expected =
+    Resp.Array (Some (List.map (fun s -> Resp.Bulk (Some s))
+      ["MEMORY <subcommand> [<arg> ...]. Subcommands are:";
+       "DOCTOR\n    Return a memory problems report.";
+       "HELP\n    Return this help.";
+       "MALLOC-STATS\n    Return allocator internal stats.";
+       "PURGE\n    Ask the allocator to release free memory.";
+       "STATS\n    Return memory usage details.";
+       "USAGE <key> [SAMPLES <count>]\n    Return the memory usage in bytes of a key."])) in
+  Store.exec ["MEMORY"; "HELP"] = expected
+  && Store.exec ["memory"; "help"] = expected
+  && Store.exec ["MeMoRy"; "HeLp"] = expected
+  && (match Store.exec ["MEMORY"; "HELP"; "extra"] with Resp.Error _ -> true | _ -> false)
+  && (match Store.exec ["MEMORY"; "HELP"; "x"; "y"] with Resp.Error _ -> true | _ -> false)
+  && (match Store.exec ["MEMORY"] with Resp.Error _ -> true | _ -> false)
+  && (match Store.exec ["MEMORY"; "BOGUS"] with Resp.Error _ -> true | _ -> false));
+check "acl-cat-strong" (
+  let cats = match Store.exec ["ACL"; "CAT"] with
+    | Resp.Array (Some xs) ->
+      List.map (function Resp.Bulk (Some x) -> x | _ -> "?") xs
+    | _ -> [] in
+  let members cat = match Store.exec ["ACL"; "CAT"; cat] with
+    | Resp.Array (Some xs) ->
+      List.map (function Resp.Bulk (Some x) -> x | _ -> "?") xs
+    | _ -> ["<error>"] in
+  let has cat cmd = List.mem cmd (members cat) in
+  let sorted xs = xs = List.sort String.compare xs in
+  let no_dups xs =
+    List.length xs = List.length (List.sort_uniq String.compare xs) in
+  (* the 21 Redis categories, in Redis order, case-insensitive *)
+  cats = ["keyspace"; "read"; "write"; "set"; "sortedset"; "list";
+          "hash"; "string"; "bitmap"; "hyperloglog"; "geo"; "stream";
+          "pubsub"; "admin"; "fast"; "slow"; "blocking"; "dangerous";
+          "connection"; "transaction"; "scripting"]
+  && Store.exec ["acl"; "cat"] = Store.exec ["ACL"; "CAT"]
+  && members "STRING" = members "string"
+  && members "String" = members "string"
+  (* every listed category resolves; members sorted, unique, lowercase *)
+  && List.for_all (fun c ->
+       let ms = members c in
+       ms <> ["<error>"] && sorted ms && no_dups ms
+       && List.for_all (fun m -> m = String.lowercase_ascii m) ms) cats
+  (* known Redis memberships, and read/write are disjoint on samples *)
+  && has "string" "get" && has "string" "set" && has "read" "get"
+  && not (has "read" "set") && has "write" "set" && not (has "write" "get")
+  && has "fast" "ping" && has "connection" "ping"
+  && has "dangerous" "flushall" && has "dangerous" "keys"
+  && has "keyspace" "flushall" && has "slow" "flushall"
+  && has "hash" "hset" && has "list" "lpush" && has "set" "sadd"
+  && has "sortedset" "zadd" && has "bitmap" "bitcount"
+  && has "hyperloglog" "pfadd" && has "geo" "geoadd"
+  && has "stream" "xadd" && has "pubsub" "publish"
+  && has "blocking" "xread" && has "transaction" "multi"
+  && has "admin" "acl|cat" && has "slow" "acl|cat"
+  (* no scripting engine here: category known but empty, not an error *)
+  && members "scripting" = []
+  (* unknown category: Redis-style error naming the category *)
+  && (match Store.exec ["ACL"; "CAT"; "boguscat"] with
+      | Resp.Error e ->
+        let sub = "Unknown category 'boguscat'" in
+        let rec go i =
+          i + String.length sub <= String.length e
+          && (String.sub e i (String.length sub) = sub || go (i + 1)) in
+        go 0
+      | _ -> false)
+  (* arity / unknown subcommand errors *)
+  && (match Store.exec ["ACL"; "CAT"; "string"; "extra"] with
+      | Resp.Error _ -> true | _ -> false)
+  && (match Store.exec ["ACL"] with Resp.Error _ -> true | _ -> false)
+  && (match Store.exec ["ACL"; "BOGUS"] with Resp.Error _ -> true | _ -> false));
+check "acl-whoami-real" (Store.exec ["ACL";"WHOAMI"]=Resp.Bulk (Some "default"));check "acl-list-real" (
+  (* exact Redis rule syntax for the registered default user *)
+  Store.exec ["ACL"; "LIST"]
+    = Resp.Array (Some [Resp.Bulk (Some "user default on nopass ~* &* +@all")])
+  && Store.exec ["acl"; "list"] = Store.exec ["ACL"; "LIST"]
+  && Store.exec ["Acl"; "List"] = Store.exec ["ACL"; "LIST"]
+  (* extra argument / unknown subcommand are syntax errors *)
+  && (match Store.exec ["ACL"; "LIST"; "extra"] with Resp.Error _ -> true | _ -> false)
+  (* AUTH does not create a user: LIST still shows only default *)
+  && Store.exec ["AUTH"; "alice"; "secret"] = Resp.Simple "OK"
+  && Store.exec ["ACL"; "WHOAMI"] = Resp.Bulk (Some "alice")
+  && Store.exec ["ACL"; "LIST"]
+       = Resp.Array (Some [Resp.Bulk (Some "user default on nopass ~* &* +@all")])
+  && Store.exec ["AUTH"; "secret"] = Resp.Simple "OK"
+  && Store.exec ["ACL"; "WHOAMI"] = Resp.Bulk (Some "default")
+  (* acl|list is in @admin/@slow/@dangerous, acl|whoami in @fast *)
+  && (let members cat = match Store.exec ["ACL"; "CAT"; cat] with
+        | Resp.Array (Some xs) ->
+          List.map (function Resp.Bulk (Some x) -> x | _ -> "?") xs
+        | _ -> [] in
+      List.mem "acl|list" (members "admin")
+      && List.mem "acl|list" (members "slow")
+      && List.mem "acl|list" (members "dangerous")
+      && List.mem "acl|whoami" (members "fast")));
+check "acl-users-real"
+  (let bulk s = Resp.Bulk (Some s) in
+   let expected =
+     Resp.Array (Some [Resp.Array (Some [
+       bulk "flags";
+       Resp.Array (Some [bulk "on"; bulk "allchannels"; bulk "allcommands";
+                         bulk "allkeys"]);
+       bulk "passwords"; Resp.Array (Some []);
+       bulk "commands"; bulk "+@all";
+       bulk "keys"; bulk "~*";
+       bulk "channels"; bulk "&*";
+       bulk "selectors"; Resp.Array (Some []) ])]) in
+   Store.exec ["ACL"; "USERS"] = expected
+   && Store.exec ["acl"; "users"] = expected
+   && Store.exec ["ACL"; "USERS"; "extra"] = Resp.Error "ERR syntax error"
+   (* AUTH does not register a user: still only default described *)
+   && Store.exec ["AUTH"; "alice"; "secret"] = Resp.Simple "OK"
+   && Store.exec ["ACL"; "USERS"] = expected
+   && Store.exec ["AUTH"; "secret"] = Resp.Simple "OK"
+   (* acl|users is in @admin/@slow/@dangerous, like acl|list *)
+   && (let members cat = match Store.exec ["ACL"; "CAT"; cat] with
+         | Resp.Array (Some xs) ->
+           List.map (function Resp.Bulk (Some x) -> x | _ -> "?") xs
+         | _ -> [] in
+       List.mem "acl|users" (members "admin")
+       && List.mem "acl|users" (members "slow")
+       && List.mem "acl|users" (members "dangerous")));
+check "acl-setuser-real"
+  (let alice_line () =
+     match Store.exec ["ACL"; "LIST"] with
+     | Resp.Array (Some xs) ->
+       let lines = List.map (function Resp.Bulk (Some x) -> x | _ -> "") xs in
+       (match List.find_opt (fun l ->
+          String.length l > 11 && String.sub l 0 11 = "user alice ") lines with
+        | Some l -> l | None -> "")
+     | _ -> "" in
+   let secret_hash =
+     "2bb80d537b1da3e38bd30361aa855686bde0eacd7162fef6a25fe97bf527a25b" in
+   (* create + rules land in the registry ACL LIST renders, new user
+      starts from -@all as in Redis *)
+   Store.exec ["ACL"; "SETUSER"; "alice"; "on"; "nopass"; "~cache:*";
+               "&news:*"; "+get"; "+@read"; "-set"] = Resp.Simple "OK"
+   && alice_line ()
+      = "user alice on nopass ~cache:* &news:* -@all +get +@read -set"
+   (* >password stores only the SHA-256 digest, rendered #<digest> *)
+   && Store.exec ["ACL"; "SETUSER"; "alice"; ">secret"] = Resp.Simple "OK"
+   && alice_line ()
+      = "user alice on #" ^ secret_hash
+        ^ " ~cache:* &news:* -@all +get +@read -set"
+   (* <password removes it again; off disables *)
+   && Store.exec ["ACL"; "SETUSER"; "alice"; "<secret"; "off"]
+      = Resp.Simple "OK"
+   && alice_line ()
+      = "user alice off nopass ~cache:* &news:* -@all +get +@read -set"
+   (* a bad modifier errors and neither creates nor mutates a user *)
+   && Store.exec ["ACL"; "SETUSER"; "bob"; "on"; "bogusrule"]
+      = Resp.Error "ERR Error in ACL SETUSER modifier 'bogusrule': Syntax error"
+   && (match Store.exec ["ACL"; "LIST"] with
+       | Resp.Array (Some xs) ->
+         not (List.exists (function
+           | Resp.Bulk (Some l) ->
+             String.length l > 9 && String.sub l 0 9 = "user bob "
+           | _ -> false) xs)
+       | _ -> false)
+   && Store.exec ["ACL"; "SETUSER"; "alice"; "+@nosuchcat"]
+      = Resp.Error
+          "ERR Error in ACL SETUSER modifier '+@nosuchcat': Syntax error"
+   && alice_line ()
+      = "user alice off nopass ~cache:* &news:* -@all +get +@read -set"
+   (* allkeys/allchannels/allcommands, then reset back to bare -@all *)
+   && Store.exec ["ACL"; "SETUSER"; "alice"; "allkeys"; "allchannels";
+                  "allcommands"] = Resp.Simple "OK"
+   && alice_line () = "user alice off nopass ~* &* +@all"
+   && Store.exec ["ACL"; "SETUSER"; "alice"; "reset"] = Resp.Simple "OK"
+   && alice_line () = "user alice off nopass -@all");
+check "acl-deluser-real" (ignore (Store.exec ["ACL";"SETUSER";"bob";"on"]); Store.exec ["ACL";"DELUSER";"bob"]=Resp.Int 1L && Store.exec ["ACL";"DELUSER";"bob"]=Resp.Int 0L);check "acl-load-real" (match Store.exec ["ACL";"LOAD"] with Resp.Error e->String.length e>20|_->false);print_endline "redis tests OK"

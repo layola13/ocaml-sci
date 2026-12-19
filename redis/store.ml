@@ -795,7 +795,7 @@ let command_keys args =
        | "MULTI" | "EXEC" | "DISCARD" | "UNWATCH" | "SUBSCRIBE"
        | "PSUBSCRIBE" | "UNSUBSCRIBE" | "PUNSUBSCRIBE" | "PUBLISH"
        | "PUBSUB" | "SLOWLOG" | "CONFIG" | "KEYS" | "SCAN" | "LASTSAVE"
-       | "BGSAVE" | "SAVE" | "FUNCTION" | "SCRIPT"), _ -> Some []
+       | "BGSAVE" | "SAVE" | "FUNCTION" | "SCRIPT" | "ACL"), _ -> Some []
      | ("MGET" | "DEL" | "UNLINK" | "EXISTS" | "TOUCH" | "WATCH"
        | "SINTER" | "SUNION" | "SDIFF" | "PFCOUNT" | "PFMERGE"
        | "SINTERSTORE" | "SUNIONSTORE" | "SDIFFSTORE"), ks -> Some ks
@@ -961,6 +961,351 @@ let client_unpause args =
   match args with
   | [] -> clients_paused := None; Resp.Simple "OK"
   | _ -> Resp.Error "ERR syntax error"
+(* ACL CAT: Redis ACL categories for the command set this
+   implementation actually executes.  Category names and membership
+   follow Redis (e.g. GET is @read/@string/@fast, SET is
+   @write/@string, FLUSHALL is @keyspace/@write/@slow/@dangerous);
+   commands with subcommands are listed as "cmd|sub" as in Redis.
+   Commands this server does not implement are not listed, so e.g.
+   @scripting is a known category with no members (no scripting
+   engine here).  Member lists are returned sorted. *)
+let acl_categories : (string * string list) list =
+  let sort = List.sort String.compare in
+  List.map (fun (c, ms) -> (c, sort ms))
+  [ ("keyspace",
+     ["copy"; "del"; "dump"; "exists"; "expire"; "expireat"; "expiretime";
+      "flushall"; "flushdb"; "keys"; "memory|usage"; "object|encoding";
+      "object|freq"; "object|help"; "object|idletime"; "object|refcount";
+      "persist"; "pexpire"; "pexpireat"; "pexpiretime"; "pttl";
+      "randomkey"; "rename"; "renamenx"; "restore"; "scan"; "sort";
+      "touch"; "ttl"; "type"; "unlink"]);
+    ("read",
+     ["bitcount"; "bitfield_ro"; "bitpos"; "dbsize"; "dump"; "exists";
+      "geodist"; "geopos"; "geosearch"; "get"; "getbit"; "getrange";
+      "hexists"; "hexpiretime"; "hget"; "hgetall"; "hkeys"; "hlen";
+      "hmget"; "hpttl"; "hrandfield"; "hscan"; "httl"; "hvals"; "keys";
+      "lcs"; "lindex"; "llen"; "lpos"; "lrange"; "memory|usage"; "mget";
+      "object|encoding"; "object|freq"; "object|idletime";
+      "object|refcount"; "pfcount"; "pttl"; "randomkey"; "scan"; "scard";
+      "sdiff"; "sinter"; "sintercard"; "sismember"; "smembers";
+      "smismember"; "sort"; "srandmember"; "sscan"; "strlen"; "sunion";
+      "ttl"; "type"; "xinfo"; "xlen"; "xpending"; "xrange"; "xread";
+      "xrevrange"; "zcard"; "zcount"; "zdiff"; "zinter"; "zintercard";
+      "zlexcount"; "zmscore"; "zrandmember"; "zrange"; "zscan"; "zscore"]);
+    ("write",
+     ["append"; "bitfield"; "bitop"; "copy"; "del"; "expire"; "expireat";
+      "flushall"; "flushdb"; "geoadd"; "geosearchstore"; "getdel";
+      "getex"; "getset"; "hdel"; "hexpire"; "hgetdel"; "hgetex";
+      "hincrby"; "hincrbyfloat"; "hpersist"; "hset"; "hsetex"; "hsetnx";
+      "incr"; "incrby"; "incrbyfloat"; "decr"; "decrby"; "linsert";
+      "lmove"; "lmpop"; "lpop"; "lpush"; "lpushx"; "lrem"; "lset";
+      "ltrim"; "mset"; "msetnx"; "persist"; "pexpire"; "pexpireat";
+      "pfadd"; "pfmerge"; "psetex"; "rename"; "renamenx"; "restore";
+      "rpop"; "rpoplpush"; "rpush"; "rpushx"; "sadd"; "sdiffstore";
+      "set"; "setbit"; "setex"; "setnx"; "setrange"; "sinterstore";
+      "smove"; "spop"; "srem"; "sunionstore"; "unlink"; "xack"; "xadd";
+      "xautoclaim"; "xclaim"; "xdel"; "xgroup"; "xreadgroup"; "xsetid";
+      "xtrim"; "zadd"; "zincrby"; "zinterstore"; "zmpop"; "zpopmax";
+      "zpopmin"; "zrangestore"; "zrem"; "zunionstore"; "brpoplpush"]);
+    ("set",
+     ["sadd"; "scard"; "sdiff"; "sdiffstore"; "sinter"; "sintercard";
+      "sinterstore"; "sismember"; "smembers"; "smismember"; "smove";
+      "spop"; "srandmember"; "srem"; "sscan"; "sunion"; "sunionstore"]);
+    ("sortedset",
+     ["zadd"; "zcard"; "zcount"; "zdiff"; "zdiffstore"; "zincrby";
+      "zinter"; "zintercard"; "zinterstore"; "zlexcount"; "zmpop";
+      "zmscore"; "zpopmax"; "zpopmin"; "zrandmember"; "zrange";
+      "zrangestore"; "zrem"; "zrevrange"; "zscan"; "zscore"; "zunion";
+      "zunionstore"]);
+    ("list",
+     ["brpoplpush"; "lindex"; "linsert"; "llen"; "lmove"; "lmpop";
+      "lpop"; "lpos"; "lpush"; "lpushx"; "lrange"; "lrem"; "lset";
+      "ltrim"; "rpop"; "rpoplpush"; "rpush"; "rpushx"]);
+    ("hash",
+     ["hdel"; "hexists"; "hexpire"; "hexpiretime"; "hget"; "hgetall";
+      "hgetdel"; "hgetex"; "hincrby"; "hincrbyfloat"; "hkeys"; "hlen";
+      "hmget"; "hpersist"; "hpttl"; "hrandfield"; "hscan"; "hset";
+      "hsetex"; "hsetnx"; "httl"; "hvals"]);
+    ("string",
+     ["append"; "decr"; "decrby"; "get"; "getdel"; "getex"; "getrange";
+      "getset"; "incr"; "incrby"; "incrbyfloat"; "lcs"; "mget"; "mset";
+      "msetnx"; "psetex"; "set"; "setex"; "setnx"; "setrange"; "strlen"]);
+    ("bitmap",
+     ["bitcount"; "bitfield"; "bitfield_ro"; "bitop"; "bitpos";
+      "getbit"; "setbit"]);
+    ("hyperloglog", ["pfadd"; "pfcount"; "pfmerge"]);
+    ("geo",
+     ["geoadd"; "geodist"; "geopos"; "geosearch"; "geosearchstore"]);
+    ("stream",
+     ["xack"; "xadd"; "xautoclaim"; "xclaim"; "xdel"; "xgroup";
+      "xinfo"; "xlen"; "xpending"; "xrange"; "xread"; "xreadgroup";
+      "xrevrange"; "xsetid"; "xtrim"]);
+    ("pubsub",
+     ["psubscribe"; "publish"; "pubsub|channels"; "pubsub|help";
+      "pubsub|numpat"; "pubsub|numsub"; "punsubscribe"; "subscribe";
+      "unsubscribe"]);
+    ("admin",
+     ["acl|cat"; "acl|list"; "acl|users"; "bgsave"; "client|kill"; "client|list"; "client|pause";
+      "client|unblock"; "client|unpause"; "command"; "config|get";
+      "config|help"; "config|set"; "dbsize"; "info"; "lastsave";
+      "memory|doctor"; "memory|help"; "memory|malloc-stats";
+      "memory|purge"; "memory|stats"; "slowlog|get"; "slowlog|help";
+      "slowlog|len"; "slowlog|reset"; "time"]);
+    ("fast",
+     ["acl|whoami"; "auth"; "client|getname"; "client|id"; "client|setname"; "echo";
+      "exists"; "get"; "getbit"; "hello"; "hexists"; "hget"; "hlen";
+      "incr"; "incrby"; "llen"; "ping"; "pttl"; "quit"; "reset";
+      "scard"; "select"; "setbit"; "sismember"; "strlen"; "ttl";
+      "type"; "zcard"; "zscore"]);
+    ("slow",
+     ["acl|cat"; "acl|list"; "acl|users"; "bgsave"; "bitcount"; "bitop"; "client|kill";
+      "client|list"; "command"; "config|get"; "config|set"; "flushall";
+      "flushdb"; "geosearch"; "hgetall"; "hkeys"; "hscan"; "hvals";
+      "info"; "keys"; "lrange"; "memory|doctor"; "memory|malloc-stats";
+      "memory|purge"; "memory|stats"; "memory|usage"; "mget"; "mset";
+      "pubsub|channels"; "scan"; "sdiff"; "sinter"; "smembers";
+      "sort"; "sscan"; "sunion"; "xinfo"; "xrange"; "xread"; "xrevrange";
+      "zrange"; "zscan"; "zunion"]);
+    ("blocking", ["brpoplpush"; "xread"; "xreadgroup"]);
+    ("dangerous",
+     ["acl|cat"; "acl|list"; "acl|users"; "bgsave"; "client|kill"; "config|get"; "config|set";
+      "flushall"; "flushdb"; "keys"; "slowlog|reset"; "sort"]);
+    ("connection",
+     ["auth"; "client|getname"; "client|help"; "client|id";
+      "client|info"; "client|kill"; "client|list"; "client|pause";
+      "client|reply"; "client|setinfo"; "client|setname";
+      "client|tracking"; "client|unblock"; "client|unpause"; "echo";
+      "hello"; "ping"; "quit"; "reset"; "select"]);
+    ("transaction", ["discard"; "exec"; "multi"; "unwatch"; "watch"]);
+    ("scripting", []) ]
+let acl_cat args =
+  let bulk_list xs =
+    Resp.Array (Some (List.map (fun x -> Resp.Bulk (Some x)) xs)) in
+  match args with
+  | [] -> bulk_list (List.map fst acl_categories)
+  | [cat] ->
+    (match List.assoc_opt (String.lowercase_ascii cat) acl_categories with
+     | Some members -> bulk_list members
+     | None ->
+       Resp.Error (Printf.sprintf
+         "ERR Unknown category '%s'. Try ACL CAT without arguments to list all the available categories"
+         cat))
+  | _ -> Resp.Error "ERR syntax error"
+(* ACL user registry.  ACL LIST renders each registered user from
+   these fields in Redis rule syntax, e.g.
+   "user default on nopass ~* &* +@all".  Passwords are stored as
+   SHA-256 hex hashes (rendered "#<hash>"); an empty password list
+   renders "nopass".  Key patterns render "~<pat>", channel patterns
+   "&<pat>", command rules verbatim ("+@all", "-@all", "+get", ...),
+   and selectors verbatim after the root rules.  AUTH does not create
+   users (as in Redis), so only registered users appear.  The default
+   user is the only one until ACL SETUSER lands, which will mutate
+   this same registry. *)
+type acl_user = {
+  au_name : string;
+  mutable au_enabled : bool;
+  mutable au_password_hashes : string list;
+  mutable au_key_patterns : string list;
+  mutable au_channel_patterns : string list;
+  mutable au_command_rules : string list;
+  mutable au_selectors : string list;
+}
+let acl_users : (string, acl_user) Hashtbl.t = Hashtbl.create 8
+let () =
+  Hashtbl.replace acl_users "default"
+    { au_name = "default"; au_enabled = true; au_password_hashes = [];
+      au_key_patterns = ["*"]; au_channel_patterns = ["*"];
+      au_command_rules = ["+@all"]; au_selectors = [] }
+let acl_user_rule u =
+  let parts =
+    [ "user"; u.au_name; (if u.au_enabled then "on" else "off") ]
+    @ (match u.au_password_hashes with
+       | [] -> ["nopass"]
+       | hs -> List.map (fun h -> "#" ^ h) hs)
+    @ List.map (fun pat -> "~" ^ pat) u.au_key_patterns
+    @ List.map (fun pat -> "&" ^ pat) u.au_channel_patterns
+    @ u.au_command_rules
+    @ u.au_selectors in
+  String.concat " " parts
+let acl_sorted_users () =
+  (* default first (as in Redis), remaining users sorted by name *)
+  let users = Hashtbl.fold (fun _ u acc -> u :: acc) acl_users [] in
+  List.sort (fun a b ->
+    match a.au_name = "default", b.au_name = "default" with
+    | true, false -> -1
+    | false, true -> 1
+    | _ -> String.compare a.au_name b.au_name) users
+let acl_list () =
+  Resp.Array (Some (List.map (fun u -> Resp.Bulk (Some (acl_user_rule u)))
+                      (acl_sorted_users ())))
+let acl_users_resp () =
+  (* ACL USERS: one flat field/value array per registered user, every
+     field rendered from the registry (flags derived from the actual
+     patterns/rules, not hardcoded), default first. *)
+  let bulk s = Resp.Bulk (Some s) in
+  let describe u =
+    let flags =
+      [ if u.au_enabled then "on" else "off" ]
+      @ (if u.au_channel_patterns = ["*"] then ["allchannels"] else [])
+      @ (if List.mem "+@all" u.au_command_rules then ["allcommands"] else [])
+      @ (if u.au_key_patterns = ["*"] then ["allkeys"] else []) in
+    Resp.Array (Some [
+      bulk "flags"; Resp.Array (Some (List.map bulk flags));
+      bulk "passwords"; Resp.Array (Some (List.map bulk u.au_password_hashes));
+      bulk "commands"; bulk (String.concat " " u.au_command_rules);
+      bulk "keys";
+      bulk (String.concat " " (List.map (fun p -> "~" ^ p) u.au_key_patterns));
+      bulk "channels";
+      bulk (String.concat " " (List.map (fun p -> "&" ^ p) u.au_channel_patterns));
+      bulk "selectors"; Resp.Array (Some (List.map bulk u.au_selectors)) ]) in
+  Resp.Array (Some (List.map describe (acl_sorted_users ())))
+(* SHA-256 (FIPS 180-4), for ACL password hashes: Redis stores only
+   the hex digest of a >password rule, rendered "#<digest>". *)
+let sha256_hex s =
+  let k = [|
+    0x428a2f98l;0x71374491l;0xb5c0fbcfl;0xe9b5dba5l;0x3956c25bl;0x59f111f1l;
+    0x923f82a4l;0xab1c5ed5l;0xd807aa98l;0x12835b01l;0x243185bel;0x550c7dc3l;
+    0x72be5d74l;0x80deb1fel;0x9bdc06a7l;0xc19bf174l;0xe49b69c1l;0xefbe4786l;
+    0x0fc19dc6l;0x240ca1ccl;0x2de92c6fl;0x4a7484aal;0x5cb0a9dcl;0x76f988dal;
+    0x983e5152l;0xa831c66dl;0xb00327c8l;0xbf597fc7l;0xc6e00bf3l;0xd5a79147l;
+    0x06ca6351l;0x14292967l;0x27b70a85l;0x2e1b2138l;0x4d2c6dfcl;0x53380d13l;
+    0x650a7354l;0x766a0abbl;0x81c2c92el;0x92722c85l;0xa2bfe8a1l;0xa81a664bl;
+    0xc24b8b70l;0xc76c51a3l;0xd192e819l;0xd6990624l;0xf40e3585l;0x106aa070l;
+    0x19a4c116l;0x1e376c08l;0x2748774cl;0x34b0bcb5l;0x391c0cb3l;0x4ed8aa4al;
+    0x5b9cca4fl;0x682e6ff3l;0x748f82eel;0x78a5636fl;0x84c87814l;0x8cc70208l;
+    0x90befffal;0xa4506cebl;0xbef9a3f7l;0xc67178f2l |] in
+  let h = [| 0x6a09e667l;0xbb67ae85l;0x3c6ef372l;0xa54ff53al;
+             0x510e527fl;0x9b05688cl;0x1f83d9abl;0x5be0cd19l |] in
+  let ( +: ) = Int32.add and ( ^: ) = Int32.logxor
+  and ( &: ) = Int32.logand in
+  let rotr x n =
+    Int32.logor (Int32.shift_right_logical x n) (Int32.shift_left x (32 - n)) in
+  let len = String.length s in
+  let padded_len = ((len + 9 + 63) / 64) * 64 in
+  let msg = Bytes.make padded_len '\x00' in
+  Bytes.blit_string s 0 msg 0 len;
+  Bytes.set msg len '\x80';
+  let bits = Int64.mul (Int64.of_int len) 8L in
+  for i = 0 to 7 do
+    Bytes.set msg (padded_len - 1 - i)
+      (Char.chr (Int64.to_int (Int64.logand (Int64.shift_right_logical bits (8 * i)) 0xffL)))
+  done;
+  let w = Array.make 64 0l in
+  for block = 0 to padded_len / 64 - 1 do
+    for i = 0 to 15 do
+      let o = block * 64 + i * 4 in
+      w.(i) <- Int32.logor
+        (Int32.shift_left (Int32.of_int (Char.code (Bytes.get msg o))) 24)
+        (Int32.logor
+          (Int32.shift_left (Int32.of_int (Char.code (Bytes.get msg (o + 1)))) 16)
+          (Int32.logor
+            (Int32.shift_left (Int32.of_int (Char.code (Bytes.get msg (o + 2)))) 8)
+            (Int32.of_int (Char.code (Bytes.get msg (o + 3))))))
+    done;
+    for i = 16 to 63 do
+      let s0 = rotr w.(i - 15) 7 ^: rotr w.(i - 15) 18
+               ^: Int32.shift_right_logical w.(i - 15) 3 in
+      let s1 = rotr w.(i - 2) 17 ^: rotr w.(i - 2) 19
+               ^: Int32.shift_right_logical w.(i - 2) 10 in
+      w.(i) <- w.(i - 16) +: s0 +: w.(i - 7) +: s1
+    done;
+    let a = ref h.(0) and b = ref h.(1) and c = ref h.(2) and d = ref h.(3)
+    and e = ref h.(4) and f = ref h.(5) and g = ref h.(6) and hh = ref h.(7) in
+    for i = 0 to 63 do
+      let s1 = rotr !e 6 ^: rotr !e 11 ^: rotr !e 25 in
+      let ch = (!e &: !f) ^: (Int32.lognot !e &: !g) in
+      let t1 = !hh +: s1 +: ch +: k.(i) +: w.(i) in
+      let s0 = rotr !a 2 ^: rotr !a 13 ^: rotr !a 22 in
+      let maj = (!a &: !b) ^: (!a &: !c) ^: (!b &: !c) in
+      let t2 = s0 +: maj in
+      hh := !g; g := !f; f := !e; e := !d +: t1;
+      d := !c; c := !b; b := !a; a := t1 +: t2
+    done;
+    h.(0) <- h.(0) +: !a; h.(1) <- h.(1) +: !b;
+    h.(2) <- h.(2) +: !c; h.(3) <- h.(3) +: !d;
+    h.(4) <- h.(4) +: !e; h.(5) <- h.(5) +: !f;
+    h.(6) <- h.(6) +: !g; h.(7) <- h.(7) +: !hh
+  done;
+  String.concat "" (Array.to_list (Array.map (Printf.sprintf "%08lx") h))
+(* ACL SETUSER username [rule ...]: creates the user (off, -@all) if
+   absent, then applies rules in order to the registry ACL LIST/USERS
+   render.  All rules are validated first, so a bad modifier errors
+   without creating or half-mutating the user, as in Redis. *)
+let acl_setuser name rules =
+  let is_hex64 s =
+    String.length s = 64 &&
+    String.for_all (fun c -> (c >= '0' && c <= '9')
+                             || (c >= 'a' && c <= 'f')
+                             || (c >= 'A' && c <= 'F')) s in
+  let valid_rule r =
+    match String.lowercase_ascii r with
+    | "on" | "off" | "reset" | "resetpass" | "nopass" | "allkeys"
+    | "resetkeys" | "allchannels" | "resetchannels" | "allcommands"
+    | "nocommands" | "clearselectors" -> true
+    | _ when String.length r > 1 ->
+      (match r.[0] with
+       | '~' | '&' | '>' | '<' -> true
+       | '#' | '!' -> is_hex64 (String.sub r 1 (String.length r - 1))
+       | '+' | '-' ->
+         let cmd = String.sub r 1 (String.length r - 1) in
+         if String.length cmd > 1 && cmd.[0] = '@' then
+           List.mem_assoc (String.lowercase_ascii
+                             (String.sub cmd 1 (String.length cmd - 1)))
+             acl_categories
+         else cmd <> "" && cmd.[0] <> '@'
+       | '(' -> r.[String.length r - 1] = ')'
+       | _ -> false)
+    | _ -> false in
+  match List.find_opt (fun r -> not (valid_rule r)) rules with
+  | Some r ->
+    Resp.Error (Printf.sprintf
+      "ERR Error in ACL SETUSER modifier '%s': Syntax error" r)
+  | None ->
+    let u = match Hashtbl.find_opt acl_users name with
+      | Some u -> u
+      | None ->
+        let u = { au_name = name; au_enabled = false;
+                  au_password_hashes = []; au_key_patterns = [];
+                  au_channel_patterns = []; au_command_rules = ["-@all"];
+                  au_selectors = [] } in
+        Hashtbl.replace acl_users name u; u in
+    let add_unique xs x = if List.mem x xs then xs else xs @ [x] in
+    List.iter (fun r ->
+      match String.lowercase_ascii r with
+      | "on" -> u.au_enabled <- true
+      | "off" -> u.au_enabled <- false
+      | "reset" ->
+        u.au_enabled <- false; u.au_password_hashes <- [];
+        u.au_key_patterns <- []; u.au_channel_patterns <- [];
+        u.au_command_rules <- ["-@all"]; u.au_selectors <- []
+      | "resetpass" | "nopass" -> u.au_password_hashes <- []
+      | "allkeys" -> u.au_key_patterns <- ["*"]
+      | "resetkeys" -> u.au_key_patterns <- []
+      | "allchannels" -> u.au_channel_patterns <- ["*"]
+      | "resetchannels" -> u.au_channel_patterns <- []
+      | "allcommands" -> u.au_command_rules <- ["+@all"]
+      | "nocommands" -> u.au_command_rules <- ["-@all"]
+      | "clearselectors" -> u.au_selectors <- []
+      | _ ->
+        let rest = String.sub r 1 (String.length r - 1) in
+        (match r.[0] with
+         | '~' -> u.au_key_patterns <- add_unique u.au_key_patterns rest
+         | '&' -> u.au_channel_patterns <- add_unique u.au_channel_patterns rest
+         | '>' -> u.au_password_hashes <-
+             add_unique u.au_password_hashes (sha256_hex rest)
+         | '<' -> u.au_password_hashes <-
+             List.filter (fun h -> h <> sha256_hex rest) u.au_password_hashes
+         | '#' -> u.au_password_hashes <-
+             add_unique u.au_password_hashes (String.lowercase_ascii rest)
+         | '!' -> u.au_password_hashes <-
+             List.filter (fun h -> h <> String.lowercase_ascii rest)
+               u.au_password_hashes
+         | '+' | '-' -> u.au_command_rules <-
+             add_unique u.au_command_rules
+               (String.make 1 r.[0] ^ String.lowercase_ascii rest)
+         | '(' -> u.au_selectors <- add_unique u.au_selectors r
+         | _ -> ())) rules;
+    Resp.Simple "OK"
 let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k::_ -> ignore (expired k); purge_hexpiry k | _ -> ()); match List.map String.uppercase_ascii args, args with
  | "PING"::_, [_] -> Resp.Simple "PONG"
  | "PING"::_, [_; v] -> Resp.Bulk (Some v)
@@ -1593,8 +1938,16 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
       OCaml analogue is a full major collection plus heap compaction,
       which releases free heap chunks.  Live data is untouched. *)
    Gc.compact (); Resp.Simple "OK"
- | "MEMORY"::"HELP"::_, [_;_] -> Resp.Array (Some (List.map (fun s->Resp.Bulk (Some s)) ["MEMORY <subcommand> [<arg> ...]. Subcommands are:";"DOCTOR";"HELP";"MALLOC-STATS";"PURGE";"STATS";"USAGE <key> [SAMPLES <count>]"]))
+ | "MEMORY"::"HELP"::_, [_;_] -> Resp.Array (Some (List.map (fun s->Resp.Bulk (Some s)) ["MEMORY <subcommand> [<arg> ...]. Subcommands are:";"DOCTOR\n    Return a memory problems report.";"HELP\n    Return this help.";"MALLOC-STATS\n    Return allocator internal stats.";"PURGE\n    Ask the allocator to release free memory.";"STATS\n    Return memory usage details.";"USAGE <key> [SAMPLES <count>]\n    Return the memory usage in bytes of a key."]))
  | "MEMORY"::_, _ -> Resp.Error "ERR syntax error"
+ | "ACL"::"CAT"::_, _::_::rest -> acl_cat rest
+ | "ACL"::"WHOAMI"::_, [_;_] -> Resp.Bulk (Some !global_user)
+ | "ACL"::"LIST"::_, [_;_] -> acl_list ()
+ | "ACL"::"USERS"::_, [_;_] -> acl_users_resp ()
+ | "ACL"::"SETUSER"::_, _::_::name::rules -> acl_setuser name rules
+ | "ACL"::"DELUSER"::_, _::_::names -> if List.mem "default" names then Resp.Error "ERR The 'default' user cannot be removed" else Resp.Int (Int64.of_int (List.fold_left (fun a n->if Hashtbl.mem acl_users n then (Hashtbl.remove acl_users n;a+1) else a) 0 names))
+ | "ACL"::"LOAD"::_, [_;_] -> Resp.Error "ERR This Redis instance is not configured to use an ACL file. You may want to specify users via the ACL SETUSER command and then issue a CONFIG REWRITE (if you have a Redis configuration file) in order to store users in the Redis configuration."
+ | "ACL"::_, _ -> Resp.Error "ERR syntax error"
  | "SLOWLOG"::_, _ -> Resp.Array (Some [])
  | "CONFIG"::"GET"::_, _::_::pat::[] ->
    let params = [ ("maxmemory-policy", !maxmemory_policy);
