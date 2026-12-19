@@ -2091,3 +2091,22 @@ expand_fns/sites/callee_insts）。落地：
 哈希不变，探针逐字同。普查 1942/1942，
 test_wasm 76/76，缺口 0。契约项仍等
 裁决。详见 RESULT-WASM-UNIT119.md。
+
+## unit120 自选热点
+
+定价（绝对值仍约 1.85 倍，占比为准）：
+si_build code 80.8（peephole 22.6 其中
+peep_decode 17.7）、classify 49.1、verify
+28.5。落地：peephole operands int64 装箱
+数组改 int 数组（超 (-2^62,2^62) 的 i64
+常数 min_int 哨兵+旁表，压缩重映射，
+const_fold 查表）+ decode 四数组 scratch
+跨轮复用，peep_decode 17.7→2.7ms、
+si_build A/B -7.2%；site_count 复用
+compute_returns_owning 的 owning 数组
+（无 callee 后证成时精确），owning_calls
+30→20、si_build A/B 再 -1.7%~-5.0%。
+examples186 705,535B 哈希不变，大常数
+探针逐字节同。普查 1942/1942，test_wasm
+76/76，缺口 0。契约项仍等裁决。详见
+RESULT-WASM-UNIT120.md。
