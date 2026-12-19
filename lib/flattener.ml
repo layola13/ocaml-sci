@@ -1302,12 +1302,20 @@ let rec parse_value ctx tok ~file ~lineno =
      what parse_value_atom would return, minus the cast-suffix
      scan.  Non-idents fail is_ident at their first non-ident
      char (digit/quote/sign starts fail immediately). *)
+  (* unit 116: &name/*name operand name bound once (was
+     substring+trim in both the condition and the branch) *)
+  let amp_name =
+    if tok.[0] = '&' || tok.[0] = '*' then
+      Some (Util.trim (String.sub tok 1 (String.length tok - 1)))
+    else None
+  in
   if Util.is_ident tok then
     if Hashtbl.mem ctx.consts tok then Const_ref tok else Reg tok
   else if tok.[0] = '"' then Text_lit (decode_string_literal ~file ~lineno tok)
-  else if (tok.[0] = '&' || tok.[0] = '*')
-          && Util.is_ident (Util.trim (String.sub tok 1 (String.length tok - 1))) then begin
-    let nm = Util.trim (String.sub tok 1 (String.length tok - 1)) in
+  else if
+    (match amp_name with Some nm -> Util.is_ident nm | None -> false)
+  then begin
+    let nm = match amp_name with Some nm -> nm | None -> assert false in
     if Hashtbl.mem ctx.consts nm then Const_ref nm else Reg nm
   end
   else begin
@@ -1542,8 +1550,12 @@ let parse_call_args ctx args_text ~file ~lineno =
     in
     Util.map
       (fun raw ->
-         let raw = Util.trim raw in
-         let mut_borrow = starts_word raw "&mut" in
+         (* unit 116: [raw] is pre-trimmed by [push] above (same ws
+            set as Util.trim); &mut check gated on first char *)
+         let mut_borrow =
+           String.length raw > 0 && raw.[0] = '&'
+           && starts_word raw "&mut"
+         in
          let (acap, rest) =
            if mut_borrow then
              (Borrow, Util.trim (String.sub raw 4 (String.length raw - 4)))
@@ -1908,7 +1920,7 @@ let classify_assignment ctx ln lhs rhs =
       (match lhs_names with [ d ] | d :: _ -> d | [] -> one_dst ())
     else one_dst ()
   in
-  if starts_word rhs "alloc" && first_word = "alloc" then
+  if first_word = "alloc" && starts_word rhs "alloc" then
     append_inst ctx ln (Alloc { dst; size = value_of_text ctx (rest_of "alloc") ~file ~lineno; stack = false; arena = false })
   else if first_word = "arena_alloc" then
     (* arena_alloc N: ownership transfers to the arena/GC at birth.
