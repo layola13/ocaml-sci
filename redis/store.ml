@@ -1375,7 +1375,7 @@ let exec args = (match args with _::k::_ -> ignore (expired k) | _ -> ()); match
         bt n m; Resp.Bulk (Some (Buffer.contents buf))
       end)
  | "LCS"::_, _ -> Resp.Error "ERR wrong number of arguments for 'lcs' command"
- | "SORT"::_, _::k::rest -> let items = (match Hashtbl.find_opt lists k with Some l -> ! l|None->match Hashtbl.find_opt sets k with Some h->Hashtbl.fold (fun x _ a->x::a) h []|None->[]) in let sorted = if List.mem "ALPHA" rest then List.sort compare items else List.sort (fun x y -> compare (float_of_string_opt x) (float_of_string_opt y)) items in let sorted = if List.mem "DESC" rest then List.rev sorted else sorted in Resp.Array (Some (List.map (fun x->Resp.Bulk (Some x)) sorted))
+ | "SORT"::_, _::k::rest -> let items = (match Hashtbl.find_opt lists k with Some l -> ! l | None -> match Hashtbl.find_opt sets k with Some h -> Hashtbl.fold (fun x _ a -> x::a) h [] | None -> match Hashtbl.find_opt zsets k with Some h -> Hashtbl.fold (fun x _ a -> x::a) h [] | None -> []) in let sorted = if List.mem "ALPHA" rest then List.sort compare items else List.sort (fun x y -> compare (float_of_string_opt x) (float_of_string_opt y)) items in let sorted = if List.mem "DESC" rest then List.rev sorted else sorted in Resp.Array (Some (List.map (fun x->Resp.Bulk (Some x)) sorted))
  | cmd::_, _ -> Resp.Error ("ERR unknown command '"^String.lowercase_ascii cmd^"'")
  | [], _ -> Resp.Error "ERR empty command"
 type conn={mutable in_multi:bool;mutable queue:string list list;mutable watched:((string*string option) list)}
