@@ -1696,3 +1696,16 @@ mfind64 714→61.7、fmt_into 887→39.5 ns/iter；
 examples 体积 +0.25%。num_checked 内建等 panic
 路径裁决。普查 1942/1942，test_wasm 76/76，缺口 0。
 契约项仍等裁决。详见 RESULT-WASM-UNIT98.md。
+
+## unit99 num_checked 内建
+
+Muse 裁决新宿主名保留 9001：sa_num_add/sub/
+mul_checked 精确签名内建为 defined 体（符号位/
+除法回验溢出检查，非溢出零宿主调用），溢出 call
+新宿主名 sa_panic_arithmetic_overflow（stderr
+`PANIC: code=9001 arithmetic overflow` + exit 169，
+逐字等 interp）；模块自带同名定义/异形声明回退
+宿主 import。ns/iter add 41.5→3.8、sub 40.5→3.5、
+mul 40.7→5.7；examples +95B，语料样本不变。
+普查 1942/1942，test_wasm 76/76，缺口 0。
+契约项仍等裁决。详见 RESULT-WASM-UNIT99.md。
