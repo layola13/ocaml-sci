@@ -575,6 +575,16 @@ let build_layout (m : module_) : layout =
       | ( "sa_str_trim_ascii_start_index"
         | "sa_str_trim_ascii_end_len" ),
         [ Ptr; U64 ], (I32 | I64 | U64) -> true
+      (* unit 104c: str_utf8 pure scans (host 959-1142ns/iter
+         at 64B in unit 104a) *)
+      | "sa_str_utf8_char_count", [ Ptr; U64 ],
+        (I32 | I64 | U64) -> true
+      | "sa_str_utf8_validate", [ Ptr; U64 ], (I32 | I64) -> true
+      | "sa_str_utf8_char_at", [ Ptr; U64; U64; Ptr ],
+        (I32 | I64) -> true
+      | ( "sa_str_utf8_char_at_byte" | "sa_str_utf8_lossy_next"
+        | "sa_str_utf8_char_range_at" ),
+        [ Ptr; U64; U64; Ptr; Ptr ], (I32 | I64) -> true
       | _ -> false
   in
   let (intrinsics, externs) =
@@ -5450,6 +5460,81 @@ let emit_intrinsic_body (func_index : (string, int) Hashtbl.t)
       vec_len b 1; uleb_int b n; byte b (wty_byte WI64)
     end
   in
+  (* unit 104c: strict UTF-8 scalar decode mirroring host
+     suScalar.  Caller guarantees 0 <= i < n and span valid.
+     Sets ok (1/0), cp, w; b0..b3 scratch (b0 always set). *)
+  let decode_utf8 p n i ok cp w b0 b1 b2 b3 =
+    let range loc lo hi =
+      get loc; k lo; op 0x59 (* ge_s *);
+      get loc; k hi; op 0x57 (* le_s *);
+      op 0x71 (* i32.and *)
+    in
+    let cont_bad loc =
+      get loc; k 0x80; op 0x53 (* lt_s *);
+      get loc; k 0xbf; op 0x55 (* gt_s *);
+      op 0x72 (* i32.or *)
+    in
+    let byte_at off dst =
+      get i; k off; op 0x7c; set dst (* idx scratch *);
+      load_byte p dst; set dst
+    in
+    k 1; set ok;
+    load_byte p i; set b0;
+    block_ ();
+    get b0; k 0x80; op 0x53 (* lt_s *); if_ ();
+    get b0; set cp; k 1; set w; br 1; end_ ();
+    k 0; set w;
+    range b0 0xc2 0xdf; if_ (); k 2; set w; end_ ();
+    range b0 0xe0 0xef; if_ (); k 3; set w; end_ ();
+    range b0 0xf0 0xf4; if_ (); k 4; set w; end_ ();
+    get w; op 0x50 (* eqz *); if_ ();
+    k 0; set ok; br 1; end_ ();
+    get i; get w; op 0x7c; get n; op 0x55 (* gt_s *); if_ ();
+    k 0; set ok; br 1; end_ ();
+    byte_at 1 b1;
+    cont_bad b1; if_ (); k 0; set ok; br 1; end_ ();
+    get w; k 2; op 0x51 (* eq *); if_ ();
+    get b0; k 0x1f; op 0x83; k 6; op 0x86 (* shl *);
+    get b1; k 0x3f; op 0x83; op 0x84 (* i64.or *); set cp;
+    br 1; end_ ();
+    byte_at 2 b2;
+    cont_bad b2; if_ (); k 0; set ok; br 1; end_ ();
+    get w; k 3; op 0x51 (* eq *); if_ ();
+    get b0; k 0xe0; op 0x51; get b1; k 0xa0; op 0x53;
+    op 0x71;
+    get b0; k 0xed; op 0x51; get b1; k 0xa0; op 0x59;
+    op 0x71; op 0x72 (* i32.or *); if_ ();
+    k 0; set ok;
+    else_ ();
+    get b0; k 0x0f; op 0x83; k 12; op 0x86;
+    get b1; k 0x3f; op 0x83; k 6; op 0x86; op 0x84;
+    get b2; k 0x3f; op 0x83; op 0x84; set cp;
+    end_ ();
+    br 1; end_ ();
+    byte_at 3 b3;
+    cont_bad b3; if_ (); k 0; set ok; br 1; end_ ();
+    get b0; k 0xf0; op 0x51; get b1; k 0x90; op 0x53;
+    op 0x71;
+    get b0; k 0xf4; op 0x51; get b1; k 0x90; op 0x59;
+    op 0x71; op 0x72; if_ ();
+    k 0; set ok;
+    else_ ();
+    get b0; k 0x07; op 0x83; k 18; op 0x86;
+    get b1; k 0x3f; op 0x83; k 12; op 0x86; op 0x84;
+    get b2; k 0x3f; op 0x83; k 6; op 0x86; op 0x84;
+    get b3; k 0x3f; op 0x83; op 0x84; set cp;
+    end_ ();
+    end_ ()
+  in
+  let store_i64 ptr_loc val_loc =
+    get ptr_loc; op 0xa7 (* wrap *);
+    get val_loc;
+    op 0x37 (* i64.store *); uleb_int b 3; uleb_int b 0
+  in
+  let store_zero ptr_loc =
+    get ptr_loc; op 0xa7; k 0;
+    op 0x37; uleb_int b 3; uleb_int b 0
+  in
   (match s.fname with
    | "sa_host_is_bun" -> locals 0; k 0
    | "sa_io_stdin" -> locals 0; k 1
@@ -5801,6 +5886,101 @@ let emit_intrinsic_body (func_index : (string, int) Hashtbl.t)
          br 0; end_ (); end_ ()
        end;
        get 3
+   | "sa_str_utf8_validate" | "sa_str_utf8_char_count" ->
+       (* unit 104c.  Params p=0 len=1; locals n=2 i=3 mem=4
+          acc=5 ok=6 cp=7 w=8 b0=9 b1=10 b2=11 b3=12.
+          Bad span: validate -> 1, count -> 0. *)
+       let validate = s.fname = "sa_str_utf8_validate" in
+       locals 11;
+       as_i63 2 1; set_mem 4;
+       check_span 0 2 4
+         (fun () -> ret_const (if validate then 1 else 0));
+       clamp0 2;
+       k 0; set 3; k 0; set 5;
+       block_ (); loop_ ();
+       get 3; get 2; op 0x59 (* ge_s *); br_if 1;
+       decode_utf8 0 2 3 6 7 8 9 10 11 12;
+       get 6; op 0x50 (* eqz *); if_ ();
+       ret_const (if validate then 1 else 0); end_ ();
+       get 3; get 8; op 0x7c; set 3;
+       get 5; k 1; op 0x7c; set 5;
+       br 0; end_ (); end_ ();
+       if validate then k 0 else get 5
+   | "sa_str_utf8_char_at" | "sa_str_utf8_char_range_at" ->
+       (* unit 104c.  Params p=0 len=1 cidx=2 out=3
+          (range outW=4); locals n=5 i=6 mem=7 cur=8 want=9
+          ok=10 cp=11 w=12 b0=13 b1=14 b2=15 b3=16.
+          Outs zeroed first (host order; bad out traps here,
+          host throws).  Bad span / invalid / past end -> 3. *)
+       let range = s.fname = "sa_str_utf8_char_range_at" in
+       locals (17 - List.length s.params);
+       store_zero 3;
+       if range then store_zero 4;
+       as_i63 5 1; as_i63 9 2; set_mem 7;
+       check_span 0 5 7 (fun () -> ret_const 3);
+       clamp0 5;
+       k 0; set 6; k 0; set 8;
+       block_ (); loop_ ();
+       get 6; get 5; op 0x59 (* ge_s *); br_if 1;
+       decode_utf8 0 5 6 10 11 12 13 14 15 16;
+       get 10; op 0x50 (* eqz *); if_ ();
+       ret_const 3; end_ ();
+       get 8; get 9; op 0x51 (* eq *); if_ ();
+       if range then begin
+         store_i64 3 6; store_i64 4 12
+       end else store_i64 3 11;
+       ret_const 0; end_ ();
+       get 6; get 12; op 0x7c; set 6;
+       get 8; k 1; op 0x7c; set 8;
+       br 0; end_ (); end_ ();
+       k 3
+   | "sa_str_utf8_char_at_byte" | "sa_str_utf8_lossy_next" ->
+       (* unit 104c.  Params p=0 len=1 bidx=2 outCp=3 outW=4;
+          locals n=5 at=6 mem=7 ok=8 cp=9 w=10 b0=11 b1=12
+          b2=13 b3=14 lw=15 exp=16.
+          Outs zeroed first.  char_at_byte: bad span /
+          at<0 / at>=n -> 3, invalid -> 1.  lossy_next:
+          bad span / at<0 / at>=n -> 1, invalid -> U+FFFD
+          with host suLossyWidth. *)
+       let lossy = s.fname = "sa_str_utf8_lossy_next" in
+       locals 12;
+       store_zero 3; store_zero 4;
+       as_i63 5 1; as_i63 6 2; set_mem 7;
+       check_span 0 5 7
+         (fun () -> ret_const (if lossy then 1 else 3));
+       clamp0 5;
+       get 6; k 0; op 0x53 (* lt_s *); if_ ();
+       ret_const (if lossy then 1 else 3); end_ ();
+       get 6; get 5; op 0x59 (* ge_s *); if_ ();
+       ret_const (if lossy then 1 else 3); end_ ();
+       decode_utf8 0 5 6 8 9 10 11 12 13 14;
+       get 8; op 0x50 (* eqz *); if_ ();
+       if lossy then begin
+         (* exp from b0 (decode set it), lw = lossy width *)
+         k 1; set 16;
+         get 11; k 0xc2; op 0x59; get 11; k 0xdf; op 0x57;
+         op 0x71; if_ (); k 2; set 16; end_ ();
+         get 11; k 0xe0; op 0x59; get 11; k 0xef; op 0x57;
+         op 0x71; if_ (); k 3; set 16; end_ ();
+         get 11; k 0xf0; op 0x59; get 11; k 0xf4; op 0x57;
+         op 0x71; if_ (); k 4; set 16; end_ ();
+         k 1; set 15;
+         block_ (); loop_ ();
+         get 15; get 16; op 0x59 (* ge_s *); br_if 1;
+         get 6; get 15; op 0x7c; get 5; op 0x59; br_if 1;
+         get 6; get 15; op 0x7c; set 12 (* idx scratch *);
+         load_byte 0 12; set 12;
+         get 12; k 0x80; op 0x53; br_if 1;
+         get 12; k 0xbf; op 0x55; br_if 1;
+         get 15; k 1; op 0x7c; set 15;
+         br 0; end_ (); end_ ();
+         k 65533; set 9;
+         store_i64 3 9; store_i64 4 15;
+         ret_const 0
+       end else ret_const 1;
+       end_ ();
+       store_i64 3 9; store_i64 4 10;
+       k 0
    | "sa_num_add_checked" | "sa_num_sub_checked"
    | "sa_num_mul_checked" ->
        (* unit 99b: params a=0 b=1; local r=2.  Pure overflow
