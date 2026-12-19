@@ -2620,3 +2620,25 @@ fmp_scan/pcr_scan plain-run 跳过
 test_wasm 76/76，缺口 0。契约项
 仍等裁决。详见
 RESULT-WASM-UNIT149.md。
+
+## unit150 自选热点
+
+定价（本机仍偏慢，墙钟约为
+unit146 两倍）：si classify 44.9
+（assign_call 23.8 最大单项）、963
+collect_macros 22.8、check_forbidden
+14.5。落地：classify_assignment
+冗余 trim 消除（find_assignment
+已 trim）+ is_call/is_indirect 一次
+计算复用 + parse_call_rhs 引号
+扫描界定（A/B 本机漂移 ±7% 盖过
+收益，结构性消除披露）；emit_lines
+Array.length 预算计数 + site_count
+fresh 门控（无 owning release 免
+segments/fresh 构建；累计 si_check
+-0.4%/反序基线慢 1.0% 方向一致）。
+探针 38 例逐字同。examples186
+705,535B 哈希不变。普查 1942/1942，
+test_wasm 76/76，缺口 0。契约项
+仍等裁决。详见
+RESULT-WASM-UNIT150.md。
