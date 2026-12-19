@@ -2580,3 +2580,24 @@ examples186 705,535B 哈希不变。
 普查 1942/1942，test_wasm 76/76，
 缺口 0。契约项仍等裁决。详见
 RESULT-WASM-UNIT147.md。
+
+## unit148 自选热点
+
+定价（本机仍偏慢，墙钟约为
+unit146 两倍）：si classify 43.2
+（assign_call 22.4 最大单项）、963
+collect_macros 18.7、check_forbidden
+14.1。collect_macros 段共享试形
+实测更慢撤回（阶段 18.6→22.5ms，
+cons+rev 尾循环胜递归拷贝）。
+落地：check_forbidden 全机
+（quote 后）串内/串外 run-skip
+（963_check -2.7%/反序基线慢
+1.1%）；ca_scan/ca_scan_build
+plain-run 跳过（累计 963_check
+-3.1%/反序平坦，si 方向不一致
+漂移披露）。探针 53 例逐字同。
+examples186 705,535B 哈希不变。
+普查 1942/1942，test_wasm 76/76，
+缺口 0。契约项仍等裁决。详见
+RESULT-WASM-UNIT148.md。
