@@ -301,6 +301,36 @@ let max_source_bytes () =
        | _ -> 64 * 1024 * 1024)
   | None -> 64 * 1024 * 1024
 
+(* unit 97: direct Unix read (open+fstat+read loop) -- measurably
+   cheaper than channel open/length/really_input per file.  Same cap
+   and Sys_error message as read_channel_capped; open failures raise
+   Unix.Unix_error for the caller to map. *)
+let read_path_capped path =
+  let fd = Unix.openfile path [ Unix.O_RDONLY ] 0 in
+  let len =
+    try (Unix.fstat fd).Unix.st_size
+    with e -> (try Unix.close fd with _ -> ()); raise e
+  in
+  let cap = max_source_bytes () in
+  if len > cap then begin
+    (try Unix.close fd with _ -> ());
+    raise
+      (Sys_error
+         (Printf.sprintf
+            "'%s' is %d bytes, over the %d-byte source cap (SA_MAX_SOURCE_BYTES)"
+            path len cap))
+  end;
+  let b = Bytes.create len in
+  let rec go off =
+    if off < len then begin
+      let r = Unix.read fd b off (len - off) in
+      if r = 0 then raise End_of_file else go (off + r)
+    end
+  in
+  (try go 0 with e -> (try Unix.close fd with _ -> ()); raise e);
+  Unix.close fd;
+  Bytes.unsafe_to_string b
+
 let read_channel_capped ic path =
   let len = in_channel_length ic in
   let cap = max_source_bytes () in
