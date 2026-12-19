@@ -169,6 +169,9 @@ type layout = {
   externs_all : func_sig list; (* pre-trim, for the audit line *)
   reachable : (string, bool) Hashtbl.t;
   inline_set : (string, bool) Hashtbl.t; (* unit 88d leaf inline *)
+  (* unit 91b: guarded devirtualization candidates per wasm type:
+     address-taken (vtable slot) defined functions, slot order *)
+  devirt : (wty list * wty list, (string * int) list) Hashtbl.t;
 }
 
 let const_bytes lay_index (c : const_decl) : string =
@@ -501,9 +504,47 @@ let build_layout (m : module_) : layout =
     (collect_texts m);
   let heap_base = align_up !cursor 16 in
   let memory_pages = max 1 ((heap_base + 65535) / 65536) in
+  (* unit 91b: devirt candidates -- defined functions whose index
+     materializes in a vtable const slot (the sanctioned way a
+     call_indirect target value arises), grouped by wasm type.
+     SA_WASM_DEVIRT_MAX caps guards per site (0 disables). *)
+  let devirt = Hashtbl.create 16 in
+  let devirt_max =
+    match Sys.getenv_opt "SA_WASM_DEVIRT_MAX" with
+    | Some s -> (try int_of_string s with _ -> 2)
+    | None -> 2
+  in
+  if devirt_max > 0 then begin
+    let seen = Hashtbl.create 32 in
+    List.iter
+      (fun c ->
+         List.iter
+           (fun (_slot, fname) ->
+              if not (Hashtbl.mem seen fname) then begin
+                Hashtbl.add seen fname true;
+                match (Hashtbl.find_opt sig_of fname,
+                       Hashtbl.find_opt func_index fname) with
+                | Some s, Some idx
+                  when s.fkind <> External && not s.is_variadic
+                       && Hashtbl.mem reachable fname ->
+                    let key =
+                      (List.map (fun p -> wty_of_prim p.pty) s.params,
+                       sig_result_wtys s)
+                    in
+                    let prev =
+                      match Hashtbl.find_opt devirt key with
+                      | Some l -> l | None -> []
+                    in
+                    if List.length prev < devirt_max then
+                      Hashtbl.replace devirt key (prev @ [ (fname, idx) ])
+                | _ -> ()
+              end)
+           c.vtable_slots)
+      m.consts
+  end;
   { func_index; sig_of; const_addr; text_addr; texts = List.rev !texts;
     heap_base; memory_pages; has_table; defined; defined_all;
-    externs; externs_all; reachable; inline_set }
+    externs; externs_all; reachable; inline_set; devirt }
 
 (* ---------- per-function emission ---------- *)
 
@@ -1497,6 +1538,57 @@ let cmp_opcode_neg = function
   | 0x56 -> 0x58 | 0x58 -> 0x56
   | op -> op
 
+(* unit 91b guarded devirtualization: call_indirect dispatch
+   costs ~4.8ns/iter over a direct call in-process (91a pricing;
+   indirect_big ~= indirect).  When address-taken candidates of
+   this exact wasm type exist, compare fn against each candidate
+   index and direct-call on a hit (TurboFan can then inline a
+   leaf); any other fn value takes the original call_indirect,
+   so semantics (incl. traps on bad index/type) are unchanged.
+   emit_fn/emit_args must be re-emittable with no side effects
+   (regs/consts, or a spilled tmp local in the consumer path). *)
+let emit_indirect_guarded ctx b ~params:_ ~results ~tidx ~candidates
+    ~emit_fn ~emit_args =
+  let emit_indirect () =
+    emit_args ();
+    emit_fn WI32;
+    byte b 0x11 (* call_indirect *);
+    uleb_int b tidx;
+    uleb_int b 0
+  in
+  match candidates with
+  | [] -> emit_indirect ()
+  | _ ->
+      let blocktype () =
+        match results with
+        | [] -> byte b 0x40
+        | [ w ] -> byte b (wty_byte w)
+        | _ ->
+            (match Hashtbl.find_opt ctx.type_index_of ([], results) with
+             | Some i -> sleb b (Int64.of_int i)
+             | None ->
+                 error "wasm: devirt block type not registered in @%s"
+                   ctx.sig_.fname)
+      in
+      let rec guard = function
+        | [] -> emit_indirect ()
+        | (_fname, idx) :: rest ->
+            emit_fn WI64;
+            i64_const b (Int64.of_int idx);
+            byte b 0x51 (* i64.eq *);
+            byte b 0x04 (* if *); blocktype ();
+            emit_args ();
+            byte b 0x10 (* call *); uleb_int b idx;
+            byte b 0x05 (* else *);
+            guard rest;
+            byte b 0x0b (* end *)
+      in
+      guard candidates
+
+let devirt_candidates ctx params results =
+  match Hashtbl.find_opt ctx.lay.devirt (params, results) with
+  | Some l -> l | None -> []
+
 let emit_inst ctx b seg_idx is_last (inst : instruction) =
   match inst.body with
   | Alloc { dst; size; stack = _; arena = _ } ->
@@ -1729,17 +1821,17 @@ let emit_inst ctx b seg_idx is_last (inst : instruction) =
       let (params, results, fallible) =
         indirect_type ctx.lay ctx.reg_prim dst args carried_sig
       in
-      List.iter2
-        (fun arg w -> emit_value_as ctx b arg.aval w) args params;
-      emit_value_as ctx b fn WI32;
       let tidx =
         match Hashtbl.find_opt ctx.type_index_of (params, results) with
         | Some i -> i
         | None -> error "wasm: call_indirect type not registered in @%s" ctx.sig_.fname
       in
-      byte b 0x11 (* call_indirect *);
-      uleb_int b tidx;
-      uleb_int b 0;
+      emit_indirect_guarded ctx b ~params ~results ~tidx
+        ~candidates:(devirt_candidates ctx params results)
+        ~emit_fn:(fun w -> emit_value_as ctx b fn w)
+        ~emit_args:(fun () ->
+          List.iter2
+            (fun arg w -> emit_value_as ctx b arg.aval w) args params);
       if fallible then
         (match dst with
          | Some r ->
@@ -3077,8 +3169,6 @@ let emit_producer_stack ctx b (inst : instruction) =
       let (params, results, _fallible) =
         indirect_type ctx.lay ctx.reg_prim dst args carried_sig
       in
-      List.iter2 (fun arg w -> emit_value_as ctx b arg.aval w) args params;
-      emit_value_as ctx b fn WI32;
       let tidx =
         match Hashtbl.find_opt ctx.type_index_of (params, results) with
         | Some i -> i
@@ -3086,9 +3176,12 @@ let emit_producer_stack ctx b (inst : instruction) =
             error "wasm: call_indirect type not registered in @%s"
               ctx.sig_.fname
       in
-      byte b 0x11 (* call_indirect *);
-      uleb_int b tidx;
-      uleb_int b 0
+      emit_indirect_guarded ctx b ~params ~results ~tidx
+        ~candidates:(devirt_candidates ctx params results)
+        ~emit_fn:(fun w -> emit_value_as ctx b fn w)
+        ~emit_args:(fun () ->
+          List.iter2
+            (fun arg w -> emit_value_as ctx b arg.aval w) args params)
   | Alloc { size; _ } ->
       (match ctx.alloc_helper with
        | Some idx ->
@@ -3202,13 +3295,6 @@ let emit_consumer_slot ctx b seg_idx is_last consumer dst slot keep_stack =
         let (params, results, fallible) =
           indirect_type ctx.lay ctx.reg_prim c args carried_sig
         in
-        List.iter2
-          (fun arg w ->
-             if arg.aval = Reg dst then slot b w
-             else emit_value_as ctx b arg.aval w)
-          args params;
-        if fn = Reg dst then slot b WI32
-        else emit_value_as ctx b fn WI32;
         let tidx =
           match Hashtbl.find_opt ctx.type_index_of (params, results) with
           | Some i -> i
@@ -3216,9 +3302,54 @@ let emit_consumer_slot ctx b seg_idx is_last consumer dst slot keep_stack =
               error "wasm: call_indirect type not registered in @%s"
                 ctx.sig_.fname
         in
-        byte b 0x11 (* call_indirect *);
-        uleb_int b tidx;
-        uleb_int b 0;
+        (* unit 91b: guard needs fn/args re-emittable; a slot-fed
+           value is spilled to tmp_local once (i64 only -- a
+           float slot arg keeps plain indirect) *)
+        let candidates = devirt_candidates ctx params results in
+        let slot_arg_float =
+          List.exists2
+            (fun arg w -> arg.aval = Reg dst && w <> WI64)
+            args params
+        in
+        if candidates = [] || slot_arg_float then begin
+          List.iter2
+            (fun arg w ->
+               if arg.aval = Reg dst then slot b w
+               else emit_value_as ctx b arg.aval w)
+            args params;
+          if fn = Reg dst then slot b WI32
+          else emit_value_as ctx b fn WI32;
+          byte b 0x11 (* call_indirect *);
+          uleb_int b tidx;
+          uleb_int b 0
+        end
+        else begin
+          let spilled =
+            if fn = Reg dst
+               || List.exists (fun arg -> arg.aval = Reg dst) args
+            then begin
+              slot b WI64;
+              set_local b ctx.tmp_local;
+              true
+            end
+            else false
+          in
+          let from_tmp w =
+            get_local b ctx.tmp_local;
+            emit_convert b WI64 w
+          in
+          emit_indirect_guarded ctx b ~params ~results ~tidx
+            ~candidates
+            ~emit_fn:(fun w ->
+              if spilled && fn = Reg dst then from_tmp w
+              else emit_value_as ctx b fn w)
+            ~emit_args:(fun () ->
+              List.iter2
+                (fun arg w ->
+                   if spilled && arg.aval = Reg dst then from_tmp w
+                   else emit_value_as ctx b arg.aval w)
+                args params)
+        end;
         if fallible then
           (match c with
            | Some r ->
@@ -4721,7 +4852,11 @@ let emit_wasm (m : module_) : string =
                   let (params, results, _fallible) =
                     indirect_type lay reg_prim dst args carried_sig
                   in
-                  ignore (register_type params results)
+                  ignore (register_type params results);
+                  (* unit 91b: multi-value guard block type *)
+                  if List.length results > 1
+                     && Hashtbl.mem lay.devirt (params, results)
+                  then ignore (register_type [] results)
               | _ -> ())
            insts
        end)

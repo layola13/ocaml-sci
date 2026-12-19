@@ -1,0 +1,73 @@
+// unit 91b guarded devirtualization probe: two same-type vtable
+// candidates (guard chain), reload-per-call dispatch, and a
+// fallible indirect (multi-value guard block).  All paths must
+// agree with the interpreter.
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@const VT_A = vtable { call = @dbl }
+@const VT_B = vtable { call = @tpl }
+@const VT_F = vtable { call = @finc }
+
+@dbl(x: i64) -> i64:
+L_ENTRY:
+    r = add x, x
+    !x
+    return r
+
+@tpl(x: i64) -> i64:
+L_ENTRY:
+    t = add x, x
+    r = add t, x
+    !t
+    !x
+    return r
+
+@finc(x: i64) -> i64!:
+L_ENTRY:
+    r = add x, 1
+    !x
+    return r
+
+@main() -> i32:
+L_ENTRY:
+    obj = alloc 16
+    store obj+0, &VT_A as ptr
+    vt = load obj+0 as ptr
+    fn = load vt+0 as ptr
+    a = call_indirect fn(21)
+    !fn
+    !vt
+    store obj+0, &VT_B as ptr
+    vt2 = load obj+0 as ptr
+    fn2 = load vt2+0 as ptr
+    b = call_indirect fn2(21)
+    !fn2
+    !vt2
+    vtf = &VT_F
+    fnf = load vtf+0 as ptr
+    fr = call_indirect fnf(41) : finc
+    fv = load fr+8 as i64
+    !fr
+    !fnf
+    !vtf
+    c1 = eq a, 42
+    c2 = eq b, 63
+    c3 = eq fv, 42
+    !a
+    !b
+    !fv
+    !obj
+    ok12 = and c1, c2
+    ok = and ok12, c3
+    br ok -> L_OK, L_ERR
+
+L_OK:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+
+L_ERR:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
