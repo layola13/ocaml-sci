@@ -261,6 +261,40 @@ let exec args = (match args with _::k::_ -> ignore (expired k) | _ -> ()); match
  | "HDEL"::_, _::k::fs -> Resp.Int (Int64.of_int (match Hashtbl.find_opt hashes k with Some h->let n=List.fold_left (fun a f->if Hashtbl.mem h f then (Hashtbl.remove h f;a+1) else a) 0 fs in if Hashtbl.length h=0 then remove_all k; n|None->0))
  | "LPOP"::_, _::k::_ -> Resp.Bulk (match Hashtbl.find_opt lists k with Some r->(match !r with x::xs->r:=xs; if xs=[] then remove_all k; Some x|[]->remove_all k;None)|None->None)
  | "RPOP"::_, _::k::_ -> Resp.Bulk (match Hashtbl.find_opt lists k with Some r->(match List.rev !r with x::xs->r:=List.rev xs; if xs=[] then remove_all k; Some x|[]->remove_all k;None)|None->None)
+ | (("LMOVE"|"RPOPLPUSH") as cmd)::_, _::src::dst::rest ->
+   (* LMOVE source destination LEFT|RIGHT LEFT|RIGHT; RPOPLPUSH is the
+      legacy RIGHT->LEFT form. Atomically pop one end, push the other. *)
+   ignore (expired dst);
+   let sides = match cmd, List.map String.uppercase_ascii rest with
+     | "RPOPLPUSH", [] -> Some ("RIGHT", "LEFT")
+     | "LMOVE", [a; b] when List.mem a ["LEFT";"RIGHT"] && List.mem b ["LEFT";"RIGHT"] -> Some (a, b)
+     | _ -> None in
+   (match sides with
+    | None -> Resp.Error "ERR syntax error"
+    | Some (from_side, to_side) ->
+      if (exists src && not (Hashtbl.mem lists src)) || (exists dst && not (Hashtbl.mem lists dst))
+      then Resp.Error wrong
+      else (match Hashtbl.find_opt lists src with
+        | None -> Resp.Bulk None
+        | Some r ->
+          (match !r with
+           | [] -> remove_all src; Resp.Bulk None
+           | xs ->
+             let elem, remaining =
+               if from_side = "LEFT" then (List.hd xs, List.tl xs)
+               else (match List.rev xs with x::tl -> (x, List.rev tl) | [] -> assert false) in
+             if src = dst then
+               r := (if to_side = "LEFT" then elem :: remaining else remaining @ [elem])
+             else begin
+               if remaining = [] then remove_all src else r := remaining;
+               let d = match Hashtbl.find_opt lists dst with
+                 | Some d -> d
+                 | None -> let d = ref [] in Hashtbl.replace lists dst d; d in
+               d := (if to_side = "LEFT" then elem :: !d else !d @ [elem])
+             end;
+             Resp.Bulk (Some elem))))
+ | (("LMOVE"|"RPOPLPUSH") as cmd)::_, _ ->
+   Resp.Error (Printf.sprintf "ERR wrong number of arguments for '%s' command" (String.lowercase_ascii cmd))
  | "SREM"::_, _::k::vs -> Resp.Int (Int64.of_int (match Hashtbl.find_opt sets k with Some h->let n=List.fold_left (fun a v->if Hashtbl.mem h v then (Hashtbl.remove h v;a+1) else a) 0 vs in if Hashtbl.length h=0 then remove_all k; n|None->0))
  | "KEYS"::_, _::pat::_ -> let all=Hashtbl.fold (fun k _ a->k::a) tbl (Hashtbl.fold (fun k _ a->k::a) hashes []) in Resp.Array (Some (List.map (fun k->Resp.Bulk (Some k)) (if pat="*" then all else List.filter (fun k->k=pat) all)))
  | "DBSIZE"::_, _ -> Resp.Int (Int64.of_int (Hashtbl.length tbl+Hashtbl.length hashes+Hashtbl.length lists+Hashtbl.length sets+Hashtbl.length zsets+Hashtbl.length hlls+Hashtbl.length streams))
