@@ -310,7 +310,7 @@ let profile_mark name =
   end
 (* unit 93c: per-function phase accumulators (emit_function) *)
 let profile_acc = Array.make 32 0.0
-let profile_cnt = Array.make 8 0
+let profile_cnt = Array.make 12 0
 let profile_since idx t0 =
   if profile_on then profile_acc.(idx) <- profile_acc.(idx) +. (Sys.time () -. t0)
 
@@ -3494,9 +3494,11 @@ let compute_returns_owning m lay intern_cache =
   returns_owning
 
 (* operand use counts over a function, excluding release/move
-   (no-ops for the interior registers peephole fusion drops) *)
+   (no-ops for the interior registers peephole fusion drops);
+   unit 119c: released/move set collected in the same scan *)
 let use_counts it (insts : instruction list) =
   let tbl = Array.make (intern_size it) 0 in
+  let released = Array.make (intern_size it) false in
   let add r =
     let i = id_of it r in
     tbl.(i) <- tbl.(i) + 1
@@ -3535,6 +3537,7 @@ let use_counts it (insts : instruction list) =
        | Return (Some v) -> add_value v
        | Raw_cast { src; _ } | Assume_safe { src; _ }
        | Assume_borrow { src; _ } -> add src
+       | Release r | Move_inst r -> released.(id_of it r) <- true
        | Transfer { container; value_reg } -> add container; add value_reg
        | Memcpy { dst; src; n } | Memmove { dst; src; n } ->
            add_value dst; add_value src; add_value n
@@ -3542,7 +3545,7 @@ let use_counts it (insts : instruction list) =
            add_value dst; add_value val_byte; add_value n
        | _ -> ())
     insts;
-  tbl
+  (tbl, released)
 
 (* branch target segments of one instruction (unit 22 audit /
    structured regions); unknown labels resolve to [] here and
@@ -4017,23 +4020,15 @@ let rewrite_copies it lay returns_owning (sig_ : func_sig) insts =
   in
   let rec pass insts =
     profile_cnt.(0) <- profile_cnt.(0) + 1;
-    let uses = use_counts it insts in
-    let uses_of r = uses.(id_of it r) in
+    let (uses, released) = use_counts it insts in
     (* unit 94b: reg_prim / owning are only consulted on copy
        candidates; compute lazily on first need *)
     let reg_prim = lazy (infer_reg_prims it lay sig_ insts) in
-    let wty r =
+    let wty_id i =
       wty_of_prim
-        (match (Lazy.force reg_prim).(id_of it r) with
+        (match (Lazy.force reg_prim).(i) with
          | Some t -> t | None -> I64)
     in
-    let released = Array.make (intern_size it) false in
-    List.iter
-      (fun inst ->
-         match inst.body with
-         | Release r | Move_inst r -> released.(id_of it r) <- true
-         | _ -> ())
-      insts;
     (* must-owning (minus escaped) for the release-of-dst rule:
        releasing a non-owning dst emits nothing, so it may sit
        between producer and copy; owning dst is invariant under
@@ -4077,8 +4072,9 @@ let rewrite_copies it lay returns_owning (sig_ : func_sig) insts =
                in
                (match find [] !out with
                 | Some (skipped, prev, rest)
-                  when uses_of r = 1 && wty dst = wty r
-                       && not released.(id_of it r) ->
+                  when (let ir = id_of it r in
+                        uses.(ir) = 1 && not released.(ir)
+                        && wty_id (id_of it dst) = wty_id ir) ->
                     out :=
                       skipped
                       @ ({ prev with body = rename_producer prev.body dst }
@@ -4091,12 +4087,12 @@ let rewrite_copies it lay returns_owning (sig_ : func_sig) insts =
          if not dropped then
            match dead_copy_dst inst.body with
            | Some dst
-             when uses_of dst = 0 && not released.(id_of it dst) ->
+             when (let i = id_of it dst in
+                   uses.(i) = 0 && not released.(i)) ->
                changed := true
            | _ -> out := inst :: !out)
       insts;
-    let insts = List.rev !out in
-    if !changed then pass insts else insts
+    if !changed then pass (List.rev !out) else insts
   in
   pass insts
 
@@ -5440,6 +5436,7 @@ let peephole_body (n_params : int) (s : string) : string =
    into it).  Float args are excluded at the call site as well as
    in candidate selection, so every renamed local is i64. *)
 let expand_inline_calls m lay (insts : instruction list) =
+  if profile_on then profile_cnt.(8) <- profile_cnt.(8) + 1;
   let counter = ref 0 in
   let expand inst =
     match inst.body with
@@ -5453,6 +5450,7 @@ let expand_inline_calls m lay (insts : instruction list) =
                         | Float_lit _ -> false | _ -> true)
                      args ->
              incr counter;
+             if profile_on then profile_cnt.(9) <- profile_cnt.(9) + 1;
              let p = Printf.sprintf "__inl%d_" !counter in
              let f r = p ^ r in
              let cont = p ^ "cont" in
@@ -5467,6 +5465,8 @@ let expand_inline_calls m lay (insts : instruction list) =
              let callee =
                List.init (stop - start) (fun i -> m.insts.(start + i))
              in
+             if profile_on then
+               profile_cnt.(10) <- profile_cnt.(10) + (stop - start);
              (* straight-line shape (no internal branches, at most
                 a trailing Return): no continuation label/jmp, the
                 body merges into the caller's segment -- the cont
@@ -5507,7 +5507,17 @@ let expand_inline_calls m lay (insts : instruction list) =
          | _ -> [ inst ])
     | _ -> [ inst ]
   in
-  List.concat_map expand insts
+  (* unit 119b: no inline-candidate call site -> identity,
+     skip the concat_map rebuild (si/963 have zero sites;
+     expand_inline was 1.5ms of pure list copying there) *)
+  if List.exists
+       (fun inst ->
+          match inst.body with
+          | Call { func; _ } -> Hashtbl.mem lay.inline_set func
+          | _ -> false)
+       insts
+  then List.concat_map expand insts
+  else insts
 
 let emit_function it m lay type_index_of returns_owning alloc_helper
     release_helper fresh_helper (sig_ : func_sig) : Buffer.t =
@@ -8073,10 +8083,12 @@ let emit_wasm (m : module_) : string =
     Printf.eprintf
       "PROFILE counts rewrite_passes=%d peephole_bodies=%d \
        peephole_bytes=%d peephole_once=%d owning_calls=%d \
-       owning_ms=%.1f whole_fail=%d site_fns=%d site_needed=%d\n%!"
+       owning_ms=%.1f whole_fail=%d site_fns=%d site_needed=%d \
+       expand_fns=%d expand_sites=%d expand_callee_insts=%d\n%!"
       profile_cnt.(0) profile_cnt.(1) profile_cnt.(2) profile_cnt.(3)
       profile_cnt.(4) (profile_acc.(18) *. 1000.0) profile_cnt.(5)
-      profile_cnt.(6) profile_cnt.(7);
+      profile_cnt.(6) profile_cnt.(7) profile_cnt.(8) profile_cnt.(9)
+      profile_cnt.(10);
     Printf.eprintf
       "PROFILE sub2 owning_scan=%.1f owning_fix=%.1f escaped=%.1f fresh=%.1f ms\n%!"
       (profile_acc.(19) *. 1000.0) (profile_acc.(20) *. 1000.0)
