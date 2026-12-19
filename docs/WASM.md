@@ -2175,3 +2175,31 @@ A/B -2.2% 方向一致；materialize 无 marker
 不变。普查 1942/1942，test_wasm 76/76，
 缺口 0。契约项仍等裁决。详见
 RESULT-WASM-UNIT124.md。
+
+## unit125 自选热点
+
+定价：si assign_call 11.4 最大单项、963
+collect_macros 9.0/read_split 7.0/forbidden
+6.0。落地：call args memchr 快路径
+split+build 融合 + rhs 无引号时免 args
+presence 扫描，si_build A/B -1.0%；
+collect_macros bracket 检查融合
+bracket_kind 单次扫描，阶段约 9.0→8.6ms、
+墙噪声内披露。探针逐字同。examples186
+705,535B 哈希不变。普查 1942/1942，
+test_wasm 76/76，缺口 0。契约项仍等裁决。
+详见 RESULT-WASM-UNIT125.md。
+
+## unit126 自选热点
+
+定价：si assign_call 14.4 最大单项、963
+collect_macros 8.5/read_split 6.6/forbidden
+6.0。落地：前缀操作数 sub+trim 双拷贝改
+trim_span_sub 单拷贝 + parse_call_rhs 已知
+indirect 免重扫，墙噪声平坦披露；
+collect_macros 数组压实改列表行走免
+Array.of_list，963_check 累计 -0.7% 噪声级。
+探针逐字同。examples186 705,535B 哈希
+不变。普查 1942/1942，test_wasm 76/76，
+缺口 0。契约项仍等裁决。详见
+RESULT-WASM-UNIT126.md。
