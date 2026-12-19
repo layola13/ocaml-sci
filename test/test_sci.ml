@@ -100349,6 +100349,89 @@ L_E:
           "@extern printf(&fmt: ptr, ...) -> i32\n\
            @const F = utf8:\"%q\\n\"\n\
            @main() -> i32:\nL_E:\n    r = call @printf(&F, 1)\n    !r\n    return 0\n");
+  (* snprintf/sprintf subset (fprintf-eval options A+A+):
+     interpreter snprintf/sprintf mirror libc via the printf
+     formatting core; truncation, would-be return, n=0 null
+     buf, embedded NUL via %c; null buf with n>0, %n and
+     write past the destination block fail loudly.
+     Expectations differential-checked vs glibc. *)
+  expect_run "interp snprintf subset"
+    {|@extern snprintf(buf: ptr, n: u64, &fmt: ptr, ...) -> i32
+@extern sprintf(buf: ptr, &fmt: ptr, ...) -> i32
+@extern printf(&fmt: ptr, ...) -> i32
+@extern puts(&s: ptr) -> i32
+@const F1 = utf8:"v=%d s=%s f=%.2f"
+@const F2 = utf8:"sp=%d %s"
+@const F3 = utf8:"a%cb"
+@const FR = utf8:"r=%d\n"
+@const FB = utf8:"b2=%d r=%d\n"
+@const STR = utf8:"hi"
+@main() -> i32:
+L_E:
+    buf = alloc 64
+    r = call @snprintf(&buf, 64, &F1, 5050, &STR, 1.5)
+    p = call @puts(&buf)
+    !p
+    q = call @printf(&FR, r)
+    !q
+    !r
+    r = call @snprintf(&buf, 6, &F1, 5050, &STR, 1.5)
+    p = call @puts(&buf)
+    !p
+    q = call @printf(&FR, r)
+    !q
+    !r
+    r = call @snprintf(&buf, 1, &F1, 5050, &STR, 1.5)
+    p = call @puts(&buf)
+    !p
+    q = call @printf(&FR, r)
+    !q
+    !r
+    r = call @snprintf(0, 0, &F1, 5050, &STR, 1.5)
+    q = call @printf(&FR, r)
+    !q
+    !r
+    r = call @sprintf(&buf, &F2, 42, &STR)
+    p = call @puts(&buf)
+    !p
+    q = call @printf(&FR, r)
+    !q
+    !r
+    r = call @snprintf(&buf, 64, &F3, 0)
+    b2 = load buf+2 as u8
+    q = call @printf(&FB, b2, r)
+    !q
+    !b2
+    !r
+    !buf
+    return 0
+|} 0
+    "v=5050 s=hi f=1.50\nr=18\nv=505\nr=18\n\nr=18\nr=18\n\
+     sp=42 hi\nr=8\nb2=98 r=3\n";
+  check "interp snprintf loud"
+    (let loud src =
+       try
+         ignore (run_str src);
+         false
+       with Interp.Runtime_error _ -> true
+     in
+     loud
+       "@extern snprintf(buf: ptr, n: u64, &fmt: ptr, ...) -> i32\n\
+        @const F = utf8:\"v=%d\"\n\
+        @main() -> i32:\nL_E:\n    r = call @snprintf(0, 8, &F, 1)\n    !r\n    return 0\n"
+     && loud
+          "@extern snprintf(buf: ptr, n: u64, &fmt: ptr, ...) -> i32\n\
+           @const F = utf8:\"%n\"\n\
+           @main() -> i32:\nL_E:\n    buf = alloc 16\n    r = call @snprintf(&buf, 16, &F, 0)\n    !r\n    !buf\n    return 0\n"
+     && loud
+          "@extern sprintf(buf: ptr, &fmt: ptr, ...) -> i32\n\
+           @const F = utf8:\"%n\"\n\
+           @main() -> i32:\nL_E:\n    buf = alloc 16\n    r = call @sprintf(&buf, &F, 0)\n    !r\n    !buf\n    return 0\n"
+     && loud
+          "@extern snprintf(buf: ptr, n: u64, &fmt: ptr, ...) -> i32\n\
+           @const F = utf8:\"v=%d s=%s f=%.2f\"\n\
+           @const STR = utf8:\"hi\"\n\
+           @main() -> i32:\nL_E:\n    buf = alloc 4\n    r = call @snprintf(&buf, 64, &F, 5050, &STR, 1.5)\n    !r\n    !buf\n    return 0\n");
   (* fd/parse_float mirror (abort-sentinel eval found 4 names
      outside the ruled stub families): fd_open/fd_read/fd_close
      constant 3/3/0 ignoring args, sa_parse_float trim +
