@@ -2573,4 +2573,60 @@ check "function-dump-restore-strong"
          && Store.exec ["FUNCTION"; "LIST"] = Resp.Array (Some [])
          && is_err (Store.exec ["FCALL"; "drf"; "0"; "x"])
        | _ -> false));
+check "function-kill-real"
+  (let bulk s = Resp.Bulk (Some s) in
+   let is_err = function Resp.Error _ -> true | _ -> false in
+   let notbusy =
+     Resp.Error "NOTBUSY No scripts in execution right now." in
+   let killed =
+     Resp.Error "ERR Script killed by user with FUNCTION KILL" in
+   let unkillable = bulk
+     "UNKILLABLE Sorry the script already executed write commands against the dataset. You can either wait the script termination or kill the server in a hard way using the SHUTDOWN NOSAVE command." in
+   let code =
+     "#!lua name=killlib\n"
+     ^ "redis.register_function('kill_self', function(keys, args) local r = redis.call('FUNCTION', 'KILL') redis.call('SET', 'killkey', 'x') return 'alive' end)\n"
+     ^ "redis.register_function('kill_pcall', function(keys, args) local ok, e = pcall(function() redis.call('FUNCTION', 'KILL') while true do end end) return 'alive' end)\n"
+     ^ "redis.register_function('kill_after_write', function(keys, args) redis.call('SET', 'killw', '1') local r = redis.pcall('FUNCTION', 'KILL') return r['err'] end)\n"
+     ^ "redis.register_function('kill_stats', function(keys, args) local s = redis.call('FUNCTION', 'STATS') return s[2][2] .. '|' .. s[2][4][1] .. '|' .. s[2][4][2] .. '|' .. type(s[2][6]) end)\n"
+     ^ "redis.register_function('kill_inner', function(keys, args) redis.call('FUNCTION', 'KILL') return 'inner-alive' end)\n"
+     ^ "redis.register_function('kill_outer', function(keys, args) local r = redis.pcall('FCALL', 'kill_inner', '0') redis.call('SET', 'killouter', 'x') return 'outer-alive' end)\n"
+     ^ "redis.register_function('kill_writer', function(keys, args) redis.call('SET', 'killnw', '1') return 'wrote' end)\n"
+     ^ "redis.register_function('kill_after_nested_read', function(keys, args) local v = redis.call('FCALL', 'kill_stats', '0') redis.call('FUNCTION', 'KILL') return 'alive' end)\n"
+     ^ "redis.register_function('kill_after_nested_write', function(keys, args) redis.call('FCALL', 'kill_writer', '0') local r = redis.pcall('FUNCTION', 'KILL') return r['err'] end)\n" in
+   ignore (Store.exec ["FUNCTION"; "FLUSH"]);
+   ignore (Store.exec ["DEL"; "killkey"; "killw"; "killouter"; "killnw"]);
+   (* idle: NOTBUSY (either case), arity error *)
+   Store.exec ["FUNCTION"; "KILL"] = notbusy
+   && Store.exec ["function"; "kill"] = notbusy
+   && is_err (Store.exec ["FUNCTION"; "KILL"; "extra"])
+   && Store.exec ["FUNCTION"; "LOAD"; code] = bulk "killlib"
+   && Store.exec ["FUNCTION"; "KILL"] = notbusy
+   (* STATS sees the running function: name, command, duration *)
+   && Store.exec ["FCALL"; "kill_stats"; "0"]
+        = bulk "kill_stats|FCALL|kill_stats|number"
+   (* kill before any write: execution stops, later SET never runs *)
+   && Store.exec ["FCALL"; "kill_self"; "0"] = killed
+   && Store.exec ["GET"; "killkey"] = Resp.Bulk None
+   (* Lua pcall cannot swallow a kill *)
+   && Store.exec ["FCALL"; "kill_pcall"; "0"] = killed
+   (* kill after a write: UNKILLABLE, function runs to completion *)
+   && Store.exec ["FCALL"; "kill_after_write"; "0"] = unkillable
+   && Store.exec ["GET"; "killw"] = bulk "1"
+   (* killing a nested function terminates the enclosing one too,
+      even through redis.pcall *)
+   && Store.exec ["FCALL"; "kill_outer"; "0"] = killed
+   && Store.exec ["GET"; "killouter"] = Resp.Bulk None
+   (* a nested read-only FCALL does not make the caller unkillable *)
+   && Store.exec ["FCALL"; "kill_after_nested_read"; "0"] = killed
+   (* writes by a nested function count against the caller *)
+   && Store.exec ["FCALL"; "kill_after_nested_write"; "0"] = unkillable
+   && Store.exec ["GET"; "killnw"] = bulk "1"
+   (* state cleared afterwards: idle again, registry intact *)
+   && Store.exec ["FUNCTION"; "KILL"] = notbusy
+   && (match Store.exec ["FUNCTION"; "STATS"] with
+       | Resp.Array (Some [_; Resp.Bulk None; _; _]) -> true
+       | _ -> false)
+   && Store.exec ["FCALL"; "kill_stats"; "0"]
+        = bulk "kill_stats|FCALL|kill_stats|number"
+   && Store.exec ["FUNCTION"; "FLUSH"] = Resp.Simple "OK");
 check "function-stats-real" (match Store.exec ["FUNCTION";"STATS"] with Resp.Array (Some l)->List.length l>=2|_->false);print_endline "redis tests OK"
