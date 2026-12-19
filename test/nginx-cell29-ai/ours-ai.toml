@@ -1,0 +1,19 @@
+[server]
+host = "127.0.0.1"
+port = 18212
+root = "www"
+index = "index.html"
+access_log = "logs/ours-access.log"
+max_file_bytes = 33554432
+workers = 4
+[shared_dict.0]
+name = "stats"
+capacity = 1024
+[upstream.0]
+name = "aiup"
+servers = "127.0.0.1:18210"
+[route.0]
+prefix = "/"
+upstream = "aiup"
+uri = "/"
+timeout_ms = 60000

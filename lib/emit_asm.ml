@@ -1,10 +1,7 @@
 (* x86-64 GNU assembler emitter ([sa build-asm] equivalent).
-
    Output is a self-contained Intel-syntax assembly file: assemble
    and link standalone with [as] + [ld] (no libc needed):
-
        as -o prog.o prog.s && ld -o prog prog.o && ./prog
-
    Design (mirrors the interpreter semantics exactly):
    - every SA register lives in a fixed [rbp]-relative stack slot;
    - the heap is a static 256 MiB .bss arena (SA_HEAP_BYTES, the
@@ -21,7 +18,6 @@
      a stub that exits 99 so missing runtime support fails loudly
      instead of linking silently to garbage.  Delete those stubs
      to link a real runtime instead.
-
    Unsupported here (Emit_error): [$native$] escapes and va_*.
    Atomics are width-aware and locked (lock xadd/cmpxchg, xchg
    for exchange and seq_cst store); on x86 TSO plain mov already
@@ -31,12 +27,9 @@
    SysV classification: float arguments in xmm0-7 with al as the
    vector count, GP arguments in their own sequence, overflow on
    the stack in argument order, rsp 16-byte aligned at the call. *)
-
 open Syntax
 open Sa_types
-
 exception Emit_error of string
-
 (* Link mode for [emit_asm].  [Static] (default) is the historical
    syscall-only output, byte-for-byte unchanged.  [Dynamic] is the
    opt-in A route approved for ASM dlopen (quic/ts/keyring): the
@@ -48,7 +41,6 @@ exception Emit_error of string
      ld -pie --dynamic-linker /lib64/ld-linux-x86-64.so.2 -o prog prog.o -lc
    (or gcc -pie -nostartfiles -o prog prog.o). *)
 type link_mode = Static | Dynamic
-
 (* Emit mode for separate compilation (komodo relay 63146,
    docs/OBJECT_MODE.md).  [Whole] is the historical self-contained
    program, byte-for-byte unchanged.  [Object] emits only the
@@ -63,9 +55,7 @@ type link_mode = Static | Dynamic
    link time.  Link one runtime object with any number of unit
    objects. *)
 type emit_mode = Whole | Object | Runtime
-
 let emit_error msg = raise (Emit_error msg)
-
 let sanitize s =
   (* fast path: already-clean names (the common case) return as-is *)
   let clean = ref true in
@@ -86,11 +76,9 @@ let sanitize s =
     done;
     Bytes.to_string b
   end
-
 let fn_label fsig =
   if fsig.fkind = Test_func then Printf.sprintf "_sa_test_%d" fsig.fid
   else Printf.sprintf "sa_f_%s" (sanitize fsig.fname)
-
 let escape_ascii s =
   let b = Buffer.create (String.length s * 2) in
   String.iter
@@ -102,7 +90,6 @@ let escape_ascii s =
        else Buffer.add_string b (Printf.sprintf "\\%03o" code))
     s;
   Buffer.contents b
-
 type fnctx = {
   buf : Buffer.t;
   fsig : func_sig;
@@ -130,12 +117,10 @@ type fnctx = {
      per distinct name instead of re-sanitizing per use *)
   const_labels : (string, string) Hashtbl.t option ref;
 }
-
 let dedup_types tys =
   List.fold_left
     (fun acc t -> if List.mem t acc then acc else t :: acc)
     [] tys
-
 let value_tys_of ctx = function
   | Reg r ->
       (match Hashtbl.find_opt ctx.cur_tys r with
@@ -144,7 +129,6 @@ let value_tys_of ctx = function
   | Const_ref _ | Text_lit _ -> [ Ptr ]
   | Float_lit _ -> [ F64 ]
   | Imm _ | Imm_u _ -> [ I64 ]
-
 let const_ref_label ctx n =
   let tbl =
     match !(ctx.const_labels) with
@@ -160,13 +144,10 @@ let const_ref_label ctx n =
       let l = "sa_const_" ^ sanitize n in
       Hashtbl.replace tbl n l;
       l
-
 let fresh_label ctx hint =
   ctx.tmp_counter <- ctx.tmp_counter + 1;
   ctx.label_prefix ^ hint ^ "_" ^ string_of_int ctx.tmp_counter
-
 let emit ctx s = Buffer.add_string ctx.buf s; Buffer.add_char ctx.buf '\n'
-
 (* Piecewise emit helpers: write fragments straight into the output
    buffer instead of building an intermediate sprintf string per
    instruction (compile-time hot path). *)
@@ -174,20 +155,17 @@ let emit2 ctx a b =
   Buffer.add_string ctx.buf a;
   Buffer.add_string ctx.buf b;
   Buffer.add_char ctx.buf '\n'
-
 let emit3 ctx a b c =
   Buffer.add_string ctx.buf a;
   Buffer.add_string ctx.buf b;
   Buffer.add_string ctx.buf c;
   Buffer.add_char ctx.buf '\n'
-
 let emit4 ctx a b c d =
   Buffer.add_string ctx.buf a;
   Buffer.add_string ctx.buf b;
   Buffer.add_string ctx.buf c;
   Buffer.add_string ctx.buf d;
   Buffer.add_char ctx.buf '\n'
-
 let slot_op ctx name =
   match Hashtbl.find_opt ctx.slot_strs name with
   | Some s -> s
@@ -196,7 +174,6 @@ let slot_op ctx name =
       emit2 ctx "    # WARNING: unallocated slot for " (name);
       "[rbp0]"
 let status_slot_name r = r ^ "\000status"
-
 let text_label ctx s =
   match Hashtbl.find_opt ctx.texts s with
   | Some l -> l
@@ -204,7 +181,6 @@ let text_label ctx s =
       let l = Printf.sprintf "sa_text_%d" (Hashtbl.length ctx.texts) in
       Hashtbl.replace ctx.texts s l;
       l
-
 let emit_mov_slot ctx reg name =
   let slot = slot_op ctx name in
   Buffer.add_string ctx.buf "    mov ";
@@ -212,21 +188,18 @@ let emit_mov_slot ctx reg name =
   Buffer.add_string ctx.buf ", ";
   Buffer.add_string ctx.buf slot;
   Buffer.add_char ctx.buf '\n'
-
 let emit_mov_imm ctx reg n =
   Buffer.add_string ctx.buf "    mov ";
   Buffer.add_string ctx.buf reg;
   Buffer.add_string ctx.buf ", ";
   Buffer.add_string ctx.buf (Int64.to_string n);
   Buffer.add_char ctx.buf '\n'
-
 let emit_lea ctx reg target =
   Buffer.add_string ctx.buf "    lea ";
   Buffer.add_string ctx.buf reg;
   Buffer.add_string ctx.buf ", [rip + ";
   Buffer.add_string ctx.buf target;
   Buffer.add_string ctx.buf "]\n"
-
 let load_op ctx reg operand =
   if reg = "rax" then
     (match operand with
@@ -251,7 +224,6 @@ let load_op ctx reg operand =
   | Imm_u n -> emit_mov_imm ctx reg n
   | Float_lit f -> emit_mov_imm ctx reg (Int64.bits_of_float f)
   | Text_lit s -> emit_lea ctx reg (text_label ctx s)
-
 let store_op ctx reg dst =
   if reg = "rax" then ctx.rax_cache <- Some dst
   else if ctx.rax_cache = Some dst then ctx.rax_cache <- None;
@@ -261,14 +233,12 @@ let store_op ctx reg dst =
   Buffer.add_string ctx.buf ", ";
   Buffer.add_string ctx.buf reg;
   Buffer.add_char ctx.buf '\n'
-
 (* peephole helpers: imm32 folding is only sound when sign-extending
    the imm32 reproduces the full 64-bit value *)
 let imm32_opt = function
   | Imm n | Imm_u n
     when n >= (-2147483648L) && n <= 2147483647L -> Some n
   | _ -> None
-
 let compare_cc op unsigned_lhs =
   match op with
   | Op_eq -> "e" | Op_ne -> "ne"
@@ -277,35 +247,26 @@ let compare_cc op unsigned_lhs =
   | Op_lt -> if unsigned_lhs then "b" else "l"
   | Op_gt -> if unsigned_lhs then "a" else "g"
   | Op_ult -> "b" | Op_ule -> "be" | Op_ugt -> "a" | _ -> "ae"
-
 let invert_cc = function
   | "e" -> "ne" | "ne" -> "e" | "l" -> "ge" | "ge" -> "l"
   | "le" -> "g" | "g" -> "le" | "b" -> "ae" | "ae" -> "b"
   | "be" -> "a" | _ -> "be"
-
 let is_int_compare = function
   | Op_eq | Op_ne | Op_slt | Op_sle | Op_sgt | Op_sge | Op_ult | Op_ule
   | Op_ugt | Op_uge | Op_gt | Op_lt -> true
   | _ -> false
-
 let mask_imm ty =
   Int64.sub (Int64.shift_left 1L (prim_type_bits ty)) 1L
-
 let mask_imm_of_bits bits =
   Int64.sub (Int64.shift_left 1L bits) 1L
-
 let needs_truncation ty bits = prim_type_bits ty < bits
-
 let local_label ctx name = ctx.label_prefix ^ sanitize name
-
 let ret_label ctx = local_label ctx "ret"
-
 let width_suffix = function
   | I1 | I8 | U8 -> "byte ptr"
   | I16 | U16 -> "word ptr"
   | I32 | U32 | F32 -> "dword ptr"
   | _ -> "qword ptr"
-
 (* atomic lowering helpers: low register name per width and
    sign/zero extension of a width-truncated result back to 64 bits,
    matching interp mem_load normalization *)
@@ -314,7 +275,6 @@ let reg_low reg = function
   | I16 | U16 -> (match reg with "rax" -> "ax" | "rcx" -> "cx" | "rdx" -> "dx" | r -> r ^ "w")
   | I32 | U32 | F32 -> (match reg with "rax" -> "eax" | "rcx" -> "ecx" | "rdx" -> "edx" | r -> r ^ "d")
   | _ -> reg
-
 let emit_extend ctx reg = function
   | I8 -> emit3 ctx "    shl " reg ", 56";
           emit3 ctx "    sar " reg ", 56"
@@ -327,13 +287,11 @@ let emit_extend ctx reg = function
       let low = reg_low reg U32 in
       emit4 ctx "    mov " low ", " low
   | _ -> ()
-
 let mem_ref addr_reg offset =
   let off = Int64.to_int offset in
   if off = 0 then "[" ^ addr_reg ^ "]"
   else if off > 0 then "[" ^ addr_reg ^ " + " ^ string_of_int off ^ "]"
   else "[" ^ addr_reg ^ " - " ^ string_of_int (-off) ^ "]"
-
 (* write "[addr + off]" fragments straight into the buffer *)
 let add_mem_ref ctx addr_reg offset =
   let off = Int64.to_int offset in
@@ -347,14 +305,12 @@ let add_mem_ref ctx addr_reg offset =
     Buffer.add_string ctx.buf (string_of_int (-off))
   end;
   Buffer.add_char ctx.buf ']'
-
 let emit_load_mem ctx mnemonic ty offset =
   Buffer.add_string ctx.buf mnemonic;
   Buffer.add_string ctx.buf (width_suffix ty);
   Buffer.add_char ctx.buf ' ';
   add_mem_ref ctx "rax" offset;
   Buffer.add_char ctx.buf '\n'
-
 let emit_load ctx dst ty base offset =
   if Hashtbl.mem ctx.fallible_regs base && offset = 0L then begin
     load_op ctx "rax" (Reg (status_slot_name base));
@@ -381,7 +337,6 @@ let emit_load ctx dst ty base offset =
        Buffer.add_char ctx.buf '\n');
   store_op ctx "rax" dst
   end
-
 let emit_store ctx base offset value ty =
   let sty = match ty with Some t -> t | None -> U64 in
   load_op ctx "rcx" value;
@@ -856,9 +811,7 @@ let emit_op ctx dst op a b c target_ty =
    | _ ->
        emit_error
          (Printf.sprintf "op '%s' is not supported by the asm emitter" (op_kind_name op)))
-
 let arg_regs = [| "rdi"; "rsi"; "rdx"; "rcx"; "r8"; "r9" |]
-
 (* Push stack arguments right-to-left so the first stack argument
    lands at [rsp].  Returns the pad slot count (0 or 1) keeping
    rsp 16-byte aligned at the call: the prologue leaves rsp
@@ -873,7 +826,6 @@ let emit_push_stack_args ctx stack_args =
        emit ctx "    push rax")
     (List.rev stack_args);
   pad
-
 (* [variadic_params] is [Some params] for a variadic callee
    (printf shape): SysV classification then applies -- fixed
    parameters by declared type, extras by tracked type (float
@@ -949,7 +901,6 @@ let emit_call ctx ~dst ~target_label ~args ~fallible ~ret_ty
          store_op ctx "rax" d
        end
        else store_op ctx "rax" d)
-
 (* Register collection: hash set for membership, list for order.
    The old List.mem scan was O(insts * regs) -- quadratic on the
    large functions ococ generates.  Order (params first, then first
@@ -999,7 +950,6 @@ let collect_regs_in_inst add inst =
   | Rdtsc dst -> add dst
   | Va_op { operands; _ } -> List.iter add operands
   | Fence _ | Jmp _ | Early_return | Label _ | Native _ -> ()
-
 let emit_function ~link ~mode ~inline_plan ~constprop m fsig texts buf =
   let (insts, ty_hints) =
     match inline_plan with
@@ -1933,7 +1883,6 @@ let emit_function ~link ~mode ~inline_plan ~constprop m fsig texts buf =
   emit2 ctx (ret_label ctx) ":";
   emit ctx "    leave";
   emit ctx "    ret"
-
 (* Builtin extern names as one raw string (space/newline separated,
    names are [a-z0-9_] only) instead of a 1440-cell string list:
    the list form cost ~2880 RELATIVE relocations and ~51KB of .data
@@ -2445,8 +2394,8 @@ sa_std_process_read_stderr sa_std_process_read_stdout
 sa_std_process_send_process_group_signal sa_std_process_send_signal
 sa_std_process_try_wait sa_std_process_try_wait_raw sa_std_process_wait
 sa_node_plugin_sqlite_bind_blob sa_node_plugin_sqlite_bind_double sa_node_plugin_sqlite_bind_int sa_node_plugin_sqlite_bind_null sa_node_plugin_sqlite_bind_text sa_node_plugin_sqlite_clear_bindings sa_node_plugin_sqlite_close sa_node_plugin_sqlite_exec sa_node_plugin_sqlite_finalize sa_node_plugin_sqlite_open sa_node_plugin_sqlite_prepare sa_node_plugin_sqlite_query_json sa_node_plugin_sqlite_reset sa_node_plugin_sqlite_step_json
+sa_http_client_req_send_stream_v2 sa_http_client_resp_stream_read_v2 sa_http_client_resp_is_stream_v2
 sa_std_process_wait_raw sa_http_client_req_set_http10_v2 sa_http_server_req_get_header_at_v2 sa_http_client_resp_incomplete_v2 sa_http_server_resp_stream_abort_v2|}
-
 let builtin_extern_set : (string, unit) Hashtbl.t Lazy.t =
   lazy
     (let t = Hashtbl.create 2048 in
@@ -2467,7 +2416,6 @@ let builtin_extern_set : (string, unit) Hashtbl.t Lazy.t =
      in
      scan 0;
      t)
-
 (* Name-gating checks over a space/newline separated raw string
    instead of a string list literal: the ~77 gating lists in
    emit_builtins held ~4900 names as list cells, costing ~9700
@@ -2489,7 +2437,6 @@ let exists_names f raw =
     end
   in
   scan 0
-
 (* Slice-probe name set for the emit_builtins gates (compile
    perf): the 75 gates scan ~4887 name occurrences per module,
    and exists_names allocated a substring plus a hash probe for
@@ -2499,26 +2446,22 @@ let exists_names f raw =
    gate string in place, so probing a gate allocates nothing;
    scan order and short-circuit match exists_names exactly. *)
 type slice_set = { ss_buckets : string list array; ss_mask : int }
-
 let slice_hash_at raw i len =
   let h = ref 5381 in
   for k = i to i + len - 1 do
     h := (!h * 33) lxor Char.code raw.[k]
   done;
   !h
-
 let slice_set_create hint =
   let rec pow2 n = if n >= hint * 2 then n else pow2 (n * 2) in
   let n = pow2 16 in
   { ss_buckets = Array.make n []; ss_mask = n - 1 }
-
 let slice_set_add set name =
   let b =
     slice_hash_at name 0 (String.length name) land set.ss_mask
   in
   if not (List.mem name set.ss_buckets.(b)) then
     set.ss_buckets.(b) <- name :: set.ss_buckets.(b)
-
 let slice_set_mem_at set raw i len =
   let b = slice_hash_at raw i len land set.ss_mask in
   let rec go = function
@@ -2533,7 +2476,6 @@ let slice_set_mem_at set raw i len =
         || go rest
   in
   go set.ss_buckets.(b)
-
 let exists_names_slice set raw =
   let n = String.length raw in
   let is_sep c = c = ' ' || c = '\n' in
@@ -2549,7 +2491,6 @@ let exists_names_slice set raw =
     end
   in
   scan 0
-
 (* Tuple tables as raw strings, one tuple per line, space
    separated fields (names [a-z0-9_], non-negative ints, bool
    0/1, extra [a-z]: no field needs escaping).  The four tables
@@ -2567,11 +2508,9 @@ let tuple_memo cache raw parse =
       let v = parse raw in
       cache := (raw, v) :: !cache;
       v
-
 let tuple_cache_siii = ref []
 let tuple_cache_si = ref []
 let tuple_cache_siis = ref []
-
 let tuple_parse_siii raw =
   List.map
     (fun line ->
@@ -2580,7 +2519,6 @@ let tuple_parse_siii raw =
            (nm, int_of_string a, int_of_string b, int_of_string c)
        | _ -> invalid_arg "tuple_raw_siii")
     (String.split_on_char '\n' raw)
-
 let tuple_parse_si raw =
   List.map
     (fun line ->
@@ -2588,7 +2526,6 @@ let tuple_parse_si raw =
        | [nm; a] -> (nm, int_of_string a)
        | _ -> invalid_arg "tuple_raw_si")
     (String.split_on_char '\n' raw)
-
 let tuple_parse_siis raw =
   List.map
     (fun line ->
@@ -2601,15 +2538,11 @@ let tuple_parse_siis raw =
             c)
        | _ -> invalid_arg "tuple_raw_siis")
     (String.split_on_char '\n' raw)
-
 let tuple_raw_siii raw =
   tuple_memo tuple_cache_siii raw tuple_parse_siii
-
 let tuple_raw_si raw = tuple_memo tuple_cache_si raw tuple_parse_si
-
 let tuple_raw_siis raw =
   tuple_memo tuple_cache_siis raw tuple_parse_siis
-
 (* DTLS 1.2 server ASM (B2): cookie exchange, server flight,
    client flight verification, epoch-1 AEAD app data. Mirrors the
    interp session in lib/dtls.ml: ECDHE P-256 + AES-128-GCM-SHA256
@@ -5291,7 +5224,6 @@ let emit_dtls_server_asm e =
   l ".Ldt_digestinfo256: .byte 0x30,0x31,0x30,0x0d,0x06,0x09,0x60,0x86,0x48,0x01,0x65,0x03,0x04,0x02,0x01,0x05,0x00,0x04,0x20";
   l ".Ldt_digestinfo384: .byte 0x30,0x41,0x30,0x0d,0x06,0x09,0x60,0x86,0x48,0x01,0x65,0x03,0x04,0x02,0x02,0x05,0x00,0x04,0x30";
   l ".Ldt_digestinfo512: .byte 0x30,0x51,0x30,0x0d,0x06,0x09,0x60,0x86,0x48,0x01,0x65,0x03,0x04,0x02,0x03,0x05,0x00,0x04,0x40"
-
 let emit_builtins ~link ~mode m buf =
   let dynamic = link = Dynamic in
   (* name sets built once: declared/defined/called are queried
@@ -13448,7 +13380,6 @@ sa_std_http2_perform_server_handshake|}
     e "    mov rax, -1";
     e "    ret"
   end;
-
   (* ---- sa_unix_* process exits (komodo Unix order): negative
      errno returns, also written to sa_last_errno slot.  fork child
      gets the after-fork reset inline; execve does not reset
@@ -15051,7 +14982,6 @@ sa_setitimer sa_getitimer|}
     e "    ret"
     end;
   end;
-
   if not dynamic && declared "signal" && not (defined "signal") then begin e "signal:"; e "    mov rax, rdi"; e "    ret" end;
   (* Bounded in-memory sqlite engine (db segment units 5-70),
      mirroring the interp engine exactly: up to four tables
@@ -34289,7 +34219,6 @@ sa_setitimer sa_getitimer|}
     "    jnz .Lsq_run_err";
     "    xor r12d, r12d";
     "    jmp .Lsq_run_dup_outer";
-
     "# unit 89 ALTER TABLE t ADD [COLUMN] coldef: kind 10,";
     "# table name in tmp_name, the new column staged at";
     "# index 0 through the CREATE column-word loop";
@@ -40137,7 +40066,6 @@ sa_setitimer sa_getitimer|}
     ".Lsq_c88_cr_pass:";
     "    xor eax, eax";
     "    ret";
-
     "# unit 90 helpers.  Staging scratch+8488984 op, +8488992";
     "# old name16, +8489008 new name16, rewritten CHECK";
     "# registry buffer +8489024 (count, total, packed";
@@ -56546,7 +56474,6 @@ sa_setitimer sa_getitimer|}
     e "    pop r12";
     e "    ret"
   end;
-
   if (declared "sa_term_restore_install" || declared "sa_term_restore_set_active")
      && not (defined "sa_term_restore_install") then begin
     (* state: +0 active +8 have_termios +16 termios(36) +56 installed
@@ -65933,7 +65860,7 @@ sa_term_restore_set_active:
       e "sa_h_finalchunk:";
       e "    .byte 48,13,10,13,10";
   end;
-  if (declared "sa_std_ws_client_connect" || declared "sa_http_client_sse_post" || declared "sa_http_client_sse_turn" || declared "sa_http_client_sse_turn_ex" || declared "sa_http_client_new" || declared "sa_http_client_free" || declared "sa_http_fetch_bytes" || declared "sa_http_client_new_v2" || declared "sa_http_client_req_new_v2" || declared "sa_http_client_req_add_header_v2" || declared "sa_http_client_req_set_body_v2" || declared "sa_http_client_req_set_timeout_v2" || declared "sa_http_client_req_set_max_response_bytes_v2" || declared "sa_http_client_req_send_v2" || declared "sa_http_client_req_send_async_v2" || declared "sa_http_client_async_poll_v2" || declared "sa_http_client_async_take_response_v2" || declared "sa_http_client_new_v2" || declared "sa_http_client_req_new_v2" || declared "sa_http_client_req_add_header_v2" || declared "sa_http_client_req_set_body_v2" || declared "sa_http_client_req_set_timeout_v2" || declared "sa_http_client_req_set_max_response_bytes_v2" || declared "sa_http_client_req_send_v2" || declared "sa_http_client_req_send_async_v2" || declared "sa_http_client_async_poll_v2" || declared "sa_http_client_async_take_response_v2" || declared "sa_http_client_async_cancel_v2" || declared "sa_http_client_async_free_v2") && not (defined "sa_http_client_new") && not (defined "sa_http_client_free") then begin
+  if (declared "sa_std_ws_client_connect" || declared "sa_http_client_sse_post" || declared "sa_http_client_sse_turn" || declared "sa_http_client_sse_turn_ex" || declared "sa_http_client_new" || declared "sa_http_client_free" || declared "sa_http_fetch_bytes" || declared "sa_http_client_new_v2" || declared "sa_http_client_req_new_v2" || declared "sa_http_client_req_add_header_v2" || declared "sa_http_client_req_set_body_v2" || declared "sa_http_client_req_set_timeout_v2" || declared "sa_http_client_req_set_max_response_bytes_v2" || declared "sa_http_client_req_send_v2" || declared "sa_http_client_req_send_stream_v2" || declared "sa_http_client_req_send_async_v2" || declared "sa_http_client_async_poll_v2" || declared "sa_http_client_async_take_response_v2" || declared "sa_http_client_new_v2" || declared "sa_http_client_req_new_v2" || declared "sa_http_client_req_add_header_v2" || declared "sa_http_client_req_set_body_v2" || declared "sa_http_client_req_set_timeout_v2" || declared "sa_http_client_req_set_max_response_bytes_v2" || declared "sa_http_client_req_send_v2" || declared "sa_http_client_req_send_stream_v2" || declared "sa_http_client_req_send_async_v2" || declared "sa_http_client_async_poll_v2" || declared "sa_http_client_async_take_response_v2" || declared "sa_http_client_async_cancel_v2" || declared "sa_http_client_async_free_v2") && not (defined "sa_http_client_new") && not (defined "sa_http_client_free") then begin
     e "sa_http_client_new:";
     e "    mov rax, 1";
     e "    lock xadd [rip + sa_hc_next], rax";
@@ -66232,7 +66159,7 @@ sa_term_restore_set_active:
     e "    mov eax, 2";
     e "    ret";
   end;
-  if (declared "sa_http_client_sse_post" || declared "sa_http_client_sse_turn" || declared "sa_http_client_sse_turn_ex" || declared "sa_http_client_req_new" || declared "sa_http_fetch_bytes" || declared "sa_http_client_req_new_joined" || declared "sa_http_client_new_v2" || declared "sa_http_client_req_new_v2" || declared "sa_http_client_req_add_header_v2" || declared "sa_http_client_req_set_body_v2" || declared "sa_http_client_req_set_timeout_v2" || declared "sa_http_client_req_set_max_response_bytes_v2" || declared "sa_http_client_req_send_v2" || declared "sa_http_client_req_send_async_v2" || declared "sa_http_client_async_poll_v2" || declared "sa_http_client_async_take_response_v2" || declared "sa_http_client_async_cancel_v2" || declared "sa_http_client_async_free_v2") && not (defined "sa_http_client_req_new") then begin
+  if (declared "sa_http_client_sse_post" || declared "sa_http_client_sse_turn" || declared "sa_http_client_sse_turn_ex" || declared "sa_http_client_req_new" || declared "sa_http_fetch_bytes" || declared "sa_http_client_req_new_joined" || declared "sa_http_client_new_v2" || declared "sa_http_client_req_new_v2" || declared "sa_http_client_req_add_header_v2" || declared "sa_http_client_req_set_body_v2" || declared "sa_http_client_req_set_timeout_v2" || declared "sa_http_client_req_set_max_response_bytes_v2" || declared "sa_http_client_req_send_v2" || declared "sa_http_client_req_send_stream_v2" || declared "sa_http_client_req_send_async_v2" || declared "sa_http_client_async_poll_v2" || declared "sa_http_client_async_take_response_v2" || declared "sa_http_client_async_cancel_v2" || declared "sa_http_client_async_free_v2") && not (defined "sa_http_client_req_new") then begin
     e "sa_http_client_req_new:";
     e "    push rbx";
     e "    push r12";
@@ -66306,7 +66233,7 @@ sa_term_restore_set_active:
     e "    pop rbx";
     e "    ret";
   end;
-  if (declared "sa_http_client_sse_post" || declared "sa_http_client_sse_turn" || declared "sa_http_client_sse_turn_ex" || declared "sa_http_client_req_add_header" || declared "sa_http_client_req_set_body" || declared "sa_http_client_req_free" || declared "sa_http_client_req_add_openai_auth" || declared "sa_http_client_new_v2" || declared "sa_http_client_req_new_v2" || declared "sa_http_client_req_add_header_v2" || declared "sa_http_client_req_set_body_v2" || declared "sa_http_client_req_set_timeout_v2" || declared "sa_http_client_req_set_max_response_bytes_v2" || declared "sa_http_client_req_send_v2" || declared "sa_http_client_req_send_async_v2" || declared "sa_http_client_async_poll_v2" || declared "sa_http_client_async_take_response_v2" || declared "sa_http_client_async_cancel_v2" || declared "sa_http_client_async_free_v2") && not (defined "sa_http_client_req_add_header") && not (defined "sa_http_client_req_set_body") && not (defined "sa_http_client_req_free") then begin
+  if (declared "sa_http_client_sse_post" || declared "sa_http_client_sse_turn" || declared "sa_http_client_sse_turn_ex" || declared "sa_http_client_req_add_header" || declared "sa_http_client_req_set_body" || declared "sa_http_client_req_free" || declared "sa_http_client_req_add_openai_auth" || declared "sa_http_client_new_v2" || declared "sa_http_client_req_new_v2" || declared "sa_http_client_req_add_header_v2" || declared "sa_http_client_req_set_body_v2" || declared "sa_http_client_req_set_timeout_v2" || declared "sa_http_client_req_set_max_response_bytes_v2" || declared "sa_http_client_req_send_v2" || declared "sa_http_client_req_send_stream_v2" || declared "sa_http_client_req_send_async_v2" || declared "sa_http_client_async_poll_v2" || declared "sa_http_client_async_take_response_v2" || declared "sa_http_client_async_cancel_v2" || declared "sa_http_client_async_free_v2") && not (defined "sa_http_client_req_add_header") && not (defined "sa_http_client_req_set_body") && not (defined "sa_http_client_req_free") then begin
     e "sa_http_client_req_add_header:";
     e "    push rbx";
     e "    push r12";
@@ -66439,7 +66366,7 @@ sa_term_restore_set_active:
     e "    xor eax, eax";
     e "    ret";
   end;
-  if (declared "sa_http_client_sse_post" || declared "sa_http_client_sse_turn" || declared "sa_http_client_sse_turn_ex" || declared "sa_http_client_req_send" || declared "sa_http_fetch_bytes" || declared "sa_http_client_req_send_async" || declared "sa_http_client_new_v2" || declared "sa_http_client_req_new_v2" || declared "sa_http_client_req_add_header_v2" || declared "sa_http_client_req_set_body_v2" || declared "sa_http_client_req_set_timeout_v2" || declared "sa_http_client_req_set_max_response_bytes_v2" || declared "sa_http_client_req_send_v2" || declared "sa_http_client_req_send_async_v2" || declared "sa_http_client_async_poll_v2" || declared "sa_http_client_async_take_response_v2" || declared "sa_http_client_async_cancel_v2" || declared "sa_http_client_async_free_v2") && not (defined "sa_http_client_req_send") then begin
+  if (declared "sa_http_client_sse_post" || declared "sa_http_client_sse_turn" || declared "sa_http_client_sse_turn_ex" || declared "sa_http_client_req_send" || declared "sa_http_fetch_bytes" || declared "sa_http_client_req_send_async" || declared "sa_http_client_new_v2" || declared "sa_http_client_req_new_v2" || declared "sa_http_client_req_add_header_v2" || declared "sa_http_client_req_set_body_v2" || declared "sa_http_client_req_set_timeout_v2" || declared "sa_http_client_req_set_max_response_bytes_v2" || declared "sa_http_client_req_send_v2" || declared "sa_http_client_req_send_stream_v2" || declared "sa_http_client_req_send_async_v2" || declared "sa_http_client_async_poll_v2" || declared "sa_http_client_async_take_response_v2" || declared "sa_http_client_async_cancel_v2" || declared "sa_http_client_async_free_v2") && not (defined "sa_http_client_req_send") then begin
       (* retry wrapper mirroring interp http_do_request (sci
          httpRequestExec): up to 5 retries on 429/5xx and transport
          failure, backoff 1/2/4/8/16s, Retry-After honoured capped
@@ -66678,6 +66605,7 @@ sa_term_restore_set_active:
     e "    mov qword ptr [rsp+184], 0";
     e "    mov qword ptr [rsp+192], 0";
     e "    mov qword ptr [rsp+200], 0";
+      e "    mov qword ptr [rsp+248], 0";
     e "    mov rax, rdi";
     e "    dec rax";
     e "    and eax, 31";
@@ -67469,6 +67397,18 @@ sa_term_restore_set_active:
     e "    je .Lh_recv_done";
     e "    cmp qword ptr [rsp+48], 304";
     e "    je .Lh_recv_done";
+      (* segment AI: streaming send publishes the resp
+         as soon as the head is parsed and keeps the
+         socket open for resp_stream_read; raw and 1xx
+         responses decline and keep the buffered path *)
+    e "    cmp qword ptr [rsp+248], 0";
+      e "    jne .Lh_havehdr_normal";
+    e "    mov rax, [rsp]";
+      e "    lea r10, [rip + sa_hc_req_stream]";
+      e "    cmp qword ptr [r10+rax*8], 0";
+      e "    je .Lh_havehdr_normal";
+      e "    jmp .Lh_stream_publish";
+      e ".Lh_havehdr_normal:";
     e "    cmp qword ptr [rsp+64], 0";
     e "    jne .Lh_recv_checkchunked";
     e "    cmp qword ptr [rsp+56], -1";
@@ -67478,6 +67418,115 @@ sa_term_restore_set_active:
     e "    cmp rax, [rsp+56]";
     e "    jb .Lh_recv_more";
     e "    jmp .Lh_recv_done";
+      e ".Lh_stream_publish:";
+    e "    xor r8, r8";
+      e ".Lh_sp_scan:";
+    e "    cmp r8, [rsp+32]";
+      e "    jae .Lh_sp_decline";
+      e "    cmp byte ptr [r12+r8], 32";
+      e "    je .Lh_sp_found";
+    e "    inc r8";
+      e "    jmp .Lh_sp_scan";
+      e ".Lh_sp_found:";
+      e "    lea rsi, [r12+r8]";
+    e "    inc rsi";
+    e "    mov rcx, [rsp+32]";
+      e "    sub rcx, r8";
+    e "    call .Lh_atoi";
+    e "    mov [rsp+48], rax";
+      e "    cmp qword ptr [rsp+32], 5";
+      e "    jb .Lh_sp_decline";
+      e "    cmp dword ptr [r12], 0x50545448";
+      e "    jne .Lh_sp_decline";
+      e "    cmp byte ptr [r12+4], 47";
+      e "    jne .Lh_sp_decline";
+    e "    cmp qword ptr [rsp+48], 0";
+      e "    je .Lh_sp_decline";
+      e "    cmp qword ptr [rsp+48], 100";
+      e "    jb .Lh_sp_go";
+    e "    cmp qword ptr [rsp+48], 200";
+      e "    jb .Lh_sp_decline";
+      e ".Lh_sp_go:";
+    e "    mov rax, 1";
+    e "    lock xadd [rip + sa_hp_next], rax";
+    e "    inc rax";
+    e "    mov [rsp+160], rax";
+    e "    dec rax";
+    e "    and eax, 31";
+    e "    mov r8, rax";
+    e "    shl rax, 6";
+    e "    lea r10, [rip + sa_http_resps]";
+    e "    add rax, r10";
+    e "    mov rcx, [rsp+48]";
+    e "    mov [rax], rcx";
+    e "    mov rcx, r12";
+    e "    add rcx, [rsp+40]";
+    e "    mov [rax+8], rcx";
+    e "    mov qword ptr [rax+16], 0";
+    e "    mov [rax+24], r12";
+    e "    mov rcx, [rsp+40]";
+    e "    sub rcx, 4";
+    e "    mov [rax+32], rcx";
+    e "    mov qword ptr [rax+40], 0";
+    e "    mov qword ptr [rax+56], 1";
+    e "    lea r10, [rip + sa_hc_resp_mmapsz]";
+    e "    mov rdx, [rsp+224]";
+      e "    mov [r10+r8*8], rdx";
+      e "    lea r10, [rip + sa_hc_stream_fd]";
+    e "    mov rdx, [rsp+16]";
+      e "    mov [r10+r8*8], rdx";
+      e "    lea r10, [rip + sa_hc_stream_bufpos]";
+    e "    mov rdx, [rsp+40]";
+      e "    mov [r10+r8*8], rdx";
+      e "    lea r10, [rip + sa_hc_stream_buflen]";
+    e "    mov rdx, [rsp+32]";
+      e "    mov [r10+r8*8], rdx";
+      e "    lea r10, [rip + sa_hc_stream_bufcap]";
+      e "    mov rdx, [rsp+208]";
+      e "    mov [r10+r8*8], rdx";
+      e "    lea r10, [rip + sa_hc_stream_chunkrem]";
+      e "    mov qword ptr [r10+r8*8], 0";
+      e "    lea r10, [rip + sa_hc_stream_phase]";
+      e "    mov qword ptr [r10+r8*8], 0";
+      e "    lea r10, [rip + sa_hc_stream_clrem]";
+      e "    mov qword ptr [r10+r8*8], 0";
+      e "    mov rdx, 3";
+    e "    cmp qword ptr [rsp+56], -1";
+      e "    je .Lh_sp_state";
+    e "    mov rdx, 1";
+      e "    lea r10, [rip + sa_hc_stream_clrem]";
+    e "    mov rcx, [rsp+56]";
+      e "    mov [r10+r8*8], rcx";
+      e ".Lh_sp_state:";
+    e "    cmp qword ptr [rsp+64], 0";
+      e "    je .Lh_sp_nobody";
+      e "    mov rdx, 2";
+      e ".Lh_sp_nobody:";
+    e "    cmp qword ptr [rsp+136], 5";
+      e "    je .Lh_sp_done";
+    e "    cmp qword ptr [rsp+48], 204";
+      e "    je .Lh_sp_done";
+    e "    cmp qword ptr [rsp+48], 304";
+      e "    jne .Lh_sp_setstate";
+      e ".Lh_sp_done:";
+      e "    mov rdx, 4";
+      e ".Lh_sp_setstate:";
+      e "    lea r10, [rip + sa_hc_stream_state]";
+      e "    mov [r10+r8*8], rdx";
+    e "    mov rcx, [rsp+8]";
+    e "    mov rax, [rsp+160]";
+    e "    mov [rcx], rax";
+    e "    xor eax, eax";
+    e "    add rsp, 320";
+    e "    pop r15";
+    e "    pop r14";
+    e "    pop r13";
+    e "    pop r12";
+    e "    pop rbx";
+    e "    ret";
+      e ".Lh_sp_decline:";
+    e "    mov qword ptr [rsp+248], 1";
+      e "    jmp .Lh_havehdr_normal";
     e ".Lh_recv_eof:";
     e "    cmp qword ptr [rsp+40], -1";
     e "    je .Lh_send_failclose";
@@ -67568,7 +67617,7 @@ sa_term_restore_set_active:
     e "    je .Lh_recv_done";
     e "    jmp .Lh_send_badclose";
     e ".Lh_cc_trailerscan:";
-    e "    cmp r8, [rsp+32]";
+      e "    cmp r8, [rsp+32]";
     e "    jae .Lh_recv_more";
     e "    cmp byte ptr [r12+r8], 13";
     e "    je .Lh_cc_trailerline";
@@ -67693,7 +67742,7 @@ sa_term_restore_set_active:
     e "    add rax, 2";
     e "    add rax, r9";
     e "    add rax, 2";
-    e "    mov r8, rax";
+      e "    mov r8, rax";
     e "    add r15, r9";
     e "    jmp .Lh_dec_loop";
     e ".Lh_dec_done:";
@@ -67701,12 +67750,12 @@ sa_term_restore_set_active:
     e "    sub r14, r13";
     e "    jmp .Lh_body_store";
     e ".Lh_body_cl:";
-    e "    cmp qword ptr [rsp+56], -1";
+      e "    cmp qword ptr [rsp+56], -1";
     e "    je .Lh_body_store";
     e "    mov r14, [rsp+56]";
     e ".Lh_body_store:";
     e "    mov rax, 1";
-    e "    lock xadd [rip + sa_hp_next], rax";
+      e "    lock xadd [rip + sa_hp_next], rax";
     e "    inc rax";
     e "    mov [rsp+160], rax";
     e "    dec rax";
@@ -67722,7 +67771,7 @@ sa_term_restore_set_active:
     e "    mov [rax+8], rcx";
     e "    mov [rax+16], r14";
     e "    mov [rax+24], r12";
-    e "    mov rcx, [rsp+40]";
+      e "    mov rcx, [rsp+40]";
     e "    sub rcx, 4";
     e "    cmp qword ptr [rsp+184], 0";
     e "    je .Lh_body_headlen";
@@ -67743,12 +67792,17 @@ sa_term_restore_set_active:
     e "    dec rcx";
     e "    and ecx, 31";
     e "    lea r10, [rip + sa_hc_resp_mmapsz]";
-    e "    mov rdx, [rsp+224]";
+      e "    mov rdx, [rsp+224]";
     e "    mov [r10+rcx*8], rdx";
     e "    mov qword ptr [rax+56], 1";
-    e "    mov rcx, [rsp+8]";
+      e "    mov rcx, [rsp+160]";
+    e "    dec rcx";
+    e "    and ecx, 31";
+      e "    lea r10, [rip + sa_hc_stream_state]";
+    e "    mov qword ptr [r10+rcx*8], 0";
+      e "    mov rcx, [rsp+8]";
     e "    mov rax, [rsp+160]";
-    e "    mov [rcx], rax";
+      e "    mov [rcx], rax";
     e "    mov rdi, [rsp+16]";
     e "    cmp rdi, 0";
     e "    jl .Lh_send_ok0";
@@ -67852,7 +67906,7 @@ sa_term_restore_set_active:
     e "    pop rbx";
     e "    ret";
   end;
-  if (declared "sa_http_client_sse_post" || declared "sa_http_client_sse_turn" || declared "sa_http_client_sse_turn_ex" || declared "sa_http_client_resp_status" || declared "sa_http_client_resp_body_ptr" || declared "sa_http_client_resp_body_len" || declared "sa_http_client_resp_free" || declared "sa_http_client_resp_get_header" || declared "sa_http_client_resp_header_count" || declared "sa_http_client_resp_header_at" || declared "sa_http_client_resp_body_slice" || declared "sa_http_client_resp_body_reader" || declared "sa_http_client_resp_read_chunk" || declared "sa_http_client_body_reader_free") && not (defined "sa_http_client_resp_status") && not (defined "sa_http_client_resp_body_ptr") && not (defined "sa_http_client_resp_body_len") && not (defined "sa_http_client_resp_free") && not (defined "sa_http_client_resp_get_header") && not (defined "sa_http_client_resp_header_count") && not (defined "sa_http_client_resp_header_at") && not (defined "sa_http_client_resp_body_slice") && not (defined "sa_http_client_resp_body_reader") && not (defined "sa_http_client_resp_read_chunk") && not (defined "sa_http_client_body_reader_free") then begin
+  if (declared "sa_http_client_sse_post" || declared "sa_http_client_sse_turn" || declared "sa_http_client_sse_turn_ex" || declared "sa_http_client_resp_status" || declared "sa_http_client_resp_body_ptr" || declared "sa_http_client_resp_body_len" || declared "sa_http_client_resp_free" || declared "sa_http_client_resp_get_header" || declared "sa_http_client_resp_header_count" || declared "sa_http_client_resp_header_at" || declared "sa_http_client_resp_body_slice" || declared "sa_http_client_resp_body_reader" || declared "sa_http_client_resp_read_chunk" || declared "sa_http_client_body_reader_free" || declared "sa_http_client_resp_stream_read_v2" || declared "sa_http_client_resp_is_stream_v2") && not (defined "sa_http_client_resp_status") && not (defined "sa_http_client_resp_body_ptr") && not (defined "sa_http_client_resp_body_len") && not (defined "sa_http_client_resp_free") && not (defined "sa_http_client_resp_get_header") && not (defined "sa_http_client_resp_header_count") && not (defined "sa_http_client_resp_header_at") && not (defined "sa_http_client_resp_body_slice") && not (defined "sa_http_client_resp_body_reader") && not (defined "sa_http_client_resp_read_chunk") && not (defined "sa_http_client_body_reader_free") then begin
     e "sa_http_client_resp_status:";
     e "    mov rcx, rdi";
     e "    dec rcx";
@@ -67882,6 +67936,412 @@ sa_term_restore_set_active:
     e "    je .Lh_rs_zero";
     e "    mov rax, [rdx+40]";
     e "    ret";
+      e "sa_http_client_resp_is_stream_v2:";
+    e "    mov rcx, rdi";
+    e "    dec rcx";
+    e "    and ecx, 31";
+      e "    lea r10, [rip + sa_hc_stream_state]";
+    e "    cmp qword ptr [r10+rcx*8], 0";
+      e "    je .Lh_sis_zero";
+    e "    mov eax, 1";
+    e "    ret";
+      e ".Lh_sis_zero:";
+    e "    xor eax, eax";
+    e "    ret";
+      e "sa_http_client_resp_stream_read_v2:";
+    e "    push rbx";
+    e "    push r12";
+    e "    push r13";
+    e "    push r14";
+    e "    push r15";
+    e "    sub rsp, 48";
+    e "    mov r12, rsi";
+    e "    mov r13, rdx";
+    e "    mov r14, rcx";
+    e "    mov rcx, rdi";
+    e "    dec rcx";
+    e "    and ecx, 31";
+    e "    mov rbx, rcx";
+    e "    shl rcx, 6";
+    e "    lea rdx, [rip + sa_http_resps]";
+    e "    add rdx, rcx";
+    e "    mov qword ptr [rsp], rdx";
+    e "    test r14, r14";
+      e "    jz .Lh_sr_invalid";
+      e "    mov qword ptr [r14], 0";
+    e "    cmp qword ptr [rdx+56], 0";
+      e "    je .Lh_sr_invalid";
+    e "    test r12, r12";
+      e "    jz .Lh_sr_invalid";
+      e "    mov rax, qword ptr [rdx+24]";
+    e "    mov qword ptr [rsp+8], rax";
+    e "    xor r15, r15";
+      e "    lea r10, [rip + sa_hc_stream_state]";
+      e "    mov rax, qword ptr [r10+rbx*8]";
+    e "    test rax, rax";
+      e "    jz .Lh_sr_invalid";
+      e "    cmp rax, 4";
+      e "    je .Lh_sr_ret0";
+    e "    cmp rax, 5";
+      e "    je .Lh_sr_ret1";
+    e "    cmp rax, 6";
+      e "    je .Lh_sr_ret2";
+    e "    cmp rax, 1";
+      e "    je .Lh_sr_cl";
+    e "    cmp rax, 2";
+      e "    je .Lh_sr_chunked";
+      e ".Lh_sr_close:";
+      e "    lea r10, [rip + sa_hc_stream_buflen]";
+      e "    mov rax, qword ptr [r10+rbx*8]";
+      e "    lea r10, [rip + sa_hc_stream_bufpos]";
+      e "    sub rax, qword ptr [r10+rbx*8]";
+    e "    test rax, rax";
+      e "    jz .Lh_sr_close_fill";
+    e "    mov r8, r13";
+      e "    sub r8, r15";
+      e "    cmp rax, r8";
+      e "    jae .Lh_sr_close_copy";
+      e "    mov r8, rax";
+      e ".Lh_sr_close_copy:";
+      e "    lea r10, [rip + sa_hc_stream_bufpos]";
+    e "    mov rsi, qword ptr [rsp+8]";
+      e "    add rsi, qword ptr [r10+rbx*8]";
+      e "    lea rdi, [r12+r15]";
+    e "    mov rcx, r8";
+    e "    cld";
+    e "    rep movsb";
+      e "    lea r10, [rip + sa_hc_stream_bufpos]";
+      e "    add qword ptr [r10+rbx*8], r8";
+      e "    add r15, r8";
+    e "    cmp r15, r13";
+      e "    jae .Lh_sr_ret0";
+      e ".Lh_sr_close_fill:";
+      e "    call .Lh_sr_fill";
+      e "    cmp rax, 1";
+      e "    je .Lh_sr_close";
+    e "    test rax, rax";
+      e "    jnz .Lh_sr_setio";
+      e "    lea r10, [rip + sa_hc_stream_state]";
+      e "    mov qword ptr [r10+rbx*8], 4";
+      e "    jmp .Lh_sr_ret0";
+      e ".Lh_sr_cl:";
+      e "    lea r10, [rip + sa_hc_stream_clrem]";
+      e "    cmp qword ptr [r10+rbx*8], 0";
+      e "    je .Lh_sr_cldone";
+      e "    lea r10, [rip + sa_hc_stream_buflen]";
+      e "    mov rax, qword ptr [r10+rbx*8]";
+      e "    lea r10, [rip + sa_hc_stream_bufpos]";
+      e "    sub rax, qword ptr [r10+rbx*8]";
+    e "    test rax, rax";
+      e "    jz .Lh_sr_cl_fill";
+      e "    mov r8, r13";
+      e "    sub r8, r15";
+      e "    cmp rax, r8";
+      e "    jae .Lh_sr_cl_min";
+    e "    mov r8, rax";
+      e ".Lh_sr_cl_min:";
+      e "    lea r10, [rip + sa_hc_stream_clrem]";
+      e "    cmp qword ptr [r10+rbx*8], r8";
+      e "    jae .Lh_sr_cl_copy";
+      e "    mov r8, qword ptr [r10+rbx*8]";
+      e ".Lh_sr_cl_copy:";
+      e "    lea r10, [rip + sa_hc_stream_bufpos]";
+    e "    mov rsi, qword ptr [rsp+8]";
+      e "    add rsi, qword ptr [r10+rbx*8]";
+      e "    lea rdi, [r12+r15]";
+    e "    mov rcx, r8";
+    e "    cld";
+    e "    rep movsb";
+      e "    lea r10, [rip + sa_hc_stream_bufpos]";
+      e "    add qword ptr [r10+rbx*8], r8";
+      e "    lea r10, [rip + sa_hc_stream_clrem]";
+      e "    sub qword ptr [r10+rbx*8], r8";
+      e "    add r15, r8";
+      e "    lea r10, [rip + sa_hc_stream_clrem]";
+      e "    cmp qword ptr [r10+rbx*8], 0";
+      e "    je .Lh_sr_cldone";
+    e "    cmp r15, r13";
+      e "    jae .Lh_sr_ret0";
+      e "    jmp .Lh_sr_cl";
+      e ".Lh_sr_cl_fill:";
+      e "    call .Lh_sr_fill";
+      e "    cmp rax, 1";
+      e "    je .Lh_sr_cl";
+    e "    test rax, rax";
+      e "    jnz .Lh_sr_setio";
+      e "    lea r10, [rip + sa_hc_stream_state]";
+      e "    mov qword ptr [r10+rbx*8], 5";
+      e "    jmp .Lh_sr_ret1";
+      e ".Lh_sr_cldone:";
+      e "    lea r10, [rip + sa_hc_stream_state]";
+      e "    mov qword ptr [r10+rbx*8], 4";
+      e "    jmp .Lh_sr_ret0";
+      e ".Lh_sr_chunked:";
+      e "    lea r10, [rip + sa_hc_stream_phase]";
+      e "    mov rax, qword ptr [r10+rbx*8]";
+      e "    cmp rax, 1";
+      e "    je .Lh_sr_cdata";
+    e "    cmp rax, 2";
+      e "    je .Lh_sr_ccrlf";
+      e ".Lh_sr_csize:";
+      e "    lea r10, [rip + sa_hc_stream_bufpos]";
+      e "    mov r8, qword ptr [r10+rbx*8]";
+      e "    lea r10, [rip + sa_hc_stream_buflen]";
+      e "    mov r9, qword ptr [r10+rbx*8]";
+      e ".Lh_sr_cscan:";
+      (* segment AI fix: the 8192 guard bounds the
+         size line itself, not the buffered remainder
+         (a fill can legitimately buffer a whole
+         64KB chunk behind its size line) *)
+    e "    mov rax, r8";
+      e "    lea r10, [rip + sa_hc_stream_bufpos]";
+      e "    sub rax, qword ptr [r10+rbx*8]";
+      e "    cmp rax, 8192";
+      e "    ja .Lh_sr_malformed";
+      e "    cmp r8, r9";
+      e "    jae .Lh_sr_csize_fill";
+    e "    mov rax, qword ptr [rsp+8]";
+      e "    cmp byte ptr [rax+r8], 13";
+      e "    je .Lh_sr_cfound";
+    e "    inc r8";
+      e "    jmp .Lh_sr_cscan";
+      e ".Lh_sr_cfound:";
+      e "    lea rax, [r8+1]";
+    e "    cmp rax, r9";
+      e "    jae .Lh_sr_csize_fill";
+    e "    mov rax, qword ptr [rsp+8]";
+      e "    cmp byte ptr [rax+r8+1], 10";
+      e "    jne .Lh_sr_malformed";
+      e "    lea r10, [rip + sa_hc_stream_bufpos]";
+      e "    mov r10, qword ptr [r10+rbx*8]";
+    e "    xor r9, r9";
+    e "    xor ecx, ecx";
+      e ".Lh_sr_chex:";
+    e "    cmp r10, r8";
+      e "    jae .Lh_sr_cparsed";
+    e "    mov rax, qword ptr [rsp+8]";
+      e "    movzx eax, byte ptr [rax+r10]";
+    e "    cmp al, 59";
+      e "    je .Lh_sr_cparsed";
+      e "    cmp al, 48";
+      e "    jb .Lh_sr_malformed";
+      e "    cmp al, 57";
+      e "    jbe .Lh_sr_cdigit";
+      e "    cmp al, 97";
+      e "    jb .Lh_sr_cupchk";
+      e "    cmp al, 102";
+      e "    ja .Lh_sr_malformed";
+    e "    sub eax, 87";
+      e "    jmp .Lh_sr_cacc";
+      e ".Lh_sr_cupchk:";
+      e "    cmp al, 65";
+      e "    jb .Lh_sr_malformed";
+      e "    cmp al, 70";
+      e "    ja .Lh_sr_malformed";
+    e "    sub eax, 55";
+      e "    jmp .Lh_sr_cacc";
+      e ".Lh_sr_cdigit:";
+    e "    sub eax, 48";
+      e ".Lh_sr_cacc:";
+      e "    imul r9, r9, 16";
+      e "    add r9, rax";
+    e "    inc ecx";
+    e "    inc r10";
+      e "    jmp .Lh_sr_chex";
+      e ".Lh_sr_cparsed:";
+    e "    test ecx, ecx";
+      e "    jz .Lh_sr_malformed";
+      e "    lea rax, [r8+2]";
+      e "    lea r10, [rip + sa_hc_stream_bufpos]";
+      e "    mov qword ptr [r10+rbx*8], rax";
+    e "    test r9, r9";
+      e "    jz .Lh_sr_cldone";
+      e "    lea r10, [rip + sa_hc_stream_chunkrem]";
+      e "    mov qword ptr [r10+rbx*8], r9";
+      e "    lea r10, [rip + sa_hc_stream_phase]";
+      e "    mov qword ptr [r10+rbx*8], 1";
+      e "    jmp .Lh_sr_cdata";
+      e ".Lh_sr_csize_fill:";
+      e "    call .Lh_sr_fill";
+      e "    cmp rax, 1";
+      e "    je .Lh_sr_csize";
+    e "    test rax, rax";
+      e "    jnz .Lh_sr_setio";
+      e "    lea r10, [rip + sa_hc_stream_state]";
+      e "    mov qword ptr [r10+rbx*8], 5";
+      e "    jmp .Lh_sr_ret1";
+      e ".Lh_sr_cdata:";
+      e "    lea r10, [rip + sa_hc_stream_chunkrem]";
+      e "    cmp qword ptr [r10+rbx*8], 0";
+      e "    je .Lh_sr_cdata_done";
+      e "    lea r10, [rip + sa_hc_stream_buflen]";
+      e "    mov rax, qword ptr [r10+rbx*8]";
+      e "    lea r10, [rip + sa_hc_stream_bufpos]";
+      e "    sub rax, qword ptr [r10+rbx*8]";
+    e "    test rax, rax";
+      e "    jz .Lh_sr_cdata_fill";
+    e "    mov r8, r13";
+      e "    sub r8, r15";
+    e "    cmp rax, r8";
+      e "    jae .Lh_sr_cdata_min";
+    e "    mov r8, rax";
+      e ".Lh_sr_cdata_min:";
+      e "    lea r10, [rip + sa_hc_stream_chunkrem]";
+      e "    cmp qword ptr [r10+rbx*8], r8";
+      e "    jae .Lh_sr_cdata_copy";
+      e "    mov r8, qword ptr [r10+rbx*8]";
+      e ".Lh_sr_cdata_copy:";
+      e "    lea r10, [rip + sa_hc_stream_bufpos]";
+    e "    mov rsi, qword ptr [rsp+8]";
+      e "    add rsi, qword ptr [r10+rbx*8]";
+      e "    lea rdi, [r12+r15]";
+      e "    mov rcx, r8";
+    e "    cld";
+    e "    rep movsb";
+      e "    lea r10, [rip + sa_hc_stream_bufpos]";
+      e "    add qword ptr [r10+rbx*8], r8";
+      e "    lea r10, [rip + sa_hc_stream_chunkrem]";
+      e "    sub qword ptr [r10+rbx*8], r8";
+      e "    add r15, r8";
+      e "    lea r10, [rip + sa_hc_stream_chunkrem]";
+      e "    cmp qword ptr [r10+rbx*8], 0";
+      e "    je .Lh_sr_cdata_done";
+    e "    cmp r15, r13";
+      e "    jae .Lh_sr_ret0";
+      e "    jmp .Lh_sr_cdata";
+      e ".Lh_sr_cdata_done:";
+      e "    lea r10, [rip + sa_hc_stream_phase]";
+      e "    mov qword ptr [r10+rbx*8], 2";
+    e "    cmp r15, r13";
+      e "    jae .Lh_sr_ret0";
+      e "    jmp .Lh_sr_ccrlf";
+      e ".Lh_sr_cdata_fill:";
+      e "    call .Lh_sr_fill";
+      e "    cmp rax, 1";
+      e "    je .Lh_sr_cdata";
+    e "    test rax, rax";
+      e "    jnz .Lh_sr_setio";
+      e "    lea r10, [rip + sa_hc_stream_state]";
+      e "    mov qword ptr [r10+rbx*8], 5";
+      e "    jmp .Lh_sr_ret1";
+      e ".Lh_sr_ccrlf:";
+      e "    lea r10, [rip + sa_hc_stream_buflen]";
+      e "    mov rax, qword ptr [r10+rbx*8]";
+      e "    lea r10, [rip + sa_hc_stream_bufpos]";
+      e "    mov r8, qword ptr [r10+rbx*8]";
+    e "    sub rax, r8";
+    e "    test rax, rax";
+      e "    jz .Lh_sr_ccrlf_fill";
+    e "    mov rcx, qword ptr [rsp+8]";
+      e "    cmp byte ptr [rcx+r8], 10";
+      e "    je .Lh_sr_ccrlf_lf";
+      e "    cmp byte ptr [rcx+r8], 13";
+      e "    jne .Lh_sr_malformed";
+    e "    cmp rax, 2";
+      e "    jb .Lh_sr_ccrlf_fill";
+      e "    cmp byte ptr [rcx+r8+1], 10";
+      e "    jne .Lh_sr_malformed";
+      e "    lea r10, [rip + sa_hc_stream_bufpos]";
+      e "    add qword ptr [r10+rbx*8], 2";
+      e "    jmp .Lh_sr_ccrlf_done";
+      e ".Lh_sr_ccrlf_lf:";
+      e "    lea r10, [rip + sa_hc_stream_bufpos]";
+      e "    inc qword ptr [r10+rbx*8]";
+      e ".Lh_sr_ccrlf_done:";
+      e "    lea r10, [rip + sa_hc_stream_phase]";
+      e "    mov qword ptr [r10+rbx*8], 0";
+    e "    cmp r15, r13";
+      e "    jae .Lh_sr_ret0";
+      e "    jmp .Lh_sr_csize";
+      e ".Lh_sr_ccrlf_fill:";
+      e "    call .Lh_sr_fill";
+    e "    cmp rax, 1";
+      e "    je .Lh_sr_ccrlf";
+    e "    test rax, rax";
+      e "    jnz .Lh_sr_setio";
+      e "    lea r10, [rip + sa_hc_stream_state]";
+      e "    mov qword ptr [r10+rbx*8], 5";
+      e "    jmp .Lh_sr_ret1";
+      e ".Lh_sr_malformed:";
+      e "    lea r10, [rip + sa_hc_stream_state]";
+      e "    mov qword ptr [r10+rbx*8], 5";
+      e "    jmp .Lh_sr_ret1";
+      e ".Lh_sr_setio:";
+      e "    lea r10, [rip + sa_hc_stream_state]";
+      e "    mov qword ptr [r10+rbx*8], 6";
+      e "    jmp .Lh_sr_ret2";
+      e ".Lh_sr_ret0:";
+      e "    mov qword ptr [r14], r15";
+    e "    xor eax, eax";
+      e "    jmp .Lh_sr_out";
+      e ".Lh_sr_ret1:";
+      e "    mov qword ptr [r14], r15";
+    e "    mov eax, 1";
+      e "    jmp .Lh_sr_out";
+      e ".Lh_sr_ret2:";
+      e "    mov qword ptr [r14], r15";
+    e "    mov eax, 2";
+      e "    jmp .Lh_sr_out";
+      e ".Lh_sr_invalid:";
+    e "    mov eax, 3";
+      e ".Lh_sr_out:";
+    e "    add rsp, 48";
+    e "    pop r15";
+    e "    pop r14";
+    e "    pop r13";
+    e "    pop r12";
+    e "    pop rbx";
+    e "    ret";
+      e ".Lh_sr_fill:";
+      e "    lea r10, [rip + sa_hc_stream_bufpos]";
+      e "    mov rax, qword ptr [r10+rbx*8]";
+    e "    test rax, rax";
+      e "    jz .Lh_srf_recv";
+      e "    lea r10, [rip + sa_hc_stream_buflen]";
+      e "    mov rcx, qword ptr [r10+rbx*8]";
+    e "    sub rcx, rax";
+    e "    mov rsi, qword ptr [rsp+16]";
+    e "    add rsi, rax";
+    e "    mov rdi, qword ptr [rsp+16]";
+    e "    cld";
+    e "    rep movsb";
+      e "    lea r10, [rip + sa_hc_stream_buflen]";
+      e "    sub qword ptr [r10+rbx*8], rax";
+      e "    lea r10, [rip + sa_hc_stream_bufpos]";
+      e "    mov qword ptr [r10+rbx*8], 0";
+      e ".Lh_srf_recv:";
+      e "    lea r10, [rip + sa_hc_stream_fd]";
+      e "    mov rdi, qword ptr [r10+rbx*8]";
+      e "    lea r10, [rip + sa_hc_stream_buflen]";
+      e "    mov rax, qword ptr [r10+rbx*8]";
+    e "    mov rsi, qword ptr [rsp+16]";
+    e "    add rsi, rax";
+      e "    lea r10, [rip + sa_hc_stream_bufcap]";
+      e "    mov rdx, qword ptr [r10+rbx*8]";
+    e "    sub rdx, rax";
+    e "    test rdx, rdx";
+      e "    jle .Lh_srf_err";
+    e "    xor r10d, r10d";
+    e "    xor r8d, r8d";
+    e "    xor r9d, r9d";
+    e "    mov eax, 45";
+    e "    syscall";
+    e "    cmp rax, -4";
+      e "    je .Lh_srf_recv";
+    e "    test rax, rax";
+      e "    jg .Lh_srf_got";
+      e "    jz .Lh_srf_eof";
+      e ".Lh_srf_err:";
+    e "    mov rax, -1";
+    e "    ret";
+      e ".Lh_srf_eof:";
+    e "    xor eax, eax";
+    e "    ret";
+      e ".Lh_srf_got:";
+      e "    lea r10, [rip + sa_hc_stream_buflen]";
+      e "    add qword ptr [r10+rbx*8], rax";
+    e "    mov eax, 1";
+    e "    ret";
     e "sa_http_client_resp_body_ptr:";
     e "    mov rcx, rdi";
     e "    dec rcx";
@@ -67903,7 +68363,26 @@ sa_term_restore_set_active:
     e "    mov rax, [rdx+16]";
     e "    ret";
     e "sa_http_client_resp_free:";
+      (* segment AI: a streaming resp owns its socket
+         until freed *)
+    e "    mov r9, rdi";
     e "    mov rcx, rdi";
+    e "    dec rcx";
+    e "    and ecx, 31";
+    e "    mov r8, rcx";
+      e "    lea r10, [rip + sa_hc_stream_state]";
+      e "    cmp qword ptr [r10+r8*8], 0";
+      e "    je .Lh_crf_nostream";
+      e "    mov qword ptr [r10+r8*8], 0";
+      e "    lea r10, [rip + sa_hc_stream_fd]";
+      e "    mov rdi, [r10+r8*8]";
+      e "    mov qword ptr [r10+r8*8], -1";
+    e "    cmp rdi, 0";
+      e "    jl .Lh_crf_nostream";
+    e "    mov eax, 3";
+    e "    syscall";
+      e ".Lh_crf_nostream:";
+      e "    mov rcx, r9";
     e "    dec rcx";
     e "    and ecx, 31";
     e "    mov rax, rcx";
@@ -67912,8 +68391,8 @@ sa_term_restore_set_active:
     e "    add rdx, rax";
     (* segment AH: mmap-grown resp buffers release
     with munmap, heap buffers with heap_free *)
-    e "    lea r10, [rip + sa_hc_resp_mmapsz]";
-    e "    cmp qword ptr [r10+rcx*8], 0";
+      e "    lea r10, [rip + sa_hc_resp_mmapsz]";
+      e "    cmp qword ptr [r10+rcx*8], 0";
     e "    jne .Lh_crf_munmap";
     e "    mov rdi, [rdx+24]";
     e "    call .Lsa_heap_free";
@@ -67921,7 +68400,7 @@ sa_term_restore_set_active:
     e ".Lh_crf_munmap:";
     e "    mov rdi, [rdx+24]";
     e "    mov rsi, [r10+rcx*8]";
-    e "    mov qword ptr [r10+rcx*8], 0";
+      e "    mov qword ptr [r10+rcx*8], 0";
     e "    mov eax, 11";
     e "    syscall";
     e ".Lh_crf_done:";
@@ -68054,7 +68533,7 @@ sa_term_restore_set_active:
     e "    mov rax, [rax]";
     e "    mov rax, rax";
     e "    shl rax, 6";
-    e "    lea r10, [rip + sa_http_resps]";
+      e "    lea r10, [rip + sa_http_resps]";
     e "    add rax, r10";
     e "    mov [rsp+8], rax";
     e "    mov rbx, [rsp]";
@@ -68194,7 +68673,7 @@ sa_term_restore_set_active:
     e ".Lh_ha_vtrimr:";
     e "    cmp r8, r11";
     e "    jbe .Lh_ha_value_done";
-    e "    mov rax, r8";
+      e "    mov rax, r8";
     e "    dec rax";
     e "    movzx eax, byte ptr [rbx+rax]";
     e "    cmp al, 32";
@@ -68853,19 +69332,19 @@ sa_term_restore_set_active:
     e "    call .Lst_append";
     e "    jmp .Lst_cu_ret";
     e ".Lst_cu_instr:";
-    e "    test r9, r9";
+      e "    test r9, r9";
     e "    jnz .Lst_cu_esc_done";
     e "    cmp al, 92";
     e "    je .Lst_cu_esc_set";
     e "    cmp al, 34";
     e "    jne .Lst_cu_scan_next";
-    e "    xor r8, r8";
+      e "    xor r8, r8";
     e "    jmp .Lst_cu_scan_next";
     e ".Lst_cu_esc_set:";
     e "    mov r9d, 1";
     e "    jmp .Lst_cu_scan_next";
     e ".Lst_cu_esc_done:";
-    e "    xor r9, r9";
+      e "    xor r9, r9";
     e ".Lst_cu_scan_next:";
     e "    inc rcx";
     e "    jmp .Lst_cu_scan";
@@ -69863,7 +70342,7 @@ sa_term_restore_set_active:
     e "sa_st_call_post:";
     e "    .ascii \"\\\"}\"";
   end;
-  if (declared "sa_http_client_req_send_async" || declared "sa_http_client_async_poll" || declared "sa_http_client_async_take_response" || declared "sa_http_client_async_free" || declared "sa_http_client_req_send_async_v2" || declared "sa_http_client_async_poll_v2" || declared "sa_http_client_async_take_response_v2" || declared "sa_http_client_async_cancel_v2" || declared "sa_http_client_async_free_v2" || declared "sa_http_client_new_v2" || declared "sa_http_client_req_new_v2" || declared "sa_http_client_req_add_header_v2" || declared "sa_http_client_req_set_body_v2" || declared "sa_http_client_req_set_timeout_v2" || declared "sa_http_client_req_set_max_response_bytes_v2" || declared "sa_http_client_req_send_v2") && not (defined "sa_http_client_req_send_async") && not (defined "sa_http_client_async_poll") && not (defined "sa_http_client_async_take_response") && not (defined "sa_http_client_async_free") then begin
+  if (declared "sa_http_client_req_send_async" || declared "sa_http_client_async_poll" || declared "sa_http_client_async_take_response" || declared "sa_http_client_async_free" || declared "sa_http_client_req_send_async_v2" || declared "sa_http_client_async_poll_v2" || declared "sa_http_client_async_take_response_v2" || declared "sa_http_client_async_cancel_v2" || declared "sa_http_client_async_free_v2" || declared "sa_http_client_new_v2" || declared "sa_http_client_req_new_v2" || declared "sa_http_client_req_add_header_v2" || declared "sa_http_client_req_set_body_v2" || declared "sa_http_client_req_set_timeout_v2" || declared "sa_http_client_req_set_max_response_bytes_v2" || declared "sa_http_client_req_send_v2" || declared "sa_http_client_req_send_stream_v2") && not (defined "sa_http_client_req_send_async") && not (defined "sa_http_client_async_poll") && not (defined "sa_http_client_async_take_response") && not (defined "sa_http_client_async_free") then begin
     e "sa_http_client_req_send_async:";
     e "    push rbx";
     e "    push r12";
@@ -70061,7 +70540,7 @@ sa_term_restore_set_active:
     e "    cld";
     e "    rep movsb";
     e "    mov rbx, rdi";
-    e "    cmp qword ptr [rsp+48], 0";
+      e "    cmp qword ptr [rsp+48], 0";
     e "    jne .Lh_jn_preserve";
     e "    cmp qword ptr [rsp+40], 0";
     e "    je .Lh_jn_addslash";
@@ -70836,17 +71315,17 @@ sa_term_restore_set_active:
     e "    jb .Lws_c_v6_up";
     e "    cmp eax, 102";
     e "    ja .Lws_c_fc2";
-    e "    sub eax, 87";
+      e "    sub eax, 87";
     e "    jmp .Lws_c_v6_acc";
     e ".Lws_c_v6_up:";
     e "    cmp eax, 65";
     e "    jb .Lws_c_fc2";
     e "    cmp eax, 70";
     e "    ja .Lws_c_fc2";
-    e "    sub eax, 55";
+      e "    sub eax, 55";
     e "    jmp .Lws_c_v6_acc";
     e ".Lws_c_v6_dig:";
-    e "    sub eax, 48";
+      e "    sub eax, 48";
     e ".Lws_c_v6_acc:";
     e "    shl edx, 4";
     e "    add edx, eax";
@@ -71364,10 +71843,10 @@ sa_term_restore_set_active:
     e "    ja .Lws_fci_miss";
     e "    xor r10d, r10d";
     e ".Lws_fci_inner:";
-    e "    cmp r10, r8";
+      e "    cmp r10, r8";
     e "    jae .Lws_fci_hit";
     e "    mov rax, r9";
-    e "    add rax, r10";
+      e "    add rax, r10";
     e "    movzx eax, byte ptr [rsi+rax]";
     e "    cmp eax, 65";
     e "    jb .Lws_fci_cmp";
@@ -71377,7 +71856,7 @@ sa_term_restore_set_active:
     e ".Lws_fci_cmp:";
     e "    cmp al, byte ptr [rdx+r10]";
     e "    jne .Lws_fci_next";
-    e "    inc r10";
+      e "    inc r10";
     e "    jmp .Lws_fci_inner";
     e ".Lws_fci_next:";
     e "    inc r9";
@@ -71443,7 +71922,7 @@ sa_term_restore_set_active:
     e "    jmp .Lws2c_ct_scan";
     e ".Lws2c_ct_cmp:";
     e "    mov rax, rcx";
-    e "    sub rax, r8";
+      e "    sub rax, r8";
     e "    cmp rax, 7";
     e "    jne .Lws2c_ct_skip";
     e "    lea rdx, [rip + sa_sws_upgrade_name]";
@@ -71549,7 +72028,7 @@ sa_term_restore_set_active:
     e "    jmp .Lws_fh_ntrim3";
     e ".Lws_fh_nlen:";
     e "    mov rcx, rdx";
-    e "    sub rcx, rax";
+      e "    sub rcx, rax";
     e "    cmp rcx, r14";
     e "    jne .Lws_fh_next";
     e "    lea rdi, [rbx+rax]";
@@ -71578,7 +72057,7 @@ sa_term_restore_set_active:
     e "    dec rdx";
     e "    jmp .Lws_fh_vtrim3";
     e ".Lws_fh_found:";
-    e "    sub rdx, rax";
+      e "    sub rdx, rax";
     e "    lea rax, [rbx+rax]";
     e "    jmp .Lws_fh_out";
     e ".Lws_fh_next:";
@@ -71784,7 +72263,7 @@ sa_term_restore_set_active:
     e "    mov qword ptr [rsp+80], r13";
     e "    mov rax, qword ptr [rsp+56]";
     e "    add qword ptr [rsp+88], rax";
-    e "    cmp qword ptr [rsp+64], 0";
+      e "    cmp qword ptr [rsp+64], 0";
     e "    je .Lws_r_loop";
     e "    mov rax, qword ptr [rsp+64]";
     e "    mov qword ptr [rsp+40], rax";
@@ -71864,7 +72343,7 @@ sa_term_restore_set_active:
     e "    mov rdi, qword ptr [rax+40]";
     e "    call sa_std_tls_client_close";
     e "    pop rax";
-    e "    mov qword ptr [rax+40], 0";
+      e "    mov qword ptr [rax+40], 0";
     e "    xor eax, eax";
     e "    ret";
     e ".Lws_f_fd:";
@@ -71921,7 +72400,7 @@ sa_term_restore_set_active:
     e "sa_sws_101post:";
     e "    .ascii \"\\r\\n\\r\\n\"";
   end;
-  if (declared "sa_http_client_new_v2" || declared "sa_http_client_req_new_v2" || declared "sa_http_client_req_add_header_v2" || declared "sa_http_client_req_set_body_v2" || declared "sa_http_client_req_set_timeout_v2" || declared "sa_http_client_req_set_max_response_bytes_v2" || declared "sa_http_client_req_send_v2" || declared "sa_http_client_req_send_async_v2" || declared "sa_http_client_async_poll_v2" || declared "sa_http_client_async_take_response_v2" || declared "sa_http_client_async_cancel_v2" || declared "sa_http_client_async_free_v2") && not (defined "sa_http_client_new_v2") && not (defined "sa_http_client_req_new_v2") then begin
+  if (declared "sa_http_client_new_v2" || declared "sa_http_client_req_new_v2" || declared "sa_http_client_req_add_header_v2" || declared "sa_http_client_req_set_body_v2" || declared "sa_http_client_req_set_timeout_v2" || declared "sa_http_client_req_set_max_response_bytes_v2" || declared "sa_http_client_req_send_v2" || declared "sa_http_client_req_send_stream_v2" || declared "sa_http_client_req_send_async_v2" || declared "sa_http_client_async_poll_v2" || declared "sa_http_client_async_take_response_v2" || declared "sa_http_client_async_cancel_v2" || declared "sa_http_client_async_free_v2") && not (defined "sa_http_client_new_v2") && not (defined "sa_http_client_req_new_v2") then begin
     e "sa_http_client_new_v2:";
     e "    test rcx, rcx";
     e "    jz .Lh_v2_invalid";
@@ -72169,6 +72648,73 @@ sa_term_restore_set_active:
     e "    pop r12";
     e "    pop rbx";
     e "    ret";
+      e "sa_http_client_req_send_stream_v2:";
+    e "    push rbx";
+    e "    push r12";
+    e "    push r13";
+    e "    test rsi, rsi";
+      e "    jz .Lh_v2st_invalid";
+    e "    mov qword ptr [rsi], 0";
+    e "    mov rbx, rdi";
+    e "    mov r12, rsi";
+    e "    mov rcx, rdi";
+    e "    dec rcx";
+    e "    and ecx, 31";
+      e "    lea rax, [rip + sa_hc_req_stream]";
+    e "    mov qword ptr [rax+rcx*8], 1";
+    e "    mov rdi, rbx";
+    e "    mov rsi, r12";
+      e "    call .Lh_req_send_once";
+    e "    mov r13d, eax";
+    e "    mov rcx, rbx";
+    e "    dec rcx";
+    e "    and ecx, 31";
+      e "    lea rax, [rip + sa_hc_req_stream]";
+      e "    mov qword ptr [rax+rcx*8], 0";
+      e "    test r13d, r13d";
+      e "    jnz .Lh_v2st_io";
+    e "    mov rcx, qword ptr [r12]";
+    e "    dec rcx";
+    e "    and ecx, 31";
+      e "    lea rax, [rip + sa_hc_stream_state]";
+    e "    cmp qword ptr [rax+rcx*8], 0";
+      e "    jne .Lh_v2st_ok";
+    e "    mov rcx, rbx";
+    e "    dec rcx";
+    e "    and ecx, 31";
+    e "    lea rax, [rip + sa_hrq_max]";
+    e "    mov rax, qword ptr [rax+rcx*8]";
+    e "    test rax, rax";
+      e "    jz .Lh_v2st_ok";
+      e "    mov rcx, qword ptr [r12]";
+    e "    dec rcx";
+    e "    and ecx, 31";
+    e "    shl rcx, 6";
+      e "    lea rdx, [rip + sa_http_resps]";
+    e "    add rdx, rcx";
+      e "    cmp qword ptr [rdx+16], rax";
+      e "    ja .Lh_v2st_toolarge";
+      e ".Lh_v2st_ok:";
+    e "    xor eax, eax";
+      e "    jmp .Lh_v2st_out";
+      e ".Lh_v2st_toolarge:";
+    e "    mov eax, 4";
+      e "    jmp .Lh_v2st_out";
+      e ".Lh_v2st_io:";
+    e "    cmp r13d, 3";
+      e "    je .Lh_v2st_timeout";
+    e "    mov eax, 6";
+      e "    jmp .Lh_v2st_out";
+      e ".Lh_v2st_timeout:";
+    e "    mov eax, 3";
+      e "    jmp .Lh_v2st_out";
+      e ".Lh_v2st_invalid:";
+    e "    mov eax, 5";
+      e ".Lh_v2st_out:";
+    e "    pop r13";
+    e "    pop r12";
+    e "    pop rbx";
+    e "    ret";
     e "sa_http_client_req_send_async_v2:";
     e "    push rbx";
     e "    push r12";
@@ -72183,22 +72729,22 @@ sa_term_restore_set_active:
     e "    mov rcx, rbx";
     e "    dec rcx";
     e "    and ecx, 31";
-    e "    lea rax, [rip + sa_hrq_max]";
-    e "    mov rax, qword ptr [rax+rcx*8]";
+      e "    lea rax, [rip + sa_hrq_max]";
+      e "    mov rax, qword ptr [rax+rcx*8]";
     e "    test rax, rax";
     e "    jz .Lh_v2a_ok";
-    e "    mov rcx, qword ptr [r12]";
+      e "    mov rcx, qword ptr [r12]";
     e "    dec rcx";
-    e "    and ecx, 31";
+      e "    and ecx, 31";
     e "    shl rcx, 4";
     e "    lea rdx, [rip + sa_http_async_ops]";
     e "    add rdx, rcx";
     e "    cmp qword ptr [rdx+8], 2";
     e "    jne .Lh_v2a_ok";
     e "    mov rcx, qword ptr [rdx]";
-    e "    dec rcx";
+      e "    dec rcx";
     e "    and ecx, 31";
-    e "    shl rcx, 6";
+      e "    shl rcx, 6";
     e "    lea r8, [rip + sa_http_resps]";
     e "    add r8, rcx";
     e "    cmp qword ptr [r8+16], rax";
@@ -72235,7 +72781,7 @@ sa_term_restore_set_active:
     e "    test eax, eax";
     e "    jz .Lh_v2t_ok";
     e "    mov rcx, rbx";
-    e "    dec rcx";
+      e "    dec rcx";
     e "    and ecx, 31";
     e "    shl rcx, 4";
     e "    lea rax, [rip + sa_http_async_ops]";
@@ -72260,9 +72806,9 @@ sa_term_restore_set_active:
     e "    pop rbx";
     e "    ret";
     e "sa_http_client_async_cancel_v2:";
-    e "    mov rcx, rdi";
-    e "    dec rcx";
-    e "    and ecx, 31";
+      e "    mov rcx, rdi";
+      e "    dec rcx";
+      e "    and ecx, 31";
     e "    shl rcx, 4";
     e "    lea rax, [rip + sa_http_async_ops]";
     e "    add rax, rcx";
@@ -72388,15 +72934,15 @@ sa_term_restore_set_active:
     e "    test rdi, rdi";
     e "    jz .Lws2c_slot_bad";
     e "    mov rcx, rdi";
-    e "    dec rcx";
-    e "    and ecx, 31";
-    e "    shl rcx, 6";
+      e "    dec rcx";
+      e "    and ecx, 31";
+      e "    shl rcx, 6";
     e "    lea rax, [rip + sa_http_ws_slots]";
     e "    add rax, rcx";
     e "    cmp qword ptr [rax+32], 0";
     e "    je .Lws2c_slot_bad";
     e "    lea rdx, [rip + sa_ws2c_state]";
-    e "    add rdx, rcx";
+      e "    add rdx, rcx";
     e "    ret";
     e ".Lws2c_slot_bad:";
     e "    xor eax, eax";
@@ -72586,7 +73132,7 @@ sa_term_restore_set_active:
     e "    mov r10, 64";
     e "    xor r8d, r8d";
     e "    xor r9d, r9d";
-    e "    mov eax, 45";
+      e "    mov eax, 45";
     e "    syscall";
     e "    test rax, rax";
     e "    jz .Lws2c_fill_closed";
@@ -72597,7 +73143,7 @@ sa_term_restore_set_active:
     e ".Lws2c_fill_err:";
     e "    cmp rax, -11";
     e "    je .Lws2c_fill_wb";
-    e "    cmp rax, -4";
+      e "    cmp rax, -4";
     e "    je .Lws2c_fill_recv";
     e "    jmp .Lws2c_fill_io";
     e ".Lws2c_fill_wb:";
@@ -72638,7 +73184,7 @@ sa_term_restore_set_active:
     e "    ret";
     e ".Lws2c_parse:";
     e "    mov rax, qword ptr [rdi+8]";
-    e "    cmp rax, 2";
+      e "    cmp rax, 2";
     e "    jb .Lws2c_pr_need";
     e "    mov rcx, qword ptr [rdi]";
     e "    movzx eax, byte ptr [rcx]";
@@ -72695,7 +73241,7 @@ sa_term_restore_set_active:
     e "    or rax, r8";
     e "    mov qword ptr [rdi+48], rax";
     e "    mov qword ptr [rdi+56], rdx";
-    e "    mov eax, 3";
+      e "    mov eax, 3";
     e "    ret";
     e ".Lws2c_pr_need:";
     e "    xor eax, eax";
@@ -72725,7 +73271,7 @@ sa_term_restore_set_active:
     e "    jb .Lws2c_vc_low";
     e "    cmp edi, 4999";
     e "    ja .Lws2c_vc_no";
-    e "    mov eax, 1";
+      e "    mov eax, 1";
     e "    ret";
     e ".Lws2c_vc_low:";
     e "    cmp edi, 1000";
@@ -72811,7 +73357,7 @@ sa_term_restore_set_active:
     e "    push r14";
     e "    push r15";
     e "    sub rsp, 48";
-    e "    mov rbx, rdi";
+      e "    mov rbx, rdi";
     e "    mov r12, rsi";
     e "    lea r8, [rsi+16]";
     e "    call .Lh_alloc_raw";
@@ -73093,13 +73639,13 @@ sa_term_restore_set_active:
     e "    je .Lws2c_u_invalid";
     e "    mov rax, qword ptr [rsp]";
     e "    mov qword ptr [rip + sa_ws_unix_ptr], rax";
-    e "    mov rax, qword ptr [rsp+8]";
+      e "    mov rax, qword ptr [rsp+8]";
     e "    mov qword ptr [rip + sa_ws_unix_len], rax";
     e "    mov qword ptr [rip + sa_ws_v2_mode], 1";
     e "    mov rdi, r12";
     e "    mov rsi, r13";
     e "    mov rdx, r14";
-    e "    mov rcx, rbx";
+      e "    mov rcx, rbx";
     e "    call sa_http_client_websocket_connect";
     e "    mov qword ptr [rip + sa_ws_v2_mode], 0";
     e "    mov qword ptr [rip + sa_ws_unix_ptr], 0";
@@ -73135,8 +73681,8 @@ sa_term_restore_set_active:
     e "    test rdi, rdi";
     e "    jz .Lws2c_rc_invalid";
     e "    mov rax, rdi";
-    e "    dec rax";
-    e "    and eax, 31";
+      e "    dec rax";
+      e "    and eax, 31";
     e "    mov r12, rax";
     e "    shl rax, 6";
     e "    lea r13, [rip + sa_http_reqs]";
@@ -73174,7 +73720,7 @@ sa_term_restore_set_active:
     e "    mov rdi, r14";
     e "    mov rsi, qword ptr [r13+8]";
     e "    mov rdx, qword ptr [r13+16]";
-    e "    mov rcx, rbx";
+      e "    mov rcx, rbx";
     e "    call sa_http_client_websocket_connect";
     e "    mov qword ptr [rip + sa_ws_v2_mode], 0";
     e "    mov qword ptr [rip + sa_ws_extra_ptr], 0";
@@ -73214,7 +73760,7 @@ sa_term_restore_set_active:
     e "    test r8, r8";
     e "    jz .Lws2c_invalid";
     e "    mov qword ptr [r8], 0";
-    e "    test rsi, rsi";
+      e "    test rsi, rsi";
     e "    jnz .Lws2c_ru_sockok";
     e "    test rdx, rdx";
     e "    jnz .Lws2c_invalid";
@@ -73232,7 +73778,7 @@ sa_term_restore_set_active:
     e "    push rbx";
     e "    push r12";
     e "    push r13";
-    e "    mov rbx, rcx";
+      e "    mov rbx, rcx";
     e "    mov r12, rsi";
     e "    mov r13, rdx";
     e "    call .Lws2c_slot";
@@ -73326,7 +73872,7 @@ sa_term_restore_set_active:
     e "    je .Lws2c_r_close";
     e "    cmp rax, 1";
     e "    je .Lws2c_r_data";
-    e "    cmp rax, 2";
+      e "    cmp rax, 2";
     e "    je .Lws2c_r_data";
     e "    cmp rax, 0";
     e "    je .Lws2c_r_cont";
@@ -73458,11 +74004,11 @@ sa_term_restore_set_active:
     e "    add rsi, qword ptr [rsp+64]";
     e "    lea r8, [rsp+56]";
     e "    mov r8, qword ptr [r8]";
-    e "    inc r8";
+      e "    inc r8";
     e "    push rsi";
     e "    call .Lh_alloc_raw";
     e "    pop rsi";
-    e "    test rax, rax";
+      e "    test rax, rax";
     e "    jz .Lws2c_r_io6";
     e "    mov rdi, rax";
     e "    mov rcx, qword ptr [rsp+56]";
@@ -73494,7 +74040,7 @@ sa_term_restore_set_active:
     e "    mov rsi, qword ptr [rax]";
     e "    add rsi, qword ptr [rsp+64]";
     e "    mov r8, qword ptr [rsp+56]";
-    e "    inc r8";
+      e "    inc r8";
     e "    push rsi";
     e "    call .Lh_alloc_raw";
     e "    pop rsi";
@@ -73534,13 +74080,13 @@ sa_term_restore_set_active:
     e "    mov rax, qword ptr [rsp+40]";
     e "    mov rsi, qword ptr [rax+16]";
     e "    mov rcx, qword ptr [rax+24]";
-    e "    cld";
+      e "    cld";
     e "    rep movsb";
     e "    mov rax, qword ptr [rsp+40]";
     e "    mov rsi, qword ptr [rax]";
     e "    add rsi, qword ptr [rsp+64]";
     e "    mov rcx, qword ptr [rsp+56]";
-    e "    rep movsb";
+      e "    rep movsb";
     e "    mov rax, qword ptr [rsp+40]";
     e "    mov rcx, qword ptr [rsp+216]";
     e "    mov qword ptr [rax+16], rcx";
@@ -73733,7 +74279,7 @@ sa_term_restore_set_active:
     e "    mov rdi, rbx";
     e "    mov rsi, r15";
     e "    mov edx, 2";
-    e "    xor ecx, ecx";
+      e "    xor ecx, ecx";
     e "    call .Lws2c_poll_core";
     e "    test eax, eax";
     e "    jnz .Lws2c_c_out";
@@ -73747,8 +74293,8 @@ sa_term_restore_set_active:
     e "    mov rsi, r13";
     e "    lea rdi, [rsp+2]";
     e "    mov rcx, r14";
-    e "    cld";
-    e "    rep movsb";
+      e "    cld";
+      e "    rep movsb";
     e ".Lws2c_c_send:";
     e "    mov rdi, rbx";
     e "    mov esi, 8";
@@ -73781,7 +74327,7 @@ sa_term_restore_set_active:
     e "    pop r13";
     e "    pop r12";
     e "    pop rbx";
-    e "    ret";
+      e "    ret";
     e "sa_http_websocket_free_v2:";
     e "    call sa_http_websocket_free";
     e "    test eax, eax";
@@ -73856,12 +74402,12 @@ sa_term_restore_set_active:
     e "    jnz .Lh_fetch_io";
     e "    mov rcx, qword ptr [rsp+48]";
     e "    dec rcx";
-    e "    and ecx, 31";
+      e "    and ecx, 31";
     e "    mov rax, rcx";
     e "    shl rax, 6";
-    e "    lea rdx, [rip + sa_http_resps]";
+      e "    lea rdx, [rip + sa_http_resps]";
     e "    add rdx, rax";
-    e "    cmp qword ptr [rdx+56], 0";
+      e "    cmp qword ptr [rdx+56], 0";
     e "    je .Lh_fetch_io";
     e "    mov rax, qword ptr [rdx+16]";
     e "    mov rcx, qword ptr [rsp+32]";
@@ -73875,8 +74421,8 @@ sa_term_restore_set_active:
     e "    mov rsi, qword ptr [rdx+8]";
     e "    mov rdi, qword ptr [rsp+16]";
     e "    mov rcx, rax";
-    e "    cld";
-    e "    rep movsb";
+      e "    cld";
+      e "    rep movsb";
     e ".Lh_fetch_ok:";
     e "    xor eax, eax";
     e "    jmp .Lh_fetch_ret";
@@ -73904,7 +74450,7 @@ sa_term_restore_set_active:
     e "    inc rax";
     e "    mov rcx, rax";
     e "    dec rcx";
-    e "    and ecx, 31";
+      e "    and ecx, 31";
     e "    mov rax, rcx";
     e "    shl rax, 4";
     e "    lea rdx, [rip + sa_hs_servers]";
@@ -73928,7 +74474,7 @@ sa_term_restore_set_active:
     e "    mov r15, rcx";
     e "    mov rcx, r12";
     e "    dec rcx";
-    e "    and ecx, 31";
+      e "    and ecx, 31";
     e "    mov rax, rcx";
     e "    shl rax, 4";
     e "    lea rdx, [rip + sa_hs_servers]";
@@ -74006,19 +74552,19 @@ sa_term_restore_set_active:
     e "    add rsp, 64";
     e "    pop r15";
     e "    pop r14";
-    e "    pop r13";
-    e "    pop r12";
-    e "    pop rbx";
+      e "    pop r13";
+      e "    pop r12";
+      e "    pop rbx";
     e "    ret";
     e ".Lh_sv_closefail:";
-    e "    mov rdi, rbx";
+      e "    mov rdi, rbx";
     e "    mov eax, 3";
-    e "    syscall";
+      e "    syscall";
     e ".Lh_sv_fail:";
     e "    mov eax, 2";
     e "    add rsp, 64";
-    e "    pop r15";
-    e "    pop r14";
+      e "    pop r15";
+      e "    pop r14";
     e "    pop r13";
     e "    pop r12";
     e "    pop rbx";
@@ -74026,16 +74572,16 @@ sa_term_restore_set_active:
     e "sa_http_server_free:";
     e "    mov rcx, rdi";
     e "    dec rcx";
-    e "    and ecx, 31";
+      e "    and ecx, 31";
     e "    mov rax, rcx";
     e "    shl rax, 4";
     e "    lea rdx, [rip + sa_hs_servers]";
     e "    add rdx, rax";
     e "    mov rdi, [rdx]";
-    e "    cmp rdi, 0";
+      e "    cmp rdi, 0";
     e "    jl .Lh_svfree_done";
     e "    mov eax, 3";
-    e "    syscall";
+      e "    syscall";
     e ".Lh_svfree_done:";
     e "    mov qword ptr [rdx+8], 0";
     e "    xor eax, eax";
@@ -74081,14 +74627,14 @@ sa_term_restore_set_active:
       e "    mov qword ptr [rsp+1392], 0";
       e "    mov qword ptr [rsp+1416], 0";
       e "    mov rax, rdi";
-      e "    dec rax";
+    e "    dec rax";
       e "    and eax, 31";
       e "    mov rax, rax";
       e "    shl rax, 4";
       e "    lea rax, [rax]";
       e "    lea rdx, [rip + sa_hs_servers]";
-      e "    mov rcx, rdi";
-      e "    dec rcx";
+    e "    mov rcx, rdi";
+    e "    dec rcx";
       e "    and ecx, 31";
       e "    mov rax, rcx";
       e "    shl rax, 4";
@@ -74118,7 +74664,7 @@ sa_term_restore_set_active:
     e "    lea rdx, [rip + sa_hs_rq_lock]";
     e "    lea rdx, [rdx+rcx*8]";
     e ".Lh_acc_rqlock1:";
-    e "    xor eax, eax";
+      e "    xor eax, eax";
     e "    mov r10, 1";
     e "    lock cmpxchg [rdx], r10";
     e "    je .Lh_acc_rqlocked1";
@@ -74178,7 +74724,7 @@ sa_term_restore_set_active:
     e "    mov rcx, [rsp+240]";
     e "    lea rdx, [rip + sa_hs_scan_token]";
     e "    lea rdx, [rdx+rcx*8]";
-    e "    xor eax, eax";
+      e "    xor eax, eax";
     e "    mov r10, 1";
     e "    lock cmpxchg [rdx], r10";
     e "    je .Lh_acc_tokgo";
@@ -74209,7 +74755,7 @@ sa_term_restore_set_active:
     e "    mov rcx, [rsp+240]";
     e "    shl rcx, 4";
     e "    lea rdx, [rip + sa_hs_servers]";
-    e "    add rdx, rcx";
+      e "    add rdx, rcx";
     e "    mov rax, [rdx]";
     e "    mov dword ptr [rsp+320], eax";
     e "    mov word ptr [rsp+324], 1";
@@ -74228,7 +74774,7 @@ sa_term_restore_set_active:
     e "    jz .Lh_acc_poll0";
     e "    bsf rcx, rax";
     e "    mov r14, rcx";
-    e "    mov rax, 1";
+      e "    mov rax, 1";
     e "    shl rax, cl";
     e "    not rax";
     e "    and [rsp+1408], rax";
@@ -74238,7 +74784,7 @@ sa_term_restore_set_active:
     e "    mov rax, [rax+rcx*8]";
     e "    test rax, rax";
     e "    jle .Lh_acc_buildnext";
-    e "    dec rax";
+      e "    dec rax";
     e "    mov [rsp+296], rax";
       (* segment Q: parked-slot head-deadline expiry sweep.
          A requeued conn (fresh EAGAIN or partial head) parks
@@ -74253,7 +74799,7 @@ sa_term_restore_set_active:
          (keepalive parks from req_free) are untouched. *)
     e "    lea rdx, [rip + sa_hs_carry_deadline]";
     e "    mov rdx, [rdx+rcx*8]";
-    e "    test rdx, rdx";
+      e "    test rdx, rdx";
     e "    jz .Lh_acc_buildnodeadline";
     e "    cmp rdx, [rsp+1496]";
     e "    ja .Lh_acc_buildnodeadline";
@@ -74285,21 +74831,21 @@ sa_term_restore_set_active:
       e "    lea rdx, [rdx+rcx*8]";
       e "    mov rax, -3";
       e "    mov r10, [rsp+296]";
-      e "    inc r10";
+    e "    inc r10";
       e "    lock cmpxchg [rdx], r10";
       e "    jmp .Lh_acc_buildnext";
       e ".Lh_acc_exp_go:";
       e "    mov rcx, [rsp+240]";
       e "    lea rdx, [rip + sa_hs_parked_bitmap]";
       e "    lea rdx, [rdx+rcx*8]";
-      e "    mov rax, 1";
+    e "    mov rax, 1";
       e "    mov rcx, r14";
       e "    shl rax, cl";
       e "    not rax";
       e "    lock and [rdx], rax";
       e "    mov rdi, [rsp+296]";
-      e "    mov eax, 3";
-      e "    syscall";
+    e "    mov eax, 3";
+    e "    syscall";
       e "    mov rcx, r15";
       e "    add rcx, r14";
       e "    lea rax, [rip + sa_hs_carry_buf]";
@@ -74321,12 +74867,12 @@ sa_term_restore_set_active:
       e "    lea r9, [rip + sa_hs_bufcache_lock]";
       e ".Lh_acc_explock:";
       e "    mov r10, rax";
-      e "    mov eax, 1";
+    e "    mov eax, 1";
       e "    xchg rax, [r9]";
       e "    test rax, rax";
       e "    jz .Lh_acc_explocked";
       e "    mov eax, 24";
-      e "    syscall";
+    e "    syscall";
       e "    mov rax, r10";
       e "    jmp .Lh_acc_explock";
       e ".Lh_acc_explocked:";
@@ -74334,7 +74880,7 @@ sa_term_restore_set_active:
       e "    lea rcx, [rip + sa_hs_bufcache]";
       e "    mov rdx, [rcx]";
       e "    mov [rax], rdx";
-      e "    mov [rcx], rax";
+    e "    mov [rcx], rax";
       e "    lea rcx, [rip + sa_hs_bufcache_lock]";
       e "    mov qword ptr [rcx], 0";
       e "    jmp .Lh_acc_buildnext";
@@ -74345,7 +74891,7 @@ sa_term_restore_set_active:
       e "    mov rcx, r13";
       e "    shl rcx, 3";
       e "    lea rdx, [rsp+320]";
-      e "    add rdx, rcx";
+    e "    add rdx, rcx";
       e "    mov dword ptr [rdx], eax";
       e "    mov word ptr [rdx+4], 1";
       e "    mov word ptr [rdx+6], 0";
@@ -74434,7 +74980,7 @@ sa_term_restore_set_active:
     e "    jmp .Lh_acc_buildnext";
     e ".Lh_acc_claimb_close:";
     e "    mov rdi, [rsp+296]";
-    e "    mov eax, 3";
+      e "    mov eax, 3";
     e "    syscall";
     e "    jmp .Lh_acc_buildnext";
     e ".Lh_acc_poll0:";
@@ -74453,7 +74999,7 @@ sa_term_restore_set_active:
     e "    xor edx, edx";
     e "    mov eax, 7";
     e "    syscall";
-    e "    test rax, rax";
+      e "    test rax, rax";
     e "    jg .Lh_acc_ready";
     e "    jmp .Lh_acc_serveown";
     e ".Lh_acc_ready:";
@@ -74461,7 +75007,7 @@ sa_term_restore_set_active:
     e ".Lh_acc_readyloop:";
     e "    cmp r12, r13";
     e "    jae .Lh_acc_readyend";
-    e "    mov rcx, r12";
+      e "    mov rcx, r12";
     e "    shl rcx, 3";
     e "    lea rdx, [rsp+320]";
     e "    movzx eax, word ptr [rdx+rcx+6]";
@@ -74477,7 +75023,7 @@ sa_term_restore_set_active:
     e "    lea rdx, [rip + sa_hs_recycled]";
     e "    lea rdx, [rdx+rcx*8]";
     e "    mov rax, [rsp+296]";
-    e "    inc rax";
+      e "    inc rax";
     e "    mov r10, -3";
     e "    lock cmpxchg [rdx], r10";
     e "    jne .Lh_acc_readynext";
@@ -74503,7 +75049,7 @@ sa_term_restore_set_active:
     e "    xor edx, edx";
     e "    mov eax, 7";
     e "    syscall";
-    e "    test rax, rax";
+      e "    test rax, rax";
     e "    jg .Lh_acc_gotclaim_r";
     e ".Lh_acc_ready_repark_serve:";
     e "    mov rcx, r15";
@@ -74530,13 +75076,13 @@ sa_term_restore_set_active:
     e "    lea rdx, [rdx+rcx*8]";
     e "    mov rax, -3";
     e "    mov r10, [rsp+296]";
-    e "    inc r10";
+      e "    inc r10";
     e "    lock cmpxchg [rdx], r10";
     e "    jne .Lh_acc_ready_close";
     e "    mov rcx, [rsp+240]";
     e "    lea rdx, [rip + sa_hs_parked_bitmap]";
     e "    lea rdx, [rdx+rcx*8]";
-    e "    mov rax, 1";
+      e "    mov rax, 1";
     e "    mov rcx, r14";
     e "    shl rax, cl";
     e "    lock or [rdx], rax";
@@ -74579,7 +75125,7 @@ sa_term_restore_set_active:
     e "    lea rdx, [rip + sa_hs_rq_lock]";
     e "    lea rdx, [rdx+rcx*8]";
     e ".Lh_acc_rqlockB:";
-    e "    xor eax, eax";
+      e "    xor eax, eax";
     e "    mov r10, 1";
     e "    lock cmpxchg [rdx], r10";
     e "    je .Lh_acc_rqlockedB";
@@ -74611,7 +75157,6 @@ sa_term_restore_set_active:
          release WAKE (pushes+1); no per-push futex here *)
     e ".Lh_acc_rqpushdoneB:";
     e "    inc qword ptr [rsp+1464]";
-
     e "    jmp .Lh_acc_buildnext";
     e ".Lh_acc_gotclaim_r:";
     e "    cmp qword ptr [rsp+1416], 0";
@@ -74637,7 +75182,7 @@ sa_term_restore_set_active:
     e "    lea rdx, [rip + sa_hs_rq_lock]";
     e "    lea rdx, [rdx+rcx*8]";
     e ".Lh_acc_rqlockR:";
-    e "    xor eax, eax";
+      e "    xor eax, eax";
     e "    mov r10, 1";
     e "    lock cmpxchg [rdx], r10";
     e "    je .Lh_acc_rqlockedR";
@@ -74669,7 +75214,6 @@ sa_term_restore_set_active:
          release WAKE (pushes+1); no per-push futex here *)
     e ".Lh_acc_rqpushdoneR:";
     e "    inc qword ptr [rsp+1464]";
-
     e "    jmp .Lh_acc_readynext";
     e ".Lh_acc_freshgot:";
     e "    cmp qword ptr [rsp+1416], 0";
@@ -74717,7 +75261,6 @@ sa_term_restore_set_active:
          release WAKE (pushes+1); no per-push futex here *)
     e ".Lh_acc_rqpushdoneF:";
     e "    inc qword ptr [rsp+1464]";
-
     e "    jmp .Lh_acc_fresh";
     e ".Lh_acc_fresherr:";
     e "    cmp qword ptr [rsp+1416], 0";
@@ -74968,7 +75511,7 @@ sa_term_restore_set_active:
       e "    mov rcx, r15";
       e "    add rcx, [rsp+1384]";
       e "    lea rax, [rip + sa_hs_recycled]";
-      e "    mov qword ptr [rax+rcx*8], 0";
+    e "    mov qword ptr [rax+rcx*8], 0";
       e "    mov r12, rdx";
       e "    mov rax, [rsp+288]";
       e "    mov [rsp+32], rax";
@@ -74986,7 +75529,7 @@ sa_term_restore_set_active:
       e "    cmp qword ptr [rdx+rcx*8], 64";
       e "    jae .Lh_acc_serveown";
       e ".Lh_acc_freshgo:";
-      e "    mov qword ptr [rsp+248], 0";
+    e "    mov qword ptr [rsp+248], 0";
       e "    mov rax, [rsp+240]";
       e "    shl rax, 4";
       e "    lea rdx, [rip + sa_hs_servers]";
@@ -75052,7 +75595,7 @@ sa_term_restore_set_active:
          listener poll finds nothing queued, instead of
          rescanning forever (see polltimeout note). Readiness
          still rescans, preserving acceptfix3 pricing. *)
-    e "    test rax, rax";
+      e "    test rax, rax";
     e "    jg .Lh_acc_scanbody";
     e "    jmp .Lh_acc_would";
     e ".Lh_acc_would:";
@@ -75077,7 +75620,7 @@ sa_term_restore_set_active:
     e "    mov eax, 202";
     e "    syscall";
     e ".Lh_acc_reldone3:";
-    e "    mov eax, 1";
+      e "    mov eax, 1";
     e "    add rsp, 1536";
     e "    pop r15";
     e "    pop r14";
@@ -75102,9 +75645,9 @@ sa_term_restore_set_active:
     e "    mov esi, 1";
     e "    mov rdx, [rsp+1464]";
     e "    inc rdx";
-    e "    xor r10d, r10d";
-    e "    xor r8d, r8d";
-    e "    xor r9d, r9d";
+      e "    xor r10d, r10d";
+      e "    xor r8d, r8d";
+      e "    xor r9d, r9d";
     e "    mov eax, 202";
     e "    syscall";
     e ".Lh_acc_reldone2:";
@@ -75115,7 +75658,7 @@ sa_term_restore_set_active:
     e "    mov qword ptr [rsp+312], 30";
     e "    mov qword ptr [rsp+320], 0";
     e "    mov rax, [rsp+848]";
-    e "    test rax, rax";
+      e "    test rax, rax";
     e "    jz .Lh_acc_rcvto";
     e "    xor edx, edx";
     e "    mov ecx, 1000";
@@ -75144,7 +75687,7 @@ sa_term_restore_set_active:
     e "    lea r10, [rsp+312]";
     e "    mov r8d, 4";
     e "    mov eax, 54";
-    e "    syscall";
+      e "    syscall";
     e ".Lh_acc_allocbuf:";
     e "    jmp .Lh_acc_allocbuf_body";
       (* segment Q: fresh accept and carryscan-fallback
@@ -75168,7 +75711,7 @@ sa_term_restore_set_active:
     e "    mov rcx, r15";
     e "    add rcx, [rsp+1384]";
     e "    lea rax, [rip + sa_hs_recycled]";
-    e "    mov qword ptr [rax+rcx*8], 0";
+      e "    mov qword ptr [rax+rcx*8], 0";
     e ".Lh_acc_allocbuf2:";
       (* segment Q: arm the total head deadline at head-
          parse start on the try path (was: armed only at
@@ -75198,7 +75741,7 @@ sa_term_restore_set_active:
     e ".Lh_acc_cachelock:";
     e "    mov eax, 1";
     e "    xchg rax, [r9]";
-    e "    test rax, rax";
+      e "    test rax, rax";
     e "    jz .Lh_acc_cachelocked";
     e "    mov eax, 24";
     e "    syscall";
@@ -75206,7 +75749,7 @@ sa_term_restore_set_active:
     e ".Lh_acc_cachelocked:";
     e "    lea rcx, [rip + sa_hs_bufcache]";
     e "    mov rax, [rcx]";
-    e "    test rax, rax";
+      e "    test rax, rax";
     e "    jz .Lh_acc_cacheunlock_fresh";
     e "    mov rdx, [rax]";
     e "    mov [rcx], rdx";
@@ -75218,7 +75761,7 @@ sa_term_restore_set_active:
     e "    mov qword ptr [rcx], 0";
     e "    mov r8, 262144";
     e "    call .Lh_alloc_raw";
-    e "    test rax, rax";
+      e "    test rax, rax";
     e "    jnz .Lh_acc_gotbuf";
     e "    jmp .Lh_acc_failclose";
     e ".Lh_acc_gotbuf:";
@@ -75254,11 +75797,11 @@ sa_term_restore_set_active:
     e "    shl r8, 1";
     e "    mov [rsp+1512], r8";
     e "    call .Lh_alloc_raw";
-    e "    test rax, rax";
+      e "    test rax, rax";
     e "    jz .Lh_acc_failclose";
     e "    mov rdi, rax";
-    e "    mov rsi, r12";
-    e "    mov rcx, [rsp+32]";
+      e "    mov rsi, r12";
+      e "    mov rcx, [rsp+32]";
     e "    mov r12, rax";
     e "    mov [rsp+24], rax";
     e "    cld";
@@ -75278,12 +75821,12 @@ sa_term_restore_set_active:
       e "    mov rdi, [rsp+16]";
       e "    lea rsi, [r12+rax]";
       e "    mov rdx, [rsp+1504]";
-      e "    sub rdx, rax";
+    e "    sub rdx, rax";
       e "    cmp rdx, 8192";
       e "    jbe .Lh_acc_go";
       e "    mov edx, 8192";
       e ".Lh_acc_go:";
-      e "    xor r10d, r10d";
+    e "    xor r10d, r10d";
       e "    cmp qword ptr [rsp+248], 1";
       e "    jne .Lh_acc_flags";
       e "    mov r10d, 64";
@@ -75329,7 +75872,7 @@ sa_term_restore_set_active:
     e "    mov edx, 50";
     e ".Lh_acc_probe_go:";
     e "    mov eax, 7";
-    e "    syscall";
+      e "    syscall";
     e "    test rax, rax";
     e "    jle .Lh_acc_eof_rq";
     e "    movzx eax, word ptr [rsp+310]";
@@ -75401,7 +75944,7 @@ sa_term_restore_set_active:
       e "    jne .Lh_acc_t_nostrip";
       e "    dec r9";
       e ".Lh_acc_t_nostrip:";
-      e "    xor r8, r8";
+    e "    xor r8, r8";
       e ".Lh_acc_t_mscan:";
       e "    cmp r8, r9";
       e "    jae .Lh_acc_t_mdone";
@@ -75543,7 +76086,7 @@ sa_term_restore_set_active:
       e "    jz .Lh_acc_e400";
       e "    cmp r11, 1";
       e "    ja .Lh_acc_e505";
-      e "    test rdx, rdx";
+    e "    test rdx, rdx";
       e "    jz .Lh_acc_t_v10";
       e "    mov qword ptr [rsp+192], 11";
       e "    jmp .Lh_acc_t_targetval";
@@ -75618,14 +76161,14 @@ sa_term_restore_set_active:
       e "    je .Lh_acc_t_authdone";
       e "    cmp al, 64";
       e "    je .Lh_acc_e400";
-      e "    inc r8";
+    e "    inc r8";
       e "    jmp .Lh_acc_t_authscan";
       e ".Lh_acc_t_authdone:";
       e "    cmp r8, [rsp+224]";
       e "    je .Lh_acc_e400";
       e "    mov rax, [rsp+224]";
       e "    mov [rsp+448], rax";
-      e "    mov rax, r8";
+    e "    mov rax, r8";
       e "    sub rax, [rsp+224]";
       e "    mov [rsp+456], rax";
       (* segment U: authority validation to nginx URI
@@ -75637,7 +76180,7 @@ sa_term_restore_set_active:
          non-empty host part that is not a lone dot *)
       e "    mov rax, [rsp+224]";
       e ".Lh_acc_t_authg:";
-      e "    cmp rax, r8";
+    e "    cmp rax, r8";
       e "    jae .Lh_acc_t_authgdone";
       e "    movzx edx, byte ptr [r12+rax]";
       e "    cmp dl, 37";
@@ -75686,7 +76229,7 @@ sa_term_restore_set_active:
       e "    sub rax, [rsp+224]";
       e "    cmp rax, 0";
       e "    je .Lh_acc_e400";
-      e "    cmp rax, 1";
+    e "    cmp rax, 1";
       e "    jne .Lh_acc_t_authport";
       e "    mov rax, [rsp+224]";
       e "    cmp byte ptr [r12+rax], 46";
@@ -75711,7 +76254,7 @@ sa_term_restore_set_active:
       e "    jne .Lh_acc_e400";
       e "    lea rax, [rcx+1]";
       e ".Lh_acc_t_portscan:";
-      e "    cmp rax, r8";
+    e "    cmp rax, r8";
       e "    jae .Lh_acc_t_noport";
       e "    movzx edx, byte ptr [r12+rax]";
       e "    cmp dl, 48";
@@ -75782,7 +76325,7 @@ sa_term_restore_set_active:
       e "    je .Lh_acc_t_headend";
       e "    cmp byte ptr [r12+rcx-1], 13";
       e "    jne .Lh_acc_t_notempty";
-      e "    dec rcx";
+    e "    dec rcx";
       e "    cmp rcx, r8";
       e "    je .Lh_acc_t_headend";
       e ".Lh_acc_t_notempty:";
@@ -75822,7 +76365,7 @@ sa_term_restore_set_active:
       e "    je .Lh_acc_e400";
       e "    cmp al, 9";
       e "    je .Lh_acc_e400";
-      e "    mov rcx, r8";
+    e "    mov rcx, r8";
       e ".Lh_acc_t_hcolon:";
       e "    cmp rcx, r11";
       e "    jae .Lh_acc_t_hnext";
@@ -75893,13 +76436,13 @@ sa_term_restore_set_active:
       e "    je .Lh_acc_t_vtrimrdec";
       e "    jmp .Lh_acc_t_vtrimdone";
       e ".Lh_acc_t_vtrimrdec:";
-      e "    dec rax";
+    e "    dec rax";
       e "    jmp .Lh_acc_t_vtrimr";
       e ".Lh_acc_t_vtrimdone:";
       e "    mov [rsp+416], rax";
       e "    mov rax, rcx";
       e "    sub rax, r8";
-      e "    cmp rax, 4";
+    e "    cmp rax, 4";
       e "    je .Lh_acc_t_chkhost";
       e "    cmp rax, 14";
       e "    je .Lh_acc_t_chkcl";
@@ -75939,7 +76482,7 @@ sa_term_restore_set_active:
       e "    jmp .Lh_acc_t_hostcolon";
       e ".Lh_acc_t_hostcoldone:";
       e "    sub rax, [rsp+408]";
-      e "    cmp rax, 1";
+    e "    cmp rax, 1";
       e "    jne .Lh_acc_t_hostscaninit";
       e "    mov rax, [rsp+408]";
       e "    cmp byte ptr [r12+rax], 46";
@@ -76086,11 +76629,11 @@ sa_term_restore_set_active:
       e "    inc rax";
       e "    jmp .Lh_acc_t_tepost";
       e ".Lh_acc_t_tecomma2:";
-      e "    inc rax";
+    e "    inc rax";
       e "    jmp .Lh_acc_t_teloop";
       e ".Lh_acc_t_hnext:";
       e "    mov r8, [rsp+440]";
-      e "    inc r8";
+    e "    inc r8";
       e "    jmp .Lh_acc_t_hline";
       e ".Lh_acc_t_hdone:";
       e "    cmp qword ptr [rsp+192], 11";
@@ -76187,10 +76730,10 @@ sa_term_restore_set_active:
       e "    mov rsi, r12";
       e "    mov edx, 65536";
       e "    mov r10d, 64";
-      e "    xor r8d, r8d";
-      e "    xor r9d, r9d";
+    e "    xor r8d, r8d";
+    e "    xor r9d, r9d";
       e "    mov eax, 45";
-      e "    syscall";
+    e "    syscall";
       e "    test rax, rax";
       e "    jz .Lh_acc_failclose";
       e "    jg .Lh_acc_draingot";
@@ -76208,7 +76751,7 @@ sa_term_restore_set_active:
       e "    mov esi, 1";
       e "    mov edx, 20";
       e "    mov eax, 7";
-      e "    syscall";
+    e "    syscall";
       e "    jmp .Lh_acc_drainloop";
       e ".Lh_acc_draingot:";
       e "    sub r14, rax";
@@ -76245,7 +76788,7 @@ sa_term_restore_set_active:
       e "    cmp qword ptr [rsp+192], 11";
       e "    jne .Lh_acc_no100";
       e ".Lh_acc_expect:";
-      e "    mov rsi, r12";
+    e "    mov rsi, r12";
       e "    mov rcx, [rsp+40]";
       e "    lea rdx, [rip + sa_hn_expect]";
       e "    mov r8, 6";
@@ -76319,11 +76862,11 @@ sa_term_restore_set_active:
          (poll listen+parked) instead of blocking in a raw
          fresh accept that wedges this worker on one listener *)
     e "    mov rdi, [rsp+16]";
-    e "    mov eax, 3";
-    e "    syscall";
+      e "    mov eax, 3";
+      e "    syscall";
     e "    mov qword ptr [rsp+16], -1";
     e "    mov rax, [rsp+24]";
-    e "    test rax, rax";
+      e "    test rax, rax";
     e "    jz .Lh_acc_scanpool";
     e "    mov qword ptr [rsp+24], 0";
     e "    lea r9, [rip + sa_hs_bufcache_lock]";
@@ -76335,7 +76878,7 @@ sa_term_restore_set_active:
     e "    jz .Lh_acc_eoflocked";
     e "    mov rax, r10";
     e "    mov eax, 24";
-    e "    syscall";
+      e "    syscall";
     e "    mov rax, r10";
     e "    jmp .Lh_acc_eoflock";
     e ".Lh_acc_eoflocked:";
@@ -76343,7 +76886,7 @@ sa_term_restore_set_active:
     e "    lea rcx, [rip + sa_hs_bufcache]";
     e "    mov rdx, [rcx]";
     e "    mov [rax], rdx";
-    e "    mov [rcx], rax";
+      e "    mov [rcx], rax";
     e "    lea rcx, [rip + sa_hs_bufcache_lock]";
     e "    mov qword ptr [rcx], 0";
     e "    jmp .Lh_acc_scanpool";
@@ -76394,7 +76937,7 @@ sa_term_restore_set_active:
       e "    add rcx, r11";
       e "    lea rdx, [rip + sa_hs_recycled]";
       e "    lea rdx, [rdx+rcx*8]";
-      e "    xor eax, eax";
+    e "    xor eax, eax";
       e "    mov r10, -2";
       e "    lock cmpxchg [rdx], r10";
       e "    jne .Lh_acc_rq_next";
@@ -76433,7 +76976,7 @@ sa_term_restore_set_active:
       e ".Lh_acc_checkchunked:";
       e "    mov r8, [rsp+40]";
       e ".Lh_acc_cc_loop:";
-      e "    cmp r8, [rsp+32]";
+    e "    cmp r8, [rsp+32]";
       e "    jae .Lh_acc_recvloop";
       e "    mov r10, r8";
       e "    xor r9, r9";
@@ -76454,7 +76997,7 @@ sa_term_restore_set_active:
       e "    sub eax, 87";
       e "    jmp .Lh_acc_cc_acc";
       e ".Lh_acc_cc_upchk:";
-      e "    cmp al, 65";
+    e "    cmp al, 65";
       e "    jb .Lh_acc_recvloop";
       e "    cmp al, 70";
       e "    ja .Lh_acc_recvloop";
@@ -76488,7 +77031,7 @@ sa_term_restore_set_active:
       e "    add rax, r9";
       e "    cmp rax, [rsp+32]";
       e "    ja .Lh_acc_recvloop";
-      e "    mov r8, rax";
+    e "    mov r8, rax";
       e "    jmp .Lh_acc_cc_loop";
       e ".Lh_acc_recvdone:";
       e "    cmp qword ptr [rsp+40], -1";
@@ -76505,11 +77048,11 @@ sa_term_restore_set_active:
       e "    sub r14, r13";
       e "    cmp qword ptr [rsp+64], 0";
       e "    je .Lh_acc_body_cl";
-      e "    mov r8, r13";
+    e "    mov r8, r13";
       e "    mov r15, r13";
       e ".Lh_acc_dec_loop:";
       e "    mov r10, r8";
-      e "    xor r9, r9";
+    e "    xor r9, r9";
       e ".Lh_acc_dec_hex:";
       (* segment AH: bound the in-window dechunk walk;
          an incomplete chunked body at the window edge
@@ -76520,30 +77063,30 @@ sa_term_restore_set_active:
       e "    movzx eax, byte ptr [r12+r10]";
       e "    cmp al, 13";
       e "    je .Lh_acc_dec_sizedone";
-      e "    cmp al, 48";
+    e "    cmp al, 48";
       e "    jb .Lh_acc_dec_fail";
-      e "    cmp al, 57";
+    e "    cmp al, 57";
       e "    jbe .Lh_acc_dec_digit";
       e "    cmp al, 97";
       e "    jb .Lh_acc_dec_upchk";
       e "    cmp al, 102";
       e "    ja .Lh_acc_dec_fail";
-      e "    sub eax, 87";
+    e "    sub eax, 87";
       e "    jmp .Lh_acc_dec_acc";
       e ".Lh_acc_dec_upchk:";
       e "    cmp al, 70";
       e "    ja .Lh_acc_dec_fail";
-      e "    sub eax, 55";
+    e "    sub eax, 55";
       e "    jmp .Lh_acc_dec_acc";
       e ".Lh_acc_dec_digit:";
-      e "    sub eax, 48";
+    e "    sub eax, 48";
       e ".Lh_acc_dec_acc:";
       e "    imul r9, r9, 16";
-      e "    add r9, rax";
-      e "    inc r10";
+    e "    add r9, rax";
+    e "    inc r10";
       e "    jmp .Lh_acc_dec_hex";
       e ".Lh_acc_dec_sizedone:";
-      e "    test r9, r9";
+    e "    test r9, r9";
       e "    jz .Lh_acc_dec_done";
       e "    mov rax, r10";
       e "    add rax, 2";
@@ -76554,14 +77097,14 @@ sa_term_restore_set_active:
       e "    lea rsi, [r12+r10]";
       e "    add rsi, 2";
       e "    lea rdi, [r12+r15]";
-      e "    mov rcx, r9";
+    e "    mov rcx, r9";
       e "    cld";
       e "    rep movsb";
       e "    mov rax, r10";
       e "    add rax, 2";
       e "    add rax, r9";
       e "    add rax, 2";
-      e "    mov r8, rax";
+    e "    mov r8, rax";
       e "    add r15, r9";
       e "    jmp .Lh_acc_dec_loop";
       e ".Lh_acc_dec_done:";
@@ -76588,7 +77131,7 @@ sa_term_restore_set_active:
       e "    xor r14, r14";
       e "    jmp .Lh_acc_store";
       e ".Lh_acc_body_cl:";
-      e "    cmp qword ptr [rsp+56], -1";
+    e "    cmp qword ptr [rsp+56], -1";
       e "    je .Lh_acc_body_zero";
       e "    mov rax, [rsp+56]";
       e "    cmp rax, r14";
@@ -76635,10 +77178,10 @@ sa_term_restore_set_active:
       e "    mov rcx, r11";
       e "    mov rbx, rcx";
       e "    shl rbx, 5";
-      e "    shl rcx, 6";
+    e "    shl rcx, 6";
       e "    add rcx, rbx";
       e "    lea rdx, [rip + sa_http_sreqs]";
-      e "    xor eax, eax";
+    e "    xor eax, eax";
       e "    mov r10d, 1";
       e "    lock cmpxchg [rdx+rcx+72], r10";
       e "    je .Lh_acc_qgot";
@@ -76660,7 +77203,7 @@ sa_term_restore_set_active:
       e "    mov rcx, [rsp+152]";
       e "    mov [rdx+rax+32], rcx";
       e "    mov [rdx+rax+40], r12";
-      e "    mov rcx, [rsp+40]";
+    e "    mov rcx, [rsp+40]";
       e "    mov [rdx+rax+48], rcx";
       e "    mov rcx, r12";
       e "    add rcx, r13";
@@ -76727,13 +77270,13 @@ sa_term_restore_set_active:
       e "    add rcx, rax";
       e "    mov [rsp+304], rcx";
       e "    mov rcx, [rsp+168]";
-      e "    dec rcx";
+    e "    dec rcx";
       e "    and ecx, 63";
       e "    lea rax, [rip + sa_hs_carry_off]";
       e "    mov qword ptr [rax+rcx*8], -1";
       e "    cmp qword ptr [rsp+472], 1";
       e "    je .Lh_acc_carry_none";
-      e "    cmp qword ptr [rsp+64], 0";
+    e "    cmp qword ptr [rsp+64], 0";
       e "    je .Lh_acc_carry_cl";
       e "    mov r10, [rsp+296]";
       e "    lea rsi, [r12+r10]";
@@ -76745,18 +77288,18 @@ sa_term_restore_set_active:
       e "    cmp rax, -1";
       e "    je .Lh_acc_carry_none";
       e "    mov r10, [rsp+296]";
-      e "    add rax, r10";
+    e "    add rax, r10";
       e "    add rax, 4";
       e "    jmp .Lh_acc_carry_have";
       e ".Lh_acc_carry_cl:";
       e "    mov rax, r13";
       e "    add rax, r14";
       e ".Lh_acc_carry_have:";
-      e "    mov rcx, [rsp+32]";
+    e "    mov rcx, [rsp+32]";
       e "    sub rcx, rax";
       e "    jbe .Lh_acc_carry_none";
       e "    mov rcx, [rsp+168]";
-      e "    dec rcx";
+    e "    dec rcx";
       e "    and ecx, 63";
       e "    lea rdx, [rip + sa_hs_carry_off]";
       e "    mov [rdx+rcx*8], rax";
@@ -76766,44 +77309,44 @@ sa_term_restore_set_active:
       e ".Lh_acc_carry_none:";
       e "    mov rcx, [rsp+304]";
       e "    mov rdx, rcx";
-      e "    xor eax, eax";
+    e "    xor eax, eax";
       e "    lea rcx, [rip + sa_hs_req_server]";
       e "    mov r10, [rsp+240]";
       e "    mov r11, [rsp+168]";
       e "    dec r11";
       e "    and r11d, 63";
       e "    mov [rcx+r11*8], r10";
-      e "    mov rcx, r12";
+    e "    mov rcx, r12";
       e "    add rcx, [rsp+144]";
       e "    mov [rdx+rax+80], rcx";
       e "    mov rcx, [rsp+176]";
       e "    mov [rdx+rax+88], rcx";
-      e "    mov rcx, [rsp+8]";
+    e "    mov rcx, [rsp+8]";
       e "    mov rax, [rsp+168]";
       e "    mov [rcx], rax";
-      e "    xor eax, eax";
+    e "    xor eax, eax";
       e "    add rsp, 1536";
-      e "    pop r15";
-      e "    pop r14";
-      e "    pop r13";
-      e "    pop r12";
-      e "    pop rbx";
-      e "    ret";
+    e "    pop r15";
+    e "    pop r14";
+    e "    pop r13";
+    e "    pop r12";
+    e "    pop rbx";
+    e "    ret";
       e ".Lh_acc_failclose:";
       e "    mov rax, [rsp+24]";
-      e "    test rax, rax";
+    e "    test rax, rax";
       e "    jz .Lh_acc_fc_close";
       e "    mov qword ptr [rsp+24], 0";
       e "    lea r9, [rip + sa_hs_bufcache_lock]";
       e ".Lh_acc_fclock:";
       e "    mov r10, rax";
-      e "    mov eax, 1";
+    e "    mov eax, 1";
       e "    xchg rax, [r9]";
-      e "    test rax, rax";
+    e "    test rax, rax";
       e "    jz .Lh_acc_fclocked";
       e "    mov rax, r10";
       e "    mov eax, 24";
-      e "    syscall";
+    e "    syscall";
       e "    mov rax, r10";
       e "    jmp .Lh_acc_fclock";
       e ".Lh_acc_fclocked:";
@@ -76811,14 +77354,14 @@ sa_term_restore_set_active:
       e "    lea rcx, [rip + sa_hs_bufcache]";
       e "    mov rdx, [rcx]";
       e "    mov [rax], rdx";
-      e "    mov [rcx], rax";
+    e "    mov [rcx], rax";
       e "    lea rcx, [rip + sa_hs_bufcache_lock]";
       e "    mov qword ptr [rcx], 0";
       e ".Lh_acc_fc_close:";
       e "    mov rdi, [rsp+16]";
       e "    cmp rdi, 0";
       e "    jl .Lh_acc_fail2";
-      e "    mov eax, 3";
+    e "    mov eax, 3";
       e "    syscall";
       e ".Lh_acc_fail2:";
       (* segment C: release scan token, wake herd *)
@@ -76834,10 +77377,10 @@ sa_term_restore_set_active:
     e "    mov rdx, [rsp+1464]";
     e "    inc rdx";
     e "    xor r10d, r10d";
-    e "    xor r8d, r8d";
-    e "    xor r9d, r9d";
+      e "    xor r8d, r8d";
+      e "    xor r9d, r9d";
     e "    mov eax, 202";
-    e "    syscall";
+      e "    syscall";
     e ".Lh_acc_reldone4:";
     e "    mov eax, 2";
     e "    add rsp, 1536";
@@ -76859,7 +77402,7 @@ sa_term_restore_set_active:
     e "    mov [rsp], rsi";
     e "    mov [rsp+8], rdx";
     e "    mov rcx, rdi";
-    e "    dec rcx";
+      e "    dec rcx";
     e "    and ecx, 63";
     e "    mov rax, rcx";
     e "    mov r10, rax";
@@ -76903,7 +77446,7 @@ sa_term_restore_set_active:
     e "    mov [rsp], rsi";
     e "    mov [rsp+8], rdx";
     e "    mov rcx, rdi";
-    e "    dec rcx";
+      e "    dec rcx";
     e "    and ecx, 63";
     e "    mov rax, rcx";
     e "    mov r10, rax";
@@ -76946,8 +77489,8 @@ sa_term_restore_set_active:
     e "    sub rsp, 16";
     e "    mov [rsp], rsi";
     e "    mov [rsp+8], rdx";
-    e "    mov rcx, rdi";
-    e "    dec rcx";
+      e "    mov rcx, rdi";
+      e "    dec rcx";
     e "    and ecx, 63";
     e "    mov rax, rcx";
     e "    mov r10, rax";
@@ -77004,14 +77547,14 @@ sa_term_restore_set_active:
     e ".Lh_gb_incomplete:";
     (* segment AH: get_body 4 = body incomplete
     (timeout/EOF); handler closes silently *)
-    e "    mov eax, 4";
+      e "    mov eax, 4";
     e "    add rsp, 16";
     e "    pop r15";
     e "    pop r14";
     e "    pop r13";
     e "    pop r12";
     e "    pop rbx";
-    e "    ret";
+      e "    ret";
     e "    ret";
     e ".Lh_sqfield_fail_sa_http_server_req_get_body:";
     e "    mov eax, 2";
@@ -77021,7 +77564,7 @@ sa_term_restore_set_active:
     e "    pop r13";
     e "    pop r12";
     e "    pop rbx";
-    e "    ret";
+      e "    ret";
     e "sa_http_server_req_get_header:";
     e "    push rbx";
     e "    push r12";
@@ -77035,7 +77578,7 @@ sa_term_restore_set_active:
     e "    mov r15, rcx";
     e "    mov [rsp+24], r8";
     e "    mov rcx, r12";
-    e "    dec rcx";
+      e "    dec rcx";
     e "    and ecx, 63";
     e "    mov rax, rcx";
     e "    mov r10, rax";
@@ -77047,7 +77590,7 @@ sa_term_restore_set_active:
     e "    cmp qword ptr [rdx+72], 0";
     e "    je .Lh_sgh_fail";
     e "    mov rcx, r12";
-    e "    dec rcx";
+      e "    dec rcx";
     e "    and ecx, 63";
     e "    lea rax, [rip + sa_hs_req_v09]";
     e "    cmp qword ptr [rax+rcx*8], 0";
@@ -77059,10 +77602,10 @@ sa_term_restore_set_active:
     e "    cmp eax, 0x74736f68";
     e "    jne .Lh_sgh_scan";
     e "    mov rcx, r12";
-    e "    dec rcx";
+      e "    dec rcx";
     e "    and ecx, 63";
     e "    lea rax, [rip + sa_hs_req_abshost_len]";
-    e "    cmp qword ptr [rax+rcx*8], 0";
+      e "    cmp qword ptr [rax+rcx*8], 0";
     e "    je .Lh_sgh_scan";
     e "    mov r9, [rax+rcx*8]";
     e "    lea rax, [rip + sa_hs_req_abshost_ptr]";
@@ -77070,14 +77613,14 @@ sa_term_restore_set_active:
     e "    mov [r15], rax";
     e "    mov rax, [rsp+24]";
     e "    mov [rax], r9";
-    e "    xor eax, eax";
+      e "    xor eax, eax";
     e "    add rsp, 32";
     e "    pop r15";
     e "    pop r14";
     e "    pop r13";
     e "    pop r12";
     e "    pop rbx";
-    e "    ret";
+      e "    ret";
     e ".Lh_sgh_scan:";
     e "    mov rsi, [rdx+40]";
     e "    mov rcx, [rdx+48]";
@@ -77089,23 +77632,23 @@ sa_term_restore_set_active:
     e "    mov [r15], rax";
     e "    mov rax, [rsp+24]";
     e "    mov [rax], r9";
-    e "    xor eax, eax";
+      e "    xor eax, eax";
     e "    add rsp, 32";
     e "    pop r15";
     e "    pop r14";
     e "    pop r13";
     e "    pop r12";
     e "    pop rbx";
-    e "    ret";
+      e "    ret";
     e ".Lh_sgh_fail:";
     e "    mov eax, 2";
     e "    add rsp, 32";
-    e "    pop r15";
+      e "    pop r15";
     e "    pop r14";
-    e "    pop r13";
-    e "    pop r12";
-    e "    pop rbx";
-    e "    ret";
+      e "    pop r13";
+      e "    pop r12";
+      e "    pop rbx";
+      e "    ret";
     (* segment AD: enumerate request headers by index over
        the raw head (req+40/+48). Args rdi=req rsi=idx
        rdx=&name rcx=&nlen r8=&val r9=&vlen. Returns 0 ok,
@@ -77123,7 +77666,7 @@ sa_term_restore_set_active:
     e "    mov [rsp+24], r9";
     e "    mov r13, rsi";
     e "    mov rcx, rdi";
-    e "    dec rcx";
+      e "    dec rcx";
     e "    and ecx, 63";
     e "    mov rax, rcx";
     e "    mov r10, rax";
@@ -77137,7 +77680,7 @@ sa_term_restore_set_active:
     e "    mov r12, [rdx+40]";
     e "    mov r14, [rdx+48]";
     e "    add r14, r12";
-    e "    xor r15, r15";
+      e "    xor r15, r15";
     (* skip request line *)
     e ".Lh_gha_skip:";
     e "    cmp r12, r14";
@@ -77224,7 +77767,7 @@ sa_term_restore_set_active:
     e "    sub rbx, rax";
     e "    mov rcx, [rsp+24]";
     e "    mov [rcx], rbx";
-    e "    xor eax, eax";
+      e "    xor eax, eax";
     e "    jmp .Lh_gha_out";
     e ".Lh_gha_end:";
     e "    mov eax, 1";
@@ -77233,20 +77776,20 @@ sa_term_restore_set_active:
     e "    mov eax, 2";
     e ".Lh_gha_out:";
     e "    add rsp, 48";
-    e "    pop r15";
-    e "    pop r14";
-    e "    pop r13";
-    e "    pop r12";
-    e "    pop rbx";
-    e "    ret";
+      e "    pop r15";
+      e "    pop r14";
+      e "    pop r13";
+      e "    pop r12";
+      e "    pop rbx";
+      e "    ret";
     e "sa_http_server_req_free:";
-    e "    push rbx";
-    e "    push r12";
-    e "    push r13";
+      e "    push rbx";
+      e "    push r12";
+      e "    push r13";
     e "    push r14";
     e "    sub rsp, 32";
     e "    mov rcx, rdi";
-    e "    dec rcx";
+      e "    dec rcx";
     e "    and ecx, 63";
     e "    mov r12, rcx";
     e "    mov rax, rcx";
@@ -77288,7 +77831,7 @@ sa_term_restore_set_active:
       e "    cmp qword ptr [rax+r12*8], 0";
       e "    jne .Lh_rf_close";
       e "    call .Lh_keep_alive";
-      e "    test rax, rax";
+    e "    test rax, rax";
       e "    jz .Lh_rf_close";
       (* segment Z: a 412 response closes the connection
          (nginx precondition-failure finalization) *)
@@ -77315,10 +77858,10 @@ sa_term_restore_set_active:
       e "    cmp qword ptr [rax+r12*8], 2";
       e "    jne .Lh_rf_bdone";
       e ".Lh_rf_bdiscard:";
-      e "    mov rdi, rbx";
+    e "    mov rdi, rbx";
       e "    xor esi, esi";
       e "    call .Lh_req_consume_body";
-      e "    test rax, rax";
+    e "    test rax, rax";
       e "    jnz .Lh_rf_close";
       e ".Lh_rf_bdone:";
       e "    mov [rsp], r13d";
@@ -77329,7 +77872,7 @@ sa_term_restore_set_active:
       e "    xor edx, edx";
       e "    mov eax, 7";
       e "    syscall";
-      e "    test rax, rax";
+    e "    test rax, rax";
       e "    js .Lh_rf_close";
       e "    movzx eax, word ptr [rsp+6]";
       e "    test eax, 56";
@@ -77362,19 +77905,19 @@ sa_term_restore_set_active:
     e "    mov rsi, [rbx+8]";
     e "    add rsi, rax";
     e "    mov rdi, [rbx+8]";
-    e "    cld";
-    e "    rep movsb";
+      e "    cld";
+      e "    rep movsb";
     e ".Lh_rf_park:";
     e "    xor r11d, r11d";
     e ".Lh_rf_parkscan:";
     e "    cmp r11, 64";
     e "    jae .Lh_rf_close";
     e "    mov rcx, [rsp+24]";
-    e "    shl rcx, 6";
+      e "    shl rcx, 6";
     e "    add rcx, r11";
     e "    lea rdx, [rip + sa_hs_recycled]";
     e "    lea rdx, [rdx+rcx*8]";
-    e "    xor eax, eax";
+      e "    xor eax, eax";
     e "    mov r10, -2";
     e "    lock cmpxchg [rdx], r10";
     e "    jne .Lh_rf_parknext";
@@ -77408,7 +77951,7 @@ sa_term_restore_set_active:
       e "    lea rax, [rip + sa_hs_carry_deadline]";
       e "    mov qword ptr [rax+rcx*8], 0";
       e "    lea rax, [rip + sa_hs_carry_100]";
-      e "    mov qword ptr [rax+rcx*8], 0";
+    e "    mov qword ptr [rax+rcx*8], 0";
       e "    mov qword ptr [rsp+8], 1";
       e ".Lh_rf_publish:";
       e "    lea rax, [rip + sa_hs_recycled]";
@@ -77417,7 +77960,7 @@ sa_term_restore_set_active:
       e "    mov rcx, [rsp+24]";
       e "    lea rdx, [rip + sa_hs_parked_bitmap]";
       e "    lea rdx, [rdx+rcx*8]";
-      e "    mov rax, 1";
+    e "    mov rax, 1";
       e "    mov rcx, r11";
       e "    shl rax, cl";
       e "    lock or [rdx], rax";
@@ -77449,7 +77992,7 @@ sa_term_restore_set_active:
       e "    xor r9d, r9d";
       e "    mov eax, 45";
       e "    syscall";
-      e "    test rax, rax";
+    e "    test rax, rax";
       e "    jz .Lh_rf_drain_done";
       e "    jg .Lh_rf_drain_got";
       e "    cmp rax, -4";
@@ -77465,7 +78008,7 @@ sa_term_restore_set_active:
       e "    mov esi, 1";
       e "    mov edx, 20";
       e "    mov eax, 7";
-      e "    syscall";
+    e "    syscall";
       e "    jmp .Lh_rf_drain";
       e ".Lh_rf_drain_got:";
       e "    sub [rsp+16], rax";
@@ -77473,11 +78016,11 @@ sa_term_restore_set_active:
       e "    jmp .Lh_rf_drain";
       e ".Lh_rf_drain_done:";
       e "    mov rdi, r13";
-      e "    mov eax, 3";
-      e "    syscall";
+    e "    mov eax, 3";
+    e "    syscall";
       e ".Lh_rf_done:";
       e "    mov rax, [rbx+8]";
-      e "    test rax, rax";
+    e "    test rax, rax";
       e "    jz .Lh_rf_clear";
       e "    mov qword ptr [rbx+8], 0";
       (* pipelined carry-over owns this buffer while the
@@ -77519,17 +78062,17 @@ sa_term_restore_set_active:
       e "    lea rax, [rip + sa_hs_req_brem]";
       e "    mov qword ptr [rax+r12*8], 0";
     e "    mov qword ptr [rbx+72], 0";
-    e "    xor eax, eax";
+      e "    xor eax, eax";
     e "    jmp .Lh_rf_out";
     e ".Lh_rf_invalid:";
-    e "    mov eax, 2";
+      e "    mov eax, 2";
     e ".Lh_rf_out:";
     e "    add rsp, 32";
-    e "    pop r14";
-    e "    pop r13";
-    e "    pop r12";
-    e "    pop rbx";
-    e "    ret";
+      e "    pop r14";
+      e "    pop r13";
+      e "    pop r12";
+      e "    pop rbx";
+      e "    ret";
   end;
   if (declared "sa_http_server_resp_stream_new" || declared "sa_http_server_resp_new" || declared "sa_http_server_resp_set_content_type" || declared "sa_http_server_resp_stream_write" || declared "sa_http_server_resp_new_v2" || declared "sa_http_server_resp_free_v2" || declared "sa_http_server_resp_stream_new_v2" || declared "sa_http_server_resp_add_header_v2" || declared "sa_http_server_resp_stream_add_header_v2" || declared "sa_http_server_resp_stream_write_v2" || declared "sa_http_server_serve_threaded" || List.exists (fun fs -> Util.starts_with fs.fname "sa_http_server" && (Util.ends_with fs.fname "_v2" || Util.starts_with fs.fname "sa_http_server_websocket")) m.sigs) && not (defined "sa_http_server_resp_stream_new") && not (defined "sa_http_server_resp_new") && not (defined "sa_http_server_resp_set_content_type") && not (defined "sa_http_server_resp_stream_write") then begin
       (* .Lh_mark_sent: rdx = resp slot; set the owning
@@ -77561,27 +78104,27 @@ sa_term_restore_set_active:
     e "    lea rcx, [rip + sa_hs_resp_req]";
     e "    mov rcx, [rcx+rax*8]";
     e "    lea rax, [rip + sa_hs_req_sent]";
-    e "    mov qword ptr [rax+rcx*8], 1";
+      e "    mov qword ptr [rax+rcx*8], 1";
     e "    pop rcx";
-    e "    ret";
+      e "    ret";
     e "sa_http_server_resp_stream_new:";
-    e "    push rbx";
-    e "    push r12";
-    e "    push r13";
-    e "    push r14";
-    e "    push r15";
+      e "    push rbx";
+      e "    push r12";
+      e "    push r13";
+      e "    push r14";
+      e "    push r15";
     e "    sub rsp, 32";
     e "    mov r12, rdi";
     e "    mov r13, rsi";
     e "    mov r14, rdx";
-    e "    mov rcx, r12";
-    e "    dec rcx";
+      e "    mov rcx, r12";
+      e "    dec rcx";
     e "    and ecx, 63";
     e "    mov rax, rcx";
     e "    mov r10, rax";
     e "    shl rax, 5";
     e "    shl r10, 6";
-    e "    add rax, r10";
+      e "    add rax, r10";
     e "    lea rdx, [rip + sa_http_sreqs]";
     e "    add rdx, rax";
     e "    cmp qword ptr [rdx+72], 0";
@@ -77700,7 +78243,7 @@ sa_term_restore_set_active:
       e "    add rax, r10";
       e "    lea rdx, [rip + sa_http_sresps]";
       e "    add rdx, rax";
-      e "    xor eax, eax";
+    e "    xor eax, eax";
       e "    mov r10d, 1";
       e "    lock cmpxchg [rdx+72], r10";
       e "    je .Lh_srn_got_new";
@@ -77749,7 +78292,7 @@ sa_term_restore_set_active:
       e "    mov [rdx+72], rax";
       e "    mov rax, [rsp+8]";
       e "    mov [r14], rax";
-      e "    xor eax, eax";
+    e "    xor eax, eax";
       e "    add rsp, 32";
       e "    pop r15";
       e "    pop r14";
@@ -77775,7 +78318,7 @@ sa_term_restore_set_active:
       e "    test rsi, rsi";
       e "    jz .Lh_sct_fail";
       e "    mov r9, rdx";
-      e "    mov rcx, rdi";
+    e "    mov rcx, rdi";
       e "    dec rcx";
       e "    and ecx, 63";
       e "    mov rax, rcx";
@@ -77791,7 +78334,7 @@ sa_term_restore_set_active:
       e "    jne .Lh_sct_fail";
       e "    cmp qword ptr [rdx+40], 0";
       e "    jne .Lh_sct_fail";
-      e "    xor ecx, ecx";
+    e "    xor ecx, ecx";
       e ".Lh_sct_scan:";
       e "    cmp rcx, r9";
       e "    jae .Lh_sct_store";
@@ -77808,11 +78351,11 @@ sa_term_restore_set_active:
       e ".Lh_sct_store:";
       e "    mov [rdx+56], rsi";
       e "    mov [rdx+64], r9";
-      e "    xor eax, eax";
+    e "    xor eax, eax";
       e "    ret";
       e ".Lh_sct_fail:";
       e "    mov eax, 2";
-      e "    ret";
+    e "    ret";
       e "sa_http_server_resp_stream_write:";
       e "    push rbx";
       e "    push r12";
@@ -77843,14 +78386,23 @@ sa_term_restore_set_active:
       e "    call .Lh_append_blob";
       (* segment AA: declared-length streams flush raw
          past 64KB buffered (append_blob realloc growth is
-         quadratic against the bump arena otherwise) *)
+         quadratic against the bump arena otherwise).
+         Segment AI: chunked streams flush framed chunks
+         at the same threshold; without it the blob grows
+         to the arena limit and truncates (~581KB). The
+         buffered-length mode (+48 clear, no declared
+         length) still waits for end, which frames by
+         the final buffered total. *)
       e "    mov rdx, [rsp]";
       e "    mov rcx, r12";
       e "    dec rcx";
       e "    and ecx, 63";
       e "    lea rax, [rip + sa_hs_resp_declen]";
       e "    cmp qword ptr [rax+rcx*8], 0";
+      e "    jne .Lh_sw_flushchk";
+      e "    cmp qword ptr [rdx+48], 0";
       e "    je .Lh_sw_done";
+      e ".Lh_sw_flushchk:";
       e "    cmp qword ptr [rdx+32], 65536";
       e "    jb .Lh_sw_done";
       e "    mov rdi, r12";
@@ -77858,14 +78410,14 @@ sa_term_restore_set_active:
       e "    test eax, eax";
       e "    jnz .Lh_sw_fail";
       e ".Lh_sw_done:";
-      e "    xor eax, eax";
+    e "    xor eax, eax";
       e "    add rsp, 32";
       e "    pop r15";
       e "    pop r14";
       e "    pop r13";
       e "    pop r12";
       e "    pop rbx";
-      e "    ret";
+    e "    ret";
       e ".Lh_sw_fail:";
       e "    mov eax, 2";
       e "    add rsp, 32";
@@ -77874,7 +78426,7 @@ sa_term_restore_set_active:
       e "    pop r13";
       e "    pop r12";
       e "    pop rbx";
-      e "    ret";
+    e "    ret";
   end;
   if (declared "sa_http_server_resp_stream_flush" || declared "sa_http_server_resp_stream_end" || declared "sa_http_server_resp_stream_abort" || declared "sa_http_server_resp_stream_abort_v2" || declared "sa_http_server_resp_send" || declared "sa_http_server_resp_stream_free" || declared "sa_http_server_resp_free" || declared "sa_http_server_resp_free_v2" || declared "sa_http_server_resp_send_v2" || declared "sa_http_server_resp_send_head_v2" || declared "sa_http_server_resp_stream_flush_v2" || declared "sa_http_server_resp_stream_end_v2" || declared "sa_http_server_resp_stream_free_v2" || declared "sa_http_server_serve_threaded" || List.exists (fun fs -> Util.starts_with fs.fname "sa_http_server" && (Util.ends_with fs.fname "_v2" || Util.starts_with fs.fname "sa_http_server_websocket")) m.sigs) && not (defined "sa_http_server_resp_stream_flush") && not (defined "sa_http_server_resp_stream_end") && not (defined "sa_http_server_resp_send") && not (defined "sa_http_server_resp_stream_free") && not (defined "sa_http_server_resp_free") then begin
       e "sa_http_server_resp_stream_flush:";
@@ -77883,11 +78435,11 @@ sa_term_restore_set_active:
       e "    jne .Lh_sfv1_out";
       e "    mov eax, 2";
       e ".Lh_sfv1_out:";
-      e "    ret";
+    e "    ret";
       e ".Lh_stream_flush_inner:";
-      e "    push rbx";
-      e "    push r12";
-      e "    push r13";
+    e "    push rbx";
+    e "    push r12";
+    e "    push r13";
       e "    push r14";
       e "    push r15";
       e "    sub rsp, 32";
@@ -77908,13 +78460,13 @@ sa_term_restore_set_active:
       e "    cmp qword ptr [rdx+16], 0";
       e "    jne .Lh_sf_body";
       e "    mov rcx, rbx";
-      e "    dec rcx";
+    e "    dec rcx";
       e "    and ecx, 63";
       e "    lea rax, [rip + sa_hs_resp_declen]";
       e "    mov rax, [rax+rcx*8]";
       e "    mov [rsp+16], rax";
       e "    mov rsi, -1";
-      e "    test rax, rax";
+    e "    test rax, rax";
       e "    jz .Lh_sf_hdrgo";
       e "    mov rsi, rax";
       e ".Lh_sf_hdrgo:";
@@ -77926,7 +78478,7 @@ sa_term_restore_set_active:
       e "    mov rdx, [rsp]";
       e ".Lh_sf_body:";
       e "    mov rcx, rbx";
-      e "    dec rcx";
+    e "    dec rcx";
       e "    and ecx, 63";
       e "    lea rax, [rip + sa_hs_resp_declen]";
       e "    mov rax, [rax+rcx*8]";
@@ -77954,7 +78506,7 @@ sa_term_restore_set_active:
       e "    cmp qword ptr [rsp+16], 0";
       e "    je .Lh_sf_sent2";
       e "    mov rcx, rbx";
-      e "    dec rcx";
+    e "    dec rcx";
       e "    and ecx, 63";
       e "    lea rax, [rip + sa_hs_resp_written]";
       e "    mov r10, [rsp+24]";
@@ -77963,54 +78515,54 @@ sa_term_restore_set_active:
       e "    mov rdx, [rsp]";
       e "    mov qword ptr [rdx+32], 0";
       e ".Lh_sf_ok:";
-      e "    xor eax, eax";
+    e "    xor eax, eax";
       e "    add rsp, 32";
       e "    pop r15";
       e "    pop r14";
-      e "    pop r13";
-      e "    pop r12";
-      e "    pop rbx";
-      e "    ret";
+    e "    pop r13";
+    e "    pop r12";
+    e "    pop rbx";
+    e "    ret";
       e ".Lh_sf_failcode:";
       e "    add rsp, 32";
-      e "    pop r15";
-      e "    pop r14";
-      e "    pop r13";
-      e "    pop r12";
-      e "    pop rbx";
-      e "    ret";
+    e "    pop r15";
+    e "    pop r14";
+    e "    pop r13";
+    e "    pop r12";
+    e "    pop rbx";
+    e "    ret";
       e ".Lh_sf_fail:";
       e "    mov eax, 2";
       e "    add rsp, 32";
-      e "    pop r15";
-      e "    pop r14";
-      e "    pop r13";
-      e "    pop r12";
-      e "    pop rbx";
-      e "    ret";
+    e "    pop r15";
+    e "    pop r14";
+    e "    pop r13";
+    e "    pop r12";
+    e "    pop rbx";
+    e "    ret";
       e "sa_http_server_resp_stream_end:";
       e "    call .Lh_stream_end_inner";
       e "    cmp eax, 1";
       e "    jne .Lh_sev1_out";
-      e "    mov eax, 2";
+    e "    mov eax, 2";
       e ".Lh_sev1_out:";
-      e "    ret";
+    e "    ret";
       e ".Lh_stream_end_inner:";
-      e "    push rbx";
-      e "    push r12";
-      e "    push r13";
-      e "    push r14";
-      e "    push r15";
+    e "    push rbx";
+    e "    push r12";
+    e "    push r13";
+    e "    push r14";
+    e "    push r15";
       e "    sub rsp, 32";
-      e "    mov rbx, rdi";
+    e "    mov rbx, rdi";
       e "    mov rcx, rbx";
-      e "    dec rcx";
+    e "    dec rcx";
       e "    and ecx, 63";
       e "    mov rax, rcx";
       e "    mov r10, rax";
       e "    shl rax, 5";
       e "    shl r10, 6";
-      e "    add rax, r10";
+    e "    add rax, r10";
       e "    lea rdx, [rip + sa_http_sresps]";
       e "    add rdx, rax";
       e "    mov [rsp], rdx";
@@ -78019,12 +78571,12 @@ sa_term_restore_set_active:
       e "    cmp qword ptr [rdx+16], 0";
       e "    jne .Lh_se_body";
       e "    mov rcx, rbx";
-      e "    dec rcx";
+    e "    dec rcx";
       e "    and ecx, 63";
       e "    lea rax, [rip + sa_hs_resp_declen]";
       e "    mov rax, [rax+rcx*8]";
       e "    mov [rsp+16], rax";
-      e "    test rax, rax";
+    e "    test rax, rax";
       e "    je .Lh_se_hdr_nodecl";
       e "    mov rsi, rax";
       e "    jmp .Lh_se_hdr_go";
@@ -78044,7 +78596,7 @@ sa_term_restore_set_active:
       e "    mov rdx, [rsp]";
       e ".Lh_se_body:";
       e "    mov rcx, rbx";
-      e "    dec rcx";
+    e "    dec rcx";
       e "    and ecx, 63";
       e "    lea rax, [rip + sa_hs_resp_declen]";
       e "    cmp qword ptr [rax+rcx*8], 0";
@@ -78065,7 +78617,7 @@ sa_term_restore_set_active:
          chunked body) ends without the terminator and the
          connection closes, matching nginx *)
       e "    mov rcx, rbx";
-      e "    dec rcx";
+    e "    dec rcx";
       e "    and ecx, 63";
       e "    lea rax, [rip + sa_hs_resp_abort]";
       e "    cmp qword ptr [rax+rcx*8], 0";
@@ -78093,8 +78645,8 @@ sa_term_restore_set_active:
       e "    call .Lh_send_all_wait";
       e "    test eax, eax";
       e "    jnz .Lh_se_failcode";
-      e "    mov rcx, rbx";
-      e "    dec rcx";
+    e "    mov rcx, rbx";
+    e "    dec rcx";
       e "    and ecx, 63";
       e "    lea rax, [rip + sa_hs_resp_written]";
       e "    mov r10, [rsp+24]";
@@ -78102,7 +78654,7 @@ sa_term_restore_set_active:
       e ".Lh_se_close:";
       (* segment AF: a declared length left unsatisfied (or an
          abort) closes the connection after the head *)
-      e "    mov rcx, rbx";
+    e "    mov rcx, rbx";
       e "    dec rcx";
       e "    and ecx, 63";
       e "    lea rax, [rip + sa_hs_resp_abort]";
@@ -78110,7 +78662,7 @@ sa_term_restore_set_active:
       e "    jne .Lh_se_setclose";
       e "    lea rax, [rip + sa_hs_resp_declen]";
       e "    mov rax, [rax+rcx*8]";
-      e "    test rax, rax";
+    e "    test rax, rax";
       e "    jz .Lh_se_noclose";
       e "    lea r10, [rip + sa_hs_resp_written]";
       e "    cmp rax, [r10+rcx*8]";
@@ -78119,7 +78671,7 @@ sa_term_restore_set_active:
       e "    lea rax, [rip + sa_hs_resp_req]";
       e "    mov rcx, [rax+rcx*8]";
       e "    lea rax, [rip + sa_hs_req_close412]";
-      e "    mov qword ptr [rax+rcx*8], 1";
+    e "    mov qword ptr [rax+rcx*8], 1";
       e ".Lh_se_noclose:";
       e "    mov rdx, [rsp]";
       e "    mov qword ptr [rdx+40], 1";
@@ -78153,10 +78705,10 @@ sa_term_restore_set_active:
     e "    ret";
     e "sa_http_server_resp_stream_abort:";
     e "    mov rcx, rdi";
-    e "    dec rcx";
+      e "    dec rcx";
     e "    and ecx, 63";
     e "    lea rax, [rip + sa_hs_resp_abort]";
-    e "    mov qword ptr [rax+rcx*8], 1";
+      e "    mov qword ptr [rax+rcx*8], 1";
     e "    mov rax, rcx";
     e "    mov r10, rax";
     e "    shl rax, 5";
@@ -78195,8 +78747,8 @@ sa_term_restore_set_active:
     e "    mov rbx, rdi";
     e "    mov r12, rsi";
     e "    mov r13, rdx";
-    e "    mov rcx, rbx";
-    e "    dec rcx";
+      e "    mov rcx, rbx";
+      e "    dec rcx";
     e "    and ecx, 63";
     e "    mov rax, rcx";
     e "    mov r10, rax";
@@ -78260,9 +78812,9 @@ sa_term_restore_set_active:
     e ".Lh_ss_failcode:";
     e "    jmp .Lh_ss_out";
     e ".Lh_ss_fail:";
-    e "    mov eax, 2";
+      e "    mov eax, 2";
     e "    add rsp, 32";
-    e "    pop r15";
+      e "    pop r15";
     e "    pop r14";
     e "    pop r13";
     e "    pop r12";
@@ -78321,9 +78873,9 @@ sa_term_restore_set_active:
     e ".Lsv2_server_slot:";
     e "    test rdi, rdi";
     e "    jz .Lsv2_slot_bad";
-    e "    mov rcx, rdi";
+      e "    mov rcx, rdi";
     e "    dec rcx";
-    e "    and ecx, 31";
+      e "    and ecx, 31";
     e "    shl rcx, 4";
     e "    lea rax, [rip + sa_hs_servers]";
     e "    add rax, rcx";
@@ -78441,7 +78993,7 @@ sa_term_restore_set_active:
     e "    mov r15, rax";
     e "    mov rcx, rbx";
     e "    dec rcx";
-    e "    and ecx, 31";
+      e "    and ecx, 31";
     e "    mov r9, rcx";
     e "    shl r9, 6";
       (* W1 recovery segment B step B2 (muse 61685): one
@@ -78470,11 +79022,11 @@ sa_term_restore_set_active:
     e "    mov [rsp+536], rax";
     e ".Lsv2_acc_build:";
     e "    mov rax, [rsp+536]";
-    e "    test rax, rax";
+      e "    test rax, rax";
     e "    jz .Lsv2_acc_poll0";
     e "    bsf rcx, rax";
-    e "    mov r8, rcx";
-    e "    mov rax, 1";
+      e "    mov r8, rcx";
+      e "    mov rax, 1";
     e "    shl rax, cl";
     e "    not rax";
     e "    and [rsp+536], rax";
@@ -78482,7 +79034,7 @@ sa_term_restore_set_active:
     e "    add rcx, r8";
     e "    lea rax, [rip + sa_hs_recycled]";
     e "    mov rax, [rax+rcx*8]";
-    e "    test rax, rax";
+      e "    test rax, rax";
     e "    jle .Lsv2_acc_buildnext";
     e "    dec rax";
       (* segment Q: parked-slot head-deadline expiry sweep
@@ -78504,7 +79056,7 @@ sa_term_restore_set_active:
     e "    ja .Lsv2_acc_nodeadline";
     e "    lea rdx, [rip + sa_hs_recycled]";
     e "    lea rdx, [rdx+rcx*8]";
-    e "    inc rax";
+      e "    inc rax";
     e "    mov r11, -3";
     e "    lock cmpxchg [rdx], r11";
     e "    jne .Lsv2_acc_buildnext";
@@ -78541,7 +79093,7 @@ sa_term_restore_set_active:
     e "    not r11";
     e "    lock and [rdx], r11";
     e "    mov rdi, rax";
-    e "    mov eax, 3";
+      e "    mov eax, 3";
     e "    syscall";
     e "    mov rcx, r9";
     e "    add rcx, r8";
@@ -78555,16 +79107,16 @@ sa_term_restore_set_active:
     e "    lea rax, [rip + sa_hs_carry_deadline]";
     e "    mov qword ptr [rax+rcx*8], 0";
     e "    lea rax, [rip + sa_hs_recycled]";
-    e "    mov qword ptr [rax+rcx*8], 0";
-    e "    test rdx, rdx";
+      e "    mov qword ptr [rax+rcx*8], 0";
+      e "    test rdx, rdx";
     e "    jz .Lsv2_acc_buildnext";
     e "    mov rax, rdx";
     e "    lea r8, [rip + sa_hs_bufcache_lock]";
     e ".Lsv2_acc_explock:";
     e "    mov rdx, rax";
-    e "    mov eax, 1";
+      e "    mov eax, 1";
     e "    xchg rax, [r8]";
-    e "    test rax, rax";
+      e "    test rax, rax";
     e "    jz .Lsv2_acc_explocked";
     e "    mov eax, 24";
     e "    syscall";
@@ -78592,7 +79144,7 @@ sa_term_restore_set_active:
     e "    mov word ptr [rdx+6], 0";
     e "    inc r10";
     e ".Lsv2_acc_buildnext:";
-    e "    inc r8";
+      e "    inc r8";
     e "    jmp .Lsv2_acc_build";
     e ".Lsv2_acc_poll0:";
       (* segment H fix (muse 62753 landing counterexample):
@@ -78629,11 +79181,11 @@ sa_term_restore_set_active:
     e ".Lsv2_acc_plainpoll:";
     e "    mov eax, 7";
     e "    syscall";
-    e "    test rax, rax";
+      e "    test rax, rax";
     e "    jg .Lsv2_acc_go";
     e "    test r12, r12";
     e "    jz .Lsv2_acc_would";
-    e "    mov eax, 3";
+      e "    mov eax, 3";
     e "    jmp .Lsv2_acc_out";
     e ".Lsv2_acc_pbwait:";
       (* poll-blocking is a first block for task settle: mark
@@ -78652,8 +79204,8 @@ sa_term_restore_set_active:
     e "    mov edx, 50";
     e ".Lsv2_acc_pbgo:";
     e "    mov eax, 7";
-    e "    syscall";
-    e "    test rax, rax";
+      e "    syscall";
+      e "    test rax, rax";
     e "    jg .Lsv2_acc_go";
     e "    mov rcx, r9";
     e "    shr rcx, 6";
@@ -78666,8 +79218,8 @@ sa_term_restore_set_active:
     e "    mov esi, 1";
     e "    mov rdx, r12";
     e "    mov eax, 7";
-    e "    syscall";
-    e "    test rax, rax";
+      e "    syscall";
+      e "    test rax, rax";
     e "    jg .Lsv2_acc_go";
     e "    cmp r14, 1";
     e "    je .Lsv2_acc_would";
@@ -78676,7 +79228,7 @@ sa_term_restore_set_active:
     e "    mov eax, 3";
     e "    jmp .Lsv2_acc_out";
     e ".Lsv2_acc_would:";
-    e "    mov eax, 1";
+      e "    mov eax, 1";
     e "    jmp .Lsv2_acc_out";
     e ".Lsv2_acc_go:";
     e "    mov rdi, rbx";
@@ -78690,16 +79242,16 @@ sa_term_restore_set_active:
     e "    jz .Lsv2_acc_out";
     e "    cmp eax, 1";
     e "    je .Lsv2_acc_would";
-    e "    mov eax, 6";
+      e "    mov eax, 6";
     e "    jmp .Lsv2_acc_out";
     e ".Lsv2_acc_invalid:";
     e "    mov eax, 5";
     e ".Lsv2_acc_out:";
     e "    add rsp, 544";
-    e "    pop r15";
-    e "    pop r14";
-    e "    pop r13";
-    e "    pop r12";
+      e "    pop r15";
+      e "    pop r14";
+      e "    pop r13";
+      e "    pop r12";
     e "    pop rbx";
     e "    ret";
     e "sa_http_server_hist_v2:";
@@ -78707,15 +79259,15 @@ sa_term_restore_set_active:
     e "    ret";
     e "sa_http_server_hist_reset_v2:";
     e "    call .Lsv2_server_slot";
-    e "    test rax, rax";
+      e "    test rax, rax";
     e "    jz .Lsv2_invalid_ret";
     e "    xor eax, eax";
-    e "    ret";
+      e "    ret";
     e "sa_http_server_req_free_v2:";
     e "    push rbx";
     e "    mov rbx, rdi";
     e "    call .Lsv2_req_slot";
-    e "    test rax, rax";
+      e "    test rax, rax";
     e "    jz .Lsv2_rf_invalid";
     e "    mov rdi, rbx";
     e "    call sa_http_server_req_free";
@@ -78725,7 +79277,7 @@ sa_term_restore_set_active:
     e "    mov eax, 5";
     e ".Lsv2_rf_out:";
     e "    pop rbx";
-    e "    ret";
+      e "    ret";
     e "sa_http_server_resp_new_v2:";
     e "    push rbx";
     e "    push r12";
@@ -78745,7 +79297,7 @@ sa_term_restore_set_active:
     e "    ja .Lsv2_rn_invalid";
     e "    mov rdi, rbx";
     e "    call .Lsv2_req_slot";
-    e "    test rax, rax";
+      e "    test rax, rax";
     e "    jz .Lsv2_rn_invalid";
     e "    mov rdi, rbx";
     e "    mov rsi, r12";
@@ -78758,10 +79310,10 @@ sa_term_restore_set_active:
     e ".Lsv2_rn_invalid:";
     e "    mov eax, 5";
     e ".Lsv2_rn_out:";
-    e "    pop r13";
-    e "    pop r12";
+      e "    pop r13";
+      e "    pop r12";
     e "    pop rbx";
-    e "    ret";
+      e "    ret";
     e "sa_http_server_resp_free_v2:";
     e "    push rbx";
     e "    mov rbx, rdi";
@@ -78775,8 +79327,8 @@ sa_term_restore_set_active:
     e ".Lsv2_rpf_invalid:";
     e "    mov eax, 5";
     e ".Lsv2_rpf_out:";
-    e "    pop rbx";
-    e "    ret";
+      e "    pop rbx";
+      e "    ret";
     e "sa_http_server_free_v2:";
     e "    push rbx";
     e "    mov rbx, rdi";
@@ -78785,25 +79337,25 @@ sa_term_restore_set_active:
     e "    jz .Lsv2_f_invalid";
     e "    mov rdi, rbx";
     e "    call sa_http_server_free";
-    e "    xor eax, eax";
+      e "    xor eax, eax";
     e "    jmp .Lsv2_f_out";
     e ".Lsv2_f_invalid:";
     e "    mov eax, 5";
     e ".Lsv2_f_out:";
-    e "    pop rbx";
-    e "    ret";
+      e "    pop rbx";
+      e "    ret";
     e "sa_http_server_req_get_target_v2:";
-    e "    xor ecx, ecx";
+      e "    xor ecx, ecx";
     e "    jmp .Lsv2_tq_common";
     e "sa_http_server_req_get_query_v2:";
     e "    mov ecx, 1";
     e ".Lsv2_tq_common:";
-    e "    push rbx";
-    e "    push r12";
-    e "    push r13";
+      e "    push rbx";
+      e "    push r12";
+      e "    push r13";
     e "    push r14";
     e "    mov rbx, rdi";
-    e "    mov r12, rsi";
+      e "    mov r12, rsi";
     e "    mov r13, rdx";
     e "    mov r14, rcx";
     e "    test r12, r12";
@@ -78812,7 +79364,7 @@ sa_term_restore_set_active:
     e "    jz .Lsv2_tq_invalid";
     e "    mov qword ptr [r12], 0";
     e "    mov qword ptr [r13], 0";
-    e "    mov rdi, rbx";
+      e "    mov rdi, rbx";
     e "    call .Lsv2_req_slot";
     e "    test rax, rax";
     e "    jz .Lsv2_tq_invalid";
@@ -78839,16 +79391,16 @@ sa_term_restore_set_active:
     e ".Lsv2_tq_store:";
     e "    mov qword ptr [r12], rcx";
     e "    mov qword ptr [r13], rdx";
-    e "    xor eax, eax";
+      e "    xor eax, eax";
     e "    jmp .Lsv2_tq_out";
     e ".Lsv2_tq_invalid:";
-    e "    mov eax, 5";
+      e "    mov eax, 5";
     e ".Lsv2_tq_out:";
-    e "    pop r14";
-    e "    pop r13";
-    e "    pop r12";
-    e "    pop rbx";
-    e "    ret";
+      e "    pop r14";
+      e "    pop r13";
+      e "    pop r12";
+      e "    pop rbx";
+      e "    ret";
     e ".Lsv2_name_eq:";
     e "    cmp rdx, r8";
     e "    jne .Lsv2_neq_no";
@@ -78868,38 +79420,38 @@ sa_term_restore_set_active:
     e "    inc r9";
     e "    jmp .Lsv2_neq_loop";
     e ".Lsv2_neq_yes:";
-    e "    mov eax, 1";
+      e "    mov eax, 1";
     e "    ret";
     e ".Lsv2_neq_no:";
-    e "    xor eax, eax";
+      e "    xor eax, eax";
     e "    ret";
     e "sa_http_server_resp_add_header_v2:";
     e "sa_http_server_resp_stream_add_header_v2:";
-    e "    push rbx";
-    e "    push r12";
-    e "    push r13";
-    e "    push r14";
-    e "    push r15";
-    e "    mov rbx, rdi";
-    e "    mov r12, rsi";
-    e "    mov r13, rdx";
-    e "    mov r14, rcx";
+      e "    push rbx";
+      e "    push r12";
+      e "    push r13";
+      e "    push r14";
+      e "    push r15";
+      e "    mov rbx, rdi";
+      e "    mov r12, rsi";
+      e "    mov r13, rdx";
+      e "    mov r14, rcx";
     e "    mov r15, r8";
     e "    call .Lsv2_resp_slot";
-    e "    test rax, rax";
+      e "    test rax, rax";
     e "    jz .Lsv2_ah_invalid";
     e "    mov rbx, rax";
     e "    cmp qword ptr [rbx+16], 0";
     e "    jne .Lsv2_ah_closed";
     e "    cmp qword ptr [rbx+40], 0";
     e "    jne .Lsv2_ah_closed";
-    e "    test r12, r12";
+      e "    test r12, r12";
     e "    jz .Lsv2_ah_invalid";
     e "    test r13, r13";
     e "    jz .Lsv2_ah_invalid";
     e "    test r15, r15";
     e "    jz .Lsv2_ah_scan";
-    e "    test r14, r14";
+      e "    test r14, r14";
     e "    jz .Lsv2_ah_invalid";
     e ".Lsv2_ah_scan:";
     e "    xor rcx, rcx";
@@ -78983,7 +79535,7 @@ sa_term_restore_set_active:
     e "    div rcx";
     e "    lea rcx, [rip + sa_hs_resp_ctset]";
     e "    mov qword ptr [rcx+rax*8], 1";
-    e "    xor eax, eax";
+      e "    xor eax, eax";
     e "    jmp .Lsv2_ah_out";
     e ".Lsv2_ah_chk_cl:";
     e "    mov rsi, r12";
@@ -79009,7 +79561,7 @@ sa_term_restore_set_active:
     e "    jnz .Lsv2_ah_invalid";
     e "    lea rdi, [rbx+80]";
     e "    lea rcx, [rbx+88]";
-    e "    mov rsi, r12";
+      e "    mov rsi, r12";
     e "    mov rdx, r13";
     e "    call .Lh_append_blob";
     e "    lea rdi, [rbx+80]";
@@ -79030,7 +79582,7 @@ sa_term_restore_set_active:
     e "    lea rsi, [rip + sa_h_crlf]";
     e "    mov edx, 2";
     e "    call .Lh_append_blob";
-    e "    xor eax, eax";
+      e "    xor eax, eax";
     e "    jmp .Lsv2_ah_out";
     e ".Lsv2_ah_closed:";
       (* GT: setHeader after sent is ResponseAlreadySent, which
@@ -79041,7 +79593,7 @@ sa_term_restore_set_active:
       e "    mov eax, 5";
       e ".Lsv2_ah_out:";
       e "    pop r15";
-      e "    pop r14";
+    e "    pop r14";
       e "    pop r13";
       e "    pop r12";
       e "    pop rbx";
@@ -79079,7 +79631,7 @@ sa_term_restore_set_active:
       e "    mov edx, 2147483647";
       e ".Lsv2_send_poll:";
       e "    mov eax, 7";
-      e "    syscall";
+    e "    syscall";
       e "    test rax, rax";
       e "    js .Lsv2_send_io";
       e "    jz .Lsv2_send_pollto";
@@ -79098,7 +79650,7 @@ sa_term_restore_set_active:
       e "    mov eax, 3";
       e "    jmp .Lsv2_send_out";
       e ".Lsv2_send_would:";
-      e "    mov eax, 1";
+    e "    mov eax, 1";
       e "    jmp .Lsv2_send_out";
       e ".Lsv2_send_peerclosed:";
       e "    mov eax, 2";
@@ -79117,7 +79669,7 @@ sa_term_restore_set_active:
       e "    call .Lh_resp_send_inner";
       e "    jmp .Lsv2_send_out";
       e ".Lsv2_send_toolarge:";
-      e "    mov eax, 4";
+    e "    mov eax, 4";
       e "    jmp .Lsv2_send_out";
       e ".Lsv2_send_closed:";
       e "    mov eax, 6";
@@ -79127,8 +79679,8 @@ sa_term_restore_set_active:
       e ".Lsv2_send_out:";
       e "    add rsp, 16";
       e "    pop r14";
-      e "    pop r13";
-      e "    pop r12";
+    e "    pop r13";
+    e "    pop r12";
       e "    pop rbx";
       e "    ret";
       e "sa_http_server_resp_send_head_v2:";
@@ -79165,10 +79717,10 @@ sa_term_restore_set_active:
       e "    jnz .Lsv2_head_go";
       e "    test eax, 16";
       e "    jnz .Lsv2_head_peerclosed";
-      e "    mov eax, 1";
+    e "    mov eax, 1";
       e "    jmp .Lsv2_head_out";
       e ".Lsv2_head_pollto:";
-      e "    test r13d, r13d";
+    e "    test r13d, r13d";
       e "    jz .Lsv2_head_would";
       e "    mov eax, 3";
       e "    jmp .Lsv2_head_out";
@@ -79228,10 +79780,10 @@ sa_term_restore_set_active:
       e "    ret";
       e "sa_http_server_resp_stream_new_v2:";
       e "    push rbx";
-      e "    push r12";
+    e "    push r12";
       e "    push r13";
       e "    mov rbx, rdi";
-      e "    mov r12, rsi";
+    e "    mov r12, rsi";
       e "    mov r13, rdx";
       e "    test r13, r13";
       e "    jz .Lsv2_sn_invalid";
@@ -79248,7 +79800,7 @@ sa_term_restore_set_active:
       e "    test rax, rax";
       e "    jz .Lsv2_sn_invalid";
       e "    mov rdi, rbx";
-      e "    mov rsi, r12";
+    e "    mov rsi, r12";
       e "    mov rdx, r13";
       e "    call sa_http_server_resp_stream_new";
       e "    test eax, eax";
@@ -79260,7 +79812,7 @@ sa_term_restore_set_active:
       e ".Lsv2_sn_out:";
       e "    pop r13";
       e "    pop r12";
-      e "    pop rbx";
+    e "    pop rbx";
       e "    ret";
       e "sa_http_server_resp_stream_setlen_v2:";
       (* segment AA: declare the exact body length of a
@@ -79282,14 +79834,14 @@ sa_term_restore_set_active:
       when the length is 0. A bare bit63 value marks
       order only and leaves chunked framing alone.
       Plain values keep the legacy behavior. *)
-      e "    mov rcx, rbx";
-      e "    dec rcx";
+    e "    mov rcx, rbx";
+    e "    dec rcx";
       e "    and ecx, 63";
       e "    mov rdx, rsi";
       e "    shr rdx, 63";
       e "    lea r8, [rip + sa_hs_resp_pxord]";
       e "    mov [r8+rcx*8], rdx";
-      e "    test rsi, rsi";
+    e "    test rsi, rsi";
       e "    jns .Lsv2_sl_legacy";
       e "    mov rdx, rsi";
       e "    shl rdx, 1";
@@ -79317,7 +79869,7 @@ sa_term_restore_set_active:
       e "    lea rax, [rip + sa_hs_resp_declen]";
       e "    mov [rax+rcx*8], rsi";
       e "    lea rax, [rip + sa_hs_resp_written]";
-      e "    mov qword ptr [rax+rcx*8], 0";
+    e "    mov qword ptr [rax+rcx*8], 0";
       e "    xor eax, eax";
       e "    jmp .Lsv2_sl_out";
       e ".Lsv2_sl_closed:";
@@ -79326,12 +79878,12 @@ sa_term_restore_set_active:
       e ".Lsv2_sl_invalid:";
       e "    mov eax, 5";
       e ".Lsv2_sl_out:";
-      e "    pop rbx";
+    e "    pop rbx";
       e "    ret";
       (* segment AF: mark a streamed response aborted; its
          end then skips the chunk terminator and closes *)
       e "sa_http_server_resp_stream_abort_v2:";
-      e "    push rbx";
+    e "    push rbx";
       e "    mov rbx, rdi";
       e "    mov rdi, rbx";
       e "    call .Lsv2_resp_slot";
@@ -79343,23 +79895,23 @@ sa_term_restore_set_active:
       e "    call sa_http_server_resp_stream_abort";
       e "    test eax, eax";
       e "    jz .Lsv2_ab_out";
-      e "    mov eax, 6";
+    e "    mov eax, 6";
       e "    jmp .Lsv2_ab_out";
       e ".Lsv2_ab_closed:";
-      e "    mov eax, 2";
+    e "    mov eax, 2";
       e "    jmp .Lsv2_ab_out";
       e ".Lsv2_ab_invalid:";
-      e "    mov eax, 5";
+    e "    mov eax, 5";
       e ".Lsv2_ab_out:";
       e "    pop rbx";
       e "    ret";
       e "sa_http_server_resp_stream_write_v2:";
-      e "    push rbx";
+    e "    push rbx";
       e "    push r12";
       e "    push r13";
       e "    push r14";
       e "    sub rsp, 16";
-      e "    mov rbx, rdi";
+    e "    mov rbx, rdi";
       e "    mov r12, rsi";
       e "    mov r13, rdx";
       e "    mov r14, rcx";
@@ -79370,7 +79922,7 @@ sa_term_restore_set_active:
       e "    test r12, r12";
       e "    jz .Lsv2_sw_invalid";
       e ".Lsv2_sw_slot:";
-      e "    mov rdi, rbx";
+    e "    mov rdi, rbx";
       e "    call .Lsv2_resp_slot";
       e "    test rax, rax";
       e "    jz .Lsv2_sw_invalid";
@@ -79389,8 +79941,8 @@ sa_term_restore_set_active:
     e "    mov edx, 2147483647";
     e ".Lsv2_sw_poll:";
     e "    mov eax, 7";
-    e "    syscall";
-    e "    test rax, rax";
+      e "    syscall";
+      e "    test rax, rax";
     e "    js .Lsv2_sw_io";
     e "    jz .Lsv2_sw_pollto";
     e "    movzx eax, word ptr [rsp+6]";
@@ -79400,22 +79952,22 @@ sa_term_restore_set_active:
     e "    jnz .Lsv2_sw_go";
     e "    test eax, 16";
     e "    jnz .Lsv2_sw_closed";
-    e "    mov eax, 1";
+      e "    mov eax, 1";
     e "    jmp .Lsv2_sw_out";
     e ".Lsv2_sw_pollto:";
     e "    test r14d, r14d";
     e "    jz .Lsv2_sw_would";
-    e "    mov eax, 3";
+      e "    mov eax, 3";
     e "    jmp .Lsv2_sw_out";
     e ".Lsv2_sw_would:";
-    e "    mov eax, 1";
+      e "    mov eax, 1";
     e "    jmp .Lsv2_sw_out";
     e ".Lsv2_sw_io:";
-    e "    mov eax, 6";
+      e "    mov eax, 6";
     e "    jmp .Lsv2_sw_out";
     e ".Lsv2_sw_go:";
     e "    mov rdi, rbx";
-    e "    mov rsi, r12";
+      e "    mov rsi, r12";
     e "    mov rdx, r13";
     e "    call sa_http_server_resp_stream_write";
     e "    test eax, eax";
@@ -79423,7 +79975,7 @@ sa_term_restore_set_active:
     e "    mov eax, 2";
     e "    jmp .Lsv2_sw_out";
     e ".Lsv2_sw_toolarge:";
-    e "    mov eax, 4";
+      e "    mov eax, 4";
     e "    jmp .Lsv2_sw_out";
     e ".Lsv2_sw_closed:";
     e "    mov eax, 2";
@@ -79432,38 +79984,38 @@ sa_term_restore_set_active:
     e "    mov eax, 5";
     e ".Lsv2_sw_out:";
     e "    add rsp, 16";
-    e "    pop r14";
-    e "    pop r13";
-    e "    pop r12";
-    e "    pop rbx";
-    e "    ret";
+      e "    pop r14";
+      e "    pop r13";
+      e "    pop r12";
+      e "    pop rbx";
+      e "    ret";
     e "sa_http_server_resp_stream_flush_v2:";
-    e "    push rbx";
+      e "    push rbx";
     e "    mov rbx, rdi";
     e "    call .Lsv2_resp_slot";
-    e "    test rax, rax";
+      e "    test rax, rax";
     e "    jz .Lsv2_sf_invalid";
     e "    cmp qword ptr [rax+40], 0";
     e "    jne .Lsv2_sf_closed";
-    e "    mov rdi, rbx";
+      e "    mov rdi, rbx";
     e "    call .Lh_stream_flush_inner";
     e "    jmp .Lsv2_sf_out";
     e ".Lsv2_sf_closed:";
-    e "    mov eax, 2";
+      e "    mov eax, 2";
     e "    jmp .Lsv2_sf_out";
     e ".Lsv2_sf_invalid:";
-    e "    mov eax, 5";
+      e "    mov eax, 5";
     e ".Lsv2_sf_out:";
-    e "    pop rbx";
-    e "    ret";
+      e "    pop rbx";
+      e "    ret";
     e "sa_http_server_resp_stream_end_v2:";
-    e "    push rbx";
-    e "    push r12";
+      e "    push rbx";
+      e "    push r12";
     e "    sub rsp, 16";
-    e "    mov rbx, rdi";
-    e "    mov r12, rsi";
+      e "    mov rbx, rdi";
+      e "    mov r12, rsi";
     e "    call .Lsv2_resp_slot";
-    e "    test rax, rax";
+      e "    test rax, rax";
     e "    jz .Lsv2_se_invalid";
     e "    cmp qword ptr [rax+40], 0";
     e "    jne .Lsv2_se_closed";
@@ -79585,7 +80137,7 @@ sa_term_restore_set_active:
       e "    mov r12, rdx";
       e "    mov r13, rcx";
       e "    mov r14, r8";
-      e "    xor r15, r15";
+    e "    xor r15, r15";
       e "    test r12, r12";
       e "    jz .Lsv2_serve_fail";
       e "    mov rdi, rbx";
@@ -79646,7 +80198,7 @@ sa_term_restore_set_active:
       e "    jz .Lsv2_peer_invalid";
       e "    test r15, r15";
       e "    jz .Lsv2_peer_invalid";
-      e "    mov qword ptr [r14], 0";
+    e "    mov qword ptr [r14], 0";
       e "    mov dword ptr [r15], 0";
       e "    test r13, r13";
       e "    jz .Lsv2_peer_slot";
@@ -79791,7 +80343,7 @@ sa_term_restore_set_active:
       e "    mov eax, 2";
       e "    jmp .Lsv2_file_out";
       e ".Lsv2_file_timeout:";
-      e "    mov eax, 3";
+    e "    mov eax, 3";
       e "    jmp .Lsv2_file_out";
       e ".Lsv2_file_hdrok:";
       e "    mov qword ptr [rsp+8], r13";
@@ -79822,7 +80374,7 @@ sa_term_restore_set_active:
       e "    ja .Lsv2_file_exp1";
       e "    call .Lh_now_ms";
       e "    mov rcx, qword ptr [rsp+32]";
-      e "    sub rcx, rax";
+    e "    sub rcx, rax";
       e "    cmp rcx, 0";
       e "    jg .Lsv2_file_dopoll";
       e "    cmp qword ptr [rsp+40], 0";
@@ -79847,7 +80399,7 @@ sa_term_restore_set_active:
       e "    jnz .Lsv2_file_loop";
       e "    jmp .Lsv2_file_done";
       e ".Lsv2_file_pollerr:";
-      e "    cmp rax, -4";
+    e "    cmp rax, -4";
       e "    je .Lsv2_file_sfpoll";
       e "    jmp .Lsv2_file_done";
       e ".Lsv2_file_pollto:";
@@ -79867,7 +80419,7 @@ sa_term_restore_set_active:
       e "    call .Lh_mark_sent";
       e "    cmp qword ptr [rsp+16], r14";
       e "    je .Lsv2_file_ok0";
-      e "    cmp qword ptr [rsp+48], 0";
+    e "    cmp qword ptr [rsp+48], 0";
       e "    jne .Lsv2_file_expret";
       e "    jmp .Lsv2_file_io";
       e ".Lsv2_file_ok0:";
@@ -80010,7 +80562,7 @@ sa_term_restore_set_active:
       e "    je .Lsws_ct_skip";
       e "    cmp eax, 44";
       e "    je .Lsws_ct_skip";
-      e "    mov r8, rcx";
+    e "    mov r8, rcx";
       e ".Lsws_ct_scan:";
       e "    cmp rcx, rdx";
       e "    jae .Lsws_ct_cmp";
@@ -80038,7 +80590,7 @@ sa_term_restore_set_active:
       e "    jmp .Lsws_ct_trim";
       e ".Lsws_ct_len:";
       e "    mov rax, r9";
-      e "    sub rax, r8";
+    e "    sub rax, r8";
       e "    cmp rax, 7";
       e "    jne .Lsws_ct_tok";
       e "    lea r10, [rip + sa_sws_upgrade_name]";
@@ -80070,15 +80622,15 @@ sa_term_restore_set_active:
       e ".Lsv2_sws_slot:";
       e "    test rdi, rdi";
       e "    jz .Lsv2_slot_bad";
-      e "    mov rcx, rdi";
-      e "    dec rcx";
+    e "    mov rcx, rdi";
+    e "    dec rcx";
       e "    and ecx, 31";
-      e "    shl rcx, 6";
+    e "    shl rcx, 6";
       e "    lea rax, [rip + sa_http_sws_slots]";
       e "    add rax, rcx";
       e "    cmp qword ptr [rax+32], 0";
       e "    je .Lsv2_slot_bad";
-      e "    ret";
+    e "    ret";
       e ".Lsws_write_frame:";
       e "    push rbx";
       e "    push r12";
@@ -80149,7 +80701,7 @@ sa_term_restore_set_active:
       e "    pop r13";
       e "    pop r12";
       e "    pop rbx";
-      e "    ret";
+    e "    ret";
       e "sa_http_server_websocket_upgrade:";
       e "    xor ecx, ecx";
       e "    jmp .Lsws_upgrade_common";
@@ -80317,13 +80869,13 @@ sa_term_restore_set_active:
       e "    test eax, eax";
       e "    jnz .Lsws_up_io";
       e "    mov qword ptr [r14+72], 0";
-      e "    mov rax, 1";
+    e "    mov rax, 1";
       e "    lock xadd [rip + sa_hsws_next], rax";
-      e "    inc rax";
+    e "    inc rax";
       e "    mov rcx, rax";
-      e "    dec rcx";
+    e "    dec rcx";
       e "    and ecx, 31";
-      e "    shl rcx, 6";
+    e "    shl rcx, 6";
       e "    lea rdx, [rip + sa_http_sws_slots]";
       e "    add rdx, rcx";
       e "    mov rcx, qword ptr [r14]";
@@ -80360,7 +80912,7 @@ sa_term_restore_set_active:
       e "    pop r13";
       e "    pop r12";
       e "    pop rbx";
-      e "    ret";
+    e "    ret";
       e "sa_http_server_websocket_read:";
       e "    xor r9d, r9d";
       e "    jmp .Lsws_read_common";
@@ -80382,7 +80934,7 @@ sa_term_restore_set_active:
       e "    mov qword ptr [rsp+16], rcx";
       e "    mov qword ptr [rsp+24], r8";
       e "    mov qword ptr [rsp+80], r9";
-      e "    test rdx, rdx";
+    e "    test rdx, rdx";
       e "    jz .Lsws_r_invalid";
       e "    test rcx, rcx";
       e "    jz .Lsws_r_invalid";
@@ -80473,7 +81025,7 @@ sa_term_restore_set_active:
       e "    mov rax, qword ptr [rsp+56]";
       e "    lea r8, [rax+1]";
       e "    call .Lh_alloc_raw";
-      e "    test rax, rax";
+    e "    test rax, rax";
       e "    jz .Lsws_r_closed";
       e "    mov r12, rax";
       e "    cmp qword ptr [rsp+56], 0";
@@ -80526,7 +81078,7 @@ sa_term_restore_set_active:
       e "    add rax, qword ptr [rsp+56]";
       e "    lea r8, [rax+1]";
       e "    call .Lh_alloc_raw";
-      e "    test rax, rax";
+    e "    test rax, rax";
       e "    jz .Lsws_r_closed";
       e "    mov r13, rax";
       e "    mov rdi, rax";
@@ -80560,7 +81112,7 @@ sa_term_restore_set_active:
       e ".Lsws_r_closeframe:";
       e "    or qword ptr [rbx+40], 4";
       e ".Lsws_r_deliver:";
-      e "    mov rax, qword ptr [rsp+8]";
+    e "    mov rax, qword ptr [rsp+8]";
       e "    mov rcx, qword ptr [rsp+40]";
       e "    mov byte ptr [rax], cl";
       e "    mov rax, qword ptr [rsp+16]";
@@ -80600,12 +81152,12 @@ sa_term_restore_set_active:
       e "    mov eax, 2";
       e ".Lsws_r_out:";
       e "    add rsp, 128";
-      e "    pop r15";
+    e "    pop r15";
       e "    pop r14";
       e "    pop r13";
       e "    pop r12";
       e "    pop rbx";
-      e "    ret";
+    e "    ret";
       e ".Lsws_r2_entry:";
       e "    lea r15, [rsp]";
       e "    sub rsp, 4096";
@@ -80656,7 +81208,7 @@ sa_term_restore_set_active:
       e "    bswap rax";
       e "    cmp rax, 65536";
       e "    jb .Lsws_r2_invalid";
-      e "    test rax, rax";
+    e "    test rax, rax";
       e "    js .Lsws_r2_invalid";
       e "    mov qword ptr [r15+64], 10";
       e "    jmp .Lsws_r2_len_store";
@@ -80687,9 +81239,9 @@ sa_term_restore_set_active:
       e "    mov rax, qword ptr [r15+48]";
       e "    cmp rax, 0";
       e "    je .Lsws_r2_opok";
-      e "    cmp rax, 1";
+    e "    cmp rax, 1";
       e "    je .Lsws_r2_opok";
-      e "    cmp rax, 2";
+    e "    cmp rax, 2";
       e "    je .Lsws_r2_opok";
       e "    cmp rax, 8";
       e "    je .Lsws_r2_opok";
@@ -80706,9 +81258,9 @@ sa_term_restore_set_active:
       e "    jb .Lsws_r2_needmore";
       e "    mov qword ptr [r15+72], rax";
       e "    mov r8, qword ptr [r15+56]";
-      e "    inc r8";
+    e "    inc r8";
       e "    call .Lh_alloc_raw";
-      e "    test rax, rax";
+    e "    test rax, rax";
       e "    jz .Lsws_r2_io6";
       e "    mov r12, rax";
       e "    cmp qword ptr [r15+56], 0";
@@ -80736,13 +81288,13 @@ sa_term_restore_set_active:
       e "    mov rax, qword ptr [rbx+56]";
       e "    sub rax, qword ptr [r15+72]";
       e "    mov qword ptr [rbx+56], rax";
-      e "    test rax, rax";
+    e "    test rax, rax";
       e "    jz .Lsws_r2_dispatch";
       e "    mov rdi, qword ptr [rbx+48]";
       e "    mov rsi, rdi";
       e "    add rsi, qword ptr [r15+72]";
       e "    mov rcx, rax";
-      e "    cld";
+    e "    cld";
       e "    rep movsb";
       e ".Lsws_r2_dispatch:";
       e "    cmp qword ptr [r15+48], 9";
@@ -80831,17 +81383,17 @@ sa_term_restore_set_active:
       e "    mov qword ptr [r15+72], rax";
       e "    lea r8, [rax+1]";
       e "    call .Lh_alloc_raw";
-      e "    test rax, rax";
+    e "    test rax, rax";
       e "    jz .Lsws_r2_io6";
       e "    mov r13, rax";
       e "    mov rdi, rax";
       e "    mov rsi, qword ptr [rbx+8]";
       e "    mov rcx, qword ptr [rbx+16]";
-      e "    cld";
-      e "    rep movsb";
+    e "    cld";
+    e "    rep movsb";
       e "    mov rsi, r12";
       e "    mov rcx, qword ptr [r15+56]";
-      e "    rep movsb";
+    e "    rep movsb";
       e "    mov qword ptr [rbx+8], r13";
       e "    mov rax, qword ptr [r15+72]";
       e "    mov qword ptr [rbx+16], rax";
@@ -80875,11 +81427,11 @@ sa_term_restore_set_active:
       e "    mov edx, 4096";
       e ".Lsws_r2_recv_go:";
       e "    mov r10d, 64";
-      e "    xor r8d, r8d";
+    e "    xor r8d, r8d";
       e "    xor r9d, r9d";
-      e "    mov eax, 45";
+    e "    mov eax, 45";
       e "    syscall";
-      e "    test rax, rax";
+    e "    test rax, rax";
       e "    jg .Lsws_r2_recv_append";
       e "    je .Lsws_r2_recv_eof";
       e "    cmp rax, -11";
@@ -80891,7 +81443,7 @@ sa_term_restore_set_active:
       e "    mov eax, 2";
       e "    jmp .Lsws_r2_out";
       e ".Lsws_r2_wouldblock:";
-      e "    mov eax, 1";
+    e "    mov eax, 1";
       e "    jmp .Lsws_r2_out";
       e ".Lsws_r2_recv_append:";
       e "    mov r13, rax";
@@ -80899,8 +81451,8 @@ sa_term_restore_set_active:
       e "    add rdi, qword ptr [rbx+56]";
       e "    lea rsi, [rsp]";
       e "    mov rcx, r13";
-      e "    cld";
-      e "    rep movsb";
+    e "    cld";
+    e "    rep movsb";
       e "    add qword ptr [rbx+56], r13";
       e "    jmp .Lsws_r2_loop";
       e ".Lsws_r2_deliver:";
@@ -80937,7 +81489,7 @@ sa_term_restore_set_active:
       e "    lea rsp, [r15]";
       e "    jmp .Lsws_r_out";
       e "sa_http_server_websocket_write:";
-      e "    xor r9d, r9d";
+    e "    xor r9d, r9d";
       e "    jmp .Lsws_write_common";
       e "sa_http_server_websocket_write_v2:";
       e "    mov r9d, 1";
@@ -80946,7 +81498,7 @@ sa_term_restore_set_active:
       e "    push r12";
       e "    push r13";
       e "    push r14";
-      e "    push r15";
+    e "    push r15";
       e "    sub rsp, 16";
       e "    mov qword ptr [rsp], r9";
       e "    mov rbx, rdi";
@@ -80964,7 +81516,7 @@ sa_term_restore_set_active:
       e ".Lsws_w_go_slot:";
       e "    mov rdi, rbx";
       e "    call .Lsv2_sws_slot";
-      e "    test rax, rax";
+    e "    test rax, rax";
       e "    jz .Lsws_w_invalid";
       e "    test qword ptr [rax+40], 7";
       e "    jnz .Lsws_w_closed";
@@ -80980,7 +81532,7 @@ sa_term_restore_set_active:
       e "    jne .Lsws_w_ok";
       e "    mov qword ptr [r15], r14";
       e ".Lsws_w_ok:";
-      e "    xor eax, eax";
+    e "    xor eax, eax";
       e "    jmp .Lsws_w_out";
       e ".Lsws_w_toolarge:";
       e "    mov eax, 4";
@@ -81005,19 +81557,19 @@ sa_term_restore_set_active:
       e "    mov eax, 5";
       e ".Lsws_w_out:";
       e "    add rsp, 16";
-      e "    pop r15";
+    e "    pop r15";
       e "    pop r14";
-      e "    pop r13";
-      e "    pop r12";
+    e "    pop r13";
+    e "    pop r12";
       e "    pop rbx";
-      e "    ret";
+    e "    ret";
       e ".Lsws_w2_entry:";
       e "    test r15, r15";
       e "    jz .Lsws_w_invalid";
       e "    mov qword ptr [r15], 0";
       e "    mov rdi, rbx";
       e "    call .Lsv2_sws_slot";
-      e "    test rax, rax";
+    e "    test rax, rax";
       e "    jz .Lsws_w_invalid";
       e "    mov rbx, rax";
       e "    cmp r14, 16777216";
@@ -81031,9 +81583,9 @@ sa_term_restore_set_active:
       e "    jnz .Lsws_w_closed";
       e "    mov rax, r12";
       e "    and rax, 255";
-      e "    cmp rax, 1";
+    e "    cmp rax, 1";
       e "    je .Lsws_w2_op_ok";
-      e "    cmp rax, 2";
+    e "    cmp rax, 2";
       e "    je .Lsws_w2_op_ok";
       e "    cmp rax, 9";
       e "    je .Lsws_w2_op_ok";
@@ -81047,7 +81599,7 @@ sa_term_restore_set_active:
       e "    ja .Lsws_w_toolarge";
       e "    jmp .Lsws_w2_send";
       e ".Lsws_w2_utf8:";
-      e "    cmp rax, 1";
+    e "    cmp rax, 1";
       e "    jne .Lsws_w2_send";
       e "    mov rdi, r13";
       e "    mov rsi, r14";
@@ -81056,7 +81608,7 @@ sa_term_restore_set_active:
       e "    jnz .Lsws_w_invalid";
       e ".Lsws_w2_send:";
       e "    mov rdi, rbx";
-      e "    mov rsi, r12";
+    e "    mov rsi, r12";
       e "    and rsi, 255";
       e "    mov rdx, r13";
       e "    mov rcx, r14";
@@ -81064,16 +81616,16 @@ sa_term_restore_set_active:
       e "    test eax, eax";
       e "    jnz .Lsws_w_io";
       e "    mov qword ptr [r15], r14";
-      e "    xor eax, eax";
+    e "    xor eax, eax";
       e "    jmp .Lsws_w_out";
       e "sa_http_server_websocket_poll_v2:";
       e "    push rbx";
-      e "    push r12";
-      e "    push r13";
+    e "    push r12";
+    e "    push r13";
       e "    push r14";
       e "    sub rsp, 16";
       e "    mov rbx, rdi";
-      e "    mov r12, rsi";
+    e "    mov r12, rsi";
       e "    mov r13, rdx";
       e "    mov r14, rcx";
       e "    test r14, r14";
@@ -81081,13 +81633,13 @@ sa_term_restore_set_active:
       e "    mov dword ptr [r14], 0";
       e "    mov rdi, rbx";
       e "    call .Lsv2_sws_slot";
-      e "    test rax, rax";
+    e "    test rax, rax";
       e "    jz .Lsws_poll_invalid";
       e "    test qword ptr [rax+40], 5";
       e "    jnz .Lsws_poll_closed";
-      e "    test r12, r12";
+    e "    test r12, r12";
       e "    jz .Lsws_poll_invalid";
-      e "    mov rcx, r12";
+    e "    mov rcx, r12";
       e "    and rcx, -4";
       e "    jnz .Lsws_poll_invalid";
       e ".Lsws_poll_go:";
@@ -81108,16 +81660,16 @@ sa_term_restore_set_active:
       e "    mov esi, 1";
       e "    mov rdx, r13";
       e "    mov eax, 7";
-      e "    syscall";
-      e "    test rax, rax";
+    e "    syscall";
+    e "    test rax, rax";
       e "    jg .Lsws_poll_ready";
       e "    jl .Lsws_poll_io";
       e "    test r13, r13";
       e "    jz .Lsws_poll_would";
-      e "    mov eax, 3";
+    e "    mov eax, 3";
       e "    jmp .Lsws_poll_out";
       e ".Lsws_poll_would:";
-      e "    mov eax, 1";
+    e "    mov eax, 1";
       e "    jmp .Lsws_poll_out";
       e ".Lsws_poll_io:";
       e "    mov eax, 6";
@@ -81144,10 +81696,10 @@ sa_term_restore_set_active:
       e "    jnz .Lsws_poll_ok0";
       e "    test ecx, 4";
       e "    jnz .Lsws_poll_closed_status";
-      e "    mov eax, 1";
+    e "    mov eax, 1";
       e "    jmp .Lsws_poll_out";
       e ".Lsws_poll_ok0:";
-      e "    xor eax, eax";
+    e "    xor eax, eax";
       e "    jmp .Lsws_poll_out";
       e ".Lsws_poll_closed_status:";
       e "    mov eax, 2";
@@ -81160,21 +81712,21 @@ sa_term_restore_set_active:
       e "    mov eax, 5";
       e ".Lsws_poll_out:";
       e "    add rsp, 16";
-      e "    pop r14";
-      e "    pop r13";
-      e "    pop r12";
-      e "    pop rbx";
-      e "    ret";
+    e "    pop r14";
+    e "    pop r13";
+    e "    pop r12";
+    e "    pop rbx";
+    e "    ret";
       e "sa_http_server_websocket_close_v2:";
-      e "    push rbx";
-      e "    push r12";
-      e "    push r13";
-      e "    push r14";
+    e "    push rbx";
+    e "    push r12";
+    e "    push r13";
+    e "    push r14";
       e "    sub rsp, 144";
-      e "    mov rbx, rdi";
-      e "    mov r12, rsi";
-      e "    mov r13, rdx";
-      e "    mov r14, rcx";
+    e "    mov rbx, rdi";
+    e "    mov r12, rsi";
+    e "    mov r13, rdx";
+    e "    mov r14, rcx";
       e "    cmp r14, 123";
       e "    ja .Lsws_close_toolarge";
       e "    test r14, r14";
@@ -81184,7 +81736,7 @@ sa_term_restore_set_active:
       e ".Lsws_close_slot:";
       e "    mov rdi, rbx";
       e "    call .Lsv2_sws_slot";
-      e "    test rax, rax";
+    e "    test rax, rax";
       e "    jz .Lsws_close_invalid";
       e "    mov rbx, rax";
       e "    test qword ptr [rbx+40], 3";
@@ -81212,15 +81764,15 @@ sa_term_restore_set_active:
       e "    mov byte ptr [rsp], al";
       e "    mov rax, r12";
       e "    mov byte ptr [rsp+1], al";
-      e "    test r14, r14";
+    e "    test r14, r14";
       e "    jz .Lsws_close_send";
       e "    lea rdi, [rsp+2]";
       e "    mov rsi, r13";
       e "    mov rcx, r14";
-      e "    cld";
-      e "    rep movsb";
+    e "    cld";
+    e "    rep movsb";
       e ".Lsws_close_send:";
-      e "    mov rdi, rbx";
+    e "    mov rdi, rbx";
       e "    mov esi, 8";
       e "    lea rdx, [rsp]";
       e "    lea rcx, [r14+2]";
@@ -81228,53 +81780,53 @@ sa_term_restore_set_active:
       e "    test eax, eax";
       e "    jnz .Lsws_close_io";
       e "    or qword ptr [rbx+40], 2";
-      e "    xor eax, eax";
+    e "    xor eax, eax";
       e "    jmp .Lsws_close_out";
       e ".Lsws_close_toolarge:";
-      e "    mov eax, 4";
+    e "    mov eax, 4";
       e "    jmp .Lsws_close_out";
       e ".Lsws_close_closed:";
       e "    mov eax, 2";
       e "    jmp .Lsws_close_out";
       e ".Lsws_close_io:";
-      e "    mov eax, 6";
+    e "    mov eax, 6";
       e "    jmp .Lsws_close_out";
       e ".Lsws_close_invalid:";
       e "    mov eax, 5";
       e ".Lsws_close_out:";
       e "    add rsp, 144";
-      e "    pop r14";
-      e "    pop r13";
-      e "    pop r12";
-      e "    pop rbx";
-      e "    ret";
+    e "    pop r14";
+    e "    pop r13";
+    e "    pop r12";
+    e "    pop rbx";
+    e "    ret";
       e "sa_http_server_websocket_free:";
-      e "    xor ecx, ecx";
+    e "    xor ecx, ecx";
       e "    jmp .Lsws_free_common";
       e "sa_http_server_websocket_free_v2:";
       e "    mov ecx, 1";
       e ".Lsws_free_common:";
-      e "    push rbx";
-      e "    mov rbx, rcx";
+    e "    push rbx";
+    e "    mov rbx, rcx";
       e "    call .Lsv2_sws_slot";
-      e "    test rax, rax";
+    e "    test rax, rax";
       e "    jz .Lsws_free_invalid";
       e "    mov qword ptr [rax+32], 0";
       e "    mov rdi, qword ptr [rax]";
-      e "    mov eax, 3";
-      e "    syscall";
-      e "    xor eax, eax";
+    e "    mov eax, 3";
+    e "    syscall";
+    e "    xor eax, eax";
       e "    jmp .Lsws_free_out";
       e ".Lsws_free_invalid:";
       e "    cmp rbx, 1";
       e "    je .Lsws_free_invalid5";
-      e "    mov eax, 2";
+    e "    mov eax, 2";
       e "    jmp .Lsws_free_out";
       e ".Lsws_free_invalid5:";
-      e "    mov eax, 5";
+    e "    mov eax, 5";
       e ".Lsws_free_out:";
-      e "    pop rbx";
-      e "    ret";
+    e "    pop rbx";
+    e "    ret";
   end;
   (* ---- sa_std multipart (ASM) ---- *)
   if List.exists (fun fs -> Util.starts_with fs.fname "sa_std_multipart") m.sigs then begin
@@ -81995,7 +82547,7 @@ sa_term_restore_set_active:
     e ".Lmp_parse_have_bnd:";
     e "    cmp qword ptr [rsp+48], 0";
     e "    je .Lmp_parse_fail1";
-    e "    cmp qword ptr [rsp+48], 200";
+      e "    cmp qword ptr [rsp+48], 200";
     e "    ja .Lmp_parse_fail1";
     e "    xor ecx, ecx";
     e "    lea rdx, [rip + sa_mp_parsed_gen]";
@@ -131466,7 +132018,6 @@ sa_yaml_stringify sa_yaml_to_json|} then begin
     e "sa_yaml_to_json:";
     e "    mov ecx, 1";
     e "    jmp .Lyw_emit_doc";
-
     List.iter
       (fun (name, mode, kind, arg) ->
          if declared name && not (defined name) then begin
@@ -145697,7 +146248,6 @@ sa_std_tls_server_session_verify_result|} || List.exists (fun fs -> Util.starts_
     e ".Lt_bun_ext_mid2: .byte 0,5,0,5,1,0,0,0,0";
     e ".Lt_bun_ext_sct: .byte 0,18,0,0";
     e ".Lt_bun_ext_tail: .byte 0,45,0,2,1,1, 0,43,0,5,4,3,4,3,3";
-
   end;
     e "    # tls client/server/shaped probe surface (no stack linked)";
     e ".Lpf_ctor_rcx:";
@@ -159556,7 +160106,6 @@ sa_std_tls_shaped_hello_ja3_string sa_std_tls_shaped_hello_ja4|}
     e "mov ecx, 336";
     e "cld";
     e "rep movsb";
-
     e "test eax, eax";
     e "jnz .Lssh_ak_denied";
     e "lea rax, [rsp+448]";
@@ -164976,7 +165525,6 @@ sa_std_http2_perform_server_handshake|} then begin
     e "    .ascii \"false\"";
     e "sa_h2_preface:";
     e "    .ascii \"PRI * HTTP/2.0\\r\\n\\r\\nSM\\r\\n\\r\\n\"";
-
     e "sa_h2c_m_method: .ascii \":method\"";
     e "sa_h2c_m_scheme: .ascii \":scheme\"";
     e "sa_h2c_m_authority: .ascii \":authority\"";
@@ -167748,7 +168296,6 @@ sa_http_server_serve_threaded|}
     e "    mov eax, 1";
     e "    add rsp, 384";
     e "    ret";
-
     (* ---- ECDSA P-256 verify: Jacobian point arithmetic ---- *)
     let sl n = Printf.sprintf "[rsp+%d]" n in
     let fe_call routine dst a b =
@@ -167976,7 +168523,6 @@ sa_http_server_serve_threaded|}
     e "    mov qword ptr [rdi+24], rax";
     e "    add rsp, 160";
     e "    ret";
-
     e ".Lp_double:";
     e "    sub rsp, 1024";
     e "    mov qword ptr [rsp], rdi";
@@ -168045,7 +168591,6 @@ sa_http_server_serve_threaded|}
     e "    mov qword ptr [rdi+32], 1";
     e "    add rsp, 1024";
     e "    ret";
-
     e ".Lp_addpt:";
     e "    sub rsp, 1536";
     e "    mov qword ptr [rsp], rdi";
@@ -168153,7 +168698,6 @@ sa_http_server_serve_threaded|}
     e "    mov qword ptr [rdi+32], 1";
     e "    add rsp, 1536";
     e "    ret";
-
     e ".Lp_mulpt:";
     e "    sub rsp, 1024";
     e "    mov qword ptr [rsp], rdi";
@@ -168189,7 +168733,6 @@ sa_http_server_serve_threaded|}
     e "    rep movsb";
     e "    add rsp, 1024";
     e "    ret";
-
     if (declared "sa_ecdsa_p256_sign" && not (defined "sa_ecdsa_p256_sign")) || !gate_ecdsa_pfx_undef then begin
     (* ---- ECDSA P-384 sign/verify: 6-limb Jacobian, a=-3 ---- *)
     let qsl n = Printf.sprintf "[rsp+%d]" n in
@@ -169282,7 +169825,6 @@ sa_http_server_serve_threaded|}
     e "    mov eax, 2";
     e "    add rsp, 2048";
     e "    ret";
-
     end;
     e ".Lp_verify_core:";
     e "    sub rsp, 2048";
@@ -169393,7 +169935,6 @@ sa_http_server_serve_threaded|}
     e "    mov eax, 2";
     e "    add rsp, 2048";
     e "    ret";
-
     if declared "sa_ecdsa_p256_verify" && not (defined "sa_ecdsa_p256_verify") then begin
     e "sa_ecdsa_p256_verify:";
     e "    sub rsp, 128";
@@ -169469,8 +170010,6 @@ sa_http_server_serve_threaded|}
     e "    add rsp, 128";
     e "    ret";
     end;
-
-
     if (declared "sa_ecdsa_p256_sign" && not (defined "sa_ecdsa_p256_sign")) || exists_undef {|sa_std_dtls_server_accept sa_std_dtls_server_read
 sa_std_dtls_server_write sa_std_dtls_server_close
 sa_std_tls_server_accept sa_std_tls_shaped_connect
@@ -184442,7 +184981,6 @@ sa_keyring_available sa_keyring_set sa_keyring_get sa_keyring_remove|}
       m.sigs
   end;
   !tui_needed
-
 let emit_asm ?(link = Static) ?(mode = Whole) m =
   let inline_plan =
     match Sys.getenv_opt "SA_NO_INLINE" with
@@ -184632,6 +185170,19 @@ let emit_asm ?(link = Static) ?(mode = Whole) m =
     e "sa_hc_next: .quad 0";
     e "sa_hrq_next: .quad 0";
     e "sa_hp_next: .quad 0";
+  (* segment AI: streaming client response state, per
+     resp slot (32): state 0 none 1 CL 2 chunked
+     3 close-delimited 4 done 5 premature-EOF 6 io-err;
+     fd stays open until resp_free *)
+  e "sa_hc_req_stream: .skip 256";
+  e "sa_hc_stream_state: .skip 256";
+  e "sa_hc_stream_fd: .skip 256";
+  e "sa_hc_stream_clrem: .skip 256";
+  e "sa_hc_stream_bufpos: .skip 256";
+  e "sa_hc_stream_buflen: .skip 256";
+  e "sa_hc_stream_bufcap: .skip 256";
+  e "sa_hc_stream_chunkrem: .skip 256";
+  e "sa_hc_stream_phase: .skip 256";
     e "sa_hrd_next: .quad 0";
     e "sa_hc_resp_mmapsz: .skip 256";
     e "sa_ha_next: .quad 0";
