@@ -955,7 +955,8 @@ type my_result = {
    SQLITE_ERROR at parse time (IF NOT EXISTS does not
    exempt bad shapes); CHECK arrived in unit 88 and
    FOREIGN KEY / REFERENCES in unit 96 (always
-   enforced, no PRAGMA foreign_keys; see
+   enforced; unit 100 PRAGMA foreign_keys
+   queries 1 and OFF errors; see
    docs/MIGRATION.md).
    (semantics in interp.ml).  Unit 75 adds arithmetic
    expression columns: SELECT items, WHERE comparison
@@ -1391,6 +1392,13 @@ type sqlite_parsed =
   | Sq_create_trigger of bool * string * int * int * string
                          * string option * string list
   | Sq_drop_trigger of bool * string
+  (* unit 100: PRAGMA, kind 0 busy_timeout /
+     1 foreign_keys / 2 journal_mode, value None =
+     query, Some v = set (busy_timeout already
+     normalized 0..60000 at parse; foreign_keys
+     only Some 1 survives parse, journal_mode only
+     Some 0 = DELETE) *)
+  | Sq_pragma of int * int option
 
 (* unit 93 view registry entry: name as written,
    optional column-name list, the inner SELECT
@@ -1450,6 +1458,9 @@ type sqlite_db = {
      last loaded / saved by this handle (see
      sq_persist_token); None for in-memory *)
   mutable sq_token : int64 option;
+  (* unit 100: per-connection busy_timeout ms,
+     default 1000, never persisted *)
+  mutable sq_busy : int;
 }
 
 
@@ -1493,7 +1504,9 @@ let sq_upper s = String.uppercase_ascii s
    SQLITE_CANTOPEN (14).  Unit 99 locking: load and
    save run under an fcntl write lock on the sidecar
    path.lock (created 0600, left behind), retried for
-   about a second, then SQLITE_BUSY (5); save also
+   the handle's busy_timeout (unit 100, default
+   1000ms; open load always the default), then
+   SQLITE_BUSY (5); save also
    checks the file content token against this
    handle's last loaded/saved token and fails BUSY
    instead of clobbering another handle's or
@@ -4349,6 +4362,149 @@ let rec sq_parse (sql : string) : sqlite_parsed =
                     List.rev !checks_rev, !pk_uq,
                     List.rev !fks_rev)
       end
+    end else if kw = "PRAGMA" then begin
+      (* unit 100 PRAGMA subset: [main.]busy_timeout /
+         foreign_keys / journal_mode, query or
+         = value / (value).  Unknown names, a
+         non-main schema, foreign_keys off and
+         journal_mode other than DELETE error here
+         at parse (prepare/exec/query alike), where
+         SQLite silently accepts or ignores;
+         honest bounds, see docs/MIGRATION.md.
+         A value is a signed number (fraction
+         truncated), a word, or a 'string' <= 31
+         bytes; ? parameters error, as SQLite. *)
+      let first = ident () in
+      let pname =
+        if accept_char '.' then begin
+          if sq_upper first <> "MAIN" then err ();
+          ident ()
+        end else first
+      in
+      let kind =
+        match sq_upper pname with
+        | "BUSY_TIMEOUT" -> 0
+        | "FOREIGN_KEYS" -> 1
+        | "JOURNAL_MODE" -> 2
+        | _ -> err ()
+      in
+      let parse_value () =
+        skip ();
+        if !pos >= n then err ();
+        let c = sql.[!pos] in
+        if c = '\'' then begin
+          incr pos;
+          let buf = Buffer.create 16 in
+          let rec go () =
+            if !pos >= n then err ();
+            if sql.[!pos] = '\'' then begin
+              if !pos + 1 < n && sql.[!pos + 1] = '\''
+              then begin
+                Buffer.add_char buf '\'';
+                pos := !pos + 2; go ()
+              end else incr pos
+            end else begin
+              Buffer.add_char buf sql.[!pos];
+              incr pos; go ()
+            end
+          in
+          go ();
+          let t = Buffer.contents buf in
+          if String.length t > 31 then err ();
+          `Str t
+        end else if (c >= '0' && c <= '9')
+                    || ((c = '-' || c = '+')
+                        && !pos + 1 < n
+                        && sql.[!pos + 1] >= '0'
+                        && sql.[!pos + 1] <= '9')
+        then begin
+          let sign = if c = '-' then -1 else 1 in
+          if c = '-' || c = '+' then incr pos;
+          let mag = ref 0 in
+          while !pos < n && sql.[!pos] >= '0'
+                && sql.[!pos] <= '9' do
+            if !mag <= 100000 then
+              mag := !mag * 10 + (Char.code sql.[!pos] - 48);
+            incr pos
+          done;
+          if !pos + 1 < n && sql.[!pos] = '.'
+             && sql.[!pos + 1] >= '0'
+             && sql.[!pos + 1] <= '9' then begin
+            pos := !pos + 2;
+            while !pos < n && sql.[!pos] >= '0'
+                  && sql.[!pos] <= '9' do incr pos done
+          end;
+          `Num (sign * !mag)
+        end else if is_ident_start c then
+          `Word (sq_upper (ident ()))
+        else err ()
+      in
+      let raw =
+        if accept_char '=' then Some (parse_value ())
+        else if accept_char '(' then begin
+          let v = parse_value () in
+          expect_char ')';
+          Some v
+        end else None
+      in
+      (* a pure signed-integer string, saturated;
+         anything else is None (SQLite: busy_timeout
+         of a non-numeric word/string is 0) *)
+      let str_int t =
+        let m = String.length t in
+        let i = ref 0 in
+        let sign = ref 1 in
+        if m > 0 && (t.[0] = '-' || t.[0] = '+') then begin
+          if t.[0] = '-' then sign := -1;
+          incr i
+        end;
+        if !i >= m then None
+        else begin
+          let mag = ref 0 in
+          let ok = ref true in
+          while !i < m do
+            let ch = t.[!i] in
+            if ch >= '0' && ch <= '9' then begin
+              if !mag <= 100000 then
+                mag := !mag * 10 + (Char.code ch - 48)
+            end else ok := false;
+            incr i
+          done;
+          if !ok then Some (!sign * !mag) else None
+        end
+      in
+      match kind, raw with
+      | _, None -> Sq_pragma (kind, None)
+      | 0, Some v ->
+          let ms =
+            match v with
+            | `Num x -> x
+            | `Word _ -> 0
+            | `Str t ->
+                (match str_int t with
+                 | Some x -> x | None -> 0)
+          in
+          Sq_pragma (0, Some (max 0 (min 60000 ms)))
+      | 1, Some v ->
+          let on =
+            match v with
+            | `Num x -> x > 0
+            | `Word w -> w = "ON" || w = "TRUE" || w = "YES"
+            | `Str t ->
+                let u = sq_upper t in
+                u = "ON" || u = "TRUE" || u = "YES"
+                || (match str_int t with
+                    | Some x -> x > 0 | None -> false)
+          in
+          if on then Sq_pragma (1, Some 1) else err ()
+      | _, Some v ->
+          let delete =
+            match v with
+            | `Num _ -> false
+            | `Word w -> w = "DELETE"
+            | `Str t -> sq_upper t = "DELETE"
+          in
+          if delete then Sq_pragma (2, Some 0) else err ()
     end else err ()
   in
   ignore (accept_char ';');
@@ -5147,35 +5303,40 @@ let sq_persist_token (data : string) : int64 =
        (Int64.of_int (String.length data)))
     1099511628211L
 
-(* Acquire the sidecar write lock, retrying about a
-   second (100 x 10ms); timeout is SQLITE_BUSY (5),
-   an uncreatable lock file SQLITE_CANTOPEN (14).
-   POSIX fcntl locks conflict across processes (the
-   ASM side issues the same fcntl), not within one
-   process; same-process double handles are caught
-   by the token check in sq_persist_save. *)
-let sq_persist_lock path =
+(* Acquire the sidecar write lock, retrying in
+   10ms steps up to timeout_ms (unit 100: the
+   handle's busy_timeout on save/close, the 1000ms
+   default on open load, where no PRAGMA can have
+   run yet; 0 tries once); timeout is SQLITE_BUSY
+   (5), an uncreatable lock file SQLITE_CANTOPEN
+   (14).  POSIX fcntl locks conflict across
+   processes (the ASM side issues the same fcntl),
+   not within one process; same-process double
+   handles are caught by the token check in
+   sq_persist_save. *)
+let sq_persist_lock path timeout_ms =
   let fd =
     try
       Unix.openfile (path ^ ".lock")
         [ Unix.O_RDWR; Unix.O_CREAT ] 0o600
     with _ -> raise (Sq_error 14)
   in
-  let rec go tries =
+  let rec go remaining_ms =
     try Unix.lockf fd Unix.F_TLOCK 0; fd
     with Unix.Unix_error ((Unix.EAGAIN | Unix.EACCES), _, _) ->
-      if tries <= 0 then begin
+      if remaining_ms <= 0 then begin
         (try Unix.close fd with _ -> ());
         raise (Sq_error 5)
       end else begin
-        Unix.sleepf 0.01;
-        go (tries - 1)
+        let step = min 10 remaining_ms in
+        Unix.sleepf (float_of_int step /. 1000.0);
+        go (remaining_ms - step)
       end
        | _ ->
            (try Unix.close fd with _ -> ());
            raise (Sq_error 14)
   in
-  go 100
+  go timeout_ms
 
 let sq_persist_unlock fd =
   try Unix.close fd with _ -> ()
@@ -5201,7 +5362,7 @@ let sq_persist_save db =
   match db.sq_path with
   | None -> ()
   | Some path ->
-      let lock = sq_persist_lock path in
+      let lock = sq_persist_lock path db.sq_busy in
       (try
          (* unit 99: refuse to clobber a file another
             handle/process wrote since this handle
@@ -5348,7 +5509,10 @@ let sq_persist_load_locked path =
   end
 
 let sq_persist_load path =
-  let lock = sq_persist_lock path in
+  (* unit 100: open load waits the 1000ms default;
+     busy_timeout is per-connection and cannot be
+     set before open returns *)
+  let lock = sq_persist_lock path 1000 in
   (try
      let r = sq_persist_load_locked path in
      sq_persist_unlock lock;
@@ -6820,7 +6984,8 @@ let rec sq_parsed_scalars = function
   (* unit 93: inner scalar subqueries evaluate at
      view materialization, not at CREATE VIEW *)
   | Sq_create_view _ | Sq_drop_view _
-  | Sq_create_trigger _ | Sq_drop_trigger _ ->
+  | Sq_create_trigger _ | Sq_drop_trigger _
+  | Sq_pragma _ ->
       ([], [])
   | Sq_insert (_, _, _, _, upsert, returning, _) ->
       (List.map (fun sc -> (sc, None))
@@ -7722,7 +7887,8 @@ let rec sq_validate_raw db = function
   (* unit 95: CREATE/DROP TRIGGER validate shape
      only; the target table and name state are
      step/exec state, as CREATE/DROP VIEW *)
-  | Sq_create_trigger _ | Sq_drop_trigger _ -> ()
+  | Sq_create_trigger _ | Sq_drop_trigger _
+  | Sq_pragma _ -> ()
   | Sq_create_index (_, if_not_exists, iname, tname, cols) ->
       (* unit 73 prepare reference validation: the ON
          table must exist; columns must exist unless
@@ -9535,6 +9701,26 @@ let sq_execute_raw db binds = function
             | Some [] -> raise (Sq_error 1))
        | _ -> raise (Sq_error 1));
       None
+  | Sq_pragma (kind, value) ->
+      (* unit 100: connection-level only, never
+         persisted; busy_timeout set/query and
+         journal_mode answer one row, foreign_keys
+         query answers 1 (always enforced) and its
+         accepted set form answers no row, as
+         SQLite (python3 sqlite3 measured) *)
+      (match kind, value with
+       | 0, Some ms -> db.sq_busy <- ms
+       | _ -> ());
+      (match kind, value with
+       | 1, Some _ -> None
+       | 0, _ ->
+           Some ([ "timeout" ],
+                 [ [ Sq_int (Int64.of_int db.sq_busy) ] ])
+       | 1, None ->
+           Some ([ "foreign_keys" ], [ [ Sq_int 1L ] ])
+       | _ ->
+           Some ([ "journal_mode" ],
+                 [ [ Sq_text "delete" ] ]))
   | Sq_select _ | Sq_union _ | Sq_ctas _ ->
       raise (Sq_error 1)
 
@@ -10282,8 +10468,9 @@ let sq_select db binds stmt =
    the inner SELECT may read views (materialized
    temporaries ride the expanded db; the four-table
    bound judges real tables only). *)
-(* Unit 96 FOREIGN KEY enforcement, always on (no
-   PRAGMA foreign_keys in this engine; SQLite defaults
+(* Unit 96 FOREIGN KEY enforcement, always on
+   (unit 100 PRAGMA foreign_keys queries 1, OFF
+   errors; SQLite defaults
    it off -- documented deviation, pinned by tests).
    Batch form, like unit 95 triggers: the statement
    executes, then parent-key delete/update events
@@ -10863,9 +11050,12 @@ let sq_execute_core_raw db binds stmt =
   | Sq_alter_add _ | Sq_alter_rename_table _
   | Sq_alter_rename_col _ | Sq_alter_drop_col _
   | Sq_create_view _ | Sq_drop_view _
-  | Sq_create_trigger _ | Sq_drop_trigger _ ->
+  | Sq_create_trigger _ | Sq_drop_trigger _
+  | Sq_pragma _ ->
       (* DDL with no read references executes on the
-         real db (view registry included) *)
+         real db (view registry included; unit 100
+         PRAGMA mutates the handle's busy_timeout,
+         so it must not run on the expanded copy) *)
       sq_validate db stmt;
       sq_execute_raw db binds stmt
   | _ ->
@@ -11265,7 +11455,7 @@ let rec sq_execute db binds stmt =
 let sq_execute_top db binds stmt =
   let result = sq_execute db binds stmt in
   (match stmt with
-   | Sq_select _ | Sq_union _ -> ()
+   | Sq_select _ | Sq_union _ | Sq_pragma _ -> ()
    | _ ->
        if db.sq_txn = None then sq_persist_save db);
   result
@@ -30028,6 +30218,7 @@ and call_builtin it name args =
                 sq_views = views; sq_triggers = triggers;
                 sq_txn = None; sq_sp = [];
                 sq_sp_origin = false; sq_path;
+                sq_busy = 1000;
                 sq_token };
             mem_store it (need 2) U64 (VInt (Int64.of_int h));
             VInt 0L
@@ -30135,6 +30326,16 @@ and call_builtin it name args =
                     match parsed with
                     | Sq_select _ | Sq_union _ ->
                         sq_select db (Hashtbl.create 1) parsed
+                    | Sq_pragma _ ->
+                        (* unit 100: execute, return the
+                           pragma row (foreign_keys set
+                           has none, as SQLite) *)
+                        (match
+                           sq_execute_top db (Hashtbl.create 1)
+                             parsed
+                         with
+                         | Some result -> result
+                         | None -> ([], []))
                     | _ when sq_has_returning parsed ->
                         (* unit 86: execute, return rows *)
                         (match
