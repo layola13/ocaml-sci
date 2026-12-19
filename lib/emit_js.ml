@@ -1487,37 +1487,10 @@ function __mmap(fd, len) {
   return __alloc(Math.max(1, len));
 }
 /* sa_thr_* (ocaml-sa generated runtime): JS execution is
-   single-threaded, so the TLS slot is one cell, mutex lock/unlock
-   and cond broadcast are no-ops returning 0 (the caller blocks
-   stay zero-initialized, as the ASM futex words would be when
-   uncontended), and cond_wait can only time out -- an infinite
-   wait has no second thread to broadcast, so it fails loudly
-   instead of spinning.  sa_signal_pending is 0 (no signal
-   delivery into the JS event loop is modeled). */
-let __thr_tls = 0;
-function __thr_tls_get() { return __thr_tls; }
-function __thr_tls_set(v) { __thr_tls = v; return 0; }
-function __thr_cond_wait(timeoutMs) {
-  timeoutMs = __truncn(__num(timeoutMs));
-  if (timeoutMs < 0)
-    throw new Error("sa-js: sa_thr_cond_wait infinite wait in single-threaded JS");
-  if (timeoutMs > 0)
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, timeoutMs);
-  return 0;
-}
-/* sa_thr_create/join + sa_sigprocmask (ocaml-sa 0.1.35 generated
-   runtime: main runs on its own large-stack thread).  JS has one
-   thread, so create runs the entry synchronously to completion
-   and join hands back its result word; the generated bootstrap
-   only creates the main thread and immediately joins it, so the
-   observable order (block-all mask, entry restores the saved
-   mask, main, exit code) is preserved.  A program that creates
-   a thread expecting true concurrency gets sequential execution
-   instead -- disclosed, never a fake parallel success.  The
-   signal mask is a virtual u64 cell: how 0=SIG_BLOCK, 1=
-   SIG_UNBLOCK, 2=SIG_SETMASK (frontend unix.ml mapping), the old
-   mask is stored as an i64 word at the out pointer, return 0;
-   no JS signal delivery is modeled (sa_signal_pending stays 0). */
+   single-threaded, so mutex lock/unlock and cond broadcast are
+   no-ops returning 0 (the caller blocks stay zero-initialized,
+   as the ASM futex words would be when uncontended) and threads
+   run cooperatively from a queue (see __thr_create below). */
 let __sig_mask = 0n;
 function __sigprocmask(how, set, oldPtr) {
   how = __truncn(__num(how));
@@ -1535,14 +1508,28 @@ function __sigprocmask(how, set, oldPtr) {
   __sig_mask = __i64(__sig_mask & ~((1n << 8n) | (1n << 18n)));
   return 0;
 }
-/* Thread identity/exit mirror bear's interp synchronous model:
-   main tid is the pid, created tids count up from pid+100000,
-   create swaps tls/errno/tid (and the virtual mask, which is
-   per-thread in the real model: the bootstrap blocks all in
-   main, the entry restores the saved mask, and main's mask
-   must stay blocked after join) and restores the caller's on
-   return; sa_thr_exit in a created thread ends it with the
-   given result word for join, in main it exits the process. */
+let __thr_tls = 0;
+function __thr_tls_get() { return __thr_tls; }
+function __thr_tls_set(v) { __thr_tls = v; return 0; }
+/* Cooperative thread model: JS has one thread and no resumable
+   stacks, so sa_thr_create queues the entry instead of running
+   it synchronously (the generated Thread.create entry first
+   waits for the GIL, which the creator still holds -- running
+   it inline deadlocks into cond_wait, measured on the full
+   ococ artifact node --version).  Queued entries run FIFO at
+   join, yield, and cond_wait (the points where the running
+   thread blocks or hands over); the bootstrap create+join of
+   the main thread therefore runs the whole program at join.
+   A thread that blocks in an infinite cond_wait with nothing
+   else queued cannot be resumed later (no stack capture), so
+   it is parked for good and join answers 0 -- disclosed, the
+   long-lived-thread limitation of this backend; a main-thread
+   infinite wait with an empty queue still fails loudly. */
+class __ThrBlocked {}
+const __thr_queue = [];
+const __thr_results = new Map();
+const __thr_blocked = new Set();
+let __thr_next = 1;
 const __thr_main_tid =
   (typeof process !== "undefined" && process.pid) ? process.pid : 1;
 let __thr_tid = __thr_main_tid;
@@ -1555,8 +1542,60 @@ function __thr_exit(value) {
   if (__thr_tid === __thr_main_tid) __exit(Number(value & 255n));
   throw new __ThrExit(value);
 }
-let __thr_next = 1;
-const __thr_results = new Map();
+function __thr_run_one(t) {
+  const savedTls = __thr_tls;
+  const savedErrno = __last_errno;
+  const savedTid = __thr_tid;
+  const savedMask = __sig_mask;
+  __thr_tid = t.tid;
+  __thr_tls = t.tls;
+  __last_errno = t.errno;
+  __sig_mask = t.mask;
+  try {
+    const result = t.f(t.arg);
+    __thr_results.set(t.handle, result === undefined ? 0 : result);
+  } catch (e) {
+    if (e instanceof __ThrExit) __thr_results.set(t.handle, e.value);
+    else if (e instanceof __ThrBlocked) {
+      __thr_blocked.add(t.handle);
+      __thr_results.set(t.handle, 0);
+    } else {
+      __thr_tls = savedTls;
+      __last_errno = savedErrno;
+      __thr_tid = savedTid;
+      __sig_mask = savedMask;
+      throw e;
+    }
+  }
+  t.tls = __thr_tls;
+  t.errno = __last_errno;
+  t.mask = __sig_mask;
+  __thr_tls = savedTls;
+  __last_errno = savedErrno;
+  __thr_tid = savedTid;
+  __sig_mask = savedMask;
+}
+function __thr_run_queue(untilHandle) {
+  while (__thr_queue.length > 0) {
+    const t = __thr_queue.shift();
+    __thr_run_one(t);
+    if (untilHandle !== undefined && t.handle === untilHandle) break;
+  }
+}
+function __thr_cond_wait(timeoutMs) {
+  timeoutMs = __truncn(__num(timeoutMs));
+  if (__thr_queue.length > 0) {
+    __thr_run_queue();
+    return 0;
+  }
+  if (timeoutMs < 0) {
+    if (__thr_tid !== __thr_main_tid) throw new __ThrBlocked();
+    throw new Error("sa-js: sa_thr_cond_wait infinite wait in single-threaded JS");
+  }
+  if (timeoutMs > 0)
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, timeoutMs);
+  return 0;
+}
 function __thr_create(entry, arg, stackBytes, outPtr) {
   const f = __fns[__truncn(__num(entry)) - 1];
   stackBytes = __num(stackBytes);
@@ -1565,48 +1604,36 @@ function __thr_create(entry, arg, stackBytes, outPtr) {
     if (outPtr) { try { __dv.setBigInt64(outPtr, 0n, true); } catch (e) {} }
     return -22;
   }
-  const savedTls = __thr_tls;
-  const savedErrno = __last_errno;
-  const savedTid = __thr_tid;
-  const savedMask = __sig_mask;
-  __thr_tid = ++__thr_next_tid;
-  __thr_tls = 0;
-  __last_errno = 0;
-  let result;
-  try {
-    result = f(arg);
-  } catch (e) {
-    if (e instanceof __ThrExit) result = e.value;
-    else {
-      __thr_tls = savedTls;
-      __last_errno = savedErrno;
-      __thr_tid = savedTid;
-      __sig_mask = savedMask;
-      throw e;
-    }
-  }
-  __thr_tls = savedTls;
-  __last_errno = savedErrno;
-  __thr_tid = savedTid;
-  __sig_mask = savedMask;
   const handle = __thr_next++;
-  __thr_results.set(handle, result === undefined ? 0 : result);
+  __thr_queue.push({
+    handle: handle, f: f, arg: arg, tid: ++__thr_next_tid,
+    tls: 0, errno: 0, mask: __sig_mask
+  });
   if (outPtr) __dv.setBigInt64(outPtr, BigInt(handle), true);
   return 0;
 }
 function __thr_join(handle, outPtr) {
   handle = __truncn(__num(handle));
+  if (__thr_queue.some(function (t) { return t.handle === handle; }))
+    __thr_run_queue(handle);
   if (!__thr_results.has(handle)) return -22;
   outPtr = __truncn(__num(outPtr));
   if (outPtr)
     __dv.setBigInt64(outPtr, __i64(__thr_results.get(handle)), true);
   __thr_results.delete(handle);
+  __thr_blocked.delete(handle);
   return 0;
 }
 function __thr_detach(handle) {
   handle = __truncn(__num(handle));
-  if (!__thr_results.has(handle)) return -22;
+  const queued =
+    __thr_queue.some(function (t) { return t.handle === handle; });
+  if (!queued && !__thr_results.has(handle)) return -22;
   __thr_results.delete(handle);
+  return 0;
+}
+function __thr_yield() {
+  if (__thr_queue.length > 0) __thr_run_queue();
   return 0;
 }
 let __last_errno = 0;
@@ -1685,6 +1712,14 @@ function __stat_fill(pathPtr, pathLen, out, follow) {
     const st = follow
       ? fs.statSync(path, { bigint: true })
       : fs.lstatSync(path, { bigint: true });
+    __stat_write(st, out);
+    return 0;
+  } catch (e) {
+    __last_errno = (e && e.errno) ? Math.abs(e.errno) : 5;
+    return -__last_errno;
+  }
+}
+function __stat_write(st, out) {
     const w64 = (off, v) => __dv.setBigInt64(out + off, BigInt(v), true);
     const w32 = (off, v) => __dv.setInt32(out + off, Number(v) | 0, true);
     for (let i = 0; i < 144; i += 8) w64(i, 0n);
@@ -1695,11 +1730,6 @@ function __stat_fill(pathPtr, pathLen, out, follow) {
     w64(72, st.atimeNs / 1000000000n); w64(80, st.atimeNs % 1000000000n);
     w64(88, st.mtimeNs / 1000000000n); w64(96, st.mtimeNs % 1000000000n);
     w64(104, st.ctimeNs / 1000000000n); w64(112, st.ctimeNs % 1000000000n);
-    return 0;
-  } catch (e) {
-    __last_errno = (e && e.errno) ? Math.abs(e.errno) : 5;
-    return -__last_errno;
-  }
 }
 function __cpu_ns() {
   if (typeof process !== "undefined" && process.cpuUsage) {
@@ -1707,6 +1737,295 @@ function __cpu_ns() {
     return BigInt(u.user + u.system) * 1000n;
   }
   return __monotonic_ns();
+}
+/* Whole-program extern batch (ocaml-sa generated runtime, first
+   reached by the full ococ build-js artifact): signal
+   dispositions, alarm, access/chmod/fchmod/fstat, kill,
+   getpgid/getsid, ioctl, term-restore, execve.  Shapes answer
+   0 or the negated errno, bear's fc548aa convention.  Signal
+   watch installs a node handler that only sets the pending bit
+   (the generated poll walks the mask at safe points, exactly
+   the ASM pending-bit model); ignore/default swap the node
+   disposition; SIGKILL/SIGSTOP and out-of-range numbers answer
+   -22 (EINVAL) as the kernel does.  Signals node cannot name
+   (real-time range) watch successfully but never deliver --
+   disclosed, the pending bit simply never lands.  fork, pipe,
+   dup2, fcntl, lockf, waitpid, setsid, setpgid and the pty
+   master fd have no honest single-process JS shape (a python3
+   child cannot fork, dup or lock on node's behalf), so they
+   answer -38 (ENOSYS) and the generated wrapper raises
+   Unix_error instead of faking success. */
+const __sig_names = {
+  1: "SIGHUP", 2: "SIGINT", 3: "SIGQUIT", 4: "SIGILL",
+  5: "SIGTRAP", 6: "SIGABRT", 7: "SIGBUS", 8: "SIGFPE",
+  10: "SIGUSR1", 11: "SIGSEGV", 12: "SIGUSR2", 13: "SIGPIPE",
+  14: "SIGALRM", 15: "SIGTERM", 16: "SIGSTKFLT", 17: "SIGCHLD",
+  18: "SIGCONT", 20: "SIGTSTP", 21: "SIGTTIN", 22: "SIGTTOU",
+  23: "SIGURG", 24: "SIGXCPU", 25: "SIGXFSZ", 26: "SIGVTALRM",
+  27: "SIGPROF", 28: "SIGWINCH", 29: "SIGIO", 30: "SIGPWR",
+  31: "SIGSYS"
+};
+let __sig_pending_mask = 0n;
+const __sig_watched = new Set();
+function __sig_valid(sig) {
+  return sig >= 1 && sig <= 64 && sig !== 9 && sig !== 19;
+}
+function __signal_watch(sig) {
+  sig = __truncn(__num(sig));
+  if (!__sig_valid(sig)) return -22;
+  const name = __sig_names[sig];
+  if (name && typeof process !== "undefined" && process.on
+      && !__sig_watched.has(sig)) {
+    __sig_watched.add(sig);
+    try {
+      process.on(name, function () {
+        __sig_pending_mask |= 1n << BigInt(sig - 1);
+      });
+    } catch (e) { /* unnamed in this runtime: never delivers */ }
+  }
+  return 0;
+}
+function __signal_ignore(sig) {
+  sig = __truncn(__num(sig));
+  if (!__sig_valid(sig)) return -22;
+  const name = __sig_names[sig];
+  if (name && typeof process !== "undefined" && process.on) {
+    try {
+      process.removeAllListeners(name);
+      __sig_watched.delete(sig);
+      process.on(name, function () {});
+    } catch (e) {}
+  }
+  return 0;
+}
+function __signal_default(sig) {
+  sig = __truncn(__num(sig));
+  if (!__sig_valid(sig)) return -22;
+  const name = __sig_names[sig];
+  if (name && typeof process !== "undefined" && process.removeAllListeners) {
+    try {
+      process.removeAllListeners(name);
+      __sig_watched.delete(sig);
+    } catch (e) {}
+  }
+  return 0;
+}
+function __signal_pending() {
+  const mask = __sig_pending_mask;
+  __sig_pending_mask = 0n;
+  return mask;
+}
+let __alarm_timer = null;
+let __alarm_deadline = 0;
+function __alarm(ms) {
+  ms = __truncn(__num(ms));
+  const now = Date.now();
+  const remaining = __alarm_timer
+    ? Math.max(0, Math.ceil(__alarm_deadline - now)) : 0;
+  if (__alarm_timer) { clearTimeout(__alarm_timer); __alarm_timer = null; }
+  if (ms > 0) {
+    __alarm_deadline = now + ms;
+    __alarm_timer = setTimeout(function () {
+      __alarm_timer = null;
+      __sig_pending_mask |= 1n << 13n;
+    }, ms);
+    if (__alarm_timer.unref) __alarm_timer.unref();
+  }
+  return remaining;
+}
+function __errno_neg(e) {
+  __last_errno = (e && e.errno) ? Math.abs(e.errno) : 5;
+  return -__last_errno;
+}
+function __access(pathPtr, pathLen, mode) {
+  const fs = __node_fs();
+  if (!fs) return -38;
+  try {
+    const path = __latin1(__mem.subarray(
+      __truncn(__num(pathPtr)),
+      __truncn(__num(pathPtr)) + __truncn(__num(pathLen))));
+    fs.accessSync(path, __truncn(__num(mode)));
+    return 0;
+  } catch (e) { return __errno_neg(e); }
+}
+function __chmod(pathPtr, pathLen, mode) {
+  const fs = __node_fs();
+  if (!fs) return -38;
+  try {
+    const path = __latin1(__mem.subarray(
+      __truncn(__num(pathPtr)),
+      __truncn(__num(pathPtr)) + __truncn(__num(pathLen))));
+    fs.chmodSync(path, __truncn(__num(mode)));
+    return 0;
+  } catch (e) { return __errno_neg(e); }
+}
+function __fchmod(fd, mode) {
+  const fs = __node_fs();
+  if (!fs) return -38;
+  try {
+    fs.fchmodSync(__fd_resolve(__truncn(__num(fd))).fd,
+      __truncn(__num(mode)));
+    return 0;
+  } catch (e) { return __errno_neg(e); }
+}
+function __fstat(fd, out) {
+  out = __truncn(__num(out));
+  const fs = __node_fs();
+  if (!fs) return -38;
+  try {
+    const st = fs.fstatSync(
+      __fd_resolve(__truncn(__num(fd))).fd, { bigint: true });
+    __stat_write(st, out);
+    return 0;
+  } catch (e) { return __errno_neg(e); }
+}
+function __unix_kill(pid, sig) {
+  pid = __truncn(__num(pid)); sig = __truncn(__num(sig));
+  if (typeof process === "undefined" || !process.kill) return -38;
+  try {
+    process.kill(pid, sig === 0 ? 0 : (__sig_names[sig] || sig));
+    return 0;
+  } catch (e) {
+    if (e && e.code === "ESRCH") return -3;
+    if (e && e.code === "EPERM") return -1;
+    if (e && e.code === "EINVAL") return -22;
+    return __errno_neg(e);
+  }
+}
+function __unix_getpgid(pid) { return __py_session("getpgid", pid); }
+function __unix_getsid(pid) { return __py_session("getsid", pid); }
+function __py_session(what, pid) {
+  const cp = __node_cp();
+  if (!cp || !cp.spawnSync) return -38;
+  try {
+    const res = cp.spawnSync("python3",
+      ["-c",
+       "import os,sys\ntry:\n print(os." + what + "(int(sys.argv[1])))\n"
+       + "except OSError as e:\n print(-e.errno)\n",
+       String(__truncn(__num(pid)))],
+      { encoding: "utf8", timeout: 60000 });
+    if (res.error || res.status !== 0) return -38;
+    const v = parseInt(res.stdout, 10);
+    return Number.isFinite(v) ? v : -38;
+  } catch (e) { return -38; }
+}
+/* ioctl(fd, request, arg): arg is a buffer pointer into SA
+   memory for the TCGETS family and a plain value for TCFLSH.
+   A python3 child inherits the target fd as its fd 0 and runs
+   the ioctl there (file status and terminal state are shared
+   through the open file description); a 64-byte buffer image
+   rides argv/stdout as base64 and is copied back.  An arg that
+   lands inside linear memory is the pointer shape; anything
+   else is the value shape. */
+function __ioctl(fd, req, arg) {
+  fd = __truncn(__num(fd)); req = __truncn(__num(req));
+  arg = __num(arg);
+  const cp = __node_cp();
+  if (!cp || !cp.spawnSync) return -38;
+  const isPtr = arg >= 4096 && arg + 64 <= __mem.length;
+  const bufB64 = isPtr
+    ? Buffer.from(__mem.subarray(arg, arg + 64)).toString("base64")
+    : "-";
+  const script = [
+    "import base64,ctypes,sys",
+    "req=int(sys.argv[1]); arg=int(sys.argv[2]); buf=sys.argv[3]",
+    "libc=ctypes.CDLL(None,use_errno=True)",
+    "if buf=='-':",
+    "    rc=libc.ioctl(0,ctypes.c_ulong(req),ctypes.c_ulong(arg))",
+    "    print(rc if rc>=0 else -ctypes.get_errno())",
+    "else:",
+    "    b=ctypes.create_string_buffer(base64.b64decode(buf),64)",
+    "    rc=libc.ioctl(0,ctypes.c_ulong(req),b)",
+    "    print(rc if rc>=0 else -ctypes.get_errno())",
+    "    print(base64.b64encode(b.raw).decode())"
+  ].join("\n");
+  try {
+    const res = cp.spawnSync("python3",
+      ["-c", script, String(req), String(isPtr ? 0 : arg), bufB64],
+      { stdio: [__fd_resolve(fd).fd, "pipe", "inherit"],
+        encoding: "utf8", timeout: 60000 });
+    if (res.error || res.status !== 0 || !res.stdout) return -38;
+    const lines = res.stdout.trim().split("\n");
+    const rc = parseInt(lines[0], 10);
+    if (!Number.isFinite(rc)) return -38;
+    if (isPtr && rc >= 0 && lines[1]) {
+      const back = Buffer.from(lines[1], "base64");
+      __mem.set(back.subarray(0, 64), arg);
+    }
+    return rc;
+  } catch (e) { return -38; }
+}
+let __term_restore_seq = null;
+let __term_restore_active = 0;
+function __term_restore_install(ptr, len) {
+  try {
+    __term_restore_seq = __bytes(ptr, len).slice();
+  } catch (e) { return -22; }
+  if (typeof process !== "undefined" && process.on
+      && !__term_restore_install.hooked) {
+    __term_restore_install.hooked = true;
+    process.on("exit", function () {
+      if (__term_restore_active && __term_restore_seq
+          && process.stdout) {
+        try { process.stdout.write(Buffer.from(__term_restore_seq)); }
+        catch (e) {}
+      }
+    });
+  }
+  return 0;
+}
+function __term_restore_set_active(active) {
+  __term_restore_active = __truncn(__num(active)) ? 1 : 0;
+  return 0;
+}
+/* execve in place: run the program inheriting stdio and exit
+   with its status (128+signal), which is what a successful
+   execve looks like from the parent.  envp null inherits; a
+   non-null envp is the exact environment, empty included.
+   Failure to spawn answers the negated errno and the caller
+   continues, as execve failure does. */
+function __unix_execve(pathPtr, pathLen, argv, argvLen, envp, envpLen) {
+  const cp = __node_cp();
+  if (!cp || !cp.spawnSync) return -38;
+  const readPairs = function (base, count) {
+    const out = [];
+    for (let i = 0; i < count; i++) {
+      const sp = __load(base + i * 16, "ptr");
+      const slen = __num(__load(base + i * 16 + 8, "i64"));
+      out.push(__latin1(__bytes(sp, slen)));
+    }
+    return out;
+  };
+  let file, args, env;
+  try {
+    file = __latin1(__bytes(pathPtr, pathLen));
+    args = readPairs(__truncn(__num(argv)), __truncn(__num(argvLen)));
+    if (__truncn(__num(envp)) === 0) env = undefined;
+    else {
+      env = {};
+      for (const kv of readPairs(
+             __truncn(__num(envp)), __truncn(__num(envpLen)))) {
+        const eq = kv.indexOf("=");
+        if (eq > 0) env[kv.slice(0, eq)] = kv.slice(eq + 1);
+      }
+    }
+  } catch (e) { return -22; }
+  const res = cp.spawnSync(file, args.slice(1),
+    { stdio: "inherit", env: env });
+  if (res.error) {
+    if (res.error.code === "ENOENT") return -2;
+    if (res.error.code === "EACCES") return -13;
+    return __errno_neg(res.error);
+  }
+  if (res.signal) {
+    const names = Object.keys(__sig_names);
+    for (const n of names)
+      if (__sig_names[n] === res.signal)
+        __exit(128 + Number(n));
+    __exit(128);
+  }
+  __exit(res.status === null ? 127 : res.status);
+  return 0;
 }
 function __sys_write_file(pathPtr, pathLen, dataPtr, dataLen) {
   const fs = __node_fs();
@@ -15194,10 +15513,11 @@ const __PTY_HELPER = [
   "        break",
   "    cmd=parts[0]",
   "    try:",
-  "        if cmd=='spawn':",
+  "        if cmd=='spawn' or cmd=='spawncwd':",
   "            cols=int(parts[1]); rows=int(parts[2])",
-  "            file=unb64(parts[3])",
-  "            argv=[unb64(x) for x in parts[4:]]",
+  "            cwd=unb64(parts[3]) if cmd=='spawncwd' else b''",
+  "            file=unb64(parts[4] if cmd=='spawncwd' else parts[3])",
+  "            argv=[unb64(x) for x in parts[(5 if cmd=='spawncwd' else 4):]]",
   "            master=os.open('/dev/ptmx',os.O_RDWR|os.O_NOCTTY)",
   "            num=struct.unpack('I',fcntl.ioctl(master,0x80045430,struct.pack('I',0)))[0]",
   "            fcntl.ioctl(master,0x40045431,struct.pack('i',0))",
@@ -15218,6 +15538,8 @@ const __PTY_HELPER = [
   "                        fcntl.ioctl(0,0x540E,0)",
   "                    except OSError:",
   "                        pass",
+  "                    if cwd:",
+  "                        os.chdir(cwd)",
   "                    os.execvpe(file,argv,os.environ)",
   "                except BaseException:",
   "                    pass",
@@ -15342,6 +15664,16 @@ function __pty_b64(bytes) {
     : Buffer.from(bytes).toString("base64");
 }
 function __pty_spawn(file, fileLen, argv, argvLen, cols, rows, out) {
+  return __pty_spawn_impl(file, fileLen, argv, argvLen, cols, rows,
+    null, 0, out);
+}
+function __pty_spawn_cwd(file, fileLen, argv, argvLen, cols, rows,
+                        cwd, cwdLen, out) {
+  return __pty_spawn_impl(file, fileLen, argv, argvLen, cols, rows,
+    cwd, cwdLen, out);
+}
+function __pty_spawn_impl(file, fileLen, argv, argvLen, cols, rows,
+                          cwd, cwdLen, out) {
   out = __truncn(out);
   if (out === 0) return 1;
   __store(out, "u64", 0);
@@ -15382,9 +15714,15 @@ function __pty_spawn(file, fileLen, argv, argvLen, cols, rows, out) {
   if (child.unref) child.unref();
   if (sock.unref) sock.unref();
   const sess = { child: child, fd: fd, pid: 0, buf: "" };
+  let cwdB = new Uint8Array(0);
+  if (cwd !== null && __truncn(cwdLen) > 0) {
+    try { cwdB = __bytes(cwd, cwdLen); }
+    catch (e) { try { child.kill(); } catch (e2) {} return 6; }
+  }
   const resp = __pty_cmd(sess,
-    "spawn " + (__truncn(cols) & 0xFFFF) + " "
-    + (__truncn(rows) & 0xFFFF) + " " + __pty_b64(fileB) + " "
+    "spawncwd " + (__truncn(cols) & 0xFFFF) + " "
+    + (__truncn(rows) & 0xFFFF) + " " + __pty_b64(cwdB) + " "
+    + __pty_b64(fileB) + " "
     + argvB.map(__pty_b64).join(" "));
   if (!resp || !resp.startsWith("ok ")) {
     try { child.kill(); } catch (e) {}
@@ -29643,7 +29981,7 @@ let call_js ctx dst func args =
        | "sa_thr_exit" ->
            assign (Printf.sprintf "__thr_exit(%s)" (arg 0))
        | "sa_thr_self_id" -> assign "__thr_tid"
-       | "sa_thr_yield" -> assign "0"
+       | "sa_thr_yield" -> assign "__thr_yield()"
        | "sa_thr_after_fork_child" ->
            assign
              "(__thr_tls = 0, __last_errno = 0, \
@@ -29652,7 +29990,59 @@ let call_js ctx dst func args =
            assign
              (Printf.sprintf "__sigprocmask(%s, %s, %s)" (arg 0)
                 (arg 1) (arg 2))
-       | "sa_signal_pending" -> assign "0"
+       | "sa_signal_pending" -> assign "__signal_pending()"
+       | "sa_signal_watch" ->
+           assign (Printf.sprintf "__signal_watch(%s)" (arg 0))
+       | "sa_signal_ignore" ->
+           assign (Printf.sprintf "__signal_ignore(%s)" (arg 0))
+       | "sa_signal_default" ->
+           assign (Printf.sprintf "__signal_default(%s)" (arg 0))
+       | "sa_alarm" -> assign (Printf.sprintf "__alarm(%s)" (arg 0))
+       | "sa_access" ->
+           assign
+             (Printf.sprintf "__access(%s, %s, %s)" (arg 0) (arg 1)
+                (arg 2))
+       | "sa_chmod" ->
+           assign
+             (Printf.sprintf "__chmod(%s, %s, %s)" (arg 0) (arg 1)
+                (arg 2))
+       | "sa_fchmod" ->
+           assign (Printf.sprintf "__fchmod(%s, %s)" (arg 0) (arg 1))
+       | "sa_fstat" ->
+           assign (Printf.sprintf "__fstat(%s, %s)" (arg 0) (arg 1))
+       | "sa_unix_kill" ->
+           assign (Printf.sprintf "__unix_kill(%s, %s)" (arg 0) (arg 1))
+       | "sa_unix_getpgid" ->
+           assign (Printf.sprintf "__unix_getpgid(%s)" (arg 0))
+       | "sa_unix_getsid" ->
+           assign (Printf.sprintf "__unix_getsid(%s)" (arg 0))
+       | "sa_ioctl" ->
+           assign
+             (Printf.sprintf "__ioctl(%s, %s, %s)" (arg 0) (arg 1)
+                (arg 2))
+       | "sa_term_restore_install" ->
+           assign
+             (Printf.sprintf "__term_restore_install(%s, %s)" (arg 0)
+                (arg 1))
+       | "sa_term_restore_set_active" ->
+           assign
+             (Printf.sprintf "__term_restore_set_active(%s)" (arg 0))
+       | "sa_unix_execve" ->
+           assign
+             (Printf.sprintf "__unix_execve(%s, %s, %s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4) (arg 5))
+       | "sa_pty_spawn_cwd" ->
+           assign
+             (Printf.sprintf
+                "__pty_spawn_cwd(%s, %s, %s, %s, %s, %s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4) (arg 5)
+                (arg 6) (arg 7) (arg 8))
+       (* No honest single-process JS shape; -38 (ENOSYS) lets
+          the generated wrapper raise Unix_error. *)
+       | "sa_unix_fork" | "sa_unix_waitpid" | "sa_unix_setsid"
+       | "sa_unix_setpgid" | "sa_unix_lockf" | "sa_pipe"
+       | "sa_dup2" | "sa_fcntl" | "sa_pty_master_fd" ->
+           assign "-38"
        | "sa_fd_write" ->
            assign
              (Printf.sprintf "__fd_write(%s, %s, %s)" (arg 0) (arg 1)

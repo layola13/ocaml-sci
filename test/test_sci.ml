@@ -79010,6 +79010,177 @@ L_BAD:
    handle is raw fd + 1000000, channels read/write/close through
    sa_fd_* on the bare fd, sa_stat/sa_lstat fill the 144-byte
    kernel struct stat (size at +48, mode at +24). *)
+let sigbatch_src =
+  prog
+    {|@extern sa_signal_watch(sig: i64) -> i64
+@extern sa_signal_ignore(sig: i64) -> i64
+@extern sa_signal_default(sig: i64) -> i64
+@extern sa_signal_pending() -> i64
+@extern sa_alarm(ms: i64) -> i64
+@extern sa_access(&path: ptr, path_len: u64, mode: i32) -> i32
+@extern sa_chmod(&path: ptr, path_len: u64, mode: i32) -> i32
+@extern sa_fchmod(fd: i32, mode: i32) -> i32
+@extern sa_fstat(fd: i32, &out: ptr) -> i32
+@extern sa_unix_kill(pid: i32, sig: i32) -> i32
+@extern sa_unix_getpgid(pid: i32) -> i32
+@extern sa_unix_getsid(pid: i32) -> i32
+@extern sa_term_restore_install(&seq: ptr, len: u64) -> i32
+@extern sa_term_restore_set_active(active: i64) -> i32
+@extern sa_unix_fork() -> i32
+@extern sa_dup2(src: i32, dst: i32, flags: i32) -> i32
+@extern sa_std_fs_open_options(&path: ptr, path_len: u64, flags: u32, create_mode: u32, custom_flags: u32, &out_handle: ptr) -> i64
+@extern sa_fd_write(fd: i32, &buf: ptr, len: i64) -> i64
+@extern sa_fd_close(fd: i32) -> i64
+@extern sa_std_fs_remove(&path: ptr, path_len: u64) -> i64
+@const SB_PATH = utf8:"/tmp/sa_js_sigbatch.txt"
+@const SB_MISSING = utf8:"/tmp/sa_js_sigbatch_missing.txt"
+@const SB_DATA = utf8:"sb"
+@const SB_SEQ = utf8:"seq"
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_ENTRY:
+    cnt = 0
+    r = call @sa_signal_ignore(2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_signal_ignore(9)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    r = call @sa_signal_default(15)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_signal_watch(10)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_signal_pending()
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_alarm(0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    slot = alloc 8
+    store slot+0, 0 as i64
+    r = call @sa_std_fs_open_options(&SB_PATH, 23, 14, 420, 0, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    fd = sub h, 1000000
+    n = call @sa_fd_write(fd, &SB_DATA, 2)
+    c = call @chk(n, 2)
+    cnt = add cnt, c
+    !c
+    !n
+    r = call @sa_access(&SB_PATH, 23, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_access(&SB_MISSING, 31, 0)
+    c = call @chk(r, -2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_chmod(&SB_PATH, 23, 384)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fchmod(fd, 420)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    st = alloc 144
+    r = call @sa_fstat(fd, &st)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    size = load st+48 as i64
+    c = call @chk(size, 2)
+    cnt = add cnt, c
+    !c
+    !size
+    mode = load st+24 as i32
+    perm = and mode, 511
+    c = call @chk(perm, 420)
+    cnt = add cnt, c
+    !c
+    !mode
+    !perm
+    r = call @sa_fd_close(fd)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_unix_kill(99999999, 0)
+    c = call @chk(r, -3)
+    cnt = add cnt, c
+    !c
+    g = call @sa_unix_getpgid(0)
+    pos = sgt g, 0
+    c = call @chk(pos, 1)
+    cnt = add cnt, c
+    !c
+    !g
+    !pos
+    g = call @sa_unix_getsid(0)
+    pos = sgt g, 0
+    c = call @chk(pos, 1)
+    cnt = add cnt, c
+    !c
+    !g
+    !pos
+    r = call @sa_term_restore_install(&SB_SEQ, 3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_term_restore_set_active(1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_term_restore_set_active(0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_unix_fork()
+    c = call @chk(r, -38)
+    cnt = add cnt, c
+    !c
+    r = call @sa_dup2(1, 2, 0)
+    c = call @chk(r, -38)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_fs_remove(&SB_PATH, 23)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !h
+    !fd
+    !slot
+    !st
+    done = eq cnt, 24
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
+    return 0
+L_BAD:
+    !done
+    return 1
+|}
+
 let fdstat_src =
   prog
     {|@extern sa_std_fs_open_options(&path: ptr, path_len: u64, flags: u32, create_mode: u32, custom_flags: u32, &out_handle: ptr) -> i64
@@ -89196,6 +89367,7 @@ L_N:\n\
         ("corpus3", corpus3_src);
         ("wide1", wide1_src);
         ("fdstat", fdstat_src);
+        ("sigbatch", sigbatch_src);
         ("exit_code",
          prog "@main() -> i32:\nL_E:\n    return 7\n") ]
     in

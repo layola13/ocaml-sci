@@ -7323,6 +7323,7 @@ let unicode_normalize form s =
 let errno_of_unix_error = function
   | Unix.EPERM -> 1
   | Unix.ENOENT -> 2
+  | Unix.ESRCH -> 3
   | Unix.EINTR -> 4
   | Unix.EIO -> 5
   | Unix.EBADF -> 9
@@ -7337,6 +7338,20 @@ let errno_of_unix_error = function
   | Unix.EPIPE -> 32
   | Unix.ENAMETOOLONG -> 36
   | Unix.ELOOP -> 40
+  | Unix.ECHILD -> 10
+  | Unix.EFAULT -> 14
+  | Unix.EBUSY -> 16
+  | Unix.EXDEV -> 18
+  | Unix.ENODEV -> 19
+  | Unix.EFBIG -> 27
+  | Unix.EROFS -> 30
+  | Unix.EMLINK -> 31
+  | Unix.EDOM -> 33
+  | Unix.ERANGE -> 34
+  | Unix.EDEADLK -> 35
+  | Unix.ENOLCK -> 37
+  | Unix.ENOSYS -> 38
+  | Unix.ENOTEMPTY -> 39
   | _ -> 5
 
 let fs_err_code = function
@@ -19890,6 +19905,168 @@ and call_builtin it name args =
          let en = errno_of_unix_error e in
          it.last_errno <- en;
          VInt (Int64.of_int (-en)))
+  | "sa_fstat" ->
+      let fdnum = Int64.to_int (to_int64 (need 0)) in
+      (try
+         let (fd, path_opt) =
+           match fs_get_file it (Int64.of_int fdnum) with
+           | Some (fd, path) -> (fd, Some path)
+           | None -> ((Obj.magic fdnum : Unix.file_descr), None)
+         in
+         let st = Unix.fstat fd in
+         let (b, o) =
+           match decode_ptr it (need 1) with
+           | Some p -> p
+           | None -> raise (Runtime_error "sa_fstat out is not a pointer")
+         in
+         let w64 off v =
+           mem_store it (VPtr (b, Int64.add o (Int64.of_int off))) I64
+             (VInt v)
+         in
+         let w32 off v =
+           mem_store it (VPtr (b, Int64.add o (Int64.of_int off))) I32
+             (VInt (Int64.of_int v))
+         in
+         for i = 0 to 17 do
+           w64 (i * 8) 0L
+         done;
+         w64 0 (Int64.of_int st.Unix.st_dev);
+         w64 8 (Int64.of_int st.Unix.st_ino);
+         w64 16 (Int64.of_int st.Unix.st_nlink);
+         let kind_bits =
+           match st.Unix.st_kind with
+           | Unix.S_REG -> 0o100000
+           | Unix.S_DIR -> 0o040000
+           | Unix.S_CHR -> 0o020000
+           | Unix.S_BLK -> 0o060000
+           | Unix.S_LNK -> 0o120000
+           | Unix.S_FIFO -> 0o010000
+           | Unix.S_SOCK -> 0o140000
+         in
+         w32 24 (kind_bits lor st.Unix.st_perm);
+         w32 28 st.Unix.st_uid;
+         w32 32 st.Unix.st_gid;
+         w64 40 (Int64.of_int st.Unix.st_rdev);
+         w64 48 (Int64.of_int st.Unix.st_size);
+         let (blksize, blocks) =
+           match path_opt with
+           | Some path -> fs_blksize_blocks path
+           | None -> (4096L, 0L)
+         in
+         w64 56 blksize;
+         w64 64 blocks;
+         let ts off t =
+           let sec = floor t in
+           w64 off (Int64.of_float sec);
+           w64 (off + 8) (Int64.of_float ((t -. sec) *. 1e9))
+         in
+         ts 72 st.Unix.st_atime;
+         ts 88 st.Unix.st_mtime;
+         ts 104 st.Unix.st_ctime;
+         VInt 0L
+       with Unix.Unix_error (e, _, _) ->
+         let en = errno_of_unix_error e in
+         it.last_errno <- en;
+         VInt (Int64.of_int (-en)))
+  (* Whole-program extern batch (ocaml-sa generated runtime):
+     signal dispositions, alarm, access/chmod/fchmod/fstat,
+     kill, getpgid/getsid, term-restore.  0 or negated errno.
+     fork/pipe/dup2/fcntl/lockf/waitpid/setsid/setpgid/
+     pty_master_fd answer -38 (ENOSYS) here too, matching
+     emit_js, so the generated wrapper raises Unix_error
+     instead of faking success.  Signal watch only records the
+     disposition; pending stays 0 in the interpreter (no async
+     delivery), the same disclosed shape as emit_js real-time
+     signals. *)
+  | "sa_signal_watch" | "sa_signal_ignore" | "sa_signal_default" ->
+      let sig_ = Int64.to_int (to_int64 (need 0)) in
+      if sig_ < 1 || sig_ > 64 || sig_ = 9 || sig_ = 19 then
+        VInt (-22L)
+      else VInt 0L
+  | "sa_signal_pending" -> VInt 0L
+  | "sa_alarm" -> VInt 0L
+  | "sa_access" ->
+      let plen = Int64.to_int (to_int64 (need 1)) in
+      let mode = Int64.to_int (to_int64 (need 2)) in
+      (try
+         let path = bytes_of_ptr it (need 0) plen in
+         let perms =
+           (if mode land 4 <> 0 then [ Unix.R_OK ] else [])
+           @ (if mode land 2 <> 0 then [ Unix.W_OK ] else [])
+           @ (if mode land 1 <> 0 then [ Unix.X_OK ] else [])
+           @ (if mode = 0 then [ Unix.F_OK ] else [])
+         in
+         Unix.access path perms;
+         VInt 0L
+       with Unix.Unix_error (e, _, _) ->
+         let en = errno_of_unix_error e in
+         it.last_errno <- en;
+         VInt (Int64.of_int (-en)))
+  | "sa_chmod" ->
+      let plen = Int64.to_int (to_int64 (need 1)) in
+      let mode = Int64.to_int (to_int64 (need 2)) in
+      (try
+         let path = bytes_of_ptr it (need 0) plen in
+         Unix.chmod path mode;
+         VInt 0L
+       with Unix.Unix_error (e, _, _) ->
+         let en = errno_of_unix_error e in
+         it.last_errno <- en;
+         VInt (Int64.of_int (-en)))
+  | "sa_fchmod" ->
+      let fdnum = Int64.to_int (to_int64 (need 0)) in
+      let mode = Int64.to_int (to_int64 (need 1)) in
+      (try
+         let fd =
+           match fs_get_file it (Int64.of_int fdnum) with
+           | Some (fd, _) -> fd
+           | None -> (Obj.magic fdnum : Unix.file_descr)
+         in
+         Unix.fchmod fd mode;
+         VInt 0L
+       with Unix.Unix_error (e, _, _) ->
+         let en = errno_of_unix_error e in
+         it.last_errno <- en;
+         VInt (Int64.of_int (-en)))
+  | "sa_unix_kill" ->
+      let pid = Int64.to_int (to_int64 (need 0)) in
+      let sig_ = Int64.to_int (to_int64 (need 1)) in
+      (try
+         Unix.kill pid sig_;
+         VInt 0L
+       with Unix.Unix_error (e, _, _) ->
+         let en = errno_of_unix_error e in
+         it.last_errno <- en;
+         VInt (Int64.of_int (-en)))
+  | "sa_unix_getpgid" | "sa_unix_getsid" ->
+      (* OCaml 4.14 Unix has neither; /proc/<pid>/stat fields
+         5 (pgrp) and 6 (session) carry both. *)
+      let pid = Int64.to_int (to_int64 (need 0)) in
+      let pid = if pid = 0 then Unix.getpid () else pid in
+      (try
+         let ic =
+           open_in (Printf.sprintf "/proc/%d/stat" pid)
+         in
+         let line = input_line ic in
+         close_in ic;
+         let close_paren = String.rindex line ')' in
+         let rest =
+           String.sub line (close_paren + 2)
+             (String.length line - close_paren - 2)
+         in
+         let fields = String.split_on_char ' ' rest in
+         let idx = if name = "sa_unix_getpgid" then 2 else 3 in
+         VInt (Int64.of_string (List.nth fields idx))
+       with _ ->
+         it.last_errno <- 3;
+         VInt (-3L))
+  | "sa_term_restore_install" | "sa_term_restore_set_active" ->
+      VInt 0L
+  | "sa_unix_fork" | "sa_unix_waitpid" | "sa_unix_setsid"
+  | "sa_unix_setpgid" | "sa_unix_lockf" | "sa_pipe" | "sa_dup2"
+  | "sa_fcntl" | "sa_pty_master_fd" | "sa_ioctl"
+  | "sa_unix_execve" ->
+      VInt (-38L)
   | "sa_last_errno" -> VInt (Int64.of_int it.last_errno)
   | "sa_std_fs_open_read" ->
       let plen = Int64.to_int (to_int64 (need 1)) in
