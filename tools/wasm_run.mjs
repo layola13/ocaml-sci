@@ -29,6 +29,16 @@ if (process.env.WASM_COMPILE_CACHE !== "0" &&
 // load lazily on first use; a hello-class program pays none of it.
 // require(esm) loads the .mjs net host synchronously at first net
 // call, which is the only point the wasm side can observe it.
+// Unit 100: env-gated startup phase timing (WASM_STARTUP_TIMING=1
+// prints phase ms to stderr; off = one env check + no-op calls).
+// t0 is process start; "boot+parse" therefore covers node本体
+// boot plus this file's parse/eval up to here.
+const TIMING = process.env.WASM_STARTUP_TIMING === "1";
+const tPhase = (label) => {
+  if (TIMING)
+    console.error(`[startup] ${label} ${(process.uptime() * 1000).toFixed(2)}ms`);
+};
+tPhase("boot+parse");
 const require = createRequire(import.meta.url);
 let zlib = null, osMod = null;
 const Z = () => (zlib ??= require("node:zlib"));
@@ -55,6 +65,7 @@ if (!path) {
   process.exit(2);
 }
 const bytes = readFileSync(path);
+tPhase("read-wasm");
 let memory = null;
 let heapGlobal = null;
 let table = null;
@@ -865,6 +876,7 @@ const loadExt = () => {
   if (extLoaded) return;
   extLoaded = true;
   const { makeExtEnv } = require("./wasm_host_ext.mjs");
+  tPhase("load-ext");
   const H = {
     memBytes, memView, memU8, memStr, hostAlloc, storeU64, storeU32, loadU64, loadU32,
     writeOut, callEntry, sleepMs, fmtHandle, hostMalloc, handles,
@@ -904,6 +916,7 @@ const loadPure = () => {
   if (pureLoaded) return;
   pureLoaded = true;
   const { makePureEnv, packSettings } = require("./wasm_host_pure.mjs");
+  tPhase("load-pure");
   purePackSettings = packSettings;
   Object.assign(envTarget, makePureEnv({
     memBytes, memView, memU8, memStr, hostAlloc, storeU32, storeU64,
@@ -917,6 +930,7 @@ const loadNet = () => {
   if (netLoaded) return;
   netLoaded = true;
   const { makeNetEnv } = require("./wasm_net_host.mjs");
+  tPhase("load-net");
   Object.assign(envTarget, makeNetEnv({
     memBytes, memStr, hostAlloc, storeU64, storeU32,
     loadU64,
@@ -976,6 +990,7 @@ const env = new Proxy(envTarget, {
   },
 });
 const mod = new WebAssembly.Module(bytes);
+tPhase("compile");
 // Unit 32: worker isolate boot (70-120ms) is the largest net
 // startup item and cannot shrink; start the bridge before main
 // runs when the module imports net names, so boot overlaps
@@ -993,6 +1008,7 @@ if (process.env.WASM_NET_EAGER !== "0" &&
       !(i.name in envTarget)))
   require("./wasm_net_bridge.mjs").startBridge();
 const instance = new WebAssembly.Instance(mod, { env });
+tPhase("instantiate");
 memory = instance.exports.memory;
 heapGlobal = instance.exports.heap ?? null;
 table = instance.exports.table ?? null;
@@ -1003,7 +1019,9 @@ if (typeof fn !== "function") {
 }
 let rc;
 try {
+  tPhase("before-main");
   rc = fn();
+  tPhase("after-main");
 } catch (e) {
   if (e && typeof e === "object" && "__wasm_exit" in e) {
     process.exitCode = e.__wasm_exit;
