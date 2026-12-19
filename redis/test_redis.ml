@@ -1742,4 +1742,4 @@ check "memory-stats-strong" (
   && (match Store.exec ["memory"; "stats"] with Resp.Array (Some _) -> true | _ -> false)
   && (match Store.exec ["MEMORY"; "STATS"; "extra"] with Resp.Error _ -> true | _ -> false)
   && (match Store.exec ["MEMORY"; "STATS"; "x"; "y"] with Resp.Error _ -> true | _ -> false));
-print_endline "redis tests OK"
+check "memory-purge-real" (Store.exec ["MEMORY";"PURGE"]=Resp.Simple "OK");print_endline "redis tests OK"
