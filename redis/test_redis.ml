@@ -1823,4 +1823,21 @@ check "memory-malloc-stats-strong" (
       && Store.exec ["FLUSHALL"] = Resp.Simple "OK"
       && field (stats ()) "Dataset keys" >= 0));
 
-check "memory-help-real" (match Store.exec ["MEMORY";"HELP"] with Resp.Array (Some l)->List.length l=7|_->false);print_endline "redis tests OK"
+check "memory-help-strong" (
+  let expected =
+    Resp.Array (Some (List.map (fun s -> Resp.Bulk (Some s))
+      ["MEMORY <subcommand> [<arg> ...]. Subcommands are:";
+       "DOCTOR\n    Return a memory problems report.";
+       "HELP\n    Return this help.";
+       "MALLOC-STATS\n    Return allocator internal stats.";
+       "PURGE\n    Ask the allocator to release free memory.";
+       "STATS\n    Return memory usage details.";
+       "USAGE <key> [SAMPLES <count>]\n    Return the memory usage in bytes of a key."])) in
+  Store.exec ["MEMORY"; "HELP"] = expected
+  && Store.exec ["memory"; "help"] = expected
+  && Store.exec ["MeMoRy"; "HeLp"] = expected
+  && (match Store.exec ["MEMORY"; "HELP"; "extra"] with Resp.Error _ -> true | _ -> false)
+  && (match Store.exec ["MEMORY"; "HELP"; "x"; "y"] with Resp.Error _ -> true | _ -> false)
+  && (match Store.exec ["MEMORY"] with Resp.Error _ -> true | _ -> false)
+  && (match Store.exec ["MEMORY"; "BOGUS"] with Resp.Error _ -> true | _ -> false));
+print_endline "redis tests OK"
