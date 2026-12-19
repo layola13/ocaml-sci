@@ -2123,24 +2123,26 @@ let parse_store_like ctx rhs ~kind ~file ~lineno =
   (base, offset, value, ty)
 
 (* unit 132: top-level span compares (was per-assignment-line
-   fw_eq/fw_starts/first_word-cache/rest_of/one_dst closures) *)
+   fw_eq/fw_starts/first_word-cache/rest_of/one_dst closures);
+   unit 138: the eq scan itself at top level (was a closure
+   allocated on every fw_eq_span/fw_starts_span call) *)
+let rec fw_eq_from s start kw len i =
+  i >= len
+  || (String.unsafe_get s (start + i) = String.unsafe_get kw i
+      && fw_eq_from s start kw len (i + 1))
+
 let fw_eq_span s start len kw =
-  len = String.length kw
-  && (let rec eq i =
-        i >= len
-        || (String.unsafe_get s (start + i) = String.unsafe_get kw i
-            && eq (i + 1))
-      in
-      eq 0)
+  len = String.length kw && fw_eq_from s start kw len 0
 
 let fw_starts_span s len kw =
   let m = String.length kw in
-  len >= m
-  && (let rec eq i =
-        i >= m
-        || (String.unsafe_get s i = String.unsafe_get kw i && eq (i + 1))
-      in
-      eq 0)
+  len >= m && fw_eq_from s 0 kw m 0
+
+(* unit 138: first-word start scan at top level (was a [go]
+   closure per direct line; fw_len_scan below is the end scan) *)
+let rec fw_start_scan t n i =
+  if i < n && (t.[i] = ' ' || t.[i] = '\t' || t.[i] = '\r')
+  then fw_start_scan t n (i + 1) else i
 
 (* unit 136: first-word length scan at top level (was a [go]
    closure per assignment line) *)
@@ -2533,20 +2535,10 @@ let classify_direct ctx ln t =
      a branch needs it (rest_of length, va_op name, trap msg).
      Branch order unchanged. *)
   let n_t = String.length t in
-  let fw_start =
-    let rec go i =
-      if i < n_t && (t.[i] = ' ' || t.[i] = '\t' || t.[i] = '\r')
-      then go (i + 1) else i
-    in
-    go 0
-  in
-  let fw_len =
-    let rec go i =
-      if i < n_t && t.[i] <> ' ' && t.[i] <> '\t' && t.[i] <> '\r'
-      then go (i + 1) else i
-    in
-    go fw_start - fw_start
-  in
+  (* unit 138: top-level scans (was two [go] closures per
+     direct line); bounds identical *)
+  let fw_start = fw_start_scan t n_t 0 in
+  let fw_len = fw_len_scan t n_t fw_start - fw_start in
   (* unit 131: first-word kind dispatch by (length, first char);
      the fw_eq chain cost up to ~11 closure calls per direct line.
      Kinds are mutually exclusive (unique first word), so branch
