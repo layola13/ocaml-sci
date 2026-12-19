@@ -154,6 +154,7 @@ let split_options args =
     | "--runtime" :: rest -> flags := "runtime" :: !flags; go rest
     | "--list" :: rest -> flags := "list" :: !flags; go rest
     | "--dump-ir" :: rest -> flags := "dump-ir" :: !flags; go rest
+    | "--test" :: rest -> flags := "test" :: !flags; go rest
     | x :: rest -> pos := x :: !pos; go rest
   in
   go args;

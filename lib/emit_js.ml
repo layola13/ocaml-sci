@@ -95,9 +95,12 @@
      them to utimes(2) (negative fractional seconds are EINVAL 1
      there, after path lookup), mkfifo goes through mkfifo(1) with the
      umask applied because node has no mkfifoSync, chroot mirrors
-     the interpreter's error paths -- ENOENT 3, ENOTDIR 6, EPERM 4
-     for non-root -- and throws loudly on the success path node
-     cannot perform), the [sa_fs_watch_*] stubs exactly as the
+     the interpreter's error paths -- bad pointer 6, ENOENT 3,
+     ENOTDIR 6, EPERM 4 for non-root -- and records a virtual
+     root on success: absolute fs paths resolve under it with
+     ".." clamped, relative paths keep the cwd, symlink targets
+     stay verbatim; process spawn, unix socket paths and dlopen
+     still see host paths), the [sa_fs_watch_*] stubs exactly as the
      interpreter has them ([watch_create] zeroes its out slot,
      every watch call returns 8), and the remaining [sa_std_fs_*]
      out-slot surface (open_read/open_write/open_options/
@@ -1273,6 +1276,22 @@ function __intern(bytes) {
   const p = __alloc(Math.max(1, bytes.length));
   __mem.set(bytes, p);
   return p;
+}
+/* Program load/store guard: heap and consts live at >= 1024, so a
+   dereference below that is a null/small-int pointer the
+   interpreter traps on (load base is not a pointer) and native
+   segfaults on; without this the zero page silently reads 0
+   (rust_core dyn/waker @test: inline data word 5/7 passed as the
+   data pointer).  Extern helpers keep raw __load/__store: several
+   legitimately write through possibly-null out slots. */
+function __chkptr(p) {
+  p = __truncn(p);
+  if (p < 1024 || p >= __mem.length)
+    throw new Error("sa-js: invalid pointer dereference " + p);
+  return p;
+}
+function __chkptr_n(p, n) {
+  return __truncn(n) > 0 ? __chkptr(p) : __truncn(p);
 }
 const __decoder = new TextDecoder();
 function __print(ptr, len) {
@@ -2664,7 +2683,35 @@ function __fs_err(e) {
     default: return 6;
   }
 }
-function __fs_path(ptr, len) { return __decoder.decode(__bytes(ptr, len)); }
+/* Virtual chroot root (host path, no trailing slash; null =
+   none).  Node cannot chroot the host process, so sa_fs_chroot
+   success records the root here and absolute fs paths resolve
+   under it, with ".." clamped at the root like a real chroot.
+   Relative paths keep resolving against the cwd, also like a
+   real chroot.  Only the fs surface translates: process spawn,
+   unix socket paths and dlopen still see host paths (disclosed
+   boundary).  Symlink targets are stored verbatim. */
+let __fs_chroot_root = null;
+function __fs_translate_str(p) {
+  if (__fs_chroot_root === null || p.charAt(0) !== "/") return p;
+  const parts = [];
+  for (const seg of p.split("/")) {
+    if (seg === "" || seg === ".") continue;
+    if (seg === "..") { parts.pop(); continue; }
+    parts.push(seg);
+  }
+  return __fs_chroot_root + "/" + parts.join("/");
+}
+function __fs_untranslate_str(p) {
+  if (__fs_chroot_root === null || __fs_chroot_root === "") return p;
+  if (p === __fs_chroot_root) return "/";
+  if (p.startsWith(__fs_chroot_root + "/"))
+    return p.slice(__fs_chroot_root.length);
+  return p;
+}
+function __fs_path(ptr, len) {
+  return __fs_translate_str(__decoder.decode(__bytes(ptr, len)));
+}
 function __fs_file_open(ptr, len, flags) {
   const fs = __fs_need();
   flags = __truncn(flags);
@@ -3160,7 +3207,14 @@ function __std_fs_dir_entries_get(eh, idx, out) {
   __store(out, "u64", h);
   return 0;
 }
-function __fs_path_buf(ptr, len) { return Buffer.from(__bytes(ptr, len)); }
+function __fs_path_buf(ptr, len) {
+  const b = Buffer.from(__bytes(ptr, len));
+  if (__fs_chroot_root === null || b[0] !== 47) return b;
+  return Buffer.from(__fs_translate_str(b.toString("latin1")), "latin1");
+}
+function __fs_path_buf_raw(ptr, len) {
+  return Buffer.from(__bytes(ptr, len));
+}
 function __fs_unlink(ptr, len) {
   try { __fs_need().unlinkSync(__fs_path_buf(ptr, len)); return 0; }
   catch (e) { return __fs_err(e); }
@@ -3321,7 +3375,7 @@ function __fs_hard_link(fromPtr, fromLen, toPtr, toLen) {
 }
 function __fs_symlink(targetPtr, targetLen, linkPtr, linkLen) {
   try {
-    __fs_need().symlinkSync(__fs_path_buf(targetPtr, targetLen),
+    __fs_need().symlinkSync(__fs_path_buf_raw(targetPtr, targetLen),
       __fs_path_buf(linkPtr, linkLen));
     return 0;
   } catch (e) { return __fs_err(e); }
@@ -3349,21 +3403,25 @@ function __fs_fchown(h, uid, gid, hasUid, hasGid) {
   } catch (err) { return __fs_err(err); }
 }
 function __fs_chroot(ptr, len) {
-  /* Node cannot chroot the host process.  Mirror the
-     interpreter's error paths (path lookup first: ENOENT 3,
-     ENOTDIR 6; then EPERM 4 without privilege) and fail loudly
-     where the interpreter would succeed. */
+  /* Node cannot chroot the host process: mirror the
+     interpreter's error paths (bad pointer 6, path lookup
+     ENOENT 3 / ENOTDIR 6, then EPERM 4 without privilege) and
+     record a virtual root on success (see __fs_translate_str).
+     The argument itself resolves under the current root. */
+  if (__truncn(ptr) < 1024) return 6;
   const fs = __fs_need();
+  const p = __fs_path_buf(ptr, len);
   let st;
-  try { st = fs.statSync(__fs_path_buf(ptr, len)); }
+  try { st = fs.statSync(p); }
   catch (e) { return __fs_err(e); }
   if (!st.isDirectory()) return 6;
   const uid = (typeof process !== "undefined" && process.getuid)
     ? process.getuid() : 0;
   if (uid !== 0) return 4;
-  throw new Error(
-    "sa-js: sa_fs_chroot success path unsupported " +
-    "(node cannot chroot the host process)");
+  let root;
+  try { root = fs.realpathSync(p); } catch (e) { return __fs_err(e); }
+  __fs_chroot_root = root === "/" ? "" : root;
+  return 0;
 }
 function __fs_mkfifo(ptr, len, mode) {
   /* Node has no mkfifoSync; go through mkfifo(1).  The
@@ -3739,7 +3797,8 @@ function __std_fs_canonicalize(ptr, len, out) {
     let canon;
     try { canon = fs.realpathSync(p, { encoding: "buffer" }); }
     catch (e) { canon = p; }
-    __store(out, "u64", __fmt_new(canon));
+    __store(out, "u64", __fmt_new(Buffer.from(
+      __fs_untranslate_str(canon.toString("latin1")), "latin1")));
     return 0;
   }
   /* Root check configured: no echo fallback (it would defeat the
@@ -34519,14 +34578,14 @@ let inst_js ctx jump body =
        false)
   | Load { dst; base; offset; ty; is_take = _ } ->
       (Printf.sprintf
-         "%s = Array.isArray(%s) ? (%Ld === 0 ? %s[0] : %Ld === 8 ? %s[1] : 0)           : __load(__num(%s) + %Ld, %s);"
+         "%s = Array.isArray(%s) ? (%Ld === 0 ? %s[0] : %Ld === 8 ? %s[1] : 0)           : __load(__chkptr(__num(%s) + %Ld), %s);"
          (reg_name dst) (reg_name base) offset (reg_name base) offset
          (reg_name base) (reg_name base) offset
          (js_string (prim_type_name ty)),
        false)
   | Store { base; offset; value; ty; _ } ->
       let ty = match ty with Some t -> t | None -> I64 in
-      (Printf.sprintf "__store(__num(%s) + %Ld, %s, %s);"
+      (Printf.sprintf "__store(__chkptr(__num(%s) + %Ld), %s, %s);"
          (reg_name base) offset (js_string (prim_type_name ty))
          (value_js ctx value),
        false)
@@ -34601,25 +34660,25 @@ let inst_js ctx jump body =
       (Printf.sprintf "%s = %s;" (reg_name dst) (reg_name src), false)
   | Memcpy { dst; src; n } | Memmove { dst; src; n } ->
       (Printf.sprintf
-         "__mem.copyWithin(__num(%s), __num(%s), __num(%s) + __num(%s));"
-         (value_js ctx dst) (value_js ctx src) (value_js ctx src)
-         (value_js ctx n),
+         "__mem.copyWithin(__chkptr_n(__num(%s), __num(%s)), __chkptr_n(__num(%s), __num(%s)), __num(%s) + __num(%s));"
+         (value_js ctx dst) (value_js ctx n) (value_js ctx src) (value_js ctx n)
+         (value_js ctx src) (value_js ctx n),
        false)
   | Memset { dst; val_byte; n } ->
-      (Printf.sprintf "__mem.fill(__num(%s), __num(%s), __num(%s) + __num(%s));"
-         (value_js ctx val_byte) (value_js ctx dst) (value_js ctx dst)
-         (value_js ctx n),
+      (Printf.sprintf "__mem.fill(__num(%s), __chkptr_n(__num(%s), __num(%s)), __num(%s) + __num(%s));"
+         (value_js ctx val_byte) (value_js ctx dst) (value_js ctx n)
+         (value_js ctx dst) (value_js ctx n),
        false)
   | Atomic_load { dst; base; offset; ty; ordering = _ } ->
       (* single-threaded JS: atomics are plain memory ops, as in
          the interpreter (108/109/363 corpus class) *)
-      (Printf.sprintf "%s = __load(__num(%s) + %Ld, %s);"
+      (Printf.sprintf "%s = __load(__chkptr(__num(%s) + %Ld), %s);"
          (reg_name dst) (reg_name base) offset
          (js_string (prim_type_name ty)),
        false)
   | Atomic_store { base; offset; value; ordering = _; ty } ->
       let ty = match ty with Some t -> t | None -> I64 in
-      (Printf.sprintf "__store(__num(%s) + %Ld, %s, %s);"
+      (Printf.sprintf "__store(__chkptr(__num(%s) + %Ld), %s, %s);"
          (reg_name base) offset (js_string (prim_type_name ty))
          (value_js ctx value),
        false)
@@ -34633,8 +34692,8 @@ let inst_js ctx jump body =
         else Printf.sprintf "__ucmp(__cur, %s) === 0" (value_js ctx expected)
       in
       (Printf.sprintf
-         "{ const __cur = __load(__num(%s) + %Ld, %s); %s = __cur; \
-          if (%s) { __store(__num(%s) + %Ld, %s, %s);%s }%s }"
+         "{ const __cur = __load(__chkptr(__num(%s) + %Ld), %s); %s = __cur; \
+          if (%s) { __store(__chkptr(__num(%s) + %Ld), %s, %s);%s }%s }"
          (reg_name base) offset (js_string (prim_type_name ty))
          (reg_name dst) cmp (reg_name base) offset
          (js_string (prim_type_name ty)) (value_js ctx new_value)
@@ -34664,8 +34723,8 @@ let inst_js ctx jump body =
             Printf.sprintf "(__ucmp(__cur, %s) > 0 ? __cur : %s)" y y
       in
       (Printf.sprintf
-         "{ const __cur = __load(__num(%s) + %Ld, %s); \
-          __store(__num(%s) + %Ld, %s, %s); %s = __cur; }"
+         "{ const __cur = __load(__chkptr(__num(%s) + %Ld), %s); \
+          __store(__chkptr(__num(%s) + %Ld), %s, %s); %s = __cur; }"
          (reg_name base) offset (js_string (prim_type_name ty))
          (reg_name base) offset (js_string (prim_type_name ty)) nv
          (reg_name dst),

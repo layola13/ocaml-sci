@@ -393359,6 +393359,113 @@ L_N:\n\
          (Printf.sprintf "code=%d out=[%s]" ncode nout)
      with Emit_js.Emit_error msg ->
        report "js test harness parity" false ("emit: " ^ msg));
+    (* invalid small-pointer dereference traps under node like the
+       interpreter (rust_core dyn/waker: inline data word passed as
+       the data pointer; the zero page must not read back 0) *)
+    (try
+       let load_src =
+         prog
+           ("@test \"dyn small ptr\"():\n\
+             L_E:\n\
+             \    data = alloc 16\n\
+             \    store data+0, 5 as i32\n\
+             \    p = load data+0 as ptr\n\
+             \    v = load p+0 as i32\n\
+             \    !v\n\
+             \    !p\n\
+             \    !data\n\
+             \    return\n")
+       in
+       let store_src =
+         "@ffi_wrapper main() -> i32:\nL_E:\n    p = 0 as ptr\n    store p+0, 1 as i64\n    !p\n    return 0\n"
+       in
+       let (c1, o1) = run_node ~test_mode:true "smallptr" load_src `Esm in
+       let (c2, _) = run_node "nullstore" store_src `Esm in
+       report "js invalid ptr deref"
+         (c1 = 1 && o1 = "test dyn small ptr ... FAILED\n\
+                          0 passed; 1 failed; 0 skipped\n" && c2 <> 0)
+         (Printf.sprintf "codes=%d,%d out=[%s]" c1 c2 o1)
+     with Emit_js.Emit_error msg ->
+       report "js invalid ptr deref" false ("emit: " ^ msg));
+    (* virtual chroot: success records a root, absolute fs paths
+       resolve under it with ".." clamped; non-root gets EPERM 4
+       and skips the path checks (interp chroots itself, so this
+       is node-only; the sci fs unix ext @test is the diff case) *)
+    (try
+       let dir = "/tmp/sa_js_chroot_probe" in
+       (try Unix.mkdir dir 0o755 with Unix.Unix_error _ -> ());
+       let oc = open_out_bin (dir ^ "/inner.txt") in
+       output_string oc "in";
+       close_out oc;
+       let src =
+         Printf.sprintf
+           "@extern sa_fs_chroot(&path: ptr, path_len: u64) -> i32\n\
+            @extern sa_fs_metadata(&path: ptr, path_len: u64) -> i64!\n\
+            @extern sa_fs_metadata_is_file(h: u64) -> u64\n\
+            @extern sa_fs_metadata_free(h: u64) -> u64\n\
+            @const ROOT = utf8:\"%s\"\n\
+            @const INNER = utf8:\"/inner.txt\"\n\
+            @const CLAMP = utf8:\"/../inner.txt\"\n\
+            @const ESCAPE = utf8:\"/etc/hostname\"\n"
+           dir
+         ^ prog
+             ("@main() -> i32:\n\
+               L_E:\n\
+               \    cnt = 0\n\
+               \    r = call @sa_fs_chroot(&ROOT, 23)\n\
+               \    eperm = eq r, 4\n\
+               \    br eperm -> L_OK, L_CHK\n\
+               L_CHK:\n\
+               \    !eperm\n\
+               \    c = eq r, 0\n\
+               \    cnt = add cnt, c\n\
+               \    !c\n\
+               \    m = call @sa_fs_metadata(&INNER, 10)\n\
+               \    h = ? m\n\
+               \    v = call @sa_fs_metadata_is_file(h)\n\
+               \    c = eq v, 1\n\
+               \    cnt = add cnt, c\n\
+               \    !c\n\
+               \    !v\n\
+               \    v = call @sa_fs_metadata_free(h)\n\
+               \    !v\n\
+               \    !h\n\
+               \    m = call @sa_fs_metadata(&CLAMP, 13)\n\
+               \    h = ? m\n\
+               \    v = call @sa_fs_metadata_is_file(h)\n\
+               \    c = eq v, 1\n\
+               \    cnt = add cnt, c\n\
+               \    !c\n\
+               \    !v\n\
+               \    v = call @sa_fs_metadata_free(h)\n\
+               \    !v\n\
+               \    !h\n\
+               \    m = call @sa_fs_metadata(&ESCAPE, 13)\n\
+               \    st = load m+0 as i64\n\
+               \    c = ne st, 0\n\
+               \    cnt = add cnt, c\n\
+               \    !c\n\
+               \    !st\n\
+               \    !m\n\
+               \    !r\n\
+               \    ok = eq cnt, 4\n\
+               \    !cnt\n\
+               \    br ok -> L_OK, L_N\n\
+               L_OK:\n\
+               \    call @sa_print_bytes(&OK_MSG, 3)\n\
+               \    return 0\n\
+               L_N:\n\
+               \    !ok\n\
+               \    call @sa_print_bytes(&ERR_MSG, 4)\n\
+               \    return 1\n")
+       in
+       let (ncode, nout) = run_node "chrootvirt" src `Esm in
+       (try Sys.remove (dir ^ "/inner.txt") with _ -> ());
+       (try Unix.rmdir dir with _ -> ());
+       report "js virtual chroot" (ncode = 0 && nout = "ok\n")
+         (Printf.sprintf "code=%d out=[%s]" ncode nout)
+     with Emit_js.Emit_error msg ->
+       report "js virtual chroot" false ("emit: " ^ msg));
     (* checked arithmetic overflow panics loudly under node *)
     (try
        let src =
