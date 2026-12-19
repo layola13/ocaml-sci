@@ -1000,7 +1000,7 @@ let collect_regs_in_inst add inst =
   | Va_op { operands; _ } -> List.iter add operands
   | Fence _ | Jmp _ | Early_return | Label _ | Native _ -> ()
 
-let emit_function ~link ~mode ~inline_plan m fsig texts buf =
+let emit_function ~link ~mode ~inline_plan ~constprop m fsig texts buf =
   let (insts, ty_hints) =
     match inline_plan with
     | Some plan ->
@@ -1403,7 +1403,7 @@ let emit_function ~link ~mode ~inline_plan m fsig texts buf =
   let (insts, _cp_stats, removed_uses, removed_br_uses) =
     Constprop_asm.transform ~params:fsig.params
       ~return_fallible:fsig.return_fallible ~ty_of_reg
-      ~defs ~targets:jump_targets insts
+      ~defs ~targets:jump_targets ~enabled:constprop insts
   in
   (* F4 Release provenance: reg defined exactly once, by heap Alloc,
      and not a param -> Release frees; borrow/scalar/stack/assign
@@ -1417,17 +1417,30 @@ let emit_function ~link ~mode ~inline_plan m fsig texts buf =
   in
   List.iter (decr value_uses) removed_uses;
   List.iter (decr br_uses) removed_br_uses;
-  let alloc_roots : (string, unit) Hashtbl.t = Hashtbl.create 16 in
-  List.iter
-    (fun dst ->
-       match Hashtbl.find_opt defs dst with
-       | Some c when !c = 1 -> Hashtbl.replace alloc_roots dst ()
-       | _ -> ())
-    !alloc_dsts;
+  (* lazy: functions without heap alloc never build the set *)
+  let is_alloc_root =
+    match !alloc_dsts with
+    | [] -> (fun _ -> false)
+    | dsts ->
+        let alloc_roots : (string, unit) Hashtbl.t = Hashtbl.create 16 in
+        List.iter
+          (fun dst ->
+             match Hashtbl.find_opt defs dst with
+             | Some c when !c = 1 -> Hashtbl.replace alloc_roots dst ()
+             | _ -> ())
+          dsts;
+        (fun r -> Hashtbl.mem alloc_roots r)
+  in
   let ctx =
     { buf; fsig; cur_tys = Hashtbl.create 16; texts; fallible_regs = Hashtbl.create 8; tmp_counter = 0; dynamic = link = Dynamic; object_mode = mode = Object; rax_cache = None; slot_strs; label_prefix = ".L" ^ sanitize fsig.fname ^ "_"; const_labels = ref None }
   in
-  let label = fn_label fsig in
+  (* same value as fn_label fsig, reusing the sanitized name
+     already computed for label_prefix *)
+  let label =
+    if fsig.fkind = Test_func then Printf.sprintf "_sa_test_%d" fsig.fid
+    else "sa_f_" ^ String.sub ctx.label_prefix 2
+           (String.length ctx.label_prefix - 3)
+  in
   emit2 ctx "    .globl " (label);
   emit3 ctx "    .type " label ", @function";
   emit2 ctx label ":";
@@ -1487,7 +1500,7 @@ let emit_function ~link ~mode ~inline_plan m fsig texts buf =
           let rec scan j =
             if j < hi then
               match insts.(j).body with
-              | Release { reg = r; _ } when not (Hashtbl.mem alloc_roots r) -> scan (j + 1)
+              | Release { reg = r; _ } when not (is_alloc_root r) -> scan (j + 1)
               | Move_inst _ -> scan (j + 1)
               | Br { cond; then_label; else_label } when cond = dst ->
                   Some (j, then_label, else_label)
@@ -1673,7 +1686,7 @@ let emit_function ~link ~mode ~inline_plan m fsig texts buf =
               store_op ctx "rax" dst)
      | Move_inst _ -> ()
      | Release { reg = r; owned } ->
-         if owned && Hashtbl.mem alloc_roots r then begin
+         if owned && is_alloc_root r then begin
            load_op ctx "rdi" (Reg r);
            emit ctx (if ctx.object_mode then "    call sa_heap_free" else "    call .Lsa_heap_free");
            ctx.rax_cache <- None
@@ -5241,10 +5254,77 @@ let emit_builtins ~link ~mode m buf =
   let set_hint = max 16 (min 8192 nsigs) in
   let declared_set = Hashtbl.create set_hint in
   let defined_set = Hashtbl.create set_hint in
+  (* one pass over sigs for every prefix gate that used to rescan
+     the whole table (34 List.exists scans, the http_server v2
+     predicate alone repeated 19 times), folded into the set-build
+     pass below.  Prefix strings and the any-vs-undef distinction
+     are preserved exactly; any-gates saturate via remaining_any
+     (decr only on the false->true edge, each gate keeps its
+     not-set guard), undef gates run in the need-set iteration
+     where defined() is complete.  main/mmap/tui captures are
+     first-match, matching the find_opt/exists scans they replace
+     (find_sig is first-by-name regardless of body: an extern main
+     before a body main must not win). *)
+  let gate_has_main = ref false in
+  let gate_http_server_v2 = ref false in
+  let gate_term = ref false in
+  let gate_time = ref false in
+  let gate_env = ref false in
+  let gate_io = ref false in
+  let gate_multipart = ref false in
+  let gate_growvec_mem = ref false in
+  let gate_http_mega = ref false in
+  let remaining_any = ref 8 in
+  let gate_net_family_undef = ref false in
+  let gate_net_undef = ref false in
+  let gate_tls_shaped_undef = ref false in
+  let gate_ecdsa_pfx_undef = ref false in
+  let main_sig_ref = ref None in
+  let mmap_demo_ref = ref None in
+  let tui_needed = ref false in
   List.iter
     (fun s ->
-       Hashtbl.replace declared_set s.fname ();
-       if has_body s then Hashtbl.replace defined_set s.fname ())
+       let n = s.fname in
+       let hb = has_body s in
+       Hashtbl.replace declared_set n ();
+       if hb then Hashtbl.replace defined_set n ();
+       if n = "main" then begin
+         if hb then gate_has_main := true;
+         if !main_sig_ref = None && (hb || mode = Runtime)
+         then main_sig_ref := Some s
+       end;
+       if n = "mmap" && !mmap_demo_ref = None
+       then mmap_demo_ref := Some (List.length s.params <= 2);
+       if not !tui_needed && String.length n > 11
+          && Util.starts_with n "sa_std_tui_"
+          && n <> "sa_std_tui_supported"
+       then tui_needed := true;
+       if !remaining_any > 0 then begin
+          if not !gate_http_server_v2 && Util.starts_with n "sa_http_server"
+             && (Util.ends_with n "_v2"
+                 || Util.starts_with n "sa_http_server_websocket")
+          then (gate_http_server_v2 := true; decr remaining_any);
+          if not !gate_term && Util.starts_with n "sa_term_" then (gate_term := true; decr remaining_any);
+          if not !gate_time && Util.starts_with n "sa_time_" then (gate_time := true; decr remaining_any);
+          if not !gate_env && Util.starts_with n "sa_env_" then (gate_env := true; decr remaining_any);
+          if not !gate_io && Util.starts_with n "sa_io_" then (gate_io := true; decr remaining_any);
+          if not !gate_multipart && Util.starts_with n "sa_std_multipart"
+          then (gate_multipart := true; decr remaining_any);
+          if not !gate_growvec_mem && (Util.starts_with n "sa_growvec_" || n = "sa_mem_copy"
+             || n = "sa_mem_copy_nonoverlapping" || n = "sa_mem_set")
+          then (gate_growvec_mem := true; decr remaining_any);
+          (* exact names formerly listed here are all covered by
+             these prefixes (ssh_client/ws_client/http2_/tls_client/
+             tls_server/tls_shaped), boolean identical *)
+          if not !gate_http_mega && (Util.starts_with n "sa_http_" || Util.starts_with n "sa_std_ssh_"
+             || Util.starts_with n "sa_netx_" || Util.starts_with n "sa_ts_"
+             || Util.starts_with n "sa_std_quic_"
+             || Util.starts_with n "sa_std_dtls_"
+             || Util.starts_with n "sa_std_http2_"
+             || Util.starts_with n "sa_std_ws_"
+             || Util.starts_with n "sa_std_tls_")
+          then (gate_http_mega := true; decr remaining_any);
+       end)
     m.sigs;
   (* called_set is only consulted at 9 gating sites; build it
      lazily so chunks whose gates resolve from declarations alone
@@ -5282,115 +5362,48 @@ let emit_builtins ~link ~mode m buf =
        slice_set_add declared_slice name;
        if not (defined name) then begin
          incr need_count;
-         slice_set_add need_slice name
+         slice_set_add need_slice name;
+         if not (!gate_net_family_undef && !gate_net_undef
+                 && !gate_tls_shaped_undef && !gate_ecdsa_pfx_undef)
+         then begin
+                  if not !gate_net_family_undef && (Util.starts_with name "sa_net_"
+                     || Util.starts_with name "sa_std_net_"
+                     || Util.starts_with name "sa_std_tls_server_"
+                     || Util.starts_with name "sa_std_tls_shaped_"
+                     || Util.starts_with name "sa_std_tls_client_"
+                     || Util.starts_with name "sa_std_dtls_"
+                     || Util.starts_with name "sa_std_quic_"
+                     || Util.starts_with name "sa_std_http3_"
+                     || Util.starts_with name "sa_std_http2_"
+                     || Util.starts_with name "sa_std_ssh_"
+                     || Util.starts_with name "sa_std_ws_"
+                     || Util.starts_with name "sa_ts_")
+                  then gate_net_family_undef := true;
+                  if not !gate_net_undef && (Util.starts_with name "sa_net_"
+                     || Util.starts_with name "sa_std_net_")
+                  then gate_net_undef := true;
+                  if not !gate_tls_shaped_undef && Util.starts_with name "sa_std_tls_shaped_"
+                  then gate_tls_shaped_undef := true;
+                  if not !gate_ecdsa_pfx_undef && (Util.starts_with name "sa_std_tls_"
+                     || Util.starts_with name "sa_std_dtls_"
+                     || Util.starts_with name "sa_std_ws_"
+                     || Util.starts_with name "sa_std_ssh_"
+                     || Util.starts_with name "sa_std_quic_"
+                     || Util.starts_with name "sa_std_http3_"
+                     || Util.starts_with name "sa_std_http2_"
+                     || Util.starts_with name "sa_netx_"
+                     || Util.starts_with name "sa_ts_"
+                     || Util.starts_with name "sa_http_client_websocket"
+                     || Util.starts_with name "sa_http_client_req_websocket"
+                     || Util.starts_with name "sa_http_server")
+                  then gate_ecdsa_pfx_undef := true
+         end
        end)
     declared_set;
   let exists_undef raw =
     !need_count > 0 && exists_names_slice need_slice raw
   in
   let exists_declared raw = exists_names_slice declared_slice raw in
-  (* one pass over sigs for every prefix gate that used to rescan
-     the whole table (34 List.exists scans, the http_server v2
-     predicate alone repeated 19 times).  Prefix strings and the
-     any-vs-undef distinction are preserved exactly. *)
-  let gate_has_main = ref false in
-  let gate_http_server_v2 = ref false in
-  let gate_term = ref false in
-  let gate_time = ref false in
-  let gate_env = ref false in
-  let gate_io = ref false in
-  let gate_multipart = ref false in
-  let gate_growvec_mem = ref false in
-  let gate_http_mega = ref false in
-  let gate_net_family_undef = ref false in
-  let gate_net_undef = ref false in
-  let gate_tls_shaped_undef = ref false in
-  let gate_ecdsa_pfx_undef = ref false in
-  List.iter
-    (fun fs ->
-       let n = fs.fname in
-       if n = "main" && has_body fs then gate_has_main := true;
-       if not !gate_http_server_v2 && Util.starts_with n "sa_http_server"
-          && (Util.ends_with n "_v2"
-              || Util.starts_with n "sa_http_server_websocket")
-       then gate_http_server_v2 := true;
-       if not !gate_term && Util.starts_with n "sa_term_" then gate_term := true;
-       if not !gate_time && Util.starts_with n "sa_time_" then gate_time := true;
-       if not !gate_env && Util.starts_with n "sa_env_" then gate_env := true;
-       if not !gate_io && Util.starts_with n "sa_io_" then gate_io := true;
-       if not !gate_multipart && Util.starts_with n "sa_std_multipart"
-       then gate_multipart := true;
-       if not !gate_growvec_mem && (Util.starts_with n "sa_growvec_" || n = "sa_mem_copy"
-          || n = "sa_mem_copy_nonoverlapping" || n = "sa_mem_set")
-       then gate_growvec_mem := true;
-       if not !gate_http_mega && (Util.starts_with n "sa_http_" || Util.starts_with n "sa_std_ssh_"
-          || Util.starts_with n "sa_netx_" || Util.starts_with n "sa_ts_"
-          || Util.starts_with n "sa_std_quic_"
-          || Util.starts_with n "sa_std_dtls_"
-          || Util.starts_with n "sa_std_http2_"
-          || Util.starts_with n "sa_std_ws_"
-          || Util.starts_with n "sa_std_tls_"
-          || Util.starts_with n "sa_std_tls_shaped_"
-          || n = "sa_std_ssh_client_connect"
-          || n = "sa_std_ws_client_connect"
-          || n = "sa_std_ws_client_recv" || n = "sa_std_ws_client_close"
-          || n = "sa_std_ws_client_send_text"
-          || n = "sa_std_http2_get_packed_settings"
-          || n = "sa_std_http2_client_request"
-          || n = "sa_std_http2_client_request_with_settings"
-          || n = "sa_std_http2_perform_server_handshake"
-          || n = "sa_std_http2_get_unpacked_settings_json"
-          || n = "sa_std_tls_client_connect"
-          || n = "sa_std_tls_client_connect_config"
-          || n = "sa_std_tls_client_start_tls"
-          || n = "sa_std_tls_client_read"
-          || n = "sa_std_tls_client_write"
-          || n = "sa_std_tls_client_close"
-          || n = "sa_std_tls_client_add_ca_file"
-          || n = "sa_std_tls_server_accept"
-          || n = "sa_std_tls_server_read"
-          || n = "sa_std_tls_server_write"
-          || n = "sa_std_tls_server_close"
-          || n = "sa_std_tls_server_negotiated_json"
-          || n = "sa_std_tls_server_session_verify_result")
-       then gate_http_mega := true;
-       if not (defined n)
-          && not (!gate_net_family_undef && !gate_net_undef
-                  && !gate_tls_shaped_undef && !gate_ecdsa_pfx_undef)
-       then begin
-         if not !gate_net_family_undef && (Util.starts_with n "sa_net_"
-            || Util.starts_with n "sa_std_net_"
-            || Util.starts_with n "sa_std_tls_server_"
-            || Util.starts_with n "sa_std_tls_shaped_"
-            || Util.starts_with n "sa_std_tls_client_"
-            || Util.starts_with n "sa_std_dtls_"
-            || Util.starts_with n "sa_std_quic_"
-            || Util.starts_with n "sa_std_http3_"
-            || Util.starts_with n "sa_std_http2_"
-            || Util.starts_with n "sa_std_ssh_"
-            || Util.starts_with n "sa_std_ws_"
-            || Util.starts_with n "sa_ts_")
-         then gate_net_family_undef := true;
-         if not !gate_net_undef && (Util.starts_with n "sa_net_"
-            || Util.starts_with n "sa_std_net_")
-         then gate_net_undef := true;
-         if not !gate_tls_shaped_undef && Util.starts_with n "sa_std_tls_shaped_"
-         then gate_tls_shaped_undef := true;
-         if not !gate_ecdsa_pfx_undef && (Util.starts_with n "sa_std_tls_"
-            || Util.starts_with n "sa_std_dtls_"
-            || Util.starts_with n "sa_std_ws_"
-            || Util.starts_with n "sa_std_ssh_"
-            || Util.starts_with n "sa_std_quic_"
-            || Util.starts_with n "sa_std_http3_"
-            || Util.starts_with n "sa_std_http2_"
-            || Util.starts_with n "sa_netx_"
-            || Util.starts_with n "sa_ts_"
-            || Util.starts_with n "sa_http_client_websocket"
-            || Util.starts_with n "sa_http_client_req_websocket"
-            || Util.starts_with n "sa_http_server")
-         then gate_ecdsa_pfx_undef := true
-       end)
-    m.sigs;
   let has_main = !gate_has_main in
   let thr_mode =
     exists_declared {|sa_thr_create sa_thr_join sa_thr_detach sa_thr_exit sa_thr_self_id
@@ -5710,29 +5723,25 @@ sa_thr_cond_signal sa_thr_cond_broadcast sa_unix_fork|}
     if dynamic then begin
       (* __libc_start_main(main, argc, argv, init, fini, rtld_fini,
          stack_end): rdx on entry is rtld_fini, [rsp]=argc. *)
-    e "    xor ebp, ebp";
-    e "    mov r9, rdx";
-    e "    pop rsi";
-    e "    mov rdx, rsp";
-    e "    and rsp, -16";
-    e "    push rax";
-    e "    push rsp";
-    e "    xor r8d, r8d";
-    e "    xor ecx, ecx";
-    e "    lea rdi, [rip + .Lsa_dyn_main]";
-    e "    call __libc_start_main@PLT";
-    e "    hlt";
-    e ".Lsa_dyn_main:";
-    e "    push rbp";
-    e "    mov rbp, rsp";
-    e "    mov [rip + sa_argc], rdi";
-    e "    mov [rip + sa_argv], rsi";
-    e "    mov [rip + sa_envp], rdx";
-      let main_sig =
-        List.find_opt
-          (fun s -> s.fname = "main" && (has_body s || mode = Runtime))
-          m.sigs
-      in
+      e {|    xor ebp, ebp
+    mov r9, rdx
+    pop rsi
+    mov rdx, rsp
+    and rsp, -16
+    push rax
+    push rsp
+    xor r8d, r8d
+    xor ecx, ecx
+    lea rdi, [rip + .Lsa_dyn_main]
+    call __libc_start_main@PLT
+    hlt
+.Lsa_dyn_main:
+    push rbp
+    mov rbp, rsp
+    mov [rip + sa_argc], rdi
+    mov [rip + sa_argv], rsi
+    mov [rip + sa_envp], rdx|};
+      let main_sig = !main_sig_ref in
       let main_label =
         match main_sig with Some fs -> fn_label fs | None -> "sa_f_main"
       in
@@ -5787,11 +5796,7 @@ sa_thr_cond_signal sa_thr_cond_broadcast sa_unix_fork|}
     e "    mov [rcx], eax";
     e "    mov [rcx+80], rax"
     end;
-    let main_sig =
-      List.find_opt
-        (fun s -> s.fname = "main" && (has_body s || mode = Runtime))
-        m.sigs
-    in
+    let main_sig = !main_sig_ref in
     let main_label =
       match main_sig with Some fs -> fn_label fs | None -> "sa_f_main"
     in
@@ -6215,9 +6220,7 @@ sa_thr_cond_signal sa_thr_cond_broadcast sa_unix_fork|}
   end;
   if not dynamic && declared "mmap" && not (defined "mmap") then begin
     let demo_form =
-      match List.find_opt (fun s -> s.fname = "mmap") m.sigs with
-      | Some fs -> List.length fs.params <= 2
-      | None -> false
+      match !mmap_demo_ref with Some b -> b | None -> false
     in
     if demo_form then begin
     e "mmap:";
@@ -172318,17 +172321,22 @@ sa_keyring_available sa_keyring_set sa_keyring_get sa_keyring_remove|}
      once -- the old List.mem over ~1100 builtin names per extern
      sig made this O(externs * builtins) fixed cost per chunk
      (komodo backend profile, 64479) *)
-  if mode <> Runtime
-     && List.exists
-          (fun fsig -> is_extern fsig && not (defined fsig.fname))
-          m.sigs
-  then begin
-    let builtin_set = Lazy.force builtin_extern_set in
+  if mode <> Runtime then begin
+    (* builtin set forced only at the first extern-undef candidate:
+       chunks without one skip the ~1100-name parse, as the old
+       exists pre-scan guaranteed *)
+    let builtin_set = ref None in
     List.iter
       (fun fsig ->
-         if is_extern fsig
-          && not (Hashtbl.mem builtin_set fsig.fname)
-          && not (defined fsig.fname)
+         if is_extern fsig && not (defined fsig.fname)
+          && (let bs =
+                match !builtin_set with
+                | Some bs -> bs
+                | None ->
+                    let bs = Lazy.force builtin_extern_set in
+                    builtin_set := Some bs; bs
+              in
+              not (Hashtbl.mem bs fsig.fname))
        then begin
          e ("# ocaml-sci stub for extern " ^ fsig.fname
             ^ ": exits 99 (link a real runtime to replace)");
@@ -172339,7 +172347,8 @@ sa_keyring_available sa_keyring_set sa_keyring_get sa_keyring_remove|}
     e "    ud2"
          end)
       m.sigs
-  end
+  end;
+  !tui_needed
 
 let emit_asm ?(link = Static) ?(mode = Whole) m =
   let inline_plan =
@@ -172351,6 +172360,10 @@ let emit_asm ?(link = Static) ?(mode = Whole) m =
     match Sys.getenv_opt "SA_PROFILE" with
     | None | Some "" -> false | Some _ -> true
   in
+  (* SA_NO_CONSTPROP read once per module, not per function
+     (komodo ships with it set: the per-function getenv was the
+     whole constprop cost there) *)
+  let constprop = Constprop_asm.enabled () in
   let pt0 = if prof then Unix.gettimeofday () else 0.0 in
   let pt_builtins = ref pt0 in
   let pt_funcs = ref pt0 in
@@ -172372,10 +172385,11 @@ let emit_asm ?(link = Static) ?(mode = Whole) m =
     e "# generated by ocaml-sci (sa build-asm) -- do not edit";
     e "    .intel_syntax noprefix";
   if mode <> Object then e "    .equ SA_HEAP_BYTES, 268435456";
-    e "    .text";
+  e "    .text";
+  let tui_needed = ref false in
   if mode <> Object then begin
     e "sa_text_begin:";
-    emit_builtins ~link ~mode m buf;
+    tui_needed := emit_builtins ~link ~mode m buf;
     if mode = Runtime then begin
       (* heap helpers as true global symbols for unit objects *)
     e "    .text";
@@ -172411,7 +172425,7 @@ let emit_asm ?(link = Static) ?(mode = Whole) m =
          if has_body fsig
             && not (mode = Object && fsig.fkind = Test_func)
          then begin
-           emit_function ~link ~mode ~inline_plan m fsig texts buf;
+           emit_function ~link ~mode ~inline_plan ~constprop m fsig texts buf;
            if mode = Object && fsig.fkind <> Test_func then begin
              (* bare-name alias: extern call sites use the bare name,
                 definitions are sa_f_<name> (komodo 63146 point 3);
@@ -172620,13 +172634,7 @@ let emit_asm ?(link = Static) ?(mode = Whole) m =
     e "sa_term_sessions: .skip 1024";
     e "sa_term_epolls: .skip 256";
     e "sa_term_next: .skip 8";
-  if List.exists
-       (fun fsig ->
-          let n = fsig.fname in
-          String.length n > 11 && String.sub n 0 11 = "sa_std_tui_"
-          && n <> "sa_std_tui_supported")
-       m.sigs
-  then begin
+  if !tui_needed then begin
     e "sa_tui_slots: .skip 131072";
     e "sa_tui_next: .skip 8"
   end;
