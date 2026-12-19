@@ -55547,7 +55547,7 @@ sa_term_restore_set_active:
     e "    ret";
   end;
   (* ---- sa_env_* (ASM) ---- *)
-  if List.exists (fun fs -> Util.starts_with fs.fname "sa_env_") m.sigs then begin
+  if !gate_env || List.exists (fun fs -> Util.starts_with fs.fname "sa_env_") m.sigs then begin
     e ".Lenv_alloc_raw:";
     e "    mov rcx, [rip + sa_heap_cursor]";
     e "    mov rdx, rcx";
@@ -145225,7 +145225,7 @@ sa_std_tls_shaped_negotiated_json sa_std_tls_shaped_peer_cert_chain_json|} then 
     e "    je .Lsw_ac_alert40";
     e "    mov rdi, [rbp+304]";
     e "    mov rsi, [rbp+312]";
-    e "    mov edx, 30";
+    e "    mov edx, 29";
     e "    call .Lsw_find16";
     e "    test eax, eax";
     e "    jz .Lsw_ac_alert40";

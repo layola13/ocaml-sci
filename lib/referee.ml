@@ -1177,7 +1177,9 @@ let process_inst st fctx idx =
                  succeeds, so a redefinition error leaves src live.
                  Derived children and taken-slot keys follow the
                  view to dst.  Self-assign is a no-op. *)
-              if did <> sid then begin
+              (* merge reconciliation: only o_reg views consume src
+                 (borrow-view aliases from extern &ptr returns stay live) *)
+              if did <> sid && sok = o_reg then begin
                 ensure_owned st;
                 (match Hashtbl.find_opt st.children sid with
                  | Some kids ->
