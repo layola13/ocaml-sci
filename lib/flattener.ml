@@ -973,107 +973,104 @@ let bracket_kind ln =
     end
   end
 
+(* unit 130: first-char gate before bracket_kind (opener/end
+   lines start with '[' or ws; other lines are kind 0).
+   unit 137: collect_macros helpers at top level (was
+   maybe_bracket/find_first/take_rev/walk/scan/eq_body closures
+   allocated per file, maybe_bracket called per line) *)
+let cm_maybe_bracket ln =
+  ln.len > 0
+  && (match String.unsafe_get ln.src ln.off with
+      | '[' | ' ' | '\012' | '\n' | '\r' | '\t' -> true
+      | _ -> false)
+
+let rec cm_find_first i = function
+  | [] -> None
+  | ln :: rest ->
+      if cm_maybe_bracket ln && bracket_kind ln = 1 then Some (i, ln :: rest)
+      else cm_find_first (i + 1) rest
+
+let rec cm_take_rev i acc = function
+  | ln :: rest when i > 0 -> cm_take_rev (i - 1) (ln :: acc) rest
+  | _ -> acc
+
+let rec cm_scan_body ln body_rev = function
+  | [] ->
+      trap_at Trap.Forbidden_syntax ~file:ln.file
+        ~lineno:ln.lineno
+        ~msg:"unterminated [MACRO] (missing [END_MACRO])"
+        ()
+  | bl :: tl ->
+      let bk = if cm_maybe_bracket bl then bracket_kind bl else 0 in
+      if bk = 2 then (List.rev body_rev, tl)
+      else if bk = 1 then
+        trap_at Trap.Forbidden_syntax ~file:bl.file
+          ~lineno:bl.lineno
+          ~msg:"nested [MACRO] definition" ()
+      else cm_scan_body ln (bl :: body_rev) tl
+
+let rec cm_eqc x y i =
+  i >= x.len
+  || (String.unsafe_get x.src (x.off + i)
+      = String.unsafe_get y.src (y.off + i)
+      && cm_eqc x y (i + 1))
+
+let rec cm_eq_body a b =
+  match a, b with
+  | [], [] -> true
+  | x :: xs, y :: ys ->
+      x.len = y.len && cm_eqc x y 0 && cm_eq_body xs ys
+  | _ -> false
+
+(* unit 126: list walk (was unit 124 array in-place
+   compaction: Array.of_list over every line + build).
+   Scan/trap/registration order identical: opener parse,
+   body scan (nested/unterminated traps), dup check, then
+   continue after [END_MACRO]. *)
+let rec cm_walk ctx acc = function
+  | [] -> List.rev acc
+  | ln :: rest ->
+      if cm_maybe_bracket ln && bracket_kind ln = 1 then begin
+        if prof_on then incr cnt_cm_macros;
+        match parse_macro_opener ln with
+        | None ->
+            trap_at Trap.Forbidden_syntax ~file:ln.file
+              ~lineno:ln.lineno
+              ~msg:"[MACRO] requires a name" ()
+        | Some (name, params) ->
+            let (body, after) = cm_scan_body ln [] rest in
+            if prof_on then
+              cnt_cm_body := !cnt_cm_body + List.length body;
+            let new_mac = { mparams = params; mbody = body } in
+            (match Hashtbl.find_opt ctx.macros name with
+             | Some old_mac
+               when old_mac.mparams = new_mac.mparams
+                    && cm_eq_body old_mac.mbody new_mac.mbody ->
+                 if prof_on then incr cnt_cm_dup
+             | Some _ ->
+                 trap_at Trap.Duplicate_def ~file:ln.file
+                   ~lineno:ln.lineno
+                   ~msg:(Printf.sprintf "duplicate macro '%s'" name)
+                   ()
+             | None -> Hashtbl.replace ctx.macros name new_mac);
+            cm_walk ctx acc after
+      end
+      else cm_walk ctx (ln :: acc) rest
+
 let collect_macros ctx lines =
   (* unit 101: no '['-led line -> no macro can open; return the
      list itself instead of Array.of_list + cons + rev copies *)
   (* unit 123: no actual [MACRO] opener -> identity (was:
      bracket-led pre-scan, then cons+rev walk of the whole
      file even when no opener exists) *)
-  (* unit 130: first-char gate before bracket_kind (opener/end
-     lines start with '[' or ws; other lines are kind 0) *)
-  let maybe_bracket ln =
-    ln.len > 0
-    && (match String.unsafe_get ln.src ln.off with
-        | '[' | ' ' | '\012' | '\n' | '\r' | '\t' -> true
-        | _ -> false)
-  in
   (* unit 133: locate first opener once (was List.exists
      pre-scan, then walk re-checking bracket_kind over the
      prefix); no opener -> identity, prefix consed once into
      the walk accumulator without re-checking *)
-  let rec find_first i = function
-    | [] -> None
-    | ln :: rest ->
-        if maybe_bracket ln && bracket_kind ln = 1 then Some (i, ln :: rest)
-        else find_first (i + 1) rest
-  in
-  match find_first 0 lines with
+  match cm_find_first 0 lines with
   | None -> lines
   | Some (prefix_len, from_opener) ->
-  let rec take_rev i acc = function
-    | ln :: rest when i > 0 -> take_rev (i - 1) (ln :: acc) rest
-    | _ -> acc
-  in
-  (* unit 126: list walk (was unit 124 array in-place
-     compaction: Array.of_list over every line + build).
-     Scan/trap/registration order identical: opener parse,
-     body scan (nested/unterminated traps), dup check, then
-     continue after [END_MACRO]. *)
-  let rec walk acc = function
-    | [] -> List.rev acc
-    | ln :: rest ->
-        if maybe_bracket ln && bracket_kind ln = 1 then begin
-          if prof_on then incr cnt_cm_macros;
-          match parse_macro_opener ln with
-          | None ->
-              trap_at Trap.Forbidden_syntax ~file:ln.file
-                ~lineno:ln.lineno
-                ~msg:"[MACRO] requires a name" ()
-          | Some (name, params) ->
-              let rec scan body_rev = function
-                | [] ->
-                    trap_at Trap.Forbidden_syntax ~file:ln.file
-                      ~lineno:ln.lineno
-                      ~msg:"unterminated [MACRO] (missing [END_MACRO])"
-                      ()
-                | bl :: tl ->
-                    let bk =
-                      if maybe_bracket bl then bracket_kind bl else 0
-                    in
-                    if bk = 2 then (List.rev body_rev, tl)
-                    else if bk = 1 then
-                      trap_at Trap.Forbidden_syntax ~file:bl.file
-                        ~lineno:bl.lineno
-                        ~msg:"nested [MACRO] definition" ()
-                    else scan (bl :: body_rev) tl
-              in
-              let (body, after) = scan [] rest in
-              if prof_on then
-                cnt_cm_body := !cnt_cm_body + List.length body;
-              let new_mac = { mparams = params; mbody = body } in
-              (match Hashtbl.find_opt ctx.macros name with
-               | Some old_mac
-                 when old_mac.mparams = new_mac.mparams &&
-                      (let rec eq_body a b =
-                         match a, b with
-                         | [], [] -> true
-                         | x :: xs, y :: ys ->
-                             x.len = y.len
-                             && (let rec eqc i =
-                                   i >= x.len
-                                   || (String.unsafe_get x.src
-                                         (x.off + i)
-                                       = String.unsafe_get y.src
-                                           (y.off + i)
-                                       && eqc (i + 1))
-                                 in
-                                 eqc 0)
-                             && eq_body xs ys
-                         | _ -> false
-                       in
-                       eq_body old_mac.mbody new_mac.mbody) ->
-                   if prof_on then incr cnt_cm_dup
-               | Some _ ->
-                   trap_at Trap.Duplicate_def ~file:ln.file
-                     ~lineno:ln.lineno
-                     ~msg:(Printf.sprintf "duplicate macro '%s'" name)
-                     ()
-               | None -> Hashtbl.replace ctx.macros name new_mac);
-              walk acc after
-        end
-        else walk (ln :: acc) rest
-  in
-  walk (take_rev prefix_len [] lines) from_opener
+      cm_walk ctx (cm_take_rev prefix_len [] lines) from_opener
 
 (* ---------------- #def dictionary ---------------- *)
 
@@ -2176,6 +2173,18 @@ let is_special_fw rhs fw_len =
   | 'v' -> fw_eq_span rhs 0 fw_len "va_arg"
   | _ -> false
 
+(* unit 137: op-rest scans at top level (was clean/rskip closures
+   allocated on every op line) *)
+let rec op_rest_clean rest n i =
+  i >= n
+  || (let c = rest.[i] in
+      c <> '"' && c <> '\t' && c <> '\r'
+      && not (c = ' ' && i + 1 < n && rest.[i + 1] = ' ')
+      && op_rest_clean rest n (i + 1))
+
+let rec op_rskip rest i =
+  if i >= 0 && rest.[i] <> ' ' then op_rskip rest (i - 1) else i
+
 let classify_assignment ctx ln lhs rhs =
   let file = ln.file and lineno = ln.lineno in
   (* unit 121: no-comma lhs (the common case) skips the
@@ -2239,27 +2248,17 @@ let classify_assignment ctx ln lhs rhs =
             the token list and re-joining it. *)
          let (arg_text, ty_opt) =
            let n = String.length rest in
-           let rec clean i =
-             i >= n
-             || (let c = rest.[i] in
-                 c <> '"' && c <> '\t' && c <> '\r'
-                 && not (c = ' ' && i + 1 < n && rest.[i + 1] = ' ')
-                 && clean (i + 1))
-           in
-           if not (clean 0) then begin
+           if not (op_rest_clean rest n 0) then begin
              let toks0 = Util.split_ws rest in
              let (toks1, ty_opt) = split_as_type toks0 in
              (String.concat " " toks1, ty_opt)
            end
            else begin
-             let rec rskip i =
-               if i >= 0 && rest.[i] <> ' ' then rskip (i - 1) else i
-             in
-             let ty0 = rskip (n - 1) + 1 in
+             let ty0 = op_rskip rest (n - 1) + 1 in
              if ty0 = 0 then (rest, None)
              else begin
                let kw1 = ty0 - 1 in
-               let kw0 = rskip (kw1 - 1) + 1 in
+               let kw0 = op_rskip rest (kw1 - 1) + 1 in
                let kw = String.sub rest kw0 (kw1 - kw0) in
                if kw = "as" || kw = "to" then
                  ((if kw0 = 0 then "" else String.sub rest 0 (kw0 - 1)),
@@ -2273,16 +2272,18 @@ let classify_assignment ctx ln lhs rhs =
             arity dispatch matches the list directly instead of
             List.length/List.nth per operand.  Present operands
             still evaluate in order before an arity trap. *)
+         (* unit 137: [arg_text] is "" or starts non-ws (rest is
+            span-trimmed; concat path joins split_ws fields), so
+            the emptiness test needs no trim copy *)
          let arg_toks =
-           if Util.trim arg_text = "" then []
+           if arg_text = "" then []
            else ca_scan arg_text (String.length arg_text) 0 0 false false 0 []
          in
          let target_ty = Option.map (fun t -> parse_ty t ~file ~lineno) ty_opt in
-         let eval tok = value_of_text ctx tok ~file ~lineno in
          if op_is_unary op then
            (match arg_toks with
             | a :: _ ->
-                let a = eval a in
+                let a = value_of_text ctx a ~file ~lineno in
                 append_inst ctx ln (Op { dst; op; a; b = None; c = None; target_ty })
             | [] ->
                 trap_at Trap.Forbidden_syntax ~file ~lineno
@@ -2290,16 +2291,16 @@ let classify_assignment ctx ln lhs rhs =
          else if op_is_ternary op then
            (match arg_toks with
             | a :: b :: c :: _ ->
-                let a = eval a in
-                let b = eval b in
-                let c = eval c in
+                let a = value_of_text ctx a ~file ~lineno in
+                let b = value_of_text ctx b ~file ~lineno in
+                let c = value_of_text ctx c ~file ~lineno in
                 append_inst ctx ln (Op { dst; op; a; b = Some b; c = Some c; target_ty })
             | a :: b :: [] ->
-                ignore (eval a); ignore (eval b);
+                ignore (value_of_text ctx a ~file ~lineno); ignore (value_of_text ctx b ~file ~lineno);
                 trap_at Trap.Forbidden_syntax ~file ~lineno
                   ~msg:(Printf.sprintf "op '%s' needs three operands" (String.sub rhs 0 fw_len)) ()
             | a :: [] ->
-                ignore (eval a);
+                ignore (value_of_text ctx a ~file ~lineno);
                 trap_at Trap.Forbidden_syntax ~file ~lineno
                   ~msg:(Printf.sprintf "op '%s' needs three operands" (String.sub rhs 0 fw_len)) ()
             | [] ->
@@ -2308,12 +2309,12 @@ let classify_assignment ctx ln lhs rhs =
          else
            (match arg_toks with
             | a :: b :: _ ->
-                let a = eval a in
-                let b = eval b in
+                let a = value_of_text ctx a ~file ~lineno in
+                let b = value_of_text ctx b ~file ~lineno in
                 append_inst ctx ln (Op { dst; op; a; b = Some b; c = None; target_ty })
             | a :: [] ->
                 (* unary-looking use of a binary op name: treat as assign-like op with zero *)
-                let a = eval a in
+                let a = value_of_text ctx a ~file ~lineno in
                 append_inst ctx ln
                   (Op { dst; op; a; b = Some (Imm 0L); c = None; target_ty })
             | [] ->
