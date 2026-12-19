@@ -73,6 +73,9 @@ let tm_direct = ref 0.0
 let cnt_fb_lines = ref 0
 let cnt_fb_skip = ref 0
 let cnt_fb_scan_bytes = ref 0
+let cnt_cm_macros = ref 0
+let cnt_cm_body = ref 0
+let cnt_cm_dup = ref 0
 
 let read_file_lines path =
   let t_io0 = if prof_on then Unix.gettimeofday () else 0.0 in
@@ -740,72 +743,168 @@ let first_non_ws txt =
   done;
   if !j < m then txt.[!j] else '\000'
 
+(* unit 108: [starts_word (Util.trim txt) word] without the trim
+   allocation; [word] is "[MACRO]".  Boundary rule transcribed
+   from starts_word: after the word, end-of-text, a space/tab,
+   or an all-whitespace rest. *)
+let bracket_starts_word txt word =
+  let n = String.length txt and m = String.length word in
+  let j = ref 0 in
+  while
+    !j < n
+    && (match String.unsafe_get txt !j with
+        | ' ' | '\012' | '\n' | '\r' | '\t' -> true
+        | _ -> false)
+  do
+    incr j
+  done;
+  if !j >= n || String.unsafe_get txt !j <> '[' || n - !j < m then false
+  else begin
+    let rec eq k =
+      k >= m
+      || (String.unsafe_get txt (!j + k) = String.unsafe_get word k
+          && eq (k + 1))
+    in
+    if not (eq 1) then false
+    else if !j + m >= n then true
+    else begin
+      let c = String.unsafe_get txt (!j + m) in
+      if c = ' ' || c = '\t' then true
+      else begin
+        let rec rest_ws k =
+          k >= n
+          || (match String.unsafe_get txt k with
+              | ' ' | '\012' | '\n' | '\r' | '\t' -> rest_ws (k + 1)
+              | _ -> false)
+        in
+        rest_ws (!j + m)
+      end
+    end
+  end
+
+(* unit 108: [Util.trim txt = word] without the trim allocation *)
+let trimmed_eq txt word =
+  let n = String.length txt and m = String.length word in
+  let j = ref 0 in
+  while
+    !j < n
+    && (match String.unsafe_get txt !j with
+        | ' ' | '\012' | '\n' | '\r' | '\t' -> true
+        | _ -> false)
+  do
+    incr j
+  done;
+  if n - !j < m then false
+  else begin
+    let rec eq k =
+      k >= m
+      || (String.unsafe_get txt (!j + k) = String.unsafe_get word k
+          && eq (k + 1))
+    in
+    eq 0
+    &&
+    let rec rest_ws k =
+      k >= n
+      || (match String.unsafe_get txt k with
+          | ' ' | '\012' | '\n' | '\r' | '\t' -> rest_ws (k + 1)
+          | _ -> false)
+    in
+    rest_ws (!j + m)
+  end
+
+(* unit 108: parse a [MACRO] opener line directly by spans.
+   Equivalent to the old trim / sub / comma-to-space Buffer /
+   split_ws / strip_macro_param pipeline: tokens are split on
+   space/tab/CR/comma within the trimmed extent of the line;
+   each param span is ws-trimmed, one leading '%' stripped,
+   then trailing comma/space/tab stripped (strip_macro_param
+   order).  Returns None when there is no name token. *)
+let parse_macro_opener txt =
+  let n = String.length txt in
+  let is_ws c =
+    c = ' ' || c = '\012' || c = '\n' || c = '\r' || c = '\t'
+  in
+  let j = ref 0 in
+  while !j < n && is_ws (String.unsafe_get txt !j) do incr j done;
+  let e = ref n in
+  while !e > !j + 7 && is_ws (String.unsafe_get txt (!e - 1)) do
+    decr e
+  done;
+  let is_sep c = c = ' ' || c = '\t' || c = '\r' || c = ',' in
+  let spans = ref [] in
+  let i = ref (!j + 7) in
+  while !i < !e do
+    while !i < !e && is_sep (String.unsafe_get txt !i) do incr i done;
+    if !i < !e then begin
+      let start = !i in
+      while !i < !e && not (is_sep (String.unsafe_get txt !i)) do
+        incr i
+      done;
+      spans := (start, !i) :: !spans
+    end
+  done;
+  match List.rev !spans with
+  | [] -> None
+  | (a, b) :: rest ->
+      let strip_span (a, b) =
+        let a = ref a and b = ref b in
+        while !a < !b && is_ws (String.unsafe_get txt !a) do incr a done;
+        while !b > !a && is_ws (String.unsafe_get txt (!b - 1)) do
+          decr b
+        done;
+        if !a < !b && String.unsafe_get txt !a = '%' then incr a;
+        while
+          !b > !a
+          &&
+          (let c = String.unsafe_get txt (!b - 1) in
+           c = ',' || c = ' ' || c = '\t')
+        do
+          decr b
+        done;
+        String.sub txt !a (!b - !a)
+      in
+      Some (String.sub txt a (b - a), Util.map strip_span rest)
+
 let collect_macros ctx lines =
   (* unit 101: no '['-led line -> no macro can open; return the
      list itself instead of Array.of_list + cons + rev copies *)
   if not (List.exists (fun ln -> first_non_ws ln.text = '[') lines) then
     lines
   else begin
+  (* unit 108: walk the list directly (no Array.of_list) and
+     test macro open/close without trimming every '[' line;
+     the trim is computed only for an actual [MACRO] opener *)
   let out = ref [] in
-  let i = ref 0 in
-  let arr = Array.of_list lines in
-  let n = Array.length arr in
-  while !i < n do
-    let ln = arr.(!i) in
-    (* unit 95: only '['-led lines can open a macro; skip trim else *)
-    let t =
-      let txt = ln.text in
-      let m = String.length txt in
-      let j = ref 0 in
-      while
-        !j < m
-        && (match txt.[!j] with
-            | ' ' | '\012' | '\n' | '\r' | '\t' -> true
-            | _ -> false)
-      do
-        incr j
-      done;
-      if !j < m && txt.[!j] = '[' then Util.trim txt else ""
-    in
-    if starts_word t "[MACRO]" then begin
-      let rest = Util.trim (String.sub t 7 (String.length t - 7)) in
-      let rest =
-        let b = Buffer.create (String.length rest) in
-        String.iter (fun c -> Buffer.add_char b (if c = ',' then ' ' else c)) rest;
-        Buffer.contents b
-      in
-      let toks = Util.split_ws rest in
-      (match toks with
-       | [] ->
+  let rest_lines = ref lines in
+  while !rest_lines <> [] do
+    let ln = List.hd !rest_lines in
+    if bracket_starts_word ln.text "[MACRO]" then begin
+      if prof_on then incr cnt_cm_macros;
+      (match parse_macro_opener ln.text with
+       | None ->
            trap_at Trap.Forbidden_syntax ~file:ln.file ~lineno:ln.lineno
              ~msg:"[MACRO] requires a name" ();
-       | name :: params ->
-           let params = Util.map strip_macro_param params in
+       | Some (name, params) ->
            let body = ref [] in
            let closed = ref false in
-           incr i;
-           while !i < n && not !closed do
-             let bl = arr.(!i) in
-             let bt =
-               let txt = bl.text in
-               let m = String.length txt in
-               let j = ref 0 in
-               while
-                 !j < m
-                 && (match txt.[!j] with
-                     | ' ' | '\012' | '\n' | '\r' | '\t' -> true
-                     | _ -> false)
-               do
-                 incr j
-               done;
-               if !j < m && txt.[!j] = '[' then Util.trim txt else ""
-             in
-             if bt = "[END_MACRO]" then closed := true
-             else if starts_word bt "[MACRO]" then
+           rest_lines := List.tl !rest_lines;
+           while !rest_lines <> [] && not !closed do
+             let bl = List.hd !rest_lines in
+             (* unit 108: only '['-led body lines can close or
+                nest; skip both word tests otherwise *)
+             if first_non_ws bl.text <> '[' then begin
+               if prof_on then incr cnt_cm_body;
+               body := bl.text :: !body
+             end
+             else if trimmed_eq bl.text "[END_MACRO]" then closed := true
+             else if bracket_starts_word bl.text "[MACRO]" then
                trap_at Trap.Forbidden_syntax ~file:bl.file ~lineno:bl.lineno
                  ~msg:"nested [MACRO] definition" ()
-             else body := bl.text :: !body;
-             incr i
+             else begin
+               if prof_on then incr cnt_cm_body;
+               body := bl.text :: !body
+             end;
+             rest_lines := List.tl !rest_lines
            done;
            if not !closed then
              trap_at Trap.Forbidden_syntax ~file:ln.file ~lineno:ln.lineno
@@ -814,7 +913,8 @@ let collect_macros ctx lines =
            (match Hashtbl.find_opt ctx.macros name with
             | Some old_mac
               when old_mac.mparams = new_mac.mparams &&
-                   old_mac.mbody = new_mac.mbody -> ()
+                   old_mac.mbody = new_mac.mbody ->
+                if prof_on then incr cnt_cm_dup
             | Some _ ->
                 trap_at Trap.Duplicate_def ~file:ln.file ~lineno:ln.lineno
                   ~msg:(Printf.sprintf "duplicate macro '%s'" name) ()
@@ -822,7 +922,7 @@ let collect_macros ctx lines =
     end
     else begin
       out := ln :: !out;
-      incr i
+      rest_lines := List.tl !rest_lines
     end
   done;
   List.rev !out
@@ -3364,7 +3464,9 @@ let flatten_lines ~extra_paths root_lines =
        !cnt_fb_skip !cnt_fb_scan_bytes);
   let after_macros = collect_macros ctx root_lines in
   delta "collect_macros"
-    (Printf.sprintf " lines=%d" (List.length after_macros));
+    (Printf.sprintf " lines=%d macros=%d body=%d dup=%d"
+       (List.length after_macros) !cnt_cm_macros !cnt_cm_body
+       !cnt_cm_dup);
   let after_defs = collect_defs ctx after_macros in
   delta "collect_defs" (Printf.sprintf " lines=%d" (List.length after_defs));
   let t1 = if profile_enabled () then Unix.gettimeofday () else 0.0 in
