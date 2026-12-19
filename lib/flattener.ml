@@ -957,7 +957,12 @@ let bracket_led ln =
 let collect_macros ctx lines =
   (* unit 101: no '['-led line -> no macro can open; return the
      list itself instead of Array.of_list + cons + rev copies *)
-  if not (List.exists bracket_led lines) then
+  (* unit 123: no actual [MACRO] opener -> identity (was:
+     bracket-led pre-scan, then cons+rev walk of the whole
+     file even when no opener exists) *)
+  if not (List.exists
+            (fun ln -> bracket_led ln
+                       && bracket_starts_word ln "[MACRO]") lines) then
     lines
   else begin
   (* unit 108: walk the list directly (no Array.of_list) and
@@ -2058,7 +2063,22 @@ let classify_assignment ctx ln lhs rhs =
            (match lhs_names with [ d ] | d :: _ -> d | [] -> one_dst ()))
     else one_dst ()
   in
-  if first_word = "alloc" && starts_word rhs "alloc" then
+  if first_word = "call" || first_word = "call_indirect" then begin
+    let (fnv, args, carried) = parse_call_rhs ctx rhs ~file ~lineno in
+    match fnv with
+    | Reg fname ->
+        let body =
+          if first_word = "call_indirect" then
+            Call_indirect { dst = Some dst; fn = Reg fname; args; carried_sig = carried }
+          else Call { dst = Some dst; func = fname; args }
+        in
+        append_inst ctx ln body
+    | other ->
+        append_inst ctx ln
+          (Call_indirect { dst = Some dst; fn = other; args; carried_sig = carried })
+         
+  end
+  else if first_word = "alloc" && starts_word rhs "alloc" then
     append_inst ctx ln (Alloc { dst; size = value_of_text ctx (rest_of "alloc") ~file ~lineno; stack = false; arena = false })
   else if first_word = "arena_alloc" then
     (* arena_alloc N: ownership transfers to the arena/GC at birth.
@@ -2080,21 +2100,6 @@ let classify_assignment ctx ln lhs rhs =
       match ty_opt with Some t -> parse_ty t ~file ~lineno | None -> I64
     in
     append_inst ctx ln (Load { dst; base; offset; ty; is_take })
-  end
-  else if first_word = "call" || first_word = "call_indirect" then begin
-    let (fnv, args, carried) = parse_call_rhs ctx rhs ~file ~lineno in
-    match fnv with
-    | Reg fname ->
-        let body =
-          if first_word = "call_indirect" then
-            Call_indirect { dst = Some dst; fn = Reg fname; args; carried_sig = carried }
-          else Call { dst = Some dst; func = fname; args }
-        in
-        append_inst ctx ln body
-    | other ->
-        append_inst ctx ln
-          (Call_indirect { dst = Some dst; fn = other; args; carried_sig = carried })
-         
   end
   else if first_word = "atomic_load" then begin
     let rest = rest_of "atomic_load" in
