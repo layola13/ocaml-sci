@@ -4041,8 +4041,10 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
  | "LPUSH"::_, _ -> Resp.Error "ERR wrong number of arguments for 'lpush' command"
  | "RPUSH"::_, _ -> Resp.Error "ERR wrong number of arguments for 'rpush' command"
  | "LLEN"::_, _ -> Resp.Error "ERR wrong number of arguments for 'llen' command"
- | "SADD"::_, _::k::vs -> if exists k && not (Hashtbl.mem sets k) then Resp.Error wrong else let h=match Hashtbl.find_opt sets k with Some h->h|None->let h=Hashtbl.create 16 in Hashtbl.replace sets k h;h in Resp.Int (Int64.of_int (List.fold_left (fun a v->if Hashtbl.mem h v then a else (Hashtbl.replace h v ();a+1)) 0 vs))
- | "SISMEMBER"::_, _::k::v::_ -> Resp.Int (match Hashtbl.find_opt sets k with Some h->if Hashtbl.mem h v then 1L else 0L|None->0L)
+ | "SADD"::_, _::k::vs -> if vs=[] then Resp.Error "ERR wrong number of arguments for 'sadd' command" else if exists k && not (Hashtbl.mem sets k) then Resp.Error wrong else let h=match Hashtbl.find_opt sets k with Some h->h|None->let h=Hashtbl.create 16 in Hashtbl.replace sets k h;h in Resp.Int (Int64.of_int (List.fold_left (fun a v->if Hashtbl.mem h v then a else (Hashtbl.replace h v ();a+1)) 0 vs))
+ | "SISMEMBER"::_, [_;k;v] -> if exists k && not (Hashtbl.mem sets k) then Resp.Error wrong else Resp.Int (match Hashtbl.find_opt sets k with Some h->if Hashtbl.mem h v then 1L else 0L|None->0L)
+ | "SADD"::_, _ -> Resp.Error "ERR wrong number of arguments for 'sadd' command"
+ | "SISMEMBER"::_, _ -> Resp.Error "ERR wrong number of arguments for 'sismember' command"
  | "SMISMEMBER"::_, _::k::vs ->
    if vs=[] then Resp.Error "ERR wrong number of arguments for 'smismember' command"
    else (match Hashtbl.find_opt sets k with
@@ -4332,7 +4334,8 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
                         Resp.Array (Some (List.map (fun v -> Resp.Bulk (Some v)) popped))])))
            in go keys))
  | "LMPOP"::_, _ -> Resp.Error "ERR wrong number of arguments for 'lmpop' command"
- | "SREM"::_, _::k::vs -> Resp.Int (Int64.of_int (match Hashtbl.find_opt sets k with Some h->let n=List.fold_left (fun a v->if Hashtbl.mem h v then (Hashtbl.remove h v;a+1) else a) 0 vs in if Hashtbl.length h=0 then remove_all k; n|None->0))
+ | "SREM"::_, _::k::vs -> if vs=[] then Resp.Error "ERR wrong number of arguments for 'srem' command" else if exists k && not (Hashtbl.mem sets k) then Resp.Error wrong else Resp.Int (Int64.of_int (match Hashtbl.find_opt sets k with Some h->let n=List.fold_left (fun a v->if Hashtbl.mem h v then (Hashtbl.remove h v;a+1) else a) 0 vs in if Hashtbl.length h=0 then remove_all k; n|None->0))
+ | "SREM"::_, _ -> Resp.Error "ERR wrong number of arguments for 'srem' command"
  | "SMOVE"::_, [_; src; dst; member] ->
      ignore (expired dst);
      (match Hashtbl.find_opt sets src with
