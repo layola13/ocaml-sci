@@ -2363,3 +2363,23 @@ A/B si_check -6.0%/反序基线慢 2.4%
 705,535B 哈希不变。普查 1942/1942，
 test_wasm 76/76，缺口 0。契约项仍
 等裁决。详见 RESULT-WASM-UNIT136.md。
+
+## unit137 自选热点
+
+定价：si classify 27.3（assign_call
+10.6、direct 5.4）、963 collect_macros
+7.9/forbidden 7.0/read_split 6.5。
+落地：flattener 剩余闭包提升顶层——
+trim_span_sub（tss_lo/tss_hi）、
+parse_call_rhs（pcr_scan/pcr_jump +
+start 改 ca_skip_ws）、assign_op
+（op_rest_clean/op_rskip、eval 内联、
+arg_text 空判去 trim 拷贝）、
+collect_macros（cm_*，maybe_bracket
+每行闭包调用消除）。累计 A/B 方向多
+不一致，收益在噪声内披露（闭包/拷贝
+消除为结构性收益）。探针 41 例逐字
+同。examples186 705,535B 哈希不变。
+普查 1942/1942，test_wasm 76/76，
+缺口 0。契约项仍等裁决。详见
+RESULT-WASM-UNIT137.md。
