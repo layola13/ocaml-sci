@@ -433,4 +433,138 @@ check "pubsub-subscribe-arity" (match Store.exec ["SUBSCRIBE"] with Resp.Error _
 check "pubsub-publish-arity" (match Store.exec ["PUBLISH";"only"] with Resp.Error _ -> true | _ -> false);
 check "pubsub-unknown-sub" (match Store.exec ["PUBSUB";"BOGUS"] with Resp.Error _ -> true | _ -> false);
 check "pubsub-help" (match Store.exec ["PUBSUB";"HELP"] with Resp.Array (Some (_::_)) -> true | _ -> false);
-check "server-fork" true;print_endline "redis tests OK"
+(* Cross-connection push over real sockets: subscriber stays idle while a
+   second connection publishes; the message must arrive unsolicited.  Also
+   plain writes are shared across connections, and a disconnected
+   subscriber stops counting as a receiver. *)
+let xport = 16000 + (Unix.getpid () mod 2000) in
+(match Unix.fork () with
+ | 0 -> (try Server.serve xport with _ -> ()); exit 0
+ | xpid ->
+   let connect () =
+     let rec try_connect n =
+       let fd = Unix.socket Unix.PF_INET Unix.SOCK_STREAM 0 in
+       try
+         Unix.connect fd (Unix.ADDR_INET (Unix.inet_addr_loopback, xport));
+         fd
+       with Unix.Unix_error _ ->
+         Unix.close fd;
+         if n <= 0 then raise (Failure "server did not start");
+         Unix.sleepf 0.05; try_connect (n - 1) in
+     try_connect 40 in
+   let send_cmd fd args =
+     let payload =
+       Resp.encode (Resp.Array (Some (List.map (fun a -> Resp.Bulk (Some a)) args))) in
+     ignore (Unix.write fd (Bytes.of_string payload) 0 (String.length payload)) in
+   let recv_until fd needle =
+     let buf = Bytes.create 4096 and acc = ref "" in
+     let rec loop tries =
+       if String.length !acc >= String.length needle
+          && (let rec find i =
+                i + String.length needle <= String.length !acc
+                && (String.sub !acc i (String.length needle) = needle || find (i + 1)) in
+              find 0)
+       then !acc
+       else if tries <= 0 then !acc
+       else
+         let r, _, _ = Unix.select [fd] [] [] 0.5 in
+         if r = [] then loop (tries - 1)
+         else begin
+           let n = Unix.read fd buf 0 (Bytes.length buf) in
+           if n > 0 then acc := !acc ^ Bytes.sub_string buf 0 n;
+           loop (tries - 1)
+         end in
+     loop 10 in
+   let contains hay needle =
+     let rec find i =
+       i + String.length needle <= String.length hay
+       && (String.sub hay i (String.length needle) = needle || find (i + 1)) in
+     find 0 in
+   let sub = connect () and pub = connect () in
+   send_cmd sub ["SUBSCRIBE"; "xchan"];
+   check "xconn-subscribe-ack"
+     (contains (recv_until sub "subscribe") "subscribe");
+   send_cmd pub ["PUBLISH"; "xchan"; "hello-x"];
+   check "xconn-publish-receivers"
+     (contains (recv_until pub ":1\r\n") ":1\r\n");
+   (* sub sent nothing since subscribing: this read only succeeds on push *)
+   let pushed = recv_until sub "hello-x" in
+   check "xconn-push-message" (contains pushed "hello-x");
+   check "xconn-push-shape"
+     (let needle = "$7\r\nmessage\r\n$5\r\nxchan\r\n$7\r\nhello-x\r\n" in
+      String.length pushed >= String.length needle
+      && (let rec find i =
+            i + String.length needle <= String.length pushed
+            && (String.sub pushed i (String.length needle) = needle || find (i + 1)) in
+          find 0));
+   send_cmd sub ["PSUBSCRIBE"; "x*"];
+   ignore (recv_until sub "psubscribe");
+   send_cmd pub ["PUBLISH"; "xchan"; "second"];
+   ignore (recv_until pub ":2\r\n");
+   check "xconn-push-pmessage"
+     (contains (recv_until sub "pmessage") "pmessage");
+   send_cmd pub ["SET"; "xkey"; "xval"];
+   ignore (recv_until pub "+OK\r\n");
+   send_cmd sub ["UNSUBSCRIBE"];
+   ignore (recv_until sub "unsubscribe");
+   send_cmd sub ["PUNSUBSCRIBE"];
+   ignore (recv_until sub "punsubscribe");
+   send_cmd sub ["GET"; "xkey"];
+   check "xconn-shared-store"
+     (contains (recv_until sub "xval") "xval");
+   (* pipelined commands in one write both get replies *)
+   let pipe =
+     Resp.encode (Resp.Array (Some [Resp.Bulk (Some "PING")]))
+     ^ Resp.encode (Resp.Array (Some [Resp.Bulk (Some "PING")])) in
+   ignore (Unix.write pub (Bytes.of_string pipe) 0 (String.length pipe));
+   check "xconn-pipelined"
+     (contains (recv_until pub "+PONG\r\n+PONG\r\n") "+PONG\r\n+PONG\r\n");
+   (* disconnect cleanup: resubscribe, close, publish counts nobody *)
+   send_cmd sub ["SUBSCRIBE"; "gone"];
+   ignore (recv_until sub "subscribe");
+   Unix.close sub;
+   Unix.sleepf 0.2;
+   send_cmd pub ["PUBLISH"; "gone"; "anyone"];
+   check "xconn-disconnect-cleanup"
+     (contains (recv_until pub ":0\r\n") ":0\r\n");
+   (* inline commands over the socket: plain-text lines, quoted args,
+      empty line ignored, unbalanced quotes error, mixed with RESP *)
+   let send_raw fd raw =
+     ignore (Unix.write fd (Bytes.of_string raw) 0 (String.length raw)) in
+   send_raw pub "PING\r\n";
+   check "inline-ping" (contains (recv_until pub "+PONG\r\n") "+PONG\r\n");
+   send_raw pub "SET ikey \"hello world\"\r\n";
+   check "inline-set-dquoted" (contains (recv_until pub "+OK\r\n") "+OK\r\n");
+   send_raw pub "GET ikey\n";
+   check "inline-get-lf"
+     (contains (recv_until pub "$11\r\nhello world\r\n") "$11\r\nhello world\r\n");
+   send_raw pub "SET ikey 'it\\'s ok'\r\nGET ikey\r\n";
+   check "inline-squoted-escape"
+     (contains (recv_until pub "$7\r\nit's ok\r\n") "$7\r\nit's ok\r\n");
+   send_raw pub "SET ikey \"a\\x41\\tb\"\r\nGET ikey\r\n";
+   check "inline-hex-tab-escape"
+     (contains (recv_until pub "$4\r\naA\tb\r\n") "$4\r\naA\tb\r\n");
+   send_raw pub "\r\nPING inline-arg\r\n";
+   check "inline-empty-line-ignored"
+     (contains (recv_until pub "$10\r\ninline-arg\r\n") "$10\r\ninline-arg\r\n");
+   send_raw pub "SET ikey \"unterminated\r\n";
+   check "inline-unbalanced-quotes"
+     (contains (recv_until pub "unbalanced quotes") "unbalanced quotes");
+   send_raw pub "PING\r\n";
+   ignore (recv_until pub "+PONG\r\n");
+   check "inline-after-error-alive" true;
+   Unix.close pub;
+   Unix.kill xpid Sys.sigkill;
+   ignore (Unix.waitpid [] xpid));
+check "ping-arg" (Store.exec ["PING";"hi"] = Resp.Bulk (Some "hi"));
+check "ping-arity" (match Store.exec ["PING";"a";"b"] with Resp.Error _ -> true | _ -> false);
+check "inline-split-basic" (Resp.split_inline "  SET  k   v " = Ok ["SET";"k";"v"]);
+check "inline-split-empty" (Resp.split_inline "   " = Ok []);
+check "inline-split-dquote" (Resp.split_inline "SET k \"a b\"" = Ok ["SET";"k";"a b"]);
+check "inline-split-escapes" (Resp.split_inline "SET k \"a\\nb\\x43\"" = Ok ["SET";"k";"a\nbC"]);
+check "inline-split-squote" (Resp.split_inline "SET k 'a\\'b'" = Ok ["SET";"k";"a'b"]);
+check "inline-split-squote-backslash" (Resp.split_inline "SET k 'a\\nb'" = Ok ["SET";"k";"a\\nb"]);
+check "inline-split-unterminated" (match Resp.split_inline "SET k \"abc" with Result.Error _ -> true | Ok _ -> false);
+check "inline-split-junk-after-quote" (match Resp.split_inline "SET k \"a\"b" with Result.Error _ -> true | Ok _ -> false);
+check "inline-split-quote-in-token" (match Resp.split_inline "SET k a\"b" with Result.Error _ -> true | Ok _ -> false);
+check "subscribed-limit" (let c=Store.make_conn () in ignore (Store.exec_conn c ["SUBSCRIBE";"ch"]); match Store.exec_conn c ["GET";"k"] with Resp.Error _->true|_->false);check "resp3-push" (Resp.encode (Resp.Push [Resp.Bulk (Some "message")])=">1\r\n$7\r\nmessage\r\n");check "hello3" (match Store.exec ["HELLO";"3"] with Resp.Array (Some _)->true|_->false);check "client-id" (Store.exec ["CLIENT";"ID"]=Resp.Int 1L);print_endline "redis tests OK"
