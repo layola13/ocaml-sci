@@ -1179,7 +1179,7 @@ let process_inst st fctx idx =
                  view to dst.  Self-assign is a no-op. *)
               (* merge reconciliation: only o_reg views consume src
                  (borrow-view aliases from extern &ptr returns stay live) *)
-              if did <> sid && sok = o_reg then begin
+              if did <> sid && (sok = o_reg || sok = o_param) then begin
                 ensure_owned st;
                 (match Hashtbl.find_opt st.children sid with
                  | Some kids ->
