@@ -1,5 +1,6 @@
-type value = Simple of string | Error of string | Int of int64 | Bulk of string option | Array of value list option | Multi of value list | Push of value list
+type value = Simple of string | Error of string | Int of int64 | Bulk of string option | Array of value list option | Multi of value list | Push of value list | NoReply
 let rec encode = function
+ | NoReply -> ""
  | Simple s -> "+"^s^"\r\n" | Error s -> "-"^s^"\r\n"
  | Int n -> ":"^Int64.to_string n^"\r\n"
  | Bulk None -> "$-1\r\n" | Bulk (Some s) -> "$"^string_of_int (String.length s)^"\r\n"^s^"\r\n"

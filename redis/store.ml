@@ -455,6 +455,15 @@ let global_no_evict=ref false
 let global_no_touch=ref false
 let global_lib_name=ref ""
 let global_lib_ver=ref ""
+(* CLIENT REPLY state for the global (exec) pseudo-connection; real
+   connections carry their own flags in the conn record below. *)
+let global_reply_off=ref false
+let global_reply_skip_next=ref false
+(* Some mode when args is a syntactically valid CLIENT REPLY command. *)
+let client_reply_mode args =
+  match List.map String.uppercase_ascii args with
+  | ["CLIENT"; "REPLY"; ("ON" | "OFF" | "SKIP" as m)] -> Some m
+  | _ -> None
 let valid_lib_value v = v <> "" && not (String.exists (fun ch -> ch <= ' ' || ch = '\127') v)
 let server_start=Unix.gettimeofday()
 let client_info_string ~flags ~id ~addr ~name ~age ~idle ~sub ~psub ~multi ~lib_name ~lib_ver =
@@ -1179,7 +1188,7 @@ let exec_main args = (match args with _::k::_ -> ignore (expired k); purge_hexpi
  | "SELECT"::_, _ -> Resp.Simple "OK"
  | "AUTH"::_, _ -> Resp.Simple "OK"
  | "QUIT"::_, _ -> Resp.Simple "OK"
- | "RESET"::_, _ -> Resp.Simple "RESET"
+ | "RESET"::_, _ -> global_reply_off:=false; global_reply_skip_next:=false; Resp.Simple "RESET"
  | "HELLO"::_, _::v::_ -> if v="2"||v="3" then Resp.Array (Some [Resp.Bulk (Some "server");Resp.Bulk (Some "redis");Resp.Bulk (Some "version");Resp.Bulk (Some "7.0.0");Resp.Bulk (Some "proto");Resp.Int (Int64.of_string v);Resp.Bulk (Some "id");Resp.Int 1L;Resp.Bulk (Some "mode");Resp.Bulk (Some "standalone");Resp.Bulk (Some "role");Resp.Bulk (Some "master");Resp.Bulk (Some "modules");Resp.Array (Some [])]) else Resp.Error "ERR unsupported protocol version"
  | "CLIENT"::"SETNAME"::_, _::_::n::_ -> client_name:=Some n;Resp.Simple "OK"
  | "CLIENT"::"GETNAME"::_, _ -> Resp.Bulk !client_name
@@ -1202,6 +1211,8 @@ let exec_main args = (match args with _::k::_ -> ignore (expired k); purge_hexpi
  | "CLIENT"::"SETINFO"::_, _ -> Resp.Error "ERR syntax error"
  | "CLIENT"::"UNBLOCK"::_, _::_::rest -> client_unblock rest
  | "CLIENT"::"UNBLOCK"::_, _ -> Resp.Error "ERR syntax error"
+ | "CLIENT"::"REPLY"::_, _::_::mode::[] -> (match String.uppercase_ascii mode with "ON" -> global_reply_off:=false; global_reply_skip_next:=false; Resp.Simple "OK" | "OFF" -> global_reply_off:=true; Resp.Simple "OK" | "SKIP" -> global_reply_skip_next:=true; Resp.Simple "OK" | _ -> Resp.Error "ERR syntax error")
+ | "CLIENT"::"REPLY"::_, _ -> Resp.Error "ERR syntax error"
  | "CLIENT"::_, _ -> Resp.Simple "OK"
  | "HSCAN"::_, _::k::_ -> Resp.Array (Some [Resp.Bulk (Some "0"); Resp.Array (Some (match Hashtbl.find_opt hashes k with Some h->Hashtbl.fold (fun f v a->Resp.Bulk (Some v)::Resp.Bulk (Some f)::a) h []|None->[]))])
  | "SSCAN"::_, _::k::_ -> Resp.Array (Some [Resp.Bulk (Some "0"); Resp.Array (Some (match Hashtbl.find_opt sets k with Some h->Hashtbl.fold (fun v _ a->Resp.Bulk (Some v)::a) h []|None->[]))])
@@ -2361,6 +2372,9 @@ let exec_main args = (match args with _::k::_ -> ignore (expired k); purge_hexpi
  | cmd::_, _ -> Resp.Error ("ERR unknown command '"^String.lowercase_ascii cmd^"'")
  | [], _ -> Resp.Error "ERR empty command"
 let exec args =
+  let skip_at_start = !global_reply_skip_next in
+  if skip_at_start then global_reply_skip_next := false;
+  let suppress_at_start = !global_reply_off || skip_at_start in
   (match List.map String.uppercase_ascii args with
    | "CLIENT" :: ("PAUSE" | "UNPAUSE" | "UNBLOCK") :: _ -> ()
    | _ -> ignore (wait_if_paused ~self_id:None ~queued:[] args));
@@ -2373,16 +2387,23 @@ let exec args =
           then touch_command_keys args;
           if is_write_command args
           then !tracking_notify_hook None (command_keys args));
-  r
+  (* CLIENT REPLY: the command still executed above; only its reply
+     may be suppressed.  REPLY ON itself answers OK unless a SKIP was
+     pending for it; REPLY OFF never answers. *)
+  match client_reply_mode args with
+  | Some "ON" when not skip_at_start -> r
+  | Some "OFF" -> Resp.NoReply
+  | _ when suppress_at_start -> Resp.NoReply
+  | _ -> r
 type conn={mutable in_multi:bool;mutable queue:string list list;mutable watched:((string*string option) list);pc:pubsub_client;mutable cname:string option;created:float;mutable last:float;mutable addr:string;mutable killed:bool;
   mutable tracking:bool;mutable track_redirect:int option;
   mutable track_prefixes:string list;mutable track_bcast:bool;
   mutable track_optin:bool;mutable track_optout:bool;
   mutable track_noloop:bool;mutable track_keys:string list;
   mutable caching_next:bool option;
-  mutable no_evict:bool;mutable no_touch:bool;mutable lib_name:string;mutable lib_ver:string}
+  mutable no_evict:bool;mutable no_touch:bool;mutable lib_name:string;mutable lib_ver:string;mutable reply_off:bool;mutable reply_skip_next:bool}
 let conns : (int, conn) Hashtbl.t = Hashtbl.create 16
-let make_conn ()=let now=Unix.gettimeofday () in let c={in_multi=false;queue=[];watched=[];pc=make_pubsub_client ();cname=None;created=now;last=now;addr="127.0.0.1:0";killed=false;tracking=false;track_redirect=None;track_prefixes=[];track_bcast=false;track_optin=false;track_optout=false;track_noloop=false;track_keys=[];caching_next=None;no_evict=false;no_touch=false;lib_name="";lib_ver=""} in Hashtbl.replace conns c.pc.pc_id c; c
+let make_conn ()=let now=Unix.gettimeofday () in let c={in_multi=false;queue=[];watched=[];pc=make_pubsub_client ();cname=None;created=now;last=now;addr="127.0.0.1:0";killed=false;tracking=false;track_redirect=None;track_prefixes=[];track_bcast=false;track_optin=false;track_optout=false;track_noloop=false;track_keys=[];caching_next=None;no_evict=false;no_touch=false;lib_name="";lib_ver="";reply_off=false;reply_skip_next=false} in Hashtbl.replace conns c.pc.pc_id c; c
 let set_conn_addr c addr = c.addr <- addr
 let conn_flags c = "N" ^ (if Hashtbl.mem blocked_ids c.pc.pc_id then "b" else "")
                    ^ (if c.tracking then "t" else "")
@@ -2648,7 +2669,7 @@ let command_held_conn c args =
   else if not (Hashtbl.mem unblocked_ids c.pc.pc_id)
   then Hashtbl.remove blocked_ids c.pc.pc_id;
   held
-let rec exec_conn c args=
+let rec exec_conn_inner c args=
  if c.killed then Resp.Error "ERR client killed" else
  let unblocked = wait_if_paused ~self_id:(Some c.pc.pc_id) ~queued:c.queue args in
  if unblocked = Some `Error
@@ -2662,7 +2683,7 @@ let rec exec_conn c args=
  |"DISCARD"::_ -> c.in_multi<-false;c.queue<-[];Resp.Simple "OK"
  |"WATCH"::_ -> (match args with _::ks->c.watched<-List.map (fun k->(k,Hashtbl.find_opt tbl k)) ks|_->());Resp.Simple "OK"
  |"UNWATCH"::_ -> c.watched<-[];Resp.Simple "OK"
- |"EXEC"::_ -> let q=List.rev c.queue in c.in_multi<-false;c.queue<-[];if List.exists (fun (k,v)->Hashtbl.find_opt tbl k<>v) c.watched then (c.watched<-[];Resp.Array None) else (c.watched<-[];Resp.Array (Some (List.map (exec_conn c) q)))
+ |"EXEC"::_ -> let q=List.rev c.queue in c.in_multi<-false;c.queue<-[];if List.exists (fun (k,v)->Hashtbl.find_opt tbl k<>v) c.watched then (c.watched<-[];Resp.Array None) else (c.watched<-[];Resp.Array (Some (List.map (exec_conn_inner c) q)))
  |_ when c.in_multi -> c.queue<-args::c.queue;Resp.Simple "QUEUED"
  |cmd::_ when (c.pc.pc_subs<>[]||c.pc.pc_psubs<>[]) && not (List.mem cmd ["SUBSCRIBE";"PSUBSCRIBE";"UNSUBSCRIBE";"PUNSUBSCRIBE";"PING";"QUIT";"RESET"]) -> Resp.Error "ERR subscribed mode: command not allowed"
  |"CLIENT"::"SETNAME"::_ -> (match args with _::_::n::_ -> c.cname<-Some n;Resp.Simple "OK" | _ -> Resp.Error "ERR syntax error")
@@ -2684,7 +2705,8 @@ let rec exec_conn c args=
  |"CLIENT"::"NO-TOUCH"::_ -> (match args with [_;_;mode] -> (match String.uppercase_ascii mode with "ON" -> c.no_touch<-true; Resp.Simple "OK" | "OFF" -> c.no_touch<-false; Resp.Simple "OK" | _ -> Resp.Error "ERR syntax error") | _ -> Resp.Error "ERR syntax error")
  |"CLIENT"::"SETINFO"::_ -> (match args with [_;_;attr;v] -> (match String.uppercase_ascii attr with "LIB-NAME" when valid_lib_value v -> c.lib_name<-v; Resp.Simple "OK" | "LIB-VER" when valid_lib_value v -> c.lib_ver<-v; Resp.Simple "OK" | _ -> Resp.Error "ERR syntax error") | _ -> Resp.Error "ERR syntax error")
  |"CLIENT"::"UNBLOCK"::_ -> (match args with _::_::rest -> client_unblock rest | _ -> Resp.Error "ERR syntax error")
- |"RESET"::_ -> c.lib_name<-"";c.lib_ver<-"";c.no_evict<-false;c.no_touch<-false;c.tracking<-false;c.track_keys<-[];c.caching_next<-None;c.cname<-None;c.in_multi<-false;c.queue<-[];c.watched<-[];Resp.Simple "RESET"
+ |"CLIENT"::"REPLY"::_ -> (match args with [_;_;mode] -> (match String.uppercase_ascii mode with "ON" -> c.reply_off<-false;c.reply_skip_next<-false;Resp.Simple "OK" | "OFF" -> c.reply_off<-true;Resp.Simple "OK" | "SKIP" -> c.reply_skip_next<-true;Resp.Simple "OK" | _ -> Resp.Error "ERR syntax error") | _ -> Resp.Error "ERR syntax error")
+ |"RESET"::_ -> c.reply_off<-false;c.reply_skip_next<-false;c.lib_name<-"";c.lib_ver<-"";c.no_evict<-false;c.no_touch<-false;c.tracking<-false;c.track_keys<-[];c.caching_next<-None;c.cname<-None;c.in_multi<-false;c.queue<-[];c.watched<-[];Resp.Simple "RESET"
  |_ ->
    tracking_record_read c args;
    let r = match pubsub_exec c.pc args with
@@ -2697,3 +2719,21 @@ let rec exec_conn c args=
            if is_write_command args
            then tracking_notify (Some c.pc.pc_id) (command_keys args));
    r
+
+(* CLIENT REPLY wrapper: commands always execute (side effects happen
+   even with replies off); only the reply value is suppressed.
+   - OFF: no replies at all, including the REPLY OFF command itself,
+     until REPLY ON, which itself answers OK.
+   - SKIP: the REPLY SKIP command answers OK; the next command's
+     reply (even an error, even REPLY ON) is suppressed once.
+   - A pending SKIP is consumed by whatever command comes next. *)
+let exec_conn c args =
+  let skip_at_start = c.reply_skip_next in
+  if skip_at_start then c.reply_skip_next <- false;
+  let suppress_at_start = c.reply_off || skip_at_start in
+  let r = exec_conn_inner c args in
+  match client_reply_mode args with
+  | Some "ON" when not skip_at_start -> r
+  | Some "OFF" -> Resp.NoReply
+  | _ when suppress_at_start -> Resp.NoReply
+  | _ -> r
