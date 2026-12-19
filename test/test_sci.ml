@@ -103398,6 +103398,69 @@ L_E:
     "len=10 s=hello-desc miss0=1 empty_ne=1 empty_len=0 exe_pos=1 dir_pos=1 bl=10 b0=104 bf=0 bl2=10\n";
   expect_run "interp descriptor a" descriptor_src 0
     "len=10 s=hello-desc miss0=1 empty_ne=1 empty_len=0 exe_pos=1 dir_pos=1 bl=10 b0=104 bf=0 bl2=10\n";
+  (* sa_time_cpu_ns (komodo 68258 GC hole, bear 68268):
+     process CPU ns, clock_gettime CLOCK_PROCESS_CPUTIME_ID
+     (clockid 2) like emit_asm sa_std, interp Sys.time()*1e9.
+     GC collect calls it unconditionally, so a weak stub
+     kills any program that really collects.  Checks: cpu
+     positive, advances across a busy loop, and advances
+     less than wall across a 30ms sleep. *)
+  let cpu_ns_src =
+    {|@extern sa_time_cpu_ns() -> i64
+@extern sa_time_instant_ns() -> i64
+@extern sa_time_sleep_ms(ms: u64) -> i32
+@extern printf(&fmt: ptr, ...) -> i32
+@const FO = utf8:"pos=%d inc=%d acc=%d sleep_lt=%d wall_ge=%d\n"
+@main() -> i32:
+L_E:
+    c0 = call @sa_time_cpu_ns()
+    pos = slt 0, c0
+    i = 0
+    acc = 0
+L_LOOP:
+    acc = add acc, i
+    i = add i, 1
+    done = eq i, 20000000
+    br done -> L_OUT, L_LOOP
+L_OUT:
+    !done
+    !i
+    c1 = call @sa_time_cpu_ns()
+    inc = slt c0, c1
+    acc_eq = eq acc, 199999990000000
+    w0 = call @sa_time_instant_ns()
+    s0 = call @sa_time_cpu_ns()
+    r = call @sa_time_sleep_ms(30)
+    s1 = call @sa_time_cpu_ns()
+    w1 = call @sa_time_instant_ns()
+    cpu_d = sub s1, s0
+    wall_d = sub w1, w0
+    sleep_lt = slt cpu_d, wall_d
+    wall_ge = slt 19999999, wall_d
+    q = call @printf(&FO, pos, inc, acc_eq, sleep_lt, wall_ge)
+    !q
+    !wall_ge
+    !sleep_lt
+    !wall_d
+    !cpu_d
+    !w1
+    !s1
+    !r
+    !s0
+    !w0
+    !acc_eq
+    !inc
+    !c1
+    !acc
+    !pos
+    !c0
+    return 0
+|}
+  in
+  run_case "cpu_ns_a" (prelude ^ cpu_ns_src) 0
+    "pos=1 inc=1 acc=1 sleep_lt=1 wall_ge=1\n";
+  expect_run "interp cpu ns a" cpu_ns_src 0
+    "pos=1 inc=1 acc=1 sleep_lt=1 wall_ge=1\n";
   (* fileno family (fileno-eval option A): fileno returns the
      stream fd, fdopen wraps an fd (bad fd and mode/access
      mismatch NULL like glibc, "w" does not truncate, "a"
