@@ -1747,6 +1747,74 @@ select 仅在 ( SELECT 形提交为子查询（裸 select 仍
 -1 穿既有 resolve/has-qual 遍历），物化复用
 sub_prepare/sub_row_match（描述符/根数组基址与标量
 模式走全局），既有布局不动，
+sqlite 冲突形 INSERT（单元 84，interp 与 ASM 同语义，
+丑小鸭自定方向）：INSERT OR IGNORE / INSERT OR
+REPLACE [INTO] t [(col, ...)] VALUES ...（至多 8 行，
+INTO 可省为本引擎既有口径、SQLite 必填，明记）
+与 INSERT OR IGNORE/REPLACE ... SELECT（既有项/WHERE
+形、源快照同单元 28），REPLACE 动词形 REPLACE [INTO]
+同 INSERT OR REPLACE（同 SQLite）；OR 子句只在
+INSERT 后、大小写不敏感。OR ABORT 同批支持且即普通
+INSERT（整批原子、行界 FULL 13 先于约束判定，同
+SQLite）；OR FAIL（部分行保留）与 OR ROLLBACK
+（回滚事务）界外报错 1 明记，OR 后其他词、双 OR、
+OR 错位、REPLACE 后 OR 子句亦报错 1。候选行（VALUES
+行序或 INSERT..SELECT 源序）逐行对演进表（现存行+
+本批已处理行）处理、工作副本提交：任一错误（1/13）
+整批原子、表不变、事务不结束不回滚（事务内
+IGNORE/REPLACE 效果随 ROLLBACK 全恢复、COMMIT
+生效，同单元 72）。逐行序：先 rowid 别名赋值/校验
+（NULL/NaN/缺省/未绑定按演进表最大值 +1、空表 1，
+被 IGNORE 跳过的行不占号、下一行按演进表重算，同
+python sqlite3 实测；REPLACE 自动赋值在删冲突行
+之前，删最大行时新号为旧最大值 +1；显式整数值
+real 转整数，text/blob/非整数 real/Inf 报错 1 整批
+原子，IGNORE 亦然；赋值越 int64 上限报错 1，既有
+偏离延续），再 NOT NULL（IGNORE 跳过该行：显式/
+缺省/绑定 NULL/NaN、INSERT..SELECT 源 NULL 均然；
+REPLACE 报错 1 整批原子且不删冲突行——本引擎无
+DEFAULT 可替代，同 SQLite 无默认时行为，DEFAULT
+界外既有），再唯一性（全部唯一集：列/表 PRIMARY
+KEY 与 UNIQUE 约束集 + UNIQUE 索引，冲突口径同
+单元 73/74：任一集列 NULL/NaN 不冲突、非 NULL
+等值同既有 int/real 数值、text/blob 同类字节；
+无亲和转换，'1' 与 1 异类不冲突、SQLite 亲和下
+冲突，既有等值口径延续明记），最后追加时判 32
+行界（演进表已 32 行再追加报 FULL 13 整批原子；
+被跳过行与 REPLACE 删除腾位，满表 IGNORE 冲突行、
+REPLACE 冲突行照常成功，REPLACE 非冲突行入满表
+报 13；冲突形 FULL 不再先于约束、逐行判定顺序
+为手工口径明记，普通/OR ABORT 维持 FULL 先行）。
+IGNORE：任一集冲突即跳过该行、其余行照常（多行
+VALUES 与 INSERT..SELECT 部分行处理逐行，同实测；
+同批先行行亦构成冲突源）。REPLACE：删演进表中
+与候选行在任一集冲突的全部行（多集冲突可删多
+行、同行多集冲突只删一次，候选行本身不删），
+幸存行相对序不变、候选行追加表尾（显式 rowid 与
+被删行同号亦追加表尾：本引擎行序为插入序，
+SQLite 按 rowid 扫描位置可异，既有行序口径延续
+明记）；同批后续行对替换后表再判（同批自替换、
+自忽略同实测）。非 rowid PK 的 NULL 行不冲突、
+照常入表；无唯一集/NOT NULL 时 IGNORE/REPLACE 即
+普通追加（rowid/FULL 规则照常）。路径面：exec
+成功 0（全跳过亦 0）；query_json 报错 1 且 out 槽
+清零、不生效（非 SELECT 既有）；prepare（门面与
+sqlite3_prepare）只校验形与引用（表/列/元数/源），
+冲突/NOT NULL/rowid/FULL 在 step/step_json 执行时
+判定，step 一次 DONE/ready=0，reset 后按当时状态
+与绑定重执行（IGNORE 再跑不再入、REPLACE 再跑
+再替换）；? 按书写序绑定（VALUES 值、SELECT 项/
+WHERE 既有），绑定 NULL/NaN/text rowid 同逐行
+规则。坏形报错 1 且 out 槽清零、不改表：OR FAIL/
+ROLLBACK/未知词、INSERT IGNORE、OR INTO、INTO 后
+OR、未知表/列、列清单重复、元数不符、超 8 行
+VALUES、尾随垃圾（含 ON CONFLICT upsert、
+RETURNING，界外明记）。ASM 冲突模式存 scratch+640
+（init_state 清零），候选行 staging 于 ins_stage
+（scratch+36480，VALUES 冲突形亦然、普通形仍写
+表尾），.Lsq_c84_apply 以更新快照区 scratch+1573376
+为 32 行工作副本、候选行 scratch+1585664 逐行
+处理后整表行区回拷提交，既有布局不动，
 sys 文件内在函数与 sa_std_read.
 sa_std 声明 extern 已全覆盖；剩余工作为语料回归、边界加固与性能。
 
