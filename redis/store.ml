@@ -259,8 +259,152 @@ let exec args = (match args with _::k::_ -> ignore (expired k) | _ -> ()); match
  | "EXPIRETIME"::_, _::k::_ -> (match Hashtbl.find_opt expiry k with Some t when exists k -> Resp.Int (Int64.of_float t) | _ -> Resp.Int (if exists k then -1L else -2L))
  | "PEXPIRETIME"::_, _::k::_ -> (match Hashtbl.find_opt expiry k with Some t when exists k -> Resp.Int (Int64.of_float (t *. 1000.)) | _ -> Resp.Int (if exists k then -1L else -2L))
  | "HDEL"::_, _::k::fs -> Resp.Int (Int64.of_int (match Hashtbl.find_opt hashes k with Some h->let n=List.fold_left (fun a f->if Hashtbl.mem h f then (Hashtbl.remove h f;a+1) else a) 0 fs in if Hashtbl.length h=0 then remove_all k; n|None->0))
- | "LPOP"::_, _::k::_ -> Resp.Bulk (match Hashtbl.find_opt lists k with Some r->(match !r with x::xs->r:=xs; if xs=[] then remove_all k; Some x|[]->remove_all k;None)|None->None)
- | "RPOP"::_, _::k::_ -> Resp.Bulk (match Hashtbl.find_opt lists k with Some r->(match List.rev !r with x::xs->r:=List.rev xs; if xs=[] then remove_all k; Some x|[]->remove_all k;None)|None->None)
+ | (("LPOP"|"RPOP") as cmd)::_, _::k::rest ->
+   (* LPOP/RPOP key [count]: no count -> bulk/nil; count -> array in pop
+      order (nil array for a missing key), count 0 -> empty array. *)
+   let count = match rest with
+     | [] -> Some None
+     | [c] -> (match (try Some (int_of_string c) with _ -> None) with
+         | Some n when n >= 0 -> Some (Some n) | _ -> None)
+     | _ -> None in
+   (match count with
+    | None when List.length rest > 1 ->
+      Resp.Error ("ERR wrong number of arguments for '" ^ String.lowercase_ascii cmd ^ "' command")
+    | None -> Resp.Error "ERR value is not an integer or out of range"
+    | Some count ->
+      if exists k && not (Hashtbl.mem lists k) then Resp.Error wrong
+      else (match Hashtbl.find_opt lists k with
+        | None -> (match count with None -> Resp.Bulk None | Some _ -> Resp.Array None)
+        | Some r ->
+          let xs = if cmd = "LPOP" then !r else List.rev !r in
+          let n = match count with None -> 1 | Some n -> min n (List.length xs) in
+          let popped = List.filteri (fun i _ -> i < n) xs in
+          let remaining = List.filteri (fun i _ -> i >= n) xs in
+          if remaining = [] && n > 0 then remove_all k
+          else r := (if cmd = "LPOP" then remaining else List.rev remaining);
+          (match count with
+           | None -> Resp.Bulk (match popped with x::_ -> Some x | [] -> None)
+           | Some _ -> Resp.Array (Some (List.map (fun x -> Resp.Bulk (Some x)) popped)))))
+ | (("LPOP"|"RPOP") as cmd)::_, _ ->
+   Resp.Error ("ERR wrong number of arguments for '" ^ String.lowercase_ascii cmd ^ "' command")
+ | (("LMOVE"|"RPOPLPUSH") as cmd)::_, _::src::dst::rest ->
+   (* LMOVE source destination LEFT|RIGHT LEFT|RIGHT; RPOPLPUSH is the
+      legacy RIGHT->LEFT form. Atomically pop one end, push the other. *)
+   ignore (expired dst);
+   let sides = match cmd, List.map String.uppercase_ascii rest with
+     | "RPOPLPUSH", [] -> Some ("RIGHT", "LEFT")
+     | "LMOVE", [a; b] when List.mem a ["LEFT";"RIGHT"] && List.mem b ["LEFT";"RIGHT"] -> Some (a, b)
+     | _ -> None in
+   (match sides with
+    | None -> Resp.Error "ERR syntax error"
+    | Some (from_side, to_side) ->
+      if (exists src && not (Hashtbl.mem lists src)) || (exists dst && not (Hashtbl.mem lists dst))
+      then Resp.Error wrong
+      else (match Hashtbl.find_opt lists src with
+        | None -> Resp.Bulk None
+        | Some r ->
+          (match !r with
+           | [] -> remove_all src; Resp.Bulk None
+           | xs ->
+             let elem, remaining =
+               if from_side = "LEFT" then (List.hd xs, List.tl xs)
+               else (match List.rev xs with x::tl -> (x, List.rev tl) | [] -> assert false) in
+             if src = dst then
+               r := (if to_side = "LEFT" then elem :: remaining else remaining @ [elem])
+             else begin
+               if remaining = [] then remove_all src else r := remaining;
+               let d = match Hashtbl.find_opt lists dst with
+                 | Some d -> d
+                 | None -> let d = ref [] in Hashtbl.replace lists dst d; d in
+               d := (if to_side = "LEFT" then elem :: !d else !d @ [elem])
+             end;
+             Resp.Bulk (Some elem))))
+ | (("LMOVE"|"RPOPLPUSH") as cmd)::_, _ ->
+   Resp.Error (Printf.sprintf "ERR wrong number of arguments for '%s' command" (String.lowercase_ascii cmd))
+ | "LREM"::_, [_; k; count_s; value] ->
+   (* LREM key count value: count>0 removes first count matches from the
+      head, count<0 removes |count| matches from the tail, count=0 all. *)
+   (match (try Some (int_of_string count_s) with _ -> None) with
+    | None -> Resp.Error "ERR value is not an integer or out of range"
+    | Some count ->
+      if exists k && not (Hashtbl.mem lists k) then Resp.Error wrong
+      else (match Hashtbl.find_opt lists k with
+        | None -> Resp.Int 0L
+        | Some r ->
+          let limit = if count = 0 || count = min_int then max_int else abs count in
+          let scan xs =
+            let rec go n acc = function
+              | [] -> (List.rev acc, n)
+              | x :: tl when x = value && n < limit -> go (n + 1) acc tl
+              | x :: tl -> go n (x :: acc) tl in
+            go 0 [] xs in
+          let kept, removed =
+            if count >= 0 then scan !r
+            else let kept_rev, n = scan (List.rev !r) in (List.rev kept_rev, n) in
+          if kept = [] then remove_all k else r := kept;
+          Resp.Int (Int64.of_int removed)))
+ | "LREM"::_, _ -> Resp.Error "ERR wrong number of arguments for 'lrem' command"
+ | "LMPOP"::_, _::numkeys_s::rest ->
+   (* LMPOP numkeys key [key ...] LEFT|RIGHT [COUNT count]: pop up to
+      count (default 1) from the first non-empty list; nil if all empty. *)
+   (match (try Some (int_of_string numkeys_s) with _ -> None) with
+    | None -> Resp.Error "ERR value is not an integer or out of range"
+    | Some numkeys when numkeys <= 0 ->
+      Resp.Error "ERR numkeys should be greater than 0"
+    | Some numkeys ->
+      if List.length rest < numkeys + 1 then
+        Resp.Error "ERR wrong number of arguments for 'lmpop' command"
+      else
+        let keys = List.mapi (fun i k -> (i, k)) rest
+                   |> List.filter (fun (i, _) -> i < numkeys)
+                   |> List.map snd in
+        let tail = List.mapi (fun i k -> (i, k)) rest
+                   |> List.filter (fun (i, _) -> i >= numkeys)
+                   |> List.map snd in
+        let parsed = match tail with
+          | [side] -> Some (String.uppercase_ascii side, 1)
+          | [side; c; n] when String.uppercase_ascii c = "COUNT" ->
+            (match (try Some (int_of_string n) with _ -> None) with
+             | Some cnt -> Some (String.uppercase_ascii side, cnt)
+             | None -> None)
+          | _ -> None in
+        (match parsed with
+         | None -> Resp.Error "ERR syntax error"
+         | Some (side, _) when side <> "LEFT" && side <> "RIGHT" ->
+           Resp.Error "ERR syntax error"
+         | Some (_, count) when count <= 0 ->
+           Resp.Error "ERR count should be greater than 0"
+         | Some (side, count) ->
+           let rec go = function
+             | [] -> Resp.Array None
+             | k :: ks ->
+               ignore (expired k);
+               if exists k && not (Hashtbl.mem lists k) then Resp.Error wrong
+               else (match Hashtbl.find_opt lists k with
+                 | None -> go ks
+                 | Some r ->
+                   (match !r with
+                    | [] -> remove_all k; go ks
+                    | xs ->
+                      let n = min count (List.length xs) in
+                      let popped, remaining =
+                        if side = "LEFT" then
+                          (List.mapi (fun i x -> (i, x)) xs
+                           |> List.filter (fun (i, _) -> i < n) |> List.map snd,
+                           List.mapi (fun i x -> (i, x)) xs
+                           |> List.filter (fun (i, _) -> i >= n) |> List.map snd)
+                        else
+                          let rev = List.rev xs in
+                          (List.mapi (fun i x -> (i, x)) rev
+                           |> List.filter (fun (i, _) -> i < n) |> List.map snd,
+                           List.rev (List.mapi (fun i x -> (i, x)) rev
+                                     |> List.filter (fun (i, _) -> i >= n)
+                                     |> List.map snd)) in
+                      if remaining = [] then remove_all k else r := remaining;
+                      Resp.Array (Some [Resp.Bulk (Some k);
+                        Resp.Array (Some (List.map (fun v -> Resp.Bulk (Some v)) popped))])))
+           in go keys))
+ | "LMPOP"::_, _ -> Resp.Error "ERR wrong number of arguments for 'lmpop' command"
  | "SREM"::_, _::k::vs -> Resp.Int (Int64.of_int (match Hashtbl.find_opt sets k with Some h->let n=List.fold_left (fun a v->if Hashtbl.mem h v then (Hashtbl.remove h v;a+1) else a) 0 vs in if Hashtbl.length h=0 then remove_all k; n|None->0))
  | "KEYS"::_, _::pat::_ -> let all=Hashtbl.fold (fun k _ a->k::a) tbl (Hashtbl.fold (fun k _ a->k::a) hashes []) in Resp.Array (Some (List.map (fun k->Resp.Bulk (Some k)) (if pat="*" then all else List.filter (fun k->k=pat) all)))
  | "DBSIZE"::_, _ -> Resp.Int (Int64.of_int (Hashtbl.length tbl+Hashtbl.length hashes+Hashtbl.length lists+Hashtbl.length sets+Hashtbl.length zsets+Hashtbl.length hlls+Hashtbl.length streams))
@@ -1001,6 +1145,7 @@ let exec args = (match args with _::k::_ -> ignore (expired k) | _ -> ()); match
  | "SETEX"::_, _::k::sec::v::_ -> remove_all k;Hashtbl.replace tbl k v;Hashtbl.replace expiry k (Unix.gettimeofday()+.float_of_string sec);Resp.Simple "OK"
  | "PSETEX"::_, _::k::ms::v::_ -> remove_all k;Hashtbl.replace tbl k v;Hashtbl.replace expiry k (Unix.gettimeofday()+.float_of_string ms/.1000.);Resp.Simple "OK"
  | "MSETNX"::_, _::rest -> let rec pairs=function k::v::t->(k,v)::pairs t|_->[] in let ps=pairs rest in if List.exists (fun (k,_)->exists k) ps then Resp.Int 0L else (List.iter (fun (k,v)->Hashtbl.replace tbl k v) ps;Resp.Int 1L)
+ | "ZMPOP"::_, _::nk::rest -> (match int_of_string_opt nk with Some n when n>0 && List.length rest>=n+1 -> let keys=List.filteri (fun i _->i<n) rest in let dir=List.nth rest n in let cnt=match List.filteri (fun i _->i>n) rest with ["COUNT";c]->int_of_string c|_->1 in let rec go=function []->Resp.Array None|k::t->(match Hashtbl.find_opt zsets k with Some h when Hashtbl.length h>0 -> let sorted=List.sort (fun (x,a)(y,b)->if a<>b then (if dir="MIN" then compare a b else compare b a) else compare x y) (Hashtbl.fold (fun m sc acc->(m,sc)::acc) h []) in let take=List.filteri (fun i _->i<cnt) sorted in List.iter (fun (m,_)->Hashtbl.remove h m) take;Resp.Array (Some [Resp.Bulk (Some k);Resp.Array (Some (List.map (fun (m,sc)->Resp.Array (Some [Resp.Bulk (Some m);Resp.Bulk (Some (Printf.sprintf "%g" sc))])) take))])|_->go t) in go keys|_->Resp.Error "ERR syntax error")
  | cmd::_, _ -> Resp.Error ("ERR unknown command '"^String.lowercase_ascii cmd^"'")
  | [], _ -> Resp.Error "ERR empty command"
 type conn={mutable in_multi:bool;mutable queue:string list list;mutable watched:((string*string option) list)}
