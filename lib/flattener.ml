@@ -3644,85 +3644,160 @@ let eval_if_cond ctx tok ~file ~lineno =
    blocks (sci decl_materialize): ocaml-sci targets [native], so
    only the native segment is kept.  Markers may be bare lines or
    // comments. *)
+(* unit 146: starts_word over a span [a, b) (same skip/eq/
+   boundary rules; b is the trimmed end, so rest-ws to b is
+   rest-ws to end of the trimmed string) *)
+let starts_word_span text a b word =
+  let m = String.length word in
+  let i = sw_skip text b a in
+  if b - i < m then false
+  else if not (sw_eq text i word m 0) then false
+  else if i + m >= b then true
+  else begin
+    let c = text.[i + m] in
+    if c = ' ' || c = '\t' then true
+    else sw_rest_ws text b (i + m)
+  end
+
+(* first split_ws field of trim(span [a, b)): trim ws set is
+   is_ws_c, split_ws delimiters are space/tab/CR only *)
+let rec tm_fw_scan text b i =
+  if i < b && text.[i] <> ' ' && text.[i] <> '\t' && text.[i] <> '\r'
+  then tm_fw_scan text b (i + 1) else i
+
 let target_marker_of ln =
   (* unit 93b fast path: markers start (after trim) with '@' or
      "//"; anything else cannot be a marker, skip the trim alloc.
-     unit 115: scan the span, materialize only for candidates *)
+     unit 115: scan the span, materialize only for candidates.
+     unit 146: candidates tested in place too (was trim_text
+     copy per '@'/'/' line, plus sub+trim for "//" lines);
+     span bounds are trim_text's, ws sets identical *)
   let text = ln.src in
   let n = ln.off + ln.len in
-  (* unit 140: tt_lo scan (was a ref per line; materialize
-     tests every line) *)
+  (* first-byte gate: a non-ws first byte that is not '@'/'/'
+     cannot become a marker after trim *)
+  if ln.len > 0 then begin
+    let c0 = text.[ln.off] in
+    if not (is_ws_c c0) && c0 <> '@' && c0 <> '/' then None
+    else
   let i = tt_lo text n ln.off in
   if i >= n || (text.[i] <> '@' && text.[i] <> '/') then None
-  else
-  let t = trim_text ln in
-  let t =
-    if Util.starts_with t "//" then Util.trim (String.sub t 2 (String.length t - 2))
-    else t
-  in
-  if starts_word t "@target-begin" then Some `Begin
-  else if starts_word t "@target-end" then Some `End
-  else if starts_word t "@target" then begin
-    let rest = Util.trim (String.sub t 7 (String.length t - 7)) in
-    match Util.split_ws rest with
-    | name :: _ -> Some (`Variant name)
-    | [] -> Some (`Variant "")
+  else begin
+    let b = tt_hi text i n in
+    let a =
+      if text.[i] = '/' then
+        if i + 1 < b && text.[i + 1] = '/' then tt_lo text b (i + 2)
+        else -1 (* lone '/': trimmed text cannot start a marker *)
+      else i
+    in
+    if a < 0 || a >= b then None
+    else if starts_word_span text a b "@target-begin" then Some `Begin
+    else if starts_word_span text a b "@target-end" then Some `End
+    else if starts_word_span text a b "@target" then begin
+      let a2 = tt_lo text b (a + 7) in
+      let b2 = tt_hi text a2 b in
+      if a2 >= b2 then Some (`Variant "")
+      else Some (`Variant (String.sub text a2 (tm_fw_scan text b2 a2 - a2)))
+    end
+    else None
+  end
   end
   else None
 
+(* unit 146: segment assembly -- kept runs are (node, len)
+   slices of the original list; only runs before the final
+   open run are copied, the final run shares its cons cells *)
+let rec mt_take_rev n node acc =
+  if n <= 0 then acc
+  else match node with
+    | [] -> acc
+    | x :: r -> mt_take_rev (n - 1) r (x :: acc)
+
+let rec mt_assemble segs_rev suffix =
+  match segs_rev with
+  | [] -> suffix
+  | (node, len) :: rest ->
+      mt_assemble rest (List.rev_append (mt_take_rev len node []) suffix)
+
 let materialize_target_native lines =
-  (* unit 124: no @target marker anywhere -> identity (was
-     cons+rev copy of every line); marker scan is the same
-     per-line test the walk below performs *)
-  if not (List.exists (fun ln -> target_marker_of ln <> None) lines)
-  then lines
-  else begin
-  let out = ref [] in
-  let depth = ref 0 in
-  let current = ref false in
-  let saw_variant = ref false in
-  let selected = ref false in
-  let block_line = ref None in
-  List.iter
-    (fun ln ->
-       match target_marker_of ln with
-       | Some `Begin ->
-           if !depth = 0 then begin
-             depth := 1; current := false; saw_variant := false; selected := false;
-             block_line := Some ln
-           end
-           else incr depth
-       | Some `End ->
-           if !depth > 0 then begin
-             decr depth;
-             if !depth = 0 then begin
-               if !saw_variant && not !selected then
-                 (match !block_line with
-                  | Some bl ->
-                      trap_at Trap.Forbidden_syntax ~file:bl.file ~lineno:bl.lineno
-                        ~msg:"@target block has no native variant" ()
-                  | None -> ());
-               current := false; saw_variant := false; selected := false; block_line := None
+  (* unit 124: no @target marker anywhere -> identity.
+     unit 146: single segment walk (was exists-scan + walk
+     with marker test twice per line, then cons+rev copy of
+     every kept line); state transitions and trap points
+     identical, traps still require a Begin marker first *)
+  let close seg_node seg_len segs =
+    if seg_len > 0 then (seg_node, seg_len) :: segs else segs
+  in
+  let rec walk node depth current saw_variant selected block_line
+      saw_marker seg_node seg_len segs =
+    match node with
+    | [] ->
+        if depth > 0 then begin
+          (match block_line with
+           | Some bl ->
+               trap_at Trap.Forbidden_syntax ~file:bl.file
+                 ~lineno:bl.lineno
+                 ~msg:"unterminated @target-begin block" ()
+           | None -> ());
+          lines
+        end
+        else if not saw_marker then lines
+        else if seg_len > 0 then
+          (* final run reaches EOF: share it *)
+          mt_assemble segs seg_node
+        else mt_assemble segs []
+    | ln :: rest ->
+        (match target_marker_of ln with
+         | Some `Begin ->
+             let segs = close seg_node seg_len segs in
+             if depth = 0 then
+               walk rest 1 false false false (Some ln) true [] 0 segs
+             else
+               walk rest (depth + 1) current saw_variant selected
+                 block_line true [] 0 segs
+         | Some `End ->
+             let segs = close seg_node seg_len segs in
+             if depth > 0 then begin
+               let depth = depth - 1 in
+               if depth = 0 then begin
+                 if saw_variant && not selected then
+                   (match block_line with
+                    | Some bl ->
+                        trap_at Trap.Forbidden_syntax ~file:bl.file
+                          ~lineno:bl.lineno
+                          ~msg:"@target block has no native variant" ()
+                    | None -> ());
+                 walk rest 0 false false false None true [] 0 segs
+               end
+               else
+                 walk rest depth current saw_variant selected
+                   block_line true [] 0 segs
              end
-           end
-       | Some (`Variant name) ->
-           if !depth = 1 then begin
-             saw_variant := true;
-             let is_native = name = "native" in
-             current := is_native && not !selected;
-             if is_native then selected := true
-           end
-       | None ->
-           if !depth = 0 || !current then out := ln :: !out)
-    lines;
-  if !depth > 0 then
-    (match !block_line with
-     | Some bl ->
-         trap_at Trap.Forbidden_syntax ~file:bl.file ~lineno:bl.lineno
-           ~msg:"unterminated @target-begin block" ()
-     | None -> ());
-  List.rev !out
-  end
+             else
+               walk rest depth current saw_variant selected
+                 block_line true [] 0 segs
+         | Some (`Variant name) ->
+             let segs = close seg_node seg_len segs in
+             if depth = 1 then begin
+               let is_native = name = "native" in
+               walk rest depth (is_native && not selected) true
+                 (selected || is_native) block_line true [] 0 segs
+             end
+             else
+               walk rest depth current saw_variant selected
+                 block_line true [] 0 segs
+         | None ->
+             if depth = 0 || current then
+               walk rest depth current saw_variant selected
+                 block_line saw_marker
+                 (if seg_len = 0 then node else seg_node)
+                 (seg_len + 1) segs
+             else
+               walk rest depth current saw_variant selected
+                 block_line saw_marker [] 0
+                 (close seg_node seg_len segs))
+  in
+  walk lines 0 false false false None false [] 0 []
 
 let rec emit_lines ctx ~depth lines =
   let prev_depth = ctx.macro_depth in
