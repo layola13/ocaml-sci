@@ -3544,6 +3544,78 @@ JS/LLVM/WASM/C 后端按 ASM-only 方向冻结：CLI 命令保留但响亮报错
 代码为桩（Emit_asm 以外的三后端模块仅含类型签名）。
 恢复条件：ASM 覆盖稳定且 sa_std 推广完成后另行立项。
 
+单元114 附加库界放宽与跨 schema 只读
+SELECT（interp+ASM 同语义，口径先经
+python3 sqlite3 3.45.1 实测）：实测附加
+上限 10，第 11 个 attach 回 1
+（too many attached databases - max 10）；
+database_list main seq 0、附加按 attach
+序 seq 2 起连续编号，detach 中间库后
+后续 seq 前移重排、再 attach 的新库排
+末尾（有 temp 对象时 temp seq 1、附加
+仍 seq 2 起）；未限定名搜索序为
+temp、main、附加库 attach 序，未限定
+写/DDL 亦按此序落表、未限定 CREATE
+新表建在 main；跨 schema JOIN/LEFT
+JOIN/UNION/子查询/INSERT..SELECT/
+CTAS 在 SQLite 均可用，跨 schema 视图
+引用回 1（view cannot reference objects
+in database），FK REFERENCES 限定为
+语法错回 1，触发器体内限定表名回 1；
+同一文件多次 attach 在 SQLite 共享同一
+数据库、写入互见。本单元附加界由 2
+放宽到 10（与实测一致），第 11 个回 1，
+database_list seq 2..11 按 attach 序、
+detach 后重排、再 attach 排末尾（无
+temp 对象故不列 temp，同单元113）；
+ASM 16 个 db 槽仍共享、无空槽回 1
+（明记偏离），事务扇出、DETACH/close
+顺序随界扩展不变。顶层 SELECT 可跨
+schema 只读引用：FROM/JOIN 限定表、
+未限定表、三段式 schema.table.column、
+子查询表与 UNION 分支表按引用收集，
+只跨一个 schema 时整句跑该 schema，
+跨多个时以语句时刻各源 schema 物化
+的表/视图/catalog 合并视图只读执行
+（合并视图不落盘），故跨 schema 内
+连接、LEFT JOIN、UNION/UNION ALL、
+IN/EXISTS/标量子查询、prepare/bind/
+step 均可用，prepare 后 DETACH 引用
+schema 时 step 回 1；只读附加库与
+query_only 下跨 JOIN 可读、写尝试
+回 8，事务内跨库写后跨 JOIN 可见、
+回滚（含 savepoint）后消失。未限定
+表名在 SELECT 中按 main、附加库
+attach 序解析（无 temp 对象，temp
+永不胜出），detach 先者后落到后者；
+未限定写/DDL 仍只在目标 schema/main
+解析、不做搜索序（明记偏离：未限定
+INSERT 到只在附加库的表回 1）。诚实
+有界：跨 schema SELECT 的 distinct
+引用表至多 4（ASM 合成槽四表界，
+interp 镜像，超界回 1，明记偏离）；
+同名表来自两个 schema 的跨 SELECT
+（同名 JOIN、同名 UNION、catalog 跨
+UNION）回 1 不造行（SQLite 用限定名
+可用，明记偏离）；非 SELECT 跨 schema
+仍回 1，其中 INSERT..SELECT 与 CTAS
+相对 SQLite 明记偏离，CREATE VIEW
+跨引用、FK 限定、触发器限定与 SQLite
+拒绝方向一致；引号 schema 限定仍只
+认普通标识符（沿单元113偏离），
+JOIN+聚合、USING/逗号/CROSS JOIN 沿
+既有子集不支持回 1；同一文件多
+attach 不共享、靠 token BUSY 防覆盖
+（明记偏离，沿单元113）。attach113
+语料两处旧预期随新语义更新（未限定
+SELECT 命中附加表、第三个 attach
+成功后 detach），检查数 262 改 263；
+新增 attach114 双侧同语料 248 项检查
+覆盖界上限/超界、detach 再 attach、
+跨 JOIN/LEFT、搜索序、seq、事务回滚、
+只读与 query_only、非 SELECT 跨拒、
+四引用界与文件附加库 close 重开。
+
 ## 已知偏差（与 sci 的语义近似点）
 
 - 所有权结算：sci 的 effects/ownership-ledger 证据系统（store 转交、
