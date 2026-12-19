@@ -103240,6 +103240,82 @@ L_E:
     "fdwt0=0 ts=0 t1=12345 l=0 w=110 b=0 u=0 fw=3 bad=-1 e=9 sig=0\n";
   expect_run "interp thr gaps a" thr_gaps_src 0
     "fdwt0=0 ts=0 t1=12345 l=0 w=110 b=0 u=0 fw=3 bad=-1 e=9 sig=0\n";
+  (* descriptor shape (komodo 68020): sa_env_get /
+     sa_env_current_exe / sa_env_current_dir return a string
+     descriptor true pointer (len i64 @+0, bytes @+16, no
+     NUL required), borrowed from the implementation and
+     never freed by the caller; env_get absent is 0 while
+     set-empty is a len=0 descriptor; the env buffer
+     accessors stay compatible with descriptors. *)
+  let descriptor_src =
+    {|@extern sa_env_set_var(k: ptr, klen: u64, v: ptr, vlen: u64) -> i32
+@extern sa_env_get(k: ptr, klen: u64) -> ptr
+@extern sa_env_current_exe() -> ptr
+@extern sa_env_current_dir() -> ptr
+@extern sa_env_buffer_data(h: ptr) -> ptr
+@extern sa_env_buffer_len(h: ptr) -> u64
+@extern sa_env_buffer_free(h: ptr) -> i32
+@extern printf(&fmt: ptr, ...) -> i32
+@const KEY = utf8:"SA_DESC_PROBE"
+@const VAL = utf8:"hello-desc"
+@const KEY2 = utf8:"SA_DESC_EMPTY"
+@const MISS = utf8:"SA_DESC_MISSING_X"
+@const FO = utf8:"len=%d s=%.*s miss0=%d empty_ne=%d empty_len=%d exe_pos=%d dir_pos=%d bl=%d b0=%d bf=%d bl2=%d\n"
+@main() -> i32:
+L_E:
+    r = call @sa_env_set_var(&KEY, 13, &VAL, 10)
+    d = call @sa_env_get(&KEY, 13)
+    len = load d+0 as i64
+    bp = add d, 16
+    miss = call @sa_env_get(&MISS, 17)
+    miss0 = eq miss, 0
+    r2 = call @sa_env_set_var(&KEY2, 13, &VAL, 0)
+    e = call @sa_env_get(&KEY2, 13)
+    ene0 = eq e, 0
+    empty_ne = eq ene0, 0
+    elen = load e+0 as i64
+    exe = call @sa_env_current_exe()
+    xlen = load exe+0 as i64
+    exe_pos = slt 0, xlen
+    dir = call @sa_env_current_dir()
+    dlen = load dir+0 as i64
+    dir_pos = slt 0, dlen
+    bl = call @sa_env_buffer_len(d)
+    bd = call @sa_env_buffer_data(d)
+    b0 = load bd+0 as u8
+    bf = call @sa_env_buffer_free(d)
+    bl2 = call @sa_env_buffer_len(d)
+    q = call @printf(&FO, len, len, bp, miss0, empty_ne, elen, exe_pos, dir_pos, bl, b0, bf, bl2)
+    !q
+    !bl2
+    !bf
+    !b0
+    !bd
+    !bl
+    !dir_pos
+    !dlen
+    !dir
+    !exe_pos
+    !xlen
+    !exe
+    !elen
+    !empty_ne
+    !ene0
+    !e
+    !r2
+    !miss0
+    !miss
+    !bp
+    !len
+    !d
+    !r
+    return 0
+|}
+  in
+  run_case "descriptor_a" (prelude ^ descriptor_src) 0
+    "len=10 s=hello-desc miss0=1 empty_ne=1 empty_len=0 exe_pos=1 dir_pos=1 bl=10 b0=104 bf=0 bl2=10\n";
+  expect_run "interp descriptor a" descriptor_src 0
+    "len=10 s=hello-desc miss0=1 empty_ne=1 empty_len=0 exe_pos=1 dir_pos=1 bl=10 b0=104 bf=0 bl2=10\n";
   (* fileno family (fileno-eval option A): fileno returns the
      stream fd, fdopen wraps an fd (bad fd and mode/access
      mismatch NULL like glibc, "w" does not truncate, "a"
