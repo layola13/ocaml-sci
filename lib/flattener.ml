@@ -774,36 +774,36 @@ let check_forbidden line =
    to the old trim-then-compare: trailing ws after the word counts as
    end-of-text, matching trimmed length. *)
 (* unit 134: ref-free (was a ref allocation per call; emit_lines
-   called it 3x per line).  Semantics transcribed exactly. *)
+   called it 3x per line).  Semantics transcribed exactly.
+   unit 139: skip/eq/rest_ws scans at top level (was three
+   closures allocated on every call; 26 call sites). *)
+let rec sw_skip text n i =
+  if i < n
+     && (match text.[i] with
+         | ' ' | '\012' | '\n' | '\r' | '\t' -> true
+         | _ -> false)
+  then sw_skip text n (i + 1)
+  else i
+
+let rec sw_eq text i word m j =
+  j >= m || (text.[i + j] = word.[j] && sw_eq text i word m (j + 1))
+
+let rec sw_rest_ws text n j =
+  j >= n
+  || (match text.[j] with
+      | ' ' | '\012' | '\n' | '\r' | '\t' -> sw_rest_ws text n (j + 1)
+      | _ -> false)
+
 let starts_word text word =
   let n = String.length text and m = String.length word in
-  let rec skip i =
-    if i < n
-       && (match text.[i] with
-           | ' ' | '\012' | '\n' | '\r' | '\t' -> true
-           | _ -> false)
-    then skip (i + 1)
-    else i
-  in
-  let i = skip 0 in
+  let i = sw_skip text n 0 in
   if n - i < m then false
+  else if not (sw_eq text i word m 0) then false
+  else if i + m >= n then true
   else begin
-    let rec eq j = j >= m || (text.[i + j] = word.[j] && eq (j + 1)) in
-    if not (eq 0) then false
-    else if i + m >= n then true
-    else begin
-      let c = text.[i + m] in
-      if c = ' ' || c = '\t' then true
-      else begin
-        let rec rest_ws j =
-          j >= n
-          || (match text.[j] with
-              | ' ' | '\012' | '\n' | '\r' | '\t' -> rest_ws (j + 1)
-              | _ -> false)
-        in
-        rest_ws (i + m)
-      end
-    end
+    let c = text.[i + m] in
+    if c = ' ' || c = '\t' then true
+    else sw_rest_ws text n (i + m)
   end
 
 let strip_macro_param tok =
@@ -919,7 +919,29 @@ let parse_macro_opener ln =
    trimmed_eq, each rescanning leading ws): 1 = [MACRO] opener
    (starts_word boundary: end, space/tab, or all-ws rest),
    2 = [END_MACRO] (trimmed_eq: all-ws rest), 0 = other.
-   First-byte fast path: most lines start non-ws non-'['. *)
+   First-byte fast path: most lines start non-ws non-'['.
+   unit 139: skip/eq/rest_ws scans at top level (was three
+   closures allocated on every bracket-led line). *)
+let rec bk_skip txt n j =
+  if j < n
+     && (match String.unsafe_get txt j with
+         | ' ' | '\012' | '\n' | '\r' | '\t' -> true
+         | _ -> false)
+  then bk_skip txt n (j + 1)
+  else j
+
+let rec bk_eq txt j word m k =
+  k >= m
+  || (String.unsafe_get txt (j + k)
+      = String.unsafe_get word k
+      && bk_eq txt j word m (k + 1))
+
+let rec bk_rest_ws txt n k =
+  k >= n
+  || (match String.unsafe_get txt k with
+      | ' ' | '\012' | '\n' | '\r' | '\t' -> bk_rest_ws txt n (k + 1)
+      | _ -> false)
+
 let bracket_kind ln =
   if ln.len = 0 then 0
   else begin
@@ -930,47 +952,23 @@ let bracket_kind ln =
       if c0 = '[' then ln.off
       else if c0 = ' ' || c0 = '\012' || c0 = '\n' || c0 = '\r'
               || c0 = '\t'
-      then begin
-        let rec skip j =
-          if j < n
-             && (match String.unsafe_get txt j with
-                 | ' ' | '\012' | '\n' | '\r' | '\t' -> true
-                 | _ -> false)
-          then skip (j + 1)
-          else j
-        in
-        skip ln.off
-      end
+      then bk_skip txt n ln.off
       else -1
     in
     if j < 0 || j >= n || String.unsafe_get txt j <> '[' then 0
-    else begin
-      let rec eq word m k =
-        k >= m
-        || (String.unsafe_get txt (j + k)
-            = String.unsafe_get word k
-            && eq word m (k + 1))
-      in
-      let rec rest_ws k =
-        k >= n
-        || (match String.unsafe_get txt k with
-            | ' ' | '\012' | '\n' | '\r' | '\t' -> rest_ws (k + 1)
-            | _ -> false)
-      in
-      if j + 1 < n && String.unsafe_get txt (j + 1) = 'M' then
-        if n - j >= 7 && eq "[MACRO]" 7 1
-           && (j + 7 >= n
-               || (let c = String.unsafe_get txt (j + 7) in
-                   c = ' ' || c = '\t' || rest_ws (j + 7)))
-        then 1
-        else 0
-      else if j + 1 < n && String.unsafe_get txt (j + 1) = 'E' then
-        if n - j >= 11 && eq "[END_MACRO]" 11 1
-           && rest_ws (j + 11)
-        then 2
-        else 0
+    else if j + 1 < n && String.unsafe_get txt (j + 1) = 'M' then
+      if n - j >= 7 && bk_eq txt j "[MACRO]" 7 1
+         && (j + 7 >= n
+             || (let c = String.unsafe_get txt (j + 7) in
+                 c = ' ' || c = '\t' || bk_rest_ws txt n (j + 7)))
+      then 1
       else 0
-    end
+    else if j + 1 < n && String.unsafe_get txt (j + 1) = 'E' then
+      if n - j >= 11 && bk_eq txt j "[END_MACRO]" 11 1
+         && bk_rest_ws txt n (j + 11)
+      then 2
+      else 0
+    else 0
   end
 
 (* unit 130: first-char gate before bracket_kind (opener/end
