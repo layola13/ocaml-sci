@@ -1217,6 +1217,11 @@ type sqlite_expr =
      [WHERE ...]); materialized to a literal before
      execution, so evaluation never sees it *)
   | Sq_expr_scalar of sqlite_scalar
+  (* unit 105: explicit COLLATE suffix, collation id
+     0 BINARY / 1 NOCASE / 2 RTRIM; the value is the
+     child's, only comparisons / sorting / grouping
+     see it (strength rules at sq_expr_coll) *)
+  | Sq_expr_collate of int * sqlite_expr
 
 and sqlite_case_when =
   | Sq_when_val of sqlite_expr
@@ -1243,7 +1248,8 @@ and sqlite_cond =
   | Sq_cond_is of sqlite_expr * bool * sqlite_value
   | Sq_cond_between of sqlite_expr * bool * sqlite_value * sqlite_value
   | Sq_cond_in of sqlite_expr * bool * sqlite_value list
-  | Sq_cond_in_sub of sqlite_colref * bool * sqlite_sub
+  | Sq_cond_in_sub of (sqlite_colref * int option)
+                      * bool * sqlite_sub
   (* unit 81: [NOT] EXISTS subquery; sq_sub_col is ""
      for the * and constant-1 item forms *)
   | Sq_cond_exists of bool * sqlite_sub
@@ -1296,7 +1302,12 @@ type sqlite_table = {
      uniqueness sets as column-index lists (PRIMARY KEY
      and UNIQUE, at most 8), rowid-alias column *)
   sq_notnull : bool list;
-  sq_uniq : int list list;
+  (* unit 105: per-column collation ids (0/1/2) and
+     uniqueness sets as (column index, effective
+     collation) pairs -- a table-constraint COLLATE
+     overrides the column collation in the set *)
+  sq_coll : int list;
+  sq_uniq : (int * int) list list;
   sq_rowid : int option;
   (* unit 87: per-column DEFAULT cell, None = none
      declared (omitted columns then take NULL) *)
@@ -1324,7 +1335,9 @@ type sqlite_index = {
   sq_ix_name : string;
   sq_ix_table : string;
   sq_ix_unique : bool;
-  sq_ix_cols : string list;
+  (* unit 105: (column name, explicit COLLATE id);
+     None inherits the column collation *)
+  sq_ix_cols : (string * int option) list;
 }
 
 (* 0 to 32 conditions in written order, the connectors
@@ -1343,7 +1356,9 @@ type sqlite_index = {
    order; [] is no ORDER BY.  LIMIT/OFFSET values are
    non-negative integer literals or ? parameters. *)
 type sqlite_order_key =
-  | Sq_order_col of sqlite_colref
+  (* unit 105: column / alias key with an optional
+     explicit COLLATE id *)
+  | Sq_order_col of sqlite_colref * int option
   | Sq_order_expr of sqlite_expr
 type sqlite_order = (sqlite_order_key * bool) list
 type sqlite_limit = sqlite_value option
@@ -1374,7 +1389,12 @@ type sqlite_item =
    mixed AND/OR follows SQLite precedence, AND tighter);
    aggregates are written out (alias references are not
    accepted).  None is no HAVING. *)
-type sqlite_having_cond = sqlite_agg * sqlite_op * sqlite_value
+(* unit 105: aggregate, optional explicit COLLATE
+   after it, operator, value, optional explicit
+   COLLATE after the value *)
+type sqlite_having_cond =
+  sqlite_agg * int option * sqlite_op * sqlite_value
+  * int option
 type sqlite_having =
   (sqlite_having_cond list * bool list) option
 
@@ -1382,7 +1402,9 @@ type sqlite_having =
    (None = no target, DO NOTHING only), SET assignments
    (None = DO NOTHING), optional WHERE (empty = none) *)
 type sqlite_upsert = {
-  sq_up_target : string list option;
+  (* unit 105: target columns with optional explicit
+     COLLATE ids *)
+  sq_up_target : (string * int option) list option;
   (* unit 87: None value = SET col=DEFAULT *)
   sq_up_sets : (string * sqlite_expr option) list option;
   sq_up_where : sqlite_where;
@@ -1400,7 +1422,9 @@ type sqlite_parsed =
      1 PRIMARY KEY, 2 column PRIMARY KEY DESC),
      PRIMARY KEY declaration count *)
   | Sq_create of bool * string * string list * bool list
-                 * bool list * (string list * int) list * int
+                 * bool list
+                 * ((string * int option) list * int) list
+                 * int
                  * sqlite_expr option list
                  * (sqlite_where * int) list
                  (* unit 88 CHECKs with text lengths *)
@@ -1408,6 +1432,8 @@ type sqlite_parsed =
                  (* unit 104: per-column GENERATED
                     definitions, as in sqlite_table *)
                  * (sqlite_expr * bool * string) option list
+                 (* unit 105: per-column collation ids *)
+                 * int list
   (* unit 84: conflict mode 0 plain / OR ABORT, 1 OR
      IGNORE, 2 OR REPLACE (REPLACE verb = 2);
      unit 85: optional UPSERT clause *)
@@ -1421,13 +1447,18 @@ type sqlite_parsed =
                         * sqlite_where
                         * sqlite_upsert option
                         * sqlite_returning
-  (* join: (second table, LEFT flag, ON left ref, ON right ref) *)
+  (* join: (second table, LEFT flag, ON left ref with
+     optional explicit COLLATE, ON right ref likewise);
+     unit 105 GROUP BY keys carry an optional explicit
+     COLLATE id *)
   | Sq_select of bool * string
-                 * (string * bool * sqlite_colref
-                    * sqlite_colref) option
+                 * (string * bool
+                    * (sqlite_colref * int option)
+                    * (sqlite_colref * int option)) option
                  * sqlite_item list option
                  * sqlite_where
-                 * string list * sqlite_having * sqlite_order
+                 * (string * int option) list
+                 * sqlite_having * sqlite_order
                  * sqlite_limit * sqlite_limit
   (* unit 71: UNION [ALL] of two plain Sq_select branches
      (no join/aggregate/group/having/order/limit inside),
@@ -1443,7 +1474,8 @@ type sqlite_parsed =
      with the savepoint name ("" for ops 0-2) *)
   | Sq_txn of int * string
   (* unit 73: unique, if_not_exists, name, table, cols *)
-  | Sq_create_index of bool * bool * string * string * string list
+  | Sq_create_index of bool * bool * string * string
+                       * (string * int option) list
   | Sq_drop_index of bool * string
   (* unit 89: table, column, NOT NULL flag, DEFAULT
      expression, CHECKs with text lengths, PRIMARY
@@ -1454,6 +1486,7 @@ type sqlite_parsed =
                     * sqlite_fk_stage list (* unit 96 *)
                     (* unit 104: GENERATED definition *)
                     * (sqlite_expr * bool * string) option
+                    * int (* unit 105: collation id *)
   (* unit 90: RENAME TO / RENAME [COLUMN] a TO b /
      DROP [COLUMN] a *)
   | Sq_alter_rename_table of string * string
@@ -1806,7 +1839,7 @@ let sq_persist_decode payload =
     | 6 ->
         let r = r_colref () in
         let neg = r_b () in
-        Sq_cond_in_sub (r, neg, r_sub ())
+        Sq_cond_in_sub ((r, None), neg, r_sub ())
     | 7 ->
         let neg = r_b () in
         Sq_cond_exists (neg, r_sub ())
@@ -1890,7 +1923,7 @@ let sq_persist_decode payload =
               let agg = r_agg () in
               let op = r_op () in
               let v = r_value () in
-              (agg, op, v))
+              (agg, None, op, v, None))
         in
         let conns = r_list r_b in
         (conds, conns))
@@ -1899,7 +1932,7 @@ let sq_persist_decode payload =
     r_list (fun () ->
         let key =
           match r_i () with
-          | 0 -> Sq_order_col (r_colref ())
+          | 0 -> Sq_order_col (r_colref (), None)
           | 1 -> Sq_order_expr (r_expr ())
           | _ -> bad ()
         in
@@ -1908,7 +1941,9 @@ let sq_persist_decode payload =
   in
   let r_limit () = r_opt r_value in
   let r_upsert () =
-    let target = r_opt (fun () -> r_list r_s) in
+    let target =
+      r_opt (fun () ->
+          r_list (fun () -> (r_s (), None))) in
     let sets =
       r_opt (fun () ->
           r_list (fun () ->
@@ -1949,7 +1984,8 @@ let sq_persist_decode payload =
           let it = r_list r_b in
           let uniq =
             r_list (fun () ->
-                let cs = r_list r_s in
+                let cs =
+                  r_list (fun () -> (r_s (), None)) in
                 let k = r_i () in
                 (cs, k))
           in
@@ -1959,7 +1995,8 @@ let sq_persist_decode payload =
           let fks = r_list r_fk_stage in
           Sq_create (ine, name, cols, nn, it, uniq, pkc,
                      defs, checks, fks,
-                     List.map (fun _ -> None) cols)
+                     List.map (fun _ -> None) cols,
+                     List.map (fun _ -> 0) cols)
       | 1 ->
           let mode = r_i () in
           let name = r_s () in
@@ -1989,11 +2026,12 @@ let sq_persist_decode payload =
                 let left = r_b () in
                 let a = r_colref () in
                 let b = r_colref () in
-                (t, left, a, b))
+                (t, left, (a, None), (b, None)))
           in
           let items = r_opt (fun () -> r_list r_item) in
           let where = r_where () in
-          let group = r_list r_s in
+          let group =
+            r_list (fun () -> (r_s (), None)) in
           let having = r_having () in
           let order = r_order () in
           let limit = r_limit () in
@@ -2035,7 +2073,8 @@ let sq_persist_decode payload =
           let ine = r_b () in
           let name = r_s () in
           let table = r_s () in
-          let cols = r_list r_s in
+          let cols =
+            r_list (fun () -> (r_s (), None)) in
           Sq_create_index (uniq, ine, name, table, cols)
       | 10 ->
           let ie = r_b () in
@@ -2049,7 +2088,7 @@ let sq_persist_decode payload =
           let pkuniq = r_b () in
           let fks = r_list r_fk_stage in
           Sq_alter_add (table, col, nn, def, checks, pkuniq,
-                        fks, None)
+                        fks, None, 0)
       | 12 ->
           let a = r_s () in
           Sq_alter_rename_table (a, r_s ())
@@ -2109,7 +2148,9 @@ let sq_persist_decode payload =
     let cols = r_list r_s in
     let rows = r_list (fun () -> r_list r_cell) in
     let nn = r_list r_b in
-    let uniq = r_list (fun () -> r_list r_i) in
+    let uniq =
+      r_list (fun () ->
+          r_list (fun () -> (r_i (), 0))) in
     let rowid = r_opt r_i in
     let defaults = r_list (fun () -> r_opt r_cell) in
     let checks = r_checks () in
@@ -2119,7 +2160,9 @@ let sq_persist_decode payload =
        || List.length fks > 8
     then bad ();
     { sq_name = name; sq_cols = cols; sq_rows = rows;
-      sq_notnull = nn; sq_uniq = uniq; sq_rowid = rowid;
+      sq_notnull = nn;
+      sq_coll = List.map (fun _ -> 0) cols;
+      sq_uniq = uniq; sq_rowid = rowid;
       sq_defaults = defaults; sq_checks = checks;
       sq_pk = pk; sq_fks = fks;
       sq_gen = List.map (fun _ -> None) cols }
@@ -2130,7 +2173,8 @@ let sq_persist_decode payload =
         let name = r_s () in
         let table = r_s () in
         let unique = r_b () in
-        let cols = r_list r_s in
+        let cols =
+          r_list (fun () -> (r_s (), None)) in
         { sq_ix_name = name; sq_ix_table = table;
           sq_ix_unique = unique; sq_ix_cols = cols })
   in
@@ -2191,6 +2235,7 @@ let rec sq_expr_cols = function
   | Sq_expr_func (_, args) ->
       List.concat_map sq_expr_cols args
   | Sq_expr_cast (_, e) -> sq_expr_cols e
+  | Sq_expr_collate (_, e) -> sq_expr_cols e
   | Sq_expr_scalar _ -> []
   | Sq_expr_case (base, whens, els) ->
       (match base with
@@ -2226,7 +2271,7 @@ let sq_cond_cols = function
   | Sq_cond_is (e, _, _) -> sq_expr_cols e
   | Sq_cond_between (e, _, _, _) -> sq_expr_cols e
   | Sq_cond_in (e, _, _) -> sq_expr_cols e
-  | Sq_cond_in_sub (c, _, _) -> [ c ]
+  | Sq_cond_in_sub ((c, _), _, _) -> [ c ]
   | Sq_cond_exists _ -> []
   | Sq_cond_like (e, _, _, _) -> sq_expr_cols e
   | Sq_cond_glob (e, _, _) -> sq_expr_cols e
@@ -2418,6 +2463,22 @@ let rec sq_parse (sql : string) : sqlite_parsed =
     if accept_char '.' then (Some first, name ())
     else (None, first)
   in
+  (* unit 105: a collation name after COLLATE; only
+     BINARY / NOCASE / RTRIM exist, an unknown name
+     errors here at parse (SQLite errors only when a
+     comparison actually uses it -- documented
+     deviation) *)
+  let collate_name () =
+    match sq_upper (name ()) with
+    | "BINARY" -> 0
+    | "NOCASE" -> 1
+    | "RTRIM" -> 2
+    | _ -> err ()
+  in
+  let collate_opt () =
+    if accept_kw "COLLATE" then Some (collate_name ())
+    else None
+  in
   let value () =
     skip ();
     if !pos >= n then err ();
@@ -2585,7 +2646,18 @@ let rec sq_parse (sql : string) : sqlite_parsed =
       incr pos;
       expr_unary (depth + 1)
     end else expr_primary depth
+  (* unit 105: COLLATE is a postfix on a primary,
+     repeatable (the outermost wins, as SQLite) *)
   and expr_primary depth =
+    let rec suffix e =
+      if accept_kw "COLLATE" then begin
+        let c = collate_name () in
+        expr_node ();
+        suffix (Sq_expr_collate (c, e))
+      end else e
+    in
+    suffix (expr_primary_raw depth)
+  and expr_primary_raw depth =
     skip ();
     if !pos >= n then err ();
     let c = sql.[!pos] in
@@ -2889,6 +2961,7 @@ let rec sq_parse (sql : string) : sqlite_parsed =
       | Sq_expr_bin (_, a, b) -> const_expr a; const_expr b
       | Sq_expr_func (_, args) -> List.iter const_expr args
       | Sq_expr_cast (_, e) -> const_expr e
+      | Sq_expr_collate (_, e) -> const_expr e
       | Sq_expr_case (base, whens, els) ->
           Option.iter const_expr base;
           List.iter
@@ -3061,11 +3134,16 @@ let rec sq_parse (sql : string) : sqlite_parsed =
       let lhs = expr () in
       let col =
         match lhs with
-        | Sq_expr_col r -> r
-        | _ -> (None, "")
+        | Sq_expr_col r -> (r, None)
+        | Sq_expr_collate (c, Sq_expr_col r) ->
+            (r, Some c)
+        | _ -> ((None, ""), None)
       in
       let single_col =
-        match lhs with Sq_expr_col _ -> true | _ -> false
+        match lhs with
+        | Sq_expr_col _ | Sq_expr_collate (_, Sq_expr_col _) ->
+            true
+        | _ -> false
       in
       if accept_kw "IS" then begin
         let neg = accept_kw "NOT" in
@@ -3358,7 +3436,9 @@ let rec sq_parse (sql : string) : sqlite_parsed =
           let e = expr () in
           let col =
             match e with
-            | Sq_expr_col r -> Sq_order_col r
+            | Sq_expr_col r -> Sq_order_col (r, None)
+            | Sq_expr_collate (c, Sq_expr_col r) ->
+                Sq_order_col (r, Some c)
             | Sq_expr_lit (Sq_int _) -> err ()
             | _ -> Sq_order_expr e
           in
@@ -3577,9 +3657,12 @@ let rec sq_parse (sql : string) : sqlite_parsed =
             let uname = name () in
             expect_kw "ON";
             let lref = colref () in
+            let lcoll = collate_opt () in
             expect_char '=';
             let rref = colref () in
-            Some (uname, left, lref, rref)
+            let rcoll = collate_opt () in
+            Some (uname, left, (lref, lcoll),
+                  (rref, rcoll))
           end else None
         in
         let where = opt_where () in
@@ -3619,7 +3702,8 @@ let rec sq_parse (sql : string) : sqlite_parsed =
           if accept_kw "GROUP" then begin
             expect_kw "BY";
             let rec gs acc =
-              let acc = name () :: acc in
+              let gname = name () in
+              let acc = (gname, collate_opt ()) :: acc in
               if List.length acc >= 32 then List.rev acc
               else if accept_char ',' then gs acc
               else List.rev acc
@@ -3633,9 +3717,11 @@ let rec sq_parse (sql : string) : sqlite_parsed =
               let w = name () in
               expect_char '(';
               let agg = agg_call w in
+              let acoll = collate_opt () in
               let op = where_op () in
               let v = value () in
-              (agg, op, v)
+              let vcoll = collate_opt () in
+              (agg, acoll, op, v, vcoll)
             in
             let first = cond () in
             let rec rest conds conns =
@@ -3676,7 +3762,7 @@ let rec sq_parse (sql : string) : sqlite_parsed =
         expect_char '(';
         let rec cols acc =
           let col = name () in
-          let acc = col :: acc in
+          let acc = (col, collate_opt ()) :: acc in
           if accept_char ',' then cols acc
           else begin expect_char ')'; List.rev acc end
         in
@@ -3684,7 +3770,7 @@ let rec sq_parse (sql : string) : sqlite_parsed =
         if List.length cs > 8 then err ();
         let seen = Hashtbl.create 4 in
         List.iter
-          (fun c ->
+          (fun (c, _) ->
              let u = sq_upper c in
              if Hashtbl.mem seen u then err ();
              Hashtbl.replace seen u ())
@@ -3974,6 +4060,7 @@ let rec sq_parse (sql : string) : sqlite_parsed =
       let inttype_rev = ref [] in
       let defaults_rev = ref [] in
       let gens_rev = ref [] in
+      let colls_rev = ref [] in
       let checks_rev = ref [] in
       let checks_total = ref 0 in
       let add_check () =
@@ -4010,8 +4097,9 @@ let rec sq_parse (sql : string) : sqlite_parsed =
           expect_char '(';
           let rec names acc =
             let c = name () in
+            let cc = collate_opt () in
             ignore (accept_kw "ASC" || accept_kw "DESC");
-            let acc = c :: acc in
+            let acc = (c, cc) :: acc in
             if List.length acc > 8 then err ();
             if accept_char ',' then names acc
             else begin expect_char ')'; List.rev acc end
@@ -4061,6 +4149,7 @@ let rec sq_parse (sql : string) : sqlite_parsed =
           let col_uq = ref false in
           let col_default = ref None in
           let col_gen = ref None in
+          let col_coll = ref 0 in
           let rec words () =
             match peek () with
             | Some (',' | ')') -> ()
@@ -4077,12 +4166,14 @@ let rec sq_parse (sql : string) : sqlite_parsed =
                      constr_seen := true;
                      if not !col_pk then begin
                        col_pk := true;
-                       add_set [ w ] (if desc then 2 else 1)
+                       add_set [ (w, None) ]
+                         (if desc then 2 else 1)
                      end
                  | "UNIQUE" ->
                      constr_seen := true;
                      if not !col_uq then begin
-                       col_uq := true; add_set [ w ] 0
+                       col_uq := true;
+                       add_set [ (w, None) ] 0
                      end
                  | "NOT" ->
                      expect_kw "NULL";
@@ -4149,7 +4240,13 @@ let rec sq_parse (sql : string) : sqlite_parsed =
                      (* unit 96 column REFERENCES *)
                      constr_seen := true;
                      add_fk (fk_references [ w ])
-                 | "COLLATE"
+                 | "COLLATE" ->
+                     (* unit 105: column collation, any
+                        position among type words and
+                        constraints, a repeat keeps the
+                        last, as SQLite *)
+                     constr_seen := true;
+                     col_coll := collate_name ()
                  | "FOREIGN" | "AUTOINCREMENT" | "ON" -> err ()
                  | _ ->
                      if !constr_seen then err ();
@@ -4164,7 +4261,8 @@ let rec sq_parse (sql : string) : sqlite_parsed =
           notnull_rev := !notnull :: !notnull_rev;
           inttype_rev := !int_type :: !inttype_rev;
           defaults_rev := !col_default :: !defaults_rev;
-          gens_rev := !col_gen :: !gens_rev
+          gens_rev := !col_gen :: !gens_rev;
+          colls_rev := !col_coll :: !colls_rev
         end;
         if accept_char ',' then entry ()
         else expect_char ')'
@@ -4184,7 +4282,8 @@ let rec sq_parse (sql : string) : sqlite_parsed =
                  List.rev !defaults_rev,
                  List.rev !checks_rev,
                  List.rev !fks_rev,
-                 List.rev !gens_rev)
+                 List.rev !gens_rev,
+                 List.rev !colls_rev)
       end
       end
     end else if kw = "INSERT" || kw = "REPLACE" then begin
@@ -4219,7 +4318,7 @@ let rec sq_parse (sql : string) : sqlite_parsed =
             if accept_char '(' then begin
               let rec go acc =
                 let c = name () in
-                let acc = c :: acc in
+                let acc = (c, collate_opt ()) :: acc in
                 if accept_char ',' then go acc
                 else begin expect_char ')'; List.rev acc end
               in
@@ -4227,7 +4326,7 @@ let rec sq_parse (sql : string) : sqlite_parsed =
               if List.length cs > 8 then err ();
               let seen = Hashtbl.create 4 in
               List.iter
-                (fun c ->
+                (fun (c, _) ->
                    let u = sq_upper c in
                    if Hashtbl.mem seen u then err ();
                    Hashtbl.replace seen u ())
@@ -4484,6 +4583,7 @@ let rec sq_parse (sql : string) : sqlite_parsed =
       let constr_seen = ref false in
       let col_default = ref None in
       let col_gen = ref None in
+      let col_coll = ref 0 in
       let pk_uq = ref false in
       let checks_rev = ref [] in
       let fks_rev = ref [] in
@@ -4556,7 +4656,9 @@ let rec sq_parse (sql : string) : sqlite_parsed =
                  constr_seen := true;
                  if List.length !fks_rev >= 8 then err ();
                  fks_rev := fk_references [ w ] :: !fks_rev
-             | "COLLATE"
+             | "COLLATE" ->
+                 constr_seen := true;
+                 col_coll := collate_name ()
              | "FOREIGN" | "AUTOINCREMENT" | "ON" -> err ()
              | _ -> if !constr_seen then err ());
             words ()
@@ -4565,7 +4667,8 @@ let rec sq_parse (sql : string) : sqlite_parsed =
       words ();
       Sq_alter_add (tname, w, !notnull, !col_default,
                     List.rev !checks_rev, !pk_uq,
-                    List.rev !fks_rev, !col_gen)
+                    List.rev !fks_rev, !col_gen,
+                    !col_coll)
       end
     end else if kw = "PRAGMA" then begin
       (* unit 100 PRAGMA subset: [main.]busy_timeout /
@@ -4778,6 +4881,19 @@ let sq_persist_magic97a = "SCIDB97A"
    generated columns.  Generated values ride the
    row cells as materialized, VIRTUAL included. *)
 let sq_persist_magic104 = "SCDB104U"
+(* unit 105: a db holding any non-BINARY collation
+   (column, uniqueness-set effective, or an explicit
+   index COLLATE) writes magic SCDB105U, payload
+   length still by generated columns; the collation
+   bits ride spare slots -- table slot +176 (2 bits
+   per column), index record +112 (2 bits per index
+   column: 0 inherit / 1 BINARY / 2 NOCASE /
+   3 RTRIM), uniqueness-set kind high bits (2 bits
+   per set column, effective collation).  A db with
+   no collation keeps writing 98U/104U byte-for-byte;
+   105U loads at either payload length, older magics
+   must carry zero collation bits. *)
+let sq_persist_magic105 = "SCDB105U"
 let sq_persist_payload_len = 94208
 let sq_persist_payload_len104 = 102400
 
@@ -4872,6 +4988,12 @@ let sq_render_check (where : sqlite_where) : string =
           (fun i a -> if i > 0 then add ","; expr 0 a)
           args;
         add ")"
+    | Sq_expr_collate (c, e) ->
+        expr 4 e;
+        add (match c with
+             | 1 -> " collate nocase"
+             | 2 -> " collate rtrim"
+             | _ -> " collate binary")
     | Sq_expr_cast (aff, e) ->
         add "cast("; expr 0 e; add " as ";
         add (match aff with
@@ -4956,8 +5078,13 @@ let sq_render_check (where : sqlite_where) : string =
           (fun i v -> if i > 0 then add ","; value v)
           vs;
         add ")"
-    | Sq_cond_in_sub (r, neg, sub) ->
+    | Sq_cond_in_sub ((r, expl), neg, sub) ->
         colref r;
+        (match expl with
+         | Some 1 -> add " collate nocase"
+         | Some 2 -> add " collate rtrim"
+         | Some _ -> add " collate binary"
+         | None -> ());
         add (if neg then " not in(select " else " in(select ");
         add sub.sq_sub_col; add " from ";
         add sub.sq_sub_table;
@@ -5047,7 +5174,21 @@ let sq_gen_validate cols gens =
   List.iteri
     (fun i g -> if g <> None then visit i) gens
 
-let sq_persist_encode_raw db : string =
+let sq_persist_has_coll db =
+  List.exists
+    (fun t ->
+       List.exists (fun c -> c <> 0) t.sq_coll
+       || List.exists
+            (List.exists (fun (_, c) -> c <> 0))
+            t.sq_uniq)
+    db.sq_tables
+  || List.exists
+       (fun ix ->
+          List.exists (fun (_, e) -> e <> None)
+            ix.sq_ix_cols)
+       db.sq_indexes
+
+let sq_persist_encode_raw db : string * string =
   let has_gen =
     List.exists
       (fun t -> List.exists (fun g -> g <> None) t.sq_gen)
@@ -5103,6 +5244,12 @@ let sq_persist_encode_raw db : string =
        List.iteri
          (fun ci c -> put_name (base + 48 + ci * 16) c)
          t.sq_cols;
+       put_i (base + 176)
+         (List.fold_left
+            (fun (i, acc) c ->
+               (i + 1, acc lor (c lsl (2 * i))))
+            (0, 0) t.sq_coll
+          |> snd);
        List.iteri
          (fun ri row ->
             List.iteri
@@ -5135,7 +5282,7 @@ let sq_persist_encode_raw db : string =
             put_i (rec_ + 16) (List.length ix.sq_ix_cols);
             put_name (rec_ + 24) ix.sq_ix_name;
             List.iteri
-              (fun ci c ->
+              (fun ci (c, _expl) ->
                  let idx =
                    let rec find i = function
                      | [] -> fail ()
@@ -5146,7 +5293,18 @@ let sq_persist_encode_raw db : string =
                    find 0 t.sq_cols
                  in
                  put_i (rec_ + 40 + ci * 8) idx)
-              ix.sq_ix_cols)
+              ix.sq_ix_cols;
+            put_i (rec_ + 112)
+              (List.fold_left
+                 (fun (i, acc) (_, expl) ->
+                    let code =
+                      match expl with
+                      | None -> 0
+                      | Some c -> c + 1
+                    in
+                    (i + 1, acc lor (code lsl (2 * i))))
+                 (0, 0) ix.sq_ix_cols
+               |> snd))
          ixs;
        (* constraints *)
        let nn_mask =
@@ -5167,13 +5325,23 @@ let sq_persist_encode_raw db : string =
             let rec_ = base + 13528 + si * 80 in
             put_i rec_ (List.length set);
             let kind =
-              if not !pk_marked && t.sq_pk = Some set
+              if not !pk_marked
+                 && t.sq_pk
+                    = Some (List.map fst set)
               then begin pk_marked := true; 1 end
               else 0
             in
-            put_i (rec_ + 8) kind;
+            let collbits =
+              List.fold_left
+                (fun (i, acc) (_, c) ->
+                   (i + 1, acc lor (c lsl (2 * i))))
+                (0, 0) set
+              |> snd
+            in
+            put_i (rec_ + 8) (kind lor (collbits lsl 8));
             List.iteri
-              (fun ci idx -> put_i (rec_ + 16 + ci * 8) idx)
+              (fun ci (idx, _) ->
+                 put_i (rec_ + 16 + ci * 8) idx)
               set)
          t.sq_uniq;
        (* defaults *)
@@ -5301,9 +5469,12 @@ let sq_persist_encode_raw db : string =
        Bytes.blit_string body 0 out (rec_ + 336)
          (String.length body))
     db.sq_triggers;
-  Bytes.to_string out
+  ((if sq_persist_has_coll db then sq_persist_magic105
+    else if has_gen then sq_persist_magic104
+    else sq_persist_magic98),
+   Bytes.to_string out)
 
-let sq_persist_decode_raw (payload : string) =
+let sq_persist_decode_raw allow_coll (payload : string) =
   let bad () = raise (Sq_error 26) in
   let has_gen =
     if String.length payload = sq_persist_payload_len
@@ -5369,6 +5540,16 @@ let sq_persist_decode_raw (payload : string) =
         List.init ncols
           (fun ci -> get_name (base + 48 + ci * 16))
       in
+      let collbits = get_i (base + 176) in
+      if collbits < 0 || collbits lsr (2 * ncols) <> 0
+         || (collbits <> 0 && not allow_coll)
+      then bad ();
+      let colls =
+        List.init ncols (fun ci ->
+            let c = (collbits lsr (2 * ci)) land 3 in
+            if c = 3 then bad ();
+            c)
+      in
       let rows =
         List.init nrows (fun ri ->
             List.init ncols (fun ci ->
@@ -5385,11 +5566,20 @@ let sq_persist_decode_raw (payload : string) =
           let inc = get_i (rec_ + 16) in
           range 1 8 inc;
           let iname = get_name (rec_ + 24) in
+          let ixcollbits = get_i (rec_ + 112) in
+          if ixcollbits < 0
+             || ixcollbits lsr (2 * inc) <> 0
+             || (ixcollbits <> 0 && not allow_coll)
+          then bad ();
           let icols =
             List.init inc (fun ci ->
                 let idx = get_i (rec_ + 40 + ci * 8) in
                 range 0 (ncols - 1) idx;
-                List.nth cols idx)
+                let code =
+                  (ixcollbits lsr (2 * ci)) land 3 in
+                (List.nth cols idx,
+                 if code = 0 then None
+                 else Some (code - 1)))
           in
           indexes :=
             !indexes
@@ -5410,17 +5600,25 @@ let sq_persist_decode_raw (payload : string) =
         let rec_ = base + 13528 + si * 80 in
         let sc = get_i rec_ in
         range 1 8 sc;
-        let kind = get_i (rec_ + 8) in
+        let kind_full = get_i (rec_ + 8) in
+        if kind_full < 0 then bad ();
+        let kind = kind_full land 255 in
         range 0 2 kind;
+        let set_collbits = kind_full lsr 8 in
+        if set_collbits lsr (2 * sc) <> 0
+           || (set_collbits <> 0 && not allow_coll)
+        then bad ();
         let set =
           List.init sc (fun ci ->
               let idx = get_i (rec_ + 16 + ci * 8) in
               range 0 (ncols - 1) idx;
-              idx)
+              let c = (set_collbits lsr (2 * ci)) land 3 in
+              if c = 3 then bad ();
+              (idx, c))
         in
         if kind <> 0 then begin
           if !pk <> None then bad ();
-          pk := Some set
+          pk := Some (List.map fst set)
         end;
         uniq := !uniq @ [ set ]
       done;
@@ -5449,7 +5647,8 @@ let sq_persist_decode_raw (payload : string) =
             match sq_parse
                     ("create table sq98chk(x check("
                      ^ text ^ "))") with
-            | Sq_create (_, _, _, _, _, _, _, _, cs, _, _) ->
+            | Sq_create (_, _, _, _, _, _, _, _, cs, _, _,
+                         _) ->
                 (match cs with
                  | [ (w, _) ] -> w
                  | _ -> bad ())
@@ -5529,7 +5728,8 @@ let sq_persist_decode_raw (payload : string) =
                            ^ text ^ "))")
                       with
                       | Sq_create (_, _, _, _, _, _, _, _,
-                                   _, _, [ Some (e, _, _) ]) ->
+                                   _, _,
+                                   [ Some (e, _, _) ], _) ->
                           e
                       | _ -> bad ()
                     with Sq_error _ -> bad ()
@@ -5561,6 +5761,7 @@ let sq_persist_decode_raw (payload : string) =
               sq_notnull =
                 List.init ncols
                   (fun ci -> nn_mask land (1 lsl ci) <> 0);
+              sq_coll = colls;
               sq_uniq = !uniq;
               sq_rowid =
                 (if rowid = -1 then None else Some rowid);
@@ -5766,7 +5967,7 @@ let sq_persist_save db =
             loaded or last saved *)
          if sq_persist_disk_token path <> db.sq_token
          then raise (Sq_error 5);
-         let payload = sq_persist_encode_raw db in
+         let (magic, payload) = sq_persist_encode_raw db in
          let tmp =
            path ^ ".tmp" ^ string_of_int (Unix.getpid ())
          in
@@ -5789,10 +5990,7 @@ let sq_persist_save db =
                          255L)))
             done;
             let content =
-              (if plen = sq_persist_payload_len104
-               then sq_persist_magic104
-               else sq_persist_magic98)
-              ^ Bytes.to_string lenb
+              magic ^ Bytes.to_string lenb
               ^ payload ^ Bytes.to_string sumb
             in
             let oc =
@@ -5867,7 +6065,9 @@ let sq_persist_load_locked path =
                 || String.sub data 0 8
                    = sq_persist_magic97a
                 || String.sub data 0 8
-                   = sq_persist_magic104)
+                   = sq_persist_magic104
+                || String.sub data 0 8
+                   = sq_persist_magic105)
     then begin
       let plen = ref 0L in
       for k = 7 downto 0 do
@@ -5885,9 +6085,11 @@ let sq_persist_load_locked path =
       in
       (* unit 104: the magic and the payload length
          must agree (104U carries the generated
-         region, 98U/97A never do) *)
-      if (String.sub data 0 8 = sq_persist_magic104)
-         <> (plen = sq_persist_payload_len104)
+         region, 98U/97A never do; unit 105: 105U
+         carries collation bits at either length) *)
+      if String.sub data 0 8 <> sq_persist_magic105
+         && (String.sub data 0 8 = sq_persist_magic104)
+            <> (plen = sq_persist_payload_len104)
       then raise (Sq_error 26);
       if n <> 16 + plen + 8 then raise (Sq_error 26);
       let payload = String.sub data 16 plen in
@@ -5899,7 +6101,11 @@ let sq_persist_load_locked path =
       done;
       if sq_fnv1a payload <> !stored
       then raise (Sq_error 26);
-      let (t, i, v, tr) = sq_persist_decode_raw payload in
+      let (t, i, v, tr) =
+        sq_persist_decode_raw
+          (String.sub data 0 8 = sq_persist_magic105)
+          payload
+      in
       (t, i, v, tr, sq_persist_token data)
     end
     else begin
@@ -5967,6 +6173,39 @@ let sq_cell_rank = function
   | Sq_text _ -> 2
   | Sq_blob _ -> 3
 
+(* unit 105 collations: id 0 BINARY (bytewise), 1
+   NOCASE (ASCII letters fold), 2 RTRIM (trailing
+   spaces ignored); text-text only, blobs and numbers
+   never see it.  sq_cell_cmp reads the active
+   collation; every comparison site sets it (or
+   leaves the binary default) for the duration. *)
+let sq_active_coll = ref 0
+
+let sq_with_coll c f =
+  let old = !sq_active_coll in
+  sq_active_coll := c;
+  match f () with
+  | r -> sq_active_coll := old; r
+  | exception e -> sq_active_coll := old; raise e
+
+let sq_text_cmp_coll c x y =
+  match c with
+  | 1 ->
+      let fold ch =
+        if ch >= 'A' && ch <= 'Z'
+        then Char.chr (Char.code ch + 32) else ch
+      in
+      String.compare (String.map fold x)
+        (String.map fold y)
+  | 2 ->
+      let trim t =
+        let m = ref (String.length t) in
+        while !m > 0 && t.[!m - 1] = ' ' do decr m done;
+        String.sub t 0 !m
+      in
+      String.compare (trim x) (trim y)
+  | _ -> String.compare x y
+
 let sq_cell_cmp a b =
   match a, b with
   | Sq_null, _ | _, Sq_null -> None
@@ -5978,7 +6217,8 @@ let sq_cell_cmp a b =
   | Sq_real x, Sq_int y ->
       Some (Float.compare x (Int64.to_float y))
   | Sq_real x, Sq_real y -> Some (Float.compare x y)
-  | Sq_text x, Sq_text y -> Some (String.compare x y)
+  | Sq_text x, Sq_text y ->
+      Some (sq_text_cmp_coll !sq_active_coll x y)
   | Sq_blob x, Sq_blob y -> Some (String.compare x y)
   | _ -> Some (Int.compare (sq_cell_rank a) (sq_cell_rank b))
 
@@ -6113,16 +6353,177 @@ let sq_glob_matches text pat =
    forms not true; otherwise NOT IN hits (including
    the empty set, where IN never hits and NOT IN
    always does). *)
-let sq_in_matches cell neg vals =
+let sq_in_matches coll cell neg vals =
   let rec go saw_null = function
     | [] -> if saw_null then false else neg
     | v :: rest ->
-        (match sq_cell_cmp cell v with
+        (match sq_with_coll coll
+                 (fun () -> sq_cell_cmp cell v) with
          | Some 0 -> not neg
          | Some _ -> go saw_null rest
          | None -> go true rest)
   in
   go false vals
+
+(* unit 105 collation derivation, measured against
+   python3 sqlite3: an expression's collation is
+   (strength, id) -- strength 2 explicit (the first
+   COLLATE node in a pre-order walk of the whole
+   expression, scalar-subquery interiors excluded),
+   strength 1 implicit (the expression is a column,
+   or a CAST chain ending in a column: the column's
+   declared collation), strength 0 none.  A binary
+   comparison uses the stronger side, ties (both
+   explicit, both implicit) go to the left, none /
+   none is BINARY.  The resolver maps a column
+   reference in the current scope to its implicit
+   (strength, id); statement execution installs it
+   (single table, JOIN pair, CHECK / GENERATED table,
+   UPSERT target, trigger NEW/OLD) and subquery
+   evaluation composes inner over outer. *)
+let sq_coll_resolver
+    : (sqlite_colref -> int * int) ref =
+  ref (fun _ -> (0, 0))
+
+let sq_with_resolver r f =
+  let old = !sq_coll_resolver in
+  sq_coll_resolver := r;
+  match f () with
+  | x -> sq_coll_resolver := old; x
+  | exception e -> sq_coll_resolver := old; raise e
+
+let sq_resolver_table t (qual, c) =
+  match qual with
+  | Some q
+    when sq_upper q <> sq_upper t.sq_name
+         && sq_upper q <> "EXCLUDED" ->
+      (0, 0)
+  | _ ->
+      (match sq_col_index t c with
+       | Some i -> (1, List.nth t.sq_coll i)
+       | None -> (0, 0))
+
+let sq_resolver_tables tables (qual, c) =
+  match qual with
+  | Some q ->
+      (match
+         List.find_opt
+           (fun (n, _, _) -> sq_upper n = sq_upper q)
+           tables
+       with
+       | Some (_, t, _) ->
+           (match sq_col_index t c with
+            | Some i -> (1, List.nth t.sq_coll i)
+            | None -> (0, 0))
+       | None -> (0, 0))
+  | None ->
+      let hits =
+        List.filter_map
+          (fun (_, t, _) ->
+             Option.map
+               (fun i -> (1, List.nth t.sq_coll i))
+               (sq_col_index t c))
+          tables
+      in
+      (match hits with [ h ] -> h | _ -> (0, 0))
+
+let rec sq_expr_explicit = function
+  | Sq_expr_collate (c, _) -> Some c
+  | Sq_expr_lit _ | Sq_expr_param _ | Sq_expr_col _
+  | Sq_expr_scalar _ -> None
+  | Sq_expr_neg e -> sq_expr_explicit e
+  | Sq_expr_bin (_, a, b) ->
+      (match sq_expr_explicit a with
+       | Some _ as r -> r
+       | None -> sq_expr_explicit b)
+  | Sq_expr_func (_, args) ->
+      let rec go = function
+        | [] -> None
+        | e :: rest ->
+            (match sq_expr_explicit e with
+             | Some _ as r -> r
+             | None -> go rest)
+      in
+      go args
+  | Sq_expr_cast (_, e) -> sq_expr_explicit e
+  | Sq_expr_case (base, whens, els) ->
+      let first_some opts =
+        let rec go = function
+          | [] -> None
+          | Some _ as r :: _ -> r
+          | None :: rest -> go rest
+        in
+        go opts
+      in
+      first_some
+        ((match base with
+          | Some e -> sq_expr_explicit e
+          | None -> None)
+         :: List.concat_map
+              (fun (w, t) ->
+                 [ (match w with
+                    | Sq_when_val e -> sq_expr_explicit e
+                    | Sq_when_pred p ->
+                        sq_pred_explicit p);
+                   sq_expr_explicit t ])
+              whens
+         @ [ (match els with
+              | Some e -> sq_expr_explicit e
+              | None -> None) ])
+
+and sq_pred_explicit = function
+  | Sq_pred_truthy e -> sq_expr_explicit e
+  | Sq_pred_cmp (a, _, b) ->
+      (match sq_expr_explicit a with
+       | Some _ as r -> r
+       | None -> sq_expr_explicit b)
+  | Sq_pred_is (a, _, b) ->
+      (match sq_expr_explicit a with
+       | Some _ as r -> r
+       | None ->
+           (match b with
+            | Some e -> sq_expr_explicit e
+            | None -> None))
+  | Sq_pred_between (a, _, lo, hi) ->
+      (match sq_expr_explicit a with
+       | Some _ as r -> r
+       | None ->
+           (match sq_expr_explicit lo with
+            | Some _ as r -> r
+            | None -> sq_expr_explicit hi))
+  | Sq_pred_in (a, _, _) -> sq_expr_explicit a
+  | Sq_pred_like (a, _, _, _) -> sq_expr_explicit a
+  | Sq_pred_glob (a, _, _) -> sq_expr_explicit a
+
+let sq_expr_coll e =
+  match sq_expr_explicit e with
+  | Some c -> (2, c)
+  | None ->
+      let rec implicit = function
+        | Sq_expr_col r -> !sq_coll_resolver r
+        | Sq_expr_cast (_, e) -> implicit e
+        | _ -> (0, 0)
+      in
+      implicit e
+
+let sq_pick_coll (s1, c1) (s2, c2) =
+  if s1 >= s2 then c1 else c2
+
+let sq_cmp_coll coll a b =
+  sq_with_coll coll (fun () -> sq_cell_cmp a b)
+
+let sq_sort_cmp_coll coll a b =
+  sq_with_coll coll (fun () ->
+      let rank = function
+        | Sq_null -> 0
+        | Sq_real x when x <> x -> 0
+        | c -> sq_cell_rank c
+      in
+      let ra = rank a and rb = rank b in
+      if ra = 0 && rb = 0 then 0
+      else if ra = 0 then -1
+      else if rb = 0 then 1
+      else Option.get (sq_cell_cmp a b))
 
 (* Unit 75 arithmetic: numeric view of a cell.
    NULL/NaN is nullish; text/blob take SQLite
@@ -6508,6 +6909,8 @@ let sq_cast_eval aff c =
          | Sq_null -> Sq_null)
 
 let rec sq_expr_eval db binds cell_of = function
+  | Sq_expr_collate (_, e) ->
+      sq_expr_eval db binds cell_of e
   | Sq_expr_lit c -> c
   | Sq_expr_param i ->
       (match Hashtbl.find_opt binds i with
@@ -6560,7 +6963,13 @@ let rec sq_expr_eval db binds cell_of = function
             let hit =
               match w, base_cell with
               | Sq_when_val e, Some b ->
-                  sq_cell_cmp b (sq_expr_eval db binds cell_of e)
+                  sq_cmp_coll
+                    (sq_pick_coll
+                       (match base with
+                        | Some be -> sq_expr_coll be
+                        | None -> (0, 0))
+                       (sq_expr_coll e))
+                    b (sq_expr_eval db binds cell_of e)
                   = Some 0
               | Sq_when_pred p, None ->
                   sq_pred_eval db binds cell_of p
@@ -6579,7 +6988,9 @@ and sq_pred_eval db binds cell_of = function
        | Sq_num_real x -> x <> 0.0)
   | Sq_pred_cmp (a, op, b) ->
       (match
-         sq_cell_cmp (sq_expr_eval db binds cell_of a)
+         sq_cmp_coll
+           (sq_pick_coll (sq_expr_coll a) (sq_expr_coll b))
+           (sq_expr_eval db binds cell_of a)
            (sq_expr_eval db binds cell_of b)
        with
        | None -> false
@@ -6596,25 +7007,37 @@ and sq_pred_eval db binds cell_of = function
              | true, true -> true
              | true, false | false, true -> false
              | false, false ->
-                 sq_cell_cmp cell other = Some 0
+                 sq_cmp_coll
+                   (sq_pick_coll (sq_expr_coll a)
+                      (match b with
+                       | Some e -> sq_expr_coll e
+                       | None -> (0, 0)))
+                   cell other = Some 0
            in
            equal <> neg)
   | Sq_pred_between (a, neg, lo, hi) ->
       let cell = sq_expr_eval db binds cell_of a in
       let ge =
         Option.map (fun c -> c >= 0)
-          (sq_cell_cmp cell (sq_expr_eval db binds cell_of lo))
+          (sq_cmp_coll
+             (sq_pick_coll (sq_expr_coll a)
+                (sq_expr_coll lo))
+             cell (sq_expr_eval db binds cell_of lo))
       in
       let le =
         Option.map (fun c -> c <= 0)
-          (sq_cell_cmp cell (sq_expr_eval db binds cell_of hi))
+          (sq_cmp_coll
+             (sq_pick_coll (sq_expr_coll a)
+                (sq_expr_coll hi))
+             cell (sq_expr_eval db binds cell_of hi))
       in
       (match ge, le with
        | Some false, _ | _, Some false -> neg
        | Some true, Some true -> not neg
        | _ -> false)
   | Sq_pred_in (a, neg, vals) ->
-      sq_in_matches (sq_expr_eval db binds cell_of a) neg
+      sq_in_matches (snd (sq_expr_coll a))
+        (sq_expr_eval db binds cell_of a) neg
         (List.map (sq_resolve binds) vals)
   | Sq_pred_like (a, neg, pat, esc) ->
       (match sq_expr_eval db binds cell_of a,
@@ -6887,13 +7310,19 @@ and sq_where_matches db cell_of binds (conds, conns, paren) =
   let one = function
     | Sq_cond_expr (a, op, b) ->
         (match
-           sq_cell_cmp (sq_expr_eval (Some db) binds cell_of a)
+           sq_cmp_coll
+             (sq_pick_coll (sq_expr_coll a)
+                (sq_expr_coll b))
+             (sq_expr_eval (Some db) binds cell_of a)
              (sq_expr_eval (Some db) binds cell_of b)
          with
          | None -> false
          | Some cmp -> sq_op_matches op cmp)
     | Sq_cond_cmp (col, op, v) ->
-        (match sq_cell_cmp (cell_of col) (sq_resolve binds v) with
+        (match
+           sq_cmp_coll (snd (!sq_coll_resolver col))
+             (cell_of col) (sq_resolve binds v)
+         with
          | None -> false
          | Some cmp -> sq_op_matches op cmp)
     | Sq_cond_null (lhs, is_null) ->
@@ -6911,7 +7340,9 @@ and sq_where_matches db cell_of binds (conds, conns, paren) =
           match sq_cell_is_null cell, sq_cell_is_null other with
           | true, true -> true
           | true, false | false, true -> false
-          | false, false -> sq_cell_cmp cell other = Some 0
+          | false, false ->
+              sq_cmp_coll (snd (sq_expr_coll lhs))
+                cell other = Some 0
         in
         equal <> neg
     | Sq_cond_between (lhs, neg, lo, hi) ->
@@ -6922,21 +7353,23 @@ and sq_where_matches db cell_of binds (conds, conns, paren) =
            NULL/NaN; otherwise a NULL/NaN side is not true. *)
         let ge =
           Option.map (fun c -> c >= 0)
-            (sq_cell_cmp cell (sq_resolve binds lo))
+            (sq_cmp_coll (snd (sq_expr_coll lhs))
+               cell (sq_resolve binds lo))
         in
         let le =
           Option.map (fun c -> c <= 0)
-            (sq_cell_cmp cell (sq_resolve binds hi))
+            (sq_cmp_coll (snd (sq_expr_coll lhs))
+               cell (sq_resolve binds hi))
         in
         (match ge, le with
          | Some false, _ | _, Some false -> neg
          | Some true, Some true -> not neg
          | _ -> false)
     | Sq_cond_in (lhs, neg, vals) ->
-        sq_in_matches
+        sq_in_matches (snd (sq_expr_coll lhs))
           (sq_expr_eval (Some db) binds cell_of lhs) neg
           (List.map (sq_resolve binds) vals)
-    | Sq_cond_in_sub (col, neg, sub) ->
+    | Sq_cond_in_sub ((col, expl), neg, sub) ->
         (* unit 70: evaluate the subquery on the current
            (pre-statement) table contents; callers judge
            every row against the pre-statement rows, so
@@ -6954,17 +7387,32 @@ and sq_where_matches db cell_of binds (conds, conns, paren) =
           | Some i -> i
           | None -> raise (Sq_error 1)
         in
+        let outer_resolver = !sq_coll_resolver in
         let vals =
           List.filter_map
             (fun row ->
-               if sq_where_matches db
-                    (sq_inner_cell_of st row cell_of)
-                    binds sub.sq_sub_where
+               if sq_with_resolver
+                    (sq_inner_resolver st outer_resolver)
+                    (fun () ->
+                       sq_where_matches db
+                         (sq_inner_cell_of st row cell_of)
+                         binds sub.sq_sub_where)
                then Some (List.nth row ci)
                else None)
             st.sq_rows
         in
-        sq_in_matches (cell_of col) neg vals
+        (* unit 105: the left side's collation (explicit
+           strength 2, else the column's implicit)
+           against the subquery column's implicit *)
+        let left_coll =
+          match expl with
+          | Some c -> (2, c)
+          | None -> !sq_coll_resolver col
+        in
+        sq_in_matches
+          (sq_pick_coll left_coll
+             (1, List.nth st.sq_coll ci))
+          (cell_of col) neg vals
     | Sq_cond_exists (neg, sub) ->
         (* unit 81: any inner row matching on the
            pre-statement contents, as the IN subquery;
@@ -6977,12 +7425,16 @@ and sq_where_matches db cell_of binds (conds, conns, paren) =
         if sub.sq_sub_col <> ""
            && sq_col_index st sub.sq_sub_col = None
         then raise (Sq_error 1);
+        let outer_resolver = !sq_coll_resolver in
         let found =
           List.exists
             (fun row ->
-               sq_where_matches db
-                 (sq_inner_cell_of st row cell_of)
-                 binds sub.sq_sub_where)
+               sq_with_resolver
+                 (sq_inner_resolver st outer_resolver)
+                 (fun () ->
+                    sq_where_matches db
+                      (sq_inner_cell_of st row cell_of)
+                      binds sub.sq_sub_where))
             st.sq_rows
         in
         found <> neg
@@ -7059,6 +7511,13 @@ and sq_where_matches db cell_of binds (conds, conns, paren) =
    inner-table-qualified references read the inner row;
    any other qualifier is a correlated reference to the
    outer row (validated against the outer tables). *)
+and sq_inner_resolver st outer_resolver (qual, c) =
+  match qual with
+  | None -> sq_resolver_table st (None, c)
+  | Some q when sq_upper q = sq_upper st.sq_name ->
+      sq_resolver_table st (qual, c)
+  | _ -> outer_resolver (qual, c)
+
 and sq_inner_cell_of st row outer_cell_of = function
   | (None, c) ->
       List.nth row
@@ -7083,19 +7542,22 @@ and sq_scalar_value db binds outer_cell_of sc =
     | Some st -> st
     | None -> raise (Sq_error 1)
   in
-  match
-    List.find_opt
-      (fun row ->
-         sq_where_matches db
-           (sq_inner_cell_of st row outer_cell_of) binds
-           sc.sq_sc_where)
-      st.sq_rows
-  with
-  | None -> Sq_null
-  | Some row ->
-      sq_expr_eval (Some db) binds
-        (sq_inner_cell_of st row outer_cell_of)
-        sc.sq_sc_item
+  let outer_resolver = !sq_coll_resolver in
+  sq_with_resolver (sq_inner_resolver st outer_resolver)
+    (fun () ->
+       match
+         List.find_opt
+           (fun row ->
+              sq_where_matches db
+                (sq_inner_cell_of st row outer_cell_of)
+                binds sc.sq_sc_where)
+           st.sq_rows
+       with
+       | None -> Sq_null
+       | Some row ->
+           sq_expr_eval (Some db) binds
+             (sq_inner_cell_of st row outer_cell_of)
+             sc.sq_sc_item)
 
 
 let sq_check_row t row =
@@ -7105,17 +7567,21 @@ let sq_check_row t row =
     let cell_of (_, c) =
       List.nth row (Option.get (sq_col_index t c))
     in
-    let tri_cmp a op b =
-      match sq_cell_cmp a b with
+    let tri_cmp coll a op b =
+      match sq_cmp_coll coll a b with
       | None -> None
       | Some cmp -> Some (sq_op_matches op cmp)
     in
     let one = function
       | Sq_cond_expr (a, op, b) ->
-          tri_cmp (sq_expr_eval None binds cell_of a) op
+          tri_cmp
+            (sq_pick_coll (sq_expr_coll a)
+               (sq_expr_coll b))
+            (sq_expr_eval None binds cell_of a) op
             (sq_expr_eval None binds cell_of b)
       | Sq_cond_cmp (col, op, v) ->
-          tri_cmp (cell_of col) op (sq_resolve binds v)
+          tri_cmp (snd (!sq_coll_resolver col))
+            (cell_of col) op (sq_resolve binds v)
       | Sq_cond_null (lhs, is_null) ->
           Some
             (sq_cell_is_null
@@ -7129,18 +7595,22 @@ let sq_check_row t row =
                   sq_cell_is_null other with
             | true, true -> true
             | true, false | false, true -> false
-            | false, false -> sq_cell_cmp cell other = Some 0
+            | false, false ->
+                sq_cmp_coll (snd (sq_expr_coll lhs))
+                  cell other = Some 0
           in
           Some (equal <> neg)
       | Sq_cond_between (lhs, neg, lo, hi) ->
           let cell = sq_expr_eval None binds cell_of lhs in
           let ge =
             Option.map (fun c -> c >= 0)
-              (sq_cell_cmp cell (sq_resolve binds lo))
+              (sq_cmp_coll (snd (sq_expr_coll lhs))
+                 cell (sq_resolve binds lo))
           in
           let le =
             Option.map (fun c -> c <= 0)
-              (sq_cell_cmp cell (sq_resolve binds hi))
+              (sq_cmp_coll (snd (sq_expr_coll lhs))
+                 cell (sq_resolve binds hi))
           in
           let inside =
             match ge, le with
@@ -7156,7 +7626,9 @@ let sq_check_row t row =
           let rec go saw_null = function
             | [] -> if saw_null then None else Some neg
             | v :: rest ->
-                (match sq_cell_cmp cell (sq_resolve binds v) with
+                (match
+                   sq_cmp_coll (snd (sq_expr_coll lhs))
+                     cell (sq_resolve binds v) with
                  | Some 0 -> Some (not neg)
                  | Some _ -> go saw_null rest
                  | None -> go true rest)
@@ -7232,10 +7704,11 @@ let sq_check_row t row =
       | [], _ -> Some true
       | a :: rest, ks -> groups (Some false) a (rest, ks)
     in
-    List.iter
-      (fun (w, _) ->
-         if eval w = Some false then raise (Sq_error 1))
-      t.sq_checks
+    sq_with_resolver (sq_resolver_table t) (fun () ->
+        List.iter
+          (fun (w, _) ->
+             if eval w = Some false then raise (Sq_error 1))
+          t.sq_checks)
   end
 
 (* Unit 104 GENERATED columns.  Values materialize
@@ -7257,6 +7730,7 @@ let sq_gen_row t row =
   else begin
     let arr = Array.of_list row in
     let binds = Hashtbl.create 1 in
+    sq_with_resolver (sq_resolver_table t) (fun () ->
     for _ = 1 to 8 do
       List.iteri
         (fun i g ->
@@ -7275,7 +7749,7 @@ let sq_gen_row t row =
                   | Sq_blob x -> Sq_blob (sq_trunc31 x)
                   | c -> c))
         t.sq_gen
-    done;
+    done);
     Array.to_list arr
   end
 
@@ -7323,7 +7797,7 @@ let sq_cond_col = function
   | Sq_cond_null _ | Sq_cond_is _ | Sq_cond_between _
   | Sq_cond_in _ | Sq_cond_like _ | Sq_cond_glob _ ->
       (None, "")
-  | Sq_cond_in_sub (c, _, _) -> c
+  | Sq_cond_in_sub ((c, _), _, _) -> c
   | Sq_cond_exists _ -> (None, "")
 
 (* Unit 70/94 subquery reference validation: the inner
@@ -7377,7 +7851,8 @@ let sq_validate_sub db outer sub =
 let rec sq_expr_scalars = function
   | Sq_expr_scalar sc -> [ sc ]
   | Sq_expr_lit _ | Sq_expr_param _ | Sq_expr_col _ -> []
-  | Sq_expr_neg e | Sq_expr_cast (_, e) -> sq_expr_scalars e
+  | Sq_expr_neg e | Sq_expr_cast (_, e)
+  | Sq_expr_collate (_, e) -> sq_expr_scalars e
   | Sq_expr_bin (_, a, b) ->
       sq_expr_scalars a @ sq_expr_scalars b
   | Sq_expr_func (_, args) ->
@@ -7506,7 +7981,8 @@ let rec sq_parsed_scalars = function
         | None -> []
         | Some (conds, _) ->
             List.concat_map
-              (fun (agg, _, _) -> sq_agg_scalars agg) conds
+              (fun (agg, _, _, _, _) ->
+                 sq_agg_scalars agg) conds
       in
       let order_scalars =
         List.concat_map
@@ -7626,6 +8102,8 @@ let rec sq_expr_materialize db binds = function
         (fid, List.map (sq_expr_materialize db binds) args)
   | Sq_expr_cast (aff, e) ->
       Sq_expr_cast (aff, sq_expr_materialize db binds e)
+  | Sq_expr_collate (c, e) ->
+      Sq_expr_collate (c, sq_expr_materialize db binds e)
   | Sq_expr_case (base, whens, els) ->
       Sq_expr_case
         (Option.map (sq_expr_materialize db binds) base,
@@ -7818,7 +8296,7 @@ let sq_select_tables db tname join =
   | Some t ->
       (match join with
        | None -> (t, None, [ (tname, t, 0) ], None, false)
-       | Some (uname, left, lref, rref) ->
+       | Some (uname, left, (lref, lexpl), (rref, rexpl)) ->
            if sq_upper uname = sq_upper tname then
              raise (Sq_error 1);
            (* unit 103: the two catalog names are one
@@ -7845,10 +8323,33 @@ let sq_select_tables db tname join =
                   | (1, Some b), (0, Some a) -> (a, b)
                   | _ -> raise (Sq_error 1)
                 in
+                (* unit 105: ON collation by written
+                   sides -- explicit beats implicit, ties
+                   to the written left *)
+                let ref_coll (qual, c) expl =
+                  match expl with
+                  | Some coll -> (2, coll)
+                  | None ->
+                      let tbl =
+                        match qual with
+                        | Some q
+                          when sq_upper q
+                               = sq_upper tname -> t
+                        | _ -> u
+                      in
+                      (match sq_col_index tbl c with
+                       | Some i ->
+                           (1, List.nth tbl.sq_coll i)
+                       | None -> (0, 0))
+                in
+                let on_coll =
+                  sq_pick_coll (ref_coll lref lexpl)
+                    (ref_coll rref rexpl)
+                in
                 (t, Some u,
                  [ (tname, t, 0);
                    (uname, u, List.length t.sq_cols) ],
-                 Some on, left)))
+                 Some (on, on_coll), left)))
 
 (* Resolve a column reference over the FROM tables to a
    joined-row index; unknown qualifier/column and an
@@ -7899,23 +8400,35 @@ let sq_index_of db iname =
    indexes: two rows conflict when every index column is
    non-nullish (NULL/NaN exempt, so multiple such rows
    are allowed) and equal under the usual equality. *)
-let sq_unique_conflict idxs rows =
+let sq_unique_conflict pairs_ rows =
   let rec pairs = function
     | [] -> false
     | row :: rest ->
         List.exists
           (fun other ->
              List.for_all
-               (fun i ->
+               (fun (i, coll) ->
                   let a = List.nth row i and b = List.nth other i in
                   not (sq_cell_is_null a)
                   && not (sq_cell_is_null b)
-                  && sq_cell_cmp a b = Some 0)
-               idxs)
+                  && sq_cmp_coll coll a b = Some 0)
+               pairs_)
           rest
         || pairs rest
   in
   pairs rows
+
+(* unit 105: an index's uniqueness pairs -- explicit
+   COLLATE wins, else the column collation *)
+let sq_index_pairs t ix =
+  List.map
+    (fun (c, expl) ->
+       let i = Option.get (sq_col_index t c) in
+       (i,
+        match expl with
+        | Some coll -> coll
+        | None -> List.nth t.sq_coll i))
+    ix.sq_ix_cols
 
 (* unit 73: raise Sq_error 1 if rows would violate any
    UNIQUE index registered on table t; unit 74: or any
@@ -7928,17 +8441,14 @@ let sq_check_unique db t rows =
        if ix.sq_ix_unique
           && sq_upper ix.sq_ix_table = sq_upper t.sq_name
        then begin
-         let idxs =
-           List.map
-             (fun c -> Option.get (sq_col_index t c))
-             ix.sq_ix_cols
-         in
-         if sq_unique_conflict idxs rows then raise (Sq_error 1)
+         if sq_unique_conflict (sq_index_pairs t ix) rows
+         then raise (Sq_error 1)
        end)
     db.sq_indexes;
   List.iter
-    (fun idxs ->
-       if sq_unique_conflict idxs rows then raise (Sq_error 1))
+    (fun pairs_ ->
+       if sq_unique_conflict pairs_ rows
+       then raise (Sq_error 1))
     t.sq_uniq;
   List.iteri
     (fun i nn ->
@@ -8049,14 +8559,38 @@ let sq_unique_sets db t =
     (fun ix ->
        if ix.sq_ix_unique
           && sq_upper ix.sq_ix_table = sq_upper t.sq_name
-       then
-         Some
-           (List.map
-              (fun c -> Option.get (sq_col_index t c))
-              ix.sq_ix_cols)
+       then Some (sq_index_pairs t ix)
        else None)
     db.sq_indexes
   @ t.sq_uniq
+
+(* unit 105: the uniqueness set an UPSERT target
+   names: same columns, and every explicit target
+   COLLATE equal to the set's effective collation
+   for that column (a target without COLLATE matches
+   any effective collation, as SQLite measured) *)
+let sq_upsert_target_set db t cols =
+  let target =
+    List.map
+      (fun (c, expl) ->
+         (match sq_col_index t c with
+          | Some i -> (i, expl)
+          | None -> raise (Sq_error 1)))
+      cols
+  in
+  List.find_opt
+    (fun set ->
+       List.length set = List.length target
+       && List.for_all
+            (fun (i, expl) ->
+               match List.assoc_opt i set with
+               | None -> false
+               | Some coll ->
+                   (match expl with
+                    | None -> true
+                    | Some c -> c = coll))
+            target)
+    (sq_unique_sets db t)
 
 (* unit 84: candidate row conflicts with an existing row
    when some uniqueness set has every column non-nullish
@@ -8064,14 +8598,14 @@ let sq_unique_sets db t =
    rule) *)
 let sq_row_conflicts sets cand row =
   List.exists
-    (fun idxs ->
+    (fun pairs_ ->
        List.for_all
-         (fun i ->
+         (fun (i, coll) ->
             let a = List.nth cand i and b = List.nth row i in
             not (sq_cell_is_null a)
             && not (sq_cell_is_null b)
-            && sq_cell_cmp a b = Some 0)
-         idxs)
+            && sq_cmp_coll coll a b = Some 0)
+         pairs_)
     sets
 
 (* unit 84 INSERT OR IGNORE (mode 1) / OR REPLACE
@@ -8173,19 +8707,7 @@ let sq_validate_upsert db t = function
       (match up.sq_up_target with
        | None -> ()
        | Some cols ->
-           let idxs =
-             List.map
-               (fun c ->
-                  match sq_col_index t c with
-                  | Some i -> i
-                  | None -> raise (Sq_error 1))
-               cols
-           in
-           let sorted = List.sort compare idxs in
-           if not
-                (List.exists
-                   (fun set -> List.sort compare set = sorted)
-                   (sq_unique_sets db t))
+           if sq_upsert_target_set db t cols = None
            then raise (Sq_error 1));
       (match up.sq_up_sets with
        | None -> ()
@@ -8235,19 +8757,18 @@ let sq_validate_upsert db t = function
    Raises Sq_error 1 / 13. *)
 let sq_upsert_apply db binds t up new_rows =
   let sets = sq_unique_sets db t in
-  let target_idxs =
-    Option.map
-      (List.map (fun c -> Option.get (sq_col_index t c)))
-      up.sq_up_target
+  let target_set =
+    Option.bind up.sq_up_target
+      (sq_upsert_target_set db t)
   in
-  let set_conflict idxs cand row =
+  let set_conflict pairs_ cand row =
     List.for_all
-      (fun i ->
+      (fun (i, coll) ->
          let a = List.nth cand i and b = List.nth row i in
          not (sq_cell_is_null a)
          && not (sq_cell_is_null b)
-         && sq_cell_cmp a b = Some 0)
-      idxs
+         && sq_cmp_coll coll a b = Some 0)
+      pairs_
   in
   let notnull_bad row =
     List.exists2
@@ -8277,8 +8798,8 @@ let sq_upsert_apply db binds t up new_rows =
            | [] -> None
            | row :: rest ->
                let hit =
-                 match target_idxs with
-                 | Some idxs -> set_conflict idxs cand row
+                 match target_set with
+                 | Some pairs_ -> set_conflict pairs_ cand row
                  | None -> sq_row_conflicts sets cand row
                in
                if hit then Some (i, row) else find (i + 1) rest
@@ -8295,18 +8816,26 @@ let sq_upsert_apply db binds t up new_rows =
              in
              List.nth row (Option.get (sq_col_index t c))
            in
-           if sq_where_matches db cell_of binds up.sq_up_where
+           if sq_with_resolver (sq_resolver_table t)
+                (fun () ->
+                   sq_where_matches db cell_of binds
+                     up.sq_up_where)
            then begin
              let vals =
-               List.map
-                 (fun (col, e) ->
-                    (col,
-                     match e with
-                     | Some e -> sq_expr_eval (Some db) binds cell_of e
-                     | None ->
-                         sq_default_cell t
-                           (Option.get (sq_col_index t col))))
-                 assigns
+               sq_with_resolver (sq_resolver_table t)
+                 (fun () ->
+                    List.map
+                      (fun (col, e) ->
+                         (col,
+                          match e with
+                          | Some e ->
+                              sq_expr_eval (Some db) binds
+                                cell_of e
+                          | None ->
+                              sq_default_cell t
+                                (Option.get
+                                   (sq_col_index t col))))
+                      assigns)
              in
              let new_old =
                List.fold_left
@@ -8398,7 +8927,7 @@ let rec sq_validate_raw db = function
            if not (if_not_exists && sq_index_of db iname <> None)
            then
              List.iter
-               (fun c ->
+               (fun (c, _) ->
                   if sq_col_index t c = None then
                     raise (Sq_error 1))
                cols)
@@ -8522,7 +9051,7 @@ let rec sq_validate_raw db = function
             | Some (conds, _) ->
                 if not agg_query then raise (Sq_error 1);
                 List.iter
-                  (fun (agg, _, _) ->
+                  (fun (agg, _, _, _, _) ->
                      match agg with
                      | Sq_count_star -> ()
                      | Sq_count (e, _, _) | Sq_sum (e, _, _)
@@ -8540,7 +9069,7 @@ let rec sq_validate_raw db = function
                            (sq_expr_cols e))
                   conds);
            List.iter
-             (fun g ->
+             (fun (g, _) ->
                 if sq_col_index t g = None then
                   raise (Sq_error 1))
              group;
@@ -8557,7 +9086,8 @@ let rec sq_validate_raw db = function
                     if agg_query
                        && not
                             (List.exists
-                               (fun g -> sq_upper g = sq_upper c)
+                               (fun (g, _) ->
+                                  sq_upper g = sq_upper c)
                                group)
                     then raise (Sq_error 1)
                 | Sq_item_agg (Sq_count_star, _) -> ()
@@ -8604,7 +9134,7 @@ let rec sq_validate_raw db = function
                     List.iter
                       (fun r -> ignore (sq_resolve_ref tables r))
                       (sq_expr_cols e)
-                | Sq_order_col ((qual, c) as ref) ->
+                | Sq_order_col (((qual, c) as ref), _) ->
                     if agg_query then begin
                       if qual <> None then raise (Sq_error 1);
                       let alias_hit =
@@ -8617,7 +9147,8 @@ let rec sq_validate_raw db = function
                       in
                       let group_hit =
                         List.exists
-                          (fun g -> sq_upper g = sq_upper c) group
+                          (fun (g, _) ->
+                             sq_upper g = sq_upper c) group
                       in
                       if not (alias_hit || group_hit) then
                         raise (Sq_error 1)
@@ -8651,8 +9182,24 @@ let rec sq_validate_raw db = function
                                     | Sq_item_col (cc, _) ->
                                         sq_resolve_ref tables cc
                                         = oi
-                                    | Sq_item_agg _
-                                    | Sq_item_expr _ -> false)
+                                    | Sq_item_expr (e, _, _) ->
+                                        (* unit 105: a
+                                           COLLATE-wrapped
+                                           column item is
+                                           that result
+                                           column *)
+                                        let rec unwrap = function
+                                          | Sq_expr_collate
+                                              (_, e) ->
+                                              unwrap e
+                                          | Sq_expr_col cc ->
+                                              sq_resolve_ref
+                                                tables cc
+                                              = oi
+                                          | _ -> false
+                                        in
+                                        unwrap e
+                                    | Sq_item_agg _ -> false)
                                   items
                               in
                               if not hit then raise (Sq_error 1)
@@ -8727,7 +9274,7 @@ let rec sq_validate_raw db = function
         (fun (key, _) ->
            match key with
            | Sq_order_expr _ -> raise (Sq_error 1)
-           | Sq_order_col (qual, c) ->
+           | Sq_order_col ((qual, c), _) ->
                if qual <> None then raise (Sq_error 1);
                if not
                     (List.exists
@@ -8771,19 +9318,21 @@ let sq_returning_result binds t returning ret_rows =
           items
       in
       let rows =
-        List.map
-          (fun row ->
-             let cell_of (_, c) =
-               List.nth row (Option.get (sq_col_index t c))
-             in
-             List.map
-               (function
-                 | Sq_item_col (ref, _) -> cell_of ref
-                 | Sq_item_expr (e, _, _) ->
-                     sq_expr_eval None binds cell_of e
-                 | Sq_item_agg _ -> raise (Sq_error 1))
-               items)
-          ret_rows
+        sq_with_resolver (sq_resolver_table t) (fun () ->
+            List.map
+              (fun row ->
+                 let cell_of (_, c) =
+                   List.nth row
+                     (Option.get (sq_col_index t c))
+                 in
+                 List.map
+                   (function
+                     | Sq_item_col (ref, _) -> cell_of ref
+                     | Sq_item_expr (e, _, _) ->
+                         sq_expr_eval None binds cell_of e
+                     | Sq_item_agg _ -> raise (Sq_error 1))
+                   items)
+              ret_rows)
       in
       Some (names, rows)
 
@@ -8837,6 +9386,9 @@ let rec sq_rename_expr is_table old new_name = function
   | Sq_expr_cast (k, e) ->
       let (e, d) = sq_rename_expr is_table old new_name e in
       (Sq_expr_cast (k, e), d)
+  | Sq_expr_collate (k, e) ->
+      let (e, d) = sq_rename_expr is_table old new_name e in
+      (Sq_expr_collate (k, e), d)
   | Sq_expr_case (base, whens, els) ->
       let (base, d0) =
         match base with
@@ -8935,9 +9487,9 @@ let sq_rename_cond is_table old new_name = function
   | Sq_cond_in (r, neg, vals) ->
       let (r, d) = sq_rename_expr is_table old new_name r in
       (Sq_cond_in (r, neg, vals), d)
-  | Sq_cond_in_sub (r, neg, sub) ->
+  | Sq_cond_in_sub ((r, expl), neg, sub) ->
       let (r, d) = sq_rename_ref is_table old new_name r in
-      (Sq_cond_in_sub (r, neg, sub), d)
+      (Sq_cond_in_sub ((r, expl), neg, sub), d)
   | Sq_cond_exists _ as c -> (c, 0)
   | Sq_cond_like (r, neg, pat, esc) ->
       let (r, d) = sq_rename_expr is_table old new_name r in
@@ -9556,17 +10108,36 @@ let sq_pragma101_rows db kind arg =
                   | Some t ->
                       let cols =
                         List.mapi
-                          (fun seqno cname ->
+                          (fun seqno (cname, expl) ->
                              let cid =
                                match sq_col_index t cname with
                                | Some i -> i
                                | None -> -2
                              in
+                             (* unit 105: the effective
+                                collation name, upper-case
+                                canonical (SQLite keeps
+                                the written case --
+                                documented deviation) *)
+                             let coll =
+                               match expl with
+                               | Some c -> c
+                               | None ->
+                                   if cid >= 0 then
+                                     List.nth t.sq_coll cid
+                                   else 0
+                             in
                              [ int seqno; int cid;
                                text cname ]
                              @ (if kind = 8
-                                then [ int 0; text "BINARY";
-                                       int 1 ]
+                                then
+                                  [ int 0;
+                                    text
+                                      (match coll with
+                                       | 1 -> "NOCASE"
+                                       | 2 -> "RTRIM"
+                                       | _ -> "BINARY");
+                                    int 1 ]
                                 else []))
                           ix.sq_ix_cols
                       in
@@ -9586,7 +10157,7 @@ let sq_pragma101_rows db kind arg =
 let sq_execute_raw db binds = function
   | Sq_create (if_not_exists, tname, cols, notnull,
                int_type, sets, pk_count, defaults, checks,
-               fk_stages, gens) ->
+               fk_stages, gens, colls) ->
       (* unit 103: the catalog names are reserved,
          IF NOT EXISTS does not exempt, as SQLite *)
       if sq_catalog_name tname then raise (Sq_error 1);
@@ -9640,14 +10211,22 @@ let sq_execute_raw db binds = function
            in
            let uniq =
              List.map
-               (fun (names, _) -> List.map col_index names)
+               (fun (names, _) ->
+                  List.map
+                    (fun (c, expl) ->
+                       let i = col_index c in
+                       (i,
+                        match expl with
+                        | Some coll -> coll
+                        | None -> List.nth colls i))
+                    names)
                sets
            in
            let rowid =
              match
                List.filter (fun (_, kind) -> kind <> 0) sets
              with
-             | [ ([ c ], 1) ] ->
+             | [ ([ (c, _) ], 1) ] ->
                  let i = col_index c in
                  if List.nth int_type i then Some i else None
              | _ -> None
@@ -9680,7 +10259,9 @@ let sq_execute_raw db binds = function
                List.filter (fun (_, kind) -> kind <> 0) sets
              with
              | [ (names, _) ] ->
-                 Some (List.map col_index names)
+                 Some
+                   (List.map (fun (c, _) -> col_index c)
+                      names)
              | _ -> None
            in
            (* unit 104: generated references must
@@ -9718,7 +10299,8 @@ let sq_execute_raw db binds = function
            db.sq_tables <-
              db.sq_tables
              @ [ { sq_name = tname; sq_cols = cols; sq_rows = [];
-                   sq_notnull = notnull; sq_uniq = uniq;
+                   sq_notnull = notnull; sq_coll = colls;
+                   sq_uniq = uniq;
                    sq_rowid = rowid;
                    sq_defaults = defaults;
                    sq_checks = checks;
@@ -9779,18 +10361,25 @@ let sq_execute_raw db binds = function
         if sq_table_of db iname <> None then raise (Sq_error 1);
         let canon =
           List.map
-            (fun c ->
+            (fun (c, expl) ->
                match sq_col_index t c with
-               | Some i -> List.nth t.sq_cols i
+               | Some i -> (List.nth t.sq_cols i, expl)
                | None -> raise (Sq_error 1))
             cols
         in
         if List.length db.sq_indexes >= 8 then raise (Sq_error 1);
         if unique then begin
-          let idxs =
-            List.map (fun c -> Option.get (sq_col_index t c)) canon
+          let pairs_ =
+            List.map
+              (fun (c, expl) ->
+                 let i = Option.get (sq_col_index t c) in
+                 (i,
+                  match expl with
+                  | Some coll -> coll
+                  | None -> List.nth t.sq_coll i))
+              canon
           in
-          if sq_unique_conflict idxs t.sq_rows then
+          if sq_unique_conflict pairs_ t.sq_rows then
             raise (Sq_error 1)
         end;
         db.sq_indexes <-
@@ -9909,7 +10498,7 @@ let sq_execute_raw db binds = function
       else if not if_exists then raise (Sq_error 1);
       None
   | Sq_alter_add (tname, col, notnull, default, checks,
-                  pk_uq, fk_stages, gen) ->
+                  pk_uq, fk_stages, gen, coll) ->
       (* unit 89: validate everything against the
          would-be table before installing it, so any
          error leaves the table unchanged *)
@@ -9998,6 +10587,7 @@ let sq_execute_raw db binds = function
           sq_rows =
             List.map (fun row -> row @ [ fill ]) t.sq_rows;
           sq_notnull = t.sq_notnull @ [ notnull ];
+          sq_coll = t.sq_coll @ [ coll ];
           sq_defaults = t.sq_defaults @ [ default_cell ];
           sq_checks = t.sq_checks @ checks;
           sq_gen = t.sq_gen @ [ gen ];
@@ -10206,9 +10796,9 @@ let sq_execute_raw db binds = function
                { ix with
                  sq_ix_cols =
                    List.map
-                     (fun c ->
-                        if sq_upper c = sq_upper old
-                        then new_name else c)
+                     (fun (c, expl) ->
+                        ((if sq_upper c = sq_upper old
+                          then new_name else c), expl))
                      ix.sq_ix_cols }
              else ix)
           db.sq_indexes;
@@ -10231,13 +10821,14 @@ let sq_execute_raw db binds = function
         | None -> raise (Sq_error 1)
       in
       if List.length t.sq_cols < 2 then raise (Sq_error 1);
-      if List.exists (List.mem idx) t.sq_uniq then
-        raise (Sq_error 1);
+      if List.exists
+           (List.exists (fun (i, _) -> i = idx)) t.sq_uniq
+      then raise (Sq_error 1);
       List.iter
         (fun ix ->
            if sq_upper ix.sq_ix_table = sq_upper tname
               && List.exists
-                   (fun c -> sq_upper c = sq_upper col)
+                   (fun (c, _) -> sq_upper c = sq_upper col)
                    ix.sq_ix_cols
            then raise (Sq_error 1))
         db.sq_indexes;
@@ -10293,8 +10884,11 @@ let sq_execute_raw db binds = function
           sq_cols = remove t.sq_cols;
           sq_rows = List.map remove t.sq_rows;
           sq_notnull = remove t.sq_notnull;
+          sq_coll = remove t.sq_coll;
           sq_uniq =
-            List.map (List.map shift) t.sq_uniq;
+            List.map
+              (List.map (fun (i, c) -> (shift i, c)))
+              t.sq_uniq;
           sq_rowid = Option.map shift t.sq_rowid;
           sq_defaults = remove t.sq_defaults;
           sq_gen = remove t.sq_gen;
@@ -10402,6 +10996,7 @@ let sq_execute_raw db binds = function
          Unit 75: expression items evaluate per source
          row. *)
       let copied =
+        sq_with_resolver (sq_resolver_table st) (fun () ->
         List.filter_map
           (fun row ->
              let cell_of (_, c) =
@@ -10420,7 +11015,7 @@ let sq_execute_raw db binds = function
                           | Sq_item_agg _ -> raise (Sq_error 1))
                         items)
              else None)
-          st.sq_rows
+          st.sq_rows)
       in
       if mode = 0 && upsert = None
          && List.length t.sq_rows + List.length copied > 32 then
@@ -10466,6 +11061,7 @@ let sq_execute_raw db binds = function
          against UNIQUE indexes before assignment, so a
          conflict leaves the table unchanged. *)
       let pairs =
+        sq_with_resolver (sq_resolver_table t) (fun () ->
         List.map
           (fun row ->
              let cell_of (_, c) =
@@ -10494,7 +11090,7 @@ let sq_execute_raw db binds = function
                   row vals,
                 true)
              else (row, false))
-          t.sq_rows
+          t.sq_rows)
       in
       (* unit 74: rowid-alias domain validation, then
          UNIQUE + NOT NULL check, before assignment *)
@@ -10534,15 +11130,16 @@ let sq_execute_raw db binds = function
       sq_validate db stmt;
       let t = Option.get (sq_table_of db tname) in
       let pairs =
-        List.map
-          (fun row ->
-             (row,
-              sq_where_matches db
-                (fun (_, c) ->
-                   List.nth row
-                     (Option.get (sq_col_index t c)))
-                binds where))
-          t.sq_rows
+        sq_with_resolver (sq_resolver_table t) (fun () ->
+            List.map
+              (fun row ->
+                 (row,
+                  sq_where_matches db
+                    (fun (_, c) ->
+                       List.nth row
+                         (Option.get (sq_col_index t c)))
+                    binds where))
+              t.sq_rows)
       in
       let ret_rows =
         List.filter_map
@@ -10686,17 +11283,7 @@ let sq_execute_raw db binds = function
 (* Sort comparison: NULL (and NaN, stored like NULL) is the
    smallest value, so ASC puts NULLs first and DESC puts them
    last (SQLite order); otherwise the WHERE type order. *)
-let sq_sort_cmp a b =
-  let rank = function
-    | Sq_null -> 0
-    | Sq_real x when x <> x -> 0
-    | c -> sq_cell_rank c
-  in
-  let ra = rank a and rb = rank b in
-  if ra = 0 && rb = 0 then 0
-  else if ra = 0 then -1
-  else if rb = 0 then 1
-  else Option.get (sq_cell_cmp a b)
+let sq_sort_cmp a b = sq_sort_cmp_coll 0 a b
 
 (* LIMIT/OFFSET resolve: a non-negative integer (literal already
    checked at parse; a ? parameter must bind one, unbound/NULL/
@@ -10709,6 +11296,67 @@ let sq_limit_of binds = function
        | Sq_int x when x >= 0L ->
            Some (if x > 1000000L then 1000000 else Int64.to_int x)
        | _ -> raise (Sq_error 1))
+
+(* unit 105: result-column collations of a SELECT /
+   UNION as (strength, id) pairs -- a plain column
+   item is implicit, an expression item follows
+   sq_expr_coll, an aggregate item has none, a star
+   is every column implicit; in a GROUP BY query a
+   group column item takes the group key collation.
+   A UNION column picks left against right by
+   strength (ties left), as SQLite measured.  Used
+   for DISTINCT, ORDER BY aliases, UNION dedup /
+   sort and view materialization. *)
+let sq_item_colls tables t u_opt cols group =
+  let group_colls =
+    List.map
+      (fun (g, expl) ->
+         match expl with
+         | Some c -> c
+         | None ->
+             (match sq_col_index t g with
+              | Some i -> List.nth t.sq_coll i
+              | None -> 0))
+      group
+  in
+  sq_with_resolver (sq_resolver_tables tables) (fun () ->
+      match cols with
+      | None ->
+          List.map (fun c -> (1, c))
+            (t.sq_coll
+             @ (match u_opt with
+                | Some u -> u.sq_coll
+                | None -> []))
+      | Some items ->
+          List.map
+            (function
+              | Sq_item_col ((_, c) as ref, _) ->
+                  let rec gfind i = function
+                    | [] -> None
+                    | (g, _) :: rest ->
+                        if sq_upper g = sq_upper c
+                        then Some (List.nth group_colls i)
+                        else gfind (i + 1) rest
+                  in
+                  (match gfind 0 group with
+                   | Some coll -> (1, coll)
+                   | None -> !sq_coll_resolver ref)
+              | Sq_item_expr (e, _, _) -> sq_expr_coll e
+              | Sq_item_agg _ -> (0, 0))
+            items)
+
+let rec sq_result_colls db = function
+  | Sq_select (_, tname, join, cols, _, group, _, _, _, _) ->
+      let (t, u_opt, tables, _, _) =
+        sq_select_tables db tname join
+      in
+      sq_item_colls tables t u_opt cols group
+  | Sq_union (_, lb, rb, _, _, _) ->
+      List.map2
+        (fun (s1, c1) (s2, c2) ->
+           (max s1 s2, sq_pick_coll (s1, c1) (s2, c2)))
+        (sq_result_colls db lb) (sq_result_colls db rb)
+  | _ -> []
 
 (* SELECT result: (column names, rows of cells), WHERE-filtered,
    ORDER BY sorted (stable: equal keys keep insertion order),
@@ -10727,6 +11375,17 @@ let rec sq_select_raw db binds = function
         | Sq_item_col _ | Sq_item_expr _ -> false
       in
       let agg_query = group <> [] || List.exists is_agg items in
+      sq_with_resolver (sq_resolver_tables tables)
+        (fun () ->
+      let group_colls =
+        List.map
+          (fun (g, expl) ->
+             match expl with
+             | Some c -> c
+             | None -> List.nth t.sq_coll
+               (Option.get (sq_col_index t g)))
+          group
+      in
       (* Plain rows, or joined rows (t cells then u cells)
          in t-major order for a JOIN: ON equality first
          (NULL/NaN never matches), WHERE after, at most
@@ -10736,7 +11395,7 @@ let rec sq_select_raw db binds = function
          NULL, still WHERE-filtered and inside the bound. *)
       let filtered =
         match u_opt, on_opt with
-        | Some u, Some (on_t, on_u) ->
+        | Some u, Some ((on_t, on_u), on_coll) ->
             let acc = ref [] in
             let emit row =
               if sq_where_matches db
@@ -10754,7 +11413,8 @@ let rec sq_select_raw db binds = function
                  let matched = ref false in
                  List.iter
                    (fun urow ->
-                      if sq_cell_cmp (List.nth trow on_t)
+                      if sq_cmp_coll on_coll
+                           (List.nth trow on_t)
                            (List.nth urow on_u) = Some 0
                       then begin
                         matched := true;
@@ -10801,6 +11461,56 @@ let rec sq_select_raw db binds = function
         | None, None -> t.sq_cols
         | Some _, _ -> List.map item_name items
       in
+      let item_colls =
+        sq_item_colls tables t u_opt cols group
+      in
+      let alias_idx_of c =
+        let rec find i = function
+          | [] -> None
+          | it :: rest ->
+              let a =
+                match it with
+                | Sq_item_col (_, a) -> a
+                | Sq_item_agg (_, a) -> a
+                | Sq_item_expr (_, _, a) -> a
+              in
+              (match a with
+               | Some a when sq_upper a = sq_upper c ->
+                   Some i
+               | _ -> find (i + 1) rest)
+        in
+        find 0 items
+      in
+      let order_colls =
+        List.map
+          (fun (key, _) ->
+             match key with
+             | Sq_order_expr e -> snd (sq_expr_coll e)
+             | Sq_order_col (((qual, c) as ref), expl) ->
+                 (match expl with
+                  | Some coll -> coll
+                  | None ->
+                      if qual = None then
+                        match alias_idx_of c with
+                        | Some i ->
+                            snd (List.nth item_colls i)
+                        | None ->
+                            if agg_query then
+                              let rec gfind i = function
+                                | [] -> 0
+                                | (g, _) :: rest ->
+                                    if sq_upper g
+                                       = sq_upper c
+                                    then
+                                      List.nth group_colls i
+                                    else gfind (i + 1) rest
+                              in
+                              gfind 0 group
+                            else
+                              snd (!sq_coll_resolver ref)
+                      else snd (!sq_coll_resolver ref)))
+          order
+      in
       let is_nullish = function
         | Sq_null -> true
         | Sq_real x -> x <> x
@@ -10830,10 +11540,12 @@ let rec sq_select_raw db binds = function
           in
           if not distinct then cells
           else
+            let coll = snd (sq_expr_coll e) in
             List.fold_left
               (fun acc cell ->
                  if List.exists
-                      (fun kept -> sq_sort_cmp kept cell = 0)
+                      (fun kept ->
+                         sq_sort_cmp_coll coll kept cell = 0)
                       acc
                  then acc
                  else acc @ [ cell ])
@@ -10881,9 +11593,11 @@ let rec sq_select_raw db binds = function
             (match arg_cells e d with
              | [] -> Sq_null
              | first :: rest ->
+                 let coll = snd (sq_expr_coll e) in
                  List.fold_left
                    (fun best cell ->
-                      let cmp = sq_sort_cmp cell best in
+                      let cmp =
+                        sq_sort_cmp_coll coll cell best in
                       let better =
                         match agg with
                         | Sq_min _ -> cmp < 0
@@ -10911,7 +11625,7 @@ let rec sq_select_raw db binds = function
               (fun (key, _) ->
                  match key with
                  | Sq_order_expr e -> `Expr e
-                 | Sq_order_col ((qual, c) as ref) ->
+                 | Sq_order_col (((qual, c) as ref), _) ->
                      let alias_idx =
                        if qual <> None then None
                        else
@@ -10961,7 +11675,9 @@ let rec sq_select_raw db binds = function
             match group with
             | [] -> [ ([], filtered) ]
             | _ ->
-                let gis = List.map col_idx group in
+                let gis =
+                  List.map (fun (g, _) -> col_idx g) group
+                in
                 List.fold_left
                   (fun acc row ->
                      let key =
@@ -10971,8 +11687,11 @@ let rec sq_select_raw db binds = function
                        | [] -> [ (key, [ row ]) ]
                        | (k, rows) :: rest ->
                            if List.for_all2
-                                (fun a b -> sq_sort_cmp a b = 0)
-                                k key
+                                (fun (a, b) coll ->
+                                   sq_sort_cmp_coll coll a b
+                                   = 0)
+                                (List.combine k key)
+                                group_colls
                            then (k, rows @ [ row ]) :: rest
                            else (k, rows) :: place rest
                      in
@@ -10991,9 +11710,17 @@ let rec sq_select_raw db binds = function
             match having with
             | None -> groups
             | Some (conds, conns) ->
-                let cond_true rows (agg, op, v) =
+                let cond_true rows (agg, acoll, op, v, vcoll) =
                   match
-                    sq_cell_cmp (agg_cell agg rows)
+                    sq_cmp_coll
+                      (sq_pick_coll
+                         (match acoll with
+                          | Some c -> (2, c)
+                          | None -> (0, 0))
+                         (match vcoll with
+                          | Some c -> (2, c)
+                          | None -> (0, 0)))
+                      (agg_cell agg rows)
                       (sq_resolve binds v)
                   with
                   | None -> false
@@ -11024,7 +11751,7 @@ let rec sq_select_raw db binds = function
               (fun (key, _) ->
                  let c =
                    match key with
-                   | Sq_order_col (_, c) -> c
+                   | Sq_order_col ((_, c), _) -> c
                    | Sq_order_expr _ -> ""
                  in
                  let rec find i = function
@@ -11046,8 +11773,9 @@ let rec sq_select_raw db binds = function
                  | None ->
                      let rec gfind i = function
                        | [] -> -1
-                       | g :: rest ->
-                           if sq_upper g = sq_upper c then -1 - i
+                       | (g, _) :: rest ->
+                           if sq_upper g = sq_upper c
+                           then -1 - i
                            else gfind (i + 1) rest
                      in
                      gfind 0 group)
@@ -11062,9 +11790,9 @@ let rec sq_select_raw db binds = function
                      | Sq_item_col ((_, c), _) ->
                          let rec gfind i = function
                            | [] -> Sq_null
-                           | g :: rest ->
-                               if sq_upper g = sq_upper c then
-                                 List.nth key i
+                           | (g, _) :: rest ->
+                               if sq_upper g = sq_upper c
+                               then List.nth key i
                                else gfind (i + 1) rest
                          in
                          gfind 0 group
@@ -11094,8 +11822,10 @@ let rec sq_select_raw db binds = function
                     (fun (_, kept) ->
                        List.length kept = List.length out
                        && List.for_all2
-                            (fun a b -> sq_sort_cmp a b = 0)
-                            kept out)
+                            (fun (a, b) (_, coll) ->
+                               sq_sort_cmp_coll coll a b = 0)
+                            (List.combine kept out)
+                            item_colls)
                     acc
                then acc
                else acc @ [ r ])
@@ -11107,16 +11837,17 @@ let rec sq_select_raw db binds = function
         | _ ->
             List.stable_sort
               (fun (a, _) (b, _) ->
-                 let rec cmp keys_a keys_b dirs =
-                   match keys_a, keys_b, dirs with
-                   | [], [], [] -> 0
-                   | x :: ra, y :: rb, (_, desc) :: rd ->
-                       let c = sq_sort_cmp x y in
+                 let rec cmp keys_a keys_b dirs colls =
+                   match keys_a, keys_b, dirs, colls with
+                   | [], [], [], [] -> 0
+                   | x :: ra, y :: rb, (_, desc) :: rd,
+                     coll :: rc ->
+                       let c = sq_sort_cmp_coll coll x y in
                        if c <> 0 then if desc then -c else c
-                       else cmp ra rb rd
+                       else cmp ra rb rd rc
                    | _ -> 0
                  in
-                 cmp a b order)
+                 cmp a b order order_colls)
               results
       in
       let dropped =
@@ -11141,7 +11872,7 @@ let rec sq_select_raw db binds = function
             in
             take m dropped
       in
-      (names, List.map snd taken)
+      (names, List.map snd taken))
   | Sq_union (all, lb, rb, order, limit, offset) as stmt ->
       (* unit 71: branch rows left then right; UNION dedups
          whole rows (group equality, last occurrence kept
@@ -11152,6 +11883,9 @@ let rec sq_select_raw db binds = function
          OFFSET/LIMIT window.  At most 64 compound rows
          after dedup, before the window. *)
       sq_validate db stmt;
+      let union_colls =
+        List.map snd (sq_result_colls db stmt)
+      in
       let (names, lrows) = sq_select_raw db binds lb in
       let (_rnames, rrows) = sq_select_raw db binds rb in
       let combined = lrows @ rrows in
@@ -11165,8 +11899,10 @@ let rec sq_select_raw db binds = function
                    (fun kept ->
                       not
                         (List.for_all2
-                           (fun a b -> sq_sort_cmp a b = 0)
-                           kept row))
+                           (fun (a, b) coll ->
+                              sq_sort_cmp_coll coll a b = 0)
+                           (List.combine kept row)
+                           union_colls))
                    acc
                  @ [ row ])
               [] combined
@@ -11174,13 +11910,13 @@ let rec sq_select_raw db binds = function
           List.stable_sort
             (fun a b ->
                let rec cmp = function
-                 | [], [] -> 0
-                 | x :: ra, y :: rb ->
-                     let c = sq_sort_cmp x y in
-                     if c <> 0 then c else cmp (ra, rb)
+                 | [], [], [] -> 0
+                 | x :: ra, y :: rb, coll :: rc ->
+                     let c = sq_sort_cmp_coll coll x y in
+                     if c <> 0 then c else cmp (ra, rb, rc)
                  | _ -> 0
                in
-               cmp (a, b))
+               cmp (a, b, union_colls))
             deduped
         end
       in
@@ -11188,9 +11924,9 @@ let rec sq_select_raw db binds = function
       let key_idxs =
         List.map
           (fun (key, desc) ->
-             let c =
+             let (c, expl) =
                match key with
-               | Sq_order_col (_, c) -> c
+               | Sq_order_col ((_, c), expl) -> (c, expl)
                | Sq_order_expr _ -> raise (Sq_error 1)
              in
              let rec find i = function
@@ -11199,7 +11935,11 @@ let rec sq_select_raw db binds = function
                    if sq_upper nm = sq_upper c then i
                    else find (i + 1) rest
              in
-             (find 0 names, desc))
+             let i = find 0 names in
+             (i, desc,
+              match expl with
+              | Some coll -> coll
+              | None -> List.nth union_colls i))
           order
       in
       let sorted =
@@ -11210,9 +11950,10 @@ let rec sq_select_raw db binds = function
               (fun a b ->
                  let rec cmp = function
                    | [] -> 0
-                   | (i, desc) :: rest ->
+                   | (i, desc, coll) :: rest ->
                        let c =
-                         sq_sort_cmp (List.nth a i) (List.nth b i)
+                         sq_sort_cmp_coll coll
+                           (List.nth a i) (List.nth b i)
                        in
                        if c <> 0 then if desc then -c else c
                        else cmp rest
@@ -11366,6 +12107,7 @@ let sq_catalog_table db written =
   in
   { sq_name = written; sq_cols = cols; sq_rows = rows;
     sq_notnull = List.map (fun _ -> false) cols;
+    sq_coll = List.map (fun _ -> 0) cols;
     sq_uniq = []; sq_rowid = None;
     sq_defaults = List.map (fun _ -> None) cols;
     sq_checks = []; sq_pk = None; sq_fks = [];
@@ -11422,11 +12164,22 @@ let sq_expand_db db stmt =
       in
       if List.length rows > 32 then raise (Sq_error 1);
       let cols = sq_view_final_cols v.sq_v_cols names in
+      (* unit 105: the materialized view keeps the
+         inner result collations as its column
+         collations, as SQLite views do *)
+      let view_colls =
+        List.map snd (sq_result_colls db' v.sq_v_inner)
+      in
       temps :=
         !temps
         @ [ { sq_name = v.sq_v_name; sq_cols = cols;
               sq_rows = rows;
               sq_notnull = List.map (fun _ -> false) cols;
+              sq_coll =
+                (if List.length view_colls
+                    = List.length cols
+                 then view_colls
+                 else List.map (fun _ -> 0) cols);
               sq_uniq = []; sq_rowid = None;
               sq_defaults = List.map (fun _ -> None) cols;
               sq_checks = []; sq_pk = None; sq_fks = [];
@@ -11616,35 +12369,69 @@ let sq_fk_enforce db binds stmt before_tables before_indexes =
            then
              Some
                (List.map
-                  (fun c ->
+                  (fun (c, expl) ->
                      match sq_col_index parent c with
-                     | Some i -> i
+                     | Some i ->
+                         (i,
+                          match expl with
+                          | Some coll -> coll
+                          | None ->
+                              List.nth parent.sq_coll i)
                      | None -> err ())
                   ix.sq_ix_cols)
            else None)
         indexes
       @ parent.sq_uniq
     in
+    (* unit 105: the backing uniqueness set's
+       effective collations must equal the parent
+       column collations, else SQLite's foreign key
+       mismatch (measured) *)
     if not
          (List.exists
-            (fun st -> List.sort compare st = sorted) sets)
+            (fun st ->
+               List.sort compare (List.map fst st) = sorted
+               && List.for_all
+                    (fun (i, coll) ->
+                       coll = List.nth parent.sq_coll i)
+                    st)
+            sets)
     then err ();
     (parent, pidx)
   in
   let resolve_now fk = resolve db.sq_tables db.sq_indexes fk in
   let key_of row idxs = List.map (List.nth row) idxs in
   let key_nullish key = List.exists sq_cell_is_null key in
-  let key_eq a b =
+  (* unit 105: parent-key equality under the parent
+     column collations; a child row references a key
+     under, per column pair, the parent collation
+     when it is not BINARY, else the child column
+     collation (measured) *)
+  let key_eq colls a b =
     List.length a = List.length b
-    && List.for_all2 (fun x y -> sq_cell_cmp x y = Some 0) a b
+    && List.for_all2
+         (fun (x, y) coll -> sq_cmp_coll coll x y = Some 0)
+         (List.combine a b) colls
   in
-  let references fk row key =
+  let parent_colls parent pidx =
+    List.map (List.nth parent.sq_coll) pidx
+  in
+  let fk_colls child fk =
+    let (parent, pidx) =
+      resolve before_tables before_indexes fk
+    in
+    ignore child;
+    List.map (List.nth parent.sq_coll) pidx
+  in
+  let references child fk row key =
     (not (key_nullish key))
     && List.for_all2
-         (fun i k ->
+         (fun (i, coll) k ->
             let c = List.nth row i in
-            not (sq_cell_is_null c) && sq_cell_cmp c k = Some 0)
-         fk.sq_fk_cols key
+            not (sq_cell_is_null c)
+            && sq_cmp_coll coll c k = Some 0)
+         (List.combine fk.sq_fk_cols (fk_colls child fk))
+         key
   in
   let validate_marks = ref [] in
   let mark child_name idx =
@@ -11659,7 +12446,7 @@ let sq_fk_enforce db binds stmt before_tables before_indexes =
     if List.length !queue >= 128 then err ();
     queue := !queue @ [ ev ]
   in
-  let deleted_keys before_rows after_rows pidx =
+  let deleted_keys colls before_rows after_rows pidx =
     let pool = ref (List.map (fun r -> key_of r pidx) after_rows) in
     List.filter_map
       (fun row ->
@@ -11669,7 +12456,8 @@ let sq_fk_enforce db binds stmt before_tables before_indexes =
            let rec take acc = function
              | [] -> None
              | x :: rest ->
-                 if key_eq x k then Some (List.rev acc @ rest)
+                 if key_eq colls x k
+                then Some (List.rev acc @ rest)
                  else take (x :: acc) rest
            in
            match take [] !pool with
@@ -11678,13 +12466,13 @@ let sq_fk_enforce db binds stmt before_tables before_indexes =
          end)
       before_rows
   in
-  let update_keys before_rows after_rows pidx =
+  let update_keys colls before_rows after_rows pidx =
     let rec go acc bs as_ =
       match bs, as_ with
       | b :: brest, a :: arest ->
           let ok = key_of b pidx and nk = key_of a pidx in
           let acc =
-            if key_nullish ok || key_eq ok nk then acc
+            if key_nullish ok || key_eq colls ok nk then acc
             else (ok, nk) :: acc
           in
           go acc brest arest
@@ -11865,6 +12653,7 @@ let sq_fk_enforce db binds stmt before_tables before_indexes =
                         if replace then begin
                           let diff =
                             deleted_keys
+                              (parent_colls parent pidx)
                               (before_rows_of target)
                               parent.sq_rows pidx
                           in
@@ -11881,11 +12670,17 @@ let sq_fk_enforce db binds stmt before_tables before_indexes =
                                   && List.exists
                                        (fun row ->
                                           key_eq
+                                            (parent_colls
+                                               parent pidx)
                                             (key_of row pidx) k)
                                        (before_rows_of target)
                                   && not
                                        (List.exists
-                                          (key_eq k) !seen)
+                                          (key_eq
+                                             (parent_colls
+                                                parent pidx)
+                                             k)
+                                          !seen)
                                then begin
                                  seen := k :: !seen;
                                  enqueue
@@ -11901,6 +12696,7 @@ let sq_fk_enforce db binds stmt before_tables before_indexes =
                                  (child.sq_name, idx, false, ok,
                                   Some nk))
                             (update_keys
+                               (parent_colls parent pidx)
                                (before_rows_of target)
                                parent.sq_rows pidx);
                         mark child.sq_name idx
@@ -11923,6 +12719,7 @@ let sq_fk_enforce db binds stmt before_tables before_indexes =
                                (child.sq_name, idx, false, ok,
                                 Some nk))
                           (update_keys
+                             (parent_colls parent pidx)
                              (before_rows_of target)
                              parent.sq_rows pidx);
                         mark child.sq_name idx
@@ -11938,6 +12735,7 @@ let sq_fk_enforce db binds stmt before_tables before_indexes =
                                (child.sq_name, idx, true, k,
                                 None))
                           (deleted_keys
+                             (parent_colls parent pidx)
                              (before_rows_of target)
                              parent.sq_rows pidx);
                         mark child.sq_name idx
@@ -11955,7 +12753,7 @@ let sq_fk_enforce db binds stmt before_tables before_indexes =
               if sq_upper fk2.sq_fk_parent
                  = sq_upper table_name
               then begin
-                let (_, pidx) = resolve_now fk2 in
+                let (parent2, pidx) = resolve_now fk2 in
                 let ok = key_of old_row pidx in
                 if not (key_nullish ok) then
                   match new_row_opt with
@@ -11965,7 +12763,11 @@ let sq_fk_enforce db binds stmt before_tables before_indexes =
                       mark child2.sq_name idx2
                   | Some new_row ->
                       let nk = key_of new_row pidx in
-                      if not (key_eq ok nk) then begin
+                      if not
+                           (key_eq
+                              (parent_colls parent2 pidx)
+                              ok nk)
+                      then begin
                         enqueue
                           (child2.sq_name, idx2, false, ok,
                            Some nk);
@@ -11995,7 +12797,7 @@ let sq_fk_enforce db binds stmt before_tables before_indexes =
         in
         let referencing =
           List.filter
-            (fun row -> references fk row old_key) child.sq_rows
+            (fun row -> references child fk row old_key) child.sq_rows
         in
         (match action with
          | 1 ->
@@ -12009,14 +12811,16 @@ let sq_fk_enforce db binds stmt before_tables before_indexes =
              (match cls with
               | `Delete | `Update _
                 when sq_upper child_name = target_u ->
-                  let (_, pidx) =
+                  let (parent_b, pidx) =
                     resolve before_tables before_indexes fk
                   in
                   let parent_idx =
                     let rec find i = function
                       | [] -> -1
                       | row :: rest ->
-                          if key_eq (key_of row pidx) old_key
+                          if key_eq
+                               (parent_colls parent_b pidx)
+                               (key_of row pidx) old_key
                           then i else find (i + 1) rest
                     in
                     find 0 (before_rows_of target)
@@ -12024,14 +12828,14 @@ let sq_fk_enforce db binds stmt before_tables before_indexes =
                   List.iteri
                     (fun i row ->
                        if i <> parent_idx
-                          && references fk row old_key
+                          && references child fk row old_key
                        then err ())
                     (before_rows_of child_name)
               | _ -> ())
          | 2 when is_delete ->
              child.sq_rows <-
                List.filter
-                 (fun row -> not (references fk row old_key))
+                 (fun row -> not (references child fk row old_key))
                  child.sq_rows;
              List.iter
                (fun row -> propagate child.sq_name row None)
@@ -12062,7 +12866,7 @@ let sq_fk_enforce db binds stmt before_tables before_indexes =
                let pairs =
                  List.map
                    (fun row ->
-                      if references fk row old_key then begin
+                      if references child fk row old_key then begin
                         let new_row =
                           List.fold_left2
                             (fun r i v -> sq_row_set r i v)
@@ -12130,7 +12934,9 @@ let sq_fk_enforce db binds stmt before_tables before_indexes =
             let cells = key_of row fk.sq_fk_cols in
             if not (key_nullish cells)
                && not
-                    (List.exists (key_eq cells) parent_rows)
+                    (List.exists
+                       (key_eq (fk_colls child fk) cells)
+                       parent_rows)
             then err ())
          child.sq_rows)
     !validate_marks
@@ -12187,6 +12993,9 @@ let sq_execute_core_raw db binds stmt =
                     sq_rows = rows;
                     sq_notnull =
                       List.map (fun _ -> false) cols;
+                    (* unit 105: CTAS drops collations,
+                       as SQLite *)
+                    sq_coll = List.map (fun _ -> 0) cols;
                     sq_uniq = []; sq_rowid = None;
                     sq_defaults =
                       List.map (fun _ -> None) cols;
