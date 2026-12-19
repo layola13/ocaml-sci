@@ -295,6 +295,29 @@ let exec args = (match args with _::k::_ -> ignore (expired k) | _ -> ()); match
              Resp.Bulk (Some elem))))
  | (("LMOVE"|"RPOPLPUSH") as cmd)::_, _ ->
    Resp.Error (Printf.sprintf "ERR wrong number of arguments for '%s' command" (String.lowercase_ascii cmd))
+ | "LREM"::_, [_; k; count_s; value] ->
+   (* LREM key count value: count>0 removes first count matches from the
+      head, count<0 removes |count| matches from the tail, count=0 all. *)
+   (match (try Some (int_of_string count_s) with _ -> None) with
+    | None -> Resp.Error "ERR value is not an integer or out of range"
+    | Some count ->
+      if exists k && not (Hashtbl.mem lists k) then Resp.Error wrong
+      else (match Hashtbl.find_opt lists k with
+        | None -> Resp.Int 0L
+        | Some r ->
+          let limit = if count = 0 || count = min_int then max_int else abs count in
+          let scan xs =
+            let rec go n acc = function
+              | [] -> (List.rev acc, n)
+              | x :: tl when x = value && n < limit -> go (n + 1) acc tl
+              | x :: tl -> go n (x :: acc) tl in
+            go 0 [] xs in
+          let kept, removed =
+            if count >= 0 then scan !r
+            else let kept_rev, n = scan (List.rev !r) in (List.rev kept_rev, n) in
+          if kept = [] then remove_all k else r := kept;
+          Resp.Int (Int64.of_int removed)))
+ | "LREM"::_, _ -> Resp.Error "ERR wrong number of arguments for 'lrem' command"
  | "SREM"::_, _::k::vs -> Resp.Int (Int64.of_int (match Hashtbl.find_opt sets k with Some h->let n=List.fold_left (fun a v->if Hashtbl.mem h v then (Hashtbl.remove h v;a+1) else a) 0 vs in if Hashtbl.length h=0 then remove_all k; n|None->0))
  | "KEYS"::_, _::pat::_ -> let all=Hashtbl.fold (fun k _ a->k::a) tbl (Hashtbl.fold (fun k _ a->k::a) hashes []) in Resp.Array (Some (List.map (fun k->Resp.Bulk (Some k)) (if pat="*" then all else List.filter (fun k->k=pat) all)))
  | "DBSIZE"::_, _ -> Resp.Int (Int64.of_int (Hashtbl.length tbl+Hashtbl.length hashes+Hashtbl.length lists+Hashtbl.length sets+Hashtbl.length zsets+Hashtbl.length hlls+Hashtbl.length streams))
