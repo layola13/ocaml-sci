@@ -2330,3 +2330,19 @@ check_forbidden 状态改共享可复用
 普查 1942/1942，test_wasm 76/76，
 缺口 0。契约项仍等裁决。详见
 RESULT-WASM-UNIT134.md。
+
+## unit135 自选热点
+
+定价：si classify 28.1（assign_call
+10.9、find_assign 6.3）、963
+collect_macros 8.0/read_split 6.6/
+forbidden 6.1。落地：check_forbidden
+去每行三闭包 + ident run j/k ref
+（顶层 fb_is_ws/fb_ident_end + 类表）；
+parse_call_args_span 闭包提升顶层
+ca_build_one_span 等。A/B 漂移噪声
+披露（si_build -1.6%）。探针 42 例
+逐字同。examples186 705,535B 哈希
+不变。普查 1942/1942，test_wasm
+76/76，缺口 0。契约项仍等裁决。
+详见 RESULT-WASM-UNIT135.md。
