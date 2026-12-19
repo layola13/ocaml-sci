@@ -2298,3 +2298,19 @@ examples186 705,535B 哈希不变。
 普查 1942/1942，test_wasm
 76/76，缺口 0。契约项仍等
 裁决。详见 RESULT-WASM-UNIT132.md。
+
+## unit133 自选热点
+
+定价：si assign_call 12.4、963
+collect_macros 7.9/read_split 6.4/
+forbidden 6.3。落地：parse_call_rhs
+括号匹配跟踪 nested，args 解析免
+present('(') 重扫；collect_macros
+首 opener 只定位一次免前缀重查
+（无 opener 仍 identity）。A/B
+963_check 累计 -1.5%/反序 +0.1%
+（噪声披露）。探针 30 例逐字同。
+examples186 705,535B 哈希不变。
+普查 1942/1942，test_wasm
+76/76，缺口 0。契约项仍等
+裁决。详见 RESULT-WASM-UNIT133.md。
