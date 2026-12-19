@@ -5801,7 +5801,41 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
    Resp.Error (Printf.sprintf
      "ERR wrong number of arguments for '%s' command"
      (String.lowercase_ascii cmd))
- | "HRANDFIELD"::_, _::k::rest -> (match Hashtbl.find_opt hashes k with Some h -> let fields=Hashtbl.fold (fun x v a->(x,v)::a) h [] in (match rest with [] -> (match fields with (f,_)::_ -> Resp.Bulk (Some f) | [] -> Resp.Bulk None) | cnt::_ -> let n=match int_of_string_opt cnt with Some x->x|None->0 in let picked=List.filteri (fun i _->i<abs n) fields in if List.mem "WITHVALUES" rest then Resp.Array (Some (List.concat_map (fun (f,v)->[Resp.Bulk (Some f);Resp.Bulk (Some v)]) picked)) else Resp.Array (Some (List.map (fun (f,_)->Resp.Bulk (Some f)) picked))) | None -> if Hashtbl.mem tbl k then Resp.Error "WRONGTYPE Operation against a key holding the wrong kind of value" else (match rest with []->Resp.Bulk None|_->Resp.Array (Some [])))
+ | "HRANDFIELD"::_, _::k::rest ->
+   (* HRANDFIELD key [count [WITHVALUES]]: no count -> one random field
+      (nil if missing); count>=0 -> up to count distinct fields;
+      count<0 -> |count| fields with duplicates allowed. *)
+   (match rest with
+    | [] ->
+      (match Hashtbl.find_opt hashes k with
+       | Some h -> let fs=Hashtbl.fold (fun f _ a->f::a) h [] in
+         (match fs with []->Resp.Bulk None
+          |_->Resp.Bulk (Some (List.nth fs (Random.int (List.length fs)))))
+       | None -> if exists k then Resp.Error wrong else Resp.Bulk None)
+    | [cs] | [cs; _] ->
+      let withvalues = match rest with
+        | [_; w] -> String.uppercase_ascii w = "WITHVALUES" | _ -> false in
+      if List.length rest = 2 && not withvalues then Resp.Error "ERR syntax error"
+      else (match int_of_string_opt cs with
+       | None -> Resp.Error "ERR value is not an integer or out of range"
+       | Some cnt ->
+         (match Hashtbl.find_opt hashes k with
+          | None -> if exists k then Resp.Error wrong else Resp.Array (Some [])
+          | Some h ->
+            let fs=Hashtbl.fold (fun f v a->(f,v)::a) h [] in
+            let n=List.length fs in
+            let picked =
+              if cnt>=0 then
+                let shuffled=List.map (fun v->(Random.bits (),v)) fs
+                  |> List.sort compare |> List.map snd in
+                let rec take i=function []->[]|x::r->if i<=0 then [] else x::take (i-1) r in
+                take (min cnt n) shuffled
+              else if n=0 then []
+              else List.init (-cnt) (fun _->List.nth fs (Random.int n)) in
+            Resp.Array (Some (List.concat_map (fun (f,v)->
+              if withvalues then [Resp.Bulk (Some f); Resp.Bulk (Some v)]
+              else [Resp.Bulk (Some f)]) picked))))
+    | _ -> Resp.Error "ERR syntax error")
  | "HGETDEL"::_, _::k::"FIELDS"::_::rest -> (match Hashtbl.find_opt hashes k with Some h -> Resp.Array (Some (List.map (fun f -> let v=Hashtbl.find_opt h f in Hashtbl.remove h f; match v with Some x->Resp.Bulk (Some x)|None->Resp.Bulk None) rest)) | None -> Resp.Array (Some (List.map (fun _->Resp.Bulk None) rest)))
  | "HGETEX"::_, _::k::rest -> let fields=(let rec go=function "FIELDS"::_::fs->fs|_::tl->go tl|[]->[] in go rest) in (match Hashtbl.find_opt hashes k with Some h -> Resp.Array (Some (List.map (fun f -> match Hashtbl.find_opt h f with Some x->Resp.Bulk (Some x)|None->Resp.Bulk None) fields)) | None -> if Hashtbl.mem tbl k || Hashtbl.mem lists k || Hashtbl.mem sets k || Hashtbl.mem zsets k then Resp.Error "WRONGTYPE Operation against a key holding the wrong kind of value" else Resp.Array (Some (List.map (fun _->Resp.Bulk None) fields)))
  | "HSETEX"::_, _::k::rest ->
