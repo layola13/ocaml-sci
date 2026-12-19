@@ -4031,6 +4031,7 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
       rf.rf_kill_msg <- "ERR Script killed by user with SCRIPT KILL";
       Resp.Simple "OK"
     | _ -> Resp.Error "NOTBUSY No scripts in execution right now.")
+ | "SCRIPT"::"DEBUG"::_, [_;_;mode] -> (match String.uppercase_ascii mode with "YES"|"SYNC"|"NO" -> Resp.Simple "OK" | _ -> Resp.Error "ERR Use SCRIPT DEBUG YES/SYNC/NO")
  | "SCRIPT"::_, _ -> Resp.Error "ERR syntax error"
  | "FCALL"::_, _::rest -> fcall_command ~readonly:false rest
  | "FCALL_RO"::_, _::rest -> fcall_command ~readonly:true rest

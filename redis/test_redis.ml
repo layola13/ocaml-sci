@@ -2765,4 +2765,4 @@ check "script-kill-real"
        | Resp.Array (Some ms) ->
          List.mem (bulk "script|kill") ms
        | _ -> false));
-print_endline "redis tests OK"
+check "script-debug-real" (Store.exec ["SCRIPT";"DEBUG";"YES"]=Resp.Simple "OK" && Store.exec ["SCRIPT";"DEBUG";"NO"]=Resp.Simple "OK");print_endline "redis tests OK"
