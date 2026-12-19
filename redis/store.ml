@@ -449,14 +449,16 @@ let pubsub_exec c args =
 let xread args = match args with _::"STREAMS"::k::last::_ -> (match Hashtbl.find_opt streams k with Some r -> let entries=List.filter (fun ((ms,seq),_) -> Printf.sprintf "%Ld-%Ld" ms seq > last) !r in if entries=[] then Resp.Array None else Resp.Array (Some [Resp.Array (Some [Resp.Bulk (Some k);Resp.Array (Some (List.map (fun ((ms,seq),f)->Resp.Array (Some [Resp.Bulk (Some (Printf.sprintf "%Ld-%Ld" ms seq));Resp.Array (Some (List.map (fun x->Resp.Bulk (Some x)) f))])) entries))])]) | None -> Resp.Array None) | _ -> Resp.Array None
 let client_name=ref None
 let server_start=Unix.gettimeofday()
-let client_info_string ~id ~name ~age ~idle ~sub ~psub ~multi =
+let client_info_string ~id ~addr ~name ~age ~idle ~sub ~psub ~multi =
   Printf.sprintf
-    "id=%d addr=127.0.0.1:0 laddr=127.0.0.1:6379 fd=0 name=%s age=%d idle=%d flags=N db=0 sub=%d psub=%d ssub=0 multi=%d qbuf=0 qbuf-free=0 argv-mem=0 multi-mem=0 rbs=1024 rbp=0 obl=0 oll=0 omem=0 tot-mem=0 events=r cmd=client user=default redir=-1 resp=2 lib-name= lib-ver="
-    id (match name with Some n -> n | None -> "") age idle sub psub multi
+    "id=%d addr=%s laddr=127.0.0.1:6379 fd=0 name=%s age=%d idle=%d flags=N db=0 sub=%d psub=%d ssub=0 multi=%d qbuf=0 qbuf-free=0 argv-mem=0 multi-mem=0 rbs=1024 rbp=0 obl=0 oll=0 omem=0 tot-mem=0 events=r cmd=client user=default redir=-1 resp=2 lib-name= lib-ver="
+    id addr (match name with Some n -> n | None -> "") age idle sub psub multi
 (* Set once the conn registry exists (below); CLIENT LIST in exec_main
    delegates here so the global path lists real connections too. *)
 let client_list_hook : (string list -> Resp.value) ref =
   ref (fun _ -> Resp.Bulk (Some ""))
+let client_kill_hook : (int option -> string list -> Resp.value) ref =
+  ref (fun _ _ -> Resp.Error "ERR syntax error")
 let exec_main args = (match args with _::k::_ -> ignore (expired k); purge_hexpiry k | _ -> ()); match List.map String.uppercase_ascii args, args with
  | "PING"::_, [_] -> Resp.Simple "PONG"
  | "PING"::_, [_; v] -> Resp.Bulk (Some v)
@@ -992,11 +994,12 @@ let exec_main args = (match args with _::k::_ -> ignore (expired k); purge_hexpi
  | "CLIENT"::"GETNAME"::_, _ -> Resp.Bulk !client_name
  | "CLIENT"::"ID"::_, _ -> Resp.Int 1L
  | "CLIENT"::"INFO"::_, _ -> Resp.Bulk (Some (client_info_string ~id:1
-      ~name:!client_name
+      ~addr:"127.0.0.1:0" ~name:!client_name
       ~age:(int_of_float (Unix.gettimeofday () -. server_start)) ~idle:0
       ~sub:(List.length default_pubsub_client.pc_subs)
       ~psub:(List.length default_pubsub_client.pc_psubs) ~multi:(-1)))
  | "CLIENT"::"LIST"::_, _:: _::rest -> !client_list_hook rest
+ | "CLIENT"::"KILL"::_, _:: _::rest -> !client_kill_hook None rest
  | "CLIENT"::_, _ -> Resp.Simple "OK"
  | "HSCAN"::_, _::k::_ -> Resp.Array (Some [Resp.Bulk (Some "0"); Resp.Array (Some (match Hashtbl.find_opt hashes k with Some h->Hashtbl.fold (fun f v a->Resp.Bulk (Some v)::Resp.Bulk (Some f)::a) h []|None->[]))])
  | "SSCAN"::_, _::k::_ -> Resp.Array (Some [Resp.Bulk (Some "0"); Resp.Array (Some (match Hashtbl.find_opt sets k with Some h->Hashtbl.fold (fun v _ a->Resp.Bulk (Some v)::a) h []|None->[]))])
@@ -2155,9 +2158,11 @@ let exec_main args = (match args with _::k::_ -> ignore (expired k); purge_hexpi
  | cmd::_, _ -> Resp.Error ("ERR unknown command '"^String.lowercase_ascii cmd^"'")
  | [], _ -> Resp.Error "ERR empty command"
 let exec args = match pubsub_exec default_pubsub_client args with Some r -> r | None -> exec_main args
-type conn={mutable in_multi:bool;mutable queue:string list list;mutable watched:((string*string option) list);pc:pubsub_client;mutable cname:string option;created:float;mutable last:float}
+type conn={mutable in_multi:bool;mutable queue:string list list;mutable watched:((string*string option) list);pc:pubsub_client;mutable cname:string option;created:float;mutable last:float;mutable addr:string;mutable killed:bool}
 let conns : (int, conn) Hashtbl.t = Hashtbl.create 16
-let make_conn ()=let now=Unix.gettimeofday () in let c={in_multi=false;queue=[];watched=[];pc=make_pubsub_client ();cname=None;created=now;last=now} in Hashtbl.replace conns c.pc.pc_id c; c
+let make_conn ()=let now=Unix.gettimeofday () in let c={in_multi=false;queue=[];watched=[];pc=make_pubsub_client ();cname=None;created=now;last=now;addr="127.0.0.1:0";killed=false} in Hashtbl.replace conns c.pc.pc_id c; c
+let set_conn_addr c addr = c.addr <- addr
+let conn_killed c = c.killed
 let client_list args =
   (* CLIENT LIST [TYPE normal|master|replica|pubsub] [ID id [id ...]] *)
   let rec parse ty ids = function
@@ -2186,11 +2191,12 @@ let client_list args =
              |> List.filter (fun c ->
                   (ids = [] || List.mem c.pc.pc_id ids)
                   && (match ty with
-                      | None | Some "normal" -> true
+                      | None -> true
+                      | Some "normal" -> c.pc.pc_subs = [] && c.pc.pc_psubs = []
                       | Some "pubsub" -> c.pc.pc_subs <> [] || c.pc.pc_psubs <> []
                       | Some _ -> false)) in
     Resp.Bulk (Some (String.concat "" (List.map (fun c ->
-      client_info_string ~id:c.pc.pc_id ~name:c.cname
+      client_info_string ~id:c.pc.pc_id ~addr:c.addr ~name:c.cname
         ~age:(int_of_float (now -. c.created))
         ~idle:(int_of_float (now -. c.last))
         ~sub:(List.length c.pc.pc_subs) ~psub:(List.length c.pc.pc_psubs)
@@ -2198,10 +2204,77 @@ let client_list args =
 let () = client_list_hook := client_list
 let drain_conn c = let q=c.pc.pc_queue in c.pc.pc_queue<-[]; q
 let close_conn c =
+  c.killed<-true;
   c.pc.pc_subs<-[]; c.pc.pc_psubs<-[]; c.pc.pc_queue<-[];
   Hashtbl.remove pubsub_clients c.pc.pc_id;
   Hashtbl.remove conns c.pc.pc_id
+let client_kill self_id args =
+  (* CLIENT KILL <addr:port>  (old form: OK / ERR No such client)
+     CLIENT KILL [ID id] [TYPE type] [USER user] [ADDR addr] [LADDR addr]
+                 [SKIPME yes|no] [MAXAGE seconds]  (new form: count) *)
+  let sorted_conns () =
+    Hashtbl.fold (fun _ c acc -> c :: acc) conns []
+    |> List.sort (fun a b -> compare a.pc.pc_id b.pc.pc_id) in
+  match args with
+  | [addr] when String.contains addr ':' ->
+    (match List.find_opt (fun c -> c.addr = addr) (sorted_conns ()) with
+     | Some c -> close_conn c; Resp.Simple "OK"
+     | None -> Resp.Error "ERR No such client")
+  | _ ->
+    let ids = ref [] and ty = ref None and user = ref None in
+    let addr = ref None and laddr = ref None in
+    let skipme = ref true and maxage = ref None and filters = ref 0 in
+    let rec parse = function
+      | [] -> Ok ()
+      | x :: v :: rest ->
+        (match String.uppercase_ascii x with
+         | "ID" -> (match int_of_string_opt v with
+                    | Some i -> ids := i :: !ids; incr filters; parse rest
+                    | None -> Error "ERR syntax error")
+         | "TYPE" -> (match String.lowercase_ascii v with
+                      | ("normal" | "master" | "replica" | "pubsub") as t ->
+                        ty := Some t; incr filters; parse rest
+                      | _ -> Error "ERR syntax error")
+         | "USER" -> user := Some v; incr filters; parse rest
+         | "ADDR" -> addr := Some v; incr filters; parse rest
+         | "LADDR" -> laddr := Some v; incr filters; parse rest
+         | "SKIPME" -> (match String.lowercase_ascii v with
+                        | "yes" -> skipme := true; parse rest
+                        | "no" -> skipme := false; parse rest
+                        | _ -> Error "ERR syntax error")
+         | "MAXAGE" -> (match int_of_string_opt v with
+                        | Some i when i >= 0 ->
+                          maxage := Some i; incr filters; parse rest
+                        | _ -> Error "ERR syntax error")
+         | _ -> Error "ERR syntax error")
+      | _ -> Error "ERR syntax error" in
+    (match parse args with
+     | Error e -> Resp.Error e
+     | Ok () when !filters = 0 -> Resp.Error "ERR syntax error"
+     | Ok () ->
+       let now = Unix.gettimeofday () in
+       let is_pubsub c = c.pc.pc_subs <> [] || c.pc.pc_psubs <> [] in
+       let victims = List.filter (fun c ->
+         (!ids = [] || List.mem c.pc.pc_id !ids)
+         && (match !ty with
+             | None -> true
+             | Some "normal" -> not (is_pubsub c)
+             | Some "pubsub" -> is_pubsub c
+             | Some _ -> false)
+         && (match !user with None -> true | Some u -> u = "default")
+         && (match !addr with None -> true | Some a -> c.addr = a)
+         && (match !laddr with None -> true | Some a -> a = "127.0.0.1:6379")
+         && (match !maxage with
+             | None -> true
+             | Some m -> now -. c.created > float_of_int m)
+         && not (!skipme && self_id = Some c.pc.pc_id))
+         (sorted_conns ()) in
+       List.iter close_conn victims;
+       Resp.Int (Int64.of_int (List.length victims)))
+let () = client_kill_hook := client_kill
+
 let exec_conn c args=
+ if c.killed then Resp.Error "ERR client killed" else
  let now=Unix.gettimeofday () in
  let idle=int_of_float (now -. c.last) in
  c.last<-now;
@@ -2217,8 +2290,9 @@ let exec_conn c args=
  |"CLIENT"::"GETNAME"::_ -> Resp.Bulk c.cname
  |"CLIENT"::"ID"::_ -> Resp.Int (Int64.of_int c.pc.pc_id)
  |"CLIENT"::"INFO"::_ -> Resp.Bulk (Some (client_info_string ~id:c.pc.pc_id
-      ~name:c.cname ~age:(int_of_float (now -. c.created)) ~idle
+      ~addr:c.addr ~name:c.cname ~age:(int_of_float (now -. c.created)) ~idle
       ~sub:(List.length c.pc.pc_subs) ~psub:(List.length c.pc.pc_psubs)
       ~multi:(if c.in_multi then List.length c.queue else -1)))
  |"CLIENT"::"LIST"::_ -> (match args with _::_::rest -> client_list rest | _ -> client_list [])
+ |"CLIENT"::"KILL"::_ -> (match args with _::_::rest -> client_kill (Some c.pc.pc_id) rest | _ -> Resp.Error "ERR syntax error")
  |_ -> (match pubsub_exec c.pc args with Some r -> r | None -> exec_main args)

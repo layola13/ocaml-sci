@@ -105,9 +105,13 @@ let serve port =
       try
         let fd, _ = Unix.accept sock in
         Unix.set_nonblock fd;
-        clients :=
-          { fd; conn = Store.make_conn (); inbuf = ""; outbuf = "" }
-          :: !clients
+        let conn = Store.make_conn () in
+        (match Unix.getpeername fd with
+         | Unix.ADDR_INET (ip, port) ->
+             Store.set_conn_addr conn
+               (Unix.string_of_inet_addr ip ^ ":" ^ string_of_int port)
+         | Unix.ADDR_UNIX _ -> ());
+        clients := { fd; conn; inbuf = ""; outbuf = "" } :: !clients
       with Unix.Unix_error _ -> ()
     end;
     List.iter
@@ -128,5 +132,9 @@ let serve port =
       !clients;
     (* Flush everyone: a publish may have queued output for clients that
        were not readable/writable at select time. *)
-    List.iter flush !clients
+    List.iter flush !clients;
+    (* CLIENT KILL: close killed connections after flushing replies. *)
+    List.iter
+      (fun c -> if Store.conn_killed c.conn then close_client c)
+      !clients
   done
