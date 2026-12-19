@@ -1477,6 +1477,7 @@ let exec args = (match args with _::k::_ -> ignore (expired k) | _ -> ()); match
                Resp.Int (Int64.of_int (List.length values))
              | None -> Resp.Array (Some (List.map (fun v -> Resp.Bulk v) values))))))
  | "SORT"::_, _ -> Resp.Error "ERR wrong number of arguments for 'sort' command"
+ | "HRANDFIELD"::_, _::k::_ -> (match Hashtbl.find_opt hashes k with Some h when Hashtbl.length h>0 -> let f=Hashtbl.fold (fun x _ _->x) h "" in Resp.Bulk (Some f) | _ -> Resp.Bulk None)
  | cmd::_, _ -> Resp.Error ("ERR unknown command '"^String.lowercase_ascii cmd^"'")
  | [], _ -> Resp.Error "ERR empty command"
 type conn={mutable in_multi:bool;mutable queue:string list list;mutable watched:((string*string option) list)}
