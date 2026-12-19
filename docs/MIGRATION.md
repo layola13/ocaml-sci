@@ -2613,6 +2613,25 @@ WHEN 超 255B/body 超 639B 时 save 回 14 不截断。
 ASM load 恢复触发器 seq 计数器至已载入最大值，
 新触发器不插队。新增 persist98 跨后端阶段 12 项
 （双向互读、97I 迁移、97A 双侧读）。
+单元99 文件锁/多进程并发最小形（interp+ASM 同语义）：
+load 与 save 在旁车锁文件 path.lock（0600、关闭后
+保留）上持 fcntl 写锁（interp lockf 与 ASM fcntl
+同机制，跨进程互斥），100 次×10ms 重试约一秒，
+超时回 SQLITE_BUSY 5（open 时 out 槽清零），锁文件
+不可建回 14（只读目录下文件库 open 因此回 14，明记）。
+save 在锁内校验磁盘内容 token（全文件 FNV-1a 混
+长度）与本句柄上次 load/save 的 token：不一致
+（同路径另一句柄或另一进程已写、文件被删/换）回
+BUSY 5 且不覆盖，语句已在本句柄内存生效但不落盘，
+该句柄此后 save/close 持续 BUSY 直至重开；内容逐
+字节相同则 token 相同、照常 save。双句柄各自读自
+己快照（SELECT 不重载，明记偏离 sqlite），写互斥
+靠锁+token，不再 last-writer-wins。事务内不持锁，
+COMMIT/最外层 RELEASE 的 save 才校验，冲突回 5 且
+事务已在本句柄提交。内存库无锁。新增 lock99 双侧
+同语料 48 项检查（双句柄 exec/commit/step/close
+BUSY 与未落盘核对）与多进程阶段 3 项（子进程持锁
+open 超时 BUSY 双侧、短持锁等待成功 interp）。
 sys 文件内在函数与 sa_std_read.
 sa_std 声明 extern 已全覆盖；剩余工作为语料回归、边界加固与性能。
 

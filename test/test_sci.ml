@@ -335235,6 +335235,7 @@ L_BAD:
    has its own format (see docs/MIGRATION.md). *)
 let sqlite_persist_src = {|
 @const PATH = utf8:"sq97_persist_test.db"
+@const LOCKPATH = utf8:"sq97_persist_test.db.lock"
 @const BADPATH = utf8:"sq97_no_dir/x.db"
 @const LONGPATH = utf8:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 @const MEM = utf8:":memory:"
@@ -335338,6 +335339,8 @@ L_ENTRY:
     slot2 = alloc 64
     slot3 = alloc 64
     r = call @sa_std_fs_remove(&PATH, 20)
+    !r
+    r = call @sa_std_fs_remove(&LOCKPATH, 25)
     !r
     store slot+0, 77 as i64
     r = call @sa_node_plugin_sqlite_open(&PATH, 20, &slot)
@@ -335788,6 +335791,8 @@ L_ENTRY:
     !c
     !r
     !db
+    r = call @sa_std_fs_remove(&LOCKPATH, 25)
+    !r
     !slot
     !slot2
     !slot3
@@ -336034,6 +336039,436 @@ L_BAD:
     return 1
 |}
 
+(* db segment unit 99: file lock / multi-handle
+   write exclusion, interp + ASM same corpus.  Two
+   handles on one path: the second writer whose
+   snapshot went stale fails SQLITE_BUSY (5) on
+   exec / commit / step / close instead of silently
+   clobbering, its unpersisted row never reaches
+   the file, and it keeps reading its own snapshot.
+   The corpus removes db and .lock at both ends. *)
+let sqlite_lock99_src = {|
+@const PATH = utf8:"sq99_lock_test.db"
+@const LOCKPATH = utf8:"sq99_lock_test.db.lock"
+@const S1 = utf8:"create table t(x)"
+@const S2 = utf8:"insert into t values(1)"
+@const S3 = utf8:"insert into t values(2)"
+@const S4 = utf8:"insert into t values(3)"
+@const S5 = utf8:"select x from t order by x"
+@const S6 = utf8:"[{"x":1},{"x":3}]"
+@const S7 = utf8:"select x from t order by x"
+@const S8 = utf8:"[{"x":1},{"x":2}]"
+@const S9 = utf8:"begin"
+@const S10 = utf8:"insert into t values(4)"
+@const S11 = utf8:"insert into t values(5)"
+@const S12 = utf8:"commit"
+@const S13 = utf8:"select x from t order by x"
+@const S14 = utf8:"[{"x":1},{"x":2},{"x":5}]"
+@const S15 = utf8:"insert into t values(6)"
+@const S16 = utf8:"insert into t values(7)"
+@const S17 = utf8:"select x from t order by x"
+@const S18 = utf8:"[{"x":1},{"x":2},{"x":5},{"x":6}]"
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@extern sa_node_plugin_sqlite_open(&path: ptr, path_len: u64, &out_db: ptr) -> i32
+@extern sa_node_plugin_sqlite_close(db: u64) -> i32
+@extern sa_node_plugin_sqlite_exec(db: u64, &sql: ptr, sql_len: u64) -> i32
+@extern sa_node_plugin_sqlite_query_json(db: u64, &sql: ptr, sql_len: u64, &out_ptr: ptr, &out_len: ptr) -> i32
+@extern sqlite3_prepare(db: u64, &sql: ptr, len: i32, &out_stmt: ptr) -> i32
+@extern sqlite3_step(stmt: u64) -> i32
+@extern sqlite3_finalize(stmt: u64) -> i32
+@extern sa_std_fs_remove(&path: ptr, path_len: u64) -> i32
+@extern sa_std_fs_exists(&path: ptr, path_len: u64) -> i32
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chks(&p: ptr, &e: ptr, len: i64) -> i64:
+L_ENTRY:
+    i = 0
+    jmp L_H
+L_H:
+    done = uge i, len
+    br done -> L_Y, L_B
+L_B:
+    q = add p, i
+    a = load q+0 as u8
+    !q
+    q = add e, i
+    b = load q+0 as u8
+    !q
+    same = eq a, b
+    !a
+    !b
+    br same -> L_NX, L_N
+L_NX:
+    !same
+    !done
+    i = add i, 1
+    jmp L_H
+L_Y:
+    !done
+    !i
+    return 1
+L_N:
+    !same
+    !done
+    !i
+    return 0
+@ffi_wrapper main() -> i32:
+L_ENTRY:
+    cnt = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    r = call @sa_std_fs_remove(&PATH, 17)
+    !r
+    r = call @sa_std_fs_remove(&LOCKPATH, 22)
+    !r
+    store slot+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_open(&PATH, 17, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    db = load slot+0 as u64
+    c = ne db, 0
+    cnt = add cnt, c
+    !c
+    r = call @sa_node_plugin_sqlite_exec(db, &S1, 17)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S2, 23)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_open(&PATH, 17, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    db2 = load slot+0 as u64
+    c = ne db2, 0
+    cnt = add cnt, c
+    !c
+    r = call @sa_node_plugin_sqlite_exec(db, &S3, 23)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db2, &S4, 23)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db2, &S5, 26, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 17)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S6, 17)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_close(db2)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    !c
+    !r
+    !db2
+    r = call @sa_node_plugin_sqlite_close(db)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !db
+    store slot+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_open(&PATH, 17, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    db = load slot+0 as u64
+    c = ne db, 0
+    cnt = add cnt, c
+    !c
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S7, 26, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 17)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S8, 17)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_exec(db, &S9, 5)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S10, 23)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_open(&PATH, 17, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    db2 = load slot+0 as u64
+    c = ne db2, 0
+    cnt = add cnt, c
+    !c
+    r = call @sa_node_plugin_sqlite_exec(db2, &S11, 23)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S12, 6)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_close(db)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    !c
+    !r
+    !db
+    r = call @sa_node_plugin_sqlite_close(db2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !db2
+    store slot+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_open(&PATH, 17, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    db = load slot+0 as u64
+    c = ne db, 0
+    cnt = add cnt, c
+    !c
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S13, 26, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 25)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S14, 25)
+    cnt = add cnt, c
+    !c
+    !p
+    store slot+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_open(&PATH, 17, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    db2 = load slot+0 as u64
+    c = ne db2, 0
+    cnt = add cnt, c
+    !c
+    r = call @sa_node_plugin_sqlite_exec(db, &S15, 23)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    r = call @sqlite3_prepare(db2, &S16, 23, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    stmt = load slot+0 as u64
+    r = call @sqlite3_step(stmt)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sqlite3_finalize(stmt)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !stmt
+    r = call @sa_node_plugin_sqlite_close(db2)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    !c
+    !r
+    !db2
+    r = call @sa_node_plugin_sqlite_close(db)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !db
+    store slot+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_open(&PATH, 17, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    db = load slot+0 as u64
+    c = ne db, 0
+    cnt = add cnt, c
+    !c
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S17, 26, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 33)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S18, 33)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_close(db)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !db
+    r = call @sa_std_fs_remove(&PATH, 17)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_remove(&LOCKPATH, 22)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_exists(&PATH, 17)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    !r
+    !slot
+    !slot2
+    done = eq cnt, 48
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !done
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}
+
+(* unit 99 multi-process: open while another process
+   holds the sidecar lock times out BUSY (5); open
+   while it is held briefly waits and succeeds. *)
+let sqlite_lock99_busy_src = {|
+@const PATH = utf8:"sq99_lock_test.db"
+@const OK = utf8:"ok\n"
+@const ERR = utf8:"err\n"
+@extern sa_node_plugin_sqlite_open(&path: ptr, path_len: u64, &out_db: ptr) -> i32
+@extern sa_node_plugin_sqlite_close(db: u64) -> i32
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@ffi_wrapper main() -> i32:
+L_ENTRY:
+    slot = alloc 64
+    store slot+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_open(&PATH, 17, &slot)
+    ok = eq r, 5
+    !r
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    db = load slot+0 as u64
+    r = call @sa_node_plugin_sqlite_close(db)
+    !r
+    !db
+    !slot
+    call @sa_print_bytes(&OK, 3)
+    return 0
+L_N:
+    !ok
+    !slot
+    call @sa_print_bytes(&ERR, 4)
+    return 1
+|}
+
+let sqlite_lock99_wait_src = {|
+@const PATH = utf8:"sq99_lock_test.db"
+@const OK = utf8:"ok\n"
+@const ERR = utf8:"err\n"
+@extern sa_node_plugin_sqlite_open(&path: ptr, path_len: u64, &out_db: ptr) -> i32
+@extern sa_node_plugin_sqlite_close(db: u64) -> i32
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@ffi_wrapper main() -> i32:
+L_ENTRY:
+    slot = alloc 64
+    store slot+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_open(&PATH, 17, &slot)
+    ok = eq r, 0
+    !r
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    db = load slot+0 as u64
+    r = call @sa_node_plugin_sqlite_close(db)
+    !r
+    !db
+    !slot
+    call @sa_print_bytes(&OK, 3)
+    return 0
+L_N:
+    !ok
+    !slot
+    call @sa_print_bytes(&ERR, 4)
+    return 1
+|}
+
 let sqlite_persist97i_hex =
   "53434944423937490300000000000000010000000000000074030000000000000002000000000000006964010000000000000076010000000000000077020000000000000003000000000000000100000000000000010000000000000003000000000000000100000000000000610200000000000000000000000000f83f0300000000000000010000000000000002000000000000000300000000000000010000000000000062020000000000000000000000000004400300000000000000000000000000000001000000000000000000000000000000020000000000000001000000000000000000000000000000010000000000000001000000000000000100000000000000000000000000000003000000000000000000000000000000010000000000000003000000000000000100000000000000640000000000000000010000000000000001000000000000000000000000000000020000000000000000000000000000000100000000000000770400000000000000000000000000000001000000000000000000000000000000000000000000000000000000000000000300000000000000010000000000000001000000000000000000000000000000000000000000000003000000000000006c6f670100000000000000010000000000000078000000000000000001000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000000000000000000001000000000000006301000000000000000300000000000000706964010000000000000001000000000000000100000000000000010000000000000001000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000010000000000000001000000000000000000000000000000010000000000000074010000000000000001000000000000000200000000000000696402000000000000000000000000000000010000000000000002000000000000006978010000000000000074010000000000000001000000000000000100000000000000770100000000000000020000000000000076760100000000000000020000000000000003000000000000006964320300000000000000767632030000000000000000000000000000000100000000000000740000000000000000010000000000000002000000000000000000000000000000000000000000000002000000000000006964000000000000000000000000000000000000000000000000010000000000000076000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000120000000000000073656c6563742069642c762066726f6d207401000000000000000200000000000000747201000000000000007401000000000000000000000000000000010000000000000009000000000000006e65772e69643e313001000000000000001e00000000000000696e7365727420696e746f206c6f672076616c756573286e65772e696429a4656708da55e6fda47eb520488be974"
 
@@ -336168,12 +336603,14 @@ let test_sqlite () =
       ("sqlite corrq", sqlite_corrq_src);
       ("sqlite trigger", sqlite_trigger_src);
       ("sqlite fk", sqlite_fk_src);
-      ("sqlite persist", sqlite_persist_src) ];
+      ("sqlite persist", sqlite_persist_src);
+      ("sqlite lock99", sqlite_lock99_src) ];
 
   (* unit 98 cross-backend persistence phases *)
   let cross_path = "sq98_cross.db" in
   let remove_cross () =
-    try Sys.remove cross_path with _ -> ()
+    (try Sys.remove cross_path with _ -> ());
+    (try Sys.remove (cross_path ^ ".lock") with _ -> ())
   in
   let magic_of () =
     try
@@ -336235,7 +336672,66 @@ let test_sqlite () =
   flip_magic ();
   run_asm "sqlite persist98 asm reads 97a"
     sqlite_persist98_read_src;
-  remove_cross ()
+  remove_cross ();
+  (* unit 99 multi-process lock: a child process
+     holds the sidecar fcntl lock; open must time
+     out BUSY on both backends, and must wait and
+     succeed when the lock is held only briefly *)
+  let lock99_path = "sq99_lock_test.db" in
+  let lock99_lock = lock99_path ^ ".lock" in
+  let remove_lock99 () =
+    (try Sys.remove lock99_path with _ -> ());
+    (try Sys.remove lock99_lock with _ -> ())
+  in
+  let hold_lock99 secs =
+    match Unix.fork () with
+    | 0 ->
+        (try
+           let fd =
+             Unix.openfile lock99_lock
+               [ Unix.O_RDWR; Unix.O_CREAT ] 0o600
+           in
+           Unix.lockf fd Unix.F_LOCK 0;
+           Unix.sleepf secs
+         with _ -> ());
+        exit 0
+    | pid -> pid
+  in
+  let wait_lock99_held () =
+    let rec go tries =
+      if tries <= 0 then ()
+      else begin
+        let fd =
+          Unix.openfile lock99_lock
+            [ Unix.O_RDWR; Unix.O_CREAT ] 0o600
+        in
+        let held =
+          try Unix.lockf fd Unix.F_TLOCK 0; false
+          with Unix.Unix_error _ -> true
+        in
+        Unix.close fd;
+        if held then () else begin
+          Unix.sleepf 0.02; go (tries - 1)
+        end
+      end
+    in
+    go 250
+  in
+  remove_lock99 ();
+  let holder = hold_lock99 30.0 in
+  wait_lock99_held ();
+  expect_run "sqlite lock99 busy interp"
+    sqlite_lock99_busy_src 0 "ok\n";
+  run_asm "sqlite lock99 busy asm" sqlite_lock99_busy_src;
+  Unix.kill holder Sys.sigkill;
+  ignore (Unix.waitpid [] holder);
+  remove_lock99 ();
+  let holder = hold_lock99 0.3 in
+  wait_lock99_held ();
+  expect_run "sqlite lock99 wait interp"
+    sqlite_lock99_wait_src 0 "ok\n";
+  ignore (Unix.waitpid [] holder);
+  remove_lock99 ()
 
 (* db segment unit 7: pg/mysql boundary hardening, interp + ASM,
    no server.  Invalid connect arguments (NULL/overlong strings,
