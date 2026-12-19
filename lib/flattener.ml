@@ -973,11 +973,23 @@ let collect_macros ctx lines =
         | '[' | ' ' | '\012' | '\n' | '\r' | '\t' -> true
         | _ -> false)
   in
-  if not (List.exists
-            (fun ln -> maybe_bracket ln && bracket_kind ln = 1)
-            lines) then
-    lines
-  else begin
+  (* unit 133: locate first opener once (was List.exists
+     pre-scan, then walk re-checking bracket_kind over the
+     prefix); no opener -> identity, prefix consed once into
+     the walk accumulator without re-checking *)
+  let rec find_first i = function
+    | [] -> None
+    | ln :: rest ->
+        if maybe_bracket ln && bracket_kind ln = 1 then Some (i, ln :: rest)
+        else find_first (i + 1) rest
+  in
+  match find_first 0 lines with
+  | None -> lines
+  | Some (prefix_len, from_opener) ->
+  let rec take_rev i acc = function
+    | ln :: rest when i > 0 -> take_rev (i - 1) (ln :: acc) rest
+    | _ -> acc
+  in
   (* unit 126: list walk (was unit 124 array in-place
      compaction: Array.of_list over every line + build).
      Scan/trap/registration order identical: opener parse,
@@ -1047,8 +1059,7 @@ let collect_macros ctx lines =
         end
         else walk (ln :: acc) rest
   in
-  walk [] lines
-  end
+  walk (take_rev prefix_len [] lines) from_opener
 
 (* ---------------- #def dictionary ---------------- *)
 
