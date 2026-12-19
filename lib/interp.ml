@@ -557,6 +557,26 @@ type my_result = {
    ? written order, snapshot and one-atom combination
    as the IN subquery; EXISTS in SELECT-item, CASE,
    HAVING or comparison position is SQLITE_ERROR).
+   Unit 83 adds the scalar subquery (SELECT expr FROM u
+   [WHERE ...]) as an expression node: one unqualified
+   column or single expression item, single table, no
+   correlation, inner WHERE as above; the value is the
+   item on the first matching row in table order, NULL
+   on an empty result (SQLite); multi-column, *, aliases,
+   a qualified column anywhere inside, an inner
+   aggregate / DISTINCT / GROUP BY / HAVING / ORDER BY /
+   LIMIT / JOIN / UNION, a nested subquery of any kind
+   inside, and a scalar subquery inside an aggregate
+   argument are SQLITE_ERROR.  At most 32 scalar
+   subqueries per statement (per UNION branch); the node
+   counts one toward the outer expression's 32, the
+   inner item and inner WHERE expressions count their
+   own, all nodes share the 512 pool, and the subquery
+   parenthesis is one depth level of 16 while inner
+   expressions start their own depth.  ? parameters bind
+   in written order across outer and inner text;
+   materialized once on the pre-statement snapshot, as
+   units 70/81.
    IN is three-valued as an OR of
    equalities: a hit needs an equal value; with no equal
    value, a NULL/NaN cell or list value makes IN and
@@ -1028,6 +1048,10 @@ type sqlite_expr =
   | Sq_expr_case of sqlite_expr option
                     * (sqlite_case_when * sqlite_expr) list
                     * sqlite_expr option
+  (* unit 83: scalar subquery (SELECT expr FROM u
+     [WHERE ...]); materialized to a literal before
+     execution, so evaluation never sees it *)
+  | Sq_expr_scalar of sqlite_scalar
 
 and sqlite_case_when =
   | Sq_when_val of sqlite_expr
@@ -1044,7 +1068,7 @@ and sqlite_pred =
                     * char option
   | Sq_pred_glob of sqlite_expr * bool * sqlite_value
 
-type sqlite_cond =
+and sqlite_cond =
   | Sq_cond_expr of sqlite_expr * sqlite_op * sqlite_expr
   | Sq_cond_cmp of sqlite_colref * sqlite_op * sqlite_value
   | Sq_cond_null of sqlite_colref * bool
@@ -1068,6 +1092,15 @@ and sqlite_sub = {
 }
 
 and sqlite_where = sqlite_cond list * bool list * int
+
+(* Scalar subquery (unit 83): SELECT item FROM table
+   [WHERE ...], single expression item, no correlation,
+   no nested subquery inside. *)
+and sqlite_scalar = {
+  sq_sc_table : string;
+  sq_sc_item : sqlite_expr;
+  sq_sc_where : sqlite_where;
+}
 
 (* 0 to 32 conditions in written order, the connectors
    between them (true = OR, false = AND), and the
@@ -1195,6 +1228,7 @@ let rec sq_expr_cols = function
   | Sq_expr_func (_, args) ->
       List.concat_map sq_expr_cols args
   | Sq_expr_cast (_, e) -> sq_expr_cols e
+  | Sq_expr_scalar _ -> []
   | Sq_expr_case (base, whens, els) ->
       (match base with
        | Some e -> sq_expr_cols e
@@ -1360,6 +1394,14 @@ let sq_parse (sql : string) : sqlite_parsed =
      branch, as ASM resets its pool there), 32 nodes
      per expression, parenthesis/unary nesting 16. *)
   let expr_pool = ref 0 in
+  (* unit 83: scalar subquery count (<= 32 per statement
+     segment), inner-node exclusion from the outer
+     expression count, and the inside-subquery /
+     inside-aggregate-argument parse flags *)
+  let scalar_count = ref 0 in
+  let expr_excluded = ref 0 in
+  let in_sub = ref false in
+  let in_agg_arg = ref false in
   let expr_node () =
     incr expr_pool;
     if !expr_pool > 512 then err ()
@@ -1447,9 +1489,13 @@ let sq_parse (sql : string) : sqlite_parsed =
     let c = sql.[!pos] in
     if c = '(' then begin
       incr pos;
-      let e = expr_add (depth + 1) in
-      expect_char ')';
-      e
+      (* unit 83: ( SELECT commits to a scalar subquery *)
+      if accept_kw "SELECT" then scalar_sub depth
+      else begin
+        let e = expr_add (depth + 1) in
+        expect_char ')';
+        e
+      end
     end else if c = '?' then begin
       incr pos; incr params; expr_node ();
       Sq_expr_param !params
@@ -1711,14 +1757,51 @@ let sq_parse (sql : string) : sqlite_parsed =
             Sq_pred_cmp (lhs, op, rhs)
           end else Sq_pred_truthy lhs
     end
-  in
-  let expr () =
+  and expr () =
     let start = !expr_pool in
+    let excl = !expr_excluded in
     let e = expr_add 0 in
-    if !expr_pool - start > 32 then err ();
+    (* unit 83: inner subquery nodes are excluded; the
+       scalar node itself counts one *)
+    if !expr_pool - start - (!expr_excluded - excl) > 32
+    then err ();
     e
-  in
-  let rec opt_where_gen allow_sub =
+  (* Unit 83 scalar subquery after ( SELECT: one
+     expression item, FROM one table, optional inner
+     WHERE (no nested subquery: in_sub bars scalar /
+     IN / EXISTS inside), close paren.  Inner columns
+     unqualified only. *)
+  and scalar_sub depth =
+    if depth + 1 > 16 then err ();
+    if !in_sub || !in_agg_arg then err ();
+    incr scalar_count;
+    if !scalar_count > 32 then err ();
+    let pool_start = !expr_pool in
+    in_sub := true;
+    let item = expr () in
+    List.iter
+      (function (Some _, _) -> err () | (None, _) -> ())
+      (sq_expr_cols item);
+    expect_kw "FROM";
+    let stable = name () in
+    let swhere = opt_where_gen false in
+    List.iter
+      (fun c ->
+         List.iter
+           (function
+             | (Some _, _) -> err ()
+             | (None, _) -> ())
+           (sq_cond_cols c))
+      (let (cs, _, _) = swhere in cs);
+    expect_char ')';
+    in_sub := false;
+    expr_excluded :=
+      !expr_excluded + (!expr_pool - pool_start);
+    expr_node ();
+    Sq_expr_scalar
+      { sq_sc_table = stable; sq_sc_item = item;
+        sq_sc_where = swhere }
+  and opt_where_gen allow_sub =
     (* Unit 81 EXISTS lookahead: committed only on
        [NOT] EXISTS ( SELECT, so a column named exists
        or not still parses as a column otherwise. *)
@@ -1748,7 +1831,9 @@ let sq_parse (sql : string) : sqlite_parsed =
           in
           expect_kw "FROM";
           let stable = name () in
+          in_sub := true;
           let swhere = opt_where_gen false in
+          in_sub := false;
           List.iter
             (fun c ->
                List.iter
@@ -1817,7 +1902,9 @@ let sq_parse (sql : string) : sqlite_parsed =
               if accept_char '.' then err ();
               expect_kw "FROM";
               let stable = name () in
+              in_sub := true;
               let swhere = opt_where_gen false in
+              in_sub := false;
               (* inner columns unqualified only *)
               List.iter
                 (fun c ->
@@ -1914,7 +2001,14 @@ let sq_parse (sql : string) : sqlite_parsed =
       let conns = ref [] in
       let paren = ref 0 in
       let item () =
-        if accept_char '(' then begin
+        (* unit 83: ( SELECT starts a scalar-subquery
+           condition, not a parenthesis pair *)
+        let save = !pos in
+        let paren_open = accept_char '(' in
+        if paren_open && accept_kw "SELECT" then begin
+          pos := save;
+          conds := cond () :: !conds
+        end else if paren_open then begin
           if !paren <> 0 then err ();
           if List.length !conds > 30 then err ();
           paren := List.length !conds + 1;
@@ -2239,7 +2333,9 @@ let sq_parse (sql : string) : sqlite_parsed =
         end else begin
           skip ();
           let start = !pos in
+          in_agg_arg := true;
           let e = expr () in
+          in_agg_arg := false;
           let stop = ref !pos in
           while !stop > start
                 && (sql.[!stop - 1] = ' '
@@ -2381,6 +2477,8 @@ let sq_parse (sql : string) : sqlite_parsed =
         let lb = plain_branch left in
         expect_kw "SELECT";
         expr_pool := 0;
+        scalar_count := 0;
+        expr_excluded := 0;
         let rb = plain_branch (select_core ()) in
         let (order, limit, offset) = opt_order_limit () in
         Sq_union (all, lb, rb, order, limit, offset)
@@ -3048,6 +3146,9 @@ let rec sq_expr_eval binds cell_of = function
        | Some c -> c
        | None -> Sq_null)
   | Sq_expr_col r -> cell_of r
+  | Sq_expr_scalar _ ->
+      (* unit 83: materialized before execution *)
+      raise (Sq_error 1)
   | Sq_expr_neg e ->
       (match sq_cell_numeric (sq_expr_eval binds cell_of e) with
        | Sq_num_null -> Sq_null
@@ -3608,6 +3709,298 @@ let sq_validate_sub db sub =
              (sq_cond_cols cond))
         conds
 
+(* Unit 83 scalar subqueries: collect every scalar node
+   in a statement (aggregate-argument ones separately,
+   they are an error), validate inner references, and
+   materialize each to a literal on the pre-statement
+   snapshot before execution. *)
+let rec sq_expr_scalars = function
+  | Sq_expr_scalar sc -> [ sc ]
+  | Sq_expr_lit _ | Sq_expr_param _ | Sq_expr_col _ -> []
+  | Sq_expr_neg e | Sq_expr_cast (_, e) -> sq_expr_scalars e
+  | Sq_expr_bin (_, a, b) ->
+      sq_expr_scalars a @ sq_expr_scalars b
+  | Sq_expr_func (_, args) ->
+      List.concat_map sq_expr_scalars args
+  | Sq_expr_case (base, whens, els) ->
+      (match base with
+       | Some e -> sq_expr_scalars e
+       | None -> [])
+      @ List.concat_map
+          (fun (w, t) ->
+             (match w with
+              | Sq_when_val e -> sq_expr_scalars e
+              | Sq_when_pred p -> sq_pred_scalars p)
+             @ sq_expr_scalars t)
+          whens
+      @ (match els with
+         | Some e -> sq_expr_scalars e
+         | None -> [])
+
+and sq_pred_scalars = function
+  | Sq_pred_truthy e -> sq_expr_scalars e
+  | Sq_pred_cmp (a, _, b) ->
+      sq_expr_scalars a @ sq_expr_scalars b
+  | Sq_pred_is (a, _, b) ->
+      sq_expr_scalars a
+      @ (match b with
+         | Some e -> sq_expr_scalars e
+         | None -> [])
+  | Sq_pred_between (a, _, lo, hi) ->
+      sq_expr_scalars a @ sq_expr_scalars lo
+      @ sq_expr_scalars hi
+  | Sq_pred_in (a, _, _) | Sq_pred_like (a, _, _, _)
+  | Sq_pred_glob (a, _, _) -> sq_expr_scalars a
+
+let sq_cond_scalars = function
+  | Sq_cond_expr (a, _, b) ->
+      sq_expr_scalars a @ sq_expr_scalars b
+  | _ -> []
+
+let sq_where_scalars (conds, _, _) =
+  List.concat_map sq_cond_scalars conds
+
+let sq_agg_scalars = function
+  | Sq_count_star -> []
+  | Sq_count (e, _, _) | Sq_sum (e, _, _)
+  | Sq_min (e, _, _) | Sq_max (e, _, _)
+  | Sq_avg (e, _, _) -> sq_expr_scalars e
+
+(* (ordinary scalars, aggregate-argument scalars) *)
+let rec sq_parsed_scalars = function
+  | Sq_create _ | Sq_insert _ | Sq_drop _ | Sq_txn _
+  | Sq_create_index _ | Sq_drop_index _ -> ([], [])
+  | Sq_insert_select (_, _, _, src_cols, where) ->
+      let items =
+        match src_cols with
+        | None -> []
+        | Some items ->
+            List.concat_map
+              (function
+                | Sq_item_expr (e, _, _) -> sq_expr_scalars e
+                | Sq_item_agg (agg, _) -> sq_agg_scalars agg
+                | Sq_item_col _ -> [])
+              items
+      in
+      (items @ sq_where_scalars where, [])
+  | Sq_select (_, _, _, cols, where, _, having, order,
+               _, _) ->
+      let items, agg_items =
+        match cols with
+        | None -> ([], [])
+        | Some items ->
+            List.fold_left
+              (fun (a, b) -> function
+                | Sq_item_expr (e, _, _) ->
+                    (sq_expr_scalars e @ a, b)
+                | Sq_item_agg (agg, _) ->
+                    (a, sq_agg_scalars agg @ b)
+                | Sq_item_col _ -> (a, b))
+              ([], []) items
+      in
+      let having_agg =
+        match having with
+        | None -> []
+        | Some (conds, _) ->
+            List.concat_map
+              (fun (agg, _, _) -> sq_agg_scalars agg) conds
+      in
+      let order_scalars =
+        List.concat_map
+          (fun (key, _) ->
+             match key with
+             | Sq_order_expr e -> sq_expr_scalars e
+             | Sq_order_col _ -> [])
+          order
+      in
+      (items @ sq_where_scalars where @ order_scalars,
+       agg_items @ having_agg)
+  | Sq_union (_, lb, rb, _, _, _) ->
+      let (a1, b1) = sq_parsed_scalars lb in
+      let (a2, b2) = sq_parsed_scalars rb in
+      (a1 @ a2, b1 @ b2)
+  | Sq_update (_, sets, where) ->
+      (List.concat_map
+         (fun (_, e) -> sq_expr_scalars e) sets
+       @ sq_where_scalars where, [])
+  | Sq_delete (_, where) -> (sq_where_scalars where, [])
+
+let sq_validate_scalar db sc =
+  match sq_table_of db sc.sq_sc_table with
+  | None -> raise (Sq_error 1)
+  | Some st ->
+      if sq_expr_scalars sc.sq_sc_item <> [] then
+        raise (Sq_error 1);
+      List.iter
+        (function
+          | (Some _, _) -> raise (Sq_error 1)
+          | (None, c) ->
+              if sq_col_index st c = None then
+                raise (Sq_error 1))
+        (sq_expr_cols sc.sq_sc_item);
+      let (conds, _, _) = sc.sq_sc_where in
+      List.iter
+        (fun cond ->
+           (match cond with
+            | Sq_cond_in_sub _ | Sq_cond_exists _ ->
+                raise (Sq_error 1)
+            | _ -> ());
+           if sq_cond_scalars cond <> [] then
+             raise (Sq_error 1);
+           List.iter
+             (function
+               | (Some _, _) -> raise (Sq_error 1)
+               | (None, c) ->
+                   if sq_col_index st c = None then
+                     raise (Sq_error 1))
+             (sq_cond_cols cond))
+        conds
+
+let sq_validate_scalars db stmt =
+  let (scalars, agg_scalars) = sq_parsed_scalars stmt in
+  if agg_scalars <> [] then raise (Sq_error 1);
+  if List.length scalars > 64 then raise (Sq_error 1);
+  List.iter (sq_validate_scalar db) scalars
+
+(* First matching row's item value, NULL when none, on
+   the current (pre-statement) contents. *)
+let sq_scalar_value db binds sc =
+  let st =
+    match sq_table_of db sc.sq_sc_table with
+    | Some st -> st
+    | None -> raise (Sq_error 1)
+  in
+  let cell_of row (_, c) =
+    List.nth row
+      (match sq_col_index st c with
+       | Some i -> i
+       | None -> raise (Sq_error 1))
+  in
+  match
+    List.find_opt
+      (fun row ->
+         sq_where_matches db (cell_of row) binds
+           sc.sq_sc_where)
+      st.sq_rows
+  with
+  | None -> Sq_null
+  | Some row ->
+      sq_expr_eval binds (cell_of row) sc.sq_sc_item
+
+let rec sq_expr_materialize db binds = function
+  | Sq_expr_scalar sc ->
+      Sq_expr_lit (sq_scalar_value db binds sc)
+  | (Sq_expr_lit _ | Sq_expr_param _ | Sq_expr_col _) as e ->
+      e
+  | Sq_expr_neg e ->
+      Sq_expr_neg (sq_expr_materialize db binds e)
+  | Sq_expr_bin (op, a, b) ->
+      Sq_expr_bin
+        (op, sq_expr_materialize db binds a,
+         sq_expr_materialize db binds b)
+  | Sq_expr_func (fid, args) ->
+      Sq_expr_func
+        (fid, List.map (sq_expr_materialize db binds) args)
+  | Sq_expr_cast (aff, e) ->
+      Sq_expr_cast (aff, sq_expr_materialize db binds e)
+  | Sq_expr_case (base, whens, els) ->
+      Sq_expr_case
+        (Option.map (sq_expr_materialize db binds) base,
+         List.map
+           (fun (w, t) ->
+              ((match w with
+                | Sq_when_val e ->
+                    Sq_when_val
+                      (sq_expr_materialize db binds e)
+                | Sq_when_pred p ->
+                    Sq_when_pred
+                      (sq_pred_materialize db binds p)),
+               sq_expr_materialize db binds t))
+           whens,
+         Option.map (sq_expr_materialize db binds) els)
+
+and sq_pred_materialize db binds = function
+  | Sq_pred_truthy e ->
+      Sq_pred_truthy (sq_expr_materialize db binds e)
+  | Sq_pred_cmp (a, op, b) ->
+      Sq_pred_cmp
+        (sq_expr_materialize db binds a, op,
+         sq_expr_materialize db binds b)
+  | Sq_pred_is (a, neg, b) ->
+      Sq_pred_is
+        (sq_expr_materialize db binds a, neg,
+         Option.map (sq_expr_materialize db binds) b)
+  | Sq_pred_between (a, neg, lo, hi) ->
+      Sq_pred_between
+        (sq_expr_materialize db binds a, neg,
+         sq_expr_materialize db binds lo,
+         sq_expr_materialize db binds hi)
+  | Sq_pred_in (a, neg, vals) ->
+      Sq_pred_in (sq_expr_materialize db binds a, neg, vals)
+  | Sq_pred_like (a, neg, pat, esc) ->
+      Sq_pred_like
+        (sq_expr_materialize db binds a, neg, pat, esc)
+  | Sq_pred_glob (a, neg, pat) ->
+      Sq_pred_glob (sq_expr_materialize db binds a, neg, pat)
+
+let sq_where_materialize db binds (conds, conns, paren) =
+  (List.map
+     (function
+       | Sq_cond_expr (a, op, b) ->
+           Sq_cond_expr
+             (sq_expr_materialize db binds a, op,
+              sq_expr_materialize db binds b)
+       | c -> c)
+     conds,
+   conns, paren)
+
+let sq_item_materialize db binds = function
+  | Sq_item_expr (e, raw, alias) ->
+      Sq_item_expr
+        (sq_expr_materialize db binds e, raw, alias)
+  | it -> it
+
+let rec sq_materialize db binds = function
+  | Sq_insert_select (tname, cols, src, src_cols, where) ->
+      Sq_insert_select
+        (tname, cols, src,
+         Option.map
+           (List.map (sq_item_materialize db binds))
+           src_cols,
+         sq_where_materialize db binds where)
+  | Sq_select (distinct, tname, join, cols, where, group,
+               having, order, limit, offset) ->
+      Sq_select
+        (distinct, tname, join,
+         Option.map
+           (List.map (sq_item_materialize db binds)) cols,
+         sq_where_materialize db binds where, group, having,
+         List.map
+           (fun (key, desc) ->
+              ((match key with
+                | Sq_order_expr e ->
+                    Sq_order_expr
+                      (sq_expr_materialize db binds e)
+                | Sq_order_col _ as k -> k),
+               desc))
+           order,
+         limit, offset)
+  | Sq_union (all, lb, rb, order, limit, offset) ->
+      Sq_union
+        (all, sq_materialize db binds lb,
+         sq_materialize db binds rb, order, limit, offset)
+  | Sq_update (tname, sets, where) ->
+      Sq_update
+        (tname,
+         List.map
+           (fun (c, e) ->
+              (c, sq_expr_materialize db binds e))
+           sets,
+         sq_where_materialize db binds where)
+  | Sq_delete (tname, where) ->
+      Sq_delete (tname, sq_where_materialize db binds where)
+  | stmt -> stmt
+
 (* WHERE validation outside SELECT (UPDATE / DELETE /
    INSERT .. SELECT): qualified references are outside the
    slice there. *)
@@ -3840,7 +4233,7 @@ let sq_rowid_update t rows =
 (* Reference validation shared by prepare/exec/query/step:
    INSERT/SELECT/UPDATE/DELETE need the table (and columns/arity)
    to exist, including WHERE and SET columns. *)
-let rec sq_validate db = function
+let rec sq_validate_raw db = function
   | Sq_create _ | Sq_drop _ | Sq_txn _ | Sq_drop_index _ -> ()
   | Sq_create_index (_, if_not_exists, iname, tname, cols) ->
       (* unit 73 prepare reference validation: the ON
@@ -4114,8 +4507,8 @@ let rec sq_validate db = function
       (* unit 71: both branches validate as plain SELECTs,
          result arities must match, compound ORDER BY keys
          name left result columns (unqualified) *)
-      sq_validate db lb;
-      sq_validate db rb;
+      sq_validate_raw db lb;
+      sq_validate_raw db rb;
       let branch_names = function
         | Sq_select (_, tname, _, cols, _, _, _, _, _, _) ->
             let t =
@@ -4152,8 +4545,12 @@ let rec sq_validate db = function
                then raise (Sq_error 1))
         order
 
+let sq_validate db stmt =
+  sq_validate_scalars db stmt;
+  sq_validate_raw db stmt
+
 (* Execute a non-SELECT statement; returns unit or raises Sq_error. *)
-let sq_execute db binds = function
+let sq_execute_raw db binds = function
   | Sq_create (if_not_exists, tname, cols, notnull,
                int_type, sets, pk_count) ->
       (match sq_table_of db tname with
@@ -4418,6 +4815,10 @@ let sq_execute db binds = function
        | _ -> raise (Sq_error 1))
   | Sq_select _ | Sq_union _ -> raise (Sq_error 1)
 
+let sq_execute db binds stmt =
+  sq_validate db stmt;
+  sq_execute_raw db binds (sq_materialize db binds stmt)
+
 (* Sort comparison: NULL (and NaN, stored like NULL) is the
    smallest value, so ASC puts NULLs first and DESC puts them
    last (SQLite order); otherwise the WHERE type order. *)
@@ -4448,7 +4849,7 @@ let sq_limit_of binds = function
 (* SELECT result: (column names, rows of cells), WHERE-filtered,
    ORDER BY sorted (stable: equal keys keep insertion order),
    then OFFSET/LIMIT applied. *)
-let rec sq_select db binds = function
+let rec sq_select_raw db binds = function
   | Sq_select (distinct, tname, join, cols, where, group,
                having, order, limit, offset)
     as stmt ->
@@ -4887,8 +5288,8 @@ let rec sq_select db binds = function
          OFFSET/LIMIT window.  At most 64 compound rows
          after dedup, before the window. *)
       sq_validate db stmt;
-      let (names, lrows) = sq_select db binds lb in
-      let (_rnames, rrows) = sq_select db binds rb in
+      let (names, lrows) = sq_select_raw db binds lb in
+      let (_rnames, rrows) = sq_select_raw db binds rb in
       let combined = lrows @ rrows in
       let rows =
         if all then combined
@@ -4979,6 +5380,10 @@ let rec sq_select db binds = function
       in
       (names, taken)
   | _ -> raise (Sq_error 1)
+
+let sq_select db binds stmt =
+  sq_validate db stmt;
+  sq_select_raw db binds (sq_materialize db binds stmt)
 
 let sq_real_json f =
   if f <> f || f = infinity || f = neg_infinity then "null"
