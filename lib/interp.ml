@@ -20075,10 +20075,221 @@ and call_builtin it name args =
          VInt (-3L))
   | "sa_term_restore_install" | "sa_term_restore_set_active" ->
       VInt 0L
-  | "sa_unix_fork" | "sa_unix_waitpid" | "sa_unix_setsid"
-  | "sa_unix_setpgid" | "sa_unix_lockf" | "sa_pipe" | "sa_dup2"
-  | "sa_fcntl" | "sa_pty_master_fd" | "sa_ioctl"
-  | "sa_unix_execve" ->
+  (* pipe/dup2/fcntl/lockf/waitpid are the real syscalls
+     through OCaml's Unix, answering the value or the negated
+     errno with last_errno recorded, mirroring emit_js (which
+     reaches the same shapes through fifo fds, an alias table
+     and python3 supervisors).  fork stays -38 on both sides:
+     forking the interpreter would fork the host process, and
+     JS cannot fork at all; setsid/setpgid likewise stay -38
+     here (JS answers EPERM/ESRCH/ECHILD where determinable).
+     fcntl F_SETFL only moves O_NONBLOCK here (no OCaml API
+     for the rest), F_GETFL reads /proc fdinfo. *)
+  | "sa_pipe" ->
+      let flags = Int64.to_int (to_int64 (need 1)) in
+      if flags land lnot (524288 lor 2048) <> 0 then begin
+        it.last_errno <- 22;
+        VInt (-22L)
+      end else
+        (try
+           let (r, w) =
+             Unix.pipe ~cloexec:(flags land 524288 <> 0) ()
+           in
+           if flags land 2048 <> 0 then begin
+             Unix.set_nonblock r;
+             Unix.set_nonblock w
+           end;
+           ignore (fs_alloc_file_rawfd it r "");
+           ignore (fs_alloc_file_rawfd it w "");
+           mem_store it (need 0) I32
+             (VInt (Int64.of_int (Obj.magic r : int)));
+           mem_store it (ptr_add (need 0) 4) I32
+             (VInt (Int64.of_int (Obj.magic w : int)));
+           VInt 0L
+         with Unix.Unix_error (e, _, _) ->
+           let en = errno_of_unix_error e in
+           it.last_errno <- en;
+           VInt (Int64.of_int (-en)))
+  | "sa_dup2" ->
+      let oldfd : Unix.file_descr =
+        Obj.magic (Int64.to_int (to_int64 (need 0)))
+      in
+      let newfd : Unix.file_descr =
+        Obj.magic (Int64.to_int (to_int64 (need 1)))
+      in
+      let flags = Int64.to_int (to_int64 (need 2)) in
+      if flags land lnot 524288 <> 0 then begin
+        it.last_errno <- 22;
+        VInt (-22L)
+      end else if oldfd = newfd && flags land 524288 <> 0 then begin
+        it.last_errno <- 22;
+        VInt (-22L)
+      end else
+        (try
+           Unix.dup2 ~cloexec:(flags land 524288 <> 0) oldfd newfd;
+           ignore (fs_alloc_file_rawfd it newfd "");
+           VInt (Int64.of_int (Obj.magic newfd : int))
+         with Unix.Unix_error (e, _, _) ->
+           let en = errno_of_unix_error e in
+           it.last_errno <- en;
+           VInt (Int64.of_int (-en)))
+  | "sa_fcntl" ->
+      let fd : Unix.file_descr =
+        Obj.magic (Int64.to_int (to_int64 (need 0)))
+      in
+      let cmd = Int64.to_int (to_int64 (need 1)) in
+      let arg = Int64.to_int (to_int64 (need 2)) in
+      (try
+         ignore (Unix.fstat fd);
+         (match cmd with
+          | 0 | 1030 ->
+              if arg < 0 || arg > 1048575 then begin
+                it.last_errno <- 22;
+                VInt (-22L)
+              end else begin
+                let held = ref [] in
+                let rec go () =
+                  let d = Unix.dup ~cloexec:(cmd = 1030) fd in
+                  if (Obj.magic d : int) < arg
+                     && List.length !held < 4096 then begin
+                    held := d :: !held;
+                    go ()
+                  end else d
+                in
+                let d = go () in
+                List.iter
+                  (fun h -> try Unix.close h with _ -> ())
+                  !held;
+                if (Obj.magic d : int) < arg then begin
+                  (try Unix.close d with _ -> ());
+                  it.last_errno <- 24;
+                  VInt (-24L)
+                end else begin
+                  ignore (fs_alloc_file_rawfd it d "");
+                  VInt (Int64.of_int (Obj.magic d : int))
+                end
+              end
+          | 1 ->
+              let ic =
+                open_in
+                  (Printf.sprintf "/proc/self/fdinfo/%d"
+                     (Obj.magic fd : int))
+              in
+              let rec rd () =
+                let line = input_line ic in
+                if String.length line > 6
+                   && String.sub line 0 6 = "flags:" then
+                  int_of_string
+                    ("0o"
+                     ^ String.trim
+                         (String.sub line 6
+                            (String.length line - 6)))
+                else rd ()
+              in
+              let fl = rd () in
+              close_in ic;
+              VInt (if fl land 524288 <> 0 then 1L else 0L)
+          | 2 ->
+              if arg land 1 <> 0 then Unix.set_close_on_exec fd
+              else Unix.clear_close_on_exec fd;
+              VInt 0L
+          | 3 ->
+              let ic =
+                open_in
+                  (Printf.sprintf "/proc/self/fdinfo/%d"
+                     (Obj.magic fd : int))
+              in
+              let rec rd () =
+                let line = input_line ic in
+                if String.length line > 6
+                   && String.sub line 0 6 = "flags:" then
+                  int_of_string
+                    ("0o"
+                     ^ String.trim
+                         (String.sub line 6
+                            (String.length line - 6)))
+                else rd ()
+              in
+              let fl = rd () in
+              close_in ic;
+              VInt (Int64.of_int fl)
+          | 4 ->
+              if arg land 2048 <> 0 then Unix.set_nonblock fd
+              else Unix.clear_nonblock fd;
+              VInt 0L
+          | _ ->
+              if cmd < 0 || cmd > 1031 then begin
+                it.last_errno <- 22;
+                VInt (-22L)
+              end else begin
+                it.last_errno <- 38;
+                VInt (-38L)
+              end)
+       with Unix.Unix_error (e, _, _) ->
+         let en = errno_of_unix_error e in
+         it.last_errno <- en;
+         VInt (Int64.of_int (-en))
+            | _ ->
+         it.last_errno <- 9;
+         VInt (-9L))
+  | "sa_unix_lockf" ->
+      let fd : Unix.file_descr =
+        Obj.magic (Int64.to_int (to_int64 (need 0)))
+      in
+      let cmd = Int64.to_int (to_int64 (need 1)) in
+      let len = Int64.to_int (to_int64 (need 2)) in
+      (match cmd with
+       | 0 | 1 | 2 | 3 | 4 | 5 ->
+           let c =
+             match cmd with
+             | 0 -> Unix.F_ULOCK
+             | 1 -> Unix.F_LOCK
+             | 2 -> Unix.F_TLOCK
+             | 3 -> Unix.F_TEST
+             | 4 -> Unix.F_RLOCK
+             | _ -> Unix.F_TRLOCK
+           in
+           (try
+              Unix.lockf fd c len;
+              VInt 0L
+            with Unix.Unix_error (e, _, _) ->
+              let en = errno_of_unix_error e in
+              it.last_errno <- en;
+              VInt (Int64.of_int (-en)))
+       | _ ->
+           it.last_errno <- 22;
+           VInt (-22L))
+  | "sa_unix_waitpid" ->
+      let pid = Int64.to_int (to_int64 (need 0)) in
+      let options = Int64.to_int (to_int64 (need 2)) in
+      if options land lnot 11 <> 0 then begin
+        it.last_errno <- 22;
+        VInt (-22L)
+      end else
+        let flags =
+          (if options land 1 <> 0 then [ Unix.WNOHANG ] else [])
+          @ (if options land 2 <> 0 then [ Unix.WUNTRACED ]
+             else [])
+        in
+        (try
+           let (wpid, status) = Unix.waitpid flags pid in
+           if wpid = 0 then VInt 0L
+           else begin
+             let raw =
+               match status with
+               | Unix.WEXITED n -> n lsl 8
+               | Unix.WSIGNALED s -> s
+               | Unix.WSTOPPED s -> (s lsl 8) lor 0x7f
+             in
+             mem_store it (need 1) I32 (VInt (Int64.of_int raw));
+             VInt (Int64.of_int wpid)
+           end
+         with Unix.Unix_error (e, _, _) ->
+           let en = errno_of_unix_error e in
+           it.last_errno <- en;
+           VInt (Int64.of_int (-en)))
+  | "sa_unix_fork" | "sa_unix_setsid" | "sa_unix_setpgid"
+  | "sa_pty_master_fd" | "sa_ioctl" | "sa_unix_execve" ->
       VInt (-38L)
   | "sa_last_errno" -> VInt (Int64.of_int it.last_errno)
   | "sa_std_fs_open_read" ->
