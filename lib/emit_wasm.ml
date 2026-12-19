@@ -5617,40 +5617,79 @@ let emit_function it m lay type_index_of returns_owning alloc_helper
      the rewrite only turns loads into assigns of non-fallible
      values, so the set stays valid for the rewritten form) *)
   let fallible_regs = Array.make (intern_size it) false in
-  let n_fallible = ref 0 in
-  let mark r =
-    let i = id_of it r in
-    if not fallible_regs.(i) then begin
-      fallible_regs.(i) <- true; incr n_fallible
-    end
+  (* unit 151: record seed/edge events in inst order in one pass
+     (was up to 4 full passes, each re-doing the sig_of lookup
+     per call and id_of per assign/borrow).  With no fallible
+     seed the set is empty and no id resolution happens at all;
+     otherwise ids resolve once per event and the rounds replay
+     the events in the original order, so the marking sequence
+     (in-pass visibility, unit 93c early exit, 4-pass cap) is
+     identical. *)
+  let fb_has_seed =
+    List.exists
+      (fun inst ->
+         match inst.body with
+         | Call { dst = Some _; func; _ } ->
+             (match Hashtbl.find_opt lay.sig_of func with
+              | Some cs -> cs.return_fallible
+              | None -> false)
+         | Call_indirect { dst = Some _; carried_sig = Some nm; _ } ->
+             (match Hashtbl.find_opt lay.sig_of nm with
+              | Some cs -> cs.return_fallible
+              | None -> false)
+         | _ -> false)
+      insts
   in
-  (* unit 93c: monotone fixpoint early exit, 4-pass cap retained *)
-  let fallible_pass = ref 0 in
-  let fallible_continue = ref true in
-  while !fallible_continue && !fallible_pass < 4 do
-    incr fallible_pass;
-    let fallible_before = !n_fallible in
+  if fb_has_seed then begin
+    let fb_events = ref [] in
     List.iter
       (fun inst ->
          match inst.body with
          | Call { dst = Some r; func; _ } ->
              (match Hashtbl.find_opt lay.sig_of func with
-              | Some cs when cs.return_fallible -> mark r
+              | Some cs when cs.return_fallible ->
+                  fb_events := (r, None) :: !fb_events
               | _ -> ())
          | Call_indirect { dst = Some r; carried_sig = Some nm; _ } ->
              (match Hashtbl.find_opt lay.sig_of nm with
-              | Some cs when cs.return_fallible -> mark r
+              | Some cs when cs.return_fallible ->
+                  fb_events := (r, None) :: !fb_events
               | _ -> ())
          | Assign { dst; src = Reg r } ->
-             if fallible_regs.(id_of it r) then mark dst
+             fb_events := (dst, Some r) :: !fb_events
          | Borrow { dst; src; _ } | Raw_cast { dst; src }
          | Assume_safe { dst; src } | Assume_borrow { dst; src; _ } ->
-             if fallible_regs.(id_of it src) then mark dst
+             fb_events := (dst, Some src) :: !fb_events
          | _ -> ())
       insts;
-    if !n_fallible = fallible_before then
-      fallible_continue := false
-  done;
+    let events =
+      Array.of_list
+        (List.rev_map
+           (fun (dst, src) ->
+              (id_of it dst,
+               (match src with
+                | Some r -> id_of it r
+                | None -> -1)))
+           !fb_events)
+    in
+    let n_fallible = ref 0 in
+    let fallible_pass = ref 0 in
+    let fallible_continue = ref true in
+    while !fallible_continue && !fallible_pass < 4 do
+      incr fallible_pass;
+      let fallible_before = !n_fallible in
+      Array.iter
+        (fun (dst, src) ->
+           if (src < 0 || fallible_regs.(src))
+              && not fallible_regs.(dst)
+           then begin
+             fallible_regs.(dst) <- true; incr n_fallible
+           end)
+        events;
+      if !n_fallible = fallible_before then
+        fallible_continue := false
+    done
+  end;
   let insts = rewrite_store_load it fallible_regs insts in
   profile_since 1 prof_t0;
   let prof_t0 = Sys.time () in
