@@ -105849,6 +105849,149 @@ L_E:
          run = 0 && read_all opath = mkstemp_out
          && read_all epath = mkstemp_err
        end
+     with _ -> false);
+  (* errno-location A (errno-loc-eval option A): numeric
+     errno model -- __errno_location returns the one slot
+     (initial 0, same address every call), modelled
+     failures write the numeric code into the slot
+     (fopen ENOENT=2, fdopen EBADF=9), a program store
+     into the slot drives perror/strerror at once, and a
+     successful fopen leaves the slot unchanged. *)
+  let errno_loc_src = prelude ^ {|@extern __errno_location() -> ptr
+@extern fopen(&path: ptr, &mode: ptr) -> ptr
+@extern fclose(stream: ptr) -> i32
+@extern fdopen(fd: i32, &mode: ptr) -> ptr
+@extern remove(&path: ptr) -> i32
+@extern strerror(code: i32) -> ptr
+@extern perror(&s: ptr) -> void
+@extern printf(&fmt: ptr, ...) -> i32
+@const MISS = utf8:"/tmp/ocaml_sci_errno_loc_missing.txt"
+@const OKP = utf8:"/tmp/ocaml_sci_errno_loc_ok.txt"
+@const MR = utf8:"r"
+@const MW = utf8:"w"
+@const PW13 = utf8:"w13"
+@const PNEG = utf8:"neg"
+@const F1 = utf8:"init=%d same=%d\n"
+@const F2 = utf8:"null=%d e=%d\n"
+@const F3 = utf8:"s=%s\n"
+@const F4 = utf8:"ok=%d e2=%d\n"
+@const F5 = utf8:"bad=%d e3=%d\n"
+@const F6 = utf8:"neg=%s\n"
+@main() -> i32:
+L_E:
+    p = call @__errno_location()
+    v0 = load p+0 as i32
+    q = call @__errno_location()
+    same = eq p, q
+    r = call @printf(&F1, v0, same)
+    !r
+    !v0
+    !same
+    !q
+    f = call @fopen(&MISS, &MR)
+    isnull = eq f, 0
+    v1 = load p+0 as i32
+    r = call @printf(&F2, isnull, v1)
+    !r
+    !isnull
+    !v1
+    !f
+    store p+0, 13 as i32
+    call @perror(&PW13)
+    v2 = load p+0 as i32
+    s = call @strerror(v2)
+    r = call @printf(&F3, s)
+    !r
+    !s
+    !v2
+    store p+0, 0 as i32
+    f = call @fopen(&OKP, &MW)
+    isok = ne f, 0
+    v3 = load p+0 as i32
+    r = call @printf(&F4, isok, v3)
+    !r
+    !isok
+    !v3
+    r = call @fclose(f)
+    !r
+    !f
+    r = call @remove(&OKP)
+    !r
+    f = call @fdopen(-1, &MR)
+    isnull = eq f, 0
+    v4 = load p+0 as i32
+    r = call @printf(&F5, isnull, v4)
+    !r
+    !isnull
+    !v4
+    !f
+    store p+0, -5 as i32
+    v5 = load p+0 as i32
+    s = call @strerror(v5)
+    r = call @printf(&F6, s)
+    !r
+    !s
+    !v5
+    call @perror(&PNEG)
+    !p
+    return 0
+|} in
+  let errno_loc_out =
+    "init=0 same=1\nnull=1 e=2\ns=Permission denied\nok=1 e2=0\nbad=1 e3=9\nneg=Unknown error -5\n"
+  in
+  let errno_loc_err = "w13: Permission denied\nneg: Unknown error -5\n" in
+  check "interp errno location a"
+    (try
+       let m = Compile.load_source ~filename:"<errno-loc-a>" errno_loc_src in
+       ignore (Compile.verify m);
+       let out = Buffer.create 256 in
+       let err = Buffer.create 256 in
+       let code =
+         Interp.run_module m ~argv:[] ~gas_limit:None
+           ~stdout:(Buffer.add_string out)
+           ~stderr:(Buffer.add_string err)
+       in
+       code = 0 && Buffer.contents out = errno_loc_out
+       && Buffer.contents err = errno_loc_err
+     with _ -> false);
+  check "emit_c errno location a"
+    (try
+       let m = Compile.load_source ~filename:"<errno-loc-a>" errno_loc_src in
+       ignore (Compile.verify m);
+       let cpath = Filename.concat dir "errno_loc_a.c" in
+       let bpath = Filename.concat dir "errno_loc_a.bin" in
+       let opath = Filename.concat dir "errno_loc_a.out" in
+       let epath = Filename.concat dir "errno_loc_a.err" in
+       let oc = open_out cpath in
+       output_string oc (Emit_c.emit_c m);
+       close_out oc;
+       let build =
+         Sys.command
+           (Printf.sprintf "cc -std=c99 -O1 -o %s %s -lm 2>%s.ccerr"
+              (Filename.quote bpath) (Filename.quote cpath)
+              (Filename.quote cpath))
+       in
+       if build <> 0 then false
+       else begin
+         let run =
+           Sys.command
+             (Printf.sprintf "%s >%s 2>%s" (Filename.quote bpath)
+                (Filename.quote opath) (Filename.quote epath))
+         in
+         let read_all p =
+           let ic = open_in p in
+           let b = Buffer.create 256 in
+           (try
+              while true do
+                Buffer.add_channel b ic 128
+              done
+            with End_of_file -> ());
+           close_in ic;
+           Buffer.contents b
+         in
+         run = 0 && read_all opath = errno_loc_out
+         && read_all epath = errno_loc_err
+       end
      with _ -> false)
 
 
