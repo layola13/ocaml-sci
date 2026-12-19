@@ -1558,6 +1558,22 @@ type sqlite_parsed =
      parameter, or a non-text literal that errors
      1 at execution, as SQLite) *)
   | Sq_vacuum of int * sqlite_value option
+  (* unit 113: ATTACH [DATABASE] filename AS name
+     [KEY key] / DETACH [DATABASE] name; the
+     filename is a text literal of at most 1024
+     bytes, a ? parameter, a parenthesized
+     filename, or a non-text literal converted as
+     SQLite converts it (number / TRUE / FALSE to
+     its text, NULL to an in-memory db, a blob to
+     its bytes); the name is a plain or quoted
+     name of at most 15 bytes (empty quoted name
+     allowed, as SQLite).  Execution is on the
+     connection (main) db: the attached db is a
+     full sqlite_db of its own, at most two per
+     connection, and schema-qualified statements
+     route to it whole (see sq_route) *)
+  | Sq_attach of sqlite_value * string
+  | Sq_detach of string
 
 (* unit 93 view registry entry: name as written,
    optional column-name list, the inner SELECT
@@ -1649,12 +1665,25 @@ type sqlite_db = {
      oversize name from a migrated 97I file), which
      keeps the old always-save path *)
   mutable sq_state_token : int64 option;
+  (* unit 113: attached databases in attach order
+     (name as written, the attached db; its own
+     sq_attached stays empty), at most two;
+     sq_txn_dirty marks a write to this db inside
+     the open transaction, which makes DETACH of
+     it fail 1 (database is locked, as SQLite) *)
+  mutable sq_attached : (string * sqlite_db) list;
+  mutable sq_txn_dirty : bool;
 }
 
 
 
 type sqlite_stmt = {
   sq_stmt_db : int;
+  (* unit 113: schema the statement routed to at
+     prepare (None = main); re-resolved at every
+     step, so stepping after DETACH errors 1, as
+     SQLite *)
+  sq_stmt_schema : string option;
   sq_parsed : sqlite_parsed;
   sq_binds : (int, sqlite_cell) Hashtbl.t;
   mutable sq_cursor : int;
@@ -4858,6 +4887,187 @@ let rec sq_parse (sql : string) : sqlite_parsed =
         else None
       in
       Sq_vacuum (schema, into)
+    end else if kw = "ATTACH" || kw = "DETACH" then begin
+      (* unit 113 ATTACH / DETACH subset (python3
+         sqlite3 3.45.1 measured): ATTACH [DATABASE]
+         filename AS name [KEY key], DETACH
+         [DATABASE] name.  The filename is a
+         'string' of at most 1024 bytes, a ?
+         parameter, a parenthesized filename, a
+         number / TRUE / FALSE (converted to its
+         text at execution: 1.5 and 100.0 and 1e2
+         name files "1.5" / "100.0", TRUE names
+         "TRUE"), NULL (an in-memory db), or a
+         blob x'hex' (its bytes); a bare identifier
+         or an expression filename ('a' || 'b',
+         upper('x')) errors here -- documented
+         deviation, as VACUUM INTO.  The name is a
+         plain identifier or a quoted name ('x',
+         "x", `x`, [x]) of at most 15 bytes, empty
+         quoted name included, as SQLite; AS is
+         required.  The KEY value is parsed (a ?
+         counts as a parameter) and ignored, as
+         SQLite without a codec.  Name collisions
+         (main / temp / already attached) and the
+         two-attached bound error at execution, so
+         prepare succeeds, as SQLite *)
+      ignore (accept_kw "DATABASE");
+      let quoted () =
+        skip ();
+        if !pos >= n then None
+        else
+          let c = sql.[!pos] in
+          if c = '\'' || c = '"' || c = '`'
+             || c = '['
+          then begin
+            let close = if c = '[' then ']' else c in
+            incr pos;
+            let buf = Buffer.create 16 in
+            let rec go () =
+              if !pos >= n then err ();
+              if sql.[!pos] = close then begin
+                if c = '\''
+                   && !pos + 1 < n
+                   && sql.[!pos + 1] = '\''
+                then begin
+                  Buffer.add_char buf '\'';
+                  pos := !pos + 2; go ()
+                end else incr pos
+              end else begin
+                Buffer.add_char buf sql.[!pos];
+                incr pos; go ()
+              end
+            in
+            go ();
+            Some (Buffer.contents buf)
+          end else None
+      in
+      let schema_name () =
+        let w =
+          match quoted () with
+          | Some w -> w
+          | None ->
+              let w = ident () in
+              (match sq_upper w with
+               | "SELECT" | "FROM" | "WHERE" | "GROUP"
+               | "ORDER" | "LIMIT" | "INSERT"
+               | "UPDATE" | "DELETE" | "CREATE"
+               | "DROP" | "TABLE" | "INDEX" | "VIEW"
+               | "TRIGGER" | "PRAGMA" | "VACUUM"
+               | "ATTACH" | "DETACH" | "BEGIN"
+               | "COMMIT" | "ROLLBACK" | "SAVEPOINT"
+               | "RELEASE" | "AS" | "ON" | "JOIN"
+               | "LEFT" | "INNER" | "OUTER" | "CROSS"
+               | "UNION" | "ALL" | "VALUES" | "INTO"
+               | "SET" | "KEY" | "DATABASE" -> err ()
+               | _ -> ());
+              w
+        in
+        if String.length w > 15 then err ();
+        w
+      in
+      let rec filename () =
+        skip ();
+        if !pos >= n then err ();
+        let c = sql.[!pos] in
+        if c = '(' then begin
+          incr pos;
+          let v = filename () in
+          expect_char ')';
+          v
+        end else if c = '?' then begin
+          incr pos; incr params; Sq_param !params
+        end else if c = '\'' then begin
+          incr pos;
+          let buf = Buffer.create 64 in
+          let rec go () =
+            if !pos >= n then err ();
+            if sql.[!pos] = '\'' then begin
+              if !pos + 1 < n && sql.[!pos + 1] = '\''
+              then begin
+                Buffer.add_char buf '\'';
+                pos := !pos + 2; go ()
+              end else incr pos
+            end else begin
+              Buffer.add_char buf sql.[!pos];
+              incr pos; go ()
+            end
+          in
+          go ();
+          let t = Buffer.contents buf in
+          if String.length t > 1024 then err ();
+          Sq_lit (Sq_text t)
+        end else if (c = 'x' || c = 'X')
+                    && !pos + 1 < n
+                    && sql.[!pos + 1] = '\''
+        then begin
+          pos := !pos + 2;
+          let buf = Buffer.create 16 in
+          let hex ch =
+            if ch >= '0' && ch <= '9'
+            then Char.code ch - 48
+            else if ch >= 'a' && ch <= 'f'
+            then Char.code ch - 87
+            else if ch >= 'A' && ch <= 'F'
+            then Char.code ch - 55
+            else -1
+          in
+          let rec go () =
+            if !pos >= n then err ();
+            if sql.[!pos] = '\'' then incr pos
+            else begin
+              if !pos + 1 >= n then err ();
+              let hi = hex sql.[!pos] in
+              let lo = hex sql.[!pos + 1] in
+              if hi < 0 || lo < 0 then err ();
+              Buffer.add_char buf
+                (Char.chr (hi * 16 + lo));
+              pos := !pos + 2; go ()
+            end
+          in
+          go ();
+          let t = Buffer.contents buf in
+          if String.length t > 1024 then err ();
+          Sq_lit (Sq_blob t)
+        end else if (c >= '0' && c <= '9')
+                    || ((c = '-' || c = '+')
+                        && !pos + 1 < n
+                        && sql.[!pos + 1] >= '0'
+                        && sql.[!pos + 1] <= '9')
+        then begin
+          if c = '+' then incr pos;
+          (* a numeric literal filename converts to
+             its text here (1.5 / 100.0 name those
+             files, as SQLite); a bound real errors
+             at execution, matching ASM *)
+          (match value () with
+           | Sq_lit (Sq_real f) ->
+               Sq_lit
+                 (Sq_text
+                    (if f = Float.floor f
+                        && Float.abs f < 1e15
+                     then Printf.sprintf "%.1f" f
+                     else Printf.sprintf "%.15g" f))
+           | Sq_lit (Sq_int i) ->
+               Sq_lit (Sq_text (Int64.to_string i))
+           | v -> v)
+        end else begin
+          let w = sq_upper (ident ()) in
+          if w = "NULL" then Sq_lit Sq_null
+          else if w = "TRUE" then Sq_lit (Sq_text "TRUE")
+          else if w = "FALSE"
+          then Sq_lit (Sq_text "FALSE")
+          else err ()
+        end
+      in
+      if kw = "DETACH" then Sq_detach (schema_name ())
+      else begin
+        let file = filename () in
+        expect_kw "AS";
+        let name = schema_name () in
+        if accept_kw "KEY" then ignore (filename ());
+        Sq_attach (file, name)
+      end
     end else if kw = "PRAGMA" then begin
       (* unit 100 PRAGMA subset: [main.]busy_timeout /
          foreign_keys / journal_mode, unit 109
@@ -8509,7 +8719,8 @@ let rec sq_parsed_scalars = function
      view materialization, not at CREATE VIEW *)
   | Sq_create_view _ | Sq_drop_view _
   | Sq_create_trigger _ | Sq_drop_trigger _
-  | Sq_pragma _ | Sq_vacuum _ ->
+  | Sq_pragma _ | Sq_vacuum _
+  | Sq_attach _ | Sq_detach _ ->
       ([], [])
   | Sq_insert (_, _, _, _, upsert, returning, _) ->
       (List.map (fun sc -> (sc, None))
@@ -9488,6 +9699,9 @@ let rec sq_validate_raw db = function
   | Sq_pragma _ -> ()
   | Sq_vacuum (2, _) -> raise (Sq_error 1)
   | Sq_vacuum _ -> ()
+  (* unit 113: name state is step/exec state, as
+     SQLite prepare of ATTACH / DETACH succeeds *)
+  | Sq_attach _ | Sq_detach _ -> ()
   | Sq_create_index (_, if_not_exists, iname, tname, cols) ->
       (* unit 73 prepare reference validation: the ON
          table must exist; columns must exist unless
@@ -10724,9 +10938,21 @@ let sq_pragma101_rows db kind arg =
       in
       (names, rows)
   | _ ->
+      (* unit 113 database_list: main seq 0, then
+         the attached dbs in attach order from
+         seq 2 (seq 1 is temp, never listed, as
+         SQLite); file is the decoded path, ""
+         for an in-memory db *)
       ([ "seq"; "name"; "file" ],
-       [ [ int 0; text "main";
-           text (Option.value db.sq_path ~default:"") ] ])
+       [ int 0; text "main";
+         text (Option.value db.sq_path ~default:"") ]
+       :: List.mapi
+            (fun i (name, attached) ->
+               [ int (i + 2); text name;
+                 text
+                   (Option.value attached.sq_path
+                      ~default:"") ])
+            db.sq_attached)
 
 (* unit 110: a successful schema-changing DDL
    bumps schema_version by one, signed 32-bit
@@ -10939,6 +11165,149 @@ let sq_vacuum_execute db binds schema into =
                   then raise (Sq_error 8)
                 end else sq_vacuum_into db path
             | _ -> raise (Sq_error 1)));
+      None
+
+(* unit 113 ATTACH / DETACH execution on the
+   connection (main) db.  The attached db is a
+   full sqlite_db: same four-table / 8-column /
+   32-row / 31-byte-cell bounds, same SCDB110U
+   persistence, sidecar lock, content token and
+   URI read-only open as a main db (the filename
+   goes through sq_parse_open_path, so mode=ro /
+   immutable attached files are read-only and a
+   missing mode=ro/rw file is 14, as SQLite).
+   At most two attached per connection (SQLite
+   allows ten; the bound is explicit, error 1).
+   A name already in use -- main, temp, or an
+   attached name, case-insensitive -- errors 1
+   before the file is touched, as SQLite; a
+   corrupt file is 26, an unopenable path 14, and
+   neither registers the name.  ATTACH and DETACH
+   run inside a transaction and are not undone
+   by rollback, as SQLite: an attached db joins
+   the open transaction at attach (snapshot plus
+   the existing savepoint names), writes to it
+   roll back with the connection, and DETACH of
+   a db written inside the transaction errors 1
+   (database is locked); DETACH otherwise
+   commits and saves the attached db first, and
+   a save failure leaves it attached.  Neither
+   statement is blocked by a read-only main db
+   or query_only, as SQLite *)
+let sq_db_snapshot db =
+  (List.map
+     (fun t ->
+        { t with
+          sq_rows =
+            List.map (List.map (fun c -> c)) t.sq_rows })
+     db.sq_tables,
+   List.map (fun ix -> ix) db.sq_indexes,
+   List.map (fun v -> v) db.sq_views,
+   List.map (fun tr -> tr) db.sq_triggers,
+   (db.sq_user, db.sq_app, db.sq_schema))
+
+let sq_db_restore db
+    (snap_tables, snap_indexes, snap_views,
+     snap_triggers, (snap_user, snap_app, snap_schema)) =
+  db.sq_tables <-
+    List.map
+      (fun t ->
+         { t with
+           sq_rows =
+             List.map (List.map (fun c -> c)) t.sq_rows })
+      snap_tables;
+  db.sq_indexes <- List.map (fun ix -> ix) snap_indexes;
+  db.sq_views <- List.map (fun v -> v) snap_views;
+  db.sq_triggers <- List.map (fun tr -> tr) snap_triggers;
+  db.sq_user <- snap_user;
+  db.sq_app <- snap_app;
+  db.sq_schema <- snap_schema
+
+let sq_attach_find db name =
+  List.find_opt
+    (fun (n, _) -> sq_upper n = sq_upper name)
+    db.sq_attached
+
+let sq_attach_execute db binds file name =
+  let uname = sq_upper name in
+  if uname = "MAIN" || uname = "TEMP"
+     || sq_attach_find db name <> None
+  then raise (Sq_error 1);
+  if List.length db.sq_attached >= 2
+  then raise (Sq_error 1);
+  let path =
+    match sq_resolve binds file with
+    | Sq_null -> ""
+    | Sq_text t | Sq_blob t -> t
+    | Sq_int i -> Int64.to_string i
+    | Sq_real _ -> raise (Sq_error 1)
+  in
+  let path =
+    match String.index_opt path '\000' with
+    | Some i -> String.sub path 0 i
+    | None -> path
+  in
+  if String.length path > 1024 then raise (Sq_error 14);
+  let (sq_path, sq_readonly, create, absent_empty) =
+    sq_parse_open_path path
+  in
+  let (tables, indexes, views, triggers,
+       sq_user, sq_app, sq_schema, sq_token) =
+    match sq_path with
+    | None -> ([], [], [], [], 0, 0, 0, None)
+    | Some file ->
+        sq_persist_load file sq_readonly create
+          absent_empty
+  in
+  let attached =
+    { sq_tables = tables; sq_indexes = indexes;
+      sq_views = views; sq_triggers = triggers;
+      sq_txn = None; sq_sp = [];
+      sq_sp_origin = false; sq_path;
+      sq_busy = db.sq_busy; sq_user; sq_app;
+      sq_schema; sq_token; sq_readonly;
+      sq_query_only = db.sq_query_only;
+      sq_state_token = None;
+      sq_attached = []; sq_txn_dirty = false }
+  in
+  attached.sq_state_token <-
+    (match sq_path with
+     | None -> None
+     | Some _ -> sq_persist_state_token attached);
+  (match db.sq_txn with
+   | None -> ()
+   | Some _ ->
+       (* join the open transaction: rollback
+          undoes later writes to the attached db,
+          the attach itself stays, as SQLite *)
+       let snap = sq_db_snapshot attached in
+       attached.sq_txn <- Some snap;
+       attached.sq_sp <-
+         List.map (fun (n, _) -> (n, snap)) db.sq_sp;
+       attached.sq_sp_origin <- db.sq_sp_origin);
+  db.sq_attached <- db.sq_attached @ [ (name, attached) ];
+  None
+
+let sq_detach_execute db name =
+  if sq_upper name = "MAIN" then raise (Sq_error 1);
+  match sq_attach_find db name with
+  | None -> raise (Sq_error 1)
+  | Some (_, attached) ->
+      if db.sq_txn <> None && attached.sq_txn_dirty
+      then raise (Sq_error 1);
+      (* commit the attached db's share of any
+         open transaction and save it before
+         unregistering; a save failure (BUSY 5 /
+         IO 14 / read-only 8) leaves it attached *)
+      attached.sq_txn <- None;
+      attached.sq_sp <- [];
+      attached.sq_sp_origin <- false;
+      attached.sq_txn_dirty <- false;
+      sq_persist_save attached;
+      db.sq_attached <-
+        List.filter
+          (fun (n, _) -> sq_upper n <> sq_upper name)
+          db.sq_attached;
       None
 
 let sq_execute_raw db binds = function
@@ -12153,6 +12522,9 @@ let sq_execute_raw db binds = function
        | _ -> Some (sq_pragma101_rows db kind arg))
   | Sq_vacuum (schema, into) ->
       sq_vacuum_execute db binds schema into
+  | Sq_attach (file, name) ->
+      sq_attach_execute db binds file name
+  | Sq_detach name -> sq_detach_execute db name
   | Sq_select _ | Sq_union _ | Sq_ctas _ ->
       raise (Sq_error 1)
 
@@ -13836,7 +14208,8 @@ let sq_execute_core_raw db binds stmt =
   | Sq_alter_rename_col _ | Sq_alter_drop_col _
   | Sq_create_view _ | Sq_drop_view _
   | Sq_create_trigger _ | Sq_drop_trigger _
-  | Sq_pragma _ | Sq_vacuum _ ->
+  | Sq_pragma _ | Sq_vacuum _
+  | Sq_attach _ | Sq_detach _ ->
       (* DDL with no read references executes on the
          real db (view registry included; unit 100
          PRAGMA mutates the handle's busy_timeout,
@@ -14330,6 +14703,23 @@ let sq_execute_top db binds stmt =
                else result)
       | _ -> sq_execute db binds stmt
   in
+  (* unit 113: a successful write inside the open
+     transaction marks this db dirty for the
+     DETACH lock check; the mark clears when the
+     transaction ends (sq_execute_conn) *)
+  (match stmt with
+   | Sq_insert _ | Sq_insert_select _
+   | Sq_update _ | Sq_delete _
+   | Sq_create _ | Sq_drop _
+   | Sq_create_index _ | Sq_drop_index _
+   | Sq_alter_add _ | Sq_alter_rename_table _
+   | Sq_alter_rename_col _ | Sq_alter_drop_col _
+   | Sq_ctas _ | Sq_create_view _ | Sq_drop_view _
+   | Sq_create_trigger _ | Sq_drop_trigger _
+   | Sq_pragma ((10 | 11 | 12), Some _, _)
+   | Sq_vacuum _ ->
+       if db.sq_txn <> None then db.sq_txn_dirty <- true
+   | _ -> ());
   (match stmt with
    | Sq_select _ | Sq_union _ -> ()
    (* unit 109: only a user_version/application_id
@@ -14339,9 +14729,333 @@ let sq_execute_top db binds stmt =
    | Sq_pragma ((10 | 11 | 12), Some _, _) ->
        if db.sq_txn = None then sq_persist_save db
    | Sq_pragma _ -> ()
+   (* unit 113: ATTACH loads its own file, DETACH
+      saves the attached db itself; the main file
+      is untouched by either *)
+   | Sq_attach _ | Sq_detach _ -> ()
    | _ ->
        if db.sq_txn = None then sq_persist_save db);
   result
+
+(* unit 113 schema routing.  A statement runs
+   whole against one schema: main, or one
+   attached db named by a schema qualifier in a
+   table position (after FROM / JOIN / INTO /
+   TABLE / VIEW / TRIGGER / INDEX / UPDATE /
+   PRAGMA / VACUUM, a trigger's ON, or a
+   three-part schema.table.column reference).
+   sq_route scans the SQL text (string literals
+   and quoted identifiers skipped), blanks each
+   qualifier of the target schema to spaces --
+   the rewritten text parses with the existing
+   grammar and stored view/trigger definitions
+   keep the unqualified form -- and returns the
+   target schema name (None = main).  Honest
+   bounds, all error 1 and documented in
+   MIGRATION: a qualifier naming a different
+   schema in the same statement (cross-schema
+   join / insert-select / view / trigger / FK),
+   an unknown schema in a table position, any
+   temp. qualifier (no temp objects), a
+   qualified REFERENCES parent or index ON table
+   (SQLite syntax errors there too), and a
+   quoted schema qualifier ("aux".t; the plain
+   form only).  Unqualified names resolve in the
+   target schema only, never by SQLite's
+   temp/main/attached search order, so an
+   unqualified statement never sees attached
+   tables.  Connection-level pragmas
+   (database_list, busy_timeout, foreign_keys,
+   journal_mode, query_only, collation_list)
+   always run on main whatever qualifier they
+   carry, as SQLite.  ATTACH / DETACH and
+   transaction statements are never routed *)
+let sq_route db sql =
+  let n = String.length sql in
+  let buf = Bytes.of_string sql in
+  let is_start c =
+    (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
+    || c = '_'
+  in
+  let is_ident c =
+    is_start c || (c >= '0' && c <= '9')
+  in
+  (* token: (start, stop, upper text) for idents,
+     None for anything else; strings and quoted
+     identifiers are single non-ident tokens *)
+  let tokens = ref [] in
+  let i = ref 0 in
+  while !i < n do
+    let c = sql.[!i] in
+    if c = ' ' || c = '\t' || c = '\n' || c = '\r'
+    then incr i
+    else if c = '\'' then begin
+      incr i;
+      let rec go () =
+        if !i < n then begin
+          if sql.[!i] = '\'' then begin
+            incr i;
+            if !i < n && sql.[!i] = '\'' then begin
+              incr i; go ()
+            end
+          end else begin incr i; go () end
+        end
+      in
+      go ();
+      tokens := None :: !tokens
+    end else if c = '"' || c = '`' || c = '[' then begin
+      let close = if c = '[' then ']' else c in
+      incr i;
+      while !i < n && sql.[!i] <> close do incr i done;
+      if !i < n then incr i;
+      tokens := None :: !tokens
+    end else if is_start c then begin
+      let start = !i in
+      while !i < n && is_ident sql.[!i] do incr i done;
+      tokens :=
+        Some (start, !i,
+              sq_upper (String.sub sql start (!i - start)))
+        :: !tokens
+    end else if c >= '0' && c <= '9' then begin
+      while !i < n
+            && (is_ident sql.[!i]
+                || (sql.[!i] = '.' && !i + 1 < n
+                    && sql.[!i + 1] >= '0'
+                    && sql.[!i + 1] <= '9'))
+      do incr i done;
+      tokens := None :: !tokens
+    end else begin
+      tokens :=
+        (if c = '.' then Some (!i, !i + 1, ".")
+         else None)
+        :: !tokens;
+      incr i
+    end
+  done;
+  let toks = Array.of_list (List.rev !tokens) in
+  let nt = Array.length toks in
+  let ident_at k =
+    if k < 0 || k >= nt then None else toks.(k)
+  in
+  let first =
+    let rec go k =
+      if k >= nt then None
+      else match toks.(k) with
+        | Some (_, _, w) when w <> "." -> Some w
+        | _ -> go (k + 1)
+    in
+    go 0
+  in
+  match first with
+  | Some ("ATTACH" | "DETACH" | "BEGIN" | "COMMIT"
+         | "END" | "ROLLBACK" | "SAVEPOINT"
+         | "RELEASE") ->
+      (None, sql)
+  | _ ->
+      let target = ref None in
+      let target_set = ref false in
+      let set_target schema =
+        (* schema: None = main, Some name *)
+        if not !target_set then begin
+          target := schema;
+          target_set := true
+        end else if
+          (match !target, schema with
+           | None, None -> false
+           | Some a, Some b -> sq_upper a <> sq_upper b
+           | _ -> true)
+        then raise (Sq_error 1)
+      in
+      let blank start stop =
+        for k = start to stop - 1 do
+          Bytes.set buf k ' '
+        done
+      in
+      let create_index =
+        first = Some "CREATE"
+        && (let rec go k =
+              if k >= nt then false
+              else match toks.(k) with
+                | Some (_, _, "INDEX") -> true
+                | Some (_, _, ("UNIQUE" | "IF" | "NOT"
+                              | "EXISTS")) -> go (k + 1)
+                | _ -> false
+            in
+            go 1)
+      in
+      let table_kw = function
+        | "FROM" | "JOIN" | "INTO" | "TABLE" | "VIEW"
+        | "TRIGGER" | "INDEX" | "UPDATE" | "PRAGMA"
+        | "IGNORE" | "ABORT" | "FAIL" -> true
+        | _ -> false
+      in
+      let conn_pragma = function
+        | "DATABASE_LIST" | "BUSY_TIMEOUT"
+        | "FOREIGN_KEYS" | "JOURNAL_MODE"
+        | "QUERY_ONLY" | "COLLATION_LIST" -> true
+        | _ -> false
+      in
+      for k = 0 to nt - 1 do
+        match toks.(k) with
+        | None | Some (_, _, ".") -> ()
+        | Some (start, stop, w) ->
+            let prev =
+              match ident_at (k - 1) with
+              | Some (_, _, p) when p <> "." -> Some p
+              | _ -> None
+            in
+            (* VACUUM <attached> [INTO ...]: the
+               schema name stands alone *)
+            if prev = Some "VACUUM" then begin
+              match sq_attach_find db w with
+              | Some (name, _) ->
+                  set_target (Some name);
+                  blank start stop
+              | None -> ()
+            end;
+            (match ident_at (k + 1), ident_at (k + 2) with
+             | Some (_, dstop, "."), Some (_, _, w2) ->
+                 let three_part =
+                   match ident_at (k + 3), ident_at (k + 4) with
+                   | Some (_, _, "."), Some _ -> true
+                   | _ -> false
+                 in
+                 let in_table_pos =
+                   match prev with
+                   | Some p -> table_kw p
+                   | None -> false
+                 in
+                 if prev = Some "REFERENCES"
+                    || (prev = Some "ON" && create_index)
+                 then raise (Sq_error 1)
+                 else if in_table_pos || three_part
+                         || prev = Some "ON"
+                 then begin
+                   if w = "MAIN" then begin
+                     if not (prev = Some "PRAGMA"
+                             && conn_pragma w2)
+                     then set_target None;
+                     blank start dstop
+                   end else if w = "TEMP" then
+                     raise (Sq_error 1)
+                   else
+                     match sq_attach_find db w with
+                     | Some (name, _) ->
+                         if not (prev = Some "PRAGMA"
+                                 && conn_pragma w2)
+                         then set_target (Some name);
+                         blank start dstop
+                     | None ->
+                         (* an unknown qualifier in a
+                            strict table position is an
+                            unknown schema; after ON /
+                            UPDATE it may be a column
+                            qualifier, and a three-part
+                            unknown is left for the
+                            parser to refuse *)
+                         (match prev with
+                          | Some ("FROM" | "JOIN" | "INTO"
+                                 | "TABLE" | "VIEW"
+                                 | "TRIGGER" | "INDEX"
+                                 | "PRAGMA") ->
+                              raise (Sq_error 1)
+                          | _ -> ())
+                 end
+             | _ -> ())
+      done;
+      (* CREATE VIEW / TRIGGER with an unqualified
+         object name but a body qualifier naming an
+         attached schema would create the object in
+         main referencing the attached db, which
+         SQLite rejects; error instead (a qualified
+         aux.v / aux.tr runs whole in aux) *)
+      (let idents =
+         Array.to_list toks
+         |> List.filter_map (function
+              | Some (_, _, w) -> Some w
+              | None -> None)
+       in
+       let rec vt_name = function
+         | "IF" :: "NOT" :: "EXISTS" :: rest ->
+             vt_name rest
+         | _ :: "." :: _ -> Some true
+         | _ :: _ -> Some false
+         | [] -> None
+       in
+       let unqualified_vt =
+         match idents with
+         | "CREATE" :: ("VIEW" | "TRIGGER") :: rest ->
+             vt_name rest = Some false
+         | "CREATE" :: ("TEMP" | "TEMPORARY")
+           :: ("VIEW" | "TRIGGER") :: rest ->
+             vt_name rest = Some false
+         | _ -> false
+       in
+       if unqualified_vt && !target <> None
+       then raise (Sq_error 1));
+      (!target, Bytes.to_string buf)
+
+(* unit 113: resolve a routed schema name to its
+   db, syncing the connection-level query_only
+   and busy_timeout onto an attached target (its
+   own read-only open flag is untouched) *)
+let sq_schema_db db = function
+  | None -> db
+  | Some name ->
+      (match sq_attach_find db name with
+       | None -> raise (Sq_error 1)
+       | Some (_, attached) ->
+           attached.sq_query_only <- db.sq_query_only;
+           attached.sq_busy <- db.sq_busy;
+           attached)
+
+(* unit 113 connection-level execution: ATTACH /
+   DETACH and transaction statements run on main
+   with transaction fan-out to the attached dbs
+   (BEGIN / COMMIT / ROLLBACK / SAVEPOINT /
+   RELEASE / ROLLBACK TO apply to every schema,
+   so writes roll back together; a save failure
+   on COMMIT surfaces after main has committed,
+   the files are not jointly atomic -- documented
+   deviation), everything else runs whole on the
+   routed schema *)
+let sq_execute_conn db binds schema stmt =
+  match stmt with
+  | Sq_txn _ ->
+      let result = sq_execute_top db binds stmt in
+      List.iter
+        (fun (_, attached) ->
+           (try ignore (sq_execute_top attached binds stmt)
+            with Sq_error _ -> ());
+           (* resync if the fan-out could not apply
+              (attach/detach inside the transaction) *)
+           (match db.sq_txn, attached.sq_txn with
+            | None, Some _ ->
+                attached.sq_txn <- None;
+                attached.sq_sp <- [];
+                attached.sq_sp_origin <- false;
+                sq_persist_save attached
+            | Some _, None ->
+                let snap = sq_db_snapshot attached in
+                attached.sq_txn <- Some snap;
+                attached.sq_sp <-
+                  List.map (fun (n, _) -> (n, snap))
+                    db.sq_sp;
+                attached.sq_sp_origin <- db.sq_sp_origin
+            | _ -> ());
+           if db.sq_txn = None then begin
+             attached.sq_txn_dirty <- false;
+             sq_persist_save attached
+           end)
+        db.sq_attached;
+      if db.sq_txn = None then db.sq_txn_dirty <- false;
+      result
+  | Sq_attach _ | Sq_detach _ ->
+      sq_execute_top db binds stmt
+  | _ -> sq_execute_top (sq_schema_db db schema) binds stmt
+
+let sq_select_conn db binds schema stmt =
+  sq_select (sq_schema_db db schema) binds stmt
 
 let sq_real_json f =
   if f <> f || f = infinity || f = neg_infinity then "null"
@@ -37646,12 +38360,16 @@ and call_builtin it name args =
               if trimmed = "" || trimmed = ";" then VInt 0L
               else
                 try
+                  let (schema, sql) = sq_route db sql in
                   let parsed = sq_parse sql in
-                  sq_validate_prepare db parsed;
+                  sq_validate_prepare
+                    (sq_schema_db db schema) parsed;
                   let h = !(it.next_handle) in
                   incr it.next_handle;
                   let stmt =
-                    { sq_stmt_db = dbh; sq_parsed = parsed;
+                    { sq_stmt_db = dbh;
+                      sq_stmt_schema = schema;
+                      sq_parsed = parsed;
                       sq_binds = Hashtbl.create 4;
                       sq_cursor = 0; sq_done = false;
                       sq_ret_cache = None }
@@ -37698,8 +38416,9 @@ and call_builtin it name args =
                                ASM (no RETURNING cache) *)
                             let (_, rows) =
                               match
-                                sq_execute_top db
+                                sq_execute_conn db
                                   stmt.sq_binds
+                                  stmt.sq_stmt_schema
                                   stmt.sq_parsed
                               with
                               | Some result -> result
@@ -37716,7 +38435,8 @@ and call_builtin it name args =
                             end
                         | Sq_select _ | Sq_union _ ->
                             let (_, rows) =
-                              sq_select db stmt.sq_binds
+                              sq_select_conn db stmt.sq_binds
+                                stmt.sq_stmt_schema
                                 stmt.sq_parsed in
                             if stmt.sq_cursor
                                < List.length rows then begin
@@ -37729,7 +38449,8 @@ and call_builtin it name args =
                             end
                         | _ ->
                             (match
-                               sq_execute_top db stmt.sq_binds
+                               sq_execute_conn db stmt.sq_binds
+                                 stmt.sq_stmt_schema
                                  stmt.sq_parsed
                              with
                              | Some ((_, rows) as result)
@@ -37819,7 +38540,8 @@ and call_builtin it name args =
                 sq_schema;
                 sq_token; sq_readonly;
                 sq_query_only = false;
-                sq_state_token = None }
+                sq_state_token = None;
+                sq_attached = []; sq_txn_dirty = false }
             in
             db.sq_state_token <-
               (match sq_path with
@@ -37845,21 +38567,33 @@ and call_builtin it name args =
         match Hashtbl.find_opt it.sqlite_dbs h with
         | None -> VInt 21L
         | Some db ->
+            (* unit 113: attached dbs roll back and
+               save first; the first save error wins,
+               the handle is freed either way *)
+            let attach_code =
+              List.fold_left
+                (fun acc (_, attached) ->
+                   (match attached.sq_txn with
+                    | Some snap ->
+                        sq_db_restore attached snap;
+                        attached.sq_txn <- None
+                    | None -> ());
+                   try sq_persist_save attached; acc
+                   with Sq_error code ->
+                     if acc = 0 then code else acc)
+                0 db.sq_attached
+            in
+            db.sq_attached <- [];
             (match db.sq_txn with
-             | Some (tables, indexes, views, triggers,
-                     (user, app, schema)) ->
-                 db.sq_tables <- tables;
-                 db.sq_indexes <- indexes;
-                 db.sq_views <- views;
-                 db.sq_triggers <- triggers;
-                 db.sq_user <- user;
-                 db.sq_app <- app;
-                 db.sq_schema <- schema;
+             | Some snap ->
+                 sq_db_restore db snap;
                  db.sq_txn <- None
              | None -> ());
             let code =
-              try sq_persist_save db; 0
-              with Sq_error code -> code
+              try sq_persist_save db; attach_code
+              with Sq_error code ->
+                if attach_code <> 0 then attach_code
+                else code
             in
             Hashtbl.remove it.sqlite_dbs h;
             VInt (Int64.of_int code)
@@ -37889,15 +38623,18 @@ and call_builtin it name args =
              if trimmed = "" || trimmed = ";" then VInt 0L
              else
                try
+                 let (schema, sql) = sq_route db sql in
                  let parsed = sq_parse sql in
                  (match parsed with
                   | Sq_select _ | Sq_union _ ->
-                      ignore (sq_select db (Hashtbl.create 1) parsed)
+                      ignore
+                        (sq_select_conn db (Hashtbl.create 1)
+                           schema parsed)
                   | _ ->
                       (* unit 86: RETURNING rows discarded *)
                       ignore
-                        (sq_execute_top db (Hashtbl.create 1)
-                           parsed));
+                        (sq_execute_conn db (Hashtbl.create 1)
+                           schema parsed));
                  VInt 0L
                with Sq_error code -> VInt (Int64.of_int code)
            end)
@@ -37931,31 +38668,34 @@ and call_builtin it name args =
               if String.trim sql = "" then VInt 21L
               else
                 try
+                  let (schema, sql) = sq_route db sql in
                   let parsed = sq_parse sql in
                   let (names, rows) =
                     match parsed with
                     | Sq_select _ | Sq_union _ ->
-                        sq_select db (Hashtbl.create 1) parsed
+                        sq_select_conn db (Hashtbl.create 1)
+                          schema parsed
                     | Sq_pragma _ ->
                         (* unit 100: execute, return the
                            pragma row (foreign_keys set
                            has none, as SQLite) *)
                         (match
-                           sq_execute_top db (Hashtbl.create 1)
-                             parsed
+                           sq_execute_conn db (Hashtbl.create 1)
+                             schema parsed
                          with
                          | Some result -> result
                          | None -> ([], []))
                     | _ when sq_has_returning parsed ->
                         (* unit 86: execute, return rows *)
                         (match
-                           sq_execute_top db (Hashtbl.create 1)
-                             parsed
+                           sq_execute_conn db (Hashtbl.create 1)
+                             schema parsed
                          with
                          | Some result -> result
                          | None -> raise (Sq_error 1))
                     | _ ->
-                        sq_select db (Hashtbl.create 1) parsed
+                        sq_select_conn db (Hashtbl.create 1)
+                          schema parsed
                   in
                   let json = sq_rows_json names rows in
                   mem_store it (need 3) Ptr (intern_text it json);
@@ -38058,19 +38798,22 @@ and call_builtin it name args =
                                 step, as ASM *)
                              emit
                                (match
-                                  sq_execute_top db
+                                  sq_execute_conn db
                                     stmt.sq_binds
+                                    stmt.sq_stmt_schema
                                     stmt.sq_parsed
                                 with
                                 | Some result -> result
                                 | None -> ([], []))
                          | Sq_select _ | Sq_union _ ->
                              emit
-                               (sq_select db stmt.sq_binds
+                               (sq_select_conn db stmt.sq_binds
+                                  stmt.sq_stmt_schema
                                   stmt.sq_parsed)
                          | _ ->
                              (match
-                                sq_execute_top db stmt.sq_binds
+                                sq_execute_conn db stmt.sq_binds
+                                  stmt.sq_stmt_schema
                                   stmt.sq_parsed
                               with
                               | Some result ->

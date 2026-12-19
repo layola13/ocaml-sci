@@ -3414,6 +3414,113 @@ query_only 与只读/immutable 顺序及空文件
 残留、bind 参数全类型、prepare/step/
 query_json、触发器体拒绝、陈旧句柄
 BUSY、空库 INTO 重开）。
+单元113 sqlite ATTACH / DETACH 最小形
+（interp+ASM 同语义，kind 18，口径先经
+python3 sqlite3 3.45.1 实测）：语法
+ATTACH [DATABASE] filename AS name
+[KEY key]、DETACH [DATABASE] name，AS
+必需（无 AS 解析回 1，同实测），name 为
+普通标识符（保留字回 1，如 AS select，
+同实测）或引号名（'x'、"x"、`x`、[x]，
+含空名，同实测），≤15B（本引擎名界，
+明记偏离）。filename 为 'string'
+（≤1024B）、? 参数、括号形、数字/TRUE/
+FALSE（转文本作文件名：1.5、100.0、TRUE
+同实测）、NULL（内存库，同实测）、
+blob x'hex'（字节作文件名，同实测）；
+裸标识符/表达式文件名（'a'||'b'、
+upper('x')）与指数形 1e2 解析回 1
+（SQLite 可用/得 "100.0"，明记偏离，
+仿 VACUUM INTO），bind real 文件名回 1
+（SQLite 转文本，明记偏离，双侧一致），
+KEY 值解析后忽略（无 codec 同实测，
+? 计参数）。每连接至多 2 个附加库
+（SQLite 上限 10，明记偏离），超界回 1；
+ASM 16 个 db 槽共享、无空槽回 1。
+重名（含大小写不同）/AS main/AS temp
+回 1 且先于文件检查（同实测）；DETACH
+不存在/temp 回 1、DETACH main 回 1
+（同实测）；prepare 不查名状态、step
+才回 1（同实测），已 prepare 的语句在
+DETACH 后 step 回 1（同实测）。
+附加库为独立完整 db（四表/8 列/32 行/
+格 31B 界、SCDB110U 持久化、旁车锁与
+token 陈旧 BUSY、URI mode/immutable
+只读、触发器/FK/视图/catalog 全同
+main），路径经既有 open 分类（URI
+mode=ro 不存在回 14、损坏文件 attach
+时回 26 且不注册、缺父目录/目录回 14，
+同实测），首个 NUL 截断、>1024B 回 14；
+attach 不存在文件不立即建文件、首次
+save 才落盘（SQLite 立即建 0 字节文件，
+明记偏离），detach/close 时 save。
+整句按目标 schema 路由执行：表位置
+（FROM/JOIN/INTO/TABLE/VIEW/TRIGGER/
+INDEX/UPDATE/PRAGMA 后、触发器 ON 后、
+三段式 schema.table.column、VACUUM 后
+单独 schema 名）的 schema 限定选定
+目标库并空白化后交既有解析器，视图/
+触发器存储文本为未限定形；一句只许
+一个 schema，跨 schema 引用（跨库
+JOIN/INSERT..SELECT、main 视图/触发器
+引附加表、FK REFERENCES 限定、index
+ON 限定表）回 1（后两项同 SQLite 语法
+错，其余明记偏离），未知 schema 在
+严格表位置回 1，任何 temp. 限定回 1
+（无 temp 对象），引号 schema 限定
+（"aux".t）回 1 只认普通标识符
+（明记偏离）。未限定名只在目标 schema
+内解析，不做 SQLite 的 temp/main/
+attached 搜索序（明记偏离：未限定句
+看不见附加表）。连接级 PRAGMA
+（database_list/busy_timeout/
+foreign_keys/journal_mode/query_only/
+collation_list）无论限定都跑 main
+（aux.query_only=on 影响连接，同实测），
+其余 PRAGMA（user_version/table_info
+等）按限定路由；VACUUM aux [INTO]
+路由附加库、plain VACUUM 只 main
+（同实测只 bump 对应 schema_version）。
+database_list 列 main seq 0 与附加
+seq 2、3 按 attach 序（同实测，temp
+不列），file 为解码后路径原文或 ''
+（相对路径不绝对化，沿单元101，
+明记偏离）。事务扇出全库：BEGIN/
+COMMIT/ROLLBACK/SAVEPOINT/RELEASE/
+ROLLBACK TO 对 main 与附加库同行，
+事务内 attach 不随回滚撤销、其后写
+随回滚撤销（savepoint 在 attach 前
+创建亦然，同实测），事务内 DETACH
+已写附加库回 1（同实测 locked）、
+未写可 detach 且回滚不恢复（同实测）；
+DETACH 先 commit+save 附加库、save
+失败保持 attached 并报错，COMMIT 时
+附加 save 失败在 main 已提交后才报
+（文件非联合原子，明记偏离），同一
+文件多 attach 靠 token BUSY 防覆盖。
+query_only 阻止一切写（含附加库）、
+不阻止 ATTACH/DETACH（同实测）；
+只读 main 不阻止 attach 与写可写
+附加库，只读附加库（URI mode=ro/
+immutable）写回 8（同实测）。close
+先回滚+save 附加库（首个错误优先）
+再 main，句柄照常释放。query_json
+形 ATTACH/DETACH 回 1 不执行（仿
+VACUUM）。新增 attach113 双侧同语料
+262 项检查（memory/''/NULL/文件
+attach、database_list 多行、aux 建表
+写查、main. 与三段式、重名/main/temp
+名、detach 不存在/main、超界第三个、
+事务内 attach/回滚/savepoint 前
+attach/事务内 detach 脏与未写、
+query_only 与只读附加、pragma 路由
+与连接级、vacuum aux、跨 schema 与
+未知/temp./references/index-on 回 1、
+文件持久化重开、损坏 26、缺目录 14、
+prepare/step 与 bind 文件名、KEY、
+引号名与空名、数字/TRUE/blob
+文件名、表达式文件名回 1、close
+save 与回滚）。
 sys 文件内在函数与 sa_std_read.
 sa_std 声明 extern 已全覆盖；剩余工作为语料回归、边界加固与性能。
 
