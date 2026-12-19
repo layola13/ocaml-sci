@@ -815,7 +815,7 @@ let command_keys args =
        | "BLMPOP" | "BZMPOP"), n :: ks ->
        Some (match int_of_string_opt n with
              | Some cnt -> take cnt ks | None -> [])
-     | ("EVAL" | "EVALSHA" | "FCALL"), _ :: n :: ks ->
+     | ("EVAL" | "EVALSHA" | "FCALL" | "FCALL_RO"), _ :: n :: ks ->
        Some (match int_of_string_opt n with
              | Some cnt -> take cnt ks | None -> [])
      | "SORT", k :: opts ->
@@ -967,8 +967,8 @@ let client_unpause args =
    @write/@string, FLUSHALL is @keyspace/@write/@slow/@dangerous);
    commands with subcommands are listed as "cmd|sub" as in Redis.
    Commands this server does not implement are not listed; the
-   FUNCTION library-registry subcommands are @scripting members,
-   but there is no Lua engine, so FCALL/EVAL are not listed.
+   FUNCTION library-registry subcommands and FCALL/FCALL_RO are
+   @scripting members; EVAL is not implemented and not listed.
    Member lists are returned sorted. *)
 let acl_categories : (string * string list) list =
   let sort = List.sort String.compare in
@@ -982,6 +982,7 @@ let acl_categories : (string * string list) list =
       "touch"; "ttl"; "type"; "unlink"]);
     ("read",
      ["bitcount"; "bitfield_ro"; "bitpos"; "dbsize"; "dump"; "exists";
+      "fcall_ro";
       "geodist"; "geopos"; "geosearch"; "get"; "getbit"; "getrange";
       "hexists"; "hexpiretime"; "hget"; "hgetall"; "hkeys"; "hlen";
       "hmget"; "hpttl"; "hrandfield"; "hscan"; "httl"; "hvals"; "keys";
@@ -1063,8 +1064,8 @@ let acl_categories : (string * string list) list =
       "client|list"; "command"; "config|get"; "config|set"; "flushall";
       "flushdb"; "geosearch"; "hgetall"; "hkeys"; "hscan"; "hvals";
       "function|delete"; "function|dump"; "function|flush"; "function|help";
-      "function|kill"; "function|list"; "function|load";
-      "function|restore"; "function|stats"; "info"; "keys"; "lrange";
+      "fcall"; "fcall_ro"; "function|kill"; "function|list";
+      "function|load"; "function|restore"; "function|stats"; "info"; "keys"; "lrange";
       "memory|doctor"; "memory|malloc-stats";
       "memory|purge"; "memory|stats"; "memory|usage"; "mget"; "mset";
       "pubsub|channels"; "scan"; "sdiff"; "sinter"; "smembers";
@@ -1084,9 +1085,10 @@ let acl_categories : (string * string list) list =
       "hello"; "ping"; "quit"; "reset"; "select"]);
     ("transaction", ["discard"; "exec"; "multi"; "unwatch"; "watch"]);
     ("scripting",
-     ["function|delete"; "function|dump"; "function|flush";
-      "function|help"; "function|kill"; "function|list";
-      "function|load"; "function|restore"; "function|stats"]) ]
+     ["fcall"; "fcall_ro"; "function|delete"; "function|dump";
+      "function|flush"; "function|help"; "function|kill";
+      "function|list"; "function|load"; "function|restore";
+      "function|stats"]) ]
 let acl_cat args =
   let bulk_list xs =
     Resp.Array (Some (List.map (fun x -> Resp.Bulk (Some x)) xs)) in
@@ -1433,15 +1435,15 @@ let acl_log args =
    {function_name=..., flags={...}} table form), and stores the
    library code verbatim.  LIST/DELETE/FLUSH/STATS render from the
    registry; DUMP serializes every library's code into one payload
-   that RESTORE parses back (FLUSH/APPEND/REPLACE modes).  There is
-   no Lua engine here, so functions are registered and listed but
-   not executed (FCALL stays unimplemented); KILL therefore always
-   reports NOTBUSY, as Redis does when nothing is running. *)
+   that RESTORE parses back (FLUSH/APPEND/REPLACE modes).  FCALL
+   executes the registered callbacks with the Lua interpreter
+   below; KILL reports NOTBUSY, as Redis does when nothing is
+   running (scripts here run to completion synchronously). *)
 type fn_library = {
   fl_name : string;
   fl_engine : string;
   fl_code : string;
-  fl_functions : (string * string list) list;
+  fl_functions : (string * string list * string option) list;
 }
 let fn_libraries : (string, fn_library) Hashtbl.t = Hashtbl.create 8
 let fn_find_sub s sub from =
@@ -1514,6 +1516,20 @@ let fn_parse_library code =
                   collect (ob + 1) []
                 | _ -> [])
              | _ -> [] in
+           let description_after pos =
+             let limit =
+               match fn_find_sub code "register_function" pos with
+               | Some nxt -> min (pos + 400) nxt
+               | None -> pos + 400 in
+             match fn_find_sub code "description" pos with
+             | Some di when di < limit ->
+               (match String.index_from_opt code di '=' with
+                | Some eq when eq < limit ->
+                  (match quoted_after (eq + 1) limit with
+                   | Some (d, _) -> Some d
+                   | None -> None)
+                | _ -> None)
+             | _ -> None in
            let rec scan pos acc =
              match fn_find_sub code "register_function" pos with
              | None -> List.rev acc
@@ -1525,7 +1541,7 @@ let fn_parse_library code =
                  | _ -> after in
                (match quoted_after name_pos (after + 200) with
                 | Some (fname, next) ->
-                  scan next ((fname, flags_after after) :: acc)
+                  scan next ((fname, flags_after after, description_after after) :: acc)
                 | None -> scan after acc) in
            Ok { fl_name = name; fl_engine = "LUA"; fl_code = code;
                 fl_functions = scan 0 [] })
@@ -1539,15 +1555,15 @@ let fn_load ~replace code =
                     lib.fl_name)
     else
       let clash =
-        List.find_opt (fun (fname, _) ->
+        List.find_opt (fun (fname, _, _) ->
           Hashtbl.fold (fun lname other acc ->
             acc || (lname <> lib.fl_name
-                    && List.exists (fun (f, _) -> f = fname)
+                    && List.exists (fun (f, _, _) -> f = fname)
                          other.fl_functions))
             fn_libraries false)
           lib.fl_functions in
       (match clash with
-       | Some (fname, _) ->
+       | Some (fname, _, _) ->
          Resp.Error (Printf.sprintf "ERR Function '%s' already exists" fname)
        | None ->
          Hashtbl.replace fn_libraries lib.fl_name lib;
@@ -1566,7 +1582,9 @@ let fn_list args =
     let libs =
       Hashtbl.fold (fun _ lib acc -> lib :: acc) fn_libraries []
       |> List.filter (fun lib ->
-           match name with None -> true | Some n -> lib.fl_name = n)
+           match name with
+           | None -> true
+           | Some pat -> glob_match pat lib.fl_name)
       |> List.sort (fun a b -> String.compare a.fl_name b.fl_name) in
     let bulk s = Resp.Bulk (Some s) in
     Resp.Array (Some (List.map (fun lib ->
@@ -1574,10 +1592,11 @@ let fn_list args =
         bulk "library_name"; bulk lib.fl_name;
         bulk "engine"; bulk lib.fl_engine;
         bulk "functions";
-        Resp.Array (Some (List.map (fun (fname, flags) ->
+        Resp.Array (Some (List.map (fun (fname, flags, descr) ->
           Resp.Array (Some [
             bulk "name"; bulk fname;
-            bulk "description"; Resp.Bulk None;
+            bulk "description";
+            (match descr with Some d -> bulk d | None -> Resp.Bulk None);
             bulk "flags";
             Resp.Array (Some (List.map bulk flags)) ]))
           lib.fl_functions)) ]
@@ -1624,8 +1643,37 @@ let fn_restore payload mode =
         mode = "APPEND"
         && List.exists (fun lib -> Hashtbl.mem fn_libraries lib.fl_name)
              libs in
-      if dup then
+      (* duplicate library names inside the payload itself *)
+      let intra_dup =
+        let seen = Hashtbl.create 8 in
+        List.exists (fun lib ->
+          if Hashtbl.mem seen lib.fl_name then true
+          else (Hashtbl.add seen lib.fl_name (); false)) libs in
+      (* function-name clash with a library that survives the restore
+         (FLUSH removes all; REPLACE removes same-named ones) or with
+         another library inside the payload *)
+      let clash =
+        List.find_opt (fun lib ->
+          List.exists (fun (fname, _, _) ->
+            List.exists (fun other ->
+              other.fl_name <> lib.fl_name
+              && List.exists (fun (f, _, _) -> f = fname)
+                   other.fl_functions) libs
+            || (mode <> "FLUSH"
+                && Hashtbl.fold (fun lname other acc ->
+                     acc || (lname <> lib.fl_name
+                             && not (mode = "REPLACE"
+                                     && List.exists
+                                          (fun l -> l.fl_name = lname)
+                                          libs)
+                             && List.exists (fun (f, _, _) -> f = fname)
+                                  other.fl_functions))
+                     fn_libraries false))
+            lib.fl_functions) libs in
+      if dup || intra_dup then
         Resp.Error "ERR Library already exists, please use the REPLACE or FLUSH options"
+      else if clash <> None then
+        Resp.Error "ERR Function already exists, please use the REPLACE or FLUSH options"
       else begin
         if mode = "FLUSH" then Hashtbl.clear fn_libraries;
         List.iter (fun lib ->
@@ -1678,12 +1726,1502 @@ let function_command args =
          "FLUSH [ASYNC|SYNC]\n    Delete all libraries.";
          "HELP\n    Return this help.";
          "KILL\n    Kill the currently executing function.";
-         "LIST [LIBRARYNAME <library-name>] [WITHCODE]\n    Return information about all libraries.";
+         "LIST [LIBRARYNAME <library-name-pattern>] [WITHCODE]\n    Return information about all libraries.";
          "LOAD [REPLACE] <function-code>\n    Create a library with the given code.";
          "RESTORE <payload> [FLUSH|APPEND|REPLACE]\n    Restore libraries from a DUMP payload.";
          "STATS\n    Return information about the function engines." ]))
      | _ -> Resp.Error "ERR syntax error")
   | [] -> Resp.Error "ERR syntax error"
+(* FCALL / FCALL_RO: execute a registered function.  There is no
+   external Lua engine in this tree, so the callback is run by the
+   small Lua interpreter below: it lexes/parses/evaluates the library
+   code FUNCTION LOAD stored (top-level locals and helper functions
+   included, redis.register_function captures the callbacks), with
+   KEYS/ARGV-style keys/args tables bound to the callback parameters,
+   redis.call/redis.pcall dispatching back into exec_main (via
+   script_exec_hook, set below), Lua<->RESP conversion following
+   Redis (false<->nil bulk, true->1, number->integer reply,
+   {ok=..}->{status}, {err=..}->error, array table->array reply),
+   and read-only enforcement: FCALL_RO requires the no-writes flag,
+   and a no-writes function (or FCALL_RO) may not issue write
+   commands through redis.call.  Supported Lua: locals, assignment,
+   if/elseif/else, while, repeat, numeric and generic for, do,
+   break, return (multi-value), closures, tables, string/number/
+   boolean/nil, arithmetic/concat/comparison/logic operators, and
+   the common redis/string/math/table/global library functions.
+   A step budget stops runaway scripts instead of hanging. *)
+let script_exec_hook : (string list -> Resp.value) ref =
+  ref (fun _ -> Resp.Error "ERR scripting not ready")
+let lua_readonly = ref false
+let lua_steps = ref 0
+exception Lua_error of string
+type lua_tok =
+  | TName of string | TNum of float | TStr of string
+  | TSym of string | TEOF
+let lua_lex src =
+  let src =
+    if String.length src >= 2 && String.sub src 0 2 = "#!" then
+      (match String.index_opt src '\n' with
+       | Some i -> String.sub src (i + 1) (String.length src - i - 1)
+       | None -> "")
+    else src in
+  let n = String.length src in
+  let pos = ref 0 in
+  let toks = ref [] in
+  let push t = toks := t :: !toks in
+  let err msg = raise (Lua_error ("ERR " ^ msg)) in
+  let is_digit c = c >= '0' && c <= '9' in
+  let is_alpha c =
+    (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c = '_' in
+  let long_bracket_level i =
+    (* src.[i] = '['; Some level if a long bracket opens here *)
+    let rec count j =
+      if j < n && src.[j] = '=' then count (j + 1) else j in
+    let j = count (i + 1) in
+    if j < n && src.[j] = '[' then Some (j - i - 1, j + 1) else None in
+  let read_long i level start =
+    let close = "]" ^ String.make level '=' ^ "]" in
+    let rec find j =
+      if j + String.length close > n then err "unfinished long string"
+      else if String.sub src j (String.length close) = close then j
+      else find (j + 1) in
+    let j = find start in
+    let body = String.sub src start (j - start) in
+    let body =
+      if String.length body > 0 && body.[0] = '\n'
+      then String.sub body 1 (String.length body - 1) else body in
+    ignore i; (body, j + String.length close) in
+  while !pos < n do
+    let c = src.[!pos] in
+    if c = ' ' || c = '\t' || c = '\n' || c = '\r' || c = '\012' then
+      incr pos
+    else if c = '-' && !pos + 1 < n && src.[!pos + 1] = '-' then begin
+      match (if !pos + 2 < n && src.[!pos + 2] = '['
+             then long_bracket_level (!pos + 2) else None) with
+      | Some (level, start) ->
+        let (_, next) = read_long !pos level start in pos := next
+      | None ->
+        while !pos < n && src.[!pos] <> '\n' do incr pos done
+    end
+    else if is_alpha c then begin
+      let start = !pos in
+      while !pos < n && (is_alpha src.[!pos] || is_digit src.[!pos]) do
+        incr pos
+      done;
+      push (TName (String.sub src start (!pos - start)))
+    end
+    else if is_digit c
+            || (c = '.' && !pos + 1 < n && is_digit src.[!pos + 1]) then begin
+      let start = !pos in
+      if c = '0' && !pos + 1 < n
+         && (src.[!pos + 1] = 'x' || src.[!pos + 1] = 'X') then begin
+        pos := !pos + 2;
+        while !pos < n && (is_digit src.[!pos]
+                           || (src.[!pos] >= 'a' && src.[!pos] <= 'f')
+                           || (src.[!pos] >= 'A' && src.[!pos] <= 'F')) do
+          incr pos
+        done;
+        let text = String.sub src start (!pos - start) in
+        (match int_of_string_opt text with
+         | Some v -> push (TNum (float_of_int v))
+         | None -> err ("malformed number near '" ^ text ^ "'"))
+      end else begin
+        while !pos < n && is_digit src.[!pos] do incr pos done;
+        if !pos < n && src.[!pos] = '.'
+           && not (!pos + 1 < n && src.[!pos + 1] = '.') then begin
+          incr pos;
+          while !pos < n && is_digit src.[!pos] do incr pos done
+        end;
+        if !pos < n && (src.[!pos] = 'e' || src.[!pos] = 'E') then begin
+          incr pos;
+          if !pos < n && (src.[!pos] = '+' || src.[!pos] = '-') then
+            incr pos;
+          while !pos < n && is_digit src.[!pos] do incr pos done
+        end;
+        let text = String.sub src start (!pos - start) in
+        (match float_of_string_opt text with
+         | Some v -> push (TNum v)
+         | None -> err ("malformed number near '" ^ text ^ "'"))
+      end
+    end
+    else if c = '"' || c = '\'' then begin
+      let quote = c in
+      incr pos;
+      let buf = Buffer.create 16 in
+      let closed = ref false in
+      while not !closed && !pos < n do
+        let ch = src.[!pos] in
+        if ch = quote then (closed := true; incr pos)
+        else if ch = '\n' then err "unfinished string"
+        else if ch = '\\' && !pos + 1 < n then begin
+          let e = src.[!pos + 1] in
+          (match e with
+           | 'n' -> Buffer.add_char buf '\n'; pos := !pos + 2
+           | 't' -> Buffer.add_char buf '\t'; pos := !pos + 2
+           | 'r' -> Buffer.add_char buf '\r'; pos := !pos + 2
+           | 'a' -> Buffer.add_char buf '\007'; pos := !pos + 2
+           | 'b' -> Buffer.add_char buf '\008'; pos := !pos + 2
+           | 'f' -> Buffer.add_char buf '\012'; pos := !pos + 2
+           | 'v' -> Buffer.add_char buf '\011'; pos := !pos + 2
+           | '\n' -> Buffer.add_char buf '\n'; pos := !pos + 2
+           | 'x' when !pos + 3 < n ->
+             (match int_of_string_opt
+                      ("0x" ^ String.sub src (!pos + 2) 2) with
+              | Some v -> Buffer.add_char buf (Char.chr (v land 255));
+                pos := !pos + 4
+              | None -> err "hexadecimal digit expected")
+           | 'z' ->
+             pos := !pos + 2;
+             while !pos < n && (src.[!pos] = ' ' || src.[!pos] = '\t'
+                                || src.[!pos] = '\n'
+                                || src.[!pos] = '\r') do incr pos done
+           | d when is_digit d ->
+             let rec digits j acc cnt =
+               if cnt < 3 && j < n && is_digit src.[j]
+               then digits (j + 1) (acc * 10 + Char.code src.[j] - 48)
+                      (cnt + 1)
+               else (acc, j) in
+             let (v, j) = digits (!pos + 1) 0 0 in
+             Buffer.add_char buf (Char.chr (v land 255)); pos := j
+           | other -> Buffer.add_char buf other; pos := !pos + 2)
+        end
+        else (Buffer.add_char buf ch; incr pos)
+      done;
+      if not !closed then err "unfinished string";
+      push (TStr (Buffer.contents buf))
+    end
+    else if c = '[' then begin
+      match long_bracket_level !pos with
+      | Some (level, start) ->
+        let (body, next) = read_long !pos level start in
+        pos := next; push (TStr body)
+      | None -> push (TSym "["); incr pos
+    end
+    else begin
+      let three =
+        if !pos + 2 < n then String.sub src !pos 3 else "" in
+      let two = if !pos + 1 < n then String.sub src !pos 2 else "" in
+      if three = "..." then (push (TSym "..."); pos := !pos + 3)
+      else if List.mem two [".."; "=="; "~="; "<="; ">="; "//"; "<<";
+                            ">>"; "::"] then
+        (push (TSym two); pos := !pos + 2)
+      else if String.contains "+-*/%^#<>=(){}];:,." c then
+        (push (TSym (String.make 1 c)); incr pos)
+      else err (Printf.sprintf "unexpected symbol near '%c'" c)
+    end
+  done;
+  Array.of_list (List.rev (TEOF :: !toks))
+type lua_expr =
+  | ENil | EBool of bool | ENum of float | EStr of string
+  | EVar of string
+  | EIndex of lua_expr * lua_expr
+  | ETable of (lua_expr option * lua_expr) list
+  | ECall of lua_expr * lua_expr list
+  | EBin of string * lua_expr * lua_expr
+  | EUn of string * lua_expr
+  | EFunc of string list * bool * lua_stmt list
+and lua_stmt =
+  | SLocal of string list * lua_expr list
+  | SAssign of lua_expr list * lua_expr list
+  | SCall of lua_expr
+  | SReturn of lua_expr list
+  | SIf of (lua_expr * lua_stmt list) list * lua_stmt list
+  | SWhile of lua_expr * lua_stmt list
+  | SRepeat of lua_stmt list * lua_expr
+  | SForNum of string * lua_expr * lua_expr * lua_expr option
+               * lua_stmt list
+  | SForGen of string list * lua_expr list * lua_stmt list
+  | SDo of lua_stmt list
+  | SBreak | SEmpty
+let lua_parse toks =
+  let pos = ref 0 in
+  let peek () = toks.(!pos) in
+  let next () = let t = toks.(!pos) in
+    if !pos < Array.length toks - 1 then incr pos; t in
+  let err msg = raise (Lua_error ("ERR " ^ msg)) in
+  let describe = function
+    | TName s -> "'" ^ s ^ "'" | TNum f -> string_of_float f
+    | TStr s -> "'" ^ s ^ "'" | TSym s -> "'" ^ s ^ "'"
+    | TEOF -> "<eof>" in
+  let expect_sym s =
+    if peek () = TSym s then ignore (next ())
+    else err ("expected '" ^ s ^ "' near " ^ describe (peek ())) in
+  let expect_name kw =
+    if peek () = TName kw then ignore (next ())
+    else err ("expected '" ^ kw ^ "' near " ^ describe (peek ())) in
+  let accept_sym s =
+    if peek () = TSym s then (ignore (next ()); true) else false in
+  let accept_name kw =
+    if peek () = TName kw then (ignore (next ()); true) else false in
+  let any_name () =
+    match next () with
+    | TName s -> s
+    | t -> err ("expected a name near " ^ describe t) in
+  let rec parse_block () =
+    let rec go acc =
+      match peek () with
+      | TEOF | TName ("end" | "else" | "elseif" | "until") ->
+        List.rev acc
+      | TName "return" ->
+        ignore (next ());
+        let exprs =
+          match peek () with
+          | TEOF | TName ("end" | "else" | "elseif" | "until")
+          | TSym ";" -> []
+          | _ -> parse_explist () in
+        ignore (accept_sym ";");
+        List.rev (SReturn exprs :: acc)
+      | _ -> go (parse_stmt () :: acc) in
+    go []
+  and parse_stmt () =
+    match peek () with
+    | TSym ";" -> ignore (next ()); SEmpty
+    | TName "do" ->
+      ignore (next ());
+      let body = parse_block () in
+      expect_name "end"; SDo body
+    | TName "while" ->
+      ignore (next ());
+      let cond = parse_expr () in
+      expect_name "do";
+      let body = parse_block () in
+      expect_name "end"; SWhile (cond, body)
+    | TName "repeat" ->
+      ignore (next ());
+      let body = parse_block () in
+      expect_name "until";
+      SRepeat (body, parse_expr ())
+    | TName "if" ->
+      ignore (next ());
+      let rec branches acc =
+        let cond = parse_expr () in
+        expect_name "then";
+        let body = parse_block () in
+        let acc = (cond, body) :: acc in
+        if accept_name "elseif" then branches acc
+        else begin
+          let els =
+            if accept_name "else" then parse_block () else [] in
+          expect_name "end";
+          SIf (List.rev acc, els)
+        end in
+      branches []
+    | TName "for" ->
+      ignore (next ());
+      let first = any_name () in
+      if accept_sym "=" then begin
+        let lo = parse_expr () in
+        expect_sym ",";
+        let hi = parse_expr () in
+        let step =
+          if accept_sym "," then Some (parse_expr ()) else None in
+        expect_name "do";
+        let body = parse_block () in
+        expect_name "end"; SForNum (first, lo, hi, step, body)
+      end else begin
+        let rec names acc =
+          if accept_sym "," then names (any_name () :: acc)
+          else List.rev acc in
+        let names = names [first] in
+        expect_name "in";
+        let exprs = parse_explist () in
+        expect_name "do";
+        let body = parse_block () in
+        expect_name "end"; SForGen (names, exprs, body)
+      end
+    | TName "break" -> ignore (next ()); SBreak
+    | TName "local" ->
+      ignore (next ());
+      if accept_name "function" then begin
+        let name = any_name () in
+        let (params, vararg, body) = parse_func_body () in
+        SLocal ([name], [EFunc (params, vararg, body)])
+      end else begin
+        let rec names acc =
+          let n = any_name () in
+          if accept_sym "," then names (n :: acc)
+          else List.rev (n :: acc) in
+        let names = names [] in
+        let exprs =
+          if accept_sym "=" then parse_explist () else [] in
+        SLocal (names, exprs)
+      end
+    | TName "function" ->
+      ignore (next ());
+      let rec target e =
+        if accept_sym "." then
+          target (EIndex (e, EStr (any_name ())))
+        else if accept_sym ":" then
+          (* method definition: implicit self parameter *)
+          let m = any_name () in
+          let (params, vararg, body) = parse_func_body () in
+          SAssign ([EIndex (e, EStr m)],
+                   [EFunc ("self" :: params, vararg, body)])
+        else begin
+          let (params, vararg, body) = parse_func_body () in
+          SAssign ([e], [EFunc (params, vararg, body)])
+        end in
+      target (EVar (any_name ()))
+    | _ ->
+      let first = parse_prefix_expr () in
+      if peek () = TSym "," || peek () = TSym "=" then begin
+        let rec targets acc =
+          if accept_sym "," then targets (parse_prefix_expr () :: acc)
+          else List.rev acc in
+        let targets = targets [first] in
+        expect_sym "=";
+        SAssign (targets, parse_explist ())
+      end else
+        (match first with
+         | ECall _ -> SCall first
+         | _ -> err ("syntax error near " ^ describe (peek ())))
+  and parse_func_body () =
+    expect_sym "(";
+    let rec params acc vararg =
+      match peek () with
+      | TSym ")" -> ignore (next ()); (List.rev acc, vararg)
+      | TSym "..." ->
+        ignore (next ());
+        expect_sym ")"; (List.rev acc, true)
+      | TName _ ->
+        let n = any_name () in
+        if accept_sym "," then params (n :: acc) vararg
+        else (expect_sym ")"; (List.rev (n :: acc), vararg))
+      | t -> err ("expected parameter near " ^ describe t) in
+    let (params, vararg) = params [] false in
+    let body = parse_block () in
+    expect_name "end";
+    (params, vararg, body)
+  and parse_explist () =
+    let rec go acc =
+      let e = parse_expr () in
+      if accept_sym "," then go (e :: acc)
+      else List.rev (e :: acc) in
+    go []
+  and parse_expr () = parse_bin 0
+  and bin_prec = function
+    | "or" -> Some (1, false) | "and" -> Some (2, false)
+    | "<" | ">" | "<=" | ">=" | "~=" | "==" -> Some (3, false)
+    | "|" -> Some (4, false) | "~" -> Some (5, false)
+    | "&" -> Some (6, false) | "<<" | ">>" -> Some (7, false)
+    | ".." -> Some (8, true)
+    | "+" | "-" -> Some (9, false)
+    | "*" | "/" | "//" | "%" -> Some (10, false)
+    | "^" -> Some (12, true)
+    | _ -> None
+  and parse_bin min_prec =
+    let lhs =
+      match peek () with
+      | TName "not" -> ignore (next ()); EUn ("not", parse_bin 11)
+      | TSym "-" -> ignore (next ()); EUn ("-", parse_bin 11)
+      | TSym "#" -> ignore (next ()); EUn ("#", parse_bin 11)
+      | TSym "~" -> ignore (next ()); EUn ("~", parse_bin 11)
+      | _ -> parse_simple_expr () in
+    let rec loop lhs =
+      let op =
+        match peek () with
+        | TName ("and" | "or" as o) -> Some o
+        | TSym s -> (match bin_prec s with Some _ -> Some s | None -> None)
+        | _ -> None in
+      match op with
+      | None -> lhs
+      | Some op ->
+        let (prec, right) =
+          match bin_prec op with Some p -> p | None -> (0, false) in
+        if prec < min_prec then lhs
+        else begin
+          ignore (next ());
+          let rhs = parse_bin (if right then prec else prec + 1) in
+          loop (EBin (op, lhs, rhs))
+        end in
+    loop lhs
+  and parse_simple_expr () =
+    match peek () with
+    | TName "nil" -> ignore (next ()); ENil
+    | TName "true" -> ignore (next ()); EBool true
+    | TName "false" -> ignore (next ()); EBool false
+    | TNum f -> ignore (next ()); ENum f
+    | TStr s -> ignore (next ()); EStr s
+    | TSym "..." -> ignore (next ()); EVar "..."
+    | TName "function" ->
+      ignore (next ());
+      let (params, vararg, body) = parse_func_body () in
+      EFunc (params, vararg, body)
+    | TSym "{" -> parse_table ()
+    | _ -> parse_prefix_expr ()
+  and parse_table () =
+    expect_sym "{";
+    let rec fields acc =
+      match peek () with
+      | TSym "}" -> ignore (next ()); ETable (List.rev acc)
+      | _ ->
+        let field =
+          match peek () with
+          | TSym "[" ->
+            ignore (next ());
+            let k = parse_expr () in
+            expect_sym "]";
+            expect_sym "=";
+            (Some k, parse_expr ())
+          | TName name ->
+            (* lookahead: name '=' is a keyed field *)
+            let save = !pos in
+            ignore (next ());
+            if accept_sym "=" then (Some (EStr name), parse_expr ())
+            else (pos := save; (None, parse_expr ()))
+          | _ -> (None, parse_expr ()) in
+        let acc = field :: acc in
+        if accept_sym "," || accept_sym ";" then fields acc
+        else begin
+          expect_sym "}";
+          ETable (List.rev acc)
+        end in
+    fields []
+  and parse_prefix_expr () =
+    let base =
+      match peek () with
+      | TName name -> ignore (next ()); EVar name
+      | TSym "(" ->
+        ignore (next ());
+        let e = parse_expr () in
+        expect_sym ")"; e
+      | t -> err ("unexpected symbol near " ^ describe t) in
+    let rec suffix e =
+      match peek () with
+      | TSym "." ->
+        ignore (next ());
+        suffix (EIndex (e, EStr (any_name ())))
+      | TSym "[" ->
+        ignore (next ());
+        let k = parse_expr () in
+        expect_sym "]";
+        suffix (EIndex (e, k))
+      | TSym ":" ->
+        ignore (next ());
+        let m = any_name () in
+        let args = parse_call_args () in
+        suffix (ECall (EIndex (e, EStr m), e :: args))
+      | TSym "(" | TStr _ | TSym "{" ->
+        suffix (ECall (e, parse_call_args ()))
+      | _ -> e in
+    suffix base
+  and parse_call_args () =
+    match peek () with
+    | TSym "(" ->
+      ignore (next ());
+      if accept_sym ")" then []
+      else begin
+        let args = parse_explist () in
+        expect_sym ")"; args
+      end
+    | TStr s -> ignore (next ()); [EStr s]
+    | TSym "{" -> [parse_table ()]
+    | t -> err ("expected call arguments near " ^ describe t) in
+  let body = parse_block () in
+  (match peek () with
+   | TEOF -> ()
+   | t -> err ("unexpected symbol near " ^ describe t));
+  body
+type lua_table = { mutable lt_fields : (lua_val * lua_val) list }
+and lua_val =
+  | VNil | VBool of bool | VNum of float | VStr of string
+  | VTable of lua_table
+  | VFunc of (lua_val list -> lua_val list)
+exception Lua_return of lua_val list
+exception Lua_break
+let lua_tick () =
+  incr lua_steps;
+  if !lua_steps > 2_000_000 then
+    raise (Lua_error
+             "ERR script exceeded the instruction budget")
+let lua_truthy = function VNil | VBool false -> false | _ -> true
+let lua_type_name = function
+  | VNil -> "nil" | VBool _ -> "boolean" | VNum _ -> "number"
+  | VStr _ -> "string" | VTable _ -> "table" | VFunc _ -> "function"
+let lua_num_to_string f =
+  if f = floor f && abs_float f < 1e15 then
+    Printf.sprintf "%.0f" f
+  else Printf.sprintf "%.14g" f
+let lua_to_string = function
+  | VStr s -> Some s
+  | VNum f -> Some (lua_num_to_string f)
+  | _ -> None
+let lua_to_number = function
+  | VNum f -> Some f
+  | VStr s -> float_of_string_opt (String.trim s)
+  | _ -> None
+let lua_value_to_string v =
+  match lua_to_string v with
+  | Some s -> s
+  | None ->
+    (match v with
+     | VNil -> "nil" | VBool b -> if b then "true" else "false"
+     | VTable _ -> "table" | VFunc _ -> "function"
+     | VNum _ | VStr _ -> "")
+let lua_key_eq a b =
+  match a, b with
+  | VNum x, VNum y -> x = y
+  | VStr x, VStr y -> x = y
+  | VBool x, VBool y -> x = y
+  | VTable x, VTable y -> x == y
+  | VFunc x, VFunc y -> x == y
+  | VNil, VNil -> true
+  | _ -> false
+let lua_table_new () = VTable { lt_fields = [] }
+let lua_table_get t k =
+  match t with
+  | VTable tbl ->
+    (match List.find_opt (fun (kk, _) -> lua_key_eq kk k) tbl.lt_fields with
+     | Some (_, v) -> v | None -> VNil)
+  | _ -> VNil
+let lua_table_set t k v =
+  match t with
+  | VTable tbl ->
+    if k = VNil then
+      raise (Lua_error "ERR table index is nil");
+    tbl.lt_fields <-
+      List.filter (fun (kk, _) -> not (lua_key_eq kk k)) tbl.lt_fields;
+    if v <> VNil then tbl.lt_fields <- tbl.lt_fields @ [(k, v)]
+  | _ -> raise (Lua_error "ERR attempt to index a non-table value")
+let lua_array_of_list xs =
+  let t = lua_table_new () in
+  List.iteri (fun i v -> lua_table_set t (VNum (float_of_int (i + 1))) v) xs;
+  t
+let lua_table_length t =
+  (* Lua's # is a border: with holes any border is valid.  We use
+     the largest positive integer key present, which preserves the
+     constructor size for tables like {nil, nil, 0, 0}. *)
+  match t with
+  | VTable tbl ->
+    List.fold_left (fun acc (k, _) ->
+      match k with
+      | VNum f when f >= 1. && f = floor f -> max acc (int_of_float f)
+      | _ -> acc) 0 tbl.lt_fields
+  | _ -> 0
+let lua_arith op a b =
+  match lua_to_number a, lua_to_number b with
+  | Some x, Some y ->
+    VNum (match op with
+      | "+" -> x +. y | "-" -> x -. y | "*" -> x *. y
+      | "/" -> x /. y
+      | "//" -> floor (x /. y)
+      | "%" -> x -. floor (x /. y) *. y
+      | "^" -> x ** y
+      | "&" -> float_of_int (int_of_float x land int_of_float y)
+      | "|" -> float_of_int (int_of_float x lor int_of_float y)
+      | "~" -> float_of_int (int_of_float x lxor int_of_float y)
+      | "<<" -> float_of_int (int_of_float x lsl int_of_float y)
+      | ">>" -> float_of_int (int_of_float x lsr int_of_float y)
+      | _ -> 0.)
+  | _ ->
+    raise (Lua_error (Printf.sprintf
+      "ERR attempt to perform arithmetic on a %s value"
+      (lua_type_name (if lua_to_number a = None then a else b))))
+let lua_compare op a b =
+  match op with
+  | "==" -> lua_key_eq a b
+  | "~=" -> not (lua_key_eq a b)
+  | _ ->
+    (match lua_to_number a, lua_to_number b with
+     | Some x, Some y when (match a, b with
+                            | VNum _, VNum _ -> true | _ -> false) ->
+       (match op with
+        | "<" -> x < y | ">" -> x > y
+        | "<=" -> x <= y | _ -> x >= y)
+     | _ ->
+       (match a, b with
+        | VStr x, VStr y ->
+          (match op with
+           | "<" -> x < y | ">" -> x > y
+           | "<=" -> x <= y | _ -> x >= y)
+        | _ ->
+          raise (Lua_error (Printf.sprintf
+            "ERR attempt to compare %s with %s"
+            (lua_type_name a) (lua_type_name b)))))
+type lua_env = (string * lua_val ref) list
+let lua_lookup env name =
+  match List.assoc_opt name env with
+  | Some r -> !r
+  | None ->
+    (match List.assoc_opt "_G" env with
+     | Some g -> lua_table_get !g (VStr name)
+     | None -> VNil)
+let lua_assign env name v =
+  match List.assoc_opt name env with
+  | Some r -> r := v
+  | None ->
+    (match List.assoc_opt "_G" env with
+     | Some g -> lua_table_set !g (VStr name) v
+     | None -> ())
+let rec lua_eval env = function
+  | ENil -> VNil
+  | EBool b -> VBool b
+  | ENum f -> VNum f
+  | EStr s -> VStr s
+  | EVar name -> lua_lookup env name
+  | EIndex (obj, key) ->
+    let o = lua_eval env obj in
+    let k = lua_eval env key in
+    (match o with
+     | VTable _ -> lua_table_get o k
+     | VStr _ ->
+       (match k with
+        | VStr field -> lua_table_get (lua_string_lib ()) (VStr field)
+        | _ -> VNil)
+     | _ ->
+       raise (Lua_error (Printf.sprintf
+         "ERR attempt to index a %s value" (lua_type_name o))))
+  | ETable fields ->
+    let t = lua_table_new () in
+    let idx = ref 1 in
+    let total = List.length fields in
+    List.iteri (fun i (key, value) ->
+      match key with
+      | Some k ->
+        lua_table_set t (lua_eval env k) (lua_eval env value)
+      | None ->
+        (* a trailing call/vararg in a constructor expands *)
+        (match value with
+         | (ECall _ | EVar "...") when i = total - 1 ->
+           List.iter (fun v ->
+             lua_table_set t (VNum (float_of_int !idx)) v; incr idx)
+             (lua_eval_explist env [value])
+         | _ ->
+           lua_table_set t (VNum (float_of_int !idx))
+             (lua_eval env value);
+           incr idx))
+      fields;
+    t
+  | ECall (fn, args) ->
+    (match lua_call env fn args with
+     | v :: _ -> v | [] -> VNil)
+  | EBin ("and", a, b) ->
+    let va = lua_eval env a in
+    if lua_truthy va then lua_eval env b else va
+  | EBin ("or", a, b) ->
+    let va = lua_eval env a in
+    if lua_truthy va then va else lua_eval env b
+  | EBin ("..", a, b) ->
+    (match lua_to_string (lua_eval env a),
+           lua_to_string (lua_eval env b) with
+     | Some x, Some y -> VStr (x ^ y)
+     | _ -> raise (Lua_error
+                     "ERR attempt to concatenate a non-string value"))
+  | EBin (op, a, b)
+    when List.mem op ["=="; "~="; "<"; ">"; "<="; ">="] ->
+    VBool (lua_compare op (lua_eval env a) (lua_eval env b))
+  | EBin (op, a, b) ->
+    lua_tick ();
+    lua_arith op (lua_eval env a) (lua_eval env b)
+  | EUn ("not", e) -> VBool (not (lua_truthy (lua_eval env e)))
+  | EUn ("-", e) ->
+    (match lua_to_number (lua_eval env e) with
+     | Some f -> VNum (-. f)
+     | None -> raise (Lua_error
+                        "ERR attempt to perform arithmetic on a non-number value"))
+  | EUn ("#", e) ->
+    (match lua_eval env e with
+     | VStr s -> VNum (float_of_int (String.length s))
+     | VTable _ as t -> VNum (float_of_int (lua_table_length t))
+     | v -> raise (Lua_error (Printf.sprintf
+                "ERR attempt to get length of a %s value"
+                (lua_type_name v))))
+  | EUn ("~", e) ->
+    (match lua_to_number (lua_eval env e) with
+     | Some f -> VNum (float_of_int (lnot (int_of_float f)))
+     | None -> raise (Lua_error
+                        "ERR attempt to perform arithmetic on a non-number value"))
+  | EUn (_, e) -> lua_eval env e
+  | EFunc (params, vararg, body) ->
+    VFunc (fun args ->
+      let bindings =
+        List.mapi (fun i p ->
+          (p, ref (match List.nth_opt args i with
+                   | Some v -> v | None -> VNil))) params in
+      let rest =
+        let rec drop n = function
+          | [] -> [] | _ :: r as xs -> if n <= 0 then xs else drop (n - 1) r in
+        if vararg then drop (List.length params) args else [] in
+      let env' =
+        bindings
+        @ (if vararg then [("...", ref (lua_array_of_list rest))]
+           else [])
+        @ env in
+      try lua_exec_block env' body; []
+      with Lua_return vs -> vs)
+and lua_eval_explist env = function
+  | [] -> []
+  | [ECall (fn, args)] -> lua_call env fn args
+  | [EVar "..."] ->
+    (match lua_lookup env "..." with
+     | VTable _ as t ->
+       let len = lua_table_length t in
+       List.init len (fun i ->
+         lua_table_get t (VNum (float_of_int (i + 1))))
+     | _ -> [])
+  | e :: rest -> lua_eval env e :: lua_eval_explist env rest
+and lua_call env fn args =
+  lua_tick ();
+  let f = lua_eval env fn in
+  let argv = lua_eval_explist env args in
+  match f with
+  | VFunc g -> g argv
+  | v -> raise (Lua_error (Printf.sprintf
+             "ERR attempt to call a %s value" (lua_type_name v)))
+and lua_exec_block env stmts =
+  let env = ref env in
+  List.iter (fun stmt -> lua_exec_stmt env stmt) stmts
+and lua_exec_stmt env stmt =
+  lua_tick ();
+  match stmt with
+  | SEmpty -> ()
+  | SBreak -> raise Lua_break
+  | SReturn exprs -> raise (Lua_return (lua_eval_explist !env exprs))
+  | SCall e -> ignore (lua_eval !env e)
+  | SLocal (names, exprs) ->
+    let values = lua_eval_explist !env exprs in
+    List.iteri (fun i name ->
+      let v = match List.nth_opt values i with
+        | Some v -> v | None -> VNil in
+      env := (name, ref v) :: !env) names
+  | SAssign (targets, exprs) ->
+    let values = lua_eval_explist !env exprs in
+    List.iteri (fun i target ->
+      let v = match List.nth_opt values i with
+        | Some v -> v | None -> VNil in
+      match target with
+      | EVar name -> lua_assign !env name v
+      | EIndex (obj, key) ->
+        let o = lua_eval !env obj in
+        let k = lua_eval !env key in
+        (match o with
+         | VTable _ -> lua_table_set o k v
+         | _ -> raise (Lua_error (Printf.sprintf
+                    "ERR attempt to index a %s value"
+                    (lua_type_name o))))
+      | _ -> raise (Lua_error "ERR syntax error in assignment")) targets
+  | SIf (branches, els) ->
+    let rec go = function
+      | [] -> lua_exec_block !env els
+      | (cond, body) :: rest ->
+        if lua_truthy (lua_eval !env cond)
+        then lua_exec_block !env body
+        else go rest in
+    go branches
+  | SWhile (cond, body) ->
+    (try
+       while lua_truthy (lua_eval !env cond) do
+         lua_tick ();
+         lua_exec_block !env body
+       done
+     with Lua_break -> ())
+  | SRepeat (body, cond) ->
+    (try
+       let rec loop () =
+         lua_tick ();
+         lua_exec_block !env body;
+         if not (lua_truthy (lua_eval !env cond)) then loop () in
+       loop ()
+     with Lua_break -> ())
+  | SForNum (name, lo, hi, step, body) ->
+    let num e =
+      match lua_to_number (lua_eval !env e) with
+      | Some f -> f
+      | None -> raise (Lua_error
+                         "ERR 'for' initial value must be a number") in
+    let lo = num lo and hi = num hi in
+    let step = match step with Some e -> num e | None -> 1. in
+    if step = 0. then
+      raise (Lua_error "ERR 'for' step is zero");
+    (try
+       let i = ref lo in
+       while (if step > 0. then !i <= hi else !i >= hi) do
+         lua_tick ();
+         lua_exec_block ((name, ref (VNum !i)) :: !env) body;
+         i := !i +. step
+       done
+     with Lua_break -> ())
+  | SForGen (names, exprs, body) ->
+    let values = lua_eval_explist !env exprs in
+    let iter = match values with v :: _ -> v | [] -> VNil in
+    let state = match values with _ :: v :: _ -> v | _ -> VNil in
+    let control = ref (match values with
+                       | _ :: _ :: v :: _ -> v | _ -> VNil) in
+    (try
+       let rec loop () =
+         lua_tick ();
+         let results =
+           match iter with
+           | VFunc g -> g [state; !control]
+           | _ -> raise (Lua_error
+                           "ERR attempt to call a non-function iterator") in
+         match results with
+         | [] | VNil :: _ -> ()
+         | first :: _ ->
+           control := first;
+           let bindings =
+             List.mapi (fun i name ->
+               (name, ref (match List.nth_opt results i with
+                           | Some v -> v | None -> VNil))) names in
+           lua_exec_block (bindings @ !env) body;
+           loop () in
+       loop ()
+     with Lua_break -> ())
+  | SDo body -> lua_exec_block !env body
+and lua_string_lib () =
+  match !lua_string_lib_cache with
+  | Some t -> t
+  | None ->
+    let t = lua_make_string_lib () in
+    lua_string_lib_cache := Some t; t
+and lua_string_lib_cache : lua_val option ref = ref None
+and lua_make_string_lib () =
+  let t = lua_table_new () in
+  let def name f = lua_table_set t (VStr name) (VFunc f) in
+  let arg_str args i =
+    match List.nth_opt args i with
+    | Some v ->
+      (match lua_to_string v with
+       | Some s -> s
+       | None -> raise (Lua_error
+                          "ERR bad argument to string function"))
+    | None -> raise (Lua_error "ERR bad argument to string function") in
+  let arg_num args i default =
+    match List.nth_opt args i with
+    | Some v ->
+      (match lua_to_number v with Some f -> f | None -> default)
+    | None -> default in
+  def "len" (fun args -> [VNum (float_of_int (String.length (arg_str args 0)))]);
+  def "upper" (fun args -> [VStr (String.uppercase_ascii (arg_str args 0))]);
+  def "lower" (fun args -> [VStr (String.lowercase_ascii (arg_str args 0))]);
+  def "reverse" (fun args ->
+    let s = arg_str args 0 in
+    [VStr (String.init (String.length s)
+             (fun i -> s.[String.length s - 1 - i]))]);
+  def "rep" (fun args ->
+    let s = arg_str args 0 in
+    let count = int_of_float (arg_num args 1 0.) in
+    let sep = match List.nth_opt args 2 with
+      | Some v -> (match lua_to_string v with Some s -> s | None -> "")
+      | None -> "" in
+    if count <= 0 then [VStr ""]
+    else [VStr (String.concat sep (List.init count (fun _ -> s)))]);
+  def "sub" (fun args ->
+    let s = arg_str args 0 in
+    let len = String.length s in
+    let norm i default =
+      let i = int_of_float (arg_num args i default) in
+      if i < 0 then max 1 (len + i + 1) else i in
+    let i = norm 1 1. in
+    let j = min len (norm 2 (-1.)) in
+    if i > j || i > len then [VStr ""]
+    else [VStr (String.sub s (i - 1) (j - i + 1))]);
+  def "byte" (fun args ->
+    let s = arg_str args 0 in
+    let i = int_of_float (arg_num args 1 1.) in
+    let j = int_of_float (arg_num args 2 (float_of_int i)) in
+    let rec go k acc =
+      if k > j || k > String.length s then List.rev acc
+      else go (k + 1) (VNum (float_of_int (Char.code s.[k - 1])) :: acc) in
+    if i < 1 then [] else go i []);
+  def "char" (fun args ->
+    [VStr (String.concat ""
+             (List.map (fun v ->
+                match lua_to_number v with
+                | Some f -> String.make 1 (Char.chr (int_of_float f land 255))
+                | None -> "") args))]);
+  def "find" (fun args ->
+    let s = arg_str args 0 and pat = arg_str args 1 in
+    let init = max 1 (int_of_float (arg_num args 2 1.)) in
+    let rec go i =
+      if i + String.length pat > String.length s then None
+      else if String.sub s i (String.length pat) = pat then Some i
+      else go (i + 1) in
+    (match go (init - 1) with
+     | Some i -> [VNum (float_of_int (i + 1));
+                  VNum (float_of_int (i + String.length pat))]
+     | None -> [VNil]));
+  def "format" (fun args ->
+    match args with
+    | [] -> raise (Lua_error "ERR bad argument to 'format'")
+    | fmt :: rest ->
+      let fmt = match lua_to_string fmt with
+        | Some s -> s
+        | None -> raise (Lua_error "ERR bad argument to 'format'") in
+      let buf = Buffer.create 64 in
+      let argv = ref rest in
+      let take () =
+        match !argv with
+        | v :: r -> argv := r; v
+        | [] -> raise (Lua_error "ERR bad argument to 'format'") in
+      let i = ref 0 in
+      while !i < String.length fmt do
+        if fmt.[!i] <> '%' then (Buffer.add_char buf fmt.[!i]; incr i)
+        else if !i + 1 < String.length fmt && fmt.[!i + 1] = '%' then
+          (Buffer.add_char buf '%'; i := !i + 2)
+        else begin
+          let j = ref (!i + 1) in
+          while !j < String.length fmt
+                && String.contains "-+ #0123456789." fmt.[!j] do
+            incr j
+          done;
+          if !j >= String.length fmt then
+            raise (Lua_error "ERR invalid option in 'format'");
+          let spec = String.sub fmt !i (!j - !i + 1) in
+          let conv = fmt.[!j] in
+          let v = take () in
+          (match conv with
+           | 'd' | 'i' | 'u' | 'x' | 'X' | 'o' | 'c' ->
+             (match lua_to_number v with
+              | Some f ->
+                Buffer.add_string buf
+                  (Printf.sprintf (Scanf.format_from_string spec "%d")
+                     (int_of_float f))
+              | None -> raise (Lua_error "ERR bad argument to 'format'"))
+           | 'f' | 'e' | 'E' | 'g' | 'G' ->
+             (match lua_to_number v with
+              | Some f ->
+                Buffer.add_string buf
+                  (Printf.sprintf (Scanf.format_from_string spec "%f") f)
+              | None -> raise (Lua_error "ERR bad argument to 'format'"))
+           | 's' ->
+             Buffer.add_string buf
+               (Printf.sprintf (Scanf.format_from_string spec "%s")
+                  (lua_value_to_string v))
+           | 'q' ->
+             Buffer.add_string buf
+               (Printf.sprintf "%S" (lua_value_to_string v))
+           | _ -> raise (Lua_error "ERR invalid option in 'format'"));
+          i := !j + 1
+        end
+      done;
+      [VStr (Buffer.contents buf)]);
+  t
+let lua_resp_to_val resp =
+  let rec go = function
+    | Resp.Simple s ->
+      let t = lua_table_new () in
+      lua_table_set t (VStr "ok") (VStr s); t
+    | Resp.Error e ->
+      let t = lua_table_new () in
+      lua_table_set t (VStr "err") (VStr e); t
+    | Resp.Int n -> VNum (Int64.to_float n)
+    | Resp.Bulk (Some s) -> VStr s
+    | Resp.Bulk None -> VBool false
+    | Resp.Array None -> VBool false
+    | Resp.Array (Some xs) -> lua_array_of_list (List.map go xs)
+    | Resp.Multi xs -> lua_array_of_list (List.map go xs)
+    | Resp.Push xs -> lua_array_of_list (List.map go xs)
+    | Resp.NoReply -> VBool false in
+  go resp
+let lua_val_to_resp v =
+  let rec go = function
+    | VNil | VBool false -> Resp.Bulk None
+    | VBool true -> Resp.Int 1L
+    | VNum f -> Resp.Int (Int64.of_float f)
+    | VStr s -> Resp.Bulk (Some s)
+    | VTable _ as t ->
+      (match lua_table_get t (VStr "ok") with
+       | VStr s -> Resp.Simple s
+       | _ ->
+         (match lua_table_get t (VStr "err") with
+          | VStr e -> Resp.Error e
+          | _ ->
+            let len = lua_table_length t in
+            Resp.Array (Some (List.init len (fun i ->
+              go (lua_table_get t (VNum (float_of_int (i + 1)))))))))
+    | VFunc _ -> Resp.Bulk None in
+  go v
+let lua_redis_call ~pcall args =
+  let argv =
+    List.map (fun v ->
+      match lua_to_string v with
+      | Some s -> s
+      | None ->
+        raise (Lua_error
+                 "ERR Lua redis lib command arguments must be strings or integers"))
+      args in
+  match argv with
+  | [] -> raise (Lua_error "ERR Please specify at least one argument for redis.call()")
+  | _ ->
+    if !lua_readonly && is_write_command argv then
+      raise (Lua_error
+               "ERR Write commands are not allowed from read-only scripts");
+    (match !script_exec_hook argv with
+     | Resp.Error e ->
+       if pcall then [lua_resp_to_val (Resp.Error e)]
+       else raise (Lua_error e)
+     | resp -> [lua_resp_to_val resp])
+let lua_base_env register =
+  let globals = lua_table_new () in
+  let def name v = lua_table_set globals (VStr name) v in
+  let redis = lua_table_new () in
+  let rdef name f = lua_table_set redis (VStr name) (VFunc f) in
+  rdef "call" (lua_redis_call ~pcall:false);
+  rdef "pcall" (lua_redis_call ~pcall:true);
+  rdef "error_reply" (fun args ->
+    let t = lua_table_new () in
+    lua_table_set t (VStr "err")
+      (VStr (match args with
+             | v :: _ -> lua_value_to_string v | [] -> ""));
+    [t]);
+  rdef "status_reply" (fun args ->
+    let t = lua_table_new () in
+    lua_table_set t (VStr "ok")
+      (VStr (match args with
+             | v :: _ -> lua_value_to_string v | [] -> ""));
+    [t]);
+  rdef "register_function" (fun args -> register args; []);
+  rdef "log" (fun _ -> []);
+  rdef "replicate_commands" (fun _ -> [VBool true]);
+  rdef "set_repl" (fun _ -> [VBool true]);
+  lua_table_set redis (VStr "LOG_DEBUG") (VNum 0.);
+  lua_table_set redis (VStr "LOG_VERBOSE") (VNum 1.);
+  lua_table_set redis (VStr "LOG_NOTICE") (VNum 2.);
+  lua_table_set redis (VStr "LOG_WARNING") (VNum 3.);
+  lua_table_set redis (VStr "REPL_ALL") (VNum 3.);
+  lua_table_set redis (VStr "REPL_AOF") (VNum 1.);
+  lua_table_set redis (VStr "REPL_SLAVE") (VNum 2.);
+  lua_table_set redis (VStr "REPL_NONE") (VNum 0.);
+  def "redis" redis;
+  def "register_function" (VFunc (fun args -> register args; []));
+  def "string" (lua_string_lib ());
+  let math = lua_table_new () in
+  let mdef name f = lua_table_set math (VStr name) (VFunc f) in
+  let mnum name f =
+    mdef name (fun args ->
+      match args with
+      | v :: _ ->
+        (match lua_to_number v with
+         | Some x -> [VNum (f x)]
+         | None -> raise (Lua_error "ERR bad argument to math function"))
+      | [] -> raise (Lua_error "ERR bad argument to math function")) in
+  mnum "floor" floor; mnum "ceil" ceil; mnum "abs" abs_float;
+  mnum "sqrt" sqrt; mnum "exp" exp; mnum "log" log;
+  mnum "sin" sin; mnum "cos" cos; mnum "tan" tan;
+  mnum "asin" asin; mnum "acos" acos; mnum "atan" atan;
+  mdef "max" (fun args ->
+    [VNum (List.fold_left (fun acc v ->
+       match lua_to_number v with
+       | Some f -> max acc f | None -> acc) neg_infinity args)]);
+  mdef "min" (fun args ->
+    [VNum (List.fold_left (fun acc v ->
+       match lua_to_number v with
+       | Some f -> min acc f | None -> acc) infinity args)]);
+  mdef "fmod" (fun args ->
+    match args with
+    | a :: b :: _ ->
+      (match lua_to_number a, lua_to_number b with
+       | Some x, Some y -> [VNum (mod_float x y)]
+       | _ -> raise (Lua_error "ERR bad argument to 'fmod'"))
+    | _ -> raise (Lua_error "ERR bad argument to 'fmod'"));
+  mdef "modf" (fun args ->
+    match args with
+    | v :: _ ->
+      (match lua_to_number v with
+       | Some f ->
+         let i = if f >= 0. then floor f else ceil f in
+         [VNum i; VNum (f -. i)]
+       | None -> raise (Lua_error "ERR bad argument to 'modf'"))
+    | [] -> raise (Lua_error "ERR bad argument to 'modf'"));
+  mdef "random" (fun args ->
+    match args with
+    | [] -> [VNum (Random.float 1.)]
+    | [v] ->
+      (match lua_to_number v with
+       | Some f when f >= 1. ->
+         [VNum (float_of_int (1 + Random.int (int_of_float f)))]
+       | _ -> raise (Lua_error "ERR bad argument to 'random'"))
+    | a :: b :: _ ->
+      (match lua_to_number a, lua_to_number b with
+       | Some lo, Some hi when hi >= lo ->
+         [VNum (float_of_int
+                  (int_of_float lo
+                   + Random.int (int_of_float hi - int_of_float lo + 1)))]
+       | _ -> raise (Lua_error "ERR bad argument to 'random'")));
+  lua_table_set math (VStr "pi") (VNum (4. *. atan 1.));
+  lua_table_set math (VStr "huge") (VNum infinity);
+  def "math" math;
+  let table_lib = lua_table_new () in
+  let tdef name f = lua_table_set table_lib (VStr name) (VFunc f) in
+  tdef "insert" (fun args ->
+    match args with
+    | (VTable _ as t) :: [v] ->
+      lua_table_set t (VNum (float_of_int (lua_table_length t + 1))) v;
+      []
+    | (VTable _ as t) :: pos :: [v] ->
+      let len = lua_table_length t in
+      let pos = match lua_to_number pos with
+        | Some f -> int_of_float f | None -> len + 1 in
+      for i = len downto pos do
+        lua_table_set t (VNum (float_of_int (i + 1)))
+          (lua_table_get t (VNum (float_of_int i)))
+      done;
+      lua_table_set t (VNum (float_of_int pos)) v;
+      []
+    | _ -> raise (Lua_error "ERR bad argument to 'insert'"));
+  tdef "remove" (fun args ->
+    match args with
+    | (VTable _ as t) :: rest ->
+      let len = lua_table_length t in
+      let pos = match rest with
+        | v :: _ -> (match lua_to_number v with
+                     | Some f -> int_of_float f | None -> len)
+        | [] -> len in
+      if pos < 1 || pos > len then [VNil]
+      else begin
+        let removed = lua_table_get t (VNum (float_of_int pos)) in
+        for i = pos to len - 1 do
+          lua_table_set t (VNum (float_of_int i))
+            (lua_table_get t (VNum (float_of_int (i + 1))))
+        done;
+        lua_table_set t (VNum (float_of_int len)) VNil;
+        [removed]
+      end
+    | _ -> raise (Lua_error "ERR bad argument to 'remove'"));
+  tdef "concat" (fun args ->
+    match args with
+    | (VTable _ as t) :: rest ->
+      let sep = match rest with
+        | v :: _ -> (match lua_to_string v with Some s -> s | None -> "")
+        | [] -> "" in
+      let len = lua_table_length t in
+      let parts =
+        List.init len (fun i ->
+          lua_value_to_string
+            (lua_table_get t (VNum (float_of_int (i + 1))))) in
+      [VStr (String.concat sep parts)]
+    | _ -> raise (Lua_error "ERR bad argument to 'concat'"));
+  tdef "sort" (fun args ->
+    match args with
+    | (VTable _ as t) :: rest ->
+      let len = lua_table_length t in
+      let items =
+        List.init len (fun i ->
+          lua_table_get t (VNum (float_of_int (i + 1)))) in
+      let cmp =
+        match rest with
+        | VFunc g :: _ ->
+          fun a b -> (match g [a; b] with
+                      | v :: _ -> lua_truthy v | [] -> false)
+        | _ -> fun a b -> lua_compare "<" a b in
+      let sorted = List.sort (fun a b ->
+        if cmp a b then -1 else if cmp b a then 1 else 0) items in
+      List.iteri (fun i v ->
+        lua_table_set t (VNum (float_of_int (i + 1))) v) sorted;
+      []
+    | _ -> raise (Lua_error "ERR bad argument to 'sort'"));
+  tdef "pack" (fun args ->
+    let t = lua_array_of_list args in
+    lua_table_set t (VStr "n") (VNum (float_of_int (List.length args)));
+    [t]);
+  let unpack_fn args =
+    match args with
+    | (VTable _ as t) :: rest ->
+      let len = lua_table_length t in
+      let i = match rest with
+        | v :: _ -> (match lua_to_number v with
+                     | Some f -> int_of_float f | None -> 1)
+        | [] -> 1 in
+      let j = match rest with
+        | _ :: v :: _ -> (match lua_to_number v with
+                          | Some f -> int_of_float f | None -> len)
+        | _ -> len in
+      let rec go k acc =
+        if k > j then List.rev acc
+        else go (k + 1)
+               (lua_table_get t (VNum (float_of_int k)) :: acc) in
+      go i []
+    | _ -> raise (Lua_error "ERR bad argument to 'unpack'") in
+  tdef "unpack" unpack_fn;
+  def "table" table_lib;
+  def "unpack" (VFunc unpack_fn);
+  def "tonumber" (VFunc (fun args ->
+    match args with
+    | v :: rest ->
+      (match rest, v with
+       | b :: _, VStr s ->
+         (match lua_to_number b with
+          | Some base ->
+            let base = int_of_float base in
+            if base < 2 || base > 36 then
+              raise (Lua_error "ERR bad argument to 'tonumber'");
+            let digit c =
+              if c >= '0' && c <= '9' then Char.code c - 48
+              else if c >= 'a' && c <= 'z' then Char.code c - 87
+              else if c >= 'A' && c <= 'Z' then Char.code c - 55
+              else -1 in
+            let s = String.trim s in
+            let neg = String.length s > 0 && s.[0] = '-' in
+            let body =
+              if neg || (String.length s > 0 && s.[0] = '+')
+              then String.sub s 1 (String.length s - 1) else s in
+            let rec go i acc =
+              if i >= String.length body then Some acc
+              else
+                let d = digit body.[i] in
+                if d < 0 || d >= base then None
+                else go (i + 1) (acc * base + d) in
+            (match go 0 0 with
+             | Some n when body <> "" ->
+               [VNum (float_of_int (if neg then -n else n))]
+             | _ -> [VNil])
+          | None -> [VNil])
+       | _ ->
+         (match lua_to_number v with
+          | Some f -> [VNum f] | None -> [VNil]))
+    | [] -> [VNil]));
+  def "tostring" (VFunc (fun args ->
+    [VStr (match args with
+           | v :: _ -> lua_value_to_string v | [] -> "nil")]));
+  def "type" (VFunc (fun args ->
+    [VStr (match args with
+           | v :: _ -> lua_type_name v | [] -> "nil")]));
+  def "print" (VFunc (fun _ -> []));
+  def "error" (VFunc (fun args ->
+    raise (Lua_error
+             (match args with
+              | v :: _ ->
+                let msg = lua_value_to_string v in
+                if String.length msg >= 4
+                   && String.sub msg 0 4 = "ERR "
+                then msg else "ERR " ^ msg
+              | [] -> "ERR error"))));
+  def "assert" (VFunc (fun args ->
+    match args with
+    | v :: _ when lua_truthy v -> args
+    | _ :: msg :: _ ->
+      raise (Lua_error ("ERR " ^ lua_value_to_string msg))
+    | _ -> raise (Lua_error "ERR assertion failed!")));
+  def "pcall" (VFunc (fun args ->
+    match args with
+    | VFunc g :: rest ->
+      (try VBool true :: g rest
+       with Lua_error e -> [VBool false; VStr e])
+    | _ -> [VBool false; VStr "attempt to call a non-function value"]));
+  def "select" (VFunc (fun args ->
+    match args with
+    | VStr "#" :: rest -> [VNum (float_of_int (List.length rest))]
+    | v :: rest ->
+      (match lua_to_number v with
+       | Some f ->
+         let idx = int_of_float f in
+         let idx =
+           if idx < 0 then List.length rest + idx + 1 else idx in
+         let rec drop n = function
+           | [] -> [] | _ :: r as xs -> if n <= 0 then xs else drop (n - 1) r in
+         if idx < 1 then
+           raise (Lua_error "ERR bad argument to 'select'")
+         else drop (idx - 1) rest
+       | None -> raise (Lua_error "ERR bad argument to 'select'"))
+    | [] -> []));
+  def "pairs" (VFunc (fun args ->
+    match args with
+    | (VTable tbl) :: _ ->
+      let fields = tbl.lt_fields in
+      let iter =
+        VFunc (fun iargs ->
+          let control = match iargs with
+            | _ :: c :: _ -> c | _ -> VNil in
+          let rec next_from = function
+            | [] -> []
+            | (k, v) :: _ when control = VNil -> [k; v]
+            | (k, _) :: ((k2, v2) :: _ as rest) ->
+              if lua_key_eq k control then [k2; v2]
+              else next_from rest
+            | [_] -> [] in
+          next_from fields) in
+      [iter; VTable tbl; VNil]
+    | _ -> raise (Lua_error "ERR bad argument to 'pairs'")));
+  def "ipairs" (VFunc (fun args ->
+    match args with
+    | (VTable _ as t) :: _ ->
+      let iter =
+        VFunc (fun iargs ->
+          let control = match iargs with
+            | _ :: VNum f :: _ -> int_of_float f | _ -> 0 in
+          let v = lua_table_get t (VNum (float_of_int (control + 1))) in
+          if v = VNil then []
+          else [VNum (float_of_int (control + 1)); v]) in
+      [iter; t; VNum 0.]
+    | _ -> raise (Lua_error "ERR bad argument to 'ipairs'")));
+  def "next" (VFunc (fun args ->
+    match args with
+    | (VTable tbl) :: rest ->
+      let control = match rest with v :: _ -> v | [] -> VNil in
+      let rec go = function
+        | [] -> [VNil]
+        | (k, v) :: _ when control = VNil -> [k; v]
+        | (k, _) :: ((k2, v2) :: _ as r) ->
+          if lua_key_eq k control then [k2; v2] else go r
+        | [_] -> [VNil] in
+      go tbl.lt_fields
+    | _ -> raise (Lua_error "ERR bad argument to 'next'")));
+  def "rawget" (VFunc (fun args ->
+    match args with
+    | (VTable _ as t) :: k :: _ -> [lua_table_get t k]
+    | _ -> [VNil]));
+  def "rawset" (VFunc (fun args ->
+    match args with
+    | (VTable _ as t) :: k :: v :: _ -> lua_table_set t k v; [t]
+    | _ -> raise (Lua_error "ERR bad argument to 'rawset'")));
+  def "rawequal" (VFunc (fun args ->
+    match args with
+    | a :: b :: _ -> [VBool (lua_key_eq a b)]
+    | _ -> [VBool false]));
+  def "setmetatable" (VFunc (fun args ->
+    match args with t :: _ -> [t] | [] -> [VNil]));
+  def "getmetatable" (VFunc (fun _ -> [VNil]));
+  def "_VERSION" (VStr "Lua 5.1");
+  let os_lib = lua_table_new () in
+  lua_table_set os_lib (VStr "time")
+    (VFunc (fun _ -> [VNum (floor (Unix.gettimeofday ()))]));
+  lua_table_set os_lib (VStr "clock")
+    (VFunc (fun _ -> [VNum (Unix.gettimeofday ())]));
+  def "os" os_lib;
+  lua_table_set globals (VStr "_G") globals;
+  [("_G", ref globals)]
+(* Captured callbacks per library code, so top-level code runs once
+   per distinct library payload (as FUNCTION LOAD would run it). *)
+let lua_lib_cache : (string, (string * lua_val) list) Hashtbl.t =
+  Hashtbl.create 8
+let lua_library_functions lib =
+  match Hashtbl.find_opt lua_lib_cache lib.fl_code with
+  | Some fns -> fns
+  | None ->
+    let captured = ref [] in
+    let register args =
+      match args with
+      | [VStr name; (VFunc _ as fn)] ->
+        captured := (name, fn) :: !captured
+      | [(VTable _ as t)] ->
+        (match lua_table_get t (VStr "function_name"),
+               lua_table_get t (VStr "callback") with
+         | VStr name, (VFunc _ as fn) ->
+           captured := (name, fn) :: !captured
+         | _ ->
+           raise (Lua_error
+                    "ERR register_function table form requires function_name and callback"))
+      | _ ->
+        raise (Lua_error
+                 "ERR register_function requires a name and a callback") in
+    let env = lua_base_env register in
+    let saved_readonly = !lua_readonly in
+    lua_readonly := false;
+    (try
+       let body = lua_parse (lua_lex lib.fl_code) in
+       (try lua_exec_block env body
+        with Lua_return _ -> ())
+     with e -> lua_readonly := saved_readonly; raise e);
+    lua_readonly := saved_readonly;
+    let fns = List.rev !captured in
+    Hashtbl.replace lua_lib_cache lib.fl_code fns;
+    fns
+let fcall_command ~readonly args =
+  let cmd_name = if readonly then "fcall_ro" else "fcall" in
+  match args with
+  | fname :: numkeys_s :: rest ->
+    (match int_of_string_opt numkeys_s with
+     | None -> Resp.Error "ERR value is not an integer or out of range"
+     | Some numkeys ->
+       if numkeys < 0 || numkeys > List.length rest then
+         Resp.Error
+           "ERR Number of keys can't be greater than number of args"
+       else
+         let rec split n acc = function
+           | xs when n <= 0 -> (List.rev acc, xs)
+           | x :: r -> split (n - 1) (x :: acc) r
+           | [] -> (List.rev acc, []) in
+         let (keys, argv) = split numkeys [] rest in
+         let found =
+           Hashtbl.fold (fun _ lib acc ->
+             match acc with
+             | Some _ -> acc
+             | None ->
+               (match List.find_opt (fun (n, _, _) -> n = fname)
+                        lib.fl_functions with
+                | Some (_, flags, _) -> Some (lib, flags)
+                | None -> None))
+             fn_libraries None in
+         (match found with
+          | None -> Resp.Error "ERR Function not found"
+          | Some (lib, flags) ->
+            let no_writes = List.mem "no-writes" flags in
+            if readonly && not no_writes then
+              Resp.Error
+                "ERR Can not execute a function with write flag using fcall_ro"
+            else
+              let saved_readonly = !lua_readonly in
+              let saved_steps = !lua_steps in
+              if saved_steps = 0 then lua_steps := 0;
+              lua_readonly := saved_readonly || readonly || no_writes;
+              let result =
+                try
+                  let fns = lua_library_functions lib in
+                  (match List.assoc_opt fname fns with
+                   | Some (VFunc fn) ->
+                     let keys_t =
+                       lua_array_of_list (List.map (fun k -> VStr k) keys) in
+                     let args_t =
+                       lua_array_of_list (List.map (fun a -> VStr a) argv) in
+                     (match fn [keys_t; args_t] with
+                      | v :: _ -> lua_val_to_resp v
+                      | [] -> Resp.Bulk None)
+                   | _ -> Resp.Error "ERR Function not found")
+                with
+                | Lua_error e -> Resp.Error e
+                | Lua_break -> Resp.Error "ERR break outside a loop"
+                | Stack_overflow ->
+                  Resp.Error "ERR script exceeded the instruction budget" in
+              lua_readonly := saved_readonly;
+              if saved_steps = 0 then lua_steps := 0;
+              result))
+  | _ ->
+    Resp.Error (Printf.sprintf
+                  "ERR wrong number of arguments for '%s' command"
+                  cmd_name)
+
+let script_cache : (string,string) Hashtbl.t = Hashtbl.create 16
+let sha1_hex s =
+  let ml = String.length s in
+  let padded = Bytes.make (((ml + 9 + 63) / 64) * 64) '\x00' in
+  Bytes.blit_string s 0 padded 0 ml; Bytes.set padded ml '\x80';
+  let bits = Int64.mul (Int64.of_int ml) 8L in
+  for i=0 to 7 do Bytes.set padded (Bytes.length padded-1-i) (Char.chr (Int64.to_int (Int64.logand (Int64.shift_right_logical bits (i*8)) 0xffL))) done;
+  let h = Array.of_list [0x67452301l;0xEFCDAB89l;0x98BADCFEl;0x10325476l;0xC3D2E1F0l] in
+  let rol x n = Int32.logor (Int32.shift_left x n) (Int32.shift_right_logical x (32-n)) in
+  for chunk=0 to Bytes.length padded/64-1 do
+    let w = Array.make 80 0l in
+    for i=0 to 15 do let o=chunk*64+i*4 in w.(i)<-Int32.of_int ((Char.code (Bytes.get padded o) lsl 24) lor (Char.code (Bytes.get padded (o+1)) lsl 16) lor (Char.code (Bytes.get padded (o+2)) lsl 8) lor Char.code (Bytes.get padded (o+3))) done;
+    for i=16 to 79 do w.(i)<-rol (Int32.logxor (Int32.logxor w.(i-3) w.(i-8)) (Int32.logxor w.(i-14) w.(i-16))) 1 done;
+    let a=ref h.(0) and b=ref h.(1) and c=ref h.(2) and d=ref h.(3) and e=ref h.(4) in
+    for i=0 to 79 do
+      let (f,k)=if i<20 then (Int32.logor (Int32.logand !b !c) (Int32.logand (Int32.lognot !b) !d),0x5A827999l) else if i<40 then (Int32.logxor (Int32.logxor !b !c) !d,0x6ED9EBA1l) else if i<60 then (Int32.logor (Int32.logor (Int32.logand !b !c) (Int32.logand !b !d)) (Int32.logand !c !d),0x8F1BBCDCl) else (Int32.logxor (Int32.logxor !b !c) !d,0xCA62C1D6l) in
+      let tmp=Int32.add (Int32.add (Int32.add (Int32.add (rol !a 5) f) !e) k) w.(i) in
+      e:=!d; d:=!c; c:=rol !b 30; b:=!a; a:=tmp
+    done;
+    h.(0)<-Int32.add h.(0) !a; h.(1)<-Int32.add h.(1) !b; h.(2)<-Int32.add h.(2) !c; h.(3)<-Int32.add h.(3) !d; h.(4)<-Int32.add h.(4) !e
+  done;
+  String.concat "" (Array.to_list (Array.map (Printf.sprintf "%08lx") h))
+let eval_script script keys argv =
+  Hashtbl.replace script_cache (sha1_hex script) script;
+  try
+    let env = lua_base_env (fun _ -> ()) in
+    (* KEYS/ARGV as globals via env head table *)
+    (match env with (_,r)::_ -> (match !r with VTable t -> t.lt_fields <- (VStr "KEYS", lua_array_of_list (List.map (fun k->VStr k) keys)) :: (VStr "ARGV", lua_array_of_list (List.map (fun a->VStr a) argv)) :: t.lt_fields | _ -> ()) | [] -> ());
+    let body = lua_parse (lua_lex script) in
+    (try lua_exec_block env body; Resp.Bulk None with Lua_return vs -> (match vs with v::_ -> lua_val_to_resp v | [] -> Resp.Bulk None))
+  with Lua_error e -> Resp.Error e | Stack_overflow -> Resp.Error "ERR script exceeded the instruction budget"
+let eval_command ~sha ?(readonly=false) args =
+  match args with
+  | script :: numkeys_s :: rest ->
+    (match int_of_string_opt numkeys_s with None -> Resp.Error "ERR value is not an integer or out of range" | Some numkeys ->
+      if numkeys < 0 || numkeys > List.length rest then Resp.Error "ERR Number of keys can't be greater than number of args"
+      else let rec split n acc = function xs when n<=0 -> (List.rev acc, xs) | x::r -> split (n-1) (x::acc) r | [] -> (List.rev acc, []) in
+      let (keys, argv) = split numkeys [] rest in
+      if sha then (match Hashtbl.find_opt script_cache (String.lowercase_ascii script) with None -> Resp.Error "NOSCRIPT No matching script. Please use EVAL." | Some s -> (let saved = !lua_readonly in lua_readonly := saved || readonly; let r = eval_script s keys argv in lua_readonly := saved; r))
+      else (let saved = !lua_readonly in lua_readonly := saved || readonly; let r = eval_script script keys argv in lua_readonly := saved; r))
+  | _ -> Resp.Error "ERR wrong number of arguments for 'eval' command"
 let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k::_ -> ignore (expired k); purge_hexpiry k | _ -> ()); match List.map String.uppercase_ascii args, args with
  | "PING"::_, [_] -> Resp.Simple "PONG"
  | "PING"::_, [_; v] -> Resp.Bulk (Some v)
@@ -2341,6 +3879,16 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
  | "ACL"::"DRYRUN"::_, _::_::user::cmd::_ -> (match Hashtbl.find_opt acl_users user with None->Resp.Error (Printf.sprintf "ERR User '%s' not found" user)|Some u->if not u.au_enabled then Resp.Bulk (Some "This user is disabled") else if List.mem "+@all" u.au_command_rules || List.mem ("+"^String.lowercase_ascii cmd) u.au_command_rules then Resp.Bulk (Some "OK") else Resp.Bulk (Some (Printf.sprintf "This user has no permissions to run the '%s' command" (String.lowercase_ascii cmd))))
  | "ACL"::_, _ -> Resp.Error "ERR syntax error"
  | "FUNCTION"::_, _::rest -> function_command rest
+ | "EVAL"::_, _::rest -> eval_command ~sha:false rest
+ | "EVALSHA"::_, _::rest -> eval_command ~sha:true rest
+ | "EVAL_RO"::_, _::rest -> eval_command ~sha:false ~readonly:true rest
+ | "EVALSHA_RO"::_, _::rest -> eval_command ~sha:true ~readonly:true rest
+ | "SCRIPT"::"LOAD"::_, [_;_;script] -> Hashtbl.replace script_cache (sha1_hex script) script; Resp.Bulk (Some (sha1_hex script))
+ | "SCRIPT"::"EXISTS"::_, _::_::shas -> Resp.Array (Some (List.map (fun h -> Resp.Int (if Hashtbl.mem script_cache (String.lowercase_ascii h) then 1L else 0L)) shas))
+ | "SCRIPT"::"FLUSH"::_, [_;_] -> Hashtbl.clear script_cache; Resp.Simple "OK"
+ | "SCRIPT"::_, _ -> Resp.Error "ERR syntax error"
+ | "FCALL"::_, _::rest -> fcall_command ~readonly:false rest
+ | "FCALL_RO"::_, _::rest -> fcall_command ~readonly:true rest
  | "SLOWLOG"::_, _ -> Resp.Array (Some [])
  | "CONFIG"::"GET"::_, _::_::pat::[] ->
    let params = [ ("maxmemory-policy", !maxmemory_policy);
@@ -3529,6 +5077,7 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
      | _ -> Resp.Error "ERR syntax error")
  | cmd::_, _ -> Resp.Error ("ERR unknown command '"^String.lowercase_ascii cmd^"'")
  | [], _ -> Resp.Error "ERR empty command"
+let () = script_exec_hook := exec_main
 let exec args =
   let skip_at_start = !global_reply_skip_next in
   if skip_at_start then global_reply_skip_next := false;

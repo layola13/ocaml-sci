@@ -1878,12 +1878,13 @@ check "acl-cat-strong" (
   && has "stream" "xadd" && has "pubsub" "publish"
   && has "blocking" "xread" && has "transaction" "multi"
   && has "admin" "acl|cat" && has "slow" "acl|cat"
-  (* FUNCTION registry subcommands are the @scripting members;
-     no Lua engine, so no fcall/eval *)
+  (* FUNCTION registry subcommands and FCALL/FCALL_RO are the
+     @scripting members; EVAL is not implemented *)
   && members "scripting"
-       = ["function|delete"; "function|dump"; "function|flush";
-          "function|help"; "function|kill"; "function|list";
-          "function|load"; "function|restore"; "function|stats"]
+       = ["fcall"; "fcall_ro"; "function|delete"; "function|dump";
+          "function|flush"; "function|help"; "function|kill";
+          "function|list"; "function|load"; "function|restore";
+          "function|stats"]
   (* unknown category: Redis-style error naming the category *)
   && (match Store.exec ["ACL"; "CAT"; "boguscat"] with
       | Resp.Error e ->
@@ -2326,4 +2327,250 @@ check "function-real"
        && List.mem "function|list" (members "slow")
        && List.mem "function|load" (members "dangerous")
        && not (List.mem "function|list" (members "dangerous"))));
-print_endline "redis tests OK"
+
+check "fcall-real"
+  (let bulk s = Resp.Bulk (Some s) in
+   let is_err = function Resp.Error _ -> true | _ -> false in
+   let code =
+     "#!lua name=fcalllib\n"
+     ^ "local function shout(s) return string.upper(s) .. '!' end\n"
+     ^ "redis.register_function('fc_echo', function(keys, args) return {keys[1], args[1], #keys, #args} end)\n"
+     ^ "redis.register_function('fc_setget', function(keys, args) redis.call('SET', keys[1], args[1]) return redis.call('GET', keys[1]) end)\n"
+     ^ "redis.register_function('fc_incrby', function(keys, args) local v = redis.call('INCRBY', keys[1], tonumber(args[1])) if v > 10 then return 'big:' .. v else return v end end)\n"
+     ^ "redis.register_function{function_name='fc_ro', callback=function(keys, args) return redis.call('GET', keys[1]) end, flags={'no-writes'}}\n"
+     ^ "redis.register_function{function_name='fc_ro_write', callback=function(keys, args) return redis.call('SET', keys[1], 'x') end, flags={'no-writes'}}\n"
+     ^ "redis.register_function('fc_types', function(keys, args) return {true, false, 3.9, 's', redis.status_reply('FINE'), {1, 2}} end)\n"
+     ^ "redis.register_function('fc_loop', function(keys, args) local sum = 0 for i = 1, tonumber(args[1]) do sum = sum + i end local t = {} for i, v in ipairs({'a','b'}) do t[i] = shout(v) end return {sum, t[1], t[2]} end)\n"
+     ^ "redis.register_function('fc_pcall', function(keys, args) local r = redis.pcall('INCR', keys[1]) if type(r) == 'table' and r['err'] then return 'caught' end return r end)\n"
+     ^ "redis.register_function('fc_missing', function(keys, args) local v = redis.call('GET', keys[1]) if v == false then return 'absent' end return v end)\n"
+     ^ "redis.register_function('fc_err', function(keys, args) return redis.error_reply('ERR custom boom') end)\n"
+     ^ "redis.register_function('fc_spin', function(keys, args) while true do end end)\n" in
+   Store.exec ["FUNCTION"; "FLUSH"] = Resp.Simple "OK"
+   && Store.exec ["FLUSHALL"] = Resp.Simple "OK"
+   && Store.exec ["FUNCTION"; "LOAD"; code] = bulk "fcalllib"
+   (* keys/args split by numkeys; array reply; lengths *)
+   && Store.exec ["FCALL"; "fc_echo"; "1"; "k1"; "a1"]
+        = Resp.Array (Some [bulk "k1"; bulk "a1"; Resp.Int 1L; Resp.Int 1L])
+   && Store.exec ["fcall"; "fc_echo"; "0"] 
+        = Resp.Array (Some [Resp.Bulk None; Resp.Bulk None;
+                            Resp.Int 0L; Resp.Int 0L])
+   (* redis.call writes and reads back through the store *)
+   && Store.exec ["FCALL"; "fc_setget"; "1"; "fk"; "fv"] = bulk "fv"
+   && Store.exec ["GET"; "fk"] = bulk "fv"
+   && Store.exec ["FCALL"; "fc_incrby"; "1"; "counter"; "7"] = Resp.Int 7L
+   && Store.exec ["FCALL"; "fc_incrby"; "1"; "counter"; "7"] = bulk "big:14"
+   (* no-writes function via FCALL and FCALL_RO; write attempt blocked
+      in both, and the blocked write does not land *)
+   && Store.exec ["FCALL"; "fc_ro"; "1"; "fk"] = bulk "fv"
+   && Store.exec ["FCALL_RO"; "fc_ro"; "1"; "fk"] = bulk "fv"
+   && is_err (Store.exec ["FCALL"; "fc_ro_write"; "1"; "fk"])
+   && is_err (Store.exec ["FCALL_RO"; "fc_ro_write"; "1"; "fk"])
+   && Store.exec ["GET"; "fk"] = bulk "fv"
+   (* FCALL_RO refuses a function without the no-writes flag *)
+   && is_err (Store.exec ["FCALL_RO"; "fc_echo"; "0"])
+   (* Lua->RESP conversion: true->1, false->nil, float truncates,
+      status_reply, nested array *)
+   && Store.exec ["FCALL"; "fc_types"; "0"]
+        = Resp.Array (Some [Resp.Int 1L; Resp.Bulk None; Resp.Int 3L;
+                            bulk "s"; Resp.Simple "FINE";
+                            Resp.Array (Some [Resp.Int 1L; Resp.Int 2L])])
+   (* numeric + generic for, top-level local helper, string lib *)
+   && Store.exec ["FCALL"; "fc_loop"; "0"; "5"]
+        = Resp.Array (Some [Resp.Int 15L; bulk "A!"; bulk "B!"])
+   (* redis.pcall catches a command error as an err table *)
+   && Store.exec ["SET"; "notnum"; "abc"] = Resp.Simple "OK"
+   && Store.exec ["FCALL"; "fc_pcall"; "1"; "notnum"] = bulk "caught"
+   && Store.exec ["FCALL"; "fc_pcall"; "1"; "pcounter"] = Resp.Int 1L
+   (* nil bulk arrives as Lua false; error_reply becomes an error *)
+   && Store.exec ["FCALL"; "fc_missing"; "1"; "nosuchkey"] = bulk "absent"
+   && Store.exec ["FCALL"; "fc_err"; "0"] = Resp.Error "ERR custom boom"
+   (* unknown function / bad numkeys / arity *)
+   && Store.exec ["FCALL"; "nosuchfn"; "0"]
+        = Resp.Error "ERR Function not found"
+   && is_err (Store.exec ["FCALL"; "fc_echo"; "x"])
+   && is_err (Store.exec ["FCALL"; "fc_echo"; "2"; "onlyone"])
+   && is_err (Store.exec ["FCALL"; "fc_echo"; "-1"])
+   && is_err (Store.exec ["FCALL"])
+   && is_err (Store.exec ["FCALL"; "fc_echo"])
+   && is_err (Store.exec ["FCALL_RO"])
+   (* runaway script hits the instruction budget, does not hang *)
+   && is_err (Store.exec ["FCALL"; "fc_spin"; "0"])
+   (* after FLUSH the function is gone again *)
+   && Store.exec ["FUNCTION"; "FLUSH"] = Resp.Simple "OK"
+   && Store.exec ["FCALL"; "fc_echo"; "0"]
+        = Resp.Error "ERR Function not found"
+   (* category membership: scripting + slow *)
+   && (let members cat = match Store.exec ["ACL"; "CAT"; cat] with
+         | Resp.Array (Some xs) ->
+           List.map (function Resp.Bulk (Some x) -> x | _ -> "?") xs
+         | _ -> [] in
+       List.mem "fcall" (members "scripting")
+       && List.mem "fcall_ro" (members "scripting")
+       && List.mem "fcall" (members "slow")
+       && List.mem "fcall_ro" (members "slow")
+       && List.mem "fcall_ro" (members "read")
+       && not (List.mem "fcall" (members "read"))));
+check "eval-real" (Store.exec ["EVAL";"return ARGV[1]";"0";"hi"]=Resp.Bulk (Some "hi"));check "script-real" (match Store.exec ["SCRIPT";"LOAD";"return 1"] with Resp.Bulk (Some h)->String.length h=40 && Store.exec ["SCRIPT";"EXISTS";h]=Resp.Array (Some [Resp.Int 1L]) && Store.exec ["EVALSHA";h;"0"]=Resp.Int 1L && Store.exec ["SCRIPT";"FLUSH"]=Resp.Simple "OK" && Store.exec ["SCRIPT";"EXISTS";h]=Resp.Array (Some [Resp.Int 0L])|_->false);check "function-flush-delete-list-strong"
+  (let bulk s = Resp.Bulk (Some s) in
+   let is_err = function Resp.Error _ -> true | _ -> false in
+   let lib_names = function
+     | Resp.Array (Some libs) ->
+       List.map (function
+         | Resp.Array (Some (_ :: Resp.Bulk (Some n) :: _)) -> n
+         | _ -> "?") libs
+     | _ -> ["<not-array>"] in
+   let code_alpha =
+     "#!lua name=alpha\n"
+     ^ "redis.register_function{function_name='a1', callback=function(keys, args) return 'A1' end, description='alpha one'}\n"
+     ^ "redis.register_function{function_name='a2', callback=function(keys, args) return 'A2' end, flags={'no-writes'}}\n" in
+   let code_alpine =
+     "#!lua name=alpine\nredis.register_function('alp1', function(keys, args) return 'ALP' end)\n" in
+   let code_beta =
+     "#!lua name=beta\nredis.register_function('b1', function(keys, args) return 'B1' end)\n" in
+   (* FLUSH on empty registry; LIST empty *)
+   Store.exec ["FUNCTION"; "FLUSH"] = Resp.Simple "OK"
+   && Store.exec ["FUNCTION"; "LIST"] = Resp.Array (Some [])
+   && Store.exec ["FUNCTION"; "LOAD"; code_alpha] = bulk "alpha"
+   && Store.exec ["FUNCTION"; "LOAD"; code_alpine] = bulk "alpine"
+   && Store.exec ["FUNCTION"; "LOAD"; code_beta] = bulk "beta"
+   (* LIST all, sorted; LIBRARYNAME is a glob pattern, case-sensitive *)
+   && lib_names (Store.exec ["FUNCTION"; "LIST"]) = ["alpha"; "alpine"; "beta"]
+   && lib_names (Store.exec ["FUNCTION"; "LIST"; "LIBRARYNAME"; "alp*"])
+        = ["alpha"; "alpine"]
+   && lib_names (Store.exec ["FUNCTION"; "LIST"; "LIBRARYNAME"; "alpha"])
+        = ["alpha"]
+   && lib_names (Store.exec ["FUNCTION"; "LIST"; "LIBRARYNAME"; "ALPHA"]) = []
+   && lib_names (Store.exec ["FUNCTION"; "LIST"; "LIBRARYNAME"; "a?pha"])
+        = ["alpha"]
+   && lib_names (Store.exec ["FUNCTION"; "LIST"; "LIBRARYNAME"; "[ab]*"])
+        = ["alpha"; "alpine"; "beta"]
+   && lib_names (Store.exec ["FUNCTION"; "LIST"; "LIBRARYNAME"; "*"])
+        = ["alpha"; "alpine"; "beta"]
+   && lib_names (Store.exec ["function"; "list"; "libraryname"; "b*"])
+        = ["beta"]
+   (* description/flags rendered; no library_code without WITHCODE *)
+   && (let rec contains v = function
+         | Resp.Array (Some xs) -> List.exists (contains v) xs
+         | x -> x = v in
+       match Store.exec ["FUNCTION"; "LIST"; "LIBRARYNAME"; "alpha"] with
+       | (Resp.Array (Some [Resp.Array (Some fields)]) as whole) ->
+         not (List.mem (bulk "library_code") fields)
+         && contains (bulk "alpha one") whole
+         && contains (bulk "no-writes") whole
+       | _ -> false)
+   (* WITHCODE (either order, lowercase) adds the verbatim code *)
+   && (match Store.exec ["FUNCTION"; "LIST"; "withcode";
+                          "libraryname"; "beta"] with
+       | Resp.Array (Some [Resp.Array (Some fields)]) ->
+         List.mem (bulk "library_code") fields
+         && List.mem (bulk code_beta) fields
+       | _ -> false)
+   (* LIST syntax errors *)
+   && is_err (Store.exec ["FUNCTION"; "LIST"; "LIBRARYNAME"])
+   && is_err (Store.exec ["FUNCTION"; "LIST"; "BOGUS"])
+   && is_err (Store.exec ["FUNCTION"; "LIST"; "WITHCODE"; "extra"])
+   (* DELETE removes exactly that library: LIST/FCALL/STATS follow *)
+   && Store.exec ["FCALL"; "b1"; "0"] = bulk "B1"
+   && Store.exec ["FUNCTION"; "DELETE"; "beta"] = Resp.Simple "OK"
+   && lib_names (Store.exec ["FUNCTION"; "LIST"]) = ["alpha"; "alpine"]
+   && Store.exec ["FCALL"; "b1"; "0"] = Resp.Error "ERR Function not found"
+   && Store.exec ["FUNCTION"; "DELETE"; "beta"]
+        = Resp.Error "ERR Library not found"
+   && is_err (Store.exec ["FUNCTION"; "DELETE"])
+   && is_err (Store.exec ["FUNCTION"; "DELETE"; "alpha"; "extra"])
+   && lib_names (Store.exec ["FUNCTION"; "LIST"]) = ["alpha"; "alpine"]
+   (* deleted function names are freed for re-registration elsewhere *)
+   && Store.exec ["function"; "delete"; "alpine"] = Resp.Simple "OK"
+   && Store.exec ["FUNCTION"; "LOAD";
+                  "#!lua name=gamma\nredis.register_function('alp1', function(keys, args) return 'G1' end)\n"]
+        = bulk "gamma"
+   && Store.exec ["FCALL"; "alp1"; "0"] = bulk "G1"
+   && (match Store.exec ["FUNCTION"; "STATS"] with
+       | Resp.Array (Some [_; _; _;
+           Resp.Array (Some [_; Resp.Array (Some
+             [_; Resp.Int 2L; _; Resp.Int 3L])])]) -> true
+       | _ -> false)
+   (* bad FLUSH option errors and does not clear the registry *)
+   && is_err (Store.exec ["FUNCTION"; "FLUSH"; "BOGUS"])
+   && is_err (Store.exec ["FUNCTION"; "FLUSH"; "ASYNC"; "extra"])
+   && lib_names (Store.exec ["FUNCTION"; "LIST"]) = ["alpha"; "gamma"]
+   (* FLUSH SYNC/ASYNC (lowercase too) empties everything *)
+   && Store.exec ["function"; "flush"; "sync"] = Resp.Simple "OK"
+   && Store.exec ["FUNCTION"; "LIST"] = Resp.Array (Some [])
+   && Store.exec ["FCALL"; "a1"; "0"] = Resp.Error "ERR Function not found"
+   && (match Store.exec ["FUNCTION"; "STATS"] with
+       | Resp.Array (Some [_; _; _;
+           Resp.Array (Some [_; Resp.Array (Some
+             [_; Resp.Int 0L; _; Resp.Int 0L])])]) -> true
+       | _ -> false)
+   && Store.exec ["FUNCTION"; "FLUSH"; "ASYNC"] = Resp.Simple "OK"
+   (* same library/function names load again after FLUSH *)
+   && Store.exec ["FUNCTION"; "LOAD"; code_alpha] = bulk "alpha"
+   && Store.exec ["FCALL"; "a1"; "0"] = bulk "A1"
+   && Store.exec ["FUNCTION"; "FLUSH"] = Resp.Simple "OK");
+check "function-dump-restore-strong"
+  (let bulk s = Resp.Bulk (Some s) in
+   let is_err = function Resp.Error _ -> true | _ -> false in
+   let lib_names = function
+     | Resp.Array (Some libs) ->
+       List.map (function
+         | Resp.Array (Some (_ :: Resp.Bulk (Some n) :: _)) -> n
+         | _ -> "?") libs
+     | _ -> ["<not-array>"] in
+   let code_dr =
+     "#!lua name=dr\nredis.register_function('drf', function(keys, args) return args[1] end)\n" in
+   let code_dr2 =
+     "#!lua name=dr2\nredis.register_function('drg', function(keys, args) return 'G' end)\n" in
+   ignore (Store.exec ["FUNCTION"; "FLUSH"]);
+   Store.exec ["FUNCTION"; "LOAD"; code_dr] = bulk "dr"
+   && Store.exec ["FUNCTION"; "LOAD"; code_dr2] = bulk "dr2"
+   && (match Store.exec ["FUNCTION"; "DUMP"] with
+       | Resp.Bulk (Some p) ->
+         (* default APPEND onto existing libraries errors, registry intact *)
+         is_err (Store.exec ["FUNCTION"; "RESTORE"; p])
+         && is_err (Store.exec ["function"; "restore"; p; "append"])
+         && lib_names (Store.exec ["FUNCTION"; "LIST"]) = ["dr"; "dr2"]
+         && Store.exec ["FCALL"; "drf"; "0"; "x"] = bulk "x"
+         (* bad payload / bad mode / arity errors, registry intact *)
+         && is_err (Store.exec ["FUNCTION"; "RESTORE"; "garbage"])
+         && is_err (Store.exec ["FUNCTION"; "RESTORE"; p ^ "junk"])
+         && is_err (Store.exec ["FUNCTION"; "RESTORE"; p; "BOGUS"])
+         && is_err (Store.exec ["FUNCTION"; "RESTORE"; p; "APPEND"; "extra"])
+         && is_err (Store.exec ["FUNCTION"; "RESTORE"])
+         && is_err (Store.exec ["FUNCTION"; "DUMP"; "extra"])
+         && lib_names (Store.exec ["FUNCTION"; "LIST"]) = ["dr"; "dr2"]
+         (* APPEND is atomic: dr deleted but dr2 remains -> error, dr not back *)
+         && Store.exec ["FUNCTION"; "DELETE"; "dr"] = Resp.Simple "OK"
+         && is_err (Store.exec ["FUNCTION"; "RESTORE"; p; "APPEND"])
+         && lib_names (Store.exec ["FUNCTION"; "LIST"]) = ["dr2"]
+         (* REPLACE restores both libraries *)
+         && Store.exec ["FUNCTION"; "RESTORE"; p; "replace"] = Resp.Simple "OK"
+         && lib_names (Store.exec ["FUNCTION"; "LIST"]) = ["dr"; "dr2"]
+         && Store.exec ["FCALL"; "drf"; "0"; "y"] = bulk "y"
+         && Store.exec ["FCALL"; "drg"; "0"] = bulk "G"
+         (* function-name clash with a surviving library: APPEND/REPLACE
+            both error atomically, FLUSH clears the holder and succeeds *)
+         && Store.exec ["FUNCTION"; "FLUSH"] = Resp.Simple "OK"
+         && Store.exec ["FUNCTION"; "LOAD";
+              "#!lua name=holder\nredis.register_function('drf', function(keys, args) return 'H' end)\n"]
+              = bulk "holder"
+         && is_err (Store.exec ["FUNCTION"; "RESTORE"; p; "APPEND"])
+         && is_err (Store.exec ["FUNCTION"; "RESTORE"; p; "REPLACE"])
+         && lib_names (Store.exec ["FUNCTION"; "LIST"]) = ["holder"]
+         && Store.exec ["FCALL"; "drf"; "0"] = bulk "H"
+         && Store.exec ["function"; "restore"; p; "flush"] = Resp.Simple "OK"
+         && lib_names (Store.exec ["FUNCTION"; "LIST"]) = ["dr"; "dr2"]
+         && Store.exec ["FCALL"; "drf"; "0"; "z"] = bulk "z"
+       | _ -> false)
+   (* empty-registry dump: APPEND is a no-op, FLUSH empties *)
+   && Store.exec ["FUNCTION"; "FLUSH"] = Resp.Simple "OK"
+   && (match Store.exec ["FUNCTION"; "DUMP"] with
+       | Resp.Bulk (Some p0) ->
+         Store.exec ["FUNCTION"; "LOAD"; code_dr] = bulk "dr"
+         && Store.exec ["FUNCTION"; "RESTORE"; p0; "APPEND"] = Resp.Simple "OK"
+         && lib_names (Store.exec ["FUNCTION"; "LIST"]) = ["dr"]
+         && Store.exec ["FUNCTION"; "RESTORE"; p0; "FLUSH"] = Resp.Simple "OK"
+         && Store.exec ["FUNCTION"; "LIST"] = Resp.Array (Some [])
+         && is_err (Store.exec ["FCALL"; "drf"; "0"; "x"])
+       | _ -> false));
+check "function-stats-real" (match Store.exec ["FUNCTION";"STATS"] with Resp.Array (Some l)->List.length l>=2|_->false);print_endline "redis tests OK"
