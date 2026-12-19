@@ -1472,7 +1472,8 @@ let builtin_externs =
     "sa_env_xdg_data_home_dir"; "sa_env_xdg_config_home_dir"; "sa_env_xdg_state_home_dir";
     "sa_env_xdg_cache_home_dir"; "sa_env_xdg_data_dirs"; "sa_env_xdg_config_dirs";
     "sa_env_buffer_data"; "sa_env_buffer_len"; "sa_env_buffer_free";
-    "sa_time_instant_ns"; "sa_time_unix_s"; "sa_time_unix_ms"; "sa_time_unix_ns";
+    "sa_time_instant_ns"; "sa_time_cpu_ns";
+    "sa_time_unix_s"; "sa_time_unix_ms"; "sa_time_unix_ns";
     "sa_time_utc_now"; "sa_time_sleep_ns"; "sa_time_sleep_ms"; "sa_time_iso_from_unix_ms";
     "sa_time_parse_iso"; "sa_time_get_full_year"; "sa_time_get_month"; "sa_time_get_date";
     "sa_time_get_hours"; "sa_time_get_minutes"; "sa_time_get_seconds"; "sa_time_get_milliseconds";
@@ -1851,6 +1852,7 @@ let builtin_externs =
     "sa_base64url_decode";
     "sa_b64dec_simd"; "sa_deno_btoa"; "sa_deno_atob";
     "sa_modstate_get_u64"; "sa_modstate_set_u64";
+    "sa_modstate_get"; "sa_modstate_set";
     "sa_std_println"; "sa_sys_exit";
     "sa_bytes_buffer_new";
     "sa_regex_compile";
@@ -12245,8 +12247,11 @@ let emit_builtins m buf =
     e "    xor edx, edx";
     e "    ret";
   end;
-  if declared "sa_modstate_get_u64" && not (defined "sa_modstate_get_u64") then begin
+  if (declared "sa_modstate_get_u64" || declared "sa_modstate_get")
+     && not (defined "sa_modstate_get_u64")
+     && not (defined "sa_modstate_get") then begin
     e "sa_modstate_get_u64:";
+    e "sa_modstate_get:";
     e "    lea rdx, [rip + sa_modstate_tab]";
     e "    xor ecx, ecx";
     e ".Lmod_get_loop:";
@@ -12265,8 +12270,11 @@ let emit_builtins m buf =
     e "    xor eax, eax";
     e "    ret";
   end;
-  if declared "sa_modstate_set_u64" && not (defined "sa_modstate_set_u64") then begin
+  if (declared "sa_modstate_set_u64" || declared "sa_modstate_set")
+     && not (defined "sa_modstate_set_u64")
+     && not (defined "sa_modstate_set") then begin
     e "sa_modstate_set_u64:";
+    e "sa_modstate_set:";
     e "    lea rdx, [rip + sa_modstate_tab]";
     e "    xor ecx, ecx";
     e ".Lmod_set_loop:";
@@ -15689,10 +15697,21 @@ let emit_builtins m buf =
       e "sa_time_comma_sp:";
       e "    .byte 44,32";
   end;
-  if (declared "sa_time_instant_ns" || declared "sa_time_unix_s" || declared "sa_time_unix_ms" || declared "sa_time_unix_ns" || declared "sa_time_sleep_ns" || declared "sa_time_sleep_ms") && not (defined "sa_time_instant_ns") && not (defined "sa_time_unix_s") && not (defined "sa_time_unix_ms") && not (defined "sa_time_unix_ns") && not (defined "sa_time_sleep_ns") && not (defined "sa_time_sleep_ms") then begin
+  if (declared "sa_time_instant_ns" || declared "sa_time_cpu_ns" || declared "sa_time_unix_s" || declared "sa_time_unix_ms" || declared "sa_time_unix_ns" || declared "sa_time_sleep_ns" || declared "sa_time_sleep_ms") && not (defined "sa_time_instant_ns") && not (defined "sa_time_cpu_ns") && not (defined "sa_time_unix_s") && not (defined "sa_time_unix_ms") && not (defined "sa_time_unix_ns") && not (defined "sa_time_sleep_ns") && not (defined "sa_time_sleep_ms") then begin
       e "sa_time_instant_ns:";
       e "    sub rsp, 16";
       e "    mov edi, 1";
+      e "    mov rsi, rsp";
+      e "    mov eax, 228";
+      e "    syscall";
+      e "    mov rax, [rsp]";
+      e "    imul rax, rax, 1000000000";
+      e "    add rax, [rsp+8]";
+      e "    add rsp, 16";
+      e "    ret";
+      e "sa_time_cpu_ns:";
+      e "    sub rsp, 16";
+      e "    mov edi, 2";
       e "    mov rsi, rsp";
       e "    mov eax, 228";
       e "    syscall";
