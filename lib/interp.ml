@@ -576,7 +576,24 @@ type my_result = {
    expressions start their own depth.  ? parameters bind
    in written order across outer and inner text;
    materialized once on the pre-statement snapshot, as
-   units 70/81.
+   units 70/81.  Unit 84 adds INSERT OR IGNORE / OR
+   REPLACE (and the REPLACE verb, = OR REPLACE; OR
+   ABORT is plain INSERT, OR FAIL / OR ROLLBACK are
+   SQLITE_ERROR): candidates (VALUES rows or the
+   snapshotted INSERT..SELECT rows) are processed one
+   by one against the evolving table on a working
+   copy, so any error leaves the table unchanged.
+   Per candidate: rowid-alias assignment/validation
+   (a bad explicit cell errors even under IGNORE),
+   then NOT NULL (IGNORE skips, REPLACE errors -- no
+   DEFAULT to substitute), then uniqueness over every
+   UNIQUE index and PRIMARY KEY / UNIQUE set (IGNORE
+   skips on conflict, REPLACE deletes every evolving
+   row conflicting on any set, survivors keep order,
+   candidate appended at the end), then the 32-row
+   bound on append (SQLITE_FULL; skipped rows and
+   REPLACE deletions free space).  Plain INSERT keeps
+   SQLITE_FULL judged first and whole-batch checking.
    IN is three-valued as an OR of
    equalities: a hit needs an equal value; with no equal
    value, a NULL/NaN cell or list value makes IN and
@@ -1161,9 +1178,13 @@ type sqlite_parsed =
      PRIMARY KEY declaration count *)
   | Sq_create of bool * string * string list * bool list
                  * bool list * (string list * int) list * int
-  | Sq_insert of string * string list option * sqlite_value list list
-  | Sq_insert_select of string * string list option * string
-                        * sqlite_item list option * sqlite_where
+  (* unit 84: conflict mode 0 plain / OR ABORT, 1 OR
+     IGNORE, 2 OR REPLACE (REPLACE verb = 2) *)
+  | Sq_insert of int * string * string list option
+                 * sqlite_value list list
+  | Sq_insert_select of int * string * string list option
+                        * string * sqlite_item list option
+                        * sqlite_where
   (* join: (second table, LEFT flag, ON left ref, ON right ref) *)
   | Sq_select of bool * string
                  * (string * bool * sqlite_colref
@@ -2243,7 +2264,21 @@ let sq_parse (sql : string) : sqlite_parsed =
                  List.rev !notnull_rev, List.rev !inttype_rev,
                  List.rev !sets_rev, !pk_count)
       end
-    end else if kw = "INSERT" then begin
+    end else if kw = "INSERT" || kw = "REPLACE" then begin
+      (* unit 84: INSERT OR IGNORE / OR REPLACE / OR
+         ABORT (= plain); OR FAIL / OR ROLLBACK and any
+         other OR word are outside the slice.  The
+         REPLACE verb is INSERT OR REPLACE, no OR clause
+         after it. *)
+      let mode =
+        if kw = "REPLACE" then 2
+        else if accept_kw "OR" then
+          if accept_kw "IGNORE" then 1
+          else if accept_kw "REPLACE" then 2
+          else if accept_kw "ABORT" then 0
+          else err ()
+        else 0
+      in
       ignore (accept_kw "INTO");
       let tname = name () in
       let cols =
@@ -2289,7 +2324,7 @@ let sq_parse (sql : string) : sqlite_parsed =
         expect_kw "FROM";
         let src = name () in
         let where = opt_where () in
-        Sq_insert_select (tname, cols, src, src_cols, where)
+        Sq_insert_select (mode, tname, cols, src, src_cols, where)
       end else begin
       expect_kw "VALUES";
       let row () =
@@ -2309,7 +2344,7 @@ let sq_parse (sql : string) : sqlite_parsed =
         if List.length acc > 8 then err ();
         if accept_char ',' then rows acc else List.rev acc
       in
-      Sq_insert (tname, cols, rows [])
+      Sq_insert (mode, tname, cols, rows [])
       end
     end else if kw = "SELECT" then begin
       (* aggregate call after its function name w; '(' consumed *)
@@ -3770,7 +3805,7 @@ let sq_agg_scalars = function
 let rec sq_parsed_scalars = function
   | Sq_create _ | Sq_insert _ | Sq_drop _ | Sq_txn _
   | Sq_create_index _ | Sq_drop_index _ -> ([], [])
-  | Sq_insert_select (_, _, _, src_cols, where) ->
+  | Sq_insert_select (_, _, _, _, src_cols, where) ->
       let items =
         match src_cols with
         | None -> []
@@ -3961,9 +3996,9 @@ let sq_item_materialize db binds = function
   | it -> it
 
 let rec sq_materialize db binds = function
-  | Sq_insert_select (tname, cols, src, src_cols, where) ->
+  | Sq_insert_select (mode, tname, cols, src, src_cols, where) ->
       Sq_insert_select
-        (tname, cols, src,
+        (mode, tname, cols, src,
          Option.map
            (List.map (sq_item_materialize db binds))
            src_cols,
@@ -4230,6 +4265,95 @@ let sq_rowid_update t rows =
         (fun row -> sq_row_set row i (sq_rowid_cell (List.nth row i)))
         rows
 
+(* unit 84: every uniqueness set on table t as column
+   indexes -- UNIQUE indexes registered on t (unit 73)
+   plus PRIMARY KEY / UNIQUE constraint sets (unit 74) *)
+let sq_unique_sets db t =
+  List.filter_map
+    (fun ix ->
+       if ix.sq_ix_unique
+          && sq_upper ix.sq_ix_table = sq_upper t.sq_name
+       then
+         Some
+           (List.map
+              (fun c -> Option.get (sq_col_index t c))
+              ix.sq_ix_cols)
+       else None)
+    db.sq_indexes
+  @ t.sq_uniq
+
+(* unit 84: candidate row conflicts with an existing row
+   when some uniqueness set has every column non-nullish
+   on both sides and equal (the sq_unique_conflict pair
+   rule) *)
+let sq_row_conflicts sets cand row =
+  List.exists
+    (fun idxs ->
+       List.for_all
+         (fun i ->
+            let a = List.nth cand i and b = List.nth row i in
+            not (sq_cell_is_null a)
+            && not (sq_cell_is_null b)
+            && sq_cell_cmp a b = Some 0)
+         idxs)
+    sets
+
+(* unit 84 INSERT OR IGNORE (mode 1) / OR REPLACE
+   (mode 2): candidates are processed one by one in
+   written / source order against the evolving table
+   (existing rows plus earlier candidates as processed),
+   on a working copy, so any error leaves the table
+   unchanged.  Per candidate: rowid-alias assignment /
+   validation first (NULL/NaN/omitted takes max+1 over
+   the evolving rows, a bad explicit cell errors even
+   under IGNORE, as SQLite); then NOT NULL (IGNORE
+   skips the row, REPLACE errors -- no DEFAULT in this
+   engine, so nothing to substitute, as SQLite without
+   a default); then uniqueness (IGNORE skips on any
+   conflicting set, REPLACE deletes every evolving row
+   conflicting on any set, survivors keeping their
+   relative order); then the 32-row bound on append
+   (SQLITE_FULL 13 -- skipped rows and REPLACE
+   deletions free space, so a full table still accepts
+   an ignored or replacing row).  The candidate is
+   appended at the end.  Raises Sq_error 1 / 13. *)
+let sq_insert_apply db t mode new_rows =
+  let sets = sq_unique_sets db t in
+  let cur = ref t.sq_rows in
+  List.iter
+    (fun row ->
+       let row =
+         match sq_rowid_insert { t with sq_rows = !cur } [ row ] with
+         | [ r ] -> r
+         | _ -> assert false
+       in
+       let notnull_bad =
+         List.exists2
+           (fun nn cell -> nn && sq_cell_is_null cell)
+           t.sq_notnull row
+       in
+       if notnull_bad then begin
+         if mode = 2 then raise (Sq_error 1)
+         (* mode 1: skip the row *)
+       end else begin
+         let conflicts =
+           List.filter (sq_row_conflicts sets row) !cur
+         in
+         if mode = 1 && conflicts <> [] then
+           () (* skip the row *)
+         else begin
+           if mode = 2 && conflicts <> [] then
+             cur :=
+               List.filter
+                 (fun r -> not (sq_row_conflicts sets row r))
+                 !cur;
+           if List.length !cur >= 32 then raise (Sq_error 13);
+           cur := !cur @ [ row ]
+         end
+       end)
+    new_rows;
+  !cur
+
 (* Reference validation shared by prepare/exec/query/step:
    INSERT/SELECT/UPDATE/DELETE need the table (and columns/arity)
    to exist, including WHERE and SET columns. *)
@@ -4252,7 +4376,7 @@ let rec sq_validate_raw db = function
                   if sq_col_index t c = None then
                     raise (Sq_error 1))
                cols)
-  | Sq_insert (tname, cols, rows) ->
+  | Sq_insert (_, tname, cols, rows) ->
       (match sq_table_of db tname with
        | None -> raise (Sq_error 1)
        | Some t ->
@@ -4272,7 +4396,7 @@ let rec sq_validate_raw db = function
                 if List.length vals <> arity then
                   raise (Sq_error 1))
              rows)
-  | Sq_insert_select (tname, cols, src, src_cols, where) ->
+  | Sq_insert_select (_, tname, cols, src, src_cols, where) ->
       (match sq_table_of db tname, sq_table_of db src with
        | Some t, Some st ->
            let arity =
@@ -4659,10 +4783,14 @@ let sq_execute_raw db binds = function
                (fun ix -> sq_upper ix.sq_ix_name <> sq_upper iname)
                db.sq_indexes
        | None -> if not if_exists then raise (Sq_error 1))
-  | Sq_insert (tname, cols, rows) as stmt ->
+  | Sq_insert (mode, tname, cols, rows) as stmt ->
       sq_validate db stmt;
       let t = Option.get (sq_table_of db tname) in
-      if List.length t.sq_rows + List.length rows > 32 then
+      (* unit 84: plain / OR ABORT judges SQLITE_FULL
+         first, as before; OR IGNORE / OR REPLACE judge
+         it per appended row inside sq_insert_apply *)
+      if mode = 0
+         && List.length t.sq_rows + List.length rows > 32 then
         raise (Sq_error 13);
       let idxs =
         match cols with
@@ -4684,10 +4812,14 @@ let sq_execute_raw db binds = function
          then unit 73/74 UNIQUE + NOT NULL check over
          existing + new rows, before appending, so a
          conflict inserts nothing *)
-      let new_rows = sq_rowid_insert t new_rows in
-      sq_check_unique db t (t.sq_rows @ new_rows);
-      t.sq_rows <- t.sq_rows @ new_rows
-  | Sq_insert_select (tname, cols, src, src_cols, where) as stmt ->
+      if mode = 0 then begin
+        let new_rows = sq_rowid_insert t new_rows in
+        sq_check_unique db t (t.sq_rows @ new_rows);
+        t.sq_rows <- t.sq_rows @ new_rows
+      end else
+        t.sq_rows <- sq_insert_apply db t mode new_rows
+  | Sq_insert_select (mode, tname, cols, src, src_cols, where)
+      as stmt ->
       sq_validate db stmt;
       let t = Option.get (sq_table_of db tname) in
       let st = Option.get (sq_table_of db src) in
@@ -4723,7 +4855,8 @@ let sq_execute_raw db binds = function
              else None)
           st.sq_rows
       in
-      if List.length t.sq_rows + List.length copied > 32 then
+      if mode = 0
+         && List.length t.sq_rows + List.length copied > 32 then
         raise (Sq_error 13);
       let new_rows =
         List.map
@@ -4737,9 +4870,12 @@ let sq_execute_raw db binds = function
          then unit 73/74 UNIQUE + NOT NULL check over
          existing + new rows, before appending, so a
          conflict inserts nothing *)
-      let new_rows = sq_rowid_insert t new_rows in
-      sq_check_unique db t (t.sq_rows @ new_rows);
-      t.sq_rows <- t.sq_rows @ new_rows
+      if mode = 0 then begin
+        let new_rows = sq_rowid_insert t new_rows in
+        sq_check_unique db t (t.sq_rows @ new_rows);
+        t.sq_rows <- t.sq_rows @ new_rows
+      end else
+        t.sq_rows <- sq_insert_apply db t mode new_rows
   | Sq_update (tname, sets, where) as stmt ->
       sq_validate db stmt;
       let t = Option.get (sq_table_of db tname) in
