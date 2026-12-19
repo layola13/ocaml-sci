@@ -1045,7 +1045,7 @@ let acl_categories : (string * string list) list =
       "pubsub|numpat"; "pubsub|numsub"; "punsubscribe"; "subscribe";
       "unsubscribe"]);
     ("admin",
-     ["acl|cat"; "acl|list"; "acl|users"; "bgsave"; "client|kill"; "client|list"; "client|pause";
+     ["acl|cat"; "acl|list"; "acl|log"; "acl|users"; "bgsave"; "client|kill"; "client|list"; "client|pause";
       "client|unblock"; "client|unpause"; "command"; "config|get";
       "config|help"; "config|set"; "dbsize"; "info"; "lastsave";
       "memory|doctor"; "memory|help"; "memory|malloc-stats";
@@ -1058,7 +1058,7 @@ let acl_categories : (string * string list) list =
       "scard"; "select"; "setbit"; "sismember"; "strlen"; "ttl";
       "type"; "zcard"; "zscore"]);
     ("slow",
-     ["acl|cat"; "acl|list"; "acl|users"; "bgsave"; "bitcount"; "bitop"; "client|kill";
+     ["acl|cat"; "acl|list"; "acl|log"; "acl|users"; "bgsave"; "bitcount"; "bitop"; "client|kill";
       "client|list"; "command"; "config|get"; "config|set"; "flushall";
       "flushdb"; "geosearch"; "hgetall"; "hkeys"; "hscan"; "hvals";
       "info"; "keys"; "lrange"; "memory|doctor"; "memory|malloc-stats";
@@ -1068,7 +1068,7 @@ let acl_categories : (string * string list) list =
       "zrange"; "zscan"; "zunion"]);
     ("blocking", ["brpoplpush"; "xread"; "xreadgroup"]);
     ("dangerous",
-     ["acl|cat"; "acl|list"; "acl|users"; "bgsave"; "client|kill"; "config|get"; "config|set";
+     ["acl|cat"; "acl|list"; "acl|log"; "acl|users"; "bgsave"; "client|kill"; "config|get"; "config|set";
       "flushall"; "flushdb"; "keys"; "slowlog|reset"; "sort"]);
     ("connection",
      ["auth"; "client|getname"; "client|help"; "client|id";
@@ -1306,6 +1306,81 @@ let acl_setuser name rules =
          | '(' -> u.au_selectors <- add_unique u.au_selectors r
          | _ -> ())) rules;
     Resp.Simple "OK"
+(* ACL LOG: security-event log, newest first, capped at Redis's
+   default acllog-max-len of 128 entries.  Identical events
+   (reason/context/object/username) aggregate into one entry whose
+   count increments and whose timestamp/client-info refresh, as in
+   Redis.  The event source wired up here is a failed AUTH against a
+   registered user that has password hashes: that now replies
+   WRONGPASS (Redis's exact message) and logs reason=auth,
+   object=AUTH.  AUTH for unregistered or nopass users keeps this
+   implementation's existing accept behaviour, so no event is
+   logged for those. *)
+type acl_log_entry = {
+  mutable ale_count : int;
+  ale_reason : string;
+  ale_context : string;
+  ale_object : string;
+  ale_username : string;
+  mutable ale_ts : float;
+  mutable ale_client_info : string;
+}
+let acl_log_entries : acl_log_entry list ref = ref []
+let acl_log_record ~reason ~context ~object_ ~username ~client_info =
+  let now = Unix.gettimeofday () in
+  let same e =
+    e.ale_reason = reason && e.ale_context = context
+    && e.ale_object = object_ && e.ale_username = username in
+  match List.find_opt same !acl_log_entries with
+  | Some e ->
+    e.ale_count <- e.ale_count + 1;
+    e.ale_ts <- now;
+    e.ale_client_info <- client_info;
+    acl_log_entries := e :: List.filter (fun x -> x != e) !acl_log_entries
+  | None ->
+    let e = { ale_count = 1; ale_reason = reason; ale_context = context;
+              ale_object = object_; ale_username = username;
+              ale_ts = now; ale_client_info = client_info } in
+    let entries = e :: !acl_log_entries in
+    acl_log_entries :=
+      (let rec take n = function
+         | [] -> [] | x :: r -> if n <= 0 then [] else x :: take (n - 1) r in
+       take 128 entries)
+let acl_auth_ok ~username ~password ~client_info =
+  match Hashtbl.find_opt acl_users username with
+  | Some u when u.au_password_hashes <> []
+                && not (List.mem (sha256_hex password)
+                          u.au_password_hashes) ->
+    acl_log_record ~reason:"auth" ~context:"toplevel" ~object_:"AUTH"
+      ~username ~client_info;
+    false
+  | _ -> true
+let acl_log args =
+  let bulk s = Resp.Bulk (Some s) in
+  let render count =
+    let now = Unix.gettimeofday () in
+    let rec take n = function
+      | [] -> [] | x :: r -> if n <= 0 then [] else x :: take (n - 1) r in
+    Resp.Array (Some (List.map (fun e ->
+      Resp.Array (Some [
+        bulk "count"; Resp.Int (Int64.of_int e.ale_count);
+        bulk "reason"; bulk e.ale_reason;
+        bulk "context"; bulk e.ale_context;
+        bulk "object"; bulk e.ale_object;
+        bulk "username"; bulk e.ale_username;
+        bulk "age-seconds";
+        bulk (Printf.sprintf "%.3f" (max 0. (now -. e.ale_ts)));
+        bulk "client-info"; bulk e.ale_client_info ]))
+      (take count !acl_log_entries))) in
+  match args with
+  | [] -> render 10
+  | [a] when String.lowercase_ascii a = "reset" ->
+    acl_log_entries := []; Resp.Simple "OK"
+  | [a] ->
+    (match int_of_string_opt a with
+     | Some n when n >= 0 -> render n
+     | _ -> Resp.Error "ERR syntax error")
+  | _ -> Resp.Error "ERR syntax error"
 let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k::_ -> ignore (expired k); purge_hexpiry k | _ -> ()); match List.map String.uppercase_ascii args, args with
  | "PING"::_, [_] -> Resp.Simple "PONG"
  | "PING"::_, [_; v] -> Resp.Bulk (Some v)
@@ -1834,8 +1909,16 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
  | "COMMAND"::_, _ -> Resp.Array (Some [])
  | "SELECT"::_, [_;n] -> (match int_of_string_opt n with Some i when i>=0 && i<16 -> global_db:=i; Resp.Simple "OK" | Some _ -> Resp.Error "ERR DB index is out of range" | None -> Resp.Error "ERR value is not an integer or out of range")
  | "SELECT"::_, _ -> Resp.Error "ERR wrong number of arguments for 'select' command"
- | "AUTH"::_, [_;_] -> global_user:="default"; Resp.Simple "OK"
- | "AUTH"::_, [_;u;_] -> global_user:=u; Resp.Simple "OK"
+ | "AUTH"::_, [_;pw] ->
+   if acl_auth_ok ~username:"default" ~password:pw
+        ~client_info:(Printf.sprintf "id=1 addr=127.0.0.1:0 laddr=127.0.0.1:6379 fd=0 name= age=0 idle=0 flags=N db=%d sub=0 psub=0 multi=-1 qbuf=0 qbuf-free=0 argv-mem=0 multi-mem=0 rbs=65536 rbp=0 obl=0 oll=0 omem=0 tot-mem=0 events=r cmd=auth user=%s redir=-1 resp=%d" !global_db !global_user !global_resp)
+   then (global_user:="default"; Resp.Simple "OK")
+   else Resp.Error "WRONGPASS invalid username-password pair or user is disabled."
+ | "AUTH"::_, [_;u;pw] ->
+   if acl_auth_ok ~username:u ~password:pw
+        ~client_info:(Printf.sprintf "id=1 addr=127.0.0.1:0 laddr=127.0.0.1:6379 fd=0 name= age=0 idle=0 flags=N db=%d sub=0 psub=0 multi=-1 qbuf=0 qbuf-free=0 argv-mem=0 multi-mem=0 rbs=65536 rbp=0 obl=0 oll=0 omem=0 tot-mem=0 events=r cmd=auth user=%s redir=-1 resp=%d" !global_db !global_user !global_resp)
+   then (global_user:=u; Resp.Simple "OK")
+   else Resp.Error "WRONGPASS invalid username-password pair or user is disabled."
  | "AUTH"::_, _ -> Resp.Error "ERR wrong number of arguments for 'auth' command"
  | "QUIT"::_, _ -> Resp.Simple "OK"
  | "RESET"::_, _ -> global_reply_off:=false; global_reply_skip_next:=false; Resp.Simple "RESET"
@@ -1947,6 +2030,7 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
  | "ACL"::"SETUSER"::_, _::_::name::rules -> acl_setuser name rules
  | "ACL"::"DELUSER"::_, _::_::names -> if List.mem "default" names then Resp.Error "ERR The 'default' user cannot be removed" else Resp.Int (Int64.of_int (List.fold_left (fun a n->if Hashtbl.mem acl_users n then (Hashtbl.remove acl_users n;a+1) else a) 0 names))
  | "ACL"::"LOAD"::_, [_;_] -> Resp.Error "ERR This Redis instance is not configured to use an ACL file. You may want to specify users via the ACL SETUSER command and then issue a CONFIG REWRITE (if you have a Redis configuration file) in order to store users in the Redis configuration."
+ | "ACL"::"LOG"::_, _::_::rest -> acl_log rest
  | "ACL"::"SAVE"::_, [_;_] -> Resp.Error "ERR This Redis instance is not configured to use an ACL file. You may want to specify users via the ACL SETUSER command and then issue a CONFIG REWRITE (if you have a Redis configuration file) in order to store users in the Redis configuration."
  | "ACL"::_, _ -> Resp.Error "ERR syntax error"
  | "SLOWLOG"::_, _ -> Resp.Array (Some [])
@@ -3484,7 +3568,7 @@ let rec exec_conn_inner c args=
  |_ when c.in_multi -> c.queue<-args::c.queue;Resp.Simple "QUEUED"
  |cmd::_ when (c.pc.pc_subs<>[]||c.pc.pc_psubs<>[]) && not (List.mem cmd ["SUBSCRIBE";"PSUBSCRIBE";"UNSUBSCRIBE";"PUNSUBSCRIBE";"PING";"QUIT";"RESET";"CLIENT"]) -> Resp.Error "ERR subscribed mode: command not allowed"
  |"SELECT"::_ -> (if not c.in_exec then c.caching_next<-None);(match args with [_;n] -> (match int_of_string_opt n with Some i when i>=0 && i<16 -> c.db<-i; Resp.Simple "OK" | Some _ -> Resp.Error "ERR DB index is out of range" | None -> Resp.Error "ERR value is not an integer or out of range") | _ -> Resp.Error "ERR wrong number of arguments for 'select' command")
- |"AUTH"::_ -> (if not c.in_exec then c.caching_next<-None);(match args with [_;_] -> c.user<-"default"; Resp.Simple "OK" | [_;u;_] -> c.user<-u; Resp.Simple "OK" | _ -> Resp.Error "ERR wrong number of arguments for 'auth' command")
+ |"AUTH"::_ -> (if not c.in_exec then c.caching_next<-None);(match args with [_;pw] -> if acl_auth_ok ~username:"default" ~password:pw ~client_info:(Printf.sprintf "id=%d addr=%s laddr=%s fd=%d name= age=%d idle=%d flags=N db=%d sub=0 psub=0 multi=-1 qbuf=0 qbuf-free=0 argv-mem=0 multi-mem=0 rbs=65536 rbp=0 obl=0 oll=0 omem=0 tot-mem=0 events=r cmd=auth user=%s redir=-1 resp=%d" c.pc.pc_id c.addr c.laddr c.fd (int_of_float (now -. c.created)) idle c.db c.user c.resp) then (c.user<-"default"; Resp.Simple "OK") else Resp.Error "WRONGPASS invalid username-password pair or user is disabled." | [_;u;pw] -> if acl_auth_ok ~username:u ~password:pw ~client_info:(Printf.sprintf "id=%d addr=%s laddr=%s fd=%d name= age=%d idle=%d flags=N db=%d sub=0 psub=0 multi=-1 qbuf=0 qbuf-free=0 argv-mem=0 multi-mem=0 rbs=65536 rbp=0 obl=0 oll=0 omem=0 tot-mem=0 events=r cmd=auth user=%s redir=-1 resp=%d" c.pc.pc_id c.addr c.laddr c.fd (int_of_float (now -. c.created)) idle c.db c.user c.resp) then (c.user<-u; Resp.Simple "OK") else Resp.Error "WRONGPASS invalid username-password pair or user is disabled." | _ -> Resp.Error "ERR wrong number of arguments for 'auth' command")
  |"HELLO"::_ -> (if not c.in_exec then c.caching_next<-None);(match args with _::v::_ when v="2"||v="3" -> c.resp<-int_of_string v; Resp.Array (Some [Resp.Bulk (Some "server");Resp.Bulk (Some "redis");Resp.Bulk (Some "version");Resp.Bulk (Some "7.0.0");Resp.Bulk (Some "proto");Resp.Int (Int64.of_string v);Resp.Bulk (Some "id");Resp.Int (Int64.of_int c.pc.pc_id);Resp.Bulk (Some "mode");Resp.Bulk (Some "standalone");Resp.Bulk (Some "role");Resp.Bulk (Some "master");Resp.Bulk (Some "modules");Resp.Array (Some [])]) | _ -> Resp.Error "ERR unsupported protocol version")
  |"CLIENT"::"SETNAME"::_ -> (match args with [_;_;n] when valid_client_name n -> c.cname<-Some n;Resp.Simple "OK" | _ -> Resp.Error "ERR syntax error")
  |"CLIENT"::"HELP"::_ -> (match args with [_;_] -> (match exec ["CLIENT";"HELP"] with r->r) | _ -> Resp.Error "ERR syntax error")

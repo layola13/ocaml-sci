@@ -2009,4 +2009,86 @@ check "acl-save-real"
    && Store.exec ["acl"; "save"] = Store.exec ["ACL"; "SAVE"]
    && Store.exec ["ACL"; "SAVE"; "extra"] = Resp.Error "ERR syntax error"
    && Store.exec ["ACL"; "LIST"] = before);
+check "acl-log-real"
+  (let field e k =
+     match e with
+     | Resp.Array (Some xs) ->
+       let rec go = function
+         | Resp.Bulk (Some a) :: v :: _ when a = k -> Some v
+         | _ :: _ :: r -> go r
+         | _ -> None in
+       go xs
+     | _ -> None in
+   let entries = function
+     | Resp.Array (Some xs) -> xs | _ -> [] in
+   (* RESET clears, empty log renders as empty array *)
+   Store.exec ["ACL"; "LOG"; "RESET"] = Resp.Simple "OK"
+   && Store.exec ["ACL"; "LOG"] = Resp.Array (Some [])
+   (* a registered user with a password: wrong AUTH is WRONGPASS and
+      logs one aggregated auth event; right AUTH still works *)
+   && Store.exec ["ACL"; "SETUSER"; "loguser"; "on"; ">hunter2";
+                  "allkeys"; "allcommands"] = Resp.Simple "OK"
+   && Store.exec ["AUTH"; "loguser"; "wrong"]
+      = Resp.Error
+          "WRONGPASS invalid username-password pair or user is disabled."
+   && Store.exec ["AUTH"; "loguser"; "alsowrong"]
+      = Resp.Error
+          "WRONGPASS invalid username-password pair or user is disabled."
+   && (match entries (Store.exec ["ACL"; "LOG"]) with
+       | [e] ->
+         field e "count" = Some (Resp.Int 2L)
+         && field e "reason" = Some (Resp.Bulk (Some "auth"))
+         && field e "context" = Some (Resp.Bulk (Some "toplevel"))
+         && field e "object" = Some (Resp.Bulk (Some "AUTH"))
+         && field e "username" = Some (Resp.Bulk (Some "loguser"))
+         && (match field e "age-seconds" with
+             | Some (Resp.Bulk (Some a)) ->
+               (match float_of_string_opt a with
+                | Some f -> f >= 0. && f < 60. | None -> false)
+             | _ -> false)
+         && (match field e "client-info" with
+             | Some (Resp.Bulk (Some ci)) ->
+               String.length ci > 10
+               && (let rec has i =
+                     i + 8 <= String.length ci
+                     && (String.sub ci i 8 = "cmd=auth" || has (i + 1)) in
+                   has 0)
+             | _ -> false)
+       | _ -> false)
+   (* count argument limits entries; 0 yields empty; bad args syntax *)
+   && Store.exec ["ACL"; "LOG"; "0"] = Resp.Array (Some [])
+   && List.length (entries (Store.exec ["ACL"; "LOG"; "1"])) = 1
+   && List.length (entries (Store.exec ["acl"; "log"; "5"])) = 1
+   && Store.exec ["ACL"; "LOG"; "bogus"] = Resp.Error "ERR syntax error"
+   && Store.exec ["ACL"; "LOG"; "-1"] = Resp.Error "ERR syntax error"
+   && Store.exec ["ACL"; "LOG"; "1"; "extra"]
+      = Resp.Error "ERR syntax error"
+   (* correct password authenticates and adds no log entry *)
+   && Store.exec ["AUTH"; "loguser"; "hunter2"] = Resp.Simple "OK"
+   && Store.exec ["ACL"; "WHOAMI"] = Resp.Bulk (Some "loguser")
+   && List.length (entries (Store.exec ["ACL"; "LOG"])) = 1
+   && Store.exec ["AUTH"; "secret"] = Resp.Simple "OK"
+   (* conn path: failed AUTH on a connection logs too, aggregating
+      into the same entry *)
+   && (let c = Store.make_conn () in
+       Store.exec_conn c ["AUTH"; "loguser"; "nope"]
+       = Resp.Error
+           "WRONGPASS invalid username-password pair or user is disabled."
+       && Store.exec_conn c ["AUTH"; "loguser"; "hunter2"]
+          = Resp.Simple "OK")
+   && (match entries (Store.exec ["ACL"; "LOG"]) with
+       | [e] -> field e "count" = Some (Resp.Int 3L)
+       | _ -> false)
+   (* acl|log category membership: @admin/@slow/@dangerous *)
+   && (let members cat = match Store.exec ["ACL"; "CAT"; cat] with
+         | Resp.Array (Some xs) ->
+           List.map (function Resp.Bulk (Some x) -> x | _ -> "?") xs
+         | _ -> [] in
+       List.mem "acl|log" (members "admin")
+       && List.mem "acl|log" (members "slow")
+       && List.mem "acl|log" (members "dangerous"))
+   (* RESET (case-insensitive) clears; clean up the test user *)
+   && Store.exec ["acl"; "log"; "reset"] = Resp.Simple "OK"
+   && Store.exec ["ACL"; "LOG"] = Resp.Array (Some [])
+   && Store.exec ["ACL"; "DELUSER"; "loguser"] = Resp.Int 1L);
 print_endline "redis tests OK"
