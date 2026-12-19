@@ -791,77 +791,6 @@ let first_non_ws ln =
   done;
   if !j < m then txt.[!j] else '\000'
 
-(* unit 108: [starts_word (Util.trim txt) word] without the trim
-   allocation; [word] is "[MACRO]".  Boundary rule transcribed
-   from starts_word: after the word, end-of-text, a space/tab,
-   or an all-whitespace rest. *)
-let bracket_starts_word ln word =
-  let txt = ln.src in
-  let n = ln.off + ln.len and m = String.length word in
-  let j = ref ln.off in
-  while
-    !j < n
-    && (match String.unsafe_get txt !j with
-        | ' ' | '\012' | '\n' | '\r' | '\t' -> true
-        | _ -> false)
-  do
-    incr j
-  done;
-  if !j >= n || String.unsafe_get txt !j <> '[' || n - !j < m then false
-  else begin
-    let rec eq k =
-      k >= m
-      || (String.unsafe_get txt (!j + k) = String.unsafe_get word k
-          && eq (k + 1))
-    in
-    if not (eq 1) then false
-    else if !j + m >= n then true
-    else begin
-      let c = String.unsafe_get txt (!j + m) in
-      if c = ' ' || c = '\t' then true
-      else begin
-        let rec rest_ws k =
-          k >= n
-          || (match String.unsafe_get txt k with
-              | ' ' | '\012' | '\n' | '\r' | '\t' -> rest_ws (k + 1)
-              | _ -> false)
-        in
-        rest_ws (!j + m)
-      end
-    end
-  end
-
-(* unit 108: [Util.trim txt = word] without the trim allocation *)
-let trimmed_eq ln word =
-  let txt = ln.src in
-  let n = ln.off + ln.len and m = String.length word in
-  let j = ref ln.off in
-  while
-    !j < n
-    && (match String.unsafe_get txt !j with
-        | ' ' | '\012' | '\n' | '\r' | '\t' -> true
-        | _ -> false)
-  do
-    incr j
-  done;
-  if n - !j < m then false
-  else begin
-    let rec eq k =
-      k >= m
-      || (String.unsafe_get txt (!j + k) = String.unsafe_get word k
-          && eq (k + 1))
-    in
-    eq 0
-    &&
-    let rec rest_ws k =
-      k >= n
-      || (match String.unsafe_get txt k with
-          | ' ' | '\012' | '\n' | '\r' | '\t' -> rest_ws (k + 1)
-          | _ -> false)
-    in
-    rest_ws (!j + m)
-  end
-
 (* unit 108: parse a [MACRO] opener line directly by spans.
    Equivalent to the old trim / sub / comma-to-space Buffer /
    split_ws / strip_macro_param pipeline: tokens are split on
@@ -941,17 +870,63 @@ let parse_macro_opener ln =
     Some (String.sub txt i (j - i), params j [])
   end
 
-(* unit 117: '['-led test with first-byte fast path (most lines
-   start non-ws); equivalent to first_non_ws ln = '[' *)
-let bracket_led ln =
-  if ln.len = 0 then false
+(* unit 125: fused bracket-line classification for
+   collect_macros (was bracket_led + bracket_starts_word /
+   trimmed_eq, each rescanning leading ws): 1 = [MACRO] opener
+   (starts_word boundary: end, space/tab, or all-ws rest),
+   2 = [END_MACRO] (trimmed_eq: all-ws rest), 0 = other.
+   First-byte fast path: most lines start non-ws non-'['. *)
+let bracket_kind ln =
+  if ln.len = 0 then 0
   else begin
-    let c = String.unsafe_get ln.src ln.off in
-    if c = '[' then true
-    else if c = ' ' || c = '\012' || c = '\n' || c = '\r'
-            || c = '\t'
-    then first_non_ws ln = '['
-    else false
+    let txt = ln.src in
+    let n = ln.off + ln.len in
+    let c0 = String.unsafe_get txt ln.off in
+    let j =
+      if c0 = '[' then ln.off
+      else if c0 = ' ' || c0 = '\012' || c0 = '\n' || c0 = '\r'
+              || c0 = '\t'
+      then begin
+        let rec skip j =
+          if j < n
+             && (match String.unsafe_get txt j with
+                 | ' ' | '\012' | '\n' | '\r' | '\t' -> true
+                 | _ -> false)
+          then skip (j + 1)
+          else j
+        in
+        skip ln.off
+      end
+      else -1
+    in
+    if j < 0 || j >= n || String.unsafe_get txt j <> '[' then 0
+    else begin
+      let rec eq word m k =
+        k >= m
+        || (String.unsafe_get txt (j + k)
+            = String.unsafe_get word k
+            && eq word m (k + 1))
+      in
+      let rec rest_ws k =
+        k >= n
+        || (match String.unsafe_get txt k with
+            | ' ' | '\012' | '\n' | '\r' | '\t' -> rest_ws (k + 1)
+            | _ -> false)
+      in
+      if j + 1 < n && String.unsafe_get txt (j + 1) = 'M' then
+        if n - j >= 7 && eq "[MACRO]" 7 1
+           && (j + 7 >= n
+               || (let c = String.unsafe_get txt (j + 7) in
+                   c = ' ' || c = '\t' || rest_ws (j + 7)))
+        then 1
+        else 0
+      else if j + 1 < n && String.unsafe_get txt (j + 1) = 'E' then
+        if n - j >= 11 && eq "[END_MACRO]" 11 1
+           && rest_ws (j + 11)
+        then 2
+        else 0
+      else 0
+    end
   end
 
 let collect_macros ctx lines =
@@ -960,9 +935,7 @@ let collect_macros ctx lines =
   (* unit 123: no actual [MACRO] opener -> identity (was:
      bracket-led pre-scan, then cons+rev walk of the whole
      file even when no opener exists) *)
-  if not (List.exists
-            (fun ln -> bracket_led ln
-                       && bracket_starts_word ln "[MACRO]") lines) then
+  if not (List.exists (fun ln -> bracket_kind ln = 1) lines) then
     lines
   else begin
   (* unit 124: array in-place compaction (was cons + rev, two
@@ -977,7 +950,7 @@ let collect_macros ctx lines =
   let i = ref 0 in
   while !i < n do
     let ln = arr.(!i) in
-    if bracket_led ln && bracket_starts_word ln "[MACRO]" then begin
+    if bracket_kind ln = 1 then begin
       if prof_on then incr cnt_cm_macros;
       match parse_macro_opener ln with
       | None ->
@@ -992,10 +965,10 @@ let collect_macros ctx lines =
                 ~lineno:ln.lineno
                 ~msg:"unterminated [MACRO] (missing [END_MACRO])" ();
             let bl = arr.(!j) in
-            if bracket_led bl && trimmed_eq bl "[END_MACRO]" then
+            let bk = bracket_kind bl in
+            if bk = 2 then
               closed := true
-            else if bracket_led bl
-                    && bracket_starts_word bl "[MACRO]" then
+            else if bk = 1 then
               trap_at Trap.Forbidden_syntax ~file:bl.file
                 ~lineno:bl.lineno
                 ~msg:"nested [MACRO] definition" ()
