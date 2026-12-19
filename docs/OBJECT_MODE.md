@@ -138,3 +138,29 @@ fallback_unit_rate（单元口径）与 fallback_byte_rate（.s
 fork 池子进程经 pipe 回传 outcome，子进程无回传计 internal。
 --runtime --emit-obj 入口硬拒（exit 2），do_build_asm_one
 内亦断言 object-only。
+
+## IR 直出 .o（双轨，2026-12-19）
+
+`--object --emit-obj` 现优先走 IR 直出：`emit_asm` 的用户函数
+发射（emit_function 及 load/store/op/call 等辅助器）同时挂
+文本与结构化两个 sink；`--emit-obj` 时 sink 收集
+`Obj_parse.item` 流，直接喂 `Obj_encode.encode_classified`
+写 ELF，**不生成 .s 文本、不经 Obj_parse 行解析**。Whole/
+Runtime 与不带 `--emit-obj` 的 `--object` 仍走历史文本路，
+输出逐字节不变（examples 三例已实测）。
+
+- 触及 IR 子集之外的形抛 `Ir_fallback`，或编码器拒绝时整单元
+  回退：先经 `encode_string_classified`（.s 文本→编码器），
+  仍失败才走外部 `as`（且不写缓存），与此前三级回退一致；
+  批量汇总的 fallback 计数/拒绝桶口径不变。
+- 编码器/ELF/重定位逻辑与文本路共用（路线 b 的中间 ADT 已是
+  `Obj_parse.item`），差分仅分支放松：直出恒用 rel32，
+  `as` 可能收成 rel8，语义（助记符/操作数/重定位集合）须一致；
+  逐字节一致不作验收。
+- 运行时单元仍永久走 `as`（muse 裁定 66463）：`--runtime
+  --emit-obj` 入口硬拒不变；`--link=dynamic` 与 `--emit-obj`
+  组合亦硬拒。
+- `test/obj_encode_test.ml` 继续覆盖文本解析路；IR 路由
+  examples 三例的链接运行、确定性（重复构建字节一致）与
+  文本逐字节对照验收。后续逐形扩充时优先补 IR sink 覆盖，
+  文本解析路在覆盖率达标后退役。

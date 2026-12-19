@@ -87,6 +87,11 @@ let reg_table : (string, reg) Hashtbl.t =
 
 let find_reg s = Hashtbl.find_opt reg_table s
 
+let find_reg_or_fail s =
+  match Hashtbl.find_opt reg_table s with
+  | Some r -> r
+  | None -> invalid_arg ("Obj_parse: unknown register " ^ s)
+
 (* ADT scratch: interned operand values.  Reg operands and small
    immediates repeat millions of times in a corpus unit; sharing
    the immutable variant box removes one allocation per operand
@@ -107,6 +112,11 @@ let imm_cache =
 let imm_operand v =
   if v >= -256L && v <= 256L then imm_cache.(Int64.to_int v + 256)
   else Imm v
+
+let reg_operand s =
+  match Hashtbl.find_opt reg_operand_table s with
+  | Some op -> op
+  | None -> invalid_arg ("Obj_parse.reg_operand: " ^ s)
 
 (* ---- small string helpers (allocation-light) ---- *)
 

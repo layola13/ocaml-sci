@@ -277,7 +277,15 @@ let do_build_asm_one ?contents ?root_lines opts flags path =
     | (false, true) -> Emit_asm.Runtime
     | (false, false) -> Emit_asm.Whole
   in
-  let src = Emit_asm.emit_asm ~link ~mode m in
+  (* IR-direct: --object --emit-obj collects Obj_encode items in
+     emit_asm and returns finished .o bytes directly; any shape it
+     cannot encode falls back to the text route below (src = .s). *)
+  let (src, ir_bytes) =
+    if emit_obj flags && mode = Emit_asm.Object then
+      Emit_asm.emit_asm_result ~link ~mode ~ir_direct:true m
+    else
+      (Emit_asm.emit_asm ~link ~mode m, None)
+  in
   (* Direct .o U1 (docs/OBJECT_MODE.md): SA_OBJ_STATS=1 parses the
      object-mode .s into the Obj_parse ADT and reports shape
      coverage / whole-unit fallback on stderr.  Observation only:
@@ -314,6 +322,11 @@ let do_build_asm_one ?contents ?root_lines opts flags path =
           "error: --emit-obj requires --object (runtime units use as)\n%!";
         exit 2
       end;
+      (match ir_bytes with
+       | Some bytes ->
+           write_file out bytes;
+           (0, true, String.length bytes, 0, None)
+       | None ->
       match Obj_encode.encode_string_classified src with
       | Ok bytes ->
           write_file out bytes;
@@ -323,7 +336,7 @@ let do_build_asm_one ?contents ?root_lines opts flags path =
           let bytes =
             try (Unix.stat out).Unix.st_size with _ -> 0
           in
-          (code, false, bytes, 1, Some rj.Obj_encode.rj_bucket)
+          (code, false, bytes, 1, Some rj.Obj_encode.rj_bucket))
     end else begin
       write_file out src;
       (0, true, String.length src, 0, None)
@@ -336,7 +349,8 @@ let do_build_asm_one ?contents ?root_lines opts flags path =
       (tt1 -. tt0) (tt2 -. tt1) (tt3 -. tt2) (tt4 -. tt3) (tt4 -. tt0)
       (Array.length m.Syntax.insts) (List.length m.Syntax.sigs)
       out_bytes fallback;
-  (code, cacheable, reject_bucket, String.length src)
+  (code, cacheable, reject_bucket,
+   if String.length src > 0 then String.length src else out_bytes)
 
 (* Batch build-asm: multiple .sa units, fork pool (--jobs N,
    default 1 = serial in-process), optional content cache
