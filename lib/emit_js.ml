@@ -2972,7 +2972,7 @@ function __fs_entry(h) {
 }
 const __fs_metas = new Map();
 const __fs_entries = new Map();
-let __fs_next = 1000000;
+let __fs_next = 4000000; /* sequential opaque handles above fd+1000000 (bear 3c07d5b) */
 function __fs_need() {
   const fs = __node_fs();
   if (!fs) throw new Error("sa-js: sa_fs_* needs node fs");
@@ -3032,7 +3032,7 @@ function __fs_file_open(ptr, len, flags) {
   try {
     const path = __fs_path(ptr, len);
     const fd = fs.openSync(path, fl, 0o666);
-    const h = __fs_next++;
+    const h = 1000000 + fd; /* bear ASM/interp: fs handle = fd + 1000000 */
     __fs_files.set(h, { fd: fd, path: path, pos: 0, append: append });
     return h;
   } catch (e) { return __fs_err(e); }
@@ -12838,7 +12838,7 @@ function __entry_for_fd(fd) {
   return found;
 }
 function __alloc_fd_entry(fd, src) {
-  const h = __fs_next++;
+  const h = 1000000 + fd; /* bear interp fs_alloc_file: handle = fd + 1000000 */
   const e = { fd: fd, path: "", pos: 0, append: false };
   const link = function (holder) {
     Object.defineProperty(e, "pos", {
@@ -12975,6 +12975,9 @@ function __fd_raw_common(h, out, remove) {
 function __fd_close_raw(fdnum) {
   fdnum = __truncn(__num(fdnum));
   if (fdnum < 0) return 1;
+  /* bear interp: raw close invalidates the fd-derived handle */
+  __fs_files.delete(1000000 + fdnum);
+  for (const [k, e] of __fs_files) if (e.fd === fdnum) __fs_files.delete(k);
   if (__proc_synth.has(fdnum)) {
     const rec = __proc_synth.get(fdnum);
     const st = rec.st;

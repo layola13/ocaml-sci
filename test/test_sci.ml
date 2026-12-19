@@ -7599,9 +7599,11 @@ L_ENTRY:
     evbuf = alloc 32
     np = 0 as ptr
     h = call @sa_fs_file_open(&P, 21, 15)
-    c = call @chk(h, 1000000)
+    c0 = sgt h, 1000000
+    c = call @chk(c0, 1)
     cnt = add cnt, c
     !c
+    !c0
     st = call @sa_fs_file_write(h, &DATA, 5)
     c = call @chk(st, 0)
     cnt = add cnt, c
@@ -7635,9 +7637,11 @@ L_ENTRY:
     cnt = add cnt, c
     !c
     nh = load slot+0 as u64
-    c = call @chk(nh, 1000001)
+    c0 = sgt nh, 1000000
+    c = call @chk(c0, 1)
     cnt = add cnt, c
     !c
+    !c0
     st = call @sa_fs_file_read(nh, &buf, 5)
     c = call @chk(st, 0)
     cnt = add cnt, c
@@ -7746,9 +7750,11 @@ L_ENTRY:
     cnt = add cnt, c
     !c
     fh = load slot+0 as u64
-    c = call @chk(fh, 1000002)
+    c0 = sgt fh, 1000000
+    c = call @chk(c0, 1)
     cnt = add cnt, c
     !c
+    !c0
     st = call @sa_fs_file_seek(h, 0, 0)
     c = call @chk(st, 0)
     cnt = add cnt, c
@@ -7797,9 +7803,11 @@ L_ENTRY:
     cnt = add cnt, c
     !c
     dh = load slot+0 as u64
-    c = call @chk(dh, 1000003)
+    c0 = sgt dh, 1000000
+    c = call @chk(c0, 1)
     cnt = add cnt, c
     !c
+    !c0
     st = call @sa_std_fd_is_terminal(dh, &slot2)
     c = call @chk(st, 0)
     cnt = add cnt, c
@@ -10892,7 +10900,7 @@ L_ENTRY:
     cnt = add cnt, c
     !c
     v = load ah+0 as i64
-    c = call @chk(v, 1000000)
+    c = call @chk(v, 4000000)
     cnt = add cnt, c
     !c
     hv0 = load ah+0 as i64
@@ -10909,7 +10917,7 @@ L_ENTRY:
     cnt = add cnt, c
     !c
     v = load ah+0 as i64
-    c = call @chk(v, 1000001)
+    c = call @chk(v, 4000001)
     cnt = add cnt, c
     !c
     v = call @sa_std_net_to_socket_addr_first(&np, 3, 80, &ah)
@@ -10921,7 +10929,7 @@ L_ENTRY:
     cnt = add cnt, c
     !c
     v = load ah+0 as i64
-    c = call @chk(v, 1000002)
+    c = call @chk(v, 4000002)
     cnt = add cnt, c
     !c
     v = call @sa_std_net_to_socket_addr_list(&H7, 13, 80, &ah)
@@ -10933,7 +10941,7 @@ L_ENTRY:
     cnt = add cnt, c
     !c
     v = load ah+0 as i64
-    c = call @chk(v, 1000003)
+    c = call @chk(v, 4000003)
     cnt = add cnt, c
     !c
     hv1 = load ah+0 as i64
@@ -11096,7 +11104,7 @@ L_ENTRY:
     cnt = add cnt, c
     !c
     v = load ah+0 as i64
-    c = call @chk(v, 1000004)
+    c = call @chk(v, 4000004)
     cnt = add cnt, c
     !c
     hv2 = load ah+0 as i64
@@ -11183,7 +11191,7 @@ L_ENTRY:
     cnt = add cnt, c
     !c
     v = load ah+0 as i64
-    c = call @chk(v, 1000005)
+    c = call @chk(v, 4000005)
     cnt = add cnt, c
     !c
     hv3 = load ah+0 as i64
@@ -11269,7 +11277,7 @@ L_ENTRY:
     cnt = add cnt, c
     !c
     v = load ah+0 as i64
-    c = call @chk(v, 1000006)
+    c = call @chk(v, 4000006)
     cnt = add cnt, c
     !c
     hv4 = load ah+0 as i64
@@ -11286,7 +11294,7 @@ L_ENTRY:
     cnt = add cnt, c
     !c
     v = load ah+0 as i64
-    c = call @chk(v, 1000007)
+    c = call @chk(v, 4000007)
     cnt = add cnt, c
     !c
     hv5 = load ah+0 as i64
@@ -11367,7 +11375,7 @@ L_ENTRY:
     cnt = add cnt, c
     !c
     v = load ah+0 as i64
-    c = call @chk(v, 1000008)
+    c = call @chk(v, 4000008)
     cnt = add cnt, c
     !c
     hv6 = load ah+0 as i64
@@ -11392,7 +11400,7 @@ L_ENTRY:
     cnt = add cnt, c
     !c
     v = load ah+0 as i64
-    c = call @chk(v, 1000009)
+    c = call @chk(v, 4000009)
     cnt = add cnt, c
     !c
     hv7 = load ah+0 as i64
@@ -11844,7 +11852,7 @@ L_ENTRY:
     cnt = add cnt, c
     !c
     v = load ah+0 as i64
-    c = call @chk(v, 1000000)
+    c = call @chk(v, 4000000)
     cnt = add cnt, c
     !c
     h0 = load ah+0 as i64
@@ -11897,7 +11905,7 @@ L_ENTRY:
     cnt = add cnt, c
     !c
     v = load ah+0 as i64
-    c = call @chk(v, 1000001)
+    c = call @chk(v, 4000001)
     cnt = add cnt, c
     !c
     h1 = load ah+0 as i64
@@ -11940,7 +11948,7 @@ L_ENTRY:
     cnt = add cnt, c
     !c
     v = load ah+0 as i64
-    c = call @chk(v, 1000002)
+    c = call @chk(v, 4000002)
     cnt = add cnt, c
     !c
     h2 = load ah+0 as i64
@@ -11973,7 +11981,7 @@ L_ENTRY:
     cnt = add cnt, c
     !c
     v = load ah+0 as i64
-    c = call @chk(v, 1000003)
+    c = call @chk(v, 4000003)
     cnt = add cnt, c
     !c
     h3 = load ah+0 as i64
@@ -12006,7 +12014,7 @@ L_ENTRY:
     cnt = add cnt, c
     !c
     v = load ah+0 as i64
-    c = call @chk(v, 1000004)
+    c = call @chk(v, 4000004)
     cnt = add cnt, c
     !c
     h4 = load ah+0 as i64
@@ -12023,7 +12031,7 @@ L_ENTRY:
     cnt = add cnt, c
     !c
     v = load ah+0 as i64
-    c = call @chk(v, 1000005)
+    c = call @chk(v, 4000005)
     cnt = add cnt, c
     !c
     h5 = load ah+0 as i64
@@ -12058,7 +12066,7 @@ L_ENTRY:
     cnt = add cnt, c
     !c
     v = load ah+0 as i64
-    c = call @chk(v, 1000006)
+    c = call @chk(v, 4000006)
     cnt = add cnt, c
     !c
     h6 = load ah+0 as i64
@@ -12075,7 +12083,7 @@ L_ENTRY:
     cnt = add cnt, c
     !c
     v = load ah+0 as i64
-    c = call @chk(v, 1000007)
+    c = call @chk(v, 4000007)
     cnt = add cnt, c
     !c
     h7 = load ah+0 as i64
@@ -12102,7 +12110,7 @@ L_ENTRY:
     cnt = add cnt, c
     !c
     v = load ah+0 as i64
-    c = call @chk(v, 1000008)
+    c = call @chk(v, 4000008)
     cnt = add cnt, c
     !c
     h8 = load ah+0 as i64
@@ -12119,7 +12127,7 @@ L_ENTRY:
     cnt = add cnt, c
     !c
     v = load ah+0 as i64
-    c = call @chk(v, 1000009)
+    c = call @chk(v, 4000009)
     cnt = add cnt, c
     !c
     h9 = load ah+0 as i64
@@ -12446,7 +12454,7 @@ L_ENTRY:
     cnt = add cnt, c
     !c
     v = load ah+0 as i64
-    c = call @chk(v, 1000000)
+    c = call @chk(v, 4000000)
     cnt = add cnt, c
     !c
     lst1 = load ah+0 as i64
@@ -12460,7 +12468,7 @@ L_ENTRY:
     cnt = add cnt, c
     !c
     v = load ah+0 as i64
-    c = call @chk(v, 1000001)
+    c = call @chk(v, 4000001)
     cnt = add cnt, c
     !c
     la1 = load ah+0 as i64
@@ -12527,7 +12535,7 @@ L_ENTRY:
     cnt = add cnt, c
     !c
     v = load ah+0 as i64
-    c = call @chk(v, 1000002)
+    c = call @chk(v, 4000002)
     cnt = add cnt, c
     !c
     lst2 = load ah+0 as i64
@@ -12541,7 +12549,7 @@ L_ENTRY:
     cnt = add cnt, c
     !c
     v = load ah+0 as i64
-    c = call @chk(v, 1000003)
+    c = call @chk(v, 4000003)
     cnt = add cnt, c
     !c
     cli = load ah+0 as i64
@@ -12550,12 +12558,12 @@ L_ENTRY:
     cnt = add cnt, c
     !c
     v = load ah+0 as i64
-    c = call @chk(v, 1000004)
+    c = call @chk(v, 4000004)
     cnt = add cnt, c
     !c
     acc = load ah+0 as i64
     v = load ah2+0 as i64
-    c = call @chk(v, 1000005)
+    c = call @chk(v, 4000005)
     cnt = add cnt, c
     !c
     pa1 = load ah2+0 as i64
@@ -12586,7 +12594,7 @@ L_ENTRY:
     cnt = add cnt, c
     !c
     v = load ah+0 as i64
-    c = call @chk(v, 1000006)
+    c = call @chk(v, 4000006)
     cnt = add cnt, c
     !c
     pa2 = load ah+0 as i64
@@ -12616,7 +12624,7 @@ L_ENTRY:
     cnt = add cnt, c
     !c
     v = load ah+0 as i64
-    c = call @chk(v, 1000007)
+    c = call @chk(v, 4000007)
     cnt = add cnt, c
     !c
     la2 = load ah+0 as i64
@@ -12642,7 +12650,7 @@ L_ENTRY:
     cnt = add cnt, c
     !c
     v = load ah+0 as i64
-    c = call @chk(v, 1000008)
+    c = call @chk(v, 4000008)
     cnt = add cnt, c
     !c
     la3 = load ah+0 as i64
@@ -12665,7 +12673,7 @@ L_ENTRY:
     cnt = add cnt, c
     !c
     v = load ah+0 as i64
-    c = call @chk(v, 1000009)
+    c = call @chk(v, 4000009)
     cnt = add cnt, c
     !c
     cli2 = load ah+0 as i64
@@ -13543,7 +13551,7 @@ L_ENTRY:
     !c
     lst = load t+8 as i64
     v = load t+8 as i64
-    c = call @chk(v, 1000000)
+    c = call @chk(v, 4000000)
     cnt = add cnt, c
     !c
     !t
@@ -13554,7 +13562,7 @@ L_ENTRY:
     !c
     la = load t+8 as i64
     v = load t+8 as i64
-    c = call @chk(v, 1000001)
+    c = call @chk(v, 4000001)
     cnt = add cnt, c
     !c
     !t
@@ -13588,7 +13596,7 @@ L_ENTRY:
     !c
     cli = load t+8 as i64
     v = load t+8 as i64
-    c = call @chk(v, 1000002)
+    c = call @chk(v, 4000002)
     cnt = add cnt, c
     !c
     !t
@@ -13599,12 +13607,12 @@ L_ENTRY:
     !c
     acc = load t+8 as i64
     v = load t+8 as i64
-    c = call @chk(v, 1000003)
+    c = call @chk(v, 4000003)
     cnt = add cnt, c
     !c
     !t
     v = call @sa_net_tcp_stream_peer_addr(cli)
-    c = call @chk(v, 1000004)
+    c = call @chk(v, 4000004)
     cnt = add cnt, c
     !c
     v = call @sa_net_addr_port(1000004)
@@ -13626,7 +13634,7 @@ L_ENTRY:
     !c
     !t
     v = call @sa_net_tcp_stream_peer_addr(acc)
-    c = call @chk(v, 1000005)
+    c = call @chk(v, 4000005)
     cnt = add cnt, c
     !c
     v = call @sa_net_addr_port(1000005)
@@ -13994,7 +14002,7 @@ L_ENTRY:
     !c
     lst2 = load t+8 as i64
     v = load t+8 as i64
-    c = call @chk(v, 1000006)
+    c = call @chk(v, 4000006)
     cnt = add cnt, c
     !c
     !t
@@ -14005,7 +14013,7 @@ L_ENTRY:
     !c
     la2 = load t+8 as i64
     v = load t+8 as i64
-    c = call @chk(v, 1000007)
+    c = call @chk(v, 4000007)
     cnt = add cnt, c
     !c
     !t
@@ -14069,7 +14077,7 @@ L_ENTRY:
     !c
     lst3 = load t+8 as i64
     v = load t+8 as i64
-    c = call @chk(v, 1000008)
+    c = call @chk(v, 4000008)
     cnt = add cnt, c
     !c
     !t
@@ -14080,7 +14088,7 @@ L_ENTRY:
     !c
     la3 = load t+8 as i64
     v = load t+8 as i64
-    c = call @chk(v, 1000009)
+    c = call @chk(v, 4000009)
     cnt = add cnt, c
     !c
     !t
@@ -20561,7 +20569,7 @@ L_ENTRY:
     !c5
     !v5
     bh = load slot+0 as i64
-    c6 = call @chk(bh, 1000000)
+    c6 = call @chk(bh, 4000000)
     cnt = add cnt, c6
     !c6
     v7 = call @sa_std_dtls_buffer_len(bh)
@@ -21364,7 +21372,7 @@ L_ENTRY:
     !c8
     !v8
     bh = load slot+0 as i64
-    c9 = call @chk(bh, 1000000)
+    c9 = call @chk(bh, 4000000)
     cnt = add cnt, c9
     !c9
     v10 = call @sa_std_quic_buffer_len(bh)
@@ -21452,7 +21460,7 @@ L_ENTRY:
     !c25
     !v25
     bh2 = load slot+0 as i64
-    c26 = call @chk(bh2, 1000001)
+    c26 = call @chk(bh2, 4000001)
     cnt = add cnt, c26
     !c26
     v27 = call @sa_std_quic_buffer_len(bh2)
@@ -21485,7 +21493,7 @@ L_ENTRY:
     !c31
     !v31
     bh3 = load slot+0 as i64
-    c32 = call @chk(bh3, 1000002)
+    c32 = call @chk(bh3, 4000002)
     cnt = add cnt, c32
     !c32
     v33 = call @sa_std_quic_buffer_len(bh3)
@@ -22869,7 +22877,7 @@ L_ENTRY:
     !v35
     bh = load slot2+0 as i64
     v36 = load slot2+0 as i64
-    c36 = call @chk(v36, 1000001)
+    c36 = call @chk(v36, 4000001)
     cnt = add cnt, c36
     !c36
     !v36
@@ -22911,7 +22919,7 @@ L_ENTRY:
     !v42
     bh = load slot2+0 as i64
     v43 = load slot2+0 as i64
-    c43 = call @chk(v43, 1000002)
+    c43 = call @chk(v43, 4000002)
     cnt = add cnt, c43
     !c43
     !v43
@@ -22955,7 +22963,7 @@ L_ENTRY:
     !v50
     bh = load slot2+0 as i64
     v51 = load slot2+0 as i64
-    c51 = call @chk(v51, 1000003)
+    c51 = call @chk(v51, 4000003)
     cnt = add cnt, c51
     !c51
     !v51
@@ -22989,7 +22997,7 @@ L_ENTRY:
     !v56
     bh = load slot2+0 as i64
     v57 = load slot2+0 as i64
-    c57 = call @chk(v57, 1000004)
+    c57 = call @chk(v57, 4000004)
     cnt = add cnt, c57
     !c57
     !v57
@@ -23018,7 +23026,7 @@ L_ENTRY:
     !v61
     bh = load slot2+0 as i64
     v62 = load slot2+0 as i64
-    c62 = call @chk(v62, 1000005)
+    c62 = call @chk(v62, 4000005)
     cnt = add cnt, c62
     !c62
     !v62
@@ -23047,7 +23055,7 @@ L_ENTRY:
     !v66
     bh = load slot2+0 as i64
     v67 = load slot2+0 as i64
-    c67 = call @chk(v67, 1000006)
+    c67 = call @chk(v67, 4000006)
     cnt = add cnt, c67
     !c67
     !v67
@@ -23159,7 +23167,7 @@ L_FILLED:
     !v84
     bh = load slot2+0 as i64
     v85 = load slot2+0 as i64
-    c85 = call @chk(v85, 1000007)
+    c85 = call @chk(v85, 4000007)
     cnt = add cnt, c85
     !c85
     !v85
@@ -30803,7 +30811,7 @@ L_ENTRY:
     !c
     !v
     v = load slot+0 as i64
-    c = call @chk(v, 1000000)
+    c = call @chk(v, 4000000)
     cnt = add cnt, c
     !c
     !v
@@ -30860,7 +30868,7 @@ L_ENTRY:
     !c
     !v
     v = load slot+0 as i64
-    c = call @chk(v, 1000001)
+    c = call @chk(v, 4000001)
     cnt = add cnt, c
     !c
     !v
@@ -30968,7 +30976,7 @@ L_ENTRY:
     !c
     !v
     v = load slot+0 as i64
-    c = call @chk(v, 1000002)
+    c = call @chk(v, 4000002)
     cnt = add cnt, c
     !c
     !v
@@ -31006,7 +31014,7 @@ L_ENTRY:
     !c
     !v
     v = load slot+0 as i64
-    c = call @chk(v, 1000003)
+    c = call @chk(v, 4000003)
     cnt = add cnt, c
     !c
     !v
@@ -31034,7 +31042,7 @@ L_ENTRY:
     !c
     !v
     v = load slot+0 as i64
-    c = call @chk(v, 1000004)
+    c = call @chk(v, 4000004)
     cnt = add cnt, c
     !c
     !v
@@ -31167,7 +31175,7 @@ L_ENTRY:
     !c
     !v
     v = load slot+0 as i64
-    c = call @chk(v, 1000005)
+    c = call @chk(v, 4000005)
     cnt = add cnt, c
     !c
     !v
@@ -31179,7 +31187,7 @@ L_ENTRY:
     !c
     !v
     v = load slot+0 as i64
-    c = call @chk(v, 1000006)
+    c = call @chk(v, 4000006)
     cnt = add cnt, c
     !c
     !v
@@ -31298,7 +31306,7 @@ L_ENTRY:
     !c
     !v
     v = load slot+0 as i64
-    c = call @chk(v, 1000007)
+    c = call @chk(v, 4000007)
     cnt = add cnt, c
     !c
     !v
@@ -35243,12 +35251,12 @@ L_ENTRY:
     !v56
     v57 = load slot+0 as i64
     obuf = v57
-    v58 = call @chk(obuf, 1000001)
+    v58 = call @chk(obuf, 4000001)
     cnt = add cnt, v58
     !v58
     v59 = load slot2+0 as i64
     ebuf = v59
-    v60 = call @chk(ebuf, 1000002)
+    v60 = call @chk(ebuf, 4000002)
     cnt = add cnt, v60
     !v60
     v61 = load slot3+0 as i32
@@ -35318,7 +35326,7 @@ L_ENTRY:
     !v75
     v76 = load slot+0 as i64
     rbuf = v76
-    v77 = call @chk(rbuf, 1000003)
+    v77 = call @chk(rbuf, 4000003)
     cnt = add cnt, v77
     !v77
     v78 = call @sa_std_ssh_buffer_len(rbuf)
@@ -35459,11 +35467,11 @@ L_ENTRY:
     !v105
     v106 = load slot+0 as i64
     obuf = v106
-    v107 = call @chk(obuf, 1000004)
+    v107 = call @chk(obuf, 4000004)
     cnt = add cnt, v107
     !v107
     v108 = load slot2+0 as i64
-    c108 = call @chk(v108, 1000005)
+    c108 = call @chk(v108, 4000005)
     cnt = add cnt, c108
     !c108
     !v108
@@ -35651,12 +35659,12 @@ L_ENTRY:
     !v147
     v148 = load slot2+0 as i64
     ubuf = v148
-    v149 = call @chk(ubuf, 1000007)
+    v149 = call @chk(ubuf, 4000007)
     cnt = add cnt, v149
     !v149
     v150 = load slot3+0 as i64
     sbuf = v150
-    v151 = call @chk(sbuf, 1000008)
+    v151 = call @chk(sbuf, 4000008)
     cnt = add cnt, v151
     !v151
     v152 = load slot4+0 as i32
@@ -35719,7 +35727,7 @@ L_ENTRY:
     !c164
     !v164
     v165 = load slot2+0 as i64
-    c165 = call @chk(v165, 1000009)
+    c165 = call @chk(v165, 4000009)
     cnt = add cnt, c165
     !c165
     !v165
@@ -36164,7 +36172,7 @@ L_ENTRY:
     !c6
     !v6
     v7 = load slot+0 as i64
-    c7 = call @chk(v7, 1000000)
+    c7 = call @chk(v7, 4000000)
     cnt = add cnt, c7
     !c7
     !v7
@@ -36254,7 +36262,7 @@ L_ENTRY:
     !v23
     !bp
     v24 = load slot+0 as i64
-    c24 = call @chk(v24, 1000001)
+    c24 = call @chk(v24, 4000001)
     cnt = add cnt, c24
     !c24
     !v24
@@ -36319,7 +36327,7 @@ L_ENTRY:
     !c36
     !v36
     v37 = load slot+0 as i64
-    c37 = call @chk(v37, 1000002)
+    c37 = call @chk(v37, 4000002)
     cnt = add cnt, c37
     !c37
     !v37
@@ -36348,7 +36356,7 @@ L_ENTRY:
     !c41
     !v41
     v42 = load slot+0 as i64
-    c42 = call @chk(v42, 1000003)
+    c42 = call @chk(v42, 4000003)
     cnt = add cnt, c42
     !c42
     !v42
@@ -36372,7 +36380,7 @@ L_ENTRY:
     !c45
     !v45
     v46 = load slot+0 as i64
-    c46 = call @chk(v46, 1000004)
+    c46 = call @chk(v46, 4000004)
     cnt = add cnt, c46
     !c46
     !v46
@@ -36431,7 +36439,7 @@ L_ENTRY:
     !c56
     !v56
     v57 = load slot+0 as i64
-    c57 = call @chk(v57, 1000005)
+    c57 = call @chk(v57, 4000005)
     cnt = add cnt, c57
     !c57
     !v57
@@ -36478,7 +36486,7 @@ L_ENTRY:
     !c62
     !v62
     v63 = load slot+0 as i64
-    c63 = call @chk(v63, 1000006)
+    c63 = call @chk(v63, 4000006)
     cnt = add cnt, c63
     !c63
     !v63
@@ -36573,12 +36581,12 @@ L_FRAME:
     !c73
     !v73
     v74 = load slot+0 as i64
-    c74 = call @chk(v74, 1000007)
+    c74 = call @chk(v74, 4000007)
     cnt = add cnt, c74
     !c74
     !v74
     v75 = load slot2+0 as i64
-    c75 = call @chk(v75, 1000008)
+    c75 = call @chk(v75, 4000008)
     cnt = add cnt, c75
     !c75
     !v75
@@ -36651,7 +36659,7 @@ L_FRAME:
     !c88
     !v88
     v89 = load slot+0 as i64
-    c89 = call @chk(v89, 1000009)
+    c89 = call @chk(v89, 4000009)
     cnt = add cnt, c89
     !c89
     !v89
@@ -37022,7 +37030,7 @@ L_ENTRY:
     !c5
     !v5
     h0 = load slot+0 as i64
-    c6 = call @chk(h0, 1000000)
+    c6 = call @chk(h0, 4000000)
     cnt = add cnt, c6
     !c6
     v7 = call @sa_std_http2_buffer_len(h0)
@@ -37049,7 +37057,7 @@ L_ENTRY:
     !c10
     !v10
     h1 = load slot+0 as i64
-    c11 = call @chk(h1, 1000001)
+    c11 = call @chk(h1, 4000001)
     cnt = add cnt, c11
     !c11
     v12 = call @sa_std_http2_buffer_len(h1)
@@ -37076,7 +37084,7 @@ L_ENTRY:
     !c15
     !v15
     h2 = load slot+0 as i64
-    c16 = call @chk(h2, 1000002)
+    c16 = call @chk(h2, 4000002)
     cnt = add cnt, c16
     !c16
     v17 = call @sa_std_http2_buffer_len(h2)
@@ -37103,7 +37111,7 @@ L_ENTRY:
     !c20
     !v20
     h3 = load slot+0 as i64
-    c21 = call @chk(h3, 1000003)
+    c21 = call @chk(h3, 4000003)
     cnt = add cnt, c21
     !c21
     v22 = call @sa_std_http2_buffer_len(h3)
@@ -37171,7 +37179,7 @@ L_ENTRY:
     !c33
     !v33
     hw = load slot+0 as i64
-    c34 = call @chk(hw, 1000004)
+    c34 = call @chk(hw, 4000004)
     cnt = add cnt, c34
     !c34
     v35 = call @sa_std_ws_client_buffer_len(hw)
@@ -37581,7 +37589,7 @@ L_ENTRY:
     cnt = add cnt, c
     !c
     v = load ah+0 as i64
-    c = call @chk(v, 1000000)
+    c = call @chk(v, 4000000)
     cnt = add cnt, c
     !c
     a = load ah+0 as i64
@@ -37590,7 +37598,7 @@ L_ENTRY:
     cnt = add cnt, c
     !c
     v = load ah+0 as i64
-    c = call @chk(v, 1000001)
+    c = call @chk(v, 4000001)
     cnt = add cnt, c
     !c
     ada = load ah+0 as i64
@@ -37639,7 +37647,7 @@ L_ENTRY:
     cnt = add cnt, c
     !c
     v = load ah+0 as i64
-    c = call @chk(v, 1000002)
+    c = call @chk(v, 4000002)
     cnt = add cnt, c
     !c
     b = load ah+0 as i64
@@ -37648,7 +37656,7 @@ L_ENTRY:
     cnt = add cnt, c
     !c
     v = load ah+0 as i64
-    c = call @chk(v, 1000003)
+    c = call @chk(v, 4000003)
     cnt = add cnt, c
     !c
     ad = load ah+0 as i64
@@ -37677,7 +37685,7 @@ L_ENTRY:
     cnt = add cnt, c
     !c
     v = load ah+0 as i64
-    c = call @chk(v, 1000004)
+    c = call @chk(v, 4000004)
     cnt = add cnt, c
     !c
     cs = load ah+0 as i64
@@ -37712,7 +37720,7 @@ L_ENTRY:
     cnt = add cnt, c
     !c
     v = load ah+0 as i64
-    c = call @chk(v, 1000005)
+    c = call @chk(v, 4000005)
     cnt = add cnt, c
     !c
     ds = load ah+0 as i64
@@ -37731,7 +37739,7 @@ L_ENTRY:
     cnt = add cnt, c
     !c
     v = load ah+0 as i64
-    c = call @chk(v, 1000006)
+    c = call @chk(v, 4000006)
     cnt = add cnt, c
     !c
     ad = load ah+0 as i64
@@ -37754,7 +37762,7 @@ L_ENTRY:
     cnt = add cnt, c
     !c
     v = load ah+0 as i64
-    c = call @chk(v, 1000007)
+    c = call @chk(v, 4000007)
     cnt = add cnt, c
     !c
     ad = load ah+0 as i64
@@ -37779,7 +37787,7 @@ L_ENTRY:
     cnt = add cnt, c
     !c
     v = load ah+0 as i64
-    c = call @chk(v, 1000008)
+    c = call @chk(v, 4000008)
     cnt = add cnt, c
     !c
     ad = load ah+0 as i64
@@ -37816,7 +37824,7 @@ L_ENTRY:
     cnt = add cnt, c
     !c
     v = load ah+0 as i64
-    c = call @chk(v, 1000009)
+    c = call @chk(v, 4000009)
     cnt = add cnt, c
     !c
     v = call @sa_std_net_udp_send_to_addr(b, &WORLD, 6, ada, &out)
@@ -41187,7 +41195,7 @@ L_ENTRY:
     !c120
     !v119
     v121 = load ah+0 as i64
-    c122 = call @chk(v121, 1000000)
+    c122 = call @chk(v121, 4000000)
     cnt = add cnt, c122
     !c122
     v123 = call @sa_std_net_unix_listen_addr(v121, &lh)
@@ -41196,7 +41204,7 @@ L_ENTRY:
     !c124
     !v123
     v125 = load lh+0 as i64
-    c126 = call @chk(v125, 1000001)
+    c126 = call @chk(v125, 4000001)
     cnt = add cnt, c126
     !c126
     v127 = call @sa_std_net_unix_listener_local_addr(v125, &ah2)
@@ -41205,7 +41213,7 @@ L_ENTRY:
     !c128
     !v127
     v129 = load ah2+0 as i64
-    c130 = call @chk(v129, 1000002)
+    c130 = call @chk(v129, 4000002)
     cnt = add cnt, c130
     !c130
     v131 = call @sa_net_unix_addr_kind(v129)
@@ -41240,7 +41248,7 @@ L_ENTRY:
     !c142
     !v141
     v143 = load ch+0 as i64
-    c144 = call @chk(v143, 1000003)
+    c144 = call @chk(v143, 4000003)
     cnt = add cnt, c144
     !c144
     v145 = call @sa_std_net_unix_accept_addr(v125, &sh, &ah2)
@@ -41249,11 +41257,11 @@ L_ENTRY:
     !c146
     !v145
     v147 = load sh+0 as i64
-    c148 = call @chk(v147, 1000004)
+    c148 = call @chk(v147, 4000004)
     cnt = add cnt, c148
     !c148
     v149 = load ah2+0 as i64
-    c150 = call @chk(v149, 1000005)
+    c150 = call @chk(v149, 4000005)
     cnt = add cnt, c150
     !c150
     v151 = call @sa_net_unix_addr_kind(v149)
@@ -41277,7 +41285,7 @@ L_ENTRY:
     !c158
     !v157
     v159 = load ah2+0 as i64
-    c160 = call @chk(v159, 1000006)
+    c160 = call @chk(v159, 4000006)
     cnt = add cnt, c160
     !c160
     v161 = call @sa_net_unix_addr_kind(v159)
@@ -41309,7 +41317,7 @@ L_ENTRY:
     !c171
     !v170
     v172 = load ah2+0 as i64
-    c173 = call @chk(v172, 1000007)
+    c173 = call @chk(v172, 4000007)
     cnt = add cnt, c173
     !c173
     v174 = call @sa_net_unix_addr_kind(v172)
@@ -41333,7 +41341,7 @@ L_ENTRY:
     !c181
     !v180
     v182 = load ah2+0 as i64
-    c183 = call @chk(v182, 1000008)
+    c183 = call @chk(v182, 4000008)
     cnt = add cnt, c183
     !c183
     v184 = call @sa_net_unix_addr_kind(v182)
@@ -41405,7 +41413,7 @@ L_ENTRY:
     !c211
     !v210
     v212 = load slot+0 as i64
-    c213 = call @chk(v212, 1000009)
+    c213 = call @chk(v212, 4000009)
     cnt = add cnt, c213
     !c213
     v214 = call @sa_std_net_unix_listener_try_clone(v125, &slot)
@@ -45350,7 +45358,7 @@ L_ENTRY:
     cnt = add cnt, c
     !c
     v = load slot+0 as i64
-    c = call @chk(v, 1000000)
+    c = call @chk(v, 4000000)
     cnt = add cnt, c
     !c
     h = load slot+0 as i64
@@ -45429,7 +45437,7 @@ L_ENTRY:
     cnt = add cnt, c
     !c
     v = load slot2+0 as i64
-    c = call @chk(v, 1000001)
+    c = call @chk(v, 4000001)
     cnt = add cnt, c
     !c
     pf = load slot2+0 as i64
@@ -45438,7 +45446,7 @@ L_ENTRY:
     cnt = add cnt, c
     !c
     v = load slot2+0 as i64
-    c = call @chk(v, 1000001)
+    c = call @chk(v, 4000001)
     cnt = add cnt, c
     !c
     v = call @sa_std_pidfd_kill(pf)
@@ -45478,7 +45486,7 @@ L_ENTRY:
     cnt = add cnt, c
     !c
     v = load slot2+0 as i64
-    c = call @chk(v, 1000001)
+    c = call @chk(v, 4000001)
     cnt = add cnt, c
     !c
     v = call @sa_std_process_pidfd(h, &slot2)
@@ -45486,7 +45494,7 @@ L_ENTRY:
     cnt = add cnt, c
     !c
     v = load slot2+0 as i64
-    c = call @chk(v, 1000002)
+    c = call @chk(v, 4000002)
     cnt = add cnt, c
     !c
     pf2 = load slot2+0 as i64
@@ -45573,7 +45581,7 @@ L_ENTRY:
     cnt = add cnt, c
     !c
     v = load slot+0 as i64
-    c = call @chk(v, 1000003)
+    c = call @chk(v, 4000003)
     cnt = add cnt, c
     !c
     h = load slot+0 as i64
@@ -45616,7 +45624,7 @@ L_ENTRY:
     cnt = add cnt, c
     !c
     v = load slot+0 as i64
-    c = call @chk(v, 1000004)
+    c = call @chk(v, 4000004)
     cnt = add cnt, c
     !c
     h = load slot+0 as i64
@@ -45712,7 +45720,7 @@ L_ENTRY:
     cnt = add cnt, c
     !c
     v = load slot+0 as i64
-    c = call @chk(v, 1000005)
+    c = call @chk(v, 4000005)
     cnt = add cnt, c
     !c
     h = load slot+0 as i64
@@ -45771,7 +45779,7 @@ L_ENTRY:
     cnt = add cnt, c
     !c
     v = load slot+0 as i64
-    c = call @chk(v, 1000006)
+    c = call @chk(v, 4000006)
     cnt = add cnt, c
     !c
     h = load slot+0 as i64
@@ -45808,7 +45816,7 @@ L_ENTRY:
     cnt = add cnt, c
     !c
     v = load slot+0 as i64
-    c = call @chk(v, 1000007)
+    c = call @chk(v, 4000007)
     cnt = add cnt, c
     !c
     h = load slot+0 as i64
@@ -45817,7 +45825,7 @@ L_ENTRY:
     cnt = add cnt, c
     !c
     v = load slot2+0 as i64
-    c = call @chk(v, 1000008)
+    c = call @chk(v, 4000008)
     cnt = add cnt, c
     !c
     pf = load slot2+0 as i64
@@ -45865,7 +45873,7 @@ L_ENTRY:
     cnt = add cnt, c
     !c
     v = load slot+0 as i64
-    c = call @chk(v, 1000009)
+    c = call @chk(v, 4000009)
     cnt = add cnt, c
     !c
     h = load slot+0 as i64
@@ -46649,15 +46657,15 @@ L_ENTRY:
     cnt = add cnt, c
     !c
     v = load s1+0 as i64
-    c = call @chk(v, 1000000)
+    c = call @chk(v, 4000000)
     cnt = add cnt, c
     !c
     v = load s2+0 as i64
-    c = call @chk(v, 1000001)
+    c = call @chk(v, 4000001)
     cnt = add cnt, c
     !c
     v = load s3+0 as i64
-    c = call @chk(v, 1000002)
+    c = call @chk(v, 4000002)
     cnt = add cnt, c
     !c
     hh = 1000000
@@ -46755,7 +46763,7 @@ L_ENTRY:
     cnt = add cnt, c
     !c
     v = load slot+0 as i64
-    c = call @chk(v, 1000003)
+    c = call @chk(v, 4000003)
     cnt = add cnt, c
     !c
     dh = 1000003
@@ -46814,15 +46822,15 @@ L_ENTRY:
     cnt = add cnt, c
     !c
     v = load s1+0 as i64
-    c = call @chk(v, 1000004)
+    c = call @chk(v, 4000004)
     cnt = add cnt, c
     !c
     v = load s2+0 as i64
-    c = call @chk(v, 1000005)
+    c = call @chk(v, 4000005)
     cnt = add cnt, c
     !c
     v = load s3+0 as i64
-    c = call @chk(v, 1000006)
+    c = call @chk(v, 4000006)
     cnt = add cnt, c
     !c
     hh = 1000004
@@ -46887,15 +46895,15 @@ L_ENTRY:
     cnt = add cnt, c
     !c
     v = load s1+0 as i64
-    c = call @chk(v, 1000007)
+    c = call @chk(v, 4000007)
     cnt = add cnt, c
     !c
     v = load s2+0 as i64
-    c = call @chk(v, 1000008)
+    c = call @chk(v, 4000008)
     cnt = add cnt, c
     !c
     v = load s3+0 as i64
-    c = call @chk(v, 1000009)
+    c = call @chk(v, 4000009)
     cnt = add cnt, c
     !c
     v = load s4+0 as i64
@@ -47561,7 +47569,7 @@ L_ENTRY:
     cnt = add cnt, c
     !c
     v = load s1+0 as i64
-    c = call @chk(v, 1000000)
+    c = call @chk(v, 4000000)
     cnt = add cnt, c
     !c
     v = call @sa_std_process_send_process_group_signal(1000000, -11)
@@ -47593,7 +47601,7 @@ L_ENTRY:
     cnt = add cnt, c
     !c
     v = load s1+0 as i64
-    c = call @chk(v, 1000001)
+    c = call @chk(v, 4000001)
     cnt = add cnt, c
     !c
     v = call @sa_std_process_send_process_group_signal(1000001, -11)
@@ -47621,7 +47629,7 @@ L_ENTRY:
     cnt = add cnt, c
     !c
     v = load s1+0 as i64
-    c = call @chk(v, 1000002)
+    c = call @chk(v, 4000002)
     cnt = add cnt, c
     !c
     v = call @sa_std_process_send_process_group_signal(1000002, -11)
@@ -47645,7 +47653,7 @@ L_ENTRY:
     cnt = add cnt, c
     !c
     v = load s1+0 as i64
-    c = call @chk(v, 1000003)
+    c = call @chk(v, 4000003)
     cnt = add cnt, c
     !c
     v = call @sa_std_process_send_process_group_signal(1000003, -11)
@@ -47677,7 +47685,7 @@ L_ENTRY:
     cnt = add cnt, c
     !c
     v = load s1+0 as i64
-    c = call @chk(v, 1000004)
+    c = call @chk(v, 4000004)
     cnt = add cnt, c
     !c
     v = call @sa_std_process_send_process_group_signal(1000004, -11)
@@ -47707,7 +47715,7 @@ L_ENTRY:
     cnt = add cnt, c
     !c
     v = load s1+0 as i64
-    c = call @chk(v, 1000005)
+    c = call @chk(v, 4000005)
     cnt = add cnt, c
     !c
     v = call @sa_std_process_read_stdout(1000005, &buf, 64, &slot)
@@ -47790,15 +47798,15 @@ L_ENTRY:
     cnt = add cnt, c
     !c
     v = load s1+0 as i64
-    c = call @chk(v, 1000006)
+    c = call @chk(v, 4000006)
     cnt = add cnt, c
     !c
     v = load s2+0 as i64
-    c = call @chk(v, 1000007)
+    c = call @chk(v, 4000007)
     cnt = add cnt, c
     !c
     v = load s3+0 as i64
-    c = call @chk(v, 1000008)
+    c = call @chk(v, 4000008)
     cnt = add cnt, c
     !c
     v = call @sa_std_fs_file_read(1000007, &buf, 64, &slot)
@@ -47873,7 +47881,7 @@ L_ENTRY:
     cnt = add cnt, c
     !c
     v = load s1+0 as i64
-    c = call @chk(v, 1000009)
+    c = call @chk(v, 4000009)
     cnt = add cnt, c
     !c
     v = load s2+0 as i64
@@ -51575,7 +51583,7 @@ L_ENTRY:
     !c3
     !v3
     v4 = load slot+0 as i64
-    c4 = call @chk(v4, 1000000)
+    c4 = call @chk(v4, 4000000)
     cnt = add cnt, c4
     !c4
     !v4
@@ -55396,7 +55404,7 @@ L_ENTRY:
     !c44
     !v44
     v45 = load slot+0 as i64
-    c45 = call @chk(v45, 1000000)
+    c45 = call @chk(v45, 4000000)
     cnt = add cnt, c45
     !c45
     !v45
@@ -416023,7 +416031,7 @@ L_ENTRY:
     cnt = add cnt, c
     !c
     v = call @sa_fs_file_close(he)
-    c = call @chk(v, 0)
+    c = call @chk(v, 2)
     cnt = add cnt, c
     !c
     !he
@@ -430160,7 +430168,7 @@ L_E:\n\
     !c\n\
     !v\n\
     fh = load slot+0 as u64\n\
-    c = call @chkr(fh, 1000000, 2000000)\n\
+    c = call @chkr(fh, 1000000, 5000000)\n\
     cnt = add cnt, c\n\
     !c\n\
     v = call @sa_std_fs_file_read(fh, &buf, 5, &slot)\n\
@@ -430423,7 +430431,7 @@ L_E:\n\
     !c\n\
     !v\n\
     fh = load slot+0 as u64\n\
-    c = call @chkr(fh, 1000000, 2000000)\n\
+    c = call @chkr(fh, 1000000, 5000000)\n\
     cnt = add cnt, c\n\
     !c\n\
     v = call @sa_std_fs_file_write(fh, &HELLO, 5, &slot)\n\
@@ -430532,7 +430540,7 @@ L_E:\n\
     !c\n\
     !v\n\
     fh = load slot+0 as u64\n\
-    c = call @chkr(fh, 1000000, 2000000)\n\
+    c = call @chkr(fh, 1000000, 5000000)\n\
     cnt = add cnt, c\n\
     !c\n\
     store slot+0, 777 as u64\n\
@@ -430570,7 +430578,7 @@ L_E:\n\
     !c\n\
     !v\n\
     fh = load slot+0 as u64\n\
-    c = call @chkr(fh, 1000000, 2000000)\n\
+    c = call @chkr(fh, 1000000, 5000000)\n\
     cnt = add cnt, c\n\
     !c\n\
     v = call @sa_std_fs_file_write(fh, &ABC, 3, &slot)\n\
@@ -430629,7 +430637,7 @@ L_E:\n\
     !c\n\
     !v\n\
     fh = load slot+0 as u64\n\
-    c = call @chkr(fh, 1000000, 2000000)\n\
+    c = call @chkr(fh, 1000000, 5000000)\n\
     cnt = add cnt, c\n\
     !c\n\
     v = call @sa_std_close(fh)\n\
@@ -430689,7 +430697,7 @@ L_E:\n\
     !c\n\
     !v\n\
     fh = load slot+0 as u64\n\
-    c = call @chkr(fh, 1000000, 2000000)\n\
+    c = call @chkr(fh, 1000000, 5000000)\n\
     cnt = add cnt, c\n\
     !c\n\
     v = call @sa_std_close(fh)\n\
@@ -430716,7 +430724,7 @@ L_E:\n\
     !c\n\
     !v\n\
     fh = load slot+0 as u64\n\
-    c = call @chkr(fh, 1000000, 2000000)\n\
+    c = call @chkr(fh, 1000000, 5000000)\n\
     cnt = add cnt, c\n\
     !c\n\
     v = call @sa_std_fs_file_write(fh, &DEE, 1, &slot)\n\
@@ -430764,7 +430772,7 @@ L_E:\n\
     !c\n\
     !v\n\
     fh = load slot+0 as u64\n\
-    c = call @chkr(fh, 1000000, 2000000)\n\
+    c = call @chkr(fh, 1000000, 5000000)\n\
     cnt = add cnt, c\n\
     !c\n\
     v = call @sa_std_fs_file_read(fh, &buf, 4, &slot)\n\
@@ -430941,7 +430949,7 @@ L_E:\n\
     !c\n\
     !v\n\
     m = load slot+0 as u64\n\
-    c = call @chkr(m, 1000000, 2000000)\n\
+    c = call @chkr(m, 1000000, 5000000)\n\
     cnt = add cnt, c\n\
     !c\n\
     v = call @sa_fs_metadata_len(m)\n\
