@@ -1251,7 +1251,8 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
  | "SCAN"::_, _ -> Resp.Array (Some [Resp.Bulk (Some "0"); Resp.Array (Some (Hashtbl.fold (fun k _ a->Resp.Bulk (Some k)::a) tbl []))])
  | "ZSCAN"::_, _::k::_ -> Resp.Array (Some [Resp.Bulk (Some "0"); Resp.Array (Some (match Hashtbl.find_opt zsets k with Some h->Hashtbl.fold (fun m sc a->Resp.Bulk (Some (Printf.sprintf "%g" sc))::Resp.Bulk (Some m)::a) h []|None->[]))])
  | "OBJECT"::"IDLETIME"::_, _::_::k::[] -> if expired k || not (exists k) then Resp.Bulk None else Resp.Int (Int64.of_int (max 0 (int_of_float (Unix.gettimeofday () -. (match Hashtbl.find_opt key_access k with Some t -> t | None -> Unix.gettimeofday ())))))
- | "OBJECT"::_, _ -> Resp.Bulk (Some "raw")
+ | "OBJECT"::"ENCODING"::_, _::_::k::[] -> if expired k || not (exists k) then Resp.Bulk None else Resp.Bulk (Some (match Hashtbl.find_opt tbl k with Some v -> (match int_of_string_opt v with Some _ -> "int" | None -> if String.length v <= 44 then "embstr" else "raw") | None -> if Hashtbl.mem hashes k then "listpack" else if Hashtbl.mem lists k then "quicklist" else if Hashtbl.mem sets k then "listpack" else if Hashtbl.mem zsets k then "listpack" else "raw"))
+ | "OBJECT"::_, _ -> Resp.Error "ERR syntax error"
  | "MEMORY"::_, _ -> Resp.Int 0L
  | "SLOWLOG"::_, _ -> Resp.Array (Some [])
  | "CONFIG"::_, _ -> Resp.Array (Some [])
