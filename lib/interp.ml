@@ -585,7 +585,18 @@ type my_result = {
    expressions start their own depth.  ? parameters bind
    in written order across outer and inner text;
    materialized once on the pre-statement snapshot, as
-   units 70/81.  Unit 84 adds INSERT OR IGNORE / OR
+   units 70/81.  Unit 94 adds correlation: the inner
+   WHERE of an IN / EXISTS / scalar subquery may
+   reference an outer table as t.col (either JOIN
+   table), evaluated per outer row on the
+   pre-statement inner snapshot; inner-table-qualified
+   and unqualified references stay inner scope (a
+   same-name inner table shadows the outer), an
+   unqualified outer-only column errors (SQLite
+   resolves it outward; documented bound), a
+   qualified subquery item, a nested subquery, and
+   correlation in RETURNING / UPSERT are SQLITE_ERROR.
+   Unit 84 adds INSERT OR IGNORE / OR
    REPLACE (and the REPLACE verb, = OR REPLACE; OR
    ABORT is plain INSERT, OR FAIL / OR ROLLBACK are
    SQLITE_ERROR): candidates (VALUES rows or the
@@ -2196,14 +2207,6 @@ let sq_parse (sql : string) : sqlite_parsed =
     expect_kw "FROM";
     let stable = name () in
     let swhere = opt_where_gen false in
-    List.iter
-      (fun c ->
-         List.iter
-           (function
-             | (Some _, _) -> err ()
-             | (None, _) -> ())
-           (sq_cond_cols c))
-      (let (cs, _, _) = swhere in cs);
     expect_char ')';
     in_sub := false;
     expr_excluded :=
@@ -2245,14 +2248,6 @@ let sq_parse (sql : string) : sqlite_parsed =
           in_sub := true;
           let swhere = opt_where_gen false in
           in_sub := false;
-          List.iter
-            (fun c ->
-               List.iter
-                 (function
-                   | (Some _, _) -> err ()
-                   | (None, _) -> ())
-                 (sq_cond_cols c))
-            (let (cs, _, _) = swhere in cs);
           expect_char ')';
           Some
             (Sq_cond_exists
@@ -2316,15 +2311,6 @@ let sq_parse (sql : string) : sqlite_parsed =
               in_sub := true;
               let swhere = opt_where_gen false in
               in_sub := false;
-              (* inner columns unqualified only *)
-              List.iter
-                (fun c ->
-                   List.iter
-                     (function
-                       | (Some _, _) -> err ()
-                       | (None, _) -> ())
-                     (sq_cond_cols c))
-                (let (cs, _, _) = swhere in cs);
               expect_char ')';
               Sq_cond_in_sub
                 (col, neg,
@@ -3999,18 +3985,22 @@ let sq_cast_eval aff c =
                    | Sq_num_null -> Sq_null))
          | Sq_null -> Sq_null)
 
-let rec sq_expr_eval binds cell_of = function
+let rec sq_expr_eval db binds cell_of = function
   | Sq_expr_lit c -> c
   | Sq_expr_param i ->
       (match Hashtbl.find_opt binds i with
        | Some c -> c
        | None -> Sq_null)
   | Sq_expr_col r -> cell_of r
-  | Sq_expr_scalar _ ->
-      (* unit 83: materialized before execution *)
-      raise (Sq_error 1)
+  | Sq_expr_scalar sc ->
+      (* unit 94: correlated scalar subqueries
+         evaluate per outer row; uncorrelated ones
+         were materialized to a literal *)
+      (match db with
+       | Some db -> sq_scalar_value db binds cell_of sc
+       | None -> raise (Sq_error 1))
   | Sq_expr_neg e ->
-      (match sq_cell_numeric (sq_expr_eval binds cell_of e) with
+      (match sq_cell_numeric (sq_expr_eval db binds cell_of e) with
        | Sq_num_null -> Sq_null
        | Sq_num_int x ->
            if x = Int64.min_int then Sq_real (-. Int64.to_float x)
@@ -4019,65 +4009,65 @@ let rec sq_expr_eval binds cell_of = function
   | Sq_expr_bin ('|', a, b) ->
       (* unit 79 concat: nullish propagates, text views
          joined, result text truncated to the 31B cell *)
-      let ca = sq_expr_eval binds cell_of a in
-      let cb = sq_expr_eval binds cell_of b in
+      let ca = sq_expr_eval db binds cell_of a in
+      let cb = sq_expr_eval db binds cell_of b in
       if sq_cell_is_null ca || sq_cell_is_null cb
       then Sq_null
       else
         Sq_text
           (sq_trunc31 (sq_cell_text ca ^ sq_cell_text cb))
   | Sq_expr_bin (op, a, b) ->
-      sq_arith op (sq_expr_eval binds cell_of a)
-        (sq_expr_eval binds cell_of b)
+      sq_arith op (sq_expr_eval db binds cell_of a)
+        (sq_expr_eval db binds cell_of b)
   | Sq_expr_cast (aff, e) ->
-      sq_cast_eval aff (sq_expr_eval binds cell_of e)
+      sq_cast_eval aff (sq_expr_eval db binds cell_of e)
   | Sq_expr_func (fid, args) ->
-      sq_func_eval fid args binds cell_of
+      sq_func_eval fid args db binds cell_of
   | Sq_expr_case (base, whens, els) ->
       (* unit 77: base once, WHENs in order, only the
          taken THEN (or ELSE) evaluates *)
       let base_cell =
-        Option.map (sq_expr_eval binds cell_of) base
+        Option.map (sq_expr_eval db binds cell_of) base
       in
       let rec go = function
         | [] ->
             (match els with
-             | Some e -> sq_expr_eval binds cell_of e
+             | Some e -> sq_expr_eval db binds cell_of e
              | None -> Sq_null)
         | (w, t) :: rest ->
             let hit =
               match w, base_cell with
               | Sq_when_val e, Some b ->
-                  sq_cell_cmp b (sq_expr_eval binds cell_of e)
+                  sq_cell_cmp b (sq_expr_eval db binds cell_of e)
                   = Some 0
               | Sq_when_pred p, None ->
-                  sq_pred_eval binds cell_of p
+                  sq_pred_eval db binds cell_of p
               | _ -> false
             in
-            if hit then sq_expr_eval binds cell_of t
+            if hit then sq_expr_eval db binds cell_of t
             else go rest
       in
       go whens
 
-and sq_pred_eval binds cell_of = function
+and sq_pred_eval db binds cell_of = function
   | Sq_pred_truthy e ->
-      (match sq_cell_numeric (sq_expr_eval binds cell_of e) with
+      (match sq_cell_numeric (sq_expr_eval db binds cell_of e) with
        | Sq_num_null -> false
        | Sq_num_int x -> x <> 0L
        | Sq_num_real x -> x <> 0.0)
   | Sq_pred_cmp (a, op, b) ->
       (match
-         sq_cell_cmp (sq_expr_eval binds cell_of a)
-           (sq_expr_eval binds cell_of b)
+         sq_cell_cmp (sq_expr_eval db binds cell_of a)
+           (sq_expr_eval db binds cell_of b)
        with
        | None -> false
        | Some cmp -> sq_op_matches op cmp)
   | Sq_pred_is (a, neg, b) ->
-      let cell = sq_expr_eval binds cell_of a in
+      let cell = sq_expr_eval db binds cell_of a in
       (match b with
        | None -> sq_cell_is_null cell <> neg
        | Some e ->
-           let other = sq_expr_eval binds cell_of e in
+           let other = sq_expr_eval db binds cell_of e in
            let equal =
              match sq_cell_is_null cell,
                    sq_cell_is_null other with
@@ -4088,24 +4078,24 @@ and sq_pred_eval binds cell_of = function
            in
            equal <> neg)
   | Sq_pred_between (a, neg, lo, hi) ->
-      let cell = sq_expr_eval binds cell_of a in
+      let cell = sq_expr_eval db binds cell_of a in
       let ge =
         Option.map (fun c -> c >= 0)
-          (sq_cell_cmp cell (sq_expr_eval binds cell_of lo))
+          (sq_cell_cmp cell (sq_expr_eval db binds cell_of lo))
       in
       let le =
         Option.map (fun c -> c <= 0)
-          (sq_cell_cmp cell (sq_expr_eval binds cell_of hi))
+          (sq_cell_cmp cell (sq_expr_eval db binds cell_of hi))
       in
       (match ge, le with
        | Some false, _ | _, Some false -> neg
        | Some true, Some true -> not neg
        | _ -> false)
   | Sq_pred_in (a, neg, vals) ->
-      sq_in_matches (sq_expr_eval binds cell_of a) neg
+      sq_in_matches (sq_expr_eval db binds cell_of a) neg
         (List.map (sq_resolve binds) vals)
   | Sq_pred_like (a, neg, pat, esc) ->
-      (match sq_expr_eval binds cell_of a,
+      (match sq_expr_eval db binds cell_of a,
              sq_resolve binds pat with
        | (Sq_text t | Sq_blob t), (Sq_text p | Sq_blob p) ->
            (* a ? pattern with a dangling escape makes
@@ -4115,15 +4105,15 @@ and sq_pred_eval binds cell_of = function
             with Sq_error _ -> false)
        | _ -> false)
   | Sq_pred_glob (a, neg, pat) ->
-      (match sq_expr_eval binds cell_of a,
+      (match sq_expr_eval db binds cell_of a,
              sq_resolve binds pat with
        | (Sq_text t | Sq_blob t), (Sq_text p | Sq_blob p) ->
            (try sq_glob_matches t p <> neg
             with Sq_error _ -> false)
        | _ -> false)
 
-and sq_func_eval fid args binds cell_of =
-  let eval e = sq_expr_eval binds cell_of e in
+and sq_func_eval fid args db binds cell_of =
+  let eval e = sq_expr_eval db binds cell_of e in
   match fid, args with
   | 1, _ ->
       (* coalesce: first non-nullish, short-circuit *)
@@ -4371,12 +4361,12 @@ and sq_func_eval fid args binds cell_of =
       end
   | _ -> Sq_null
 
-let rec sq_where_matches db cell_of binds (conds, conns, paren) =
+and sq_where_matches db cell_of binds (conds, conns, paren) =
   let one = function
     | Sq_cond_expr (a, op, b) ->
         (match
-           sq_cell_cmp (sq_expr_eval binds cell_of a)
-             (sq_expr_eval binds cell_of b)
+           sq_cell_cmp (sq_expr_eval (Some db) binds cell_of a)
+             (sq_expr_eval (Some db) binds cell_of b)
          with
          | None -> false
          | Some cmp -> sq_op_matches op cmp)
@@ -4443,11 +4433,7 @@ let rec sq_where_matches db cell_of binds (conds, conns, paren) =
           List.filter_map
             (fun row ->
                if sq_where_matches db
-                    (fun (_, c) ->
-                       List.nth row
-                         (match sq_col_index st c with
-                          | Some i -> i
-                          | None -> raise (Sq_error 1)))
+                    (sq_inner_cell_of st row cell_of)
                     binds sub.sq_sub_where
                then Some (List.nth row ci)
                else None)
@@ -4470,11 +4456,7 @@ let rec sq_where_matches db cell_of binds (conds, conns, paren) =
           List.exists
             (fun row ->
                sq_where_matches db
-                 (fun (_, c) ->
-                    List.nth row
-                      (match sq_col_index st c with
-                       | Some i -> i
-                       | None -> raise (Sq_error 1)))
+                 (sq_inner_cell_of st row cell_of)
                  binds sub.sq_sub_where)
             st.sq_rows
         in
@@ -4542,6 +4524,49 @@ let rec sq_where_matches db cell_of binds (conds, conns, paren) =
    numeric side FALSE in both forms (the existing
    no-conversion bound).  Values are literals only
    (no ? in a CHECK), so binds stay empty. *)
+(* Unit 94: inner WHERE cell lookup.  Unqualified and
+   inner-table-qualified references read the inner row;
+   any other qualifier is a correlated reference to the
+   outer row (validated against the outer tables). *)
+and sq_inner_cell_of st row outer_cell_of = function
+  | (None, c) ->
+      List.nth row
+        (match sq_col_index st c with
+         | Some i -> i
+         | None -> raise (Sq_error 1))
+  | (Some q, c) as ref ->
+      if sq_upper q = sq_upper st.sq_name then
+        List.nth row
+          (match sq_col_index st c with
+           | Some i -> i
+           | None -> raise (Sq_error 1))
+      else outer_cell_of ref
+
+(* Unit 83/94 scalar subquery value: first matching
+   row's item, NULL when none, on the current
+   (pre-statement) inner contents; correlated inner
+   WHERE references read the outer row via outer_cell_of. *)
+and sq_scalar_value db binds outer_cell_of sc =
+  let st =
+    match sq_table_of db sc.sq_sc_table with
+    | Some st -> st
+    | None -> raise (Sq_error 1)
+  in
+  match
+    List.find_opt
+      (fun row ->
+         sq_where_matches db
+           (sq_inner_cell_of st row outer_cell_of) binds
+           sc.sq_sc_where)
+      st.sq_rows
+  with
+  | None -> Sq_null
+  | Some row ->
+      sq_expr_eval (Some db) binds
+        (sq_inner_cell_of st row outer_cell_of)
+        sc.sq_sc_item
+
+
 let sq_check_row t row =
   if t.sq_checks = [] then ()
   else begin
@@ -4556,8 +4581,8 @@ let sq_check_row t row =
     in
     let one = function
       | Sq_cond_expr (a, op, b) ->
-          tri_cmp (sq_expr_eval binds cell_of a) op
-            (sq_expr_eval binds cell_of b)
+          tri_cmp (sq_expr_eval None binds cell_of a) op
+            (sq_expr_eval None binds cell_of b)
       | Sq_cond_cmp (col, op, v) ->
           tri_cmp (cell_of col) op (sq_resolve binds v)
       | Sq_cond_null (col, is_null) ->
@@ -4689,10 +4714,36 @@ let sq_cond_col = function
   | Sq_cond_like (c, _, _, _) -> c
   | Sq_cond_glob (c, _, _) -> c
 
-(* Unit 70 subquery reference validation: the inner
+(* Unit 70/94 subquery reference validation: the inner
    table and column and every inner WHERE column must
-   exist (prepare/query/exec all error 1 otherwise). *)
-let sq_validate_sub db sub =
+   exist (prepare/query/exec all error 1 otherwise).
+   An inner WHERE reference is unqualified or qualified
+   with the inner table (inner scope), or qualified
+   with an outer table name (unit 94 correlation; the
+   outer list is None where correlation is outside the
+   slice -- UPSERT / RETURNING -- and then any other
+   qualifier errors). *)
+let sq_validate_inner_ref st outer = function
+  | (None, c) ->
+      if sq_col_index st c = None then raise (Sq_error 1)
+  | (Some q, c) ->
+      if sq_upper q = sq_upper st.sq_name then begin
+        if sq_col_index st c = None then raise (Sq_error 1)
+      end else
+        (match outer with
+         | None -> raise (Sq_error 1)
+         | Some tables ->
+             (match
+                List.find_opt
+                  (fun (n, _) -> sq_upper n = sq_upper q)
+                  tables
+              with
+              | Some (_, t) ->
+                  if sq_col_index t c = None then
+                    raise (Sq_error 1)
+              | None -> raise (Sq_error 1)))
+
+let sq_validate_sub db outer sub =
   match sq_table_of db sub.sq_sub_table with
   | None -> raise (Sq_error 1)
   | Some st ->
@@ -4702,12 +4753,7 @@ let sq_validate_sub db sub =
       let (conds, _, _) = sub.sq_sub_where in
       List.iter
         (fun cond ->
-           List.iter
-             (function
-               | (Some _, _) -> raise (Sq_error 1)
-               | (None, c) ->
-                   if sq_col_index st c = None then
-                     raise (Sq_error 1))
+           List.iter (sq_validate_inner_ref st outer)
              (sq_cond_cols cond))
         conds
 
@@ -4801,9 +4847,10 @@ let rec sq_parsed_scalars = function
   | Sq_create_view _ | Sq_drop_view _ ->
       ([], [])
   | Sq_insert (_, _, _, _, upsert, returning, _) ->
-      (sq_upsert_scalars upsert
-       @ sq_returning_scalars returning, [])
-  | Sq_insert_select (_, _, _, _, src_cols, where, upsert,
+      (List.map (fun sc -> (sc, None))
+         (sq_upsert_scalars upsert
+          @ sq_returning_scalars returning), [])
+  | Sq_insert_select (_, _, _, src, src_cols, where, upsert,
                       returning) ->
       let items =
         match src_cols with
@@ -4816,10 +4863,12 @@ let rec sq_parsed_scalars = function
                 | Sq_item_col _ -> [])
               items
       in
-      (items @ sq_where_scalars where
-       @ sq_upsert_scalars upsert
-       @ sq_returning_scalars returning, [])
-  | Sq_select (_, _, _, cols, where, _, having, order,
+      (List.map (fun sc -> (sc, Some [ src ]))
+         (items @ sq_where_scalars where)
+       @ List.map (fun sc -> (sc, None))
+           (sq_upsert_scalars upsert
+            @ sq_returning_scalars returning), [])
+  | Sq_select (_, tname, join, cols, where, _, having, order,
                _, _) ->
       let items, agg_items =
         match cols with
@@ -4849,26 +4898,36 @@ let rec sq_parsed_scalars = function
              | Sq_order_col _ -> [])
           order
       in
-      (items @ sq_where_scalars where @ order_scalars,
+      let outer =
+        match join with
+        | None -> [ tname ]
+        | Some (uname, _, _, _) -> [ tname; uname ]
+      in
+      (List.map (fun sc -> (sc, Some outer))
+         (items @ sq_where_scalars where @ order_scalars),
        agg_items @ having_agg)
   | Sq_union (_, lb, rb, _, _, _) ->
       let (a1, b1) = sq_parsed_scalars lb in
       let (a2, b2) = sq_parsed_scalars rb in
       (a1 @ a2, b1 @ b2)
   | Sq_ctas (_, _, _, inner) -> sq_parsed_scalars inner
-  | Sq_update (_, sets, where, returning) ->
-      (List.concat_map
-         (fun (_, e) ->
-            match e with
-            | Some e -> sq_expr_scalars e
-            | None -> []) sets
-       @ sq_where_scalars where
-       @ sq_returning_scalars returning, [])
-  | Sq_delete (_, where, returning) ->
-      (sq_where_scalars where
-       @ sq_returning_scalars returning, [])
+  | Sq_update (tname, sets, where, returning) ->
+      (List.map (fun sc -> (sc, Some [ tname ]))
+         (List.concat_map
+            (fun (_, e) ->
+               match e with
+               | Some e -> sq_expr_scalars e
+               | None -> []) sets
+          @ sq_where_scalars where)
+       @ List.map (fun sc -> (sc, None))
+           (sq_returning_scalars returning), [])
+  | Sq_delete (tname, where, returning) ->
+      (List.map (fun sc -> (sc, Some [ tname ]))
+         (sq_where_scalars where)
+       @ List.map (fun sc -> (sc, None))
+           (sq_returning_scalars returning), [])
 
-let sq_validate_scalar db sc =
+let sq_validate_scalar db (sc, outer_names) =
   match sq_table_of db sc.sq_sc_table with
   | None -> raise (Sq_error 1)
   | Some st ->
@@ -4881,6 +4940,15 @@ let sq_validate_scalar db sc =
               if sq_col_index st c = None then
                 raise (Sq_error 1))
         (sq_expr_cols sc.sq_sc_item);
+      let outer =
+        Option.map
+          (List.map
+             (fun n ->
+                match sq_table_of db n with
+                | Some t -> (n, t)
+                | None -> raise (Sq_error 1)))
+          outer_names
+      in
       let (conds, _, _) = sc.sq_sc_where in
       List.iter
         (fun cond ->
@@ -4890,12 +4958,7 @@ let sq_validate_scalar db sc =
             | _ -> ());
            if sq_cond_scalars cond <> [] then
              raise (Sq_error 1);
-           List.iter
-             (function
-               | (Some _, _) -> raise (Sq_error 1)
-               | (None, c) ->
-                   if sq_col_index st c = None then
-                     raise (Sq_error 1))
+           List.iter (sq_validate_inner_ref st outer)
              (sq_cond_cols cond))
         conds
 
@@ -4905,34 +4968,33 @@ let sq_validate_scalars db stmt =
   if List.length scalars > 64 then raise (Sq_error 1);
   List.iter (sq_validate_scalar db) scalars
 
-(* First matching row's item value, NULL when none, on
-   the current (pre-statement) contents. *)
-let sq_scalar_value db binds sc =
-  let st =
-    match sq_table_of db sc.sq_sc_table with
-    | Some st -> st
-    | None -> raise (Sq_error 1)
-  in
-  let cell_of row (_, c) =
-    List.nth row
-      (match sq_col_index st c with
-       | Some i -> i
-       | None -> raise (Sq_error 1))
-  in
-  match
-    List.find_opt
-      (fun row ->
-         sq_where_matches db (cell_of row) binds
-           sc.sq_sc_where)
-      st.sq_rows
-  with
-  | None -> Sq_null
-  | Some row ->
-      sq_expr_eval binds (cell_of row) sc.sq_sc_item
+(* Unit 94: a subquery is correlated when its inner
+   WHERE carries a qualified reference naming neither
+   the inner table (inner scope) -- it must name an
+   outer table, judged at validation. *)
+let sq_where_correlated inner_name (conds, _, _) =
+  List.exists
+    (fun cond ->
+       List.exists
+         (function
+           | (Some q, _) -> sq_upper q <> sq_upper inner_name
+           | (None, _) -> false)
+         (sq_cond_cols cond))
+    conds
+
+let sq_scalar_correlated sc =
+  sq_where_correlated sc.sq_sc_table sc.sq_sc_where
 
 let rec sq_expr_materialize db binds = function
   | Sq_expr_scalar sc ->
-      Sq_expr_lit (sq_scalar_value db binds sc)
+      (* unit 94: correlated scalars stay nodes and
+         evaluate per outer row on the pre-statement
+         inner contents; uncorrelated materialize once *)
+      if sq_scalar_correlated sc then Sq_expr_scalar sc
+      else
+        Sq_expr_lit
+          (sq_scalar_value db binds
+             (fun _ -> raise (Sq_error 1)) sc)
   | (Sq_expr_lit _ | Sq_expr_param _ | Sq_expr_col _) as e ->
       e
   | Sq_expr_neg e ->
@@ -5107,7 +5169,8 @@ let sq_validate_where db t (conds, _, _) =
          (sq_cond_cols cond);
        match cond with
        | Sq_cond_in_sub (_, _, sub)
-       | Sq_cond_exists (_, sub) -> sq_validate_sub db sub
+       | Sq_cond_exists (_, sub) ->
+           sq_validate_sub db (Some [ (t.sq_name, t) ]) sub
        | _ -> ())
     conds
 
@@ -5502,7 +5565,9 @@ let sq_validate_upsert db t = function
              (sq_cond_cols cond);
            match cond with
            | Sq_cond_in_sub (_, _, sub)
-           | Sq_cond_exists (_, sub) -> sq_validate_sub db sub
+           | Sq_cond_exists (_, sub) ->
+               (* unit 94: no correlation in UPSERT *)
+               sq_validate_sub db None sub
            | _ -> ())
         conds
 
@@ -5587,7 +5652,7 @@ let sq_upsert_apply db binds t up new_rows =
                  (fun (col, e) ->
                     (col,
                      match e with
-                     | Some e -> sq_expr_eval binds cell_of e
+                     | Some e -> sq_expr_eval (Some db) binds cell_of e
                      | None ->
                          sq_default_cell t
                            (Option.get (sq_col_index t col))))
@@ -5846,7 +5911,11 @@ let rec sq_validate_raw db = function
                 match cond with
                 | Sq_cond_in_sub (_, _, sub)
                 | Sq_cond_exists (_, sub) ->
-                    sq_validate_sub db sub
+                    sq_validate_sub db
+                      (Some
+                         (List.map (fun (n, t, _) -> (n, t))
+                            tables))
+                      sub
                 | _ -> ())
              (let (conds, _, _) = where in conds);
            let item_alias = function
@@ -6033,7 +6102,7 @@ let sq_returning_result binds t returning ret_rows =
                (function
                  | Sq_item_col (ref, _) -> cell_of ref
                  | Sq_item_expr (e, _, _) ->
-                     sq_expr_eval binds cell_of e
+                     sq_expr_eval None binds cell_of e
                  | Sq_item_agg _ -> raise (Sq_error 1))
                items)
           ret_rows
@@ -6499,7 +6568,7 @@ let sq_execute_raw db binds = function
              List.map
                (Option.map
                   (fun e ->
-                     sq_expr_eval (Hashtbl.create 1)
+                     sq_expr_eval None (Hashtbl.create 1)
                        (fun _ -> raise (Sq_error 1)) e))
                defaults
            in
@@ -6678,7 +6747,7 @@ let sq_execute_raw db binds = function
       let default_cell =
         Option.map
           (fun e ->
-             sq_expr_eval (Hashtbl.create 1)
+             sq_expr_eval None (Hashtbl.create 1)
                (fun _ -> raise (Sq_error 1)) e)
           default
       in
@@ -6977,7 +7046,7 @@ let sq_execute_raw db binds = function
                         (function
                           | Sq_item_col ((_, c), _) -> cell_of (None, c)
                           | Sq_item_expr (e, _, _) ->
-                              sq_expr_eval binds cell_of e
+                              sq_expr_eval (Some db) binds cell_of e
                           | Sq_item_agg _ -> raise (Sq_error 1))
                         items)
              else None)
@@ -7038,7 +7107,7 @@ let sq_execute_raw db binds = function
                       (col,
                        match e with
                        | Some e ->
-                           sq_expr_eval binds cell_of e
+                           sq_expr_eval (Some db) binds cell_of e
                        | None ->
                            sq_default_cell t
                              (Option.get
@@ -7342,7 +7411,7 @@ let rec sq_select_raw db binds = function
             List.filter_map
               (fun row ->
                  let cell =
-                   sq_expr_eval binds
+                   sq_expr_eval (Some db) binds
                      (fun (_, c) ->
                         List.nth row (col_idx c))
                      e
@@ -7423,7 +7492,7 @@ let rec sq_select_raw db binds = function
           let item_cell row = function
             | Sq_item_col (ref, _) -> cell_of row ref
             | Sq_item_expr (e, _, _) ->
-                sq_expr_eval binds (cell_of row) e
+                sq_expr_eval (Some db) binds (cell_of row) e
             | Sq_item_agg _ -> assert false
           in
           (* unit 75 order key source: alias item index,
@@ -7471,7 +7540,7 @@ let rec sq_select_raw db binds = function
                    (function
                      | `Item i -> List.nth out i
                      | `Col i -> List.nth row i
-                     | `Expr e -> sq_expr_eval binds (cell_of row) e)
+                     | `Expr e -> sq_expr_eval (Some db) binds (cell_of row) e)
                    order_src
                in
                (keys, out))
@@ -7800,7 +7869,7 @@ let sq_upsert_refs = function
 
 let rec sq_read_refs db stmt =
   let scalars =
-    List.map (fun sc -> sc.sq_sc_table)
+    List.map (fun (sc, _) -> sc.sq_sc_table)
       (fst (sq_parsed_scalars stmt))
   in
   match stmt with
