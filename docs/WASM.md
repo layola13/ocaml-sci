@@ -1971,3 +1971,25 @@ owning 10.1→6.8ms；site_count 同融合反慢
 705,535B 哈希不变。普查 1942/1942，
 test_wasm 76/76，缺口 0。契约项仍等裁决。
 详见 RESULT-WASM-UNIT113.md。
+
+## unit114 寄存器名 intern
+
+定价 si_build plain 墙 115.5ms，analyses
+15.5（owning 6.8）、owning_scan 9.0、
+whole 14.1。每函数 intern（名→int id，
+缓存跨 returns_owning/site_count/
+rewrite/emit），分析表与 fctx 表全改
+id 数组（prims option、owning/escaped/
+fresh/fallible/defined bool、uses int、
+local/status int）；owning 候选序改
+intern 序（最小不动点，16 趟上限
+caveat 同 106b）。交错 A/B si_build
+plain 墙中位31 120.4→113.3ms，analyses
+15.6→10.3、owning 6.9→4.1、whole
+14.1→11.2；代价 returns_owning
+4.7→6.5（intern 建表）、uses 1.4→2.8
+披露。examples186 705,535B 哈希不变，
+dump-ir/报错探针逐字同。普查
+1942/1942，test_wasm 76/76，缺口 0。
+read_split span 与契约项仍等裁决。
+详见 RESULT-WASM-UNIT114.md。
