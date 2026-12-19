@@ -1,8 +1,9 @@
-type value = Simple of string | Error of string | Int of int64 | Bulk of string option | Array of value list option
+type value = Simple of string | Error of string | Int of int64 | Bulk of string option | Array of value list option | Multi of value list
 let rec encode = function
  | Simple s -> "+"^s^"\r\n" | Error s -> "-"^s^"\r\n"
  | Int n -> ":"^Int64.to_string n^"\r\n"
  | Bulk None -> "$-1\r\n" | Bulk (Some s) -> "$"^string_of_int (String.length s)^"\r\n"^s^"\r\n"
+ | Multi xs -> String.concat "" (List.map encode xs)
  | Array None -> "*-1\r\n"
  | Array (Some xs) -> "*"^string_of_int (List.length xs)^"\r\n"^String.concat "" (List.map encode xs)
 let parse s =
