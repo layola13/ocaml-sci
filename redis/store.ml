@@ -4019,12 +4019,14 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
              else Hashtbl.replace expiry k deadline);
           Resp.Bulk (Some v)))
  | "GETEX"::_, _ -> Resp.Error "ERR wrong number of arguments for 'getex' command"
- | "GET"::_, _::k::_ -> if Hashtbl.mem hashes k||Hashtbl.mem lists k||Hashtbl.mem sets k||Hashtbl.mem zsets k||Hashtbl.mem hlls k||Hashtbl.mem streams k then Resp.Error wrong else Resp.Bulk (Hashtbl.find_opt tbl k)
+ | "GET"::_, _::k::[] -> if Hashtbl.mem hashes k||Hashtbl.mem lists k||Hashtbl.mem sets k||Hashtbl.mem zsets k||Hashtbl.mem hlls k||Hashtbl.mem streams k then Resp.Error wrong else Resp.Bulk (Hashtbl.find_opt tbl k)
+ | "GET"::_, _ -> Resp.Error "ERR wrong number of arguments for 'get' command"
  | "DEL"::_, _::ks -> Resp.Int (Int64.of_int (List.fold_left (fun a k -> ignore (expired k); if exists k then (remove_all k; a+1) else a) 0 ks))
  | "EXISTS"::_, _::ks -> Resp.Int (Int64.of_int (List.fold_left (fun a k -> ignore (expired k); if exists k then a+1 else a) 0 ks))
  | "INCR"::_, _::k::_ ->
    if exists k && not (Hashtbl.mem tbl k) then Resp.Error wrong else (match (match Hashtbl.find_opt tbl k with None->Some 0L|Some v->Int64.of_string_opt v) with None->Resp.Error "ERR value is not an integer or out of range"|Some cur->if cur=Int64.max_int then Resp.Error "ERR increment or decrement would overflow" else let nv=Int64.add cur 1L in Hashtbl.replace tbl k (Int64.to_string nv); Resp.Int nv)
- | "TYPE"::_, _::k::_ -> Resp.Simple (if Hashtbl.mem tbl k || Hashtbl.mem hlls k then "string" else if Hashtbl.mem hashes k then "hash" else if Hashtbl.mem lists k then "list" else if Hashtbl.mem sets k then "set" else if Hashtbl.mem zsets k then "zset" else if Hashtbl.mem streams k then "stream" else "none")
+ | "TYPE"::_, _::k::[] -> Resp.Simple (if Hashtbl.mem tbl k || Hashtbl.mem hlls k then "string" else if Hashtbl.mem hashes k then "hash" else if Hashtbl.mem lists k then "list" else if Hashtbl.mem sets k then "set" else if Hashtbl.mem zsets k then "zset" else if Hashtbl.mem streams k then "stream" else "none")
+ | "TYPE"::_, _ -> Resp.Error "ERR wrong number of arguments for 'type' command"
  | "HSET"::_, _::k::rest ->
    if rest = [] || List.length rest mod 2 = 1 then
      Resp.Error "ERR wrong number of arguments for 'hset' command"
@@ -4182,7 +4184,8 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
  | "PTTL"::_, _::k::_ -> ignore (expired k); (match Hashtbl.find_opt expiry k with Some t when exists k -> Resp.Int (Int64.of_float (max 0. ((t -. Unix.gettimeofday()) *. 1000.))) | _ -> Resp.Int (if exists k then -1L else -2L))
  | "EXPIRETIME"::_, _::k::_ -> ignore (expired k); (match Hashtbl.find_opt expiry k with Some t when exists k -> Resp.Int (Int64.of_float t) | _ -> Resp.Int (if exists k then -1L else -2L))
  | "PEXPIRETIME"::_, _::k::_ -> (match Hashtbl.find_opt expiry k with Some t when exists k -> Resp.Int (Int64.of_float (t *. 1000.)) | _ -> Resp.Int (if exists k then -1L else -2L))
- | "HDEL"::_, _::k::fs -> Resp.Int (Int64.of_int (match Hashtbl.find_opt hashes k with Some h->let n=List.fold_left (fun a f->if Hashtbl.mem h f then (Hashtbl.remove h f;Hashtbl.remove hexpiry (k,f);a+1) else a) 0 fs in if Hashtbl.length h=0 then remove_all k; n|None->0))
+ | "HDEL"::_, _::k::(_::_ as fs) -> if exists k && not (Hashtbl.mem hashes k) then Resp.Error wrong else Resp.Int (Int64.of_int (match Hashtbl.find_opt hashes k with Some h->let n=List.fold_left (fun a f->if Hashtbl.mem h f then (Hashtbl.remove h f;Hashtbl.remove hexpiry (k,f);a+1) else a) 0 fs in if Hashtbl.length h=0 then remove_all k; n|None->0))
+ | "HDEL"::_, _ -> Resp.Error "ERR wrong number of arguments for 'hdel' command"
  | (("BLPOP"|"BRPOP") as cmd)::_, _::ks ->
    let ks,timeout_s=match List.rev ks with t::r->List.rev r,t|[]->[],"0" in
    if ks=[] then Resp.Error ("ERR wrong number of arguments for '"^String.lowercase_ascii cmd^"' command") else
@@ -4384,10 +4387,13 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
  | "MSET"::_, _::kvs -> if kvs=[] || List.length kvs mod 2=1 then Resp.Error "ERR wrong number of arguments for 'mset' command" else (let rec go=function k::v::r->ignore (expired k); remove_all k; Hashtbl.replace tbl k v; go r|_->() in go kvs; Resp.Simple "OK")
  | "MGET"::_, _::ks -> Resp.Array (Some (List.map (fun k->ignore (expired k); Resp.Bulk (Hashtbl.find_opt tbl k)) ks))
  | "APPEND"::_, _::k::v::_ -> if exists k && not (Hashtbl.mem tbl k) then Resp.Error wrong else let nv=(match Hashtbl.find_opt tbl k with Some o->o|None->"")^v in Hashtbl.replace tbl k nv; Resp.Int (Int64.of_int (String.length nv))
- | "STRLEN"::_, _::k::_ -> if exists k && not (Hashtbl.mem tbl k) then Resp.Error wrong else Resp.Int (Int64.of_int (match Hashtbl.find_opt tbl k with Some v->String.length v|None->0))
+ | "STRLEN"::_, _::k::[] -> if exists k && not (Hashtbl.mem tbl k) then Resp.Error wrong else Resp.Int (Int64.of_int (match Hashtbl.find_opt tbl k with Some v->String.length v|None->0))
+ | "STRLEN"::_, _ -> Resp.Error "ERR wrong number of arguments for 'strlen' command"
  | "LRANGE"::_, _::k::s::e::_ -> (match int_of_string_opt s,int_of_string_opt e with Some si,Some ei->(match Hashtbl.find_opt lists k with None->if exists k then Resp.Error wrong else Resp.Array (Some []) | Some r->let n=List.length !r in let norm i=if i<0 then n+i else i in let s=max 0 (norm si) and e=min (n-1) (norm ei) in Resp.Array (Some (List.mapi (fun i v->(i,v)) !r |> List.filter (fun (i,_)->i>=s&&i<=e) |> List.map (fun (_,v)->Resp.Bulk (Some v)))))|_->Resp.Error "ERR value is not an integer or out of range")
- | "HGETALL"::_, _::k::_ -> (match Hashtbl.find_opt hashes k with None->if exists k then Resp.Error wrong else Resp.Array (Some []) | Some h->Resp.Array (Some (Hashtbl.fold (fun f v a->Resp.Bulk (Some f)::Resp.Bulk (Some v)::a) h [])))
- | "SMEMBERS"::_, _::k::_ -> (match Hashtbl.find_opt sets k with None->if exists k then Resp.Error wrong else Resp.Array (Some []) | Some h->Resp.Array (Some (Hashtbl.fold (fun v () a->Resp.Bulk (Some v)::a) h [])))
+ | "HGETALL"::_, _::k::[] -> (match Hashtbl.find_opt hashes k with None->if exists k then Resp.Error wrong else Resp.Array (Some []) | Some h->Resp.Array (Some (Hashtbl.fold (fun f v a->Resp.Bulk (Some f)::Resp.Bulk (Some v)::a) h [])))
+ | "HGETALL"::_, _ -> Resp.Error "ERR wrong number of arguments for 'hgetall' command"
+ | "SMEMBERS"::_, _::k::[] -> (match Hashtbl.find_opt sets k with None->if exists k then Resp.Error wrong else Resp.Array (Some []) | Some h->Resp.Array (Some (Hashtbl.fold (fun v () a->Resp.Bulk (Some v)::a) h [])))
+ | "SMEMBERS"::_, _ -> Resp.Error "ERR wrong number of arguments for 'smembers' command"
  | "ZRANGE"::_, _::k::s::e::rest -> (match int_of_string_opt s,int_of_string_opt e with Some si,Some ei->(match Hashtbl.find_opt zsets k with None->if exists k then Resp.Error wrong else Resp.Array (Some []) | Some h->let sorted=Hashtbl.fold (fun m sc a->(sc,m)::a) h [] |> List.sort (fun (a,x) (b,y)->if a<>b then compare a b else compare x y) in let n=List.length sorted in let norm i=if i<0 then n+i else i in let s=max 0 (norm si) and e=min (n-1) (norm ei) in let withscores=List.exists (fun x->String.uppercase_ascii x="WITHSCORES") rest in Resp.Array (Some (List.mapi (fun i v->(i,v)) sorted |> List.filter (fun (i,_)->i>=s&&i<=e) |> List.concat_map (fun (_,(sc,m))->if withscores then [Resp.Bulk (Some m);Resp.Bulk (Some (Printf.sprintf "%g" sc))] else [Resp.Bulk (Some m)]))))|_->Resp.Error "ERR value is not an integer or out of range")
  | "ZREVRANGE"::_, _::k::s::e::rest -> (match int_of_string_opt s,int_of_string_opt e with Some si,Some ei->(match Hashtbl.find_opt zsets k with None->if exists k then Resp.Error wrong else Resp.Array (Some []) | Some h->let sorted=Hashtbl.fold (fun m sc a->(sc,m)::a) h [] |> List.sort (fun (a,x) (b,y)->if a<>b then compare b a else compare y x) in let n=List.length sorted in let norm i=if i<0 then n+i else i in let s=max 0 (norm si) and e=min (n-1) (norm ei) in let withscores=List.exists (fun x->String.uppercase_ascii x="WITHSCORES") rest in Resp.Array (Some (List.mapi (fun i v->(i,v)) sorted |> List.filter (fun (i,_)->i>=s&&i<=e) |> List.concat_map (fun (_,(sc,m))->if withscores then [Resp.Bulk (Some m);Resp.Bulk (Some (Printf.sprintf "%g" sc))] else [Resp.Bulk (Some m)]))))|_->Resp.Error "ERR value is not an integer or out of range")
  | (("ZRANGEBYSCORE"|"ZREVRANGEBYSCORE") as cmd)::_, _::k::b1::b2::rest ->
@@ -4412,14 +4418,20 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
              |> List.sort (fun (a,x) (b,y)->if a<>b then (if cmd="ZRANGEBYSCORE" then compare a b else compare b a) else (if cmd="ZRANGEBYSCORE" then compare x y else compare y x)) in
            let sorted=match limit with None->sorted|Some (off,cnt)->List.mapi (fun i v->(i,v)) sorted |> List.filter (fun (i,_)->i>=off&&(cnt<0||i<off+cnt)) |> List.map snd in
            Resp.Array (Some (List.concat_map (fun (sc,m)->if withscores then [Resp.Bulk (Some m);Resp.Bulk (Some (Printf.sprintf "%g" sc))] else [Resp.Bulk (Some m)]) sorted))))
- | "HLEN"::_, _::k::_ -> (match Hashtbl.find_opt hashes k with Some h->Resp.Int (Int64.of_int (Hashtbl.length h))|None->if exists k then Resp.Error wrong else Resp.Int 0L)
- | "SCARD"::_, _::k::_ -> (match Hashtbl.find_opt sets k with Some h->Resp.Int (Int64.of_int (Hashtbl.length h))|None->if exists k then Resp.Error wrong else Resp.Int 0L)
- | "ZCARD"::_, _::k::_ -> (match Hashtbl.find_opt zsets k with Some h->Resp.Int (Int64.of_int (Hashtbl.length h))|None->if exists k then Resp.Error wrong else Resp.Int 0L)
- | "HEXISTS"::_, _::k::f::_ -> (match Hashtbl.find_opt hashes k with Some h->Resp.Int (if Hashtbl.mem h f then 1L else 0L)|None->if exists k then Resp.Error wrong else Resp.Int 0L)
+ | "HLEN"::_, _::k::[] -> (match Hashtbl.find_opt hashes k with Some h->Resp.Int (Int64.of_int (Hashtbl.length h))|None->if exists k then Resp.Error wrong else Resp.Int 0L)
+ | "HLEN"::_, _ -> Resp.Error "ERR wrong number of arguments for 'hlen' command"
+ | "SCARD"::_, _::k::[] -> (match Hashtbl.find_opt sets k with Some h->Resp.Int (Int64.of_int (Hashtbl.length h))|None->if exists k then Resp.Error wrong else Resp.Int 0L)
+ | "SCARD"::_, _ -> Resp.Error "ERR wrong number of arguments for 'scard' command"
+ | "ZCARD"::_, _::k::[] -> (match Hashtbl.find_opt zsets k with Some h->Resp.Int (Int64.of_int (Hashtbl.length h))|None->if exists k then Resp.Error wrong else Resp.Int 0L)
+ | "ZCARD"::_, _ -> Resp.Error "ERR wrong number of arguments for 'zcard' command"
+ | "HEXISTS"::_, _::k::f::[] -> (match Hashtbl.find_opt hashes k with Some h->Resp.Int (if Hashtbl.mem h f then 1L else 0L)|None->if exists k then Resp.Error wrong else Resp.Int 0L)
+ | "HEXISTS"::_, _ -> Resp.Error "ERR wrong number of arguments for 'hexists' command"
  | (("INCRBY"|"DECRBY") as cmd)::_, _::k::d::_ -> if exists k && not (Hashtbl.mem tbl k) then Resp.Error wrong else (match (try Some (Int64.of_string d) with _->None), (match Hashtbl.find_opt tbl k with None->Some 0L|Some v->try Some (Int64.of_string v) with _->None) with Some delta, Some cur->if cmd="DECRBY"&&delta=Int64.min_int then Resp.Error "ERR increment or decrement would overflow" else let delta=if cmd="DECRBY" then Int64.neg delta else delta in if (delta>0L&&cur>Int64.sub Int64.max_int delta)||(delta<0L&&cur<Int64.sub Int64.min_int delta) then Resp.Error "ERR increment or decrement would overflow" else let nv=Int64.add cur delta in Hashtbl.replace tbl k (Int64.to_string nv); Resp.Int nv | _->Resp.Error "ERR value is not an integer or out of range")
  | "LINDEX"::_, _::k::i::_ -> (match int_of_string_opt i with None->Resp.Error "ERR value is not an integer or out of range"|Some iv->(match Hashtbl.find_opt lists k with None->if exists k then Resp.Error wrong else Resp.Bulk None|Some r->let n=List.length !r in let i=if iv<0 then n+iv else iv in Resp.Bulk (if i<0||i>=n then None else Some (List.nth !r i))))
- | "HKEYS"::_, _::k::_ -> (match Hashtbl.find_opt hashes k with None->if exists k then Resp.Error wrong else Resp.Array (Some []) | Some h->Resp.Array (Some (Hashtbl.fold (fun f _ a->Resp.Bulk (Some f)::a) h [])))
- | "HVALS"::_, _::k::_ -> (match Hashtbl.find_opt hashes k with None->if exists k then Resp.Error wrong else Resp.Array (Some []) | Some h->Resp.Array (Some (Hashtbl.fold (fun _ v a->Resp.Bulk (Some v)::a) h [])))
+ | "HKEYS"::_, _::k::[] -> (match Hashtbl.find_opt hashes k with None->if exists k then Resp.Error wrong else Resp.Array (Some []) | Some h->Resp.Array (Some (Hashtbl.fold (fun f _ a->Resp.Bulk (Some f)::a) h [])))
+ | "HKEYS"::_, _ -> Resp.Error "ERR wrong number of arguments for 'hkeys' command"
+ | "HVALS"::_, _::k::[] -> (match Hashtbl.find_opt hashes k with None->if exists k then Resp.Error wrong else Resp.Array (Some []) | Some h->Resp.Array (Some (Hashtbl.fold (fun _ v a->Resp.Bulk (Some v)::a) h [])))
+ | "HVALS"::_, _ -> Resp.Error "ERR wrong number of arguments for 'hvals' command"
  | "HMGET"::_, _::k::(_::_ as fs) -> (match Hashtbl.find_opt hashes k with None->if exists k then Resp.Error wrong else Resp.Array (Some (List.map (fun _->Resp.Bulk None) fs)) | Some h->Resp.Array (Some (List.map (fun f->Resp.Bulk (Hashtbl.find_opt h f)) fs)))
  | "HMGET"::_, _ -> Resp.Error "ERR wrong number of arguments for 'hmget' command"
  | "LPUSHX"::_, _::k::vs -> (match Hashtbl.find_opt lists k with None->if exists k then Resp.Error wrong else Resp.Int 0L | Some r->r:=List.rev vs @ !r; Resp.Int (Int64.of_int (List.length !r)))
