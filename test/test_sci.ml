@@ -424093,7 +424093,13 @@ L_BAD:
     return 1
 |}
 
-(* fd/stat raw exits (komodo ocaml-sa channel layer): open_options
+(* sigbatch: fork/dup2 deliberately not checked here -- interp
+   GT implements them for real (c/bear), emit_js answers -38
+   ENOSYS (bear-confirmed JS caliber); running them in-process
+   would fork the test runner and dup stdout onto stderr,
+   poisoning every later differential.  JS -38 coverage lives
+   in the ococ harness / whole-program smoke.
+   fd/stat raw exits (komodo ocaml-sa channel layer): open_options
    handle is raw fd + 1000000, channels read/write/close through
    sa_fd_* on the bare fd, sa_stat/sa_lstat fill the 144-byte
    kernel struct stat (size at +48, mode at +24). *)
@@ -424240,14 +424246,6 @@ L_ENTRY:
     c = call @chk(r, 0)
     cnt = add cnt, c
     !c
-    r = call @sa_unix_fork()
-    c = call @chk(r, -38)
-    cnt = add cnt, c
-    !c
-    r = call @sa_dup2(1, 2, 0)
-    c = call @chk(r, -38)
-    cnt = add cnt, c
-    !c
     r = call @sa_std_fs_remove(&SB_PATH, 23)
     c = call @chk(r, 0)
     cnt = add cnt, c
@@ -424257,7 +424255,7 @@ L_ENTRY:
     !fd
     !slot
     !st
-    done = eq cnt, 24
+    done = eq cnt, 22
     !cnt
     br done -> L_OK, L_BAD
 L_OK:
