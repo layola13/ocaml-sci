@@ -15841,11 +15841,6 @@ function __pty_spawn(file, fileLen, argv, argvLen, cols, rows, cwd, cwdLen, out)
   if (child.unref) child.unref();
   if (sock.unref) sock.unref();
   const sess = { child: child, fd: fd, pid: 0, buf: "" };
-  let cwdB = new Uint8Array(0);
-  if (cwd !== null && __truncn(cwdLen) > 0) {
-    try { cwdB = __bytes(cwd, cwdLen); }
-    catch (e) { try { child.kill(); } catch (e2) {} return 6; }
-  }
   const resp = __pty_cmd(sess,
     "spawn " + (__truncn(cols) & 0xFFFF) + " "
     + (__truncn(rows) & 0xFFFF) + " " + __pty_b64(fileB) + " "
