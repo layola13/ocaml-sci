@@ -625,7 +625,35 @@ type my_result = {
    multiple ON CONFLICT clauses and target ASC/DESC/
    COLLATE/expression/qualified columns are
    SQLITE_ERROR (SQLite allows them; documented
-   bound).
+   bound).  Unit 86 adds RETURNING * | item, ...
+   (at most 8 items, * alone, AS aliases only as for
+   SELECT items) after INSERT (plain / OR IGNORE /
+   OR REPLACE / REPLACE verb / INSERT..SELECT /
+   UPSERT), UPDATE and DELETE: inserted rows (rowid
+   alias assigned), the new row for REPLACE, the
+   updated row for UPSERT DO UPDATE and UPDATE, the
+   pre-delete row for DELETE, in processing order;
+   skipped rows (OR IGNORE, DO NOTHING, a false
+   DO UPDATE WHERE) return nothing.  Items are
+   columns (optionally qualified with the target
+   table) or unit 75-79/83 expressions (scalar
+   subqueries on the pre-statement snapshot), keyed
+   by alias, table column spelling, or trimmed
+   source text (<= 255 bytes unaliased).  query_json
+   executes and returns the JSON row array as for
+   SELECT (a DML statement without RETURNING still
+   errors without effect), exec executes and
+   discards the rows, prepare validates shape and
+   references, step_json / sqlite3_step yield the
+   rows one per step from a per-statement cache
+   (the statement executes once; reset re-executes).
+   ? parameters bind in written order, RETURNING
+   parameters last.  An empty RETURNING, an unknown
+   column/qualifier, an aggregate item, DISTINCT /
+   GROUP BY / ORDER BY / LIMIT tails, RETURNING
+   after DDL, a second RETURNING, a bare alias,
+   t.* and *, item are SQLITE_ERROR (SQLite allows
+   *, item and bare aliases; documented bound).
    IN is three-valued as an OR of
    equalities: a hit needs an equal value; with no equal
    value, a NULL/NaN cell or list value makes IN and
@@ -1211,6 +1239,11 @@ type sqlite_upsert = {
   sq_up_where : sqlite_where;
 }
 
+(* Unit 86 RETURNING: None = no clause, Some None =
+   RETURNING *, Some (Some items) = item list
+   (columns / expressions only, at most 8) *)
+type sqlite_returning = sqlite_item list option option
+
 type sqlite_parsed =
   (* unit 74: if_not_exists, name, columns, NOT NULL
      flags, per-column exact-INTEGER type flags,
@@ -1225,10 +1258,12 @@ type sqlite_parsed =
   | Sq_insert of int * string * string list option
                  * sqlite_value list list
                  * sqlite_upsert option
+                 * sqlite_returning
   | Sq_insert_select of int * string * string list option
                         * string * sqlite_item list option
                         * sqlite_where
                         * sqlite_upsert option
+                        * sqlite_returning
   (* join: (second table, LEFT flag, ON left ref, ON right ref) *)
   | Sq_select of bool * string
                  * (string * bool * sqlite_colref
@@ -1243,7 +1278,8 @@ type sqlite_parsed =
   | Sq_union of bool * sqlite_parsed * sqlite_parsed
                 * sqlite_order * sqlite_limit * sqlite_limit
   | Sq_update of string * (string * sqlite_expr) list * sqlite_where
-  | Sq_delete of string * sqlite_where
+                 * sqlite_returning
+  | Sq_delete of string * sqlite_where * sqlite_returning
   | Sq_drop of bool * string
   (* unit 72: 0 BEGIN, 1 COMMIT/END, 2 ROLLBACK *)
   | Sq_txn of int
@@ -1257,6 +1293,9 @@ type sqlite_stmt = {
   sq_binds : (int, sqlite_cell) Hashtbl.t;
   mutable sq_cursor : int;
   mutable sq_done : bool;
+  (* unit 86: RETURNING rows cached at first step *)
+  mutable sq_ret_cache :
+    (string list * sqlite_cell list list) option;
 }
 
 exception Sq_error of int
@@ -2151,6 +2190,57 @@ let sq_parse (sql : string) : sqlite_parsed =
     in
     (order, limit, offset)
   in
+  (* Unit 86 RETURNING clause: * alone or up to 8
+     column/expression items with optional AS alias
+     (the SELECT item shape without aggregates --
+     an aggregate name errors as an unknown function
+     in expression position).  A bare alias is left
+     unconsumed and fails the trailing check. *)
+  let opt_returning () =
+    if not (accept_kw "RETURNING") then None
+    else if accept_char '*' then Some None
+    else begin
+      let item () =
+        skip ();
+        let start = !pos in
+        let e = expr () in
+        let stop = ref !pos in
+        while !stop > start
+              && (sql.[!stop - 1] = ' '
+                  || sql.[!stop - 1] = '\t'
+                  || sql.[!stop - 1] = '\n'
+                  || sql.[!stop - 1] = '\r')
+        do decr stop done;
+        let raw = String.sub sql start (!stop - start) in
+        let base =
+          match e with
+          | Sq_expr_col r -> Sq_item_col (r, None)
+          | _ -> Sq_item_expr (e, raw, None)
+        in
+        if accept_kw "AS" then begin
+          let alias = name () in
+          match base with
+          | Sq_item_col (c, _) -> Sq_item_col (c, Some alias)
+          | Sq_item_expr (e, raw, _) ->
+              Sq_item_expr (e, raw, Some alias)
+          | Sq_item_agg _ -> err ()
+        end else begin
+          (match base with
+           | Sq_item_expr (_, raw, None)
+             when String.length raw > 255 -> err ()
+           | _ -> ());
+          base
+        end
+      in
+      let rec go acc =
+        let it = item () in
+        let acc = it :: acc in
+        if List.length acc > 8 then err ();
+        if accept_char ',' then go acc else List.rev acc
+      in
+      Some (Some (go []))
+    end
+  in
   let stmt =
     let kw = sq_upper (ident ()) in
     if kw = "CREATE" then begin
@@ -2429,8 +2519,10 @@ let sq_parse (sql : string) : sqlite_parsed =
         let upsert =
           opt_upsert (let (conds, _, _) = where in conds <> [])
         in
+        let returning = opt_returning () in
         Sq_insert_select
-          (mode, tname, cols, src, src_cols, where, upsert)
+          (mode, tname, cols, src, src_cols, where, upsert,
+           returning)
       end else begin
       expect_kw "VALUES";
       let row () =
@@ -2452,7 +2544,8 @@ let sq_parse (sql : string) : sqlite_parsed =
       in
       let vals = rows [] in
       let upsert = opt_upsert true in
-      Sq_insert (mode, tname, cols, vals, upsert)
+      let returning = opt_returning () in
+      Sq_insert (mode, tname, cols, vals, upsert, returning)
       end
     end else if kw = "SELECT" then begin
       (* aggregate call after its function name w; '(' consumed *)
@@ -2679,12 +2772,14 @@ let sq_parse (sql : string) : sqlite_parsed =
       let sets = assigns [] in
       if List.length sets > 8 then err ();
       let where = opt_where () in
-      Sq_update (tname, sets, where)
+      let returning = opt_returning () in
+      Sq_update (tname, sets, where, returning)
     end else if kw = "DELETE" then begin
       ignore (accept_kw "FROM");
       let tname = name () in
       let where = opt_where () in
-      Sq_delete (tname, where)
+      let returning = opt_returning () in
+      Sq_delete (tname, where, returning)
     end else if kw = "DROP" then begin
       (* unit 73: DROP INDEX ... | DROP TABLE ... *)
       if accept_kw "INDEX" then begin
@@ -3920,12 +4015,23 @@ let sq_upsert_scalars = function
              (fun (_, e) -> sq_expr_scalars e) sets)
       @ sq_where_scalars up.sq_up_where
 
+let sq_returning_scalars = function
+  | None | Some None -> []
+  | Some (Some items) ->
+      List.concat_map
+        (function
+          | Sq_item_expr (e, _, _) -> sq_expr_scalars e
+          | Sq_item_col _ | Sq_item_agg _ -> [])
+        items
+
 let rec sq_parsed_scalars = function
   | Sq_create _ | Sq_drop _ | Sq_txn _
   | Sq_create_index _ | Sq_drop_index _ -> ([], [])
-  | Sq_insert (_, _, _, _, upsert) ->
-      (sq_upsert_scalars upsert, [])
-  | Sq_insert_select (_, _, _, _, src_cols, where, upsert) ->
+  | Sq_insert (_, _, _, _, upsert, returning) ->
+      (sq_upsert_scalars upsert
+       @ sq_returning_scalars returning, [])
+  | Sq_insert_select (_, _, _, _, src_cols, where, upsert,
+                      returning) ->
       let items =
         match src_cols with
         | None -> []
@@ -3938,7 +4044,8 @@ let rec sq_parsed_scalars = function
               items
       in
       (items @ sq_where_scalars where
-       @ sq_upsert_scalars upsert, [])
+       @ sq_upsert_scalars upsert
+       @ sq_returning_scalars returning, [])
   | Sq_select (_, _, _, cols, where, _, having, order,
                _, _) ->
       let items, agg_items =
@@ -3975,11 +4082,14 @@ let rec sq_parsed_scalars = function
       let (a1, b1) = sq_parsed_scalars lb in
       let (a2, b2) = sq_parsed_scalars rb in
       (a1 @ a2, b1 @ b2)
-  | Sq_update (_, sets, where) ->
+  | Sq_update (_, sets, where, returning) ->
       (List.concat_map
          (fun (_, e) -> sq_expr_scalars e) sets
-       @ sq_where_scalars where, [])
-  | Sq_delete (_, where) -> (sq_where_scalars where, [])
+       @ sq_where_scalars where
+       @ sq_returning_scalars returning, [])
+  | Sq_delete (_, where, returning) ->
+      (sq_where_scalars where
+       @ sq_returning_scalars returning, [])
 
 let sq_validate_scalar db sc =
   match sq_table_of db sc.sq_sc_table with
@@ -4130,20 +4240,28 @@ let sq_upsert_materialize db binds = function
           sq_up_where =
             sq_where_materialize db binds up.sq_up_where }
 
+let sq_returning_materialize db binds = function
+  | Some (Some items) ->
+      Some
+        (Some (List.map (sq_item_materialize db binds) items))
+  | ret -> ret
+
 let rec sq_materialize db binds = function
-  | Sq_insert (mode, tname, cols, rows, upsert) ->
+  | Sq_insert (mode, tname, cols, rows, upsert, returning) ->
       Sq_insert
         (mode, tname, cols, rows,
-         sq_upsert_materialize db binds upsert)
+         sq_upsert_materialize db binds upsert,
+         sq_returning_materialize db binds returning)
   | Sq_insert_select (mode, tname, cols, src, src_cols, where,
-                      upsert) ->
+                      upsert, returning) ->
       Sq_insert_select
         (mode, tname, cols, src,
          Option.map
            (List.map (sq_item_materialize db binds))
            src_cols,
          sq_where_materialize db binds where,
-         sq_upsert_materialize db binds upsert)
+         sq_upsert_materialize db binds upsert,
+         sq_returning_materialize db binds returning)
   | Sq_select (distinct, tname, join, cols, where, group,
                having, order, limit, offset) ->
       Sq_select
@@ -4165,16 +4283,19 @@ let rec sq_materialize db binds = function
       Sq_union
         (all, sq_materialize db binds lb,
          sq_materialize db binds rb, order, limit, offset)
-  | Sq_update (tname, sets, where) ->
+  | Sq_update (tname, sets, where, returning) ->
       Sq_update
         (tname,
          List.map
            (fun (c, e) ->
               (c, sq_expr_materialize db binds e))
            sets,
-         sq_where_materialize db binds where)
-  | Sq_delete (tname, where) ->
-      Sq_delete (tname, sq_where_materialize db binds where)
+         sq_where_materialize db binds where,
+         sq_returning_materialize db binds returning)
+  | Sq_delete (tname, where, returning) ->
+      Sq_delete
+        (tname, sq_where_materialize db binds where,
+         sq_returning_materialize db binds returning)
   | stmt -> stmt
 
 (* WHERE validation outside SELECT (UPDATE / DELETE /
@@ -4461,6 +4582,8 @@ let sq_row_conflicts sets cand row =
 let sq_insert_apply db t mode new_rows =
   let sets = sq_unique_sets db t in
   let cur = ref t.sq_rows in
+  (* unit 86: appended rows in processing order *)
+  let ret = ref [] in
   List.iter
     (fun row ->
        let row =
@@ -4489,11 +4612,12 @@ let sq_insert_apply db t mode new_rows =
                  (fun r -> not (sq_row_conflicts sets row r))
                  !cur;
            if List.length !cur >= 32 then raise (Sq_error 13);
-           cur := !cur @ [ row ]
+           cur := !cur @ [ row ];
+           ret := row :: !ret
          end
        end)
     new_rows;
-  !cur
+  (!cur, List.rev !ret)
 
 (* Unit 85: a column reference in an UPSERT SET
    expression or WHERE is the candidate row when
@@ -4599,6 +4723,8 @@ let sq_upsert_apply db binds t up new_rows =
       t.sq_notnull row
   in
   let cur = ref t.sq_rows in
+  (* unit 86: appended / updated rows in order *)
+  let ret = ref [] in
   List.iter
     (fun cand0 ->
        let cand =
@@ -4663,15 +4789,40 @@ let sq_upsert_apply db binds t up new_rows =
              cur :=
                List.mapi
                  (fun j row -> if j = idx then new_old else row)
-                 !cur
+                 !cur;
+             ret := new_old :: !ret
            end
        | None, _ ->
            if List.exists (sq_row_conflicts sets cand) !cur
            then raise (Sq_error 1);
            if List.length !cur >= 32 then raise (Sq_error 13);
-           cur := !cur @ [ cand ])
+           cur := !cur @ [ cand ];
+           ret := cand :: !ret)
     new_rows;
-  !cur
+  (!cur, List.rev !ret)
+
+(* Unit 86 RETURNING reference validation against the
+   target table: a qualifier must name the target
+   table, columns must exist (expression columns
+   included). *)
+let sq_validate_returning tname t = function
+  | None | Some None -> ()
+  | Some (Some items) ->
+      let check (qual, c) =
+        (match qual with
+         | None -> ()
+         | Some q ->
+             if sq_upper q <> sq_upper tname then
+               raise (Sq_error 1));
+        if sq_col_index t c = None then raise (Sq_error 1)
+      in
+      List.iter
+        (function
+          | Sq_item_col (ref, _) -> check ref
+          | Sq_item_expr (e, _, _) ->
+              List.iter check (sq_expr_cols e)
+          | Sq_item_agg _ -> raise (Sq_error 1))
+        items
 
 (* Reference validation shared by prepare/exec/query/step:
    INSERT/SELECT/UPDATE/DELETE need the table (and columns/arity)
@@ -4695,7 +4846,7 @@ let rec sq_validate_raw db = function
                   if sq_col_index t c = None then
                     raise (Sq_error 1))
                cols)
-  | Sq_insert (_, tname, cols, rows, upsert) ->
+  | Sq_insert (_, tname, cols, rows, upsert, returning) ->
       (match sq_table_of db tname with
        | None -> raise (Sq_error 1)
        | Some t ->
@@ -4715,9 +4866,10 @@ let rec sq_validate_raw db = function
                 if List.length vals <> arity then
                   raise (Sq_error 1))
              rows;
-           sq_validate_upsert db t upsert)
+           sq_validate_upsert db t upsert;
+           sq_validate_returning tname t returning)
   | Sq_insert_select (_, tname, cols, src, src_cols, where,
-                      upsert) ->
+                      upsert, returning) ->
       (match sq_table_of db tname, sq_table_of db src with
        | Some t, Some st ->
            let arity =
@@ -4754,7 +4906,8 @@ let rec sq_validate_raw db = function
            in
            if arity <> src_arity then raise (Sq_error 1);
            sq_validate_where db st where;
-           sq_validate_upsert db t upsert
+           sq_validate_upsert db t upsert;
+           sq_validate_returning tname t returning
        | _ -> raise (Sq_error 1))
   | Sq_select (distinct, tname, join, cols, where, group,
                having, order, _, _) ->
@@ -4929,7 +5082,7 @@ let rec sq_validate_raw db = function
                     end)
              order
       end
-  | Sq_update (tname, sets, where) ->
+  | Sq_update (tname, sets, where, returning) ->
       (match sq_table_of db tname with
        | None -> raise (Sq_error 1)
        | Some t ->
@@ -4944,11 +5097,14 @@ let rec sq_validate_raw db = function
                           raise (Sq_error 1))
                   (sq_expr_cols e))
              sets;
-           sq_validate_where db t where)
-  | Sq_delete (tname, where) ->
+           sq_validate_where db t where;
+           sq_validate_returning tname t returning)
+  | Sq_delete (tname, where, returning) ->
       (match sq_table_of db tname with
        | None -> raise (Sq_error 1)
-       | Some t -> sq_validate_where db t where)
+       | Some t ->
+           sq_validate_where db t where;
+           sq_validate_returning tname t returning)
   | Sq_union (_, lb, rb, order, _, _) ->
       (* unit 71: both branches validate as plain SELECTs,
          result arities must match, compound ORDER BY keys
@@ -4995,7 +5151,55 @@ let sq_validate db stmt =
   sq_validate_scalars db stmt;
   sq_validate_raw db stmt
 
-(* Execute a non-SELECT statement; returns unit or raises Sq_error. *)
+(* Unit 86: evaluate RETURNING items over the captured
+   full rows; None when the statement has no clause.
+   Evaluated before the caller commits the new table
+   contents, so an evaluation error leaves the table
+   unchanged. *)
+let sq_returning_result binds t returning ret_rows =
+  match returning with
+  | None -> None
+  | Some None -> Some (t.sq_cols, ret_rows)
+  | Some (Some items) ->
+      let names =
+        List.map
+          (function
+            | Sq_item_col ((_, c), None) ->
+                List.nth t.sq_cols
+                  (Option.get (sq_col_index t c))
+            | Sq_item_col (_, Some a) -> a
+            | Sq_item_expr (_, _, Some a) -> a
+            | Sq_item_expr (_, raw, None) -> raw
+            | Sq_item_agg _ -> raise (Sq_error 1))
+          items
+      in
+      let rows =
+        List.map
+          (fun row ->
+             let cell_of (_, c) =
+               List.nth row (Option.get (sq_col_index t c))
+             in
+             List.map
+               (function
+                 | Sq_item_col (ref, _) -> cell_of ref
+                 | Sq_item_expr (e, _, _) ->
+                     sq_expr_eval binds cell_of e
+                 | Sq_item_agg _ -> raise (Sq_error 1))
+               items)
+          ret_rows
+      in
+      Some (names, rows)
+
+let sq_has_returning = function
+  | Sq_insert (_, _, _, _, _, Some _)
+  | Sq_insert_select (_, _, _, _, _, _, _, Some _)
+  | Sq_update (_, _, _, Some _)
+  | Sq_delete (_, _, Some _) -> true
+  | _ -> false
+
+(* Execute a non-SELECT statement; returns the
+   RETURNING result (unit 86) or None, or raises
+   Sq_error. *)
 let sq_execute_raw db binds = function
   | Sq_create (if_not_exists, tname, cols, notnull,
                int_type, sets, pk_count) ->
@@ -5043,7 +5247,8 @@ let sq_execute_raw db binds = function
              db.sq_tables
              @ [ { sq_name = tname; sq_cols = cols; sq_rows = [];
                    sq_notnull = notnull; sq_uniq = uniq;
-                   sq_rowid = rowid } ])
+                   sq_rowid = rowid } ]);
+      None
   | Sq_drop (if_exists, tname) ->
       (match sq_table_of db tname with
        | Some _ ->
@@ -5057,7 +5262,8 @@ let sq_execute_raw db binds = function
                (fun ix ->
                   sq_upper ix.sq_ix_table <> sq_upper tname)
                db.sq_indexes
-       | None -> if not if_exists then raise (Sq_error 1))
+       | None -> if not if_exists then raise (Sq_error 1));
+      None
   | Sq_create_index (unique, if_not_exists, iname, tname, cols) ->
       (* unit 73: ON table first (even when IF NOT EXISTS
          names a taken index, as in SQLite); a taken
@@ -5096,7 +5302,8 @@ let sq_execute_raw db binds = function
           db.sq_indexes
           @ [ { sq_ix_name = iname; sq_ix_table = t.sq_name;
                 sq_ix_unique = unique; sq_ix_cols = canon } ]
-      end
+      end;
+      None
   | Sq_drop_index (if_exists, iname) ->
       (match sq_index_of db iname with
        | Some _ ->
@@ -5104,8 +5311,10 @@ let sq_execute_raw db binds = function
              List.filter
                (fun ix -> sq_upper ix.sq_ix_name <> sq_upper iname)
                db.sq_indexes
-       | None -> if not if_exists then raise (Sq_error 1))
-  | Sq_insert (mode, tname, cols, rows, upsert) as stmt ->
+       | None -> if not if_exists then raise (Sq_error 1));
+      None
+  | Sq_insert (mode, tname, cols, rows, upsert, returning)
+    as stmt ->
       sq_validate db stmt;
       let t = Option.get (sq_table_of db tname) in
       (* unit 84: plain / OR ABORT judges SQLITE_FULL
@@ -5135,18 +5344,23 @@ let sq_execute_raw db binds = function
          then unit 73/74 UNIQUE + NOT NULL check over
          existing + new rows, before appending, so a
          conflict inserts nothing *)
-      (match upsert with
-       | Some up ->
-           t.sq_rows <- sq_upsert_apply db binds t up new_rows
-       | None ->
-           if mode = 0 then begin
-             let new_rows = sq_rowid_insert t new_rows in
-             sq_check_unique db t (t.sq_rows @ new_rows);
-             t.sq_rows <- t.sq_rows @ new_rows
-           end else
-             t.sq_rows <- sq_insert_apply db t mode new_rows)
+      let (rows, ret_rows) =
+        match upsert with
+        | Some up -> sq_upsert_apply db binds t up new_rows
+        | None ->
+            if mode = 0 then begin
+              let new_rows = sq_rowid_insert t new_rows in
+              sq_check_unique db t (t.sq_rows @ new_rows);
+              (t.sq_rows @ new_rows, new_rows)
+            end else sq_insert_apply db t mode new_rows
+      in
+      let result =
+        sq_returning_result binds t returning ret_rows
+      in
+      t.sq_rows <- rows;
+      result
   | Sq_insert_select (mode, tname, cols, src, src_cols, where,
-                      upsert)
+                      upsert, returning)
       as stmt ->
       sq_validate db stmt;
       let t = Option.get (sq_table_of db tname) in
@@ -5198,17 +5412,22 @@ let sq_execute_raw db binds = function
          then unit 73/74 UNIQUE + NOT NULL check over
          existing + new rows, before appending, so a
          conflict inserts nothing *)
-      (match upsert with
-       | Some up ->
-           t.sq_rows <- sq_upsert_apply db binds t up new_rows
-       | None ->
-           if mode = 0 then begin
-             let new_rows = sq_rowid_insert t new_rows in
-             sq_check_unique db t (t.sq_rows @ new_rows);
-             t.sq_rows <- t.sq_rows @ new_rows
-           end else
-             t.sq_rows <- sq_insert_apply db t mode new_rows)
-  | Sq_update (tname, sets, where) as stmt ->
+      let (rows, ret_rows) =
+        match upsert with
+        | Some up -> sq_upsert_apply db binds t up new_rows
+        | None ->
+            if mode = 0 then begin
+              let new_rows = sq_rowid_insert t new_rows in
+              sq_check_unique db t (t.sq_rows @ new_rows);
+              (t.sq_rows @ new_rows, new_rows)
+            end else sq_insert_apply db t mode new_rows
+      in
+      let result =
+        sq_returning_result binds t returning ret_rows
+      in
+      t.sq_rows <- rows;
+      result
+  | Sq_update (tname, sets, where, returning) as stmt ->
       sq_validate db stmt;
       let t = Option.get (sq_table_of db tname) in
       (* WHERE is judged on the pre-update row; unit 75
@@ -5219,7 +5438,7 @@ let sq_execute_raw db binds = function
          Unit 73: the new rows are computed whole and checked
          against UNIQUE indexes before assignment, so a
          conflict leaves the table unchanged. *)
-      let new_rows =
+      let pairs =
         List.map
           (fun row ->
              let cell_of (_, c) =
@@ -5231,34 +5450,66 @@ let sq_execute_raw db binds = function
                    (fun (col, e) -> (col, sq_expr_eval binds cell_of e))
                    sets
                in
-               List.fold_left
-                 (fun row (col, v) ->
-                    let i = Option.get (sq_col_index t col) in
-                    List.mapi
-                      (fun j c -> if j = i then v else c)
-                      row)
-                 row vals
-             else row)
+               (List.fold_left
+                  (fun row (col, v) ->
+                     let i = Option.get (sq_col_index t col) in
+                     List.mapi
+                       (fun j c -> if j = i then v else c)
+                       row)
+                  row vals,
+                true)
+             else (row, false))
           t.sq_rows
       in
       (* unit 74: rowid-alias domain validation, then
          UNIQUE + NOT NULL check, before assignment *)
-      let new_rows = sq_rowid_update t new_rows in
+      let new_rows =
+        sq_rowid_update t (List.map fst pairs)
+      in
       sq_check_unique db t new_rows;
-      t.sq_rows <- new_rows
-  | Sq_delete (tname, where) as stmt ->
+      (* unit 86: matched rows after conversion *)
+      let ret_rows =
+        List.filter_map
+          (fun (row, matched) ->
+             if matched then Some row else None)
+          (List.map2
+             (fun row (_, matched) -> (row, matched))
+             new_rows pairs)
+      in
+      let result =
+        sq_returning_result binds t returning ret_rows
+      in
+      t.sq_rows <- new_rows;
+      result
+  | Sq_delete (tname, where, returning) as stmt ->
       sq_validate db stmt;
       let t = Option.get (sq_table_of db tname) in
-      t.sq_rows <-
-        List.filter
+      let pairs =
+        List.map
           (fun row ->
-             not
-               (sq_where_matches db
-                  (fun (_, c) ->
-                     List.nth row
-                       (Option.get (sq_col_index t c)))
-                  binds where))
+             (row,
+              sq_where_matches db
+                (fun (_, c) ->
+                   List.nth row
+                     (Option.get (sq_col_index t c)))
+                binds where))
           t.sq_rows
+      in
+      let ret_rows =
+        List.filter_map
+          (fun (row, matched) ->
+             if matched then Some row else None)
+          pairs
+      in
+      let result =
+        sq_returning_result binds t returning ret_rows
+      in
+      t.sq_rows <-
+        List.filter_map
+          (fun (row, matched) ->
+             if matched then None else Some row)
+          pairs;
+      result
   | Sq_txn op ->
       (match op, db.sq_txn with
        | 0, None ->
@@ -5280,7 +5531,8 @@ let sq_execute_raw db binds = function
            db.sq_tables <- snap_tables;
            db.sq_indexes <- snap_indexes;
            db.sq_txn <- None
-       | _ -> raise (Sq_error 1))
+       | _ -> raise (Sq_error 1));
+      None
   | Sq_select _ | Sq_union _ -> raise (Sq_error 1)
 
 let sq_execute db binds stmt =
@@ -26680,7 +26932,8 @@ and call_builtin it name args =
                   let stmt =
                     { sq_stmt_db = dbh; sq_parsed = parsed;
                       sq_binds = Hashtbl.create 4;
-                      sq_cursor = 0; sq_done = false }
+                      sq_cursor = 0; sq_done = false;
+                      sq_ret_cache = None }
                   in
                   (if name = "sqlite3_prepare"
                    then Hashtbl.replace it.sqlite_stmts h stmt
@@ -26703,21 +26956,46 @@ and call_builtin it name args =
             | None -> VInt 21L
             | Some db ->
                 (try
-                   match stmt.sq_parsed with
-                   | Sq_select _ | Sq_union _ ->
-                       let (_, rows) =
-                         sq_select db stmt.sq_binds stmt.sq_parsed in
-                       if stmt.sq_cursor < List.length rows then begin
+                   match stmt.sq_ret_cache with
+                   | Some (_, rows) ->
+                       (* unit 86: cached RETURNING rows *)
+                       if stmt.sq_cursor < List.length rows
+                       then begin
                          stmt.sq_cursor <- stmt.sq_cursor + 1;
                          VInt 100L
                        end else begin
                          stmt.sq_done <- true;
                          VInt 101L
                        end
-                   | _ ->
-                       sq_execute db stmt.sq_binds stmt.sq_parsed;
-                       stmt.sq_done <- true;
-                       VInt 101L
+                   | None ->
+                       (match stmt.sq_parsed with
+                        | Sq_select _ | Sq_union _ ->
+                            let (_, rows) =
+                              sq_select db stmt.sq_binds
+                                stmt.sq_parsed in
+                            if stmt.sq_cursor
+                               < List.length rows then begin
+                              stmt.sq_cursor <-
+                                stmt.sq_cursor + 1;
+                              VInt 100L
+                            end else begin
+                              stmt.sq_done <- true;
+                              VInt 101L
+                            end
+                        | _ ->
+                            (match
+                               sq_execute db stmt.sq_binds
+                                 stmt.sq_parsed
+                             with
+                             | Some ((_, rows) as result)
+                               when rows <> [] ->
+                                 stmt.sq_ret_cache <-
+                                   Some result;
+                                 stmt.sq_cursor <- 1;
+                                 VInt 100L
+                             | _ ->
+                                 stmt.sq_done <- true;
+                                 VInt 101L))
                  with Sq_error code ->
                    stmt.sq_done <- true;
                    VInt (Int64.of_int code)))
@@ -26796,7 +27074,10 @@ and call_builtin it name args =
                   | Sq_select _ | Sq_union _ ->
                       ignore (sq_select db (Hashtbl.create 1) parsed)
                   | _ ->
-                      sq_execute db (Hashtbl.create 1) parsed);
+                      (* unit 86: RETURNING rows discarded *)
+                      ignore
+                        (sq_execute db (Hashtbl.create 1)
+                           parsed));
                  VInt 0L
                with Sq_error code -> VInt (Int64.of_int code)
            end)
@@ -26832,7 +27113,20 @@ and call_builtin it name args =
                 try
                   let parsed = sq_parse sql in
                   let (names, rows) =
-                    sq_select db (Hashtbl.create 1) parsed in
+                    match parsed with
+                    | Sq_select _ | Sq_union _ ->
+                        sq_select db (Hashtbl.create 1) parsed
+                    | _ when sq_has_returning parsed ->
+                        (* unit 86: execute, return rows *)
+                        (match
+                           sq_execute db (Hashtbl.create 1)
+                             parsed
+                         with
+                         | Some result -> result
+                         | None -> raise (Sq_error 1))
+                    | _ ->
+                        sq_select db (Hashtbl.create 1) parsed
+                  in
                   let json = sq_rows_json names rows in
                   mem_store it (need 3) Ptr (intern_text it json);
                   mem_store it (need 4) U64
@@ -26902,32 +27196,47 @@ and call_builtin it name args =
              | None -> VInt 21L
              | Some db ->
                  (try
-                    match stmt.sq_parsed with
-                    | Sq_select _ | Sq_union _ ->
-                        let (names, rows) =
-                          sq_select db stmt.sq_binds stmt.sq_parsed
+                    let emit (names, rows) =
+                      if stmt.sq_cursor < List.length rows
+                      then begin
+                        let json =
+                          sq_row_json names
+                            (List.nth rows stmt.sq_cursor)
                         in
-                        if stmt.sq_cursor < List.length rows then begin
-                          let json =
-                            sq_row_json names
-                              (List.nth rows stmt.sq_cursor)
-                          in
-                          stmt.sq_cursor <- stmt.sq_cursor + 1;
-                          mem_store it (need 1) U64 (VInt 1L);
-                          mem_store it (need 2) Ptr
-                            (intern_text it json);
-                          mem_store it (need 3) U64
-                            (VInt
-                               (Int64.of_int (String.length json)));
-                          VInt 0L
-                        end else begin
-                          stmt.sq_done <- true;
-                          VInt 0L
-                        end
-                    | _ ->
-                        sq_execute db stmt.sq_binds stmt.sq_parsed;
+                        stmt.sq_cursor <- stmt.sq_cursor + 1;
+                        mem_store it (need 1) U64 (VInt 1L);
+                        mem_store it (need 2) Ptr
+                          (intern_text it json);
+                        mem_store it (need 3) U64
+                          (VInt
+                             (Int64.of_int
+                                (String.length json)));
+                        VInt 0L
+                      end else begin
                         stmt.sq_done <- true;
                         VInt 0L
+                      end
+                    in
+                    match stmt.sq_ret_cache with
+                    | Some result -> emit result
+                    | None ->
+                        (match stmt.sq_parsed with
+                         | Sq_select _ | Sq_union _ ->
+                             emit
+                               (sq_select db stmt.sq_binds
+                                  stmt.sq_parsed)
+                         | _ ->
+                             (match
+                                sq_execute db stmt.sq_binds
+                                  stmt.sq_parsed
+                              with
+                              | Some result ->
+                                  stmt.sq_ret_cache <-
+                                    Some result;
+                                  emit result
+                              | None ->
+                                  stmt.sq_done <- true;
+                                  VInt 0L))
                   with Sq_error code ->
                     stmt.sq_done <- true;
                     VInt (Int64.of_int code)))
@@ -26941,6 +27250,7 @@ and call_builtin it name args =
        | Some stmt ->
            stmt.sq_cursor <- 0;
            stmt.sq_done <- false;
+           stmt.sq_ret_cache <- None;
            VInt 0L
        | None -> VInt 21L)
   | "sa_node_plugin_sqlite_clear_bindings" ->

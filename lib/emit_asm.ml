@@ -172608,9 +172608,9 @@ let emit_asm ?(link = Static) ?(mode = Whole) m =
     e "sa_wait_rusage_buf: .skip 16";
     e "sa_compat_page: .skip 4096";
     e "sa_dlopen_cookie: .skip 8";
-    e "sa_sqlite_stmts: .skip 65536";
+    e "sa_sqlite_stmts: .skip 524288";
     e "sa_sqlite_dbs: .skip 1048576";
-    e "sa_sqlite_fac_stmts: .skip 65536";
+    e "sa_sqlite_fac_stmts: .skip 524288";
     e "sa_sqlite_json_buf_pad: .skip 65536";
   (* unit 67: scratch grew 73728 -> 131072; keep a same-size
      pad here and declare the scratch at the end of .bss so
@@ -172848,7 +172848,7 @@ let emit_asm ?(link = Static) ?(mode = Whole) m =
     e "sa_yaml_q_col: .skip 8";
     e "sa_yaml_prev_ptr: .skip 8";
     e "sa_yaml_prev_len: .skip 8";
-    e "sa_sqlite_scratch: .skip 6291456";
+    e "sa_sqlite_scratch: .skip 6324224";
     e "sa_sqlite_txn_snap: .skip 1048576";
     e "sa_sqlite_txn_active: .skip 128";
     e "sa_sqlite_json_buf: .skip 524288";

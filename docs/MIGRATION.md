@@ -1895,6 +1895,56 @@ scratch+3149824 保留区、复用既有 WHERE 槽解析
 装回槽位以通用折叠求值（.Lsq_c85_apply 以更新
 快照区 scratch+1573376 为工作副本逐行处理），
 scratch 扩至 6291456，既有符号偏移不动，
+sqlite RETURNING（单元 86，interp 与 ASM 同语义，
+丑小鸭自定方向）：INSERT（含 OR IGNORE/REPLACE/
+ABORT、REPLACE 动词、INSERT..SELECT、UPSERT
+ON CONFLICT 后）、UPDATE、DELETE 尾随 RETURNING
+* 或 RETURNING 项[, ...]（至多 8 项，同 SELECT
+项界；* 只许独占一项，RETURNING *,a 与 t.* 界外
+报错 1，SQLite 前者合法、后者亦报错，明记）。
+项为列（可 t.col 限定、限定须为目标表，excluded.col
+报错除非表名即 excluded，同实测）或表达式（复用
+单元 75–79/83 机制：算术/函数/CASE/拼接/CAST/
+标量子查询，标量按语句前快照物化，与 SQLite 逐行变更后求值
+不同、明记偏离：如 DELETE RETURNING 标量读
+被删行删除前的值、SQLite 读删除后为 NULL），别名只收
+AS（同 SELECT 项口径，裸别名报错 1，SQLite 合法
+明记）；无别名列名为表中列名拼写、表达式为修剪
+两端空白的原文子串（至多 255B、超界无别名报错
+1，有别名不受此界，同单元 75）。返回行：INSERT
+为实际入表的新行（rowid 别名已赋值），OR IGNORE
+跳过行、UPSERT DO NOTHING 跳过行与 DO UPDATE
+WHERE 假行不返回，OR REPLACE 返回新行，UPSERT
+DO UPDATE 返回更新后行，UPDATE 返回更新后行、
+DELETE 返回删除前行，行序同处理序（VALUES 行序/
+源序/表序）；任一错误（1/13）整批原子、表不变、
+不返回行。路径面：query_json 执行并返回 JSON
+行数组（形状同 SELECT；无 RETURNING 的 DML 维持
+报错 1 且不生效），exec 照常执行并丢弃返回行
+（同 SQLite exec，RETURNING 引用仍校验），prepare
+（门面与 sqlite3_prepare）只校验形与引用，step_
+json 逐行返回（语句只执行一次、返回行缓存于
+语句槽，reset 后按当时状态与绑定重执行、clear_
+bindings 不清缓存行序），sqlite3_step 逐行 ROW
+100 后 DONE 101；? 按书写序绑定（RETURNING 内
+? 在语句其余 ? 之后），未绑定为 NULL。界：项至多
+8、每表达式至多 32 节点/深度 16/每语句节点池
+512（沿既有），返回行至多 32（表行界结构性，
+VALUES 至多 8）。坏形报错 1 且 out 槽清零、不改
+表：RETURNING 空、未知列/限定、聚合项、DISTINCT/
+GROUP BY/HAVING/ORDER BY/LIMIT 等尾随形、DDL
+（CREATE/DROP/事务）后 RETURNING、双 RETURNING、
+超 8 项、尾随垃圾（SQLite 容 UPDATE RETURNING 后
+LIMIT、本引擎报错，明记偏离）；旧语料中把
+RETURNING 当坏形的三处语句（单元 84 两处、85 一
+处）同步改为 returning zzz 未知列报错。ASM
+RETURNING 头/项/已求值返回行（列名[8][256]+行
+[32][8] 格）存 scratch+6291456 新区（init_state
+清头、缓存标志由 step 调用方置），捕获钩子在
+plain/c84/c85 apply、UPDATE、DELETE 各成功点
+逐行求值入缓存区，stmt 槽扩至 32768（返回行
+缓存于 +4096，step 逐行从缓存出、交错语句互不
+干扰），scratch 扩至 6324224，既有符号偏移不动，
 sys 文件内在函数与 sa_std_read.
 sa_std 声明 extern 已全覆盖；剩余工作为语料回归、边界加固与性能。
 
