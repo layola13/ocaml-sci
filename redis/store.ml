@@ -4664,6 +4664,10 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
  | "TOUCH"::_, _::ks -> Resp.Int (Int64.of_int (List.fold_left (fun a k->if Hashtbl.mem tbl k then a+1 else a) 0 ks))
  | "DUMP"::_, _::k::_ -> Resp.Bulk (Hashtbl.find_opt tbl k)
  | "RESTORE"::_, _::k::_::v::_ -> Hashtbl.replace tbl k v; Resp.Simple "OK"
+ | (("BZPOPMIN"|"BZPOPMAX") as cmd)::_, _::ks ->
+   let ks,_timeout = match List.rev ks with t::r->List.rev r,t|[]->[],"0" in
+   if ks=[] then Resp.Error "ERR wrong number of arguments for 'bzpopmin' command" else
+   let rec go=function []->Resp.Array None|k::rest->(match Hashtbl.find_opt zsets k with Some h when Hashtbl.length h>0->let best=Hashtbl.fold (fun m sc acc->match acc with None->Some(m,sc)|Some(_,bs)->if (cmd="BZPOPMIN"&&sc<bs)||(cmd="BZPOPMAX"&&sc>bs) then Some(m,sc) else acc) h None in (match best with Some(m,sc)->Hashtbl.remove h m; if Hashtbl.length h=0 then remove_all k; Resp.Array (Some [Resp.Bulk (Some k);Resp.Bulk (Some m);Resp.Bulk (Some (Printf.sprintf "%.17g" sc))])|None->go rest)|_->if exists k then Resp.Error wrong else go rest) in go ks
  | (("ZPOPMIN"|"ZPOPMAX") as cmd)::_, _::k::rest ->
    (match rest with
     | [] | [_] ->

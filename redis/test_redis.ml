@@ -3054,4 +3054,4 @@ check "move-acl-cat"
      | Resp.Array (Some xs) -> List.mem (Resp.Bulk (Some "move")) xs
      | _ -> false in
    mem "keyspace" && mem "write" && mem "fast" && not (mem "read"));
-print_endline "redis tests OK"
+check "bzpopmin-real" (ignore (Store.exec ["ZADD";"bzk";"1";"a";"2";"b"]); match Store.exec ["BZPOPMIN";"bzk";"0"] with Resp.Array (Some [Resp.Bulk (Some "bzk");Resp.Bulk (Some "a");_])->true|_->false);print_endline "redis tests OK"
