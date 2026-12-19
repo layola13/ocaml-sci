@@ -4197,36 +4197,52 @@ let peephole_once (n_params : int) (s : string) : string =
   let n = String.length s in
   let get i = Char.code s.[i] in
   let i = ref 0 in
-  let uacc = ref 0 in
+  (* unit 96d: single-byte fast paths (most operands) and
+     skip variants for ignored operands (no accumulator) *)
   let read_uleb () =
-    uacc := 0;
-    let shift = ref 0 in
-    let cont = ref true in
-    while !cont do
-      let b = get !i in
-      incr i;
-      uacc := !uacc lor ((b land 0x7f) lsl !shift);
-      if b land 0x80 = 0 then cont := false else shift := !shift + 7
-    done;
-    !uacc
+    let b = get !i in
+    incr i;
+    if b < 0x80 then b
+    else begin
+      let acc = ref (b land 0x7f) in
+      let shift = ref 7 in
+      let cont = ref true in
+      while !cont do
+        let b = get !i in
+        incr i;
+        acc := !acc lor ((b land 0x7f) lsl !shift);
+        if b land 0x80 = 0 then cont := false else shift := !shift + 7
+      done;
+      !acc
+    end
   in
-  let sacc = ref 0L in
+  let skip_leb () =
+    while get !i >= 0x80 do incr i done;
+    incr i
+  in
   let read_sleb () =
-    sacc := 0L;
-    let shift = ref 0 in
-    let cont = ref true in
-    while !cont do
-      let b = get !i in
-      incr i;
-      sacc := Int64.logor !sacc
-          (Int64.shift_left (Int64.of_int (b land 0x7f)) !shift);
-      if b land 0x80 = 0 then begin
-        if b land 0x40 <> 0 then
-          sacc := Int64.sub !sacc (Int64.shift_left 1L (!shift + 7));
-        cont := false
-      end else shift := !shift + 7
-    done;
-    !sacc
+    let b = get !i in
+    incr i;
+    if b < 0x80 then
+      if b land 0x40 <> 0 then Int64.of_int (b - 0x80)
+      else Int64.of_int b
+    else begin
+      let acc = ref (Int64.of_int (b land 0x7f)) in
+      let shift = ref 7 in
+      let cont = ref true in
+      while !cont do
+        let b = get !i in
+        incr i;
+        acc := Int64.logor !acc
+            (Int64.shift_left (Int64.of_int (b land 0x7f)) !shift);
+        if b land 0x80 = 0 then begin
+          if b land 0x40 <> 0 then
+            acc := Int64.sub !acc (Int64.shift_left 1L (!shift + 7));
+          cont := false
+        end else shift := !shift + 7
+      done;
+      !acc
+    end
   in
   let peep_t0 = Sys.time () in
   try
@@ -4242,7 +4258,7 @@ let peephole_once (n_params : int) (s : string) : string =
     let extra_tys = Array.of_list (List.rev !extra_tys) in
     let locals_end = !i in
     (* decode to parallel arrays *)
-    let cap = ref 256 in
+    let cap = ref (max 256 (min 16384 (n / 2 + 16))) in
     let ops = ref (Array.make !cap 0) in
     let operands = ref (Array.make !cap 0L) in
     let starts = ref (Array.make !cap 0) in
@@ -4254,23 +4270,23 @@ let peephole_once (n_params : int) (s : string) : string =
       incr i;
       let operand = ref 0L in
       (match op with
-       | 0x02 | 0x03 | 0x04 -> ignore (read_sleb ())
+       | 0x02 | 0x03 | 0x04 -> skip_leb ()
        | 0x0c | 0x0d | 0x10 | 0x20 | 0x21 | 0x22 | 0x23 | 0x24
        | 0x25 | 0x26 ->
            operand := Int64.of_int (read_uleb ())
        | 0x0e ->
            let cnt = read_uleb () in
-           for _ = 1 to cnt + 1 do ignore (read_uleb ()) done
+           for _ = 1 to cnt + 1 do skip_leb () done
        | 0x11 ->
-           ignore (read_uleb ()); ignore (read_uleb ())
+           skip_leb (); skip_leb ()
        | _ when op >= 0x28 && op <= 0x3e ->
-           ignore (read_uleb ()); ignore (read_uleb ())
+           skip_leb (); skip_leb ()
        | 0x3f | 0x40 -> incr i
        | 0x41 | 0x42 -> operand := read_sleb ()
        | 0x43 -> i := !i + 4
        | 0x44 -> i := !i + 8
-       | 0xd0 -> ignore (read_sleb ())
-       | 0xd2 -> ignore (read_uleb ())
+       | 0xd0 -> skip_leb ()
+       | 0xd2 -> skip_leb ()
        | 0xfc ->
            let sub = read_uleb () in
            (match sub with
@@ -4280,8 +4296,8 @@ let peephole_once (n_params : int) (s : string) : string =
                decode and the dead-code filter then deletes the
                rest of the body (unit 33 regression find) *)
             | 8 | 10 | 12 | 14 ->
-                ignore (read_uleb ()); ignore (read_uleb ())
-            | 9 | 11 | 13 | 15 | 16 | 17 -> ignore (read_uleb ())
+                skip_leb (); skip_leb ()
+            | 9 | 11 | 13 | 15 | 16 | 17 -> skip_leb ()
             | _ -> ())
        | 0x00 | 0x01 | 0x05 | 0x0b | 0x0f | 0x1a | 0x1b -> ()
        | _ when op >= 0x45 && op <= 0xc4 -> ()
