@@ -1399,7 +1399,9 @@ type sqlite_parsed =
      only Some 1 survives parse, journal_mode only
      Some 0 = DELETE).  Unit 101 introspection:
      kind 3 table_info / 4 index_list /
-     5 foreign_key_list with the object name in
+     5 foreign_key_list, unit 102: 7 index_info /
+     8 index_xinfo / 9 table_xinfo, with the
+     object name in
      the third field (None = no argument, Some ""
      = a numeric argument, which matches nothing,
      as SQLite), kind 6 database_list (argument
@@ -4373,7 +4375,9 @@ let rec sq_parse (sql : string) : sqlite_parsed =
          foreign_keys / journal_mode, query or
          = value / (value); unit 101 adds the
          read-only introspection names table_info /
-         index_list / foreign_key_list (the value
+         index_list / foreign_key_list and unit 102
+         index_info / index_xinfo / table_xinfo
+         (the value
          is the object name: a word or 'string', a
          number matches nothing, no value answers
          no rows, all as SQLite) and database_list
@@ -4403,6 +4407,9 @@ let rec sq_parse (sql : string) : sqlite_parsed =
         | "INDEX_LIST" -> 4
         | "FOREIGN_KEY_LIST" -> 5
         | "DATABASE_LIST" -> 6
+        | "INDEX_INFO" -> 7
+        | "INDEX_XINFO" -> 8
+        | "TABLE_XINFO" -> 9
         | _ -> err ()
       in
       let parse_value () =
@@ -4492,8 +4499,9 @@ let rec sq_parse (sql : string) : sqlite_parsed =
       in
       match kind, raw with
       | 6, _ -> Sq_pragma (6, None, None)
-      | (3 | 4 | 5), None -> Sq_pragma (kind, None, None)
-      | (3 | 4 | 5), Some v ->
+      | (3 | 4 | 5 | 7 | 8 | 9), None ->
+          Sq_pragma (kind, None, None)
+      | (3 | 4 | 5 | 7 | 8 | 9), Some v ->
           let arg =
             match v with
             | `Word w -> w
@@ -8794,7 +8802,9 @@ let sq_trig_refs_col db tname col =
 
 (* Unit 101 PRAGMA introspection rows (read-only;
    kinds 3 table_info, 4 index_list,
-   5 foreign_key_list, 6 database_list), answered
+   5 foreign_key_list, 6 database_list; unit 102
+   adds 7 index_info, 8 index_xinfo,
+   9 table_xinfo), answered
    from the registries exactly as registered:
    column types are not registered (only the
    rowid alias implies the exact type INTEGER),
@@ -8813,7 +8823,18 @@ let sq_trig_refs_col db tname col =
    Row order follows SQLite: table_info in column
    order, index_list in reverse creation order,
    foreign_key_list in reverse declaration order
-   with id counting from 0 in that order. *)
+   with id counting from 0 in that order.
+   Unit 102: table_xinfo is table_info plus
+   hidden (always 0: no generated or hidden
+   columns are registered, GENERATED is rejected
+   at CREATE); index_info answers seqno/cid/name
+   per registered index column in index order;
+   index_xinfo adds desc 0 / coll "BINARY" /
+   key 1 (no DESC/COLLATE/expression index
+   columns are registered) plus the trailing
+   rowid row seqno=n, cid=-1, name NULL, key 0,
+   as SQLite.  A table, view or missing name
+   answers no index rows, as SQLite. *)
 let sq_pragma101_rows db kind arg =
   let int i = Sq_int (Int64.of_int i) in
   let text t = Sq_text t in
@@ -8887,10 +8908,11 @@ let sq_pragma101_rows db kind arg =
         Buffer.contents buf
   in
   match kind with
-  | 3 ->
+  | 3 | 9 ->
       let names =
         [ "cid"; "name"; "type"; "notnull";
           "dflt_value"; "pk" ]
+        @ (if kind = 9 then [ "hidden" ] else [])
       in
       let rows =
         match arg with
@@ -8923,7 +8945,9 @@ let sq_pragma101_rows db kind arg =
                          | None -> Sq_null
                          | Some cell ->
                              text (default_text cell));
-                        int pk ])
+                        int pk ]
+                      @ (if kind = 9 then [ int 0 ]
+                         else []))
                    t.sq_cols
              | None ->
                  (match sq_view_of db obj with
@@ -8942,7 +8966,9 @@ let sq_pragma101_rows db kind arg =
                              (fun ci cname ->
                                 [ int ci; text cname;
                                   text ""; int 0; Sq_null;
-                                  int 0 ])
+                                  int 0 ]
+                                @ (if kind = 9
+                                   then [ int 0 ] else []))
                              cols
                        | _ -> raise (Sq_error 1))))
       in
@@ -9012,6 +9038,46 @@ let sq_pragma101_rows db kind arg =
                                 text "NONE" ])
                            fk.sq_fk_cols)
                       (List.rev t.sq_fks)))
+      in
+      (names, rows)
+  | 7 | 8 ->
+      let names =
+        if kind = 7 then [ "seqno"; "cid"; "name" ]
+        else [ "seqno"; "cid"; "name"; "desc";
+               "coll"; "key" ]
+      in
+      let rows =
+        match arg with
+        | None | Some "" -> []
+        | Some obj ->
+            (match sq_index_of db obj with
+             | None -> []
+             | Some ix ->
+                 (match sq_table_of db ix.sq_ix_table with
+                  | None -> []
+                  | Some t ->
+                      let cols =
+                        List.mapi
+                          (fun seqno cname ->
+                             let cid =
+                               match sq_col_index t cname with
+                               | Some i -> i
+                               | None -> -2
+                             in
+                             [ int seqno; int cid;
+                               text cname ]
+                             @ (if kind = 8
+                                then [ int 0; text "BINARY";
+                                       int 1 ]
+                                else []))
+                          ix.sq_ix_cols
+                      in
+                      if kind = 8 then
+                        cols
+                        @ [ [ int (List.length cols);
+                              int (-1); Sq_null; int 0;
+                              text "BINARY"; int 0 ] ]
+                      else cols))
       in
       (names, rows)
   | _ ->

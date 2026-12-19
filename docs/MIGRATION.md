@@ -2720,6 +2720,56 @@ index_info 等未做 introspection，不假装
 四种 pragma、空表、不存在表、视图/破视图、
 大小写、main. 前缀、坏形、事务、step/reset、
 文件库 database_list 路径与重开登记）。
+单元102 PRAGMA index_info / index_xinfo /
+table_xinfo 只读子集（interp+ASM 同语义，口径
+先经 python3 sqlite3 实测；单元101条目中三名
+列为未做坏形，自本单元起为已做）：参数形、
+大小写、main. 前缀、无参/数字参数回空行、
+'串'≤31B、超 15B 名匹配不到回空行、坏形
+报错 1（parse 期，prepare/exec/query 一致：
+空括号、逗号多参、? 参数、非 main. 前缀含
+temp.（SQLite 回空行，偏离明记）、尾随垃圾、
+未知 pragma 名）均沿单元101框架。列形同
+实测：table_xinfo 回 cid/name/type/notnull/
+dflt_value/pk/hidden，index_info 回
+seqno/cid/name，index_xinfo 回 seqno/cid/
+name/desc/coll/key。table_xinfo 行同
+table_info（列序、视图物化列、破视图报错 1、
+不存在/索引名回空行）加 hidden 恒 0（本引擎
+无生成列/隐藏列登记，GENERATED 在 CREATE
+即拒；SQLite 生成列 hidden 为 2/3，偏离
+明记）；type/dflt_value 偏离沿单元101（类型
+未登记恒空串、rowid 别名 INTEGER、默认值回
+求值后渲染）。index_info 按索引列序回
+seqno（自 0）/cid（表内列号）/name；
+index_xinfo 每列 desc 恒 0、coll 恒 "BINARY"、
+key 恒 1（本引擎索引登记无 DESC/COLLATE/
+表达式列，CREATE INDEX 拒之；SQLite 表达式
+列 cid=-2/name NULL、DESC desc=1、COLLATE
+回其名，偏离明记），尾加 rowid 行
+seqno=n/cid=-1/name NULL/desc 0/coll
+"BINARY"/key 0（同实测，含索引列为 rowid
+别名列时亦然）；无 WITHOUT ROWID，尾行不
+回 PK 列。对象不存在、表名、视图名、无参、
+数字参数一律回空行（同实测）；PK/UNIQUE
+约束集不是索引登记，index_info/
+index_xinfo(sqlite_autoindex_*) 回空行
+（SQLite 回其列，偏离沿单元101 autoindex
+不登记口径）。只读：不触发 save、不改
+busy_timeout、事务内可查且见未提交
+表/索引、回滚后随之消失；exec 丢弃行
+（破视图仍报错），query_json 回全行，
+prepare 只验形（破视图 prepare 成功、step
+报错），step_json/sqlite3_step 逐行回、每
+step 按当前登记重算（双侧同）。新增
+pragma102 双侧同语料 195 项检查（多列/
+唯一/rowid 别名索引三形、视图/破视图、
+不存在/表名/视图名/autoindex 名、大小写、
+main. 前缀、= 形、坏形、事务、step/reset、
+sqlite3_step、删索引、文件库重开登记）；
+pragma101 语料原以 table_xinfo/index_info
+作未知坏形的两条改用 module_list/
+foreign_key_check（仍未知、报错口径不变）。
 sys 文件内在函数与 sa_std_read.
 sa_std 声明 extern 已全覆盖；剩余工作为语料回归、边界加固与性能。
 
