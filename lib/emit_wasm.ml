@@ -561,6 +561,20 @@ let build_layout (m : module_) : layout =
       | ( "sa_num_add_checked" | "sa_num_sub_checked"
         | "sa_num_mul_checked" ),
         [ I64; I64 ], I64 -> true
+      (* unit 104b: string_index / string_last / str_trim pure
+         scans (host JS byte loops priced 200-915ns/iter at
+         16-64B in unit 104a) *)
+      | ( "sa_string_index_of" | "sa_string_index_of_fold"
+        | "sa_string_last_index_of" ),
+        [ Ptr; U64; Ptr; U64; U64 ], (I32 | I64) -> true
+      | "sa_string_index_rel",
+        [ Ptr; U64; Ptr; U64; U64; (I1 | U64 | I64) ],
+        (I32 | I64) -> true
+      | ( "sa_string_index_byte" | "sa_string_last_byte" ),
+        [ Ptr; U64; U64; U64 ], (I32 | I64) -> true
+      | ( "sa_str_trim_ascii_start_index"
+        | "sa_str_trim_ascii_end_len" ),
+        [ Ptr; U64 ], (I32 | I64 | U64) -> true
       | _ -> false
   in
   let (intrinsics, externs) =
@@ -5614,6 +5628,179 @@ let emit_intrinsic_body (func_index : (string, int) Hashtbl.t)
        get 8; k 1; op 0x7c; set 8;
        br 0; end_ (); end_ ();
        k 0
+   | "sa_string_index_of" | "sa_string_index_of_fold"
+   | "sa_string_index_rel" | "sa_string_last_index_of" ->
+       (* unit 104b.  Params hp=0 hl=1 np=2 nl=3 from=4
+          (rel fold=5); locals hn=6 nn=7 fr=8 start=9 i=10
+          j=11 mem=12 a=13 c=14 foldf=15 limit=16.
+          Mirrors host siIndexOf / last_index_of: bad span
+          -> -1; empty needle -> min(from, hl) (rel: minus
+          from); needle longer than hay -> -1; index_*
+          negative from with non-empty needle -> -1 (host
+          throw caught); rel from > suI63(hlen) -> -1 before
+          reading; fold ASCII A-Z both sides. *)
+       let rel = s.fname = "sa_string_index_rel" in
+       let last = s.fname = "sa_string_last_index_of" in
+       locals (18 - List.length s.params);
+       as_i63 6 1; as_i63 7 3; as_i63 8 4; set_mem 12;
+       if rel then begin
+         get 8; get 6; op 0x55 (* gt_s *);
+         if_ (); ret_const (-1); end_ ();
+         get 5; op 0x50 (* eqz *); op 0x45 (* i32.eqz *);
+         op 0xad (* extend_i32_u *); set 15
+       end;
+       check_span 0 6 12 (fun () -> ret_const (-1));
+       check_span 2 7 12 (fun () -> ret_const (-1));
+       clamp0 6; clamp0 7;
+       (* start = min(fr, hn) *)
+       get 8; get 6; get 8; get 6; op 0x53 (* lt_s *);
+       op 0x1b (* select *); set 9;
+       get 7; op 0x50 (* eqz *); if_ ();
+       if rel then begin
+         (* host: r = start; r < 0 -> -1 else r - from *)
+         get 9; k 0; op 0x53 (* lt_s *);
+         if_ (); ret_const (-1); end_ ();
+         get 9; get 8; op 0x7d; op 0x0f
+       end
+       else ret_local 9;
+       end_ ();
+       get 7; get 6; op 0x55 (* gt_s *);
+       if_ (); ret_const (-1); end_ ();
+       (* limit = hn - nn *)
+       get 6; get 7; op 0x7d; set 16;
+       if last then begin
+         (* i = min(start, limit) *)
+         get 9; get 16; get 9; get 16; op 0x53;
+         op 0x1b; set 10
+       end else begin
+         get 8; k 0; op 0x53 (* lt_s *);
+         if_ (); ret_const (-1); end_ ();
+         get 9; get 16; op 0x55 (* gt_s *);
+         if_ (); ret_const (-1); end_ ();
+         get 9; set 10
+       end;
+       let fold loc =
+         get loc; k 65; op 0x59 (* ge_s *);
+         get loc; k 90; op 0x57 (* le_s *);
+         op 0x71 (* i32.and *); if_ ();
+         get loc; k 32; op 0x7c; set loc; end_ ()
+       in
+       (* scan with first-byte filter; n0=17 is the (folded)
+          needle[0], nn >= 1 here.  Falls through on miss. *)
+       let scan folding =
+         k 0; set 11; load_byte 2 11; set 17;
+         if folding then fold 17;
+         block_ (); loop_ ();
+         if last then begin
+           get 10; k 0; op 0x53 (* lt_s *); br_if 1
+         end else begin
+           get 10; get 16; op 0x55 (* gt_s *); br_if 1
+         end;
+         load_byte 0 10; set 13;
+         if folding then fold 13;
+         get 13; get 17; op 0x51 (* eq *); if_ ();
+         k 1; set 11;
+         block_ (); loop_ ();
+         get 11; get 7; op 0x59 (* ge_s *);
+         if_ ();
+         if rel then begin get 10; get 8; op 0x7d; op 0x0f end
+         else ret_local 10;
+         end_ ();
+         get 0; get 10; op 0x7c; set 13 (* tmp base in a *);
+         load_byte 13 11; set 13;
+         load_byte 2 11; set 14;
+         if folding then begin fold 13; fold 14 end;
+         get 13; get 14; op 0x52 (* ne *); br_if 1;
+         get 11; k 1; op 0x7c; set 11;
+         br 0; end_ (); end_ ();
+         end_ ();
+         get 10; k 1;
+         if last then op 0x7d (* sub *) else op 0x7c (* add *);
+         set 10;
+         br 0; end_ (); end_ ()
+       in
+       (match s.fname with
+        | "sa_string_index_of_fold" -> scan true
+        | "sa_string_index_rel" ->
+            get 15; op 0x50 (* eqz *); op 0x45 (* i32.eqz *);
+            if_ (); scan true; else_ (); scan false; end_ ()
+        | _ -> scan false);
+       k (-1)
+   | "sa_string_index_byte" | "sa_string_last_byte" ->
+       (* unit 104b.  Params hp=0 hl=1 from=2 byte=3;
+          locals hn=4 fr=5 i=6 mem=7 b=8.  index_byte:
+          from > suI63(hlen) -> -1, negative from -> -1,
+          returns i - from.  last_byte: from is an
+          end-exclusive bound min(from, hl), returns i.
+          byte masked to low 8 bits; bad span -> -1. *)
+       let last = s.fname = "sa_string_last_byte" in
+       locals 5;
+       as_i63 4 1; as_i63 5 2; set_mem 7;
+       if not last then begin
+         get 5; get 4; op 0x55 (* gt_s *);
+         if_ (); ret_const (-1); end_ ()
+       end;
+       check_span 0 4 7 (fun () -> ret_const (-1));
+       clamp0 4;
+       get 3; k 255; op 0x83 (* and *); set 8;
+       if last then begin
+         (* i = min(fr, hn) - 1 *)
+         get 5; get 4; get 5; get 4; op 0x53 (* lt_s *);
+         op 0x1b (* select *); k 1; op 0x7d; set 6
+       end else begin
+         get 5; k 0; op 0x53 (* lt_s *);
+         if_ (); ret_const (-1); end_ ();
+         get 5; set 6
+       end;
+       block_ (); loop_ ();
+       if last then begin
+         get 6; k 0; op 0x53 (* lt_s *); br_if 1
+       end else begin
+         get 6; get 4; op 0x59 (* ge_s *); br_if 1
+       end;
+       load_byte 0 6; get 8; op 0x51 (* eq *); if_ ();
+       if last then ret_local 6
+       else begin get 6; get 5; op 0x7d; op 0x0f end;
+       end_ ();
+       get 6; k 1;
+       if last then op 0x7d else op 0x7c;
+       set 6;
+       br 0; end_ (); end_ ();
+       k (-1)
+   | "sa_str_trim_ascii_start_index" | "sa_str_trim_ascii_end_len" ->
+       (* unit 104b.  Params p=0 len=1; locals n=2 i=3 mem=4
+          a=5.  ws = space or \t..\r (9..13).  len <= 0 or
+          bad span -> 0 (host catch-all). *)
+       let start = s.fname = "sa_str_trim_ascii_start_index" in
+       locals 4;
+       as_i63 2 1; set_mem 4;
+       get 2; k 0; op 0x57 (* le_s *); if_ (); ret_const 0; end_ ();
+       check_span 0 2 4 (fun () -> ret_const 0);
+       let ws () =
+         (* leaves i32: a is ws *)
+         get 5; k 32; op 0x51 (* eq *);
+         get 5; k 9; op 0x7d; k 4; op 0x58 (* le_u *);
+         op 0x72 (* i32.or *)
+       in
+       if start then begin
+         k 0; set 3;
+         block_ (); loop_ ();
+         get 3; get 2; op 0x59 (* ge_s *); br_if 1;
+         load_byte 0 3; set 5;
+         ws (); op 0x45 (* i32.eqz *); br_if 1;
+         get 3; k 1; op 0x7c; set 3;
+         br 0; end_ (); end_ ()
+       end else begin
+         get 2; set 3;
+         block_ (); loop_ ();
+         get 3; k 0; op 0x57 (* le_s *); br_if 1;
+         get 3; k 1; op 0x7d; set 5 (* idx in a *);
+         load_byte 0 5; set 5;
+         ws (); op 0x45 (* i32.eqz *); br_if 1;
+         get 3; k 1; op 0x7d; set 3;
+         br 0; end_ (); end_ ()
+       end;
+       get 3
    | "sa_num_add_checked" | "sa_num_sub_checked"
    | "sa_num_mul_checked" ->
        (* unit 99b: params a=0 b=1; local r=2.  Pure overflow
