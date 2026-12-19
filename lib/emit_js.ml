@@ -16901,15 +16901,6 @@ function __pty_pid(h, out) {
   __store(out, "i32", sess.pid);
   return 0;
 }
-function __pty_master_fd(h, out) {
-  out = __truncn(out);
-  if (out === 0) return 1;
-  __store(out, "i32", -1);
-  const sess = __ptys.get(__truncn(h));
-  if (!sess) return 2;
-  __store(out, "i32", sess.fd);
-  return 0;
-}
 function __pty_kill(h, sig) {
   const sess = __ptys.get(__truncn(h));
   if (!sess) return 2;
