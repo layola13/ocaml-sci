@@ -2137,6 +2137,61 @@ alter 标志 scratch+8488960），执行时先全校验
 槽（列名/ncols/notnull 位/default 格/CHECK
 登记追加/既有行回填），CHECK 逐行失败回退
 结构登记，既有符号偏移不动，
+sqlite ALTER TABLE RENAME/DROP COLUMN（单元 90，
+interp 与 ASM 同语义，丑小鸭自定方向）：ALTER
+TABLE t RENAME TO u、ALTER TABLE t RENAME
+[COLUMN] a TO b、ALTER TABLE t DROP [COLUMN] a
+（COLUMN 可省，同 SQLite 实测；列名 column 须写
+RENAME COLUMN column TO b / DROP COLUMN column，
+同实测）。新名至多 15B（沿既有名字界，SQLite
+无此界、明记）；新列名 primary/unique/check/
+constraint/foreign/default/to/drop 解析期报错
+（同 SQLite 实测，column/rename 作新列名许），
+新表名 primary/unique/check/constraint/foreign/
+default 解析期报错（同实测，column/rename 许）。
+执行期校验（prepare 只校验形、step/exec 才报，
+含表/列不存在与重名，SQLite prepare 即报、明记
+偏离，沿单元 89）：RENAME TO 表须存在、新名不
+与任一既有表名（含自身原名与大小写变体，同
+SQLite 实测报错）或任一索引名重名（大小写不
+敏感），旧名失效、新名可用，索引登记跟随新表
+名（唯一索引仍判重、DROP INDEX 仍可用），
+CHECK 条件文本中本表限定词跟随新表名（改名后
+仍生效）；RENAME COLUMN 表/旧列须存在、新名
+不与他列重名（大小写不敏感；改成自身原名或
+大小写变体许，同实测），唯一集/CHECK 条件
+文本列引用/索引列引用/默认值与 NOT NULL 登记
+跟随新列名（CHECK 改名后仍生效、字符串字面量
+内同名不改、函数名与 CAST 类型词不改），rowid
+别名列改名后别名语义跟随（省列/NULL 自动赋值、
+显式值域校验与唯一性不变，同实测）；DROP
+COLUMN 表/列须存在、至少剩一列，被 PRIMARY
+KEY/UNIQUE 唯一集（含表级与 rowid 别名列）、
+CHECK 条件、任一索引引用的列报错不删（同
+SQLite 实测），删后列序压缩、既有行数据随删、
+NOT NULL/默认值登记随删、其后列的唯一集/索引/
+rowid 下标前移，删后可再 ADD 同名列。改名重写
+CHECK 文本后每条修剪文本至多 240B、登记总量
+至多 1792B（沿单元 88/89 界），超界报错 1 不
+改表（SQLite 无此界、明记）。事务内改名/删列
+回滚恢复旧结构与登记、COMMIT 生效（快照含表
+名/列名/索引/CHECK 登记）。路径面沿既有 DDL
+（query_json 报错 1 且 out 槽清零不生效、
+prepare 只校验形、step 生效、reset 后重执行
+按当时状态判定，? 解析期报错不占绑定位）。
+界外形解析期报错 1 不改表：IF EXISTS（任一
+位置，SQLite 语法错同向）、一次多列改名/删除
+（逗号形）、RENAME 无 TO、RENAME a b、尾随垃圾
+含 RETURNING。旧语料把 RENAME/DROP COLUMN 当
+坏形的四处（单元 89）改为 ? 形。ASM kind 10
+扩 op（scratch+8488984：1 改表名/2 改列名/3 删
+列，旧名 +8488992、新名 +8489008）：索引/唯一
+集存列下标故改名只改表名/列名槽并重写 CHECK
+登记文本（重写缓冲 scratch+8489024，先全校验
+与重写再落槽，失败不改表），删列先查唯一集/
+索引/CHECK 文本引用再压缩列名/行格/notnull 与
+default 掩码及格/唯一集与索引下标/rowid 下标，
+既有符号偏移不动，
 sys 文件内在函数与 sa_std_read.
 sa_std 声明 extern 已全覆盖；剩余工作为语料回归、边界加固与性能。
 
