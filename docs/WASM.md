@@ -2346,3 +2346,121 @@ ca_build_one_span 等。A/B 漂移噪声
 不变。普查 1942/1942，test_wasm
 76/76，缺口 0。契约项仍等裁决。
 详见 RESULT-WASM-UNIT135.md。
+
+## unit136 自选热点
+
+定价：si classify 27.0（assign_call
+10.8、find_assign 5.9）、963
+collect_macros 8.1/read_split 7.0/
+forbidden 7.1。落地：Util.trim/
+starts_with/ends_with/is_ident/
+first_word 每调用闭包+ref 消除（助手
+提升顶层）；classify_assignment 特殊
+关键字首字符门 + fw_len 提升。累计
+A/B si_check -6.0%/反序基线慢 2.4%
+方向一致（si_build +0.5% 噪声披露）。
+探针 20 例逐字同。examples186
+705,535B 哈希不变。普查 1942/1942，
+test_wasm 76/76，缺口 0。契约项仍
+等裁决。详见 RESULT-WASM-UNIT136.md。
+
+## unit137 自选热点
+
+定价：si classify 27.3（assign_call
+10.6、direct 5.4）、963 collect_macros
+7.9/forbidden 7.0/read_split 6.5。
+落地：flattener 剩余闭包提升顶层——
+trim_span_sub（tss_lo/tss_hi）、
+parse_call_rhs（pcr_scan/pcr_jump +
+start 改 ca_skip_ws）、assign_op
+（op_rest_clean/op_rskip、eval 内联、
+arg_text 空判去 trim 拷贝）、
+collect_macros（cm_*，maybe_bracket
+每行闭包调用消除）。累计 A/B 方向多
+不一致，收益在噪声内披露（闭包/拷贝
+消除为结构性收益）。探针 41 例逐字
+同。examples186 705,535B 哈希不变。
+普查 1942/1942，test_wasm 76/76，
+缺口 0。契约项仍等裁决。详见
+RESULT-WASM-UNIT137.md。
+
+## unit138 自选热点
+
+定价：si classify 23.1（assign_call
+6.6、assign_op 6.5、direct 1.4）、963
+collect_file 20.8（forbidden 7.0、
+macros 6.6、read_split 6.4）。落地：
+flattener 剩余每行闭包/ref 提升顶层——
+fw_eq_span/fw_starts_span eq 扫描
+（fw_eq_from）、classify_direct 首词
+扫描（fw_start_scan/fw_len_scan）、
+parse_value cast 扫描（pv_skip_sep/
+pv_take_tok）、parse_base_offset
+（pbo_ident_end/pbo_skip_blank）、
+split_as_type/ordering（sat_*/sos_go）、
+find_matching_paren 状态传递
+（fmp_scan）。累计 A/B si_check -0.9%/
+反序 0.0%、963_check -0.8%/反序基线
+慢 1.7%、963_build -2.1%（噪声披露）。
+探针 18 例逐字同。examples186
+705,535B 哈希不变。普查 1942/1942，
+test_wasm 76/76，缺口 0。契约项仍
+等裁决。详见 RESULT-WASM-UNIT138.md。
+
+## unit139 自选热点
+
+定价：si classify 26.2（assign_call
+13.5、assign_op 2.6、direct 1.4）、963
+collect_file 21.0（forbidden 7.2、
+macros 6.9、read_split 6.5）。落地：
+starts_word 三闭包提升顶层（sw_skip/
+sw_eq/sw_rest_ws，26 调用点）、
+bracket_kind 三闭包（bk_skip/bk_eq/
+bk_rest_ws）、parse_macro_opener 约十
+闭包（pmo_*，4725 openers）、
+first_non_ws 去 ref（fnw_scan）。累计
+A/B 963_check -7.7%/反序基线慢 7.4%、
+963_build -8.7%/反序基线慢 5.9%，
+si 噪声披露。探针 20 例逐字同。
+examples186 705,535B 哈希不变。普查
+1942/1942，test_wasm 76/76，缺口 0。
+契约项仍等裁决。详见
+RESULT-WASM-UNIT139.md。
+
+## unit140 自选热点
+
+定价：si classify 25.2（assign_call
+6.8）、963 collect_file 21.9
+（read_split 7.3、forbidden 7.0、
+macros 4.0、import_scan 2.4）。落地：
+trim_text/trimmed_text 顶层扫描
+（tt_lo/tt_hi/tt_cut，去每行 2-3 ref +
+scan 闭包）、is_import_line 与
+target_marker_of 改 tt_lo 去每行 ref。
+140b A/B si_check -3.1%/963_check
+-1.6% 方向一致；累计方向不一致噪声
+披露。探针 27 例逐字同。examples186
+705,535B 哈希不变。普查 1942/1942，
+test_wasm 76/76，缺口 0。契约项仍
+等裁决。详见 RESULT-WASM-UNIT140.md。
+
+## unit141 自选热点
+
+定价：si classify 24.7（assign_call
+12.3）、963 collect_file 21.7
+（read_split 7.2、forbidden 7.0、
+macros 3.9、import_scan 2.6）。落地：
+数值操作数扫描状态传递（pit_scan/
+iip_scan/pva_scan，去每数值操作数
+3 ref + go 闭包）、fold_defs 状态
+传递 fd_scan（去每行 4 ref + emit_upto
+闭包）、decode_string_literal/
+decode_escape_bytes 尾扫描 dsl_scan/
+deb_scan。累计 A/B 963_check -3.2%/
+反序基线慢 2.5% 方向一致、si_build
+-1.4%、963_build -2.8%，si_check
+噪声披露。探针 34 例逐字同。
+examples186 705,535B 哈希不变。普查
+1942/1942，test_wasm 76/76，缺口 0。
+契约项仍等裁决。详见
+RESULT-WASM-UNIT141.md。
