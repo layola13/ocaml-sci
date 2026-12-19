@@ -2432,6 +2432,75 @@ let classify_direct ctx ln t =
       ~msg:(Printf.sprintf "unrecognized line '%s'" t)
       ~hint:"see docs/llm_cheat_sheet.md for the SA line forms" ()
 
+(* unit 116: find_assignment helpers at top level (explicit [t]/[n])
+   -- was per-call closures + refs inside find_assignment, allocated
+   for every classified line.  Validation identical to unit 112. *)
+let fa_is_ws = function
+  | ' ' | '\012' | '\n' | '\r' | '\t' -> true
+  | _ -> false
+
+let rec fa_skip_ws t a b =
+  if a < b && fa_is_ws t.[a] then fa_skip_ws t (a + 1) b else a
+
+let rec fa_skip_ws_rev t a b =
+  if b > a && fa_is_ws t.[b - 1] then fa_skip_ws_rev t a (b - 1) else b
+
+let fa_bounds t a b =
+  let a = fa_skip_ws t a b in
+  let b = fa_skip_ws_rev t a b in
+  (a, b)
+
+let rec fa_ident_rest t b j =
+  j >= b || (Util.is_ident_char t.[j] && fa_ident_rest t b (j + 1))
+
+let fa_span_ident t a b =
+  b > a && Util.is_ident_start t.[a] && fa_ident_rest t b (a + 1)
+
+let rec fa_find_comma t lb j =
+  if j >= lb then -1
+  else if t.[j] = ',' then j
+  else fa_find_comma t lb (j + 1)
+
+let rec fa_second_comma t lb j =
+  j < lb && (t.[j] = ',' || fa_second_comma t lb (j + 1))
+
+let fa_validate t n i =
+  let (la, lb) = fa_bounds t 0 i in
+  let (ra, rb) = fa_bounds t (i + 1) n in
+  if la >= lb || ra >= rb then None
+  else if fa_span_ident t la lb then
+    Some (String.sub t la (lb - la), String.sub t ra (rb - ra))
+  else begin
+    (* pair lhs: exactly one comma, both sides ident *)
+    let k = fa_find_comma t lb la in
+    if k < 0 then None
+    else if fa_second_comma t lb (k + 1) then None
+    else begin
+      let (a1, b1) = fa_bounds t la k in
+      let (a2, b2) = fa_bounds t (k + 1) lb in
+      if fa_span_ident t a1 b1 && fa_span_ident t a2 b2 then
+        Some (String.sub t la (lb - la), String.sub t ra (rb - ra))
+      else None
+    end
+  end
+
+let rec fa_clean t i j =
+  j >= i
+  || (let c = t.[j] in
+      c <> '"' && c <> '\\' && c <> '(' && c <> ')' && fa_clean t i (j + 1))
+
+let rec fa_scan t n i in_q esc depth =
+  if i >= n then None
+  else
+    let c = t.[i] in
+    if esc then fa_scan t n (i + 1) in_q false depth
+    else if c = '\\' && in_q then fa_scan t n (i + 1) in_q true depth
+    else if c = '"' then fa_scan t n (i + 1) (not in_q) false depth
+    else if not in_q && c = '(' then fa_scan t n (i + 1) in_q false (depth + 1)
+    else if not in_q && c = ')' then fa_scan t n (i + 1) in_q false (depth - 1)
+    else if not in_q && depth = 0 && c = '=' then fa_validate t n i
+    else fa_scan t n (i + 1) in_q false depth
+
 let rec classify_line_go ctx ln t =
   (* unit 116: first-char dispatch.  [t] is trimmed at every call
      site; a leading-whitespace [t] (defensive) takes the original
@@ -2795,90 +2864,15 @@ let rec classify_line_go ctx ln t =
 
 and find_assignment t =
   let n = String.length t in
-  (* unit 112: span validation -- trimmed bounds + ident checks
-     in place, one substring copy per side (was sub+trim = two
-     copies per side).  Validation identical to the old
-     trim/is_ident/split_on_char form, incl. exactly-one-comma
-     pair lhs. *)
-  let is_ws = function
-    | ' ' | '\012' | '\n' | '\r' | '\t' -> true
-    | _ -> false
-  in
-  let bounds a b =
-    let a = ref a and b = ref b in
-    while !a < !b && is_ws t.[!a] do incr a done;
-    while !b > !a && is_ws t.[!b - 1] do decr b done;
-    (!a, !b)
-  in
-  let span_ident a b =
-    b > a && Util.is_ident_start t.[a]
-    && (let rec go j =
-          j >= b || (Util.is_ident_char t.[j] && go (j + 1))
-        in
-        go (a + 1))
-  in
-  let validate i =
-    let (la, lb) = bounds 0 i in
-    let (ra, rb) = bounds (i + 1) n in
-    if la >= lb || ra >= rb then None
-    else if span_ident la lb then
-      Some (String.sub t la (lb - la), String.sub t ra (rb - ra))
-    else begin
-      (* pair lhs: exactly one comma, both sides ident *)
-      let rec find_comma j =
-        if j >= lb then -1
-        else if t.[j] = ',' then j
-        else find_comma (j + 1)
-      in
-      let k = find_comma la in
-      if k < 0 then None
-      else begin
-        let rec second_comma j =
-          j < lb && (t.[j] = ',' || second_comma (j + 1))
-        in
-        if second_comma (k + 1) then None
-        else begin
-          let (a1, b1) = bounds la k in
-          let (a2, b2) = bounds (k + 1) lb in
-          if span_ident a1 b1 && span_ident a2 b2 then
-            Some (String.sub t la (lb - la), String.sub t ra (rb - ra))
-          else None
-        end
-      end
-    end
-  in
   (* unit 106e: fast path -- first '=' with no quote/backslash/
      paren before it is exactly the candidate the full scan finds
      (depth 0, outside quotes); validation identical.  Avoids
      scanning the whole rhs of every assignment line. *)
-  let fast =
-    match String.index_opt t '=' with
-    | None -> Some None
-    | Some i ->
-        let rec clean j =
-          j >= i
-          || (let c = t.[j] in
-              c <> '"' && c <> '\\' && c <> '(' && c <> ')' && clean (j + 1))
-        in
-        if not (clean 0) then None else Some (validate i)
-  in
-  match fast with
-  | Some r -> r
-  | None ->
-  let in_q = ref false and esc = ref false and depth = ref 0 in
-  let rec go i =
-    if i >= n then None
-    else
-      let c = t.[i] in
-      if !esc then begin esc := false; go (i + 1) end
-      else if c = '\\' && !in_q then begin esc := true; go (i + 1) end
-      else if c = '"' then begin in_q := not !in_q; go (i + 1) end
-      else if not !in_q && c = '(' then begin incr depth; go (i + 1) end
-      else if not !in_q && c = ')' then begin decr depth; go (i + 1) end
-      else if not !in_q && !depth = 0 && c = '=' then validate i
-      else go (i + 1)
-  in
-  go 0
+  match String.index_opt t '=' with
+  | None -> None
+  | Some i ->
+      if fa_clean t i 0 then fa_validate t n i
+      else fa_scan t n 0 false false 0
 
 (* [t] is trim (strip_comment ln.text), precomputed by emit_lines so
    the per-line strip+trim happens once, not twice (unit 95). *)
