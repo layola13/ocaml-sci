@@ -64,10 +64,90 @@ let copy_entry a b =
   (match Hashtbl.find_opt streams a with Some r -> Hashtbl.replace streams b (ref !r) | None -> ());
   (match Hashtbl.find_opt expiry a with Some t -> Hashtbl.replace expiry b t | None -> ())
 let xpending k g = let pel=(match Hashtbl.find_opt groups (k,g) with Some r -> !r | None -> []) in Resp.Array (Some [Resp.Int (Int64.of_int (List.length pel));Resp.Bulk (List.nth_opt pel 0);Resp.Bulk (List.nth_opt (List.rev pel) 0);Resp.Array (Some [])])
+let xread args = match args with _::"STREAMS"::k::last::_ -> (match Hashtbl.find_opt streams k with Some r -> let entries=List.filter (fun ((ms,seq),_) -> Printf.sprintf "%Ld-%Ld" ms seq > last) !r in if entries=[] then Resp.Array None else Resp.Array (Some [Resp.Array (Some [Resp.Bulk (Some k);Resp.Array (Some (List.map (fun ((ms,seq),f)->Resp.Array (Some [Resp.Bulk (Some (Printf.sprintf "%Ld-%Ld" ms seq));Resp.Array (Some (List.map (fun x->Resp.Bulk (Some x)) f))])) entries))])]) | None -> Resp.Array None) | _ -> Resp.Array None
 let exec args = (match args with _::k::_ -> ignore (expired k) | _ -> ()); match List.map String.uppercase_ascii args, args with
  | "PING"::_, _ -> Resp.Simple "PONG"
  | "ECHO"::_, _::v::_ -> Resp.Bulk (Some v)
- | "SET"::_, _::k::v::_ -> remove_all k; Hashtbl.replace tbl k v; Resp.Simple "OK"
+ | "SET"::_, _::k::v::rest ->
+   (* SET key value [NX|XX] [GET] [EX s|PX ms|EXAT ts|PXAT ts|KEEPTTL] *)
+   let rec parse cond get expire = function
+     | [] -> Ok (cond, get, expire)
+     | x::r when String.uppercase_ascii x = "NX" ->
+       if cond <> None then Error "ERR syntax error" else parse (Some `Nx) get expire r
+     | x::r when String.uppercase_ascii x = "XX" ->
+       if cond <> None then Error "ERR syntax error" else parse (Some `Xx) get expire r
+     | x::r when String.uppercase_ascii x = "GET" ->
+       if get then Error "ERR syntax error" else parse cond true expire r
+     | x::r when String.uppercase_ascii x = "KEEPTTL" ->
+       if expire <> None then Error "ERR syntax error" else parse cond get (Some `Keep) r
+     | x::y::r when List.mem (String.uppercase_ascii x) ["EX";"PX";"EXAT";"PXAT"] ->
+       if expire <> None then Error "ERR syntax error"
+       else (match (try Some (Int64.of_string y) with _ -> None) with
+         | None -> Error "ERR value is not an integer or out of range"
+         | Some n when (String.uppercase_ascii x = "EX" || String.uppercase_ascii x = "PX") && n <= 0L ->
+           Error "ERR invalid expire time in 'set' command"
+         | Some n -> parse cond get (Some (`Expire (String.uppercase_ascii x, n))) r)
+     | _ -> Error "ERR syntax error" in
+   (match parse None false None rest with
+    | Error e -> Resp.Error e
+    | Ok (cond, get, expire) ->
+      let old = Hashtbl.find_opt tbl k in
+      if get && exists k && old = None then Resp.Error wrong
+      else if (cond = Some `Nx && exists k) || (cond = Some `Xx && not (exists k)) then
+        (* Condition not met: GET still replies the old value, else nil. *)
+        Resp.Bulk (if get then old else None)
+      else
+        let old_expiry = Hashtbl.find_opt expiry k in
+        remove_all k;
+        Hashtbl.replace tbl k v;
+        (match expire with
+         | None -> ()
+         | Some `Keep ->
+           (match old_expiry with Some t -> Hashtbl.replace expiry k t | None -> ())
+         | Some (`Expire (kind, n)) ->
+           let now = Unix.gettimeofday () in
+           let deadline = match kind with
+             | "EX" -> now +. Int64.to_float n
+             | "PX" -> now +. Int64.to_float n /. 1000.
+             | "EXAT" -> Int64.to_float n
+             | _ -> Int64.to_float n /. 1000. in
+           if deadline <= now then remove_all k
+           else Hashtbl.replace expiry k deadline);
+        if get then Resp.Bulk old else Resp.Simple "OK")
+ | "SET"::_, _ -> Resp.Error "ERR wrong number of arguments for 'set' command"
+ | "GETEX"::_, _::k::rest ->
+   (* GETEX key [EX s|PX ms|EXAT ts|PXAT ts|PERSIST] *)
+   let parsed = match rest with
+     | [] -> Ok None
+     | [x] when String.uppercase_ascii x = "PERSIST" -> Ok (Some `Persist)
+     | [x; y] when List.mem (String.uppercase_ascii x) ["EX";"PX";"EXAT";"PXAT"] ->
+       (match (try Some (Int64.of_string y) with _ -> None) with
+        | None -> Error "ERR value is not an integer or out of range"
+        | Some n when (String.uppercase_ascii x = "EX" || String.uppercase_ascii x = "PX") && n <= 0L ->
+          Error "ERR invalid expire time in 'getex' command"
+        | Some n -> Ok (Some (`Expire (String.uppercase_ascii x, n))))
+     | _ -> Error "ERR syntax error" in
+   (match parsed with
+    | Error e -> Resp.Error e
+    | Ok opt ->
+      if exists k && not (Hashtbl.mem tbl k) then Resp.Error wrong
+      else (match Hashtbl.find_opt tbl k with
+        | None -> Resp.Bulk None
+        | Some v ->
+          (match opt with
+           | None -> ()
+           | Some `Persist -> Hashtbl.remove expiry k
+           | Some (`Expire (kind, n)) ->
+             let now = Unix.gettimeofday () in
+             let deadline = match kind with
+               | "EX" -> now +. Int64.to_float n
+               | "PX" -> now +. Int64.to_float n /. 1000.
+               | "EXAT" -> Int64.to_float n
+               | _ -> Int64.to_float n /. 1000. in
+             if deadline <= now then remove_all k
+             else Hashtbl.replace expiry k deadline);
+          Resp.Bulk (Some v)))
+ | "GETEX"::_, _ -> Resp.Error "ERR wrong number of arguments for 'getex' command"
  | "GET"::_, _::k::_ -> if Hashtbl.mem hashes k||Hashtbl.mem lists k||Hashtbl.mem sets k||Hashtbl.mem zsets k||Hashtbl.mem hlls k||Hashtbl.mem streams k then Resp.Error wrong else Resp.Bulk (Hashtbl.find_opt tbl k)
  | "DEL"::_, _::ks -> Resp.Int (Int64.of_int (List.fold_left (fun a k -> ignore (expired k); if exists k then (remove_all k; a+1) else a) 0 ks))
  | "EXISTS"::_, _::ks -> Resp.Int (Int64.of_int (List.fold_left (fun a k -> ignore (expired k); if exists k then a+1 else a) 0 ks))
@@ -894,7 +974,7 @@ let exec args = (match args with _::k::_ -> ignore (expired k) | _ -> ()); match
    let entries=if cmd="XREVRANGE" then List.rev entries else entries in
    let entries=List.filteri (fun i _->i<cnt) entries in
    Resp.Array (Some (List.map (fun ((ms,seq),f)->Resp.Array (Some [Resp.Bulk (Some (Printf.sprintf "%Ld-%Ld" ms seq));Resp.Array (Some (List.map (fun x->Resp.Bulk (Some x)) f))])) entries))
- | "XREAD"::_, _ -> Resp.Array (Some [])
+ | "XREAD"::_, args -> xread args
  | "XTRIM"::_, _::k::rest -> (match Hashtbl.find_opt streams k,rest with Some r,["MAXLEN";n]|Some r,["MAXLEN";"=";n]|Some r,["MAXLEN";"~";n]->let keep=int_of_string n in let before=List.length !r in if before>keep then r:=List.filteri (fun i _->i>=before-keep) !r;Resp.Int (Int64.of_int (before-List.length !r))|_->Resp.Int 0L)
  | "XDEL"::_, _::k::ids -> (match Hashtbl.find_opt streams k with None->Resp.Int 0L|Some r->let before=List.length !r in r:=List.filter (fun ((ms,seq),_)->not (List.mem (Printf.sprintf "%Ld-%Ld" ms seq) ids)) !r;Resp.Int (Int64.of_int (before-List.length !r)))
  | "XINFO"::_, _ -> Resp.Array (Some [])
@@ -918,6 +998,9 @@ let exec args = (match args with _::k::_ -> ignore (expired k) | _ -> ()); match
  | "WATCH"::_, _::ks -> watched:=List.map (fun k->(k,Hashtbl.find_opt tbl k)) ks;Resp.Simple "OK"
  | "UNWATCH"::_, _ -> watched:=[];Resp.Simple "OK"
  | "XREADGROUP"::_, args -> (match args with _::"GROUP"::g::_::"STREAMS"::k::">"::_ -> (match Hashtbl.find_opt streams k,Hashtbl.find_opt groups (k,g) with Some r,Some pel->let ids=List.map (fun ((ms,seq),_)->Printf.sprintf "%Ld-%Ld" ms seq) !r in pel:=ids;Resp.Array (Some [Resp.Array (Some [Resp.Bulk (Some k);Resp.Array (Some (List.map (fun ((ms,seq),f)->Resp.Array (Some [Resp.Bulk (Some (Printf.sprintf "%Ld-%Ld" ms seq));Resp.Array (Some (List.map (fun x->Resp.Bulk (Some x)) f))])) !r))])])|_->Resp.Array None)|_->Resp.Array None)
+ | "SETEX"::_, _::k::sec::v::_ -> remove_all k;Hashtbl.replace tbl k v;Hashtbl.replace expiry k (Unix.gettimeofday()+.float_of_string sec);Resp.Simple "OK"
+ | "PSETEX"::_, _::k::ms::v::_ -> remove_all k;Hashtbl.replace tbl k v;Hashtbl.replace expiry k (Unix.gettimeofday()+.float_of_string ms/.1000.);Resp.Simple "OK"
+ | "MSETNX"::_, _::rest -> let rec pairs=function k::v::t->(k,v)::pairs t|_->[] in let ps=pairs rest in if List.exists (fun (k,_)->exists k) ps then Resp.Int 0L else (List.iter (fun (k,v)->Hashtbl.replace tbl k v) ps;Resp.Int 1L)
  | cmd::_, _ -> Resp.Error ("ERR unknown command '"^String.lowercase_ascii cmd^"'")
  | [], _ -> Resp.Error "ERR empty command"
 type conn={mutable in_multi:bool;mutable queue:string list list;mutable watched:((string*string option) list)}
