@@ -77,6 +77,7 @@ type ctx = {
   seen : (string, bool) Hashtbl.t;
   visiting : (string, bool) Hashtbl.t;
   defs : (string, int64) Hashtbl.t;
+  def_first : bool array; (* unit 122: first chars of def names *)
   macros : (string, macro) Hashtbl.t;
   consts : (string, const_decl) Hashtbl.t;
   extra_paths : string list;
@@ -988,7 +989,7 @@ let collect_macros ctx lines =
   let rec walk out = function
     | [] -> List.rev out
     | ln :: rest ->
-        if bracket_starts_word ln "[MACRO]" then begin
+        if bracket_led ln && bracket_starts_word ln "[MACRO]" then begin
           if prof_on then incr cnt_cm_macros;
           match parse_macro_opener ln with
           | None ->
@@ -1000,8 +1001,24 @@ let collect_macros ctx lines =
               (match Hashtbl.find_opt ctx.macros name with
                | Some old_mac
                  when old_mac.mparams = new_mac.mparams &&
-                      Util.map line_text old_mac.mbody
-                      = Util.map line_text new_mac.mbody ->
+                      (* unit 122: span-wise body compare (was
+                         Util.map line_text both sides) *)
+                      (let rec eq_body a b =
+                         match a, b with
+                         | [], [] -> true
+                         | x :: xs, y :: ys ->
+                             x.len = y.len
+                             && (let rec eqc i =
+                                   i >= x.len
+                                   || (String.unsafe_get x.src (x.off + i)
+                                       = String.unsafe_get y.src (y.off + i)
+                                       && eqc (i + 1))
+                                 in
+                                 eqc 0)
+                             && eq_body xs ys
+                         | _ -> false
+                       in
+                       eq_body old_mac.mbody new_mac.mbody) ->
                    if prof_on then incr cnt_cm_dup
                | Some _ ->
                    trap_at Trap.Duplicate_def ~file:ln.file
@@ -1141,7 +1158,10 @@ let register_def ctx ln t =
        | Some old when old <> v ->
            trap_at Trap.Duplicate_def ~file:ln.file ~lineno:ln.lineno
              ~msg:(Printf.sprintf "#def %s redefined with a different value" name) ();
-       | _ -> Hashtbl.replace ctx.defs name v)
+       | _ ->
+          if String.length name > 0 then
+            ctx.def_first.(Char.code name.[0]) <- true;
+          Hashtbl.replace ctx.defs name v)
   | _ ->
       trap_at Trap.Forbidden_syntax ~file:ln.file ~lineno:ln.lineno
         ~msg:"#def requires NAME = expression" ()
@@ -1209,8 +1229,15 @@ let fold_defs ctx text =
         done;
         let endpos = ref !j in
         while !endpos > start && text.[!endpos - 1] = '.' do decr endpos done;
-        let tok = String.sub text start (!endpos - start) in
-        (match Hashtbl.find_opt ctx.defs tok with
+        (* unit 122: first-char gate -- a token whose first char
+           starts no def name cannot fold; skip substring+hash,
+           emit span+separator exactly as the miss path did *)
+        (match
+           if ctx.def_first.(Char.code text.[start]) then
+             Hashtbl.find_opt ctx.defs
+               (String.sub text start (!endpos - start))
+           else None
+         with
          | Some v ->
              emit_upto start;
              (match !buf with
@@ -1218,7 +1245,8 @@ let fold_defs ctx text =
               | None -> ())
          | None ->
              (match !buf with
-              | Some b -> Buffer.add_string b tok
+              | Some b ->
+                  Buffer.add_substring b text start (!endpos - start)
               | None -> ()));
         (match !buf with
          | Some b ->
@@ -3655,7 +3683,7 @@ let flatten_lines ~extra_paths root_lines =
   let ctx =
     { seen = Hashtbl.create 32;
       visiting = Hashtbl.create 32;
-      defs = Hashtbl.create 64;
+      defs = Hashtbl.create 64; def_first = Array.make 256 false;
       macros = Hashtbl.create 1024; (* unit 117: sa_std macro count is thousands; was 32, repeated rehash *)
       consts = Hashtbl.create 32;
       extra_paths;
@@ -3705,7 +3733,7 @@ let flatten_lines ~extra_paths root_lines =
 let parse_file ?(extra_paths = []) path =
   let ctx0 =
     { seen = Hashtbl.create 8; visiting = Hashtbl.create 8;
-      defs = Hashtbl.create 8; macros = Hashtbl.create 8;
+      defs = Hashtbl.create 8; def_first = Array.make 256 false; macros = Hashtbl.create 8;
       consts = Hashtbl.create 8; extra_paths; sigs_rev = []; sig_tbl = Hashtbl.create 64; consts_rev = [];
       insts_rev = []; inst_count = 0; expanded_counter = 0; pending_upstream = None;
       macro_serial = 0; sig_counter = 0; include_stack = []; macro_depth = 0; expanded_lines = 0 }
@@ -3746,7 +3774,7 @@ let parse_string ?(filename = "<string>") ?(extra_paths = []) source =
      directory (usually the current directory for "<string>"). *)
   let ctx0 =
     { seen = Hashtbl.create 8; visiting = Hashtbl.create 8;
-      defs = Hashtbl.create 8; macros = Hashtbl.create 8;
+      defs = Hashtbl.create 8; def_first = Array.make 256 false; macros = Hashtbl.create 8;
       consts = Hashtbl.create 8; extra_paths; sigs_rev = []; sig_tbl = Hashtbl.create 64; consts_rev = [];
       insts_rev = []; inst_count = 0; expanded_counter = 0; pending_upstream = None;
       macro_serial = 0; sig_counter = 0; include_stack = []; macro_depth = 0; expanded_lines = 0 }
@@ -3770,7 +3798,7 @@ let parse_string ?(filename = "<string>") ?(extra_paths = []) source =
 let parse_call_args_text args_text =
   let ctx =
     { seen = Hashtbl.create 4; visiting = Hashtbl.create 4;
-      defs = Hashtbl.create 4; macros = Hashtbl.create 4;
+      defs = Hashtbl.create 4; def_first = Array.make 256 false; macros = Hashtbl.create 4;
       consts = Hashtbl.create 4; extra_paths = []; sigs_rev = []; sig_tbl = Hashtbl.create 64;
       consts_rev = []; insts_rev = []; inst_count = 0; expanded_counter = 0;
       pending_upstream = None; macro_serial = 0; sig_counter = 0;
