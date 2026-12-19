@@ -2573,4 +2573,4 @@ check "function-dump-restore-strong"
          && Store.exec ["FUNCTION"; "LIST"] = Resp.Array (Some [])
          && is_err (Store.exec ["FCALL"; "drf"; "0"; "x"])
        | _ -> false));
-print_endline "redis tests OK"
+check "function-stats-real" (match Store.exec ["FUNCTION";"STATS"] with Resp.Array (Some l)->List.length l>=2|_->false);print_endline "redis tests OK"
