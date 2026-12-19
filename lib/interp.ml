@@ -204,6 +204,9 @@ external chmod_c : string -> int -> int = "sa_chmod_c"
 external fchmod_c : int -> int -> int = "sa_fchmod_c"
 external ioctl_buf_c : int -> int -> bytes -> int = "sa_ioctl_buf_c"
 external ioctl_int_c : int -> int -> int -> int = "sa_ioctl_int_c"
+external fcntl_setfl : Unix.file_descr -> int -> int = "sa_fcntl_setfl"
+external setpgid_self_c : int -> int = "sa_setpgid_self"
+external dupfd_min_c : int -> int -> int = "sa_dupfd_min"
 external ifaddrs_json : unit -> string = "sa_ifaddrs_json"
 external if_nametoindex_c : string -> int = "sa_if_nametoindex"
 external monotonic_ns_c : unit -> int64 = "sa_monotonic_ns"
@@ -49330,6 +49333,8 @@ and call_builtin it name args =
             VInt 0L
       end
   | "sa_pty_master_fd" ->
+      (* Bear's shape: status code + out slot, descriptor borrowed
+         (session owns it; generated unix.ml dups at once). *)
       if to_int64 (need 1) = 0L then VInt 1L
       else begin
         mem_store it (need 1) I32 (VInt (-1L));
@@ -50429,6 +50434,11 @@ let run_module m ~argv ~gas_limit ~stdout ~stderr =
      runs in one process (ruili-c thr-gaps t0=0 nail) *)
   thr_tls_state := 0L;
   last_errno_state := 0L;
+  (* Node ignores SIGPIPE; mirror it so spawn flag 2 (keep
+     SIGPIPE) has the same inherited disposition on both
+     sides and writes surface as EPIPE instead of killing
+     the interpreter. *)
+  Sys.set_signal Sys.sigpipe Sys.Signal_ignore;
   let it = create ~argv ~gas_limit ~stdout_cb:stdout ~stderr_cb:stderr m in
   let main_sig =
     let rec find = function

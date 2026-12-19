@@ -205,3 +205,36 @@ CAMLprim value sa_monotonic_ns(value unit) {
   int64_t ns = (int64_t)ts.tv_sec * 1000000000LL + ts.tv_nsec;
   CAMLreturn(caml_copy_int64(ns));
 }
+
+/* fcntl(F_SETFL) full-word: O_APPEND/O_NONBLOCK/O_ASYNC etc.
+   Unix only exposes set_nonblock/clear_nonblock. */
+#include <fcntl.h>
+CAMLprim value sa_fcntl_setfl(value fd, value flags)
+{
+  int rc = fcntl(Int_val(fd), F_SETFL, Int_val(flags));
+  if (rc < 0)
+    return Val_int(-errno);
+  return Val_int(0);
+}
+
+/* setpgid(0, pgid) for sa_unix_spawn: OCaml 4.14 Unix has no
+   setpgid binding.  0 on success, -errno on failure. */
+#include <unistd.h>
+CAMLprim value sa_setpgid_self(value pgid)
+{
+  int rc = setpgid(0, (pid_t)Int_val(pgid));
+  if (rc < 0)
+    return Val_int(-errno);
+  return Val_int(0);
+}
+
+/* fcntl(F_DUPFD_CLOEXEC, min) for sa_unix_spawn stdio staging:
+   staged sources land at >= min so dup2 to 0/1/2 cannot clobber
+   another route.  New fd on success, -errno on failure. */
+CAMLprim value sa_dupfd_min(value fd, value minfd)
+{
+  int rc = fcntl(Int_val(fd), F_DUPFD_CLOEXEC, Int_val(minfd));
+  if (rc < 0)
+    return Val_int(-errno);
+  return Val_int(rc);
+}
