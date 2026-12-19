@@ -162,7 +162,10 @@ let cnt_cm_macros = ref 0
 let cnt_cm_body = ref 0
 let cnt_cm_dup = ref 0
 
-let read_file_lines path =
+(* unit 146: split scan feeds each line record straight to
+   the collect walk (was: raw list cons+rev, then a second
+   walk consing into the import accumulator) *)
+let read_file_lines_into path f =
   let t_io0 = if prof_on then Unix.gettimeofday () else 0.0 in
   let content =
     try Util.read_path_capped path with
@@ -187,29 +190,25 @@ let read_file_lines path =
      unit 106d: C memchr scan for line ends; unit 109: tail-recursive
      state threading instead of refs + closure *)
   let n = String.length content in
-  let rec scan start lineno acc =
+  let rec scan start lineno =
     match String.index_from_opt content start '\n' with
     | Some i ->
         let len = i - start in
         let len =
           if len > 0 && content.[i - 1] = '\r' then len - 1 else len
         in
+        f { src = content; off = start; len; file = path; lineno };
         scan (i + 1) (lineno + 1)
-          ({ src = content; off = start; len; file = path; lineno }
-           :: acc)
     | None ->
         let len = n - start in
         let len =
           if len > 0 && content.[n - 1] = '\r' then len - 1 else len
         in
-        List.rev
-          ({ src = content; off = start; len; file = path; lineno }
-           :: acc)
+        f { src = content; off = start; len; file = path; lineno }
   in
-  let lines = scan 0 1 [] in
+  scan 0 1;
   if prof_on then
-    tm_read_split := !tm_read_split +. (Unix.gettimeofday () -. t_sp0);
-  lines
+    tm_read_split := !tm_read_split +. (Unix.gettimeofday () -. t_sp0)
 
 (* Lexical path normalization: make absolute against cwd and fold
    "." / ".." components without touching the filesystem. *)
@@ -464,23 +463,13 @@ let rec collect_file_into ctx acc ~sidecar path =
            if Sys.file_exists sib then
              collect_file_into ctx acc ~sidecar:true sib)
         [ ".sai"; ".sal" ];
-    let raw =
-      if prof_on then begin
-        let t0 = Unix.gettimeofday () in
-        let r = read_file_lines canon in
-        tm_collect_read := !tm_collect_read +. (Unix.gettimeofday () -. t0);
-        r
-      end
-      else read_file_lines canon
-    in
-    (* unit 130: tail walk + first-char gate (was List.iter
-       closure + is_import_line call per line; a line whose
-       first byte is neither ws nor '@' cannot be an import,
-       exactly is_import_line's fast path).  Profile timing
-       now covers only gated lines. *)
-    let rec walk_lines = function
-      | [] -> ()
-      | ln :: rest_lines ->
+    (* unit 130: first-char gate (a line whose first byte is
+       neither ws nor '@' cannot be an import, exactly
+       is_import_line's fast path).  unit 146: the split scan
+       feeds lines here directly; import recursion inline at
+       the import point, order identical.  Profile read_split
+       now includes this walk. *)
+    let walk_line ln =
          let is_imp =
            (* unit 144: fused gate -- only a first non-ws '@'
               can be an import (was: every indented line paid
@@ -515,10 +504,14 @@ let rec collect_file_into ctx acc ~sidecar path =
            in
            collect_file_into ctx acc ~sidecar:false resolved
          end
-         else acc := ln :: !acc;
-         walk_lines rest_lines
+         else acc := ln :: !acc
     in
-    walk_lines raw;
+    if prof_on then begin
+      let t0 = Unix.gettimeofday () in
+      read_file_lines_into canon walk_line;
+      tm_collect_read := !tm_collect_read +. (Unix.gettimeofday () -. t0)
+    end
+    else read_file_lines_into canon walk_line;
     Hashtbl.remove ctx.visiting canon;
     Hashtbl.replace ctx.seen canon true
   end
