@@ -1,0 +1,7 @@
+huge_multi: DIFF gt[cl=19000226 te=None len=19000226 md5n=ca591a89] ours[cl=None te=chunked len=581727 md5n=025b7731]
+huge_multi3: DIFF gt[cl=20000328 te=None len=20000328 md5n=36528623] ours[cl=None te=chunked len=581727 md5n=39ab20e3]
+huge_single: MATCH gt[cl=20000000 te=None len=20000000 md5n=50c4f208] ours[cl=20000000 te=None len=20000000 md5n=50c4f208]
+huge_head_multi: MATCH gt[cl=19000226 te=None len=0 md5n=d41d8cd9] ours[cl=19000226 te=None len=0 md5n=d41d8cd9]
+small_multi: DIFF gt[cl=411 te=None len=411 md5n=9f59c8f8] ours[cl=None te=chunked len=411 md5n=9f59c8f8]
+edge_16mb: DIFF gt[cl=16777442 te=None len=16777442 md5n=3f60b469] ours[cl=None te=chunked len=581727 md5n=b063c4ea]
+over_16mb: DIFF gt[cl=16777443 te=None len=16777443 md5n=94fc94c6] ours[cl=None te=chunked len=581727 md5n=b063c4ea]

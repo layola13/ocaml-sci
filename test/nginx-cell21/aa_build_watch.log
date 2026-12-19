@@ -1,0 +1,8 @@
+AA_BUILD start 00:57:55 memavail_kb=290980
+dune rc=0
+ac9350df3a2b78fda2fabaeec8d0f066  /home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell21/slanginx-AA.sa
+build-asm rc=0
+as rc=0
+ld rc=0
+d3138324d53b96b324b4431234c38878  /home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell21/slanginx-AA-watch
+AA_BUILD DONE 00:58:35

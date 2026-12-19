@@ -1,0 +1,180 @@
+XV start 01:30:51 memavail_kb=1242280
+d1f263d28aebfdfa297f07f0f1da9190  /home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell21/slanginx-AA
+09594effb198b78bed28c72514e82932  /home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell21/slanginx-AA.sa
+probe_t rc=0
+probe_t2 rc=0
+probe_t3 rc=0
+probe_t4 rc=0
+probe_t5 rc=0
+KeyError: 'name'
+KeyError: 'name'
+KeyError: 'name'
+KeyError: 'name'
+KeyError: 'name'
+range rc=1
+                               ~~~~~~~~^^^
+IndexError: list index out of range
+cond rc=0
+cond2 rc=0
+sfix rc=0
+churn1 rc=0
+SAMPLES [{'i': 199, 'fds': 6, 'rss_kb': 21092}, {'i': 399, 'fds': 6, 'rss_kb': 21148}, {'i': 599, 'fds': 6, 'rss_kb': 21204}, {'i': 799, 'fds': 6, 'rss_kb': 21260}, {'i': 999, 'fds': 6, 'rss_kb': 21316}, {'i': 1199, 'fds': 6, 'rss_kb': 21372}, {'i': 1399, 'fds': 6, 'rss_kb': 21432}, {'i': 1599, 'fds': 6, 'rss_kb': 21488}, {'i': 1799, 'fds': 6, 'rss_kb': 21544}, {'i': 1999, 'fds': 6, 'rss_kb': 21600}, {'i': 2199, 'fds': 6, 'rss_kb': 21656}, {'i': 2399, 'fds': 6, 'rss_kb': 21712}, {'i': 2599, 'fds': 6, 'rss_kb': 21768}, {'i': 2799, 'fds': 6, 'rss_kb': 21824}, {'i': 2999, 'fds': 6, 'rss_kb': 21880}, {'i': 3199, 'fds': 8, 'rss_kb': 21936}, {'i': 3399, 'fds': 6, 'rss_kb': 21992}, {'i': 3599, 'fds': 6, 'rss_kb': 22048}, {'i': 3799, 'fds': 6, 'rss_kb': 22104}, {'i': 3999, 'fds': 6, 'rss_kb': 22160}]
+churn2 rc=0
+SAMPLES [{'i': 199, 'fds': 6, 'rss_kb': 22216}, {'i': 399, 'fds': 6, 'rss_kb': 22272}, {'i': 599, 'fds': 6, 'rss_kb': 22332}, {'i': 799, 'fds': 6, 'rss_kb': 22388}, {'i': 999, 'fds': 6, 'rss_kb': 22444}, {'i': 1199, 'fds': 6, 'rss_kb': 22500}, {'i': 1399, 'fds': 6, 'rss_kb': 22556}, {'i': 1599, 'fds': 6, 'rss_kb': 22612}, {'i': 1799, 'fds': 6, 'rss_kb': 22668}, {'i': 1999, 'fds': 6, 'rss_kb': 22724}, {'i': 2199, 'fds': 6, 'rss_kb': 22780}, {'i': 2399, 'fds': 6, 'rss_kb': 22836}, {'i': 2599, 'fds': 6, 'rss_kb': 22892}, {'i': 2799, 'fds': 6, 'rss_kb': 22948}, {'i': 2999, 'fds': 6, 'rss_kb': 23004}, {'i': 3199, 'fds': 6, 'rss_kb': 23060}, {'i': 3399, 'fds': 6, 'rss_kb': 23116}, {'i': 3599, 'fds': 6, 'rss_kb': 23172}, {'i': 3799, 'fds': 6, 'rss_kb': 23232}, {'i': 3999, 'fds': 6, 'rss_kb': 23288}]
+slowhead rc=0
+{
+ "slow": [
+  {
+   "idx": 3,
+   "outcome": "eof",
+   "secs": 1.01
+  },
+  {
+   "idx": 0,
+   "outcome": "eof",
+   "secs": 1.01
+  },
+  {
+   "idx": 2,
+   "outcome": "eof",
+   "secs": 1.01
+  },
+  {
+   "idx": 1,
+   "outcome": "eof",
+   "secs": 1.01
+  },
+  {
+   "idx": 4,
+   "outcome": "eof",
+   "secs": 1.06
+  },
+  {
+   "idx": 5,
+   "outcome": "eof",
+   "secs": 1.06
+  }
+ ],
+ "normal": [
+  {
+   "ms": 6,
+   "ok": true
+  },
+  {
+   "ms": 1,
+   "ok": true
+  },
+  {
+   "ms": 1,
+   "ok": true
+  },
+  {
+   "ms": 1,
+   "ok": true
+  },
+  {
+   "ms": 1,
+   "ok": true
+  },
+  {
+   "ms": 1,
+   "ok": true
+  },
+  {
+   "ms": 1,
+   "ok": true
+  },
+  {
+   "ms": 1,
+   "ok": true
+  },
+  {
+   "ms": 1,
+   "ok": true
+  },
+  {
+   "ms": 1,
+   "ok": true
+  },
+  {
+   "ms": 1,
+   "ok": true
+  },
+  {
+   "ms": 1,
+   "ok": true
+  },
+  {
+   "ms": 1,
+   "ok": true
+  },
+  {
+   "ms": 1,
+   "ok": true
+  },
+  {
+   "ms": 1,
+   "ok": true
+  },
+  {
+   "ms": 1,
+   "ok": true
+  },
+  {
+   "ms": 1,
+   "ok": true
+  },
+  {
+   "ms": 1,
+   "ok": true
+  },
+  {
+   "ms": 1,
+   "ok": true
+  },
+  {
+   "ms": 1,
+   "ok": true
+  }
+ ],
+ "summary": {
+  "normal_n": 20,
+  "normal_ok": 20,
+  "max_ms": 6,
+  "slow_outcomes": [
+   "eof",
+   "eof",
+   "eof",
+   "eof",
+   "eof",
+   "eof"
+  ]
+ }
+}acceptance rc=0
+49
+test_sci start 01:31:43
+test_sci rc=0
+
+456 passed; 0 failed; 0 skipped
+gtdiff rc=0
+10
+silent rc=0
+SILENT arm=ours normal st=200 ok=True wait=0.0s
+SILENT arm=ours silent_closed=20/20 alive=True
+SILENT arm=gt normal st=200 ok=True wait=0.0s
+SILENT arm=gt silent_closed=20/20 alive=True
+SILENT DONE
+stallrepro rc=0
+server pid=22246 bin=/home/hatch/workspace/ocaml-nginx/cell8-run/slanginx-ours-cell8
+END counts=[19677, 18769, 18713, 19954, 18481, 20113, 19637, 19633] errs=[0, 0, 0, 0, 0, 0, 0, 0] stalled=False
+counter ours rc=0
+COUNTER arm=ours oversized_head class=other-status:400 wall=0.0s alive=True
+COUNTER arm=ours drip_feed class=closed-reset wall=1.0s alive=True
+COUNTER arm=ours conn65 class=served wall=0.1s alive=True
+COUNTER arm=ours pipeline_burst class=served-50 wall=0.0s alive=True
+counter gt rc=0
+COUNTER arm=gt oversized_head class=closed-reset wall=0.0s alive=True
+COUNTER arm=gt drip_feed class=closed-reset wall=1.1s alive=True
+COUNTER arm=gt conn65 class=served wall=0.0s alive=True
+COUNTER arm=gt pipeline_burst class=served-50 wall=0.0s alive=True
+XV DONE 01:37:29

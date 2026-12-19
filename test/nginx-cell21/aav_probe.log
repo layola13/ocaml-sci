@@ -1,0 +1,12 @@
+Traceback (most recent call last):
+  File "/home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell21/probe_aa2.py", line 32, in <module>
+    R["huge_multi3"]=run(b"bytes=0-5999999,6000000-11999999,12000000-19999999")
+                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell21/probe_aa2.py", line 6, in run
+    s=socket.create_connection(("127.0.0.1",port),timeout=15)
+      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.12/socket.py", line 852, in create_connection
+    raise exceptions[0]
+  File "/usr/lib/python3.12/socket.py", line 837, in create_connection
+    sock.connect(sa)
+ConnectionRefusedError: [Errno 111] Connection refused

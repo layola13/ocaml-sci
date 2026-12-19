@@ -1,0 +1,93 @@
+{
+ "huge_multi": {
+  "status": "",
+  "cl": null,
+  "te": null,
+  "ct_shape": "",
+  "bnd": "",
+  "body_len": 0,
+  "md5": "d41d8cd98f00b204e9800998ecf8427e",
+  "md5_norm": "d41d8cd98f00b204e9800998ecf8427e",
+  "alive_after": false,
+  "second_hello": "ERR [Errno 111] Connection refused",
+  "server_rc": -11
+ },
+ "huge_multi3": {
+  "status": "",
+  "cl": null,
+  "te": null,
+  "ct_shape": "",
+  "bnd": "",
+  "body_len": 0,
+  "md5": "d41d8cd98f00b204e9800998ecf8427e",
+  "md5_norm": "d41d8cd98f00b204e9800998ecf8427e",
+  "alive_after": false,
+  "second_hello": "ERR [Errno 111] Connection refused",
+  "server_rc": -11
+ },
+ "huge_single": {
+  "status": "HTTP/1.1 206 Partial Content",
+  "cl": "20000000",
+  "te": null,
+  "ct_shape": "text/plain",
+  "bnd": "",
+  "body_len": 20000000,
+  "md5": "50c4f208b0b65a273f6c4fb143fd525a",
+  "md5_norm": "50c4f208b0b65a273f6c4fb143fd525a",
+  "alive_after": true,
+  "second_hello": "HTTP/1.1 200 OK",
+  "server_rc": null
+ },
+ "huge_head_multi": {
+  "status": "HTTP/1.1 206 Partial Content",
+  "cl": "19000226",
+  "te": null,
+  "ct_shape": "multipart/byteranges; boundary=BND",
+  "bnd": "00000000000000000001",
+  "body_len": 0,
+  "md5": "d41d8cd98f00b204e9800998ecf8427e",
+  "md5_norm": "d41d8cd98f00b204e9800998ecf8427e",
+  "alive_after": true,
+  "second_hello": "HTTP/1.1 200 OK",
+  "server_rc": null
+ },
+ "small_multi": {
+  "status": "",
+  "cl": null,
+  "te": null,
+  "ct_shape": "",
+  "bnd": "",
+  "body_len": 0,
+  "md5": "d41d8cd98f00b204e9800998ecf8427e",
+  "md5_norm": "d41d8cd98f00b204e9800998ecf8427e",
+  "alive_after": false,
+  "second_hello": "ERR [Errno 111] Connection refused",
+  "server_rc": -11
+ },
+ "edge_16mb": {
+  "status": "",
+  "cl": null,
+  "te": null,
+  "ct_shape": "",
+  "bnd": "",
+  "body_len": 0,
+  "md5": "d41d8cd98f00b204e9800998ecf8427e",
+  "md5_norm": "d41d8cd98f00b204e9800998ecf8427e",
+  "alive_after": false,
+  "second_hello": "ERR [Errno 111] Connection refused",
+  "server_rc": -11
+ },
+ "over_16mb": {
+  "status": "",
+  "cl": null,
+  "te": null,
+  "ct_shape": "",
+  "bnd": "",
+  "body_len": 0,
+  "md5": "d41d8cd98f00b204e9800998ecf8427e",
+  "md5_norm": "d41d8cd98f00b204e9800998ecf8427e",
+  "alive_after": true,
+  "second_hello": "ERR [Errno 111] Connection refused",
+  "server_rc": null
+ }
+}
