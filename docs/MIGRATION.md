@@ -3973,6 +3973,39 @@ query_only、事务/savepoint、跨 schema
 与 detach 后 step、触发器体、内层无副
 作用、文件库不落盘与只读重开。
 
+
+单元120 双重嵌套子查询定层（sqlite3 实测双重
+嵌套 IN/EXISTS/标量子查询在 SQLite 合法；本引擎
+子集界仍一层，偏离明记）：内层再嵌 IN/EXISTS/
+标量子查询的形（IN 内 IN/EXISTS/标量、EXISTS 内
+IN/EXISTS/标量、标量内 IN/EXISTS/标量、CASE/
+括号分组内嵌套、DML/EXPLAIN/视图/CTAS/触发器
+体内双重嵌套、跨 schema 内表）双侧一律回 1、
+out 槽清零、不造行、坏 DML 不改表；exec/
+query_json/prepare/sqlite3_prepare 入口同口径。
+定层读数：单元119 协调员报告的双重嵌套成功+
+随后 attach+create panic 105/段错误，在本单元
+矩阵复现中直接双重嵌套形修复前双侧已回 1 且
+随后 attach+create、普通 SELECT/INSERT、一层
+子查询、事务回滚均正常，未复现成功或毒状态；
+panic 105/段错误可由探针在回 1 后仍按成功
+JSON 解引用已清零 out 槽复现（探针侧），引擎
+侧 out 槽清零口径不变。本单元把双侧子查询
+嵌套标志改显式深度计数（interp in_sub 与 ASM
+scratch+262144 均入层递增、出层递减，深度
+大于 0 再入子查询报错），使一层界不依赖布尔
+重置、失败的嵌套解析不清除外层层级。视图
+介导的组合不算嵌套：视图定义内一层子查询、
+外层再以 IN/EXISTS/标量引用该视图合法且结果
+正确（同 SQLite 组合语义）；相关子查询一层内
+引用外层列（单元94）不回归。新增 nest120
+双侧同语料 215 项检查覆盖组合嵌套形回 1 与
+out 清零、坏形后一层子查询/attach+create/
+detach 重挂/跨 schema create/普通 DML 正常、
+DML 与 DDL 坏形不改表、事务/savepoint 内坏形
+后回滚与继续、prepare/step 一层子查询、视图
+介导组合与相关子查询、终态与未跑坏形一致。
+
 ## 已知偏差（与 sci 的语义近似点）
 
 - 所有权结算：sci 的 effects/ownership-ledger 证据系统（store 转交、
