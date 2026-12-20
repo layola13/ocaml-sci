@@ -5053,7 +5053,7 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
    if expired k || not (exists k) then Resp.Error "ERR no such key"
    else Resp.Bulk (Some (bytes_to_hex (value_digest k)))
  | "DEBUG"::"SDSLEN"::_, [_;_;k] -> if exists k then Resp.Array (Some [Resp.Bulk (Some "key");Resp.Bulk (Some k);Resp.Bulk (Some "key_sds_len");Resp.Int (Int64.of_int (String.length k));Resp.Bulk (Some "key_sds_avail");Resp.Int 0L;Resp.Bulk (Some "val_sds_len");Resp.Int (Int64.of_int (match Hashtbl.find_opt tbl k with Some x->String.length x|None->0));Resp.Bulk (Some "val_sds_avail");Resp.Int 0L]) else Resp.Error "ERR no such key"
- | "DEBUG"::"HELP"::_, [_;_] -> Resp.Array (Some (List.map (fun s->Resp.Bulk (Some s)) ["DEBUG <subcommand> [<arg> ...]. Subcommands are:";"DIGEST\n    Return the SHA1 digest of the whole dataset.";"DIGEST-VALUE <key>\n    Return the SHA1 digest of the value of a key.";"HELP\n    Return this help.";"OBJECT <key>\n    Return object information.";"SLEEP <seconds>\n    Sleep for the given number of seconds."]))
+ | "DEBUG"::"HELP"::_, [_;_] -> Resp.Array (Some (List.map (fun s->Resp.Bulk (Some s)) ["DEBUG <subcommand> [<arg> ...]. Subcommands are:";"DIGEST\n    Return the SHA1 digest of the whole dataset.";"DIGEST-VALUE <key>\n    Return the SHA1 digest of the value of a key.";"HELP\n    Return this help.";"OBJECT <key>\n    Return object information.";"SDSLEN <key>\n    Return SDS length information.";"SLEEP <seconds>\n    Sleep for the given number of seconds."]))
  | "DEBUG"::_, _ -> Resp.Error "ERR unknown subcommand or wrong number of arguments"
  | "MONITOR"::_, [_] -> Resp.Simple "OK"
  | "MONITOR"::_, _ -> Resp.Error "ERR wrong number of arguments for 'monitor' command"
