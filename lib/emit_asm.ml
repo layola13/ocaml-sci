@@ -1868,17 +1868,41 @@ let emit_function ~link ~mode ~inline_plan ~constprop m fsig texts buf =
       let sorted =
         List.sort (fun (a, _) (b, _) -> compare b a) !cands
       in
-      let phys = [ "rbx"; "r12"; "r13"; "r14" ] in
+      (* Tier 2 leaf residency: a leaf function (no call, heap
+         alloc, release or panic -- nothing that can clobber a
+         callee-saved register or invalidate a pin) gets a fifth
+         pin in r15, which the emitter never uses as scratch.
+         The fifth candidate must clear a higher score bar so the
+         extra push/pop pair is paid only by genuinely hot regs. *)
+      let leaf = ref true in
+      for i = lo to hi - 1 do
+        match insts.(i).body with
+        | Call _ | Call_indirect _ | Panic _
+        | Panic_msg _ | Native _ -> leaf := false
+        | Release r when is_alloc_root r -> leaf := false
+        | Alloc { stack = false; _ } -> leaf := false
+        | _ -> ()
+      done;
+      let phys =
+        if !leaf then [ "rbx"; "r12"; "r13"; "r14"; "r15" ]
+        else [ "rbx"; "r12"; "r13"; "r14" ]
+      in
+      let npin = List.length phys in
       let rec take n = function
         | [] -> []
         | _ when n = 0 -> []
         | x :: rest -> x :: take (n - 1) rest
       in
+      let chosen =
+        match take npin sorted with
+        | [ a; b; c; d; (score, _) ] when score < 6 -> [ a; b; c; d ]
+        | l -> l
+      in
       List.map2
         (fun (_, name) pin ->
            (info_of name).pin <- pin;
            (name, pin))
-        (take 4 sorted) (take (min 4 (List.length sorted)) phys)
+        chosen (take (List.length chosen) phys)
     end
   in
   let ctx =
@@ -2791,7 +2815,7 @@ sa_std_tls_client_config_set_insecure_no_verification
 sa_std_tls_client_config_set_verify_self_signed sa_std_tls_client_supported
 sa_std_tls_client_peer_cert_json sa_std_tls_shaped_supported
 sa_std_tls_shaped_connect sa_b64dec sa_hexdec sa_hexdec_simd sa_mfind_u8
-sa_mfind_u32 sa_esc_html sa_std_quic_supported sa_std_http3_supported
+sa_mfind_u32 sa_mchr_u8 sa_mscan_u8 sa_esc_html sa_std_quic_supported sa_std_http3_supported
 sa_std_quic_capabilities_json sa_std_quic_constants_json
 sa_std_http3_constants_json sa_std_quic_buffer_data sa_std_quic_buffer_len
 sa_std_quic_buffer_free sa_std_dtls_supported sa_std_dtls_status_json
@@ -106260,26 +106284,45 @@ sa_string_code_point_at|}
     e "    ret"
   end;
   if declared "sa_string_index_byte" && not (defined "sa_string_index_byte") then begin
-    e "sa_string_index_byte:";
-    e "    and ecx, 255";
-    e "    cmp rdx, rsi";
-    e "    ja .Fib_m1";
-    e "    mov r8, rdx";
-    e ".Fib_loop:";
-    e "    cmp r8, rsi";
-    e "    jae .Fib_m1";
-    e "    movzx eax, byte ptr [rdi+r8]";
-    e "    cmp eax, ecx";
-    e "    je .Fib_found";
-    e "    inc r8";
-    e "    jmp .Fib_loop";
-    e ".Fib_found:";
-    e "    mov rax, r8";
-    e "    sub rax, rdx";
-    e "    ret";
-    e ".Fib_m1:";
-    e "    mov rax, -1";
-    e "    ret"
+    e {|sa_string_index_byte:
+    and ecx, 255
+    cmp rdx, rsi
+    ja .Fib_m1
+    mov r8, rdx
+    mov rax, 0x0101010101010101
+    imul rcx, rax
+.Fib_wide:
+    mov rax, rsi
+    sub rax, r8
+    cmp rax, 8
+    jb .Fib_loop
+    mov rax, [rdi+r8]
+    xor rax, rcx
+    mov r9, rax
+    mov r10, 0x0101010101010101
+    sub r9, r10
+    not rax
+    and rax, r9
+    mov r10, 0x8080808080808080
+    and rax, r10
+    jnz .Fib_loop
+    add r8, 8
+    jmp .Fib_wide
+.Fib_loop:
+    cmp r8, rsi
+    jae .Fib_m1
+    movzx eax, byte ptr [rdi+r8]
+    cmp al, cl
+    je .Fib_found
+    inc r8
+    jmp .Fib_loop
+.Fib_found:
+    mov rax, r8
+    sub rax, rdx
+    ret
+.Fib_m1:
+    mov rax, -1
+    ret|}
   end;
   if declared "sa_string_starts_with" && not (defined "sa_string_starts_with") then begin
     e "sa_string_starts_with:";
@@ -157881,291 +157924,386 @@ sa_std_tls_shaped_hello_ja3_string sa_std_tls_shaped_hello_ja4|}
     e "    ret";
     end;
   end;
-  if exists_names (fun n -> declared n && not (defined n)) {|sa_hexdec sa_hexdec_simd sa_mfind_u8 sa_mfind_u32 sa_esc_html|} then begin
-    e "    # === peer compare helpers (transcribe) ===";
-    e "    # .Lmf_sextet: edi=byte -> eax val or -1";
-    e ".Lmf_sextet:";
-    e "    cmp edi, 65";
-    e "    jb .Lmfs_lower";
-    e "    cmp edi, 90";
-    e "    ja .Lmfs_lower";
-    e "    mov eax, edi";
-    e "    sub eax, 65";
-    e "    ret";
-    e ".Lmfs_lower:";
-    e "    cmp edi, 97";
-    e "    jb .Lmfs_digit";
-    e "    cmp edi, 122";
-    e "    ja .Lmfs_digit";
-    e "    mov eax, edi";
-    e "    sub eax, 71";
-    e "    ret";
-    e ".Lmfs_digit:";
-    e "    cmp edi, 48";
-    e "    jb .Lmfs_plus";
-    e "    cmp edi, 57";
-    e "    ja .Lmfs_plus";
-    e "    mov eax, edi";
-    e "    add eax, 4";
-    e "    ret";
-    e ".Lmfs_plus:";
-    e "    cmp edi, 43";
-    e "    je .Lmfs_62";
-    e "    cmp edi, 47";
-    e "    je .Lmfs_63";
-    e "    mov eax, -1";
-    e "    ret";
-    e ".Lmfs_62:";
-    e "    mov eax, 62";
-    e "    ret";
-    e ".Lmfs_63:";
-    e "    mov eax, 63";
-    e "    ret";
-    e "    # .Lmf_nib: edi=byte -> eax val or -1";
-    e ".Lmf_nib:";
-    e "    cmp edi, 48";
-    e "    jb .Lmfni_bad";
-    e "    cmp edi, 57";
-    e "    jbe .Lmfni_digit";
-    e "    cmp edi, 65";
-    e "    jb .Lmfni_bad";
-    e "    cmp edi, 70";
-    e "    jbe .Lmfni_upper";
-    e "    cmp edi, 97";
-    e "    jb .Lmfni_bad";
-    e "    cmp edi, 102";
-    e "    ja .Lmfni_bad";
-    e "    mov eax, edi";
-    e "    sub eax, 87";
-    e "    ret";
-    e ".Lmfni_digit:";
-    e "    mov eax, edi";
-    e "    sub eax, 48";
-    e "    ret";
-    e ".Lmfni_upper:";
-    e "    mov eax, edi";
-    e "    sub eax, 55";
-    e "    ret";
-    e ".Lmfni_bad:";
-    e "    mov eax, -1";
-    e "    ret";
-    e "    # sa_hexdec / sa_hexdec_simd";
-    e "sa_hexdec:";
-    e "sa_hexdec_simd:";
-    e "    push r12";
-    e "    push r13";
-    e "    push r14";
-    e "    push r15";
-    e "    sub rsp, 24";
-    e "    mov r12, rdi";
-    e "    mov r13, rsi";
-    e "    mov r14, rdx";
-    e "    xor r15d, r15d";
-    e "    test r13, r13";
-    e "    jz .Lmfhex_done";
-    e "    test r12, r12";
-    e "    jz .Lmfhex_done";
-    e "    test r14, r14";
-    e "    jz .Lmfhex_done";
-    e ".Lmfhex_loop:";
-    e "    mov rax, r13";
-    e "    sub rax, r15";
-    e "    cmp rax, 2";
-    e "    jb .Lmfhex_done";
-    e "    movzx edi, byte ptr [r12 + r15]";
-    e "    call .Lmf_nib";
-    e "    cmp eax, 0";
-    e "    jl .Lmfhex_done";
-    e "    mov r8d, eax";
-    e "    movzx edi, byte ptr [r12 + r15 + 1]";
-    e "    call .Lmf_nib";
-    e "    cmp eax, 0";
-    e "    jl .Lmfhex_done";
-    e "    shl r8d, 4";
-    e "    or r8d, eax";
-    e "    mov rax, r15";
-    e "    shr rax, 1";
-    e "    mov [r14 + rax], r8b";
-    e "    add r15, 2";
-    e "    jmp .Lmfhex_loop";
-    e ".Lmfhex_done:";
-    e "    mov rax, r15";
-    e "    shr rax, 1";
-    e "    add rsp, 24";
-    e "    pop r15";
-    e "    pop r14";
-    e "    pop r13";
-    e "    pop r12";
-    e "    ret";
-    e "    # sa_mfind_u8(hay rdi, hlen rsi, ndl rdx, nlen rcx) -> rax idx|hlen";
-    e "sa_mfind_u8:";
-    e "    push r12";
-    e "    push r13";
-    e "    push r14";
-    e "    push r15";
-    e "    sub rsp, 24";
-    e "    mov r12, rdi";
-    e "    mov r13, rsi";
-    e "    mov r14, rdx";
-    e "    mov r15, rcx";
-    e "    test r15, r15";
-    e "    jz .Lmf8_empty";
-    e "    cmp r15, r13";
-    e "    ja .Lmf8_miss";
-    e "    test r12, r12";
-    e "    jz .Lmf8_miss";
-    e "    test r14, r14";
-    e "    jz .Lmf8_miss";
-    e "    xor r8d, r8d";
-    e ".Lmf8_outer:";
-    e "    mov rax, r13";
-    e "    sub rax, r15";
-    e "    cmp r8, rax";
-    e "    ja .Lmf8_miss";
-    e "    xor r9d, r9d";
-    e ".Lmf8_inner:";
-    e "    cmp r9, r15";
-    e "    jae .Lmf8_found";
-    e "    mov rax, r8";
-    e "    add rax, r9";
-    e "    movzx eax, byte ptr [r12 + rax]";
-    e "    mov edx, eax";
-    e "    mov rax, r9";
-    e "    movzx eax, byte ptr [r14 + rax]";
-    e "    cmp edx, eax";
-    e "    jne .Lmf8_next";
-    e "    inc r9";
-    e "    jmp .Lmf8_inner";
-    e ".Lmf8_next:";
-    e "    inc r8";
-    e "    jmp .Lmf8_outer";
-    e ".Lmf8_found:";
-    e "    mov rax, r8";
-    e "    jmp .Lmf8_done";
-    e ".Lmf8_empty:";
-    e "    xor eax, eax";
-    e "    jmp .Lmf8_done";
-    e ".Lmf8_miss:";
-    e "    mov rax, r13";
-    e ".Lmf8_done:";
-    e "    add rsp, 24";
-    e "    pop r15";
-    e "    pop r14";
-    e "    pop r13";
-    e "    pop r12";
-    e "    ret";
-    e "    # sa_mfind_u32(ptr rdi, len rsi, needle rdx) -> rax idx|len";
-    e "sa_mfind_u32:";
-    e "    push r12";
-    e "    push r13";
-    e "    push r14";
-    e "    sub rsp, 8";
-    e "    mov r12, rdi";
-    e "    mov r13, rsi";
-    e "    mov r14d, edx";
-    e "    xor ecx, ecx";
-    e ".Lmf32_loop:";
-    e "    cmp rcx, r13";
-    e "    jae .Lmf32_miss";
-    e "    mov eax, [r12 + rcx*4]";
-    e "    cmp eax, r14d";
-    e "    je .Lmf32_found";
-    e "    inc rcx";
-    e "    jmp .Lmf32_loop";
-    e ".Lmf32_found:";
-    e "    mov rax, rcx";
-    e "    jmp .Lmf32_done";
-    e ".Lmf32_miss:";
-    e "    mov rax, r13";
-    e ".Lmf32_done:";
-    e "    add rsp, 8";
-    e "    pop r14";
-    e "    pop r13";
-    e "    pop r12";
-    e "    ret";
-    e "    # sa_esc_html(in rdi, len rsi, out rdx) -> rax written";
-    e "sa_esc_html:";
-    e "    push r12";
-    e "    push r13";
-    e "    push r14";
-    e "    push r15";
-    e "    sub rsp, 24";
-    e "    mov r12, rdi";
-    e "    mov r13, rsi";
-    e "    mov r14, rdx";
-    e "    mov [rsp], rdx";
-    e "    mov qword ptr [rsp+8], 0";
-    e "    xor r15d, r15d";
-    e "    test r13, r13";
-    e "    jz .Lesc_done";
-    e "    test r12, r12";
-    e "    jz .Lesc_done";
-    e "    test r14, r14";
-    e "    jz .Lesc_done";
-    e ".Lesc_loop:";
-    e "    cmp r15, r13";
-    e "    jae .Lesc_done";
-    e "    movzx eax, byte ptr [r12 + r15]";
-    e "    inc r15";
-    e "    cmp eax, 60";
-    e "    je .Lesc_lt";
-    e "    cmp eax, 62";
-    e "    je .Lesc_gt";
-    e "    cmp eax, 38";
-    e "    je .Lesc_amp";
-    e "    cmp eax, 34";
-    e "    je .Lesc_quot";
-    e "    cmp eax, 39";
-    e "    je .Lesc_rsquo";
-    e "    jmp .Lesc_raw";
-    e ".Lesc_lt:";
-    e "    lea rsi, [rip + .Lmf_esc_lt]";
-    e "    mov edx, 4";
-    e "    jmp .Lesc_copy";
-    e ".Lesc_gt:";
-    e "    lea rsi, [rip + .Lmf_esc_gt]";
-    e "    mov edx, 4";
-    e "    jmp .Lesc_copy";
-    e ".Lesc_amp:";
-    e "    lea rsi, [rip + .Lmf_esc_amp]";
-    e "    mov edx, 5";
-    e "    jmp .Lesc_copy";
-    e ".Lesc_quot:";
-    e "    lea rsi, [rip + .Lmf_esc_quot]";
-    e "    mov edx, 6";
-    e "    jmp .Lesc_copy";
-    e ".Lesc_rsquo:";
-    e "    lea rsi, [rip + .Lmf_esc_rsquo]";
-    e "    mov edx, 5";
-    e ".Lesc_copy:";
-    e "    mov rcx, rdx";
-    e "    mov rax, [rsp]";
-    e "    mov rdi, rax";
-    e "    add rdi, [rsp+8]";
-    e "    cld";
-    e "    rep movsb";
-    e "    add [rsp+8], rdx";
-    e "    jmp .Lesc_loop";
-    e ".Lesc_raw:";
-    e "    mov ecx, eax";
-    e "    mov rax, [rsp]";
-    e "    mov edx, [rsp+8]";
-    e "    mov [rax + rdx], cl";
-    e "    inc qword ptr [rsp+8]";
-    e "    jmp .Lesc_loop";
-    e ".Lesc_done:";
-    e "    mov rax, [rsp+8]";
-    e "    add rsp, 24";
-    e "    pop r15";
-    e "    pop r14";
-    e "    pop r13";
-    e "    pop r12";
-    e "    ret";
-    e ".Lmf_esc_lt: .ascii \"&lt;\"";
-    e ".Lmf_esc_gt: .ascii \"&gt;\"";
-    e ".Lmf_esc_amp: .ascii \"&amp;\"";
-    e ".Lmf_esc_quot: .ascii \"&quot;\"";
-    e ".Lmf_esc_rsquo: .ascii \"&#39;\"";
+  if exists_undef {|sa_hexdec sa_hexdec_simd sa_mfind_u8 sa_mfind_u32 sa_mchr_u8 sa_mscan_u8 sa_esc_html|} then begin
+    e {|    # === peer compare helpers (transcribe) ===
+    # .Lmf_sextet: edi=byte -> eax val or -1
+.Lmf_sextet:
+    cmp edi, 65
+    jb .Lmfs_lower
+    cmp edi, 90
+    ja .Lmfs_lower
+    mov eax, edi
+    sub eax, 65
+    ret
+.Lmfs_lower:
+    cmp edi, 97
+    jb .Lmfs_digit
+    cmp edi, 122
+    ja .Lmfs_digit
+    mov eax, edi
+    sub eax, 71
+    ret
+.Lmfs_digit:
+    cmp edi, 48
+    jb .Lmfs_plus
+    cmp edi, 57
+    ja .Lmfs_plus
+    mov eax, edi
+    add eax, 4
+    ret
+.Lmfs_plus:
+    cmp edi, 43
+    je .Lmfs_62
+    cmp edi, 47
+    je .Lmfs_63
+    mov eax, -1
+    ret
+.Lmfs_62:
+    mov eax, 62
+    ret
+.Lmfs_63:
+    mov eax, 63
+    ret
+    # .Lmf_nib: edi=byte -> eax val or -1
+.Lmf_nib:
+    cmp edi, 48
+    jb .Lmfni_bad
+    cmp edi, 57
+    jbe .Lmfni_digit
+    cmp edi, 65
+    jb .Lmfni_bad
+    cmp edi, 70
+    jbe .Lmfni_upper
+    cmp edi, 97
+    jb .Lmfni_bad
+    cmp edi, 102
+    ja .Lmfni_bad
+    mov eax, edi
+    sub eax, 87
+    ret
+.Lmfni_digit:
+    mov eax, edi
+    sub eax, 48
+    ret
+.Lmfni_upper:
+    mov eax, edi
+    sub eax, 55
+    ret
+.Lmfni_bad:
+    mov eax, -1
+    ret
+    # sa_hexdec / sa_hexdec_simd
+sa_hexdec:
+sa_hexdec_simd:
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 24
+    mov r12, rdi
+    mov r13, rsi
+    mov r14, rdx
+    xor r15d, r15d
+    test r13, r13
+    jz .Lmfhex_done
+    test r12, r12
+    jz .Lmfhex_done
+    test r14, r14
+    jz .Lmfhex_done
+.Lmfhex_loop:
+    mov rax, r13
+    sub rax, r15
+    cmp rax, 2
+    jb .Lmfhex_done
+    movzx edi, byte ptr [r12 + r15]
+    call .Lmf_nib
+    cmp eax, 0
+    jl .Lmfhex_done
+    mov r8d, eax
+    movzx edi, byte ptr [r12 + r15 + 1]
+    call .Lmf_nib
+    cmp eax, 0
+    jl .Lmfhex_done
+    shl r8d, 4
+    or r8d, eax
+    mov rax, r15
+    shr rax, 1
+    mov [r14 + rax], r8b
+    add r15, 2
+    jmp .Lmfhex_loop
+.Lmfhex_done:
+    mov rax, r15
+    shr rax, 1
+    add rsp, 24
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    ret
+    # sa_mfind_u8(hay rdi, hlen rsi, ndl rdx, nlen rcx) -> rax idx|hlen
+sa_mfind_u8:
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 24
+    mov r12, rdi
+    mov r13, rsi
+    mov r14, rdx
+    mov r15, rcx
+    test r15, r15
+    jz .Lmf8_empty
+    cmp r15, r13
+    ja .Lmf8_miss
+    test r12, r12
+    jz .Lmf8_miss
+    test r14, r14
+    jz .Lmf8_miss
+    xor r8d, r8d
+.Lmf8_outer:
+    mov rax, r13
+    sub rax, r15
+    cmp r8, rax
+    ja .Lmf8_miss
+    xor r9d, r9d
+.Lmf8_inner:
+    cmp r9, r15
+    jae .Lmf8_found
+    mov rax, r8
+    add rax, r9
+    movzx eax, byte ptr [r12 + rax]
+    mov edx, eax
+    mov rax, r9
+    movzx eax, byte ptr [r14 + rax]
+    cmp edx, eax
+    jne .Lmf8_next
+    inc r9
+    jmp .Lmf8_inner
+.Lmf8_next:
+    inc r8
+    jmp .Lmf8_outer
+.Lmf8_found:
+    mov rax, r8
+    jmp .Lmf8_done
+.Lmf8_empty:
+    xor eax, eax
+    jmp .Lmf8_done
+.Lmf8_miss:
+    mov rax, r13
+.Lmf8_done:
+    add rsp, 24
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    ret
+    # sa_mfind_u32(ptr rdi, len rsi, needle rdx) -> rax idx|len
+sa_mfind_u32:
+    push r12
+    push r13
+    push r14
+    sub rsp, 8
+    mov r12, rdi
+    mov r13, rsi
+    mov r14d, edx
+    xor ecx, ecx
+.Lmf32_loop:
+    cmp rcx, r13
+    jae .Lmf32_miss
+    mov eax, [r12 + rcx*4]
+    cmp eax, r14d
+    je .Lmf32_found
+    inc rcx
+    jmp .Lmf32_loop
+.Lmf32_found:
+    mov rax, rcx
+    jmp .Lmf32_done
+.Lmf32_miss:
+    mov rax, r13
+.Lmf32_done:
+    add rsp, 8
+    pop r14
+    pop r13
+    pop r12
+    ret
+# sa_mchr_u8(ptr rdi, len rsi, byte rdx) -> rax idx|len (SWAR)
+sa_mchr_u8:
+    test rsi, rsi
+    jz .Lmc_miss
+    test rdi, rdi
+    jz .Lmc_miss
+    movzx edx, dl
+    mov rax, 0x0101010101010101
+    imul rdx, rax
+    xor ecx, ecx
+.Lmc_wide:
+    mov rax, rsi
+    sub rax, rcx
+    cmp rax, 8
+    jb .Lmc_tail
+    mov rax, [rdi + rcx]
+    xor rax, rdx
+    mov r8, rax
+    mov r9, 0x0101010101010101
+    sub r8, r9
+    not rax
+    and rax, r8
+    mov r9, 0x8080808080808080
+    and rax, r9
+    jnz .Lmc_tail
+    add rcx, 8
+    jmp .Lmc_wide
+.Lmc_tail:
+    cmp rcx, rsi
+    jae .Lmc_miss
+    movzx eax, byte ptr [rdi + rcx]
+    cmp al, dl
+    je .Lmc_found
+    inc rcx
+    jmp .Lmc_tail
+.Lmc_found:
+    mov rax, rcx
+    ret
+.Lmc_miss:
+    mov rax, rsi
+    ret
+    # sa_mscan_u8(ptr rdi, len rsi, set rdx, slen rcx) -> rax idx|len
+sa_mscan_u8:
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 40
+    mov r12, rdi
+    mov r13, rsi
+    mov r14, rdx
+    mov r15, rcx
+    xor eax, eax
+    mov [rsp], rax
+    mov [rsp+8], rax
+    mov [rsp+16], rax
+    mov [rsp+24], rax
+    test r13, r13
+    jz .Lms_miss
+    test r12, r12
+    jz .Lms_miss
+    test r15, r15
+    jz .Lms_miss
+    test r14, r14
+    jz .Lms_miss
+    xor ecx, ecx
+.Lms_build:
+    cmp rcx, r15
+    jae .Lms_scan_init
+    movzx eax, byte ptr [r14 + rcx]
+    bts qword ptr [rsp], rax
+    inc rcx
+    jmp .Lms_build
+.Lms_scan_init:
+    xor ecx, ecx
+.Lms_scan:
+    cmp rcx, r13
+    jae .Lms_miss
+    movzx eax, byte ptr [r12 + rcx]
+    bt qword ptr [rsp], rax
+    jc .Lms_found
+    inc rcx
+    jmp .Lms_scan
+.Lms_found:
+    mov rax, rcx
+    jmp .Lms_done
+.Lms_miss:
+    mov rax, r13
+.Lms_done:
+    add rsp, 40
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    ret
+    # sa_esc_html(in rdi, len rsi, out rdx) -> rax written
+sa_esc_html:
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 24
+    mov r12, rdi
+    mov r13, rsi
+    mov r14, rdx
+    mov [rsp], rdx
+    mov qword ptr [rsp+8], 0
+    xor r15d, r15d
+    test r13, r13
+    jz .Lesc_done
+    test r12, r12
+    jz .Lesc_done
+    test r14, r14
+    jz .Lesc_done
+.Lesc_loop:
+    cmp r15, r13
+    jae .Lesc_done
+    movzx eax, byte ptr [r12 + r15]
+    inc r15
+    cmp eax, 60
+    je .Lesc_lt
+    cmp eax, 62
+    je .Lesc_gt
+    cmp eax, 38
+    je .Lesc_amp
+    cmp eax, 34
+    je .Lesc_quot
+    cmp eax, 39
+    je .Lesc_rsquo
+    jmp .Lesc_raw
+.Lesc_lt:
+    lea rsi, [rip + .Lmf_esc_lt]
+    mov edx, 4
+    jmp .Lesc_copy
+.Lesc_gt:
+    lea rsi, [rip + .Lmf_esc_gt]
+    mov edx, 4
+    jmp .Lesc_copy
+.Lesc_amp:
+    lea rsi, [rip + .Lmf_esc_amp]
+    mov edx, 5
+    jmp .Lesc_copy
+.Lesc_quot:
+    lea rsi, [rip + .Lmf_esc_quot]
+    mov edx, 6
+    jmp .Lesc_copy
+.Lesc_rsquo:
+    lea rsi, [rip + .Lmf_esc_rsquo]
+    mov edx, 5
+.Lesc_copy:
+    mov rcx, rdx
+    mov rax, [rsp]
+    mov rdi, rax
+    add rdi, [rsp+8]
+    cld
+    rep movsb
+    add [rsp+8], rdx
+    jmp .Lesc_loop
+.Lesc_raw:
+    mov ecx, eax
+    mov rax, [rsp]
+    mov edx, [rsp+8]
+    mov [rax + rdx], cl
+    inc qword ptr [rsp+8]
+    jmp .Lesc_loop
+.Lesc_done:
+    mov rax, [rsp+8]
+    add rsp, 24
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    ret
+.Lmf_esc_lt: .ascii "&lt;"
+.Lmf_esc_gt: .ascii "&gt;"
+.Lmf_esc_amp: .ascii "&amp;"
+.Lmf_esc_quot: .ascii "&quot;"
+.Lmf_esc_rsquo: .ascii "&#39;"|};
   end;
   if (declared "sa_b64dec" || declared "sa_b64dec_simd") && not (defined "sa_b64dec") && not (defined "sa_b64dec_simd") then begin
     e "sa_b64dec:";
