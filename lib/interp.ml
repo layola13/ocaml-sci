@@ -23163,6 +23163,42 @@ and call_builtin it name args =
                     (Int64.of_int actual);
                   VInt (Int64.of_int (Obj.magic nfd : int))
                 end))
+  | "setsid" ->
+      (* setsid (inventory85): census-order next name after
+         accept (muse 73199: setsid, then libm deferred);
+         emit_c is true libc setsid but the interpreter
+         rejected it as an unknown extern, and the
+         generated C carried no declaration (implicit,
+         measured on a minimal setsid-only probe) whenever
+         no process-helper name pulled in that chunk's
+         <unistd.h> and its identical prototype; emit_c
+         now self-declares setsid in the preamble
+         (!WIN32 guard, compatible beside the chunk's).
+         Semantics measured on the host glibc with a C
+         probe before implementing (errno preset 42): a
+         non-leader caller creates a new session, becomes
+         its leader, and returns its pid (= the new
+         pgid), errno untouched; a process-group leader
+         (including the same caller on a second call)
+         fails -1 with errno EPERM 1 and keeps its
+         session.  One Unix.setsid on the host process:
+         the session change is real and irreversible,
+         exactly as in the C end; the pin therefore runs
+         the interpreter end in a forked child so the
+         suite process keeps its own session.  Windows
+         has no setsid declaration in the preamble guard
+         (emit_c), registered. *)
+      (match
+         (try Ok (Unix.setsid ())
+          with
+          | Unix.Unix_error (e, _, _) ->
+              Error (unix_errno_code e)
+          | _ -> Error 5)
+       with
+       | Ok sid -> VInt (Int64.of_int sid)
+       | Error code ->
+           errno_set it code;
+           VInt (-1L))
   | "printf" ->
       ignore (need 0);
       let s = interp_format ~name:"printf" ~fmt_idx:0 it args in

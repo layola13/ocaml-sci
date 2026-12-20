@@ -28522,6 +28522,70 @@ L_E:
              \    !r\n    return 0\n");
        false
      with Interp.Runtime_error _ -> true);
+  (* setsid (inventory85): census-order next name after
+     accept (muse 73199: setsid, then libm deferred);
+     emit_c is true libc setsid but the interpreter
+     rejected it as an unknown extern, and the generated
+     C carried no declaration (implicit, measured on a
+     minimal setsid-only probe) whenever no
+     process-helper name pulled in that chunk's
+     <unistd.h>; emit_c now self-declares setsid in the
+     preamble (!WIN32 guard, compatible beside the
+     chunk's identical prototype).  Semantics measured
+     on the host glibc with a C probe before
+     implementing (errno preset 42): a non-leader caller
+     creates a new session and returns its pid, errno
+     untouched; a second call (now leader) fails
+     -1/EPERM.  The pin is relation-shaped: eq pins the
+     return to sa_std_process_id, then the leader
+     failure.  Both ends start as non-leaders (the C end
+     is a fresh subprocess; the interpreter end runs in
+     a forked child, whose pid differs from the suite's
+     process group, so the suite process keeps its own
+     session -- the change is real and irreversible). *)
+  let setsid_src = {|@extern setsid() -> i32
+@extern __errno_location() -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@extern sa_std_process_id() -> i64
+@const F = utf8:"eq=%ld e1=%d r2=%ld e2=%d\n"
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    pid = call @sa_std_process_id()
+    store ep+0, 42 as i32
+    r1 = call @setsid()
+    e1 = load ep+0 as i32
+    eq = eq r1, pid
+    store ep+0, 42 as i32
+    r2 = call @setsid()
+    e2 = load ep+0 as i32
+    q = call @printf(&F, eq, e1, r2, e2)
+    !q
+    !e2
+    !r2
+    !eq
+    !e1
+    !r1
+    !pid
+    !ep
+    return 0|} in
+  run_case "setsid" (prelude ^ setsid_src) 0
+    "eq=1 e1=42 r2=-1 e2=1\n";
+  check "interp setsid"
+    (Printf.printf "%!";
+     match Unix.fork () with
+     | 0 ->
+         let ok =
+           try
+             let (code, out) = run_str setsid_src in
+             code = 0 && out = "eq=1 e1=42 r2=-1 e2=1\n"
+           with _ -> false
+         in
+         Unix._exit (if ok then 0 else 1)
+     | pid ->
+         (match Unix.waitpid [] pid with
+          | (_, Unix.WEXITED 0) -> true
+          | _ -> false));
   (* sa_fmt_f64_shortest differential: generated C must match the
      interpreter f64_shortest_text byte for byte (shortest round-trip
      digits, fixed for -4 <= exp10 < 16 else scientific with signed

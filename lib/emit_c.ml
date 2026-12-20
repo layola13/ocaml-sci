@@ -2998,7 +2998,8 @@ let emit_c (m : module_) : string =
          || s.fname = "close" || s.fname = "open"
          || s.fname = "dup" || s.fname = "rmdir"
          || s.fname = "socket" || s.fname = "link"
-         || s.fname = "select" || s.fname = "accept")
+         || s.fname = "select" || s.fname = "accept"
+         || s.fname = "setsid")
       externs
   then begin
     emit "#if !defined(_WIN32)";
@@ -3058,6 +3059,8 @@ let emit_c (m : module_) : string =
         "extern int accept(int, struct sockaddr *, \
          unsigned int *);"
     end;
+    if List.exists (fun s -> s.fname = "setsid") externs then
+      emit "extern int setsid(void);";
     emit "#endif"
   end;
   let math_present =
