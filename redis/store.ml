@@ -4767,6 +4767,7 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
    else Resp.Int (Int64.of_int (match Hashtbl.find_opt key_freq k with
      | Some entry -> lfu_decayed entry
      | None -> 5 (* created before LFU was selected: LFU_INIT_VAL *)))
+ | "OBJECT"::"HELP"::_, [_;_] -> Resp.Array (Some (List.map (fun s->Resp.Bulk (Some s)) ["OBJECT <subcommand> [<arg> ...]. Subcommands are:";"ENCODING <key>\n    Return the kind of internal representation used to store the value associated with a key.";"FREQ <key>\n    Return the access frequency counter of a key.";"HELP\n    Return this help.";"IDLETIME <key>\n    Return the idle time of a key.";"REFCOUNT <key>\n    Return the number of references of the value associated with the specified key."]))
  | "OBJECT"::_, _ -> Resp.Error "ERR syntax error"
  | "MEMORY"::"USAGE"::_, _::_::k::rest ->
    let samples = match rest with
