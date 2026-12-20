@@ -4855,7 +4855,7 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
               else List.init (-cnt) (fun _ -> List.nth ms (Random.int n)) in
             Resp.Array (Some (List.concat_map (fun (m,sc) -> if withscores then [Resp.Bulk (Some m); Resp.Bulk (Some (Printf.sprintf "%g" sc))] else [Resp.Bulk (Some m)]) picked)))
        | _ -> Resp.Error "ERR syntax error"))
- | (("ZLEXCOUNT"|"ZRANGEBYLEX"|"ZREVRANGEBYLEX") as cmd)::_, _::k::b1::b2::rest ->
+ | (("ZLEXCOUNT"|"ZRANGEBYLEX"|"ZREVRANGEBYLEX"|"ZREMRANGEBYLEX") as cmd)::_, _::k::b1::b2::rest ->
    let bound s = match s with
      | "-" -> Some `NegInf | "+" -> Some `PosInf
      | _ when String.length s > 0 && s.[0] = '[' -> Some (`Incl (String.sub s 1 (String.length s - 1)))
@@ -4874,13 +4874,13 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
        | None -> Resp.Error "ERR syntax error"
        | Some limit ->
          (match Hashtbl.find_opt zsets k with
-          | None -> if exists k then Resp.Error wrong else if cmd = "ZLEXCOUNT" then Resp.Int 0L else Resp.Array (Some [])
+          | None -> if exists k then Resp.Error wrong else if cmd = "ZLEXCOUNT" || cmd = "ZREMRANGEBYLEX" then Resp.Int 0L else Resp.Array (Some [])
           | Some h ->
             let ge m = match lo with `NegInf -> true | `PosInf -> false | `Incl v -> m >= v | `Excl v -> m > v in
             let le m = match hi with `PosInf -> true | `NegInf -> false | `Incl v -> m <= v | `Excl v -> m < v in
             let ms = Hashtbl.fold (fun m _ a -> if ge m && le m then m::a else a) h []
               |> List.sort (if cmd = "ZREVRANGEBYLEX" then (fun a b -> compare b a) else compare) in
-            if cmd = "ZLEXCOUNT" then Resp.Int (Int64.of_int (List.length ms))
+            if cmd = "ZLEXCOUNT" then Resp.Int (Int64.of_int (List.length ms)) else if cmd = "ZREMRANGEBYLEX" then (List.iter (Hashtbl.remove h) ms; if Hashtbl.length h=0 then remove_all k; Resp.Int (Int64.of_int (List.length ms)))
             else
               let ms = match limit with None -> ms
                 | Some (off, cnt) -> List.mapi (fun i v -> (i, v)) ms
