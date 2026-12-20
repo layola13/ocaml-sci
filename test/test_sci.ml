@@ -435126,6 +435126,65 @@ def eof(status=2,warn=0):
     return b'\xfe'+struct.pack('<HH',warn,status)
 def err(errno,state,msg):
     return b'\xff'+struct.pack('<H',errno)+b'#'+state.encode()+msg.encode()
+
+W122_BIN_COLS=[('b0',1,0),('b1',1,32),('b2',2,0),('b3',2,32),('b4',3,0),('b5',3,32),('b6',9,0),('b7',9,32),('b8',8,0),('b9',8,32),('b10',13,0),('b11',4,0),('b12',5,0),('b13',246,0),('b14',16,0),('b15',245,0),('b16',252,0),('b17',14,0),('b18',10,0),('b19',12,0),('b20',7,0),('b21',11,0),('b22',253,0),('b23',253,0),('b24',247,0),('b25',253,0),('b26',253,0),('b27',253,0),('b28',253,0),('b29',253,0),('b30',253,0),('b31',253,0)]
+def w122_null(r,c):
+    return r==0 or (r==2 and c%2==0) or (r==3 and c%2==1)
+def w122_bin_val(r,c):
+    p=r%2; cy=r%4
+    if c==0: return struct.pack('<b',-128 if p==0 else 127)
+    if c==1: return struct.pack('<B',255 if p==0 else 0)
+    if c==2: return struct.pack('<h',-32768 if p==0 else 32767)
+    if c==3: return struct.pack('<H',65535 if p==0 else 0)
+    if c==4: return struct.pack('<i',-2147483648 if p==0 else 2147483647)
+    if c==5: return struct.pack('<I',4294967295 if p==0 else 0)
+    if c==6: return struct.pack('<i',-8388608 if p==0 else 8388607)
+    if c==7: return struct.pack('<I',16777215 if p==0 else 0)
+    if c==8: return struct.pack('<q',-9223372036854775808 if p==0 else 9223372036854775807)
+    if c==9: return struct.pack('<Q',18446744073709551615 if p==0 else 0)
+    if c==10: return struct.pack('<H',2155 if p==0 else 1901)
+    if c==11: return struct.pack('<f',[1.5,-0.0,float('inf'),float('nan')][cy])
+    if c==12: return struct.pack('<d',[float('inf'),float('nan'),float('-inf'),1.5e-7][cy])
+    if c==13: return lenstr('-123.4500' if p==0 else '0.00')
+    if c==14: return lenstr(b'\x01\x00' if p==0 else b'\xff')
+    if c==15: return lenstr('{"a":1}' if p==0 else 'null')
+    if c==16: return lenstr(b'\x00\xff' if p==0 else b'')
+    if c==17: return bytes([4])+struct.pack('<HBB',2024,2,29) if p==0 else bytes([0])
+    if c==18: return bytes([4])+struct.pack('<HBB',1999,12,31) if p==0 else bytes([4])+struct.pack('<HBB',2024,2,29)
+    if c in (19,20):
+        micros=[120000,100000,123456,0][cy] if c==19 else [1000,120000,0,999999][cy]
+        if micros: return bytes([11])+struct.pack('<HBBBBBI',2024,2,29,1,2,3,micros)
+        return bytes([7])+struct.pack('<HBBBBB',2024,2,29,1,2,3)
+    if c==21: return bytes([12,1])+struct.pack('<I',2)+bytes([3,4,5])+struct.pack('<I',500000) if p==0 else bytes([0])
+    if c==22: return lenstr('')
+    if c==23: return lenstr(b'a\x00\xff\xfbz')
+    if c==24: return lenstr('red' if p==0 else '')
+    if c<31: return lenstr('v%dc%d'%(r,c))
+    return lenstr('q'*299)
+def w122_bin_row(r):
+    bitmap=bytearray(5)
+    for c in range(32):
+        if w122_null(r,c):
+            bit=c+2; bitmap[bit//8]|=1<<(bit%8)
+    row=b'\x00'+bytes(bitmap)
+    for c in range(32):
+        if not w122_null(r,c): row+=w122_bin_val(r,c)
+    return row
+def w122_txt_val(r,c):
+    p=r%2; cy=r%4
+    if c==0: return str(r).encode()
+    if c==1: return b''
+    if c==2: return b'a\x00b\xff\xfb\'"\\\n\t'
+    if c==3: return ('r%dc3'%r).encode()
+    if c==4: return b'y'*200
+    if c==5: return b'z'*100
+    if c==6: return b'-2147483648' if p==0 else b'2147483647'
+    if c==7: return b'18446744073709551615' if p==0 else b'0'
+    if c==8: return [b'inf',b'nan',b'-inf',b'1.5e-07'][cy]
+    if c==9: return ('2024-02-29 01:02:03'+['.12','.1','.123456',''][cy]).encode()
+    if c==10: return b'-51:04:05.5' if p==0 else b'00:00:00'
+    if c<31: return ('r%dc%d'%(r,c)).encode()
+    return b'q'*17
 srv=socket.socket(); srv.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)
 srv.bind(('127.0.0.1',0)); srv.listen(5)
 print(srv.getsockname()[1],flush=True)
@@ -435223,6 +435282,22 @@ def handle(c):
                     elif 'longval' in sql:
                         send(lenenc(1)); send(coldef('v',253)); send(eof())
                         send(lenstr('y'*300)); send(eof())
+                    elif 'wide122t' in sql:
+                        send(lenenc(32))
+                        for i in range(32): send(coldef('t%d'%i,253))
+                        send(eof())
+                        for rr in range(128):
+                            row=b''
+                            for cc in range(32):
+                                row+=b'\xfb' if w122_null(rr,cc) else lenstr(w122_txt_val(rr,cc))
+                            send(row)
+                        send(eof())
+                    elif 'arenabig' in sql:
+                        send(lenenc(32))
+                        for i in range(32): send(coldef('a%d'%i,253))
+                        send(eof())
+                        for r in range(128): send(lenstr('y'*17)*32)
+                        send(eof())
                     elif 'wide33' in sql:
                         send(lenenc(33))
                         for i in range(33): send(coldef('c%d'%i,8))
@@ -435246,6 +435321,17 @@ def handle(c):
                     psql=cmd[1:].decode()
                     if 'badprep' in psql:
                         send(err(1064,'42000','syntax error'))
+                    elif 'wide122b' in psql:
+                        send(b'\x00'+struct.pack('<I',82)+struct.pack('<H',32)+struct.pack('<H',0)+b'\x00'+struct.pack('<H',0))
+                        for nm,ty,fl in W122_BIN_COLS: send(coldef(nm,ty,fl))
+                        send(eof())
+                    elif 'wide33b' in psql:
+                        send(b'\x00'+struct.pack('<I',83)+struct.pack('<H',33)+struct.pack('<H',0)+b'\x00'+struct.pack('<H',0))
+                        for i in range(33): send(coldef('c%d'%i,8))
+                        send(eof())
+                    elif 'manyrowsb' in psql:
+                        send(b'\x00'+struct.pack('<I',84)+struct.pack('<H',1)+struct.pack('<H',0)+b'\x00'+struct.pack('<H',0))
+                        send(coldef('v',1,0)); send(eof())
                     elif 'matrix' in psql:
                         send(b'\x00'+struct.pack('<I',81)+struct.pack('<H',21)+struct.pack('<H',0)+b'\x00'+struct.pack('<H',0))
                         for nm,ty,fl in [('a', 1, 0), ('b', 2, 0), ('c', 3, 0), ('d', 9, 0), ('e', 9, 32), ('f', 13, 0), ('g', 4, 0), ('h', 246, 0), ('i', 16, 0), ('j', 245, 0), ('k', 252, 0), ('l', 14, 0), ('m', 10, 0), ('n', 12, 0), ('o', 7, 0), ('p', 11, 0), ('q', 11, 0), ('r', 12, 0), ('s', 15, 0), ('t', 247, 0), ('u', 5, 0)]:
@@ -435270,6 +435356,20 @@ def handle(c):
                         send(coldef('v',253)); send(eof())
                 elif code==0x17:
                     sid=struct.unpack('<I',cmd[1:5])[0]
+                    if sid==82:
+                        send(lenenc(32))
+                        for nm,ty,fl in W122_BIN_COLS: send(coldef(nm,ty,fl))
+                        send(eof())
+                        for r in range(128): send(w122_bin_row(r))
+                        send(eof()); continue
+                    if sid==83:
+                        send(lenenc(33))
+                        for i in range(33): send(coldef('c%d'%i,8))
+                        send(eof()); send(b'\x00'+bytes(5)+struct.pack('<q',1)*33); send(eof()); continue
+                    if sid==84:
+                        send(lenenc(1)); send(coldef('v',1,0)); send(eof())
+                        for i in range(129): send(b'\x00\x00'+struct.pack('<b',1))
+                        send(eof()); continue
                     if sid==81:
                         send(lenenc(21))
                         for nm,ty,fl in [('a', 1, 0), ('b', 2, 0), ('c', 3, 0), ('d', 9, 0), ('e', 9, 32), ('f', 13, 0), ('g', 4, 0), ('h', 246, 0), ('i', 16, 0), ('j', 245, 0), ('k', 252, 0), ('l', 14, 0), ('m', 10, 0), ('n', 12, 0), ('o', 7, 0), ('p', 11, 0), ('q', 11, 0), ('r', 12, 0), ('s', 15, 0), ('t', 247, 0), ('u', 5, 0)]:
@@ -435396,6 +435496,14 @@ let my_src_template = {|@const HOST = utf8:"127.0.0.1"
 @const SQL_OLDSTATE = utf8:"oldstate"
 @const SQL_LONGCOL = utf8:"longcol"
 @const SQL_MATRIX = utf8:"matrix"
+@const SQL_WIDE122T = utf8:"wide122t"
+@const SQL_WIDE122B = utf8:"wide122b"
+@const SQL_WIDE33B = utf8:"wide33b"
+@const SQL_MANYROWS = utf8:"manyrows"
+@const SQL_MANYROWSB = utf8:"manyrowsb"
+@const SQL_ARENABIG = utf8:"arenabig"
+@const EXP_127 = utf8:"127"
+@const EXP_I64MAX = utf8:"9223372036854775807"
 @const EXP_DEC = utf8:"-123.4500"
 @const EXP_NEWDATE = utf8:"2024-02-29"
 @const EXP_INF = utf8:"inf"
@@ -435480,6 +435588,96 @@ L_N:
     !done
     !i
     return 0
+@cell_byte(&p: ptr, idx: i64, ln: i64) -> i64:
+L_ENTRY:
+    has = ugt ln, 0
+    br has -> L_W122Y, L_W122N
+L_W122Y:
+    !has
+    !ln
+    q = add p, idx
+    !idx
+    !p
+    v = load q+0 as u8
+    !q
+    return v
+L_W122N:
+    !has
+    !ln
+    !idx
+    !p
+    return 0
+@wide_sum(res: i64) -> i64:
+L_ENTRY:
+    slot = alloc 8
+    slot2 = alloc 8
+    slot3 = alloc 8
+    acc = 0
+    row = 0
+    jmp L_W122RH
+L_W122RH:
+    rdone = uge row, 128
+    br rdone -> L_W122RD, L_W122RB
+L_W122RB:
+    !rdone
+    col = 0
+    jmp L_W122CH
+L_W122CH:
+    cdone = uge col, 32
+    br cdone -> L_W122CD, L_W122CB
+L_W122CB:
+    !cdone
+    store slot+0, 0 as i64
+    store slot2+0, 0 as i64
+    store slot3+0, 0 as i64
+    rc = call @sa_mysql_result_value(res, row, col, &slot, &slot2, &slot3)
+    ln = load slot2+0 as u64
+    isn = load slot3+0 as u32
+    p = load slot+0 as u64
+    fb = call @cell_byte(&p, 0, ln)
+    lastidx = sub ln, 1
+    lb = call @cell_byte(&p, lastidx, ln)
+    !lastidx
+    idx = mul row, 32
+    idx = add idx, col
+    w = add idx, 1
+    !idx
+    t = mul ln, 131
+    t2 = mul fb, 17
+    t = add t, t2
+    !t2
+    t = add t, lb
+    t2 = mul isn, 1009
+    t = add t, t2
+    !t2
+    t2 = mul rc, 7919
+    t = add t, t2
+    !t2
+    t = mul t, w
+    !w
+    acc = add acc, t
+    !t
+    !rc
+    !ln
+    !isn
+    !p
+    !fb
+    !lb
+    col = add col, 1
+    jmp L_W122CH
+L_W122CD:
+    !cdone
+    !col
+    row = add row, 1
+    jmp L_W122RH
+L_W122RD:
+    !rdone
+    !row
+    !slot
+    !slot2
+    !slot3
+    !res
+    return acc
 @ffi_wrapper main() -> i32:
 L_ENTRY:
     cnt = 0
@@ -436686,11 +436884,324 @@ L_ENTRY:
     c = call @chk(r, 0)
     cnt = add cnt, c
     !c
+    r = call @sa_mysql_query(h, &SQL_WIDE122T, 8, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    res = load slot+0 as u64
+    r = call @sa_mysql_result_column_count(res)
+    c = call @chk(r, 32)
+    cnt = add cnt, c
+    !c
+    r = call @sa_mysql_result_row_count(res)
+    c = call @chk(r, 128)
+    cnt = add cnt, c
+    !c
+    r = call @sa_mysql_affected_rows(res)
+    c = call @chk(r, 128)
+    cnt = add cnt, c
+    !c
+    v = call @wide_sum(res)
+    c = call @chk(v, 32381165578)
+    cnt = add cnt, c
+    !c
+    store slot3+0, 0 as i64
+    r = call @sa_mysql_result_value(res, 0, 31, &slot, &slot2, &slot3)
+    v = load slot3+0 as u32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    store slot3+0, 0 as i64
+    r = call @sa_mysql_result_value(res, 1, 31, &slot, &slot2, &slot3)
+    v = load slot2+0 as u64
+    c = call @chk(v, 17)
+    cnt = add cnt, c
+    !c
+    store slot3+0, 0 as i64
+    r = call @sa_mysql_result_value(res, 127, 31, &slot, &slot2, &slot3)
+    v = load slot2+0 as u64
+    c = call @chk(v, 17)
+    cnt = add cnt, c
+    !c
+    store slot3+0, 0 as i64
+    r = call @sa_mysql_result_value(res, 1, 4, &slot, &slot2, &slot3)
+    v = load slot2+0 as u64
+    c = call @chk(v, 200)
+    cnt = add cnt, c
+    !c
+    store slot3+0, 0 as i64
+    r = call @sa_mysql_result_value(res, 2, 4, &slot, &slot2, &slot3)
+    v = load slot3+0 as u32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    store slot3+0, 0 as i64
+    r = call @sa_mysql_result_value(res, 3, 5, &slot, &slot2, &slot3)
+    v = load slot3+0 as u32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    store slot3+0, 0 as i64
+    r = call @sa_mysql_result_value(res, 3, 4, &slot, &slot2, &slot3)
+    v = load slot2+0 as u64
+    c = call @chk(v, 200)
+    cnt = add cnt, c
+    !c
+    store slot3+0, 0 as i64
+    r = call @sa_mysql_result_value(res, 1, 1, &slot, &slot2, &slot3)
+    v = load slot2+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    store slot3+0, 0 as i64
+    r = call @sa_mysql_result_value(res, 1, 1, &slot, &slot2, &slot3)
+    v = load slot3+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    store slot3+0, 0 as i64
+    r = call @sa_mysql_result_value(res, 1, 2, &slot, &slot2, &slot3)
+    v = load slot2+0 as u64
+    c = call @chk(v, 10)
+    cnt = add cnt, c
+    !c
+    store slot3+0, 0 as i64
+    r = call @sa_mysql_result_value(res, 127, 0, &slot, &slot2, &slot3)
+    p = load slot+0 as u64
+    c = call @chks(&p, &EXP_127, 3)
+    cnt = add cnt, c
+    !c
+    store slot3+0, 0 as i64
+    r = call @sa_mysql_result_value(res, 127, 7, &slot, &slot2, &slot3)
+    v = load slot2+0 as u64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    store slot3+0, 0 as i64
+    r = call @sa_mysql_result_value(res, 2, 7, &slot, &slot2, &slot3)
+    v = load slot2+0 as u64
+    c = call @chk(v, 20)
+    cnt = add cnt, c
+    !c
+    r = call @sa_mysql_result_free(res)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_mysql_prepare(h, &SQL_WIDE122B, 8, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    stmt = load slot+0 as u64
+    v = call @sa_mysql_stmt_param_count(stmt)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_mysql_stmt_execute(stmt, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    res = load slot+0 as u64
+    r = call @sa_mysql_result_column_count(res)
+    c = call @chk(r, 32)
+    cnt = add cnt, c
+    !c
+    r = call @sa_mysql_result_row_count(res)
+    c = call @chk(r, 128)
+    cnt = add cnt, c
+    !c
+    v = call @wide_sum(res)
+    c = call @chk(v, 28160287867)
+    cnt = add cnt, c
+    !c
+    store slot3+0, 0 as i64
+    r = call @sa_mysql_result_value(res, 0, 16, &slot, &slot2, &slot3)
+    v = load slot3+0 as u32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    store slot3+0, 0 as i64
+    r = call @sa_mysql_result_value(res, 1, 16, &slot, &slot2, &slot3)
+    v = load slot2+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    store slot3+0, 0 as i64
+    r = call @sa_mysql_result_value(res, 1, 16, &slot, &slot2, &slot3)
+    v = load slot3+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    store slot3+0, 0 as i64
+    r = call @sa_mysql_result_value(res, 1, 17, &slot, &slot2, &slot3)
+    v = load slot2+0 as u64
+    c = call @chk(v, 10)
+    cnt = add cnt, c
+    !c
+    store slot3+0, 0 as i64
+    r = call @sa_mysql_result_value(res, 1, 31, &slot, &slot2, &slot3)
+    v = load slot2+0 as u64
+    c = call @chk(v, 299)
+    cnt = add cnt, c
+    !c
+    store slot3+0, 0 as i64
+    r = call @sa_mysql_result_value(res, 127, 31, &slot, &slot2, &slot3)
+    v = load slot2+0 as u64
+    c = call @chk(v, 299)
+    cnt = add cnt, c
+    !c
+    store slot3+0, 0 as i64
+    r = call @sa_mysql_result_value(res, 127, 8, &slot, &slot2, &slot3)
+    p = load slot+0 as u64
+    c = call @chks(&p, &EXP_I64MAX, 19)
+    cnt = add cnt, c
+    !c
+    store slot3+0, 0 as i64
+    r = call @sa_mysql_result_value(res, 2, 9, &slot, &slot2, &slot3)
+    p = load slot+0 as u64
+    c = call @chks(&p, &EXP_U64MAX, 20)
+    cnt = add cnt, c
+    !c
+    store slot3+0, 0 as i64
+    r = call @sa_mysql_result_value(res, 1, 19, &slot, &slot2, &slot3)
+    v = load slot2+0 as u64
+    c = call @chk(v, 21)
+    cnt = add cnt, c
+    !c
+    store slot3+0, 0 as i64
+    r = call @sa_mysql_result_value(res, 2, 19, &slot, &slot2, &slot3)
+    v = load slot2+0 as u64
+    c = call @chk(v, 26)
+    cnt = add cnt, c
+    !c
+    store slot3+0, 0 as i64
+    r = call @sa_mysql_result_value(res, 127, 11, &slot, &slot2, &slot3)
+    v = load slot2+0 as u64
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    store slot3+0, 0 as i64
+    r = call @sa_mysql_result_value(res, 127, 12, &slot, &slot2, &slot3)
+    v = load slot2+0 as u64
+    c = call @chk(v, 7)
+    cnt = add cnt, c
+    !c
+    store slot3+0, 0 as i64
+    r = call @sa_mysql_result_value(res, 2, 0, &slot, &slot2, &slot3)
+    v = load slot3+0 as u32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    store slot3+0, 0 as i64
+    r = call @sa_mysql_result_value(res, 3, 0, &slot, &slot2, &slot3)
+    v = load slot2+0 as u64
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    store slot3+0, 0 as i64
+    r = call @sa_mysql_result_value(res, 3, 1, &slot, &slot2, &slot3)
+    v = load slot3+0 as u32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_mysql_result_free(res)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_mysql_stmt_close(stmt)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_mysql_query(h, &SQL_MANYROWS, 8, &slot)
+    c = call @chk(r, -102)
+    cnt = add cnt, c
+    !c
+    r = call @sa_mysql_ping(h)
+    c = call @chk(r, -102)
+    cnt = add cnt, c
+    !c
     r = call @sa_mysql_close(h)
     c = call @chk(r, 0)
     cnt = add cnt, c
     !c
-    done = eq cnt, 262
+    r = call @sa_mysql_connect(&HOST, 9, PORT_PLACEHOLDER, &USER, 4, &PASS, 6, &DB, 5, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as u64
+    r = call @sa_mysql_query(h, &SQL_ARENABIG, 8, &slot)
+    c = call @chk(r, -102)
+    cnt = add cnt, c
+    !c
+    r = call @sa_mysql_ping(h)
+    c = call @chk(r, -102)
+    cnt = add cnt, c
+    !c
+    r = call @sa_mysql_close(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_mysql_connect(&HOST, 9, PORT_PLACEHOLDER, &USER, 4, &PASS, 6, &DB, 5, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as u64
+    r = call @sa_mysql_prepare(h, &SQL_WIDE33B, 7, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    stmt = load slot+0 as u64
+    r = call @sa_mysql_stmt_execute(stmt, &slot)
+    c = call @chk(r, -102)
+    cnt = add cnt, c
+    !c
+    r = call @sa_mysql_stmt_close(stmt)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_mysql_ping(h)
+    c = call @chk(r, -102)
+    cnt = add cnt, c
+    !c
+    r = call @sa_mysql_close(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_mysql_connect(&HOST, 9, PORT_PLACEHOLDER, &USER, 4, &PASS, 6, &DB, 5, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as u64
+    r = call @sa_mysql_prepare(h, &SQL_MANYROWSB, 9, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    stmt = load slot+0 as u64
+    r = call @sa_mysql_stmt_execute(stmt, &slot)
+    c = call @chk(r, -102)
+    cnt = add cnt, c
+    !c
+    r = call @sa_mysql_stmt_close(stmt)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_mysql_ping(h)
+    c = call @chk(r, -102)
+    cnt = add cnt, c
+    !c
+    r = call @sa_mysql_close(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_mysql_connect(&HOST, 9, PORT_PLACEHOLDER, &USER, 4, &PASS, 6, &DB, 5, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as u64
+    r = call @sa_mysql_close(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 324
     store slot+0, cnt as i64
     !slot
     !slot2
