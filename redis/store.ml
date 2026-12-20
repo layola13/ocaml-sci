@@ -607,7 +607,7 @@ let pubsub_exec c args =
         | "NUMPAT", [] -> Some (Resp.Int (Int64.of_int
             (Hashtbl.fold (fun _ cl acc -> acc + List.length cl.pc_psubs) pubsub_clients 0)))
         | "NUMPAT", _ -> Some (pubsub_arity "pubsub|numpat")
-        | "HELP", _ -> Some (Resp.Array (Some (List.map bulk [
+        | "HELP", [] -> Some (Resp.Array (Some (List.map bulk [
             "PUBSUB <subcommand> [<arg> [value] [opt] ...]. Subcommands are:";
             "CHANNELS [<pattern>]";
             "    Return the currently active channels matching a pattern (default: all).";
