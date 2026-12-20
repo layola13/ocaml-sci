@@ -4830,15 +4830,20 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
  | "FCALL"::_, _::rest -> fcall_command ~readonly:false rest
  | "FCALL_RO"::_, _::rest -> fcall_command ~readonly:true rest
  | "SLOWLOG"::"GET"::_, [_;_;] -> Resp.Array (Some [])
- | "SLOWLOG"::"GET"::_, [_;_;_] -> Resp.Array (Some [])
+ | "SLOWLOG"::"GET"::_, [_;_;n] ->
+   (match int_of_string_opt n with
+    | Some _ -> Resp.Array (Some [])
+    | None -> Resp.Error "ERR value is not an integer or out of range")
  | "SLOWLOG"::"LEN"::_, [_;_] -> Resp.Int 0L
  | "SLOWLOG"::"RESET"::_, [_;_] -> Resp.Simple "OK"
+ | "SLOWLOG"::"HELP"::_, [_;_] -> Resp.Array (Some (List.map (fun s->Resp.Bulk (Some s)) ["SLOWLOG <subcommand> [<arg> ...]. Subcommands are:";"GET [<count>]\n    Return top <count> entries from the slowlog (default: 10, -1 means all).";"HELP\n    Return this help.";"LEN\n    Return the length of the slowlog.";"RESET\n    Reset the slowlog."]))
  | "SLOWLOG"::_, _ -> Resp.Error "ERR unknown subcommand or wrong number of arguments"
  | "LATENCY"::"LATEST"::_, [_;_] -> Resp.Array (Some [])
- | "LATENCY"::"HISTOGRAM"::_, [_;_] -> Resp.Array (Some [])
+ | "LATENCY"::"HISTOGRAM"::_, _::_::_ -> Resp.Array (Some [])
  | "LATENCY"::"HISTORY"::_, [_;_;_] -> Resp.Array (Some [])
- | "LATENCY"::"RESET"::_, [_;_] -> Resp.Int 0L
+ | "LATENCY"::"RESET"::_, _::_::_ -> Resp.Int 0L
  | "LATENCY"::"DOCTOR"::_, [_;_] -> Resp.Bulk (Some "No latency events.")
+ | "LATENCY"::"HELP"::_, [_;_] -> Resp.Array (Some (List.map (fun s->Resp.Bulk (Some s)) ["LATENCY <subcommand> [<arg> ...]. Subcommands are:";"DOCTOR\n    Return a latency problems report.";"HELP\n    Return this help.";"HISTOGRAM [<event> ...]\n    Return a histogram of latencies for the specified events.";"HISTORY <event>\n    Return timestamp-latency samples for the event.";"LATEST\n    Return the latest latency samples for all events.";"RESET [<event> ...]\n    Reset latency data of one or more events."]))
  | "LATENCY"::_, _ -> Resp.Error "ERR unknown subcommand or wrong number of arguments"
  | "CONFIG"::"GET"::_, _::_::pat::[] ->
    let params = [ ("maxmemory-policy", !maxmemory_policy);
