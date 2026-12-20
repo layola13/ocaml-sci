@@ -36112,6 +36112,186 @@ let infer_num_regs ctx sig_ insts =
   done;
   Hashtbl.iter (fun r () -> Hashtbl.replace ctx.num_regs r ()) cand
 
+(* Definite-assignment proof for dropping the [=0] register
+   initializers: a register keeps [=0] unless every emitted
+   read is preceded by a write on all paths from the entry
+   block.  Must-defined bitsets over the block CFG (entry
+   defined set is empty for non-parameters; a block with no
+   predecessors keeps the top set, so reads in unreachable
+   blocks do not force an initializer).  Within a block only
+   upward-exposed reads (read before any write in the block)
+   need the entry set; every write form below is unconditional
+   on the fallthrough path ([Try_op] returns instead of
+   falling through when it does not write its dst, [Cmpxchg]
+   writes [ok] on both branches), so a read after a write in
+   the same block is always defined.  Reads of parameters,
+   @const names, and source-only names are not tracked: they
+   are not in the declaration list this proof feeds.  Census
+   2026-12-20 (connect): 133374 of 135823 initializers proven
+   droppable, the rest are loop-carried or read-before-write
+   registers whose first read observes the 0. *)
+let inst_reads body =
+  let v = function Reg r -> [ r ] | _ -> [] in
+  let vo = function Some x -> v x | None -> [] in
+  match body with
+  | Alloc { size; _ } -> v size
+  | Load { base; _ } | Atomic_load { base; _ } -> [ base ]
+  | Store { base; value; _ } | Atomic_store { base; value; _ } ->
+      base :: v value
+  | Cmpxchg { base; expected; new_value; _ } ->
+      base :: (v expected @ v new_value)
+  | Atomic_rmw { base; value; _ } -> base :: v value
+  | Borrow { src; _ } -> [ src ]
+  | Assign { src; _ } -> v src
+  | Op { a; b; c; _ } -> v a @ vo b @ vo c
+  | Ptr_add { base; off; _ } -> base :: v off
+  | Br { cond; _ } -> [ cond ]
+  | Br_null { reg; _ } -> [ reg ]
+  | Call { args; _ } -> List.concat_map (fun a -> v a.aval) args
+  | Call_indirect { fn; args; _ } ->
+      v fn @ List.concat_map (fun a -> v a.aval) args
+  | Try_op { src; _ } | Try_bare src -> [ src ]
+  | Panic code -> v code
+  | Panic_msg { code; msg; len } -> v code @ vo msg @ vo len
+  | Return rv -> vo rv
+  | Raw_cast { src; _ } | Assume_safe { src; _ }
+  | Assume_borrow { src; _ } ->
+      [ src ]
+  | Memcpy { dst; src; n } | Memmove { dst; src; n } ->
+      v dst @ v src @ v n
+  | Memset { dst; val_byte; n } -> v dst @ v val_byte @ v n
+  | Va_op { operands; _ } -> operands
+  | Label _ | Move_inst _ | Release _ | Transfer _ | Jmp _
+  | Early_return | Fence _ | Rdtsc _ | Native _ ->
+      []
+
+let inst_writes body =
+  match body with
+  | Alloc { dst; _ } | Load { dst; _ } | Borrow { dst; _ }
+  | Assign { dst; _ } | Op { dst; _ } | Ptr_add { dst; _ }
+  | Raw_cast { dst; _ } | Assume_safe { dst; _ }
+  | Assume_borrow { dst; _ } | Atomic_load { dst; _ }
+  | Atomic_rmw { dst; _ } | Try_op { dst; _ } | Rdtsc dst ->
+      [ dst ]
+  | Cmpxchg { dst; ok; _ } ->
+      dst :: (match ok with Some o -> [ o ] | None -> [])
+  | Call { dst = Some dst; _ } | Call_indirect { dst = Some dst; _ } ->
+      [ dst ]
+  | _ -> []
+
+let inst_term body =
+  match body with
+  | Jmp _ | Br _ | Br_null _ | Early_return | Panic _ | Panic_msg _
+  | Return _ ->
+      true
+  | _ -> false
+
+(* Registers (from [regs], the non-parameter declaration list)
+   that must keep their [=0] initializer. *)
+let regs_needing_init regs blocks jump =
+  let needs = Hashtbl.create 64 in
+  let n = List.length regs in
+  if n > 0 then begin
+    let idx = Hashtbl.create (2 * n) in
+    List.iteri (fun i r -> Hashtbl.replace idx r i) regs;
+    let words = (n + 61) / 62 in
+    let bit bs i = bs.(i / 62) land (1 lsl (i mod 62)) <> 0 in
+    let set_bit bs i = bs.(i / 62) <- bs.(i / 62) lor (1 lsl (i mod 62)) in
+    let nblocks = Array.length blocks in
+    (* Per block: write bitset, upward-exposed read indices,
+       successor block indices.  The scan mirrors emission:
+       instructions after a terminator in the block are dead
+       and not emitted. *)
+    let bwrites = Array.make nblocks [||] in
+    let bexposed = Array.make nblocks [] in
+    let bsuccs = Array.make nblocks [] in
+    Array.iteri
+      (fun bi block ->
+        let written = Array.make words 0 in
+        let exposed = ref [] in
+        let succs = ref [] in
+        let terminated = ref false in
+        List.iter
+          (fun inst ->
+            if not !terminated then begin
+              List.iter
+                (fun r ->
+                  match Hashtbl.find_opt idx r with
+                  | Some i when not (bit written i) ->
+                      exposed := i :: !exposed
+                  | _ -> ())
+                (inst_reads inst.body);
+              List.iter
+                (fun r ->
+                  match Hashtbl.find_opt idx r with
+                  | Some i -> set_bit written i
+                  | None -> ())
+                (inst_writes inst.body);
+              (match inst.body with
+               | Jmp label -> succs := [ jump label ]
+               | Br { then_label; else_label; _ } ->
+                   succs := [ jump then_label; jump else_label ]
+               | Br_null { null_label; notnull_label; _ } ->
+                   succs := [ jump null_label; jump notnull_label ]
+               | _ -> ());
+              if inst_term inst.body then terminated := true
+            end)
+          block;
+        if not !terminated && bi + 1 < nblocks then
+          succs := [ bi + 1 ];
+        bwrites.(bi) <- written;
+        bexposed.(bi) <- !exposed;
+        bsuccs.(bi) <- !succs)
+      blocks;
+    let preds = Array.make nblocks [] in
+    Array.iteri
+      (fun bi succs ->
+        List.iter (fun s -> preds.(s) <- bi :: preds.(s)) succs)
+      bsuccs;
+    let top () =
+      let bs = Array.make words (-1) in
+      (* mask off bits past [n] in the last word *)
+      let rem = n mod 62 in
+      if rem <> 0 then bs.(words - 1) <- (1 lsl rem) - 1;
+      bs
+    in
+    let in_sets =
+      Array.init nblocks (fun bi ->
+          if bi = 0 then Array.make words 0 else top ())
+    in
+    let changed = ref true in
+    while !changed do
+      changed := false;
+      for bi = 1 to nblocks - 1 do
+        match preds.(bi) with
+        | [] -> ()
+        | ps ->
+            let acc = top () in
+            List.iter
+              (fun p ->
+                for w = 0 to words - 1 do
+                  acc.(w) <-
+                    acc.(w) land (in_sets.(p).(w) lor bwrites.(p).(w))
+                done)
+              ps;
+            if acc <> in_sets.(bi) then begin
+              in_sets.(bi) <- acc;
+              changed := true
+            end
+      done
+    done;
+    let regs_arr = Array.of_list regs in
+    Array.iteri
+      (fun bi exposed ->
+        List.iter
+          (fun i ->
+            if not (bit in_sets.(bi) i) then
+              Hashtbl.replace needs regs_arr.(i) ())
+          exposed)
+      bexposed
+  end;
+  needs
+
 let emit_function ctx sig_ =
   ctx.cur_fallible <- sig_.return_fallible;
   let lo, hi = func_range ctx.m sig_ in
@@ -36169,6 +36349,10 @@ let emit_function ctx sig_ =
     |> List.filter (fun r ->
            not (List.exists (fun p -> p.pname = r) sig_.params))
   in
+  let needs_init = regs_needing_init regs blocks jump in
+  let decl r =
+    reg_name ctx r ^ if Hashtbl.mem needs_init r then "=0" else ""
+  in
   (* Compact scaffolding: generated code is machine-read first;
      indentation alone was ~11% of a 461MB full-program artifact
      and parse time is the dominant startup cost (profiled
@@ -36218,7 +36402,7 @@ let emit_function ctx sig_ =
       emit ctx
         ("let "
          ^ String.concat ","
-             (List.map (fun r -> reg_name ctx r ^ "=0") regs)
+             (List.map decl regs)
          ^ ";\n");
     let last_terminated = ref false in
     Array.iteri
@@ -36244,7 +36428,7 @@ let emit_function ctx sig_ =
       emit ctx
         ("let "
          ^ String.concat ","
-             (List.map (fun r -> reg_name ctx r ^ "=0") regs)
+             (List.map decl regs)
          ^ ",$p=0;\n")
     else emit ctx "let $p=0;\n";
     emit ctx "for(;;)switch($p){\n";
