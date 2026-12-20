@@ -4895,10 +4895,15 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
  | (("READONLY"|"READWRITE") as cmd)::_, _ -> Resp.Error ("ERR wrong number of arguments for '" ^ String.lowercase_ascii cmd ^ "' command")
  | "ASKING"::_, [_] -> Resp.Simple "OK"
  | "ASKING"::_, _ -> Resp.Error "ERR wrong number of arguments for 'asking' command"
- | "REPLICAOF"::_, [_;_;_] -> Resp.Simple "OK"
- | "REPLICAOF"::_, _ -> Resp.Error "ERR wrong number of arguments for 'replicaof' command"
- | "SLAVEOF"::_, [_;_;_] -> Resp.Simple "OK"
- | "SLAVEOF"::_, _ -> Resp.Error "ERR wrong number of arguments for 'slaveof' command"
+ | ("REPLICAOF"|"SLAVEOF")::_, [_; host; port_s] ->
+   if String.uppercase_ascii host = "NO"
+      && String.uppercase_ascii port_s = "ONE" then Resp.Simple "OK"
+   else (match int_of_string_opt port_s with
+     | Some port when port >= 1 && port <= 65535 -> Resp.Simple "OK"
+     | _ -> Resp.Error "ERR Invalid master port")
+ | (("REPLICAOF"|"SLAVEOF") as cmd)::_, _ ->
+   Resp.Error ("ERR wrong number of arguments for '"
+               ^ String.lowercase_ascii cmd ^ "' command")
  | "FAILOVER"::_, [_] -> Resp.Error "ERR FAILOVER is not supported in standalone mode"
  | "FAILOVER"::_, _ -> Resp.Error "ERR wrong number of arguments for 'failover' command"
  | "BGREWRITEAOF"::_, [_] -> Resp.Simple "Background append only file rewriting started"
