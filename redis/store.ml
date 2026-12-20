@@ -4935,6 +4935,12 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
  | "DEBUG"::_, _ -> Resp.Error "ERR unknown subcommand or wrong number of arguments"
  | "MONITOR"::_, [_] -> Resp.Simple "OK"
  | "MONITOR"::_, _ -> Resp.Error "ERR wrong number of arguments for 'monitor' command"
+ | "MODULE"::"LIST"::_, [_;_] -> Resp.Array (Some [])
+ | "MODULE"::"HELP"::_, [_;_] -> Resp.Array (Some (List.map (fun s->Resp.Bulk (Some s)) ["MODULE <subcommand> [<arg> ...]. Subcommands are:";"LIST\n    Return a list of loaded modules.";"LOAD <path> [<arg> ...]\n    Load a module.";"UNLOAD <name>\n    Unload a module.";"HELP\n    Print this help."]))
+ | "MODULE"::"LOAD"::_, _::_::_::_ -> Resp.Error "ERR Error loading the extension. Please check the server logs."
+ | "MODULE"::"UNLOAD"::_, [_;_;_] -> Resp.Error "ERR no such module with that name"
+ | "MODULE"::_, [_] -> Resp.Error "ERR wrong number of arguments for 'module' command"
+ | "MODULE"::_, _ -> Resp.Error "ERR unknown subcommand or wrong number of arguments"
  | "BGSAVE"::_, [_] -> Resp.Simple "Background saving started"
  | "BGSAVE"::_, [_; opt] when String.uppercase_ascii opt = "SCHEDULE" -> Resp.Simple "Background saving scheduled"
  | "BGSAVE"::_, _ -> Resp.Error "ERR syntax error"
