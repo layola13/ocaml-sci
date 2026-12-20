@@ -4049,6 +4049,48 @@ cell 网格行步长原 256B 只容 16 列，
 数值双侧不同不变。下一步：pg/mysql 真
 服务器差分，或 sci 引擎持久化/剩余 sqlite 面。
 
+单元122 mysql 32列×128行极值与文本行
+宽行语料固化（interp+ASM 同语料双跑，
+mock 扩面，无生产代码变更）：mysql 语料
+262->324 项（新增 62 项检查，native/
+caching/switch/switchcache 四模式双跑）。
+二进制行（prepare/execute）与文本行
+（query）各 32列×128行满界：NULL 位图
+首行全开、第二行全关、第三/四行偶/奇
+列交错、末行全关；逐格加权校验和
+（行列权重×(长×131+首字节×17+末字节
++NULL×1009)，4096 格全覆盖）双侧同值，
+另 spot 核第二行/末行/末列不被覆盖串行。
+二进制值取各类型极值轮转：有/无符号
+tinyint/short/long/int24/bigint 极值、
+year 2155/1901、float 1.5/-0.0/inf/nan、
+double inf/nan/-inf/1.5e-07、newdecimal、
+bit/json/blob 含 NUL/ff、newdate/date
+零值、datetime/timestamp 微秒尾零修剪
+.12/.1/.123456/.001/.999999、负跨天
+time -51:04:05.5 与零 time、空 varchar
+非 NULL、转义字节、enum、末列 299B
+长文本；解码 arena（列名+行值）64904B
+逼近 64K 界。文本行同界：长值 200B/
+100B、空串、NULL、含 NUL/ff/fb/引号/
+反斜杠/换行/制表转义字节、整数极值
+文本、inf/nan、微秒与负 time 文本，
+arena 64881B。超界形按单元106既有
+口径固化：文本 129 行、arena 超 64K
+（32×128×17B）、二进制 33 列（prepare
+照收 33 列定义、execute 回 -102）、
+二进制 129 行，均双侧同回 -102 不造行；
+与任务书「不毒连接」表述冲突处按既有
+语义：超界 proto 后连接 dead（ping
+同回 -102，close 回 0、重连可用），同
+单元106「超界 proto 且连接 dead」与
+既有 wide33 语料，未新发明口径。差分
+未暴露真分叉（首跑双侧同差 1 项为语
+料期望长算错、已正）。偏离明记：多结
+果只暴露首结果集、句柄数值双侧不同
+不变。下一步：pg/mysql 真服务器差分，
+或 sci 引擎持久化/剩余 sqlite 面。
+
 ## 已知偏差（与 sci 的语义近似点）
 
 - 所有权结算：sci 的 effects/ownership-ledger 证据系统（store 转交、
