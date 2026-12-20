@@ -2827,8 +2827,14 @@ function __sys_read_file(pathPtr, pathLen, lenSlot) {
     return p;
   } catch (e) { return 0; }
 }
-function __load(ptr, ty) {
-  ptr = __truncn(__num(ptr));
+/* [off] folds the generated load/store offset into the helper:
+   the call site used to spell [__load(__num(base) + off, ty)],
+   and [__num] there was the single most common generated call
+   (154k of 155k in the connect sample) even though the helper
+   converts again.  Internal prelude callers keep the 2/3-arg
+   [__load]/[__store] aliases. */
+function __ld(ptr, ty, off) {
+  ptr = __truncn(__num(ptr)) + (off || 0);
   switch (ty) {
     case "i1": case "i8": return __dv.getInt8(ptr);
     case "u8": return __dv.getUint8(ptr);
@@ -2848,8 +2854,9 @@ function __load(ptr, ty) {
     default: throw new Error("sa-js: load of unsupported type " + ty);
   }
 }
-function __store(ptr, ty, v) {
-  ptr = __truncn(__num(ptr));
+const __load = __ld;
+function __st(ptr, ty, v, off) {
+  ptr = __truncn(__num(ptr)) + (off || 0);
   switch (ty) {
     case "i1": case "i8": case "u8":
       __dv.setUint8(ptr, __trunc(v, 8)); return;
@@ -2866,6 +2873,12 @@ function __store(ptr, ty, v) {
     default: throw new Error("sa-js: store of unsupported type " + ty);
   }
 }
+const __store = __st;
+/* Checked program load/store: HEAD __chkptr guard (null/small-int
+   deref traps) folded into sunny __ld/__st shape; internal prelude
+   callers keep raw __load/__store for possibly-null out slots. */
+function __ldc(ptr, ty, off) { return __ld(__chkptr(__truncn(__num(ptr)) + (off || 0)), ty, 0); }
+function __stc(ptr, ty, v, off) { __st(__chkptr(__truncn(__num(ptr)) + (off || 0)), ty, v, 0); }
 const __alloc_sizes = new Map();
 const __alloc0 = __alloc;
 __alloc = function (n) { const p = __alloc0(n); __alloc_sizes.set(p, Math.max(8, Math.ceil(__truncn(__num(n)) / 8) * 8)); return p; };
@@ -31705,6 +31718,10 @@ type ctx = {
      [emit_function]). *)
   fn_names : (string, string) Hashtbl.t;
   reg_names : (string, string) Hashtbl.t;
+  (* Registers proven Number-represented by [infer_num_regs]
+     (every definition in the function produces a JS Number);
+     [__num] around them is the identity and is elided. *)
+  num_regs : (string, unit) Hashtbl.t;
   out : Buffer.t;
 }
 
@@ -31750,6 +31767,27 @@ let value_js ctx = function
            Hashtbl.replace ctx.text_addr s name;
            name)
 
+(* [__num(v)] with the conversion elided when [v] is proven
+   Number-represented: a small literal, an interned address, or a
+   register whose every definition produces a JS Number (see
+   [infer_num_regs]).  Anything else keeps the conversion: a
+   BigInt register passed where a Number is consumed must still
+   convert, exactly as before. *)
+let value_is_num ctx = function
+  | Reg "null" when not (Hashtbl.mem ctx.reg_tys "null") -> true
+  | Reg r ->
+      Hashtbl.mem ctx.const_addr r || Hashtbl.mem ctx.num_regs r
+  | Const_ref _ | Text_lit _ -> true
+  | Imm n | Imm_u n ->
+      n <= 9007199254740991L && n >= -9007199254740991L
+  | Float_lit _ -> false
+
+let num_js ctx v =
+  let e = value_js ctx v in
+  if value_is_num ctx v then e else Printf.sprintf "__num(%s)" e
+
+let num_reg_js ctx r = num_js ctx (Reg r)
+
 let need_b op = function
   | Some v -> v
   | None ->
@@ -31772,6 +31810,8 @@ let op_js ctx dst op a b c target_ty =
   let unsigned_lhs =
     match lhs_ty with Some (U8 | U16 | U32 | U64) -> true | _ -> false
   in
+  let a_num = num_js ctx a in
+  let b_num () = num_js ctx (need_b op b) in
   let a = value_js ctx a in
   let b () = value_js ctx (need_b op b) in
   let bits =
@@ -31807,8 +31847,8 @@ let op_js ctx dst op a b c target_ty =
            4294967295, not 2^64-1) *)
         if lhs_bits < 64 then
           Printf.sprintf
-            "Math.floor(__trunc(%s, %d) / 2 ** (__num(%s) & 63))"
-            a lhs_bits (b ())
+            "Math.floor(__trunc(%s, %d) / 2 ** (%s & 63))"
+            a lhs_bits (b_num ())
         else
           Printf.sprintf "__lshr64(%s, %s)" a (b ())
     | Op_ashr ->
@@ -31817,8 +31857,8 @@ let op_js ctx dst op a b c target_ty =
         if unsigned_lhs then
           if lhs_bits < 64 then
             Printf.sprintf
-              "Math.floor(__trunc(%s, %d) / 2 ** (__num(%s) & 63))"
-              a lhs_bits (b ())
+              "Math.floor(__trunc(%s, %d) / 2 ** (%s & 63))"
+              a lhs_bits (b_num ())
           else
             Printf.sprintf "__lshr64(%s, %s)" a (b ())
         else
@@ -31883,7 +31923,7 @@ let op_js ctx dst op a b c target_ty =
            f64 results are bit-pattern words *)
         let v =
           if op = Op_uitofp then Printf.sprintf "__u(%s)" a
-          else Printf.sprintf "__num(%s)" a
+          else a_num
         in
         if target_ty = Some F32 then Printf.sprintf "Math.fround(%s)" v
         else Printf.sprintf "__f64bits(%s)" v
@@ -31950,9 +31990,7 @@ let call_js ctx dst func args =
      on BigInt), so 64-bit register values convert at this
      boundary; [sa_fmt_i64]/[sa_fmt_u64] are the exception, their
      value argument stays raw so wide values format exactly. *)
-  let argv_num =
-    List.map (fun v -> Printf.sprintf "__num(%s)" v) argv
-  in
+  let argv_num = List.map (fun a -> num_js ctx a.aval) args in
   (* i64/u64 value arguments stay raw (BigInt) for the externs
      whose helper consumes them exactly; every other argument
      converts through [__num].  Audited 2026-12-19: fmt, checked
@@ -32002,7 +32040,7 @@ let call_js ctx dst func args =
           (match param_ty i with
            | Some F64 -> Printf.sprintf "__f64v(%s)" v
            | Some F32 -> Printf.sprintf "__f32v(%s)" v
-           | _ -> Printf.sprintf "__num(%s)" v)
+           | _ -> num_js ctx (List.nth args i).aval)
     | None ->
         raise (Emit_error ("build-js: call to " ^ func ^ " missing argument"))
   in
@@ -36589,16 +36627,16 @@ let inst_js ctx jump body =
        false)
   | Load { dst; base; offset; ty; is_take = _ } ->
       (Printf.sprintf
-         "%s = Array.isArray(%s) ? (%Ld === 0 ? %s[0] : %Ld === 8 ? %s[1] : 0)           : __load(__chkptr(__num(%s) + %Ld), %s);"
+         "%s = Array.isArray(%s) ? (%Ld === 0 ? %s[0] : %Ld === 8 ? %s[1] : 0)           : __ldc(%s,%s,%Ld);"
          (reg_name ctx dst) (reg_name ctx base) offset (reg_name ctx base) offset
-         (reg_name ctx base) (reg_name ctx base) offset
-         (js_string (prim_type_name ty)),
+         (reg_name ctx base) (reg_name ctx base)
+         (js_string (prim_type_name ty)) offset,
        false)
   | Store { base; offset; value; ty; _ } ->
       let ty = match ty with Some t -> t | None -> I64 in
-      (Printf.sprintf "__store(__chkptr(__num(%s) + %Ld), %s, %s);"
-         (reg_name ctx base) offset (js_string (prim_type_name ty))
-         (value_js ctx value),
+      (Printf.sprintf "__stc(%s,%s,%s,%Ld);"
+         (reg_name ctx base) (js_string (prim_type_name ty))
+         (value_js ctx value) offset,
        false)
   | Borrow { dst; src; mut = _ } ->
       (* Borrowing an @const (e.g. [vt = &ONCE_VT]) yields the
@@ -36611,8 +36649,8 @@ let inst_js ctx jump body =
   | Op { dst; op; a; b; c; target_ty } ->
       (op_js ctx dst op a b c target_ty, false)
   | Ptr_add { dst; base; off } ->
-      (Printf.sprintf "%s = __num(%s) + __num(%s);"
-         (reg_name ctx dst) (reg_name ctx base) (value_js ctx off),
+      (Printf.sprintf "%s = %s + %s;"
+         (reg_name ctx dst) (num_reg_js ctx base) (num_js ctx off),
        false)
   | Jmp label -> (jump label, true)
   | Br { cond; then_label; else_label } ->
@@ -36655,9 +36693,9 @@ let inst_js ctx jump body =
       (match (msg, len) with
        | Some mv, Some lv ->
            (Printf.sprintf
-              "__panic(%s, __decoder.decode(__mem.subarray(__num(%s), __num(%s) + __num(%s))));"
-              (value_js ctx code) (value_js ctx mv) (value_js ctx mv)
-              (value_js ctx lv),
+              "__panic(%s, __decoder.decode(__mem.subarray(%s, %s + %s)));"
+              (value_js ctx code) (num_js ctx mv) (num_js ctx mv)
+              (num_js ctx lv),
             true)
        | _ -> (Printf.sprintf "__panic(%s);" (value_js ctx code), true))
   | Return None ->
@@ -36671,27 +36709,27 @@ let inst_js ctx jump body =
       (Printf.sprintf "%s = %s;" (reg_name ctx dst) (reg_name ctx src), false)
   | Memcpy { dst; src; n } | Memmove { dst; src; n } ->
       (Printf.sprintf
-         "__mem.copyWithin(__chkptr_n(__num(%s), __num(%s)), __chkptr_n(__num(%s), __num(%s)), __num(%s) + __num(%s));"
-         (value_js ctx dst) (value_js ctx n) (value_js ctx src) (value_js ctx n)
-         (value_js ctx src) (value_js ctx n),
+         "__mem.copyWithin(__chkptr_n(%s, %s), __chkptr_n(%s, %s), %s + %s);"
+         (num_js ctx dst) (num_js ctx n) (num_js ctx src) (num_js ctx n)
+         (num_js ctx src) (num_js ctx n),
        false)
   | Memset { dst; val_byte; n } ->
-      (Printf.sprintf "__mem.fill(__num(%s), __chkptr_n(__num(%s), __num(%s)), __num(%s) + __num(%s));"
-         (value_js ctx val_byte) (value_js ctx dst) (value_js ctx n)
-         (value_js ctx dst) (value_js ctx n),
+      (Printf.sprintf "__mem.fill(%s, __chkptr_n(%s, %s), %s + %s);"
+         (num_js ctx val_byte) (num_js ctx dst) (num_js ctx n)
+         (num_js ctx dst) (num_js ctx n),
        false)
   | Atomic_load { dst; base; offset; ty; ordering = _ } ->
       (* single-threaded JS: atomics are plain memory ops, as in
          the interpreter (108/109/363 corpus class) *)
-      (Printf.sprintf "%s = __load(__chkptr(__num(%s) + %Ld), %s);"
-         (reg_name ctx dst) (reg_name ctx base) offset
-         (js_string (prim_type_name ty)),
+      (Printf.sprintf "%s = __ldc(%s,%s,%Ld);"
+         (reg_name ctx dst) (reg_name ctx base)
+         (js_string (prim_type_name ty)) offset,
        false)
   | Atomic_store { base; offset; value; ordering = _; ty; _ } ->
       let ty = match ty with Some t -> t | None -> I64 in
-      (Printf.sprintf "__store(__chkptr(__num(%s) + %Ld), %s, %s);"
-         (reg_name ctx base) offset (js_string (prim_type_name ty))
-         (value_js ctx value),
+      (Printf.sprintf "__stc(%s,%s,%s,%Ld);"
+         (reg_name ctx base) (js_string (prim_type_name ty))
+         (value_js ctx value) offset,
        false)
   | Cmpxchg { dst; ok; base; offset; expected; new_value; ty; _ } ->
       let ty = match ty with Some t -> t | None -> U64 in
@@ -36703,11 +36741,11 @@ let inst_js ctx jump body =
         else Printf.sprintf "__ucmp(__cur, %s) === 0" (value_js ctx expected)
       in
       (Printf.sprintf
-         "{ const __cur = __load(__chkptr(__num(%s) + %Ld), %s); %s = __cur; \
-          if (%s) { __store(__chkptr(__num(%s) + %Ld), %s, %s);%s }%s }"
-         (reg_name ctx base) offset (js_string (prim_type_name ty))
-         (reg_name ctx dst) cmp (reg_name ctx base) offset
-         (js_string (prim_type_name ty)) (value_js ctx new_value)
+         "{ const __cur = __ldc(%s,%s,%Ld); %s = __cur; \
+          if (%s) { __stc(%s,%s,%s,%Ld);%s }%s }"
+         (reg_name ctx base) (js_string (prim_type_name ty)) offset
+         (reg_name ctx dst) cmp (reg_name ctx base)
+         (js_string (prim_type_name ty)) (value_js ctx new_value) offset
          (match ok with
           | Some o -> Printf.sprintf " %s = 1;" (reg_name ctx o)
           | None -> "")
@@ -36734,10 +36772,10 @@ let inst_js ctx jump body =
             Printf.sprintf "(__ucmp(__cur, %s) > 0 ? __cur : %s)" y y
       in
       (Printf.sprintf
-         "{ const __cur = __load(__chkptr(__num(%s) + %Ld), %s); \
-          __store(__chkptr(__num(%s) + %Ld), %s, %s); %s = __cur; }"
-         (reg_name ctx base) offset (js_string (prim_type_name ty))
-         (reg_name ctx base) offset (js_string (prim_type_name ty)) nv
+         "{ const __cur = __ldc(%s,%s,%Ld); \
+          __stc(%s,%s,%s,%Ld); %s = __cur; }"
+         (reg_name ctx base) (js_string (prim_type_name ty)) offset
+         (reg_name ctx base) (js_string (prim_type_name ty)) nv offset
          (reg_name ctx dst),
        false)
   | Fence _ -> ("", false)
@@ -36858,11 +36896,164 @@ let infer_reg_tys ctx sig_ insts =
       | _ -> ())
     insts
 
+(* Number-representation proof for [__num] elision: a register is
+   proven when it is not a parameter (caller representation is
+   unknown: an i64 arithmetic result may be passed where a ptr is
+   declared) and EVERY definition in the function produces a JS
+   Number.  Definitions that copy another value require that
+   source proven too; the candidate set is refined to a fixpoint
+   so loop-carried copies of an unproven value stay unproven.
+   Conservative by design: internal-call and call-indirect results
+   are never proven (the callee may return a BigInt word even for
+   a narrow declared return), nor are fallible-pair payloads
+   ([Try_op], pair-branch [Load] from an unproven base), 64-bit
+   loads/arithmetic, or f64 words.  Extern results of narrow/ptr/
+   f32 declared type are proven: the JS helpers return Numbers
+   there (the audited wide producers declare i64/u64). *)
+let infer_num_regs ctx sig_ insts =
+  Hashtbl.clear ctx.num_regs;
+  let narrow = function
+    | I1 | I8 | I16 | I32 | U8 | U16 | U32 | Ptr | F32 -> true
+    | Void | I64 | U64 | F64 | V128 | Blob_handle -> false
+  in
+  let params = Hashtbl.create 16 in
+  List.iter (fun p -> Hashtbl.replace params p.pname ()) sig_.params;
+  (* defs: register -> (candidate -> bool) list, one per definition *)
+  let defs : (string, ((string, unit) Hashtbl.t -> bool) list) Hashtbl.t =
+    Hashtbl.create 64
+  in
+  let add dst f =
+    let l = match Hashtbl.find_opt defs dst with Some l -> l | None -> [] in
+    Hashtbl.replace defs dst (f :: l)
+  in
+  let always _ = true in
+  let never _ = false in
+  let src_reg r cand =
+    Hashtbl.mem ctx.const_addr r || Hashtbl.mem cand r
+  in
+  let src_val v cand =
+    match v with
+    | Reg r -> src_reg r cand
+    | Const_ref _ | Text_lit _ -> true
+    | Imm n | Imm_u n ->
+        n <= 9007199254740991L && n >= -9007199254740991L
+    | Float_lit _ -> false
+  in
+  Array.iter
+    (fun inst ->
+      match inst.body with
+      | Alloc { dst; _ } -> add dst always
+      | Load { dst; base; ty; _ } ->
+          if narrow ty then add dst (src_reg base) else add dst never
+      | Borrow { dst; src; _ } -> add dst (src_reg src)
+      | Assign { dst; src } -> add dst (src_val src)
+      | Ptr_add { dst; _ } -> add dst always
+      | Raw_cast { dst; src } | Assume_safe { dst; src }
+      | Assume_borrow { dst; src; _ } ->
+          add dst (src_reg src)
+      | Atomic_load { dst; ty; _ } ->
+          add dst (if narrow ty then always else never)
+      | Cmpxchg { dst; ok; ty; _ } ->
+          let t = match ty with Some t -> t | None -> U64 in
+          add dst (if narrow t then always else never);
+          Option.iter (fun o -> add o always) ok
+      | Atomic_rmw { dst; ty; _ } ->
+          let t = match ty with Some t -> t | None -> U64 in
+          add dst (if narrow t then always else never)
+      | Rdtsc dst -> add dst always
+      | Op { dst; op; a; b; c; target_ty } ->
+          let lhs_bits =
+            match a with
+            | Reg r -> (
+                match Hashtbl.find_opt ctx.reg_tys r with
+                | Some t -> prim_type_bits t
+                | None -> 64)
+            | Const_ref _ | Text_lit _ -> prim_type_bits Ptr
+            | Float_lit _ -> 64
+            | Imm _ | Imm_u _ -> 64
+          in
+          let bits =
+            match target_ty with Some t -> prim_type_bits t | None -> 64
+          in
+          let proven =
+            if op_is_compare op then always
+            else
+              match op with
+              | Op_trunc | Op_sext ->
+                  if bits < 64 then always else never
+              | Op_zext -> if lhs_bits < 64 then always else never
+              | Op_lshr -> if lhs_bits < 64 then always else never
+              | Op_shr ->
+                  (* signed [shr] lowers to [__ashr64] under the
+                     [trunc] wrapper; unsigned to [Math.floor] *)
+                  let unsigned =
+                    match a with
+                    | Reg r -> (
+                        match Hashtbl.find_opt ctx.reg_tys r with
+                        | Some (U8 | U16 | U32 | U64) -> true
+                        | _ -> false)
+                    | _ -> false
+                  in
+                  if (unsigned && lhs_bits < 64) || bits < 64 then always
+                  else never
+              | Op_fptrunc ->
+                  if target_ty = Some F32 then always else never
+              | Op_bitcast -> (
+                  match target_ty with
+                  | Some F32 -> always
+                  | Some t when narrow t -> always
+                  | _ -> never)
+              | Op_ctsel ->
+                  fun cand ->
+                    (match b with Some v -> src_val v cand | None -> false)
+                    && (match c with
+                        | Some v -> src_val v cand
+                        | None -> false)
+              | Op_add | Op_sub | Op_mul | Op_sdiv | Op_div | Op_udiv
+              | Op_srem | Op_rem | Op_urem | Op_neg | Op_and | Op_or
+              | Op_xor | Op_not | Op_shl | Op_ashr ->
+                  (* [trunc] wrapper in [op_js] returns Number below
+                     64 bits *)
+                  if bits < 64 then always else never
+              | _ -> never
+          in
+          add dst proven
+      | Call { dst = Some dst; func; _ } -> (
+          match find_sig ctx.m func with
+          | Some s when not (has_body s) ->
+              add dst (if narrow s.return_ty then always else never)
+          | _ -> add dst never)
+      | Call_indirect { dst = Some dst; _ } -> add dst never
+      | Try_op { dst; _ } -> add dst never
+      | _ -> ())
+    insts;
+  let cand = Hashtbl.create 64 in
+  Hashtbl.iter
+    (fun r _ -> if not (Hashtbl.mem params r) then Hashtbl.replace cand r ())
+    defs;
+  let changed = ref true in
+  while !changed do
+    changed := false;
+    let drop = ref [] in
+    Hashtbl.iter
+      (fun r () ->
+        let l = Hashtbl.find defs r in
+        if not (List.for_all (fun f -> f cand) l) then drop := r :: !drop)
+      cand;
+    List.iter
+      (fun r ->
+        Hashtbl.remove cand r;
+        changed := true)
+      !drop
+  done;
+  Hashtbl.iter (fun r () -> Hashtbl.replace ctx.num_regs r ()) cand
+
 let emit_function ctx sig_ =
   ctx.cur_fallible <- sig_.return_fallible;
   let lo, hi = func_range ctx.m sig_ in
   let insts = Array.sub ctx.m.insts lo (hi - lo) in
   infer_reg_tys ctx sig_ insts;
+  infer_num_regs ctx sig_ insts;
   (* Split into label blocks; block 0 is the entry fallthrough. *)
   let blocks = ref [ [] ] in
   let label_block = Hashtbl.create 16 in
@@ -36972,6 +37163,7 @@ let emit_js ?(test_mode = false) m ~format =
       reg_tys = Hashtbl.create 64;
       fn_names = Hashtbl.create 1024;
       reg_names = Hashtbl.create 64;
+      num_regs = Hashtbl.create 64;
       out = Buffer.create 8192;
     }
   in
