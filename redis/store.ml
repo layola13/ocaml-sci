@@ -4464,7 +4464,7 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
  | "LSET"::_, _::k::i::v::_ -> (match int_of_string_opt i with None->Resp.Error "ERR value is not an integer or out of range"|Some iv->(match Hashtbl.find_opt lists k with None->if exists k then Resp.Error wrong else Resp.Error "ERR no such key" | Some r->let n=List.length !r in let i=if iv<0 then n+iv else iv in if i<0||i>=n then Resp.Error "ERR index out of range" else (r:=List.mapi (fun j x->if j=i then v else x) !r; Resp.Simple "OK")))
  | "LTRIM"::_, _::k::s::e::[] -> (match int_of_string_opt s,int_of_string_opt e with Some si,Some ei->(match Hashtbl.find_opt lists k with None->if exists k then Resp.Error wrong else Resp.Simple "OK" | Some r->let n=List.length !r in let norm i=if i<0 then n+i else i in let s=max 0 (norm si) and e=min (n-1) (norm ei) in let kept=List.mapi (fun i v->(i,v)) !r |> List.filter (fun (i,_)->i>=s&&i<=e) |> List.map snd in if kept=[] then remove_all k else r:=kept; Resp.Simple "OK")|_->Resp.Error "ERR value is not an integer or out of range")
  | "LTRIM"::_, _ -> Resp.Error "ERR wrong number of arguments for 'ltrim' command"
- | "LINSERT"::_, _::k::pos::pivot::v::_ ->
+ | "LINSERT"::_, _::k::pos::pivot::v::[] ->
    (match Hashtbl.find_opt lists k with
     | None -> if exists k then Resp.Error wrong else Resp.Int 0L
     | Some r ->
@@ -4477,6 +4477,7 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
           | x::xs when x=pivot -> if pos="BEFORE" then v::x::xs else x::v::xs
           | x::xs -> x::go xs in
         r:=go !r; Resp.Int (Int64.of_int (List.length !r)))
+ | "LINSERT"::_, _ -> Resp.Error "ERR wrong number of arguments for 'linsert' command"
  | "LPOS"::_, _::k::v::rest ->
    (match Hashtbl.find_opt lists k with
     | None -> if exists k then Resp.Error wrong else if List.exists (fun x->String.uppercase_ascii x="COUNT") rest then Resp.Array (Some []) else Resp.Bulk None
