@@ -24563,6 +24563,128 @@ L_E:
      miss2=1 miss_rm=0 miss3=1 e=42\n";
   Unix.putenv "SA_INV66_HIT" "";
   Unix.putenv "SA_INV66_EMPTY" "";
+  (* atoi (inventory67): next libc-direct name in muse's
+     call-surface order; emit_c is true glibc but the
+     interpreter rejected it as an unknown extern.  No strtol
+     arm exists in the interpreter, so the glibc shape is
+     pinned directly, measured on host glibc 2.39: atoi is
+     (int) strtol(s, NULL, 10) -- all six leading whitespace
+     bytes (space, \t, \n, \v as \x0b, \f as \x0c, \r;
+     SA utf8 has no \v/\f escapes), sign, decimal digits,
+     stop at trailing junk, "0x10" is 0, sign-only/"- 5"/
+     "++5"/no-digits/empty/blank all 0.  Overflow truncates
+     the long: past INT_MAX/INT_MIN inside long wraps with
+     errno untouched; past LONG_MAX/LONG_MIN strtol clamps,
+     sets errno ERANGE (34), and the cast yields -1 / 0, so
+     errno does move on long overflow (measured, pinned as
+     measured).  NULL follows the loud trap (Runtime_error;
+     glibc segfaults) and is not pinned here. *)
+  let atoi_src = {|@extern atoi(s: ptr) -> i32
+@extern __errno_location() -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@const WS = utf8:" \t\n\x0b\x0c\r-45x"
+@const PLUS = utf8:"+7"
+@const TRAIL = utf8:"12abc"
+@const NODIG = utf8:"abc"
+@const EMPTY = utf8:""
+@const BLANK = utf8:"   "
+@const SIGNONLY = utf8:"-"
+@const SIGNWS = utf8:"- 5"
+@const DBL = utf8:"++5"
+@const HEX = utf8:"0x10"
+@const LEAD0 = utf8:"  +0012.9"
+@const IMAX = utf8:"2147483647"
+@const IMAX1 = utf8:"2147483648"
+@const IMIN = utf8:"-2147483648"
+@const IMIN1 = utf8:"-2147483649"
+@const WRAP = utf8:"4294967297"
+@const LMAX = utf8:"9223372036854775807"
+@const LOVER = utf8:"9223372036854775808"
+@const LMIN = utf8:"-9223372036854775808"
+@const LUNDER = utf8:"-99999999999999999999"
+@const F1 = utf8:"ws=%d plus=%d trail=%d nodig=%d empty=%d blank=%d sign=%d signws=%d dbl=%d hex=%d lead0=%d e=%d\n"
+@const F2 = utf8:"imax=%d imax1=%d imin=%d imin1=%d wrap=%d e=%d\n"
+@const F3 = utf8:"lmax=%d e1=%d lover=%d e2=%d lmin=%d e3=%d lunder=%d e4=%d\n"
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    store ep+0, 42 as i32
+    a1 = call @atoi(&WS)
+    a2 = call @atoi(&PLUS)
+    a3 = call @atoi(&TRAIL)
+    a4 = call @atoi(&NODIG)
+    a5 = call @atoi(&EMPTY)
+    a6 = call @atoi(&BLANK)
+    a7 = call @atoi(&SIGNONLY)
+    a8 = call @atoi(&SIGNWS)
+    a9 = call @atoi(&DBL)
+    a10 = call @atoi(&HEX)
+    a11 = call @atoi(&LEAD0)
+    e = load ep+0 as i32
+    q = call @printf(&F1, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, e)
+    !q
+    !a1
+    !a2
+    !a3
+    !a4
+    !a5
+    !a6
+    !a7
+    !a8
+    !a9
+    !a10
+    !a11
+    !e
+    b1 = call @atoi(&IMAX)
+    b2 = call @atoi(&IMAX1)
+    b3 = call @atoi(&IMIN)
+    b4 = call @atoi(&IMIN1)
+    b5 = call @atoi(&WRAP)
+    e = load ep+0 as i32
+    q = call @printf(&F2, b1, b2, b3, b4, b5, e)
+    !q
+    !b1
+    !b2
+    !b3
+    !b4
+    !b5
+    !e
+    c1 = call @atoi(&LMAX)
+    e1 = load ep+0 as i32
+    store ep+0, 42 as i32
+    c2 = call @atoi(&LOVER)
+    e2 = load ep+0 as i32
+    store ep+0, 42 as i32
+    c3 = call @atoi(&LMIN)
+    e3 = load ep+0 as i32
+    store ep+0, 42 as i32
+    c4 = call @atoi(&LUNDER)
+    e4 = load ep+0 as i32
+    q = call @printf(&F3, c1, e1, c2, e2, c3, e3, c4, e4)
+    !q
+    !c1
+    !c2
+    !c3
+    !c4
+    !e1
+    !e2
+    !e3
+    !e4
+    !ep
+    return 0
+|} in
+  run_case "atoi" (prelude ^ atoi_src) 0
+    "ws=-45 plus=7 trail=12 nodig=0 empty=0 blank=0 sign=0 \
+     signws=0 dbl=0 hex=0 lead0=12 e=42\n\
+     imax=2147483647 imax1=-2147483648 imin=-2147483648 \
+     imin1=2147483647 wrap=1 e=42\n\
+     lmax=-1 e1=42 lover=-1 e2=34 lmin=0 e3=42 lunder=0 e4=34\n";
+  expect_run "interp atoi" atoi_src 0
+    "ws=-45 plus=7 trail=12 nodig=0 empty=0 blank=0 sign=0 \
+     signws=0 dbl=0 hex=0 lead0=12 e=42\n\
+     imax=2147483647 imax1=-2147483648 imin=-2147483648 \
+     imin1=2147483647 wrap=1 e=42\n\
+     lmax=-1 e1=42 lover=-1 e2=34 lmin=0 e3=42 lunder=0 e4=34\n";
   (* sa_fmt_f64_shortest differential: generated C must match the
      interpreter f64_shortest_text byte for byte (shortest round-trip
      digits, fixed for -4 <= exp10 < 16 else scientific with signed

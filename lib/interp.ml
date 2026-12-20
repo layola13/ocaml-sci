@@ -21091,6 +21091,80 @@ and call_builtin it name args =
                        (Bytes.of_string (v ^ "\000"));
                      VPtr (id, 0L))
        | _ -> raise (Runtime_error "getenv expects a pointer"))
+  | "atoi" ->
+      (* atoi (inventory67): next libc-direct name in muse's
+         call-surface order after getenv; emit_c is true glibc
+         but the interpreter rejected it as an unknown extern
+         (loud safe-side mismatch).  No strtol arm exists here
+         to stay consistent with, so the glibc shape is pinned
+         directly, measured on the host glibc 2.39: atoi is
+         (int) strtol(s, NULL, 10) -- leading whitespace (space,
+         \t, \n, \v, \f, \r) skipped, optional sign, decimal
+         digits, stop at the first non-digit (trailing junk,
+         "0x10" parses as 0, "- 5"/"++5"/sign-only/no digits/
+         empty all 0).  Overflow is strtol's, then truncated
+         to int: past INT_MAX/INT_MIN but inside long wraps
+         (2147483648 -> INT_MIN, 4294967297 -> 1) with errno
+         untouched; past LONG_MAX/LONG_MIN strtol clamps and
+         sets errno ERANGE (34), so the cast yields -1 / 0 and
+         errno does move there (measured; the no-errno-change
+         shape holds only within long range).  Illegal pointers
+         follow strchr/strncmp/getenv's loud trap: NULL/
+         non-pointer is a Runtime_error (glibc segfaults,
+         rc 139), a wild block or negative offset is
+         block_bytes Panic 105; a digit run reaching the block
+         end follows the slack model (virtual NUL terminator;
+         @const blocks carry no trailing NUL). *)
+      (match need 0 with
+       | VPtr (b, off) ->
+           let bytes = block_bytes it (b, off) in
+           if Int64.compare off 0L < 0 then
+             raise
+               (Panic_exn (105, "null or invalid pointer dereference"));
+           let len = Bytes.length bytes in
+           let byte_at i =
+             if i < len then Char.code (Bytes.get bytes i) else 0
+           in
+           let i = ref (Int64.to_int off) in
+           while
+             (match byte_at !i with
+              | 32 | 9 | 10 | 11 | 12 | 13 -> true
+              | _ -> false)
+           do
+             incr i
+           done;
+           let neg =
+             match byte_at !i with
+             | 45 -> incr i; true
+             | 43 -> incr i; false
+             | _ -> false
+           in
+           (* Magnitude accumulated unsigned against the long
+              limit; past it the value clamps (strtol) and the
+              overflow flag sets errno ERANGE below. *)
+           let limit = if neg then Int64.min_int else Int64.max_int in
+           let acc = ref 0L in
+           let overflow = ref false in
+           let c = ref (byte_at !i) in
+           while !c >= 48 && !c <= 57 do
+             let d = Int64.of_int (!c - 48) in
+             if not !overflow then begin
+               let cutoff =
+                 Int64.unsigned_div (Int64.sub limit d) 10L
+               in
+               if Int64.unsigned_compare !acc cutoff > 0 then begin
+                 overflow := true;
+                 acc := limit
+               end else
+                 acc := Int64.add (Int64.mul !acc 10L) d
+             end;
+             incr i;
+             c := byte_at !i
+           done;
+           if !overflow then errno_set it 34;
+           let v = if neg then Int64.neg !acc else !acc in
+           VInt (Int64.of_int32 (Int64.to_int32 v))
+       | _ -> raise (Runtime_error "atoi expects a pointer"))
   | "printf" ->
       ignore (need 0);
       let s = interp_format ~name:"printf" ~fmt_idx:0 it args in
