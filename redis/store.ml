@@ -4888,6 +4888,9 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
  | "LASTSAVE"::_, _ -> Resp.Error "ERR wrong number of arguments for 'lastsave' command"
  | "ROLE"::_, [_] -> Resp.Array (Some [Resp.Bulk (Some "master"); Resp.Int 0L; Resp.Array (Some [])])
  | "ROLE"::_, _ -> Resp.Error "ERR wrong number of arguments for 'role' command"
+ | "CLUSTER"::"HELP"::_, [_;_] -> Resp.Array (Some (List.map (fun s->Resp.Bulk (Some s)) ["CLUSTER <subcommand> [<arg> ...]. Subcommands are:";"INFO\n    Return info about the cluster.";"NODES\n    Return cluster configuration.";"HELP\n    Print this help."]))
+ | "CLUSTER"::_, _::_::_ -> Resp.Error "ERR This instance has cluster support disabled"
+ | "CLUSTER"::_, _ -> Resp.Error "ERR wrong number of arguments for 'cluster' command"
  | "BGSAVE"::_, [_] -> Resp.Simple "Background saving started"
  | "BGSAVE"::_, [_; opt] when String.uppercase_ascii opt = "SCHEDULE" -> Resp.Simple "Background saving scheduled"
  | "BGSAVE"::_, _ -> Resp.Error "ERR syntax error"
