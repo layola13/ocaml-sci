@@ -2998,7 +2998,7 @@ let emit_c (m : module_) : string =
          || s.fname = "close" || s.fname = "open"
          || s.fname = "dup" || s.fname = "rmdir"
          || s.fname = "socket" || s.fname = "link"
-         || s.fname = "select")
+         || s.fname = "select" || s.fname = "accept")
       externs
   then begin
     emit "#if !defined(_WIN32)";
@@ -3047,6 +3047,16 @@ let emit_c (m : module_) : string =
       emit
         "extern int select(int, fd_set *, fd_set *, fd_set *, \
          struct timeval *);"
+    end;
+    if List.exists (fun s -> s.fname = "accept") externs then begin
+      emit "#if defined(__has_include)";
+      emit "# if __has_include(<sys/socket.h>)";
+      emit "#  include <sys/socket.h>";
+      emit "# endif";
+      emit "#endif";
+      emit
+        "extern int accept(int, struct sockaddr *, \
+         unsigned int *);"
     end;
     emit "#endif"
   end;

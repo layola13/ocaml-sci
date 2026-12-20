@@ -28216,6 +28216,312 @@ L_MXBDONE:
              \    !r\n    return 0\n");
        false
      with Interp.Runtime_error _ -> true);
+  (* accept (inventory84): census-order next name after
+     select (muse 73199: accept, then setsid, libm
+     deferred; accept4 likewise armless, a different
+     name, not expanded here); emit_c is true libc
+     accept but the interpreter rejected it as an
+     unknown extern, and the generated C carried no
+     declaration (implicit, measured on a minimal
+     accept-only probe) whenever no sa_net_* name
+     pulled in a helper chunk's <sys/socket.h>;
+     emit_c now self-declares accept in the preamble
+     (guarded include, compatible beside the chunk's
+     prototype).  Semantics measured on the host glibc
+     with a C probe before implementing (errno preset
+     42 throughout; this pin's expected line is the
+     pre-fix C end's own output).  bind/listen/connect
+     are still armless names, so the listening socket
+     is set up through the core unix listener: a raw
+     socket() fd is closed and the core listen that
+     follows reuses its number (lowest-free allocation
+     both ends), which is then the accept fd; clients
+     connect through the core unix connect.  Errors,
+     errno modelled: accept(-1) and accept(9999)
+     -1/EBADF, a regular file -1/ENOTSOCK, unbound
+     unix/inet stream -1/EINVAL, unix dgram
+     -1/EOPNOTSUPP.  Successes (errno untouched, new
+     fd above 2, read/write on it live): full addr
+     buffer writes family 1,0 with addrlen 2 for an
+     unbound unix client and the guard byte past it
+     untouched; NULL addr leaves addrlen 128; addrlen
+     0 writes nothing and reports 2; addrlen 1 writes
+     the family low byte and reports 2; non-NULL addr
+     with NULL addrlen -1/EFAULT; addrlen -1
+     -1/EINVAL with buffer and addrlen untouched; the
+     fd argument truncates to i32 (fd + 2^32 accepts);
+     after closing the listener accept is -1/EBADF.
+     Registered divergences, not dual-pinned: wild
+     addr/addrlen pointers raise Runtime_error before
+     accepting where glibc returns -1/EFAULT and
+     dequeues the connection (checked below); the
+     NULL-addrlen and negative-addrlen failures do
+     dequeue and discard here as in glibc (C-probe
+     measured, not observable in this pin without a
+     nonblocking listener); EAGAIN on a nonblocking
+     empty listener, bound-client pathname and
+     inet/inet6 sockaddr writeback are C-probe
+     measured and implemented but not dual-pinned
+     (no bind/listen/connect arms to set them up);
+     the inet6 scope is modelled 0.  The socket file
+     is removed by the pin itself. *)
+  let accept_src = {|@extern accept(fd: i32, addr: ptr, len: ptr) -> i32
+@extern socket(domain: i32, type: i32, protocol: i32) -> i32
+@extern close(fd: i32) -> i32
+@extern open(path: ptr, flags: i32) -> i32
+@extern read(fd: i32, buf: ptr, count: u64) -> i64
+@extern __errno_location() -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@extern sa_std_net_unix_listen(p: ptr, plen: u64, out: ptr) -> i32
+@extern sa_std_net_unix_connect(p: ptr, plen: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_write(h: u64, buf: ptr, len: u64, out: ptr) -> i32
+@extern sa_std_close(h: u64) -> i32
+@extern sa_fs_remove_file(p: ptr, plen: u64) -> i32
+@const P = utf8:"sa_c_accept84.sock"
+@const DEVNULL = utf8:"/dev/null"
+@const HI = utf8:"hi"
+@const F = utf8:"r1=%ld r2=%ld r3=%ld r4=%ld r5=%ld r6=%ld cs=%ld li=%ld pa1=%ld len1=%ld fam=%ld,%ld,%ld wr=%ld rd=%ld hb=%ld,%ld ca1=%ld pa2=%ld len2=%ld ca2=%ld pa3=%ld len3=%ld b3=%ld ca3=%ld pa4=%ld len4=%ld b4=%ld,%ld ca4=%ld r7=%ld r8=%ld len8=%ld b8=%ld pa5=%ld ca5=%ld cl=%ld r9=%ld rm=%ld e=%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d\n"
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    buf = stack_alloc 128
+    rb = stack_alloc 16
+    slot = stack_alloc 8
+    lenp = stack_alloc 8
+    rm0 = call @sa_fs_remove_file(&P, 17)
+    !rm0
+    store ep+0, 42 as i32
+    r1 = call @accept(-1, 0, 0)
+    e1 = load ep+0 as i32
+    store ep+0, 42 as i32
+    r2 = call @accept(9999, 0, 0)
+    e2 = load ep+0 as i32
+    f = call @open(&DEVNULL, 0)
+    store ep+0, 42 as i32
+    r3 = call @accept(f, 0, 0)
+    e3 = load ep+0 as i32
+    cf = call @close(f)
+    !cf
+    s0 = call @socket(1, 1, 0)
+    store ep+0, 42 as i32
+    r4 = call @accept(s0, 0, 0)
+    e4 = load ep+0 as i32
+    c0 = call @close(s0)
+    !c0
+    d0 = call @socket(1, 2, 0)
+    store ep+0, 42 as i32
+    r5 = call @accept(d0, 0, 0)
+    e5 = load ep+0 as i32
+    cd = call @close(d0)
+    !cd
+    t0 = call @socket(2, 1, 0)
+    store ep+0, 42 as i32
+    r6 = call @accept(t0, 0, 0)
+    e6 = load ep+0 as i32
+    ct = call @close(t0)
+    !ct
+    s = call @socket(1, 1, 0)
+    cs = call @close(s)
+    store ep+0, 42 as i32
+    li = call @sa_std_net_unix_listen(&P, 17, slot)
+    e7 = load ep+0 as i32
+    lh = load slot+0 as u64
+    cn1 = call @sa_std_net_unix_connect(&P, 17, slot)
+    !cn1
+    ch1 = load slot+0 as u64
+    store buf+0, 88 as u8
+    store buf+1, 88 as u8
+    store buf+2, 88 as u8
+    store lenp+0, 128 as i32
+    store ep+0, 42 as i32
+    a1 = call @accept(s, buf, lenp)
+    e8 = load ep+0 as i32
+    pa1 = slt 2, a1
+    len1 = load lenp+0 as i32
+    fam0 = load buf+0 as u8
+    fam1 = load buf+1 as u8
+    fam2 = load buf+2 as u8
+    wr = call @sa_std_net_tcp_stream_write(ch1, &HI, 2, slot)
+    rd = call @read(a1, rb, 8)
+    hb0 = load rb+0 as u8
+    hb1 = load rb+1 as u8
+    ca1 = call @close(a1)
+    cc1 = call @sa_std_close(ch1)
+    !cc1
+    cn2 = call @sa_std_net_unix_connect(&P, 17, slot)
+    !cn2
+    ch2 = load slot+0 as u64
+    store lenp+0, 128 as i32
+    store ep+0, 42 as i32
+    a2 = call @accept(s, 0, lenp)
+    e9 = load ep+0 as i32
+    pa2 = slt 2, a2
+    len2 = load lenp+0 as i32
+    ca2 = call @close(a2)
+    cc2 = call @sa_std_close(ch2)
+    !cc2
+    cn3 = call @sa_std_net_unix_connect(&P, 17, slot)
+    !cn3
+    ch3 = load slot+0 as u64
+    store buf+0, 88 as u8
+    store lenp+0, 0 as i32
+    store ep+0, 42 as i32
+    a3 = call @accept(s, buf, lenp)
+    e10 = load ep+0 as i32
+    pa3 = slt 2, a3
+    len3 = load lenp+0 as i32
+    b3 = load buf+0 as u8
+    ca3 = call @close(a3)
+    cc3 = call @sa_std_close(ch3)
+    !cc3
+    cn4 = call @sa_std_net_unix_connect(&P, 17, slot)
+    !cn4
+    ch4 = load slot+0 as u64
+    store buf+0, 88 as u8
+    store buf+1, 88 as u8
+    store lenp+0, 1 as i32
+    store ep+0, 42 as i32
+    a4 = call @accept(s, buf, lenp)
+    e11 = load ep+0 as i32
+    pa4 = slt 2, a4
+    len4 = load lenp+0 as i32
+    b40 = load buf+0 as u8
+    b41 = load buf+1 as u8
+    ca4 = call @close(a4)
+    cc4 = call @sa_std_close(ch4)
+    !cc4
+    cn5 = call @sa_std_net_unix_connect(&P, 17, slot)
+    !cn5
+    ch5 = load slot+0 as u64
+    store ep+0, 42 as i32
+    r7 = call @accept(s, buf, 0)
+    e12 = load ep+0 as i32
+    cc5 = call @sa_std_close(ch5)
+    !cc5
+    cn6 = call @sa_std_net_unix_connect(&P, 17, slot)
+    !cn6
+    ch6 = load slot+0 as u64
+    store buf+0, 88 as u8
+    store lenp+0, -1 as i32
+    store ep+0, 42 as i32
+    r8 = call @accept(s, buf, lenp)
+    e13 = load ep+0 as i32
+    len8 = load lenp+0 as i32
+    b8 = load buf+0 as u8
+    cc6 = call @sa_std_close(ch6)
+    !cc6
+    cn7 = call @sa_std_net_unix_connect(&P, 17, slot)
+    !cn7
+    ch7 = load slot+0 as u64
+    big = add s, 4294967296
+    store ep+0, 42 as i32
+    a5 = call @accept(big, 0, 0)
+    e14 = load ep+0 as i32
+    pa5 = slt 2, a5
+    ca5 = call @close(a5)
+    cc7 = call @sa_std_close(ch7)
+    !cc7
+    cl = call @sa_std_close(lh)
+    store ep+0, 42 as i32
+    r9 = call @accept(s, 0, 0)
+    e15 = load ep+0 as i32
+    rm = call @sa_fs_remove_file(&P, 17)
+    e16 = load ep+0 as i32
+    q = call @printf(&F, r1, r2, r3, r4, r5, r6, cs, li, pa1, len1, fam0, fam1, fam2, wr, rd, hb0, hb1, ca1, pa2, len2, ca2, pa3, len3, b3, ca3, pa4, len4, b40, b41, ca4, r7, r8, len8, b8, pa5, ca5, cl, r9, rm, e1, e2, e3, e4, e5, e6, e7, e8, e9, e10, e11, e12, e13, e14, e15, e16)
+    !q
+    !e16
+    !rm
+    !e15
+    !r9
+    !cl
+    !ca5
+    !pa5
+    !e14
+    !a5
+    !big
+    !ch7
+    !b8
+    !len8
+    !e13
+    !r8
+    !ch6
+    !e12
+    !r7
+    !ch5
+    !ca4
+    !b41
+    !b40
+    !len4
+    !pa4
+    !e11
+    !a4
+    !ch4
+    !ca3
+    !b3
+    !len3
+    !pa3
+    !e10
+    !a3
+    !ch3
+    !ca2
+    !len2
+    !pa2
+    !e9
+    !a2
+    !ch2
+    !ca1
+    !hb1
+    !hb0
+    !rd
+    !wr
+    !fam2
+    !fam1
+    !fam0
+    !len1
+    !pa1
+    !e8
+    !a1
+    !ch1
+    !lh
+    !e7
+    !li
+    !cs
+    !s
+    !e6
+    !r6
+    !t0
+    !e5
+    !r5
+    !d0
+    !e4
+    !r4
+    !s0
+    !e3
+    !r3
+    !f
+    !e2
+    !r2
+    !e1
+    !r1
+    !lenp
+    !slot
+    !rb
+    !buf
+    !ep
+    return 0|} in
+  run_case "accept" (prelude ^ accept_src) 0
+    "r1=-1 r2=-1 r3=-1 r4=-1 r5=-1 r6=-1 cs=0 li=0 pa1=1 len1=2 fam=1,0,88 wr=0 rd=2 hb=104,105 ca1=0 pa2=1 len2=128 ca2=0 pa3=1 len3=2 b3=88 ca3=0 pa4=1 len4=2 b4=1,88 ca4=0 r7=-1 r8=-1 len8=-1 b8=88 pa5=1 ca5=0 cl=0 r9=-1 rm=0 e=9,9,88,22,95,22,42,42,42,42,42,14,22,42,9,9\n";
+  expect_run "interp accept" accept_src 0
+    "r1=-1 r2=-1 r3=-1 r4=-1 r5=-1 r6=-1 cs=0 li=0 pa1=1 len1=2 fam=1,0,88 wr=0 rd=2 hb=104,105 ca1=0 pa2=1 len2=128 ca2=0 pa3=1 len3=2 b3=88 ca3=0 pa4=1 len4=2 b4=1,88 ca4=0 r7=-1 r8=-1 len8=-1 b8=88 pa5=1 ca5=0 cl=0 r9=-1 rm=0 e=9,9,88,22,95,22,42,42,42,42,42,14,22,42,9,9\n";
+  check "interp accept loud"
+    (try
+       ignore
+         (run_str
+            "@extern accept(fd: i32, addr: ptr, len: ptr) -> i32\n\
+             @main() -> i32:\nL_E:\n    r = call @accept(-1, 12345, 0)\n\
+             \    !r\n    return 0\n");
+       false
+     with Interp.Runtime_error _ -> true);
   (* sa_fmt_f64_shortest differential: generated C must match the
      interpreter f64_shortest_text byte for byte (shortest round-trip
      digits, fixed for -4 <= exp10 < 16 else scientific with signed

@@ -23000,6 +23000,169 @@ and call_builtin it name args =
                   write_set xset xx;
                   write_tv_back (count = 0 && tv <> None);
                   VInt (Int64.of_int count)))
+  | "accept" ->
+      (* accept (inventory84): census-order next name after
+         select (muse 73199: accept, then setsid, libm
+         deferred; accept4 likewise armless, a different
+         name, not expanded here); emit_c is true libc
+         accept but the interpreter rejected it as an
+         unknown extern, and the generated C carried no
+         declaration (implicit, measured on a minimal
+         accept-only probe) whenever no sa_net_* name
+         pulled in a helper chunk's <sys/socket.h>;
+         emit_c now self-declares accept in the preamble
+         (guarded include, compatible beside the chunks').
+         The fd argument truncates to i32 like the C
+         declared-ABI cast.  One Unix.accept on the raw
+         host fd (the socket shape: bare fd, registered
+         in no table, usable by read/write/close/dup,
+         leaking it leaks a host fd; neither O_NONBLOCK
+         nor FD_CLOEXEC is inherited, measured).
+         Semantics measured on the host glibc with a C
+         probe before implementing (errno preset 42
+         throughout): success returns the new fd, errno
+         untouched; failure is -1 with the modelled errno
+         from the syscall -- EBADF 9 (negative/unopened,
+         checked before the address pointers), ENOTSOCK
+         88 for a regular file, EINVAL 22 for an unbound
+         or bound-but-not-listening stream socket,
+         EOPNOTSUPP 95 for a dgram socket, EAGAIN 11 for
+         a nonblocking listener with no pending
+         connection (also ahead of wild address
+         pointers).  The peer address is written as raw
+         sockaddr bytes the SA program reads with byte
+         loads: unix family u16 LE 1 plus the pathname
+         bytes with no NUL (an unbound client yields
+         just the family, addrlen 2; a bound client
+         2+strlen), inet 16 bytes (family 2, port
+         big-endian, address, zero tail), inet6 28
+         (family 10, port big-endian, zero flowinfo,
+         address, scope).  At most *addrlen bytes are
+         written (addrlen 0 writes nothing, 1 writes
+         the family low byte) and *addrlen is then set
+         to the actual length even when truncated.
+         A NULL addr ignores addrlen entirely (a wild
+         addrlen included, measured) and leaves it
+         untouched.  A non-NULL addr with a NULL addrlen
+         fails -1/EFAULT 14, and a negative addrlen
+         (the i32 view, 2^31 included) -1/EINVAL 22
+         with buffer and addrlen untouched; both
+         dequeue and discard the pending connection
+         (measured: a following nonblocking accept is
+         EAGAIN), mirrored here by closing the accepted
+         fd.  Wild addr/addrlen pointers return
+         -1/EFAULT in glibc, likewise consuming; here
+         they raise Runtime_error before accepting (the
+         select loud shape), so the connection stays
+         queued -- registered safe-side divergence.  An
+         addr buffer shorter than the write grows
+         zero-filled (slack model) where C writes
+         adjacent memory.  The inet6 scope is written
+         from the modelled address (0 for a loopback
+         peer; a link-local scope is not recovered).
+         Windows has no accept declaration in the
+         preamble guard (emit_c), registered. *)
+      let fdnum =
+        Int32.to_int (Int64.to_int32 (to_int64 (need 0)))
+      in
+      let fd : Unix.file_descr = Obj.magic fdnum in
+      let ptr_arg idx what =
+        match decode_ptr it (need idx) with
+        | Some p -> p
+        | None ->
+            raise
+              (Runtime_error ("accept: bad " ^ what ^ " pointer"))
+      in
+      let addr =
+        if is_null (need 1) then None
+        else Some (ptr_arg 1 "sockaddr")
+      in
+      (* addrlen is only decoded beside a non-NULL addr:
+         glibc ignores it entirely otherwise *)
+      let len_state =
+        match addr with
+        | None -> `Ignored
+        | Some _ ->
+            if is_null (need 2) then `Null
+            else `Ptr (ptr_arg 2 "addrlen")
+      in
+      (match
+         (try Ok (Unix.accept fd)
+          with
+          | Unix.Unix_error (e, _, _) ->
+              Error (unix_errno_code e)
+          | _ -> Error 5)
+       with
+       | Error code ->
+           errno_set it code;
+           VInt (-1L)
+       | Ok (nfd, peer) ->
+           let fail_consume code =
+             (try Unix.close nfd with _ -> ());
+             errno_set it code;
+             VInt (-1L)
+           in
+           (match (addr, len_state) with
+            | None, _ ->
+                VInt (Int64.of_int (Obj.magic nfd : int))
+            | Some _, `Null -> fail_consume 14
+            | Some _, `Ignored ->
+                VInt (Int64.of_int (Obj.magic nfd : int))
+            | Some (b, off), `Ptr (lb, loff) ->
+                let lbytes = check_bounds it (lb, loff) 4 in
+                let cap64 = read_bytes_le lbytes loff 4 in
+                let cap =
+                  if cap64 >= 2147483648L then -1
+                  else Int64.to_int cap64
+                in
+                if cap < 0 then fail_consume 22
+                else begin
+                  let sa =
+                    match peer with
+                    | Unix.ADDR_UNIX path ->
+                        let out =
+                          Bytes.make (2 + String.length path)
+                            '\000'
+                        in
+                        Bytes.set out 0 '\001';
+                        Bytes.blit_string path 0 out 2
+                          (String.length path);
+                        out
+                    | Unix.ADDR_INET _ ->
+                        let na = net_addr_of_unix peer in
+                        if na.na_v6 then begin
+                          let out = Bytes.make 28 '\000' in
+                          Bytes.set out 0 '\010';
+                          Bytes.set out 2
+                            (Char.chr (na.na_port lsr 8));
+                          Bytes.set out 3
+                            (Char.chr (na.na_port land 0xff));
+                          Bytes.blit_string na.na_ip 0 out 8 16;
+                          out
+                        end
+                        else begin
+                          let out = Bytes.make 16 '\000' in
+                          Bytes.set out 0 '\002';
+                          Bytes.set out 2
+                            (Char.chr (na.na_port lsr 8));
+                          Bytes.set out 3
+                            (Char.chr (na.na_port land 0xff));
+                          Bytes.blit_string na.na_ip 0 out 4 4;
+                          out
+                        end
+                  in
+                  let actual = Bytes.length sa in
+                  let n = min cap actual in
+                  if n > 0 then begin
+                    let bytes = check_bounds it (b, off) n in
+                    clear_overlay_range it b off n;
+                    Bytes.blit sa 0 bytes (Int64.to_int off) n
+                  end;
+                  clear_overlay_range it lb loff 4;
+                  write_bytes_le lbytes loff 4
+                    (Int64.of_int actual);
+                  VInt (Int64.of_int (Obj.magic nfd : int))
+                end))
   | "printf" ->
       ignore (need 0);
       let s = interp_format ~name:"printf" ~fmt_idx:0 it args in
