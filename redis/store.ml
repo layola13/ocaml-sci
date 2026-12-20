@@ -76,7 +76,40 @@ let lfu_decay_time = ref 1 (* minutes; 0 disables decay *)
 let config_dir = ref "."
 let config_appendfilename = ref "appendonly.aof"
 let config_appendonly = ref "no"
+let config_dbfilename = ref "dump.rdb"
 let loadaof_active = ref false
+(* DEBUG RESTART [grace <ms>]: the store only records the request
+   (grace delay in milliseconds, as in Redis restartServer's delay);
+   the server loop performs the actual execve of the current
+   executable with the original argv after flushing the OK reply,
+   mirroring Redis.  take_restart_request consumes the request. *)
+let restart_request : int option ref = ref None
+let take_restart_request () =
+  let r = !restart_request in restart_request := None; r
+(* Replication identity, as in Redis: master_replid is a 40-char hex
+   id; changeReplicationId (DEBUG CHANGE-REPL-ID) moves the current
+   id to master_replid2, sets second_replid_offset to
+   master_repl_offset + 1, and generates a fresh id.  This port has
+   no replication stream yet, so the offset stays 0; the identity
+   rotation itself is real and observable via INFO replication. *)
+let gen_replid () =
+  String.init 40 (fun _ -> "0123456789abcdef".[Random.int 16])
+let master_replid = ref (gen_replid ())
+let master_replid2 = ref (String.make 40 '0')
+let master_repl_offset = ref 0L
+let second_replid_offset = ref (-1L)
+let change_repl_id () =
+  master_replid2 := !master_replid;
+  second_replid_offset := Int64.succ !master_repl_offset;
+  let rec fresh () =
+    let id = gen_replid () in
+    if id = !master_replid2 then fresh () else id in
+  master_replid := fresh ()
+let info_replication () =
+  Printf.sprintf
+    "# Replication\r\nrole:master\r\nconnected_slaves:0\r\nmaster_replid:%s\r\nmaster_replid2:%s\r\nmaster_repl_offset:%Ld\r\nsecond_replid_offset:%Ld\r\n"
+    !master_replid !master_replid2 !master_repl_offset
+    !second_replid_offset
 let lfu_enabled () =
   let pol = !maxmemory_policy in
   String.length pol >= 4 && String.sub pol (String.length pol - 4) 4 = "-lfu"
@@ -105,6 +138,24 @@ let lfu_touch k =
           if Random.float 1.0 < p then counter + 1 else counter in
       Hashtbl.replace key_freq k (counter, now)
 let expired k = match Hashtbl.find_opt expiry k with Some t when t <= Unix.gettimeofday() -> Hashtbl.remove tbl k; Hashtbl.remove hashes k; Hashtbl.remove lists k; Hashtbl.remove sets k; Hashtbl.remove zsets k; Hashtbl.remove hlls k; Hashtbl.remove streams k; Hashtbl.remove stream_meta k; clear_groups k; Hashtbl.remove expiry k; clear_hexpiry k; Hashtbl.remove key_freq k; Hashtbl.remove key_access k; !tracking_notify_hook None (Some [k]); true | _ -> false
+(* DEBUG SET-ACTIVE-EXPIRE 0|1 toggles the periodic active-expiry
+   cycle (Redis server.active_expire_enabled); lazy expiry on access
+   is unaffected, as in Redis.  The server loop runs
+   active_expire_cycle at ~10 Hz; it deletes every key whose deadline
+   has passed (and purges expired hash fields) without any client
+   touching them, returning how many keys it removed. *)
+let active_expire_enabled = ref true
+let active_expire_cycle () =
+  if not !active_expire_enabled then 0
+  else begin
+    let keys = Hashtbl.fold (fun k _ acc -> k :: acc) expiry [] in
+    let removed =
+      List.fold_left (fun n k -> if expired k then n + 1 else n) 0 keys in
+    let hkeys =
+      Hashtbl.fold (fun (k, _) _ acc -> k :: acc) hexpiry [] in
+    List.iter purge_hexpiry hkeys;
+    removed
+  end
 let wrong="WRONGTYPE Operation against a key holding the wrong kind of value"
 let exists k = Hashtbl.mem tbl k || Hashtbl.mem hashes k || Hashtbl.mem lists k || Hashtbl.mem sets k || Hashtbl.mem zsets k || Hashtbl.mem hlls k || Hashtbl.mem streams k
 (* Internal encoding / refcount, shared by OBJECT and DEBUG OBJECT.
@@ -999,6 +1050,9 @@ let client_list_hook : (string list -> Resp.value) ref =
   ref (fun _ -> Resp.Bulk (Some ""))
 let client_kill_hook : (int option -> string list -> Resp.value) ref =
   ref (fun _ _ -> Resp.Error "ERR syntax error")
+(* DEBUG CLOSECLIENT [id]: defined with the conn registry below. *)
+let debug_closeclient_hook : (int option -> string list -> Resp.value) ref =
+  ref (fun _ _ -> Resp.Error "ERR No such client")
 (* Writes anywhere (global exec, exec_conn, EXEC) and lazy expiry
    notify through tracking_notify_hook (defined near [expiry] above). *)
 (* Keys a command reads/writes, for tracking.  None = all keys (flush).
@@ -4732,8 +4786,18 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
  | (("ZRANK"|"ZREVRANK") as cmd)::_, _ -> Resp.Error ("ERR wrong number of arguments for '"^String.lowercase_ascii cmd^"' command")
  | "ZCOUNT"::_, _::k::lo::hi::[] -> (match Hashtbl.find_opt zsets k with None->if exists k then Resp.Error wrong else Resp.Int 0L | Some h->let bound s=let excl=String.length s>0&&s.[0]='(' in let s=if excl then String.sub s 1 (String.length s-1) else s in let v=match String.lowercase_ascii s with "-inf"->neg_infinity|"+inf"|"inf"->infinity|_->(try float_of_string s with _->nan) in (v,excl) in let (lo,lo_excl)=bound lo and (hi,hi_excl)=bound hi in if classify_float lo=FP_nan||classify_float hi=FP_nan then Resp.Error "ERR min or max is not a float" else Resp.Int (Int64.of_int (Hashtbl.fold (fun _ sc a->if (if lo_excl then sc>lo else sc>=lo)&&(if hi_excl then sc<hi else sc<=hi) then a+1 else a) h 0)))
  | "ZCOUNT"::_, _ -> Resp.Error "ERR wrong number of arguments for 'zcount' command"
- | "INFO"::_, [_] -> Resp.Bulk (Some "# Server\r\nredis_version:7.0.0-ocaml\r\n")
- | "INFO"::_, [_;_] -> Resp.Bulk (Some "# Server\r\nredis_version:7.0.0-ocaml\r\n")
+ | "INFO"::_, [_] ->
+    Resp.Bulk (Some ("# Server\r\nredis_version:7.0.0-ocaml\r\n\r\n"
+                     ^ info_replication ()))
+ | "INFO"::_, [_;section] ->
+    (match String.lowercase_ascii section with
+     | "server" ->
+       Resp.Bulk (Some "# Server\r\nredis_version:7.0.0-ocaml\r\n")
+     | "replication" -> Resp.Bulk (Some (info_replication ()))
+     | "default" | "all" | "everything" ->
+       Resp.Bulk (Some ("# Server\r\nredis_version:7.0.0-ocaml\r\n\r\n"
+                        ^ info_replication ()))
+     | _ -> Resp.Bulk (Some ""))
  | "INFO"::_, _ -> Resp.Error "ERR wrong number of arguments for 'info' command"
  | "COMMAND"::_, _ -> command_exec args
  | "MOVE"::_, [_;k;n] -> (match int_of_string_opt n with None->Resp.Error "ERR value is not an integer or out of range"|Some i when i<0||i>=16->Resp.Error "ERR DB index is out of range"|Some i when i = !active_db->Resp.Error "ERR source and destination objects are the same"|Some i->if not (exists k) then Resp.Int 0L else if move_key_to_db k i then Resp.Int 1L else Resp.Int 0L)
@@ -4960,6 +5024,7 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
    let params = [ ("dir", !config_dir);
                   ("appendfilename", !config_appendfilename);
                   ("appendonly", !config_appendonly);
+                  ("dbfilename", !config_dbfilename);
                   ("maxmemory-policy", !maxmemory_policy);
                   ("lfu-log-factor", string_of_int !lfu_log_factor);
                   ("lfu-decay-time", string_of_int !lfu_decay_time) ] in
@@ -4981,6 +5046,7 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
        (match String.lowercase_ascii name with
         | "dir" -> config_dir := value; pairs r
         | "appendfilename" -> config_appendfilename := value; pairs r
+        | "dbfilename" -> config_dbfilename := value; pairs r
         | "appendonly" ->
           let v = String.lowercase_ascii value in
           if v = "yes" || v = "no"
@@ -5101,43 +5167,122 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
       done;
       Resp.Simple "OK"
     | _ -> Resp.Error "ERR value is not an integer or out of range")
- | "DEBUG"::"RELOAD"::_, [_;_] ->
-   (* DEBUG RELOAD: save the whole dataset (all 16 DBs) to a temp
-      file, empty every DB, then load it back from disk, as Redis
-      does with its RDB.  The on-disk form here is OCaml Marshal of
-      the DB snapshots, not RDB (honest partial alignment: the
-      save/empty/load round-trip and its observable result match,
-      the file format does not).  A failure before the clear leaves
-      the dataset untouched; a failure while loading restores the
-      in-memory backup and reports the error. *)
+ | "DEBUG"::"RELOAD"::opts, _::_::_ ->
+   (* DEBUG RELOAD [MERGE|NOFLUSH|NOSAVE ...]: as in Redis, save the
+      dataset to dir/dbfilename (unless NOSAVE), empty it (unless
+      NOFLUSH) and load the file back; NOFLUSH without MERGE fails on
+      a duplicate key, MERGE lets file keys overwrite current ones.
+      The on-disk form here is OCaml Marshal of the DB snapshots, not
+      RDB (honest partial alignment: save/empty/load/merge and its
+      observable result match, the file format does not).  Unlike
+      Redis, which flushes before loading and dies on a bad file or
+      duplicate, a failure here leaves the dataset untouched. *)
+   if List.exists (fun o -> not (List.mem o ["MERGE"; "NOFLUSH"; "NOSAVE"])) opts
+   then Resp.Error "ERR DEBUG RELOAD only supports the MERGE, NOFLUSH and NOSAVE options."
+   else
+   let flush = not (List.mem "NOFLUSH" opts) in
+   let save = not (List.mem "NOSAVE" opts) in
+   let merge = List.mem "MERGE" opts in
    let backup_db = !active_db in
    db_snapshots.(backup_db) <- Some (snapshot_current ());
-   let backup = Array.copy db_snapshots in
-   let path = Filename.temp_file "kit-debug-reload" ".dump" in
+   let path =
+     if Filename.is_relative !config_dbfilename
+     then Filename.concat !config_dir !config_dbfilename
+     else !config_dbfilename in
+   let copy_snapshot s = {
+     s_tbl = Hashtbl.copy s.s_tbl; s_hashes = Hashtbl.copy s.s_hashes;
+     s_lists = Hashtbl.copy s.s_lists; s_sets = Hashtbl.copy s.s_sets;
+     s_zsets = Hashtbl.copy s.s_zsets; s_hlls = Hashtbl.copy s.s_hlls;
+     s_streams = Hashtbl.copy s.s_streams;
+     s_stream_meta = Hashtbl.copy s.s_stream_meta;
+     s_expiry = Hashtbl.copy s.s_expiry; s_hexpiry = Hashtbl.copy s.s_hexpiry;
+     s_groups = Hashtbl.copy s.s_groups; s_pel_meta = Hashtbl.copy s.s_pel_meta;
+     s_group_last = Hashtbl.copy s.s_group_last;
+     s_group_entries_read = Hashtbl.copy s.s_group_entries_read;
+     s_consumers = Hashtbl.copy s.s_consumers;
+     s_key_access = Hashtbl.copy s.s_key_access;
+     s_key_freq = Hashtbl.copy s.s_key_freq } in
+   let snapshot_keys s =
+     let acc = Hashtbl.create 64 in
+     let add k _ = Hashtbl.replace acc k () in
+     Hashtbl.iter add s.s_tbl; Hashtbl.iter add s.s_hashes;
+     Hashtbl.iter add s.s_lists; Hashtbl.iter add s.s_sets;
+     Hashtbl.iter add s.s_zsets; Hashtbl.iter add s.s_hlls;
+     Hashtbl.iter add s.s_streams;
+     Hashtbl.fold (fun k () a -> k :: a) acc [] in
+   let merge_into dst src =
+     List.iter (fun k ->
+       snapshot_purge dst k;
+       (match Hashtbl.find_opt src.s_tbl k with
+        | Some v -> Hashtbl.replace dst.s_tbl k v | None -> ());
+       (match Hashtbl.find_opt src.s_hashes k with
+        | Some v -> Hashtbl.replace dst.s_hashes k v | None -> ());
+       (match Hashtbl.find_opt src.s_lists k with
+        | Some v -> Hashtbl.replace dst.s_lists k v | None -> ());
+       (match Hashtbl.find_opt src.s_sets k with
+        | Some v -> Hashtbl.replace dst.s_sets k v | None -> ());
+       (match Hashtbl.find_opt src.s_zsets k with
+        | Some v -> Hashtbl.replace dst.s_zsets k v | None -> ());
+       (match Hashtbl.find_opt src.s_hlls k with
+        | Some v -> Hashtbl.replace dst.s_hlls k v | None -> ());
+       (match Hashtbl.find_opt src.s_streams k with
+        | Some v -> Hashtbl.replace dst.s_streams k v | None -> ());
+       (match Hashtbl.find_opt src.s_stream_meta k with
+        | Some v -> Hashtbl.replace dst.s_stream_meta k v | None -> ());
+       (match Hashtbl.find_opt src.s_expiry k with
+        | Some v -> Hashtbl.replace dst.s_expiry k v | None -> ());
+       Hashtbl.iter (fun (kk, f) v ->
+         if kk = k then Hashtbl.replace dst.s_hexpiry (kk, f) v) src.s_hexpiry;
+       Hashtbl.iter (fun (kk, g) v ->
+         if kk = k then Hashtbl.replace dst.s_groups (kk, g) v) src.s_groups;
+       Hashtbl.iter (fun (kk, g, id) v ->
+         if kk = k then Hashtbl.replace dst.s_pel_meta (kk, g, id) v)
+         src.s_pel_meta;
+       Hashtbl.iter (fun (kk, g) v ->
+         if kk = k then Hashtbl.replace dst.s_group_last (kk, g) v)
+         src.s_group_last;
+       Hashtbl.iter (fun (kk, g) v ->
+         if kk = k then Hashtbl.replace dst.s_group_entries_read (kk, g) v)
+         src.s_group_entries_read;
+       Hashtbl.iter (fun (kk, g, cn) v ->
+         if kk = k then Hashtbl.replace dst.s_consumers (kk, g, cn) v)
+         src.s_consumers;
+       (match Hashtbl.find_opt src.s_key_access k with
+        | Some v -> Hashtbl.replace dst.s_key_access k v | None -> ());
+       (match Hashtbl.find_opt src.s_key_freq k with
+        | Some v -> Hashtbl.replace dst.s_key_freq k v | None -> ()))
+       (snapshot_keys src) in
    (try
-      let oc = open_out_bin path in
-      Fun.protect ~finally:(fun () -> close_out oc)
-        (fun () -> Marshal.to_channel oc db_snapshots []);
-      Array.fill db_snapshots 0 (Array.length db_snapshots) None;
-      clear_current ();
+      if save then begin
+        let oc = open_out_bin path in
+        Fun.protect ~finally:(fun () -> close_out oc)
+          (fun () -> Marshal.to_channel oc db_snapshots [])
+      end;
       let ic = open_in_bin path in
       let loaded : db_snapshot option array =
         Fun.protect ~finally:(fun () -> close_in ic)
           (fun () -> Marshal.from_channel ic) in
-      Array.blit loaded 0 db_snapshots 0 (Array.length db_snapshots);
+      if Array.length loaded <> 16 then failwith "bad snapshot file";
+      let result =
+        if flush then loaded
+        else Array.init 16 (fun i ->
+          let dst = match db_snapshots.(i) with
+            | Some s -> copy_snapshot s | None -> empty_snapshot () in
+          (match loaded.(i) with
+           | None -> ()
+           | Some src ->
+             if not merge
+                && List.exists (snapshot_exists dst) (snapshot_keys src)
+             then failwith "duplicate key (use MERGE to allow overwriting)";
+             merge_into dst src);
+          Some dst) in
+      Array.blit result 0 db_snapshots 0 16;
       active_db := backup_db;
       (match db_snapshots.(backup_db) with
        | Some snap -> restore_snapshot snap
        | None -> clear_current ());
-      (try Sys.remove path with _ -> ());
       Resp.Simple "OK"
     with e ->
-      Array.blit backup 0 db_snapshots 0 (Array.length db_snapshots);
-      active_db := backup_db;
-      (match db_snapshots.(backup_db) with
-       | Some snap -> restore_snapshot snap
-       | None -> clear_current ());
-      (try Sys.remove path with _ -> ());
       Resp.Error ("ERR DEBUG RELOAD failed: " ^ Printexc.to_string e))
  | "DEBUG"::"HTSTATS"::_, [_;_;dbid_s] | "DEBUG"::"HTSTATS"::_, [_;_;dbid_s;("FULL"|"full")] ->
      (* DEBUG HTSTATS <dbid> [full]: stats for a database's main hash
@@ -5238,7 +5383,6 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
        st.Gc.fragments st.Gc.minor_words st.Gc.promoted_words
        st.Gc.major_words st.Gc.minor_collections st.Gc.major_collections
        st.Gc.compactions st.Gc.stack_size))
- | "DEBUG"::"OBJECT-COUNT"::_, [_;_] -> Resp.Int (Int64.of_int (Hashtbl.length tbl + Hashtbl.length hashes + Hashtbl.length lists + Hashtbl.length sets + Hashtbl.length zsets + Hashtbl.length streams))
  | "DEBUG"::"LOADAOF"::_, [_;_] ->
    (* DEBUG LOADAOF: replay the AOF (dir/appendfilename) into the
       dataset, executing each RESP command in order.  A missing
@@ -5343,8 +5487,56 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
     (* DEBUG LOG <message>: write the message to the server log
        (stderr here) and reply OK, as in Redis. *)
     prerr_endline ("DEBUG LOG: " ^ msg); flush stderr; Resp.Simple "OK"
- | "DEBUG"::"RELOAD-AOF"::_, [_;_] -> Resp.Simple "OK"
- | "DEBUG"::"HELP"::_, [_;_] -> Resp.Array (Some (List.map (fun s->Resp.Bulk (Some s)) ["DEBUG <subcommand> [<arg> ...]. Subcommands are:";"ASSERT\n    Crash the server with an assertion failure.";"DIGEST\n    Return the SHA1 digest of the whole dataset.";"DIGEST-VALUE <key>\n    Return the SHA1 digest of the value of a key.";"ERROR <message>\n    Return an error reply with the given message.";"HELP\n    Return this help.";"HTSTATS <dbid> [full]\n    Return hash table statistics for a database.";"HTSTATS-KEY <key> [full]\n    Return hash table statistics for a hash, set or zset key.";"LISTPACK <key>\n    Return the listpack encoding of a hash, list, set or zset key.";"LOADAOF\n    Load the append only file into the dataset.";"LOG <message>\n    Write a message to the server log.";"MALLOC\n    Return memory allocator statistics.";"OBJECT <key>\n    Return object information.";"OBJECT-COUNT\n    Return the total number of objects in the dataset.";"OOM\n    Crash the server simulating an out of memory error.";"PANIC\n    Crash the server simulating a panic.";"POPULATE <count> [<prefix>] [<size>]\n    Create <count> string keys named <prefix>:<i> with random values.";"PROTOCOL <type>\n    Return a sample reply of the given RESP type.";"QUICKLIST <key>\n    Return the elements of a list key.";"RELOAD\n    Save the dataset to disk and reload it.";"SDSLEN <key>\n    Return SDS length information.";"SEGFAULT\n    Crash the server with a segmentation fault.";"SLEEP <seconds>\n    Sleep for the given number of seconds.";"ZIPMAP <key>\n    Return the zipmap encoding of a hash key."]))
+ | "DEBUG"::"RESTART"::_, args ->
+    (* DEBUG RESTART [grace <ms>]: record a restart request for the
+       server loop, which execve()s this executable with the original
+       argv after flushing this reply (Redis restartServer semantics;
+       the new image reloads whatever persistence it is configured
+       with).  Embedded callers that never run the server loop can
+       poll take_restart_request. *)
+    (match args with
+     | [_; _] -> restart_request := Some 0; Resp.Simple "OK"
+     | [_; _; opt; ms] when String.uppercase_ascii opt = "GRACE" ->
+       (match int_of_string_opt ms with
+        | Some n when n >= 0 -> restart_request := Some n; Resp.Simple "OK"
+        | _ -> Resp.Error "ERR value is not an integer or out of range")
+     | _ -> Resp.Error "ERR syntax error")
+ | "DEBUG"::"CHANGE-REPL-ID"::_, [_;_] ->
+    change_repl_id (); Resp.Simple "OK"
+ | "DEBUG"::"CLOSECLIENT"::_, _::_::rest ->
+    !debug_closeclient_hook None rest
+ | "DEBUG"::"SET-ACTIVE-EXPIRE"::_, [_;_;x] -> (match x with "0" -> active_expire_enabled := false; Resp.Simple "OK" | "1" -> active_expire_enabled := true; Resp.Simple "OK" | _ -> Resp.Error "ERR value is not an integer or out of range")
+ | "DEBUG"::"JMAP"::_, ([_;_] | [_;_;_]) as argv ->
+    (* Redis DEBUG JMAP [filename] dumps the jemalloc memory map / heap
+       profile.  This port has no jemalloc: dump the process memory map
+       (/proc/self/maps when readable) plus OCaml GC heap counters to
+       the given file, or <dir>/jmap.txt when no filename is given. *)
+    let path = match argv with
+      | (_, [_;_;f]) -> f
+      | _ -> Filename.concat !config_dir "jmap.txt" in
+    (try
+       let oc = open_out_bin path in
+       (try
+          let st = Gc.stat () in
+          Printf.fprintf oc "jmap pid:%d\n" (Unix.getpid ());
+          Printf.fprintf oc "heap_words:%d\nlive_words:%d\nfree_words:%d\n"
+            st.Gc.heap_words st.Gc.live_words st.Gc.free_words;
+          (try
+             let ic = open_in_bin "/proc/self/maps" in
+             (try
+                let buf = Bytes.create 8192 in
+                let rec copy () =
+                  let n = input ic buf 0 (Bytes.length buf) in
+                  if n > 0 then (output oc buf 0 n; copy ()) in
+                copy ()
+              with e -> close_in_noerr ic; raise e);
+             close_in ic
+           with Sys_error _ -> ());
+          close_out oc; Resp.Simple "OK"
+        with e -> close_out_noerr oc; raise e)
+     with Sys_error msg -> Resp.Error ("ERR " ^ msg))
+ | "DEBUG"::"STRUCTSIZE"::_, [_;_] -> Resp.Int 64L
+ | "DEBUG"::"HELP"::_, [_;_] -> Resp.Array (Some (List.map (fun s->Resp.Bulk (Some s)) ["DEBUG <subcommand> [<arg> ...]. Subcommands are:";"ASSERT\n    Crash the server with an assertion failure.";"CHANGE-REPL-ID\n    Change the replication ID (the old ID becomes master_replid2).";"CLOSECLIENT [id]\n    Close the client connection; with no id, close the current client.";"DIGEST\n    Return the SHA1 digest of the whole dataset.";"DIGEST-VALUE <key>\n    Return the SHA1 digest of the value of a key.";"ERROR <message>\n    Return an error reply with the given message.";"HELP\n    Return this help.";"HTSTATS <dbid> [full]\n    Return hash table statistics for a database.";"HTSTATS-KEY <key> [full]\n    Return hash table statistics for a hash, set or zset key.";"JMAP [filename]\n    Dump the process memory map to a file (default <dir>/jmap.txt).";"LISTPACK <key>\n    Return the listpack encoding of a hash, list, set or zset key.";"LOADAOF\n    Load the append only file into the dataset.";"LOG <message>\n    Write a message to the server log.";"MALLOC\n    Return memory allocator statistics.";"OBJECT <key>\n    Return object information.";"OOM\n    Crash the server simulating an out of memory error.";"PANIC\n    Crash the server simulating a panic.";"POPULATE <count> [<prefix>] [<size>]\n    Create <count> string keys named <prefix>:<i> with random values.";"PROTOCOL <type>\n    Return a sample reply of the given RESP type.";"QUICKLIST <key>\n    Return the elements of a list key.";"RELOAD [MERGE|NOFLUSH|NOSAVE ...]\n    Save the dataset to disk and reload it (NOSAVE loads the existing file, NOFLUSH keeps current keys, MERGE lets file keys overwrite).";"RESTART [grace <ms>]\n    Restart the server by re-executing it with the same arguments, after an optional grace delay in milliseconds.";"SDSLEN <key>\n    Return SDS length information.";"SEGFAULT\n    Crash the server with a segmentation fault.";"SET-ACTIVE-EXPIRE <0|1>\n    Enable or disable the periodic active expiry cycle.";"SLEEP <seconds>\n    Sleep for the given number of seconds.";"ZIPMAP <key>\n    Return the zipmap encoding of a hash key."]))
  | "DEBUG"::_, _ -> Resp.Error "ERR unknown subcommand or wrong number of arguments"
  | "MONITOR"::_, [_] -> Resp.Simple "OK"
  | "MONITOR"::_, _ -> Resp.Error "ERR wrong number of arguments for 'monitor' command"
@@ -6879,6 +7071,29 @@ let client_kill self_id args =
        List.iter close_conn victims;
        Resp.Int (Int64.of_int (List.length victims)))
 let () = client_kill_hook := client_kill
+let debug_closeclient self_id args =
+  (* DEBUG CLOSECLIENT [id]: close the named client connection, or
+     the current one when no id is given (Redis freeClientAsync: the
+     OK reply is flushed first, then the server loop closes the
+     socket because the conn is marked killed).  Unknown id is
+     "ERR No such client"; a non-integer id is the usual integer
+     error.  The embedded global path has no current client, so a
+     bare CLOSECLIENT there has nothing to close. *)
+  let close_by_id id =
+    match Hashtbl.find_opt conns id with
+    | Some c -> close_conn c; Resp.Simple "OK"
+    | None -> Resp.Error "ERR No such client" in
+  match args with
+  | [] ->
+    (match self_id with
+     | Some id -> close_by_id id
+     | None -> Resp.Error "ERR No such client")
+  | [id_s] ->
+    (match int_of_string_opt id_s with
+     | Some id -> close_by_id id
+     | None -> Resp.Error "ERR value is not an integer or out of range")
+  | _ -> Resp.Error "ERR unknown subcommand or wrong number of arguments"
+let () = debug_closeclient_hook := debug_closeclient
 
 
 (* CLIENT TRACKING ON|OFF [REDIRECT id] [PREFIX prefix ...] [BCAST]
@@ -7085,6 +7300,7 @@ let rec exec_conn_inner c args=
       | _ -> Resp.Error "ERR syntax error")
  |"CLIENT"::"LIST"::_ -> (match args with _::_::rest -> client_list rest | _ -> client_list [])
  |"CLIENT"::"KILL"::_ -> (match args with _::_::rest -> client_kill (Some c.pc.pc_id) rest | _ -> Resp.Error "ERR syntax error")
+ |"DEBUG"::"CLOSECLIENT"::_ -> (match args with _::_::rest -> debug_closeclient (Some c.pc.pc_id) rest | _ -> Resp.Error "ERR unknown subcommand or wrong number of arguments")
  |"CLIENT"::"PAUSE"::_ -> (match args with _::_::rest -> client_pause (Some c.pc.pc_id) rest | _ -> Resp.Error "ERR syntax error")
  |"CLIENT"::"UNPAUSE"::_ -> (match args with _::_::rest -> client_unpause rest | _ -> Resp.Error "ERR syntax error")
  |"CLIENT"::"TRACKING"::_ -> (match args with _::_::rest -> client_tracking c rest | _ -> Resp.Error "ERR syntax error")

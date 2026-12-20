@@ -109,10 +109,12 @@ let serve port =
         (fun c -> if c.outbuf <> "" then Some c.fd else None)
         !clients
     in
+    (* Wake at ~10 Hz even when idle so the active-expiry cycle
+       (DEBUG SET-ACTIVE-EXPIRE) runs, as Redis serverCron does. *)
     let timeout =
       if Store.clients_paused_active ()
          && List.exists (fun c -> c.inbuf <> "") !clients
-      then 0.02 else -1.0 in
+      then 0.02 else 0.1 in
     let readable, _writable, _ =
       try Unix.select read_fds write_fds [] timeout
       with Unix.Unix_error (Unix.EINTR, _, _) -> ([], [], [])
@@ -145,9 +147,32 @@ let serve port =
     List.iter
       (fun c -> if c.inbuf <> "" then run_commands c)
       !clients;
+    ignore (Store.active_expire_cycle ());
+    drain_all ();
     (* Flush everyone: a publish may have queued output for clients that
        were not readable/writable at select time. *)
     List.iter flush !clients;
+    (* DEBUG RESTART: replies are flushed above; after the grace
+       delay, re-exec this executable with the original argv, as
+       Redis restartServer does (same PID, fresh image).  Sockets
+       are close-on-exec, so clients see the connection drop and the
+       new image rebinds the port. *)
+    (match Store.take_restart_request () with
+     | Some grace_ms ->
+       if grace_ms > 0 then Unix.sleepf (float_of_int grace_ms /. 1000.);
+       Stdlib.flush stdout; Stdlib.flush stderr;
+       (* Close every socket before exec, as Redis restartServer
+          closes all fds above stderr: OCaml sockets are not
+          close-on-exec, so without this the new image would inherit
+          the listening socket (port still bound) and live client
+          connections. *)
+       List.iter (fun c -> try Unix.close c.fd with _ -> ()) !clients;
+       (try Unix.close sock with _ -> ());
+       (try Unix.execv Sys.executable_name Sys.argv
+        with e ->
+          prerr_endline ("DEBUG RESTART: exec failed: " ^ Printexc.to_string e);
+          exit 1)
+     | None -> ());
     (* CLIENT KILL: close killed connections after flushing replies. *)
     List.iter
       (fun c -> if Store.conn_killed c.conn then close_client c)
