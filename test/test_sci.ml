@@ -565188,6 +565188,149 @@ let test_peephole () =
      report "pin loop weight asm" (code = 0 && out = "ok\n")
        (Printf.sprintf "code=%d out=[%s]" code out)
    with e -> report "pin loop weight asm" false (Printexc.to_string e));
+  (* stale pin arg direct slot read (komodo startup): after an
+     extern call pins are stale and slots authoritative; passing
+     them as register and stack args must read slots straight,
+     values and order exact, twice in a row *)
+  let src6e = prelude ^
+    "@extern sa_modstate_get_u64(key: u64) -> u64\n\
+     @sum8(p: i64, q: i64, r: i64, s: i64, t: i64, u: i64, v: i64, w: i64) -> i64:\nL_E:\n\
+    \    x = add p, q\n    x = add x, r\n    x = add x, s\n\
+    \    y = mul t, 1000\n    z = mul u, 100\n    y = add y, z\n\
+    \    z = mul v, 10\n    y = add y, z\n    y = add y, w\n\
+    \    x = add x, y\n\
+    \    !p\n    !q\n    !r\n    !s\n    !t\n    !u\n    !v\n    !w\n    !y\n    !z\n\
+    \    return x\n\
+     @main() -> i32:\nL_E:\n\
+    \    a = 10 as i64\n    b = 20 as i64\n    c = 30 as i64\n    d = 40 as i64\n\
+    \    i = 0 as i64\n    jmp L_LOOP\n\
+     L_LOOP:\n\
+    \    a = add a, b\n    b = add b, c\n    c = add c, d\n    d = add d, a\n\
+    \    a = add a, c\n    b = add b, d\n    c = add c, a\n    d = add d, b\n\
+    \    i = add i, 1\n    lt = slt i, 10\n    br lt -> L_LOOP, L_MID\n\
+     L_MID:\n\
+    \    s0 = add a, b\n    s0 = add s0, c\n    s0 = add s0, d\n\
+    \    x = call @sa_modstate_get_u64(424248)\n    !x\n\
+    t0 = add i, 1\n    !t0\n\
+    t1 = add i, 2\n    !t1\n\
+    t2 = add i, 3\n    !t2\n\
+    t3 = add i, 4\n    !t3\n\
+    t4 = add i, 5\n    !t4\n\
+    t5 = add i, 6\n    !t5\n\
+    t6 = add i, 7\n    !t6\n\
+    t7 = add i, 8\n    !t7\n\
+    t8 = add i, 9\n    !t8\n\
+    t9 = add i, 10\n    !t9\n\
+    t10 = add i, 11\n    !t10\n\
+    t11 = add i, 12\n    !t11\n\
+    t12 = add i, 13\n    !t12\n\
+    t13 = add i, 14\n    !t13\n\
+    t14 = add i, 15\n    !t14\n\
+    t15 = add i, 16\n    !t15\n\
+    t16 = add i, 17\n    !t16\n\
+    t17 = add i, 18\n    !t17\n\
+    t18 = add i, 19\n    !t18\n\
+    t19 = add i, 20\n    !t19\n\
+    t20 = add i, 21\n    !t20\n\
+    t21 = add i, 22\n    !t21\n\
+    t22 = add i, 23\n    !t22\n\
+    t23 = add i, 24\n    !t23\n\
+    t24 = add i, 25\n    !t24\n\
+    t25 = add i, 26\n    !t25\n\
+    t26 = add i, 27\n    !t26\n\
+    t27 = add i, 28\n    !t27\n\
+    t28 = add i, 29\n    !t28\n\
+    t29 = add i, 30\n    !t29\n\
+    t30 = add i, 31\n    !t30\n\
+    t31 = add i, 32\n    !t31\n\
+    t32 = add i, 33\n    !t32\n\
+    t33 = add i, 34\n    !t33\n\
+    t34 = add i, 35\n    !t34\n\
+    t35 = add i, 36\n    !t35\n\
+    t36 = add i, 37\n    !t36\n\
+    t37 = add i, 38\n    !t37\n\
+    t38 = add i, 39\n    !t38\n\
+    t39 = add i, 40\n    !t39\n\
+    t40 = add i, 41\n    !t40\n\
+    t41 = add i, 42\n    !t41\n\
+    t42 = add i, 43\n    !t42\n\
+    t43 = add i, 44\n    !t43\n\
+    t44 = add i, 45\n    !t44\n\
+    t45 = add i, 46\n    !t45\n\
+    t46 = add i, 47\n    !t46\n\
+    t47 = add i, 48\n    !t47\n\
+    t48 = add i, 49\n    !t48\n\
+    t49 = add i, 50\n    !t49\n\
+    t50 = add i, 51\n    !t50\n\
+    t51 = add i, 52\n    !t51\n\
+    t52 = add i, 53\n    !t52\n\
+    t53 = add i, 54\n    !t53\n\
+    t54 = add i, 55\n    !t54\n\
+    t55 = add i, 56\n    !t55\n\
+    t56 = add i, 57\n    !t56\n\
+    t57 = add i, 58\n    !t57\n\
+    t58 = add i, 59\n    !t58\n\
+    t59 = add i, 60\n    !t59\n\
+    t60 = add i, 61\n    !t60\n\
+    t61 = add i, 62\n    !t61\n\
+    t62 = add i, 63\n    !t62\n\
+    t63 = add i, 64\n    !t63\n\
+    t64 = add i, 65\n    !t64\n\
+    t65 = add i, 66\n    !t65\n\
+    t66 = add i, 67\n    !t66\n\
+    t67 = add i, 68\n    !t67\n\
+    t68 = add i, 69\n    !t68\n\
+    t69 = add i, 70\n    !t69\n\
+    \    r1 = call @sum8(a, b, c, d, a, b, c, d)\n\
+    \    y = call @sa_modstate_get_u64(424249)\n    !y\n\
+    \    r2 = call @sum8(d, c, b, a, d, c, b, a)\n\
+    \    s1 = add a, b\n    s1 = add s1, c\n    s1 = add s1, d\n\
+    \    e1 = mul a, 1000\n    e2 = mul b, 100\n    e1 = add e1, e2\n\
+    \    e2 = mul c, 10\n    e1 = add e1, e2\n    e1 = add e1, d\n    e1 = add e1, s0\n\
+    \    f1 = mul d, 1000\n    f2 = mul c, 100\n    f1 = add f1, f2\n\
+    \    f2 = mul b, 10\n    f1 = add f1, f2\n    f1 = add f1, a\n    f1 = add f1, s0\n\
+    \    ok1 = eq r1, e1\n    ok2 = eq r2, f1\n    ok3 = eq s0, s1\n\
+    \    o1 = and ok1, ok2\n    ok = and o1, ok3\n\
+    \    !a\n    !b\n    !c\n    !d\n    !i\n    !s0\n    !s1\n    !r1\n    !r2\n\
+    \    !e1\n    !e2\n    !f1\n    !f2\n\
+    \    br ok -> L_Y, L_N\n\
+     L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
+     L_N:\n    !ok\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n"
+  in
+  expect_run "stale pin arg interp" src6e 0 "ok\n";
+  (try
+     let m = Compile.load_source ~filename:"<test>" src6e in
+     ignore (Compile.verify m);
+     Unix.putenv "SA_NO_CONSTPROP" "1";
+     Unix.putenv "SA_NO_INLINE" "1";
+     let asm = Emit_asm.emit_asm m in
+     Unix.putenv "SA_NO_CONSTPROP" "0";
+     Unix.putenv "SA_NO_INLINE" "0";
+     let dir =
+       let base = Filename.temp_file "ocaml_sci_stalearg_" "" in
+       (try Sys.remove base with _ -> ());
+       Unix.mkdir base 0o755; base
+     in
+     let spath = Filename.concat dir "stalearg.s" in
+     let opath = Filename.concat dir "stalearg.o" in
+     let bpath = Filename.concat dir "stalearg" in
+     let oc = open_out spath in output_string oc asm; close_out oc;
+     let code = Sys.command
+       (Printf.sprintf "as -o %s %s && ld -o %s %s && %s > %s.out"
+          opath spath bpath opath bpath bpath) in
+     let out =
+       try let ic = open_in (bpath ^ ".out") in
+         let s = really_input_string ic (in_channel_length ic) in
+         close_in ic; s
+       with _ -> ""
+     in
+     report "stale pin arg direct slot"
+       (Util.contains asm "mov rdi, [rbp-"
+        && Util.contains asm "push qword ptr [rbp-")
+       "stale args must read slots straight, no batch reload";
+     report "stale pin arg asm" (code = 0 && out = "ok\n")
+       (Printf.sprintf "code=%d out=[%s]" code out)
+   with e -> report "stale pin arg asm" false (Printexc.to_string e));
   (* wide memcmp/strlen (komodo startup): exact unsigned byte
      diff, n=0, tail overlap, unaligned, strlen alignment *)
   let src7 = prelude ^
@@ -565537,6 +565680,92 @@ let test_call_slim () =
      Unix.putenv "SA_NO_INLINE" "0";
      report "call slim asm" false (Printexc.to_string e))
 
+(* inline expansion (komodo startup): Exported-with-body callees
+   inline like Normal (definition/symbol stay), and a body holding
+   call_indirect splices with the indirect call kept verbatim
+   (apply wrapper).  Kill switches restore the calls. *)
+let test_inline_exported_indirect () =
+  let src = prelude ^
+    "@const VT = vtable { call = @trip }\n\
+     @trip(&self: ptr) -> i64:\n\
+     L_E:\n    v = load self+0 as i64\n    r = mul v, 3\n\
+     \    r = add r, 1\n    !v\n    !self\n    return r\n\
+     @export exadd(a: i64, b: i64) -> i64:\n\
+     L_E:\n    t = add a, b\n    t = add t, 7\n\
+     \    !a\n    !b\n    return t\n\
+     @applyv(fn: ptr, cell: ptr) -> i64:\n\
+     L_E:\n    v = call_indirect fn(&cell)\n\
+     \    !fn\n    !cell\n    return v\n\
+     @main() -> i32:\n\
+     L_E:\n    i = 0 as i64\n    s = 0 as i64\n\
+     \    slot = alloc 16\n    store slot+8, &VT as ptr\n\
+     \    jmp L_LOOP\n\
+     L_LOOP:\n    r = call @exadd(i, 10)\n    s = add s, r\n    !r\n\
+     \    store slot+0, i as i64\n\
+     \    fnp = load slot+8 as ptr\n    fn = load fnp+0 as ptr\n\
+     \    cellp = ptr_add slot, 0\n\
+     \    v = call @applyv(fn, cellp)\n    s = add s, v\n    !v\n\
+     \    !fn\n    !fnp\n    !cellp\n\
+     \    i = add i, 1\n    lt = slt i, 1000\n\
+     \    br lt -> L_LOOP, L_DONE\n\
+     L_DONE:\n    !lt\n    ok = sgt s, 0\n\
+     \    !i\n    !s\n    !slot\n\
+     \    br ok -> L_Y, L_N\n\
+     L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
+     L_N:\n    !ok\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n"
+  in
+  expect_run "inline exported/indirect interp" src 0 "ok\n";
+  (try
+     let m = Compile.load_source ~filename:"<test>" src in
+     ignore (Compile.verify m);
+     let plan = Inline_asm.prepare m in
+     report "inline exported/indirect whitelist"
+       (Inline_asm.is_inlineable plan "exadd"
+        && Inline_asm.is_inlineable plan "applyv")
+       "exadd/applyv not inlineable";
+     Unix.putenv "SA_NO_CONSTPROP" "1";
+     let asm = Emit_asm.emit_asm m in
+     report "inline exported/indirect asm text"
+       (not (Util.contains asm "call sa_f_exadd")
+        && not (Util.contains asm "call sa_f_applyv")
+        && Util.contains asm "sa_f_exadd:")
+       "calls remain or exported definition gone";
+     Unix.putenv "SA_INLINE_EXPORTED" "0";
+     Unix.putenv "SA_INLINE_INDIRECT" "0";
+     let asm_off = Emit_asm.emit_asm m in
+     Unix.putenv "SA_INLINE_EXPORTED" "1";
+     Unix.putenv "SA_INLINE_INDIRECT" "1";
+     Unix.putenv "SA_NO_CONSTPROP" "0";
+     report "inline exported/indirect switches"
+       (Util.contains asm_off "call sa_f_exadd"
+        && Util.contains asm_off "call sa_f_applyv")
+       "kill switches did not restore calls";
+     let dir =
+       let base = Filename.temp_file "ocaml_sci_inlei_" "" in
+       (try Sys.remove base with _ -> ());
+       Unix.mkdir base 0o755; base
+     in
+     let spath = Filename.concat dir "inlei.s" in
+     let opath = Filename.concat dir "inlei.o" in
+     let bpath = Filename.concat dir "inlei" in
+     let oc = open_out spath in output_string oc asm; close_out oc;
+     let code = Sys.command
+       (Printf.sprintf "as -o %s %s && ld -o %s %s && timeout 20 %s > %s.out"
+          opath spath bpath opath bpath bpath) in
+     let out =
+       try let ic = open_in (bpath ^ ".out") in
+         let s = really_input_string ic (in_channel_length ic) in
+         close_in ic; s
+       with _ -> ""
+     in
+     report "inline exported/indirect asm" (code = 0 && out = "ok\n")
+       (Printf.sprintf "code=%d out=[%s]" code out)
+   with e ->
+     Unix.putenv "SA_INLINE_EXPORTED" "1";
+     Unix.putenv "SA_INLINE_INDIRECT" "1";
+     Unix.putenv "SA_NO_CONSTPROP" "0";
+     report "inline exported/indirect asm" false (Printexc.to_string e))
+
 let test_inline_asm () =
   let src = prelude ^
     "@addmul(a: i64, b: i64) -> i64:\n\
@@ -565854,7 +566083,7 @@ let test_inline_pure_rename () =
      Unix.putenv "SA_PROFILE" "";
      report "inline reject counter"
        (Util.contains line "expanded=2"
-        && Util.contains line "sig_kind=2")
+        && Util.contains line "sig_kind_external=2")
        ("profile line: " ^ line);
      let asm = Emit_asm.emit_asm m in
      report "inline pure-rename asm text"
@@ -568044,6 +568273,7 @@ let () =
   test_inline_fallible ();
   test_inline_try_nonfallible ();
   test_call_slim ();
+  test_inline_exported_indirect ();
   test_constprop_asm ();
   test_unix_proc ();
   test_bidi ();
