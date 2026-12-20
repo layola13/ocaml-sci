@@ -3691,6 +3691,73 @@ query_only、prepare/bind/step 与
 DETACH 后 step、错误形、四表界与文件
 持久化重开。
 
+单元116 跨 schema UPDATE/DELETE 子查询源
+（interp+ASM 同语义，口径先经 python3
+sqlite3 3.45.1 实测）：UPDATE/DELETE 的目标
+schema 路由加子查询源合并视图，复用单元115
+借表路径。目标限定（aux.t/main.t）落该
+schema；未限定目标按搜索序 main、附加库
+attach 序解析（只在附加库的表可作目标，
+单元114「未限定写不做搜索序」偏离就此
+只剩 DDL），DELETE 的 FROM 可省。SET/
+WHERE/RETURNING 里的 IN/EXISTS/标量子查询
+源（单表子集沿单元70/81/83，相关引用
+外层 t.col 沿单元94）限定/未限定同按搜索
+序解析，视图源、catalog 源、三段式
+schema.table.column、两外 schema 源、源表
+与目标同名（aux.t 源对 main.t 目标）均
+可用；执行在目标 schema 内进行，外源表
+以合成名 __x115_N 借入目标空表槽（源
+出现处改写同单元115，另：RETURNING/
+UPSERT 界后与目标不同名的借入表限定亦
+改写，单元115 该偏离就此收窄到与目标
+同名的限定；UPDATE/DELETE 的 RETURNING
+界不要求此前出现 FROM），
+故目标的约束/索引/触发器/FK/CHECK 全按
+既有语义强制（触发器在目标 schema 触发、
+FK 校验目标父表、唯一/CHECK 失败整句
+原子），借入表不落盘、语句后清除。事务/
+savepoint 回滚含跨 UPDATE/DELETE（扇出
+全库同单元113），只读目标（URI mode=ro）
+与 query_only 下跨写回 8、只读源可读，
+prepare 校验目标与源、bind 参数按书写序、
+RETURNING 多行 step 逐行出行（ASM 缓存
+step 同走路由，限定目标/跨源亦然；此前
+限定形第二步回 1）、prepare 后 DETACH
+引用 schema 时 step 回 1，
+文件附加库跨写落盘重开可读且借入表不
+入 catalog。错误形同实测回 1：未知目标/
+源 schema、未知目标/源表、temp. 限定、
+目标为视图；引号 schema 限定仍只认普通
+标识符（沿单元113偏离）。诚实有界：目标
+表数加借入外源表数至多 4（ASM 目标槽
+四表界，interp 镜像，超界回 1，明记
+偏离）；源引用中同名表来自两个 schema
+回 1（沿单元114）；借入写中引用目标
+schema 的 catalog 回 1（沿单元115）；
+RETURNING 界后与目标同名的子查询限定
+不改写、相关引用裸目标限定而借入源与
+目标同名时可能回 1（明记偏离，三段式
+main.t.id 形可用）；UPDATE 的 OR 冲突形/
+别名/FROM 子句/ORDER BY/LIMIT、DELETE
+别名沿既有子集回 1（SQLite 可用，明记
+偏离）；SET/WHERE 里裸目标限定 t.id、
+RETURNING 标量子查询的限定项沿既有子集
+回 1（RETURNING 的 t.id 形可用）；CASE 里
+EXISTS 沿单元81子集回 1；
+源中名为 returning/conflict 的列/别名按
+前置 token/字符区分界，极端形可能回 1。
+attach114 语料一处旧预期随新语义更新
+（跨 schema UPDATE 成功、aux.u 的 z 变
+'x'）；新增 attach116 双侧同语料 316 项
+检查覆盖目标限定/未限定搜索序、IN/
+EXISTS/标量/相关子查询、两外 schema、
+同名源、视图/catalog 源、RETURNING 跨源
+与界后限定、触发器/FK/CHECK/唯一/索引、
+事务/savepoint 回滚、只读与 query_only、
+prepare/bind/step 与 DETACH 后 step、
+错误形、四表界与文件持久化重开。
+
 ## 已知偏差（与 sci 的语义近似点）
 
 - 所有权结算：sci 的 effects/ownership-ledger 证据系统（store 转交、

@@ -51958,7 +51958,7 @@ let emit_builtins m buf =
     "# out to the attached dbs after main succeeds).";
     "# Nested runs (trigger body/WHEN, body";
     "# validation, view refresh/capture) and a";
-    "# cached RETURNING step bypass routing.";
+    "# cached RETURNING step routes like the first.";
     "# rdi ptr, rsi len, rdx asciz list (empty-string";
     "# terminated) -> eax 1 when in list";
     ".Lsq_attach_kw_in:";
@@ -52098,13 +52098,12 @@ let emit_builtins m buf =
     "    jne .Lsq_run_trig";
     "    cmp rdx, 511";
     "    ja .Lsq_run_trig";
-    "    cmp r8, 3";
-    "    jne .Lsq_route_frame";
-    "    lea rax, [rip + sa_sqlite_scratch+6291456]";
-    "    cmp qword ptr [rax+24], 0";
-    "    je .Lsq_route_frame";
-    "    cmp qword ptr [rax], 0";
-    "    jne .Lsq_run_trig";
+    "# unit 116: a cached RETURNING step routes";
+    "# like the first step (qualifiers blanked,";
+    "# foreign sources borrowed); the inner run";
+    "# emits the cached row at trailing without";
+    "# re-executing, so a qualified target or";
+    "# cross-schema source steps past row one";
     ".Lsq_route_frame:";
     "    push rbx";
     "    push r12";
@@ -52154,6 +52153,8 @@ let emit_builtins m buf =
     "    mov qword ptr [rsp+376], 0";
     "    mov qword ptr [rsp+384], 0";
     "    mov qword ptr [rsp+392], 0";
+    "# unit 116: parenthesis depth at the scanner";
+    "    mov qword ptr [rsp+424], 0";
     "    lea rax, [rip + sa_sqlite_write_occ_count]";
     "    mov qword ptr [rax], 0";
     "    lea rax, [rip + sa_sqlite_write_occ_over]";
@@ -52208,6 +52209,17 @@ let emit_builtins m buf =
     "    call .Lsq_is_ident_start";
     "    test eax, eax";
     "    jnz .Lsq_route_ident";
+    "    cmp dl, 40";
+    "    je .Lsq_route_depth_inc";
+    "    cmp dl, 41";
+    "    jne .Lsq_route_nonident";
+    "    cmp qword ptr [rsp+424], 0";
+    "    je .Lsq_route_nonident";
+    "    dec qword ptr [rsp+424]";
+    "    jmp .Lsq_route_nonident";
+    ".Lsq_route_depth_inc:";
+    "    inc qword ptr [rsp+424]";
+    ".Lsq_route_nonident:";
     "    inc r12";
     "    mov qword ptr [rsp+96], 0";
     "    jmp .Lsq_route_scan";
@@ -52326,15 +52338,21 @@ let emit_builtins m buf =
     "# confirmed CTAS at AS SELECT, RETURNING /";
     "# UPSERT boundary for qualifier rewriting";
     "    cmp qword ptr [rsp+320], 1";
+    "    je .Lsq_route_ws_boundary";
+    "    cmp qword ptr [rsp+320], 3";
     "    jne .Lsq_route_ws_state";
+    ".Lsq_route_ws_boundary:";
     "    lea rdi, [rip + .Lsq_kw_from]";
     "    call .Lsq_route_cur_kw";
     "    test eax, eax";
     "    jz .Lsq_route_ws_ret_check";
     "    mov qword ptr [rsp+368], 1";
     ".Lsq_route_ws_ret_check:";
+    "    cmp qword ptr [rsp+320], 3";
+    "    je .Lsq_route_ws_ret_bound";
     "    cmp qword ptr [rsp+368], 0";
     "    je .Lsq_route_ws_conf_check";
+    ".Lsq_route_ws_ret_bound:";
     "    cmp qword ptr [rsp+360], 0";
     "    jge .Lsq_route_ws_conf_check";
     "    lea rdi, [rip + .Lsq_kw_returning]";
@@ -52384,6 +52402,8 @@ let emit_builtins m buf =
     "    cmp dl, 37";
     "    je .Lsq_route_ws_conf_check";
     "    cmp dl, 124";
+    "    je .Lsq_route_ws_conf_check";
+    "    cmp dl, 46";
     "    je .Lsq_route_ws_conf_check";
     "    jmp .Lsq_route_ws_ret_set";
     ".Lsq_route_ws_ret_back_dec:";
@@ -52471,6 +52491,8 @@ let emit_builtins m buf =
     "    je .Lsq_route_ws_s16";
     "    cmp rax, 17";
     "    je .Lsq_route_ws_s17";
+    "    cmp rax, 20";
+    "    je .Lsq_route_ws_s20";
     "    jmp .Lsq_route_ws_done";
     ".Lsq_route_ws_s0:";
     "    lea rdi, [rip + .Lsq_kw_insert]";
@@ -52481,6 +52503,14 @@ let emit_builtins m buf =
     "    call .Lsq_route_cur_kw";
     "    test eax, eax";
     "    jnz .Lsq_route_ws_insert";
+    "    lea rdi, [rip + .Lsq_kw_update]";
+    "    call .Lsq_route_cur_kw";
+    "    test eax, eax";
+    "    jnz .Lsq_route_ws_update";
+    "    lea rdi, [rip + .Lsq_kw_delete]";
+    "    call .Lsq_route_cur_kw";
+    "    test eax, eax";
+    "    jnz .Lsq_route_ws_delete";
     "    lea rdi, [rip + .Lsq_kw_create]";
     "    call .Lsq_route_cur_kw";
     "    test eax, eax";
@@ -52490,6 +52520,24 @@ let emit_builtins m buf =
     ".Lsq_route_ws_insert:";
     "    mov qword ptr [rsp+320], 1";
     "    mov qword ptr [rsp+328], 1";
+    "    jmp .Lsq_route_ws_done";
+    "# unit 116: UPDATE target is the next ident";
+    "# (state 3, shared with INSERT); DELETE may";
+    "# carry FROM first (state 20)";
+    ".Lsq_route_ws_update:";
+    "    mov qword ptr [rsp+320], 3";
+    "    mov qword ptr [rsp+328], 3";
+    "    jmp .Lsq_route_ws_done";
+    ".Lsq_route_ws_delete:";
+    "    mov qword ptr [rsp+320], 3";
+    "    mov qword ptr [rsp+328], 20";
+    "    jmp .Lsq_route_ws_done";
+    ".Lsq_route_ws_s20:";
+    "    lea rdi, [rip + .Lsq_kw_from]";
+    "    call .Lsq_route_cur_kw";
+    "    test eax, eax";
+    "    jz .Lsq_route_ws_target_ins";
+    "    mov qword ptr [rsp+328], 3";
     "    jmp .Lsq_route_ws_done";
     ".Lsq_route_ws_dead:";
     "    mov qword ptr [rsp+328], 99";
@@ -52762,6 +52810,11 @@ let emit_builtins m buf =
     "# unit 114: unqualified SELECT table name";
     "# after FROM / JOIN resolves by search order";
     ".Lsq_route_unqual_check:";
+    "# unit 116: a DELETE target stands after FROM";
+    "# but is the target, not a source reference";
+    "    mov rax, [rsp+192]";
+    "    cmp rax, [rsp+336]";
+    "    je .Lsq_route_qual_occ_check";
     "    cmp qword ptr [rsp+256], 0";
     "    jne .Lsq_route_unqual_prev";
     "    cmp qword ptr [rsp+320], 0";
@@ -52805,6 +52858,7 @@ let emit_builtins m buf =
     "    sub rdi, rcx";
     "    mov rsi, [rsp+232]";
     "    xor ecx, ecx";
+    "    xor r8d, r8d";
     "    call .Lsq_write_add_occ";
     ".Lsq_route_qual_occ_check:";
     "# unit 115: record a table.column / table.*";
@@ -52910,6 +52964,7 @@ let emit_builtins m buf =
     "    mov rsi, [rsp+232]";
     "    mov rdx, -1";
     "    lea rcx, [rsp+304]";
+    "    mov r8, [rsp+424]";
     "    call .Lsq_write_add_occ";
     ".Lsq_route_qual_check:";
     "    mov rdi, r12";
@@ -53047,6 +53102,7 @@ let emit_builtins m buf =
     "    sub rdi, rcx";
     "    mov rsi, [rsp+120]";
     "    xor ecx, ecx";
+    "    xor r8d, r8d";
     "    call .Lsq_write_add_occ";
     "    jmp .Lsq_route_qual_blank";
     ".Lsq_route_qual_set_go:";
@@ -53365,6 +53421,8 @@ let emit_builtins m buf =
     "    mov rsi, [rsp+16]";
     "    mov rdx, [rsp+360]";
     "    mov rcx, [rsp+264]";
+    "    lea r8, [rsp+400]";
+    "    mov r9, [rsp+320]";
     "    call .Lsq_write_rewrite";
     "    mov [rsp+16], rax";
     "    mov rdi, [rsp+56]";
@@ -60884,8 +60942,9 @@ let emit_builtins m buf =
     "    pop r12";
     "    pop rbx";
     "    ret";
-    "# unit 115 cross-schema write helpers.  A write";
-    "# (INSERT / REPLACE / CTAS) whose source tables";
+    "# unit 115/116 cross-schema write helpers.  A";
+    "# write (INSERT / REPLACE / CTAS / UPDATE /";
+    "# DELETE) whose source tables";
     "# span schemas runs in the target schema with";
     "# copies of the foreign source tables borrowed";
     "# into free table slots of the target under";
@@ -60900,7 +60959,8 @@ let emit_builtins m buf =
     "# only then (its path length is suppressed";
     "# during the run), so no borrowed table ever";
     "# persists.  rdi offset, rsi len, rdx ref idx";
-    "# or -1, rcx qualifier name16 or 0";
+    "# or -1, rcx qualifier name16 or 0, r8";
+    "# parenthesis depth (unit 116)";
     ".Lsq_write_add_occ:";
     "    push rbx";
     "    push r12";
@@ -60916,6 +60976,7 @@ let emit_builtins m buf =
     "    mov [rax], rdi";
     "    mov [rax+8], rsi";
     "    mov [rax+16], rdx";
+    "    mov [rax+40], r8";
     "    lea rdi, [rax+24]";
     "    mov esi, 16";
     "    push rcx";
@@ -61400,20 +61461,25 @@ let emit_builtins m buf =
     "    pop rbx";
     "    ret";
     "# rdi buf, rsi len, rdx boundary offset or -1,";
-    "# rcx ref count -> rax new len; rewrites the";
-    "# borrowed occurrences (descending offset) to";
-    "# their synthetic names";
+    "# rcx ref count, r8 target name16 -> rax new";
+    "# len; rewrites the borrowed occurrences";
+    "# (descending offset) to their synthetic";
+    "# names; a qualifier at/after the boundary";
+    "# rewrites only when it is not the target's";
+    "# own name (unit 116)";
     ".Lsq_write_rewrite:";
     "    push rbx";
     "    push r12";
     "    push r13";
     "    push r14";
     "    push r15";
-    "    sub rsp, 64";
+    "    sub rsp, 80";
     "    mov rbx, rdi";
     "    mov [rsp], rsi";
     "    mov [rsp+8], rdx";
     "    mov [rsp+16], rcx";
+    "    mov [rsp+64], r8";
+    "    mov [rsp+72], r9";
     "    mov qword ptr [rsp+24], 1000000";
     ".Lsq_wrw_loop:";
     "    mov qword ptr [rsp+32], -1";
@@ -61455,12 +61521,31 @@ let emit_builtins m buf =
     "    mov [rsp+56], rax";
     "    jmp .Lsq_wrw_have";
     ".Lsq_wrw_qual:";
+    "# unit 116: a depth-0 qualifier naming the";
+    "# UPDATE / DELETE target is the target";
+    "    cmp qword ptr [rsp+72], 3";
+    "    jne .Lsq_wrw_qual_boundary";
+    "    mov rax, [rsp+48]";
+    "    cmp qword ptr [rax+40], 0";
+    "    jne .Lsq_wrw_qual_boundary";
+    "    lea rdi, [rax+24]";
+    "    mov rsi, [rsp+64]";
+    "    call .Lsq_cmp16";
+    "    test eax, eax";
+    "    jnz .Lsq_wrw_loop";
+    ".Lsq_wrw_qual_boundary:";
     "    cmp qword ptr [rsp+8], 0";
     "    jl .Lsq_wrw_qual_go";
     "    mov rax, [rsp+48]";
     "    mov rax, [rax]";
     "    cmp rax, [rsp+8]";
-    "    jae .Lsq_wrw_loop";
+    "    jb .Lsq_wrw_qual_go";
+    "    mov rax, [rsp+48]";
+    "    lea rdi, [rax+24]";
+    "    mov rsi, [rsp+64]";
+    "    call .Lsq_cmp16";
+    "    test eax, eax";
+    "    jnz .Lsq_wrw_loop";
     ".Lsq_wrw_qual_go:";
     "    mov qword ptr [rsp+56], -1";
     "    xor r13d, r13d";
@@ -61542,7 +61627,7 @@ let emit_builtins m buf =
     "    jmp .Lsq_wrw_loop";
     ".Lsq_wrw_done:";
     "    mov rax, [rsp]";
-    "    add rsp, 64";
+    "    add rsp, 80";
     "    pop r15";
     "    pop r14";
     "    pop r13";
@@ -61792,6 +61877,9 @@ let emit_builtins m buf =
     "    .asciz \"WHEN\"";
     "    .asciz \"THEN\"";
     "    .asciz \"ELSE\"";
+    "    .asciz \"SET\"";
+    "    .asciz \"UPDATE\"";
+    "    .asciz \"DELETE\"";
     "    .asciz \"\"";
     ".Lsq_attach_conn_pragma:";
     "    .asciz \"DATABASE_LIST\"";
@@ -183809,9 +183897,9 @@ let emit_asm m =
   (* unit 114 cross-schema SELECT refs: 32 entries
      x 32 (schema slot idx, table name16) *)
   e "sa_sqlite_cross_refs: .skip 1024";
-  (* unit 115 cross-schema write borrowing:
+  (* unit 115/116 cross-schema write borrowing:
      occurrences 64 x 48 (offset, len, ref index
-     or -1, qualifier name16), borrowed table
+     or -1, qualifier name16, depth), borrowed
      slot indexes, synthetic names and lengths *)
   e "sa_sqlite_write_occs: .skip 3072";
   e "sa_sqlite_write_occ_count: .skip 8";

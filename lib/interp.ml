@@ -1611,7 +1611,8 @@ type sq_route_target =
   | Sq_route_main
   | Sq_route_schema of string
   | Sq_route_cross of (string option * string) list
-  (* unit 115: an INSERT / REPLACE / CTAS whose
+  (* unit 115/116: an INSERT / REPLACE / CTAS /
+     UPDATE / DELETE whose
      source references span schemas: the target
      schema (None = main) and the borrowed foreign
      source tables as (schema, table, synthetic
@@ -14682,8 +14683,10 @@ let sq_execute_top db binds stmt =
 
 (* unit 113 schema routing, unit 114 cross-schema
    SELECT, unit 115 cross-schema INSERT..SELECT /
-   CTAS write surface.  A statement other than a
-   SELECT or a write below runs whole against one
+   CTAS write surface, unit 116 cross-schema
+   UPDATE / DELETE subquery sources.  A
+   statement other than a SELECT or a write
+   below runs whole against one
    schema: main, or one attached db named by a
    schema qualifier in a table position (after
    FROM / JOIN / INTO / TABLE / VIEW / TRIGGER /
@@ -14699,10 +14702,13 @@ let sq_execute_top db binds stmt =
    subquery, as SQLite), or whole on the one
    schema they all name.  An INSERT / REPLACE
    (any source form, so RETURNING / UPSERT
-   subqueries ride too) or a CREATE TABLE AS
-   SELECT collects its target schema plus the
-   same source references: unqualified source
-   names and an unqualified INSERT target resolve
+   subqueries ride too), a CREATE TABLE AS
+   SELECT, or (unit 116) an UPDATE / DELETE
+   (its SET / WHERE / RETURNING subquery sources
+   ride the same scan) collects its target
+   schema plus the same source references:
+   unqualified source names and an unqualified
+   INSERT / UPDATE / DELETE target resolve
    by SQLite's search order main, then attached
    in attach order (no temp objects exist, so
    temp never wins; an unqualified CTAS target
@@ -14728,7 +14734,7 @@ let sq_execute_top db binds stmt =
    target.  Honest bounds, all error 1 and
    documented in MIGRATION: a cross-schema
    qualifier in a non-SELECT, non-write statement
-   (view / trigger / FK / UPDATE / DELETE),
+   (view / trigger / FK / DDL),
    more than four distinct referenced tables in
    a cross-schema SELECT (the ASM merged slot
    holds four), a cross-schema write whose
@@ -14861,7 +14867,8 @@ let sq_route db sql =
       (* unit 115 write-mode detection from the
          token stream: kind 1 INSERT / REPLACE,
          kind 2 CREATE TABLE .. AS SELECT (the
-         column-list form included); the target
+         column-list form included), unit 116
+         kind 3 UPDATE / DELETE; the target
          token is the schema ident when qualified,
          else the table ident *)
       let ident_list =
@@ -14999,6 +15006,30 @@ let sq_route db sql =
                   write_target_name := w
                 end
             | [] -> ())
+       | (_, _, _, "UPDATE") :: rest ->
+           (* unit 116: UPDATE [schema.]table SET ..;
+              an OR conflict algorithm or alias is
+              outside the parser subset and errors
+              there, routing notwithstanding *)
+           (match rest with
+            | (k, _, _, w) :: _ ->
+                write_kind := 3;
+                write_target_k := k;
+                write_target_name := w
+            | [] -> ())
+       | (_, _, _, "DELETE") :: rest ->
+           (* unit 116: DELETE [FROM] [schema.]table *)
+           let rest =
+             match rest with
+             | (_, _, _, "FROM") :: tl -> tl
+             | _ -> rest
+           in
+           (match rest with
+            | (k, _, _, w) :: _ ->
+                write_kind := 3;
+                write_target_k := k;
+                write_target_name := w
+            | [] -> ())
        | _ -> ());
       let write_mode = !write_kind <> 0 in
       let has_table src name =
@@ -15073,10 +15104,18 @@ let sq_route db sql =
                tables, after it the target (a column
                or alias named returning / conflict in
                the source is told apart by the
-               preceding token / character) *)
-            if !write_kind = 1 then begin
+               preceding token / character).  Unit
+               116: UPDATE / DELETE share it, their
+               RETURNING needing no preceding FROM
+               (the subquery source may sit in the
+               RETURNING itself); a SET / UPDATE /
+               DELETE preceding token or a dot before
+               it names a column / table instead *)
+            if !write_kind = 1 || !write_kind = 3 then begin
               if w = "FROM" then write_seen_from := true;
-              if w = "RETURNING" && !write_seen_from
+              if w = "RETURNING"
+                 && (!write_seen_from
+                     || !write_kind = 3)
                  && !write_boundary = None
                  && not
                       (match prev with
@@ -15088,13 +15127,16 @@ let sq_route db sql =
                            | "AS" | "IN" | "IS" | "NOT"
                            | "BETWEEN" | "LIKE" | "GLOB"
                            | "UNION" | "ALL" | "CASE"
-                           | "WHEN" | "THEN" | "ELSE") ->
+                           | "WHEN" | "THEN" | "ELSE"
+                           | "SET" | "UPDATE"
+                           | "DELETE") ->
                            true
                        | _ -> false)
                  && (match char_before start with
                      | Some (',' | '(' | '=' | '<' | '>'
                             | '!' | '+' | '-' | '*'
-                            | '/' | '%' | '|') -> false
+                            | '/' | '%' | '|' | '.') ->
+                         false
                      | _ -> true)
               then write_boundary := Some start;
               if w = "CONFLICT" && prev = Some "ON"
@@ -15118,8 +15160,11 @@ let sq_route db sql =
             (* unit 114: an unqualified SELECT table
                name (FROM / JOIN, not schema.table)
                resolves by search order; unit 115:
-               a write source name likewise *)
+               a write source name likewise; unit
+               116: a DELETE target stands after
+               FROM but is the target, not a source *)
             if (select_mode || write_mode)
+               && k <> !write_target_k
                && (prev = Some "FROM" || prev = Some "JOIN")
                && (match ident_at (k + 1) with
                    | Some (_, _, ".") -> false
@@ -15470,7 +15515,13 @@ let sq_route db sql =
               (* rewrite the borrowed occurrences:
                  table names by reference index,
                  qualifiers by table name before the
-                 RETURNING / UPSERT boundary *)
+                 RETURNING / UPSERT boundary, and
+                 after it too when the qualifier is
+                 not the target table's own name
+                 (unit 116: a RETURNING subquery's
+                 foreign table qualifier; a same-name
+                 qualifier after the boundary stays
+                 the target's) *)
               let synthetic_of_ref refidx =
                 let (schema, table) =
                   List.nth !refs refidx in
@@ -15480,6 +15531,46 @@ let sq_route db sql =
                         && sq_upper t = sq_upper table
                      then Some syn else None)
                   borrowed
+              in
+              (* unit 116: parenthesis depth at an
+                 occurrence, strings and quoted
+                 identifiers skipped; a depth-0
+                 qualifier naming the UPDATE /
+                 DELETE target is the target itself,
+                 even when a borrowed source table
+                 shares its name *)
+              let depth_of pos =
+                let rec go i depth =
+                  if i >= pos then depth
+                  else
+                    match sql.[i] with
+                    | '\'' ->
+                        let rec str j =
+                          if j >= pos then j
+                          else if sql.[j] = '\'' then
+                            if j + 1 < pos
+                               && sql.[j + 1] = '\''
+                            then str (j + 2)
+                            else j + 1
+                          else str (j + 1)
+                        in
+                        go (str (i + 1)) depth
+                    | ('"' | '`' | '[') as c ->
+                        let close =
+                          if c = '[' then ']' else c in
+                        let rec quo j =
+                          if j >= pos then j
+                          else if sql.[j] = close
+                          then j + 1
+                          else quo (j + 1)
+                        in
+                        go (quo (i + 1)) depth
+                    | '(' -> go (i + 1) (depth + 1)
+                    | ')' ->
+                        go (i + 1) (max 0 (depth - 1))
+                    | _ -> go (i + 1) depth
+                in
+                go 0 0
               in
               let replacements =
                 List.filter_map
@@ -15493,7 +15584,17 @@ let sq_route db sql =
                        | Some q
                          when (match !write_boundary with
                                | None -> true
-                               | Some b -> start < b) ->
+                               | Some b ->
+                                   start < b
+                                   || sq_upper q
+                                      <> sq_upper
+                                           !write_target_name)
+                              && not
+                                   (!write_kind = 3
+                                    && sq_upper q
+                                       = sq_upper
+                                           !write_target_name
+                                    && depth_of start = 0) ->
                            List.find_map
                              (fun (_, t, syn) ->
                                 if sq_upper t = sq_upper q
