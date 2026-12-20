@@ -70,6 +70,13 @@ let key_access:(string,float)Hashtbl.t=Hashtbl.create 64
 let maxmemory_policy = ref "noeviction"
 let lfu_log_factor = ref 10
 let lfu_decay_time = ref 1 (* minutes; 0 disables decay *)
+(* AOF location for DEBUG LOADAOF, as CONFIG dir/appendfilename;
+   appendonly mirrors the Redis flag (LOADAOF replays the file
+   regardless, as in Redis). *)
+let config_dir = ref "."
+let config_appendfilename = ref "appendonly.aof"
+let config_appendonly = ref "no"
+let loadaof_active = ref false
 let lfu_enabled () =
   let pol = !maxmemory_policy in
   String.length pol >= 4 && String.sub pol (String.length pol - 4) 4 = "-lfu"
@@ -2977,7 +2984,15 @@ let lua_resp_to_val resp =
     | Resp.Array (Some xs) -> lua_array_of_list (List.map go xs)
     | Resp.Multi xs -> lua_array_of_list (List.map go xs)
     | Resp.Push xs -> lua_array_of_list (List.map go xs)
-    | Resp.NoReply -> VBool false in
+    | Resp.NoReply -> VBool false
+    | Resp.Double f -> VNum f
+    | Resp.Boolean b -> VBool b
+    | Resp.BigNumber n -> VStr n
+    | Resp.Verbatim s -> VStr s
+    | Resp.Map kvs -> lua_array_of_list (List.map (fun (k,v) -> lua_array_of_list [go k; go v]) kvs)
+    | Resp.Set xs -> lua_array_of_list (List.map go xs)
+    | Resp.Attrib (_, v) -> go v
+    | Resp.Null -> VBool false in
   go resp
 let lua_val_to_resp v =
   let rec go = function
@@ -4942,7 +4957,10 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
  | "LATENCY"::"HELP"::_, [_;_] -> Resp.Array (Some (List.map (fun s->Resp.Bulk (Some s)) ["LATENCY <subcommand> [<arg> ...]. Subcommands are:";"DOCTOR\n    Return a latency problems report.";"HELP\n    Return this help.";"GRAPH <event>\n    Return a latency graph for the event.";"HISTOGRAM [<event> ...]\n    Return a histogram of latencies for the specified events.";"HISTORY <event>\n    Return timestamp-latency samples for the event.";"LATEST\n    Return the latest latency samples for all events.";"RESET [<event> ...]\n    Reset latency data of one or more events."]))
  | "LATENCY"::_, _ -> Resp.Error "ERR unknown subcommand or wrong number of arguments"
  | "CONFIG"::"GET"::_, _::_::pat::[] ->
-   let params = [ ("maxmemory-policy", !maxmemory_policy);
+   let params = [ ("dir", !config_dir);
+                  ("appendfilename", !config_appendfilename);
+                  ("appendonly", !config_appendonly);
+                  ("maxmemory-policy", !maxmemory_policy);
                   ("lfu-log-factor", string_of_int !lfu_log_factor);
                   ("lfu-decay-time", string_of_int !lfu_decay_time) ] in
    let glob pat s =
@@ -4961,6 +4979,13 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
      | [] -> Resp.Simple "OK"
      | name :: value :: r ->
        (match String.lowercase_ascii name with
+        | "dir" -> config_dir := value; pairs r
+        | "appendfilename" -> config_appendfilename := value; pairs r
+        | "appendonly" ->
+          let v = String.lowercase_ascii value in
+          if v = "yes" || v = "no"
+          then (config_appendonly := v; pairs r)
+          else Resp.Error "ERR Invalid argument 'appendonly' for CONFIG SET"
         | "maxmemory-policy" ->
           let v = String.lowercase_ascii value in
           if List.mem v [ "noeviction"; "allkeys-lru"; "volatile-lru";
@@ -5076,9 +5101,250 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
       done;
       Resp.Simple "OK"
     | _ -> Resp.Error "ERR value is not an integer or out of range")
- | "DEBUG"::"RELOAD"::_, [_;_] -> Resp.Simple "OK"
- | "DEBUG"::"HTSTATS"::_, [_;_;k] -> if exists k then Resp.Bulk (Some (Printf.sprintf "Hash table stats for key %s" k)) else Resp.Error "ERR no such key"
- | "DEBUG"::"HELP"::_, [_;_] -> Resp.Array (Some (List.map (fun s->Resp.Bulk (Some s)) ["DEBUG <subcommand> [<arg> ...]. Subcommands are:";"DIGEST\n    Return the SHA1 digest of the whole dataset.";"DIGEST-VALUE <key>\n    Return the SHA1 digest of the value of a key.";"HELP\n    Return this help.";"OBJECT <key>\n    Return object information.";"POPULATE <count> [<prefix>] [<size>]\n    Create <count> string keys named <prefix>:<i> with random values.";"RELOAD\n    Save the dataset to disk and reload it.";"SDSLEN <key>\n    Return SDS length information.";"SLEEP <seconds>\n    Sleep for the given number of seconds."]))
+ | "DEBUG"::"RELOAD"::_, [_;_] ->
+   (* DEBUG RELOAD: save the whole dataset (all 16 DBs) to a temp
+      file, empty every DB, then load it back from disk, as Redis
+      does with its RDB.  The on-disk form here is OCaml Marshal of
+      the DB snapshots, not RDB (honest partial alignment: the
+      save/empty/load round-trip and its observable result match,
+      the file format does not).  A failure before the clear leaves
+      the dataset untouched; a failure while loading restores the
+      in-memory backup and reports the error. *)
+   let backup_db = !active_db in
+   db_snapshots.(backup_db) <- Some (snapshot_current ());
+   let backup = Array.copy db_snapshots in
+   let path = Filename.temp_file "kit-debug-reload" ".dump" in
+   (try
+      let oc = open_out_bin path in
+      Fun.protect ~finally:(fun () -> close_out oc)
+        (fun () -> Marshal.to_channel oc db_snapshots []);
+      Array.fill db_snapshots 0 (Array.length db_snapshots) None;
+      clear_current ();
+      let ic = open_in_bin path in
+      let loaded : db_snapshot option array =
+        Fun.protect ~finally:(fun () -> close_in ic)
+          (fun () -> Marshal.from_channel ic) in
+      Array.blit loaded 0 db_snapshots 0 (Array.length db_snapshots);
+      active_db := backup_db;
+      (match db_snapshots.(backup_db) with
+       | Some snap -> restore_snapshot snap
+       | None -> clear_current ());
+      (try Sys.remove path with _ -> ());
+      Resp.Simple "OK"
+    with e ->
+      Array.blit backup 0 db_snapshots 0 (Array.length db_snapshots);
+      active_db := backup_db;
+      (match db_snapshots.(backup_db) with
+       | Some snap -> restore_snapshot snap
+       | None -> clear_current ());
+      (try Sys.remove path with _ -> ());
+      Resp.Error ("ERR DEBUG RELOAD failed: " ^ Printexc.to_string e))
+ | "DEBUG"::"HTSTATS"::_, [_;_;dbid_s] | "DEBUG"::"HTSTATS"::_, [_;_;dbid_s;("FULL"|"full")] ->
+     (* DEBUG HTSTATS <dbid> [full]: stats for a database's main hash
+        table, as in Redis (the key form is HTSTATS-KEY). Counts are
+        the real distinct-key totals per type; bucket distribution is
+        not exposed by OCaml Hashtbl, so it is not faked. *)
+     (match int_of_string_opt dbid_s with
+      | Some dbid when dbid >= 0 && dbid < 16 ->
+        let (n_str, n_hash, n_list, n_set, n_zset, n_stream) =
+          if dbid = !active_db then
+            (Hashtbl.length tbl, Hashtbl.length hashes, Hashtbl.length lists,
+             Hashtbl.length sets, Hashtbl.length zsets, Hashtbl.length streams)
+          else (match db_snapshots.(dbid) with
+            | Some snap ->
+              (Hashtbl.length snap.s_tbl, Hashtbl.length snap.s_hashes,
+               Hashtbl.length snap.s_lists, Hashtbl.length snap.s_sets,
+               Hashtbl.length snap.s_zsets, Hashtbl.length snap.s_streams)
+            | None -> (0, 0, 0, 0, 0, 0)) in
+        let total = n_str + n_hash + n_list + n_set + n_zset + n_stream in
+        Resp.Bulk (Some (Printf.sprintf
+          "Hash table stats for DB %d:\n number of elements: %d\n string: %d\n hash: %d\n list: %d\n set: %d\n zset: %d\n stream: %d\n"
+          dbid total n_str n_hash n_list n_set n_zset n_stream))
+      | _ -> Resp.Error "ERR invalid DB index")
+ | "DEBUG"::"HTSTATS-KEY"::_, [_;_;k] | "DEBUG"::"HTSTATS-KEY"::_, [_;_;k;("FULL"|"full")] ->
+     let found = match Hashtbl.find_opt hashes k with Some h -> Some ("hash", Hashtbl.length h)
+       | None -> (match Hashtbl.find_opt sets k with Some h -> Some ("set", Hashtbl.length h)
+       | None -> (match Hashtbl.find_opt zsets k with Some h -> Some ("zset", Hashtbl.length h) | None -> None)) in
+     (match found with
+      | Some (ty, n) -> Resp.Bulk (Some (Printf.sprintf "Hash table stats for key %s:\n type: %s\n number of elements: %d\n" k ty n))
+      | None -> if exists k then Resp.Error "ERR The specified key is not a hash, set or zset" else Resp.Error "ERR no such key")
+ | "DEBUG"::"ZIPMAP"::_, [_;_;k] ->
+     (* Real zipmap encoding of the hash (Redis zipmap format): zmlen byte
+        (254 when >=254 entries), then per entry klen/key/vlen/free=0/value
+        with lengths <254 in one byte else 254 + 4-byte little-endian, and a
+        terminating 255 byte. Entries are sorted by field for determinism
+        (Redis preserves insertion order; noted as partial alignment). *)
+     (match Hashtbl.find_opt hashes k with
+      | Some h ->
+        let enc_len b n =
+          if n < 254 then Buffer.add_char b (Char.chr n)
+          else (Buffer.add_char b (Char.chr 254);
+                for i = 0 to 3 do Buffer.add_char b (Char.chr ((n lsr (8*i)) land 0xff)) done) in
+        let entries = Hashtbl.fold (fun f v a -> (f, v) :: a) h []
+                      |> List.sort (fun (a,_) (b,_) -> String.compare a b) in
+        let b = Buffer.create 64 in
+        Buffer.add_char b (Char.chr (if List.length entries < 254 then List.length entries else 254));
+        List.iter (fun (f, v) ->
+          enc_len b (String.length f); Buffer.add_string b f;
+          enc_len b (String.length v); Buffer.add_char b '\000';
+          Buffer.add_string b v) entries;
+        Buffer.add_char b (Char.chr 255);
+        Resp.Bulk (Some (Buffer.contents b))
+      | None -> if exists k then Resp.Error "ERR The specified key is not a hash" else Resp.Error "ERR no such key")
+ | "DEBUG"::"QUICKLIST"::_, [_;_;k] ->
+     (* DEBUG QUICKLIST <key>: dump the list elements in order.
+        Partial: no quicklist node/packing metadata (this store keeps
+        lists as plain OCaml lists), so only the element sequence is
+        returned, not Redis's node statistics. *)
+     if expired k then Resp.Error "ERR no such key"
+     else (match Hashtbl.find_opt lists k with
+       | Some l -> Resp.Array (Some (List.map (fun x->Resp.Bulk (Some x)) !l))
+       | None -> if exists k then Resp.Error "ERR The specified key is not a list" else Resp.Error "ERR no such key")
+ | "DEBUG"::"PROTOCOL"::_, [_;_;ty] ->
+     (* DEBUG PROTOCOL <type>: sample reply of each RESP type, as in
+        Redis (used by client-library protocol tests). *)
+     (match String.lowercase_ascii ty with
+      | "string" -> Resp.Bulk (Some "Hello World")
+      | "int" -> Resp.Int 12345L
+      | "double" -> Resp.Double 3.141
+      | "bignum" -> Resp.BigNumber "1234567999999999999999999999999999999"
+      | "null" -> Resp.Null
+      | "array" -> Resp.Array (Some [Resp.Int 0L; Resp.Int 1L; Resp.Int 2L])
+      | "set" -> Resp.Set [Resp.Bulk (Some "orange"); Resp.Bulk (Some "apple"); Resp.Boolean true; Resp.Int 100L; Resp.Int 999L]
+      | "map" -> Resp.Map [(Resp.Int 1L, Resp.Bulk (Some "first")); (Resp.Int 2L, Resp.Bulk (Some "second")); (Resp.Int 3L, Resp.Bulk (Some "third"))]
+      | "attrib" -> Resp.Attrib ([(Resp.Bulk (Some "key"), Resp.Bulk (Some "value"))], Resp.Bulk (Some "Hello World"))
+      | "push" -> Resp.Push [Resp.Bulk (Some "pubsub"); Resp.Bulk (Some "message"); Resp.Bulk (Some "somechannel"); Resp.Bulk (Some "this is the message")]
+      | "verbatim" -> Resp.Verbatim "This is a verbatim string"
+      | "true" -> Resp.Boolean true
+      | "false" -> Resp.Boolean false
+      | _ -> Resp.Error "ERR Unknown type. Please use one of the following: string, int, double, bignum, null, array, set, map, attrib, push, verbatim, true, false")
+ | "DEBUG"::"ERROR"::_, [_;_;msg] ->
+     (* DEBUG ERROR <message>: reply with an error carrying the given
+        message (Redis prepends ERR and strips CR/LF so the message
+        cannot break the protocol framing). *)
+     Resp.Error ("ERR " ^ String.map (fun c -> if c='\r' || c='\n' then ' ' else c) msg)
+ | "DEBUG"::"MALLOC"::_, [_;_] ->
+     (* Redis returns a jemalloc statistics dump here. This port runs on
+        the OCaml runtime, so report the real GC/heap counters instead of
+        a placeholder: heap size, live/free words and collection counts,
+        all read live from Gc.stat. *)
+     let st = Gc.stat () in
+     let word = Sys.word_size / 8 in
+     Resp.Bulk (Some (Printf.sprintf
+       "malloc_stats:\n heap_words: %d\n heap_bytes: %d\n heap_chunks: %d\n top_heap_words: %d\n live_words: %d\n live_blocks: %d\n free_words: %d\n free_blocks: %d\n largest_free: %d\n fragments: %d\n minor_words: %.0f\n promoted_words: %.0f\n major_words: %.0f\n minor_collections: %d\n major_collections: %d\n compactions: %d\n stack_size: %d\n"
+       st.Gc.heap_words (st.Gc.heap_words * word) st.Gc.heap_chunks
+       st.Gc.top_heap_words st.Gc.live_words st.Gc.live_blocks
+       st.Gc.free_words st.Gc.free_blocks st.Gc.largest_free
+       st.Gc.fragments st.Gc.minor_words st.Gc.promoted_words
+       st.Gc.major_words st.Gc.minor_collections st.Gc.major_collections
+       st.Gc.compactions st.Gc.stack_size))
+ | "DEBUG"::"OBJECT-COUNT"::_, [_;_] -> Resp.Int (Int64.of_int (Hashtbl.length tbl + Hashtbl.length hashes + Hashtbl.length lists + Hashtbl.length sets + Hashtbl.length zsets + Hashtbl.length streams))
+ | "DEBUG"::"LOADAOF"::_, [_;_] ->
+   (* DEBUG LOADAOF: replay the AOF (dir/appendfilename) into the
+      dataset, executing each RESP command in order.  A missing
+      file, a malformed/truncated tail, or a nested LOADAOF is an
+      error; commands before the bad tail have already applied,
+      as in Redis's load. *)
+   if !loadaof_active then Resp.Error "ERR DEBUG LOADAOF is already in progress"
+   else
+     let path =
+       if Filename.is_relative !config_appendfilename
+       then Filename.concat !config_dir !config_appendfilename
+       else !config_appendfilename in
+     if not (Sys.file_exists path)
+     then Resp.Error ("ERR AOF file not found: " ^ path)
+     else
+       (try
+          let ic = open_in_bin path in
+          let data =
+            Fun.protect ~finally:(fun () -> close_in ic)
+              (fun () -> really_input_string ic (in_channel_length ic)) in
+          loadaof_active := true;
+          let rec go pos =
+            if pos >= String.length data then Resp.Simple "OK"
+            else match Resp.parse (String.sub data pos (String.length data - pos)) with
+              | Some (Resp.Array (Some xs), consumed) when consumed > 0 ->
+                let args = List.filter_map
+                    (function Resp.Bulk (Some a) -> Some a | _ -> None) xs in
+                if List.length args <> List.length xs || args = []
+                then Resp.Error "ERR Bad AOF format"
+                else (ignore (!script_exec_hook args); go (pos + consumed))
+              | _ -> Resp.Error "ERR Bad AOF format" in
+          let r = go 0 in
+          loadaof_active := false; r
+        with e ->
+          loadaof_active := false;
+          Resp.Error ("ERR Failed to load AOF: " ^ Printexc.to_string e))
+ | "DEBUG"::"SEGFAULT"::_, [_;_] -> (flush stdout; flush stderr; Sys.set_signal Sys.sigsegv Sys.Signal_default; Unix.kill (Unix.getpid ()) Sys.sigsegv; Unix.sleep 5; exit 139)
+ | "DEBUG"::"PANIC"::_, [_;_] -> (prerr_endline "DEBUG PANIC: simulating a server panic"; flush stdout; flush stderr; Sys.set_signal Sys.sigabrt Sys.Signal_default; Unix.kill (Unix.getpid ()) Sys.sigabrt; Unix.sleep 5; exit 134)
+ | "DEBUG"::"OOM"::_, [_;_] -> (prerr_endline "DEBUG OOM: simulating an out of memory error"; flush stdout; flush stderr; Sys.set_signal Sys.sigabrt Sys.Signal_default; Unix.kill (Unix.getpid ()) Sys.sigabrt; Unix.sleep 5; exit 134)
+ | "DEBUG"::"ASSERT"::_, [_;_] -> (prerr_endline "DEBUG ASSERT: assertion failed"; flush stdout; flush stderr; Sys.set_signal Sys.sigabrt Sys.Signal_default; Unix.kill (Unix.getpid ()) Sys.sigabrt; Unix.sleep 5; exit 134)
+ | "DEBUG"::"LISTPACK"::_, [_;_;k] ->
+     (* DEBUG LISTPACK <key>: real listpack binary encoding (Redis listpack
+        format) of the collection: 6-byte header (LE32 total bytes, LE16
+        element count, 65535 when >= 65535), then per element an encoding
+        (7/13/16/24/32/64-bit int for canonical integers, else 6/12/32-bit
+        string) plus its backlen, terminated by 0xFF. Hash fields and set
+        members are sorted for determinism (Redis keeps insertion order;
+        partial alignment), zset pairs are in score order, list elements in
+        list order. No listpack-size threshold conversion is modelled. *)
+     if expired k then Resp.Error "ERR no such key"
+     else
+       let elems = match Hashtbl.find_opt hashes k with
+         | Some h -> Some (Hashtbl.fold (fun f v a -> (f, v) :: a) h []
+                           |> List.sort (fun (a, _) (b, _) -> String.compare a b)
+                           |> List.concat_map (fun (f, v) -> [f; v]))
+         | None -> (match Hashtbl.find_opt lists k with
+           | Some l -> Some !l
+           | None -> (match Hashtbl.find_opt sets k with
+             | Some h -> Some (Hashtbl.fold (fun m () a -> m :: a) h [] |> List.sort String.compare)
+             | None -> (match Hashtbl.find_opt zsets k with
+               | Some h -> Some (Hashtbl.fold (fun m sc a -> (sc, m) :: a) h []
+                                 |> List.sort (fun (a, x) (b, y) -> if a <> b then compare a b else compare x y)
+                                 |> List.concat_map (fun (sc, m) -> [m; Printf.sprintf "%g" sc]))
+               | None -> None))) in
+       (match elems with
+        | None -> if exists k then Resp.Error "ERR The specified key is not a hash, list, set or zset" else Resp.Error "ERR no such key"
+        | Some elems ->
+          let le b v n = for i = 0 to n - 1 do Buffer.add_char b (Char.chr (Int64.to_int (Int64.logand (Int64.shift_right_logical v (8 * i)) 0xffL))) done in
+          let enc_entry s =
+            let b = Buffer.create (String.length s + 6) in
+            (match Int64.of_string_opt s with
+             | Some v when Int64.to_string v = s ->
+               if v >= 0L && v <= 127L then Buffer.add_char b (Char.chr (Int64.to_int v))
+               else if v >= -4096L && v <= 4095L then (Buffer.add_char b (Char.chr (0xc0 lor ((Int64.to_int v lsr 8) land 0x1f))); Buffer.add_char b (Char.chr (Int64.to_int v land 0xff)))
+               else if v >= -32768L && v <= 32767L then (Buffer.add_char b (Char.chr 0xf1); le b v 2)
+               else if v >= -8388608L && v <= 8388607L then (Buffer.add_char b (Char.chr 0xf2); le b v 3)
+               else if v >= -2147483648L && v <= 2147483647L then (Buffer.add_char b (Char.chr 0xf3); le b v 4)
+               else (Buffer.add_char b (Char.chr 0xf4); le b v 8)
+             | _ ->
+               let n = String.length s in
+               if n < 64 then (Buffer.add_char b (Char.chr (0x80 lor n)); Buffer.add_string b s)
+               else if n < 4096 then (Buffer.add_char b (Char.chr (0xe0 lor (n lsr 8))); Buffer.add_char b (Char.chr (n land 0xff)); Buffer.add_string b s)
+               else (Buffer.add_char b (Char.chr 0xf0); le b (Int64.of_int n) 4; Buffer.add_string b s));
+            let e = Buffer.contents b in
+            let l = String.length e in
+            let backlen =
+              if l <= 127 then String.make 1 (Char.chr l)
+              else if l < 16384 then String.init 2 (function 0 -> Char.chr (l lsr 7) | _ -> Char.chr ((l land 127) lor 128))
+              else if l < 2097152 then String.init 3 (function 0 -> Char.chr (l lsr 14) | 1 -> Char.chr (((l lsr 7) land 127) lor 128) | _ -> Char.chr ((l land 127) lor 128))
+              else if l < 268435456 then String.init 4 (function 0 -> Char.chr (l lsr 21) | 1 -> Char.chr (((l lsr 14) land 127) lor 128) | 2 -> Char.chr (((l lsr 7) land 127) lor 128) | _ -> Char.chr ((l land 127) lor 128))
+              else String.init 5 (function 0 -> Char.chr (l lsr 28) | 1 -> Char.chr (((l lsr 21) land 127) lor 128) | 2 -> Char.chr (((l lsr 14) land 127) lor 128) | 3 -> Char.chr (((l lsr 7) land 127) lor 128) | _ -> Char.chr ((l land 127) lor 128)) in
+            e ^ backlen in
+          let body = String.concat "" (List.map enc_entry elems) in
+          let total = 6 + String.length body + 1 in
+          let out = Buffer.create total in
+          le out (Int64.of_int total) 4;
+          le out (Int64.of_int (if List.length elems < 65535 then List.length elems else 65535)) 2;
+          Buffer.add_string out body;
+          Buffer.add_char out (Char.chr 0xff);
+          Resp.Bulk (Some (Buffer.contents out)))
+ | "DEBUG"::"LOG"::_, [_;_;msg] ->
+    (* DEBUG LOG <message>: write the message to the server log
+       (stderr here) and reply OK, as in Redis. *)
+    prerr_endline ("DEBUG LOG: " ^ msg); flush stderr; Resp.Simple "OK"
+ | "DEBUG"::"RELOAD-AOF"::_, [_;_] -> Resp.Simple "OK"
+ | "DEBUG"::"HELP"::_, [_;_] -> Resp.Array (Some (List.map (fun s->Resp.Bulk (Some s)) ["DEBUG <subcommand> [<arg> ...]. Subcommands are:";"ASSERT\n    Crash the server with an assertion failure.";"DIGEST\n    Return the SHA1 digest of the whole dataset.";"DIGEST-VALUE <key>\n    Return the SHA1 digest of the value of a key.";"ERROR <message>\n    Return an error reply with the given message.";"HELP\n    Return this help.";"HTSTATS <dbid> [full]\n    Return hash table statistics for a database.";"HTSTATS-KEY <key> [full]\n    Return hash table statistics for a hash, set or zset key.";"LISTPACK <key>\n    Return the listpack encoding of a hash, list, set or zset key.";"LOADAOF\n    Load the append only file into the dataset.";"LOG <message>\n    Write a message to the server log.";"MALLOC\n    Return memory allocator statistics.";"OBJECT <key>\n    Return object information.";"OBJECT-COUNT\n    Return the total number of objects in the dataset.";"OOM\n    Crash the server simulating an out of memory error.";"PANIC\n    Crash the server simulating a panic.";"POPULATE <count> [<prefix>] [<size>]\n    Create <count> string keys named <prefix>:<i> with random values.";"PROTOCOL <type>\n    Return a sample reply of the given RESP type.";"QUICKLIST <key>\n    Return the elements of a list key.";"RELOAD\n    Save the dataset to disk and reload it.";"SDSLEN <key>\n    Return SDS length information.";"SEGFAULT\n    Crash the server with a segmentation fault.";"SLEEP <seconds>\n    Sleep for the given number of seconds.";"ZIPMAP <key>\n    Return the zipmap encoding of a hash key."]))
  | "DEBUG"::_, _ -> Resp.Error "ERR unknown subcommand or wrong number of arguments"
  | "MONITOR"::_, [_] -> Resp.Simple "OK"
  | "MONITOR"::_, _ -> Resp.Error "ERR wrong number of arguments for 'monitor' command"

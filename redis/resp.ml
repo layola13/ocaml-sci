@@ -1,4 +1,4 @@
-type value = Simple of string | Error of string | Int of int64 | Bulk of string option | Array of value list option | Multi of value list | Push of value list | NoReply
+type value = Simple of string | Error of string | Int of int64 | Bulk of string option | Array of value list option | Multi of value list | Push of value list | NoReply | Double of float | Boolean of bool | BigNumber of string | Verbatim of string | Map of (value * value) list | Set of value list | Attrib of (value * value) list * value | Null
 let rec encode = function
  | NoReply -> ""
  | Simple s -> "+"^s^"\r\n" | Error s -> "-"^s^"\r\n"
@@ -8,6 +8,14 @@ let rec encode = function
  | Multi xs -> String.concat "" (List.map encode xs)
  | Array None -> "*-1\r\n"
  | Array (Some xs) -> "*"^string_of_int (List.length xs)^"\r\n"^String.concat "" (List.map encode xs)
+ | Double f -> ","^(if f = infinity then "inf" else if f = neg_infinity then "-inf" else if f <> f then "nan" else Printf.sprintf "%.17g" f)^"\r\n"
+ | Boolean b -> if b then "#t\r\n" else "#f\r\n"
+ | BigNumber n -> "("^n^"\r\n"
+ | Verbatim s -> let body = "txt:"^s in "="^string_of_int (String.length body)^"\r\n"^body^"\r\n"
+ | Map kvs -> "%"^string_of_int (List.length kvs)^"\r\n"^String.concat "" (List.map (fun (k,v) -> encode k ^ encode v) kvs)
+ | Set xs -> "~"^string_of_int (List.length xs)^"\r\n"^String.concat "" (List.map encode xs)
+ | Attrib (kvs, v) -> "|"^string_of_int (List.length kvs)^"\r\n"^String.concat "" (List.map (fun (k,x) -> encode k ^ encode x) kvs) ^ encode v
+ | Null -> "_\r\n"
 let parse s =
  let n=String.length s in
  let line i = match String.index_from_opt s i '\n' with
