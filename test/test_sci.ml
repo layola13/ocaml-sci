@@ -31048,6 +31048,129 @@ L_E:
        && out
           = "fails=0 e1=42 einf=33 eneginf=33 enan=42 esub=42\n"
      with _ -> false);
+  (* cosh (inventory100): fifteenth libm-family name under
+     muse 73487 (22 names, one per segment; the other 7
+     stay unimplemented).  emit_c already resolved the
+     libc-direct name against libm but the interpreter
+     rejected it as an unknown extern, and math_present
+     only matched sa_math_* names plus exp/log/sin/floor/
+     log2/hypot/sqrt/frexp/acos/asin/atan/atan2/ceil/cos,
+     so a cosh-only program's generated C carried no
+     <math.h> (implicit declaration, measured under
+     -Werror=implicit-function-declaration); emit_c now
+     counts cosh as math-present.  sa_math_cosh is a
+     different (mirror) name, unchanged.  Semantics
+     measured on the host glibc with a C probe before
+     implementing (errno preset 42, -fno-builtin):
+     cosh(+-0)=1 exact, cosh(1)=cosh(-1)=
+     1.5430806348152437 within 1e-12,
+     cosh(2)=3.7621956910836314 within 1e-12, the
+     minimum subnormal gives 1 exact, cosh(+-inf)=+inf,
+     cosh(nan)=nan (relation only, payload not pinned),
+     all errno untouched; finite overflow cosh(+-1000)
+     is +inf and sets errno ERANGE 34.  fenv flags are
+     not modelled, registered. *)
+  let cosh_src = {|@extern cosh(x: f64) -> f64
+@extern __errno_location() -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@const F = utf8:"fails=%ld e1=%d eovf=%d einf=%d enan=%d esub=%d\n"
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    fails = 0
+    store ep+0, 42 as i32
+    r = call @cosh(0.0)
+    ok = fcmp_eq r, 1.0
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @cosh(-0.0)
+    ok = fcmp_eq r, 1.0
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @cosh(1.0)
+    d = fsub r, 1.5430806348152437
+    a = fcmp_lt d, 0.000000000001
+    b = fcmp_gt d, -0.000000000001
+    ok = and a, b
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @cosh(-1.0)
+    d = fsub r, 1.5430806348152437
+    a = fcmp_lt d, 0.000000000001
+    b = fcmp_gt d, -0.000000000001
+    ok = and a, b
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @cosh(2.0)
+    d = fsub r, 3.7621956910836314
+    a = fcmp_lt d, 0.000000000001
+    b = fcmp_gt d, -0.000000000001
+    ok = and a, b
+    bad = sub 1, ok
+    fails = add fails, bad
+    e1 = load ep+0 as i32
+    store ep+0, 42 as i32
+    r = call @cosh(1000.0)
+    p = 1.0e999 as f64
+    ok = fcmp_eq r, p
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @cosh(-1000.0)
+    ok = fcmp_eq r, p
+    bad = sub 1, ok
+    fails = add fails, bad
+    eovf = load ep+0 as i32
+    store ep+0, 42 as i32
+    r = call @cosh(p)
+    ok = fcmp_eq r, p
+    bad = sub 1, ok
+    fails = add fails, bad
+    m = -inf as f64
+    r = call @cosh(m)
+    ok = fcmp_eq r, p
+    bad = sub 1, ok
+    fails = add fails, bad
+    einf = load ep+0 as i32
+    store ep+0, 42 as i32
+    n = -nan as f64
+    r = call @cosh(n)
+    ok = fcmp_eq r, r
+    fails = add fails, ok
+    enan = load ep+0 as i32
+    store ep+0, 42 as i32
+    r = call @cosh(4.9406564584124654e-324)
+    ok = fcmp_eq r, 1.0
+    bad = sub 1, ok
+    fails = add fails, bad
+    esub = load ep+0 as i32
+    q = call @printf(&F, fails, e1, eovf, einf, enan, esub)
+    !q
+    !esub
+    !enan
+    !einf
+    !eovf
+    !e1
+    !bad
+    !ok
+    !b
+    !a
+    !d
+    !r
+    !n
+    !m
+    !p
+    !fails
+    !ep
+    return 0|} in
+  run_case "cosh" (prelude ^ cosh_src) 0
+    "fails=0 e1=42 eovf=34 einf=42 enan=42 esub=42\n";
+  check "interp cosh"
+    (try
+       let (code, out) = run_str cosh_src in
+       code = 0
+       && out
+          = "fails=0 e1=42 eovf=34 einf=42 enan=42 esub=42\n"
+     with _ -> false);
   (* sa_fmt_f64_shortest differential: generated C must match the
      interpreter f64_shortest_text byte for byte (shortest round-trip
      digits, fixed for -4 <= exp10 < 16 else scientific with signed

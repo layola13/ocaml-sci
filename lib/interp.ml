@@ -23936,6 +23936,52 @@ and call_builtin it name args =
       if x = infinity || x = neg_infinity then
         errno_set it 33;
       VFloat y
+  | "cosh" ->
+      (* cosh (inventory100): fifteenth libm-family name
+         under muse 73487 (22 names, one per segment; the
+         other 7 stay unimplemented here).  emit_c already
+         resolved the libc-direct name against libm
+         (libc_externs) but the interpreter rejected it as
+         an unknown extern, and math_present only matched
+         sa_math_* names plus exp/log/sin/floor/log2/
+         hypot/sqrt/frexp/acos/asin/atan/atan2/ceil/cos
+         (inventory86-99), so a cosh-only program's
+         generated C carried no <math.h> (implicit
+         declaration, measured under
+         -Werror=implicit-function-declaration); emit_c
+         now counts cosh as math-present.  sa_math_cosh
+         is a different (mirror) name and is unchanged.
+         Semantics measured on the host glibc with a C
+         probe before implementing (errno preset 42,
+         math_errhandling=3, ERANGE=34, -fno-builtin so
+         the libm entry itself is measured):
+         cosh(+-0)=1, cosh(1)=cosh(-1)=1.5430806348152437,
+         cosh(0.5)=1.1276259652063807,
+         cosh(2)=3.7621956910836314,
+         cosh(10)=11013.232920103324, cosh(100),
+         cosh(700), cosh(710)=1.1169973830808557e308
+         finite, subnormal inputs give 1 (minimum
+         subnormal, 1e-320), cosh(1e-10)=1, all errno
+         untouched; cosh(+inf)=cosh(-inf)=+inf, errno
+         untouched; cosh(nan)=nan with sign/payload
+         preserved on the C end, errno untouched; finite
+         overflow (cosh(711), cosh(+-1000), cosh(maxfinite),
+         and the boundary cosh(710.475860073944)) returns
+         +inf with errno ERANGE 34.  OCaml cosh
+         bit-matched glibc cosh on every probed point
+         (same host libm); the OCaml nan constant itself
+         differs in payload from C NAN, so NaN payloads
+         are not pinned.  The arm therefore forwards to
+         OCaml cosh and models errno exactly where glibc
+         sets it: finite input whose result is +inf
+         (overflow) sets ERANGE.  fenv flags
+         (FE_OVERFLOW/FE_INEXACT) are not modelled,
+         registered. *)
+      let x = to_float (need 0) in
+      let y = cosh x in
+      if Float.is_finite x && y = infinity then
+        errno_set it 34;
+      VFloat y
   | "sa_math_log" -> VFloat (log (to_float (need 0)))
   | "sa_math_log10" -> VFloat (log10 (to_float (need 0)))
   | "sa_math_log2" ->
