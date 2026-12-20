@@ -3024,3 +3024,24 @@ A/B 漂移披露，结构性消除）。
 1942/1942，test_wasm 76/76，
 缺口 0。契约项仍等裁决。详见
 RESULT-WASM-UNIT166.md。
+
+## unit167 自选热点
+
+定价：963 collect_macros 11.5、
+collect_file 11.1、check_forbidden
+6.8；si classify 22.3（assign_call
+10.1 profile 膨胀、process 9.3
+referee）；si_build whole 9.7、
+analyses 8.8。落地：util 字节表
+扫描——trim ws 表、fw sep 表、
+ident start/char 表、prefix/suffix/
+contains/split/soq/stl/sc unsafe 读
+（集逐字同，漂移披露）；collect_defs
+段共享装配（去预扫+cons/rev 全表
+复制，无 #def 恒等共享）+ fd_scan
+unsafe（累计漂移披露，结构性
+消除）。探针 232 例逐字同。
+examples186 705,535B 哈希不变。
+普查 1942/1942，test_wasm 76/76，
+缺口 0。契约项仍等裁决。详见
+RESULT-WASM-UNIT167.md。
