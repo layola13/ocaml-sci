@@ -138,6 +138,24 @@ let lfu_touch k =
           if Random.float 1.0 < p then counter + 1 else counter in
       Hashtbl.replace key_freq k (counter, now)
 let expired k = match Hashtbl.find_opt expiry k with Some t when t <= Unix.gettimeofday() -> Hashtbl.remove tbl k; Hashtbl.remove hashes k; Hashtbl.remove lists k; Hashtbl.remove sets k; Hashtbl.remove zsets k; Hashtbl.remove hlls k; Hashtbl.remove streams k; Hashtbl.remove stream_meta k; clear_groups k; Hashtbl.remove expiry k; clear_hexpiry k; Hashtbl.remove key_freq k; Hashtbl.remove key_access k; !tracking_notify_hook None (Some [k]); true | _ -> false
+(* DEBUG SET-ACTIVE-EXPIRE 0|1 toggles the periodic active-expiry
+   cycle (Redis server.active_expire_enabled); lazy expiry on access
+   is unaffected, as in Redis.  The server loop runs
+   active_expire_cycle at ~10 Hz; it deletes every key whose deadline
+   has passed (and purges expired hash fields) without any client
+   touching them, returning how many keys it removed. *)
+let active_expire_enabled = ref true
+let active_expire_cycle () =
+  if not !active_expire_enabled then 0
+  else begin
+    let keys = Hashtbl.fold (fun k _ acc -> k :: acc) expiry [] in
+    let removed =
+      List.fold_left (fun n k -> if expired k then n + 1 else n) 0 keys in
+    let hkeys =
+      Hashtbl.fold (fun (k, _) _ acc -> k :: acc) hexpiry [] in
+    List.iter purge_hexpiry hkeys;
+    removed
+  end
 let wrong="WRONGTYPE Operation against a key holding the wrong kind of value"
 let exists k = Hashtbl.mem tbl k || Hashtbl.mem hashes k || Hashtbl.mem lists k || Hashtbl.mem sets k || Hashtbl.mem zsets k || Hashtbl.mem hlls k || Hashtbl.mem streams k
 (* Internal encoding / refcount, shared by OBJECT and DEBUG OBJECT.
@@ -5487,7 +5505,7 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
     change_repl_id (); Resp.Simple "OK"
  | "DEBUG"::"CLOSECLIENT"::_, _::_::rest ->
     !debug_closeclient_hook None rest
- | "DEBUG"::"SET-ACTIVE-EXPIRE"::_, [_;_;x] -> (match String.uppercase_ascii x with "0"|"1" -> Resp.Simple "OK" | _ -> Resp.Error "ERR value is not an integer or out of range")
+ | "DEBUG"::"SET-ACTIVE-EXPIRE"::_, [_;_;x] -> (match x with "0" -> active_expire_enabled := false; Resp.Simple "OK" | "1" -> active_expire_enabled := true; Resp.Simple "OK" | _ -> Resp.Error "ERR value is not an integer or out of range")
  | "DEBUG"::"HELP"::_, [_;_] -> Resp.Array (Some (List.map (fun s->Resp.Bulk (Some s)) ["DEBUG <subcommand> [<arg> ...]. Subcommands are:";"ASSERT\n    Crash the server with an assertion failure.";"CHANGE-REPL-ID\n    Change the replication ID (the old ID becomes master_replid2).";"CLOSECLIENT [id]\n    Close the client connection; with no id, close the current client.";"DIGEST\n    Return the SHA1 digest of the whole dataset.";"DIGEST-VALUE <key>\n    Return the SHA1 digest of the value of a key.";"ERROR <message>\n    Return an error reply with the given message.";"HELP\n    Return this help.";"HTSTATS <dbid> [full]\n    Return hash table statistics for a database.";"HTSTATS-KEY <key> [full]\n    Return hash table statistics for a hash, set or zset key.";"LISTPACK <key>\n    Return the listpack encoding of a hash, list, set or zset key.";"LOADAOF\n    Load the append only file into the dataset.";"LOG <message>\n    Write a message to the server log.";"MALLOC\n    Return memory allocator statistics.";"OBJECT <key>\n    Return object information.";"OOM\n    Crash the server simulating an out of memory error.";"PANIC\n    Crash the server simulating a panic.";"POPULATE <count> [<prefix>] [<size>]\n    Create <count> string keys named <prefix>:<i> with random values.";"PROTOCOL <type>\n    Return a sample reply of the given RESP type.";"QUICKLIST <key>\n    Return the elements of a list key.";"RELOAD [MERGE|NOFLUSH|NOSAVE ...]\n    Save the dataset to disk and reload it (NOSAVE loads the existing file, NOFLUSH keeps current keys, MERGE lets file keys overwrite).";"RESTART [grace <ms>]\n    Restart the server by re-executing it with the same arguments, after an optional grace delay in milliseconds.";"SDSLEN <key>\n    Return SDS length information.";"SEGFAULT\n    Crash the server with a segmentation fault.";"SLEEP <seconds>\n    Sleep for the given number of seconds.";"ZIPMAP <key>\n    Return the zipmap encoding of a hash key."]))
  | "DEBUG"::_, _ -> Resp.Error "ERR unknown subcommand or wrong number of arguments"
  | "MONITOR"::_, [_] -> Resp.Simple "OK"

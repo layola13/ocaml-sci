@@ -109,10 +109,12 @@ let serve port =
         (fun c -> if c.outbuf <> "" then Some c.fd else None)
         !clients
     in
+    (* Wake at ~10 Hz even when idle so the active-expiry cycle
+       (DEBUG SET-ACTIVE-EXPIRE) runs, as Redis serverCron does. *)
     let timeout =
       if Store.clients_paused_active ()
          && List.exists (fun c -> c.inbuf <> "") !clients
-      then 0.02 else -1.0 in
+      then 0.02 else 0.1 in
     let readable, _writable, _ =
       try Unix.select read_fds write_fds [] timeout
       with Unix.Unix_error (Unix.EINTR, _, _) -> ([], [], [])
@@ -145,6 +147,8 @@ let serve port =
     List.iter
       (fun c -> if c.inbuf <> "" then run_commands c)
       !clients;
+    ignore (Store.active_expire_cycle ());
+    drain_all ();
     (* Flush everyone: a publish may have queued output for clients that
        were not readable/writable at select time. *)
     List.iter flush !clients;
