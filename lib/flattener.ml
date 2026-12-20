@@ -3808,6 +3808,26 @@ let rec fa_scan t n i in_q esc depth =
     else if not in_q && depth = 0 && c = '=' then fa_validate t n i
     else fa_scan t n (i + 1) in_q false depth
 
+(* unit 188: #loc colon scan + @const hex decode at top level
+   (were closures per #loc/@const line; scan order, escape and
+   raise points verbatim) *)
+let rec loc_find_colon rest n i in_q esc =
+  if i >= n then None
+  else if esc then loc_find_colon rest n (i + 1) in_q false
+  else if rest.[i] = '\\' && in_q then
+    loc_find_colon rest n (i + 1) in_q true
+  else if rest.[i] = '"' then
+    loc_find_colon rest n (i + 1) (not in_q) false
+  else if rest.[i] = ':' && not in_q then Some i
+  else loc_find_colon rest n (i + 1) in_q false
+
+let const_decode_hex ln lit =
+  let inner = Util.trim (String.sub lit 4 (String.length lit - 4)) in
+  if Util.starts_with inner "\"" then
+    decode_string_literal ~file:ln.file ~lineno:ln.lineno inner
+  else
+    decode_escape_bytes ~file:ln.file ~lineno:ln.lineno inner
+
 let rec classify_line_go ctx ln t =
   (* unit 116: first-char dispatch.  [t] is trimmed at every call
      site; a leading-whitespace [t] (defensive) takes the original
@@ -3843,15 +3863,7 @@ let rec classify_line_go ctx ln t =
   else if is_loc then begin
     let rest = Util.trim (String.sub t 4 (String.length t - 4)) in
     (* form: "file":line:col *)
-    let rec find_colon i in_q esc =
-      if i >= String.length rest then None
-      else if esc then find_colon (i + 1) in_q false
-      else if rest.[i] = '\\' && in_q then find_colon (i + 1) in_q true
-      else if rest.[i] = '"' then find_colon (i + 1) (not in_q) false
-      else if rest.[i] = ':' && not in_q then Some i
-      else find_colon (i + 1) in_q false
-    in
-    (match find_colon 0 false false with
+    (match loc_find_colon rest (String.length rest) 0 false false with
      | None ->
          trap_at Trap.Forbidden_syntax ~file:ln.file ~lineno:ln.lineno
            ~msg:"#loc requires \"file\":line:col" ();
@@ -3885,13 +3897,6 @@ let rec classify_line_go ctx ln t =
           trap_at Trap.Forbidden_syntax ~file:ln.file ~lineno:ln.lineno
             ~msg:(Printf.sprintf "invalid @const name '%s'" nm) ();
         let duplicate_const = Hashtbl.mem ctx.consts nm in
-        let decode_hex_literal lit =
-          let inner = Util.trim (String.sub lit 4 (String.length lit - 4)) in
-          if Util.starts_with inner "\"" then
-            decode_string_literal ~file:ln.file ~lineno:ln.lineno inner
-          else
-            decode_escape_bytes ~file:ln.file ~lineno:ln.lineno inner
-        in
         let repeat_info = ref None in
         let (ckind, bytes, vtable_slots) =
           if Util.starts_with lit "utf8:" then begin
@@ -3899,7 +3904,7 @@ let rec classify_line_go ctx ln t =
               (Util.trim (String.sub lit 5 (String.length lit - 5))), [])
           end
           else if Util.starts_with lit "hex:" then begin
-            (Hex, decode_hex_literal lit, [])
+            (Hex, const_decode_hex ln lit, [])
           end
           else if Util.starts_with lit "repeat:" then begin
             let body = Util.trim (String.sub lit 7 (String.length lit - 7)) in
@@ -4034,7 +4039,7 @@ let rec classify_line_go ctx ln t =
                    in
                    let field_bytes =
                      if Util.starts_with lit_text "hex:" then
-                       decode_hex_literal lit_text
+                       const_decode_hex ln lit_text
                      else if Util.starts_with lit_text "utf8:" then
                        decode_string_literal ~file:ln.file ~lineno:ln.lineno
                          (Util.trim (String.sub lit_text 5 (String.length lit_text - 5)))
@@ -5104,6 +5109,12 @@ let rec emit_lines ctx ~depth lines =
 
 let profile_enabled () = Sys.getenv_opt "SA_PROFILE" <> None
 
+(* unit 188: sig materialization walk at top level (was
+   List.rev_map closure per flatten; order verbatim) *)
+let rec fl_sigs_walk sig_tbl acc = function
+  | [] -> acc
+  | n :: rest -> fl_sigs_walk sig_tbl (Hashtbl.find sig_tbl n :: acc) rest
+
 let flatten_lines ~extra_paths root_lines =
   let t0 = if profile_enabled () then Unix.gettimeofday () else 0.0 in
   let ctx =
@@ -5157,7 +5168,7 @@ let flatten_lines ~extra_paths root_lines =
       !tm_read_io !tm_read_split !tm_import_scan !cnt_files !cnt_bytes
       !tm_fold !tm_find_assign !tm_classify_body
       !tm_assign_call !tm_assign_op !tm_assign_other !tm_direct;
-  { sigs = List.rev_map (fun n -> Hashtbl.find ctx.sig_tbl n) ctx.sigs_rev;
+  { sigs = fl_sigs_walk ctx.sig_tbl [] ctx.sigs_rev;
     consts = List.rev ctx.consts_rev;
     insts = Array.of_list (List.rev ctx.insts_rev) }
 
@@ -5176,31 +5187,47 @@ let parse_file ?(extra_paths = []) path =
       (Unix.gettimeofday () -. t0) (List.length lines);
   flatten_lines ~extra_paths lines
 
+(* unit 188: parse_string line scan + import expansion walks at
+   top level (were scan/concat_map closures per parse_string;
+   line order, CR strip and import recursion verbatim) *)
+let rec ps_scan source filename n start lineno acc =
+  match String.index_from_opt source start '\n' with
+  | Some i ->
+      let len = i - start in
+      let len =
+        if len > 0 && source.[i - 1] = '\r' then len - 1 else len
+      in
+      ps_scan source filename n (i + 1) (lineno + 1)
+        ({ src = source; off = start; len; file = filename; lineno;
+           fnw = -1 } :: acc)
+  | None ->
+      let len = n - start in
+      let len =
+        if len > 0 && source.[n - 1] = '\r' then len - 1 else len
+      in
+      List.rev
+        ({ src = source; off = start; len; file = filename; lineno;
+           fnw = -1 } :: acc)
+
+let rec ps_expand ctx0 filename extra_paths acc = function
+  | [] -> List.rev acc
+  | ln :: rest ->
+      if is_import_line ln then begin
+        let p =
+          parse_import_path (line_text ln) ~file:ln.file
+            ~lineno:ln.lineno in
+        let resolved =
+          resolve_import ~from_file:filename ~extra_paths p in
+        ps_expand ctx0 filename extra_paths
+          (List.rev_append
+             (collect_file ctx0 ~sidecar:false resolved) acc)
+          rest
+      end
+      else ps_expand ctx0 filename extra_paths (ln :: acc) rest
+
 let parse_string ?(filename = "<string>") ?(extra_paths = []) source =
   (* unit 115: span scan, same lines as split_on_char + CR strip *)
-  let lines =
-    let n = String.length source in
-    let rec scan start lineno acc =
-      match String.index_from_opt source start '\n' with
-      | Some i ->
-          let len = i - start in
-          let len =
-            if len > 0 && source.[i - 1] = '\r' then len - 1 else len
-          in
-          scan (i + 1) (lineno + 1)
-            ({ src = source; off = start; len; file = filename; lineno; fnw = -1 }
-             :: acc)
-      | None ->
-          let len = n - start in
-          let len =
-            if len > 0 && source.[n - 1] = '\r' then len - 1 else len
-          in
-          List.rev
-            ({ src = source; off = start; len; file = filename; lineno; fnw = -1 }
-             :: acc)
-    in
-    scan 0 1 []
-  in
+  let lines = ps_scan source filename (String.length source) 0 1 [] in
   (* @import inside a string resolves relative to the virtual file's
      directory (usually the current directory for "<string>"). *)
   let ctx0 =
@@ -5210,19 +5237,7 @@ let parse_string ?(filename = "<string>") ?(extra_paths = []) source =
       insts_rev = []; inst_count = 0; expanded_counter = 0; pending_upstream = None;
       macro_serial = 0; sig_counter = 0; include_stack = []; macro_depth = 0; expanded_lines = 0 }
   in
-  let expanded =
-    Util.concat_map
-      (fun ln ->
-         if is_import_line ln then begin
-           let p = parse_import_path (line_text ln) ~file:ln.file ~lineno:ln.lineno in
-           let resolved =
-             resolve_import ~from_file:filename ~extra_paths p
-           in
-           collect_file ctx0 ~sidecar:false resolved
-         end
-         else [ ln ])
-      lines
-  in
+  let expanded = ps_expand ctx0 filename extra_paths [] lines in
   flatten_lines ~extra_paths expanded
 
 (* Shared with the SAB decoder: parse a rendered call argument list. *)
