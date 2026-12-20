@@ -4937,6 +4937,59 @@ openssl，两轮全量同名，属已知 tls mtls
 flaky 家族，与本单元 sqlite 改动无关）。下一步：pg/mysql
 真服务器差分。
 
+
+单元137 语句目标表自身触发器逐行交错序
+（interp+ASM 同语义，口径先经 python3
+sqlite3 3.45.1 实测；文件格式为自有格式，
+不与 SQLite 互读）：收口单元136 明记偏离的
+大部。实测口径：多行 INSERT 逐候选
+BEFORE→行变更→FK 动作→AFTER 交错（体见
+中间态、体改/删后续候选所遇状态、体写他表
+触发器嵌套交错）；REPLACE/OR REPLACE 冲突
+删行不 firing 目标表 DELETE 触发器（FK 级联
+子触发器照常，序为 BEFORE INSERT→级联→
+AFTER INSERT）；无变化 UPDATE 照常 firing
+BEFORE/AFTER UPDATE（WHERE 子集只 firing
+命中行，父键无变化不级联）；INSERT OR
+IGNORE 被跳过候选（冲突/NOT NULL/CHECK）
+仍 firing BEFORE INSERT、不 firing AFTER；
+UPSERT 每候选先 firing BEFORE INSERT，DO
+UPDATE 再 firing BEFORE/AFTER UPDATE（无变化
+亦然），DO NOTHING/WHERE 假只有 BEFORE
+INSERT；同事件多触发器逆创建序 firing
+（BEFORE/AFTER×INSERT/UPDATE/DELETE 与
+DROP 后重建均实测逆序，SQLite 文档称未定序，
+本引擎采实测序，FK 子触发器同路）。修复点：
+exec 模式多行 VALUES INSERT（无 RETURNING、
+无 ? 参数、触发器体语句同路）双侧逐候选
+分解执行（interp 逐行 sq_execute、ASM
+wrapper 文本切分 tuple 逐行重入），整句原子
+恢复不变；UPDATE/OR IGNORE/OR REPLACE/
+UPSERT 事件改候选/命中行处理时逐行记录
+（每深度槽、至多 64 条，超界候选事件丢弃），
+不再批差分猜测。既有期望随真语义更新：
+同事件序、无变化 UPDATE、REPLACE DELETE
+日志、IGNORE/UPSERT BEFORE INSERT 与多行
+INSERT 日志序。剩余偏离：多行 UPDATE/
+DELETE 与 INSERT..SELECT、RETURNING/? 参数/
+prepare-step 多行 INSERT 仍批差分——BEFORE
+集中句前、AFTER 集中句后，多父行 FK 级联在
+父 AFTER 前集中完成（SQLite 逐父行交错），
+体改/删后续行不重判命中集；BEFORE INSERT
+的 NEW 行id 别名自动赋值时本引擎给赋值后
+值、SQLite 给 -1；recursive_triggers pragma
+不支持、体递归开式深度界 8（与 SQLite 默认
+关不同）；UPDATE OF 与 RAISE 建触发器回 1；
+OR FAIL/OR ROLLBACK 与 UPDATE OR 形不支持
+回 1；FK 常开、失败回 1 非 19 等既有偏离
+不变。新增 trig137 双侧同语料 371 项检查与
+跨后端相位 10 项（write 21/read 26/read2 11
+项检查）。全量 test_sci 1111 passed / 0
+failed（基线 1098/1，唯一失败 tls mtls
+flaky 本轮通过；新增 trig137 双侧 2 项与
+跨后端相位 10 项）。下一步：pg/mysql 真
+服务器差分。
+
 ## 已知偏差（与 sci 的语义近似点）
 
 - 所有权结算：sci 的 effects/ownership-ledger 证据系统（store 转交、

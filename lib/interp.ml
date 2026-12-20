@@ -9878,6 +9878,61 @@ let sq_row_conflicts sets cand row =
          pairs_)
     sets
 
+(* Unit 137: trigger nesting depth (moved here so the
+   apply loops below can record per-depth events) and
+   the recorded statement events.  UPDATE matched rows
+   (including no-change rows), INSERT OR IGNORE /
+   OR REPLACE candidates and UPSERT candidates record
+   their trigger events as they are processed, in
+   candidate order, because batch diffing cannot see
+   them: a no-change UPDATE fires BEFORE/AFTER UPDATE
+   in SQLite, a skipped IGNORE / DO NOTHING candidate
+   still fires BEFORE INSERT, an UPSERT candidate
+   fires BEFORE INSERT before its BEFORE/AFTER UPDATE
+   (or AFTER INSERT), and REPLACE conflict-deleted
+   rows fire no DELETE triggers (all python3 sqlite3
+   measured).  Entry mask bit0 = BEFORE fires, bit1 =
+   AFTER fires.  Slots are per trigger depth so a
+   nested body / FK cascade statement never clobbers
+   the enclosing statement's record; at most 64
+   entries per statement (the ASM event buffer bound;
+   further candidate events are dropped, documented).
+   sq_c137_decomp gates the multi-row VALUES INSERT
+   per-row decomposition in sq_execute to the exec
+   facade and trigger bodies, matching the ASM
+   wrapper's exec-mode decomposition. *)
+let sq_trig_depth = ref 0
+
+let sq_c137_decomp = ref false
+
+type sq_c137_entry =
+  int * sqlite_cell list option * sqlite_cell list option
+  * int ref
+
+let sq_c137_rec : sq_c137_entry list ref array =
+  Array.init 9 (fun _ -> ref [])
+
+let sq_c137_slot () =
+  sq_c137_rec.(min !sq_trig_depth 8)
+
+let sq_c137_reset () =
+  if !sq_trig_depth <= 8 then (sq_c137_slot ()) := []
+
+let sq_c137_record event old_row new_row mask =
+  let slot = sq_c137_slot () in
+  if !sq_trig_depth > 8 || List.length !slot >= 64
+  then None
+  else begin
+    let entry = (event, old_row, new_row, ref mask) in
+    slot := !slot @ [ entry ];
+    Some entry
+  end
+
+let sq_c137_upgrade entry mask =
+  match entry with
+  | Some (_, _, _, m) -> m := mask
+  | None -> ()
+
 (* unit 84 INSERT OR IGNORE (mode 1) / OR REPLACE
    (mode 2): candidates are processed one by one in
    written / source order against the evolving table
@@ -9898,6 +9953,7 @@ let sq_row_conflicts sets cand row =
    an ignored or replacing row).  The candidate is
    appended at the end.  Raises Sq_error 1 / 13. *)
 let sq_insert_apply db t mode new_rows =
+  sq_c137_reset ();
   let sets = sq_unique_sets db t in
   let cur = ref t.sq_rows in
   (* unit 86: appended rows in processing order *)
@@ -9913,6 +9969,12 @@ let sq_insert_apply db t mode new_rows =
           rowid assignment, before NOT NULL / CHECK /
           uniqueness judge the candidate *)
        let row = sq_gen_row t row in
+       (* unit 137: every candidate fires BEFORE INSERT,
+          even one OR IGNORE then skips; AFTER INSERT
+          only when it appends (mask upgraded below) *)
+       let c137_entry =
+         sq_c137_record 0 None (Some row) 1
+       in
        let notnull_bad =
          List.exists2
            (fun nn cell -> nn && sq_cell_is_null cell)
@@ -9939,6 +10001,7 @@ let sq_insert_apply db t mode new_rows =
                  !cur;
            if List.length !cur >= 32 then raise (Sq_error 13);
            cur := !cur @ [ row ];
+           sq_c137_upgrade c137_entry 3;
            ret := row :: !ret
          end
        end)
@@ -10026,6 +10089,7 @@ let sq_validate_upsert db t = function
    no-target DO NOTHING skips on any set conflict.
    Raises Sq_error 1 / 13. *)
 let sq_upsert_apply db binds t up new_rows =
+  sq_c137_reset ();
   let sets = sq_unique_sets db t in
   let target_set =
     Option.bind up.sq_up_target
@@ -10059,6 +10123,12 @@ let sq_upsert_apply db binds t up new_rows =
        (* unit 104: excluded.<generated> reads the
           computed candidate value, as SQLite *)
        let cand = sq_gen_row t cand in
+       (* unit 137: every candidate fires BEFORE INSERT
+          first (even DO NOTHING / WHERE-false / update
+          outcomes); AFTER INSERT only on append *)
+       let c137_entry =
+         sq_c137_record 0 None (Some cand) 1
+       in
        if notnull_bad cand then raise (Sq_error 1);
        (* unit 88: candidate CHECK before the conflict
           decision, even DO NOTHING / false WHERE *)
@@ -10130,6 +10200,10 @@ let sq_upsert_apply db binds t up new_rows =
                      && sq_row_conflicts sets new_old row
                   then raise (Sq_error 1))
                !cur;
+             (* unit 137: the DO UPDATE fires BEFORE/AFTER
+                UPDATE even when nothing changes *)
+             ignore
+               (sq_c137_record 1 (Some old) (Some new_old) 3);
              cur :=
                List.mapi
                  (fun j row -> if j = idx then new_old else row)
@@ -10141,6 +10215,7 @@ let sq_upsert_apply db binds t up new_rows =
            then raise (Sq_error 1);
            if List.length !cur >= 32 then raise (Sq_error 13);
            cur := !cur @ [ cand ];
+           sq_c137_upgrade c137_entry 3;
            ret := cand :: !ret)
     new_rows;
   (!cur, List.rev !ret)
@@ -13632,6 +13707,17 @@ let sq_execute_raw db binds = function
       let result =
         sq_returning_result binds t returning ret_rows
       in
+      (* unit 137: matched rows fire BEFORE/AFTER UPDATE
+         even when the SET changes nothing (SQLite) *)
+      sq_c137_reset ();
+      List.iter2
+        (fun old_row (new_row, (_, matched)) ->
+           if matched then
+             ignore
+               (sq_c137_record 1 (Some old_row)
+                  (Some new_row) 3))
+        t.sq_rows
+        (List.map2 (fun n p -> (n, p)) new_rows pairs);
       t.sq_rows <- new_rows;
       result
   | Sq_delete (tname, where, returning) as stmt ->
@@ -14877,7 +14963,8 @@ let sq_select db binds stmt =
    FOREIGN KEY actions use to fire child-table
    triggers (installed after sq_execute below,
    since firing a body re-enters sq_execute). *)
-let sq_trig_depth = ref 0
+(* (sq_trig_depth is defined with the unit-137
+   recorded events above sq_insert_apply.) *)
 
 (* Unit 136: trigger events already fired inside a
    statement (by a FOREIGN KEY action on the
@@ -15870,22 +15957,27 @@ let sq_execute_core db binds stmt =
       raise e
   end
 
-(* Unit 95 trigger firing.  Events are judged by
-   batch diffing the target table before/after the
-   statement (documented deviation from SQLite's
-   per-row interleaving): UPDATE pairs rows by
-   index and fires on changed rows only (a no-change
-   UPDATE does not fire); INSERT/REPLACE/UPSERT and
-   DELETE use multiset difference (REPLACE deleted
-   rows fire DELETE, UPSERT DO UPDATE changed rows
-   fire UPDATE and inserted rows INSERT, skipped
-   rows fire nothing, BEFORE included).  BEFORE
-   bodies run whole before the statement (trial
-   execution judges the events, then the statement
-   re-executes), AFTER bodies whole after it;
-   group order BEFORE = INSERT, DELETE, UPDATE and
-   AFTER = DELETE, INSERT, UPDATE, rows in table
-   order, triggers in creation order.  Body
+(* Unit 95 trigger firing, unit 137 statement-target
+   order.  A multi-row VALUES INSERT on a triggered
+   table decomposes per candidate in exec mode (see
+   sq_execute), so BEFORE / row / FK action / AFTER
+   interleave per row as SQLite.  The remaining
+   forms judge events whole-statement: UPDATE,
+   INSERT OR IGNORE / OR REPLACE and UPSERT events
+   are recorded as candidates / matched rows are
+   processed (sq_c137_rec: a no-change UPDATE fires,
+   every IGNORE / UPSERT candidate fires BEFORE
+   INSERT, REPLACE conflict-deleted rows fire no
+   DELETE), plain INSERT and DELETE use multiset
+   difference.  BEFORE bodies run whole before the
+   statement (trial execution judges the events,
+   then the statement re-executes), AFTER bodies
+   whole after it; recorded events keep candidate
+   order within a timing, difference events group
+   BEFORE = INSERT, DELETE, UPDATE and AFTER =
+   DELETE, INSERT, UPDATE, rows in table order;
+   same-event triggers fire in reverse creation
+   order (measured).  Body
    statements re-enter sq_execute, so they fire
    further triggers (recursive_triggers=ON style)
    to depth 8; a statement at depth 8 that would
@@ -15901,6 +15993,115 @@ let sq_execute_core db binds stmt =
    (see sq_fk_enforce), so a cascade interleaves
    depth-first even though the statement target's
    own events stay batch-diffed. *)
+(* Unit 137: does an expression / WHERE / UPSERT carry
+   a ? parameter?  The VALUES decomposition below only
+   runs without parameters, matching the ASM textual
+   split (sequential ? numbering would break). *)
+let rec sq_c137_expr_param = function
+  | Sq_expr_param _ -> true
+  | Sq_expr_lit _ | Sq_expr_col _ -> false
+  | Sq_expr_neg e | Sq_expr_cast (_, e)
+  | Sq_expr_collate (_, e) -> sq_c137_expr_param e
+  | Sq_expr_bin (_, a, b) ->
+      sq_c137_expr_param a || sq_c137_expr_param b
+  | Sq_expr_func (_, args) ->
+      List.exists sq_c137_expr_param args
+  | Sq_expr_case (base, whens, els) ->
+      Option.fold ~none:false ~some:sq_c137_expr_param base
+      || List.exists
+           (fun (w, e) ->
+              sq_c137_expr_param e
+              || (match w with
+                  | Sq_when_val e -> sq_c137_expr_param e
+                  | Sq_when_pred p -> sq_c137_pred_param p))
+           whens
+      || Option.fold ~none:false ~some:sq_c137_expr_param els
+  | Sq_expr_scalar sc ->
+      sq_c137_expr_param sc.sq_sc_item
+      || sq_c137_where_param sc.sq_sc_where
+
+and sq_c137_pred_param = function
+  | Sq_pred_truthy e -> sq_c137_expr_param e
+  | Sq_pred_cmp (a, _, b) ->
+      sq_c137_expr_param a || sq_c137_expr_param b
+  | Sq_pred_is (e, _, v) ->
+      sq_c137_expr_param e
+      || Option.fold ~none:false ~some:sq_c137_expr_param v
+  | Sq_pred_between (e, _, a, b) ->
+      sq_c137_expr_param e || sq_c137_expr_param a
+      || sq_c137_expr_param b
+  | Sq_pred_in (e, _, vs) ->
+      sq_c137_expr_param e
+      || List.exists
+           (function Sq_param _ -> true | _ -> false) vs
+  | Sq_pred_like (e, _, v, _) | Sq_pred_glob (e, _, v) ->
+      sq_c137_expr_param e
+      || (match v with Sq_param _ -> true | _ -> false)
+
+and sq_c137_where_param (conds, _, _) =
+  List.exists
+    (function
+      | Sq_cond_expr (a, _, b) ->
+          sq_c137_expr_param a || sq_c137_expr_param b
+      | Sq_cond_cmp (_, _, v) ->
+          (match v with Sq_param _ -> true | _ -> false)
+      | Sq_cond_is (e, _, v)
+      | Sq_cond_like (e, _, v, _) | Sq_cond_glob (e, _, v) ->
+          sq_c137_expr_param e
+          || (match v with Sq_param _ -> true | _ -> false)
+      | Sq_cond_null (e, _) -> sq_c137_expr_param e
+      | Sq_cond_between (_, _, a, b) ->
+          List.exists
+            (function Sq_param _ -> true | _ -> false) [ a; b ]
+      | Sq_cond_in (_, _, vs) ->
+          List.exists
+            (function Sq_param _ -> true | _ -> false) vs
+      | Sq_cond_in_sub (_, _, sub) ->
+          sq_c137_where_param sub.sq_sub_where
+      | Sq_cond_exists (_, sub) ->
+          sq_c137_where_param sub.sq_sub_where)
+    conds
+
+(* The ASM textual split also declines when the suffix
+   mentions a RETURNING identifier (a column so named
+   in the UPSERT clause); mirror that here. *)
+let sq_c137_upsert_returning_name = function
+  | None -> false
+  | Some up ->
+      let is_ret c = sq_upper c = "RETURNING" in
+      (match up.sq_up_sets with
+       | None -> false
+       | Some sets ->
+           List.exists
+             (fun (c, e) ->
+                is_ret c
+                || Option.fold ~none:false
+                     ~some:(fun e ->
+                        List.exists
+                          (fun (_, c) -> is_ret c)
+                          (sq_expr_cols e))
+                     e)
+             sets)
+      || (let (conds, _, _) = up.sq_up_where in
+          List.exists
+            (fun cond ->
+               List.exists (fun (_, c) -> is_ret c)
+                 (sq_cond_cols cond))
+            conds)
+
+let sq_c137_upsert_param = function
+  | None -> false
+  | Some up ->
+      (match up.sq_up_sets with
+       | None -> false
+       | Some sets ->
+           List.exists
+             (fun (_, e) ->
+                Option.fold ~none:false
+                  ~some:sq_c137_expr_param e)
+             sets)
+      || sq_c137_where_param up.sq_up_where
+
 let rec sq_trig_fire db tname timing evs =
   let (cols, col_colls) =
     match sq_table_of db tname with
@@ -15977,12 +16178,28 @@ let rec sq_trig_fire db tname timing evs =
                        cells;
                      sq_with_param_coll colls
                        (fun () ->
-                          ignore
-                            (sq_execute db binds
-                               (sq_parse sub))))
+                          (* unit 137: body statements run
+                             in exec mode, as the ASM fire
+                             path, so a multi-row VALUES
+                             INSERT in a body decomposes *)
+                          let saved = !sq_c137_decomp in
+                          sq_c137_decomp := true;
+                          (try
+                             ignore
+                               (sq_execute db binds
+                                  (sq_parse sub))
+                           with e ->
+                             sq_c137_decomp := saved;
+                             raise e);
+                          sq_c137_decomp := saved))
                   tr.sq_tr_body
             end)
-         db.sq_triggers)
+         (* unit 137: same-event triggers fire in reverse
+            creation order (python3 sqlite3 measured for
+            BEFORE/AFTER x INSERT/UPDATE/DELETE and after
+            DROP+recreate; SQLite documents the order as
+            undefined, the measured order is adopted) *)
+         (List.rev db.sq_triggers))
     evs
 
 and sq_execute db binds stmt =
@@ -15998,6 +16215,58 @@ and sq_execute db binds stmt =
   in
   match target with
   | None -> sq_execute_core db binds stmt
+  | Some tname
+    when !sq_c137_decomp
+         && (match stmt with
+             | Sq_insert (_, _, _, rows, up, None, false) ->
+                 List.length rows > 1
+                 && not
+                      (List.exists
+                         (List.exists
+                            (function
+                              | Sq_param _ -> true
+                              | _ -> false))
+                         rows)
+                 && not (sq_c137_upsert_param up)
+                 && not (sq_c137_upsert_returning_name up)
+             | _ -> false) ->
+      (* Unit 137: a multi-row VALUES INSERT on a table
+         with triggers executes candidate by candidate
+         (exec facade and trigger bodies only, no
+         RETURNING, no ? parameters), so BEFORE / row /
+         FOREIGN KEY action / AFTER interleave per row
+         exactly as SQLite, and a body sees and can
+         change the state later candidates meet.  The
+         whole statement stays atomic: any failure
+         restores the pre-statement tables/indexes.
+         INSERT..SELECT, RETURNING, ?-parameter and
+         prepare/step forms keep the batch path below
+         (documented deviation), as in the ASM wrapper. *)
+      let snap_tables =
+        List.map (fun t -> { t with sq_rows = t.sq_rows })
+          db.sq_tables
+      in
+      let snap_indexes = db.sq_indexes in
+      (match stmt with
+       | Sq_insert (mode, _, cols, rows, up, _, _) ->
+           (try
+              List.iter
+                (fun row ->
+                   ignore
+                     (sq_execute db binds
+                        (Sq_insert
+                           (mode, tname, cols, [ row ], up,
+                            None, false))))
+                rows
+            with e ->
+              db.sq_tables <-
+                List.map
+                  (fun t -> { t with sq_rows = t.sq_rows })
+                  snap_tables;
+              db.sq_indexes <- snap_indexes;
+              raise e);
+           None
+       | _ -> assert false)
   | Some tname ->
       let copy_tables tables =
         List.map (fun t -> { t with sq_rows = t.sq_rows })
@@ -16115,6 +16384,29 @@ and sq_execute db binds stmt =
         if timing = 0 then ins @ del @ upd
         else del @ ins @ upd
       in
+      (* unit 137: UPDATE / OR IGNORE / OR REPLACE /
+         UPSERT events come from the recorded candidate
+         processing (see sq_c137_rec), in candidate
+         order; plain INSERT and DELETE keep the batch
+         difference *)
+      let recorded =
+        match stmt with
+        | Sq_update _ -> true
+        | Sq_insert (mode, _, _, _, up, _, _)
+        | Sq_insert_select (mode, _, _, _, _, _, up, _) ->
+            mode <> 0 || up <> None
+        | _ -> false
+      in
+      let stmt_depth = min !sq_trig_depth 8 in
+      let events_rec timing recs =
+        let bit = if timing = 0 then 1 else 2 in
+        List.filter_map
+          (fun (event, old_row, new_row, mask) ->
+             if !mask land bit <> 0
+             then Some (event, old_row, new_row)
+             else None)
+          recs
+      in
       let has_timing timing =
         List.exists
           (fun tr ->
@@ -16190,12 +16482,17 @@ and sq_execute db binds stmt =
              raise e
          in
          sq_fk_trial_skip := false;
+         let rec1 = !(sq_c137_rec.(stmt_depth)) in
          let new_rows = rows_of db.sq_tables in
          let before_evs =
-           filter_evs 0 (events 0 old_rows new_rows)
+           filter_evs 0
+             (if recorded then events_rec 0 rec1
+              else events 0 old_rows new_rows)
          in
          let after_evs =
-           filter_evs 1 (events 1 old_rows new_rows)
+           filter_evs 1
+             (if recorded then events_rec 1 rec1
+              else events 1 old_rows new_rows)
          in
          if (before_evs <> [] || after_evs <> [])
             && !sq_trig_depth >= 8
@@ -16211,9 +16508,12 @@ and sq_execute db binds stmt =
            decr sq_trig_depth;
            let old_rows2 = rows_of db.sq_tables in
            let result = sq_execute_core db binds stmt in
+           let rec2 = !(sq_c137_rec.(stmt_depth)) in
            let new_rows2 = rows_of db.sq_tables in
            let after_evs =
-             filter_evs 1 (events 1 old_rows2 new_rows2)
+             filter_evs 1
+               (if recorded then events_rec 1 rec2
+                else events 1 old_rows2 new_rows2)
            in
            if after_evs <> [] && has_timing 1 then begin
              record_batch 1 after_evs;
@@ -37507,10 +37807,19 @@ and call_builtin it name args =
                         (sq_select_conn db (Hashtbl.create 1)
                            schema parsed)
                   | _ ->
-                      (* unit 86: RETURNING rows discarded *)
-                      ignore
-                        (sq_execute_conn db (Hashtbl.create 1)
-                           schema parsed));
+                      (* unit 86: RETURNING rows discarded;
+                         unit 137: exec mode decomposes a
+                         multi-row VALUES INSERT per row *)
+                      let saved = !sq_c137_decomp in
+                      sq_c137_decomp := true;
+                      (try
+                         ignore
+                           (sq_execute_conn db
+                              (Hashtbl.create 1) schema parsed)
+                       with e ->
+                         sq_c137_decomp := saved;
+                         raise e);
+                      sq_c137_decomp := saved);
                  VInt 0L
                with Sq_error code -> VInt (Int64.of_int code)
            end)
