@@ -11751,12 +11751,52 @@ def datarow(c, cells):
     body=struct.pack('>H',len(cells))
     for v in cells:
         if v is None: body+=struct.pack('>i',-1)
+        elif isinstance(v,bytes): body+=struct.pack('>I',len(v))+v
         else: body+=struct.pack('>I',len(v))+v.encode()
     msg(c,b'D',body)
 def err(c, code, message, detail=''):
     body=b'SERROR\0VERROR\0C'+cstr(code)+b'M'+cstr(message)
     if detail: body+=b'D'+cstr(detail)
     msg(c,b'E',body+b'\0')
+
+W123_OIDS=[20,21,23,16,701,700,1700,25,17,1082,1083,1114,1184,2950,3802,25,25,23,701,16,1082,1700,2950,17,1043,700,21,20,1114,1184,1083,3802]
+def w123_fields(n=32):
+    return [('n'*100 if i==31 else 'c%d'%i,W123_OIDS[i%32]) for i in range(n)]
+def w123_null(r,c):
+    return r==0 or (r==2 and c%2==0) or (r==3 and c%2==1)
+def w123_val(r,c):
+    if w123_null(r,c): return None
+    p=r%2; cy=r%4
+    if c==0: return b'-9223372036854775808' if p==0 else b'9223372036854775807'
+    if c==1: return b'-32768' if p==0 else b'32767'
+    if c==2: return b'-2147483648' if p==0 else b'2147483647'
+    if c==3: return b't' if p==0 else b'f'
+    if c==4: return [b'Infinity',b'-Infinity',b'NaN',b'1.5e-07'][cy]
+    if c==5: return [b'3.4028235e+38',b'1.17549435e-38',b'-0',b'NaN'][cy]
+    if c==6: return b'-123.4500' if p==0 else b'12345678901234567890.123456789'
+    if c==7: return b''
+    if c==8: return b'\\x00ff10' if p==0 else b'a\x00\xff\xfb\'"\\\n\t'
+    if c==9: return [b'2024-02-29',b'infinity',b'-infinity',b'4713-01-01 BC'][cy]
+    if c==10: return [b'23:59:59.999999',b'00:00:00',b'24:00:00',b'01:02:03.12'][cy]
+    if c==11: return b'2024-02-29 01:02:03.123456' if p==0 else b'infinity'
+    if c==12: return b'2024-02-29 01:02:03.12+00' if p==0 else b'2024-02-29 01:02:03-05:30'
+    if c==13: return ('550e8400-e29b-41d4-a716-%012d'%r).encode()
+    if c==14: return [b'{"a":1}',b'[1,2,3]',b'"x"',b'null'][cy]
+    return b'q'*300
+def w123_full(c,desc=True):
+    if desc: rowdesc(c,w123_fields())
+    for r in range(128): datarow(c,[w123_val(r,cc) for cc in range(16)])
+    msg(c,b'C',cstr('SELECT 128'))
+def w123_arena_val(r,c):
+    head=('%03d:%02d:'%(r,c)).encode()
+    return head+bytes([65+(r+c)%26])*(31-len(head))+bytes([33+(r*16+c)%90])
+def w123_arena(c,over=False):
+    rowdesc(c,w123_fields())
+    for r in range(128):
+        cells=[w123_arena_val(r,cc) for cc in range(16)]
+        if over and r==127: cells[15]=cells[15]+b'!'
+        datarow(c,cells)
+    msg(c,b'C',cstr('SELECT 128'))
 
 def handle(c):
         try:
@@ -11892,6 +11932,32 @@ def handle(c):
                     elif 'longname' in sql:
                         rowdesc(c,[('n'*100,25)]); datarow(c,['v'])
                         msg(c,b'C',cstr('SELECT 1')); ready(c,txn[0])
+                    elif 'w123full' in sql:
+                        w123_full(c); ready(c,txn[0])
+                    elif 'w123short' in sql:
+                        rowdesc(c,w123_fields())
+                        datarow(c,[b's0',b's1',b's2',b's3',b's4x'])
+                        datarow(c,[b't0',None,b't2',b'',b't4y'])
+                        msg(c,b'C',cstr('SELECT 2')); ready(c,txn[0])
+                    elif 'w123mismatch' in sql:
+                        rowdesc(c,[('a',23),('b',25),('c',16),('d',701)])
+                        datarow(c,['v%d'%i for i in range(16)])
+                        msg(c,b'C',cstr('SELECT 1')); ready(c,txn[0])
+                    elif 'w123notdesc' in sql:
+                        datarow(c,[b'x',b'y'])
+                        msg(c,b'C',cstr('SELECT 1')); ready(c,txn[0])
+                    elif 'w123arenaover' in sql:
+                        w123_arena(c,True); ready(c,txn[0])
+                    elif 'w123arena' in sql:
+                        w123_arena(c); ready(c,txn[0])
+                    elif 'w123fields33' in sql:
+                        rowdesc(c,w123_fields(33))
+                        datarow(c,[b'x']*16)
+                        msg(c,b'C',cstr('SELECT 1')); ready(c,txn[0])
+                    elif 'w123row17' in sql:
+                        rowdesc(c,w123_fields())
+                        datarow(c,[b'x']*17)
+                        msg(c,b'C',cstr('SELECT 1')); ready(c,txn[0])
                     elif 'wide17' in sql:
                         rowdesc(c,[(f'c{i}',25) for i in range(17)])
                         datarow(c,['x']*17); msg(c,b'C',cstr('SELECT 1')); ready(c,txn[0])
@@ -11926,9 +11992,15 @@ def handle(c):
                     if b[:1]==b'S':
                         msg(c,b't',struct.pack('>H',npar_saved[0])+b''.join(struct.pack('>I',25) for _ in range(npar_saved[0])))
                         if 'updprep' in last_sql[0]: msg(c,b'n')
+                        elif 'w123prep33' in last_sql[0]: rowdesc(c,w123_fields(33))
+                        elif 'w123full' in last_sql[0]: rowdesc(c,w123_fields())
                         else: rowdesc(c,[('v',25)])
                     elif 'updprep' in last_sql[0]:
                         msg(c,b'n')
+                    elif 'w123prep33' in last_sql[0]:
+                        rowdesc(c,w123_fields(33))
+                    elif 'w123full' in last_sql[0]:
+                        rowdesc(c,w123_fields())
                     else:
                         rowdesc(c,[('v',25)])
                 elif k==b'B':
@@ -11949,7 +12021,12 @@ def handle(c):
                     else:
                         msg(c,b'2')
                 elif k==b'E':
-                    if 'updprep' in last_sql[0]:
+                    if 'w123prep33' in last_sql[0]:
+                        datarow(c,[b'x']*16)
+                        msg(c,b'C',cstr('SELECT 1'))
+                    elif 'w123full' in last_sql[0]:
+                        w123_full(c,False)
+                    elif 'updprep' in last_sql[0]:
                         msg(c,b'C',cstr('UPDATE 7'))
                     elif 'copyin' in last_sql[0]:
                         msg(c,b'G',b'\x00\x00\x01\x00\x01')
@@ -12036,6 +12113,18 @@ let pg_src_template = {|
 @const SQL_UPDPREP = utf8:"updprep $1"
 @const SQL_BINDERR = utf8:"binderr $1"
 @const BINDBOOM = utf8:"bindboom"
+@const SQL_W123FULL = utf8:"w123full"
+@const SQL_W123SHORT = utf8:"w123short"
+@const SQL_W123MISMATCH = utf8:"w123mismatch"
+@const SQL_W123NOTDESC = utf8:"w123notdesc"
+@const SQL_W123ARENA = utf8:"w123arena"
+@const SQL_W123ARENAOVER = utf8:"w123arenaover"
+@const SQL_W123FIELDS33 = utf8:"w123fields33"
+@const SQL_W123ROW17 = utf8:"w123row17"
+@const SQL_W123PREP33 = utf8:"w123prep33"
+@const SQL_MANYROWS = utf8:"manyrows"
+@const EXP_C0 = utf8:"c0"
+@const EXP_INFPG = utf8:"Infinity"
 @const EXP_P0 = utf8:"1e+16"
 @const EXP_P1 = utf8:"1.5e+20"
 @const EXP_P2 = utf8:"1e-05"
@@ -12120,6 +12209,100 @@ L_N:
     !done
     !i
     return 0
+@cell_byte(&p: ptr, idx: i64, ln: i64) -> i64:
+L_ENTRY:
+    has = ugt ln, 0
+    br has -> L_W123Y, L_W123N
+L_W123Y:
+    !has
+    !ln
+    q = add p, idx
+    !idx
+    !p
+    v = load q+0 as u8
+    !q
+    return v
+L_W123N:
+    !has
+    !ln
+    !idx
+    !p
+    return 0
+@wide_sum(h: i64) -> i64:
+L_ENTRY:
+    slot = alloc 8
+    buf = alloc 512
+    acc = 0
+    row = 0
+    jmp L_W123RH
+L_W123RH:
+    rdone = uge row, 128
+    br rdone -> L_W123RD, L_W123RB
+L_W123RB:
+    !rdone
+    col = 0
+    jmp L_W123CH
+L_W123CH:
+    cdone = uge col, 16
+    br cdone -> L_W123CD, L_W123CB
+L_W123CB:
+    !cdone
+    store slot+0, 0 as i64
+    rc1 = call @sa_pg_cell_is_null(h, row, col, &slot)
+    isn = load slot+0 as u64
+    store slot+0, 0 as i64
+    rc2 = call @sa_pg_cell_len(h, row, col, &slot)
+    ln = load slot+0 as u64
+    rc3 = call @sa_pg_cell_copy(h, row, col, &buf, 512, &slot)
+    fb = call @cell_byte(&buf, 0, ln)
+    lastidx = sub ln, 1
+    lb = call @cell_byte(&buf, lastidx, ln)
+    !lastidx
+    idx = mul row, 16
+    idx = add idx, col
+    w = add idx, 1
+    !idx
+    t = mul ln, 131
+    t2 = mul fb, 17
+    t = add t, t2
+    !t2
+    t = add t, lb
+    t2 = mul isn, 1009
+    t = add t, t2
+    !t2
+    t2 = mul rc2, 3
+    t2 = add t2, rc1
+    t3 = mul rc3, 7
+    t2 = add t2, t3
+    !t3
+    t2 = mul t2, 7919
+    t = add t, t2
+    !t2
+    t = mul t, w
+    !w
+    acc = add acc, t
+    !t
+    !rc1
+    !rc2
+    !rc3
+    !isn
+    !ln
+    !fb
+    !lb
+    col = add col, 1
+    jmp L_W123CH
+L_W123CD:
+    !cdone
+    !col
+    row = add row, 1
+    jmp L_W123RH
+L_W123RD:
+    !rdone
+    !row
+    !slot
+    !buf
+    !h
+    return acc
 @ffi_wrapper main() -> i32:
 L_ENTRY:
     cnt = 0
@@ -13373,11 +13556,407 @@ L_ENTRY:
     c = call @chk(r, 0)
     cnt = add cnt, c
     !c
+    r = call @sa_pg_exec(h, &SQL_W123FULL, 8)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_result_cols(h, &slot)
+    v = load slot+0 as u64
+    c = call @chk(v, 32)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_result_rows(h, &slot)
+    v = load slot+0 as u64
+    c = call @chk(v, 128)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_rows_affected(h, &slot)
+    v = load slot+0 as u64
+    c = call @chk(v, 128)
+    cnt = add cnt, c
+    !c
+    v = call @wide_sum(h)
+    c = call @chk(v, 10869949003)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_col_name(h, 0, &buf, 64, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chks(&buf, &EXP_C0, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_col_name(h, 31, &buf, 64, &slot)
+    v = load slot+0 as u64
+    c = call @chk(v, 63)
+    cnt = add cnt, c
+    !c
+    b0 = load buf+0 as u8
+    c = call @chk(b0, 110)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_col_type_oid(h, 31, &slot)
+    v = load slot+0 as u64
+    c = call @chk(v, 3802)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_col_type_oid(h, 32, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_col_name(h, 32, &buf, 64, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_cell_is_null(h, 0, 16, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_cell_len(h, 0, 31, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_cell_copy(h, 0, 16, &buf, 64, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_cell_is_null(h, 128, 0, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_cell_is_null(h, 0, 15, &slot)
+    v = load slot+0 as u64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_cell_is_null(h, 2, 0, &slot)
+    v = load slot+0 as u64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_cell_is_null(h, 2, 1, &slot)
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_cell_is_null(h, 3, 0, &slot)
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_cell_is_null(h, 3, 1, &slot)
+    v = load slot+0 as u64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_cell_len(h, 1, 7, &slot)
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_cell_is_null(h, 1, 7, &slot)
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_cell_len(h, 127, 15, &slot)
+    v = load slot+0 as u64
+    c = call @chk(v, 300)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_cell_len(h, 1, 15, &slot)
+    v = load slot+0 as u64
+    c = call @chk(v, 300)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_cell_i64(h, 1, 0, &slot)
+    v = load slot+0 as i64
+    c = call @chk(v, 9223372036854775807)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_cell_len(h, 4, 0, &slot)
+    v = load slot+0 as u64
+    c = call @chk(v, 20)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_cell_bool(h, 4, 3, &slot)
+    v = load slot+0 as u64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_cell_bool(h, 1, 3, &slot)
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_cell_copy(h, 4, 4, &buf, 64, &slot)
+    v = load slot+0 as u64
+    c = call @chk(v, 8)
+    cnt = add cnt, c
+    !c
+    c = call @chks(&buf, &EXP_INFPG, 8)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_cell_len(h, 1, 8, &slot)
+    v = load slot+0 as u64
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_cell_copy(h, 1, 8, &buf, 64, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    b0 = load buf+2 as u8
+    c = call @chk(b0, 255)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_exec(h, &SQL_W123SHORT, 9)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_result_cols(h, &slot)
+    v = load slot+0 as u64
+    c = call @chk(v, 32)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_result_rows(h, &slot)
+    v = load slot+0 as u64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_cell_len(h, 0, 4, &slot)
+    v = load slot+0 as u64
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_cell_is_null(h, 0, 5, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_cell_len(h, 0, 15, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_cell_copy(h, 1, 5, &buf, 64, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_cell_is_null(h, 1, 1, &slot)
+    v = load slot+0 as u64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_cell_len(h, 1, 4, &slot)
+    v = load slot+0 as u64
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_exec(h, &SQL_W123MISMATCH, 12)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_result_cols(h, &slot)
+    v = load slot+0 as u64
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_result_rows(h, &slot)
+    v = load slot+0 as u64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_cell_len(h, 0, 3, &slot)
+    v = load slot+0 as u64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_cell_is_null(h, 0, 4, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_cell_len(h, 0, 15, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_exec(h, &SQL_W123NOTDESC, 11)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_result_rows(h, &slot)
+    v = load slot+0 as u64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_result_cols(h, &slot)
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_cell_is_null(h, 0, 0, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_rows_affected(h, &slot)
+    v = load slot+0 as u64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_prepare(h, &SQL_W123FULL, 8, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    stmt = load slot+0 as u64
+    r = call @sa_pg_stmt_param_count(stmt, &slot)
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_execute(h, stmt)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_result_cols(h, &slot)
+    v = load slot+0 as u64
+    c = call @chk(v, 32)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_result_rows(h, &slot)
+    v = load slot+0 as u64
+    c = call @chk(v, 128)
+    cnt = add cnt, c
+    !c
+    v = call @wide_sum(h)
+    c = call @chk(v, 10869949003)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_stmt_free(stmt)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_exec(h, &SQL_W123ARENA, 9)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_result_cols(h, &slot)
+    v = load slot+0 as u64
+    c = call @chk(v, 32)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_result_rows(h, &slot)
+    v = load slot+0 as u64
+    c = call @chk(v, 128)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_rows_affected(h, &slot)
+    v = load slot+0 as u64
+    c = call @chk(v, 128)
+    cnt = add cnt, c
+    !c
+    v = call @wide_sum(h)
+    c = call @chk(v, 10684025126)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_exec(h, &SQL_W123ARENA, 9)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_result_rows(h, &slot)
+    v = load slot+0 as u64
+    c = call @chk(v, 128)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_cell_len(h, 127, 15, &slot)
+    v = load slot+0 as u64
+    c = call @chk(v, 32)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_exec(h, &SQL_W123FIELDS33, 12)
+    c = call @chk(r, 7)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_exec(h, &SQL_SEL, 35)
+    c = call @chk(r, 7)
+    cnt = add cnt, c
+    !c
     r = call @sa_pg_close(h)
     c = call @chk(r, 0)
     cnt = add cnt, c
     !c
-    done = eq cnt, 285
+    r = call @sa_pg_connect(&HOST, 9, PORT_PLACEHOLDER, &USER, 4, &PASS, 6, &DB, 5, 5000, 0, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as u64
+    r = call @sa_pg_exec(h, &SQL_W123ROW17, 9)
+    c = call @chk(r, 7)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_close(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_connect(&HOST, 9, PORT_PLACEHOLDER, &USER, 4, &PASS, 6, &DB, 5, 5000, 0, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as u64
+    r = call @sa_pg_exec(h, &SQL_MANYROWS, 8)
+    c = call @chk(r, 7)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_close(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_connect(&HOST, 9, PORT_PLACEHOLDER, &USER, 4, &PASS, 6, &DB, 5, 5000, 0, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as u64
+    r = call @sa_pg_exec(h, &SQL_W123ARENAOVER, 13)
+    c = call @chk(r, 7)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_exec(h, &SQL_SEL, 35)
+    c = call @chk(r, 7)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_close(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_connect(&HOST, 9, PORT_PLACEHOLDER, &USER, 4, &PASS, 6, &DB, 5, 5000, 0, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as u64
+    r = call @sa_pg_prepare(h, &SQL_W123PREP33, 10, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    stmt = load slot+0 as u64
+    r = call @sa_pg_execute(h, stmt)
+    c = call @chk(r, 7)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_stmt_free(stmt)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_close(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_connect(&HOST, 9, PORT_PLACEHOLDER, &USER, 4, &PASS, 6, &DB, 5, 5000, 0, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as u64
+    r = call @sa_pg_close(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 373
     br done -> L_OK, L_BAD
 L_OK:
     !done

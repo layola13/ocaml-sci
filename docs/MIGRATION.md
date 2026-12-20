@@ -4091,6 +4091,55 @@ arena 64881B。超界形按单元106既有
 不变。下一步：pg/mysql 真服务器差分，
 或 sci 引擎持久化/剩余 sqlite 面。
 
+单元123 pg 满界极值固化（interp+ASM
+同语料双跑，mock 扩面）：pg 语料
+285->373 项（新增 88 项检查，trust/
+clear/md5/scram/scramuser/scramlist
+六模式双跑）。32 列定义/DataRow 16 列
+落差固化：RowDescription 32 字段（末列
+名 100B 截 63、oid 3802 照读，col32
+名/oid 回 1）×128 行×16 格，cols 报
+32、rows/affected 报 128，cell col16/
+31 与 row128 回 1 不造格；逐格加权校
+验和（2048 格全覆盖，含 is_null/len/
+copy 三回码）双侧同值。值取文本格式
+极值轮转：int8/int2/int4 极值、bool、
+float8 Infinity/-Infinity/NaN/1.5e-07、
+float4 极值/-0、numeric 长尾、空串非
+NULL、bytea 十六进制与含 NUL/ff/fb/
+引号/反斜杠/换行/制表原始字节、date
+infinity/BC、time 24:00:00/微秒、
+timestamp/timestamptz、uuid、jsonb
+null 非 NULL、末列 300B 长文本；NULL
+首行全开、第三/四行偶/奇列交错，解码
+arena（仅格值计）60876B 逼近 64K。
+简单查询与 prepare/execute（Describe
+回 32 字段、Execute 只发 DataRow）同
+语料同校验和。arena 界点：128×16×32B
+恰 65536B 照收（同连接连跑两次证
+RowDescription 重置 arena），末格 +1B
+共 65537B 双侧回 7。超界形：33 字段
+定义、32 字段下 17 格 DataRow、129
+行、arena 超界，均回 7 且连接 dead
+（续 exec 同回 7、close 回 0、重连可
+用）；prepare 照收 33 字段 Describe、
+execute 回 7、stmt_free 回 0。修复的
+真分叉两处：短 DataRow（32 字段仅 5
+格）ASM 原读上一结果陈旧 cell，现
+RowDescription 时全 cell 槽毒化 len=-2、
+cell_ptr 拒绝，与 interp 缺格回 1 同义；
+字段数小于 DataRow 格数时 interp
+pg_cell 列界原 `>` 使 col==字段数可读
+（无 RowDescription 时 col0 亦然），现
+改 `>=` 与 ASM 同回 1（col_name/oid
+同改）。偏离明记：32 字段只暴露前 16
+列 cell、17-32 列定义无格可读为既有
+有界口径不变；原始字节格为 mock 线
+形、真服务器 text 不产 NUL；多结果只
+暴露首结果集、句柄数值双侧不同不变。
+下一步：pg/mysql 真服务器差分，或 sci
+引擎持久化/剩余 sqlite 面。
+
 ## 已知偏差（与 sci 的语义近似点）
 
 - 所有权结算：sci 的 effects/ownership-ledger 证据系统（store 转交、

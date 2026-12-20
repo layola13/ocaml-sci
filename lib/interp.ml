@@ -30785,8 +30785,8 @@ and call_builtin it name args =
   in
   let pg_cell c row col =
     if row < 0L || col < 0L
-       || row > Int64.of_int (List.length c.pg_rows)
-       || col > Int64.of_int (List.length c.pg_fields)
+       || row >= Int64.of_int (List.length c.pg_rows)
+       || col >= Int64.of_int (List.length c.pg_fields)
     then None
     else
       match List.nth_opt c.pg_rows (Int64.to_int row) with
@@ -33814,7 +33814,7 @@ and call_builtin it name args =
            let col64 = to_int64 (need 1) in
            (match
               if col64 < 0L
-                 || col64 > Int64.of_int (List.length c.pg_fields)
+                 || col64 >= Int64.of_int (List.length c.pg_fields)
               then None
               else List.nth_opt c.pg_fields (Int64.to_int col64)
             with
@@ -33829,7 +33829,7 @@ and call_builtin it name args =
            let col64 = to_int64 (need 1) in
            (match
               if col64 < 0L
-                 || col64 > Int64.of_int (List.length c.pg_fields)
+                 || col64 >= Int64.of_int (List.length c.pg_fields)
               then None
               else List.nth_opt c.pg_fields (Int64.to_int col64)
             with
