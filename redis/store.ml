@@ -4895,10 +4895,15 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
  | (("READONLY"|"READWRITE") as cmd)::_, _ -> Resp.Error ("ERR wrong number of arguments for '" ^ String.lowercase_ascii cmd ^ "' command")
  | "ASKING"::_, [_] -> Resp.Simple "OK"
  | "ASKING"::_, _ -> Resp.Error "ERR wrong number of arguments for 'asking' command"
- | "REPLICAOF"::_, [_;_;_] -> Resp.Simple "OK"
- | "REPLICAOF"::_, _ -> Resp.Error "ERR wrong number of arguments for 'replicaof' command"
- | "SLAVEOF"::_, [_;_;_] -> Resp.Simple "OK"
- | "SLAVEOF"::_, _ -> Resp.Error "ERR wrong number of arguments for 'slaveof' command"
+ | ("REPLICAOF"|"SLAVEOF")::_, [_; host; port_s] ->
+   if String.uppercase_ascii host = "NO"
+      && String.uppercase_ascii port_s = "ONE" then Resp.Simple "OK"
+   else (match int_of_string_opt port_s with
+     | Some port when port >= 1 && port <= 65535 -> Resp.Simple "OK"
+     | _ -> Resp.Error "ERR Invalid master port")
+ | (("REPLICAOF"|"SLAVEOF") as cmd)::_, _ ->
+   Resp.Error ("ERR wrong number of arguments for '"
+               ^ String.lowercase_ascii cmd ^ "' command")
  | "FAILOVER"::_, [_] -> Resp.Error "ERR FAILOVER is not supported in standalone mode"
  | "FAILOVER"::_, _ -> Resp.Error "ERR wrong number of arguments for 'failover' command"
  | "BGREWRITEAOF"::_, [_] -> Resp.Simple "Background append only file rewriting started"
@@ -4926,6 +4931,24 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
  | "SYNC"::_, _ -> Resp.Error "ERR wrong number of arguments for 'sync' command"
  | "PSYNC"::_, [_;_;_] -> Resp.Error "ERR PSYNC is not supported in standalone mode"
  | "PSYNC"::_, _ -> Resp.Error "ERR wrong number of arguments for 'psync' command"
+ | "MIGRATE"::_, _::_::_::_::_::_::_ -> Resp.Error "ERR MIGRATE is not supported in standalone mode"
+ | "MIGRATE"::_, _ -> Resp.Error "ERR wrong number of arguments for 'migrate' command"
+ | "REPLCONF"::_, _::_::_::rest when List.length rest mod 2 = 0 -> Resp.Simple "OK"
+ | "REPLCONF"::_, _ -> Resp.Error "ERR wrong number of arguments for 'replconf' command"
+ | "DEBUG"::"OBJECT"::_, [_;_;_] -> Resp.Simple "OK"
+ | "DEBUG"::"HELP"::_, [_;_] -> Resp.Array (Some [Resp.Bulk (Some "DEBUG <subcommand>")])
+ | "DEBUG"::_, _ -> Resp.Error "ERR unknown subcommand or wrong number of arguments"
+ | "MONITOR"::_, [_] -> Resp.Simple "OK"
+ | "MONITOR"::_, _ -> Resp.Error "ERR wrong number of arguments for 'monitor' command"
+ | "MODULE"::"LIST"::_, [_;_] -> Resp.Array (Some [])
+ | "MODULE"::"HELP"::_, [_;_] -> Resp.Array (Some (List.map (fun s->Resp.Bulk (Some s)) ["MODULE <subcommand> [<arg> ...]. Subcommands are:";"LIST\n    Return a list of loaded modules.";"LOAD <path> [<arg> ...]\n    Load a module.";"UNLOAD <name>\n    Unload a module.";"HELP\n    Print this help."]))
+ | "MODULE"::"LOAD"::_, _::_::_::_ -> Resp.Error "ERR Error loading the extension. Please check the server logs."
+ | "MODULE"::"UNLOAD"::_, [_;_;_] -> Resp.Error "ERR no such module with that name"
+ | "MODULE"::_, [_] -> Resp.Error "ERR wrong number of arguments for 'module' command"
+ | "MODULE"::_, _ -> Resp.Error "ERR unknown subcommand or wrong number of arguments"
+ | "SHUTDOWN"::_, [_] -> Resp.Error "ERR SHUTDOWN is not supported in standalone mode"
+ | "SHUTDOWN"::_, _::rest when List.for_all (fun o->List.mem (String.uppercase_ascii o) ["NOSAVE";"SAVE";"NOW";"FORCE";"ABORT"]) rest -> Resp.Error "ERR SHUTDOWN is not supported in standalone mode"
+ | "SHUTDOWN"::_, _::_::_ -> Resp.Error "ERR syntax error"
  | "BGSAVE"::_, [_] -> Resp.Simple "Background saving started"
  | "BGSAVE"::_, [_; opt] when String.uppercase_ascii opt = "SCHEDULE" -> Resp.Simple "Background saving scheduled"
  | "BGSAVE"::_, _ -> Resp.Error "ERR syntax error"
