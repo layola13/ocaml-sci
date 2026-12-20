@@ -5492,6 +5492,147 @@ let peep_scratch_operands = ref (Array.make 0 0)
 let peep_scratch_starts = ref (Array.make 0 0)
 let peep_scratch_stops = ref (Array.make 0 0)
 
+(* unit 180: peephole mid/emit helpers at top level (was
+   flush_run/verbatim/emit_local_op/const_fold/uleb_len
+   closures + run refs + kept-runs fold/iter closures per
+   peephole_once call; decode state machine untouched --
+   unit 118 proved its state-passing form slower.  Run
+   coalescing, fold values and emit order verbatim) *)
+type pe_state = {
+  pe_out : Buffer.t;
+  pe_s : string;
+  pe_starts : int array;
+  pe_stops : int array;
+  pe_remap : int array;
+  pe_extra_tys : int array;
+  pe_n_params : int;
+  mutable pe_run_start : int;
+  mutable pe_run_stop : int;
+}
+
+let pe_flush st =
+  if st.pe_run_start >= 0 then begin
+    Buffer.add_substring st.pe_out st.pe_s st.pe_run_start
+      (st.pe_run_stop - st.pe_run_start);
+    st.pe_run_start <- -1
+  end
+
+let pe_verbatim st k =
+  if st.pe_run_start >= 0 && st.pe_run_stop = st.pe_starts.(k) then
+    st.pe_run_stop <- st.pe_stops.(k)
+  else begin
+    pe_flush st;
+    st.pe_run_start <- st.pe_starts.(k);
+    st.pe_run_stop <- st.pe_stops.(k)
+  end
+
+let pe_emit_local st op idx =
+  if st.pe_remap.(idx) >= 0 then begin
+    pe_flush st;
+    byte st.pe_out op;
+    uleb_int st.pe_out st.pe_remap.(idx)
+  end
+  else if op = 0x21 then begin pe_flush st; byte st.pe_out 0x1a end
+  else if op = 0x20 then begin
+    pe_flush st;
+    byte st.pe_out
+      (if st.pe_extra_tys.(idx - st.pe_n_params) = 0x7f
+       then 0x41 else 0x42);
+    byte st.pe_out 0x00
+  end
+  else raise Exit
+
+let rec pe_runs acc = function
+  | [] -> List.rev acc
+  | ty :: rest ->
+      pe_runs
+        (match acc with
+         | (cnt, ty') :: r when ty' = ty -> (cnt + 1, ty) :: r
+         | _ -> (1, ty) :: acc)
+        rest
+
+let rec pe_runs_emit out = function
+  | [] -> ()
+  | (cnt, ty) :: rest ->
+      uleb_int out cnt; byte out ty; pe_runs_emit out rest
+
+let rec pe_uleb_len v acc =
+  if v < 128 then acc else pe_uleb_len (v lsr 7) (acc + 1)
+
+(* unit 34: const;const;binop/cmp folding (no div/rem: trap
+   semantics; shifts mask like the hardware) *)
+let pe_const_fold ops operands m big_consts k =
+  if k + 2 >= m then None
+  else
+    let o1 = ops.(k) and ai = operands.(k) in
+    let o2 = ops.(k + 1) and bi = operands.(k + 1) in
+    let o3 = ops.(k + 2) in
+    if o1 <> o2 || (o1 <> 0x41 && o1 <> 0x42) then None
+    else
+      let a =
+        if ai = min_int then List.assoc k big_consts
+        else Int64.of_int ai
+      in
+      let b =
+        if bi = min_int then List.assoc (k + 1) big_consts
+        else Int64.of_int bi
+      in
+      let bits = if o1 = 0x41 then 32 else 64 in
+      let mask = if bits = 32 then 0xffffffffL else -1L in
+      let ua = Int64.logand a mask and ub = Int64.logand b mask in
+      let sh = Int64.to_int b land (bits - 1) in
+      let r =
+        match (bits, o3) with
+        | _, (0x6a | 0x7c) -> Some (false, Int64.add a b)
+        | _, (0x6b | 0x7d) -> Some (false, Int64.sub a b)
+        | _, (0x6c | 0x7e) -> Some (false, Int64.mul a b)
+        | _, (0x71 | 0x83) -> Some (false, Int64.logand a b)
+        | _, (0x72 | 0x84) -> Some (false, Int64.logor a b)
+        | _, (0x73 | 0x85) -> Some (false, Int64.logxor a b)
+        | _, (0x74 | 0x86) -> Some (false, Int64.shift_left a sh)
+        | _, (0x75 | 0x87) -> Some (false, Int64.shift_right a sh)
+        | _, (0x76 | 0x88) ->
+            Some (false, Int64.shift_right_logical ua sh)
+        | _, (0x77 | 0x89) ->
+            Some (false, Int64.logor (Int64.shift_left ua sh)
+                    (Int64.shift_right_logical ua (bits - sh)))
+        | _, (0x78 | 0x8a) ->
+            Some (false, Int64.logor (Int64.shift_right_logical ua sh)
+                    (Int64.shift_left ua (bits - sh)))
+        | _, (0x46 | 0x51) -> Some (true, if a = b then 1L else 0L)
+        | _, (0x47 | 0x52) -> Some (true, if a <> b then 1L else 0L)
+        | _, (0x48 | 0x53) ->
+            Some (true, if Int64.compare a b < 0 then 1L else 0L)
+        | _, (0x49 | 0x54) ->
+            Some (true,
+                  if Int64.unsigned_compare ua ub < 0 then 1L else 0L)
+        | _, (0x4a | 0x55) ->
+            Some (true, if Int64.compare a b > 0 then 1L else 0L)
+        | _, (0x4b | 0x56) ->
+            Some (true,
+                  if Int64.unsigned_compare ua ub > 0 then 1L else 0L)
+        | _, (0x4c | 0x57) ->
+            Some (true, if Int64.compare a b <= 0 then 1L else 0L)
+        | _, (0x4d | 0x58) ->
+            Some (true,
+                  if Int64.unsigned_compare ua ub <= 0 then 1L else 0L)
+        | _, (0x4e | 0x59) ->
+            Some (true, if Int64.compare a b >= 0 then 1L else 0L)
+        | _, (0x4f | 0x5a) ->
+            Some (true,
+                  if Int64.unsigned_compare ua ub >= 0 then 1L else 0L)
+        | _ -> None
+      in
+      match r with
+      | Some (is_i32, v) ->
+          let v =
+            if bits = 32 && not is_i32
+            then Int64.shift_right (Int64.shift_left v 32) 32
+            else v
+          in
+          Some (is_i32 || bits = 32, v)
+      | None -> None
+
 let peephole_once (n_params : int) (s : string) : string =
   let n = String.length s in
   let get i = Char.code s.[i] in
@@ -5767,130 +5908,24 @@ let peephole_once (n_params : int) (s : string) : string =
       end
     done;
     let kept_tys = List.rev !kept_tys in
-    if List.length kept_tys <> n_extra then changed := true;
+    let n_kept = List.length kept_tys in
+    if n_kept <> n_extra then changed := true;
     let out = Buffer.create n in
-    if List.length kept_tys = n_extra then
+    if n_kept = n_extra then
       Buffer.add_substring out s 0 locals_end
     else begin
-      let runs =
-        List.fold_left
-          (fun acc ty ->
-             match acc with
-             | (cnt, ty') :: rest when ty' = ty -> (cnt + 1, ty) :: rest
-             | _ -> (1, ty) :: acc)
-          [] kept_tys
-        |> List.rev
-      in
+      let runs = pe_runs [] kept_tys in
       vec_len out (List.length runs);
-      List.iter
-        (fun (cnt, ty) -> uleb_int out cnt; byte out ty)
-        runs
+      pe_runs_emit out runs
     end;
-    (* verbatim run coalescing: pending [run_start, run_stop)
-       slice of s not yet flushed to out *)
-    let run_start = ref (-1) in
-    let run_stop = ref (-1) in
-    let flush_run () =
-      if !run_start >= 0 then begin
-        Buffer.add_substring out s !run_start (!run_stop - !run_start);
-        run_start := -1
-      end
-    in
-    let verbatim k =
-      if !run_start >= 0 && !run_stop = starts.(k) then
-        run_stop := stops.(k)
-      else begin
-        flush_run ();
-        run_start := starts.(k);
-        run_stop := stops.(k)
-      end
-    in
-    let emit_local_op op idx =
-      (* idx is an original local index; dropped locals rewrite
-         set -> drop and get -> const 0 (classification above) *)
-      if remap.(idx) >= 0 then begin
-        flush_run ();
-        byte out op;
-        uleb_int out remap.(idx)
-      end
-      else if op = 0x21 then begin flush_run (); byte out 0x1a end
-      else if op = 0x20 then begin
-        flush_run ();
-        byte out (if extra_tys.(idx - n_params) = 0x7f then 0x41 else 0x42);
-        byte out 0x00
-      end
-      else raise Exit (* tee of a dropped local: cannot happen *)
-    in
-    (* unit 34: const;const;binop/cmp folding (no div/rem: trap
-       semantics; shifts mask like the hardware) *)
-    let const_fold k =
-      if k + 2 >= m then None
-      else
-        let o1 = ops.(k) and ai = operands.(k) in
-        let o2 = ops.(k + 1) and bi = operands.(k + 1) in
-        let o3 = ops.(k + 2) in
-        if o1 <> o2 || (o1 <> 0x41 && o1 <> 0x42) then None
-        else
-          (* unit 120: exact values, big consts via side list *)
-          let a =
-            if ai = min_int then List.assoc k !big_consts
-            else Int64.of_int ai
-          in
-          let b =
-            if bi = min_int then List.assoc (k + 1) !big_consts
-            else Int64.of_int bi
-          in
-          let bits = if o1 = 0x41 then 32 else 64 in
-          let mask = if bits = 32 then 0xffffffffL else -1L in
-          let ua = Int64.logand a mask and ub = Int64.logand b mask in
-          let sh = Int64.to_int b land (bits - 1) in
-          let cmp f = Some (true, if f then 1L else 0L) in
-          let r =
-            match (bits, o3) with
-            | _, (0x6a | 0x7c) -> Some (false, Int64.add a b)
-            | _, (0x6b | 0x7d) -> Some (false, Int64.sub a b)
-            | _, (0x6c | 0x7e) -> Some (false, Int64.mul a b)
-            | _, (0x71 | 0x83) -> Some (false, Int64.logand a b)
-            | _, (0x72 | 0x84) -> Some (false, Int64.logor a b)
-            | _, (0x73 | 0x85) -> Some (false, Int64.logxor a b)
-            | _, (0x74 | 0x86) -> Some (false, Int64.shift_left a sh)
-            | _, (0x75 | 0x87) -> Some (false, Int64.shift_right a sh)
-            | _, (0x76 | 0x88) ->
-                Some (false, Int64.shift_right_logical ua sh)
-            | _, (0x77 | 0x89) ->
-                Some (false, Int64.logor (Int64.shift_left ua sh)
-                        (Int64.shift_right_logical ua (bits - sh)))
-            | _, (0x78 | 0x8a) ->
-                Some (false, Int64.logor (Int64.shift_right_logical ua sh)
-                        (Int64.shift_left ua (bits - sh)))
-            | _, (0x46 | 0x51) -> cmp (a = b)
-            | _, (0x47 | 0x52) -> cmp (a <> b)
-            | _, (0x48 | 0x53) -> cmp (Int64.compare a b < 0)
-            | _, (0x49 | 0x54) -> cmp (Int64.unsigned_compare ua ub < 0)
-            | _, (0x4a | 0x55) -> cmp (Int64.compare a b > 0)
-            | _, (0x4b | 0x56) -> cmp (Int64.unsigned_compare ua ub > 0)
-            | _, (0x4c | 0x57) -> cmp (Int64.compare a b <= 0)
-            | _, (0x4d | 0x58) -> cmp (Int64.unsigned_compare ua ub <= 0)
-            | _, (0x4e | 0x59) -> cmp (Int64.compare a b >= 0)
-            | _, (0x4f | 0x5a) -> cmp (Int64.unsigned_compare ua ub >= 0)
-            | _ -> None
-          in
-          match r with
-          | Some (is_i32, v) ->
-              let v =
-                if bits = 32 && not is_i32
-                then Int64.shift_right (Int64.shift_left v 32) 32
-                else v
-              in
-              Some (is_i32 || bits = 32, v)
-          | None -> None
+    (* unit 180: verbatim run coalescing state (pe_state) *)
+    let pe =
+      { pe_out = out; pe_s = s; pe_starts = starts; pe_stops = stops;
+        pe_remap = remap; pe_extra_tys = extra_tys;
+        pe_n_params = n_params; pe_run_start = -1; pe_run_stop = -1 }
     in
     profile_since 16 peep_t0;
     let peep_t0 = Sys.time () in
-    let uleb_len v =
-      let rec go v acc = if v < 128 then acc else go (v lsr 7) (acc + 1) in
-      go v 1
-    in
     let k = ref 0 in
     while !k < m do
       let op = ops.(!k) in
@@ -5918,27 +5953,27 @@ let peephole_once (n_params : int) (s : string) : string =
       else if (op = 0x41 || op = 0x42) && op2 = 0x22
               && operand = 0 && const0_elig.(!k) then begin
         changed := true;
-        verbatim !k;
+        pe_verbatim pe !k;
         k := !k + 2
       end
       else if (op = 0x41 || op = 0x42) then
-        (match const_fold !k with
+        (match pe_const_fold ops operands m !big_consts !k with
          | Some (is_i32, v) ->
              changed := true;
-             flush_run ();
+             pe_flush pe;
              byte out (if is_i32 then 0x41 else 0x42);
              sleb out v;
              k := !k + 3
          | None ->
              if op = 0x42 && op2 = 0x51 && operand = 0 then begin
                changed := true;
-               flush_run ();
+               pe_flush pe;
                byte out 0x50 (* i64.eqz *);
                k := !k + 2
              end
              else if op = 0x42 && op2 = 0x52 && operand = 0 then begin
                changed := true;
-               flush_run ();
+               pe_flush pe;
                byte out 0x50 (* i64.eqz *);
                byte out 0x45 (* i32.eqz *);
                k := !k + 2
@@ -5970,13 +6005,13 @@ let peephole_once (n_params : int) (s : string) : string =
                k := !k + 2
              end
              else begin
-               verbatim !k;
+               pe_verbatim pe !k;
                incr k
              end)
       else if op = 0x21 && op2 = 0x20 && operand = operand2 then begin
         (* tee target is kept by classification (get+set) *)
         changed := true;
-        flush_run ();
+        pe_flush pe;
         byte out 0x22 (* local.tee *);
         uleb_int out remap.(operand);
         k := !k + 2
@@ -5984,7 +6019,7 @@ let peephole_once (n_params : int) (s : string) : string =
       else if (op = 0xac || op = 0xad) && op2 = 0x50 then begin
         (* unit 31: extend_i32_{s,u}; i64.eqz -> i32.eqz *)
         changed := true;
-        flush_run ();
+        pe_flush pe;
         byte out 0x45 (* i32.eqz *);
         k := !k + 2
       end
@@ -6002,20 +6037,20 @@ let peephole_once (n_params : int) (s : string) : string =
       else if op = 0x20 || op = 0x21 || op = 0x22 then begin
         let idx = operand in
         if remap.(idx) = idx
-           && stops.(!k) - starts.(!k) = 1 + uleb_len idx then
-          verbatim !k
+           && stops.(!k) - starts.(!k) = 1 + pe_uleb_len idx 1 then
+          pe_verbatim pe !k
         else begin
           changed := true;
-          emit_local_op op idx
+          pe_emit_local pe op idx
         end;
         incr k
       end
       else begin
-        verbatim !k;
+        pe_verbatim pe !k;
         incr k
       end
     done;
-    flush_run ();
+    pe_flush pe;
     profile_since 17 peep_t0;
     if !changed then Buffer.contents out else s
   with Exit | Invalid_argument _ -> s
