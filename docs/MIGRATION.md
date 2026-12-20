@@ -4190,6 +4190,81 @@ query_json、EXPLAIN、事务、DDL
 文件名/file: URI、save 符号链接与
 权限位，或 pg/mysql 真服务器差分。
 
+单元125 只读/query_only 下 DDL 失败码
+（interp+ASM 同语义，口径先经 python3
+sqlite3 3.45.1 实测）：单元124 明记偏离
+「DDL 仍快照试执行判无变更，DDL 内部
+约束/数据失败仍回其自身码 1」就此收口。
+实测顺序（mode=ro、immutable、PRAGMA
+query_only 三路同口径，事务内亦然）：
+名字解析与形状错误先回 1——对象已存在/
+不存在（CREATE 重名、DROP 缺名、索引名
+撞表/视图、表名撞索引含 IF NOT EXISTS）、
+未知表/列（CREATE INDEX 的表与列、ALTER
+的表与旧列、CTAS 内层 SELECT、CREATE
+TRIGGER 的目标表含 IF NOT EXISTS）、
+CREATE TABLE 的重复主键声明/唯一集列/
+FK 子列与父列数/生成列引用未知列/生成
+列入主键/无普通列、ALTER ADD 主键/唯一
+列与重名列、DROP 主键/唯一/最后一列、
+RENAME TABLE 撞名（含自身）、目录名；
+无变更形放行成功——CREATE TABLE/VIEW
+IF NOT EXISTS 撞表/视图（内层不验）、
+CREATE INDEX IF NOT EXISTS 撞索引（列不
+验、表仍验）、CREATE TRIGGER IF NOT
+EXISTS 撞触发器（目标表仍验）、DROP
+TABLE/INDEX/VIEW/TRIGGER IF EXISTS 缺名
+（DROP TABLE IF EXISTS 索引名亦放行）；
+其余一切 DDL 回 SQLITE_READONLY 8，
+不论内部判定成败：CREATE UNIQUE INDEX
+重复值、ALTER ADD NOT NULL 无默认/
+CHECK 默认不合/CHECK 引用未知列/生成
+列回填、DROP TABLE 的 FK 父表、DROP
+COLUMN 被索引/CHECK/视图/触发器/生成
+表达式引用、RENAME COLUMN 撞同表列
+（含自身）、CREATE TABLE 生成列环、
+引擎各界（表/索引/视图/触发器/列数、
+CTAS 列行界）。一处实测分歧：CREATE
+TABLE 的 CHECK 引用在 query_only 下先
+回 1、只读打开回 8（ALTER ADD 的 CHECK
+引用三路均 8）。REINDEX/ANALYZE/VACUUM
+维持单元118/112 口径（名字先 1、无索引
+REINDEX 与 REINDEX NOCASE 放行、其余
+8）。prepare 成功、step 回判定码，
+EXPLAIN 内层 DDL 只解释不回 8，状态与
+schema_version 不变、触发器不触发。
+实现：interp 以 sq_ddl_ro_noop 分类器
+（名字/形状 1、无变更放行、其余 8，
+含 CHECK 分歧）取代快照试执行，不再
+执行 DDL；ASM 在各 DDL act 的名字检查
+出口查 ro_meta 武装标志回 8（CREATE
+TABLE 的 CHECK 校验按 ro_flags bit0
+分流 query_only 与只读打开，c74 唯一集
+界与 c104 生成环以返回码 2 标内部失败
+映射 8，CTAS 在守卫下以 mode 0 验内层
+SELECT、ro_finish 把成功转 8）。附加库
+只读目标 DDL 与 query_only 下可写附加
+库 DDL 同口径。偏离明记：跨 schema
+借表写（INSERT..SELECT/CTAS 目标只读
+而源在另一 schema）目标表满时仍回 1
+（借表界先于只读判定，SQLite 回 8，
+单元124 遗留未收）；sqlite_ 前缀保留
+名未实现（可写下亦然，CREATE TABLE
+sqlite_foo 现回 8/成功而非 1）；CREATE
+TABLE IF NOT EXISTS 已存在表带重复列
+仍 parse 期回 1（SQLite 放行，可写下
+亦然）；CREATE TEMP TABLE 不支持形
+回 1（SQLite 只读打开放行、query_only
+回 8）。新增 ro125 双侧同语料 356 项
+检查（三路只读 DDL 矩阵与名字错误
+矩阵、无变更放行、prepare/step、
+EXPLAIN、事务、附加库、状态与
+schema_version 不变）。下一步：跨
+schema 借表界与只读判定序、VACUUM
+INTO 表达式文件名/file: URI、save
+符号链接与权限位，或 pg/mysql 真服务
+器差分。
+
 ## 已知偏差（与 sci 的语义近似点）
 
 - 所有权结算：sci 的 effects/ownership-ledger 证据系统（store 转交、

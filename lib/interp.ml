@@ -15261,6 +15261,246 @@ let rec sq_execute db binds stmt =
          restore ();
          raise e)
 
+(* unit 125: DDL under the read-only / query_only
+   guard, classified without executing (python3
+   sqlite3 3.45.1 measured): name-resolution and
+   shape errors surface as 1 first (unknown or
+   taken object, unknown column, a PRIMARY KEY /
+   UNIQUE column added, a generated column in the
+   PRIMARY KEY or with no ordinary column left, a
+   dropped PRIMARY KEY / UNIQUE / last column, a
+   rename onto a taken name), a no-op form (CREATE
+   ... IF NOT EXISTS on a taken table / view /
+   index / trigger, DROP ... IF EXISTS on a
+   missing one) is allowed, and every other DDL
+   fails SQLITE_READONLY (8) before its internal
+   judgement -- constraint / data failures (CREATE
+   UNIQUE INDEX over duplicates, ALTER ADD NOT
+   NULL / CHECK / generated backfill, DROP TABLE
+   of an FK parent, DROP COLUMN still referenced
+   by an index / CHECK / view / trigger /
+   generated expression, RENAME COLUMN onto a
+   sibling) and the engine bounds alike.  One
+   measured divergence: CREATE TABLE CHECK
+   references resolve under query_only (1) but not
+   under a read-only open (8); ALTER ADD CHECK
+   references are 8 on both.  Returns true for a
+   no-op, false for a write, raises Sq_error 1. *)
+let sq_ddl_ro_noop db stmt =
+  let err () = raise (Sq_error 1) in
+  let col_in cols c =
+    List.exists (fun x -> sq_upper x = sq_upper c) cols
+  in
+  match stmt with
+  | Sq_create (ine, tname, cols, _, _, sets, pk_count,
+               _, checks, fk_stages, gens, _) ->
+      if sq_catalog_name tname || sq_stat_name tname
+      then err ();
+      if sq_table_of db tname <> None
+         || sq_view_of db tname <> None
+      then begin
+        if ine then true else err ()
+      end else begin
+        if sq_index_of db tname <> None then err ();
+        if pk_count > 1 then err ();
+        List.iter
+          (fun (names, _) ->
+             List.iter
+               (fun (c, _) ->
+                  if not (col_in cols c) then err ())
+               names)
+          sets;
+        List.iter
+          (fun (child, _, pcols, _, _) ->
+             (match pcols with
+              | Some ps
+                when List.length ps
+                     <> List.length child -> err ()
+              | _ -> ());
+             List.iter
+               (fun c -> if not (col_in cols c) then err ())
+               child)
+          fk_stages;
+        if List.for_all (fun g -> g <> None) gens
+        then err ();
+        List.iter
+          (function
+            | None -> ()
+            | Some (e, _, _) ->
+                List.iter
+                  (fun (_, c) ->
+                     if not (col_in cols c) then err ())
+                  (sq_expr_cols e))
+          gens;
+        List.iter
+          (fun (names, kind) ->
+             if kind <> 0 then
+               List.iter
+                 (fun (c, _) ->
+                    let rec go i = function
+                      | [] -> ()
+                      | x :: rest ->
+                          if sq_upper x = sq_upper c then begin
+                            if List.nth gens i <> None
+                            then err ()
+                          end else go (i + 1) rest
+                    in
+                    go 0 cols)
+                 names)
+          sets;
+        (* measured divergence, see above *)
+        if db.sq_query_only && not db.sq_readonly then
+          List.iter
+            (fun ((conds, _, _), _) ->
+               List.iter
+                 (fun cond ->
+                    List.iter
+                      (fun (qual, c) ->
+                         (match qual with
+                          | None -> ()
+                          | Some q ->
+                              if sq_upper q
+                                 <> sq_upper tname
+                              then err ());
+                         if not (col_in cols c) then err ())
+                      (sq_cond_cols cond))
+                 conds)
+            checks;
+        false
+      end
+  | Sq_drop (ie, tname) ->
+      if sq_view_of db tname <> None
+         || sq_catalog_name tname
+      then err ();
+      (match sq_table_of db tname with
+       | Some _ -> false
+       | None -> if ie then true else err ())
+  | Sq_create_index (_, ine, iname, tname, cols) ->
+      if sq_catalog_name iname || sq_stat_name iname
+      then err ();
+      let t =
+        match sq_table_of db tname with
+        | Some t -> t
+        | None -> err ()
+      in
+      if sq_upper tname = "SQLITE_STAT1" then err ();
+      if sq_view_of db iname <> None then err ();
+      if sq_index_of db iname <> None then begin
+        if ine then true else err ()
+      end else begin
+        if sq_table_of db iname <> None then err ();
+        List.iter
+          (fun (c, _) ->
+             if sq_col_index t c = None then err ())
+          cols;
+        false
+      end
+  | Sq_drop_index (ie, iname) ->
+      (match sq_index_of db iname with
+       | Some _ -> false
+       | None -> if ie then true else err ())
+  | Sq_alter_add (tname, col, _, _, _, pk_uq, _, _, _) ->
+      if sq_stat_name tname then err ();
+      let t =
+        match sq_table_of db tname with
+        | Some t -> t
+        | None -> err ()
+      in
+      if pk_uq then err ();
+      if sq_col_index t col <> None then err ();
+      false
+  | Sq_alter_rename_table (tname, new_name) ->
+      if sq_stat_name tname || sq_stat_name new_name
+      then err ();
+      (match sq_table_of db tname with
+       | Some _ -> ()
+       | None -> err ());
+      if sq_table_of db new_name <> None
+         || sq_index_of db new_name <> None
+         || sq_view_of db new_name <> None
+         || sq_catalog_name new_name
+      then err ();
+      false
+  | Sq_alter_rename_col (tname, old, _) ->
+      if sq_stat_name tname then err ();
+      let t =
+        match sq_table_of db tname with
+        | Some t -> t
+        | None -> err ()
+      in
+      if sq_col_index t old = None then err ();
+      false
+  | Sq_alter_drop_col (tname, col) ->
+      if sq_stat_name tname then err ();
+      let t =
+        match sq_table_of db tname with
+        | Some t -> t
+        | None -> err ()
+      in
+      let idx =
+        match sq_col_index t col with
+        | Some i -> i
+        | None -> err ()
+      in
+      if List.length t.sq_cols < 2 then err ();
+      if List.exists
+           (List.exists (fun (i, _) -> i = idx)) t.sq_uniq
+      then err ();
+      false
+  | Sq_ctas (ine, tname, _, _) ->
+      if sq_catalog_name tname || sq_stat_name tname
+      then err ();
+      if sq_table_of db tname <> None
+         || sq_view_of db tname <> None
+      then begin
+        if ine then true else err ()
+      end else begin
+        if sq_index_of db tname <> None then err ();
+        (* the inner SELECT resolves first, as SQLite *)
+        sq_validate_prepare db stmt;
+        false
+      end
+  | Sq_create_view (ine, vname, _, _, _) ->
+      if sq_catalog_name vname || sq_stat_name vname
+      then err ();
+      if sq_table_of db vname <> None
+         || sq_view_of db vname <> None
+      then begin
+        if ine then true else err ()
+      end else begin
+        if sq_index_of db vname <> None then err ();
+        false
+      end
+  | Sq_drop_view (ie, vname) ->
+      if sq_catalog_name vname then err ();
+      (match sq_view_of db vname with
+       | Some _ -> false
+       | None ->
+           if sq_table_of db vname <> None then err ();
+           if ie then true else err ())
+  | Sq_create_trigger (ine, trname, _, _, tname, _, _) ->
+      if sq_catalog_name trname || sq_stat_name trname
+      then err ();
+      (match sq_table_of db tname with
+       | Some _ -> ()
+       | None -> err ());
+      if sq_upper tname = "SQLITE_STAT1" then err ();
+      if List.exists
+           (fun tr ->
+              sq_upper tr.sq_tr_name = sq_upper trname)
+           db.sq_triggers
+      then begin
+        if ine then true else err ()
+      end else false
+  | Sq_drop_trigger (ie, trname) ->
+      if List.exists
+           (fun tr ->
+              sq_upper tr.sq_tr_name = sq_upper trname)
+           db.sq_triggers
+      then false
+      else if ie then true else err ()
+  | _ -> false
+
 (* unit 97: top-level statement execution with the
    persistence hook: after a successful non-SELECT
    statement that leaves no transaction open, a
@@ -15280,12 +15520,12 @@ let sq_execute_top db binds stmt =
      without executing -- constraint / CHECK / FK
      / FULL failures never surface their own code,
      no trigger fires, as SQLite checks read-only
-     before constraints.  A DDL statement is
-     allowed exactly when it changes nothing
-     (CREATE ... IF NOT EXISTS on an existing
-     object, DROP ... IF EXISTS on a missing one,
-     as SQLite); a changing DDL restores and
-     fails 8.  A user_version / application_id /
+     before constraints.  Unit 125: a DDL
+     statement is classified the same way
+     (sq_ddl_ro_noop: name / shape errors 1, a
+     no-op form allowed, every other DDL 8 before
+     its internal constraint / data / bound
+     judgement, as SQLite).  A user_version / application_id /
      schema_version set fails 8 even to the same
      value.  SELECT, transactions, savepoints and
      the other pragmas run normally. *)
@@ -15309,45 +15549,9 @@ let sq_execute_top db binds stmt =
       | Sq_alter_rename_col _ | Sq_alter_drop_col _
       | Sq_ctas _ | Sq_create_view _ | Sq_drop_view _
       | Sq_create_trigger _ | Sq_drop_trigger _ ->
-          let snap_tables =
-            List.map
-              (fun t -> { t with sq_rows = t.sq_rows })
-              db.sq_tables
-          in
-          let snap =
-            (snap_tables, db.sq_indexes, db.sq_views,
-             db.sq_triggers, db.sq_user, db.sq_app,
-             db.sq_schema)
-          in
-          let restore () =
-            let (t, i, v, tr, user, app, schema) =
-              snap in
-            db.sq_tables <-
-              List.map
-                (fun t -> { t with sq_rows = t.sq_rows })
-                t;
-            db.sq_indexes <- i;
-            db.sq_views <- v;
-            db.sq_triggers <- tr;
-            db.sq_user <- user;
-            db.sq_app <- app;
-            db.sq_schema <- schema
-          in
-          let pre_token = sq_persist_state_token db in
-          (match
-             try Ok (sq_execute db binds stmt)
-             with Sq_error code -> Error code
-           with
-           | Error code ->
-               restore ();
-               raise (Sq_error code)
-           | Ok result ->
-               let changed =
-                 sq_persist_state_token db <> pre_token
-               in
-               restore ();
-               if changed then raise (Sq_error 8)
-               else result)
+          (* unit 125: classify, never execute *)
+          if sq_ddl_ro_noop db stmt then None
+          else raise (Sq_error 8)
       | _ -> sq_execute db binds stmt
   in
   (* unit 113: a successful write inside the open
