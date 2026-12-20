@@ -2943,18 +2943,61 @@ let is_label_line t =
     end
   end
 
+(* unit 191: comma-join / mem / assoc / trim-map walks at top
+   level (were String.concat over Util.drop, List.mem,
+   List.assoc and Util.map Util.trim per store/atomic/va/
+   macro line; element order and first-hit verbatim) *)
+let rec join_comma_walk b = function
+  | [] -> ()
+  | [ x ] -> Buffer.add_string b x
+  | x :: rest ->
+      Buffer.add_string b x;
+      Buffer.add_string b ", ";
+      join_comma_walk b rest
+
+let join_comma parts =
+  match parts with
+  | [] -> ""
+  | [ x ] -> x
+  | _ ->
+      let b = Buffer.create 64 in
+      join_comma_walk b parts;
+      Buffer.contents b
+
+let rec mem_str x = function
+  | [] -> false
+  | y :: rest -> x = y || mem_str x rest
+
+let rec assoc_str x = function
+  | [] -> raise Not_found
+  | (k, v) :: rest -> if x = k then v else assoc_str x rest
+
+let rec trim_map_walk acc = function
+  | [] -> List.rev acc
+  | x :: rest -> trim_map_walk (Util.trim x :: acc) rest
+
+let rec check_forbidden_walk = function
+  | [] -> ()
+  | ln :: rest ->
+      check_forbidden ln;
+      check_forbidden_walk rest
+
 let parse_store_like ctx rhs ~kind ~file ~lineno =
   (* rhs after "store": BASE+OFF, VALUE [as TY] ; atomic_store handled by caller *)
   ignore kind;
-  let parts = Util.split_top_level rhs ',' in
-  (if List.length parts < 2 then
-     trap_at Trap.Forbidden_syntax ~file ~lineno
-       ~msg:"store requires: store base+off, value [as type]" ());
-  let base_tok = Util.trim (List.nth parts 0) in
-  let (base, offset) = parse_base_offset base_tok ~file ~lineno in
-  let rest =
-    String.concat ", " (Util.drop 1 parts)
+  (* unit 191: parts destructured directly (was List.length/
+     List.nth/Util.drop+String.concat per store line; arity
+     trap still precedes base parsing) *)
+  let (p0, rest_parts) =
+    match Util.split_top_level rhs ',' with
+    | p0 :: (_ :: _ as rest) -> (p0, rest)
+    | _ ->
+        trap_at Trap.Forbidden_syntax ~file ~lineno
+          ~msg:"store requires: store base+off, value [as type]" ()
   in
+  let base_tok = Util.trim p0 in
+  let (base, offset) = parse_base_offset base_tok ~file ~lineno in
+  let rest = join_comma rest_parts in
   let toks = Util.split_ws rest in
   let (vtoks, ty_opt) = split_as_type toks in
   let vtext = String.concat " " vtoks in
@@ -3291,11 +3334,15 @@ let classify_assignment ctx ln lhs rhs =
             ~msg:(Printf.sprintf "unknown atomic_rmw op '%s'" opname) ()
     in
     let rest = trim_span_sub rhs fw_len (String.length rhs) in
-    let parts = Util.split_top_level rest ',' in
-    if List.length parts < 2 then
-      trap_at Trap.Forbidden_syntax ~file ~lineno ~msg:"atomic_rmw requires base+off, value" ();
-    let (base, offset) = parse_base_offset (Util.trim (List.nth parts 0)) ~file ~lineno in
-    let rest2 = Util.trim (List.nth parts 1) in
+    let (p0, p1) =
+      match Util.split_top_level rest ',' with
+      | p0 :: p1 :: _ -> (p0, p1)
+      | _ ->
+          trap_at Trap.Forbidden_syntax ~file ~lineno
+            ~msg:"atomic_rmw requires base+off, value" ()
+    in
+    let (base, offset) = parse_base_offset (Util.trim p0) ~file ~lineno in
+    let rest2 = Util.trim p1 in
     let toks0 = Util.split_ws rest2 in
     let (toks1, ords) = split_ordering_suffix toks0 in
     let (vtoks, ty_opt) = split_as_type toks1 in
@@ -3319,13 +3366,16 @@ let classify_assignment ctx ln lhs rhs =
                  ~msg:"cmpxchg destination is 'dst' or 'dst, ok'" ())
     in
     let rest = trim_span_sub rhs 7 (String.length rhs) in
-    let parts = Util.split_top_level rest ',' in
-    if List.length parts < 3 then
-      trap_at Trap.Forbidden_syntax ~file ~lineno
-        ~msg:"cmpxchg requires base+off, expected, new" ();
-    let (base, offset) = parse_base_offset (Util.trim (List.nth parts 0)) ~file ~lineno in
-    let expected = value_of_text ctx (Util.trim (List.nth parts 1)) ~file ~lineno in
-    let third = Util.trim (List.nth parts 2) in
+    let (p0, p1, p2) =
+      match Util.split_top_level rest ',' with
+      | p0 :: p1 :: p2 :: _ -> (p0, p1, p2)
+      | _ ->
+          trap_at Trap.Forbidden_syntax ~file ~lineno
+            ~msg:"cmpxchg requires base+off, expected, new" ()
+    in
+    let (base, offset) = parse_base_offset (Util.trim p0) ~file ~lineno in
+    let expected = value_of_text ctx (Util.trim p1) ~file ~lineno in
+    let third = Util.trim p2 in
     let toks0 = Util.split_ws third in
     let (toks1, ords) = split_ordering_suffix toks0 in
     let (vtoks, ty_opt) = split_as_type toks1 in
@@ -3366,13 +3416,17 @@ let classify_assignment ctx ln lhs rhs =
   end
   else if fw_eq_span rhs 0 fw_len "ptr_add" then begin
     let rest = trim_span_sub rhs 7 (String.length rhs) in
-    let parts = Util.split_top_level rest ',' in
-    if List.length parts <> 2 then
-      trap_at Trap.Forbidden_syntax ~file ~lineno ~msg:"ptr_add requires base, offset" ();
-    let base = Util.trim (List.nth parts 0) in
+    let (p0, p1) =
+      match Util.split_top_level rest ',' with
+      | [ p0; p1 ] -> (p0, p1)
+      | _ ->
+          trap_at Trap.Forbidden_syntax ~file ~lineno
+            ~msg:"ptr_add requires base, offset" ()
+    in
+    let base = Util.trim p0 in
     if not (is_ident_fast base) then
       trap_at Trap.Forbidden_syntax ~file ~lineno ~msg:"ptr_add base must be a register" ();
-    let off = value_of_text ctx (Util.trim (List.nth parts 1)) ~file ~lineno in
+    let off = value_of_text ctx (Util.trim p1) ~file ~lineno in
     append_inst ctx ln (Ptr_add { dst; base; off })
   end
   (* unit 165: prefix byte checks (was cross-module
@@ -3413,9 +3467,12 @@ let classify_assignment ctx ln lhs rhs =
   end
   else if fw_eq_span rhs 0 fw_len "assume_borrow" then begin
     let rest = trim_span_sub rhs 13 (String.length rhs) in
-    let parts = Util.split_top_level rest ',' in
-    let src = Util.trim (List.nth parts 0) in
-    let mut = List.length parts > 1 && Util.trim (List.nth parts 1) = "mut" in
+    let (src, mut) =
+      match Util.split_top_level rest ',' with
+      | p0 :: p1 :: _ -> (Util.trim p0, Util.trim p1 = "mut")
+      | [ p0 ] -> (Util.trim p0, false)
+      | [] -> (Util.trim (List.nth [] 0), false)
+    in
     append_inst ctx ln (Assume_borrow { dst; src; mut })
   end
   else if fw_eq_span rhs 0 fw_len "rdtsc" then
@@ -3428,7 +3485,7 @@ let classify_assignment ctx ln lhs rhs =
         String.sub r 1 (String.length r - 2)
       else r
     in
-    let operands = Util.map Util.trim (Util.split_top_level inner ',') in
+    let operands = trim_map_walk [] (Util.split_top_level inner ',') in
     append_inst ctx ln (Va_op { what = "va_arg"; operands })
   end
   else begin
@@ -3506,11 +3563,15 @@ let classify_direct ctx ln t =
   end
   else if kind = 2 then begin
     let rest = trim_span_sub t 12 (String.length t) in
-    let parts = Util.split_top_level rest ',' in
-    if List.length parts < 2 then
-      trap_at Trap.Forbidden_syntax ~file ~lineno ~msg:"atomic_store requires base+off, value" ();
-    let (base, offset) = parse_base_offset (Util.trim (List.nth parts 0)) ~file ~lineno in
-    let rest2 = String.concat ", " (Util.drop 1 parts) in
+    let (p0, rest_parts) =
+      match Util.split_top_level rest ',' with
+      | p0 :: (_ :: _ as rest) -> (p0, rest)
+      | _ ->
+          trap_at Trap.Forbidden_syntax ~file ~lineno
+            ~msg:"atomic_store requires base+off, value" ()
+    in
+    let (base, offset) = parse_base_offset (Util.trim p0) ~file ~lineno in
+    let rest2 = join_comma rest_parts in
     let toks0 = Util.split_ws rest2 in
     let (toks1, ords) = split_ordering_suffix toks0 in
     let (vtoks, ty_opt) = split_as_type toks1 in
@@ -4272,7 +4333,7 @@ let rec sp_scan text n b map names i =
              [_SIZE] *)
           match sp_match text n (j + 1) names with
           | Some pname ->
-              Buffer.add_string b (List.assoc pname map);
+              Buffer.add_string b (assoc_str pname map);
               sp_scan text n b map names
                 (j + 1 + String.length pname)
           | None ->
@@ -4422,7 +4483,7 @@ let hr_line rename_map raw =
    arriving via %parameter substitution are caller-visible
    registers/labels by design and must not be renamed. *)
 let hr_add_def defined rename_map exclude suffix nm =
-  if not (Hashtbl.mem defined nm) && not (List.mem nm exclude) then begin
+  if not (Hashtbl.mem defined nm) && not (mem_str nm exclude) then begin
     Hashtbl.add defined nm true; (* unit 157: mem checked *)
     Hashtbl.add rename_map nm (nm ^ suffix)
   end
@@ -5048,7 +5109,7 @@ let rec emit_lines ctx ~depth lines =
                         end
                       in
                       let canon = normalize_path resolved in
-                      if List.mem canon ctx.include_stack then
+                      if mem_str canon ctx.include_stack then
                         trap_at Trap.Forbidden_syntax ~file:ln.file ~lineno:ln.lineno
                           ~msg:"include cycle" ();
                       ctx.include_stack <- canon :: ctx.include_stack;
@@ -5209,7 +5270,7 @@ let flatten_lines ~extra_paths root_lines =
   in
   let root_lines = materialize_target_native root_lines in
   delta "materialize" (Printf.sprintf " lines=%d" (List.length root_lines));
-  List.iter (check_forbidden) root_lines;
+  check_forbidden_walk root_lines;
   delta "check_forbidden"
     (Printf.sprintf " lines=%d skip=%d scan_bytes=%d" !cnt_fb_lines
        !cnt_fb_skip !cnt_fb_scan_bytes);
