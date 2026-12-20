@@ -2714,3 +2714,28 @@ si_check -3.1%、963_check -1.4%）。
 test_wasm 76/76，缺口 0。契约项
 仍等裁决。详见
 RESULT-WASM-UNIT153.md。
+
+## unit154 自选热点
+
+定价（本机仍偏慢，墙钟约为
+unit146 两倍）：si classify 43.3
+（assign_call 22.4 最大单项）、963
+collect_macros 23.4、check_forbidden
+14.0、si_build whole 22.7、analyses
+15.7、expand 9.1、site_count 6.4、
+layout 4.5、indirect_types 4.1。
+落地：site_count 数组区间直数
+alloc/release、仅有 Release 才建
+insts list + indirect_types 先门控
+Call_indirect、无则免 insts list 与
+reg_prim 推断（A/B 方向不一致漂移
+披露）；has_table 的 call_indirect
+判定并入 compute_reachable 扫描 +
+sig_of/sites/set/reach/func_index/
+const_addr 预尺寸（累计 si_build
+-1.6%/反序基线慢 1.2% 方向一致、
+963_build -0.5%）。探针 20 例逐字同。
+examples186 705,535B 哈希不变。
+普查 1942/1942，test_wasm 76/76，
+缺口 0。契约项仍等裁决。详见
+RESULT-WASM-UNIT154.md。
