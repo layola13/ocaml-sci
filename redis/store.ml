@@ -2977,7 +2977,15 @@ let lua_resp_to_val resp =
     | Resp.Array (Some xs) -> lua_array_of_list (List.map go xs)
     | Resp.Multi xs -> lua_array_of_list (List.map go xs)
     | Resp.Push xs -> lua_array_of_list (List.map go xs)
-    | Resp.NoReply -> VBool false in
+    | Resp.NoReply -> VBool false
+    | Resp.Double f -> VNum f
+    | Resp.Boolean b -> VBool b
+    | Resp.BigNumber n -> VStr n
+    | Resp.Verbatim s -> VStr s
+    | Resp.Map kvs -> lua_array_of_list (List.map (fun (k,v) -> lua_array_of_list [go k; go v]) kvs)
+    | Resp.Set xs -> lua_array_of_list (List.map go xs)
+    | Resp.Attrib (_, v) -> go v
+    | Resp.Null -> VBool false in
   go resp
 let lua_val_to_resp v =
   let rec go = function
@@ -5116,7 +5124,25 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
      else (match Hashtbl.find_opt lists k with
        | Some l -> Resp.Array (Some (List.map (fun x->Resp.Bulk (Some x)) !l))
        | None -> if exists k then Resp.Error "ERR The specified key is not a list" else Resp.Error "ERR no such key")
- | "DEBUG"::"HELP"::_, [_;_] -> Resp.Array (Some (List.map (fun s->Resp.Bulk (Some s)) ["DEBUG <subcommand> [<arg> ...]. Subcommands are:";"DIGEST\n    Return the SHA1 digest of the whole dataset.";"DIGEST-VALUE <key>\n    Return the SHA1 digest of the value of a key.";"HELP\n    Return this help.";"HTSTATS <key> [full]\n    Return hash table statistics for a hash, set or zset key.";"OBJECT <key>\n    Return object information.";"POPULATE <count> [<prefix>] [<size>]\n    Create <count> string keys named <prefix>:<i> with random values.";"QUICKLIST <key>\n    Return the elements of a list key.";"RELOAD\n    Save the dataset to disk and reload it.";"SDSLEN <key>\n    Return SDS length information.";"SLEEP <seconds>\n    Sleep for the given number of seconds.";"ZIPMAP <key>\n    Return the zipmap encoding of a hash key."]))
+ | "DEBUG"::"PROTOCOL"::_, [_;_;ty] ->
+     (* DEBUG PROTOCOL <type>: sample reply of each RESP type, as in
+        Redis (used by client-library protocol tests). *)
+     (match String.lowercase_ascii ty with
+      | "string" -> Resp.Bulk (Some "Hello World")
+      | "int" -> Resp.Int 12345L
+      | "double" -> Resp.Double 3.141
+      | "bignum" -> Resp.BigNumber "1234567999999999999999999999999999999"
+      | "null" -> Resp.Null
+      | "array" -> Resp.Array (Some [Resp.Int 0L; Resp.Int 1L; Resp.Int 2L])
+      | "set" -> Resp.Set [Resp.Bulk (Some "orange"); Resp.Bulk (Some "apple"); Resp.Boolean true; Resp.Int 100L; Resp.Int 999L]
+      | "map" -> Resp.Map [(Resp.Int 1L, Resp.Bulk (Some "first")); (Resp.Int 2L, Resp.Bulk (Some "second")); (Resp.Int 3L, Resp.Bulk (Some "third"))]
+      | "attrib" -> Resp.Attrib ([(Resp.Bulk (Some "key"), Resp.Bulk (Some "value"))], Resp.Bulk (Some "Hello World"))
+      | "push" -> Resp.Push [Resp.Bulk (Some "pubsub"); Resp.Bulk (Some "message"); Resp.Bulk (Some "somechannel"); Resp.Bulk (Some "this is the message")]
+      | "verbatim" -> Resp.Verbatim "This is a verbatim string"
+      | "true" -> Resp.Boolean true
+      | "false" -> Resp.Boolean false
+      | _ -> Resp.Error "ERR Unknown type. Please use one of the following: string, int, double, bignum, null, array, set, map, attrib, push, verbatim, true, false")
+ | "DEBUG"::"HELP"::_, [_;_] -> Resp.Array (Some (List.map (fun s->Resp.Bulk (Some s)) ["DEBUG <subcommand> [<arg> ...]. Subcommands are:";"DIGEST\n    Return the SHA1 digest of the whole dataset.";"DIGEST-VALUE <key>\n    Return the SHA1 digest of the value of a key.";"HELP\n    Return this help.";"HTSTATS <key> [full]\n    Return hash table statistics for a hash, set or zset key.";"OBJECT <key>\n    Return object information.";"POPULATE <count> [<prefix>] [<size>]\n    Create <count> string keys named <prefix>:<i> with random values.";"PROTOCOL <type>\n    Return a sample reply of the given RESP type.";"QUICKLIST <key>\n    Return the elements of a list key.";"RELOAD\n    Save the dataset to disk and reload it.";"SDSLEN <key>\n    Return SDS length information.";"SLEEP <seconds>\n    Sleep for the given number of seconds.";"ZIPMAP <key>\n    Return the zipmap encoding of a hash key."]))
  | "DEBUG"::_, _ -> Resp.Error "ERR unknown subcommand or wrong number of arguments"
  | "MONITOR"::_, [_] -> Resp.Simple "OK"
  | "MONITOR"::_, _ -> Resp.Error "ERR wrong number of arguments for 'monitor' command"
