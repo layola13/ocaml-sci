@@ -100,6 +100,50 @@ let lfu_touch k =
 let expired k = match Hashtbl.find_opt expiry k with Some t when t <= Unix.gettimeofday() -> Hashtbl.remove tbl k; Hashtbl.remove hashes k; Hashtbl.remove lists k; Hashtbl.remove sets k; Hashtbl.remove zsets k; Hashtbl.remove hlls k; Hashtbl.remove streams k; Hashtbl.remove stream_meta k; clear_groups k; Hashtbl.remove expiry k; clear_hexpiry k; Hashtbl.remove key_freq k; Hashtbl.remove key_access k; !tracking_notify_hook None (Some [k]); true | _ -> false
 let wrong="WRONGTYPE Operation against a key holding the wrong kind of value"
 let exists k = Hashtbl.mem tbl k || Hashtbl.mem hashes k || Hashtbl.mem lists k || Hashtbl.mem sets k || Hashtbl.mem zsets k || Hashtbl.mem hlls k || Hashtbl.mem streams k
+(* Internal encoding / refcount, shared by OBJECT and DEBUG OBJECT.
+   Redis rules: canonical int64 strings are int, <=44B embstr, longer
+   raw; small hash/zset listpack (<=128 entries, <=64B field/member/
+   value) else hashtable/skiplist; all-int small set intset else
+   listpack; list quicklist; stream listpacks; HLL raw.  Canonical
+   0..9999 strings are shared-pool objects (refcount INT_MAX). *)
+let canon_int_str v = match Int64.of_string_opt v with
+  | Some n -> Int64.to_string n = v | None -> false
+let object_encoding k =
+  match Hashtbl.find_opt tbl k with
+  | Some v -> if canon_int_str v then "int"
+              else if String.length v <= 44 then "embstr" else "raw"
+  | None -> (match Hashtbl.find_opt hashes k with
+    | Some h -> if Hashtbl.length h <= 128 && Hashtbl.fold (fun f v a -> a && String.length f <= 64 && String.length v <= 64) h true then "listpack" else "hashtable"
+    | None -> if Hashtbl.mem lists k then "quicklist"
+      else (match Hashtbl.find_opt sets k with
+        | Some h -> if Hashtbl.length h <= 512 && Hashtbl.fold (fun v () a -> a && canon_int_str v) h true then "intset" else "listpack"
+        | None -> (match Hashtbl.find_opt zsets k with
+          | Some h -> if Hashtbl.length h <= 128 && Hashtbl.fold (fun m _ a -> a && String.length m <= 64) h true then "listpack" else "skiplist"
+          | None -> if Hashtbl.mem streams k then "listpacks" else "raw")))
+let object_refcount k =
+  match Hashtbl.find_opt tbl k with
+  | Some v -> (match Int64.of_string_opt v with
+      | Some n when Int64.to_string n = v && n >= 0L && n <= 9999L -> 2147483647L
+      | _ -> 1L)
+  | None -> 1L
+(* Payload byte estimate for DEBUG OBJECT serializedlength: sum of the
+   stored member/field/value bytes (zset scores count 8B each); not a
+   byte-exact RDB length. *)
+let object_payload_len k =
+  match Hashtbl.find_opt tbl k with
+  | Some v -> String.length v
+  | None -> (match Hashtbl.find_opt hashes k with
+    | Some h -> Hashtbl.fold (fun f v a -> a + String.length f + String.length v) h 0
+    | None -> (match Hashtbl.find_opt lists k with
+      | Some r -> List.fold_left (fun a v -> a + String.length v) 0 !r
+      | None -> (match Hashtbl.find_opt sets k with
+        | Some h -> Hashtbl.fold (fun v () a -> a + String.length v) h 0
+        | None -> (match Hashtbl.find_opt zsets k with
+          | Some h -> Hashtbl.fold (fun m _ a -> a + String.length m + 8) h 0
+          | None -> (match Hashtbl.find_opt streams k with
+            | Some r -> List.fold_left (fun a (_, fields) ->
+                List.fold_left (fun a v -> a + String.length v) a fields) 0 !r
+            | None -> if Hashtbl.mem hlls k then 12300 else 0)))))
 let remove_all k = Hashtbl.remove key_freq k; Hashtbl.remove key_access k; Hashtbl.remove tbl k; Hashtbl.remove hashes k; Hashtbl.remove lists k; Hashtbl.remove sets k; Hashtbl.remove zsets k; Hashtbl.remove hlls k; Hashtbl.remove streams k; Hashtbl.remove stream_meta k; clear_groups k; Hashtbl.remove expiry k; clear_hexpiry k
 (* Redis GEO: members live in a zset whose score is the 52-bit geohash
    (26 bits longitude interleaved with 26 bits latitude). *)
@@ -4732,34 +4776,10 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
  | "OBJECT"::"IDLETIME"::_, _::_::k::[] -> if expired k || not (exists k) then Resp.Bulk None else Resp.Int (Int64.of_int (max 0 (int_of_float (Unix.gettimeofday () -. (match Hashtbl.find_opt key_access k with Some t -> t | None -> Unix.gettimeofday ())))))
  | "OBJECT"::"REFCOUNT"::_, _::_::k::[] ->
    if expired k || not (exists k) then Resp.Bulk None
-   else Resp.Int (match Hashtbl.find_opt tbl k with
-     (* Redis shared-integer pool: canonical 0..9999 string values are
-        shared objects with refcount INT_MAX; every other value object
-        (non-shared int, embstr/raw, collections, stream, HLL) is 1. *)
-     | Some v -> (match Int64.of_string_opt v with
-         | Some n when Int64.to_string n = v && n >= 0L && n <= 9999L -> 2147483647L
-         | _ -> 1L)
-     | None -> 1L)
+   else Resp.Int (object_refcount k)
  | "OBJECT"::"ENCODING"::_, _::_::k::[] ->
    if expired k || not (exists k) then Resp.Bulk None
-   else
-     (* Redis encodings: canonical int64 strings are int, <=44B embstr,
-        longer raw; small hash/zset listpack (<=128 entries, <=64B
-        field/member/value) else hashtable/skiplist; all-int small set
-        intset else listpack; list quicklist; stream listpacks; HLL raw. *)
-     let canon_int v = match Int64.of_string_opt v with
-       | Some n -> Int64.to_string n = v | None -> false in
-     Resp.Bulk (Some (match Hashtbl.find_opt tbl k with
-       | Some v -> if canon_int v then "int"
-                   else if String.length v <= 44 then "embstr" else "raw"
-       | None -> (match Hashtbl.find_opt hashes k with
-         | Some h -> if Hashtbl.length h <= 128 && Hashtbl.fold (fun f v a -> a && String.length f <= 64 && String.length v <= 64) h true then "listpack" else "hashtable"
-         | None -> if Hashtbl.mem lists k then "quicklist"
-           else (match Hashtbl.find_opt sets k with
-             | Some h -> if Hashtbl.length h <= 512 && Hashtbl.fold (fun v () a -> a && canon_int v) h true then "intset" else "listpack"
-             | None -> (match Hashtbl.find_opt zsets k with
-               | Some h -> if Hashtbl.length h <= 128 && Hashtbl.fold (fun m _ a -> a && String.length m <= 64) h true then "listpack" else "skiplist"
-               | None -> if Hashtbl.mem streams k then "listpacks" else "raw")))))
+   else Resp.Bulk (Some (object_encoding k))
  | "OBJECT"::"FREQ"::_, _::_::k::[] ->
    if not (lfu_enabled ()) then
      Resp.Error "ERR An LFU maxmemory policy not selected, access frequency not tracked. Please note that when switching between policies at runtime LRU and LFU data will take some time to adjust."
@@ -4940,7 +4960,15 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
  | "MIGRATE"::_, _ -> Resp.Error "ERR wrong number of arguments for 'migrate' command"
  | "REPLCONF"::_, _::_::_::rest when List.length rest mod 2 = 0 -> Resp.Simple "OK"
  | "REPLCONF"::_, _ -> Resp.Error "ERR wrong number of arguments for 'replconf' command"
- | "DEBUG"::"OBJECT"::_, [_;_;k] -> if exists k then Resp.Simple (Printf.sprintf "Value at:0x0 refcount:1 encoding:%s serializedlength:0 lru:0 lru_seconds_idle:0" "embstr") else Resp.Error "ERR no such key"
+ | "DEBUG"::"OBJECT"::_, [_;_;k] ->
+   if expired k || not (exists k) then Resp.Error "ERR no such key"
+   else
+     let idle = max 0 (int_of_float (Unix.gettimeofday () -.
+       (match Hashtbl.find_opt key_access k with
+        | Some t -> t | None -> Unix.gettimeofday ()))) in
+     Resp.Simple (Printf.sprintf
+       "Value at:0x0 refcount:%Ld encoding:%s serializedlength:%d lru:0 lru_seconds_idle:%d"
+       (object_refcount k) (object_encoding k) (object_payload_len k) idle)
  | "DEBUG"::"HELP"::_, [_;_] -> Resp.Array (Some (List.map (fun s->Resp.Bulk (Some s)) ["DEBUG <subcommand> [<arg> ...]. Subcommands are:";"HELP\n    Return this help.";"OBJECT <key>\n    Return object information."]))
  | "DEBUG"::_, _ -> Resp.Error "ERR unknown subcommand or wrong number of arguments"
  | "MONITOR"::_, [_] -> Resp.Simple "OK"
