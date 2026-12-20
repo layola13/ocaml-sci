@@ -3337,4 +3337,4 @@ check "debug-reload-options" (
   List.iter (fun k -> ignore (Store.exec ["DEL";k])) ["rlo:a";"rlo:h";"rlo:extra"];
   Sys.remove (Filename.concat dir "test.rdb"); Unix.rmdir dir;
   ok_save && ok_nosave && ok_dup && ok_merge && ok_badopt && ok_missing && ok_cfg);
-print_endline "redis tests OK"
+check "debug-restart" (Store.exec ["DEBUG";"RESTART"]=Resp.Simple "OK");print_endline "redis tests OK"
