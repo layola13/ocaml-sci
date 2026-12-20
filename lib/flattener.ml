@@ -944,11 +944,11 @@ let check_forbidden line =
    called it 3x per line).  Semantics transcribed exactly.
    unit 139: skip/eq/rest_ws scans at top level (was three
    closures allocated on every call; 26 call sites). *)
+(* unit 164: ws_tab (same set as the inline match) + unsafe *)
 let rec sw_skip text n i =
   if i < n
-     && (match text.[i] with
-         | ' ' | '\012' | '\n' | '\r' | '\t' -> true
-         | _ -> false)
+     && Array.unsafe_get ws_tab
+          (Char.code (String.unsafe_get text i))
   then sw_skip text n (i + 1)
   else i
 
@@ -957,9 +957,9 @@ let rec sw_eq text i word m j =
 
 let rec sw_rest_ws text n j =
   j >= n
-  || (match text.[j] with
-      | ' ' | '\012' | '\n' | '\r' | '\t' -> sw_rest_ws text n (j + 1)
-      | _ -> false)
+  || (Array.unsafe_get ws_tab
+        (Char.code (String.unsafe_get text j))
+      && sw_rest_ws text n (j + 1))
 
 let starts_word text word =
   let n = String.length text and m = String.length word in
@@ -991,9 +991,8 @@ let strip_macro_param tok =
    unit 139: ref-free scan (collect_defs calls it per line). *)
 let rec fnw_scan txt m j =
   if j < m
-     && (match txt.[j] with
-         | ' ' | '\012' | '\n' | '\r' | '\t' -> true
-         | _ -> false)
+     && Array.unsafe_get ws_tab
+          (Char.code (String.unsafe_get txt j))
   then fnw_scan txt m (j + 1)
   else j
 
@@ -1012,38 +1011,54 @@ let first_non_ws ln =
 (* unit 139: opener scans at top level (was is_ws/skip_ws/
    trim_end/is_sep/skip_sep/tok_end/strip_span+3/params
    closures allocated per opener; 4725 openers on 963) *)
-let pmo_is_ws c =
-  c = ' ' || c = '\012' || c = '\n' || c = '\r' || c = '\t'
+(* unit 164: ws_tab (pmo_is_ws's set verbatim) + sep table
+   (pmo_is_sep's set verbatim); both predicates retired *)
+let pmo_sep =
+  Array.init 256 (fun i ->
+      match Char.chr i with
+      | ' ' | '\t' | '\r' | ',' -> true
+      | _ -> false)
 
 let rec pmo_skip_ws txt n i =
-  if i < n && pmo_is_ws (String.unsafe_get txt i)
+  if i < n
+     && Array.unsafe_get ws_tab
+          (Char.code (String.unsafe_get txt i))
   then pmo_skip_ws txt n (i + 1)
   else i
 
 let rec pmo_trim_end txt j e =
-  if e > j + 7 && pmo_is_ws (String.unsafe_get txt (e - 1))
+  if e > j + 7
+     && Array.unsafe_get ws_tab
+          (Char.code (String.unsafe_get txt (e - 1)))
   then pmo_trim_end txt j (e - 1)
   else e
 
-let pmo_is_sep c = c = ' ' || c = '\t' || c = '\r' || c = ','
-
 let rec pmo_skip_sep txt e i =
-  if i < e && pmo_is_sep (String.unsafe_get txt i)
+  if i < e
+     && Array.unsafe_get pmo_sep
+          (Char.code (String.unsafe_get txt i))
   then pmo_skip_sep txt e (i + 1)
   else i
 
 let rec pmo_tok_end txt e i =
-  if i < e && not (pmo_is_sep (String.unsafe_get txt i))
+  if i < e
+     && not
+          (Array.unsafe_get pmo_sep
+             (Char.code (String.unsafe_get txt i)))
   then pmo_tok_end txt e (i + 1)
   else i
 
 let rec pmo_fwd txt b a =
-  if a < b && pmo_is_ws (String.unsafe_get txt a)
+  if a < b
+     && Array.unsafe_get ws_tab
+          (Char.code (String.unsafe_get txt a))
   then pmo_fwd txt b (a + 1)
   else a
 
 let rec pmo_back txt a b =
-  if b > a && pmo_is_ws (String.unsafe_get txt (b - 1))
+  if b > a
+     && Array.unsafe_get ws_tab
+          (Char.code (String.unsafe_get txt (b - 1)))
   then pmo_back txt a (b - 1)
   else b
 
@@ -1691,19 +1706,18 @@ let is_int_pattern s =
    sub (same ws set); was two copies for prefixed operands *)
 (* unit 137: scan helpers at top level (was is_ws/lo/hi closures
    allocated on every call; op/alloc/load rest paths per line) *)
+(* unit 164: ws_tab (same set as the inline match) + unsafe *)
 let rec tss_lo s b i =
   if i < b
-     && (match s.[i] with
-         | ' ' | '\012' | '\n' | '\r' | '\t' -> true
-         | _ -> false)
+     && Array.unsafe_get ws_tab
+          (Char.code (String.unsafe_get s i))
   then tss_lo s b (i + 1)
   else i
 
 let rec tss_hi s a j =
   if j > a
-     && (match s.[j - 1] with
-         | ' ' | '\012' | '\n' | '\r' | '\t' -> true
-         | _ -> false)
+     && Array.unsafe_get ws_tab
+          (Char.code (String.unsafe_get s (j - 1)))
   then tss_hi s a (j - 1)
   else j
 
@@ -1714,12 +1728,24 @@ let trim_span_sub s a b =
 
 (* unit 138: parse_value cast-suffix token scans at top level
    (was is_sep/skip/take closures on every non-ident operand) *)
+(* unit 164: sep byte table (same set as the inline compares) *)
+let pv_sep =
+  Array.init 256 (fun i ->
+      match Char.chr i with
+      | ' ' | '\t' | '\r' -> true
+      | _ -> false)
+
 let rec pv_skip_sep tok n i =
-  if i < n && (tok.[i] = ' ' || tok.[i] = '\t' || tok.[i] = '\r')
+  if i < n
+     && Array.unsafe_get pv_sep
+          (Char.code (String.unsafe_get tok i))
   then pv_skip_sep tok n (i + 1) else i
 
 let rec pv_take_tok tok n i =
-  if i < n && tok.[i] <> ' ' && tok.[i] <> '\t' && tok.[i] <> '\r'
+  if i < n
+     && not
+          (Array.unsafe_get pv_sep
+             (Char.code (String.unsafe_get tok i)))
   then pv_take_tok tok n (i + 1) else i
 
 (* unit 141: state-passing scan for the fused int-pattern
