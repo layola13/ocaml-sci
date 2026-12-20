@@ -2948,18 +2948,19 @@ let emit_c (m : module_) : string =
   emit "#endif";
   (* fileno/fdopen/getline/getdelim/mkstemp/__errno_location,
      getcwd (inventory70), chdir (inventory71), readlink
-     (inventory72), getlogin (inventory73) and read
-     (inventory75) are POSIX
+     (inventory72), getlogin (inventory73), read
+     (inventory75) and write (inventory76) are POSIX
      names with no ISO C declaration: self-declare when
      the program uses them
      (a compatible redeclaration where libc already
      declares them; freopen is C89 and needs none; windows
-     has _errno/_getcwd/_chdir and no readlink/getlogin
-     instead,
+     has _errno/_getcwd/_chdir and no readlink/getlogin/
+     read/write instead,
      registered).  Without the getcwd declaration the call
      is implicit, truncating the returned pointer to int
      (measured segfault); chdir's, readlink's, getlogin's
-     and read's implicit declarations are measured too.
+     read's and write's implicit declarations are
+     measured too.
      The env/fs helper
      chunks' own identical declarations only appear when
      an sa_env_*/sa_std_fs name is declared. *)
@@ -2971,7 +2972,7 @@ let emit_c (m : module_) : string =
          || s.fname = "mkstemp" || s.fname = "__errno_location"
          || s.fname = "getcwd" || s.fname = "chdir"
          || s.fname = "readlink" || s.fname = "getlogin"
-         || s.fname = "read")
+         || s.fname = "read" || s.fname = "write")
       externs
   then begin
     emit "#if !defined(_WIN32)";
@@ -2997,6 +2998,8 @@ let emit_c (m : module_) : string =
       emit "extern char *getlogin(void);";
     if List.exists (fun s -> s.fname = "read") externs then
       emit "extern long read(int, void *, size_t);";
+    if List.exists (fun s -> s.fname = "write") externs then
+      emit "extern long write(int, const void *, size_t);";
     emit "#endif"
   end;
   let math_present =

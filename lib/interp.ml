@@ -21966,6 +21966,120 @@ and call_builtin it name args =
          | _ ->
              raise
                (Runtime_error "read: expected buffer pointer"))
+  | "write" ->
+      (* write (inventory76): second fd-family name in
+         the muse 73044 pricing order write->close->
+         open->dup; emit_c is true libc write but the
+         interpreter rejected it as an unknown extern.
+         Mirror of read (inventory75): raw fd numbers
+         are host fd numbers, so one Unix.write on the
+         truncated i32 fd inherits kernel offset,
+         aliasing and partial transfer -- deliberately
+         not file_write_all's loop, partial writes must
+         surface.  count=0 validates the fd without
+         transferring, matching glibc (measured: valid
+         0, invalid/read-only/directory -1/EBADF, buf
+         unvalidated); OCaml's Unix.write shortcuts a
+         zero length without the syscall (measured:
+         invalid fd returns 0), so validation is
+         fstat plus the /proc/self/fdinfo access mode
+         (the fdopen precedent; where /proc is
+         unavailable a read-only fd count 0 is
+         unverified, registered).  A signed-negative
+         count (>= 2^63 as size_t) is -1/EFAULT after
+         the same fd validation (measured glibc:
+         EBADF still wins on invalid, read-only and
+         directory fds).
+         The transfer caps at the source block
+         remainder, never reading past it: where C
+         would over-read the allocation (UB) this
+         returns a legal short write, exact whenever
+         count fits.  Null/wild/at-end buf with
+         count>0 fails loudly (glibc EFAULT; the
+         file_buf safe side).  fd 1/2 route through
+         the stdout/stderr capture callbacks and
+         return the (capped) length, the sa_fd_write
+         precedent: raw host writes would bypass
+         capture.  Registered divergences of that
+         route: after dup2/close redirection of fd 1
+         the interpreter still captures where C writes
+         the redirected target, and a closed fd 1
+         still "succeeds" in capture where C returns
+         EBADF.  SIGPIPE: C's default disposition
+         kills the process on a broken pipe; here
+         Unix.write raises EPIPE, so -1/errno 32 and
+         the interpreter lives (sa_fd_write has it
+         too).  EINTR surfaces -1/errno 4 vs a
+         possible C restart.  Failure sets the
+         modelled errno; success leaves it. *)
+      let fdnum =
+        Int32.to_int (Int64.to_int32 (to_int64 (need 0)))
+      in
+      let fd : Unix.file_descr = Obj.magic fdnum in
+      let capture = fdnum = 1 || fdnum = 2 in
+      let count = to_int64 (need 2) in
+      let writable () =
+        (try
+           ignore (Unix.fstat fd);
+           true
+         with _ -> false)
+        &&
+        (match file_fd_flags fdnum with
+         | Some fl ->
+             let acc = fl land 3 in
+             acc = 1 || acc = 2
+         | None -> true)
+      in
+      if count < 0L then begin
+        if capture || writable () then errno_set it 14
+        else errno_set it 9;
+        VInt (-1L)
+      end else if count = 0L then
+        if capture || writable () then VInt 0L
+        else begin
+          errno_set it 9;
+          VInt (-1L)
+        end
+      else
+        (match decode_ptr it (need 1) with
+         | Some (b, off) when b <> 0 ->
+             let bytes = block_bytes it (b, off) in
+             if Int64.compare off 0L < 0
+                || Int64.compare off
+                     (Int64.of_int (Bytes.length bytes))
+                   >= 0
+             then
+               raise
+                 (Runtime_error
+                    "write: buffer pointer out of bounds");
+             let start = Int64.to_int off in
+             let remaining = Bytes.length bytes - start in
+             let want =
+               if Int64.compare count
+                    (Int64.of_int remaining) > 0
+               then remaining
+               else Int64.to_int count
+             in
+             if capture then begin
+               let data = Bytes.sub_string bytes start want in
+               if fdnum = 1 then it.stdout_cb data
+               else it.stderr_cb data;
+               VInt (Int64.of_int want)
+             end else
+               (try
+                  VInt
+                    (Int64.of_int
+                       (Unix.write fd bytes start want))
+                with
+                | Unix.Unix_error (e, _, _) ->
+                    errno_set_unix it e;
+                    VInt (-1L)
+                | _ ->
+                    errno_set it 5;
+                    VInt (-1L))
+         | _ ->
+             raise
+               (Runtime_error "write: expected buffer pointer"))
   | "printf" ->
       ignore (need 0);
       let s = interp_format ~name:"printf" ~fmt_idx:0 it args in

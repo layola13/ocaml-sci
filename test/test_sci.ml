@@ -25859,6 +25859,187 @@ L_E:
     "r0=0 r1=3 c1=1 g1=1 r2=4 c2=1 g2=2 r3=3 c3=1 g3=1 eof=0 bad=-1 neg=-1 bad0=-1 wrap=0 huge=-1 null0=0 e=42,42,42,42,42,9,9,9,42,14,42\n";
   expect_run_stdin "interp read" read_src "abcdefghij" 0
     "r0=0 r1=3 c1=1 g1=1 r2=4 c2=1 g2=2 r3=3 c3=1 g3=1 eof=0 bad=-1 neg=-1 bad0=-1 wrap=0 huge=-1 null0=0 e=42,42,42,42,42,9,9,9,42,14,42\n";
+  (* write (inventory76): second fd-family name in the
+     muse 73044 pricing order write->close->open->dup;
+     emit_c is true libc write but the interpreter
+     rejected it as an unknown extern, and the C end
+     compiled implicit (no preamble declaration --
+     measured with -Werror=implicit-function-declaration;
+     emit_c now self-declares write beside read).
+     fd 1 routes through stdout capture ("HELLO" prefix,
+     and an fd of 2^32+1 truncating to 1 adds "W"), fd 2
+     through stderr capture (invisible both ends, return
+     pinned); count 0 returns 0 on fd 1 with buf or NULL;
+     count 0 on an invalid fd still fails -1/EBADF (fd
+     validation is the syscall's); invalid, negative and
+     read-only (stdin fixture) fds fail -1/EBADF; a count
+     of 2^64-1 fails -1/EFAULT on fd 1 but EBADF wins on
+     invalid and read-only fds (measured glibc order); a
+     tmpfile fd from fileno takes 8 bytes, count 0, then
+     rewind+fread reads them back; /dev/full fails
+     -1/ENOSPC.  Success/count-0 leave errno at the
+     preset 42 throughout.  The count>block-remainder
+     short write is interp-only below: the C end would
+     over-read the allocation (UB), so it cannot share
+     the line -- registered divergence, safe side.
+     Capture-route divergences (dup2/close redirection
+     of fd 1, closed fd 1) and SIGPIPE (C kills, interp
+     -1/EPIPE) are registered in the arm, not pinned. *)
+  let write_src = {|@extern write(fd: i32, buf: ptr, count: u64) -> i64
+@extern __errno_location() -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@extern tmpfile() -> ptr
+@extern fileno(stream: ptr) -> i32
+@extern fread(buf: ptr, size: u64, n: u64, stream: ptr) -> u64
+@extern rewind(stream: ptr) -> void
+@extern fclose(stream: ptr) -> i32
+@extern fopen(&path: ptr, &mode: ptr) -> ptr
+@extern strncmp(a: ptr, b: ptr, n: u64) -> i32
+@const F = utf8:"w1=%ld w2=%ld w0=%ld w0n=%ld bad0=%ld bad=%ld neg=%ld ro=%ld huge=%ld hugebad=%ld hugero=%ld wrap=%ld tfn=%ld fdp=%ld wf=%ld wf0=%ld fr=%ld c=%ld fc=%ld wfull=%ld ffc=%ld e=%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d\n"
+@const HELLO = utf8:"HELLO"
+@const W = utf8:"W"
+@const E = utf8:"E"
+@const DATA = utf8:"abcdefgh"
+@const FULL = utf8:"/dev/full"
+@const MW = utf8:"w"
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    buf = stack_alloc 64
+    store ep+0, 42 as i32
+    w1 = call @write(1, &HELLO, 5)
+    e0 = load ep+0 as i32
+    store ep+0, 42 as i32
+    w2 = call @write(2, &E, 1)
+    e1 = load ep+0 as i32
+    store ep+0, 42 as i32
+    w0 = call @write(1, buf, 0)
+    e2 = load ep+0 as i32
+    store ep+0, 42 as i32
+    w0n = call @write(1, 0, 0)
+    e3 = load ep+0 as i32
+    store ep+0, 42 as i32
+    bad0 = call @write(9999, 0, 0)
+    e4 = load ep+0 as i32
+    store ep+0, 42 as i32
+    bad = call @write(9999, buf, 4)
+    e5 = load ep+0 as i32
+    store ep+0, 42 as i32
+    neg = call @write(-1, buf, 4)
+    e6 = load ep+0 as i32
+    store ep+0, 42 as i32
+    ro = call @write(0, buf, 3)
+    e7 = load ep+0 as i32
+    store ep+0, 42 as i32
+    huge = call @write(1, buf, 18446744073709551615)
+    e8 = load ep+0 as i32
+    store ep+0, 42 as i32
+    hugebad = call @write(9999, buf, 18446744073709551615)
+    e9 = load ep+0 as i32
+    store ep+0, 42 as i32
+    hugero = call @write(0, buf, 18446744073709551615)
+    e10 = load ep+0 as i32
+    store ep+0, 42 as i32
+    wrap = call @write(4294967297, &W, 1)
+    e11 = load ep+0 as i32
+    tf = call @tmpfile()
+    tfn = eq tf, 0
+    fd = call @fileno(tf)
+    fdp = slt 2, fd
+    store ep+0, 42 as i32
+    wf = call @write(fd, &DATA, 8)
+    e12 = load ep+0 as i32
+    store ep+0, 42 as i32
+    wf0 = call @write(fd, &DATA, 0)
+    e13 = load ep+0 as i32
+    call @rewind(tf)
+    fr = call @fread(buf, 1, 8, tf)
+    cr = call @strncmp(buf, &DATA, 8)
+    c = eq cr, 0
+    fc = call @fclose(tf)
+    !tf
+    ff = call @fopen(&FULL, &MW)
+    ffd = call @fileno(ff)
+    store ep+0, 42 as i32
+    wfull = call @write(ffd, &DATA, 4)
+    e14 = load ep+0 as i32
+    ffc = call @fclose(ff)
+    !ff
+    q = call @printf(&F, w1, w2, w0, w0n, bad0, bad, neg, ro, huge, hugebad, hugero, wrap, tfn, fdp, wf, wf0, fr, c, fc, wfull, ffc, e0, e1, e2, e3, e4, e5, e6, e7, e8, e9, e10, e11, e12, e13, e14)
+    !q
+    !w1
+    !w2
+    !w0
+    !w0n
+    !bad0
+    !bad
+    !neg
+    !ro
+    !huge
+    !hugebad
+    !hugero
+    !wrap
+    !tfn
+    !fd
+    !fdp
+    !wf
+    !wf0
+    !fr
+    !cr
+    !c
+    !fc
+    !ffd
+    !wfull
+    !ffc
+    !e0
+    !e1
+    !e2
+    !e3
+    !e4
+    !e5
+    !e6
+    !e7
+    !e8
+    !e9
+    !e10
+    !e11
+    !e12
+    !e13
+    !e14
+    !buf
+    !ep
+    return 0
+|} in
+  run_case ~stdin:"x" "write" (prelude ^ write_src) 0
+    "HELLOWw1=5 w2=1 w0=0 w0n=0 bad0=-1 bad=-1 neg=-1 ro=-1 huge=-1 hugebad=-1 hugero=-1 wrap=1 tfn=0 fdp=1 wf=8 wf0=0 fr=8 c=1 fc=0 wfull=-1 ffc=0 e=42,42,42,42,9,9,9,9,14,9,9,42,42,42,28\n";
+  expect_run_stdin "interp write" write_src "x" 0
+    "HELLOWw1=5 w2=1 w0=0 w0n=0 bad0=-1 bad=-1 neg=-1 ro=-1 huge=-1 hugebad=-1 hugero=-1 wrap=1 tfn=0 fdp=1 wf=8 wf0=0 fr=8 c=1 fc=0 wfull=-1 ffc=0 e=42,42,42,42,9,9,9,9,14,9,9,42,42,42,28\n";
+  expect_run "interp write short" {|@extern write(fd: i32, buf: ptr, count: u64) -> i64
+@extern __errno_location() -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@const F = utf8:"r=%ld e=%d\n"
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    buf = stack_alloc 64
+    store buf+60, 97 as u8
+    store buf+61, 98 as u8
+    store buf+62, 99 as u8
+    store buf+63, 100 as u8
+    inner = ptr_add buf, 60
+    store ep+0, 42 as i32
+    r = call @write(1, inner, 10)
+    e = load ep+0 as i32
+    q = call @printf(&F, r, e)
+    !q
+    !r
+    !e
+    !inner
+    !buf
+    !ep
+    return 0
+|} 0
+    "abcdr=4 e=42\n";
   (* sa_fmt_f64_shortest differential: generated C must match the
      interpreter f64_shortest_text byte for byte (shortest round-trip
      digits, fixed for -4 <= exp10 < 16 else scientific with signed
