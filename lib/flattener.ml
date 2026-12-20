@@ -3081,30 +3081,37 @@ let classify_assignment ctx ln lhs rhs =
     append_inst ctx ln (Alloc { dst; size = value_of_text ctx (trim_span_sub rhs 11 (String.length rhs)) ~file ~lineno; stack = true; arena = false })
   else if fw_eq_span rhs 0 fw_len "load" || fw_eq_span rhs 0 fw_len "take" then begin
     let is_take = fw_eq_span rhs 0 fw_len "take" in
-    let rest = trim_span_sub rhs 4 (String.length rhs) in
     (* unit 165: clean-span as/to split (was split_ws + concat
        per load/take line; same clean condition and index
        logic as the op path, unit 101 -- split_ws+concat is
        the identity on a clean rest, and the trailing
-       [as ty]/[to ty] is its last two space-separated toks) *)
+       [as ty]/[to ty] is its last two space-separated toks).
+       unit 174: rest stays a span of rhs (was trim_span_sub
+       copy + btext sub; now btext is the only copy, and the
+       non-clean fallback materializes the rest once) *)
+    let rn = String.length rhs in
+    let lo = tss_lo rhs rn 4 in
+    let hi = tss_hi rhs lo rn in
     let (btext, ty_opt) =
-      let n = String.length rest in
-      if not (op_rest_clean rest n 0) then begin
+      if hi <= lo then ("", None)
+      else if not (op_rest_clean rhs hi lo) then begin
+        let rest = String.sub rhs lo (hi - lo) in
         let toks = Util.split_ws rest in
         let (btoks, ty_opt) = split_as_type toks in
         (String.concat " " btoks, ty_opt)
       end
       else begin
-        let ty0 = op_rskip rest 0 (n - 1) + 1 in
-        if ty0 = 0 then (rest, None)
+        let ty0 = op_rskip rhs lo (hi - 1) + 1 in
+        if ty0 = lo then (String.sub rhs lo (hi - lo), None)
         else begin
           let kw1 = ty0 - 1 in
-          let kw0 = op_rskip rest 0 (kw1 - 1) + 1 in
-          let kw = String.sub rest kw0 (kw1 - kw0) in
-          if kw = "as" || kw = "to" then
-            ((if kw0 = 0 then "" else String.sub rest 0 (kw0 - 1)),
-             Some (String.sub rest ty0 (n - ty0)))
-          else (rest, None)
+          let kw0 = op_rskip rhs lo (kw1 - 1) + 1 in
+          if fw_eq_span rhs kw0 (kw1 - kw0) "as"
+             || fw_eq_span rhs kw0 (kw1 - kw0) "to" then
+            ((if kw0 <= lo then ""
+              else String.sub rhs lo (kw0 - 1 - lo)),
+             Some (String.sub rhs ty0 (hi - ty0)))
+          else (String.sub rhs lo (hi - lo), None)
         end
       end
     in
