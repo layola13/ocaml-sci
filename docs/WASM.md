@@ -2642,3 +2642,75 @@ segments/fresh 构建；累计 si_check
 test_wasm 76/76，缺口 0。契约项
 仍等裁决。详见
 RESULT-WASM-UNIT150.md。
+
+## unit151 自选热点
+
+定价（本机仍偏慢，墙钟约为
+unit146 两倍）：si classify 43.1
+（assign_call 22.1 最大单项）、963
+collect_macros 19.2、check_forbidden
+14.1。落地：emit fallible 传播
+事件记录（种子存在门，无种子免
+id_of/事件记录；有种子事件序重放
+轮次，标记序列与原 4 趟 fixpoint
+逐字等价；A/B 漂移同量级披露）；
+collect_macros 保留段 (cell,len)
+记录装配（前缀不拷贝、kept 只复制
+一次、末尾后缀段共享；累计 A/B
+本机漂移盖过收益披露）。探针 18 例
+逐字同。examples186 705,535B
+哈希不变。普查 1942/1942，
+test_wasm 76/76，缺口 0。契约项
+仍等裁决。详见
+RESULT-WASM-UNIT151.md。
+
+## unit152 自选热点
+
+定价（本机仍偏慢，墙钟约为
+unit146 两倍）：si classify 42.9
+（assign_call 22.2 最大单项）、963
+collect_macros 24.4、check_forbidden
+15.0、si_build rewrite_copies 7.7。
+落地：use_counts 顶层化 +
+rewrite_copies copy/dead 内联 match
++ find 顶层化 rc_find（原每 inst
+每 pass option+tuple 分配、每 copy
+候选 find 闭包；si_build -2.2%/
+反序基线慢 0.2% 方向一致）；
+check_forbidden 自首个非 ws 字节
+扫描 + 链式 ident_end 缓存复用
+（原每链节 fb_ident_end 两次；
+累计 A/B 本机漂移盖过收益披露）。
+探针 31 例逐字同。examples186
+705,535B 哈希不变。普查 1942/1942，
+test_wasm 76/76，缺口 0。契约项
+仍等裁决。详见
+RESULT-WASM-UNIT152.md。
+
+## unit153 自选热点
+
+定价（本机仍偏慢，墙钟约为
+unit146 两倍）：si classify 42.4
+（assign_call 21.8 最大单项）、963
+collect_macros 23.4、check_forbidden
+14.1、si_build analyses 16.2、
+owning_scan 8.1、collect 5.1、
+prims 2.5。落地：infer_reg_prims
+set/get/value_t 与 usage/arg-float
+走顶层化 + usage call 参并行走
+params（原每参 List.length+List.nth）
++ 单趟循环残留去除 +
+collect_uses_defined 双列表免
+tuple/rev/双 map（A/B 方向不一致
+漂移披露）；def_owning 内联进两处
+owning classify + call_result_owning
+按扫描 memo（原每 call 指令 sig_of
+哈希查找）+ fresh 段戳数组免
+alloc list/List.mem（累计 si_build
+-0.2%/反序基线慢 1.7% 方向一致、
+si_check -3.1%、963_check -1.4%）。
+探针 35 例逐字同。examples186
+705,535B 哈希不变。普查 1942/1942，
+test_wasm 76/76，缺口 0。契约项
+仍等裁决。详见
+RESULT-WASM-UNIT153.md。
