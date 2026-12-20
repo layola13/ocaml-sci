@@ -23,14 +23,20 @@ open Sa_types
    synthetic string with off=0); read_split no longer copies every
    line with String.sub.  Consumers scan the span in place and
    materialize only where a string is required. *)
-type line = { src : string; off : int; len : int; file : string; lineno : int }
+(* unit 171: [fnw] caches the first-non-ws offset (absolute
+   index into src, -1 = unknown); the collect walks each
+   re-scanned the indent (import gate, bracket kind,
+   maybe_def, trim_text -- all the same ws_tab set).  Pure
+   function of (src, off, len); line_of_text resets it. *)
+type line = { src : string; off : int; len : int; file : string;
+              lineno : int; mutable fnw : int }
 
 let line_text ln =
   if ln.off = 0 && ln.len = String.length ln.src then ln.src
   else String.sub ln.src ln.off ln.len
 
 let line_of_text ln text =
-  { ln with src = text; off = 0; len = String.length text }
+  { ln with src = text; off = 0; len = String.length text; fnw = -1 }
 
 let is_ws_c = function
   | ' ' | '\012' | '\n' | '\r' | '\t' -> true
@@ -101,6 +107,14 @@ let rec tt_lo src b a =
   then tt_lo src b (a + 1)
   else a
 
+let line_fnw ln =
+  if ln.fnw >= 0 then ln.fnw
+  else begin
+    let j = tt_lo ln.src (ln.off + ln.len) ln.off in
+    ln.fnw <- j;
+    j
+  end
+
 let rec tt_hi src a b =
   if b > a
      && Array.unsafe_get ws_tab
@@ -142,7 +156,7 @@ let rec tt_cut src stop i in_q esc =
 (* [Util.trim (line_text ln)] with one substring copy *)
 let trim_text ln =
   let stop = ln.off + ln.len in
-  let a = tt_lo ln.src stop ln.off in
+  let a = line_fnw ln in
   let b = tt_hi ln.src a stop in
   if a = 0 && b = String.length ln.src then ln.src
   else String.sub ln.src a (b - a)
@@ -284,14 +298,14 @@ let read_file_lines_into path f =
         let len =
           if len > 0 && content.[i - 1] = '\r' then len - 1 else len
         in
-        f { src = content; off = start; len; file = path; lineno };
+        f { src = content; off = start; len; file = path; lineno; fnw = -1 };
         scan (i + 1) (lineno + 1)
     | None ->
         let len = n - start in
         let len =
           if len > 0 && content.[n - 1] = '\r' then len - 1 else len
         in
-        f { src = content; off = start; len; file = path; lineno }
+        f { src = content; off = start; len; file = path; lineno; fnw = -1 }
   in
   scan 0 1;
   if prof_on then
@@ -569,7 +583,7 @@ let rec collect_file_into ctx acc ~sidecar path =
                        (Char.code (String.unsafe_get ln.src ln.off))
                   then begin
                     let n = ln.off + ln.len in
-                    let i = tt_lo ln.src n ln.off in
+                    let i = line_fnw ln in
                     i >= n || String.unsafe_get ln.src i <> '@'
                   end
                   else true)
@@ -1032,16 +1046,11 @@ let strip_macro_param tok =
 
 (* unit 101: first non-ws char of a line, or '\000' if blank.
    unit 139: ref-free scan (collect_defs calls it per line). *)
-let rec fnw_scan txt m j =
-  if j < m
-     && Array.unsafe_get ws_tab
-          (Char.code (String.unsafe_get txt j))
-  then fnw_scan txt m (j + 1)
-  else j
+(* unit 171: fnw_scan retired, first_non_ws uses line_fnw *)
 
 let first_non_ws ln =
   let m = ln.off + ln.len in
-  let j = fnw_scan ln.src m ln.off in
+  let j = line_fnw ln in
   if j < m then ln.src.[j] else '\000'
 
 (* unit 108: parse a [MACRO] opener line directly by spans.
@@ -1155,13 +1164,7 @@ let parse_macro_opener ln =
    First-byte fast path: most lines start non-ws non-'['.
    unit 139: skip/eq/rest_ws scans at top level (was three
    closures allocated on every bracket-led line). *)
-let rec bk_skip txt n j =
-  (* unit 162: ws_tab (same set as the inline match) *)
-  if j < n
-     && Array.unsafe_get ws_tab
-          (Char.code (String.unsafe_get txt j))
-  then bk_skip txt n (j + 1)
-  else j
+(* unit 171: bk_skip retired, cm_bracket_kind uses line_fnw *)
 
 let rec bk_eq txt j word m k =
   k >= m
@@ -1190,7 +1193,7 @@ let cm_bracket_kind ln =
       if c0 = '[' then ln.off
       (* unit 163: ws_tab (same set as the inline match) *)
       else if Array.unsafe_get ws_tab (Char.code c0)
-      then bk_skip txt n ln.off
+      then line_fnw ln (* unit 171: bk_skip = tt_lo, cached *)
       else -1
     in
     if j < 0 || j >= n || String.unsafe_get txt j <> '[' then 0
@@ -4979,7 +4982,7 @@ let parse_string ?(filename = "<string>") ?(extra_paths = []) source =
             if len > 0 && source.[i - 1] = '\r' then len - 1 else len
           in
           scan (i + 1) (lineno + 1)
-            ({ src = source; off = start; len; file = filename; lineno }
+            ({ src = source; off = start; len; file = filename; lineno; fnw = -1 }
              :: acc)
       | None ->
           let len = n - start in
@@ -4987,7 +4990,7 @@ let parse_string ?(filename = "<string>") ?(extra_paths = []) source =
             if len > 0 && source.[n - 1] = '\r' then len - 1 else len
           in
           List.rev
-            ({ src = source; off = start; len; file = filename; lineno }
+            ({ src = source; off = start; len; file = filename; lineno; fnw = -1 }
              :: acc)
     in
     scan 0 1 []
