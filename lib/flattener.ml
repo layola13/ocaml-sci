@@ -4564,6 +4564,59 @@ let materialize_target_native lines =
   in
   walk lines 0 false false false None false [] 0 []
 
+(* unit 186: macro-expansion walks at top level (were bind /
+   sort-cmp / subst / exclude / pct / new-lines closures per
+   EXPAND; binding, substitution and exclude order verbatim) *)
+let rec me_bind ln name params args acc =
+  match (params, args) with
+  | [], _ -> acc
+  | [ p ], _ when List.length args > 1 ->
+      (p, String.concat ", " args) :: acc
+  | p :: ps, a :: ars -> me_bind ln name ps ars ((p, a) :: acc)
+  | _ :: _, [] ->
+      trap_at Trap.Forbidden_syntax ~file:ln.file ~lineno:ln.lineno
+        ~msg:(Printf.sprintf "macro '%s' called with too few arguments"
+                name) ()
+
+let me_sorted_cmp a b = compare (String.length b) (String.length a)
+
+let rec me_subst_walk bindings sorted_names acc = function
+  | [] -> List.rev acc
+  | b :: rest ->
+      me_subst_walk bindings sorted_names
+        (subst_params_sorted (line_text b) bindings sorted_names
+         :: acc)
+        rest
+
+let rec me_exclude_walk acc = function
+  | [] -> List.rev acc
+  | (_p, v) :: rest ->
+      let v = Util.trim v in
+      me_exclude_walk
+        (if is_ident_fast v then v :: acc else acc) rest
+
+let rec me_pct_filter acc = function
+  | [] -> acc
+  | nm :: rest ->
+      me_pct_filter
+        (if Util.contains nm "%" then nm :: acc else acc) rest
+
+let rec me_pct_walk acc = function
+  | [] -> List.rev acc
+  | raw :: rest ->
+      me_pct_walk
+        (me_pct_filter acc (raw_lhs_names (trimmed_text raw))) rest
+
+let rec me_pct_subst_walk bindings sorted_names acc = function
+  | [] -> List.rev acc
+  | nm :: rest ->
+      me_pct_subst_walk bindings sorted_names
+        (subst_params_sorted nm bindings sorted_names :: acc) rest
+
+let rec me_lines_walk ln acc = function
+  | [] -> List.rev acc
+  | text :: rest -> me_lines_walk ln (line_of_text ln text :: acc) rest
+
 let rec emit_lines ctx ~depth lines =
   let prev_depth = ctx.macro_depth in
   ctx.macro_depth <- depth;
@@ -4939,41 +4992,21 @@ let rec emit_lines ctx ~depth lines =
                   ~msg:(Printf.sprintf "undefined macro '%s'" name)
                   ~hint:"macros are defined with [MACRO] NAME %p ... [END_MACRO]" ();
             | Some mac ->
-                let bindings =
-                  let rec bind params args acc =
-                    match (params, args) with
-                    | [], _ -> acc
-                    | [ p ], _ when List.length args > 1 ->
-                        (p, String.concat ", " args) :: acc
-                    | p :: ps, a :: ars -> bind ps ars ((p, a) :: acc)
-                    | _ :: _, [] ->
-                        trap_at Trap.Forbidden_syntax ~file:ln.file ~lineno:ln.lineno
-                          ~msg:(Printf.sprintf "macro '%s' called with too few arguments" name) ();
-                  in
-                  bind mac.mparams args []
-                in
+                let bindings = me_bind ln name mac.mparams args [] in
                 let sorted_names =
                   match mac.msorted with
                   | Some sn -> sn
                   | None ->
-                      let sn =
-                        List.sort
-                          (fun a b ->
-                             compare (String.length b) (String.length a))
-                          mac.mparams
-                      in
+                      let sn = List.sort me_sorted_cmp mac.mparams in
                       mac.msorted <- Some sn;
                       sn
                 in
                 let subst_texts =
-                  Util.map (fun b -> subst_params_sorted (line_text b) bindings sorted_names) (macro_body mac)
+                  me_subst_walk bindings sorted_names []
+                    (macro_body mac)
                 in
                 let exclude =
-                  Util.filter_map
-                    (fun (_p, v) ->
-                       let v = Util.trim v in
-                       if is_ident_fast v then Some v else None)
-                    bindings
+                  me_exclude_walk [] bindings
                   @
                   (* names constructed from %parameters (e.g.
                      [async_result_%id_%field]) are caller-visible
@@ -4982,29 +5015,18 @@ let rec emit_lines ctx ~depth lines =
                      match mac.mlhs_pct with
                      | Some ns -> ns
                      | None ->
-                         let ns =
-                           Util.concat_map
-                             (fun raw ->
-                                Util.filter
-                                  (fun nm -> Util.contains nm "%")
-                                  (raw_lhs_names (trimmed_text raw)))
-                             (macro_body mac)
-                         in
+                         let ns = me_pct_walk [] (macro_body mac) in
                          mac.mlhs_pct <- Some ns;
                          ns
                    in
                    (* bindings keys are exactly mparams, so the
                       cached sorted order substitutes identically
                       to subst_params_map's per-name re-sort *)
-                   Util.map
-                     (fun nm ->
-                        subst_params_sorted nm bindings sorted_names)
+                   me_pct_subst_walk bindings sorted_names []
                      pct_names)
                 in
                 let renamed = hygiene_rename ctx ~exclude subst_texts in
-                let new_lines =
-                  Util.map (line_of_text ln) renamed
-                in
+                let new_lines = me_lines_walk ln [] renamed in
                 emit_lines ctx ~depth:(depth + 1) new_lines;
                 incr i) end);
     end
