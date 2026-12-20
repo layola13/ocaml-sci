@@ -5535,6 +5535,48 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
           close_out oc; Resp.Simple "OK"
         with e -> close_out_noerr oc; raise e)
      with Sys_error msg -> Resp.Error ("ERR " ^ msg))
+ | "DEBUG"::"STRINGMATCH-TEST"::_, [_;_] ->
+     (* DEBUG STRINGMATCH-TEST: run a self-test against the glob
+        matcher (Redis runs stringmatchlen_fuzz_test and replies the
+        same status).  A fixed corpus pins the semantics of *, ?,
+        character classes, negation, ranges and backslash escapes;
+        a deterministic LCG fuzz then throws 20000 random
+        pattern/string pairs (including class and escape bytes) at
+        glob_match to prove it terminates without crashing, and an
+        adversarial many-star pattern checks the memoised matcher
+        does not blow up.  Any corpus mismatch is an error reply,
+        not a pass. *)
+     let corpus = [
+       ("hello", "hello", true); ("h*", "hello", true);
+       ("h*o", "hello", true); ("h*z", "hello", false);
+       ("h?llo", "hello", true); ("h?lo", "hello", false);
+       ("[h]ello", "hello", true); ("[^h]ello", "hello", false);
+       ("[a-z]ello", "hello", true); ("[0-9]ello", "hello", false);
+       ("h[ae]llo", "hello", true); ("h[ae]llo", "hillo", false);
+       ("\\*", "*", true); ("\\?", "?", true); ("\\[", "[", true);
+       ("*", "", true); ("?", "", false); ("", "", true);
+       ("", "a", false); ("a**b", "axxb", true);
+       ("[a-]", "-", true); ("[]a]", "]", true);
+       ("*a*a*a*a*a*a*a*a*b", String.make 64 'a', false);
+       ("*a*a*a*a*a*a*a*a*b", String.make 64 'a' ^ "b", true) ] in
+     let corpus_ok =
+       List.for_all (fun (pat, s, want) -> glob_match pat s = want) corpus in
+     let seed = ref 0x2545F491 in
+     let next () =
+       seed := (!seed * 1103515245 + 12345) land 0x7fffffff; !seed in
+     let alphabet = "ab*?[]^-\\" in
+     let rand_str () =
+       String.init (next () mod 13)
+         (fun _ -> alphabet.[next () mod String.length alphabet]) in
+     let fuzz_ok = ref true in
+     (try
+        for _ = 1 to 20000 do
+          ignore (glob_match (rand_str ()) (rand_str ()))
+        done
+      with _ -> fuzz_ok := false);
+     if corpus_ok && !fuzz_ok
+     then Resp.Simple "Apparently Redis did not crash: test passed"
+     else Resp.Error "ERR STRINGMATCH-TEST failed"
  | "DEBUG"::"STRUCTSIZE"::_, [_;_] ->
      let word = Sys.word_size / 8 in
      let block x = (Obj.size (Obj.repr x) + 1) * word in
@@ -5543,7 +5585,7 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
        word (block (Resp.Bulk (Some ""))) (block "") (block [1])
        (block ("k","v")) (block default_pubsub_client)
        (block (List.hd command_table)) (block (Hashtbl.create 16))))
- | "DEBUG"::"HELP"::_, [_;_] -> Resp.Array (Some (List.map (fun s->Resp.Bulk (Some s)) ["DEBUG <subcommand> [<arg> ...]. Subcommands are:";"ASSERT\n    Crash the server with an assertion failure.";"CHANGE-REPL-ID\n    Change the replication ID (the old ID becomes master_replid2).";"CLOSECLIENT [id]\n    Close the client connection; with no id, close the current client.";"DIGEST\n    Return the SHA1 digest of the whole dataset.";"DIGEST-VALUE <key>\n    Return the SHA1 digest of the value of a key.";"ERROR <message>\n    Return an error reply with the given message.";"HELP\n    Return this help.";"HTSTATS <dbid> [full]\n    Return hash table statistics for a database.";"HTSTATS-KEY <key> [full]\n    Return hash table statistics for a hash, set or zset key.";"JMAP [filename]\n    Dump the process memory map to a file (default <dir>/jmap.txt).";"LISTPACK <key>\n    Return the listpack encoding of a hash, list, set or zset key.";"LOADAOF\n    Load the append only file into the dataset.";"LOG <message>\n    Write a message to the server log.";"MALLOC\n    Return memory allocator statistics.";"OBJECT <key>\n    Return object information.";"OOM\n    Crash the server simulating an out of memory error.";"PANIC\n    Crash the server simulating a panic.";"POPULATE <count> [<prefix>] [<size>]\n    Create <count> string keys named <prefix>:<i> with random values.";"PROTOCOL <type>\n    Return a sample reply of the given RESP type.";"QUICKLIST <key>\n    Return the elements of a list key.";"RELOAD [MERGE|NOFLUSH|NOSAVE ...]\n    Save the dataset to disk and reload it (NOSAVE loads the existing file, NOFLUSH keeps current keys, MERGE lets file keys overwrite).";"RESTART [grace <ms>]\n    Restart the server by re-executing it with the same arguments, after an optional grace delay in milliseconds.";"SDSLEN <key>\n    Return SDS length information.";"SEGFAULT\n    Crash the server with a segmentation fault.";"SET-ACTIVE-EXPIRE <0|1>\n    Enable or disable the periodic active expiry cycle.";"SLEEP <seconds>\n    Sleep for the given number of seconds.";"STRUCTSIZE\n    Return the size of different core structures.";"ZIPMAP <key>\n    Return the zipmap encoding of a hash key."]))
+ | "DEBUG"::"HELP"::_, [_;_] -> Resp.Array (Some (List.map (fun s->Resp.Bulk (Some s)) ["DEBUG <subcommand> [<arg> ...]. Subcommands are:";"ASSERT\n    Crash the server with an assertion failure.";"CHANGE-REPL-ID\n    Change the replication ID (the old ID becomes master_replid2).";"CLOSECLIENT [id]\n    Close the client connection; with no id, close the current client.";"DIGEST\n    Return the SHA1 digest of the whole dataset.";"DIGEST-VALUE <key>\n    Return the SHA1 digest of the value of a key.";"ERROR <message>\n    Return an error reply with the given message.";"HELP\n    Return this help.";"HTSTATS <dbid> [full]\n    Return hash table statistics for a database.";"HTSTATS-KEY <key> [full]\n    Return hash table statistics for a hash, set or zset key.";"JMAP [filename]\n    Dump the process memory map to a file (default <dir>/jmap.txt).";"LISTPACK <key>\n    Return the listpack encoding of a hash, list, set or zset key.";"LOADAOF\n    Load the append only file into the dataset.";"LOG <message>\n    Write a message to the server log.";"MALLOC\n    Return memory allocator statistics.";"OBJECT <key>\n    Return object information.";"OOM\n    Crash the server simulating an out of memory error.";"PANIC\n    Crash the server simulating a panic.";"POPULATE <count> [<prefix>] [<size>]\n    Create <count> string keys named <prefix>:<i> with random values.";"PROTOCOL <type>\n    Return a sample reply of the given RESP type.";"QUICKLIST <key>\n    Return the elements of a list key.";"RELOAD [MERGE|NOFLUSH|NOSAVE ...]\n    Save the dataset to disk and reload it (NOSAVE loads the existing file, NOFLUSH keeps current keys, MERGE lets file keys overwrite).";"RESTART [grace <ms>]\n    Restart the server by re-executing it with the same arguments, after an optional grace delay in milliseconds.";"SDSLEN <key>\n    Return SDS length information.";"SEGFAULT\n    Crash the server with a segmentation fault.";"SET-ACTIVE-EXPIRE <0|1>\n    Enable or disable the periodic active expiry cycle.";"SLEEP <seconds>\n    Sleep for the given number of seconds.";"STRINGMATCH-TEST\n    Run a fuzz tester against the glob pattern matcher.";"STRUCTSIZE\n    Return the size of different core structures.";"ZIPMAP <key>\n    Return the zipmap encoding of a hash key."]))
  | "DEBUG"::_, _ -> Resp.Error "ERR unknown subcommand or wrong number of arguments"
  | "MONITOR"::_, [_] -> Resp.Simple "OK"
  | "MONITOR"::_, _ -> Resp.Error "ERR wrong number of arguments for 'monitor' command"
