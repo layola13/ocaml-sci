@@ -5348,21 +5348,31 @@ type target_info = {
   ti_srcs : int list array;
 }
 
+(* unit 182: fill walk at top level (was Array.iteri +
+   List.iter closures per function); source order verbatim *)
+let rec ti_fill_ts ti j = function
+  | [] -> ()
+  | t :: ts ->
+      if j < ti.ti_src_min.(t) then ti.ti_src_min.(t) <- j;
+      if j > ti.ti_src_max.(t) then ti.ti_src_max.(t) <- j;
+      ti.ti_srcs.(t) <- j :: ti.ti_srcs.(t);
+      ti_fill_ts ti j ts
+
+let rec ti_fill ti targets j =
+  if j < Array.length targets then begin
+    ti_fill_ts ti j targets.(j);
+    ti_fill ti targets (j + 1)
+  end
+
 let target_info_of targets =
   let n = Array.length targets in
-  let ti_src_min = Array.make n n in
-  let ti_src_max = Array.make n (-1) in
-  let ti_srcs = Array.make n [] in
-  Array.iteri
-    (fun j ts ->
-       List.iter
-         (fun t ->
-            if j < ti_src_min.(t) then ti_src_min.(t) <- j;
-            if j > ti_src_max.(t) then ti_src_max.(t) <- j;
-            ti_srcs.(t) <- j :: ti_srcs.(t))
-         ts)
-    targets;
-  { ti_src_min; ti_src_max; ti_srcs }
+  let ti =
+    { ti_src_min = Array.make n n;
+      ti_src_max = Array.make n (-1);
+      ti_srcs = Array.make n [] }
+  in
+  ti_fill ti targets 0;
+  ti
 
 let ti_back_extent ti lo hi =
   let rec go = function
@@ -5392,6 +5402,34 @@ let ti_fwd_ok ti lo bound =
   done;
   !ok
 
+(* unit 182: emit_range forward/join walks at top level
+   (were List.filter/fold_left/iter closures + cur/p refs
+   per region); least fixed point and raise order verbatim *)
+let rec er_fwds lo hi acc = function
+  | [] -> List.sort_uniq compare acc
+  | t :: ts ->
+      er_fwds lo hi (if t > lo + 1 && t < hi then t :: acc else acc) ts
+
+let rec er_fwd_check ti lo = function
+  | [] -> ()
+  | t :: ts ->
+      if not (ti_fwd_ok ti lo t) then raise Region_fail;
+      er_fwd_check ti lo ts
+
+let rec er_max acc = function
+  | [] -> acc
+  | t :: ts -> er_max (max acc t) ts
+
+let rec er_join_targets hi cur = function
+  | [] -> cur
+  | t :: ts ->
+      er_join_targets hi (if t > cur && t <= hi then t else cur) ts
+
+let rec er_join_scan targets hi cur p =
+  if p < cur then
+    er_join_scan targets hi (er_join_targets hi cur targets.(p)) (p + 1)
+  else cur
+
 let rec emit_range ctx b uses segments targets ti lo hi =
   if lo < hi then begin
     let back_extent = ti_back_extent ti lo hi in
@@ -5415,33 +5453,13 @@ let rec emit_range ctx b uses segments targets ti lo hi =
       emit_range ctx b uses segments targets ti e hi
     end
     else begin
-      let fwds =
-        List.sort_uniq compare
-          (List.filter (fun t -> t > lo + 1 && t < hi) targets.(lo))
-      in
+      let fwds = er_fwds lo hi [] targets.(lo) in
       match fwds with
       | [] ->
           emit_segment ctx b lo uses segments.(lo);
           emit_range ctx b uses segments targets ti (lo + 1) hi
       | _ ->
-          List.iter
-            (fun t ->
-               if not (ti_fwd_ok ti lo t) then raise Region_fail)
-            fwds;
-          let rec wrap hi = function
-            | [] ->
-                emit_segment ctx b lo uses segments.(lo);
-                emit_range ctx b uses segments targets ti (lo + 1) hi
-            | t :: rest ->
-                byte b 0x02; byte b 0x40; (* block join *)
-                incr ctx.nest;
-                ctx.handlers := (t, !(ctx.nest) - 1) :: !(ctx.handlers);
-                wrap t rest;
-                ctx.handlers := List.tl !(ctx.handlers);
-                decr ctx.nest;
-                byte b 0x0b (* end block *);
-                emit_range ctx b uses segments targets ti t hi
-          in
+          er_fwd_check ti lo fwds;
           (* unit 92: if/else diamond -- segments skipped by the
              forward branch may themselves branch past the join
              target to a further join j (BODY br ODD / EVEN jmp
@@ -5455,32 +5473,44 @@ let rec emit_range ctx b uses segments targets ti lo hi =
                <= cur once scanned, so each segment is scanned
                once (was: full rescan of (lo,cur) per growth);
                same least fixed point *)
-            let cur = ref (List.fold_left max lo fwds) in
-            let p = ref (lo + 1) in
-            while !p < !cur do
-              List.iter
-                (fun t -> if t > !cur && t <= hi then cur := t)
-                targets.(!p);
-              incr p
-            done;
-            if !cur > List.fold_left max lo fwds
-               && claim_depth ctx !cur = None
-            then Some !cur else None
+            let fwd_max = er_max lo fwds in
+            let cur = er_join_scan targets hi fwd_max (lo + 1) in
+            if cur > fwd_max && claim_depth ctx cur = None
+            then Some cur else None
           in
           (match join with
-           | None -> wrap hi (List.rev fwds)
+           | None -> er_wrap ctx b uses segments targets ti lo hi
+                       (List.rev fwds)
            | Some j ->
                if not (ti_fwd_ok ti lo j) then raise Region_fail;
                byte b 0x02; byte b 0x40; (* block diamond join *)
                incr ctx.nest;
                ctx.handlers := (j, !(ctx.nest) - 1) :: !(ctx.handlers);
-               wrap j (List.rev fwds);
+               er_wrap ctx b uses segments targets ti lo j
+                 (List.rev fwds);
                ctx.handlers := List.tl !(ctx.handlers);
                decr ctx.nest;
                byte b 0x0b (* end block *);
                emit_range ctx b uses segments targets ti j hi)
     end
   end
+
+(* unit 182: join-block wrap recursion at top level (was a
+   local recursive closure per region); handler push/pop and
+   emission order verbatim *)
+and er_wrap ctx b uses segments targets ti lo hi = function
+  | [] ->
+      emit_segment ctx b lo uses segments.(lo);
+      emit_range ctx b uses segments targets ti (lo + 1) hi
+  | t :: rest ->
+      byte b 0x02; byte b 0x40; (* block join *)
+      incr ctx.nest;
+      ctx.handlers := (t, !(ctx.nest) - 1) :: !(ctx.handlers);
+      er_wrap ctx b uses segments targets ti lo t rest;
+      ctx.handlers := List.tl !(ctx.handlers);
+      decr ctx.nest;
+      byte b 0x0b (* end block *);
+      emit_range ctx b uses segments targets ti t hi
 
 (* unit 26 peephole over an emitted function body (locals decl +
    instructions): local.set x; local.get x -> local.tee x, and
