@@ -3321,3 +3321,21 @@ emit_args_wty_slot 顶层化（累计漂移
 不变。普查 1942/1942，test_wasm
 76/76，缺口 0。契约项仍等裁决。
 详见 RESULT-WASM-UNIT181.md。
+
+## unit182 自选热点
+
+定价：963 collect_file 12.7、
+collect_macros 10.9；si assign_call
+5.4；si_build whole 9.6、analyses
+9.3、peephole 4.6。落地：devirt
+guard-hit dvi_params 顶层 zip
+（去 args_get 闭包+每参 List.nth，
+噪声披露）；target_info ti_fill +
+emit_range er_fwds/er_fwd_check/
+er_max/er_join_scan/er_wrap 顶层化
+（累计 si_build -1.0% 方向一致，
+check 漂移披露）。探针 515 例
+逐字同。examples186 705,535B 哈希
+不变。普查 1942/1942，test_wasm
+76/76，缺口 0。契约项仍等裁决。
+详见 RESULT-WASM-UNIT182.md。
