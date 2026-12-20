@@ -2925,9 +2925,32 @@ let classify_assignment ctx ln lhs rhs =
   else if fw_eq_span rhs 0 fw_len "load" || fw_eq_span rhs 0 fw_len "take" then begin
     let is_take = fw_eq_span rhs 0 fw_len "take" in
     let rest = trim_span_sub rhs 4 (String.length rhs) in
-    let toks = Util.split_ws rest in
-    let (btoks, ty_opt) = split_as_type toks in
-    let btext = String.concat " " btoks in
+    (* unit 165: clean-span as/to split (was split_ws + concat
+       per load/take line; same clean condition and index
+       logic as the op path, unit 101 -- split_ws+concat is
+       the identity on a clean rest, and the trailing
+       [as ty]/[to ty] is its last two space-separated toks) *)
+    let (btext, ty_opt) =
+      let n = String.length rest in
+      if not (op_rest_clean rest n 0) then begin
+        let toks = Util.split_ws rest in
+        let (btoks, ty_opt) = split_as_type toks in
+        (String.concat " " btoks, ty_opt)
+      end
+      else begin
+        let ty0 = op_rskip rest (n - 1) + 1 in
+        if ty0 = 0 then (rest, None)
+        else begin
+          let kw1 = ty0 - 1 in
+          let kw0 = op_rskip rest (kw1 - 1) + 1 in
+          let kw = String.sub rest kw0 (kw1 - kw0) in
+          if kw = "as" || kw = "to" then
+            ((if kw0 = 0 then "" else String.sub rest 0 (kw0 - 1)),
+             Some (String.sub rest ty0 (n - ty0)))
+          else (rest, None)
+        end
+      end
+    in
     let (base, offset) = parse_base_offset btext ~file ~lineno in
     let ty =
       match ty_opt with Some t -> parse_ty t ~file ~lineno | None -> I64
@@ -3042,27 +3065,33 @@ let classify_assignment ctx ln lhs rhs =
     let off = value_of_text ctx (Util.trim (List.nth parts 1)) ~file ~lineno in
     append_inst ctx ln (Ptr_add { dst; base; off })
   end
-  else if Util.starts_with rhs "&mut" && (String.length rhs = 4 || rhs.[4] = ' ' || rhs.[4] = '\t') then begin
+  (* unit 165: prefix byte checks (was cross-module
+     Util.starts_with per assignment line reaching here) *)
+  else if String.length rhs >= 4 && rhs.[0] = '&' && rhs.[1] = 'm'
+          && rhs.[2] = 'u' && rhs.[3] = 't'
+          && (String.length rhs = 4 || rhs.[4] = ' ' || rhs.[4] = '\t') then begin
     let src = trim_span_sub rhs 4 (String.length rhs) in
     if not (is_ident_fast src) && not (const_mem ctx src) then
       trap_at Trap.Forbidden_syntax ~file ~lineno ~msg:"borrow source must be a register or @const" ();
     append_inst ctx ln (Borrow { dst; src; mut = true })
   end
-  else if Util.starts_with rhs "&" && not (Util.starts_with rhs "&@") then begin
+  else if String.length rhs >= 1 && rhs.[0] = '&'
+          && not (String.length rhs >= 2 && rhs.[1] = '@') then begin
     let src = trim_span_sub rhs 1 (String.length rhs) in
     if not (is_ident_fast src) then
       trap_at Trap.Forbidden_syntax ~file ~lineno ~msg:"borrow source must be a register" ();
     append_inst ctx ln (Borrow { dst; src; mut = false })
   end
-  else if Util.starts_with rhs "*" && is_ident_fast (trim_span_sub rhs 1 (String.length rhs)) then begin
+  else if String.length rhs >= 1 && rhs.[0] = '*'
+          && is_ident_fast (trim_span_sub rhs 1 (String.length rhs)) then begin
     let src = trim_span_sub rhs 1 (String.length rhs) in
     append_inst ctx ln (Raw_cast { dst; src })
   end
-  else if Util.starts_with rhs "^" then begin
+  else if String.length rhs >= 1 && rhs.[0] = '^' then begin
     let srcv = value_of_text ctx (trim_span_sub rhs 1 (String.length rhs)) ~file ~lineno in
     append_inst ctx ln (Assign { dst; src = srcv })
   end
-  else if Util.starts_with rhs "?" then begin
+  else if String.length rhs >= 1 && rhs.[0] = '?' then begin
     let src = trim_span_sub rhs 1 (String.length rhs) in
     if not (is_ident_fast src) then
       trap_at Trap.Forbidden_syntax ~file ~lineno ~msg:"? source must be a register" ();
