@@ -266,51 +266,6 @@ let cnt_cm_dup = ref 0
 (* unit 146: split scan feeds each line record straight to
    the collect walk (was: raw list cons+rev, then a second
    walk consing into the import accumulator) *)
-let read_file_lines_into path f =
-  let t_io0 = if prof_on then Unix.gettimeofday () else 0.0 in
-  let content =
-    try Util.read_path_capped path with
-    | Unix.Unix_error _ ->
-        Trap.raise_report
-          (Trap.make Trap.Import_resolution_failed
-             ~message:(Printf.sprintf "cannot open '%s'" path)
-             ~file:path ~hint:"check the @import path or SA_PATH" ())
-    | Sys_error msg ->
-        Trap.raise_report
-          (Trap.make Trap.Import_resolution_failed ~message:msg ~file:path
-             ~hint:"split the file or raise SA_MAX_SOURCE_BYTES" ())
-  in
-  if prof_on then begin
-    let now = Unix.gettimeofday () in
-    tm_read_io := !tm_read_io +. (now -. t_io0);
-    incr cnt_files;
-    cnt_bytes := !cnt_bytes + String.length content
-  end;
-  let t_sp0 = if prof_on then Unix.gettimeofday () else 0.0 in
-  (* unit 95: fused split+record build (was split list then mapi);
-     unit 106d: C memchr scan for line ends; unit 109: tail-recursive
-     state threading instead of refs + closure *)
-  let n = String.length content in
-  let rec scan start lineno =
-    match String.index_from_opt content start '\n' with
-    | Some i ->
-        let len = i - start in
-        let len =
-          if len > 0 && content.[i - 1] = '\r' then len - 1 else len
-        in
-        f { src = content; off = start; len; file = path; lineno; fnw = -1 };
-        scan (i + 1) (lineno + 1)
-    | None ->
-        let len = n - start in
-        let len =
-          if len > 0 && content.[n - 1] = '\r' then len - 1 else len
-        in
-        f { src = content; off = start; len; file = path; lineno; fnw = -1 }
-  in
-  scan 0 1;
-  if prof_on then
-    tm_read_split := !tm_read_split +. (Unix.gettimeofday () -. t_sp0)
-
 (* Lexical path normalization: make absolute against cwd and fold
    "." / ".." components without touching the filesystem. *)
 let cwd_cache = ref None
@@ -556,7 +511,108 @@ let stem_of path =
    preserved exactly: sidecars (.sai then .sal) before the file's
    own lines, imports inline at the import point, seen/visiting
    marking at the same points. *)
-let rec collect_file_into ctx acc ~sidecar path =
+(* unit 186: collect walk + read split scan at top level
+   (were a walk_line closure per file called indirectly per
+   line through read_file_lines_into's scan closure; import
+   recursion point, line order and profile timing verbatim) *)
+let rec cf_walk_line ctx acc canon ln =
+  let is_imp =
+    if ln.len = 0
+       || not (Array.unsafe_get imp_tab
+                 (Char.code (String.unsafe_get ln.src ln.off)))
+    then false
+    else begin
+      let n = ln.off + ln.len in
+      let i = line_fnw ln in
+      if i >= n || String.unsafe_get ln.src i <> '@'
+      then false
+      else if prof_on then begin
+        let t0 = Unix.gettimeofday () in
+        let r =
+          i + 7 <= n
+          && ln.src.[i + 1] = 'i' && ln.src.[i + 2] = 'm'
+          && ln.src.[i + 3] = 'p' && ln.src.[i + 4] = 'o'
+          && ln.src.[i + 5] = 'r' && ln.src.[i + 6] = 't'
+        in
+        tm_import_scan :=
+          !tm_import_scan +. (Unix.gettimeofday () -. t0);
+        r
+      end
+      else
+        i + 7 <= n
+        && ln.src.[i + 1] = 'i' && ln.src.[i + 2] = 'm'
+        && ln.src.[i + 3] = 'p' && ln.src.[i + 4] = 'o'
+        && ln.src.[i + 5] = 'r' && ln.src.[i + 6] = 't'
+    end
+  in
+  if is_imp then begin
+    let p = parse_import_path (line_text ln) ~file:ln.file
+        ~lineno:ln.lineno in
+    let resolved =
+      if prof_on then begin
+        let t0 = Unix.gettimeofday () in
+        let r =
+          resolve_import ~from_file:canon
+            ~extra_paths:ctx.extra_paths p
+        in
+        tm_resolve := !tm_resolve +. (Unix.gettimeofday () -. t0);
+        r
+      end
+      else
+        resolve_import ~from_file:canon
+          ~extra_paths:ctx.extra_paths p
+    in
+    collect_file_into ctx acc ~sidecar:false resolved
+  end
+  else acc := ln :: !acc
+
+and rf_scan ctx acc canon content n start lineno =
+  match String.index_from_opt content start '\n' with
+  | Some i ->
+      let len = i - start in
+      let len =
+        if len > 0 && content.[i - 1] = '\r' then len - 1 else len
+      in
+      cf_walk_line ctx acc canon
+        { src = content; off = start; len; file = canon; lineno;
+          fnw = -1 };
+      rf_scan ctx acc canon content n (i + 1) (lineno + 1)
+  | None ->
+      let len = n - start in
+      let len =
+        if len > 0 && content.[n - 1] = '\r' then len - 1 else len
+      in
+      cf_walk_line ctx acc canon
+        { src = content; off = start; len; file = canon; lineno;
+          fnw = -1 }
+
+and read_collect_lines ctx acc canon =
+  let t_io0 = if prof_on then Unix.gettimeofday () else 0.0 in
+  let content =
+    try Util.read_path_capped canon with
+    | Unix.Unix_error _ ->
+        Trap.raise_report
+          (Trap.make Trap.Import_resolution_failed
+             ~message:(Printf.sprintf "cannot open '%s'" canon)
+             ~file:canon ~hint:"check the @import path or SA_PATH" ())
+    | Sys_error msg ->
+        Trap.raise_report
+          (Trap.make Trap.Import_resolution_failed ~message:msg
+             ~file:canon
+             ~hint:"split the file or raise SA_MAX_SOURCE_BYTES" ())
+  in
+  if prof_on then begin
+    let now = Unix.gettimeofday () in
+    tm_read_io := !tm_read_io +. (now -. t_io0);
+    incr cnt_files;
+    cnt_bytes := !cnt_bytes + String.length content
+  end;
+  let t_sp0 = if prof_on then Unix.gettimeofday () else 0.0 in
+  rf_scan ctx acc canon content (String.length content) 0 1;
+  if prof_on then
+    tm_read_split := !tm_read_split +. (Unix.gettimeofday () -. t_sp0)
+
+and collect_file_into ctx acc ~sidecar path =
   let canon = normalize_path path in
   if Hashtbl.mem ctx.seen canon then ()
   else if Hashtbl.mem ctx.visiting canon then
@@ -576,75 +632,14 @@ let rec collect_file_into ctx acc ~sidecar path =
       if Sys.file_exists sib then
         collect_file_into ctx acc ~sidecar:true sib
     end;
-    (* unit 130: first-char gate (a line whose first byte is
-       neither ws nor '@' cannot be an import, exactly
-       is_import_line's fast path).  unit 146: the split scan
-       feeds lines here directly; import recursion inline at
-       the import point, order identical.  Profile read_split
-       now includes this walk. *)
-    let walk_line ln =
-         let is_imp =
-           (* unit 144: fused gate -- only a first non-ws '@'
-              can be an import (was: every indented line paid
-              the is_import_line call + indent re-scan) *)
-           if ln.len = 0
-              || not (Array.unsafe_get imp_tab
-                        (Char.code (String.unsafe_get ln.src ln.off)))
-           then false
-           else begin
-             (* unit 173: span check in place (was: gate proved
-                first non-ws '@', then is_import_line re-ran
-                tt_lo + '@' + the same 6-char span check;
-                line_fnw is tt_lo over the same ws_tab set,
-                cached since unit 171) *)
-             let n = ln.off + ln.len in
-             let i = line_fnw ln in
-             if i >= n || String.unsafe_get ln.src i <> '@'
-             then false
-             else if prof_on then begin
-               let t0 = Unix.gettimeofday () in
-               let r =
-                 i + 7 <= n
-                 && ln.src.[i + 1] = 'i' && ln.src.[i + 2] = 'm'
-                 && ln.src.[i + 3] = 'p' && ln.src.[i + 4] = 'o'
-                 && ln.src.[i + 5] = 'r' && ln.src.[i + 6] = 't'
-               in
-               tm_import_scan :=
-                 !tm_import_scan +. (Unix.gettimeofday () -. t0);
-               r
-             end
-             else
-               i + 7 <= n
-               && ln.src.[i + 1] = 'i' && ln.src.[i + 2] = 'm'
-               && ln.src.[i + 3] = 'p' && ln.src.[i + 4] = 'o'
-               && ln.src.[i + 5] = 'r' && ln.src.[i + 6] = 't'
-           end
-         in
-         if is_imp then begin
-           let p = parse_import_path (line_text ln) ~file:ln.file ~lineno:ln.lineno in
-           let resolved =
-             if prof_on then begin
-               let t0 = Unix.gettimeofday () in
-               let r =
-                 resolve_import ~from_file:canon
-                   ~extra_paths:ctx.extra_paths p
-               in
-               tm_resolve := !tm_resolve +. (Unix.gettimeofday () -. t0);
-               r
-             end
-             else
-               resolve_import ~from_file:canon ~extra_paths:ctx.extra_paths p
-           in
-           collect_file_into ctx acc ~sidecar:false resolved
-         end
-         else acc := ln :: !acc
-    in
+    (* unit 130/144/146/173: import gate + split-fed walk,
+       now cf_walk_line / rf_scan at top level (unit 186) *)
     if prof_on then begin
       let t0 = Unix.gettimeofday () in
-      read_file_lines_into canon walk_line;
+      read_collect_lines ctx acc canon;
       tm_collect_read := !tm_collect_read +. (Unix.gettimeofday () -. t0)
     end
-    else read_file_lines_into canon walk_line;
+    else read_collect_lines ctx acc canon;
     Hashtbl.remove ctx.visiting canon;
     Hashtbl.add ctx.seen canon true (* unit 157: absent at entry *)
   end
