@@ -30920,6 +30920,134 @@ L_E:
        && out
           = "fails=0 e1=42 einf=42 eneginf=42 enan=42 esub=42\n"
      with _ -> false);
+  (* cos (inventory99): fourteenth libm-family name under
+     muse 73487 (22 names, one per segment; the other 8
+     stay unimplemented).  emit_c already resolved the
+     libc-direct name against libm but the interpreter
+     rejected it as an unknown extern, and math_present
+     only matched sa_math_* names plus exp/log/sin/floor/
+     log2/hypot/sqrt/frexp/acos/asin/atan/atan2/ceil, so a
+     cos-only program's generated C carried no <math.h>
+     (implicit declaration, measured under
+     -Werror=implicit-function-declaration); emit_c now
+     counts cos as math-present.  sa_math_cos is a
+     different (mirror) name, unchanged.  Semantics
+     measured on the host glibc with a C probe before
+     implementing (errno preset 42, -fno-builtin):
+     cos(+-0)=1 exact, cos(pi)=-1 exact, cos(2pi)=1
+     exact, cos(pi/2) positive below 1e-15,
+     cos(1)=cos(-1)=0.54030230586813977 within 1e-12,
+     the large argument cos(1e22)=0.52321478539513899
+     within 1e-12 (argument reduction), the minimum
+     subnormal gives 1 exact, cos(nan)=nan (relation
+     only, payload not pinned), all errno untouched;
+     cos(+inf) and cos(-inf) are nan and set errno
+     EDOM 33.  fenv flags are not modelled, registered. *)
+  let cos_src = {|@extern cos(x: f64) -> f64
+@extern __errno_location() -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@const F = utf8:"fails=%ld e1=%d einf=%d eneginf=%d enan=%d esub=%d\n"
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    fails = 0
+    store ep+0, 42 as i32
+    r = call @cos(0.0)
+    ok = fcmp_eq r, 1.0
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @cos(-0.0)
+    ok = fcmp_eq r, 1.0
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @cos(3.141592653589793)
+    ok = fcmp_eq r, -1.0
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @cos(6.283185307179586)
+    ok = fcmp_eq r, 1.0
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @cos(1.5707963267948966)
+    a = fcmp_gt r, 0.0
+    b = fcmp_lt r, 0.000000000000001
+    ok = and a, b
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @cos(1.0)
+    d = fsub r, 0.5403023058681398
+    a = fcmp_lt d, 0.000000000001
+    b = fcmp_gt d, -0.000000000001
+    ok = and a, b
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @cos(-1.0)
+    d = fsub r, 0.5403023058681398
+    a = fcmp_lt d, 0.000000000001
+    b = fcmp_gt d, -0.000000000001
+    ok = and a, b
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @cos(1.0e22)
+    d = fsub r, 0.523214785395139
+    a = fcmp_lt d, 0.000000000001
+    b = fcmp_gt d, -0.000000000001
+    ok = and a, b
+    bad = sub 1, ok
+    fails = add fails, bad
+    e1 = load ep+0 as i32
+    store ep+0, 42 as i32
+    p = 1.0e999 as f64
+    r = call @cos(p)
+    ok = fcmp_eq r, r
+    fails = add fails, ok
+    einf = load ep+0 as i32
+    store ep+0, 42 as i32
+    m = -inf as f64
+    r = call @cos(m)
+    ok = fcmp_eq r, r
+    fails = add fails, ok
+    eneginf = load ep+0 as i32
+    store ep+0, 42 as i32
+    n = -nan as f64
+    r = call @cos(n)
+    ok = fcmp_eq r, r
+    fails = add fails, ok
+    enan = load ep+0 as i32
+    store ep+0, 42 as i32
+    r = call @cos(4.9406564584124654e-324)
+    ok = fcmp_eq r, 1.0
+    bad = sub 1, ok
+    fails = add fails, bad
+    esub = load ep+0 as i32
+    q = call @printf(&F, fails, e1, einf, eneginf, enan, esub)
+    !q
+    !esub
+    !enan
+    !eneginf
+    !einf
+    !e1
+    !bad
+    !ok
+    !b
+    !a
+    !d
+    !r
+    !n
+    !m
+    !p
+    !fails
+    !ep
+    return 0|} in
+  run_case "cos" (prelude ^ cos_src) 0
+    "fails=0 e1=42 einf=33 eneginf=33 enan=42 esub=42\n";
+  check "interp cos"
+    (try
+       let (code, out) = run_str cos_src in
+       code = 0
+       && out
+          = "fails=0 e1=42 einf=33 eneginf=33 enan=42 esub=42\n"
+     with _ -> false);
   (* sa_fmt_f64_shortest differential: generated C must match the
      interpreter f64_shortest_text byte for byte (shortest round-trip
      digits, fixed for -4 <= exp10 < 16 else scientific with signed

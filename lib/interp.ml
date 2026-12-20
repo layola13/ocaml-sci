@@ -23893,6 +23893,49 @@ and call_builtin it name args =
          non-integral inputs is not modelled,
          registered. *)
       VFloat (Float.ceil (to_float (need 0)))
+  | "cos" ->
+      (* cos (inventory99): fourteenth libm-family name
+         under muse 73487 (22 names, one per segment; the
+         other 8 stay unimplemented here).  emit_c already
+         resolved the libc-direct name against libm
+         (libc_externs) but the interpreter rejected it as
+         an unknown extern, and math_present only matched
+         sa_math_* names plus exp/log/sin/floor/log2/
+         hypot/sqrt/frexp/acos/asin/atan/atan2/ceil
+         (inventory86-98), so a cos-only program's
+         generated C carried no <math.h> (implicit
+         declaration, measured under
+         -Werror=implicit-function-declaration); emit_c
+         now counts cos as math-present.  sa_math_cos is
+         a different (mirror) name and is unchanged.
+         Semantics measured on the host glibc with a C
+         probe before implementing (errno preset 42,
+         math_errhandling=3, EDOM=33, -fno-builtin so the
+         libm entry itself is measured): cos(+-0)=1,
+         cos(pi/2)=6.123233995736766e-17, cos(pi)=-1,
+         cos(2pi)=1, cos(1)=cos(-1)=0.54030230586813977,
+         cos(0.5)=0.87758256189037276, large arguments
+         reduce (cos(1e10), cos(1e15),
+         cos(1e22)=0.52321478539513899, cos(1e100),
+         cos(maxfinite)) and subnormal inputs give 1
+         (minimum subnormal, 1e-320, negative minimum),
+         all errno untouched; cos(nan)=nan with
+         sign/payload preserved on the C end, errno
+         untouched; cos(+inf)=cos(-inf)=nan with errno
+         EDOM 33.  OCaml cos bit-matched glibc cos on
+         every probed point including the +-inf nan bits
+         (same host libm); the OCaml nan constant itself
+         differs in payload from C NAN, so NaN payloads
+         are not pinned.  The arm therefore forwards to
+         OCaml cos and models errno exactly where glibc
+         sets it: infinite input (either sign) sets EDOM.
+         fenv flags (FE_INVALID for +-inf, FE_INEXACT)
+         are not modelled, registered. *)
+      let x = to_float (need 0) in
+      let y = cos x in
+      if x = infinity || x = neg_infinity then
+        errno_set it 33;
+      VFloat y
   | "sa_math_log" -> VFloat (log (to_float (need 0)))
   | "sa_math_log10" -> VFloat (log10 (to_float (need 0)))
   | "sa_math_log2" ->
