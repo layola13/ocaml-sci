@@ -4884,6 +4884,7 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
         | _ -> Resp.Error ("ERR Unsupported CONFIG parameter: " ^ name))
      | [ _ ] -> Resp.Error "ERR syntax error" in
    pairs rest
+ | "CONFIG"::"HELP"::_, [_;_] -> Resp.Array (Some [Resp.Bulk (Some "CONFIG <subcommand>")])
  | "CONFIG"::_, _ -> Resp.Error "ERR unknown subcommand or wrong number of arguments"
  | "LASTSAVE"::_, [_] -> Resp.Int (Int64.of_float (Unix.gettimeofday()))
  | "LASTSAVE"::_, _ -> Resp.Error "ERR wrong number of arguments for 'lastsave' command"
