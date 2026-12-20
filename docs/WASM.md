@@ -2809,3 +2809,25 @@ examples186 705,535B 哈希不变。
 普查 1942/1942，test_wasm 76/76，
 缺口 0。契约项仍等裁决。详见
 RESULT-WASM-UNIT157.md。
+
+## unit158 自选热点
+
+定价：si assign_call 12.2 最大单项、
+963 collect_macros 12.2、
+check_forbidden 7.2、si_build whole
+10.7、analyses 9.8、returns_owning
+4.5、peephole 4.5。落地：
+emit_range/unit 形成 targets 全表
+扫描改 target_info 预计算
+（src_min/max/降序源表，join 闭包
+增量扫描，unit_of_seg 区间填充；
+963_build -2.9%/反序新快 1.2%，
+si whole 未动、扫描非瓶颈披露）；
+compute_returns_owning 轮次状态
+改 defined 索引数组（累计 si_build
++0.5%/反序基线慢 2.7% 方向一致、
+963_build -2.5%）。探针 26 例逐字
+同。examples186 705,535B 哈希不变。
+普查 1942/1942，test_wasm 76/76，
+缺口 0。契约项仍等裁决。详见
+RESULT-WASM-UNIT158.md。
