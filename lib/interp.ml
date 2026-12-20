@@ -24033,6 +24033,53 @@ and call_builtin it name args =
       if Float.is_finite x && y = infinity then
         errno_set it 34;
       VFloat y
+  | "log10" ->
+      (* log10 (inventory102): seventeenth libm-family
+         name under muse 73487 (22 names, one per
+         segment; the other 5 stay unimplemented here).
+         emit_c already resolved the libc-direct name
+         against libm (libc_externs) but the interpreter
+         rejected it as an unknown extern, and
+         math_present only matched sa_math_* names plus
+         exp/log/sin/floor/log2/hypot/sqrt/frexp/acos/
+         asin/atan/atan2/ceil/cos/cosh/expm1
+         (inventory86-101), so a log10-only program's
+         generated C carried no <math.h> (implicit
+         declaration, measured under
+         -Werror=implicit-function-declaration); emit_c
+         now counts log10 as math-present.
+         sa_math_log10 is a different (mirror) name and
+         is unchanged.  Semantics measured on the host
+         glibc with a C probe before implementing (errno
+         preset 42, math_errhandling=3, ERANGE=34,
+         EDOM=33, -fno-builtin so the libm entry itself
+         is measured): log10(1)=0, log10(10)=1,
+         log10(100)=2, log10(0.1)=-1,
+         log10(2)=0.3010299956639812,
+         log10(0.5)=-0.3010299956639812,
+         log10(3)=0.47712125471966244,
+         log10(7)=0.84509804001425681,
+         log10(1e308)=308, log10(1e-308)=-308,
+         log10(min subnormal)=-323.30621534311581,
+         log10(+inf)=+inf, all errno untouched;
+         log10(+-0)=-inf with errno ERANGE 34 (pole);
+         log10(-1), log10(-10), log10(-inf) are nan
+         with errno EDOM 33; log10(+-nan)=nan with
+         sign preserved on the C end, errno untouched.
+         OCaml log10 forwards to the same host libm;
+         the OCaml nan constant itself differs in
+         payload from C NAN, so NaN payloads are not
+         pinned.  The arm forwards to log10 and models
+         errno exactly where glibc sets it: x = 0
+         (either sign) sets ERANGE, x < 0 (including
+         -inf, excluding nan) sets EDOM.  fenv flags
+         (FE_DIVBYZERO/FE_INVALID/FE_INEXACT) are not
+         modelled, registered. *)
+      let x = to_float (need 0) in
+      let y = log10 x in
+      if x = 0.0 then errno_set it 34
+      else if x < 0.0 then errno_set it 33;
+      VFloat y
   | "sa_math_log" -> VFloat (log (to_float (need 0)))
   | "sa_math_log10" -> VFloat (log10 (to_float (need 0)))
   | "sa_math_log2" ->

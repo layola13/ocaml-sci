@@ -31290,6 +31290,123 @@ L_E:
        && out
           = "fails=0 e1=42 eovf=34 einf=42 enan=42 esub=42\n"
      with _ -> false);
+  (* log10 (inventory102): seventeenth libm-family name
+     under muse 73487 (22 names, one per segment; the
+     other 5 stay unimplemented).  emit_c already
+     resolved the libc-direct name against libm but the
+     interpreter rejected it as an unknown extern, and
+     math_present only matched sa_math_* names plus
+     exp/log/sin/floor/log2/hypot/sqrt/frexp/acos/asin/
+     atan/atan2/ceil/cos/cosh/expm1, so a log10-only
+     program's generated C carried no <math.h>
+     (implicit declaration, measured under
+     -Werror=implicit-function-declaration); emit_c now
+     counts log10 as math-present.  sa_math_log10 is a
+     different (mirror) name, unchanged.  Semantics
+     measured on the host glibc with a C probe before
+     implementing (errno preset 42, -fno-builtin):
+     log10(1)=0, log10(10)=1, log10(100)=2,
+     log10(0.1)=-1 exact, log10(2)=0.3010299956639812
+     and log10(0.5)=-0.3010299956639812 within 1e-12,
+     log10(+inf)=+inf, all errno untouched;
+     log10(0)=-inf with errno ERANGE 34;
+     log10(-1)=nan with errno EDOM 33; log10(-nan)=nan
+     (relation only, payload not pinned), errno
+     untouched.  fenv flags are not modelled,
+     registered. *)
+  let log10_src = {|@extern log10(x: f64) -> f64
+@extern __errno_location() -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@const F = utf8:"fails=%ld e1=%d ezero=%d eneg=%d einf=%d enan=%d\n"
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    fails = 0
+    store ep+0, 42 as i32
+    r = call @log10(1.0)
+    ok = fcmp_eq r, 0.0
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @log10(10.0)
+    ok = fcmp_eq r, 1.0
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @log10(100.0)
+    ok = fcmp_eq r, 2.0
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @log10(0.1)
+    ok = fcmp_eq r, -1.0
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @log10(2.0)
+    d = fsub r, 0.3010299956639812
+    a = fcmp_lt d, 0.000000000001
+    b = fcmp_gt d, -0.000000000001
+    ok = and a, b
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @log10(0.5)
+    d = fsub r, -0.3010299956639812
+    a = fcmp_lt d, 0.000000000001
+    b = fcmp_gt d, -0.000000000001
+    ok = and a, b
+    bad = sub 1, ok
+    fails = add fails, bad
+    e1 = load ep+0 as i32
+    store ep+0, 42 as i32
+    r = call @log10(0.0)
+    m = -inf as f64
+    ok = fcmp_eq r, m
+    bad = sub 1, ok
+    fails = add fails, bad
+    ezero = load ep+0 as i32
+    store ep+0, 42 as i32
+    r = call @log10(-1.0)
+    ok = fcmp_eq r, r
+    fails = add fails, ok
+    eneg = load ep+0 as i32
+    store ep+0, 42 as i32
+    p = 1.0e999 as f64
+    r = call @log10(p)
+    ok = fcmp_eq r, p
+    bad = sub 1, ok
+    fails = add fails, bad
+    einf = load ep+0 as i32
+    store ep+0, 42 as i32
+    n = -nan as f64
+    r = call @log10(n)
+    ok = fcmp_eq r, r
+    fails = add fails, ok
+    enan = load ep+0 as i32
+    q = call @printf(&F, fails, e1, ezero, eneg, einf, enan)
+    !q
+    !enan
+    !einf
+    !eneg
+    !ezero
+    !e1
+    !bad
+    !ok
+    !b
+    !a
+    !d
+    !r
+    !n
+    !p
+    !m
+    !fails
+    !ep
+    return 0|} in
+  run_case "log10" (prelude ^ log10_src) 0
+    "fails=0 e1=42 ezero=34 eneg=33 einf=42 enan=42\n";
+  check "interp log10"
+    (try
+       let (code, out) = run_str log10_src in
+       code = 0
+       && out
+          = "fails=0 e1=42 ezero=34 eneg=33 einf=42 enan=42\n"
+     with _ -> false);
   (* sa_fmt_f64_shortest differential: generated C must match the
      interpreter f64_shortest_text byte for byte (shortest round-trip
      digits, fixed for -4 <= exp10 < 16 else scientific with signed
