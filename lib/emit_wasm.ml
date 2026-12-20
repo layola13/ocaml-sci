@@ -159,6 +159,9 @@ let wty_of_prim = function
   | F64 -> WF64
   | _ -> WI64
 
+(* unit 168: top-level (was a map closure per signature) *)
+let param_wty p = wty_of_prim p.pty
+
 let result_wtys ty = if ty = Void then [] else [ wty_of_prim ty ]
 
 (* fallible sig: multi-value (status, payload); void payload is i64 0 *)
@@ -567,9 +570,17 @@ let compute_reachable (m : module_) sig_of defined inline_set =
 
 let build_layout (m : module_) : layout =
   let sig_of = Hashtbl.create (max 64 (List.length m.sigs)) in
-  List.iter (fun s -> if not (Hashtbl.mem sig_of s.fname) then Hashtbl.add sig_of s.fname s) m.sigs;
-  let externs_all = List.filter (fun s -> s.fkind = External) m.sigs in
-  let defined_all = List.filter (fun s -> s.fkind <> External) m.sigs in
+  (* unit 168: single lookup per sig (was mem + add); one
+     partition pass (was two filters; partition preserves
+     order in both halves) *)
+  List.iter
+    (fun s ->
+       match Hashtbl.find_opt sig_of s.fname with
+       | Some _ -> ()
+       | None -> Hashtbl.add sig_of s.fname s)
+    m.sigs;
+  let (externs_all, defined_all) =
+    List.partition (fun s -> s.fkind = External) m.sigs in
   (* unit 17/28: trim extern imports and defined functions
      unreachable from the DCE roots before assigning function
      indices (see compute_reachable) *)
@@ -611,6 +622,28 @@ let build_layout (m : module_) : layout =
      declare a different signature for the name keep the
      import.  SA_WASM_INTRINSICS=0 disables for differentials. *)
   let is_intrinsic_sig (s : func_sig) =
+    (* unit 168: name gate first (the set is exactly the
+       shape match's names); non-intrinsic externs skip the
+       params map entirely *)
+    match s.fname with
+    | "sa_host_is_bun" | "sa_io_stdin" | "sa_io_stdout"
+    | "sa_io_stderr" | "sa_str_is_ascii" | "sa_string_starts_with"
+    | "sa_string_ends_with" | "sa_str_eq_ignore_ascii_case"
+    | "sa_mfind_u8" | "sa_fmt_i64_into" | "sa_fmt_u64_into"
+    | "sa_num_add_checked" | "sa_num_sub_checked"
+    | "sa_num_mul_checked" | "sa_string_index_of"
+    | "sa_string_index_of_fold" | "sa_string_last_index_of"
+    | "sa_string_index_rel" | "sa_string_index_byte"
+    | "sa_string_last_byte" | "sa_str_trim_ascii_start_index"
+    | "sa_str_trim_ascii_end_len" | "sa_str_utf8_char_count"
+    | "sa_str_utf8_validate" | "sa_str_utf8_char_at"
+    | "sa_str_utf8_char_at_byte" | "sa_str_utf8_lossy_next"
+    | "sa_str_utf8_char_range_at" | "sa_mem_copy"
+    | "sa_mem_copy_nonoverlapping" | "sa_fmt_bool_into"
+    | "sa_b64dec" | "sa_b64dec_simd" | "sa_hexdec"
+    | "sa_hexdec_simd" | "sa_esc_html" | "sa_base64url_encode"
+    | "sa_base64url_decode" | "sa_crypto_timing_safe_equal"
+    | "sa_mfind_u32" -> begin
     if s.return_fallible || s.is_variadic || s.should_panic then false
     else
       let ps = List.map (fun p -> p.pty) s.params in
@@ -673,6 +706,8 @@ let build_layout (m : module_) : layout =
         [ Ptr; U64; Ptr; U64; Ptr ], (I32 | I64) -> true
       | "sa_mfind_u32", [ Ptr; I64; I64 ], I64 -> true
       | _ -> false
+    end
+    | _ -> false
   in
   let (intrinsics, externs) =
     if Sys.getenv_opt "SA_WASM_INTRINSICS" = Some "0" then ([], externs)
@@ -8133,18 +8168,21 @@ let emit_wasm (m : module_) : string =
   profile_mark "returns_owning";
   (* collect function types *)
   let types = ref [] in
+  (* unit 168: counter (was List.length per new type) *)
+  let n_types = ref 0 in
   let type_index_of = Hashtbl.create 16 in
   let register_type params results =
     match Hashtbl.find_opt type_index_of (params, results) with
     | Some i -> i
     | None ->
-        let i = List.length !types in
+        let i = !n_types in
+        incr n_types;
         types := (params, results) :: !types;
         Hashtbl.add type_index_of (params, results) i;
         i
   in
   let sig_type s =
-    (List.map (fun p -> wty_of_prim p.pty) s.params, sig_result_wtys s)
+    (List.map param_wty s.params, sig_result_wtys s)
   in
   List.iter
     (fun s ->
