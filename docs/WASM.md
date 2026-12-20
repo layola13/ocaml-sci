@@ -3128,3 +3128,22 @@ kind/first_non_ws/trim_text 共用，
 1942/1942，test_wasm 76/76，
 缺口 0。契约项仍等裁决。详见
 RESULT-WASM-UNIT171.md。
+
+## unit172 自选热点
+
+定价：963 collect_file 11.4、
+collect_macros 11.2、check_forbidden
+6.7；si classify 24.7（assign_call
+12.7 profile 膨胀、process 9.7
+referee）；si_build whole 10.0、
+analyses 8.6。落地：owning/
+owning_fresh 候选与 escaped 清除
+改 seen/escaped id 列表（免每函数
+Array.iteri 全 intern 表，漂移
+披露）；escaped_regs_of 返回 id
+列表 + fresh 段扫描顶层化（累计
+漂移披露）。探针 310 例逐字同。
+examples186 705,535B 哈希不变。
+普查 1942/1942，test_wasm 76/76，
+缺口 0。契约项仍等裁决。详见
+RESULT-WASM-UNIT172.md。
