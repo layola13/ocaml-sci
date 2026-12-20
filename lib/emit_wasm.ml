@@ -5090,41 +5090,90 @@ let seg_can_fallthrough seg =
        | Early_return -> false
        | _ -> true)
 
-let rec emit_range ctx b uses segments targets lo hi =
+(* unit 158: per-function branch-target index (was: emit_range
+   and unit formation rescanned the whole targets array with
+   List.mem / Array.iteri at every segment lo -- quadratic in
+   segment count inside the whole-function trial).  ti_srcs.(t)
+   lists sources of t in descending order (consed while walking
+   sources ascending); ti_src_min/max bound them (empty:
+   min = n, max = -1).  Queries below are exact restatements:
+   - back extent of lo in [lo,hi): largest source of lo below
+     hi, kept only when >= lo;
+   - single entry [h,extent]: every target t in (h,extent] has
+     all sources inside [h,extent];
+   - forward claim (lo,bound): every target u in (lo,bound)
+     has all sources inside [lo,bound). *)
+type target_info = {
+  ti_src_min : int array;
+  ti_src_max : int array;
+  ti_srcs : int list array;
+}
+
+let target_info_of targets =
+  let n = Array.length targets in
+  let ti_src_min = Array.make n n in
+  let ti_src_max = Array.make n (-1) in
+  let ti_srcs = Array.make n [] in
+  Array.iteri
+    (fun j ts ->
+       List.iter
+         (fun t ->
+            if j < ti_src_min.(t) then ti_src_min.(t) <- j;
+            if j > ti_src_max.(t) then ti_src_max.(t) <- j;
+            ti_srcs.(t) <- j :: ti_srcs.(t))
+         ts)
+    targets;
+  { ti_src_min; ti_src_max; ti_srcs }
+
+let ti_back_extent ti lo hi =
+  let rec go = function
+    | [] -> -1
+    | s :: _ when s < hi -> if s >= lo then s else -1
+    | _ :: rest -> go rest
+  in
+  go ti.ti_srcs.(lo)
+
+let ti_single_entry ti h extent =
+  let ok = ref true in
+  let t = ref (h + 1) in
+  while !ok && !t <= extent do
+    if ti.ti_src_min.(!t) < h || ti.ti_src_max.(!t) > extent
+    then ok := false
+    else incr t
+  done;
+  !ok
+
+let ti_fwd_ok ti lo bound =
+  let ok = ref true in
+  let u = ref (lo + 1) in
+  while !ok && !u < bound do
+    if ti.ti_src_min.(!u) < lo || ti.ti_src_max.(!u) >= bound
+    then ok := false
+    else incr u
+  done;
+  !ok
+
+let rec emit_range ctx b uses segments targets ti lo hi =
   if lo < hi then begin
-    let back_extent = ref (-1) in
-    for i = lo to hi - 1 do
-      if List.mem lo targets.(i) then back_extent := i
-    done;
-    let single_entry h extent =
-      let ok = ref true in
-      Array.iteri
-        (fun i ts ->
-           if i < h || i > extent then
-             List.iter
-               (fun t -> if t > h && t <= extent then ok := false)
-               ts)
-        targets;
-      !ok
-    in
-    if !back_extent >= lo
+    let back_extent = ti_back_extent ti lo hi in
+    if back_extent >= lo
        && claim_depth ctx lo = None
-       && single_entry lo !back_extent
+       && ti_single_entry ti lo back_extent
     then begin
-      let e = !back_extent + 1 in
+      let e = back_extent + 1 in
       byte b 0x02; byte b 0x40; (* block exit *)
       incr ctx.nest;
       ctx.handlers := (e, !(ctx.nest) - 1) :: !(ctx.handlers);
       byte b 0x03; byte b 0x40; (* loop *)
       incr ctx.nest;
       ctx.handlers := (lo, !(ctx.nest) - 1) :: !(ctx.handlers);
-      emit_range ctx b uses segments targets lo e;
+      emit_range ctx b uses segments targets ti lo e;
       if seg_can_fallthrough segments.(e - 1) then emit_jump ctx b e;
       ctx.handlers := List.tl (List.tl !(ctx.handlers));
       ctx.nest := !(ctx.nest) - 2;
       byte b 0x0b (* end loop *);
       byte b 0x0b (* end block *);
-      emit_range ctx b uses segments targets e hi
+      emit_range ctx b uses segments targets ti e hi
     end
     else begin
       let fwds =
@@ -5134,23 +5183,16 @@ let rec emit_range ctx b uses segments targets lo hi =
       match fwds with
       | [] ->
           emit_segment ctx b lo uses segments.(lo);
-          emit_range ctx b uses segments targets (lo + 1) hi
+          emit_range ctx b uses segments targets ti (lo + 1) hi
       | _ ->
           List.iter
             (fun t ->
-               Array.iteri
-                 (fun i ts ->
-                    if i < lo || i >= t then
-                      List.iter
-                        (fun u ->
-                           if u > lo && u < t then raise Region_fail)
-                        ts)
-                 targets)
+               if not (ti_fwd_ok ti lo t) then raise Region_fail)
             fwds;
           let rec wrap hi = function
             | [] ->
                 emit_segment ctx b lo uses segments.(lo);
-                emit_range ctx b uses segments targets (lo + 1) hi
+                emit_range ctx b uses segments targets ti (lo + 1) hi
             | t :: rest ->
                 byte b 0x02; byte b 0x40; (* block join *)
                 incr ctx.nest;
@@ -5159,7 +5201,7 @@ let rec emit_range ctx b uses segments targets lo hi =
                 ctx.handlers := List.tl !(ctx.handlers);
                 decr ctx.nest;
                 byte b 0x0b (* end block *);
-                emit_range ctx b uses segments targets t hi
+                emit_range ctx b uses segments targets ti t hi
           in
           (* unit 92: if/else diamond -- segments skipped by the
              forward branch may themselves branch past the join
@@ -5169,18 +5211,18 @@ let rec emit_range ctx b uses segments targets lo hi =
              and the whole region fell back to dispatch.  Compute
              the join closure over (lo, cur) and claim it. *)
           let join =
+            (* unit 158: incremental closure scan -- cur only
+               grows, and a scanned segment's targets are all
+               <= cur once scanned, so each segment is scanned
+               once (was: full rescan of (lo,cur) per growth);
+               same least fixed point *)
             let cur = ref (List.fold_left max lo fwds) in
-            let grew = ref true in
-            while !grew do
-              grew := false;
-              for i = lo + 1 to !cur - 1 do
-                List.iter
-                  (fun t ->
-                     if t > !cur && t <= hi then begin
-                       cur := t; grew := true
-                     end)
-                  targets.(i)
-              done
+            let p = ref (lo + 1) in
+            while !p < !cur do
+              List.iter
+                (fun t -> if t > !cur && t <= hi then cur := t)
+                targets.(!p);
+              incr p
             done;
             if !cur > List.fold_left max lo fwds
                && claim_depth ctx !cur = None
@@ -5189,14 +5231,7 @@ let rec emit_range ctx b uses segments targets lo hi =
           (match join with
            | None -> wrap hi (List.rev fwds)
            | Some j ->
-               Array.iteri
-                 (fun i ts ->
-                    if i < lo || i >= j then
-                      List.iter
-                        (fun u ->
-                           if u > lo && u < j then raise Region_fail)
-                        ts)
-                 targets;
+               if not (ti_fwd_ok ti lo j) then raise Region_fail;
                byte b 0x02; byte b 0x40; (* block diamond join *)
                incr ctx.nest;
                ctx.handlers := (j, !(ctx.nest) - 1) :: !(ctx.handlers);
@@ -5204,7 +5239,7 @@ let rec emit_range ctx b uses segments targets lo hi =
                ctx.handlers := List.tl !(ctx.handlers);
                decr ctx.nest;
                byte b 0x0b (* end block *);
-               emit_range ctx b uses segments targets j hi)
+               emit_range ctx b uses segments targets ti j hi)
     end
   end
 
@@ -6167,6 +6202,9 @@ let emit_function it m lay type_index_of returns_owning alloc_helper
       (fun seg -> List.concat_map (branch_targets segment_of_label) seg)
       segments
   in
+  (* unit 158: branch-target index shared by unit formation,
+     the whole-function trial and unit emission *)
+  let ti = target_info_of targets in
   profile_since 3 prof_t0;
   let prof_t0 = Sys.time () in
   let units =
@@ -6174,40 +6212,28 @@ let emit_function it m lay type_index_of returns_owning alloc_helper
     let i = ref 0 in
     while !i < n_segments do
       let h = !i in
-      let back = ref (-1) in
-      Array.iteri
-        (fun j ts -> if List.mem h ts then back := max !back j)
-        targets;
+      let back = ti.ti_src_max.(h) in
       let accepted =
-        if !back >= h then begin
-          let single_entry = ref true in
-          Array.iteri
-            (fun j ts ->
-               if j < h || j > !back then
-                 List.iter
-                   (fun t ->
-                      if t > h && t <= !back then single_entry := false)
-                   ts)
-            targets;
-          if not !single_entry then false
+        if back >= h then begin
+          if not (ti_single_entry ti h back) then false
           else
             try
               ctx.unit_lo := h;
-              ctx.unit_hi := !back + 1;
+              ctx.unit_hi := back + 1;
               ctx.structured := true;
               ctx.nest := 0;
               ctx.handlers := [];
               ctx.cur_unit := 0;
               emit_range ctx (Buffer.create 256) uses segments targets
-                h (!back + 1);
+                ti h (back + 1);
               true
             with Region_fail -> false
         end
         else false
       in
       if accepted then begin
-        acc := (h, !back + 1, true) :: !acc;
-        i := !back + 1
+        acc := (h, back + 1, true) :: !acc;
+        i := back + 1
       end
       else begin
         acc := (h, h + 1, false) :: !acc;
@@ -6219,13 +6245,15 @@ let emit_function it m lay type_index_of returns_owning alloc_helper
   let n_units = Array.length units in
   ctx.n_units := n_units;
   ctx.unit_of_seg :=
-    Array.init n_segments
-      (fun s ->
-         let u = ref 0 in
-         Array.iteri
-           (fun k (lo, hi, _) -> if s >= lo && s < hi then u := k)
-           units;
-         !u);
+    (* unit 158: units partition [0,n_segments) in order, so
+       fill each range once (was Array.iteri over all units
+       per segment) *)
+    (let a = Array.make n_segments 0 in
+     Array.iteri
+       (fun k (lo, hi, _) ->
+          for s = lo to hi - 1 do a.(s) <- k done)
+       units;
+     a);
   profile_since 4 prof_t0;
   ctx.nest := 0;
   ctx.handlers := [];
@@ -6237,7 +6265,7 @@ let emit_function it m lay type_index_of returns_owning alloc_helper
     ctx.structured := is_structured;
     ctx.nest := 0;
     ctx.handlers := [];
-    if is_structured then emit_range ctx body uses segments targets lo hi
+    if is_structured then emit_range ctx body uses segments targets ti lo hi
     else emit_segment ctx body lo uses segments.(lo)
   in
   (* whole-function structured trial: loops, forward joins and
@@ -6253,7 +6281,7 @@ let emit_function it m lay type_index_of returns_owning alloc_helper
       ctx.handlers := [];
       ctx.cur_unit := 0;
       let scratch = Buffer.create 1024 in
-      emit_range ctx scratch uses segments targets 0 n_segments;
+      emit_range ctx scratch uses segments targets ti 0 n_segments;
       Some scratch
     with Region_fail ->
       if profile_on then profile_cnt.(5) <- profile_cnt.(5) + 1;
