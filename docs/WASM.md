@@ -2831,3 +2831,25 @@ compute_returns_owning 轮次状态
 普查 1942/1942，test_wasm 76/76，
 缺口 0。契约项仍等裁决。详见
 RESULT-WASM-UNIT158.md。
+
+## unit159 自选热点
+
+定价：si assign_call 12.4 最大单项、
+963 collect_macros 11.8、
+check_forbidden 7.1、si_build whole
+10.2、analyses 8.7、peephole 4.7。
+落地：whole 试发前置（成功跳过
+units 形成 dry-run + unit_of_seg
+填充，no_dispatch 下 dispatch 转移
+先 raise 不读 unit_of_seg，失败路径
+原样；si_build -1.2%/反序基线慢
+2.1% 方向一致，963_build +1.7%
+漂移披露）；inline_set 首字门 +
+is_label_line span 化（累计 si_build
++0.8%/反序基线慢 2.4% 方向不一致、
+si_check -2.4%，漂移披露）。探针
+34 例逐字同。examples186 705,535B
+哈希不变。普查 1942/1942，
+test_wasm 76/76，缺口 0。契约项
+仍等裁决。详见
+RESULT-WASM-UNIT159.md。
