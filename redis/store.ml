@@ -145,6 +145,58 @@ let expired k = match Hashtbl.find_opt expiry k with Some t when t <= Unix.getti
    has passed (and purges expired hash fields) without any client
    touching them, returning how many keys it removed. *)
 let active_expire_enabled = ref true
+(* DEBUG SET-SKIP-CHECKSUM-VALIDATION 0|1 (Redis
+   server.skip_checksum_validation): when on, RESTORE skips the CRC
+   check in verify_dump_payload (the version check still runs, as in
+   Redis).  DUMP payloads here are the raw string value plus the
+   Redis trailer shape -- 2-byte little-endian version, 8-byte
+   little-endian CRC64 over value+version -- but the body is not RDB
+   serialization and the CRC is CRC-64/XZ, not Redis's Jones CRC64
+   (honest partial alignment: trailer layout and validation
+   behaviour match, payload bytes do not interoperate). *)
+let skip_checksum_validation = ref false
+let crc64_table = Array.init 256 (fun i ->
+  let crc = ref (Int64.of_int i) in
+  for _ = 1 to 8 do
+    crc := if Int64.logand !crc 1L <> 0L
+           then Int64.logxor (Int64.shift_right_logical !crc 1)
+                  0xC96C5795D7870F42L
+           else Int64.shift_right_logical !crc 1
+  done; !crc)
+let crc64_xz s =
+  let crc = ref (-1L) in
+  String.iter (fun c ->
+    let idx = Int64.to_int
+        (Int64.logand (Int64.logxor !crc (Int64.of_int (Char.code c)))
+           0xffL) in
+    crc := Int64.logxor (Int64.shift_right_logical !crc 8)
+             crc64_table.(idx)) s;
+  Int64.logxor !crc (-1L)
+let dump_payload_version = 11
+let dump_payload v =
+  let body = v
+    ^ String.make 1 (Char.chr (dump_payload_version land 0xff))
+    ^ String.make 1 (Char.chr (dump_payload_version lsr 8)) in
+  let crc = crc64_xz body in
+  body ^ String.init 8 (fun i ->
+    Char.chr (Int64.to_int
+      (Int64.logand (Int64.shift_right_logical crc (8 * i)) 0xffL)))
+let verify_dump_payload p =
+  let n = String.length p in
+  if n < 10 then None
+  else
+    let ver = Char.code p.[n - 10] lor (Char.code p.[n - 9] lsl 8) in
+    if ver < 1 || ver > dump_payload_version then None
+    else if !skip_checksum_validation then Some (String.sub p 0 (n - 10))
+    else
+      let stored = ref 0L in
+      for i = 0 to 7 do
+        stored := Int64.logor !stored
+          (Int64.shift_left (Int64.of_int (Char.code p.[n - 8 + i]))
+             (8 * i))
+      done;
+      if !stored = crc64_xz (String.sub p 0 (n - 8))
+      then Some (String.sub p 0 (n - 10)) else None
 let active_expire_cycle () =
   if not !active_expire_enabled then 0
   else begin
@@ -5506,6 +5558,7 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
  | "DEBUG"::"CLOSECLIENT"::_, _::_::rest ->
     !debug_closeclient_hook None rest
  | "DEBUG"::"SET-ACTIVE-EXPIRE"::_, [_;_;x] -> (match x with "0" -> active_expire_enabled := false; Resp.Simple "OK" | "1" -> active_expire_enabled := true; Resp.Simple "OK" | _ -> Resp.Error "ERR value is not an integer or out of range")
+ | "DEBUG"::"SET-SKIP-CHECKSUM-VALIDATION"::_, [_;_;x] -> (match x with "0" -> skip_checksum_validation := false; Resp.Simple "OK" | "1" -> skip_checksum_validation := true; Resp.Simple "OK" | _ -> Resp.Error "ERR value is not an integer or out of range")
  | "DEBUG"::"JMAP"::_, ([_;_] | [_;_;_]) as argv ->
     (* Redis DEBUG JMAP [filename] dumps the jemalloc memory map / heap
        profile.  This port has no jemalloc: dump the process memory map
@@ -5585,7 +5638,7 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
        word (block (Resp.Bulk (Some ""))) (block "") (block [1])
        (block ("k","v")) (block default_pubsub_client)
        (block (List.hd command_table)) (block (Hashtbl.create 16))))
- | "DEBUG"::"HELP"::_, [_;_] -> Resp.Array (Some (List.map (fun s->Resp.Bulk (Some s)) ["DEBUG <subcommand> [<arg> ...]. Subcommands are:";"ASSERT\n    Crash the server with an assertion failure.";"CHANGE-REPL-ID\n    Change the replication ID (the old ID becomes master_replid2).";"CLOSECLIENT [id]\n    Close the client connection; with no id, close the current client.";"DIGEST\n    Return the SHA1 digest of the whole dataset.";"DIGEST-VALUE <key>\n    Return the SHA1 digest of the value of a key.";"ERROR <message>\n    Return an error reply with the given message.";"HELP\n    Return this help.";"HTSTATS <dbid> [full]\n    Return hash table statistics for a database.";"HTSTATS-KEY <key> [full]\n    Return hash table statistics for a hash, set or zset key.";"JMAP [filename]\n    Dump the process memory map to a file (default <dir>/jmap.txt).";"LISTPACK <key>\n    Return the listpack encoding of a hash, list, set or zset key.";"LOADAOF\n    Load the append only file into the dataset.";"LOG <message>\n    Write a message to the server log.";"MALLOC\n    Return memory allocator statistics.";"OBJECT <key>\n    Return object information.";"OOM\n    Crash the server simulating an out of memory error.";"PANIC\n    Crash the server simulating a panic.";"POPULATE <count> [<prefix>] [<size>]\n    Create <count> string keys named <prefix>:<i> with random values.";"PROTOCOL <type>\n    Return a sample reply of the given RESP type.";"QUICKLIST <key>\n    Return the elements of a list key.";"RELOAD [MERGE|NOFLUSH|NOSAVE ...]\n    Save the dataset to disk and reload it (NOSAVE loads the existing file, NOFLUSH keeps current keys, MERGE lets file keys overwrite).";"RESTART [grace <ms>]\n    Restart the server by re-executing it with the same arguments, after an optional grace delay in milliseconds.";"SDSLEN <key>\n    Return SDS length information.";"SEGFAULT\n    Crash the server with a segmentation fault.";"SET-ACTIVE-EXPIRE <0|1>\n    Enable or disable the periodic active expiry cycle.";"SLEEP <seconds>\n    Sleep for the given number of seconds.";"STRINGMATCH-TEST\n    Run a fuzz tester against the glob pattern matcher.";"STRUCTSIZE\n    Return the size of different core structures.";"ZIPMAP <key>\n    Return the zipmap encoding of a hash key."]))
+ | "DEBUG"::"HELP"::_, [_;_] -> Resp.Array (Some (List.map (fun s->Resp.Bulk (Some s)) ["DEBUG <subcommand> [<arg> ...]. Subcommands are:";"ASSERT\n    Crash the server with an assertion failure.";"CHANGE-REPL-ID\n    Change the replication ID (the old ID becomes master_replid2).";"CLOSECLIENT [id]\n    Close the client connection; with no id, close the current client.";"DIGEST\n    Return the SHA1 digest of the whole dataset.";"DIGEST-VALUE <key>\n    Return the SHA1 digest of the value of a key.";"ERROR <message>\n    Return an error reply with the given message.";"HELP\n    Return this help.";"HTSTATS <dbid> [full]\n    Return hash table statistics for a database.";"HTSTATS-KEY <key> [full]\n    Return hash table statistics for a hash, set or zset key.";"JMAP [filename]\n    Dump the process memory map to a file (default <dir>/jmap.txt).";"LISTPACK <key>\n    Return the listpack encoding of a hash, list, set or zset key.";"LOADAOF\n    Load the append only file into the dataset.";"LOG <message>\n    Write a message to the server log.";"MALLOC\n    Return memory allocator statistics.";"OBJECT <key>\n    Return object information.";"OOM\n    Crash the server simulating an out of memory error.";"PANIC\n    Crash the server simulating a panic.";"POPULATE <count> [<prefix>] [<size>]\n    Create <count> string keys named <prefix>:<i> with random values.";"PROTOCOL <type>\n    Return a sample reply of the given RESP type.";"QUICKLIST <key>\n    Return the elements of a list key.";"RELOAD [MERGE|NOFLUSH|NOSAVE ...]\n    Save the dataset to disk and reload it (NOSAVE loads the existing file, NOFLUSH keeps current keys, MERGE lets file keys overwrite).";"RESTART [grace <ms>]\n    Restart the server by re-executing it with the same arguments, after an optional grace delay in milliseconds.";"SDSLEN <key>\n    Return SDS length information.";"SEGFAULT\n    Crash the server with a segmentation fault.";"SET-ACTIVE-EXPIRE <0|1>\n    Enable or disable the periodic active expiry cycle.";"SET-SKIP-CHECKSUM-VALIDATION <0|1>\n    Skip checksum validation of DUMP payloads on RESTORE (1) or re-enable it (0).";"SLEEP <seconds>\n    Sleep for the given number of seconds.";"STRINGMATCH-TEST\n    Run a fuzz tester against the glob pattern matcher.";"STRUCTSIZE\n    Return the size of different core structures.";"ZIPMAP <key>\n    Return the zipmap encoding of a hash key."]))
  | "DEBUG"::_, _ -> Resp.Error "ERR unknown subcommand or wrong number of arguments"
  | "MONITOR"::_, [_] -> Resp.Simple "OK"
  | "MONITOR"::_, _ -> Resp.Error "ERR wrong number of arguments for 'monitor' command"
@@ -5633,9 +5686,9 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
  | "UNLINK"::_, _ -> Resp.Error "ERR wrong number of arguments for 'unlink' command"
  | "TOUCH"::_, _::(_::_ as ks) -> Resp.Int (Int64.of_int (List.fold_left (fun a k -> ignore (expired k); if exists k then a+1 else a) 0 ks))
  | "TOUCH"::_, _ -> Resp.Error "ERR wrong number of arguments for 'touch' command"
- | "DUMP"::_, _::k::[] -> Resp.Bulk (Hashtbl.find_opt tbl k)
+ | "DUMP"::_, _::k::[] -> ignore (expired k); Resp.Bulk (match Hashtbl.find_opt tbl k with Some v -> Some (dump_payload v) | None -> None)
  | "DUMP"::_, _ -> Resp.Error "ERR wrong number of arguments for 'dump' command"
- | "RESTORE"::_, _::k::ttl_s::v::opts ->
+ | "RESTORE"::_, _::k::ttl_s::payload::opts ->
    (match Int64.of_string_opt ttl_s with
     | None -> Resp.Error "ERR value is not an integer or out of range"
     | Some ttl when ttl < 0L -> Resp.Error "ERR Invalid TTL value, must be >= 0"
@@ -5656,11 +5709,13 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
        | Some (replace, absttl) ->
          ignore (expired k);
          if exists k && not replace then Resp.Error "BUSYKEY Target key name already exists."
-         else (remove_all k; Hashtbl.replace tbl k v;
+         else (match verify_dump_payload payload with
+          | None -> Resp.Error "ERR DUMP payload version or checksum are wrong"
+          | Some v -> (remove_all k; Hashtbl.replace tbl k v;
                if ttl > 0L then Hashtbl.replace expiry k
                  (if absttl then Int64.to_float ttl /. 1000.
                   else Unix.gettimeofday () +. Int64.to_float ttl /. 1000.);
-               Resp.Simple "OK")))
+               Resp.Simple "OK"))))
  | "RESTORE"::_, _ -> Resp.Error "ERR wrong number of arguments for 'restore' command"
  | (("BZPOPMIN"|"BZPOPMAX") as cmd)::_, _::ks ->
    let ks,timeout_s = match List.rev ks with t::r->List.rev r,t|[]->[],"0" in
