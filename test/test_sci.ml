@@ -25088,6 +25088,201 @@ L_E:
     "range=2 store_eq=2 mono=2 mono2=2 guard=2 e=42,42,42\n";
   expect_run "interp time" time_src 0
     "range=2 store_eq=2 mono=2 mono2=2 guard=2 e=42,42,42\n";
+  (* getcwd (inventory70): next libc-direct name in muse's
+     call-surface order; emit_c is true glibc but the
+     interpreter rejected it as an unknown extern.  The cwd
+     string itself is environment-shaped, so the pin is
+     relational, measured on host glibc 2.39: success
+     returns buf itself (interior pointer included) with
+     cwd plus NUL written, guard byte past the NUL and
+     errno (preset 42) untouched, first byte '/'; exact
+     size len+1 succeeds, size len and NULL/1 fail
+     NULL/ERANGE with buf untouched, non-null size 0 fails
+     NULL/EINVAL, NULL/0 and NULL/len+1 are the glibc
+     malloc extension (same string, caller frees),
+     NULL/len fails ERANGE, NULL/huge fails ENOMEM.  A
+     deleted cwd (NULL/ENOENT) and a wild buf
+     (NULL/EFAULT in glibc, loud trap here) are not
+     pinned.  emit_c also self-declares getcwd in the
+     preamble beside fileno/getline: without it the call
+     was implicit, truncating the returned pointer to int
+     (measured segfault), and the env helper chunk's own
+     declaration only appears with an sa_env_* name. *)
+  let getcwd_src = {|@extern getcwd(buf: ptr, size: u64) -> ptr
+@extern strlen(s: ptr) -> i64
+@extern strncmp(a: ptr, b: ptr, n: u64) -> i32
+@extern free(p: ptr) -> void
+@extern __errno_location() -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@const F = utf8:"ok=%ld exact=%ld short=%ld size0=%ld null0=%ld nullexact=%ld nullshort=%ld nullhuge=%ld inner=%ld e=%d,%d,%d,%d,%d,%d,%d,%d,%d\n"
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    buf = stack_alloc 4096
+    store ep+0, 42 as i32
+    r1 = call @getcwd(buf, 4096)
+    e1 = load ep+0 as i32
+    q1 = eq r1, buf
+    len = call @strlen(buf)
+    b0 = load buf+0 as u8
+    s1 = eq b0, 47
+    lp = ptr_add buf, len
+    bn = load lp+0 as u8
+    s2 = eq bn, 0
+    ok = add q1, s1
+    ok = add ok, s2
+    !q1
+    !s1
+    !s2
+    !b0
+    !bn
+    !lp
+    len1 = add len, 1
+    buf2 = stack_alloc 4096
+    gp = ptr_add buf2, len1
+    store gp+0, 88 as u8
+    store ep+0, 42 as i32
+    r2 = call @getcwd(buf2, len1)
+    e2 = load ep+0 as i32
+    q2 = eq r2, buf2
+    gv = load gp+0 as u8
+    g2 = eq gv, 88
+    cmp2 = call @strncmp(buf2, buf, len1)
+    c2 = eq cmp2, 0
+    exact = add q2, g2
+    exact = add exact, c2
+    !q2
+    !g2
+    !c2
+    !gv
+    !cmp2
+    !gp
+    store ep+0, 42 as i32
+    r3 = call @getcwd(buf2, len)
+    e3 = load ep+0 as i32
+    n3 = eq r3, 0
+    b3 = load buf2+0 as u8
+    u3 = eq b3, 47
+    short = add n3, u3
+    !n3
+    !u3
+    !b3
+    store ep+0, 42 as i32
+    r4 = call @getcwd(buf2, 0)
+    e4 = load ep+0 as i32
+    n4 = eq r4, 0
+    b4 = load buf2+0 as u8
+    u4 = eq b4, 47
+    size0 = add n4, u4
+    !n4
+    !u4
+    !b4
+    store ep+0, 42 as i32
+    r5 = call @getcwd(0, 0)
+    e5 = load ep+0 as i32
+    nn5 = eq r5, 0
+    z5 = eq nn5, 0
+    l5 = call @strlen(r5)
+    le5 = eq l5, len
+    cmp5 = call @strncmp(r5, buf, len1)
+    c5 = eq cmp5, 0
+    null0 = add z5, le5
+    null0 = add null0, c5
+    !nn5
+    !z5
+    !le5
+    !c5
+    !l5
+    !cmp5
+    call @free(r5)
+    store ep+0, 42 as i32
+    r6 = call @getcwd(0, len1)
+    e6 = load ep+0 as i32
+    nn6 = eq r6, 0
+    z6 = eq nn6, 0
+    l6 = call @strlen(r6)
+    le6 = eq l6, len
+    nullexact = add z6, le6
+    !nn6
+    !z6
+    !le6
+    !l6
+    call @free(r6)
+    store ep+0, 42 as i32
+    r7 = call @getcwd(0, len)
+    e7 = load ep+0 as i32
+    n7 = eq r7, 0
+    store ep+0, 42 as i32
+    r8 = call @getcwd(0, 1)
+    e8 = load ep+0 as i32
+    n8 = eq r8, 0
+    nullshort = add n7, n8
+    !n7
+    !n8
+    store ep+0, 42 as i32
+    r9 = call @getcwd(0, 4611686018427387904)
+    e9 = load ep+0 as i32
+    nullhuge = eq r9, 0
+    buf3 = stack_alloc 4096
+    store buf3+0, 89 as u8
+    innerp = ptr_add buf3, 8
+    store ep+0, 42 as i32
+    r10 = call @getcwd(innerp, 4088)
+    e10 = load ep+0 as i32
+    q10 = eq r10, innerp
+    pv = load buf3+0 as u8
+    p10 = eq pv, 89
+    l10 = call @strlen(innerp)
+    le10 = eq l10, len
+    inner = add q10, p10
+    inner = add inner, le10
+    !q10
+    !p10
+    !le10
+    !pv
+    !l10
+    q = call @printf(&F, ok, exact, short, size0, null0, nullexact, nullshort, nullhuge, inner, e1, e2, e3, e4, e5, e6, e7, e9, e10)
+    !q
+    !ok
+    !exact
+    !short
+    !size0
+    !null0
+    !nullexact
+    !nullshort
+    !nullhuge
+    !inner
+    !e1
+    !e2
+    !e3
+    !e4
+    !e5
+    !e6
+    !e7
+    !e8
+    !e9
+    !e10
+    !r1
+    !r2
+    !r3
+    !r4
+    !r7
+    !r8
+    !r9
+    !r10
+    !innerp
+    !buf3
+    !buf2
+    !len1
+    !len
+    !buf
+    !ep
+    return 0
+|} in
+  run_case "getcwd" (prelude ^ getcwd_src) 0
+    "ok=3 exact=3 short=2 size0=2 null0=3 nullexact=2 nullshort=2 nullhuge=1 inner=3 e=42,42,34,22,42,42,34,12,42\n";
+  expect_run "interp getcwd" getcwd_src 0
+    "ok=3 exact=3 short=2 size0=2 null0=3 nullexact=2 nullshort=2 nullhuge=1 inner=3 e=42,42,34,22,42,42,34,12,42\n";
   (* sa_fmt_f64_shortest differential: generated C must match the
      interpreter f64_shortest_text byte for byte (shortest round-trip
      digits, fixed for -4 <= exp10 < 16 else scientific with signed

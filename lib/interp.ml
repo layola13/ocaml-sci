@@ -21637,6 +21637,89 @@ and call_builtin it name args =
              raise
                (Runtime_error "time expects a pointer or null"));
       VInt now
+  | "getcwd" ->
+      (* getcwd (inventory70): next libc-direct name in muse's
+         call-surface order after time; emit_c is true glibc
+         but the interpreter rejected it as an unknown extern
+         (loud safe-side mismatch).  glibc shape, measured on
+         the host glibc 2.39, in check order: a non-null buf
+         with size 0 fails NULL/EINVAL (22) before anything
+         else; a deleted cwd fails NULL/ENOENT (2) with buf
+         untouched; size <= strlen(cwd) (unsigned size_t
+         compare, so a negative i64 is a huge bound) fails
+         NULL/ERANGE (34) with buf untouched; only then is
+         buf written -- cwd plus NUL, bytes past the NUL
+         untouched, interior pointers included -- returning
+         buf itself with errno untouched.  NULL buf is the
+         glibc malloc extension: size 0 allocates as needed,
+         a positive size allocates that much (too small is
+         the same ERANGE, unallocatable is NULL/ENOMEM 12),
+         and the caller frees it.  The cwd read is the real
+         process cwd (Unix.getcwd, as sa_env_current_dir),
+         so a chdir through either end is observed.  The
+         malloc'd block here is cwd-sized whatever size
+         asked (slack growth covers later stores) and a size
+         past the 1 GiB block cap is the ENOMEM shape.
+         Illegal pointers follow the strtod/time loud trap:
+         a non-null non-pointer buf is a Runtime_error, a
+         wild block or negative offset traps in check_bounds
+         (Panic 105/101); glibc returns NULL/EFAULT (14) for
+         a wild buf (measured, kernel-validated copy). *)
+      let buf = need 0 in
+      let size = to_int64 (need 1) in
+      if size = 0L && not (is_null buf) then begin
+        errno_set it 22;
+        null_ptr
+      end
+      else
+        (match
+           (try Ok (Unix.getcwd ())
+            with Unix.Unix_error (e, _, _) -> Error e)
+         with
+         | Error e ->
+             errno_set it (unix_errno_code e);
+             null_ptr
+         | Ok cwd ->
+             let len = String.length cwd in
+             if
+               size <> 0L
+               && Int64.unsigned_compare size
+                    (Int64.of_int (len + 1))
+                  < 0
+             then begin
+               errno_set it 34;
+               null_ptr
+             end
+             else if is_null buf then
+               if
+                 size <> 0L
+                 && Int64.unsigned_compare size
+                      (Int64.of_int (max_block_bytes ()))
+                    > 0
+               then begin
+                 errno_set it 12;
+                 null_ptr
+               end
+               else begin
+                 let id = !(it.next_block) in
+                 incr it.next_block;
+                 Hashtbl.replace it.blocks id
+                   (Bytes.of_string (cwd ^ "\000"));
+                 VPtr (id, 0L)
+               end
+             else
+               (match decode_ptr it buf with
+                | Some (b, off) ->
+                    let bytes = check_bounds it (b, off) (len + 1) in
+                    clear_overlay_range it b off (len + 1);
+                    Bytes.blit_string cwd 0 bytes
+                      (Int64.to_int off) len;
+                    Bytes.set bytes (Int64.to_int off + len) '\000';
+                    buf
+                | None ->
+                    raise
+                      (Runtime_error
+                         "getcwd expects a pointer or null")))
   | "printf" ->
       ignore (need 0);
       let s = interp_format ~name:"printf" ~fmt_idx:0 it args in
