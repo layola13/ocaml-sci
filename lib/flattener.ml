@@ -104,6 +104,14 @@ type macro = {
   mparams : string list;
   mbody_rev : line list;
   mutable mbody_fwd : line list option;
+  (* unit 161: per-macro expansion caches, filled on first
+     expansion (was: params re-sorted and every body line's
+     raw lhs names recomputed at every call site).
+     [msorted] is mparams by descending length; [mlhs_pct]
+     is the body's %-containing raw lhs names in body/lhs
+     order -- both pure functions of the definition. *)
+  mutable msorted : string list option;
+  mutable mlhs_pct : string list option;
 }
 
 let macro_body mac =
@@ -491,9 +499,15 @@ let rec collect_file_into ctx acc ~sidecar path =
               can be an import (was: every indented line paid
               the is_import_line call + indent re-scan) *)
            if ln.len = 0
-              || (let n = ln.off + ln.len in
-                  let i = tt_lo ln.src n ln.off in
-                  i >= n || String.unsafe_get ln.src i <> '@')
+              (* unit 161: first-byte gate -- a line whose first
+                 byte is neither ws nor '@' cannot be an import,
+                 skip the tt_lo indent scan entirely *)
+              || (match String.unsafe_get ln.src ln.off with
+                  | '@' | ' ' | '\012' | '\n' | '\r' | '\t' ->
+                      let n = ln.off + ln.len in
+                      let i = tt_lo ln.src n ln.off in
+                      i >= n || String.unsafe_get ln.src i <> '@'
+                  | _ -> true)
            then false
            else if prof_on then begin
              let t0 = Unix.gettimeofday () in
@@ -1200,7 +1214,8 @@ let rec cm_walk ctx segs_rev run_cell run_len = function
             if prof_on then
               cnt_cm_body := !cnt_cm_body + List.length body;
             let new_mac =
-              { mparams = params; mbody_rev = body; mbody_fwd = None }
+              { mparams = params; mbody_rev = body; mbody_fwd = None;
+                msorted = None; mlhs_pct = None }
             in
             (match Hashtbl.find_opt ctx.macros name with
              | Some old_mac
@@ -4422,9 +4437,17 @@ let rec emit_lines ctx ~depth lines =
                   bind mac.mparams args []
                 in
                 let sorted_names =
-                  List.sort
-                    (fun a b -> compare (String.length b) (String.length a))
-                    mac.mparams
+                  match mac.msorted with
+                  | Some sn -> sn
+                  | None ->
+                      let sn =
+                        List.sort
+                          (fun a b ->
+                             compare (String.length b) (String.length a))
+                          mac.mparams
+                      in
+                      mac.msorted <- Some sn;
+                      sn
                 in
                 let subst_texts =
                   Util.map (fun b -> subst_params_sorted (line_text b) bindings sorted_names) (macro_body mac)
@@ -4439,18 +4462,28 @@ let rec emit_lines ctx ~depth lines =
                   (* names constructed from %parameters (e.g.
                      [async_result_%id_%field]) are caller-visible
                      exports by design and must not be renamed *)
-                  Util.concat_map
-                    (fun raw ->
-                       let t = trimmed_text raw in
-                       let lhs_list = raw_lhs_names t
-                       in
-                       Util.filter_map
-                         (fun nm ->
-                            if Util.contains nm "%" then
-                              Some (subst_params_map nm bindings)
-                            else None)
-                         lhs_list)
-                    (macro_body mac)
+                  (let pct_names =
+                     match mac.mlhs_pct with
+                     | Some ns -> ns
+                     | None ->
+                         let ns =
+                           Util.concat_map
+                             (fun raw ->
+                                Util.filter
+                                  (fun nm -> Util.contains nm "%")
+                                  (raw_lhs_names (trimmed_text raw)))
+                             (macro_body mac)
+                         in
+                         mac.mlhs_pct <- Some ns;
+                         ns
+                   in
+                   (* bindings keys are exactly mparams, so the
+                      cached sorted order substitutes identically
+                      to subst_params_map's per-name re-sort *)
+                   Util.map
+                     (fun nm ->
+                        subst_params_sorted nm bindings sorted_names)
+                     pct_names)
                 in
                 let renamed = hygiene_rename ctx ~exclude subst_texts in
                 let new_lines =
