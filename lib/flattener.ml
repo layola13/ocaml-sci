@@ -471,7 +471,7 @@ let rec collect_file_into ctx acc ~sidecar path =
          ~message:(Printf.sprintf "import cycle involving '%s'" path)
          ~file:path ~hint:"remove the cyclic @import" ())
   else begin
-    Hashtbl.replace ctx.visiting canon true;
+    Hashtbl.add ctx.visiting canon true; (* unit 157: mem checked above *)
     if not sidecar && Util.ends_with path ".sa" then
       List.iter
         (fun ext ->
@@ -529,7 +529,7 @@ let rec collect_file_into ctx acc ~sidecar path =
     end
     else read_file_lines_into canon walk_line;
     Hashtbl.remove ctx.visiting canon;
-    Hashtbl.replace ctx.seen canon true
+    Hashtbl.add ctx.seen canon true (* unit 157: absent at entry *)
   end
 
 let collect_file ctx ~sidecar path =
@@ -1212,7 +1212,7 @@ let rec cm_walk ctx segs_rev run_cell run_len = function
                    ~lineno:ln.lineno
                    ~msg:(Printf.sprintf "duplicate macro '%s'" name)
                    ()
-             | None -> Hashtbl.replace ctx.macros name new_mac);
+             | None -> Hashtbl.add ctx.macros name new_mac); (* unit 157 *)
             let segs_rev =
               if run_len > 0 then (run_cell, run_len) :: segs_rev
               else segs_rev
@@ -1371,10 +1371,11 @@ let register_def ctx ln t =
        | Some old when old <> v ->
            trap_at Trap.Duplicate_def ~file:ln.file ~lineno:ln.lineno
              ~msg:(Printf.sprintf "#def %s redefined with a different value" name) ();
-       | _ ->
+       | Some _ -> () (* unit 157: same value already registered *)
+       | None ->
           if String.length name > 0 then
             ctx.def_first.(Char.code name.[0]) <- true;
-          Hashtbl.replace ctx.defs name v)
+          Hashtbl.add ctx.defs name v)
   | _ ->
       trap_at Trap.Forbidden_syntax ~file:ln.file ~lineno:ln.lineno
         ~msg:"#def requires NAME = expression" ()
@@ -3591,7 +3592,7 @@ let rec classify_line_go ctx ln t =
                 ~msg:(Printf.sprintf "duplicate @const '%s'" nm) ()
         end
         else begin
-          Hashtbl.replace ctx.consts nm decl;
+          Hashtbl.add ctx.consts nm decl; (* unit 157: not duplicate *)
           if String.length nm > 0 then
             ctx.const_first.(Char.code nm.[0]) <- true;
           ctx.consts_rev <- decl :: ctx.consts_rev
@@ -3609,11 +3610,13 @@ let rec classify_line_go ctx ln t =
        satisfied by a definition; two bodies for one name trap *)
     (match Hashtbl.find_opt ctx.sig_tbl fsig.fname with
      | None ->
-         Hashtbl.replace ctx.sig_tbl fsig.fname fsig;
+         Hashtbl.add ctx.sig_tbl fsig.fname fsig; (* unit 157 *)
          ctx.sigs_rev <- fsig.fname :: ctx.sigs_rev
      | Some old ->
          if old.fkind = External && fsig.fkind <> External then
-           Hashtbl.replace ctx.sig_tbl fsig.fname fsig
+           (* unit 157: shadow the extern decl; find returns the
+              body, no remove/iterate over sig_tbl *)
+           Hashtbl.add ctx.sig_tbl fsig.fname fsig
          else if fsig.fkind = External || old.fkind = External then
            () (* keep the first declaration *)
          else
@@ -3783,8 +3786,8 @@ let hygiene_rename ctx ?(exclude = []) body_lines =
      registers/labels by design and must not be renamed *)
   let add_def nm =
     if not (Hashtbl.mem defined nm) && not (List.mem nm exclude) then begin
-      Hashtbl.replace defined nm true;
-      Hashtbl.replace rename_map nm (nm ^ suffix)
+      Hashtbl.add defined nm true; (* unit 157: mem checked *)
+      Hashtbl.add rename_map nm (nm ^ suffix)
     end
   in
   List.iter
