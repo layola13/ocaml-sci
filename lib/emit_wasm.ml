@@ -5202,187 +5202,198 @@ let emit_consumer_slot ctx b seg_idx is_last consumer dst slot keep_stack =
      address computed inline (no set/get of the interior reg)
    unit 27 adds single-use stack forwarding (above) and dead
    pure-producer elimination *)
-let emit_segment ctx b seg_idx uses seg =
-  let arr = Array.of_list seg in
-  let n = Array.length arr in
-  let uses_of r =
-    match intern_find ctx.intern r with
-    | Some i when i < Array.length uses -> uses.(i)
-    | _ -> 0
+(* unit 184: emit_segment state walk at top level (was
+   uses_of/emit_intervening/eligible/skip_from/chain closures
+   + i/j/k refs allocated per segment/instruction; dead,
+   consumer-scan, br-fuse, chain-forward and gap emission
+   order verbatim) *)
+type eseg_state = {
+  eseg_ctx : fctx;
+  eseg_b : Buffer.t;
+  eseg_seg : int;
+  eseg_uses : int array;
+  eseg_arr : instruction array;
+  eseg_n : int;
+}
+
+let eseg_uses_of st r =
+  match intern_find st.eseg_ctx.intern r with
+  | Some i when i < Array.length st.eseg_uses -> st.eseg_uses.(i)
+  | _ -> 0
+
+let eseg_eligible st r =
+  eseg_uses_of st r = 1
+  && not (reg_mem st.eseg_ctx st.eseg_ctx.owning_regs r)
+  && not (reg_mem st.eseg_ctx st.eseg_ctx.fallible_regs r)
+  && not ((status_of st.eseg_ctx r <> None))
+
+let rec eseg_emit_range st k hi =
+  if k < hi then begin
+    emit_inst st.eseg_ctx st.eseg_b st.eseg_seg false st.eseg_arr.(k);
+    eseg_emit_range st (k + 1) hi
+  end
+
+let rec eseg_gaps st = function
+  | [] -> ()
+  | (lo, hi) :: rest -> eseg_emit_range st lo hi; eseg_gaps st rest
+
+(* consumer index: skip release/move of unrelated registers;
+   an owning release may only be skipped when the producer
+   cannot trap (unit 30) *)
+let rec eseg_consumer_idx st inst dst j =
+  if j < st.eseg_n
+     && (match st.eseg_arr.(j).body with
+         | Move_inst reg -> reg <> dst
+         | Release reg ->
+             reg <> dst
+             && (is_float (prim_of_reg st.eseg_ctx reg)
+                 || not (reg_mem st.eseg_ctx st.eseg_ctx.owning_regs reg)
+                 || not (producer_traps inst))
+         | _ -> false)
+  then eseg_consumer_idx st inst dst (j + 1)
+  else j
+
+(* gaps after the first chain link may only skip no-op
+   releases (see unit 30 note in git history) *)
+let rec eseg_skip_from st dst k =
+  if k < st.eseg_n
+     && (match st.eseg_arr.(k).body with
+         | Move_inst reg -> reg <> dst
+         | Release reg ->
+             reg <> dst
+             && (is_float (prim_of_reg st.eseg_ctx reg)
+                 || not (reg_mem st.eseg_ctx st.eseg_ctx.owning_regs reg))
+         | _ -> false)
+  then eseg_skip_from st dst (k + 1)
+  else k
+
+let eseg_chain_slot st consumer pdst slot c buf w =
+  ignore (emit_consumer_slot st.eseg_ctx buf st.eseg_seg false
+            consumer pdst slot true);
+  emit_convert buf (wty_of_prim (prim_of_reg st.eseg_ctx c)) w
+
+let rec eseg_chain st pdst slot cidx gaps =
+  let consumer = st.eseg_arr.(cidx) in
+  let extended =
+    match producer_dst consumer.body with
+    | Some c when eseg_eligible st c
+                  && producer_stackable st.eseg_ctx consumer ->
+        let probe = Buffer.create 256 in
+        if not (emit_consumer_slot st.eseg_ctx probe st.eseg_seg false
+                  consumer pdst slot true)
+        then None
+        else begin
+          let k = eseg_skip_from st c (cidx + 1) in
+          if k >= st.eseg_n then None
+          else
+            eseg_chain st c (eseg_chain_slot st consumer pdst slot c) k
+              ((cidx + 1, k) :: gaps)
+        end
+    | _ -> None
   in
-  let i = ref 0 in
-  while !i < n do
-    let inst = arr.(!i) in
-    (* unit 131: producer dst + its use count once per inst
-       (was producer_dst twice and uses_of -- a string hash --
-       up to three times: dead check, consumer scan, br fuse) *)
+  match extended with
+  | Some _ -> extended
+  | None ->
+      let scratch = Buffer.create 256 in
+      if emit_consumer_slot st.eseg_ctx scratch st.eseg_seg
+           (cidx = st.eseg_n - 1) consumer pdst slot false
+      then Some (cidx, scratch, gaps)
+      else None
+
+let eseg_fwd_slot st inst dst buf w =
+  emit_producer_stack st.eseg_ctx buf inst;
+  emit_convert buf (wty_of_prim (prim_of_reg st.eseg_ctx dst)) w
+
+let eseg_cmp_cond st a bop opcode is_float negated =
+  let w = if is_float then WF64 else WI64 in
+  emit_value_as st.eseg_ctx st.eseg_b a w;
+  emit_value_as st.eseg_ctx st.eseg_b bop w;
+  if negated && not is_float then
+    (* integer compare negation is exact; float is not
+       (NaN), keep the eqz *)
+    byte st.eseg_b (cmp_opcode_neg opcode)
+  else begin
+    byte st.eseg_b opcode;
+    if negated then byte st.eseg_b 0x45 (* i32.eqz *)
+  end
+
+let rec eseg_walk st i =
+  if i < st.eseg_n then begin
+    let inst = st.eseg_arr.(i) in
+    (* unit 131: producer dst + its use count once per inst *)
     let dst_opt = producer_dst inst.body in
-    let dst_uses = match dst_opt with Some d -> uses_of d | None -> 0 in
-    (* unit 27 dead pure producer: no operand uses, not owning
-       (no release reads the local), no status side effect *)
+    let dst_uses =
+      match dst_opt with Some d -> eseg_uses_of st d | None -> 0 in
+    (* unit 27 dead pure producer *)
     let dead =
       match dst_opt with
       | Some dst
         when dst_uses = 0
-             && not (reg_mem ctx ctx.owning_regs dst)
-             && not ((status_of ctx dst <> None))
+             && not (reg_mem st.eseg_ctx st.eseg_ctx.owning_regs dst)
+             && not ((status_of st.eseg_ctx dst <> None))
              && not (producer_traps inst)
-             && producer_stackable ctx inst ->
+             && producer_stackable st.eseg_ctx inst ->
           (match inst.body with
            | Call _ | Call_indirect _ | Alloc _ -> false
            | _ -> true)
       | _ -> false
     in
-    if dead then incr i
+    if dead then eseg_walk st (i + 1)
     else begin
-      (* consumer index: next inst, skipping release/move of
-         unrelated registers when the producer cannot trap *)
-      let j = ref (!i + 1) in
-      (match dst_opt with
-       | Some dst when dst_uses = 1 ->
-           (* unit 30: a release that emits no code (float /
-              non-owning) may be skipped even for a trapping
-              producer -- evaluation order is unchanged; an
-              owning release emits validation code and may only
-              be skipped when the producer cannot trap *)
-           while !j < n
-                 && (match arr.(!j).body with
-                     | Move_inst reg -> reg <> dst
-                     | Release reg ->
-                         reg <> dst
-                         && (is_float (prim_of_reg ctx reg)
-                             || not (reg_mem ctx ctx.owning_regs reg)
-                             || not (producer_traps inst))
-                     | _ -> false)
-           do incr j done
-       | _ -> ());
-      let next = if !j < n then Some arr.(!j) else None in
-      let emit_intervening () =
-        for k = !i + 1 to !j - 1 do
-          emit_inst ctx b seg_idx false arr.(k)
-        done
+      let j =
+        match dst_opt with
+        | Some dst when dst_uses = 1 -> eseg_consumer_idx st inst dst (i + 1)
+        | _ -> i + 1
       in
+      let next = if j < st.eseg_n then Some st.eseg_arr.(j) else None in
       let fused =
         match inst.body, next with
         | Op { dst; op; a; b = Some bop; _ },
           Some { body = Br { cond; then_label; else_label }; _ }
           when cond = dst && dst_uses = 1 ->
-            (match cmp_opcode ctx op a with
+            (match cmp_opcode st.eseg_ctx op a with
              | Some (opcode, is_float) ->
-                 emit_intervening ();
-                 emit_br2 ctx b seg_idx (!j = n - 1)
-                   (segment_of ctx then_label) (segment_of ctx else_label)
-                   (fun negated ->
-                      let w = if is_float then WF64 else WI64 in
-                      emit_value_as ctx b a w;
-                      emit_value_as ctx b bop w;
-                      if negated && not is_float then
-                        (* integer compare negation is exact;
-                           float is not (NaN), keep the eqz *)
-                        byte b (cmp_opcode_neg opcode)
-                      else begin
-                        byte b opcode;
-                        if negated then byte b 0x45 (* i32.eqz *)
-                      end);
+                 eseg_emit_range st (i + 1) j;
+                 emit_br2 st.eseg_ctx st.eseg_b st.eseg_seg (j = st.eseg_n - 1)
+                   (segment_of st.eseg_ctx then_label)
+                   (segment_of st.eseg_ctx else_label)
+                   (eseg_cmp_cond st a bop opcode is_float);
                  true
              | None -> false)
         | _ -> false
       in
-      if fused then i := !j + 1
+      if fused then eseg_walk st (j + 1)
       else begin
-        (* unit 27 single-use stack forwarding; unit 30 chains
-           it: a consumer whose own dst is single-use forwards
-           into the next consumer in turn (ptr_add -> load -> op),
-           each link emitted at the final consumer's slot so
-           operand order is unchanged *)
-        let eligible r =
-          uses_of r = 1
-          && not (reg_mem ctx ctx.owning_regs r)
-          && not (reg_mem ctx ctx.fallible_regs r)
-          && not ((status_of ctx r <> None))
-        in
-        (* gaps after the first chain link may only skip no-op
-           releases: an owning release there originally ran
-           after the intermediate consumer, and chain emission
-           defers that consumer to the final slot, so freeing
-           first could invalidate its load/call *)
-        let skip_from idx dst =
-          let k = ref idx in
-          while !k < n
-                && (match arr.(!k).body with
-                    | Move_inst reg -> reg <> dst
-                    | Release reg ->
-                        reg <> dst
-                        && (is_float (prim_of_reg ctx reg)
-                            || not (reg_mem ctx ctx.owning_regs reg))
-                    | _ -> false)
-          do incr k done;
-          !k
-        in
-        let rec chain _producer pdst slot cidx gaps =
-          let consumer = arr.(cidx) in
-          let extended =
-            match producer_dst consumer.body with
-            | Some c when eligible c && producer_stackable ctx consumer ->
-                let probe = Buffer.create 256 in
-                if not (emit_consumer_slot ctx probe seg_idx false
-                          consumer pdst slot true)
-                then None
-                else begin
-                  let k = skip_from (cidx + 1) c in
-                  if k >= n then None
-                  else begin
-                    let slot2 buf w =
-                      ignore (emit_consumer_slot ctx buf seg_idx false
-                                consumer pdst slot true);
-                      emit_convert buf
-                        (wty_of_prim (prim_of_reg ctx c)) w
-                    in
-                    chain consumer c slot2 k ((cidx + 1, k) :: gaps)
-                  end
-                end
-            | _ -> None
-          in
-          match extended with
-          | Some _ -> extended
-          | None ->
-              let scratch = Buffer.create 256 in
-              if emit_consumer_slot ctx scratch seg_idx (cidx = n - 1)
-                   consumer pdst slot false
-              then Some (cidx, scratch, gaps)
-              else None
-        in
         let forwarded =
           match dst_opt, next with
           | Some dst, Some _consumer
-            when eligible dst && producer_stackable ctx inst ->
-              let slot buf w =
-                emit_producer_stack ctx buf inst;
-                emit_convert buf (wty_of_prim (prim_of_reg ctx dst)) w
-              in
-              (match chain inst dst slot !j [] with
+            when eseg_eligible st dst
+                 && producer_stackable st.eseg_ctx inst ->
+              (match eseg_chain st dst (eseg_fwd_slot st inst dst) j [] with
                | Some (end_idx, scratch, gaps) ->
-                   emit_intervening ();
-                   List.iter
-                     (fun (lo, hi) ->
-                        for k = lo to hi - 1 do
-                          emit_inst ctx b seg_idx false arr.(k)
-                        done)
-                     (List.rev gaps);
-                   Buffer.add_buffer b scratch;
-                   i := end_idx + 1;
+                   eseg_emit_range st (i + 1) j;
+                   eseg_gaps st (List.rev gaps);
+                   Buffer.add_buffer st.eseg_b scratch;
+                   eseg_walk st (end_idx + 1);
                    true
                | None -> false)
           | _ -> false
         in
         if forwarded then ()
         else begin
-          emit_inst ctx b seg_idx (!i = n - 1) inst;
-          incr i
+          emit_inst st.eseg_ctx st.eseg_b st.eseg_seg (i = st.eseg_n - 1) inst;
+          eseg_walk st (i + 1)
         end
       end
     end
-  done
+  end
+
+let emit_segment ctx b seg_idx uses seg =
+  let arr = Array.of_list seg in
+  eseg_walk
+    { eseg_ctx = ctx; eseg_b = b; eseg_seg = seg_idx; eseg_uses = uses;
+      eseg_arr = arr; eseg_n = Array.length arr }
+    0
 
 (* unit 22 structured region emission over segment range
    [lo,hi), entered at lo, exiting by fallthrough to hi.
