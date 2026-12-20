@@ -3069,3 +3069,24 @@ si_build -2.1%/963_build -1.3%
 1942/1942，test_wasm 76/76，
 缺口 0。契约项仍等裁决。详见
 RESULT-WASM-UNIT168.md。
+
+## unit169 自选热点
+
+定价：963 collect_macros 11.9、
+collect_file 11.8、check_forbidden
+6.6；si classify 22.7（assign_call
+10.6 profile 膨胀、process 11.1
+referee）；si_build whole 9.7、
+analyses 8.7。落地：宏
+subst_params_sorted plain-run +
+span 匹配、hygiene_rename 第二趟
+顶层 plain-run（漂移披露）；
+cm_assemble/collect_regs 顶层
+状态化（累计 963_check -3.7%/
+si_check -4.2%/963_build -3.4%
+方向一致，si_build 漂移披露）。
+探针 264 例逐字同。examples186
+705,535B 哈希不变。普查
+1942/1942，test_wasm 76/76，
+缺口 0。契约项仍等裁决。详见
+RESULT-WASM-UNIT169.md。
