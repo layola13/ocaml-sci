@@ -2527,11 +2527,16 @@ let parse_header ctx ln ~entry =
 
 (* ---------------- line classification ---------------- *)
 
+(* unit 159: span form (was Util.trim + String.sub copies per
+   ordinary line); trim ws set is is_ws_c's exactly, and the
+   ident test is is_ident over [a, b-1) *)
 let is_label_line t =
-  let t = Util.trim t in
   let n = String.length t in
-  n >= 2 && t.[n - 1] = ':' &&
-  Util.is_ident (String.sub t 0 (n - 1))
+  let a = tt_lo t n 0 in
+  let b = tt_hi t a n in
+  b - a >= 2 && t.[b - 1] = ':'
+  && Util.is_ident_start t.[a]
+  && ca_ident_rest t (b - 1) (a + 1)
 
 let parse_store_like ctx rhs ~kind ~file ~lineno =
   (* rhs after "store": BASE+OFF, VALUE [as TY] ; atomic_store handled by caller *)

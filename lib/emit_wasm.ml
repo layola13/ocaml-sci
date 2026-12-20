@@ -186,6 +186,9 @@ type layout = {
   externs_all : func_sig list; (* pre-trim, for the audit line *)
   reachable : (string, bool) Hashtbl.t;
   inline_set : (string, bool) Hashtbl.t; (* unit 88d leaf inline *)
+  inline_first : bool array; (* unit 159: first chars of inline
+     candidate names; a clear bit proves non-membership, so
+     expand's per-call-site scan skips the string hash *)
   (* unit 91b: guarded devirtualization candidates per wasm type:
      address-taken (vtable slot) defined functions, slot order *)
   devirt : (wty list * wty list, (string * int) list) Hashtbl.t;
@@ -571,6 +574,12 @@ let build_layout (m : module_) : layout =
      unreachable from the DCE roots before assigning function
      indices (see compute_reachable) *)
   let inline_set = inline_candidates m defined_all in
+  let inline_first = Array.make 256 false in
+  Hashtbl.iter
+    (fun nm _ ->
+       if String.length nm > 0 then
+         inline_first.(Char.code nm.[0]) <- true)
+    inline_set;
   let (reachable, uses_rdtsc, uses_indirect) =
     compute_reachable m sig_of defined_all inline_set in
   let externs =
@@ -845,7 +854,8 @@ let build_layout (m : module_) : layout =
   end;
   { func_index; sig_of; const_addr; text_addr; texts = List.rev !texts;
     heap_base; memory_pages; has_table; defined; defined_all;
-    externs; intrinsics; externs_all; reachable; inline_set; devirt }
+    externs; intrinsics; externs_all; reachable; inline_set; inline_first;
+    devirt }
 
 (* ---------- per-function emission ---------- *)
 
@@ -5851,6 +5861,11 @@ let peephole_body (n_params : int) (s : string) : string =
    continuation label appended after the body (fall-off-end falls
    into it).  Float args are excluded at the call site as well as
    in candidate selection, so every renamed local is i64. *)
+let inline_mem lay func =
+  String.length func > 0
+  && lay.inline_first.(Char.code func.[0])
+  && Hashtbl.mem lay.inline_set func
+
 let expand_inline_calls m lay (insts : instruction list) =
   if profile_on then profile_cnt.(8) <- profile_cnt.(8) + 1;
   let counter = ref 0 in
@@ -5858,7 +5873,7 @@ let expand_inline_calls m lay (insts : instruction list) =
   let expand inst =
     match inst.body with
     | Call { dst; func; args }
-      when Hashtbl.mem lay.inline_set func ->
+      when inline_mem lay func ->
         (match Hashtbl.find_opt lay.sig_of func with
          | Some cs
            when List.length args = List.length cs.params
@@ -5935,7 +5950,7 @@ let expand_inline_calls m lay (insts : instruction list) =
   if List.exists
        (fun inst ->
           match inst.body with
-          | Call { func; _ } -> Hashtbl.mem lay.inline_set func
+          | Call { func; _ } -> inline_mem lay func
           | _ -> false)
        insts
   then begin
