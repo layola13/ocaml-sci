@@ -460,7 +460,9 @@ let inline_candidates (m : module_) defined =
     inline_budget_env "SA_WASM_INLINE_MAX_INST2" 24 in
   let max_sites2 =
     inline_budget_env "SA_WASM_INLINE_MAX_SITES2" 1 in
-  let sites = Hashtbl.create 64 in
+  (* unit 154: presize by sig count (was 64, rehashing on
+     sa_std-scale modules) *)
+  let sites = Hashtbl.create (max 64 (List.length defined)) in
   Array.iter
     (fun inst ->
        match inst.body with
@@ -470,7 +472,7 @@ let inline_candidates (m : module_) defined =
                | Some n -> n | None -> 0) + 1)
        | _ -> ())
     m.insts;
-  let set = Hashtbl.create 32 in
+  let set = Hashtbl.create (max 32 (List.length defined)) in
   List.iter
     (fun s ->
        if s.fkind <> External && not s.return_fallible
@@ -510,11 +512,15 @@ let inline_candidates (m : module_) defined =
   set
 
 let compute_reachable (m : module_) sig_of defined inline_set =
-  let reach = Hashtbl.create 64 in
+  let reach = Hashtbl.create (max 64 (List.length defined)) in
   (* unit 118: rdtsc use among reachable defined functions,
      collected in the reachability scan (was a separate full
      insts sweep in build_layout) *)
   let uses_rdtsc = ref false in
+  (* unit 154: call_indirect use among reachable defined
+     functions, same fusion (build_layout's has_table check
+     was a third sweep over every reachable range) *)
+  let uses_indirect = ref false in
   let work = ref [] in
   let mark name =
     if Hashtbl.mem sig_of name && not (Hashtbl.mem reach name) then begin
@@ -546,16 +552,18 @@ let compute_reachable (m : module_) sig_of defined inline_set =
           | Call { func; _ } ->
               (* unit 88d: inlined at every direct call site *)
               if not (Hashtbl.mem inline_set func) then mark func
-          | Call_indirect { carried_sig = Some nm; _ } -> mark nm
+          | Call_indirect { carried_sig = Some nm; _ } ->
+              uses_indirect := true; mark nm
+          | Call_indirect _ -> uses_indirect := true
           | Rdtsc _ -> uses_rdtsc := true
           | _ -> ()
         done
     | _ -> ()
   done;
-  (reach, !uses_rdtsc)
+  (reach, !uses_rdtsc, !uses_indirect)
 
 let build_layout (m : module_) : layout =
-  let sig_of = Hashtbl.create 64 in
+  let sig_of = Hashtbl.create (max 64 (List.length m.sigs)) in
   List.iter (fun s -> if not (Hashtbl.mem sig_of s.fname) then Hashtbl.add sig_of s.fname s) m.sigs;
   let externs_all = List.filter (fun s -> s.fkind = External) m.sigs in
   let defined_all = List.filter (fun s -> s.fkind <> External) m.sigs in
@@ -563,7 +571,7 @@ let build_layout (m : module_) : layout =
      unreachable from the DCE roots before assigning function
      indices (see compute_reachable) *)
   let inline_set = inline_candidates m defined_all in
-  let (reachable, uses_rdtsc) =
+  let (reachable, uses_rdtsc, uses_indirect) =
     compute_reachable m sig_of defined_all inline_set in
   let externs =
     List.filter (fun s -> Hashtbl.mem reachable s.fname) externs_all
@@ -731,7 +739,11 @@ let build_layout (m : module_) : layout =
       (fun s -> not (List.mem_assoc s.fname active_aliases))
       intrinsics
   in
-  let func_index = Hashtbl.create 64 in
+  let func_index =
+    Hashtbl.create
+      (max 64
+         (List.length externs + List.length intrinsics
+          + List.length defined)) in
   List.iteri (fun i s -> Hashtbl.replace func_index s.fname i)
     (externs @ intrinsics @ defined);
   List.iter
@@ -750,23 +762,14 @@ let build_layout (m : module_) : layout =
       "sa_coop_run_main"; "sa_sync_once_do";
       "sa_http_server_serve_threaded" ]
   in
+  (* unit 154: uses_indirect collected in compute_reachable's
+     scan over the same reachable defined ranges *)
   let has_table =
-    List.exists (fun s -> List.mem s.fname callback_externs) externs
+    uses_indirect
+    || List.exists (fun s -> List.mem s.fname callback_externs) externs
     || List.exists (fun c -> c.ckind = VTable) m.consts
-    || List.exists
-         (fun s ->
-            Hashtbl.mem reachable s.fname
-            && (let (start, stop) = func_range m s in
-                let found = ref false in
-                for i = start to stop - 1 do
-                  match m.insts.(i).body with
-                  | Call_indirect _ -> found := true
-                  | _ -> ()
-                done;
-                !found))
-         defined
   in
-  let const_addr = Hashtbl.create 64 in
+  let const_addr = Hashtbl.create (max 64 (List.length m.consts)) in
   let cursor = ref 1024 in
   (* unit 37: pack data tight -- only vtable/struct consts keep
      8-byte alignment (i64 slots/fields); byte consts and text
