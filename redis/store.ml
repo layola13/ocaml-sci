@@ -5657,6 +5657,20 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
          Resp.Bulk (Some "lag"); lag])) gs))
  | "XINFO"::"HELP"::_, [_;_] -> Resp.Array (Some (List.map (fun s->Resp.Bulk (Some s)) ["XINFO <subcommand> [<arg> ...]. Subcommands are:";"CONSUMERS <key> <groupname>\n    Return the list of consumers for a consumer group.";"GROUPS <key>\n    Return the list of consumer groups for a stream.";"HELP\n    Return this help.";"STREAM <key> [FULL [COUNT <count>]]\n    Return information about a stream."]))
  | "XINFO"::"HELP"::_, _ -> Resp.Error "ERR unknown subcommand or wrong number of arguments for 'help'. Try XINFO HELP."
+ | "XINFO"::"CONSUMERS"::_, [_;_;k;g] ->
+   if exists k && not (Hashtbl.mem streams k) then Resp.Error wrong
+   else if not (Hashtbl.mem streams k) then Resp.Error "ERR no such key"
+   else if not (Hashtbl.mem groups (k,g)) then Resp.Error "NOGROUP No such consumer group"
+   else let cs = Hashtbl.create 4 in
+     Hashtbl.iter (fun (kk,gg,c) _ -> if kk=k && gg=g then Hashtbl.replace cs c ()) consumers;
+     (match Hashtbl.find_opt groups (k,g) with Some pel -> List.iter (fun id -> match pel_entry k g id with Some (c,_,_) -> Hashtbl.replace cs c () | None -> ()) !pel | None -> ());
+     Resp.Array (Some (List.map (fun c ->
+       let pending = match Hashtbl.find_opt groups (k,g) with Some pel -> List.length (List.filter (fun id -> match pel_entry k g id with Some (cc,_,_) -> cc=c | None -> false) !pel) | None -> 0 in
+       Resp.Array (Some [Resp.Bulk (Some "name"); Resp.Bulk (Some c);
+         Resp.Bulk (Some "pending"); Resp.Int (Int64.of_int pending);
+         Resp.Bulk (Some "idle"); Resp.Int 0L;
+         Resp.Bulk (Some "inactive"); Resp.Int 0L]))
+       (Hashtbl.fold (fun c () acc -> c::acc) cs [] |> List.sort compare)))
  | "XINFO"::_, _ -> Resp.Array (Some [])
  | "XGROUP"::"CREATE"::_, _::_::k::g::id::rest ->
    (* XGROUP CREATE key group id|$ [MKSTREAM] [ENTRIESREAD entries_read] *)
