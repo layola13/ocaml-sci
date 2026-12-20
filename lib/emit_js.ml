@@ -32129,6 +32129,13 @@ type ctx = {
      (every definition in the function produces a JS Number);
      [__num] around them is the identity and is elided. *)
   num_regs : (string, unit) Hashtbl.t;
+  (* Registers proven integer-valued by [infer_int_regs]
+     (Number integer or signed-held BigInt, never fractional/
+     NaN/f32-value), and the subset proven bounded small
+     integer Numbers (|v| <= 2^49); arithmetic boundary forms
+     inline against them in [op_js]. *)
+  int_regs : (string, unit) Hashtbl.t;
+  small_regs : (string, unit) Hashtbl.t;
   (* Swapped to the body buffer while generating, so the
      runtime prelude can be pruned against the finished body
      (see [prune_runtime]). *)
@@ -32260,11 +32267,114 @@ let op_js ctx dst op a b c target_ty =
   let trunc e =
     if bits >= 64 then e else Printf.sprintf "__trunc(%s,%d)" e bits
   in
+  (* Arithmetic boundary elision (startup parse/size).  Census
+     2026-12-20 (connect): [$a(x,0)] 6130, [$a(x,1)] 3087,
+     [$d(x,1)] 2207, [$f(x,1)] 3638, [$r(x,1)] 4889,
+     [$b(x,255)] 1193, [$b(x,1)] 1062, [__mul64(x,8)] 412.
+     Two proofs from [infer_int_regs]: integer-valued (either
+     representation) makes the identity boundaries exact --
+     [$a(x,0)] is [asIntN(64,__i64(x))], which is [x] itself
+     for an integer [x] up to the Number/BigInt representation
+     every consumer already normalizes ([__num]/[__i64]/store/
+     compare helpers); bounded small integer Number
+     (|v| <= 2^49) makes [+k]/[-k]/[*2^k]/[&mask] exact in
+     double arithmetic and identical to the BigInt helper
+     result.  Anything unproven keeps the helper: a fractional
+     or NaN operand truncates/throws in [__i64] where the
+     inline form would silently keep it, and an unbounded
+     Number would round where the helper stays exact.  A
+     float target keeps the helper too: the result may be
+     consumed as f64 bits, where representation is observable
+     ([__f64v] reads a Number as the value, a BigInt as bits).
+     Inline forms only ever land on an assignment right-hand
+     side (or inside the [__trunc] wrapper), where [+] and
+     [&] precedence is safe. *)
+  let float_target =
+    match target_ty with Some (F32 | F64) -> true | _ -> false
+  in
+  let lit_val = function Imm n | Imm_u n -> Some n | _ -> None in
+  let int_val = function
+    | Reg r -> Hashtbl.mem ctx.int_regs r || Hashtbl.mem ctx.const_addr r
+    | Const_ref _ | Text_lit _ | Imm _ | Imm_u _ | Float_lit _ -> true
+  in
+  let small_val = function
+    | Reg r ->
+        Hashtbl.mem ctx.small_regs r || Hashtbl.mem ctx.const_addr r
+    | Const_ref _ | Text_lit _ -> true
+    | Imm n | Imm_u n ->
+        n <= 562949953421312L && n >= -562949953421312L
+    | Float_lit _ -> false
+  in
+  let bv () = need_b op b_val in
+  let add_k e k =
+    if k >= 0L then Printf.sprintf "%s+%Ld" e k
+    else Printf.sprintf "%s-%Ld" e (Int64.neg k)
+  in
+  let small_lit_k k = k >= -1048576L && k <= 1048576L in
   let expr =
     match op with
-    | Op_add -> trunc (Printf.sprintf "$a(%s,%s)" a (b ()))
-    | Op_sub -> trunc (Printf.sprintf "$d(%s,%s)" a (b ()))
-    | Op_mul -> trunc (Printf.sprintf "__mul64(%s,%s)" a (b ()))
+    | Op_add ->
+        let e =
+          if float_target then None
+          else
+            match (lit_val a_val, lit_val (bv ())) with
+            | _, Some 0L when int_val a_val -> Some a
+            | Some 0L, _ when int_val (bv ()) -> Some (b ())
+            | _, Some k when small_val a_val && small_lit_k k ->
+                Some (add_k a k)
+            | Some k, _ when small_val (bv ()) && small_lit_k k ->
+                Some (add_k (b ()) k)
+            | _ when small_val a_val && small_val (bv ()) ->
+                Some (a ^ "+" ^ b ())
+            | _ -> None
+        in
+        trunc
+          (match e with
+           | Some e -> e
+           | None -> Printf.sprintf "$a(%s,%s)" a (b ()))
+    | Op_sub ->
+        let e =
+          if float_target then None
+          else
+            match (lit_val a_val, lit_val (bv ())) with
+            | _, Some 0L when int_val a_val -> Some a
+            | _, Some k when small_val a_val && small_lit_k k ->
+                Some (add_k a (Int64.neg k))
+            | Some k, _ when small_val (bv ()) && small_lit_k k ->
+                Some (Printf.sprintf "%Ld-%s" k (b ()))
+            | _ when small_val a_val && small_val (bv ()) ->
+                Some (a ^ "-" ^ b ())
+            | _ -> None
+        in
+        trunc
+          (match e with
+           | Some e -> e
+           | None -> Printf.sprintf "$d(%s,%s)" a (b ()))
+    | Op_mul ->
+        let e =
+          if float_target then None
+          else
+            match (lit_val a_val, lit_val (bv ())) with
+            | _, Some 1L when int_val a_val -> Some a
+            | Some 1L, _ when int_val (bv ()) -> Some (b ())
+            | _, Some 0L when int_val a_val -> Some "0"
+            | Some 0L, _ when int_val (bv ()) -> Some "0"
+            | _, Some k
+              when small_val a_val
+                   && (k = 2L || k = 4L || k = 8L || k = 16L) ->
+                Some (Printf.sprintf "%s*%Ld" a k)
+            | Some k, _
+              when small_val (bv ())
+                   && (k = 2L || k = 4L || k = 8L || k = 16L) ->
+                Some (Printf.sprintf "%s*%Ld" (b ()) k)
+            | _, Some (-1L) when small_val a_val -> Some ("-" ^ a)
+            | Some (-1L), _ when small_val (bv ()) -> Some ("-" ^ b ())
+            | _ -> None
+        in
+        trunc
+          (match e with
+           | Some e -> e
+           | None -> Printf.sprintf "__mul64(%s,%s)" a (b ()))
     | Op_sdiv -> trunc (Printf.sprintf "__sdiv64(%s,%s)" a (b ()))
     | Op_div ->
         if unsigned_lhs then trunc (Printf.sprintf "__udiv(%s,%s)" a (b ()))
@@ -32275,13 +32385,73 @@ let op_js ctx dst op a b c target_ty =
         if unsigned_lhs then trunc (Printf.sprintf "__urem(%s,%s)" a (b ()))
         else trunc (Printf.sprintf "__srem64(%s,%s)" a (b ()))
     | Op_urem -> trunc (Printf.sprintf "__urem(%s,%s)" a (b ()))
-    | Op_neg -> trunc (Printf.sprintf "__neg64(%s)" a)
-    | Op_and -> trunc (Printf.sprintf "$b(%s,%s)" a (b ()))
-    | Op_or -> trunc (Printf.sprintf "__bor(%s,%s)" a (b ()))
-    | Op_xor -> trunc (Printf.sprintf "__bxor(%s,%s)" a (b ()))
+    | Op_neg ->
+        trunc
+          (if (not float_target) && small_val a_val then "-" ^ a
+           else Printf.sprintf "__neg64(%s)" a)
+    | Op_and ->
+        let e =
+          if float_target then None
+          else
+            match (lit_val a_val, lit_val (bv ())) with
+            | _, Some (-1L) when int_val a_val -> Some a
+            | Some (-1L), _ when int_val (bv ()) -> Some (b ())
+            | _, Some 0L when int_val a_val -> Some "0"
+            | Some 0L, _ when int_val (bv ()) -> Some "0"
+            | _, Some m
+              when small_val a_val && m >= 0L && m < 2147483648L ->
+                Some (Printf.sprintf "%s&%Ld" a m)
+            | Some m, _
+              when small_val (bv ()) && m >= 0L && m < 2147483648L ->
+                Some (Printf.sprintf "%s&%Ld" (b ()) m)
+            | _ -> None
+        in
+        trunc
+          (match e with
+           | Some e -> e
+           | None -> Printf.sprintf "$b(%s,%s)" a (b ()))
+    | Op_or ->
+        let e =
+          if float_target then None
+          else
+            match (lit_val a_val, lit_val (bv ())) with
+            | _, Some 0L when int_val a_val -> Some a
+            | Some 0L, _ when int_val (bv ()) -> Some (b ())
+            | _ -> None
+        in
+        trunc
+          (match e with
+           | Some e -> e
+           | None -> Printf.sprintf "__bor(%s,%s)" a (b ()))
+    | Op_xor ->
+        let e =
+          if float_target then None
+          else
+            match (lit_val a_val, lit_val (bv ())) with
+            | _, Some 0L when int_val a_val -> Some a
+            | Some 0L, _ when int_val (bv ()) -> Some (b ())
+            | _ -> None
+        in
+        trunc
+          (match e with
+           | Some e -> e
+           | None -> Printf.sprintf "__bxor(%s,%s)" a (b ()))
     | Op_not -> trunc (Printf.sprintf "__bnot(%s)" a)
     | Op_shl ->
-        trunc (Printf.sprintf "$f(%s,%s)" a (b ()))
+        let e =
+          if float_target then None
+          else
+            match lit_val (bv ()) with
+            | Some 0L when int_val a_val -> Some a
+            | Some 1L when small_val a_val -> Some (a ^ "*2")
+            | Some 2L when small_val a_val -> Some (a ^ "*4")
+            | Some 3L when small_val a_val -> Some (a ^ "*8")
+            | _ -> None
+        in
+        trunc
+          (match e with
+           | Some e -> e
+           | None -> Printf.sprintf "$f(%s,%s)" a (b ()))
     | Op_lshr ->
         (* mask to the source width first (347: i32 -1 lshr 0 is
            4294967295, not 2^64-1) *)
@@ -32289,20 +32459,38 @@ let op_js ctx dst op a b c target_ty =
           Printf.sprintf
             "Math.floor(__trunc(%s,%d)/2**(%s&63))"
             a lhs_bits (b_num ())
+        else if
+          (not float_target) && lit_val (bv ()) = Some 0L
+          && int_val a_val
+        then a
         else
           Printf.sprintf "__lshr64(%s,%s)" a (b ())
     | Op_ashr ->
-        trunc (Printf.sprintf "$r(%s,%s)" a (b ()))
+        trunc
+          (if
+             (not float_target) && lit_val (bv ()) = Some 0L
+             && int_val a_val
+           then a
+           else Printf.sprintf "$r(%s,%s)" a (b ()))
     | Op_shr ->
         if unsigned_lhs then
           if lhs_bits < 64 then
             Printf.sprintf
               "Math.floor(__trunc(%s,%d)/2**(%s&63))"
               a lhs_bits (b_num ())
+          else if
+            (not float_target) && lit_val (bv ()) = Some 0L
+            && int_val a_val
+          then a
           else
             Printf.sprintf "__lshr64(%s,%s)" a (b ())
         else
-          trunc (Printf.sprintf "$r(%s,%s)" a (b ()))
+          trunc
+            (if
+               (not float_target) && lit_val (bv ()) = Some 0L
+               && int_val a_val
+             then a
+             else Printf.sprintf "$r(%s,%s)" a (b ()))
     | Op_eq -> cmp_js "==" "===" "$e"
     | Op_ne -> cmp_js "!=" "!==" "__ne"
     | Op_slt -> cmp_js "<" "<" "__slt"
@@ -37498,6 +37686,371 @@ let infer_num_regs ctx sig_ insts =
   done;
   Hashtbl.iter (fun r () -> Hashtbl.replace ctx.num_regs r ()) cand
 
+(* Integer proofs for arithmetic boundary elision in [op_js].
+   Two candidate sets, each refined to a fixpoint like
+   [infer_num_regs] (not a parameter, every definition must
+   qualify; copies require the source proven):
+
+   - [int_regs]: integer-valued in either representation
+     (Number integer or signed-held BigInt).  Arithmetic/
+     bitwise/shift helpers always produce that (they throw on
+     a NaN operand rather than yield a fraction), as do
+     integer loads, trunc/sext/zext, compares, f64-bit-pattern
+     producers, and integer/ptr call returns.  Integer-valued
+     is a type-level property, so declared types are trusted
+     here (integer/ptr parameters are seeded proven, internal
+     callees return integer-represented values for an integer
+     declared return) -- the same trust [reg_tys] lowering
+     already places in declared widths, and weaker than the
+     representation trust [infer_num_regs] refuses.  Call-
+     indirect results are never proven (no trusted signature),
+     nor are fallible-pair payloads ([Try_op], fallible-call
+     destinations hold the pair array itself) or f32-value
+     producers ([Math.fround] results can be fractional).
+   - [small_regs]: bounded small integer Number, |v| <= 2^49,
+     from true-bound producers only (alloc addresses, narrow
+     loads/atomics, compares, sub-64 trunc/sext/zext and
+     trunc-wrapped arithmetic, narrow extern returns, copies,
+     and the identity/mask inline forms whose result stays
+     bounded).  A 64-bit add/sub/mul/shift result is never
+     proven: loop-carried accumulation (counter, doubling)
+     grows past any bound, where the inline double form would
+     round or overflow to Infinity against the exact BigInt
+     helper.
+
+   A load result is only proven when its base cannot hold a
+   fallible [status, payload] pair array (the load emission
+   reads the payload slot then, whose value this proof does
+   not track): pair-possible registers are fallible-call and
+   call-indirect destinations and copies of those; the
+   bounded proof additionally distrusts parameters as bases. *)
+let infer_int_regs ctx sig_ insts =
+  Hashtbl.clear ctx.int_regs;
+  Hashtbl.clear ctx.small_regs;
+  let narrow_int = function
+    | I1 | I8 | I16 | I32 | U8 | U16 | U32 -> true
+    | Void | I64 | U64 | F32 | F64 | Ptr | V128 | Blob_handle -> false
+  in
+  let int_or_ptr = function
+    | I1 | I8 | I16 | I32 | I64 | U8 | U16 | U32 | U64 | Ptr -> true
+    | Void | F32 | F64 | V128 | Blob_handle -> false
+  in
+  let params = Hashtbl.create 16 in
+  List.iter (fun p -> Hashtbl.replace params p.pname ()) sig_.params;
+  (* [pair_a] for the integer-valued proof trusts declared
+     parameter types (a ptr parameter is not a pair); [pair]
+     for the bounded proof also distrusts parameters, since a
+     pair payload's magnitude/representation is untracked. *)
+  let build_pair seed_params =
+    let pair = Hashtbl.create 16 in
+    if seed_params then
+      Hashtbl.iter (fun r () -> Hashtbl.replace pair r ()) params;
+    let changed = ref true in
+    while !changed do
+      changed := false;
+      let mark r =
+        if not (Hashtbl.mem pair r) then begin
+          Hashtbl.replace pair r ();
+          changed := true
+        end
+      in
+      Array.iter
+        (fun inst ->
+          match inst.body with
+          | Call { dst = Some dst; func; _ } -> (
+              match find_sig ctx.m func with
+              | Some s when s.return_fallible -> mark dst
+              | _ -> ())
+          | Call_indirect { dst = Some dst; _ } -> mark dst
+          | Assign { dst; src = Reg r } when Hashtbl.mem pair r ->
+              mark dst
+          | Borrow { dst; src; _ } when Hashtbl.mem pair src ->
+              mark dst
+          | Raw_cast { dst; src } | Assume_safe { dst; src }
+          | Assume_borrow { dst; src; _ }
+            when Hashtbl.mem pair src ->
+              mark dst
+          | Op { dst; op = Op_ctsel; b; c; _ } ->
+              let from = function
+                | Some (Reg r) -> Hashtbl.mem pair r
+                | _ -> false
+              in
+              if from b || from c then mark dst
+          | _ -> ())
+        insts
+    done;
+    pair
+  in
+  let pair_a = build_pair false in
+  let pair = build_pair true in
+  let refine seed defs =
+    let cand = Hashtbl.create 64 in
+    Hashtbl.iter
+      (fun r _ ->
+        if not (Hashtbl.mem params r) then Hashtbl.replace cand r ())
+      defs;
+    List.iter (fun r -> Hashtbl.replace cand r ()) seed;
+    let changed = ref true in
+    while !changed do
+      changed := false;
+      let drop = ref [] in
+      Hashtbl.iter
+        (fun r () ->
+          match Hashtbl.find_opt defs r with
+          | Some l when not (List.for_all (fun f -> f cand) l) ->
+              drop := r :: !drop
+          | _ -> ())
+        cand;
+      List.iter
+        (fun r ->
+          Hashtbl.remove cand r;
+          changed := true)
+        !drop
+    done;
+    cand
+  in
+  let collect add_one =
+    let defs = Hashtbl.create 64 in
+    let add dst f =
+      let l =
+        match Hashtbl.find_opt defs dst with Some l -> l | None -> []
+      in
+      Hashtbl.replace defs dst (f :: l)
+    in
+    Array.iter (fun inst -> add_one add inst.body) insts;
+    defs
+  in
+  let always _ = true in
+  let never _ = false in
+  let src_reg r cand =
+    Hashtbl.mem ctx.const_addr r || Hashtbl.mem cand r
+  in
+  let lhs_bits_of a =
+    match a with
+    | Reg r -> (
+        match Hashtbl.find_opt ctx.reg_tys r with
+        | Some t -> prim_type_bits t
+        | None -> 64)
+    | Const_ref _ | Text_lit _ -> prim_type_bits Ptr
+    | Float_lit _ -> 64
+    | Imm _ | Imm_u _ -> 64
+  in
+  (* Pass A: integer-valued. *)
+  let src_val_int v cand =
+    match v with
+    | Reg r -> src_reg r cand
+    | Const_ref _ | Text_lit _ | Imm _ | Imm_u _ | Float_lit _ -> true
+  in
+  let int_defs =
+    collect (fun add body ->
+        match body with
+        | Alloc { dst; _ } -> add dst always
+        | Load { dst; base; ty; _ } ->
+            add dst
+              (if int_or_ptr ty && not (Hashtbl.mem pair_a base) then
+                 always
+               else never)
+        | Borrow { dst; src; _ } -> add dst (src_reg src)
+        | Assign { dst; src } -> add dst (src_val_int src)
+        | Ptr_add { dst; base; off } ->
+            add dst (fun cand ->
+                src_reg base cand && src_val_int off cand)
+        | Raw_cast { dst; src } | Assume_safe { dst; src }
+        | Assume_borrow { dst; src; _ } ->
+            add dst (src_reg src)
+        | Atomic_load { dst; ty; _ } ->
+            add dst (if int_or_ptr ty then always else never)
+        | Cmpxchg { dst; ok; ty; _ } ->
+            let t = match ty with Some t -> t | None -> U64 in
+            add dst (if int_or_ptr t then always else never);
+            Option.iter (fun o -> add o always) ok
+        | Atomic_rmw { dst; ty; _ } ->
+            let t = match ty with Some t -> t | None -> U64 in
+            add dst (if int_or_ptr t then always else never)
+        | Rdtsc dst -> add dst always
+        | Op { dst; op; a; b; c; target_ty } ->
+            let proven =
+              if op_is_compare op then always
+              else
+                match op with
+                | Op_add | Op_sub | Op_mul | Op_sdiv | Op_div
+                | Op_udiv | Op_srem | Op_rem | Op_urem | Op_neg
+                | Op_and | Op_or | Op_xor | Op_not | Op_shl
+                | Op_lshr | Op_ashr | Op_shr | Op_trunc | Op_sext
+                | Op_zext | Op_fptosi | Op_fpext | Op_fadd | Op_fsub
+                | Op_fmul | Op_fdiv | Op_fneg ->
+                    always
+                | Op_sitofp | Op_uitofp ->
+                    if target_ty = Some F32 then never else always
+                | Op_bitcast -> (
+                    match target_ty with
+                    | Some F32 -> never
+                    | Some t when int_or_ptr t || t = F64 -> always
+                    | _ -> never)
+                | Op_ctsel ->
+                    fun cand ->
+                      (match b with
+                       | Some v -> src_val_int v cand
+                       | None -> false)
+                      && (match c with
+                          | Some v -> src_val_int v cand
+                          | None -> false)
+                | _ -> never
+            in
+            ignore a;
+            add dst proven
+        | Call { dst = Some dst; func; _ } -> (
+            match find_sig ctx.m func with
+            | Some s when not s.return_fallible ->
+                add dst (if int_or_ptr s.return_ty then always else never)
+            | _ -> add dst never)
+        | Call_indirect { dst = Some dst; _ } -> add dst never
+        | Try_op { dst; _ } -> add dst never
+        | _ -> ())
+  in
+  let int_seed =
+    List.filter_map
+      (fun p -> if int_or_ptr p.pty then Some p.pname else None)
+      sig_.params
+  in
+  let int_cand = refine int_seed int_defs in
+  Hashtbl.iter (fun r () -> Hashtbl.replace ctx.int_regs r ()) int_cand;
+  (* Pass B: bounded small integer Number. *)
+  let src_val_small v cand =
+    match v with
+    | Reg r -> src_reg r cand
+    | Const_ref _ | Text_lit _ -> true
+    | Imm n | Imm_u n ->
+        n <= 562949953421312L && n >= -562949953421312L
+    | Float_lit _ -> false
+  in
+  let int_proven_val = function
+    | Reg r ->
+        Hashtbl.mem ctx.int_regs r || Hashtbl.mem ctx.const_addr r
+    | Const_ref _ | Text_lit _ | Imm _ | Imm_u _ | Float_lit _ -> true
+  in
+  let lit_of = function Imm n | Imm_u n -> Some n | _ -> None in
+  let small_defs =
+    collect (fun add body ->
+        match body with
+        | Alloc { dst; _ } -> add dst always
+        | Load { dst; base; ty; _ } ->
+            add dst
+              (if narrow_int ty && not (Hashtbl.mem pair base) then
+                 always
+               else never)
+        | Borrow { dst; src; _ } -> add dst (src_reg src)
+        | Assign { dst; src } -> add dst (src_val_small src)
+        | Raw_cast { dst; src } | Assume_safe { dst; src }
+        | Assume_borrow { dst; src; _ } ->
+            add dst (src_reg src)
+        | Atomic_load { dst; ty; _ } ->
+            add dst (if narrow_int ty then always else never)
+        | Cmpxchg { dst; ok; ty; _ } ->
+            let t = match ty with Some t -> t | None -> U64 in
+            add dst (if narrow_int t then always else never);
+            Option.iter (fun o -> add o always) ok
+        | Atomic_rmw { dst; ty; _ } ->
+            let t = match ty with Some t -> t | None -> U64 in
+            add dst (if narrow_int t then always else never)
+        | Op { dst; op; a; b; c; target_ty } ->
+            let bits =
+              match target_ty with
+              | Some t -> prim_type_bits t
+              | None -> 64
+            in
+            let bv = match b with Some v -> v | None -> a in
+            let proven =
+              if op_is_compare op then always
+              else
+                match op with
+                | Op_trunc | Op_sext ->
+                    if bits < 64 then always else never
+                | Op_zext ->
+                    if lhs_bits_of a < 64 then always else never
+                | Op_lshr ->
+                    if lhs_bits_of a < 64 then always else never
+                | Op_shr ->
+                    let unsigned =
+                      match a with
+                      | Reg r -> (
+                          match Hashtbl.find_opt ctx.reg_tys r with
+                          | Some (U8 | U16 | U32 | U64) -> true
+                          | _ -> false)
+                      | _ -> false
+                    in
+                    if (unsigned && lhs_bits_of a < 64) || bits < 64
+                    then always
+                    else never
+                | Op_add | Op_sub | Op_or | Op_xor ->
+                    (* identity inline form copies the proven side;
+                       trunc-wrapped form is bounded by width *)
+                    if bits < 64 then always
+                    else if lit_of bv = Some 0L then src_val_small a
+                    else if op = Op_add && lit_of a = Some 0L then
+                      src_val_small bv
+                    else never
+                | Op_mul ->
+                    if bits < 64 then always
+                    else if lit_of bv = Some 1L then src_val_small a
+                    else if lit_of a = Some 1L then src_val_small bv
+                    else if
+                      (lit_of bv = Some 0L && int_proven_val a)
+                      || (lit_of a = Some 0L && int_proven_val bv)
+                    then always
+                    else never
+                | Op_and ->
+                    if bits < 64 then always
+                    else
+                      (match (lit_of a, lit_of bv) with
+                       | _, Some m when m >= 0L && m < 2147483648L ->
+                           src_val_small a
+                       | Some m, _ when m >= 0L && m < 2147483648L ->
+                           src_val_small bv
+                       | _, Some 0L when int_proven_val a -> always
+                       | Some 0L, _ when int_proven_val bv -> always
+                       | _, Some (-1L) -> src_val_small a
+                       | Some (-1L), _ -> src_val_small bv
+                       | _ -> never)
+                | Op_shl | Op_ashr ->
+                    if bits < 64 then always
+                    else if lit_of bv = Some 0L then src_val_small a
+                    else never
+                | Op_sdiv | Op_div | Op_udiv | Op_srem | Op_rem
+                | Op_urem | Op_neg | Op_not ->
+                    if bits < 64 then always else never
+                | Op_bitcast -> (
+                    match target_ty with
+                    | Some t when narrow_int t -> always
+                    | _ -> never)
+                | Op_ctsel ->
+                    fun cand ->
+                      (match b with
+                       | Some v -> src_val_small v cand
+                       | None -> false)
+                      && (match c with
+                          | Some v -> src_val_small v cand
+                          | None -> false)
+                | _ -> never
+            in
+            add dst proven
+        | Call { dst = Some dst; func; _ } -> (
+            match find_sig ctx.m func with
+            | Some s when not (has_body s) && not s.return_fallible ->
+                add dst
+                  (if narrow_int s.return_ty || s.return_ty = Ptr then
+                     always
+                   else never)
+            | _ -> add dst never)
+        | Call_indirect { dst = Some dst; _ } -> add dst never
+        | Try_op { dst; _ } -> add dst never
+        | _ -> ())
+  in
+  let small_cand = refine [] small_defs in
+  Hashtbl.iter
+    (fun r () -> Hashtbl.replace ctx.small_regs r ())
+    small_cand
+
 (* Definite-assignment proof for dropping the [=0] register
    initializers: a register keeps [=0] unless every emitted
    read is preceded by a write on all paths from the entry
@@ -37684,6 +38237,7 @@ let emit_function ctx sig_ =
   let insts = Array.sub ctx.m.insts lo (hi - lo) in
   infer_reg_tys ctx sig_ insts;
   infer_num_regs ctx sig_ insts;
+  infer_int_regs ctx sig_ insts;
   (* Split into label blocks; block 0 is the entry fallthrough. *)
   let blocks = ref [ [] ] in
   let label_block = Hashtbl.create 16 in
@@ -37924,6 +38478,8 @@ let emit_js ?(test_mode = false) m ~format =
       fn_names = Hashtbl.create 1024;
       reg_names = Hashtbl.create 64;
       num_regs = Hashtbl.create 64;
+      int_regs = Hashtbl.create 64;
+      small_regs = Hashtbl.create 64;
       out = Buffer.create 8192;
     }
   in
