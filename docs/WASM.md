@@ -3147,3 +3147,22 @@ examples186 705,535B 哈希不变。
 普查 1942/1942，test_wasm 76/76，
 缺口 0。契约项仍等裁决。详见
 RESULT-WASM-UNIT172.md。
+
+## unit173 自选热点
+
+定价：963 collect_file 11.1、
+collect_macros 10.7、check_forbidden
+6.8；si classify 24.0（assign_call
+11.7、process 9.9 referee）；
+si_build whole 10.6、analyses 7.7。
+落地：collect @行 import 检查融合
+（line_fnw 缓存原地 span 检，免
+is_import_line 重扫，漂移披露）；
+site_count/indirect_types 走查
+顶层化（sc_cand_walk/sc_seg_walk/
+sc_count_fresh/it_register_walk，
+累计漂移披露）。探针 332 例逐字同。
+examples186 705,535B 哈希不变。
+普查 1942/1942，test_wasm 76/76，
+缺口 0。契约项仍等裁决。详见
+RESULT-WASM-UNIT173.md。
