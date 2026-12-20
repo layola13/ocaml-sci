@@ -30291,7 +30291,7 @@ and call_builtin it name args =
     | 5 ->
         let v = le 8 in
         (f64_shortest_text (Int64.float_of_bits v), pos + 8)
-    | 10 ->
+    | 10 | 14 ->
         if pos >= String.length p then raise My_proto;
         let n = Char.code p.[pos] in
         let b = take (1 + n) in
