@@ -3283,3 +3283,23 @@ examples186 705,535B 哈希不变。
 普查 1942/1942，test_wasm 76/76，
 缺口 0。契约项仍等裁决。详见
 RESULT-WASM-UNIT179.md。
+
+## unit180 自选热点
+
+定价：963 collect_file 21.7、
+collect_macros 20.0；si assign_call
+10.5；si_build whole 21.6、analyses
+17.2、peephole 8.2、verify 28.9。
+落地：peephole_once mid/emit 闭包
+顶层化（pe_state/pe_flush/pe_verbatim/
+pe_emit_local/pe_const_fold/pe_runs，
+decode 不动 unit118 已证更慢，
+漂移披露）；referee 残余闭包顶层化
+（leak/early/unlock/indirect/join/
+const/regions/leaders/succ/chain/heap/
+propagate/verify_sigs，累计 si_build
+-0.5% 方向一致）。探针 479 例逐字同。
+examples186 705,535B 哈希不变。
+普查 1942/1942，test_wasm 76/76，
+缺口 0。契约项仍等裁决。详见
+RESULT-WASM-UNIT180.md。
