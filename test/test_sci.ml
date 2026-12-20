@@ -369622,6 +369622,8 @@ let sqlite_vacuum112_src = {|
 @const S135 = utf8:"[{\"schema_version\":0}]"
 @const S136 = utf8:"vacuum into 'sq112_emptydb.db'"
 @const S137 = utf8:"select name from sqlite_master"
+@const S138 = utf8:"ab"
+@const S139 = utf8:"X"
 @const OK_MSG = utf8:"ok\n"
 @const ERR_MSG = utf8:"err\n"
 @extern sa_node_plugin_sqlite_open(&path: ptr, path_len: u64, &out_db: ptr) -> i32
@@ -370451,14 +370453,18 @@ L_ENTRY:
     !c
     !r
     r = call @sa_node_plugin_sqlite_exec(db, &S99, 20)
-    c = call @chk(r, 1)
+    c = call @chk(r, 0)
     cnt = add cnt, c
     !c
     !r
+    r = call @sa_std_fs_remove(&S138, 2)
+    !r
     r = call @sa_node_plugin_sqlite_exec(db, &S100, 22)
-    c = call @chk(r, 1)
+    c = call @chk(r, 0)
     cnt = add cnt, c
     !c
+    !r
+    r = call @sa_std_fs_remove(&S139, 1)
     !r
     r = call @sa_node_plugin_sqlite_exec(db, &S101, 11)
     c = call @chk(r, 1)
@@ -381929,6 +381935,2452 @@ L_BAD:
     return 1
 |}
 
+let sqlite_vacuum127_src = {|
+@const S1 = utf8:"sq127_c1.db"
+@const S2 = utf8:"sq127_c1.db.lock"
+@const S3 = utf8:"sq127_c2.db"
+@const S4 = utf8:"sq127_c2.db.lock"
+@const S5 = utf8:"SQ127_UP.DB"
+@const S6 = utf8:"SQ127_UP.DB.lock"
+@const S7 = utf8:"127"
+@const S8 = utf8:"127.lock"
+@const S9 = utf8:"sq127_co.db"
+@const S10 = utf8:"sq127_co.db.lock"
+@const S11 = utf8:"sq127_case.db"
+@const S12 = utf8:"sq127_case.db.lock"
+@const S13 = utf8:"sq127_case2.db"
+@const S14 = utf8:"sq127_case2.db.lock"
+@const S15 = utf8:"sq127_sub2.db"
+@const S16 = utf8:"sq127_sub2.db.lock"
+@const S17 = utf8:"sq127_trim.db"
+@const S18 = utf8:"sq127_trim.db.lock"
+@const S19 = utf8:"sq127_re.db"
+@const S20 = utf8:"sq127_re.db.lock"
+@const S21 = utf8:"integer.db"
+@const S22 = utf8:"integer.db.lock"
+@const S23 = utf8:"sq127_coll.db"
+@const S24 = utf8:"sq127_coll.db.lock"
+@const S25 = utf8:"sq127_coll2.db"
+@const S26 = utf8:"sq127_coll2.db.lock"
+@const S27 = utf8:"sq127_bl.db"
+@const S28 = utf8:"sq127_bl.db.lock"
+@const S29 = utf8:"sq127_cb.db"
+@const S30 = utf8:"sq127_cb.db.lock"
+@const S31 = utf8:"sq127_sub.db"
+@const S32 = utf8:"sq127_sub.db.lock"
+@const S33 = utf8:"sq127_sc.db"
+@const S34 = utf8:"sq127_sc.db.lock"
+@const S35 = utf8:"sq127_paren.db"
+@const S36 = utf8:"sq127_paren.db.lock"
+@const S37 = utf8:"sq127_plus.db"
+@const S38 = utf8:"sq127_plus.db.lock"
+@const S39 = utf8:"sq127_untaken.db"
+@const S40 = utf8:"sq127_untaken.db.lock"
+@const S41 = utf8:"sq127_coal2.db"
+@const S42 = utf8:"sq127_coal2.db.lock"
+@const S43 = utf8:"sq127_qo.db"
+@const S44 = utf8:"sq127_qo.db.lock"
+@const S45 = utf8:"sq127_qo2.db"
+@const S46 = utf8:"sq127_qo2.db.lock"
+@const S47 = utf8:"sq127_qo3.db"
+@const S48 = utf8:"sq127_qo3.db.lock"
+@const S49 = utf8:"sq127_u1.db"
+@const S50 = utf8:"sq127_u1.db.lock"
+@const S51 = utf8:"sq127_u2.db"
+@const S52 = utf8:"sq127_u2.db.lock"
+@const S53 = utf8:"sq127_u3.db"
+@const S54 = utf8:"sq127_u3.db.lock"
+@const S55 = utf8:"sq127_u4.db"
+@const S56 = utf8:"sq127_u4.db.lock"
+@const S57 = utf8:"sq127_u7.db"
+@const S58 = utf8:"sq127_u7.db.lock"
+@const S59 = utf8:"sq127_u8.db"
+@const S60 = utf8:"sq127_u8.db.lock"
+@const S61 = utf8:"sq127_u9.db"
+@const S62 = utf8:"sq127_u9.db.lock"
+@const S63 = utf8:"sq127_u10.db"
+@const S64 = utf8:"sq127_u10.db.lock"
+@const S65 = utf8:"sq127_u11.db"
+@const S66 = utf8:"sq127_u11.db.lock"
+@const S67 = utf8:"sq127_u12.db"
+@const S68 = utf8:"sq127_u12.db.lock"
+@const S69 = utf8:"FILE:sq127_u13.db"
+@const S70 = utf8:"FILE:sq127_u13.db.lock"
+@const S71 = utf8:"sq127_um.db"
+@const S72 = utf8:"sq127_um.db.lock"
+@const S73 = utf8:"sq127_u14.db"
+@const S74 = utf8:"sq127_u14.db.lock"
+@const S75 = utf8:"sq127%zzu15.db"
+@const S76 = utf8:"sq127%zzu15.db.lock"
+@const S77 = utf8:"sq127_m1.db"
+@const S78 = utf8:"sq127_m1.db.lock"
+@const S79 = utf8:"sq127_m2.db"
+@const S80 = utf8:"sq127_m2.db.lock"
+@const S81 = utf8:"sq127_m3.db"
+@const S82 = utf8:"sq127_m3.db.lock"
+@const S83 = utf8:"sq127_m4.db"
+@const S84 = utf8:"sq127_m4.db.lock"
+@const S85 = utf8:"sq127_m5.db"
+@const S86 = utf8:"sq127_m5.db.lock"
+@const S87 = utf8:"sq127_m6.db"
+@const S88 = utf8:"sq127_m6.db.lock"
+@const S89 = utf8:"sq127_e1.db"
+@const S90 = utf8:"sq127_e1.db.lock"
+@const S91 = utf8:"sq127_g1.db"
+@const S92 = utf8:"sq127_g1.db.lock"
+@const S93 = utf8:"sq127_v1.db"
+@const S94 = utf8:"sq127_v1.db.lock"
+@const S95 = utf8:"sq127_g2.db"
+@const S96 = utf8:"sq127_g2.db.lock"
+@const S97 = utf8:"sq127_src.db"
+@const S98 = utf8:"sq127_src.db.lock"
+@const S99 = utf8:"sq127_src2.db"
+@const S100 = utf8:"sq127_src2.db.lock"
+@const S101 = utf8:"sq127_fromro.db"
+@const S102 = utf8:"sq127_fromro.db.lock"
+@const S103 = utf8:"sq127_prep.db"
+@const S104 = utf8:"sq127_prep.db.lock"
+@const S105 = utf8:"5.db"
+@const S106 = utf8:"5.db.lock"
+@const S107 = utf8:"sq127_pb.db"
+@const S108 = utf8:"sq127_pb.db.lock"
+@const S109 = utf8:"sq127_prep2.db"
+@const S110 = utf8:"sq127_prep2.db.lock"
+@const S111 = utf8:"sq127_aux.db"
+@const S112 = utf8:"sq127_aux.db.lock"
+@const S113 = utf8:"sq127_auxcopy.db"
+@const S114 = utf8:"sq127_auxcopy.db.lock"
+@const S115 = utf8:"sq127_auxcopy2.db"
+@const S116 = utf8:"sq127_auxcopy2.db.lock"
+@const S117 = utf8:"x"
+@const S118 = utf8:"x.lock"
+@const S119 = utf8:"sq127_long31.db"
+@const S120 = utf8:"sq127_long31.db.lock"
+@const S121 = utf8:":memory:"
+@const S122 = utf8:"create table t(x primary key,y)"
+@const S123 = utf8:"insert into t values(1,'a'),(2,'b')"
+@const S124 = utf8:"create table u(a)"
+@const S125 = utf8:"insert into u values('sq127_sub.db')"
+@const S126 = utf8:"create table e(a)"
+@const S127 = utf8:"pragma user_version=7"
+@const S128 = utf8:"pragma schema_version"
+@const S129 = utf8:"[{\"schema_version\":3}]"
+@const S130 = utf8:"vacuum into 'sq127_'||'c1.db'"
+@const S131 = utf8:"vacuum into 'sq127_c'||2||'.db'"
+@const S132 = utf8:"vacuum into upper('sq127_up.db')"
+@const S133 = utf8:"vacuum into cast(127 as text)"
+@const S134 = utf8:"vacuum into coalesce(null,'sq127_co.db')"
+@const S135 = utf8:"vacuum into case when 1 then 'sq127_case.db' else 'x' end"
+@const S136 = utf8:"vacuum into case when 'a'='a' then 'sq127_case2.db' end"
+@const S137 = utf8:"vacuum into substr('xsq127_sub2.db',2)"
+@const S138 = utf8:"vacuum into trim(' sq127_trim.db ')"
+@const S139 = utf8:"vacuum into replace('sq127_reXdb','X','.')"
+@const S140 = utf8:"vacuum into typeof(1)||'.db'"
+@const S141 = utf8:"vacuum into 'sq127_coll.db' collate nocase"
+@const S142 = utf8:"vacuum into 'sq127_coll2.db' collate nosuch"
+@const S143 = utf8:"vacuum into x'73713132375f626c'||'.db'"
+@const S144 = utf8:"vacuum into cast('sq127_cb' as blob)||'.db'"
+@const S145 = utf8:"vacuum into (select a from u)"
+@const S146 = utf8:"select x,y from t order by x"
+@const S147 = utf8:"[{\"x\":1,\"y\":\"a\"},{\"x\":2,\"y\":\"b\"}]"
+@const S148 = utf8:"[{\"schema_version\":4}]"
+@const S149 = utf8:"pragma user_version"
+@const S150 = utf8:"[{\"user_version\":7}]"
+@const S151 = utf8:"vacuum into (select 'sq127_sc.db' from u)"
+@const S152 = utf8:"vacuum into (('sq127_paren.db'))"
+@const S153 = utf8:"vacuum into +'sq127_plus.db'"
+@const S154 = utf8:"vacuum into 'sq127_'||'aaaaaaaaaaaaaaaaaaaaaa.db'"
+@const S155 = utf8:"sq127_aaaaaaaaaaaaaaaaaaaaaa.db"
+@const S156 = utf8:"sq127_aaaaaaaaaaaaaaaaaaaaaa.db.lock"
+@const S157 = utf8:"vacuum into case when 1 then 'sq127_untaken.db' else 'aaaaaaaaaaaaaaaaaaaa'||'bbbbbbbbbbbbbbbb' end"
+@const S158 = utf8:"vacuum into coalesce('sq127_coal2.db','aaaaaaaaaaaaaaaaaaaa'||'bbbbbbbbbbbbbbbb')"
+@const S159 = utf8:"vacuum into 'sq127_n.db'||null"
+@const S160 = utf8:"sq127_n.db"
+@const S161 = utf8:"vacuum into cast('sq127_b.db' as blob)"
+@const S162 = utf8:"sq127_b.db"
+@const S163 = utf8:"vacuum into x'73713132375f62322e6462'"
+@const S164 = utf8:"sq127_b2.db"
+@const S165 = utf8:"vacuum into 1+1"
+@const S166 = utf8:"vacuum into 'sq127_a.db'+0"
+@const S167 = utf8:"sq127_a.db"
+@const S168 = utf8:"vacuum into a"
+@const S169 = utf8:"vacuum into t.a"
+@const S170 = utf8:"vacuum into case when 1 then 'sq127_ok.db' else a end"
+@const S171 = utf8:"sq127_ok.db"
+@const S172 = utf8:"vacuum into nosuchfn('sq127_u.db')"
+@const S173 = utf8:"sq127_u.db"
+@const S174 = utf8:"vacuum into count(*)"
+@const S175 = utf8:"vacuum into exists(select a from u)"
+@const S176 = utf8:"vacuum into (select a from nosuch)"
+@const S177 = utf8:"vacuum into (select nosuch from u)"
+@const S178 = utf8:"vacuum into (select a from e)"
+@const S179 = utf8:"vacuum into 'sq127_aaaaaaaaaaaaaaaaaaaa'||'bbbbbbbbbbbb.db'"
+@const S180 = utf8:"sq127_aaaaaaaaaaaaaaaaaaaaaaa"
+@const S181 = utf8:"vacuum into replace('sq127_rrrrrrrrrr.db','r','rrrrrrrrrr')"
+@const S182 = utf8:"vacuum into 'sq127_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.db'||''"
+@const S183 = utf8:"vacuum into 'a'||'a'||'a'||'a'||'a'||'a'||'a'||'a'||'a'||'a'||'a'||'a'||'a'||'a'||'a'||'a'||'a'||'a'||'a'||'a'"
+@const S184 = utf8:"vacuum into (((((((((((((((((((('sq127_deep.db'||''))))))))))))))))))))"
+@const S185 = utf8:"sq127_deep.db"
+@const S186 = utf8:"vacuum into 'sq127_cmp.db'='x'"
+@const S187 = utf8:"sq127_cmp.db"
+@const S188 = utf8:"vacuum into \"sq127_dq.db\""
+@const S189 = utf8:"sq127_dq.db"
+@const S190 = utf8:"vacuum into upper('a','b')"
+@const S191 = utf8:"vacuum temp into a"
+@const S192 = utf8:"vacuum temp into nosuchfn('sq127_t.db')"
+@const S193 = utf8:"sq127_t.db"
+@const S194 = utf8:"vacuum temp into (select a from nosuch)"
+@const S195 = utf8:"vacuum temp into 'file://example.com/x.db'"
+@const S196 = utf8:"vacuum nosuch into a"
+@const S197 = utf8:"vacuum nosuch into 'sq127_ns.db'"
+@const S198 = utf8:"sq127_ns.db"
+@const S199 = utf8:"begin"
+@const S200 = utf8:"vacuum into 'sq127_tx.db'||''"
+@const S201 = utf8:"sq127_tx.db"
+@const S202 = utf8:"rollback"
+@const S203 = utf8:"pragma query_only=on"
+@const S204 = utf8:"vacuum into 'sq127_qo.db'||''"
+@const S205 = utf8:"vacuum into ''||''"
+@const S206 = utf8:"vacuum into 'file:sq127_qo2.db'"
+@const S207 = utf8:"vacuum into 'file::memory:'"
+@const S208 = utf8:"vacuum into 'file:sq127_qo3.db?mode=memory'"
+@const S209 = utf8:"vacuum into 'file://example.com/x.db'"
+@const S210 = utf8:"pragma query_only=off"
+@const S211 = utf8:"vacuum into 'file:sq127_u1.db'"
+@const S212 = utf8:"vacuum into 'file:./sq127_u2.db'"
+@const S213 = utf8:"vacuum into 'file:sq127%5fu3.db'"
+@const S214 = utf8:"vacuum into 'file:sq127_u%34.db'"
+@const S215 = utf8:"vacuum into 'file:sq127_u7.db?mode=rwc'"
+@const S216 = utf8:"vacuum into 'file:sq127_u8.db?cache=shared&nolock=1&unknown=1'"
+@const S217 = utf8:"vacuum into 'file:sq127_u9.db#frag'"
+@const S218 = utf8:"vacuum into 'file:sq127_u10.db#frag?mode=ro'"
+@const S219 = utf8:"vacuum into 'file:sq127_u11'||'.db'"
+@const S220 = utf8:"vacuum into 'FILE:sq127_u13.db'"
+@const S221 = utf8:"vacuum into 'file:'"
+@const S222 = utf8:"vacuum into 'file://'"
+@const S223 = utf8:"vacuum into 'file:sq127_um.db?mode=memory'"
+@const S224 = utf8:"vacuum into 'file:sq127_u14.db%00junk'"
+@const S225 = utf8:"vacuum into 'file:sq127%zzu15.db'"
+@const S226 = utf8:"vacuum into 'file://example.com/sq127_x.db'"
+@const S227 = utf8:"vacuum into 'file:sq127_m1.db?mode=xyz'"
+@const S228 = utf8:"vacuum into 'file:sq127_m2.db?mode=ro'"
+@const S229 = utf8:"vacuum into 'file:sq127_m3.db?mode=rw'"
+@const S230 = utf8:"vacuum into 'file:sq127_m4.db?mode=ro&mode=rwc'"
+@const S231 = utf8:"vacuum into 'file:sq127_m5.db?mode=rwc&mode=ro'"
+@const S232 = utf8:"vacuum into 'file:sq127_m6.db?immutable=1'"
+@const S233 = utf8:""
+@const S234 = utf8:"vacuum into 'file:sq127_e1.db?mode=ro'"
+@const S235 = utf8:"vacuum into 'file:sq127_e1.db?mode=rw'"
+@const S236 = utf8:"garbage!!"
+@const S237 = utf8:"vacuum into 'file:sq127_g1.db'"
+@const S238 = utf8:"vacuum into 'file:sq127_g1.db?mode=ro'"
+@const S239 = utf8:"vacuum into 'file:sq127_g1.db?immutable=1'"
+@const S240 = utf8:"vacuum into 'sq127_v1.db'"
+@const S241 = utf8:"vacuum into 'file:sq127_v1.db'"
+@const S242 = utf8:"vacuum into 'file:sq127_v1.db?mode=ro'"
+@const S243 = utf8:"vacuum into 'file:sq127_v1.db?immutable=1'"
+@const S244 = utf8:"vacuum into 'file:.'"
+@const S245 = utf8:"vacuum into 'file:.?mode=ro'"
+@const S246 = utf8:"vacuum into 'file:.?immutable=1'"
+@const S247 = utf8:"vacuum into 'file:sq127_no/x.db'"
+@const S248 = utf8:"vacuum into 'file:sq127_g2.db?mode=memory'"
+@const S249 = utf8:"vacuum into 'file::memory:?mode=ro'"
+@const S250 = utf8:"vacuum into 'file:?mode=ro'"
+@const S251 = utf8:"vacuum into 'file::memory:?immutable=1'"
+@const S252 = utf8:"create table t(x)"
+@const S253 = utf8:"insert into t values(1)"
+@const S254 = utf8:"vacuum into 'file:sq127_src.db'"
+@const S255 = utf8:"vacuum into 'sq127_src2.db'||''"
+@const S256 = utf8:"file:sq127_src.db?mode=ro"
+@const S257 = utf8:"vacuum into 'file:sq127_fromro.db'"
+@const S258 = utf8:"vacuum"
+@const S259 = utf8:"vacuum into ?||'.db'"
+@const S260 = utf8:"sq127_prep"
+@const S261 = utf8:"sq127_pb"
+@const S262 = utf8:"file:sq127_u12"
+@const S263 = utf8:"vacuum into 'sq127_prep2.db'||''"
+@const S264 = utf8:"vacuum into 'sq127_q.db'||''"
+@const S265 = utf8:"sq127_q.db"
+@const S266 = utf8:"explain vacuum into 'sq127_ex.db'||''"
+@const S267 = utf8:"sq127_ex.db"
+@const S268 = utf8:"explain vacuum into a"
+@const S269 = utf8:"explain vacuum temp into a"
+@const S270 = utf8:"attach 'sq127_aux.db' as aux"
+@const S271 = utf8:"create table aux.t(a)"
+@const S272 = utf8:"insert into aux.t values('x')"
+@const S273 = utf8:"vacuum aux into 'sq127_auxcopy.db'||''"
+@const S274 = utf8:"vacuum aux into 'file:sq127_auxcopy2.db'"
+@const S275 = utf8:"vacuum aux into (select a from t)"
+@const S276 = utf8:"detach aux"
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@extern sa_node_plugin_sqlite_open(&path: ptr, path_len: u64, &out_db: ptr) -> i32
+@extern sa_node_plugin_sqlite_close(db: u64) -> i32
+@extern sa_node_plugin_sqlite_exec(db: u64, &sql: ptr, sql_len: u64) -> i32
+@extern sa_node_plugin_sqlite_query_json(db: u64, &sql: ptr, sql_len: u64, &out_ptr: ptr, &out_len: ptr) -> i32
+@extern sa_node_plugin_sqlite_prepare(db: u64, &sql: ptr, sql_len: u64, &out_stmt: ptr) -> i32
+@extern sa_node_plugin_sqlite_bind_int(stmt: u64, index: u64, value: i64) -> i32
+@extern sa_node_plugin_sqlite_bind_text(stmt: u64, index: u64, value: ptr, value_len: u64) -> i32
+@extern sa_node_plugin_sqlite_bind_blob(stmt: u64, index: u64, value: ptr, value_len: u64) -> i32
+@extern sa_node_plugin_sqlite_bind_null(stmt: u64, index: u64) -> i32
+@extern sa_node_plugin_sqlite_step_json(stmt: u64, &out_ready: ptr, &out_ptr: ptr, &out_len: ptr) -> i32
+@extern sa_node_plugin_sqlite_reset(stmt: u64) -> i32
+@extern sa_node_plugin_sqlite_finalize(stmt: u64) -> i32
+@extern sa_std_fs_remove(&path: ptr, path_len: u64) -> i32
+@extern sa_std_fs_exists(&path: ptr, path_len: u64) -> i32
+@extern sa_std_fs_len(&path: ptr, path_len: u64, &out_len: ptr) -> i32
+@extern sa_std_fs_open_write(&path: ptr, path_len: u64, trunc: u64, &out: ptr) -> i32
+@extern sa_std_fs_file_write(fh: u64, &data: ptr, len: u64, &out_len: ptr) -> i32
+@extern sa_std_close(fh: u64) -> i32
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chks(&p: ptr, &e: ptr, len: i64) -> i64:
+L_ENTRY:
+    i = 0
+    jmp L_H
+L_H:
+    done = uge i, len
+    br done -> L_Y, L_B
+L_B:
+    q = add p, i
+    a = load q+0 as u8
+    !q
+    q = add e, i
+    b = load q+0 as u8
+    !q
+    same = eq a, b
+    !a
+    !b
+    br same -> L_NX, L_N
+L_NX:
+    !same
+    !done
+    i = add i, 1
+    jmp L_H
+L_Y:
+    !done
+    !i
+    return 1
+L_N:
+    !same
+    !done
+    !i
+    return 0
+@ffi_wrapper main() -> i32:
+L_ENTRY:
+    cnt = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    slot3 = alloc 64
+    r = call @sa_std_fs_remove(&S1, 11)
+    !r
+    r = call @sa_std_fs_remove(&S2, 16)
+    !r
+    r = call @sa_std_fs_remove(&S3, 11)
+    !r
+    r = call @sa_std_fs_remove(&S4, 16)
+    !r
+    r = call @sa_std_fs_remove(&S5, 11)
+    !r
+    r = call @sa_std_fs_remove(&S6, 16)
+    !r
+    r = call @sa_std_fs_remove(&S7, 3)
+    !r
+    r = call @sa_std_fs_remove(&S8, 8)
+    !r
+    r = call @sa_std_fs_remove(&S9, 11)
+    !r
+    r = call @sa_std_fs_remove(&S10, 16)
+    !r
+    r = call @sa_std_fs_remove(&S11, 13)
+    !r
+    r = call @sa_std_fs_remove(&S12, 18)
+    !r
+    r = call @sa_std_fs_remove(&S13, 14)
+    !r
+    r = call @sa_std_fs_remove(&S14, 19)
+    !r
+    r = call @sa_std_fs_remove(&S15, 13)
+    !r
+    r = call @sa_std_fs_remove(&S16, 18)
+    !r
+    r = call @sa_std_fs_remove(&S17, 13)
+    !r
+    r = call @sa_std_fs_remove(&S18, 18)
+    !r
+    r = call @sa_std_fs_remove(&S19, 11)
+    !r
+    r = call @sa_std_fs_remove(&S20, 16)
+    !r
+    r = call @sa_std_fs_remove(&S21, 10)
+    !r
+    r = call @sa_std_fs_remove(&S22, 15)
+    !r
+    r = call @sa_std_fs_remove(&S23, 13)
+    !r
+    r = call @sa_std_fs_remove(&S24, 18)
+    !r
+    r = call @sa_std_fs_remove(&S25, 14)
+    !r
+    r = call @sa_std_fs_remove(&S26, 19)
+    !r
+    r = call @sa_std_fs_remove(&S27, 11)
+    !r
+    r = call @sa_std_fs_remove(&S28, 16)
+    !r
+    r = call @sa_std_fs_remove(&S29, 11)
+    !r
+    r = call @sa_std_fs_remove(&S30, 16)
+    !r
+    r = call @sa_std_fs_remove(&S31, 12)
+    !r
+    r = call @sa_std_fs_remove(&S32, 17)
+    !r
+    r = call @sa_std_fs_remove(&S33, 11)
+    !r
+    r = call @sa_std_fs_remove(&S34, 16)
+    !r
+    r = call @sa_std_fs_remove(&S35, 14)
+    !r
+    r = call @sa_std_fs_remove(&S36, 19)
+    !r
+    r = call @sa_std_fs_remove(&S37, 13)
+    !r
+    r = call @sa_std_fs_remove(&S38, 18)
+    !r
+    r = call @sa_std_fs_remove(&S39, 16)
+    !r
+    r = call @sa_std_fs_remove(&S40, 21)
+    !r
+    r = call @sa_std_fs_remove(&S41, 14)
+    !r
+    r = call @sa_std_fs_remove(&S42, 19)
+    !r
+    r = call @sa_std_fs_remove(&S43, 11)
+    !r
+    r = call @sa_std_fs_remove(&S44, 16)
+    !r
+    r = call @sa_std_fs_remove(&S45, 12)
+    !r
+    r = call @sa_std_fs_remove(&S46, 17)
+    !r
+    r = call @sa_std_fs_remove(&S47, 12)
+    !r
+    r = call @sa_std_fs_remove(&S48, 17)
+    !r
+    r = call @sa_std_fs_remove(&S49, 11)
+    !r
+    r = call @sa_std_fs_remove(&S50, 16)
+    !r
+    r = call @sa_std_fs_remove(&S51, 11)
+    !r
+    r = call @sa_std_fs_remove(&S52, 16)
+    !r
+    r = call @sa_std_fs_remove(&S53, 11)
+    !r
+    r = call @sa_std_fs_remove(&S54, 16)
+    !r
+    r = call @sa_std_fs_remove(&S55, 11)
+    !r
+    r = call @sa_std_fs_remove(&S56, 16)
+    !r
+    r = call @sa_std_fs_remove(&S57, 11)
+    !r
+    r = call @sa_std_fs_remove(&S58, 16)
+    !r
+    r = call @sa_std_fs_remove(&S59, 11)
+    !r
+    r = call @sa_std_fs_remove(&S60, 16)
+    !r
+    r = call @sa_std_fs_remove(&S61, 11)
+    !r
+    r = call @sa_std_fs_remove(&S62, 16)
+    !r
+    r = call @sa_std_fs_remove(&S63, 12)
+    !r
+    r = call @sa_std_fs_remove(&S64, 17)
+    !r
+    r = call @sa_std_fs_remove(&S65, 12)
+    !r
+    r = call @sa_std_fs_remove(&S66, 17)
+    !r
+    r = call @sa_std_fs_remove(&S67, 12)
+    !r
+    r = call @sa_std_fs_remove(&S68, 17)
+    !r
+    r = call @sa_std_fs_remove(&S69, 17)
+    !r
+    r = call @sa_std_fs_remove(&S70, 22)
+    !r
+    r = call @sa_std_fs_remove(&S71, 11)
+    !r
+    r = call @sa_std_fs_remove(&S72, 16)
+    !r
+    r = call @sa_std_fs_remove(&S73, 12)
+    !r
+    r = call @sa_std_fs_remove(&S74, 17)
+    !r
+    r = call @sa_std_fs_remove(&S75, 14)
+    !r
+    r = call @sa_std_fs_remove(&S76, 19)
+    !r
+    r = call @sa_std_fs_remove(&S77, 11)
+    !r
+    r = call @sa_std_fs_remove(&S78, 16)
+    !r
+    r = call @sa_std_fs_remove(&S79, 11)
+    !r
+    r = call @sa_std_fs_remove(&S80, 16)
+    !r
+    r = call @sa_std_fs_remove(&S81, 11)
+    !r
+    r = call @sa_std_fs_remove(&S82, 16)
+    !r
+    r = call @sa_std_fs_remove(&S83, 11)
+    !r
+    r = call @sa_std_fs_remove(&S84, 16)
+    !r
+    r = call @sa_std_fs_remove(&S85, 11)
+    !r
+    r = call @sa_std_fs_remove(&S86, 16)
+    !r
+    r = call @sa_std_fs_remove(&S87, 11)
+    !r
+    r = call @sa_std_fs_remove(&S88, 16)
+    !r
+    r = call @sa_std_fs_remove(&S89, 11)
+    !r
+    r = call @sa_std_fs_remove(&S90, 16)
+    !r
+    r = call @sa_std_fs_remove(&S91, 11)
+    !r
+    r = call @sa_std_fs_remove(&S92, 16)
+    !r
+    r = call @sa_std_fs_remove(&S93, 11)
+    !r
+    r = call @sa_std_fs_remove(&S94, 16)
+    !r
+    r = call @sa_std_fs_remove(&S95, 11)
+    !r
+    r = call @sa_std_fs_remove(&S96, 16)
+    !r
+    r = call @sa_std_fs_remove(&S97, 12)
+    !r
+    r = call @sa_std_fs_remove(&S98, 17)
+    !r
+    r = call @sa_std_fs_remove(&S99, 13)
+    !r
+    r = call @sa_std_fs_remove(&S100, 18)
+    !r
+    r = call @sa_std_fs_remove(&S101, 15)
+    !r
+    r = call @sa_std_fs_remove(&S102, 20)
+    !r
+    r = call @sa_std_fs_remove(&S103, 13)
+    !r
+    r = call @sa_std_fs_remove(&S104, 18)
+    !r
+    r = call @sa_std_fs_remove(&S105, 4)
+    !r
+    r = call @sa_std_fs_remove(&S106, 9)
+    !r
+    r = call @sa_std_fs_remove(&S107, 11)
+    !r
+    r = call @sa_std_fs_remove(&S108, 16)
+    !r
+    r = call @sa_std_fs_remove(&S109, 14)
+    !r
+    r = call @sa_std_fs_remove(&S110, 19)
+    !r
+    r = call @sa_std_fs_remove(&S111, 12)
+    !r
+    r = call @sa_std_fs_remove(&S112, 17)
+    !r
+    r = call @sa_std_fs_remove(&S113, 16)
+    !r
+    r = call @sa_std_fs_remove(&S114, 21)
+    !r
+    r = call @sa_std_fs_remove(&S115, 17)
+    !r
+    r = call @sa_std_fs_remove(&S116, 22)
+    !r
+    r = call @sa_std_fs_remove(&S117, 1)
+    !r
+    r = call @sa_std_fs_remove(&S118, 6)
+    !r
+    r = call @sa_std_fs_remove(&S119, 15)
+    !r
+    r = call @sa_std_fs_remove(&S120, 20)
+    !r
+    store slot+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_open(&S121, 8, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    db = load slot+0 as u64
+    c = ne db, 0
+    cnt = add cnt, c
+    !c
+    r = call @sa_node_plugin_sqlite_exec(db, &S122, 31)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S123, 35)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S124, 17)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S125, 36)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S126, 17)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S127, 21)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S128, 21, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 22)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S129, 22)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_exec(db, &S130, 29)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_exists(&S1, 11)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_remove(&S1, 11)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_remove(&S2, 16)
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S131, 31)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_exists(&S3, 11)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_remove(&S3, 11)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_remove(&S4, 16)
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S132, 32)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_exists(&S5, 11)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_remove(&S5, 11)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_remove(&S6, 16)
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S133, 29)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_exists(&S7, 3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_remove(&S7, 3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_remove(&S8, 8)
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S134, 40)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_exists(&S9, 11)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_remove(&S9, 11)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_remove(&S10, 16)
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S135, 57)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_exists(&S11, 13)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_remove(&S11, 13)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_remove(&S12, 18)
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S136, 55)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_exists(&S13, 14)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_remove(&S13, 14)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_remove(&S14, 19)
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S137, 38)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_exists(&S15, 13)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_remove(&S15, 13)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_remove(&S16, 18)
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S138, 35)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_exists(&S17, 13)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_remove(&S17, 13)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_remove(&S18, 18)
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S139, 42)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_exists(&S19, 11)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_remove(&S19, 11)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_remove(&S20, 16)
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S140, 28)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_exists(&S21, 10)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_remove(&S21, 10)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_remove(&S22, 15)
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S141, 42)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_exists(&S23, 13)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_remove(&S23, 13)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_remove(&S24, 18)
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S142, 43)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_exists(&S25, 14)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_remove(&S25, 14)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_remove(&S26, 19)
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S143, 38)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_exists(&S27, 11)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_remove(&S27, 11)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_remove(&S28, 16)
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S144, 43)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_exists(&S29, 11)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_remove(&S29, 11)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_remove(&S30, 16)
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S145, 29)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_exists(&S31, 12)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S128, 21, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 22)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S129, 22)
+    cnt = add cnt, c
+    !c
+    !p
+    store slot+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_open(&S31, 12, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    db2 = load slot+0 as u64
+    c = ne db2, 0
+    cnt = add cnt, c
+    !c
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db2, &S146, 28, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 33)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S147, 33)
+    cnt = add cnt, c
+    !c
+    !p
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db2, &S128, 21, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 22)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S148, 22)
+    cnt = add cnt, c
+    !c
+    !p
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db2, &S149, 19, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 20)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S150, 20)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_close(db2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !db2
+    r = call @sa_std_fs_remove(&S31, 12)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_remove(&S32, 17)
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S151, 41)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_exists(&S33, 11)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_remove(&S33, 11)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_remove(&S34, 16)
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S152, 32)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_exists(&S35, 14)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_remove(&S35, 14)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_remove(&S36, 19)
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S153, 28)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_exists(&S37, 13)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_remove(&S37, 13)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_remove(&S38, 18)
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S154, 49)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_exists(&S155, 31)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_remove(&S155, 31)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_remove(&S156, 36)
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S157, 99)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_exists(&S39, 16)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_remove(&S39, 16)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_remove(&S40, 21)
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S158, 81)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_exists(&S41, 14)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_remove(&S41, 14)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_remove(&S42, 19)
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S159, 30)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_exists(&S160, 10)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S161, 38)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_exists(&S162, 10)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S163, 37)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_exists(&S164, 11)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S165, 15)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S166, 26)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_exists(&S167, 10)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S168, 13)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S169, 15)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S170, 53)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_exists(&S171, 11)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S172, 34)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_exists(&S173, 10)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S174, 20)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S175, 35)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S176, 34)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S177, 34)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S178, 29)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S179, 59)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_exists(&S180, 29)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S181, 59)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S182, 57)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S183, 110)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S184, 71)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_exists(&S185, 13)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S186, 30)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_exists(&S187, 12)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S188, 25)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_exists(&S189, 11)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S190, 26)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S191, 18)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S192, 39)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_exists(&S193, 10)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S194, 39)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S195, 42)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S196, 20)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S197, 32)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_exists(&S198, 11)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S199, 5)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S200, 29)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_exists(&S201, 11)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S168, 13)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S176, 34)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S202, 8)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S203, 20)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S204, 29)
+    c = call @chk(r, 8)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_exists(&S43, 11)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    r = call @sa_std_fs_len(&S43, 11, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_node_plugin_sqlite_exec(db, &S205, 18)
+    c = call @chk(r, 8)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S206, 31)
+    c = call @chk(r, 8)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_exists(&S45, 12)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    r = call @sa_std_fs_len(&S45, 12, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_node_plugin_sqlite_exec(db, &S207, 27)
+    c = call @chk(r, 8)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S208, 43)
+    c = call @chk(r, 8)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_exists(&S47, 12)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S209, 37)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S165, 15)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S168, 13)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S210, 21)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_remove(&S43, 11)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_remove(&S45, 12)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S211, 30)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_exists(&S49, 11)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_remove(&S49, 11)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_remove(&S50, 16)
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S212, 32)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_exists(&S51, 11)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_remove(&S51, 11)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_remove(&S52, 16)
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S213, 32)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_exists(&S53, 11)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_remove(&S53, 11)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_remove(&S54, 16)
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S214, 32)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_exists(&S55, 11)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_remove(&S55, 11)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_remove(&S56, 16)
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S215, 39)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_exists(&S57, 11)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_remove(&S57, 11)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_remove(&S58, 16)
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S216, 62)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_exists(&S59, 11)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_remove(&S59, 11)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_remove(&S60, 16)
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S217, 35)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_exists(&S61, 11)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_remove(&S61, 11)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_remove(&S62, 16)
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S218, 44)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_exists(&S63, 12)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_remove(&S63, 12)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_remove(&S64, 17)
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S219, 35)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_exists(&S65, 12)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_remove(&S65, 12)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_remove(&S66, 17)
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S220, 31)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_exists(&S69, 17)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_remove(&S69, 17)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_remove(&S70, 22)
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S221, 19)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S207, 27)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S222, 21)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S223, 42)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_exists(&S71, 11)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S224, 38)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_exists(&S73, 12)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_remove(&S73, 12)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_remove(&S74, 17)
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S225, 33)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_exists(&S75, 14)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_remove(&S75, 14)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_remove(&S76, 19)
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S226, 43)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S227, 39)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_exists(&S77, 11)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S228, 38)
+    c = call @chk(r, 14)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_exists(&S79, 11)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S229, 38)
+    c = call @chk(r, 14)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_exists(&S81, 11)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S230, 47)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_exists(&S83, 11)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S231, 47)
+    c = call @chk(r, 14)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_exists(&S85, 11)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S232, 42)
+    c = call @chk(r, 8)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_exists(&S87, 11)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    r = call @sa_std_fs_len(&S87, 11, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_node_plugin_sqlite_exec(db, &S232, 42)
+    c = call @chk(r, 8)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    r = call @sa_std_fs_len(&S87, 11, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_fs_remove(&S87, 11)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot3+0, 77 as i64
+    r = call @sa_std_fs_open_write(&S89, 11, 1, &slot3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    fh = load slot3+0 as u64
+    r = call @sa_std_fs_file_write(fh, &S233, 0, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_close(fh)
+    !r
+    !fh
+    r = call @sa_node_plugin_sqlite_exec(db, &S234, 38)
+    c = call @chk(r, 8)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    r = call @sa_std_fs_len(&S89, 11, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_node_plugin_sqlite_exec(db, &S235, 38)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_exists(&S89, 11)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_remove(&S89, 11)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_remove(&S90, 16)
+    !r
+    store slot3+0, 77 as i64
+    r = call @sa_std_fs_open_write(&S91, 11, 1, &slot3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    fh = load slot3+0 as u64
+    r = call @sa_std_fs_file_write(fh, &S236, 9, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_close(fh)
+    !r
+    !fh
+    r = call @sa_node_plugin_sqlite_exec(db, &S237, 30)
+    c = call @chk(r, 26)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S238, 38)
+    c = call @chk(r, 26)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S239, 42)
+    c = call @chk(r, 26)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_remove(&S91, 11)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S240, 25)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S241, 30)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S242, 38)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S243, 42)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_remove(&S93, 11)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_remove(&S94, 16)
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S244, 20)
+    c = call @chk(r, 14)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S245, 28)
+    c = call @chk(r, 10)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S246, 32)
+    c = call @chk(r, 14)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S247, 32)
+    c = call @chk(r, 14)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot3+0, 77 as i64
+    r = call @sa_std_fs_open_write(&S95, 11, 1, &slot3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    fh = load slot3+0 as u64
+    r = call @sa_std_fs_file_write(fh, &S236, 9, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_close(fh)
+    !r
+    !fh
+    r = call @sa_node_plugin_sqlite_exec(db, &S248, 42)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    r = call @sa_std_fs_len(&S95, 11, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_fs_remove(&S95, 11)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S249, 35)
+    c = call @chk(r, 8)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S250, 27)
+    c = call @chk(r, 8)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S251, 39)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_close(db)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !db
+    store slot+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_open(&S97, 12, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    db = load slot+0 as u64
+    c = ne db, 0
+    cnt = add cnt, c
+    !c
+    r = call @sa_node_plugin_sqlite_exec(db, &S252, 17)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S253, 23)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S254, 31)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S255, 31)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_exists(&S99, 13)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_remove(&S99, 13)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_remove(&S100, 18)
+    !r
+    r = call @sa_node_plugin_sqlite_close(db)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !db
+    store slot+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_open(&S256, 25, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    db = load slot+0 as u64
+    c = ne db, 0
+    cnt = add cnt, c
+    !c
+    r = call @sa_node_plugin_sqlite_exec(db, &S257, 34)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_exists(&S101, 15)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_remove(&S101, 15)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_remove(&S102, 20)
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S258, 6)
+    c = call @chk(r, 8)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_close(db)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !db
+    r = call @sa_std_fs_remove(&S97, 12)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_remove(&S98, 17)
+    !r
+    store slot+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_open(&S121, 8, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    db = load slot+0 as u64
+    c = ne db, 0
+    cnt = add cnt, c
+    !c
+    r = call @sa_node_plugin_sqlite_exec(db, &S252, 17)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_prepare(db, &S259, 20, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    stmt = load slot+0 as u64
+    c = ne stmt, 0
+    cnt = add cnt, c
+    !c
+    r = call @sa_node_plugin_sqlite_bind_text(stmt, 1, &S260, 10)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    store slot3+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_step_json(stmt, &slot, &slot2, &slot3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_fs_exists(&S103, 13)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_reset(stmt)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    store slot3+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_step_json(stmt, &slot, &slot2, &slot3)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_bind_null(stmt, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_reset(stmt)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    store slot3+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_step_json(stmt, &slot, &slot2, &slot3)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_bind_int(stmt, 1, 5)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_reset(stmt)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    store slot3+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_step_json(stmt, &slot, &slot2, &slot3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_fs_exists(&S105, 4)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_remove(&S105, 4)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_bind_blob(stmt, 1, &S261, 8)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_reset(stmt)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    store slot3+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_step_json(stmt, &slot, &slot2, &slot3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_fs_exists(&S107, 11)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_remove(&S107, 11)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_bind_text(stmt, 1, &S262, 14)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_reset(stmt)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    store slot3+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_step_json(stmt, &slot, &slot2, &slot3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_fs_exists(&S67, 12)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_remove(&S67, 12)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_finalize(stmt)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !stmt
+    r = call @sa_std_fs_remove(&S103, 13)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_remove(&S104, 18)
+    !r
+    store slot+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_prepare(db, &S168, 13, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_prepare(db, &S191, 18, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    stmt = load slot+0 as u64
+    c = ne stmt, 0
+    cnt = add cnt, c
+    !c
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    store slot3+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_step_json(stmt, &slot, &slot2, &slot3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_node_plugin_sqlite_finalize(stmt)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !stmt
+    store slot+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_prepare(db, &S263, 32, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    stmt = load slot+0 as u64
+    c = ne stmt, 0
+    cnt = add cnt, c
+    !c
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    store slot3+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_step_json(stmt, &slot, &slot2, &slot3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_node_plugin_sqlite_reset(stmt)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    store slot3+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_step_json(stmt, &slot, &slot2, &slot3)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_finalize(stmt)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !stmt
+    r = call @sa_std_fs_remove(&S109, 14)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_remove(&S110, 19)
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S264, 28, &slot, &slot2)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_exists(&S265, 10)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S266, 37)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_exists(&S267, 11)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S268, 21)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S269, 26)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S270, 28)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S271, 21)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S272, 29)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S273, 38)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_exists(&S113, 16)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_remove(&S113, 16)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_remove(&S114, 21)
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S274, 40)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_exists(&S115, 17)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_remove(&S115, 17)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_remove(&S116, 22)
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S275, 33)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_exists(&S117, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_remove(&S117, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_remove(&S118, 6)
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S276, 10)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_remove(&S111, 12)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_remove(&S112, 17)
+    !r
+    r = call @sa_node_plugin_sqlite_close(db)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !db
+    r = call @sa_std_fs_exists(&S97, 12)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    !r
+    !slot
+    !slot2
+    !slot3
+    done = eq cnt, 337
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !done
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}
+
 let sqlite_persist97i_hex =
   "53434944423937490300000000000000010000000000000074030000000000000002000000000000006964010000000000000076010000000000000077020000000000000003000000000000000100000000000000010000000000000003000000000000000100000000000000610200000000000000000000000000f83f0300000000000000010000000000000002000000000000000300000000000000010000000000000062020000000000000000000000000004400300000000000000000000000000000001000000000000000000000000000000020000000000000001000000000000000000000000000000010000000000000001000000000000000100000000000000000000000000000003000000000000000000000000000000010000000000000003000000000000000100000000000000640000000000000000010000000000000001000000000000000000000000000000020000000000000000000000000000000100000000000000770400000000000000000000000000000001000000000000000000000000000000000000000000000000000000000000000300000000000000010000000000000001000000000000000000000000000000000000000000000003000000000000006c6f670100000000000000010000000000000078000000000000000001000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000000000000000000001000000000000006301000000000000000300000000000000706964010000000000000001000000000000000100000000000000010000000000000001000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000010000000000000001000000000000000000000000000000010000000000000074010000000000000001000000000000000200000000000000696402000000000000000000000000000000010000000000000002000000000000006978010000000000000074010000000000000001000000000000000100000000000000770100000000000000020000000000000076760100000000000000020000000000000003000000000000006964320300000000000000767632030000000000000000000000000000000100000000000000740000000000000000010000000000000002000000000000000000000000000000000000000000000002000000000000006964000000000000000000000000000000000000000000000000010000000000000076000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000120000000000000073656c6563742069642c762066726f6d207401000000000000000200000000000000747201000000000000007401000000000000000000000000000000010000000000000009000000000000006e65772e69643e313001000000000000001e00000000000000696e7365727420696e746f206c6f672076616c756573286e65772e696429a4656708da55e6fda47eb520488be974"
 
@@ -382085,7 +384537,8 @@ let test_sqlite () =
       ("sqlite nest120", sqlite_nest120_src);
       ("sqlite ro124", sqlite_ro124_src);
       ("sqlite ro125", sqlite_ro125_src);
-      ("sqlite ro126", sqlite_ro126_src) ];
+      ("sqlite ro126", sqlite_ro126_src);
+    ("sqlite vacuum127", sqlite_vacuum127_src) ];
 
   (* unit 98 cross-backend persistence phases *)
   let cross_path = "sq98_cross.db" in

@@ -1343,6 +1343,11 @@ type sqlite_upsert = {
    (columns / expressions only, at most 8) *)
 type sqlite_returning = sqlite_item list option option
 
+(* unit 127 VACUUM INTO filename form (see Sq_vacuum) *)
+type sqlite_vacuum_into =
+  | Sq_vac_value of sqlite_value
+  | Sq_vac_expr of sqlite_expr
+
 type sqlite_parsed =
   (* unit 74: if_not_exists, name, columns, NOT NULL
      flags, per-column exact-INTEGER type flags,
@@ -1473,12 +1478,20 @@ type sqlite_parsed =
      other name (unknown-database error 1 at
      validate/execute, before the transaction
      check, as SQLite); filename None = plain
-     VACUUM, Some value = INTO (a text literal of
-     at most 1024 bytes -- longer than the 31-byte
-     cell bound, a path is not a cell -- a ?
-     parameter, or a non-text literal that errors
-     1 at execution, as SQLite) *)
-  | Sq_vacuum of int * sqlite_value option
+     VACUUM, Some = INTO.  Unit 127: the filename
+     is an expression in the ordinary expression
+     grammar (Sq_vac_expr, a cell value: text
+     literals and results under the 31-byte cell
+     bound, a concat/replace result over 31 bytes
+     errors 1 instead of truncating), except that
+     a plain (optionally parenthesized) literal
+     filename keeps the unit-112 form
+     (Sq_vac_value: a text literal of at most
+     1024 bytes -- longer than the cell bound, a
+     path is not a cell -- a ? parameter, or a
+     non-text literal that errors 1 at execution,
+     as SQLite) *)
+  | Sq_vacuum of int * sqlite_vacuum_into option
   (* unit 113: ATTACH [DATABASE] filename AS name
      [KEY key] / DETACH [DATABASE] name; the
      filename is a text literal of at most 1024
@@ -2546,12 +2559,23 @@ let rec sq_parse (sql : string) : sqlite_parsed =
      errors here at parse (SQLite errors only when a
      comparison actually uses it -- documented
      deviation) *)
+  (* unit 127: parsing a VACUUM INTO filename
+     expression; resolution failures SQLite only
+     reports for the main schema (an unknown
+     function / aggregate / EXISTS, a wrong
+     argument count) parse as a dummy column
+     reference, which validate rejects for main
+     and temp / unknown schemas never resolve,
+     as SQLite; an unknown collation is binary,
+     as SQLite (it errors only in a comparison);
+     a blob literal x'hex' is a filename value *)
+  let vac_filename = ref false in
   let collate_name () =
     match sq_upper (name ()) with
     | "BINARY" -> 0
     | "NOCASE" -> 1
     | "RTRIM" -> 2
-    | _ -> err ()
+    | _ -> if !vac_filename then 0 else err ()
   in
   let collate_opt () =
     if accept_kw "COLLATE" then Some (collate_name ())
@@ -2769,10 +2793,76 @@ let rec sq_parse (sql : string) : sqlite_parsed =
       (match value () with
        | Sq_lit cell -> Sq_expr_lit cell
        | Sq_param _ | Sq_default -> err ())
+    end else if !vac_filename
+                 && (c = 'x' || c = 'X')
+                 && !pos + 1 < n && sql.[!pos + 1] = '\'' then begin
+      (* unit 127 blob literal filename value *)
+      pos := !pos + 2;
+      let hexv ch =
+        if ch >= '0' && ch <= '9' then Char.code ch - 48
+        else if ch >= 'a' && ch <= 'f'
+        then Char.code ch - 87
+        else if ch >= 'A' && ch <= 'F'
+        then Char.code ch - 55
+        else -1
+      in
+      let buf = Buffer.create 16 in
+      let rec go () =
+        if !pos >= n then err ();
+        if sql.[!pos] = '\'' then incr pos
+        else begin
+          if !pos + 1 >= n then err ();
+          let hi = hexv sql.[!pos]
+          and lo = hexv sql.[!pos + 1] in
+          if hi < 0 || lo < 0 then err ();
+          if Buffer.length buf >= 31 then err ();
+          Buffer.add_char buf (Char.chr (hi * 16 + lo));
+          pos := !pos + 2; go ()
+        end
+      in
+      go ();
+      expr_node ();
+      Sq_expr_lit (Sq_blob (Buffer.contents buf))
     end else if is_ident_start c then begin
       let w = name () in
       let uw = sq_upper w in
       if uw = "CASE" then expr_case depth
+      else if !vac_filename && uw = "EXISTS" then begin
+        (* unit 127: EXISTS (SELECT ...) is an integer
+           filename in SQLite (non-text error 1 at
+           execution); here it parses as the dummy
+           column (validate errors 1 for main, temp /
+           unknown schemas never resolve it), the
+           parenthesized body skipped with ? counted *)
+        skip ();
+        if !pos >= n || sql.[!pos] <> '(' then err ();
+        let depth = ref 0 in
+        let rec go () =
+          if !pos >= n then err ();
+          let ch = sql.[!pos] in
+          if ch = '\'' then begin
+            incr pos;
+            let rec str () =
+              if !pos >= n then err ();
+              if sql.[!pos] = '\'' then begin
+                if !pos + 1 < n && sql.[!pos + 1] = '\''
+                then begin pos := !pos + 2; str () end
+                else incr pos
+              end else begin incr pos; str () end
+            in
+            str (); go ()
+          end else begin
+            if ch = '(' then incr depth
+            else if ch = ')' then decr depth
+            else if ch = '?' then incr params;
+            incr pos;
+            if !depth > 0 then go ()
+          end
+        in
+        go ();
+        expr_node ();
+        Sq_expr_col (None, "")
+      end
       else if uw = "WHEN" || uw = "THEN" || uw = "ELSE"
               || uw = "END" then err ()
       else if uw = "NULL" then begin expr_node (); Sq_expr_lit Sq_null end
@@ -2803,12 +2893,14 @@ let rec sq_parse (sql : string) : sqlite_parsed =
             | "LTRIM" -> 10
             | "RTRIM" -> 11
             | "REPLACE" -> 12
-            | _ -> err ()
+            | _ -> if !vac_filename then -1 else err ()
           in
           incr pos;
           let args =
             if accept_char ')' then []
-            else begin
+            else if fid < 0 && accept_char '*' then begin
+              expect_char ')'; []
+            end else begin
               let rec go acc =
                 if List.length acc >= 8 then err ();
                 let a = expr_add (depth + 1) in
@@ -2819,17 +2911,28 @@ let rec sq_parse (sql : string) : sqlite_parsed =
               go []
             end
           in
-          (match fid, List.length args with
-           | (0 | 2 | 3 | 4 | 5), 1 -> ()
-           | 6, (1 | 2) -> ()
-           | 7, (2 | 3) -> ()
-           | 8, 2 -> ()
-           | (9 | 10 | 11), (1 | 2) -> ()
-           | 12, 3 -> ()
-           | 1, k when k >= 2 -> ()
-           | _ -> err ());
-          expr_node ();
-          Sq_expr_func (fid, args)
+          let arity_ok =
+            match fid, List.length args with
+            | (0 | 2 | 3 | 4 | 5), 1 -> true
+            | 6, (1 | 2) -> true
+            | 7, (2 | 3) -> true
+            | 8, 2 -> true
+            | (9 | 10 | 11), (1 | 2) -> true
+            | 12, 3 -> true
+            | 1, k when k >= 2 -> true
+            | _ -> false
+          in
+          if fid < 0 || not arity_ok then begin
+            (* unit 127 dummy column, as EXISTS above;
+               a wrong argument count outside a
+               filename still errors here *)
+            if not !vac_filename then err ();
+            expr_node ();
+            Sq_expr_col (None, "")
+          end else begin
+            expr_node ();
+            Sq_expr_func (fid, args)
+          end
         end else begin
           let ref_ =
             if accept_char '.' then (Some w, name ())
@@ -4782,16 +4885,24 @@ let rec sq_parse (sql : string) : sqlite_parsed =
          main/absent and temp are the only known
          schemas (no ATTACH in this engine), any
          other name parses and errors 1 at
-         validate/execute.  The filename is a
-         'string' literal of at most 1024 bytes
-         ('' escapes a quote), a ? parameter, a
-         parenthesized filename, or a non-text
-         literal (number / NULL / TRUE / FALSE,
-         error 1 at execution); a bare identifier
-         errors here (SQLite: no such column), and
-         expression filenames ('a' || 'b',
-         upper('x'), CAST) are outside the slice
-         and error here -- documented deviation. *)
+         validate/execute.  Unit 127: the filename
+         is an ordinary expression ('a' || 'b',
+         upper('x'), CAST, CASE, a scalar
+         subquery, a blob literal; the expression
+         node/depth and 31-byte cell bounds apply,
+         so a text literal over 31 bytes inside an
+         expression errors here), a bare identifier
+         parsing as a column reference that
+         validate rejects for main (SQLite: no
+         such column) and temp / unknown schemas
+         never resolve, as SQLite.  A filename the
+         expression grammar cannot take falls back
+         to the unit-112 plain form: a 'string'
+         literal of at most 1024 bytes ('' escapes
+         a quote), a ? parameter, a parenthesized
+         plain filename, or a non-text literal
+         (number / NULL / TRUE / FALSE, error 1 at
+         execution). *)
       let quoted_name () =
         skip ();
         if !pos >= n then None
@@ -4898,8 +5009,32 @@ let rec sq_parse (sql : string) : sqlite_parsed =
         end
       in
       let into =
-        if accept_kw "INTO" then Some (filename ())
-        else None
+        if accept_kw "INTO" then begin
+          let save_pos = !pos
+          and save_params = !params
+          and save_pool = !expr_pool
+          and save_scalar = !scalar_count
+          and save_excl = !expr_excluded
+          and save_insub = !in_sub
+          and save_agg = !in_agg_arg in
+          vac_filename := true;
+          let attempt =
+            try Some (expr ())
+            with Sq_error 1 -> None
+          in
+          vac_filename := false;
+          match attempt with
+          | Some e -> Some (Sq_vac_expr e)
+          | None ->
+              pos := save_pos;
+              params := save_params;
+              expr_pool := save_pool;
+              scalar_count := save_scalar;
+              expr_excluded := save_excl;
+              in_sub := save_insub;
+              in_agg_arg := save_agg;
+              Some (Sq_vac_value (filename ()))
+        end else None
       in
       Sq_vacuum (schema, into)
     end else if kw = "ATTACH" || kw = "DETACH" then begin
@@ -8803,9 +8938,17 @@ let rec sq_parsed_scalars = function
      view materialization, not at CREATE VIEW *)
   | Sq_create_view _ | Sq_drop_view _
   | Sq_create_trigger _ | Sq_drop_trigger _
-  | Sq_pragma _ | Sq_vacuum _
+  | Sq_pragma _
   | Sq_attach _ | Sq_detach _ | Sq_maint _ ->
       ([], [])
+  (* unit 127: a VACUUM INTO filename scalar
+     subquery resolves only for the main schema;
+     temp / unknown schemas never resolve the
+     filename, as SQLite *)
+  | Sq_vacuum (0, Some (Sq_vac_expr e)) ->
+      (List.map (fun sc -> (sc, None))
+         (sq_expr_scalars e), [])
+  | Sq_vacuum _ -> ([], [])
   | Sq_explain (_, inner, _) -> sq_parsed_scalars inner
   | Sq_insert (_, _, _, _, upsert, returning, _) ->
       (List.map (fun sc -> (sc, None))
@@ -9783,6 +9926,12 @@ let rec sq_validate_raw db = function
   | Sq_create_trigger _ | Sq_drop_trigger _
   | Sq_pragma _ -> ()
   | Sq_vacuum (2, _) -> raise (Sq_error 1)
+  (* unit 127: a filename column reference (or the
+     dummy an unknown function / aggregate /
+     EXISTS / wrong arity parsed as) is no such
+     column for main; temp never resolves it *)
+  | Sq_vacuum (0, Some (Sq_vac_expr e)) ->
+      if sq_expr_cols e <> [] then raise (Sq_error 1)
   | Sq_vacuum _ -> ()
   (* unit 113: name state is step/exec state, as
      SQLite prepare of ATTACH / DETACH succeeds *)
@@ -11075,18 +11224,34 @@ let sq_schema_bump db =
    never applies and a stale handle still
    fails BUSY 5.  VACUUM INTO resolves the
    filename (non-text, an unbound ? included,
-   errors 1 after the transaction check);
-   "" and ":memory:" write nothing (query_only
-   still errors 8, a read-only handle is
-   allowed, as SQLite); any other path is a
-   literal file path (a file: URI is NOT
-   interpreted here, unlike SQLite --
-   documented deviation), truncated at the
-   first NUL, at most 1024 bytes (longer is
-   CANTOPEN 14, as SQLite's ENAMETOOLONG).
-   An existing target is classified before the
-   query_only check, as SQLite: a directory or
-   an unopenable path is 14, a valid database
+   errors 1 after the transaction check; unit
+   127 an expression filename evaluates as an
+   ordinary cell, except a || or replace result
+   over the 31-byte cell bound errors 1 instead
+   of truncating to a different filename, and a
+   scalar subquery result keeps ordinary cell
+   semantics).  The filename text is truncated
+   at the first NUL, then a file: URI is parsed
+   with the unit-111 open-path rules (authority
+   "" / localhost else 1, percent-decoding --
+   a decoded NUL truncates the path, as SQLite
+   -- fragment ignored, mode / immutable
+   parameters, cache / nolock / vfs / unknown
+   parameters ignored, a bad mode 1, a later
+   rw / rwc after mode=ro 1 here where open is
+   3, parameter values not percent-decoded).
+   "" / ":memory:" / an empty or :memory:
+   decoded path / mode=memory write nothing
+   (query_only still errors 8, and a mode=ro
+   transient target errors 8, as SQLite; a
+   read-only handle is allowed); any other
+   target is a file path of at most 1024 bytes
+   (longer is CANTOPEN 14, as SQLite's
+   ENAMETOOLONG).  An existing target is
+   classified before the query_only check, as
+   SQLite: a directory or an unopenable path
+   is 14 (10 under mode=ro, as SQLite), a
+   valid database
    file in this engine's format (envelope:
    known magic, payload length agreeing with
    the magic, exact size, FNV checksum) is 1
@@ -11094,12 +11259,17 @@ let sq_schema_bump db =
    file of 2+ bytes is NOTADB 26 (a real
    SQLite-format file included -- the formats
    differ), and an absent, empty, or 1-byte
-   target may be written.  An absent target
-   is created empty first (a missing parent
-   directory is 14), so a query_only failure
-   (8) leaves the empty file behind, exactly
-   as SQLite; a read-only handle may VACUUM
-   INTO.  The snapshot is the canonical
+   target may be written -- unless it carries
+   no write permission bit, or the URI target
+   is read-only (mode=ro / immutable), which
+   errors 8 after the classification, as
+   SQLite.  An absent target is created empty
+   first (a missing parent directory is 14;
+   mode=ro / rw absent is 14 and creates
+   nothing), so a query_only or immutable
+   failure (8) leaves the empty file behind,
+   exactly as SQLite; a read-only handle may
+   VACUUM INTO.  The snapshot is the canonical
    encoding with schema_version bumped by one
    in the copy only (user_version /
    application_id and all registries ride
@@ -11113,6 +11283,317 @@ let sq_schema_bump db =
    schema_version are untouched, so the
    sq_execute_top save after INTO is the
    unit-111 no-change skip. *)
+
+(* unit 127 VACUUM INTO target classification:
+   the filename text (already truncated at the
+   first NUL) as a plain path or a file: URI,
+   mirroring sq_parse_open_path with the INTO
+   differences in the comment above.  Returns
+   (path option, readonly_target, create,
+   mode_ro): a None path is transient (nothing
+   written); readonly_target is mode=ro or
+   immutable; create is false for mode=ro/rw. *)
+let sq_parse_vacuum_target path =
+  let starts prefix s =
+    let m = String.length prefix in
+    String.length s >= m && String.sub s 0 m = prefix
+  in
+  if path = "" || path = ":memory:" then
+    (None, false, true, false)
+  else if not (starts "file:" path) then
+    (Some path, false, true, false)
+  else begin
+    let rest =
+      String.sub path 5 (String.length path - 5)
+    in
+    let rest =
+      match String.index_opt rest '#' with
+      | Some i -> String.sub rest 0 i
+      | None -> rest
+    in
+    let rest =
+      if starts "//" rest then begin
+        let after =
+          String.sub rest 2 (String.length rest - 2)
+        in
+        let stop =
+          let rec go i =
+            if i >= String.length after then i
+            else if after.[i] = '/' || after.[i] = '?'
+            then i
+            else go (i + 1)
+          in
+          go 0
+        in
+        let authority = String.sub after 0 stop in
+        if authority <> "" && authority <> "localhost"
+        then raise (Sq_error 1);
+        String.sub after stop
+          (String.length after - stop)
+      end else rest
+    in
+    let (raw_path, query) =
+      match String.index_opt rest '?' with
+      | Some i ->
+          (String.sub rest 0 i,
+           String.sub rest (i + 1)
+             (String.length rest - i - 1))
+      | None -> (rest, "")
+    in
+    let decoded =
+      let buf = Buffer.create (String.length raw_path) in
+      let hex c =
+        if c >= '0' && c <= '9' then Char.code c - 48
+        else if c >= 'a' && c <= 'f'
+        then Char.code c - 87
+        else if c >= 'A' && c <= 'F'
+        then Char.code c - 55
+        else -1
+      in
+      let rec go i =
+        if i < String.length raw_path then begin
+          if raw_path.[i] = '%'
+             && i + 2 < String.length raw_path
+             && hex raw_path.[i + 1] >= 0
+             && hex raw_path.[i + 2] >= 0
+          then begin
+            let byte =
+              hex raw_path.[i + 1] * 16
+              + hex raw_path.[i + 2]
+            in
+            (* a decoded NUL truncates, as SQLite *)
+            if byte <> 0 then begin
+              Buffer.add_char buf (Char.chr byte);
+              go (i + 3)
+            end
+          end else begin
+            Buffer.add_char buf raw_path.[i];
+            go (i + 1)
+          end
+        end
+      in
+      go 0;
+      Buffer.contents buf
+    in
+    let mode = ref None in
+    let immutable = ref false in
+    let uri_bool v =
+      v = "1" || v = "true" || v = "yes" || v = "on"
+      || (try int_of_string v > 0 with _ -> false)
+    in
+    if query <> "" then
+      List.iter
+        (fun param ->
+           if param <> "" then begin
+             let (name, value) =
+               match String.index_opt param '=' with
+               | Some i ->
+                   (String.sub param 0 i,
+                    String.sub param (i + 1)
+                      (String.length param - i - 1))
+               | None -> (param, "")
+             in
+             if name = "mode" then begin
+               (match value with
+                | "ro" | "rw" | "rwc" | "memory" -> ()
+                | _ -> raise (Sq_error 1));
+               (match !mode, value with
+                | Some "ro", ("rw" | "rwc") ->
+                    raise (Sq_error 1)
+                | _ -> ());
+               mode := Some value
+             end else if name = "immutable" then
+               immutable := uri_bool value
+           end)
+        (String.split_on_char '&' query);
+    let mode_ro = !mode = Some "ro" in
+    if !mode = Some "memory" || decoded = ""
+       || decoded = ":memory:"
+    then (None, mode_ro, true, mode_ro)
+    else
+      (Some decoded, mode_ro || !immutable,
+       not mode_ro && !mode <> Some "rw", mode_ro)
+  end
+
+(* unit 127 filename expression evaluation:
+   ordinary cell semantics (sq_expr_eval) except
+   a || or replace result over the 31-byte cell
+   bound errors 1 instead of truncating, with
+   CASE / coalesce short-circuit preserved; a
+   column reference already errored at validate
+   and a scalar subquery keeps cell semantics. *)
+let rec sq_vac_expr_eval db binds e =
+  let eval = sq_vac_expr_eval db binds in
+  match e with
+  | Sq_expr_bin ('|', a, b) ->
+      let ca = eval a and cb = eval b in
+      if sq_cell_is_null ca || sq_cell_is_null cb
+      then Sq_null
+      else begin
+        let t = sq_cell_text ca ^ sq_cell_text cb in
+        if String.length t > 31 then raise (Sq_error 1);
+        Sq_text t
+      end
+  | Sq_expr_func (12, args) ->
+      let cells = List.map eval args in
+      if List.exists sq_cell_is_null cells then Sq_null
+      else begin
+        match cells with
+        | [ src; pat; repl ] ->
+            let s = sq_cell_text src
+            and p = sq_cell_text pat
+            and r = sq_cell_text repl in
+            if p = "" then Sq_text s
+            else begin
+              let m = String.length s
+              and k = String.length p in
+              let buf = Buffer.create 32 in
+              let rec go i =
+                if i >= m then ()
+                else if i + k <= m
+                        && String.sub s i k = p then begin
+                  Buffer.add_string buf r;
+                  if Buffer.length buf > 31
+                  then raise (Sq_error 1);
+                  go (i + k)
+                end else begin
+                  Buffer.add_char buf s.[i];
+                  if Buffer.length buf > 31
+                  then raise (Sq_error 1);
+                  go (i + 1)
+                end
+              in
+              go 0;
+              Sq_text (Buffer.contents buf)
+            end
+        | _ -> Sq_null
+      end
+  | Sq_expr_func (1, args) ->
+      let rec go = function
+        | [] -> Sq_null
+        | a :: rest ->
+            let c = eval a in
+            if sq_cell_is_null c then go rest else c
+      in
+      go args
+  | Sq_expr_case (base, whens, els) ->
+      let base_cell = Option.map eval base in
+      let rec go = function
+        | [] ->
+            (match els with
+             | Some e -> eval e
+             | None -> Sq_null)
+        | (w, t) :: rest ->
+            let hit =
+              match w, base_cell with
+              | Sq_when_val e, Some b ->
+                  sq_cmp_coll
+                    (sq_pick_coll
+                       (match base with
+                        | Some be -> sq_expr_coll be
+                        | None -> (0, 0))
+                       (sq_expr_coll e))
+                    b (eval e)
+                  = Some 0
+              | Sq_when_pred p, None ->
+                  sq_vac_pred_eval db binds p
+              | _ -> false
+            in
+            if hit then eval t else go rest
+      in
+      go whens
+  | Sq_expr_col _ -> raise (Sq_error 1)
+  | Sq_expr_neg a ->
+      sq_expr_eval (Some db) binds
+        (fun _ -> raise (Sq_error 1))
+        (Sq_expr_neg (Sq_expr_lit (eval a)))
+  | Sq_expr_bin (op, a, b) ->
+      sq_arith op (eval a) (eval b)
+  | Sq_expr_cast (aff, a) -> sq_cast_eval aff (eval a)
+  | Sq_expr_collate (_, a) -> eval a
+  | Sq_expr_func (fid, args) ->
+      sq_expr_eval (Some db) binds
+        (fun _ -> raise (Sq_error 1))
+        (Sq_expr_func
+           (fid,
+            List.map
+              (fun a -> Sq_expr_lit (eval a)) args))
+  | Sq_expr_lit _ | Sq_expr_param _
+  | Sq_expr_scalar _ ->
+      sq_expr_eval (Some db) binds
+        (fun _ -> raise (Sq_error 1)) e
+
+and sq_vac_pred_eval db binds p =
+  let eval = sq_vac_expr_eval db binds in
+  match p with
+  | Sq_pred_truthy e ->
+      (match sq_cell_numeric (eval e) with
+       | Sq_num_null -> false
+       | Sq_num_int x -> x <> 0L
+       | Sq_num_real x -> x <> 0.0)
+  | Sq_pred_cmp (a, op, b) ->
+      (match
+         sq_cmp_coll
+           (sq_pick_coll (sq_expr_coll a)
+              (sq_expr_coll b))
+           (eval a) (eval b)
+       with
+       | None -> false
+       | Some cmp -> sq_op_matches op cmp)
+  | Sq_pred_is (a, neg, b) ->
+      let cell = eval a in
+      (match b with
+       | None -> sq_cell_is_null cell <> neg
+       | Some e ->
+           let other = eval e in
+           let equal =
+             match sq_cell_is_null cell,
+                   sq_cell_is_null other with
+             | true, true -> true
+             | true, false | false, true -> false
+             | false, false ->
+                 sq_cmp_coll
+                   (sq_pick_coll (sq_expr_coll a)
+                      (sq_expr_coll e))
+                   cell other = Some 0
+           in
+           equal <> neg)
+  | Sq_pred_between (a, neg, lo, hi) ->
+      let cell = eval a in
+      let ge =
+        Option.map (fun c -> c >= 0)
+          (sq_cmp_coll
+             (sq_pick_coll (sq_expr_coll a)
+                (sq_expr_coll lo))
+             cell (eval lo))
+      in
+      let le =
+        Option.map (fun c -> c <= 0)
+          (sq_cmp_coll
+             (sq_pick_coll (sq_expr_coll a)
+                (sq_expr_coll hi))
+             cell (eval hi))
+      in
+      (match ge, le with
+       | Some false, _ | _, Some false -> neg
+       | Some true, Some true -> not neg
+       | _ -> false)
+  | Sq_pred_in (a, neg, vals) ->
+      sq_in_matches (snd (sq_expr_coll a))
+        (eval a) neg (List.map (sq_resolve binds) vals)
+  | Sq_pred_like (a, neg, pat, esc) ->
+      (match eval a, sq_resolve binds pat with
+       | (Sq_text t | Sq_blob t), (Sq_text p | Sq_blob p) ->
+           (try sq_like_matches t p esc <> neg
+            with Sq_error _ -> false)
+       | _ -> false)
+  | Sq_pred_glob (a, neg, pat) ->
+      (match eval a, sq_resolve binds pat with
+       | (Sq_text t | Sq_blob t), (Sq_text p | Sq_blob p) ->
+           (try sq_glob_matches t p <> neg
+            with Sq_error _ -> false)
+       | _ -> false)
+
 let sq_vacuum_target_valid path size =
   if size > 102448 then false
   else
@@ -11158,7 +11639,16 @@ let sq_vacuum_target_valid path size =
       end
     with _ -> false
 
-let sq_vacuum_into db path =
+let sq_vacuum_into db raw =
+  let (path_opt, readonly_target, create, mode_ro) =
+    sq_parse_vacuum_target raw
+  in
+  match path_opt with
+  | None ->
+      (* transient: query_only / mode=ro error 8 *)
+      if db.sq_query_only || readonly_target
+      then raise (Sq_error 8)
+  | Some path ->
   if String.length path > 1024 then raise (Sq_error 14);
   let existing =
     try Some (Unix.stat path)
@@ -11168,15 +11658,21 @@ let sq_vacuum_into db path =
   in
   (match existing with
    | Some st when st.Unix.st_kind <> Unix.S_REG ->
-       raise (Sq_error 14)
+       raise (Sq_error (if mode_ro then 10 else 14))
    | Some st when st.Unix.st_size >= 2 ->
        raise
          (Sq_error
             (if sq_vacuum_target_valid path
                   st.Unix.st_size
              then 1 else 26))
-   | Some _ -> ()
+   | Some st ->
+       (* an existing empty / 1-byte target with no
+          write permission bit is read-only, as
+          SQLite (after the classification above) *)
+       if st.Unix.st_perm land 0o222 = 0
+       then raise (Sq_error 8)
    | None ->
+       if not create then raise (Sq_error 14);
        (try
           let fd =
             Unix.openfile path
@@ -11199,7 +11695,8 @@ let sq_vacuum_into db path =
                Unix.close fd
              with _ -> raise (Sq_error 14))
         | _ -> raise (Sq_error 14)));
-  if db.sq_query_only then raise (Sq_error 8);
+  if db.sq_query_only || readonly_target
+  then raise (Sq_error 8);
   let saved = db.sq_schema in
   db.sq_schema <-
     (if saved = 2147483647 then -2147483648
@@ -11243,18 +11740,20 @@ let sq_vacuum_execute db binds schema into =
            if db.sq_readonly || db.sq_query_only
            then raise (Sq_error 8);
            sq_schema_bump db
-       | Some value ->
-           (match sq_resolve binds value with
+       | Some into ->
+           let cell =
+             match into with
+             | Sq_vac_value value -> sq_resolve binds value
+             | Sq_vac_expr e -> sq_vac_expr_eval db binds e
+           in
+           (match cell with
             | Sq_text raw ->
                 let path =
                   match String.index_opt raw '\000' with
                   | Some i -> String.sub raw 0 i
                   | None -> raw
                 in
-                if path = "" || path = ":memory:" then begin
-                  if db.sq_query_only
-                  then raise (Sq_error 8)
-                end else sq_vacuum_into db path
+                sq_vacuum_into db path
             | _ -> raise (Sq_error 1)));
       None
 

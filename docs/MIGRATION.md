@@ -3353,7 +3353,8 @@ EXPLAIN 实测），且先于事务检查。filename
 回 1）；裸标识符解析回 1（SQLite no such
 column），表达式文件名（'a'||'b'、
 upper('x')、CAST）不在切片内、解析回 1
-（SQLite 可用，明记偏离），触发器体内
+（SQLite 可用，明记偏离；单元127 已
+收口），触发器体内
 VACUUM 同实测拒绝。VACUUM temp [INTO
 任意] 为 no-op 成功：事务内、只读/
 query_only 句柄上、文件名非文本或不可开
@@ -3375,7 +3376,8 @@ changes 不变，无回行。VACUUM INTO：事务
 '' 与 ':memory:' 不写文件（query_only 仍
 回 8、只读句柄放行，同实测）；其余为字面
 文件路径（file: URI 不解释、按字面文件名
-落盘，SQLite 会解释 URI，明记偏离），
+落盘，SQLite 会解释 URI，明记偏离；
+单元127 已收口），
 首个 NUL 处截断（同实测），>1024B 回 14
 （同实测 ENAMETOOLONG，字面量/参数界下
 实际不可达），相对路径按 cwd。目标分类
@@ -4334,10 +4336,95 @@ query_only 切换、EXPLAIN、事务、
 FK 父表与索引名腾挪规则、无可腾挪
 残余界、三表 CTAS 加一界）。全量
 test_sci 858 passed/0 failed（基线
-856，新增 ro126 双侧两项）。下一步：VACUUM
-INTO 表达式文件名/file: URI、save
+856，新增 ro126 双侧两项）。下一步：save
 符号链接与权限位、sqlite_ 前缀保留
-名，或 pg/mysql 真服务器差分。
+名，或 pg/mysql 真服务器差分（VACUUM
+INTO 表达式文件名/file: URI 已由
+单元127 收口）。
+
+单元127 sqlite VACUUM INTO 表达式文件名
+与 file: URI（interp+ASM 同语义，口径先经
+python3 sqlite3 3.45.1 实测）：收口单元112
+两项偏离。表达式文件名：INTO 后先按既有
+表达式文法解析（节点 32/深度 16/格 31B 界
+沿用），失败回退单元112 plain 形（≤1024B
+文本字面量、括号形、?、非文本字面量）；
+拼接 ||（含数字/blob 拼接）、标量函数、
+CAST、coalesce、CASE（简单/搜索）、
+COLLATE、标量子查询、? 参数拼接、blob
+字面量 x'hex'（仅文件名表达式内、≤31B）
+均可用，求值结果须文本、非文本（NULL
+拼接、CAST AS BLOB、算术、EXISTS、空标量
+子查询）执行回 1 不造文件；列引用（含
+未取 CASE 分支内）、未知函数、聚合、
+已知函数错元数在 main 解析期回 1（同
+SQLite 码；EXISTS/聚合 SQLite 为执行期
+回 1，阶段偏离），未知 collation 按
+binary（同实测）；VACUUM temp/未知 schema
+不解析文件名（temp INTO 列引用/未知函数/
+坏子查询/坏 URI 均 no-op 成功、未知
+schema 先回 1，同实测），名字解析错误
+先于事务检查、合法表达式与非文本结果
+在事务内回事务 1，query_only 不掩盖解析/
+非文本错误（均同实测）；EXPLAIN 只解析
+不执行。诚实有界：表达式文本字面量与
+拼接/replace 结果超 31B 格界回 1、不静默
+截断成另一文件名（CASE/coalesce 未取
+分支超界不回错，短路同实测；SQLite 长
+表达式可写、超长回 14，明记偏离），
+比较/逻辑形（=、AND/OR/NOT、IN、LIKE、
+BETWEEN）与双引号文件名不在文法内回 1
+（SQLite 求值为非文本回 1、双引号经 DQS
+可用，明记偏离），?1/命名参数、标量子
+查询无 FROM 形与 schema 限定表名沿用
+既有引擎界回 1；附加库 VACUUM 标量子
+查询按目标 schema 解析（SQLite 未限定
+表名先查 main，明记偏离）。file: URI：
+文件名文本先在首个 NUL 截断再按单元111
+URI 口径解析（小写 file: 才解释、大写
+FILE: 为字面名；authority 只认空/localhost
+否则回 1；fragment 先于 query 截断；
+路径百分号解码、坏 % 字面、+ 字面；
+mode=ro/rw/rwc/memory、坏 mode 回 1；
+immutable 真值口径同单元111），INTO
+特例同实测：解码 %00 截断路径（open 回
+1）、mode=ro 后再升 rw/rwc 回 1（open 回
+3）、瞬时目标（file:、file::memory:、
+mode=memory）不写文件而 mode=ro 瞬时回
+8、immutable 瞬时成功；mode=ro/rw 目标
+不存在回 14 不建文件，immutable 不存在
+先建空文件再回 8，mode=memory 忽略已存
+目标；已存目标分类沿用单元112（有效库
+回 1、垃圾回 26、空/1B 可写），只读目标
+（mode=ro/immutable 的空/1B、无写权限位
+的空/1B）回 8，mode=ro 目录回 10、其余
+目录回 14；URI 解析错误/已存分类/
+mode=ro/rw 不存在先于 query_only 回 8，
+可写不存在目标先建空文件再回 8（同
+实测顺序）；表达式/参数产出的 URI 同样
+解释，只读源句柄可 INTO，副本
+schema_version +1、源不变（同单元112）。
+偏离明记：cache/vfs/nolock 等参数沿用
+单元111 忽略口径（SQLite cache=xyz、
+vfs=未知回 1），参数值不做百分号解码
+（SQLite 解码），无写权限位目标回 8 已
+实现但语料无 chmod 外部函数未覆盖；
+file:///abs 与 localhost 形实测可用、
+语料以相对形覆盖（单元111 语料已覆盖
+localhost open）。新增 vacuum127 双侧同
+语料 337 项检查（表达式全形与坏形/超界/
+短路、temp/未知 schema 不解析、事务与
+query_only 序、URI 相对/百分号/fragment/
+mode/immutable 矩阵与已存分类、瞬时形、
+只读源、prepare/bind/step/reset、
+query_json、EXPLAIN、附加库 INTO、副本
+重开 schema_version/user_version/行保留）；
+vacuum112 语料 'a'||'b'/upper('x') 两项
+预期随新语义改成功并清理产物。全量
+test_sci 860 passed/0 failed（基线
+858，新增 vacuum127 双侧两项）。下一步：save 符号链接
+与权限位、sqlite_ 前缀保留名，或
+pg/mysql 真服务器差分。
 
 ## 已知偏差（与 sci 的语义近似点）
 
