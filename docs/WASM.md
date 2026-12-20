@@ -2874,3 +2874,26 @@ peephole mid 三趟扫描（local
 test_wasm 76/76，缺口 0。契约项
 仍等裁决。详见
 RESULT-WASM-UNIT160.md。
+
+## unit161 自选热点
+
+定价：963 collect_macros 12.0、
+collect_file 11.2、check_forbidden
+7.3；si classify 18.5（assign_call
+5.9、process 9.3 referee）；si_build
+whole 10.4、analyses 8.9。
+落地：宏展开缓存（msorted/mlhs_pct
+首展填充，原每调用点重排参数+
+重算 body lhs）+ collect_file
+首字节门（963_check +0.3%/反序
+基线快 0.3% 方向不一致，漂移
+披露）；rewrite_store_load 顶层
+状态传递（无转发返回原 list）+
+segment split 顶层 walk（累计
+si_build +2.4%/反序基线慢 1.0%
+方向不一致，漂移披露）。探针
+59 例逐字同。examples186 705,535B
+哈希不变。普查 1942/1942，
+test_wasm 76/76，缺口 0。契约项
+仍等裁决。详见
+RESULT-WASM-UNIT161.md。
