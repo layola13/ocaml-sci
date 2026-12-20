@@ -20952,8 +20952,11 @@ and call_builtin it name args =
          untouched.  Illegal pointers follow strlen's
          existing loud trap (block_bytes Panic 105 for
          null/invalid, Runtime_error for non-pointers).  A
-         block with no NUL before its end is bounded like
-         strlen: no hit within the block returns NULL. *)
+         block with no NUL before its end follows the slack
+         model (bytes past a live block read as zero, as in
+         printf_cstr; @const blocks carry no trailing NUL):
+         searching for '\000' hits the virtual terminator at
+         the block end, any other char misses with NULL. *)
       let pv = need 0 in
       let target =
         Char.chr (Int64.to_int (Int64.logand (to_int64 (need 1)) 0xFFL))
@@ -20964,13 +20967,16 @@ and call_builtin it name args =
            let start = Int64.to_int off in
            let i = ref start in
            let found = ref (-1) in
-           while !found < 0 && !i < Bytes.length bytes do
+           let hit_nul = ref false in
+           while !found < 0 && not !hit_nul && !i < Bytes.length bytes do
              let byte = Bytes.get bytes !i in
              if byte = target then found := !i
-             else if byte = '\000' then i := Bytes.length bytes
+             else if byte = '\000' then hit_nul := true
              else incr i
            done;
            if !found >= 0 then VPtr (b, Int64.of_int !found)
+           else if (not !hit_nul) && target = '\000' then
+             VPtr (b, Int64.of_int (max start (Bytes.length bytes)))
            else null_ptr
        | _ -> raise (Runtime_error "strchr expects a pointer"))
   | "printf" ->
