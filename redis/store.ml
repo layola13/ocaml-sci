@@ -5084,8 +5084,30 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
      (match found with
       | Some (ty, n) -> Resp.Bulk (Some (Printf.sprintf "Hash table stats for key %s:\n type: %s\n number of elements: %d\n" k ty n))
       | None -> if exists k then Resp.Error "ERR The specified key is not a hash, set or zset" else Resp.Error "ERR no such key")
- | "DEBUG"::"ZIPMAP"::_, [_;_;k] -> if exists k then Resp.Bulk (Some "ZIPMAP") else Resp.Error "ERR no such key"
- | "DEBUG"::"HELP"::_, [_;_] -> Resp.Array (Some (List.map (fun s->Resp.Bulk (Some s)) ["DEBUG <subcommand> [<arg> ...]. Subcommands are:";"DIGEST\n    Return the SHA1 digest of the whole dataset.";"DIGEST-VALUE <key>\n    Return the SHA1 digest of the value of a key.";"HELP\n    Return this help.";"HTSTATS <key> [full]\n    Return hash table statistics for a hash, set or zset key.";"OBJECT <key>\n    Return object information.";"POPULATE <count> [<prefix>] [<size>]\n    Create <count> string keys named <prefix>:<i> with random values.";"RELOAD\n    Save the dataset to disk and reload it.";"SDSLEN <key>\n    Return SDS length information.";"SLEEP <seconds>\n    Sleep for the given number of seconds."]))
+ | "DEBUG"::"ZIPMAP"::_, [_;_;k] ->
+     (* Real zipmap encoding of the hash (Redis zipmap format): zmlen byte
+        (254 when >=254 entries), then per entry klen/key/vlen/free=0/value
+        with lengths <254 in one byte else 254 + 4-byte little-endian, and a
+        terminating 255 byte. Entries are sorted by field for determinism
+        (Redis preserves insertion order; noted as partial alignment). *)
+     (match Hashtbl.find_opt hashes k with
+      | Some h ->
+        let enc_len b n =
+          if n < 254 then Buffer.add_char b (Char.chr n)
+          else (Buffer.add_char b (Char.chr 254);
+                for i = 0 to 3 do Buffer.add_char b (Char.chr ((n lsr (8*i)) land 0xff)) done) in
+        let entries = Hashtbl.fold (fun f v a -> (f, v) :: a) h []
+                      |> List.sort (fun (a,_) (b,_) -> String.compare a b) in
+        let b = Buffer.create 64 in
+        Buffer.add_char b (Char.chr (if List.length entries < 254 then List.length entries else 254));
+        List.iter (fun (f, v) ->
+          enc_len b (String.length f); Buffer.add_string b f;
+          enc_len b (String.length v); Buffer.add_char b '\000';
+          Buffer.add_string b v) entries;
+        Buffer.add_char b (Char.chr 255);
+        Resp.Bulk (Some (Buffer.contents b))
+      | None -> if exists k then Resp.Error "ERR The specified key is not a hash" else Resp.Error "ERR no such key")
+ | "DEBUG"::"HELP"::_, [_;_] -> Resp.Array (Some (List.map (fun s->Resp.Bulk (Some s)) ["DEBUG <subcommand> [<arg> ...]. Subcommands are:";"DIGEST\n    Return the SHA1 digest of the whole dataset.";"DIGEST-VALUE <key>\n    Return the SHA1 digest of the value of a key.";"HELP\n    Return this help.";"HTSTATS <key> [full]\n    Return hash table statistics for a hash, set or zset key.";"OBJECT <key>\n    Return object information.";"POPULATE <count> [<prefix>] [<size>]\n    Create <count> string keys named <prefix>:<i> with random values.";"RELOAD\n    Save the dataset to disk and reload it.";"SDSLEN <key>\n    Return SDS length information.";"SLEEP <seconds>\n    Sleep for the given number of seconds.";"ZIPMAP <key>\n    Return the zipmap encoding of a hash key."]))
  | "DEBUG"::_, _ -> Resp.Error "ERR unknown subcommand or wrong number of arguments"
  | "MONITOR"::_, [_] -> Resp.Simple "OK"
  | "MONITOR"::_, _ -> Resp.Error "ERR wrong number of arguments for 'monitor' command"
