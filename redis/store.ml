@@ -5257,8 +5257,67 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
  | "DEBUG"::"PANIC"::_, [_;_] -> (prerr_endline "DEBUG PANIC: simulating a server panic"; flush stdout; flush stderr; Sys.set_signal Sys.sigabrt Sys.Signal_default; Unix.kill (Unix.getpid ()) Sys.sigabrt; Unix.sleep 5; exit 134)
  | "DEBUG"::"OOM"::_, [_;_] -> (prerr_endline "DEBUG OOM: simulating an out of memory error"; flush stdout; flush stderr; Sys.set_signal Sys.sigabrt Sys.Signal_default; Unix.kill (Unix.getpid ()) Sys.sigabrt; Unix.sleep 5; exit 134)
  | "DEBUG"::"ASSERT"::_, [_;_] -> (prerr_endline "DEBUG ASSERT: assertion failed"; flush stdout; flush stderr; Sys.set_signal Sys.sigabrt Sys.Signal_default; Unix.kill (Unix.getpid ()) Sys.sigabrt; Unix.sleep 5; exit 134)
- | "DEBUG"::"LISTPACK"::_, [_;_;k] -> if exists k then Resp.Bulk (Some "LISTPACK") else Resp.Error "ERR no such key"
- | "DEBUG"::"HELP"::_, [_;_] -> Resp.Array (Some (List.map (fun s->Resp.Bulk (Some s)) ["DEBUG <subcommand> [<arg> ...]. Subcommands are:";"ASSERT\n    Crash the server with an assertion failure.";"DIGEST\n    Return the SHA1 digest of the whole dataset.";"DIGEST-VALUE <key>\n    Return the SHA1 digest of the value of a key.";"ERROR <message>\n    Return an error reply with the given message.";"HELP\n    Return this help.";"HTSTATS <key> [full]\n    Return hash table statistics for a hash, set or zset key.";"LOADAOF\n    Load the append only file into the dataset.";"MALLOC\n    Return memory allocator statistics.";"OBJECT <key>\n    Return object information.";"OBJECT-COUNT\n    Return the total number of objects in the dataset.";"OOM\n    Crash the server simulating an out of memory error.";"PANIC\n    Crash the server simulating a panic.";"POPULATE <count> [<prefix>] [<size>]\n    Create <count> string keys named <prefix>:<i> with random values.";"PROTOCOL <type>\n    Return a sample reply of the given RESP type.";"QUICKLIST <key>\n    Return the elements of a list key.";"RELOAD\n    Save the dataset to disk and reload it.";"SDSLEN <key>\n    Return SDS length information.";"SEGFAULT\n    Crash the server with a segmentation fault.";"SLEEP <seconds>\n    Sleep for the given number of seconds.";"ZIPMAP <key>\n    Return the zipmap encoding of a hash key."]))
+ | "DEBUG"::"LISTPACK"::_, [_;_;k] ->
+     (* DEBUG LISTPACK <key>: real listpack binary encoding (Redis listpack
+        format) of the collection: 6-byte header (LE32 total bytes, LE16
+        element count, 65535 when >= 65535), then per element an encoding
+        (7/13/16/24/32/64-bit int for canonical integers, else 6/12/32-bit
+        string) plus its backlen, terminated by 0xFF. Hash fields and set
+        members are sorted for determinism (Redis keeps insertion order;
+        partial alignment), zset pairs are in score order, list elements in
+        list order. No listpack-size threshold conversion is modelled. *)
+     if expired k then Resp.Error "ERR no such key"
+     else
+       let elems = match Hashtbl.find_opt hashes k with
+         | Some h -> Some (Hashtbl.fold (fun f v a -> (f, v) :: a) h []
+                           |> List.sort (fun (a, _) (b, _) -> String.compare a b)
+                           |> List.concat_map (fun (f, v) -> [f; v]))
+         | None -> (match Hashtbl.find_opt lists k with
+           | Some l -> Some !l
+           | None -> (match Hashtbl.find_opt sets k with
+             | Some h -> Some (Hashtbl.fold (fun m () a -> m :: a) h [] |> List.sort String.compare)
+             | None -> (match Hashtbl.find_opt zsets k with
+               | Some h -> Some (Hashtbl.fold (fun m sc a -> (sc, m) :: a) h []
+                                 |> List.sort (fun (a, x) (b, y) -> if a <> b then compare a b else compare x y)
+                                 |> List.concat_map (fun (sc, m) -> [m; Printf.sprintf "%g" sc]))
+               | None -> None))) in
+       (match elems with
+        | None -> if exists k then Resp.Error "ERR The specified key is not a hash, list, set or zset" else Resp.Error "ERR no such key"
+        | Some elems ->
+          let le b v n = for i = 0 to n - 1 do Buffer.add_char b (Char.chr (Int64.to_int (Int64.logand (Int64.shift_right_logical v (8 * i)) 0xffL))) done in
+          let enc_entry s =
+            let b = Buffer.create (String.length s + 6) in
+            (match Int64.of_string_opt s with
+             | Some v when Int64.to_string v = s ->
+               if v >= 0L && v <= 127L then Buffer.add_char b (Char.chr (Int64.to_int v))
+               else if v >= -4096L && v <= 4095L then (Buffer.add_char b (Char.chr (0xc0 lor ((Int64.to_int v lsr 8) land 0x1f))); Buffer.add_char b (Char.chr (Int64.to_int v land 0xff)))
+               else if v >= -32768L && v <= 32767L then (Buffer.add_char b (Char.chr 0xf1); le b v 2)
+               else if v >= -8388608L && v <= 8388607L then (Buffer.add_char b (Char.chr 0xf2); le b v 3)
+               else if v >= -2147483648L && v <= 2147483647L then (Buffer.add_char b (Char.chr 0xf3); le b v 4)
+               else (Buffer.add_char b (Char.chr 0xf4); le b v 8)
+             | _ ->
+               let n = String.length s in
+               if n < 64 then (Buffer.add_char b (Char.chr (0x80 lor n)); Buffer.add_string b s)
+               else if n < 4096 then (Buffer.add_char b (Char.chr (0xe0 lor (n lsr 8))); Buffer.add_char b (Char.chr (n land 0xff)); Buffer.add_string b s)
+               else (Buffer.add_char b (Char.chr 0xf0); le b (Int64.of_int n) 4; Buffer.add_string b s));
+            let e = Buffer.contents b in
+            let l = String.length e in
+            let backlen =
+              if l <= 127 then String.make 1 (Char.chr l)
+              else if l < 16384 then String.init 2 (function 0 -> Char.chr (l lsr 7) | _ -> Char.chr ((l land 127) lor 128))
+              else if l < 2097152 then String.init 3 (function 0 -> Char.chr (l lsr 14) | 1 -> Char.chr (((l lsr 7) land 127) lor 128) | _ -> Char.chr ((l land 127) lor 128))
+              else if l < 268435456 then String.init 4 (function 0 -> Char.chr (l lsr 21) | 1 -> Char.chr (((l lsr 14) land 127) lor 128) | 2 -> Char.chr (((l lsr 7) land 127) lor 128) | _ -> Char.chr ((l land 127) lor 128))
+              else String.init 5 (function 0 -> Char.chr (l lsr 28) | 1 -> Char.chr (((l lsr 21) land 127) lor 128) | 2 -> Char.chr (((l lsr 14) land 127) lor 128) | 3 -> Char.chr (((l lsr 7) land 127) lor 128) | _ -> Char.chr ((l land 127) lor 128)) in
+            e ^ backlen in
+          let body = String.concat "" (List.map enc_entry elems) in
+          let total = 6 + String.length body + 1 in
+          let out = Buffer.create total in
+          le out (Int64.of_int total) 4;
+          le out (Int64.of_int (if List.length elems < 65535 then List.length elems else 65535)) 2;
+          Buffer.add_string out body;
+          Buffer.add_char out (Char.chr 0xff);
+          Resp.Bulk (Some (Buffer.contents out)))
+ | "DEBUG"::"HELP"::_, [_;_] -> Resp.Array (Some (List.map (fun s->Resp.Bulk (Some s)) ["DEBUG <subcommand> [<arg> ...]. Subcommands are:";"ASSERT\n    Crash the server with an assertion failure.";"DIGEST\n    Return the SHA1 digest of the whole dataset.";"DIGEST-VALUE <key>\n    Return the SHA1 digest of the value of a key.";"ERROR <message>\n    Return an error reply with the given message.";"HELP\n    Return this help.";"HTSTATS <key> [full]\n    Return hash table statistics for a hash, set or zset key.";"LISTPACK <key>\n    Return the listpack encoding of a hash, list, set or zset key.";"LOADAOF\n    Load the append only file into the dataset.";"MALLOC\n    Return memory allocator statistics.";"OBJECT <key>\n    Return object information.";"OBJECT-COUNT\n    Return the total number of objects in the dataset.";"OOM\n    Crash the server simulating an out of memory error.";"PANIC\n    Crash the server simulating a panic.";"POPULATE <count> [<prefix>] [<size>]\n    Create <count> string keys named <prefix>:<i> with random values.";"PROTOCOL <type>\n    Return a sample reply of the given RESP type.";"QUICKLIST <key>\n    Return the elements of a list key.";"RELOAD\n    Save the dataset to disk and reload it.";"SDSLEN <key>\n    Return SDS length information.";"SEGFAULT\n    Crash the server with a segmentation fault.";"SLEEP <seconds>\n    Sleep for the given number of seconds.";"ZIPMAP <key>\n    Return the zipmap encoding of a hash key."]))
  | "DEBUG"::_, _ -> Resp.Error "ERR unknown subcommand or wrong number of arguments"
  | "MONITOR"::_, [_] -> Resp.Simple "OK"
  | "MONITOR"::_, _ -> Resp.Error "ERR wrong number of arguments for 'monitor' command"
