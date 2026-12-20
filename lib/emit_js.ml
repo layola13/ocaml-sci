@@ -1465,11 +1465,30 @@ function __run_main() {
   }
 }
 let __fns = [];
+/* Arity-specialized indirect calls (startup runtime): the
+   generic form allocates an argument array and spreads it on
+   every closure apply (the whole program has three
+   call_indirect sites, arity 1 and 3, dynamically hot --
+   7% self time in the --version profile, 2026-12-20).
+   Microbenchmark: arity form ~2x the array form.  Unused
+   arities are pruned with the rest of the runtime.  The fn
+   index needs no trunc: function values are integer indices
+   (Number or signed-held BigInt), and a fractional index
+   would miss the table and throw, as a non-function should. */
 function __call_indirect(fn, args) {
-  const f = __fns[$t(__num(fn)) - 1];
+  const f = __fns[(typeof fn === "bigint" ? Number(fn) : fn) - 1];
   if (!f) throw new Error("sa-js: call_indirect target is not a function pointer");
   return f(...args);
 }
+function $c0(fn) { const f = __fns[(typeof fn === "bigint" ? Number(fn) : fn) - 1]; if (!f) throw new Error("sa-js: call_indirect target is not a function pointer"); return f(); }
+function $c1(fn, a) { const f = __fns[(typeof fn === "bigint" ? Number(fn) : fn) - 1]; if (!f) throw new Error("sa-js: call_indirect target is not a function pointer"); return f(a); }
+function $c2(fn, a, b) { const f = __fns[(typeof fn === "bigint" ? Number(fn) : fn) - 1]; if (!f) throw new Error("sa-js: call_indirect target is not a function pointer"); return f(a, b); }
+function $c3(fn, a, b, c) { const f = __fns[(typeof fn === "bigint" ? Number(fn) : fn) - 1]; if (!f) throw new Error("sa-js: call_indirect target is not a function pointer"); return f(a, b, c); }
+function $c4(fn, a, b, c, d) { const f = __fns[(typeof fn === "bigint" ? Number(fn) : fn) - 1]; if (!f) throw new Error("sa-js: call_indirect target is not a function pointer"); return f(a, b, c, d); }
+function $c5(fn, a, b, c, d, e) { const f = __fns[(typeof fn === "bigint" ? Number(fn) : fn) - 1]; if (!f) throw new Error("sa-js: call_indirect target is not a function pointer"); return f(a, b, c, d, e); }
+function $c6(fn, a, b, c, d, e, g) { const f = __fns[(typeof fn === "bigint" ? Number(fn) : fn) - 1]; if (!f) throw new Error("sa-js: call_indirect target is not a function pointer"); return f(a, b, c, d, e, g); }
+function $c7(fn, a, b, c, d, e, g, h) { const f = __fns[(typeof fn === "bigint" ? Number(fn) : fn) - 1]; if (!f) throw new Error("sa-js: call_indirect target is not a function pointer"); return f(a, b, c, d, e, g, h); }
+function $c8(fn, a, b, c, d, e, g, h, i) { const f = __fns[(typeof fn === "bigint" ? Number(fn) : fn) - 1]; if (!f) throw new Error("sa-js: call_indirect target is not a function pointer"); return f(a, b, c, d, e, g, h, i); }
 function __sdiv(a, b) { if (b === 0) __panic(100, "division by zero"); return $t(a / b); }
 function __srem(a, b) { if (b === 0) __panic(100, "division by zero"); return a % b; }
 function __u(a) { return Number(__u64(a)); }
@@ -2902,8 +2921,21 @@ function __sys_read_file(pathPtr, pathLen, lenSlot) {
    (154k of 155k in the connect sample) even though the helper
    converts again.  Internal prelude callers keep the 2/3-arg
    [__load]/[$w] aliases. */
+/* i64/u64/f64 loads are all the signed-held BigInt word and
+   99.6% of generated loads (connect census 2026-12-20:
+   153784 of 154171 $l/$s sites are "i64"); the specialized
+   $L/$S skip the type string and the switch.  Pointer
+   normalization needs no trunc: bases are integer offsets
+   (Number or BigInt) and DataView itself truncates a
+   fractional index, so dropping Math.trunc is unobservable. */
+function $L(ptr, off) {
+  return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + (off || 0), true);
+}
+function $S(ptr, v, off) {
+  __dv.setBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + (off || 0), __i64(v), true);
+}
 function $l(ptr, ty, off) {
-  ptr = $t(__num(ptr)) + (off || 0);
+  ptr = (typeof ptr === "bigint" ? Number(ptr) : ptr) + (off || 0);
   switch (ty) {
     case "i1": case "i8": return __dv.getInt8(ptr);
     case "u8": return __dv.getUint8(ptr);
@@ -2925,7 +2957,7 @@ function $l(ptr, ty, off) {
 }
 const __load = $l;
 function $s(ptr, ty, v, off) {
-  ptr = $t(__num(ptr)) + (off || 0);
+  ptr = (typeof ptr === "bigint" ? Number(ptr) : ptr) + (off || 0);
   switch (ty) {
     case "i1": case "i8": case "u8":
       __dv.setUint8(ptr, __trunc(v, 8)); return;
@@ -30803,6 +30835,14 @@ type ctx = {
      inline against them in [op_js]. *)
   int_regs : (string, unit) Hashtbl.t;
   small_regs : (string, unit) Hashtbl.t;
+  (* Registers that may hold a fallible [status, payload] pair
+     array (fallible-call / call-indirect destinations and
+     copies of those, from [infer_int_regs]'s [pair_a] set).
+     A [Load] whose base is absent here cannot be reading a
+     pair slot, so the [Array.isArray] guard is elided --
+     that guard was on every generated load (59920 sites in
+     the connect sample, 1.1M in the full program). *)
+  pair_regs : (string, unit) Hashtbl.t;
   (* Swapped to the body buffer while generating, so the
      runtime prelude can be pruned against the finished body
      (see [prune_runtime]). *)
@@ -35868,6 +35908,31 @@ let call_js ctx dst func args =
    ~21 bytes shorter each and evaluates the same register
    truthiness (Number and BigInt alike).  A jump to [next]
    emits nothing: switch fallthrough enters the next case. *)
+(* Load/store emission shared by the plain and atomic forms:
+   i64 (and the identical u64/f64 load) goes through the
+   specialized [$L]/[$S]; everything else keeps [$l]/[$s]. *)
+let load_expr ctx base ty offset =
+  match ty with
+  | I64 | U64 | F64 ->
+      Printf.sprintf "$L(%s,%Ld)" (reg_name ctx base) offset
+  | _ ->
+      Printf.sprintf "$l(%s,%s,%Ld)" (reg_name ctx base)
+        (js_string (prim_type_name ty)) offset
+
+(* [$S] also serves u64/ptr stores: [setBigInt64] writes the
+   same bytes as the [setBigUint64]/[asUintN] form. *)
+let store_expr ctx base ty value_js_str offset =
+  match ty with
+  | I64 | U64 | Ptr ->
+      Printf.sprintf "$S(%s,%s,%Ld)" (reg_name ctx base) value_js_str
+        offset
+  | _ ->
+      Printf.sprintf "$s(%s,%s,%s,%Ld)" (reg_name ctx base)
+        (js_string (prim_type_name ty)) value_js_str offset
+
+let store_stmt ctx base ty value offset =
+  store_expr ctx base ty (value_js ctx value) offset ^ ";"
+
 let inst_js ctx jump next body =
   match body with
   | Label _ -> ("", false)
@@ -35875,18 +35940,23 @@ let inst_js ctx jump next body =
       (Printf.sprintf "%s=$m(%s);" (reg_name ctx dst) (value_js ctx size),
        false)
   | Load { dst; base; offset; ty; is_take = _ } ->
-      (Printf.sprintf
-         "%s=Array.isArray(%s)?(%Ld===0?%s[0]:%Ld===8?%s[1]:0):$l(%s,%s,%Ld);"
-         (reg_name ctx dst) (reg_name ctx base) offset (reg_name ctx base) offset
-         (reg_name ctx base) (reg_name ctx base)
-         (js_string (prim_type_name ty)) offset,
-       false)
+      (* Load-from-fallible: a pair base reads its status/
+         payload slot.  Bases proven non-pair (see
+         [pair_regs]) skip the guard entirely. *)
+      if Hashtbl.mem ctx.pair_regs base then
+        (Printf.sprintf
+           "%s=Array.isArray(%s)?(%Ld===0?%s[0]:%Ld===8?%s[1]:0):%s;"
+           (reg_name ctx dst) (reg_name ctx base) offset
+           (reg_name ctx base) offset (reg_name ctx base)
+           (load_expr ctx base ty offset),
+         false)
+      else
+        (Printf.sprintf "%s=%s;" (reg_name ctx dst)
+           (load_expr ctx base ty offset),
+         false)
   | Store { base; offset; value; ty } ->
       let ty = match ty with Some t -> t | None -> I64 in
-      (Printf.sprintf "$s(%s,%s,%s,%Ld);"
-         (reg_name ctx base) (js_string (prim_type_name ty))
-         (value_js ctx value) offset,
-       false)
+      (store_stmt ctx base ty value offset, false)
   | Borrow { dst; src; mut = _ } ->
       (* Borrowing an @const (e.g. [vt = &ONCE_VT]) yields the
          const's address, same as a Reg reference to it. *)
@@ -35920,8 +35990,15 @@ let inst_js ctx jump next body =
       let argv =
         String.concat "," (List.map (fun a -> value_js ctx a.aval) args)
       in
+      let arity = List.length args in
       let call =
-        Printf.sprintf "__call_indirect(%s,[%s])" (value_js ctx fn) argv
+        if arity <= 8 then
+          if arity = 0 then
+            Printf.sprintf "$c0(%s)" (value_js ctx fn)
+          else
+            Printf.sprintf "$c%d(%s,%s)" arity (value_js ctx fn) argv
+        else
+          Printf.sprintf "__call_indirect(%s,[%s])" (value_js ctx fn) argv
       in
       (match dst with
        | Some d -> (Printf.sprintf "%s=%s;" (reg_name ctx d) call, false)
@@ -35973,16 +36050,12 @@ let inst_js ctx jump next body =
   | Atomic_load { dst; base; offset; ty; ordering = _ } ->
       (* single-threaded JS: atomics are plain memory ops, as in
          the interpreter (108/109/363 corpus class) *)
-      (Printf.sprintf "%s = $l(%s,%s,%Ld);"
-         (reg_name ctx dst) (reg_name ctx base)
-         (js_string (prim_type_name ty)) offset,
+      (Printf.sprintf "%s=%s;" (reg_name ctx dst)
+         (load_expr ctx base ty offset),
        false)
   | Atomic_store { base; offset; value; ordering = _; ty } ->
       let ty = match ty with Some t -> t | None -> I64 in
-      (Printf.sprintf "$s(%s,%s,%s,%Ld);"
-         (reg_name ctx base) (js_string (prim_type_name ty))
-         (value_js ctx value) offset,
-       false)
+      (store_stmt ctx base ty value offset, false)
   | Cmpxchg { dst; ok; base; offset; expected; new_value; ty; _ } ->
       let ty = match ty with Some t -> t | None -> U64 in
       let bits = prim_type_bits ty in
@@ -35993,11 +36066,11 @@ let inst_js ctx jump next body =
         else Printf.sprintf "__ucmp(__cur, %s) === 0" (value_js ctx expected)
       in
       (Printf.sprintf
-         "{ const __cur = $l(%s,%s,%Ld); %s = __cur; \
-          if (%s) { $s(%s,%s,%s,%Ld);%s }%s }"
-         (reg_name ctx base) (js_string (prim_type_name ty)) offset
-         (reg_name ctx dst) cmp (reg_name ctx base)
-         (js_string (prim_type_name ty)) (value_js ctx new_value) offset
+         "{ const __cur = %s; %s = __cur; \
+          if (%s) { %s;%s }%s }"
+         (load_expr ctx base ty offset)
+         (reg_name ctx dst) cmp
+         (store_expr ctx base ty (value_js ctx new_value) offset)
          (match ok with
           | Some o -> Printf.sprintf " %s = 1;" (reg_name ctx o)
           | None -> "")
@@ -36024,10 +36097,10 @@ let inst_js ctx jump next body =
             Printf.sprintf "(__ucmp(__cur, %s) > 0 ? __cur : %s)" y y
       in
       (Printf.sprintf
-         "{ const __cur = $l(%s,%s,%Ld); \
-          $s(%s,%s,%s,%Ld); %s = __cur; }"
-         (reg_name ctx base) (js_string (prim_type_name ty)) offset
-         (reg_name ctx base) (js_string (prim_type_name ty)) nv offset
+         "{ const __cur = %s; \
+          %s; %s = __cur; }"
+         (load_expr ctx base ty offset)
+         (store_expr ctx base ty nv offset)
          (reg_name ctx dst),
        false)
   | Fence _ -> ("", false)
@@ -36396,6 +36469,18 @@ let infer_int_regs ctx sig_ insts =
     pair
   in
   let pair_a = build_pair false in
+  (* Publish for [inst_js]'s load-guard elision.  Soundness:
+     the only array producers are fallible-declared call
+     results ([call_js] wraps/unwraps to exactly that) and
+     call-indirect results (unknown signature); copies
+     (assign/borrow/raw-cast/assume/ctsel) propagate the
+     mark to a fixpoint.  Every other definition yields a
+     Number/BigInt (alloc/load/op/try-payload/atomic), memory
+     never holds an array (stores go through [__i64]), and
+     parameters are trusted to their declared prim type --
+     the same trust the integer seed above places. *)
+  Hashtbl.clear ctx.pair_regs;
+  Hashtbl.iter (fun r () -> Hashtbl.replace ctx.pair_regs r ()) pair_a;
   let pair = build_pair true in
   let refine seed defs =
     let cand = Hashtbl.create 64 in
@@ -37094,6 +37179,7 @@ let emit_js ?(test_mode = false) m ~format =
       num_regs = Hashtbl.create 64;
       int_regs = Hashtbl.create 64;
       small_regs = Hashtbl.create 64;
+      pair_regs = Hashtbl.create 64;
       out = Buffer.create 8192;
     }
   in
