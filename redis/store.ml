@@ -4829,7 +4829,11 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
  | "SCRIPT"::_, _ -> Resp.Error "ERR syntax error"
  | "FCALL"::_, _::rest -> fcall_command ~readonly:false rest
  | "FCALL_RO"::_, _::rest -> fcall_command ~readonly:true rest
- | "SLOWLOG"::_, _ -> Resp.Array (Some [])
+ | "SLOWLOG"::"GET"::_, [_;_;] -> Resp.Array (Some [])
+ | "SLOWLOG"::"GET"::_, [_;_;_] -> Resp.Array (Some [])
+ | "SLOWLOG"::"LEN"::_, [_;_] -> Resp.Int 0L
+ | "SLOWLOG"::"RESET"::_, [_;_] -> Resp.Simple "OK"
+ | "SLOWLOG"::_, _ -> Resp.Error "ERR unknown subcommand or wrong number of arguments"
  | "CONFIG"::"GET"::_, _::_::pat::[] ->
    let params = [ ("maxmemory-policy", !maxmemory_policy);
                   ("lfu-log-factor", string_of_int !lfu_log_factor);
