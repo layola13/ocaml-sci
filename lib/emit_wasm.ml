@@ -6054,80 +6054,103 @@ let rec ei_exists lay = function
        | Call { func; _ } -> inline_mem lay func || ei_exists lay rest
        | _ -> ei_exists lay rest)
 
+(* unit 179: expand_inline_calls closures at top level (was
+   expand closure + List.for_all/map2/concat_map closures +
+   straight go recursion + counter/expanded_any refs per
+   function).  Site order, counter numbering, binds/body
+   order, straight shape and profile counts verbatim. *)
+type ei_state = {
+  ei_m : module_;
+  ei_lay : layout;
+  mutable ei_counter : int;
+  mutable ei_any : bool;
+}
+
+let rec ei_no_float = function
+  | [] -> true
+  | a :: rest ->
+      (match a.aval with Float_lit _ -> false | _ -> ei_no_float rest)
+
+let rec ei_binds inst p params args =
+  match params, args with
+  | [], [] -> []
+  | prm :: ps, arg :: ars ->
+      { inst with
+        body = Assign { dst = p ^ prm.pname; src = arg.aval } }
+      :: ei_binds inst p ps ars
+  | _ -> []
+
+let rec ei_straight = function
+  | [] -> true
+  | [ { body = Return _; _ } ] -> true
+  | { body = (Jmp _ | Br _ | Br_null _ | Return _); _ } :: _ -> false
+  | _ :: rest -> ei_straight rest
+
+let rec ei_body f cont straight dst acc = function
+  | [] -> List.rev acc
+  | ci :: rest ->
+      let acc =
+        match ci.body with
+        | Return v ->
+            let assign =
+              match dst, v with
+              | Some d, Some v ->
+                  [ { ci with
+                      body = Assign { dst = d;
+                                      src = rename_value f v } } ]
+              | Some d, None ->
+                  [ { ci with
+                      body = Assign { dst = d; src = Imm 0L } } ]
+              | None, _ -> []
+            in
+            if straight then List.rev_append assign acc
+            else List.rev_append
+                   (assign @ [ { ci with body = Jmp cont } ]) acc
+        | Label _ when straight -> acc
+        | _ -> { ci with body = rename_body f f ci.body } :: acc
+      in
+      ei_body f cont straight dst acc rest
+
+let ei_expand st inst =
+  match inst.body with
+  | Call { dst; func; args }
+    when inline_mem st.ei_lay func ->
+      (match Hashtbl.find_opt st.ei_lay.sig_of func with
+       | Some cs
+         when List.length args = List.length cs.params
+              && ei_no_float args ->
+           st.ei_counter <- st.ei_counter + 1;
+           st.ei_any <- true;
+           if profile_on then profile_cnt.(9) <- profile_cnt.(9) + 1;
+           let p = Printf.sprintf "__inl%d_" st.ei_counter in
+           let f r = p ^ r in
+           let cont = p ^ "cont" in
+           let binds = ei_binds inst p cs.params args in
+           let (start, stop) = func_range st.ei_m cs in
+           let callee =
+             List.init (stop - start)
+               (fun i -> st.ei_m.insts.(start + i))
+           in
+           if profile_on then
+             profile_cnt.(10) <- profile_cnt.(10) + (stop - start);
+           (* straight-line shape (no internal branches, at most
+              a trailing Return): no continuation label/jmp, the
+              body merges into the caller's segment -- the cont
+              segment otherwise costs more bytes than the call *)
+           let straight = ei_straight callee in
+           let body = ei_body f cont straight dst [] callee in
+           if straight then binds @ body
+           else binds @ body @ [ { inst with body = Label cont } ]
+       | _ -> [ inst ])
+  | _ -> [ inst ]
+
+let rec ei_walk st acc = function
+  | [] -> List.rev acc
+  | inst :: rest ->
+      ei_walk st (List.rev_append (ei_expand st inst) acc) rest
+
 let expand_inline_calls m lay (insts : instruction list) =
   if profile_on then profile_cnt.(8) <- profile_cnt.(8) + 1;
-  let counter = ref 0 in
-  let expanded_any = ref false in
-  let expand inst =
-    match inst.body with
-    | Call { dst; func; args }
-      when inline_mem lay func ->
-        (match Hashtbl.find_opt lay.sig_of func with
-         | Some cs
-           when List.length args = List.length cs.params
-                && List.for_all
-                     (fun a -> match a.aval with
-                        | Float_lit _ -> false | _ -> true)
-                     args ->
-             incr counter;
-             expanded_any := true;
-             if profile_on then profile_cnt.(9) <- profile_cnt.(9) + 1;
-             let p = Printf.sprintf "__inl%d_" !counter in
-             let f r = p ^ r in
-             let cont = p ^ "cont" in
-             let binds =
-               List.map2
-                 (fun prm arg ->
-                    { inst with
-                      body = Assign { dst = f prm.pname; src = arg.aval } })
-                 cs.params args
-             in
-             let (start, stop) = func_range m cs in
-             let callee =
-               List.init (stop - start) (fun i -> m.insts.(start + i))
-             in
-             if profile_on then
-               profile_cnt.(10) <- profile_cnt.(10) + (stop - start);
-             (* straight-line shape (no internal branches, at most
-                a trailing Return): no continuation label/jmp, the
-                body merges into the caller's segment -- the cont
-                segment otherwise costs more bytes than the call *)
-             let straight =
-               let rec go = function
-                 | [] -> true
-                 | [ { body = Return _; _ } ] -> true
-                 | { body = (Jmp _ | Br _ | Br_null _ | Return _); _ }
-                   :: _ -> false
-                 | _ :: rest -> go rest
-               in
-               go callee
-             in
-             let body =
-               callee
-               |> List.concat_map (fun ci ->
-                    match ci.body with
-                    | Return v ->
-                        let assign =
-                          match dst, v with
-                          | Some d, Some v ->
-                              [ { ci with
-                                  body = Assign { dst = d;
-                                                  src = rename_value f v } } ]
-                          | Some d, None ->
-                              [ { ci with
-                                  body = Assign { dst = d; src = Imm 0L } } ]
-                          | None, _ -> []
-                        in
-                        if straight then assign
-                        else assign @ [ { ci with body = Jmp cont } ]
-                    | Label _ when straight -> []
-                    | _ -> [ { ci with body = rename_body f f ci.body } ])
-             in
-             if straight then binds @ body
-             else binds @ body @ [ { inst with body = Label cont } ]
-         | _ -> [ inst ])
-    | _ -> [ inst ]
-  in
   (* unit 119b: no inline-candidate call site -> identity,
      skip the concat_map rebuild (si/963 have zero sites;
      expand_inline was 1.5ms of pure list copying there) *)
@@ -6137,8 +6160,10 @@ let expand_inline_calls m lay (insts : instruction list) =
      re-walk (hash add per register occurrence) *)
   if ei_exists lay insts
   then begin
-    let expanded = List.concat_map expand insts in
-    (expanded, !expanded_any)
+    let st = { ei_m = m; ei_lay = lay; ei_counter = 0;
+               ei_any = false } in
+    let expanded = ei_walk st [] insts in
+    (expanded, st.ei_any)
   end
   else (insts, false)
 
