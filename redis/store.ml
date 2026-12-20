@@ -4947,6 +4947,7 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
  | "MODULE"::_, [_] -> Resp.Error "ERR wrong number of arguments for 'module' command"
  | "MODULE"::_, _ -> Resp.Error "ERR unknown subcommand or wrong number of arguments"
  | "SHUTDOWN"::_, [_] -> Resp.Error "ERR SHUTDOWN is not supported in standalone mode"
+ | "SHUTDOWN"::_, _::rest when List.for_all (fun o->List.mem (String.uppercase_ascii o) ["NOSAVE";"SAVE";"NOW";"FORCE";"ABORT"]) rest -> Resp.Error "ERR SHUTDOWN is not supported in standalone mode"
  | "SHUTDOWN"::_, _::_::_ -> Resp.Error "ERR syntax error"
  | "BGSAVE"::_, [_] -> Resp.Simple "Background saving started"
  | "BGSAVE"::_, [_; opt] when String.uppercase_ascii opt = "SCHEDULE" -> Resp.Simple "Background saving scheduled"
