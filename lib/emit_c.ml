@@ -3040,7 +3040,7 @@ let emit_c (m : module_) : string =
          program's call is implicit (measured under
          -Werror=implicit-function-declaration).  The
          proc helper chunk's own declaration
-         (int [2], adjusted to int *) beside it is
+         (int [2], adjusted to a pointer) beside it is
          compatible.  Windows has _pipe, no pipe,
          registered. *)
       emit "extern int pipe(int *);";
