@@ -3399,3 +3399,21 @@ params/vtable/indirect 走查顶层化
 test_wasm 76/76，缺口 0。
 契约项仍等裁决。
 详见 RESULT-WASM-UNIT185.md。
+
+## unit186 自选热点
+
+定价：963 collect_file 12.0、
+collect_macros 10.9；si assign_call
+5.3；si_build whole 9.2、analyses
+9.7、peephole 4.4、verify 14.3。
+落地：collect walk/read-scan
+顶层化（cf_walk_line/rf_scan/
+read_collect_lines，963_check
+-1.2% 方向一致）；emit_lines
+宏展开闭包顶层化（me_* walks，
+累计漂移披露，结构性消除）。
+探针 590 例逐字同。examples186
+705,535B 哈希不变。普查
+1942/1942，test_wasm 76/76，
+缺口 0。契约项仍等裁决。
+详见 RESULT-WASM-UNIT186.md。
