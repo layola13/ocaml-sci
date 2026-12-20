@@ -3081,11 +3081,12 @@ let emit_c (m : module_) : string =
             (inventory99), cosh fifteenth (inventory100),
             expm1 sixteenth (inventory101), log10
             seventeenth (inventory102), log1p eighteenth
-            (inventory103);
+            (inventory103), pow nineteenth
+            (inventory104);
             without this an exp-, log-, sin-, floor-,
             log2-, hypot-, sqrt-, frexp-, acos-, asin-,
             atan-, atan2-, ceil-, cos-, cosh-, expm1-,
-            log10- or log1p-only program's generated
+            log10-, log1p- or pow-only program's generated
             C had no <math.h> and the name was implicitly
             declared *)
          || s.fname = "exp" || s.fname = "log"
@@ -3096,7 +3097,8 @@ let emit_c (m : module_) : string =
          || s.fname = "atan" || s.fname = "atan2"
          || s.fname = "ceil" || s.fname = "cos"
          || s.fname = "cosh" || s.fname = "expm1"
-         || s.fname = "log10" || s.fname = "log1p")
+         || s.fname = "log10" || s.fname = "log1p"
+         || s.fname = "pow")
       externs
   in
   if math_present then begin

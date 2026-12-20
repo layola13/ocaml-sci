@@ -24130,6 +24130,75 @@ and call_builtin it name args =
       if x = -1.0 then errno_set it 34
       else if x < -1.0 then errno_set it 33;
       VFloat y
+  | "pow" ->
+      (* pow (inventory104): nineteenth libm-family
+         name under muse 73487 (22 names, one per
+         segment; the other 3 stay unimplemented here).
+         emit_c already resolved the libc-direct name
+         against libm (libc_externs) but the interpreter
+         rejected it as an unknown extern, and
+         math_present only matched sa_math_* names plus
+         exp/log/sin/floor/log2/hypot/sqrt/frexp/acos/
+         asin/atan/atan2/ceil/cos/cosh/expm1/log10/log1p
+         (inventory86-103), so a pow-only program's
+         generated C carried no <math.h> (implicit
+         declaration, measured under
+         -Werror=implicit-function-declaration); emit_c
+         now counts pow as math-present.
+         sa_math_pow is a different (mirror) name and
+         is unchanged.  Semantics measured on the host
+         glibc with a C probe before implementing (errno
+         preset 42, math_errhandling=3, ERANGE=34,
+         EDOM=33, -fno-builtin so the libm entry itself
+         is measured): pow(2,10)=1024, pow(2,0.5)=
+         1.4142135623730951, pow(9,0.5)=3, pow(0,0)=1,
+         pow(+-0,3/2) signed zero, pow(-2,3)=-8,
+         pow(-2,2)=4, pow(1,nan)=pow(nan,0)=1,
+         pow(+-1,+-inf)=1, pow(0.5,inf)=pow(2,-inf)=
+         pow(inf,-2)=0, pow(2,inf)=pow(0.5,-inf)=
+         pow(inf,2)=inf, pow(-inf,3)=-inf,
+         pow(-inf,-3)=-0, pow(0,inf)=0, pow(2,-1074)=
+         minimum subnormal, subnormal result
+         pow(1e-160,2) inexact, all errno untouched;
+         pole pow(0,-1)=inf, pow(-0,-3)=-inf,
+         pow(-0,-2)=inf with errno ERANGE 34; overflow
+         pow(10,400)=pow(2,1024)=inf, pow(-2,1025)=-inf
+         ERANGE; underflow to zero pow(10,-400)=
+         pow(2,-1075)=pow(0.5,2000)=0, pow(-10,-401)=-0
+         ERANGE (subnormal-nonzero results do not set
+         it, measured); domain pow(-2,0.5)=
+         pow(-8,1/3)=pow(-1,+-0.5)=nan with errno
+         EDOM 33, but pow(-inf,0.5)=inf and
+         pow(-2,nan)=nan leave errno untouched.
+         OCaml ** bit-matched glibc pow on every probed
+         point (same host libm); the OCaml nan constant
+         itself differs in payload from C NAN, so NaN
+         payloads are not pinned.  The arm therefore
+         forwards to ** and models errno exactly where
+         glibc sets it: finite x < 0 with finite
+         non-integer y sets EDOM; finite x and y with
+         an infinite result (pole or overflow) or a
+         zero result from nonzero x (underflow) sets
+         ERANGE.  fenv flags (FE_DIVBYZERO/FE_INVALID/
+         FE_OVERFLOW/FE_UNDERFLOW/FE_INEXACT) are not
+         modelled, registered.  On the C end gcc -O1/-O2
+         constant-folds pow(0,-1) to inf without setting
+         errno (measured; -O0 and runtime arguments set
+         ERANGE), so the pin derives its pole zero from
+         a loaded errno value; constant-argument pole
+         errno divergence on the C end is registered. *)
+      let x = to_float (need 0) in
+      let y = to_float (need 1) in
+      let r = x ** y in
+      let finite v = v = v && v <> infinity && v <> neg_infinity in
+      if finite x && x < 0.0 && finite y && Float.trunc y <> y
+      then errno_set it 33
+      else if
+        finite x && finite y
+        && (r = infinity || r = neg_infinity
+           || (r = 0.0 && x <> 0.0))
+      then errno_set it 34;
+      VFloat r
   | "sa_math_log" -> VFloat (log (to_float (need 0)))
   | "sa_math_log10" -> VFloat (log10 (to_float (need 0)))
   | "sa_math_log2" ->

@@ -31519,6 +31519,140 @@ L_E:
        && out
           = "fails=0 e1=42 epole=34 eneg=33 einf=42 enan=42\n"
      with _ -> false);
+  (* pow (inventory104): nineteenth libm-family name
+     under muse 73487 (22 names, one per segment; the
+     other 3 stay unimplemented).  emit_c already
+     resolved the libc-direct name against libm but the
+     interpreter rejected it as an unknown extern, and
+     math_present only matched sa_math_* names plus
+     exp/log/sin/floor/log2/hypot/sqrt/frexp/acos/asin/
+     atan/atan2/ceil/cos/cosh/expm1/log10/log1p, so a
+     pow-only program's generated C carried no
+     <math.h> (implicit declaration, measured under
+     -Werror=implicit-function-declaration); emit_c now
+     counts pow as math-present.  sa_math_pow is a
+     different (mirror) name, unchanged.  Semantics
+     measured on the host glibc with a C probe before
+     implementing (errno preset 42, -fno-builtin):
+     pow(2,10)=1024, pow(2,0.5)=1.4142135623730951
+     within 1e-12, pow(-2,3)=-8, pow(0,0)=1, all errno
+     untouched; pole pow(0,-1)=inf errno ERANGE 34;
+     domain pow(-2,0.5)=nan errno EDOM 33; overflow
+     pow(10,400)=inf ERANGE; underflow pow(10,-400)=0
+     ERANGE; pow(1,inf)=1, pow(inf,-2)=0, pow(1,nan)=
+     pow(nan,0)=1, errno untouched (nan relation only,
+     payload not pinned).  fenv flags are not
+     modelled, registered.  gcc -O1/-O2 constant-folds
+     pow(0,-1) without errno (measured), so the pole
+     zero is derived from the loaded errno value. *)
+  let pow_src = {|@extern pow(x: f64, y: f64) -> f64
+@extern __errno_location() -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@const F = utf8:"fails=%ld e1=%d epole=%d edom=%d eover=%d eunder=%d einf=%d enan=%d\n"
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    fails = 0
+    store ep+0, 42 as i32
+    r = call @pow(2.0, 10.0)
+    ok = fcmp_eq r, 1024.0
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @pow(2.0, 0.5)
+    d = fsub r, 1.4142135623730951
+    a = fcmp_lt d, 0.000000000001
+    b = fcmp_gt d, -0.000000000001
+    ok = and a, b
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @pow(-2.0, 3.0)
+    ok = fcmp_eq r, -8.0
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @pow(0.0, 0.0)
+    ok = fcmp_eq r, 1.0
+    bad = sub 1, ok
+    fails = add fails, bad
+    e1 = load ep+0 as i32
+    store ep+0, 42 as i32
+    z = sitofp e1
+    z = fsub z, 42.0
+    m1 = fsub z, 1.0
+    r = call @pow(z, m1)
+    p = 1.0e999 as f64
+    ok = fcmp_eq r, p
+    bad = sub 1, ok
+    fails = add fails, bad
+    epole = load ep+0 as i32
+    store ep+0, 42 as i32
+    r = call @pow(-2.0, 0.5)
+    ok = fcmp_eq r, r
+    fails = add fails, ok
+    edom = load ep+0 as i32
+    store ep+0, 42 as i32
+    r = call @pow(10.0, 400.0)
+    ok = fcmp_eq r, p
+    bad = sub 1, ok
+    fails = add fails, bad
+    eover = load ep+0 as i32
+    store ep+0, 42 as i32
+    r = call @pow(10.0, -400.0)
+    ok = fcmp_eq r, 0.0
+    bad = sub 1, ok
+    fails = add fails, bad
+    eunder = load ep+0 as i32
+    store ep+0, 42 as i32
+    r = call @pow(1.0, p)
+    ok = fcmp_eq r, 1.0
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @pow(p, -2.0)
+    ok = fcmp_eq r, 0.0
+    bad = sub 1, ok
+    fails = add fails, bad
+    einf = load ep+0 as i32
+    store ep+0, 42 as i32
+    n = -nan as f64
+    r = call @pow(1.0, n)
+    ok = fcmp_eq r, 1.0
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @pow(n, 0.0)
+    ok = fcmp_eq r, 1.0
+    bad = sub 1, ok
+    fails = add fails, bad
+    enan = load ep+0 as i32
+    q = call @printf(&F, fails, e1, epole, edom, eover, eunder, einf, enan)
+    !q
+    !enan
+    !einf
+    !eunder
+    !eover
+    !edom
+    !epole
+    !e1
+    !bad
+    !ok
+    !b
+    !a
+    !d
+    !r
+    !n
+    !m1
+    !z
+    !p
+    !fails
+    !ep
+    return 0|} in
+  run_case "pow" (prelude ^ pow_src) 0
+    "fails=0 e1=42 epole=34 edom=33 eover=34 eunder=34 einf=42 enan=42\n";
+  check "interp pow"
+    (try
+       let (code, out) = run_str pow_src in
+       code = 0
+       && out
+          = "fails=0 e1=42 epole=34 edom=33 eover=34 eunder=34 einf=42 enan=42\n"
+     with _ -> false);
   (* sa_fmt_f64_shortest differential: generated C must match the
      interpreter f64_shortest_text byte for byte (shortest round-trip
      digits, fixed for -4 <= exp10 < 16 else scientific with signed
