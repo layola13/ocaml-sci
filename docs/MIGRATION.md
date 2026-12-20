@@ -4612,6 +4612,33 @@ alter/改名/生成列、文件重开与 attach）。
 866，新增 trigcoll130 双侧两项）。
 下一步：pg/mysql 真服务器差分。
 
+单元131 多表持久化重开 insert 回 1 定层
+（interp+ASM 同语义，口径先经 python3
+sqlite3 3.45.1 实测）：单元124 发现的形状
+为四表文件库（t/p/ch/log + 视图）重开后
+insert into t 回 1。最小复现定层：该形状
+触发器 body 写 new.x，而 t 只有 id/v 两列
+（x 是 log 的列，ro124 语料误写；ro125/
+126 同形均写 new.id）。SQLite 同口径：
+CREATE TRIGGER 引用不存在的 NEW 列创建
+成功、insert 时报错且 t/log 状态不变，
+DROP TRIGGER 后 insert 正常；本引擎双侧
+与此逐项一致，非持久化/重开缺陷——同形
+触发器改 new.id 后四表逐表重开 insert、
+触发落 log、FK/视图/索引均正常。修复：
+ro124 语料触发器改 new.id（只读段期望
+不变，触发器仍不触发）；新增 reopen131
+双侧同语料 115 项检查（ro124 四表形重开
+逐表 insert 与触发/FK/视图读回、mode=ro
+重开 insert 回 8 后可写重开 insert 成功、
+无效 NEW 列触发器形创建成功/insert 回 1/
+状态不变/删触发器后 insert 成功、生成列
++collate+user_version 四表重开 insert、
+attach 附加库 insert 后主库重开读回）。
+全量 test_sci 870 passed/0 failed（基线
+868，新增 reopen131 双侧两项）。下一步：
+pg/mysql 真服务器差分。
+
 ## 已知偏差（与 sci 的语义近似点）
 
 - 所有权结算：sci 的 effects/ownership-ledger 证据系统（store 转交、
