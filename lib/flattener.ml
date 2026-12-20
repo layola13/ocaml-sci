@@ -326,26 +326,36 @@ let getcwd_cached () =
    resolve_import output re-normalized by collect_file) return
    as-is; identity holds iff no empty/dot/dotdot components and
    no trailing slash, which the scan below verifies. *)
+(* unit 185: normalize scans at top level (were a go closure
+   + List.iter closure with a stack ref per call; verdict and
+   stack order verbatim) *)
+let rec np_clean_scan path n i =
+  if i >= n then true
+  else if path.[i] = '/' then
+    (* component after this slash must not be "", ".", ".." *)
+    if i + 1 >= n then false
+    else if path.[i + 1] = '/' then false
+    else if path.[i + 1] = '.' then
+      if i + 2 >= n then false
+      else if path.[i + 2] = '/' then false
+      else if path.[i + 2] = '.' && (i + 3 >= n || path.[i + 3] = '/')
+      then false
+      else np_clean_scan path n (i + 1)
+    else np_clean_scan path n (i + 1)
+  else np_clean_scan path n (i + 1)
+
+let rec np_parts_walk stack = function
+  | [] -> stack
+  | ("" | ".") :: rest -> np_parts_walk stack rest
+  | ".." :: rest ->
+      np_parts_walk (match stack with [] -> [] | _ :: r -> r) rest
+  | x :: rest -> np_parts_walk (x :: stack) rest
+
 let normalize_path path =
   let n = String.length path in
   let already =
     n > 1 && path.[0] = '/' && path.[n - 1] <> '/'
-    && (let rec go i =
-          if i >= n then true
-          else if path.[i] = '/' then
-            (* component after this slash must not be "", ".", ".." *)
-            if i + 1 >= n then false
-            else if path.[i + 1] = '/' then false
-            else if path.[i + 1] = '.' then
-              if i + 2 >= n then false
-              else if path.[i + 2] = '/' then false
-              else if path.[i + 2] = '.' && (i + 3 >= n || path.[i + 3] = '/')
-              then false
-              else go (i + 1)
-            else go (i + 1)
-          else go (i + 1)
-        in
-        go 0)
+    && np_clean_scan path n 0
   in
   if already then path
   else
@@ -354,16 +364,7 @@ let normalize_path path =
     else Filename.concat (getcwd_cached ()) path
   in
   let parts = Util.split_on_char '/' absolute in
-  let stack = ref [] in
-  List.iter
-    (fun p ->
-       match p with
-       | "" | "." -> ()
-       | ".." ->
-           (match !stack with [] -> () | _ :: r -> stack := r)
-       | x -> stack := x :: !stack)
-    parts;
-  "/" ^ String.concat "/" (List.rev !stack)
+  "/" ^ String.concat "/" (List.rev (np_parts_walk [] parts))
 
 let dirname path =
   match String.rindex_opt path '/' with
@@ -372,10 +373,18 @@ let dirname path =
   | Some i -> String.sub path 0 i
 
 let env_list_cache : (string * string option * string list) list ref = ref []
+
+(* unit 185: cache lookup at top level (was a find_opt closure
+   per call; first hit verbatim) *)
+let rec env_cache_find name v = function
+  | [] -> None
+  | (n, ov, xs) :: _ when n = name && ov = v -> Some xs
+  | _ :: rest -> env_cache_find name v rest
+
 let env_list name =
   let v = Sys.getenv_opt name in
-  match List.find_opt (fun (n, ov, _) -> n = name && ov = v) !env_list_cache with
-  | Some (_, _, xs) -> xs
+  match env_cache_find name v !env_list_cache with
+  | Some xs -> xs
   | None ->
       let xs =
         match v with
@@ -557,13 +566,16 @@ let rec collect_file_into ctx acc ~sidecar path =
          ~file:path ~hint:"remove the cyclic @import" ())
   else begin
     Hashtbl.add ctx.visiting canon true; (* unit 157: mem checked above *)
-    if not sidecar && Util.ends_with path ".sa" then
-      List.iter
-        (fun ext ->
-           let sib = stem_of canon ^ ext in
-           if Sys.file_exists sib then
-             collect_file_into ctx acc ~sidecar:true sib)
-        [ ".sai"; ".sal" ];
+    if not sidecar && Util.ends_with path ".sa" then begin
+      (* unit 185: explicit sidecar calls (was a List.iter
+         closure + list literal per file; .sai then .sal) *)
+      let sib = stem_of canon ^ ".sai" in
+      if Sys.file_exists sib then
+        collect_file_into ctx acc ~sidecar:true sib;
+      let sib = stem_of canon ^ ".sal" in
+      if Sys.file_exists sib then
+        collect_file_into ctx acc ~sidecar:true sib
+    end;
     (* unit 130: first-char gate (a line whose first byte is
        neither ws nor '@' cannot be an import, exactly
        is_import_line's fast path).  unit 146: the split scan
@@ -4317,30 +4329,44 @@ let hr_line rename_map raw =
   hr_scan rename_map raw n b false 0;
   Buffer.contents b
 
+(* unit 185: hygiene def collection at top level (were
+   add_def + two List.iter closures per macro expansion;
+   first-def order and exclude test verbatim).  Names
+   arriving via %parameter substitution are caller-visible
+   registers/labels by design and must not be renamed. *)
+let hr_add_def defined rename_map exclude suffix nm =
+  if not (Hashtbl.mem defined nm) && not (List.mem nm exclude) then begin
+    Hashtbl.add defined nm true; (* unit 157: mem checked *)
+    Hashtbl.add rename_map nm (nm ^ suffix)
+  end
+
+let rec hr_lhs_walk defined rename_map exclude suffix = function
+  | [] -> ()
+  | nm :: rest ->
+      hr_add_def defined rename_map exclude suffix (Util.trim nm);
+      hr_lhs_walk defined rename_map exclude suffix rest
+
+let rec hr_def_walk defined rename_map exclude suffix = function
+  | [] -> ()
+  | raw :: rest ->
+      let t = Util.trim (Util.strip_comment raw) in
+      if is_label_line t then
+        hr_add_def defined rename_map exclude suffix
+          (String.sub t 0 (String.length t - 1))
+      else
+        (match find_assignment t with
+         | Some (lhs, _) ->
+             hr_lhs_walk defined rename_map exclude suffix
+               (Util.split_on_char ',' lhs)
+         | None -> ());
+      hr_def_walk defined rename_map exclude suffix rest
+
 let hygiene_rename ctx ?(exclude = []) body_lines =
   ctx.macro_serial <- ctx.macro_serial + 1;
   let suffix = Printf.sprintf "__m%d" ctx.macro_serial in
   let rename_map : (string, string) Hashtbl.t = Hashtbl.create 32 in
   let defined = Hashtbl.create 32 in
-  (* names arriving via %parameter substitution are caller-visible
-     registers/labels by design and must not be renamed *)
-  let add_def nm =
-    if not (Hashtbl.mem defined nm) && not (List.mem nm exclude) then begin
-      Hashtbl.add defined nm true; (* unit 157: mem checked *)
-      Hashtbl.add rename_map nm (nm ^ suffix)
-    end
-  in
-  List.iter
-    (fun raw ->
-       let t = Util.trim (Util.strip_comment raw) in
-       if is_label_line t then add_def (String.sub t 0 (String.length t - 1))
-       else
-         (match find_assignment t with
-          | Some (lhs, _) ->
-              List.iter (fun nm -> add_def (Util.trim nm))
-                (Util.split_on_char ',' lhs)
-          | None -> ()))
-    body_lines;
+  hr_def_walk defined rename_map exclude suffix body_lines;
   if Hashtbl.length rename_map = 0 then body_lines
   else
     Util.map (hr_line rename_map) body_lines
