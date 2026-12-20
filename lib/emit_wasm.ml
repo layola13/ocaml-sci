@@ -2503,117 +2503,142 @@ let rec prim_arg_float it tbl = function
        | Float_lit _ -> Some F64
        | _ -> prim_arg_float it tbl rest)
 
-let infer_reg_prims it lay (sig_ : func_sig) (insts : instruction list) =
-  let tbl = Array.make (intern_size it) None in
-  let set = prim_set it tbl in
-  List.iter (fun p -> set p.pname p.pty) sig_.params;
-  let get = prim_get it tbl in
-  let value_t = prim_value_t it tbl in
-  (* unit 94d: call_indirect usage types are static in insts;
-     compute once for all regs in one scan instead of rescanning
-     every inst per indirect call per pass.  Per reg the first
-     setter instruction wins; within a Call the last matching
-     argument position wins (pre-94d semantics). *)
-  let usage_tys =
-    lazy
-      (let usage = Array.make (intern_size it) None in
-       let set_usage = prim_set it usage in
-       List.iter
-         (fun inst ->
-            match inst.body with
-            | Return (Some (Reg r)) ->
-                if sig_.return_ty <> Void then set_usage r sig_.return_ty
-            | Op { op; a; b; _ }
-              when (match op with
-                    | Op_fadd | Op_fsub | Op_fmul | Op_fdiv
-                    | Op_fneg | Op_fcmp_eq | Op_fcmp_ne
-                    | Op_fcmp_lt | Op_fcmp_le | Op_fcmp_gt
-                    | Op_fcmp_ge | Op_fptosi | Op_fptrunc -> true
-                    | _ -> false) ->
-                (match a with Reg r -> set_usage r F64 | _ -> ());
-                (match b with Some (Reg r) -> set_usage r F64 | _ -> ())
-            | Store { value = Reg r; ty = Some t; _ } -> set_usage r t
-            | Call { func; args; _ } ->
-                (match Hashtbl.find_opt lay.sig_of func with
-                 | Some cs ->
-                     prim_usage_apply it usage
-                       (prim_usage_args [] args cs.params)
-                 | None -> ())
-            | Br { cond; _ } -> set_usage cond I1
+(* unit 157: infer walks at top level with a state record
+   (was three List.iter closures + set/get/value_t partial
+   applications per function); arm order and first-set-wins
+   semantics verbatim, usage table still lazy *)
+type prim_state = {
+  pr_it : reg_intern;
+  pr_lay : layout;
+  pr_sig : func_sig;
+  pr_insts : instruction list;
+  pr_tbl : prim_type option array;
+  mutable pr_usage : prim_type option array option;
+}
+
+let rec prim_params st = function
+  | [] -> ()
+  | p :: rest ->
+      prim_set st.pr_it st.pr_tbl p.pname p.pty;
+      prim_params st rest
+
+let rec prim_usage_walk st usage = function
+  | [] -> ()
+  | inst :: rest ->
+      (match inst.body with
+       | Return (Some (Reg r)) ->
+           if st.pr_sig.return_ty <> Void then
+             prim_set st.pr_it usage r st.pr_sig.return_ty
+       | Op { op; a; b; _ }
+         when (match op with
+               | Op_fadd | Op_fsub | Op_fmul | Op_fdiv
+               | Op_fneg | Op_fcmp_eq | Op_fcmp_ne
+               | Op_fcmp_lt | Op_fcmp_le | Op_fcmp_gt
+               | Op_fcmp_ge | Op_fptosi | Op_fptrunc -> true
+               | _ -> false) ->
+           (match a with
+            | Reg r -> prim_set st.pr_it usage r F64 | _ -> ());
+           (match b with
+            | Some (Reg r) -> prim_set st.pr_it usage r F64
             | _ -> ())
-         insts;
-       usage)
+       | Store { value = Reg r; ty = Some t; _ } ->
+           prim_set st.pr_it usage r t
+       | Call { func; args; _ } ->
+           (match Hashtbl.find_opt st.pr_lay.sig_of func with
+            | Some cs ->
+                prim_usage_apply st.pr_it usage
+                  (prim_usage_args [] args cs.params)
+            | None -> ())
+       | Br { cond; _ } -> prim_set st.pr_it usage cond I1
+       | _ -> ());
+      prim_usage_walk st usage rest
+
+let prim_usage_tys st =
+  match st.pr_usage with
+  | Some usage -> usage
+  | None ->
+      let usage = Array.make (intern_size st.pr_it) None in
+      prim_usage_walk st usage st.pr_insts;
+      st.pr_usage <- Some usage;
+      usage
+
+let rec prim_walk st = function
+  | [] -> ()
+  | inst :: rest ->
+      let it = st.pr_it and tbl = st.pr_tbl in
+      (match inst.body with
+       | Alloc { dst; _ } -> prim_set it tbl dst Ptr
+       | Load { dst; ty; _ } -> prim_set it tbl dst ty
+       | Atomic_load { dst; ty; _ } -> prim_set it tbl dst ty
+       | Cmpxchg { dst; ok; ty; _ } ->
+           prim_set it tbl dst (match ty with Some t -> t | None -> I64);
+           (match ok with Some r -> prim_set it tbl r I1 | None -> ())
+       | Atomic_rmw { dst; ty; _ } ->
+           prim_set it tbl dst (match ty with Some t -> t | None -> I64)
+       | Borrow { dst; src; _ } -> prim_set it tbl dst (prim_get it tbl src)
+       | Assign { dst; src } ->
+           prim_set it tbl dst (prim_value_t it tbl src)
+       | Raw_cast { dst; src } | Assume_safe { dst; src } ->
+           prim_set it tbl dst (prim_get it tbl src)
+       | Assume_borrow { dst; src; _ } ->
+           prim_set it tbl dst (prim_get it tbl src)
+       | Ptr_add { dst; _ } -> prim_set it tbl dst Ptr
+       | Op { dst; op; a; target_ty; _ } ->
+           let t =
+             if op_is_compare op then I1
+             else
+               match target_ty with
+               | Some t -> t
+               | None ->
+                   (match op with
+                    | Op_fadd | Op_fsub | Op_fmul | Op_fdiv | Op_fneg
+                    | Op_sitofp | Op_uitofp | Op_fpext -> F64
+                    | Op_fptosi -> I64
+                    | _ -> prim_value_t it tbl a)
+           in
+           prim_set it tbl dst t
+       | Call { dst = Some r; func; _ } ->
+           let t =
+             match Hashtbl.find_opt st.pr_lay.sig_of func with
+             | Some sg -> if sg.return_ty = Void then I64 else sg.return_ty
+             | None -> I64
+           in
+           prim_set it tbl r t
+       | Call_indirect { dst = Some r; args; carried_sig; _ } ->
+           if tbl.(id_of it r) = None then begin
+             let carried_ty =
+               match carried_sig with
+               | Some nm ->
+                   (match Hashtbl.find_opt st.pr_lay.sig_of nm with
+                    | Some cs -> Some cs.return_ty
+                    | None -> None)
+               | None -> None
+             in
+             let usage_ty = (prim_usage_tys st).(id_of it r) in
+             let arg_float = prim_arg_float it tbl args in
+             prim_set it tbl r
+               (match carried_ty with
+                | Some t when t <> Void -> t
+                | _ ->
+                    (match usage_ty, arg_float with
+                     | Some F64, Some F32 -> F32
+                     | Some t, _ -> t
+                     | None, Some t -> t
+                     | None, None -> I64))
+           end
+       | Try_op { dst; src } -> prim_set it tbl dst (prim_get it tbl src)
+       | _ -> ());
+      prim_walk st rest
+
+let infer_reg_prims it lay (sig_ : func_sig) (insts : instruction list) =
+  let st =
+    { pr_it = it; pr_lay = lay; pr_sig = sig_; pr_insts = insts;
+      pr_tbl = Array.make (intern_size it) None; pr_usage = None }
   in
-  (* unit 96e: one pass suffices.  First-set-wins (93c) and
-     every pattern below sets its dst unconditionally, so after
-     pass 1 every settable reg is in the table; a second pass
-     could only re-attempt sets that all no-op (its [added]
-     stays false and the old loop exited).  Forward-reference
-     [get] defaults therefore freeze exactly as before. *)
-  (* unit 153: the pass<1 loop ran exactly once; run it bare *)
-  List.iter
-    (fun inst ->
-         match inst.body with
-         | Alloc { dst; _ } -> set dst Ptr
-         | Load { dst; ty; _ } -> set dst ty
-         | Atomic_load { dst; ty; _ } -> set dst ty
-         | Cmpxchg { dst; ok; ty; _ } ->
-             set dst (match ty with Some t -> t | None -> I64);
-             (match ok with Some r -> set r I1 | None -> ())
-         | Atomic_rmw { dst; ty; _ } ->
-             set dst (match ty with Some t -> t | None -> I64)
-         | Borrow { dst; src; _ } -> set dst (get src)
-         | Assign { dst; src } -> set dst (value_t src)
-         | Raw_cast { dst; src } | Assume_safe { dst; src } -> set dst (get src)
-         | Assume_borrow { dst; src; _ } -> set dst (get src)
-         | Ptr_add { dst; _ } -> set dst Ptr
-         | Op { dst; op; a; target_ty; _ } ->
-             let t =
-               if op_is_compare op then I1
-               else
-                 match target_ty with
-                 | Some t -> t
-                 | None ->
-                     (match op with
-                      | Op_fadd | Op_fsub | Op_fmul | Op_fdiv | Op_fneg
-                      | Op_sitofp | Op_uitofp | Op_fpext -> F64
-                      | Op_fptosi -> I64
-                      | _ -> value_t a)
-             in
-             set dst t
-         | Call { dst = Some r; func; _ } ->
-             let t =
-               match Hashtbl.find_opt lay.sig_of func with
-               | Some s -> if s.return_ty = Void then I64 else s.return_ty
-               | None -> I64
-             in
-             set r t
-         | Call_indirect { dst = Some r; args; carried_sig; _ } ->
-             if tbl.(id_of it r) = None then begin
-               let carried_ty =
-                 match carried_sig with
-                 | Some nm ->
-                     (match Hashtbl.find_opt lay.sig_of nm with
-                      | Some cs -> Some cs.return_ty
-                      | None -> None)
-                 | None -> None
-               in
-               let usage_ty = (Lazy.force usage_tys).(id_of it r) in
-               let arg_float = prim_arg_float it tbl args
-               in
-               set r (match carried_ty with
-                      | Some t when t <> Void -> t
-                      | _ ->
-                          (match usage_ty, arg_float with
-                           | Some F64, Some F32 -> F32
-                           | Some t, _ -> t
-                           | None, Some t -> t
-                           | None, None -> I64))
-             end
-       | Try_op { dst; src } -> set dst (get src)
-       | _ -> ())
-    insts;
-  tbl
+  prim_params st sig_.params;
+  (* unit 96e/153: one pass suffices (see git history) *)
+  prim_walk st insts;
+  st.pr_tbl
 
 let collect_regs (sig_ : func_sig) (insts : instruction list) =
   let seen = Hashtbl.create (reg_tbl_size (List.length insts)) in
@@ -3088,6 +3113,12 @@ let rec ow_walk st = function
        | _ -> ());
       ow_walk st rest
 
+(* unit 157: deps all-owning at top level (was a closure per
+   candidate per pass in both owning fixpoints) *)
+let rec owning_deps_all owning = function
+  | [] -> true
+  | d :: rest -> owning.(d) && owning_deps_all owning rest
+
 let owning_regs_of_raw it lay returns_owning (sig_ : func_sig) insts =
   let prof_t0 = Sys.time () in
   let n = intern_size it in
@@ -3125,7 +3156,7 @@ let owning_regs_of_raw it lay returns_owning (sig_ : func_sig) insts =
     Array.iter
       (fun (i, deps) ->
          if not owning.(i)
-            && List.for_all (fun d -> owning.(d)) deps
+            && owning_deps_all owning deps
          then begin owning.(i) <- true; added := true end)
       candidates;
     if not !added then continue := false
@@ -3520,7 +3551,7 @@ let owning_fresh_of it lay returns_owning (sig_ : func_sig) segments insts =
     Array.iter
       (fun (i, deps) ->
          if not owning.(i)
-            && List.for_all (fun d -> owning.(d)) deps
+            && owning_deps_all owning deps
          then begin owning.(i) <- true; added := true end)
       candidates;
     if not !added then continue := false
