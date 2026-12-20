@@ -16568,6 +16568,78 @@ let rec sq_route db sql =
          and unblanked, as ATTACH *)
       (Sq_route_main, sql)
   | _ ->
+      (* unit 134: a schema-qualified INSERT /
+         UPDATE / DELETE target inside a CREATE
+         TRIGGER body errors 1 even when the
+         qualifier names the trigger's own schema
+         (SQLite: qualified table names are not
+         allowed on INSERT, UPDATE, and DELETE
+         statements within triggers); routing
+         would otherwise blank the qualifier and
+         silently accept it.  A qualified SELECT
+         source in the body stays legal, as
+         SQLite.  Scan the token stream after the
+         body BEGIN for the DML target shapes;
+         strings and quoted identifiers are
+         placeholder tokens and break a shape *)
+      (let words =
+         Array.to_list toks
+         |> List.map (function
+              | Some (_, _, w) -> w
+              | None -> "")
+       in
+       let is_create_trigger =
+         match words with
+         | "CREATE" :: "TRIGGER" :: _ -> true
+         | "CREATE" :: ("TEMP" | "TEMPORARY")
+           :: "TRIGGER" :: _ -> true
+         | _ -> false
+       in
+       if is_create_trigger then begin
+         let rec body prev = function
+           | [] -> []
+           | "BEGIN" :: rest when prev <> "." -> rest
+           | w :: rest -> body w rest
+         in
+         let ident w = w <> "" && w <> "." in
+         let rec scan prev = function
+           | [] -> ()
+           | w :: rest ->
+               let bad_target = function
+                 | t :: "." :: _ when ident t -> true
+                 | _ -> false
+               in
+               let skip_or = function
+                 | "OR" :: _ :: tl -> tl
+                 | tl -> tl
+               in
+               let skip_into = function
+                 | "INTO" :: tl -> tl
+                 | tl -> tl
+               in
+               let bad =
+                 if prev = "." then false
+                 else
+                   match w with
+                   | "INSERT" | "REPLACE" ->
+                       bad_target
+                         (skip_into (skip_or rest))
+                   | "UPDATE" ->
+                       (match skip_or rest with
+                        | "SET" :: _ -> false
+                        | tl -> bad_target tl)
+                   | "DELETE" ->
+                       bad_target
+                         (match rest with
+                          | "FROM" :: tl -> tl
+                          | tl -> tl)
+                   | _ -> false
+               in
+               if bad then raise (Sq_error 1);
+               scan w rest
+         in
+         scan "" (body "" words)
+       end);
       let target = ref None in
       let target_set = ref false in
       (* unit 114 SELECT reference collection *)

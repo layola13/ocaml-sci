@@ -4752,6 +4752,70 @@ snap/snap2 首列文本插入与 table_info）。
 test_sci 1063 passed/0 failed（基线 979）。
 下一步：pg/mysql 真服务器差分。
 
+单元134 附加库触发器/FK 与生成列+COLLATE
+组合面（interp+ASM 同语义，口径先经
+python3 sqlite3 3.45.1 实测附加触发器/FK/
+只读/query_only 判定序；文件格式为自有
+格式，不与 SQLite 互读）：attach113-117
+的触发器/FK 与 gencoll132/attvac133 的
+生成+collate 此前未组合，本单元补组合面。
+附加库内触发器建在生成+collate 表上：
+BEFORE/AFTER INSERT/UPDATE/DELETE、WHEN
+以 NEW/OLD 生成列隐式 collate 判定
+（VIRTUAL 生成列 NOCASE、STORED 生成列
+RTRIM、基列 NOCASE），体写附加库另一表
+（与主库同名表并存时落附加库、主库不
+动）、体 insert-select 限定源 aux.p、
+体 UPSERT DO UPDATE、体写 FK 子表违规
+整句原子、字符串字面量中的限定形不误
+判。跨 schema 既有口径复核：主库触发器
+建在附加表、附加触发器建在主库表（ON
+未限定按触发器 schema 解析）、体未限定
+引用他库独有表（创建成功、触发回 1 且
+双侧状态不变）、FK REFERENCES 限定父
+表语法错回 1、主库子表 FK 未限定父表
+只在附加库时 DML mismatch 回 1，均同
+实测。附加库 FK：父为生成列 NOCASE
+UNIQUE（子列 BINARY 亦按父序匹配）、
+子生成列作 FK 列、隐式引用 collate PK、
+五动作 CASCADE（更新父基列经生成父键
+级联子列并重算子生成列、删除级联）、
+SET NULL、SET DEFAULT、RESTRICT、
+NO ACTION（更新/删除均拒）在附加库内
+全行；ON UPDATE CASCADE 写生成子列
+回 1 整句原子（沿单元104）。DETACH 后
+附加对象不可见、重 attach 触发器/FK
+登记与判定保持；mode=ro 附加库与
+query_only 下触发/FK 语句、CREATE/DROP
+TRIGGER 一律先回 8（FK 违规与触发器
+不先判，同实测），状态不变。跨后端：
+interp 写主/附加（110U）ASM 读并切换
+触发/FK 状态、interp 回读，ASM 写同序
+反向，魔数与长度双向核。修复真分叉
+（双侧同有）：触发器体内 INSERT/UPDATE/
+DELETE 目标带 schema 限定此前被路由
+空白化接受（同 schema 限定亦然，如
+aux 触发器体 insert into aux.log、主库
+触发器体 insert into main.log），SQLite
+回 1（qualified table names are not
+allowed on INSERT, UPDATE, and DELETE
+statements within triggers），与单元114
+明记口径不符；现路由层在空白化前扫描
+CREATE TRIGGER 体（BEGIN 后）拒绝限定
+DML 目标（OR 冲突形/REPLACE/无 FROM
+DELETE/引号限定/IF NOT EXISTS 已存/
+EXPLAIN 形均回 1），限定 SELECT 源与
+字符串字面量照常放行。最小复现固化进
+attfk134 语料（aux.trz 体 insert into
+aux.log 与 q1-q8 变体）。偏离无新增
+（ATTACH/触发器/FK/生成/collate 既有
+偏离不变；FK 恒强制、触发器批差分、
+FK 失败码回 1 沿既有）。新增 attfk134
+双侧同语料 234 项检查与跨后端相位
+10 项。全量 test_sci 1075 passed/
+0 failed（基线 1063）。下一步：pg/mysql
+真服务器差分。
+
 ## 已知偏差（与 sci 的语义近似点）
 
 - 所有权结算：sci 的 effects/ownership-ledger 证据系统（store 转交、
