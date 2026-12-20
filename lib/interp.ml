@@ -21720,6 +21720,37 @@ and call_builtin it name args =
                     raise
                       (Runtime_error
                          "getcwd expects a pointer or null")))
+  | "chdir" ->
+      (* chdir (inventory71): next libc-direct name in muse's
+         call-surface order after getcwd; emit_c is true
+         glibc but the interpreter rejected it as an unknown
+         extern (loud safe-side mismatch).  glibc shape,
+         measured on the host glibc 2.39: success returns 0
+         with errno untouched and the real process cwd moved
+         (absolute, relative, "." and ".." alike, trailing
+         slash accepted, so getcwd through either end
+         observes it); failure returns -1 with errno set --
+         ENOENT (2) for a missing path and for the empty
+         string, ENOTDIR (20) for a regular file,
+         ENAMETOOLONG (36) past PATH_MAX, EACCES/ELOOP via
+         the same mapping -- and the cwd is unchanged.
+         NULL and wild paths return -1/EFAULT (14) in glibc
+         (kernel-validated copy, measured); here they follow
+         the file_cstr loud trap (null string Runtime_error,
+         wild block Panic in block_bytes), the same
+         safe-side divergence as getcwd's wild buf. *)
+      let path = file_cstr it "chdir" (need 0) in
+      (match
+         (try Unix.chdir path; Ok ()
+          with
+          | Unix.Unix_error (e, _, _) ->
+              Error (unix_errno_code e)
+          | _ -> Error 5)
+       with
+       | Ok () -> VInt 0L
+       | Error code ->
+           errno_set it code;
+           VInt (-1L))
   | "printf" ->
       ignore (need 0);
       let s = interp_format ~name:"printf" ~fmt_idx:0 it args in

@@ -25283,6 +25283,155 @@ L_E:
     "ok=3 exact=3 short=2 size0=2 null0=3 nullexact=2 nullshort=2 nullhuge=1 inner=3 e=42,42,34,22,42,42,34,12,42\n";
   expect_run "interp getcwd" getcwd_src 0
     "ok=3 exact=3 short=2 size0=2 null0=3 nullexact=2 nullshort=2 nullhuge=1 inner=3 e=42,42,34,22,42,42,34,12,42\n";
+  (* chdir (inventory71): next libc-direct name in muse's
+     call-surface order; emit_c is true glibc but the
+     interpreter rejected it as an unknown extern.  The
+     pin is relational (save cwd, move, restore), measured
+     on host glibc 2.39: absolute "/" and relative "tmp"
+     and ".." and "." succeed returning 0 with errno
+     (preset 42) untouched and getcwd observing each move;
+     a missing path and the empty string fail -1/ENOENT,
+     a regular file fails -1/ENOTDIR, the cwd unchanged
+     after failures; restoring the saved cwd succeeds and
+     getcwd matches it byte for byte.  NULL/wild paths
+     (-1/EFAULT in glibc, loud trap here) are not pinned.
+     emit_c also self-declares chdir in the preamble beside
+     getcwd: without it the call was implicit (measured),
+     and the env helper chunk's own declaration only
+     appears with an sa_env_* name. *)
+  let chdir_src = {|@extern chdir(path: ptr) -> i32
+@extern getcwd(buf: ptr, size: u64) -> ptr
+@extern strlen(s: ptr) -> i64
+@extern strncmp(a: ptr, b: ptr, n: u64) -> i32
+@extern __errno_location() -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@const F = utf8:"root=%ld tmp=%ld up=%ld dot=%ld bad=%ld file=%ld empty=%ld unchanged=%ld restore=%ld e=%d,%d,%d,%d,%d,%d\n"
+@const ROOT = utf8:"/"
+@const TMPREL = utf8:"tmp"
+@const TMPABS = utf8:"/tmp"
+@const DOTDOT = utf8:".."
+@const DOT = utf8:"."
+@const BAD = utf8:"/nonexistent-xyz-71"
+@const PFILE = utf8:"/etc/passwd"
+@const EMPTY = utf8:""
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    saved = stack_alloc 4096
+    gs = call @getcwd(saved, 4096)
+    slen = call @strlen(saved)
+    slen1 = add slen, 1
+    buf = stack_alloc 4096
+    store ep+0, 42 as i32
+    r1 = call @chdir(&ROOT)
+    e1 = load ep+0 as i32
+    g1 = call @getcwd(buf, 4096)
+    l1 = call @strlen(buf)
+    b1 = load buf+0 as u8
+    q1 = eq r1, 0
+    q2 = eq l1, 1
+    q3 = eq b1, 47
+    root = add q1, q2
+    root = add root, q3
+    !q1
+    !q2
+    !q3
+    !b1
+    !l1
+    store ep+0, 42 as i32
+    r2 = call @chdir(&TMPREL)
+    e2 = load ep+0 as i32
+    g2 = call @getcwd(buf, 4096)
+    c2 = call @strncmp(buf, &TMPABS, 5)
+    q4 = eq r2, 0
+    q5 = eq c2, 0
+    tmp = add q4, q5
+    !q4
+    !q5
+    !c2
+    r3 = call @chdir(&DOTDOT)
+    g3 = call @getcwd(buf, 4096)
+    l3 = call @strlen(buf)
+    q6 = eq r3, 0
+    q7 = eq l3, 1
+    up = add q6, q7
+    !q6
+    !q7
+    !l3
+    store ep+0, 42 as i32
+    r4 = call @chdir(&DOT)
+    e4 = load ep+0 as i32
+    dot = eq r4, 0
+    store ep+0, 42 as i32
+    r5 = call @chdir(&BAD)
+    e5 = load ep+0 as i32
+    bad = eq r5, -1
+    store ep+0, 42 as i32
+    r6 = call @chdir(&PFILE)
+    e6 = load ep+0 as i32
+    file = eq r6, -1
+    store ep+0, 42 as i32
+    r7 = call @chdir(&EMPTY)
+    e7 = load ep+0 as i32
+    empty = eq r7, -1
+    g4 = call @getcwd(buf, 4096)
+    l4 = call @strlen(buf)
+    unchanged = eq l4, 1
+    !l4
+    store ep+0, 42 as i32
+    r8 = call @chdir(saved)
+    e8 = load ep+0 as i32
+    g5 = call @getcwd(buf, 4096)
+    c8 = call @strncmp(buf, saved, slen1)
+    q8 = eq r8, 0
+    q9 = eq c8, 0
+    restore = add q8, q9
+    !q8
+    !q9
+    !c8
+    q = call @printf(&F, root, tmp, up, dot, bad, file, empty, unchanged, restore, e1, e2, e4, e5, e6, e7)
+    !q
+    !root
+    !tmp
+    !up
+    !dot
+    !bad
+    !file
+    !empty
+    !unchanged
+    !restore
+    !e1
+    !e2
+    !e4
+    !e5
+    !e6
+    !e7
+    !e8
+    !r1
+    !r2
+    !r3
+    !r4
+    !r5
+    !r6
+    !r7
+    !r8
+    !g1
+    !g2
+    !g3
+    !g4
+    !g5
+    !gs
+    !buf
+    !slen1
+    !slen
+    !saved
+    !ep
+    return 0
+|} in
+  run_case "chdir" (prelude ^ chdir_src) 0
+    "root=3 tmp=2 up=2 dot=1 bad=1 file=1 empty=1 unchanged=1 restore=2 e=42,42,42,2,20,2\n";
+  expect_run "interp chdir" chdir_src 0
+    "root=3 tmp=2 up=2 dot=1 bad=1 file=1 empty=1 unchanged=1 restore=2 e=42,42,42,2,20,2\n";
   (* sa_fmt_f64_shortest differential: generated C must match the
      interpreter f64_shortest_text byte for byte (shortest round-trip
      digits, fixed for -4 <= exp10 < 16 else scientific with signed

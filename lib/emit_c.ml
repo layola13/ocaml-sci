@@ -2946,23 +2946,25 @@ let emit_c (m : module_) : string =
   emit "#if defined(_WIN32)";
   emit "#include <process.h>";
   emit "#endif";
-  (* fileno/fdopen/getline/getdelim/mkstemp/__errno_location
-     and getcwd (inventory70) are POSIX names with no ISO C
-     declaration: self-declare when the program uses them
-     (a compatible redeclaration where libc already
-     declares them; freopen is C89 and needs none; windows
-     has _errno/_getcwd instead, registered).  Without the
-     getcwd declaration the call is implicit, truncating
-     the returned pointer to int (measured segfault); the
-     env helper chunk's own identical declaration only
-     appears when an sa_env_* name is declared. *)
+  (* fileno/fdopen/getline/getdelim/mkstemp/__errno_location,
+     getcwd (inventory70) and chdir (inventory71) are POSIX
+     names with no ISO C declaration: self-declare when the
+     program uses them (a compatible redeclaration where
+     libc already declares them; freopen is C89 and needs
+     none; windows has _errno/_getcwd/_chdir instead,
+     registered).  Without the getcwd declaration the call
+     is implicit, truncating the returned pointer to int
+     (measured segfault); chdir's implicit declaration is
+     measured too.  The env helper chunk's own identical
+     declarations only appear when an sa_env_* name is
+     declared. *)
   if
     List.exists
       (fun s ->
          s.fname = "fileno" || s.fname = "fdopen"
          || s.fname = "getline" || s.fname = "getdelim"
          || s.fname = "mkstemp" || s.fname = "__errno_location"
-         || s.fname = "getcwd")
+         || s.fname = "getcwd" || s.fname = "chdir")
       externs
   then begin
     emit "#if !defined(_WIN32)";
@@ -2980,6 +2982,8 @@ let emit_c (m : module_) : string =
       emit "extern long getdelim(char **, unsigned long *, int, FILE *);";
     if List.exists (fun s -> s.fname = "getcwd") externs then
       emit "extern char *getcwd(char *, size_t);";
+    if List.exists (fun s -> s.fname = "chdir") externs then
+      emit "extern int chdir(const char *);";
     emit "#endif"
   end;
   let math_present =
