@@ -31708,6 +31708,170 @@ function __hsrv_ws_free(h, v2) {
 }
 |js}
 
+(* Prelude pruning (startup parse/size): the runtime above is
+   ~1 MB, most of it extern-surface function declarations a
+   given program never calls (connect sample census 2026-12-20:
+   103 of 1574 functions reachable, runtime 1022752 -> ~139 KB).
+   [prune_runtime] drops pure top-level [function] chunks not
+   reachable from the generated body.  Safety rules:
+   - every non-function chunk ([const]/[let]/[class], the
+     preamble) is kept verbatim: those carry state and load-time
+     side effects (memory reserve, tables, the [$m] wrap);
+   - a function chunk is prunable only if it is pure: after the
+     declaration line every column-0 line is the closing brace
+     or a comment, so no trailing top-level statement (an
+     assignment, a registration) can be dropped with it; any
+     other shape is kept;
+   - reachability is a token closure seeded by the generated
+     body (consts, text, functions, vtable, exports, test/main
+     footer) and by every kept chunk; tokens inside strings and
+     comments count, so false keeps are possible, false drops
+     are not -- the runtime builds no identifier dynamically
+     (no eval/Function/globalThis indexing; all runtime
+     function names start with [__] or [$], which is what the
+     token scan collects);
+   - chunk order is preserved, so hoisting and initializer
+     order are unchanged. *)
+let prune_runtime body =
+  let is_ident c =
+    (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+    || (c >= '0' && c <= '9') || c = '_' || c = '$'
+  in
+  let scan_tokens s =
+    let acc = ref [] in
+    let n = String.length s in
+    let i = ref 0 in
+    while !i < n do
+      let c = s.[!i] in
+      if c = '_' || c = '$' then begin
+        let j = ref (!i + 1) in
+        while !j < n && is_ident s.[!j] do
+          incr j
+        done;
+        if !j > !i + 1 then acc := String.sub s !i (!j - !i) :: !acc;
+        i := !j
+      end
+      else incr i
+    done;
+    !acc
+  in
+  (* Split [runtime] into lines (newline kept) and locate the
+     top-level declaration starts at column 0. *)
+  let lines = ref [] in
+  let n = String.length runtime in
+  let i = ref 0 in
+  while !i < n do
+    let j =
+      match String.index_from_opt runtime !i '\n' with
+      | Some k -> k + 1
+      | None -> n
+    in
+    lines := String.sub runtime !i (j - !i) :: !lines;
+    i := j
+  done;
+  let lines = Array.of_list (List.rev !lines) in
+  let decl_of line =
+    let starts kw =
+      let k = String.length kw in
+      String.length line > k && String.sub line 0 k = kw
+      && is_ident line.[k]
+    in
+    let name_after kw =
+      let k = String.length kw in
+      let j = ref k in
+      while !j < String.length line && is_ident line.[!j] do
+        incr j
+      done;
+      String.sub line k (!j - k)
+    in
+    if starts "function " then Some (true, name_after "function ")
+    else if starts "const " then Some (false, name_after "const ")
+    else if starts "let " then Some (false, name_after "let ")
+    else if starts "var " then Some (false, name_after "var ")
+    else if starts "class " then Some (false, name_after "class ")
+    else None
+  in
+  let starts = ref [] in
+  Array.iteri
+    (fun idx line ->
+      match decl_of line with
+      | Some d -> starts := (idx, d) :: !starts
+      | None -> ())
+    lines;
+  let starts = Array.of_list (List.rev !starts) in
+  let nchunks = Array.length starts in
+  if nchunks = 0 then runtime
+  else begin
+    let preamble =
+      let b = Buffer.create 256 in
+      for k = 0 to fst starts.(0) - 1 do
+        Buffer.add_string b lines.(k)
+      done;
+      Buffer.contents b
+    in
+    let chunk_text ci =
+      let first = fst starts.(ci) in
+      let last =
+        if ci + 1 < nchunks then fst starts.(ci + 1)
+        else Array.length lines
+      in
+      let b = Buffer.create 1024 in
+      for k = first to last - 1 do
+        Buffer.add_string b lines.(k)
+      done;
+      Buffer.contents b
+    in
+    let pure_function ci =
+      let first = fst starts.(ci) in
+      let last =
+        if ci + 1 < nchunks then fst starts.(ci + 1)
+        else Array.length lines
+      in
+      let ok = ref true in
+      for k = first + 1 to last - 1 do
+        let line = lines.(k) in
+        if String.length line > 0 then begin
+          let c = line.[0] in
+          if c <> ' ' && c <> '\t' && c <> '\n' && c <> '}'
+             && c <> '*' && c <> '/'
+          then ok := false
+        end
+      done;
+      !ok
+    in
+    let texts = Array.init nchunks chunk_text in
+    let tokens = Array.map scan_tokens texts in
+    let by_name = Hashtbl.create 2048 in
+    Array.iteri
+      (fun ci (_, (_, name)) -> Hashtbl.replace by_name name ci)
+      starts;
+    let kept = Array.make nchunks false in
+    let queue = Queue.create () in
+    let keep ci =
+      if not kept.(ci) then begin
+        kept.(ci) <- true;
+        List.iter (fun t -> Queue.add t queue) tokens.(ci)
+      end
+    in
+    Array.iteri
+      (fun ci (_, (is_fn, _)) ->
+        if (not is_fn) || not (pure_function ci) then keep ci)
+      starts;
+    List.iter (fun t -> Queue.add t queue) (scan_tokens body);
+    while not (Queue.is_empty queue) do
+      let t = Queue.pop queue in
+      match Hashtbl.find_opt by_name t with
+      | Some ci -> keep ci
+      | None -> ()
+    done;
+    let out = Buffer.create (String.length runtime / 4) in
+    Buffer.add_string out preamble;
+    Array.iteri
+      (fun ci _ -> if kept.(ci) then Buffer.add_string out texts.(ci))
+      starts;
+    Buffer.contents out
+  end
+
 type ctx = {
   m : module_;
   const_addr : (string, string) Hashtbl.t; (* const name -> JS expr *)
@@ -31730,7 +31894,10 @@ type ctx = {
      (every definition in the function produces a JS Number);
      [__num] around them is the identity and is elided. *)
   num_regs : (string, unit) Hashtbl.t;
-  out : Buffer.t;
+  (* Swapped to the body buffer while generating, so the
+     runtime prelude can be pruned against the finished body
+     (see [prune_runtime]). *)
+  mutable out : Buffer.t;
 }
 
 let reg_name ctx r =
@@ -31820,110 +31987,140 @@ let op_js ctx dst op a b c target_ty =
   in
   let a_num = num_js ctx a in
   let b_num () = num_js ctx (need_b op b) in
+  let a_val = a and b_val = b in
   let a = value_js ctx a in
   let b () = value_js ctx (need_b op b) in
+  (* Signed compare boundary elision (startup parse/size).  The
+     helpers [$e]/[$q]/[__slt]/[__ne]/[__sgt]/[__sge] compare
+     mathematically when either side is BigInt ([__i64] both) and
+     with JS operators when both are Number.  Two exact inline
+     forms: (1) one side a small integer literal -- JS loose
+     equality/relational against a Number literal is the same
+     mathematical comparison for a BigInt other side and the same
+     operator for a Number other side (NaN included); (2) both
+     sides proven Number ([value_is_num]) -- the helper's Number
+     branch verbatim.  Anything else keeps the helper: a proven
+     Number against an unknown side could meet a BigInt, where
+     [===] would silently answer false.  [|0] keeps the result
+     the Number 1/0 the compare proof in [infer_num_regs]
+     promises; the expression only ever lands on an assignment
+     right-hand side, where [|] binds looser than the compare. *)
+  let small_lit = function
+    | Imm n | Imm_u n
+      when n <= 9007199254740991L && n >= -9007199254740991L ->
+        true
+    | _ -> false
+  in
+  let cmp_js loose strict helper =
+    let bv = need_b op b_val in
+    if small_lit a_val || small_lit bv then
+      Printf.sprintf "%s%s%s|0" a loose (b ())
+    else if value_is_num ctx a_val && value_is_num ctx bv then
+      Printf.sprintf "%s%s%s|0" a strict (b ())
+    else Printf.sprintf "%s(%s,%s)" helper a (b ())
+  in
   let bits =
     match target_ty with Some t -> prim_type_bits t | None -> 64
   in
   let trunc e =
-    if bits >= 64 then e else Printf.sprintf "__trunc(%s, %d)" e bits
+    if bits >= 64 then e else Printf.sprintf "__trunc(%s,%d)" e bits
   in
   let expr =
     match op with
-    | Op_add -> trunc (Printf.sprintf "$a(%s, %s)" a (b ()))
-    | Op_sub -> trunc (Printf.sprintf "$d(%s, %s)" a (b ()))
-    | Op_mul -> trunc (Printf.sprintf "__mul64(%s, %s)" a (b ()))
-    | Op_sdiv -> trunc (Printf.sprintf "__sdiv64(%s, %s)" a (b ()))
+    | Op_add -> trunc (Printf.sprintf "$a(%s,%s)" a (b ()))
+    | Op_sub -> trunc (Printf.sprintf "$d(%s,%s)" a (b ()))
+    | Op_mul -> trunc (Printf.sprintf "__mul64(%s,%s)" a (b ()))
+    | Op_sdiv -> trunc (Printf.sprintf "__sdiv64(%s,%s)" a (b ()))
     | Op_div ->
-        if unsigned_lhs then trunc (Printf.sprintf "__udiv(%s, %s)" a (b ()))
-        else trunc (Printf.sprintf "__sdiv64(%s, %s)" a (b ()))
-    | Op_udiv -> trunc (Printf.sprintf "__udiv(%s, %s)" a (b ()))
-    | Op_srem -> trunc (Printf.sprintf "__srem64(%s, %s)" a (b ()))
+        if unsigned_lhs then trunc (Printf.sprintf "__udiv(%s,%s)" a (b ()))
+        else trunc (Printf.sprintf "__sdiv64(%s,%s)" a (b ()))
+    | Op_udiv -> trunc (Printf.sprintf "__udiv(%s,%s)" a (b ()))
+    | Op_srem -> trunc (Printf.sprintf "__srem64(%s,%s)" a (b ()))
     | Op_rem ->
-        if unsigned_lhs then trunc (Printf.sprintf "__urem(%s, %s)" a (b ()))
-        else trunc (Printf.sprintf "__srem64(%s, %s)" a (b ()))
-    | Op_urem -> trunc (Printf.sprintf "__urem(%s, %s)" a (b ()))
+        if unsigned_lhs then trunc (Printf.sprintf "__urem(%s,%s)" a (b ()))
+        else trunc (Printf.sprintf "__srem64(%s,%s)" a (b ()))
+    | Op_urem -> trunc (Printf.sprintf "__urem(%s,%s)" a (b ()))
     | Op_neg -> trunc (Printf.sprintf "__neg64(%s)" a)
-    | Op_and -> trunc (Printf.sprintf "$b(%s, %s)" a (b ()))
-    | Op_or -> trunc (Printf.sprintf "__bor(%s, %s)" a (b ()))
-    | Op_xor -> trunc (Printf.sprintf "__bxor(%s, %s)" a (b ()))
+    | Op_and -> trunc (Printf.sprintf "$b(%s,%s)" a (b ()))
+    | Op_or -> trunc (Printf.sprintf "__bor(%s,%s)" a (b ()))
+    | Op_xor -> trunc (Printf.sprintf "__bxor(%s,%s)" a (b ()))
     | Op_not -> trunc (Printf.sprintf "__bnot(%s)" a)
     | Op_shl ->
-        trunc (Printf.sprintf "$f(%s, %s)" a (b ()))
+        trunc (Printf.sprintf "$f(%s,%s)" a (b ()))
     | Op_lshr ->
         (* mask to the source width first (347: i32 -1 lshr 0 is
            4294967295, not 2^64-1) *)
         if lhs_bits < 64 then
           Printf.sprintf
-            "Math.floor(__trunc(%s, %d) / 2 ** (%s & 63))"
+            "Math.floor(__trunc(%s,%d)/2**(%s&63))"
             a lhs_bits (b_num ())
         else
-          Printf.sprintf "__lshr64(%s, %s)" a (b ())
+          Printf.sprintf "__lshr64(%s,%s)" a (b ())
     | Op_ashr ->
-        trunc (Printf.sprintf "$r(%s, %s)" a (b ()))
+        trunc (Printf.sprintf "$r(%s,%s)" a (b ()))
     | Op_shr ->
         if unsigned_lhs then
           if lhs_bits < 64 then
             Printf.sprintf
-              "Math.floor(__trunc(%s, %d) / 2 ** (%s & 63))"
+              "Math.floor(__trunc(%s,%d)/2**(%s&63))"
               a lhs_bits (b_num ())
           else
-            Printf.sprintf "__lshr64(%s, %s)" a (b ())
+            Printf.sprintf "__lshr64(%s,%s)" a (b ())
         else
-          trunc (Printf.sprintf "$r(%s, %s)" a (b ()))
-    | Op_eq -> Printf.sprintf "$e(%s, %s)" a (b ())
-    | Op_ne -> Printf.sprintf "__ne(%s, %s)" a (b ())
-    | Op_slt -> Printf.sprintf "__slt(%s, %s)" a (b ())
+          trunc (Printf.sprintf "$r(%s,%s)" a (b ()))
+    | Op_eq -> cmp_js "==" "===" "$e"
+    | Op_ne -> cmp_js "!=" "!==" "__ne"
+    | Op_slt -> cmp_js "<" "<" "__slt"
     | Op_lt ->
         if unsigned_lhs then
-          Printf.sprintf "(__ucmp(%s, %s) < 0 ? 1 : 0)" a (b ())
-        else Printf.sprintf "__slt(%s, %s)" a (b ())
-    | Op_sle -> Printf.sprintf "$q(%s, %s)" a (b ())
-    | Op_sgt -> Printf.sprintf "__sgt(%s, %s)" a (b ())
+          Printf.sprintf "(__ucmp(%s,%s)<0?1:0)" a (b ())
+        else cmp_js "<" "<" "__slt"
+    | Op_sle -> cmp_js "<=" "<=" "$q"
+    | Op_sgt -> cmp_js ">" ">" "__sgt"
     | Op_gt ->
         if unsigned_lhs then
-          Printf.sprintf "(__ucmp(%s, %s) > 0 ? 1 : 0)" a (b ())
-        else Printf.sprintf "__sgt(%s, %s)" a (b ())
-    | Op_sge -> Printf.sprintf "__sge(%s, %s)" a (b ())
-    | Op_ult -> Printf.sprintf "(__ucmp(%s, %s) < 0 ? 1 : 0)" a (b ())
-    | Op_ule -> Printf.sprintf "(__ucmp(%s, %s) <= 0 ? 1 : 0)" a (b ())
-    | Op_ugt -> Printf.sprintf "(__ucmp(%s, %s) > 0 ? 1 : 0)" a (b ())
-    | Op_uge -> Printf.sprintf "(__ucmp(%s, %s) >= 0 ? 1 : 0)" a (b ())
+          Printf.sprintf "(__ucmp(%s,%s)>0?1:0)" a (b ())
+        else cmp_js ">" ">" "__sgt"
+    | Op_sge -> cmp_js ">=" ">=" "__sge"
+    | Op_ult -> Printf.sprintf "(__ucmp(%s,%s)<0?1:0)" a (b ())
+    | Op_ule -> Printf.sprintf "(__ucmp(%s,%s)<=0?1:0)" a (b ())
+    | Op_ugt -> Printf.sprintf "(__ucmp(%s,%s)>0?1:0)" a (b ())
+    | Op_uge -> Printf.sprintf "(__ucmp(%s,%s)>=0?1:0)" a (b ())
     | Op_fadd ->
-        Printf.sprintf "__f64bits(__f64v(%s) + __f64v(%s))" a (b ())
+        Printf.sprintf "__f64bits(__f64v(%s)+__f64v(%s))" a (b ())
     | Op_fsub ->
-        Printf.sprintf "__f64bits(__f64v(%s) - __f64v(%s))" a (b ())
+        Printf.sprintf "__f64bits(__f64v(%s)-__f64v(%s))" a (b ())
     | Op_fmul ->
-        Printf.sprintf "__f64bits(__f64v(%s) * __f64v(%s))" a (b ())
+        Printf.sprintf "__f64bits(__f64v(%s)*__f64v(%s))" a (b ())
     | Op_fdiv ->
-        Printf.sprintf "__f64bits(__f64v(%s) / __f64v(%s))" a (b ())
+        Printf.sprintf "__f64bits(__f64v(%s)/__f64v(%s))" a (b ())
     | Op_fneg -> Printf.sprintf "__f64bits(-__f64v(%s))" a
     | Op_fcmp_eq ->
-        Printf.sprintf "(__f64v(%s) === __f64v(%s) ? 1 : 0)" a (b ())
+        Printf.sprintf "(__f64v(%s) === __f64v(%s)?1:0)" a (b ())
     | Op_fcmp_ne ->
-        Printf.sprintf "(__f64v(%s) !== __f64v(%s) ? 1 : 0)" a (b ())
+        Printf.sprintf "(__f64v(%s) !== __f64v(%s)?1:0)" a (b ())
     | Op_fcmp_lt ->
-        Printf.sprintf "(__f64v(%s) < __f64v(%s) ? 1 : 0)" a (b ())
+        Printf.sprintf "(__f64v(%s) < __f64v(%s)?1:0)" a (b ())
     | Op_fcmp_le ->
-        Printf.sprintf "(__f64v(%s) <= __f64v(%s) ? 1 : 0)" a (b ())
+        Printf.sprintf "(__f64v(%s) <= __f64v(%s)?1:0)" a (b ())
     | Op_fcmp_gt ->
-        Printf.sprintf "(__f64v(%s) > __f64v(%s) ? 1 : 0)" a (b ())
+        Printf.sprintf "(__f64v(%s) > __f64v(%s)?1:0)" a (b ())
     | Op_fcmp_ge ->
-        Printf.sprintf "(__f64v(%s) >= __f64v(%s) ? 1 : 0)" a (b ())
+        Printf.sprintf "(__f64v(%s) >= __f64v(%s)?1:0)" a (b ())
     | Op_trunc ->
         let signed =
           match target_ty with
           | Some (I1 | I8 | I16 | I32 | I64) -> true
           | _ -> false
         in
-        if signed then Printf.sprintf "__sext(%s, %d)" a bits
-        else Printf.sprintf "__trunc(%s, %d)" a bits
+        if signed then Printf.sprintf "__sext(%s,%d)" a bits
+        else Printf.sprintf "__trunc(%s,%d)" a bits
     | Op_zext ->
         (* zero-extend from the source width (338/383/384/399:
            i32 -1 zext i64 is 4294967295) *)
-        if lhs_bits < 64 then Printf.sprintf "__trunc(%s, %d)" a lhs_bits
+        if lhs_bits < 64 then Printf.sprintf "__trunc(%s,%d)" a lhs_bits
         else a
-    | Op_sext -> Printf.sprintf "__sext(%s, %d)" a bits
+    | Op_sext -> Printf.sprintf "__sext(%s,%d)" a bits
     | Op_fptosi -> trunc (Printf.sprintf "__fptosi64(__f64v(%s))" a)
     | Op_sitofp | Op_uitofp ->
         (* f32 targets round to float32 (400); uitofp of a
@@ -31955,7 +32152,7 @@ let op_js ctx dst op a b c target_ty =
              let signed =
                match t with I1 | I8 | I16 | I32 | I64 -> true | _ -> false
              in
-             Printf.sprintf "__bitcast_f2i(%s, %d, %d, %s)"
+             Printf.sprintf "__bitcast_f2i(%s,%d,%d,%s)"
                (if lhs_ty = Some F32 then
                   Printf.sprintf "__f32v(%s)" a
                 else Printf.sprintf "__f64v(%s)" a)
@@ -31969,13 +32166,13 @@ let op_js ctx dst op a b c target_ty =
              let signed =
                match t with I1 | I8 | I16 | I32 | I64 -> true | _ -> false
              in
-             if signed then Printf.sprintf "__sext(%s, %d)" a bits
-             else Printf.sprintf "__trunc(%s, %d)" a bits
+             if signed then Printf.sprintf "__sext(%s,%d)" a bits
+             else Printf.sprintf "__trunc(%s,%d)" a bits
          | _ -> a)
     | Op_ctsel ->
         let cond = a and x = b () in
         let y = value_js ctx (need_b op c) in
-        Printf.sprintf "(%s ? %s : %s)" cond x y
+        Printf.sprintf "(%s?%s:%s)" cond x y
     | Op_add_v128 | Op_sub_v128 | Op_mul_v128 | Op_shuffle_v128
     | Op_extract_lane | Op_insert_lane | Op_ctsel_mask ->
         raise
@@ -31983,7 +32180,7 @@ let op_js ctx dst op a b c target_ty =
              ("build-js: unsupported op " ^ op_kind_name op
               ^ " (SIMD not in the js first segment)"))
   in
-  Printf.sprintf "%s = %s;" (reg_name ctx dst) expr
+  Printf.sprintf "%s=%s;" (reg_name ctx dst) expr
 
 let unsupported body =
   raise
@@ -32113,7 +32310,7 @@ let call_js ctx dst func args =
       else e
     in
     match dst with
-    | Some d -> Printf.sprintf "%s = %s;" (reg_name ctx d) e
+    | Some d -> Printf.sprintf "%s=%s;" (reg_name ctx d) e
     | None -> e ^ ";"
   in
   match find_sig ctx.m func with
@@ -32122,7 +32319,7 @@ let call_js ctx dst func args =
          fallible (see [Return]/[Try_op] lowering). *)
       (match dst with
        | Some d ->
-           Printf.sprintf "%s = %s(%s);" (reg_name ctx d) (fn_name ctx func)
+           Printf.sprintf "%s=%s(%s);" (reg_name ctx d) (fn_name ctx func)
              (String.concat ", " argv)
        | None ->
            Printf.sprintf "%s(%s);" (fn_name ctx func)
@@ -36631,11 +36828,11 @@ let inst_js ctx jump body =
   match body with
   | Label _ -> ("", false)
   | Alloc { dst; size; stack = _; _ } ->
-      (Printf.sprintf "%s = $m(%s);" (reg_name ctx dst) (value_js ctx size),
+      (Printf.sprintf "%s=$m(%s);" (reg_name ctx dst) (value_js ctx size),
        false)
   | Load { dst; base; offset; ty; is_take = _ } ->
       (Printf.sprintf
-         "%s = Array.isArray(%s) ? (%Ld === 0 ? %s[0] : %Ld === 8 ? %s[1] : 0)           : __ldc(%s,%s,%Ld);"
+         "%s=Array.isArray(%s)?(%Ld===0?%s[0]:%Ld===8?%s[1]:0):__ldc(%s,%s,%Ld);"
          (reg_name ctx dst) (reg_name ctx base) offset (reg_name ctx base) offset
          (reg_name ctx base) (reg_name ctx base)
          (js_string (prim_type_name ty)) offset,
@@ -36649,24 +36846,24 @@ let inst_js ctx jump body =
   | Borrow { dst; src; mut = _ } ->
       (* Borrowing an @const (e.g. [vt = &ONCE_VT]) yields the
          const's address, same as a Reg reference to it. *)
-      (Printf.sprintf "%s = %s;" (reg_name ctx dst) (value_js ctx (Reg src)),
+      (Printf.sprintf "%s=%s;" (reg_name ctx dst) (value_js ctx (Reg src)),
        false)
   | Move_inst _ | Release _ | Transfer _ -> ("", false)
   | Assign { dst; src } ->
-      (Printf.sprintf "%s = %s;" (reg_name ctx dst) (value_js ctx src), false)
+      (Printf.sprintf "%s=%s;" (reg_name ctx dst) (value_js ctx src), false)
   | Op { dst; op; a; b; c; target_ty } ->
       (op_js ctx dst op a b c target_ty, false)
   | Ptr_add { dst; base; off } ->
-      (Printf.sprintf "%s = %s + %s;"
+      (Printf.sprintf "%s=%s+%s;"
          (reg_name ctx dst) (num_reg_js ctx base) (num_js ctx off),
        false)
   | Jmp label -> (jump label, true)
   | Br { cond; then_label; else_label } ->
-      (Printf.sprintf "if (%s) { %s } else { %s }"
+      (Printf.sprintf "if(%s){%s}else{%s}"
          (reg_name ctx cond) (jump then_label) (jump else_label),
        true)
   | Br_null { reg; null_label; notnull_label } ->
-      (Printf.sprintf "if (!%s) { %s } else { %s }"
+      (Printf.sprintf "if(!%s){%s}else{%s}"
          (reg_name ctx reg) (jump null_label) (jump notnull_label),
        true)
   | Call { dst; func; args } -> (call_js ctx dst func args, false)
@@ -36680,21 +36877,21 @@ let inst_js ctx jump body =
         Printf.sprintf "__call_indirect(%s,[%s])" (value_js ctx fn) argv
       in
       (match dst with
-       | Some d -> (Printf.sprintf "%s = %s;" (reg_name ctx d) call, false)
+       | Some d -> (Printf.sprintf "%s=%s;" (reg_name ctx d) call, false)
        | None -> (call ^ ";", false))
   | Try_op { dst; src } ->
       (Printf.sprintf
-         "if (!Array.isArray(%s)) throw new Error(\"sa-js: '?' on a           non-fallible value\"); if (%s[0] !== 0) return %s; %s = %s[1];"
+         "if(!Array.isArray(%s))throw new Error(\"sa-js: '?' on a non-fallible value\");if(%s[0]!==0)return %s;%s=%s[1];"
          (reg_name ctx src) (reg_name ctx src) (reg_name ctx src) (reg_name ctx dst)
          (reg_name ctx src),
        false)
   | Try_bare src ->
       (Printf.sprintf
-         "if (!Array.isArray(%s)) throw new Error(\"sa-js: '?' on a           non-fallible value\"); if (%s[0] !== 0) return %s;"
+         "if(!Array.isArray(%s))throw new Error(\"sa-js: '?' on a non-fallible value\");if(%s[0]!==0)return %s;"
          (reg_name ctx src) (reg_name ctx src) (reg_name ctx src),
        false)
   | Early_return ->
-      ((if ctx.cur_fallible then "return [1, 0];" else "return 1;"), true)
+      ((if ctx.cur_fallible then "return[1,0];" else "return 1;"), true)
   | Panic code ->
       (Printf.sprintf "__panic(%s);" (value_js ctx code), true)
   | Panic_msg { code; msg; len } ->
@@ -37200,11 +37397,9 @@ let emit_js ?(test_mode = false) m ~format =
       | _ -> ())
     m.insts;
   ignore (value_js ctx (Text_lit "\n"));
-  emit ctx
-    "// Generated by ocaml-sci `sa build-js` (js backend, sunny-js).\n\
-     // Narrow values/pointers are JS numbers, i64/u64 are BigInt;\n\
-     // pointers are offsets into a 16 MiB linear memory.\n\"use strict\";\n";
-  emit ctx runtime;
+  (* Generate the body first; the header + pruned runtime are
+     prepended once the body is known (see [prune_runtime]). *)
+  ctx.out <- Buffer.create 8192;
   List.iteri
     (fun ci c ->
       let name = "C" ^ base36 ci in
@@ -37382,4 +37577,8 @@ let emit_js ?(test_mode = false) m ~format =
            "if (typeof require !== \"undefined\" && typeof module !== \
             \"undefined\" && require.main === module) {\n\
             \  __run_main();\n}\n");
-  Buffer.contents ctx.out
+  let body = Buffer.contents ctx.out in
+  "// Generated by ocaml-sci `sa build-js` (js backend, sunny-js).\n\
+   // Narrow values/pointers are JS numbers, i64/u64 are BigInt;\n\
+   // pointers are offsets into a 16 MiB linear memory.\n\"use strict\";\n"
+  ^ prune_runtime body ^ body
