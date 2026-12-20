@@ -2956,10 +2956,17 @@ let call_result_owning lay returns_owning func =
         cs.fkind = External && cs.return_ty = Ptr
         && cs.return_cap <> Some Borrow
 
-let indirect_result_owning lay returns_owning carried_sig =
-  match carried_sig with
-  | Some nm -> call_result_owning lay returns_owning nm
-  | None -> true
+(* unit 153: per-scan memo (returns_owning is fixed for the
+   duration of one owning scan, so the verdict per callee name
+   cannot change inside it; was a sig_of hash lookup per call
+   instruction) *)
+let call_result_owning_cached cache lay returns_owning func =
+  match Hashtbl.find_opt cache func with
+  | Some b -> b
+  | None ->
+      let b = call_result_owning lay returns_owning func in
+      Hashtbl.add cache func b;
+      b
 
 let def_dsts = function
   | Alloc { dst; _ } | Load { dst; _ } | Atomic_load { dst; _ }
@@ -2973,18 +2980,6 @@ let def_dsts = function
       [ dst ]
   | _ -> []
 
-let def_owning it lay returns_owning owning = function
-  | Alloc { arena; _ } -> not arena
-  | Assign { src = Reg r; _ } -> owning.(id_of it r)
-  | Assign { src = Imm 0L; _ } | Assign { src = Imm_u 0L; _ } -> true
-  | Try_op { src; _ } -> owning.(id_of it src)
-  | Raw_cast { src; _ } | Assume_safe { src; _ } ->
-      owning.(id_of it src)
-  | Call { func; _ } -> call_result_owning lay returns_owning func
-  | Call_indirect { carried_sig; _ } ->
-      indirect_result_owning lay returns_owning carried_sig
-  | _ -> false
-
 let owning_regs_of_raw it lay returns_owning (sig_ : func_sig) insts =
   let prof_t0 = Sys.time () in
   let n = intern_size it in
@@ -2997,6 +2992,10 @@ let owning_regs_of_raw it lay returns_owning (sig_ : func_sig) insts =
   let def_seen = Array.make n false in
   let def_ok = Array.make n true in
   let def_deps = Array.make n [] in
+  (* unit 153: def_owning inlined into classify (dep patterns
+     first, then the only owning-producing shapes; every other
+     body is not owning) *)
+  let cro_cache = Hashtbl.create 16 in
   let classify dst body =
     let i = id_of it dst in
     def_seen.(i) <- true;
@@ -3007,9 +3006,18 @@ let owning_regs_of_raw it lay returns_owning (sig_ : func_sig) insts =
         def_deps.(i) <- id_of it d :: def_deps.(i)
     | Raw_cast { src = d; _ } | Assume_safe { src = d; _ } ->
         def_deps.(i) <- id_of it d :: def_deps.(i)
-    | _ ->
-        if not (def_owning it lay returns_owning owning body)
+    | Alloc { arena; _ } -> if arena then def_ok.(i) <- false
+    | Assign { src = Imm 0L; _ } | Assign { src = Imm_u 0L; _ } -> ()
+    | Call { func; _ } ->
+        if not (call_result_owning_cached cro_cache lay
+                  returns_owning func)
         then def_ok.(i) <- false
+    | Call_indirect { carried_sig = Some nm; _ } ->
+        if not (call_result_owning_cached cro_cache lay
+                  returns_owning nm)
+        then def_ok.(i) <- false
+    | Call_indirect { carried_sig = None; _ } -> ()
+    | _ -> def_ok.(i) <- false
   in
   List.iter
     (fun inst ->
@@ -3192,16 +3200,19 @@ let fresh_regs_of it segments owning_regs =
          | _ -> ()))
     segments;
   let fresh = Array.make n false in
-  Array.iter
-    (fun seg ->
-       let allocs = ref [] in
+  (* unit 153: segment stamp instead of a per-segment alloc
+     list + List.mem *)
+  let alloc_stamp = Array.make n 0 in
+  Array.iteri
+    (fun si seg ->
+       let stamp = si + 1 in
        List.iter
          (fun inst ->
             match inst.body with
-            | Alloc { dst; _ } -> allocs := id_of it dst :: !allocs
+            | Alloc { dst; _ } -> alloc_stamp.(id_of it dst) <- stamp
             | Release r ->
                 let i = id_of it r in
-                if List.mem i !allocs
+                if alloc_stamp.(i) = stamp
                    && owning_regs.(i)
                    && not tainted.(i)
                    && releases.(i) = 1
@@ -3231,6 +3242,7 @@ let owning_fresh_of it lay returns_owning (sig_ : func_sig) segments insts =
   let def_seen = Array.make n false in
   let def_ok = Array.make n true in
   let def_deps = Array.make n [] in
+  let cro_cache = Hashtbl.create 16 in
   let classify i body =
     def_seen.(i) <- true;
     match body with
@@ -3240,9 +3252,18 @@ let owning_fresh_of it lay returns_owning (sig_ : func_sig) segments insts =
         def_deps.(i) <- id_of it d :: def_deps.(i)
     | Raw_cast { src = d; _ } | Assume_safe { src = d; _ } ->
         def_deps.(i) <- id_of it d :: def_deps.(i)
-    | _ ->
-        if not (def_owning it lay returns_owning owning body)
+    | Alloc { arena; _ } -> if arena then def_ok.(i) <- false
+    | Assign { src = Imm 0L; _ } | Assign { src = Imm_u 0L; _ } -> ()
+    | Call { func; _ } ->
+        if not (call_result_owning_cached cro_cache lay
+                  returns_owning func)
         then def_ok.(i) <- false
+    | Call_indirect { carried_sig = Some nm; _ } ->
+        if not (call_result_owning_cached cro_cache lay
+                  returns_owning nm)
+        then def_ok.(i) <- false
+    | Call_indirect { carried_sig = None; _ } -> ()
+    | _ -> def_ok.(i) <- false
   in
   let escaped = Array.make n false in
   let n_escaped = ref 0 in
@@ -3379,16 +3400,17 @@ let owning_fresh_of it lay returns_owning (sig_ : func_sig) segments insts =
   profile_since 21 prof_t0;
   let prof_t0 = Sys.time () in
   let fresh = Array.make n false in
-  Array.iter
-    (fun seg ->
-       let allocs = ref [] in
+  let alloc_stamp = Array.make n 0 in
+  Array.iteri
+    (fun si seg ->
+       let stamp = si + 1 in
        List.iter
          (fun inst ->
             match inst.body with
-            | Alloc { dst; _ } -> allocs := id_of it dst :: !allocs
+            | Alloc { dst; _ } -> alloc_stamp.(id_of it dst) <- stamp
             | Release r ->
                 let i = id_of it r in
-                if List.mem i !allocs
+                if alloc_stamp.(i) = stamp
                    && owning.(i)
                    && not tainted.(i)
                    && releases.(i) = 1
