@@ -26696,6 +26696,197 @@ L_E:
     "fdp=1 w=8 alp=1 distinct=1 wal=2 rd0=0 c1=0 wal2=1 ral=0 c2=-1 reuse=1 n=11 b0=97 b10=75 cf2=0 reuseA=1 cal2=0 nB=4 bb0=97 cB=0 cal2b=-1 tfn=0 wtf=4 ctal=0 fr=4 fb0=97 cto=0 fr2=0 fe=1 fc=-1 wtal=1 rtal=0 ctal2=0 ctal2b=-1 bad=-1 neg=-1 wrap=-1 alwp=1 distinctw=1 calw=0 cal=0 calb=-1 rm=0 e=42,42,42,9,42,9,42,9,9,9,9,42,9\n";
   expect_run "interp dup" dup_src 0
     "fdp=1 w=8 alp=1 distinct=1 wal=2 rd0=0 c1=0 wal2=1 ral=0 c2=-1 reuse=1 n=11 b0=97 b10=75 cf2=0 reuseA=1 cal2=0 nB=4 bb0=97 cB=0 cal2b=-1 tfn=0 wtf=4 ctal=0 fr=4 fb0=97 cto=0 fr2=0 fe=1 fc=-1 wtal=1 rtal=0 ctal2=0 ctal2b=-1 bad=-1 neg=-1 wrap=-1 alwp=1 distinctw=1 calw=0 cal=0 calb=-1 rm=0 e=42,42,42,9,42,9,42,9,9,9,9,42,9\n";
+  (* rmdir (inventory80): census-order next name after the
+     fd family (muse 73199: rmdir, then socket/link/select/
+     accept, libm deferred -- those four verified armless
+     and registered only); emit_c is true libc rmdir but
+     the interpreter rejected it as an unknown extern, and
+     the C end compiled implicit without an sa_fs_* name
+     (measured with -Werror=implicit-function-declaration
+     on a minimal probe; emit_c now self-declares rmdir
+     beside dup, and the fs helper chunk's own identical
+     declaration beside it is compatible).  Directories
+     are made with sa_fs_make_dir (mkdir itself is still
+     an unimplemented name).  Measured on host glibc:
+     removing an empty directory returns 0 with errno
+     (preset 42) untouched and the directory is gone (a
+     second rmdir and a never-existing path fail
+     -1/ENOENT); a regular file and a path through a
+     regular file fail -1/ENOTDIR with the file still
+     readable; a nonempty directory fails -1/ENOTEMPTY
+     with its file still readable, and succeeds once
+     emptied; the empty string fails -1/ENOENT, "."
+     -1/EINVAL; a trailing-slash empty directory succeeds
+     and is gone; a relative path under a chdir to /tmp
+     succeeds and is gone, cwd restored.  Every created
+     directory and file is removed by the pin itself, so
+     nothing is left in /tmp.  A symlink to a directory
+     and a dangling symlink fail -1/ENOTDIR in glibc
+     (measured; no symlink creation on either end here,
+     registered, same syscall).  NULL is -1/EFAULT in
+     glibc but the file_cstr loud trap here (pinned
+     loud below), the chdir divergence shape. *)
+  let rmdir_src = {|@extern rmdir(path: ptr) -> i32
+@extern sa_fs_make_dir(p: ptr, plen: u64) -> i32
+@extern remove(&path: ptr) -> i32
+@extern fopen(&path: ptr, &mode: ptr) -> ptr
+@extern fclose(stream: ptr) -> i32
+@extern chdir(path: ptr) -> i32
+@extern getcwd(buf: ptr, size: u64) -> ptr
+@extern __errno_location() -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@const PD1 = utf8:"/tmp/ocaml_sci_rmdir80_d1"
+@const PD2 = utf8:"/tmp/ocaml_sci_rmdir80_d2"
+@const PD2S = utf8:"/tmp/ocaml_sci_rmdir80_d2/"
+@const PNE = utf8:"/tmp/ocaml_sci_rmdir80_ne"
+@const PX = utf8:"/tmp/ocaml_sci_rmdir80_ne/x.txt"
+@const PF = utf8:"/tmp/ocaml_sci_rmdir80_f.txt"
+@const PTHRU = utf8:"/tmp/ocaml_sci_rmdir80_f.txt/sub"
+@const PMISS = utf8:"/tmp/ocaml_sci_rmdir80_miss"
+@const PREL = utf8:"ocaml_sci_rmdir80_rel"
+@const PTMP = utf8:"/tmp"
+@const EMPTY = utf8:""
+@const DOT = utf8:"."
+@const MW = utf8:"w"
+@const MR = utf8:"r"
+@const F = utf8:"mk=%ld,%ld,%ld,%ld r1=%ld r2=%ld r3=%ld r4=%ld fnull=%ld r5=%ld r6=%ld xnull=%ld r7=%ld r8=%ld r9=%ld r10=%ld r11=%ld r12=%ld restore=%ld r13=%ld rmf=%ld e=%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d\n"
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    saved = stack_alloc 4096
+    gs = call @getcwd(saved, 4096)
+    c0 = call @remove(&PX)
+    !c0
+    c0 = call @remove(&PNE)
+    !c0
+    c0 = call @remove(&PD1)
+    !c0
+    c0 = call @remove(&PD2)
+    !c0
+    c0 = call @remove(&PF)
+    !c0
+    mk1 = call @sa_fs_make_dir(&PD1, 25)
+    store ep+0, 42 as i32
+    r1 = call @rmdir(&PD1)
+    e1 = load ep+0 as i32
+    store ep+0, 42 as i32
+    r2 = call @rmdir(&PD1)
+    e2 = load ep+0 as i32
+    store ep+0, 42 as i32
+    r3 = call @rmdir(&PMISS)
+    e3 = load ep+0 as i32
+    f = call @fopen(&PF, &MW)
+    cf = call @fclose(f)
+    !cf
+    !f
+    store ep+0, 42 as i32
+    r4 = call @rmdir(&PF)
+    e4 = load ep+0 as i32
+    f2 = call @fopen(&PF, &MR)
+    fnull = eq f2, 0
+    cf2 = call @fclose(f2)
+    !cf2
+    !f2
+    store ep+0, 42 as i32
+    r5 = call @rmdir(&PTHRU)
+    e5 = load ep+0 as i32
+    mk2 = call @sa_fs_make_dir(&PNE, 25)
+    fx = call @fopen(&PX, &MW)
+    cfx = call @fclose(fx)
+    !cfx
+    !fx
+    store ep+0, 42 as i32
+    r6 = call @rmdir(&PNE)
+    e6 = load ep+0 as i32
+    fx2 = call @fopen(&PX, &MR)
+    xnull = eq fx2, 0
+    cfx2 = call @fclose(fx2)
+    !cfx2
+    !fx2
+    store ep+0, 42 as i32
+    r7 = call @rmdir(&EMPTY)
+    e7 = load ep+0 as i32
+    store ep+0, 42 as i32
+    r8 = call @rmdir(&DOT)
+    e8 = load ep+0 as i32
+    mk3 = call @sa_fs_make_dir(&PD2, 25)
+    store ep+0, 42 as i32
+    r9 = call @rmdir(&PD2S)
+    e9 = load ep+0 as i32
+    store ep+0, 42 as i32
+    r10 = call @rmdir(&PD2)
+    e10 = load ep+0 as i32
+    cd1 = call @chdir(&PTMP)
+    !cd1
+    c0 = call @remove(&PREL)
+    !c0
+    mk4 = call @sa_fs_make_dir(&PREL, 21)
+    store ep+0, 42 as i32
+    r11 = call @rmdir(&PREL)
+    e11 = load ep+0 as i32
+    store ep+0, 42 as i32
+    r12 = call @rmdir(&PREL)
+    e12 = load ep+0 as i32
+    restore = call @chdir(saved)
+    c0 = call @remove(&PX)
+    !c0
+    store ep+0, 42 as i32
+    r13 = call @rmdir(&PNE)
+    e13 = load ep+0 as i32
+    rmf = call @remove(&PF)
+    q = call @printf(&F, mk1, mk2, mk3, mk4, r1, r2, r3, r4, fnull, r5, r6, xnull, r7, r8, r9, r10, r11, r12, restore, r13, rmf, e1, e2, e3, e4, e5, e6, e7, e8, e9, e10, e11, e12, e13)
+    !q
+    !mk1
+    !mk2
+    !mk3
+    !mk4
+    !r1
+    !r2
+    !r3
+    !r4
+    !fnull
+    !r5
+    !r6
+    !xnull
+    !r7
+    !r8
+    !r9
+    !r10
+    !r11
+    !r12
+    !restore
+    !r13
+    !rmf
+    !e1
+    !e2
+    !e3
+    !e4
+    !e5
+    !e6
+    !e7
+    !e8
+    !e9
+    !e10
+    !e11
+    !e12
+    !e13
+    !gs
+    !saved
+    !ep
+    return 0|} in
+  run_case "rmdir" (prelude ^ rmdir_src) 0
+    "mk=0,0,0,0 r1=0 r2=-1 r3=-1 r4=-1 fnull=0 r5=-1 r6=-1 xnull=0 r7=-1 r8=-1 r9=0 r10=-1 r11=0 r12=-1 restore=0 r13=0 rmf=0 e=42,2,2,20,20,39,2,22,42,2,42,2,42\n";
+  expect_run "interp rmdir" rmdir_src 0
+    "mk=0,0,0,0 r1=0 r2=-1 r3=-1 r4=-1 fnull=0 r5=-1 r6=-1 xnull=0 r7=-1 r8=-1 r9=0 r10=-1 r11=0 r12=-1 restore=0 r13=0 rmf=0 e=42,2,2,20,20,39,2,22,42,2,42,2,42\n";
+  check "interp rmdir loud"
+    (try
+       ignore
+         (run_str
+            "@extern rmdir(path: ptr) -> i32\n\
+             @main() -> i32:\nL_E:\n    r = call @rmdir(0)\n\
+             \    !r\n    return 0\n");
+       false
+     with Interp.Runtime_error _ -> true);
   (* sa_fmt_f64_shortest differential: generated C must match the
      interpreter f64_shortest_text byte for byte (shortest round-trip
      digits, fixed for -4 <= exp10 < 16 else scientific with signed

@@ -2950,19 +2950,21 @@ let emit_c (m : module_) : string =
      getcwd (inventory70), chdir (inventory71), readlink
      (inventory72), getlogin (inventory73), read
      (inventory75), write (inventory76), close
-     (inventory77) and open (inventory78) are POSIX
+     (inventory77), open (inventory78), dup
+     (inventory79) and rmdir (inventory80) are POSIX
      names with no ISO C declaration: self-declare when
      the program uses them
      (a compatible redeclaration where libc already
      declares them; freopen is C89 and needs none; windows
-     has _errno/_getcwd/_chdir and no readlink/getlogin/
-     read/write/close/open instead,
+     has _errno/_getcwd/_chdir/_rmdir and no
+     readlink/getlogin/read/write/close/open/dup instead,
      registered).  Without the getcwd declaration the call
      is implicit, truncating the returned pointer to int
      (measured segfault); chdir's, readlink's, getlogin's
-     read's, write's, close's, open's and dup's implicit
-     declarations are measured too.  open is variadic, so
-     its self-declaration carries the ... tail and both
+     read's, write's, close's, open's, dup's and rmdir's
+     implicit declarations are measured too.  open is
+     variadic, so its self-declaration carries the ...
+     tail and both
      the 2- and 3-argument SA declarations call through
      it (a 2-argument O_CREAT call is UB in C, garbage
      mode; the interpreter's defined 0o666 default is the
@@ -2980,7 +2982,7 @@ let emit_c (m : module_) : string =
          || s.fname = "readlink" || s.fname = "getlogin"
          || s.fname = "read" || s.fname = "write"
          || s.fname = "close" || s.fname = "open"
-         || s.fname = "dup")
+         || s.fname = "dup" || s.fname = "rmdir")
       externs
   then begin
     emit "#if !defined(_WIN32)";
@@ -3014,6 +3016,8 @@ let emit_c (m : module_) : string =
       emit "extern int open(const char *, int, ...);";
     if List.exists (fun s -> s.fname = "dup") externs then
       emit "extern int dup(int);";
+    if List.exists (fun s -> s.fname = "rmdir") externs then
+      emit "extern int rmdir(const char *);";
     emit "#endif"
   end;
   let math_present =

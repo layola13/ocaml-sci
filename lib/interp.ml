@@ -22498,6 +22498,46 @@ and call_builtin it name args =
        | _ ->
            errno_set it 5;
            VInt (-1L))
+  | "rmdir" ->
+      (* rmdir (inventory80): census-order next name after
+         the fd family (muse 73199: rmdir, then
+         socket/link/select/accept, libm deferred);
+         emit_c is true libc rmdir but the interpreter
+         rejected it as an unknown extern.  One
+         Unix.rmdir on the file_cstr path, the chdir
+         shape: success removes the empty directory,
+         returns 0 and leaves errno untouched (absolute,
+         relative and trailing-slash spellings alike);
+         failure returns -1 with the modelled errno from
+         the syscall via unix_errno_code -- ENOENT (2)
+         for a missing path and the empty string,
+         ENOTDIR (20) for a regular file, a path through
+         a regular file and a symlink (to a directory or
+         dangling; the link itself is never removed),
+         ENOTEMPTY (39) for a nonempty directory,
+         EINVAL (22) for "." (and a trailing "/."),
+         EBUSY (16) for "/", ENAMETOOLONG (36) past
+         PATH_MAX, EACCES/ELOOP/EROFS likewise -- all
+         measured on the host glibc.  NULL and wild paths
+         return -1/EFAULT (14) in glibc (kernel-validated
+         copy, measured); here they follow the file_cstr
+         loud trap (null string Runtime_error, wild block
+         Panic in block_bytes), the same safe-side
+         divergence as chdir.  Windows has _rmdir in the
+         fs helper chunk but no preamble declaration
+         (emit_c guard), registered. *)
+      let path = file_cstr it "rmdir" (need 0) in
+      (match
+         (try Unix.rmdir path; Ok ()
+          with
+          | Unix.Unix_error (e, _, _) ->
+              Error (unix_errno_code e)
+          | _ -> Error 5)
+       with
+       | Ok () -> VInt 0L
+       | Error code ->
+           errno_set it code;
+           VInt (-1L))
   | "printf" ->
       ignore (need 0);
       let s = interp_format ~name:"printf" ~fmt_idx:0 it args in
