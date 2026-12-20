@@ -3244,3 +3244,23 @@ examples186 705,535B 哈希不变。
 普查 1942/1942，test_wasm 76/76，
 缺口 0。契约项仍等裁决。详见
 RESULT-WASM-UNIT177.md。
+
+## unit178 自选热点
+
+定价（机器更慢，相对值）：
+963 collect_macros 27.9、collect_file
+25.7；si assign_call 14.4；si_build
+whole 25.9、analyses 21.5、owning
+11.9、site_count 6.9。落地：
+rewrite_copies pass 顶层化
+（rc_pass_walk）+ expand exists
+顶层化（ei_exists，漂移披露）；
+site_count fold 顶层化
+（sc_site_walk/sc_count_range）+
+type 注册走查顶层化
+（ty_register_walk，去列表追加，
+累计漂移披露）。探针 441 例逐字同。
+examples186 705,535B 哈希不变。
+普查 1942/1942，test_wasm 76/76，
+缺口 0。契约项仍等裁决。详见
+RESULT-WASM-UNIT178.md。
