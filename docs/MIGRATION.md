@@ -3616,6 +3616,81 @@ SELECT 命中附加表、第三个 attach
 只读与 query_only、非 SELECT 跨拒、
 四引用界与文件附加库 close 重开。
 
+
+单元115 跨 schema INSERT..SELECT 与 CREATE
+TABLE AS SELECT 写面（interp+ASM 同语义，
+口径先经 python3 sqlite3 3.45.1 实测）：
+INSERT/REPLACE（OR IGNORE/OR REPLACE/OR
+ABORT、REPLACE 动词、UPSERT DO NOTHING/DO
+UPDATE、RETURNING 均含，RETURNING/UPSERT
+子查询的跨 schema 源亦含）与 CTAS 的目标
+schema 路由加源合并视图。目标限定
+（aux.t/main.t，无 INTO 形亦可）落该
+schema；未限定 INSERT 目标按搜索序
+main、附加库 attach 序解析（只在附加库
+的表可作目标，单元114「未限定写不做
+搜索序」偏离就此收窄到 UPDATE/DELETE/
+DDL），未限定 CTAS 目标建在 main；源表
+限定/未限定同按搜索序解析，视图源、
+catalog 源、三段式 schema.table.column、
+JOIN/LEFT JOIN/UNION/IN/EXISTS/标量子
+查询源（CTAS 内层全形；INSERT..SELECT
+源仍单表子集，聚合/DISTINCT/ORDER BY/
+LIMIT 源沿既有子集回 1，SQLite 可用、
+明记偏离）均可用。执行在目标 schema
+内进行：外 schema 源表（视图/catalog 在
+其本 schema 物化）以合成名 __x115_N 借入
+目标的空表槽（interp 为合并视图副本），
+源出现处（FROM/JOIN/三段式表名与
+RETURNING/UPSERT 界前的 table.column
+限定）改写为合成名，故目标的约束/
+索引/视图/触发器/FK 全按既有语义强制
+（触发器在目标 schema 触发、FK 校验
+目标父表、冲突形与 RETURNING 读数同
+SQLite 实测），借入表不落盘、语句后
+清除，失败整句原子不留痕。事务/
+savepoint 回滚含跨写与 CTAS（扇出全库
+同单元113），只读目标（URI mode=ro/
+immutable）与 query_only 下跨写回 8、
+只读源可读，prepare 校验目标与源、
+bind 参数按书写序、prepare 后 DETACH
+引用 schema 时 step 回 1，CTAS 目标已
+存在时 IF NOT EXISTS 跳过且不解析源
+（未知 schema/表亦跳过，同实测）、无
+IF NOT EXISTS 回 1，CTAS 只 bump 目标
+schema_version，文件附加库跨写落盘重开
+可读。错误形同实测回 1：未知目标/
+源 schema、未知目标/源表、列数不合、
+temp. 限定、目标为视图、CTAS 目标为
+视图名；引号 schema 限定仍只认普通
+标识符（沿单元113偏离）。诚实有界：
+目标表数加借入外源表数（CTAS 再加
+新表）至多 4（ASM 目标槽四表界，
+interp 镜像，超界回 1，明记偏离）；
+源引用中同名表来自两个 schema 回 1
+（沿单元114，目标表与源同名不在此列、
+可用）；借入写中引用目标 schema 的
+catalog 回 1（借入表会污染目录，明记
+偏离，外 schema catalog 源可用）；
+RETURNING/UPSERT 界后子查询里的
+table.column 限定不改写（无限定/星号
+可用，限定形回 1，明记偏离），标量
+子查询聚合项沿单元83子集回 1；源中
+名为 returning/conflict 的列/别名按
+前置 token/字符区分界，极端形可能
+回 1。attach113/114 语料旧预期随新语义更新
+（113 跨 schema insert 成功、aux.u 多一行；
+114 未限定 insert 落 onlyb、union 多一行、
+ctasx 建成可查），114 检查数 248 改 250；新增 attach115 双侧同
+语料 267 项检查覆盖目标限定/未限定、
+源跨库/视图/catalog、CTAS 目标限定/
+未限定/JOIN/UNION/聚合/列清单扩展、
+冲突形/UPSERT/RETURNING 跨源、触发器
+与 FK、事务/savepoint 回滚、只读与
+query_only、prepare/bind/step 与
+DETACH 后 step、错误形、四表界与文件
+持久化重开。
+
 ## 已知偏差（与 sci 的语义近似点）
 
 - 所有权结算：sci 的 effects/ownership-ledger 证据系统（store 转交、

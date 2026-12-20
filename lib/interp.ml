@@ -1690,6 +1690,17 @@ type sq_route_target =
   | Sq_route_main
   | Sq_route_schema of string
   | Sq_route_cross of (string option * string) list
+  (* unit 115: an INSERT / REPLACE / CTAS whose
+     source references span schemas: the target
+     schema (None = main) and the borrowed foreign
+     source tables as (schema, table, synthetic
+     name); the statement text already names the
+     synthetic tables, execution borrows copies of
+     the foreign tables into the target schema
+     under those names (see sq_write_prepare) *)
+  | Sq_route_write of string option
+                      * (string option * string
+                         * string) list
 
 type sqlite_stmt = {
   sq_stmt_db : int;
@@ -14749,52 +14760,77 @@ let sq_execute_top db binds stmt =
   result
 
 (* unit 113 schema routing, unit 114 cross-schema
-   SELECT.  A non-SELECT statement runs whole
-   against one schema: main, or one attached db
-   named by a schema qualifier in a table
-   position (after FROM / JOIN / INTO / TABLE /
-   VIEW / TRIGGER / INDEX / UPDATE / PRAGMA /
-   VACUUM, a trigger's ON, or a three-part
-   schema.table.column reference).  A SELECT
-   instead collects its referenced (schema,
-   table) pairs -- FROM / JOIN tables qualified
-   or not, three-part references, subquery and
-   UNION tables ride the same scan -- and runs
-   read-only on a merged view of just those
-   tables when they span schemas (cross-schema
-   JOIN / UNION / subquery, as SQLite), or whole
-   on the one schema they all name.  Unqualified
-   SELECT table names resolve by SQLite's search
-   order main, then attached in attach order
-   (no temp objects exist, so temp never wins);
-   unqualified names in other statements still
-   resolve in the target schema only (documented
-   deviation).  sq_route scans the SQL text
-   (string literals and quoted identifiers
-   skipped), blanks each schema qualifier to
-   spaces -- the rewritten text parses with the
-   existing grammar and stored view/trigger
-   definitions keep the unqualified form -- and
-   returns the route target.  Honest bounds, all
-   error 1 and documented in MIGRATION: a
-   cross-schema qualifier in a non-SELECT
-   statement (insert-select / view / trigger /
-   FK / CTAS), more than four distinct referenced
-   tables in a cross-schema SELECT (the ASM
-   merged slot holds four), a same-name table
-   from two schemas in one JOIN (the existing
-   self-join refusal; SQLite allows it with
-   three-part references), an unknown schema in
-   a table position, any temp. qualifier, a
-   qualified REFERENCES parent or index ON table
-   (SQLite syntax errors there too), and a
-   quoted schema qualifier ("aux".t; the plain
-   form only).  Connection-level pragmas
-   (database_list, busy_timeout, foreign_keys,
-   journal_mode, query_only, collation_list)
-   always run on main whatever qualifier they
-   carry, as SQLite.  ATTACH / DETACH and
-   transaction statements are never routed *)
+   SELECT, unit 115 cross-schema INSERT..SELECT /
+   CTAS write surface.  A statement other than a
+   SELECT or a write below runs whole against one
+   schema: main, or one attached db named by a
+   schema qualifier in a table position (after
+   FROM / JOIN / INTO / TABLE / VIEW / TRIGGER /
+   INDEX / UPDATE / PRAGMA / VACUUM, a trigger's
+   ON, or a three-part schema.table.column
+   reference).  A SELECT instead collects its
+   referenced (schema, table) pairs -- FROM /
+   JOIN tables qualified or not, three-part
+   references, subquery and UNION tables ride
+   the same scan -- and runs read-only on a
+   merged view of just those tables when they
+   span schemas (cross-schema JOIN / UNION /
+   subquery, as SQLite), or whole on the one
+   schema they all name.  An INSERT / REPLACE
+   (any source form, so RETURNING / UPSERT
+   subqueries ride too) or a CREATE TABLE AS
+   SELECT collects its target schema plus the
+   same source references: unqualified source
+   names and an unqualified INSERT target resolve
+   by SQLite's search order main, then attached
+   in attach order (no temp objects exist, so
+   temp never wins; an unqualified CTAS target
+   is main, as SQLite), and when a source table
+   lives in another schema than the target the
+   statement runs in the target schema with
+   copies of the foreign source tables borrowed
+   under synthetic __x115_N names (the source
+   occurrences in the text are rewritten to the
+   synthetic name; the target's own tables,
+   indexes, views, triggers and FOREIGN KEYs
+   stay in force, so OR IGNORE / OR REPLACE /
+   UPSERT / RETURNING / trigger / FK semantics
+   are the existing ones).  Unqualified names in
+   other statements still resolve in the target
+   schema only (documented deviation).  sq_route
+   scans the SQL text (string literals and
+   quoted identifiers skipped), blanks each
+   schema qualifier to spaces -- the rewritten
+   text parses with the existing grammar and
+   stored view/trigger definitions keep the
+   unqualified form -- and returns the route
+   target.  Honest bounds, all error 1 and
+   documented in MIGRATION: a cross-schema
+   qualifier in a non-SELECT, non-write statement
+   (view / trigger / FK / UPDATE / DELETE),
+   more than four distinct referenced tables in
+   a cross-schema SELECT (the ASM merged slot
+   holds four), a cross-schema write whose
+   target tables plus borrowed foreign tables
+   (plus the CTAS new table) exceed four (the
+   ASM target slot holds four), a same-name
+   table from two schemas among the source
+   references of one cross statement (SQLite
+   allows it with three-part references), a
+   target-schema catalog reference in a
+   borrowing write, an unknown schema in a
+   table position (a CTAS whose target already
+   exists skips without resolving its source,
+   as SQLite), any temp. qualifier, a qualified
+   REFERENCES parent or index ON table (SQLite
+   syntax errors there too), and a quoted schema
+   qualifier ("aux".t; the plain form only).
+   Connection-level pragmas (database_list,
+   busy_timeout, foreign_keys, journal_mode,
+   query_only, collation_list) always run on
+   main whatever qualifier they carry, as
+   SQLite.  ATTACH / DETACH and transaction
+   statements are never routed *)
 let sq_route db sql =
   let n = String.length sql in
   let buf = Bytes.of_string sql in
@@ -14882,18 +14918,168 @@ let sq_route db sql =
       (* unit 114 SELECT reference collection *)
       let select_mode = first = Some "SELECT" in
       let refs = ref [] in
+      (* returns the reference index (unit 115
+         occurrence rewriting keys on it) *)
       let add_ref schema table =
         let key =
           (Option.map sq_upper schema, sq_upper table)
         in
-        if not
-             (List.exists
-                (fun (sc, t) ->
-                   (Option.map sq_upper sc, sq_upper t)
-                   = key)
-                !refs)
-        then refs := !refs @ [ (schema, table) ]
+        let rec find i = function
+          | [] -> None
+          | (sc, t) :: rest ->
+              if (Option.map sq_upper sc, sq_upper t)
+                 = key
+              then Some i else find (i + 1) rest
+        in
+        match find 0 !refs with
+        | Some i -> i
+        | None ->
+            refs := !refs @ [ (schema, table) ];
+            List.length !refs - 1
       in
+      (* unit 115 write-mode detection from the
+         token stream: kind 1 INSERT / REPLACE,
+         kind 2 CREATE TABLE .. AS SELECT (the
+         column-list form included); the target
+         token is the schema ident when qualified,
+         else the table ident *)
+      let ident_list =
+        let acc = ref [] in
+        for k = nt - 1 downto 0 do
+          match toks.(k) with
+          | Some (start, stop, w) when w <> "." ->
+              acc := (k, start, stop, w) :: !acc
+          | _ -> ()
+        done;
+        !acc
+      in
+      let write_kind = ref 0 in
+      let write_target_k = ref (-1) in
+      let write_target_name = ref "" in
+      let write_target_schema = ref None in
+      let write_target_qualified = ref false in
+      let write_deferred_unknown = ref false in
+      let write_boundary = ref None in
+      let write_seen_from = ref false in
+      (* occurrences to rewrite to a synthetic name
+         when their table is borrowed: (start, stop,
+         reference index) for a FROM / JOIN /
+         three-part table name, (start, stop, -1)
+         with the qualifier name for a table.column
+         qualifier; at most 64 (the ASM occurrence
+         table), overflow errors a borrowing write *)
+      let write_occs = ref [] in
+      let write_occ_overflow = ref false in
+      let add_occ start stop refidx qual =
+        if List.length !write_occs >= 64 then
+          write_occ_overflow := true
+        else
+          write_occs :=
+            !write_occs @ [ (start, stop, refidx, qual) ]
+      in
+      let char_before start =
+        let rec go i =
+          if i < 0 then None
+          else if sql.[i] = ' ' || sql.[i] = '\t'
+                  || sql.[i] = '\n' || sql.[i] = '\r'
+          then go (i - 1)
+          else Some sql.[i]
+        in
+        go (start - 1)
+      in
+      let char_after stop =
+        let rec go i =
+          if i >= n then None
+          else if sql.[i] = ' ' || sql.[i] = '\t'
+                  || sql.[i] = '\n' || sql.[i] = '\r'
+          then go (i + 1)
+          else Some sql.[i]
+        in
+        go stop
+      in
+      (match ident_list with
+       | (_, _, _, ("INSERT" | "REPLACE")) :: rest ->
+           let rest =
+             match rest with
+             | (_, _, _, "OR") :: _ :: tl -> tl
+             | _ -> rest
+           in
+           let rest =
+             match rest with
+             | (_, _, _, "INTO") :: tl -> tl
+             | _ -> rest
+           in
+           (match rest with
+            | (k, _, _, w) :: _ ->
+                write_kind := 1;
+                write_target_k := k;
+                write_target_name := w
+            | [] -> ())
+       | (_, _, _, "CREATE") :: (_, _, _, "TABLE")
+         :: rest ->
+           let rest =
+             match rest with
+             | (_, _, _, "IF") :: (_, _, _, "NOT")
+               :: (_, _, _, "EXISTS") :: tl -> tl
+             | _ -> rest
+           in
+           (match rest with
+            | (k, _, stop, w) :: _ ->
+                (* CTAS only when AS SELECT follows the
+                   target name (qualified or not) and
+                   its optional column list *)
+                let name_stop =
+                  match ident_at (k + 1), ident_at (k + 2)
+                  with
+                  | Some (_, _, "."), Some (_, st, _) ->
+                      st
+                  | _ -> stop
+                in
+                let skip_ws i =
+                  let rec go i =
+                    if i < n
+                       && (sql.[i] = ' '
+                           || sql.[i] = '\t'
+                           || sql.[i] = '\n'
+                           || sql.[i] = '\r')
+                    then go (i + 1) else i
+                  in
+                  go i
+                in
+                let after_cols =
+                  let i = skip_ws name_stop in
+                  if i < n && sql.[i] = '(' then begin
+                    let rec go depth i =
+                      if i >= n then i
+                      else if sql.[i] = '(' then
+                        go (depth + 1) (i + 1)
+                      else if sql.[i] = ')' then
+                        if depth = 1 then i + 1
+                        else go (depth - 1) (i + 1)
+                      else go depth (i + 1)
+                    in
+                    skip_ws (go 0 i)
+                  end else i
+                in
+                let word_at i =
+                  let i = skip_ws i in
+                  let rec go j =
+                    if j < n && is_ident sql.[j]
+                    then go (j + 1) else j
+                  in
+                  let j = go i in
+                  (sq_upper (String.sub sql i (j - i)), j)
+                in
+                let (w1, j1) = word_at after_cols in
+                let (w2, _) = word_at j1 in
+                if w1 = "AS" && w2 = "SELECT" then begin
+                  write_kind := 2;
+                  write_target_k := k;
+                  write_target_name := w
+                end
+            | [] -> ())
+       | _ -> ());
+      let write_mode = !write_kind <> 0 in
       let has_table src name =
         sq_table_of src name <> None
         || sq_view_of src name <> None
@@ -14960,9 +15146,48 @@ let sq_route db sql =
               | Some (_, _, p) when p <> "." -> Some p
               | _ -> None
             in
+            (* unit 115: the RETURNING / UPSERT
+               boundary of an INSERT: table.column
+               qualifiers before it name source
+               tables, after it the target (a column
+               or alias named returning / conflict in
+               the source is told apart by the
+               preceding token / character) *)
+            if !write_kind = 1 then begin
+              if w = "FROM" then write_seen_from := true;
+              if w = "RETURNING" && !write_seen_from
+                 && !write_boundary = None
+                 && not
+                      (match prev with
+                       | Some
+                           ("SELECT" | "FROM" | "JOIN"
+                           | "WHERE" | "AND" | "OR"
+                           | "ON" | "GROUP" | "ORDER"
+                           | "HAVING" | "DISTINCT"
+                           | "AS" | "IN" | "IS" | "NOT"
+                           | "BETWEEN" | "LIKE" | "GLOB"
+                           | "UNION" | "ALL" | "CASE"
+                           | "WHEN" | "THEN" | "ELSE") ->
+                           true
+                       | _ -> false)
+                 && (match char_before start with
+                     | Some (',' | '(' | '=' | '<' | '>'
+                            | '!' | '+' | '-' | '*'
+                            | '/' | '%' | '|') -> false
+                     | _ -> true)
+              then write_boundary := Some start;
+              if w = "CONFLICT" && prev = Some "ON"
+                 && !write_boundary = None
+                 && (char_after stop = Some '('
+                     || (match ident_at (k + 1) with
+                         | Some (_, _, "DO") -> true
+                         | _ -> false))
+              then write_boundary := Some start
+            end;
             (* VACUUM <attached> [INTO ...]: the
                schema name stands alone *)
-            if prev = Some "VACUUM" then begin
+            if first = Some "VACUUM"
+               && prev = Some "VACUUM" then begin
               match sq_attach_find db w with
               | Some (name, _) ->
                   set_target (Some name);
@@ -14971,15 +15196,57 @@ let sq_route db sql =
             end;
             (* unit 114: an unqualified SELECT table
                name (FROM / JOIN, not schema.table)
-               resolves by search order *)
-            if select_mode
+               resolves by search order; unit 115:
+               a write source name likewise *)
+            if (select_mode || write_mode)
                && (prev = Some "FROM" || prev = Some "JOIN")
                && (match ident_at (k + 1) with
                    | Some (_, _, ".") -> false
                    | _ -> true)
-            then add_ref (resolve_unqualified w) w;
+            then begin
+              let refidx =
+                add_ref (resolve_unqualified w) w in
+              if write_mode then
+                add_occ start stop refidx None
+            end;
+            (* unit 115: a table.column / table.*
+               qualifier occurrence in a write, for
+               synthetic renaming when that table is
+               borrowed (the schema and table parts
+               of a qualified reference are recorded
+               in the classification below instead) *)
+            if write_mode
+               && k <> !write_target_k
+               && w <> "EXCLUDED" && w <> "NEW"
+               && w <> "OLD"
+               && char_before start <> Some '.'
+               && not
+                    (match prev with
+                     | Some p ->
+                         table_kw p || p = "REFERENCES"
+                     | None -> false)
+            then begin
+              match ident_at (k + 1) with
+              | Some (_, dstop, ".") ->
+                  let three_part =
+                    match ident_at (k + 2),
+                          ident_at (k + 3),
+                          ident_at (k + 4) with
+                    | Some _, Some (_, _, "."),
+                      Some _ -> true
+                    | _ -> false
+                  in
+                  if not three_part
+                     && ((match ident_at (k + 2) with
+                          | Some _ -> true
+                          | None -> false)
+                         || char_after dstop = Some '*')
+                  then add_occ start stop (-1) (Some w)
+              | _ -> ()
+            end;
             (match ident_at (k + 1), ident_at (k + 2) with
-             | Some (_, dstop, "."), Some (_, _, w2) ->
+             | Some (_, dstop, "."),
+               Some (start2, stop2, w2) ->
                  let three_part =
                    match ident_at (k + 3), ident_at (k + 4) with
                    | Some (_, _, "."), Some _ -> true
@@ -14990,10 +15257,19 @@ let sq_route db sql =
                    | Some p -> table_kw p
                    | None -> false
                  in
+                 let is_target_qual =
+                   write_mode && k = !write_target_k
+                 in
+                 let record_source schema =
+                   let refidx = add_ref schema w2 in
+                   if write_mode then
+                     add_occ start2 stop2 refidx None
+                 in
                  if prev = Some "REFERENCES"
                     || (prev = Some "ON" && create_index)
                  then raise (Sq_error 1)
-                 else if select_mode && prev = Some "ON"
+                 else if (select_mode || write_mode)
+                         && prev = Some "ON"
                          && not three_part
                  then
                    (* unit 114: a JOIN ON table.column
@@ -15002,31 +15278,42 @@ let sq_route db sql =
                    ()
                  else if in_table_pos || three_part
                          || prev = Some "ON"
+                         || is_target_qual
                  then begin
-                   if w = "MAIN" then begin
-                     if select_mode then begin
+                   let known schema =
+                     if is_target_qual then begin
+                       write_target_schema := schema;
+                       write_target_qualified := true;
+                       write_target_name := w2
+                     end else if select_mode || write_mode
+                     then begin
                        if prev = Some "FROM"
                           || prev = Some "JOIN"
                           || three_part
-                       then add_ref None w2
+                       then record_source schema
                      end else if not (prev = Some "PRAGMA"
                              && conn_pragma w2)
-                     then set_target None;
+                     then set_target schema;
                      blank start dstop
-                   end else if w = "TEMP" then
-                     raise (Sq_error 1)
-                   else
+                   in
+                   if w = "MAIN" then known None
+                   else if w = "TEMP" then begin
+                     (* a CTAS whose target already
+                        exists skips without resolving
+                        its source, temp. included *)
+                     if !write_kind = 2
+                        && not is_target_qual
+                        && (prev = Some "FROM"
+                            || prev = Some "JOIN"
+                            || three_part)
+                     then begin
+                       write_deferred_unknown := true;
+                       record_source (Some w);
+                       blank start dstop
+                     end else raise (Sq_error 1)
+                   end else
                      match sq_attach_find db w with
-                     | Some (name, _) ->
-                         if select_mode then begin
-                           if prev = Some "FROM"
-                              || prev = Some "JOIN"
-                              || three_part
-                           then add_ref (Some name) w2
-                         end else if not (prev = Some "PRAGMA"
-                                 && conn_pragma w2)
-                         then set_target (Some name);
-                         blank start dstop
+                     | Some (name, _) -> known (Some name)
                      | None ->
                          (* an unknown qualifier in a
                             strict table position is an
@@ -15034,14 +15321,26 @@ let sq_route db sql =
                             UPDATE it may be a column
                             qualifier, and a three-part
                             unknown is left for the
-                            parser to refuse *)
-                         (match prev with
-                          | Some ("FROM" | "JOIN" | "INTO"
-                                 | "TABLE" | "VIEW"
-                                 | "TRIGGER" | "INDEX"
-                                 | "PRAGMA") ->
-                              raise (Sq_error 1)
-                          | _ -> ())
+                            parser to refuse.  A CTAS
+                            defers it: an existing
+                            target skips the source
+                            whole, as SQLite *)
+                         if is_target_qual then
+                           raise (Sq_error 1)
+                         else
+                           (match prev with
+                            | Some ("FROM" | "JOIN"
+                                   | "INTO" | "TABLE"
+                                   | "VIEW" | "TRIGGER"
+                                   | "INDEX" | "PRAGMA") ->
+                                if !write_kind = 2 then begin
+                                  write_deferred_unknown
+                                    := true;
+                                  record_source (Some w);
+                                  blank start dstop
+                                end else
+                                  raise (Sq_error 1)
+                            | _ -> ())
                  end
              | _ -> ())
       done;
@@ -15075,6 +15374,7 @@ let sq_route db sql =
        in
        if unqualified_vt && !target <> None
        then raise (Sq_error 1));
+      let final_sql = ref (Bytes.to_string buf) in
       let route_target =
         if select_mode && !refs <> [] then begin
           let schemas =
@@ -15111,12 +15411,200 @@ let sq_route db sql =
                      !refs)
                 !refs;
               Sq_route_cross !refs
+        end else if write_mode then begin
+          (* unit 115: target schema routing plus
+             foreign source borrowing *)
+          let target_schema =
+            if !write_target_qualified then
+              !write_target_schema
+            else if !write_kind = 2 then None
+            else resolve_unqualified !write_target_name
+          in
+          let target_db =
+            match target_schema with
+            | None -> db
+            | Some name ->
+                (match sq_attach_find db name with
+                 | Some (_, attached) -> attached
+                 | None -> raise (Sq_error 1))
+          in
+          let whole_target =
+            match target_schema with
+            | None -> Sq_route_main
+            | Some name -> Sq_route_schema name
+          in
+          let ctas_taken =
+            !write_kind = 2
+            && not (sq_catalog_name !write_target_name)
+            && (sq_table_of target_db
+                  !write_target_name <> None
+                || sq_view_of target_db
+                     !write_target_name <> None)
+          in
+          (* a taken CTAS target still routes as a
+             write when the source is foreign: the
+             skip / already-exists decision is made
+             again at execution (sq_write_prepare),
+             so a target dropped after prepare is
+             created at step, as SQLite; the source
+             is not resolved while it exists *)
+          begin
+            if !write_deferred_unknown
+               && not ctas_taken
+            then raise (Sq_error 1);
+            let same_schema a b =
+              Option.map sq_upper a
+              = Option.map sq_upper b
+            in
+            let foreign =
+              List.filter
+                (fun (schema, _) ->
+                   not (same_schema schema target_schema))
+                !refs
+            in
+            if foreign = [] then whole_target
+            else begin
+              if !write_occ_overflow
+                 && not ctas_taken
+              then raise (Sq_error 1);
+              (* a same-name source table from two
+                 schemas would resolve to one borrowed
+                 copy; refuse, as unit 114 *)
+              if not ctas_taken then
+                List.iter
+                  (fun (schema, table) ->
+                     List.iter
+                       (fun (schema2, table2) ->
+                          if sq_upper table
+                             = sq_upper table2
+                             && not (same_schema schema
+                                       schema2)
+                          then raise (Sq_error 1))
+                       !refs)
+                  !refs;
+              (* the target catalog in a borrowing
+                 write would list the borrowed
+                 tables; refuse instead *)
+              if not ctas_taken then
+                List.iter
+                  (fun (schema, table) ->
+                     if same_schema schema target_schema
+                        && sq_catalog_name table
+                     then raise (Sq_error 1))
+                  !refs;
+              let def_texts =
+                List.map (fun v -> sq_upper v.sq_v_text)
+                  target_db.sq_views
+                @ List.concat_map
+                    (fun tr ->
+                       (match tr.sq_tr_when with
+                        | Some t -> [ sq_upper t ]
+                        | None -> [])
+                       @ List.map sq_upper tr.sq_tr_body)
+                    target_db.sq_triggers
+              in
+              let taken name =
+                let u = sq_upper name in
+                u = sq_upper !write_target_name
+                || sq_table_of target_db name <> None
+                || sq_view_of target_db name <> None
+                || List.exists
+                     (fun ix ->
+                        sq_upper ix.sq_ix_name = u)
+                     target_db.sq_indexes
+                || List.exists
+                     (fun tr ->
+                        sq_upper tr.sq_tr_name = u)
+                     target_db.sq_triggers
+                || List.exists
+                     (fun (_, t) -> sq_upper t = u)
+                     !refs
+                || List.exists
+                     (fun text ->
+                        let lt = String.length text in
+                        let ln = String.length u in
+                        let rec go i =
+                          i + ln <= lt
+                          && (String.sub text i ln = u
+                              || go (i + 1))
+                        in
+                        go 0)
+                     def_texts
+              in
+              let counter = ref 0 in
+              let borrowed =
+                List.map
+                  (fun (schema, table) ->
+                     let rec pick () =
+                       let cand =
+                         "__x115_"
+                         ^ string_of_int !counter in
+                       incr counter;
+                       if taken cand then pick ()
+                       else cand
+                     in
+                     (schema, table, pick ()))
+                  foreign
+              in
+              (* rewrite the borrowed occurrences:
+                 table names by reference index,
+                 qualifiers by table name before the
+                 RETURNING / UPSERT boundary *)
+              let synthetic_of_ref refidx =
+                let (schema, table) =
+                  List.nth !refs refidx in
+                List.find_map
+                  (fun (sc, t, syn) ->
+                     if same_schema sc schema
+                        && sq_upper t = sq_upper table
+                     then Some syn else None)
+                  borrowed
+              in
+              let replacements =
+                List.filter_map
+                  (fun (start, stop, refidx, qual) ->
+                     if refidx >= 0 then
+                       Option.map
+                         (fun syn -> (start, stop, syn))
+                         (synthetic_of_ref refidx)
+                     else
+                       match qual with
+                       | Some q
+                         when (match !write_boundary with
+                               | None -> true
+                               | Some b -> start < b) ->
+                           List.find_map
+                             (fun (_, t, syn) ->
+                                if sq_upper t = sq_upper q
+                                then Some (start, stop, syn)
+                                else None)
+                             borrowed
+                       | _ -> None)
+                  !write_occs
+              in
+              let replacements =
+                List.sort
+                  (fun (a, _, _) (b, _, _) ->
+                     compare b a)
+                  replacements
+              in
+              List.iter
+                (fun (start, stop, syn) ->
+                   let cur = !final_sql in
+                   final_sql :=
+                     String.sub cur 0 start ^ syn
+                     ^ String.sub cur stop
+                         (String.length cur - stop))
+                replacements;
+              Sq_route_write (target_schema, borrowed)
+            end
+          end
         end else
           match !target with
           | None -> Sq_route_main
           | Some name -> Sq_route_schema name
       in
-      (route_target, Bytes.to_string buf)
+      (route_target, !final_sql)
 
 (* unit 113: resolve a routed schema name to its
    db, syncing the connection-level query_only
@@ -15129,18 +15617,101 @@ let sq_route db sql =
    schema), in reference order; a referenced
    table missing from its schema, or a schema
    detached since prepare, errors 1 *)
-let sq_route_db db target _stmt =
-  let attached_db name =
-    match sq_attach_find db name with
-    | None -> raise (Sq_error 1)
-    | Some (_, attached) ->
-        attached.sq_query_only <- db.sq_query_only;
-        attached.sq_busy <- db.sq_busy;
-        attached
+let sq_attached_db db name =
+  match sq_attach_find db name with
+  | None -> raise (Sq_error 1)
+  | Some (_, attached) ->
+      attached.sq_query_only <- db.sq_query_only;
+      attached.sq_busy <- db.sq_busy;
+      attached
+
+(* unit 115: build the borrowing write view: the
+   target schema whole (copies of its tables, its
+   indexes / views / triggers, its read-only and
+   query_only flags) plus copies of the foreign
+   source tables (views and the catalog
+   materialized in their own schema, FOREIGN KEYs
+   stripped -- a source table's constraints do
+   not govern a read) under their synthetic
+   names.  The view never saves (no path); the
+   caller copies the target state back and saves
+   the target itself, so a failed statement
+   leaves every schema untouched.  A CTAS whose
+   target name is already a table or view skips
+   the borrowing whole (the existing skip /
+   already-exists path, source unresolved, as
+   SQLite).  Bound: target tables + borrowed
+   tables + the CTAS new table at most four (the
+   ASM target slot), error 1 beyond *)
+let sq_write_prepare db target_schema borrowed stmt =
+  let target_db =
+    match target_schema with
+    | None -> db
+    | Some name -> sq_attached_db db name
   in
+  let ctas_taken =
+    match stmt with
+    | Sq_ctas (_, tname, _, _) ->
+        not (sq_catalog_name tname)
+        && (sq_table_of target_db tname <> None
+            || sq_view_of target_db tname <> None)
+    | _ -> false
+  in
+  if ctas_taken then (target_db, target_db, true)
+  else begin
+    let extra =
+      match stmt with Sq_ctas _ -> 1 | _ -> 0 in
+    if List.length target_db.sq_tables
+       + List.length borrowed + extra > 4
+    then raise (Sq_error 1);
+    let borrowed_tables =
+      List.map
+        (fun (schema, table, synthetic) ->
+           let src =
+             match schema with
+             | None -> db
+             | Some name -> sq_attached_db db name
+           in
+           let dummy =
+             Sq_select (false, table, None, None,
+                        ([], [], 0), [], None, [],
+                        None, None)
+           in
+           let (expanded, _) = sq_expand_db src dummy in
+           match sq_table_of expanded table with
+           | Some t ->
+               { t with sq_name = synthetic;
+                        sq_rows =
+                          List.map (fun r -> r) t.sq_rows;
+                        sq_fks = [] }
+           | None -> raise (Sq_error 1))
+        borrowed
+    in
+    let merged =
+      { target_db with
+        sq_tables =
+          List.map
+            (fun t -> { t with sq_rows = t.sq_rows })
+            target_db.sq_tables
+          @ borrowed_tables;
+        sq_attached = [];
+        sq_path = None; sq_token = None;
+        sq_state_token = None;
+        sq_txn = None; sq_sp = [];
+        sq_sp_origin = false; sq_txn_dirty = false }
+    in
+    (target_db, merged, false)
+  end
+
+let sq_route_db db target stmt =
   match target with
   | Sq_route_main -> db
-  | Sq_route_schema name -> attached_db name
+  | Sq_route_schema name -> sq_attached_db db name
+  | Sq_route_write (target_schema, borrowed) ->
+      let (_, merged, _) =
+        sq_write_prepare db target_schema borrowed stmt
+      in
+      merged
   | Sq_route_cross refs ->
       let tables =
         List.map
@@ -15148,7 +15719,7 @@ let sq_route_db db target _stmt =
              let src =
                match schema with
                | None -> db
-               | Some name -> attached_db name
+               | Some name -> sq_attached_db db name
              in
              let dummy =
                Sq_select (false, table, None, None,
@@ -15175,41 +15746,85 @@ let sq_route_db db target _stmt =
    on COMMIT surfaces after main has committed,
    the files are not jointly atomic -- documented
    deviation), everything else runs whole on the
-   routed schema *)
+   routed schema.  Unit 115: a borrowing write
+   runs on the merged view, then the target
+   schema takes back its tables (borrowed copies
+   dropped), registries and counters, marks
+   itself dirty inside a transaction and saves
+   outside one, exactly as a whole-schema write;
+   the read-only / query_only guard judged the
+   merged view, whose flags are the target's, so
+   a read-only target fails 8 with nothing
+   copied back *)
 let sq_execute_conn db binds schema stmt =
-  match stmt with
-  | Sq_txn _ ->
-      let result = sq_execute_top db binds stmt in
-      List.iter
-        (fun (_, attached) ->
-           (try ignore (sq_execute_top attached binds stmt)
-            with Sq_error _ -> ());
-           (* resync if the fan-out could not apply
-              (attach/detach inside the transaction) *)
-           (match db.sq_txn, attached.sq_txn with
-            | None, Some _ ->
-                attached.sq_txn <- None;
-                attached.sq_sp <- [];
-                attached.sq_sp_origin <- false;
-                sq_persist_save attached
-            | Some _, None ->
-                let snap = sq_db_snapshot attached in
-                attached.sq_txn <- Some snap;
-                attached.sq_sp <-
-                  List.map (fun (n, _) -> (n, snap))
-                    db.sq_sp;
-                attached.sq_sp_origin <- db.sq_sp_origin
-            | _ -> ());
-           if db.sq_txn = None then begin
-             attached.sq_txn_dirty <- false;
-             sq_persist_save attached
-           end)
-        db.sq_attached;
-      if db.sq_txn = None then db.sq_txn_dirty <- false;
-      result
-  | Sq_attach _ | Sq_detach _ ->
-      sq_execute_top db binds stmt
-  | _ -> sq_execute_top (sq_route_db db schema stmt) binds stmt
+  match schema with
+  | Sq_route_write (target_schema, borrowed) ->
+      let (target_db, merged, skip) =
+        sq_write_prepare db target_schema borrowed stmt
+      in
+      if skip then sq_execute_top target_db binds stmt
+      else begin
+        let result = sq_execute_top merged binds stmt in
+        let synthetics =
+          List.map (fun (_, _, syn) -> sq_upper syn)
+            borrowed
+        in
+        target_db.sq_tables <-
+          List.filter
+            (fun t ->
+               not (List.mem (sq_upper t.sq_name)
+                      synthetics))
+            merged.sq_tables;
+        target_db.sq_indexes <- merged.sq_indexes;
+        target_db.sq_views <- merged.sq_views;
+        target_db.sq_triggers <- merged.sq_triggers;
+        target_db.sq_user <- merged.sq_user;
+        target_db.sq_app <- merged.sq_app;
+        target_db.sq_schema <- merged.sq_schema;
+        if target_db.sq_txn <> None then
+          target_db.sq_txn_dirty <- true
+        else sq_persist_save target_db;
+        result
+      end
+  | _ ->
+      (match stmt with
+       | Sq_txn _ ->
+           let result = sq_execute_top db binds stmt in
+           List.iter
+             (fun (_, attached) ->
+                (try ignore
+                       (sq_execute_top attached binds stmt)
+                 with Sq_error _ -> ());
+                (* resync if the fan-out could not apply
+                   (attach/detach inside the transaction) *)
+                (match db.sq_txn, attached.sq_txn with
+                 | None, Some _ ->
+                     attached.sq_txn <- None;
+                     attached.sq_sp <- [];
+                     attached.sq_sp_origin <- false;
+                     sq_persist_save attached
+                 | Some _, None ->
+                     let snap = sq_db_snapshot attached in
+                     attached.sq_txn <- Some snap;
+                     attached.sq_sp <-
+                       List.map (fun (n, _) -> (n, snap))
+                         db.sq_sp;
+                     attached.sq_sp_origin
+                       <- db.sq_sp_origin
+                 | _ -> ());
+                if db.sq_txn = None then begin
+                  attached.sq_txn_dirty <- false;
+                  sq_persist_save attached
+                end)
+             db.sq_attached;
+           if db.sq_txn = None then
+             db.sq_txn_dirty <- false;
+           result
+       | Sq_attach _ | Sq_detach _ ->
+           sq_execute_top db binds stmt
+       | _ ->
+           sq_execute_top (sq_route_db db schema stmt)
+             binds stmt)
 
 let sq_select_conn db binds schema stmt =
   sq_select (sq_route_db db schema stmt) binds stmt
