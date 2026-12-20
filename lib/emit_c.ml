@@ -3002,7 +3002,8 @@ let emit_c (m : module_) : string =
          || s.fname = "setsid" || s.fname = "gettimeofday"
          || s.fname = "mkdir" || s.fname = "pipe"
          || s.fname = "waitpid" || s.fname = "kill"
-         || s.fname = "stat" || s.fname = "dup2")
+         || s.fname = "stat" || s.fname = "dup2"
+         || s.fname = "getpid")
       externs
   then begin
     emit "#if !defined(_WIN32)";
@@ -3045,6 +3046,15 @@ let emit_c (m : module_) : string =
          declarations beside it are compatible.
          Windows has _dup2, no dup2, registered. *)
       emit "extern int dup2(int, int);";
+    if List.exists (fun s -> s.fname = "getpid") externs then
+      (* getpid (inventory115): POSIX name with no ISO
+         C declaration; without this a getpid-only
+         program's call is implicit (measured under
+         -Werror=implicit-function-declaration).  The
+         proc helper chunk's identical declaration
+         beside it is compatible.  Windows has
+         _getpid, registered. *)
+      emit "extern int getpid(void);";
     if List.exists (fun s -> s.fname = "pipe") externs then
       (* pipe (inventory110): POSIX name with no ISO C
          declaration; without this a pipe-only

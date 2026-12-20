@@ -22629,6 +22629,31 @@ and call_builtin it name args =
        | _ ->
            errno_set it 5;
            VInt (-1L))
+  | "getpid" ->
+      (* getpid (inventory115): rank 8 in the muse
+         74375 order of the remaining names (ococ call
+         frequency 62, after dup2); emit_c is true
+         libc getpid but the interpreter rejected it
+         as an unknown extern, and no preamble header
+         declared it (implicit, measured; the task
+         helper chunk's guarded <unistd.h> only
+         arrives with an sa_task_* name); emit_c now
+         self-declares it beside dup2.  Semantics
+         measured on the host glibc 2.39 (errno preset
+         42, -fno-builtin): returns the calling
+         process's pid, always positive, the same on
+         repeated calls, errno untouched, and
+         kill(pid, 0) on it succeeds; it never fails
+         and sets no errno.  One Unix.getpid on the
+         host process: under the interpreter that is
+         the interpreter process's own pid, exactly
+         as the C end's is the generated program's --
+         identity is the caller's own, so the pin
+         checks positivity, stability, existence via
+         kill(pid, 0), and distinctness from a spawned
+         child's pid rather than a fixed number.
+         Windows has _getpid, registered. *)
+      VInt (Int64.of_int (Unix.getpid ()))
   | "pipe" ->
       (* pipe (inventory110): rank 3 in the muse 74375
          order of the remaining names (ococ call

@@ -33624,6 +33624,141 @@ L_E:
     "fails=0 e=42,42,9,9,9,9,9,42,42,9\n";
   expect_run "interp dup2" dup2_src 0
     "fails=0 e=42,42,9,9,9,9,9,42,42,9\n";
+  (* getpid (inventory115): rank 8 in the muse 74375
+     order (ococ call frequency 62, after dup2);
+     emit_c is true libc getpid but the interpreter
+     rejected it as an unknown extern, and the C end
+     compiled implicit without an sa_task_* name
+     (measured with
+     -Werror=implicit-function-declaration on a
+     minimal probe; emit_c now self-declares getpid
+     beside dup2, and the proc helper chunk's
+     identical declaration beside it is compatible).
+     Measured on host glibc 2.39 (errno preset 42,
+     -fno-builtin): returns the calling process's
+     pid, always positive, the same on repeated
+     calls, errno untouched, kill(pid, 0) on it
+     succeeds; it never fails.  Identity is the
+     caller's own (the interpreter process under
+     interp, the generated program under emit_c), so
+     the pin checks positivity, stability across a
+     spawn, existence via kill(pid, 0), and
+     distinctness from the spawned child's pid, with
+     errno read back at each step. *)
+  let getpid_src = {|@extern getpid() -> i32
+@extern kill(pid: i32, sig: i32) -> i32
+@extern waitpid(pid: i32, status: ptr, options: i32) -> i32
+@extern sa_std_process_spawn(argv: ptr, alen: u64, out: ptr) -> i32
+@extern sa_std_process_child_id(h: u64, out: ptr) -> i32
+@extern sa_std_process_close(h: u64) -> i32
+@extern __errno_location() -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@const SLEEP = utf8:"/bin/sleep"
+@const FIVE = utf8:"5"
+@const F = utf8:"fails=%ld e=%d,%d,%d,%d,%d,%d\n"
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    fails = 0
+    argv = alloc 64
+    slot = alloc 8
+    stbuf = stack_alloc 8
+    store ep+0, 42 as i32
+    p1 = call @getpid()
+    e1 = load ep+0 as i32
+    ok = sgt p1, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    p2 = call @getpid()
+    e2 = load ep+0 as i32
+    ok = eq p2, p1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    rk = call @kill(p1, 0)
+    e3 = load ep+0 as i32
+    ok = eq rk, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store argv+0, &SLEEP as ptr
+    store argv+8, 10 as u64
+    store argv+16, &FIVE as ptr
+    store argv+24, 1 as u64
+    r = call @sa_std_process_spawn(argv, 2, slot)
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    h = load slot+0 as u64
+    r = call @sa_std_process_child_id(h, slot)
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    cpid = load slot+0 as u32
+    ok = sgt cpid, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = ne cpid, p1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    p3 = call @getpid()
+    e4 = load ep+0 as i32
+    ok = eq p3, p1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    rk2 = call @kill(cpid, 15)
+    e5 = load ep+0 as i32
+    ok = eq rk2, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store stbuf+0, -777 as i32
+    store ep+0, 42 as i32
+    rw = call @waitpid(cpid, stbuf, 0)
+    e6 = load ep+0 as i32
+    st = load stbuf+0 as i32
+    ok = eq rw, cpid
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq st, 15
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sa_std_process_close(h)
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    q = call @printf(&F, fails, e1, e2, e3, e4, e5, e6)
+    !q
+    !st
+    !e6
+    !rw
+    !e5
+    !rk2
+    !e4
+    !p3
+    !cpid
+    !h
+    !r
+    !e3
+    !rk
+    !e2
+    !p2
+    !e1
+    !p1
+    !stbuf
+    !slot
+    !argv
+    !bad
+    !ok
+    !fails
+    !ep
+    return 0
+|} in
+  run_case "getpid" (prelude ^ getpid_src) 0
+    "fails=0 e=42,42,42,42,42,42\n";
+  expect_run "interp getpid" getpid_src 0
+    "fails=0 e=42,42,42,42,42,42\n";
   (* sa_fmt_f64_shortest differential: generated C must match the
      interpreter f64_shortest_text byte for byte (shortest round-trip
      digits, fixed for -4 <= exp10 < 16 else scientific with signed
