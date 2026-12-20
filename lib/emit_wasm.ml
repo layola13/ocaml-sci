@@ -3870,18 +3870,29 @@ let use_counts it (insts : instruction list) =
 (* branch target segments of one instruction (unit 22 audit /
    structured regions); unknown labels resolve to [] here and
    error loudly at emission *)
-let branch_targets segment_of_label (inst : instruction) : int list =
-  let seg label =
-    match Hashtbl.find_opt segment_of_label label with
-    | Some i -> [ i ]
-    | None -> []
-  in
+(* unit 160: cons-accumulating form (was a fresh list + @ per
+   branch instruction under List.concat_map, plus a seg closure
+   per call).  Targets are pushed in reverse so List.rev of the
+   segment accumulator is exactly the old concat_map order,
+   duplicates included. *)
+let bt_cons segment_of_label label acc =
+  match Hashtbl.find_opt segment_of_label label with
+  | Some i -> i :: acc
+  | None -> acc
+
+let branch_targets_acc segment_of_label acc (inst : instruction) =
   match inst.body with
-  | Jmp label -> seg label
-  | Br { then_label; else_label; _ } -> seg then_label @ seg else_label
+  | Jmp label -> bt_cons segment_of_label label acc
+  | Br { then_label; else_label; _ } ->
+      bt_cons segment_of_label then_label
+        (bt_cons segment_of_label else_label acc)
   | Br_null { null_label; notnull_label; _ } ->
-      seg null_label @ seg notnull_label
-  | _ -> []
+      bt_cons segment_of_label null_label
+        (bt_cons segment_of_label notnull_label acc)
+  | _ -> acc
+
+let segment_targets segment_of_label seg =
+  List.rev (List.fold_left (branch_targets_acc segment_of_label) [] seg)
 
 (* unit 22 audit: classify loop headers of one function.
    A header h (target of a branch from segment >= h, extent
@@ -3895,7 +3906,7 @@ let audit_loops segment_of_label segments =
   let targets =
     Array.map
       (fun seg ->
-         List.concat_map (branch_targets segment_of_label) seg)
+         segment_targets segment_of_label seg)
       segments
   in
   let back_edges = ref 0 in
@@ -5988,43 +5999,35 @@ let emit_function it m lay type_index_of returns_owning alloc_helper
      the events in the original order, so the marking sequence
      (in-pass visibility, unit 93c early exit, 4-pass cap) is
      identical. *)
-  let fb_has_seed =
-    List.exists
-      (fun inst ->
-         match inst.body with
-         | Call { dst = Some _; func; _ } ->
-             (match Hashtbl.find_opt lay.sig_of func with
-              | Some cs -> cs.return_fallible
-              | None -> false)
-         | Call_indirect { dst = Some _; carried_sig = Some nm; _ } ->
-             (match Hashtbl.find_opt lay.sig_of nm with
-              | Some cs -> cs.return_fallible
-              | None -> false)
-         | _ -> false)
-      insts
-  in
-  if fb_has_seed then begin
-    let fb_events = ref [] in
-    List.iter
-      (fun inst ->
-         match inst.body with
-         | Call { dst = Some r; func; _ } ->
-             (match Hashtbl.find_opt lay.sig_of func with
-              | Some cs when cs.return_fallible ->
-                  fb_events := (r, None) :: !fb_events
-              | _ -> ())
-         | Call_indirect { dst = Some r; carried_sig = Some nm; _ } ->
-             (match Hashtbl.find_opt lay.sig_of nm with
-              | Some cs when cs.return_fallible ->
-                  fb_events := (r, None) :: !fb_events
-              | _ -> ())
-         | Assign { dst; src = Reg r } ->
-             fb_events := (dst, Some r) :: !fb_events
-         | Borrow { dst; src; _ } | Raw_cast { dst; src }
-         | Assume_safe { dst; src } | Assume_borrow { dst; src; _ } ->
-             fb_events := (dst, Some src) :: !fb_events
-         | _ -> ())
-      insts;
+  (* unit 160: seed test fused into the event pass (was a full
+     List.exists scan first, re-doing every sig_of lookup);
+     events buffer unconditionally and are dropped when no
+     seed turned up, so the replay below is unchanged *)
+  let fb_has_seed = ref false in
+  let fb_events = ref [] in
+  List.iter
+    (fun inst ->
+       match inst.body with
+       | Call { dst = Some r; func; _ } ->
+           (match Hashtbl.find_opt lay.sig_of func with
+            | Some cs when cs.return_fallible ->
+                fb_has_seed := true;
+                fb_events := (r, None) :: !fb_events
+            | _ -> ())
+       | Call_indirect { dst = Some r; carried_sig = Some nm; _ } ->
+           (match Hashtbl.find_opt lay.sig_of nm with
+            | Some cs when cs.return_fallible ->
+                fb_has_seed := true;
+                fb_events := (r, None) :: !fb_events
+            | _ -> ())
+       | Assign { dst; src = Reg r } ->
+           fb_events := (dst, Some r) :: !fb_events
+       | Borrow { dst; src; _ } | Raw_cast { dst; src }
+       | Assume_safe { dst; src } | Assume_borrow { dst; src; _ } ->
+           fb_events := (dst, Some src) :: !fb_events
+       | _ -> ())
+    insts;
+  if !fb_has_seed then begin
     let events =
       Array.of_list
         (List.rev_map
@@ -6227,7 +6230,7 @@ let emit_function it m lay type_index_of returns_owning alloc_helper
      everything else stays a single-segment dispatch unit *)
   let targets =
     Array.map
-      (fun seg -> List.concat_map (branch_targets segment_of_label) seg)
+      (fun seg -> segment_targets segment_of_label seg)
       segments
   in
   (* unit 158: branch-target index shared by unit formation,
