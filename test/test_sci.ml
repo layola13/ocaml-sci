@@ -29929,6 +29929,172 @@ L_E:
        code = 0
        && out = "fails=0 e1=42 einf=42 enan=42\n"
      with _ -> false);
+  (* acos (inventory94): ninth libm-family name under
+     muse 73487 (22 names, one per segment; the other 13
+     stay unimplemented).  emit_c already resolved the
+     libc-direct name against libm but the interpreter
+     rejected it as an unknown extern, and math_present
+     only matched sa_math_* names plus exp/log/sin/
+     floor/log2/hypot/sqrt/frexp, so an acos-only
+     program's generated C carried no <math.h>
+     (implicit declaration, measured under
+     -Werror=implicit-function-declaration); emit_c
+     now counts acos as math-present.  sa_math_acos is
+     a different (mirror) name, unchanged.  Semantics
+     measured on the host glibc with a C probe before
+     implementing (errno preset 42, math_errhandling=3,
+     EDOM=33): acos(1)=0, acos(-1)=pi, acos(+-0)=pi/2,
+     acos(0.5)=pi/3, acos(-0.5)=2pi/3 and the other
+     exact points below, errno untouched; |x|>1
+     (1+2^-52, -1-2^-52, 2, -2, 1e308) and +-inf are
+     nan relation with EDOM 33; acos(nan)=nan relation,
+     errno untouched, payload not pinned.  OCaml acos
+     bit-matched glibc acos on every probed finite
+     point (same host libm).  fenv flags are not
+     modelled, registered. *)
+  let acos_src = {|@extern acos(x: f64) -> f64
+@extern __errno_location() -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@const F = utf8:"fails=%ld e1=%d edom=%d enan=%d\n"
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    fails = 0
+    store ep+0, 42 as i32
+    r = call @acos(1.0)
+    ok = fcmp_eq r, 0.0
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @acos(-1.0)
+    ok = fcmp_eq r, 3.1415926535897931
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @acos(0.0)
+    ok = fcmp_eq r, 1.5707963267948966
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @acos(-0.0)
+    ok = fcmp_eq r, 1.5707963267948966
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @acos(0.5)
+    ok = fcmp_eq r, 1.0471975511965979
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @acos(-0.5)
+    ok = fcmp_eq r, 2.0943951023931957
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @acos(0.1)
+    ok = fcmp_eq r, 1.4706289056333368
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @acos(-0.1)
+    ok = fcmp_eq r, 1.6709637479564565
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @acos(0.9)
+    ok = fcmp_eq r, 0.45102681179626236
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @acos(-0.9)
+    ok = fcmp_eq r, 2.6905658417935308
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @acos(0.99)
+    ok = fcmp_eq r, 0.14153947332442729
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @acos(0.9999999999999999)
+    ok = fcmp_eq r, 1.4901161193847656e-08
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @acos(-0.9999999999999999)
+    ok = fcmp_eq r, 3.1415926386886319
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @acos(0.7071067811865476)
+    ok = fcmp_eq r, 0.78539816339744828
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @acos(1.0e-10)
+    ok = fcmp_eq r, 1.5707963266948965
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @acos(-1.0e-10)
+    ok = fcmp_eq r, 1.5707963268948966
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @acos(4.9406564584124654e-324)
+    ok = fcmp_eq r, 1.5707963267948966
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @acos(2.2250738585072014e-308)
+    ok = fcmp_eq r, 1.5707963267948966
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @acos(0.25)
+    ok = fcmp_eq r, 1.318116071652818
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @acos(0.75)
+    ok = fcmp_eq r, 0.72273424781341566
+    bad = sub 1, ok
+    fails = add fails, bad
+    e1 = load ep+0 as i32
+    store ep+0, 42 as i32
+    r = call @acos(1.0000000000000002)
+    ok = fcmp_eq r, r
+    fails = add fails, ok
+    r = call @acos(-1.0000000000000002)
+    ok = fcmp_eq r, r
+    fails = add fails, ok
+    r = call @acos(2.0)
+    ok = fcmp_eq r, r
+    fails = add fails, ok
+    r = call @acos(-2.0)
+    ok = fcmp_eq r, r
+    fails = add fails, ok
+    r = call @acos(1.0e308)
+    ok = fcmp_eq r, r
+    fails = add fails, ok
+    p = 1.0e999 as f64
+    r = call @acos(p)
+    ok = fcmp_eq r, r
+    fails = add fails, ok
+    m = -inf as f64
+    r = call @acos(m)
+    ok = fcmp_eq r, r
+    fails = add fails, ok
+    edom = load ep+0 as i32
+    store ep+0, 42 as i32
+    n = -nan as f64
+    r = call @acos(n)
+    ok = fcmp_eq r, r
+    fails = add fails, ok
+    enan = load ep+0 as i32
+    q = call @printf(&F, fails, e1, edom, enan)
+    !q
+    !enan
+    !edom
+    !e1
+    !bad
+    !ok
+    !r
+    !n
+    !m
+    !p
+    !fails
+    !ep
+    return 0|} in
+  run_case "acos" (prelude ^ acos_src) 0
+    "fails=0 e1=42 edom=33 enan=42\n";
+  check "interp acos"
+    (try
+       let (code, out) = run_str acos_src in
+       code = 0
+       && out = "fails=0 e1=42 edom=33 enan=42\n"
+     with _ -> false);
   (* sa_fmt_f64_shortest differential: generated C must match the
      interpreter f64_shortest_text byte for byte (shortest round-trip
      digits, fixed for -4 <= exp10 < 16 else scientific with signed

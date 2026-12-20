@@ -23694,6 +23694,48 @@ and call_builtin it name args =
       let (mantissa, exponent) = frexp (to_float (need 0)) in
       mem_store it (need 1) I32 (VInt (Int64.of_int exponent));
       VFloat mantissa
+  | "acos" ->
+      (* acos (inventory94): ninth libm-family name under
+         muse 73487 (22 names, one per segment; the other
+         13 stay unimplemented here).  emit_c already
+         resolved the libc-direct name against libm
+         (libc_externs) but the interpreter rejected it as
+         an unknown extern, and math_present only matched
+         sa_math_* names plus exp/log/sin/floor/log2/
+         hypot/sqrt/frexp (inventory86-93), so an
+         acos-only program's generated C carried no
+         <math.h> (implicit declaration, measured under
+         -Werror=implicit-function-declaration); emit_c
+         now counts acos as math-present.  sa_math_acos
+         is a different (mirror) name and is unchanged.
+         Semantics measured on the host glibc with a C
+         probe before implementing (errno preset 42,
+         math_errhandling=3, EDOM=33): acos(1)=0,
+         acos(-1)=pi, acos(+-0)=pi/2, acos(0.5)=pi/3,
+         acos(-0.5)=2pi/3, acos(0.1), acos(-0.1),
+         acos(0.9), acos(-0.9), acos(0.99),
+         acos(1-2^-53), acos(-1+2^-53),
+         acos(0.7071067811865476), acos(+-1e-10),
+         acos(minimum subnormal)=acos(minimum
+         normal)=pi/2, acos(0.25), acos(0.75), all errno
+         untouched; |x|>1 (1+2^-52, -1-2^-52, 2, -2,
+         1e308) and acos(+-inf) are nan with errno EDOM
+         33; acos(nan)=nan with errno untouched.  OCaml
+         acos bit-matched glibc acos on every probed
+         finite point (the points above; same host
+         libm); NaN payloads are not pinned (the OCaml
+         nan constant itself differs in payload from C
+         NAN, and the domain-error nan sign is not
+         pinned).  The arm therefore forwards to acos
+         and models errno exactly where glibc sets it:
+         x > 1 or x < -1 (including +-inf; nan compares
+         false) sets EDOM.  fenv flags (FE_INVALID for
+         domain errors, FE_INEXACT) are not modelled,
+         registered. *)
+      let x = to_float (need 0) in
+      let y = acos x in
+      if x > 1.0 || x < -1.0 then errno_set it 33;
+      VFloat y
   | "sa_math_log" -> VFloat (log (to_float (need 0)))
   | "sa_math_log10" -> VFloat (log10 (to_float (need 0)))
   | "sa_math_log2" ->
