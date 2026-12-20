@@ -2034,6 +2034,32 @@ let rename_body f lf = function
     | Label l -> Label (lf l)
 
 
+(* unit 181: Call arg emission as a top-level zip walk over
+   params+args (was List.iteri closure + List.length/List.nth
+   per arg at every Call site; extra args past the params and
+   unknown callees take WI64, verbatim) *)
+let rec emit_call_args ctx b params args =
+  match args with
+  | [] -> ()
+  | arg :: rest ->
+      let (to_w, params') =
+        match params with
+        | prm :: ps -> (wty_of_prim prm.pty, ps)
+        | [] -> (WI64, [])
+      in
+      emit_value_as ctx b arg.aval to_w;
+      emit_call_args ctx b params' rest
+
+(* unit 181: indirect arg emission zip walk (was List.iter2
+   closure per site; length mismatch raises as List.iter2) *)
+let rec emit_args_wty ctx b args params =
+  match args, params with
+  | [], [] -> ()
+  | arg :: ar, w :: pr ->
+      emit_value_as ctx b arg.aval w;
+      emit_args_wty ctx b ar pr
+  | _ -> invalid_arg "List.iter2"
+
 let rec emit_inst ctx b seg_idx is_last (inst : instruction) =
   match inst.body with
   | Alloc { dst; size; stack = _; arena = _ } ->
@@ -2233,16 +2259,8 @@ let rec emit_inst ctx b seg_idx is_last (inst : instruction) =
         | Some i -> i
         | None -> error "wasm: call to unknown function @%s in @%s" func ctx.sig_.fname
       in
-      List.iteri
-        (fun i arg ->
-           let to_w =
-             match callee with
-             | Some s when i < List.length s.params ->
-                 wty_of_prim (List.nth s.params i).pty
-             | _ -> WI64
-           in
-           emit_value_as ctx b arg.aval to_w)
-        args;
+      emit_call_args ctx b
+        (match callee with Some s -> s.params | None -> []) args;
       byte b 0x10 (* call *);
       uleb_int b idx;
       let result_ty = match callee with Some s -> s.return_ty | None -> I64 in
@@ -2274,9 +2292,7 @@ let rec emit_inst ctx b seg_idx is_last (inst : instruction) =
       emit_indirect_guarded ctx b ~params ~results ~tidx
         ~candidates:(devirt_candidates ctx params results)
         ~emit_fn:(fun w -> emit_value_as ctx b fn w)
-        ~emit_args:(fun () ->
-          List.iter2
-            (fun arg w -> emit_value_as ctx b arg.aval w) args params)
+        ~emit_args:(fun () -> emit_args_wty ctx b args params)
         ~emit_hit:(devirt_hit_emitter ctx b ~results
                      ~n_args:(List.length args)
                      ~args_get:(fun i w ->
@@ -4776,16 +4792,8 @@ let emit_producer_stack ctx b (inst : instruction) =
             error "wasm: call to unknown function @%s in @%s" func
               ctx.sig_.fname
       in
-      List.iteri
-        (fun i arg ->
-           let to_w =
-             match callee with
-             | Some s when i < List.length s.params ->
-                 wty_of_prim (List.nth s.params i).pty
-             | _ -> WI64
-           in
-           emit_value_as ctx b arg.aval to_w)
-        args;
+      emit_call_args ctx b
+        (match callee with Some s -> s.params | None -> []) args;
       byte b 0x10 (* call *);
       uleb_int b idx
   | Call_indirect { dst; fn; args; carried_sig } ->
@@ -4802,9 +4810,7 @@ let emit_producer_stack ctx b (inst : instruction) =
       emit_indirect_guarded ctx b ~params ~results ~tidx
         ~candidates:(devirt_candidates ctx params results)
         ~emit_fn:(fun w -> emit_value_as ctx b fn w)
-        ~emit_args:(fun () ->
-          List.iter2
-            (fun arg w -> emit_value_as ctx b arg.aval w) args params)
+        ~emit_args:(fun () -> emit_args_wty ctx b args params)
         ~emit_hit:(devirt_hit_emitter ctx b ~results
                      ~n_args:(List.length args)
                      ~args_get:(fun i w ->
