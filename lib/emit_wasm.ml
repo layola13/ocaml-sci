@@ -3190,11 +3190,50 @@ let rec owning_deps_all owning = function
   | [] -> true
   | d :: rest -> owning.(d) && owning_deps_all owning rest
 
+(* unit 175: owning/escaped/fresh closure elimination --
+   params marking, candidate build, escaped clear and the
+   alias propagation pass at top level (was List.iter /
+   List.filter closures per owning scan; candidate order is
+   the sorted seen-id order, alias marking order and the
+   filtered list order verbatim) *)
+let rec mark_params it params = function
+  | [] -> ()
+  | prm :: rest ->
+      params.(id_of it prm.pname) <- true;
+      mark_params it params rest
+
+let rec ow_candidates params def_ok def_deps acc = function
+  | [] -> Array.of_list (List.rev acc)
+  | i :: rest ->
+      ow_candidates params def_ok def_deps
+        (if def_ok.(i) && not params.(i)
+         then (i, def_deps.(i)) :: acc else acc)
+        rest
+
+let rec clear_ids owning = function
+  | [] -> ()
+  | i :: rest -> owning.(i) <- false; clear_ids owning rest
+
+let rec alias_pass escaped ids n_escaped acc = function
+  | [] -> List.rev acc
+  | (a, b) :: rest ->
+      if escaped.(a) && not escaped.(b) then begin
+        escaped.(b) <- true; incr n_escaped;
+        ids := b :: !ids
+      end;
+      if escaped.(b) && not escaped.(a) then begin
+        escaped.(a) <- true; incr n_escaped;
+        ids := a :: !ids
+      end;
+      alias_pass escaped ids n_escaped
+        (if escaped.(a) && escaped.(b) then acc else (a, b) :: acc)
+        rest
+
 let owning_regs_of_raw it lay returns_owning (sig_ : func_sig) insts =
   let prof_t0 = Sys.time () in
   let n = intern_size it in
   let params = Array.make n false in
-  List.iter (fun prm -> params.(id_of it prm.pname) <- true) sig_.params;
+  mark_params it params sig_.params;
   let owning = Array.make n false in
   (* unit 114: defs id-indexed; candidate order is intern order
      (see reg_intern note).  Unit 117: parallel arrays instead of
@@ -3215,13 +3254,9 @@ let owning_regs_of_raw it lay returns_owning (sig_ : func_sig) insts =
   (* unit 172: candidates from the seen-id list sorted back to
      intern order (was Array.iteri over the whole intern table
      per function; candidate array identical) *)
-  let candidates = ref [] in
-  List.iter
-    (fun i ->
-       if def_ok.(i) && not params.(i) then
-         candidates := (i, def_deps.(i)) :: !candidates)
-    (List.sort compare ow_st.ow_seen_ids);
-  let candidates = Array.of_list (List.rev !candidates) in
+  let candidates =
+    ow_candidates params def_ok def_deps []
+      (List.sort compare ow_st.ow_seen_ids) in
   let pass = ref 0 in
   let continue = ref true in
   while !continue && !pass < 16 do
@@ -3315,19 +3350,10 @@ let escaped_regs_of it insts =
   while !continue && !pass < 16 do
     incr pass;
     let before = !n_escaped in
-    aliases :=
-      List.filter
-        (fun (a, b) ->
-           if escaped.(a) && not escaped.(b) then begin
-             escaped.(b) <- true; incr n_escaped;
-             st.es_ids <- b :: st.es_ids
-           end;
-           if escaped.(b) && not escaped.(a) then begin
-             escaped.(a) <- true; incr n_escaped;
-             st.es_ids <- a :: st.es_ids
-           end;
-           not (escaped.(a) && escaped.(b)))
-        !aliases;
+    let ids = ref st.es_ids in
+    let kept = alias_pass escaped ids n_escaped [] !aliases in
+    st.es_ids <- !ids;
+    aliases := kept;
     if !n_escaped = before then continue := false
   done;
   profile_since 21 prof_t0;
@@ -3611,7 +3637,7 @@ let owning_fresh_of it lay returns_owning (sig_ : func_sig) segments insts =
   let prof_t0 = Sys.time () in
   let n = intern_size it in
   let params = Array.make n false in
-  List.iter (fun prm -> params.(id_of it prm.pname) <- true) sig_.params;
+  mark_params it params sig_.params;
   let owning = Array.make n false in
   (* unit 117: thread intern ids through the fused scan; each
      register name was hashed 2-4x per instruction (classify +
@@ -3641,13 +3667,9 @@ let owning_fresh_of it lay returns_owning (sig_ : func_sig) segments insts =
   (* unit 172: seen-id list sorted to intern order (was
      Array.iteri over the whole intern table; identical
      candidate array) *)
-  let candidates = ref [] in
-  List.iter
-    (fun i ->
-       if def_ok.(i) && not params.(i) then
-         candidates := (i, def_deps.(i)) :: !candidates)
-    (List.sort compare st.of_seen_ids);
-  let candidates = Array.of_list (List.rev !candidates) in
+  let candidates =
+    ow_candidates params def_ok def_deps []
+      (List.sort compare st.of_seen_ids) in
   let pass = ref 0 in
   let continue = ref true in
   while !continue && !pass < 16 do
@@ -3668,47 +3690,25 @@ let owning_fresh_of it lay returns_owning (sig_ : func_sig) segments insts =
   while !continue && !pass < 16 do
     incr pass;
     let before = !n_escaped in
-    aliases :=
-      List.filter
-        (fun (a, b) ->
-           if escaped.(a) && not escaped.(b) then begin
-             escaped.(b) <- true; incr n_escaped;
-             st.of_escaped_ids <- b :: st.of_escaped_ids
-           end;
-           if escaped.(b) && not escaped.(a) then begin
-             escaped.(a) <- true; incr n_escaped;
-             st.of_escaped_ids <- a :: st.of_escaped_ids
-           end;
-           not (escaped.(a) && escaped.(b)))
-        !aliases;
+    let ids = ref st.of_escaped_ids in
+    let kept = alias_pass escaped ids n_escaped [] !aliases in
+    st.of_escaped_ids <- !ids;
+    aliases := kept;
     if !n_escaped = before then continue := false
   done;
   (* unit 172: escaped-id list (was Array.iteri over the whole
      intern table; each id consed once at its false->true
      transition, so the cleared set is identical) *)
-  List.iter (fun i -> owning.(i) <- false) st.of_escaped_ids;
+  clear_ids owning st.of_escaped_ids;
   profile_since 21 prof_t0;
   let prof_t0 = Sys.time () in
   let fresh = Array.make n false in
   let alloc_stamp = Array.make n 0 in
-  Array.iteri
-    (fun si seg ->
-       let stamp = si + 1 in
-       List.iter
-         (fun inst ->
-            match inst.body with
-            | Alloc { dst; _ } -> alloc_stamp.(id_of it dst) <- stamp
-            | Release r ->
-                let i = id_of it r in
-                if alloc_stamp.(i) = stamp
-                   && owning.(i)
-                   && not tainted.(i)
-                   && releases.(i) = 1
-                   && fdefs.(i) = 1
-                then fresh.(i) <- true
-            | _ -> ())
-         seg)
-    segments;
+  (* unit 175: reuse fr_segs_walk (was the same Array.iteri +
+     List.iter closure scan inlined here; stamp/verdict
+     identical to fresh_regs_of's) *)
+  fr_segs_walk it alloc_stamp owning tainted releases
+    fdefs fresh segments 0;
   profile_since 22 prof_t0;
   (owning, fresh)
 
