@@ -2483,26 +2483,32 @@ let sq_trig_scan text =
   (List.rev !refs, !has_param)
 
 (* Substitute every NEW/OLD reference by ?, resolving
-   each to a cell in written order; a bare ? in the
-   text or more than 64 references errors. *)
+   each to a (cell, collation id) pair in written
+   order (unit 130: the referenced column's implicit
+   collation rides along, -1 when there is none, as
+   in create-time validation); a bare ? in the text
+   or more than 64 references errors. *)
 let sq_trig_substitute text resolve =
   let (refs, has_param) = sq_trig_scan text in
   if has_param then raise (Sq_error 1);
   if List.length refs > 64 then raise (Sq_error 1);
   let buf = Buffer.create (String.length text + 8) in
   let cells = ref [] in
+  let colls = ref [] in
   let last = ref 0 in
   List.iter
     (fun r ->
        Buffer.add_substring buf text !last
          (r.sq_ref_start - !last);
        Buffer.add_char buf '?';
-       cells := resolve r :: !cells;
+       let (cell, coll) = resolve r in
+       cells := cell :: !cells;
+       colls := coll :: !colls;
        last := r.sq_ref_stop)
     refs;
   Buffer.add_substring buf text !last
     (String.length text - !last);
-  (Buffer.contents buf, List.rev !cells)
+  (Buffer.contents buf, List.rev !cells, List.rev !colls)
 
 let rec sq_parse (sql : string) : sqlite_parsed =
   let n = String.length sql in
@@ -4216,8 +4222,8 @@ let rec sq_parse (sql : string) : sqlite_parsed =
         then err ();
         List.iter
           (fun seg ->
-             let (sub, _) =
-               sq_trig_substitute seg (fun _ -> Sq_null)
+             let (sub, _, _) =
+               sq_trig_substitute seg (fun _ -> (Sq_null, -1))
              in
              match sq_parse sub with
              | Sq_insert (_, _, _, _, _, None, _)
@@ -7577,11 +7583,46 @@ let sq_in_matches coll cell neg vals =
    reference in the current scope to its implicit
    (strength, id); statement execution installs it
    (single table, JOIN pair, CHECK / GENERATED table,
-   UPSERT target, trigger NEW/OLD) and subquery
-   evaluation composes inner over outer. *)
+   UPSERT target) and subquery evaluation composes
+   inner over outer; a trigger NEW/OLD reference
+   substitutes as a ? parameter carrying the column
+   collation at strength 1 (unit 130). *)
 let sq_coll_resolver
     : (sqlite_colref -> int * int) ref =
   ref (fun _ -> (0, 0))
+
+(* Unit 130: implicit collations of the ? parameters
+   of the trigger WHEN/body statement now running,
+   by 1-based parameter index (-1 / absent = none).
+   NEW.col / OLD.col substitute as ? binds, so the
+   referenced column's declared collation is carried
+   here and a bare parameter expression (or a CAST
+   chain ending in one) derives strength 1, exactly
+   as the column reference itself would in SQLite;
+   wrapping the reference in a function / concat /
+   CASE / coalesce derives none, as SQLite.  The
+   registry is installed for one WHEN/body statement
+   and restored afterwards (nested triggers stack),
+   so ordinary user parameters never carry one. *)
+let sq_param_coll : int list ref = ref []
+
+let sq_with_param_coll colls f =
+  let old = !sq_param_coll in
+  sq_param_coll := colls;
+  match f () with
+  | x -> sq_param_coll := old; x
+  | exception e -> sq_param_coll := old; raise e
+
+let sq_param_coll_of n =
+  match List.nth_opt !sq_param_coll (n - 1) with
+  | Some c when c >= 0 -> (1, c)
+  | _ -> (0, 0)
+
+(* The collation a value position carries: only a
+   trigger-substituted ? (unit 130). *)
+let sq_value_coll = function
+  | Sq_param n -> sq_param_coll_of n
+  | _ -> (0, 0)
 
 let sq_with_resolver r f =
   let old = !sq_coll_resolver in
@@ -7699,6 +7740,7 @@ let sq_expr_coll e =
   | None ->
       let rec implicit = function
         | Sq_expr_col r -> !sq_coll_resolver r
+        | Sq_expr_param n -> sq_param_coll_of n
         | Sq_expr_cast (_, e) -> implicit e
         | _ -> (0, 0)
       in
@@ -8539,7 +8581,9 @@ and sq_where_matches db cell_of binds (conds, conns, paren) =
           | true, true -> true
           | true, false | false, true -> false
           | false, false ->
-              sq_cmp_coll (snd (sq_expr_coll lhs))
+              sq_cmp_coll
+                (sq_pick_coll (sq_expr_coll lhs)
+                   (sq_value_coll v))
                 cell other = Some 0
         in
         equal <> neg
@@ -8551,12 +8595,16 @@ and sq_where_matches db cell_of binds (conds, conns, paren) =
            NULL/NaN; otherwise a NULL/NaN side is not true. *)
         let ge =
           Option.map (fun c -> c >= 0)
-            (sq_cmp_coll (snd (sq_expr_coll lhs))
+            (sq_cmp_coll
+               (sq_pick_coll (sq_expr_coll lhs)
+                  (sq_value_coll lo))
                cell (sq_resolve binds lo))
         in
         let le =
           Option.map (fun c -> c <= 0)
-            (sq_cmp_coll (snd (sq_expr_coll lhs))
+            (sq_cmp_coll
+               (sq_pick_coll (sq_expr_coll lhs)
+                  (sq_value_coll hi))
                cell (sq_resolve binds hi))
         in
         (match ge, le with
@@ -8794,7 +8842,9 @@ let sq_check_row t row =
             | true, true -> true
             | true, false | false, true -> false
             | false, false ->
-                sq_cmp_coll (snd (sq_expr_coll lhs))
+                sq_cmp_coll
+                  (sq_pick_coll (sq_expr_coll lhs)
+                     (sq_value_coll v))
                   cell other = Some 0
           in
           Some (equal <> neg)
@@ -8802,12 +8852,16 @@ let sq_check_row t row =
           let cell = sq_expr_eval None binds cell_of lhs in
           let ge =
             Option.map (fun c -> c >= 0)
-              (sq_cmp_coll (snd (sq_expr_coll lhs))
+              (sq_cmp_coll
+                 (sq_pick_coll (sq_expr_coll lhs)
+                    (sq_value_coll lo))
                  cell (sq_resolve binds lo))
           in
           let le =
             Option.map (fun c -> c <= 0)
-              (sq_cmp_coll (snd (sq_expr_coll lhs))
+              (sq_cmp_coll
+                 (sq_pick_coll (sq_expr_coll lhs)
+                    (sq_value_coll hi))
                  cell (sq_resolve binds hi))
           in
           let inside =
@@ -14249,7 +14303,7 @@ let rec sq_select_raw db binds = function
                           | None -> (0, 0))
                          (match vcoll with
                           | Some c -> (2, c)
-                          | None -> (0, 0)))
+                          | None -> sq_value_coll v))
                       (agg_cell agg rows)
                       (sq_resolve binds v)
                   with
@@ -15619,9 +15673,10 @@ let sq_execute_core db binds stmt =
    fire errors 1.  Any failure restores the
    pre-statement tables/indexes: the whole batch
    is atomic.  NEW/OLD cells substitute as ?
-   binds; an unavailable side (OLD on INSERT, NEW
-   on DELETE) or unknown column errors at fire
-   time. *)
+   binds carrying the referenced column's implicit
+   collation (unit 130, sq_param_coll); an
+   unavailable side (OLD on INSERT, NEW on DELETE)
+   or unknown column errors at fire time. *)
 let sq_trig_depth = ref 0
 
 let rec sq_execute db binds stmt =
@@ -15762,9 +15817,9 @@ let rec sq_execute db binds stmt =
           db.sq_triggers
       in
       let fire timing evs =
-        let cols =
+        let (cols, col_colls) =
           match sq_table_of db tname with
-          | Some t -> t.sq_cols
+          | Some t -> (t.sq_cols, t.sq_coll)
           | None -> raise (Sq_error 1)
         in
         List.iter
@@ -15789,7 +15844,9 @@ let rec sq_execute db binds stmt =
                         | c :: rest ->
                             if sq_upper c
                                = sq_upper r.sq_ref_col
-                            then List.nth row i
+                            then
+                              (List.nth row i,
+                               List.nth col_colls i)
                             else find (i + 1) rest
                       in
                       find 0 cols
@@ -15798,7 +15855,7 @@ let rec sq_execute db binds stmt =
                       match tr.sq_tr_when with
                       | None -> true
                       | Some text ->
-                          let (sub, cells) =
+                          let (sub, cells, colls) =
                             sq_trig_substitute text resolve
                           in
                           let binds = Hashtbl.create 4 in
@@ -15811,18 +15868,20 @@ let rec sq_execute db binds stmt =
                               ("delete from " ^ tname
                                ^ " where " ^ sub)
                           in
-                          (match parsed with
-                           | Sq_delete (_, where, _) ->
-                               sq_where_matches db
-                                 (fun _ ->
-                                    raise (Sq_error 1))
-                                 binds where
-                           | _ -> raise (Sq_error 1))
+                          sq_with_param_coll colls
+                            (fun () ->
+                               match parsed with
+                               | Sq_delete (_, where, _) ->
+                                   sq_where_matches db
+                                     (fun _ ->
+                                        raise (Sq_error 1))
+                                     binds where
+                               | _ -> raise (Sq_error 1))
                     in
                     if when_ok then
                       List.iter
                         (fun seg ->
-                           let (sub, cells) =
+                           let (sub, cells, colls) =
                              sq_trig_substitute seg resolve
                            in
                            let binds = Hashtbl.create 4 in
@@ -15831,9 +15890,11 @@ let rec sq_execute db binds stmt =
                                 Hashtbl.replace binds
                                   (i + 1) c)
                              cells;
-                           ignore
-                             (sq_execute db binds
-                                (sq_parse sub)))
+                           sq_with_param_coll colls
+                             (fun () ->
+                                ignore
+                                  (sq_execute db binds
+                                     (sq_parse sub))))
                         tr.sq_tr_body
                   end)
                db.sq_triggers)

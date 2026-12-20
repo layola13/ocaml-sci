@@ -2978,7 +2978,8 @@ a='A' collate binary 可达）；INSERT VALUES
 （min(a) collate nocase）不收（参数内
 collate 支持，SQLite 允许后缀）；触发器
 WHEN/body 中 NEW/OLD 引用隐式序丢失
-（? 替换），显式 COLLATE 仍有效。既有界
+（? 替换），显式 COLLATE 仍有效
+（单元130 已收口，见该节）。既有界
 照旧：agg ORDER BY 一般表达式报错
 （order by a collate x 已支持）、IN 子
 查询左非单列报错等。新增 collate105
@@ -4561,7 +4562,55 @@ unit74 constraint 语料里 create/drop index
 sqlite_x 两项旧预期随新语义改回 1。
 全量 test_sci 866 passed/0 failed（基线
 862，新增 reserved129 与 legacy129 双侧
-四项）。下一步：pg/mysql 真服务器差分。
+四项）。下一步：pg/mysql 真服务器差分
+（触发器隐式序已由单元130 收口）。
+
+单元130 触发器 NEW/OLD 隐式 collation
+（interp+ASM 同语义，口径先经 python3
+sqlite3 3.45.1 实测）：收口单元105 明记
+的触发器 WHEN/body 中 NEW/OLD 引用隐式
+序丢失。NEW.col/OLD.col 仍以 ? 替换执行，
+但引用列的声明 collation 以强度 1（同列
+引用本身）随参数携带：WHEN 与 body 的
+比较/IS/BETWEEN/IN/LIKE/GLOB 左侧、比较
+右侧表达式、IS/BETWEEN 右值、EXISTS 与
+标量子查询内比较、UPDATE SET 的 CASE
+比较、UPSERT 的 WHERE 均按 SQLite 的
+强度规则选序（显式 COLLATE 强度 2 胜、
+同强度左胜、普通列的隐式 BINARY 亦为
+强度 1，故 x=new.a 取左、new.a=x 取
+new 侧）。CAST 链透传隐式序；函数/
+拼接/CASE 结果/coalesce 包裹不透传、
+标量子查询结果不透传、IN 右侧值不
+带序，均同 SQLite 实测。值本身不变
+（VALUES/INSERT-SELECT 项、唯一 nocase
+目标的 OR IGNORE 冲突判定照旧）。嵌套
+触发器逐层保存/恢复，WHEN/body 之外
+的用户 ? 参数不带序；创建期校验的
+dummy 替换按隐式 BINARY。ALTER ADD
+COLUMN 的新列、列/表改名后重建触发器、
+文件重开、ATTACH schema 内触发器均
+照常带序；生成列引用按其声明（无
+collation 即 BINARY，不继承源列）。
+既有界照旧且语料明记：WHEN 中 CASE/
+括号左侧形、body 的 GROUP BY new.col、
+表达式左 IN 子查询、IN 子查询内
+new.col 项、insert-select 的 DISTINCT/
+UNION/JOIN/聚合-HAVING 形、WHEN 子查询、
+body 裸 ?、RETURNING 均在创建期回 1
+（SQLite 多数允许，属既有子集界，非
+本单元新偏离）。新增 trigcoll130 双侧
+同语料 585 项检查（WHEN 全算子与强度
+平局、显式覆盖、透传/不透传形、BEFORE/
+AFTER/UPDATE/DELETE 的 OLD/NEW、body
+左右位与 IS/BETWEEN 右值及多条件强度
+不串、EXISTS/标量/CASE/SET/唯一冲突/
+UPSERT、多行/事务回滚/EXPLAIN 不触发/
+query_only、嵌套恢复与用户参数隔离、
+alter/改名/生成列、文件重开与 attach）。
+全量 test_sci 868 passed/0 failed（基线
+866，新增 trigcoll130 双侧两项）。
+下一步：pg/mysql 真服务器差分。
 
 ## 已知偏差（与 sci 的语义近似点）
 
