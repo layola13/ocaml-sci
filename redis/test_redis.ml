@@ -3290,4 +3290,4 @@ check "debug-segfault" ((match Unix.fork () with 0 -> (ignore (Store.exec ["DEBU
 check "debug-help-segfault" ((match Store.exec ["DEBUG";"HELP"] with Resp.Array (Some l)->List.length l=19 && List.exists (function Resp.Bulk (Some t)->String.length t>=8 && String.sub t 0 8="SEGFAULT"|_->false) l|_->false));
 check "debug-panic" ((match Unix.fork () with 0 -> (ignore (Store.exec ["DEBUG";"PANIC"]); exit 42) | pid -> (match snd (Unix.waitpid [] pid) with Unix.WSIGNALED s -> s = Sys.sigabrt | _ -> false)) && (match Store.exec ["DEBUG";"PANIC";"x"] with Resp.Error _->true|_->false));
 check "debug-help-panic" ((match Store.exec ["DEBUG";"HELP"] with Resp.Array (Some l)->List.length l=19 && List.exists (function Resp.Bulk (Some t)->String.length t>=5 && String.sub t 0 5="PANIC"|_->false) l|_->false));
-print_endline "redis tests OK"
+check "debug-string" ((ignore(Store.exec ["SET";"ds1";"hello"]);Store.exec ["DEBUG";"STRING";"ds1"]=Resp.Bulk (Some "hello")));print_endline "redis tests OK"
