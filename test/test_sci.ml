@@ -28708,6 +28708,139 @@ L_E:
        && out
           = "fails=0 e0=42 e1=42 eover=34 eunder=34 esub=42 enan=42 einf=42\n"
      with _ -> false);
+  (* log (inventory87): second libm-family name under muse
+     73487 (22 names, one per segment; the other 20 stay
+     unimplemented).  emit_c already resolved the
+     libc-direct name against libm but the interpreter
+     rejected it as an unknown extern, and math_present
+     only matched sa_math_* names plus exp, so a log-only
+     program's generated C carried no <math.h> (implicit
+     declaration, measured under
+     -Werror=implicit-function-declaration); emit_c now
+     counts log as math-present.  Semantics measured on
+     the host glibc with a C probe before implementing
+     (errno preset 42, EDOM=33, ERANGE=34): log(1)=0
+     exact, log(e)=1 and log(2)=-log(0.5)=ln2 within
+     1e-12 (tolerance pin, no false ulp precision; OCaml
+     log bit-matched glibc on every probed non-nan point,
+     same host libm), log(+inf)=+inf, log(nan)=nan
+     (relation only, payload not pinned), the minimum
+     subnormal input gives -744.4400719213812 within
+     1e-9, all errno untouched; log(0)=log(-0)=-inf sets
+     errno ERANGE 34; log(-1) and log(-inf) are nan and
+     set errno EDOM 33.  fenv flags are not modelled,
+     registered. *)
+  let log_src = {|@extern log(x: f64) -> f64
+@extern __errno_location() -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@const F = utf8:"fails=%ld e1=%d ezero=%d enegzero=%d eneg=%d eneginf=%d enan=%d einf=%d esub=%d\n"
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    fails = 0
+    store ep+0, 42 as i32
+    r = call @log(1.0)
+    ok = fcmp_eq r, 0.0
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @log(2.718281828459045)
+    d = fsub r, 1.0
+    a = fcmp_lt d, 0.000000000001
+    b = fcmp_gt d, -0.000000000001
+    ok = and a, b
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @log(2.0)
+    d = fsub r, 0.6931471805599453
+    a = fcmp_lt d, 0.000000000001
+    b = fcmp_gt d, -0.000000000001
+    ok = and a, b
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @log(0.5)
+    d = fadd r, 0.6931471805599453
+    a = fcmp_lt d, 0.000000000001
+    b = fcmp_gt d, -0.000000000001
+    ok = and a, b
+    bad = sub 1, ok
+    fails = add fails, bad
+    e1 = load ep+0 as i32
+    store ep+0, 42 as i32
+    r = call @log(0.0)
+    ok = fcmp_lt r, -1.0e308
+    bad = sub 1, ok
+    fails = add fails, bad
+    ezero = load ep+0 as i32
+    store ep+0, 42 as i32
+    r = call @log(-0.0)
+    ok = fcmp_lt r, -1.0e308
+    bad = sub 1, ok
+    fails = add fails, bad
+    enegzero = load ep+0 as i32
+    store ep+0, 42 as i32
+    r = call @log(-1.0)
+    ok = fcmp_eq r, r
+    fails = add fails, ok
+    eneg = load ep+0 as i32
+    store ep+0, 42 as i32
+    m = -inf as f64
+    r = call @log(m)
+    ok = fcmp_eq r, r
+    fails = add fails, ok
+    eneginf = load ep+0 as i32
+    store ep+0, 42 as i32
+    n = -nan as f64
+    r = call @log(n)
+    ok = fcmp_eq r, r
+    fails = add fails, ok
+    enan = load ep+0 as i32
+    store ep+0, 42 as i32
+    p = 1.0e999 as f64
+    r = call @log(p)
+    ok = fcmp_gt r, 1.0e308
+    bad = sub 1, ok
+    fails = add fails, bad
+    einf = load ep+0 as i32
+    store ep+0, 42 as i32
+    r = call @log(4.9406564584124654e-324)
+    d = fadd r, 744.4400719213812
+    a = fcmp_lt d, 0.000000001
+    b = fcmp_gt d, -0.000000001
+    ok = and a, b
+    bad = sub 1, ok
+    fails = add fails, bad
+    esub = load ep+0 as i32
+    q = call @printf(&F, fails, e1, ezero, enegzero, eneg, eneginf, enan, einf, esub)
+    !q
+    !esub
+    !einf
+    !enan
+    !eneginf
+    !eneg
+    !enegzero
+    !ezero
+    !e1
+    !bad
+    !ok
+    !b
+    !a
+    !d
+    !r
+    !n
+    !p
+    !m
+    !fails
+    !ep
+    return 0|} in
+  run_case "log" (prelude ^ log_src) 0
+    "fails=0 e1=42 ezero=34 enegzero=34 eneg=33 eneginf=33 enan=42 einf=42 esub=42\n";
+  check "interp log"
+    (try
+       let (code, out) = run_str log_src in
+       code = 0
+       && out
+          = "fails=0 e1=42 ezero=34 enegzero=34 eneg=33 eneginf=33 enan=42 einf=42 esub=42\n"
+     with _ -> false);
   (* sa_fmt_f64_shortest differential: generated C must match the
      interpreter f64_shortest_text byte for byte (shortest round-trip
      digits, fixed for -4 <= exp10 < 16 else scientific with signed

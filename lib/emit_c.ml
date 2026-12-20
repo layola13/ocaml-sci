@@ -3069,10 +3069,11 @@ let emit_c (m : module_) : string =
          List.mem_assoc s.fname math_direct_externs
          || s.fname = "sa_math_hypot" || s.fname = "sa_math_log2"
          (* libm-direct names implemented segment by segment
-            (muse 73487): exp first (inventory86); without
-            this an exp-only program's generated C had no
-            <math.h> and exp was implicitly declared *)
-         || s.fname = "exp")
+            (muse 73487): exp first (inventory86), log
+            second (inventory87); without this an exp- or
+            log-only program's generated C had no <math.h>
+            and the name was implicitly declared *)
+         || s.fname = "exp" || s.fname = "log")
       externs
   in
   if math_present then begin

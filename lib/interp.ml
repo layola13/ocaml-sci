@@ -23387,6 +23387,45 @@ and call_builtin it name args =
       if Float.is_finite x && (y = infinity || y = 0.0) then
         errno_set it 34;
       VFloat y
+  | "log" ->
+      (* log (inventory87): second libm-family name under
+         muse 73487 (22 names, one per segment; the other
+         20 stay unimplemented here).  emit_c already
+         resolved the libc-direct name against libm
+         (libc_externs) but the interpreter rejected it as
+         an unknown extern, and math_present only matched
+         sa_math_* names plus exp (inventory86), so a
+         log-only program's generated C carried no
+         <math.h> (implicit declaration, measured under
+         -Werror=implicit-function-declaration); emit_c
+         now counts log as math-present.  Semantics
+         measured on the host glibc with a C probe before
+         implementing (errno preset 42,
+         math_errhandling=3, EDOM=33, ERANGE=34):
+         log(1)=0, log(e)=1, log(2)=-log(0.5)=ln2,
+         log(+inf)=+inf, log(nan)=nan (sign/payload
+         preserved on the C end), subnormal and other
+         positive inputs finite, all errno untouched;
+         log(0)=log(-0)=-inf with errno ERANGE 34;
+         log of a negative input (log(-1), log(-inf))
+         is nan with errno EDOM 33.  OCaml log
+         bit-matched glibc log on every probed non-nan
+         point (1, e, 2, 0.5, 10, +-0, -1, -inf, +inf,
+         minimum subnormal, 1e-320, minimum normal,
+         maximum finite, 1e-300, 1+2^-52, 1-2^-53; same
+         host libm); NaN payloads are not pinned (the
+         OCaml nan constant itself differs in payload
+         from C NAN).  The arm therefore forwards to
+         OCaml log and models errno exactly where glibc
+         sets it: x = 0 (either sign) sets ERANGE, x < 0
+         (including -inf; nan compares false) sets EDOM.
+         fenv flags (FE_DIVBYZERO/FE_INVALID/FE_INEXACT)
+         are not modelled, registered. *)
+      let x = to_float (need 0) in
+      let y = log x in
+      if x = 0.0 then errno_set it 34
+      else if x < 0.0 then errno_set it 33;
+      VFloat y
   | "sa_math_log" -> VFloat (log (to_float (need 0)))
   | "sa_math_log10" -> VFloat (log10 (to_float (need 0)))
   | "sa_math_log2" ->
