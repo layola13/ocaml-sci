@@ -9905,6 +9905,77 @@ let sq_trig_depth = ref 0
 
 let sq_c137_decomp = ref false
 
+(* Unit 138: multi-row UPDATE / DELETE execute row by
+   row in sq_execute_raw (candidate rows snapshot at
+   statement start, then per candidate BEFORE trigger
+   -> row change -> FOREIGN KEY action -> AFTER
+   trigger, as SQLite measured).  The raw executor
+   sits before sq_fk_enforce / sq_trig_fire, so both
+   are reached through hooks installed below; the
+   real (unexpanded) db is stashed by
+   sq_execute_core_raw so trigger bodies and FOREIGN
+   KEY enforcement run on it, not on the view-expanded
+   copy whose table records they share.
+   sq_fk_trial_skip (unit 96) lives here for the same
+   reason; sq_c138_fk_done tells sq_execute_core the
+   per-row enforcement already ran. *)
+let sq_fk_trial_skip = ref false
+
+let sq_c138_fk_done = ref false
+
+let sq_c138_real_db : sqlite_db option ref = ref None
+
+let sq_c138_fire_hook :
+    (sqlite_db -> string -> int -> int
+     -> sqlite_cell list option
+     -> sqlite_cell list option -> unit) ref =
+  ref (fun _ _ _ _ _ _ -> ())
+
+let sq_c138_fk_hook :
+    (sqlite_db -> (int, sqlite_cell) Hashtbl.t
+     -> sqlite_parsed -> sqlite_table list
+     -> sqlite_index list -> unit) ref =
+  ref (fun _ _ _ _ _ -> ())
+
+let sq_c138_cell_eq a b =
+  match a, b with
+  | Sq_null, Sq_null -> true
+  | Sq_int x, Sq_int y -> x = y
+  | Sq_real x, Sq_real y -> x = y || (x <> x && y <> y)
+  | Sq_text x, Sq_text y -> x = y
+  | Sq_blob x, Sq_blob y -> x = y
+  | _ -> false
+
+let sq_c138_row_eq a b =
+  List.length a = List.length b
+  && List.for_all2 sq_c138_cell_eq a b
+
+(* Unit 138: restore a table snapshot without
+   replacing table records.  An enclosing UPDATE /
+   DELETE raw execution holds the statement-start
+   records (shared with the view-expanded db), so a
+   trigger-body INSERT trial restore that installed
+   fresh copies would orphan the enclosing
+   statement's writes and lose later body writes to
+   the copies (measured: BEFORE body inserts a
+   matching row, the BU/AU log rows vanished).
+   Rows roll back on the current records instead. *)
+let sq_c138_restore_tables db snap_tables =
+  db.sq_tables <-
+    List.map
+      (fun snap ->
+         match
+           List.find_opt
+             (fun t ->
+                sq_upper t.sq_name = sq_upper snap.sq_name)
+             db.sq_tables
+         with
+         | Some t ->
+             t.sq_rows <- snap.sq_rows;
+             t
+         | None -> { snap with sq_rows = snap.sq_rows })
+      snap_tables
+
 type sq_c137_entry =
   int * sqlite_cell list option * sqlite_cell list option
   * int ref
@@ -12659,6 +12730,118 @@ let sq_maint_execute db kind schema name =
         plans;
       None
 
+(* Unit 138: locate a candidate row's current
+   incarnation.  A rowid-alias table matches on the
+   alias value alone (a body that rewrites the alias
+   moves the row out of the candidate set, as SQLite
+   measured; a body that rewrites any other column
+   leaves the candidate to be processed with its new
+   values).  Without an alias the tiers are the exact
+   row (skipping occurrences already consumed by
+   earlier identical candidates), a row equal outside
+   the SET columns, and the row at the candidate's
+   position sharing a cell -- the unit-136 ambiguity
+   for fully rewritten / identical duplicate rows
+   stays documented.  [rest] is the candidates after
+   this one, [consumed] the rows earlier candidates
+   produced.  Returns (index, row). *)
+let sq_c138_locate db tname t set_idx cand cand_idx
+    rest consumed =
+  let rows =
+    match sq_table_of db tname with
+    | Some t' -> t'.sq_rows
+    | None -> []
+  in
+  let indexed = List.mapi (fun i r -> (i, r)) rows in
+  match t.sq_rowid with
+  | Some ri ->
+      List.find_opt
+        (fun (_, row) ->
+           sq_c138_cell_eq (List.nth row ri)
+             (List.nth cand ri))
+        indexed
+  | None ->
+      let skip =
+        List.length
+          (List.filter (sq_c138_row_eq cand) consumed)
+      in
+      let rec exact n = function
+        | [] -> None
+        | (i, row) :: tl ->
+            if sq_c138_row_eq row cand then
+              if n = 0 then Some (i, row)
+              else exact (n - 1) tl
+            else exact n tl
+      in
+      (match exact skip indexed with
+       | Some _ as hit -> hit
+       | None ->
+           let in_rest row =
+             List.exists (sq_c138_row_eq row) rest
+           in
+           let in_consumed row =
+             List.exists (sq_c138_row_eq row) consumed
+           in
+           let eq_outside row =
+             List.length row = List.length cand
+             && List.for_all2
+                  (fun (j, a) b ->
+                     List.mem j set_idx
+                     || sq_c138_cell_eq a b)
+                  (List.mapi (fun j a -> (j, a)) cand)
+                  row
+           in
+           (match
+              if set_idx = [] then None
+              else
+                List.find_opt
+                  (fun (_, row) ->
+                     not (in_rest row)
+                     && not (in_consumed row)
+                     && eq_outside row)
+                  indexed
+            with
+            | Some _ as hit -> hit
+            | None ->
+                (match List.nth_opt indexed cand_idx with
+                 | Some (i, row)
+                   when not (in_rest row)
+                        && not (in_consumed row)
+                        && List.length row
+                           = List.length cand
+                        && List.exists2 sq_c138_cell_eq
+                             row cand ->
+                     Some (i, row)
+                 | _ -> None)))
+
+(* Unit 138: per-row FOREIGN KEY enforcement around
+   one candidate's row change.  The snapshot is taken
+   after the BEFORE triggers ran (their own statements
+   already enforced), so the enforcement diff is this
+   row's change alone and the cascade interleaves
+   between BEFORE and AFTER, as SQLite. *)
+let sq_c138_fk_snapshot db =
+  let real =
+    match !sq_c138_real_db with
+    | Some d -> d
+    | None -> db
+  in
+  if !sq_fk_trial_skip
+     || List.for_all (fun t -> t.sq_fks = []) real.sq_tables
+  then None
+  else
+    Some
+      (real,
+       List.map (fun t -> { t with sq_rows = t.sq_rows })
+         real.sq_tables,
+       real.sq_indexes)
+
+let sq_c138_fk_enforce binds stmt = function
+  | None -> ()
+  | Some (real, before, indexes) ->
+      sq_c138_fk_done := true;
+      !sq_c138_fk_hook real binds stmt before indexes
+
 let sq_execute_raw db binds = function
   | Sq_create (if_not_exists, tname, cols, notnull,
                int_type, sets, pk_count, defaults, checks,
@@ -13635,121 +13818,212 @@ let sq_execute_raw db binds = function
   | Sq_update (tname, sets, where, returning) as stmt ->
       sq_validate db stmt;
       let t = Option.get (sq_table_of db tname) in
-      (* WHERE is judged on the pre-update row; unit 75
-         SET expressions also evaluate on the pre-update
-         row (assignments do not see each other's new
-         values, as SQLite), then apply in order (a
-         repeated SET column keeps the last).
-         Unit 73: the new rows are computed whole and checked
-         against UNIQUE indexes before assignment, so a
-         conflict leaves the table unchanged. *)
-      let pairs =
-        sq_with_resolver (sq_resolver_table t) (fun () ->
+      (* Unit 138: candidates are the WHERE-matched rows
+         snapshot at statement start (a body-inserted
+         matching row is not processed, a body-modified
+         later candidate still is, with its new values;
+         python3 sqlite3 measured).  Per candidate:
+         SET expressions evaluate on the candidate's
+         current row (assignments do not see each
+         other's new values), BEFORE UPDATE fires (even
+         for a no-change row, unit 137), the row is
+         relocated (a BEFORE body may modify or delete
+         it; deleted means no apply, no AFTER, no
+         RETURNING row), constraints judge the applied
+         row against the evolving table (a unique swap
+         therefore fails on the first row, as SQLite),
+         FOREIGN KEY actions run, AFTER UPDATE fires.
+         A BEFORE body change to a non-SET column
+         survives the apply; a SET column keeps the
+         computed value. *)
+      let set_idx =
         List.map
-          (fun row ->
-             let cell_of (_, c) =
-               List.nth row (Option.get (sq_col_index t c))
-             in
-             if sq_where_matches db cell_of binds where then
-               let vals =
-                 List.map
-                   (fun (col, e) ->
-                      (col,
-                       match e with
-                       | Some e ->
-                           sq_expr_eval (Some db) binds cell_of e
-                       | None ->
-                           sq_default_cell t
-                             (Option.get
-                                (sq_col_index t col))))
-                   sets
-               in
-               (List.fold_left
-                  (fun row (col, v) ->
-                     let i = Option.get (sq_col_index t col) in
-                     List.mapi
-                       (fun j c -> if j = i then v else c)
-                       row)
-                  row vals,
-                true)
-             else (row, false))
-          t.sq_rows)
+          (fun (col, _) ->
+             Option.get (sq_col_index t col))
+          sets
       in
-      (* unit 74: rowid-alias domain validation, then
-         UNIQUE + NOT NULL check, before assignment *)
-      let new_rows =
-        sq_rowid_update t (List.map fst pairs)
+      let candidates =
+        sq_with_resolver (sq_resolver_table t) (fun () ->
+            List.filter_map
+              (fun (idx, row) ->
+                 if sq_where_matches db
+                      (fun (_, c) ->
+                         List.nth row
+                           (Option.get
+                              (sq_col_index t c)))
+                      binds where
+                 then Some (idx, row)
+                 else None)
+              (List.mapi (fun i r -> (i, r)) t.sq_rows))
       in
-      (* unit 104: matched rows recompute their
-         generated cells after the rowid conversion *)
-      let new_rows =
-        List.map2
-          (fun row (_, matched) ->
-             if matched then sq_gen_row t row else row)
-          new_rows pairs
+      if candidates = [] then
+        (* zero-row FOREIGN KEY scope still resolves /
+           validates, as SQLite *)
+        sq_c138_fk_enforce binds stmt
+          (sq_c138_fk_snapshot db);
+      let ret_rows = ref [] in
+      let consumed = ref [] in
+      let rec loop = function
+        | [] -> ()
+        | (cand_idx, cand) :: rest ->
+            let rest_rows = List.map snd rest in
+            (match
+               sq_c138_locate db tname t set_idx cand
+                 cand_idx rest_rows !consumed
+             with
+             | None -> ()
+             | Some (idx, old_row) ->
+                 let vals =
+                   sq_with_resolver
+                     (sq_resolver_table t) (fun () ->
+                       List.map
+                         (fun (col, e) ->
+                            (Option.get
+                               (sq_col_index t col),
+                             match e with
+                             | Some e ->
+                                 sq_expr_eval (Some db)
+                                   binds
+                                   (fun (_, c) ->
+                                      List.nth old_row
+                                        (Option.get
+                                           (sq_col_index
+                                              t c)))
+                                   e
+                             | None ->
+                                 sq_default_cell t
+                                   (Option.get
+                                      (sq_col_index t
+                                         col))))
+                         sets)
+                 in
+                 let tentative =
+                   List.fold_left
+                     (fun row (i, v) ->
+                        sq_row_set row i v)
+                     old_row vals
+                 in
+                 let tentative =
+                   match t.sq_rowid with
+                   | None -> tentative
+                   | Some ri ->
+                       sq_row_set tentative ri
+                         (sq_rowid_cell
+                            (List.nth tentative ri))
+                 in
+                 let tentative = sq_gen_row t tentative in
+                 !sq_c138_fire_hook db tname 0 1
+                   (Some old_row) (Some tentative);
+                 (match
+                    sq_c138_locate db tname t set_idx
+                      old_row idx rest_rows !consumed
+                  with
+                  | None -> ()
+                  | Some (idx2, cur_row) ->
+                      let t2 =
+                        Option.get (sq_table_of db tname)
+                      in
+                      let applied =
+                        List.fold_left
+                          (fun row (i, v) ->
+                             sq_row_set row i v)
+                          cur_row vals
+                      in
+                      let applied =
+                        match t2.sq_rowid with
+                        | None -> applied
+                        | Some ri ->
+                            sq_row_set applied ri
+                              (sq_rowid_cell
+                                 (List.nth applied ri))
+                      in
+                      let applied = sq_gen_row t2 applied in
+                      sq_check_row t2 applied;
+                      let new_rows =
+                        List.mapi
+                          (fun j row ->
+                             if j = idx2 then applied
+                             else row)
+                          t2.sq_rows
+                      in
+                      sq_check_unique db t2 new_rows;
+                      let snap = sq_c138_fk_snapshot db in
+                      t2.sq_rows <- new_rows;
+                      sq_c138_fk_enforce binds stmt snap;
+                      ret_rows := applied :: !ret_rows;
+                      consumed := applied :: !consumed;
+                      !sq_c138_fire_hook db tname 1 1
+                        (Some old_row) (Some applied)));
+            loop rest
       in
-      (* unit 88: CHECK on matched rows, after rowid
-         conversion *)
-      List.iter2
-        (fun row (_, matched) ->
-           if matched then sq_check_row t row)
-        new_rows pairs;
-      sq_check_unique db t new_rows;
-      (* unit 86: matched rows after conversion *)
-      let ret_rows =
-        List.filter_map
-          (fun (row, matched) ->
-             if matched then Some row else None)
-          (List.map2
-             (fun row (_, matched) -> (row, matched))
-             new_rows pairs)
-      in
-      let result =
-        sq_returning_result binds t returning ret_rows
-      in
-      (* unit 137: matched rows fire BEFORE/AFTER UPDATE
-         even when the SET changes nothing (SQLite) *)
-      sq_c137_reset ();
-      List.iter2
-        (fun old_row (new_row, (_, matched)) ->
-           if matched then
-             ignore
-               (sq_c137_record 1 (Some old_row)
-                  (Some new_row) 3))
-        t.sq_rows
-        (List.map2 (fun n p -> (n, p)) new_rows pairs);
-      t.sq_rows <- new_rows;
-      result
+      loop candidates;
+      sq_returning_result binds t returning
+        (List.rev !ret_rows)
   | Sq_delete (tname, where, returning) as stmt ->
       sq_validate db stmt;
       let t = Option.get (sq_table_of db tname) in
-      let pairs =
+      (* Unit 138: as UPDATE above -- candidate snapshot
+         at statement start, per candidate BEFORE
+         DELETE, relocate (a BEFORE body may modify the
+         row, which is then deleted, or delete it,
+         which skips the apply / AFTER / RETURNING),
+         delete, FOREIGN KEY actions, AFTER DELETE.
+         RETURNING carries the pre-BEFORE row. *)
+      let candidates =
         sq_with_resolver (sq_resolver_table t) (fun () ->
-            List.map
-              (fun row ->
-                 (row,
-                  sq_where_matches db
-                    (fun (_, c) ->
-                       List.nth row
-                         (Option.get (sq_col_index t c)))
-                    binds where))
-              t.sq_rows)
+            List.filter_map
+              (fun (idx, row) ->
+                 if sq_where_matches db
+                      (fun (_, c) ->
+                         List.nth row
+                           (Option.get
+                              (sq_col_index t c)))
+                      binds where
+                 then Some (idx, row)
+                 else None)
+              (List.mapi (fun i r -> (i, r)) t.sq_rows))
       in
-      let ret_rows =
-        List.filter_map
-          (fun (row, matched) ->
-             if matched then Some row else None)
-          pairs
+      if candidates = [] then
+        sq_c138_fk_enforce binds stmt
+          (sq_c138_fk_snapshot db);
+      let ret_rows = ref [] in
+      let deleted = ref 0 in
+      let rec loop = function
+        | [] -> ()
+        | (cand_idx, cand) :: rest ->
+            let rest_rows = List.map snd rest in
+            (match
+               sq_c138_locate db tname t [] cand
+                 (cand_idx - !deleted) rest_rows []
+             with
+             | None -> ()
+             | Some (idx, old_row) ->
+                 !sq_c138_fire_hook db tname 0 2
+                   (Some old_row) None;
+                 (match
+                    sq_c138_locate db tname t [] old_row
+                      idx rest_rows []
+                  with
+                  | None -> ()
+                  | Some (idx2, _) ->
+                      let t2 =
+                        Option.get (sq_table_of db tname)
+                      in
+                      let snap = sq_c138_fk_snapshot db in
+                      t2.sq_rows <-
+                        List.filteri
+                          (fun j _ -> j <> idx2)
+                          t2.sq_rows;
+                      incr deleted;
+                      sq_c138_fk_enforce binds stmt snap;
+                      ret_rows := old_row :: !ret_rows;
+                      !sq_c138_fire_hook db tname 1 2
+                        (Some old_row) None));
+            loop rest
       in
-      let result =
-        sq_returning_result binds t returning ret_rows
-      in
-      t.sq_rows <-
-        List.filter_map
-          (fun (row, matched) ->
-             if matched then None else Some row)
-          pairs;
-      result
+      loop candidates;
+      sq_returning_result binds t returning
+        (List.rev !ret_rows)
   | Sq_txn (op, spname) ->
       (* unit 72 transactions, unit 92 savepoints.
          Every snapshot is the whole db (tables deep-
@@ -15904,7 +16178,20 @@ let sq_execute_core_raw db binds stmt =
                       List.map (fun _ -> None) cols } ];
             sq_schema_bump db;
             None
-        | stmt -> sq_execute_raw db' binds stmt
+        | stmt ->
+            (* unit 138: per-row UPDATE / DELETE trigger
+               bodies and FOREIGN KEY enforcement run on
+               the real db (see sq_c138_real_db) *)
+            let saved_real = !sq_c138_real_db in
+            sq_c138_real_db := Some db;
+            let result =
+              try sq_execute_raw db' binds stmt
+              with e ->
+                sq_c138_real_db := saved_real;
+                raise e
+            in
+            sq_c138_real_db := saved_real;
+            result
       in
       db.sq_tables <-
         List.filter
@@ -15917,9 +16204,12 @@ let sq_execute_core_raw db binds stmt =
 (* Unit 96: wrap DML / DROP TABLE execution with
    FOREIGN KEY enforcement (snapshot, execute,
    enforce, restore on any failure).  Statements on
-   a db with no FOREIGN KEYs run unwrapped. *)
-let sq_fk_trial_skip = ref false
-
+   a db with no FOREIGN KEYs run unwrapped, except
+   unit 138 UPDATE / DELETE, whose per-row trigger
+   bodies need the whole statement atomic even
+   without FOREIGN KEYs; their per-row enforcement
+   sets sq_c138_fk_done so the whole-statement pass
+   below is skipped. *)
 let sq_execute_core db binds stmt =
   let relevant =
     match stmt with
@@ -15927,8 +16217,16 @@ let sq_execute_core db binds stmt =
     | Sq_delete _ | Sq_drop _ -> true
     | _ -> false
   in
+  let per_row =
+    match stmt with
+    | Sq_update _ | Sq_delete _ -> true
+    | _ -> false
+  in
+  let has_fk =
+    List.exists (fun t -> t.sq_fks <> []) db.sq_tables
+  in
   if not relevant || !sq_fk_trial_skip
-     || List.for_all (fun t -> t.sq_fks = []) db.sq_tables
+     || (not per_row && not has_fk)
   then sq_execute_core_raw db binds stmt
   else begin
     let before_tables =
@@ -15943,11 +16241,21 @@ let sq_execute_core db binds stmt =
     let saved_views = db.sq_views in
     let saved_triggers = db.sq_triggers in
     let saved_schema = db.sq_schema in
+    (* unit 138: the per-row enforcement flag is
+       per statement; a trigger-body statement must
+       not clear the enclosing statement's *)
+    let saved_fk_done = !sq_c138_fk_done in
+    sq_c138_fk_done := false;
     try
       let result = sq_execute_core_raw db binds stmt in
-      sq_fk_enforce db binds stmt before_tables saved_indexes;
+      let fk_done = !sq_c138_fk_done in
+      sq_c138_fk_done := saved_fk_done;
+      if has_fk && not fk_done then
+        sq_fk_enforce db binds stmt before_tables
+          saved_indexes;
       result
     with e ->
+      sq_c138_fk_done := saved_fk_done;
       List.iter (fun (t, rows) -> t.sq_rows <- rows) saved_rows;
       db.sq_tables <- saved_tables;
       db.sq_indexes <- saved_indexes;
@@ -15958,41 +16266,41 @@ let sq_execute_core db binds stmt =
   end
 
 (* Unit 95 trigger firing, unit 137 statement-target
-   order.  A multi-row VALUES INSERT on a triggered
-   table decomposes per candidate in exec mode (see
-   sq_execute), so BEFORE / row / FK action / AFTER
-   interleave per row as SQLite.  The remaining
-   forms judge events whole-statement: UPDATE,
-   INSERT OR IGNORE / OR REPLACE and UPSERT events
-   are recorded as candidates / matched rows are
-   processed (sq_c137_rec: a no-change UPDATE fires,
-   every IGNORE / UPSERT candidate fires BEFORE
-   INSERT, REPLACE conflict-deleted rows fire no
-   DELETE), plain INSERT and DELETE use multiset
-   difference.  BEFORE bodies run whole before the
-   statement (trial execution judges the events,
-   then the statement re-executes), AFTER bodies
-   whole after it; recorded events keep candidate
-   order within a timing, difference events group
-   BEFORE = INSERT, DELETE, UPDATE and AFTER =
-   DELETE, INSERT, UPDATE, rows in table order;
-   same-event triggers fire in reverse creation
-   order (measured).  Body
-   statements re-enter sq_execute, so they fire
-   further triggers (recursive_triggers=ON style)
-   to depth 8; a statement at depth 8 that would
-   fire errors 1.  Any failure restores the
-   pre-statement tables/indexes: the whole batch
-   is atomic.  NEW/OLD cells substitute as ?
-   binds carrying the referenced column's implicit
-   collation (unit 130, sq_param_coll); an
-   unavailable side (OLD on INSERT, NEW on DELETE)
-   or unknown column errors at fire time.  Unit
-   136: FOREIGN KEY actions fire the child table's
-   triggers per row through the same sq_trig_fire
-   (see sq_fk_enforce), so a cascade interleaves
-   depth-first even though the statement target's
-   own events stay batch-diffed. *)
+   order, unit 138 UPDATE / DELETE row by row.  A
+   multi-row VALUES INSERT on a triggered table
+   decomposes per candidate in exec mode (see
+   sq_execute) and UPDATE / DELETE execute per
+   candidate in the raw executor, so BEFORE / row /
+   FK action / AFTER interleave per row as SQLite.
+   The remaining batch forms judge events
+   whole-statement: INSERT OR IGNORE / OR REPLACE
+   and UPSERT events are recorded as candidates are
+   processed (sq_c137_rec: every IGNORE / UPSERT
+   candidate fires BEFORE INSERT, REPLACE
+   conflict-deleted rows fire no DELETE), plain
+   INSERT uses multiset difference.  For those,
+   BEFORE bodies run whole before the statement
+   (trial execution judges the events, then the
+   statement re-executes), AFTER bodies whole after
+   it; recorded events keep candidate order within
+   a timing, difference events group BEFORE =
+   INSERT, DELETE, UPDATE and AFTER = DELETE,
+   INSERT, UPDATE, rows in table order; same-event
+   triggers fire in reverse creation order
+   (measured).  Body statements re-enter
+   sq_execute, so they fire further triggers
+   (recursive_triggers=ON style) to depth 8; a
+   statement at depth 8 that would fire errors 1.
+   Any failure restores the pre-statement
+   tables/indexes: the whole statement is atomic.
+   NEW/OLD cells substitute as ? binds carrying the
+   referenced column's implicit collation (unit
+   130, sq_param_coll); an unavailable side (OLD on
+   INSERT, NEW on DELETE) or unknown column errors
+   at fire time.  Unit 136: FOREIGN KEY actions
+   fire the child table's triggers per row through
+   the same sq_trig_fire (see sq_fk_enforce), so a
+   cascade interleaves depth-first. *)
 (* Unit 137: does an expression / WHERE / UPSERT carry
    a ? parameter?  The VALUES decomposition below only
    runs without parameters, matching the ASM textual
@@ -16203,6 +16511,35 @@ let rec sq_trig_fire db tname timing evs =
     evs
 
 and sq_execute db binds stmt =
+  (* unit 138: UPDATE / DELETE execute row by row in
+     the raw executor (BEFORE / row / FOREIGN KEY /
+     AFTER per candidate, RETURNING / ? parameters /
+     prepare-step included); here they only push the
+     fired-event frame so an enclosing batch statement
+     does not fire their events a second time *)
+  match stmt with
+  | Sq_update _ | Sq_delete _ ->
+      let frame = ref [] in
+      sq_rec_frames := frame :: !sq_rec_frames;
+      let pop merge =
+        match !sq_rec_frames with
+        | _ :: rest ->
+            sq_rec_frames := rest;
+            if merge then
+              (match rest with
+               | parent :: _ ->
+                   parent := !frame @ !parent
+               | [] -> ())
+        | [] -> ()
+      in
+      (try
+         let result = sq_execute_core db binds stmt in
+         pop true;
+         result
+       with e ->
+         pop false;
+         raise e)
+  | _ ->
   let target =
     match sq_write_target stmt with
     | Some tname
@@ -16259,10 +16596,7 @@ and sq_execute db binds stmt =
                             None, false))))
                 rows
             with e ->
-              db.sq_tables <-
-                List.map
-                  (fun t -> { t with sq_rows = t.sq_rows })
-                  snap_tables;
+              sq_c138_restore_tables db snap_tables;
               db.sq_indexes <- snap_indexes;
               raise e);
            None
@@ -16275,7 +16609,7 @@ and sq_execute db binds stmt =
       let snap_tables = copy_tables db.sq_tables in
       let snap_indexes = db.sq_indexes in
       let restore () =
-        db.sq_tables <- copy_tables snap_tables;
+        sq_c138_restore_tables db snap_tables;
         db.sq_indexes <- snap_indexes
       in
       let rows_of tables =
@@ -16557,6 +16891,43 @@ and sq_execute db binds stmt =
 (* unit 136: FOREIGN KEY actions fire child
    triggers through sq_trig_fire *)
 let () = sq_fk_trig_hook := sq_trig_fire
+
+(* unit 138: per-row UPDATE / DELETE firing and
+   FOREIGN KEY enforcement for the raw executor,
+   on the real db; the fired event is recorded in
+   the statement frame (unit 136) before the body
+   runs, and the depth bound is the unit-95 one *)
+let () = sq_c138_fk_hook := sq_fk_enforce
+
+let sq_c138_fire db tname timing event old_row new_row =
+  let db =
+    match !sq_c138_real_db with
+    | Some d -> d
+    | None -> db
+  in
+  if List.exists
+       (fun tr ->
+          sq_upper tr.sq_tr_table = sq_upper tname
+          && tr.sq_tr_timing = timing
+          && tr.sq_tr_event = event)
+       db.sq_triggers
+  then begin
+    if !sq_trig_depth >= 8 then raise (Sq_error 1);
+    (match !sq_rec_frames with
+     | frame :: _ ->
+         frame := (tname, timing, event, old_row) :: !frame
+     | [] -> ());
+    incr sq_trig_depth;
+    (try
+       sq_trig_fire db tname timing
+         [ (event, old_row, new_row) ]
+     with e ->
+       decr sq_trig_depth;
+       raise e);
+    decr sq_trig_depth
+  end
+
+let () = sq_c138_fire_hook := sq_c138_fire
 
 (* unit 125: DDL under the read-only / query_only
    guard, classified without executing (python3

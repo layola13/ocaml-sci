@@ -4970,12 +4970,12 @@ UPSERT 事件改候选/命中行处理时逐行记录
 不再批差分猜测。既有期望随真语义更新：
 同事件序、无变化 UPDATE、REPLACE DELETE
 日志、IGNORE/UPSERT BEFORE INSERT 与多行
-INSERT 日志序。剩余偏离：多行 UPDATE/
-DELETE 与 INSERT..SELECT、RETURNING/? 参数/
+INSERT 日志序。剩余偏离（单元138 后口径）：多行 UPDATE/
+DELETE 已逐行化收口（见单元138节）；
+INSERT..SELECT 与 RETURNING/? 参数/
 prepare-step 多行 INSERT 仍批差分——BEFORE
-集中句前、AFTER 集中句后，多父行 FK 级联在
-父 AFTER 前集中完成（SQLite 逐父行交错），
-体改/删后续行不重判命中集；BEFORE INSERT
+集中句前、AFTER 集中句后，体改/删后续行
+不重判命中集；BEFORE INSERT
 的 NEW 行id 别名自动赋值时本引擎给赋值后
 值、SQLite 给 -1；recursive_triggers pragma
 不支持、体递归开式深度界 8（与 SQLite 默认
@@ -4989,6 +4989,70 @@ failed（基线 1098/1，唯一失败 tls mtls
 flaky 本轮通过；新增 trig137 双侧 2 项与
 跨后端相位 10 项）。下一步：pg/mysql 真
 服务器差分。
+
+单元138 多行 UPDATE/DELETE 逐行化
+（interp+ASM 同语义，口径先经 python3
+sqlite3 3.45.1 实测；文件格式为自有格式，
+不与 SQLite 互读）：收口单元137 明记剩余
+偏离中 UPDATE/DELETE 这一面。实测口径：
+多行 UPDATE/DELETE 逐候选 BEFORE→行变更
+→FK 动作→AFTER 交错（体见中间态）；WHERE
+命中集语句开始快照、逐行不重判——体把后
+续候选改到不再命中仍处理且 SET 基于改后
+值，体删后续候选则该行不再处理、不 firing
+外层触发器，体插入新命中行本句不处理；
+无变化 UPDATE 逐行 firing、WHERE 子集只
+firing 命中行；体改自身 SET 列最终仍为
+预计算 SET 值、改非 SET 列保留，BU 删自身
+不 apply/不 firing AU/不进 RETURNING，BD
+改自身仍删除且 RETURNING 给 BD 前行；体
+改后续行 rowid 别名值则该候选移出集合不
+再处理，改复合 PK 列（隐藏 rowid 不变）
+仍处理且 OLD 为改后行；约束逐行判断
+（UNIQUE 互换、PK 平移、CHECK 第二行失败、
+FK RESTRICT 第二父行挡住均整句原子回滚含
+日志）；多父行 FK CASCADE 逐父行交错
+（父 BEFORE→逐子行→父 AFTER）；RETURNING
+序同候选处理序、AU 改自身不影响已捕获行，
+? 参数与 prepare/step 同逐行语义；零命中
+仍做 FK scope 校验（mismatch 即使 where 0
+也报错）。修复点：interp 原始执行器
+UPDATE/DELETE 分支逐候选执行（候选快照、
+三档行定位、逐行 FK 快照/执法、wrapper 只
+留 fired-event frame、core 整句原子快照），
+触发器体与 FK 执法经钩子在真实 db 上运行，
+批 INSERT 试执行恢复改不替换表记录（否则
+体插入同表时 BU/AU 日志行丢失，实测定位）；
+ASM wrapper 对 UPDATE/DELETE 只留 frame 与
+整句原子快照，inner handler 逐候选执行
+（每深度候选状态、firing/FK 执法前后保存
+恢复整个 parser scratch、逐行 FK 快照/执法
+且句末快照对齐使 finish 差分为空）。既有
+期望随真语义更新：trig137 多行 UPDATE/
+DELETE 与多父行 FK 日志序、fkcas136 多父
+行 DELETE 日志序由批集中改逐行交错（纯
+重排，长度不变）。新增 upd138 双侧同语料
+419 项检查与跨后端相位 10 项（write 20/
+read 21/read2 17 项检查，main+aux attach，
+双向写读，magics SCDB110U、94256 不变）。
+剩余偏离：INSERT..SELECT 与 RETURNING/?
+参数/prepare-step 多行 INSERT 仍批差分；
+BEFORE INSERT 的 NEW 行id 别名赋值后值
+vs SQLite -1；recursive_triggers pragma
+不支持、体递归开式深度界 8（BD 体删自身
+行在 SQLite 跳过外层 AD、本引擎深度报错
+整句原子，语料已钉此偏离）；UPDATE OF、
+RAISE、UPDATE OR 形与 OR FAIL/OR ROLLBACK
+回 1 不支持；无 rowid 别名时完全改写/
+相同重复行的行定位为三档启发式，体删后
+插入同形行等仍可能歧义；记录事件每语句
+至多 64 条；FK 常开、失败回 1 非 19 等
+既有偏离不变。全量 test_sci 1123 passed /
+0 failed（基线 1111/0；新增 upd138 双侧
+2 项与跨后端相位 10 项；上一轮全量唯一
+失败 tls server asm 1302 mtls openssl
+属已知 tls mtls flaky，本轮通过）。
+下一步：pg/mysql 真服务器差分。
 
 ## 已知偏差（与 sci 的语义近似点）
 
