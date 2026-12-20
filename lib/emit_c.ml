@@ -3072,13 +3072,14 @@ let emit_c (m : module_) : string =
             (muse 73487): exp first (inventory86), log
             second (inventory87), sin third (inventory88),
             floor fourth (inventory89), log2 fifth
-            (inventory90); without this an exp-, log-,
-            sin-, floor- or log2-only program's generated
-            C had no <math.h> and the name was implicitly
+            (inventory90), hypot sixth (inventory91);
+            without this an exp-, log-, sin-, floor-,
+            log2- or hypot-only program's generated C had
+            no <math.h> and the name was implicitly
             declared *)
          || s.fname = "exp" || s.fname = "log"
          || s.fname = "sin" || s.fname = "floor"
-         || s.fname = "log2")
+         || s.fname = "log2" || s.fname = "hypot")
       externs
   in
   if math_present then begin

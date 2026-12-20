@@ -29286,6 +29286,179 @@ L_E:
        && out
           = "fails=0 e1=42 ezero=34 enegzero=34 eneg=33 eneginf=33 einf=42 enan=42 esub=42\n"
      with _ -> false);
+  (* hypot (inventory91): sixth libm-family name under
+     muse 73487 (22 names, one per segment; the other 16
+     stay unimplemented).  emit_c already resolved the
+     libc-direct name against libm but the interpreter
+     rejected it as an unknown extern, and math_present
+     only matched sa_math_* names plus exp/log/sin/
+     floor/log2, so a hypot-only program's generated C
+     carried no <math.h> (implicit declaration, measured
+     under -Werror=implicit-function-declaration);
+     emit_c now counts hypot as math-present.
+     sa_math_hypot is a different (mirror) name,
+     sqrt(x*x+y*y) with overflow to inf, unchanged;
+     libm hypot avoids undue overflow/underflow.
+     Semantics measured on the host glibc with a C probe
+     before implementing (errno preset 42):
+     hypot(3,4)=hypot(-3,4)=hypot(3,-4)=5,
+     hypot(0,0)=hypot(-0,-0)=+0 with the sign checked
+     via the reciprocal, hypot(0,5)=5, hypot(1,1),
+     hypot(2,3) and hypot(0.1,0.2) exact at the probed
+     bits, errno untouched; hypot(+-inf, nan or finite)
+     =+inf and hypot(nan,finite)=nan relation both
+     ways, errno untouched, payload not pinned;
+     hypot(1e308,1e308) finite (no undue overflow),
+     hypot(maxfinite,0)=maxfinite, hypot(1e200,1e200)
+     and hypot(1e-200,1e-200) exact, errno untouched;
+     hypot(maxfinite,maxfinite)=+inf with ERANGE 34;
+     minimum subnormal with 0 or itself and minimum
+     normal exact, errno untouched.  fenv flags are not
+     modelled, registered. *)
+  let hypot_src = {|@extern hypot(x: f64, y: f64) -> f64
+@extern __errno_location() -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@const F = utf8:"fails=%ld e1=%d einf=%d enan=%d ebig=%d eover=%d esub=%d\n"
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    fails = 0
+    store ep+0, 42 as i32
+    r = call @hypot(3.0, 4.0)
+    ok = fcmp_eq r, 5.0
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @hypot(-3.0, 4.0)
+    ok = fcmp_eq r, 5.0
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @hypot(3.0, -4.0)
+    ok = fcmp_eq r, 5.0
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @hypot(0.0, 0.0)
+    ok = fcmp_eq r, 0.0
+    bad = sub 1, ok
+    fails = add fails, bad
+    inv = fdiv 1.0, r
+    ok = fcmp_gt inv, 1.0e308
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @hypot(-0.0, -0.0)
+    ok = fcmp_eq r, 0.0
+    bad = sub 1, ok
+    fails = add fails, bad
+    inv = fdiv 1.0, r
+    ok = fcmp_gt inv, 1.0e308
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @hypot(0.0, 5.0)
+    ok = fcmp_eq r, 5.0
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @hypot(1.0, 1.0)
+    ok = fcmp_eq r, 1.4142135623730951
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @hypot(2.0, 3.0)
+    ok = fcmp_eq r, 3.6055512754639891
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @hypot(0.1, 0.2)
+    ok = fcmp_eq r, 0.22360679774997899
+    bad = sub 1, ok
+    fails = add fails, bad
+    e1 = load ep+0 as i32
+    store ep+0, 42 as i32
+    p = 1.0e999 as f64
+    n = -nan as f64
+    r = call @hypot(p, n)
+    ok = fcmp_eq r, p
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @hypot(n, p)
+    ok = fcmp_eq r, p
+    bad = sub 1, ok
+    fails = add fails, bad
+    m = -inf as f64
+    r = call @hypot(m, 1.0)
+    ok = fcmp_eq r, p
+    bad = sub 1, ok
+    fails = add fails, bad
+    einf = load ep+0 as i32
+    store ep+0, 42 as i32
+    r = call @hypot(n, 1.0)
+    ok = fcmp_eq r, r
+    fails = add fails, ok
+    r = call @hypot(1.0, n)
+    ok = fcmp_eq r, r
+    fails = add fails, ok
+    enan = load ep+0 as i32
+    store ep+0, 42 as i32
+    r = call @hypot(1.0e308, 1.0e308)
+    ok = fcmp_eq r, 1.4142135623730951e308
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @hypot(1.7976931348623157e308, 0.0)
+    ok = fcmp_eq r, 1.7976931348623157e308
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @hypot(1.0e200, 1.0e200)
+    ok = fcmp_eq r, 1.414213562373095e200
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @hypot(1.0e-200, 1.0e-200)
+    ok = fcmp_eq r, 1.414213562373095e-200
+    bad = sub 1, ok
+    fails = add fails, bad
+    ebig = load ep+0 as i32
+    store ep+0, 42 as i32
+    r = call @hypot(1.7976931348623157e308, 1.7976931348623157e308)
+    ok = fcmp_eq r, p
+    bad = sub 1, ok
+    fails = add fails, bad
+    eover = load ep+0 as i32
+    store ep+0, 42 as i32
+    r = call @hypot(4.9406564584124654e-324, 0.0)
+    ok = fcmp_eq r, 4.9406564584124654e-324
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @hypot(4.9406564584124654e-324, 4.9406564584124654e-324)
+    ok = fcmp_eq r, 4.9406564584124654e-324
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @hypot(2.2250738585072014e-308, 0.0)
+    ok = fcmp_eq r, 2.2250738585072014e-308
+    bad = sub 1, ok
+    fails = add fails, bad
+    esub = load ep+0 as i32
+    q = call @printf(&F, fails, e1, einf, enan, ebig, eover, esub)
+    !q
+    !esub
+    !eover
+    !ebig
+    !enan
+    !einf
+    !e1
+    !bad
+    !ok
+    !inv
+    !r
+    !n
+    !m
+    !p
+    !fails
+    !ep
+    return 0|} in
+  run_case "hypot" (prelude ^ hypot_src) 0
+    "fails=0 e1=42 einf=42 enan=42 ebig=42 eover=34 esub=42\n";
+  check "interp hypot"
+    (try
+       let (code, out) = run_str hypot_src in
+       code = 0
+       && out
+          = "fails=0 e1=42 einf=42 enan=42 ebig=42 eover=34 esub=42\n"
+     with _ -> false);
   (* sa_fmt_f64_shortest differential: generated C must match the
      interpreter f64_shortest_text byte for byte (shortest round-trip
      digits, fixed for -4 <= exp10 < 16 else scientific with signed

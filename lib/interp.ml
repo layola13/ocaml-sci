@@ -23549,6 +23549,53 @@ and call_builtin it name args =
       if x = 0.0 then errno_set it 34
       else if x < 0.0 then errno_set it 33;
       VFloat y
+  | "hypot" ->
+      (* hypot (inventory91): sixth libm-family name under
+         muse 73487 (22 names, one per segment; the other
+         16 stay unimplemented here).  emit_c already
+         resolved the libc-direct name against libm
+         (libc_externs) but the interpreter rejected it as
+         an unknown extern, and math_present only matched
+         sa_math_* names plus exp/log/sin/floor/log2
+         (inventory86-90), so a hypot-only program's
+         generated C carried no <math.h> (implicit
+         declaration, measured under
+         -Werror=implicit-function-declaration); emit_c
+         now counts hypot as math-present.  sa_math_hypot
+         is a different (mirror) name, defined as
+         sqrt(x*x+y*y) with overflow to inf, and is
+         unchanged; libm hypot avoids undue overflow and
+         underflow.  Semantics measured on the host glibc
+         with a C probe before implementing (errno preset
+         42, math_errhandling=3, ERANGE=34):
+         hypot(3,4)=hypot(-3,4)=hypot(3,-4)=5,
+         hypot(+-0,+-0)=+0, hypot(0,5)=5, hypot(1,1),
+         hypot(2,3), hypot(0.1,0.2), hypot(1e308,1e308)
+         finite, hypot(maxfinite,0)=maxfinite,
+         hypot(1e200,1e200), hypot(1e-200,1e-200),
+         subnormal inputs (minimum subnormal with 0 or
+         itself, 3/4 minimum subnormals giving 5,
+         minimum normal), hypot(+-inf,anything)=+inf
+         including a nan other argument, and
+         hypot(nan,finite)=nan, all errno untouched;
+         finite inputs whose true result overflows
+         (hypot(maxfinite,maxfinite)) return +inf with
+         errno ERANGE 34.  OCaml Float.hypot bit-matched
+         glibc hypot on every probed non-nan point (the
+         points above; same host libm); NaN payloads are
+         not pinned (the OCaml nan constant itself
+         differs in payload from C NAN).  The arm
+         therefore forwards to Float.hypot and models
+         errno exactly where glibc sets it: both inputs
+         finite and the result +inf (overflow; hypot
+         never underflows to zero for nonzero inputs).
+         fenv flags (FE_OVERFLOW/FE_INEXACT) are not
+         modelled, registered. *)
+      let x = to_float (need 0) and y = to_float (need 1) in
+      let r = Float.hypot x y in
+      if Float.is_finite x && Float.is_finite y && r = infinity
+      then errno_set it 34;
+      VFloat r
   | "sa_math_log" -> VFloat (log (to_float (need 0)))
   | "sa_math_log10" -> VFloat (log10 (to_float (need 0)))
   | "sa_math_log2" ->
