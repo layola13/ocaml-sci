@@ -1509,6 +1509,15 @@ type sqlite_parsed =
      is the index) and only judges writability of
      the schemas holding indexes to rebuild *)
   | Sq_maint of int * string option * string option
+  (* unit 119 EXPLAIN [QUERY PLAN] <statement>:
+     query-plan flag, the inner statement (never
+     another EXPLAIN) and its routed source text
+     (the plan rows scan it for FROM / JOIN
+     references, mirroring the ASM text scan).
+     The inner statement is parsed and validated
+     at prepare and again at step / exec /
+     query_json, and never executed *)
+  | Sq_explain of bool * sqlite_parsed * string
 
 (* unit 93 view registry entry: name as written,
    optional column-name list, the inner SELECT
@@ -3803,9 +3812,27 @@ let rec sq_parse (sql : string) : sqlite_parsed =
                    having, order, limit, offset)
       end
   in
-  let stmt =
+  let rec parse_stmt () =
     let kw = sq_upper (ident ()) in
-    if kw = "CREATE" then begin
+    if kw = "EXPLAIN" then begin
+      (* unit 119: EXPLAIN [QUERY PLAN] <statement>;
+         a nested EXPLAIN, a bare EXPLAIN and
+         EXPLAIN QUERY without PLAN error here *)
+      let qp =
+        if accept_kw "QUERY" then begin
+          expect_kw "PLAN"; true
+        end else false
+      in
+      skip ();
+      let inner_start = !pos in
+      let inner = parse_stmt () in
+      (match inner with
+       | Sq_explain _ -> err ()
+       | _ -> ());
+      Sq_explain
+        (qp, inner,
+         String.sub sql inner_start (!pos - inner_start))
+    end else if kw = "CREATE" then begin
       (* unit 73: CREATE [UNIQUE] INDEX ... | CREATE TABLE *)
       let unique = accept_kw "UNIQUE" in
       let is_index =
@@ -5359,6 +5386,7 @@ let rec sq_parse (sql : string) : sqlite_parsed =
           if delete then Sq_pragma (2, Some 0, None) else err ()
     end else err ()
   in
+  let stmt = parse_stmt () in
   ignore (accept_char ';');
   skip ();
   if !pos <> n then err ();
@@ -8764,6 +8792,7 @@ let rec sq_parsed_scalars = function
   | Sq_pragma _ | Sq_vacuum _
   | Sq_attach _ | Sq_detach _ | Sq_maint _ ->
       ([], [])
+  | Sq_explain (_, inner, _) -> sq_parsed_scalars inner
   | Sq_insert (_, _, _, _, upsert, returning, _) ->
       (List.map (fun sc -> (sc, None))
          (sq_upsert_scalars upsert
@@ -9748,6 +9777,7 @@ let rec sq_validate_raw db = function
      runs at prepare (sq_validate_prepare, against
      the connection db) and again at execution *)
   | Sq_maint _ -> ()
+  | Sq_explain (_, inner, _) -> sq_validate_raw db inner
   | Sq_create_index (_, if_not_exists, iname, tname, cols) ->
       (* unit 73 prepare reference validation: the ON
          table must exist; columns must exist unless
@@ -10116,8 +10146,9 @@ let rec sq_validate_raw db = function
                then raise (Sq_error 1))
         order
 
-let sq_validate db stmt =
+let rec sq_validate db stmt =
   match stmt with
+  | Sq_explain (_, inner, _) -> sq_validate db inner
   | Sq_ctas (_, tname, _, _)
     when sq_table_of db tname <> None
          || sq_index_of db tname <> None ->
@@ -13051,7 +13082,7 @@ let sq_execute_raw db binds = function
      body, whose shape check already refused it)
      errors *)
   | Sq_maint _ -> raise (Sq_error 1)
-  | Sq_select _ | Sq_union _ | Sq_ctas _ ->
+  | Sq_select _ | Sq_union _ | Sq_ctas _ | Sq_explain _ ->
       raise (Sq_error 1)
 
 (* Sort comparison: NULL (and NaN, stored like NULL) is the
@@ -13812,6 +13843,7 @@ let rec sq_read_refs db stmt =
       sq_upsert_refs upsert @ scalars
   | Sq_update (_, _, where, _) | Sq_delete (_, where, _) ->
       sq_where_refs where @ scalars
+  | Sq_explain (_, inner, _) -> sq_read_refs db inner
   | Sq_ctas (_, tname, _, inner) ->
       (* a taken target decides the statement before
          the inner SELECT is touched (unit 91/93) *)
@@ -14001,7 +14033,7 @@ let sq_write_target = function
    against its current columns; a taken CTAS
    target and CREATE/DROP VIEW validate shape
    only; writing a view errors here *)
-let sq_validate_prepare db stmt =
+let rec sq_validate_prepare db stmt =
   (match sq_write_target stmt with
    | Some tname
      when sq_view_of db tname <> None
@@ -14009,6 +14041,8 @@ let sq_validate_prepare db stmt =
        raise (Sq_error 1)
    | _ -> ());
   (match stmt with
+   | Sq_explain (_, inner, _) ->
+       sq_validate_prepare db inner
    | Sq_ctas (_, tname, _, _)
      when sq_catalog_name tname || sq_stat_name tname ->
        raise (Sq_error 1)
@@ -14018,6 +14052,7 @@ let sq_validate_prepare db stmt =
        sq_maint_validate db kind schema name
    | _ -> ());
   match stmt with
+  | Sq_explain _ -> ()
   | Sq_ctas (_, tname, _, _)
     when sq_table_of db tname <> None
          || sq_view_of db tname <> None
@@ -15365,7 +15400,59 @@ let sq_execute_top db binds stmt =
    main whatever qualifier they carry, as
    SQLite.  ATTACH / DETACH and transaction
    statements are never routed *)
-let sq_route db sql =
+let rec sq_route db sql =
+  (* unit 119: an EXPLAIN [QUERY PLAN] prefix routes
+     by its inner statement; the canonical prefix is
+     re-attached to the routed (qualifier-blanked /
+     synthetic-rewritten) inner text for the parser.
+     A malformed prefix (EXPLAIN QUERY without PLAN,
+     a bare EXPLAIN) is left whole for the parser
+     to reject *)
+  let explain_prefix =
+    let n0 = String.length sql in
+    let is_start0 c =
+      (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
+      || c = '_'
+    in
+    let is_ident0 c =
+      is_start0 c || (c >= '0' && c <= '9')
+    in
+    let peek_ident i =
+      let i = ref i in
+      while !i < n0
+            && (sql.[!i] = ' ' || sql.[!i] = '\t'
+                || sql.[!i] = '\n' || sql.[!i] = '\r')
+      do incr i done;
+      if !i < n0 && is_start0 sql.[!i] then begin
+        let start = !i in
+        while !i < n0 && is_ident0 sql.[!i] do incr i done;
+        Some (sq_upper (String.sub sql start (!i - start)),
+              !i)
+      end else None
+    in
+    match peek_ident 0 with
+    | Some ("EXPLAIN", after) ->
+        (match peek_ident after with
+         | Some ("QUERY", after_q) ->
+             (match peek_ident after_q with
+              | Some ("PLAN", after_p) ->
+                  Some (true, after_p)
+              | _ -> None)
+         | Some _ -> Some (false, after)
+         | None -> None)
+    | _ -> None
+  in
+  match explain_prefix with
+  | Some (qp, inner_start) ->
+      let inner =
+        String.sub sql inner_start
+          (String.length sql - inner_start)
+      in
+      let (target, rewritten) = sq_route db inner in
+      (target,
+       (if qp then "explain query plan " else "explain ")
+       ^ rewritten)
+  | None ->
   let n = String.length sql in
   let buf = Bytes.of_string sql in
   let is_start c =
@@ -16459,6 +16546,216 @@ let sq_route_db db target stmt =
         sq_views = []; sq_triggers = [];
         sq_attached = [] }
 
+(* unit 119 EXPLAIN plan rows.  The referenced
+   tables are scanned from the inner statement
+   text (FROM / JOIN names in textual order, an
+   UPDATE target first; string literals and
+   quoted identifiers skipped, a schema qualifier
+   dropped, names capped at the 15-byte bound,
+   at most 32 references, duplicates kept),
+   mirroring the ASM scan of the original text;
+   borrowed synthetic names from a cross-schema
+   write route map back to their real table.
+   A reference naming a view (search order main,
+   attached in attach order, then the routed db;
+   a real table of the name stops the search)
+   expands to the view definition's references,
+   depth at most 4.  QUERY PLAN answers one
+   SCAN row per reference for SELECT / UNION /
+   INSERT / UPDATE / DELETE / CTAS (this engine
+   always scans; it has no index-lookup execution
+   path) and no rows for any other statement, as
+   SQLite.  Plain EXPLAIN answers the engine's
+   own deterministic plan: Init, an OpenRead and
+   a Scan per reference, Halt *)
+let sq_explain_refs db routed borrowed text =
+  let refs = ref [] in
+  let candidates =
+    db :: List.map snd db.sq_attached @ [ routed ]
+  in
+  let real_name name =
+    match
+      List.find_opt
+        (fun (_, _, synthetic) ->
+           sq_upper synthetic = sq_upper name)
+        borrowed
+    with
+    | Some (schema, table, _) ->
+        (* the route records borrowed tables
+           upper-cased; answer the name as written
+           in its own schema, as the ASM scan of
+           the original text does *)
+        let src =
+          match schema with
+          | None -> db
+          | Some schema_name ->
+              (match sq_attach_find db schema_name with
+               | Some (_, attached) -> attached
+               | None -> db)
+        in
+        (match sq_table_of src table with
+         | Some t -> t.sq_name
+         | None ->
+             (match sq_view_of src table with
+              | Some v -> v.sq_v_name
+              | None -> table))
+    | None -> name
+  in
+  let rec collect depth name =
+    if List.length !refs >= 32 then ()
+    else begin
+      let name = real_name name in
+      let rec search = function
+        | [] -> refs := !refs @ [ name ]
+        | cand :: rest ->
+            if sq_table_of cand name <> None then
+              refs := !refs @ [ name ]
+            else
+              (match sq_view_of cand name with
+               | Some v when depth < 4 ->
+                   scan (depth + 1) v.sq_v_text
+               | Some _ -> refs := !refs @ [ name ]
+               | None -> search rest)
+      in
+      search candidates
+    end
+  and scan depth text =
+    let n = String.length text in
+    let is_start c =
+      (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
+      || c = '_'
+    in
+    let is_ident c =
+      is_start c || (c >= '0' && c <= '9')
+    in
+    let i = ref 0 in
+    let expect_name = ref false in
+    let first = ref true in
+    let skip_ws () =
+      while !i < n
+            && (text.[!i] = ' ' || text.[!i] = '\t'
+                || text.[!i] = '\n' || text.[!i] = '\r')
+      do incr i done
+    in
+    (* a collected name, with an optional schema
+       qualifier dropped (ident . ident) *)
+    let collect_name first_name =
+      let save = !i in
+      skip_ws ();
+      if !i < n && text.[!i] = '.' then begin
+        incr i;
+        skip_ws ();
+        if !i < n && is_start text.[!i] then begin
+          let start = !i in
+          while !i < n && is_ident text.[!i] do
+            incr i
+          done;
+          let name =
+            String.sub text start (!i - start)
+          in
+          collect depth
+            (if String.length name > 15
+             then String.sub name 0 15 else name)
+        end else begin
+          i := save;
+          collect depth first_name
+        end
+      end else collect depth first_name
+    in
+    while !i < n do
+      let c = text.[!i] in
+      if c = ' ' || c = '\t' || c = '\n' || c = '\r'
+      then incr i
+      else if c = '\'' then begin
+        incr i;
+        let rec go () =
+          if !i < n then begin
+            if text.[!i] = '\'' then begin
+              incr i;
+              if !i < n && text.[!i] = '\'' then begin
+                incr i; go ()
+              end
+            end else begin incr i; go () end
+          end
+        in
+        go ();
+        expect_name := false;
+        first := false
+      end else if c = '"' || c = '`' || c = '[' then begin
+        let close = if c = '[' then ']' else c in
+        incr i;
+        while !i < n && text.[!i] <> close do incr i done;
+        if !i < n then incr i;
+        expect_name := false;
+        first := false
+      end else if is_start c then begin
+        let start = !i in
+        while !i < n && is_ident text.[!i] do incr i done;
+        let word = String.sub text start (!i - start) in
+        let upper = sq_upper word in
+        if !expect_name then begin
+          expect_name := false;
+          collect_name
+            (if String.length word > 15
+             then String.sub word 0 15 else word)
+        end else if upper = "FROM" || upper = "JOIN"
+        then expect_name := true
+        else if !first && upper = "UPDATE" then
+          expect_name := true;
+        first := false
+      end else begin
+        incr i;
+        expect_name := false;
+        first := false
+      end
+    done
+  in
+  scan 0 text;
+  !refs
+
+let sq_explain_rows db routed borrowed qp inner text =
+  let refs = sq_explain_refs db routed borrowed text in
+  if qp then
+    let scans =
+      match inner with
+      | Sq_select _ | Sq_union _ | Sq_insert _
+      | Sq_insert_select _ | Sq_update _
+      | Sq_delete _ | Sq_ctas _ -> true
+      | _ -> false
+    in
+    ( [ "id"; "parent"; "notused"; "detail" ],
+      if scans then
+        List.mapi
+          (fun i name ->
+             [ Sq_int (Int64.of_int (i + 1)); Sq_int 0L;
+               Sq_int 0L; Sq_text ("SCAN " ^ name) ])
+          refs
+      else [] )
+  else begin
+    let nrefs = List.length refs in
+    let last = 2 * nrefs + 1 in
+    let row addr opcode p1 p2 p4 =
+      [ Sq_int (Int64.of_int addr); Sq_text opcode;
+        Sq_int (Int64.of_int p1);
+        Sq_int (Int64.of_int p2); Sq_int 0L; p4;
+        Sq_int 0L; Sq_null ]
+    in
+    let body =
+      List.concat
+        (List.mapi
+           (fun j name ->
+              [ row (2 * j + 1) "OpenRead" j 0
+                  (Sq_text name);
+                row (2 * j + 2) "Scan" j 0
+                  (Sq_text name) ])
+           refs)
+    in
+    ( [ "addr"; "opcode"; "p1"; "p2"; "p3"; "p4";
+        "p5"; "comment" ],
+      row 0 "Init" 0 last Sq_null :: body
+      @ [ row last "Halt" 0 0 Sq_null ] )
+  end
+
 (* unit 113 connection-level execution: ATTACH /
    DETACH and transaction statements run on main
    with transaction fan-out to the attached dbs
@@ -16479,6 +16776,35 @@ let sq_route_db db target stmt =
    a read-only target fails 8 with nothing
    copied back *)
 let sq_execute_conn db binds schema stmt =
+  match stmt with
+  | Sq_explain (qp, inner, text) ->
+      (* unit 119: validate the inner statement
+         against the routed schema (prepare-time
+         rules, re-judged at every step) and answer
+         the plan rows; the inner statement never
+         executes, so no state, transaction mark
+         or file save follows, read-only and
+         query_only included *)
+      let (routed, borrowed) =
+        match schema with
+        | Sq_route_noop name ->
+            (match sq_attach_find db name with
+             | Some _ ->
+                 let attached = sq_attached_db db name in
+                 sq_validate_prepare attached inner;
+                 (attached, [])
+             | None -> (db, []))
+        | Sq_route_write (_, borrowed) ->
+            let routed = sq_route_db db schema stmt in
+            sq_validate_prepare routed inner;
+            (routed, borrowed)
+        | _ ->
+            let routed = sq_route_db db schema stmt in
+            sq_validate_prepare routed inner;
+            (routed, [])
+      in
+      Some (sq_explain_rows db routed borrowed qp inner text)
+  | _ ->
   match schema with
   | Sq_route_noop name ->
       (* unit 117: still unknown at execution --
@@ -35402,6 +35728,28 @@ and call_builtin it name args =
                        end
                    | None ->
                        (match stmt.sq_parsed with
+                        | Sq_explain _ ->
+                            (* unit 119: plan rows
+                               recompute per step *)
+                            let (_, rows) =
+                              match
+                                sq_execute_conn db
+                                  stmt.sq_binds
+                                  stmt.sq_stmt_schema
+                                  stmt.sq_parsed
+                              with
+                              | Some result -> result
+                              | None -> ([], [])
+                            in
+                            if stmt.sq_cursor
+                               < List.length rows then begin
+                              stmt.sq_cursor <-
+                                stmt.sq_cursor + 1;
+                              VInt 100L
+                            end else begin
+                              stmt.sq_done <- true;
+                              VInt 101L
+                            end
                         | Sq_pragma (kind, _, _)
                           when (kind >= 3 && kind <= 9)
                               || kind = 25 || kind = 26 ->
@@ -35666,6 +36014,15 @@ and call_builtin it name args =
                   let parsed = sq_parse sql in
                   let (names, rows) =
                     match parsed with
+                    | Sq_explain _ ->
+                        (* unit 119: answer the plan
+                           rows, inner never executes *)
+                        (match
+                           sq_execute_conn db (Hashtbl.create 1)
+                             schema parsed
+                         with
+                         | Some result -> result
+                         | None -> raise (Sq_error 1))
                     | Sq_select _ | Sq_union _ ->
                         sq_select_conn db (Hashtbl.create 1)
                           schema parsed
@@ -35785,6 +36142,16 @@ and call_builtin it name args =
                     | Some result -> emit result
                     | None ->
                         (match stmt.sq_parsed with
+                         | Sq_explain _ ->
+                             emit
+                               (match
+                                  sq_execute_conn db
+                                    stmt.sq_binds
+                                    stmt.sq_stmt_schema
+                                    stmt.sq_parsed
+                                with
+                                | Some result -> result
+                                | None -> ([], []))
                          | Sq_pragma (kind, _, _)
                            when (kind >= 3 && kind <= 9)
                               || kind = 25 || kind = 26 ->
