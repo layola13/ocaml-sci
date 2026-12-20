@@ -39,11 +39,29 @@ let is_ws_c = function
 (* unit 140: trim bounds + comment-cut scan at top level (was
    2-3 refs and a scan closure allocated per line; classify/emit
    call these per line).  Bounds identical to the ref loops. *)
+(* unit 162: ws byte table + unsafe reads (was is_ws_c call +
+   bounds-checked src.[a] per indent byte; tt_lo/tt_hi/bk_skip
+   run per line in collect/classify).  Table is is_ws_c's set
+   exactly. *)
+let ws_tab =
+  Array.init 256 (fun i ->
+      match Char.chr i with
+      | ' ' | '\012' | '\n' | '\r' | '\t' -> true
+      | _ -> false)
+
 let rec tt_lo src b a =
-  if a < b && is_ws_c src.[a] then tt_lo src b (a + 1) else a
+  if a < b
+     && Array.unsafe_get ws_tab
+          (Char.code (String.unsafe_get src a))
+  then tt_lo src b (a + 1)
+  else a
 
 let rec tt_hi src a b =
-  if b > a && is_ws_c src.[b - 1] then tt_hi src a (b - 1) else b
+  if b > a
+     && Array.unsafe_get ws_tab
+          (Char.code (String.unsafe_get src (b - 1)))
+  then tt_hi src a (b - 1)
+  else b
 
 (* bounded scan: index_from_opt would memchr past the line
    into the rest of the file content *)
@@ -1062,10 +1080,10 @@ let parse_macro_opener ln =
    unit 139: skip/eq/rest_ws scans at top level (was three
    closures allocated on every bracket-led line). *)
 let rec bk_skip txt n j =
+  (* unit 162: ws_tab (same set as the inline match) *)
   if j < n
-     && (match String.unsafe_get txt j with
-         | ' ' | '\012' | '\n' | '\r' | '\t' -> true
-         | _ -> false)
+     && Array.unsafe_get ws_tab
+          (Char.code (String.unsafe_get txt j))
   then bk_skip txt n (j + 1)
   else j
 
@@ -1077,9 +1095,9 @@ let rec bk_eq txt j word m k =
 
 let rec bk_rest_ws txt n k =
   k >= n
-  || (match String.unsafe_get txt k with
-      | ' ' | '\012' | '\n' | '\r' | '\t' -> bk_rest_ws txt n (k + 1)
-      | _ -> false)
+  || (Array.unsafe_get ws_tab
+        (Char.code (String.unsafe_get txt k))
+      && bk_rest_ws txt n (k + 1))
 
 (* unit 147: gate fused into the kind scan (was cm_maybe_bracket
    scanning the indent via tt_lo, then bracket_kind re-scanning
