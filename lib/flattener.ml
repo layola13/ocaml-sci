@@ -587,13 +587,16 @@ type fb_state = {
   mutable fb_brace : int; mutable fb_kw : int;
   mutable fb_chain : bool; mutable fb_stop : bool;
   mutable fb_clean : bool;
+  (* unit 152: chain-lookahead ident end, reused when the scan
+     reaches that ident (was fb_ident_end twice per a.b link) *)
+  mutable fb_pend_start : int; mutable fb_pend_end : int;
 }
 
 let fb_state =
   { fb_i0 = 0; fb_i = 0; fb_q = false; fb_esc = false;
     fb_sq = false; fb_sesc = false; fb_prev_ident = false;
     fb_brace = 0; fb_kw = 0; fb_chain = false; fb_stop = false;
-    fb_clean = true }
+    fb_clean = true; fb_pend_start = -1; fb_pend_end = -1 }
 
 (* unit 135: top-level predicates/scan (was is_ws/ident_start/
    ident_char closures + j/k refs allocated per line / ident run;
@@ -690,12 +693,16 @@ let check_forbidden line =
     (* unit 106d: while loop with local predicates (was 8-arg
        recursion + cross-module Util.is_ident_* calls per char);
        state transitions transcribed exactly *)
-    st.fb_i <- line.off;
+    (* unit 152: start at the first non-ws byte -- the indent
+       bytes are all class 0, so the clean loop only cleared
+       the already-false prev_ident over them *)
+    st.fb_i <- st.fb_i0;
     st.fb_q <- false; st.fb_esc <- false;
     st.fb_sq <- false; st.fb_sesc <- false;
     st.fb_prev_ident <- false;
     st.fb_brace <- 0; st.fb_kw <- 0; st.fb_chain <- false;
     st.fb_stop <- false;
+    st.fb_pend_start <- -1; st.fb_pend_end <- -1;
     (* unit 108: clean-segment fast loop.  While no quote or
        backslash has been seen, both quote states are false and
        the full machine below reduces to: ident runs (keyword +
@@ -710,7 +717,10 @@ let check_forbidden line =
       match Array.unsafe_get fb_class (Char.code c) with
       | 1 ->
           let start = st.fb_i in
-          let j = fb_ident_end raw n (st.fb_i + 1) in
+          let j =
+            if start = st.fb_pend_start then st.fb_pend_end
+            else fb_ident_end raw n (st.fb_i + 1)
+          in
           let len = j - start in
           if not st.fb_prev_ident then
             st.fb_kw <-
@@ -744,6 +754,8 @@ let check_forbidden line =
                 = 1
           then begin
             let k = fb_ident_end raw n (j + 1) in
+            st.fb_pend_start <- j + 1;
+            st.fb_pend_end <- k;
             st.fb_chain <-
               k + 1 < n && String.unsafe_get raw k = '.'
               && Array.unsafe_get fb_class (Char.code (String.unsafe_get raw (k + 1)))
@@ -814,7 +826,10 @@ let check_forbidden line =
         end
         else if Array.unsafe_get fb_class (Char.code c) = 1 then begin
           let start = st.fb_i in
-          let j = fb_ident_end raw n st.fb_i in
+          let j =
+            if start = st.fb_pend_start then st.fb_pend_end
+            else fb_ident_end raw n st.fb_i
+          in
           let len = j - start in
           if not st.fb_prev_ident then
             st.fb_kw <-
@@ -839,6 +854,8 @@ let check_forbidden line =
              && Array.unsafe_get fb_class (Char.code raw.[j + 1]) = 1
           then begin
             let k = fb_ident_end raw n (j + 1) in
+            st.fb_pend_start <- j + 1;
+            st.fb_pend_end <- k;
             st.fb_chain <-
               k + 1 < n && raw.[k] = '.'
               && Array.unsafe_get fb_class (Char.code raw.[k + 1]) = 1
