@@ -4551,7 +4551,7 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
  | ((("SUNION"|"SINTER"|"SDIFF") as cmd))::_, _ -> Resp.Error ("ERR wrong number of arguments for '" ^ String.lowercase_ascii cmd ^ "' command")
  | (("SUNIONSTORE"|"SINTERSTORE"|"SDIFFSTORE") as cmd)::_, _::dest::ks ->
    List.iter (fun k -> ignore (expired k)) ks;
-   if ks=[] then Resp.Error "ERR syntax error"
+   if ks=[] then Resp.Error ("ERR wrong number of arguments for '" ^ String.lowercase_ascii cmd ^ "' command")
    else if List.exists (fun k -> exists k && not (Hashtbl.mem sets k)) ks then Resp.Error wrong
    else
      let members k = match Hashtbl.find_opt sets k with Some h -> Hashtbl.fold (fun v () a -> v::a) h [] | None -> [] in
@@ -4565,6 +4565,7 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
       | [] -> ()
       | _ -> let h=Hashtbl.create 16 in List.iter (fun v -> Hashtbl.replace h v ()) result; Hashtbl.replace sets dest h);
      Resp.Int (Int64.of_int (List.length result))
+ | ((("SUNIONSTORE"|"SINTERSTORE"|"SDIFFSTORE") as cmd))::_, _ -> Resp.Error ("ERR wrong number of arguments for '" ^ String.lowercase_ascii cmd ^ "' command")
  | "GETSET"::_, _::k::v::[] -> if exists k && not (Hashtbl.mem tbl k) then Resp.Error wrong else (let old=Hashtbl.find_opt tbl k in remove_all k; Hashtbl.replace tbl k v; Resp.Bulk old)
  | "GETSET"::_, _ -> Resp.Error "ERR wrong number of arguments for 'getset' command"
  | "GETRANGE"::_, _::k::s::e::[] -> (match int_of_string_opt s,int_of_string_opt e with Some si,Some ei->(match Hashtbl.find_opt tbl k with None->if exists k then Resp.Error wrong else Resp.Bulk (Some "")|Some v->let n=String.length v in let norm i=if i<0 then n+i else i in let s=max 0 (norm si) and e=min (n-1) (norm ei) in Resp.Bulk (Some (if s>e||s>=n then "" else String.sub v s (e-s+1))))|_->Resp.Error "ERR value is not an integer or out of range")
