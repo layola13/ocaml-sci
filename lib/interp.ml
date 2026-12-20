@@ -23426,6 +23426,47 @@ and call_builtin it name args =
       if x = 0.0 then errno_set it 34
       else if x < 0.0 then errno_set it 33;
       VFloat y
+  | "sin" ->
+      (* sin (inventory88): third libm-family name under
+         muse 73487 (22 names, one per segment; the other
+         19 stay unimplemented here).  emit_c already
+         resolved the libc-direct name against libm
+         (libc_externs) but the interpreter rejected it as
+         an unknown extern, and math_present only matched
+         sa_math_* names plus exp/log (inventory86/87), so
+         a sin-only program's generated C carried no
+         <math.h> (implicit declaration, measured under
+         -Werror=implicit-function-declaration); emit_c
+         now counts sin as math-present.  sa_math_sin is
+         a different (mirror) name and is unchanged.
+         Semantics measured on the host glibc with a C
+         probe before implementing (errno preset 42,
+         math_errhandling=3, EDOM=33): sin(0)=0 and
+         sin(-0)=-0 with sign preserved, sin(pi/2)=1,
+         sin(-pi/2)=-1, sin(pi)=1.2246467991473532e-16,
+         sin(1)=-sin(-1)=0.8414709848078965, large
+         arguments reduce (sin(1e10), sin(1e15),
+         sin(1e22)=-0.85220084976718879, sin(1e100),
+         sin(maxfinite)) and subnormal inputs return
+         themselves (minimum subnormal, 1e-320), all
+         errno untouched; sin(nan)=nan with sign/payload
+         preserved on the C end, errno untouched;
+         sin(+inf)=sin(-inf)=nan with errno EDOM 33.
+         OCaml sin bit-matched glibc sin on every probed
+         point including the +-inf nan bits (same host
+         libm); the OCaml nan constant itself differs in
+         payload from C NAN, so NaN payloads are not
+         pinned.  The arm therefore forwards to OCaml
+         sin and models errno exactly where glibc sets
+         it: infinite input (either sign) sets EDOM.
+         fenv flags (FE_INVALID for +-inf, FE_INEXACT,
+         FE_UNDERFLOW for subnormal results) are not
+         modelled, registered. *)
+      let x = to_float (need 0) in
+      let y = sin x in
+      if x = infinity || x = neg_infinity then
+        errno_set it 33;
+      VFloat y
   | "sa_math_log" -> VFloat (log (to_float (need 0)))
   | "sa_math_log10" -> VFloat (log10 (to_float (need 0)))
   | "sa_math_log2" ->

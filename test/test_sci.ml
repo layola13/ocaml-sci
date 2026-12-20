@@ -28841,6 +28841,144 @@ L_E:
        && out
           = "fails=0 e1=42 ezero=34 enegzero=34 eneg=33 eneginf=33 enan=42 einf=42 esub=42\n"
      with _ -> false);
+  (* sin (inventory88): third libm-family name under muse
+     73487 (22 names, one per segment; the other 19 stay
+     unimplemented).  emit_c already resolved the
+     libc-direct name against libm but the interpreter
+     rejected it as an unknown extern, and math_present
+     only matched sa_math_* names plus exp/log, so a
+     sin-only program's generated C carried no <math.h>
+     (implicit declaration, measured under
+     -Werror=implicit-function-declaration); emit_c now
+     counts sin as math-present.  sa_math_sin is a
+     different (mirror) name, unchanged.  Semantics
+     measured on the host glibc with a C probe before
+     implementing (errno preset 42, EDOM=33):
+     sin(0)=0 / sin(-0)=-0 exact with sign checked via
+     the reciprocal, sin(pi/2)=1 and sin(1)=-sin(-1)
+     within 1e-12 (tolerance pin, no false ulp
+     precision; OCaml sin bit-matched glibc on every
+     probed point including +-inf nan bits, same host
+     libm), sin(pi) positive below 1e-15, the large
+     argument sin(1e22)=-0.85220084976718879 within
+     1e-12 (argument reduction), the minimum subnormal
+     returns itself exact, sin(nan)=nan (relation only,
+     payload not pinned), all errno untouched;
+     sin(+inf) and sin(-inf) are nan and set errno
+     EDOM 33.  fenv flags are not modelled, registered. *)
+  let sin_src = {|@extern sin(x: f64) -> f64
+@extern __errno_location() -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@const F = utf8:"fails=%ld e1=%d einf=%d eneginf=%d enan=%d esub=%d\n"
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    fails = 0
+    store ep+0, 42 as i32
+    r = call @sin(0.0)
+    ok = fcmp_eq r, 0.0
+    bad = sub 1, ok
+    fails = add fails, bad
+    inv = fdiv 1.0, r
+    ok = fcmp_gt inv, 1.0e308
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sin(-0.0)
+    ok = fcmp_eq r, 0.0
+    bad = sub 1, ok
+    fails = add fails, bad
+    inv = fdiv 1.0, r
+    ok = fcmp_lt inv, -1.0e308
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sin(1.5707963267948966)
+    d = fsub r, 1.0
+    a = fcmp_lt d, 0.000000000001
+    b = fcmp_gt d, -0.000000000001
+    ok = and a, b
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sin(1.0)
+    d = fsub r, 0.8414709848078965
+    a = fcmp_lt d, 0.000000000001
+    b = fcmp_gt d, -0.000000000001
+    ok = and a, b
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sin(-1.0)
+    d = fadd r, 0.8414709848078965
+    a = fcmp_lt d, 0.000000000001
+    b = fcmp_gt d, -0.000000000001
+    ok = and a, b
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sin(3.141592653589793)
+    a = fcmp_gt r, 0.0
+    b = fcmp_lt r, 0.000000000000001
+    ok = and a, b
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sin(1.0e22)
+    d = fadd r, 0.8522008497671888
+    a = fcmp_lt d, 0.000000000001
+    b = fcmp_gt d, -0.000000000001
+    ok = and a, b
+    bad = sub 1, ok
+    fails = add fails, bad
+    e1 = load ep+0 as i32
+    store ep+0, 42 as i32
+    p = 1.0e999 as f64
+    r = call @sin(p)
+    ok = fcmp_eq r, r
+    fails = add fails, ok
+    einf = load ep+0 as i32
+    store ep+0, 42 as i32
+    m = -inf as f64
+    r = call @sin(m)
+    ok = fcmp_eq r, r
+    fails = add fails, ok
+    eneginf = load ep+0 as i32
+    store ep+0, 42 as i32
+    n = -nan as f64
+    r = call @sin(n)
+    ok = fcmp_eq r, r
+    fails = add fails, ok
+    enan = load ep+0 as i32
+    store ep+0, 42 as i32
+    r = call @sin(4.9406564584124654e-324)
+    ok = fcmp_eq r, 4.9406564584124654e-324
+    bad = sub 1, ok
+    fails = add fails, bad
+    esub = load ep+0 as i32
+    q = call @printf(&F, fails, e1, einf, eneginf, enan, esub)
+    !q
+    !esub
+    !enan
+    !eneginf
+    !einf
+    !e1
+    !bad
+    !ok
+    !b
+    !a
+    !d
+    !inv
+    !r
+    !n
+    !m
+    !p
+    !fails
+    !ep
+    return 0|} in
+  run_case "sin" (prelude ^ sin_src) 0
+    "fails=0 e1=42 einf=33 eneginf=33 enan=42 esub=42\n";
+  check "interp sin"
+    (try
+       let (code, out) = run_str sin_src in
+       code = 0
+       && out
+          = "fails=0 e1=42 einf=33 eneginf=33 enan=42 esub=42\n"
+     with _ -> false);
   (* sa_fmt_f64_shortest differential: generated C must match the
      interpreter f64_shortest_text byte for byte (shortest round-trip
      digits, fixed for -4 <= exp10 < 16 else scientific with signed
