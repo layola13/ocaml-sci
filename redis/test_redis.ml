@@ -3497,4 +3497,4 @@ check "debug-key-unknown" ((ignore(Store.exec ["SET";"dk1";"hello"]);
   (match Store.exec ["DEBUG";"KEY";"dk1"] with Resp.Error e -> String.length e>=7 && String.sub e 0 7="ERR unk" | _ -> false)
   && (match Store.exec ["DEBUG";"key";"dk1"] with Resp.Error _ -> true | _ -> false)
   && Store.exec ["GET";"dk1"] = Resp.Bulk (Some "hello")));
-print_endline "redis tests OK"
+check "debug-info" ((match Store.exec ["DEBUG";"INFO"] with Resp.Bulk _->true|_->false));print_endline "redis tests OK"
