@@ -36582,10 +36582,10 @@ let inst_js ctx jump body =
       (* Function values are 1-based indices into [__fns] (0 = null),
          the same values vtable consts store in their slots. *)
       let argv =
-        String.concat ", " (List.map (fun a -> value_js ctx a.aval) args)
+        String.concat "," (List.map (fun a -> value_js ctx a.aval) args)
       in
       let call =
-        Printf.sprintf "__call_indirect(%s, [%s])" (value_js ctx fn) argv
+        Printf.sprintf "__call_indirect(%s,[%s])" (value_js ctx fn) argv
       in
       (match dst with
        | Some d -> (Printf.sprintf "%s = %s;" (reg_name d) call, false)
@@ -36848,7 +36848,7 @@ let emit_function ctx sig_ =
     insts;
   let jump label =
     match Hashtbl.find_opt label_block label with
-    | Some i -> Printf.sprintf "__pc = %d; break;" i
+    | Some i -> Printf.sprintf "__pc=%d;break;" i
     | None ->
         raise
           (Emit_error
@@ -36863,33 +36863,37 @@ let emit_function ctx sig_ =
     |> List.filter (fun r ->
            not (List.exists (fun p -> p.pname = r) sig_.params))
   in
+  (* Compact scaffolding: generated code is machine-read first;
+     indentation alone was ~11% of a 461MB full-program artifact
+     and parse time is the dominant startup cost (profiled
+     2026-12-20: compileSourceTextModule 55% of --version). *)
   emit ctx
-    (Printf.sprintf "function %s(%s) {\n" (fn_name sig_.fname)
-       (String.concat ", " params));
+    (Printf.sprintf "function %s(%s){\n" (fn_name sig_.fname)
+       (String.concat "," params));
   if regs <> [] then
     emit ctx
-      ("  let "
-       ^ String.concat ", " (List.map (fun r -> reg_name r ^ " = 0") regs)
+      ("let "
+       ^ String.concat "," (List.map (fun r -> reg_name r ^ "=0") regs)
        ^ ";\n");
-  emit ctx "  let __pc = 0;\n  for (;;) {\n    switch (__pc) {\n";
+  emit ctx "let __pc=0;\nfor(;;){\nswitch(__pc){\n";
   Array.iteri
     (fun i block ->
-      emit ctx (Printf.sprintf "      case %d: {\n" i);
+      emit ctx (Printf.sprintf "case %d:{\n" i);
       let terminated = ref false in
       List.iter
         (fun inst ->
           if not !terminated then begin
             let stmt, term = inst_js ctx jump inst.body in
-            if stmt <> "" then emit ctx ("        " ^ stmt ^ "\n");
+            if stmt <> "" then emit ctx (stmt ^ "\n");
             if term then terminated := true
           end)
         block;
       if not !terminated then
-        emit ctx (Printf.sprintf "        __pc = %d; break;\n" (i + 1));
-      emit ctx "      }\n")
+        emit ctx (Printf.sprintf "__pc=%d;break;\n" (i + 1));
+      emit ctx "}\n")
     blocks;
   emit ctx
-    "      default: throw new Error(\"sa-js: bad pc \" + __pc);\n    }\n  }\n}\n"
+    "default:throw new Error(\"sa-js: bad pc \"+__pc);\n}\n}\n}\n"
 
 let bytes_js s =
   let parts =
@@ -36977,7 +36981,7 @@ let emit_js ?(test_mode = false) m ~format =
   List.iter (emit_function ctx) bodies;
   emit ctx
     ("__fns = ["
-     ^ String.concat ", " (List.map (fun s -> fn_name s.fname) bodies)
+     ^ String.concat "," (List.map (fun s -> fn_name s.fname) bodies)
      ^ "];\n");
   List.iter
     (fun c ->
@@ -37001,7 +37005,7 @@ let emit_js ?(test_mode = false) m ~format =
               find 0 bodies
             in
             emit ctx
-              (Printf.sprintf "__store(%s + %d, \"ptr\", %d);\n" name
+              (Printf.sprintf "__store(%s+%d,\"ptr\",%d);\n" name
                  (8 * idx) fn_idx))
           c.vtable_slots
       end)
