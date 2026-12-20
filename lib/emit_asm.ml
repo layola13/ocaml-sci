@@ -6636,20 +6636,28 @@ sa_thr_cond_signal sa_thr_cond_broadcast sa_unix_fork|}
 .Lsa_ha_zero_loop:
     cmp r12, 256
     ja .Lsa_ha_zero_rep
+# class is a power of two, so here it is exactly 128 or 256:
+# zero in 64B strides (2 or 4 iterations, was 4 or 8 at 32B)
     mov rcx, r12
-.Lsa_ha_zero32:
+.Lsa_ha_zero64:
     mov [rdi], rax
     mov [rdi+8], rax
     mov [rdi+16], rax
     mov [rdi+24], rax
-    add rdi, 32
-    sub rcx, 32
-    jnz .Lsa_ha_zero32
+    mov [rdi+32], rax
+    mov [rdi+40], rax
+    mov [rdi+48], rax
+    mov [rdi+56], rax
+    add rdi, 64
+    sub rcx, 64
+    jnz .Lsa_ha_zero64
     jmp .Lsa_ha_zero_done
 .Lsa_ha_zero_rep:
+# class >= 512 and a power of two: qword stores, count = class/8
     mov rcx, r12
+    shr rcx, 3
     cld
-    rep stosb
+    rep stosq
 .Lsa_ha_zero_done:
     mov rax, rbx
     pop r13
@@ -6694,6 +6702,9 @@ sa_thr_cond_signal sa_thr_cond_broadcast sa_unix_fork|}
     mov ecx, eax
     bsr rax, rcx
     sub rax, 5
+# keep the class index in r10 (scratch; pins are callee-saved)
+# so the freelist push below needs no second bsr
+    mov r10, rax
     lea rdx, [rip + sa_heap]
     mov r8, rdi
     sub r8, rdx
@@ -6710,15 +6721,13 @@ sa_thr_cond_signal sa_thr_cond_broadcast sa_unix_fork|}
     mov [rdi-16], rax
     cmp rcx, 134217728
     ja .Lsa_hfr_done
-    bsr rax, rcx
-    sub rax, 5
     lea rdx, [rip + sa_heap_freelist]
-    mov rcx, [rdx+rax*8]
+    mov rcx, [rdx+r10*8]
     mov r8, rdi
     shr r8, 12
     xor rcx, r8
     mov [rdi], rcx
-    mov [rdx+rax*8], rdi
+    mov [rdx+r10*8], rdi
 .Lsa_hfr_done:
     cmp qword ptr [rip + sa_heap_mt], 0
     je .Lsa_hfr_ret
@@ -7248,11 +7257,18 @@ sa_thr_cond_signal sa_thr_cond_broadcast sa_unix_fork|}
     e "    jmp .Lwide_memset"
   end;
   if not dynamic && declared "memcmp" && not (defined "memcmp") then begin
+    (* wide compare (komodo startup): >=32B takes 32B strides, four
+       qword xor-or per iteration with the first-diff locate on the
+       cold path; the overlapping final block at len-32 only ever
+       rechecks bytes already proven equal, so the exact unsigned
+       byte diff is unchanged and nothing reads past len. *)
     e {|memcmp:
     test rdx, rdx
     jz .Lmemcmp_eq
     cmp rdx, 8
     jb .Lmemcmp_byte
+    cmp rdx, 32
+    jae .Lmemcmp_32setup
     lea r8, [rdx-8]
     xor ecx, ecx
 .Lmemcmp_wide:
@@ -7268,6 +7284,58 @@ sa_thr_cond_signal sa_thr_cond_broadcast sa_unix_fork|}
     mov rax, qword ptr [rdi+rcx]
     xor rax, qword ptr [rsi+rcx]
     jz .Lmemcmp_eq
+    jmp .Lmemcmp_diff
+.Lmemcmp_32setup:
+    lea r8, [rdx-32]
+    xor ecx, ecx
+.Lmemcmp_32:
+    cmp rcx, r8
+    jae .Lmemcmp_32tail
+    mov rax, qword ptr [rdi+rcx]
+    xor rax, qword ptr [rsi+rcx]
+    mov r9, qword ptr [rdi+rcx+8]
+    xor r9, qword ptr [rsi+rcx+8]
+    or rax, r9
+    mov r9, qword ptr [rdi+rcx+16]
+    xor r9, qword ptr [rsi+rcx+16]
+    or rax, r9
+    mov r9, qword ptr [rdi+rcx+24]
+    xor r9, qword ptr [rsi+rcx+24]
+    or rax, r9
+    test rax, rax
+    jnz .Lmemcmp_32diff
+    add rcx, 32
+    jmp .Lmemcmp_32
+.Lmemcmp_32tail:
+    mov rcx, r8
+    mov rax, qword ptr [rdi+rcx]
+    xor rax, qword ptr [rsi+rcx]
+    mov r9, qword ptr [rdi+rcx+8]
+    xor r9, qword ptr [rsi+rcx+8]
+    or rax, r9
+    mov r9, qword ptr [rdi+rcx+16]
+    xor r9, qword ptr [rsi+rcx+16]
+    or rax, r9
+    mov r9, qword ptr [rdi+rcx+24]
+    xor r9, qword ptr [rsi+rcx+24]
+    or rax, r9
+    test rax, rax
+    jz .Lmemcmp_eq
+.Lmemcmp_32diff:
+    mov rax, qword ptr [rdi+rcx]
+    xor rax, qword ptr [rsi+rcx]
+    jnz .Lmemcmp_diff
+    add rcx, 8
+    mov rax, qword ptr [rdi+rcx]
+    xor rax, qword ptr [rsi+rcx]
+    jnz .Lmemcmp_diff
+    add rcx, 8
+    mov rax, qword ptr [rdi+rcx]
+    xor rax, qword ptr [rsi+rcx]
+    jnz .Lmemcmp_diff
+    add rcx, 8
+    mov rax, qword ptr [rdi+rcx]
+    xor rax, qword ptr [rsi+rcx]
 .Lmemcmp_diff:
     bsf rax, rax
     shr rax, 3
@@ -108361,97 +108429,143 @@ sa_string_code_point_at|}
     e ".Llw_done:";
     e "    ret";
     (* .Lsa_str_indexof: in rdi=hay rsi=hlen rdx=ndl rcx=nlen r8=from r9=fold -> rax=index or -1 *)
-    e ".Lsa_str_indexof:";
-    e "    sub rsp, 64";
-    e "    mov [rsp], rdi";
-    e "    mov [rsp+8], rsi";
-    e "    mov [rsp+16], rdx";
-    e "    mov [rsp+24], rcx";
-    e "    mov [rsp+40], r9";
-    e "    mov rax, r8";
-    e "    cmp rax, rsi";
-    e "    jbe .Lio_start_ok";
-    e "    mov rax, rsi";
-    e ".Lio_start_ok:";
-    e "    mov [rsp+32], rax";
-    e "    test rcx, rcx";
-    e "    jz .Lio_ret_start";
-    e "    cmp rcx, rsi";
-    e "    ja .Lio_ret_m1";
-    e "    mov rax, rsi";
-    e "    sub rax, rcx";
-    e "    cmp [rsp+32], rax";
-    e "    ja .Lio_ret_m1";
-    e "    mov rax, [rsp+32]";
-    e "    mov [rsp+48], rax";
-    e ".Lio_loop:";
-    e "    mov rax, [rsp+48]";
-    e "    mov rcx, [rsp+8]";
-    e "    sub rcx, [rsp+24]";
-    e "    cmp rax, rcx";
-    e "    ja .Lio_ret_m1";
-    e "    mov qword ptr [rsp+56], 0";
-    e ".Lio_cmp:";
-    e "    mov r10, [rsp+56]";
-    e "    cmp r10, [rsp+24]";
-    e "    jae .Lio_match";
-    e "    mov rcx, [rsp]";
-    e "    add rcx, [rsp+48]";
-    e "    movzx eax, byte ptr [rcx+r10]";
-    e "    mov rcx, [rsp+16]";
-    e "    movzx r11d, byte ptr [rcx+r10]";
-    e "    cmp qword ptr [rsp+40], 0";
-    e "    je .Lio_cmpdo";
-    e "    cmp eax, 65";
-    e "    jb .Lio_fa_done";
-    e "    cmp eax, 90";
-    e "    ja .Lio_fa_done";
-    e "    add eax, 32";
-    e ".Lio_fa_done:";
-    e "    cmp r11d, 65";
-    e "    jb .Lio_cmpdo";
-    e "    cmp r11d, 90";
-    e "    ja .Lio_cmpdo";
-    e "    add r11d, 32";
-    e ".Lio_cmpdo:";
-    e "    cmp eax, r11d";
-    e "    jne .Lio_nomatch";
-    e "    inc qword ptr [rsp+56]";
-    e "    jmp .Lio_cmp";
-    e ".Lio_nomatch:";
-    e "    inc qword ptr [rsp+48]";
-    e "    jmp .Lio_loop";
-    e ".Lio_match:";
-    e "    mov rax, [rsp+48]";
-    e "    add rsp, 64";
-    e "    ret";
-    e ".Lio_ret_start:";
-    e "    mov rax, [rsp+32]";
-    e "    add rsp, 64";
-    e "    ret";
-    e ".Lio_ret_m1:";
-    e "    mov rax, -1";
-    e "    add rsp, 64";
-    e "    ret";
-    e "    ret"
+    e {|.Lsa_str_indexof:
+    sub rsp, 64
+    mov [rsp], rdi
+    mov [rsp+8], rsi
+    mov [rsp+16], rdx
+    mov [rsp+24], rcx
+    mov [rsp+40], r9
+    mov rax, r8
+    cmp rax, rsi
+    jbe .Lio_start_ok
+    mov rax, rsi
+.Lio_start_ok:
+    mov [rsp+32], rax
+    test rcx, rcx
+    jz .Lio_ret_start
+    cmp rcx, rsi
+    ja .Lio_ret_m1
+    mov rax, rsi
+    sub rax, rcx
+    cmp [rsp+32], rax
+    ja .Lio_ret_m1
+    mov rax, [rsp+32]
+    mov [rsp+48], rax
+.Lio_loop:
+    mov rax, [rsp+48]
+    mov rcx, [rsp+8]
+    sub rcx, [rsp+24]
+    cmp rax, rcx
+    ja .Lio_ret_m1
+    cmp qword ptr [rsp+40], 0
+    jne .Lio_byte
+    cmp qword ptr [rsp+24], 8
+    jb .Lio_byte
+    xor r10, r10
+    mov r11, [rsp+24]
+    sub r11, 8
+.Lio_wide:
+    cmp r10, r11
+    jae .Lio_wide_tail
+    mov rcx, [rsp]
+    add rcx, [rsp+48]
+    mov rax, qword ptr [rcx+r10]
+    mov rcx, [rsp+16]
+    cmp rax, qword ptr [rcx+r10]
+    jne .Lio_nomatch
+    add r10, 8
+    jmp .Lio_wide
+.Lio_wide_tail:
+    mov rcx, [rsp]
+    add rcx, [rsp+48]
+    mov rax, qword ptr [rcx+r11]
+    mov rcx, [rsp+16]
+    cmp rax, qword ptr [rcx+r11]
+    jne .Lio_nomatch
+    jmp .Lio_match
+.Lio_byte:
+    mov qword ptr [rsp+56], 0
+.Lio_cmp:
+    mov r10, [rsp+56]
+    cmp r10, [rsp+24]
+    jae .Lio_match
+    mov rcx, [rsp]
+    add rcx, [rsp+48]
+    movzx eax, byte ptr [rcx+r10]
+    mov rcx, [rsp+16]
+    movzx r11d, byte ptr [rcx+r10]
+    cmp qword ptr [rsp+40], 0
+    je .Lio_cmpdo
+    cmp eax, 65
+    jb .Lio_fa_done
+    cmp eax, 90
+    ja .Lio_fa_done
+    add eax, 32
+.Lio_fa_done:
+    cmp r11d, 65
+    jb .Lio_cmpdo
+    cmp r11d, 90
+    ja .Lio_cmpdo
+    add r11d, 32
+.Lio_cmpdo:
+    cmp eax, r11d
+    jne .Lio_nomatch
+    inc qword ptr [rsp+56]
+    jmp .Lio_cmp
+.Lio_nomatch:
+    inc qword ptr [rsp+48]
+    jmp .Lio_loop
+.Lio_match:
+    mov rax, [rsp+48]
+    add rsp, 64
+    ret
+.Lio_ret_start:
+    mov rax, [rsp+32]
+    add rsp, 64
+    ret
+.Lio_ret_m1:
+    mov rax, -1
+    add rsp, 64
+    ret
+    ret|}
   end;
   if declared "sa_str_is_ascii" && not (defined "sa_str_is_ascii") then begin
-    e "sa_str_is_ascii:";
-    e "    xor ecx, ecx";
-    e ".Lsascii_loop:";
-    e "    cmp rcx, rsi";
-    e "    jae .Lsascii_true";
-    e "    movzx eax, byte ptr [rdi+rcx]";
-    e "    cmp eax, 127";
-    e "    ja .Lsascii_false";
-    e "    inc rcx";
-    e "    jmp .Lsascii_loop";
-    e ".Lsascii_true:";
-    e "    mov eax, 1";
-    e "    ret";
-    e ".Lsascii_false:";
-    e "    xor eax, eax";
-    e "    ret"
+    e {|sa_str_is_ascii:
+    cmp rsi, 8
+    jb .Lsascii_byte
+    lea r8, [rsi-8]
+    xor ecx, ecx
+    movabs r9, 0x8080808080808080
+.Lsascii_wide:
+    cmp rcx, r8
+    jae .Lsascii_tail
+    mov rax, qword ptr [rdi+rcx]
+    test rax, r9
+    jnz .Lsascii_false
+    add rcx, 8
+    jmp .Lsascii_wide
+.Lsascii_tail:
+    mov rax, qword ptr [rdi+r8]
+    test rax, r9
+    jnz .Lsascii_false
+    jmp .Lsascii_true
+.Lsascii_byte:
+    xor ecx, ecx
+.Lsascii_loop:
+    cmp rcx, rsi
+    jae .Lsascii_true
+    movzx eax, byte ptr [rdi+rcx]
+    cmp eax, 127
+    ja .Lsascii_false
+    inc rcx
+    jmp .Lsascii_loop
+.Lsascii_true:
+    mov eax, 1
+    ret
+.Lsascii_false:
+    xor eax, eax
+    ret|}
   end;
   if declared "sa_str_eq_ignore_ascii_case" && not (defined "sa_str_eq_ignore_ascii_case") then begin
     e "sa_str_eq_ignore_ascii_case:";
@@ -108923,50 +109037,88 @@ sa_string_code_point_at|}
     ret|}
   end;
   if declared "sa_string_starts_with" && not (defined "sa_string_starts_with") then begin
-    e "sa_string_starts_with:";
-    e "    cmp rcx, rsi";
-    e "    ja .Lsw_false";
-    e "    xor r8, r8";
-    e ".Lsw_loop:";
-    e "    cmp r8, rcx";
-    e "    jae .Lsw_true";
-    e "    movzx eax, byte ptr [rdi+r8]";
-    e "    movzx r9d, byte ptr [rdx+r8]";
-    e "    cmp eax, r9d";
-    e "    jne .Lsw_false";
-    e "    inc r8";
-    e "    jmp .Lsw_loop";
-    e ".Lsw_true:";
-    e "    mov eax, 1";
-    e "    ret";
-    e ".Lsw_false:";
-    e "    xor eax, eax";
-    e "    ret"
+    (* wide affix compare (komodo startup): needle >=8B compares
+       qwords with an overlapping final qword at nlen-8, so no byte
+       past either buffer is read; short needles keep the byte loop *)
+    e {|sa_string_starts_with:
+    cmp rcx, rsi
+    ja .Lsw_false
+    cmp rcx, 8
+    jb .Lsw_byte
+    lea r9, [rcx-8]
+    xor r8, r8
+.Lsw_wide:
+    cmp r8, r9
+    jae .Lsw_tail
+    mov rax, qword ptr [rdi+r8]
+    cmp rax, qword ptr [rdx+r8]
+    jne .Lsw_false
+    add r8, 8
+    jmp .Lsw_wide
+.Lsw_tail:
+    mov rax, qword ptr [rdi+r9]
+    cmp rax, qword ptr [rdx+r9]
+    jne .Lsw_false
+    jmp .Lsw_true
+.Lsw_byte:
+    xor r8, r8
+.Lsw_loop:
+    cmp r8, rcx
+    jae .Lsw_true
+    movzx eax, byte ptr [rdi+r8]
+    movzx r9d, byte ptr [rdx+r8]
+    cmp eax, r9d
+    jne .Lsw_false
+    inc r8
+    jmp .Lsw_loop
+.Lsw_true:
+    mov eax, 1
+    ret
+.Lsw_false:
+    xor eax, eax
+    ret|}
   end;
   if declared "sa_string_ends_with" && not (defined "sa_string_ends_with") then begin
-    e "sa_string_ends_with:";
-    e "    cmp rcx, rsi";
-    e "    ja .Lew_false";
-    e "    mov r8, rsi";
-    e "    sub r8, rcx";
-    e "    xor r9, r9";
-    e ".Lew_loop:";
-    e "    cmp r9, rcx";
-    e "    jae .Lew_true";
-    e "    mov rax, r8";
-    e "    add rax, r9";
-    e "    movzx eax, byte ptr [rdi+rax]";
-    e "    movzx r10d, byte ptr [rdx+r9]";
-    e "    cmp eax, r10d";
-    e "    jne .Lew_false";
-    e "    inc r9";
-    e "    jmp .Lew_loop";
-    e ".Lew_true:";
-    e "    mov eax, 1";
-    e "    ret";
-    e ".Lew_false:";
-    e "    xor eax, eax";
-    e "    ret"
+    e {|sa_string_ends_with:
+    cmp rcx, rsi
+    ja .Lew_false
+    mov r8, rsi
+    sub r8, rcx
+    lea rdi, [rdi+r8]
+    cmp rcx, 8
+    jb .Lew_byte
+    lea r9, [rcx-8]
+    xor r8, r8
+.Lew_wide:
+    cmp r8, r9
+    jae .Lew_tail
+    mov rax, qword ptr [rdi+r8]
+    cmp rax, qword ptr [rdx+r8]
+    jne .Lew_false
+    add r8, 8
+    jmp .Lew_wide
+.Lew_tail:
+    mov rax, qword ptr [rdi+r9]
+    cmp rax, qword ptr [rdx+r9]
+    jne .Lew_false
+    jmp .Lew_true
+.Lew_byte:
+    xor r9, r9
+.Lew_loop:
+    cmp r9, rcx
+    jae .Lew_true
+    movzx eax, byte ptr [rdi+r9]
+    movzx r10d, byte ptr [rdx+r9]
+    cmp eax, r10d
+    jne .Lew_false
+    inc r9
+    jmp .Lew_loop
+.Lew_true:
+    mov eax, 1
+    ret
+.Lew_false:
+    xor eax, eax
+    ret|}
   end;
   if declared "sa_string_code_point_at" && not (defined "sa_string_code_point_at") then begin
     e "sa_string_code_point_at:";

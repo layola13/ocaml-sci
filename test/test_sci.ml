@@ -460750,7 +460750,54 @@ let test_f4_home_slot_recycling () =
           "" ]
   in
   expect_run "f4 home slot escaped home interp" escaped 0 "ok\n";
-  asm_run "f4 home slot escaped home asm" escaped
+  asm_run "f4 home slot escaped home asm" escaped;
+  (* Double-release ABA (xiaomao ai_job_outcomes, 2026-12-20):
+     the SLA deepcopy assignment drops the old home-slot value
+     unconditionally, reallocates during the copy, then drops
+     the same slot again under a guard.  Header/meta validation
+     cannot tell the second release from freeing the live block
+     that reused the address, so a multi-release alias group
+     must not free at all.  Here keep reuses buf's block after
+     the first release; if the second release freed it, churn
+     would reuse and zero it and v would not read 888. *)
+  let aba =
+    prelude
+    ^ String.concat "\n"
+        [ "@ffi_wrapper main() -> i32:";
+          "L_ENTRY:";
+          "    home = stack_alloc 24";
+          "    buf = alloc 64";
+          "    store buf+0, 777 as u64";
+          "    store home+0, buf as ptr";
+          "    store home+8, 0 as u64";
+          "    old1 = load home+0 as ptr";
+          "    !old1";
+          "    keep = alloc 64";
+          "    store keep+0, 888 as u64";
+          "    old2 = load home+0 as ptr";
+          "    !old2";
+          "    churn = alloc 64";
+          "    store churn+0, 999 as u64";
+          "    v = load keep+0 as u64";
+          "    ok = eq v, 888";
+          "    !v";
+          "    !churn";
+          "    !keep";
+          "    !buf";
+          "    !home";
+          "    br ok -> L_OK, L_ERR";
+          "L_OK:";
+          "    !ok";
+          "    call @sa_print_bytes(&OK_MSG, 3)";
+          "    return 0";
+          "L_ERR:";
+          "    !ok";
+          "    call @sa_print_bytes(&ERR_MSG, 4)";
+          "    return 1";
+          "" ]
+  in
+  expect_run "f4 double release aba interp" aba 0 "ok\n";
+  asm_run "f4 double release aba asm" aba
 
 
 (* pf buffer family (quic/dtls/tls/http2/ws/ssh JSON buffers):
@@ -463241,6 +463288,440 @@ let test_alloc_bump_inline () =
    with e ->
      Unix.putenv "SA_NO_ALLOC_INLINE" "0";
      report "alloc bump inline asm" false (Printexc.to_string e))
+
+(* Alloc/free slim (komodo startup): heap_alloc zeroes 128/256B
+   classes in 64B strides and >=512B classes with rep stosq;
+   heap_free_root keeps the class index in r10 instead of a second
+   bsr.  Churn 200B (class 256) and 1000B (class 1024) blocks:
+   every fresh/reused block must read back zero at head/middle/tail
+   (stale markers would show if zeroing or the freelist index broke). *)
+let test_alloc_free_slim () =
+  let src =
+    prog
+      "@ffi_wrapper main() -> i32:\n\
+       L_ENTRY:\n\
+       \    i = 0 as i64\n\
+       \    acc = 0 as i64\n\
+       \    jmp L_LOOP\n\
+       L_LOOP:\n\
+       \    p = alloc 200\n\
+       \    z = load p+0 as u64\n\
+       \    acc = add acc, z\n\
+       \    !z\n\
+       \    z = load p+64 as u64\n\
+       \    acc = add acc, z\n\
+       \    !z\n\
+       \    z = load p+128 as u64\n\
+       \    acc = add acc, z\n\
+       \    !z\n\
+       \    z = load p+192 as u64\n\
+       \    acc = add acc, z\n\
+       \    !z\n\
+       \    store p+0, i as i64\n\
+       \    store p+192, 7 as i64\n\
+       \    v = load p+192 as u64\n\
+       \    acc = add acc, v\n\
+       \    !v\n\
+       \    !p\n\
+       \    q = alloc 1000\n\
+       \    z = load q+0 as u64\n\
+       \    acc = add acc, z\n\
+       \    !z\n\
+       \    z = load q+512 as u64\n\
+       \    acc = add acc, z\n\
+       \    !z\n\
+       \    z = load q+992 as u64\n\
+       \    acc = add acc, z\n\
+       \    !z\n\
+       \    store q+992, 9 as i64\n\
+       \    !q\n\
+       \    i = add i, 1\n\
+       \    done = sge i, 20000\n\
+       \    br done -> L_DONE, L_LOOP\n\
+       L_DONE:\n\
+       \    !done\n\
+       \    want = 140000 as i64\n\
+       \    ok = eq acc, want\n\
+       \    !acc\n\
+       \    !want\n\
+       \    !i\n\
+       \    br ok -> L_Y, L_N\n\
+       L_Y:\n\
+       \    !ok\n\
+       \    call @sa_print_bytes(&OK_MSG, 3)\n\
+       \    return 0\n\
+       L_N:\n\
+       \    !ok\n\
+       \    call @sa_print_bytes(&ERR_MSG, 4)\n\
+       \    return 1\n"
+  in
+  expect_run "alloc free slim interp" src 0 "ok\n";
+  (try
+     let m = Compile.load_source ~filename:"<test>" src in
+     ignore (Compile.verify m);
+     let asm = Emit_asm.emit_asm m in
+     report "alloc zero64/stosq asm text"
+       (Util.contains asm ".Lsa_ha_zero64:"
+        && Util.contains asm "shr rcx, 3\n    cld\n    rep stosq")
+       "64B-stride / stosq zeroing not emitted";
+     report "heap free root single bsr asm text"
+       (Util.contains asm "mov r10, rax"
+        && Util.contains asm "mov [rdx+r10*8], rdi")
+       "free_root class index not kept in r10";
+     let dir =
+       let base = Filename.temp_file "ocaml_sci_slim_" "" in
+       (try Sys.remove base with _ -> ());
+       Unix.mkdir base 0o755; base
+     in
+     let spath = Filename.concat dir "slim.s" in
+     let opath = Filename.concat dir "slim.o" in
+     let bpath = Filename.concat dir "slim" in
+     let oc = open_out spath in output_string oc asm; close_out oc;
+     let code = Sys.command
+       (Printf.sprintf "as -o %s %s && ld -o %s %s && timeout 20 %s > %s.out"
+          opath spath bpath opath bpath bpath) in
+     let out =
+       try let ic = open_in (bpath ^ ".out") in
+         let s = really_input_string ic (in_channel_length ic) in
+         close_in ic; s
+       with _ -> ""
+     in
+     report "alloc free slim asm" (code = 0 && out = "ok\n")
+       (Printf.sprintf "code=%d out=[%s]" code out)
+   with e -> report "alloc free slim asm" false (Printexc.to_string e))
+
+(* wide compare (komodo startup): memcmp >=32B 32B-stride block path
+   and sa_string_starts_with/ends_with qword path must keep exact
+   semantics: first-diff unsigned byte value, diffs at block edges
+   and in the overlapping tail, unaligned bases, needle lengths
+   0/6/7/8/40/100/101, and affix offsets (bytes just outside the
+   needle window must not matter).  Dual route: interp + ASM. *)
+let test_wide_compare () =
+  let steps =
+    [ `Check ("call @memcmp(&a, &b, 32)", 0);
+      `Check ("call @memcmp(&a, &b, 33)", 0);
+      `Check ("call @memcmp(&a, &b, 64)", 0);
+      `Check ("call @memcmp(&a, &b, 100)", 0);
+      `Check ("call @memcmp(&a, &b, 31)", 0);
+      `Stmt "store b+32, 66 as u8";
+      `Check ("call @memcmp(&a, &b, 33)", -1);
+      `Check ("call @memcmp(&a, &b, 32)", 0);
+      `Stmt "store b+32, 65 as u8";
+      `Stmt "store b+63, 66 as u8";
+      `Check ("call @memcmp(&a, &b, 64)", -1);
+      `Check ("call @memcmp(&a, &b, 100)", -1);
+      `Stmt "store b+63, 65 as u8";
+      `Stmt "store b+31, 66 as u8";
+      `Check ("call @memcmp(&a, &b, 64)", -1);
+      `Stmt "store b+31, 65 as u8";
+      `Stmt "store a+40, 255 as u8";
+      `Stmt "store b+40, 0 as u8";
+      `Check ("call @memcmp(&a, &b, 100)", 255);
+      `Stmt "store a+40, 0 as u8";
+      `Stmt "store b+40, 255 as u8";
+      `Check ("call @memcmp(&a, &b, 100)", -255);
+      `Stmt "store a+40, 65 as u8";
+      `Stmt "store b+40, 65 as u8";
+      `Stmt "store b+99, 66 as u8";
+      `Check ("call @memcmp(&a, &b, 100)", -1);
+      `Stmt "store b+99, 65 as u8";
+      `Stmt "a3 = add a, 3";
+      `Stmt "b5 = add b, 5";
+      `Check ("call @memcmp(&a3, &b5, 64)", 0);
+      `Stmt "!a3";
+      `Stmt "!b5";
+      `Stmt "store b+68, 66 as u8";
+      `Stmt "a3 = add a, 3";
+      `Stmt "b5 = add b, 5";
+      `Check ("call @memcmp(&a3, &b5, 64)", -1);
+      `Stmt "!a3";
+      `Stmt "!b5";
+      `Stmt "store b+68, 65 as u8";
+      `Check ("call @sa_string_starts_with(&a, 100, &b, 40)", 1);
+      `Stmt "store b+39, 66 as u8";
+      `Check ("call @sa_string_starts_with(&a, 100, &b, 40)", 0);
+      `Stmt "store b+39, 65 as u8";
+      `Stmt "store b+8, 66 as u8";
+      `Check ("call @sa_string_starts_with(&a, 100, &b, 40)", 0);
+      `Stmt "store b+8, 65 as u8";
+      `Stmt "store a+40, 66 as u8";
+      `Check ("call @sa_string_starts_with(&a, 100, &b, 40)", 1);
+      `Check ("call @sa_string_ends_with(&a, 100, &b, 40)", 1);
+      `Stmt "store a+40, 65 as u8";
+      `Stmt "store a+59, 66 as u8";
+      `Check ("call @sa_string_ends_with(&a, 100, &b, 40)", 1);
+      `Stmt "store a+60, 66 as u8";
+      `Check ("call @sa_string_ends_with(&a, 100, &b, 40)", 0);
+      `Stmt "store a+59, 65 as u8";
+      `Stmt "store a+60, 65 as u8";
+      `Stmt "store b+0, 66 as u8";
+      `Check ("call @sa_string_starts_with(&a, 100, &b, 40)", 0);
+      `Check ("call @sa_string_ends_with(&a, 100, &b, 40)", 0);
+      `Stmt "store b+0, 65 as u8";
+      `Check ("call @sa_string_starts_with(&a, 100, &b, 7)", 1);
+      `Stmt "store b+6, 66 as u8";
+      `Check ("call @sa_string_starts_with(&a, 100, &b, 7)", 0);
+      `Check ("call @sa_string_starts_with(&a, 100, &b, 6)", 1);
+      `Stmt "store b+6, 65 as u8";
+      `Check ("call @sa_string_ends_with(&a, 100, &b, 7)", 1);
+      `Stmt "store b+6, 66 as u8";
+      `Check ("call @sa_string_ends_with(&a, 100, &b, 7)", 0);
+      `Stmt "store b+6, 65 as u8";
+      `Check ("call @sa_string_starts_with(&a, 100, &b, 8)", 1);
+      `Check ("call @sa_string_ends_with(&a, 100, &b, 8)", 1);
+      `Stmt "store b+7, 66 as u8";
+      `Check ("call @sa_string_starts_with(&a, 100, &b, 8)", 0);
+      `Check ("call @sa_string_ends_with(&a, 100, &b, 8)", 0);
+      `Stmt "store b+7, 65 as u8";
+      `Check ("call @sa_string_starts_with(&a, 100, &b, 0)", 1);
+      `Check ("call @sa_string_ends_with(&a, 100, &b, 0)", 1);
+      `Check ("call @sa_string_starts_with(&a, 100, &b, 101)", 0);
+      `Check ("call @sa_string_ends_with(&a, 100, &b, 101)", 0);
+      `Check ("call @sa_string_starts_with(&a, 100, &b, 100)", 1);
+      `Check ("call @sa_string_ends_with(&a, 100, &b, 100)", 1);
+      `Stmt "store b+99, 66 as u8";
+      `Check ("call @sa_string_starts_with(&a, 100, &b, 100)", 0);
+      `Check ("call @sa_string_ends_with(&a, 100, &b, 100)", 0);
+      `Stmt "store b+99, 65 as u8" ]
+  in
+  let nchecks =
+    List.length
+      (List.filter (function `Check _ -> true | `Stmt _ -> false) steps)
+  in
+  let body = Buffer.create 8192 in
+  List.iter
+    (function
+      | `Stmt s -> Printf.bprintf body "    %s\n" s
+      | `Check (expr, want) ->
+          Printf.bprintf body
+            "    r = %s\n    c = call @chk(r, %d)\n    cnt = add cnt, c\n    !c\n    !r\n"
+            expr want)
+    steps;
+  let src =
+    prog
+      (Printf.sprintf
+         {|@extern memcmp(&a: ptr, &b: ptr, len: u64) -> i32
+@extern sa_string_starts_with(&hay: ptr, hay_len: u64, &ndl: ptr, ndl_len: u64) -> i64
+@extern sa_string_ends_with(&hay: ptr, hay_len: u64, &ndl: ptr, ndl_len: u64) -> i64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    ok = eq v, want
+    !v
+    !want
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    return 1
+L_N:
+    !ok
+    return 0
+@ffi_wrapper main() -> i32:
+L_ENTRY:
+    a = alloc 256
+    b = alloc 256
+    cnt = 0 as i64
+    i = 0 as i64
+    jmp L_FILL
+L_FILL:
+    p = add a, i
+    store p+0, 65 as u8
+    !p
+    q = add b, i
+    store q+0, 65 as u8
+    !q
+    i = add i, 1
+    lt = slt i, 128
+    br lt -> L_FILL, L_T1
+L_T1:
+    !lt
+%s    !a
+    !b
+    !i
+    ok = eq cnt, %d
+    !cnt
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}
+         (Buffer.contents body) nchecks)
+  in
+  expect_run "wide compare interp" src 0 "ok\n";
+  (try
+     let m = Compile.load_source ~filename:"<test>" src in
+     ignore (Compile.verify m);
+     let asm = Emit_asm.emit_asm m in
+     report "wide compare asm text"
+       (Util.contains asm ".Lmemcmp_32:"
+        && Util.contains asm ".Lsw_wide:"
+        && Util.contains asm ".Lew_wide:")
+       "32B memcmp / qword affix loops not emitted";
+     let dir =
+       let base = Filename.temp_file "ocaml_sci_wcmp_" "" in
+       (try Sys.remove base with _ -> ());
+       Unix.mkdir base 0o755; base
+     in
+     let spath = Filename.concat dir "wcmp.s" in
+     let opath = Filename.concat dir "wcmp.o" in
+     let bpath = Filename.concat dir "wcmp" in
+     let oc = open_out spath in output_string oc asm; close_out oc;
+     let code = Sys.command
+       (Printf.sprintf "as -o %s %s && ld -o %s %s && timeout 20 %s > %s.out"
+          opath spath bpath opath bpath bpath) in
+     let out =
+       try let ic = open_in (bpath ^ ".out") in
+         let s = really_input_string ic (in_channel_length ic) in
+         close_in ic; s
+       with _ -> ""
+     in
+     report "wide compare asm" (code = 0 && out = "ok\n")
+       (Printf.sprintf "code=%d out=[%s]" code out)
+   with e -> report "wide compare asm" false (Printexc.to_string e))
+
+(* wide scan (komodo startup): sa_string_index_of non-fold needle >=8
+   compares qwords with overlapping tail; sa_str_is_ascii >=8 SWAR
+   high-bit test.  Semantics: first match index, from offset, fold
+   still byte path, needle 0/7/8/40, diffs at tail, ascii high byte
+   at edges.  Dual route: interp + ASM. *)
+let test_wide_scan () =
+  let steps =
+    [ `Check ("call @sa_string_index_of(&a, 100, &b, 40, 0)", 0);
+      `Check ("call @sa_string_index_of(&a, 100, &b, 8, 0)", 0);
+      `Check ("call @sa_string_index_of(&a, 100, &b, 7, 0)", 0);
+      `Check ("call @sa_string_index_of(&a, 100, &b, 0, 5)", 5);
+      `Stmt "store b+39, 66 as u8";
+      `Check ("call @sa_string_index_of(&a, 100, &b, 40, 0)", -1);
+      `Stmt "store a+70, 66 as u8";
+      `Check ("call @sa_string_index_of(&a, 100, &b, 40, 0)", 31);
+      `Check ("call @sa_string_index_of(&a, 100, &b, 40, 32)", -1);
+      `Stmt "store a+70, 65 as u8";
+      `Stmt "store b+39, 65 as u8";
+      `Stmt "store b+8, 66 as u8";
+      `Check ("call @sa_string_index_of(&a, 100, &b, 40, 0)", -1);
+      `Stmt "store b+8, 65 as u8";
+      `Stmt "store b+0, 97 as u8";
+      `Check ("call @sa_string_index_of(&a, 100, &b, 40, 0)", -1);
+      `Check ("call @sa_string_index_of_fold(&a, 100, &b, 40, 0)", 0);
+      `Stmt "store b+0, 65 as u8";
+      `Check ("call @sa_string_index_of(&a, 100, &b, 101, 0)", -1);
+      `Check ("call @sa_str_is_ascii(&a, 100)", 1);
+      `Check ("call @sa_str_is_ascii(&a, 8)", 1);
+      `Check ("call @sa_str_is_ascii(&a, 7)", 1);
+      `Check ("call @sa_str_is_ascii(&a, 0)", 1);
+      `Stmt "store a+99, 200 as u8";
+      `Check ("call @sa_str_is_ascii(&a, 100)", 0);
+      `Check ("call @sa_str_is_ascii(&a, 99)", 1);
+      `Stmt "store a+99, 65 as u8";
+      `Stmt "store a+8, 128 as u8";
+      `Check ("call @sa_str_is_ascii(&a, 100)", 0);
+      `Check ("call @sa_str_is_ascii(&a, 8)", 1);
+      `Stmt "store a+8, 65 as u8";
+      `Stmt "store a+0, 255 as u8";
+      `Check ("call @sa_str_is_ascii(&a, 100)", 0);
+      `Stmt "store a+0, 65 as u8" ]
+  in
+  let nchecks =
+    List.length
+      (List.filter (function `Check _ -> true | `Stmt _ -> false) steps)
+  in
+  let body = Buffer.create 8192 in
+  List.iter
+    (function
+      | `Stmt s -> Printf.bprintf body "    %s\n" s
+      | `Check (expr, want) ->
+          Printf.bprintf body
+            "    r = %s\n    c = call @chk(r, %d)\n    cnt = add cnt, c\n    !c\n    !r\n"
+            expr want)
+    steps;
+  let src =
+    prog
+      (Printf.sprintf
+         {|@extern sa_string_index_of(&hay: ptr, hay_len: u64, &ndl: ptr, ndl_len: u64, from: u64) -> i64
+@extern sa_string_index_of_fold(&hay: ptr, hay_len: u64, &ndl: ptr, ndl_len: u64, from: u64) -> i64
+@extern sa_str_is_ascii(&p: ptr, len: u64) -> i64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    ok = eq v, want
+    !v
+    !want
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    return 1
+L_N:
+    !ok
+    return 0
+@ffi_wrapper main() -> i32:
+L_ENTRY:
+    a = alloc 256
+    b = alloc 256
+    cnt = 0 as i64
+    i = 0 as i64
+    jmp L_FILL
+L_FILL:
+    p = add a, i
+    store p+0, 65 as u8
+    !p
+    q = add b, i
+    store q+0, 65 as u8
+    !q
+    i = add i, 1
+    lt = slt i, 128
+    br lt -> L_FILL, L_T1
+L_T1:
+    !lt
+%s    !a
+    !b
+    !i
+    ok = eq cnt, %d
+    !cnt
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}
+         (Buffer.contents body) nchecks)
+  in
+  expect_run "wide scan interp" src 0 "ok\n";
+  (try
+     let m = Compile.load_source ~filename:"<test>" src in
+     ignore (Compile.verify m);
+     let asm = Emit_asm.emit_asm m in
+     report "wide scan asm text"
+       (Util.contains asm ".Lio_wide:"
+        && Util.contains asm ".Lsascii_wide:")
+       "qword index_of / SWAR is_ascii loops not emitted";
+     let dir =
+       let base = Filename.temp_file "ocaml_sci_wscan_" "" in
+       (try Sys.remove base with _ -> ());
+       Unix.mkdir base 0o755; base
+     in
+     let spath = Filename.concat dir "wscan.s" in
+     let opath = Filename.concat dir "wscan.o" in
+     let bpath = Filename.concat dir "wscan" in
+     let oc = open_out spath in output_string oc asm; close_out oc;
+     let code = Sys.command
+       (Printf.sprintf "as -o %s %s && ld -o %s %s && timeout 20 %s > %s.out"
+          opath spath bpath opath bpath bpath) in
+     let out =
+       try let ic = open_in (bpath ^ ".out") in
+         let s = really_input_string ic (in_channel_length ic) in
+         close_in ic; s
+       with _ -> ""
+     in
+     report "wide scan asm" (code = 0 && out = "ok\n")
+       (Printf.sprintf "code=%d out=[%s]" code out)
+   with e -> report "wide scan asm" false (Printexc.to_string e))
 
 (* stdlib-mapping backend exits (komodo 59956): raw errno, process CPU
    time, bare-fd IO.  Dual route: interp + ASM must agree. *)
@@ -582525,6 +583006,9 @@ let () =
   test_alloc_nozero ();
   test_heap_mt_lazy ();
   test_alloc_bump_inline ();
+  test_alloc_free_slim ();
+  test_wide_compare ();
+  test_wide_scan ();
   test_interp_alloc_cap ();
   test_interp_reserve_env_descriptor ();
   test_growvec_elem1_interp ();
