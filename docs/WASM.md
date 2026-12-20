@@ -3109,3 +3109,22 @@ unsafe 读（累计漂移披露）。
 1942/1942，test_wasm 76/76，
 缺口 0。契约项仍等裁决。详见
 RESULT-WASM-UNIT170.md。
+
+## unit171 自选热点
+
+定价：963 collect_file 11.6、
+collect_macros 11.1、check_forbidden
+6.7；si classify 22.1（assign_call
+10.5 profile 膨胀、process 9.2
+referee）；si_build whole 9.8、
+analyses 8.8。落地：line fnw
+缩进偏移缓存（import 门/bracket
+kind/first_non_ws/trim_text 共用，
+漂移披露）；returns_owning 预扫
+融合 + callees stamp 去重（累计
+963_check -1.5%，余漂移披露）。
+探针 300 例逐字同。examples186
+705,535B 哈希不变。普查
+1942/1942，test_wasm 76/76，
+缺口 0。契约项仍等裁决。详见
+RESULT-WASM-UNIT171.md。
