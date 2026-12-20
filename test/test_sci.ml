@@ -356935,7 +356935,7 @@ let sqlite_attach113_src = {|
 @const S102 = utf8:"create view v as select y from aux.u"
 @const S103 = utf8:"create view aux.v as select y from aux.u"
 @const S104 = utf8:"select y from aux.v"
-@const S105 = utf8:"[{\"y\":2}]"
+@const S105 = utf8:"[{\"y\":2},{\"y\":1}]"
 @const S106 = utf8:"create index aux.ix on u(y)"
 @const S107 = utf8:"create index ix2 on aux.u(y)"
 @const S108 = utf8:"create table aux.fk(a references main.t(x))"
@@ -356944,7 +356944,7 @@ let sqlite_attach113_src = {|
 @const S111 = utf8:"update aux.u set y=9 where y=2"
 @const S112 = utf8:"insert into aux.u values(4) returning y"
 @const S113 = utf8:"delete from aux.u where y=9"
-@const S114 = utf8:"[{\"y\":4}]"
+@const S114 = utf8:"[{\"y\":1},{\"y\":4}]"
 @const S115 = utf8:"attach ? as aux"
 @const S116 = utf8:"insert into aux.u values(6)"
 @const S117 = utf8:"attach 1.5 as aux"
@@ -357888,7 +357888,7 @@ L_ENTRY:
     !c
     !r
     r = call @sa_node_plugin_sqlite_exec(db, &S101, 33)
-    c = call @chk(r, 1)
+    c = call @chk(r, 0)
     cnt = add cnt, c
     !c
     !r
@@ -357910,12 +357910,12 @@ L_ENTRY:
     !c
     !r
     v = load slot2+0 as u64
-    c = call @chk(v, 9)
+    c = call @chk(v, 17)
     cnt = add cnt, c
     !c
     !v
     p = load slot+0 as ptr
-    c = call @chks(&p, &S105, 9)
+    c = call @chks(&p, &S105, 17)
     cnt = add cnt, c
     !c
     !p
@@ -357971,12 +357971,12 @@ L_ENTRY:
     !c
     !r
     v = load slot2+0 as u64
-    c = call @chk(v, 9)
+    c = call @chk(v, 17)
     cnt = add cnt, c
     !c
     !v
     p = load slot+0 as ptr
-    c = call @chks(&p, &S114, 9)
+    c = call @chks(&p, &S114, 17)
     cnt = add cnt, c
     !c
     !p
@@ -358579,7 +358579,7 @@ let sqlite_attach114_src = {|
 @const S84 = utf8:"select x from main.t union select x from aux.u order by x"
 @const S85 = utf8:"[{\"x\":1},{\"x\":2},{\"x\":3},{\"x\":4}]"
 @const S86 = utf8:"select q from onlyaux union all select q from onlyb order by q"
-@const S87 = utf8:"[{\"q\":2},{\"q\":5},{\"q\":6}]"
+@const S87 = utf8:"[{\"q\":2},{\"q\":5},{\"q\":6},{\"q\":7}]"
 @const S88 = utf8:"select x from main.t where x in (select x from aux.u) order by x"
 @const S89 = utf8:"[{\"x\":1},{\"x\":3}]"
 @const S90 = utf8:"select x from main.t where exists(select * from aux.u where u.x=t.x) order by x"
@@ -358647,6 +358647,8 @@ let sqlite_attach114_src = {|
 @const S152 = utf8:"select t.x as x from main.t join f.ft on t.x=ft.x"
 @const S153 = utf8:"create table t(x)"
 @const S154 = utf8:"insert into t values(2),(7)"
+@const S155 = utf8:"[{\"x\":2,\"y\":\"b\",\"x:1\":2,\"z\":\"q\"}]"
+@const S156 = utf8:"[{\"q\":6},{\"q\":7}]"
 @const OK_MSG = utf8:"ok\n"
 @const ERR_MSG = utf8:"err\n"
 @extern sa_node_plugin_sqlite_open(&path: ptr, path_len: u64, &out_db: ptr) -> i32
@@ -359290,7 +359292,7 @@ L_ENTRY:
     !c
     !r
     r = call @sa_node_plugin_sqlite_exec(db, &S82, 27)
-    c = call @chk(r, 1)
+    c = call @chk(r, 0)
     cnt = add cnt, c
     !c
     !r
@@ -359302,12 +359304,12 @@ L_ENTRY:
     !c
     !r
     v = load slot2+0 as u64
-    c = call @chk(v, 9)
+    c = call @chk(v, 17)
     cnt = add cnt, c
     !c
     !v
     p = load slot+0 as ptr
-    c = call @chks(&p, &S73, 9)
+    c = call @chks(&p, &S156, 17)
     cnt = add cnt, c
     !c
     !p
@@ -359336,12 +359338,12 @@ L_ENTRY:
     !c
     !r
     v = load slot2+0 as u64
-    c = call @chk(v, 25)
+    c = call @chk(v, 33)
     cnt = add cnt, c
     !c
     !v
     p = load slot+0 as ptr
-    c = call @chks(&p, &S87, 25)
+    c = call @chks(&p, &S87, 33)
     cnt = add cnt, c
     !c
     !p
@@ -359854,17 +359856,27 @@ L_ENTRY:
     !c
     !r
     r = call @sa_node_plugin_sqlite_exec(db, &S134, 64)
-    c = call @chk(r, 1)
+    c = call @chk(r, 0)
     cnt = add cnt, c
     !c
     !r
     store slot+0, 77 as i64
     store slot2+0, 77 as i64
     r = call @sa_node_plugin_sqlite_query_json(db, &S135, 19, &slot, &slot2)
-    c = call @chk(r, 1)
+    c = call @chk(r, 0)
     cnt = add cnt, c
     !c
     !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 33)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S155, 33)
+    cnt = add cnt, c
+    !c
+    !p
     r = call @sa_node_plugin_sqlite_exec(db, &S136, 56)
     c = call @chk(r, 1)
     cnt = add cnt, c
@@ -360066,7 +360078,1728 @@ L_ENTRY:
     cnt = add cnt, c
     !c
     !r
-    ok = eq cnt, 248
+    ok = eq cnt, 250
+    !cnt
+    !slot
+    !slot2
+    !slot3
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}
+
+let sqlite_attach115_src = {|
+@const S1 = utf8:"sq115_aux.db"
+@const S2 = utf8:"sq115_aux.db.lock"
+@const S3 = utf8:"sq115_main.db"
+@const S4 = utf8:"sq115_main.db.lock"
+@const S5 = utf8:":memory:"
+@const S6 = utf8:"attach ':memory:' as aux"
+@const S7 = utf8:"attach ':memory:' as b"
+@const S8 = utf8:"create table t(id integer primary key, v)"
+@const S9 = utf8:"insert into t values(1,'a')"
+@const S10 = utf8:"create table m(id, v)"
+@const S11 = utf8:"insert into m values(3,'c'),(4,'d')"
+@const S12 = utf8:"create table aux.t(id integer primary key, v)"
+@const S13 = utf8:"insert into aux.t values(2,'b')"
+@const S14 = utf8:"create table aux.s(id, v)"
+@const S15 = utf8:"insert into aux.s values(1,'a'),(2,'b')"
+@const S16 = utf8:"create view aux.vs as select * from s"
+@const S17 = utf8:"create table b.w(id, v)"
+@const S18 = utf8:"insert into b.w values(5,'e')"
+@const S19 = utf8:"insert into aux.t select * from main.m where id=3"
+@const S20 = utf8:"select * from aux.t order by id"
+@const S21 = utf8:"[{\"id\":2,\"v\":\"b\"},{\"id\":3,\"v\":\"c\"}]"
+@const S22 = utf8:"insert into main.t select * from aux.s where id=2"
+@const S23 = utf8:"select * from main.t order by id"
+@const S24 = utf8:"[{\"id\":1,\"v\":\"a\"},{\"id\":2,\"v\":\"b\"}]"
+@const S25 = utf8:"insert into t select * from aux.s where id=1"
+@const S26 = utf8:"insert into t select * from b.w"
+@const S27 = utf8:"select * from main.t order by id"
+@const S28 = utf8:"[{\"id\":1,\"v\":\"a\"},{\"id\":2,\"v\":\"b\"},{\"id\":5,\"v\":\"e\"}]"
+@const S29 = utf8:"insert into aux.t select * from t where id=5"
+@const S30 = utf8:"select * from aux.t order by id"
+@const S31 = utf8:"[{\"id\":2,\"v\":\"b\"},{\"id\":3,\"v\":\"c\"},{\"id\":5,\"v\":\"e\"}]"
+@const S32 = utf8:"insert into aux.s values(6,'f')"
+@const S33 = utf8:"insert into main.t select * from s where id=6"
+@const S34 = utf8:"insert into b.w select * from aux.vs where id=6"
+@const S35 = utf8:"select * from b.w order by id"
+@const S36 = utf8:"[{\"id\":5,\"v\":\"e\"},{\"id\":6,\"v\":\"f\"}]"
+@const S37 = utf8:"insert into aux.t(v, id) select v, id+10 from main.m where id=?"
+@const S38 = utf8:"select * from aux.t order by id"
+@const S39 = utf8:"[{\"id\":2,\"v\":\"b\"},{\"id\":3,\"v\":\"c\"},{\"id\":5,\"v\":\"e\"},{\"id\":14,\"v\":\"d\"}]"
+@const S40 = utf8:"insert or ignore into aux.t select * from main.m"
+@const S41 = utf8:"select count(*) as n from aux.t"
+@const S42 = utf8:"[{\"n\":5}]"
+@const S43 = utf8:"update aux.s set v='z' where id=1"
+@const S44 = utf8:"insert or replace into main.t select * from aux.s where id=1"
+@const S45 = utf8:"select v from main.t where id=1"
+@const S46 = utf8:"[{\"v\":\"z\"}]"
+@const S47 = utf8:"update b.w set v='y' where id=5"
+@const S48 = utf8:"replace into aux.t select * from b.w where id=5"
+@const S49 = utf8:"select v from aux.t where id=5"
+@const S50 = utf8:"[{\"v\":\"y\"}]"
+@const S51 = utf8:"update main.m set v='q' where id=3"
+@const S52 = utf8:"insert into aux.t select * from main.m where id=3 on conflict(id) do update set v=excluded.v"
+@const S53 = utf8:"select v from aux.t where id=3"
+@const S54 = utf8:"[{\"v\":\"q\"}]"
+@const S55 = utf8:"insert into main.t select * from aux.s where id=2 on conflict(id) do nothing"
+@const S56 = utf8:"select v from main.t where id=2"
+@const S57 = utf8:"[{\"v\":\"b\"}]"
+@const S58 = utf8:"insert into aux.t select * from b.w where id=6 returning id, v"
+@const S59 = utf8:"[{\"id\":6,\"v\":\"f\"}]"
+@const S60 = utf8:"insert into main.t values(7,'g') returning id, (select id from aux.t where id=14) as mx"
+@const S61 = utf8:"[{\"id\":7,\"mx\":14}]"
+@const S62 = utf8:"insert into nope.t select * from main.m"
+@const S63 = utf8:"insert into aux.t select * from nope.s"
+@const S64 = utf8:"insert into aux.t select * from aux.zzz"
+@const S65 = utf8:"insert into aux.zzz select * from main.m"
+@const S66 = utf8:"insert into aux.t select id from main.m"
+@const S67 = utf8:"insert into temp.t select * from main.m"
+@const S68 = utf8:"insert into \"aux\".t select * from main.m"
+@const S69 = utf8:"insert into aux.vs select * from main.m"
+@const S70 = utf8:"insert into aux.t select id+20, v from aux.t where id=2"
+@const S71 = utf8:"insert into aux.s select * from main.m where id=4"
+@const S72 = utf8:"create table aux.n as select * from main.m"
+@const S73 = utf8:"select * from aux.n order by id"
+@const S74 = utf8:"[{\"id\":3,\"v\":\"q\"},{\"id\":4,\"v\":\"d\"}]"
+@const S75 = utf8:"select name from main.sqlite_master where name='n'"
+@const S76 = utf8:"[]"
+@const S77 = utf8:"create table n2 as select * from aux.s where id=6"
+@const S78 = utf8:"select * from main.n2"
+@const S79 = utf8:"[{\"id\":6,\"v\":\"f\"}]"
+@const S80 = utf8:"select name from aux.sqlite_master where name='n2'"
+@const S81 = utf8:"[]"
+@const S82 = utf8:"create table b.n as select m.id as id, s.v as v from main.m join aux.s on s.id=m.id order by m.id"
+@const S83 = utf8:"select * from b.n order by id"
+@const S84 = utf8:"[{\"id\":4,\"v\":\"d\"}]"
+@const S85 = utf8:"drop table b.n"
+@const S86 = utf8:"create table b.u as select id from main.m union all select id from aux.s where id=6"
+@const S87 = utf8:"select * from b.u order by id"
+@const S88 = utf8:"[{\"id\":3},{\"id\":4},{\"id\":6}]"
+@const S89 = utf8:"create table aux.t as select * from main.m"
+@const S90 = utf8:"create table if not exists aux.t as select * from main.m"
+@const S91 = utf8:"create table if not exists aux.t as select * from nope.s"
+@const S92 = utf8:"create table aux.t as select * from aux.zzz"
+@const S93 = utf8:"create table aux.vs as select * from main.m"
+@const S94 = utf8:"create table b.c(a, b) as select * from main.m"
+@const S95 = utf8:"select * from b.c order by a"
+@const S96 = utf8:"[{\"a\":3,\"b\":\"q\"},{\"a\":4,\"b\":\"d\"}]"
+@const S97 = utf8:"drop table b.u"
+@const S98 = utf8:"create table b.p as select ? as x from main.m where id=3"
+@const S99 = utf8:"select * from b.p"
+@const S100 = utf8:"[{\"x\":9}]"
+@const S101 = utf8:"insert into b.w select id from main.m"
+@const S102 = utf8:"insert into aux.t select * from main.m where id=99"
+@const S103 = utf8:"create table aux.x as select * from main.m"
+@const S104 = utf8:"create table main.x as select * from aux.s"
+@const S105 = utf8:"drop table b.p"
+@const S106 = utf8:"drop table b.c"
+@const S107 = utf8:"create table b.x as select * from main.t join aux.t on t.id=t.id"
+@const S108 = utf8:"create table b.x as select t.id as id from main.t join aux.s on s.id=t.id order by t.id"
+@const S109 = utf8:"select * from b.x order by id"
+@const S110 = utf8:"[{\"id\":1},{\"id\":2},{\"id\":6}]"
+@const S111 = utf8:"insert into b.w select rootpage, name from main.sqlite_master where name='m'"
+@const S112 = utf8:"select * from b.w where id=0"
+@const S113 = utf8:"[{\"id\":0,\"v\":\"m\"}]"
+@const S114 = utf8:"create table b.y as select * from b.sqlite_master join main.m on m.id=3"
+@const S115 = utf8:"begin"
+@const S116 = utf8:"insert into aux.t select id+30, v from main.m where id=3"
+@const S117 = utf8:"create table b.tx as select * from aux.s where id=6"
+@const S118 = utf8:"rollback"
+@const S119 = utf8:"select count(*) as n from aux.t where id=33"
+@const S120 = utf8:"[{\"n\":0}]"
+@const S121 = utf8:"select name from b.sqlite_master where name='tx'"
+@const S122 = utf8:"[]"
+@const S123 = utf8:"begin"
+@const S124 = utf8:"insert into aux.t select id+30, v from main.m where id=3"
+@const S125 = utf8:"savepoint sp"
+@const S126 = utf8:"insert into aux.t select id+40, v from main.m where id=3"
+@const S127 = utf8:"rollback to sp"
+@const S128 = utf8:"commit"
+@const S129 = utf8:"select count(*) as n from aux.t where id=33"
+@const S130 = utf8:"[{\"n\":1}]"
+@const S131 = utf8:"select count(*) as n from aux.t where id=43"
+@const S132 = utf8:"[{\"n\":0}]"
+@const S133 = utf8:"pragma query_only=on"
+@const S134 = utf8:"insert into aux.t select * from main.m where id=99"
+@const S135 = utf8:"create table b.q as select * from main.m"
+@const S136 = utf8:"create table if not exists aux.t as select * from main.m"
+@const S137 = utf8:"insert into aux.t select * from aux.zzz"
+@const S138 = utf8:"pragma query_only=off"
+@const S139 = utf8:"insert into b.w select * from main.m where id=99"
+@const S140 = utf8:"detach b"
+@const S141 = utf8:":memory:"
+@const S142 = utf8:"attach ':memory:' as aux"
+@const S143 = utf8:"create table m(id, v)"
+@const S144 = utf8:"insert into m values(3,'c')"
+@const S145 = utf8:"create table aux.t(id integer primary key, v)"
+@const S146 = utf8:"create table aux.log(x)"
+@const S147 = utf8:"create trigger aux.tr after insert on t begin insert into log values(new.id); end"
+@const S148 = utf8:"insert into aux.t select * from main.m"
+@const S149 = utf8:"select * from aux.log"
+@const S150 = utf8:"[{\"x\":3}]"
+@const S151 = utf8:"drop table aux.log"
+@const S152 = utf8:"create table aux.p(id integer primary key)"
+@const S153 = utf8:"insert into aux.p values(3)"
+@const S154 = utf8:"create table aux.ch(id references p(id))"
+@const S155 = utf8:"insert into aux.ch select id from main.m"
+@const S156 = utf8:"insert into main.m values(9,'z')"
+@const S157 = utf8:"insert into aux.ch select id from main.m where id=9"
+@const S158 = utf8:"select * from aux.ch"
+@const S159 = utf8:"[{\"id\":3}]"
+@const S160 = utf8:"insert into aux.t select * from main.m where id=9"
+@const S161 = utf8:"sq115_main.db"
+@const S162 = utf8:"create table t(id, v)"
+@const S163 = utf8:"insert into t values(1,'a'),(2,'b')"
+@const S164 = utf8:"attach 'sq115_aux.db' as aux"
+@const S165 = utf8:"create table aux.t(id, v)"
+@const S166 = utf8:"insert into aux.t select * from main.t"
+@const S167 = utf8:"create table aux.n as select * from main.t where id=2"
+@const S168 = utf8:"sq115_main.db"
+@const S169 = utf8:"attach 'sq115_aux.db' as aux"
+@const S170 = utf8:"select * from aux.t order by id"
+@const S171 = utf8:"[{\"id\":1,\"v\":\"a\"},{\"id\":2,\"v\":\"b\"}]"
+@const S172 = utf8:"select * from aux.n"
+@const S173 = utf8:"[{\"id\":2,\"v\":\"b\"}]"
+@const S174 = utf8:"select name from main.sqlite_master where name='n'"
+@const S175 = utf8:"[]"
+@const S176 = utf8:":memory:"
+@const S177 = utf8:"create table m(id, v)"
+@const S178 = utf8:"insert into m values(8,'h')"
+@const S179 = utf8:"attach 'file:sq115_aux.db?mode=ro' as ro"
+@const S180 = utf8:"insert into ro.t select * from main.m"
+@const S181 = utf8:"create table ro.x as select * from main.m"
+@const S182 = utf8:"insert into main.m select * from ro.n"
+@const S183 = utf8:"select * from main.m order by id"
+@const S184 = utf8:"[{\"id\":2,\"v\":\"b\"},{\"id\":8,\"v\":\"h\"}]"
+@const S185 = utf8:"detach ro"
+@const S186 = utf8:":memory:"
+@const S187 = utf8:"attach ':memory:' as aux"
+@const S188 = utf8:"create table m(id, v)"
+@const S189 = utf8:"insert into m values(3,'c'),(4,'c')"
+@const S190 = utf8:"create table aux.onlya(id, v)"
+@const S191 = utf8:"insert into onlya select * from main.m where id=3"
+@const S192 = utf8:"select * from aux.onlya"
+@const S193 = utf8:"[{\"id\":3,\"v\":\"c\"}]"
+@const S194 = utf8:"insert into onlya values(9,'i') returning (select id from main.m where id=4) as mx"
+@const S195 = utf8:"[{\"mx\":4}]"
+@const S196 = utf8:"create table aux.t(id integer primary key, v)"
+@const S197 = utf8:"insert aux.t select * from main.m where id=3"
+@const S198 = utf8:"insert or ignore aux.t select * from main.m"
+@const S199 = utf8:"select * from aux.t order by id"
+@const S200 = utf8:"[{\"id\":3,\"v\":\"c\"},{\"id\":4,\"v\":\"c\"}]"
+@const S201 = utf8:"create table aux.g as select v, count(*) as n from main.m group by v"
+@const S202 = utf8:"select * from aux.g"
+@const S203 = utf8:"[{\"v\":\"c\",\"n\":2}]"
+@const S204 = utf8:"sq115_aux.db"
+@const S205 = utf8:"sq115_aux.db.lock"
+@const S206 = utf8:"sq115_main.db"
+@const S207 = utf8:"sq115_main.db.lock"
+@const S208 = utf8:"sq115_aux.db"
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@extern sa_node_plugin_sqlite_open(&path: ptr, path_len: u64, &out_db: ptr) -> i32
+@extern sa_node_plugin_sqlite_close(db: u64) -> i32
+@extern sa_node_plugin_sqlite_exec(db: u64, &sql: ptr, sql_len: u64) -> i32
+@extern sa_node_plugin_sqlite_query_json(db: u64, &sql: ptr, sql_len: u64, &out_ptr: ptr, &out_len: ptr) -> i32
+@extern sa_node_plugin_sqlite_prepare(db: u64, &sql: ptr, sql_len: u64, &out_stmt: ptr) -> i32
+@extern sa_node_plugin_sqlite_bind_int(stmt: u64, index: u64, value: i64) -> i32
+@extern sa_node_plugin_sqlite_finalize(stmt: u64) -> i32
+@extern sa_node_plugin_sqlite_step_json(stmt: u64, &out_ready: ptr, &out_ptr: ptr, &out_len: ptr) -> i32
+@extern sa_std_fs_remove(&path: ptr, path_len: u64) -> i32
+@extern sa_std_fs_exists(&path: ptr, path_len: u64) -> i32
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chks(&p: ptr, &e: ptr, len: i64) -> i64:
+L_ENTRY:
+    i = 0
+    jmp L_H
+L_H:
+    done = uge i, len
+    br done -> L_Y, L_B
+L_B:
+    q = add p, i
+    a = load q+0 as u8
+    !q
+    q = add e, i
+    b = load q+0 as u8
+    !q
+    same = eq a, b
+    !a
+    !b
+    br same -> L_NX, L_N
+L_NX:
+    !same
+    !done
+    i = add i, 1
+    jmp L_H
+L_Y:
+    !done
+    !i
+    return 1
+L_N:
+    !same
+    !done
+    !i
+    return 0
+@ffi_wrapper main() -> i32:
+L_ENTRY:
+    cnt = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    slot3 = alloc 64
+    r = call @sa_std_fs_remove(&S1, 12)
+    !r
+    r = call @sa_std_fs_remove(&S2, 17)
+    !r
+    r = call @sa_std_fs_remove(&S3, 13)
+    !r
+    r = call @sa_std_fs_remove(&S4, 18)
+    !r
+    store slot+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_open(&S5, 8, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    db = load slot+0 as u64
+    c = ne db, 0
+    cnt = add cnt, c
+    !c
+    r = call @sa_node_plugin_sqlite_exec(db, &S6, 24)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S7, 22)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S8, 41)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S9, 27)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S10, 21)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S11, 35)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S12, 45)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S13, 31)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S14, 25)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S15, 39)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S16, 37)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S17, 23)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S18, 29)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S19, 49)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S20, 31, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 35)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S21, 35)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_exec(db, &S22, 49)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S23, 32, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 35)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S24, 35)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_exec(db, &S25, 44)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S26, 31)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S27, 32, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 52)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S28, 52)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_exec(db, &S29, 44)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S30, 31, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 52)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S31, 52)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_exec(db, &S32, 31)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S33, 45)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S34, 47)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S35, 29, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 35)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S36, 35)
+    cnt = add cnt, c
+    !c
+    !p
+    store slot3+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_prepare(db, &S37, 63, &slot3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    stmt = load slot3+0 as u64
+    c = ne stmt, 0
+    cnt = add cnt, c
+    !c
+    r = call @sa_node_plugin_sqlite_bind_int(stmt, 1, 4)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    store slot3+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_step_json(stmt, &slot, &slot2, &slot3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_node_plugin_sqlite_finalize(stmt)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !stmt
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S38, 31, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 70)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S39, 70)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_exec(db, &S40, 48)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S41, 31, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S42, 9)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_exec(db, &S43, 33)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S44, 60)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S45, 31, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 11)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S46, 11)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_exec(db, &S47, 31)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S48, 47)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S49, 30, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 11)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S50, 11)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_exec(db, &S51, 34)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S52, 92)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S53, 30, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 11)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S54, 11)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_exec(db, &S55, 76)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S56, 31, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 11)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S57, 11)
+    cnt = add cnt, c
+    !c
+    !p
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S58, 62, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 18)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S59, 18)
+    cnt = add cnt, c
+    !c
+    !p
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S60, 87, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 18)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S61, 18)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_exec(db, &S62, 39)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S63, 38)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S64, 39)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S65, 40)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S66, 39)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S67, 39)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S68, 40)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S69, 39)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S70, 55)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S71, 49)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S72, 42)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S73, 31, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 35)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S74, 35)
+    cnt = add cnt, c
+    !c
+    !p
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S75, 50, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S76, 2)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_exec(db, &S77, 49)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S78, 21, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 18)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S79, 18)
+    cnt = add cnt, c
+    !c
+    !p
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S80, 50, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S81, 2)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_exec(db, &S82, 97)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S83, 29, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 18)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S84, 18)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_exec(db, &S85, 14)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S86, 83)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S87, 29, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 28)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S88, 28)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_exec(db, &S89, 42)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S90, 56)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S91, 56)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S92, 43)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S93, 43)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S94, 46)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S95, 28, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 33)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S96, 33)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_exec(db, &S97, 14)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot3+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_prepare(db, &S98, 56, &slot3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    stmt = load slot3+0 as u64
+    c = ne stmt, 0
+    cnt = add cnt, c
+    !c
+    r = call @sa_node_plugin_sqlite_bind_int(stmt, 1, 9)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    store slot3+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_step_json(stmt, &slot, &slot2, &slot3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_node_plugin_sqlite_finalize(stmt)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !stmt
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S99, 17, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S100, 9)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_exec(db, &S101, 37)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S102, 50)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S103, 42)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S104, 42)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S105, 14)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S106, 14)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S107, 64)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S108, 87)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S109, 29, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 28)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S110, 28)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_exec(db, &S111, 76)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S112, 28, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 18)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S113, 18)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_exec(db, &S114, 71)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S115, 5)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S116, 56)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S117, 51)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S118, 8)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S119, 43, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S120, 9)
+    cnt = add cnt, c
+    !c
+    !p
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S121, 48, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S122, 2)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_exec(db, &S123, 5)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S124, 56)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S125, 12)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S126, 56)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S127, 14)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S128, 6)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S129, 43, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S130, 9)
+    cnt = add cnt, c
+    !c
+    !p
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S131, 43, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S132, 9)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_exec(db, &S133, 20)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S134, 50)
+    c = call @chk(r, 8)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S135, 40)
+    c = call @chk(r, 8)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S136, 56)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S137, 39)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S138, 21)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot3+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_prepare(db, &S139, 48, &slot3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    stmt = load slot3+0 as u64
+    c = ne stmt, 0
+    cnt = add cnt, c
+    !c
+    r = call @sa_node_plugin_sqlite_exec(db, &S140, 8)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    store slot3+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_step_json(stmt, &slot, &slot2, &slot3)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_node_plugin_sqlite_finalize(stmt)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !stmt
+    r = call @sa_node_plugin_sqlite_close(db)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !db
+    store slot+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_open(&S141, 8, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    db = load slot+0 as u64
+    c = ne db, 0
+    cnt = add cnt, c
+    !c
+    r = call @sa_node_plugin_sqlite_exec(db, &S142, 24)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S143, 21)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S144, 27)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S145, 45)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S146, 23)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S147, 81)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S148, 38)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S149, 21, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S150, 9)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_exec(db, &S151, 18)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S152, 42)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S153, 27)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S154, 40)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S155, 40)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S156, 32)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S157, 51)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S158, 20, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 10)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S159, 10)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_exec(db, &S160, 49)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_close(db)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !db
+    store slot+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_open(&S161, 13, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    db = load slot+0 as u64
+    c = ne db, 0
+    cnt = add cnt, c
+    !c
+    r = call @sa_node_plugin_sqlite_exec(db, &S162, 21)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S163, 35)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S164, 28)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S165, 25)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S166, 38)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S167, 53)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_close(db)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !db
+    store slot+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_open(&S168, 13, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    db = load slot+0 as u64
+    c = ne db, 0
+    cnt = add cnt, c
+    !c
+    r = call @sa_node_plugin_sqlite_exec(db, &S169, 28)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S170, 31, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 35)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S171, 35)
+    cnt = add cnt, c
+    !c
+    !p
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S172, 19, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 18)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S173, 18)
+    cnt = add cnt, c
+    !c
+    !p
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S174, 50, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S175, 2)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_close(db)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !db
+    store slot+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_open(&S176, 8, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    db = load slot+0 as u64
+    c = ne db, 0
+    cnt = add cnt, c
+    !c
+    r = call @sa_node_plugin_sqlite_exec(db, &S177, 21)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S178, 27)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S179, 40)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S180, 37)
+    c = call @chk(r, 8)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S181, 41)
+    c = call @chk(r, 8)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S182, 37)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S183, 32, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 35)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S184, 35)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_exec(db, &S185, 9)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_close(db)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !db
+    store slot+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_open(&S186, 8, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    db = load slot+0 as u64
+    c = ne db, 0
+    cnt = add cnt, c
+    !c
+    r = call @sa_node_plugin_sqlite_exec(db, &S187, 24)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S188, 21)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S189, 35)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S190, 29)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S191, 49)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S192, 23, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 18)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S193, 18)
+    cnt = add cnt, c
+    !c
+    !p
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S194, 82, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 10)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S195, 10)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_exec(db, &S196, 45)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S197, 44)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S198, 43)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S199, 31, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 35)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S200, 35)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_exec(db, &S201, 68)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S202, 19, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 17)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S203, 17)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_close(db)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !db
+    r = call @sa_std_fs_remove(&S204, 12)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_remove(&S205, 17)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_remove(&S206, 13)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_remove(&S207, 18)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_exists(&S208, 12)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    !r
+    ok = eq cnt, 267
     !cnt
     !slot
     !slot2
@@ -362472,7 +364205,8 @@ let test_sqlite () =
       ("sqlite uri111", sqlite_uri111_src);
       ("sqlite vacuum112", sqlite_vacuum112_src);
       ("sqlite attach113", sqlite_attach113_src);
-      ("sqlite attach114", sqlite_attach114_src) ];
+      ("sqlite attach114", sqlite_attach114_src);
+      ("sqlite attach115", sqlite_attach115_src) ];
 
   (* unit 98 cross-backend persistence phases *)
   let cross_path = "sq98_cross.db" in
