@@ -3001,7 +3001,8 @@ let emit_c (m : module_) : string =
          || s.fname = "select" || s.fname = "accept"
          || s.fname = "setsid" || s.fname = "gettimeofday"
          || s.fname = "mkdir" || s.fname = "pipe"
-         || s.fname = "waitpid" || s.fname = "kill")
+         || s.fname = "waitpid" || s.fname = "kill"
+         || s.fname = "stat")
       externs
   then begin
     emit "#if !defined(_WIN32)";
@@ -3100,6 +3101,23 @@ let emit_c (m : module_) : string =
          beside it is compatible.  Windows has no
          kill, registered. *)
       emit "extern int kill(int, int);";
+    if List.exists (fun s -> s.fname = "stat") externs then begin
+      (* stat (inventory113): POSIX name with no ISO C
+         declaration; without this a stat-only
+         program's call is implicit (measured under
+         -Werror=implicit-function-declaration).  The
+         prototype needs struct stat, so it carries a
+         guarded <sys/stat.h> include (the select
+         shape); the fs helper chunk's identical
+         declaration beside it is compatible.
+         Windows has _stat, registered. *)
+      emit "#if defined(__has_include)";
+      emit "# if __has_include(<sys/stat.h>)";
+      emit "#  include <sys/stat.h>";
+      emit "# endif";
+      emit "#endif";
+      emit "extern int stat(const char *, struct stat *);"
+    end;
     if List.exists (fun s -> s.fname = "gettimeofday") externs then begin
       (* gettimeofday (inventory108): POSIX name with no
          ISO C declaration; without this a

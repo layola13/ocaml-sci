@@ -33141,6 +33141,251 @@ L_E:
     "fails=0 e=42,22,22,3,3,3,42,42,3\n";
   expect_run "interp kill" kill_src 0
     "fails=0 e=42,22,22,3,3,3,42,42,3\n";
+  (* stat (inventory113): rank 6 in the muse 74375
+     order (ococ call frequency 74, after kill);
+     emit_c is true libc stat but the interpreter
+     rejected it as an unknown extern, and the C end
+     compiled implicit without an sa_fs_* name
+     (measured with
+     -Werror=implicit-function-declaration on a
+     minimal probe; emit_c now self-declares stat
+     beside kill with a guarded <sys/stat.h>
+     include, and the fs helper chunk's identical
+     declaration beside it is compatible).  Measured
+     on host glibc 2.39 (errno preset 42,
+     -fno-builtin): success follows symlinks,
+     returns 0 with errno untouched, fills the
+     144-byte struct stat (mode 24, size 48,
+     blksize 56, blocks 64, times 72/88/104, pad
+     and reserved zeroed); failure is -1 with the
+     modelled errno and the buffer untouched
+     (ENOENT missing/empty/dangling, ENOTDIR
+     through a file, ELOOP loop, ENAMETOOLONG);
+     NULL buffer is checked after the path
+     (missing + NULL is ENOENT, existing + NULL is
+     EFAULT).  The pin stats /dev/null for exact
+     fields (char device 0o20666, size 0, rdev 259,
+     nlink 1, uid/gid 0, blksize 4096, blocks 0,
+     pad/reserved zeroed over a preset), / for the
+     directory kind bits, /proc/self/exe for the
+     symlink-follow regular kind, and the failure
+     and NULL-buffer shapes; dev/ino/mtim are
+     relation-checked, nsec range-checked (the
+     interpreter splits float seconds). *)
+  let stat_src = {|@extern stat(path: ptr, buf: ptr) -> i32
+@extern __errno_location() -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@const DEVNULL = utf8:"/dev/null"
+@const ROOT = utf8:"/"
+@const SELFEXE = utf8:"/proc/self/exe"
+@const MISS = utf8:"/nonexistent-ruili-stat-xyz"
+@const EMPTY = utf8:""
+@const THRU = utf8:"/dev/null/x"
+@const F = utf8:"fails=%ld e=%d,%d,%d,%d,%d,%d,%d,%d\n"
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    fails = 0
+    buf = alloc 144
+    store buf+36, -1 as i32
+    store buf+120, -1 as i64
+    store buf+128, -1 as i64
+    store buf+136, -1 as i64
+    store ep+0, 42 as i32
+    r = call @stat(&DEVNULL, buf)
+    e1 = load ep+0 as i32
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    dev = load buf+0 as u64
+    ok = sgt dev, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    ino = load buf+8 as u64
+    ok = sgt ino, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    nlink = load buf+16 as u64
+    ok = eq nlink, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    mode = load buf+24 as u32
+    ok = eq mode, 8630
+    bad = sub 1, ok
+    fails = add fails, bad
+    uid = load buf+28 as u32
+    ok = eq uid, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    gid = load buf+32 as u32
+    ok = eq gid, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    pad = load buf+36 as u32
+    ok = eq pad, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    rdev = load buf+40 as u64
+    ok = eq rdev, 259
+    bad = sub 1, ok
+    fails = add fails, bad
+    size = load buf+48 as i64
+    ok = eq size, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    blksize = load buf+56 as i64
+    ok = eq blksize, 4096
+    bad = sub 1, ok
+    fails = add fails, bad
+    blocks = load buf+64 as i64
+    ok = eq blocks, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    msec = load buf+88 as i64
+    ok = sgt msec, 1700000000
+    bad = sub 1, ok
+    fails = add fails, bad
+    mnsec = load buf+96 as i64
+    ok = sge mnsec, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = slt mnsec, 1000000000
+    bad = sub 1, ok
+    fails = add fails, bad
+    res1 = load buf+120 as u64
+    ok = eq res1, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    res2 = load buf+128 as u64
+    ok = eq res2, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    res3 = load buf+136 as u64
+    ok = eq res3, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r2 = call @stat(&ROOT, buf)
+    e2 = load ep+0 as i32
+    ok = eq r2, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    mode2 = load buf+24 as u32
+    kind2 = and mode2, 61440
+    ok = eq kind2, 16384
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r3 = call @stat(&SELFEXE, buf)
+    e3 = load ep+0 as i32
+    ok = eq r3, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    mode3 = load buf+24 as u32
+    kind3 = and mode3, 61440
+    ok = eq kind3, 32768
+    bad = sub 1, ok
+    fails = add fails, bad
+    size3 = load buf+48 as i64
+    ok = sgt size3, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store buf+0, -777 as i64
+    store ep+0, 42 as i32
+    r4 = call @stat(&MISS, buf)
+    e4 = load ep+0 as i32
+    ok = eq r4, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    sentinel = load buf+0 as i64
+    ok = eq sentinel, -777
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r5 = call @stat(&EMPTY, buf)
+    e5 = load ep+0 as i32
+    ok = eq r5, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r6 = call @stat(&THRU, buf)
+    e6 = load ep+0 as i32
+    ok = eq r6, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r7 = call @stat(&DEVNULL, 0)
+    e7 = load ep+0 as i32
+    ok = eq r7, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r8 = call @stat(&MISS, 0)
+    e8 = load ep+0 as i32
+    ok = eq r8, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    q = call @printf(&F, fails, e1, e2, e3, e4, e5, e6, e7, e8)
+    !q
+    !r8
+    !e8
+    !r7
+    !e7
+    !r6
+    !e6
+    !r5
+    !e5
+    !sentinel
+    !r4
+    !e4
+    !size3
+    !kind3
+    !mode3
+    !r3
+    !e3
+    !kind2
+    !mode2
+    !r2
+    !e2
+    !res3
+    !res2
+    !res1
+    !mnsec
+    !msec
+    !blocks
+    !blksize
+    !size
+    !rdev
+    !pad
+    !gid
+    !uid
+    !mode
+    !nlink
+    !ino
+    !dev
+    !r
+    !e1
+    !buf
+    !bad
+    !ok
+    !fails
+    !ep
+    return 0
+|} in
+  run_case "stat" (prelude ^ stat_src) 0
+    "fails=0 e=42,42,42,2,2,20,14,2\n";
+  expect_run "interp stat" stat_src 0
+    "fails=0 e=42,42,42,2,2,20,14,2\n";
+  check "interp stat loud"
+    (try
+       ignore
+         (run_str
+            "@extern stat(path: ptr, buf: ptr) -> i32\n\
+             @const P = utf8:\"/dev/null\"\n\
+             @main() -> i32:\nL_E:\n    r = call @stat(&P, 74565)\n\
+             \    !r\n    return 0\n");
+       false
+     with Interp.Runtime_error _ -> true);
   (* sa_fmt_f64_shortest differential: generated C must match the
      interpreter f64_shortest_text byte for byte (shortest round-trip
      digits, fixed for -4 <= exp10 < 16 else scientific with signed

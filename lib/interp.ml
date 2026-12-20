@@ -22818,6 +22818,121 @@ and call_builtin it name args =
        | Error e ->
            errno_set_unix it e;
            VInt (-1L))
+  | "stat" ->
+      (* stat (inventory113): rank 6 in the muse 74375
+         order of the remaining names (ococ call
+         frequency 74, after kill); emit_c is true
+         libc stat but the interpreter rejected it as
+         an unknown extern, and no preamble header
+         declared it (implicit, measured; the fs
+         helper chunk's own declaration only arrives
+         with an sa_fs_*/sa_std_fs_* name); emit_c now
+         self-declares it beside kill with a guarded
+         <sys/stat.h> include.  Semantics measured on
+         the host glibc 2.39 (errno preset 42,
+         -fno-builtin): success follows symlinks,
+         returns 0, errno untouched, and fills the
+         144-byte x86-64 struct stat (st_dev 0,
+         st_ino 8, st_nlink 16, st_mode 24, st_uid 28,
+         st_gid 32, pad 36 zeroed, st_rdev 40,
+         st_size 48, st_blksize 56, st_blocks 64,
+         st_atim 72, st_mtim 88, st_ctim 104 as
+         sec/nsec i64 pairs, reserved 120..144
+         zeroed); failure returns -1 with the modelled
+         errno and leaves the buffer untouched --
+         ENOENT (2) missing, empty, or dangling path,
+         ENOTDIR (20) through a regular file, ELOOP
+         (40) symlink loop, ENAMETOOLONG (36),
+         EACCES likewise.  A NULL path is -1/EFAULT
+         (14) in glibc; here file_cstr raises the loud
+         trap, the chdir shape.  A NULL buffer is
+         checked after the path (measured: missing
+         path + NULL buffer is -1/ENOENT, existing
+         path + NULL buffer -1/EFAULT), so the syscall
+         runs first and a NULL buffer then fails
+         -1/EFAULT exactly; a wild buffer follows the
+         loud trap on the write (non-pointer
+         Runtime_error, wild block Panic 105, negative
+         or past-cap offset Panic 101), the safe-side
+         shape, and only after a successful stat, so
+         a failing path keeps its errno.  Fields come
+         from Unix.LargeFile.stat (st_size i64);
+         st_mode is the kind bits over st_perm;
+         st_blksize/st_blocks come from the existing
+         fs_blksize_blocks helper (the core metadata
+         shape; 4096/0 fallback); the nsec fields are
+         split from OCaml's float seconds, so they
+         carry float resolution (~250 ns at the
+         current epoch), registered.  Windows has
+         _stat with a different struct, registered. *)
+      let path = file_cstr it "stat" (need 0) in
+      (match
+         (try Ok (Unix.LargeFile.stat path) with
+          | Unix.Unix_error (e, _, _) -> Error e
+          | _ -> Error Unix.EIO)
+       with
+       | Error e ->
+           errno_set_unix it e;
+           VInt (-1L)
+       | Ok st ->
+           if is_null (need 1) then begin
+             errno_set it 14;
+             VInt (-1L)
+           end
+           else begin
+             let buf = need 1 in
+             let store64 off v =
+               mem_store it (ptr_add buf off) U64 (VInt v)
+             in
+             let store32 off v =
+               mem_store it (ptr_add buf off) U32
+                 (VInt (Int64.of_int v))
+             in
+             let (blksize, blocks) = fs_blksize_blocks path in
+             let kind_bits =
+               match st.Unix.LargeFile.st_kind with
+               | Unix.S_REG -> 0o100000
+               | Unix.S_DIR -> 0o040000
+               | Unix.S_LNK -> 0o120000
+               | Unix.S_FIFO -> 0o010000
+               | Unix.S_SOCK -> 0o140000
+               | Unix.S_BLK -> 0o060000
+               | Unix.S_CHR -> 0o020000
+             in
+             let store_time off t =
+               let sec = floor t in
+               let nsec =
+                 Int64.of_float
+                   (floor (((t -. sec) *. 1e9) +. 0.5))
+               in
+               store64 off (Int64.of_float sec);
+               store64 (off + 8)
+                 (if Int64.compare nsec 1000000000L >= 0
+                  then 999999999L
+                  else if Int64.compare nsec 0L < 0 then 0L
+                  else nsec)
+             in
+             store64 0 (Int64.of_int st.Unix.LargeFile.st_dev);
+             store64 8 (Int64.of_int st.Unix.LargeFile.st_ino);
+             store64 16
+               (Int64.of_int st.Unix.LargeFile.st_nlink);
+             store32 24 (kind_bits lor st.Unix.LargeFile.st_perm);
+             store32 28 st.Unix.LargeFile.st_uid;
+             store32 32 st.Unix.LargeFile.st_gid;
+             store32 36 0;
+             store64 40
+               (Int64.of_int st.Unix.LargeFile.st_rdev);
+             store64 48 st.Unix.LargeFile.st_size;
+             store64 56 blksize;
+             store64 64 blocks;
+             store_time 72 st.Unix.LargeFile.st_atime;
+             store_time 88 st.Unix.LargeFile.st_mtime;
+             store_time 104 st.Unix.LargeFile.st_ctime;
+             store64 120 0L;
+             store64 128 0L;
+             store64 136 0L;
+             VInt 0L
+           end)
   | "rmdir" ->
       (* rmdir (inventory80): census-order next name after
          the fd family (muse 73199: rmdir, then
