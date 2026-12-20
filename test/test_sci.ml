@@ -29620,6 +29620,315 @@ L_E:
        && out
           = "fails=0 e1=42 einf=42 enan=42 eneg=33 esub=42\n"
      with _ -> false);
+  (* frexp (inventory93): eighth libm-family name under
+     muse 73487 (22 names, one per segment; the other 14
+     stay unimplemented).  emit_c already resolved the
+     libc-direct name against libm but the interpreter
+     rejected it as an unknown extern, and math_present
+     only matched sa_math_* names plus exp/log/sin/
+     floor/log2/hypot/sqrt, so a frexp-only program's
+     generated C carried no <math.h> (implicit
+     declaration, measured under
+     -Werror=implicit-function-declaration); emit_c
+     now counts frexp as math-present.  sa_math_frexp
+     is a different (mirror) name, unchanged.  Semantics
+     measured on the host glibc with a C probe before
+     implementing (errno preset 42, exponent slot preset
+     777 before every call so the overwrite is pinned,
+     including zero exponents): frexp(+-0)=+-0 with the
+     sign checked via the reciprocal, exponent 0;
+     frexp(1)=-frexp(-1)=0.5 e1, frexp(0.5)=0.5 e0,
+     frexp(0.75)=0.75 e0, frexp(1.5)=0.75 e1,
+     frexp(8)=0.5 e4, frexp(12)=-frexp(-12)=0.75 e4,
+     frexp(0.1)=0.8 e-3, frexp(123456789) e27,
+     frexp(2^53)=0.5 e54, frexp(1+2^-52) e1,
+     frexp(1-2^-53) e0, frexp(0.5-2^-54) e-1,
+     subnormals normalise (minimum subnormal 0.5
+     e-1073, 3 minimum subnormals 0.75 e-1072, 1e-320
+     e-1063), minimum normal 0.5 e-1021, maximum
+     finite e1024, frexp(1e308) e1024, frexp(1e-308)
+     e-1023, all errno untouched; frexp(+-inf)=+-inf
+     and frexp(nan)=nan relation, errno untouched,
+     payload not pinned, exponent not checked there
+     (C leaves it unspecified for inf/nan; glibc
+     runtime and the interpreter store 0, GCC -O2
+     builtin folding drops the store, measured).
+     fenv flags are not modelled, registered. *)
+  let frexp_src = {|@extern frexp(x: f64, &exp: ptr) -> f64
+@extern __errno_location() -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@const F = utf8:"fails=%ld e1=%d einf=%d enan=%d\n"
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    fails = 0
+    slot = alloc 8
+    store ep+0, 42 as i32
+    store slot+0, 777 as i32
+    r = call @frexp(0.0, &slot)
+    ok = fcmp_eq r, 0.0
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load slot+0 as i32
+    ok = eq v, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    inv = fdiv 1.0, r
+    ok = fcmp_gt inv, 1.0e308
+    bad = sub 1, ok
+    fails = add fails, bad
+    store slot+0, 777 as i32
+    r = call @frexp(-0.0, &slot)
+    ok = fcmp_eq r, -0.0
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load slot+0 as i32
+    ok = eq v, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    inv = fdiv 1.0, r
+    ok = fcmp_lt inv, -1.0e308
+    bad = sub 1, ok
+    fails = add fails, bad
+    store slot+0, 777 as i32
+    r = call @frexp(1.0, &slot)
+    ok = fcmp_eq r, 0.5
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load slot+0 as i32
+    ok = eq v, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store slot+0, 777 as i32
+    r = call @frexp(-1.0, &slot)
+    ok = fcmp_eq r, -0.5
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load slot+0 as i32
+    ok = eq v, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store slot+0, 777 as i32
+    r = call @frexp(0.5, &slot)
+    ok = fcmp_eq r, 0.5
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load slot+0 as i32
+    ok = eq v, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store slot+0, 777 as i32
+    r = call @frexp(0.75, &slot)
+    ok = fcmp_eq r, 0.75
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load slot+0 as i32
+    ok = eq v, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store slot+0, 777 as i32
+    r = call @frexp(1.5, &slot)
+    ok = fcmp_eq r, 0.75
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load slot+0 as i32
+    ok = eq v, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store slot+0, 777 as i32
+    r = call @frexp(8.0, &slot)
+    ok = fcmp_eq r, 0.5
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load slot+0 as i32
+    ok = eq v, 4
+    bad = sub 1, ok
+    fails = add fails, bad
+    store slot+0, 777 as i32
+    r = call @frexp(12.0, &slot)
+    ok = fcmp_eq r, 0.75
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load slot+0 as i32
+    ok = eq v, 4
+    bad = sub 1, ok
+    fails = add fails, bad
+    store slot+0, 777 as i32
+    r = call @frexp(-12.0, &slot)
+    ok = fcmp_eq r, -0.75
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load slot+0 as i32
+    ok = eq v, 4
+    bad = sub 1, ok
+    fails = add fails, bad
+    store slot+0, 777 as i32
+    r = call @frexp(0.1, &slot)
+    ok = fcmp_eq r, 0.8
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load slot+0 as i32
+    ok = eq v, -3
+    bad = sub 1, ok
+    fails = add fails, bad
+    store slot+0, 777 as i32
+    r = call @frexp(123456789.0, &slot)
+    ok = fcmp_eq r, 0.9198247566819191
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load slot+0 as i32
+    ok = eq v, 27
+    bad = sub 1, ok
+    fails = add fails, bad
+    store slot+0, 777 as i32
+    r = call @frexp(9007199254740992.0, &slot)
+    ok = fcmp_eq r, 0.5
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load slot+0 as i32
+    ok = eq v, 54
+    bad = sub 1, ok
+    fails = add fails, bad
+    store slot+0, 777 as i32
+    r = call @frexp(1.0000000000000002, &slot)
+    ok = fcmp_eq r, 0.5000000000000001
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load slot+0 as i32
+    ok = eq v, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store slot+0, 777 as i32
+    r = call @frexp(0.9999999999999999, &slot)
+    ok = fcmp_eq r, 0.9999999999999999
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load slot+0 as i32
+    ok = eq v, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store slot+0, 777 as i32
+    r = call @frexp(0.49999999999999994, &slot)
+    ok = fcmp_eq r, 0.9999999999999999
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load slot+0 as i32
+    ok = eq v, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store slot+0, 777 as i32
+    r = call @frexp(4.9406564584124654e-324, &slot)
+    ok = fcmp_eq r, 0.5
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load slot+0 as i32
+    ok = eq v, -1073
+    bad = sub 1, ok
+    fails = add fails, bad
+    store slot+0, 777 as i32
+    r = call @frexp(1.4821969375237396e-323, &slot)
+    ok = fcmp_eq r, 0.75
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load slot+0 as i32
+    ok = eq v, -1072
+    bad = sub 1, ok
+    fails = add fails, bad
+    store slot+0, 777 as i32
+    r = call @frexp(1.0e-320, &slot)
+    ok = fcmp_eq r, 0.98828125
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load slot+0 as i32
+    ok = eq v, -1063
+    bad = sub 1, ok
+    fails = add fails, bad
+    store slot+0, 777 as i32
+    r = call @frexp(2.2250738585072014e-308, &slot)
+    ok = fcmp_eq r, 0.5
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load slot+0 as i32
+    ok = eq v, -1021
+    bad = sub 1, ok
+    fails = add fails, bad
+    store slot+0, 777 as i32
+    r = call @frexp(1.7976931348623157e308, &slot)
+    ok = fcmp_eq r, 0.9999999999999999
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load slot+0 as i32
+    ok = eq v, 1024
+    bad = sub 1, ok
+    fails = add fails, bad
+    store slot+0, 777 as i32
+    r = call @frexp(1.0e308, &slot)
+    ok = fcmp_eq r, 0.5562684646268004
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load slot+0 as i32
+    ok = eq v, 1024
+    bad = sub 1, ok
+    fails = add fails, bad
+    store slot+0, 777 as i32
+    r = call @frexp(1.0e-308, &slot)
+    ok = fcmp_eq r, 0.8988465674311579
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load slot+0 as i32
+    ok = eq v, -1023
+    bad = sub 1, ok
+    fails = add fails, bad
+    e1 = load ep+0 as i32
+    store ep+0, 42 as i32
+    store slot+0, 777 as i32
+    p = 1.0e999 as f64
+    r = call @frexp(p, &slot)
+    ok = fcmp_eq r, p
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load slot+0 as i32
+    store slot+0, 777 as i32
+    m = -inf as f64
+    r = call @frexp(m, &slot)
+    ok = fcmp_eq r, m
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load slot+0 as i32
+    einf = load ep+0 as i32
+    store ep+0, 42 as i32
+    store slot+0, 777 as i32
+    n = -nan as f64
+    r = call @frexp(n, &slot)
+    ok = fcmp_eq r, r
+    fails = add fails, ok
+    v = load slot+0 as i32
+    enan = load ep+0 as i32
+    q = call @printf(&F, fails, e1, einf, enan)
+    !q
+    !enan
+    !einf
+    !e1
+    !bad
+    !ok
+    !inv
+    !v
+    !r
+    !n
+    !m
+    !p
+    !slot
+    !fails
+    !ep
+    return 0|} in
+  run_case "frexp" (prelude ^ frexp_src) 0
+    "fails=0 e1=42 einf=42 enan=42\n";
+  check "interp frexp"
+    (try
+       let (code, out) = run_str frexp_src in
+       code = 0
+       && out = "fails=0 e1=42 einf=42 enan=42\n"
+     with _ -> false);
   (* sa_fmt_f64_shortest differential: generated C must match the
      interpreter f64_shortest_text byte for byte (shortest round-trip
      digits, fixed for -4 <= exp10 < 16 else scientific with signed

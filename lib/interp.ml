@@ -23638,6 +23638,62 @@ and call_builtin it name args =
       let y = sqrt x in
       if x < 0.0 then errno_set it 33;
       VFloat y
+  | "frexp" ->
+      (* frexp (inventory93): eighth libm-family name under
+         muse 73487 (22 names, one per segment; the other
+         14 stay unimplemented here).  emit_c already
+         resolved the libc-direct name against libm
+         (libc_externs) but the interpreter rejected it as
+         an unknown extern, and math_present only matched
+         sa_math_* names plus exp/log/sin/floor/log2/
+         hypot/sqrt (inventory86-92), so a frexp-only
+         program's generated C carried no <math.h>
+         (implicit declaration, measured under
+         -Werror=implicit-function-declaration); emit_c
+         now counts frexp as math-present.  sa_math_frexp
+         is a different (mirror) name and is unchanged.
+         Semantics measured on the host glibc with a C
+         probe before implementing (errno preset 42,
+         exponent slot preset 777, math_errhandling=3):
+         frexp(+-0)=+-0 sign preserved with exponent 0,
+         frexp(1)=-frexp(-1)=0.5 e1, frexp(0.5)=0.5 e0,
+         frexp(0.75)=0.75 e0, frexp(1.5)=0.75 e1,
+         frexp(8)=0.5 e4, frexp(12)=-frexp(-12)=0.75 e4,
+         frexp(0.1)=0.8 e-3, frexp(123456789) e27,
+         frexp(2^53)=0.5 e54, frexp(1+2^-52) e1,
+         frexp(1-2^-53) mantissa itself e0,
+         frexp(0.5-2^-54) e-1, subnormal inputs
+         normalise (minimum subnormal 0.5 e-1073, 3
+         minimum subnormals 0.75 e-1072, 1e-320 e-1063),
+         minimum normal 0.5 e-1021, maximum finite
+         e1024, frexp(1e308) e1024, frexp(1e-308) e-1023,
+         frexp(+-inf)=+-inf, frexp(nan)=nan with sign
+         preserved on the C end, the exponent slot
+         overwritten with 0 on those points by the glibc
+         runtime (the C standard leaves the stored value
+         unspecified for inf/nan, and GCC -O2 builtin
+         folding of a constant inf/nan argument drops
+         the store entirely, measured, so the pin does
+         not check the exponent there; this arm stores
+         the OCaml/glibc 0), overwritten on every finite
+         probed point including the zero-exponent ones,
+         and errno untouched
+         everywhere (frexp sets no errno on any probed
+         point).  OCaml frexp bit-matched glibc frexp on
+         every probed point except the nan constant
+         payload (same host libm; OCaml nan bits ...0001
+         vs C NAN ...0000), so NaN payloads are not
+         pinned.  The arm therefore forwards to OCaml
+         frexp, stores the exponent as i32 through the
+         out pointer exactly like sa_math_frexp, and
+         never touches errno.  A wild or null exponent
+         pointer traps loudly through mem_store where
+         glibc would fault, safe-side divergence
+         registered.  fenv flags are not modelled,
+         registered. *)
+      let (mantissa, exponent) = frexp (to_float (need 0)) in
+      mem_store it (need 1) I32 (VInt (Int64.of_int exponent));
+      VFloat mantissa
   | "sa_math_log" -> VFloat (log (to_float (need 0)))
   | "sa_math_log10" -> VFloat (log10 (to_float (need 0)))
   | "sa_math_log2" ->
