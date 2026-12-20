@@ -1398,6 +1398,51 @@ function $K(b, l) {
   }
   return r;
 }
+function $V(v, c) {
+  /* Packed vtable table: [c] encodes each vtable's slot count
+     and [v] each slot's function index as a zigzag delta from
+     the previous slot, both in the [$K] length encoding (one
+     char n+35 skipping backslash for n <= 90, else quote,
+     decimal, semicolon).  All vtables share one bump block in
+     declaration order, 8 bytes per slot (minimum one slot),
+     which lands every vtable at the same address the old
+     per-vtable [$m] sequence produced, since those allocations
+     were consecutive with nothing interleaved.  Census
+     2026-12-20 (connect): 2139 one-slot vtables cost 89.5 KB
+     as placeholder [let] plus alloc/store pairs; packed form
+     is ~13 KB.  Only emitted for >= 16 vtables so this helper
+     never outweighs the saving on small programs. */
+  const rd = (s, st) => {
+    let ch = s.charCodeAt(st[0]++);
+    if (ch === 34) {
+      let n = 0;
+      while ((ch = s.charCodeAt(st[0]++)) !== 59) n = n * 10 + ch - 48;
+      return n;
+    }
+    let n = ch - 35;
+    if (ch > 92) n--;
+    return n;
+  };
+  const cs = [0], counts = [];
+  let total = 0;
+  while (cs[0] < c.length) {
+    const n = rd(c, cs);
+    counts.push(n);
+    total += 8 * Math.max(1, n);
+  }
+  const r = [], vs = [0];
+  let p = $m(total), prev = 0;
+  for (const n of counts) {
+    r.push(p);
+    for (let j = 0; j < n; j++) {
+      const z = rd(v, vs);
+      prev += (z >> 1) ^ -(z & 1);
+      $w(p + 8 * j, "ptr", prev);
+    }
+    p += 8 * Math.max(1, n);
+  }
+  return r;
+}
 const __decoder = new TextDecoder();
 function __print(ptr, len) {
   ptr = $t(__num(ptr)); len = $t(__num(len));
@@ -37453,6 +37498,186 @@ let infer_num_regs ctx sig_ insts =
   done;
   Hashtbl.iter (fun r () -> Hashtbl.replace ctx.num_regs r ()) cand
 
+(* Definite-assignment proof for dropping the [=0] register
+   initializers: a register keeps [=0] unless every emitted
+   read is preceded by a write on all paths from the entry
+   block.  Must-defined bitsets over the block CFG (entry
+   defined set is empty for non-parameters; a block with no
+   predecessors keeps the top set, so reads in unreachable
+   blocks do not force an initializer).  Within a block only
+   upward-exposed reads (read before any write in the block)
+   need the entry set; every write form below is unconditional
+   on the fallthrough path ([Try_op] returns instead of
+   falling through when it does not write its dst, [Cmpxchg]
+   writes [ok] on both branches), so a read after a write in
+   the same block is always defined.  Reads of parameters,
+   @const names, and source-only names are not tracked: they
+   are not in the declaration list this proof feeds.  Census
+   2026-12-20 (connect): 133374 of 135823 initializers proven
+   droppable, the rest are loop-carried or read-before-write
+   registers whose first read observes the 0. *)
+let inst_reads body =
+  let v = function Reg r -> [ r ] | _ -> [] in
+  let vo = function Some x -> v x | None -> [] in
+  match body with
+  | Alloc { size; _ } -> v size
+  | Load { base; _ } | Atomic_load { base; _ } -> [ base ]
+  | Store { base; value; _ } | Atomic_store { base; value; _ } ->
+      base :: v value
+  | Cmpxchg { base; expected; new_value; _ } ->
+      base :: (v expected @ v new_value)
+  | Atomic_rmw { base; value; _ } -> base :: v value
+  | Borrow { src; _ } -> [ src ]
+  | Assign { src; _ } -> v src
+  | Op { a; b; c; _ } -> v a @ vo b @ vo c
+  | Ptr_add { base; off; _ } -> base :: v off
+  | Br { cond; _ } -> [ cond ]
+  | Br_null { reg; _ } -> [ reg ]
+  | Call { args; _ } -> List.concat_map (fun a -> v a.aval) args
+  | Call_indirect { fn; args; _ } ->
+      v fn @ List.concat_map (fun a -> v a.aval) args
+  | Try_op { src; _ } | Try_bare src -> [ src ]
+  | Panic code -> v code
+  | Panic_msg { code; msg; len } -> v code @ vo msg @ vo len
+  | Return rv -> vo rv
+  | Raw_cast { src; _ } | Assume_safe { src; _ }
+  | Assume_borrow { src; _ } ->
+      [ src ]
+  | Memcpy { dst; src; n } | Memmove { dst; src; n } ->
+      v dst @ v src @ v n
+  | Memset { dst; val_byte; n } -> v dst @ v val_byte @ v n
+  | Va_op { operands; _ } -> operands
+  | Label _ | Move_inst _ | Release _ | Transfer _ | Jmp _
+  | Early_return | Fence _ | Rdtsc _ | Native _ ->
+      []
+
+let inst_writes body =
+  match body with
+  | Alloc { dst; _ } | Load { dst; _ } | Borrow { dst; _ }
+  | Assign { dst; _ } | Op { dst; _ } | Ptr_add { dst; _ }
+  | Raw_cast { dst; _ } | Assume_safe { dst; _ }
+  | Assume_borrow { dst; _ } | Atomic_load { dst; _ }
+  | Atomic_rmw { dst; _ } | Try_op { dst; _ } | Rdtsc dst ->
+      [ dst ]
+  | Cmpxchg { dst; ok; _ } ->
+      dst :: (match ok with Some o -> [ o ] | None -> [])
+  | Call { dst = Some dst; _ } | Call_indirect { dst = Some dst; _ } ->
+      [ dst ]
+  | _ -> []
+
+let inst_term body =
+  match body with
+  | Jmp _ | Br _ | Br_null _ | Early_return | Panic _ | Panic_msg _
+  | Return _ ->
+      true
+  | _ -> false
+
+(* Registers (from [regs], the non-parameter declaration list)
+   that must keep their [=0] initializer. *)
+let regs_needing_init regs blocks jump =
+  let needs = Hashtbl.create 64 in
+  let n = List.length regs in
+  if n > 0 then begin
+    let idx = Hashtbl.create (2 * n) in
+    List.iteri (fun i r -> Hashtbl.replace idx r i) regs;
+    let words = (n + 61) / 62 in
+    let bit bs i = bs.(i / 62) land (1 lsl (i mod 62)) <> 0 in
+    let set_bit bs i = bs.(i / 62) <- bs.(i / 62) lor (1 lsl (i mod 62)) in
+    let nblocks = Array.length blocks in
+    (* Per block: write bitset, upward-exposed read indices,
+       successor block indices.  The scan mirrors emission:
+       instructions after a terminator in the block are dead
+       and not emitted. *)
+    let bwrites = Array.make nblocks [||] in
+    let bexposed = Array.make nblocks [] in
+    let bsuccs = Array.make nblocks [] in
+    Array.iteri
+      (fun bi block ->
+        let written = Array.make words 0 in
+        let exposed = ref [] in
+        let succs = ref [] in
+        let terminated = ref false in
+        List.iter
+          (fun inst ->
+            if not !terminated then begin
+              List.iter
+                (fun r ->
+                  match Hashtbl.find_opt idx r with
+                  | Some i when not (bit written i) ->
+                      exposed := i :: !exposed
+                  | _ -> ())
+                (inst_reads inst.body);
+              List.iter
+                (fun r ->
+                  match Hashtbl.find_opt idx r with
+                  | Some i -> set_bit written i
+                  | None -> ())
+                (inst_writes inst.body);
+              (match inst.body with
+               | Jmp label -> succs := [ jump label ]
+               | Br { then_label; else_label; _ } ->
+                   succs := [ jump then_label; jump else_label ]
+               | Br_null { null_label; notnull_label; _ } ->
+                   succs := [ jump null_label; jump notnull_label ]
+               | _ -> ());
+              if inst_term inst.body then terminated := true
+            end)
+          block;
+        if not !terminated && bi + 1 < nblocks then
+          succs := [ bi + 1 ];
+        bwrites.(bi) <- written;
+        bexposed.(bi) <- !exposed;
+        bsuccs.(bi) <- !succs)
+      blocks;
+    let preds = Array.make nblocks [] in
+    Array.iteri
+      (fun bi succs ->
+        List.iter (fun s -> preds.(s) <- bi :: preds.(s)) succs)
+      bsuccs;
+    let top () =
+      let bs = Array.make words (-1) in
+      (* mask off bits past [n] in the last word *)
+      let rem = n mod 62 in
+      if rem <> 0 then bs.(words - 1) <- (1 lsl rem) - 1;
+      bs
+    in
+    let in_sets =
+      Array.init nblocks (fun bi ->
+          if bi = 0 then Array.make words 0 else top ())
+    in
+    let changed = ref true in
+    while !changed do
+      changed := false;
+      for bi = 1 to nblocks - 1 do
+        match preds.(bi) with
+        | [] -> ()
+        | ps ->
+            let acc = top () in
+            List.iter
+              (fun p ->
+                for w = 0 to words - 1 do
+                  acc.(w) <-
+                    acc.(w) land (in_sets.(p).(w) lor bwrites.(p).(w))
+                done)
+              ps;
+            if acc <> in_sets.(bi) then begin
+              in_sets.(bi) <- acc;
+              changed := true
+            end
+      done
+    done;
+    let regs_arr = Array.of_list regs in
+    Array.iteri
+      (fun bi exposed ->
+        List.iter
+          (fun i ->
+            if not (bit in_sets.(bi) i) then
+              Hashtbl.replace needs regs_arr.(i) ())
+          exposed)
+      bexposed
+  end;
+  needs
+
 let emit_function ctx sig_ =
   ctx.cur_fallible <- sig_.return_fallible;
   let lo, hi = func_range ctx.m sig_ in
@@ -37510,6 +37735,10 @@ let emit_function ctx sig_ =
     |> List.filter (fun r ->
            not (List.exists (fun p -> p.pname = r) sig_.params))
   in
+  let needs_init = regs_needing_init regs blocks jump in
+  let decl r =
+    reg_name ctx r ^ if Hashtbl.mem needs_init r then "=0" else ""
+  in
   (* Compact scaffolding: generated code is machine-read first;
      indentation alone was ~11% of a 461MB full-program artifact
      and parse time is the dominant startup cost (profiled
@@ -37521,31 +37750,92 @@ let emit_function ctx sig_ =
      only [const] a statement generator emits is inside its own
      braces), so cases need no block braces; an unterminated
      block falls through to the next case for free. *)
-  if regs <> [] then
-    emit ctx
-      ("let "
-       ^ String.concat "," (List.map (fun r -> reg_name ctx r ^ "=0") regs)
-       ^ ",$p=0;\n")
-  else emit ctx "let $p=0;\n";
-  emit ctx "for(;;)switch($p){\n";
   let nblocks = Array.length blocks in
-  Array.iteri
-    (fun i block ->
-      emit ctx (Printf.sprintf "case %d:\n" i);
-      let next = if i + 1 < nblocks then i + 1 else -1 in
-      let terminated = ref false in
-      List.iter
-        (fun inst ->
-          if not !terminated then begin
-            let stmt, term = inst_js ctx jump next inst.body in
-            if stmt <> "" then emit ctx (stmt ^ "\n");
-            if term then terminated := true
-          end)
-        block;
-      if not !terminated && next < 0 then
-        emit ctx (Printf.sprintf "$p=%d;break;\n" (i + 1)))
-    blocks;
-  emit ctx "default:$z($p);\n}\n}\n"
+  (* A function whose emitted instructions never branch (no
+     [Br]/[Br_null], every [Jmp] targets the next block) needs
+     no state machine at all: blocks concatenate in order,
+     dead blocks after a return stay dead, and falling off the
+     last block keeps the bad-pc throw.  Census 2026-12-20
+     (connect): 311 of 2449 functions, ~16 KB of
+     for/switch/case/default scaffolding.  The scan mirrors
+     the emission loop's terminated flag, so branches in dead
+     code after a terminator do not disqualify. *)
+  let straight =
+    let ok = ref true in
+    Array.iteri
+      (fun i block ->
+        let next = if i + 1 < nblocks then i + 1 else -1 in
+        let terminated = ref false in
+        List.iter
+          (fun inst ->
+            if not !terminated then
+              match inst.body with
+              | Br _ | Br_null _ ->
+                  ok := false;
+                  terminated := true
+              | Jmp label ->
+                  if jump label <> next then ok := false;
+                  terminated := true
+              | Early_return | Panic _ | Panic_msg _ | Return _ ->
+                  terminated := true
+              | _ -> ())
+          block)
+      blocks;
+    !ok
+  in
+  if straight then begin
+    if regs <> [] then
+      emit ctx
+        ("let "
+         ^ String.concat ","
+             (List.map decl regs)
+         ^ ";\n");
+    let last_terminated = ref false in
+    Array.iteri
+      (fun i block ->
+        let next = if i + 1 < nblocks then i + 1 else -1 in
+        let terminated = ref false in
+        List.iter
+          (fun inst ->
+            if not !terminated then begin
+              let stmt, term = inst_js ctx jump next inst.body in
+              if stmt <> "" then emit ctx (stmt ^ "\n");
+              if term then terminated := true
+            end)
+          block;
+        if i = nblocks - 1 then last_terminated := !terminated)
+      blocks;
+    if not !last_terminated then
+      emit ctx (Printf.sprintf "$z(%d);\n" nblocks);
+    emit ctx "}\n"
+  end
+  else begin
+    if regs <> [] then
+      emit ctx
+        ("let "
+         ^ String.concat ","
+             (List.map decl regs)
+         ^ ",$p=0;\n")
+    else emit ctx "let $p=0;\n";
+    emit ctx "for(;;)switch($p){\n";
+    Array.iteri
+      (fun i block ->
+        emit ctx (Printf.sprintf "case %d:\n" i);
+        let next = if i + 1 < nblocks then i + 1 else -1 in
+        let terminated = ref false in
+        List.iter
+          (fun inst ->
+            if not !terminated then begin
+              let stmt, term = inst_js ctx jump next inst.body in
+              if stmt <> "" then emit ctx (stmt ^ "\n");
+              if term then terminated := true
+            end)
+          block;
+        if not !terminated && next < 0 then
+          emit ctx (Printf.sprintf "$p=%d;break;\n" (i + 1)))
+      blocks;
+    emit ctx "default:$z($p);\n}\n}\n"
+  end
 
 let bytes_js s =
   let parts =
@@ -37666,8 +37956,9 @@ let emit_js ?(test_mode = false) m ~format =
      prepended once the body is known (see [prune_runtime]). *)
   ctx.out <- Buffer.create 8192;
   (* Const table: plain consts are packed into one base64 blob
-     decoded by [$K] (see runtime), vtable placeholders share a
-     comma [let], repeat consts keep their fill form.  Names
+     decoded by [$K] (see runtime), vtables pack into [$V]
+     when there are enough of them (placeholder comma [let]
+     below that), repeat consts keep their fill form.  Names
      keep the C<base36 index> spelling either way. *)
   let packed = ref [] in
   let vtables = ref [] in
@@ -37676,7 +37967,7 @@ let emit_js ?(test_mode = false) m ~format =
     (fun ci c ->
       let name = "C" ^ base36 ci in
       Hashtbl.replace ctx.const_addr c.cname name;
-      if c.ckind = VTable then vtables := name :: !vtables
+      if c.ckind = VTable then vtables := (name, c) :: !vtables
       else
         match c.crepeat_count with
         | Some _ -> repeats := (name, c) :: !repeats
@@ -37696,15 +37987,29 @@ let emit_js ?(test_mode = false) m ~format =
                  (fun (_, c) -> const_len_js (String.length c.cbytes))
                  packed)
           ^ "\");\n"));
-  (match List.rev !vtables with
-   | [] -> ()
-   | vtables ->
-       (* Slots hold function indices; filled after [__fns]
-          exists. *)
-       emit ctx
-         ("let "
-          ^ String.concat "," (List.map (fun n -> n ^ "=0") vtables)
-          ^ ";\n"));
+  let vtables = List.rev !vtables in
+  (* With enough vtables, the placeholder [let] plus per-vtable
+     alloc/store tail collapses into one packed [$V] call at
+     the tail (see runtime); the names are then declared by
+     that destructuring, after the function declarations.
+     Nothing at module top level calls a user function before
+     the tail runs (packed/repeat/text const initializers do
+     not), and exports/main run after it, so the later
+     declaration is never observed in its TDZ.  Below the
+     threshold the old form stays byte-identical and [$V] is
+     pruned from the runtime. *)
+  let batch_vtables = List.length vtables >= 16 in
+  if not batch_vtables then
+    (match vtables with
+     | [] -> ()
+     | vtables ->
+         (* Slots hold function indices; filled after [__fns]
+            exists. *)
+         emit ctx
+           ("let "
+            ^ String.concat ","
+                (List.map (fun (n, _) -> n ^ "=0") vtables)
+            ^ ";\n"));
   List.iter
     (fun (name, c) ->
       match c.crepeat_count with
@@ -37732,37 +38037,57 @@ let emit_js ?(test_mode = false) m ~format =
     ("__fns = ["
      ^ String.concat "," (List.map (fun s -> fn_name ctx s.fname) bodies)
      ^ "];\n");
-  List.iter
-    (fun c ->
-      if c.ckind = VTable then begin
-        let name =
-          match Hashtbl.find_opt ctx.const_addr c.cname with
-          | Some n -> n
-          | None -> "__const_" ^ sanitize c.cname
-        in
+  let fn_index = Hashtbl.create 1024 in
+  List.iteri
+    (fun i s -> Hashtbl.replace fn_index s.fname (i + 1))
+    bodies;
+  let slot_index fname =
+    match Hashtbl.find_opt fn_index fname with
+    | Some i -> i
+    | None ->
+        raise
+          (Emit_error
+             ("build-js: vtable slot names unknown function @" ^ fname))
+  in
+  if batch_vtables then begin
+    let prev = ref 0 in
+    let values =
+      String.concat ""
+        (List.concat_map
+           (fun (_, c) ->
+             List.map
+               (fun (_slot, fname) ->
+                 let idx = slot_index fname in
+                 let d = idx - !prev in
+                 prev := idx;
+                 const_len_js (if d >= 0 then 2 * d else (-2 * d) - 1))
+               c.vtable_slots)
+           vtables)
+    in
+    let counts =
+      String.concat ""
+        (List.map
+           (fun (_, c) -> const_len_js (List.length c.vtable_slots))
+           vtables)
+    in
+    emit ctx
+      ("let ["
+       ^ String.concat "," (List.map fst vtables)
+       ^ "]=$V(\"" ^ values ^ "\",\"" ^ counts ^ "\");\n")
+  end
+  else
+    List.iter
+      (fun (name, c) ->
         emit ctx
           (Printf.sprintf "%s = $m(%d);\n" name
              (8 * max 1 (List.length c.vtable_slots)));
         List.iteri
           (fun idx (_slot, fname) ->
-            let fn_idx =
-              let rec find i = function
-                | [] ->
-                    raise
-                      (Emit_error
-                         ("build-js: vtable slot names unknown function @"
-                          ^ fname))
-                | s :: _ when s.fname = fname -> i + 1
-                | _ :: rest -> find (i + 1) rest
-              in
-              find 0 bodies
-            in
             emit ctx
               (Printf.sprintf "$w(%s+%d,\"ptr\",%d);\n" name
-                 (8 * idx) fn_idx))
-          c.vtable_slots
-      end)
-    m.consts;
+                 (8 * idx) (slot_index fname)))
+          c.vtable_slots)
+      vtables;
   let has_main =
     List.exists (fun s -> s.fname = "main" && has_body s) m.sigs
   in
