@@ -4022,8 +4022,10 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
  | "GETEX"::_, _ -> Resp.Error "ERR wrong number of arguments for 'getex' command"
  | "GET"::_, _::k::[] -> if Hashtbl.mem hashes k||Hashtbl.mem lists k||Hashtbl.mem sets k||Hashtbl.mem zsets k||Hashtbl.mem hlls k||Hashtbl.mem streams k then Resp.Error wrong else Resp.Bulk (Hashtbl.find_opt tbl k)
  | "GET"::_, _ -> Resp.Error "ERR wrong number of arguments for 'get' command"
- | "DEL"::_, _::ks -> Resp.Int (Int64.of_int (List.fold_left (fun a k -> ignore (expired k); if exists k then (remove_all k; a+1) else a) 0 ks))
- | "EXISTS"::_, _::ks -> Resp.Int (Int64.of_int (List.fold_left (fun a k -> ignore (expired k); if exists k then a+1 else a) 0 ks))
+ | "DEL"::_, _::(_::_ as ks) -> Resp.Int (Int64.of_int (List.fold_left (fun a k -> ignore (expired k); if exists k then (remove_all k; a+1) else a) 0 ks))
+ | "DEL"::_, _ -> Resp.Error "ERR wrong number of arguments for 'del' command"
+ | "EXISTS"::_, _::(_::_ as ks) -> Resp.Int (Int64.of_int (List.fold_left (fun a k -> ignore (expired k); if exists k then a+1 else a) 0 ks))
+ | "EXISTS"::_, _ -> Resp.Error "ERR wrong number of arguments for 'exists' command"
  | "INCR"::_, _::k::_ ->
    if exists k && not (Hashtbl.mem tbl k) then Resp.Error wrong else (match (match Hashtbl.find_opt tbl k with None->Some 0L|Some v->Int64.of_string_opt v) with None->Resp.Error "ERR value is not an integer or out of range"|Some cur->if cur=Int64.max_int then Resp.Error "ERR increment or decrement would overflow" else let nv=Int64.add cur 1L in Hashtbl.replace tbl k (Int64.to_string nv); Resp.Int nv)
  | "TYPE"::_, _::k::[] -> Resp.Simple (if Hashtbl.mem tbl k || Hashtbl.mem hlls k then "string" else if Hashtbl.mem hashes k then "hash" else if Hashtbl.mem lists k then "list" else if Hashtbl.mem sets k then "set" else if Hashtbl.mem zsets k then "zset" else if Hashtbl.mem streams k then "stream" else "none")
@@ -4773,8 +4775,10 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
    (match all with [] -> Resp.Bulk None | _ -> Resp.Bulk (Some (List.nth all (Random.int (List.length all)))))
  | "RANDOMKEY"::_, _ -> Resp.Error "ERR wrong number of arguments for 'randomkey' command"
  | (("FLUSHDB"|"FLUSHALL") as cmd)::_, _::rest -> (match List.map String.uppercase_ascii rest with []|["ASYNC"]|["SYNC"]->clear_current (); if cmd="FLUSHALL" then Array.fill db_snapshots 0 16 None; Resp.Simple "OK" | _->Resp.Error ("ERR syntax error"))
- | "UNLINK"::_, _::ks -> Resp.Int (Int64.of_int (List.fold_left (fun a k->if Hashtbl.mem tbl k then (Hashtbl.remove tbl k;a+1) else a) 0 ks))
- | "TOUCH"::_, _::ks -> Resp.Int (Int64.of_int (List.fold_left (fun a k->if Hashtbl.mem tbl k then a+1 else a) 0 ks))
+ | "UNLINK"::_, _::(_::_ as ks) -> Resp.Int (Int64.of_int (List.fold_left (fun a k -> ignore (expired k); if exists k then (remove_all k; a+1) else a) 0 ks))
+ | "UNLINK"::_, _ -> Resp.Error "ERR wrong number of arguments for 'unlink' command"
+ | "TOUCH"::_, _::(_::_ as ks) -> Resp.Int (Int64.of_int (List.fold_left (fun a k -> ignore (expired k); if exists k then a+1 else a) 0 ks))
+ | "TOUCH"::_, _ -> Resp.Error "ERR wrong number of arguments for 'touch' command"
  | "DUMP"::_, _::k::_ -> Resp.Bulk (Hashtbl.find_opt tbl k)
  | "RESTORE"::_, _::k::_::v::_ -> Hashtbl.replace tbl k v; Resp.Simple "OK"
  | (("BZPOPMIN"|"BZPOPMAX") as cmd)::_, _::ks ->
