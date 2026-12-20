@@ -152,6 +152,13 @@ let expired k = if !allow_access_expired then false else match Hashtbl.find_opt 
    has passed (and purges expired hash fields) without any client
    touching them, returning how many keys it removed. *)
 let active_expire_enabled = ref true
+(* DEBUG PAUSE-CRON 0|1 (Redis server.cron_paused, added for tests
+   that must not be time dependent): while paused, the serverCron
+   work -- here the active-expiry cycle the server loop runs at
+   ~10 Hz -- does not run at all, even when SET-ACTIVE-EXPIRE is on.
+   Lazy expiry on access is unaffected, as in Redis.  PAUSE-CRON 0
+   resumes the cron. *)
+let cron_paused = ref false
 (* DEBUG SET-SKIP-CHECKSUM-VALIDATION 0|1 (Redis
    server.skip_checksum_validation): when on, RESTORE skips the CRC
    check in verify_dump_payload (the version check still runs, as in
@@ -205,7 +212,7 @@ let verify_dump_payload p =
       if !stored = crc64_xz (String.sub p 0 (n - 8))
       then Some (String.sub p 0 (n - 10)) else None
 let active_expire_cycle () =
-  if not !active_expire_enabled then 0
+  if !cron_paused || not !active_expire_enabled then 0
   else begin
     let keys = Hashtbl.fold (fun k _ acc -> k :: acc) expiry [] in
     let removed =
@@ -5550,6 +5557,7 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
  | "DEBUG"::"CLOSECLIENT"::_, _::_::rest ->
     !debug_closeclient_hook None rest
  | "DEBUG"::"SET-ACTIVE-EXPIRE"::_, [_;_;x] -> (match x with "0" -> active_expire_enabled := false; Resp.Simple "OK" | "1" -> active_expire_enabled := true; Resp.Simple "OK" | _ -> Resp.Error "ERR value is not an integer or out of range")
+ | "DEBUG"::"PAUSE-CRON"::_, [_;_;x] -> (match x with "0" -> cron_paused := false; Resp.Simple "OK" | "1" -> cron_paused := true; Resp.Simple "OK" | _ -> Resp.Error "ERR value is not an integer or out of range")
  | "DEBUG"::"SET-SKIP-CHECKSUM-VALIDATION"::_, [_;_;x] -> (match x with "0" -> skip_checksum_validation := false; Resp.Simple "OK" | "1" -> skip_checksum_validation := true; Resp.Simple "OK" | _ -> Resp.Error "ERR value is not an integer or out of range")
  | "DEBUG"::"SET-ALLOW-ACCESS-EXPIRED"::_, [_;_;x] -> (match x with "0" -> allow_access_expired := false; Resp.Simple "OK" | "1" -> allow_access_expired := true; Resp.Simple "OK" | _ -> Resp.Error "ERR value is not an integer or out of range")
  | "DEBUG"::"JMAP"::_, ([_;_] | [_;_;_]) as argv ->
@@ -5631,7 +5639,7 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
        word (block (Resp.Bulk (Some ""))) (block "") (block [1])
        (block ("k","v")) (block default_pubsub_client)
        (block (List.hd command_table)) (block (Hashtbl.create 16))))
- | "DEBUG"::"HELP"::_, [_;_] -> Resp.Array (Some (List.map (fun s->Resp.Bulk (Some s)) ["DEBUG <subcommand> [<arg> ...]. Subcommands are:";"ASSERT\n    Crash the server with an assertion failure.";"CHANGE-REPL-ID\n    Change the replication ID (the old ID becomes master_replid2).";"CLOSECLIENT [id]\n    Close the client connection; with no id, close the current client.";"DIGEST\n    Return the SHA1 digest of the whole dataset.";"DIGEST-VALUE <key>\n    Return the SHA1 digest of the value of a key.";"ERROR <message>\n    Return an error reply with the given message.";"HELP\n    Return this help.";"HTSTATS <dbid> [full]\n    Return hash table statistics for a database.";"HTSTATS-KEY <key> [full]\n    Return hash table statistics for a hash, set or zset key.";"JMAP [filename]\n    Dump the process memory map to a file (default <dir>/jmap.txt).";"LISTPACK <key>\n    Return the listpack encoding of a hash, list, set or zset key.";"LOADAOF\n    Load the append only file into the dataset.";"LOG <message>\n    Write a message to the server log.";"OBJECT <key>\n    Return object information.";"OOM\n    Crash the server simulating an out of memory error.";"PANIC\n    Crash the server simulating a panic.";"POPULATE <count> [<prefix>] [<size>]\n    Create <count> string keys named <prefix>:<i> with random values.";"PROTOCOL <type>\n    Return a sample reply of the given RESP type.";"QUICKLIST <key>\n    Return the elements of a list key.";"RELOAD [MERGE|NOFLUSH|NOSAVE ...]\n    Save the dataset to disk and reload it (NOSAVE loads the existing file, NOFLUSH keeps current keys, MERGE lets file keys overwrite).";"RESTART [grace <ms>]\n    Restart the server by re-executing it with the same arguments, after an optional grace delay in milliseconds.";"SDSLEN <key>\n    Return SDS length information.";"SEGFAULT\n    Crash the server with a segmentation fault.";"SET-ACTIVE-EXPIRE <0|1>\n    Enable or disable the periodic active expiry cycle.";"SET-ALLOW-ACCESS-EXPIRED <0|1>\n    Allow access to expired keys (1) or restore normal expiry (0).";"SET-SKIP-CHECKSUM-VALIDATION <0|1>\n    Skip checksum validation of DUMP payloads on RESTORE (1) or re-enable it (0).";"SLEEP <seconds>\n    Sleep for the given number of seconds.";"STRINGMATCH-TEST\n    Run a fuzz tester against the glob pattern matcher.";"STRUCTSIZE\n    Return the size of different core structures.";"ZIPMAP <key>\n    Return the zipmap encoding of a hash key."]))
+ | "DEBUG"::"HELP"::_, [_;_] -> Resp.Array (Some (List.map (fun s->Resp.Bulk (Some s)) ["DEBUG <subcommand> [<arg> ...]. Subcommands are:";"ASSERT\n    Crash the server with an assertion failure.";"CHANGE-REPL-ID\n    Change the replication ID (the old ID becomes master_replid2).";"CLOSECLIENT [id]\n    Close the client connection; with no id, close the current client.";"DIGEST\n    Return the SHA1 digest of the whole dataset.";"DIGEST-VALUE <key>\n    Return the SHA1 digest of the value of a key.";"ERROR <message>\n    Return an error reply with the given message.";"HELP\n    Return this help.";"HTSTATS <dbid> [full]\n    Return hash table statistics for a database.";"HTSTATS-KEY <key> [full]\n    Return hash table statistics for a hash, set or zset key.";"JMAP [filename]\n    Dump the process memory map to a file (default <dir>/jmap.txt).";"LISTPACK <key>\n    Return the listpack encoding of a hash, list, set or zset key.";"LOADAOF\n    Load the append only file into the dataset.";"LOG <message>\n    Write a message to the server log.";"OBJECT <key>\n    Return object information.";"OOM\n    Crash the server simulating an out of memory error.";"PANIC\n    Crash the server simulating a panic.";"PAUSE-CRON <0|1>\n    Pause (1) or resume (0) the server cron (active expiry cycle).";"POPULATE <count> [<prefix>] [<size>]\n    Create <count> string keys named <prefix>:<i> with random values.";"PROTOCOL <type>\n    Return a sample reply of the given RESP type.";"QUICKLIST <key>\n    Return the elements of a list key.";"RELOAD [MERGE|NOFLUSH|NOSAVE ...]\n    Save the dataset to disk and reload it (NOSAVE loads the existing file, NOFLUSH keeps current keys, MERGE lets file keys overwrite).";"RESTART [grace <ms>]\n    Restart the server by re-executing it with the same arguments, after an optional grace delay in milliseconds.";"SDSLEN <key>\n    Return SDS length information.";"SEGFAULT\n    Crash the server with a segmentation fault.";"SET-ACTIVE-EXPIRE <0|1>\n    Enable or disable the periodic active expiry cycle.";"SET-ALLOW-ACCESS-EXPIRED <0|1>\n    Allow access to expired keys (1) or restore normal expiry (0).";"SET-SKIP-CHECKSUM-VALIDATION <0|1>\n    Skip checksum validation of DUMP payloads on RESTORE (1) or re-enable it (0).";"SLEEP <seconds>\n    Sleep for the given number of seconds.";"STRINGMATCH-TEST\n    Run a fuzz tester against the glob pattern matcher.";"STRUCTSIZE\n    Return the size of different core structures.";"ZIPMAP <key>\n    Return the zipmap encoding of a hash key."]))
  | "DEBUG"::_, _ -> Resp.Error "ERR unknown subcommand or wrong number of arguments"
  | "MONITOR"::_, [_] -> Resp.Simple "OK"
  | "MONITOR"::_, _ -> Resp.Error "ERR wrong number of arguments for 'monitor' command"
