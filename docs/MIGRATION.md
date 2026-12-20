@@ -3758,6 +3758,80 @@ EXISTS/标量/相关子查询、两外 schema、
 prepare/bind/step 与 DETACH 后 step、
 错误形、四表界与文件持久化重开。
 
+单元117 跨 schema DDL 搜索序收尾（sqlite3
+3.45.1 实测）：未限定 DROP TABLE/VIEW/
+INDEX/TRIGGER 与 ALTER TABLE（ADD/RENAME/
+DROP COLUMN、RENAME TO）按 temp→main→
+附加 attach 序解析（本引擎无 temp 对象，
+实现 main→附加）；仅附加存在落该附加库，
+main 与附加同名先 main、再次执行才落
+附加，两附加同名先 attach 序前者；
+table/view 共用命名空间，类型不匹配
+（含 IF EXISTS）回 1 不跳后续 schema，
+index/trigger 各自命名空间可跳过同名
+表/视图；ALTER 在命中 schema 内执行，
+新名仍在原 schema（与他库同名可并存、
+同库重名回 1），命中视图回 1，级联
+index/trigger 与 view 引用更新沿既有
+单库语义。未限定 CREATE TABLE/VIEW/
+TRIGGER/INDEX 仍落 main（IF NOT EXISTS
+只查 main，同名仅在附加仍建 main）；
+CREATE INDEX 的 index schema 决定 ON 表
+schema（未限定 index 只在 main 解析 ON
+表、仅附加有表回 1，aux.i 的 t 在 aux
+解析），ON 表带 schema 限定是语法错回 1，
+同名 index 可跨 schema 并存、IF NOT
+EXISTS 只查目标 schema；view/trigger
+源与 trigger 体未限定名按对象所在
+schema 延迟解析，显式跨 schema 引用
+回 1，FK 父表未限定按子表 schema 解析
+（限定父表语法错），均同实测不误放行。
+对象参数 PRAGMA table_info/table_xinfo/
+index_list/foreign_key_list 未限定参数按
+表命名空间搜索、index_info/index_xinfo
+按 index 命名空间搜索。DROP ... IF
+EXISTS 对未知/temp schema 为 no-op 成功
+（不删 main 同名对象、尾随 junk 仍
+回 1），无 IF EXISTS 的未知 schema
+DROP/ALTER/CREATE 回 1；限定
+IF EXISTS/IF NOT EXISTS 后的 schema
+限定名（drop table if exists aux.t、
+create index if not exists aux.i 等）
+路由此前漏认、本单元双侧修。detach 后
+不再看见附加对象；只读附加与 query_only
+下实际写 DDL 回 8、IF EXISTS 不存在与
+IF NOT EXISTS 已存在成功跳过；事务/
+savepoint 回滚含跨 schema DDL；
+schema_version 只 bump 目标库；文件
+附加库 DDL 落盘重开可见。prepare 后
+DETACH 引用 schema 时 step 回 1（未限定
+DROP/ALTER 命中附加、限定 CREATE INDEX
+均然；main 与附加同名删 main 成功）。
+偏离明记：无 temp 对象、temp 不参与
+搜索（CREATE TEMP 等仍回 1；空 temp 的
+drop if exists temp.x no-op 与实测一致）；
+引号对象名/引号 schema 限定沿既有
+偏离（路由扫描跳过 quoted identifier，
+未限定 quoted DDL 对象名可能只在 main
+解析、quoted schema 限定回 1）；PRAGMA
+对象参数为字符串字面量时不做搜索序
+路由（SQLite 字符串形亦搜索）；REINDEX/
+ANALYZE 仍不在子集（SQLite 可用且未
+限定名有搜索语义）；DDL 名称状态多在
+step/exec 判断、SQLite 多在 prepare
+报错（沿既有偏离）；prepare 后 detach
+再 attach 同名 schema 的极端重解析
+interp 保存路由 schema、ASM step 重扫，
+未测；FK 约束失败码沿既有回 1（SQLite
+787）。新增 attach117 双侧同语料 449 项
+检查覆盖搜索序与同名并存、ALTER 四形、
+DROP 四类与命名空间、CREATE 落点与
+ON 限定坏形、view/trigger/FK 同 schema
+解析、未知/temp schema、限定 IF EXISTS/
+IF NOT EXISTS、PRAGMA 参数搜索、事务/
+savepoint、query_only、prepare/detach/
+step、文件持久化与只读附加。
+
 ## 已知偏差（与 sci 的语义近似点）
 
 - 所有权结算：sci 的 effects/ownership-ledger 证据系统（store 转交、

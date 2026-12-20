@@ -1623,6 +1623,13 @@ type sq_route_target =
   | Sq_route_write of string option
                       * (string option * string
                          * string) list
+  (* unit 117: DROP ... IF EXISTS naming an
+     unknown (or temp) schema is a no-op in
+     SQLite; the schema name rides along so a
+     statement prepared before that schema is
+     attached still drops from it at step, as
+     the ASM re-routing does *)
+  | Sq_route_noop of string
 
 type sqlite_stmt = {
   sq_stmt_db : int;
@@ -14684,7 +14691,8 @@ let sq_execute_top db binds stmt =
 (* unit 113 schema routing, unit 114 cross-schema
    SELECT, unit 115 cross-schema INSERT..SELECT /
    CTAS write surface, unit 116 cross-schema
-   UPDATE / DELETE subquery sources.  A
+   UPDATE / DELETE subquery sources, unit 117
+   unqualified DDL search order.  A
    statement other than a SELECT or a write
    below runs whole against one
    schema: main, or one attached db named by a
@@ -14722,9 +14730,29 @@ let sq_execute_top db binds stmt =
    indexes, views, triggers and FOREIGN KEYs
    stay in force, so OR IGNORE / OR REPLACE /
    UPSERT / RETURNING / trigger / FK semantics
-   are the existing ones).  Unqualified names in
-   other statements still resolve in the target
-   schema only (documented deviation).  sq_route
+   are the existing ones).  Unit 117: an
+   unqualified DROP TABLE / VIEW / INDEX /
+   TRIGGER or ALTER TABLE object likewise
+   resolves by search order -- table and view
+   names share one namespace (a main view wins
+   over an attached table, and vice versa, so
+   the type-mismatch error surfaces), index
+   and trigger names search their own
+   namespaces past same-name tables / views --
+   and the object-argument pragmas
+   (table_info / table_xinfo / index_list /
+   foreign_key_list, index_info / index_xinfo)
+   resolve their argument the same way.  An
+   unqualified CREATE TABLE / VIEW / TRIGGER /
+   INDEX name still lands in main and its
+   table / source references resolve in main
+   only (the index's schema is its table's
+   schema, as SQLite: create index i on t
+   finds no aux.t, create index aux.i on t
+   indexes aux.t, and an ON qualifier is a
+   syntax error).  DROP ... IF EXISTS naming
+   an unknown or temp schema is a no-op.
+   sq_route
    scans the SQL text (string literals and
    quoted identifiers skipped), blanks each
    schema qualifier to spaces -- the rewritten
@@ -15065,6 +15093,78 @@ let sq_route db sql =
           Bytes.set buf k ' '
         done
       in
+      (* unit 117: unqualified DDL / pragma-arg
+         search order (see the header comment).
+         kind 1 table-or-view namespace, 2 index,
+         3 trigger; a qualified DROP ... IF EXISTS
+         object records its qualifier token so an
+         unknown / temp schema becomes a no-op
+         instead of the strict-position error *)
+      let ddl_noop = ref None in
+      let ddl_qual_k = ref (-1) in
+      let ddl_has kind src name =
+        match kind with
+        | 2 -> sq_index_of src name <> None
+        | 3 ->
+            List.exists
+              (fun tr ->
+                 sq_upper tr.sq_tr_name = sq_upper name)
+              src.sq_triggers
+        | _ ->
+            sq_table_of src name <> None
+            || sq_view_of src name <> None
+            || sq_catalog_name name
+      in
+      let ddl_resolve kind name =
+        if ddl_has kind db name then None
+        else
+          match
+            List.find_opt
+              (fun (_, attached) ->
+                 ddl_has kind attached name)
+              db.sq_attached
+          with
+          | Some (schema, _) -> Some schema
+          | None -> None
+      in
+      let ddl_target kind if_exists_drop rest =
+        match rest with
+        | (k, _, _, w) :: _ ->
+            (match ident_at (k + 1) with
+             | Some (_, _, ".") ->
+                 if if_exists_drop then ddl_qual_k := k
+             | _ -> set_target (ddl_resolve kind w))
+        | [] -> ()
+      in
+      let ddl_drop kind rest =
+        match rest with
+        | (_, _, _, "IF") :: (_, _, _, "EXISTS")
+          :: rest ->
+            ddl_target kind true rest
+        | _ -> ddl_target kind false rest
+      in
+      (match ident_list with
+       | (_, _, _, "DROP") :: (_, _, _, ("TABLE" | "VIEW"))
+         :: rest ->
+           ddl_drop 1 rest
+       | (_, _, _, "DROP") :: (_, _, _, "INDEX") :: rest ->
+           ddl_drop 2 rest
+       | (_, _, _, "DROP") :: (_, _, _, "TRIGGER")
+         :: rest ->
+           ddl_drop 3 rest
+       | (_, _, _, "ALTER") :: (_, _, _, "TABLE") :: rest ->
+           ddl_target 1 false rest
+       | (_, _, _, "PRAGMA")
+         :: (_, _, _, ("TABLE_INFO" | "TABLE_XINFO"
+                       | "INDEX_LIST"
+                       | "FOREIGN_KEY_LIST"))
+         :: rest ->
+           ddl_target 1 false rest
+       | (_, _, _, "PRAGMA")
+         :: (_, _, _, ("INDEX_INFO" | "INDEX_XINFO"))
+         :: rest ->
+           ddl_target 2 false rest
+       | _ -> ());
       let create_index =
         first = Some "CREATE"
         && (let rec go k =
@@ -15220,7 +15320,13 @@ let sq_route db sql =
                  in
                  let in_table_pos =
                    match prev with
-                   | Some p -> table_kw p
+                   | Some p ->
+                       table_kw p
+                       (* unit 117: CREATE / DROP ...
+                          IF [NOT] EXISTS schema.name *)
+                       || (p = "EXISTS"
+                           && (first = Some "CREATE"
+                               || first = Some "DROP"))
                    | None -> false
                  in
                  let is_target_qual =
@@ -15262,7 +15368,14 @@ let sq_route db sql =
                      then set_target schema;
                      blank start dstop
                    in
-                   if w = "MAIN" then known None
+                   if k = !ddl_qual_k && w <> "MAIN"
+                      && sq_attach_find db w = None
+                   then begin
+                     (* unit 117: DROP ... IF EXISTS
+                        on an unknown / temp schema *)
+                     ddl_noop := Some w;
+                     blank start dstop
+                   end else if w = "MAIN" then known None
                    else if w = "TEMP" then begin
                      (* a CTAS whose target already
                         exists skips without resolving
@@ -15298,7 +15411,8 @@ let sq_route db sql =
                             | Some ("FROM" | "JOIN"
                                    | "INTO" | "TABLE"
                                    | "VIEW" | "TRIGGER"
-                                   | "INDEX" | "PRAGMA") ->
+                                   | "INDEX" | "PRAGMA"
+                                   | "EXISTS") ->
                                 if !write_kind = 2 then begin
                                   write_deferred_unknown
                                     := true;
@@ -15342,6 +15456,9 @@ let sq_route db sql =
        then raise (Sq_error 1));
       let final_sql = ref (Bytes.to_string buf) in
       let route_target =
+        match !ddl_noop with
+        | Some name -> Sq_route_noop name
+        | None ->
         if select_mode && !refs <> [] then begin
           let schemas =
             List.fold_left
@@ -15728,6 +15845,7 @@ let sq_write_prepare db target_schema borrowed stmt =
 let sq_route_db db target stmt =
   match target with
   | Sq_route_main -> db
+  | Sq_route_noop _ -> db
   | Sq_route_schema name -> sq_attached_db db name
   | Sq_route_write (target_schema, borrowed) ->
       let (_, merged, _) =
@@ -15780,6 +15898,15 @@ let sq_route_db db target stmt =
    copied back *)
 let sq_execute_conn db binds schema stmt =
   match schema with
+  | Sq_route_noop name ->
+      (* unit 117: still unknown at execution --
+         a no-op; attached since prepare, the
+         DROP ... IF EXISTS runs there *)
+      (match sq_attach_find db name with
+       | Some _ ->
+           sq_execute_top (sq_attached_db db name)
+             binds stmt
+       | None -> None)
   | Sq_route_write (target_schema, borrowed) ->
       let (target_db, merged, skip) =
         sq_write_prepare db target_schema borrowed stmt
