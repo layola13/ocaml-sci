@@ -4576,8 +4576,10 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
    then (global_user:=u; Resp.Simple "OK")
    else Resp.Error "WRONGPASS invalid username-password pair or user is disabled."
  | "AUTH"::_, _ -> Resp.Error "ERR wrong number of arguments for 'auth' command"
- | "QUIT"::_, _ -> Resp.Simple "OK"
- | "RESET"::_, _ -> switch_db 0; global_db:=0; global_reply_off:=false; global_reply_skip_next:=false; global_script_debug:="NO"; Resp.Simple "RESET"
+ | "QUIT"::_, [_] -> Resp.Simple "OK"
+ | "QUIT"::_, _ -> Resp.Error "ERR wrong number of arguments for 'quit' command"
+ | "RESET"::_, [_] -> switch_db 0; global_db:=0; global_reply_off:=false; global_reply_skip_next:=false; global_script_debug:="NO"; Resp.Simple "RESET"
+ | "RESET"::_, _ -> Resp.Error "ERR wrong number of arguments for 'reset' command"
  | "HELLO"::_, _::v::_ -> if v="2"||v="3" then (global_resp:=int_of_string v; Resp.Array (Some [Resp.Bulk (Some "server");Resp.Bulk (Some "redis");Resp.Bulk (Some "version");Resp.Bulk (Some "7.0.0");Resp.Bulk (Some "proto");Resp.Int (Int64.of_string v);Resp.Bulk (Some "id");Resp.Int 1L;Resp.Bulk (Some "mode");Resp.Bulk (Some "standalone");Resp.Bulk (Some "role");Resp.Bulk (Some "master");Resp.Bulk (Some "modules");Resp.Array (Some [])])) else Resp.Error "ERR unsupported protocol version"
  | "CLIENT"::"SETNAME"::_, [_;_;n] when valid_client_name n -> client_name:=Some n;Resp.Simple "OK"
  | "CLIENT"::"SETNAME"::_, _ -> Resp.Error "ERR syntax error"
@@ -6391,7 +6393,8 @@ let rec exec_conn_inner c args=
  |"CLIENT"::"SETINFO"::_ -> (match args with [_;_;attr;v] -> (match String.uppercase_ascii attr with "LIB-NAME" when valid_lib_value v -> c.lib_name<-v; Resp.Simple "OK" | "LIB-VER" when valid_lib_value v -> c.lib_ver<-v; Resp.Simple "OK" | _ -> Resp.Error "ERR syntax error") | _ -> Resp.Error "ERR syntax error")
  |"CLIENT"::"UNBLOCK"::_ -> (match args with _::_::rest -> client_unblock rest | _ -> Resp.Error "ERR syntax error")
  |"CLIENT"::"REPLY"::_ -> (match args with [_;_;mode] -> (match String.uppercase_ascii mode with "ON" -> c.reply_off<-false;c.reply_skip_next<-false;Resp.Simple "OK" | "OFF" -> c.reply_off<-true;Resp.Simple "OK" | "SKIP" -> c.reply_skip_next<-true;Resp.Simple "OK" | _ -> Resp.Error "ERR syntax error") | _ -> Resp.Error "ERR syntax error")
- |"RESET"::_ -> c.db<-0;c.resp<-2;c.user<-"default";c.reply_off<-false;c.reply_skip_next<-false;c.script_debug<-"NO";c.lib_name<-"";c.lib_ver<-"";c.no_evict<-false;c.no_touch<-false;c.tracking<-false;c.track_redirect<-None;c.track_prefixes<-[];c.track_bcast<-false;c.track_optin<-false;c.track_optout<-false;c.track_noloop<-false;c.track_keys<-[];c.caching_next<-None;c.cname<-None;c.in_multi<-false;c.queue<-[];c.watched<-[];Resp.Simple "RESET"
+ |"RESET"::[] -> c.db<-0;c.resp<-2;c.user<-"default";c.reply_off<-false;c.reply_skip_next<-false;c.script_debug<-"NO";c.lib_name<-"";c.lib_ver<-"";c.no_evict<-false;c.no_touch<-false;c.tracking<-false;c.track_redirect<-None;c.track_prefixes<-[];c.track_bcast<-false;c.track_optin<-false;c.track_optout<-false;c.track_noloop<-false;c.track_keys<-[];c.caching_next<-None;c.cname<-None;c.in_multi<-false;c.queue<-[];c.watched<-[];Resp.Simple "RESET"
+ |"RESET"::_ -> Resp.Error "ERR wrong number of arguments for 'reset' command"
  |_ ->
    tracking_record_read c args;
    let r = match pubsub_exec c.pc args with
