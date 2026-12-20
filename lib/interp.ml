@@ -23816,6 +23816,46 @@ and call_builtin it name args =
          errno.  fenv flags (FE_INEXACT) are not
          modelled, registered. *)
       VFloat (atan (to_float (need 0)))
+  | "atan2" ->
+      (* atan2 (inventory97): twelfth libm-family name
+         under muse 73487 (22 names, one per segment;
+         the other 10 stay unimplemented here).  emit_c
+         already resolved the libc-direct name against
+         libm (libc_externs) but the interpreter rejected
+         it as an unknown extern, and math_present only
+         matched sa_math_* names plus exp/log/sin/floor/
+         log2/hypot/sqrt/frexp/acos/asin/atan
+         (inventory86-96), so an atan2-only program's
+         generated C carried no <math.h> (implicit
+         declaration, measured under
+         -Werror=implicit-function-declaration); emit_c
+         now counts atan2 as math-present.  sa_math_atan2
+         is a different (mirror) name and is unchanged.
+         Semantics measured on the host glibc with a C
+         probe before implementing (errno preset 42,
+         math_errhandling=3): quadrants atan2(+-1,+-1)=
+         +-pi/4 / +-3pi/4, atan2(+-0,-1)=+-pi,
+         atan2(+-1,+-0)=+-pi/2, atan2(+-0,+-0) signed
+         pi/zero forms, atan2(0.5,0.5), atan2(+-2,+-3),
+         atan2(0.1,0.2), atan2(10,1), atan2(1,10),
+         atan2(+-100,-1), atan2(3,0.5), atan2(+-0.75,
+         -0.25), atan2(1e308,+-1e308), atan2(1e-308,
+         1e-308), atan2(minimum subnormal,1)=minimum
+         subnormal, atan2(1,minimum subnormal)=pi/2,
+         atan2(+-inf,finite)=+-pi/2, atan2(finite,+inf)
+         signed zero, atan2(finite,-inf) signed pi,
+         atan2(+-inf,+-inf)=+-pi/4 / +-3pi/4, all errno
+         untouched; atan2 has no domain or range error,
+         so glibc never sets errno here; atan2(nan,x)
+         and atan2(y,nan) are nan with errno untouched.
+         OCaml atan2 bit-matched glibc atan2 on every
+         probed point (same host libm); NaN payloads are
+         not pinned (the OCaml nan constant itself
+         differs in payload from C NAN).  The arm
+         therefore forwards to atan2 and never touches
+         errno.  fenv flags (FE_INEXACT) are not
+         modelled, registered. *)
+      VFloat (atan2 (to_float (need 0)) (to_float (need 1)))
   | "sa_math_log" -> VFloat (log (to_float (need 0)))
   | "sa_math_log10" -> VFloat (log10 (to_float (need 0)))
   | "sa_math_log2" ->

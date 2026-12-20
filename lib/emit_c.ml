@@ -3076,9 +3076,10 @@ let emit_c (m : module_) : string =
             sqrt seventh (inventory92), frexp eighth
             (inventory93), acos ninth (inventory94),
             asin tenth (inventory95), atan eleventh
-            (inventory96); without this an exp-, log-,
-            sin-, floor-, log2-, hypot-, sqrt-, frexp-,
-            acos-, asin- or atan-only program's generated
+            (inventory96), atan2 twelfth (inventory97);
+            without this an exp-, log-, sin-, floor-,
+            log2-, hypot-, sqrt-, frexp-, acos-, asin-,
+            atan- or atan2-only program's generated
             C had no <math.h> and the name was implicitly
             declared *)
          || s.fname = "exp" || s.fname = "log"
@@ -3086,7 +3087,7 @@ let emit_c (m : module_) : string =
          || s.fname = "log2" || s.fname = "hypot"
          || s.fname = "sqrt" || s.fname = "frexp"
          || s.fname = "acos" || s.fname = "asin"
-         || s.fname = "atan")
+         || s.fname = "atan" || s.fname = "atan2")
       externs
   in
   if math_present then begin
