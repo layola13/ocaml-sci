@@ -4903,6 +4903,19 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
  | "FAILOVER"::_, _ -> Resp.Error "ERR wrong number of arguments for 'failover' command"
  | "BGREWRITEAOF"::_, [_] -> Resp.Simple "Background append only file rewriting started"
  | "BGREWRITEAOF"::_, _ -> Resp.Error "ERR wrong number of arguments for 'bgrewriteaof' command"
+ | "WAIT"::_, [_; num_s; timeout_s] ->
+   (match Int64.of_string_opt num_s, Int64.of_string_opt timeout_s with
+    | None, _ | _, None ->
+      Resp.Error "ERR value is not an integer or out of range"
+    | Some num, Some timeout ->
+      (* Standalone: no replicas ever acknowledge.  With a positive
+         timeout and num > 0, wait it out (capped at 60s) then report 0;
+         timeout 0 would block forever in Redis, so report 0 at once
+         instead of hanging the single-threaded server. *)
+      if num > 0L && timeout > 0L then
+        Unix.sleepf (min 60. (Int64.to_float timeout /. 1000.));
+      Resp.Int 0L)
+ | "WAIT"::_, _ -> Resp.Error "ERR wrong number of arguments for 'wait' command"
  | "BGSAVE"::_, [_] -> Resp.Simple "Background saving started"
  | "BGSAVE"::_, [_; opt] when String.uppercase_ascii opt = "SCHEDULE" -> Resp.Simple "Background saving scheduled"
  | "BGSAVE"::_, _ -> Resp.Error "ERR syntax error"
