@@ -3045,3 +3045,27 @@ examples186 705,535B 哈希不变。
 普查 1942/1942，test_wasm 76/76，
 缺口 0。契约项仍等裁决。详见
 RESULT-WASM-UNIT167.md。
+
+## unit168 自选热点
+
+定价：963 collect_file 11.6、
+collect_macros 11.6、check_forbidden
+6.5；si classify 22.8（assign_call
+10.5 profile 膨胀、process 9.5
+referee）；si_build whole 10.1、
+analyses 9.0。落地：trim_gate 端
+字节门替换 parse_value/atom/
+base_offset/is_int_pattern 的
+Util.trim + decode_string_literal
+无转义快路径（漂移披露）；
+build_layout sig_of 单查、extern/
+defined 单趟 partition、
+is_intrinsic_sig 名字门控、
+register_type 计数器（累计
+si_build -2.1%/963_build -1.3%
+方向一致，check 平漂移披露）。
+探针 252 例逐字同。examples186
+705,535B 哈希不变。普查
+1942/1942，test_wasm 76/76，
+缺口 0。契约项仍等裁决。详见
+RESULT-WASM-UNIT168.md。
