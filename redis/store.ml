@@ -86,6 +86,30 @@ let loadaof_active = ref false
 let restart_request : int option ref = ref None
 let take_restart_request () =
   let r = !restart_request in restart_request := None; r
+(* Replication identity, as in Redis: master_replid is a 40-char hex
+   id; changeReplicationId (DEBUG CHANGE-REPL-ID) moves the current
+   id to master_replid2, sets second_replid_offset to
+   master_repl_offset + 1, and generates a fresh id.  This port has
+   no replication stream yet, so the offset stays 0; the identity
+   rotation itself is real and observable via INFO replication. *)
+let gen_replid () =
+  String.init 40 (fun _ -> "0123456789abcdef".[Random.int 16])
+let master_replid = ref (gen_replid ())
+let master_replid2 = ref (String.make 40 '0')
+let master_repl_offset = ref 0L
+let second_replid_offset = ref (-1L)
+let change_repl_id () =
+  master_replid2 := !master_replid;
+  second_replid_offset := Int64.succ !master_repl_offset;
+  let rec fresh () =
+    let id = gen_replid () in
+    if id = !master_replid2 then fresh () else id in
+  master_replid := fresh ()
+let info_replication () =
+  Printf.sprintf
+    "# Replication\r\nrole:master\r\nconnected_slaves:0\r\nmaster_replid:%s\r\nmaster_replid2:%s\r\nmaster_repl_offset:%Ld\r\nsecond_replid_offset:%Ld\r\n"
+    !master_replid !master_replid2 !master_repl_offset
+    !second_replid_offset
 let lfu_enabled () =
   let pol = !maxmemory_policy in
   String.length pol >= 4 && String.sub pol (String.length pol - 4) 4 = "-lfu"
@@ -4741,8 +4765,18 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
  | (("ZRANK"|"ZREVRANK") as cmd)::_, _ -> Resp.Error ("ERR wrong number of arguments for '"^String.lowercase_ascii cmd^"' command")
  | "ZCOUNT"::_, _::k::lo::hi::[] -> (match Hashtbl.find_opt zsets k with None->if exists k then Resp.Error wrong else Resp.Int 0L | Some h->let bound s=let excl=String.length s>0&&s.[0]='(' in let s=if excl then String.sub s 1 (String.length s-1) else s in let v=match String.lowercase_ascii s with "-inf"->neg_infinity|"+inf"|"inf"->infinity|_->(try float_of_string s with _->nan) in (v,excl) in let (lo,lo_excl)=bound lo and (hi,hi_excl)=bound hi in if classify_float lo=FP_nan||classify_float hi=FP_nan then Resp.Error "ERR min or max is not a float" else Resp.Int (Int64.of_int (Hashtbl.fold (fun _ sc a->if (if lo_excl then sc>lo else sc>=lo)&&(if hi_excl then sc<hi else sc<=hi) then a+1 else a) h 0)))
  | "ZCOUNT"::_, _ -> Resp.Error "ERR wrong number of arguments for 'zcount' command"
- | "INFO"::_, [_] -> Resp.Bulk (Some "# Server\r\nredis_version:7.0.0-ocaml\r\n")
- | "INFO"::_, [_;_] -> Resp.Bulk (Some "# Server\r\nredis_version:7.0.0-ocaml\r\n")
+ | "INFO"::_, [_] ->
+    Resp.Bulk (Some ("# Server\r\nredis_version:7.0.0-ocaml\r\n\r\n"
+                     ^ info_replication ()))
+ | "INFO"::_, [_;section] ->
+    (match String.lowercase_ascii section with
+     | "server" ->
+       Resp.Bulk (Some "# Server\r\nredis_version:7.0.0-ocaml\r\n")
+     | "replication" -> Resp.Bulk (Some (info_replication ()))
+     | "default" | "all" | "everything" ->
+       Resp.Bulk (Some ("# Server\r\nredis_version:7.0.0-ocaml\r\n\r\n"
+                        ^ info_replication ()))
+     | _ -> Resp.Bulk (Some ""))
  | "INFO"::_, _ -> Resp.Error "ERR wrong number of arguments for 'info' command"
  | "COMMAND"::_, _ -> command_exec args
  | "MOVE"::_, [_;k;n] -> (match int_of_string_opt n with None->Resp.Error "ERR value is not an integer or out of range"|Some i when i<0||i>=16->Resp.Error "ERR DB index is out of range"|Some i when i = !active_db->Resp.Error "ERR source and destination objects are the same"|Some i->if not (exists k) then Resp.Int 0L else if move_key_to_db k i then Resp.Int 1L else Resp.Int 0L)
@@ -5446,8 +5480,9 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
         | Some n when n >= 0 -> restart_request := Some n; Resp.Simple "OK"
         | _ -> Resp.Error "ERR value is not an integer or out of range")
      | _ -> Resp.Error "ERR syntax error")
- | "DEBUG"::"CHANGE-REPL-ID"::_, [_;_] -> Resp.Simple "OK"
- | "DEBUG"::"HELP"::_, [_;_] -> Resp.Array (Some (List.map (fun s->Resp.Bulk (Some s)) ["DEBUG <subcommand> [<arg> ...]. Subcommands are:";"ASSERT\n    Crash the server with an assertion failure.";"DIGEST\n    Return the SHA1 digest of the whole dataset.";"DIGEST-VALUE <key>\n    Return the SHA1 digest of the value of a key.";"ERROR <message>\n    Return an error reply with the given message.";"HELP\n    Return this help.";"HTSTATS <dbid> [full]\n    Return hash table statistics for a database.";"HTSTATS-KEY <key> [full]\n    Return hash table statistics for a hash, set or zset key.";"LISTPACK <key>\n    Return the listpack encoding of a hash, list, set or zset key.";"LOADAOF\n    Load the append only file into the dataset.";"LOG <message>\n    Write a message to the server log.";"MALLOC\n    Return memory allocator statistics.";"OBJECT <key>\n    Return object information.";"OOM\n    Crash the server simulating an out of memory error.";"PANIC\n    Crash the server simulating a panic.";"POPULATE <count> [<prefix>] [<size>]\n    Create <count> string keys named <prefix>:<i> with random values.";"PROTOCOL <type>\n    Return a sample reply of the given RESP type.";"QUICKLIST <key>\n    Return the elements of a list key.";"RELOAD [MERGE|NOFLUSH|NOSAVE ...]\n    Save the dataset to disk and reload it (NOSAVE loads the existing file, NOFLUSH keeps current keys, MERGE lets file keys overwrite).";"RESTART [grace <ms>]\n    Restart the server by re-executing it with the same arguments, after an optional grace delay in milliseconds.";"SDSLEN <key>\n    Return SDS length information.";"SEGFAULT\n    Crash the server with a segmentation fault.";"SLEEP <seconds>\n    Sleep for the given number of seconds.";"ZIPMAP <key>\n    Return the zipmap encoding of a hash key."]))
+ | "DEBUG"::"CHANGE-REPL-ID"::_, [_;_] ->
+    change_repl_id (); Resp.Simple "OK"
+ | "DEBUG"::"HELP"::_, [_;_] -> Resp.Array (Some (List.map (fun s->Resp.Bulk (Some s)) ["DEBUG <subcommand> [<arg> ...]. Subcommands are:";"ASSERT\n    Crash the server with an assertion failure.";"CHANGE-REPL-ID\n    Change the replication ID (the old ID becomes master_replid2).";"DIGEST\n    Return the SHA1 digest of the whole dataset.";"DIGEST-VALUE <key>\n    Return the SHA1 digest of the value of a key.";"ERROR <message>\n    Return an error reply with the given message.";"HELP\n    Return this help.";"HTSTATS <dbid> [full]\n    Return hash table statistics for a database.";"HTSTATS-KEY <key> [full]\n    Return hash table statistics for a hash, set or zset key.";"LISTPACK <key>\n    Return the listpack encoding of a hash, list, set or zset key.";"LOADAOF\n    Load the append only file into the dataset.";"LOG <message>\n    Write a message to the server log.";"MALLOC\n    Return memory allocator statistics.";"OBJECT <key>\n    Return object information.";"OOM\n    Crash the server simulating an out of memory error.";"PANIC\n    Crash the server simulating a panic.";"POPULATE <count> [<prefix>] [<size>]\n    Create <count> string keys named <prefix>:<i> with random values.";"PROTOCOL <type>\n    Return a sample reply of the given RESP type.";"QUICKLIST <key>\n    Return the elements of a list key.";"RELOAD [MERGE|NOFLUSH|NOSAVE ...]\n    Save the dataset to disk and reload it (NOSAVE loads the existing file, NOFLUSH keeps current keys, MERGE lets file keys overwrite).";"RESTART [grace <ms>]\n    Restart the server by re-executing it with the same arguments, after an optional grace delay in milliseconds.";"SDSLEN <key>\n    Return SDS length information.";"SEGFAULT\n    Crash the server with a segmentation fault.";"SLEEP <seconds>\n    Sleep for the given number of seconds.";"ZIPMAP <key>\n    Return the zipmap encoding of a hash key."]))
  | "DEBUG"::_, _ -> Resp.Error "ERR unknown subcommand or wrong number of arguments"
  | "MONITOR"::_, [_] -> Resp.Simple "OK"
  | "MONITOR"::_, _ -> Resp.Error "ERR wrong number of arguments for 'monitor' command"
