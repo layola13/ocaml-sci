@@ -3529,4 +3529,4 @@ check "debug-pause-cron-real" (Store.exec ["DEBUG";"SET-ACTIVE-EXPIRE";"1"] = Re
   && (match Store.exec ["DEBUG";"PAUSE-CRON"] with Resp.Error _ -> true | _ -> false)
   && (match Store.exec ["DEBUG";"PAUSE-CRON";"1";"extra"] with Resp.Error _ -> true | _ -> false)
   && (match Store.exec ["DEBUG";"HELP"] with Resp.Array (Some xs) -> List.length xs=32 && List.exists (function Resp.Bulk (Some t) -> String.length t>=10 && String.sub t 0 10="PAUSE-CRON" | _ -> false) xs | _ -> false));
-print_endline "redis tests OK"
+check "debug-test" (Store.exec ["DEBUG";"TEST"]=Resp.Simple "OK");print_endline "redis tests OK"
