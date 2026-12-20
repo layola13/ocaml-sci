@@ -23467,6 +23467,42 @@ and call_builtin it name args =
       if x = infinity || x = neg_infinity then
         errno_set it 33;
       VFloat y
+  | "floor" ->
+      (* floor (inventory89): fourth libm-family name
+         under muse 73487 (22 names, one per segment; the
+         other 18 stay unimplemented here), user-released
+         2026-12-20.  emit_c already resolved the
+         libc-direct name against libm (libc_externs) but
+         the interpreter rejected it as an unknown extern,
+         and math_present only matched sa_math_* names
+         plus exp/log/sin (inventory86-88), so a
+         floor-only program's generated C carried no
+         <math.h> (implicit declaration, measured under
+         -Werror=implicit-function-declaration); emit_c
+         now counts floor as math-present.  sa_math_floor
+         is a different (mirror) name and is unchanged.
+         Semantics measured on the host glibc with a C
+         probe before implementing (errno preset 42,
+         math_errhandling=3): floor(+-0)=+-0 sign
+         preserved, floor(0.5)=floor(1-2^-53)=0,
+         floor(1.5)=1, floor(-0.5)=-1, floor(-1.5)=-2,
+         floor(123456789.123)=123456789,
+         floor(-123456789.123)=-123456790, integral
+         inputs return themselves (2^52, 2^52+1, 2^53,
+         +-1e308), floor(+-inf)=+-inf, floor(nan)=nan
+         sign/payload preserved on the C end, positive
+         subnormal/minimum-normal inputs give +0 and
+         negative ones -1, all errno untouched (floor
+         sets no errno on any probed point).  OCaml
+         Float.floor bit-matched glibc floor on every
+         probed point except the nan constant payload
+         (same host libm; OCaml nan bits ...0001 vs C
+         NAN ...0000), so NaN payloads are not pinned.
+         The arm therefore forwards to Float.floor and
+         never touches errno.  fenv FE_INEXACT for
+         non-integral inputs is not modelled,
+         registered. *)
+      VFloat (Float.floor (to_float (need 0)))
   | "sa_math_log" -> VFloat (log (to_float (need 0)))
   | "sa_math_log10" -> VFloat (log10 (to_float (need 0)))
   | "sa_math_log2" ->

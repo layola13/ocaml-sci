@@ -28979,6 +28979,155 @@ L_E:
        && out
           = "fails=0 e1=42 einf=33 eneginf=33 enan=42 esub=42\n"
      with _ -> false);
+  (* floor (inventory89): fourth libm-family name under
+     muse 73487 (22 names, one per segment; the other 18
+     stay unimplemented), user-released 2026-12-20.
+     emit_c already resolved the libc-direct name against
+     libm but the interpreter rejected it as an unknown
+     extern, and math_present only matched sa_math_*
+     names plus exp/log/sin, so a floor-only program's
+     generated C carried no <math.h> (implicit
+     declaration, measured under
+     -Werror=implicit-function-declaration); emit_c now
+     counts floor as math-present.  sa_math_floor is a
+     different (mirror) name, unchanged.  Semantics
+     measured on the host glibc with a C probe before
+     implementing (errno preset 42): floor(+-0)=+-0 exact
+     with sign checked via the reciprocal,
+     floor(0.5)=floor(1-2^-53)=0, floor(1.5)=1,
+     floor(-0.5)=-1, floor(-1.5)=-2,
+     floor(123456789.123)=123456789,
+     floor(-123456789.123)=-123456790, integral 2^52+1
+     and +-1e308 return themselves, all exact, errno
+     untouched; floor(+-inf)=+-inf exact, floor(nan)=nan
+     relation only (payload not pinned), positive
+     minimum subnormal gives 0 and negative gives -1,
+     errno untouched throughout (floor sets no errno).
+     fenv FE_INEXACT is not modelled, registered. *)
+  let floor_src = {|@extern floor(x: f64) -> f64
+@extern __errno_location() -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@const F = utf8:"fails=%ld e1=%d einf=%d eneginf=%d enan=%d esub=%d\n"
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    fails = 0
+    store ep+0, 42 as i32
+    r = call @floor(0.0)
+    ok = fcmp_eq r, 0.0
+    bad = sub 1, ok
+    fails = add fails, bad
+    inv = fdiv 1.0, r
+    ok = fcmp_gt inv, 1.0e308
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @floor(-0.0)
+    ok = fcmp_eq r, 0.0
+    bad = sub 1, ok
+    fails = add fails, bad
+    inv = fdiv 1.0, r
+    ok = fcmp_lt inv, -1.0e308
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @floor(0.5)
+    ok = fcmp_eq r, 0.0
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @floor(0.9999999999999999)
+    ok = fcmp_eq r, 0.0
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @floor(1.5)
+    ok = fcmp_eq r, 1.0
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @floor(-0.5)
+    ok = fcmp_eq r, -1.0
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @floor(-1.5)
+    ok = fcmp_eq r, -2.0
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @floor(123456789.123)
+    ok = fcmp_eq r, 123456789.0
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @floor(-123456789.123)
+    ok = fcmp_eq r, -123456790.0
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @floor(4503599627370497.0)
+    ok = fcmp_eq r, 4503599627370497.0
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @floor(1.0e308)
+    ok = fcmp_eq r, 1.0e308
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @floor(-1.0e308)
+    ok = fcmp_eq r, -1.0e308
+    bad = sub 1, ok
+    fails = add fails, bad
+    e1 = load ep+0 as i32
+    store ep+0, 42 as i32
+    p = 1.0e999 as f64
+    r = call @floor(p)
+    ok = fcmp_eq r, p
+    bad = sub 1, ok
+    fails = add fails, bad
+    einf = load ep+0 as i32
+    store ep+0, 42 as i32
+    m = -inf as f64
+    r = call @floor(m)
+    ok = fcmp_eq r, m
+    bad = sub 1, ok
+    fails = add fails, bad
+    eneginf = load ep+0 as i32
+    store ep+0, 42 as i32
+    n = -nan as f64
+    r = call @floor(n)
+    ok = fcmp_eq r, r
+    fails = add fails, ok
+    enan = load ep+0 as i32
+    store ep+0, 42 as i32
+    r = call @floor(4.9406564584124654e-324)
+    ok = fcmp_eq r, 0.0
+    bad = sub 1, ok
+    fails = add fails, bad
+    s = fneg 4.9406564584124654e-324
+    r = call @floor(s)
+    ok = fcmp_eq r, -1.0
+    bad = sub 1, ok
+    fails = add fails, bad
+    esub = load ep+0 as i32
+    q = call @printf(&F, fails, e1, einf, eneginf, enan, esub)
+    !q
+    !esub
+    !enan
+    !eneginf
+    !einf
+    !e1
+    !bad
+    !ok
+    !inv
+    !r
+    !s
+    !n
+    !m
+    !p
+    !fails
+    !ep
+    return 0|} in
+  run_case "floor" (prelude ^ floor_src) 0
+    "fails=0 e1=42 einf=42 eneginf=42 enan=42 esub=42\n";
+  check "interp floor"
+    (try
+       let (code, out) = run_str floor_src in
+       code = 0
+       && out
+          = "fails=0 e1=42 einf=42 eneginf=42 enan=42 esub=42\n"
+     with _ -> false);
   (* sa_fmt_f64_shortest differential: generated C must match the
      interpreter f64_shortest_text byte for byte (shortest round-trip
      digits, fixed for -4 <= exp10 < 16 else scientific with signed
