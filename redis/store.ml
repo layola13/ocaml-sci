@@ -4405,7 +4405,8 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
  | "DBSIZE"::_, [_] -> Resp.Int (Int64.of_int (Hashtbl.length tbl+Hashtbl.length hashes+Hashtbl.length lists+Hashtbl.length sets+Hashtbl.length zsets+Hashtbl.length hlls+Hashtbl.length streams))
  | "DBSIZE"::_, _ -> Resp.Error "ERR wrong number of arguments for 'dbsize' command"
  | "MSET"::_, _::kvs -> if kvs=[] || List.length kvs mod 2=1 then Resp.Error "ERR wrong number of arguments for 'mset' command" else (let rec go=function k::v::r->ignore (expired k); remove_all k; Hashtbl.replace tbl k v; go r|_->() in go kvs; Resp.Simple "OK")
- | "MGET"::_, _::ks -> Resp.Array (Some (List.map (fun k->ignore (expired k); Resp.Bulk (Hashtbl.find_opt tbl k)) ks))
+ | "MGET"::_, _::(_::_ as ks) -> Resp.Array (Some (List.map (fun k->ignore (expired k); Resp.Bulk (Hashtbl.find_opt tbl k)) ks))
+ | "MGET"::_, _ -> Resp.Error "ERR wrong number of arguments for 'mget' command"
  | "APPEND"::_, _::k::v::[] -> if exists k && not (Hashtbl.mem tbl k) then Resp.Error wrong else let nv=(match Hashtbl.find_opt tbl k with Some o->o|None->"")^v in Hashtbl.replace tbl k nv; Resp.Int (Int64.of_int (String.length nv))
  | "APPEND"::_, _ -> Resp.Error "ERR wrong number of arguments for 'append' command"
  | "STRLEN"::_, _::k::[] -> if exists k && not (Hashtbl.mem tbl k) then Resp.Error wrong else Resp.Int (Int64.of_int (match Hashtbl.find_opt tbl k with Some v->String.length v|None->0))
