@@ -30762,6 +30762,164 @@ L_E:
        code = 0
        && out = "fails=0 e1=42 einf=42 enan=42\n"
      with _ -> false);
+  (* ceil (inventory98): thirteenth libm-family name under
+     muse 73487 (22 names, one per segment; the other 9
+     stay unimplemented).  emit_c already resolved the
+     libc-direct name against libm but the interpreter
+     rejected it as an unknown extern, and math_present
+     only matched sa_math_* names plus exp/log/sin/floor/
+     log2/hypot/sqrt/frexp/acos/asin/atan/atan2, so a
+     ceil-only program's generated C carried no <math.h>
+     (implicit declaration, measured under
+     -Werror=implicit-function-declaration); emit_c now
+     counts ceil as math-present.  sa_math_ceil is a
+     different (mirror) name, unchanged.  Semantics
+     measured on the host glibc with a C probe before
+     implementing (errno preset 42): ceil(+-0)=+-0 exact
+     with sign checked via the reciprocal,
+     ceil(0.5)=ceil(1-2^-53)=1, ceil(1.5)=2,
+     ceil(-0.5)=-0 (sign via reciprocal), ceil(-1.5)=-1,
+     ceil(123456789.123)=123456790,
+     ceil(-123456789.123)=-123456789, integral 2^52+1
+     and +-1e308 return themselves, all exact, errno
+     untouched; ceil(+-inf)=+-inf exact, ceil(nan)=nan
+     relation only (payload not pinned), positive
+     minimum subnormal gives 1 and negative gives -0
+     (sign via reciprocal), errno untouched throughout
+     (ceil sets no errno).  fenv FE_INEXACT is not
+     modelled, registered. *)
+  let ceil_src = {|@extern ceil(x: f64) -> f64
+@extern __errno_location() -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@const F = utf8:"fails=%ld e1=%d einf=%d eneginf=%d enan=%d esub=%d\n"
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    fails = 0
+    store ep+0, 42 as i32
+    r = call @ceil(0.0)
+    ok = fcmp_eq r, 0.0
+    bad = sub 1, ok
+    fails = add fails, bad
+    inv = fdiv 1.0, r
+    ok = fcmp_gt inv, 1.0e308
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @ceil(-0.0)
+    ok = fcmp_eq r, 0.0
+    bad = sub 1, ok
+    fails = add fails, bad
+    inv = fdiv 1.0, r
+    ok = fcmp_lt inv, -1.0e308
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @ceil(0.5)
+    ok = fcmp_eq r, 1.0
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @ceil(0.9999999999999999)
+    ok = fcmp_eq r, 1.0
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @ceil(1.5)
+    ok = fcmp_eq r, 2.0
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @ceil(-0.5)
+    ok = fcmp_eq r, 0.0
+    bad = sub 1, ok
+    fails = add fails, bad
+    inv = fdiv 1.0, r
+    ok = fcmp_lt inv, -1.0e308
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @ceil(-1.5)
+    ok = fcmp_eq r, -1.0
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @ceil(123456789.123)
+    ok = fcmp_eq r, 123456790.0
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @ceil(-123456789.123)
+    ok = fcmp_eq r, -123456789.0
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @ceil(4503599627370497.0)
+    ok = fcmp_eq r, 4503599627370497.0
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @ceil(1.0e308)
+    ok = fcmp_eq r, 1.0e308
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @ceil(-1.0e308)
+    ok = fcmp_eq r, -1.0e308
+    bad = sub 1, ok
+    fails = add fails, bad
+    e1 = load ep+0 as i32
+    store ep+0, 42 as i32
+    p = 1.0e999 as f64
+    r = call @ceil(p)
+    ok = fcmp_eq r, p
+    bad = sub 1, ok
+    fails = add fails, bad
+    einf = load ep+0 as i32
+    store ep+0, 42 as i32
+    m = -inf as f64
+    r = call @ceil(m)
+    ok = fcmp_eq r, m
+    bad = sub 1, ok
+    fails = add fails, bad
+    eneginf = load ep+0 as i32
+    store ep+0, 42 as i32
+    n = -nan as f64
+    r = call @ceil(n)
+    ok = fcmp_eq r, r
+    fails = add fails, ok
+    enan = load ep+0 as i32
+    store ep+0, 42 as i32
+    r = call @ceil(4.9406564584124654e-324)
+    ok = fcmp_eq r, 1.0
+    bad = sub 1, ok
+    fails = add fails, bad
+    s = fneg 4.9406564584124654e-324
+    r = call @ceil(s)
+    ok = fcmp_eq r, 0.0
+    bad = sub 1, ok
+    fails = add fails, bad
+    inv = fdiv 1.0, r
+    ok = fcmp_lt inv, -1.0e308
+    bad = sub 1, ok
+    fails = add fails, bad
+    esub = load ep+0 as i32
+    q = call @printf(&F, fails, e1, einf, eneginf, enan, esub)
+    !q
+    !esub
+    !enan
+    !eneginf
+    !einf
+    !e1
+    !bad
+    !ok
+    !inv
+    !r
+    !s
+    !n
+    !m
+    !p
+    !fails
+    !ep
+    return 0|} in
+  run_case "ceil" (prelude ^ ceil_src) 0
+    "fails=0 e1=42 einf=42 eneginf=42 enan=42 esub=42\n";
+  check "interp ceil"
+    (try
+       let (code, out) = run_str ceil_src in
+       code = 0
+       && out
+          = "fails=0 e1=42 einf=42 eneginf=42 enan=42 esub=42\n"
+     with _ -> false);
   (* sa_fmt_f64_shortest differential: generated C must match the
      interpreter f64_shortest_text byte for byte (shortest round-trip
      digits, fixed for -4 <= exp10 < 16 else scientific with signed

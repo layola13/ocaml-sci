@@ -23856,6 +23856,43 @@ and call_builtin it name args =
          errno.  fenv flags (FE_INEXACT) are not
          modelled, registered. *)
       VFloat (atan2 (to_float (need 0)) (to_float (need 1)))
+  | "ceil" ->
+      (* ceil (inventory98): thirteenth libm-family name
+         under muse 73487 (22 names, one per segment;
+         the other 9 stay unimplemented here).  emit_c
+         already resolved the libc-direct name against
+         libm (libc_externs) but the interpreter rejected
+         it as an unknown extern, and math_present only
+         matched sa_math_* names plus exp/log/sin/floor/
+         log2/hypot/sqrt/frexp/acos/asin/atan/atan2
+         (inventory86-97), so a ceil-only program's
+         generated C carried no <math.h> (implicit
+         declaration, measured under
+         -Werror=implicit-function-declaration); emit_c
+         now counts ceil as math-present.  sa_math_ceil
+         is a different (mirror) name and is unchanged.
+         Semantics measured on the host glibc with a C
+         probe before implementing (errno preset 42,
+         math_errhandling=3): ceil(+-0)=+-0 sign
+         preserved, ceil(0.5)=ceil(1-2^-53)=1,
+         ceil(1.5)=2, ceil(-0.5)=-0, ceil(-1.5)=-1,
+         ceil(123456789.123)=123456790,
+         ceil(-123456789.123)=-123456789, integral
+         inputs return themselves (2^52+1, +-1e308,
+         +-2), ceil(+-inf)=+-inf, ceil(nan)=nan
+         sign/payload preserved on the C end, positive
+         subnormal/minimum-normal inputs give 1 and
+         negative ones -0, all errno untouched (ceil
+         sets no errno on any probed point).  OCaml
+         Float.ceil bit-matched glibc ceil on every
+         probed point except the nan constant payload
+         (same host libm; OCaml nan bits ...0001 vs C
+         NAN ...0000), so NaN payloads are not pinned.
+         The arm therefore forwards to Float.ceil and
+         never touches errno.  fenv FE_INEXACT for
+         non-integral inputs is not modelled,
+         registered. *)
+      VFloat (Float.ceil (to_float (need 0)))
   | "sa_math_log" -> VFloat (log (to_float (need 0)))
   | "sa_math_log10" -> VFloat (log10 (to_float (need 0)))
   | "sa_math_log2" ->
