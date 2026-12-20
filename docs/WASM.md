@@ -3000,3 +3000,93 @@ classify_direct !/^/?/panic 前缀
 test_wasm 76/76，缺口 0。契约项
 仍等裁决。详见
 RESULT-WASM-UNIT165.md。
+
+## unit166 自选热点
+
+定价：963 collect_macros 12.3、
+collect_file 11.2、check_forbidden
+6.9；si classify 17.0（assign_call
+5.0、process 9.5 referee）；si_build
+whole 9.8、analyses 9.2。
+落地：parse_header/parse_param
+span 化——soq_index/ph_open_scan
+索引扫描、头部 trim_span_sub、
+参数 ca_scan+顶层 ph_params 走、
+@test 首 token span、'@' 首字节门
+（si_check -4.2% 方向一致，余漂移
+披露）；classify_direct br/br_null
+span 化、panic/transfer/memcpy/
+memset/wipe/va parts 改 ca_scan、
+字节检与冗余 trim 去除（累计
+A/B 漂移披露，结构性消除）。
+探针 208 例逐字同。examples186
+705,535B 哈希不变。普查
+1942/1942，test_wasm 76/76，
+缺口 0。契约项仍等裁决。详见
+RESULT-WASM-UNIT166.md。
+
+## unit167 自选热点
+
+定价：963 collect_macros 11.5、
+collect_file 11.1、check_forbidden
+6.8；si classify 22.3（assign_call
+10.1 profile 膨胀、process 9.3
+referee）；si_build whole 9.7、
+analyses 8.8。落地：util 字节表
+扫描——trim ws 表、fw sep 表、
+ident start/char 表、prefix/suffix/
+contains/split/soq/stl/sc unsafe 读
+（集逐字同，漂移披露）；collect_defs
+段共享装配（去预扫+cons/rev 全表
+复制，无 #def 恒等共享）+ fd_scan
+unsafe（累计漂移披露，结构性
+消除）。探针 232 例逐字同。
+examples186 705,535B 哈希不变。
+普查 1942/1942，test_wasm 76/76，
+缺口 0。契约项仍等裁决。详见
+RESULT-WASM-UNIT167.md。
+
+## unit168 自选热点
+
+定价：963 collect_file 11.6、
+collect_macros 11.6、check_forbidden
+6.5；si classify 22.8（assign_call
+10.5 profile 膨胀、process 9.5
+referee）；si_build whole 10.1、
+analyses 9.0。落地：trim_gate 端
+字节门替换 parse_value/atom/
+base_offset/is_int_pattern 的
+Util.trim + decode_string_literal
+无转义快路径（漂移披露）；
+build_layout sig_of 单查、extern/
+defined 单趟 partition、
+is_intrinsic_sig 名字门控、
+register_type 计数器（累计
+si_build -2.1%/963_build -1.3%
+方向一致，check 平漂移披露）。
+探针 252 例逐字同。examples186
+705,535B 哈希不变。普查
+1942/1942，test_wasm 76/76，
+缺口 0。契约项仍等裁决。详见
+RESULT-WASM-UNIT168.md。
+
+## unit169 自选热点
+
+定价：963 collect_macros 11.9、
+collect_file 11.8、check_forbidden
+6.6；si classify 22.7（assign_call
+10.6 profile 膨胀、process 11.1
+referee）；si_build whole 9.7、
+analyses 8.7。落地：宏
+subst_params_sorted plain-run +
+span 匹配、hygiene_rename 第二趟
+顶层 plain-run（漂移披露）；
+cm_assemble/collect_regs 顶层
+状态化（累计 963_check -3.7%/
+si_check -4.2%/963_build -3.4%
+方向一致，si_build 漂移披露）。
+探针 264 例逐字同。examples186
+705,535B 哈希不变。普查
+1942/1942，test_wasm 76/76，
+缺口 0。契约项仍等裁决。详见
+RESULT-WASM-UNIT169.md。

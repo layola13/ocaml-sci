@@ -159,6 +159,9 @@ let wty_of_prim = function
   | F64 -> WF64
   | _ -> WI64
 
+(* unit 168: top-level (was a map closure per signature) *)
+let param_wty p = wty_of_prim p.pty
+
 let result_wtys ty = if ty = Void then [] else [ wty_of_prim ty ]
 
 (* fallible sig: multi-value (status, payload); void payload is i64 0 *)
@@ -567,9 +570,17 @@ let compute_reachable (m : module_) sig_of defined inline_set =
 
 let build_layout (m : module_) : layout =
   let sig_of = Hashtbl.create (max 64 (List.length m.sigs)) in
-  List.iter (fun s -> if not (Hashtbl.mem sig_of s.fname) then Hashtbl.add sig_of s.fname s) m.sigs;
-  let externs_all = List.filter (fun s -> s.fkind = External) m.sigs in
-  let defined_all = List.filter (fun s -> s.fkind <> External) m.sigs in
+  (* unit 168: single lookup per sig (was mem + add); one
+     partition pass (was two filters; partition preserves
+     order in both halves) *)
+  List.iter
+    (fun s ->
+       match Hashtbl.find_opt sig_of s.fname with
+       | Some _ -> ()
+       | None -> Hashtbl.add sig_of s.fname s)
+    m.sigs;
+  let (externs_all, defined_all) =
+    List.partition (fun s -> s.fkind = External) m.sigs in
   (* unit 17/28: trim extern imports and defined functions
      unreachable from the DCE roots before assigning function
      indices (see compute_reachable) *)
@@ -611,6 +622,28 @@ let build_layout (m : module_) : layout =
      declare a different signature for the name keep the
      import.  SA_WASM_INTRINSICS=0 disables for differentials. *)
   let is_intrinsic_sig (s : func_sig) =
+    (* unit 168: name gate first (the set is exactly the
+       shape match's names); non-intrinsic externs skip the
+       params map entirely *)
+    match s.fname with
+    | "sa_host_is_bun" | "sa_io_stdin" | "sa_io_stdout"
+    | "sa_io_stderr" | "sa_str_is_ascii" | "sa_string_starts_with"
+    | "sa_string_ends_with" | "sa_str_eq_ignore_ascii_case"
+    | "sa_mfind_u8" | "sa_fmt_i64_into" | "sa_fmt_u64_into"
+    | "sa_num_add_checked" | "sa_num_sub_checked"
+    | "sa_num_mul_checked" | "sa_string_index_of"
+    | "sa_string_index_of_fold" | "sa_string_last_index_of"
+    | "sa_string_index_rel" | "sa_string_index_byte"
+    | "sa_string_last_byte" | "sa_str_trim_ascii_start_index"
+    | "sa_str_trim_ascii_end_len" | "sa_str_utf8_char_count"
+    | "sa_str_utf8_validate" | "sa_str_utf8_char_at"
+    | "sa_str_utf8_char_at_byte" | "sa_str_utf8_lossy_next"
+    | "sa_str_utf8_char_range_at" | "sa_mem_copy"
+    | "sa_mem_copy_nonoverlapping" | "sa_fmt_bool_into"
+    | "sa_b64dec" | "sa_b64dec_simd" | "sa_hexdec"
+    | "sa_hexdec_simd" | "sa_esc_html" | "sa_base64url_encode"
+    | "sa_base64url_decode" | "sa_crypto_timing_safe_equal"
+    | "sa_mfind_u32" -> begin
     if s.return_fallible || s.is_variadic || s.should_panic then false
     else
       let ps = List.map (fun p -> p.pty) s.params in
@@ -673,6 +706,8 @@ let build_layout (m : module_) : layout =
         [ Ptr; U64; Ptr; U64; Ptr ], (I32 | I64) -> true
       | "sa_mfind_u32", [ Ptr; I64; I64 ], I64 -> true
       | _ -> false
+    end
+    | _ -> false
   in
   let (intrinsics, externs) =
     if Sys.getenv_opt "SA_WASM_INTRINSICS" = Some "0" then ([], externs)
@@ -2650,68 +2685,90 @@ let infer_reg_prims it lay (sig_ : func_sig) (insts : instruction list) =
   prim_walk st insts;
   st.pr_tbl
 
-let collect_regs (sig_ : func_sig) (insts : instruction list) =
-  let seen = Hashtbl.create (reg_tbl_size (List.length insts)) in
-  let order = ref [] in
-  let add r =
-    (* unit 112: single lookup (was mem + add) *)
-    match Hashtbl.find_opt seen r with
-    | Some () -> ()
-    | None ->
-        Hashtbl.add seen r ();
-        order := r :: !order
-  in
-  List.iter (fun p -> add p.pname) sig_.params;
-  let add_value = function Reg r -> add r | _ -> () in
-  List.iter
-    (fun inst ->
-       match inst.body with
-       | Alloc { dst; size; _ } -> add dst; add_value size
-       | Load { dst; base; _ } -> add dst; add base
-       | Store { base; value; _ } -> add base; add_value value
-       | Atomic_load { dst; base; _ } -> add dst; add base
-       | Atomic_store { base; value; _ } -> add base; add_value value
+(* unit 169: top-level state walk (was add/add_value closures +
+   order ref + List.iter closure per call; collect order and
+   per-instruction add order verbatim) *)
+type cr_state = {
+  cr_seen : (string, unit) Hashtbl.t;
+  mutable cr_order : string list;
+}
+
+let cr_add st r =
+  (* unit 112: single lookup (was mem + add) *)
+  match Hashtbl.find_opt st.cr_seen r with
+  | Some () -> ()
+  | None ->
+      Hashtbl.add st.cr_seen r ();
+      st.cr_order <- r :: st.cr_order
+
+let cr_add_value st = function Reg r -> cr_add st r | _ -> ()
+
+let rec cr_args st = function
+  | [] -> ()
+  | arg :: rest -> cr_add_value st arg.aval; cr_args st rest
+
+let rec cr_params st = function
+  | [] -> ()
+  | p :: rest -> cr_add st p.pname; cr_params st rest
+
+let rec cr_walk st = function
+  | [] -> ()
+  | inst :: rest ->
+      (match inst.body with
+       | Alloc { dst; size; _ } -> cr_add st dst; cr_add_value st size
+       | Load { dst; base; _ } -> cr_add st dst; cr_add st base
+       | Store { base; value; _ } -> cr_add st base; cr_add_value st value
+       | Atomic_load { dst; base; _ } -> cr_add st dst; cr_add st base
+       | Atomic_store { base; value; _ } -> cr_add st base; cr_add_value st value
        | Cmpxchg { dst; ok; base; expected; new_value; _ } ->
-           add dst;
-           (match ok with Some r -> add r | None -> ());
-           add base; add_value expected; add_value new_value
-       | Atomic_rmw { dst; base; value; _ } -> add dst; add base; add_value value
-       | Borrow { dst; src; _ } -> add dst; add src
-       | Move_inst r | Release { reg = r; _ } -> add r
-       | Assign { dst; src } -> add dst; add_value src
+           cr_add st dst;
+           (match ok with Some r -> cr_add st r | None -> ());
+           cr_add st base; cr_add_value st expected; cr_add_value st new_value
+       | Atomic_rmw { dst; base; value; _ } -> cr_add st dst; cr_add st base; cr_add_value st value
+       | Borrow { dst; src; _ } -> cr_add st dst; cr_add st src
+       | Move_inst r | Release { reg = r; _ } -> cr_add st r
+       | Assign { dst; src } -> cr_add st dst; cr_add_value st src
        | Op { dst; a; b; c; _ } ->
-           add dst; add_value a;
-           (match b with Some v -> add_value v | None -> ());
-           (match c with Some v -> add_value v | None -> ())
-       | Ptr_add { dst; base; off } -> add dst; add base; add_value off
-       | Br { cond; _ } -> add cond
-       | Br_null { reg; _ } -> add reg
+           cr_add st dst; cr_add_value st a;
+           (match b with Some v -> cr_add_value st v | None -> ());
+           (match c with Some v -> cr_add_value st v | None -> ())
+       | Ptr_add { dst; base; off } -> cr_add st dst; cr_add st base; cr_add_value st off
+       | Br { cond; _ } -> cr_add st cond
+       | Br_null { reg; _ } -> cr_add st reg
        | Call { dst; args; _ } ->
-           (match dst with Some r -> add r | None -> ());
-           List.iter (fun arg -> add_value arg.aval) args
+           (match dst with Some r -> cr_add st r | None -> ());
+           cr_args st args
        | Call_indirect { dst; fn; args; _ } ->
-           (match dst with Some r -> add r | None -> ());
-           add_value fn;
-           List.iter (fun arg -> add_value arg.aval) args
-       | Try_op { dst; src } -> add dst; add src
-       | Try_bare r -> add r
-       | Panic v -> add_value v
+           (match dst with Some r -> cr_add st r | None -> ());
+           cr_add_value st fn;
+           cr_args st args
+       | Try_op { dst; src } -> cr_add st dst; cr_add st src
+       | Try_bare r -> cr_add st r
+       | Panic v -> cr_add_value st v
        | Panic_msg { code; msg; len } ->
-           add_value code;
-           (match msg with Some v -> add_value v | None -> ());
-           (match len with Some v -> add_value v | None -> ())
-       | Return (Some v) -> add_value v
-       | Raw_cast { dst; src } | Assume_safe { dst; src } -> add dst; add src
-       | Assume_borrow { dst; src; _ } -> add dst; add src
-       | Transfer { container; value_reg } -> add container; add value_reg
+           cr_add_value st code;
+           (match msg with Some v -> cr_add_value st v | None -> ());
+           (match len with Some v -> cr_add_value st v | None -> ())
+       | Return (Some v) -> cr_add_value st v
+       | Raw_cast { dst; src } | Assume_safe { dst; src } -> cr_add st dst; cr_add st src
+       | Assume_borrow { dst; src; _ } -> cr_add st dst; cr_add st src
+       | Transfer { container; value_reg } -> cr_add st container; cr_add st value_reg
        | Memcpy { dst; src; n } | Memmove { dst; src; n } ->
-           add_value dst; add_value src; add_value n
+           cr_add_value st dst; cr_add_value st src; cr_add_value st n
        | Memset { dst; val_byte; n } ->
-           add_value dst; add_value val_byte; add_value n
-       | Rdtsc r -> add r
-       | _ -> ())
-    insts;
-  List.rev !order
+           cr_add_value st dst; cr_add_value st val_byte; cr_add_value st n
+       | Rdtsc r -> cr_add st r
+       | _ -> ());
+      cr_walk st rest
+
+let collect_regs (sig_ : func_sig) (insts : instruction list) =
+  let st =
+    { cr_seen = Hashtbl.create (reg_tbl_size (List.length insts));
+      cr_order = [] }
+  in
+  cr_params st sig_.params;
+  cr_walk st insts;
+  List.rev st.cr_order
 
 (* unit 114d: collect_regs order plus intern ids, seen as a
    bool array over ids (names already interned) *)
@@ -8133,18 +8190,21 @@ let emit_wasm (m : module_) : string =
   profile_mark "returns_owning";
   (* collect function types *)
   let types = ref [] in
+  (* unit 168: counter (was List.length per new type) *)
+  let n_types = ref 0 in
   let type_index_of = Hashtbl.create 16 in
   let register_type params results =
     match Hashtbl.find_opt type_index_of (params, results) with
     | Some i -> i
     | None ->
-        let i = List.length !types in
+        let i = !n_types in
+        incr n_types;
         types := (params, results) :: !types;
         Hashtbl.add type_index_of (params, results) i;
         i
   in
   let sig_type s =
-    (List.map (fun p -> wty_of_prim p.pty) s.params, sig_result_wtys s)
+    (List.map param_wty s.params, sig_result_wtys s)
   in
   List.iter
     (fun s ->
