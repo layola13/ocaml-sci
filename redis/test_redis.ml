@@ -3493,4 +3493,4 @@ check "debug-aof-unknown" ((match Store.exec ["DEBUG";"AOF"] with Resp.Error e->
   && Store.exec ["SET";"saae-k2";"v2";"PX";"30"] = Resp.Simple "OK"
   && (Unix.sleepf 0.08; Store.exec ["GET";"saae-k2"] = Resp.Bulk None));
 check "debug-help-set-allow-access-expired" ((match Store.exec ["DEBUG";"HELP"] with Resp.Array (Some l) -> List.length l=32 && List.exists (function Resp.Bulk (Some t) -> String.length t>=24 && String.sub t 0 24="SET-ALLOW-ACCESS-EXPIRED" | _ -> false) l | _ -> false));
-print_endline "redis tests OK"
+check "debug-key" ((ignore(Store.exec ["SET";"dk1";"hello"]);Store.exec ["DEBUG";"KEY";"dk1"]=Resp.Bulk (Some "hello")));print_endline "redis tests OK"
