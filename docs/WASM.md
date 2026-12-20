@@ -3090,3 +3090,22 @@ si_check -4.2%/963_build -3.4%
 1942/1942，test_wasm 76/76，
 缺口 0。契约项仍等裁决。详见
 RESULT-WASM-UNIT169.md。
+
+## unit170 自选热点
+
+定价：963 collect_macros 11.1、
+collect_file 10.6、check_forbidden
+6.5；si classify 22.6（assign_call
+10.7 profile 膨胀、process 9.1
+referee）；si_build whole 10.0、
+analyses 8.8。落地：ca 存在性
+单趟字节扫描 + ca/fmp/pcr scan
+unsafe 读（si_build -1.2%/
+963_build -0.8% 方向一致，check
+漂移披露）；check_forbidden 全机
+unsafe 读（累计漂移披露）。
+探针 280 例逐字同。examples186
+705,535B 哈希不变。普查
+1942/1942，test_wasm 76/76，
+缺口 0。契约项仍等裁决。详见
+RESULT-WASM-UNIT170.md。
