@@ -349,36 +349,88 @@ let env_list name =
       env_list_cache := (name, v, xs) :: !env_list_cache;
       xs
 
+(* unit 187: import-resolution walks at top level (were
+   has_known_ext/probe_ext/find_with_stripping/first_hit plus
+   three attempt closures per resolve_import call; base order,
+   segment-stripping, probe order and raise verbatim) *)
+let ri_has_known_ext p =
+  Util.ends_with p ".sa" || Util.ends_with p ".sal" ||
+  Util.ends_with p ".sai" || Util.ends_with p ".sla"
+
+let ri_probe_ext cand =
+  if ri_has_known_ext cand then cand
+  else if Sys.file_exists (cand ^ ".sa") then cand ^ ".sa"
+  else if Sys.file_exists (cand ^ ".sal") then cand ^ ".sal"
+  else if Sys.file_exists (cand ^ ".sai") then cand ^ ".sai"
+  else cand
+
+let rec ri_find_stripping base cur =
+  let cand =
+    if Util.starts_with cur "/" then cur else Filename.concat base cur
+  in
+  let cand = ri_probe_ext cand in
+  if Sys.file_exists cand then Some cand
+  else
+    match String.index_opt cur '/' with
+    | Some i ->
+        ri_find_stripping base
+          (String.sub cur (i + 1) (String.length cur - i - 1))
+    | None -> None
+
+let rec ri_first_bases path = function
+  | [] -> None
+  | base :: rest ->
+      (match ri_find_stripping base path with
+       | Some _ as hit -> hit
+       | None -> ri_first_bases path rest)
+
+let rec ri_first_std path stripped = function
+  | [] -> None
+  | b :: rest ->
+      (match ri_find_stripping b path with
+       | Some _ as hit -> hit
+       | None ->
+           (match stripped with
+            | Some r ->
+                (match
+                   ri_find_stripping (Filename.concat b "sa_std") r
+                 with
+                 | Some _ as hit -> hit
+                 | None -> ri_first_std path stripped rest)
+            | None -> ri_first_std path stripped rest))
+
+let rec ri_first_sibling_names parent path = function
+  | [] -> None
+  | name :: rest ->
+      let d = Filename.concat parent name in
+      (match
+         if Sys.is_directory d then ri_find_stripping d path
+         else None
+       with
+       | Some _ as hit -> hit
+       | None -> ri_first_sibling_names parent path rest)
+
+let rec ri_first_sibling path = function
+  | [] -> None
+  | base :: rest ->
+      let parent = dirname base in
+      (match ri_find_stripping parent path with
+       | Some _ as hit -> hit
+       | None ->
+           (match
+              (try
+                 ri_first_sibling_names parent path
+                   (Array.to_list (Sys.readdir parent))
+               with _ -> None)
+            with
+            | Some _ as hit -> hit
+            | None -> ri_first_sibling path rest))
+
 let resolve_import ~from_file ~extra_paths path =
   (* Mirrors sci pkg/resolver.zig resolveRelativeImport: try
      base/import_path; on failure strip the first path segment and
      retry (this is what lets [src/helpers/index.sa] resolve from
      [src/index.sa] while bare cross-directory imports fail). *)
-  let has_known_ext p =
-    Util.ends_with p ".sa" || Util.ends_with p ".sal" ||
-    Util.ends_with p ".sai" || Util.ends_with p ".sla"
-  in
-  let probe_ext cand =
-    if has_known_ext cand then cand
-    else if Sys.file_exists (cand ^ ".sa") then cand ^ ".sa"
-    else if Sys.file_exists (cand ^ ".sal") then cand ^ ".sal"
-    else if Sys.file_exists (cand ^ ".sai") then cand ^ ".sai"
-    else cand
-  in
-  let find_with_stripping base initial =
-    let rec go cur =
-      let cand =
-        if Util.starts_with cur "/" then cur else Filename.concat base cur
-      in
-      let cand = probe_ext cand in
-      if Sys.file_exists cand then Some cand
-      else
-        match String.index_opt cur '/' with
-        | Some i -> go (String.sub cur (i + 1) (String.length cur - i - 1))
-        | None -> None
-    in
-    go initial
-  in
   let bases =
     dirname from_file :: Sys.getcwd () ::
     (extra_paths @ env_list "SA_PATH" @ env_list "SA_STD_PATH")
@@ -394,50 +446,18 @@ let resolve_import ~from_file ~extra_paths path =
   (* unit 93b: same attempt order as the old eager list, but stop
      at the first hit (the eager version probed every base and ran
      the sibling readdir search on every import) *)
-  let first_hit f xs =
-    let rec go = function
-      | [] -> None
-      | x :: r -> (match f x with Some _ as hit -> hit | None -> go r)
-    in
-    go xs
-  in
   let hit =
-    match first_hit (fun base -> find_with_stripping base path) bases with
+    match ri_first_bases path bases with
     | Some _ as h -> h
     | None ->
-        (match
-           first_hit
-             (fun b ->
-                match find_with_stripping b path with
-                | Some _ as h -> h
-                | None ->
-                    (match stripped with
-                     | Some r ->
-                         find_with_stripping (Filename.concat b "sa_std") r
-                     | None -> None))
-             std_bases
-         with
+        (match ri_first_std path stripped std_bases with
          | Some _ as h -> h
          | None ->
              (* last resort: one-level sibling search under each std
                 root's parent (plugin layout: sa_plugin_deno imports
                 the bare "sa_http_client.sai" shipped by
                 sa_plugin_http_client) *)
-             first_hit
-               (fun base ->
-                  let parent = dirname base in
-                  match find_with_stripping parent path with
-                  | Some _ as h -> h
-                  | None ->
-                      (try
-                         first_hit
-                           (fun name ->
-                              let d = Filename.concat parent name in
-                              if Sys.is_directory d then
-                                find_with_stripping d path
-                              else None)
-                           (Array.to_list (Sys.readdir parent))
-                       with _ -> None))
+             ri_first_sibling path
                (env_list "SA_STD_PATH" @ extra_paths
                 @ env_list "SA_PATH"))
   in
@@ -472,6 +492,15 @@ let is_import_line ln =
     && text.[i + 3] = 'p' && text.[i + 4] = 'o'
     && text.[i + 5] = 'r' && text.[i + 6] = 't'
 
+(* unit 187: quoted-path scan at top level (was a [go] closure
+   per @import line; escape/quote transitions verbatim) *)
+let rec pip_scan rest n i esc =
+  if i >= n then None
+  else if esc then pip_scan rest n (i + 1) false
+  else if rest.[i] = '\\' then pip_scan rest n (i + 1) true
+  else if rest.[i] = '"' && i > 0 then Some i
+  else pip_scan rest n (i + 1) false
+
 let parse_import_path text ~file ~lineno =
   let t = Util.trim (Util.strip_comment text) in
   let rest = Util.trim (String.sub t 7 (String.length t - 7)) in
@@ -479,16 +508,7 @@ let parse_import_path text ~file ~lineno =
     trap_at Trap.Forbidden_syntax ~file ~lineno
       ~msg:"@import requires a quoted path"
       ~hint:"@import \"path/file.sa\"" ();
-  let endq =
-    let rec go i esc =
-      if i >= String.length rest then None
-      else if esc then go (i + 1) false
-      else if rest.[i] = '\\' then go (i + 1) true
-      else if rest.[i] = '"' && i > 0 then Some i
-      else go (i + 1) false
-    in
-    go 1 false
-  in
+  let endq = pip_scan rest (String.length rest) 1 false in
   match endq with
   | None ->
       trap_at Trap.Forbidden_syntax ~file ~lineno
