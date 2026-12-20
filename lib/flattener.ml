@@ -2884,15 +2884,20 @@ let is_special_fw rhs fw_len is_call is_indirect =
 
 (* unit 137: op-rest scans at top level (was clean/rskip closures
    allocated on every op line) *)
+(* unit 174: unsafe reads (i<n / i+1<n guarded) and a span
+   floor for op_rskip so the op/load rest can stay a span of
+   rhs instead of a trim_span_sub copy; lo=0 is the old shape *)
 let rec op_rest_clean rest n i =
   i >= n
-  || (let c = rest.[i] in
+  || (let c = String.unsafe_get rest i in
       c <> '"' && c <> '\t' && c <> '\r'
-      && not (c = ' ' && i + 1 < n && rest.[i + 1] = ' ')
+      && not (c = ' ' && i + 1 < n
+              && String.unsafe_get rest (i + 1) = ' ')
       && op_rest_clean rest n (i + 1))
 
-let rec op_rskip rest i =
-  if i >= 0 && rest.[i] <> ' ' then op_rskip rest (i - 1) else i
+let rec op_rskip rest lo i =
+  if i >= lo && String.unsafe_get rest i <> ' '
+  then op_rskip rest lo (i - 1) else i
 
 let classify_assignment ctx ln lhs rhs =
   let file = ln.file and lineno = ln.lineno in
@@ -2959,29 +2964,45 @@ let classify_assignment ctx ln lhs rhs =
      else parse_op_kind (String.sub rhs 0 fw_len))
   with
   | Some op when lhs_single <> None || List.length lhs_names = 1 ->
-         let rest = trim_span_sub rhs fw_len (String.length rhs) in
-         (* unit 101: when [rest] has no quote/tab/CR/double-space,
-            split_ws+concat is the identity, so find the trailing
-            [as ty]/[to ty] by index scan instead of allocating
-            the token list and re-joining it. *)
-         let (arg_text, ty_opt) =
-           let n = String.length rest in
-           if not (op_rest_clean rest n 0) then begin
+         (* unit 101: when the rest has no quote/tab/CR/
+            double-space, split_ws+concat is the identity, so
+            find the trailing [as ty]/[to ty] by index scan
+            instead of allocating the token list and re-joining
+            it.  unit 174: the rest stays a span [lo,hi) of rhs
+            (trim_span_sub's bounds, same ws_tab set) and
+            ca_scan runs over the arg span in place -- was a
+            rest copy plus an arg_text copy per op line; the
+            non-clean fallback materializes the rest once,
+            exactly the old string. *)
+         let rn = String.length rhs in
+         let lo = tss_lo rhs rn fw_len in
+         let hi = tss_hi rhs lo rn in
+         let (arg_toks, ty_opt) =
+           if hi <= lo then ([], None)
+           else if not (op_rest_clean rhs hi lo) then begin
+             let rest = String.sub rhs lo (hi - lo) in
              let toks0 = Util.split_ws rest in
              let (toks1, ty_opt) = split_as_type toks0 in
-             (String.concat " " toks1, ty_opt)
+             let arg_text = String.concat " " toks1 in
+             ((if arg_text = "" then []
+               else ca_scan arg_text (String.length arg_text)
+                      0 0 false false 0 []),
+              ty_opt)
            end
            else begin
-             let ty0 = op_rskip rest (n - 1) + 1 in
-             if ty0 = 0 then (rest, None)
+             let ty0 = op_rskip rhs lo (hi - 1) + 1 in
+             if ty0 = lo then
+               (ca_scan rhs hi lo 0 false false lo [], None)
              else begin
                let kw1 = ty0 - 1 in
-               let kw0 = op_rskip rest (kw1 - 1) + 1 in
-               let kw = String.sub rest kw0 (kw1 - kw0) in
-               if kw = "as" || kw = "to" then
-                 ((if kw0 = 0 then "" else String.sub rest 0 (kw0 - 1)),
-                  Some (String.sub rest ty0 (n - ty0)))
-               else (rest, None)
+               let kw0 = op_rskip rhs lo (kw1 - 1) + 1 in
+               if fw_eq_span rhs kw0 (kw1 - kw0) "as"
+                  || fw_eq_span rhs kw0 (kw1 - kw0) "to" then
+                 ((if kw0 <= lo then []
+                   else ca_scan rhs (kw0 - 1) lo 0 false false lo []),
+                  Some (String.sub rhs ty0 (hi - ty0)))
+               else
+                 (ca_scan rhs hi lo 0 false false lo [], None)
              end
            end
          in
@@ -2990,13 +3011,6 @@ let classify_assignment ctx ln lhs rhs =
             arity dispatch matches the list directly instead of
             List.length/List.nth per operand.  Present operands
             still evaluate in order before an arity trap. *)
-         (* unit 137: [arg_text] is "" or starts non-ws (rest is
-            span-trimmed; concat path joins split_ws fields), so
-            the emptiness test needs no trim copy *)
-         let arg_toks =
-           if arg_text = "" then []
-           else ca_scan arg_text (String.length arg_text) 0 0 false false 0 []
-         in
          let target_ty = Option.map (fun t -> parse_ty t ~file ~lineno) ty_opt in
          if op_is_unary op then
            (match arg_toks with
@@ -3081,11 +3095,11 @@ let classify_assignment ctx ln lhs rhs =
         (String.concat " " btoks, ty_opt)
       end
       else begin
-        let ty0 = op_rskip rest (n - 1) + 1 in
+        let ty0 = op_rskip rest 0 (n - 1) + 1 in
         if ty0 = 0 then (rest, None)
         else begin
           let kw1 = ty0 - 1 in
-          let kw0 = op_rskip rest (kw1 - 1) + 1 in
+          let kw0 = op_rskip rest 0 (kw1 - 1) + 1 in
           let kw = String.sub rest kw0 (kw1 - kw0) in
           if kw = "as" || kw = "to" then
             ((if kw0 = 0 then "" else String.sub rest 0 (kw0 - 1)),
