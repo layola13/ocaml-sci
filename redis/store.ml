@@ -5139,7 +5139,29 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
        | None -> clear_current ());
       (try Sys.remove path with _ -> ());
       Resp.Error ("ERR DEBUG RELOAD failed: " ^ Printexc.to_string e))
- | "DEBUG"::"HTSTATS"::_, [_;_;k] | "DEBUG"::"HTSTATS"::_, [_;_;k;("FULL"|"full")] ->
+ | "DEBUG"::"HTSTATS"::_, [_;_;dbid_s] | "DEBUG"::"HTSTATS"::_, [_;_;dbid_s;("FULL"|"full")] ->
+     (* DEBUG HTSTATS <dbid> [full]: stats for a database's main hash
+        table, as in Redis (the key form is HTSTATS-KEY). Counts are
+        the real distinct-key totals per type; bucket distribution is
+        not exposed by OCaml Hashtbl, so it is not faked. *)
+     (match int_of_string_opt dbid_s with
+      | Some dbid when dbid >= 0 && dbid < 16 ->
+        let (n_str, n_hash, n_list, n_set, n_zset, n_stream) =
+          if dbid = !active_db then
+            (Hashtbl.length tbl, Hashtbl.length hashes, Hashtbl.length lists,
+             Hashtbl.length sets, Hashtbl.length zsets, Hashtbl.length streams)
+          else (match db_snapshots.(dbid) with
+            | Some snap ->
+              (Hashtbl.length snap.s_tbl, Hashtbl.length snap.s_hashes,
+               Hashtbl.length snap.s_lists, Hashtbl.length snap.s_sets,
+               Hashtbl.length snap.s_zsets, Hashtbl.length snap.s_streams)
+            | None -> (0, 0, 0, 0, 0, 0)) in
+        let total = n_str + n_hash + n_list + n_set + n_zset + n_stream in
+        Resp.Bulk (Some (Printf.sprintf
+          "Hash table stats for DB %d:\n number of elements: %d\n string: %d\n hash: %d\n list: %d\n set: %d\n zset: %d\n stream: %d\n"
+          dbid total n_str n_hash n_list n_set n_zset n_stream))
+      | _ -> Resp.Error "ERR invalid DB index")
+ | "DEBUG"::"HTSTATS-KEY"::_, [_;_;k] | "DEBUG"::"HTSTATS-KEY"::_, [_;_;k;("FULL"|"full")] ->
      let found = match Hashtbl.find_opt hashes k with Some h -> Some ("hash", Hashtbl.length h)
        | None -> (match Hashtbl.find_opt sets k with Some h -> Some ("set", Hashtbl.length h)
        | None -> (match Hashtbl.find_opt zsets k with Some h -> Some ("zset", Hashtbl.length h) | None -> None)) in
@@ -5321,8 +5343,7 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
     (* DEBUG LOG <message>: write the message to the server log
        (stderr here) and reply OK, as in Redis. *)
     prerr_endline ("DEBUG LOG: " ^ msg); flush stderr; Resp.Simple "OK"
- | "DEBUG"::"CLIENT"::_, [_;_] -> Resp.Simple "OK"
- | "DEBUG"::"HELP"::_, [_;_] -> Resp.Array (Some (List.map (fun s->Resp.Bulk (Some s)) ["DEBUG <subcommand> [<arg> ...]. Subcommands are:";"ASSERT\n    Crash the server with an assertion failure.";"DIGEST\n    Return the SHA1 digest of the whole dataset.";"DIGEST-VALUE <key>\n    Return the SHA1 digest of the value of a key.";"ERROR <message>\n    Return an error reply with the given message.";"HELP\n    Return this help.";"HTSTATS <key> [full]\n    Return hash table statistics for a hash, set or zset key.";"LISTPACK <key>\n    Return the listpack encoding of a hash, list, set or zset key.";"LOADAOF\n    Load the append only file into the dataset.";"LOG <message>\n    Write a message to the server log.";"MALLOC\n    Return memory allocator statistics.";"OBJECT <key>\n    Return object information.";"OBJECT-COUNT\n    Return the total number of objects in the dataset.";"OOM\n    Crash the server simulating an out of memory error.";"PANIC\n    Crash the server simulating a panic.";"POPULATE <count> [<prefix>] [<size>]\n    Create <count> string keys named <prefix>:<i> with random values.";"PROTOCOL <type>\n    Return a sample reply of the given RESP type.";"QUICKLIST <key>\n    Return the elements of a list key.";"RELOAD\n    Save the dataset to disk and reload it.";"SDSLEN <key>\n    Return SDS length information.";"SEGFAULT\n    Crash the server with a segmentation fault.";"SLEEP <seconds>\n    Sleep for the given number of seconds.";"ZIPMAP <key>\n    Return the zipmap encoding of a hash key."]))
+ | "DEBUG"::"HELP"::_, [_;_] -> Resp.Array (Some (List.map (fun s->Resp.Bulk (Some s)) ["DEBUG <subcommand> [<arg> ...]. Subcommands are:";"ASSERT\n    Crash the server with an assertion failure.";"DIGEST\n    Return the SHA1 digest of the whole dataset.";"DIGEST-VALUE <key>\n    Return the SHA1 digest of the value of a key.";"ERROR <message>\n    Return an error reply with the given message.";"HELP\n    Return this help.";"HTSTATS <dbid> [full]\n    Return hash table statistics for a database.";"HTSTATS-KEY <key> [full]\n    Return hash table statistics for a hash, set or zset key.";"LISTPACK <key>\n    Return the listpack encoding of a hash, list, set or zset key.";"LOADAOF\n    Load the append only file into the dataset.";"LOG <message>\n    Write a message to the server log.";"MALLOC\n    Return memory allocator statistics.";"OBJECT <key>\n    Return object information.";"OBJECT-COUNT\n    Return the total number of objects in the dataset.";"OOM\n    Crash the server simulating an out of memory error.";"PANIC\n    Crash the server simulating a panic.";"POPULATE <count> [<prefix>] [<size>]\n    Create <count> string keys named <prefix>:<i> with random values.";"PROTOCOL <type>\n    Return a sample reply of the given RESP type.";"QUICKLIST <key>\n    Return the elements of a list key.";"RELOAD\n    Save the dataset to disk and reload it.";"SDSLEN <key>\n    Return SDS length information.";"SEGFAULT\n    Crash the server with a segmentation fault.";"SLEEP <seconds>\n    Sleep for the given number of seconds.";"ZIPMAP <key>\n    Return the zipmap encoding of a hash key."]))
  | "DEBUG"::_, _ -> Resp.Error "ERR unknown subcommand or wrong number of arguments"
  | "MONITOR"::_, [_] -> Resp.Simple "OK"
  | "MONITOR"::_, _ -> Resp.Error "ERR wrong number of arguments for 'monitor' command"
