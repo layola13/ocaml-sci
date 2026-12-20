@@ -5142,7 +5142,12 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
       | "true" -> Resp.Boolean true
       | "false" -> Resp.Boolean false
       | _ -> Resp.Error "ERR Unknown type. Please use one of the following: string, int, double, bignum, null, array, set, map, attrib, push, verbatim, true, false")
- | "DEBUG"::"HELP"::_, [_;_] -> Resp.Array (Some (List.map (fun s->Resp.Bulk (Some s)) ["DEBUG <subcommand> [<arg> ...]. Subcommands are:";"DIGEST\n    Return the SHA1 digest of the whole dataset.";"DIGEST-VALUE <key>\n    Return the SHA1 digest of the value of a key.";"HELP\n    Return this help.";"HTSTATS <key> [full]\n    Return hash table statistics for a hash, set or zset key.";"OBJECT <key>\n    Return object information.";"POPULATE <count> [<prefix>] [<size>]\n    Create <count> string keys named <prefix>:<i> with random values.";"PROTOCOL <type>\n    Return a sample reply of the given RESP type.";"QUICKLIST <key>\n    Return the elements of a list key.";"RELOAD\n    Save the dataset to disk and reload it.";"SDSLEN <key>\n    Return SDS length information.";"SLEEP <seconds>\n    Sleep for the given number of seconds.";"ZIPMAP <key>\n    Return the zipmap encoding of a hash key."]))
+ | "DEBUG"::"ERROR"::_, [_;_;msg] ->
+     (* DEBUG ERROR <message>: reply with an error carrying the given
+        message (Redis prepends ERR and strips CR/LF so the message
+        cannot break the protocol framing). *)
+     Resp.Error ("ERR " ^ String.map (fun c -> if c='\r' || c='\n' then ' ' else c) msg)
+ | "DEBUG"::"HELP"::_, [_;_] -> Resp.Array (Some (List.map (fun s->Resp.Bulk (Some s)) ["DEBUG <subcommand> [<arg> ...]. Subcommands are:";"DIGEST\n    Return the SHA1 digest of the whole dataset.";"DIGEST-VALUE <key>\n    Return the SHA1 digest of the value of a key.";"ERROR <message>\n    Return an error reply with the given message.";"HELP\n    Return this help.";"HTSTATS <key> [full]\n    Return hash table statistics for a hash, set or zset key.";"OBJECT <key>\n    Return object information.";"POPULATE <count> [<prefix>] [<size>]\n    Create <count> string keys named <prefix>:<i> with random values.";"PROTOCOL <type>\n    Return a sample reply of the given RESP type.";"QUICKLIST <key>\n    Return the elements of a list key.";"RELOAD\n    Save the dataset to disk and reload it.";"SDSLEN <key>\n    Return SDS length information.";"SLEEP <seconds>\n    Sleep for the given number of seconds.";"ZIPMAP <key>\n    Return the zipmap encoding of a hash key."]))
  | "DEBUG"::_, _ -> Resp.Error "ERR unknown subcommand or wrong number of arguments"
  | "MONITOR"::_, [_] -> Resp.Simple "OK"
  | "MONITOR"::_, _ -> Resp.Error "ERR wrong number of arguments for 'monitor' command"
