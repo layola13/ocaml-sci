@@ -3289,44 +3289,50 @@ let classify_direct ctx ln t =
     append_inst ctx ln (Jmp label)
   end
   else if kind = 4 then begin
+    (* unit 166: span form (was split_once substring copies +
+       trim copies + split_top_level/map-trim per br line;
+       ca_scan parts are split_top_level ',' + trim exactly,
+       and the old outer labels trim cannot change the parts) *)
     let rest = trim_span_sub t 7 (String.length t) in
-    match Util.split_once_outside_quotes rest '-' with
-    | cond_text, Some arrow ->
-        let arrow_rest = Util.trim arrow in
-        if not (Util.starts_with arrow_rest ">") then
-          trap_at Trap.Forbidden_syntax ~file ~lineno ~msg:"br_null requires 'reg -> L_NULL, L_NOTNULL'" ();
-        let labels_text = Util.trim (String.sub arrow_rest 1 (String.length arrow_rest - 1)) in
-        let labels = Util.map Util.trim (Util.split_top_level labels_text ',') in
-        (match labels with
-         | [ a; b ] ->
-             append_inst ctx ln
-               (Br_null { reg = Util.trim cond_text; null_label = a; notnull_label = b })
-              
-         | _ ->
-             trap_at Trap.Forbidden_syntax ~file ~lineno
-               ~msg:"br_null requires two labels" ());
-    | _, None ->
-        trap_at Trap.Forbidden_syntax ~file ~lineno
-          ~msg:"br_null requires 'reg -> L_NULL, L_NOTNULL'" ();
+    let n = String.length rest in
+    let i = soq_index rest '-' n 0 false false in
+    if i < 0 then
+      trap_at Trap.Forbidden_syntax ~file ~lineno
+        ~msg:"br_null requires 'reg -> L_NULL, L_NOTNULL'" ()
+    else begin
+      let a0 = tss_lo rest n (i + 1) in
+      if a0 >= n || rest.[a0] <> '>' then
+        trap_at Trap.Forbidden_syntax ~file ~lineno ~msg:"br_null requires 'reg -> L_NULL, L_NOTNULL'" ();
+      let labels = ca_scan rest n (a0 + 1) 0 false false (a0 + 1) [] in
+      (match labels with
+       | [ a; b ] ->
+           append_inst ctx ln
+             (Br_null { reg = trim_span_sub rest 0 i; null_label = a; notnull_label = b })
+       | _ ->
+           trap_at Trap.Forbidden_syntax ~file ~lineno
+             ~msg:"br_null requires two labels" ())
+    end
   end
   else if kind = 5 then begin
+    (* unit 166: span form, as br_null above *)
     let rest = trim_span_sub t 2 (String.length t) in
-    match Util.split_once_outside_quotes rest '-' with
-    | cond_text, Some arrow ->
-        let arrow_rest = Util.trim arrow in
-        if not (Util.starts_with arrow_rest ">") then
-          trap_at Trap.Forbidden_syntax ~file ~lineno ~msg:"br requires 'cond -> L1, L2'" ();
-        let labels_text = Util.trim (String.sub arrow_rest 1 (String.length arrow_rest - 1)) in
-        let labels = Util.map Util.trim (Util.split_top_level labels_text ',') in
-        (match labels with
-         | [ a; b ] ->
-             append_inst ctx ln
-               (Br { cond = Util.trim cond_text; then_label = a; else_label = b })
-              
-         | _ ->
-             trap_at Trap.Forbidden_syntax ~file ~lineno ~msg:"br requires two labels" ());
-    | _, None ->
+    let n = String.length rest in
+    let i = soq_index rest '-' n 0 false false in
+    if i < 0 then
+      trap_at Trap.Forbidden_syntax ~file ~lineno
+        ~msg:"br requires 'cond -> L1, L2'" ()
+    else begin
+      let a0 = tss_lo rest n (i + 1) in
+      if a0 >= n || rest.[a0] <> '>' then
         trap_at Trap.Forbidden_syntax ~file ~lineno ~msg:"br requires 'cond -> L1, L2'" ();
+      let labels = ca_scan rest n (a0 + 1) 0 false false (a0 + 1) [] in
+      (match labels with
+       | [ a; b ] ->
+           append_inst ctx ln
+             (Br { cond = trim_span_sub rest 0 i; then_label = a; else_label = b })
+       | _ ->
+           trap_at Trap.Forbidden_syntax ~file ~lineno ~msg:"br requires two labels" ())
+    end
   end
   else if kind = 6 || kind = 7 then begin
     let (fnv, args, carried) = parse_call_rhs ~known_indirect:(fw_eq_span t fw_start fw_len "call_indirect") ctx t ~file ~lineno in
@@ -3348,7 +3354,7 @@ let classify_direct ctx ln t =
     if rest = "" then append_inst ctx ln (Return None)
     else begin
       let tok =
-        if Util.starts_with rest "^" then String.sub rest 1 (String.length rest - 1)
+        if rest.[0] = '^' then String.sub rest 1 (String.length rest - 1)
         else rest
       in
       append_inst ctx ln (Return (Some (value_of_text ctx tok ~file ~lineno)))
@@ -3368,11 +3374,13 @@ let classify_direct ctx ln t =
     in
     let rest = trim_span_sub t (if is_msg then 9 else 5) (String.length t) in
     let inner =
-      if Util.starts_with rest "(" && Util.ends_with rest ")" then
-        String.sub rest 1 (String.length rest - 2)
+      let n = String.length rest in
+      if n >= 2 && rest.[0] = '(' && rest.[n - 1] = ')' then
+        String.sub rest 1 (n - 2)
       else rest
     in
-    let parts = Util.map Util.trim (Util.split_top_level inner ',') in
+    (* unit 166: ca_scan parts = split_top_level ',' + trim *)
+    let parts = ca_scan inner (String.length inner) 0 0 false false 0 [] in
     let panic_code tok =
       match value_of_text ctx tok ~file ~lineno with
       | (Reg _ | Const_ref _ | Imm _ | Imm_u _) as v -> v
@@ -3409,7 +3417,7 @@ let classify_direct ctx ln t =
     let rest = trim_span_sub t 5 (String.length t) in
     let ordering =
       if rest = "" then None
-      else parse_ordering (Util.trim rest)
+      else parse_ordering rest
     in
     (match ordering with
      | None when rest <> "" ->
@@ -3419,7 +3427,7 @@ let classify_direct ctx ln t =
   end
   else if kind = 11 then begin
     let rest = trim_span_sub t 8 (String.length t) in
-    let parts = Util.map Util.trim (Util.split_top_level rest ',') in
+    let parts = ca_scan rest (String.length rest) 0 0 false false 0 [] in
     (match parts with
      | [ c; v ] -> append_inst ctx ln (Transfer { container = c; value_reg = v })
      | _ ->
@@ -3428,7 +3436,7 @@ let classify_direct ctx ln t =
   end
   else if kind = 12 || kind = 13 then begin
     let rest = trim_span_sub t fw_len (String.length t) in
-    let parts = Util.map Util.trim (Util.split_top_level rest ',') in
+    let parts = ca_scan rest (String.length rest) 0 0 false false 0 [] in
     (match parts with
      | [ d; s; n ] ->
          let body =
@@ -3444,7 +3452,7 @@ let classify_direct ctx ln t =
   end
   else if kind = 14 then begin
     let rest = trim_span_sub t 6 (String.length t) in
-    let parts = Util.map Util.trim (Util.split_top_level rest ',') in
+    let parts = ca_scan rest (String.length rest) 0 0 false false 0 [] in
     (match parts with
      | [ d; v; n ] ->
          append_inst ctx ln
@@ -3455,7 +3463,7 @@ let classify_direct ctx ln t =
   end
   else if kind = 15 then begin
     let rest = trim_span_sub t 4 (String.length t) in
-    let parts = Util.map Util.trim (Util.split_top_level rest ',') in
+    let parts = ca_scan rest (String.length rest) 0 0 false false 0 [] in
     (match parts with
      | [ pv; nv ] ->
          append_inst ctx ln
@@ -3471,18 +3479,20 @@ let classify_direct ctx ln t =
   else if kind = 17 then begin
     let rest = trim_span_sub t fw_len (String.length t) in
     let inner =
-      if Util.starts_with rest "(" && Util.ends_with rest ")" then
-        String.sub rest 1 (String.length rest - 2)
+      let n = String.length rest in
+      if n >= 2 && rest.[0] = '(' && rest.[n - 1] = ')' then
+        String.sub rest 1 (n - 2)
       else rest
     in
-    let operands = Util.map Util.trim (Util.split_top_level inner ',') in
+    let operands = ca_scan inner (String.length inner) 0 0 false false 0 [] in
     append_inst ctx ln (Va_op { what = String.sub t fw_start fw_len; operands })
   end
   else if t = "early_return" then
     append_inst ctx ln Early_return
-  else if Util.starts_with t "#version" || Util.starts_with t "#npm_bind" then
+  else if n_t > 0 && t.[0] = '#'
+          && (Util.starts_with t "#version" || Util.starts_with t "#npm_bind") then
     ()
-  else if Util.starts_with t "@target-" then
+  else if n_t > 0 && t.[0] = '@' && Util.starts_with t "@target-" then
     ()
   else
     trap_at Trap.Forbidden_syntax ~file ~lineno
