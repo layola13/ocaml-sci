@@ -2060,6 +2060,49 @@ let rec emit_args_wty ctx b args params =
       emit_args_wty ctx b ar pr
   | _ -> invalid_arg "List.iter2"
 
+(* unit 181: consumer-slot arg scans/emission at top level
+   (was List.exists/exists2/iteri/iter2 closures + List.length/
+   List.nth per arg in emit_consumer_slot; slot/spill choice
+   and raise-on-length-mismatch verbatim) *)
+let rec args_has_reg dst = function
+  | [] -> false
+  | arg :: rest -> arg.aval = Reg dst || args_has_reg dst rest
+
+let rec emit_call_args_slot ctx b params args dst slot =
+  match args with
+  | [] -> ()
+  | arg :: rest ->
+      let (to_w, params') =
+        match params with
+        | prm :: ps -> (wty_of_prim prm.pty, ps)
+        | [] -> (WI64, [])
+      in
+      if arg.aval = Reg dst then slot b to_w
+      else emit_value_as ctx b arg.aval to_w;
+      emit_call_args_slot ctx b params' rest dst slot
+
+let rec args_slot_float dst args params =
+  match args, params with
+  | [], [] -> false
+  | arg :: ar, w :: pr ->
+      (arg.aval = Reg dst && w <> WI64)
+      || args_slot_float dst ar pr
+  | _ -> invalid_arg "List.exists2"
+
+let rec emit_args_wty_slot ctx b args params dst slot spilled =
+  match args, params with
+  | [], [] -> ()
+  | arg :: ar, w :: pr ->
+      if arg.aval = Reg dst then
+        if spilled then begin
+          get_local b ctx.tmp_local;
+          emit_convert b WI64 w
+        end
+        else slot b w
+      else emit_value_as ctx b arg.aval w;
+      emit_args_wty_slot ctx b ar pr dst slot spilled
+  | _ -> invalid_arg "List.iter2"
+
 let rec emit_inst ctx b seg_idx is_last (inst : instruction) =
   match inst.body with
   | Alloc { dst; size; stack = _; arena = _ } ->
@@ -4875,7 +4918,7 @@ let emit_consumer_slot ctx b seg_idx is_last consumer dst slot keep_stack =
       end
       else false
   | Call { dst = c; func; args } ->
-      if not (List.exists (fun arg -> arg.aval = Reg dst) args) then false
+      if not (args_has_reg dst args) then false
       else begin
         let callee = Hashtbl.find_opt ctx.lay.sig_of func in
         let idx =
@@ -4885,17 +4928,9 @@ let emit_consumer_slot ctx b seg_idx is_last consumer dst slot keep_stack =
               error "wasm: call to unknown function @%s in @%s" func
                 ctx.sig_.fname
         in
-        List.iteri
-          (fun i arg ->
-             let to_w =
-               match callee with
-               | Some s when i < List.length s.params ->
-                   wty_of_prim (List.nth s.params i).pty
-               | _ -> WI64
-             in
-             if arg.aval = Reg dst then slot b to_w
-             else emit_value_as ctx b arg.aval to_w)
-          args;
+        emit_call_args_slot ctx b
+          (match callee with Some s -> s.params | None -> [])
+          args dst slot;
         byte b 0x10 (* call *);
         uleb_int b idx;
         let result_ty =
@@ -4921,8 +4956,7 @@ let emit_consumer_slot ctx b seg_idx is_last consumer dst slot keep_stack =
         true
       end
   | Call_indirect { dst = c; fn; args; carried_sig } ->
-      if fn <> Reg dst
-         && not (List.exists (fun arg -> arg.aval = Reg dst) args)
+      if fn <> Reg dst && not (args_has_reg dst args)
       then false
       else begin
         let (params, results, fallible) =
@@ -4939,17 +4973,9 @@ let emit_consumer_slot ctx b seg_idx is_last consumer dst slot keep_stack =
            value is spilled to tmp_local once (i64 only -- a
            float slot arg keeps plain indirect) *)
         let candidates = devirt_candidates ctx params results in
-        let slot_arg_float =
-          List.exists2
-            (fun arg w -> arg.aval = Reg dst && w <> WI64)
-            args params
-        in
+        let slot_arg_float = args_slot_float dst args params in
         if candidates = [] || slot_arg_float then begin
-          List.iter2
-            (fun arg w ->
-               if arg.aval = Reg dst then slot b w
-               else emit_value_as ctx b arg.aval w)
-            args params;
+          emit_args_wty_slot ctx b args params dst slot false;
           if fn = Reg dst then slot b WI32
           else emit_value_as ctx b fn WI32;
           byte b 0x11 (* call_indirect *);
@@ -4958,8 +4984,7 @@ let emit_consumer_slot ctx b seg_idx is_last consumer dst slot keep_stack =
         end
         else begin
           let spilled =
-            if fn = Reg dst
-               || List.exists (fun arg -> arg.aval = Reg dst) args
+            if fn = Reg dst || args_has_reg dst args
             then begin
               slot b WI64;
               set_local b ctx.tmp_local;
@@ -4977,11 +5002,7 @@ let emit_consumer_slot ctx b seg_idx is_last consumer dst slot keep_stack =
               if spilled && fn = Reg dst then from_tmp w
               else emit_value_as ctx b fn w)
             ~emit_args:(fun () ->
-              List.iter2
-                (fun arg w ->
-                   if spilled && arg.aval = Reg dst then from_tmp w
-                   else emit_value_as ctx b arg.aval w)
-                args params)
+              emit_args_wty_slot ctx b args params dst slot spilled)
             ~emit_hit:(devirt_hit_emitter ctx b ~results
                          ~n_args:(List.length args)
                          ~args_get:(fun i w ->
