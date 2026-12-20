@@ -2752,162 +2752,208 @@ let collect_reg_ids it (sig_ : func_sig) (insts : instruction list) =
    caller to judge.  Arrays are sized at scan-time intern_size;
    consumers bounds-check (arr_mem / uses_of), and registers
    interned later (dvi extra) never occur in insts. *)
+(* unit 155: collect walk at top level (was add/add_id/use/def/
+   use_value closures + 7 refs allocated per call, one call per
+   emitted function); state record + flags array instead *)
+type cud_state = {
+  cud_it : reg_intern;
+  cud_seen : bool array;
+  cud_uses : int array;
+  cud_defined : bool array;
+  mutable cud_order_names : string list;
+  mutable cud_order_ids : int list;
+  mutable cud_release_ids : int list;
+  cud_flags : bool array; (* alloc, cmpxchg_ok, indirect, branch *)
+}
+
+let cud_add_id st r i =
+  if not st.cud_seen.(i) then begin
+    st.cud_seen.(i) <- true;
+    st.cud_order_names <- r :: st.cud_order_names;
+    st.cud_order_ids <- i :: st.cud_order_ids
+  end
+
+let cud_add st r = cud_add_id st r (id_of st.cud_it r)
+
+let cud_use st r =
+  let i = id_of st.cud_it r in
+  cud_add_id st r i;
+  st.cud_uses.(i) <- st.cud_uses.(i) + 1
+
+let cud_def st r =
+  let i = id_of st.cud_it r in
+  cud_add_id st r i;
+  st.cud_defined.(i) <- true
+
+let cud_use_value st = function Reg r -> cud_use st r | _ -> ()
+
+let rec cud_args st = function
+  | [] -> ()
+  | arg :: rest -> cud_use_value st arg.aval; cud_args st rest
+
+let rec cud_walk st = function
+  | [] -> ()
+  | inst :: rest ->
+      (match inst.body with
+       | Alloc { dst; size; _ } ->
+           st.cud_flags.(0) <- true; cud_def st dst;
+           cud_use_value st size
+       | Load { dst; base; _ } -> cud_def st dst; cud_use st base
+       | Store { base; value; _ } ->
+           cud_use st base; cud_use_value st value
+       | Atomic_load { dst; base; _ } ->
+           cud_def st dst; cud_use st base
+       | Atomic_store { base; value; _ } ->
+           cud_use st base; cud_use_value st value
+       | Cmpxchg { dst; ok; base; expected; new_value; _ } ->
+           cud_def st dst;
+           (match ok with
+            | Some r -> st.cud_flags.(1) <- true; cud_add st r
+            | None -> ());
+           cud_use st base; cud_use_value st expected;
+           cud_use_value st new_value
+       | Atomic_rmw { dst; base; value; _ } ->
+           cud_def st dst; cud_use st base; cud_use_value st value
+       | Borrow { dst; src; _ } -> cud_def st dst; cud_use st src
+       | Move_inst r -> cud_add st r
+       | Release r ->
+           let i = id_of st.cud_it r in
+           cud_add_id st r i;
+           st.cud_release_ids <- i :: st.cud_release_ids
+       | Assign { dst; src } -> cud_def st dst; cud_use_value st src
+       | Op { dst; a; b; c; _ } ->
+           cud_def st dst; cud_use_value st a;
+           (match b with Some v -> cud_use_value st v | None -> ());
+           (match c with Some v -> cud_use_value st v | None -> ())
+       | Ptr_add { dst; base; off } ->
+           cud_def st dst; cud_use st base; cud_use_value st off
+       | Br { cond; _ } -> st.cud_flags.(3) <- true; cud_use st cond
+       | Br_null { reg; _ } -> st.cud_flags.(3) <- true; cud_use st reg
+       | Jmp _ -> st.cud_flags.(3) <- true
+       | Call { dst; args; _ } ->
+           (match dst with Some r -> cud_def st r | None -> ());
+           cud_args st args
+       | Call_indirect { dst; fn; args; _ } ->
+           st.cud_flags.(2) <- true;
+           (match dst with Some r -> cud_def st r | None -> ());
+           cud_use_value st fn;
+           cud_args st args
+       | Try_op { dst; src } -> cud_def st dst; cud_use st src
+       | Try_bare r -> cud_use st r
+       | Panic v -> cud_use_value st v
+       | Panic_msg { code; msg; len } ->
+           cud_use_value st code;
+           (match msg with Some v -> cud_use_value st v | None -> ());
+           (match len with Some v -> cud_use_value st v | None -> ())
+       | Return (Some v) -> cud_use_value st v
+       | Raw_cast { dst; src } | Assume_safe { dst; src } ->
+           cud_def st dst; cud_use st src
+       | Assume_borrow { dst; src; _ } -> cud_def st dst; cud_use st src
+       | Transfer { container; value_reg } ->
+           cud_use st container; cud_use st value_reg
+       | Memcpy { dst; src; n } | Memmove { dst; src; n } ->
+           cud_use_value st dst; cud_use_value st src;
+           cud_use_value st n
+       | Memset { dst; val_byte; n } ->
+           cud_use_value st dst; cud_use_value st val_byte;
+           cud_use_value st n
+       | Rdtsc r -> cud_def st r
+       | _ -> ());
+      cud_walk st rest
+
 let collect_uses_defined it (sig_ : func_sig) (insts : instruction list) =
   let n = intern_size it in
-  let seen = Array.make n false in
-  let uses = Array.make n 0 in
-  let defined = Array.make n false in
-  (* unit 153: parallel name/id lists (was (r, i) tuples plus
-     rev + two maps at the end) *)
-  let order_names = ref [] in
-  let order_ids = ref [] in
-  let release_ids = ref [] in
-  let has_alloc = ref false in
-  let has_cmpxchg_ok = ref false in
-  let has_indirect = ref false in
-  let has_branch = ref false in
-  let add_id r i =
-    if not seen.(i) then begin
-      seen.(i) <- true;
-      order_names := r :: !order_names;
-      order_ids := i :: !order_ids
-    end
+  let st =
+    { cud_it = it; cud_seen = Array.make n false;
+      cud_uses = Array.make n 0; cud_defined = Array.make n false;
+      cud_order_names = []; cud_order_ids = []; cud_release_ids = [];
+      cud_flags = Array.make 4 false }
   in
-  let add r = add_id r (id_of it r) in
-  let use r =
-    let i = id_of it r in
-    add_id r i;
-    uses.(i) <- uses.(i) + 1
-  in
-  let def r =
-    let i = id_of it r in
-    add_id r i;
-    defined.(i) <- true
-  in
-  let use_value = function Reg r -> use r | _ -> () in
   List.iter
     (fun p ->
        let i = id_of it p.pname in
-       add_id p.pname i;
-       defined.(i) <- true)
+       cud_add_id st p.pname i;
+       st.cud_defined.(i) <- true)
     sig_.params;
-  List.iter
-    (fun inst ->
-       match inst.body with
-       | Alloc { dst; size; _ } ->
-           has_alloc := true; def dst; use_value size
-       | Load { dst; base; _ } -> def dst; use base
-       | Store { base; value; _ } -> use base; use_value value
-       | Atomic_load { dst; base; _ } -> def dst; use base
-       | Atomic_store { base; value; _ } -> use base; use_value value
+  cud_walk st insts;
+  (List.rev st.cud_order_names, List.rev st.cud_order_ids, st.cud_uses,
+   st.cud_defined, st.cud_flags.(0), st.cud_flags.(1),
+   st.cud_flags.(2), st.cud_flags.(3), st.cud_release_ids)
+
+(* unit 155: intern-ensure walk at top level (was add/add_value
+   closures + List.iter closure per call; called per function
+   from intern_of and rewrite_copies) *)
+let ie_add it r = ignore (intern_id it r)
+
+let ie_add_value it = function Reg r -> ie_add it r | _ -> ()
+
+let rec ie_args it = function
+  | [] -> ()
+  | arg :: rest -> ie_add_value it arg.aval; ie_args it rest
+
+let rec ie_walk it = function
+  | [] -> ()
+  | inst :: rest ->
+      (match inst.body with
+       | Alloc { dst; size; _ } -> ie_add it dst; ie_add_value it size
+       | Load { dst; base; _ } -> ie_add it dst; ie_add it base
+       | Store { base; value; _ } ->
+           ie_add it base; ie_add_value it value
+       | Atomic_load { dst; base; _ } -> ie_add it dst; ie_add it base
+       | Atomic_store { base; value; _ } ->
+           ie_add it base; ie_add_value it value
        | Cmpxchg { dst; ok; base; expected; new_value; _ } ->
-           def dst;
-           (match ok with
-            | Some r -> has_cmpxchg_ok := true; add r
-            | None -> ());
-           use base; use_value expected; use_value new_value
+           ie_add it dst;
+           (match ok with Some r -> ie_add it r | None -> ());
+           ie_add it base; ie_add_value it expected;
+           ie_add_value it new_value
        | Atomic_rmw { dst; base; value; _ } ->
-           def dst; use base; use_value value
-       | Borrow { dst; src; _ } -> def dst; use src
-       | Move_inst r -> add r
-       | Release r ->
-           let i = id_of it r in
-           add_id r i;
-           release_ids := i :: !release_ids
-       | Assign { dst; src } -> def dst; use_value src
+           ie_add it dst; ie_add it base; ie_add_value it value
+       | Borrow { dst; src; _ } -> ie_add it dst; ie_add it src
+       | Move_inst r | Release r -> ie_add it r
+       | Assign { dst; src } -> ie_add it dst; ie_add_value it src
        | Op { dst; a; b; c; _ } ->
-           def dst; use_value a;
-           (match b with Some v -> use_value v | None -> ());
-           (match c with Some v -> use_value v | None -> ())
-       | Ptr_add { dst; base; off } -> def dst; use base; use_value off
-       | Br { cond; _ } -> has_branch := true; use cond
-       | Br_null { reg; _ } -> has_branch := true; use reg
-       | Jmp _ -> has_branch := true
+           ie_add it dst; ie_add_value it a;
+           (match b with Some v -> ie_add_value it v | None -> ());
+           (match c with Some v -> ie_add_value it v | None -> ())
+       | Ptr_add { dst; base; off } ->
+           ie_add it dst; ie_add it base; ie_add_value it off
+       | Br { cond; _ } -> ie_add it cond
+       | Br_null { reg; _ } -> ie_add it reg
        | Call { dst; args; _ } ->
-           (match dst with Some r -> def r | None -> ());
-           List.iter (fun arg -> use_value arg.aval) args
+           (match dst with Some r -> ie_add it r | None -> ());
+           ie_args it args
        | Call_indirect { dst; fn; args; _ } ->
-           has_indirect := true;
-           (match dst with Some r -> def r | None -> ());
-           use_value fn;
-           List.iter (fun arg -> use_value arg.aval) args
-       | Try_op { dst; src } -> def dst; use src
-       | Try_bare r -> use r
-       | Panic v -> use_value v
+           (match dst with Some r -> ie_add it r | None -> ());
+           ie_add_value it fn;
+           ie_args it args
+       | Try_op { dst; src } -> ie_add it dst; ie_add it src
+       | Try_bare r -> ie_add it r
+       | Panic v -> ie_add_value it v
        | Panic_msg { code; msg; len } ->
-           use_value code;
-           (match msg with Some v -> use_value v | None -> ());
-           (match len with Some v -> use_value v | None -> ())
-       | Return (Some v) -> use_value v
+           ie_add_value it code;
+           (match msg with Some v -> ie_add_value it v | None -> ());
+           (match len with Some v -> ie_add_value it v | None -> ())
+       | Return (Some v) -> ie_add_value it v
        | Raw_cast { dst; src } | Assume_safe { dst; src } ->
-           def dst; use src
-       | Assume_borrow { dst; src; _ } -> def dst; use src
-       | Transfer { container; value_reg } -> use container; use value_reg
+           ie_add it dst; ie_add it src
+       | Assume_borrow { dst; src; _ } -> ie_add it dst; ie_add it src
+       | Transfer { container; value_reg } ->
+           ie_add it container; ie_add it value_reg
        | Memcpy { dst; src; n } | Memmove { dst; src; n } ->
-           use_value dst; use_value src; use_value n
+           ie_add_value it dst; ie_add_value it src; ie_add_value it n
        | Memset { dst; val_byte; n } ->
-           use_value dst; use_value val_byte; use_value n
-       | Rdtsc r -> def r
-       | _ -> ())
-    insts;
-  (List.rev !order_names, List.rev !order_ids, uses, defined,
-   !has_alloc, !has_cmpxchg_ok, !has_indirect, !has_branch,
-   !release_ids)
+           ie_add_value it dst; ie_add_value it val_byte;
+           ie_add_value it n
+       | Rdtsc r -> ie_add it r
+       | _ -> ());
+      ie_walk it rest
 
 let intern_ensure it (sig_ : func_sig) insts =
   (* unit 114: same register positions as collect_regs, but
      intern directly (no order list / seen table allocation) *)
-  let add r = ignore (intern_id it r) in
-  List.iter (fun p -> add p.pname) sig_.params;
-  let add_value = function Reg r -> add r | _ -> () in
-  List.iter
-    (fun inst ->
-       match inst.body with
-       | Alloc { dst; size; _ } -> add dst; add_value size
-       | Load { dst; base; _ } -> add dst; add base
-       | Store { base; value; _ } -> add base; add_value value
-       | Atomic_load { dst; base; _ } -> add dst; add base
-       | Atomic_store { base; value; _ } -> add base; add_value value
-       | Cmpxchg { dst; ok; base; expected; new_value; _ } ->
-           add dst;
-           (match ok with Some r -> add r | None -> ());
-           add base; add_value expected; add_value new_value
-       | Atomic_rmw { dst; base; value; _ } -> add dst; add base; add_value value
-       | Borrow { dst; src; _ } -> add dst; add src
-       | Move_inst r | Release r -> add r
-       | Assign { dst; src } -> add dst; add_value src
-       | Op { dst; a; b; c; _ } ->
-           add dst; add_value a;
-           (match b with Some v -> add_value v | None -> ());
-           (match c with Some v -> add_value v | None -> ())
-       | Ptr_add { dst; base; off } -> add dst; add base; add_value off
-       | Br { cond; _ } -> add cond
-       | Br_null { reg; _ } -> add reg
-       | Call { dst; args; _ } ->
-           (match dst with Some r -> add r | None -> ());
-           List.iter (fun arg -> add_value arg.aval) args
-       | Call_indirect { dst; fn; args; _ } ->
-           (match dst with Some r -> add r | None -> ());
-           add_value fn;
-           List.iter (fun arg -> add_value arg.aval) args
-       | Try_op { dst; src } -> add dst; add src
-       | Try_bare r -> add r
-       | Panic v -> add_value v
-       | Panic_msg { code; msg; len } ->
-           add_value code;
-           (match msg with Some v -> add_value v | None -> ());
-           (match len with Some v -> add_value v | None -> ())
-       | Return (Some v) -> add_value v
-       | Raw_cast { dst; src } | Assume_safe { dst; src } -> add dst; add src
-       | Assume_borrow { dst; src; _ } -> add dst; add src
-       | Transfer { container; value_reg } -> add container; add value_reg
-       | Memcpy { dst; src; n } | Memmove { dst; src; n } ->
-           add_value dst; add_value src; add_value n
-       | Memset { dst; val_byte; n } ->
-           add_value dst; add_value val_byte; add_value n
-       | Rdtsc r -> add r
-       | _ -> ())
-    insts
+  List.iter (fun p -> ie_add it p.pname) sig_.params;
+  ie_walk it insts
 
 
 (* per-function intern cache, shared across phases *)
