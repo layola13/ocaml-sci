@@ -22828,6 +22828,56 @@ and call_builtin it name args =
        | Error code ->
            errno_set it code;
            VInt (-1L))
+  | "isatty" ->
+      (* isatty (inventory119): rank 12 in the muse
+         74375 order of the remaining names (ococ call
+         frequency 36, after fork); emit_c is true
+         libc isatty but the interpreter rejected it
+         as an unknown extern, and no preamble header
+         declared it (implicit, measured; the fs
+         helper chunk's own declaration only arrives
+         with an sa_fs_* name); emit_c now
+         self-declares it beside fork.  Semantics
+         measured on the host glibc 2.39 (errno preset
+         42, -fno-builtin): a terminal fd (pty slave
+         and master, /dev/ptmx master, a real tty on
+         0/1/2) returns 1 with errno untouched; a
+         valid non-terminal fd (/dev/null, pipe ends,
+         directory) returns 0 -- never -1 -- with
+         errno ENOTTY (25); an invalid, negative or
+         closed fd likewise returns 0 with errno
+         EBADF (9).  OCaml's Unix.isatty is a bare
+         bool that answers false for the invalid case
+         too (measured), so the false branch
+         distinguishes the two errno shapes with one
+         Unix.fstat on the truncated i32 fd: fstat
+         success means a valid non-terminal, ENOTTY;
+         its Unix_error is the modelled errno (EBADF
+         in practice).  The fstat/isatty pair is not
+         atomic -- a concurrent close/reuse between
+         them could misclassify, the same check/use
+         window class registered elsewhere; no state
+         changes either way.  The fd is a raw host
+         number (the dup shape): isatty(0/1/2) answers
+         for the host streams, where the C end answers
+         for its own -- same shape, capture visibility
+         aside (the close(1) registered divergence).
+         Windows has _isatty, registered. *)
+      let fdnum =
+        Int32.to_int (Int64.to_int32 (to_int64 (need 0)))
+      in
+      let fd : Unix.file_descr = Obj.magic fdnum in
+      if (try Unix.isatty fd with _ -> false) then
+        VInt 1L
+      else begin
+        (try
+           ignore (Unix.fstat fd);
+           errno_set it 25
+         with
+         | Unix.Unix_error (e, _, _) -> errno_set_unix it e
+         | _ -> errno_set it 9);
+        VInt 0L
+      end
   | "pipe" ->
       (* pipe (inventory110): rank 3 in the muse 74375
          order of the remaining names (ococ call

@@ -3004,7 +3004,8 @@ let emit_c (m : module_) : string =
          || s.fname = "waitpid" || s.fname = "kill"
          || s.fname = "stat" || s.fname = "dup2"
          || s.fname = "getpid" || s.fname = "chmod"
-         || s.fname = "unlink" || s.fname = "fork")
+         || s.fname = "unlink" || s.fname = "fork"
+         || s.fname = "isatty")
       externs
   then begin
     emit "#if !defined(_WIN32)";
@@ -3083,6 +3084,15 @@ let emit_c (m : module_) : string =
          beside it is compatible.  Windows has no
          fork, registered. *)
       emit "extern int fork(void);";
+    if List.exists (fun s -> s.fname = "isatty") externs then
+      (* isatty (inventory119): POSIX name with no ISO
+         C declaration; without this an isatty-only
+         program's call is implicit (measured under
+         -Werror=implicit-function-declaration).  The
+         fs helper chunk's identical declaration
+         beside it is compatible.  Windows has
+         _isatty, registered. *)
+      emit "extern int isatty(int);";
     if List.exists (fun s -> s.fname = "pipe") externs then
       (* pipe (inventory110): POSIX name with no ISO C
          declaration; without this a pipe-only

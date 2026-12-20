@@ -34215,6 +34215,143 @@ L_PARENT2:
     "fails=0 e=42,42 st=10752,11008 var=7\n";
   expect_run "interp fork" fork_src 0
     "fails=0 e=42,42 st=10752,11008 var=7\n";
+  (* isatty (inventory119): rank 12 in the muse 74375
+     order (ococ freq 36, after fork); emit_c was
+     true libc isatty but the interpreter rejected
+     it as an unknown extern, and the C end compiled
+     implicit without an sa_fs_* name (measured with
+     -Werror=implicit-function-declaration on a
+     minimal probe; emit_c now self-declares isatty
+     beside fork, and the fs helper chunk's
+     identical declaration beside it is compatible).
+     Measured on host glibc 2.39 (errno preset 42,
+     -fno-builtin): terminal fd returns 1, errno
+     untouched; valid non-terminal returns 0 (never
+     -1) with ENOTTY 25; invalid/negative/closed
+     returns 0 with EBADF 9.  The pin opens
+     /dev/ptmx (master side is a terminal, r=1),
+     closes it (r=0 e=9), opens /dev/null and a
+     pipe (both ends r=0 e=25), and probes -1 and
+     9999 (r=0 e=9), errno preset before each call
+     and read back after.  Standard fds are not
+     probed: their tty-ness differs between the
+     suite process and the captured C run. *)
+  let isatty_src = {|@extern isatty(fd: i32) -> i32
+@extern open(path: ptr, flags: i32, ...) -> i32
+@extern close(fd: i32) -> i32
+@extern pipe(fds: ptr) -> i32
+@extern __errno_location() -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@const PTMX = utf8:"/dev/ptmx"
+@const NULLP = utf8:"/dev/null"
+@const F = utf8:"fails=%ld e=%d,%d,%d,%d,%d,%d,%d\n"
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    fails = 0
+    slot = alloc 8
+    fd = call @open(&PTMX, 2)
+    store ep+0, 42 as i32
+    r = call @isatty(fd)
+    e1 = load ep+0 as i32
+    ok = eq r, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq e1, 42
+    bad = sub 1, ok
+    fails = add fails, bad
+    c = call @close(fd)
+    !c
+    store ep+0, 42 as i32
+    r = call @isatty(fd)
+    e2 = load ep+0 as i32
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq e2, 9
+    bad = sub 1, ok
+    fails = add fails, bad
+    !fd
+    fd2 = call @open(&NULLP, 0)
+    store ep+0, 42 as i32
+    r = call @isatty(fd2)
+    e3 = load ep+0 as i32
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq e3, 25
+    bad = sub 1, ok
+    fails = add fails, bad
+    c = call @close(fd2)
+    !c
+    !fd2
+    prc = call @pipe(slot)
+    !prc
+    pr = load slot+0 as i32
+    pw = load slot+4 as i32
+    store ep+0, 42 as i32
+    r = call @isatty(pr)
+    e4 = load ep+0 as i32
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq e4, 25
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r = call @isatty(pw)
+    e5 = load ep+0 as i32
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq e5, 25
+    bad = sub 1, ok
+    fails = add fails, bad
+    c = call @close(pr)
+    !c
+    c = call @close(pw)
+    !c
+    !pw
+    !pr
+    store ep+0, 42 as i32
+    r = call @isatty(-1)
+    e6 = load ep+0 as i32
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq e6, 9
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r = call @isatty(9999)
+    e7 = load ep+0 as i32
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq e7, 9
+    bad = sub 1, ok
+    fails = add fails, bad
+    q = call @printf(&F, fails, e1, e2, e3, e4, e5, e6, e7)
+    !q
+    !e7
+    !e6
+    !e5
+    !e4
+    !e3
+    !e2
+    !e1
+    !r
+    !bad
+    !ok
+    !slot
+    !fails
+    !ep
+    return 0
+|} in
+  run_case "isatty" (prelude ^ isatty_src) 0
+    "fails=0 e=42,9,25,25,25,9,9\n";
+  expect_run "interp isatty" isatty_src 0
+    "fails=0 e=42,9,25,25,25,9,9\n";
   (* sa_fmt_f64_shortest differential: generated C must match the
      interpreter f64_shortest_text byte for byte (shortest round-trip
      digits, fixed for -4 <= exp10 < 16 else scientific with signed
