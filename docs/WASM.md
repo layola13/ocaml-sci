@@ -3221,3 +3221,103 @@ fb_rounds，事件序/重放序逐字同）。
 705,535B 哈希不变。普查 1942/1942，
 test_wasm 76/76，缺口 0。契约项仍等
 裁决。详见 RESULT-WASM-UNIT176.md。
+
+## unit177 自选热点
+
+定价（机器约 2× 慢，相对值）：
+963 collect_file 21.0、collect_macros
+20.4；si assign_call 10.1；si_build
+whole 23.5、verify 33.0、analyses
+16.3、returns_owning 13.6。落地：
+referee verify 闭包顶层化
+（do_call/precheck zip 走查去每参
+List.nth/List.length、collect_reg_names
+顶层状态走查、verify_func 前置面
+顶层化、block_of_idx 二分，漂移
+披露）；emit 残余闭包顶层化
+（ow_fix_pass 双 fixpoint、dv_*
+devirt 走查、release_inline_any、
+runs/targets/unit_of_seg 填充、
+cud/ie params，累计 si_build -0.9%
+方向一致）。探针 421 例逐字同。
+examples186 705,535B 哈希不变。
+普查 1942/1942，test_wasm 76/76，
+缺口 0。契约项仍等裁决。详见
+RESULT-WASM-UNIT177.md。
+
+## unit178 自选热点
+
+定价（机器更慢，相对值）：
+963 collect_macros 27.9、collect_file
+25.7；si assign_call 14.4；si_build
+whole 25.9、analyses 21.5、owning
+11.9、site_count 6.9。落地：
+rewrite_copies pass 顶层化
+（rc_pass_walk）+ expand exists
+顶层化（ei_exists，漂移披露）；
+site_count fold 顶层化
+（sc_site_walk/sc_count_range）+
+type 注册走查顶层化
+（ty_register_walk，去列表追加，
+累计漂移披露）。探针 441 例逐字同。
+examples186 705,535B 哈希不变。
+普查 1942/1942，test_wasm 76/76，
+缺口 0。契约项仍等裁决。详见
+RESULT-WASM-UNIT178.md。
+
+## unit179 自选热点
+
+定价：963 collect_file 22.4、
+collect_macros 20.4；si assign_call
+10.5；si_build whole 21.6、analyses
+18.9、owning 10.7、site_count 6.2。
+落地：collect_texts ct_* 顶层走查 +
+intern_add_regs 递归 + leaf 形扫描
+顶层化（lso_*/lsl_scan）+
+inline_candidates sites 走查顶层化
+（si_build -5.5%/963_build -11.5%
+方向一致，漂移披露）；expand_inline_calls
+闭包顶层化（ei_*，累计 si_build
+-3.6% 方向一致）。探针 453 例逐字同。
+examples186 705,535B 哈希不变。
+普查 1942/1942，test_wasm 76/76，
+缺口 0。契约项仍等裁决。详见
+RESULT-WASM-UNIT179.md。
+
+## unit180 自选热点
+
+定价：963 collect_file 21.7、
+collect_macros 20.0；si assign_call
+10.5；si_build whole 21.6、analyses
+17.2、peephole 8.2、verify 28.9。
+落地：peephole_once mid/emit 闭包
+顶层化（pe_state/pe_flush/pe_verbatim/
+pe_emit_local/pe_const_fold/pe_runs，
+decode 不动 unit118 已证更慢，
+漂移披露）；referee 残余闭包顶层化
+（leak/early/unlock/indirect/join/
+const/regions/leaders/succ/chain/heap/
+propagate/verify_sigs，累计 si_build
+-0.5% 方向一致）。探针 479 例逐字同。
+examples186 705,535B 哈希不变。
+普查 1942/1942，test_wasm 76/76，
+缺口 0。契约项仍等裁决。详见
+RESULT-WASM-UNIT180.md。
+
+## unit181 自选热点
+
+定价：963 collect_file 21.5、
+collect_macros 20.1；si assign_call
+10.4；si_build whole 21.4、analyses
+16.9、peephole 8.6、verify 28.5。
+落地：Call 参数 emit_call_args/
+emit_args_wty 顶层 zip 走查（去每参
+List.length/nth，漂移披露）；
+consumer-slot args_has_reg/
+emit_call_args_slot/args_slot_float/
+emit_args_wty_slot 顶层化（累计漂移
+披露，结构性消除）。探针 501 例
+逐字同。examples186 705,535B 哈希
+不变。普查 1942/1942，test_wasm
+76/76，缺口 0。契约项仍等裁决。
+详见 RESULT-WASM-UNIT181.md。
