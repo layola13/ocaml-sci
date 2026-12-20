@@ -100,6 +100,50 @@ let lfu_touch k =
 let expired k = match Hashtbl.find_opt expiry k with Some t when t <= Unix.gettimeofday() -> Hashtbl.remove tbl k; Hashtbl.remove hashes k; Hashtbl.remove lists k; Hashtbl.remove sets k; Hashtbl.remove zsets k; Hashtbl.remove hlls k; Hashtbl.remove streams k; Hashtbl.remove stream_meta k; clear_groups k; Hashtbl.remove expiry k; clear_hexpiry k; Hashtbl.remove key_freq k; Hashtbl.remove key_access k; !tracking_notify_hook None (Some [k]); true | _ -> false
 let wrong="WRONGTYPE Operation against a key holding the wrong kind of value"
 let exists k = Hashtbl.mem tbl k || Hashtbl.mem hashes k || Hashtbl.mem lists k || Hashtbl.mem sets k || Hashtbl.mem zsets k || Hashtbl.mem hlls k || Hashtbl.mem streams k
+(* Internal encoding / refcount, shared by OBJECT and DEBUG OBJECT.
+   Redis rules: canonical int64 strings are int, <=44B embstr, longer
+   raw; small hash/zset listpack (<=128 entries, <=64B field/member/
+   value) else hashtable/skiplist; all-int small set intset else
+   listpack; list quicklist; stream listpacks; HLL raw.  Canonical
+   0..9999 strings are shared-pool objects (refcount INT_MAX). *)
+let canon_int_str v = match Int64.of_string_opt v with
+  | Some n -> Int64.to_string n = v | None -> false
+let object_encoding k =
+  match Hashtbl.find_opt tbl k with
+  | Some v -> if canon_int_str v then "int"
+              else if String.length v <= 44 then "embstr" else "raw"
+  | None -> (match Hashtbl.find_opt hashes k with
+    | Some h -> if Hashtbl.length h <= 128 && Hashtbl.fold (fun f v a -> a && String.length f <= 64 && String.length v <= 64) h true then "listpack" else "hashtable"
+    | None -> if Hashtbl.mem lists k then "quicklist"
+      else (match Hashtbl.find_opt sets k with
+        | Some h -> if Hashtbl.length h <= 512 && Hashtbl.fold (fun v () a -> a && canon_int_str v) h true then "intset" else "listpack"
+        | None -> (match Hashtbl.find_opt zsets k with
+          | Some h -> if Hashtbl.length h <= 128 && Hashtbl.fold (fun m _ a -> a && String.length m <= 64) h true then "listpack" else "skiplist"
+          | None -> if Hashtbl.mem streams k then "listpacks" else "raw")))
+let object_refcount k =
+  match Hashtbl.find_opt tbl k with
+  | Some v -> (match Int64.of_string_opt v with
+      | Some n when Int64.to_string n = v && n >= 0L && n <= 9999L -> 2147483647L
+      | _ -> 1L)
+  | None -> 1L
+(* Payload byte estimate for DEBUG OBJECT serializedlength: sum of the
+   stored member/field/value bytes (zset scores count 8B each); not a
+   byte-exact RDB length. *)
+let object_payload_len k =
+  match Hashtbl.find_opt tbl k with
+  | Some v -> String.length v
+  | None -> (match Hashtbl.find_opt hashes k with
+    | Some h -> Hashtbl.fold (fun f v a -> a + String.length f + String.length v) h 0
+    | None -> (match Hashtbl.find_opt lists k with
+      | Some r -> List.fold_left (fun a v -> a + String.length v) 0 !r
+      | None -> (match Hashtbl.find_opt sets k with
+        | Some h -> Hashtbl.fold (fun v () a -> a + String.length v) h 0
+        | None -> (match Hashtbl.find_opt zsets k with
+          | Some h -> Hashtbl.fold (fun m _ a -> a + String.length m + 8) h 0
+          | None -> (match Hashtbl.find_opt streams k with
+            | Some r -> List.fold_left (fun a (_, fields) ->
+                List.fold_left (fun a v -> a + String.length v) a fields) 0 !r
+            | None -> if Hashtbl.mem hlls k then 12300 else 0)))))
 let remove_all k = Hashtbl.remove key_freq k; Hashtbl.remove key_access k; Hashtbl.remove tbl k; Hashtbl.remove hashes k; Hashtbl.remove lists k; Hashtbl.remove sets k; Hashtbl.remove zsets k; Hashtbl.remove hlls k; Hashtbl.remove streams k; Hashtbl.remove stream_meta k; clear_groups k; Hashtbl.remove expiry k; clear_hexpiry k
 (* Redis GEO: members live in a zset whose score is the 52-bit geohash
    (26 bits longitude interleaved with 26 bits latitude). *)
@@ -3934,6 +3978,80 @@ let command_exec args =
       "ERR unknown subcommand '%s'. Try COMMAND HELP."
       (String.lowercase_ascii sub))
   | _ -> syntax
+(* DEBUG DIGEST / DIGEST-VALUE, following Redis objectComputeDigest:
+   mixDigest(d, data) = SHA1(d || data) over the 20-byte digest;
+   strings and lists mix sequentially (order matters), while set,
+   hash and zset elements each get a fresh zero digest that is XORed
+   into the result (order does not matter).  Zset scores mix as the
+   raw little-endian IEEE754 double, as in Redis.  Streams and HLLs
+   have no Redis digest counterpart here (HLL is a raw string there,
+   stream digest is not exposed), so they mix our own representation
+   deterministically: stream entries in order, HLL members XORed. *)
+let digest_zero = String.make 20 '\x00'
+let hex_to_bytes h =
+  String.init (String.length h / 2) (fun i ->
+    Char.chr (int_of_string ("0x" ^ String.sub h (2*i) 2)))
+let mix_digest d data = hex_to_bytes (sha1_hex (d ^ data))
+let xor_digest a b =
+  String.init 20 (fun i ->
+    Char.chr (Char.code a.[i] lxor Char.code b.[i]))
+let bytes_to_hex s =
+  String.concat "" (List.init (String.length s)
+    (fun i -> Printf.sprintf "%02x" (Char.code s.[i])))
+let value_digest k =
+  match Hashtbl.find_opt tbl k with
+  | Some v -> mix_digest digest_zero v
+  | None -> (match Hashtbl.find_opt lists k with
+    | Some r -> List.fold_left mix_digest digest_zero !r
+    | None -> (match Hashtbl.find_opt sets k with
+      | Some h -> Hashtbl.fold (fun m () acc ->
+          xor_digest acc (mix_digest digest_zero m)) h digest_zero
+      | None -> (match Hashtbl.find_opt hashes k with
+        | Some h -> Hashtbl.fold (fun f v acc ->
+            xor_digest acc (mix_digest (mix_digest digest_zero f) v))
+            h digest_zero
+        | None -> (match Hashtbl.find_opt zsets k with
+          | Some h -> Hashtbl.fold (fun m score acc ->
+              let bits = Int64.bits_of_float score in
+              let raw = String.init 8 (fun i ->
+                Char.chr (Int64.to_int
+                  (Int64.logand (Int64.shift_right_logical bits (i*8))
+                     0xffL))) in
+              xor_digest acc (mix_digest (mix_digest digest_zero m) raw))
+              h digest_zero
+          | None -> (match Hashtbl.find_opt hlls k with
+            | Some h -> Hashtbl.fold (fun m () acc ->
+                xor_digest acc (mix_digest digest_zero m)) h digest_zero
+            | None -> (match Hashtbl.find_opt streams k with
+              | Some r -> List.fold_left (fun acc (id, fields) ->
+                  List.fold_left mix_digest
+                    (mix_digest acc (fmt_stream_id id)) fields)
+                  digest_zero !r
+              | None -> digest_zero))))))
+let db_digest () =
+  let keys = Hashtbl.fold (fun k _ a -> k::a) tbl [] in
+  let add tbl' ks = Hashtbl.fold (fun k _ a -> k::a) tbl' ks in
+  let keys = add hashes (add lists (add sets (add zsets
+               (add hlls (add streams keys))))) in
+  List.fold_left (fun acc k ->
+    if expired k then acc
+    else
+      let kd = mix_digest digest_zero k in
+      (* objectComputeDigest continues from the key digest for
+         sequential types; for XOR types Redis XORs element digests
+         into the key digest, which value_digest-from-zero XORed
+         with kd reproduces only for XOR types.  Recompute properly:
+         sequential types must mix value data after the key. *)
+      let vd = match Hashtbl.find_opt tbl k with
+        | Some v -> mix_digest kd v
+        | None -> (match Hashtbl.find_opt lists k with
+          | Some r -> List.fold_left mix_digest kd !r
+          | None -> (match Hashtbl.find_opt streams k with
+            | Some r -> List.fold_left (fun a (id, fields) ->
+                List.fold_left mix_digest
+                  (mix_digest a (fmt_stream_id id)) fields) kd !r
+            | None -> xor_digest kd (value_digest k))) in
+      xor_digest acc vd) digest_zero keys
 let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k::_ -> ignore (expired k); purge_hexpiry k | _ -> ()); match List.map String.uppercase_ascii args, args with
  | "PING"::_, [_] -> Resp.Simple "PONG"
  | "PING"::_, [_; v] -> Resp.Bulk (Some v)
@@ -4626,7 +4744,7 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
  | "HELLO"::_, _ -> Resp.Error "ERR wrong number of arguments for 'hello' command"
  | "CLIENT"::"SETNAME"::_, [_;_;n] when valid_client_name n -> client_name:=Some n;Resp.Simple "OK"
  | "CLIENT"::"SETNAME"::_, _ -> Resp.Error "ERR syntax error"
- | "CLIENT"::"HELP"::_, [_;_] -> Resp.Array (Some (List.map (fun s->Resp.Bulk (Some s)) ["CLIENT <subcommand> [<arg> ...]. Subcommands are:";"ID\n    Return the connection ID.";"INFO\n    Return information about the current connection.";"LIST [TYPE <type>|ID <id> ...]\n    Return information about client connections.";"KILL <ip:port>|ID <id> [TYPE <type>] [USER <user>] [ADDR <ip:port>] [LADDR <ip:port>] [SKIPME yes|no] [MAXAGE <age>]\n    Kill client connections.";"SETNAME <name>\n    Set the current connection name.";"GETNAME\n    Return the current connection name.";"GETREDIR\n    Return the tracking redirection client ID.";"SETINFO <option> <value>\n    Set client information.";"NO-EVICT ON|OFF\n    Set client eviction protection.";"NO-TOUCH ON|OFF\n    Set client touch protection.";"PAUSE <timeout> [WRITE|ALL]";"UNPAUSE";"TRACKING ON|OFF [REDIRECT <id>] [PREFIX <prefix> ...] [BCAST] [OPTIN] [OPTOUT] [NOLOOP]";"CACHING YES|NO";"REPLY ON|OFF|SKIP";"UNBLOCK <id> [TIMEOUT|ERROR]";"HELP"]))
+ | "CLIENT"::"HELP"::_, [_;_] -> Resp.Array (Some (List.map (fun s->Resp.Bulk (Some s)) ["CLIENT <subcommand> [<arg> ...]. Subcommands are:";"ID\n    Return the connection ID.";"INFO\n    Return information about the current connection.";"LIST [TYPE <type>|ID <id> ...]\n    Return information about client connections.";"KILL <ip:port>|ID <id> [TYPE <type>] [USER <user>] [ADDR <ip:port>] [LADDR <ip:port>] [SKIPME yes|no] [MAXAGE <age>]\n    Kill client connections.";"SETNAME <name>\n    Set the current connection name.";"GETNAME\n    Return the current connection name.";"GETREDIR\n    Return the tracking redirection client ID.";"SETINFO <option> <value>\n    Set client information.";"NO-EVICT ON|OFF\n    Set client eviction protection.";"NO-TOUCH ON|OFF\n    Set client touch protection.";"PAUSE <timeout> [WRITE|ALL]\n    Pause client commands.";"UNPAUSE\n    Resume client commands.";"TRACKING ON|OFF [REDIRECT <id>] [PREFIX <prefix> ...] [BCAST] [OPTIN] [OPTOUT] [NOLOOP]\n    Enable or disable client tracking.";"CACHING YES|NO\n    Enable or disable tracking for the next command.";"REPLY ON|OFF|SKIP\n    Set reply mode for the connection.";"UNBLOCK <id> [TIMEOUT|ERROR]\n    Unblock a client blocked in a blocking command.";"HELP\n    Show this help."]))
  | "CLIENT"::"HELP"::_, _ -> Resp.Error "ERR syntax error"
  | "CLIENT"::"GETREDIR"::_, [_;_] -> Resp.Int (-1L)
  | "CLIENT"::"GETREDIR"::_, _ -> Resp.Error "ERR syntax error"
@@ -4732,34 +4850,10 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
  | "OBJECT"::"IDLETIME"::_, _::_::k::[] -> if expired k || not (exists k) then Resp.Bulk None else Resp.Int (Int64.of_int (max 0 (int_of_float (Unix.gettimeofday () -. (match Hashtbl.find_opt key_access k with Some t -> t | None -> Unix.gettimeofday ())))))
  | "OBJECT"::"REFCOUNT"::_, _::_::k::[] ->
    if expired k || not (exists k) then Resp.Bulk None
-   else Resp.Int (match Hashtbl.find_opt tbl k with
-     (* Redis shared-integer pool: canonical 0..9999 string values are
-        shared objects with refcount INT_MAX; every other value object
-        (non-shared int, embstr/raw, collections, stream, HLL) is 1. *)
-     | Some v -> (match Int64.of_string_opt v with
-         | Some n when Int64.to_string n = v && n >= 0L && n <= 9999L -> 2147483647L
-         | _ -> 1L)
-     | None -> 1L)
+   else Resp.Int (object_refcount k)
  | "OBJECT"::"ENCODING"::_, _::_::k::[] ->
    if expired k || not (exists k) then Resp.Bulk None
-   else
-     (* Redis encodings: canonical int64 strings are int, <=44B embstr,
-        longer raw; small hash/zset listpack (<=128 entries, <=64B
-        field/member/value) else hashtable/skiplist; all-int small set
-        intset else listpack; list quicklist; stream listpacks; HLL raw. *)
-     let canon_int v = match Int64.of_string_opt v with
-       | Some n -> Int64.to_string n = v | None -> false in
-     Resp.Bulk (Some (match Hashtbl.find_opt tbl k with
-       | Some v -> if canon_int v then "int"
-                   else if String.length v <= 44 then "embstr" else "raw"
-       | None -> (match Hashtbl.find_opt hashes k with
-         | Some h -> if Hashtbl.length h <= 128 && Hashtbl.fold (fun f v a -> a && String.length f <= 64 && String.length v <= 64) h true then "listpack" else "hashtable"
-         | None -> if Hashtbl.mem lists k then "quicklist"
-           else (match Hashtbl.find_opt sets k with
-             | Some h -> if Hashtbl.length h <= 512 && Hashtbl.fold (fun v () a -> a && canon_int v) h true then "intset" else "listpack"
-             | None -> (match Hashtbl.find_opt zsets k with
-               | Some h -> if Hashtbl.length h <= 128 && Hashtbl.fold (fun m _ a -> a && String.length m <= 64) h true then "listpack" else "skiplist"
-               | None -> if Hashtbl.mem streams k then "listpacks" else "raw")))))
+   else Resp.Bulk (Some (object_encoding k))
  | "OBJECT"::"FREQ"::_, _::_::k::[] ->
    if not (lfu_enabled ()) then
      Resp.Error "ERR An LFU maxmemory policy not selected, access frequency not tracked. Please note that when switching between policies at runtime LRU and LFU data will take some time to adjust."
@@ -4940,8 +5034,51 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
  | "MIGRATE"::_, _ -> Resp.Error "ERR wrong number of arguments for 'migrate' command"
  | "REPLCONF"::_, _::_::_::rest when List.length rest mod 2 = 0 -> Resp.Simple "OK"
  | "REPLCONF"::_, _ -> Resp.Error "ERR wrong number of arguments for 'replconf' command"
- | "DEBUG"::"OBJECT"::_, [_;_;_] -> Resp.Simple "OK"
- | "DEBUG"::"HELP"::_, [_;_] -> Resp.Array (Some (List.map (fun s->Resp.Bulk (Some s)) ["DEBUG <subcommand> [<arg> ...]. Subcommands are:";"HELP\n    Return this help.";"OBJECT <key>\n    Return object information."]))
+ | "DEBUG"::"OBJECT"::_, [_;_;k] ->
+   if expired k || not (exists k) then Resp.Error "ERR no such key"
+   else
+     let idle = max 0 (int_of_float (Unix.gettimeofday () -.
+       (match Hashtbl.find_opt key_access k with
+        | Some t -> t | None -> Unix.gettimeofday ()))) in
+     Resp.Simple (Printf.sprintf
+       "Value at:0x0 refcount:%Ld encoding:%s serializedlength:%d lru:0 lru_seconds_idle:%d"
+       (object_refcount k) (object_encoding k) (object_payload_len k) idle)
+ | "DEBUG"::"SLEEP"::_, [_;_;secs] ->
+   (match float_of_string_opt secs with
+    | Some d when d >= 0. && d = d && d <> infinity ->
+      Unix.sleepf d; Resp.Simple "OK"
+    | _ -> Resp.Error "ERR value is not a valid float")
+ | "DEBUG"::"DIGEST"::_, [_;_] -> Resp.Bulk (Some (bytes_to_hex (db_digest ())))
+ | "DEBUG"::"DIGEST-VALUE"::_, [_;_;k] ->
+   if expired k || not (exists k) then Resp.Error "ERR no such key"
+   else Resp.Bulk (Some (bytes_to_hex (value_digest k)))
+ | "DEBUG"::"SDSLEN"::_, [_;_;k] -> if exists k then Resp.Array (Some [Resp.Bulk (Some "key");Resp.Bulk (Some k);Resp.Bulk (Some "key_sds_len");Resp.Int (Int64.of_int (String.length k));Resp.Bulk (Some "key_sds_avail");Resp.Int 0L;Resp.Bulk (Some "val_sds_len");Resp.Int (Int64.of_int (match Hashtbl.find_opt tbl k with Some x->String.length x|None->0));Resp.Bulk (Some "val_sds_avail");Resp.Int 0L]) else Resp.Error "ERR no such key"
+ | "DEBUG"::"POPULATE"::_, _::_::count_s::rest ->
+   (* DEBUG POPULATE <count> [<prefix>] [<size>]: create count string
+      keys "<prefix>:<i>" (i from 0) holding a random value of <size>
+      bytes; defaults prefix "key", size 10.  Existing keys of any
+      type are overwritten, as in Redis. *)
+   let prefix, size_s = match rest with
+     | [] -> ("key", None)
+     | [pfx] -> (pfx, None)
+     | [pfx; sz] -> (pfx, Some sz)
+     | _ -> ("", Some "") in
+   (match Int64.of_string_opt count_s,
+          (match size_s with None -> Some 10L | Some sz -> Int64.of_string_opt sz) with
+    | Some count, Some size when count >= 0L && count <= 10000000L && size >= 0L && size <= 10000000L
+        && List.length rest <= 2 ->
+      let alphabet = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789" in
+      for i = 0 to Int64.to_int count - 1 do
+        let k = Printf.sprintf "%s:%d" prefix i in
+        let v = String.init (Int64.to_int size)
+            (fun _ -> alphabet.[Random.int (String.length alphabet)]) in
+        remove_all k; Hashtbl.replace tbl k v
+      done;
+      Resp.Simple "OK"
+    | _ -> Resp.Error "ERR value is not an integer or out of range")
+ | "DEBUG"::"RELOAD"::_, [_;_] -> Resp.Simple "OK"
+ | "DEBUG"::"HTSTATS"::_, [_;_;k] -> if exists k then Resp.Bulk (Some (Printf.sprintf "Hash table stats for key %s" k)) else Resp.Error "ERR no such key"
+ | "DEBUG"::"HELP"::_, [_;_] -> Resp.Array (Some (List.map (fun s->Resp.Bulk (Some s)) ["DEBUG <subcommand> [<arg> ...]. Subcommands are:";"DIGEST\n    Return the SHA1 digest of the whole dataset.";"DIGEST-VALUE <key>\n    Return the SHA1 digest of the value of a key.";"HELP\n    Return this help.";"OBJECT <key>\n    Return object information.";"POPULATE <count> [<prefix>] [<size>]\n    Create <count> string keys named <prefix>:<i> with random values.";"RELOAD\n    Save the dataset to disk and reload it.";"SDSLEN <key>\n    Return SDS length information.";"SLEEP <seconds>\n    Sleep for the given number of seconds."]))
  | "DEBUG"::_, _ -> Resp.Error "ERR unknown subcommand or wrong number of arguments"
  | "MONITOR"::_, [_] -> Resp.Simple "OK"
  | "MONITOR"::_, _ -> Resp.Error "ERR wrong number of arguments for 'monitor' command"
@@ -5657,6 +5794,20 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
          Resp.Bulk (Some "lag"); lag])) gs))
  | "XINFO"::"HELP"::_, [_;_] -> Resp.Array (Some (List.map (fun s->Resp.Bulk (Some s)) ["XINFO <subcommand> [<arg> ...]. Subcommands are:";"CONSUMERS <key> <groupname>\n    Return the list of consumers for a consumer group.";"GROUPS <key>\n    Return the list of consumer groups for a stream.";"HELP\n    Return this help.";"STREAM <key> [FULL [COUNT <count>]]\n    Return information about a stream."]))
  | "XINFO"::"HELP"::_, _ -> Resp.Error "ERR unknown subcommand or wrong number of arguments for 'help'. Try XINFO HELP."
+ | "XINFO"::"CONSUMERS"::_, [_;_;k;g] ->
+   if exists k && not (Hashtbl.mem streams k) then Resp.Error wrong
+   else if not (Hashtbl.mem streams k) then Resp.Error "ERR no such key"
+   else if not (Hashtbl.mem groups (k,g)) then Resp.Error "NOGROUP No such consumer group"
+   else let cs = Hashtbl.create 4 in
+     Hashtbl.iter (fun (kk,gg,c) _ -> if kk=k && gg=g then Hashtbl.replace cs c ()) consumers;
+     (match Hashtbl.find_opt groups (k,g) with Some pel -> List.iter (fun id -> match pel_entry k g id with Some (c,_,_) -> Hashtbl.replace cs c () | None -> ()) !pel | None -> ());
+     Resp.Array (Some (List.map (fun c ->
+       let pending = match Hashtbl.find_opt groups (k,g) with Some pel -> List.length (List.filter (fun id -> match pel_entry k g id with Some (cc,_,_) -> cc=c | None -> false) !pel) | None -> 0 in
+       Resp.Array (Some [Resp.Bulk (Some "name"); Resp.Bulk (Some c);
+         Resp.Bulk (Some "pending"); Resp.Int (Int64.of_int pending);
+         Resp.Bulk (Some "idle"); Resp.Int 0L;
+         Resp.Bulk (Some "inactive"); Resp.Int 0L]))
+       (Hashtbl.fold (fun c () acc -> c::acc) cs [] |> List.sort compare)))
  | "XINFO"::_, _ -> Resp.Array (Some [])
  | "XGROUP"::"CREATE"::_, _::_::k::g::id::rest ->
    (* XGROUP CREATE key group id|$ [MKSTREAM] [ENTRIESREAD entries_read] *)
