@@ -657,6 +657,16 @@ let rec fb_ident_end raw n j =
   then fb_ident_end raw n (j + 1)
   else j
 
+(* unit 164: is_ident_fast over the fb tables (was cross-module
+   is_ident_start + ident_rest recursion per call; sets verbatim:
+   fb_class=1 is ident_start, fb_ident is ident_char) *)
+let is_ident_fast s =
+  let n = String.length s in
+  n > 0
+  && Array.unsafe_get fb_class
+       (Char.code (String.unsafe_get s 0)) = 1
+  && fb_ident_end s n 1 = n
+
 (* unit 143: clean-loop run skips -- a class-0 byte only clears
    prev_ident, a digit only sets it; neither touches kw/chain/
    brace/comment state, so runs collapse to one scan with the
@@ -1403,16 +1413,16 @@ let eval_def_expr ~file ~lineno defs s =
         (match peek () with
          | Some ')' -> incr pos; v
          | _ -> fail "missing ) in #def expression");
-    | Some c when Util.is_ident_start c ->
+    | Some c when Array.unsafe_get fb_class (Char.code c) = 1 ->
         let start = !pos in
-        while !pos < n && Util.is_ident_char s.[!pos] do incr pos done;
+        pos := fb_ident_end s n !pos;
         let name = String.sub s start (!pos - start) in
         (match Hashtbl.find_opt defs name with
          | Some v -> v
          | None -> fail (Printf.sprintf "undefined name '%s'" name));
     | Some _ ->
         let start = !pos in
-        while !pos < n && (Util.is_ident_char s.[!pos]) do incr pos done;
+        pos := fb_ident_end s n !pos;
         let tok = String.sub s start (!pos - start) in
         (match parse_int_token tok with
          | Some v -> v
@@ -1429,7 +1439,7 @@ let register_def ctx ln t =
   match Util.split_once_outside_quotes rest '=' with
   | name, Some expr ->
       let name = Util.trim name in
-      if not (Util.is_ident name) then
+      if not (is_ident_fast name) then
         trap_at Trap.Forbidden_syntax ~file:ln.file ~lineno:ln.lineno
           ~msg:(Printf.sprintf "invalid #def name '%s'" name) ();
       let v = eval_def_expr ~file:ln.file ~lineno:ln.lineno ctx.defs (Util.trim expr) in
@@ -1544,7 +1554,7 @@ let rec fd_scan ctx text n i in_q esc buf =
       (match buf with Some b -> Buffer.add_char b c | None -> ());
       fd_scan ctx text n (i + 1) (not in_q) false buf
     end
-    else if not in_q && Util.is_ident_start c then begin
+    else if not in_q && Array.unsafe_get fb_class (Char.code c) = 1 then begin
       let start = i in
       let endpos = fd_dot_end text start (fd_tok_end text n i) in
       (* unit 122: first-char gate -- a token whose first char
@@ -1840,11 +1850,11 @@ let rec parse_value ctx tok ~file ~lineno =
       Some (trim_span_sub tok 1 (String.length tok))
     else None
   in
-  if Util.is_ident tok then
+  if is_ident_fast tok then
     if const_mem ctx tok then Const_ref tok else Reg tok
   else if tok.[0] = '"' then Text_lit (decode_string_literal ~file ~lineno tok)
   else if
-    (match amp_name with Some nm -> Util.is_ident nm | None -> false)
+    (match amp_name with Some nm -> is_ident_fast nm | None -> false)
   then begin
     let nm = match amp_name with Some nm -> nm | None -> assert false in
     if const_mem ctx nm then Const_ref nm else Reg nm
@@ -1880,7 +1890,7 @@ let rec parse_value ctx tok ~file ~lineno =
 
 and parse_value_atom ctx tok ~file ~lineno =
   if tok.[0] = '"' then Text_lit (decode_string_literal ~file ~lineno tok)
-  else if Util.is_ident tok then
+  else if is_ident_fast tok then
     if const_mem ctx tok then Const_ref tok else Reg tok
   else begin
     (* unit 101: is_int_pattern + parse_int_token fused into one
@@ -1936,7 +1946,7 @@ and parse_value_atom ctx tok ~file ~lineno =
 (* unit 138: base ident-end scan at top level (was a [go]
    closure + idx ref on every load/store line) *)
 let rec pbo_ident_end tok n i =
-  if i < n && Util.is_ident_char tok.[i] then pbo_ident_end tok n (i + 1)
+  if i < n && Array.unsafe_get fb_ident (Char.code (String.unsafe_get tok i)) then pbo_ident_end tok n (i + 1)
   else i
 
 let rec pbo_skip_blank tok n i =
@@ -1948,7 +1958,7 @@ let parse_base_offset tok ~file ~lineno =
   (* find + or - that follows an identifier *)
   let n = String.length tok in
   let base_end = pbo_ident_end tok n 0 in
-  if base_end = 0 || not (Util.is_ident_start tok.[0]) then
+  if base_end = 0 || Array.unsafe_get fb_class (Char.code tok.[0]) <> 1 then
     trap_at Trap.Forbidden_syntax ~file ~lineno
       ~msg:(Printf.sprintf "invalid base operand '%s'" tok) ();
   let base = String.sub tok 0 base_end in
@@ -2125,7 +2135,7 @@ let ca_build_one_span ctx s start stop ~file ~lineno =
     let aval =
       (* unit 128: ident rest is exactly parse_value's
          ident branch for every cap (rest is pre-trimmed) *)
-      if rb > ra && Util.is_ident_start s.[ra]
+      if rb > ra && Array.unsafe_get fb_class (Char.code s.[ra]) = 1
          && ca_ident_rest s rb (ra + 1)
       then begin
         let name = String.sub s ra (rb - ra) in
@@ -2412,7 +2422,7 @@ let parse_call_rhs ?known_indirect ?(pretrimmed = false) ctx rhs
   if indirect then begin
     let callee_text = callee_text () in
     let fn =
-      if Util.is_ident callee_text then
+      if is_ident_fast callee_text then
         if const_mem ctx callee_text then Const_ref callee_text
         else Reg callee_text
       else parse_value ctx callee_text ~file ~lineno
@@ -2429,7 +2439,7 @@ let parse_call_rhs ?known_indirect ?(pretrimmed = false) ctx rhs
     if not
          (callee_b > fa
           && (rhs.[fa] = '"'
-              || (Util.is_ident_start rhs.[fa]
+              || (Array.unsafe_get fb_class (Char.code rhs.[fa]) = 1
                   && ca_ident_rest rhs callee_b (fa + 1))))
     then
       trap_at Trap.Forbidden_syntax ~file ~lineno
@@ -2452,7 +2462,7 @@ let parse_param _ctx frag ~file ~lineno =
         ~msg:"parameter requires ': type'" ();
   | (nm, Some ty_text) ->
       let nm = Util.trim nm in
-      if not (Util.is_ident nm) then
+      if not (is_ident_fast nm) then
         trap_at Trap.Forbidden_syntax ~file ~lineno
           ~msg:(Printf.sprintf "invalid parameter name '%s'" nm) ();
       let ty_text = Util.trim ty_text in
@@ -2532,7 +2542,7 @@ let parse_header ctx ln ~entry =
         find 0
   in
   let name_text = Util.trim (String.sub body 0 open_idx) in
-  if kind <> Test_func && not (Util.is_ident name_text) then
+  if kind <> Test_func && not (is_ident_fast name_text) then
     trap_at Trap.Forbidden_syntax ~file:ln.file ~lineno:ln.lineno
       ~msg:(Printf.sprintf "invalid function name '%s'" name_text) ();
   if kind = Test_func && (String.length name_text < 2 || name_text.[0] <> '"') then
@@ -2618,7 +2628,7 @@ let is_label_line t =
   let a = tt_lo t n 0 in
   let b = tt_hi t a n in
   b - a >= 2 && t.[b - 1] = ':'
-  && Util.is_ident_start t.[a]
+  && Array.unsafe_get fb_class (Char.code t.[a]) = 1
   && ca_ident_rest t (b - 1) (a + 1)
 
 let parse_store_like ctx rhs ~kind ~file ~lineno =
@@ -2765,7 +2775,7 @@ let classify_assignment ctx ln lhs rhs =
      in [dst] above, as before. *)
   match
     (if fw_len > 12 || fw_len = 0
-        || not (Util.is_ident_start rhs.[0])
+        || Array.unsafe_get fb_class (Char.code rhs.[0]) <> 1
         || is_special_fw rhs fw_len is_call is_indirect
      then None
      else parse_op_kind (String.sub rhs 0 fw_len))
@@ -2992,24 +3002,24 @@ let classify_assignment ctx ln lhs rhs =
     if List.length parts <> 2 then
       trap_at Trap.Forbidden_syntax ~file ~lineno ~msg:"ptr_add requires base, offset" ();
     let base = Util.trim (List.nth parts 0) in
-    if not (Util.is_ident base) then
+    if not (is_ident_fast base) then
       trap_at Trap.Forbidden_syntax ~file ~lineno ~msg:"ptr_add base must be a register" ();
     let off = value_of_text ctx (Util.trim (List.nth parts 1)) ~file ~lineno in
     append_inst ctx ln (Ptr_add { dst; base; off })
   end
   else if Util.starts_with rhs "&mut" && (String.length rhs = 4 || rhs.[4] = ' ' || rhs.[4] = '\t') then begin
     let src = trim_span_sub rhs 4 (String.length rhs) in
-    if not (Util.is_ident src) && not (const_mem ctx src) then
+    if not (is_ident_fast src) && not (const_mem ctx src) then
       trap_at Trap.Forbidden_syntax ~file ~lineno ~msg:"borrow source must be a register or @const" ();
     append_inst ctx ln (Borrow { dst; src; mut = true })
   end
   else if Util.starts_with rhs "&" && not (Util.starts_with rhs "&@") then begin
     let src = trim_span_sub rhs 1 (String.length rhs) in
-    if not (Util.is_ident src) then
+    if not (is_ident_fast src) then
       trap_at Trap.Forbidden_syntax ~file ~lineno ~msg:"borrow source must be a register" ();
     append_inst ctx ln (Borrow { dst; src; mut = false })
   end
-  else if Util.starts_with rhs "*" && Util.is_ident (trim_span_sub rhs 1 (String.length rhs)) then begin
+  else if Util.starts_with rhs "*" && is_ident_fast (trim_span_sub rhs 1 (String.length rhs)) then begin
     let src = trim_span_sub rhs 1 (String.length rhs) in
     append_inst ctx ln (Raw_cast { dst; src })
   end
@@ -3019,7 +3029,7 @@ let classify_assignment ctx ln lhs rhs =
   end
   else if Util.starts_with rhs "?" then begin
     let src = trim_span_sub rhs 1 (String.length rhs) in
-    if not (Util.is_ident src) then
+    if not (is_ident_fast src) then
       trap_at Trap.Forbidden_syntax ~file ~lineno ~msg:"? source must be a register" ();
     append_inst ctx ln (Try_op { dst; src })
   end
@@ -3102,13 +3112,13 @@ let classify_direct ctx ln t =
   in
   if Util.starts_with t "!" then begin
     let reg = trim_span_sub t 1 (String.length t) in
-    if not (Util.is_ident reg) then
+    if not (is_ident_fast reg) then
       trap_at Trap.Forbidden_syntax ~file ~lineno ~msg:"release requires a register: !reg" ();
     append_inst ctx ln (Release reg)
   end
   else if Util.starts_with t "^" then begin
     let reg = trim_span_sub t 1 (String.length t) in
-    if not (Util.is_ident reg) then
+    if not (is_ident_fast reg) then
       trap_at Trap.Forbidden_syntax ~file ~lineno ~msg:"move requires a register: ^reg" ();
     append_inst ctx ln (Move_inst reg)
   end
@@ -3137,7 +3147,7 @@ let classify_direct ctx ln t =
   end
   else if kind = 3 then begin
     let label = trim_span_sub t 3 (String.length t) in
-    if not (Util.is_ident label) then
+    if not (is_ident_fast label) then
       trap_at Trap.Forbidden_syntax ~file ~lineno ~msg:"jmp requires a label" ();
     append_inst ctx ln (Jmp label)
   end
@@ -3192,7 +3202,7 @@ let classify_direct ctx ln t =
   end
   else if Util.starts_with t "?" then begin
     let src = trim_span_sub t 1 (String.length t) in
-    if not (Util.is_ident src) then
+    if not (is_ident_fast src) then
       trap_at Trap.Forbidden_syntax ~file ~lineno ~msg:"bare ? requires a register" ();
     append_inst ctx ln (Try_bare src)
   end
@@ -3489,7 +3499,7 @@ let rec classify_line_go ctx ln t =
     | (nm, Some lit) ->
         let nm = Util.trim nm in
         let lit = Util.trim lit in
-        if not (Util.is_ident nm) then
+        if not (is_ident_fast nm) then
           trap_at Trap.Forbidden_syntax ~file:ln.file ~lineno:ln.lineno
             ~msg:(Printf.sprintf "invalid @const name '%s'" nm) ();
         let duplicate_const = Hashtbl.mem ctx.consts nm in
@@ -3815,7 +3825,7 @@ let subst_params_sorted text map names_sorted =
   let i = ref 0 in
   while !i < n do
     let c = text.[!i] in
-    if c = '%' && !i + 1 < n && Util.is_ident_start text.[!i + 1] then begin
+    if c = '%' && !i + 1 < n && Array.unsafe_get fb_class (Char.code text.[!i + 1]) = 1 then begin
       (* longest parameter-name prefix wins: [%name_SIZE] with param
          [name] substitutes the prefix, leaving [_SIZE] *)
       let matched =
@@ -3830,8 +3840,7 @@ let subst_params_sorted text map names_sorted =
            Buffer.add_string b (List.assoc pname map);
            i := !i + 1 + String.length pname
        | None ->
-           let j = ref (!i + 1) in
-           while !j < n && Util.is_ident_char text.[!j] do incr j done;
+           let j = ref (fb_ident_end text n (!i + 1)) in
            Buffer.add_string b (String.sub text !i (!j - !i));
            i := !j)
     end
@@ -3859,8 +3868,8 @@ let replace_word text from_name to_name =
     else if c = '"' then begin Buffer.add_char b c; in_q := not !in_q; incr i end
     else if not !in_q && c = from_name.[0] && !i + m <= n &&
             String.sub text !i m = from_name &&
-            (!i = 0 || not (Util.is_ident_char text.[!i - 1])) &&
-            (!i + m >= n || not (Util.is_ident_char text.[!i + m])) then begin
+            (!i = 0 || not (Array.unsafe_get fb_ident (Char.code text.[!i - 1]))) &&
+            (!i + m >= n || not (Array.unsafe_get fb_ident (Char.code text.[!i + m]))) then begin
       Buffer.add_string b to_name;
       i := !i + m
     end
@@ -3920,10 +3929,9 @@ let hygiene_rename ctx ?(exclude = []) body_lines =
            else if c = '"' then begin
              Buffer.add_char b c; in_q := not !in_q; incr i
            end
-           else if not !in_q && Util.is_ident_start c &&
-                   (!i = 0 || not (Util.is_ident_char raw.[!i - 1])) then begin
-             let j = ref !i in
-             while !j < n && Util.is_ident_char raw.[!j] do incr j done;
+           else if not !in_q && Array.unsafe_get fb_class (Char.code c) = 1 &&
+                   (!i = 0 || not (Array.unsafe_get fb_ident (Char.code raw.[!i - 1]))) then begin
+             let j = ref (fb_ident_end raw n !i) in
              let word = String.sub raw !i (!j - !i) in
              (match Hashtbl.find_opt rename_map word with
               | Some rep -> Buffer.add_string b rep
@@ -4538,7 +4546,7 @@ let rec emit_lines ctx ~depth lines =
                   Util.filter_map
                     (fun (_p, v) ->
                        let v = Util.trim v in
-                       if Util.is_ident v then Some v else None)
+                       if is_ident_fast v then Some v else None)
                     bindings
                   @
                   (* names constructed from %parameters (e.g.
