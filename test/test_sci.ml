@@ -31653,6 +31653,144 @@ L_E:
        && out
           = "fails=0 e1=42 epole=34 edom=33 eover=34 eunder=34 einf=42 enan=42\n"
      with _ -> false);
+  (* sinh (inventory105): twentieth libm-family name under
+     muse 73487 (22 names, one per segment; the other 2
+     stay unimplemented).  emit_c already resolved the
+     libc-direct name against libm but the interpreter
+     rejected it as an unknown extern, and math_present
+     only matched sa_math_* names plus exp/log/sin/floor/
+     log2/hypot/sqrt/frexp/acos/asin/atan/atan2/ceil/cos/
+     cosh/expm1/log10/log1p/pow, so a sinh-only program's
+     generated C carried no <math.h> (implicit
+     declaration, measured under
+     -Werror=implicit-function-declaration); emit_c now
+     counts sinh as math-present.  sa_math_sinh is a
+     different (mirror) name, unchanged.  Semantics
+     measured on the host glibc with a C probe before
+     implementing (errno preset 42, -fno-builtin):
+     sinh(+-0)=+-0 signed (reciprocal sign pinned),
+     sinh(1)=1.1752011936438014 within 1e-12, sinh(-1)
+     negated, sinh(2)=3.626860407847019 within 1e-12,
+     the minimum subnormal returns itself signed exact,
+     sinh(+-inf)=+-inf, sinh(nan)=nan (relation only,
+     payload not pinned), all errno untouched; finite
+     overflow sinh(+-1000) is +-inf and sets errno
+     ERANGE 34.  fenv flags are not modelled,
+     registered. *)
+  let sinh_src = {|@extern sinh(x: f64) -> f64
+@extern __errno_location() -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@const F = utf8:"fails=%ld e1=%d eovf=%d einf=%d enan=%d esub=%d\n"
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    fails = 0
+    store ep+0, 42 as i32
+    r = call @sinh(0.0)
+    ok = fcmp_eq r, 0.0
+    bad = sub 1, ok
+    fails = add fails, bad
+    inv = fdiv 1.0, r
+    ok = fcmp_gt inv, 1.0e308
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sinh(-0.0)
+    ok = fcmp_eq r, 0.0
+    bad = sub 1, ok
+    fails = add fails, bad
+    inv = fdiv 1.0, r
+    ok = fcmp_lt inv, -1.0e308
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sinh(1.0)
+    d = fsub r, 1.1752011936438014
+    a = fcmp_lt d, 0.000000000001
+    b = fcmp_gt d, -0.000000000001
+    ok = and a, b
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sinh(-1.0)
+    d = fadd r, 1.1752011936438014
+    a = fcmp_lt d, 0.000000000001
+    b = fcmp_gt d, -0.000000000001
+    ok = and a, b
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sinh(2.0)
+    d = fsub r, 3.626860407847019
+    a = fcmp_lt d, 0.000000000001
+    b = fcmp_gt d, -0.000000000001
+    ok = and a, b
+    bad = sub 1, ok
+    fails = add fails, bad
+    e1 = load ep+0 as i32
+    store ep+0, 42 as i32
+    r = call @sinh(1000.0)
+    p = 1.0e999 as f64
+    ok = fcmp_eq r, p
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sinh(-1000.0)
+    m = -inf as f64
+    ok = fcmp_eq r, m
+    bad = sub 1, ok
+    fails = add fails, bad
+    eovf = load ep+0 as i32
+    store ep+0, 42 as i32
+    r = call @sinh(p)
+    ok = fcmp_eq r, p
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sinh(m)
+    ok = fcmp_eq r, m
+    bad = sub 1, ok
+    fails = add fails, bad
+    einf = load ep+0 as i32
+    store ep+0, 42 as i32
+    n = -nan as f64
+    r = call @sinh(n)
+    ok = fcmp_eq r, r
+    fails = add fails, ok
+    enan = load ep+0 as i32
+    store ep+0, 42 as i32
+    r = call @sinh(4.9406564584124654e-324)
+    ok = fcmp_eq r, 4.9406564584124654e-324
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sinh(-4.9406564584124654e-324)
+    ok = fcmp_eq r, -4.9406564584124654e-324
+    bad = sub 1, ok
+    fails = add fails, bad
+    esub = load ep+0 as i32
+    q = call @printf(&F, fails, e1, eovf, einf, enan, esub)
+    !q
+    !esub
+    !enan
+    !einf
+    !eovf
+    !e1
+    !bad
+    !ok
+    !b
+    !a
+    !d
+    !inv
+    !r
+    !n
+    !m
+    !p
+    !fails
+    !ep
+    return 0|} in
+  run_case "sinh" (prelude ^ sinh_src) 0
+    "fails=0 e1=42 eovf=34 einf=42 enan=42 esub=42\n";
+  check "interp sinh"
+    (try
+       let (code, out) = run_str sinh_src in
+       code = 0
+       && out
+          = "fails=0 e1=42 eovf=34 einf=42 enan=42 esub=42\n"
+     with _ -> false);
   (* sa_fmt_f64_shortest differential: generated C must match the
      interpreter f64_shortest_text byte for byte (shortest round-trip
      digits, fixed for -4 <= exp10 < 16 else scientific with signed

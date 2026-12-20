@@ -24199,6 +24199,55 @@ and call_builtin it name args =
            || (r = 0.0 && x <> 0.0))
       then errno_set it 34;
       VFloat r
+  | "sinh" ->
+      (* sinh (inventory105): twentieth libm-family name
+         under muse 73487 (22 names, one per segment; the
+         other 2 stay unimplemented here).  emit_c already
+         resolved the libc-direct name against libm
+         (libc_externs) but the interpreter rejected it as
+         an unknown extern, and math_present only matched
+         sa_math_* names plus exp/log/sin/floor/log2/
+         hypot/sqrt/frexp/acos/asin/atan/atan2/ceil/cos/
+         cosh/expm1/log10/log1p/pow (inventory86-104), so
+         a sinh-only program's generated C carried no
+         <math.h> (implicit declaration, measured under
+         -Werror=implicit-function-declaration); emit_c
+         now counts sinh as math-present.  sa_math_sinh
+         is a different (mirror) name and is unchanged.
+         Semantics measured on the host glibc with a C
+         probe before implementing (errno preset 42,
+         math_errhandling=3, ERANGE=34, -fno-builtin so
+         the libm entry itself is measured):
+         sinh(+-0)=+-0 signed, sinh(1)=
+         1.1752011936438014, sinh(-1) negated,
+         sinh(0.5)=0.52109530549374738,
+         sinh(2)=3.626860407847019,
+         sinh(10)=11013.232874703393, sinh(100),
+         sinh(700), sinh(710)=1.1169973830808557e308
+         finite, subnormal inputs return themselves
+         (minimum subnormal signed, 1e-320),
+         sinh(+-1e-10)=+-1e-10, all errno untouched;
+         sinh(+inf)=+inf, sinh(-inf)=-inf, errno
+         untouched; sinh(nan)=nan with sign/payload
+         preserved on the C end, errno untouched; finite
+         overflow (sinh(+-711), sinh(+-1000),
+         sinh(+-maxfinite), and the boundary
+         sinh(710.475860073944)) returns +-inf with the
+         input's sign and errno ERANGE 34.  OCaml sinh
+         bit-matched glibc sinh on every probed point
+         (same host libm); the OCaml nan constant itself
+         differs in payload from C NAN, so NaN payloads
+         are not pinned.  The arm therefore forwards to
+         OCaml sinh and models errno exactly where glibc
+         sets it: finite input whose result is +-inf
+         (overflow) sets ERANGE.  fenv flags
+         (FE_OVERFLOW/FE_INEXACT) are not modelled,
+         registered. *)
+      let x = to_float (need 0) in
+      let y = sinh x in
+      if Float.is_finite x && (y = infinity || y = neg_infinity)
+      then errno_set it 34;
+      VFloat y
   | "sa_math_log" -> VFloat (log (to_float (need 0)))
   | "sa_math_log10" -> VFloat (log10 (to_float (need 0)))
   | "sa_math_log2" ->
