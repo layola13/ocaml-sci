@@ -3938,7 +3938,8 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
  | "PING"::_, [_] -> Resp.Simple "PONG"
  | "PING"::_, [_; v] -> Resp.Bulk (Some v)
  | "PING"::_, _ -> Resp.Error "ERR wrong number of arguments for 'ping' command"
- | "ECHO"::_, _::v::_ -> Resp.Bulk (Some v)
+ | "ECHO"::_, _::v::[] -> Resp.Bulk (Some v)
+ | "ECHO"::_, _ -> Resp.Error "ERR wrong number of arguments for 'echo' command"
  | "SET"::_, _::k::v::rest ->
    (* SET key value [NX|XX] [GET] [EX s|PX ms|EXAT ts|PXAT ts|KEEPTTL] *)
    let rec parse cond get expire = function
@@ -4021,10 +4022,13 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
  | "GETEX"::_, _ -> Resp.Error "ERR wrong number of arguments for 'getex' command"
  | "GET"::_, _::k::[] -> if Hashtbl.mem hashes k||Hashtbl.mem lists k||Hashtbl.mem sets k||Hashtbl.mem zsets k||Hashtbl.mem hlls k||Hashtbl.mem streams k then Resp.Error wrong else Resp.Bulk (Hashtbl.find_opt tbl k)
  | "GET"::_, _ -> Resp.Error "ERR wrong number of arguments for 'get' command"
- | "DEL"::_, _::ks -> Resp.Int (Int64.of_int (List.fold_left (fun a k -> ignore (expired k); if exists k then (remove_all k; a+1) else a) 0 ks))
- | "EXISTS"::_, _::ks -> Resp.Int (Int64.of_int (List.fold_left (fun a k -> ignore (expired k); if exists k then a+1 else a) 0 ks))
- | "INCR"::_, _::k::_ ->
+ | "DEL"::_, _::(_::_ as ks) -> Resp.Int (Int64.of_int (List.fold_left (fun a k -> ignore (expired k); if exists k then (remove_all k; a+1) else a) 0 ks))
+ | "DEL"::_, _ -> Resp.Error "ERR wrong number of arguments for 'del' command"
+ | "EXISTS"::_, _::(_::_ as ks) -> Resp.Int (Int64.of_int (List.fold_left (fun a k -> ignore (expired k); if exists k then a+1 else a) 0 ks))
+ | "EXISTS"::_, _ -> Resp.Error "ERR wrong number of arguments for 'exists' command"
+ | "INCR"::_, _::k::[] ->
    if exists k && not (Hashtbl.mem tbl k) then Resp.Error wrong else (match (match Hashtbl.find_opt tbl k with None->Some 0L|Some v->Int64.of_string_opt v) with None->Resp.Error "ERR value is not an integer or out of range"|Some cur->if cur=Int64.max_int then Resp.Error "ERR increment or decrement would overflow" else let nv=Int64.add cur 1L in Hashtbl.replace tbl k (Int64.to_string nv); Resp.Int nv)
+ | "INCR"::_, _ -> Resp.Error "ERR wrong number of arguments for 'incr' command"
  | "TYPE"::_, _::k::[] -> Resp.Simple (if Hashtbl.mem tbl k || Hashtbl.mem hlls k then "string" else if Hashtbl.mem hashes k then "hash" else if Hashtbl.mem lists k then "list" else if Hashtbl.mem sets k then "set" else if Hashtbl.mem zsets k then "zset" else if Hashtbl.mem streams k then "stream" else "none")
  | "TYPE"::_, _ -> Resp.Error "ERR wrong number of arguments for 'type' command"
  | "HSET"::_, _::k::rest ->
@@ -4154,7 +4158,8 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
    if incr then (match !incr_res with Some v->Resp.Bulk (Some (Printf.sprintf "%.17g" v))|None->Resp.Bulk None) else Resp.Int (Int64.of_int (if ch then !changed else !added)))
  | "ZSCORE"::_, _::k::m::_ -> Resp.Bulk (match Hashtbl.find_opt zsets k with Some h->(match Hashtbl.find_opt h m with Some f->Some (Printf.sprintf "%g" f)|None->None)|None->None)
  | "ZREM"::_, _::k::ms -> Resp.Int (Int64.of_int (match Hashtbl.find_opt zsets k with Some h->let n=List.fold_left (fun a m->if Hashtbl.mem h m then (Hashtbl.remove h m;a+1) else a) 0 ms in if Hashtbl.length h=0 then remove_all k; n|None->0))
- | "DECR"::_, _::k::_ -> if exists k && not (Hashtbl.mem tbl k) then Resp.Error wrong else (match (match Hashtbl.find_opt tbl k with None->Some 0L|Some v->Int64.of_string_opt v) with None->Resp.Error "ERR value is not an integer or out of range"|Some cur->if cur=Int64.min_int then Resp.Error "ERR increment or decrement would overflow" else let nv=Int64.sub cur 1L in Hashtbl.replace tbl k (Int64.to_string nv); Resp.Int nv)
+ | "DECR"::_, _::k::[] -> if exists k && not (Hashtbl.mem tbl k) then Resp.Error wrong else (match (match Hashtbl.find_opt tbl k with None->Some 0L|Some v->Int64.of_string_opt v) with None->Resp.Error "ERR value is not an integer or out of range"|Some cur->if cur=Int64.min_int then Resp.Error "ERR increment or decrement would overflow" else let nv=Int64.sub cur 1L in Hashtbl.replace tbl k (Int64.to_string nv); Resp.Int nv)
+ | "DECR"::_, _ -> Resp.Error "ERR wrong number of arguments for 'decr' command"
  | "EXPIRE"::_, _::k::sec::rest -> (match Int64.of_string_opt sec with None->Resp.Error "ERR value is not an integer or out of range"|Some sec64->let sec=Int64.to_float sec64 in let deadline=Unix.gettimeofday()+.sec in let cond=match List.map String.uppercase_ascii rest with []->Some (fun _->true)|["NX"]->Some (fun cur->cur=None)|["XX"]->Some (fun cur->cur<>None)|["GT"]->Some (fun cur->match cur with Some t->deadline>t|None->false)|["LT"]->Some (fun cur->match cur with Some t->deadline<t|None->true)|_->None in (match cond with None->Resp.Error "ERR syntax error"|Some f->if exists k && f (Hashtbl.find_opt expiry k) then (if sec<=0. then remove_all k else Hashtbl.replace expiry k deadline; Resp.Int 1L) else Resp.Int 0L))
  | "TTL"::_, _::k::_ -> ignore (expired k); (match Hashtbl.find_opt expiry k with Some t when exists k->Resp.Int (Int64.of_float (max 0. (t -. Unix.gettimeofday())))|_->Resp.Int (if exists k then -1L else -2L))
  | "PERSIST"::_, _::k::_ -> ignore (expired k); if Hashtbl.mem expiry k then (Hashtbl.remove expiry k; Resp.Int 1L) else Resp.Int 0L
@@ -4382,8 +4387,16 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
                  Hashtbl.replace d member ();
                  Resp.Int 1L))
  | "SMOVE"::_, _ -> Resp.Error "ERR wrong number of arguments for 'smove' command"
- | "KEYS"::_, _::pat::_ -> let all=Hashtbl.fold (fun k _ a->k::a) tbl (Hashtbl.fold (fun k _ a->k::a) hashes []) in Resp.Array (Some (List.map (fun k->Resp.Bulk (Some k)) (if pat="*" then all else List.filter (fun k->k=pat) all)))
- | "DBSIZE"::_, _ -> Resp.Int (Int64.of_int (Hashtbl.length tbl+Hashtbl.length hashes+Hashtbl.length lists+Hashtbl.length sets+Hashtbl.length zsets+Hashtbl.length hlls+Hashtbl.length streams))
+ | "KEYS"::_, [_;pat] ->
+   let collect h a = Hashtbl.fold (fun k _ a -> if List.mem k a then a else k::a) h a in
+   let all = collect tbl [] |> collect hashes |> collect lists |> collect sets
+             |> collect zsets |> collect hlls |> collect streams in
+   Resp.Array (Some (List.filter_map (fun k ->
+     if expired k || not (exists k) || not (glob_match pat k) then None
+     else Some (Resp.Bulk (Some k))) all))
+ | "KEYS"::_, _ -> Resp.Error "ERR wrong number of arguments for 'keys' command"
+ | "DBSIZE"::_, [_] -> Resp.Int (Int64.of_int (Hashtbl.length tbl+Hashtbl.length hashes+Hashtbl.length lists+Hashtbl.length sets+Hashtbl.length zsets+Hashtbl.length hlls+Hashtbl.length streams))
+ | "DBSIZE"::_, _ -> Resp.Error "ERR wrong number of arguments for 'dbsize' command"
  | "MSET"::_, _::kvs -> if kvs=[] || List.length kvs mod 2=1 then Resp.Error "ERR wrong number of arguments for 'mset' command" else (let rec go=function k::v::r->ignore (expired k); remove_all k; Hashtbl.replace tbl k v; go r|_->() in go kvs; Resp.Simple "OK")
  | "MGET"::_, _::ks -> Resp.Array (Some (List.map (fun k->ignore (expired k); Resp.Bulk (Hashtbl.find_opt tbl k)) ks))
  | "APPEND"::_, _::k::v::_ -> if exists k && not (Hashtbl.mem tbl k) then Resp.Error wrong else let nv=(match Hashtbl.find_opt tbl k with Some o->o|None->"")^v in Hashtbl.replace tbl k nv; Resp.Int (Int64.of_int (String.length nv))
@@ -4567,8 +4580,10 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
    then (global_user:=u; Resp.Simple "OK")
    else Resp.Error "WRONGPASS invalid username-password pair or user is disabled."
  | "AUTH"::_, _ -> Resp.Error "ERR wrong number of arguments for 'auth' command"
- | "QUIT"::_, _ -> Resp.Simple "OK"
- | "RESET"::_, _ -> switch_db 0; global_db:=0; global_reply_off:=false; global_reply_skip_next:=false; global_script_debug:="NO"; Resp.Simple "RESET"
+ | "QUIT"::_, [_] -> Resp.Simple "OK"
+ | "QUIT"::_, _ -> Resp.Error "ERR wrong number of arguments for 'quit' command"
+ | "RESET"::_, [_] -> switch_db 0; global_db:=0; global_reply_off:=false; global_reply_skip_next:=false; global_script_debug:="NO"; Resp.Simple "RESET"
+ | "RESET"::_, _ -> Resp.Error "ERR wrong number of arguments for 'reset' command"
  | "HELLO"::_, _::v::_ -> if v="2"||v="3" then (global_resp:=int_of_string v; Resp.Array (Some [Resp.Bulk (Some "server");Resp.Bulk (Some "redis");Resp.Bulk (Some "version");Resp.Bulk (Some "7.0.0");Resp.Bulk (Some "proto");Resp.Int (Int64.of_string v);Resp.Bulk (Some "id");Resp.Int 1L;Resp.Bulk (Some "mode");Resp.Bulk (Some "standalone");Resp.Bulk (Some "role");Resp.Bulk (Some "master");Resp.Bulk (Some "modules");Resp.Array (Some [])])) else Resp.Error "ERR unsupported protocol version"
  | "CLIENT"::"SETNAME"::_, [_;_;n] when valid_client_name n -> client_name:=Some n;Resp.Simple "OK"
  | "CLIENT"::"SETNAME"::_, _ -> Resp.Error "ERR syntax error"
@@ -4747,16 +4762,25 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
      | [ _ ] -> Resp.Error "ERR syntax error" in
    pairs rest
  | "CONFIG"::_, _ -> Resp.Array (Some [])
- | "LASTSAVE"::_, _ -> Resp.Int (Int64.of_float (Unix.gettimeofday()))
- | "BGSAVE"::_, _ -> Resp.Simple "Background saving started"
- | "TIME"::_, _ -> let t=Unix.gettimeofday() in let sec=Int64.of_float t in let usec=Int64.of_float ((t -. Int64.to_float sec) *. 1_000_000.) in Resp.Array (Some [Resp.Bulk (Some (Int64.to_string sec)); Resp.Bulk (Some (Int64.to_string usec))])
- | "RANDOMKEY"::_, _ ->
+ | "LASTSAVE"::_, [_] -> Resp.Int (Int64.of_float (Unix.gettimeofday()))
+ | "LASTSAVE"::_, _ -> Resp.Error "ERR wrong number of arguments for 'lastsave' command"
+ | "BGSAVE"::_, [_] -> Resp.Simple "Background saving started"
+ | "BGSAVE"::_, [_; opt] when String.uppercase_ascii opt = "SCHEDULE" -> Resp.Simple "Background saving scheduled"
+ | "BGSAVE"::_, _ -> Resp.Error "ERR syntax error"
+ | "SAVE"::_, [_] -> Resp.Simple "OK"
+ | "SAVE"::_, _ -> Resp.Error "ERR wrong number of arguments for 'save' command"
+ | "TIME"::_, [_] -> let t=Unix.gettimeofday() in let sec=Int64.of_float t in let usec=Int64.of_float ((t -. Int64.to_float sec) *. 1_000_000.) in Resp.Array (Some [Resp.Bulk (Some (Int64.to_string sec)); Resp.Bulk (Some (Int64.to_string usec))])
+ | "TIME"::_, _ -> Resp.Error "ERR wrong number of arguments for 'time' command"
+ | "RANDOMKEY"::_, [_] ->
    let collect tbl a = Hashtbl.fold (fun k _ a -> k::a) tbl a in
    let all = collect tbl (collect hashes (collect lists (collect sets (collect zsets (collect hlls (collect streams [])))))) in
    (match all with [] -> Resp.Bulk None | _ -> Resp.Bulk (Some (List.nth all (Random.int (List.length all)))))
+ | "RANDOMKEY"::_, _ -> Resp.Error "ERR wrong number of arguments for 'randomkey' command"
  | (("FLUSHDB"|"FLUSHALL") as cmd)::_, _::rest -> (match List.map String.uppercase_ascii rest with []|["ASYNC"]|["SYNC"]->clear_current (); if cmd="FLUSHALL" then Array.fill db_snapshots 0 16 None; Resp.Simple "OK" | _->Resp.Error ("ERR syntax error"))
- | "UNLINK"::_, _::ks -> Resp.Int (Int64.of_int (List.fold_left (fun a k->if Hashtbl.mem tbl k then (Hashtbl.remove tbl k;a+1) else a) 0 ks))
- | "TOUCH"::_, _::ks -> Resp.Int (Int64.of_int (List.fold_left (fun a k->if Hashtbl.mem tbl k then a+1 else a) 0 ks))
+ | "UNLINK"::_, _::(_::_ as ks) -> Resp.Int (Int64.of_int (List.fold_left (fun a k -> ignore (expired k); if exists k then (remove_all k; a+1) else a) 0 ks))
+ | "UNLINK"::_, _ -> Resp.Error "ERR wrong number of arguments for 'unlink' command"
+ | "TOUCH"::_, _::(_::_ as ks) -> Resp.Int (Int64.of_int (List.fold_left (fun a k -> ignore (expired k); if exists k then a+1 else a) 0 ks))
+ | "TOUCH"::_, _ -> Resp.Error "ERR wrong number of arguments for 'touch' command"
  | "DUMP"::_, _::k::_ -> Resp.Bulk (Hashtbl.find_opt tbl k)
  | "RESTORE"::_, _::k::_::v::_ -> Hashtbl.replace tbl k v; Resp.Simple "OK"
  | (("BZPOPMIN"|"BZPOPMAX") as cmd)::_, _::ks ->
@@ -5289,7 +5313,7 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
              meta := ((ms,seq), Int64.succ entries_added, !max_deleted);
              Resp.Bulk (Some (Int64.to_string ms ^ "-" ^ Int64.to_string seq))))
  | "XADD"::_, _ -> Resp.Error "ERR wrong number of arguments for 'xadd' command"
- | "XLEN"::_, _::k::_ ->
+ | "XLEN"::_, _::k::[] ->
    if exists k && not (Hashtbl.mem streams k) then Resp.Error wrong
    else Resp.Int (Int64.of_int (match Hashtbl.find_opt streams k with Some r->List.length !r | None->0))
  | "XLEN"::_, _ -> Resp.Error "ERR wrong number of arguments for 'xlen' command"
@@ -6379,7 +6403,8 @@ let rec exec_conn_inner c args=
  |"CLIENT"::"SETINFO"::_ -> (match args with [_;_;attr;v] -> (match String.uppercase_ascii attr with "LIB-NAME" when valid_lib_value v -> c.lib_name<-v; Resp.Simple "OK" | "LIB-VER" when valid_lib_value v -> c.lib_ver<-v; Resp.Simple "OK" | _ -> Resp.Error "ERR syntax error") | _ -> Resp.Error "ERR syntax error")
  |"CLIENT"::"UNBLOCK"::_ -> (match args with _::_::rest -> client_unblock rest | _ -> Resp.Error "ERR syntax error")
  |"CLIENT"::"REPLY"::_ -> (match args with [_;_;mode] -> (match String.uppercase_ascii mode with "ON" -> c.reply_off<-false;c.reply_skip_next<-false;Resp.Simple "OK" | "OFF" -> c.reply_off<-true;Resp.Simple "OK" | "SKIP" -> c.reply_skip_next<-true;Resp.Simple "OK" | _ -> Resp.Error "ERR syntax error") | _ -> Resp.Error "ERR syntax error")
- |"RESET"::_ -> c.db<-0;c.resp<-2;c.user<-"default";c.reply_off<-false;c.reply_skip_next<-false;c.script_debug<-"NO";c.lib_name<-"";c.lib_ver<-"";c.no_evict<-false;c.no_touch<-false;c.tracking<-false;c.track_redirect<-None;c.track_prefixes<-[];c.track_bcast<-false;c.track_optin<-false;c.track_optout<-false;c.track_noloop<-false;c.track_keys<-[];c.caching_next<-None;c.cname<-None;c.in_multi<-false;c.queue<-[];c.watched<-[];Resp.Simple "RESET"
+ |"RESET"::[] -> c.db<-0;c.resp<-2;c.user<-"default";c.reply_off<-false;c.reply_skip_next<-false;c.script_debug<-"NO";c.lib_name<-"";c.lib_ver<-"";c.no_evict<-false;c.no_touch<-false;c.tracking<-false;c.track_redirect<-None;c.track_prefixes<-[];c.track_bcast<-false;c.track_optin<-false;c.track_optout<-false;c.track_noloop<-false;c.track_keys<-[];c.caching_next<-None;c.cname<-None;c.in_multi<-false;c.queue<-[];c.watched<-[];Resp.Simple "RESET"
+ |"RESET"::_ -> Resp.Error "ERR wrong number of arguments for 'reset' command"
  |_ ->
    tracking_record_read c args;
    let r = match pubsub_exec c.pc args with
