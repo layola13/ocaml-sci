@@ -2336,10 +2336,8 @@ let rec emit_inst ctx b seg_idx is_last (inst : instruction) =
         ~candidates:(devirt_candidates ctx params results)
         ~emit_fn:(fun w -> emit_value_as ctx b fn w)
         ~emit_args:(fun () -> emit_args_wty ctx b args params)
-        ~emit_hit:(devirt_hit_emitter ctx b ~results
-                     ~n_args:(List.length args)
-                     ~args_get:(fun i w ->
-                       emit_value_as ctx b (List.nth args i).aval w));
+        ~emit_hit:(devirt_hit_emitter ctx b ~results ~args
+                     ~spill:None);
       if fallible then
         (match dst with
          | Some r ->
@@ -2552,19 +2550,13 @@ and devirt_candidates ctx params results =
    __dvi_ local set per caller (body has no calls, so reuse is
    safe); emit_function pre-registers them.  Returns false when
    the candidate is not inlineable, caller direct-calls. *)
-and devirt_hit_emitter ctx b ~results ~n_args ~args_get fname _idx =
+and devirt_hit_emitter ctx b ~results ~args ~spill fname _idx =
   match Hashtbl.find_opt ctx.lay.sig_of fname with
   | Some cs
-    when List.length cs.params = n_args
+    when List.length cs.params = List.length args
          && leaf_straightline_ok ctx.m cs ->
       let f r = "__dvi_" ^ r in
-      List.iteri
-        (fun i prm ->
-           args_get i WI64;
-           match local_of ctx (f prm.pname) with
-           | Some li -> set_local b li
-           | None -> byte b 0x1a (* drop: unregistered, cannot happen *))
-        cs.params;
+      dvi_params ctx b spill cs.params args;
       let (start, stop) = func_range ctx.m cs in
       for i = start to stop - 1 do
         let ci = ctx.m.insts.(i) in
@@ -2584,6 +2576,23 @@ and devirt_hit_emitter ctx b ~results ~n_args ~args_get fname _idx =
       done;
       true
   | _ -> false
+
+(* unit 182: guard-hit param/arg zip walk (was List.iteri
+   closure + args_get List.nth per param); spill arg reads the
+   tmp local, unregistered dvi local drops, verbatim *)
+and dvi_params ctx b spill params args =
+  match params, args with
+  | [], _ | _, [] -> ()
+  | prm :: params, arg :: args ->
+      (match spill with
+       | Some dst when arg.aval = Reg dst ->
+           get_local b ctx.tmp_local;
+           emit_convert b WI64 WI64
+       | _ -> emit_value_as ctx b arg.aval WI64);
+      (match local_of ctx ("__dvi_" ^ prm.pname) with
+       | Some li -> set_local b li
+       | None -> byte b 0x1a (* drop: unregistered, cannot happen *));
+      dvi_params ctx b spill params args
 
 
 (* register prim-type inference; unit 153: set/get/value_t and
@@ -4854,10 +4863,8 @@ let emit_producer_stack ctx b (inst : instruction) =
         ~candidates:(devirt_candidates ctx params results)
         ~emit_fn:(fun w -> emit_value_as ctx b fn w)
         ~emit_args:(fun () -> emit_args_wty ctx b args params)
-        ~emit_hit:(devirt_hit_emitter ctx b ~results
-                     ~n_args:(List.length args)
-                     ~args_get:(fun i w ->
-                       emit_value_as ctx b (List.nth args i).aval w))
+        ~emit_hit:(devirt_hit_emitter ctx b ~results ~args
+                     ~spill:None)
   | Alloc { size; _ } ->
       (match ctx.alloc_helper with
        | Some idx ->
@@ -5003,13 +5010,9 @@ let emit_consumer_slot ctx b seg_idx is_last consumer dst slot keep_stack =
               else emit_value_as ctx b fn w)
             ~emit_args:(fun () ->
               emit_args_wty_slot ctx b args params dst slot spilled)
-            ~emit_hit:(devirt_hit_emitter ctx b ~results
-                         ~n_args:(List.length args)
-                         ~args_get:(fun i w ->
-                           let arg = List.nth args i in
-                           if spilled && arg.aval = Reg dst
-                           then from_tmp w
-                           else emit_value_as ctx b arg.aval w))
+            ~emit_hit:(devirt_hit_emitter ctx b ~results ~args
+                         ~spill:(if spilled then Some dst
+                                 else None))
         end;
         if fallible then
           (match c with
