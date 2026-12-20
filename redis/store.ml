@@ -5147,8 +5147,22 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
         message (Redis prepends ERR and strips CR/LF so the message
         cannot break the protocol framing). *)
      Resp.Error ("ERR " ^ String.map (fun c -> if c='\r' || c='\n' then ' ' else c) msg)
- | "DEBUG"::"MALLOC"::_, [_;_] -> Resp.Bulk (Some "malloc_stats")
- | "DEBUG"::"HELP"::_, [_;_] -> Resp.Array (Some (List.map (fun s->Resp.Bulk (Some s)) ["DEBUG <subcommand> [<arg> ...]. Subcommands are:";"DIGEST\n    Return the SHA1 digest of the whole dataset.";"DIGEST-VALUE <key>\n    Return the SHA1 digest of the value of a key.";"ERROR <message>\n    Return an error reply with the given message.";"HELP\n    Return this help.";"HTSTATS <key> [full]\n    Return hash table statistics for a hash, set or zset key.";"OBJECT <key>\n    Return object information.";"POPULATE <count> [<prefix>] [<size>]\n    Create <count> string keys named <prefix>:<i> with random values.";"PROTOCOL <type>\n    Return a sample reply of the given RESP type.";"QUICKLIST <key>\n    Return the elements of a list key.";"RELOAD\n    Save the dataset to disk and reload it.";"SDSLEN <key>\n    Return SDS length information.";"SLEEP <seconds>\n    Sleep for the given number of seconds.";"ZIPMAP <key>\n    Return the zipmap encoding of a hash key."]))
+ | "DEBUG"::"MALLOC"::_, [_;_] ->
+     (* Redis returns a jemalloc statistics dump here. This port runs on
+        the OCaml runtime, so report the real GC/heap counters instead of
+        a placeholder: heap size, live/free words and collection counts,
+        all read live from Gc.stat. *)
+     let st = Gc.stat () in
+     let word = Sys.word_size / 8 in
+     Resp.Bulk (Some (Printf.sprintf
+       "malloc_stats:\n heap_words: %d\n heap_bytes: %d\n heap_chunks: %d\n top_heap_words: %d\n live_words: %d\n live_blocks: %d\n free_words: %d\n free_blocks: %d\n largest_free: %d\n fragments: %d\n minor_words: %.0f\n promoted_words: %.0f\n major_words: %.0f\n minor_collections: %d\n major_collections: %d\n compactions: %d\n stack_size: %d\n"
+       st.Gc.heap_words (st.Gc.heap_words * word) st.Gc.heap_chunks
+       st.Gc.top_heap_words st.Gc.live_words st.Gc.live_blocks
+       st.Gc.free_words st.Gc.free_blocks st.Gc.largest_free
+       st.Gc.fragments st.Gc.minor_words st.Gc.promoted_words
+       st.Gc.major_words st.Gc.minor_collections st.Gc.major_collections
+       st.Gc.compactions st.Gc.stack_size))
+ | "DEBUG"::"HELP"::_, [_;_] -> Resp.Array (Some (List.map (fun s->Resp.Bulk (Some s)) ["DEBUG <subcommand> [<arg> ...]. Subcommands are:";"DIGEST\n    Return the SHA1 digest of the whole dataset.";"DIGEST-VALUE <key>\n    Return the SHA1 digest of the value of a key.";"ERROR <message>\n    Return an error reply with the given message.";"HELP\n    Return this help.";"HTSTATS <key> [full]\n    Return hash table statistics for a hash, set or zset key.";"MALLOC\n    Return memory allocator statistics.";"OBJECT <key>\n    Return object information.";"POPULATE <count> [<prefix>] [<size>]\n    Create <count> string keys named <prefix>:<i> with random values.";"PROTOCOL <type>\n    Return a sample reply of the given RESP type.";"QUICKLIST <key>\n    Return the elements of a list key.";"RELOAD\n    Save the dataset to disk and reload it.";"SDSLEN <key>\n    Return SDS length information.";"SLEEP <seconds>\n    Sleep for the given number of seconds.";"ZIPMAP <key>\n    Return the zipmap encoding of a hash key."]))
  | "DEBUG"::_, _ -> Resp.Error "ERR unknown subcommand or wrong number of arguments"
  | "MONITOR"::_, [_] -> Resp.Simple "OK"
  | "MONITOR"::_, _ -> Resp.Error "ERR wrong number of arguments for 'monitor' command"
