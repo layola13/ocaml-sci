@@ -1382,6 +1382,51 @@ function $K(b, l) {
   }
   return r;
 }
+function $V(v, c) {
+  /* Packed vtable table: [c] encodes each vtable's slot count
+     and [v] each slot's function index as a zigzag delta from
+     the previous slot, both in the [$K] length encoding (one
+     char n+35 skipping backslash for n <= 90, else quote,
+     decimal, semicolon).  All vtables share one bump block in
+     declaration order, 8 bytes per slot (minimum one slot),
+     which lands every vtable at the same address the old
+     per-vtable [$m] sequence produced, since those allocations
+     were consecutive with nothing interleaved.  Census
+     2026-12-20 (connect): 2139 one-slot vtables cost 89.5 KB
+     as placeholder [let] plus alloc/store pairs; packed form
+     is ~13 KB.  Only emitted for >= 16 vtables so this helper
+     never outweighs the saving on small programs. */
+  const rd = (s, st) => {
+    let ch = s.charCodeAt(st[0]++);
+    if (ch === 34) {
+      let n = 0;
+      while ((ch = s.charCodeAt(st[0]++)) !== 59) n = n * 10 + ch - 48;
+      return n;
+    }
+    let n = ch - 35;
+    if (ch > 92) n--;
+    return n;
+  };
+  const cs = [0], counts = [];
+  let total = 0;
+  while (cs[0] < c.length) {
+    const n = rd(c, cs);
+    counts.push(n);
+    total += 8 * Math.max(1, n);
+  }
+  const r = [], vs = [0];
+  let p = $m(total), prev = 0;
+  for (const n of counts) {
+    r.push(p);
+    for (let j = 0; j < n; j++) {
+      const z = rd(v, vs);
+      prev += (z >> 1) ^ -(z & 1);
+      $w(p + 8 * j, "ptr", prev);
+    }
+    p += 8 * Math.max(1, n);
+  }
+  return r;
+}
 const __decoder = new TextDecoder();
 function __print(ptr, len) {
   ptr = $t(__num(ptr)); len = $t(__num(len));
@@ -36135,31 +36180,92 @@ let emit_function ctx sig_ =
      only [const] a statement generator emits is inside its own
      braces), so cases need no block braces; an unterminated
      block falls through to the next case for free. *)
-  if regs <> [] then
-    emit ctx
-      ("let "
-       ^ String.concat "," (List.map (fun r -> reg_name ctx r ^ "=0") regs)
-       ^ ",$p=0;\n")
-  else emit ctx "let $p=0;\n";
-  emit ctx "for(;;)switch($p){\n";
   let nblocks = Array.length blocks in
-  Array.iteri
-    (fun i block ->
-      emit ctx (Printf.sprintf "case %d:\n" i);
-      let next = if i + 1 < nblocks then i + 1 else -1 in
-      let terminated = ref false in
-      List.iter
-        (fun inst ->
-          if not !terminated then begin
-            let stmt, term = inst_js ctx jump next inst.body in
-            if stmt <> "" then emit ctx (stmt ^ "\n");
-            if term then terminated := true
-          end)
-        block;
-      if not !terminated && next < 0 then
-        emit ctx (Printf.sprintf "$p=%d;break;\n" (i + 1)))
-    blocks;
-  emit ctx "default:$z($p);\n}\n}\n"
+  (* A function whose emitted instructions never branch (no
+     [Br]/[Br_null], every [Jmp] targets the next block) needs
+     no state machine at all: blocks concatenate in order,
+     dead blocks after a return stay dead, and falling off the
+     last block keeps the bad-pc throw.  Census 2026-12-20
+     (connect): 311 of 2449 functions, ~16 KB of
+     for/switch/case/default scaffolding.  The scan mirrors
+     the emission loop's terminated flag, so branches in dead
+     code after a terminator do not disqualify. *)
+  let straight =
+    let ok = ref true in
+    Array.iteri
+      (fun i block ->
+        let next = if i + 1 < nblocks then i + 1 else -1 in
+        let terminated = ref false in
+        List.iter
+          (fun inst ->
+            if not !terminated then
+              match inst.body with
+              | Br _ | Br_null _ ->
+                  ok := false;
+                  terminated := true
+              | Jmp label ->
+                  if jump label <> next then ok := false;
+                  terminated := true
+              | Early_return | Panic _ | Panic_msg _ | Return _ ->
+                  terminated := true
+              | _ -> ())
+          block)
+      blocks;
+    !ok
+  in
+  if straight then begin
+    if regs <> [] then
+      emit ctx
+        ("let "
+         ^ String.concat ","
+             (List.map (fun r -> reg_name ctx r ^ "=0") regs)
+         ^ ";\n");
+    let last_terminated = ref false in
+    Array.iteri
+      (fun i block ->
+        let next = if i + 1 < nblocks then i + 1 else -1 in
+        let terminated = ref false in
+        List.iter
+          (fun inst ->
+            if not !terminated then begin
+              let stmt, term = inst_js ctx jump next inst.body in
+              if stmt <> "" then emit ctx (stmt ^ "\n");
+              if term then terminated := true
+            end)
+          block;
+        if i = nblocks - 1 then last_terminated := !terminated)
+      blocks;
+    if not !last_terminated then
+      emit ctx (Printf.sprintf "$z(%d);\n" nblocks);
+    emit ctx "}\n"
+  end
+  else begin
+    if regs <> [] then
+      emit ctx
+        ("let "
+         ^ String.concat ","
+             (List.map (fun r -> reg_name ctx r ^ "=0") regs)
+         ^ ",$p=0;\n")
+    else emit ctx "let $p=0;\n";
+    emit ctx "for(;;)switch($p){\n";
+    Array.iteri
+      (fun i block ->
+        emit ctx (Printf.sprintf "case %d:\n" i);
+        let next = if i + 1 < nblocks then i + 1 else -1 in
+        let terminated = ref false in
+        List.iter
+          (fun inst ->
+            if not !terminated then begin
+              let stmt, term = inst_js ctx jump next inst.body in
+              if stmt <> "" then emit ctx (stmt ^ "\n");
+              if term then terminated := true
+            end)
+          block;
+        if not !terminated && next < 0 then
+          emit ctx (Printf.sprintf "$p=%d;break;\n" (i + 1)))
+      blocks;
+    emit ctx "default:$z($p);\n}\n}\n"
+  end
 
 let bytes_js s =
   let parts =
@@ -36280,8 +36386,9 @@ let emit_js ?(test_mode = false) m ~format =
      prepended once the body is known (see [prune_runtime]). *)
   ctx.out <- Buffer.create 8192;
   (* Const table: plain consts are packed into one base64 blob
-     decoded by [$K] (see runtime), vtable placeholders share a
-     comma [let], repeat consts keep their fill form.  Names
+     decoded by [$K] (see runtime), vtables pack into [$V]
+     when there are enough of them (placeholder comma [let]
+     below that), repeat consts keep their fill form.  Names
      keep the C<base36 index> spelling either way. *)
   let packed = ref [] in
   let vtables = ref [] in
@@ -36290,7 +36397,7 @@ let emit_js ?(test_mode = false) m ~format =
     (fun ci c ->
       let name = "C" ^ base36 ci in
       Hashtbl.replace ctx.const_addr c.cname name;
-      if c.ckind = VTable then vtables := name :: !vtables
+      if c.ckind = VTable then vtables := (name, c) :: !vtables
       else
         match c.crepeat_count with
         | Some _ -> repeats := (name, c) :: !repeats
@@ -36310,15 +36417,29 @@ let emit_js ?(test_mode = false) m ~format =
                  (fun (_, c) -> const_len_js (String.length c.cbytes))
                  packed)
           ^ "\");\n"));
-  (match List.rev !vtables with
-   | [] -> ()
-   | vtables ->
-       (* Slots hold function indices; filled after [__fns]
-          exists. *)
-       emit ctx
-         ("let "
-          ^ String.concat "," (List.map (fun n -> n ^ "=0") vtables)
-          ^ ";\n"));
+  let vtables = List.rev !vtables in
+  (* With enough vtables, the placeholder [let] plus per-vtable
+     alloc/store tail collapses into one packed [$V] call at
+     the tail (see runtime); the names are then declared by
+     that destructuring, after the function declarations.
+     Nothing at module top level calls a user function before
+     the tail runs (packed/repeat/text const initializers do
+     not), and exports/main run after it, so the later
+     declaration is never observed in its TDZ.  Below the
+     threshold the old form stays byte-identical and [$V] is
+     pruned from the runtime. *)
+  let batch_vtables = List.length vtables >= 16 in
+  if not batch_vtables then
+    (match vtables with
+     | [] -> ()
+     | vtables ->
+         (* Slots hold function indices; filled after [__fns]
+            exists. *)
+         emit ctx
+           ("let "
+            ^ String.concat ","
+                (List.map (fun (n, _) -> n ^ "=0") vtables)
+            ^ ";\n"));
   List.iter
     (fun (name, c) ->
       match c.crepeat_count with
@@ -36346,37 +36467,57 @@ let emit_js ?(test_mode = false) m ~format =
     ("__fns = ["
      ^ String.concat "," (List.map (fun s -> fn_name ctx s.fname) bodies)
      ^ "];\n");
-  List.iter
-    (fun c ->
-      if c.ckind = VTable then begin
-        let name =
-          match Hashtbl.find_opt ctx.const_addr c.cname with
-          | Some n -> n
-          | None -> "__const_" ^ sanitize c.cname
-        in
+  let fn_index = Hashtbl.create 1024 in
+  List.iteri
+    (fun i s -> Hashtbl.replace fn_index s.fname (i + 1))
+    bodies;
+  let slot_index fname =
+    match Hashtbl.find_opt fn_index fname with
+    | Some i -> i
+    | None ->
+        raise
+          (Emit_error
+             ("build-js: vtable slot names unknown function @" ^ fname))
+  in
+  if batch_vtables then begin
+    let prev = ref 0 in
+    let values =
+      String.concat ""
+        (List.concat_map
+           (fun (_, c) ->
+             List.map
+               (fun (_slot, fname) ->
+                 let idx = slot_index fname in
+                 let d = idx - !prev in
+                 prev := idx;
+                 const_len_js (if d >= 0 then 2 * d else (-2 * d) - 1))
+               c.vtable_slots)
+           vtables)
+    in
+    let counts =
+      String.concat ""
+        (List.map
+           (fun (_, c) -> const_len_js (List.length c.vtable_slots))
+           vtables)
+    in
+    emit ctx
+      ("let ["
+       ^ String.concat "," (List.map fst vtables)
+       ^ "]=$V(\"" ^ values ^ "\",\"" ^ counts ^ "\");\n")
+  end
+  else
+    List.iter
+      (fun (name, c) ->
         emit ctx
           (Printf.sprintf "%s = $m(%d);\n" name
              (8 * max 1 (List.length c.vtable_slots)));
         List.iteri
           (fun idx (_slot, fname) ->
-            let fn_idx =
-              let rec find i = function
-                | [] ->
-                    raise
-                      (Emit_error
-                         ("build-js: vtable slot names unknown function @"
-                          ^ fname))
-                | s :: _ when s.fname = fname -> i + 1
-                | _ :: rest -> find (i + 1) rest
-              in
-              find 0 bodies
-            in
             emit ctx
               (Printf.sprintf "$w(%s+%d,\"ptr\",%d);\n" name
-                 (8 * idx) fn_idx))
-          c.vtable_slots
-      end)
-    m.consts;
+                 (8 * idx) (slot_index fname)))
+          c.vtable_slots)
+      vtables;
   let has_main =
     List.exists (fun s -> s.fname = "main" && has_body s) m.sigs
   in
