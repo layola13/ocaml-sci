@@ -2143,7 +2143,7 @@ let rec ca_skip_plain s n j =
 let rec ca_scan s n i depth in_q esc start parts =
   if i >= n then List.rev (ca_part s start n :: parts)
   else
-    let c = s.[i] in
+    let c = String.unsafe_get s i in
     if esc then ca_scan s n (i + 1) depth in_q false start parts
     else if c = '\\' && in_q then
       ca_scan s n (i + 1) depth in_q true start parts
@@ -2226,10 +2226,20 @@ let ca_build_one_span ctx s start stop ~file ~lineno =
     { acap; aval }
   end
 
-let ca_present args_text a b c =
-  match String.index_from_opt args_text a c with
-  | Some i -> i < b
-  | None -> false
+(* unit 170: one byte scan for quote/paren presence (was up to
+   three index_from_opt rescans of the args span); bit0 quote,
+   bit1 '(', bit2 ')'; early exit once every wanted bit is set *)
+let rec ca_present_scan s b i want got =
+  if got = want || i >= b then got
+  else
+    let got =
+      match String.unsafe_get s i with
+      | '"' -> got lor 1
+      | '(' -> got lor 2
+      | ')' -> got lor 4
+      | _ -> got
+    in
+    ca_present_scan s b (i + 1) want got
 
 let rec ca_split_build ctx args_text b start acc ~file ~lineno =
   match String.index_from_opt args_text start ',' with
@@ -2254,7 +2264,7 @@ let rec ca_scan_build ctx s n i depth in_q esc start acc ~file ~lineno =
   if i >= n then
     List.rev (ca_build_one_span ctx s start n ~file ~lineno :: acc)
   else
-    let c = s.[i] in
+    let c = String.unsafe_get s i in
     if esc then
       ca_scan_build ctx s n (i + 1) depth in_q false start acc
         ~file ~lineno
@@ -2293,9 +2303,9 @@ let parse_call_args_span ?(no_quote = false) ?(no_paren = false)
      span, so the presence scan outcome (ca_scan path) is known *)
   else if has_paren then
     ca_scan_build ctx args_text b a 0 false false a [] ~file ~lineno
-  else if (no_quote || not (ca_present args_text a b '"'))
-          && (no_paren || not (ca_present args_text a b '('))
-          && (no_quote || not (ca_present args_text a b ')'))
+  else if ca_present_scan args_text b a
+            ((if no_quote then 0 else 1 lor 4)
+             lor (if no_paren then 0 else 2)) 0 = 0
   then ca_split_build ctx args_text b a [] ~file ~lineno
   else ca_scan_build ctx args_text b a 0 false false a [] ~file ~lineno
 
@@ -2327,7 +2337,7 @@ let rec fmp_skip_qrun s n j =
 let rec fmp_scan s n i depth in_q esc =
   if i >= n then None
   else
-    let c = s.[i] in
+    let c = String.unsafe_get s i in
     if esc then fmp_scan s n (i + 1) depth in_q false
     else if c = '\\' && not in_q then fmp_scan s n (i + 1) depth in_q true
     else if c = '"' then fmp_scan s n (i + 1) depth (not in_q) esc
@@ -2359,7 +2369,7 @@ let rec pcr_skip_plain s n j =
 let rec pcr_scan rhs n i in_q esc depth open_idx =
   if i >= n then (open_idx, None)
   else
-    let c = rhs.[i] in
+    let c = String.unsafe_get rhs i in
     if esc then pcr_scan rhs n (i + 1) in_q false depth open_idx
     else if c = '\\' && in_q then
       pcr_scan rhs n (i + 1) in_q true depth open_idx
