@@ -4012,33 +4012,58 @@ let classify_line ctx ln =
 
 (* ---------------- macro expansion emission ---------------- *)
 
+(* unit 169: plain-run scan (was per-byte Buffer.add_char + ref
+   loop; match test allocated a String.sub per candidate name).
+   Bytes before the next [%] copy verbatim in one substring;
+   [%] not followed by ident_start copies as one byte; the
+   longest-prefix match and the no-match ident copy are span
+   operations with identical outcomes. *)
+let rec sp_eq text pos pname pl k =
+  k >= pl
+  || (String.unsafe_get text (pos + k)
+      = String.unsafe_get pname k
+      && sp_eq text pos pname pl (k + 1))
+
+let rec sp_match text n pos = function
+  | [] -> None
+  | pname :: rest ->
+      let pl = String.length pname in
+      if pos + pl <= n && sp_eq text pos pname pl 0 then Some pname
+      else sp_match text n pos rest
+
+let rec sp_scan text n b map names i =
+  if i >= n then ()
+  else
+    match String.index_from_opt text i '%' with
+    | None -> Buffer.add_substring b text i (n - i)
+    | Some j ->
+        if j > i then Buffer.add_substring b text i (j - i);
+        if j + 1 < n
+           && Array.unsafe_get fb_class
+                (Char.code (String.unsafe_get text (j + 1))) = 1
+        then begin
+          (* longest parameter-name prefix wins: [%name_SIZE]
+             with param [name] substitutes the prefix, leaving
+             [_SIZE] *)
+          match sp_match text n (j + 1) names with
+          | Some pname ->
+              Buffer.add_string b (List.assoc pname map);
+              sp_scan text n b map names
+                (j + 1 + String.length pname)
+          | None ->
+              let e = fb_ident_end text n (j + 1) in
+              Buffer.add_substring b text j (e - j);
+              sp_scan text n b map names e
+        end
+        else begin
+          Buffer.add_char b '%';
+          sp_scan text n b map names (j + 1)
+        end
+
 let subst_params_sorted text map names_sorted =
   let n = String.length text in
   let b = Buffer.create n in
-  let i = ref 0 in
-  while !i < n do
-    let c = text.[!i] in
-    if c = '%' && !i + 1 < n && Array.unsafe_get fb_class (Char.code text.[!i + 1]) = 1 then begin
-      (* longest parameter-name prefix wins: [%name_SIZE] with param
-         [name] substitutes the prefix, leaving [_SIZE] *)
-      let matched =
-        List.find_opt
-          (fun pname ->
-             let pl = String.length pname in
-             !i + 1 + pl <= n && String.sub text (!i + 1) pl = pname)
-          names_sorted
-      in
-      (match matched with
-       | Some pname ->
-           Buffer.add_string b (List.assoc pname map);
-           i := !i + 1 + String.length pname
-       | None ->
-           let j = ref (fb_ident_end text n (!i + 1)) in
-           Buffer.add_string b (String.sub text !i (!j - !i));
-           i := !j)
-    end
-    else begin Buffer.add_char b c; incr i end
-  done;
+  sp_scan text n b map names_sorted 0;
   Buffer.contents b
 
 let subst_params_map text map =
@@ -4081,6 +4106,84 @@ let raw_lhs_names t =
           (Util.split_on_char ',' (String.sub t 0 i))
     | None -> []
 
+(* unit 169: hygiene rename second pass as top-level plain-run
+   scan (was per-byte Buffer.add_char + in_q/esc/i refs + a
+   closure per body line).  State outcomes identical: inside
+   quotes a backslash escapes the next byte verbatim; outside,
+   an ident run at a word boundary (start, or previous byte
+   not ident_char) is replaced iff in the rename map; an ident
+   run failing the boundary copies plain (every later byte of
+   the run has an ident previous byte, exactly as the
+   byte-at-a-time scan judged it). *)
+let rec hr_run_out raw n j =
+  if j < n then begin
+    let c = String.unsafe_get raw j in
+    if c <> '"'
+       && Array.unsafe_get fb_class (Char.code c) <> 1
+    then hr_run_out raw n (j + 1)
+    else j
+  end
+  else j
+
+let rec hr_run_in raw n j =
+  if j < n then begin
+    let c = String.unsafe_get raw j in
+    if c <> '"' && c <> '\\' then hr_run_in raw n (j + 1) else j
+  end
+  else j
+
+let rec hr_scan rename_map raw n b in_q i =
+  if i >= n then ()
+  else if in_q then begin
+    let j = hr_run_in raw n i in
+    if j > i then Buffer.add_substring b raw i (j - i);
+    if j < n then begin
+      let c = String.unsafe_get raw j in
+      if c = '"' then begin
+        Buffer.add_char b c;
+        hr_scan rename_map raw n b false (j + 1)
+      end
+      else begin
+        (* backslash inside quotes: it and the next byte (the
+           esc byte) copy verbatim *)
+        let e = if j + 2 <= n then j + 2 else n in
+        Buffer.add_substring b raw j (e - j);
+        hr_scan rename_map raw n b true e
+      end
+    end
+  end
+  else begin
+    let j = hr_run_out raw n i in
+    if j > i then Buffer.add_substring b raw i (j - i);
+    if j < n then begin
+      let c = String.unsafe_get raw j in
+      if c = '"' then begin
+        Buffer.add_char b c;
+        hr_scan rename_map raw n b true (j + 1)
+      end
+      else begin
+        let e = fb_ident_end raw n j in
+        if j = 0
+           || not (Array.unsafe_get fb_ident
+                     (Char.code (String.unsafe_get raw (j - 1))))
+        then begin
+          let word = String.sub raw j (e - j) in
+          (match Hashtbl.find_opt rename_map word with
+           | Some rep -> Buffer.add_string b rep
+           | None -> Buffer.add_string b word)
+        end
+        else Buffer.add_substring b raw j (e - j);
+        hr_scan rename_map raw n b false e
+      end
+    end
+  end
+
+let hr_line rename_map raw =
+  let n = String.length raw in
+  let b = Buffer.create n in
+  hr_scan rename_map raw n b false 0;
+  Buffer.contents b
+
 let hygiene_rename ctx ?(exclude = []) body_lines =
   ctx.macro_serial <- ctx.macro_serial + 1;
   let suffix = Printf.sprintf "__m%d" ctx.macro_serial in
@@ -4107,34 +4210,7 @@ let hygiene_rename ctx ?(exclude = []) body_lines =
     body_lines;
   if Hashtbl.length rename_map = 0 then body_lines
   else
-    Util.map
-      (fun raw ->
-         let n = String.length raw in
-         let b = Buffer.create n in
-         let in_q = ref false and esc = ref false in
-         let i = ref 0 in
-         while !i < n do
-           let c = raw.[!i] in
-           if !esc then begin Buffer.add_char b c; esc := false; incr i end
-           else if c = '\\' && !in_q then begin
-             Buffer.add_char b c; esc := true; incr i
-           end
-           else if c = '"' then begin
-             Buffer.add_char b c; in_q := not !in_q; incr i
-           end
-           else if not !in_q && Array.unsafe_get fb_class (Char.code c) = 1 &&
-                   (!i = 0 || not (Array.unsafe_get fb_ident (Char.code raw.[!i - 1]))) then begin
-             let j = ref (fb_ident_end raw n !i) in
-             let word = String.sub raw !i (!j - !i) in
-             (match Hashtbl.find_opt rename_map word with
-              | Some rep -> Buffer.add_string b rep
-              | None -> Buffer.add_string b word);
-             i := !j
-           end
-           else begin Buffer.add_char b c; incr i end
-         done;
-         Buffer.contents b)
-      body_lines
+    Util.map (hr_line rename_map) body_lines
 
 let find_block_end arr start opener closer =
   let depth = ref 1 in
