@@ -14873,6 +14873,31 @@ let sq_select db binds stmt =
    the inner SELECT may read views (materialized
    temporaries ride the expanded db; the four-table
    bound judges real tables only). *)
+(* Unit 136: trigger nesting depth and the hook
+   FOREIGN KEY actions use to fire child-table
+   triggers (installed after sq_execute below,
+   since firing a body re-enters sq_execute). *)
+let sq_trig_depth = ref 0
+
+(* Unit 136: trigger events already fired inside a
+   statement (by a FOREIGN KEY action on the
+   statement target itself, self-referencing, or by
+   a nested trigger-body statement on that target)
+   are recorded per statement frame so the batch
+   difference does not fire them a second time.
+   A frame merges into its parent on success. *)
+let sq_rec_frames :
+    (string * int * int * sqlite_cell list option)
+      list ref list ref =
+  ref []
+
+let sq_fk_trig_hook :
+    (sqlite_db -> string -> int
+     -> (int * sqlite_cell list option
+         * sqlite_cell list option) list -> unit)
+      ref =
+  ref (fun _ _ _ _ -> ())
+
 (* Unit 96 FOREIGN KEY enforcement, always on
    (unit 100 PRAGMA foreign_keys queries 1, OFF
    errors; SQLite defaults
@@ -14881,10 +14906,20 @@ let sq_select db binds stmt =
    executes, then parent-key delete/update events
    (multiset difference / index pairing against the
    pre-statement snapshot) apply their ON DELETE /
-   ON UPDATE actions to referencing child rows,
-   cascading through further references as an event
-   queue, and every in-scope FOREIGN KEY validates
-   its child rows against the parent.  Any failure
+   ON UPDATE actions to referencing child rows.
+   Unit 136: initial events queue in reverse
+   child-table / declaration order (SQLite's
+   FOREIGN KEY list order, measured), each action
+   applies row by row depth-first (a propagated
+   grandchild action completes before the child
+   row's AFTER trigger and before the next child
+   row), and a CASCADE delete / CASCADE, SET NULL
+   or SET DEFAULT update fires the child table's
+   BEFORE / AFTER DELETE / UPDATE triggers per
+   row, as SQLite does with recursive_triggers
+   either way (measured).  Every in-scope FOREIGN
+   KEY then validates its child rows against the
+   parent.  Any failure
    restores the pre-statement tables/indexes/
    triggers/views, so the statement is atomic.
    Scope follows SQLite's per-operation checks
@@ -15158,8 +15193,8 @@ let sq_fk_enforce db binds stmt before_tables before_indexes =
        List.iter
          (fun child ->
             if sq_upper child.sq_name <> target_u then
-              List.iteri
-                (fun idx fk ->
+              List.iter
+                (fun (idx, fk) ->
                    if sq_upper fk.sq_fk_parent = target_u then
                      match table_in db.sq_tables child.sq_name with
                      | Some cur when cur.sq_rows <> [] ->
@@ -15177,13 +15212,15 @@ let sq_fk_enforce db binds stmt before_tables before_indexes =
                               (before_rows_of target));
                          mark child.sq_name idx
                      | _ -> ())
-                child.sq_fks)
-         before_tables
+                (List.rev
+                   (List.mapi
+                      (fun i fk -> (i, fk)) child.sq_fks)))
+         (List.rev before_tables)
    | _ ->
        List.iter
          (fun child ->
-            List.iteri
-              (fun idx fk ->
+            List.iter
+              (fun (idx, fk) ->
                  let is_child =
                    sq_upper child.sq_name = target_u
                  in
@@ -15341,15 +15378,21 @@ let sq_fk_enforce db binds stmt before_tables before_indexes =
                         mark child.sq_name idx
                       end
                   | `Drop -> ()))
-              child.sq_fks)
-         db.sq_tables);
+              (List.rev
+                 (List.mapi
+                    (fun i fk -> (i, fk)) child.sq_fks)))
+         (List.rev db.sq_tables));
   (* events generated when rows of [table] are deleted
-     or their key columns change under an action *)
+     or their key columns change under an action;
+     unit 136: returned for immediate depth-first
+     application, in reverse child-table /
+     declaration order as SQLite (measured) *)
   let propagate table_name old_row new_row_opt =
+    let evs = ref [] in
     List.iter
       (fun child2 ->
-         List.iteri
-           (fun idx2 fk2 ->
+         List.iter
+           (fun (idx2, fk2) ->
               if sq_upper fk2.sq_fk_parent
                  = sq_upper table_name
               then begin
@@ -15358,8 +15401,10 @@ let sq_fk_enforce db binds stmt before_tables before_indexes =
                 if not (key_nullish ok) then
                   match new_row_opt with
                   | None ->
-                      enqueue (child2.sq_name, idx2, true, ok,
-                               None);
+                      evs :=
+                        (child2.sq_name, idx2, true, ok,
+                         None)
+                        :: !evs;
                       mark child2.sq_name idx2
                   | Some new_row ->
                       let nk = key_of new_row pidx in
@@ -15368,142 +15413,308 @@ let sq_fk_enforce db binds stmt before_tables before_indexes =
                               (parent_colls parent2 pidx)
                               ok nk)
                       then begin
-                        enqueue
-                          (child2.sq_name, idx2, false, ok,
-                           Some nk);
+                        evs :=
+                          (child2.sq_name, idx2, false,
+                           ok, Some nk)
+                          :: !evs;
                         mark child2.sq_name idx2
                       end
               end)
-           child2.sq_fks)
-      db.sq_tables
+           (List.rev
+              (List.mapi
+                 (fun i fk -> (i, fk)) child2.sq_fks)))
+      (List.rev db.sq_tables);
+    List.rev !evs
+  in
+  (* unit 136: fire one child-table trigger event
+     (timing 0 BEFORE / 1 AFTER) when a matching
+     trigger exists; the depth bound is the unit 95
+     one, so a statement already at depth 8 whose
+     FOREIGN KEY action would fire errors 1 *)
+  let fire_child child_name timing event old_row new_row =
+    if List.exists
+         (fun tr ->
+            sq_upper tr.sq_tr_table
+            = sq_upper child_name
+            && tr.sq_tr_timing = timing
+            && tr.sq_tr_event = event)
+         db.sq_triggers
+    then begin
+      if !sq_trig_depth >= 8 then err ();
+      incr sq_trig_depth;
+      (try
+         !sq_fk_trig_hook db child_name timing
+           [ (event, old_row, new_row) ]
+       with e ->
+         decr sq_trig_depth;
+         raise e);
+      decr sq_trig_depth
+    end
+  in
+  let cell_eq a b =
+    match a, b with
+    | Sq_null, Sq_null -> true
+    | Sq_int x, Sq_int y -> x = y
+    | Sq_real x, Sq_real y ->
+        x = y || (x <> x && y <> y)
+    | Sq_text x, Sq_text y -> x = y
+    | Sq_blob x, Sq_blob y -> x = y
+    | _ -> false
+  in
+  let row_eq a b =
+    List.length a = List.length b
+    && List.for_all2 cell_eq a b
+  in
+  (* unit 136: after a BEFORE body runs, locate the
+     row the action still has to change: the exact
+     snapshot row, else a referencing row the body
+     modified in place (not one of the rows still
+     queued), else a row equal outside the FOREIGN
+     KEY columns (the body rewrote those).  No
+     candidate means the body deleted the row, and
+     the action skips it (its AFTER trigger does
+     not fire, as SQLite measured). *)
+  let find_candidate child fk old_row rest old_key =
+    let in_rest row = List.exists (row_eq row) rest in
+    match
+      List.find_opt (row_eq old_row) child.sq_rows
+    with
+    | Some _ as hit -> hit
+    | None ->
+        (match
+           List.find_opt
+             (fun row ->
+                references child fk row old_key
+                && not (in_rest row))
+             child.sq_rows
+         with
+         | Some _ as hit -> hit
+         | None ->
+             List.find_opt
+               (fun row ->
+                  not (in_rest row)
+                  && List.length row
+                     = List.length old_row
+                  && List.for_all2
+                       (fun (i, a) b ->
+                          List.mem i fk.sq_fk_cols
+                          || cell_eq a b)
+                       (List.mapi
+                          (fun i a -> (i, a)) old_row)
+                       row)
+               child.sq_rows)
+  in
+  let remove_first cand rows =
+    let rec go acc = function
+      | [] -> List.rev acc
+      | row :: rest ->
+          if row_eq row cand then List.rev acc @ rest
+          else go (row :: acc) rest
+    in
+    go [] rows
+  in
+  let replace_first cand new_row rows =
+    let rec go acc = function
+      | [] -> List.rev acc
+      | row :: rest ->
+          if row_eq row cand then
+            List.rev acc @ (new_row :: rest)
+          else go (row :: acc) rest
+    in
+    go [] rows
   in
   let applications = ref 0 in
+  let rec apply (child_name, idx, is_delete, old_key,
+                 new_key) =
+    incr applications;
+    if !applications > 512 then err ();
+    let refetch () =
+      match table_in db.sq_tables child_name with
+      | Some t -> t
+      | None -> err ()
+    in
+    let child = refetch () in
+    let fk = List.nth child.sq_fks idx in
+    let action =
+      if is_delete then fk.sq_fk_on_delete
+      else fk.sq_fk_on_update
+    in
+    let referencing =
+      List.filter
+        (fun row -> references child fk row old_key)
+        child.sq_rows
+    in
+    (match action with
+     | 1 ->
+         (* RESTRICT: immediate, even when the
+            referencing rows are themselves deleted
+            or updated by the statement (as SQLite:
+            a self-referencing table deleted whole
+            fails unless a row references only
+            itself) *)
+         if referencing <> [] then err ();
+         (match cls with
+          | `Delete | `Update _
+            when sq_upper child_name = target_u ->
+              let (parent_b, pidx) =
+                resolve before_tables before_indexes fk
+              in
+              let parent_idx =
+                let rec find i = function
+                  | [] -> -1
+                  | row :: rest ->
+                      if key_eq
+                           (parent_colls parent_b pidx)
+                           (key_of row pidx) old_key
+                      then i else find (i + 1) rest
+                in
+                find 0 (before_rows_of target)
+              in
+              List.iteri
+                (fun i row ->
+                   if i <> parent_idx
+                      && references child fk row old_key
+                   then err ())
+                (before_rows_of child_name)
+          | _ -> ())
+     | 2 when is_delete ->
+         let rec loop = function
+           | [] -> ()
+           | row :: rest ->
+               let child = refetch () in
+               if List.exists (row_eq row) child.sq_rows
+               then begin
+                 (match !sq_rec_frames with
+                  | frame :: _ ->
+                      frame :=
+                        (child_name, 1, 2, Some row)
+                        :: (child_name, 0, 2, Some row)
+                        :: !frame
+                  | [] -> ());
+                 fire_child child_name 0 2 (Some row)
+                   None;
+                 let child = refetch () in
+                 let fk = List.nth child.sq_fks idx in
+                 (match
+                    find_candidate child fk row rest
+                      old_key
+                  with
+                  | None -> ()
+                  | Some cand ->
+                      child.sq_rows <-
+                        remove_first cand child.sq_rows;
+                      List.iter apply
+                        (propagate child_name cand None);
+                      fire_child child_name 1 2
+                        (Some row) None)
+               end;
+               loop rest
+         in
+         loop referencing
+     | 2 | 3 | 4 ->
+         if referencing <> [] then begin
+           (* unit 104: an action that would write
+              a generated child column errors, as
+              SQLite (cannot UPDATE generated
+              column); CASCADE DELETE above stays
+              legal *)
+           List.iter
+             (fun i ->
+                if sq_gen_is child i then err ())
+             fk.sq_fk_cols;
+           let fill =
+             match action with
+             | 2 ->
+                 (match new_key with
+                  | Some nk -> nk
+                  | None -> err ())
+             | 3 ->
+                 List.map (fun _ -> Sq_null) fk.sq_fk_cols
+             | _ ->
+                 List.map
+                   (fun i -> sq_default_cell child i)
+                   fk.sq_fk_cols
+           in
+           let make_new child fk row =
+             let new_row =
+               List.fold_left2
+                 (fun r i v -> sq_row_set r i v)
+                 row fk.sq_fk_cols fill
+             in
+             let new_row =
+               match child.sq_rowid with
+               | Some ri
+                 when List.mem ri fk.sq_fk_cols ->
+                   sq_row_set new_row ri
+                     (sq_rowid_cell
+                        (List.nth new_row ri))
+               | _ -> new_row
+             in
+             (* unit 104: generated cells of the
+                child follow the action write before
+                CHECK / UNIQUE / propagation judge
+                the row *)
+             sq_gen_row child new_row
+           in
+           let rec loop = function
+             | [] -> ()
+             | row :: rest ->
+                 let child = refetch () in
+                 if List.exists (row_eq row)
+                      child.sq_rows
+                 then begin
+                   (match !sq_rec_frames with
+                    | frame :: _ ->
+                        frame :=
+                          (child_name, 1, 1, Some row)
+                          :: (child_name, 0, 1,
+                              Some row)
+                          :: !frame
+                    | [] -> ());
+                   let fk =
+                     List.nth child.sq_fks idx
+                   in
+                   fire_child child_name 0 1
+                     (Some row)
+                     (Some (make_new child fk row));
+                   let child = refetch () in
+                   let fk =
+                     List.nth child.sq_fks idx
+                   in
+                   (match
+                      find_candidate child fk row rest
+                        old_key
+                    with
+                    | None -> ()
+                    | Some cand ->
+                        let new_row =
+                          make_new child fk cand
+                        in
+                        child.sq_rows <-
+                          replace_first cand new_row
+                            child.sq_rows;
+                        sq_check_row child new_row;
+                        sq_check_unique db child
+                          child.sq_rows;
+                        List.iter apply
+                          (propagate child_name cand
+                             (Some new_row));
+                        fire_child child_name 1 1
+                          (Some row) (Some new_row))
+                 end;
+                 loop rest
+           in
+           loop referencing
+         end
+     | _ -> ());
+    mark child_name idx
+  in
   let rec process () =
     match !queue with
     | [] -> ()
-    | (child_name, idx, is_delete, old_key, new_key) :: rest ->
+    | ev :: rest ->
         queue := rest;
-        incr applications;
-        if !applications > 512 then err ();
-        let child =
-          match table_in db.sq_tables child_name with
-          | Some t -> t
-          | None -> err ()
-        in
-        let fk = List.nth child.sq_fks idx in
-        let action =
-          if is_delete then fk.sq_fk_on_delete
-          else fk.sq_fk_on_update
-        in
-        let referencing =
-          List.filter
-            (fun row -> references child fk row old_key) child.sq_rows
-        in
-        (match action with
-         | 1 ->
-             (* RESTRICT: immediate, even when the
-                referencing rows are themselves deleted
-                or updated by the statement (as SQLite:
-                a self-referencing table deleted whole
-                fails unless a row references only
-                itself) *)
-             if referencing <> [] then err ();
-             (match cls with
-              | `Delete | `Update _
-                when sq_upper child_name = target_u ->
-                  let (parent_b, pidx) =
-                    resolve before_tables before_indexes fk
-                  in
-                  let parent_idx =
-                    let rec find i = function
-                      | [] -> -1
-                      | row :: rest ->
-                          if key_eq
-                               (parent_colls parent_b pidx)
-                               (key_of row pidx) old_key
-                          then i else find (i + 1) rest
-                    in
-                    find 0 (before_rows_of target)
-                  in
-                  List.iteri
-                    (fun i row ->
-                       if i <> parent_idx
-                          && references child fk row old_key
-                       then err ())
-                    (before_rows_of child_name)
-              | _ -> ())
-         | 2 when is_delete ->
-             child.sq_rows <-
-               List.filter
-                 (fun row -> not (references child fk row old_key))
-                 child.sq_rows;
-             List.iter
-               (fun row -> propagate child.sq_name row None)
-               referencing
-         | 2 | 3 | 4 ->
-             let fill =
-               match action with
-               | 2 ->
-                   (match new_key with
-                    | Some nk -> nk
-                    | None -> err ())
-               | 3 -> List.map (fun _ -> Sq_null) fk.sq_fk_cols
-               | _ ->
-                   List.map
-                     (fun i -> sq_default_cell child i)
-                     fk.sq_fk_cols
-             in
-             if referencing <> [] then begin
-               (* unit 104: an action that would write
-                  a generated child column errors, as
-                  SQLite (cannot UPDATE generated
-                  column); CASCADE DELETE above stays
-                  legal *)
-               List.iter
-                 (fun i ->
-                    if sq_gen_is child i then err ())
-                 fk.sq_fk_cols;
-               let pairs =
-                 List.map
-                   (fun row ->
-                      if references child fk row old_key then begin
-                        let new_row =
-                          List.fold_left2
-                            (fun r i v -> sq_row_set r i v)
-                            row fk.sq_fk_cols fill
-                        in
-                        let new_row =
-                          match child.sq_rowid with
-                          | Some ri
-                            when List.mem ri fk.sq_fk_cols ->
-                              sq_row_set new_row ri
-                                (sq_rowid_cell
-                                   (List.nth new_row ri))
-                          | _ -> new_row
-                        in
-                        (* unit 104: generated cells of
-                           the child follow the action
-                           write before CHECK / UNIQUE /
-                           propagation judge the row *)
-                        (row, sq_gen_row child new_row, true)
-                      end else (row, row, false))
-                   child.sq_rows
-               in
-               let new_rows = List.map (fun (_, n, _) -> n) pairs in
-               List.iter
-                 (fun (_, n, changed) ->
-                    if changed then sq_check_row child n)
-                 pairs;
-               sq_check_unique db child new_rows;
-               child.sq_rows <- new_rows;
-               List.iter
-                 (fun (o, n, changed) ->
-                    if changed then
-                      propagate child.sq_name o (Some n))
-                 pairs
-             end
-         | _ -> ());
-        mark child_name idx;
+        apply ev;
         process ()
   in
   process ();
@@ -15684,10 +15895,97 @@ let sq_execute_core db binds stmt =
    binds carrying the referenced column's implicit
    collation (unit 130, sq_param_coll); an
    unavailable side (OLD on INSERT, NEW on DELETE)
-   or unknown column errors at fire time. *)
-let sq_trig_depth = ref 0
+   or unknown column errors at fire time.  Unit
+   136: FOREIGN KEY actions fire the child table's
+   triggers per row through the same sq_trig_fire
+   (see sq_fk_enforce), so a cascade interleaves
+   depth-first even though the statement target's
+   own events stay batch-diffed. *)
+let rec sq_trig_fire db tname timing evs =
+  let (cols, col_colls) =
+    match sq_table_of db tname with
+    | Some t -> (t.sq_cols, t.sq_coll)
+    | None -> raise (Sq_error 1)
+  in
+  List.iter
+    (fun (event, old_row, new_row) ->
+       List.iter
+         (fun tr ->
+            if sq_upper tr.sq_tr_table = sq_upper tname
+               && tr.sq_tr_timing = timing
+               && tr.sq_tr_event = event
+            then begin
+              let resolve r =
+                let row =
+                  match
+                    r.sq_ref_side, old_row, new_row
+                  with
+                  | 0, _, Some row -> row
+                  | 1, Some row, _ -> row
+                  | _ -> raise (Sq_error 1)
+                in
+                let rec find i = function
+                  | [] -> raise (Sq_error 1)
+                  | c :: rest ->
+                      if sq_upper c
+                         = sq_upper r.sq_ref_col
+                      then
+                        (List.nth row i,
+                         List.nth col_colls i)
+                      else find (i + 1) rest
+                in
+                find 0 cols
+              in
+              let when_ok =
+                match tr.sq_tr_when with
+                | None -> true
+                | Some text ->
+                    let (sub, cells, colls) =
+                      sq_trig_substitute text resolve
+                    in
+                    let binds = Hashtbl.create 4 in
+                    List.iteri
+                      (fun i c ->
+                         Hashtbl.replace binds (i + 1) c)
+                      cells;
+                    let parsed =
+                      sq_parse
+                        ("delete from " ^ tname
+                         ^ " where " ^ sub)
+                    in
+                    sq_with_param_coll colls
+                      (fun () ->
+                         match parsed with
+                         | Sq_delete (_, where, _) ->
+                             sq_where_matches db
+                               (fun _ ->
+                                  raise (Sq_error 1))
+                               binds where
+                         | _ -> raise (Sq_error 1))
+              in
+              if when_ok then
+                List.iter
+                  (fun seg ->
+                     let (sub, cells, colls) =
+                       sq_trig_substitute seg resolve
+                     in
+                     let binds = Hashtbl.create 4 in
+                     List.iteri
+                       (fun i c ->
+                          Hashtbl.replace binds
+                            (i + 1) c)
+                       cells;
+                     sq_with_param_coll colls
+                       (fun () ->
+                          ignore
+                            (sq_execute db binds
+                               (sq_parse sub))))
+                  tr.sq_tr_body
+            end)
+         db.sq_triggers)
+    evs
 
-let rec sq_execute db binds stmt =
+and sq_execute db binds stmt =
   let target =
     match sq_write_target stmt with
     | Some tname
@@ -15824,91 +16122,59 @@ let rec sq_execute db binds stmt =
              && tr.sq_tr_timing = timing)
           db.sq_triggers
       in
-      let fire timing evs =
-        let (cols, col_colls) =
-          match sq_table_of db tname with
-          | Some t -> (t.sq_cols, t.sq_coll)
-          | None -> raise (Sq_error 1)
-        in
-        List.iter
-          (fun (event, old_row, new_row) ->
-             List.iter
-               (fun tr ->
-                  if sq_upper tr.sq_tr_table
-                     = sq_upper tname
-                     && tr.sq_tr_timing = timing
-                     && tr.sq_tr_event = event
-                  then begin
-                    let resolve r =
-                      let row =
-                        match r.sq_ref_side, old_row, new_row
-                        with
-                        | 0, _, Some row -> row
-                        | 1, Some row, _ -> row
-                        | _ -> raise (Sq_error 1)
-                      in
-                      let rec find i = function
-                        | [] -> raise (Sq_error 1)
-                        | c :: rest ->
-                            if sq_upper c
-                               = sq_upper r.sq_ref_col
-                            then
-                              (List.nth row i,
-                               List.nth col_colls i)
-                            else find (i + 1) rest
-                      in
-                      find 0 cols
-                    in
-                    let when_ok =
-                      match tr.sq_tr_when with
-                      | None -> true
-                      | Some text ->
-                          let (sub, cells, colls) =
-                            sq_trig_substitute text resolve
-                          in
-                          let binds = Hashtbl.create 4 in
-                          List.iteri
-                            (fun i c ->
-                               Hashtbl.replace binds (i + 1) c)
-                            cells;
-                          let parsed =
-                            sq_parse
-                              ("delete from " ^ tname
-                               ^ " where " ^ sub)
-                          in
-                          sq_with_param_coll colls
-                            (fun () ->
-                               match parsed with
-                               | Sq_delete (_, where, _) ->
-                                   sq_where_matches db
-                                     (fun _ ->
-                                        raise (Sq_error 1))
-                                     binds where
-                               | _ -> raise (Sq_error 1))
-                    in
-                    if when_ok then
-                      List.iter
-                        (fun seg ->
-                           let (sub, cells, colls) =
-                             sq_trig_substitute seg resolve
-                           in
-                           let binds = Hashtbl.create 4 in
-                           List.iteri
-                             (fun i c ->
-                                Hashtbl.replace binds
-                                  (i + 1) c)
-                             cells;
-                           sq_with_param_coll colls
-                             (fun () ->
-                                ignore
-                                  (sq_execute db binds
-                                     (sq_parse sub))))
-                        tr.sq_tr_body
-                  end)
-               db.sq_triggers)
+      (* unit 136: drop batch events already fired
+         inside this statement (see sq_rec_frames) *)
+      let frame = ref [] in
+      let filter_evs timing evs =
+        let recs = ref !frame in
+        List.filter
+          (fun (event, old_row, _) ->
+             let rec take acc = function
+               | [] -> None
+               | (n, t, e, o) :: rest ->
+                   if t = timing && e = event
+                      && sq_upper n = sq_upper tname
+                      && (match o, old_row with
+                          | Some a, Some b ->
+                              row_eq a b
+                          | None, None -> true
+                          | _ -> false)
+                   then Some (List.rev acc @ rest)
+                   else take ((n, t, e, o) :: acc) rest
+             in
+             match take [] !recs with
+             | Some rest ->
+                 recs := rest;
+                 false
+             | None -> true)
           evs
       in
+      let record_batch timing evs =
+        match !sq_rec_frames with
+        | _ :: parent :: _ ->
+            List.iter
+              (fun (event, old_row, _) ->
+                 parent :=
+                   (tname, timing, event, old_row)
+                   :: !parent)
+              evs
+        | _ -> ()
+      in
+      sq_rec_frames := frame :: !sq_rec_frames;
+      let pop_frame merge =
+        match !sq_rec_frames with
+        | _ :: rest ->
+            sq_rec_frames := rest;
+            if merge then
+              (match rest with
+               | parent :: _ ->
+                   parent := !frame @ !parent
+               | [] -> ())
+        | [] -> ()
+      in
       (try
+         let result =
+           (try
          let old_rows = rows_of db.sq_tables in
          (* unit 96: the trial execution skips FOREIGN
             KEY enforcement when BEFORE triggers may
@@ -15925,15 +16191,20 @@ let rec sq_execute db binds stmt =
          in
          sq_fk_trial_skip := false;
          let new_rows = rows_of db.sq_tables in
-         let before_evs = events 0 old_rows new_rows in
-         let after_evs = events 1 old_rows new_rows in
+         let before_evs =
+           filter_evs 0 (events 0 old_rows new_rows)
+         in
+         let after_evs =
+           filter_evs 1 (events 1 old_rows new_rows)
+         in
          if (before_evs <> [] || after_evs <> [])
             && !sq_trig_depth >= 8
          then raise (Sq_error 1);
          if before_evs <> [] && has_timing 0 then begin
            restore ();
+           record_batch 0 before_evs;
            incr sq_trig_depth;
-           (try fire 0 before_evs
+           (try sq_trig_fire db tname 0 before_evs
             with e ->
               decr sq_trig_depth;
               raise e);
@@ -15941,10 +16212,13 @@ let rec sq_execute db binds stmt =
            let old_rows2 = rows_of db.sq_tables in
            let result = sq_execute_core db binds stmt in
            let new_rows2 = rows_of db.sq_tables in
-           let after_evs = events 1 old_rows2 new_rows2 in
+           let after_evs =
+             filter_evs 1 (events 1 old_rows2 new_rows2)
+           in
            if after_evs <> [] && has_timing 1 then begin
+             record_batch 1 after_evs;
              incr sq_trig_depth;
-             (try fire 1 after_evs
+             (try sq_trig_fire db tname 1 after_evs
               with e ->
                 decr sq_trig_depth;
                 raise e);
@@ -15952,12 +16226,17 @@ let rec sq_execute db binds stmt =
            end;
            result
          end else begin
-           if fk_skip then
-             sq_fk_enforce db binds stmt snap_tables
-               snap_indexes;
+           let after_evs =
+             if fk_skip then begin
+               sq_fk_enforce db binds stmt snap_tables
+                 snap_indexes;
+               filter_evs 1 after_evs
+             end else after_evs
+           in
            if after_evs <> [] && has_timing 1 then begin
+             record_batch 1 after_evs;
              incr sq_trig_depth;
-             (try fire 1 after_evs
+             (try sq_trig_fire db tname 1 after_evs
               with e ->
                 decr sq_trig_depth;
                 raise e);
@@ -15965,9 +16244,19 @@ let rec sq_execute db binds stmt =
            end;
            result
          end
+           with e ->
+             restore ();
+             raise e)
+         in
+         pop_frame true;
+         result
        with e ->
-         restore ();
+         pop_frame false;
          raise e)
+
+(* unit 136: FOREIGN KEY actions fire child
+   triggers through sq_trig_fire *)
+let () = sq_fk_trig_hook := sq_trig_fire
 
 (* unit 125: DDL under the read-only / query_only
    guard, classified without executing (python3

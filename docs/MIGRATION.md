@@ -4876,6 +4876,67 @@ firing，prep135 锁定 cascade 后子触发器
 1087 passed/0 failed（基线 1075）。下一
 步：pg/mysql 真服务器差分。
 
+单元136 FK 动作子触发器 firing
+（interp+ASM 同语义，口径先经 python3
+sqlite3 3.45.1 实测；文件格式为自有格式，
+不与 SQLite 互读）：修单元135 明记偏离
+——FK 动作改子表现 firing 子表触发器。
+实测口径：ON DELETE CASCADE firing 子表
+BEFORE/AFTER DELETE、ON UPDATE CASCADE
+与 SET NULL/SET DEFAULT（删/改父行）
+firing 子表 BEFORE/AFTER UPDATE，
+recursive_triggers 开关均 firing（该开关
+只管触发器体同触发器递归）；单父行序为
+父 BEFORE、逐子行 BEFORE/AFTER、父
+AFTER，多层级联与自引用深度优先逐行
+（孙在子 AFTER 前），FK 动作按子表创建
+逆序、FK 声明逆序处理（SQLite FK 链表
+序）；WHEN 看 OLD/NEW（含 SET NULL 后
+new 为 NULL）、生成列在 AFTER 前已重算、
+复合 FK、COLLATE NOCASE 父键、UPSERT
+改父键、REPLACE 父行、DROP TABLE
+父表级联均 firing；父键无变化不 firing、
+NULL FK 子行不 firing；触发器体删兄弟行
+（其触发器嵌套 firing）、BEFORE 体删自
+行则该行不再动作且 AFTER 不 firing、
+BEFORE 体改自行后仍级联且 AFTER OLD 为
+原行、体写 FK 违规/引已删父行整句原子
+回滚、RESTRICT 孙表挡级联整句原子、
+体改父键再级联。修复点：interp
+sq_fk_enforce 改逐行深度优先 apply 并经
+sq_trig_fire 钩子 firing 子触发器，ASM
+新增 .Lsq_c136_apply/.Lsq_c136_fire（体
+执行前保存/恢复 FK 队列/快照/JSON/
+RETURNING 等执法状态），双侧 FK 迭代改
+逆序，批差分以已 firing 事件记录过滤防
+自引用/嵌套体双 firing；prep135 与 fk（单元96）期望随真语义改：
+cascade 后子触发器日志由空改
+[{"v":1}]/[{"x":5}]（旧期望锁定本偏离）。
+子集/剩余偏离：语句目标表自身触发器仍
+批差分——多父行 AFTER 集中在全部级联
+后（SQLite 逐父行交错）、REPLACE 父触
+发器序与 SQLite 不同、目标表无变化
+UPDATE 不 firing、同事件触发器按创建序
+（SQLite 未定序）；recursive_triggers
+pragma 不支持，体递归为开式深度界 8
+（FK firing 本身与两档均符，体同触发器
+递归与 SQLite 默认关不同）；UPDATE OF
+与 RAISE(ABORT/IGNORE/FAIL/ROLLBACK)
+建触发器回 1 不支持（SQLite RAISE
+IGNORE/FAIL 的部分完成态不复刻）；
+BEFORE 体改/删被动作行的行身份以快照
+精确行+引用行+FK 外等值三档认定，完全
+相同重复行下体插入同形行可能歧义；ASM
+子表满 32 行时 BEFORE 预览生成列可能
+陈旧；FK 常开、失败回 1 非 19 等既有
+偏离不变。新增 fkcas136 双侧同语料
+654 项检查与跨后端相位 10 项。全量
+test_sci 1098 passed/1 failed（基线
+1087；失败为 tls server asm 1302 mtls
+openssl，两轮全量同名，属已知 tls mtls
+flaky 家族，与本单元 sqlite 改动无关）。下一步：pg/mysql
+真服务器差分。
+
 ## 已知偏差（与 sci 的语义近似点）
 
 - 所有权结算：sci 的 effects/ownership-ledger 证据系统（store 转交、
