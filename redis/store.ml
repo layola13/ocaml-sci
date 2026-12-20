@@ -5053,8 +5053,31 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
    if expired k || not (exists k) then Resp.Error "ERR no such key"
    else Resp.Bulk (Some (bytes_to_hex (value_digest k)))
  | "DEBUG"::"SDSLEN"::_, [_;_;k] -> if exists k then Resp.Array (Some [Resp.Bulk (Some "key");Resp.Bulk (Some k);Resp.Bulk (Some "key_sds_len");Resp.Int (Int64.of_int (String.length k));Resp.Bulk (Some "key_sds_avail");Resp.Int 0L;Resp.Bulk (Some "val_sds_len");Resp.Int (Int64.of_int (match Hashtbl.find_opt tbl k with Some x->String.length x|None->0));Resp.Bulk (Some "val_sds_avail");Resp.Int 0L]) else Resp.Error "ERR no such key"
+ | "DEBUG"::"POPULATE"::_, _::_::count_s::rest ->
+   (* DEBUG POPULATE <count> [<prefix>] [<size>]: create count string
+      keys "<prefix>:<i>" (i from 0) holding a random value of <size>
+      bytes; defaults prefix "key", size 10.  Existing keys of any
+      type are overwritten, as in Redis. *)
+   let prefix, size_s = match rest with
+     | [] -> ("key", None)
+     | [pfx] -> (pfx, None)
+     | [pfx; sz] -> (pfx, Some sz)
+     | _ -> ("", Some "") in
+   (match Int64.of_string_opt count_s,
+          (match size_s with None -> Some 10L | Some sz -> Int64.of_string_opt sz) with
+    | Some count, Some size when count >= 0L && count <= 10000000L && size >= 0L && size <= 10000000L
+        && List.length rest <= 2 ->
+      let alphabet = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789" in
+      for i = 0 to Int64.to_int count - 1 do
+        let k = Printf.sprintf "%s:%d" prefix i in
+        let v = String.init (Int64.to_int size)
+            (fun _ -> alphabet.[Random.int (String.length alphabet)]) in
+        remove_all k; Hashtbl.replace tbl k v
+      done;
+      Resp.Simple "OK"
+    | _ -> Resp.Error "ERR value is not an integer or out of range")
  | "DEBUG"::"RELOAD"::_, [_;_] -> Resp.Simple "OK"
- | "DEBUG"::"HELP"::_, [_;_] -> Resp.Array (Some (List.map (fun s->Resp.Bulk (Some s)) ["DEBUG <subcommand> [<arg> ...]. Subcommands are:";"DIGEST\n    Return the SHA1 digest of the whole dataset.";"DIGEST-VALUE <key>\n    Return the SHA1 digest of the value of a key.";"HELP\n    Return this help.";"OBJECT <key>\n    Return object information.";"RELOAD\n    Save the dataset to disk and reload it.";"SDSLEN <key>\n    Return SDS length information.";"SLEEP <seconds>\n    Sleep for the given number of seconds."]))
+ | "DEBUG"::"HELP"::_, [_;_] -> Resp.Array (Some (List.map (fun s->Resp.Bulk (Some s)) ["DEBUG <subcommand> [<arg> ...]. Subcommands are:";"DIGEST\n    Return the SHA1 digest of the whole dataset.";"DIGEST-VALUE <key>\n    Return the SHA1 digest of the value of a key.";"HELP\n    Return this help.";"OBJECT <key>\n    Return object information.";"POPULATE <count> [<prefix>] [<size>]\n    Create <count> string keys named <prefix>:<i> with random values.";"RELOAD\n    Save the dataset to disk and reload it.";"SDSLEN <key>\n    Return SDS length information.";"SLEEP <seconds>\n    Sleep for the given number of seconds."]))
  | "DEBUG"::_, _ -> Resp.Error "ERR unknown subcommand or wrong number of arguments"
  | "MONITOR"::_, [_] -> Resp.Simple "OK"
  | "MONITOR"::_, _ -> Resp.Error "ERR wrong number of arguments for 'monitor' command"
