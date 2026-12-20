@@ -9897,13 +9897,23 @@ let sq_row_conflicts sets cand row =
    the enclosing statement's record; at most 64
    entries per statement (the ASM event buffer bound;
    further candidate events are dropped, documented).
-   sq_c137_decomp gates the multi-row VALUES INSERT
-   per-row decomposition in sq_execute to the exec
-   facade and trigger bodies, matching the ASM
-   wrapper's exec-mode decomposition. *)
+   Unit 139: sq_c139_candidate marks the single
+   candidate statement a decomposed INSERT is
+   executing, so it does not decompose again (a
+   trigger body statement clears it and decomposes
+   on its own); sq_fk_defer / sq_fk_pending defer
+   FOREIGN KEY validation to the outermost INSERT
+   statement end (actions still apply per
+   candidate), accumulating the in-scope FOREIGN
+   KEYs of every nested statement meanwhile, as
+   SQLite validates only at statement end. *)
 let sq_trig_depth = ref 0
 
-let sq_c137_decomp = ref false
+let sq_c139_candidate = ref false
+
+let sq_fk_defer = ref 0
+
+let sq_fk_pending : (string * int) list ref = ref []
 
 (* Unit 138: multi-row UPDATE / DELETE execute row by
    row in sq_execute_raw (candidate rows snapshot at
@@ -15247,8 +15257,13 @@ let sq_select db binds stmt =
    are recorded per statement frame so the batch
    difference does not fire them a second time.
    A frame merges into its parent on success. *)
+(* unit 139: entries carry old and new rows: an
+   INSERT event (old row absent) must not match a
+   different candidate row a body inserted, or the
+   candidate's own AFTER event would be dropped *)
 let sq_rec_frames :
-    (string * int * int * sqlite_cell list option)
+    (string * int * int * sqlite_cell list option
+     * sqlite_cell list option)
       list ref list ref =
   ref []
 
@@ -15948,8 +15963,10 @@ let sq_fk_enforce db binds stmt before_tables before_indexes =
                  (match !sq_rec_frames with
                   | frame :: _ ->
                       frame :=
-                        (child_name, 1, 2, Some row)
-                        :: (child_name, 0, 2, Some row)
+                        (child_name, 1, 2, Some row,
+                         None)
+                        :: (child_name, 0, 2, Some row,
+                            None)
                         :: !frame
                   | [] -> ());
                  fire_child child_name 0 2 (Some row)
@@ -16027,9 +16044,12 @@ let sq_fk_enforce db binds stmt before_tables before_indexes =
                    (match !sq_rec_frames with
                     | frame :: _ ->
                         frame :=
-                          (child_name, 1, 1, Some row)
+                          (child_name, 1, 1, Some row,
+                           Some (make_new child fk row))
                           :: (child_name, 0, 1,
-                              Some row)
+                              Some row,
+                              Some
+                                (make_new child fk row))
                           :: !frame
                     | [] -> ());
                    let fk =
@@ -16079,8 +16099,43 @@ let sq_fk_enforce db binds stmt before_tables before_indexes =
         process ()
   in
   process ();
-  (* final validation of every in-scope FOREIGN KEY *)
-  List.iter
+  (* Unit 139: final validation of every in-scope
+     FOREIGN KEY runs at the outermost INSERT
+     statement end, not per candidate or per
+     trigger-body statement: a later candidate (or
+     an AFTER body) may still insert the parent row
+     an earlier child row references, and SQLite
+     accepts the statement (python3 sqlite3
+     measured).  While an INSERT decomposition
+     defers, this statement's marks accumulate into
+     sq_fk_pending; the decomposition's closing
+     enforcement validates its own scope plus every
+     accumulated mark still present.  Actions above
+     (CASCADE / SET NULL / SET DEFAULT / RESTRICT)
+     still apply per candidate, between BEFORE and
+     AFTER, as SQLite. *)
+  if !sq_fk_defer > 0 then
+    List.iter
+      (fun m ->
+         if not (List.mem m !sq_fk_pending) then
+           sq_fk_pending := m :: !sq_fk_pending)
+      !validate_marks
+  else begin
+    let marks =
+      !validate_marks
+      @ List.filter
+          (fun (child_u, idx) ->
+             match
+               List.find_opt
+                 (fun t -> sq_upper t.sq_name = child_u)
+                 db.sq_tables
+             with
+             | Some t -> idx < List.length t.sq_fks
+             | None -> false)
+          !sq_fk_pending
+    in
+    sq_fk_pending := [];
+    List.iter
     (fun (child_u, idx) ->
        let child =
          match
@@ -16111,7 +16166,8 @@ let sq_fk_enforce db binds stmt before_tables before_indexes =
                        parent_rows)
             then err ())
          child.sq_rows)
-    !validate_marks
+    marks
+  end
 
 let sq_execute_core_raw db binds stmt =
   match stmt with
@@ -16266,12 +16322,15 @@ let sq_execute_core db binds stmt =
   end
 
 (* Unit 95 trigger firing, unit 137 statement-target
-   order, unit 138 UPDATE / DELETE row by row.  A
-   multi-row VALUES INSERT on a triggered table
-   decomposes per candidate in exec mode (see
-   sq_execute) and UPDATE / DELETE execute per
-   candidate in the raw executor, so BEFORE / row /
-   FK action / AFTER interleave per row as SQLite.
+   order, unit 138 UPDATE / DELETE row by row, unit
+   139 INSERT row by row in every form.  Every
+   INSERT decomposes per candidate in sq_execute
+   (VALUES / INSERT..SELECT, RETURNING, ? parameters
+   and prepare/step alike) and UPDATE / DELETE
+   execute per candidate in the raw executor, so
+   BEFORE / row / FK action / AFTER interleave per
+   row as SQLite, with FOREIGN KEY validation
+   deferred to the outermost INSERT statement end.
    The remaining batch forms judge events
    whole-statement: INSERT OR IGNORE / OR REPLACE
    and UPSERT events are recorded as candidates are
@@ -16301,114 +16360,87 @@ let sq_execute_core db binds stmt =
    fire the child table's triggers per row through
    the same sq_trig_fire (see sq_fk_enforce), so a
    cascade interleaves depth-first. *)
-(* Unit 137: does an expression / WHERE / UPSERT carry
-   a ? parameter?  The VALUES decomposition below only
-   runs without parameters, matching the ASM textual
-   split (sequential ? numbering would break). *)
-let rec sq_c137_expr_param = function
-  | Sq_expr_param _ -> true
-  | Sq_expr_lit _ | Sq_expr_col _ -> false
-  | Sq_expr_neg e | Sq_expr_cast (_, e)
-  | Sq_expr_collate (_, e) -> sq_c137_expr_param e
-  | Sq_expr_bin (_, a, b) ->
-      sq_c137_expr_param a || sq_c137_expr_param b
-  | Sq_expr_func (_, args) ->
-      List.exists sq_c137_expr_param args
-  | Sq_expr_case (base, whens, els) ->
-      Option.fold ~none:false ~some:sq_c137_expr_param base
-      || List.exists
-           (fun (w, e) ->
-              sq_c137_expr_param e
-              || (match w with
-                  | Sq_when_val e -> sq_c137_expr_param e
-                  | Sq_when_pred p -> sq_c137_pred_param p))
-           whens
-      || Option.fold ~none:false ~some:sq_c137_expr_param els
-  | Sq_expr_scalar sc ->
-      sq_c137_expr_param sc.sq_sc_item
-      || sq_c137_where_param sc.sq_sc_where
-
-and sq_c137_pred_param = function
-  | Sq_pred_truthy e -> sq_c137_expr_param e
-  | Sq_pred_cmp (a, _, b) ->
-      sq_c137_expr_param a || sq_c137_expr_param b
-  | Sq_pred_is (e, _, v) ->
-      sq_c137_expr_param e
-      || Option.fold ~none:false ~some:sq_c137_expr_param v
-  | Sq_pred_between (e, _, a, b) ->
-      sq_c137_expr_param e || sq_c137_expr_param a
-      || sq_c137_expr_param b
-  | Sq_pred_in (e, _, vs) ->
-      sq_c137_expr_param e
-      || List.exists
-           (function Sq_param _ -> true | _ -> false) vs
-  | Sq_pred_like (e, _, v, _) | Sq_pred_glob (e, _, v) ->
-      sq_c137_expr_param e
-      || (match v with Sq_param _ -> true | _ -> false)
-
-and sq_c137_where_param (conds, _, _) =
-  List.exists
-    (function
-      | Sq_cond_expr (a, _, b) ->
-          sq_c137_expr_param a || sq_c137_expr_param b
-      | Sq_cond_cmp (_, _, v) ->
-          (match v with Sq_param _ -> true | _ -> false)
-      | Sq_cond_is (e, _, v)
-      | Sq_cond_like (e, _, v, _) | Sq_cond_glob (e, _, v) ->
-          sq_c137_expr_param e
-          || (match v with Sq_param _ -> true | _ -> false)
-      | Sq_cond_null (e, _) -> sq_c137_expr_param e
-      | Sq_cond_between (_, _, a, b) ->
-          List.exists
-            (function Sq_param _ -> true | _ -> false) [ a; b ]
-      | Sq_cond_in (_, _, vs) ->
-          List.exists
-            (function Sq_param _ -> true | _ -> false) vs
-      | Sq_cond_in_sub (_, _, sub) ->
-          sq_c137_where_param sub.sq_sub_where
-      | Sq_cond_exists (_, sub) ->
-          sq_c137_where_param sub.sq_sub_where)
-    conds
-
-(* The ASM textual split also declines when the suffix
-   mentions a RETURNING identifier (a column so named
-   in the UPSERT clause); mirror that here. *)
-let sq_c137_upsert_returning_name = function
-  | None -> false
-  | Some up ->
-      let is_ret c = sq_upper c = "RETURNING" in
-      (match up.sq_up_sets with
-       | None -> false
-       | Some sets ->
-           List.exists
-             (fun (c, e) ->
-                is_ret c
-                || Option.fold ~none:false
-                     ~some:(fun e ->
-                        List.exists
-                          (fun (_, c) -> is_ret c)
-                          (sq_expr_cols e))
-                     e)
-             sets)
-      || (let (conds, _, _) = up.sq_up_where in
-          List.exists
-            (fun cond ->
-               List.exists (fun (_, c) -> is_ret c)
-                 (sq_cond_cols cond))
-            conds)
-
-let sq_c137_upsert_param = function
-  | None -> false
-  | Some up ->
-      (match up.sq_up_sets with
-       | None -> false
-       | Some sets ->
-           List.exists
-             (fun (_, e) ->
-                Option.fold ~none:false
-                  ~some:sq_c137_expr_param e)
-             sets)
-      || sq_c137_where_param up.sq_up_where
+(* Unit 139: the candidate statements of an INSERT,
+   in written / source order, or None when the
+   statement keeps the batch path (no VALUES rows,
+   an INSERT..SELECT matching nothing -- its
+   FOREIGN KEY scope validation and empty RETURNING
+   still run there).  INSERT..SELECT candidates are
+   the projected source rows snapshot at statement
+   start, so a trigger body modifying the source
+   (or the target itself, self-copy) never changes
+   the candidate set, as SQLite measured; each
+   candidate is a single-row VALUES INSERT carrying
+   the literal cells, so ? parameters in the source
+   WHERE / items judge once against the snapshot
+   while UPSERT / RETURNING ? parameters keep their
+   written indexes in the shared binds.  UPSERT and
+   RETURNING scalar subqueries materialize once
+   before the first candidate, as in the batch path
+   (and as SQLite evaluates them once). *)
+let sq_c139_candidates db binds stmt =
+  let (db', _) = sq_expand_db db stmt in
+  match stmt with
+  | Sq_insert (mode, tname, cols, rows, up, ret, dv) ->
+      if rows = [] then None
+      else
+        let up = sq_upsert_materialize db' binds up in
+        let ret = sq_returning_materialize db' binds ret in
+        Some
+          (tname,
+           List.map
+             (fun row ->
+                Sq_insert
+                  (mode, tname, cols, [ row ], up, ret, dv))
+             rows)
+  | Sq_insert_select (mode, tname, cols, src, items,
+                      where, up, ret) ->
+      if sq_view_of db tname <> None
+         || sq_catalog_name tname
+      then raise (Sq_error 1);
+      sq_validate db' stmt;
+      let st = Option.get (sq_table_of db' src) in
+      let copied =
+        sq_with_resolver (sq_resolver_table st) (fun () ->
+            List.filter_map
+              (fun row ->
+                 let cell_of (_, c) =
+                   List.nth row
+                     (Option.get (sq_col_index st c))
+                 in
+                 if sq_where_matches db' cell_of binds where
+                 then
+                   Some
+                     (match items with
+                      | None -> row
+                      | Some items ->
+                          List.map
+                            (function
+                              | Sq_item_col ((_, c), _) ->
+                                  cell_of (None, c)
+                              | Sq_item_expr (e, _, _) ->
+                                  sq_expr_eval (Some db')
+                                    binds cell_of e
+                              | Sq_item_agg _ ->
+                                  raise (Sq_error 1))
+                            items)
+                 else None)
+              st.sq_rows)
+      in
+      if copied = [] then None
+      else
+        let up = sq_upsert_materialize db' binds up in
+        let ret = sq_returning_materialize db' binds ret in
+        Some
+          (tname,
+           List.map
+             (fun vals ->
+                Sq_insert
+                  (mode, tname, cols,
+                   [ List.map (fun v -> Sq_lit v) vals ],
+                   up, ret, false))
+             copied)
+  | _ -> None
 
 let rec sq_trig_fire db tname timing evs =
   let (cols, col_colls) =
@@ -16486,20 +16518,20 @@ let rec sq_trig_fire db tname timing evs =
                        cells;
                      sq_with_param_coll colls
                        (fun () ->
-                          (* unit 137: body statements run
-                             in exec mode, as the ASM fire
-                             path, so a multi-row VALUES
-                             INSERT in a body decomposes *)
-                          let saved = !sq_c137_decomp in
-                          sq_c137_decomp := true;
+                          (* unit 139: a body statement is
+                             its own statement, so an INSERT
+                             in a body decomposes per
+                             candidate like a top-level one *)
+                          let saved = !sq_c139_candidate in
+                          sq_c139_candidate := false;
                           (try
                              ignore
                                (sq_execute db binds
                                   (sq_parse sub))
                            with e ->
-                             sq_c137_decomp := saved;
+                             sq_c139_candidate := saved;
                              raise e);
-                          sq_c137_decomp := saved))
+                          sq_c139_candidate := saved))
                   tr.sq_tr_body
             end)
          (* unit 137: same-event triggers fire in reverse
@@ -16509,6 +16541,7 @@ let rec sq_trig_fire db tname timing evs =
             undefined, the measured order is adopted) *)
          (List.rev db.sq_triggers))
     evs
+
 
 and sq_execute db binds stmt =
   (* unit 138: UPDATE / DELETE execute row by row in
@@ -16540,6 +16573,93 @@ and sq_execute db binds stmt =
          pop false;
          raise e)
   | _ ->
+  (match
+     if !sq_c139_candidate then None
+     else sq_c139_candidates db binds stmt
+   with
+   | Some (tname, candidates) ->
+      (* Unit 139: every INSERT executes candidate by
+         candidate (VALUES and INSERT..SELECT,
+         RETURNING, ? parameters and prepare/step
+         alike, on triggered and untriggered tables),
+         so BEFORE / row change / FOREIGN KEY action
+         / AFTER interleave per candidate exactly as
+         SQLite, a body sees and can change the state
+         later candidates meet, RETURNING rows keep
+         candidate order, and FOREIGN KEY validation
+         defers to this statement's end (see
+         sq_fk_enforce).  Each candidate runs the
+         single-row batch path below, whose trial
+         execution judges its BEFORE events; the whole
+         statement stays atomic. *)
+      let snap_tables =
+        List.map (fun t -> { t with sq_rows = t.sq_rows })
+          db.sq_tables
+      in
+      let snap_indexes = db.sq_indexes in
+      let snap_views = db.sq_views in
+      let snap_triggers = db.sq_triggers in
+      let snap_user = db.sq_user in
+      let snap_app = db.sq_app in
+      let snap_schema = db.sq_schema in
+      let restore () =
+        sq_c138_restore_tables db snap_tables;
+        db.sq_indexes <- snap_indexes;
+        db.sq_views <- snap_views;
+        db.sq_triggers <- snap_triggers;
+        db.sq_user <- snap_user;
+        db.sq_app <- snap_app;
+        db.sq_schema <- snap_schema
+      in
+      incr sq_fk_defer;
+      (try
+         let results =
+           List.map
+             (fun cand ->
+                sq_c139_candidate := true;
+                let result =
+                  try sq_execute db binds cand
+                  with e ->
+                    sq_c139_candidate := false;
+                    raise e
+                in
+                sq_c139_candidate := false;
+                result)
+             candidates
+         in
+         decr sq_fk_defer;
+         (* closing FOREIGN KEY validation: the plain
+            INSERT scope (the target's own FOREIGN
+            KEYs, resolved even when every candidate
+            was skipped) plus every mark accumulated
+            from nested statements; the before-image is
+            the current state, so no action replays *)
+         if !sq_fk_pending <> []
+            || List.exists
+                 (fun t -> t.sq_fks <> []) db.sq_tables
+         then
+           sq_fk_enforce db binds
+             (Sq_insert (0, tname, None, [], None, None,
+                         false))
+             (List.map
+                (fun t -> { t with sq_rows = t.sq_rows })
+                db.sq_tables)
+             db.sq_indexes;
+         (match
+            List.filter_map (fun r -> r) results
+          with
+          | [] -> None
+          | (names, _) :: _ as some ->
+              Some
+                (names,
+                 List.concat_map snd some))
+       with e ->
+         if !sq_fk_defer > 0 then decr sq_fk_defer;
+         if !sq_fk_defer = 0 then sq_fk_pending := [];
+         sq_c139_candidate := false;
+         restore ();
+         raise e)
+   | None ->
   let target =
     match sq_write_target stmt with
     | Some tname
@@ -16552,55 +16672,6 @@ and sq_execute db binds stmt =
   in
   match target with
   | None -> sq_execute_core db binds stmt
-  | Some tname
-    when !sq_c137_decomp
-         && (match stmt with
-             | Sq_insert (_, _, _, rows, up, None, false) ->
-                 List.length rows > 1
-                 && not
-                      (List.exists
-                         (List.exists
-                            (function
-                              | Sq_param _ -> true
-                              | _ -> false))
-                         rows)
-                 && not (sq_c137_upsert_param up)
-                 && not (sq_c137_upsert_returning_name up)
-             | _ -> false) ->
-      (* Unit 137: a multi-row VALUES INSERT on a table
-         with triggers executes candidate by candidate
-         (exec facade and trigger bodies only, no
-         RETURNING, no ? parameters), so BEFORE / row /
-         FOREIGN KEY action / AFTER interleave per row
-         exactly as SQLite, and a body sees and can
-         change the state later candidates meet.  The
-         whole statement stays atomic: any failure
-         restores the pre-statement tables/indexes.
-         INSERT..SELECT, RETURNING, ?-parameter and
-         prepare/step forms keep the batch path below
-         (documented deviation), as in the ASM wrapper. *)
-      let snap_tables =
-        List.map (fun t -> { t with sq_rows = t.sq_rows })
-          db.sq_tables
-      in
-      let snap_indexes = db.sq_indexes in
-      (match stmt with
-       | Sq_insert (mode, _, cols, rows, up, _, _) ->
-           (try
-              List.iter
-                (fun row ->
-                   ignore
-                     (sq_execute db binds
-                        (Sq_insert
-                           (mode, tname, cols, [ row ], up,
-                            None, false))))
-                rows
-            with e ->
-              sq_c138_restore_tables db snap_tables;
-              db.sq_indexes <- snap_indexes;
-              raise e);
-           None
-       | _ -> assert false)
   | Some tname ->
       let copy_tables tables =
         List.map (fun t -> { t with sq_rows = t.sq_rows })
@@ -16754,19 +16825,22 @@ and sq_execute db binds stmt =
       let filter_evs timing evs =
         let recs = ref !frame in
         List.filter
-          (fun (event, old_row, _) ->
+          (fun (event, old_row, new_row) ->
+             let opt_eq x y =
+               match x, y with
+               | Some a, Some b -> row_eq a b
+               | None, None -> true
+               | _ -> false
+             in
              let rec take acc = function
                | [] -> None
-               | (n, t, e, o) :: rest ->
+               | (n, t, e, o, nw) :: rest ->
                    if t = timing && e = event
                       && sq_upper n = sq_upper tname
-                      && (match o, old_row with
-                          | Some a, Some b ->
-                              row_eq a b
-                          | None, None -> true
-                          | _ -> false)
+                      && opt_eq o old_row
+                      && opt_eq nw new_row
                    then Some (List.rev acc @ rest)
-                   else take ((n, t, e, o) :: acc) rest
+                   else take ((n, t, e, o, nw) :: acc) rest
              in
              match take [] !recs with
              | Some rest ->
@@ -16779,9 +16853,10 @@ and sq_execute db binds stmt =
         match !sq_rec_frames with
         | _ :: parent :: _ ->
             List.iter
-              (fun (event, old_row, _) ->
+              (fun (event, old_row, new_row) ->
                  parent :=
-                   (tname, timing, event, old_row)
+                   (tname, timing, event, old_row,
+                    new_row)
                    :: !parent)
               evs
         | _ -> ()
@@ -16809,25 +16884,101 @@ and sq_execute db binds stmt =
             body runs *)
          let fk_skip = has_timing 0 in
          if fk_skip then sq_fk_trial_skip := true;
+         (* unit 139: a trial failure still fires the
+            BEFORE events before the statement
+            re-executes, as SQLite fires BEFORE INSERT
+            before judging the candidate: a body may
+            delete the conflicting row (or free a full
+            table) and the re-execution then succeeds.
+            Recorded candidates carry their BEFORE
+            entry from the trial apply; a plain
+            candidate previews its row (rowid assignment
+            and generated cells, the raw candidate when
+            those judge badly).  A re-execution failure
+            restores the whole statement as before. *)
+         sq_c137_rec.(stmt_depth) := [];
+         let trial_error = ref None in
          let result =
            try sq_execute_core db binds stmt
            with e ->
              sq_fk_trial_skip := false;
-             raise e
+             trial_error := Some e;
+             None
          in
          sq_fk_trial_skip := false;
          let rec1 = !(sq_c137_rec.(stmt_depth)) in
          let new_rows = rows_of db.sq_tables in
+         let preview_evs () =
+           match stmt with
+           | Sq_insert (_, _, cols, [ vals ], _, _, dv) ->
+               (match sq_table_of db tname with
+                | None -> []
+                | Some t ->
+                    let idxs =
+                      match cols with
+                      | None ->
+                          List.filter_map
+                            (fun (i, g) ->
+                               if g = None then Some i
+                               else None)
+                            (List.mapi
+                               (fun i g -> (i, g)) t.sq_gen)
+                      | Some cs ->
+                          List.filter_map
+                            (sq_col_index t) cs
+                    in
+                    if List.length idxs
+                       <> List.length vals && not dv
+                    then []
+                    else
+                      let row =
+                        if dv then sq_default_row t
+                        else
+                          let row =
+                            Array.of_list
+                              (sq_default_row t)
+                          in
+                          List.iter2
+                            (fun i v ->
+                               match v with
+                               | Sq_default -> ()
+                               | _ ->
+                                   row.(i) <-
+                                     sq_resolve binds v)
+                            idxs vals;
+                          Array.to_list row
+                      in
+                      let row =
+                        try
+                          match
+                            sq_rowid_insert t [ row ]
+                          with
+                          | [ r ] -> sq_gen_row t r
+                          | _ -> row
+                        with Sq_error _ -> row
+                      in
+                      [ (0, None, Some row) ])
+           | _ -> []
+         in
          let before_evs =
            filter_evs 0
              (if recorded then events_rec 0 rec1
+              else if !trial_error <> None then
+                preview_evs ()
               else events 0 old_rows new_rows)
          in
          let after_evs =
-           filter_evs 1
-             (if recorded then events_rec 1 rec1
-              else events 1 old_rows new_rows)
+           if !trial_error <> None then []
+           else
+             filter_evs 1
+               (if recorded then events_rec 1 rec1
+                else events 1 old_rows new_rows)
          in
+         (match !trial_error with
+          | Some e
+            when before_evs = [] || not (has_timing 0) ->
+              raise e
+          | _ -> ());
          if (before_evs <> [] || after_evs <> [])
             && !sq_trig_depth >= 8
          then raise (Sq_error 1);
@@ -16886,7 +17037,7 @@ and sq_execute db binds stmt =
          result
        with e ->
          pop_frame false;
-         raise e)
+         raise e))
 
 (* unit 136: FOREIGN KEY actions fire child
    triggers through sq_trig_fire *)
@@ -16915,7 +17066,9 @@ let sq_c138_fire db tname timing event old_row new_row =
     if !sq_trig_depth >= 8 then raise (Sq_error 1);
     (match !sq_rec_frames with
      | frame :: _ ->
-         frame := (tname, timing, event, old_row) :: !frame
+         frame :=
+         (tname, timing, event, old_row, new_row)
+         :: !frame
      | [] -> ());
     incr sq_trig_depth;
     (try
@@ -38179,18 +38332,12 @@ and call_builtin it name args =
                            schema parsed)
                   | _ ->
                       (* unit 86: RETURNING rows discarded;
-                         unit 137: exec mode decomposes a
-                         multi-row VALUES INSERT per row *)
-                      let saved = !sq_c137_decomp in
-                      sq_c137_decomp := true;
-                      (try
-                         ignore
-                           (sq_execute_conn db
-                              (Hashtbl.create 1) schema parsed)
-                       with e ->
-                         sq_c137_decomp := saved;
-                         raise e);
-                      sq_c137_decomp := saved);
+                         unit 139: every INSERT decomposes
+                         per candidate in sq_execute, in
+                         every facade mode *)
+                      ignore
+                        (sq_execute_conn db
+                           (Hashtbl.create 1) schema parsed));
                  VInt 0L
                with Sq_error code -> VInt (Int64.of_int code)
            end)

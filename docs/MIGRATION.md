@@ -5054,6 +5054,92 @@ RAISE、UPDATE OR 形与 OR FAIL/OR ROLLBACK
 属已知 tls mtls flaky，本轮通过）。
 下一步：pg/mysql 真服务器差分。
 
+单元139 INSERT 逐候选化收口
+（interp+ASM 同语义，口径先经 python3
+sqlite3 3.45.1 实测；文件格式为自有格式，
+不与 SQLite 互读）：收口单元137/138 明记
+剩余偏离中 INSERT 这一面——INSERT..SELECT
+与 RETURNING/? 参数/prepare-step 多行
+INSERT 不再批差分。实测口径：多行 VALUES、
+INSERT..SELECT、RETURNING、? 参数、
+prepare/step、IGNORE/REPLACE/UPSERT 均逐
+候选 BEFORE→行变更→FK 动作→AFTER 交错，
+RETURNING 序同候选处理序；IGNORE 被跳过
+候选仍 firing BEFORE INSERT、不 firing
+AFTER 且不进 RETURNING，UPSERT 每候选先
+BEFORE INSERT、DO UPDATE 再 BEFORE/AFTER
+UPDATE、同冲突行可被后续候选再次更新，
+REPLACE 冲突删行不 firing 目标表 DELETE
+触发器而 FK 级联子触发器逐候选交错；
+触发器体见中间态并可改变后续候选所遇
+状态——BEFORE 体删自身冲突行或释放满表
+后候选成功（plain 试判失败仍须先 firing
+BEFORE 再重判），BEFORE 体插入与后续候选
+冲突的行则整句原子报错，AFTER 体插入
+冲突行使后续 IGNORE 候选被跳过；
+INSERT..SELECT 源行语句开始快照，体更新/
+插入/删除源行（含自拷贝）不改变候选集，
+投影/WHERE 的 ? 参数快照时求值、RETURNING
+的 ? 参数保持原编号，零行 RETURNING 为空
+且 FK mismatch 零行仍报错；FK 动作逐候选
+（REPLACE 父行级联、UPSERT 改父键级联
+BI→BU→子 CBU→子 CAU→AU），FK 校验则在
+最外层语句末——后续候选插入父行、自引用
+后续候选作父行、AFTER 体插入父行、体内
+子行由外层后续候选父行满足均合法，校验
+失败整句原子回滚含日志；生成列在 BEFORE
+NEW 中已计算，AFTER 体改自身行不改变已
+捕获 RETURNING 行。修复点：interp 所有
+INSERT 在 sq_execute 逐候选分解（VALUES
+逐行、INSERT..SELECT 快照投影为字面单行，
+触发器体语句同路），每候选走既有单行
+试执行→恢复→BEFORE→重执行→FK 动作→
+AFTER，试判失败构造预览行 firing BEFORE，
+FK 校验经 defer 深度与 pending marks 累积
+嵌套语句 scope、句末统一校验，fired-event
+frame 记录改带 old+new 双行匹配（否则体内
+插入行的 AFTER 记录会误吞候选自身 AFTER
+事件）；ASM wrapper 对 INSERT 只留 frame 与
+整句原子快照（同单元138 UPDATE/DELETE），
+inner handler 统一 staging 后逐候选试
+apply→恢复→BEFORE 记录事件→FK 快照→真
+apply→FK 动作→AFTER 记录事件（plain 新增
+单候选 apply：预览行记录 BEFORE、32 行界
+逐候选判断），FK 校验经 defer 计数与
+pending bitmask 累积、句末对齐 fk_snap 并
+清冲突模式后 finish 统一校验不重放动作，
+单元137 文本切分分解与批差分 wrapper
+删除。既有期望随真语义更新：trig137 中
+INSERT..SELECT/RETURNING/prepare-step 多行
+INSERT 日志序由批集中（BI BI AI AI）改逐
+候选交错（BI AI BI AI，纯重排长度不变）。
+新增 ins139 双侧同语料 486 项检查与跨
+后端相位 10 项（write/read/read2 各 17 项
+检查，main+aux attach，INSERT..SELECT 跨
+schema，双向写读，magics SCDB110U、94256
+不变）。剩余偏离：BEFORE INSERT 的 NEW
+行id 别名自动赋值时本引擎给赋值后预览值、
+SQLite 给 -1（语料已钉，含 BEFORE 体插入
+a=100 后候选落 101/102）；RETURNING 与
+UPSERT SET 标量子查询不支持回 1（SQLite
+支持且缓存求值）；recursive_triggers
+pragma 不支持、体递归开式深度界 8；
+UPDATE OF、RAISE、UPDATE OR 形与
+OR FAIL/OR ROLLBACK 回 1 不支持；记录事件
+每语句至多 64 条；FK 校验 defer 只覆盖
+INSERT 分解上下文，interp 触发器体内 DDL
+的完整原子回滚与 ASM pending marks 按
+child slot 标识（体内 drop/recreate 同 slot
+可能校验到新 FK）仍为既有限制；FK 常开、
+失败回 1 非 19 等既有偏离不变。全量
+test_sci 1134 passed / 1 failed（基线
+1123/0；新增 ins139 双侧 2 项与跨后端
+相位 10 项，trig137 期望更新后双侧通过；
+唯一失败 ssh server openssh pubkey
+interop 为与本单元无关的 ssh 互通抖动，
+上一轮全量该项通过）。下一步：pg/mysql 真服务器
+差分。
+
 ## 已知偏差（与 sci 的语义近似点）
 
 - 所有权结算：sci 的 effects/ownership-ledger 证据系统（store 转交、
