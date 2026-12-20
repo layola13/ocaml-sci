@@ -5101,7 +5101,44 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
       done;
       Resp.Simple "OK"
     | _ -> Resp.Error "ERR value is not an integer or out of range")
- | "DEBUG"::"RELOAD"::_, [_;_] -> Resp.Simple "OK"
+ | "DEBUG"::"RELOAD"::_, [_;_] ->
+   (* DEBUG RELOAD: save the whole dataset (all 16 DBs) to a temp
+      file, empty every DB, then load it back from disk, as Redis
+      does with its RDB.  The on-disk form here is OCaml Marshal of
+      the DB snapshots, not RDB (honest partial alignment: the
+      save/empty/load round-trip and its observable result match,
+      the file format does not).  A failure before the clear leaves
+      the dataset untouched; a failure while loading restores the
+      in-memory backup and reports the error. *)
+   let backup_db = !active_db in
+   db_snapshots.(backup_db) <- Some (snapshot_current ());
+   let backup = Array.copy db_snapshots in
+   let path = Filename.temp_file "kit-debug-reload" ".dump" in
+   (try
+      let oc = open_out_bin path in
+      Fun.protect ~finally:(fun () -> close_out oc)
+        (fun () -> Marshal.to_channel oc db_snapshots []);
+      Array.fill db_snapshots 0 (Array.length db_snapshots) None;
+      clear_current ();
+      let ic = open_in_bin path in
+      let loaded : db_snapshot option array =
+        Fun.protect ~finally:(fun () -> close_in ic)
+          (fun () -> Marshal.from_channel ic) in
+      Array.blit loaded 0 db_snapshots 0 (Array.length db_snapshots);
+      active_db := backup_db;
+      (match db_snapshots.(backup_db) with
+       | Some snap -> restore_snapshot snap
+       | None -> clear_current ());
+      (try Sys.remove path with _ -> ());
+      Resp.Simple "OK"
+    with e ->
+      Array.blit backup 0 db_snapshots 0 (Array.length db_snapshots);
+      active_db := backup_db;
+      (match db_snapshots.(backup_db) with
+       | Some snap -> restore_snapshot snap
+       | None -> clear_current ());
+      (try Sys.remove path with _ -> ());
+      Resp.Error ("ERR DEBUG RELOAD failed: " ^ Printexc.to_string e))
  | "DEBUG"::"HTSTATS"::_, [_;_;k] | "DEBUG"::"HTSTATS"::_, [_;_;k;("FULL"|"full")] ->
      let found = match Hashtbl.find_opt hashes k with Some h -> Some ("hash", Hashtbl.length h)
        | None -> (match Hashtbl.find_opt sets k with Some h -> Some ("set", Hashtbl.length h)
