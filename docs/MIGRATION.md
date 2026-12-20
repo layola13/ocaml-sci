@@ -3892,9 +3892,10 @@ REINDEX 不检出陈旧文件句柄；保留字作裸名
 本引擎按 ident 解析（有同名表时与 SQLite
 语法错异）；名超 15 字节解析回 1（与
 SQLite no such 同码）；sqlite_ 前缀仍非全
-保留（仅新增 stat1/stat4）；EXPLAIN 不在
-子集（explain analyze 回 1，SQLite 可用）。
-新增 maint118 双侧同语料 384 项检查覆盖
+保留（仅新增 stat1/stat4）；EXPLAIN 见
+单元119（explain analyze t 成功、
+explain analyze nosuch 回 1）。
+新增 maint118 双侧同语料 386 项检查覆盖
 裸/限定/未限定搜索序与 schema 名优先、
 collation 形、stat 内容（多列/collate/
 NULL/类型混合/空表）、stat1 创建与
@@ -3904,6 +3905,73 @@ drop 清理、rename 不更新、守卫、query_only
 locked、prepare/step/detach 后 step、
 query_json、触发器体、四表界与 32 行界、
 唯一集写判定、文件附加落盘重开。
+
+单元119 EXPLAIN / EXPLAIN QUERY PLAN 子集
+（sqlite3 3.45.1 实测）：语法 EXPLAIN
+[QUERY PLAN] <本引擎已支持的语句>，内层走
+既有解析与 prepare 期校验（未知表/列、
+arity、ANALYZE/REINDEX 名解析、视图展开
+均在 prepare 回 1，step/exec/query_json
+重校验），内层永不执行：数据、schema、
+schema_version、事务/savepoint 状态、
+query_only、附加注册表均不变，文件库不
+落盘，只读/query_only 下内层写语句也只
+解释。入口全覆盖：exec 校验后丢弃行回
+0，query_json 返回行 JSON，prepare +
+step_json 逐行（ready 语义同 SELECT），
+reset 后可重步，sqlite3_prepare/step 同
+路径（ROW/DONE）；? 参数可绑、绑定不影
+响行内容。坏形回 1：裸 explain、explain
+query（无 plan）、explain plan、嵌套
+explain、内层尾随 junk；触发器体内与
+视图定义内 explain 回 1。跨 schema 内层
+走既有路由（限定表、跨 schema JOIN、
+跨 schema 写借表、prepare 后 detach 再
+step 回 1）；DROP IF EXISTS 未知 schema
+的 explain 为空计划成功、该 schema 后续
+attach 后 step 按其校验。
+QUERY PLAN 行形 id/parent/notused/detail
+与 SQLite 一致，detail 如实反映本引擎执
+行方式：本引擎无索引查找执行路径（索引
+仅注册/约束），故 SELECT/UNION/JOIN/
+LEFT JOIN/子查询/视图展开（展开到基表，
+搜索序 main→附加→路由 schema，同名实表
+止步）/catalog、UPDATE/DELETE 目标与子
+查询源、INSERT..SELECT/CTAS 源均给
+SCAN <表>（引用序为内层文本 FROM/JOIN
+序、UPDATE 目标在前、重复保留、至多 32
+个），INSERT VALUES 与 DDL/PRAGMA/
+VACUUM/事务/ANALYZE/REINDEX/ATTACH/
+DETACH 给空行集，与实测一致；id 自 1
+递增、parent/notused 恒 0。plain EXPLAIN
+行形 addr/opcode/p1/p2/p3/p4/p5/comment
+与 SQLite 一致，内容为本引擎自身确定性
+计划：Init（p2 指向末行）、每引用表一
+行 OpenRead 与一行 Scan（p1 为引用序号、
+p4 为表名）、Halt，comment 恒 null、行数
+2+2×引用数。偏离明记：QUERY PLAN 不给
+SQLite 的 SEARCH/USING INDEX/COVERING
+INDEX、COMPOUND QUERY/LIST SUBQUERY/
+USE TEMP B-TREE 等行（本引擎恒全表扫
+描，id/parent 亦非 SQLite 的字节码地
+址）；plain EXPLAIN 不是 SQLite VDBE
+字节码、不逐行一致；内层 DDL 名称状态
+沿既有 prepare 只验形状（explain create
+table 已有表、explain drop/alter 未知表
+成功，SQLite prepare 回 1）；视图展开
+按搜索序解析、限定符不参与展开定位
+（main 同名表/视图会遮蔽附加同名视图
+的展开）；引用扫描按文本 FROM/JOIN 取
+名（列名 from/join 等极端形 detail 可
+能多一行，执行校验不受影响）。新增
+explain119 双侧同语料 481 项检查覆盖
+QP 与 plain 行逐字、join/union/子查询/
+视图/catalog、非 SELECT 内层、坏形、
+未知表/列、参数绑定、exec/query_json/
+prepare/step/reset 与原生 step、只读与
+query_only、事务/savepoint、跨 schema
+与 detach 后 step、触发器体、内层无副
+作用、文件库不落盘与只读重开。
 
 ## 已知偏差（与 sci 的语义近似点）
 
