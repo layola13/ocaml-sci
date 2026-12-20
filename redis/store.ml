@@ -4816,7 +4816,33 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
  | "TOUCH"::_, _ -> Resp.Error "ERR wrong number of arguments for 'touch' command"
  | "DUMP"::_, _::k::[] -> Resp.Bulk (Hashtbl.find_opt tbl k)
  | "DUMP"::_, _ -> Resp.Error "ERR wrong number of arguments for 'dump' command"
- | "RESTORE"::_, _::k::_::v::_ -> Hashtbl.replace tbl k v; Resp.Simple "OK"
+ | "RESTORE"::_, _::k::ttl_s::v::opts ->
+   (match Int64.of_string_opt ttl_s with
+    | None -> Resp.Error "ERR value is not an integer or out of range"
+    | Some ttl when ttl < 0L -> Resp.Error "ERR Invalid TTL value, must be >= 0"
+    | Some ttl ->
+      let rec parse replace absttl = function
+        | [] -> Some (replace, absttl)
+        | o::rest ->
+          (match String.uppercase_ascii o with
+           | "REPLACE" -> parse true absttl rest
+           | "ABSTTL" -> parse replace true rest
+           | "IDLETIME" | "FREQ" ->
+             (match rest with
+              | n::rest' -> (match Int64.of_string_opt n with Some x when x >= 0L -> parse replace absttl rest' | _ -> None)
+              | [] -> None)
+           | _ -> None) in
+      (match parse false false opts with
+       | None -> Resp.Error "ERR syntax error"
+       | Some (replace, absttl) ->
+         ignore (expired k);
+         if exists k && not replace then Resp.Error "BUSYKEY Target key name already exists."
+         else (remove_all k; Hashtbl.replace tbl k v;
+               if ttl > 0L then Hashtbl.replace expiry k
+                 (if absttl then Int64.to_float ttl /. 1000.
+                  else Unix.gettimeofday () +. Int64.to_float ttl /. 1000.);
+               Resp.Simple "OK")))
+ | "RESTORE"::_, _ -> Resp.Error "ERR wrong number of arguments for 'restore' command"
  | (("BZPOPMIN"|"BZPOPMAX") as cmd)::_, _::ks ->
    let ks,timeout_s = match List.rev ks with t::r->List.rev r,t|[]->[],"0" in
    if ks=[] then Resp.Error "ERR wrong number of arguments for 'bzpopmin' command" else
