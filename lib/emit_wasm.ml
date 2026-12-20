@@ -468,6 +468,39 @@ let rec ic_sites_walk sites insts i =
     ic_sites_walk sites insts (i + 1)
   end
 
+(* unit 183: inline candidate walk at top level (was List.iter
+   + List.for_all params closures + ok ref/for loop per
+   candidate; lso_params/lso_scan are the same predicates,
+   candidate order and budget verdicts verbatim) *)
+let rec ic_candidates_walk m sites set budgets = function
+  | [] -> ()
+  | s :: rest ->
+      let (max_inst, max_sites, max_inst2, max_sites2,
+           max_expanded) = budgets in
+      if s.fkind <> External && not s.return_fallible
+         && not s.is_variadic && not s.should_panic
+         && not (is_float s.return_ty)
+         && s.return_cap <> Some Borrow
+         && lso_params s.params
+      then begin
+        let (start, stop) = func_range m s in
+        let n_sites =
+          match Hashtbl.find_opt sites s.fname with
+          | Some n -> n | None -> 0
+        in
+        if n_sites >= 1
+           && ((stop - start <= max_inst
+                && n_sites <= max_sites)
+               || (max_inst2 > 0
+                   && stop - start <= max_inst2
+                   && n_sites <= max_sites2))
+           && (max_expanded <= 0
+               || (stop - start) * n_sites <= max_expanded)
+           && lso_scan m start stop
+        then Hashtbl.replace set s.fname true
+      end;
+      ic_candidates_walk m sites set budgets rest
+
 let inline_candidates (m : module_) defined =
   (* call-site budget: inlining a 16-inst leaf at hundreds of
      sa_std sites grew examples 644KB -> 1.39MB; cap total
@@ -501,43 +534,147 @@ let inline_candidates (m : module_) defined =
   let sites = Hashtbl.create (max 64 (List.length defined)) in
   ic_sites_walk sites m.insts 0;
   let set = Hashtbl.create (max 32 (List.length defined)) in
-  List.iter
-    (fun s ->
-       if s.fkind <> External && not s.return_fallible
-          && not s.is_variadic && not s.should_panic
-          && not (is_float s.return_ty)
-          && s.return_cap <> Some Borrow
-          && List.for_all
-               (fun p -> not (is_float p.pty) && p.pcap <> Borrow)
-               s.params
-       then begin
-         let (start, stop) = func_range m s in
-         let n_sites =
-           match Hashtbl.find_opt sites s.fname with
-           | Some n -> n | None -> 0
-         in
-         if n_sites >= 1
-            && ((stop - start <= max_inst
-                 && n_sites <= max_sites)
-                || (max_inst2 > 0
-                    && stop - start <= max_inst2
-                    && n_sites <= max_sites2))
-            && (max_expanded <= 0
-                || (stop - start) * n_sites <= max_expanded)
-         then begin
-           let ok = ref true in
-           for i = start to stop - 1 do
-             match m.insts.(i).body with
-             | Call _ | Call_indirect _ | Alloc _ | Transfer _
-             | Try_op _ | Try_bare _ | Early_return | Va_op _
-             | Native _ -> ok := false
-             | _ -> ()
-           done;
-           if !ok then Hashtbl.replace set s.fname true
-         end
-       end)
+  ic_candidates_walk m sites set
+    (max_inst, max_sites, max_inst2, max_sites2, max_expanded)
     defined;
   set
+
+(* unit 183: layout/reachability walks at top level (were
+   List.iter/filter/partition/exists/iteri + Hashtbl.iter
+   closures and cursor/texts refs per module; order in every
+   list and table verbatim) *)
+let rec bl_has_fname name = function
+  | [] -> false
+  | s :: rest -> s.fname = name || bl_has_fname name rest
+
+let rec cr_roots_walk mark has_main = function
+  | [] -> ()
+  | s :: rest ->
+      if s.fname = "main"
+         || (match s.fkind with
+             | Test_func | Ffi_wrapper | Gpu -> true
+             | Exported -> not has_main
+             | Normal | External -> false)
+      then mark s.fname;
+      cr_roots_walk mark has_main rest
+
+let rec cr_vtable_slots mark = function
+  | [] -> ()
+  | (_slot, fname) :: rest ->
+      mark fname; cr_vtable_slots mark rest
+
+let rec cr_vtable_walk mark = function
+  | [] -> ()
+  | c :: rest ->
+      cr_vtable_slots mark c.vtable_slots;
+      cr_vtable_walk mark rest
+
+let rec bl_sig_fill sig_of = function
+  | [] -> ()
+  | s :: rest ->
+      (match Hashtbl.find_opt sig_of s.fname with
+       | Some _ -> ()
+       | None -> Hashtbl.add sig_of s.fname s);
+      bl_sig_fill sig_of rest
+
+let rec bl_partition ext def = function
+  | [] -> (List.rev ext, List.rev def)
+  | s :: rest ->
+      if s.fkind = External then bl_partition (s :: ext) def rest
+      else bl_partition ext (s :: def) rest
+
+let bl_inline_first_entry arr nm _ =
+  if String.length nm > 0 then
+    arr.(Char.code nm.[0]) <- true
+
+let rec bl_filter_reachable reachable acc = function
+  | [] -> List.rev acc
+  | s :: rest ->
+      bl_filter_reachable reachable
+        (if Hashtbl.mem reachable s.fname then s :: acc else acc)
+        rest
+
+let rec bl_func_index_fill func_index i = function
+  | [] -> i
+  | s :: rest ->
+      Hashtbl.replace func_index s.fname i;
+      bl_func_index_fill func_index (i + 1) rest
+
+let rec bl_alias_fill func_index = function
+  | [] -> ()
+  | (alias, base) :: rest ->
+      Hashtbl.replace func_index alias
+        (Hashtbl.find func_index base);
+      bl_alias_fill func_index rest
+
+let rec bl_any_callback callback_externs = function
+  | [] -> false
+  | s :: rest ->
+      List.mem s.fname callback_externs
+      || bl_any_callback callback_externs rest
+
+let rec bl_any_vtable = function
+  | [] -> false
+  | c :: rest -> c.ckind = VTable || bl_any_vtable rest
+
+let rec bl_const_layout func_index const_addr cursor = function
+  | [] -> cursor
+  | c :: rest ->
+      if Hashtbl.mem const_addr c.cname then
+        bl_const_layout func_index const_addr cursor rest
+      else begin
+        let cursor =
+          match c.ckind with
+          | VTable | Struct_ -> align_up cursor 8
+          | Utf8 | Hex | Repeat -> cursor
+        in
+        Hashtbl.add const_addr c.cname cursor;
+        bl_const_layout func_index const_addr
+          (cursor + String.length (const_bytes func_index c))
+          rest
+      end
+
+let rec bl_text_layout text_addr cursor texts = function
+  | [] -> (cursor, texts)
+  | t :: rest ->
+      Hashtbl.add text_addr t cursor;
+      bl_text_layout text_addr (cursor + String.length t)
+        ((cursor, t) :: texts) rest
+
+let rec bl_devirt_slots sig_of func_index reachable devirt
+    devirt_max seen = function
+  | [] -> ()
+  | (_slot, fname) :: rest ->
+      if not (Hashtbl.mem seen fname) then begin
+        Hashtbl.add seen fname true;
+        match (Hashtbl.find_opt sig_of fname,
+               Hashtbl.find_opt func_index fname) with
+        | Some s, Some idx
+          when s.fkind <> External && not s.is_variadic
+               && Hashtbl.mem reachable fname ->
+            let key =
+              (List.map (fun p -> wty_of_prim p.pty) s.params,
+               sig_result_wtys s)
+            in
+            let prev =
+              match Hashtbl.find_opt devirt key with
+              | Some l -> l | None -> []
+            in
+            if List.length prev < devirt_max then
+              Hashtbl.replace devirt key (prev @ [ (fname, idx) ])
+        | _ -> ()
+      end;
+      bl_devirt_slots sig_of func_index reachable devirt
+        devirt_max seen rest
+
+let rec bl_devirt_walk sig_of func_index reachable devirt
+    devirt_max seen = function
+  | [] -> ()
+  | c :: rest ->
+      bl_devirt_slots sig_of func_index reachable devirt
+        devirt_max seen c.vtable_slots;
+      bl_devirt_walk sig_of func_index reachable devirt
+        devirt_max seen rest
 
 let compute_reachable (m : module_) sig_of defined inline_set =
   let reach = Hashtbl.create (max 64 (List.length defined)) in
@@ -556,19 +693,9 @@ let compute_reachable (m : module_) sig_of defined inline_set =
       work := name :: !work
     end
   in
-  let has_main = List.exists (fun s -> s.fname = "main") defined in
-  List.iter
-    (fun s ->
-       if s.fname = "main"
-          || (match s.fkind with
-              | Test_func | Ffi_wrapper | Gpu -> true
-              | Exported -> not has_main
-              | Normal | External -> false)
-       then mark s.fname)
-    defined;
-  List.iter
-    (fun c -> List.iter (fun (_slot, fname) -> mark fname) c.vtable_slots)
-    m.consts;
+  let has_main = bl_has_fname "main" defined in
+  cr_roots_walk mark has_main defined;
+  cr_vtable_walk mark m.consts;
   while !work <> [] do
     let name = List.hd !work in
     work := List.tl !work;
@@ -595,38 +722,24 @@ let build_layout (m : module_) : layout =
   (* unit 168: single lookup per sig (was mem + add); one
      partition pass (was two filters; partition preserves
      order in both halves) *)
-  List.iter
-    (fun s ->
-       match Hashtbl.find_opt sig_of s.fname with
-       | Some _ -> ()
-       | None -> Hashtbl.add sig_of s.fname s)
-    m.sigs;
-  let (externs_all, defined_all) =
-    List.partition (fun s -> s.fkind = External) m.sigs in
+  bl_sig_fill sig_of m.sigs;
+  let (externs_all, defined_all) = bl_partition [] [] m.sigs in
   (* unit 17/28: trim extern imports and defined functions
      unreachable from the DCE roots before assigning function
      indices (see compute_reachable) *)
   let inline_set = inline_candidates m defined_all in
   let inline_first = Array.make 256 false in
-  Hashtbl.iter
-    (fun nm _ ->
-       if String.length nm > 0 then
-         inline_first.(Char.code nm.[0]) <- true)
-    inline_set;
+  Hashtbl.iter (bl_inline_first_entry inline_first) inline_set;
   let (reachable, uses_rdtsc, uses_indirect) =
     compute_reachable m sig_of defined_all inline_set in
-  let externs =
-    List.filter (fun s -> Hashtbl.mem reachable s.fname) externs_all
-  in
-  let defined =
-    List.filter (fun s -> Hashtbl.mem reachable s.fname) defined_all
-  in
+  let externs = bl_filter_reachable reachable [] externs_all in
+  let defined = bl_filter_reachable reachable [] defined_all in
   (* unit 39: rdtsc lowers to the host clock (interp: wall-clock
      microseconds); synthesize the sa_time_unix_ns import when a
      reachable function uses rdtsc and the module did not declare it *)
   let externs =
     if uses_rdtsc
-       && not (List.exists (fun s -> s.fname = "sa_time_unix_ns") externs)
+       && not (bl_has_fname "sa_time_unix_ns" externs)
     then
       externs
       @ [ { fid = -1; fname = "sa_time_unix_ns"; params = [];
@@ -810,12 +923,14 @@ let build_layout (m : module_) : layout =
       (max 64
          (List.length externs + List.length intrinsics
           + List.length defined)) in
-  List.iteri (fun i s -> Hashtbl.replace func_index s.fname i)
-    (externs @ intrinsics @ defined);
-  List.iter
-    (fun (alias, base) ->
-       Hashtbl.replace func_index alias (Hashtbl.find func_index base))
-    active_aliases;
+  let _next_index =
+    bl_func_index_fill func_index
+      (bl_func_index_fill func_index
+         (bl_func_index_fill func_index 0 externs)
+         intrinsics)
+      defined
+  in
+  bl_alias_fill func_index active_aliases;
   (* unit 26: the funcref table (table+element sections and the
      "table" export, ~22B/module) is only materialized when a
      reachable function call_indirects, a vtable const materializes
@@ -832,11 +947,10 @@ let build_layout (m : module_) : layout =
      scan over the same reachable defined ranges *)
   let has_table =
     uses_indirect
-    || List.exists (fun s -> List.mem s.fname callback_externs) externs
-    || List.exists (fun c -> c.ckind = VTable) m.consts
+    || bl_any_callback callback_externs externs
+    || bl_any_vtable m.consts
   in
   let const_addr = Hashtbl.create (max 64 (List.length m.consts)) in
-  let cursor = ref 1024 in
   (* unit 37: pack data tight -- only vtable/struct consts keep
      8-byte alignment (i64 slots/fields); byte consts and text
      literals align 1, so segments merge into one and the
@@ -850,26 +964,13 @@ let build_layout (m : module_) : layout =
     let rank c = match c.ckind with VTable -> 0 | Struct_ -> 1 | _ -> 2 in
     List.stable_sort (fun a b -> compare (rank a) (rank b)) m.consts
   in
-  List.iter
-    (fun c ->
-       if not (Hashtbl.mem const_addr c.cname) then begin
-         (match c.ckind with
-          | VTable | Struct_ -> cursor := align_up !cursor 8
-          | Utf8 | Hex | Repeat -> ());
-         Hashtbl.add const_addr c.cname !cursor;
-         cursor := !cursor + String.length (const_bytes func_index c)
-       end)
-    consts_ordered;
+  let cursor =
+    bl_const_layout func_index const_addr 1024 consts_ordered in
   (* text literals interned after @const bytes, same data segments *)
   let text_addr = Hashtbl.create 16 in
-  let texts = ref [] in
-  List.iter
-    (fun t ->
-       Hashtbl.add text_addr t !cursor;
-       texts := (!cursor, t) :: !texts;
-       cursor := !cursor + String.length t)
-    (collect_texts m);
-  let heap_base = align_up !cursor 16 in
+  let (cursor, texts) =
+    bl_text_layout text_addr cursor [] (collect_texts m) in
+  let heap_base = align_up cursor 16 in
   let memory_pages = max 1 ((heap_base + 65535) / 65536) in
   (* unit 91b: devirt candidates -- defined functions whose index
      materializes in a vtable const slot (the sanctioned way a
@@ -883,33 +984,10 @@ let build_layout (m : module_) : layout =
   in
   if devirt_max > 0 then begin
     let seen = Hashtbl.create 32 in
-    List.iter
-      (fun c ->
-         List.iter
-           (fun (_slot, fname) ->
-              if not (Hashtbl.mem seen fname) then begin
-                Hashtbl.add seen fname true;
-                match (Hashtbl.find_opt sig_of fname,
-                       Hashtbl.find_opt func_index fname) with
-                | Some s, Some idx
-                  when s.fkind <> External && not s.is_variadic
-                       && Hashtbl.mem reachable fname ->
-                    let key =
-                      (List.map (fun p -> wty_of_prim p.pty) s.params,
-                       sig_result_wtys s)
-                    in
-                    let prev =
-                      match Hashtbl.find_opt devirt key with
-                      | Some l -> l | None -> []
-                    in
-                    if List.length prev < devirt_max then
-                      Hashtbl.replace devirt key (prev @ [ (fname, idx) ])
-                | _ -> ()
-              end)
-           c.vtable_slots)
-      m.consts
+    bl_devirt_walk sig_of func_index reachable devirt
+      devirt_max seen m.consts
   end;
-  { func_index; sig_of; const_addr; text_addr; texts = List.rev !texts;
+  { func_index; sig_of; const_addr; text_addr; texts = List.rev texts;
     heap_base; memory_pages; has_table; defined; defined_all;
     externs; intrinsics; externs_all; reachable; inline_set; inline_first;
     devirt }
