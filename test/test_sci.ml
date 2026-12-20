@@ -29459,6 +29459,167 @@ L_E:
        && out
           = "fails=0 e1=42 einf=42 enan=42 ebig=42 eover=34 esub=42\n"
      with _ -> false);
+  (* sqrt (inventory92): seventh libm-family name under
+     muse 73487 (22 names, one per segment; the other 15
+     stay unimplemented).  emit_c already resolved the
+     libc-direct name against libm but the interpreter
+     rejected it as an unknown extern, and math_present
+     only matched sa_math_* names plus exp/log/sin/
+     floor/log2/hypot, so a sqrt-only program's
+     generated C carried no <math.h> (implicit
+     declaration, measured under
+     -Werror=implicit-function-declaration); emit_c
+     now counts sqrt as math-present.  sa_math_sqrt is
+     a different (mirror) name, unchanged.  Semantics
+     measured on the host glibc with a C probe before
+     implementing (errno preset 42): sqrt(+-0)=+-0 with
+     the sign checked via the reciprocal, sqrt(1)=1,
+     sqrt(4)=2, sqrt(2), sqrt(3), sqrt(0.25)=0.5,
+     sqrt(0.5), sqrt(10), sqrt(100)=10, sqrt(0.1),
+     sqrt(123456789), sqrt(1e308)=1e154 and
+     sqrt(maxfinite) exact at the probed bits, errno
+     untouched; sqrt(+inf)=+inf and sqrt(nan)=nan
+     relation, errno untouched, payload not pinned;
+     sqrt(-1), sqrt(-inf) and sqrt of a negative
+     subnormal are nan relation with EDOM 33;
+     sqrt(minimum subnormal) and sqrt(minimum normal)
+     exact, errno untouched.  fenv flags are not
+     modelled, registered. *)
+  let sqrt_src = {|@extern sqrt(x: f64) -> f64
+@extern __errno_location() -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@const F = utf8:"fails=%ld e1=%d einf=%d enan=%d eneg=%d esub=%d\n"
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    fails = 0
+    store ep+0, 42 as i32
+    r = call @sqrt(0.0)
+    ok = fcmp_eq r, 0.0
+    bad = sub 1, ok
+    fails = add fails, bad
+    inv = fdiv 1.0, r
+    ok = fcmp_gt inv, 1.0e308
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sqrt(-0.0)
+    ok = fcmp_eq r, 0.0
+    bad = sub 1, ok
+    fails = add fails, bad
+    inv = fdiv 1.0, r
+    ok = fcmp_lt inv, -1.0e308
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sqrt(1.0)
+    ok = fcmp_eq r, 1.0
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sqrt(4.0)
+    ok = fcmp_eq r, 2.0
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sqrt(2.0)
+    ok = fcmp_eq r, 1.4142135623730951
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sqrt(3.0)
+    ok = fcmp_eq r, 1.7320508075688772
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sqrt(0.25)
+    ok = fcmp_eq r, 0.5
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sqrt(0.5)
+    ok = fcmp_eq r, 0.70710678118654757
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sqrt(10.0)
+    ok = fcmp_eq r, 3.1622776601683795
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sqrt(100.0)
+    ok = fcmp_eq r, 10.0
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sqrt(0.1)
+    ok = fcmp_eq r, 0.31622776601683794
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sqrt(123456789.0)
+    ok = fcmp_eq r, 11111.111060555555
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sqrt(1.0e308)
+    ok = fcmp_eq r, 1.0e154
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sqrt(1.7976931348623157e308)
+    ok = fcmp_eq r, 1.3407807929942596e154
+    bad = sub 1, ok
+    fails = add fails, bad
+    e1 = load ep+0 as i32
+    store ep+0, 42 as i32
+    p = 1.0e999 as f64
+    r = call @sqrt(p)
+    ok = fcmp_eq r, p
+    bad = sub 1, ok
+    fails = add fails, bad
+    einf = load ep+0 as i32
+    store ep+0, 42 as i32
+    n = -nan as f64
+    r = call @sqrt(n)
+    ok = fcmp_eq r, r
+    fails = add fails, ok
+    enan = load ep+0 as i32
+    store ep+0, 42 as i32
+    r = call @sqrt(-1.0)
+    ok = fcmp_eq r, r
+    fails = add fails, ok
+    m = -inf as f64
+    r = call @sqrt(m)
+    ok = fcmp_eq r, r
+    fails = add fails, ok
+    r = call @sqrt(-4.9406564584124654e-324)
+    ok = fcmp_eq r, r
+    fails = add fails, ok
+    eneg = load ep+0 as i32
+    store ep+0, 42 as i32
+    r = call @sqrt(4.9406564584124654e-324)
+    ok = fcmp_eq r, 2.2227587494850775e-162
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sqrt(2.2250738585072014e-308)
+    ok = fcmp_eq r, 1.4916681462400413e-154
+    bad = sub 1, ok
+    fails = add fails, bad
+    esub = load ep+0 as i32
+    q = call @printf(&F, fails, e1, einf, enan, eneg, esub)
+    !q
+    !esub
+    !eneg
+    !enan
+    !einf
+    !e1
+    !bad
+    !ok
+    !inv
+    !r
+    !n
+    !m
+    !p
+    !fails
+    !ep
+    return 0|} in
+  run_case "sqrt" (prelude ^ sqrt_src) 0
+    "fails=0 e1=42 einf=42 enan=42 eneg=33 esub=42\n";
+  check "interp sqrt"
+    (try
+       let (code, out) = run_str sqrt_src in
+       code = 0
+       && out
+          = "fails=0 e1=42 einf=42 enan=42 eneg=33 esub=42\n"
+     with _ -> false);
   (* sa_fmt_f64_shortest differential: generated C must match the
      interpreter f64_shortest_text byte for byte (shortest round-trip
      digits, fixed for -4 <= exp10 < 16 else scientific with signed

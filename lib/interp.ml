@@ -23596,6 +23596,48 @@ and call_builtin it name args =
       if Float.is_finite x && Float.is_finite y && r = infinity
       then errno_set it 34;
       VFloat r
+  | "sqrt" ->
+      (* sqrt (inventory92): seventh libm-family name under
+         muse 73487 (22 names, one per segment; the other
+         15 stay unimplemented here).  emit_c already
+         resolved the libc-direct name against libm
+         (libc_externs) but the interpreter rejected it as
+         an unknown extern, and math_present only matched
+         sa_math_* names plus exp/log/sin/floor/log2/hypot
+         (inventory86-91), so a sqrt-only program's
+         generated C carried no <math.h> (implicit
+         declaration, measured under
+         -Werror=implicit-function-declaration); emit_c
+         now counts sqrt as math-present.  sa_math_sqrt
+         is a different (mirror) name and is unchanged.
+         Semantics measured on the host glibc with a C
+         probe before implementing (errno preset 42,
+         math_errhandling=3, EDOM=33): sqrt(+-0)=+-0 sign
+         preserved, sqrt(1)=1, sqrt(4)=2, sqrt(2),
+         sqrt(3), sqrt(0.25)=0.5, sqrt(0.5), sqrt(10),
+         sqrt(100)=10, sqrt(0.1), sqrt(123456789),
+         sqrt(1e308)=1e154, sqrt(maxfinite),
+         sqrt(minimum subnormal), sqrt(3 minimum
+         subnormals), sqrt(minimum normal), sqrt(1e-308),
+         sqrt(2^53), sqrt(1+2^-52)=1, sqrt(+inf)=+inf and
+         sqrt(nan)=nan, all errno untouched; sqrt of a
+         negative input (sqrt(-1), sqrt(-inf), sqrt of a
+         negative subnormal) is nan with errno EDOM 33.
+         OCaml sqrt bit-matched glibc sqrt on every
+         probed non-nan point (the points above; same
+         host libm); NaN payloads are not pinned (the
+         OCaml nan constant itself differs in payload
+         from C NAN, and the negative-input nan sign is
+         not pinned).  The arm therefore forwards to
+         sqrt and models errno exactly where glibc sets
+         it: x < 0 (including -inf and negative
+         subnormals; -0 and nan compare false) sets EDOM.
+         fenv flags (FE_INVALID for negative inputs,
+         FE_INEXACT) are not modelled, registered. *)
+      let x = to_float (need 0) in
+      let y = sqrt x in
+      if x < 0.0 then errno_set it 33;
+      VFloat y
   | "sa_math_log" -> VFloat (log (to_float (need 0)))
   | "sa_math_log10" -> VFloat (log10 (to_float (need 0)))
   | "sa_math_log2" ->
