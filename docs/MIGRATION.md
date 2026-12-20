@@ -4091,6 +4091,105 @@ arena 64881B。超界形按单元106既有
 不变。下一步：pg/mysql 真服务器差分，
 或 sci 引擎持久化/剩余 sqlite 面。
 
+单元123 pg 满界极值固化（interp+ASM
+同语料双跑，mock 扩面）：pg 语料
+285->373 项（新增 88 项检查，trust/
+clear/md5/scram/scramuser/scramlist
+六模式双跑）。32 列定义/DataRow 16 列
+落差固化：RowDescription 32 字段（末列
+名 100B 截 63、oid 3802 照读，col32
+名/oid 回 1）×128 行×16 格，cols 报
+32、rows/affected 报 128，cell col16/
+31 与 row128 回 1 不造格；逐格加权校
+验和（2048 格全覆盖，含 is_null/len/
+copy 三回码）双侧同值。值取文本格式
+极值轮转：int8/int2/int4 极值、bool、
+float8 Infinity/-Infinity/NaN/1.5e-07、
+float4 极值/-0、numeric 长尾、空串非
+NULL、bytea 十六进制与含 NUL/ff/fb/
+引号/反斜杠/换行/制表原始字节、date
+infinity/BC、time 24:00:00/微秒、
+timestamp/timestamptz、uuid、jsonb
+null 非 NULL、末列 300B 长文本；NULL
+首行全开、第三/四行偶/奇列交错，解码
+arena（仅格值计）60876B 逼近 64K。
+简单查询与 prepare/execute（Describe
+回 32 字段、Execute 只发 DataRow）同
+语料同校验和。arena 界点：128×16×32B
+恰 65536B 照收（同连接连跑两次证
+RowDescription 重置 arena），末格 +1B
+共 65537B 双侧回 7。超界形：33 字段
+定义、32 字段下 17 格 DataRow、129
+行、arena 超界，均回 7 且连接 dead
+（续 exec 同回 7、close 回 0、重连可
+用）；prepare 照收 33 字段 Describe、
+execute 回 7、stmt_free 回 0。修复的
+真分叉两处：短 DataRow（32 字段仅 5
+格）ASM 原读上一结果陈旧 cell，现
+RowDescription 时全 cell 槽毒化 len=-2、
+cell_ptr 拒绝，与 interp 缺格回 1 同义；
+字段数小于 DataRow 格数时 interp
+pg_cell 列界原 `>` 使 col==字段数可读
+（无 RowDescription 时 col0 亦然），现
+改 `>=` 与 ASM 同回 1（col_name/oid
+同改）。偏离明记：32 字段只暴露前 16
+列 cell、17-32 列定义无格可读为既有
+有界口径不变；原始字节格为 mock 线
+形、真服务器 text 不产 NUL；多结果只
+暴露首结果集、句柄数值双侧不同不变。
+下一步：pg/mysql 真服务器差分，或 sci
+引擎持久化/剩余 sqlite 面。
+
+单元124 只读/query_only 下 DML 约束失败码
+（interp+ASM 同语义，口径先经 python3
+sqlite3 3.45.1 实测）：单元111 明记偏离
+「只读守卫快照试执行，约束/CHECK/FK
+失败回其自身码 1 而非 8」就此收口于
+DML。实测顺序：名字解析错误先回 1
+（未知表/列、arity、写视图、RETURNING/
+UPSERT 目标未知列、子查询未知列），
+其后一切 DML 回 SQLITE_READONLY 8，
+不论约束是否会失败：PK/UNIQUE/NOT
+NULL/CHECK/FK（子表插入与父表删除）、
+OR IGNORE/REPLACE/UPSERT、INSERT..
+SELECT（空源亦然）、UPDATE/DELETE
+零行、RETURNING 形均 8，触发器不
+触发、状态不变；mode=ro、immutable、
+PRAGMA query_only 三路同口径，事务内
+亦然，prepare 成功、step 回 8，
+query_json RETURNING 形回 8，EXPLAIN
+内层只解释不回 8。实现：interp 在
+sq_execute_top 只读分支先
+sq_validate_prepare 校验引用、再回 8，
+不再试执行；ASM 在四个 DML act
+（insert/insert-select/update/delete）
+的校验出口（mode 0 prepare 出口之后）
+查 ro_meta 武装标志、回 8，
+.Lsq_run_err8 补 .Lsq_ro_finish 清理
+快照标志。行界 FULL 亦不再先行：
+query_only 下满 32 行表插入回 8、
+关 query_only 后同句回 13。附加库
+只读目标与 query_only 下可写附加库
+同口径。偏离明记：DDL 仍快照试执行
+判无变更，DDL 内部约束/数据失败
+（如 ALTER ADD NOT NULL/CHECK 默认
+不合、CREATE UNIQUE INDEX 重复值）
+仍回其自身码 1、SQLite 回 8，未收口；
+跨 schema INSERT..SELECT 目标只读而
+源在另一 schema 时仍回 1（SQLite
+回 8，既有路由校验序）；uri111 语料
+重复 PK 期望由 1 改 8。新增 ro124
+双侧同语料 198 项检查（文件库
+mode=ro/immutable/query_only 三路
+约束矩阵与名字错误矩阵、状态与
+触发器不变、prepare/step、
+query_json、EXPLAIN、事务、DDL
+无变更放行、满表 FULL、附加库
+只读与 query_only）。下一步：DDL
+只读失败码、VACUUM INTO 表达式
+文件名/file: URI、save 符号链接与
+权限位，或 pg/mysql 真服务器差分。
+
 ## 已知偏差（与 sci 的语义近似点）
 
 - 所有权结算：sci 的 effects/ownership-ledger 证据系统（store 转交、

@@ -48563,6 +48563,12 @@ sa_setitimer sa_getitimer|}
     ".Lsq_ret_m2_ok4:";
     "    cmp qword ptr [rcx+24], 0";
     "    je .Lsq_run_ok";
+    "# unit 124: references validated; a read-only /";
+    "# query_only DML fails 8 here, before any";
+    "# constraint, CHECK, FK or FULL judgement";
+    "    lea rax, [rip + sa_sqlite_ro_meta]";
+    "    cmp qword ptr [rax], 0";
+    "    jne .Lsq_run_err8";
     "# unit 84: plain stages past the live rows (FULL first);";
     "# OR IGNORE / OR REPLACE stage at scratch+36480 and let";
     "# .Lsq_c84_apply judge the bound per appended row;";
@@ -48875,6 +48881,12 @@ sa_setitimer sa_getitimer|}
     ".Lsq_ret_m2_ok5:";
     "    cmp qword ptr [rcx+24], 0";
     "    je .Lsq_run_ok";
+    "# unit 124: references validated; a read-only /";
+    "# query_only DML fails 8 here, before any";
+    "# constraint, CHECK, FK or FULL judgement";
+    "    lea rax, [rip + sa_sqlite_ro_meta]";
+    "    cmp qword ptr [rax], 0";
+    "    jne .Lsq_run_err8";
     "    mov rbx, [rcx+10336]";
     "    xor r12d, r12d";
     "    xor r13d, r13d";
@@ -52965,6 +52977,12 @@ sa_setitimer sa_getitimer|}
     ".Lsq_ret_m2_ok6:";
     "    cmp qword ptr [rcx+24], 0";
     "    je .Lsq_run_ok";
+    "# unit 124: references validated; a read-only /";
+    "# query_only DML fails 8 here, before any";
+    "# constraint, CHECK, FK or FULL judgement";
+    "    lea rax, [rip + sa_sqlite_ro_meta]";
+    "    cmp qword ptr [rax], 0";
+    "    jne .Lsq_run_err8";
     "    lea rdi, [rip + sa_sqlite_scratch+1573376]";
     "    lea rsi, [rbx+192]";
     "    mov edx, 12288";
@@ -53111,6 +53129,12 @@ sa_setitimer sa_getitimer|}
     ".Lsq_ret_m2_ok7:";
     "    cmp qword ptr [rcx+24], 0";
     "    je .Lsq_run_ok";
+    "# unit 124: references validated; a read-only /";
+    "# query_only DML fails 8 here, before any";
+    "# constraint, CHECK, FK or FULL judgement";
+    "    lea rax, [rip + sa_sqlite_ro_meta]";
+    "    cmp qword ptr [rax], 0";
+    "    jne .Lsq_run_err8";
     "    xor r12d, r12d";
     "    xor r13d, r13d";
     ".Lsq_act_delete_loop:";
@@ -65044,6 +65068,7 @@ sa_setitimer sa_getitimer|}
     ".Lsq_run_err8:";
     "    mov eax, 8";
     "    call .Lsq_c96_finish";
+    "    call .Lsq_ro_finish";
     "    pop r15";
     "    pop r14";
     "    pop r13";
@@ -71296,8 +71321,10 @@ sa_setitimer sa_getitimer|}
     "# persisted regions into sa_sqlite_ro_snap and";
     "# sets ro_meta pending; .Lsq_ro_finish at";
     "# run_ok/err/full then restores and decides:";
-    "# execution error keeps its code, DML success is";
-    "# 8, DDL success is 8 only when the canonical";
+    "# execution error keeps its code; unit 124 DML";
+    "# fails 8 at its validation exit (.Lsq_run_err8,";
+    "# before constraints), DDL success is 8 only";
+    "# when the canonical";
     "# state token changed (no-op DDL is allowed, as";
     "# SQLite).  Nested runs (trigger body/WHEN at";
     "# depth > 0, trigger-body shape validation,";
@@ -198177,6 +198204,18 @@ sa_keyring_available sa_keyring_set sa_keyring_get sa_keyring_remove|}
     e "    mov qword ptr [r12+752], 0";
     e "    mov qword ptr [r12+672], 0";
     e "    mov qword ptr [r12+664], 1";
+    (* unit 123: poison every cell slot with len -2 so a short
+       DataRow (fewer cells than the 32 field definitions, or
+       than a previous result) cannot expose stale cells;
+       .Lpg_cell_ptr rejects -2 like interp's missing cell. *)
+    e "    mov rax, [r12+768]";
+    e "    shl rax, 15";
+    e "    lea rdi, [rip + sa_pg_cells]";
+    e "    add rdi, rax";
+    e "    mov rax, -2";
+    e "    mov ecx, 4096";
+    e "    cld";
+    e "    rep stosq";
     e "    mov qword ptr [rsp+8], 2";
     e "    mov qword ptr [rsp+16], 0";
     e ".Lpgdr_rd_loop:";
@@ -201273,6 +201312,8 @@ sa_keyring_available sa_keyring_set sa_keyring_get sa_keyring_remove|}
     e "    add rax, rsi";
     e "    shl rdx, 4";
     e "    add rax, rdx";
+    e "    cmp qword ptr [rax], -2";
+    e "    je .Lpgcp2_bad";
     e "    ret";
     e ".Lpgcp2_bad:";
     e "    xor eax, eax";
