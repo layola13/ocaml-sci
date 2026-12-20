@@ -3417,3 +3417,21 @@ read_collect_lines，963_check
 1942/1942，test_wasm 76/76，
 缺口 0。契约项仍等裁决。
 详见 RESULT-WASM-UNIT186.md。
+
+## unit187 自选热点
+
+定价：963 collect_file 11.4、
+collect_macros 11.2、materialize
+1.1；si assign_call 5.1；si_build
+verify 14.7、analyses 9.7、
+peephole 4.6。落地：import 解析
+闭包顶层化（ri_*/pip_scan）；
+materialize walk/close +
+eval_def_expr 解析闭包顶层化
+（mt_walk/mt_close、de_* 状态
+记录，累计漂移披露，结构性
+消除）。探针 617 例逐字同。
+examples186 705,535B 哈希不变。
+普查 1942/1942，test_wasm 76/76，
+缺口 0。契约项仍等裁决。
+详见 RESULT-WASM-UNIT187.md。
