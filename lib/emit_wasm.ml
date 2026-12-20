@@ -2457,24 +2457,55 @@ and devirt_hit_emitter ctx b ~results ~n_args ~args_get fname _idx =
   | _ -> false
 
 
-(* register prim-type inference, iterated to a fixpoint *)
+(* register prim-type inference; unit 153: set/get/value_t and
+   the usage/arg-float walks at top level (were closures per
+   function), usage call args walked in parallel with params
+   (was List.length + List.nth per argument) *)
+let prim_set it tbl r t =
+  let i = id_of it r in
+  if tbl.(i) = None then tbl.(i) <- Some t
+
+let prim_get it tbl r =
+  match tbl.(id_of it r) with Some t -> t | None -> I64
+
+let prim_value_t it tbl = function
+  | Reg r -> prim_get it tbl r
+  | Const_ref _ -> Ptr
+  | Float_lit _ -> F64
+  | _ -> I64
+
+let rec prim_usage_args last args params =
+  match args, params with
+  | [], _ | _, [] -> last
+  | arg :: args, prm :: params ->
+      let last =
+        match arg.aval with
+        | Reg r -> (r, prm.pty) :: List.remove_assoc r last
+        | _ -> last
+      in
+      prim_usage_args last args params
+
+let rec prim_usage_apply it usage = function
+  | [] -> ()
+  | (r, t) :: rest -> prim_set it usage r t; prim_usage_apply it usage rest
+
+let rec prim_arg_float it tbl = function
+  | [] -> None
+  | arg :: rest ->
+      (match arg.aval with
+       | Reg ar ->
+           (match prim_get it tbl ar with
+            | (F32 | F64) as t -> Some t
+            | _ -> prim_arg_float it tbl rest)
+       | Float_lit _ -> Some F64
+       | _ -> prim_arg_float it tbl rest)
+
 let infer_reg_prims it lay (sig_ : func_sig) (insts : instruction list) =
   let tbl = Array.make (intern_size it) None in
-  let added = ref false in
-  let set r t =
-    let i = id_of it r in
-    match tbl.(i) with
-    | Some _ -> ()
-    | None -> tbl.(i) <- Some t; added := true
-  in
+  let set = prim_set it tbl in
   List.iter (fun p -> set p.pname p.pty) sig_.params;
-  let get r = match tbl.(id_of it r) with Some t -> t | None -> I64 in
-  let value_t = function
-    | Reg r -> get r
-    | Const_ref _ -> Ptr
-    | Float_lit _ -> F64
-    | _ -> I64
-  in
+  let get = prim_get it tbl in
+  let value_t = prim_value_t it tbl in
   (* unit 94d: call_indirect usage types are static in insts;
      compute once for all regs in one scan instead of rescanning
      every inst per indirect call per pass.  Per reg the first
@@ -2483,12 +2514,7 @@ let infer_reg_prims it lay (sig_ : func_sig) (insts : instruction list) =
   let usage_tys =
     lazy
       (let usage = Array.make (intern_size it) None in
-       let set_usage r t =
-         let i = id_of it r in
-         match usage.(i) with
-         | Some _ -> ()
-         | None -> usage.(i) <- Some t
-       in
+       let set_usage = prim_set it usage in
        List.iter
          (fun inst ->
             match inst.body with
@@ -2507,17 +2533,8 @@ let infer_reg_prims it lay (sig_ : func_sig) (insts : instruction list) =
             | Call { func; args; _ } ->
                 (match Hashtbl.find_opt lay.sig_of func with
                  | Some cs ->
-                     let last = ref [] in
-                     List.iteri
-                       (fun i arg ->
-                          match arg.aval with
-                          | Reg r when i < List.length cs.params ->
-                              last :=
-                                (r, (List.nth cs.params i).pty)
-                                :: List.remove_assoc r !last
-                          | _ -> ())
-                       args;
-                     List.iter (fun (r, t) -> set_usage r t) !last
+                     prim_usage_apply it usage
+                       (prim_usage_args [] args cs.params)
                  | None -> ())
             | Br { cond; _ } -> set_usage cond I1
             | _ -> ())
@@ -2530,13 +2547,9 @@ let infer_reg_prims it lay (sig_ : func_sig) (insts : instruction list) =
      could only re-attempt sets that all no-op (its [added]
      stays false and the old loop exited).  Forward-reference
      [get] defaults therefore freeze exactly as before. *)
-  let pass = ref 0 in
-  let continue = ref true in
-  while !continue && !pass < 1 do
-    incr pass;
-    added := false;
-    List.iter
-      (fun inst ->
+  (* unit 153: the pass<1 loop ran exactly once; run it bare *)
+  List.iter
+    (fun inst ->
          match inst.body with
          | Alloc { dst; _ } -> set dst Ptr
          | Load { dst; ty; _ } -> set dst ty
@@ -2583,18 +2596,7 @@ let infer_reg_prims it lay (sig_ : func_sig) (insts : instruction list) =
                  | None -> None
                in
                let usage_ty = (Lazy.force usage_tys).(id_of it r) in
-               let arg_float =
-                 List.fold_left
-                   (fun acc arg ->
-                      match acc, arg.aval with
-                      | Some _, _ -> acc
-                      | None, Reg ar ->
-                          (match get ar with
-                           | (F32 | F64) as t -> Some t
-                           | _ -> None)
-                      | None, Float_lit _ -> Some F64
-                      | None, _ -> None)
-                   None args
+               let arg_float = prim_arg_float it tbl args
                in
                set r (match carried_ty with
                       | Some t when t <> Void -> t
@@ -2605,11 +2607,9 @@ let infer_reg_prims it lay (sig_ : func_sig) (insts : instruction list) =
                            | None, Some t -> t
                            | None, None -> I64))
              end
-         | Try_op { dst; src } -> set dst (get src)
-         | _ -> ())
-      insts;
-    if not !added then continue := false
-  done;
+       | Try_op { dst; src } -> set dst (get src)
+       | _ -> ())
+    insts;
   tbl
 
 let collect_regs (sig_ : func_sig) (insts : instruction list) =
@@ -2754,7 +2754,10 @@ let collect_uses_defined it (sig_ : func_sig) (insts : instruction list) =
   let seen = Array.make n false in
   let uses = Array.make n 0 in
   let defined = Array.make n false in
-  let order = ref [] in
+  (* unit 153: parallel name/id lists (was (r, i) tuples plus
+     rev + two maps at the end) *)
+  let order_names = ref [] in
+  let order_ids = ref [] in
   let release_ids = ref [] in
   let has_alloc = ref false in
   let has_cmpxchg_ok = ref false in
@@ -2763,7 +2766,8 @@ let collect_uses_defined it (sig_ : func_sig) (insts : instruction list) =
   let add_id r i =
     if not seen.(i) then begin
       seen.(i) <- true;
-      order := (r, i) :: !order
+      order_names := r :: !order_names;
+      order_ids := i :: !order_ids
     end
   in
   let add r = add_id r (id_of it r) in
@@ -2843,8 +2847,7 @@ let collect_uses_defined it (sig_ : func_sig) (insts : instruction list) =
        | Rdtsc r -> def r
        | _ -> ())
     insts;
-  let pairs = List.rev !order in
-  (List.map fst pairs, List.map snd pairs, uses, defined,
+  (List.rev !order_names, List.rev !order_ids, uses, defined,
    !has_alloc, !has_cmpxchg_ok, !has_indirect, !has_branch,
    !release_ids)
 
