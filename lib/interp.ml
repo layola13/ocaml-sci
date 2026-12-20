@@ -23982,6 +23982,57 @@ and call_builtin it name args =
       if Float.is_finite x && y = infinity then
         errno_set it 34;
       VFloat y
+  | "expm1" ->
+      (* expm1 (inventory101): sixteenth libm-family name
+         under muse 73487 (22 names, one per segment; the
+         other 6 stay unimplemented here).  emit_c already
+         resolved the libc-direct name against libm
+         (libc_externs) but the interpreter rejected it as
+         an unknown extern, and math_present only matched
+         sa_math_* names plus exp/log/sin/floor/log2/
+         hypot/sqrt/frexp/acos/asin/atan/atan2/ceil/cos/
+         cosh (inventory86-100), so an expm1-only
+         program's generated C carried no <math.h>
+         (implicit declaration, measured under
+         -Werror=implicit-function-declaration); emit_c
+         now counts expm1 as math-present.  sa_math_expm1
+         is a different (mirror) name and is unchanged.
+         Semantics measured on the host glibc with a C
+         probe before implementing (errno preset 42,
+         math_errhandling=3, ERANGE=34, -fno-builtin so
+         the libm entry itself is measured):
+         expm1(+-0)=+-0 sign preserved,
+         expm1(1)=1.7182818284590451,
+         expm1(-1)=-0.63212055882855767,
+         expm1(0.5)=0.64872127070012819,
+         expm1(2)=6.3890560989306504,
+         expm1(10)=22025.465794806718,
+         expm1(-10)=-0.99995460007023751, expm1(100),
+         expm1(700), expm1(709) finite,
+         expm1(709.782712893384) finite near max,
+         subnormal inputs pass through exactly (minimum
+         subnormal and its negation, 1e-320),
+         expm1(+-1e-10) near +-1e-10, expm1(-1000)=-1,
+         expm1(-maxfinite)=-1, all errno untouched;
+         expm1(+inf)=+inf, expm1(-inf)=-1, errno
+         untouched; expm1(nan)=nan with sign/payload
+         preserved on the C end, errno untouched; finite
+         overflow (expm1(710), expm1(711),
+         expm1(maxfinite)) returns +inf with errno
+         ERANGE 34.  OCaml Float.expm1 bit-matched glibc
+         expm1 on every probed point (same host libm);
+         the OCaml nan constant itself differs in payload
+         from C NAN, so NaN payloads are not pinned.  The
+         arm therefore forwards to Float.expm1 and models
+         errno exactly where glibc sets it: finite input
+         whose result is +inf (overflow) sets ERANGE.
+         fenv flags (FE_OVERFLOW/FE_INEXACT) are not
+         modelled, registered. *)
+      let x = to_float (need 0) in
+      let y = Float.expm1 x in
+      if Float.is_finite x && y = infinity then
+        errno_set it 34;
+      VFloat y
   | "sa_math_log" -> VFloat (log (to_float (need 0)))
   | "sa_math_log10" -> VFloat (log10 (to_float (need 0)))
   | "sa_math_log2" ->
