@@ -52,14 +52,18 @@ let concat xss = concat_map (fun xs -> xs) xss
    unit 136: scan helpers at top level (was a fresh [go] closure
    allocated on every call) *)
 let rec prefix_eq s prefix n i =
-  i >= n || (s.[i] = prefix.[i] && prefix_eq s prefix n (i + 1))
+  i >= n
+  || (String.unsafe_get s i = String.unsafe_get prefix i
+      && prefix_eq s prefix n (i + 1))
 
 let starts_with s prefix =
   let n = String.length prefix in
   String.length s >= n && prefix_eq s prefix n 0
 
 let rec suffix_eq s suffix off m i =
-  i >= m || (s.[off + i] = suffix.[i] && suffix_eq s suffix off m (i + 1))
+  i >= m
+  || (String.unsafe_get s (off + i) = String.unsafe_get suffix i
+      && suffix_eq s suffix off m (i + 1))
 
 let ends_with s suffix =
   let n = String.length s and m = String.length suffix in
@@ -68,7 +72,7 @@ let ends_with s suffix =
 (* unit 142: state-passing scans (was two refs per call) *)
 let rec soc_loop sep s n start i acc =
   if i >= n then List.rev (String.sub s start (n - start) :: acc)
-  else if s.[i] = sep then
+  else if String.unsafe_get s i = sep then
     soc_loop sep s n (i + 1) (i + 1) (String.sub s start (i - start) :: acc)
   else soc_loop sep s n start (i + 1) acc
 
@@ -76,12 +80,26 @@ let split_on_char sep s = soc_loop sep s (String.length s) 0 0 []
 
 (* First space/tab/CR-delimited field, as [split_ws] head, without
    splitting the rest (unit 97). *)
+(* unit 167: sep byte table (fw set verbatim: space/tab/CR;
+   was three bounds-checked compares per byte in split_ws /
+   first_word) *)
+let fw_sep =
+  Array.init 256 (fun i ->
+      match Char.chr i with
+      | ' ' | '\t' | '\r' -> true
+      | _ -> false)
+
 let rec fw_skip_ws s n i =
-  if i < n && (s.[i] = ' ' || s.[i] = '\t' || s.[i] = '\r')
+  if i < n
+     && Array.unsafe_get fw_sep
+          (Char.code (String.unsafe_get s i))
   then fw_skip_ws s n (i + 1) else i
 
 let rec fw_scan s n i =
-  if i < n && s.[i] <> ' ' && s.[i] <> '\t' && s.[i] <> '\r'
+  if i < n
+     && not
+          (Array.unsafe_get fw_sep
+             (Char.code (String.unsafe_get s i)))
   then fw_scan s n (i + 1) else i
 
 let first_word s =
@@ -106,7 +124,9 @@ let split_ws s = sw_loop s (String.length s) 0 []
 (* unit 142: top-level scans (was nested go/eq closures
    allocated on every call) *)
 let rec ct_eq s sub i m j =
-  j >= m || (s.[i + j] = sub.[j] && ct_eq s sub i m (j + 1))
+  j >= m
+  || (String.unsafe_get s (i + j) = String.unsafe_get sub j
+      && ct_eq s sub i m (j + 1))
 
 let rec ct_go s sub n m i =
   if i + m > n then false
@@ -124,7 +144,7 @@ let contains s sub =
 let rec soq_loop s sep n i in_q esc =
   if i >= n then (s, None)
   else begin
-    let c = s.[i] in
+    let c = String.unsafe_get s i in
     if esc then soq_loop s sep n (i + 1) in_q false
     else if c = '\\' && in_q then soq_loop s sep n (i + 1) in_q true
     else if c = '"' then soq_loop s sep n (i + 1) (not in_q) esc
@@ -143,7 +163,7 @@ let split_once_outside_quotes s sep =
 let rec stl_loop s sep n start i depth in_q esc acc =
   if i >= n then List.rev (String.sub s start (n - start) :: acc)
   else begin
-    let c = s.[i] in
+    let c = String.unsafe_get s i in
     if esc then stl_loop s sep n start (i + 1) depth in_q false acc
     else if c = '\\' && in_q then
       stl_loop s sep n start (i + 1) depth in_q true acc
@@ -168,11 +188,12 @@ let split_top_level s sep =
 let rec sc_loop line n i in_q esc =
   if i >= n then line
   else begin
-    let c = line.[i] in
+    let c = String.unsafe_get line i in
     if esc then sc_loop line n (i + 1) in_q false
     else if c = '\\' && in_q then sc_loop line n (i + 1) in_q true
     else if c = '"' then sc_loop line n (i + 1) (not in_q) esc
-    else if not in_q && c = '/' && i + 1 < n && line.[i + 1] = '/' then
+    else if not in_q && c = '/' && i + 1 < n
+            && String.unsafe_get line (i + 1) = '/' then
       String.sub line 0 i
     else sc_loop line n (i + 1) in_q esc
   end
@@ -188,15 +209,26 @@ let strip_comment line =
    unit 136: top-level ws predicate + recursive scans (was an
    [is_ws] closure and two refs allocated on every call; trim is
    called several times per classified line). *)
-let trim_is_ws = function
-  | ' ' | '\012' | '\n' | '\r' | '\t' -> true
-  | _ -> false
+(* unit 167: ws byte table (trim_is_ws set verbatim; was a
+   cross-module match call + bounds check per end byte, and
+   trim runs several times per classified line) *)
+let trim_ws =
+  Array.init 256 (fun i ->
+      match Char.chr i with
+      | ' ' | '\012' | '\n' | '\r' | '\t' -> true
+      | _ -> false)
 
 let rec trim_lo s n i =
-  if i < n && trim_is_ws s.[i] then trim_lo s n (i + 1) else i
+  if i < n
+     && Array.unsafe_get trim_ws
+          (Char.code (String.unsafe_get s i))
+  then trim_lo s n (i + 1) else i
 
 let rec trim_hi s i j =
-  if j > i && trim_is_ws s.[j] then trim_hi s i (j - 1) else j
+  if j > i
+     && Array.unsafe_get trim_ws
+          (Char.code (String.unsafe_get s j))
+  then trim_hi s i (j - 1) else j
 
 let trim s =
   let n = String.length s in
@@ -222,16 +254,37 @@ let rec take_loop n acc xs =
 
 let take n xs = take_loop n [] xs
 
+(* unit 167: ident byte tables (sets verbatim; was range
+   compares per byte in ident_rest / cross-module callers) *)
+let ident_start_tab =
+  Array.init 256 (fun i ->
+      let c = Char.chr i in
+      (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c = '_')
+
+let ident_char_tab =
+  Array.init 256 (fun i ->
+      let c = Char.chr i in
+      (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c = '_'
+      || (c >= '0' && c <= '9'))
+
 let is_ident_start c =
-  (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c = '_'
-let is_ident_char c = is_ident_start c || (c >= '0' && c <= '9')
+  Array.unsafe_get ident_start_tab (Char.code c)
+
+let is_ident_char c =
+  Array.unsafe_get ident_char_tab (Char.code c)
 
 let rec ident_rest s n i =
-  i >= n || (is_ident_char s.[i] && ident_rest s n (i + 1))
+  i >= n
+  || (Array.unsafe_get ident_char_tab
+        (Char.code (String.unsafe_get s i))
+      && ident_rest s n (i + 1))
 
 let is_ident s =
   let n = String.length s in
-  n > 0 && is_ident_start s.[0] && ident_rest s n 1
+  n > 0
+  && Array.unsafe_get ident_start_tab
+       (Char.code (String.unsafe_get s 0))
+  && ident_rest s n 1
 
 (* issue7 #20: cap whole-file reads of compiler inputs so a huge .sa
    (or include/.sab) cannot OOM the compiler before any other budget
