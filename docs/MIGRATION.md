@@ -4689,6 +4689,69 @@ collate PK 被漏判。均改判低字节。偏离
 跨后端相位 107 项）。下一步：pg/mysql
 真服务器差分。
 
+单元133 ATTACH/VACUUM INTO 生成列+COLLATE
+组合面（interp+ASM 同语义，口径先经
+python3 sqlite3 3.45.1 实测附加/副本/
+只读/query_only/schema_version 回绕语义；
+文件格式为自有格式，不与 SQLite 互读）：
+attach113-117 与 vacuum112/127 语料此前
+无生成+collate 表，本单元补组合面。附加库
+含 VIRTUAL/STORED 生成列与 NOCASE/RTRIM
+（含生成列自身 collate+UNIQUE）：文件格式
+选择与主库同序（单元132），三版本值与
+主库独立（aux.user_version/application_id/
+schema_version 各自读写、DETACH 重开保持）；
+跨 schema SELECT JOIN/IN/EXISTS、INSERT..
+SELECT 双向、CTAS 双向（物化值、目标表
+普通列可写）、UPDATE/DELETE 子查询源均
+引用附加库生成列并按其 collate 比较序
+判定，生成值在目标表重算。附加库只读
+（mode=ro/immutable）下生成+collate 表
+INSERT/UPDATE/DELETE/CREATE/PRAGMA
+user_version 与 plain VACUUM aux 回 8，
+VACUUM aux INTO 放行且副本可重开（生成
+物化值、collate 序、user/application/
+schema_version+1 全随行）；query_only 下
+主/附加写、plain VACUUM、VACUUM aux、
+VACUUM INTO（主/aux）全回 8（INTO 空文件
+残留后可再 INTO 成功，沿单元112）。
+VACUUM INTO 表达式文件名与 file: URI
+目标对生成+collate 源同口径，已存目标
+（含源自身、附加库文件）回 1，mode=ro
+不存在目标回 14。副本格式选择：副本
+schema_version=源+1，故源 sv=-1 且
+user/application 为 0 时副本三值归零、
+按剩余状态降级——生成+collate 落
+SCDB105U 生成长（102424B）、仅 collate
+SCDB105U 小（94232B）、仅生成 SCDB104U、
+皆无 SCIDB98U，user_version 非零则仍
+SCDB110U；源文件保持 110U。plain
+VACUUM 主库与 VACUUM aux 同理 sv=-1
+强制重写后降级 105U 生成长且对侧读回、
+续写保持。跨后端：interp 写主/附加/
+两副本（皆 110U 生成长）ASM 读并续写
+再 interp 回读，ASM 写同序反向；阶梯
+五形与 plain 降级均双向写/读。组合坏形：
+附加库/副本截断、载荷翻转、110U 改标
+105U 双侧 attach/open 回 26 不造行、有效
+侧仍可读、坏文件逐字节不动。超界诚实：
+附加库 32 行满后插入回 13、9 列建表回 1、
+第 5 表回 1。修复真分叉（ASM 独有，interp
+原本正确）：CTAS install 清尾把 rowid 别名
+列留 0 而非 -1，CTAS 首列被当 INTEGER
+rowid 别名——table_info 误报 type INTEGER、
+向首列写文本（INSERT/UPDATE/INSERT..
+SELECT）回 1；普通 CREATE 与 catalog/
+stat1 路径原本都置 -1，CTAS 漏置，现补。
+最小复现固化进 attvac133 语料（CTAS
+snap/snap2 首列文本插入与 table_info）。
+偏离无新增（ATTACH/VACUUM/生成/collate
+既有偏离不变；JOIN 表别名沿既有子集
+回 1）。新增 attvac133 双侧同语料 239
+项检查与跨后端相位 82 项。全量
+test_sci 1063 passed/0 failed（基线 979）。
+下一步：pg/mysql 真服务器差分。
+
 ## 已知偏差（与 sci 的语义近似点）
 
 - 所有权结算：sci 的 effects/ownership-ledger 证据系统（store 转交、

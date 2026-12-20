@@ -52059,6 +52059,11 @@ let emit_builtins m buf =
     "    lea rdi, [rbx+12480]";
     "    mov esi, 3904";
     "    call .Lsq_zero";
+    "# unit 133: the zeroed tail leaves rowid col 0;";
+    "# a CTAS table has no rowid alias, restore -1";
+    "# (else column 0 reads INTEGER and text writes";
+    "# to it fail, interp has no such alias)";
+    "    mov qword ptr [rbx+13512], -1";
     "    lea rdi, [rbx+32]";
     "    lea rsi, [rip + sa_sqlite_scratch+8600016]";
     "    mov edx, 16";
