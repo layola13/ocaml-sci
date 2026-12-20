@@ -311,6 +311,23 @@ let upgrade_view_to_mut st fctx inst view_id =
         set_mask st view_id (mask_of st view_id lor Cap.mask_locked_mut)
   end
 
+(* unit 180: referee residual closures at top level (was
+   List.iter/Array.iteri/Hashtbl.iter/Util.map/List.iteri
+   closures + refs per call; traversal, cons and trap
+   order verbatim, Hashtbl.iter order unchanged) *)
+let rec unlock_kids st view_id = function
+  | [] -> ()
+  | kid :: rest ->
+      if iparent_of st kid = view_id then begin
+        let r = row_of st kid in
+        set_row st kid
+          { r with
+            mask = r.mask land lnot Cap.mask_interior_ptr;
+            iparent = -1 };
+        set_flag st kid f_ephemeral
+      end;
+      unlock_kids st view_id rest
+
 let unlock_view st view_id =
   (if okind_of st view_id = o_reg then begin
      let parent = oid_of st view_id in
@@ -332,17 +349,7 @@ let unlock_view st view_id =
       | Some kids ->
           (* derived addresses (ptr loads / ptr_adds from the view) outlive
              the view as raw pointers: detach instead of consuming *)
-          List.iter
-            (fun kid ->
-               if iparent_of st kid = view_id then begin
-                 let r = row_of st kid in
-                 set_row st kid
-                   { r with
-                     mask = r.mask land lnot Cap.mask_interior_ptr;
-                     iparent = -1 };
-                 set_flag st kid f_ephemeral
-               end)
-            kids;
+          unlock_kids st view_id kids;
           Hashtbl.remove st.children view_id
       | None -> ());
   set_mask st view_id (0)
@@ -376,28 +383,25 @@ let move_check st fctx inst id ~escape_stack =
       ~hint:"stack slots die at return; heap-allocate (alloc) escaping values" ();
   if m <> Cap.mask_untracked then set_mask st id (Cap.mask_consumed)
 
-let root_escapes st returned_id id =
-  let rec walk cur depth =
-    if depth > 32 || cur < 0 then false
-    else if returned_id = Some cur then true
-    else if mask_of st cur = Cap.mask_untracked then true
-    else walk (iparent_of st cur) (depth + 1)
-  in
-  let p = iparent_of st id in
-  p >= 0 && walk p 0
+let rec root_walk st returned_id cur depth =
+  if depth > 32 || cur < 0 then false
+  else if returned_id = Some cur then true
+  else if mask_of st cur = Cap.mask_untracked then true
+  else root_walk st returned_id (iparent_of st cur) (depth + 1)
 
-let leak_check st fctx inst ~trap ~returned_id =
-  if fctx.sig_.fkind <> Test_func then begin
-    let leaked = ref [] in
-    let leak_ids =
-      let acc = ref [] in
-      Array.iteri
-        (fun k row -> match row with Some _ -> acc := k :: !acc | None -> ())
-        st.rows;
-      List.rev !acc
-    in
-    List.iter
-      (fun id ->
+let root_escapes st returned_id id =
+  let p = iparent_of st id in
+  p >= 0 && root_walk st returned_id p 0
+
+let rec leak_ids_walk rows k acc =
+  if k >= Array.length rows then List.rev acc
+  else
+    leak_ids_walk rows (k + 1)
+      (match rows.(k) with Some _ -> k :: acc | None -> acc)
+
+let rec leak_walk st fctx returned_id acc = function
+  | [] -> acc
+  | id :: rest ->
       let m = mask_of st id in
       let exempt =
         returned_id = Some id ||
@@ -409,13 +413,22 @@ let leak_check st fctx inst ~trap ~returned_id =
         has_flag st id f_stack ||
         has_flag st id f_arena ||
         (m land Cap.mask_immutable <> 0) ||
-        (m land Cap.mask_interior_ptr <> 0 && root_escapes st returned_id id)
+        (m land Cap.mask_interior_ptr <> 0
+         && root_escapes st returned_id id)
       in
-      if not exempt && m <> 0 && not (is_consumed_mask m) &&
-         m <> Cap.mask_untracked
-      then leaked := fctx.reg_names.(id) :: !leaked)
-      leak_ids;
-    (match !leaked with
+      leak_walk st fctx returned_id
+        (if not exempt && m <> 0 && not (is_consumed_mask m) &&
+            m <> Cap.mask_untracked
+         then fctx.reg_names.(id) :: acc else acc)
+        rest
+
+let leak_check st fctx inst ~trap ~returned_id =
+  if fctx.sig_.fkind <> Test_func then begin
+    let leaked =
+      leak_walk st fctx returned_id []
+        (leak_ids_walk st.rows 0 [])
+    in
+    (match leaked with
      | [] -> ()
      | names ->
          fail fctx inst trap
@@ -611,6 +624,14 @@ let rec call_args_walk st fctx inst func callee idx args params =
       call_arg_check st fctx inst func callee idx arg p;
       call_args_walk st fctx inst func callee (idx + 1) rest prest
 
+let rec sys_params acc = function
+  | [] -> List.rev acc
+  | a :: rest ->
+      sys_params
+        ({ pname = "arg"; pty = I64; pcap = a.acap;
+           pnominal = None } :: acc)
+        rest
+
 let do_call st fctx inst ~dst ~func ~args =
   let callee = find_sig fctx.module_ func in
   let callee =
@@ -618,11 +639,7 @@ let do_call st fctx inst ~dst ~func ~args =
     | Some s -> s
     | None when Util.starts_with func "sys_" ->
         { fid = -1; fname = func; fkind = External;
-          params =
-            Util.map
-              (fun a ->
-                 { pname = "arg"; pty = I64; pcap = a.acap; pnominal = None })
-              args;
+          params = sys_params [] args;
           return_cap = None; return_ty = I64; return_nominal = None;
           return_fallible = false; entry = 0; is_variadic = false;
           ignored = false; should_panic = false }
@@ -678,19 +695,22 @@ let do_call st fctx inst ~dst ~func ~args =
            (Printf.sprintf "fallible result of '@%s' discarded without '?'" func)
            ~hint:"bind the result and propagate it with ? or handle the status" ())
 
+let rec early_roots_walk st fctx src_id k acc =
+  if k >= Array.length st.rows then acc
+  else
+    early_roots_walk st fctx src_id (k + 1)
+      (match st.rows.(k) with
+       | None -> acc
+       | Some _ ->
+           if k <> src_id && has_flag st k f_alloc_root &&
+              is_live_mask (mask_of st k)
+              && not fctx.released_anywhere.(k)
+           then fctx.reg_names.(k) :: acc else acc)
+
 let early_leak_check st fctx inst src_id =
   if fctx.sig_.return_fallible && fctx.sig_.fkind <> Test_func then begin
-    let roots = ref [] in
-    Array.iteri
-      (fun id row ->
-         match row with
-         | None -> ()
-         | Some _ ->
-             if id <> src_id && has_flag st id f_alloc_root &&
-                is_live_mask (mask_of st id) && not fctx.released_anywhere.(id)
-             then roots := fctx.reg_names.(id) :: !roots)
-      st.rows;
-    (match !roots with
+    let roots = early_roots_walk st fctx src_id 0 [] in
+    (match roots with
      | [] -> ()
      | names ->
          fail fctx inst Trap.Early_return_leak
@@ -699,6 +719,38 @@ let early_leak_check st fctx inst src_id =
            ~reg:(List.hd names)
            ~hint:"release heap allocations before using ?, or handle the error manually" ())
   end
+
+let rec indirect_args_walk st fctx inst = function
+  | [] -> ()
+  | arg :: rest ->
+      (match (arg.acap, arg.aval) with
+       | Borrow, Reg rname ->
+           ignore (read_check st fctx inst (rid fctx inst rname))
+       | Borrow, _ -> ()
+       | Move, Reg rname ->
+           ignore (move_check st fctx inst (rid fctx inst rname)
+                     ~escape_stack:true)
+       | Move, _ -> ()
+       | Raw, Reg rname ->
+           if not (is_ffi_wrapper fctx.sig_) then
+             fail fctx inst Trap.Illegal_unsafe_context
+               (Printf.sprintf "raw argument '%s' outside @ffi_wrapper"
+                  rname)
+               ~reg:rname ();
+           ignore (read_check st fctx inst (rid fctx inst rname))
+       | Raw, _ -> ()
+       | By_value, v ->
+           check_value_read st fctx inst v;
+           (match v with
+            | Reg rname ->
+                (match Hashtbl.find_opt fctx.reg_id rname with
+                 | Some vid
+                   when mask_of st vid land Cap.mask_active <> 0 &&
+                        mask_of st vid land Cap.mask_borrow_view = 0 ->
+                     set_mask st vid (Cap.mask_untracked)
+                 | _ -> ())
+            | _ -> ()));
+      indirect_args_walk st fctx inst rest
 
 let process_inst st fctx idx =
   let inst = fctx.module_.insts.(idx) in
@@ -896,34 +948,7 @@ let process_inst st fctx idx =
       do_call st fctx inst ~dst ~func ~args
   | Call_indirect { dst; fn; args; carried_sig = _ } ->
       check_value_read st fctx inst fn;
-      List.iter
-        (fun arg ->
-           (match (arg.acap, arg.aval) with
-            | Borrow, Reg rname ->
-                ignore (read_check st fctx inst (rid fctx inst rname))
-            | Borrow, _ -> ()
-            | Move, Reg rname ->
-                ignore (move_check st fctx inst (rid fctx inst rname) ~escape_stack:true)
-            | Move, _ -> ()
-            | Raw, Reg rname ->
-                if not (is_ffi_wrapper fctx.sig_) then
-                  fail fctx inst Trap.Illegal_unsafe_context
-                    (Printf.sprintf "raw argument '%s' outside @ffi_wrapper" rname)
-                    ~reg:rname ();
-                ignore (read_check st fctx inst (rid fctx inst rname))
-            | Raw, _ -> ()
-            | By_value, v ->
-                check_value_read st fctx inst v;
-                (match v with
-                 | Reg rname ->
-                     (match Hashtbl.find_opt fctx.reg_id rname with
-                      | Some vid
-                        when mask_of st vid land Cap.mask_active <> 0 &&
-                             mask_of st vid land Cap.mask_borrow_view = 0 ->
-                          set_mask st vid (Cap.mask_untracked)
-                      | _ -> ())
-                 | _ -> ())))
-        args;
+      indirect_args_walk st fctx inst args;
       (match dst with
        | Some d ->
            ignore
@@ -1076,6 +1101,23 @@ type join_result =
   | Join_ok of state * bool
   | Join_conflict of int * int * int
 
+let join_get arr i = if i < Array.length arr then arr.(i) else None
+
+let join_locks merged k v =
+  let cur =
+    match Hashtbl.find_opt merged.locks k with
+    | Some n -> n | None -> 0
+  in
+  if v > cur then Hashtbl.replace merged.locks k v
+
+let join_children merged k v =
+  if not (Hashtbl.mem merged.children k) then
+    Hashtbl.replace merged.children k v
+
+let join_atomics merged k v =
+  if not (Hashtbl.mem merged.atomics k) then
+    Hashtbl.replace merged.atomics k v
+
 let join_states_go a b =
   incr stat_joins;
   if a.rows == b.rows then Join_ok (a, false)
@@ -1084,10 +1126,9 @@ let join_states_go a b =
     let mask_changed = ref false in
     let n = max (Array.length a.rows) (Array.length b.rows) in
     let rows = Array.make n None in
-    let get arr i = if i < Array.length arr then arr.(i) else None in
     for i = 0 to n - 1 do
       rows.(i) <-
-        (match (get a.rows i, get b.rows i) with
+        (match (join_get a.rows i, join_get b.rows i) with
          | Some ra, Some rb ->
              let ma = ra.mask and mb = rb.mask in
              if ma = mb then Some ra
@@ -1144,25 +1185,11 @@ let join_states_go a b =
     done;
     let merged = clone_state a in
     merged.rows <- rows;
-    Hashtbl.iter
-      (fun k v ->
-         let cur =
-           match Hashtbl.find_opt merged.locks k with Some n -> n | None -> 0
-         in
-         if v > cur then Hashtbl.replace merged.locks k v)
-      b.locks;
-    Hashtbl.iter
-      (fun k v ->
-         if not (Hashtbl.mem merged.children k) then
-           Hashtbl.replace merged.children k v)
-      b.children;
+    Hashtbl.iter (join_locks merged) b.locks;
+    Hashtbl.iter (join_children merged) b.children;
     (* atomic-ordering history from either predecessor must survive
        the join, else a later conflicting ordering is missed *)
-    Hashtbl.iter
-      (fun k v ->
-         if not (Hashtbl.mem merged.atomics k) then
-           Hashtbl.replace merged.atomics k v)
-      b.atomics;
+    Hashtbl.iter (join_atomics merged) b.atomics;
     (match !conflict with
      | Some (reg_id, ma, mb) -> Join_conflict (reg_id, ma, mb)
      | None -> Join_ok (merged, !mask_changed))
@@ -1319,13 +1346,18 @@ let collect_reg_names m fsig lo hi =
 let const_index_cache : (module_ * (string, int) Hashtbl.t) option ref =
   ref None
 
+let rec const_fill tbl i = function
+  | [] -> ()
+  | c :: rest ->
+      Hashtbl.replace tbl c.cname i;
+      const_fill tbl (i + 1) rest
+
 let const_index_of module_ =
   match !const_index_cache with
   | Some (m', tbl) when m' == module_ -> tbl
   | _ ->
       let tbl = Hashtbl.create (max 16 (List.length module_.consts)) in
-      List.iteri
-        (fun i c -> Hashtbl.replace tbl c.cname i) module_.consts;
+      const_fill tbl 0 module_.consts;
       const_index_cache := Some (module_, tbl);
       tbl
 
@@ -1408,6 +1440,130 @@ let rec pred_note pred_counts preds b = function
       preds.(sb) <- b :: preds.(sb);
       pred_note pred_counts preds b rest
 
+let regions_fill labels regions name b =
+  match Hashtbl.find_opt labels name with
+  | Some head_idx -> regions := (head_idx, b) :: !regions
+  | None -> ()
+
+let leaders_fill acc i () = acc := i :: !acc
+
+let rec succ_blocks_walk block_starts labels acc = function
+  | [] -> List.rev acc
+  | lname :: rest ->
+      succ_blocks_walk block_starts labels
+        (block_of_idx block_starts (Hashtbl.find labels lname) :: acc)
+        rest
+
+let rec chain_walk in_chain succs_of pred_counts b =
+  if not in_chain.(b) then begin
+    in_chain.(b) <- true;
+    match succs_of.(b) with
+    | [ nxt ] -> if pred_counts.(nxt) = 1 then
+        chain_walk in_chain succs_of pred_counts nxt
+    | _ -> ()
+  end
+
+type heap_state = {
+  mutable heap_arr : int array;
+  heap_inqueue : bool array;
+}
+
+let heap_enqueue hs b =
+  if not hs.heap_inqueue.(b) then begin
+    hs.heap_inqueue.(b) <- true;
+    let h = hs.heap_arr in
+    let n = Array.length h in
+    let h =
+      if n = 0 then [| b |]
+      else begin
+        let h2 = Array.make (n + 1) 0 in
+        Array.blit h 0 h2 0 n;
+        h2.(n) <- b;
+        let i = ref n in
+        while !i > 0 do
+          let par = (!i - 1) / 2 in
+          if h2.(par) <= h2.(!i) then i := -1
+          else begin
+            let t = h2.(par) in
+            h2.(par) <- h2.(!i);
+            h2.(!i) <- t;
+            i := par
+          end
+        done;
+        h2
+      end
+    in
+    hs.heap_arr <- h
+  end
+
+let rec heap_down h2 n i =
+  let l = 2 * i + 1 in
+  let r = l + 1 in
+  let smallest = ref i in
+  if l < n - 1 && h2.(l) < h2.(!smallest) then smallest := l;
+  if r < n - 1 && h2.(r) < h2.(!smallest) then smallest := r;
+  if !smallest <> i then begin
+    let t = h2.(i) in
+    h2.(i) <- h2.(!smallest);
+    h2.(!smallest) <- t;
+    heap_down h2 n !smallest
+  end
+
+let heap_dequeue hs =
+  let h = hs.heap_arr in
+  let n = Array.length h in
+  let top = h.(0) in
+  if n = 1 then hs.heap_arr <- [||]
+  else begin
+    let h2 = Array.make (n - 1) 0 in
+    Array.blit h 1 h2 0 (n - 1);
+    h2.(0) <- h.(n - 1);
+    heap_down h2 n 0;
+    hs.heap_arr <- h2
+  end;
+  top
+
+let propagate hs arrivals in_states module_ fsig reg_names st
+    ~move sb target_idx lname =
+  arrivals.(sb) <- arrivals.(sb) + 1;
+  match in_states.(sb) with
+  | None ->
+      in_states.(sb) <- Some (if move then st else clone_state st);
+      heap_enqueue hs sb
+  | Some existing ->
+      (match join_states existing st with
+       | Join_conflict (reg_id, exp_mask, act_mask) ->
+           fail_at_label module_ fsig target_idx
+             Trap.Phi_state_conflict
+             (Printf.sprintf "phi state conflict for '%s' at label '%s'"
+                reg_names.(reg_id) lname)
+             reg_names.(reg_id)
+             ~expected:exp_mask ~actual:act_mask
+             ~func_name:fsig.fname ~is_ffi:(is_ffi_wrapper fsig) ();
+       | Join_ok (merged, mask_changed) ->
+           if mask_changed then begin
+             in_states.(sb) <- Some merged;
+             heap_enqueue hs sb
+           end)
+
+let rec succs_walk block_starts labels acc = function
+  | [] -> List.rev acc
+  | lname :: rest ->
+      let target_idx = Hashtbl.find labels lname in
+      succs_walk block_starts labels
+        ((block_of_idx block_starts target_idx, target_idx, lname)
+         :: acc)
+        rest
+
+let rec propagate_walk hs arrivals in_states module_ fsig
+    reg_names st single last_idx idx = function
+  | [] -> ()
+  | (sb, target_idx, lname) :: rest ->
+      propagate hs arrivals in_states module_ fsig reg_names st
+        ~move:(single || idx = last_idx) sb target_idx lname;
+      propagate_walk hs arrivals in_states module_ fsig
+        reg_names st single last_idx (idx + 1) rest
+
 let verify_func module_ fsig =
   let tp_ = if prof_on () then Unix.gettimeofday () else 0.0 in
   let (lo, hi) = func_range module_ fsig in
@@ -1462,12 +1618,7 @@ let verify_func module_ fsig =
          region_note labels max_back i notnull_label
      | _ -> ()
    done;
-   Hashtbl.iter
-     (fun name b ->
-        match Hashtbl.find_opt labels name with
-        | Some head_idx -> regions := (head_idx, b) :: !regions
-        | None -> ())
-     max_back;
+   Hashtbl.iter (regions_fill labels regions) max_back;
    for i = lo to hi - 1 do
      match module_.insts.(i).body with
      | Alloc { dst; _ } ->
@@ -1515,7 +1666,7 @@ let verify_func module_ fsig =
   done;
   let block_starts =
     let acc = ref [] in
-    Hashtbl.iter (fun i () -> acc := i :: !acc) leaders;
+    Hashtbl.iter (leaders_fill acc) leaders;
     Array.of_list (List.sort compare !acc)
   in
   let nblocks = Array.length block_starts in
@@ -1538,9 +1689,7 @@ let verify_func module_ fsig =
     let start = block_starts.(b) and stop = block_end b in
     let succ_blocks =
       (if stop > start then
-         Util.map
-           (fun lname ->
-              block_of_idx block_starts (Hashtbl.find labels lname))
+         succ_blocks_walk block_starts labels []
            (successors fctx (stop - 1))
        else [])
       @ (if stop > start && stop < hi &&
@@ -1556,84 +1705,18 @@ let verify_func module_ fsig =
      one predecessor.  Their state object is uniquely owned, so
      they may be processed in place; everything else clones. *)
   let in_chain = Array.make nblocks false in
-  (if nblocks > 0 && preds.(0) = [] then begin
-     let rec walk b =
-       if not in_chain.(b) then begin
-         in_chain.(b) <- true;
-         let succs = succs_of.(b) in
-         if List.length succs = 1 then begin
-           let nxt = List.hd succs in
-           if pred_counts.(nxt) = 1 then walk nxt
-         end
-       end
-     in
-     walk 0
-   end);
+  (if nblocks > 0 && preds.(0) = [] then
+     chain_walk in_chain succs_of pred_counts 0);
   let arrivals = Array.make nblocks 0 in
   (* worklist as a min-heap by block index: processing in near-topological
      order prevents join blocks from being evaluated before all forward
      predecessors have arrived (structured if/else joins) *)
-  let heap : int array ref = ref [||] in
-  let inqueue = Array.make nblocks false in
-  let enqueue b =
-    if not inqueue.(b) then begin
-      inqueue.(b) <- true;
-      let h = !heap in
-      let n = Array.length h in
-      let h =
-        if n = 0 then [| b |]
-        else begin
-          let h2 = Array.make (n + 1) 0 in
-          Array.blit h 0 h2 0 n;
-          h2.(n) <- b;
-          let i = ref n in
-          while !i > 0 do
-            let par = (!i - 1) / 2 in
-            if h2.(par) <= h2.(!i) then i := -1
-            else begin
-              let t = h2.(par) in
-              h2.(par) <- h2.(!i);
-              h2.(!i) <- t;
-              i := par
-            end
-          done;
-          h2
-        end
-      in
-      heap := h
-    end
-  in
-  let dequeue () =
-    let h = !heap in
-    let n = Array.length h in
-    let top = h.(0) in
-    if n = 1 then heap := [||]
-    else begin
-      let h2 = Array.make (n - 1) 0 in
-      Array.blit h 1 h2 0 (n - 1);
-      h2.(0) <- h.(n - 1);
-      let rec down i =
-        let l = 2 * i + 1 in
-        let r = l + 1 in
-        let smallest = ref i in
-        if l < n - 1 && h2.(l) < h2.(!smallest) then smallest := l;
-        if r < n - 1 && h2.(r) < h2.(!smallest) then smallest := r;
-        if !smallest <> i then begin
-          let t = h2.(i) in
-          h2.(i) <- h2.(!smallest);
-          h2.(!smallest) <- t;
-          down !smallest
-        end
-      in
-      down 0;
-      heap := h2
-    end;
-    top
-  in
+  let hs = { heap_arr = [||]; heap_inqueue = Array.make nblocks false } in
+  let inqueue = hs.heap_inqueue in
   if prof_on () then tm_pre := !tm_pre +. (Unix.gettimeofday () -. tp_);
-  if nblocks > 0 then enqueue 0;
-  while Array.length !heap > 0 do
-    let b = dequeue () in
+  if nblocks > 0 then heap_enqueue hs 0;
+  while Array.length hs.heap_arr > 0 do
+    let b = heap_dequeue hs in
     inqueue.(b) <- false;
     incr stat_blocks;
     (match in_states.(b) with
@@ -1652,28 +1735,6 @@ let verify_func module_ fsig =
            incr bi
          done;
          if prof_on () then tm_process := !tm_process +. (Unix.gettimeofday () -. tp_);
-         let propagate ~move sb target_idx lname =
-           arrivals.(sb) <- arrivals.(sb) + 1;
-           match in_states.(sb) with
-           | None ->
-               in_states.(sb) <- Some (if move then st else clone_state st);
-               enqueue sb
-           | Some existing ->
-               (match join_states existing st with
-                | Join_conflict (reg_id, exp_mask, act_mask) ->
-                    fail_at_label module_ fsig target_idx
-                      Trap.Phi_state_conflict
-                      (Printf.sprintf "phi state conflict for '%s' at label '%s'"
-                         reg_names.(reg_id) lname)
-                      reg_names.(reg_id)
-                      ~expected:exp_mask ~actual:act_mask
-                      ~func_name:fsig.fname ~is_ffi:(is_ffi_wrapper fsig) ();
-                | Join_ok (merged, mask_changed) ->
-                    if mask_changed then begin
-                      in_states.(sb) <- Some merged;
-                      enqueue sb
-                    end)
-         in
          let succ_labels =
            if stop > start then successors fctx (stop - 1) else []
          in
@@ -1689,19 +1750,13 @@ let verify_func module_ fsig =
            else []
          in
          let succs =
-           Util.map
-             (fun lname ->
-                let target_idx = Hashtbl.find labels lname in
-                (block_of_idx block_starts target_idx, target_idx, lname))
-             succ_labels
+           succs_walk block_starts labels [] succ_labels
            @ fallthrough
          in
          let single = List.length succs = 1 in
          let last_idx = List.length succs - 1 in
-         List.iteri
-           (fun idx (sb, target_idx, lname) ->
-              propagate ~move:(single || idx = last_idx) sb target_idx lname)
-           succs)
+         propagate_walk hs arrivals in_states module_ fsig
+           reg_names st single last_idx 0 succs)
   done;
   hi - lo
 
@@ -1781,6 +1836,36 @@ let fn_size_warn = ref default_fn_size_warn
 
 let fn_size_limit = ref default_fn_size_limit
 
+let rec verify_sigs module_ total = function
+  | [] -> total
+  | fsig :: rest ->
+      let total =
+        if has_body fsig then begin
+          let (lo, hi) = func_range module_ fsig in
+          let size = hi - lo in
+          if size > !fn_size_limit then begin
+            let inst = module_.insts.(lo) in
+            Trap.raise_report
+              (Trap.make Trap.Fn_size_limit_exceeded
+                 ~message:
+                   (Printf.sprintf
+                      "fn-size-guard: error: function '%s' has %d instructions (limit %d; effective thresholds warn=%d/error=%d)"
+                      fsig.fname size !fn_size_limit !fn_size_warn
+                      !fn_size_limit)
+                 ~file:inst.origin_file ~line:inst.expanded_line
+                 ~source_line:inst.source_line
+                 ?func:(Some (write_header fsig))
+                 ~hint:"split the function into smaller units, or replace mechanical repetition with a loop or a shared helper" ())
+          end
+          else if size > !fn_size_warn then
+            Printf.eprintf
+              "fn-size-guard: warning: function '%s' has %d instructions (limit %d; effective thresholds warn=%d/error=%d); split the function into smaller units\n%!"
+              fsig.fname size !fn_size_warn !fn_size_warn !fn_size_limit;
+          total + verify_func module_ fsig
+        end else total
+      in
+      verify_sigs module_ total rest
+
 let verify module_ =
   let t0 =
     if Sys.getenv_opt "SA_PROFILE" <> None then Unix.gettimeofday () else 0.0
@@ -1788,33 +1873,7 @@ let verify module_ =
   precheck_calls module_;
   if Sys.getenv_opt "SA_PROFILE" <> None then
     Printf.eprintf "[profile] precheck %.4fs\n%!" (Unix.gettimeofday () -. t0);
-  let total = ref 0 in
-  List.iter
-    (fun fsig ->
-       if has_body fsig then begin
-         let (lo, hi) = func_range module_ fsig in
-         let size = hi - lo in
-         if size > !fn_size_limit then begin
-           let inst = module_.insts.(lo) in
-           Trap.raise_report
-             (Trap.make Trap.Fn_size_limit_exceeded
-                ~message:
-                  (Printf.sprintf
-                     "fn-size-guard: error: function '%s' has %d instructions (limit %d; effective thresholds warn=%d/error=%d)"
-                     fsig.fname size !fn_size_limit !fn_size_warn
-                     !fn_size_limit)
-                ~file:inst.origin_file ~line:inst.expanded_line
-                ~source_line:inst.source_line
-                ?func:(Some (write_header fsig))
-                ~hint:"split the function into smaller units, or replace mechanical repetition with a loop or a shared helper" ())
-         end
-         else if size > !fn_size_warn then
-           Printf.eprintf
-             "fn-size-guard: warning: function '%s' has %d instructions (limit %d; effective thresholds warn=%d/error=%d); split the function into smaller units\n%!"
-             fsig.fname size !fn_size_warn !fn_size_warn !fn_size_limit;
-         total := !total + verify_func module_ fsig
-       end)
-    module_.sigs;
+  let total = verify_sigs module_ 0 module_.sigs in
   if Sys.getenv_opt "SA_PROFILE" <> None then begin
     Printf.eprintf "[profile] verify-body total %.4fs clones=%d joins=%d blocks=%d clone=%.4fs join=%.4fs process=%.4fs\n%!"
       (Unix.gettimeofday () -. t0) !stat_clones !stat_joins !stat_blocks
@@ -1822,4 +1881,4 @@ let verify module_ =
     Printf.eprintf "[profile] verify-sub collect=%.4fs pre=%.4fs\n%!"
       !tm_collect !tm_pre
   end;
-  !total
+  total
