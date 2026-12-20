@@ -5084,6 +5084,7 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
      (match found with
       | Some (ty, n) -> Resp.Bulk (Some (Printf.sprintf "Hash table stats for key %s:\n type: %s\n number of elements: %d\n" k ty n))
       | None -> if exists k then Resp.Error "ERR The specified key is not a hash, set or zset" else Resp.Error "ERR no such key")
+ | "DEBUG"::"ZIPMAP"::_, [_;_;k] -> if exists k then Resp.Bulk (Some "ZIPMAP") else Resp.Error "ERR no such key"
  | "DEBUG"::"HELP"::_, [_;_] -> Resp.Array (Some (List.map (fun s->Resp.Bulk (Some s)) ["DEBUG <subcommand> [<arg> ...]. Subcommands are:";"DIGEST\n    Return the SHA1 digest of the whole dataset.";"DIGEST-VALUE <key>\n    Return the SHA1 digest of the value of a key.";"HELP\n    Return this help.";"HTSTATS <key> [full]\n    Return hash table statistics for a hash, set or zset key.";"OBJECT <key>\n    Return object information.";"POPULATE <count> [<prefix>] [<size>]\n    Create <count> string keys named <prefix>:<i> with random values.";"RELOAD\n    Save the dataset to disk and reload it.";"SDSLEN <key>\n    Return SDS length information.";"SLEEP <seconds>\n    Sleep for the given number of seconds."]))
  | "DEBUG"::_, _ -> Resp.Error "ERR unknown subcommand or wrong number of arguments"
  | "MONITOR"::_, [_] -> Resp.Simple "OK"
