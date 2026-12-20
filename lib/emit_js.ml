@@ -1401,6 +1401,9 @@ function __panic(code, msg) {
   e.__sa_panic_msg = msg || "panic";
   throw e;
 }
+function $z(p) {
+  throw new Error("sa-js: bad pc " + p);
+}
 function __run_main() {
   try {
     __exit(__exit_code(f_main()));
@@ -35623,9 +35626,16 @@ let call_js ctx dst func args =
                     sa_std_last_error, sa_mem_*, \
                     malloc/memcpy family, sa_num_*_checked)")))
 
-(* One instruction -> JS statement(s).  [jump] maps a label to the
-   block index assignment; terminators return [true]. *)
-let inst_js ctx jump body =
+(* One instruction -> JS statement(s).  [jump] maps a label to its
+   block index; [next] is the fallthrough block index ([-1] for
+   the last block, whose fallthrough must hit [default]).
+   Terminators return [true].  Scaffolding census (connect
+   sample, 2026-12-20): [if(c){$p=A;break;}else{$p=B;break;}]
+   occurred 34071 times (1.27 MB); the ternary form below is
+   ~21 bytes shorter each and evaluates the same register
+   truthiness (Number and BigInt alike).  A jump to [next]
+   emits nothing: switch fallthrough enters the next case. *)
+let inst_js ctx jump next body =
   match body with
   | Label _ -> ("", false)
   | Alloc { dst; size; stack = _ } ->
@@ -35658,14 +35668,17 @@ let inst_js ctx jump body =
       (Printf.sprintf "%s=%s+%s;"
          (reg_name ctx dst) (num_reg_js ctx base) (num_js ctx off),
        false)
-  | Jmp label -> (jump label, true)
+  | Jmp label ->
+      let t = jump label in
+      if t = next then ("", true)
+      else (Printf.sprintf "$p=%d;break;" t, true)
   | Br { cond; then_label; else_label } ->
-      (Printf.sprintf "if(%s){%s}else{%s}"
+      (Printf.sprintf "$p=%s?%d:%d;break;"
          (reg_name ctx cond) (jump then_label) (jump else_label),
        true)
   | Br_null { reg; null_label; notnull_label } ->
-      (Printf.sprintf "if(!%s){%s}else{%s}"
-         (reg_name ctx reg) (jump null_label) (jump notnull_label),
+      (Printf.sprintf "$p=%s?%d:%d;break;"
+         (reg_name ctx reg) (jump notnull_label) (jump null_label),
        true)
   | Call { dst; func; args } -> (call_js ctx dst func args, false)
   | Call_indirect { dst; fn; args; carried_sig = _ } ->
@@ -36091,7 +36104,7 @@ let emit_function ctx sig_ =
     insts;
   let jump label =
     match Hashtbl.find_opt label_block label with
-    | Some i -> Printf.sprintf "$p=%d;break;" i
+    | Some i -> i
     | None ->
         raise
           (Emit_error
@@ -36118,30 +36131,35 @@ let emit_function ctx sig_ =
   emit ctx
     (Printf.sprintf "function %s(%s){\n" (fn_name ctx sig_.fname)
        (String.concat "," params));
+  (* Case bodies carry no top-level lexical declarations (the
+     only [const] a statement generator emits is inside its own
+     braces), so cases need no block braces; an unterminated
+     block falls through to the next case for free. *)
   if regs <> [] then
     emit ctx
       ("let "
        ^ String.concat "," (List.map (fun r -> reg_name ctx r ^ "=0") regs)
-       ^ ";\n");
-  emit ctx "let $p=0;\nfor(;;){\nswitch($p){\n";
+       ^ ",$p=0;\n")
+  else emit ctx "let $p=0;\n";
+  emit ctx "for(;;)switch($p){\n";
+  let nblocks = Array.length blocks in
   Array.iteri
     (fun i block ->
-      emit ctx (Printf.sprintf "case %d:{\n" i);
+      emit ctx (Printf.sprintf "case %d:\n" i);
+      let next = if i + 1 < nblocks then i + 1 else -1 in
       let terminated = ref false in
       List.iter
         (fun inst ->
           if not !terminated then begin
-            let stmt, term = inst_js ctx jump inst.body in
+            let stmt, term = inst_js ctx jump next inst.body in
             if stmt <> "" then emit ctx (stmt ^ "\n");
             if term then terminated := true
           end)
         block;
-      if not !terminated then
-        emit ctx (Printf.sprintf "$p=%d;break;\n" (i + 1));
-      emit ctx "}\n")
+      if not !terminated && next < 0 then
+        emit ctx (Printf.sprintf "$p=%d;break;\n" (i + 1)))
     blocks;
-  emit ctx
-    "default:throw new Error(\"sa-js: bad pc \"+$p);\n}\n}\n}\n"
+  emit ctx "default:$z($p);\n}\n}\n"
 
 let bytes_js s =
   let parts =
