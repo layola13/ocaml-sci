@@ -24465,6 +24465,104 @@ L_E:
     "eq=0 pref=-100 teq=0 tne=-1 neg=-1 pos=1 e=42\n\
      n0=0 nn0=0 nx0=0 ee=0 en=-97 ne=97 hi=31 hi2=-31 ff=254\n\
      nonul_vs_nul=0 nonul_vs_d=-100 embnul=0\n";
+  (* getenv (inventory66): next libc-direct name in muse's
+     call-surface order; emit_c is true glibc but the
+     interpreter rejected it as an unknown extern.  setenv/
+     unsetenv are not dual-end available (emit_c weak stub,
+     interp unknown extern), so both ends read a controlled
+     environment injected with Unix.putenv into this test
+     process (the emit_c child inherits it, the interpreter
+     reads it in-process): hit value, miss NULL, set-but-
+     empty non-NULL "" (first byte 0), name containing '='
+     NULL, empty name NULL, errno untouched, all measured
+     on host glibc 2.39.  The sa_env_set_var/remove_var
+     override table must not leak into getenv on either end
+     (emit_c keeps its own override table and never calls
+     setenv): overriding the hit name and setting the miss
+     name through sa_env_* leaves getenv reading the real
+     environment.  Names are unique to this case; the
+     injected values are blanked afterwards (Unix has no
+     unsetenv). *)
+  let getenv_src = {|@extern getenv(name: ptr) -> ptr
+@extern sa_env_set_var(k: ptr, klen: u64, v: ptr, vlen: u64) -> i32
+@extern sa_env_remove_var(k: ptr, klen: u64) -> i32
+@extern __errno_location() -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@const KHIT = utf8:"SA_INV66_HIT"
+@const KEMPTY = utf8:"SA_INV66_EMPTY"
+@const KMISS = utf8:"SA_INV66_MISS_XYZ"
+@const KEQ = utf8:"SA_INV66_HIT=x"
+@const KENAME = utf8:""
+@const OVR = utf8:"overwritten"
+@const F1 = utf8:"hit=%s miss=%d enull=%d ebyte=%d eqname=%d ename=%d e=%d\n"
+@const F2 = utf8:"ovr_set=%d hit2=%s ovr_rm=%d hit3=%s miss_set=%d miss2=%d miss_rm=%d miss3=%d e=%d\n"
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    store ep+0, 42 as i32
+    hit = call @getenv(&KHIT)
+    miss = call @getenv(&KMISS)
+    mn = eq miss, 0
+    emp = call @getenv(&KEMPTY)
+    en = eq emp, 0
+    eb = load emp+0 as u8
+    eqn = call @getenv(&KEQ)
+    eqv = eq eqn, 0
+    enn = call @getenv(&KENAME)
+    env = eq enn, 0
+    e = load ep+0 as i32
+    q = call @printf(&F1, hit, mn, en, eb, eqv, env, e)
+    !q
+    !mn
+    !en
+    !eb
+    !eqv
+    !env
+    !e
+    r1 = call @sa_env_set_var(&KHIT, 12, &OVR, 11)
+    hit2 = call @getenv(&KHIT)
+    r2 = call @sa_env_remove_var(&KHIT, 12)
+    hit3 = call @getenv(&KHIT)
+    r3 = call @sa_env_set_var(&KMISS, 17, &OVR, 11)
+    miss2 = call @getenv(&KMISS)
+    m2 = eq miss2, 0
+    r4 = call @sa_env_remove_var(&KMISS, 17)
+    miss3 = call @getenv(&KMISS)
+    m3 = eq miss3, 0
+    e = load ep+0 as i32
+    q = call @printf(&F2, r1, hit2, r2, hit3, r3, m2, r4, m3, e)
+    !q
+    !r1
+    !r2
+    !r3
+    !r4
+    !m2
+    !m3
+    !e
+    !hit
+    !miss
+    !emp
+    !eqn
+    !enn
+    !hit2
+    !hit3
+    !miss2
+    !miss3
+    !ep
+    return 0
+|} in
+  Unix.putenv "SA_INV66_HIT" "hello66";
+  Unix.putenv "SA_INV66_EMPTY" "";
+  run_case "getenv" (prelude ^ getenv_src) 0
+    "hit=hello66 miss=1 enull=0 ebyte=0 eqname=1 ename=1 e=42\n\
+     ovr_set=0 hit2=hello66 ovr_rm=0 hit3=hello66 miss_set=0 \
+     miss2=1 miss_rm=0 miss3=1 e=42\n";
+  expect_run "interp getenv" getenv_src 0
+    "hit=hello66 miss=1 enull=0 ebyte=0 eqname=1 ename=1 e=42\n\
+     ovr_set=0 hit2=hello66 ovr_rm=0 hit3=hello66 miss_set=0 \
+     miss2=1 miss_rm=0 miss3=1 e=42\n";
+  Unix.putenv "SA_INV66_HIT" "";
+  Unix.putenv "SA_INV66_EMPTY" "";
   (* sa_fmt_f64_shortest differential: generated C must match the
      interpreter f64_shortest_text byte for byte (shortest round-trip
      digits, fixed for -4 <= exp10 < 16 else scientific with signed

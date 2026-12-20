@@ -21040,6 +21040,57 @@ and call_builtin it name args =
              done;
              VInt (Int64.of_int !r)
          | _ -> raise (Runtime_error "strncmp expects pointers"))
+  | "getenv" ->
+      (* getenv (inventory66): next libc-direct name in muse's
+         call-surface order after strncmp; emit_c is true glibc
+         but the interpreter rejected it as an unknown extern
+         (loud safe-side mismatch).  glibc shape, measured on
+         the host glibc 2.39: a hit returns a pointer to the
+         value string, a miss returns NULL, a set-but-empty
+         variable returns a non-NULL pointer to "", an empty
+         name and a name containing '=' return NULL, errno is
+         untouched, and a NULL name segfaults (rc 139).  The
+         environment read is the real process environment
+         only (env_opt), NOT the sa_env_* override table:
+         emit_c's sa_cx_env_set_var/remove_var keep their own
+         override table and never call setenv, so glibc
+         getenv there does not observe sa_env_set_var either
+         (pinned both ends); setenv/unsetenv themselves are
+         not dual-end available (weak stub in emit_c, unknown
+         extern here) and are not added by this segment.  The
+         returned value is a fresh NUL-terminated copy block
+         per call, so a store through it does not write back
+         into environ the way glibc's borrowed pointer would.
+         Illegal names follow strchr/strncmp's loud trap:
+         NULL/non-pointer is a Runtime_error, a wild block or
+         negative offset is block_bytes Panic 105; a name
+         running to the block end follows the slack model
+         (@const blocks carry no trailing NUL). *)
+      (match need 0 with
+       | VPtr (b, off) ->
+           let bytes = block_bytes it (b, off) in
+           if Int64.compare off 0L < 0 then
+             raise
+               (Panic_exn (105, "null or invalid pointer dereference"));
+           let start = Int64.to_int off in
+           let i = ref start in
+           while !i < Bytes.length bytes && Bytes.get bytes !i <> '\000' do
+             incr i
+           done;
+           let name =
+             if start >= Bytes.length bytes then ""
+             else Bytes.sub_string bytes start (!i - start)
+           in
+           if name = "" || String.contains name '=' then null_ptr
+           else (match env_opt name with
+                 | None -> null_ptr
+                 | Some v ->
+                     let id = !(it.next_block) in
+                     incr it.next_block;
+                     Hashtbl.replace it.blocks id
+                       (Bytes.of_string (v ^ "\000"));
+                     VPtr (id, 0L))
+       | _ -> raise (Runtime_error "getenv expects a pointer"))
   | "printf" ->
       ignore (need 0);
       let s = interp_format ~name:"printf" ~fmt_idx:0 it args in
