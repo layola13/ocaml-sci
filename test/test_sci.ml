@@ -25704,6 +25704,161 @@ L_E:
 |} in
   run_case "exit" exit_src 3 "";
   expect_run "interp exit" exit_src 3 "";
+  (* read (inventory75): first fd-family name after the
+     muse 72954 pricing of read/write/open/close/dup;
+     emit_c is true libc read but the interpreter
+     rejected it as an unknown extern, and the C end
+     compiled implicit (no preamble declaration --
+     measured with -Werror=implicit-function-declaration;
+     emit_c now self-declares read beside readlink).
+     Raw fd numbers are host fd numbers on both ends,
+     so stdin is the shared fixture: count 0 returns 0
+     without consuming (buf guard and errno preset 42
+     untouched); read(0,buf,3) takes "abc" with the
+     guard past the span untouched; an interior buf
+     takes "defg" with both guards untouched; a
+     64-count read short-reads the remaining "hij"
+     (partial transfer); the next read is EOF 0 with
+     errno untouched; invalid and negative fds fail
+     -1/EBADF with buf untouched; count 0 on an
+     invalid fd with NULL buf still fails -1/EBADF
+     (fd validation is the syscall's); an fd of 2^32
+     truncates to 0 (declared i32 ABI) and reads EOF;
+     a count of 2^64-1 fails -1/EFAULT after fd
+     validation; NULL buf with count 0 on fd 0
+     returns 0.  Success/EOF/count-0 leave errno at
+     the preset 42 throughout.  Null/wild buf with
+     count>0 (glibc EFAULT) is loud in the interpreter
+     and not pinned, the file_buf safe side. *)
+  let read_src = {|@extern read(fd: i32, buf: ptr, count: u64) -> i64
+@extern strncmp(a: ptr, b: ptr, n: u64) -> i32
+@extern __errno_location() -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@const F = utf8:"r0=%ld r1=%ld c1=%ld g1=%ld r2=%ld c2=%ld g2=%ld r3=%ld c3=%ld g3=%ld eof=%ld bad=%ld neg=%ld bad0=%ld wrap=%ld huge=%ld null0=%ld e=%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d\n"
+@const ABC = utf8:"abc"
+@const DEFG = utf8:"defg"
+@const HIJ = utf8:"hij"
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    buf = stack_alloc 64
+    buf2 = stack_alloc 64
+    store buf+0, 90 as u8
+    store ep+0, 42 as i32
+    r0 = call @read(0, buf, 0)
+    e0 = load ep+0 as i32
+    b0 = load buf+0 as u8
+    q0 = eq b0, 90
+    store buf+3, 88 as u8
+    store ep+0, 42 as i32
+    r1 = call @read(0, buf, 3)
+    e1 = load ep+0 as i32
+    c1r = call @strncmp(buf, &ABC, 3)
+    c1 = eq c1r, 0
+    gv1 = load buf+3 as u8
+    g1 = eq gv1, 88
+    store buf2+7, 87 as u8
+    store buf2+12, 86 as u8
+    inner = ptr_add buf2, 8
+    store ep+0, 42 as i32
+    r2 = call @read(0, inner, 4)
+    e2 = load ep+0 as i32
+    c2r = call @strncmp(inner, &DEFG, 4)
+    c2 = eq c2r, 0
+    gv2a = load buf2+7 as u8
+    gv2b = load buf2+12 as u8
+    g2a = eq gv2a, 87
+    g2b = eq gv2b, 86
+    g2 = add g2a, g2b
+    store buf+3, 85 as u8
+    store ep+0, 42 as i32
+    r3 = call @read(0, buf, 64)
+    e3 = load ep+0 as i32
+    c3r = call @strncmp(buf, &HIJ, 3)
+    c3 = eq c3r, 0
+    gv3 = load buf+3 as u8
+    g3 = eq gv3, 85
+    store ep+0, 42 as i32
+    eofr = call @read(0, buf, 64)
+    e4 = load ep+0 as i32
+    store buf+0, 84 as u8
+    store ep+0, 42 as i32
+    bad = call @read(9999, buf, 4)
+    e5 = load ep+0 as i32
+    bv = load buf+0 as u8
+    bq = eq bv, 84
+    bad = add bad, bq
+    bad = sub bad, 1
+    store ep+0, 42 as i32
+    neg = call @read(-1, buf, 4)
+    e6 = load ep+0 as i32
+    store ep+0, 42 as i32
+    bad0 = call @read(9999, 0, 0)
+    e7 = load ep+0 as i32
+    store ep+0, 42 as i32
+    wrap = call @read(4294967296, buf, 4)
+    e8 = load ep+0 as i32
+    store ep+0, 42 as i32
+    huge = call @read(0, buf, 18446744073709551615)
+    e9 = load ep+0 as i32
+    store ep+0, 42 as i32
+    null0 = call @read(0, 0, 0)
+    e10 = load ep+0 as i32
+    r0 = add r0, q0
+    r0 = sub r0, 1
+    q = call @printf(&F, r0, r1, c1, g1, r2, c2, g2, r3, c3, g3, eofr, bad, neg, bad0, wrap, huge, null0, e0, e1, e2, e3, e4, e5, e6, e7, e8, e9, e10)
+    !q
+    !r0
+    !r1
+    !c1
+    !g1
+    !r2
+    !c2
+    !g2
+    !r3
+    !c3
+    !g3
+    !eofr
+    !bad
+    !neg
+    !bad0
+    !wrap
+    !huge
+    !null0
+    !e0
+    !e1
+    !e2
+    !e3
+    !e4
+    !e5
+    !e6
+    !e7
+    !e8
+    !e9
+    !e10
+    !q0
+    !b0
+    !c1r
+    !gv1
+    !c2r
+    !gv2a
+    !gv2b
+    !g2a
+    !g2b
+    !c3r
+    !gv3
+    !bv
+    !bq
+    !inner
+    !buf2
+    !buf
+    !ep
+    return 0
+|} in
+  run_case ~stdin:"abcdefghij" "read" (prelude ^ read_src) 0
+    "r0=0 r1=3 c1=1 g1=1 r2=4 c2=1 g2=2 r3=3 c3=1 g3=1 eof=0 bad=-1 neg=-1 bad0=-1 wrap=0 huge=-1 null0=0 e=42,42,42,42,42,9,9,9,42,14,42\n";
+  expect_run_stdin "interp read" read_src "abcdefghij" 0
+    "r0=0 r1=3 c1=1 g1=1 r2=4 c2=1 g2=2 r3=3 c3=1 g3=1 eof=0 bad=-1 neg=-1 bad0=-1 wrap=0 huge=-1 null0=0 e=42,42,42,42,42,9,9,9,42,14,42\n";
   (* sa_fmt_f64_shortest differential: generated C must match the
      interpreter f64_shortest_text byte for byte (shortest round-trip
      digits, fixed for -4 <= exp10 < 16 else scientific with signed

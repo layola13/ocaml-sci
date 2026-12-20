@@ -21879,6 +21879,93 @@ and call_builtin it name args =
          an unbuffered callback, so glibc's flush-on-exit
          has no observable counterpart. *)
       raise (Exit_exn (Int64.to_int (to_int64 (need 0))))
+  | "read" ->
+      (* read (inventory75): first fd-family name (muse
+         72954 priced read/write/open/close/dup, then
+         read); emit_c is true libc read but the
+         interpreter rejected it as an unknown extern.
+         The fd model needs no table: raw fd numbers are
+         already host fd numbers here (fileno/mkstemp
+         return them, fdopen/sa_std_fd_* take them,
+         sa_fd_write writes them), so one Unix.read on
+         the truncated i32 fd inherits kernel offset,
+         aliasing, partial transfer and blocking.
+         count=0 is a real zero-length syscall, so fd
+         validation matches glibc (valid 0, invalid or
+         write-only -1/EBADF, directory -1/EISDIR, buf
+         unvalidated).  A signed-negative count
+         (>= 2^63 as size_t) is -1/EFAULT after fd
+         validation (measured glibc: EBADF still wins,
+         directory gives EFAULT not EISDIR), via a
+         zero-length probe.  The transfer caps at the
+         destination block remainder, never writing
+         past it: where C would overrun the allocation
+         (UB) this returns a legal short read, exact
+         whenever the available data fits.  Null/wild/
+         at-end buf with count>0 fails loudly (glibc
+         EFAULT, or 0 at EOF; the file_buf safe side).
+         Stdio pushback (ungetc/scanf slot) is invisible
+         to raw read, as in glibc.  Failure sets the
+         modelled errno; success and EOF leave it. *)
+      let fdnum =
+        Int32.to_int (Int64.to_int32 (to_int64 (need 0)))
+      in
+      let fd : Unix.file_descr = Obj.magic fdnum in
+      let count = to_int64 (need 2) in
+      let probe () =
+        let dummy = Bytes.create 1 in
+        try
+          ignore (Unix.read fd dummy 0 0);
+          None
+        with
+        | Unix.Unix_error (e, _, _) -> Some e
+        | _ -> Some Unix.EIO
+      in
+      if count < 0L then begin
+        (match probe () with
+         | Some Unix.EBADF -> errno_set it 9
+         | _ -> errno_set it 14);
+        VInt (-1L)
+      end else if count = 0L then
+        (match probe () with
+         | None -> VInt 0L
+         | Some e ->
+             errno_set_unix it e;
+             VInt (-1L))
+      else
+        (match decode_ptr it (need 1) with
+         | Some (b, off) when b <> 0 ->
+             let bytes = block_bytes it (b, off) in
+             if Int64.compare off 0L < 0
+                || Int64.compare off
+                     (Int64.of_int (Bytes.length bytes))
+                   >= 0
+             then
+               raise
+                 (Runtime_error
+                    "read: buffer pointer out of bounds");
+             let start = Int64.to_int off in
+             let remaining = Bytes.length bytes - start in
+             let want =
+               if Int64.compare count
+                    (Int64.of_int remaining) > 0
+               then remaining
+               else Int64.to_int count
+             in
+             (try
+                let n = Unix.read fd bytes start want in
+                clear_overlay_range it b off n;
+                VInt (Int64.of_int n)
+              with
+              | Unix.Unix_error (e, _, _) ->
+                  errno_set_unix it e;
+                  VInt (-1L)
+              | _ ->
+                  errno_set it 5;
+                  VInt (-1L))
+         | _ ->
+             raise
+               (Runtime_error "read: expected buffer pointer"))
   | "printf" ->
       ignore (need 0);
       let s = interp_format ~name:"printf" ~fmt_idx:0 it args in
