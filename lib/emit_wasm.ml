@@ -4462,61 +4462,75 @@ let rewrite_copies it lay returns_owning (sig_ : func_sig) insts
    escaped by the store itself, so the assign alias is escaped
    too and dst's release stays a no-op, exactly as for the
    load it replaces. *)
-let rewrite_store_load it fallible_regs insts =
-  let last_store = ref None in
-  let clear () = last_store := None in
-  List.map
-    (fun inst ->
-       let out =
-         match inst.body with
-         | Load { dst; base; offset; ty; is_take = false }
-           when ty = I64 (* U64 load: assign would lose the
-                            unsigned prim (census 388/389) *)
-                && not fallible_regs.(id_of it base) ->
-             (match !last_store with
-              | Some (b, o, value)
-                when b = base && o = offset
-                     && (match value with
-                         | Reg r -> not fallible_regs.(id_of it r)
-                         | Imm _ | Imm_u _ -> true
-                         | _ -> false) ->
-                  if dst = base
-                     || (match value with Reg r -> dst = r | _ -> false)
-                  then clear ();
-                  { inst with body = Assign { dst; src = value } }
-              | _ -> inst)
-         | _ -> inst
-       in
-       (match inst.body with
+(* unit 161: top-level state-passing (was last_store ref +
+   clear closure + List.map closure per function); the
+   rewritten list is only materialized when a load actually
+   forwards, otherwise the input list is returned as-is.
+   State transitions transcribed exactly, including the
+   clear-then-recheck order on a forwarded load. *)
+let rec rsl_walk it fallible_regs last_store changed acc = function
+  | [] -> (changed, List.rev acc)
+  | inst :: rest ->
+      let (out, last_store, changed) =
+        match inst.body with
+        | Load { dst; base; offset; ty; is_take = false }
+          when ty = I64 (* U64 load: assign would lose the
+                           unsigned prim (census 388/389) *)
+               && not fallible_regs.(id_of it base) ->
+            (match last_store with
+             | Some (b, o, value)
+               when b = base && o = offset
+                    && (match value with
+                        | Reg r -> not fallible_regs.(id_of it r)
+                        | Imm _ | Imm_u _ -> true
+                        | _ -> false) ->
+                 let last_store =
+                   if dst = base
+                      || (match value with Reg r -> dst = r | _ -> false)
+                   then None
+                   else last_store
+                 in
+                 ({ inst with body = Assign { dst; src = value } },
+                  last_store, true)
+             | _ -> (inst, last_store, changed))
+        | _ -> (inst, last_store, changed)
+      in
+      let last_store =
+        match inst.body with
         | Store { base; offset; value; ty; move = _ }
           when (match ty with
                 | None | Some I64 | Some U64 -> true
                 | Some _ -> false) ->
-            last_store := Some (base, offset, value)
+            Some (base, offset, value)
         | Store _ | Atomic_store _ | Atomic_rmw _ | Cmpxchg _
         | Atomic_load _ | Call _ | Call_indirect _ | Alloc _
         | Release _ | Memcpy _ | Memmove _ | Memset _ | Transfer _
         | Label _ | Jmp _ | Br _ | Br_null _ | Return _
-        | Early_return | Panic _ | Panic_msg _ | Fence _ -> clear ()
+        | Early_return | Panic _ | Panic_msg _ | Fence _ -> None
         | Move_inst r ->
-            (match !last_store with
-             | Some (b, _, Reg s) when r = b || r = s -> clear ()
-             | Some (b, _, _) when r = b -> clear ()
-             | _ -> ())
+            (match last_store with
+             | Some (b, _, Reg s) when r = b || r = s -> None
+             | Some (b, _, _) when r = b -> None
+             | _ -> last_store)
         | _ ->
             (* redefinition of base or the stored register
                invalidates the forwarded value *)
-            (match !last_store with
+            (match last_store with
              | Some (b, _, value) ->
                  let defs = def_dsts inst.body in
                  if List.mem b defs
                     || (match value with
                         | Reg s -> List.mem s defs
                         | _ -> false)
-                 then clear ()
-             | None -> ()));
-       out)
-    insts
+                 then None
+                 else last_store
+             | None -> None)
+      in
+      rsl_walk it fallible_regs last_store changed (out :: acc) rest
+
+let rewrite_store_load it fallible_regs insts =
+  let (changed, out) = rsl_walk it fallible_regs None false [] insts in
+  if changed then out else insts
 
 (* unit 27 single-use stack forwarding: a producer whose dst has
    exactly one operand use, in the next instruction (modulo
@@ -5963,6 +5977,69 @@ let expand_inline_calls m lay (insts : instruction list) =
   end
   else (insts, false)
 
+let rec seg_split segment_of_label segments_rev current_rev seg_count =
+  function
+  | [] -> List.rev current_rev :: segments_rev
+  | inst :: rest ->
+      (match inst.body with
+       | Label label ->
+           let (segments_rev, current_rev, seg_count) =
+             if current_rev <> [] || seg_count > 0 then
+               (List.rev current_rev :: segments_rev, [], seg_count + 1)
+             else
+               (* first label opens segment 0 without an empty
+                  pre-segment *)
+               (segments_rev, current_rev, seg_count)
+           in
+           if not (Hashtbl.mem segment_of_label label) then
+             Hashtbl.add segment_of_label label seg_count;
+           seg_split segment_of_label segments_rev
+             (inst :: current_rev) seg_count rest
+       | _ ->
+           seg_split segment_of_label segments_rev
+             (inst :: current_rev) seg_count rest)
+
+(* unit 162: locals/status/run-length in one walk over
+   regs/reg_ids (was combine+filter+map for status pairs,
+   filteri+map+append chains for local wtys, fold+rev for
+   runs, and a prim_of_reg string-hash lookup per extra reg
+   -- reg_ids already carry the intern id prim_of_reg would
+   find, so reg_prim.(id) is the same value).  Status order,
+   status_index, wty order and RLE runs identical. *)
+let rle_push runs n w =
+  if n <= 0 then runs
+  else
+    match runs with
+    | (m, w') :: rest when w' = w -> (m + n, w) :: rest
+    | _ -> (n, w) :: runs
+
+let rec locals_walk reg_prim fallible_regs status_index status_base
+    n_params i status_count runs regs reg_ids =
+  match regs, reg_ids with
+  | [], [] -> (status_count, runs)
+  | _ :: rs, id :: ids ->
+      let (status_count) =
+        if id < Array.length fallible_regs && fallible_regs.(id)
+        then begin
+          status_index.(id) <- status_base + status_count;
+          status_count + 1
+        end
+        else status_count
+      in
+      let runs =
+        if i >= n_params then
+          rle_push runs 1
+            (if id < Array.length reg_prim then
+               match reg_prim.(id) with
+               | Some t -> wty_of_prim t
+               | None -> WI64
+             else WI64)
+        else runs
+      in
+      locals_walk reg_prim fallible_regs status_index status_base
+        n_params (i + 1) status_count runs rs ids
+  | _ -> (status_count, runs)
+
 let emit_function it m lay type_index_of returns_owning alloc_helper
     release_helper fresh_helper (sig_ : func_sig) : Buffer.t =
   let prof_t0 = Sys.time () in
@@ -6052,32 +6129,14 @@ let emit_function it m lay type_index_of returns_owning alloc_helper
   let insts = rewrite_store_load it fallible_regs insts in
   profile_since 1 prof_t0;
   let prof_t0 = Sys.time () in
-  (* split into label segments *)
-  let segments = ref [] in
-  let current = ref [] in
+  (* split into label segments; unit 161: top-level walk
+     (was segments/current/seg_count refs + flush and iter
+     closures per function), flush order identical *)
   let segment_of_label = Hashtbl.create 16 in
-  let seg_count = ref 0 in
-  let flush () =
-    segments := List.rev !current :: !segments;
-    current := [];
-    incr seg_count
+  let segments =
+    Array.of_list
+      (List.rev (seg_split segment_of_label [] [] 0 insts))
   in
-  List.iter
-    (fun inst ->
-       match inst.body with
-       | Label label ->
-           if !current <> [] || !seg_count > 0 then flush ()
-           else begin
-             (* first label opens segment 0 without an empty pre-segment *)
-             ()
-           end;
-           if not (Hashtbl.mem segment_of_label label) then
-             Hashtbl.add segment_of_label label !seg_count;
-           current := inst :: !current
-       | _ -> current := inst :: !current)
-    insts;
-  flush ();
-  let segments = Array.of_list (List.rev !segments) in
   let n_segments = Array.length segments in
   profile_since 10 prof_t0;
   let prof_t0 = Sys.time () in
@@ -6145,17 +6204,15 @@ let emit_function it m lay type_index_of returns_owning alloc_helper
          && (release_helper = None || fresh_regs.(i)))
       release_ids
   in
-  let status_pairs =
-    List.filter
-      (fun (_, id) -> id < Array.length fallible_regs && fallible_regs.(id))
-      (List.combine regs reg_ids)
-  in
-  let status_regs = List.map fst status_pairs in
   let n_params = List.length sig_.params in
   let status_base = List.length regs in
   let status_index = Array.make (intern_size it) (-1) in
-  List.iteri
-    (fun i (_, id) -> status_index.(id) <- status_base + i) status_pairs;
+  (* unit 162: one walk fills status_index and the extra-reg
+     wty runs (reversed) *)
+  let (status_count, extra_runs_rev) =
+    locals_walk reg_prim fallible_regs status_index status_base
+      n_params 0 0 [] regs reg_ids
+  in
   (* scratch locals only when this function emits the inline bodies
      that use them (unit 20: helper call sites need none) *)
   let need_aux = has_alloc || has_inline_release in
@@ -6164,7 +6221,7 @@ let emit_function it m lay type_index_of returns_owning alloc_helper
     (alloc_helper = None && has_alloc) || has_cmpxchg_ok || has_indirect
   in
   let need_tmp32 = has_cmpxchg_ok in
-  let pc_local = status_base + List.length status_regs in
+  let pc_local = status_base + status_count in
   let tmp_local = pc_local + 1 in
   let tmp32_local = tmp_local + (if need_tmp then 1 else 0) in
   let aux_local = tmp32_local + (if need_tmp32 then 1 else 0) in
@@ -6183,23 +6240,16 @@ let emit_function it m lay type_index_of returns_owning alloc_helper
   in
   let body = Buffer.create 1024 in
   (* locals: regs beyond params, status, pc (i32), scratch as needed;
-     unit 20: adjacent same-type locals share one run entry *)
-  let extra_regs = List.filteri (fun i _ -> i >= n_params) regs in
-  let local_wtys =
-    List.map (fun r -> wty_of_prim (prim_of_reg ctx r)) extra_regs
-    @ List.map (fun _ -> WI64) status_regs
-    @ [ WI32 (* pc *) ]
-    @ (if need_tmp then [ WI64 ] else [])
-    @ (if need_tmp32 then [ WI32 ] else [])
-    @ (if need_aux then [ WI64; WI64; WI64; WI64; WI64; WI64; WI64; WI64 ] else [])
-  in
+     unit 20: adjacent same-type locals share one run entry;
+     unit 162: extra runs from locals_walk, tail runs pushed
+     onto the reversed accumulator in wty order *)
   let runs =
-    List.fold_left
-      (fun acc w ->
-         match acc with
-         | (n, w') :: rest when w' = w -> (n + 1, w) :: rest
-         | _ -> (1, w) :: acc)
-      [] local_wtys
+    extra_runs_rev
+    |> (fun r -> rle_push r status_count WI64)
+    |> (fun r -> rle_push r 1 WI32 (* pc *))
+    |> (fun r -> if need_tmp then rle_push r 1 WI64 else r)
+    |> (fun r -> if need_tmp32 then rle_push r 1 WI32 else r)
+    |> (fun r -> if need_aux then rle_push r 8 WI64 else r)
     |> List.rev
   in
   vec_len body (List.length runs);
