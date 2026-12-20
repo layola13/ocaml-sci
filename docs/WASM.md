@@ -3183,3 +3183,22 @@ examples186 705,535B 哈希不变。
 普查 1942/1942，test_wasm 76/76，
 缺口 0。契约项仍等裁决。详见
 RESULT-WASM-UNIT174.md。
+
+## unit175 自选热点
+
+定价（机器约 2× 慢，相对值）：
+963 collect_file 21.2、collect_macros
+20.2；si assign_call 10.0、assign_op
+3.2；si_build whole 22.7、analyses
+16.2。落地：op 操作数 span 化
+（ca_scan_spans + value_of_span，
+trap 序保留，漂移披露）；emit
+owning/escaped/fresh 闭包顶层化
+（mark_params/ow_candidates/
+clear_ids/alias_pass，owning_fresh
+复用 fr_segs_walk，累计 si_build
+-2.5% 方向一致）。探针 380 例逐字同。
+examples186 705,535B 哈希不变。
+普查 1942/1942，test_wasm 76/76，
+缺口 0。契约项仍等裁决。详见
+RESULT-WASM-UNIT175.md。
