@@ -1641,10 +1641,17 @@ type sq_route_target =
      name); the statement text already names the
      synthetic tables, execution borrows copies of
      the foreign tables into the target schema
-     under those names (see sq_write_prepare) *)
+     under those names (see sq_write_prepare).
+     Unit 126: the bool records whether the
+     borrowed tables fit the ASM target's free
+     table slots plus its evictable slots (see
+     sq_route), so an over-bound borrowing write
+     can still be name-validated before the
+     read-only judgement, as SQLite orders it *)
   | Sq_route_write of string option
                       * (string option * string
                          * string) list
+                      * bool
   (* unit 117: DROP ... IF EXISTS naming an
      unknown (or temp) schema is a no-op in
      SQLite; the schema name rides along so a
@@ -15509,6 +15516,36 @@ let sq_execute_top db binds stmt =
        if db.sq_txn = None then sq_persist_save db);
   result
 
+(* unit 126: does [text] mention [name] as a whole
+   identifier token (ASCII, case-insensitive)?
+   Mirrors the ASM .Lsq_write_contains_ident scan
+   over the target schema's live view / trigger
+   definitions when it picks a table slot
+   to evict for an over-bound borrowing write's
+   name validation *)
+let sq_contains_ident text name =
+  let n = String.length text in
+  let m = String.length name in
+  let is_start c =
+    (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
+    || c = '_'
+  in
+  let is_ident c =
+    is_start c || (c >= '0' && c <= '9')
+  in
+  let rec go i =
+    if i >= n then false
+    else if is_start text.[i] then begin
+      let j = ref i in
+      while !j < n && is_ident text.[!j] do incr j done;
+      (!j - i = m
+       && sq_upper (String.sub text i m)
+          = sq_upper name)
+      || go !j
+    end else go (i + 1)
+  in
+  m > 0 && go 0
+
 (* unit 113 schema routing, unit 114 cross-schema
    SELECT, unit 115 cross-schema INSERT..SELECT /
    CTAS write surface, unit 116 cross-schema
@@ -15586,10 +15623,15 @@ let sq_execute_top db binds stmt =
    (view / trigger / FK / DDL),
    more than four distinct referenced tables in
    a cross-schema SELECT (the ASM merged slot
-   holds four), a cross-schema write whose
-   target tables plus borrowed foreign tables
-   (plus the CTAS new table) exceed four (the
-   ASM target slot holds four), a same-name
+   holds four), a writable cross-schema write
+   whose target tables plus borrowed foreign
+   tables (plus the CTAS new table) exceed four
+   (the ASM target slot holds four; unit 126:
+   name validation and the read-only judgement
+   precede this execution bound, so a read-only
+   target, a prepare and an EXPLAIN still answer
+   8 / success / plan unless no target slot can
+   be evicted for validation), a same-name
    table from two schemas among the source
    references of one cross statement (SQLite
    allows it with three-part references), a
@@ -16611,7 +16653,99 @@ let rec sq_route db sql =
                      ^ String.sub cur stop
                          (String.length cur - stop))
                 replacements;
-              Sq_route_write (target_schema, borrowed)
+              (* unit 126: can the borrowed tables be
+                 name-validated in the ASM target's
+                 four table slots?  Free slots first,
+                 then evictable slots: a target table
+                 that is not the write target, not a
+                 same-schema source reference, not
+                 mentioned as an identifier in any
+                 view / trigger definition of the
+                 target schema (its materialized view
+                 or a trigger body could need it), not
+                 a FOREIGN KEY parent (or parent
+                 column) of the write target, and --
+                 for a CTAS -- carrying no index named
+                 as the new table.  The ASM eviction
+                 (.Lsq_write_borrow) applies the same
+                 rules; when no slot can be evicted
+                 the over-bound write still errors 1
+                 before the read-only judgement, a
+                 documented residual bound *)
+              let validation_ok =
+                let def_texts =
+                  List.concat_map
+                    (fun v ->
+                       v.sq_v_name
+                       :: (match v.sq_v_cols with
+                           | Some cols -> cols
+                           | None -> [])
+                       @ [ v.sq_v_text ])
+                    target_db.sq_views
+                  @ List.concat_map
+                      (fun tr ->
+                         tr.sq_tr_name
+                         :: tr.sq_tr_table
+                         :: (match tr.sq_tr_when with
+                             | Some w -> [ w ]
+                             | None -> [])
+                         @ tr.sq_tr_body)
+                      target_db.sq_triggers
+                in
+                let fk_texts =
+                  match sq_table_of target_db
+                          !write_target_name with
+                  | None -> []
+                  | Some t ->
+                      List.concat_map
+                        (fun fk ->
+                           fk.sq_fk_parent
+                           :: (match fk.sq_fk_pcols with
+                               | Some cols -> cols
+                               | None -> []))
+                        t.sq_fks
+                in
+                let evictable t =
+                  sq_upper t.sq_name
+                  <> sq_upper !write_target_name
+                  && not
+                       (List.exists
+                          (fun (schema, table) ->
+                             same_schema schema
+                               target_schema
+                             && sq_upper table
+                                = sq_upper t.sq_name)
+                          !refs)
+                  && not
+                       (List.exists
+                          (fun text ->
+                             sq_contains_ident text
+                               t.sq_name)
+                          (def_texts @ fk_texts))
+                  && not
+                       (!write_kind = 2
+                        && List.exists
+                             (fun ix ->
+                                sq_upper ix.sq_ix_table
+                                = sq_upper t.sq_name
+                                && sq_upper ix.sq_ix_name
+                                   = sq_upper
+                                       !write_target_name)
+                             target_db.sq_indexes)
+                in
+                let free =
+                  4 - List.length target_db.sq_tables
+                in
+                let evictable_count =
+                  List.length
+                    (List.filter evictable
+                       target_db.sq_tables)
+                in
+                List.length borrowed
+                <= free + evictable_count
+              in
+              Sq_route_write
+                (target_schema, borrowed, validation_ok)
             end
           end
         end else
@@ -16657,16 +16791,33 @@ let sq_attached_db db name =
    already-exists path, source unresolved, as
    SQLite).  Bound: target tables + borrowed
    tables + the CTAS new table at most four (the
-   ASM target slot), error 1 beyond *)
-let sq_write_prepare db target_schema borrowed stmt =
+   ASM target slot), error 1 beyond.  Unit 126:
+   the bound is an execution bound, judged after
+   name resolution and the read-only judgement,
+   as SQLite orders them: a validation-only run
+   ([exec] false -- prepare, EXPLAIN) and a
+   read-only / query_only target build the merged
+   view anyway so the caller validates names (1)
+   and then fails SQLITE_READONLY (8); only a
+   writable execution errors 1 on the bound.
+   When the borrowed tables cannot even be
+   name-validated in the ASM target's slots
+   ([validation_ok] false, see sq_route) the
+   over-bound write still errors 1 first, a
+   documented residual bound *)
+let sq_write_prepare db target_schema borrowed
+    validation_ok exec stmt =
   let target_db =
     match target_schema with
     | None -> db
     | Some name -> sq_attached_db db name
   in
   let ctas_taken =
+    (* unit 126: an EXPLAIN of a taken CTAS skips
+       the borrowing too, as the ASM route does *)
     match stmt with
-    | Sq_ctas (_, tname, _, _) ->
+    | Sq_ctas (_, tname, _, _)
+    | Sq_explain (_, Sq_ctas (_, tname, _, _), _) ->
         not (sq_catalog_name tname)
         && (sq_table_of target_db tname <> None
             || sq_view_of target_db tname <> None)
@@ -16678,6 +16829,10 @@ let sq_write_prepare db target_schema borrowed stmt =
       match stmt with Sq_ctas _ -> 1 | _ -> 0 in
     if List.length target_db.sq_tables
        + List.length borrowed + extra > 4
+       && (not validation_ok
+           || (exec
+               && not (target_db.sq_readonly
+                       || target_db.sq_query_only)))
     then raise (Sq_error 1);
     let borrowed_tables =
       List.map
@@ -16723,9 +16878,11 @@ let sq_route_db db target stmt =
   | Sq_route_main -> db
   | Sq_route_noop _ -> db
   | Sq_route_schema name -> sq_attached_db db name
-  | Sq_route_write (target_schema, borrowed) ->
+  | Sq_route_write (target_schema, borrowed,
+                    validation_ok) ->
       let (_, merged, _) =
-        sq_write_prepare db target_schema borrowed stmt
+        sq_write_prepare db target_schema borrowed
+          validation_ok false stmt
       in
       merged
   | Sq_route_cross refs ->
@@ -17001,7 +17158,7 @@ let sq_execute_conn db binds schema stmt =
                  sq_validate_prepare attached inner;
                  (attached, [])
              | None -> (db, []))
-        | Sq_route_write (_, borrowed) ->
+        | Sq_route_write (_, borrowed, _) ->
             let routed = sq_route_db db schema stmt in
             sq_validate_prepare routed inner;
             (routed, borrowed)
@@ -17022,9 +17179,11 @@ let sq_execute_conn db binds schema stmt =
            sq_execute_top (sq_attached_db db name)
              binds stmt
        | None -> None)
-  | Sq_route_write (target_schema, borrowed) ->
+  | Sq_route_write (target_schema, borrowed,
+                    validation_ok) ->
       let (target_db, merged, skip) =
-        sq_write_prepare db target_schema borrowed stmt
+        sq_write_prepare db target_schema borrowed
+          validation_ok true stmt
       in
       if skip then sq_execute_top target_db binds stmt
       else begin
