@@ -3712,19 +3712,67 @@ let owning_fresh_of it lay returns_owning (sig_ : func_sig) segments insts =
   profile_since 22 prof_t0;
   (owning, fresh)
 
+(* unit 176: compute_returns_owning closure surfaces at top
+   level (was for_all/iter/exists/iteri/List.init closures +
+   refs per function per round).  Scan orders, tick points
+   and verdicts identical; prescan may stop once bad and
+   has_release are both set (the old loop only set flags). *)
+let rec ro_scan it owning = function
+  | [] -> true
+  | inst :: rest ->
+      (match inst.body with
+       | Return (Some (Reg r)) -> owning.(id_of it r)
+       | Return (Some (Imm 0L)) | Return (Some (Imm_u 0L)) -> true
+       | Return None -> true (* void payload is 0 *)
+       | Return (Some _) -> false
+       | Early_return -> false
+       | _ -> true)
+      && ro_scan it owning rest
+
+let rec ro_dirty proven_tick last = function
+  | [] -> false
+  | ci :: rest -> proven_tick.(ci) > last || ro_dirty proven_tick last rest
+
+let rec ro_callees_walk index_of stamp mark acc = function
+  | [] -> acc
+  | inst :: rest ->
+      let callee =
+        match inst.body with
+        | Call { func; _ } -> Some func
+        | Call_indirect { carried_sig = Some nm; _ } -> Some nm
+        | _ -> None
+      in
+      (match callee with
+       | Some f ->
+           (match Hashtbl.find_opt index_of f with
+            | Some ci ->
+                if stamp.(ci) <> mark then begin
+                  stamp.(ci) <- mark;
+                  ro_callees_walk index_of stamp mark (ci :: acc) rest
+                end
+                else ro_callees_walk index_of stamp mark acc rest
+            | None -> ro_callees_walk index_of stamp mark acc rest)
+       | None -> ro_callees_walk index_of stamp mark acc rest)
+
+let rec ro_insts_slice insts k stop acc =
+  if k < stop then ro_insts_slice insts (k + 1) stop (insts.(k) :: acc)
+  else List.rev acc
+
+let rec ro_prescan_scan insts k stop bad has_release =
+  if k >= stop || (bad && has_release) then (bad, has_release)
+  else
+    match insts.(k).body with
+    | Return (Some (Reg _)) | Return (Some (Imm 0L))
+    | Return (Some (Imm_u 0L)) | Return None ->
+        ro_prescan_scan insts (k + 1) stop bad has_release
+    | Return (Some _) | Early_return ->
+        ro_prescan_scan insts (k + 1) stop true has_release
+    | Release _ -> ro_prescan_scan insts (k + 1) stop bad true
+    | _ -> ro_prescan_scan insts (k + 1) stop bad has_release
+
 let returns_owning_of it (sig_ : func_sig) insts owning =
   if sig_.return_ty = Void || is_float sig_.return_ty then false
-  else
-    List.for_all
-      (fun inst ->
-         match inst.body with
-         | Return (Some (Reg r)) -> owning.(id_of it r)
-         | Return (Some (Imm 0L)) | Return (Some (Imm_u 0L)) -> true
-         | Return None -> true (* void payload is 0 *)
-         | Return (Some _) -> false
-         | Early_return -> false
-         | _ -> true)
-      insts
+  else ro_scan it owning insts
 
 let compute_returns_owning m lay intern_cache =
   let returns_owning = Hashtbl.create 16 in
@@ -3746,16 +3794,16 @@ let compute_returns_owning m lay intern_cache =
   let defined = Array.of_list lay.defined in
   let ndef = Array.length defined in
   let index_of = Hashtbl.create (max 16 (ndef * 2)) in
-  Array.iteri (fun i s -> Hashtbl.add index_of s.fname i) defined;
+  for i = 0 to ndef - 1 do
+    Hashtbl.add index_of defined.(i).fname i
+  done;
   let insts_cache = Array.make ndef None in
   let insts_of i s =
     match insts_cache.(i) with
     | Some insts -> insts
     | None ->
         let (start, stop) = func_range m s in
-        let insts =
-          List.init (stop - start) (fun k -> m.insts.(start + k))
-        in
+        let insts = ro_insts_slice m.insts start stop [] in
         insts_cache.(i) <- Some insts;
         insts
   in
@@ -3771,29 +3819,12 @@ let compute_returns_owning m lay intern_cache =
     match callees_cache.(i) with
     | Some cs -> cs
     | None ->
-        let cs = ref [] in
-        let mark = i + 1 in
-        List.iter
-          (fun inst ->
-             let callee =
-               match inst.body with
-               | Call { func; _ } -> Some func
-               | Call_indirect { carried_sig = Some nm; _ } -> Some nm
-               | _ -> None
-             in
-             match callee with
-             | Some f ->
-                 (match Hashtbl.find_opt index_of f with
-                  | Some ci ->
-                      if callee_stamp.(ci) <> mark then begin
-                        callee_stamp.(ci) <- mark;
-                        cs := ci :: !cs
-                      end
-                  | None -> ())
-             | None -> ())
-          (insts_of i s);
-        callees_cache.(i) <- Some !cs;
-        !cs
+        let cs =
+          ro_callees_walk index_of callee_stamp (i + 1) []
+            (insts_of i s)
+        in
+        callees_cache.(i) <- Some cs;
+        cs
   in
   let tick = ref 0 in
   let proven = Array.make ndef false in
@@ -3822,33 +3853,26 @@ let compute_returns_owning m lay intern_cache =
      bad-shape reachable functions; both flags independent,
      skip verdict identical).  Void/float functions still
      scan only when reachable (has_release decides skip). *)
-  Array.iteri
-    (fun i s ->
-       let voidish = s.return_ty = Void || is_float s.return_ty in
-       let reachable = Hashtbl.mem lay.reachable s.fname in
-       if voidish && not reachable then begin
-         never_provable.(i) <- true;
-         skip_owning.(i) <- true
-       end
-       else begin
-         let (start, stop) = func_range m s in
-         let bad = ref voidish in
-         let has_release = ref false in
-         for k = start to stop - 1 do
-           match m.insts.(k).body with
-           | Return (Some (Reg _)) | Return (Some (Imm 0L))
-           | Return (Some (Imm_u 0L)) | Return None -> ()
-           | Return (Some _) | Early_return -> bad := true
-           | Release _ -> has_release := true
-           | _ -> ()
-         done;
-         if !bad then begin
-           never_provable.(i) <- true;
-           if not reachable || not !has_release then
-             skip_owning.(i) <- true
-         end
-       end)
-    defined;
+  for i = 0 to ndef - 1 do
+    let s = defined.(i) in
+    let voidish = s.return_ty = Void || is_float s.return_ty in
+    let reachable = Hashtbl.mem lay.reachable s.fname in
+    if voidish && not reachable then begin
+      never_provable.(i) <- true;
+      skip_owning.(i) <- true
+    end
+    else begin
+      let (start, stop) = func_range m s in
+      let (bad, has_release) =
+        ro_prescan_scan m.insts start stop voidish false
+      in
+      if bad then begin
+        never_provable.(i) <- true;
+        if not reachable || not has_release then
+          skip_owning.(i) <- true
+      end
+    end
+  done;
   let changed = ref true in
   let rounds = ref 0 in
   while !changed && !rounds < 16 do
@@ -3860,10 +3884,7 @@ let compute_returns_owning m lay intern_cache =
         let last = last_eval_tick.(i) in
         let dirty =
           if last >= 0 && never_provable.(i) then false
-          else last < 0
-          || List.exists
-               (fun ci -> proven_tick.(ci) > last)
-               (callees i s)
+          else last < 0 || ro_dirty proven_tick last (callees i s)
         in
         if dirty then begin
           incr tick;
@@ -3890,11 +3911,7 @@ let compute_returns_owning m lay intern_cache =
     let s = defined.(i) in
     let last = last_eval_tick.(i) in
     if last >= 0 then begin
-      let stale =
-        List.exists
-          (fun ci -> proven_tick.(ci) > last)
-          (callees i s)
-      in
+      let stale = ro_dirty proven_tick last (callees i s) in
       if not stale then
         match owning_cache.(i) with
         | Some owning -> Hashtbl.add owning_cache_tbl s.fname owning
