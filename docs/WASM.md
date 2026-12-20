@@ -2663,3 +2663,26 @@ collect_macros 保留段 (cell,len)
 test_wasm 76/76，缺口 0。契约项
 仍等裁决。详见
 RESULT-WASM-UNIT151.md。
+
+## unit152 自选热点
+
+定价（本机仍偏慢，墙钟约为
+unit146 两倍）：si classify 42.9
+（assign_call 22.2 最大单项）、963
+collect_macros 24.4、check_forbidden
+15.0、si_build rewrite_copies 7.7。
+落地：use_counts 顶层化 +
+rewrite_copies copy/dead 内联 match
++ find 顶层化 rc_find（原每 inst
+每 pass option+tuple 分配、每 copy
+候选 find 闭包；si_build -2.2%/
+反序基线慢 0.2% 方向一致）；
+check_forbidden 自首个非 ws 字节
+扫描 + 链式 ident_end 缓存复用
+（原每链节 fb_ident_end 两次；
+累计 A/B 本机漂移盖过收益披露）。
+探针 31 例逐字同。examples186
+705,535B 哈希不变。普查 1942/1942，
+test_wasm 76/76，缺口 0。契约项
+仍等裁决。详见
+RESULT-WASM-UNIT152.md。
