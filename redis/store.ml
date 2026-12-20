@@ -4760,10 +4760,11 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
  | "BGSAVE"::_, _ -> Resp.Simple "Background saving started"
  | "TIME"::_, [_] -> let t=Unix.gettimeofday() in let sec=Int64.of_float t in let usec=Int64.of_float ((t -. Int64.to_float sec) *. 1_000_000.) in Resp.Array (Some [Resp.Bulk (Some (Int64.to_string sec)); Resp.Bulk (Some (Int64.to_string usec))])
  | "TIME"::_, _ -> Resp.Error "ERR wrong number of arguments for 'time' command"
- | "RANDOMKEY"::_, _ ->
+ | "RANDOMKEY"::_, [_] ->
    let collect tbl a = Hashtbl.fold (fun k _ a -> k::a) tbl a in
    let all = collect tbl (collect hashes (collect lists (collect sets (collect zsets (collect hlls (collect streams [])))))) in
    (match all with [] -> Resp.Bulk None | _ -> Resp.Bulk (Some (List.nth all (Random.int (List.length all)))))
+ | "RANDOMKEY"::_, _ -> Resp.Error "ERR wrong number of arguments for 'randomkey' command"
  | (("FLUSHDB"|"FLUSHALL") as cmd)::_, _::rest -> (match List.map String.uppercase_ascii rest with []|["ASYNC"]|["SYNC"]->clear_current (); if cmd="FLUSHALL" then Array.fill db_snapshots 0 16 None; Resp.Simple "OK" | _->Resp.Error ("ERR syntax error"))
  | "UNLINK"::_, _::ks -> Resp.Int (Int64.of_int (List.fold_left (fun a k->if Hashtbl.mem tbl k then (Hashtbl.remove tbl k;a+1) else a) 0 ks))
  | "TOUCH"::_, _::ks -> Resp.Int (Int64.of_int (List.fold_left (fun a k->if Hashtbl.mem tbl k then a+1 else a) 0 ks))
