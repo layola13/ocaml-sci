@@ -3507,4 +3507,4 @@ check "debug-set-unknown" ((match Store.exec ["DEBUG";"SET";"1"] with Resp.Error
   && (match Store.exec ["DEBUG";"set"] with Resp.Error _ -> true | _ -> false)
   && Store.exec ["DEBUG";"SET-ACTIVE-EXPIRE";"1"] = Resp.Simple "OK"
   && (match Store.exec ["DEBUG";"HELP"] with Resp.Array (Some xs) -> List.length xs=31 && not (List.exists (function Resp.Bulk (Some t) -> String.length t>=4 && String.sub t 0 4="SET\n" | _ -> false) xs) | _ -> false));
-print_endline "redis tests OK"
+check "debug-get" ((ignore(Store.exec ["SET";"dg1";"hello"]);Store.exec ["DEBUG";"GET";"dg1"]=Resp.Bulk (Some "hello")));print_endline "redis tests OK"
