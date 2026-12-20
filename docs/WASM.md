@@ -2974,3 +2974,29 @@ examples186 705,535B 哈希不变。
 普查 1942/1942，test_wasm 76/76，
 缺口 0。契约项仍等裁决。详见
 RESULT-WASM-UNIT164.md。
+
+## unit165 自选热点
+
+定价：963 collect_file 11.8、
+collect_macros 11.7、check_forbidden
+6.9；si classify 17.3（assign_call
+5.3、process 9.2 referee）；si_build
+whole 9.9、analyses 9.2。
+落地：flattener 逐行门控——
+tm_tab/def_tab 首字节门表
+（materialize/collect_defs）、
+is_label_line 尾字节门、
+classify_direct !/^/?/panic 前缀
+字节检、emit_lines 未匹配括号
+'[' 门（A/B 漂移披露，结构性
+消除）；load/take 清洁 span as/to
+分割免 split_ws+concat、rhs
+&mut/&/*/^/? 前缀字节检（累计
+963_check -1.9%、si_check -2.4%、
+963_build -0.6%，反序基线慢方向
+一致，si_build 平）。探针 165 例
+逐字同。examples186 705,535B
+哈希不变。普查 1942/1942，
+test_wasm 76/76，缺口 0。契约项
+仍等裁决。详见
+RESULT-WASM-UNIT165.md。
