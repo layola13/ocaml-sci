@@ -2686,3 +2686,31 @@ check_forbidden 自首个非 ws 字节
 test_wasm 76/76，缺口 0。契约项
 仍等裁决。详见
 RESULT-WASM-UNIT152.md。
+
+## unit153 自选热点
+
+定价（本机仍偏慢，墙钟约为
+unit146 两倍）：si classify 42.4
+（assign_call 21.8 最大单项）、963
+collect_macros 23.4、check_forbidden
+14.1、si_build analyses 16.2、
+owning_scan 8.1、collect 5.1、
+prims 2.5。落地：infer_reg_prims
+set/get/value_t 与 usage/arg-float
+走顶层化 + usage call 参并行走
+params（原每参 List.length+List.nth）
++ 单趟循环残留去除 +
+collect_uses_defined 双列表免
+tuple/rev/双 map（A/B 方向不一致
+漂移披露）；def_owning 内联进两处
+owning classify + call_result_owning
+按扫描 memo（原每 call 指令 sig_of
+哈希查找）+ fresh 段戳数组免
+alloc list/List.mem（累计 si_build
+-0.2%/反序基线慢 1.7% 方向一致、
+si_check -3.1%、963_check -1.4%）。
+探针 35 例逐字同。examples186
+705,535B 哈希不变。普查 1942/1942，
+test_wasm 76/76，缺口 0。契约项
+仍等裁决。详见
+RESULT-WASM-UNIT153.md。
