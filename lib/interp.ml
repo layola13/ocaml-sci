@@ -2713,7 +2713,14 @@ let rec sq_parse (sql : string) : sqlite_parsed =
      inside-aggregate-argument parse flags *)
   let scalar_count = ref 0 in
   let expr_excluded = ref 0 in
-  let in_sub = ref false in
+  (* unit 120: subquery nesting depth; the subset
+     allows one level, so entering a subquery at
+     depth > 0 (or with allow_sub false in a WHERE
+     condition list) errors, and leaving decrements
+     rather than resetting, so a failed nested parse
+     cannot clear an outer level or poison the next
+     statement *)
+  let in_sub = ref 0 in
   let in_agg_arg = ref false in
   let expr_node () =
     incr expr_pool;
@@ -3219,11 +3226,11 @@ let rec sq_parse (sql : string) : sqlite_parsed =
      unqualified only. *)
   and scalar_sub depth =
     if depth + 1 > 16 then err ();
-    if !in_sub || !in_agg_arg then err ();
+    if !in_sub > 0 || !in_agg_arg then err ();
     incr scalar_count;
     if !scalar_count > 32 then err ();
     let pool_start = !expr_pool in
-    in_sub := true;
+    incr in_sub;
     let item = expr () in
     List.iter
       (function (Some _, _) -> err () | (None, _) -> ())
@@ -3232,7 +3239,7 @@ let rec sq_parse (sql : string) : sqlite_parsed =
     let stable = name () in
     let swhere = opt_where_gen false in
     expect_char ')';
-    in_sub := false;
+    decr in_sub;
     expr_excluded :=
       !expr_excluded + (!expr_pool - pool_start);
     expr_node ();
@@ -3269,9 +3276,9 @@ let rec sq_parse (sql : string) : sqlite_parsed =
           in
           expect_kw "FROM";
           let stable = name () in
-          in_sub := true;
+          incr in_sub;
           let swhere = opt_where_gen false in
-          in_sub := false;
+          decr in_sub;
           expect_char ')';
           Some
             (Sq_cond_exists
@@ -3338,9 +3345,9 @@ let rec sq_parse (sql : string) : sqlite_parsed =
               if accept_char '.' then err ();
               expect_kw "FROM";
               let stable = name () in
-              in_sub := true;
+              incr in_sub;
               let swhere = opt_where_gen false in
-              in_sub := false;
+              decr in_sub;
               expect_char ')';
               Sq_cond_in_sub
                 (col, neg,
@@ -33482,7 +33489,7 @@ and call_builtin it name args =
     | 5 ->
         let v = le 8 in
         (f64_shortest_text (Int64.float_of_bits v), pos + 8)
-    | 10 ->
+    | 10 | 14 ->
         if pos >= String.length p then raise My_proto;
         let n = Char.code p.[pos] in
         let b = take (1 + n) in

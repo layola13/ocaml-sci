@@ -16419,7 +16419,7 @@ sa_setitimer sa_getitimer|}
     "# 71576 like14_kind[32], 71608 like14_byte[32], 71640 where_conn13,";
     "# 71648 order12_col, 71656 order12_name[16], 71672 order12_desc,";
     "# 71680 order12_item (agg: item idx, -2/-3/-4/-5/-6/-7/-8/-9 group keys).";
-    "# unit 70: 262144 in_sub flag, 262152 sub_any, subquery";
+    "# unit 70: 262144 in_sub depth (unit 120), 262152 sub_any, subquery";
     "# descriptors 262160 stride 21504 x32 (flag+0 result_n+8";
     "# tname+16 cname+32 inner_n+48 inner_paren+56 conn[31]+64";
     "# table+312 col+320 inner slots+328 stride 608 x32";
@@ -18269,7 +18269,7 @@ sa_setitimer sa_getitimer|}
     "    push qword ptr [rcx+1700000]";
     "    push qword ptr [rcx+1700008]";
     "    mov qword ptr [rcx+1700008], 0";
-    "    mov qword ptr [rcx+262144], 1";
+    "    inc qword ptr [rcx+262144]"; (* unit 120 nesting depth *)
     "    mov qword ptr [rcx+2097184], 1";
     "    mov [rcx+1701240], r12";
     "    xor ecx, ecx";
@@ -18313,7 +18313,7 @@ sa_setitimer sa_getitimer|}
     "    jnz .Lsq_esc_fail";
     "# restore flags/depth, exclude inner nodes";
     "    lea rcx, [rip + sa_sqlite_scratch]";
-    "    mov qword ptr [rcx+262144], 0";
+    "    dec qword ptr [rcx+262144]";
     "    mov qword ptr [rcx+2097184], 0";
     "    pop rax";
     "    mov [rcx+1700008], rax";
@@ -18336,7 +18336,7 @@ sa_setitimer sa_getitimer|}
     "    jmp .Lsq_esc_done";
     ".Lsq_esc_fail:";
     "    lea rcx, [rip + sa_sqlite_scratch]";
-    "    mov qword ptr [rcx+262144], 0";
+    "    dec qword ptr [rcx+262144]";
     "    mov qword ptr [rcx+2097184], 0";
     "    pop rax";
     "    mov [rcx+1700008], rax";
@@ -23366,7 +23366,7 @@ sa_setitimer sa_getitimer|}
     "    test eax, eax";
     "    jnz .Lsq_wc_done";
     "    lea rax, [rip + sa_sqlite_scratch]";
-    "    mov qword ptr [rax+262144], 1";
+    "    inc qword ptr [rax+262144]"; (* unit 120 nesting depth *)
     "    mov rcx, [rsp+24]";
     "    mov [rax+1701240], rcx";
     "    xor ecx, ecx";
@@ -23386,7 +23386,7 @@ sa_setitimer sa_getitimer|}
     "    call .Lsq_sub_opt_where";
     "    push rax";
     "    lea rax, [rip + sa_sqlite_scratch]";
-    "    mov qword ptr [rax+262144], 0";
+    "    dec qword ptr [rax+262144]";
     "    pop rax";
     "    test eax, eax";
     "    jnz .Lsq_wc_done";
@@ -203231,11 +203231,11 @@ sa_keyring_available sa_keyring_set sa_keyring_get sa_keyring_remove|}
     e "    mov [rsp+32], rax";
     e "    mov [rsp+40], r8";
     e "    mov rax, [r14+80]";
-    e "    shl rax, 15";
+    e "    shl rax, 16";
     e "    lea rdi, [rip + sa_my_cells]";
     e "    add rdi, rax";
     e "    mov rax, [r14+32]";
-    e "    shl rax, 8";
+    e "    shl rax, 9";
     e "    add rdi, rax";
     e "    mov rax, r15";
     e "    shl rax, 4";
@@ -203284,11 +203284,11 @@ sa_keyring_available sa_keyring_set sa_keyring_get sa_keyring_remove|}
     e "    cmp r15, [r14+24]";
     e "    jae .Lmyrr_row_done";
     e "    mov rax, [r14+80]";
-    e "    shl rax, 15";
+    e "    shl rax, 16";
     e "    lea rdi, [rip + sa_my_cells]";
     e "    add rdi, rax";
     e "    mov rax, [r14+32]";
-    e "    shl rax, 8";
+    e "    shl rax, 9";
     e "    add rdi, rax";
     e "    mov rax, r15";
     e "    shl rax, 4";
@@ -203561,6 +203561,8 @@ sa_keyring_available sa_keyring_set sa_keyring_get sa_keyring_remove|}
     e "    cmp rax, 5";
     e "    je .Lmydb_double";
     e "    cmp rax, 10";
+    e "    je .Lmydb_date";
+    e "    cmp rax, 14";
     e "    je .Lmydb_date";
     e "    cmp rax, 12";
     e "    je .Lmydb_datetime";
@@ -206975,11 +206977,11 @@ sa_keyring_available sa_keyring_set sa_keyring_get sa_keyring_remove|}
     e "    cmp rax, [r15+24]";
     e "    jae .Lmyrv_bad";
     e "    mov rax, [r15+80]";
-    e "    shl rax, 15";
+    e "    shl rax, 16";
     e "    lea rcx, [rip + sa_my_cells]";
     e "    add rcx, rax";
     e "    mov rax, [rsp]";
-    e "    shl rax, 8";
+    e "    shl rax, 9";
     e "    add rcx, rax";
     e "    mov rax, [rsp+8]";
     e "    shl rax, 4";
@@ -207313,7 +207315,7 @@ let emit_asm ?(link = Static) ?(mode = Whole) m =
     e "sa_my_conns: .skip 4096";
     e "sa_my_results: .skip 2048";
     e "sa_my_cols: .skip 22528";
-    e "sa_my_cells: .skip 262144";
+    e "sa_my_cells: .skip 524288";
     e "sa_my_arena: .skip 524288";
     e "sa_my_stmts: .skip 69632";
     e "sa_my_msg: .skip 262144";
