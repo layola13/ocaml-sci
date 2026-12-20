@@ -31791,6 +31791,130 @@ L_E:
        && out
           = "fails=0 e1=42 eovf=34 einf=42 enan=42 esub=42\n"
      with _ -> false);
+  (* tan (inventory106): twenty-first libm-family name under
+     muse 73487 (22 names, one per segment; the other 1
+     stays unimplemented).  emit_c already resolved the
+     libc-direct name against libm but the interpreter
+     rejected it as an unknown extern, and math_present
+     only matched sa_math_* names plus exp/log/sin/floor/
+     log2/hypot/sqrt/frexp/acos/asin/atan/atan2/ceil/cos/
+     cosh/expm1/log10/log1p/pow/sinh, so a tan-only program's
+     generated C carried no <math.h> (implicit
+     declaration, measured under
+     -Werror=implicit-function-declaration); emit_c now
+     counts tan as math-present.  sa_math_tan is a
+     different (mirror) name, unchanged.  Semantics
+     measured on the host glibc with a C probe before
+     implementing (errno preset 42, -fno-builtin):
+     tan(+-0)=+-0 signed (reciprocal sign pinned),
+     tan(1)=1.5574077246549023 within 1e-12, tan(-1)
+     negated, tan(pi/4 approx) within 1e-12 of 1,
+     the minimum subnormal returns itself signed exact,
+     tan(nan)=nan (relation only, payload not pinned),
+     all errno untouched; tan(+-inf)=nan (relation
+     only) and sets errno EDOM 33.  fenv flags are not
+     modelled, registered. *)
+  let tan_src = {|@extern tan(x: f64) -> f64
+@extern __errno_location() -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@const F = utf8:"fails=%ld e1=%d einf=%d enan=%d esub=%d\n"
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    fails = 0
+    store ep+0, 42 as i32
+    r = call @tan(0.0)
+    ok = fcmp_eq r, 0.0
+    bad = sub 1, ok
+    fails = add fails, bad
+    inv = fdiv 1.0, r
+    ok = fcmp_gt inv, 1.0e308
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @tan(-0.0)
+    ok = fcmp_eq r, 0.0
+    bad = sub 1, ok
+    fails = add fails, bad
+    inv = fdiv 1.0, r
+    ok = fcmp_lt inv, -1.0e308
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @tan(1.0)
+    d = fsub r, 1.5574077246549023
+    a = fcmp_lt d, 0.000000000001
+    b = fcmp_gt d, -0.000000000001
+    ok = and a, b
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @tan(-1.0)
+    d = fadd r, 1.5574077246549023
+    a = fcmp_lt d, 0.000000000001
+    b = fcmp_gt d, -0.000000000001
+    ok = and a, b
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @tan(0.7853981633974483)
+    d = fsub r, 1.0
+    a = fcmp_lt d, 0.000000000001
+    b = fcmp_gt d, -0.000000000001
+    ok = and a, b
+    bad = sub 1, ok
+    fails = add fails, bad
+    e1 = load ep+0 as i32
+    store ep+0, 42 as i32
+    p = 1.0e999 as f64
+    r = call @tan(p)
+    ok = fcmp_eq r, r
+    fails = add fails, ok
+    m = -inf as f64
+    r = call @tan(m)
+    ok = fcmp_eq r, r
+    fails = add fails, ok
+    einf = load ep+0 as i32
+    store ep+0, 42 as i32
+    n = -nan as f64
+    r = call @tan(n)
+    ok = fcmp_eq r, r
+    fails = add fails, ok
+    enan = load ep+0 as i32
+    store ep+0, 42 as i32
+    r = call @tan(4.9406564584124654e-324)
+    ok = fcmp_eq r, 4.9406564584124654e-324
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @tan(-4.9406564584124654e-324)
+    ok = fcmp_eq r, -4.9406564584124654e-324
+    bad = sub 1, ok
+    fails = add fails, bad
+    esub = load ep+0 as i32
+    q = call @printf(&F, fails, e1, einf, enan, esub)
+    !q
+    !esub
+    !enan
+    !einf
+    !e1
+    !bad
+    !ok
+    !b
+    !a
+    !d
+    !inv
+    !r
+    !n
+    !m
+    !p
+    !fails
+    !ep
+    return 0|} in
+  run_case "tan" (prelude ^ tan_src) 0
+    "fails=0 e1=42 einf=33 enan=42 esub=42\n";
+  check "interp tan"
+    (try
+       let (code, out) = run_str tan_src in
+       code = 0
+       && out
+          = "fails=0 e1=42 einf=33 enan=42 esub=42\n"
+     with _ -> false);
   (* sa_fmt_f64_shortest differential: generated C must match the
      interpreter f64_shortest_text byte for byte (shortest round-trip
      digits, fixed for -4 <= exp10 < 16 else scientific with signed

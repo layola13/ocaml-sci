@@ -24248,6 +24248,55 @@ and call_builtin it name args =
       if Float.is_finite x && (y = infinity || y = neg_infinity)
       then errno_set it 34;
       VFloat y
+  | "tan" ->
+      (* tan (inventory106): twenty-first libm-family name
+         under muse 73487 (22 names, one per segment; the
+         other 1 stays unimplemented here).  emit_c already
+         resolved the libc-direct name against libm
+         (libc_externs) but the interpreter rejected it as
+         an unknown extern, and math_present only matched
+         sa_math_* names plus exp/log/sin/floor/log2/
+         hypot/sqrt/frexp/acos/asin/atan/atan2/ceil/cos/
+         cosh/expm1/log10/log1p/pow/sinh
+         (inventory86-105), so a tan-only program's
+         generated C carried no <math.h> (implicit
+         declaration, measured under
+         -Werror=implicit-function-declaration); emit_c
+         now counts tan as math-present.  sa_math_tan
+         is a different (mirror) name and is unchanged.
+         Semantics measured on the host glibc with a C
+         probe before implementing (errno preset 42,
+         math_errhandling=3, EDOM=33, -fno-builtin so
+         the libm entry itself is measured):
+         tan(+-0)=+-0 signed, tan(1)=1.5574077246549023,
+         tan(-1) negated, tan(0.5)=0.54630248984379048,
+         tan(2)=-2.1850398632615189,
+         tan(pi/4 approx)=0.99999999999999989,
+         tan(pi/2 approx)=16331239353195370 finite,
+         tan(10)=0.64836082745908663,
+         tan(100)=-0.58721391515692911, large arguments
+         reduce (tan(1e10), tan(1e100),
+         tan(+-maxfinite)=-/+0.0049620158744448951),
+         subnormal inputs return themselves (minimum
+         subnormal signed, 1e-320),
+         tan(+-1e-10)=+-1e-10, all errno untouched;
+         tan(nan)=nan with sign/payload preserved on
+         the C end, errno untouched;
+         tan(+inf)=tan(-inf)=nan with errno EDOM 33.
+         OCaml tan bit-matched glibc tan on every probed
+         point (same host libm); the OCaml nan constant
+         itself differs in payload from C NAN, so NaN
+         payloads are not pinned.  The arm therefore
+         forwards to OCaml tan and models errno exactly
+         where glibc sets it: infinite input (either
+         sign) sets EDOM.  fenv flags (FE_INVALID for
+         +-inf, FE_INEXACT) are not modelled,
+         registered. *)
+      let x = to_float (need 0) in
+      let y = tan x in
+      if x = infinity || x = neg_infinity then
+        errno_set it 33;
+      VFloat y
   | "sa_math_log" -> VFloat (log (to_float (need 0)))
   | "sa_math_log10" -> VFloat (log10 (to_float (need 0)))
   | "sa_math_log2" ->
