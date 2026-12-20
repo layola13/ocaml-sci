@@ -5023,7 +5023,32 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
                   @ (if wc then [Resp.Array (Some [Resp.Bulk (Some (Printf.sprintf "%.17g" lon));
                                                     Resp.Bulk (Some (Printf.sprintf "%.17g" lat))])] else [])))) hits)))))
  | "GEOSEARCH"::_, _ -> Resp.Error "ERR wrong number of arguments for 'geosearch' command"
- | "BITCOUNT"::_, _::k::_ -> Resp.Int (Int64.of_int (match Hashtbl.find_opt tbl k with Some v->String.fold_left (fun a c->let n=Char.code c in a+ (n land 1)+((n lsr 1) land 1)+((n lsr 2) land 1)+((n lsr 3) land 1)+((n lsr 4) land 1)+((n lsr 5) land 1)+((n lsr 6) land 1)+((n lsr 7) land 1)) 0 v|None->0))
+ | "BITCOUNT"::_, _::k::rest ->
+   let bitcount v = String.fold_left (fun a c->let n=Char.code c in a+(n land 1)+((n lsr 1) land 1)+((n lsr 2) land 1)+((n lsr 3) land 1)+((n lsr 4) land 1)+((n lsr 5) land 1)+((n lsr 6) land 1)+((n lsr 7) land 1)) 0 v in
+   (match rest with [] -> if exists k && not (Hashtbl.mem tbl k) then Resp.Error wrong else Resp.Int (Int64.of_int (match Hashtbl.find_opt tbl k with Some v->bitcount v|None->0))
+    | [s;e] | [s;e;"BYTE"] ->
+      (match int_of_string_opt s, int_of_string_opt e with Some s, Some e ->
+        if exists k && not (Hashtbl.mem tbl k) then Resp.Error wrong else
+        let v = match Hashtbl.find_opt tbl k with Some v->v|None->"" in
+        let len=String.length v in
+        let norm x = if x<0 then len+x else x in
+        let s=norm s and e=norm e in
+        let s=max 0 s and e=min (len-1) e in
+        if len=0||s>e then Resp.Int 0L else Resp.Int (Int64.of_int (bitcount (String.sub v s (e-s+1))))
+       | _ -> Resp.Error "ERR value is not an integer or out of range")
+    | [s;e;"BIT"] ->
+      (match int_of_string_opt s, int_of_string_opt e with Some s, Some e ->
+        if exists k && not (Hashtbl.mem tbl k) then Resp.Error wrong else
+        let v = match Hashtbl.find_opt tbl k with Some v->v|None->"" in
+        let len=String.length v*8 in
+        let norm x = if x<0 then len+x else x in
+        let s=norm s and e=norm e in
+        let s=max 0 s and e=min (len-1) e in
+        if len=0||s>e then Resp.Int 0L else
+        let c=ref 0 in for i=s to e do let byte=i/8 and bit=7-(i mod 8) in c:=!c+((Char.code v.[byte] lsr bit) land 1) done; Resp.Int (Int64.of_int !c)
+       | _ -> Resp.Error "ERR value is not an integer or out of range")
+    | _ -> Resp.Error "ERR syntax error")
+ | "BITCOUNT"::_, _ -> Resp.Error "ERR wrong number of arguments for 'bitcount' command"
  | "GETBIT"::_, _::k::off::rest ->
    if rest <> [] then Resp.Error "ERR wrong number of arguments for 'getbit' command"
    else if exists k && not (Hashtbl.mem tbl k) then Resp.Error wrong
