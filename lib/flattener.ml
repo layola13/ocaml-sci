@@ -746,6 +746,9 @@ let fb_bad line tok =
     ~msg:(Printf.sprintf "forbidden syntax '%s' in SA text" tok)
     ~hint:"SA is flat: use labels + jmp/br and #def offsets, no blocks or keywords" ()
 
+(* unit 170: unsafe reads in skip gate + full machine (every
+   index guarded by fb_i<n / ident span / lookahead checks;
+   clean loop already unsafe since unit 108) *)
 let check_forbidden line =
   (* unit 97: comment stripping fused into the scan (a [//] outside
      quotes ends the scan, exactly where strip_comment cut), and a
@@ -762,11 +765,11 @@ let check_forbidden line =
   do st.fb_i0 <- st.fb_i0 + 1 done;
   let skip =
     st.fb_i0 >= n
-    || (raw.[st.fb_i0] = '/' && st.fb_i0 + 1 < n && raw.[st.fb_i0 + 1] = '/')
-    || raw.[st.fb_i0] = '$'
+    || (String.unsafe_get raw (st.fb_i0) = '/' && st.fb_i0 + 1 < n && String.unsafe_get raw (st.fb_i0 + 1) = '/')
+    || String.unsafe_get raw (st.fb_i0) = '$'
     || (n - st.fb_i0 >= 6
-        && raw.[st.fb_i0] = '@' && raw.[st.fb_i0 + 1] = 'c' && raw.[st.fb_i0 + 2] = 'o'
-        && raw.[st.fb_i0 + 3] = 'n' && raw.[st.fb_i0 + 4] = 's' && raw.[st.fb_i0 + 5] = 't')
+        && String.unsafe_get raw (st.fb_i0) = '@' && String.unsafe_get raw (st.fb_i0 + 1) = 'c' && String.unsafe_get raw (st.fb_i0 + 2) = 'o'
+        && String.unsafe_get raw (st.fb_i0 + 3) = 'n' && String.unsafe_get raw (st.fb_i0 + 4) = 's' && String.unsafe_get raw (st.fb_i0 + 5) = 't')
   in
   if prof_on then begin
     incr cnt_fb_lines;
@@ -872,9 +875,9 @@ let check_forbidden line =
           st.fb_i <- fb_skip_other raw n (st.fb_i + 1)
     done;
     while not st.fb_stop && st.fb_i < n do
-      let c = raw.[st.fb_i] in
+      let c = String.unsafe_get raw (st.fb_i) in
       if (not st.fb_sesc) && (not st.fb_sq) && c = '/' && st.fb_i + 1 < n
-         && raw.[st.fb_i + 1] = '/'
+         && String.unsafe_get raw (st.fb_i + 1) = '/'
       then st.fb_stop <- true
       else if st.fb_q && not st.fb_esc && c <> '"' && c <> '\\'
               && c <> '/'
@@ -924,31 +927,31 @@ let check_forbidden line =
           if not st.fb_prev_ident then
             st.fb_kw <-
               (match len with
-               | 2 when raw.[start] = 'i' && raw.[start + 1] = 'f' ->
+               | 2 when String.unsafe_get raw (start) = 'i' && String.unsafe_get raw (start + 1) = 'f' ->
                    st.fb_kw lor 1
                | 4
-                 when raw.[start] = 'e' && raw.[start + 1] = 'l'
-                      && raw.[start + 2] = 's' && raw.[start + 3] = 'e' ->
+                 when String.unsafe_get raw (start) = 'e' && String.unsafe_get raw (start + 1) = 'l'
+                      && String.unsafe_get raw (start + 2) = 's' && String.unsafe_get raw (start + 3) = 'e' ->
                    st.fb_kw lor 2
                | 5
-                 when raw.[start] = 'w' && raw.[start + 1] = 'h'
-                      && raw.[start + 2] = 'i' && raw.[start + 3] = 'l'
-                      && raw.[start + 4] = 'e' ->
+                 when String.unsafe_get raw (start) = 'w' && String.unsafe_get raw (start + 1) = 'h'
+                      && String.unsafe_get raw (start + 2) = 'i' && String.unsafe_get raw (start + 3) = 'l'
+                      && String.unsafe_get raw (start + 4) = 'e' ->
                    st.fb_kw lor 4
                | 3
-                 when raw.[start] = 'f' && raw.[start + 1] = 'o'
-                      && raw.[start + 2] = 'r' ->
+                 when String.unsafe_get raw (start) = 'f' && String.unsafe_get raw (start + 1) = 'o'
+                      && String.unsafe_get raw (start + 2) = 'r' ->
                    st.fb_kw lor 8
                | _ -> st.fb_kw);
-          if (not st.fb_chain) && j + 1 < n && raw.[j] = '.'
-             && Array.unsafe_get fb_class (Char.code raw.[j + 1]) = 1
+          if (not st.fb_chain) && j + 1 < n && String.unsafe_get raw (j) = '.'
+             && Array.unsafe_get fb_class (Char.code (String.unsafe_get raw (j + 1))) = 1
           then begin
             let k = fb_ident_end raw n (j + 1) in
             st.fb_pend_start <- j + 1;
             st.fb_pend_end <- k;
             st.fb_chain <-
-              k + 1 < n && raw.[k] = '.'
-              && Array.unsafe_get fb_class (Char.code raw.[k + 1]) = 1
+              k + 1 < n && String.unsafe_get raw (k) = '.'
+              && Array.unsafe_get fb_class (Char.code (String.unsafe_get raw (k + 1))) = 1
           end;
           (* ident chars cannot change strip state; sesc was
              consumed by the first char above *)
