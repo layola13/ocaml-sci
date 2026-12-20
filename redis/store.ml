@@ -4599,7 +4599,9 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
  | (("ZRANK"|"ZREVRANK") as cmd)::_, _ -> Resp.Error ("ERR wrong number of arguments for '"^String.lowercase_ascii cmd^"' command")
  | "ZCOUNT"::_, _::k::lo::hi::[] -> (match Hashtbl.find_opt zsets k with None->if exists k then Resp.Error wrong else Resp.Int 0L | Some h->let bound s=let excl=String.length s>0&&s.[0]='(' in let s=if excl then String.sub s 1 (String.length s-1) else s in let v=match String.lowercase_ascii s with "-inf"->neg_infinity|"+inf"|"inf"->infinity|_->(try float_of_string s with _->nan) in (v,excl) in let (lo,lo_excl)=bound lo and (hi,hi_excl)=bound hi in if classify_float lo=FP_nan||classify_float hi=FP_nan then Resp.Error "ERR min or max is not a float" else Resp.Int (Int64.of_int (Hashtbl.fold (fun _ sc a->if (if lo_excl then sc>lo else sc>=lo)&&(if hi_excl then sc<hi else sc<=hi) then a+1 else a) h 0)))
  | "ZCOUNT"::_, _ -> Resp.Error "ERR wrong number of arguments for 'zcount' command"
- | "INFO"::_, _ -> Resp.Bulk (Some "# Server\r\nredis_version:7.0.0-ocaml\r\n")
+ | "INFO"::_, [_] -> Resp.Bulk (Some "# Server\r\nredis_version:7.0.0-ocaml\r\n")
+ | "INFO"::_, [_;_] -> Resp.Bulk (Some "# Server\r\nredis_version:7.0.0-ocaml\r\n")
+ | "INFO"::_, _ -> Resp.Error "ERR wrong number of arguments for 'info' command"
  | "COMMAND"::_, _ -> command_exec args
  | "MOVE"::_, [_;k;n] -> (match int_of_string_opt n with None->Resp.Error "ERR value is not an integer or out of range"|Some i when i<0||i>=16->Resp.Error "ERR DB index is out of range"|Some i when i = !active_db->Resp.Error "ERR source and destination objects are the same"|Some i->if not (exists k) then Resp.Int 0L else if move_key_to_db k i then Resp.Int 1L else Resp.Int 0L)
  | "MOVE"::_, _ -> Resp.Error "ERR wrong number of arguments for 'move' command"
