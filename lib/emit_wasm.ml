@@ -3522,55 +3522,72 @@ let compute_returns_owning m lay intern_cache =
 (* operand use counts over a function, excluding release/move
    (no-ops for the interior registers peephole fusion drops);
    unit 119c: released/move set collected in the same scan *)
+(* unit 152: use-count walk at top level (was add/add_value/
+   args closures allocated per call, one call per rewrite pass) *)
+let uc_add it tbl r =
+  let i = id_of it r in
+  tbl.(i) <- tbl.(i) + 1
+
+let uc_add_value it tbl = function
+  | Reg r -> uc_add it tbl r
+  | _ -> ()
+
+let rec uc_args it tbl = function
+  | [] -> ()
+  | arg :: rest -> uc_add_value it tbl arg.aval; uc_args it tbl rest
+
+let rec uc_walk it tbl released = function
+  | [] -> ()
+  | inst :: rest ->
+      (match inst.body with
+       | Alloc { size; _ } -> uc_add_value it tbl size
+       | Load { base; _ } | Atomic_load { base; _ } -> uc_add it tbl base
+       | Store { base; value; _ } | Atomic_store { base; value; _ } ->
+           uc_add it tbl base; uc_add_value it tbl value
+       | Cmpxchg { base; expected; new_value; _ } ->
+           uc_add it tbl base; uc_add_value it tbl expected;
+           uc_add_value it tbl new_value
+       | Atomic_rmw { base; value; _ } ->
+           uc_add it tbl base; uc_add_value it tbl value
+       | Borrow { src; _ } -> uc_add it tbl src
+       | Assign { src; _ } -> uc_add_value it tbl src
+       | Op { a; b; c; _ } ->
+           uc_add_value it tbl a;
+           (match b with Some v -> uc_add_value it tbl v | None -> ());
+           (match c with Some v -> uc_add_value it tbl v | None -> ())
+       | Ptr_add { base; off; _ } ->
+           uc_add it tbl base; uc_add_value it tbl off
+       | Br { cond; _ } -> uc_add it tbl cond
+       | Br_null { reg; _ } -> uc_add it tbl reg
+       | Call { args; _ } -> uc_args it tbl args
+       | Call_indirect { fn; args; _ } ->
+           uc_add_value it tbl fn; uc_args it tbl args
+       | Try_op { src; _ } -> uc_add it tbl src
+       | Try_bare r -> uc_add it tbl r
+       | Panic v -> uc_add_value it tbl v
+       | Panic_msg { code; msg; len } ->
+           uc_add_value it tbl code;
+           (match msg with Some v -> uc_add_value it tbl v | None -> ());
+           (match len with Some v -> uc_add_value it tbl v | None -> ())
+       | Return (Some v) -> uc_add_value it tbl v
+       | Raw_cast { src; _ } | Assume_safe { src; _ }
+       | Assume_borrow { src; _ } -> uc_add it tbl src
+       | Release r | Move_inst r -> released.(id_of it r) <- true
+       | Transfer { container; value_reg } ->
+           uc_add it tbl container; uc_add it tbl value_reg
+       | Memcpy { dst; src; n } | Memmove { dst; src; n } ->
+           uc_add_value it tbl dst; uc_add_value it tbl src;
+           uc_add_value it tbl n
+       | Memset { dst; val_byte; n } ->
+           uc_add_value it tbl dst; uc_add_value it tbl val_byte;
+           uc_add_value it tbl n
+       | _ -> ());
+      uc_walk it tbl released rest
+
 let use_counts it (insts : instruction list) =
   let tbl = Array.make (intern_size it) 0 in
   let released = Array.make (intern_size it) false in
-  let add r =
-    let i = id_of it r in
-    tbl.(i) <- tbl.(i) + 1
-  in
-  let add_value = function Reg r -> add r | _ -> () in
-  List.iter
-    (fun inst ->
-       match inst.body with
-       | Alloc { size; _ } -> add_value size
-       | Load { base; _ } | Atomic_load { base; _ } -> add base
-       | Store { base; value; _ } | Atomic_store { base; value; _ } ->
-           add base; add_value value
-       | Cmpxchg { base; expected; new_value; _ } ->
-           add base; add_value expected; add_value new_value
-       | Atomic_rmw { base; value; _ } -> add base; add_value value
-       | Borrow { src; _ } -> add src
-       | Assign { src; _ } -> add_value src
-       | Op { a; b; c; _ } ->
-           add_value a;
-           (match b with Some v -> add_value v | None -> ());
-           (match c with Some v -> add_value v | None -> ())
-       | Ptr_add { base; off; _ } -> add base; add_value off
-       | Br { cond; _ } -> add cond
-       | Br_null { reg; _ } -> add reg
-       | Call { args; _ } -> List.iter (fun arg -> add_value arg.aval) args
-       | Call_indirect { fn; args; _ } ->
-           add_value fn;
-           List.iter (fun arg -> add_value arg.aval) args
-       | Try_op { src; _ } -> add src
-       | Try_bare r -> add r
-       | Panic v -> add_value v
-       | Panic_msg { code; msg; len } ->
-           add_value code;
-           (match msg with Some v -> add_value v | None -> ());
-           (match len with Some v -> add_value v | None -> ())
-       | Return (Some v) -> add_value v
-       | Raw_cast { src; _ } | Assume_safe { src; _ }
-       | Assume_borrow { src; _ } -> add src
-       | Release r | Move_inst r -> released.(id_of it r) <- true
-       | Transfer { container; value_reg } -> add container; add value_reg
-       | Memcpy { dst; src; n } | Memmove { dst; src; n } ->
-           add_value dst; add_value src; add_value n
-       | Memset { dst; val_byte; n } ->
-           add_value dst; add_value val_byte; add_value n
-       | _ -> ())
-    insts;
+  uc_walk it tbl released insts;
   (tbl, released)
 
 (* branch target segments of one instruction (unit 22 audit /
@@ -3662,6 +3679,18 @@ let producer_dst = function
   | Atomic_rmw { dst; _ } -> Some dst
   | Call { dst; _ } | Call_indirect { dst; _ } -> dst
   | _ -> None
+
+(* unit 152: producer-dst equality without the option alloc *)
+let producer_dst_is body r =
+  match body with
+  | Alloc { dst; _ } | Load { dst; _ } | Atomic_load { dst; _ }
+  | Borrow { dst; _ } | Assign { dst; _ } | Op { dst; _ }
+  | Ptr_add { dst; _ } | Try_op { dst; _ } | Raw_cast { dst; _ }
+  | Assume_safe { dst; _ } | Assume_borrow { dst; _ }
+  | Atomic_rmw { dst; _ } -> dst = r
+  | Call { dst = Some dst; _ } | Call_indirect { dst = Some dst; _ } ->
+      dst = r
+  | _ -> false
 
 (* unit 23 audit: classify copy instructions of one function.
    A copy is producer-adjacent when the immediately preceding
@@ -4029,21 +4058,30 @@ let audit_perf it m lay segment_of_label segments uses owning_regs =
    segment (a label between them breaks adjacency), so the copy
    executes exactly when the producer does.  Passes repeat so
    chains collapse and newly-dead copies drop. *)
+(* unit 152: producer search at top level (was a [find] closure
+   allocated per copy candidate; the owning lazy is forced at
+   exactly the same point -- a Release of dst itself) *)
+let rec rc_find it owning dst r skipped = function
+  | [] -> None
+  | prev :: rest ->
+      (match prev.body with
+       | Release x
+         when x <> r
+              && (x <> dst
+                  || not (Lazy.force owning).(id_of it dst)) ->
+           rc_find it owning dst r (prev :: skipped) rest
+       | Move_inst x when x <> dst && x <> r ->
+           rc_find it owning dst r (prev :: skipped) rest
+       | _ ->
+           if producer_dst_is prev.body r
+           then Some (List.rev skipped, prev, rest)
+           else None)
+
 let rewrite_copies it lay returns_owning (sig_ : func_sig) insts =
   (* unit 114: expanded insts may carry __inl names not in the
      raw intern; register them once (passes only rename a
      producer dst to an existing copy dst) *)
   intern_ensure it sig_ insts;
-  let copy_of = function
-    | Assign { dst; src = Reg r } -> Some (dst, r)
-    | Raw_cast { dst; src } | Assume_safe { dst; src } -> Some (dst, src)
-    | _ -> None
-  in
-  let dead_copy_dst = function
-    | Assign { dst; _ } | Borrow { dst; _ } | Raw_cast { dst; _ }
-    | Assume_safe { dst; _ } | Assume_borrow { dst; _ } -> Some dst
-    | _ -> None
-  in
   let rec pass insts =
     profile_cnt.(0) <- profile_cnt.(0) + 1;
     let (uses, released) = use_counts it insts in
@@ -4068,51 +4106,46 @@ let rewrite_copies it lay returns_owning (sig_ : func_sig) insts =
     in
     let changed = ref false in
     let out = ref [] in
+    (* unit 152: copy/dead classification inlined (was
+       copy_of/dead_copy_dst calls returning an option+tuple
+       per instruction per pass); branch outcomes identical *)
     List.iter
       (fun inst ->
          let dropped =
-           match copy_of inst.body with
-           | Some (dst, r) when dst = r ->
-               changed := true;
-               true
-           | Some (dst, r) ->
-               (* producer may sit behind release/move of unrelated
-                  registers (the acc2 / !acc / acc = acc2 pattern);
-                  release/move of dst itself would free the new
-                  value, so those block the rename *)
-               let rec find skipped = function
-                 | [] -> None
-                 | prev :: rest ->
-                     (match prev.body with
-                      | Release x
-                        when x <> r
-                             && (x <> dst
-                                 || not (Lazy.force owning).(id_of it dst)) ->
-                          find (prev :: skipped) rest
-                      | Move_inst x when x <> dst && x <> r ->
-                          find (prev :: skipped) rest
-                      | _ ->
-                          if producer_dst prev.body = Some r
-                          then Some (List.rev skipped, prev, rest)
-                          else None)
-               in
-               (match find [] !out with
-                | Some (skipped, prev, rest)
-                  when (let ir = id_of it r in
-                        uses.(ir) = 1 && not released.(ir)
-                        && wty_id (id_of it dst) = wty_id ir) ->
-                    out :=
-                      skipped
-                      @ ({ prev with body = rename_producer prev.body dst }
-                         :: rest);
-                    changed := true;
-                    true
-                | _ -> false)
-           | None -> false
+           match inst.body with
+           | Assign { dst; src = Reg r }
+           | Raw_cast { dst; src = r }
+           | Assume_safe { dst; src = r } ->
+               if dst = r then begin
+                 changed := true;
+                 true
+               end
+               else
+                 (* producer may sit behind release/move of
+                    unrelated registers (the acc2 / !acc /
+                    acc = acc2 pattern); release/move of dst
+                    itself would free the new value, so those
+                    block the rename *)
+                 (match rc_find it owning dst r [] !out with
+                  | Some (skipped, prev, rest)
+                    when (let ir = id_of it r in
+                          uses.(ir) = 1 && not released.(ir)
+                          && wty_id (id_of it dst) = wty_id ir) ->
+                      out :=
+                        skipped
+                        @ ({ prev with
+                             body = rename_producer prev.body dst }
+                           :: rest);
+                      changed := true;
+                      true
+                  | _ -> false)
+           | _ -> false
          in
          if not dropped then
-           match dead_copy_dst inst.body with
-           | Some dst
+           match inst.body with
+           | Assign { dst; _ } | Borrow { dst; _ }
+           | Raw_cast { dst; _ } | Assume_safe { dst; _ }
+           | Assume_borrow { dst; _ }
              when (let i = id_of it dst in
                    uses.(i) = 0 && not released.(i)) ->
                changed := true
