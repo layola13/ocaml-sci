@@ -504,6 +504,7 @@ type interp = {
   gas : int ref;
   gas_limit : int option;
   depth : int ref;
+  forked_child : bool ref;
 }
 
 let null_ptr = VPtr (0, 0L)
@@ -626,7 +627,8 @@ let create ~argv ~gas_limit ~stdout_cb ~stderr_cb m =
       stderr_cb;
       gas = ref 0;
       gas_limit;
-      depth = ref 0 }
+      depth = ref 0;
+      forked_child = ref false }
   in
   (* materialize @const blocks *)
   List.iter
@@ -22766,6 +22768,66 @@ and call_builtin it name args =
        | Error code ->
            errno_set it code;
            VInt (-1L))
+  | "fork" ->
+      (* fork (inventory118): rank 11 in the muse
+         74375 order of the remaining names (ococ call
+         frequency 37, after unlink); emit_c is true
+         libc fork but the interpreter rejected it as
+         an unknown extern, and no preamble header
+         declared it (implicit, measured; the proc
+         helper chunk's own declaration only arrives
+         with an sa_proc_* name); emit_c now
+         self-declares it beside unlink.  One
+         Unix.fork, the same syscall, so the shape
+         mirrors by construction: semantics measured
+         on the host glibc 2.39 (errno preset 42,
+         -fno-builtin): the parent gets the child's
+         positive pid, the child gets 0, errno is
+         untouched in both, the child's memory is a
+         copy (its writes never reach the parent),
+         and waitpid reaps the child with the raw
+         status (exit 42 -> 42<<8).  Failure is
+         -1 with the syscall's errno (EAGAIN/ENOMEM)
+         via unix_errno_code, no child created.
+         The child is a copy of this interpreter
+         process, so run_module must not let it fall
+         back into the embedding host (that would
+         duplicate the host, e.g. the test suite):
+         forked_child is set in the child copy only,
+         and run_module _exits the child with the
+         program's code on main return, exit/sys_exit
+         (Exit_exn), panic and runtime error alike,
+         the C process boundary.  Registered
+         divergences: a fork reached through
+         call_named/call_function (no run_module
+         boundary) still duplicates the host on child
+         return; only the calling thread survives in
+         the child (POSIX, and OCaml threads in the
+         host are not restarted); buffered host
+         stdout is not flushed before the fork, but
+         the child's _exit never flushes its copy, so
+         no duplicated flush; interpreter printf is
+         an unbuffered callback into the child's own
+         copy of the host sink, so child printf output
+         is lost where C would write the real stdout
+         (child write(1,...) on the raw fd does reach
+         it, shared offset included); atexit handlers
+         are not modelled (none reachable, the exit
+         shape).  Windows has no fork, registered. *)
+      (match
+         (try Ok (Unix.fork ())
+          with
+          | Unix.Unix_error (e, _, _) ->
+              Error (unix_errno_code e)
+          | _ -> Error 11)
+       with
+       | Ok 0 ->
+           it.forked_child := true;
+           VInt 0L
+       | Ok pid -> VInt (Int64.of_int pid)
+       | Error code ->
+           errno_set it code;
+           VInt (-1L))
   | "pipe" ->
       (* pipe (inventory110): rank 3 in the muse 74375
          order of the remaining names (ococ call
@@ -38126,15 +38188,32 @@ let run_module m ~argv ~gas_limit ~stdout ~stderr =
   match main_sig with
   | None -> raise (Runtime_error "no @main function found")
   | Some fsig ->
-      (try
-         let rv = exec it fsig [] in
-         exit_code_of_result rv
-       with
-       | Exit_exn code -> code
-       | Panic_exn (code, msg) ->
-           stderr
-             (Printf.sprintf "PANIC: code=%d %s\n" code msg);
-           128 + (code land 0x7F))
+      let code =
+        try
+          let rv = exec it fsig [] in
+          exit_code_of_result rv
+        with
+        | Exit_exn code -> code
+        | Panic_exn (code, msg) ->
+            stderr
+              (Printf.sprintf "PANIC: code=%d %s\n" code msg);
+            128 + (code land 0x7F)
+        | e when !(it.forked_child) ->
+            (* fork child (inventory118): a runtime
+               error in the child must end the child
+               process, not propagate into a duplicated
+               embedding host. *)
+            stderr
+              (Printf.sprintf "error[Runtime]: %s\n"
+                 (Printexc.to_string e));
+            1
+      in
+      (* fork child (inventory118): main return and
+         exit/sys_exit are the C process boundary;
+         _exit so the child never resumes the host
+         and never flushes its copy of buffered host
+         output. *)
+      if !(it.forked_child) then Unix._exit code else code
 
 let call_named m name args ~stdout ~stderr ~gas_limit =
   let it = create ~argv:[] ~gas_limit ~stdout_cb:stdout ~stderr_cb:stderr m in

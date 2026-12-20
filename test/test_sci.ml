@@ -34081,6 +34081,140 @@ L_E:
              \    !r\n    return 0\n");
        false
      with Interp.Runtime_error _ -> true);
+  (* fork (inventory118): rank 11 in the muse 74375
+     order (ococ freq 37, after unlink); emit_c was
+     true libc fork but the interpreter rejected it
+     as an unknown extern, and the C end compiled
+     implicit without an sa_proc_* name (measured
+     with -Werror=implicit-function-declaration on a
+     minimal probe; emit_c now self-declares fork
+     beside unlink, and the proc helper chunk's
+     identical declaration beside it is compatible).
+     Measured on host glibc 2.39 (errno preset 42,
+     -fno-builtin): parent gets the positive child
+     pid, child gets 0, errno untouched in both,
+     child memory is a copy, waitpid raw status is
+     exit<<8.  The pin forks twice: the first child
+     stores 99 over the parent's 7 and exit(42)s,
+     the second child returns 43 from main (the
+     interpreter child must _exit at the run_module
+     boundary, never resume the embedding host);
+     the parent checks pid positivity, waitpid
+     identity, both raw statuses, errno and that
+     its 7 survived. *)
+  let fork_src = {|@extern fork() -> i32
+@extern waitpid(pid: i32, status: ptr, options: i32) -> i32
+@extern exit(code: i32) -> void
+@extern __errno_location() -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@const F = utf8:"fails=%ld e=%d,%d st=%d,%d var=%ld\n"
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    fails = 0
+    slot = alloc 8
+    store slot+0, 7 as i64
+    stslot = alloc 8
+    store ep+0, 42 as i32
+    p = call @fork()
+    ischild = eq p, 0
+    br ischild -> L_CHILD, L_PARENT
+L_CHILD:
+    store slot+0, 99 as i64
+    !ischild
+    !p
+    !stslot
+    !slot
+    !fails
+    !ep
+    call @exit(42)
+    return 3
+L_PARENT:
+    !ischild
+    e1 = load ep+0 as i32
+    store stslot+0, -777 as i32
+    w = call @waitpid(p, stslot, 0)
+    st = load stslot+0 as i32
+    pos = sgt p, 0
+    ok = eq pos, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq w, p
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq st, 10752
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq e1, 42
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    p2 = call @fork()
+    ischild2 = eq p2, 0
+    br ischild2 -> L_CHILD2, L_PARENT2
+L_CHILD2:
+    !ischild2
+    !p2
+    !bad
+    !ok
+    !pos
+    !st
+    !w
+    !e1
+    !p
+    !stslot
+    !slot
+    !fails
+    !ep
+    return 43
+L_PARENT2:
+    !ischild2
+    e2 = load ep+0 as i32
+    store stslot+0, -777 as i32
+    w2 = call @waitpid(p2, stslot, 0)
+    st2 = load stslot+0 as i32
+    pos2 = sgt p2, 0
+    ok = eq pos2, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq w2, p2
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq st2, 11008
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq e2, 42
+    bad = sub 1, ok
+    fails = add fails, bad
+    var = load slot+0 as i64
+    ok = eq var, 7
+    bad = sub 1, ok
+    fails = add fails, bad
+    q = call @printf(&F, fails, e1, e2, st, st2, var)
+    !q
+    !var
+    !st2
+    !w2
+    !e2
+    !pos2
+    !p2
+    !bad
+    !ok
+    !pos
+    !st
+    !w
+    !e1
+    !p
+    !stslot
+    !slot
+    !fails
+    !ep
+    return 0
+|} in
+  run_case "fork" (prelude ^ fork_src) 0
+    "fails=0 e=42,42 st=10752,11008 var=7\n";
+  expect_run "interp fork" fork_src 0
+    "fails=0 e=42,42 st=10752,11008 var=7\n";
   (* sa_fmt_f64_shortest differential: generated C must match the
      interpreter f64_shortest_text byte for byte (shortest round-trip
      digits, fixed for -4 <= exp10 < 16 else scientific with signed
