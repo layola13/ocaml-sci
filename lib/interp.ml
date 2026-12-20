@@ -22080,6 +22080,225 @@ and call_builtin it name args =
          | _ ->
              raise
                (Runtime_error "write: expected buffer pointer"))
+  | "close" ->
+      (* close (inventory77): third fd-family name in the
+         muse 73044 pricing order write->close->open->dup;
+         emit_c is true libc close but the interpreter
+         rejected it as an unknown extern.  One Unix.close
+         on the truncated i32 fd: 0 on success (errno
+         untouched), -1/EBADF 9 on invalid or double
+         close.  Closing 0/1/2 is honoured for real (the
+         next open-class call reuses the number, kernel
+         allocation both ends); the stdout/stderr capture
+         callbacks are unaffected, so printf/write(1)
+         after close(1) still capture where C fails or
+         loses output -- registered divergence of the
+         capture model, the write(1) family.  EINTR: Linux
+         releases the fd even when close returns EINTR,
+         so the invalidation below still runs and the
+         result is -1/errno 4, never a retry.
+         Stale-handle invalidation (the priced reverse
+         scan, inventory75): every interp table holding
+         this fd number is rewritten so no later stream
+         or handle operation can touch the number again
+         after reuse.  Shape is a -1 sentinel fd in place
+         of the closed number, keeping the entry (and
+         fs_files flags/pushback/append state): fread/
+         fwrite on the stream then fail EBADF with the
+         error indicator and fclose returns -1/EBADF,
+         exactly glibc's FILE-after-close(fd) observable,
+         where dropping the entry (the priced first
+         shape) would have made them loud bad-stream
+         errors.  fileno on such a stream returns -1
+         where glibc returns the stale number --
+         registered divergence.  Tables scanned:
+         fs_files, net_streams/net_listeners/net_udps,
+         netx_slots/netx_listener, http_servers/
+         http_sreqs/http_sresps/http_sws, http_ws (entry
+         dropped: its send/recv/close closures capture
+         the fd), epolls (registration removed, the
+         kernel shape), term_sessions, ptys, proc_procs
+         pipe ends and pidfd, proc_pidfds, pg_conns/
+         my_conns (dead flags set), the global tls_conns
+         (dead flag) and tls_server_sessions, and the
+         ssh session/bind/server-session/channel tables
+         (closed flags; bind entry dropped).  Not
+         scannable: dtls_sessions (Dtls.session is
+         abstract, its fd unreachable -- stale hazard
+         registered), tuis (no fd field, drives host
+         stdin/stdout directly), thr/chan/mutex tables
+         (no fds), and the stdin pushback slot (kept:
+         buffered bytes survive close(0) as in glibc's
+         FILE buffer).  sa_std_fd_close_raw keeps its
+         pre-existing no-scan shape -- registered, not
+         this segment.  The scan runs only when the fd
+         was actually released (success or EINTR); a
+         failed close changes nothing. *)
+      let fdnum =
+        Int32.to_int (Int64.to_int32 (to_int64 (need 0)))
+      in
+      let fd : Unix.file_descr = Obj.magic fdnum in
+      let sentinel : Unix.file_descr = Obj.magic (-1) in
+      let is_fd f = (Obj.magic f : int) = fdnum in
+      let invalidate () =
+        let scan tbl f =
+          let hits =
+            Hashtbl.fold
+              (fun h v acc -> if f v then h :: acc else acc)
+              tbl []
+          in
+          hits
+        in
+        List.iter
+          (fun h ->
+             let (_, path) = Hashtbl.find it.fs_files h in
+             Hashtbl.replace it.fs_files h (sentinel, path))
+          (scan it.fs_files (fun (f, _) -> is_fd f));
+        let scan_fd tbl =
+          List.iter
+            (fun h -> Hashtbl.replace tbl h sentinel)
+            (scan tbl is_fd)
+        in
+        scan_fd it.net_streams;
+        scan_fd it.net_listeners;
+        scan_fd it.net_udps;
+        List.iter
+          (fun h ->
+             let (_, a, b) = Hashtbl.find it.netx_slots h in
+             Hashtbl.replace it.netx_slots h (sentinel, a, b))
+          (scan it.netx_slots (fun (f, _, _) -> is_fd f));
+        (match !(it.netx_listener) with
+         | Some f when is_fd f -> it.netx_listener := None
+         | _ -> ());
+        Hashtbl.iter
+          (fun _ s ->
+             match s.hs_fd with
+             | Some f when is_fd f -> s.hs_fd <- None
+             | _ -> ())
+          it.http_servers;
+        List.iter
+          (fun h ->
+             let r = Hashtbl.find it.http_sreqs h in
+             Hashtbl.replace it.http_sreqs h
+               { r with hsq_fd = sentinel })
+          (scan it.http_sreqs (fun r -> is_fd r.hsq_fd));
+        List.iter
+          (fun h ->
+             let r = Hashtbl.find it.http_sresps h in
+             Hashtbl.replace it.http_sresps h
+               { r with hsr_fd = sentinel })
+          (scan it.http_sresps (fun r -> is_fd r.hsr_fd));
+        List.iter
+          (fun h ->
+             let (_, a, b) = Hashtbl.find it.http_sws h in
+             Hashtbl.replace it.http_sws h (sentinel, a, b))
+          (scan it.http_sws (fun (f, _, _) -> is_fd f));
+        List.iter
+          (Hashtbl.remove it.http_ws)
+          (scan it.http_ws
+             (fun (wt, _) ->
+                match wt.wt_fd with
+                | Some f -> is_fd f
+                | None -> false));
+        Hashtbl.iter
+          (fun _ inner ->
+             let hits =
+               Hashtbl.fold
+                 (fun k (f, _, _) acc ->
+                    if is_fd f then k :: acc else acc)
+                 inner []
+             in
+             List.iter (Hashtbl.remove inner) hits)
+          it.epolls;
+        List.iter
+          (fun h ->
+             let (_, tio) = Hashtbl.find it.term_sessions h in
+             Hashtbl.replace it.term_sessions h (sentinel, tio))
+          (scan it.term_sessions (fun (f, _) -> is_fd f));
+        List.iter
+          (fun h ->
+             let p = Hashtbl.find it.ptys h in
+             Hashtbl.replace it.ptys h
+               { p with pt_master = sentinel })
+          (scan it.ptys (fun p -> is_fd p.pt_master));
+        Hashtbl.iter
+          (fun _ p ->
+             let clear r =
+               match !r with
+               | Some f when is_fd f -> r := None
+               | _ -> ()
+             in
+             clear p.pp_in;
+             clear p.pp_out;
+             clear p.pp_err;
+             if !(p.pp_pidfd) = fdnum then p.pp_pidfd := -1)
+          it.proc_procs;
+        List.iter
+          (Hashtbl.remove it.proc_pidfds)
+          (scan it.proc_pidfds (fun v -> v = fdnum));
+        Hashtbl.iter
+          (fun _ c -> if is_fd c.pg_fd then c.pg_dead <- true)
+          it.pg_conns;
+        Hashtbl.iter
+          (fun _ c ->
+             if is_fd c.my_fd then begin
+               c.my_dead <- true;
+               c.my_fd <- sentinel
+             end)
+          it.my_conns;
+        Hashtbl.iter
+          (fun _ c -> if is_fd c.t_fd then c.t_dead <- true)
+          tls_conns;
+        List.iter
+          (fun h ->
+             let (sess, _) =
+               Hashtbl.find tls_server_sessions h
+             in
+             Hashtbl.replace tls_server_sessions h
+               (sess, sentinel))
+          (scan tls_server_sessions
+             (fun (_, f) -> is_fd f));
+        Hashtbl.iter
+          (fun _ c ->
+             if is_fd c.ssh_sess.Ssh_transport.fd then
+               c.ssh_sess.Ssh_transport.closed <- true)
+          it.ssh_sessions;
+        List.iter
+          (Hashtbl.remove it.ssh_binds)
+          (scan it.ssh_binds
+             (fun b -> is_fd b.Ssh_transport.sb_fd));
+        Hashtbl.iter
+          (fun _ ss ->
+             if is_fd ss.Ssh_transport.ss_sess.Ssh_transport.fd
+             then
+               ss.Ssh_transport.ss_sess.Ssh_transport.closed
+               <- true)
+          it.ssh_server_sessions;
+        Hashtbl.iter
+          (fun _ ch ->
+             if is_fd ch.Ssh_transport.ch_session.Ssh_transport.fd
+             then begin
+               ch.Ssh_transport.ch_session.Ssh_transport.closed
+               <- true;
+               ch.Ssh_transport.ch_closed := true
+             end)
+          it.ssh_channels
+      in
+      (match
+         (try Ok (Unix.close fd) with
+          | Unix.Unix_error (e, _, _) -> Error e
+          | _ -> Error Unix.EIO)
+       with
+       | Ok () ->
+           invalidate ();
+           VInt 0L
+       | Error Unix.EINTR ->
+           invalidate ();
+           errno_set it 4;
+           VInt (-1L)
+       | Error e ->
+           errno_set_unix it e;
+           VInt (-1L))
   | "printf" ->
       ignore (need 0);
       let s = interp_format ~name:"printf" ~fmt_idx:0 it args in

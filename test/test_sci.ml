@@ -26040,6 +26040,151 @@ L_E:
     return 0
 |} 0
     "abcdr=4 e=42\n";
+  (* close (inventory77): third fd-family name in the
+     muse 73044 pricing order write->close->open->dup;
+     emit_c is true libc close but the interpreter
+     rejected it as an unknown extern, and the C end
+     compiled implicit (no preamble declaration --
+     measured with -Werror=implicit-function-declaration;
+     emit_c now self-declares close beside read/write).
+     A tmpfile fd from fileno (setvbuf _IONBF first, so
+     the C stream is unbuffered like the interpreter's)
+     takes 8 raw bytes, close returns 0 with errno at
+     the preset 42; double close, raw read and raw
+     write on the closed number all fail -1/EBADF;
+     the stream handle is invalidated by the reverse
+     scan to a -1 sentinel fd, so fread/fwrite return
+     0/EBADF with ferror set and fclose -1/EBADF,
+     glibc's FILE-after-close(fd) observable both ends
+     (fileno on the invalidated stream is -1 here vs
+     the stale number in glibc -- registered, not
+     pinned).  A fresh tmpfile then reuses the closed
+     number (relational eq, lowest-free allocation
+     both ends), writes, closes, and its fclose again
+     fails -1/EBADF; invalid, negative and
+     2^32-truncated-to-invalid fds fail -1/EBADF.
+     Success leaves errno untouched throughout.
+     Closing 0/1/2 is honoured for real but not pinned
+     here (it would close the suite process's own
+     standard streams on the interp end); it is probed
+     in isolated subprocesses both ends instead, with
+     the capture-after-close(1) divergence registered
+     in the arm. *)
+  let close_src = {|@extern close(fd: i32) -> i32
+@extern read(fd: i32, buf: ptr, count: u64) -> i64
+@extern write(fd: i32, buf: ptr, count: u64) -> i64
+@extern __errno_location() -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@extern tmpfile() -> ptr
+@extern fileno(stream: ptr) -> i32
+@extern fread(buf: ptr, size: u64, n: u64, stream: ptr) -> u64
+@extern fwrite(buf: ptr, size: u64, n: u64, stream: ptr) -> u64
+@extern ferror(stream: ptr) -> i32
+@extern fclose(stream: ptr) -> i32
+@extern setvbuf(stream: ptr, buf: ptr, mode: i32, size: u64) -> i32
+@const F = utf8:"tfn=%ld fdp=%ld wf=%ld c1=%ld c2=%ld rd=%ld wr=%ld fr=%ld fe=%ld fw=%ld fc=%ld reuse=%ld wf2=%ld c3=%ld fc2=%ld bad=%ld neg=%ld wrap=%ld e=%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d\n"
+@const DATA = utf8:"abcdefgh"
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    buf = stack_alloc 64
+    tf = call @tmpfile()
+    tfn = eq tf, 0
+    sv = call @setvbuf(tf, 0, 2, 0)
+    !sv
+    fd = call @fileno(tf)
+    fdp = slt 2, fd
+    store ep+0, 42 as i32
+    wf = call @write(fd, &DATA, 8)
+    e0 = load ep+0 as i32
+    store ep+0, 42 as i32
+    c1 = call @close(fd)
+    e1 = load ep+0 as i32
+    store ep+0, 42 as i32
+    c2 = call @close(fd)
+    e2 = load ep+0 as i32
+    store ep+0, 42 as i32
+    rd = call @read(fd, buf, 4)
+    e3 = load ep+0 as i32
+    store ep+0, 42 as i32
+    wr = call @write(fd, &DATA, 4)
+    e4 = load ep+0 as i32
+    store ep+0, 42 as i32
+    fr = call @fread(buf, 1, 4, tf)
+    e5 = load ep+0 as i32
+    fe = call @ferror(tf)
+    store ep+0, 42 as i32
+    fw = call @fwrite(&DATA, 1, 4, tf)
+    e6 = load ep+0 as i32
+    store ep+0, 42 as i32
+    fc = call @fclose(tf)
+    e7 = load ep+0 as i32
+    !tf
+    tf2 = call @tmpfile()
+    fd2 = call @fileno(tf2)
+    reuse = eq fd2, fd
+    store ep+0, 42 as i32
+    wf2 = call @write(fd2, &DATA, 8)
+    e8 = load ep+0 as i32
+    store ep+0, 42 as i32
+    c3 = call @close(fd2)
+    e9 = load ep+0 as i32
+    store ep+0, 42 as i32
+    fc2 = call @fclose(tf2)
+    e10 = load ep+0 as i32
+    !tf2
+    store ep+0, 42 as i32
+    bad = call @close(9999)
+    e11 = load ep+0 as i32
+    store ep+0, 42 as i32
+    neg = call @close(-1)
+    e12 = load ep+0 as i32
+    store ep+0, 42 as i32
+    wrap = call @close(4294977295)
+    e13 = load ep+0 as i32
+    q = call @printf(&F, tfn, fdp, wf, c1, c2, rd, wr, fr, fe, fw, fc, reuse, wf2, c3, fc2, bad, neg, wrap, e0, e1, e2, e3, e4, e5, e6, e7, e8, e9, e10, e11, e12, e13)
+    !q
+    !tfn
+    !fd
+    !fdp
+    !wf
+    !c1
+    !c2
+    !rd
+    !wr
+    !fr
+    !fe
+    !fw
+    !fc
+    !fd2
+    !reuse
+    !wf2
+    !c3
+    !fc2
+    !bad
+    !neg
+    !wrap
+    !e0
+    !e1
+    !e2
+    !e3
+    !e4
+    !e5
+    !e6
+    !e7
+    !e8
+    !e9
+    !e10
+    !e11
+    !e12
+    !e13
+    !buf
+    !ep
+    return 0|} in
+  run_case "close" (prelude ^ close_src) 0
+    "tfn=0 fdp=1 wf=8 c1=0 c2=-1 rd=-1 wr=-1 fr=0 fe=1 fw=0 fc=-1 reuse=1 wf2=8 c3=0 fc2=-1 bad=-1 neg=-1 wrap=-1 e=42,42,9,9,9,9,9,9,42,42,9,9,9,9\n";
+  expect_run "interp close" close_src 0
+    "tfn=0 fdp=1 wf=8 c1=0 c2=-1 rd=-1 wr=-1 fr=0 fe=1 fw=0 fc=-1 reuse=1 wf2=8 c3=0 fc2=-1 bad=-1 neg=-1 wrap=-1 e=42,42,9,9,9,9,9,9,42,42,9,9,9,9\n";
   (* sa_fmt_f64_shortest differential: generated C must match the
      interpreter f64_shortest_text byte for byte (shortest round-trip
      digits, fixed for -4 <= exp10 < 16 else scientific with signed
