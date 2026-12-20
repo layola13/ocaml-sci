@@ -3978,6 +3978,80 @@ let command_exec args =
       "ERR unknown subcommand '%s'. Try COMMAND HELP."
       (String.lowercase_ascii sub))
   | _ -> syntax
+(* DEBUG DIGEST / DIGEST-VALUE, following Redis objectComputeDigest:
+   mixDigest(d, data) = SHA1(d || data) over the 20-byte digest;
+   strings and lists mix sequentially (order matters), while set,
+   hash and zset elements each get a fresh zero digest that is XORed
+   into the result (order does not matter).  Zset scores mix as the
+   raw little-endian IEEE754 double, as in Redis.  Streams and HLLs
+   have no Redis digest counterpart here (HLL is a raw string there,
+   stream digest is not exposed), so they mix our own representation
+   deterministically: stream entries in order, HLL members XORed. *)
+let digest_zero = String.make 20 '\x00'
+let hex_to_bytes h =
+  String.init (String.length h / 2) (fun i ->
+    Char.chr (int_of_string ("0x" ^ String.sub h (2*i) 2)))
+let mix_digest d data = hex_to_bytes (sha1_hex (d ^ data))
+let xor_digest a b =
+  String.init 20 (fun i ->
+    Char.chr (Char.code a.[i] lxor Char.code b.[i]))
+let bytes_to_hex s =
+  String.concat "" (List.init (String.length s)
+    (fun i -> Printf.sprintf "%02x" (Char.code s.[i])))
+let value_digest k =
+  match Hashtbl.find_opt tbl k with
+  | Some v -> mix_digest digest_zero v
+  | None -> (match Hashtbl.find_opt lists k with
+    | Some r -> List.fold_left mix_digest digest_zero !r
+    | None -> (match Hashtbl.find_opt sets k with
+      | Some h -> Hashtbl.fold (fun m () acc ->
+          xor_digest acc (mix_digest digest_zero m)) h digest_zero
+      | None -> (match Hashtbl.find_opt hashes k with
+        | Some h -> Hashtbl.fold (fun f v acc ->
+            xor_digest acc (mix_digest (mix_digest digest_zero f) v))
+            h digest_zero
+        | None -> (match Hashtbl.find_opt zsets k with
+          | Some h -> Hashtbl.fold (fun m score acc ->
+              let bits = Int64.bits_of_float score in
+              let raw = String.init 8 (fun i ->
+                Char.chr (Int64.to_int
+                  (Int64.logand (Int64.shift_right_logical bits (i*8))
+                     0xffL))) in
+              xor_digest acc (mix_digest (mix_digest digest_zero m) raw))
+              h digest_zero
+          | None -> (match Hashtbl.find_opt hlls k with
+            | Some h -> Hashtbl.fold (fun m () acc ->
+                xor_digest acc (mix_digest digest_zero m)) h digest_zero
+            | None -> (match Hashtbl.find_opt streams k with
+              | Some r -> List.fold_left (fun acc (id, fields) ->
+                  List.fold_left mix_digest
+                    (mix_digest acc (fmt_stream_id id)) fields)
+                  digest_zero !r
+              | None -> digest_zero))))))
+let db_digest () =
+  let keys = Hashtbl.fold (fun k _ a -> k::a) tbl [] in
+  let add tbl' ks = Hashtbl.fold (fun k _ a -> k::a) tbl' ks in
+  let keys = add hashes (add lists (add sets (add zsets
+               (add hlls (add streams keys))))) in
+  List.fold_left (fun acc k ->
+    if expired k then acc
+    else
+      let kd = mix_digest digest_zero k in
+      (* objectComputeDigest continues from the key digest for
+         sequential types; for XOR types Redis XORs element digests
+         into the key digest, which value_digest-from-zero XORed
+         with kd reproduces only for XOR types.  Recompute properly:
+         sequential types must mix value data after the key. *)
+      let vd = match Hashtbl.find_opt tbl k with
+        | Some v -> mix_digest kd v
+        | None -> (match Hashtbl.find_opt lists k with
+          | Some r -> List.fold_left mix_digest kd !r
+          | None -> (match Hashtbl.find_opt streams k with
+            | Some r -> List.fold_left (fun a (id, fields) ->
+                List.fold_left mix_digest
+                  (mix_digest a (fmt_stream_id id)) fields) kd !r
+            | None -> xor_digest kd (value_digest k))) in
+      xor_digest acc vd) digest_zero keys
 let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k::_ -> ignore (expired k); purge_hexpiry k | _ -> ()); match List.map String.uppercase_ascii args, args with
  | "PING"::_, [_] -> Resp.Simple "PONG"
  | "PING"::_, [_; v] -> Resp.Bulk (Some v)
@@ -4974,7 +5048,11 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
     | Some d when d >= 0. && d = d && d <> infinity ->
       Unix.sleepf d; Resp.Simple "OK"
     | _ -> Resp.Error "ERR value is not a valid float")
- | "DEBUG"::"HELP"::_, [_;_] -> Resp.Array (Some (List.map (fun s->Resp.Bulk (Some s)) ["DEBUG <subcommand> [<arg> ...]. Subcommands are:";"HELP\n    Return this help.";"OBJECT <key>\n    Return object information.";"SLEEP <seconds>\n    Sleep for the given number of seconds."]))
+ | "DEBUG"::"DIGEST"::_, [_;_] -> Resp.Bulk (Some (bytes_to_hex (db_digest ())))
+ | "DEBUG"::"DIGEST-VALUE"::_, [_;_;k] ->
+   if expired k || not (exists k) then Resp.Error "ERR no such key"
+   else Resp.Bulk (Some (bytes_to_hex (value_digest k)))
+ | "DEBUG"::"HELP"::_, [_;_] -> Resp.Array (Some (List.map (fun s->Resp.Bulk (Some s)) ["DEBUG <subcommand> [<arg> ...]. Subcommands are:";"DIGEST\n    Return the SHA1 digest of the whole dataset.";"DIGEST-VALUE <key>\n    Return the SHA1 digest of the value of a key.";"HELP\n    Return this help.";"OBJECT <key>\n    Return object information.";"SLEEP <seconds>\n    Sleep for the given number of seconds."]))
  | "DEBUG"::_, _ -> Resp.Error "ERR unknown subcommand or wrong number of arguments"
  | "MONITOR"::_, [_] -> Resp.Simple "OK"
  | "MONITOR"::_, _ -> Resp.Error "ERR wrong number of arguments for 'monitor' command"
