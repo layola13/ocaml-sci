@@ -11693,6 +11693,18 @@ let emit_builtins m buf =
      evaluated after FK actions, before AFTER
      triggers, trial applies snapshot/restoring the
      caches and descriptor tails so they never prime
+     (semantics in interp.ml).  Unit 142: a kind 1/2
+     descriptor whose inner slot is a materialized
+     view, the catalog, or an attach-borrowed copy
+     refreshes that slot from the evolving state at
+     each evaluation in .Lsq_corr_remat (never on a
+     cache hit, which never reaches it): view slots
+     re-run their definitions wrapped in a whole-
+     scratch/JSON save with fk_active parked, a
+     borrowed slot re-copies its source slot (its
+     source view/catalog refreshed first), and a
+     view that stops materializing sets the
+     evaluation error flag at scratch+10100048
      (semantics in interp.ml).  Unit 71 adds
      UNION / UNION ALL of two plain SELECT branches
      ([DISTINCT] *|plain items FROM t [WHERE ...] each;
@@ -21173,6 +21185,195 @@ let emit_builtins m buf =
     "    pop rbp";
     "    pop rbx";
     "    ret";
+    "# unit 142: rdi db, rsi view slot: refresh the";
+    "# materialized view slots of one db from the";
+    "# evolving base tables, with the whole parser";
+    "# scratch and the JSON buffer saved around the";
+    "# definition runs and FOREIGN KEY enforcement";
+    "# parked (fk_active 0, so an inner run's finish";
+    "# is a no-op and the outer frame survives).  A";
+    "# view that no longer materializes (past the";
+    "# 32-row bound, broken reference) sets the";
+    "# unit-141 evaluation error flag.  Preserves";
+    "# rbx, r12-r15, rbp.";
+    ".Lsq142_view_refresh:";
+    "    push rbx";
+    "    push r12";
+    "    push r13";
+    "    sub rsp, 16";
+    "    mov r12, rdi";
+    "    mov r13, rsi";
+    "    lea rax, [rip + sa_sqlite_142_refreshing]";
+    "    cmp qword ptr [rax], 0";
+    "    jne .Lsq142_vr_out";
+    "    mov qword ptr [rax], 1";
+    "    lea rdi, [rip + sa_sqlite_142_scratch]";
+    "    lea rsi, [rip + sa_sqlite_scratch]";
+    "    mov edx, 10518528";
+    "    call .Lsq_c138_copy8";
+    "    lea rdi, [rip + sa_sqlite_142_json]";
+    "    lea rsi, [rip + sa_sqlite_json_buf]";
+    "    mov edx, 524288";
+    "    call .Lsq_c138_copy8";
+    "    lea rax, [rip + sa_sqlite_fk_active]";
+    "    mov rcx, [rax]";
+    "    mov [rsp], rcx";
+    "    mov qword ptr [rax], 0";
+    "    mov rdi, r12";
+    "    call .Lsq_catalog_refresh";
+    "    mov rdi, r12";
+    "    call .Lsq_view_refresh";
+    "    lea rax, [rip + sa_sqlite_fk_active]";
+    "    mov rcx, [rsp]";
+    "    mov [rax], rcx";
+    "    lea rdi, [rip + sa_sqlite_json_buf]";
+    "    lea rsi, [rip + sa_sqlite_142_json]";
+    "    mov edx, 524288";
+    "    call .Lsq_c138_copy8";
+    "    lea rdi, [rip + sa_sqlite_scratch]";
+    "    lea rsi, [rip + sa_sqlite_142_scratch]";
+    "    mov edx, 10518528";
+    "    call .Lsq_c138_copy8";
+    "    lea rax, [rip + sa_sqlite_142_refreshing]";
+    "    mov qword ptr [rax], 0";
+    "    cmp qword ptr [r13+8], 0";
+    "    jne .Lsq142_vr_out";
+    "    lea rax, [rip + sa_sqlite_scratch]";
+    "    mov qword ptr [rax+10100048], 1";
+    ".Lsq142_vr_out:";
+    "    add rsp, 16";
+    "    pop r13";
+    "    pop r12";
+    "    pop rbx";
+    "    ret";
+    "# unit 142: rdi descriptor: before a RETURNING /";
+    "# UPSERT (kind 1/2) scalar, IN or EXISTS";
+    "# evaluation, refresh a view, catalog or";
+    "# attach-borrowed inner table from the evolving";
+    "# state, as an ordinary inner table reads live";
+    "# rows.  Borrowed entries (sa_sqlite_142_borrowed:";
+    "# count, then target slot, source slot, source";
+    "# db, synthetic name16 per entry, stride 48) are";
+    "# recorded by .Lsq_write_borrow; a borrowed view";
+    "# or catalog refreshes in its source schema";
+    "# first, then the source slot copies over the";
+    "# borrowed slot under its synthetic name.";
+    "# Preserves rbx, r12-r15, rbp.";
+    ".Lsq142_refresh:";
+    "    push rbx";
+    "    push r12";
+    "    push r13";
+    "    push r14";
+    "    push r15";
+    "    sub rsp, 32";
+    "    mov r12, rdi";
+    "    cmp qword ptr [r12+21336], 0";
+    "    je .Lsq142_done";
+    "    mov r13, [r12+312]";
+    "    test r13, r13";
+    "    jz .Lsq142_done";
+    "    xor r14d, r14d";
+    ".Lsq142_borrow_scan:";
+    "    lea rax, [rip + sa_sqlite_142_borrowed]";
+    "    cmp r14, [rax]";
+    "    jae .Lsq142_own";
+    "    mov rcx, r14";
+    "    imul rcx, rcx, 48";
+    "    lea rax, [rax+rcx+8]";
+    "    cmp [rax], r13";
+    "    je .Lsq142_borrowed";
+    "    inc r14";
+    "    jmp .Lsq142_borrow_scan";
+    ".Lsq142_borrowed:";
+    "    mov [rsp], rax";
+    "    mov r15, [rax+8]";
+    "    mov rax, [rax+16]";
+    "    mov [rsp+8], rax";
+    "# source view slot?";
+    "    lea rcx, [rip + sa_sqlite_dbs]";
+    "    sub rax, rcx";
+    "    lea rcx, [rip + sa_sqlite_view_slots]";
+    "    add rax, rcx";
+    "    cmp r15, rax";
+    "    jb .Lsq142_borrow_catalog";
+    "    lea rcx, [rax+65536]";
+    "    cmp r15, rcx";
+    "    jae .Lsq142_borrow_catalog";
+    "    mov rdi, [rsp+8]";
+    "    mov rsi, r15";
+    "    call .Lsq142_view_refresh";
+    "    cmp qword ptr [r15+8], 0";
+    "    je .Lsq142_done";
+    "    jmp .Lsq142_borrow_copy";
+    ".Lsq142_borrow_catalog:";
+    "    mov rax, [rsp+8]";
+    "    lea rcx, [rip + sa_sqlite_dbs]";
+    "    sub rax, rcx";
+    "    shr rax, 16";
+    "    shl rax, 14";
+    "    lea rcx, [rip + sa_sqlite_catalog_slots]";
+    "    add rax, rcx";
+    "    cmp r15, rax";
+    "    jne .Lsq142_borrow_copy";
+    "    mov rdi, [rsp+8]";
+    "    call .Lsq_catalog_refresh";
+    ".Lsq142_borrow_copy:";
+    "    cmp qword ptr [r15+8], 0";
+    "    je .Lsq142_borrow_dead";
+    "    mov rdi, r13";
+    "    mov rsi, r15";
+    "    mov edx, 16384";
+    "    call .Lsq_copy";
+    "    mov rax, [rsp]";
+    "    lea rsi, [rax+24]";
+    "    lea rdi, [r13+32]";
+    "    mov edx, 16";
+    "    call .Lsq_copy";
+    "    lea rdi, [r13+12480]";
+    "    mov esi, 1024";
+    "    call .Lsq_zero";
+    "    jmp .Lsq142_done";
+    ".Lsq142_borrow_dead:";
+    "    lea rax, [rip + sa_sqlite_scratch]";
+    "    mov qword ptr [rax+10100048], 1";
+    "    jmp .Lsq142_done";
+    ".Lsq142_own:";
+    "    lea rax, [rip + sa_sqlite_scratch]";
+    "    mov rax, [rax+13432]";
+    "    mov [rsp+8], rax";
+    "    lea rcx, [rip + sa_sqlite_dbs]";
+    "    sub rax, rcx";
+    "    lea rcx, [rip + sa_sqlite_view_slots]";
+    "    add rax, rcx";
+    "    cmp r13, rax";
+    "    jb .Lsq142_own_catalog";
+    "    lea rcx, [rax+65536]";
+    "    cmp r13, rcx";
+    "    jae .Lsq142_own_catalog";
+    "    mov rdi, [rsp+8]";
+    "    mov rsi, r13";
+    "    call .Lsq142_view_refresh";
+    "    jmp .Lsq142_done";
+    ".Lsq142_own_catalog:";
+    "    mov rax, [rsp+8]";
+    "    lea rcx, [rip + sa_sqlite_dbs]";
+    "    sub rax, rcx";
+    "    shr rax, 16";
+    "    shl rax, 14";
+    "    lea rcx, [rip + sa_sqlite_catalog_slots]";
+    "    add rax, rcx";
+    "    cmp r13, rax";
+    "    jne .Lsq142_done";
+    "    mov rdi, [rsp+8]";
+    "    call .Lsq_catalog_refresh";
+    ".Lsq142_done:";
+    "    add rsp, 32";
+    "    pop r15";
+    "    pop r14";
+    "    pop r13";
+    "    pop r12";
+    "    pop rbx";
+    "    ret";
     "# rdi desc, rsi mode, rdx outer row, rcx desc idx:";
     "# re-materialize a correlated descriptor for one";
     "# outer row from its inner-table snapshot;";
@@ -21187,6 +21388,16 @@ let emit_builtins m buf =
     "    mov r12, rdi";
     "    mov r13, rsi";
     "    mov r14, rcx";
+    "# unit 142: view / catalog / borrowed inner";
+    "# tables refresh at evaluation (kind 1/2 only);";
+    "# the refresh clobbers caller-saved registers,";
+    "# so the mode and outer row ride the stack";
+    "    push rsi";
+    "    push rdx";
+    "    mov rdi, r12";
+    "    call .Lsq142_refresh";
+    "    pop rdx";
+    "    pop rsi";
     "    lea rax, [rip + sa_sqlite_scratch]";
     "    mov [rax+9000000], rdx";
     "    mov [rax+2097168], rsi";
@@ -69019,6 +69230,9 @@ let emit_builtins m buf =
     ".Lsq_wu_done:";
     "    lea rax, [rip + sa_sqlite_write_borrowed]";
     "    mov qword ptr [rax], 0";
+    "# unit 142: borrowed refresh registry cleared";
+    "    lea rax, [rip + sa_sqlite_142_borrowed]";
+    "    mov qword ptr [rax], 0";
     "    lea rax, [rip + sa_sqlite_write_evicted]";
     "    mov qword ptr [rax], 0";
     "    lea rax, [rip + sa_sqlite_dbs]";
@@ -69052,6 +69266,9 @@ let emit_builtins m buf =
     "    mov [rsp+40], rcx";
     "    mov [rsp+48], r8";
     "    lea rax, [rip + sa_sqlite_write_borrowed]";
+    "    mov qword ptr [rax], 0";
+    "# unit 142: borrowed refresh registry cleared";
+    "    lea rax, [rip + sa_sqlite_142_borrowed]";
     "    mov qword ptr [rax], 0";
     "    lea rax, [rip + sa_sqlite_write_evicted]";
     "    mov qword ptr [rax], 0";
@@ -69229,6 +69446,32 @@ let emit_builtins m buf =
     "    mov rcx, [rax]";
     "    mov [rax+rcx*8+8], r15";
     "    inc qword ptr [rax]";
+    "# unit 142: record the borrowed slot for refresh";
+    "# at RETURNING / UPSERT subquery evaluation";
+    "# (target slot, source slot, source db, synth)";
+    "    lea rax, [rip + sa_sqlite_142_borrowed]";
+    "    mov rcx, [rax]";
+    "    cmp rcx, 4";
+    "    jae .Lsq_wb_record_done";
+    "    imul rcx, rcx, 48";
+    "    lea rax, [rax+rcx+8]";
+    "    mov rcx, [rsp+24]";
+    "    mov [rax], rcx";
+    "    mov rcx, [rsp+8]";
+    "    mov [rax+8], rcx";
+    "    lea rcx, [rip + sa_sqlite_dbs]";
+    "    mov rdx, r14";
+    "    shl rdx, 16";
+    "    add rcx, rdx";
+    "    mov [rax+16], rcx";
+    "    lea rdi, [rax+24]";
+    "    mov rsi, [rsp+24]";
+    "    add rsi, 32";
+    "    mov edx, 16";
+    "    call .Lsq_copy";
+    "    lea rax, [rip + sa_sqlite_142_borrowed]";
+    "    inc qword ptr [rax]";
+    ".Lsq_wb_record_done:";
     "    lea rax, [rip + sa_sqlite_dbs]";
     "    mov rcx, rbx";
     "    shl rcx, 16";
@@ -192103,4 +192346,17 @@ let emit_asm m =
      storage *)
   e "sa_sqlite_c139_fk_defer: .skip 8";
   e "sa_sqlite_c139_fk_pending: .skip 8";
+  (* unit 142: view / catalog / attach-borrowed
+     inner-table refresh at RETURNING / UPSERT
+     subquery evaluation -- the refresh guard, the
+     whole-scratch and JSON save buffers the view
+     definition runs are wrapped in, and the
+     borrowed-slot registry (count, then 4 entries
+     of target slot, source slot, source db,
+     synthetic name16), appended after the
+     unit-139 storage *)
+  e "sa_sqlite_142_refreshing: .skip 8";
+  e "sa_sqlite_142_scratch: .skip 10518528";
+  e "sa_sqlite_142_json: .skip 524288";
+  e "sa_sqlite_142_borrowed: .skip 200";
   Buffer.contents buf

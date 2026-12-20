@@ -574,9 +574,18 @@ type my_result = {
    identical scalars cache independently.  UPSERT
    WHERE correlated scalar/IN/EXISTS likewise
    evaluate per candidate, uncorrelated ones cache
-   at first WHERE evaluation.  View/catalog and
-   attach-borrowed inner tables still read the
-   statement-start snapshot (documented bound).
+   at first WHERE evaluation.  Unit 142: a view,
+   catalog or attach-borrowed inner table refreshes
+   from the evolving state at each such evaluation
+   (a cache hit does not refresh), exactly as an
+   ordinary inner table reads live rows -- so it
+   sees BEFORE-trigger and FOREIGN KEY cascade
+   effects and earlier candidates' AFTER effects,
+   not the current row's AFTER effects, and an
+   uncorrelated one still caches at first actual
+   evaluation.  A view that grows past the 32-row
+   materialization bound mid-statement errors 1
+   (the documented view bound).
    Unit 84 adds INSERT OR IGNORE / OR
    REPLACE (and the REPLACE verb, = OR REPLACE; OR
    ABORT is plain INSERT, OR FAIL / OR ROLLBACK are
@@ -7771,6 +7780,67 @@ let sq_with_141 ctx f =
   | x -> sq141_ctx := old; x
   | exception e -> sq141_ctx := old; raise e
 
+(* Unit 142: refreshers for the materialized inner
+   tables a RETURNING / UPSERT scalar, IN or EXISTS
+   subquery may read -- view temporaries and catalog
+   temporaries (registered by sq_expand_db) and
+   attach-borrowed copies (registered by
+   sq_write_prepare), keyed by the temporary record
+   itself.  Evaluating such a subquery under
+   sq141_ctx first refreshes the temporary from the
+   evolving state (the UPSERT working rows when the
+   view's base is the target), so it reads exactly
+   what an ordinary inner table would; a cache hit
+   never refreshes.  The refresh runs with the
+   unit-141 context and caches put aside, so a
+   scalar inside a view definition evaluates as an
+   ordinary SELECT scalar and never primes the
+   RETURNING / UPSERT caches.  The registry clears
+   at every top-level statement (sq_execute_conn,
+   sq_select_conn, prepare); nested trigger-body
+   expansions only add entries, so an outer
+   statement's temporaries stay refreshable after a
+   body runs. *)
+let sq142_refreshers
+    : (sqlite_table * (sq141_ctx option -> unit)) list
+      ref =
+  ref []
+
+let sq142_register t f =
+  sq142_refreshers := (t, f) :: !sq142_refreshers
+
+let sq142_refresh ctx st =
+  match
+    List.find_opt (fun (t, _) -> t == st)
+      !sq142_refreshers
+  with
+  | None -> ()
+  | Some (_, f) ->
+      let saved_ctx = !sq141_ctx in
+      let saved_agg = !sq141_aggcell in
+      let saved_cache = !sq141_cache in
+      let saved_sub_cache = !sq141_sub_cache in
+      let saved_resolver = !sq_coll_resolver in
+      let saved_coll = !sq_active_coll in
+      sq141_ctx := None;
+      sq141_aggcell := None;
+      (match f ctx with
+       | () -> ()
+       | exception e ->
+           sq141_ctx := saved_ctx;
+           sq141_aggcell := saved_agg;
+           sq141_cache := saved_cache;
+           sq141_sub_cache := saved_sub_cache;
+           sq_coll_resolver := saved_resolver;
+           sq_active_coll := saved_coll;
+           raise e);
+      sq141_ctx := saved_ctx;
+      sq141_aggcell := saved_agg;
+      sq141_cache := saved_cache;
+      sq141_sub_cache := saved_sub_cache;
+      sq_coll_resolver := saved_resolver;
+      sq_active_coll := saved_coll
+
 (* Unit 130: implicit collations of the ? parameters
    of the trigger WHEN/body statement now running,
    by 1-based parameter index (-1 / absent = none).
@@ -8848,6 +8918,11 @@ and sq_where_matches db cell_of binds (conds, conns, paren) =
           match cached with
           | Some (_, vals) -> vals
           | None ->
+              (* unit 142: a view / catalog / borrowed
+                 inner table refreshes at evaluation *)
+              (match ctx with
+               | Some _ -> sq142_refresh ctx st
+               | None -> ());
               let rows =
                 match ctx with
                 | Some ctx when st == ctx.sq141_target ->
@@ -8921,6 +8996,10 @@ and sq_where_matches db cell_of binds (conds, conns, paren) =
           match cached with
           | Some (_, vals) -> vals <> []
           | None ->
+              (* unit 142: as the IN subquery above *)
+              (match ctx with
+               | Some _ -> sq142_refresh ctx st
+               | None -> ());
               let rows =
                 match ctx with
                 | Some ctx when st == ctx.sq141_target ->
@@ -9199,7 +9278,11 @@ and sq141_sub_correlated ctx st sub =
    (RETURNING / UPSERT) the inner contents are the
    evolving ones -- the UPSERT working rows when the
    inner table is the target -- with an uncorrelated
-   scalar cached per branch at first evaluation *)
+   scalar cached per branch at first evaluation.
+   Unit 142: a view / catalog / attach-borrowed
+   inner table refreshes from the evolving state at
+   each evaluation under the context (never on a
+   cache hit), as an ordinary inner table would *)
 and sq_scalar_value db binds outer_cell_of sc =
   let st =
     match sq_table_of db sc.sq_sc_table with
@@ -9228,6 +9311,9 @@ and sq_scalar_value db binds outer_cell_of sc =
       in
       cell
   | _ ->
+      (match ctx with
+       | Some _ -> sq142_refresh ctx st
+       | None -> ());
       let rows =
         match ctx with
         | Some ctx when st == ctx.sq141_target ->
@@ -15817,7 +15903,7 @@ let sq_catalog_temps db refs =
        end else None)
     refs
 
-let sq_expand_db db stmt =
+let rec sq_expand_db db stmt =
   let temps = ref [] in
   let rec materialize visiting v =
     if List.exists
@@ -15849,7 +15935,21 @@ let sq_expand_db db stmt =
         sq_select_expanded db' (Hashtbl.create 1)
           v.sq_v_inner
       in
-      if List.length rows > 32 then raise (Sq_error 1);
+      (* unit 142: a candidate INSERT re-expands per
+         candidate; a view that grew past the
+         32-row materialization bound mid-statement
+         must not fail the candidate before its
+         RETURNING / UPSERT subqueries judge --
+         the refresh at actual evaluation raises,
+         and an uncorrelated cache hit never
+         refreshes, as SQLite *)
+      if List.length rows > 32
+         && not
+              (!sq_c139_candidate
+               && (match stmt with
+                   | Sq_insert _ -> true
+                   | _ -> false))
+      then raise (Sq_error 1);
       let cols = sq_view_final_cols v.sq_v_cols names in
       (* unit 105: the materialized view keeps the
          inner result collations as its column
@@ -15857,20 +15957,61 @@ let sq_expand_db db stmt =
       let view_colls =
         List.map snd (sq_result_colls db' v.sq_v_inner)
       in
-      temps :=
-        !temps
-        @ [ { sq_name = v.sq_v_name; sq_cols = cols;
-              sq_rows = rows;
-              sq_notnull = List.map (fun _ -> false) cols;
-              sq_coll =
-                (if List.length view_colls
-                    = List.length cols
-                 then view_colls
-                 else List.map (fun _ -> 0) cols);
-              sq_uniq = []; sq_rowid = None;
-              sq_defaults = List.map (fun _ -> None) cols;
-              sq_checks = []; sq_pk = None; sq_fks = [];
-              sq_gen = List.map (fun _ -> None) cols } ]
+      let temp =
+        { sq_name = v.sq_v_name; sq_cols = cols;
+          sq_rows = rows;
+          sq_notnull = List.map (fun _ -> false) cols;
+          sq_coll =
+            (if List.length view_colls
+                = List.length cols
+             then view_colls
+             else List.map (fun _ -> 0) cols);
+          sq_uniq = []; sq_rowid = None;
+          sq_defaults = List.map (fun _ -> None) cols;
+          sq_checks = []; sq_pk = None; sq_fks = [];
+          sq_gen = List.map (fun _ -> None) cols }
+      in
+      temps := !temps @ [ temp ];
+      (* unit 142: a RETURNING / UPSERT subquery
+         reading this view refreshes it from the
+         evolving base tables at evaluation; the
+         UPSERT working rows stand in for the target
+         record while its apply is uncommitted *)
+      sq142_register temp (fun ctx ->
+          let override =
+            match ctx with
+            | Some { sq141_work = Some work;
+                     sq141_target = t; _ }
+              when List.exists (fun x -> x == t)
+                     db.sq_tables ->
+                Some (t, t.sq_rows, work)
+            | _ -> None
+          in
+          (match override with
+           | Some (t, _, work) -> t.sq_rows <- work
+           | None -> ());
+          let restore () =
+            match override with
+            | Some (t, saved, _) -> t.sq_rows <- saved
+            | None -> ()
+          in
+          (match
+             let (db'', _) =
+               sq_expand_db db v.sq_v_inner in
+             sq_select_expanded db''
+               (Hashtbl.create 1) v.sq_v_inner
+           with
+           | (names, rows) ->
+               restore ();
+               if List.length rows > 32
+                  || sq_view_final_cols v.sq_v_cols
+                       names
+                     <> temp.sq_cols
+               then raise (Sq_error 1);
+               temp.sq_rows <- rows
+           | exception e ->
+               restore ();
+               raise e))
     end
   in
   List.iter
@@ -15883,6 +16024,13 @@ let sq_expand_db db stmt =
   let catalog =
     sq_catalog_temps db (sq_read_refs db stmt)
   in
+  (* unit 142: catalog temporaries refresh likewise *)
+  List.iter
+    (fun temp ->
+       sq142_register temp (fun _ ->
+           temp.sq_rows <-
+             (sq_catalog_table db temp.sq_name).sq_rows))
+    catalog;
   ({ db with
      sq_tables = db.sq_tables @ !temps @ catalog;
      sq_views = [] },
@@ -19656,10 +19804,30 @@ let sq_write_prepare db target_schema borrowed
            let (expanded, _) = sq_expand_db src dummy in
            match sq_table_of expanded table with
            | Some t ->
-               { t with sq_name = synthetic;
-                        sq_rows =
-                          List.map (fun r -> r) t.sq_rows;
-                        sq_fks = [] }
+               let temp =
+                 { t with sq_name = synthetic;
+                          sq_rows =
+                            List.map (fun r -> r)
+                              t.sq_rows;
+                          sq_fks = [] }
+               in
+               (* unit 142: a RETURNING / UPSERT
+                  subquery reading the borrowed table
+                  re-reads its source schema (a view
+                  or the catalog there materializes
+                  afresh) at evaluation, as an
+                  ordinary inner table would *)
+               sq142_register temp (fun _ ->
+                   let (expanded, _) =
+                     sq_expand_db src dummy in
+                   match sq_table_of expanded table with
+                   | Some t ->
+                       if t.sq_cols <> temp.sq_cols
+                       then raise (Sq_error 1);
+                       temp.sq_rows <-
+                         List.map (fun r -> r) t.sq_rows
+                   | None -> raise (Sq_error 1));
+               temp
            | None -> raise (Sq_error 1))
         borrowed
     in
@@ -19947,10 +20115,12 @@ let sq_explain_rows db routed borrowed qp inner text =
    copied back *)
 let sq_execute_conn db binds schema stmt =
   (* unit 141: fresh scalar caches per top-level
-     statement execution (reset + step re-executes) *)
+     statement execution (reset + step re-executes);
+     unit 142: fresh inner-table refreshers *)
   sq141_cache := [];
   sq141_sub_cache := [];
   sq141_pending := [];
+  sq142_refreshers := [];
   match stmt with
   | Sq_explain (qp, inner, text) ->
       (* unit 119: validate the inner statement
@@ -20006,8 +20176,16 @@ let sq_execute_conn db binds schema stmt =
         target_db.sq_tables <-
           List.filter
             (fun t ->
+               (* unit 142: expanded view / catalog
+                  temporaries riding in the merged
+                  tables are not real tables; writing
+                  them back would install a table
+                  shadowing the view and corrupt the
+                  next statement *)
                not (List.mem (sq_upper t.sq_name)
-                      synthetics))
+                      synthetics)
+               && sq_upper t.sq_name <> "SQLITE_MASTER"
+               && sq_view_of merged t.sq_name = None)
             merged.sq_tables;
         target_db.sq_indexes <- merged.sq_indexes;
         target_db.sq_views <- merged.sq_views;
@@ -20063,6 +20241,7 @@ let sq_execute_conn db binds schema stmt =
              binds stmt)
 
 let sq_select_conn db binds schema stmt =
+  sq142_refreshers := [];
   sq_select (sq_route_db db schema stmt) binds stmt
 
 let sq_real_json f =
@@ -38857,6 +39036,7 @@ and call_builtin it name args =
               if trimmed = "" || trimmed = ";" then VInt 0L
               else
                 try
+                  sq142_refreshers := [];
                   let (schema, routed) =
                     sq_route db sql in
                   let parsed = sq_parse routed in

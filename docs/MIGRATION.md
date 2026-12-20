@@ -5291,6 +5291,93 @@ retsub141 双侧 2 项与跨后端相位 10 项，
 flaky 本轮通过）。下一步：pg/mysql
 真服务器差分，或视图内层表快照收口。
 
+## sqlite 视图/目录/attach 借入内层表刷新（单元 142，interp 与 ASM 同语义）
+
+单元 141 明记的剩余偏离收口：RETURNING 与
+UPSERT SET/WHERE 的标量、IN、EXISTS 子查询
+内层表若是视图、sqlite_master 目录或 attach
+借入表，不再读语句开始快照，而与普通内层表
+一致，逐产出行/逐冲突候选对演进中状态重
+求值（见本行 BEFORE 触发器、FK 级联、先前
+候选 AFTER，不见本行 AFTER）；无相关子查询
+仍在首次实际求值时求值并按分支整句缓存，
+缓存命中不刷新，跳过行/DO NOTHING/假 WHERE/
+CASE 未取分支不预热。口径依据 python3
+sqlite3 3.45.1 实测：视图相关 RETURNING 在
+AFTER 触发器改基表后逐行见先前行效果
+（10/101/102）、无相关整句缓存（10/10/10），
+BEFORE 效果本行可见且无相关首行缓存
+（101/101）；FK DELETE/UPDATE 级联、REPLACE、
+子表触发器改基表后视图相关 count/max 见
+级联后状态、无相关首行缓存；链式视图与
+聚合视图同口径；视图 over 目标表时 UPSERT
+SET 相关 sum 见工作行（110/230，旧快照会给
+110/130）；UPSERT WHERE 相关 EXISTS/标量逐
+候选，IN 内层无相关时左端相关也整句缓存，
+无相关 EXISTS 首假后缓存；RETURNING append
+与 DO UPDATE 分支分别缓存；INSERT..SELECT
+源项标量仍源快照、RETURNING 逐候选演进；
+一般 SELECT 标量读当前视图。attach 实测：
+触发器体内限定跨 schema DML 与跨 schema
+视图引用在 SQLite 创建时即报错，目标 schema
+触发器/FK 不能改借入源表，借入快照在可达
+语义下与 SQLite 一致，本单元刷新借入表为
+形式收口；同文件 attach 为 aux 时 aux 读
+语句前快照（分离连接口径），同文件多 attach
+不共享的既有偏离不变。实现：interp 以临时
+记录为键登记刷新器（视图重跑定义、目录重建、
+借入重读源 schema，UPSERT 工作行覆盖目标
+记录，刷新时 unit141 上下文/缓存旁置防污染）；
+ASM 在 .Lsq_corr_remat 入口按内层槽判定
+视图/目录/借入并刷新（视图定义重跑整
+scratch/JSON 保存恢复、FK enforcement 停放，
+借入槽重拷源槽，视图不再物化置求值错误
+标志）。界：视图物化至多 32 行不变，语句
+中途长过 32 行时相关求值报错 1 且整句原子，
+无相关已缓存不刷新可成功（候选 INSERT 重
+展开延迟该界到实际求值，跳过/未取分支可
+不触发）；每 db 至多 4 表/4 视图、目标表数
+加借入外源表数至多 4、SQL 至多 511B 等既有
+界不变；第二聚合、聚合旁裸列、未知视图/列
+等错误形仍回 1。既有语料期望无变化（全量
+亲跑核对）。新增 viewsub142 双侧同语料
+570 项检查（INSERT/UPDATE/DELETE RETURNING
+视图 BEFORE/AFTER/链式/聚合/over 目标、
+UPSERT SET/WHERE 视图时机与 IN/EXISTS/标量
+缓存、分支缓存、FK 级联视图、跳过行/CASE
+不预热、prepare/bind/step/reset、exec 丢弃、
+一般 SELECT、INSERT..SELECT 源快照对照、
+目录标量、事务回滚、attach 内存 aux 借入
+与 aux 视图/FK、detach 错误、错误界与
+32 行界原子性）与跨后端相位 10 项
+（write/read/read2 分别 32/23/17 项检查，
+main+aux 文件库，视图/触发器/FK 持久化、
+借入表不入 catalog、双向写读，magics
+SCDB110U、载荷 94256 不变）。剩余偏离：
+UPDATE SET 等非 RETURNING/UPSERT 位置的
+相关视图/借入标量仍读语句开始快照（ASM
+plain 内层表同为快照，interp plain UPDATE
+SET 读演进为既有两侧差异，本单元未动）；
+UPSERT SET 标量在 BEFORE UPDATE 触发器
+之后求值（见本行 BEFORE 效果，SQLite 为
+BEFORE 前求值、RETURNING 才见），plain 与
+视图内层表一致、属 unit141 既有时机偏离；
+FK 父表 UPSERT 改键既有缺口不变（exec 回 1，
+带 RETURNING 时下一语句两侧崩溃，基线即
+如此，语料以 plain 改键 RETURNING 代替）；
+同名表跨 schema 同句引用回 1（语料 aux
+对象异名）；第二聚合/裸列/RETURNING EXISTS
+等 unit141 界、recursive_triggers、UPDATE
+OF、RAISE、UPDATE OR、OR FAIL/ROLLBACK、
+记录事件 64 条、FK 常开/失败回 1 等既有
+偏离不变；pg/mysql 真服务器差分未做。
+全量 test_sci 1171 passed / 0 failed
+（基线 1159/0；新增 viewsub142 双侧 2 项
+与跨后端相位 10 项，既有期望无变化）。
+下一步：
+pg/mysql 真服务器差分，或 UPDATE SET 相关
+标量 plain/视图两侧一致性收口。
+
 ## 已知偏差（与 sci 的语义近似点）
 
 - 所有权结算：sci 的 effects/ownership-ledger 证据系统（store 转交、
