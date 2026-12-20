@@ -4899,6 +4899,8 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
  | "REPLICAOF"::_, _ -> Resp.Error "ERR wrong number of arguments for 'replicaof' command"
  | "SLAVEOF"::_, [_;_;_] -> Resp.Simple "OK"
  | "SLAVEOF"::_, _ -> Resp.Error "ERR wrong number of arguments for 'slaveof' command"
+ | "FAILOVER"::_, [_] -> Resp.Error "ERR FAILOVER is not supported in standalone mode"
+ | "FAILOVER"::_, _ -> Resp.Error "ERR wrong number of arguments for 'failover' command"
  | "BGSAVE"::_, [_] -> Resp.Simple "Background saving started"
  | "BGSAVE"::_, [_; opt] when String.uppercase_ascii opt = "SCHEDULE" -> Resp.Simple "Background saving scheduled"
  | "BGSAVE"::_, _ -> Resp.Error "ERR syntax error"
