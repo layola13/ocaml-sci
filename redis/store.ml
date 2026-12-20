@@ -4950,6 +4950,7 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
  | "SHUTDOWN"::_, _::rest when List.for_all (fun o->List.mem (String.uppercase_ascii o) ["NOSAVE";"SAVE";"NOW";"FORCE";"ABORT"]) rest -> Resp.Error "ERR SHUTDOWN is not supported in standalone mode"
  | "SHUTDOWN"::_, _::_::_ -> Resp.Error "ERR syntax error"
  | "HOTKEYS"::"GET"::_, [_;_] -> Resp.Array (Some [])
+ | "HOTKEYS"::"HELP"::_, [_;_] -> Resp.Array (Some [Resp.Bulk (Some "HOTKEYS <subcommand>")])
  | "HOTKEYS"::"RESET"::_, [_;_] -> Resp.Simple "OK"
  | "HOTKEYS"::_, _ -> Resp.Error "ERR unknown subcommand or wrong number of arguments"
  | "BGSAVE"::_, [_] -> Resp.Simple "Background saving started"
