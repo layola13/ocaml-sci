@@ -26185,6 +26185,285 @@ L_E:
     "tfn=0 fdp=1 wf=8 c1=0 c2=-1 rd=-1 wr=-1 fr=0 fe=1 fw=0 fc=-1 reuse=1 wf2=8 c3=0 fc2=-1 bad=-1 neg=-1 wrap=-1 e=42,42,9,9,9,9,9,9,42,42,9,9,9,9\n";
   expect_run "interp close" close_src 0
     "tfn=0 fdp=1 wf=8 c1=0 c2=-1 rd=-1 wr=-1 fr=0 fe=1 fw=0 fc=-1 reuse=1 wf2=8 c3=0 fc2=-1 bad=-1 neg=-1 wrap=-1 e=42,42,9,9,9,9,9,9,42,42,9,9,9,9\n";
+  (* open (inventory78): fourth fd-family name in the
+     muse 73044 pricing order write->close->open->dup;
+     emit_c is true libc open but the interpreter
+     rejected it as an unknown extern, and the C end
+     compiled implicit (no preamble declaration --
+     measured with -Werror=implicit-function-declaration;
+     emit_c now self-declares the variadic prototype
+     beside read/write/close).  The declaration here is
+     variadic, so both the 3-argument creating call
+     (O_CREAT|O_WRONLY|O_TRUNC, mode 0600, perm read back
+     384 through sa_fs_metadata -- a umask touching the
+     owner bits would move it, registered) and the
+     2-argument calls run through it.  The pin covers
+     write/read back through the raw fd, lowest-free
+     reuse after close, O_APPEND, two simultaneously
+     open fds distinct with reuse of the lower after
+     both close, O_CREAT|O_EXCL on an existing file
+     -1/EEXIST, missing -1/ENOENT, directory O_RDONLY
+     and O_DIRECTORY success against O_WRONLY -1/EISDIR,
+     O_DIRECTORY on a file and a file-as-directory path
+     -1/ENOTDIR, O_NOFOLLOW on a symlink -1/ELOOP with
+     the plain follow succeeding, O_CLOEXEC/O_NONBLOCK/
+     O_SYNC/O_DSYNC/O_NOCTTY opens succeeding (the bits
+     themselves are not observable without fcntl), and
+     O_TRUNC emptying the file.  Every opened fd is
+     closed and the temp file and link removed, so the
+     suite process leaks nothing; errno preset 42 is
+     untouched on success.  Interp-only shapes are
+     pinned separately below: access mode 3 is -1/EINVAL
+     here where the kernel accepts it and returns an
+     fd that reads/writes EBADF (measured; no
+     Unix.open_flag can express it, safe-side
+     divergence), and unmapped flag bits (O_DIRECT,
+     O_PATH, O_TMPFILE, O_NOATIME, the kernel
+     O_LARGEFILE bit, O_ASYNC, unknown bits) plus a
+     null path fail loudly where glibc honours or
+     ignores them. *)
+  let open_src = {|@extern open(path: ptr, flags: i32, ...) -> i32
+@extern read(fd: i32, buf: ptr, count: u64) -> i64
+@extern write(fd: i32, buf: ptr, count: u64) -> i64
+@extern close(fd: i32) -> i32
+@extern remove(&path: ptr) -> i32
+@extern __errno_location() -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@extern sa_fs_metadata(p: ptr, plen: u64) -> i64
+@extern sa_fs_metadata_mode(h: u64) -> i64
+@extern sa_fs_metadata_free(h: u64) -> i32
+@extern sa_fs_symlink(t: ptr, tlen: u64, l: ptr, llen: u64) -> i32
+@const PA = utf8:"/tmp/ocaml_sci_open78_a.txt"
+@const PL = utf8:"/tmp/ocaml_sci_open78_link.txt"
+@const PM = utf8:"/tmp/ocaml_sci_open78_missing.txt"
+@const PN = utf8:"/tmp/ocaml_sci_open78_a.txt/x"
+@const PD = utf8:"/tmp"
+@const DATA = utf8:"hello"
+@const BANG = utf8:"!"
+@const F = utf8:"fdp=%ld w=%ld c=%ld reuse=%ld n=%ld b0=%ld b4=%ld eof=%ld c2=%ld perm=%ld w2=%ld n2=%ld b5=%ld same=%ld reuseA=%ld excl=%ld enoent=%ld dirp=%ld dirw=%ld filedir=%ld notdir=%ld sl=%ld nofollow=%ld followp=%ld cloexp=%ld nonblockp=%ld syncp=%ld dsyncp=%ld nocttyp=%ld n3=%ld rm=%ld e=%d,%d,%d,%d,%d,%d,%d,%d,%d,%d\n"
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    buf = stack_alloc 64
+    r0 = call @remove(&PA)
+    !r0
+    r0 = call @remove(&PL)
+    !r0
+    r0 = call @remove(&PM)
+    !r0
+    store ep+0, 42 as i32
+    fd = call @open(&PA, 577, 384)
+    e0 = load ep+0 as i32
+    fdp = slt 2, fd
+    w = call @write(fd, &DATA, 5)
+    c = call @close(fd)
+    store ep+0, 42 as i32
+    fd2 = call @open(&PA, 0)
+    e1 = load ep+0 as i32
+    reuse = eq fd2, fd
+    n = call @read(fd2, buf, 5)
+    b0 = load buf+0 as u8
+    b4 = load buf+4 as u8
+    eof = call @read(fd2, buf, 5)
+    c2 = call @close(fd2)
+    h = call @sa_fs_metadata(&PA, 27)
+    perm = call @sa_fs_metadata_mode(h)
+    fr = call @sa_fs_metadata_free(h)
+    !fr
+    !h
+    fd3 = call @open(&PA, 1025)
+    w2 = call @write(fd3, &BANG, 1)
+    c3 = call @close(fd3)
+    !c3
+    fd4 = call @open(&PA, 0)
+    n2 = call @read(fd4, buf, 6)
+    b5 = load buf+5 as u8
+    c4 = call @close(fd4)
+    !c4
+    fdA = call @open(&PA, 0)
+    fdB = call @open(&PA, 0)
+    same = eq fdA, fdB
+    cA = call @close(fdA)
+    !cA
+    cB = call @close(fdB)
+    !cB
+    fdC = call @open(&PA, 0)
+    reuseA = eq fdC, fdA
+    cC = call @close(fdC)
+    !cC
+    store ep+0, 42 as i32
+    excl = call @open(&PA, 193, 384)
+    e2 = load ep+0 as i32
+    store ep+0, 42 as i32
+    enoent = call @open(&PM, 0)
+    e3 = load ep+0 as i32
+    store ep+0, 42 as i32
+    fdD = call @open(&PD, 0)
+    e4 = load ep+0 as i32
+    dirp = slt 2, fdD
+    cD = call @close(fdD)
+    !cD
+    store ep+0, 42 as i32
+    dirw = call @open(&PD, 1)
+    e5 = load ep+0 as i32
+    fdE = call @open(&PD, 65536)
+    cE = call @close(fdE)
+    !cE
+    store ep+0, 42 as i32
+    filedir = call @open(&PA, 65536)
+    e6 = load ep+0 as i32
+    store ep+0, 42 as i32
+    notdir = call @open(&PN, 0)
+    e7 = load ep+0 as i32
+    sl = call @sa_fs_symlink(&PA, 27, &PL, 30)
+    store ep+0, 42 as i32
+    nofollow = call @open(&PL, 131072)
+    e8 = load ep+0 as i32
+    fdF = call @open(&PL, 0)
+    followp = slt 2, fdF
+    cF = call @close(fdF)
+    !cF
+    rmL = call @remove(&PL)
+    !rmL
+    fdG = call @open(&PA, 524288)
+    cloexp = slt 2, fdG
+    cG = call @close(fdG)
+    !cG
+    fdH = call @open(&PA, 2048)
+    nonblockp = slt 2, fdH
+    cH = call @close(fdH)
+    !cH
+    fdI = call @open(&PA, 1052673)
+    syncp = slt 2, fdI
+    cI = call @close(fdI)
+    !cI
+    fdJ = call @open(&PA, 4097)
+    dsyncp = slt 2, fdJ
+    cJ = call @close(fdJ)
+    !cJ
+    fdK = call @open(&PA, 256)
+    nocttyp = slt 2, fdK
+    cK = call @close(fdK)
+    !cK
+    fdT = call @open(&PA, 513)
+    cT = call @close(fdT)
+    !cT
+    fdR = call @open(&PA, 0)
+    n3 = call @read(fdR, buf, 6)
+    cR = call @close(fdR)
+    !cR
+    store ep+0, 42 as i32
+    rm = call @remove(&PA)
+    e9 = load ep+0 as i32
+    q = call @printf(&F, fdp, w, c, reuse, n, b0, b4, eof, c2, perm, w2, n2, b5, same, reuseA, excl, enoent, dirp, dirw, filedir, notdir, sl, nofollow, followp, cloexp, nonblockp, syncp, dsyncp, nocttyp, n3, rm, e0, e1, e2, e3, e4, e5, e6, e7, e8, e9)
+    !q
+    !fd
+    !fdp
+    !w
+    !c
+    !fd2
+    !reuse
+    !n
+    !b0
+    !b4
+    !eof
+    !c2
+    !perm
+    !fd3
+    !w2
+    !fd4
+    !n2
+    !b5
+    !fdA
+    !fdB
+    !same
+    !fdC
+    !reuseA
+    !excl
+    !enoent
+    !fdD
+    !dirp
+    !dirw
+    !fdE
+    !filedir
+    !notdir
+    !sl
+    !nofollow
+    !fdF
+    !followp
+    !fdG
+    !cloexp
+    !fdH
+    !nonblockp
+    !fdI
+    !syncp
+    !fdJ
+    !dsyncp
+    !fdK
+    !nocttyp
+    !fdT
+    !fdR
+    !n3
+    !rm
+    !e0
+    !e1
+    !e2
+    !e3
+    !e4
+    !e5
+    !e6
+    !e7
+    !e8
+    !e9
+    !buf
+    !ep
+    return 0|} in
+  run_case "open" (prelude ^ open_src) 0
+    "fdp=1 w=5 c=0 reuse=1 n=5 b0=104 b4=111 eof=0 c2=0 perm=384 w2=1 n2=6 b5=33 same=0 reuseA=1 excl=-1 enoent=-1 dirp=1 dirw=-1 filedir=-1 notdir=-1 sl=0 nofollow=-1 followp=1 cloexp=1 nonblockp=1 syncp=1 dsyncp=1 nocttyp=1 n3=0 rm=0 e=42,42,17,2,42,21,20,20,40,42\n";
+  expect_run "interp open" open_src 0
+    "fdp=1 w=5 c=0 reuse=1 n=5 b0=104 b4=111 eof=0 c2=0 perm=384 w2=1 n2=6 b5=33 same=0 reuseA=1 excl=-1 enoent=-1 dirp=1 dirw=-1 filedir=-1 notdir=-1 sl=0 nofollow=-1 followp=1 cloexp=1 nonblockp=1 syncp=1 dsyncp=1 nocttyp=1 n3=0 rm=0 e=42,42,17,2,42,21,20,20,40,42\n";
+  expect_run "interp open accmode3"
+    {|@extern open(path: ptr, flags: i32, ...) -> i32
+@extern __errno_location() -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@const PD = utf8:"/tmp"
+@const F = utf8:"acc3=%ld e=%d\n"
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    store ep+0, 42 as i32
+    acc3 = call @open(&PD, 3)
+    e = load ep+0 as i32
+    q = call @printf(&F, acc3, e)
+    !q
+    !acc3
+    !e
+    !ep
+    return 0|} 0 "acc3=-1 e=22\n";
+  check "interp open loud"
+    (let loud src =
+       try
+         ignore (run_str src);
+         false
+       with Interp.Runtime_error _ -> true
+     in
+     let loud_flags flags =
+       loud
+         (Printf.sprintf
+            "@extern open(path: ptr, flags: i32, ...) -> i32\n\
+             @const PD = utf8:\"/tmp\"\n\
+             @main() -> i32:\nL_E:\n    fd = call @open(&PD, %d)\n\
+             \    !fd\n    return 0\n"
+            flags)
+     in
+     loud_flags 16384 && loud_flags 2097152
+     && loud_flags 4259840 && loud_flags 262144
+     && loud_flags 32768 && loud_flags 8192
+     && loud_flags 1073741824 && loud_flags (-1)
+     && loud
+          "@extern open(path: ptr, flags: i32, ...) -> i32\n\
+           @main() -> i32:\nL_E:\n    fd = call @open(0, 0)\n\
+           \    !fd\n    return 0\n");
   (* sa_fmt_f64_shortest differential: generated C must match the
      interpreter f64_shortest_text byte for byte (shortest round-trip
      digits, fixed for -4 <= exp10 < 16 else scientific with signed

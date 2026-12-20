@@ -2949,19 +2949,24 @@ let emit_c (m : module_) : string =
   (* fileno/fdopen/getline/getdelim/mkstemp/__errno_location,
      getcwd (inventory70), chdir (inventory71), readlink
      (inventory72), getlogin (inventory73), read
-     (inventory75), write (inventory76) and close
-     (inventory77) are POSIX
+     (inventory75), write (inventory76), close
+     (inventory77) and open (inventory78) are POSIX
      names with no ISO C declaration: self-declare when
      the program uses them
      (a compatible redeclaration where libc already
      declares them; freopen is C89 and needs none; windows
      has _errno/_getcwd/_chdir and no readlink/getlogin/
-     read/write/close instead,
+     read/write/close/open instead,
      registered).  Without the getcwd declaration the call
      is implicit, truncating the returned pointer to int
      (measured segfault); chdir's, readlink's, getlogin's
-     read's, write's and close's implicit declarations are
-     measured too.
+     read's, write's, close's and open's implicit
+     declarations are measured too.  open is variadic, so
+     its self-declaration carries the ... tail and both
+     the 2- and 3-argument SA declarations call through
+     it (a 2-argument O_CREAT call is UB in C, garbage
+     mode; the interpreter's defined 0o666 default is the
+     registered divergence).
      The env/fs helper
      chunks' own identical declarations only appear when
      an sa_env_*/sa_std_fs name is declared. *)
@@ -2974,7 +2979,7 @@ let emit_c (m : module_) : string =
          || s.fname = "getcwd" || s.fname = "chdir"
          || s.fname = "readlink" || s.fname = "getlogin"
          || s.fname = "read" || s.fname = "write"
-         || s.fname = "close")
+         || s.fname = "close" || s.fname = "open")
       externs
   then begin
     emit "#if !defined(_WIN32)";
@@ -3004,6 +3009,8 @@ let emit_c (m : module_) : string =
       emit "extern long write(int, const void *, size_t);";
     if List.exists (fun s -> s.fname = "close") externs then
       emit "extern int close(int);";
+    if List.exists (fun s -> s.fname = "open") externs then
+      emit "extern int open(const char *, int, ...);";
     emit "#endif"
   end;
   let math_present =

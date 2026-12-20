@@ -22299,6 +22299,154 @@ and call_builtin it name args =
        | Error e ->
            errno_set_unix it e;
            VInt (-1L))
+  | "open" ->
+      (* open (inventory78): fourth fd-family name in the
+         muse 73044 pricing order write->close->open->dup;
+         emit_c is true libc open but the interpreter
+         rejected it as an unknown extern.  Variadic: the
+         SA declaration may carry 2 or 3 parameters (or a
+         variadic tail); mode is read only when present,
+         defaulting to 0o666 before umask (the fopen
+         shape) -- a 2-parameter O_CREAT call is UB in C
+         (garbage mode), so the defined default is a
+         registered divergence, exact for every call that
+         does not create.  Extra arguments past mode are
+         ignored, as glibc ignores them.  Flags are Linux
+         values, truncated to i32 like the C declared-ABI
+         cast, mapped onto Unix.open_flag: access mode
+         0/1/2, O_CREAT 64, O_EXCL 128, O_NOCTTY 256,
+         O_TRUNC 512, O_APPEND 1024, O_NONBLOCK 2048,
+         O_DSYNC 4096, O_CLOEXEC 524288 (Unix.O_CLOEXEC,
+         atomic, not set_close_on_exec after the fact),
+         and the O_SYNC/O_RSYNC value 1052672 (the sync
+         bit 1048576 plus O_DSYNC; the bit alone is
+         kernel-normalised to the same, measured, so it
+         maps to Unix.O_SYNC too).  O_DIRECTORY 65536
+         and O_NOFOLLOW 131072 have no Unix.open_flag and
+         are emulated by a stat/lstat pre-check (the
+         fs_open_flags shape precedent, not its values):
+         DIRECTORY|CREAT is -1/EINVAL with nothing
+         created, a non-directory target is -1/ENOTDIR
+         (lstat kind under NOFOLLOW, so a symlink to a
+         directory is ENOTDIR there, measured), a final
+         symlink under NOFOLLOW is -1/ELOOP, or -1/EEXIST
+         under CREAT|EXCL (dangling included, measured);
+         a missing target falls through to the openfile
+         so ENOENT comes from the syscall itself.  The
+         pre-check races a concurrent rename -- registered,
+         the kernel check is atomic where this is not.
+         Access mode 3 has no Unix.open_flag either:
+         measured on this host the kernel accepts it and
+         returns an fd that reads and writes EBADF (only
+         lseek/fstat work), so the priced -1/EINVAL here
+         is a registered safe-side divergence, not a
+         glibc mirror.  Bits with no mapping --
+         O_ASYNC 8192, O_DIRECT 16384, the kernel
+         O_LARGEFILE bit 32768 (glibc's O_LARGEFILE is 0
+         on this 64-bit host, so a program passing the
+         bit named it explicitly), O_NOATIME 262144,
+         O_PATH 2097152, O_TMPFILE 4259840, and every
+         unknown bit -- fail loudly with Runtime_error
+         where glibc honours or ignores them (measured:
+         unknown high bit, DIRECT, PATH, TMPFILE and
+         NOATIME all succeed in C): safe side, registered.
+         Path goes through file_cstr (null is loud where
+         glibc gives -1/EFAULT, registered).  Success
+         returns the lowest free host fd (kernel
+         allocation, relational pins only), errno
+         untouched; the fd is raw, not registered in
+         fs_files, usable by read/write/close/dup/fdopen
+         exactly as in C, and leaking it leaks a host fd
+         in this process.  Failure is -1 with the modelled
+         errno from the syscall (ENOENT 2, EACCES 13,
+         EEXIST 17, ENOTDIR 20, EISDIR 21 writing a
+         directory, ELOOP 40 -- all probe-measured). *)
+      let path = file_cstr it "open" (need 0) in
+      let flags =
+        Int32.to_int (Int64.to_int32 (to_int64 (need 1)))
+      in
+      let mode =
+        match arg 2 with
+        | Some v -> Int32.to_int (Int64.to_int32 (to_int64 v))
+        | None -> 0o666
+      in
+      let supported =
+        3 lor 64 lor 128 lor 256 lor 512 lor 1024 lor 2048
+        lor 4096 lor 65536 lor 131072 lor 524288 lor 1048576
+      in
+      if flags land lnot supported <> 0 then
+        raise
+          (Runtime_error
+             (Printf.sprintf "open: unsupported flags 0x%x"
+                (flags land 0xffffffff)))
+      else if flags land 3 = 3 then begin
+        errno_set it 22;
+        VInt (-1L)
+      end else if flags land 65536 <> 0 && flags land 64 <> 0
+      then begin
+        errno_set it 22;
+        VInt (-1L)
+      end else
+        let precheck =
+          if flags land 65536 <> 0 then
+            (match
+               (try
+                  Some
+                    ((if flags land 131072 <> 0 then Unix.lstat
+                      else Unix.stat)
+                       path)
+                with _ -> None)
+             with
+             | Some st when st.Unix.st_kind <> Unix.S_DIR ->
+                 Some 20
+             | _ -> None)
+          else if flags land 131072 <> 0 then
+            (match
+               (try Some (Unix.lstat path) with _ -> None)
+             with
+             | Some st when st.Unix.st_kind = Unix.S_LNK ->
+                 Some
+                   (if flags land 64 <> 0 && flags land 128 <> 0
+                    then 17
+                    else 40)
+             | _ -> None)
+          else None
+        in
+        (match precheck with
+         | Some code ->
+             errno_set it code;
+             VInt (-1L)
+         | None ->
+             let accmode =
+               match flags land 3 with
+               | 0 -> Unix.O_RDONLY
+               | 1 -> Unix.O_WRONLY
+               | _ -> Unix.O_RDWR
+             in
+             let fl = ref [ accmode ] in
+             let add bit f =
+               if flags land bit <> 0 then fl := f :: !fl
+             in
+             add 64 Unix.O_CREAT;
+             add 128 Unix.O_EXCL;
+             add 256 Unix.O_NOCTTY;
+             add 512 Unix.O_TRUNC;
+             add 1024 Unix.O_APPEND;
+             add 2048 Unix.O_NONBLOCK;
+             add 524288 Unix.O_CLOEXEC;
+             if flags land 1048576 <> 0 then
+               fl := Unix.O_SYNC :: !fl
+             else add 4096 Unix.O_DSYNC;
+             (try
+                let fd = Unix.openfile path !fl mode in
+                VInt (Int64.of_int (Obj.magic fd : int))
+              with
+              | Unix.Unix_error (e, _, _) ->
+                  errno_set_unix it e;
+                  VInt (-1L)
+              | _ ->
+                  errno_set it 5;
+                  VInt (-1L)))
   | "printf" ->
       ignore (need 0);
       let s = interp_format ~name:"printf" ~fmt_idx:0 it args in
