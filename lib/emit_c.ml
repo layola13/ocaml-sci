@@ -3001,7 +3001,7 @@ let emit_c (m : module_) : string =
          || s.fname = "select" || s.fname = "accept"
          || s.fname = "setsid" || s.fname = "gettimeofday"
          || s.fname = "mkdir" || s.fname = "pipe"
-         || s.fname = "waitpid")
+         || s.fname = "waitpid" || s.fname = "kill")
       externs
   then begin
     emit "#if !defined(_WIN32)";
@@ -3091,6 +3091,15 @@ let emit_c (m : module_) : string =
          it is compatible.  Windows has no waitpid,
          registered. *)
       emit "extern int waitpid(int, int *, int);";
+    if List.exists (fun s -> s.fname = "kill") externs then
+      (* kill (inventory112): POSIX name with no ISO C
+         declaration; without this a kill-only
+         program's call is implicit (measured under
+         -Werror=implicit-function-declaration).  The
+         proc helper chunk's identical declaration
+         beside it is compatible.  Windows has no
+         kill, registered. *)
+      emit "extern int kill(int, int);";
     if List.exists (fun s -> s.fname = "gettimeofday") externs then begin
       (* gettimeofday (inventory108): POSIX name with no
          ISO C declaration; without this a

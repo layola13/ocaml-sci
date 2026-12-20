@@ -32974,6 +32974,173 @@ L_E:
              \    !r\n    return 0\n");
        false
      with Interp.Runtime_error _ -> true);
+  (* kill (inventory112): rank 5 in the muse 74375
+     order (ococ call frequency 85, after waitpid);
+     emit_c is true libc kill but the interpreter
+     rejected it as an unknown extern, and the C end
+     compiled implicit without an sa_std_process_*
+     name (measured with
+     -Werror=implicit-function-declaration on a
+     minimal probe; emit_c now self-declares kill
+     beside waitpid, and the proc helper chunk's
+     identical declaration beside it is compatible).
+     Measured on host glibc 2.39 (errno preset 42,
+     -fno-builtin): sig 0 checks existence and
+     delivers nothing, success returns 0 with errno
+     untouched (zombie children included); no
+     matching process is -1/ESRCH (3); signal
+     validity is checked after existence, so a
+     nonexistent pid with sig 999 or -1 is -1/ESRCH
+     while an existing target with sig 999, 65, or
+     -1 is -1/EINVAL (22); sig 1..64 all deliver,
+     reserved 32/33 included; pid 0, -1, and -pgid
+     select by process group / every process.  The
+     pin spawns /bin/sleep through the core
+     sa_std_process_spawn/child_id names and signals
+     that specific pid only: sig 0, sig 999 and -1
+     EINVAL, a nonexistent pid sig 0/999/-1 all
+     ESRCH, SIGTERM then waitpid reaps it (status
+     15), and sig 0 on the reaped pid is ESRCH; the
+     core handle is closed by the pin.  The group /
+     every-process forms are C-probe measured only
+     (they would signal suite processes); EPERM is
+     not pinned (the suite runs as root here). *)
+  let kill_src = {|@extern kill(pid: i32, sig: i32) -> i32
+@extern waitpid(pid: i32, status: ptr, options: i32) -> i32
+@extern sa_std_process_spawn(argv: ptr, alen: u64, out: ptr) -> i32
+@extern sa_std_process_child_id(h: u64, out: ptr) -> i32
+@extern sa_std_process_close(h: u64) -> i32
+@extern __errno_location() -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@const SLEEP = utf8:"/bin/sleep"
+@const FIVE = utf8:"5"
+@const F = utf8:"fails=%ld e=%d,%d,%d,%d,%d,%d,%d,%d,%d\n"
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    fails = 0
+    argv = alloc 64
+    slot = alloc 8
+    stbuf = stack_alloc 8
+    neg1 = sub 0, 1
+    store argv+0, &SLEEP as ptr
+    store argv+8, 10 as u64
+    store argv+16, &FIVE as ptr
+    store argv+24, 1 as u64
+    r = call @sa_std_process_spawn(argv, 2, slot)
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    h = load slot+0 as u64
+    r = call @sa_std_process_child_id(h, slot)
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    pid = load slot+0 as u32
+    ok = sgt pid, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    rk = call @kill(pid, 0)
+    e1 = load ep+0 as i32
+    ok = eq rk, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    rk2 = call @kill(pid, 999)
+    e2 = load ep+0 as i32
+    ok = eq rk2, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    rk3 = call @kill(pid, neg1)
+    e3 = load ep+0 as i32
+    ok = eq rk3, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    rk4 = call @kill(999999, 0)
+    e4 = load ep+0 as i32
+    ok = eq rk4, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    rk5 = call @kill(999999, 999)
+    e5 = load ep+0 as i32
+    ok = eq rk5, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    rk6 = call @kill(999999, neg1)
+    e6 = load ep+0 as i32
+    ok = eq rk6, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    rk7 = call @kill(pid, 15)
+    e7 = load ep+0 as i32
+    ok = eq rk7, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store stbuf+0, -777 as i32
+    store ep+0, 42 as i32
+    rw = call @waitpid(pid, stbuf, 0)
+    e8 = load ep+0 as i32
+    st = load stbuf+0 as i32
+    ok = eq rw, pid
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq st, 15
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    rk8 = call @kill(pid, 0)
+    e9 = load ep+0 as i32
+    ok = eq rk8, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sa_std_process_close(h)
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    q = call @printf(&F, fails, e1, e2, e3, e4, e5, e6, e7, e8, e9)
+    !q
+    !rk8
+    !e9
+    !st
+    !e8
+    !rw
+    !e7
+    !rk7
+    !e6
+    !rk6
+    !e5
+    !rk5
+    !rk4
+    !e4
+    !rk3
+    !e3
+    !rk2
+    !e2
+    !rk
+    !e1
+    !pid
+    !h
+    !r
+    !neg1
+    !stbuf
+    !slot
+    !argv
+    !bad
+    !ok
+    !fails
+    !ep
+    return 0
+|} in
+  run_case "kill" (prelude ^ kill_src) 0
+    "fails=0 e=42,22,22,3,3,3,42,42,3\n";
+  expect_run "interp kill" kill_src 0
+    "fails=0 e=42,22,22,3,3,3,42,42,3\n";
   (* sa_fmt_f64_shortest differential: generated C must match the
      interpreter f64_shortest_text byte for byte (shortest round-trip
      digits, fixed for -4 <= exp10 < 16 else scientific with signed

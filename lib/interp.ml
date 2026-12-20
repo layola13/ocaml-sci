@@ -22756,6 +22756,68 @@ and call_builtin it name args =
             errno_set_unix it e;
             VInt (-1L)
       end
+  | "kill" ->
+      (* kill (inventory112): rank 5 in the muse 74375
+         order of the remaining names (ococ call
+         frequency 85, after waitpid); emit_c is true
+         libc kill but the interpreter rejected it as
+         an unknown extern, and no preamble header
+         declared it (implicit, measured; the proc
+         helper chunk's own declaration only arrives
+         with an sa_std_process_* name); emit_c now
+         self-declares it beside waitpid.  Semantics
+         measured on the host glibc 2.39 (errno preset
+         42, -fno-builtin): pid > 0 signals that
+         process, 0 the caller's process group, -1
+         every process the caller may signal, < -1
+         that process group; sig 0 is the existence /
+         permission check and delivers nothing;
+         success returns 0, errno untouched (a zombie
+         child still counts as existing, and killing
+         it succeeds); no matching process fails
+         -1/ESRCH (3), no permission -1/EPERM (1).
+         Signal validity is checked after existence:
+         kill(nonexistent, 999) and kill(nonexistent,
+         -1) are -1/ESRCH, while an existing target
+         with sig 999, 65, or -1 is -1/EINVAL (22);
+         sig 1..64 all deliver, the reserved 32/33
+         included (measured: the child dies by them).
+         One Unix.kill on the host process, pid and
+         sig truncated to i32 first -- except a
+         negative sig, which OCaml would read as an
+         abstract Sys signal number (measured:
+         Unix.kill pid (-1) delivers SIGHUP), so a
+         negative sig first probes existence with
+         sig 0 and then fails -1/EINVAL, preserving
+         the measured ESRCH-before-EINVAL order;
+         sig > 64 passes through and the kernel keeps
+         the same order.  Signalling the caller's own
+         group or every process is the caller's own
+         act, exactly as in C.  Windows has no kill,
+         registered. *)
+      let pid =
+        Int32.to_int (Int64.to_int32 (to_int64 (need 0)))
+      in
+      let sig_ =
+        Int32.to_int (Int64.to_int32 (to_int64 (need 1)))
+      in
+      let attempt s =
+        try Unix.kill pid s; Ok ()
+        with
+        | Unix.Unix_error (e, _, _) -> Error e
+        | _ -> Error Unix.EIO
+      in
+      (match
+         if sig_ < 0 then
+           match attempt 0 with
+           | Ok () -> Error Unix.EINVAL
+           | Error e -> Error e
+         else attempt sig_
+       with
+       | Ok () -> VInt 0L
+       | Error e ->
+           errno_set_unix it e;
+           VInt (-1L))
   | "rmdir" ->
       (* rmdir (inventory80): census-order next name after
          the fd family (muse 73199: rmdir, then
