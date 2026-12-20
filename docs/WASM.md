@@ -3202,3 +3202,22 @@ examples186 705,535B 哈希不变。
 普查 1942/1942，test_wasm 76/76，
 缺口 0。契约项仍等裁决。详见
 RESULT-WASM-UNIT175.md。
+
+## unit176 自选热点
+
+定价（机器约 2× 慢，相对值）：
+963 collect_file 22.0、collect_macros
+21.7；si assign_call 10.3；si_build
+whole 23.4、analyses 16.7、
+returns_owning 13.4。落地：
+compute_returns_owning 闭包面顶层化
+（ro_scan/ro_dirty/ro_callees_walk/
+ro_insts_slice/ro_prescan_scan，
+prescan 双旗早停，漂移披露）；
+emit_function fallible 事件面顶层化
+（fb_event_walk/fb_resolve/fb_replay/
+fb_rounds，事件序/重放序逐字同）。
+探针 391 例逐字同。examples186
+705,535B 哈希不变。普查 1942/1942，
+test_wasm 76/76，缺口 0。契约项仍等
+裁决。详见 RESULT-WASM-UNIT176.md。
