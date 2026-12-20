@@ -4918,6 +4918,10 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
  | "WAIT"::_, _ -> Resp.Error "ERR wrong number of arguments for 'wait' command"
  | "WAITAOF"::_, [_;_;_;_] -> Resp.Array (Some [Resp.Int 0L; Resp.Int 0L])
  | "WAITAOF"::_, _ -> Resp.Error "ERR wrong number of arguments for 'waitaof' command"
+ | "SYNC"::_, [_] -> Resp.Error "ERR SYNC is not supported in standalone mode"
+ | "SYNC"::_, _ -> Resp.Error "ERR wrong number of arguments for 'sync' command"
+ | "PSYNC"::_, [_;_;_] -> Resp.Error "ERR PSYNC is not supported in standalone mode"
+ | "PSYNC"::_, _ -> Resp.Error "ERR wrong number of arguments for 'psync' command"
  | "BGSAVE"::_, [_] -> Resp.Simple "Background saving started"
  | "BGSAVE"::_, [_; opt] when String.uppercase_ascii opt = "SCHEDULE" -> Resp.Simple "Background saving scheduled"
  | "BGSAVE"::_, _ -> Resp.Error "ERR syntax error"
