@@ -3135,11 +3135,15 @@ type ow_state = {
   ow_ok : bool array;
   ow_deps : int list array;
   ow_cro : (string, bool) Hashtbl.t;
+  mutable ow_seen_ids : int list; (* unit 172 *)
 }
 
 let ow_classify st dst body =
   let i = id_of st.ow_it dst in
-  st.ow_seen.(i) <- true;
+  if not st.ow_seen.(i) then begin
+    st.ow_seen.(i) <- true;
+    st.ow_seen_ids <- i :: st.ow_seen_ids
+  end;
   match body with
   | Assign { src = Reg d; _ } ->
       st.ow_deps.(i) <- id_of st.ow_it d :: st.ow_deps.(i)
@@ -3201,19 +3205,22 @@ let owning_regs_of_raw it lay returns_owning (sig_ : func_sig) insts =
   (* unit 153: def_owning inlined into classify (dep patterns
      first, then the only owning-producing shapes; every other
      body is not owning) *)
-  ow_walk
+  let ow_st =
     { ow_it = it; ow_lay = lay; ow_returns = returns_owning;
       ow_seen = def_seen; ow_ok = def_ok; ow_deps = def_deps;
-      ow_cro = Hashtbl.create 16 }
-    insts;
+      ow_cro = Hashtbl.create 16; ow_seen_ids = [] } in
+  ow_walk ow_st insts;
   profile_since 19 prof_t0;
   let prof_t0 = Sys.time () in
+  (* unit 172: candidates from the seen-id list sorted back to
+     intern order (was Array.iteri over the whole intern table
+     per function; candidate array identical) *)
   let candidates = ref [] in
-  Array.iteri
-    (fun i seen ->
-       if seen && def_ok.(i) && not params.(i) then
+  List.iter
+    (fun i ->
+       if def_ok.(i) && not params.(i) then
          candidates := (i, def_deps.(i)) :: !candidates)
-    def_seen;
+    (List.sort compare ow_st.ow_seen_ids);
   let candidates = Array.of_list (List.rev !candidates) in
   let pass = ref 0 in
   let continue = ref true in
@@ -3246,12 +3253,14 @@ type es_state = {
   es_escaped : bool array;
   mutable es_n : int;
   mutable es_aliases : (int * int) list;
+  mutable es_ids : int list; (* unit 172 *)
 }
 
 let es_mark st r =
   let i = id_of st.es_it r in
   if not st.es_escaped.(i) then begin
-    st.es_escaped.(i) <- true; st.es_n <- st.es_n + 1
+    st.es_escaped.(i) <- true; st.es_n <- st.es_n + 1;
+    st.es_ids <- i :: st.es_ids
   end
 
 let es_mark_value st = function Reg r -> es_mark st r | _ -> ()
@@ -3294,7 +3303,8 @@ let escaped_regs_of it insts =
   let n_escaped = ref 0 in
   let aliases = ref [] in
   let st =
-    { es_it = it; es_escaped = escaped; es_n = 0; es_aliases = [] } in
+    { es_it = it; es_escaped = escaped; es_n = 0; es_aliases = [];
+      es_ids = [] } in
   es_walk st insts;
   n_escaped := st.es_n;
   aliases := st.es_aliases;
@@ -3309,17 +3319,22 @@ let escaped_regs_of it insts =
       List.filter
         (fun (a, b) ->
            if escaped.(a) && not escaped.(b) then begin
-             escaped.(b) <- true; incr n_escaped
+             escaped.(b) <- true; incr n_escaped;
+             st.es_ids <- b :: st.es_ids
            end;
            if escaped.(b) && not escaped.(a) then begin
-             escaped.(a) <- true; incr n_escaped
+             escaped.(a) <- true; incr n_escaped;
+             st.es_ids <- a :: st.es_ids
            end;
            not (escaped.(a) && escaped.(b)))
         !aliases;
     if !n_escaped = before then continue := false
   done;
   profile_since 21 prof_t0;
-  escaped
+  (* unit 172: also return escaped ids (each consed once at
+     its false->true transition) so callers clear owning via
+     the list instead of Array.iteri over the intern table *)
+  (escaped, st.es_ids)
 
 (* unit 36 fresh release: an owning register whose every
    definition is a non-arena Alloc, with exactly one release
@@ -3399,6 +3414,35 @@ let rec fr_walk st = function
        | _ -> ());
       fr_walk st rest
 
+(* unit 172: fresh segment scan at top level (was Array.iteri
+   + List.iter closures per segment; stamp/verdict verbatim) *)
+let rec fr_seg_walk it alloc_stamp owning_regs tainted releases
+    defs fresh stamp = function
+  | [] -> ()
+  | inst :: rest ->
+      (match inst.body with
+       | Alloc { dst; _ } -> alloc_stamp.(id_of it dst) <- stamp
+       | Release { reg = r; _ } ->
+           let i = id_of it r in
+           if alloc_stamp.(i) = stamp
+              && owning_regs.(i)
+              && not tainted.(i)
+              && releases.(i) = 1
+              && defs.(i) = 1
+           then fresh.(i) <- true
+       | _ -> ());
+      fr_seg_walk it alloc_stamp owning_regs tainted releases
+        defs fresh stamp rest
+
+let rec fr_segs_walk it alloc_stamp owning_regs tainted releases
+    defs fresh segments si =
+  if si < Array.length segments then begin
+    fr_seg_walk it alloc_stamp owning_regs tainted releases
+      defs fresh (si + 1) segments.(si);
+    fr_segs_walk it alloc_stamp owning_regs tainted releases
+      defs fresh segments (si + 1)
+  end
+
 let fresh_regs_of it segments owning_regs =
   let prof_t0 = Sys.time () in
   let n = intern_size it in
@@ -3413,24 +3457,8 @@ let fresh_regs_of it segments owning_regs =
   (* unit 153: segment stamp instead of a per-segment alloc
      list + List.mem *)
   let alloc_stamp = Array.make n 0 in
-  Array.iteri
-    (fun si seg ->
-       let stamp = si + 1 in
-       List.iter
-         (fun inst ->
-            match inst.body with
-            | Alloc { dst; _ } -> alloc_stamp.(id_of it dst) <- stamp
-            | Release { reg = r; _ } ->
-                let i = id_of it r in
-                if alloc_stamp.(i) = stamp
-                   && owning_regs.(i)
-                   && not tainted.(i)
-                   && releases.(i) = 1
-                   && defs.(i) = 1
-                then fresh.(i) <- true
-            | _ -> ())
-         seg)
-    segments;
+  fr_segs_walk it alloc_stamp owning_regs tainted releases
+    defs fresh segments 0;
   profile_since 22 prof_t0;
   fresh
 
@@ -3453,10 +3481,15 @@ type of_state = {
   of_fdefs : int array;
   of_releases : int array;
   mutable of_cur_dst : int;
+  mutable of_seen_ids : int list; (* unit 172 *)
+  mutable of_escaped_ids : int list; (* unit 172 *)
 }
 
 let of_classify st i body =
-  st.of_seen.(i) <- true;
+  if not st.of_seen.(i) then begin
+    st.of_seen.(i) <- true;
+    st.of_seen_ids <- i :: st.of_seen_ids
+  end;
   match body with
   | Assign { src = Reg d; _ } ->
       st.of_deps.(i) <- id_of st.of_it d :: st.of_deps.(i)
@@ -3480,7 +3513,8 @@ let of_classify st i body =
 let of_mark_id st i =
   if not st.of_escaped.(i) then begin
     st.of_escaped.(i) <- true;
-    st.of_n_escaped <- st.of_n_escaped + 1
+    st.of_n_escaped <- st.of_n_escaped + 1;
+    st.of_escaped_ids <- i :: st.of_escaped_ids
   end
 
 let of_mark_taint_value st = function
@@ -3597,18 +3631,22 @@ let owning_fresh_of it lay returns_owning (sig_ : func_sig) segments insts =
       of_seen = def_seen; of_ok = def_ok; of_deps = def_deps;
       of_cro = Hashtbl.create 16; of_escaped = escaped;
       of_n_escaped = 0; of_tainted = tainted; of_aliases = [];
-      of_fdefs = fdefs; of_releases = releases; of_cur_dst = -1 } in
+      of_fdefs = fdefs; of_releases = releases; of_cur_dst = -1;
+      of_seen_ids = []; of_escaped_ids = [] } in
   of_walk st insts;
   n_escaped := st.of_n_escaped;
   aliases := st.of_aliases;
   profile_since 19 prof_t0;
   let prof_t0 = Sys.time () in
+  (* unit 172: seen-id list sorted to intern order (was
+     Array.iteri over the whole intern table; identical
+     candidate array) *)
   let candidates = ref [] in
-  Array.iteri
-    (fun i seen ->
-       if seen && def_ok.(i) && not params.(i) then
+  List.iter
+    (fun i ->
+       if def_ok.(i) && not params.(i) then
          candidates := (i, def_deps.(i)) :: !candidates)
-    def_seen;
+    (List.sort compare st.of_seen_ids);
   let candidates = Array.of_list (List.rev !candidates) in
   let pass = ref 0 in
   let continue = ref true in
@@ -3634,16 +3672,21 @@ let owning_fresh_of it lay returns_owning (sig_ : func_sig) segments insts =
       List.filter
         (fun (a, b) ->
            if escaped.(a) && not escaped.(b) then begin
-             escaped.(b) <- true; incr n_escaped
+             escaped.(b) <- true; incr n_escaped;
+             st.of_escaped_ids <- b :: st.of_escaped_ids
            end;
            if escaped.(b) && not escaped.(a) then begin
-             escaped.(a) <- true; incr n_escaped
+             escaped.(a) <- true; incr n_escaped;
+             st.of_escaped_ids <- a :: st.of_escaped_ids
            end;
            not (escaped.(a) && escaped.(b)))
         !aliases;
     if !n_escaped = before then continue := false
   done;
-  Array.iteri (fun i e -> if e then owning.(i) <- false) escaped;
+  (* unit 172: escaped-id list (was Array.iteri over the whole
+     intern table; each id consed once at its false->true
+     transition, so the cleared set is identical) *)
+  List.iter (fun i -> owning.(i) <- false) st.of_escaped_ids;
   profile_since 21 prof_t0;
   let prof_t0 = Sys.time () in
   let fresh = Array.make n false in
@@ -3720,11 +3763,16 @@ let compute_returns_owning m lay intern_cache =
      every function regardless (last < 0), so only functions
      still unproven after their first evaluation need one *)
   let callees_cache = Array.make ndef None in
+  (* unit 171: stamp-array dedup (was List.mem over the
+     growing callee list per call inst); first-sight cons
+     order identical *)
+  let callee_stamp = Array.make ndef 0 in
   let callees i s =
     match callees_cache.(i) with
     | Some cs -> cs
     | None ->
         let cs = ref [] in
+        let mark = i + 1 in
         List.iter
           (fun inst ->
              let callee =
@@ -3737,7 +3785,10 @@ let compute_returns_owning m lay intern_cache =
              | Some f ->
                  (match Hashtbl.find_opt index_of f with
                   | Some ci ->
-                      if not (List.mem ci !cs) then cs := ci :: !cs
+                      if callee_stamp.(ci) <> mark then begin
+                        callee_stamp.(ci) <- mark;
+                        cs := ci :: !cs
+                      end
                   | None -> ())
              | None -> ())
           (insts_of i s);
@@ -3766,36 +3817,35 @@ let compute_returns_owning m lay intern_cache =
      increments keep every comparison's outcome. *)
   let never_provable = Array.make ndef false in
   let skip_owning = Array.make ndef false in
+  (* unit 171: one fused scan for bad_shape + has_release
+     (was two full inst scans + two func_range calls for
+     bad-shape reachable functions; both flags independent,
+     skip verdict identical).  Void/float functions still
+     scan only when reachable (has_release decides skip). *)
   Array.iteri
     (fun i s ->
-       let bad_shape =
-         if s.return_ty = Void || is_float s.return_ty then true
-         else begin
-           let (start, stop) = func_range m s in
-           let bad = ref false in
-           for k = start to stop - 1 do
-             match m.insts.(k).body with
-             | Return (Some (Reg _)) | Return (Some (Imm 0L))
-             | Return (Some (Imm_u 0L)) | Return None -> ()
-             | Return (Some _) | Early_return -> bad := true
-             | _ -> ()
-           done;
-           !bad
-         end
-       in
-       if bad_shape then begin
+       let voidish = s.return_ty = Void || is_float s.return_ty in
+       let reachable = Hashtbl.mem lay.reachable s.fname in
+       if voidish && not reachable then begin
          never_provable.(i) <- true;
-         if not (Hashtbl.mem lay.reachable s.fname) then
-           skip_owning.(i) <- true
-         else begin
-           let (start, stop) = func_range m s in
-           let has_release = ref false in
-           for k = start to stop - 1 do
-             match m.insts.(k).body with
-             | Release _ -> has_release := true
-             | _ -> ()
-           done;
-           if not !has_release then skip_owning.(i) <- true
+         skip_owning.(i) <- true
+       end
+       else begin
+         let (start, stop) = func_range m s in
+         let bad = ref voidish in
+         let has_release = ref false in
+         for k = start to stop - 1 do
+           match m.insts.(k).body with
+           | Return (Some (Reg _)) | Return (Some (Imm 0L))
+           | Return (Some (Imm_u 0L)) | Return None -> ()
+           | Return (Some _) | Early_return -> bad := true
+           | Release _ -> has_release := true
+           | _ -> ()
+         done;
+         if !bad then begin
+           never_provable.(i) <- true;
+           if not reachable || not !has_release then
+             skip_owning.(i) <- true
          end
        end)
     defined;
@@ -4447,9 +4497,8 @@ let rewrite_copies it lay returns_owning (sig_ : func_sig) insts
        the rename for assign/raw/assume_safe consumers *)
     let owning =
       lazy (let o = owning_regs_of it lay returns_owning sig_ insts in
-            Array.iteri
-              (fun i e -> if e then o.(i) <- false)
-              (escaped_regs_of it insts);
+            let (_, esc_ids) = escaped_regs_of it insts in
+            List.iter (fun i -> o.(i) <- false) esc_ids;
             o)
     in
     let changed = ref false in
@@ -8177,6 +8226,59 @@ let emit_intrinsic_body (func_index : (string, int) Hashtbl.t)
 
 (* ---------- module assembly ---------- *)
 
+(* unit 173: site_count / indirect_types walks at top level
+   (was List.iter/List.fold_left closures + segment refs per
+   reachable function; candidate cons order, segment split
+   points, fresh counting and type registration order are
+   transcribed exactly) *)
+let rec sc_cand_walk it reg_prim owning acc = function
+  | [] -> acc
+  | inst :: rest ->
+      let acc =
+        match inst.body with
+        | Release { reg = r; _ } ->
+            let i = id_of it r in
+            if not (is_float (match reg_prim.(i) with
+                              | Some t -> t | None -> I64))
+               && owning.(i)
+            then i :: acc
+            else acc
+        | _ -> acc
+      in
+      sc_cand_walk it reg_prim owning acc rest
+
+let rec sc_seg_walk segs cur = function
+  | [] -> Array.of_list (List.rev (List.rev cur :: segs))
+  | inst :: rest ->
+      (match inst.body with
+       | Label _ ->
+           if cur <> [] then
+             sc_seg_walk (List.rev cur :: segs) [ inst ] rest
+           else sc_seg_walk segs (inst :: cur) rest
+       | _ -> sc_seg_walk segs (inst :: cur) rest)
+
+let rec sc_count_fresh fresh nr nf = function
+  | [] -> (nr, nf)
+  | i :: rest ->
+      if fresh.(i) then sc_count_fresh fresh nr (nf + 1) rest
+      else sc_count_fresh fresh (nr + 1) nf rest
+
+let rec it_register_walk lay register_type it reg_prim = function
+  | [] -> ()
+  | inst :: rest ->
+      (match inst.body with
+       | Call_indirect { dst; args; carried_sig; _ } ->
+           let (params, results, _fallible) =
+             indirect_type it lay reg_prim dst args carried_sig
+           in
+           ignore (register_type params results);
+           (* unit 91b: multi-value guard block type *)
+           if List.length results > 1
+              && Hashtbl.mem lay.devirt (params, results)
+           then ignore (register_type [] results)
+       | _ -> ());
+      it_register_walk lay register_type it reg_prim rest
+
 let emit_wasm (m : module_) : string =
   loop_audit := (0, 0, 0, 0, 0, 0, 0);
   copy_audit := (0, 0, 0, 0, 0, 0, 0, 0, 0);
@@ -8268,9 +8370,8 @@ let emit_wasm (m : module_) : string =
                  Array.copy cached
              | _ -> owning_regs_of it lay returns_owning s insts
            in
-           Array.iteri
-             (fun i e -> if e then owning.(i) <- false)
-             (escaped_regs_of it insts);
+           let (_, esc_ids) = escaped_regs_of it insts in
+           List.iter (fun i -> owning.(i) <- false) esc_ids;
            (* unit 38: fresh releases head-link (inline empty
               path + $release_fresh helper), only validated
               releases count toward the $release helper.
@@ -8286,41 +8387,14 @@ let emit_wasm (m : module_) : string =
               fresh_regs_of entirely.  Candidate nonempty implies
               owning nonempty, so fresh_regs_of sees the same
               inputs as the old owning-empty guard path. *)
-           let cand = ref [] in
-           List.iter
-             (fun inst ->
-                match inst.body with
-                | Release { reg = r; _ } ->
-                    let i = id_of it r in
-                    if not (is_float (match reg_prim.(i) with
-                                      | Some t -> t | None -> I64))
-                       && owning.(i)
-                    then cand := i :: !cand
-                | _ -> ())
-             insts;
+           let cand = sc_cand_walk it reg_prim owning [] insts in
            let (nr, nf) =
-             match !cand with
+             match cand with
              | [] -> (nr, nf)
              | cand ->
-                 let segments =
-                   let segs = ref [] and cur = ref [] in
-                   List.iter
-                     (fun inst ->
-                        match inst.body with
-                        | Label _ ->
-                            if !cur <> [] then begin
-                              segs := List.rev !cur :: !segs; cur := []
-                            end;
-                            cur := inst :: !cur
-                        | _ -> cur := inst :: !cur)
-                     insts;
-                   Array.of_list (List.rev (List.rev !cur :: !segs))
-                 in
+                 let segments = sc_seg_walk [] [] insts in
                  let fresh = fresh_regs_of it segments owning in
-                 List.fold_left
-                   (fun (nr, nf) i ->
-                      if fresh.(i) then (nr, nf + 1) else (nr + 1, nf))
-                   (nr, nf) cand
+                 sc_count_fresh fresh nr nf cand
            in
            (na, nr, nf)
            end
@@ -8377,20 +8451,8 @@ let emit_wasm (m : module_) : string =
            let insts =
              List.init (stop - start) (fun i -> m.insts.(start + i)) in
            let reg_prim = raw_reg_prim_of s insts in
-           List.iter
-             (fun inst ->
-                match inst.body with
-                | Call_indirect { dst; args; carried_sig; _ } ->
-                    let (params, results, _fallible) =
-                      indirect_type (intern_of intern_cache s insts) lay reg_prim dst args carried_sig
-                    in
-                    ignore (register_type params results);
-                    (* unit 91b: multi-value guard block type *)
-                    if List.length results > 1
-                       && Hashtbl.mem lay.devirt (params, results)
-                    then ignore (register_type [] results)
-                | _ -> ())
-             insts
+           it_register_walk lay register_type
+             (intern_of intern_cache s insts) reg_prim insts
          end
        end)
     lay.defined;

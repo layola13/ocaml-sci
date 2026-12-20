@@ -3090,3 +3090,79 @@ si_check -4.2%/963_build -3.4%
 1942/1942，test_wasm 76/76，
 缺口 0。契约项仍等裁决。详见
 RESULT-WASM-UNIT169.md。
+
+## unit170 自选热点
+
+定价：963 collect_macros 11.1、
+collect_file 10.6、check_forbidden
+6.5；si classify 22.6（assign_call
+10.7 profile 膨胀、process 9.1
+referee）；si_build whole 10.0、
+analyses 8.8。落地：ca 存在性
+单趟字节扫描 + ca/fmp/pcr scan
+unsafe 读（si_build -1.2%/
+963_build -0.8% 方向一致，check
+漂移披露）；check_forbidden 全机
+unsafe 读（累计漂移披露）。
+探针 280 例逐字同。examples186
+705,535B 哈希不变。普查
+1942/1942，test_wasm 76/76，
+缺口 0。契约项仍等裁决。详见
+RESULT-WASM-UNIT170.md。
+
+## unit171 自选热点
+
+定价：963 collect_file 11.6、
+collect_macros 11.1、check_forbidden
+6.7；si classify 22.1（assign_call
+10.5 profile 膨胀、process 9.2
+referee）；si_build whole 9.8、
+analyses 8.8。落地：line fnw
+缩进偏移缓存（import 门/bracket
+kind/first_non_ws/trim_text 共用，
+漂移披露）；returns_owning 预扫
+融合 + callees stamp 去重（累计
+963_check -1.5%，余漂移披露）。
+探针 300 例逐字同。examples186
+705,535B 哈希不变。普查
+1942/1942，test_wasm 76/76，
+缺口 0。契约项仍等裁决。详见
+RESULT-WASM-UNIT171.md。
+
+## unit172 自选热点
+
+定价：963 collect_file 11.4、
+collect_macros 11.2、check_forbidden
+6.7；si classify 24.7（assign_call
+12.7 profile 膨胀、process 9.7
+referee）；si_build whole 10.0、
+analyses 8.6。落地：owning/
+owning_fresh 候选与 escaped 清除
+改 seen/escaped id 列表（免每函数
+Array.iteri 全 intern 表，漂移
+披露）；escaped_regs_of 返回 id
+列表 + fresh 段扫描顶层化（累计
+漂移披露）。探针 310 例逐字同。
+examples186 705,535B 哈希不变。
+普查 1942/1942，test_wasm 76/76，
+缺口 0。契约项仍等裁决。详见
+RESULT-WASM-UNIT172.md。
+
+## unit173 自选热点
+
+定价：963 collect_file 11.1、
+collect_macros 10.7、check_forbidden
+6.8；si classify 24.0（assign_call
+11.7、process 9.9 referee）；
+si_build whole 10.6、analyses 7.7。
+落地：collect @行 import 检查融合
+（line_fnw 缓存原地 span 检，免
+is_import_line 重扫，漂移披露）；
+site_count/indirect_types 走查
+顶层化（sc_cand_walk/sc_seg_walk/
+sc_count_fresh/it_register_walk，
+累计漂移披露）。探针 332 例逐字同。
+examples186 705,535B 哈希不变。
+普查 1942/1942，test_wasm 76/76，
+缺口 0。契约项仍等裁决。详见
+RESULT-WASM-UNIT173.md。
