@@ -34957,6 +34957,156 @@ L_E:
     "fails=0 e=42,42,42,95,22,88,9\n";
   expect_run "interp listen" listen_src 0
     "fails=0 e=42,42,42,95,22,88,9\n";
+  (* setsockopt (inventory123): rank 16 in the muse 74375
+     order (ococ freq 25, after listen); emit_c was true
+     libc setsockopt but the interpreter rejected it as
+     an unknown extern, and the C end compiled implicit
+     without an sa_net_* name (measured with
+     -Werror=implicit-function-declaration on a minimal
+     probe; emit_c now self-declares setsockopt beside
+     listen).  Unix has only typed variants for a fixed
+     option set, so the interp arm goes through a generic
+     pty_stubs.c stub and the kernel keeps its own order.
+     Measured glibc shapes: SO_REUSEADDR success 0 errno
+     untouched, short len 3 EINVAL 22, NULL optval
+     EFAULT 14, unknown SOL_SOCKET opt ENOPROTOOPT 92,
+     unknown level ENOPROTOOPT ahead of NULL, TCP_NODELAY
+     on inet stream success, on unix EOPNOTSUPP 95,
+     /dev/null ENOTSOCK 88, bad fd EBADF 9 ahead of NULL
+     and negative len.  The pin walks those shapes with
+     errno preset before each call and read back after,
+     all fds closed. *)
+  let setsockopt_src = {|@extern setsockopt(fd: i32, level: i32, opt: i32, val: ptr, len: i32) -> i32
+@extern socket(domain: i32, type: i32, protocol: i32) -> i32
+@extern open(path: ptr, flags: i32, ...) -> i32
+@extern close(fd: i32) -> i32
+@extern __errno_location() -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@const NULLP = utf8:"/dev/null"
+@const F = utf8:"fails=%ld e=%d,%d,%d,%d,%d,%d,%d,%d,%d\n"
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    fails = 0
+    v = alloc 16
+    memset v, 0, 16
+    store v+0, 1 as i32
+    s = call @socket(2, 1, 0)
+    store ep+0, 42 as i32
+    r = call @setsockopt(s, 1, 2, v, 4)
+    e1 = load ep+0 as i32
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq e1, 42
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r = call @setsockopt(s, 1, 2, v, 3)
+    e2 = load ep+0 as i32
+    ok = eq r, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq e2, 22
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r = call @setsockopt(s, 1, 2, 0, 4)
+    e3 = load ep+0 as i32
+    ok = eq r, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq e3, 14
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r = call @setsockopt(s, 1, 9999, v, 4)
+    e4 = load ep+0 as i32
+    ok = eq r, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq e4, 92
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r = call @setsockopt(s, 9999, 2, 0, 4)
+    e5 = load ep+0 as i32
+    ok = eq r, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq e5, 92
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r = call @setsockopt(s, 6, 1, v, 4)
+    e6 = load ep+0 as i32
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq e6, 42
+    bad = sub 1, ok
+    fails = add fails, bad
+    c = call @close(s)
+    !c
+    !s
+    s = call @socket(1, 1, 0)
+    store ep+0, 42 as i32
+    r = call @setsockopt(s, 6, 1, v, 4)
+    e7 = load ep+0 as i32
+    ok = eq r, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq e7, 95
+    bad = sub 1, ok
+    fails = add fails, bad
+    c = call @close(s)
+    !c
+    !s
+    fd = call @open(&NULLP, 0)
+    store ep+0, 42 as i32
+    r = call @setsockopt(fd, 1, 2, v, 4)
+    e8 = load ep+0 as i32
+    ok = eq r, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq e8, 88
+    bad = sub 1, ok
+    fails = add fails, bad
+    c = call @close(fd)
+    !c
+    !fd
+    store ep+0, 42 as i32
+    r = call @setsockopt(9999, 1, 2, 0, -1)
+    e9 = load ep+0 as i32
+    ok = eq r, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq e9, 9
+    bad = sub 1, ok
+    fails = add fails, bad
+    q = call @printf(&F, fails, e1, e2, e3, e4, e5, e6, e7, e8, e9)
+    !q
+    !e9
+    !e8
+    !e7
+    !e6
+    !e5
+    !e4
+    !e3
+    !e2
+    !e1
+    !r
+    !bad
+    !ok
+    !v
+    !fails
+    !ep
+    return 0
+|} in
+  run_case "setsockopt" (prelude ^ setsockopt_src) 0
+    "fails=0 e=42,22,14,92,92,42,95,88,9\n";
+  expect_run "interp setsockopt" setsockopt_src 0
+    "fails=0 e=42,22,14,92,92,42,95,88,9\n";
   (* sa_fmt_f64_shortest differential: generated C must match the
      interpreter f64_shortest_text byte for byte (shortest round-trip
      digits, fixed for -4 <= exp10 < 16 else scientific with signed

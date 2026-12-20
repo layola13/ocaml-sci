@@ -161,6 +161,18 @@ external ifaddrs_json : unit -> string = "sa_ifaddrs_json"
 external if_nametoindex_c : string -> int = "sa_if_nametoindex"
 external monotonic_ns_c : unit -> int64 = "sa_monotonic_ns"
 
+(* Generic setsockopt for the libc-direct mirror
+   (inventory123): Unix only has typed variants for a fixed
+   option set, so the (level, opt, optval, optlen) form goes
+   through pty_stubs.c and the kernel keeps its own order and
+   errno.  Convention: 0 on success, -errno on failure. *)
+external setsockopt_bytes_c :
+  Unix.file_descr -> int -> int -> string -> int -> int
+  = "sa_setsockopt_bytes"
+external setsockopt_null_c :
+  Unix.file_descr -> int -> int -> int -> int
+  = "sa_setsockopt_null"
+
 (* sa_keyring: dlopen libsecret via keyring_stubs.c, mirroring sci
    sa_crypto_keyring.zig.  ASM keeps the probe surface (no dlopen in
    static syscall-only code), so keyring is interp-real / ASM-probe. *)
@@ -23267,6 +23279,103 @@ and call_builtin it name args =
        | _ ->
            errno_set it 5;
            VInt (-1L))
+  | "setsockopt" ->
+      (* setsockopt (inventory123): rank 16 in the muse
+         74375 order of the remaining names (ococ call
+         frequency 25, after listen); emit_c is true
+         libc setsockopt but the interpreter rejected
+         it as an unknown extern, and no preamble
+         header declared it (implicit, measured; the
+         net helper chunk's <sys/socket.h> only arrives
+         with an sa_net_* name); emit_c now
+         self-declares it beside listen.  Semantics
+         measured on the host glibc 2.39 (errno preset
+         42, -fno-builtin): success returns 0, errno
+         untouched, and the option really takes (a
+         following getsockopt reads the set value).
+         The fd is validated before the optval is
+         touched: a bad/negative fd fails -1/EBADF (9)
+         and a regular file -1/ENOTSOCK (88) even with
+         a NULL optval, a negative length or an
+         unknown level/opt (an fstat kind pre-check
+         here; the kernel rechecks in the stub call,
+         the check/use window class registered
+         elsewhere).  Everything after that is the
+         kernel's own order through the pty_stubs.c
+         generic stub (Unix has only typed variants
+         for a fixed option set): an unknown level
+         fails -1/ENOPROTOOPT (92) ahead of a NULL
+         optval, while an unknown SOL_SOCKET opt with
+         a NULL optval fails -1/EFAULT (14) and with a
+         real optval -1/ENOPROTOOPT; a short length
+         for an int option (0..3) fails -1/EINVAL
+         (22) ahead of the NULL check, a length with
+         the i32 sign bit set likewise, and extra
+         length past the option's struct is ignored
+         (len 100 and even INT_MAX with a 4-byte value
+         succeed -- the kernel reads only the bytes
+         its option needs, so only the first
+         min(len, 65536) optval bytes are copied here
+         and optval bytes past 64KiB are not forwarded,
+         registered).  TCP_NODELAY on a unix socket
+         fails -1/EOPNOTSUPP (95), on a datagram
+         -1/ENOPROTOOPT; read-only SOL_SOCKET opts
+         (SO_ERROR/SO_TYPE/SO_ACCEPTCONN) fail
+         -1/ENOPROTOOPT.  A NULL optval goes to the
+         kernel as NULL so its EFAULT/EINVAL/
+         ENOPROTOOPT order is preserved; a wild
+         optval pointer is -1/EFAULT in glibc and
+         raises Runtime_error here after the fd check,
+         loud safe side (the accept shape), as does a
+         past-cap offset (Panic 101 in check_bounds);
+         a short optval block grows zero-filled (the
+         slack model) where C reads adjacent memory.
+         The fd is a raw host number (the socket
+         shape), registered in no table.  Windows has
+         setsockopt in winsock only, registered. *)
+      let i32 v = Int32.to_int (Int64.to_int32 (to_int64 v)) in
+      let fdnum = i32 (need 0) in
+      let fd : Unix.file_descr = Obj.magic fdnum in
+      let level = i32 (need 1) in
+      let opt = i32 (need 2) in
+      let len = i32 (need 4) in
+      let fail code =
+        errno_set it code;
+        VInt (-1L)
+      in
+      let fd_state =
+        try
+          let st = Unix.fstat fd in
+          if st.Unix.st_kind = Unix.S_SOCK then `Sock
+          else `Notsock
+        with _ -> `Badfd
+      in
+      (match fd_state with
+       | `Badfd -> fail 9
+       | `Notsock -> fail 88
+       | `Sock ->
+           let rc =
+             if is_null (need 3) then
+               setsockopt_null_c fd level opt len
+             else if len <= 0 then
+               setsockopt_bytes_c fd level opt "" len
+             else
+               let (b, off) =
+                 match decode_ptr it (need 3) with
+                 | Some p -> p
+                 | None ->
+                     raise
+                       (Runtime_error
+                          "setsockopt: bad optval pointer")
+               in
+               let n = min len 65536 in
+               let bytes = check_bounds it (b, off) n in
+               let data =
+                 Bytes.sub_string bytes (Int64.to_int off) n
+               in
+               setsockopt_bytes_c fd level opt data len
+           in
+           if rc = 0 then VInt 0L else fail (-rc))
   | "pipe" ->
       (* pipe (inventory110): rank 3 in the muse 74375
          order of the remaining names (ococ call

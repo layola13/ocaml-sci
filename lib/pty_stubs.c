@@ -205,3 +205,57 @@ CAMLprim value sa_monotonic_ns(value unit) {
   int64_t ns = (int64_t)ts.tv_sec * 1000000000LL + ts.tv_nsec;
   CAMLreturn(caml_copy_int64(ns));
 }
+
+/* setsockopt for the libc-direct interp mirror (inventory123):
+ * OCaml's Unix module only has typed setsockopt variants for a
+ * fixed option set, so the generic (level, opt, optval, optlen)
+ * form goes through this stub and the kernel keeps its own
+ * validation order and errno.  The optval bytes arrive as an
+ * OCaml string holding the first min(optlen, 65536) bytes; the
+ * buffer handed to the kernel is zero-filled to
+ * max(string length, min(optlen, 65536)) so a kernel copy of
+ * its option struct never reads past the allocation, while the
+ * original optlen is passed through unchanged (measured: the
+ * kernel reads only the bytes its option needs, so optlen
+ * INT_MAX with a 4-byte value succeeds).  Convention as above:
+ * 0 on success, -errno on failure. */
+#include <stdlib.h>
+CAMLprim value sa_setsockopt_bytes(value fd, value level, value opt,
+                                   value bytes, value len)
+{
+  int optlen = Int_val(len);
+  size_t have = caml_string_length(bytes);
+  size_t cap = have;
+  char *buf;
+  int rc;
+  if (optlen > 0 && (size_t)optlen > cap)
+    cap = (size_t)optlen < 65536 ? (size_t)optlen : 65536;
+  if (cap < 1)
+    cap = 1;
+  buf = calloc(1, cap);
+  if (!buf)
+    return Val_int(-ENOMEM);
+  memcpy(buf, String_val(bytes), have);
+  rc = setsockopt(Int_val(fd), Int_val(level), Int_val(opt), buf,
+                  (socklen_t)optlen);
+  if (rc < 0) {
+    int e = errno;
+    free(buf);
+    return Val_int(-e);
+  }
+  free(buf);
+  return Val_int(0);
+}
+
+/* NULL optval form: the kernel's own order decides between
+ * EFAULT, EINVAL (short/negative optlen) and ENOPROTOOPT
+ * (unknown level), measured on glibc 2.39. */
+CAMLprim value sa_setsockopt_null(value fd, value level, value opt,
+                                  value len)
+{
+  int rc = setsockopt(Int_val(fd), Int_val(level), Int_val(opt),
+                      NULL, (socklen_t)Int_val(len));
+  if (rc < 0)
+    return Val_int(-errno);
+  return Val_int(0);
+}

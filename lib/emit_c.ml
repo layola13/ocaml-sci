@@ -3006,7 +3006,8 @@ let emit_c (m : module_) : string =
          || s.fname = "getpid" || s.fname = "chmod"
          || s.fname = "unlink" || s.fname = "fork"
          || s.fname = "isatty" || s.fname = "bind"
-         || s.fname = "getsockname" || s.fname = "listen")
+         || s.fname = "getsockname" || s.fname = "listen"
+         || s.fname = "setsockopt")
       externs
   then begin
     emit "#if !defined(_WIN32)";
@@ -3143,6 +3144,19 @@ let emit_c (m : module_) : string =
          is compatible.  Windows has listen in
          winsock only, registered. *)
       emit "extern int listen(int, int);";
+    if List.exists (fun s -> s.fname = "setsockopt") externs then
+      (* setsockopt (inventory123): POSIX name with no
+         ISO C declaration; without this a
+         setsockopt-only program's call is implicit
+         (measured under
+         -Werror=implicit-function-declaration).  The
+         net helper chunk's <sys/socket.h> beside it
+         declares the same prototype (socklen_t is
+         unsigned int) and is compatible.  Windows
+         has setsockopt in winsock only, registered. *)
+      emit
+        "extern int setsockopt(int, int, int, const void *, \
+         unsigned int);";
     if List.exists (fun s -> s.fname = "pipe") externs then
       (* pipe (inventory110): POSIX name with no ISO C
          declaration; without this a pipe-only
