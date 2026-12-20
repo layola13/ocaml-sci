@@ -23778,6 +23778,44 @@ and call_builtin it name args =
       let y = asin x in
       if x > 1.0 || x < -1.0 then errno_set it 33;
       VFloat y
+  | "atan" ->
+      (* atan (inventory96): eleventh libm-family name
+         under muse 73487 (22 names, one per segment;
+         the other 11 stay unimplemented here).  emit_c
+         already resolved the libc-direct name against
+         libm (libc_externs) but the interpreter rejected
+         it as an unknown extern, and math_present only
+         matched sa_math_* names plus exp/log/sin/floor/
+         log2/hypot/sqrt/frexp/acos/asin (inventory86-95),
+         so an atan-only program's generated C carried no
+         <math.h> (implicit declaration, measured under
+         -Werror=implicit-function-declaration); emit_c
+         now counts atan as math-present.  sa_math_atan
+         is a different (mirror) name and is unchanged.
+         Semantics measured on the host glibc with a C
+         probe before implementing (errno preset 42,
+         math_errhandling=3): atan(1)=pi/4,
+         atan(-1)=-pi/4, atan(+-0)=+-0 (sign preserved),
+         atan(0.5), atan(-0.5), atan(0.1), atan(-0.1),
+         atan(+-2), atan(+-10), atan(+-100),
+         atan(+-1e10), atan(+-1e100)=+-pi/2,
+         atan(+-1e308)=+-pi/2, atan(+-inf)=+-pi/2,
+         atan(+-1e-10), atan(+-minimum subnormal)=
+         +-minimum subnormal, atan(+-minimum normal)=
+         +-minimum normal, atan(0.25), atan(+-0.75),
+         atan(+-1.7320508075688772)=+-pi/3,
+         atan(1.5574077246549023)=1, atan(+-3), all
+         errno untouched; atan has no domain or range
+         error, so glibc never sets errno here;
+         atan(nan)=nan with errno untouched.  OCaml
+         atan bit-matched glibc atan on every probed
+         point (the points above; same host libm); NaN
+         payloads are not pinned (the OCaml nan constant
+         itself differs in payload from C NAN).  The arm
+         therefore forwards to atan and never touches
+         errno.  fenv flags (FE_INEXACT) are not
+         modelled, registered. *)
+      VFloat (atan (to_float (need 0)))
   | "sa_math_log" -> VFloat (log (to_float (need 0)))
   | "sa_math_log10" -> VFloat (log10 (to_float (need 0)))
   | "sa_math_log2" ->

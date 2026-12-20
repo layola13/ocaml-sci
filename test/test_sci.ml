@@ -30279,6 +30279,218 @@ L_E:
        code = 0
        && out = "fails=0 e1=42 edom=33 enan=42\n"
      with _ -> false);
+  (* atan (inventory96): eleventh libm-family name under
+     muse 73487 (22 names, one per segment; the other 11
+     stay unimplemented).  emit_c already resolved the
+     libc-direct name against libm but the interpreter
+     rejected it as an unknown extern, and math_present
+     only matched sa_math_* names plus exp/log/sin/
+     floor/log2/hypot/sqrt/frexp/acos/asin, so an
+     atan-only program's generated C carried no
+     <math.h> (implicit declaration, measured under
+     -Werror=implicit-function-declaration); emit_c
+     now counts atan as math-present.  sa_math_atan is
+     a different (mirror) name, unchanged.  Semantics
+     measured on the host glibc with a C probe before
+     implementing (errno preset 42, math_errhandling=3):
+     atan(1)=pi/4, atan(-1)=-pi/4, atan(+-0)=+-0 (sign
+     pinned via 1/r), atan(+-1e100)=atan(+-1e308)=
+     atan(+-inf)=+-pi/2 and the other exact points
+     below, errno untouched everywhere (atan has no
+     domain or range error); atan(nan)=nan relation,
+     errno untouched, payload not pinned.  OCaml atan
+     bit-matched glibc atan on every probed point (same
+     host libm).  fenv flags are not modelled,
+     registered. *)
+  let atan_src = {|@extern atan(x: f64) -> f64
+@extern __errno_location() -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@const F = utf8:"fails=%ld e1=%d einf=%d enan=%d\n"
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    fails = 0
+    store ep+0, 42 as i32
+    r = call @atan(1.0)
+    ok = fcmp_eq r, 0.78539816339744828
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @atan(-1.0)
+    ok = fcmp_eq r, -0.78539816339744828
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @atan(0.5)
+    ok = fcmp_eq r, 0.46364760900080609
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @atan(-0.5)
+    ok = fcmp_eq r, -0.46364760900080609
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @atan(0.1)
+    ok = fcmp_eq r, 0.099668652491162038
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @atan(-0.1)
+    ok = fcmp_eq r, -0.099668652491162038
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @atan(2.0)
+    ok = fcmp_eq r, 1.1071487177940904
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @atan(-2.0)
+    ok = fcmp_eq r, -1.1071487177940904
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @atan(10.0)
+    ok = fcmp_eq r, 1.4711276743037347
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @atan(-10.0)
+    ok = fcmp_eq r, -1.4711276743037347
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @atan(100.0)
+    ok = fcmp_eq r, 1.5607966601082315
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @atan(-100.0)
+    ok = fcmp_eq r, -1.5607966601082315
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @atan(1.0e10)
+    ok = fcmp_eq r, 1.5707963266948965
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @atan(-1.0e10)
+    ok = fcmp_eq r, -1.5707963266948965
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @atan(1.0e100)
+    ok = fcmp_eq r, 1.5707963267948966
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @atan(-1.0e100)
+    ok = fcmp_eq r, -1.5707963267948966
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @atan(1.0e308)
+    ok = fcmp_eq r, 1.5707963267948966
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @atan(-1.0e308)
+    ok = fcmp_eq r, -1.5707963267948966
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @atan(1.0e-10)
+    ok = fcmp_eq r, 1.0e-10
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @atan(-1.0e-10)
+    ok = fcmp_eq r, -1.0e-10
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @atan(4.9406564584124654e-324)
+    ok = fcmp_eq r, 4.9406564584124654e-324
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @atan(-4.9406564584124654e-324)
+    ok = fcmp_eq r, -4.9406564584124654e-324
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @atan(2.2250738585072014e-308)
+    ok = fcmp_eq r, 2.2250738585072014e-308
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @atan(-2.2250738585072014e-308)
+    ok = fcmp_eq r, -2.2250738585072014e-308
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @atan(0.25)
+    ok = fcmp_eq r, 0.24497866312686414
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @atan(0.75)
+    ok = fcmp_eq r, 0.64350110879328437
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @atan(-0.75)
+    ok = fcmp_eq r, -0.64350110879328437
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @atan(1.7320508075688772)
+    ok = fcmp_eq r, 1.0471975511965976
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @atan(-1.7320508075688772)
+    ok = fcmp_eq r, -1.0471975511965976
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @atan(1.5574077246549023)
+    ok = fcmp_eq r, 1.0
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @atan(3.0)
+    ok = fcmp_eq r, 1.2490457723982544
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @atan(-3.0)
+    ok = fcmp_eq r, -1.2490457723982544
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @atan(0.0)
+    s = fdiv 1.0, r
+    ok = fcmp_gt s, 0.0
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @atan(-0.0)
+    s = fdiv 1.0, r
+    ok = fcmp_lt s, 0.0
+    bad = sub 1, ok
+    fails = add fails, bad
+    !s
+    e1 = load ep+0 as i32
+    store ep+0, 42 as i32
+    p = 1.0e999 as f64
+    r = call @atan(p)
+    ok = fcmp_eq r, 1.5707963267948966
+    bad = sub 1, ok
+    fails = add fails, bad
+    m = -inf as f64
+    r = call @atan(m)
+    ok = fcmp_eq r, -1.5707963267948966
+    bad = sub 1, ok
+    fails = add fails, bad
+    einf = load ep+0 as i32
+    store ep+0, 42 as i32
+    n = -nan as f64
+    r = call @atan(n)
+    ok = fcmp_eq r, r
+    fails = add fails, ok
+    enan = load ep+0 as i32
+    q = call @printf(&F, fails, e1, einf, enan)
+    !q
+    !enan
+    !einf
+    !e1
+    !bad
+    !ok
+    !r
+    !n
+    !m
+    !p
+    !fails
+    !ep
+    return 0|} in
+  run_case "atan" (prelude ^ atan_src) 0
+    "fails=0 e1=42 einf=42 enan=42\n";
+  check "interp atan"
+    (try
+       let (code, out) = run_str atan_src in
+       code = 0
+       && out = "fails=0 e1=42 einf=42 enan=42\n"
+     with _ -> false);
   (* sa_fmt_f64_shortest differential: generated C must match the
      interpreter f64_shortest_text byte for byte (shortest round-trip
      digits, fixed for -4 <= exp10 < 16 else scientific with signed
