@@ -24685,6 +24685,311 @@ L_E:
      imax=2147483647 imax1=-2147483648 imin=-2147483648 \
      imin1=2147483647 wrap=1 e=42\n\
      lmax=-1 e1=42 lover=-1 e2=34 lmin=0 e3=42 lunder=0 e4=34\n";
+  (* strtod (inventory68): next libc-direct name in muse's
+     call-surface order; emit_c is true glibc but the
+     interpreter rejected it as an unknown extern.  glibc
+     2.39 shape pinned directly, measured: whitespace/sign,
+     decimal with fraction/exponent ("1e"/"1e+" stop before
+     the e), hex float with optional p ("0x1.8" is 1.5, bare
+     "0x" is 0 stopping after the 0, "0x1p" stops before the
+     p), inf/infinity (long form only when complete), nan /
+     nan(payload) base-0 payload bits, case-insensitive.  No
+     conversion returns +0.0 with endptr at the ORIGINAL
+     pointer and errno untouched.  Overflow to +-inf and
+     inexact zero/subnormal underflow set errno ERANGE (34);
+     exact hex subnormal 0x1p-1074 leaves errno alone,
+     0x1.8p-1074 sets it.  Value bits printed as i64 so the
+     pin is exact; NULL endptr writes nothing.  NULL s
+     follows the loud trap (Runtime_error; glibc segfaults)
+     and is not pinned here. *)
+  let strtod_src = {|@extern strtod(s: ptr, end: ptr) -> f64
+@extern __errno_location() -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@const F = utf8:"%s bits=%ld off=%ld e=%d\n"
+@const FN = utf8:"nullend bits=%ld e=%d\n"
+@const S_dec1 = utf8:"  -1.5e2x"
+@const L_dec1 = utf8:"dec1"
+@const S_dec2 = utf8:"+.5"
+@const L_dec2 = utf8:"dec2"
+@const S_dec3 = utf8:"5."
+@const L_dec3 = utf8:"dec3"
+@const S_dec4 = utf8:"1e"
+@const L_dec4 = utf8:"dec4"
+@const S_dec5 = utf8:"1e+"
+@const L_dec5 = utf8:"dec5"
+@const S_dec6 = utf8:"  +0012.50e1 "
+@const L_dec6 = utf8:"dec6"
+@const S_dec7 = utf8:"3.141592653589793238462643"
+@const L_dec7 = utf8:"dec7"
+@const S_no1 = utf8:"."
+@const L_no1 = utf8:"no1"
+@const S_no2 = utf8:"-."
+@const L_no2 = utf8:"no2"
+@const S_no3 = utf8:"  abc"
+@const L_no3 = utf8:"no3"
+@const S_no4 = utf8:""
+@const L_no4 = utf8:"no4"
+@const S_no5 = utf8:"   "
+@const L_no5 = utf8:"no5"
+@const S_no6 = utf8:"-"
+@const L_no6 = utf8:"no6"
+@const S_no7 = utf8:"e5"
+@const L_no7 = utf8:"no7"
+@const S_no8 = utf8:".e5"
+@const L_no8 = utf8:"no8"
+@const S_hex1 = utf8:"0x1p4"
+@const L_hex1 = utf8:"hex1"
+@const S_hex2 = utf8:"0x1.8p1"
+@const L_hex2 = utf8:"hex2"
+@const S_hex3 = utf8:"0x1.8"
+@const L_hex3 = utf8:"hex3"
+@const S_hex4 = utf8:"0x"
+@const L_hex4 = utf8:"hex4"
+@const S_hex5 = utf8:"0x1p"
+@const L_hex5 = utf8:"hex5"
+@const S_hex6 = utf8:"-0xAp-2"
+@const L_hex6 = utf8:"hex6"
+@const S_inf1 = utf8:"inf"
+@const L_inf1 = utf8:"inf1"
+@const S_inf2 = utf8:"-INF"
+@const L_inf2 = utf8:"inf2"
+@const S_inf3 = utf8:"infinity"
+@const L_inf3 = utf8:"inf3"
+@const S_inf4 = utf8:"infinit"
+@const L_inf4 = utf8:"inf4"
+@const S_nan1 = utf8:"nan"
+@const L_nan1 = utf8:"nan1"
+@const S_nan2 = utf8:"-nan"
+@const L_nan2 = utf8:"nan2"
+@const S_nan3 = utf8:"nan(123)"
+@const L_nan3 = utf8:"nan3"
+@const S_nan4 = utf8:"nan()"
+@const L_nan4 = utf8:"nan4"
+@const S_nan5 = utf8:"nanx"
+@const L_nan5 = utf8:"nan5"
+@const S_rng1 = utf8:"1e999"
+@const L_rng1 = utf8:"rng1"
+@const S_rng2 = utf8:"-1e999"
+@const L_rng2 = utf8:"rng2"
+@const S_rng3 = utf8:"1e-999"
+@const L_rng3 = utf8:"rng3"
+@const S_rng4 = utf8:"1e-310"
+@const L_rng4 = utf8:"rng4"
+@const S_rng5 = utf8:"5e-324"
+@const L_rng5 = utf8:"rng5"
+@const S_rng6 = utf8:"2.3e-308"
+@const L_rng6 = utf8:"rng6"
+@const S_rng7 = utf8:"0e999"
+@const L_rng7 = utf8:"rng7"
+@const S_rng8 = utf8:"0x1p-1074"
+@const L_rng8 = utf8:"rng8"
+@const S_rng9 = utf8:"0x1.8p-1074"
+@const L_rng9 = utf8:"rng9"
+@const S_rng10 = utf8:"-0"
+@const L_rng10 = utf8:"rng10"
+@const S_null = utf8:"2.5"
+@one(s: ptr, lab: ptr, ep: ptr) -> i32:
+L_E:
+    slot = stack_alloc 8
+    store ep+0, 42 as i32
+    v = call @strtod(s, slot)
+    end = load slot+0 as ptr
+    off = sub end, s
+    bslot = stack_alloc 8
+    store bslot+0, v as f64
+    bits = load bslot+0 as i64
+    e = load ep+0 as i32
+    q = call @printf(&F, lab, bits, off, e)
+    !q
+    !e
+    !bits
+    !bslot
+    !off
+    !end
+    !v
+    !slot
+    return 0
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    r = call @one(&S_dec1, &L_dec1, ep)
+    !r
+    r = call @one(&S_dec2, &L_dec2, ep)
+    !r
+    r = call @one(&S_dec3, &L_dec3, ep)
+    !r
+    r = call @one(&S_dec4, &L_dec4, ep)
+    !r
+    r = call @one(&S_dec5, &L_dec5, ep)
+    !r
+    r = call @one(&S_dec6, &L_dec6, ep)
+    !r
+    r = call @one(&S_dec7, &L_dec7, ep)
+    !r
+    r = call @one(&S_no1, &L_no1, ep)
+    !r
+    r = call @one(&S_no2, &L_no2, ep)
+    !r
+    r = call @one(&S_no3, &L_no3, ep)
+    !r
+    r = call @one(&S_no4, &L_no4, ep)
+    !r
+    r = call @one(&S_no5, &L_no5, ep)
+    !r
+    r = call @one(&S_no6, &L_no6, ep)
+    !r
+    r = call @one(&S_no7, &L_no7, ep)
+    !r
+    r = call @one(&S_no8, &L_no8, ep)
+    !r
+    r = call @one(&S_hex1, &L_hex1, ep)
+    !r
+    r = call @one(&S_hex2, &L_hex2, ep)
+    !r
+    r = call @one(&S_hex3, &L_hex3, ep)
+    !r
+    r = call @one(&S_hex4, &L_hex4, ep)
+    !r
+    r = call @one(&S_hex5, &L_hex5, ep)
+    !r
+    r = call @one(&S_hex6, &L_hex6, ep)
+    !r
+    r = call @one(&S_inf1, &L_inf1, ep)
+    !r
+    r = call @one(&S_inf2, &L_inf2, ep)
+    !r
+    r = call @one(&S_inf3, &L_inf3, ep)
+    !r
+    r = call @one(&S_inf4, &L_inf4, ep)
+    !r
+    r = call @one(&S_nan1, &L_nan1, ep)
+    !r
+    r = call @one(&S_nan2, &L_nan2, ep)
+    !r
+    r = call @one(&S_nan3, &L_nan3, ep)
+    !r
+    r = call @one(&S_nan4, &L_nan4, ep)
+    !r
+    r = call @one(&S_nan5, &L_nan5, ep)
+    !r
+    r = call @one(&S_rng1, &L_rng1, ep)
+    !r
+    r = call @one(&S_rng2, &L_rng2, ep)
+    !r
+    r = call @one(&S_rng3, &L_rng3, ep)
+    !r
+    r = call @one(&S_rng4, &L_rng4, ep)
+    !r
+    r = call @one(&S_rng5, &L_rng5, ep)
+    !r
+    r = call @one(&S_rng6, &L_rng6, ep)
+    !r
+    r = call @one(&S_rng7, &L_rng7, ep)
+    !r
+    r = call @one(&S_rng8, &L_rng8, ep)
+    !r
+    r = call @one(&S_rng9, &L_rng9, ep)
+    !r
+    r = call @one(&S_rng10, &L_rng10, ep)
+    !r
+    store ep+0, 42 as i32
+    v = call @strtod(&S_null, 0)
+    bslot = stack_alloc 8
+    store bslot+0, v as f64
+    bits = load bslot+0 as i64
+    e = load ep+0 as i32
+    q = call @printf(&FN, bits, e)
+    !q
+    !e
+    !bits
+    !bslot
+    !v
+    !ep
+    return 0|} in
+  run_case "strtod" (prelude ^ strtod_src) 0
+    ("dec1 bits=-4583890364477210624 off=8 e=42\n" ^
+    "dec2 bits=4602678819172646912 off=3 e=42\n" ^
+    "dec3 bits=4617315517961601024 off=2 e=42\n" ^
+    "dec4 bits=4607182418800017408 off=1 e=42\n" ^
+    "dec5 bits=4607182418800017408 off=1 e=42\n" ^
+    "dec6 bits=4638496509959077888 off=12 e=42\n" ^
+    "dec7 bits=4614256656552045848 off=26 e=42\n" ^
+    "no1 bits=0 off=0 e=42\n" ^
+    "no2 bits=0 off=0 e=42\n" ^
+    "no3 bits=0 off=0 e=42\n" ^
+    "no4 bits=0 off=0 e=42\n" ^
+    "no5 bits=0 off=0 e=42\n" ^
+    "no6 bits=0 off=0 e=42\n" ^
+    "no7 bits=0 off=0 e=42\n" ^
+    "no8 bits=0 off=0 e=42\n" ^
+    "hex1 bits=4625196817309499392 off=5 e=42\n" ^
+    "hex2 bits=4613937818241073152 off=7 e=42\n" ^
+    "hex3 bits=4609434218613702656 off=5 e=42\n" ^
+    "hex4 bits=0 off=1 e=42\n" ^
+    "hex5 bits=4607182418800017408 off=3 e=42\n" ^
+    "hex6 bits=-4610560118520545280 off=7 e=42\n" ^
+    "inf1 bits=9218868437227405312 off=3 e=42\n" ^
+    "inf2 bits=-4503599627370496 off=4 e=42\n" ^
+    "inf3 bits=9218868437227405312 off=8 e=42\n" ^
+    "inf4 bits=9218868437227405312 off=3 e=42\n" ^
+    "nan1 bits=9221120237041090560 off=3 e=42\n" ^
+    "nan2 bits=-2251799813685248 off=4 e=42\n" ^
+    "nan3 bits=9221120237041090683 off=8 e=42\n" ^
+    "nan4 bits=9221120237041090560 off=5 e=42\n" ^
+    "nan5 bits=9221120237041090560 off=3 e=42\n" ^
+    "rng1 bits=9218868437227405312 off=5 e=34\n" ^
+    "rng2 bits=-4503599627370496 off=6 e=34\n" ^
+    "rng3 bits=0 off=6 e=34\n" ^
+    "rng4 bits=20240225330731 off=6 e=34\n" ^
+    "rng5 bits=1 off=6 e=34\n" ^
+    "rng6 bits=4655251826068144 off=8 e=42\n" ^
+    "rng7 bits=0 off=5 e=42\n" ^
+    "rng8 bits=1 off=9 e=42\n" ^
+    "rng9 bits=2 off=11 e=34\n" ^
+    "rng10 bits=-9223372036854775808 off=2 e=42\n" ^
+    "nullend bits=4612811918334230528 e=42\n");
+  expect_run "interp strtod" strtod_src 0
+    ("dec1 bits=-4583890364477210624 off=8 e=42\n" ^
+    "dec2 bits=4602678819172646912 off=3 e=42\n" ^
+    "dec3 bits=4617315517961601024 off=2 e=42\n" ^
+    "dec4 bits=4607182418800017408 off=1 e=42\n" ^
+    "dec5 bits=4607182418800017408 off=1 e=42\n" ^
+    "dec6 bits=4638496509959077888 off=12 e=42\n" ^
+    "dec7 bits=4614256656552045848 off=26 e=42\n" ^
+    "no1 bits=0 off=0 e=42\n" ^
+    "no2 bits=0 off=0 e=42\n" ^
+    "no3 bits=0 off=0 e=42\n" ^
+    "no4 bits=0 off=0 e=42\n" ^
+    "no5 bits=0 off=0 e=42\n" ^
+    "no6 bits=0 off=0 e=42\n" ^
+    "no7 bits=0 off=0 e=42\n" ^
+    "no8 bits=0 off=0 e=42\n" ^
+    "hex1 bits=4625196817309499392 off=5 e=42\n" ^
+    "hex2 bits=4613937818241073152 off=7 e=42\n" ^
+    "hex3 bits=4609434218613702656 off=5 e=42\n" ^
+    "hex4 bits=0 off=1 e=42\n" ^
+    "hex5 bits=4607182418800017408 off=3 e=42\n" ^
+    "hex6 bits=-4610560118520545280 off=7 e=42\n" ^
+    "inf1 bits=9218868437227405312 off=3 e=42\n" ^
+    "inf2 bits=-4503599627370496 off=4 e=42\n" ^
+    "inf3 bits=9218868437227405312 off=8 e=42\n" ^
+    "inf4 bits=9218868437227405312 off=3 e=42\n" ^
+    "nan1 bits=9221120237041090560 off=3 e=42\n" ^
+    "nan2 bits=-2251799813685248 off=4 e=42\n" ^
+    "nan3 bits=9221120237041090683 off=8 e=42\n" ^
+    "nan4 bits=9221120237041090560 off=5 e=42\n" ^
+    "nan5 bits=9221120237041090560 off=3 e=42\n" ^
+    "rng1 bits=9218868437227405312 off=5 e=34\n" ^
+    "rng2 bits=-4503599627370496 off=6 e=34\n" ^
+    "rng3 bits=0 off=6 e=34\n" ^
+    "rng4 bits=20240225330731 off=6 e=34\n" ^
+    "rng5 bits=1 off=6 e=34\n" ^
+    "rng6 bits=4655251826068144 off=8 e=42\n" ^
+    "rng7 bits=0 off=5 e=42\n" ^
+    "rng8 bits=1 off=9 e=42\n" ^
+    "rng9 bits=2 off=11 e=34\n" ^
+    "rng10 bits=-9223372036854775808 off=2 e=42\n" ^
+    "nullend bits=4612811918334230528 e=42\n");
   (* sa_fmt_f64_shortest differential: generated C must match the
      interpreter f64_shortest_text byte for byte (shortest round-trip
      digits, fixed for -4 <= exp10 < 16 else scientific with signed

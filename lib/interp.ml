@@ -21165,6 +21165,453 @@ and call_builtin it name args =
            let v = if neg then Int64.neg !acc else !acc in
            VInt (Int64.of_int32 (Int64.to_int32 v))
        | _ -> raise (Runtime_error "atoi expects a pointer"))
+  | "strtod" ->
+      (* strtod (inventory68): next libc-direct name in muse's
+         call-surface order after atoi; emit_c is true glibc but
+         the interpreter rejected it as an unknown extern (loud
+         safe-side mismatch).  glibc 2.39 shape pinned directly,
+         measured: leading whitespace (six bytes) and sign, then
+         the longest valid subject sequence -- decimal digits
+         with optional fraction/exponent ("1e"/"1e+" stop before
+         the e), hex float with optional p exponent ("0x1.8"
+         without p is 1.5, bare "0x" parses as 0 stopping after
+         the 0, "0x1p" stops before the p), inf/infinity (the
+         long form only when complete, else stops after "inf"),
+         nan / nan(n-char-sequence) with the payload read as a
+         base-0 unsigned (whole sequence must parse, else 0;
+         overflow clamps and sets errno ERANGE), all
+         case-insensitive.  No valid sequence: return +0.0,
+         endptr is the ORIGINAL pointer (before whitespace),
+         errno untouched.  Conversion is float_of_string over
+         the scanned token (caml_float_of_string is libc strtod,
+         so bits are correctly rounded identically, hex and
+         subnormals included).  errno ERANGE (34) on overflow
+         to +-inf from a finite token and on underflow: a zero
+         or subnormal result from a nonzero mantissa that is
+         inexact (decimal subnormals are inexact unless the
+         token is the exact terminating expansion, checked with
+         a limb comparison D*2^1074 = m*10^n; hex subnormals
+         are exact iff the lowest set mantissa bit is at or
+         above 2^-1074, e.g. 0x1p-1074 leaves errno alone while
+         0x1.8p-1074 sets it).  Success leaves errno untouched.
+         endptr NULL writes nothing; a non-null endptr gets the
+         subject-sequence end.  Illegal pointers follow the
+         atoi loud trap: NULL/non-pointer s is a Runtime_error
+         (glibc segfaults), wild block/negative offset is
+         block_bytes Panic 105, a non-null non-pointer endptr
+         is a Runtime_error; the scan reaching the block end
+         follows the slack model (virtual NUL terminator). *)
+      (match need 0 with
+       | VPtr (b, off) ->
+           let bytes = block_bytes it (b, off) in
+           if Int64.compare off 0L < 0 then
+             raise
+               (Panic_exn (105, "null or invalid pointer dereference"));
+           let len = Bytes.length bytes in
+           let byte_at i =
+             if i < len then Char.code (Bytes.get bytes i) else 0
+           in
+           let lower c =
+             if c >= 65 && c <= 90 then c + 32 else c
+           in
+           let is_digit c = c >= 48 && c <= 57 in
+           let is_hex c =
+             is_digit c || (lower c >= 97 && lower c <= 102)
+           in
+           let start = Int64.to_int off in
+           let i = ref start in
+           while
+             (match byte_at !i with
+              | 32 | 9 | 10 | 11 | 12 | 13 -> true
+              | _ -> false)
+           do
+             incr i
+           done;
+           let tok_start = !i in
+           let neg =
+             match byte_at !i with
+             | 45 -> incr i; true
+             | 43 -> incr i; false
+             | _ -> false
+           in
+           let word_at pos w =
+             let n = String.length w in
+             let rec go k =
+               k >= n
+               || (lower (byte_at (pos + k)) = Char.code w.[k]
+                   && go (k + 1))
+             in
+             go 0
+           in
+           (* (value, end_index, erange) ; end_index = start and
+              value +0.0 when no conversion *)
+           let result =
+             if word_at !i "inf" then begin
+               let e =
+                 if word_at !i "infinity" then !i + 8 else !i + 3
+               in
+               ((if neg then neg_infinity else infinity), e, false)
+             end else if word_at !i "nan" then begin
+               let j = !i + 3 in
+               let payload = ref 0L in
+               let erange = ref false in
+               let e = ref j in
+               if byte_at j = 40 then begin
+                 let k = ref (j + 1) in
+                 while
+                   (let c = byte_at !k in
+                    is_digit c
+                    || (lower c >= 97 && lower c <= 122)
+                    || c = 95)
+                 do
+                   incr k
+                 done;
+                 if byte_at !k = 41 then begin
+                   e := !k + 1;
+                   let s =
+                     Bytes.sub_string bytes (j + 1) (!k - j - 1)
+                   in
+                   let n = String.length s in
+                   let base, d0 =
+                     if n >= 2 && s.[0] = '0'
+                        && (s.[1] = 'x' || s.[1] = 'X')
+                     then (16, 2)
+                     else if n > 1 && s.[0] = '0' then (8, 0)
+                     else (10, 0)
+                   in
+                   let acc = ref 0L in
+                   let ok = ref (n > d0) in
+                   let over = ref false in
+                   for p = d0 to n - 1 do
+                     let c = Char.code s.[p] in
+                     let d =
+                       if is_digit c then c - 48
+                       else if lower c >= 97 && lower c <= 102
+                       then lower c - 87
+                       else -1
+                     in
+                     if d < 0 || d >= base then ok := false
+                     else if not !over then begin
+                       let dl = Int64.of_int d in
+                       let bl = Int64.of_int base in
+                       if
+                         Int64.unsigned_compare !acc
+                           (Int64.unsigned_div
+                              (Int64.sub (-1L) dl) bl)
+                         > 0
+                       then begin
+                         over := true;
+                         acc := -1L
+                       end else
+                         acc := Int64.add (Int64.mul !acc bl) dl
+                     end
+                   done;
+                   if !ok then begin
+                     payload := !acc;
+                     erange := !over
+                   end
+                 end
+               end;
+               let bits =
+                 Int64.logor
+                   (if neg then Int64.min_int else 0L)
+                   (Int64.logor 0x7ff8000000000000L
+                      (Int64.logand !payload 0x000fffffffffffffL))
+               in
+               (Int64.float_of_bits bits, !e, !erange)
+             end else begin
+               let hex =
+                 byte_at !i = 48 && lower (byte_at (!i + 1)) = 120
+               in
+               let mant_nonzero = ref false in
+               let mant_digits = ref 0 in
+               let frac_digits = ref 0 in
+               let scan_digits hexp =
+                 let n0 = !i in
+                 while
+                   (if hexp then is_hex (byte_at !i)
+                    else is_digit (byte_at !i))
+                 do
+                   let c = byte_at !i in
+                   if c <> 48 then mant_nonzero := true;
+                   incr i
+                 done;
+                 !i - n0
+               in
+               let valid = ref false in
+               let lowest_bit = ref 0 in
+               if hex then begin
+                 let save = !i in
+                 i := !i + 2;
+                 let int_d = scan_digits true in
+                 let frac_d =
+                   if byte_at !i = 46 then begin
+                     incr i;
+                     scan_digits true
+                   end else 0
+                 in
+                 if int_d + frac_d = 0 then begin
+                   (* bare 0x: parses as 0, stops after the 0 *)
+                   i := save + 1;
+                   valid := true;
+                   mant_nonzero := false;
+                   mant_digits := 1
+                 end else begin
+                   valid := true;
+                   mant_digits := int_d + frac_d;
+                   frac_digits := frac_d;
+                   (* optional p exponent, consumed only when
+                      complete *)
+                   let pexp = ref 0 in
+                   if lower (byte_at !i) = 112 then begin
+                     let j = ref (!i + 1) in
+                     let eneg =
+                       match byte_at !j with
+                       | 45 -> incr j; true
+                       | 43 -> incr j; false
+                       | _ -> false
+                     in
+                     if is_digit (byte_at !j) then begin
+                       let ev = ref 0 in
+                       while is_digit (byte_at !j) do
+                         if !ev < 100000 then
+                           ev := (!ev * 10) + (byte_at !j - 48);
+                         incr j
+                       done;
+                       pexp := if eneg then - !ev else !ev;
+                       i := !j
+                     end
+                   end;
+                   (* lowest set mantissa bit position, for the
+                      exact-subnormal errno rule *)
+                   let digits_start = save + 2 in
+                   let tz = ref 0 in
+                   let seen = ref false in
+                   let pos = ref (!i - 1) in
+                   (* walk mantissa digits backwards from the
+                      subject end, skipping exponent/point *)
+                   let mend =
+                     let q = ref (digits_start + int_d) in
+                     if frac_d > 0 || byte_at !q = 46 then
+                       q := !q + 1 + frac_d;
+                     !q
+                   in
+                   pos := mend - 1;
+                   while !pos >= digits_start && not !seen do
+                     let c = byte_at !pos in
+                     if c = 46 then decr pos
+                     else begin
+                       let d =
+                         if is_digit c then c - 48
+                         else lower c - 87
+                       in
+                       if d = 0 then begin
+                         tz := !tz + 4;
+                         decr pos
+                       end else begin
+                         let t = ref 0 in
+                         let dd = ref d in
+                         while !dd land 1 = 0 do
+                           incr t;
+                           dd := !dd lsr 1
+                         done;
+                         tz := !tz + !t;
+                         seen := true
+                       end
+                     end
+                   done;
+                   lowest_bit :=
+                     !pexp - (4 * frac_d) + !tz
+                 end
+               end else begin
+                 let int_d = scan_digits false in
+                 let frac_d =
+                   if byte_at !i = 46 then begin
+                     incr i;
+                     scan_digits false
+                   end else 0
+                 in
+                 if int_d + frac_d > 0 then begin
+                   valid := true;
+                   mant_digits := int_d + frac_d;
+                   frac_digits := frac_d;
+                   if lower (byte_at !i) = 101 then begin
+                     let j = ref (!i + 1) in
+                     (match byte_at !j with
+                      | 45 | 43 -> incr j
+                      | _ -> ());
+                     if is_digit (byte_at !j) then begin
+                       while is_digit (byte_at !j) do
+                         incr j
+                       done;
+                       i := !j
+                     end
+                   end
+                 end
+               end;
+               if not !valid then (0.0, start, false)
+               else begin
+                 let tok =
+                   Bytes.sub_string bytes tok_start (!i - tok_start)
+                 in
+                 let v = float_of_string tok in
+                 let bits = Int64.bits_of_float v in
+                 let exp_field =
+                   Int64.to_int
+                     (Int64.logand
+                        (Int64.shift_right_logical bits 52) 0x7ffL)
+                 in
+                 let erange =
+                   if exp_field = 0x7ff then true
+                   else if exp_field = 0 && !mant_nonzero then begin
+                     if v = 0.0 then true
+                     else if hex then !lowest_bit < -1074
+                     else begin
+                       (* decimal subnormal: exact only when the
+                          token is the terminating expansion;
+                          D*10^-n = m*2^-1074  <=>  D*2^1074 =
+                          m*10^n, limb comparison *)
+                       let m =
+                         Int64.logand bits 0x000fffffffffffffL
+                       in
+                       (* collect mantissa digits and exponent *)
+                       let digs = Buffer.create 64 in
+                       let exp10 = ref (- !frac_digits) in
+                       let p = ref tok_start in
+                       (match byte_at !p with
+                        | 45 | 43 -> incr p
+                        | _ -> ());
+                       while !p < !i do
+                         let c = byte_at !p in
+                         if is_digit c then
+                           Buffer.add_char digs (Char.chr c)
+                         else if c = 46 then ()
+                         else if lower c = 101 then begin
+                           incr p;
+                           let eneg =
+                             match byte_at !p with
+                             | 45 -> incr p; true
+                             | 43 -> incr p; false
+                             | _ -> false
+                           in
+                           let ev = ref 0 in
+                           while !p < !i && is_digit (byte_at !p) do
+                             if !ev < 1000000 then
+                               ev := (!ev * 10) + (byte_at !p - 48);
+                             incr p
+                           done;
+                           exp10 :=
+                             !exp10 + if eneg then - !ev else !ev;
+                           p := !i
+                         end;
+                         if !p < !i then incr p
+                       done;
+                       let ds = Buffer.contents digs in
+                       (* strip leading/trailing zeros *)
+                       let a = ref 0 in
+                       while !a < String.length ds && ds.[!a] = '0' do
+                         incr a
+                       done;
+                       let z = ref (String.length ds) in
+                       while !z > !a && ds.[!z - 1] = '0' do
+                         decr z;
+                         incr exp10
+                       done;
+                       let sig_digs = String.sub ds !a (!z - !a) in
+                       let n = - !exp10 in
+                       if n <= 0 || n > 10000
+                          || String.length sig_digs > 1200
+                       then true
+                       else begin
+                         let limbs_of_string s =
+                           let acc = ref [] in
+                           let hi = ref (String.length s) in
+                           while !hi > 0 do
+                             let lo = max 0 (!hi - 9) in
+                             acc :=
+                               Int64.of_string
+                                 (String.sub s lo (!hi - lo))
+                               :: !acc;
+                             hi := lo
+                           done;
+                           Array.of_list (List.rev !acc)
+                         in
+                         let mul_small arr mul =
+                           let carry = ref 0L in
+                           let out =
+                             Array.map
+                               (fun limb ->
+                                  let cur =
+                                    Int64.add
+                                      (Int64.mul limb mul) !carry
+                                  in
+                                  carry :=
+                                    Int64.div cur 1000000000L;
+                                  Int64.rem cur 1000000000L)
+                               arr
+                           in
+                           let extra = ref [] in
+                           while !carry > 0L do
+                             extra :=
+                               Int64.rem !carry 1000000000L
+                               :: !extra;
+                             carry :=
+                               Int64.div !carry 1000000000L
+                           done;
+                           Array.append out
+                             (Array.of_list (List.rev !extra))
+                         in
+                         let lhs = ref (limbs_of_string sig_digs) in
+                         for _ = 1 to 35 do
+                           lhs := mul_small !lhs 1073741824L
+                         done;
+                         lhs := mul_small !lhs 16777216L;
+                         let rhs =
+                           ref
+                             [| Int64.rem m 1000000000L;
+                                Int64.div m 1000000000L |]
+                         in
+                         let nn = ref n in
+                         while !nn >= 9 do
+                           rhs := mul_small !rhs 1000000000L;
+                           nn := !nn - 9
+                         done;
+                         if !nn > 0 then begin
+                           let mul = ref 1L in
+                           for _ = 1 to !nn do
+                             mul := Int64.mul !mul 10L
+                           done;
+                           rhs := mul_small !rhs !mul
+                         end;
+                         let norm arr =
+                           let hi = ref (Array.length arr) in
+                           while !hi > 1 && arr.(!hi - 1) = 0L do
+                             decr hi
+                           done;
+                           Array.sub arr 0 !hi
+                         in
+                         norm !lhs <> norm !rhs
+                       end
+                     end
+                   end else false
+                 in
+                 (v, !i, erange)
+               end
+             end
+           in
+           let (v, end_idx, erange) = result in
+           if erange then errno_set it 34;
+           (match decode_ptr it (need 1) with
+            | Some _ ->
+                mem_store it (need 1) Ptr
+                  (VPtr (b, Int64.of_int end_idx))
+            | None ->
+                if not (is_null (need 1)) then
+                  raise
+                    (Runtime_error
+                       "strtod endptr expects a pointer or null"));
+           VFloat v
+       | _ -> raise (Runtime_error "strtod expects a pointer"))
   | "printf" ->
       ignore (need 0);
       let s = interp_format ~name:"printf" ~fmt_idx:0 it args in
