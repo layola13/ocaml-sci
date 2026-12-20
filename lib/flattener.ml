@@ -1261,29 +1261,36 @@ let rec cm_eq_body a b =
    cm_take_rev + final rev).  Assembly copies each kept
    cell once via an array fill, and the final run -- a
    suffix of the input list -- is shared as-is. *)
+(* unit 169: top-level state-passing assembly (was fold/iter
+   closures + pos/acc refs + List.hd/tl per kept cell) *)
+let rec cm_seg_total acc = function
+  | [] -> acc
+  | (_, len) :: rest -> cm_seg_total (acc + len) rest
+
+let rec cm_fill arr pos cell k =
+  if k <= 0 then pos
+  else begin
+    Array.unsafe_set arr pos (List.hd cell);
+    cm_fill arr (pos + 1) (List.tl cell) (k - 1)
+  end
+
+let rec cm_fill_segs arr pos = function
+  | [] -> ()
+  | (cell, len) :: rest ->
+      cm_fill_segs arr (cm_fill arr pos cell len) rest
+
+let rec cm_cons_rev arr i acc =
+  if i < 0 then acc
+  else cm_cons_rev arr (i - 1) (Array.unsafe_get arr i :: acc)
+
 let cm_assemble segs_rev suffix =
   let segs = List.rev segs_rev in
-  let total = List.fold_left (fun acc (_, len) -> acc + len) 0 segs in
+  let total = cm_seg_total 0 segs in
   if total = 0 then suffix
   else begin
     let arr = Array.make total (List.hd (fst (List.hd segs))) in
-    let pos = ref 0 in
-    List.iter
-      (fun (cell, len) ->
-         let rec fill cell k =
-           if k > 0 then begin
-             arr.(!pos) <- List.hd cell;
-             incr pos;
-             fill (List.tl cell) (k - 1)
-           end
-         in
-         fill cell len)
-      segs;
-    let acc = ref suffix in
-    for i = total - 1 downto 0 do
-      acc := arr.(i) :: !acc
-    done;
-    !acc
+    cm_fill_segs arr 0 segs;
+    cm_cons_rev arr (total - 1) suffix
   end
 
 let rec cm_walk ctx segs_rev run_cell run_len = function
