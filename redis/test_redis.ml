@@ -3503,4 +3503,8 @@ check "debug-key-unknown" ((ignore(Store.exec ["SET";"dk1";"hello"]);
 check "debug-info-unknown" ((match Store.exec ["DEBUG";"INFO"] with Resp.Error e -> e="ERR unknown subcommand or wrong number of arguments" | _ -> false)
   && (match Store.exec ["DEBUG";"info";"x"] with Resp.Error _ -> true | _ -> false)
   && (match Store.exec ["DEBUG";"HELP"] with Resp.Array (Some xs) -> List.length xs=31 && not (List.exists (function Resp.Bulk (Some t) -> String.length t>=4 && String.sub t 0 4="INFO" | _ -> false) xs) | _ -> false));
-check "debug-set" (Store.exec ["DEBUG";"SET";"1"]=Resp.Simple "OK");print_endline "redis tests OK"
+check "debug-set-unknown" ((match Store.exec ["DEBUG";"SET";"1"] with Resp.Error e -> e="ERR unknown subcommand or wrong number of arguments" | _ -> false)
+  && (match Store.exec ["DEBUG";"set"] with Resp.Error _ -> true | _ -> false)
+  && Store.exec ["DEBUG";"SET-ACTIVE-EXPIRE";"1"] = Resp.Simple "OK"
+  && (match Store.exec ["DEBUG";"HELP"] with Resp.Array (Some xs) -> List.length xs=31 && not (List.exists (function Resp.Bulk (Some t) -> String.length t>=4 && String.sub t 0 4="SET\n" | _ -> false) xs) | _ -> false));
+print_endline "redis tests OK"
