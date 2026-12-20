@@ -4318,60 +4318,95 @@ let segment_targets segment_of_label seg =
    (h,b] (single entry at h; fallthrough enters h only).
    Candidates whose interior also has a forward branch to a
    non-next interior segment need forward structuring too. *)
+(* unit 189: audit_loops walks at top level (were Array.map/
+   Array.iteri/List.iter/Hashtbl.iter closures + refs per
+   function; scan order, extent update and counts verbatim) *)
+type al_state = {
+  al_targets : int list array;
+  al_extent : (int, int) Hashtbl.t;
+  mutable al_back : int;
+  mutable al_cand : int;
+  mutable al_cand_segs : int;
+  mutable al_cand_fwd : int;
+}
+
+let rec al_targets_walk segment_of_label segments targets i =
+  if i < Array.length segments then begin
+    targets.(i) <- segment_targets segment_of_label segments.(i);
+    al_targets_walk segment_of_label segments targets (i + 1)
+  end
+
+let rec al_back_ts st i = function
+  | [] -> ()
+  | t :: rest ->
+      if t <= i then begin
+        st.al_back <- st.al_back + 1;
+        let b =
+          match Hashtbl.find_opt st.al_extent t with
+          | Some b -> max b i
+          | None -> i
+        in
+        Hashtbl.replace st.al_extent t b
+      end;
+      al_back_ts st i rest
+
+let rec al_back_walk st i =
+  if i < Array.length st.al_targets then begin
+    al_back_ts st i st.al_targets.(i);
+    al_back_walk st (i + 1)
+  end
+
+let rec al_entry_ts h b single = function
+  | [] -> ()
+  | t :: rest ->
+      if t > h && t <= b then single := false;
+      al_entry_ts h b single rest
+
+let rec al_entry_walk st h b single i =
+  if i < Array.length st.al_targets then begin
+    if i < h || i > b then
+      al_entry_ts h b single st.al_targets.(i);
+    al_entry_walk st h b single (i + 1)
+  end
+
+let rec al_fwd_ts i b fwd = function
+  | [] -> ()
+  | t :: rest ->
+      if t > i + 1 && t <= b then fwd := true;
+      al_fwd_ts i b fwd rest
+
+let rec al_fwd_walk st b fwd i =
+  if i <= b then begin
+    al_fwd_ts i b fwd st.al_targets.(i);
+    al_fwd_walk st b fwd (i + 1)
+  end
+
+let al_header st h b () =
+  let single_entry = ref true in
+  al_entry_walk st h b single_entry 0;
+  if !single_entry then begin
+    st.al_cand <- st.al_cand + 1;
+    st.al_cand_segs <- st.al_cand_segs + (b - h + 1);
+    let fwd = ref false in
+    al_fwd_walk st b fwd h;
+    if !fwd then st.al_cand_fwd <- st.al_cand_fwd + 1
+  end
+
 let audit_loops segment_of_label segments =
   let n = Array.length segments in
-  let targets =
-    Array.map
-      (fun seg ->
-         segment_targets segment_of_label seg)
-      segments
+  let targets = Array.make n [] in
+  al_targets_walk segment_of_label segments targets 0;
+  let st =
+    { al_targets = targets; al_extent = Hashtbl.create 8;
+      al_back = 0; al_cand = 0; al_cand_segs = 0; al_cand_fwd = 0 }
   in
-  let back_edges = ref 0 in
-  let extent = Hashtbl.create 8 in
-  Array.iteri
-    (fun i ts ->
-       List.iter
-         (fun t ->
-            if t <= i then begin
-              incr back_edges;
-              let b =
-                match Hashtbl.find_opt extent t with
-                | Some b -> max b i
-                | None -> i
-              in
-              Hashtbl.replace extent t b
-            end)
-         ts)
-    targets;
-  let headers = Hashtbl.length extent in
-  let cand = ref 0 and cand_segs = ref 0 and cand_fwd = ref 0 in
-  Hashtbl.iter
-    (fun h b ->
-       let single_entry = ref true in
-       Array.iteri
-         (fun i ts ->
-            if i < h || i > b then
-              List.iter
-                (fun t -> if t > h && t <= b then single_entry := false)
-                ts)
-         targets;
-       if !single_entry then begin
-         incr cand;
-         cand_segs := !cand_segs + (b - h + 1);
-         let fwd = ref false in
-         for i = h to b do
-           List.iter
-             (fun t ->
-                if t > i + 1 && t <= b then fwd := true)
-             targets.(i)
-         done;
-         if !fwd then incr cand_fwd
-       end)
-    extent;
+  al_back_walk st 0;
+  let headers = Hashtbl.length st.al_extent in
+  Hashtbl.fold (al_header st) st.al_extent ();
   let (f, s, be, hd, c, cs, cf) = !loop_audit in
   loop_audit :=
-    (f + 1, s + n, be + !back_edges, hd + headers, c + !cand,
-     cs + !cand_segs, cf + !cand_fwd)
+    (f + 1, s + n, be + st.al_back, hd + headers, c + st.al_cand,
+     cs + st.al_cand_segs, cf + st.al_cand_fwd)
 
 (* producer instructions whose dst can be renamed to a following
    copy's dst (unit 23): single dst, value already in the dst
@@ -4403,94 +4438,133 @@ let producer_dst_is body r =
    source's only operand use is this copy; eligible adds same
    wty for dst/src and no release/move of the source (those are
    excluded from use counts but still read the local). *)
+(* unit 189: audit_copies walks at top level (were uses_of/wty/
+   classify/adjacent/go closures + List.iter/Array.iter closures
+   and nine refs per function; order and counts verbatim) *)
+type ac_state = {
+  ac_it : reg_intern;
+  ac_uses : int array;
+  ac_reg_prim : prim_type option array;
+  ac_fallible : bool array;
+  ac_defined : bool array;
+  ac_released : (string, bool) Hashtbl.t;
+  mutable ac_assigns : int;
+  mutable ac_reg_src : int;
+  mutable ac_self_c : int;
+  mutable ac_dead : int;
+  mutable ac_prod_adj : int;
+  mutable ac_elig : int;
+  mutable ac_other : int;
+  mutable ac_other_elig : int;
+  mutable ac_status : int;
+}
+
+let ac_uses_of st r =
+  match intern_find st.ac_it r with
+  | Some i when i < Array.length st.ac_uses -> st.ac_uses.(i)
+  | _ -> 0
+
+let ac_wty st r =
+  wty_of_prim
+    (match intern_find st.ac_it r with
+     | Some i when i < Array.length st.ac_reg_prim ->
+         (match st.ac_reg_prim.(i) with Some t -> t | None -> I64)
+     | _ -> I64)
+
+let rec ac_released_walk st = function
+  | [] -> ()
+  | inst :: rest ->
+      (match inst.body with
+       | Release r | Move_inst r ->
+           Hashtbl.replace st.ac_released r true
+       | _ -> ());
+      ac_released_walk st rest
+
+let rec ac_adjacent dst src = function
+  | [] -> false
+  | p :: rest ->
+      (match p.body with
+       | Release x | Move_inst x when x <> dst && x <> src ->
+           ac_adjacent dst src rest
+       | _ -> producer_dst p.body = Some src)
+
+let ac_classify st is_assign dst src prev =
+  (* producer behind release/move of unrelated registers counts
+     as adjacent, matching rewrite_copies *)
+  let adjacent = ac_adjacent dst src prev in
+  let eligible =
+    adjacent && ac_uses_of st src = 1 && ac_wty st dst = ac_wty st src
+    && not (Hashtbl.mem st.ac_released src)
+  in
+  if is_assign then begin
+    if adjacent && ac_uses_of st src = 1 then
+      st.ac_prod_adj <- st.ac_prod_adj + 1;
+    if eligible then st.ac_elig <- st.ac_elig + 1
+  end
+  else if eligible then st.ac_other_elig <- st.ac_other_elig + 1
+
+let rec ac_go st prev = function
+  (* prev: preceding instructions, latest first *)
+  | [] -> ()
+  | inst :: rest ->
+      (match inst.body with
+       | Assign { dst; src } ->
+           st.ac_assigns <- st.ac_assigns + 1;
+           (match src with
+            | Reg r ->
+                st.ac_reg_src <- st.ac_reg_src + 1;
+                if dst = r then st.ac_self_c <- st.ac_self_c + 1;
+                if ac_uses_of st dst = 0 then
+                  st.ac_dead <- st.ac_dead + 1;
+                if arr_mem st.ac_it st.ac_fallible r then
+                  st.ac_status <- st.ac_status + 1;
+                ac_classify st true dst r prev
+            | _ ->
+                if ac_uses_of st dst = 0 then
+                  st.ac_dead <- st.ac_dead + 1)
+       | Borrow { dst; src; _ } ->
+           st.ac_other <- st.ac_other + 1;
+           if arr_mem st.ac_it st.ac_defined src then begin
+             if arr_mem st.ac_it st.ac_fallible src then
+               st.ac_status <- st.ac_status + 1;
+             ac_classify st false dst src prev
+           end
+       | Raw_cast { dst; src } | Assume_safe { dst; src } ->
+           st.ac_other <- st.ac_other + 1;
+           if arr_mem st.ac_it st.ac_fallible src then
+             st.ac_status <- st.ac_status + 1;
+           ac_classify st false dst src prev
+       | Assume_borrow { dst; src; _ } ->
+           st.ac_other <- st.ac_other + 1;
+           ac_classify st false dst src prev
+       | Try_op { dst; src } ->
+           st.ac_other <- st.ac_other + 1;
+           ac_classify st false dst src prev
+       | _ -> ());
+      ac_go st (inst :: prev) rest
+
+let rec ac_seg_walk st segments i =
+  if i < Array.length segments then begin
+    ac_go st [] segments.(i);
+    ac_seg_walk st segments (i + 1)
+  end
+
 let audit_copies it segments uses reg_prim fallible_regs defined_regs insts =
-  let uses_of r =
-    match intern_find it r with
-    | Some i when i < Array.length uses -> uses.(i)
-    | _ -> 0
+  let st =
+    { ac_it = it; ac_uses = uses; ac_reg_prim = reg_prim;
+      ac_fallible = fallible_regs; ac_defined = defined_regs;
+      ac_released = Hashtbl.create 8;
+      ac_assigns = 0; ac_reg_src = 0; ac_self_c = 0; ac_dead = 0;
+      ac_prod_adj = 0; ac_elig = 0; ac_other = 0; ac_other_elig = 0;
+      ac_status = 0 }
   in
-  let wty r =
-    wty_of_prim
-      (match intern_find it r with
-       | Some i when i < Array.length reg_prim ->
-           (match reg_prim.(i) with Some t -> t | None -> I64)
-       | _ -> I64)
-  in
-  let released = Hashtbl.create 8 in
-  List.iter
-    (fun inst ->
-       match inst.body with
-       | Release r | Move_inst r -> Hashtbl.replace released r true
-       | _ -> ())
-    insts;
-  let assigns = ref 0 and reg_src = ref 0 and self_c = ref 0 in
-  let dead = ref 0 and prod_adj = ref 0 and elig = ref 0 in
-  let other = ref 0 and other_elig = ref 0 and status = ref 0 in
-  let classify is_assign dst src prev =
-    (* producer behind release/move of unrelated registers counts
-       as adjacent, matching rewrite_copies *)
-    let rec adjacent = function
-      | [] -> false
-      | p :: rest ->
-          (match p.body with
-           | Release x | Move_inst x when x <> dst && x <> src ->
-               adjacent rest
-           | _ -> producer_dst p.body = Some src)
-    in
-    let adjacent = adjacent prev in
-    let eligible =
-      adjacent && uses_of src = 1 && wty dst = wty src
-      && not (Hashtbl.mem released src)
-    in
-    if is_assign then begin
-      if adjacent && uses_of src = 1 then incr prod_adj;
-      if eligible then incr elig
-    end
-    else if eligible then incr other_elig
-  in
-  Array.iter
-    (fun seg ->
-       let rec go prev = function
-         (* prev: preceding instructions, latest first *)
-         | [] -> ()
-         | inst :: rest ->
-             (match inst.body with
-              | Assign { dst; src } ->
-                  incr assigns;
-                  (match src with
-                   | Reg r ->
-                       incr reg_src;
-                       if dst = r then incr self_c;
-                       if uses_of dst = 0 then incr dead;
-                       if arr_mem it fallible_regs r then incr status;
-                       classify true dst r prev
-                   | _ -> if uses_of dst = 0 then incr dead)
-              | Borrow { dst; src; _ } ->
-                  incr other;
-                  if arr_mem it defined_regs src then begin
-                    if arr_mem it fallible_regs src then incr status;
-                    classify false dst src prev
-                  end
-              | Raw_cast { dst; src } | Assume_safe { dst; src } ->
-                  incr other;
-                  if arr_mem it fallible_regs src then incr status;
-                  classify false dst src prev
-              | Assume_borrow { dst; src; _ } ->
-                  incr other;
-                  classify false dst src prev
-              | Try_op { dst; src } ->
-                  incr other;
-                  classify false dst src prev
-              | _ -> ());
-             go (inst :: prev) rest
-       in
-       go [] seg)
-    segments;
-  let (a, r, s, d, p, e, o, oe, st) = !copy_audit in
+  ac_released_walk st insts;
+  ac_seg_walk st segments 0;
+  let (a, r, s, d, p, e, o, oe, stt) = !copy_audit in
   copy_audit :=
-    (a + !assigns, r + !reg_src, s + !self_c, d + !dead,
-     p + !prod_adj, e + !elig, o + !other, oe + !other_elig,
-     st + !status)
+    (a + st.ac_assigns, r + st.ac_reg_src, s + st.ac_self_c,
+     d + st.ac_dead, p + st.ac_prod_adj, e + st.ac_elig,
+     o + st.ac_other, oe + st.ac_other_elig, stt + st.ac_status)
 
 let rename_producer body new_dst =
   match body with
