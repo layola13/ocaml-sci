@@ -70,6 +70,13 @@ let key_access:(string,float)Hashtbl.t=Hashtbl.create 64
 let maxmemory_policy = ref "noeviction"
 let lfu_log_factor = ref 10
 let lfu_decay_time = ref 1 (* minutes; 0 disables decay *)
+(* AOF location for DEBUG LOADAOF, as CONFIG dir/appendfilename;
+   appendonly mirrors the Redis flag (LOADAOF replays the file
+   regardless, as in Redis). *)
+let config_dir = ref "."
+let config_appendfilename = ref "appendonly.aof"
+let config_appendonly = ref "no"
+let loadaof_active = ref false
 let lfu_enabled () =
   let pol = !maxmemory_policy in
   String.length pol >= 4 && String.sub pol (String.length pol - 4) 4 = "-lfu"
@@ -4950,7 +4957,10 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
  | "LATENCY"::"HELP"::_, [_;_] -> Resp.Array (Some (List.map (fun s->Resp.Bulk (Some s)) ["LATENCY <subcommand> [<arg> ...]. Subcommands are:";"DOCTOR\n    Return a latency problems report.";"HELP\n    Return this help.";"GRAPH <event>\n    Return a latency graph for the event.";"HISTOGRAM [<event> ...]\n    Return a histogram of latencies for the specified events.";"HISTORY <event>\n    Return timestamp-latency samples for the event.";"LATEST\n    Return the latest latency samples for all events.";"RESET [<event> ...]\n    Reset latency data of one or more events."]))
  | "LATENCY"::_, _ -> Resp.Error "ERR unknown subcommand or wrong number of arguments"
  | "CONFIG"::"GET"::_, _::_::pat::[] ->
-   let params = [ ("maxmemory-policy", !maxmemory_policy);
+   let params = [ ("dir", !config_dir);
+                  ("appendfilename", !config_appendfilename);
+                  ("appendonly", !config_appendonly);
+                  ("maxmemory-policy", !maxmemory_policy);
                   ("lfu-log-factor", string_of_int !lfu_log_factor);
                   ("lfu-decay-time", string_of_int !lfu_decay_time) ] in
    let glob pat s =
@@ -4969,6 +4979,13 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
      | [] -> Resp.Simple "OK"
      | name :: value :: r ->
        (match String.lowercase_ascii name with
+        | "dir" -> config_dir := value; pairs r
+        | "appendfilename" -> config_appendfilename := value; pairs r
+        | "appendonly" ->
+          let v = String.lowercase_ascii value in
+          if v = "yes" || v = "no"
+          then (config_appendonly := v; pairs r)
+          else Resp.Error "ERR Invalid argument 'appendonly' for CONFIG SET"
         | "maxmemory-policy" ->
           let v = String.lowercase_ascii value in
           if List.mem v [ "noeviction"; "allkeys-lru"; "volatile-lru";
@@ -5163,8 +5180,43 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
        st.Gc.major_words st.Gc.minor_collections st.Gc.major_collections
        st.Gc.compactions st.Gc.stack_size))
  | "DEBUG"::"OBJECT-COUNT"::_, [_;_] -> Resp.Int (Int64.of_int (Hashtbl.length tbl + Hashtbl.length hashes + Hashtbl.length lists + Hashtbl.length sets + Hashtbl.length zsets + Hashtbl.length streams))
- | "DEBUG"::"LOADAOF"::_, [_;_] -> Resp.Simple "OK"
- | "DEBUG"::"HELP"::_, [_;_] -> Resp.Array (Some (List.map (fun s->Resp.Bulk (Some s)) ["DEBUG <subcommand> [<arg> ...]. Subcommands are:";"DIGEST\n    Return the SHA1 digest of the whole dataset.";"DIGEST-VALUE <key>\n    Return the SHA1 digest of the value of a key.";"ERROR <message>\n    Return an error reply with the given message.";"HELP\n    Return this help.";"HTSTATS <key> [full]\n    Return hash table statistics for a hash, set or zset key.";"MALLOC\n    Return memory allocator statistics.";"OBJECT <key>\n    Return object information.";"OBJECT-COUNT\n    Return the total number of objects in the dataset.";"POPULATE <count> [<prefix>] [<size>]\n    Create <count> string keys named <prefix>:<i> with random values.";"PROTOCOL <type>\n    Return a sample reply of the given RESP type.";"QUICKLIST <key>\n    Return the elements of a list key.";"RELOAD\n    Save the dataset to disk and reload it.";"SDSLEN <key>\n    Return SDS length information.";"SLEEP <seconds>\n    Sleep for the given number of seconds.";"ZIPMAP <key>\n    Return the zipmap encoding of a hash key."]))
+ | "DEBUG"::"LOADAOF"::_, [_;_] ->
+   (* DEBUG LOADAOF: replay the AOF (dir/appendfilename) into the
+      dataset, executing each RESP command in order.  A missing
+      file, a malformed/truncated tail, or a nested LOADAOF is an
+      error; commands before the bad tail have already applied,
+      as in Redis's load. *)
+   if !loadaof_active then Resp.Error "ERR DEBUG LOADAOF is already in progress"
+   else
+     let path =
+       if Filename.is_relative !config_appendfilename
+       then Filename.concat !config_dir !config_appendfilename
+       else !config_appendfilename in
+     if not (Sys.file_exists path)
+     then Resp.Error ("ERR AOF file not found: " ^ path)
+     else
+       (try
+          let ic = open_in_bin path in
+          let data =
+            Fun.protect ~finally:(fun () -> close_in ic)
+              (fun () -> really_input_string ic (in_channel_length ic)) in
+          loadaof_active := true;
+          let rec go pos =
+            if pos >= String.length data then Resp.Simple "OK"
+            else match Resp.parse (String.sub data pos (String.length data - pos)) with
+              | Some (Resp.Array (Some xs), consumed) when consumed > 0 ->
+                let args = List.filter_map
+                    (function Resp.Bulk (Some a) -> Some a | _ -> None) xs in
+                if List.length args <> List.length xs || args = []
+                then Resp.Error "ERR Bad AOF format"
+                else (ignore (!script_exec_hook args); go (pos + consumed))
+              | _ -> Resp.Error "ERR Bad AOF format" in
+          let r = go 0 in
+          loadaof_active := false; r
+        with e ->
+          loadaof_active := false;
+          Resp.Error ("ERR Failed to load AOF: " ^ Printexc.to_string e))
+ | "DEBUG"::"HELP"::_, [_;_] -> Resp.Array (Some (List.map (fun s->Resp.Bulk (Some s)) ["DEBUG <subcommand> [<arg> ...]. Subcommands are:";"DIGEST\n    Return the SHA1 digest of the whole dataset.";"DIGEST-VALUE <key>\n    Return the SHA1 digest of the value of a key.";"ERROR <message>\n    Return an error reply with the given message.";"HELP\n    Return this help.";"HTSTATS <key> [full]\n    Return hash table statistics for a hash, set or zset key.";"LOADAOF\n    Load the append only file into the dataset.";"MALLOC\n    Return memory allocator statistics.";"OBJECT <key>\n    Return object information.";"OBJECT-COUNT\n    Return the total number of objects in the dataset.";"POPULATE <count> [<prefix>] [<size>]\n    Create <count> string keys named <prefix>:<i> with random values.";"PROTOCOL <type>\n    Return a sample reply of the given RESP type.";"QUICKLIST <key>\n    Return the elements of a list key.";"RELOAD\n    Save the dataset to disk and reload it.";"SDSLEN <key>\n    Return SDS length information.";"SLEEP <seconds>\n    Sleep for the given number of seconds.";"ZIPMAP <key>\n    Return the zipmap encoding of a hash key."]))
  | "DEBUG"::_, _ -> Resp.Error "ERR unknown subcommand or wrong number of arguments"
  | "MONITOR"::_, [_] -> Resp.Simple "OK"
  | "MONITOR"::_, _ -> Resp.Error "ERR wrong number of arguments for 'monitor' command"
