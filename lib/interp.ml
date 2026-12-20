@@ -21812,6 +21812,54 @@ and call_builtin it name args =
                   raise
                     (Runtime_error
                        "readlink expects a pointer")))
+  | "getlogin" ->
+      (* getlogin (inventory73): last libc-direct name in
+         muse's call-surface order after readlink; emit_c
+         is true glibc but the interpreter rejected it as
+         an unknown extern (loud safe-side mismatch).
+         glibc shape, measured on the host glibc 2.39 in
+         this no-controlling-terminal environment: NULL
+         with errno ENOTTY (25), repeatably; opening
+         /dev/tty fails the same way.  With a login
+         session it returns the login name string and
+         leaves errno untouched.  Unix.getlogin reads the
+         same utmp source but reports the no-login case
+         as ENOENT, so on failure the errno is re-derived
+         glibc's way: no controlling terminal (/dev/tty
+         open fails) is ENOTTY, otherwise the Unix error
+         code stands.  The returned name is a fresh
+         NUL-terminated copy block per call, so a store
+         through it does not write into glibc's static
+         buffer the way the borrowed pointer would (the
+         getenv divergence shape). *)
+      (match
+         (try Ok (Unix.getlogin ())
+          with
+          | Unix.Unix_error (e, _, _) -> Error e
+          | _ -> Error Unix.EIO)
+       with
+       | Ok name ->
+           let id = !(it.next_block) in
+           incr it.next_block;
+           Hashtbl.replace it.blocks id
+             (Bytes.of_string (name ^ "\000"));
+           VPtr (id, 0L)
+       | Error e ->
+           let code =
+             match
+               (try
+                  let fd =
+                    Unix.openfile "/dev/tty" [ Unix.O_RDONLY ] 0
+                  in
+                  Unix.close fd;
+                  `Tty
+                with _ -> `No_tty)
+             with
+             | `No_tty -> 25
+             | `Tty -> unix_errno_code e
+           in
+           errno_set it code;
+           null_ptr)
   | "printf" ->
       ignore (need 0);
       let s = interp_format ~name:"printf" ~fmt_idx:0 it args in

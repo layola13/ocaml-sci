@@ -2947,16 +2947,19 @@ let emit_c (m : module_) : string =
   emit "#include <process.h>";
   emit "#endif";
   (* fileno/fdopen/getline/getdelim/mkstemp/__errno_location,
-     getcwd (inventory70), chdir (inventory71) and readlink
-     (inventory72) are POSIX names with no ISO C
-     declaration: self-declare when the program uses them
+     getcwd (inventory70), chdir (inventory71), readlink
+     (inventory72) and getlogin (inventory73) are POSIX
+     names with no ISO C declaration: self-declare when
+     the program uses them
      (a compatible redeclaration where libc already
      declares them; freopen is C89 and needs none; windows
-     has _errno/_getcwd/_chdir and no readlink instead,
+     has _errno/_getcwd/_chdir and no readlink/getlogin
+     instead,
      registered).  Without the getcwd declaration the call
      is implicit, truncating the returned pointer to int
-     (measured segfault); chdir's and readlink's implicit
-     declarations are measured too.  The env helper
+     (measured segfault); chdir's, readlink's and
+     getlogin's implicit declarations are measured too.
+     The env helper
      chunk's own identical declarations only appear when
      an sa_env_* name is declared. *)
   if
@@ -2966,7 +2969,7 @@ let emit_c (m : module_) : string =
          || s.fname = "getline" || s.fname = "getdelim"
          || s.fname = "mkstemp" || s.fname = "__errno_location"
          || s.fname = "getcwd" || s.fname = "chdir"
-         || s.fname = "readlink")
+         || s.fname = "readlink" || s.fname = "getlogin")
       externs
   then begin
     emit "#if !defined(_WIN32)";
@@ -2988,6 +2991,8 @@ let emit_c (m : module_) : string =
       emit "extern int chdir(const char *);";
     if List.exists (fun s -> s.fname = "readlink") externs then
       emit "extern long readlink(const char *, char *, size_t);";
+    if List.exists (fun s -> s.fname = "getlogin") externs then
+      emit "extern char *getlogin(void);";
     emit "#endif"
   end;
   let math_present =

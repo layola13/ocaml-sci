@@ -25642,6 +25642,48 @@ L_E:
     "full=2 exact=3 trunc=3 size1=2 size0=2 neg=1 wrap=2 file=2 dir=1 missing=1 empty=1 inner=3 e=42,42,22,22,42,22,22,2,2,42\n";
   expect_run "interp readlink" readlink_src 0
     "full=2 exact=3 trunc=3 size1=2 size0=2 neg=1 wrap=2 file=2 dir=1 missing=1 empty=1 inner=3 e=42,42,22,22,42,22,22,2,2,42\n";
+  (* getlogin (inventory73): last libc-direct name in
+     muse's call-surface order; emit_c is true glibc but
+     the interpreter rejected it as an unknown extern.
+     This host has no controlling terminal, measured on
+     glibc 2.39: NULL with errno ENOTTY (25), repeatably
+     (preset 42 overwritten both calls).  The pin is that
+     environment shape; with a login session both ends
+     return the utmp login name instead.  emit_c also
+     self-declares getlogin in the preamble beside
+     getcwd/chdir/readlink: without it the call was
+     implicit (measured), and the env helper chunk's own
+     declaration only appears with an sa_env_* name. *)
+  let getlogin_src = {|@extern getlogin() -> ptr
+@extern __errno_location() -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@const F = utf8:"null1=%d null2=%d e=%d,%d\n"
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    store ep+0, 42 as i32
+    p1 = call @getlogin()
+    e1 = load ep+0 as i32
+    n1 = eq p1, 0
+    store ep+0, 42 as i32
+    p2 = call @getlogin()
+    e2 = load ep+0 as i32
+    n2 = eq p2, 0
+    q = call @printf(&F, n1, n2, e1, e2)
+    !q
+    !n1
+    !n2
+    !e1
+    !e2
+    !p1
+    !p2
+    !ep
+    return 0
+|} in
+  run_case "getlogin" (prelude ^ getlogin_src) 0
+    "null1=1 null2=1 e=25,25\n";
+  expect_run "interp getlogin" getlogin_src 0
+    "null1=1 null2=1 e=25,25\n";
   (* sa_fmt_f64_shortest differential: generated C must match the
      interpreter f64_shortest_text byte for byte (shortest round-trip
      digits, fixed for -4 <= exp10 < 16 else scientific with signed
