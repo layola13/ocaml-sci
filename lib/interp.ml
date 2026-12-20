@@ -22560,6 +22560,92 @@ and call_builtin it name args =
        | _ ->
            errno_set it 5;
            VInt (-1L))
+  | "pipe" ->
+      (* pipe (inventory110): rank 3 in the muse 74375
+         order of the remaining names (ococ call
+         frequency 107, after gettimeofday/mkdir);
+         emit_c is true libc pipe but the interpreter
+         rejected it as an unknown extern, and no
+         preamble header declared it (implicit,
+         measured; the proc helper chunk's own
+         declaration only arrives with an sa_proc_*
+         name); emit_c now self-declares it beside dup.
+         Semantics measured on the host glibc 2.39
+         (errno preset 42, -fno-builtin): success
+         returns 0, errno untouched, and writes the
+         read end then the write end as two i32s
+         (interior pointers included, neighbouring
+         bytes untouched, the two numbers distinct,
+         lowest-free kernel allocation -- a pipe after
+         closing both reuses the numbers); both ends
+         have FD_CLOEXEC clear and O_NONBLOCK clear,
+         access modes O_RDONLY/O_WRONLY, so write to
+         the write end and read from the read end
+         transfer, read on the write end and write on
+         the read end fail -1/EBADF (9), and after the
+         write end (and any dup alias) closes, the
+         read end drains then reads 0/EOF with errno
+         untouched; writing with no read end is
+         -1/EPIPE (32) under SIG_IGN (the default
+         disposition kills the C process; the write
+         arm's registered divergence).  Failure leaves
+         the array untouched: -1/EMFILE (24) at the
+         fd limit (measured under a lowered
+         RLIMIT_NOFILE), ENFILE/EINTR likewise via
+         unix_errno_code.  NULL and wild arrays return
+         -1/EFAULT (14) in glibc (kernel-validated
+         copy, measured); here they follow the loud
+         trap (non-pointer Runtime_error, wild block
+         Panic 105 in block_bytes, negative or
+         past-cap offset Panic 101), the
+         gettimeofday/mkdir safe-side shape.  The
+         pointer is validated before the syscall so a
+         trapping store can never leak the two fds.
+         ~cloexec:false is explicit: OCaml's Unix.pipe
+         defaults cloexec to true, glibc pipe clears
+         FD_CLOEXEC (measured).  The ends are raw host
+         fds, registered in no table (the open/dup/
+         socket shape), usable by read/write/close/dup
+         exactly as in C; close's stale-handle scan
+         keys on the number, so closing an end
+         invalidates any stream holding that number
+         while the other end stays valid.  Leaking an
+         end leaks a host fd in this process, as in C.
+         Windows has _pipe, no pipe, registered. *)
+      let (b, off) =
+        match decode_ptr it (need 0) with
+        | Some p -> p
+        | None ->
+            raise
+              (Runtime_error "pipe expects a pointer")
+      in
+      ignore (block_bytes it (b, off));
+      if b = 0 || Int64.compare off 0L < 0
+         || Int64.compare
+              (Int64.add off 8L)
+              (Int64.of_int (max_block_bytes ()))
+            > 0
+      then
+        raise
+          (Panic_exn
+             (101,
+              Printf.sprintf
+                 "memory access out of bounds (block %d @ %Ld + 8)"
+                 b off));
+      (match
+         (try Ok (Unix.pipe ~cloexec:false ()) with
+          | Unix.Unix_error (e, _, _) -> Error e
+          | _ -> Error Unix.EIO)
+       with
+       | Ok (rfd, wfd) ->
+           mem_store it (need 0) I32
+             (VInt (Int64.of_int (Obj.magic rfd : int)));
+           mem_store it (ptr_add (need 0) 4) I32
+             (VInt (Int64.of_int (Obj.magic wfd : int)));
+           VInt 0L
+       | Error e ->
+           errno_set_unix it e;
+           VInt (-1L))
   | "rmdir" ->
       (* rmdir (inventory80): census-order next name after
          the fd family (muse 73199: rmdir, then

@@ -32503,6 +32503,244 @@ L_E:
              \    !r\n    return 0\n");
        false
      with Interp.Runtime_error _ -> true);
+  (* pipe (inventory110): rank 3 in the muse 74375
+     order (ococ call frequency 107, after
+     gettimeofday/mkdir); emit_c is true libc pipe but
+     the interpreter rejected it as an unknown extern,
+     and the C end compiled implicit without an
+     sa_proc_* name (measured with
+     -Werror=implicit-function-declaration on a minimal
+     probe; emit_c now self-declares pipe beside dup,
+     and the proc helper chunk's own int [2]
+     declaration beside it is compatible).  Measured
+     on host glibc 2.39 (errno preset 42,
+     -fno-builtin): success returns 0, errno untouched,
+     read end then write end written as two i32s at an
+     interior pointer with guard bytes untouched, the
+     numbers distinct and non-negative (lowest-free
+     kernel allocation, relational only -- the two
+     processes' fd states differ), FD_CLOEXEC and
+     O_NONBLOCK clear on both ends (not observable
+     from SA without fcntl/exec; the interpreter
+     passes ~cloexec:false explicitly because
+     OCaml's Unix.pipe defaults cloexec to true),
+     write/read transfer "hello", read on the write
+     end and write on the read end fail -1/EBADF, a
+     dup alias of the write end writes "!" and its
+     close leaves the original valid, closing the
+     write end then drains "!" and reads 0/EOF with
+     errno untouched, double close fails -1/EBADF, a
+     second pipe succeeds with distinct ends.  Every
+     end is closed by the pin itself.  EMFILE at the
+     fd limit leaves the array untouched (measured
+     under a lowered RLIMIT_NOFILE; not pinned, same
+     syscall errno path).  Writing with no read end
+     is -1/EPIPE under SIG_IGN in glibc and kills the
+     C process under the default disposition (the
+     write arm's registered divergence; not pinned).
+     NULL/wild arrays are -1/EFAULT in glibc but the
+     loud trap here (NULL pinned loud below), the
+     gettimeofday/mkdir divergence shape. *)
+  let pipe_src = {|@extern pipe(fds: ptr) -> i32
+@extern read(fd: i32, buf: ptr, count: u64) -> i64
+@extern write(fd: i32, buf: ptr, count: u64) -> i64
+@extern close(fd: i32) -> i32
+@extern dup(fd: i32) -> i32
+@extern __errno_location() -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@const MSG = utf8:"hello"
+@const BANG = utf8:"!"
+@const F = utf8:"fails=%ld e=%d,%d,%d,%d,%d,%d,%d\n"
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    fails = 0
+    buf = stack_alloc 32
+    store buf+0, 111 as i64
+    store buf+8, -7 as i32
+    store buf+12, -7 as i32
+    store buf+16, 222 as i64
+    inner = ptr_add buf, 8
+    store ep+0, 42 as i32
+    r1 = call @pipe(inner)
+    e1 = load ep+0 as i32
+    rfd = load buf+8 as i32
+    wfd = load buf+12 as i32
+    pre = load buf+0 as i64
+    post = load buf+16 as i64
+    ok = eq r1, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = sge rfd, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = sge wfd, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = ne rfd, wfd
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq pre, 111
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq post, 222
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    nw = call @write(wfd, &MSG, 5)
+    ew = load ep+0 as i32
+    ok = eq nw, 5
+    bad = sub 1, ok
+    fails = add fails, bad
+    rbuf = stack_alloc 16
+    store rbuf+0, 0 as i64
+    store rbuf+8, 0 as i64
+    store ep+0, 42 as i32
+    nr = call @read(rfd, rbuf, 16)
+    er = load ep+0 as i32
+    ok = eq nr, 5
+    bad = sub 1, ok
+    fails = add fails, bad
+    w0 = load rbuf+0 as i32
+    ok = eq w0, 1819043176
+    bad = sub 1, ok
+    fails = add fails, bad
+    b4 = load rbuf+4 as i8
+    ok = eq b4, 111
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    nbad = call @read(wfd, rbuf, 1)
+    ewd = load ep+0 as i32
+    ok = eq nbad, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    nbad2 = call @write(rfd, &BANG, 1)
+    ewr = load ep+0 as i32
+    ok = eq nbad2, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    d = call @dup(wfd)
+    ok = sge d, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = ne d, wfd
+    bad = sub 1, ok
+    fails = add fails, bad
+    nw2 = call @write(d, &BANG, 1)
+    ok = eq nw2, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    cd = call @close(d)
+    ok = eq cd, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    cw = call @close(wfd)
+    ok = eq cw, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    nr2 = call @read(rfd, rbuf, 16)
+    ok = eq nr2, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    b0 = load rbuf+0 as i8
+    ok = eq b0, 33
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    nr3 = call @read(rfd, rbuf, 16)
+    eeof = load ep+0 as i32
+    ok = eq nr3, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    cr = call @close(rfd)
+    ok = eq cr, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    cr2 = call @close(rfd)
+    ec2 = load ep+0 as i32
+    ok = eq cr2, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    buf2 = stack_alloc 8
+    store buf2+0, -7 as i32
+    store buf2+4, -7 as i32
+    r2 = call @pipe(buf2)
+    rfd2 = load buf2+0 as i32
+    wfd2 = load buf2+4 as i32
+    ok = eq r2, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = ne rfd2, wfd2
+    bad = sub 1, ok
+    fails = add fails, bad
+    cw2 = call @close(wfd2)
+    ok = eq cw2, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    cr3 = call @close(rfd2)
+    ok = eq cr3, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    q = call @printf(&F, fails, e1, ew, er, ewd, ewr, eeof, ec2)
+    !q
+    !cr3
+    !cw2
+    !wfd2
+    !rfd2
+    !r2
+    !buf2
+    !ec2
+    !cr2
+    !cr
+    !eeof
+    !nr3
+    !b0
+    !nr2
+    !cw
+    !cd
+    !nw2
+    !d
+    !ewr
+    !nbad2
+    !ewd
+    !nbad
+    !b4
+    !w0
+    !er
+    !nr
+    !rbuf
+    !ew
+    !nw
+    !post
+    !pre
+    !wfd
+    !rfd
+    !e1
+    !r1
+    !inner
+    !buf
+    !bad
+    !ok
+    !fails
+    !ep
+    return 0
+|} in
+  run_case "pipe" (prelude ^ pipe_src) 0
+    "fails=0 e=42,42,42,9,9,42,9\n";
+  expect_run "interp pipe" pipe_src 0
+    "fails=0 e=42,42,42,9,9,42,9\n";
+  check "interp pipe loud"
+    (try
+       ignore
+         (run_str
+            "@extern pipe(fds: ptr) -> i32\n\
+             @main() -> i32:\nL_E:\n    r = call @pipe(0)\n\
+             \    !r\n    return 0\n");
+       false
+     with Interp.Runtime_error _ -> true);
   (* sa_fmt_f64_shortest differential: generated C must match the
      interpreter f64_shortest_text byte for byte (shortest round-trip
      digits, fixed for -4 <= exp10 < 16 else scientific with signed

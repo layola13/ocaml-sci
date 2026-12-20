@@ -3000,7 +3000,7 @@ let emit_c (m : module_) : string =
          || s.fname = "socket" || s.fname = "link"
          || s.fname = "select" || s.fname = "accept"
          || s.fname = "setsid" || s.fname = "gettimeofday"
-         || s.fname = "mkdir")
+         || s.fname = "mkdir" || s.fname = "pipe")
       externs
   then begin
     emit "#if !defined(_WIN32)";
@@ -3034,6 +3034,16 @@ let emit_c (m : module_) : string =
       emit "extern int open(const char *, int, ...);";
     if List.exists (fun s -> s.fname = "dup") externs then
       emit "extern int dup(int);";
+    if List.exists (fun s -> s.fname = "pipe") externs then
+      (* pipe (inventory110): POSIX name with no ISO C
+         declaration; without this a pipe-only
+         program's call is implicit (measured under
+         -Werror=implicit-function-declaration).  The
+         proc helper chunk's own declaration
+         (int [2], adjusted to int *) beside it is
+         compatible.  Windows has _pipe, no pipe,
+         registered. *)
+      emit "extern int pipe(int *);";
     if List.exists (fun s -> s.fname = "rmdir") externs then
       emit "extern int rmdir(const char *);";
     if List.exists (fun s -> s.fname = "mkdir") externs then
