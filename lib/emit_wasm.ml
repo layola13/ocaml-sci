@@ -6219,68 +6219,15 @@ let emit_function it m lay type_index_of returns_owning alloc_helper
      the whole-function trial and unit emission *)
   let ti = target_info_of targets in
   profile_since 3 prof_t0;
-  let prof_t0 = Sys.time () in
-  let units =
-    let acc = ref [] in
-    let i = ref 0 in
-    while !i < n_segments do
-      let h = !i in
-      let back = ti.ti_src_max.(h) in
-      let accepted =
-        if back >= h then begin
-          if not (ti_single_entry ti h back) then false
-          else
-            try
-              ctx.unit_lo := h;
-              ctx.unit_hi := back + 1;
-              ctx.structured := true;
-              ctx.nest := 0;
-              ctx.handlers := [];
-              ctx.cur_unit := 0;
-              emit_range ctx (Buffer.create 256) uses segments targets
-                ti h (back + 1);
-              true
-            with Region_fail -> false
-        end
-        else false
-      in
-      if accepted then begin
-        acc := (h, back + 1, true) :: !acc;
-        i := back + 1
-      end
-      else begin
-        acc := (h, h + 1, false) :: !acc;
-        incr i
-      end
-    done;
-    Array.of_list (List.rev !acc)
-  in
-  let n_units = Array.length units in
-  ctx.n_units := n_units;
-  ctx.unit_of_seg :=
-    (* unit 158: units partition [0,n_segments) in order, so
-       fill each range once (was Array.iteri over all units
-       per segment) *)
-    (let a = Array.make n_segments 0 in
-     Array.iteri
-       (fun k (lo, hi, _) ->
-          for s = lo to hi - 1 do a.(s) <- k done)
-       units;
-     a);
-  profile_since 4 prof_t0;
-  ctx.nest := 0;
-  ctx.handlers := [];
-  let emit_unit u =
-    let (lo, hi, is_structured) = units.(u) in
-    ctx.cur_unit := u;
-    ctx.unit_lo := lo;
-    ctx.unit_hi := hi;
-    ctx.structured := is_structured;
-    ctx.nest := 0;
-    ctx.handlers := [];
-    if is_structured then emit_range ctx body uses segments targets ti lo hi
-    else emit_segment ctx body lo uses segments.(lo)
-  in
+  (* unit 159: whole-function trial first -- on success the
+     units formation (a dry-run emit_range per loop region
+     plus the unit_of_seg fill) is pure waste, since the
+     scratch body is used as-is.  The trial never reads
+     unit_of_seg/n_units: under no_dispatch every dispatch
+     transfer raises Region_fail before consulting them
+     (emit_jump / conditional None,None), so running it
+     before units exist emits identical bytes, and the
+     failure path forms units exactly as before. *)
   (* whole-function structured trial: loops, forward joins and
      fallthrough only, no dispatch skeleton at all *)
   let prof_t0 = Sys.time () in
@@ -6305,12 +6252,79 @@ let emit_function it m lay type_index_of returns_owning alloc_helper
   ctx.no_dispatch := false;
   ctx.nest := 0;
   ctx.handlers := [];
+  let form_units () =
+    let prof_t0 = Sys.time () in
+    let units =
+      let acc = ref [] in
+      let i = ref 0 in
+      while !i < n_segments do
+        let h = !i in
+        let back = ti.ti_src_max.(h) in
+        let accepted =
+          if back >= h then begin
+            if not (ti_single_entry ti h back) then false
+            else
+              try
+                ctx.unit_lo := h;
+                ctx.unit_hi := back + 1;
+                ctx.structured := true;
+                ctx.nest := 0;
+                ctx.handlers := [];
+                ctx.cur_unit := 0;
+                emit_range ctx (Buffer.create 256) uses segments targets
+                  ti h (back + 1);
+                true
+              with Region_fail -> false
+          end
+          else false
+        in
+        if accepted then begin
+          acc := (h, back + 1, true) :: !acc;
+          i := back + 1
+        end
+        else begin
+          acc := (h, h + 1, false) :: !acc;
+          incr i
+        end
+      done;
+      Array.of_list (List.rev !acc)
+    in
+    let n_units = Array.length units in
+    ctx.n_units := n_units;
+    ctx.unit_of_seg :=
+      (* unit 158: units partition [0,n_segments) in order, so
+         fill each range once (was Array.iteri over all units
+         per segment) *)
+      (let a = Array.make n_segments 0 in
+       Array.iteri
+         (fun k (lo, hi, _) ->
+            for s = lo to hi - 1 do a.(s) <- k done)
+         units;
+       a);
+    profile_since 4 prof_t0;
+    ctx.nest := 0;
+    ctx.handlers := [];
+    let emit_unit u =
+      let (lo, hi, is_structured) = units.(u) in
+      ctx.cur_unit := u;
+      ctx.unit_lo := lo;
+      ctx.unit_hi := hi;
+      ctx.structured := is_structured;
+      ctx.nest := 0;
+      ctx.handlers := [];
+      if is_structured then emit_range ctx body uses segments targets ti lo hi
+      else emit_segment ctx body lo uses segments.(lo)
+    in
+    (units, n_units, emit_unit)
+  in
   (match whole with
    | Some scratch -> Buffer.add_buffer body scratch
   | None ->
   if n_segments = 1 && not has_branch then
     emit_segment ctx body 0 uses segments.(0)
-  else if n_units = 1 then
+  else begin
+  let (units, n_units, emit_unit) = form_units () in
+  if n_units = 1 then
     (* one structured region covers the function: no dispatch *)
     emit_unit 0
   else begin
@@ -6349,6 +6363,7 @@ let emit_function it m lay type_index_of returns_owning alloc_helper
     end;
     byte body 0x0b (* end loop *);
     if last_structured then byte body 0x0b (* end block done *)
+  end
   end);
   (* fallthrough epilogue: default result *)
   if sig_.return_fallible then i64_const body 0L;
