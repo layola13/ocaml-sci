@@ -5745,12 +5745,12 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
  | "XGROUP"::"HELP"::_, [_;_] ->
    Resp.Array (Some (List.map (fun x -> Resp.Bulk (Some x)) [
      "XGROUP <subcommand> [<arg> [value] [opt] ...]. Subcommands are:";
-     "CREATE <key> <groupname> <id or $> [MKSTREAM] [ENTRIESREAD <entries_read>]";
-     "SETID <key> <groupname> <id or $> [ENTRIESREAD <entries_read>]";
-     "CREATECONSUMER <key> <groupname> <consumername>";
-     "DELCONSUMER <key> <groupname> <consumername>";
-     "DESTROY <key> <groupname>";
-     "HELP"]))
+     "CREATE <key> <groupname> <id or $> [MKSTREAM] [ENTRIESREAD <entries_read>]\n    Create a new consumer group uniquely identified by <groupname> for the stream stored at <key>.";
+     "SETID <key> <groupname> <id or $> [ENTRIESREAD <entries_read>]\n    Set the last delivered ID for a consumer group.";
+     "CREATECONSUMER <key> <groupname> <consumername>\n    Create a new consumer named <consumername> in the consumer group <groupname> of the stream stored at <key>.";
+     "DELCONSUMER <key> <groupname> <consumername>\n    Delete a specific consumer from the consumer group.";
+     "DESTROY <key> <groupname>\n    Destroy a consumer group.";
+     "HELP\n    Print this help."]))
  | "XGROUP"::sub::_, _ ->
    Resp.Error (Printf.sprintf "ERR unknown subcommand or wrong number of arguments for '%s'. Try XGROUP HELP."
      (String.lowercase_ascii sub))
