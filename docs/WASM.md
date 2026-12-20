@@ -3303,3 +3303,21 @@ examples186 705,535B 哈希不变。
 普查 1942/1942，test_wasm 76/76，
 缺口 0。契约项仍等裁决。详见
 RESULT-WASM-UNIT180.md。
+
+## unit181 自选热点
+
+定价：963 collect_file 21.5、
+collect_macros 20.1；si assign_call
+10.4；si_build whole 21.4、analyses
+16.9、peephole 8.6、verify 28.5。
+落地：Call 参数 emit_call_args/
+emit_args_wty 顶层 zip 走查（去每参
+List.length/nth，漂移披露）；
+consumer-slot args_has_reg/
+emit_call_args_slot/args_slot_float/
+emit_args_wty_slot 顶层化（累计漂移
+披露，结构性消除）。探针 501 例
+逐字同。examples186 705,535B 哈希
+不变。普查 1942/1942，test_wasm
+76/76，缺口 0。契约项仍等裁决。
+详见 RESULT-WASM-UNIT181.md。
