@@ -1352,6 +1352,36 @@ function $i(bytes) {
   __mem[p + bytes.length] = 0;
   return p;
 }
+function $K(b, l) {
+  /* Packed @const table: [b] is base64 of every packed const's
+     bytes concatenated, [l] encodes their lengths (one char
+     len+35, skipping backslash, for len <= 90; a quote, decimal
+     digits and a semicolon above that).  Each const lands
+     8-aligned with a trailing zero byte, exactly like [$i], so
+     pointer parity/tag checks and C-string scans are unchanged.
+     Census 2026-12-20 (connect): 3084 consts as byte-array
+     literals cost 362 KB (3.47 chars/byte plus per-const
+     wrapper); packed form is ~110 KB.  Needs [atob] (node,
+     browsers, deno, bun all provide it). */
+  const s = atob(b), r = [];
+  let p = $m(s.length + 8 * l.length), o = 0, i = 0;
+  while (i < l.length) {
+    let c = l.charCodeAt(i++), n;
+    if (c === 34) {
+      n = 0;
+      while ((c = l.charCodeAt(i++)) !== 59) n = n * 10 + c - 48;
+    } else {
+      n = c - 35;
+      if (c > 92) n--;
+    }
+    r.push(p);
+    for (let j = 0; j < n; j++) __mem[p + j] = s.charCodeAt(o + j);
+    o += n;
+    __mem[p + n] = 0;
+    p += Math.ceil((n + 1) / 8) * 8;
+  }
+  return r;
+}
 const __decoder = new TextDecoder();
 function __print(ptr, len) {
   ptr = $t(__num(ptr)); len = $t(__num(len));
@@ -30375,6 +30405,163 @@ function __hsrv_ws_free(h, v2) {
 }
 |js}
 
+(* Comment/indent stripping for the retained prelude (startup
+   parse/size): the runtime source above is commented and
+   indented for maintainers; the artifact need not be (connect
+   census 2026-12-20: ~10 KB comments + ~7 KB indentation in the
+   ~139 KB retained prelude, proportionally more for small
+   programs).  A small lexer copies strings and regex literals
+   verbatim, drops comments (keeping one newline when a block
+   comment spanned lines, so ASI behaviour is unchanged),
+   leading indentation and blank lines.  Regex-vs-divide uses
+   the usual previous-token heuristic (value-ending tokens and
+   [)]/[\]] make [/] division; keywords like [return] do not).
+   Fail-safe: a template literal or any unterminated
+   string/regex/comment returns the input unstripped, so a
+   future runtime shape this lexer does not understand degrades
+   to size, never to wrong code. *)
+let strip_runtime_text s =
+  let n = String.length s in
+  let out = Buffer.create n in
+  let i = ref 0 in
+  let ok = ref true in
+  let prev_value = ref false in
+  let line_start = ref true in
+  let is_ident c =
+    (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+    || (c >= '0' && c <= '9') || c = '_' || c = '$'
+  in
+  let keywords =
+    [ "return"; "typeof"; "case"; "in"; "of"; "new"; "delete";
+      "void"; "instanceof"; "else"; "do"; "yield"; "await";
+      "throw" ]
+  in
+  let emit_newline () =
+    (* Collapse blank lines: at most one newline, and none at
+       the very start. *)
+    if Buffer.length out > 0 && not !line_start then
+      Buffer.add_char out '\n';
+    line_start := true
+  in
+  while !ok && !i < n do
+    let c = s.[!i] in
+    if c = '\n' then begin
+      emit_newline ();
+      incr i
+    end
+    else if c = ' ' || c = '\t' || c = '\r' then begin
+      (* Intra-line whitespace: kept, but it is not a token and
+         must not reset the regex/divide state. *)
+      if not !line_start then Buffer.add_char out c;
+      incr i
+    end
+    else if c = '`' then ok := false
+    else if c = '/' && !i + 1 < n && s.[!i + 1] = '/' then begin
+      while !i < n && s.[!i] <> '\n' do
+        incr i
+      done
+    end
+    else if c = '/' && !i + 1 < n && s.[!i + 1] = '*' then begin
+      let j = ref (!i + 2) in
+      let spanned = ref false in
+      while !j + 1 < n && not (s.[!j] = '*' && s.[!j + 1] = '/') do
+        if s.[!j] = '\n' then spanned := true;
+        incr j
+      done;
+      if !j + 1 >= n then ok := false
+      else begin
+        i := !j + 2;
+        if !spanned then emit_newline ()
+        else if not !line_start then Buffer.add_char out ' '
+      end
+    end
+    else if c = '"' || c = '\'' then begin
+      let q = c in
+      Buffer.add_char out c;
+      incr i;
+      let closed = ref false in
+      while !ok && not !closed && !i < n do
+        let d = s.[!i] in
+        Buffer.add_char out d;
+        incr i;
+        if d = '\\' then begin
+          if !i < n then begin
+            Buffer.add_char out s.[!i];
+            incr i
+          end
+          else ok := false
+        end
+        else if d = q then closed := true
+        else if d = '\n' then ok := false
+      done;
+      if not !closed then ok := false;
+      line_start := false;
+      prev_value := true
+    end
+    else if c = '/' && not !prev_value then begin
+      (* Regex literal: copy verbatim, honouring escapes and
+         character classes. *)
+      Buffer.add_char out c;
+      incr i;
+      let in_class = ref false in
+      let closed = ref false in
+      while !ok && not !closed && !i < n do
+        let d = s.[!i] in
+        Buffer.add_char out d;
+        incr i;
+        if d = '\\' then begin
+          if !i < n then begin
+            Buffer.add_char out s.[!i];
+            incr i
+          end
+          else ok := false
+        end
+        else if d = '[' then in_class := true
+        else if d = ']' then in_class := false
+        else if d = '/' && not !in_class then closed := true
+        else if d = '\n' then ok := false
+      done;
+      if not !closed then ok := false;
+      (* Flags. *)
+      while !i < n && is_ident s.[!i] do
+        Buffer.add_char out s.[!i];
+        incr i
+      done;
+      line_start := false;
+      prev_value := true
+    end
+    else if is_ident c then begin
+      let j = ref !i in
+      while !j < n && is_ident s.[!j] do
+        incr j
+      done;
+      let word = String.sub s !i (!j - !i) in
+      Buffer.add_string out word;
+      i := !j;
+      line_start := false;
+      prev_value := not (List.mem word keywords)
+    end
+    else begin
+      Buffer.add_char out c;
+      incr i;
+      line_start := false;
+      if c = ')' || c = ']' then prev_value := true
+      else if (c = '+' || c = '-')
+              && !i < n && s.[!i] = c && !prev_value
+      then begin
+        (* Postfix ++/--: still a value. *)
+        Buffer.add_char out c;
+        incr i
+      end
+      else prev_value := false
+    end
+  done;
+  if !ok then begin
+    if not !line_start then Buffer.add_char out '\n';
+    Buffer.contents out
+  end
+  else s
+
 (* Prelude pruning (startup parse/size): the runtime above is
    ~1 MB, most of it extern-surface function declarations a
    given program never calls (connect sample census 2026-12-20:
@@ -30467,7 +30654,7 @@ let prune_runtime body =
     lines;
   let starts = Array.of_list (List.rev !starts) in
   let nchunks = Array.length starts in
-  if nchunks = 0 then runtime
+  if nchunks = 0 then strip_runtime_text runtime
   else begin
     let preamble =
       let b = Buffer.create 256 in
@@ -30536,7 +30723,7 @@ let prune_runtime body =
     Array.iteri
       (fun ci _ -> if kept.(ci) then Buffer.add_string out texts.(ci))
       starts;
-    Buffer.contents out
+    strip_runtime_text (Buffer.contents out)
   end
 
 type ctx = {
@@ -35962,6 +36149,66 @@ let bytes_js s =
   in
   "[" ^ String.concat "," parts ^ "]"
 
+(* Base64 for the packed @const table (see [$K] in the runtime):
+   every plain const's bytes concatenated, lengths encoded
+   alongside.  Repeat consts (zero-fill regions) and vtables
+   keep their own forms; text literals keep [$i]/TextEncoder. *)
+let base64_js parts =
+  let alpha =
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+  in
+  let total =
+    List.fold_left (fun a s -> a + String.length s) 0 parts
+  in
+  let b = Buffer.create ((total + 2) / 3 * 4) in
+  let byte_at =
+    let arr = Array.of_list parts in
+    let starts = Array.make (Array.length arr) 0 in
+    let acc = ref 0 in
+    Array.iteri
+      (fun k s ->
+        starts.(k) <- !acc;
+        acc := !acc + String.length s)
+      arr;
+    (* Positions are queried in increasing order; keep a
+       cursor into [arr] so encoding stays linear. *)
+    let cursor = ref 0 in
+    fun pos ->
+      while
+        !cursor + 1 < Array.length arr
+        && starts.(!cursor + 1) <= pos
+      do
+        incr cursor
+      done;
+      Char.code arr.(!cursor).[pos - starts.(!cursor)]
+  in
+  let i = ref 0 in
+  while !i < total do
+    let rem = total - !i in
+    let x = byte_at !i in
+    let y = if rem > 1 then byte_at (!i + 1) else 0 in
+    let z = if rem > 2 then byte_at (!i + 2) else 0 in
+    Buffer.add_char b alpha.[x lsr 2];
+    Buffer.add_char b alpha.[((x land 3) lsl 4) lor (y lsr 4)];
+    Buffer.add_char b
+      (if rem > 1 then alpha.[((y land 15) lsl 2) lor (z lsr 6)]
+       else '=');
+    Buffer.add_char b (if rem > 2 then alpha.[z land 63] else '=');
+    i := !i + 3
+  done;
+  Buffer.contents b
+
+(* Length encoding for [$K]: one char [len+35] (skipping the
+   backslash code 92) for [len <= 90], else quote, decimal
+   digits, semicolon.  The quote is escaped for the JS string
+   literal it lands in. *)
+let const_len_js len =
+  if len <= 90 then begin
+    let c = len + 35 in
+    String.make 1 (Char.chr (if c >= 92 then c + 1 else c))
+  end
+  else "\\\"" ^ string_of_int len ^ ";"
+
 (* Display name of an @test sig, mirroring bin/main.ml [do_test]:
    strip the surrounding quotes of a quoted test name. *)
 let test_display_name s =
@@ -36014,29 +36261,60 @@ let emit_js ?(test_mode = false) m ~format =
   (* Generate the body first; the header + pruned runtime are
      prepended once the body is known (see [prune_runtime]). *)
   ctx.out <- Buffer.create 8192;
+  (* Const table: plain consts are packed into one base64 blob
+     decoded by [$K] (see runtime), vtable placeholders share a
+     comma [let], repeat consts keep their fill form.  Names
+     keep the C<base36 index> spelling either way. *)
+  let packed = ref [] in
+  let vtables = ref [] in
+  let repeats = ref [] in
   List.iteri
     (fun ci c ->
       let name = "C" ^ base36 ci in
       Hashtbl.replace ctx.const_addr c.cname name;
-      if c.ckind = VTable then
-        (* Slots hold function indices; filled after [__fns] exists. *)
-        emit ctx (Printf.sprintf "let %s = 0;\n" name)
+      if c.ckind = VTable then vtables := name :: !vtables
       else
         match c.crepeat_count with
-        | Some n ->
-            let rb = match c.crepeat_byte with Some b -> b | None -> 0 in
-            emit ctx
-              (Printf.sprintf
-                 "const %s = (() => { const p = $m(%d); \
-                  __mem.fill(%d, p, p + %d); __mem.set(new Uint8Array(%s), p); \
-                  return p; })();\n"
-                 name (String.length c.cbytes + n) rb
-                 (String.length c.cbytes + n) (bytes_js c.cbytes))
-        | None ->
-            emit ctx
-              (Printf.sprintf "const %s = $i(new Uint8Array(%s));\n"
-                 name (bytes_js c.cbytes)))
+        | Some _ -> repeats := (name, c) :: !repeats
+        | None -> packed := (name, c) :: !packed)
     m.consts;
+  (match List.rev !packed with
+   | [] -> ()
+   | packed ->
+       emit ctx
+         ("const ["
+          ^ String.concat "," (List.map fst packed)
+          ^ "]=$K(\""
+          ^ base64_js (List.map (fun (_, c) -> c.cbytes) packed)
+          ^ "\",\""
+          ^ String.concat ""
+              (List.map
+                 (fun (_, c) -> const_len_js (String.length c.cbytes))
+                 packed)
+          ^ "\");\n"));
+  (match List.rev !vtables with
+   | [] -> ()
+   | vtables ->
+       (* Slots hold function indices; filled after [__fns]
+          exists. *)
+       emit ctx
+         ("let "
+          ^ String.concat "," (List.map (fun n -> n ^ "=0") vtables)
+          ^ ";\n"));
+  List.iter
+    (fun (name, c) ->
+      match c.crepeat_count with
+      | Some n ->
+          let rb = match c.crepeat_byte with Some b -> b | None -> 0 in
+          emit ctx
+            (Printf.sprintf
+               "const %s = (() => { const p = $m(%d); \
+                __mem.fill(%d, p, p + %d); __mem.set(new Uint8Array(%s), p); \
+                return p; })();\n"
+               name (String.length c.cbytes + n) rb
+               (String.length c.cbytes + n) (bytes_js c.cbytes))
+      | None -> ())
+    (List.rev !repeats);
   Hashtbl.iter
     (fun s name ->
       emit ctx
@@ -36193,6 +36471,5 @@ let emit_js ?(test_mode = false) m ~format =
             \  __run_main();\n}\n");
   let body = Buffer.contents ctx.out in
   "// Generated by ocaml-sci `sa build-js` (js backend, sunny-js).\n\
-   // Narrow values/pointers are JS numbers, i64/u64 are BigInt;\n\
-   // pointers are offsets into a 16 MiB linear memory.\n\"use strict\";\n"
+   \"use strict\";\n"
   ^ prune_runtime body ^ body
