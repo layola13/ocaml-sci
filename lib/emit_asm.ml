@@ -1879,7 +1879,7 @@ let emit_function ~link ~mode ~inline_plan ~constprop m fsig texts buf =
         match insts.(i).body with
         | Call _ | Call_indirect _ | Panic _
         | Panic_msg _ | Native _ -> leaf := false
-        | Release r when is_alloc_root r -> leaf := false
+        | Release { reg = r; _ } when is_alloc_root r -> leaf := false
         | Alloc { stack = false; _ } -> leaf := false
         | _ -> ()
       done;
